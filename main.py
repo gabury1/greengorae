@@ -1,0 +1,54 @@
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from config import Settings
+from domain.services import SensorService
+from adapters.outbound.sqlite_repo import SqliteRepository
+from adapters.outbound.mqtt_publisher import MqttPublisher
+from adapters.inbound.mqtt_subscriber import MqttSubscriber
+from adapters.inbound.http_routes import router
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = Settings()
+
+    repo = SqliteRepository(settings.db_path)
+    publisher = MqttPublisher(settings.mqtt_broker_host, settings.mqtt_broker_port)
+    subscriber = MqttSubscriber(settings.mqtt_broker_host, settings.mqtt_broker_port)
+    service = SensorService(repo=repo, publisher=publisher)
+
+    subscriber.on_report(service.process_report)
+    subscriber.on_ack(service.process_ack)
+
+    app.state.service = service
+    app.state.api_key = settings.api_key or None
+
+    for attempt in range(10):
+        try:
+            await publisher.connect()
+            break
+        except Exception as e:
+            logger.warning("MQTT connect attempt %d/10 failed: %s", attempt + 1, e)
+            await asyncio.sleep(2)
+    else:
+        raise RuntimeError("Failed to connect to MQTT broker after 10 attempts")
+
+    sub_task = asyncio.create_task(subscriber.run())
+    logger.info("MQTT connected: %s:%d", settings.mqtt_broker_host, settings.mqtt_broker_port)
+    yield
+    sub_task.cancel()
+    try:
+        await sub_task
+    except asyncio.CancelledError:
+        pass
+    await publisher.disconnect()
+
+
+app = FastAPI(title="Tempio API", lifespan=lifespan)
+app.include_router(router)
