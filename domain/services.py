@@ -1,6 +1,7 @@
+import asyncio
 import json
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 
 from domain.models import SensorReport, Command, CommandEnvelope, CommandLog
 from ports.repository import SensorRepository
@@ -26,16 +27,23 @@ class SensorService:
         for cmd in commands:
             if cmd.cmd_id == 0:
                 cmd.cmd_id = self._next_cmd_id()
-        envelope = CommandEnvelope(hub_id=hub_id, commands=commands)
-        await self.publisher.publish_commands(envelope)
 
-        now = datetime.now().isoformat()
-        for cmd in commands:
-            self.repo.save_command_log(CommandLog(
+        now = datetime.now(timezone.utc).isoformat()
+        logs = [
+            CommandLog(
                 cmd_id=cmd.cmd_id, hub_id=hub_id, target=cmd.target,
                 type=cmd.type, payload=json.dumps(cmd.payload),
                 created_at=now,
-            ))
+            )
+            for cmd in commands
+        ]
+        await asyncio.to_thread(self._save_command_logs, logs)
+        envelope = CommandEnvelope(hub_id=hub_id, commands=commands)
+        await self.publisher.publish_commands(envelope)
+
+    def _save_command_logs(self, logs: list[CommandLog]) -> None:
+        for log in logs:
+            self.repo.save_command_log(log)
 
     def process_ack(self, hub_id: str, cmd_id: int, success: bool):
         self.repo.update_command_ack(hub_id, cmd_id, success)

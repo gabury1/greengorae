@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 
@@ -21,7 +21,7 @@ class SensorReport(BaseModel):
     def from_mqtt_payload(cls, hub_id: str, data: dict) -> "SensorReport":
         return cls(
             hub_id=hub_id,
-            timestamp=datetime.now(),
+            timestamp=datetime.now(timezone.utc),
             **{k: v for k, v in data.items() if k in cls.model_fields and k not in ("hub_id", "timestamp")},
         )
 

@@ -6,7 +6,7 @@ from fastapi import FastAPI
 
 from config import Settings
 from domain.services import SensorService
-from adapters.outbound.sqlite_repo import SqliteRepository
+from adapters.outbound.postgres_repo import PostgresRepository
 from adapters.outbound.mqtt_publisher import MqttPublisher
 from adapters.inbound.mqtt_subscriber import MqttSubscriber
 from adapters.inbound.http_routes import router
@@ -18,7 +18,8 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     settings = Settings()
 
-    repo = SqliteRepository(settings.db_path)
+    repo = PostgresRepository(settings.database_url)
+    repo.verify_ready()
     publisher = MqttPublisher(settings.mqtt_broker_host, settings.mqtt_broker_port)
     subscriber = MqttSubscriber(settings.mqtt_broker_host, settings.mqtt_broker_port)
     service = SensorService(repo=repo, publisher=publisher)
