@@ -7,9 +7,9 @@ from typing import Optional
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine, RowMapping
 
-from ports.models import SensorReport
-from domain.models import CommandLog, SensorReportRecord
-from ports.repository import SensorRepository
+from core.ports.models import SensorReport
+from core.domain.models import CommandLog, SensorReportRecord
+from core.ports.repository import SensorRepository
 
 
 class PostgresRepository(SensorRepository):
@@ -34,10 +34,8 @@ class PostgresRepository(SensorRepository):
             ).scalars().all()
             if missing_tables:
                 joined = ", ".join(missing_tables)
-                raise RuntimeError(
-                    f"PostgreSQL schema is not ready. Missing: {joined}. "
-                    "Run `uv run alembic upgrade head` before starting the app."
-                )
+                from common.error import AppException, InfraErrorCode
+                raise AppException(InfraErrorCode.DB_NOT_READY)
 
     def save_report(self, report: SensorReport) -> None:
         timestamp = self._to_utc(report.timestamp)

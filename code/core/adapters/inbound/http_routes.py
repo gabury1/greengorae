@@ -3,11 +3,11 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
-from domain.services import SensorService
-from dependencies import get_service
+from core.domain.services import SensorService
+from common.dependencies import get_service
 
 templates = Jinja2Templates(
-    directory=str(Path(__file__).resolve().parent.parent.parent / "templates")
+    directory=str(Path(__file__).resolve().parent.parent.parent.parent / "common" / "templates")
 )
 
 router = APIRouter()

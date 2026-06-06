@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 
-from ports.models import CommandEnvelope
+from core.ports.models import CommandEnvelope
 
 
 class CommandPublisher(ABC):

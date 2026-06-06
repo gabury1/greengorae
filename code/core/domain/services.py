@@ -3,10 +3,10 @@ import json
 import threading
 from datetime import datetime, timezone
 
-from ports.models import SensorReport, Command, CommandEnvelope
-from domain.models import CommandLog
-from ports.repository import SensorRepository
-from ports.message_broker import CommandPublisher
+from core.ports.models import SensorReport, Command, CommandEnvelope
+from core.domain.models import CommandLog
+from core.ports.repository import SensorRepository
+from core.ports.message_broker import CommandPublisher
 
 
 class SensorService:

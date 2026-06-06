@@ -4,13 +4,14 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from config import Settings
-from domain.services import SensorService
-from adapters.outbound.postgres_repo import PostgresRepository
-from adapters.outbound.mqtt_publisher import MqttPublisher
-from adapters.inbound.mqtt_subscriber import MqttSubscriber
-from adapters.inbound.http_routes import router
-from adapters.inbound.device_routes import router as device_router
+from common.config import Settings
+from core.domain.services import SensorService
+from core.adapters.outbound.postgres_repo import PostgresRepository
+from core.adapters.outbound.mqtt_publisher import MqttPublisher
+from core.adapters.inbound.mqtt_subscriber import MqttSubscriber
+from core.adapters.inbound.http_routes import router
+from core.adapters.inbound.device_routes import router as device_router
+from common.error.handler import register_error_handlers
 
 logger = logging.getLogger(__name__)
 
@@ -53,5 +54,6 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Tempio API", lifespan=lifespan)
+register_error_handlers(app)
 app.include_router(router)
 app.include_router(device_router)

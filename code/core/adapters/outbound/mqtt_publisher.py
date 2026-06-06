@@ -2,9 +2,9 @@ import json
 
 import aiomqtt
 
-from constants import MQTT_TOPIC_COMMANDS_TEMPLATE
-from ports.models import CommandEnvelope
-from ports.message_broker import CommandPublisher
+from common.constants import MQTT_TOPIC_COMMANDS_TEMPLATE
+from core.ports.models import CommandEnvelope
+from core.ports.message_broker import CommandPublisher
 
 
 class MqttPublisher(CommandPublisher):
@@ -27,7 +27,8 @@ class MqttPublisher(CommandPublisher):
 
     async def publish_commands(self, envelope: CommandEnvelope) -> None:
         if not self._client:
-            raise RuntimeError("MQTT publisher not connected")
+            from common.error import AppException, InfraErrorCode
+            raise AppException(InfraErrorCode.MQTT_NOT_CONNECTED)
         topic = MQTT_TOPIC_COMMANDS_TEMPLATE.format(hub_id=envelope.hub_id)
         payload = json.dumps(
             {"commands": [cmd.model_dump() for cmd in envelope.commands]}

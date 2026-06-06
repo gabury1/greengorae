@@ -5,8 +5,8 @@ from typing import Callable
 
 import aiomqtt
 
-from constants import MQTT_TOPIC_REPORT_PATTERN
-from ports.models import SensorReport
+from common.constants import MQTT_TOPIC_REPORT_PATTERN
+from core.ports.models import SensorReport
 
 logger = logging.getLogger(__name__)
 
