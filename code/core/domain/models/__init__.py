@@ -1,3 +1,4 @@
+from core.domain.models.record import SensorReportRecord, CommandLog
 from core.domain.models.member import Member, Membership, RefreshToken
 from core.domain.models.store import Store, StoreInvitation
 from core.domain.models.device import Aircon, Hub, Node
@@ -11,6 +12,8 @@ from core.domain.models.control import (
 )
 
 __all__ = [
+    "SensorReportRecord",
+    "CommandLog",
     "Member",
     "Membership",
     "RefreshToken",
