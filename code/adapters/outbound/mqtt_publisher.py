@@ -3,7 +3,7 @@ import json
 import aiomqtt
 
 from constants import MQTT_TOPIC_COMMANDS_TEMPLATE
-from domain.models import CommandEnvelope
+from ports.models import CommandEnvelope
 from ports.message_broker import CommandPublisher
 
 

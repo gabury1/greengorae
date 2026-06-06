@@ -7,7 +7,8 @@ from typing import Optional
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine, RowMapping
 
-from domain.models import CommandLog, SensorReport, SensorReportRecord
+from ports.models import SensorReport
+from domain.models import CommandLog, SensorReportRecord
 from ports.repository import SensorRepository
 
 

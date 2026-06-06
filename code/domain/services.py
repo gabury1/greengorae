@@ -3,7 +3,8 @@ import json
 import threading
 from datetime import datetime, timezone
 
-from domain.models import SensorReport, Command, CommandEnvelope, CommandLog
+from ports.models import SensorReport, Command, CommandEnvelope
+from domain.models import CommandLog
 from ports.repository import SensorRepository
 from ports.message_broker import CommandPublisher
 

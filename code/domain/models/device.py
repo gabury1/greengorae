@@ -1,0 +1,48 @@
+from pydantic import BaseModel
+from datetime import datetime
+from decimal import Decimal
+from typing import Optional
+from uuid import UUID
+
+
+class Aircon(BaseModel):
+    id: UUID
+    store_id: UUID
+    name: str
+    brand: str
+    protocol: str
+    model: Optional[str] = None
+    rated_kw: Optional[Decimal] = None
+    install_location: Optional[str] = None
+    status: str = "ACTIVE"
+    created_at: datetime
+    updated_at: datetime
+
+
+class Hub(BaseModel):
+    id: UUID
+    store_id: UUID
+    name: str
+    mac_address: str
+    firmware_version: str
+    ip_address: Optional[str] = None
+    status: str = "PROVISIONING"
+    last_seen_at: Optional[datetime] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class Node(BaseModel):
+    id: UUID
+    aircon_id: UUID
+    hub_id: UUID
+    name: Optional[str] = None
+    mac_address: str
+    node_type: str
+    firmware_version: str
+    install_location: Optional[str] = None
+    install_note: Optional[str] = None
+    status: str = "PROVISIONING"
+    last_seen_at: Optional[datetime] = None
+    created_at: datetime
+    updated_at: datetime

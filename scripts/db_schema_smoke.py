@@ -6,7 +6,7 @@ import sys
 
 from sqlalchemy import create_engine, inspect, text
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "code"))
 
 from config import Settings
 

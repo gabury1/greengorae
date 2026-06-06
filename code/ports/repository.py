@@ -1,7 +1,8 @@
 from abc import ABC, abstractmethod
 from typing import Optional
 
-from domain.models import SensorReport, SensorReportRecord, CommandLog
+from ports.models import SensorReport
+from domain.models import SensorReportRecord, CommandLog
 
 
 class SensorRepository(ABC):

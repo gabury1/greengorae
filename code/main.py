@@ -10,6 +10,7 @@ from adapters.outbound.postgres_repo import PostgresRepository
 from adapters.outbound.mqtt_publisher import MqttPublisher
 from adapters.inbound.mqtt_subscriber import MqttSubscriber
 from adapters.inbound.http_routes import router
+from adapters.inbound.device_routes import router as device_router
 
 logger = logging.getLogger(__name__)
 
@@ -53,3 +54,4 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Tempio API", lifespan=lifespan)
 app.include_router(router)
+app.include_router(device_router)
