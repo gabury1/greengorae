@@ -86,7 +86,8 @@ UUID는 MVP 설계 기준으로 UUID v7을 사용한다.
 | `oauth_provider` | Text | Yes | `kakao`, `naver`, `google`, `apple` |
 | `oauth_subject` | Text | Yes | provider가 내려주는 user id/sub |
 | `is_platform_admin` | Boolean | Yes | 서비스 전체 관리자 여부. Default `false` |
-| `status` | Text | Yes | `active`, `suspended`, `withdrawn` |
+| `status` | Text | Yes | `active`, `suspended`. 탈퇴는 `withdrawn_at`으로 표현 |
+| `withdrawn_at` | Timestamptz | No | 탈퇴 시각. null이면 탈퇴하지 않은 계정 |
 | `terms_agreed_at` | Timestamptz | No | 서비스 약관 동의 시각 |
 | `privacy_agreed_at` | Timestamptz | No | 개인정보 처리방침 동의 시각 |
 | `marketing_opt_in` | Boolean | Yes | 마케팅 수신 동의 여부. Default `false` |
@@ -98,6 +99,7 @@ Constraints:
 - 로그인 식별자는 `oauth_provider + oauth_subject` 조합이다.
 - `unique(oauth_provider, oauth_subject)`를 둔다.
 - `email` unique 여부는 아직 확정하지 않는다. 이메일은 변경되거나 숨겨질 수 있고, Apple private relay처럼 실제 개인 이메일이 아닐 수 있다.
+- 탈퇴 여부는 `status = withdrawn` 값이 아니라 `withdrawn_at is not null`로 판단한다.
 - `is_platform_admin = true`는 서비스 운영자 권한이다. 매장 owner/manager와 같은 뜻이 아니다.
 - 매장 내 권한은 `memberships.store_role`로만 판단한다.
 - `members.role`은 두지 않는다. 플랫폼 권한, 매장 권한, 결제 책임을 한 필드에 섞지 않기 위해서다.
@@ -207,7 +209,7 @@ Constraints:
 | `id` | UUID v7 | Yes | Primary key |
 | `aircon_id` | UUID v7 | Yes | FK to `aircons.id` |
 | `hub_id` | UUID v7 | Yes | FK to `hubs.id` |
-| `name` | Text | Yes | 노드 표시명. 예: `홀 중앙 센서`, `1번 에어컨 IR` |
+| `name` | Text | No | 노드 표시명. 예: `홀 중앙 센서`, `1번 에어컨 IR`. 초기 등록 때 없을 수 있음 |
 | `mac_address` | Text | Yes | ESP32-C3 MAC address. Unique |
 | `node_type` | Text | Yes | `SENSOR_NODE`, `IR_NODE` |
 | `firmware_version` | Text | Yes | 노드 펌웨어 버전 |
@@ -272,7 +274,7 @@ MVP 초대는 링크가 아니라 리터럴 코드 입력 방식이다. 원본 �
 | `expires_at` | Timestamptz | Yes | 만료 시각 |
 | `revoked_at` | Timestamptz | No | 운영자가 폐기한 시각 |
 | `used_at` | Timestamptz | No | 사용 완료 시각. null이면 미사용 |
-| `created_by_member_id` | UUID v7 | Yes | FK to `members.id`. 초대코드를 발급한 platform admin |
+| `created_by_member_id` | UUID v7 | No | FK to `members.id`. 초대코드를 발급한 platform admin. 없을 수 있음 |
 | `created_at` | Timestamptz | Yes | 생성 시각 |
 
 Constraints:
@@ -306,7 +308,7 @@ Constraints:
 
 - `store_invitations` 생성은 일반 매장 멤버가 할 수 없다.
 - `members.is_platform_admin = true`인 우리팀/platform admin만 생성할 수 있다.
-- `created_by_member_id`는 초대코드를 발급한 platform admin member를 의미한다.
+- `created_by_member_id`는 초대코드를 발급한 platform admin member를 의미한다. 발급자 추적값이 없으면 null일 수 있다.
 
 ### refresh_tokens
 
@@ -352,7 +354,7 @@ Constraints:
 
 | Column | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `id` | UUID v7 | Yes | Primary key |
+| `id` | UUID v7 | Yes | Composite primary key 일부. PK는 `(measured_at, id)` |
 | `node_id` | UUID v7 | Yes | FK to `nodes.id`. 센서 노드 |
 | `temperature` | Numeric | Yes | 실내 온도, Celsius |
 | `humidity` | Numeric | No | 실내 습도, percent |
@@ -366,7 +368,7 @@ Constraints:
 - 온도와 습도는 자주 조회하므로 컬럼으로 유지한다.
 - `co2`, `illuminance` 등 확장 센서는 컬럼을 늘리지 않고 `extra`에 둔다.
 - 약 30초 주기 수집을 전제로 한다. 하루 매장당 약 2,880건 수준이다.
-- hypertable partition key는 `measured_at`을 우선 후보로 둔다.
+- hypertable partition key는 `measured_at`이다. TimescaleDB 제약에 맞춰 PK는 `(measured_at, id)`로 둔다.
 
 ### device_status_logs
 
@@ -374,7 +376,7 @@ Constraints:
 
 | Column | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `id` | UUID v7 | Yes | Primary key |
+| `id` | UUID v7 | Yes | Composite primary key 일부. PK는 `(recorded_at, id)` |
 | `device_type` | Text | Yes | `HUB`, `SENSOR_NODE`, `IR_NODE` |
 | `device_id` | UUID v7 | Yes | `hubs.id` 또는 `nodes.id`. FK 없음 |
 | `battery_level` | Integer | No | 배터리 잔량 percent |
@@ -391,7 +393,7 @@ Constraints:
 - `device_id`는 폴리모픽 참조라 FK를 걸지 않는다.
 - 쓰기 경로에서는 `device_type = HUB`이면 `hubs.id`, 그 외에는 `nodes.id` 존재 여부를 검증한다.
 - `rssi`는 BLE RSSI 기준 dBm 값이다.
-- hypertable partition key는 `recorded_at`을 우선 후보로 둔다.
+- hypertable partition key는 `recorded_at`이다. TimescaleDB 제약에 맞춰 PK는 `(recorded_at, id)`로 둔다.
 
 ### weather_readings
 
@@ -399,7 +401,7 @@ Constraints:
 
 | Column | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `id` | UUID v7 | Yes | Primary key |
+| `id` | UUID v7 | Yes | Composite primary key 일부. PK는 `(measured_at, id)` |
 | `region` | Text | Yes | `stores.region`과 매칭되는 지역 키 |
 | `temperature` | Numeric | Yes | 외기 온도, Celsius |
 | `humidity` | Numeric | No | 외기 습도, percent |
@@ -414,7 +416,7 @@ Constraints:
 - `temperature`, `humidity`는 자주 조회하므로 컬럼으로 유지한다.
 - `solar_radiation`, `wind_speed`, weather code 등 확장 기상값은 `extra`에 둔다.
 - 1시간 주기 수집을 전제로 한다.
-- hypertable partition key는 `measured_at`을 우선 후보로 둔다.
+- hypertable partition key는 `measured_at`이다. TimescaleDB 제약에 맞춰 PK는 `(measured_at, id)`로 둔다.
 
 ### control_policies
 
