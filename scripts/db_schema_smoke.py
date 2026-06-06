@@ -36,6 +36,11 @@ EXPECTED_HYPERTABLES = {
     "weather_readings",
 }
 
+EXPECTED_RUNTIME_TABLES = {
+    "sensor_reports",
+    "command_logs",
+}
+
 EXPECTED_INDEXES = {
     "nodes": {"uq_nodes_active_aircon_type"},
     "memberships": {"uq_memberships_active_owner_per_store"},
@@ -43,6 +48,15 @@ EXPECTED_INDEXES = {
     "control_policies": {
         "uq_control_policies_active_store_default",
         "uq_control_policies_active_aircon",
+    },
+}
+
+EXPECTED_RUNTIME_INDEXES = {
+    "sensor_reports": {"ix_runtime_sensor_reports_node_id", "ix_runtime_sensor_reports_hub_id"},
+    "command_logs": {
+        "ix_runtime_command_logs_hub_id",
+        "ix_runtime_command_logs_ack",
+        "uq_runtime_command_logs_pending_ack_key",
     },
 }
 
@@ -79,6 +93,36 @@ EXPECTED_EXACT_COLUMNS = {
     },
 }
 
+EXPECTED_RUNTIME_EXACT_COLUMNS = {
+    "sensor_reports": {
+        "id",
+        "hub_id",
+        "node_id",
+        "node_type",
+        "temperature",
+        "humidity",
+        "lux",
+        "battery_voltage",
+        "ble_rssi",
+        "wifi_rssi",
+        "free_heap",
+        "uptime_ms",
+        "timestamp",
+        "created_at",
+    },
+    "command_logs": {
+        "id",
+        "cmd_id",
+        "hub_id",
+        "target",
+        "type",
+        "payload",
+        "status",
+        "created_at",
+        "acked_at",
+    },
+}
+
 
 def assert_empty(label: str, values: Iterable[str]) -> None:
     values = sorted(values)
@@ -95,10 +139,18 @@ def main() -> None:
         tables = set(inspector.get_table_names(schema="public"))
         assert_empty("missing tables", EXPECTED_TABLES - tables)
 
+        runtime_tables = set(inspector.get_table_names(schema="runtime"))
+        assert_empty("missing runtime tables", EXPECTED_RUNTIME_TABLES - runtime_tables)
+
         for table_name, expected_columns in EXPECTED_EXACT_COLUMNS.items():
             actual_columns = {column["name"] for column in inspector.get_columns(table_name)}
             assert_empty(f"{table_name} unexpected columns", actual_columns - expected_columns)
             assert_empty(f"{table_name} missing columns", expected_columns - actual_columns)
+
+        for table_name, expected_columns in EXPECTED_RUNTIME_EXACT_COLUMNS.items():
+            actual_columns = {column["name"] for column in inspector.get_columns(table_name, schema="runtime")}
+            assert_empty(f"runtime.{table_name} unexpected columns", actual_columns - expected_columns)
+            assert_empty(f"runtime.{table_name} missing columns", expected_columns - actual_columns)
 
         for table_name, expected_columns in EXPECTED_PRIMARY_KEYS.items():
             actual_columns = inspector.get_pk_constraint(table_name)["constrained_columns"]
@@ -110,6 +162,10 @@ def main() -> None:
         for table_name, expected_index_names in EXPECTED_INDEXES.items():
             actual_index_names = {index["name"] for index in inspector.get_indexes(table_name)}
             assert_empty(f"{table_name} missing indexes", expected_index_names - actual_index_names)
+
+        for table_name, expected_index_names in EXPECTED_RUNTIME_INDEXES.items():
+            actual_index_names = {index["name"] for index in inspector.get_indexes(table_name, schema="runtime")}
+            assert_empty(f"runtime.{table_name} missing indexes", expected_index_names - actual_index_names)
 
         for table_name, column_name in EXPECTED_NULLABILITY:
             columns = {column["name"]: column for column in inspector.get_columns(table_name)}
