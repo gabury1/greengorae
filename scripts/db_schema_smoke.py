@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+from collections.abc import Iterable
+from pathlib import Path
+import sys
+
+from sqlalchemy import create_engine, inspect, text
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from config import Settings
+
+
+EXPECTED_TABLES = {
+    "members",
+    "stores",
+    "aircons",
+    "hubs",
+    "nodes",
+    "memberships",
+    "store_invitations",
+    "refresh_tokens",
+    "sensor_readings",
+    "device_status_logs",
+    "weather_readings",
+    "control_policies",
+    "comfort_feedback",
+    "dashboard_ac_control_requests",
+    "control_decisions",
+    "device_commands",
+}
+
+EXPECTED_HYPERTABLES = {
+    "sensor_readings",
+    "device_status_logs",
+    "weather_readings",
+}
+
+EXPECTED_INDEXES = {
+    "nodes": {"uq_nodes_active_aircon_type"},
+    "memberships": {"uq_memberships_active_owner_per_store"},
+    "refresh_tokens": {"uq_refresh_tokens_active_member"},
+    "control_policies": {
+        "uq_control_policies_active_store_default",
+        "uq_control_policies_active_aircon",
+    },
+}
+
+EXPECTED_PRIMARY_KEYS = {
+    "sensor_readings": ["measured_at", "id"],
+    "device_status_logs": ["recorded_at", "id"],
+    "weather_readings": ["measured_at", "id"],
+}
+
+EXPECTED_NULLABILITY = {
+    ("nodes", "name"): True,
+    ("store_invitations", "created_by_member_id"): True,
+    ("members", "withdrawn_at"): True,
+    ("members", "email"): True,
+    ("dashboard_ac_control_requests", "payload"): False,
+    ("control_decisions", "reasoning"): False,
+}
+
+EXPECTED_EXACT_COLUMNS = {
+    "comfort_feedback": {
+        "id",
+        "store_id",
+        "member_id",
+        "feedback_type",
+        "created_at",
+    },
+    "dashboard_ac_control_requests": {
+        "id",
+        "store_id",
+        "aircon_id",
+        "member_id",
+        "payload",
+        "created_at",
+    },
+}
+
+
+def assert_empty(label: str, values: Iterable[str]) -> None:
+    values = sorted(values)
+    if values:
+        raise AssertionError(f"{label}: {', '.join(values)}")
+
+
+def main() -> None:
+    engine = create_engine(Settings().database_url)
+
+    with engine.connect() as connection:
+        inspector = inspect(connection)
+
+        tables = set(inspector.get_table_names(schema="public"))
+        assert_empty("missing tables", EXPECTED_TABLES - tables)
+
+        for table_name, expected_columns in EXPECTED_EXACT_COLUMNS.items():
+            actual_columns = {column["name"] for column in inspector.get_columns(table_name)}
+            assert_empty(f"{table_name} unexpected columns", actual_columns - expected_columns)
+            assert_empty(f"{table_name} missing columns", expected_columns - actual_columns)
+
+        for table_name, expected_columns in EXPECTED_PRIMARY_KEYS.items():
+            actual_columns = inspector.get_pk_constraint(table_name)["constrained_columns"]
+            if actual_columns != expected_columns:
+                raise AssertionError(
+                    f"{table_name} primary key mismatch: expected {expected_columns}, got {actual_columns}"
+                )
+
+        for table_name, expected_index_names in EXPECTED_INDEXES.items():
+            actual_index_names = {index["name"] for index in inspector.get_indexes(table_name)}
+            assert_empty(f"{table_name} missing indexes", expected_index_names - actual_index_names)
+
+        for table_name, column_name in EXPECTED_NULLABILITY:
+            columns = {column["name"]: column for column in inspector.get_columns(table_name)}
+            expected_nullable = EXPECTED_NULLABILITY[(table_name, column_name)]
+            actual_nullable = columns[column_name]["nullable"]
+            if actual_nullable is not expected_nullable:
+                raise AssertionError(
+                    f"{table_name}.{column_name} nullable mismatch: "
+                    f"expected {expected_nullable}, got {actual_nullable}"
+                )
+
+        hypertables = set(
+            connection.execute(
+                text(
+                    """
+                    select hypertable_name
+                    from timescaledb_information.hypertables
+                    where hypertable_schema = 'public'
+                    """
+                )
+            ).scalars()
+        )
+        assert_empty("missing hypertables", EXPECTED_HYPERTABLES - hypertables)
+
+        non_no_action_fks = connection.execute(
+            text(
+                """
+                select conname
+                from pg_constraint
+                where contype = 'f'
+                  and connamespace = 'public'::regnamespace
+                  and confdeltype != 'a'
+                """
+            )
+        ).scalars()
+        assert_empty("foreign keys not using ON DELETE NO ACTION", non_no_action_fks)
+
+    print("db schema smoke test passed")
+
+
+if __name__ == "__main__":
+    main()
