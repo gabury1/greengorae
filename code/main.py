@@ -11,7 +11,7 @@ from core.adapters.outbound.mqtt_publisher import MqttPublisher
 from core.adapters.inbound.mqtt_subscriber import MqttSubscriber
 from core.adapters.inbound.http_routes import router
 from core.adapters.inbound.device_routes import router as device_router
-from common.error.handler import register_error_handlers
+from common.error.error_handler import register_error_handlers
 
 logger = logging.getLogger(__name__)
 

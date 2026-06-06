@@ -1,6 +1,6 @@
 from http import HTTPStatus
 
-from common.error.exception import BaseErrorCode
+from common.error.error_code import BaseErrorCode
 
 
 class InfraErrorCode(BaseErrorCode):

@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from common.error.exception import AppException
+from common.error.app_exception import AppException
 
 logger = logging.getLogger(__name__)
 
