@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from http import HTTPStatus
 
 
-class BasicErrorCode(enum.Enum):
+class BaseErrorCode(enum.Enum):
 
     def __new__(cls, http_status: HTTPStatus, message: str):
         obj = object.__new__(cls)
@@ -15,7 +15,7 @@ class BasicErrorCode(enum.Enum):
 
 @dataclass
 class AppException(Exception):
-    error_code: BasicErrorCode
+    error_code: BaseErrorCode
 
     @property
     def status(self) -> int:

@@ -1,7 +1,7 @@
 from http import HTTPStatus
 
-from common.error.exception import BasicErrorCode
+from common.error.exception import BaseErrorCode
 
 
-class AuthErrorCode(BasicErrorCode):
+class AuthErrorCode(BaseErrorCode):
     INVALID_API_KEY = (HTTPStatus.UNAUTHORIZED, "유효하지 않은 API 키입니다")
