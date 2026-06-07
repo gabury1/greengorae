@@ -18,6 +18,8 @@ class NodeService:
             raise AppException(DashboardErrorCode.NODE_TYPE_MISMATCH)
 
         aircon = self.repo.find_aircon_by_id(aircon_id)
+        if aircon is None:
+            raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
         hub = self.repo.find_hub(aircon.store_id, node.hub_id)
         if hub is None:
             raise AppException(DashboardErrorCode.NODE_NOT_IN_STORE)

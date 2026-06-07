@@ -270,11 +270,11 @@ Usecase는 Domain Service를 조합만 한다. 로직 없음.
 > 다음 세션에서 "이어서 해"로 시작. 서브에이전트(sonnet) Writer→Runner 사이클.
 
 ### Phase 1: 기반 인프라
-- [ ] `DeviceRepositoryImpl` SQL adapter 구현 (`app/core/adapters/outbound/device_repo.py`)
-- [ ] `DeviceRegistrationService` 구현 (upsert_hub, upsert_node) — 4 tests green
+- [x] `DeviceRepositoryImpl` SQL adapter 구현 (`app/core/adapters/outbound/device_repo.py`)
+- [x] `DeviceRegistrationService` 구현 (upsert_hub, upsert_node) — 4 tests green
 - [ ] DB 마이그레이션 적용 (`migrations/20260608_0001_nullable_device_fks.py`)
 - [ ] DI wiring: main.py lifespan에 DeviceRepositoryImpl + DeviceRegistrationService 등록
-- [ ] **커밋**: `feat: 디바이스 관리 기반 인프라 (repo adapter, 자동등록 서비스)`
+- [x] **커밋**: `bdc2c04` (Phase 2~5와 합산 커밋)
 
 ### Phase 0: MQTT 디바이스 자동등록
 - [ ] `MqttSubscriber`에 자동등록 콜백 추가 (리포트 수신 → upsert_hub → upsert_node)
@@ -282,25 +282,25 @@ Usecase는 Domain Service를 조합만 한다. 로직 없음.
 - [ ] **커밋**: `feat: MQTT 디바이스 자동등록`
 
 ### Phase 2: 에어컨 CRUD
-- [ ] `AirconService` 구현 (create, delete, get_detail, list_by_store) — 6+2 tests
-- [ ] `NodeService.unpair_all` 구현 — unpair_all 테스트 포함
-- [ ] Dashboard usecase 4개 구현 (create/list/get_detail/delete_aircon) — 4 tests
-- [ ] **커밋**: `feat: 에어컨 CRUD 서비스 구현`
+- [x] `AirconService` 구현 (create, delete, get_detail, list_by_store) — 6+2 tests
+- [x] `NodeService.unpair_all` 구현 — unpair_all 테스트 포함
+- [x] Dashboard usecase 4개 구현 (create/list/get_detail/delete_aircon) — 4 tests
+- [x] **커밋**: `bdc2c04`
 
 ### Phase 3: 노드 페어링
-- [ ] `NodeService` 나머지 구현 (validate_for_pairing, pair, unpair, unpair_slot, list_unassigned) — 8+4 tests
-- [ ] Dashboard usecase 3개 구현 (pair_nodes, unpair_node, list_unassigned_nodes) — 5 tests
-- [ ] **커밋**: `feat: 노드 페어링 서비스 구현`
+- [x] `NodeService` 나머지 구현 (validate_for_pairing, pair, unpair, unpair_slot, list_unassigned) — 8+4 tests
+- [x] Dashboard usecase 3개 구현 (pair_nodes, unpair_node, list_unassigned_nodes) — 5 tests
+- [x] **커밋**: `bdc2c04`
 
 ### Phase 4: 허브 관리
-- [ ] `HubService` 구현 (register, unregister, get_detail, list_by_store, list_unregistered) — 6+1 tests
-- [ ] Dashboard usecase 5개 구현 (list/register/get_detail/unregister_hub, list_unregistered_hubs) — 5 tests
-- [ ] **커밋**: `feat: 허브 관리 서비스 구현`
+- [x] `HubService` 구현 (register, unregister, get_detail, list_by_store, list_unregistered) — 6+1 tests
+- [x] Dashboard usecase 5개 구현 (list/register/get_detail/unregister_hub, list_unregistered_hubs) — 5 tests
+- [x] **커밋**: `bdc2c04`
 
 ### Phase 5: 노드 설정 + 리셋
-- [ ] `NodeConfigService` 구현 (build_set_protocol, build_set_interval, build_reset, build_hub_reset) — 4 tests
-- [ ] Device usecase 4개 구현 (set_protocol, set_interval, reset_node, reset_hub) — 4 tests
-- [ ] **커밋**: `feat: 노드 설정/리셋 서비스 구현`
+- [x] `NodeConfigService` 구현 (build_set_protocol, build_set_interval, build_reset, build_hub_reset) — 4 tests
+- [x] Device usecase 4개 구현 (set_protocol, set_interval, reset_node, reset_hub) — 4 tests
+- [x] **커밋**: `bdc2c04`
 
 ### 후속 (Router + DTO + 통합)
 - [ ] DTO 작성 (Request/Response)

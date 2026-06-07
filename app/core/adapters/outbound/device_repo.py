@@ -81,10 +81,9 @@ class DeviceRepositoryImpl(DeviceRepository):
                     INSERT INTO hubs (id, name, mac_address, firmware_version, status, created_at, updated_at)
                     VALUES (gen_random_uuid(), :name, :mac_address, :firmware_version, 'ONLINE', now(), now())
                     ON CONFLICT (mac_address) DO UPDATE
-                        SET firmware_version = EXCLUDED.firmware_version,
-                            last_seen_at     = now(),
-                            status           = 'ONLINE',
-                            updated_at       = now()
+                        SET last_seen_at = now(),
+                            status       = 'ONLINE',
+                            updated_at   = now()
                     RETURNING *
                     """
                 ),
@@ -113,6 +112,7 @@ class DeviceRepositoryImpl(DeviceRepository):
                     )
                     ON CONFLICT (mac_address) DO UPDATE
                         SET hub_id           = EXCLUDED.hub_id,
+                            node_type        = EXCLUDED.node_type,
                             firmware_version = EXCLUDED.firmware_version,
                             last_seen_at     = now(),
                             status           = 'ONLINE',

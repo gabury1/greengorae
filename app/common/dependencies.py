@@ -116,3 +116,89 @@ def get_api_key_verifier(request: Request, x_api_key: str = Header(None)):
     if api_key:
         if not x_api_key or not hmac.compare_digest(x_api_key, api_key):
             raise AppException(AuthErrorCode.INVALID_API_KEY)
+
+
+from app.core.application.dashboard import (
+    CreateAirconUsecase,
+    DeleteAirconUsecase,
+    GetAirconDetailUsecase,
+    GetHubDetailUsecase,
+    ListAirconsUsecase,
+    ListHubsUsecase,
+    ListUnassignedNodesUsecase,
+    ListUnregisteredHubsUsecase,
+    PairNodesUsecase,
+    RegisterHubUsecase,
+    UnpairNodeUsecase,
+    UnregisterHubUsecase,
+)
+from app.core.application.device import (
+    ResetHubUsecase,
+    ResetNodeUsecase,
+    SetIntervalUsecase,
+    SetProtocolUsecase,
+)
+
+
+def get_create_aircon_usecase(request: Request) -> CreateAirconUsecase:
+    return request.app.state.create_aircon_usecase
+
+
+def get_list_aircons_usecase(request: Request) -> ListAirconsUsecase:
+    return request.app.state.list_aircons_usecase
+
+
+def get_aircon_detail_usecase(request: Request) -> GetAirconDetailUsecase:
+    return request.app.state.get_aircon_detail_usecase
+
+
+def get_delete_aircon_usecase(request: Request) -> DeleteAirconUsecase:
+    return request.app.state.delete_aircon_usecase
+
+
+def get_pair_nodes_usecase(request: Request) -> PairNodesUsecase:
+    return request.app.state.pair_nodes_usecase
+
+
+def get_unpair_node_usecase(request: Request) -> UnpairNodeUsecase:
+    return request.app.state.unpair_node_usecase
+
+
+def get_list_hubs_usecase(request: Request) -> ListHubsUsecase:
+    return request.app.state.list_hubs_usecase
+
+
+def get_register_hub_usecase(request: Request) -> RegisterHubUsecase:
+    return request.app.state.register_hub_usecase
+
+
+def get_hub_detail_usecase(request: Request) -> GetHubDetailUsecase:
+    return request.app.state.get_hub_detail_usecase
+
+
+def get_unregister_hub_usecase(request: Request) -> UnregisterHubUsecase:
+    return request.app.state.unregister_hub_usecase
+
+
+def get_list_unassigned_nodes_usecase(request: Request) -> ListUnassignedNodesUsecase:
+    return request.app.state.list_unassigned_nodes_usecase
+
+
+def get_list_unregistered_hubs_usecase(request: Request) -> ListUnregisteredHubsUsecase:
+    return request.app.state.list_unregistered_hubs_usecase
+
+
+def get_set_protocol_usecase(request: Request) -> SetProtocolUsecase:
+    return request.app.state.set_protocol_usecase
+
+
+def get_set_interval_usecase(request: Request) -> SetIntervalUsecase:
+    return request.app.state.set_interval_usecase
+
+
+def get_reset_node_usecase(request: Request) -> ResetNodeUsecase:
+    return request.app.state.reset_node_usecase
+
+
+def get_reset_hub_usecase(request: Request) -> ResetHubUsecase:
+    return request.app.state.reset_hub_usecase

@@ -24,8 +24,8 @@ class HubService:
         hub = self.repo.find_hub(store_id, hub_id)
         if hub is None:
             raise AppException(DashboardErrorCode.HUB_NOT_FOUND)
-        self.repo.update_hub_store(hub_id, None)
         count = self.repo.clear_nodes_aircon_by_hub(hub_id)
+        self.repo.update_hub_store(hub_id, None)
         return count
 
     def get_detail(self, store_id: UUID, hub_id: UUID) -> HubWithNodes | None:
