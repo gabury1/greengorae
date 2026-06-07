@@ -58,6 +58,21 @@ app/core/ports/auth_token.py
 app/core/ports/social_auth.py
 ```
 
+Auth port 구현체 위치:
+
+```text
+app/core/adapters/outbound/jwt_auth_token_service.py
+app/core/adapters/outbound/oauth_social_provider_verifier.py
+app/core/adapters/outbound/postgres_auth_repository.py
+```
+
+구현체 이름 기준:
+
+- `jwt_auth_token_service.py`는 `TokenIssuer`와 `TokenVerifier`를 JWT 라이브러리로 구현한다. DB 통신은 하지 않는다.
+- `oauth_social_provider_verifier.py`는 `SocialProviderVerifier`를 구현하고 Kakao/Naver/Google/Apple provider token 검증을 담당한다.
+- `postgres_auth_repository.py`는 `AuthRepository`를 Postgres DB 쿼리로 구현한다. `postgres`를 붙이는 이유는 이 파일이 DB 종류가 Postgres인 repository 구현체임을 드러내기 위해서다. port 이름은 기술 독립적인 `AuthRepository`이고, 구현체 이름만 `PostgresAuthRepository`로 둔다.
+- `outbound`에 두는 이유는 port 구현체가 application/usecase 밖의 기술 구현이기 때문이다. JWT는 네트워크 I/O는 아니지만 JWT 라이브러리, 서명키, crypto 설정을 다루는 port 구현체이므로 adapter로 둔다. DB 통신을 하는 구현체는 `postgres_auth_repository.py`다.
+
 Auth port 결정:
 
 - Auth usecase와 port는 현재 레포 스타일에 맞춰 sync로 시작한다.
