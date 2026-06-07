@@ -1,6 +1,7 @@
 DOCKER_COMPOSE = docker compose
 COMPOSE_FILE = infra/docker-compose.yml
 COMPOSE = $(DOCKER_COMPOSE) -f $(COMPOSE_FILE)
+BUILD_ENV = DOCKER_BUILDKIT=1 COMPOSE_BAKE=true
 
 RESET = \033[0m
 BOLD = \033[1m
@@ -48,13 +49,13 @@ re: clean all
 # Docker 이미지를 빌드만 하고 컨테이너는 실행하지 않습니다.
 build:
 	@printf "$(BLUE)$(BOLD)==> Building images$(RESET)\n"
-	@$(COMPOSE) build
+	@$(BUILD_ENV) $(COMPOSE) build
 	@printf "$(GREEN)$(BOLD)OK$(RESET) Images are built.\n"
 
 # 이미지를 다시 빌드하고 컨테이너를 백그라운드로 실행합니다.
 rebuild:
 	@printf "$(BLUE)$(BOLD)==> Rebuilding and starting containers$(RESET)\n"
-	@$(COMPOSE) up -d --build
+	@$(BUILD_ENV) $(COMPOSE) up -d --build
 	@printf "$(GREEN)$(BOLD)OK$(RESET) Images are rebuilt and containers are up.\n"
 
 # 모든 Compose 서비스 로그를 실시간으로 확인합니다.
