@@ -1,0 +1,130 @@
+# Backend API Routing
+
+작성일: 2026-06-07
+상태: Source of truth for backend router layout
+
+## 결론
+
+백엔드의 모든 JSON API는 `/api/v1` 아래로 묶는다.
+
+FastAPI router 파일은 `app/core/adapters/inbound/` 바로 아래에 두고, 파일명과 APIRouter 인스턴스명 모두 `*_router` 형식을 사용한다.
+
+HTML 페이지 라우터는 두지 않는다. 웹 대시보드 화면은 Next.js `web-dashboard`가 담당하고, 백엔드는 JSON API만 제공한다.
+
+각 API surface가 해야 할 일과 endpoint별 책임은 `docs/api/backend-api-responsibilities.md`를 기준으로 한다.
+
+## Router Files
+
+```text
+app/core/adapters/inbound/
+├── api_v1_router.py
+├── auth_router.py
+├── mobile_router.py
+├── dashboard_router.py
+├── device_router.py
+├── dto/
+│   ├── auth_request.py
+│   ├── auth_response.py
+│   ├── dashboard_request.py
+│   ├── dashboard_response.py
+│   ├── mobile_request.py
+│   └── mobile_response.py
+└── mqtt_subscriber.py
+```
+
+## Prefixes
+
+| Router file | APIRouter variable | URL prefix | 역할 |
+| --- | --- | --- | --- |
+| `api_v1_router.py` | `api_v1_router` | `/api/v1` | v1 JSON API aggregate router |
+| `auth_router.py` | `auth_router` | `/auth` | 소셜 login-or-create, 초대코드, 토큰 갱신/폐기 |
+| `mobile_router.py` | `mobile_router` | `/mobile` | 매장 사용자용 모바일 앱 API |
+| `dashboard_router.py` | `dashboard_router` | `/dashboard` | Next.js 웹 대시보드가 호출하는 내부 운영 API |
+| `device_router.py` | `device_router` | `/devices` | 허브/디바이스 확인, 명령, MQTT/Postgres E2E 확인 API. 실제 구현/확장은 은수 담당 |
+
+`api_v1_router.py`가 나머지 router를 include하므로 최종 URL은 다음과 같다.
+
+```text
+/api/v1/auth/*
+/api/v1/mobile/*
+/api/v1/dashboard/*
+/api/v1/devices/*
+```
+
+## Naming Rules
+
+- Router module filename은 `*_router.py`로 끝낸다.
+- APIRouter 인스턴스는 generic `router`가 아니라 명시적인 이름을 쓴다.
+- Request/Response DTO는 팀 컨벤션에 따라 inbound 계층의 `dto/` 하위에 두고, `*_request.py`, `*_response.py`로 분리한다.
+- URL resource 이름은 복수형을 기본으로 쓴다.
+- URL에는 동사를 넣지 않고 리소스/클라이언트 surface를 기준으로 나눈다.
+
+예:
+
+```python
+from fastapi import APIRouter
+
+device_router = APIRouter(prefix="/devices", tags=["devices"])
+```
+
+## Client Boundaries
+
+API surface는 클라이언트 단위로 분리한다.
+
+| Client | Prefix | 원칙 |
+| --- | --- | --- |
+| Mobile app | `/api/v1/mobile/*` | 매장 사용자에게 보여도 되는 데이터만 반환한다. Home처럼 화면 단위 aggregate 응답을 허용한다. |
+| Web dashboard | `/api/v1/dashboard/*` | Next.js 대시보드가 호출하는 내부 운영/디버깅 API다. 센서 로그, 명령 로그, ACK 상태처럼 더 자세한 데이터를 반환할 수 있다. |
+| Device/runtime | `/api/v1/devices/*` | 허브/디바이스 통신 확인, 명령 발행, E2E smoke 용도다. 모바일/대시보드 화면 계약과 섞지 않는다. |
+| Auth | `/api/v1/auth/*` | 소셜 login-or-create와 토큰 생명주기를 담당한다. |
+
+비즈니스 로직, domain service, repository는 클라이언트별 router가 공유할 수 있다. 하지만 response DTO와 API endpoint는 클라이언트별로 분리한다.
+
+## Response Envelope
+
+백엔드 API 응답은 `app/common/response.py`의 숫자 status envelope을 source of truth로 한다.
+
+```json
+{
+  "status": 200,
+  "data": {},
+  "message": null
+}
+```
+
+모바일 앱이나 웹 대시보드의 오래된 문서가 `status: "success"` / `error` shape을 쓰더라도, 백엔드 구현은 이 envelope을 기준으로 하고 프론트 문서를 맞춘다.
+
+## Current Implemented Routes
+
+현재 실제 endpoint가 구현된 router는 `device_router.py`다.
+
+```text
+GET  /api/v1/devices/reports
+POST /api/v1/devices/hubs/{hub_id}/command
+POST /api/v1/devices/hubs/{hub_id}/status
+GET  /api/v1/devices/hubs/{hub_id}/commands
+POST /api/v1/devices/hubs/{hub_id}/test
+```
+
+`auth_router.py`는 endpoint skeleton이 등록되어 있으며 현재는 공통 `AppException(AuthErrorCode.AUTH_NOT_IMPLEMENTED)`로 501을 반환한다.
+
+```text
+POST /api/v1/auth/social-login
+POST /api/v1/auth/join-store
+POST /api/v1/auth/refresh
+POST /api/v1/auth/logout
+GET  /api/v1/auth/me
+```
+
+`mobile_router.py`, `dashboard_router.py`는 endpoint skeleton이 등록되어 있으며 현재는 공통 not implemented error로 501을 반환한다.
+
+Dashboard skeleton:
+
+```text
+GET  /api/v1/dashboard/stores
+GET  /api/v1/dashboard/stores/{store_id}
+GET  /api/v1/dashboard/stores/{store_id}/readings
+GET  /api/v1/dashboard/stores/{store_id}/commands
+POST /api/v1/dashboard/stores/{store_id}/commands
+GET  /api/v1/dashboard/stores/{store_id}/savings-estimate
+```

@@ -73,6 +73,10 @@
 Table constraints:
 
 - `unique(oauth_provider, oauth_subject)` 확정
+- Dashboard admin 선등록 row는 `oauth_provider = 'google'`, `oauth_subject = 'pending:<email>'`, `is_platform_admin = true`, `status = 'active'`를 사용한다.
+- Supabase Google OAuth 첫 로그인 후 verified email이 pending row와 일치하면 같은 transaction에서 `oauth_subject`를 실제 Supabase `sub`로 갱신한다.
+- `oauth_provider = 'admin'` 같은 synthetic provider 값은 쓰지 않는다.
+- `email` unique constraint가 없으므로 같은 email의 active pending admin row가 2개 이상 생기지 않도록 seed/manual SQL runbook에서 관리한다.
 
 ### stores
 

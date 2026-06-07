@@ -3,7 +3,7 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from common.config import Settings
+from app.common.config import Settings
 
 config = context.config
 

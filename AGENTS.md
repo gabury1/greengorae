@@ -5,36 +5,58 @@
 ## 레포 구조
 ```
 tempio-server/
-├── main.py              <- Composition root + lifespan DI
-├── config.py            <- Settings (env prefix: TEMPIO_)
-├── constants.py         <- 공용 상수
-├── dependencies.py      <- FastAPI Depends() providers
-├── requirements.txt
+├── app/
+│   ├── main.py          <- Composition root + lifespan DI
+│   ├── common/          <- 앱 전역 지원 코드 (도메인 규칙이 아님)
+│   │   ├── config.py    <- Settings (env prefix: TEMPIO_)
+│   │   ├── constants.py <- MQTT topic 등 여러 모듈에서 공유하는 상수
+│   │   ├── dependencies.py <- FastAPI Depends() provider
+│   │   ├── response.py  <- JSON 응답 envelope helper
+│   │   └── error/       <- 공통 예외, 에러 코드, FastAPI exception handlers
+│   └── core/            <- Tempio 핵심 기능 (hexagonal core)
+│       ├── domain/      <- 도메인 모델과 핵심 서비스
+│       ├── application/ <- 유스케이스 orchestration
+│       │   └── auth/    <- 인증/매장 연결 usecase
+│       ├── ports/       <- core가 외부에 요구하는 인터페이스
+│       └── adapters/    <- 외부 기술 연결 구현체
+│           ├── inbound/ <- HTTP/MQTT처럼 앱 안으로 들어오는 입력
+│           │   ├── api_v1_router.py
+│           │   ├── auth_router.py
+│           │   ├── mobile_router.py
+│           │   ├── dashboard_router.py
+│           │   ├── device_router.py
+│           │   └── dto/       <- HTTP Request/Response DTO
+│           └── outbound/ <- Postgres 저장, MQTT 발행처럼 앱 밖으로 나가는 출력
+├── migrations/          <- Alembic migrations
+├── scripts/
+│   └── db_schema_smoke.py <- DB schema smoke test
+├── tests/               <- pytest 테스트
+├── pyproject.toml
+├── alembic.ini
 ├── Dockerfile
-├── domain/
-│   ├── models.py        <- Pydantic models (HubReport, Command 등)
-│   └── services.py      <- SensorService (비즈니스 로직)
-├── ports/
-│   ├── repository.py    <- SensorRepository ABC
-│   └── message_broker.py <- CommandPublisher ABC
-├── adapters/
-│   ├── inbound/
-│   │   ├── http_routes.py    <- FastAPI router (대시보드, API)
-│   │   └── mqtt_subscriber.py <- MQTT report 수신
-│   └── outbound/
-│       ├── sqlite_repo.py    <- SQLite + WAL
-│       └── mqtt_publisher.py <- MQTT command 발행
-├── templates/
-│   └── dashboard.html
-└── infra/
-    ├── docker-compose.yml    <- Mosquitto + FastAPI 서버
-    └── mosquitto/config/
-        └── mosquitto.conf    <- TCP 1883 + WebSocket 9001
+├── compose.yaml         <- 전체 로컬 런타임 스택 (Postgres + Mosquitto + FastAPI)
+├── infra/
+│   └── mosquitto/config/mosquitto.conf <- Mosquitto broker 설정
+└── docs/
 ```
 
 ## 아키텍처
 
 헥사고날 아키텍처 (Ports & Adapters).
+
+### 폴더 역할
+
+- `app/main.py`: composition root. Settings, repository, publisher, subscriber, service, usecase를 조립하고 FastAPI router를 등록한다.
+- `app/common`: 핵심 비즈니스 규칙이 아니라 앱 전체에서 재사용되는 지원 코드다. `response.py`는 API 응답을 `{"status": 200, "data": ..., "message": null}` 형태로 감싸는 helper다.
+- `app/core/domain`: Tempio 도메인의 모델과 핵심 서비스다. 외부 기술 이름(Postgres, MQTT, FastAPI)에 직접 기대지 않는 쪽을 목표로 한다.
+- `app/core/application`: 특정 사용자/시스템 동작을 묶는 usecase 계층이다. 여러 도메인 서비스나 포트를 조합하는 orchestration을 둔다.
+- `app/core/ports`: core가 외부 기능을 쓰기 위해 기대하는 인터페이스다. 예: 저장소, 메시지 발행자. 구현체가 아니라 "이런 기능이 필요하다"는 계약이다.
+- `app/core/adapters/inbound`: 외부 입력을 앱 내부 호출로 바꾸는 어댑터다. FastAPI router, MQTT subscriber가 여기에 해당한다. 모든 JSON API는 `api_v1_router.py`를 통해 `/api/v1` 아래로 묶는다.
+- `app/core/adapters/outbound`: 앱 내부 호출을 외부 기술 호출로 바꾸는 어댑터다. Postgres 저장소 구현, MQTT command publisher가 여기에 해당한다.
+- `docs/api/backend-api-routing.md`: FastAPI router 파일명, APIRouter 인스턴스명, URL prefix, response envelope의 source of truth다.
+- `docs/api/backend-api-responsibilities.md`: `/auth`, `/mobile`, `/dashboard`, `/devices` API가 각각 해야 할 일과 endpoint별 책임의 source of truth다.
+- `compose.yaml`: 앱 내부 계층이 아니라 로컬 실행용 전체 런타임 스택 정의다. Docker Compose의 기본 탐색 파일로 레포 루트에 둔다.
+- `infra/`: Compose가 참조하는 외부 인프라 설정 파일을 둔다. 현재는 Mosquitto broker 설정만 포함한다.
 
 ```
 FastAPI ←─ MQTT ─→ Mosquitto 브로커 ←─ MQTT over WSS ─→ 허브(ESP32)
@@ -45,11 +67,15 @@ FastAPI ←─ MQTT ─→ Mosquitto 브로커 ←─ MQTT over WSS ─→ 허�
 
 ```bash
 # 직접 실행
-uvicorn main:app --host 0.0.0.0 --port 8000
+uv run alembic upgrade head
+uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
 
-# Docker Compose (Mosquitto + 서버 함께)
-cd infra && docker compose up -d
+# Docker Compose (Postgres + Mosquitto + 서버 함께)
+make up
 ```
+
+Docker Compose의 Postgres host port 기본값은 `5432`다. 로컬 직접 실행 기본값
+`postgresql+psycopg://tempio:tempio@localhost:5432/tempio`와 맞추기 위한 설정이다.
 
 ## Cloudflare 터널
 | 도메인 | 대상 | 용도 |
@@ -61,7 +87,19 @@ cd infra && docker compose up -d
 
 API 인증은 `X-API-Key` 헤더 + `hmac.compare_digest` 검증 방식.
 
+## 테스트 위치
+
+테스트 코드는 루트의 `tests/`에 둔다. `app/` 안에는 제품 코드만 둔다.
+
+권장 배치:
+- `tests/unit/`: domain service, application/usecase 단위 테스트
+- `tests/integration/`: Postgres repository, MQTT adapter, FastAPI route 통합 테스트
+- `tests/conftest.py`: pytest fixture, FastAPI dependency override, test settings
+
+헥사고날 기준으로 core 테스트는 fake/in-memory port 구현을 써서 외부 DB/MQTT 없이 돌리고,
+adapter 테스트만 실제 Postgres/MQTT 또는 테스트 컨테이너에 붙인다.
+
 ## 작업 시 주의
-- 환경변수 prefix는 `TEMPIO_` (config.py의 Settings 참조)
+- 환경변수 prefix는 `TEMPIO_` (`app/common/config.py`의 Settings 참조)
 - `.env`에 시크릿 포함 — 커밋 금지
 - 펌웨어 레포: [T-Gates/tempio](https://github.com/T-Gates/tempio)

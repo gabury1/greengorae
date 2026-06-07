@@ -6,9 +6,9 @@ import sys
 
 from sqlalchemy import create_engine, inspect, text
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "code"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from common.config import Settings
+from app.common.config import Settings
 
 
 EXPECTED_TABLES = {

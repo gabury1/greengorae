@@ -1,0 +1,53 @@
+name: tempio
+
+services:
+  postgres:
+    image: timescale/timescaledb:latest-pg15
+    container_name: tempio-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tempio}
+      POSTGRES_USER: ${POSTGRES_USER:-tempio}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tempio}
+    ports:
+      - "${POSTGRES_HOST_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: tempio-mosquitto
+    restart: unless-stopped
+    ports:
+      - "${MQTT_HOST_PORT:-1883}:1883"
+      - "${MQTT_WS_HOST_PORT:-9001}:9001"
+    volumes:
+      - ./infra/mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-data:/mosquitto/data
+
+  server:
+    build:
+      context: .
+    container_name: tempio-server
+    restart: unless-stopped
+    ports:
+      - "${TEMPIO_HTTP_HOST_PORT:-8000}:8000"
+    environment:
+      TEMPIO_MQTT_BROKER_HOST: mosquitto
+      TEMPIO_MQTT_BROKER_PORT: 1883
+      TEMPIO_DATABASE_URL: ${TEMPIO_DATABASE_URL:-postgresql+psycopg://tempio:tempio@postgres:5432/tempio}
+      TEMPIO_API_KEY: ${TEMPIO_API_KEY:-}
+    depends_on:
+      mosquitto:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+
+volumes:
+  mosquitto-data:
+  postgres-data:

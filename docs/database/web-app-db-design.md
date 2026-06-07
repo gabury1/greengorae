@@ -103,6 +103,10 @@ Constraints:
 - `is_platform_admin = true`는 서비스 운영자 권한이다. 매장 owner/manager와 같은 뜻이 아니다.
 - 매장 내 권한은 `memberships.store_role`로만 판단한다.
 - `members.role`은 두지 않는다. 플랫폼 권한, 매장 권한, 결제 책임을 한 필드에 섞지 않기 위해서다.
+- 대시보드 admin 선등록 row는 `oauth_provider = 'google'`, `oauth_subject = 'pending:<email>'`, `is_platform_admin = true`, `status = 'active'`로 둔다.
+- 첫 Supabase Google OAuth 로그인 때 verified email이 pending admin row와 일치하면 같은 transaction에서 `oauth_subject`를 실제 Supabase `sub`로 갱신한다.
+- `oauth_provider = 'admin'` 같은 synthetic provider는 쓰지 않는다. provider/subject는 실제 OAuth identity 의미를 유지한다.
+- DB에는 email unique가 없으므로 운영 seed/runbook은 같은 email의 active pending admin row를 1개만 만들도록 관리한다.
 
 ### stores
 
@@ -594,7 +598,7 @@ Constraints:
 
 MVP에서는 별도 `control_events` 테이블 없이 recent events API를 시작할 수 있다.
 
-앱의 `GET /api/v1/app/recent-events` 응답은 원천 테이블을 그대로 노출하지 않고, API service layer에서 user-facing `RecentEvent` read model로 파생 생성한다.
+앱의 `GET /api/v1/mobile/recent-events` 응답은 원천 테이블을 그대로 노출하지 않고, API service layer에서 user-facing `RecentEvent` read model로 파생 생성한다.
 
 ### Event source candidates
 
@@ -716,12 +720,29 @@ API 응답 직전에는 source별 row를 다음 형태로 맞춘다.
 | Store role | mobile DB 문서는 `owner/manager/staff` | 현재 DB는 `owner/manager/staff/viewer` |
 | Invite uses | mobile 문서는 `max_uses`, `used_count`, `status` | 현재 DB는 일회용 `used_at`, `revoked_at`, `expires_at` |
 | Invite issuer | mobile 문서는 owner/manager staff invite 가능성을 언급 | 현재 정책은 platform admin만 초대 생성 |
-| Dashboard auth | web dashboard 문서는 Supabase Auth + Google OAuth + email allowlist | 현재 DB는 `is_platform_admin` 기반 운영자 모델 |
+| Dashboard auth | web dashboard 문서는 Supabase Auth + Google OAuth + email allowlist | 현재 결정은 Supabase Google OAuth + `members.is_platform_admin` 기반 운영자 모델. 첫 로그인 전 admin email을 pending row로 seed하고 첫 로그인 때 실제 Supabase `sub`로 바인딩 |
 | Command table | sibling 문서는 `control_commands` 표현을 사용 | 현재 DB는 tempio 프로토콜 기준 `device_commands` |
 | Zone/AC profile | mobile approved draft는 zone/AC tile을 강조 | `1 AC = 1 zone`은 강제하지 않음. MVP는 `aircons.name`, `aircons.install_location`, `nodes.name`으로 표시 |
 | Legacy PIN flow | approved mobile auth draft에는 PIN setup/login이 남아 있음 | 최신 MVP는 소셜 로그인 + invite code로 덮어씀. PIN credential은 구현하지 않음 |
 
 이 항목들은 DB 설계가 틀렸다는 뜻이 아니라, 기존 앱/대시보드 문서를 새 정책에 맞춰 수정하거나 후속 테이블을 추가해야 한다는 뜻이다.
+
+### Dashboard admin auth decision
+
+대시보드 admin 권한은 별도 `dashboard_admins` 테이블이나 env allowlist가 아니라 기존 `members.is_platform_admin`으로 판단한다.
+
+구현 흐름:
+
+- 운영자가 DB seed/manual SQL로 admin email row를 미리 만든다.
+- 선등록 row는 `oauth_provider = 'google'`, `oauth_subject = 'pending:<email>'`, `is_platform_admin = true`, `status = 'active'`를 가진다.
+- 대시보드는 Supabase Auth + Google OAuth로 로그인한다.
+- FastAPI는 전달받은 Supabase access token의 JWT signature, issuer, audience, expiry를 검증한다.
+- FastAPI는 token claim의 verified email과 Supabase `sub`를 읽는다.
+- 먼저 `oauth_provider = 'google'`, `oauth_subject = <supabase_sub>`, `is_platform_admin = true`, `status = 'active'`인 member를 찾는다.
+- 없으면 같은 email의 pending admin row를 찾고, 같은 transaction에서 `oauth_subject`를 실제 Supabase `sub`로 갱신한다.
+- 이후 로그인부터는 email이 아니라 실제 `oauth_provider + oauth_subject` 조합으로 admin member를 찾는다.
+- pending row가 없거나 `is_platform_admin = false`이거나 `status != 'active'`이면 403을 반환한다.
+- dashboard command mutation은 인증된 `members.id`를 `dashboard_ac_control_requests.member_id`와 `device_commands.member_id`에 기록한다.
 
 ### 현재 설계가 담지 않는 것
 
@@ -734,14 +755,13 @@ API 응답 직전에는 source별 row를 다음 형태로 맞춘다.
 | 절감 추정 저장형 입력/결과 | `store_energy_assumptions`, `savings_estimates`, `savings_events` | 현재 DB로 계산형 추정은 가능. 숫자 재현성, 감사, 근거 이벤트 고정이 필요해질 때 저장형 테이블 추가 |
 | 실측 전력량 확장 | `energy_meters`, `energy_readings` | Runwise research의 파일럿/제품 단계 |
 | 대시보드 명령 보안 감사 확장 | `dashboard_ac_control_requests` 감사 필드 또는 별도 audit table | MVP는 누가/어디/어떤 에어컨/payload/created_at만 저장. IP, user agent, request id는 파일럿 전 보강 |
-| dashboard allowlist | env, Supabase, or `dashboard_allowed_members` | web-dashboard 보안 문서의 allowlist 요구 |
+| dashboard auth audit 확장 | `dashboard_ac_control_requests` 감사 필드 또는 별도 audit table | 현재 admin 권한은 `members.is_platform_admin`으로 해결. IP, user agent, request id, email snapshot은 파일럿 전 보강 |
 
 ## Follow-up Decisions
 
 현재 병합 초안 이후 결정해야 할 항목:
 
 - mobile 문서의 `user_accounts`/`social_identities` 분리안을 유지할지, 현재 `members` 단일 테이블로 앱 문서를 갱신할지
-- web dashboard의 Supabase Auth allowlist를 `members.is_platform_admin`과 어떻게 연결할지
 - staff invite를 platform admin만 만들게 둘지, owner/manager가 만들 수 있게 확장할지
 - `viewer` role을 모바일/대시보드 문서에도 반영할지
 - business hours를 `stores.business_hours` JSONB로 유지할지, 정책/절감 계산 때문에 별도 테이블로 분리할지
