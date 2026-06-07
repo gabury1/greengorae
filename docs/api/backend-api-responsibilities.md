@@ -32,6 +32,8 @@
 
 역할: 사용자 인증, 매장 연결, 토큰 갱신/폐기를 담당한다.
 
+Auth API의 태스크별 목표/완료 기준, port 계약, token 정책, 다른 mobile/dashboard 태스크 대기 조건은 `docs/api/auth-api-task-plan.md`를 구현 기준으로 둔다. 이 문서는 API surface별 책임을 설명하고, 세부 구현 순서는 해당 문서에서 관리한다.
+
 Auth API는 mobile/dashboard가 공통으로 사용할 수 있다. 단, MVP 초기에는 모바일 매장 사용자 인증을 먼저 구현한다.
 
 현재 단계에서는 endpoint skeleton과 Request/Response DTO만 만든다. 실제 provider 검증, JWT 발급, DB 조회/저장은 다음 단계에서 붙인다.
@@ -350,11 +352,11 @@ Home 탭에 필요한 현재 매장 상태를 한 번에 반환한다.
 - 자동제어 적용은 어떤 설정을 넣었는지, 몇 도로 설정했는지 보여준다. 예: `자동제어가 냉방 25도로 설정`.
 - 목표 온도 변경은 몇 도로 설정했는지 보여준다. 예: `목표 온도 24~27도로 설정`.
 - cursor pagination 또는 limit 기반 pagination을 제공한다. MVP 기본은 `limit=20`, 최대 `50`.
-- `comfort_feedback`, `device_commands`, `control_decisions` projection 세부 규칙은 `docs/api/mobile-api-implementation-plan.md`의 Recent Events section을 따른다.
+- `comfort_feedback`, `device_commands`, settings update event projection 세부 규칙은 `docs/api/mobile-api-implementation-plan.md`의 Recent Events section을 따른다.
 
 데이터 출처:
 
-- `control_decisions`
+- `control_decisions`는 `device_commands.decision_id`를 통해 자동제어 여부를 보조 판단할 때만 사용하고, recent event source로 직접 노출하지 않는다.
 - `device_commands`
 - `comfort_feedback`
 - settings update event storage
@@ -465,6 +467,8 @@ Endpoint별 책임:
 - `GET /api/v1/dashboard/stores/{store_id}/commands`: store에 연결된 `device_commands`와 ACK 상태를 반환한다. 1차 구현에서는 `limit`만 적용하고 `next_cursor = null`을 반환한다.
 - `GET /api/v1/dashboard/stores/{store_id}/savings-estimate`: ACK 된 자동제어 판단의 `reasoning.avoided_runtime_min`과 `aircons.rated_kw`를 기준으로 절감 추정을 반환한다. 실측 전력량계가 없으므로 `is_metered = false`다.
 - `POST /api/v1/dashboard/stores/{store_id}/commands`: 대시보드 수동 제어 요청을 `dashboard_ac_control_requests`에 기록하고, 실제 장치 명령을 `device_commands`에 기록한 뒤 MQTT publish를 요청한다.
+- Manual control request target은 `aircon_id` 기준으로 받는다. backend가 해당 aircon이 store에 속하는지 확인한 뒤 연결된 IR node 또는 hub command target을 찾는다.
+- MQTT publish 실패 시에도 `dashboard_ac_control_requests` row와 `device_commands(status='FAILED')` row를 남긴다.
 
 Savings estimate 기준:
 
@@ -479,6 +483,7 @@ Savings estimate 기준:
 다른 태스크 대기 조건:
 
 - Auth 태스크가 dashboard admin 인증 dependency를 아직 만들지 않았으면 dashboard mutation은 auth 구현을 직접 만들지 않는다.
+- Dashboard read-only endpoint는 auth dependency가 준비되지 않았다는 이유만으로 구현을 대기하지 않는다. production route 보호 연결은 auth task 완료 후 붙인다.
 - 자동제어 태스크가 `control_decisions.reasoning.avoided_runtime_min`을 아직 저장하지 않으면 savings API가 절감 시간을 직접 만들지 않는다.
 - Device/MQTT 태스크가 publisher 또는 ACK 처리 계약을 아직 만들지 않았으면 manual control이 임의 MQTT 계약을 만들지 않는다.
 - Mobile 태스크가 user-facing projection을 아직 만들지 않았으면 dashboard 태스크가 mobile DTO나 mobile event projection을 만들지 않는다.
