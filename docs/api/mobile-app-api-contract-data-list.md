@@ -237,18 +237,19 @@ Response data:
   "automation": {
     "status": "running",
     "label": "자동제어 중",
-    "active_pause_request": null
+    "pause_reflected_at": null
   },
   "sensor_status": {
     "temperature_c": 25.1,
     "humidity_percent": 48.0,
     "last_sensor_seen_at": "2026-06-02T20:10:00+09:00"
   },
-  "summary": {
-    "comfort_status": "comfortable",
-    "alert_count": 0,
-    "last_successful_control_at": "2026-06-02T19:42:00+09:00",
+  "comfort": {
+    "status": "comfortable",
     "message": "쾌적함을 유지하며 운영 중입니다"
+  },
+  "control": {
+    "last_applied_at": "2026-06-02T19:42:00+09:00"
   },
   "freshness": {
     "status": "fresh",
@@ -281,7 +282,6 @@ Data source:
 - `sensor_readings`
 - `control_policies`
 - `device_commands`
-- `control_decisions`
 - `comfort_feedback`
 
 Freshness:
@@ -291,7 +291,34 @@ Freshness:
 | `fresh` | 마지막 센서 수신 5분 이내 |
 | `delayed` | 5분 초과 15분 이내 |
 | `stale` | 15분 초과 |
-| `offline` | 앱이 API에 도달하지 못함 |
+| `no_data` | 센서값 없음 |
+
+`offline`은 앱 네트워크 상태라 API 응답 값으로 사용하지 않는다.
+
+Comfort:
+
+`comfort.status`는 최신 실내 온도와 active control policy의 목표 온도 범위로 계산한다.
+
+| status | 기준 |
+| --- | --- |
+| `comfortable` | `min_c <= temperature_c <= max_c` |
+| `warm` | `temperature_c > max_c` |
+| `cold` | `temperature_c < min_c` |
+| `unknown` | 최신 온도 또는 active policy 없음 |
+
+습도는 Home에 표시하지만 MVP comfort 계산에는 사용하지 않는다.
+
+Quick alert:
+
+`quick_alert`는 Home에 보여줄 가장 중요한 알림 하나만 반환한다. 알림이 없으면 null이다.
+
+우선순위:
+
+1. `freshness.status = no_data`
+2. `freshness.status = stale`
+3. `automation.status = paused`
+4. `comfort.status = warm`
+5. `comfort.status = cold`
 
 Savings:
 

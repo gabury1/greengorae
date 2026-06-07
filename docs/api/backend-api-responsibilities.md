@@ -270,7 +270,7 @@ Response data:
 
 Mobile API는 사용자에게 raw command id, raw ACK, 내부 제어 판단 로그, 디바이스 디버그 정보를 그대로 노출하지 않는다. 화면에 필요한 user-facing read model로 조립해서 반환한다.
 
-Mobile API의 endpoint별 request/response shape, validation rule, projection rule, 테스트 기준은 `docs/api/mobile-api-implementation-plan.md`를 구현 기준으로 둔다. 이 문서는 API surface별 책임을 설명하고, 세부 구현 순서는 해당 문서에서 관리한다.
+Mobile API의 endpoint별 request/response shape, validation rule, projection rule, 테스트 기준은 `docs/api/mobile-api-implementation-plan.md`를 구현 기준으로 둔다. Mobile 태스크의 목표/완료 기준과 auth/dashboard/device 태스크 경계는 `docs/api/mobile-api-task-plan.md`를 따른다. 이 문서는 API surface별 책임을 설명하고, 세부 구현 순서는 해당 문서에서 관리한다.
 
 Mobile API는 auth 구현이 다음 세션 계약을 제공한다고 가정한다. Mobile 라우터와 usecase는 token parsing, JWT 검증, member/membership 조회를 직접 구현하지 않고 `CurrentSession`만 입력으로 받는다.
 
@@ -291,9 +291,17 @@ Home 탭에 필요한 현재 매장 상태를 한 번에 반환한다.
 
 - access token에서 member와 active membership을 해석한다.
 - member가 접근 가능한 store만 조회한다.
-- 매장 이름, 자동제어 상태, 최신 온도/습도, freshness, 오늘 요약, 절감 추정을 조립한다.
+- 매장 이름, 자동제어 상태, 최신 온도/습도, freshness, comfort, control, 절감 추정, quick alert를 조립한다.
 - Home 센서는 온도와 습도만 고정 반환한다.
+- `summary` 묶음은 쓰지 않고, 역할이 명확한 `comfort`, `control` object로 나눈다.
+- `comfort.status`는 최신 실내 온도와 active control policy의 목표 온도 범위로 계산한다.
+- `automation.status`는 `running`, `paused`, `inactive`, `unknown`만 사용한다.
+- `paused`는 `pause` 요청이 Home 상태에 반영됐다는 뜻이며, 실제 제어 엔진이 영구 정지했다는 뜻으로 과장하지 않는다.
+- `freshness.status`는 `fresh`, `delayed`, `stale`, `no_data`만 사용한다. `offline`은 앱 네트워크 상태라 API 응답값으로 쓰지 않는다.
+- `control.last_applied_at`은 최신 `device_commands.status = ACKED` 시각으로 잡는다.
 - 절감 추정은 실측처럼 표현하지 않고 `estimated_kwh`, `confidence`, `is_metered: false`를 함께 반환한다.
+- 절감 근거가 부족하면 `estimated_kwh = null`, `confidence = "insufficient_data"`, `is_metered = false`로 반환한다.
+- `quick_alert`는 Home에 보여줄 가장 중요한 알림 하나만 반환하고, 없으면 null이다.
 - 세부 상태값과 edge case는 `docs/api/mobile-api-implementation-plan.md`의 Home section을 따른다.
 
 데이터 출처:
@@ -303,9 +311,7 @@ Home 탭에 필요한 현재 매장 상태를 한 번에 반환한다.
 - `aircons`
 - `nodes`
 - `sensor_readings`
-- `device_status_logs`
 - `control_policies`
-- `control_decisions`
 - `device_commands`
 - `comfort_feedback`
 
@@ -409,232 +415,73 @@ Home 탭에 필요한 현재 매장 상태를 한 번에 반환한다.
 
 Dashboard API는 모바일보다 더 자세한 디바이스 상태, 센서 로그, 명령 로그, ACK 상태를 반환할 수 있다. 단, 이 API도 백엔드 JSON API이므로 Next.js 화면 렌더링 자체는 담당하지 않는다.
 
-Dashboard DTO는 팀 컨벤션에 따라 `app/core/adapters/inbound/dto/dashboard_request.py`, `app/core/adapters/inbound/dto/dashboard_response.py`에 분리한다.
+Dashboard API의 endpoint별 request/response shape, validation rule, projection rule, 테스트 기준, 다른 태스크 대기 조건은 `docs/api/dashboard-api-implementation-plan.md`를 구현 기준으로 둔다. 이 문서는 API surface별 책임을 설명하고, 세부 구현 순서는 해당 문서에서 관리한다.
 
-Dashboard usecase는 `app/core/application/dashboard/` 아래에 둔다.
+Dashboard API endpoints:
 
 ```text
-app/core/application/dashboard/get_store_lists_usecase.py
-app/core/application/dashboard/get_store_detail_usecase.py
-app/core/application/dashboard/get_sensor_reading_logs_usecase.py
-app/core/application/dashboard/get_commands_logs_usecase.py
-app/core/application/dashboard/manual_control_usecase.py
-app/core/application/dashboard/get_savings_estimate_usecase.py
+GET  /api/v1/dashboard/stores
+GET  /api/v1/dashboard/stores/{store_id}
+GET  /api/v1/dashboard/stores/{store_id}/readings
+GET  /api/v1/dashboard/stores/{store_id}/commands
+POST /api/v1/dashboard/stores/{store_id}/commands
+GET  /api/v1/dashboard/stores/{store_id}/savings-estimate
 ```
 
-`get_store_lists_usecase.py`는 DB의 `stores`, `hubs`, `nodes` 기준으로 매장 목록과 장비 online count를 반환한다. `get_store_detail_usecase.py`는 `stores`, `aircons`, `hubs`, `nodes`, store 기본 `control_policies` 기준으로 매장 상세를 반환한다. `get_sensor_reading_logs_usecase.py`는 `sensor_readings` 기준으로 매장 센서 로그를 반환한다. `get_commands_logs_usecase.py`는 `device_commands` 기준으로 매장 명령 로그를 반환한다. `manual_control_usecase.py`, `get_savings_estimate_usecase.py`는 아직 실제 구현 대신 `AppException(DashboardErrorCode.DASHBOARD_NOT_IMPLEMENTED)`를 발생시킨다. Router는 FastAPI Request DTO와 path/query parameter를 받고 `Depends()` provider로 주입된 usecase를 호출하지만, application 계층은 FastAPI나 inbound DTO에 직접 의존하지 않는다.
+Dashboard API의 공통 경계:
 
-### Dashboard auth and data source
+- Dashboard DTO는 `app/core/adapters/inbound/dto/dashboard_request.py`, `app/core/adapters/inbound/dto/dashboard_response.py`에 분리한다.
+- Dashboard usecase는 `app/core/application/dashboard/` 아래에 둔다.
+- Router는 FastAPI Request DTO와 path/query parameter를 받고 `Depends()` provider로 주입된 usecase를 호출한다.
+- Application 계층은 FastAPI나 inbound DTO에 직접 의존하지 않는다.
+- Auth, Mobile, Device/MQTT, 자동제어 태스크에서 아직 만들지 않은 기능은 dashboard task에서 임의 구현하지 않고 `docs/api/dashboard-api-implementation-plan.md`의 대기 조건을 따른다.
 
-대시보드 접근 제어는 `../web-dashboard/docs/security/web-dashboard-security-plan.md`를 기준으로 한다.
-
-적용 원칙:
+Dashboard auth and data source:
 
 - Edge 계층에서 IP allowlist를 적용한다. 우선순위는 Cloudflare Access 또는 Vercel Trusted IPs/WAF다.
 - Next.js 대시보드는 Supabase Auth + Google OAuth로 로그인한다.
 - `/api/dashboard/*` route handler는 로그인 세션을 확인한 뒤 Supabase access token을 FastAPI `/api/v1/dashboard/*`로 전달한다.
 - FastAPI dashboard API는 전달받은 Supabase JWT를 직접 검증하고, 현재 DB의 `members.is_platform_admin = true`인 active member만 dashboard admin으로 허용한다.
 - 별도 `dashboard_admins` 테이블이나 `DASHBOARD_ALLOWED_EMAILS` env allowlist는 두지 않는다.
-- 대시보드에서 제어 명령을 발행하면 인증된 `members.id`를 명령 요청 로그에 남긴다.
-
-FastAPI 인증 구현 기준:
-
-- Dashboard request는 `Authorization: Bearer <supabase_access_token>`을 사용한다.
-- FastAPI는 Supabase project의 JWT issuer, audience, expiry를 검증한다.
-- Supabase 프로젝트가 asymmetric JWT signing key를 쓰면 `https://<project-ref>.supabase.co/auth/v1/.well-known/jwks.json`의 JWKS로 signature를 검증한다.
-- Supabase 프로젝트가 HS256 shared secret signing key를 쓰면 `/auth/v1/user` 서버 검증 또는 별도 JWT secret 검증 정책을 명확히 정한 뒤 구현한다.
-- FastAPI는 token claim의 `sub`와 `email`을 읽는다. `email`은 Supabase/Google에서 verified 된 값이어야 한다.
-- 기존 admin row 조회는 `oauth_provider='google'`, `oauth_subject=<supabase_sub>`, `is_platform_admin=true`, `status='active'` 기준으로 한다.
-- 첫 로그인 전에는 우리가 DB에 admin email row를 미리 넣는다. 이 row는 `oauth_provider='google'`, `oauth_subject='pending:<email>'`, `is_platform_admin=true`, `status='active'`를 가진다.
-- 실제 Supabase Google OAuth 로그인 후 기존 subject row가 없으면 같은 email의 pending admin row를 찾고, 같은 transaction에서 `oauth_subject`를 실제 Supabase `sub`로 갱신한다.
-- pending row도 없거나, `is_platform_admin=false`이거나, `status!='active'`이면 403을 반환한다.
-- synthetic provider 값인 `oauth_provider='admin'`은 쓰지 않는다. OAuth provider/subject는 실제 OAuth identity 의미를 유지한다.
-- 인증된 dashboard member의 `members.id`는 command mutation에서 `dashboard_ac_control_requests.member_id`와 `device_commands.member_id`에 사용한다. 현재 MVP DB에는 `created_by_email`, IP, user agent, request id 컬럼이 없으므로 이 감사 필드는 파일럿 전 DB 보강 항목으로 둔다.
-
-참고:
-
-- Supabase JWT: https://supabase.com/docs/guides/auth/jwts
-- Supabase signing keys: https://supabase.com/docs/guides/auth/signing-keys
-- Supabase Python `get_claims`: https://supabase.com/docs/reference/python/auth-getclaims
-
-데이터 source of truth:
-
 - Dashboard API는 현재 구현된 MVP DB schema 기준으로 구현한다.
 - `runtime.sensor_reports`, `runtime.command_logs`는 디바이스 E2E 확인용이며 dashboard source of truth가 아니다.
-- 대시보드용 mock 데이터가 필요하면 DB seed로 `stores`, `aircons`, `hubs`, `nodes`, `sensor_readings`, `device_commands` 등에 넣는다.
-- 매장 데이터가 없으면 `GET /api/v1/dashboard/stores`는 빈 배열을 반환한다.
 
-### `GET /api/v1/dashboard/stores`
+현재 구현 상태:
 
-대시보드 매장 목록을 반환한다.
+| Endpoint | 상태 | 비고 |
+| --- | --- | --- |
+| `GET /api/v1/dashboard/stores` | 1차 구현됨 | `stores`, `hubs`, `aircons`, `nodes` 기반 |
+| `GET /api/v1/dashboard/stores/{store_id}` | 1차 구현됨 | store 상세, aircons, hubs, nodes, store 기본 policy |
+| `GET /api/v1/dashboard/stores/{store_id}/readings` | 1차 구현됨 | `sensor_readings`, `nodes`, `aircons` 기반 |
+| `GET /api/v1/dashboard/stores/{store_id}/commands` | 1차 구현됨 | `device_commands` 기반 |
+| `POST /api/v1/dashboard/stores/{store_id}/commands` | skeleton | auth/MQTT/command 기록 계약 확정 후 구현 |
+| `GET /api/v1/dashboard/stores/{store_id}/savings-estimate` | skeleton | 문서 확정 후 구현 |
 
-해야 할 일:
+Endpoint별 책임:
 
-- 매장 목록과 각 매장의 현재 상태 요약을 반환한다.
-- 1차 구현에서는 `stores`, `hubs`, `nodes` 기준 매장 기본정보와 장비 online count를 반환한다.
-- 최신 온도/습도 metric은 1차 구현 범위 밖이므로 `latest_metric = null`로 둔다.
-- hub/sensor/ir node 상태 요약을 반환한다.
-- 오늘 제어 횟수와 alert count는 1차 구현 범위 밖이므로 `0`으로 둔다.
+- `GET /api/v1/dashboard/stores`: 매장 목록과 장비 online count를 반환한다. 매장 데이터가 없으면 빈 배열을 반환한다.
+- `GET /api/v1/dashboard/stores/{store_id}`: 매장 상세, 에어컨 목록, 허브 목록, 노드 목록, store 기본 자동제어 정책을 반환한다. store_id가 없으면 404를 반환한다.
+- `GET /api/v1/dashboard/stores/{store_id}/readings`: store에 속한 `SENSOR_NODE`의 `sensor_readings`를 최신순으로 반환한다. 1차 구현에서는 `limit`만 적용하고 `next_cursor = null`을 반환한다.
+- `GET /api/v1/dashboard/stores/{store_id}/commands`: store에 연결된 `device_commands`와 ACK 상태를 반환한다. 1차 구현에서는 `limit`만 적용하고 `next_cursor = null`을 반환한다.
+- `GET /api/v1/dashboard/stores/{store_id}/savings-estimate`: ACK 된 자동제어 판단의 `reasoning.avoided_runtime_min`과 `aircons.rated_kw`를 기준으로 절감 추정을 반환한다. 실측 전력량계가 없으므로 `is_metered = false`다.
+- `POST /api/v1/dashboard/stores/{store_id}/commands`: 대시보드 수동 제어 요청을 `dashboard_ac_control_requests`에 기록하고, 실제 장치 명령을 `device_commands`에 기록한 뒤 MQTT publish를 요청한다.
 
-데이터 출처:
+Savings estimate 기준:
 
-- `stores`
-- `hubs`
-- `aircons`
-- `nodes`
-
-### `GET /api/v1/dashboard/stores/{store_id}`
-
-대시보드 매장 상세를 반환한다.
-
-해야 할 일:
-
-- 매장 기본 정보, 에어컨 목록, 허브 목록, 노드 목록, 자동제어 정책 요약을 반환한다.
-- 1차 구현에서는 store 기본 정책만 반환한다. 기준은 `control_policies.aircon_id is null`, `status = 'ACTIVE'`다.
-- 최신 센서값은 1차 구현 범위 밖이므로 `latest_metric = null`로 둔다.
-- store_id가 존재하지 않으면 404를 반환한다.
-
-데이터 출처:
-
-- `stores`
-- `aircons`
-- `hubs`
-- `nodes`
-- `sensor_readings`
-- `device_status_logs`
-- `control_policies`
-
-### `GET /api/v1/dashboard/stores/{store_id}/readings`
-
-매장 센서 로그를 반환한다.
-
-해야 할 일:
-
-- 최근 센서 수신값을 limit 기준으로 반환한다.
-- 온도/습도 외 metric이 추가되어도 metric object로 확장 가능하게 둔다.
-- MVP limit 기본값은 100, 최대 500으로 둔다.
-- 1차 구현에서는 `sensor_readings`를 `nodes`, `aircons`와 join해서 store에 속한 `SENSOR_NODE`의 값만 반환한다.
-- 정렬은 `measured_at desc, id desc` 기준이다.
-- 1차 구현에서는 `limit`만 적용하고 `next_cursor = null`을 반환한다.
-- store_id가 존재하지 않으면 404를 반환한다.
-
-데이터 출처:
-
-- `sensor_readings`
-- `nodes`
-- `aircons`
-
-### `GET /api/v1/dashboard/stores/{store_id}/commands`
-
-매장 제어 명령과 ACK 로그를 반환한다.
-
-해야 할 일:
-
-- 최근 명령 로그를 limit 기준으로 반환한다.
-- command status, sent_at, acked_at, failure reason을 반환한다.
-- MVP limit 기본값은 50, 최대 200으로 둔다.
-- 1차 구현에서는 `limit`만 적용하고 `next_cursor = null`을 반환한다.
-- store_id가 존재하지 않으면 404를 반환한다.
-
-데이터 출처:
-
-- `device_commands`
-- `aircons`
-- `nodes`
-- `hubs`
-- `control_decisions`
-
-### `POST /api/v1/dashboard/stores/{store_id}/commands`
-
-대시보드에서 수동 제어 명령을 발행한다.
-
-해야 할 일:
-
-- 요청자가 Supabase Auth + `members.is_platform_admin` 기준 내부 대시보드 권한이 있는지 확인한다.
-- target node가 해당 store에 속한 IR node인지 검증한다.
-- 의미 단위 AC control payload를 검증한다.
-- `dashboard_ac_control_requests`에 사람이 누른 조작 요청을 기록한다.
-- `device_commands`에 실제 장치로 발행할 명령과 ACK 상태를 기록한다.
-- MQTT publish를 요청한다.
-- ACK는 별도 polling endpoint 없이 commands 목록 재조회로 확인한다.
-
-데이터 출처:
-
-- `dashboard_ac_control_requests`
-- `device_commands`
-- `nodes`
-- `hubs`
-- MQTT publisher port
-
-### `GET /api/v1/dashboard/stores/{store_id}/savings-estimate`
-
-매장 절감 추정과 근거를 반환한다.
-
-해야 할 일:
-
-- `period=today`를 기본으로 지원한다.
-- `estimated_kwh`, `avoided_runtime_min`, `assumed_power_kw`, `ac_count`, `confidence`, `method`, `basis`, `is_metered: false`를 반환한다.
-- 실측 전력량계가 없으면 실제 전기요금 절감액처럼 표현하지 않는다.
-- store_id가 존재하지 않으면 404를 반환한다.
-- 현재 DB에는 전력량계 테이블이나 저장형 절감 이벤트 테이블이 없으므로 1차 구현은 계산형 read model로 시작한다.
-
-1차 구현 범위:
-
-- `period`는 `today`만 지원한다. 그 외 값은 400을 반환한다.
-- `ac_count`는 해당 store의 `aircons.status = 'ACTIVE'` 개수다.
-- `assumed_power_kw`는 절감 후보 decision에 연결된 각 `aircons.rated_kw`를 계산에 사용한다.
-- `is_metered`는 항상 `false`다.
-- 충분한 근거 데이터가 없으면 `estimated_kwh = null`, `avoided_runtime_min = null`, `confidence = "insufficient_data"`를 반환한다.
-- 충분한 근거 데이터가 있더라도 실측값이 아니므로 `confidence`는 최대 `"low"`로 제한한다.
-
-절감 추정 입력 후보:
-
-- `aircons.rated_kw`: 에어컨 정격 전력 가정값이다. 없으면 kWh 계산을 하지 않는다.
-- `control_decisions`: 자동제어 판단 이력이다. `decided_action`, `command_issued`, `cycle_at`, `reasoning`을 본다.
-- `device_commands`: 실제 명령 발행 및 ACK 상태 확인용이다. `decision_id`로 자동 판단과 연결한다.
-
-1차 계산 정책:
-
-- 자동제어 판단 중 `command_issued = true`인 row만 절감 후보로 본다.
+- `period`는 1차 구현에서 `today`만 지원한다.
 - `device_commands.status = 'ACKED'`인 명령만 실제 적용된 절감 후보로 본다.
-- `decided_action = 'COOL_OFF'`는 냉방 off로 인한 런타임 회피 후보로 본다.
-- `decided_action = 'ADJUST_TEMP'`는 목표온도 상향인 경우만 절감 후보로 본다. 현재 schema만으로 상향 여부를 엄밀히 알기 어려우면 1차 구현에서는 제외한다.
-- `decided_action = 'MAINTAIN'`, `COOL_ON`은 절감 후보에서 제외한다.
-- `avoided_runtime_min`은 savings API가 임의로 계산하지 않는다. 자동제어 로직이 판단 시점에 `control_decisions.reasoning.avoided_runtime_min`으로 저장해야 한다.
-- `control_decisions.reasoning.avoided_runtime_min` 값이 없으면 `avoided_runtime_min = null`, `estimated_kwh = null`, `confidence = "insufficient_data"`를 반환한다.
-- `estimated_kwh`는 절감 후보 decision별로 `avoided_runtime_min / 60 * aircon.rated_kw`를 계산한 뒤 합산한다.
+- `COOL_OFF`, `FAN_ONLY`는 냉방 런타임 회피 후보로 본다.
+- `HEAT_ON`, `COOL_ON`, `MAINTAIN`은 냉방 절감 후보에서 제외한다.
+- `ADJUST_TEMP`는 1차 구현에서는 제외한다.
+- `avoided_runtime_min`은 savings API가 임의로 계산하지 않는다. 자동제어 로직이 `control_decisions.reasoning.avoided_runtime_min`에 저장해야 한다.
+- `reasoning.avoided_runtime_min` 또는 `aircons.rated_kw`가 없으면 `estimated_kwh = null`, `confidence = "insufficient_data"`를 반환한다.
 
-자동제어 로직 책임:
+다른 태스크 대기 조건:
 
-- 자동제어 로직은 `control_decisions` row를 만들 때 절감 시간 추정이 가능한 결정에만 `reasoning.avoided_runtime_min`을 넣는다.
-- `reasoning.avoided_runtime_min`은 숫자 minute 단위다.
-- 자동제어 로직이 절감 시간을 판단할 근거가 없으면 이 값을 넣지 않는다.
-- savings API는 이 값을 신뢰 가능한 실측값으로 보지 않고, 추정 계산의 입력값으로만 사용한다.
-
-응답 의미:
-
-- `estimated_kwh`: 전력량계 실측이 아닌 추정 전력량이다.
-- `avoided_runtime_min`: 자동제어로 회피했다고 볼 수 있는 냉방 운전 시간 추정치다.
-- `assumed_power_kw`: 계산에 사용한 정격 전력 가정값이다.
-- `ac_count`: 계산 대상 active aircon 개수다.
-- `confidence`: `"insufficient_data"` 또는 `"low"`를 사용한다.
-- `method`: 1차 구현에서는 `"control_decision_reasoning_based"`를 사용한다.
-- `basis`: 사용자/운영자가 수치 근거를 이해할 수 있는 짧은 설명이다.
-- `is_metered`: 실측 전력량계 기반 여부다. 1차 구현에서는 항상 `false`다.
-
-확정이 필요한 질문:
-
-- `assumed_power_kw`를 active aircon `rated_kw`의 합으로 볼지, 평균으로 볼지 정해야 한다. 매장 전체 절감량이면 합이 더 자연스럽고, 단일 명령 기준이면 해당 aircon의 `rated_kw`가 더 정확하다.
-- `control_decisions.reasoning`에 `avoided_runtime_min`을 저장하도록 자동제어 쪽 계약을 같이 둘지 정해야 한다. 없으면 savings API는 대부분 `insufficient_data`가 된다.
-- `period`를 1차에서 `today`만 받을지, `yesterday`, `last_7_days`까지 문서상 먼저 열어둘지 정해야 한다.
-- `device_commands.status` 기준을 `SENT` 이상으로 볼지, `ACKED`만 볼지 정해야 한다. 엄격한 절감 추정이면 `ACKED`만 보는 편이 낫다.
-
-데이터 출처:
-
-- `stores`
-- `aircons`
-- `control_decisions`
-- `device_commands`
+- Auth 태스크가 dashboard admin 인증 dependency를 아직 만들지 않았으면 dashboard mutation은 auth 구현을 직접 만들지 않는다.
+- 자동제어 태스크가 `control_decisions.reasoning.avoided_runtime_min`을 아직 저장하지 않으면 savings API가 절감 시간을 직접 만들지 않는다.
+- Device/MQTT 태스크가 publisher 또는 ACK 처리 계약을 아직 만들지 않았으면 manual control이 임의 MQTT 계약을 만들지 않는다.
+- Mobile 태스크가 user-facing projection을 아직 만들지 않았으면 dashboard 태스크가 mobile DTO나 mobile event projection을 만들지 않는다.
 
 ## `/api/v1/devices/*`
 

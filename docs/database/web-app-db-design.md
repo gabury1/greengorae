@@ -541,7 +541,7 @@ Constraints:
 | `input_outdoor_temp` | Numeric | No | 입력 외기 온도 |
 | `input_humidity` | Numeric | No | 입력 습도 |
 | `target_temp` | Numeric | Yes | 정책 범위 안에서 결정한 목표 온도 |
-| `decided_action` | Text | Yes | `MAINTAIN`, `COOL_ON`, `COOL_OFF`, `ADJUST_TEMP` |
+| `decided_action` | Text | Yes | `MAINTAIN`, `COOL_ON`, `COOL_OFF`, `FAN_ONLY`, `HEAT_ON`, `ADJUST_TEMP` |
 | `decided_temp` | Numeric | No | 설정할 온도. `ADJUST_TEMP` 시 사용 |
 | `reasoning` | JSONB | Yes | 판단 근거. 예: delta, trend, 외기 영향 |
 | `command_issued` | Boolean | Yes | 실제 명령 발행 여부 |
@@ -549,7 +549,7 @@ Constraints:
 
 Constraints:
 
-- `decided_action`은 `MAINTAIN`, `COOL_ON`, `COOL_OFF`, `ADJUST_TEMP` 중 하나다.
+- `decided_action`은 `MAINTAIN`, `COOL_ON`, `COOL_OFF`, `FAN_ONLY`, `HEAT_ON`, `ADJUST_TEMP` 중 하나다.
 - `decided_action = ADJUST_TEMP`이면 `decided_temp`가 있어야 한다.
 - `command_issued = true`이면 이후 `device_commands.decision_id`로 연결되는 명령이 있어야 한다.
 - `policy_id`는 non-null FK다. 자동 판단은 항상 어떤 정책을 기준으로 내려졌는지 남긴다.

@@ -17,6 +17,8 @@ GET /api/v1/mobile/home
 
 이 문서는 구현자가 `/goal`에서 바로 TDD로 들어갈 수 있게 endpoint 계약, DB 출처, edge case, 테스트 기준을 고정한다.
 
+태스크별 목표/완료 기준과 auth/dashboard/device 태스크 경계는 `docs/api/mobile-api-task-plan.md`를 따른다.
+
 ## 고정 전제
 
 - 모든 mobile endpoint는 `/api/v1/mobile/*` 아래에 둔다.
@@ -333,18 +335,19 @@ Authorization: Bearer <access_token>
   "automation": {
     "status": "running",
     "label": "자동제어 중",
-    "active_pause_request": null
+    "pause_reflected_at": null
   },
   "sensor_status": {
     "temperature_c": 25.1,
     "humidity_percent": 48.0,
     "last_sensor_seen_at": "2026-06-02T20:10:00+09:00"
   },
-  "summary": {
-    "comfort_status": "comfortable",
-    "alert_count": 0,
-    "last_successful_control_at": "2026-06-02T19:42:00+09:00",
+  "comfort": {
+    "status": "comfortable",
     "message": "쾌적함을 유지하며 운영 중입니다"
+  },
+  "control": {
+    "last_applied_at": "2026-06-02T19:42:00+09:00"
   },
   "freshness": {
     "status": "fresh",
@@ -377,19 +380,18 @@ Authorization: Bearer <access_token>
 - `nodes`: sensor/IR node 연결
 - `sensor_readings`: 최신 온도/습도
 - `device_commands`: 최근 성공 제어, 절감 추정 보조
-- `comfort_feedback`: 최근 pause 요청
+- `comfort_feedback`: 최근 `pause` 반영 상태
 
 ### Automation status
 
 | Status | Meaning |
 | --- | --- |
 | `running` | active policy가 있고 자동제어가 활성 상태 |
-| `paused_requested` | 최근 `PAUSE_AUTOMATION` feedback이 있고 아직 재개/해소 이벤트가 없는 상태 |
-| `monitor_only` | policy mode가 제어 발행이 아닌 모니터링 상태 |
+| `paused` | `pause` 요청이 Home 상태에 반영된 상태 |
 | `inactive` | active policy가 없거나 store/policy status가 inactive |
 | `unknown` | 필요한 데이터가 부족해 판단할 수 없음 |
 
-MVP에서는 실제 pause 상태 테이블이 없으므로 `paused_requested`는 "사용자가 중지 요청을 눌렀다"는 표시다. 장치 제어가 실제로 멈췄다는 뜻으로 과장하지 않는다.
+MVP에서 `paused`는 "자동제어 중지 요청이 반영됨"을 의미한다. 실제 제어 엔진이 영구적으로 정지했다는 뜻으로 과장하지 않는다.
 
 ### Sensor freshness
 
@@ -402,17 +404,22 @@ MVP에서는 실제 pause 상태 테이블이 없으므로 `paused_requested`는
 
 `offline`은 앱이 API에 도달하지 못한 클라이언트 네트워크 상태이므로 API response 값으로 사용하지 않는다.
 
-### Comfort status
+### Comfort
+
+`comfort.status`는 최신 실내 온도와 active control policy의 목표 온도 범위로 계산한다.
 
 | Status | Rule |
 | --- | --- |
 | `comfortable` | 최신 온도가 policy `min_c..max_c` 범위 안 |
 | `warm` | 최신 온도가 `max_c` 초과 |
 | `cold` | 최신 온도가 `min_c` 미만 |
-| `needs_attention` | 센서 stale 또는 policy 없음 |
-| `unknown` | 온도 또는 policy가 없음 |
+| `unknown` | 최신 온도 또는 active policy가 없음 |
 
-습도는 Home에 표시하지만 comfort status 산정의 MVP 기준에는 넣지 않는다.
+습도는 Home에 표시하지만 MVP comfort 계산에는 사용하지 않는다.
+
+### Control
+
+`control.last_applied_at`은 최신 `device_commands.status = ACKED` 시각을 사용한다. 우선순위는 `acked_at`, `created_at` 순서다.
 
 ### Savings estimate
 
@@ -432,26 +439,38 @@ Rules:
 
 ### Quick alert
 
-`quick_alert`는 null 또는 하나의 alert만 반환한다. 여러 alert를 동시에 내려야 하는 요구가 생기면 배열로 바꾼다.
+`quick_alert`는 Home에 보여줄 가장 중요한 알림 하나만 반환한다. 알림이 없으면 null이다.
+
+Response shape:
+
+```json
+{
+  "level": "warning",
+  "title": "센서 수신이 지연되고 있습니다",
+  "message": "마지막 센서 수신이 18분 전입니다."
+}
+```
 
 우선순위:
 
-1. `no_data` 또는 `stale` sensor
-2. active policy 없음
-3. 온도 범위 이탈
-4. 최근 pause 요청
+1. `freshness.status = no_data`
+2. `freshness.status = stale`
+3. `automation.status = paused`
+4. `comfort.status = warm`
+5. `comfort.status = cold`
 
 ### Tests to write first
 
 1. store, policy, fresh sensor가 있으면 `running`, `fresh`, `comfortable`을 반환한다.
 2. sensor가 없으면 `sensor_status` 값은 null이고 freshness는 `no_data`다.
 3. 최신 센서가 15분 초과면 freshness는 `stale`이고 quick alert가 있다.
-4. 온도가 max보다 높으면 comfort status는 `warm`이다.
-5. 온도가 min보다 낮으면 comfort status는 `cold`다.
+4. 온도가 max보다 높으면 `comfort.status`는 `warm`이다.
+5. 온도가 min보다 낮으면 `comfort.status`는 `cold`다.
 6. active policy가 없으면 automation은 `inactive` 또는 `unknown`이고 comfort는 `unknown`이다.
-7. 최근 `PAUSE_AUTOMATION` feedback이 있으면 automation은 `paused_requested`다.
+7. 최근 `PAUSE_AUTOMATION` feedback이 반영됐으면 automation은 `paused`다.
 8. 절감 근거가 부족하면 `estimated_kwh = null`, `confidence = "insufficient_data"`, `is_metered = false`다.
-9. raw sensor log list, raw command payload, internal reasoning은 response에 없다.
+9. 여러 alert 후보가 있으면 우선순위가 가장 높은 하나만 반환한다.
+10. raw sensor log list, raw command payload, internal reasoning은 response에 없다.
 
 ## `/goal` implementation checklist
 
