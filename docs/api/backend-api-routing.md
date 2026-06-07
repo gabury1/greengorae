@@ -32,6 +32,18 @@ app/core/adapters/inbound/
 └── mqtt_subscriber.py
 ```
 
+## FastAPI Composition And Dependencies
+
+FastAPI 앱 조립 기준은 다음과 같다.
+
+- `app/main.py`는 FastAPI app entrypoint와 lifespan만 담당한다.
+- `app/common/container.py`의 `build_app_container(settings)`가 repository, MQTT publisher/subscriber, domain service, usecase를 조립한다.
+- `app/main.py`는 조립된 `AppContainer`를 `app.state.container`에 저장한다.
+- `app/common/dependencies.py`는 FastAPI `Request`에서 `request.app.state.container`를 꺼내 router에 필요한 service/usecase/session dependency를 반환한다.
+- Router는 `app.state`에 직접 접근하지 않는다. Router는 `Depends(...)` provider만 사용한다.
+
+`app.state`에는 요청별 데이터를 저장하지 않는다. 앱 실행 중 공유할 객체 그래프만 `AppContainer` 하나로 보관한다.
+
 ## Prefixes
 
 | Router file | APIRouter variable | URL prefix | 역할 |
@@ -116,7 +128,9 @@ POST /api/v1/auth/logout
 GET  /api/v1/auth/me
 ```
 
-`mobile_router.py`, `dashboard_router.py`는 endpoint skeleton이 등록되어 있으며 현재는 공통 not implemented error로 501을 반환한다.
+`mobile_router.py`는 endpoint skeleton이 등록되어 있으며 현재는 공통 not implemented error로 501을 반환한다.
+
+`dashboard_router.py`는 endpoint skeleton이 등록되어 있다. 현재 `GET /api/v1/dashboard/stores`는 `stores`, `hubs`, `nodes` 기준 1차 DB 구현이 연결되어 있고, `GET /api/v1/dashboard/stores/{store_id}`는 `stores`, `aircons`, `hubs`, `nodes`, store 기본 `control_policies` 기준 1차 DB 구현이 연결되어 있다. `GET /api/v1/dashboard/stores/{store_id}/readings`는 `sensor_readings`, `nodes`, `aircons` 기준 1차 DB 구현이 연결되어 있다. `GET /api/v1/dashboard/stores/{store_id}/commands`는 `device_commands` 기준 1차 DB 구현이 연결되어 있다. `POST /api/v1/dashboard/stores/{store_id}/commands`, `GET /api/v1/dashboard/stores/{store_id}/savings-estimate`는 공통 not implemented error로 501을 반환한다.
 
 Dashboard skeleton:
 

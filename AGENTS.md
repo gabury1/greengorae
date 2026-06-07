@@ -9,8 +9,9 @@ tempio-server/
 │   ├── main.py          <- Composition root + lifespan DI
 │   ├── common/          <- 앱 전역 지원 코드 (도메인 규칙이 아님)
 │   │   ├── config.py    <- Settings (env prefix: TEMPIO_)
+│   │   ├── container.py <- AppContainer + app object graph builder
 │   │   ├── constants.py <- MQTT topic 등 여러 모듈에서 공유하는 상수
-│   │   ├── dependencies.py <- FastAPI Depends() provider
+│   │   ├── dependencies.py <- FastAPI Depends() provider (container에서 꺼내 반환)
 │   │   ├── response.py  <- JSON 응답 envelope helper
 │   │   └── error/       <- 공통 예외, 에러 코드, FastAPI exception handlers
 │   └── core/            <- Tempio 핵심 기능 (hexagonal core)
@@ -46,8 +47,10 @@ tempio-server/
 
 ### 폴더 역할
 
-- `app/main.py`: composition root. Settings, repository, publisher, subscriber, service, usecase를 조립하고 FastAPI router를 등록한다.
+- `app/main.py`: composition root entrypoint. `Settings`를 읽고 `build_app_container()`로 앱 객체 그래프를 만든 뒤 `app.state.container`에 한 번만 저장한다. lifespan에서 MQTT publisher/subscriber 시작·종료를 관리하고 FastAPI router를 등록한다.
 - `app/common`: 핵심 비즈니스 규칙이 아니라 앱 전체에서 재사용되는 지원 코드다. `response.py`는 API 응답을 `{"status": 200, "data": ..., "message": null}` 형태로 감싸는 helper다.
+- `app/common/container.py`: repository, MQTT publisher/subscriber, domain service, usecase를 `AppContainer` 하나로 묶는 composition helper다. FastAPI `app.state`에는 개별 usecase를 여러 개 저장하지 않고 `container` 하나만 저장한다.
+- `app/common/dependencies.py`: FastAPI `Depends()` provider다. `Request`에서 `request.app.state.container`를 꺼낸 뒤 router에 필요한 service/usecase/session verifier를 반환한다.
 - `app/core/domain`: Tempio 도메인의 모델과 핵심 서비스다. 외부 기술 이름(Postgres, MQTT, FastAPI)에 직접 기대지 않는 쪽을 목표로 한다.
 - `app/core/application`: 특정 사용자/시스템 동작을 묶는 usecase 계층이다. 여러 도메인 서비스나 포트를 조합하는 orchestration을 둔다.
 - `app/core/ports`: core가 외부 기능을 쓰기 위해 기대하는 인터페이스다. 예: 저장소, 메시지 발행자. 구현체가 아니라 "이런 기능이 필요하다"는 계약이다.
@@ -98,6 +101,31 @@ API 인증은 `X-API-Key` 헤더 + `hmac.compare_digest` 검증 방식.
 
 헥사고날 기준으로 core 테스트는 fake/in-memory port 구현을 써서 외부 DB/MQTT 없이 돌리고,
 adapter 테스트만 실제 Postgres/MQTT 또는 테스트 컨테이너에 붙인다.
+
+## 기능 구현 사이클
+
+한 기능을 구현할 때마다 다음 사이클을 반드시 진행한다.
+
+1. 기능 분석
+   - 이 기능이 어떤 사용자/시스템 동작인지 먼저 정리한다.
+   - 참조해야 할 source of truth 문서, DB 테이블, router/usecase/port 경계를 확인한다.
+   - 입력, 출력, 저장/조회 대상, 인증/권한 조건을 명확히 한다.
+2. 엣지 케이스와 기본 테스트 생성
+   - 정상 케이스 1개 이상을 테스트로 먼저 작성한다.
+   - 거부/검증/권한/빈 데이터/경계값 같은 엣지 케이스를 가능한 한 함께 작성한다.
+   - 새 usecase, DTO, router, repository 동작에는 해당 레벨의 테스트를 둔다.
+3. RED 검증
+   - 구현 전에 새 테스트를 실행해서 실패를 확인한다.
+   - 실패 이유가 오타나 import 문제가 아니라 "기능이 아직 없기 때문"인지 확인한다.
+4. 구현
+   - 테스트를 통과시키는 최소 범위로 구현한다.
+   - unrelated refactor, 파일명 변경, 문서 범위 확대는 섞지 않는다.
+5. GREEN 검증
+   - 해당 테스트를 다시 실행해 통과를 확인한다.
+   - 관련 전체 테스트와 컴파일/import 검증을 실행한다.
+   - 실패나 warning이 있으면 원인과 잔여 위험을 보고한다.
+
+즉, `기능 분석 -> 엣지 케이스/기본 테스트 생성 -> RED 확인 -> 구현 -> 테스트 검증` 흐름 없이 기능 구현을 완료했다고 말하지 않는다.
 
 ## 작업 시 주의
 - 환경변수 prefix는 `TEMPIO_` (`app/common/config.py`의 Settings 참조)

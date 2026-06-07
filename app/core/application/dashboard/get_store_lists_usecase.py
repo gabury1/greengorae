@@ -1,6 +1,9 @@
-from app.common.error import AppException, DashboardErrorCode
+from app.core.ports.repository import SensorRepository
 
 
 class GetStoreListsUsecase:
+    def __init__(self, repo: SensorRepository):
+        self.repo = repo
+
     def execute(self):
-        raise AppException(DashboardErrorCode.DASHBOARD_NOT_IMPLEMENTED)
+        return self.repo.list_dashboard_store_summaries()

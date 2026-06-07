@@ -12,7 +12,7 @@ class SocialLoginRequest(BaseModel):
 
 
 class JoinStoreRequest(BaseModel):
-    social_session_token: str
+    join_store_token: str
     invite_code: str
 
 

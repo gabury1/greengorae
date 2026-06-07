@@ -25,6 +25,8 @@
 - 디바이스 API는 허브/디바이스 통신 확인과 명령 발행에 집중한다.
 - URL resource 이름은 복수형을 기본으로 한다.
 - 오래된 mobile-app/web-dashboard 문서보다 이 백엔드 문서를 우선한다.
+- FastAPI app object graph는 `app/common/container.py`의 `AppContainer`로 묶고, `app/main.py`는 lifespan에서 `app.state.container` 하나만 저장한다.
+- Router는 `app.state`에 직접 접근하지 않고 `app/common/dependencies.py`의 `Depends()` provider를 통해 usecase/service/session을 받는다.
 
 ## `/api/v1/auth/*`
 
@@ -46,19 +48,98 @@ app/core/application/auth/logout_usecase.py
 app/core/application/auth/get_current_session_usecase.py
 ```
 
-현재 usecase는 실제 구현 대신 `AppException(AuthErrorCode.AUTH_NOT_IMPLEMENTED)`를 발생시킨다. Router는 FastAPI Request DTO를 받고 usecase를 호출하지만, application 계층은 FastAPI나 inbound DTO에 직접 의존하지 않는다.
+현재 usecase는 실제 구현 대신 `AppException(AuthErrorCode.AUTH_NOT_IMPLEMENTED)`를 발생시킨다. Router는 FastAPI Request DTO를 받고 `Depends()` provider로 주입된 usecase를 호출하지만, application 계층은 FastAPI나 inbound DTO에 직접 의존하지 않는다.
+
+Auth port는 외부 기술 경계만 둔다. 모든 class에 interface를 만들지 않고, JWT, OAuth provider, DB처럼 application usecase 밖의 구현체가 필요한 곳만 Protocol 기반 port로 둔다.
+
+```text
+app/core/ports/auth_repository.py
+app/core/ports/auth_token.py
+app/core/ports/social_auth.py
+```
+
+Auth port 결정:
+
+- Auth usecase와 port는 현재 레포 스타일에 맞춰 sync로 시작한다.
+- DB 쪽 port는 기능별 repository로 쪼개지 않고 `AuthRepository` 하나로 둔다.
+- `AuthRepository`는 `members`, `memberships`, `stores`, `store_invitations`, `refresh_tokens` 관련 Auth DB 계약을 담당한다.
+- `AuthRepository`의 입출력 dataclass는 `app/core/ports/auth_repository.py` 안에 같이 둔다. 현재는 AuthRepository 전용 모델이므로 별도 `ports/models/auth.py`로 분리하지 않는다.
+- `join-store`의 초대코드 검증, membership 생성, 초대코드 사용 처리는 `AuthRepository`의 transaction 단위 메서드 하나로 묶는다.
+- `TokenIssuer`와 `TokenVerifier`는 분리한다.
+- refresh token `jti`/`token_id`는 usecase가 만들고, `refresh_tokens.id`와 JWT payload `jti`에 같은 값을 사용한다.
+- `TokenVerifier`는 dict가 아니라 dataclass claim 객체를 반환한다.
+- `SocialProviderVerifier`는 provider token 검증 결과를 `SocialAccount` dataclass로 반환한다. `email`, `display_name`은 provider 정책과 동의항목 차이 때문에 nullable로 둔다.
+- Authorization bearer token 문자열 추출은 FastAPI dependency에서 하고, token 검증은 usecase에서 `TokenVerifier`로 처리한다.
+
+Port 내부 모델은 API Request/Response DTO가 아니다. HTTP request/response shape은 `app/core/adapters/inbound/dto/`에 두고, port 내부 모델은 usecase와 adapter 사이의 내부 계약으로 둔다.
+
+예상 port model:
+
+```text
+app/core/ports/auth_token.py
+  AccessTokenClaims
+  RefreshTokenClaims
+  JoinStoreTokenClaims
+  TokenIssuer
+  TokenVerifier
+
+app/core/ports/social_auth.py
+  SocialAccount
+  SocialProviderVerifier
+
+app/core/ports/auth_repository.py
+  AuthMember
+  AuthMembership
+  AuthMembershipContext
+  AuthStore
+  AuthInvitation
+  AuthRefreshToken
+  AuthRepository
+```
+
+`AuthRepository` method 결정:
+
+- active membership 조회는 membership row만 반환하지 않고 `AuthMembershipContext`로 `AuthMembership`과 `AuthStore`를 함께 반환한다.
+- `join-store` transaction method도 `AuthMembershipContext`를 반환한다.
+- repository가 API response DTO를 만드는 것은 아니다. transaction 결과로 확정된 "member가 어느 store에 어떤 role로 active 연결되었는가"라는 DB context를 반환하는 것이다.
+- usecase는 반환된 context로 access token을 발급하고 API response data를 조립한다.
+- `social-login`의 member 조회/생성은 `find_or_create_member_by_oauth(...)` 단일 메서드로 처리한다. 같은 OAuth identity로 동시에 로그인 요청이 들어와도 중복 member가 생기지 않도록 DB unique constraint/upsert를 repository 구현에서 처리한다.
+- refresh token rotate는 `rotate_refresh_token(...)` transaction 메서드 하나로 처리한다. 기존 refresh token revoke와 새 refresh token row 생성을 usecase가 두 번 호출하지 않는다.
+- logout용 refresh token 폐기는 `revoke_refresh_token(...)`으로 별도 유지한다.
+
+예상 method:
+
+```text
+AuthRepository.find_or_create_member_by_oauth(...)
+AuthRepository.find_active_membership_context_by_member_id(...)
+AuthRepository.use_invitation_to_create_membership(...)
+AuthRepository.create_refresh_token(...)
+AuthRepository.find_refresh_token(...)
+AuthRepository.rotate_refresh_token(...)
+AuthRepository.revoke_refresh_token(...)
+```
 
 확정한 구현 전제:
 
 - MVP Auth에는 별도 `/auth/signup`, `/auth/login` endpoint를 두지 않는다.
 - `POST /api/v1/auth/social-login` 하나가 OAuth identity 기준으로 기존 member login과 신규 member record 생성을 모두 처리한다.
 - access token과 refresh token은 JWT로 간다.
+- JWT payload에는 token 종류를 구분하기 위해 `token_type`을 넣는다. 허용값: `access`, `refresh`, `join_store`.
+- JWT payload의 member 식별자는 표준 claim인 `sub`를 사용한다. Python claim dataclass에서는 `member_id`로 변환해 사용한다.
+- access token payload에는 `token_type=access`, `sub`, `store_id`, `store_role`, `exp`를 넣는다.
+- access token claim은 빠른 context hint로 쓰고, 최종 권한 근거는 DB 재검증으로 둔다.
+- access token TTL은 15분이다.
+- refresh token TTL은 60일이다.
+- refresh token payload에는 `token_type=refresh`, `jti`, `sub`, `exp`를 넣는다.
 - refresh token JWT의 `jti`는 `refresh_tokens.id`와 같게 둔다.
 - refresh 시 refresh token은 rotate한다.
+- refresh 시 DB에서 member status와 active membership을 다시 확인한다. inactive/blocked member 또는 inactive membership이면 refresh를 실패 처리한다.
 - provider token 실제 검증은 나중에 붙이고, 지금은 verifier adapter 경계만 고려한다.
 - active membership은 MVP에서 member당 1개 store만 전제로 한다.
 - invite code hash는 normalize 후 HMAC-SHA256으로 계산한다.
-- active membership이 없을 때 내려주는 `social_session_token`은 join-store 전용 short-lived JWT다. 별도 DB 테이블을 만들지 않고, token payload에 `purpose=join_store`, `member_id`, 만료시각을 담는다.
+- active membership이 없을 때 내려주는 `join_store_token`은 join-store 전용 short-lived JWT다. TTL은 10분이다.
+- `join_store_token`은 별도 DB 테이블을 만들지 않고, payload에는 `token_type=join_store`, `sub`, `exp`만 둔다. `purpose`는 `token_type`과 중복되므로 넣지 않는다.
+- 중요한 mutation API는 access token claim만 믿지 않고 DB에서 active membership/role을 재검증한다. 예: 설정 변경, 수동 제어, 초대코드 발급, 권한 변경.
 
 ### `POST /api/v1/auth/social-login`
 
@@ -71,7 +152,7 @@ app/core/application/auth/get_current_session_usecase.py
 - `members.oauth_provider + oauth_subject`가 이미 있으면 기존 member login으로 처리한다.
 - `members.oauth_provider + oauth_subject`가 없으면 신규 member record를 생성한다.
 - active `memberships`가 있으면 app session으로 보고 `access_token`, `refresh_token`, `store_id`, `store_role`을 반환한다.
-- active membership이 없으면 아직 매장에 연결되지 않은 member로 보고, 매장 초대코드 입력에 사용할 short-lived `social_session_token`을 반환한다.
+- active membership이 없으면 아직 매장에 연결되지 않은 member로 보고, 매장 초대코드 입력에 사용할 short-lived `join_store_token`을 반환한다.
 - MVP에서는 active membership을 member당 1개 store로 제한한다.
 
 데이터 출처:
@@ -86,7 +167,7 @@ app/core/application/auth/get_current_session_usecase.py
 
 해야 할 일:
 
-- social session token을 검증한다.
+- `join_store_token`을 검증한다.
 - 초대코드는 입력값을 normalize한 뒤 HMAC-SHA256 hash로 조회한다.
 - 초대코드가 존재하고, 만료되지 않았고, 이미 사용/폐기되지 않았는지 확인한다.
 - `memberships`를 생성한다.
@@ -174,6 +255,19 @@ Response data:
 
 Mobile API는 사용자에게 raw command id, raw ACK, 내부 제어 판단 로그, 디바이스 디버그 정보를 그대로 노출하지 않는다. 화면에 필요한 user-facing read model로 조립해서 반환한다.
 
+Mobile API의 endpoint별 request/response shape, validation rule, projection rule, 테스트 기준은 `docs/api/mobile-api-implementation-plan.md`를 구현 기준으로 둔다. 이 문서는 API surface별 책임을 설명하고, 세부 구현 순서는 해당 문서에서 관리한다.
+
+Mobile API는 auth 구현이 다음 세션 계약을 제공한다고 가정한다. Mobile 라우터와 usecase는 token parsing, JWT 검증, member/membership 조회를 직접 구현하지 않고 `CurrentSession`만 입력으로 받는다.
+
+```text
+CurrentSession
+- member_id: str
+- store_id: str
+- store_role: str
+```
+
+FastAPI inbound에서는 `app/common/dependencies.py`의 session dependency가 `Authorization: Bearer <access_token>` 헤더를 `GetCurrentSessionUsecase`로 넘기고, auth 계층이 검증된 `CurrentSession`을 반환한다. Mobile usecase는 `session.member_id`, `session.store_id`, `session.store_role`을 기준으로 store-scoped 데이터를 조회/변경한다.
+
 ### `GET /api/v1/mobile/home`
 
 Home 탭에 필요한 현재 매장 상태를 한 번에 반환한다.
@@ -185,6 +279,7 @@ Home 탭에 필요한 현재 매장 상태를 한 번에 반환한다.
 - 매장 이름, 자동제어 상태, 최신 온도/습도, freshness, 오늘 요약, 절감 추정을 조립한다.
 - Home 센서는 온도와 습도만 고정 반환한다.
 - 절감 추정은 실측처럼 표현하지 않고 `estimated_kwh`, `confidence`, `is_metered: false`를 함께 반환한다.
+- 세부 상태값과 edge case는 `docs/api/mobile-api-implementation-plan.md`의 Home section을 따른다.
 
 데이터 출처:
 
@@ -208,7 +303,7 @@ Home 탭에 필요한 현재 매장 상태를 한 번에 반환한다.
 - access token에서 member와 store를 확인한다.
 - `type`을 검증한다. 허용값: `hot`, `cold`, `pause`.
 - API 입력값은 DB 저장 시 `TOO_HOT`, `TOO_COLD`, `PAUSE_AUTOMATION`으로 매핑한다.
-- 요청 시점의 온도/습도는 클라이언트 입력을 그대로 신뢰하지 말고 가능하면 서버 최신 센서값과 함께 저장/연결한다.
+- DB에는 특정 에어컨, 센서값, 처리 상태를 직접 연결하지 않고 누가/어느 매장에서/어떤 피드백을/언제 눌렀는지만 저장한다.
 - `hot`/`cold`는 불편 피드백으로 저장한다.
 - `pause`는 자동제어 중지 요청으로 저장한다.
 - MVP에서는 세 타입 모두 즉시 AC command를 발행하지 않는다.
@@ -217,7 +312,6 @@ Home 탭에 필요한 현재 매장 상태를 한 번에 반환한다.
 데이터 출처:
 
 - `comfort_feedback`
-- `sensor_readings`
 - `memberships`
 
 ### `GET /api/v1/mobile/recent-events`
@@ -227,15 +321,22 @@ Home 탭에 필요한 현재 매장 상태를 한 번에 반환한다.
 해야 할 일:
 
 - raw table row를 그대로 반환하지 않는다.
-- 자동제어 적용, 자동제어 중지/재개, 피드백 접수, 운영팀 검토, 설정 변경 같은 user-facing event로 projection한다.
+- 자동제어 적용, 피드백 반영, 목표 온도 설정 변경 같은 user-facing event로 projection한다.
+- `control_decisions`는 직접 노출하지 않는다.
 - raw ACK, command id, 내부 오류 상세, Slack delivery status는 노출하지 않는다.
+- 내부 MQTT 상태인 `PENDING`, `SENT`, `EXPIRED`는 앱에 노출하지 않는다.
+- 더워요/추워요/자동제어 중지 요청은 "요청 접수"가 아니라 "요청 반영"으로 보여준다.
+- 자동제어 적용은 어떤 설정을 넣었는지, 몇 도로 설정했는지 보여준다. 예: `자동제어가 냉방 25도로 설정`.
+- 목표 온도 변경은 몇 도로 설정했는지 보여준다. 예: `목표 온도 24~27도로 설정`.
 - cursor pagination 또는 limit 기반 pagination을 제공한다. MVP 기본은 `limit=20`, 최대 `50`.
+- `comfort_feedback`, `device_commands`, `control_decisions` projection 세부 규칙은 `docs/api/mobile-api-implementation-plan.md`의 Recent Events section을 따른다.
 
 데이터 출처:
 
 - `control_decisions`
 - `device_commands`
 - `comfort_feedback`
+- settings update event storage
 
 ### `GET /api/v1/mobile/settings`
 
@@ -277,7 +378,11 @@ Home 탭에 필요한 현재 매장 상태를 한 번에 반환한다.
 - 7개 요일이 모두 포함되어 있는지 검증한다.
 - 휴무일은 open/close가 모두 null이어야 한다.
 - 영업일은 open/close가 모두 있어야 한다.
-- `24:00` 입력을 허용한다면 내부 canonical representation으로 변환한다.
+- `24:00`은 close에만 허용한다.
+- 24시간 운영은 `00:00~24:00`만 지원한다.
+- 자정 넘김 영업시간은 MVP에서 지원하지 않는다.
+- 특정일 예외 휴무/특별 영업시간 `overrides`는 MVP에 포함한다.
+- closed day와 override normalize 규칙은 `docs/api/mobile-api-implementation-plan.md`의 Business Hours section을 따른다.
 
 데이터 출처:
 
@@ -302,7 +407,7 @@ app/core/application/dashboard/manual_control_usecase.py
 app/core/application/dashboard/get_savings_estimate_usecase.py
 ```
 
-현재 usecase는 실제 구현 대신 `AppException(DashboardErrorCode.DASHBOARD_NOT_IMPLEMENTED)`를 발생시킨다. Router는 FastAPI Request DTO와 path/query parameter를 받고 usecase를 호출하지만, application 계층은 FastAPI나 inbound DTO에 직접 의존하지 않는다.
+`get_store_lists_usecase.py`는 DB의 `stores`, `hubs`, `nodes` 기준으로 매장 목록과 장비 online count를 반환한다. `get_store_detail_usecase.py`는 `stores`, `aircons`, `hubs`, `nodes`, store 기본 `control_policies` 기준으로 매장 상세를 반환한다. `get_sensor_reading_logs_usecase.py`는 `sensor_readings` 기준으로 매장 센서 로그를 반환한다. `get_commands_logs_usecase.py`는 `device_commands` 기준으로 매장 명령 로그를 반환한다. `manual_control_usecase.py`, `get_savings_estimate_usecase.py`는 아직 실제 구현 대신 `AppException(DashboardErrorCode.DASHBOARD_NOT_IMPLEMENTED)`를 발생시킨다. Router는 FastAPI Request DTO와 path/query parameter를 받고 `Depends()` provider로 주입된 usecase를 호출하지만, application 계층은 FastAPI나 inbound DTO에 직접 의존하지 않는다.
 
 ### Dashboard auth and data source
 
@@ -351,20 +456,17 @@ FastAPI 인증 구현 기준:
 해야 할 일:
 
 - 매장 목록과 각 매장의 현재 상태 요약을 반환한다.
-- 최신 온도/습도 metric을 반환한다.
+- 1차 구현에서는 `stores`, `hubs`, `nodes` 기준 매장 기본정보와 장비 online count를 반환한다.
+- 최신 온도/습도 metric은 1차 구현 범위 밖이므로 `latest_metric = null`로 둔다.
 - hub/sensor/ir node 상태 요약을 반환한다.
-- 오늘 제어 횟수와 절감 추정 요약을 반환할 수 있다.
+- 오늘 제어 횟수와 alert count는 1차 구현 범위 밖이므로 `0`으로 둔다.
 
 데이터 출처:
 
 - `stores`
-- `aircons`
 - `hubs`
+- `aircons`
 - `nodes`
-- `sensor_readings`
-- `device_status_logs`
-- `device_commands`
-- `control_decisions`
 
 ### `GET /api/v1/dashboard/stores/{store_id}`
 
@@ -372,7 +474,9 @@ FastAPI 인증 구현 기준:
 
 해야 할 일:
 
-- 매장 기본 정보, 현재 센서값, 자동제어 정책 요약, 허브/노드 상태를 반환한다.
+- 매장 기본 정보, 에어컨 목록, 허브 목록, 노드 목록, 자동제어 정책 요약을 반환한다.
+- 1차 구현에서는 store 기본 정책만 반환한다. 기준은 `control_policies.aircon_id is null`, `status = 'ACTIVE'`다.
+- 최신 센서값은 1차 구현 범위 밖이므로 `latest_metric = null`로 둔다.
 - store_id가 존재하지 않으면 404를 반환한다.
 
 데이터 출처:
@@ -394,11 +498,16 @@ FastAPI 인증 구현 기준:
 - 최근 센서 수신값을 limit 기준으로 반환한다.
 - 온도/습도 외 metric이 추가되어도 metric object로 확장 가능하게 둔다.
 - MVP limit 기본값은 100, 최대 500으로 둔다.
+- 1차 구현에서는 `sensor_readings`를 `nodes`, `aircons`와 join해서 store에 속한 `SENSOR_NODE`의 값만 반환한다.
+- 정렬은 `measured_at desc, id desc` 기준이다.
+- 1차 구현에서는 `limit`만 적용하고 `next_cursor = null`을 반환한다.
+- store_id가 존재하지 않으면 404를 반환한다.
 
 데이터 출처:
 
 - `sensor_readings`
 - `nodes`
+- `aircons`
 
 ### `GET /api/v1/dashboard/stores/{store_id}/commands`
 
@@ -409,12 +518,16 @@ FastAPI 인증 구현 기준:
 - 최근 명령 로그를 limit 기준으로 반환한다.
 - command status, sent_at, acked_at, failure reason을 반환한다.
 - MVP limit 기본값은 50, 최대 200으로 둔다.
+- 1차 구현에서는 `limit`만 적용하고 `next_cursor = null`을 반환한다.
+- store_id가 존재하지 않으면 404를 반환한다.
 
 데이터 출처:
 
 - `device_commands`
+- `aircons`
 - `nodes`
 - `hubs`
+- `control_decisions`
 
 ### `POST /api/v1/dashboard/stores/{store_id}/commands`
 
@@ -447,6 +560,59 @@ FastAPI 인증 구현 기준:
 - `period=today`를 기본으로 지원한다.
 - `estimated_kwh`, `avoided_runtime_min`, `assumed_power_kw`, `ac_count`, `confidence`, `method`, `basis`, `is_metered: false`를 반환한다.
 - 실측 전력량계가 없으면 실제 전기요금 절감액처럼 표현하지 않는다.
+- store_id가 존재하지 않으면 404를 반환한다.
+- 현재 DB에는 전력량계 테이블이나 저장형 절감 이벤트 테이블이 없으므로 1차 구현은 계산형 read model로 시작한다.
+
+1차 구현 범위:
+
+- `period`는 `today`만 지원한다. 그 외 값은 400을 반환한다.
+- `ac_count`는 해당 store의 `aircons.status = 'ACTIVE'` 개수다.
+- `assumed_power_kw`는 절감 후보 decision에 연결된 각 `aircons.rated_kw`를 계산에 사용한다.
+- `is_metered`는 항상 `false`다.
+- 충분한 근거 데이터가 없으면 `estimated_kwh = null`, `avoided_runtime_min = null`, `confidence = "insufficient_data"`를 반환한다.
+- 충분한 근거 데이터가 있더라도 실측값이 아니므로 `confidence`는 최대 `"low"`로 제한한다.
+
+절감 추정 입력 후보:
+
+- `aircons.rated_kw`: 에어컨 정격 전력 가정값이다. 없으면 kWh 계산을 하지 않는다.
+- `control_decisions`: 자동제어 판단 이력이다. `decided_action`, `command_issued`, `cycle_at`, `reasoning`을 본다.
+- `device_commands`: 실제 명령 발행 및 ACK 상태 확인용이다. `decision_id`로 자동 판단과 연결한다.
+
+1차 계산 정책:
+
+- 자동제어 판단 중 `command_issued = true`인 row만 절감 후보로 본다.
+- `device_commands.status = 'ACKED'`인 명령만 실제 적용된 절감 후보로 본다.
+- `decided_action = 'COOL_OFF'`는 냉방 off로 인한 런타임 회피 후보로 본다.
+- `decided_action = 'ADJUST_TEMP'`는 목표온도 상향인 경우만 절감 후보로 본다. 현재 schema만으로 상향 여부를 엄밀히 알기 어려우면 1차 구현에서는 제외한다.
+- `decided_action = 'MAINTAIN'`, `COOL_ON`은 절감 후보에서 제외한다.
+- `avoided_runtime_min`은 savings API가 임의로 계산하지 않는다. 자동제어 로직이 판단 시점에 `control_decisions.reasoning.avoided_runtime_min`으로 저장해야 한다.
+- `control_decisions.reasoning.avoided_runtime_min` 값이 없으면 `avoided_runtime_min = null`, `estimated_kwh = null`, `confidence = "insufficient_data"`를 반환한다.
+- `estimated_kwh`는 절감 후보 decision별로 `avoided_runtime_min / 60 * aircon.rated_kw`를 계산한 뒤 합산한다.
+
+자동제어 로직 책임:
+
+- 자동제어 로직은 `control_decisions` row를 만들 때 절감 시간 추정이 가능한 결정에만 `reasoning.avoided_runtime_min`을 넣는다.
+- `reasoning.avoided_runtime_min`은 숫자 minute 단위다.
+- 자동제어 로직이 절감 시간을 판단할 근거가 없으면 이 값을 넣지 않는다.
+- savings API는 이 값을 신뢰 가능한 실측값으로 보지 않고, 추정 계산의 입력값으로만 사용한다.
+
+응답 의미:
+
+- `estimated_kwh`: 전력량계 실측이 아닌 추정 전력량이다.
+- `avoided_runtime_min`: 자동제어로 회피했다고 볼 수 있는 냉방 운전 시간 추정치다.
+- `assumed_power_kw`: 계산에 사용한 정격 전력 가정값이다.
+- `ac_count`: 계산 대상 active aircon 개수다.
+- `confidence`: `"insufficient_data"` 또는 `"low"`를 사용한다.
+- `method`: 1차 구현에서는 `"control_decision_reasoning_based"`를 사용한다.
+- `basis`: 사용자/운영자가 수치 근거를 이해할 수 있는 짧은 설명이다.
+- `is_metered`: 실측 전력량계 기반 여부다. 1차 구현에서는 항상 `false`다.
+
+확정이 필요한 질문:
+
+- `assumed_power_kw`를 active aircon `rated_kw`의 합으로 볼지, 평균으로 볼지 정해야 한다. 매장 전체 절감량이면 합이 더 자연스럽고, 단일 명령 기준이면 해당 aircon의 `rated_kw`가 더 정확하다.
+- `control_decisions.reasoning`에 `avoided_runtime_min`을 저장하도록 자동제어 쪽 계약을 같이 둘지 정해야 한다. 없으면 savings API는 대부분 `insufficient_data`가 된다.
+- `period`를 1차에서 `today`만 받을지, `yesterday`, `last_7_days`까지 문서상 먼저 열어둘지 정해야 한다.
+- `device_commands.status` 기준을 `SENT` 이상으로 볼지, `ACKED`만 볼지 정해야 한다. 엄격한 절감 추정이면 `ACKED`만 보는 편이 낫다.
 
 데이터 출처:
 
@@ -546,12 +712,11 @@ Device API는 제품 화면용 API가 아니라 디바이스 연동 확인 API�
 
 ## 구현 우선순위
 
-1. Auth skeleton: token/session dependency, active membership resolver.
-2. Mobile home: `/api/v1/mobile/home`.
-3. Dashboard stores list/detail: `/api/v1/dashboard/stores`, `/api/v1/dashboard/stores/{store_id}`.
-4. Dashboard readings/commands: sensor and command log 조회.
-5. Mobile feedback.
-6. Mobile recent events/settings.
-7. Dashboard savings estimate.
+현재 mobile 구현 후속 순서는 `docs/api/mobile-api-implementation-plan.md`를 따른다.
+
+1. Mobile business hours update: `PUT /api/v1/mobile/settings/business-hours`.
+2. Mobile recent events: `GET /api/v1/mobile/recent-events`.
+3. Mobile home: `GET /api/v1/mobile/home`.
+4. Dashboard savings estimate.
 
 `/api/v1/devices/*` 구현/확장은 은수 담당이므로 위 우선순위에서 제외한다.

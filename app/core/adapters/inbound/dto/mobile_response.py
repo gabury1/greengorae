@@ -1,6 +1,6 @@
 from typing import Generic, Literal, Optional, TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 DataT = TypeVar("DataT")
@@ -90,12 +90,13 @@ class RecentEventDetailRowResponse(BaseModel):
 class RecentEventResponse(BaseModel):
     id: str
     event_type: str
+    created_at: str
+    location: Optional[str] = None
+    action: str
+    status: str
     title: str
     body: Optional[str] = None
-    source: str
-    zone_name: Optional[str] = None
-    detail_rows: list[RecentEventDetailRowResponse] = []
-    created_at: str
+    detail_rows: list[RecentEventDetailRowResponse] = Field(default_factory=list)
 
 
 class RecentEventsResponse(BaseModel):
@@ -125,7 +126,7 @@ class WeeklyBusinessHoursResponse(BaseModel):
 
 class BusinessHoursOverrideResponse(BaseModel):
     date: str
-    closed: bool
+    closed: Optional[bool] = None
     reason: Optional[str] = None
     open: Optional[str] = None
     close: Optional[str] = None
@@ -133,7 +134,7 @@ class BusinessHoursOverrideResponse(BaseModel):
 
 class BusinessHoursResponse(BaseModel):
     weekly: WeeklyBusinessHoursResponse
-    overrides: list[BusinessHoursOverrideResponse] = []
+    overrides: list[BusinessHoursOverrideResponse] = Field(default_factory=list)
 
 
 class MobileSettingsResponse(BaseModel):

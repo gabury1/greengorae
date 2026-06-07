@@ -14,7 +14,7 @@ class SocialLoginResponse(BaseModel):
     store_role: Optional[StoreRole] = None
     membership_status: MembershipStatus
     requires_store_invite: bool
-    social_session_token: Optional[str] = None
+    join_store_token: Optional[str] = None
     access_token: Optional[str] = None
     refresh_token: Optional[str] = None
 

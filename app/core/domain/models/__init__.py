@@ -10,6 +10,19 @@ from app.core.domain.models.control import (
     ComfortFeedback,
     DashboardAcControlRequest,
 )
+from app.core.domain.models.dashboard import (
+    DashboardAircon,
+    DashboardCommandLog,
+    DashboardDeviceSummary,
+    DashboardHub,
+    DashboardMetric,
+    DashboardNode,
+    DashboardPolicySummary,
+    DashboardSensorReadingLog,
+    DashboardStoreDetail,
+    DashboardStoreSummary,
+)
+from app.core.domain.models.mobile import MobileSettings, MobileTemperatureRange
 
 __all__ = [
     "SensorReportRecord",
@@ -30,4 +43,16 @@ __all__ = [
     "DeviceCommand",
     "ComfortFeedback",
     "DashboardAcControlRequest",
+    "DashboardDeviceSummary",
+    "DashboardAircon",
+    "DashboardCommandLog",
+    "DashboardHub",
+    "DashboardMetric",
+    "DashboardNode",
+    "DashboardPolicySummary",
+    "DashboardSensorReadingLog",
+    "DashboardStoreDetail",
+    "DashboardStoreSummary",
+    "MobileSettings",
+    "MobileTemperatureRange",
 ]
