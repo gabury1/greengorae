@@ -1,10 +1,12 @@
 import hmac
 
-from fastapi import Request, Header
+from fastapi import Header, Request
 
+from app.common.container import AppContainer
 from app.common.error import AppException, AuthErrorCode
 from app.core.application import (
     CreateMobileFeedbackUsecase,
+    CurrentSession,
     GetCommandsLogsUsecase,
     GetCurrentSessionUsecase,
     GetSavingsEstimateUsecase,
@@ -24,95 +26,106 @@ from app.core.application import (
     UpdateMobileBusinessHoursUsecase,
     UpdateMobileTemperatureRangeUsecase,
 )
-from app.core.domain.services import ReportService, CommandService
+from app.core.domain.services import CommandService, ReportService
+
+
+def get_container(request: Request) -> AppContainer:
+    return request.app.state.container
 
 
 def get_report_service(request: Request) -> ReportService:
-    return request.app.state.report_service
+    return get_container(request).report_service
 
 
 def get_command_service(request: Request) -> CommandService:
-    return request.app.state.command_service
+    return get_container(request).command_service
 
 
 def get_hub_status_usecase(request: Request) -> HubStatusUsecase:
-    return request.app.state.hub_status_usecase
+    return get_container(request).hub_status_usecase
 
 
 def get_social_login_usecase(request: Request) -> SocialLoginUsecase:
-    return request.app.state.social_login_usecase
+    return get_container(request).social_login_usecase
 
 
 def get_join_store_usecase(request: Request) -> JoinStoreUsecase:
-    return request.app.state.join_store_usecase
+    return get_container(request).join_store_usecase
 
 
 def get_refresh_token_usecase(request: Request) -> RefreshTokenUsecase:
-    return request.app.state.refresh_token_usecase
+    return get_container(request).refresh_token_usecase
 
 
 def get_logout_usecase(request: Request) -> LogoutUsecase:
-    return request.app.state.logout_usecase
+    return get_container(request).logout_usecase
 
 
 def get_current_session_usecase(request: Request) -> GetCurrentSessionUsecase:
-    return request.app.state.get_current_session_usecase
+    return get_container(request).get_current_session_usecase
+
+
+def get_current_session(
+    request: Request,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> CurrentSession:
+    return get_container(request).get_current_session_usecase.execute(authorization)
 
 
 def get_mobile_home_usecase(request: Request) -> GetMobileHomeUsecase:
-    return request.app.state.get_mobile_home_usecase
+    return get_container(request).get_mobile_home_usecase
 
 
 def get_create_mobile_feedback_usecase(request: Request) -> CreateMobileFeedbackUsecase:
-    return request.app.state.create_mobile_feedback_usecase
+    return get_container(request).create_mobile_feedback_usecase
 
 
 def get_mobile_recent_events_usecase(request: Request) -> GetMobileRecentEventsUsecase:
-    return request.app.state.get_mobile_recent_events_usecase
+    return get_container(request).get_mobile_recent_events_usecase
 
 
 def get_mobile_settings_usecase(request: Request) -> GetMobileSettingsUsecase:
-    return request.app.state.get_mobile_settings_usecase
+    return get_container(request).get_mobile_settings_usecase
 
 
 def get_update_mobile_temperature_range_usecase(request: Request) -> UpdateMobileTemperatureRangeUsecase:
-    return request.app.state.update_mobile_temperature_range_usecase
+    return get_container(request).update_mobile_temperature_range_usecase
 
 
 def get_update_mobile_business_hours_usecase(request: Request) -> UpdateMobileBusinessHoursUsecase:
-    return request.app.state.update_mobile_business_hours_usecase
+    return get_container(request).update_mobile_business_hours_usecase
 
 
 def get_dashboard_store_lists_usecase(request: Request) -> GetStoreListsUsecase:
-    return request.app.state.get_dashboard_store_lists_usecase
+    return get_container(request).get_dashboard_store_lists_usecase
 
 
 def get_dashboard_store_detail_usecase(request: Request) -> GetStoreDetailUsecase:
-    return request.app.state.get_dashboard_store_detail_usecase
+    return get_container(request).get_dashboard_store_detail_usecase
 
 
 def get_dashboard_sensor_reading_logs_usecase(request: Request) -> GetSensorReadingLogsUsecase:
-    return request.app.state.get_dashboard_sensor_reading_logs_usecase
+    return get_container(request).get_dashboard_sensor_reading_logs_usecase
 
 
 def get_dashboard_commands_logs_usecase(request: Request) -> GetCommandsLogsUsecase:
-    return request.app.state.get_dashboard_commands_logs_usecase
+    return get_container(request).get_dashboard_commands_logs_usecase
 
 
 def get_dashboard_manual_control_usecase(request: Request) -> ManualControlUsecase:
-    return request.app.state.dashboard_manual_control_usecase
+    return get_container(request).dashboard_manual_control_usecase
 
 
 def get_dashboard_savings_estimate_usecase(request: Request) -> GetSavingsEstimateUsecase:
-    return request.app.state.get_dashboard_savings_estimate_usecase
+    return get_container(request).get_dashboard_savings_estimate_usecase
 
 
 def get_test_usecase(request: Request) -> TestUsecase:
-    return request.app.state.test_usecase
+    return get_container(request).test_usecase
 
 
 def get_api_key_verifier(request: Request, x_api_key: str = Header(None)):
-    api_key = request.app.state.api_key
+    api_key = get_container(request).api_key
     if api_key:
         if not x_api_key or not hmac.compare_digest(x_api_key, api_key):
             raise AppException(AuthErrorCode.INVALID_API_KEY)
