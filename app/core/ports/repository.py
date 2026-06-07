@@ -4,11 +4,16 @@ from typing import Optional
 from app.core.ports.models import SensorReport
 from app.core.domain.models import (
     DashboardCommandLog,
+    DashboardManualControlRecords,
+    DashboardManualControlTarget,
+    DashboardSavingsEstimateInputs,
     DashboardSensorReadingLog,
     DashboardStoreDetail,
     DashboardStoreSummary,
     ComfortFeedback,
     MobileSettings,
+    MobileHomeSnapshot,
+    MobileRecentEventSource,
     MobileTemperatureRange,
     SensorReportRecord,
     CommandLog,
@@ -60,6 +65,32 @@ class SensorRepository(ABC):
     ) -> Optional[list[DashboardSensorReadingLog]]: ...
 
     @abstractmethod
+    def get_dashboard_savings_estimate_inputs(
+        self,
+        store_id: str,
+        period: str,
+    ) -> Optional[DashboardSavingsEstimateInputs]: ...
+
+    @abstractmethod
+    def get_dashboard_manual_control_target(
+        self,
+        store_id: str,
+        aircon_id: str,
+    ) -> Optional[DashboardManualControlTarget]: ...
+
+    @abstractmethod
+    def create_dashboard_manual_control_records(
+        self,
+        store_id: str,
+        aircon_id: str,
+        member_id: str,
+        payload: dict,
+    ) -> DashboardManualControlRecords: ...
+
+    @abstractmethod
+    def mark_dashboard_device_command_failed(self, command_id: str, error_message: str) -> None: ...
+
+    @abstractmethod
     def create_comfort_feedback(
         self,
         store_id: str,
@@ -77,3 +108,16 @@ class SensorRepository(ABC):
         min_c: float,
         max_c: float,
     ) -> Optional[MobileTemperatureRange]: ...
+
+    @abstractmethod
+    def update_mobile_business_hours(
+        self,
+        store_id: str,
+        business_hours: dict,
+    ) -> Optional[dict]: ...
+
+    @abstractmethod
+    def list_mobile_recent_event_sources(self, store_id: str) -> list[MobileRecentEventSource]: ...
+
+    @abstractmethod
+    def get_mobile_home_snapshot(self, store_id: str) -> Optional[MobileHomeSnapshot]: ...

@@ -47,7 +47,7 @@ def get_mobile_home(
     session: CurrentSession = Depends(get_current_session),
     usecase: GetMobileHomeUsecase = Depends(get_mobile_home_usecase),
 ):
-    return usecase.execute(session)
+    return success(usecase.execute(session))
 
 
 @mobile_router.post("/feedback", response_model=SuccessResponse[FeedbackResponse])
@@ -72,7 +72,7 @@ def get_mobile_recent_events(
     session: CurrentSession = Depends(get_current_session),
     usecase: GetMobileRecentEventsUsecase = Depends(get_mobile_recent_events_usecase),
 ):
-    return usecase.execute(session, limit, cursor)
+    return success(usecase.execute(session, limit, cursor))
 
 
 @mobile_router.get("/settings", response_model=SuccessResponse[MobileSettingsResponse])
@@ -122,7 +122,13 @@ def update_mobile_business_hours(
     session: CurrentSession = Depends(get_current_session),
     usecase: UpdateMobileBusinessHoursUsecase = Depends(get_update_mobile_business_hours_usecase),
 ):
-    return usecase.execute(session, request)
+    business_hours = usecase.execute(session, request)
+    return success(
+        BusinessHoursUpdateResponse(
+            business_hours=_business_hours_response(business_hours),
+            message="다음 자동제어 판단부터 반영됩니다",
+        )
+    )
 
 
 def _business_hours_response(business_hours: dict) -> BusinessHoursResponse:

@@ -13,6 +13,7 @@ from app.core.application.dashboard import (
     GetStoreDetailUsecase,
     GetStoreListsUsecase,
     ManualControlUsecase,
+    VerifyDashboardAdminUsecase,
 )
 from app.core.application.hub_status_usecase import HubStatusUsecase
 from app.core.application.mobile import (
@@ -46,4 +47,5 @@ __all__ = [
     "TestUsecase",
     "UpdateMobileBusinessHoursUsecase",
     "UpdateMobileTemperatureRangeUsecase",
+    "VerifyDashboardAdminUsecase",
 ]

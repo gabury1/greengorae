@@ -108,7 +108,7 @@ API surface는 클라이언트 단위로 분리한다.
 
 ## Current Implemented Routes
 
-현재 실제 endpoint가 구현된 router는 `device_router.py`다.
+`device_router.py`는 아래 endpoint가 구현되어 있다.
 
 ```text
 GET  /api/v1/devices/reports
@@ -118,7 +118,7 @@ GET  /api/v1/devices/hubs/{hub_id}/commands
 POST /api/v1/devices/hubs/{hub_id}/test
 ```
 
-`auth_router.py`는 endpoint skeleton이 등록되어 있으며 현재는 공통 `AppException(AuthErrorCode.AUTH_NOT_IMPLEMENTED)`로 501을 반환한다.
+`auth_router.py`는 아래 endpoint가 구현되어 있으며, 성공 응답은 공통 envelope `{"status": 200, "data": ..., "message": null}`로 반환한다. OAuth provider token의 실제 외부 검증은 provider별 client/env 확정 전까지 `OAuthSocialProviderVerifier`의 대기 조건으로 남긴다.
 
 ```text
 POST /api/v1/auth/social-login

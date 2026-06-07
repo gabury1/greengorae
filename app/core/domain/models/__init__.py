@@ -16,13 +16,24 @@ from app.core.domain.models.dashboard import (
     DashboardDeviceSummary,
     DashboardHub,
     DashboardMetric,
+    DashboardManualControlRecords,
+    DashboardManualControlResult,
+    DashboardManualControlTarget,
     DashboardNode,
     DashboardPolicySummary,
+    DashboardSavingsCandidate,
+    DashboardSavingsEstimate,
+    DashboardSavingsEstimateInputs,
     DashboardSensorReadingLog,
     DashboardStoreDetail,
     DashboardStoreSummary,
 )
-from app.core.domain.models.mobile import MobileSettings, MobileTemperatureRange
+from app.core.domain.models.mobile import (
+    MobileHomeSnapshot,
+    MobileRecentEventSource,
+    MobileSettings,
+    MobileTemperatureRange,
+)
 
 __all__ = [
     "SensorReportRecord",
@@ -48,11 +59,19 @@ __all__ = [
     "DashboardCommandLog",
     "DashboardHub",
     "DashboardMetric",
+    "DashboardManualControlRecords",
+    "DashboardManualControlResult",
+    "DashboardManualControlTarget",
     "DashboardNode",
     "DashboardPolicySummary",
+    "DashboardSavingsCandidate",
+    "DashboardSavingsEstimate",
+    "DashboardSavingsEstimateInputs",
     "DashboardSensorReadingLog",
     "DashboardStoreDetail",
     "DashboardStoreSummary",
     "MobileSettings",
     "MobileTemperatureRange",
+    "MobileRecentEventSource",
+    "MobileHomeSnapshot",
 ]

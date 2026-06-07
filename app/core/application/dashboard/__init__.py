@@ -4,6 +4,7 @@ from app.core.application.dashboard.get_sensor_reading_logs_usecase import GetSe
 from app.core.application.dashboard.get_store_detail_usecase import GetStoreDetailUsecase
 from app.core.application.dashboard.get_store_lists_usecase import GetStoreListsUsecase
 from app.core.application.dashboard.manual_control_usecase import ManualControlUsecase
+from app.core.application.dashboard.verify_dashboard_admin_usecase import VerifyDashboardAdminUsecase
 
 __all__ = [
     "GetCommandsLogsUsecase",
@@ -12,4 +13,5 @@ __all__ = [
     "GetStoreDetailUsecase",
     "GetStoreListsUsecase",
     "ManualControlUsecase",
+    "VerifyDashboardAdminUsecase",
 ]

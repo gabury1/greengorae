@@ -172,6 +172,13 @@ def upgrade() -> None:
         unique=True,
         postgresql_where=sa.text("store_role = 'owner' and status = 'active'"),
     )
+    op.create_index(
+        "uq_memberships_active_member_one_store",
+        "memberships",
+        ["member_id"],
+        unique=True,
+        postgresql_where=sa.text("status = 'active'"),
+    )
 
     op.create_table(
         "store_invitations",

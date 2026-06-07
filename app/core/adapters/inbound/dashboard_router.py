@@ -3,6 +3,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 
 from app.common.dependencies import (
+    get_dashboard_admin_session,
     get_dashboard_commands_logs_usecase,
     get_dashboard_manual_control_usecase,
     get_dashboard_savings_estimate_usecase,
@@ -36,12 +37,14 @@ from app.core.application import (
     GetStoreListsUsecase,
     ManualControlUsecase,
 )
+from app.core.ports.dashboard_auth import DashboardAdminSession
 
 dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 
 @dashboard_router.get("/stores", response_model=SuccessResponse[DashboardStoreListsResponse])
 def get_store_lists(
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: GetStoreListsUsecase = Depends(get_dashboard_store_lists_usecase),
 ):
     stores = usecase.execute()
@@ -72,6 +75,7 @@ def get_store_lists(
 @dashboard_router.get("/stores/{store_id}", response_model=SuccessResponse[DashboardStoreDetailResponse])
 def get_store_detail(
     store_id: str,
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: GetStoreDetailUsecase = Depends(get_dashboard_store_detail_usecase),
 ):
     detail = usecase.execute(store_id)
@@ -139,6 +143,7 @@ def get_sensor_reading_logs(
     store_id: str,
     limit: int = Query(default=100, ge=1, le=500),
     cursor: Optional[str] = None,
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: GetSensorReadingLogsUsecase = Depends(get_dashboard_sensor_reading_logs_usecase),
 ):
     logs = usecase.execute(store_id, limit, cursor)
@@ -165,6 +170,7 @@ def get_commands_logs(
     store_id: str,
     limit: int = Query(default=50, ge=1, le=200),
     cursor: Optional[str] = None,
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: GetCommandsLogsUsecase = Depends(get_dashboard_commands_logs_usecase),
 ):
     logs = usecase.execute(store_id, limit, cursor)
@@ -193,12 +199,20 @@ def get_commands_logs(
 
 
 @dashboard_router.post("/stores/{store_id}/commands", response_model=SuccessResponse[ManualControlResponse])
-def manual_control(
+async def manual_control(
     store_id: str,
     request: ManualControlRequest,
+    admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: ManualControlUsecase = Depends(get_dashboard_manual_control_usecase),
 ):
-    return usecase.execute(store_id, request)
+    result = await usecase.execute(store_id, request, admin)
+    return SuccessResponse(
+        data=ManualControlResponse(
+            control_request_id=result.control_request_id,
+            command_id=result.command_id,
+            status=result.status,
+        )
+    )
 
 
 @dashboard_router.get(
@@ -208,6 +222,20 @@ def manual_control(
 def get_savings_estimate(
     store_id: str,
     period: str = Query(default="today"),
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: GetSavingsEstimateUsecase = Depends(get_dashboard_savings_estimate_usecase),
 ):
-    return usecase.execute(store_id, period)
+    estimate = usecase.execute(store_id, period)
+    return SuccessResponse(
+        data=SavingsEstimateResponse(
+            period=estimate.period,
+            estimated_kwh=estimate.estimated_kwh,
+            avoided_runtime_min=estimate.avoided_runtime_min,
+            assumed_power_kw=estimate.assumed_power_kw,
+            ac_count=estimate.ac_count,
+            confidence=estimate.confidence,
+            method=estimate.method,
+            basis=estimate.basis,
+            is_metered=estimate.is_metered,
+        )
+    )

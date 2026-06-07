@@ -36,10 +36,10 @@ Auth, Mobile, Dashboard는 동시에 구현될 수 있다. Dashboard 태스크�
 
 대기해야 하는 경우:
 
-- Auth 태스크가 dashboard admin 인증 dependency를 아직 만들지 않았으면, dashboard mutation 구현자는 auth verifier를 새로 만들지 않는다. 문서상 dependency로 남기고 해당 mutation은 501 또는 명시적 대기 상태를 유지한다.
+- Dashboard/security 태스크가 dashboard admin 인증 dependency를 아직 만들지 않았으면, dashboard mutation 구현자는 auth verifier를 새로 만들지 않는다. 문서상 dependency로 남기고 해당 mutation은 501 또는 명시적 대기 상태를 유지한다.
 - Mobile 태스크가 user-facing projection을 아직 만들지 않았으면, dashboard 태스크가 mobile response DTO나 mobile event projection을 만들지 않는다.
 - 자동제어 태스크가 `control_decisions.reasoning.avoided_runtime_min`을 아직 저장하지 않으면, savings API는 그 값을 임의로 계산하지 않는다. 값이 없는 경우 `insufficient_data`를 반환한다.
-- 디바이스/MQTT 태스크가 publisher 또는 ACK 처리 계약을 아직 만들지 않았으면, manual control 태스크가 임의 MQTT 계약을 만들지 않는다. `device_commands` 기록 범위와 publisher port 계약을 먼저 확인한다.
+- 기존 device/MQTT publisher의 `IR_SEND` payload 계약을 찾을 수 없으면, manual control 태스크가 임의 MQTT 계약을 만들지 않는다. `device_commands` 기록 범위와 기존 publisher port 계약을 먼저 확인한다.
 - DB migration이 필요한 변경은 해당 task에서 migration과 DB 문서를 함께 변경한다. 다른 task의 미완성 migration을 가정하고 구현하지 않는다.
 
 허용되는 것:
@@ -75,9 +75,12 @@ Auth, Mobile, Dashboard는 동시에 구현될 수 있다. Dashboard 태스크�
 FastAPI 인증 구현 기준:
 
 - Dashboard request는 `Authorization: Bearer <supabase_access_token>`을 사용한다.
+- 환경변수는 `TEMPIO_SUPABASE_PROJECT_URL`, `TEMPIO_SUPABASE_ANON_KEY`, `TEMPIO_SUPABASE_JWT_ISSUER`, `TEMPIO_SUPABASE_JWT_AUDIENCE`를 사용한다.
+- `TEMPIO_SUPABASE_JWT_ISSUER`를 비워두면 `<TEMPIO_SUPABASE_PROJECT_URL>/auth/v1`을 issuer 기본값으로 본다.
+- `TEMPIO_SUPABASE_JWT_AUDIENCE` 기본값은 `authenticated`다.
 - FastAPI는 Supabase project의 JWT issuer, audience, expiry를 검증한다.
 - Supabase 프로젝트가 asymmetric JWT signing key를 쓰면 `https://<project-ref>.supabase.co/auth/v1/.well-known/jwks.json`의 JWKS로 signature를 검증한다.
-- Supabase 프로젝트가 HS256 shared secret signing key를 쓰면 `/auth/v1/user` 서버 검증 또는 별도 JWT secret 검증 정책을 명확히 정한 뒤 구현한다.
+- 현재 구현은 Supabase `/auth/v1/user` 서버 검증으로 signature/expiry 유효성을 확인하고, FastAPI에서 token payload의 issuer, audience, expiry도 추가 확인한다.
 - FastAPI는 token claim의 `sub`와 `email`을 읽는다. `email`은 Supabase/Google에서 verified 된 값이어야 한다.
 - 기존 admin row 조회는 `oauth_provider='google'`, `oauth_subject=<supabase_sub>`, `is_platform_admin=true`, `status='active'` 기준으로 한다.
 - 첫 로그인 전에는 우리가 DB에 admin email row를 미리 넣는다. 이 row는 `oauth_provider='google'`, `oauth_subject='pending:<email>'`, `is_platform_admin=true`, `status='active'`를 가진다.
@@ -86,10 +89,21 @@ FastAPI 인증 구현 기준:
 - synthetic provider 값인 `oauth_provider='admin'`은 쓰지 않는다. OAuth provider/subject는 실제 OAuth identity 의미를 유지한다.
 - 인증된 dashboard member의 `members.id`는 command mutation에서 `dashboard_ac_control_requests.member_id`와 `device_commands.member_id`에 사용한다.
 
+구현 위치:
+
+- Dashboard admin auth는 `/api/v1/auth/*` endpoint가 아니다. 따라서 `auth_router.py`에 dashboard login endpoint를 만들지 않는다.
+- 구현 책임은 dashboard/security task에 둔다. 모바일 Auth task는 모바일 매장 사용자 세션과 token 흐름만 구현한다.
+- FastAPI dependency는 `app/common/dependencies.py`에 `get_dashboard_admin_session(...)`으로 둔다.
+- Dashboard admin 검증 usecase는 `app/core/application/dashboard/verify_dashboard_admin_usecase.py`에 둔다.
+- Supabase access token 검증 port는 `app/core/ports/dashboard_auth.py`에 둔다.
+- Supabase JWT/JWKS 또는 `/auth/v1/user` 검증 구현체는 `app/core/adapters/outbound/supabase_dashboard_token_verifier.py`에 둔다.
+- `members`의 platform admin 조회와 pending row subject binding은 `app/core/adapters/outbound/postgres_dashboard_admin_repository.py`에 둔다. 이미 dashboard/auth repository가 생겨 있으면 같은 책임의 기존 repository에 합쳐도 되지만, 파일명은 역할이 드러나야 한다.
+- Router mutation은 `Depends(get_dashboard_admin_session)`으로 인증된 dashboard member를 받고, 그 `member_id`를 `dashboard_ac_control_requests.member_id`, `device_commands.member_id`에 기록한다.
+
 대기 조건:
 
-- Auth task가 dashboard admin dependency를 제공하기 전까지 dashboard mutation은 auth 구현을 직접 만들지 않는다.
-- Read-only dashboard endpoint는 auth dependency 연결 전에도 DB query 구현을 진행할 수 있지만, production route 보호는 auth task 완료 후 연결한다.
+- Dashboard/security task가 dashboard admin dependency를 제공하기 전까지 dashboard mutation은 auth 구현을 직접 만들지 않는다.
+- Read-only dashboard endpoint는 auth dependency 연결 전에도 DB query 구현을 진행할 수 있지만, production route 보호는 dashboard/security dependency 완료 후 연결한다.
 - Dashboard read-only endpoint는 auth dependency가 준비되지 않았다는 이유만으로 구현을 대기하지 않는다.
 
 ## 1. Store List
@@ -246,9 +260,11 @@ Authorization: Bearer <supabase_access_token>
 ### 확정된 구현 기준
 
 - `period`는 `today`만 지원한다. 그 외 값은 400을 반환한다.
+- `period`가 `today`가 아니면 dashboard error code `DASHBOARD_INVALID_PERIOD`를 사용한다.
 - store_id가 존재하지 않으면 404를 반환한다.
 - `ac_count`는 해당 store의 `aircons.status = 'ACTIVE'` 개수다.
 - `is_metered`는 항상 `false`다.
+- `assumed_power_kw`는 절감 후보로 사용된 decision 대상 aircon의 `aircons.rated_kw` 합계다.
 - 충분한 근거 데이터가 없으면 `estimated_kwh = null`, `avoided_runtime_min = null`, `confidence = "insufficient_data"`를 반환한다.
 - 충분한 근거 데이터가 있더라도 실측값이 아니므로 `confidence`는 최대 `"low"`로 제한한다.
 
@@ -269,6 +285,7 @@ Authorization: Bearer <supabase_access_token>
 - `decided_action = 'HEAT_ON'`은 난방 제어 판단이므로 냉방 절감 추정 후보에서 제외한다.
 - `decided_action = 'MAINTAIN'`, `COOL_ON`은 절감 후보에서 제외한다.
 - `estimated_kwh`는 절감 후보 decision별로 `avoided_runtime_min / 60 * aircon.rated_kw`를 계산한 뒤 합산한다.
+- `assumed_power_kw`는 위 계산에 사용된 절감 후보 decision들의 대상 aircon `rated_kw`를 합산한다.
 
 ### 자동제어 로직 책임
 
@@ -320,7 +337,7 @@ Content-Type: application/json
   "aircon_id": "uuid",
   "mode": "COOL",
   "power": "ON",
-  "target_temp": 24,
+  "target_temp_c": 24,
   "fan": "AUTO",
   "swing": "OFF"
 }
@@ -343,11 +360,12 @@ AUTO
 - target aircon에 연결된 IR node 또는 hub command target을 찾는다.
 - 의미 단위 AC control payload를 검증한다.
 - `dashboard_ac_control_requests`에 사람이 누른 조작 요청을 기록한다.
-- `device_commands`에 실제 장치로 발행할 명령과 ACK 상태를 기록한다.
-- MQTT publish를 요청한다.
+- `device_commands`에 실제 장치로 발행할 명령과 ACK 상태를 기록한다. `command_type`은 기존 DB/MQTT 계약의 `IR_SEND`를 사용한다.
+- MQTT publish는 기존 device/MQTT 쪽 `IR_SEND` payload 계약을 사용한다. MQTT 쪽은 이 task에서 변경하지 않는다.
 - ACK는 별도 polling endpoint 없이 commands 목록 재조회로 확인한다.
 - MQTT publish가 실패해도 사람이 버튼을 누른 운영 로그는 남긴다.
 - MQTT publish 실패 시 `dashboard_ac_control_requests` row와 `device_commands` row를 남기고, `device_commands.status = 'FAILED'`, `error_message`에 실패 이유를 기록한다.
+- MQTT publish 실패 시 API는 HTTP/envelope 성공 응답을 유지하고, `ManualControlResponse.status = "FAILED"`를 반환한다.
 
 ### 데이터 출처
 
@@ -356,12 +374,12 @@ AUTO
 - `aircons`
 - `nodes`
 - `hubs`
-- MQTT publisher port
+- 기존 MQTT publisher port와 `IR_SEND` payload 계약
 
 ### 대기 조건
 
 - Dashboard admin auth dependency가 없으면 이 endpoint는 구현하지 않고 대기한다.
-- MQTT publisher command payload 계약이 없으면 임의 payload를 만들지 않고 대기한다.
+- 기존 MQTT publisher `IR_SEND` payload 계약을 찾을 수 없으면 임의 payload를 만들지 않고 대기한다.
 - manual control request target은 `aircon_id` 기준으로 받는다.
 - backend는 해당 aircon이 store에 속하는지 확인한 뒤, 연결된 IR node 또는 hub command target을 찾는다.
 - target IR node 조회 기준이 확정되지 않았으면 DB 기록만 먼저 구현하지 않는다. 실제 발행과 기록이 어긋날 수 있기 때문이다.
@@ -376,6 +394,7 @@ AUTO
 6. 정상 요청이면 `device_commands` row를 `PENDING`으로 만든다.
 7. MQTT publish가 호출된다.
 8. MQTT publish 실패 시 `dashboard_ac_control_requests` row와 `device_commands(status='FAILED')` row를 남긴다.
+9. MQTT publish 실패 시 응답 envelope은 200이고 `data.status = "FAILED"`다.
 
 ## 구현 전 확인할 질문
 

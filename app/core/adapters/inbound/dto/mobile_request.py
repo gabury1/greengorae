@@ -19,11 +19,15 @@ class TemperatureRangeRequest(BaseModel):
 
 
 class BusinessDayHoursRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     open: Optional[str] = None
     close: Optional[str] = None
 
 
 class WeeklyBusinessHoursRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     mon: Optional[BusinessDayHoursRequest]
     tue: Optional[BusinessDayHoursRequest]
     wed: Optional[BusinessDayHoursRequest]
@@ -34,6 +38,8 @@ class WeeklyBusinessHoursRequest(BaseModel):
 
 
 class BusinessHoursOverrideRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     date: date
     closed: Optional[bool] = None
     reason: Optional[str] = None
@@ -42,5 +48,7 @@ class BusinessHoursOverrideRequest(BaseModel):
 
 
 class BusinessHoursRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     weekly: WeeklyBusinessHoursRequest
     overrides: list[BusinessHoursOverrideRequest] = Field(default_factory=list)

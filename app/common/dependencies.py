@@ -1,6 +1,6 @@
 import hmac
 
-from fastapi import Header, Request
+from fastapi import Depends, Header, Request
 
 from app.common.container import AppContainer
 from app.common.error import AppException, AuthErrorCode
@@ -25,7 +25,9 @@ from app.core.application import (
     TestUsecase,
     UpdateMobileBusinessHoursUsecase,
     UpdateMobileTemperatureRangeUsecase,
+    VerifyDashboardAdminUsecase,
 )
+from app.core.ports.dashboard_auth import DashboardAdminSession
 from app.core.domain.services import CommandService, ReportService
 
 
@@ -65,11 +67,25 @@ def get_current_session_usecase(request: Request) -> GetCurrentSessionUsecase:
     return get_container(request).get_current_session_usecase
 
 
+def get_bearer_token(
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> str:
+    if not authorization:
+        raise AppException(AuthErrorCode.AUTH_TOKEN_MISSING)
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer":
+        raise AppException(AuthErrorCode.AUTH_TOKEN_INVALID)
+    token = token.strip()
+    if not token:
+        raise AppException(AuthErrorCode.AUTH_TOKEN_MISSING)
+    return token
+
+
 def get_current_session(
     request: Request,
-    authorization: str | None = Header(default=None, alias="Authorization"),
+    access_token: str = Depends(get_bearer_token),
 ) -> CurrentSession:
-    return get_container(request).get_current_session_usecase.execute(authorization)
+    return get_container(request).get_current_session_usecase.execute(access_token)
 
 
 def get_mobile_home_usecase(request: Request) -> GetMobileHomeUsecase:
@@ -118,6 +134,17 @@ def get_dashboard_manual_control_usecase(request: Request) -> ManualControlUseca
 
 def get_dashboard_savings_estimate_usecase(request: Request) -> GetSavingsEstimateUsecase:
     return get_container(request).get_dashboard_savings_estimate_usecase
+
+
+def get_verify_dashboard_admin_usecase(request: Request) -> VerifyDashboardAdminUsecase:
+    return get_container(request).verify_dashboard_admin_usecase
+
+
+def get_dashboard_admin_session(
+    request: Request,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> DashboardAdminSession:
+    return get_container(request).verify_dashboard_admin_usecase.execute(authorization)
 
 
 def get_test_usecase(request: Request) -> TestUsecase:

@@ -100,3 +100,44 @@ class DashboardSensorReadingLog(BaseModel):
     humidity_percent: Optional[float] = None
     measured_at: str
     extra: Optional[dict] = None
+
+
+class DashboardSavingsCandidate(BaseModel):
+    aircon_id: str
+    decided_action: str
+    avoided_runtime_min: Optional[int] = None
+    rated_kw: Optional[float] = None
+
+
+class DashboardSavingsEstimateInputs(BaseModel):
+    active_ac_count: int
+    candidates: list[DashboardSavingsCandidate] = []
+
+
+class DashboardSavingsEstimate(BaseModel):
+    period: str
+    estimated_kwh: Optional[float] = None
+    avoided_runtime_min: Optional[int] = None
+    assumed_power_kw: Optional[float] = None
+    ac_count: int
+    confidence: str
+    method: str
+    basis: str
+    is_metered: bool
+
+
+class DashboardManualControlTarget(BaseModel):
+    aircon_id: str
+    hub_id: str
+    ir_node_id: str
+
+
+class DashboardManualControlRecords(BaseModel):
+    control_request_id: str
+    command_id: str
+
+
+class DashboardManualControlResult(BaseModel):
+    control_request_id: str
+    command_id: str
+    status: str

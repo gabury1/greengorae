@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import bindparam, create_engine, text
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine import Engine, RowMapping
 from uuid6 import uuid7
 
@@ -16,11 +17,17 @@ from app.core.domain.models import (
     DashboardCommandLog,
     DashboardDeviceSummary,
     DashboardHub,
+    DashboardManualControlRecords,
+    DashboardManualControlTarget,
     DashboardNode,
     DashboardPolicySummary,
+    DashboardSavingsCandidate,
+    DashboardSavingsEstimateInputs,
     DashboardSensorReadingLog,
     DashboardStoreDetail,
     DashboardStoreSummary,
+    MobileHomeSnapshot,
+    MobileRecentEventSource,
     MobileSettings,
     MobileTemperatureRange,
     SensorReportRecord,
@@ -523,6 +530,194 @@ class PostgresRepository(SensorRepository):
             for row in rows
         ]
 
+    def get_dashboard_savings_estimate_inputs(
+        self,
+        store_id: str,
+        period: str,
+    ) -> Optional[DashboardSavingsEstimateInputs]:
+        if period != "today":
+            return None
+
+        with self.engine.connect() as conn:
+            store_exists = conn.execute(
+                text("select exists(select 1 from stores where id = :store_id)"),
+                {"store_id": store_id},
+            ).scalar_one()
+
+            if not store_exists:
+                return None
+
+            active_ac_count = conn.execute(
+                text(
+                    """
+                    select count(*)
+                    from aircons
+                    where store_id = :store_id
+                      and status = 'ACTIVE'
+                    """
+                ),
+                {"store_id": store_id},
+            ).scalar_one()
+
+            rows = conn.execute(
+                text(
+                    """
+                    select
+                        cd.aircon_id::text as aircon_id,
+                        cd.decided_action,
+                        case
+                            when cd.reasoning->>'avoided_runtime_min' ~ '^[0-9]+$'
+                                then (cd.reasoning->>'avoided_runtime_min')::int
+                            else null
+                        end as avoided_runtime_min,
+                        a.rated_kw
+                    from control_decisions cd
+                    join aircons a on a.id = cd.aircon_id
+                    join device_commands dc on dc.decision_id = cd.id
+                    where cd.store_id = :store_id
+                      and cd.command_issued = true
+                      and dc.status = 'ACKED'
+                      and cd.cycle_at >= date_trunc('day', now())
+                      and cd.cycle_at < date_trunc('day', now()) + interval '1 day'
+                    order by cd.cycle_at asc, cd.id asc
+                    """
+                ),
+                {"store_id": store_id},
+            ).mappings().all()
+
+        return DashboardSavingsEstimateInputs(
+            active_ac_count=active_ac_count,
+            candidates=[
+                DashboardSavingsCandidate(
+                    aircon_id=row["aircon_id"],
+                    decided_action=row["decided_action"],
+                    avoided_runtime_min=row["avoided_runtime_min"],
+                    rated_kw=self._float_or_none(row["rated_kw"]),
+                )
+                for row in rows
+            ],
+        )
+
+    def get_dashboard_manual_control_target(
+        self,
+        store_id: str,
+        aircon_id: str,
+    ) -> Optional[DashboardManualControlTarget]:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    """
+                    select
+                        a.id::text as aircon_id,
+                        h.id::text as hub_id,
+                        n.id::text as ir_node_id
+                    from aircons a
+                    join nodes n on n.aircon_id = a.id
+                    join hubs h on h.id = n.hub_id
+                    where a.id = :aircon_id
+                      and a.store_id = :store_id
+                      and a.status = 'ACTIVE'
+                      and n.node_type = 'IR_NODE'
+                      and n.status in ('ONLINE', 'PROVISIONING')
+                      and h.status in ('ONLINE', 'PROVISIONING')
+                    order by
+                        case n.status when 'ONLINE' then 0 else 1 end,
+                        case h.status when 'ONLINE' then 0 else 1 end,
+                        n.created_at asc
+                    limit 1
+                    """
+                ),
+                {"store_id": store_id, "aircon_id": aircon_id},
+            ).mappings().first()
+
+        if row is None:
+            return None
+
+        return DashboardManualControlTarget(
+            aircon_id=row["aircon_id"],
+            hub_id=row["hub_id"],
+            ir_node_id=row["ir_node_id"],
+        )
+
+    def create_dashboard_manual_control_records(
+        self,
+        store_id: str,
+        aircon_id: str,
+        member_id: str,
+        payload: dict,
+    ) -> DashboardManualControlRecords:
+        target = self.get_dashboard_manual_control_target(store_id, aircon_id)
+        if target is None:
+            from app.common.error import AppException, DashboardErrorCode
+            raise AppException(DashboardErrorCode.DASHBOARD_AIRCON_NOT_FOUND)
+
+        control_request_id = uuid7()
+        command_id = uuid7()
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    insert into dashboard_ac_control_requests (
+                        id, store_id, aircon_id, member_id, payload
+                    )
+                    values (
+                        :id, :store_id, :aircon_id, :member_id, :payload
+                    )
+                    """
+                ).bindparams(bindparam("payload", type_=postgresql.JSONB)),
+                {
+                    "id": control_request_id,
+                    "store_id": store_id,
+                    "aircon_id": aircon_id,
+                    "member_id": member_id,
+                    "payload": payload,
+                },
+            )
+            conn.execute(
+                text(
+                    """
+                    insert into device_commands (
+                        id, aircon_id, node_id, hub_id, member_id,
+                        command_type, payload, source, status
+                    )
+                    values (
+                        :id, :aircon_id, :node_id, :hub_id, :member_id,
+                        'IR_SEND', :payload, 'MANUAL', 'PENDING'
+                    )
+                    """
+                ).bindparams(bindparam("payload", type_=postgresql.JSONB)),
+                {
+                    "id": command_id,
+                    "aircon_id": aircon_id,
+                    "node_id": target.ir_node_id,
+                    "hub_id": target.hub_id,
+                    "member_id": member_id,
+                    "payload": payload,
+                },
+            )
+
+        return DashboardManualControlRecords(
+            control_request_id=str(control_request_id),
+            command_id=str(command_id),
+        )
+
+    def mark_dashboard_device_command_failed(self, command_id: str, error_message: str) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    update device_commands
+                    set status = 'FAILED',
+                        error_message = :error_message
+                    where id = :command_id
+                    """
+                ),
+                {
+                    "command_id": command_id,
+                    "error_message": error_message,
+                },
+            )
+
     def create_comfort_feedback(
         self,
         store_id: str,
@@ -630,6 +825,193 @@ class PostgresRepository(SensorRepository):
         return MobileTemperatureRange(
             min_c=self._float_or_none(row["min_target_temp"]),
             max_c=self._float_or_none(row["max_target_temp"]),
+        )
+
+    def update_mobile_business_hours(
+        self,
+        store_id: str,
+        business_hours: dict,
+    ) -> Optional[dict]:
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                text(
+                    """
+                    update stores
+                    set
+                        business_hours = :business_hours,
+                        updated_at = now()
+                    where id = :store_id
+                      and status = 'ACTIVE'
+                    returning business_hours
+                    """
+                ).bindparams(bindparam("business_hours", type_=postgresql.JSONB)),
+                {"store_id": store_id, "business_hours": business_hours},
+            ).mappings().first()
+
+        if row is None:
+            return None
+        return row["business_hours"] or self._empty_business_hours()
+
+    def list_mobile_recent_event_sources(self, store_id: str) -> list[MobileRecentEventSource]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    """
+                    select
+                        'comfort_feedback' as source_type,
+                        cf.id::text as source_id,
+                        cf.created_at as created_at,
+                        cf.feedback_type as feedback_type,
+                        null::text as command_type,
+                        null::text as command_status,
+                        null::text as command_source,
+                        null::text as decision_id,
+                        '{}'::jsonb as payload,
+                        null::text as location,
+                        null::numeric as min_target_temp,
+                        null::numeric as max_target_temp
+                    from comfort_feedback cf
+                    where cf.store_id = :store_id
+
+                    union all
+
+                    select
+                        'device_commands' as source_type,
+                        dc.id::text as source_id,
+                        coalesce(dc.acked_at, dc.created_at) as created_at,
+                        null::text as feedback_type,
+                        dc.command_type as command_type,
+                        dc.status as command_status,
+                        dc.source as command_source,
+                        dc.decision_id::text as decision_id,
+                        dc.payload as payload,
+                        coalesce(direct_aircon.install_location, direct_aircon.name, target_node.install_location, target_node.name) as location,
+                        null::numeric as min_target_temp,
+                        null::numeric as max_target_temp
+                    from device_commands dc
+                    left join aircons direct_aircon on direct_aircon.id = dc.aircon_id
+                    left join nodes target_node on target_node.id = dc.node_id
+                    left join aircons node_aircon on node_aircon.id = target_node.aircon_id
+                    left join control_decisions decision on decision.id = dc.decision_id
+                    where direct_aircon.store_id = :store_id
+                       or node_aircon.store_id = :store_id
+                       or decision.store_id = :store_id
+                    """
+                ),
+                {"store_id": store_id},
+            ).mappings().all()
+
+        return [
+            MobileRecentEventSource(
+                source_type=row["source_type"],
+                source_id=row["source_id"],
+                created_at=row["created_at"],
+                feedback_type=row["feedback_type"],
+                command_type=row["command_type"],
+                command_status=row["command_status"],
+                command_source=row["command_source"],
+                decision_id=row["decision_id"],
+                payload=row["payload"] or {},
+                location=row["location"],
+                min_target_temp=self._float_or_none(row["min_target_temp"]),
+                max_target_temp=self._float_or_none(row["max_target_temp"]),
+            )
+            for row in rows
+        ]
+
+    def get_mobile_home_snapshot(self, store_id: str) -> Optional[MobileHomeSnapshot]:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    """
+                    select
+                        s.id::text as store_id,
+                        s.name as store_name,
+                        s.status as store_status,
+                        cp.id is not null as active_policy_exists,
+                        cp.min_target_temp,
+                        cp.max_target_temp,
+                        latest_sensor.temperature as latest_temperature_c,
+                        latest_sensor.humidity as latest_humidity_percent,
+                        latest_sensor.measured_at as latest_sensor_seen_at,
+                        latest_pause.created_at as pause_reflected_at,
+                        latest_command.last_applied_at,
+                        coalesce(ac_stats.ac_count, s.aircon_count, 0) as ac_count,
+                        null::numeric as rated_power_kw,
+                        null::integer as avoided_runtime_min
+                    from stores s
+                    left join control_policies cp
+                      on cp.store_id = s.id
+                     and cp.aircon_id is null
+                     and cp.status = 'ACTIVE'
+                    left join lateral (
+                        select
+                            sr.temperature,
+                            sr.humidity,
+                            sr.measured_at
+                        from sensor_readings sr
+                        join nodes n on n.id = sr.node_id
+                        join aircons a on a.id = n.aircon_id
+                        where a.store_id = s.id
+                          and n.node_type = 'SENSOR_NODE'
+                        order by sr.measured_at desc, sr.id desc
+                        limit 1
+                    ) latest_sensor on true
+                    left join lateral (
+                        select cf.created_at
+                        from comfort_feedback cf
+                        where cf.store_id = s.id
+                          and cf.feedback_type = 'PAUSE_AUTOMATION'
+                        order by cf.created_at desc, cf.id desc
+                        limit 1
+                    ) latest_pause on true
+                    left join lateral (
+                        select coalesce(dc.acked_at, dc.created_at) as last_applied_at
+                        from device_commands dc
+                        left join aircons direct_aircon on direct_aircon.id = dc.aircon_id
+                        left join nodes target_node on target_node.id = dc.node_id
+                        left join aircons node_aircon on node_aircon.id = target_node.aircon_id
+                        left join control_decisions decision on decision.id = dc.decision_id
+                        where dc.status = 'ACKED'
+                          and (
+                            direct_aircon.store_id = s.id
+                            or node_aircon.store_id = s.id
+                            or decision.store_id = s.id
+                          )
+                        order by coalesce(dc.acked_at, dc.created_at) desc, dc.id desc
+                        limit 1
+                    ) latest_command on true
+                    left join lateral (
+                        select count(*)::integer as ac_count
+                        from aircons a
+                        where a.store_id = s.id
+                          and a.status = 'ACTIVE'
+                    ) ac_stats on true
+                    where s.id = :store_id
+                    limit 1
+                    """
+                ),
+                {"store_id": store_id},
+            ).mappings().first()
+
+        if row is None:
+            return None
+
+        return MobileHomeSnapshot(
+            store_id=row["store_id"],
+            store_name=row["store_name"],
+            store_status=row["store_status"],
+            active_policy_exists=bool(row["active_policy_exists"]),
+            policy_min_c=self._float_or_none(row["min_target_temp"]),
+            policy_max_c=self._float_or_none(row["max_target_temp"]),
+            latest_temperature_c=self._float_or_none(row["latest_temperature_c"]),
+            latest_humidity_percent=self._float_or_none(row["latest_humidity_percent"]),
+            latest_sensor_seen_at=row["latest_sensor_seen_at"],
+            pause_reflected_at=row["pause_reflected_at"],
+            last_applied_at=row["last_applied_at"],
+            ac_count=int(row["ac_count"] or 0),
+            rated_power_kw=self._float_or_none(row["rated_power_kw"]),
+            avoided_runtime_min=row["avoided_runtime_min"],
         )
 
     @staticmethod

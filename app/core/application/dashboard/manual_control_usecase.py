@@ -1,6 +1,73 @@
 from app.common.error import AppException, DashboardErrorCode
+from app.core.domain.models import DashboardManualControlResult
+from app.core.ports.dashboard_auth import DashboardAdminSession
+from app.core.ports.models import Command
 
 
 class ManualControlUsecase:
-    def execute(self, store_id: str, request):
-        raise AppException(DashboardErrorCode.DASHBOARD_NOT_IMPLEMENTED)
+    ALLOWED_POWER = {"ON", "OFF"}
+    ALLOWED_MODES = {"COOL", "HEAT", "DRY", "FAN", "AUTO"}
+
+    def __init__(self, repo, command_service):
+        self.repo = repo
+        self.command_service = command_service
+
+    async def execute(
+        self,
+        store_id: str,
+        request,
+        admin: DashboardAdminSession,
+    ) -> DashboardManualControlResult:
+        target = self.repo.get_dashboard_manual_control_target(store_id, request.aircon_id)
+        if target is None:
+            raise AppException(DashboardErrorCode.DASHBOARD_AIRCON_NOT_FOUND)
+
+        payload = self._build_ir_send_payload(request)
+        records = self.repo.create_dashboard_manual_control_records(
+            store_id,
+            request.aircon_id,
+            admin.member_id,
+            payload,
+        )
+
+        command = Command(
+            target=target.ir_node_id,
+            type="IR_SEND",
+            payload=payload,
+        )
+
+        try:
+            await self.command_service.send_command(target.hub_id, [command])
+        except Exception as exc:
+            self.repo.mark_dashboard_device_command_failed(records.command_id, str(exc))
+            return DashboardManualControlResult(
+                control_request_id=records.control_request_id,
+                command_id=records.command_id,
+                status="FAILED",
+            )
+
+        return DashboardManualControlResult(
+            control_request_id=records.control_request_id,
+            command_id=records.command_id,
+            status="PENDING",
+        )
+
+    @staticmethod
+    def _build_ir_send_payload(request) -> dict:
+        if request.power not in ManualControlUsecase.ALLOWED_POWER:
+            raise AppException(DashboardErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
+        if request.mode is not None and request.mode not in ManualControlUsecase.ALLOWED_MODES:
+            raise AppException(DashboardErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
+        if request.target_temp_c is not None and not 0 < request.target_temp_c < 40:
+            raise AppException(DashboardErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
+
+        payload = {"power": request.power}
+        if request.mode is not None:
+            payload["mode"] = request.mode
+        if request.target_temp_c is not None:
+            payload["temp"] = request.target_temp_c
+        if request.fan is not None:
+            payload["fan"] = request.fan
+        if request.swing is not None:
+            payload["swing"] = request.swing
+        return payload

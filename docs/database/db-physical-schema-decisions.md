@@ -163,6 +163,7 @@ Table constraints 후보:
 Table constraints 후보:
 
 - `unique(member_id, store_id)`
+- partial unique: `unique(member_id) where status = 'active'`
 - partial unique: `unique(store_id) where store_role = 'owner' and status = 'active'`
 
 ### store_invitations

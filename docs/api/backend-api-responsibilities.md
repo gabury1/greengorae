@@ -34,9 +34,9 @@
 
 Auth API의 태스크별 목표/완료 기준, port 계약, token 정책, 다른 mobile/dashboard 태스크 대기 조건은 `docs/api/auth-api-task-plan.md`를 구현 기준으로 둔다. 이 문서는 API surface별 책임을 설명하고, 세부 구현 순서는 해당 문서에서 관리한다.
 
-Auth API는 mobile/dashboard가 공통으로 사용할 수 있다. 단, MVP 초기에는 모바일 매장 사용자 인증을 먼저 구현한다.
+Auth API는 mobile/dashboard가 공통으로 사용할 수 있다. 단, MVP 초기에는 모바일 매장 사용자 인증을 먼저 구현한다. Dashboard admin auth는 Supabase Auth + Google OAuth + platform admin 검증을 사용하는 별도 흐름이며, 세부 기준은 `docs/api/dashboard-api-implementation-plan.md`의 Dashboard Auth section을 따른다.
 
-현재 단계에서는 endpoint skeleton과 Request/Response DTO만 만든다. 실제 provider 검증, JWT 발급, DB 조회/저장은 다음 단계에서 붙인다.
+현재 Auth endpoint는 JWT 발급/검증, refresh token DB row, 초대코드 membership 연결, 현재 세션 확인까지 구현한다. 실제 OAuth provider 외부 검증 adapter만 provider별 client/env 확정 전까지 대기 조건으로 남긴다.
 
 Auth DTO는 팀 컨벤션에 따라 `app/core/adapters/inbound/dto/auth_request.py`, `app/core/adapters/inbound/dto/auth_response.py`에 분리한다.
 
@@ -50,7 +50,7 @@ app/core/application/auth/logout_usecase.py
 app/core/application/auth/get_current_session_usecase.py
 ```
 
-현재 usecase는 실제 구현 대신 `AppException(AuthErrorCode.AUTH_NOT_IMPLEMENTED)`를 발생시킨다. Router는 FastAPI Request DTO를 받고 `Depends()` provider로 주입된 usecase를 호출하지만, application 계층은 FastAPI나 inbound DTO에 직접 의존하지 않는다.
+Router는 FastAPI Request DTO를 받고 `Depends()` provider로 주입된 usecase를 호출하지만, application 계층은 FastAPI나 inbound DTO에 직접 의존하지 않는다. OAuth provider token의 실제 외부 검증은 provider별 client/env 확정 전까지 `OAuthSocialProviderVerifier`의 대기 조건으로 남긴다.
 
 Auth port는 외부 기술 경계만 둔다. 모든 class에 interface를 만들지 않고, JWT, OAuth provider, DB처럼 application usecase 밖의 구현체가 필요한 곳만 Protocol 기반 port로 둔다.
 
@@ -116,8 +116,23 @@ app/core/ports/auth_repository.py
 
 `AuthRepository` method 결정:
 
-- active membership 조회는 membership row만 반환하지 않고 `AuthMembershipContext`로 `AuthMembership`과 `AuthStore`를 함께 반환한다.
+- `AuthMember` port model은 `id`, `email`, `name`, `oauth_provider`, `status`, `withdrawn_at`만 가진다.
+- `AuthMember.name`은 DB `members.name`을 그대로 반영하고, API response의 `display_name`은 usecase/router DTO 조립 시 매핑한다.
+- `oauth_subject`는 login identity 조회 조건으로만 쓰고, port model에는 넣지 않는다.
+- `AuthStore` port model은 `id`, `name`, `address`, `status`만 가진다.
+- `AuthStore.address`는 DB `stores.address`가 필수 컬럼이므로 nullable로 두지 않는다.
+- `region`은 auth 판단과 auth response에 쓰지 않으므로 port model에는 넣지 않는다.
+- `AuthMembership` port model은 `id`, `member_id`, `store_id`, `store_role`, `status`만 가진다.
+- `AuthMembership`에는 `created_at`, `updated_at` 같은 감사 필드를 넣지 않는다.
+- `AuthMembershipContext` port model은 `member`, `store`, `membership`을 가진다.
+- active membership 조회는 membership row만 반환하지 않고 `AuthMembershipContext`로 `AuthMember`, `AuthStore`, `AuthMembership`을 함께 반환한다.
+- `AuthInvitation` port model은 `id`, `store_id`, `invite_role`, `expires_at`, `revoked_at`, `used_at`만 가진다.
+- `store_invitations`에는 status 컬럼이 없으므로 invitation 유효성은 `revoked_at`, `used_at`, `expires_at`로 판단한다.
+- `code_hash`는 DB 조회 조건이고, `created_by_member_id`, `created_at`은 감사 필드이므로 `AuthInvitation` port model에는 넣지 않는다.
+- `AuthRefreshToken` port model은 `id`, `member_id`, `expires_at`, `revoked_at`만 가진다.
+- `AuthRefreshToken.id`는 refresh JWT payload의 `jti`와 같은 값이다.
 - `join-store` transaction method도 `AuthMembershipContext`를 반환한다.
+- active membership은 MVP에서 member당 1개 store로 제한하며, DB partial unique와 join-store transaction 조건으로 방어한다.
 - repository가 API response DTO를 만드는 것은 아니다. transaction 결과로 확정된 "member가 어느 store에 어떤 role로 active 연결되었는가"라는 DB context를 반환하는 것이다.
 - usecase는 반환된 context로 access token을 발급하고 API response data를 조립한다.
 - `social-login`의 member 조회/생성은 `find_or_create_member_by_oauth(...)` 단일 메서드로 처리한다. 같은 OAuth identity로 동시에 로그인 요청이 들어와도 중복 member가 생기지 않도록 DB unique constraint/upsert를 repository 구현에서 처리한다.
@@ -129,6 +144,7 @@ app/core/ports/auth_repository.py
 ```text
 AuthRepository.find_or_create_member_by_oauth(...)
 AuthRepository.find_active_membership_context_by_member_id(...)
+AuthRepository.find_active_membership_context_by_member_id_and_store_id(...)
 AuthRepository.use_invitation_to_create_membership(...)
 AuthRepository.create_refresh_token(...)
 AuthRepository.find_refresh_token(...)
@@ -150,10 +166,12 @@ AuthRepository.revoke_refresh_token(...)
 - refresh token payload에는 `token_type=refresh`, `jti`, `sub`, `exp`를 넣는다.
 - refresh token JWT의 `jti`는 `refresh_tokens.id`와 같게 둔다.
 - refresh 시 refresh token은 rotate한다.
-- refresh 시 DB에서 member status와 active membership을 다시 확인한다. inactive/blocked member 또는 inactive membership이면 refresh를 실패 처리한다.
+- refresh 시 DB에서 `members.status`, `members.withdrawn_at`, active membership, store status를 다시 확인한다. suspended/withdrawn member, archived membership, non-ACTIVE store이면 refresh를 실패 처리한다.
 - provider token 실제 검증은 나중에 붙이고, 지금은 verifier adapter 경계만 고려한다.
-- active membership은 MVP에서 member당 1개 store만 전제로 한다.
+- active membership은 MVP에서 member당 1개 store로 제한한다.
 - invite code hash는 normalize 후 HMAC-SHA256으로 계산한다.
+- JWT 설정은 `Settings`에 `jwt_secret_key`, `jwt_algorithm`, `access_token_ttl_minutes`, `refresh_token_ttl_days`, `join_store_token_ttl_minutes`, `invite_code_hash_secret`로 둔다. 실제 env 이름은 `TEMPIO_` prefix가 붙는다.
+- `jwt_secret_key`와 `invite_code_hash_secret`은 분리한다.
 - active membership이 없을 때 내려주는 `join_store_token`은 join-store 전용 short-lived JWT다. TTL은 10분이다.
 - `join_store_token`은 별도 DB 테이블을 만들지 않고, payload에는 `token_type=join_store`, `sub`, `exp`만 둔다. `purpose`는 `token_type`과 중복되므로 넣지 않는다.
 - 중요한 mutation API는 access token claim만 믿지 않고 DB에서 active membership/role을 재검증한다. 예: 설정 변경, 수동 제어, 초대코드 발급, 권한 변경.
@@ -220,6 +238,8 @@ refresh token을 폐기한다.
 해야 할 일:
 
 - refresh token을 revoke 처리한다.
+- 이미 revoked 된 refresh token도 logout에서는 idempotent 성공으로 처리한다.
+- invalid/expired refresh token은 인증 오류로 실패한다.
 - 클라이언트는 서버 응답 실패와 무관하게 local secure storage를 비운다.
 
 데이터 출처:
@@ -236,7 +256,7 @@ refresh token을 폐기한다.
 - token subject의 member를 조회한다.
 - active membership을 조회한다.
 - MVP에서는 active membership을 member당 1개 store로 제한한다.
-- member가 없거나 membership이 inactive이면 인증/권한 오류로 처리한다.
+- member가 없거나, member가 suspended/withdrawn 상태이거나, membership이 archived이거나, store status가 ACTIVE가 아니면 인증/권한 오류로 처리한다.
 - 응답은 `member`, `store`, `membership`을 분리한 nested object로 반환한다.
 
 Response data:
@@ -251,7 +271,8 @@ Response data:
   },
   "store": {
     "id": "uuid",
-    "name": "A PC방"
+    "name": "A PC방",
+    "address": "서울시 ..."
   },
   "membership": {
     "role": "owner",
@@ -444,7 +465,13 @@ Dashboard auth and data source:
 - Next.js 대시보드는 Supabase Auth + Google OAuth로 로그인한다.
 - `/api/dashboard/*` route handler는 로그인 세션을 확인한 뒤 Supabase access token을 FastAPI `/api/v1/dashboard/*`로 전달한다.
 - FastAPI dashboard API는 전달받은 Supabase JWT를 직접 검증하고, 현재 DB의 `members.is_platform_admin = true`인 active member만 dashboard admin으로 허용한다.
+- Dashboard auth 설정 env는 `TEMPIO_SUPABASE_PROJECT_URL`, `TEMPIO_SUPABASE_ANON_KEY`, `TEMPIO_SUPABASE_JWT_ISSUER`, `TEMPIO_SUPABASE_JWT_AUDIENCE`다.
+- 현재 FastAPI 구현은 Supabase `/auth/v1/user` 서버 검증과 token payload issuer/audience/expiry 확인을 함께 사용한다.
 - 별도 `dashboard_admins` 테이블이나 `DASHBOARD_ALLOWED_EMAILS` env allowlist는 두지 않는다.
+- Dashboard admin auth는 `/api/v1/auth/*` endpoint가 아니다. `auth_router.py`에 dashboard login endpoint를 만들지 않는다.
+- Dashboard admin auth 구현 책임은 dashboard/security task에 둔다. FastAPI dependency는 `app/common/dependencies.py`의 `get_dashboard_admin_session(...)`, usecase는 `app/core/application/dashboard/verify_dashboard_admin_usecase.py`에 둔다.
+- Supabase token verifier port는 `app/core/ports/dashboard_auth.py`, 구현체는 `app/core/adapters/outbound/supabase_dashboard_token_verifier.py`에 둔다.
+- `members`의 platform admin 조회와 pending row subject binding은 `app/core/adapters/outbound/postgres_dashboard_admin_repository.py`에 둔다.
 - Dashboard API는 현재 구현된 MVP DB schema 기준으로 구현한다.
 - `runtime.sensor_reports`, `runtime.command_logs`는 디바이스 E2E 확인용이며 dashboard source of truth가 아니다.
 
@@ -466,26 +493,29 @@ Endpoint별 책임:
 - `GET /api/v1/dashboard/stores/{store_id}/readings`: store에 속한 `SENSOR_NODE`의 `sensor_readings`를 최신순으로 반환한다. 1차 구현에서는 `limit`만 적용하고 `next_cursor = null`을 반환한다.
 - `GET /api/v1/dashboard/stores/{store_id}/commands`: store에 연결된 `device_commands`와 ACK 상태를 반환한다. 1차 구현에서는 `limit`만 적용하고 `next_cursor = null`을 반환한다.
 - `GET /api/v1/dashboard/stores/{store_id}/savings-estimate`: ACK 된 자동제어 판단의 `reasoning.avoided_runtime_min`과 `aircons.rated_kw`를 기준으로 절감 추정을 반환한다. 실측 전력량계가 없으므로 `is_metered = false`다.
-- `POST /api/v1/dashboard/stores/{store_id}/commands`: 대시보드 수동 제어 요청을 `dashboard_ac_control_requests`에 기록하고, 실제 장치 명령을 `device_commands`에 기록한 뒤 MQTT publish를 요청한다.
+- `POST /api/v1/dashboard/stores/{store_id}/commands`: 대시보드 수동 제어 요청을 `dashboard_ac_control_requests`에 기록하고, 실제 장치 명령을 `device_commands`에 `command_type='IR_SEND'`로 기록한 뒤 기존 MQTT `IR_SEND` payload 계약으로 publish를 요청한다.
 - Manual control request target은 `aircon_id` 기준으로 받는다. backend가 해당 aircon이 store에 속하는지 확인한 뒤 연결된 IR node 또는 hub command target을 찾는다.
+- Manual control request body의 목표 온도 필드는 현재 DTO 기준 `target_temp_c`다.
 - MQTT publish 실패 시에도 `dashboard_ac_control_requests` row와 `device_commands(status='FAILED')` row를 남긴다.
+- MQTT publish 실패 시 API는 HTTP/envelope 성공 응답을 유지하고 `data.status = "FAILED"`를 반환한다.
 
 Savings estimate 기준:
 
-- `period`는 1차 구현에서 `today`만 지원한다.
+- `period`는 1차 구현에서 `today`만 지원한다. 그 외 값은 `DASHBOARD_INVALID_PERIOD`로 400을 반환한다.
 - `device_commands.status = 'ACKED'`인 명령만 실제 적용된 절감 후보로 본다.
 - `COOL_OFF`, `FAN_ONLY`는 냉방 런타임 회피 후보로 본다.
 - `HEAT_ON`, `COOL_ON`, `MAINTAIN`은 냉방 절감 후보에서 제외한다.
 - `ADJUST_TEMP`는 1차 구현에서는 제외한다.
 - `avoided_runtime_min`은 savings API가 임의로 계산하지 않는다. 자동제어 로직이 `control_decisions.reasoning.avoided_runtime_min`에 저장해야 한다.
+- `assumed_power_kw`는 절감 후보로 사용된 decision 대상 aircon의 `aircons.rated_kw` 합계다.
 - `reasoning.avoided_runtime_min` 또는 `aircons.rated_kw`가 없으면 `estimated_kwh = null`, `confidence = "insufficient_data"`를 반환한다.
 
 다른 태스크 대기 조건:
 
-- Auth 태스크가 dashboard admin 인증 dependency를 아직 만들지 않았으면 dashboard mutation은 auth 구현을 직접 만들지 않는다.
-- Dashboard read-only endpoint는 auth dependency가 준비되지 않았다는 이유만으로 구현을 대기하지 않는다. production route 보호 연결은 auth task 완료 후 붙인다.
+- Dashboard/security 태스크가 dashboard admin 인증 dependency를 아직 만들지 않았으면 dashboard mutation은 auth 구현을 직접 만들지 않는다.
+- Dashboard read-only endpoint는 auth dependency가 준비되지 않았다는 이유만으로 구현을 대기하지 않는다. production route 보호 연결은 dashboard/security dependency 완료 후 붙인다.
 - 자동제어 태스크가 `control_decisions.reasoning.avoided_runtime_min`을 아직 저장하지 않으면 savings API가 절감 시간을 직접 만들지 않는다.
-- Device/MQTT 태스크가 publisher 또는 ACK 처리 계약을 아직 만들지 않았으면 manual control이 임의 MQTT 계약을 만들지 않는다.
+- 기존 Device/MQTT publisher의 `IR_SEND` payload 계약을 찾을 수 없으면 manual control이 임의 MQTT 계약을 만들지 않는다.
 - Mobile 태스크가 user-facing projection을 아직 만들지 않았으면 dashboard 태스크가 mobile DTO나 mobile event projection을 만들지 않는다.
 
 ## `/api/v1/devices/*`

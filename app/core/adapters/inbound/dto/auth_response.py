@@ -1,4 +1,4 @@
-from typing import Literal, Optional
+from typing import Generic, Literal, Optional, TypeVar
 
 from pydantic import BaseModel
 
@@ -6,6 +6,13 @@ from pydantic import BaseModel
 StoreRole = Literal["owner", "manager", "staff", "viewer"]
 MembershipStatus = Literal["active", "none"]
 OAuthProvider = Literal["kakao", "naver", "google", "apple"]
+T = TypeVar("T")
+
+
+class SuccessEnvelope(BaseModel, Generic[T]):
+    status: Literal[200] = 200
+    data: T
+    message: None = None
 
 
 class SocialLoginResponse(BaseModel):
@@ -47,6 +54,7 @@ class AuthMeMemberResponse(BaseModel):
 class AuthMeStoreResponse(BaseModel):
     id: str
     name: str
+    address: str
 
 
 class AuthMeMembershipResponse(BaseModel):
@@ -58,3 +66,23 @@ class AuthMeResponse(BaseModel):
     member: AuthMeMemberResponse
     store: AuthMeStoreResponse
     membership: AuthMeMembershipResponse
+
+
+class SocialLoginEnvelope(SuccessEnvelope[SocialLoginResponse]):
+    pass
+
+
+class JoinStoreEnvelope(SuccessEnvelope[JoinStoreResponse]):
+    pass
+
+
+class RefreshTokenEnvelope(SuccessEnvelope[RefreshTokenResponse]):
+    pass
+
+
+class LogoutEnvelope(SuccessEnvelope[LogoutResponse]):
+    pass
+
+
+class AuthMeEnvelope(SuccessEnvelope[AuthMeResponse]):
+    pass

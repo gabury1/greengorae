@@ -9,6 +9,8 @@
 
 Auth는 모바일 앱의 소셜 로그인, 매장 초대코드 연결, access/refresh token 생명주기, 현재 세션 확인을 담당한다. 구현자는 `/goal`에서 이 문서를 기준으로 TDD 순서로 진행한다.
 
+이 문서는 모바일 매장 사용자 Auth 구현 기준이다. Dashboard admin auth는 Supabase Auth + Google OAuth + platform admin 검증을 사용하는 별도 흐름이며, `docs/api/dashboard-api-implementation-plan.md`의 Dashboard Auth section을 따른다. 모바일 Auth 구현자는 dashboard admin verifier를 임의로 만들지 않는다.
+
 ## 태스크 경계
 
 Auth 태스크에서 할 수 있는 일:
@@ -49,7 +51,7 @@ Auth 태스크에서 침범하지 않는 일:
 
 - Dashboard 초대코드 발급 API가 아직 없으면 Auth는 발급 API를 만들지 않는다. Auth는 이미 DB에 존재하는 `store_invitations`를 검증/사용하는 `join-store`만 구현한다.
 - Mobile Home API가 아직 없으면 Auth는 Home 진입용 response를 만들지 않는다. Auth는 token/session 결과만 반환한다.
-- Dashboard admin auth가 별도 태스크로 배정되지 않았으면 모바일 Auth 구현자가 Supabase dashboard verifier를 임의로 만들지 않는다.
+- Dashboard admin auth는 dashboard/security 태스크 범위다. 모바일 Auth 구현자가 Supabase dashboard verifier를 임의로 만들지 않는다.
 - Device/MQTT 태스크가 없으면 Auth는 command publisher나 ACK 처리 계약을 만들지 않는다.
 
 ## 고정 전제
@@ -71,10 +73,14 @@ Literal 기준:
 ```python
 OAuthProvider = Literal["kakao", "naver", "google", "apple"]
 StoreRole = Literal["owner", "manager", "staff", "viewer"]
-MemberStatus = Literal["active", "inactive", "blocked"]
-MembershipStatus = Literal["active", "inactive"]
-InvitationStatus = Literal["active", "revoked"]
+MemberStatus = Literal["active", "suspended"]
+MembershipStatus = Literal["active", "archived"]
+StoreStatus = Literal["ACTIVE", "INACTIVE", "ONBOARDING", "ARCHIVED"]
 ```
+
+`members.status`는 `active/suspended`만 사용한다. 탈퇴는 status 값이 아니라 `members.withdrawn_at is not null`로 판단한다.
+`memberships.status`는 `active/archived`를 사용한다.
+`stores.status`는 `ACTIVE/INACTIVE/ONBOARDING/ARCHIVED`를 사용한다. Auth app session은 `stores.status == "ACTIVE"`일 때만 허용한다.
 
 ## Token 정책
 
@@ -127,7 +133,8 @@ join_store_token  10분
 
 - access token claim은 빠른 context hint다.
 - 최종 권한 근거는 DB 재검증이다.
-- `auth/me`와 refresh는 DB에서 member status와 active membership을 다시 확인한다.
+- `auth/me`와 refresh는 DB에서 `members.status`, `members.withdrawn_at`, active membership을 다시 확인한다.
+- `auth/me`, refresh, active membership context 기반 access token 발급은 `stores.status == "ACTIVE"`일 때만 성공한다.
 - 설정 변경, 수동 제어, 초대코드 발급, 권한 변경 같은 중요한 mutation은 DB에서 active membership/role을 재검증한다.
 
 ## Port와 구현체
@@ -203,6 +210,88 @@ Scope:
 - `auth_repository.py`: `AuthMember`, `AuthStore`, `AuthMembership`, `AuthMembershipContext`, `AuthInvitation`, `AuthRefreshToken`, `AuthRepository`
 - `AuthRepository`의 dataclass는 같은 파일 안에 둔다.
 
+확정된 member port model:
+
+```python
+@dataclass(frozen=True)
+class AuthMember:
+    id: UUID
+    email: str | None
+    name: str | None
+    oauth_provider: OAuthProvider
+    status: MemberStatus
+    withdrawn_at: datetime | None
+```
+
+`AuthMember`의 `name`은 DB `members.name`을 그대로 반영한 내부 필드다. API response의 `display_name`은 usecase/router DTO 조립 시 `name`에서 매핑한다. `oauth_subject`는 login identity 조회 조건으로만 쓰고, API 응답이나 auth session 판단에 필요하지 않으므로 port model에는 넣지 않는다.
+
+확정된 store port model:
+
+```python
+@dataclass(frozen=True)
+class AuthStore:
+    id: UUID
+    name: str
+    address: str
+    status: StoreStatus
+```
+
+`AuthStore.address`는 DB `stores.address`가 필수 컬럼이므로 nullable로 두지 않는다. `region`은 auth 판단과 auth response에 쓰지 않으므로 port model에는 넣지 않는다.
+
+확정된 membership port model:
+
+```python
+@dataclass(frozen=True)
+class AuthMembership:
+    id: UUID
+    member_id: UUID
+    store_id: UUID
+    store_role: StoreRole
+    status: MembershipStatus
+```
+
+`AuthMembership`에는 auth 판단에 필요한 필드만 둔다. `created_at`, `updated_at` 같은 감사 필드는 Auth usecase 판단에 쓰지 않으므로 포함하지 않는다.
+
+확정된 membership context port model:
+
+```python
+@dataclass(frozen=True)
+class AuthMembershipContext:
+    member: AuthMember
+    store: AuthStore
+    membership: AuthMembership
+```
+
+`AuthMembershipContext`는 DB join 결과를 usecase가 바로 판단할 수 있게 묶은 내부 context다. API response DTO가 아니며, usecase/router DTO 조립 시 필요한 값만 response shape으로 매핑한다.
+
+확정된 invitation port model:
+
+```python
+@dataclass(frozen=True)
+class AuthInvitation:
+    id: UUID
+    store_id: UUID
+    invite_role: StoreRole
+    expires_at: datetime
+    revoked_at: datetime | None
+    used_at: datetime | None
+```
+
+`store_invitations`에는 status 컬럼이 없으므로 invitation port model에도 status field를 만들지 않는다. 유효 상태는 `revoked_at is null`, `used_at is null`, `expires_at >= now`로 판단한다. `code_hash`는 DB 조회 조건이고, `created_by_member_id`, `created_at`은 감사 필드이므로 port model에는 넣지 않는다.
+
+확정된 refresh token port model:
+
+```python
+@dataclass(frozen=True)
+class AuthRefreshToken:
+    id: UUID
+    member_id: UUID
+    expires_at: datetime
+    revoked_at: datetime | None
+```
+
+`AuthRefreshToken.id`는 refresh JWT payload의 `jti`와 같은 값이다. `created_at`은 감사 필드이므로 port model에는 넣지 않는다.
+
 완료 기준:
 
 - port 파일은 외부 기술 구현체를 import하지 않는다.
@@ -241,9 +330,24 @@ Scope:
 - `purpose` field는 만들지 않는다.
 - DB 조회를 하지 않는다.
 
+Settings:
+
+- `app/common/config.py`의 `Settings`에 JWT/초대코드 hash 설정을 추가한다.
+- env 이름은 기존 `TEMPIO_` prefix가 붙는다.
+
+```python
+jwt_secret_key: str
+jwt_algorithm: str = "HS256"
+access_token_ttl_minutes: int = 15
+refresh_token_ttl_days: int = 60
+join_store_token_ttl_minutes: int = 10
+invite_code_hash_secret: str
+```
+
+`jwt_secret_key`는 JWT 서명 전용이다. `invite_code_hash_secret`은 초대코드 HMAC-SHA256 hash 전용으로 분리한다. 둘 중 하나가 비어 있으면 실제 Auth 구현은 설정 오류로 실패해야 한다.
+
 Dependency:
 
-- `Settings`의 JWT secret/algorithm 설정이 없으면 설정 추가 범위만 Auth task에서 처리한다.
 - provider 검증이나 DB repository 구현을 이 태스크에서 만들지 않는다.
 
 ## Task 3. OAuth Social Provider Verifier
@@ -282,6 +386,7 @@ Scope:
 - `PostgresAuthRepository`
 - `find_or_create_member_by_oauth(...)`
 - `find_active_membership_context_by_member_id(...)`
+- `find_active_membership_context_by_member_id_and_store_id(...)`
 - `use_invitation_to_create_membership(...)`
 - `create_refresh_token(...)`
 - `find_refresh_token(...)`
@@ -292,8 +397,11 @@ Scope:
 
 - `find_or_create_member_by_oauth(...)`는 DB unique constraint/upsert로 중복 member 생성을 막는다.
 - active membership 조회는 `AuthMembershipContext`를 반환한다.
+- MVP에서는 active membership을 member당 1개 store로 DB partial unique와 join-store transaction 조건에서 제한한다.
+- `/auth/me`처럼 access token에 `store_id`가 들어있는 경로는 `member_id + store_id`로 context를 다시 조회한다.
+- `AuthMembershipContext.store.status`가 ACTIVE가 아니면 app session 발급 경로에서 실패 처리할 수 있어야 한다.
 - `use_invitation_to_create_membership(...)`는 transaction으로 초대코드 검증, membership 생성, 초대코드 사용 처리를 묶는다.
-- invitation status는 `active/revoked`만 저장 상태로 보고, 만료는 `expires_at < now`로 판단한다.
+- invitation 유효성은 `revoked_at`, `used_at`, `expires_at`로 판단한다. 별도 status 컬럼을 가정하지 않는다.
 - owner 초대코드는 store당 active owner 1명 제약을 지킨다.
 - `rotate_refresh_token(...)`는 transaction으로 기존 token revoke와 새 token insert를 묶는다.
 - `revoke_refresh_token(...)`은 logout용으로 유지한다.
@@ -321,7 +429,8 @@ Scope:
 - dependency는 header parsing만 담당한다.
 - token 검증은 usecase에서 `TokenVerifier`로 수행한다.
 - `auth/me`는 DB에서 member/membership/store context를 다시 확인한다.
-- membership이 inactive거나 member가 inactive/blocked면 실패한다.
+- membership이 archived이거나 member가 suspended 또는 withdrawn 상태이면 실패한다.
+- store status가 ACTIVE가 아니면 실패한다.
 
 Dependency:
 
@@ -353,8 +462,9 @@ Scope:
 
 완료 기준:
 
-- active membership이 있으면 access/refresh token을 반환한다.
+- active membership이 있고 store status가 ACTIVE이면 access/refresh token을 반환한다.
 - active membership이 없으면 access/refresh token을 반환하지 않고 `join_store_token`, `requires_store_invite=true`, `membership_status=none`을 반환한다.
+- active membership이 있어도 store status가 ACTIVE가 아니면 app session 발급은 실패한다.
 - `join_store_token` TTL은 10분이다.
 - OAuth identity 동시 요청에서도 member 중복 생성이 발생하지 않는다.
 - 별도 signup/login endpoint를 만들지 않는다.
@@ -390,6 +500,7 @@ Scope:
 - `join_store_token`이 access/refresh token이면 실패한다.
 - 만료된 `join_store_token`은 실패한다.
 - invalid/revoked/expired/overused invite code는 실패한다.
+- invitation 대상 store status가 ACTIVE가 아니면 실패한다.
 - 성공 시 membership이 생성되고 invitation 사용 처리가 같은 transaction으로 완료된다.
 - 성공 시 access/refresh token을 반환한다.
 
@@ -425,7 +536,7 @@ Scope:
 - revoked/expired/unknown refresh token은 실패한다.
 - refresh token `jti`와 DB `refresh_tokens.id`가 일치해야 한다.
 - token `sub`와 DB `refresh_tokens.member_id`가 일치해야 한다.
-- member inactive/blocked 또는 membership inactive면 실패한다.
+- member suspended/withdrawn, membership archived, store non-ACTIVE이면 실패한다.
 - 성공 시 기존 refresh token은 revoke되고 새 row가 생성된다.
 - 새 access token에는 최신 active membership context가 들어간다.
 
@@ -454,7 +565,8 @@ Scope:
 완료 기준:
 
 - 정상 refresh token은 revoked 처리된다.
-- 이미 revoked 된 token은 idempotent하게 처리하거나 명시적 error 정책을 테스트로 고정한다.
+- 이미 revoked 된 token도 idempotent하게 성공 처리한다.
+- invalid/expired refresh token은 인증 오류로 실패한다.
 - 클라이언트는 서버 실패와 무관하게 local secure storage를 비운다는 문서를 유지한다.
 
 Dependency:
@@ -485,7 +597,8 @@ Response data:
   },
   "store": {
     "id": "uuid",
-    "name": "A PC방"
+    "name": "A PC방",
+    "address": "서울시 ..."
   },
   "membership": {
     "role": "owner",
@@ -498,7 +611,8 @@ Response data:
 
 - access token `token_type=access`만 허용한다.
 - token claim만 반환하지 않고 DB에서 member/membership/store를 다시 확인한다.
-- inactive/blocked member는 실패한다.
+- suspended/withdrawn member는 실패한다.
+- store status가 ACTIVE가 아니면 실패한다.
 - active membership이 없으면 실패한다.
 - 응답은 `member`, `store`, `membership` nested object를 유지한다.
 
@@ -520,6 +634,27 @@ Scope:
 - `app/main.py`
 - Auth error code/handler
 - route registration
+
+Auth error code matrix:
+
+| Code | HTTP | 사용 위치 |
+|------|------|-----------|
+| `AUTH_NOT_IMPLEMENTED` | 501 | skeleton이 아직 실제 구현으로 교체되지 않은 endpoint |
+| `AUTH_TOKEN_MISSING` | 401 | Authorization header 또는 required token 누락 |
+| `AUTH_TOKEN_INVALID` | 401 | JWT 서명/형식/`token_type`/`sub`/`jti` 불일치 |
+| `AUTH_TOKEN_EXPIRED` | 401 | access/refresh/join_store token 만료 |
+| `AUTH_PROVIDER_UNSUPPORTED` | 400 | 지원하지 않는 OAuth provider |
+| `AUTH_PROVIDER_TOKEN_INVALID` | 401 | provider token 검증 실패 |
+| `AUTH_MEMBER_NOT_ALLOWED` | 403 | member suspended 또는 withdrawn |
+| `AUTH_MEMBER_ALREADY_HAS_STORE` | 409 | MVP 1명 1store 정책에서 이미 active membership이 있음 |
+| `AUTH_MEMBERSHIP_NOT_FOUND` | 403 | active membership 없음 |
+| `AUTH_STORE_NOT_ACTIVE` | 403 | store status가 ACTIVE가 아님 |
+| `AUTH_INVITE_INVALID` | 400 | 초대코드 hash 매칭 실패 또는 형식 오류 |
+| `AUTH_INVITE_EXPIRED` | 400 | 초대코드 만료 |
+| `AUTH_INVITE_REVOKED` | 400 | 초대코드 revoked |
+| `AUTH_INVITE_ALREADY_USED` | 409 | 이미 사용된 초대코드 |
+| `AUTH_REFRESH_TOKEN_REVOKED` | 401 | refresh에서 revoked token 사용 |
+| `AUTH_CONFIG_NOT_READY` | 500 | JWT secret 또는 invite hash secret 미설정 |
 
 완료 기준:
 
