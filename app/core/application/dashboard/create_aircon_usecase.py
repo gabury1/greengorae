@@ -9,4 +9,4 @@ class CreateAirconUsecase:
         self._aircon_service = aircon_service
 
     def execute(self, store_id: UUID, name: str, brand: str, protocol: str, rated_kw: Decimal, model: Optional[str] = None, install_location: Optional[str] = None) -> Aircon:
-        raise NotImplementedError
+        return self._aircon_service.create(store_id, name, brand, protocol, rated_kw, model, install_location)

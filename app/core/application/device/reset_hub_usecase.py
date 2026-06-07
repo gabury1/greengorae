@@ -7,4 +7,6 @@ class ResetHubUsecase:
         self._command = command_service
 
     def execute(self, hub_id: str) -> dict:
-        raise NotImplementedError
+        cmd = self._config.build_hub_reset(hub_id)
+        cmd_id = self._command.send_command(hub_id, [cmd])
+        return {"cmd_id": cmd_id}

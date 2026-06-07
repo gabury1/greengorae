@@ -7,4 +7,4 @@ class ListHubsUsecase:
         self._hub_service = hub_service
 
     def execute(self, store_id: UUID) -> list[Hub]:
-        raise NotImplementedError
+        return self._hub_service.list_by_store(store_id)

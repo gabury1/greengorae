@@ -7,4 +7,9 @@ class PairNodesUsecase:
 
     def execute(self, aircon_id: UUID, nodes: list[dict]) -> None:
         """nodes: list of {node_type: str, node_id: UUID}"""
-        raise NotImplementedError
+        for item in nodes:
+            node_type = item["node_type"]
+            node_id = item["node_id"]
+            self._node_service.validate_for_pairing(node_id, aircon_id, node_type)
+            self._node_service.unpair_slot(aircon_id, node_type)
+            self._node_service.pair(node_id, aircon_id)

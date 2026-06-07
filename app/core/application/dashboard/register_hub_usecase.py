@@ -7,4 +7,4 @@ class RegisterHubUsecase:
         self._hub_service = hub_service
 
     def execute(self, mac_address: str, store_id: UUID, name: str) -> Hub:
-        raise NotImplementedError
+        return self._hub_service.register(mac_address, store_id, name)

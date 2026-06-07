@@ -9,4 +9,6 @@ class DeleteAirconUsecase:
 
     def execute(self, store_id: UUID, aircon_id: UUID) -> int:
         """Returns number of unpaired nodes."""
-        raise NotImplementedError
+        count = self._node_service.unpair_all(aircon_id)
+        self._aircon_service.delete(store_id, aircon_id)
+        return count

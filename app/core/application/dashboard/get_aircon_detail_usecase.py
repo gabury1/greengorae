@@ -8,4 +8,4 @@ class GetAirconDetailUsecase:
         self._aircon_service = aircon_service
 
     def execute(self, store_id: UUID, aircon_id: UUID) -> Optional[AirconWithNodes]:
-        raise NotImplementedError
+        return self._aircon_service.get_detail(store_id, aircon_id)

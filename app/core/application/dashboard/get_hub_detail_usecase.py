@@ -8,4 +8,4 @@ class GetHubDetailUsecase:
         self._hub_service = hub_service
 
     def execute(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodes]:
-        raise NotImplementedError
+        return self._hub_service.get_detail(store_id, hub_id)

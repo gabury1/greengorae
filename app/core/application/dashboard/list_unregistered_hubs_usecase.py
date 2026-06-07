@@ -7,4 +7,4 @@ class ListUnregisteredHubsUsecase:
         self._hub_service = hub_service
 
     def execute(self) -> list[Hub]:
-        raise NotImplementedError
+        return self._hub_service.list_unregistered()

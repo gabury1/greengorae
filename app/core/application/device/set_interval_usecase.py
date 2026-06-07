@@ -7,4 +7,6 @@ class SetIntervalUsecase:
         self._command = command_service
 
     def execute(self, hub_id: str, mac_address: str, interval_sec: int) -> dict:
-        raise NotImplementedError
+        cmd = self._config.build_set_interval(mac_address, interval_sec)
+        cmd_id = self._command.send_command(hub_id, [cmd])
+        return {"cmd_id": cmd_id}

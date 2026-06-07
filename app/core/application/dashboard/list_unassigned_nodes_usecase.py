@@ -7,4 +7,4 @@ class ListUnassignedNodesUsecase:
         self._node_service = node_service
 
     def execute(self, store_id: UUID) -> list[Node]:
-        raise NotImplementedError
+        return self._node_service.list_unassigned(store_id)

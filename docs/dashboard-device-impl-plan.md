@@ -253,13 +253,99 @@ Usecase는 Domain Service를 조합만 한다. 로직 없음.
 - ✅ Domain model 수정 (device.py — Optional FK: Hub.store_id, Node.aircon_id, Hub.firmware_version)
 - ✅ Composite model 추가 (AirconWithNodes, HubWithNodes)
 - ✅ 에러 코드 정의 (DashboardErrorCode 10개, DeviceErrorCode 4개)
-- ✅ `DeviceRepository` port 인터페이스 (21개 메서드)
+- ✅ `DeviceRepository` port 인터페이스 (23개 메서드)
 - ✅ Domain Service 스텁 5개 (시그니처만, 미구현)
 - ✅ 테스트 인프라: `FakeDeviceRepository` + conftest fixtures + factory functions
 - ✅ 서비스 테스트 작성 (~28개): aircon/node/hub/device_registration/node_config
-- ✅ Usecase 오케스트레이션 테스트 작성 (4개): delete_aircon, pair_nodes
+- ✅ Usecase 스텁 16개 (시그니처만, 미구현)
+- ✅ Usecase 테스트 작성 (22개): 단순위임 18개 + 오케스트레이션 4개
+- ✅ 추가 서비스 테스트 작성 (8개): optional fields, list, pair, unpair_slot, get_detail
 
-현재 상태: **모든 테스트가 NotImplementedError로 실패 (TDD red)**. 서비스 구현만 하면 green 전환.
+현재 상태: **58개 테스트가 NotImplementedError로 실패 (TDD red)**. 서비스/usecase 구현만 하면 green 전환.
+
+---
+
+## 구현 체크리스트 (순서대로)
+
+> 다음 세션에서 "이어서 해"로 시작. 서브에이전트(sonnet) Writer→Runner 사이클.
+
+### Phase 1: 기반 인프라
+- [ ] `DeviceRepositoryImpl` SQL adapter 구현 (`app/core/adapters/outbound/device_repo.py`)
+- [ ] `DeviceRegistrationService` 구현 (upsert_hub, upsert_node) — 4 tests green
+- [ ] DB 마이그레이션 적용 (`migrations/20260608_0001_nullable_device_fks.py`)
+- [ ] DI wiring: main.py lifespan에 DeviceRepositoryImpl + DeviceRegistrationService 등록
+- [ ] **커밋**: `feat: 디바이스 관리 기반 인프라 (repo adapter, 자동등록 서비스)`
+
+### Phase 0: MQTT 디바이스 자동등록
+- [ ] `MqttSubscriber`에 자동등록 콜백 추가 (리포트 수신 → upsert_hub → upsert_node)
+- [ ] main.py lifespan에서 콜백 연결
+- [ ] **커밋**: `feat: MQTT 디바이스 자동등록`
+
+### Phase 2: 에어컨 CRUD
+- [ ] `AirconService` 구현 (create, delete, get_detail, list_by_store) — 6+2 tests
+- [ ] `NodeService.unpair_all` 구현 — unpair_all 테스트 포함
+- [ ] Dashboard usecase 4개 구현 (create/list/get_detail/delete_aircon) — 4 tests
+- [ ] **커밋**: `feat: 에어컨 CRUD 서비스 구현`
+
+### Phase 3: 노드 페어링
+- [ ] `NodeService` 나머지 구현 (validate_for_pairing, pair, unpair, unpair_slot, list_unassigned) — 8+4 tests
+- [ ] Dashboard usecase 3개 구현 (pair_nodes, unpair_node, list_unassigned_nodes) — 5 tests
+- [ ] **커밋**: `feat: 노드 페어링 서비스 구현`
+
+### Phase 4: 허브 관리
+- [ ] `HubService` 구현 (register, unregister, get_detail, list_by_store, list_unregistered) — 6+1 tests
+- [ ] Dashboard usecase 5개 구현 (list/register/get_detail/unregister_hub, list_unregistered_hubs) — 5 tests
+- [ ] **커밋**: `feat: 허브 관리 서비스 구현`
+
+### Phase 5: 노드 설정 + 리셋
+- [ ] `NodeConfigService` 구현 (build_set_protocol, build_set_interval, build_reset, build_hub_reset) — 4 tests
+- [ ] Device usecase 4개 구현 (set_protocol, set_interval, reset_node, reset_hub) — 4 tests
+- [ ] **커밋**: `feat: 노드 설정/리셋 서비스 구현`
+
+### 후속 (Router + DTO + 통합)
+- [ ] DTO 작성 (Request/Response)
+- [ ] Router endpoint 16개 추가
+- [ ] DI wiring 완성 (dependencies.py)
+- [ ] Router 테스트 (~20개)
+- [ ] 코드 리뷰 (Reviewer 에이전트)
+
+---
+
+## 구현 워크플로
+
+### 커밋 규칙
+
+**Phase별 1 커밋**. 각 Phase 완료 시 해당 Phase의 서비스 구현 + 테스트 green 확인 후 커밋.
+
+```
+Phase 1 → commit: "feat: 디바이스 관리 기반 인프라 (repo adapter, MQTT 자동등록)"
+Phase 2 → commit: "feat: 에어컨 CRUD 서비스 구현"
+Phase 3 → commit: "feat: 노드 페어링 서비스 구현"
+Phase 4 → commit: "feat: 허브 관리 서비스 구현"
+Phase 5 → commit: "feat: 노드 설정/리셋 서비스 구현"
+```
+
+### 에이전트 활용
+
+```
+[Writer] sonnet 서브에이전트 — Phase N 서비스 로직 구현
+    ↓
+[Runner] sonnet 서브에이전트 — pytest 실행 + 결과 요약
+    ↓ fail
+[Writer] 실패 내용 전달 → 재수정 (SendMessage로 이어서)
+    ↓ pass
+[Commit] Phase N 커밋
+    ↓ Phase 2~3 완료 시점
+[Reviewer] sonnet 서브에이전트 — 코드 품질 + 정합성 리뷰
+    ↓ 이슈 있으면
+[Fix] 수정 후 amend or 추가 커밋
+```
+
+- **Writer**: Phase 하나를 통째로 구현. 서비스 로직 + usecase orchestration.
+- **Runner**: `uv run pytest tests/ -v` 실행 → pass/fail 결과 + 실패 내역 요약 반환.
+- **Reviewer**: 2~3 Phase 묶어서 한번. 비용 효율 + 전체 정합성 확인.
+- 모든 서브에이전트는 **sonnet** 모델 사용.
+- 메인 루프(opus)는 오케스트레이션만 — 에이전트 간 결과 전달 + 커밋 + 의사결정.
 
 ---
 

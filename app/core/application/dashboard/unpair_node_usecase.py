@@ -6,4 +6,4 @@ class UnpairNodeUsecase:
         self._node_service = node_service
 
     def execute(self, node_id: UUID, aircon_id: UUID) -> None:
-        raise NotImplementedError
+        self._node_service.unpair(node_id, aircon_id)

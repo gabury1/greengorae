@@ -7,4 +7,4 @@ class ListAirconsUsecase:
         self._aircon_service = aircon_service
 
     def execute(self, store_id: UUID) -> list[AirconWithNodes]:
-        raise NotImplementedError
+        return self._aircon_service.list_by_store(store_id)

@@ -7,4 +7,6 @@ class SetProtocolUsecase:
         self._command = command_service
 
     def execute(self, hub_id: str, mac_address: str, protocol: str) -> dict:
-        raise NotImplementedError
+        cmd = self._config.build_set_protocol(mac_address, protocol)
+        cmd_id = self._command.send_command(hub_id, [cmd])
+        return {"cmd_id": cmd_id}
