@@ -9,6 +9,7 @@ import pytest
 from app.common.error import AppException, AuthErrorCode
 from app.core.application.auth import (
     CurrentSession,
+    DevAuthTokenUsecase,
     GetCurrentSessionUsecase,
     JoinStoreUsecase,
     LogoutUsecase,
@@ -144,6 +145,7 @@ class FakeAuthRepository:
         self.find_refresh_calls = []
         self.rotate_calls = []
         self.revoke_calls = []
+        self.ensure_dev_context_calls = 0
 
     def find_or_create_member_by_oauth(self, oauth_provider, oauth_subject, email, name):
         self.find_or_create_calls.append((oauth_provider, oauth_subject, email, name))
@@ -155,6 +157,10 @@ class FakeAuthRepository:
 
     def find_active_membership_context_by_member_id_and_store_id(self, member_id, store_id):
         self.context_by_store_calls.append((member_id, store_id))
+        return self.context
+
+    def ensure_dev_membership_context(self):
+        self.ensure_dev_context_calls += 1
         return self.context
 
     def use_invitation_to_create_membership(self, member_id, invite_code):
@@ -330,6 +336,57 @@ def test_join_store_rejects_non_active_store_after_transaction_result():
         usecase.execute(request(join_store_token="join-store-token", invite_code="ABCD-1234"))
 
     assert_error(exc_info, AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
+
+
+def test_dev_auth_token_disabled_rejects_token_issuance():
+    repo = FakeAuthRepository(context=membership_context())
+    usecase = DevAuthTokenUsecase(repo, FakeTokenService(), enabled=False, clock=lambda: NOW)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute(request(member_id=MEMBER_ID, store_id=STORE_ID))
+
+    assert_error(exc_info, AuthErrorCode.AUTH_DEV_TOKEN_DISABLED)
+    assert repo.context_by_store_calls == []
+
+
+def test_dev_auth_token_issues_session_for_existing_active_membership():
+    tokens = FakeTokenService()
+    repo = FakeAuthRepository(context=membership_context())
+    usecase = DevAuthTokenUsecase(
+        repo,
+        tokens,
+        enabled=True,
+        clock=lambda: NOW,
+        token_id_factory=lambda: NEW_REFRESH_ID,
+    )
+
+    result = usecase.execute(request(member_id=MEMBER_ID, store_id=STORE_ID))
+
+    assert repo.context_by_store_calls == [(MEMBER_ID, STORE_ID)]
+    assert result == {
+        "member_id": str(MEMBER_ID),
+        "store_id": str(STORE_ID),
+        "store_role": "owner",
+        "membership_status": "active",
+        "access_token": "access-1",
+        "refresh_token": "refresh-1",
+    }
+    assert tokens.access_claims == [AccessTokenClaims(MEMBER_ID, STORE_ID, "owner", NOW + timedelta(minutes=15))]
+    assert tokens.refresh_claims == [RefreshTokenClaims(NEW_REFRESH_ID, MEMBER_ID, NOW + timedelta(days=60))]
+    assert repo.created_refresh_tokens[0].id == NEW_REFRESH_ID
+
+
+def test_dev_auth_token_without_ids_creates_or_reuses_dev_membership_context():
+    tokens = FakeTokenService()
+    repo = FakeAuthRepository(context=membership_context())
+    usecase = DevAuthTokenUsecase(repo, tokens, enabled=True, clock=lambda: NOW)
+
+    result = usecase.execute(request(member_id=None, store_id=None))
+
+    assert repo.ensure_dev_context_calls == 1
+    assert repo.context_by_store_calls == []
+    assert result["access_token"] == "access-1"
+    assert result["refresh_token"] == "refresh-1"
 
 
 def test_refresh_revalidates_refresh_row_context_and_rotates_refresh_token():

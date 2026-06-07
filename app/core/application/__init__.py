@@ -1,5 +1,6 @@
 from app.core.application.auth import (
     CurrentSession,
+    DevAuthTokenUsecase,
     GetCurrentSessionUsecase,
     JoinStoreUsecase,
     LogoutUsecase,
@@ -29,6 +30,7 @@ from app.core.application.test_usecase import TestUsecase
 __all__ = [
     "CreateMobileFeedbackUsecase",
     "CurrentSession",
+    "DevAuthTokenUsecase",
     "GetCommandsLogsUsecase",
     "GetCurrentSessionUsecase",
     "GetSavingsEstimateUsecase",

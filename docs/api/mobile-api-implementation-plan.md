@@ -1,19 +1,11 @@
 # Mobile API Implementation Plan
 
 작성일: 2026-06-07
-상태: 문서 확정 단계. 구현은 이후 `/goal`에서 진행한다.
+상태: 구현 반영됨. 세부 위험과 후속 개선은 현재 코드/테스트 기준으로 재검토한다.
 
 ## 결론
 
-현재 mobile API 구현에서 남은 핵심은 아래 3개다.
-
-```text
-PUT /api/v1/mobile/settings/business-hours
-GET /api/v1/mobile/recent-events
-GET /api/v1/mobile/home
-```
-
-구현 순서는 `business-hours -> recent-events -> home`으로 간다. 이유는 business hours는 단일 JSONB 저장/검증 문제라 가장 작고, recent events는 user-facing projection 규칙을 먼저 고정해야 하며, home은 여러 데이터를 합치는 aggregate라 마지막에 하는 편이 테스트와 디버깅이 쉽다.
+현재 mobile API의 MVP endpoint는 모두 라우터/usecase/repository까지 연결되어 있다. 남은 핵심 위험은 실제 데이터가 쌓였을 때 recent-events pagination 최적화, pause 상태의 제품 정책 확정, 외부 OAuth verifier 연결이다.
 
 이 문서는 구현자가 `/goal`에서 바로 TDD로 들어갈 수 있게 endpoint 계약, DB 출처, edge case, 테스트 기준을 고정한다.
 
@@ -33,12 +25,12 @@ GET /api/v1/mobile/home
 
 | Endpoint | 상태 | 비고 |
 | --- | --- | --- |
-| `GET /api/v1/mobile/home` | skeleton | 문서 확정 후 구현 |
+| `GET /api/v1/mobile/home` | 구현됨 | store/sensor/policy/control/savings aggregate |
 | `POST /api/v1/mobile/feedback` | 구현됨 | `hot`, `cold`, `pause`만 허용 |
-| `GET /api/v1/mobile/recent-events` | skeleton | 문서 확정 후 구현 |
+| `GET /api/v1/mobile/recent-events` | 구현됨 | feedback/device command/settings update event projection |
 | `GET /api/v1/mobile/settings` | 구현됨 | `control_policies`, `stores.business_hours` 조회 |
 | `PUT /api/v1/mobile/settings/temperature-range` | 구현됨 | `16.0 <= min_c <= max_c <= 30.0` |
-| `PUT /api/v1/mobile/settings/business-hours` | skeleton | 문서 확정 후 구현 |
+| `PUT /api/v1/mobile/settings/business-hours` | 구현됨 | weekly/override 검증 후 `stores.business_hours` 저장 |
 
 ## 1. Business Hours
 
@@ -96,8 +88,8 @@ Content-Type: application/json
 ### 저장 위치
 
 - `stores.business_hours` JSONB에 normalized object를 저장한다.
-- 별도 history table은 MVP 범위에 없다.
-- 영업시간 변경 이벤트를 recent events에 노출하려면 이후 `settings update history` 또는 event table을 추가한다. 현재 MVP에서는 저장 이력이 없으므로 recent events에 settings update event를 만들지 않는다.
+- 목표 온도 범위 변경 이력은 `settings_update_events`에 `target_temperature_updated` event로 저장한다.
+- 영업시간 변경 이벤트는 이번 MVP recent-events 범위에 포함하지 않는다. 필요하면 business-hours 변경 이벤트를 별도 확정한다.
 
 ### Validation
 

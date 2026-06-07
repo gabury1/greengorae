@@ -15,6 +15,22 @@ from app.core.ports.auth_repository import (
 )
 
 
+DEV_MEMBER_ID = UUID("00000000-0000-7000-8000-000000000001")
+DEV_STORE_ID = UUID("00000000-0000-7000-8000-000000000002")
+DEV_AIRCON_ID = UUID("00000000-0000-7000-8000-000000000003")
+DEV_HUB_ID = UUID("00000000-0000-7000-8000-000000000004")
+DEV_SENSOR_NODE_ID = UUID("00000000-0000-7000-8000-000000000005")
+DEV_IR_NODE_ID = UUID("00000000-0000-7000-8000-000000000006")
+DEV_POLICY_ID = UUID("00000000-0000-7000-8000-000000000007")
+DEV_SENSOR_READING_ID = UUID("00000000-0000-7000-8000-000000000008")
+DEV_FEEDBACK_HOT_ID = UUID("00000000-0000-7000-8000-000000000009")
+DEV_FEEDBACK_COLD_ID = UUID("00000000-0000-7000-8000-000000000010")
+DEV_FEEDBACK_PAUSE_ID = UUID("00000000-0000-7000-8000-000000000011")
+DEV_CONTROL_DECISION_ID = UUID("00000000-0000-7000-8000-000000000012")
+DEV_DEVICE_COMMAND_ID = UUID("00000000-0000-7000-8000-000000000013")
+DEV_SETTINGS_EVENT_ID = UUID("00000000-0000-7000-8000-000000000014")
+
+
 class PostgresAuthRepository:
     def __init__(self, database_url: str, invite_code_hash_secret: str):
         if not invite_code_hash_secret:
@@ -133,6 +149,468 @@ class PostgresAuthRepository:
                 {"member_id": member_id, "store_id": store_id},
             ).mappings().first()
         return self._context(row) if row else None
+
+    def ensure_dev_membership_context(self) -> AuthMembershipContext:
+        """DEVELOPMENT TEST ONLY. Remove this dev seed path before production deployment."""
+        membership_id = uuid7()
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    insert into members (
+                        id, oauth_provider, oauth_subject, email, name, status, withdrawn_at
+                    )
+                    values (
+                        :member_id,
+                        'google',
+                        'tempio-dev-member',
+                        'dev@tempio.local',
+                        'Tempio Dev User',
+                        'active',
+                        null
+                    )
+                    on conflict (oauth_provider, oauth_subject)
+                    do update set
+                        email = excluded.email,
+                        name = excluded.name,
+                        status = 'active',
+                        withdrawn_at = null,
+                        updated_at = now()
+                    """
+                ),
+                {"member_id": DEV_MEMBER_ID},
+            )
+            conn.execute(
+                text(
+                    """
+                    insert into stores (
+                        id, name, address, region, store_type, status, aircon_count, business_hours
+                    )
+                    values (
+                        :store_id,
+                        'Tempio Dev Store',
+                        'Local Dev Address',
+                        'local',
+                        'pc_room',
+                        'ACTIVE',
+                        1,
+                        jsonb_build_object(
+                            'weekly',
+                            jsonb_build_object(
+                                'mon', jsonb_build_object('open', '09:00', 'close', '22:00'),
+                                'tue', jsonb_build_object('open', '09:00', 'close', '22:00'),
+                                'wed', jsonb_build_object('open', '09:00', 'close', '22:00'),
+                                'thu', jsonb_build_object('open', '09:00', 'close', '22:00'),
+                                'fri', jsonb_build_object('open', '09:00', 'close', '23:00'),
+                                'sat', jsonb_build_object('open', '10:00', 'close', '24:00'),
+                                'sun', null
+                            ),
+                            'overrides',
+                            jsonb_build_array(
+                                jsonb_build_object('date', '2026-09-24', 'closed', true, 'reason', 'holiday')
+                            )
+                        )
+                    )
+                    on conflict (id)
+                    do update set
+                        name = excluded.name,
+                        address = excluded.address,
+                        region = excluded.region,
+                        store_type = excluded.store_type,
+                        status = 'ACTIVE',
+                        aircon_count = excluded.aircon_count,
+                        business_hours = excluded.business_hours,
+                        updated_at = now()
+                    """
+                ),
+                {"store_id": DEV_STORE_ID},
+            )
+            conn.execute(
+                text(
+                    """
+                    insert into memberships (
+                        id, member_id, store_id, store_role, status
+                    )
+                    values (
+                        :membership_id,
+                        :member_id,
+                        :store_id,
+                        'owner',
+                        'active'
+                    )
+                    on conflict (member_id, store_id)
+                    do update set
+                        store_role = 'owner',
+                        status = 'active',
+                        updated_at = now()
+                    """
+                ),
+                {
+                    "membership_id": membership_id,
+                    "member_id": DEV_MEMBER_ID,
+                    "store_id": DEV_STORE_ID,
+                },
+            )
+            self._ensure_dev_mobile_test_data(conn)
+            row = conn.execute(
+                text(
+                    """
+                    select
+                        m.id as member_id,
+                        m.email as member_email,
+                        m.name as member_name,
+                        m.oauth_provider as member_oauth_provider,
+                        m.status as member_status,
+                        m.withdrawn_at as member_withdrawn_at,
+                        s.id as store_id,
+                        s.name as store_name,
+                        s.address as store_address,
+                        s.status as store_status,
+                        mship.id as membership_id,
+                        mship.member_id as membership_member_id,
+                        mship.store_id as membership_store_id,
+                        mship.store_role as membership_store_role,
+                        mship.status as membership_status
+                    from memberships mship
+                    join members m on m.id = mship.member_id
+                    join stores s on s.id = mship.store_id
+                    where mship.member_id = :member_id
+                      and mship.store_id = :store_id
+                      and mship.status = 'active'
+                      and m.status = 'active'
+                      and m.withdrawn_at is null
+                    limit 1
+                    """
+                ),
+                {
+                    "member_id": DEV_MEMBER_ID,
+                    "store_id": DEV_STORE_ID,
+                },
+            ).mappings().first()
+        return self._context(row)
+
+    def _ensure_dev_mobile_test_data(self, conn) -> None:
+        """DEVELOPMENT TEST ONLY. Seed enough data for mobile app integration checks."""
+        conn.execute(
+            text(
+                """
+                insert into aircons (
+                    id, store_id, name, brand, protocol, model, rated_kw, install_location, status
+                )
+                values (
+                    :aircon_id,
+                    :store_id,
+                    'Dev Aircon 1',
+                    'samsung',
+                    'SAMSUNG_AC',
+                    'DEV-WALL-1',
+                    3.20,
+                    '창가 좌석',
+                    'ACTIVE'
+                )
+                on conflict (store_id, name)
+                do update set
+                    brand = excluded.brand,
+                    protocol = excluded.protocol,
+                    model = excluded.model,
+                    rated_kw = excluded.rated_kw,
+                    install_location = excluded.install_location,
+                    status = 'ACTIVE',
+                    updated_at = now()
+                """
+            ),
+            {"aircon_id": DEV_AIRCON_ID, "store_id": DEV_STORE_ID},
+        )
+        conn.execute(
+            text(
+                """
+                insert into hubs (
+                    id, store_id, name, mac_address, firmware_version, ip_address, status, last_seen_at
+                )
+                values (
+                    :hub_id,
+                    :store_id,
+                    'Dev Hub 1',
+                    '02:00:00:00:00:04',
+                    'dev-1.0.0',
+                    '192.168.45.200',
+                    'ONLINE',
+                    now() - interval '1 minute'
+                )
+                on conflict (mac_address)
+                do update set
+                    store_id = excluded.store_id,
+                    name = excluded.name,
+                    firmware_version = excluded.firmware_version,
+                    ip_address = excluded.ip_address,
+                    status = 'ONLINE',
+                    last_seen_at = excluded.last_seen_at,
+                    updated_at = now()
+                """
+            ),
+            {"hub_id": DEV_HUB_ID, "store_id": DEV_STORE_ID},
+        )
+        conn.execute(
+            text(
+                """
+                insert into nodes (
+                    id, aircon_id, hub_id, name, mac_address, node_type, firmware_version,
+                    install_location, install_note, status, last_seen_at
+                )
+                values
+                    (
+                        :sensor_node_id,
+                        :aircon_id,
+                        :hub_id,
+                        'Dev Sensor Node',
+                        '02:00:00:00:00:05',
+                        'SENSOR_NODE',
+                        'dev-1.0.0',
+                        '창가 좌석',
+                        'mobile integration seed',
+                        'ONLINE',
+                        now() - interval '1 minute'
+                    ),
+                    (
+                        :ir_node_id,
+                        :aircon_id,
+                        :hub_id,
+                        'Dev IR Node',
+                        '02:00:00:00:00:06',
+                        'IR_NODE',
+                        'dev-1.0.0',
+                        '창가 좌석',
+                        'mobile integration seed',
+                        'ONLINE',
+                        now() - interval '1 minute'
+                    )
+                on conflict (mac_address)
+                do update set
+                    aircon_id = excluded.aircon_id,
+                    hub_id = excluded.hub_id,
+                    name = excluded.name,
+                    node_type = excluded.node_type,
+                    firmware_version = excluded.firmware_version,
+                    install_location = excluded.install_location,
+                    install_note = excluded.install_note,
+                    status = 'ONLINE',
+                    last_seen_at = excluded.last_seen_at,
+                    updated_at = now()
+                """
+            ),
+            {
+                "sensor_node_id": DEV_SENSOR_NODE_ID,
+                "ir_node_id": DEV_IR_NODE_ID,
+                "aircon_id": DEV_AIRCON_ID,
+                "hub_id": DEV_HUB_ID,
+            },
+        )
+        conn.execute(
+            text(
+                """
+                insert into control_policies (
+                    id, store_id, aircon_id, name, mode, status, min_target_temp, max_target_temp,
+                    default_target_temp, temperature_deadband_c, min_command_interval_seconds,
+                    business_hours_only, parameters
+                )
+                values (
+                    :policy_id,
+                    :store_id,
+                    null,
+                    'Dev Default Policy',
+                    'AUTO_CONTROL',
+                    'ACTIVE',
+                    24.00,
+                    27.00,
+                    25.00,
+                    0.50,
+                    300,
+                    true,
+                    jsonb_build_object('seed', 'dev-token')
+                )
+                on conflict (store_id) where aircon_id is null and status = 'ACTIVE'
+                do update set
+                    name = excluded.name,
+                    mode = excluded.mode,
+                    min_target_temp = excluded.min_target_temp,
+                    max_target_temp = excluded.max_target_temp,
+                    default_target_temp = excluded.default_target_temp,
+                    temperature_deadband_c = excluded.temperature_deadband_c,
+                    min_command_interval_seconds = excluded.min_command_interval_seconds,
+                    business_hours_only = excluded.business_hours_only,
+                    parameters = excluded.parameters,
+                    updated_at = now()
+                """
+            ),
+            {"policy_id": DEV_POLICY_ID, "store_id": DEV_STORE_ID},
+        )
+        conn.execute(
+            text("delete from sensor_readings where id = :sensor_reading_id"),
+            {"sensor_reading_id": DEV_SENSOR_READING_ID},
+        )
+        conn.execute(
+            text(
+                """
+                insert into sensor_readings (
+                    id, node_id, temperature, humidity, extra, measured_at
+                )
+                values (
+                    :sensor_reading_id,
+                    :sensor_node_id,
+                    25.40,
+                    48.00,
+                    jsonb_build_object('seed', 'dev-token'),
+                    now() - interval '2 minutes'
+                )
+                """
+            ),
+            {
+                "sensor_reading_id": DEV_SENSOR_READING_ID,
+                "sensor_node_id": DEV_SENSOR_NODE_ID,
+            },
+        )
+        for feedback_id, feedback_type, offset in (
+            (DEV_FEEDBACK_HOT_ID, "TOO_HOT", "12 minutes"),
+            (DEV_FEEDBACK_COLD_ID, "TOO_COLD", "8 minutes"),
+            (DEV_FEEDBACK_PAUSE_ID, "PAUSE_AUTOMATION", "4 minutes"),
+        ):
+            conn.execute(
+                text(
+                    """
+                    insert into comfort_feedback (
+                        id, store_id, member_id, feedback_type, created_at
+                    )
+                    values (
+                        :feedback_id,
+                        :store_id,
+                        :member_id,
+                        :feedback_type,
+                        now() - cast(:offset as interval)
+                    )
+                    on conflict (id)
+                    do update set
+                        feedback_type = excluded.feedback_type,
+                        created_at = excluded.created_at
+                    """
+                ),
+                {
+                    "feedback_id": feedback_id,
+                    "store_id": DEV_STORE_ID,
+                    "member_id": DEV_MEMBER_ID,
+                    "feedback_type": feedback_type,
+                    "offset": offset,
+                },
+            )
+        conn.execute(
+            text(
+                """
+                insert into control_decisions (
+                    id, store_id, aircon_id, policy_id, cycle_at, input_indoor_temp,
+                    input_outdoor_temp, input_humidity, target_temp, decided_action,
+                    decided_temp, reasoning, command_issued
+                )
+                values (
+                    :decision_id,
+                    :store_id,
+                    :aircon_id,
+                    :policy_id,
+                    now() - interval '6 minutes',
+                    28.20,
+                    30.10,
+                    52.00,
+                    25.00,
+                    'COOL_OFF',
+                    null,
+                    jsonb_build_object('avoided_runtime_min', 12, 'seed', 'dev-token'),
+                    true
+                )
+                on conflict (id)
+                do update set
+                    cycle_at = excluded.cycle_at,
+                    input_indoor_temp = excluded.input_indoor_temp,
+                    input_outdoor_temp = excluded.input_outdoor_temp,
+                    input_humidity = excluded.input_humidity,
+                    target_temp = excluded.target_temp,
+                    decided_action = excluded.decided_action,
+                    decided_temp = excluded.decided_temp,
+                    reasoning = excluded.reasoning,
+                    command_issued = excluded.command_issued
+                """
+            ),
+            {
+                "decision_id": DEV_CONTROL_DECISION_ID,
+                "store_id": DEV_STORE_ID,
+                "aircon_id": DEV_AIRCON_ID,
+                "policy_id": DEV_POLICY_ID,
+            },
+        )
+        conn.execute(
+            text(
+                """
+                insert into device_commands (
+                    id, decision_id, aircon_id, node_id, hub_id, member_id, command_type,
+                    payload, source, status, sent_at, acked_at, expires_at, error_message, created_at
+                )
+                values (
+                    :command_id,
+                    :decision_id,
+                    :aircon_id,
+                    null,
+                    :hub_id,
+                    null,
+                    'IR_SEND',
+                    jsonb_build_object('mode', 'cool', 'temp', 25, 'seed', 'dev-token'),
+                    'AUTO',
+                    'ACKED',
+                    now() - interval '5 minutes',
+                    now() - interval '4 minutes',
+                    now() + interval '1 minute',
+                    null,
+                    now() - interval '5 minutes'
+                )
+                on conflict (id)
+                do update set
+                    decision_id = excluded.decision_id,
+                    aircon_id = excluded.aircon_id,
+                    hub_id = excluded.hub_id,
+                    payload = excluded.payload,
+                    source = excluded.source,
+                    status = excluded.status,
+                    sent_at = excluded.sent_at,
+                    acked_at = excluded.acked_at,
+                    expires_at = excluded.expires_at,
+                    error_message = excluded.error_message,
+                    created_at = excluded.created_at
+                """
+            ),
+            {
+                "command_id": DEV_DEVICE_COMMAND_ID,
+                "decision_id": DEV_CONTROL_DECISION_ID,
+                "aircon_id": DEV_AIRCON_ID,
+                "hub_id": DEV_HUB_ID,
+            },
+        )
+        conn.execute(
+            text(
+                """
+                insert into settings_update_events (
+                    id, store_id, event_type, payload, created_at
+                )
+                values (
+                    :event_id,
+                    :store_id,
+                    'target_temperature_updated',
+                    jsonb_build_object('min_target_temp', 24.00, 'max_target_temp', 27.00),
+                    now() - interval '3 minutes'
+                )
+                on conflict (id)
+                do update set
+                    payload = excluded.payload,
+                    created_at = excluded.created_at
+                """
+            ),
+            {"event_id": DEV_SETTINGS_EVENT_ID, "store_id": DEV_STORE_ID},
+        )
 
     def use_invitation_to_create_membership(
         self,

@@ -12,6 +12,7 @@ from app.core.adapters.outbound.postgres_repo import PostgresRepository
 from app.core.adapters.outbound.supabase_dashboard_token_verifier import SupabaseDashboardTokenVerifier
 from app.core.application import (
     CreateMobileFeedbackUsecase,
+    DevAuthTokenUsecase,
     GetCommandsLogsUsecase,
     GetCurrentSessionUsecase,
     GetSavingsEstimateUsecase,
@@ -44,6 +45,7 @@ class AppContainer:
     command_service: CommandService
     hub_status_usecase: HubStatusUsecase
     social_login_usecase: SocialLoginUsecase
+    dev_auth_token_usecase: DevAuthTokenUsecase
     join_store_usecase: JoinStoreUsecase
     refresh_token_usecase: RefreshTokenUsecase
     logout_usecase: LogoutUsecase
@@ -109,6 +111,13 @@ def build_app_container(settings: Settings) -> AppContainer:
             access_token_ttl=access_token_ttl,
             refresh_token_ttl=refresh_token_ttl,
             join_store_token_ttl=join_store_token_ttl,
+        ),
+        dev_auth_token_usecase=DevAuthTokenUsecase(
+            auth_repository,
+            auth_token_service,
+            enabled=settings.enable_dev_auth_token,
+            access_token_ttl=access_token_ttl,
+            refresh_token_ttl=refresh_token_ttl,
         ),
         join_store_usecase=JoinStoreUsecase(
             auth_repository,

@@ -35,6 +35,15 @@ class JoinStoreResponse(BaseModel):
     refresh_token: str
 
 
+class DevAuthTokenResponse(BaseModel):
+    member_id: str
+    store_id: str
+    store_role: StoreRole
+    membership_status: Literal["active"]
+    access_token: str
+    refresh_token: str
+
+
 class RefreshTokenResponse(BaseModel):
     access_token: str
     refresh_token: str
@@ -73,6 +82,10 @@ class SocialLoginEnvelope(SuccessEnvelope[SocialLoginResponse]):
 
 
 class JoinStoreEnvelope(SuccessEnvelope[JoinStoreResponse]):
+    pass
+
+
+class DevAuthTokenEnvelope(SuccessEnvelope[DevAuthTokenResponse]):
     pass
 
 

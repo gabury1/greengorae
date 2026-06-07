@@ -3,9 +3,11 @@ from fastapi.testclient import TestClient
 
 from app.common.dependencies import (
     get_current_session_usecase,
+    get_dev_auth_token_usecase,
     get_join_store_usecase,
     get_logout_usecase,
     get_refresh_token_usecase,
+    get_required_api_key_verifier,
     get_social_login_usecase,
 )
 from app.core.adapters.inbound.auth_router import auth_router
@@ -89,12 +91,29 @@ class FakeCurrentSessionUsecase:
         }
 
 
+class FakeDevAuthTokenUsecase:
+    def __init__(self):
+        self.calls = []
+
+    def execute(self, request):
+        self.calls.append(request)
+        return {
+            "member_id": "member-1",
+            "store_id": "store-1",
+            "store_role": "owner",
+            "membership_status": "active",
+            "access_token": "dev-access-token",
+            "refresh_token": "dev-refresh-token",
+        }
+
+
 def build_client(
     social_login_usecase=None,
     join_store_usecase=None,
     refresh_token_usecase=None,
     logout_usecase=None,
     current_session_usecase=None,
+    dev_auth_token_usecase=None,
 ) -> TestClient:
     app = FastAPI()
     app.include_router(api_v1_router)
@@ -108,6 +127,9 @@ def build_client(
         app.dependency_overrides[get_logout_usecase] = lambda: logout_usecase
     if current_session_usecase is not None:
         app.dependency_overrides[get_current_session_usecase] = lambda: current_session_usecase
+    if dev_auth_token_usecase is not None:
+        app.dependency_overrides[get_dev_auth_token_usecase] = lambda: dev_auth_token_usecase
+        app.dependency_overrides[get_required_api_key_verifier] = lambda: None
     return TestClient(app)
 
 
@@ -200,10 +222,51 @@ def test_join_store_refresh_and_logout_return_success_envelopes():
     }
 
 
+def test_dev_auth_token_returns_success_envelope_and_requires_dependency_gate():
+    usecase = FakeDevAuthTokenUsecase()
+    client = build_client(dev_auth_token_usecase=usecase)
+
+    response = client.post(
+        "/api/v1/auth/dev-token",
+        json={
+            "member_id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
+            "store_id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": 200,
+        "data": {
+            "member_id": "member-1",
+            "store_id": "store-1",
+            "store_role": "owner",
+            "membership_status": "active",
+            "access_token": "dev-access-token",
+            "refresh_token": "dev-refresh-token",
+        },
+        "message": None,
+    }
+    assert str(usecase.calls[0].member_id) == "018ff6f2-7b4a-7000-8d84-54c93f5b8a67"
+    assert str(usecase.calls[0].store_id) == "018ff6f2-7b4a-7000-8d84-54c93f5b8a68"
+
+
+def test_dev_auth_token_accepts_empty_request_body_for_default_dev_membership():
+    usecase = FakeDevAuthTokenUsecase()
+    client = build_client(dev_auth_token_usecase=usecase)
+
+    response = client.post("/api/v1/auth/dev-token", json={})
+
+    assert response.status_code == 200
+    assert usecase.calls[0].member_id is None
+    assert usecase.calls[0].store_id is None
+
+
 def test_auth_routes_declare_response_models_for_openapi():
     response_models = {route.path: route.response_model for route in auth_router.routes}
 
     assert response_models["/auth/social-login"] is not None
+    assert response_models["/auth/dev-token"] is not None
     assert response_models["/auth/join-store"] is not None
     assert response_models["/auth/refresh"] is not None
     assert response_models["/auth/logout"] is not None

@@ -40,6 +40,9 @@ class SensorRepository(ABC):
     def update_command_ack(self, hub_id: str, cmd_id: int, success: bool) -> None: ...
 
     @abstractmethod
+    def update_device_command_ack(self, hub_id: str, cmd_id: int, success: bool) -> None: ...
+
+    @abstractmethod
     def get_command_logs(self, hub_id: str, limit: int = 50) -> list[CommandLog]: ...
 
     @abstractmethod
@@ -89,6 +92,9 @@ class SensorRepository(ABC):
 
     @abstractmethod
     def mark_dashboard_device_command_failed(self, command_id: str, error_message: str) -> None: ...
+
+    @abstractmethod
+    def mark_dashboard_device_command_sent(self, command_id: str, mqtt_cmd_id: int) -> None: ...
 
     @abstractmethod
     def create_comfort_feedback(

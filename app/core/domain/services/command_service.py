@@ -50,8 +50,8 @@ class CommandService:
     def process_ack(self, hub_id: str, cmd_id: int, success: bool):
         """MQTT ACK 수신 시 명령 상태를 업데이트한다 (pending → success/fail)."""
         self.repo.update_command_ack(hub_id, cmd_id, success)
+        self.repo.update_device_command_ack(hub_id, cmd_id, success)
 
     def get_command_logs(self, hub_id: str, limit: int = 50):
         """허브의 명령 이력을 조회한다."""
         return self.repo.get_command_logs(hub_id, limit)
-

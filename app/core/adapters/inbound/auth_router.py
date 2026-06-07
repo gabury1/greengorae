@@ -4,12 +4,15 @@ from app.common.response import success
 from app.common.dependencies import (
     get_bearer_token,
     get_current_session_usecase,
+    get_dev_auth_token_usecase,
     get_join_store_usecase,
     get_logout_usecase,
     get_refresh_token_usecase,
+    get_required_api_key_verifier,
     get_social_login_usecase,
 )
 from app.core.adapters.inbound.dto.auth_request import (
+    DevAuthTokenRequest,
     JoinStoreRequest,
     LogoutRequest,
     RefreshTokenRequest,
@@ -17,12 +20,14 @@ from app.core.adapters.inbound.dto.auth_request import (
 )
 from app.core.adapters.inbound.dto.auth_response import (
     AuthMeEnvelope,
+    DevAuthTokenEnvelope,
     JoinStoreEnvelope,
     LogoutEnvelope,
     RefreshTokenEnvelope,
     SocialLoginEnvelope,
 )
 from app.core.application import (
+    DevAuthTokenUsecase,
     GetCurrentSessionUsecase,
     JoinStoreUsecase,
     LogoutUsecase,
@@ -38,6 +43,19 @@ def social_login(
     request: SocialLoginRequest,
     usecase: SocialLoginUsecase = Depends(get_social_login_usecase),
 ):
+    return success(usecase.execute(request))
+
+
+@auth_router.post(
+    "/dev-token",
+    response_model=DevAuthTokenEnvelope,
+    dependencies=[Depends(get_required_api_key_verifier)],
+)
+def dev_auth_token(
+    request: DevAuthTokenRequest,
+    usecase: DevAuthTokenUsecase = Depends(get_dev_auth_token_usecase),
+):
+    """DEVELOPMENT TEST ONLY. Remove this endpoint before production deployment."""
     return success(usecase.execute(request))
 
 

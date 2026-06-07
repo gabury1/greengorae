@@ -38,12 +38,15 @@ Auth API는 mobile/dashboard가 공통으로 사용할 수 있다. 단, MVP 초�
 
 현재 Auth endpoint는 JWT 발급/검증, refresh token DB row, 초대코드 membership 연결, 현재 세션 확인까지 구현한다. 실제 OAuth provider 외부 검증 adapter만 provider별 client/env 확정 전까지 대기 조건으로 남긴다.
 
+프론트 통합 테스트를 위해 `POST /api/v1/auth/dev-token`을 제공한다. 이 endpoint는 `TEMPIO_ENABLE_DEV_AUTH_TOKEN=true`일 때만 켜지고, `X-API-Key`도 함께 요구한다. 운영 로그인 flow가 아니다. 요청 body에 `member_id`와 `store_id`를 주면 기존 active `memberships`를 검증해 토큰을 발급하고, body를 비우면 deterministic dev member/store/membership을 생성 또는 재사용한 뒤 정상 access/refresh token을 발급한다.
+
 Auth DTO는 팀 컨벤션에 따라 `app/core/adapters/inbound/dto/auth_request.py`, `app/core/adapters/inbound/dto/auth_response.py`에 분리한다.
 
 Auth usecase는 팀 컨벤션에 따라 행위 단위로 분리한다.
 
 ```text
 app/core/application/auth/social_login_usecase.py
+app/core/application/auth/dev_auth_token_usecase.py
 app/core/application/auth/join_store_usecase.py
 app/core/application/auth/refresh_token_usecase.py
 app/core/application/auth/logout_usecase.py
@@ -170,7 +173,7 @@ AuthRepository.revoke_refresh_token(...)
 - provider token 실제 검증은 나중에 붙이고, 지금은 verifier adapter 경계만 고려한다.
 - active membership은 MVP에서 member당 1개 store로 제한한다.
 - invite code hash는 normalize 후 HMAC-SHA256으로 계산한다.
-- JWT 설정은 `Settings`에 `jwt_secret_key`, `jwt_algorithm`, `access_token_ttl_minutes`, `refresh_token_ttl_days`, `join_store_token_ttl_minutes`, `invite_code_hash_secret`로 둔다. 실제 env 이름은 `TEMPIO_` prefix가 붙는다.
+- JWT 설정은 `Settings`에 `jwt_secret_key`, `jwt_algorithm`, `access_token_ttl_minutes`, `refresh_token_ttl_days`, `join_store_token_ttl_minutes`, `invite_code_hash_secret`, `enable_dev_auth_token`으로 둔다. 실제 env 이름은 `TEMPIO_` prefix가 붙는다.
 - `jwt_secret_key`와 `invite_code_hash_secret`은 분리한다.
 - active membership이 없을 때 내려주는 `join_store_token`은 join-store 전용 short-lived JWT다. TTL은 10분이다.
 - `join_store_token`은 별도 DB 테이블을 만들지 않고, payload에는 `token_type=join_store`, `sub`, `exp`만 둔다. `purpose`는 `token_type`과 중복되므로 넣지 않는다.
@@ -213,6 +216,47 @@ AuthRepository.revoke_refresh_token(...)
 
 - `store_invitations`
 - `members`
+- `memberships`
+- `refresh_tokens`
+
+### `POST /api/v1/auth/dev-token`
+
+로컬/스테이징 프론트 통합 테스트용으로 기존 active membership의 app access/refresh token을 발급한다.
+
+켜는 조건:
+
+- `TEMPIO_ENABLE_DEV_AUTH_TOKEN=true`
+- `TEMPIO_API_KEY`가 설정되어 있어야 한다.
+- 요청에 `X-API-Key: <TEMPIO_API_KEY>`를 포함해야 한다.
+
+Request:
+
+```json
+{
+  "member_id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
+  "store_id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a68"
+}
+```
+
+Body를 비우면 기본 dev identity를 사용한다.
+
+```json
+{}
+```
+
+해야 할 일:
+
+- dev-token 기능 flag와 API key를 검증한다.
+- `member_id + store_id`가 있으면 active membership context를 조회한다.
+- body가 비어 있으면 deterministic dev member/store/membership context를 생성 또는 재사용한다.
+- member가 active이고, store가 `ACTIVE`이고, membership이 active인지 확인한다.
+- 성공 시 일반 app session과 같은 access token, refresh token을 발급하고 `refresh_tokens` row를 생성한다.
+- flag가 꺼져 있으면 404로 실패한다.
+
+데이터 출처:
+
+- `members`
+- `stores`
 - `memberships`
 - `refresh_tokens`
 

@@ -41,7 +41,14 @@ services:
       TEMPIO_MQTT_BROKER_HOST: mosquitto
       TEMPIO_MQTT_BROKER_PORT: 1883
       TEMPIO_DATABASE_URL: ${TEMPIO_DATABASE_URL:-postgresql+psycopg://tempio:tempio@postgres:5432/tempio}
-      TEMPIO_API_KEY: ${TEMPIO_API_KEY:-}
+      TEMPIO_API_KEY: ${TEMPIO_API_KEY:-tempio-local-api-key}
+      TEMPIO_JWT_SECRET_KEY: ${TEMPIO_JWT_SECRET_KEY:-tempio-local-jwt-secret-change-me}
+      TEMPIO_INVITE_CODE_HASH_SECRET: ${TEMPIO_INVITE_CODE_HASH_SECRET:-tempio-local-invite-secret-change-me}
+      TEMPIO_ENABLE_DEV_AUTH_TOKEN: ${TEMPIO_ENABLE_DEV_AUTH_TOKEN:-false}
+      TEMPIO_SUPABASE_PROJECT_URL: ${TEMPIO_SUPABASE_PROJECT_URL:-}
+      TEMPIO_SUPABASE_ANON_KEY: ${TEMPIO_SUPABASE_ANON_KEY:-}
+      TEMPIO_SUPABASE_JWT_ISSUER: ${TEMPIO_SUPABASE_JWT_ISSUER:-}
+      TEMPIO_SUPABASE_JWT_AUDIENCE: ${TEMPIO_SUPABASE_JWT_AUDIENCE:-authenticated}
     depends_on:
       mosquitto:
         condition: service_started

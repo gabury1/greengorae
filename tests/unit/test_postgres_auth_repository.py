@@ -173,6 +173,40 @@ def test_find_active_membership_context_by_member_and_store_id_filters_store(mon
     assert engine.connect_count == 1
 
 
+def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context(monkeypatch):
+    engine = FakeEngine([membership_context_row()])
+    monkeypatch.setattr(
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
+        lambda *args, **kwargs: engine,
+    )
+    repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="secret")
+
+    context = repo.ensure_dev_membership_context()
+
+    assert isinstance(context, AuthMembershipContext)
+    assert context.member.id == MEMBER_ID
+    sql = "\n---\n".join(call[0].lower() for call in engine.calls)
+    assert "insert into members" in sql
+    assert "insert into stores" in sql
+    assert "insert into memberships" in sql
+    assert "insert into aircons" in sql
+    assert "insert into hubs" in sql
+    assert "insert into nodes" in sql
+    assert "insert into control_policies" in sql
+    assert "delete from sensor_readings" in sql
+    assert "insert into sensor_readings" in sql
+    assert "insert into comfort_feedback" in sql
+    assert "insert into control_decisions" in sql
+    assert "insert into device_commands" in sql
+    assert "insert into settings_update_events" in sql
+    assert "target_temperature_updated" in sql
+    assert "'acked'" in sql
+    assert any(call[1].get("feedback_type") == "PAUSE_AUTOMATION" for call in engine.calls)
+    assert "from memberships mship" in sql
+    assert len(engine.calls) == 16
+    assert engine.begin_count == 1
+
+
 def test_use_invitation_to_create_membership_hashes_normalized_code_and_uses_transaction(
     monkeypatch,
 ):

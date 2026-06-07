@@ -1,4 +1,5 @@
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel
 
@@ -22,3 +23,8 @@ class RefreshTokenRequest(BaseModel):
 
 class LogoutRequest(BaseModel):
     refresh_token: str
+
+
+class DevAuthTokenRequest(BaseModel):
+    member_id: UUID | None = None
+    store_id: UUID | None = None

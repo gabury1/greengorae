@@ -7,6 +7,7 @@ from app.common.error import AppException, AuthErrorCode
 from app.core.application import (
     CreateMobileFeedbackUsecase,
     CurrentSession,
+    DevAuthTokenUsecase,
     GetCommandsLogsUsecase,
     GetCurrentSessionUsecase,
     GetSavingsEstimateUsecase,
@@ -49,6 +50,10 @@ def get_hub_status_usecase(request: Request) -> HubStatusUsecase:
 
 def get_social_login_usecase(request: Request) -> SocialLoginUsecase:
     return get_container(request).social_login_usecase
+
+
+def get_dev_auth_token_usecase(request: Request) -> DevAuthTokenUsecase:
+    return get_container(request).dev_auth_token_usecase
 
 
 def get_join_store_usecase(request: Request) -> JoinStoreUsecase:
@@ -156,3 +161,11 @@ def get_api_key_verifier(request: Request, x_api_key: str = Header(None)):
     if api_key:
         if not x_api_key or not hmac.compare_digest(x_api_key, api_key):
             raise AppException(AuthErrorCode.INVALID_API_KEY)
+
+
+def get_required_api_key_verifier(request: Request, x_api_key: str = Header(None)):
+    api_key = get_container(request).api_key
+    if not api_key:
+        raise AppException(AuthErrorCode.AUTH_CONFIG_NOT_READY)
+    if not x_api_key or not hmac.compare_digest(x_api_key, api_key):
+        raise AppException(AuthErrorCode.INVALID_API_KEY)

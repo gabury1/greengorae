@@ -48,6 +48,21 @@ class PostgresRepository(SensorRepository):
                     from (
                         values
                             ('public.alembic_version'),
+                            ('public.members'),
+                            ('public.stores'),
+                            ('public.memberships'),
+                            ('public.store_invitations'),
+                            ('public.refresh_tokens'),
+                            ('public.aircons'),
+                            ('public.hubs'),
+                            ('public.nodes'),
+                            ('public.sensor_readings'),
+                            ('public.control_policies'),
+                            ('public.comfort_feedback'),
+                            ('public.dashboard_ac_control_requests'),
+                            ('public.control_decisions'),
+                            ('public.device_commands'),
+                            ('public.settings_update_events'),
                             ('runtime.sensor_reports'),
                             ('runtime.command_logs')
                     ) as required(name)
@@ -190,6 +205,30 @@ class PostgresRepository(SensorRepository):
                     """
                 ),
                 {"status": status, "hub_id": hub_id, "cmd_id": cmd_id},
+            )
+
+    def update_device_command_ack(self, hub_id: str, cmd_id: int, success: bool) -> None:
+        status = "ACKED" if success else "FAILED"
+        error_message = None if success else "MQTT ACK reported failure"
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    update device_commands
+                    set status = :status,
+                        acked_at = case when :status = 'ACKED' then now() else acked_at end,
+                        error_message = coalesce(:error_message, error_message)
+                    where hub_id = :hub_id
+                      and payload->>'mqtt_cmd_id' = :cmd_id
+                      and status in ('PENDING', 'SENT')
+                    """
+                ),
+                {
+                    "status": status,
+                    "error_message": error_message,
+                    "hub_id": hub_id,
+                    "cmd_id": str(cmd_id),
+                },
             )
 
     def get_command_logs(self, hub_id: str, limit: int = 50) -> list[CommandLog]:
@@ -571,14 +610,25 @@ class PostgresRepository(SensorRepository):
                             else null
                         end as avoided_runtime_min,
                         a.rated_kw
-                    from control_decisions cd
+                    from (
+                        select distinct on (cd.id)
+                            cd.id,
+                            cd.store_id,
+                            cd.aircon_id,
+                            cd.decided_action,
+                            cd.reasoning,
+                            cd.cycle_at
+                        from control_decisions cd
+                        join device_commands dc on dc.decision_id = cd.id
+                        where cd.store_id = :store_id
+                          and cd.command_issued = true
+                          and dc.status = 'ACKED'
+                          and cd.cycle_at >= date_trunc('day', now())
+                          and cd.cycle_at < date_trunc('day', now()) + interval '1 day'
+                        order by cd.id, coalesce(dc.acked_at, dc.created_at) desc
+                    ) cd
                     join aircons a on a.id = cd.aircon_id
-                    join device_commands dc on dc.decision_id = cd.id
                     where cd.store_id = :store_id
-                      and cd.command_issued = true
-                      and dc.status = 'ACKED'
-                      and cd.cycle_at >= date_trunc('day', now())
-                      and cd.cycle_at < date_trunc('day', now()) + interval '1 day'
                     order by cd.cycle_at asc, cd.id asc
                     """
                 ),
@@ -718,6 +768,24 @@ class PostgresRepository(SensorRepository):
                 },
             )
 
+    def mark_dashboard_device_command_sent(self, command_id: str, mqtt_cmd_id: int) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    update device_commands
+                    set status = 'SENT',
+                        sent_at = now(),
+                        payload = jsonb_set(payload, '{mqtt_cmd_id}', to_jsonb(cast(:mqtt_cmd_id as integer)), true)
+                    where id = :command_id
+                    """
+                ),
+                {
+                    "command_id": command_id,
+                    "mqtt_cmd_id": mqtt_cmd_id,
+                },
+            )
+
     def create_comfort_feedback(
         self,
         store_id: str,
@@ -801,22 +869,46 @@ class PostgresRepository(SensorRepository):
             row = conn.execute(
                 text(
                     """
-                    update control_policies
-                    set
-                        min_target_temp = :min_c,
-                        max_target_temp = :max_c,
-                        default_target_temp = greatest(
-                            :min_c,
-                            least(default_target_temp, :max_c)
-                        ),
-                        updated_at = now()
-                    where store_id = :store_id
-                      and aircon_id is null
-                      and status = 'ACTIVE'
-                    returning min_target_temp, max_target_temp
+                    with updated_policy as (
+                        update control_policies
+                        set
+                            min_target_temp = :min_c,
+                            max_target_temp = :max_c,
+                            default_target_temp = greatest(
+                                :min_c,
+                                least(default_target_temp, :max_c)
+                            ),
+                            updated_at = now()
+                        where store_id = :store_id
+                          and aircon_id is null
+                          and status = 'ACTIVE'
+                        returning min_target_temp, max_target_temp
+                    ),
+                    inserted_event as (
+                        insert into settings_update_events (
+                            id, store_id, event_type, payload
+                        )
+                        select
+                            :event_id,
+                            :store_id,
+                            'target_temperature_updated',
+                            jsonb_build_object(
+                                'min_target_temp', min_target_temp,
+                                'max_target_temp', max_target_temp
+                            )
+                        from updated_policy
+                        returning id
+                    )
+                    select min_target_temp, max_target_temp
+                    from updated_policy
                     """
                 ),
-                {"store_id": store_id, "min_c": min_c, "max_c": max_c},
+                {
+                    "event_id": uuid7(),
+                    "store_id": store_id,
+                    "min_c": min_c,
+                    "max_c": max_c,
+                },
             ).mappings().first()
 
         if row is None:
@@ -896,11 +988,40 @@ class PostgresRepository(SensorRepository):
                     where direct_aircon.store_id = :store_id
                        or node_aircon.store_id = :store_id
                        or decision.store_id = :store_id
+                    order by created_at desc
+                    limit :limit
                     """
                 ),
-                {"store_id": store_id},
+                {"store_id": store_id, "limit": 500},
             ).mappings().all()
 
+            settings_rows = conn.execute(
+                text(
+                    """
+                    select
+                        'settings_update_event' as source_type,
+                        sue.id::text as source_id,
+                        sue.created_at as created_at,
+                        null::text as feedback_type,
+                        null::text as command_type,
+                        null::text as command_status,
+                        null::text as command_source,
+                        null::text as decision_id,
+                        '{}'::jsonb as payload,
+                        null::text as location,
+                        (sue.payload->>'min_target_temp')::numeric as min_target_temp,
+                        (sue.payload->>'max_target_temp')::numeric as max_target_temp
+                    from settings_update_events sue
+                    where sue.store_id = :store_id
+                      and sue.event_type = 'target_temperature_updated'
+                    order by created_at desc
+                    limit :limit
+                    """
+                ),
+                {"store_id": store_id, "limit": 500},
+            ).mappings().all()
+
+        rows = list(rows) + list(settings_rows)
         return [
             MobileRecentEventSource(
                 source_type=row["source_type"],
@@ -937,8 +1058,8 @@ class PostgresRepository(SensorRepository):
                         latest_pause.created_at as pause_reflected_at,
                         latest_command.last_applied_at,
                         coalesce(ac_stats.ac_count, s.aircon_count, 0) as ac_count,
-                        null::numeric as rated_power_kw,
-                        null::integer as avoided_runtime_min
+                        savings.rated_power_kw,
+                        savings.avoided_runtime_min
                     from stores s
                     left join control_policies cp
                       on cp.store_id = s.id
@@ -962,6 +1083,7 @@ class PostgresRepository(SensorRepository):
                         from comfort_feedback cf
                         where cf.store_id = s.id
                           and cf.feedback_type = 'PAUSE_AUTOMATION'
+                          and cf.created_at >= now() - interval '30 minutes'
                         order by cf.created_at desc, cf.id desc
                         limit 1
                     ) latest_pause on true
@@ -981,13 +1103,33 @@ class PostgresRepository(SensorRepository):
                         order by coalesce(dc.acked_at, dc.created_at) desc, dc.id desc
                         limit 1
                     ) latest_command on true
-                    left join lateral (
-                        select count(*)::integer as ac_count
+	                    left join lateral (
+	                        select count(*)::integer as ac_count
                         from aircons a
                         where a.store_id = s.id
                           and a.status = 'ACTIVE'
-                    ) ac_stats on true
-                    where s.id = :store_id
+	                    ) ac_stats on true
+	                    left join lateral (
+	                        select
+	                            sum(a.rated_kw)::numeric as rated_power_kw,
+	                            sum((cd.reasoning->>'avoided_runtime_min')::int)::integer as avoided_runtime_min
+	                        from control_decisions cd
+	                        join aircons a on a.id = cd.aircon_id
+	                        where cd.store_id = s.id
+	                          and cd.command_issued = true
+	                          and cd.decided_action in ('COOL_OFF', 'FAN_ONLY')
+	                          and cd.reasoning->>'avoided_runtime_min' ~ '^[0-9]+$'
+	                          and a.rated_kw is not null
+	                          and exists (
+	                              select 1
+	                              from device_commands dc
+	                              where dc.decision_id = cd.id
+	                                and dc.status = 'ACKED'
+	                          )
+	                          and cd.cycle_at >= date_trunc('day', now())
+	                          and cd.cycle_at < date_trunc('day', now()) + interval '1 day'
+	                    ) savings on true
+	                    where s.id = :store_id
                     limit 1
                     """
                 ),

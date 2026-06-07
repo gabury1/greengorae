@@ -204,6 +204,9 @@ class FakeAuthRepository:
     ) -> AuthMembershipContext | None:
         return None
 
+    def ensure_dev_membership_context(self) -> AuthMembershipContext:
+        raise NotImplementedError
+
     def use_invitation_to_create_membership(
         self,
         member_id: UUID,

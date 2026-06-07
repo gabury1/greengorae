@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     access_token_ttl_minutes: int = 15
     refresh_token_ttl_days: int = 60
     join_store_token_ttl_minutes: int = 10
+    enable_dev_auth_token: bool = False
     invite_code_hash_secret: str = ""
     supabase_project_url: str = ""
     supabase_anon_key: str = ""
