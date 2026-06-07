@@ -7,6 +7,8 @@ from app.core.ports.models import Command
 class ManualControlUsecase:
     ALLOWED_POWER = {"ON", "OFF"}
     ALLOWED_MODES = {"COOL", "HEAT", "DRY", "FAN", "AUTO"}
+    ALLOWED_FAN = {"AUTO", "LOW", "MEDIUM", "HIGH"}
+    ALLOWED_SWING = {"ON", "OFF"}
 
     def __init__(self, repo, command_service):
         self.repo = repo
@@ -46,6 +48,7 @@ class ManualControlUsecase:
                 status="FAILED",
             )
 
+        self.repo.mark_dashboard_device_command_sent(records.command_id, command.cmd_id)
         return DashboardManualControlResult(
             control_request_id=records.control_request_id,
             command_id=records.command_id,
@@ -59,6 +62,10 @@ class ManualControlUsecase:
         if request.mode is not None and request.mode not in ManualControlUsecase.ALLOWED_MODES:
             raise AppException(DashboardErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
         if request.target_temp_c is not None and not 0 < request.target_temp_c < 40:
+            raise AppException(DashboardErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
+        if request.fan is not None and request.fan not in ManualControlUsecase.ALLOWED_FAN:
+            raise AppException(DashboardErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
+        if request.swing is not None and request.swing not in ManualControlUsecase.ALLOWED_SWING:
             raise AppException(DashboardErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
 
         payload = {"power": request.power}

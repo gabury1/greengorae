@@ -116,30 +116,6 @@ def test_recent_events_projects_acked_ir_command_with_temperature_as_applied_eve
     assert "source_id" not in result["items"][0]
 
 
-def test_recent_events_projects_target_temperature_update_as_configured_event():
-    usecase = GetMobileRecentEventsUsecase(
-        FakeRecentEventsRepository(
-            [
-                source(
-                    source_type="settings_update_event",
-                    source_id="setting-1",
-                    created_at=dt(10),
-                    min_target_temp=24,
-                    max_target_temp=27,
-                )
-            ]
-        )
-    )
-
-    result = usecase.execute(current_session(), limit=20, cursor=None)
-
-    assert result["items"][0]["id"] == "settings_update_event:setting-1"
-    assert result["items"][0]["event_type"] == "target_temperature_updated"
-    assert result["items"][0]["action"] == "목표 온도 24~27도로 설정"
-    assert result["items"][0]["status"] == "configured"
-    assert result["items"][0]["body"] == "목표 온도 범위가 24~27도로 설정됐습니다."
-
-
 def test_recent_events_filters_internal_command_statuses():
     usecase = GetMobileRecentEventsUsecase(
         FakeRecentEventsRepository(
@@ -170,7 +146,7 @@ def test_recent_events_uses_cursor_pagination_with_stable_sort():
     usecase = GetMobileRecentEventsUsecase(
         FakeRecentEventsRepository(
             [
-                source(source_type="settings_update_event", source_id="c", created_at=same_time, min_target_temp=24, max_target_temp=27),
+                source(source_type="comfort_feedback", source_id="c", created_at=same_time, feedback_type="PAUSE_AUTOMATION"),
                 source(source_type="comfort_feedback", source_id="b", created_at=same_time, feedback_type="TOO_COLD"),
                 source(source_type="comfort_feedback", source_id="a", created_at=same_time, feedback_type="TOO_HOT"),
             ]
@@ -185,7 +161,7 @@ def test_recent_events_uses_cursor_pagination_with_stable_sort():
         "comfort_feedback:b",
     ]
     assert [item["id"] for item in second_page["items"]] == [
-        "settings_update_event:c",
+        "comfort_feedback:c",
     ]
     assert second_page["next_cursor"] is None
 

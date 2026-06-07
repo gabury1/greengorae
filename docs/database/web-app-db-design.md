@@ -7,7 +7,7 @@
 
 이 문서는 그린고래 MVP의 계정, 매장 기본정보, 매장 권한, 초대코드, refresh token, 디바이스, 센서 시계열, 기상 시계열, 대시보드 에어컨 조작 요청, 제어 명령, 자동 제어 판단, 매장 사용자 요청 로그 설계를 정리한다.
 
-현재 설계가 담는 범위는 다음 17개 테이블이다.
+현재 설계가 담는 범위는 다음 16개 테이블이다.
 
 - `members`
 - `stores`
@@ -25,7 +25,6 @@
 - `dashboard_ac_control_requests`
 - `device_commands`
 - `control_decisions`
-- `settings_update_events`
 
 아직 빠진 범위는 저장형 절감 추정, 실측 전력량, 대시보드 명령 보안 감사 확장이다.
 
@@ -568,24 +567,6 @@ Design rationale:
 - 자동제어 중지는 온도 직접 제어가 아니라 사용자의 개입 요청으로 기록한다.
 - 자동제어가 피드백을 참고하더라도 판단 근거는 `control_decisions.reasoning`에 남기고, 실제 명령은 `device_commands`에 남긴다.
 
-### settings_update_events
-
-모바일 Settings에서 사용자가 변경한 설정 중 Recent Events에 사용자-facing 이력으로 보여줘야 하는 이벤트를 저장한다. MVP에서는 목표 온도 범위 변경만 저장한다.
-
-| Column | Type | Required | Notes |
-| --- | --- | --- | --- |
-| `id` | UUID v7 | Yes | Primary key |
-| `store_id` | UUID v7 | Yes | FK to `stores.id` |
-| `event_type` | Text | Yes | 현재 허용값: `target_temperature_updated` |
-| `payload` | JSONB | Yes | 예: `{ "min_target_temp": 24, "max_target_temp": 27 }` |
-| `created_at` | Timestamptz | Yes | 생성 시각 |
-
-Design rationale:
-
-- `control_policies`는 현재 설정값을 보관하고, 이 테이블은 앱에 보여줄 설정 변경 이력을 보관한다.
-- Recent Events 응답에서는 이 테이블명을 그대로 노출하지 않고 `target_temperature_updated` 이벤트로 변환한다.
-- 모든 설정 변경을 무조건 이 테이블에 넣지는 않는다. 사용자에게 최근 조치로 보여줄 필요가 있는 설정만 저장한다.
-
 | Column | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `id` | UUID v7 | Yes | Primary key |
@@ -626,7 +607,6 @@ MVP에서는 별도 `control_events` 테이블 없이 recent events API를 시�
 | `control_decisions` | 자동제어 판단 생성 | 앱에 직접 노출하지 않음. 자동제어 판단은 내부 판단 로그로 유지 |
 | `device_commands` | 명령 ACK | 운영자/자동제어 명령 적용 결과. 어떤 설정을 몇 도로 넣었는지 보여줌. 앱에는 raw ACK나 command id를 노출하지 않음 |
 | `comfort_feedback` | 너무 더워요/너무 추워요/자동제어 중지 요청 | `comfort_feedback_reflected`, `automation_pause_reflected` |
-| `settings_update_events` | 목표 온도 범위 변경 | `target_temperature_updated`. 예: 목표 온도 24~27도로 설정 |
 
 `comfort_feedback`은 앱 quick action의 원천 테이블이다. Recent Events 응답에서는 이 테이블을 그대로 노출하지 않고 user-facing event로 변환한다.
 
@@ -641,7 +621,7 @@ API 응답 직전에는 source별 row를 다음 형태로 맞춘다.
 | `created_at` | 정렬 기준 시각 |
 | `location` | 영향을 받은 위치/에어컨 표시명. 없으면 null |
 | `action` | 앱에 노출할 동작 이름 |
-| `status` | 앱에 노출할 상태. MVP 우선값: `reflected`, `configured`, `applied` |
+| `status` | 앱에 노출할 상태. MVP 우선값: `reflected`, `applied` |
 | `title` | 사용자-facing 제목 |
 | `body` | 사용자-facing 설명 |
 | `detail_rows` | bottom sheet에 표시할 label/value 목록 |
@@ -689,7 +669,6 @@ API 응답 직전에는 source별 row를 다음 형태로 맞춘다.
 - `control_decisions.reasoning`은 내부 판단 근거로 보관하고, recent events에 직접 노출하지 않는다.
 - 더워요/추워요/자동제어 중지 요청은 "요청 반영" 상태로 보여준다.
 - 자동제어 적용 이벤트는 `device_commands.payload.temp` 등 사용자-facing payload 값을 이용해 어떤 설정을 몇 도로 넣었는지 보여준다.
-- 목표 온도 변경은 recent events에 보여준다. 정확한 변경 이력을 만들려면 temperature-range update 시점에 설정 변경 이벤트를 별도 저장해야 한다.
 - 같은 사용자 행동이 여러 원천 row를 만들면 하나만 recent event로 노출할지 결정한다.
 
 ### When to add a real event table
@@ -815,6 +794,5 @@ API 응답 직전에는 source별 row를 다음 형태로 맞춘다.
 14. `dashboard_ac_control_requests`
 15. `control_decisions`
 16. `device_commands`
-17. `settings_update_events`
 
 `control_decisions.policy_id`는 non-null FK로 둔다. 따라서 실제 migration에서도 `control_policies`를 먼저 만들고, 자동 판단 생성 시 항상 적용 정책을 함께 기록한다.

@@ -32,8 +32,6 @@ class FakeConnection:
         sql = str(statement)
         self.engine.calls.append((sql, params or {}))
         lowered = sql.lower()
-        if "returning min_target_temp, max_target_temp" in lowered:
-            return FakeResult({"min_target_temp": Decimal("24.0"), "max_target_temp": Decimal("27.0")})
         if "from stores s" in lowered and "latest_sensor.temperature" in lowered:
             return FakeResult(
                 {
@@ -79,26 +77,15 @@ def build_repo(monkeypatch):
     return PostgresRepository("postgresql://tempio"), engine
 
 
-def test_temperature_range_update_records_settings_update_event(monkeypatch):
-    repo, engine = build_repo(monkeypatch)
-
-    result = repo.update_mobile_temperature_range("store-1", 24.0, 27.0)
-
-    assert result is not None
-    joined_sql = "\n".join(sql.lower() for sql, _ in engine.calls)
-    assert "insert into settings_update_events" in joined_sql
-    assert "target_temperature_updated" in joined_sql
-    assert any(params.get("min_c") == 24.0 for _, params in engine.calls)
-    assert any(params.get("max_c") == 27.0 for _, params in engine.calls)
-
-
-def test_recent_event_sources_query_includes_settings_update_events_and_is_bounded(monkeypatch):
+def test_recent_event_sources_query_uses_feedback_and_device_commands_only(monkeypatch):
     repo, engine = build_repo(monkeypatch)
 
     repo.list_mobile_recent_event_sources("store-1")
 
     joined_sql = "\n".join(sql.lower() for sql, _ in engine.calls)
-    assert "from settings_update_events" in joined_sql
+    assert "from comfort_feedback" in joined_sql
+    assert "from device_commands" in joined_sql
+    assert "settings_update" not in joined_sql
     assert "order by created_at desc" in joined_sql
     assert "limit :limit" in joined_sql
 

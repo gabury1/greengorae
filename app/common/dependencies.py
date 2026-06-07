@@ -25,7 +25,6 @@ from app.core.application import (
     SocialLoginUsecase,
     TestUsecase,
     UpdateMobileBusinessHoursUsecase,
-    UpdateMobileTemperatureRangeUsecase,
     VerifyDashboardAdminUsecase,
 )
 from app.core.ports.dashboard_auth import DashboardAdminSession
@@ -107,10 +106,6 @@ def get_mobile_recent_events_usecase(request: Request) -> GetMobileRecentEventsU
 
 def get_mobile_settings_usecase(request: Request) -> GetMobileSettingsUsecase:
     return get_container(request).get_mobile_settings_usecase
-
-
-def get_update_mobile_temperature_range_usecase(request: Request) -> UpdateMobileTemperatureRangeUsecase:
-    return get_container(request).update_mobile_temperature_range_usecase
 
 
 def get_update_mobile_business_hours_usecase(request: Request) -> UpdateMobileBusinessHoursUsecase:

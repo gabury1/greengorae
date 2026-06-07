@@ -28,7 +28,6 @@ DEV_FEEDBACK_COLD_ID = UUID("00000000-0000-7000-8000-000000000010")
 DEV_FEEDBACK_PAUSE_ID = UUID("00000000-0000-7000-8000-000000000011")
 DEV_CONTROL_DECISION_ID = UUID("00000000-0000-7000-8000-000000000012")
 DEV_DEVICE_COMMAND_ID = UUID("00000000-0000-7000-8000-000000000013")
-DEV_SETTINGS_EVENT_ID = UUID("00000000-0000-7000-8000-000000000014")
 
 
 class PostgresAuthRepository:
@@ -590,28 +589,6 @@ class PostgresAuthRepository:
                 "hub_id": DEV_HUB_ID,
             },
         )
-        conn.execute(
-            text(
-                """
-                insert into settings_update_events (
-                    id, store_id, event_type, payload, created_at
-                )
-                values (
-                    :event_id,
-                    :store_id,
-                    'target_temperature_updated',
-                    jsonb_build_object('min_target_temp', 24.00, 'max_target_temp', 27.00),
-                    now() - interval '3 minutes'
-                )
-                on conflict (id)
-                do update set
-                    payload = excluded.payload,
-                    created_at = excluded.created_at
-                """
-            ),
-            {"event_id": DEV_SETTINGS_EVENT_ID, "store_id": DEV_STORE_ID},
-        )
-
     def use_invitation_to_create_membership(
         self,
         member_id: UUID,

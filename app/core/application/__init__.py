@@ -23,7 +23,6 @@ from app.core.application.mobile import (
     GetMobileRecentEventsUsecase,
     GetMobileSettingsUsecase,
     UpdateMobileBusinessHoursUsecase,
-    UpdateMobileTemperatureRangeUsecase,
 )
 from app.core.application.test_usecase import TestUsecase
 
@@ -48,6 +47,5 @@ __all__ = [
     "SocialLoginUsecase",
     "TestUsecase",
     "UpdateMobileBusinessHoursUsecase",
-    "UpdateMobileTemperatureRangeUsecase",
     "VerifyDashboardAdminUsecase",
 ]

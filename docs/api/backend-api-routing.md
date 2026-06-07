@@ -136,7 +136,6 @@ GET  /api/v1/mobile/home
 POST /api/v1/mobile/feedback
 GET  /api/v1/mobile/recent-events
 GET  /api/v1/mobile/settings
-PUT  /api/v1/mobile/settings/temperature-range
 PUT  /api/v1/mobile/settings/business-hours
 ```
 

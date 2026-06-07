@@ -9,14 +9,7 @@ from app.core.application.auth import CurrentSession
 
 
 @dataclass
-class FakeMobileTemperatureRange:
-    min_c: float
-    max_c: float
-
-
-@dataclass
 class FakeMobileSettings:
-    temperature_range: FakeMobileTemperatureRange
     business_hours: dict
 
 
@@ -27,7 +20,6 @@ class FakeGetMobileSettingsUsecase:
     def execute(self, session: CurrentSession):
         self.calls.append(session)
         return FakeMobileSettings(
-            temperature_range=FakeMobileTemperatureRange(min_c=24.0, max_c=27.0),
             business_hours={
                 "weekly": {
                     "mon": {"open": "09:00", "close": "22:00"},
@@ -65,7 +57,6 @@ def test_mobile_settings_endpoint_returns_success_envelope():
     assert response.json() == {
         "status": 200,
         "data": {
-            "temperature_range": {"min_c": 24.0, "max_c": 27.0},
             "business_hours": {
                 "weekly": {
                     "mon": {"open": "09:00", "close": "22:00"},

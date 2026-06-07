@@ -113,15 +113,14 @@ GET /api/v1/mobile/recent-events
 
 목표:
 
-- 매장 사용자가 이해할 수 있는 최근 반영/적용/설정 변경 목록을 반환한다.
+- 매장 사용자가 이해할 수 있는 최근 반영/적용 목록을 반환한다.
 
 Scope:
 
-- source는 `comfort_feedback`, `device_commands`, 목표 온도 설정 변경 event다.
+- source는 `comfort_feedback`, `device_commands`다.
 - `control_decisions`는 직접 노출하지 않는다.
 - 더워요/추워요/중지 요청은 "요청 반영"으로 보여준다.
 - 자동제어 적용은 어떤 설정을 몇 도로 넣었는지 보여준다.
-- 목표 온도 변경은 몇 도로 설정했는지 보여준다.
 - 내부 MQTT 상태 `PENDING`, `SENT`, `EXPIRED`는 앱에 노출하지 않는다.
 - pagination은 `limit` 기본 20, 최대 50, `next_cursor` 방식이다.
 
@@ -129,13 +128,11 @@ Scope:
 
 - feedback event가 `reflected` 상태로 projection된다.
 - ACK 된 IR command가 `applied` 상태로 projection되고 설정 온도를 포함한다.
-- 목표 온도 변경 event가 `configured` 상태로 projection되고 실제 설정값을 포함한다.
 - `control_decisions`, raw ACK, raw command id, source_type/source_id는 response에 없다.
 - cursor pagination과 stable sort가 테스트된다.
 
 Dependency:
 
-- 목표 온도 변경 이력 저장소가 없으면 해당 source 구현은 대기한다.
 - mobile 태스크가 새 event table/migration을 임의로 만들지 않는다.
 - device/MQTT 태스크가 없으면 `device_commands` 저장 계약까지만 사용한다.
 

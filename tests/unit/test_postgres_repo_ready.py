@@ -60,7 +60,6 @@ def test_verify_ready_checks_all_tables_required_by_wired_api_surfaces(monkeypat
         "public.dashboard_ac_control_requests",
         "public.control_decisions",
         "public.device_commands",
-        "public.settings_update_events",
         "runtime.sensor_reports",
         "runtime.command_logs",
     ]

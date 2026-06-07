@@ -14,7 +14,6 @@ from app.core.domain.models import (
     MobileSettings,
     MobileHomeSnapshot,
     MobileRecentEventSource,
-    MobileTemperatureRange,
     SensorReportRecord,
     CommandLog,
 )
@@ -106,14 +105,6 @@ class SensorRepository(ABC):
 
     @abstractmethod
     def get_mobile_settings(self, store_id: str) -> Optional[MobileSettings]: ...
-
-    @abstractmethod
-    def update_mobile_temperature_range(
-        self,
-        store_id: str,
-        min_c: float,
-        max_c: float,
-    ) -> Optional[MobileTemperatureRange]: ...
 
     @abstractmethod
     def update_mobile_business_hours(

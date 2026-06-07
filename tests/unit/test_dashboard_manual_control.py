@@ -11,6 +11,7 @@ class FakeDashboardManualControlRepository:
         self.target = target
         self.created_records = []
         self.failed_commands = []
+        self.sent_commands = []
 
     def get_dashboard_manual_control_target(
         self,
@@ -34,6 +35,9 @@ class FakeDashboardManualControlRepository:
 
     def mark_dashboard_device_command_failed(self, command_id: str, error_message: str) -> None:
         self.failed_commands.append((command_id, error_message))
+
+    def mark_dashboard_device_command_sent(self, command_id: str, mqtt_cmd_id: int) -> None:
+        self.sent_commands.append((command_id, mqtt_cmd_id))
 
 
 class FakeCommandService:
@@ -101,6 +105,7 @@ async def test_manual_control_records_request_and_publishes_existing_ir_send_com
         "fan": "AUTO",
         "swing": "OFF",
     }
+    assert repo.sent_commands == [("device-command-1", 41)]
 
 
 @pytest.mark.asyncio
@@ -141,5 +146,32 @@ async def test_manual_control_rejects_invalid_payload_with_dashboard_400_error()
 
     with pytest.raises(AppException) as exc_info:
         await usecase.execute("store-1", request, admin)
+
+    assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "control_request",
+    [
+        ManualControlRequest(aircon_id="aircon-1", power="ON", fan="TURBO"),
+        ManualControlRequest(aircon_id="aircon-1", power="ON", swing="DIAGONAL"),
+    ],
+)
+async def test_manual_control_rejects_invalid_fan_or_swing_values(control_request):
+    repo = FakeDashboardManualControlRepository(
+        DashboardManualControlTarget(
+            aircon_id="aircon-1",
+            hub_id="hub-1",
+            ir_node_id="node-1",
+        )
+    )
+    usecase = ManualControlUsecase(repo, FakeCommandService())
+    admin = DashboardAdminSession(member_id="member-1", email="admin@example.com")
+
+    from app.common.error import AppException, DashboardErrorCode
+
+    with pytest.raises(AppException) as exc_info:
+        await usecase.execute("store-1", control_request, admin)
 
     assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD

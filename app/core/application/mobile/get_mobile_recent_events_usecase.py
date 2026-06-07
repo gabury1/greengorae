@@ -11,7 +11,6 @@ from app.core.ports.repository import SensorRepository
 
 STATUS_LABELS = {
     "reflected": "요청 반영",
-    "configured": "설정 변경",
     "applied": "적용 완료",
 }
 
@@ -78,8 +77,6 @@ class GetMobileRecentEventsUsecase:
             return self._project_feedback(source)
         if source.source_type == "device_commands":
             return self._project_device_command(source)
-        if source.source_type == "settings_update_event":
-            return self._project_settings_update(source)
         return None
 
     def _project_feedback(self, source: MobileRecentEventSource) -> dict | None:
@@ -135,25 +132,6 @@ class GetMobileRecentEventsUsecase:
             body=body,
             location=source.location,
             details=details,
-        )
-
-    def _project_settings_update(self, source: MobileRecentEventSource) -> dict | None:
-        if source.min_target_temp is None or source.max_target_temp is None:
-            return None
-        range_label = f"{self._number_label(source.min_target_temp)}~{self._number_label(source.max_target_temp)}도"
-        action = f"목표 온도 {range_label}로 설정"
-        return self._event(
-            source=source,
-            event_type="target_temperature_updated",
-            action=action,
-            status="configured",
-            title="목표 온도가 변경됐습니다",
-            body=f"목표 온도 범위가 {range_label}로 설정됐습니다.",
-            location=None,
-            details=[
-                ("동작", action),
-                ("상태", STATUS_LABELS["configured"]),
-            ],
         )
 
     def _event(

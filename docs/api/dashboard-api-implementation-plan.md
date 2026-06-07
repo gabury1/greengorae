@@ -1,20 +1,13 @@
 # Dashboard API Implementation Plan
 
 작성일: 2026-06-07
-상태: 문서 확정 단계. 구현은 이후 `/goal`에서 진행한다.
+상태: 구현 반영됨. 세부 위험과 후속 개선은 현재 코드/테스트 기준으로 재검토한다.
 
 ## 결론
 
 Dashboard API는 Next.js 웹 대시보드가 호출하는 내부 운영 API다. 모바일 앱보다 더 자세한 매장, 장비, 센서 로그, 명령 로그, ACK 상태, 절감 추정 근거를 반환할 수 있다.
 
-현재 dashboard API 구현에서 남은 핵심은 아래 2개다.
-
-```text
-POST /api/v1/dashboard/stores/{store_id}/commands
-GET  /api/v1/dashboard/stores/{store_id}/savings-estimate
-```
-
-이미 1차 구현된 읽기 API는 유지한다. 남은 dashboard API 문서를 모두 확정한 뒤, 이후 `/goal`에서 dashboard API 구현을 한 번에 진행한다.
+현재 dashboard API의 MVP endpoint는 모두 라우터/usecase/repository까지 연결되어 있다. 남은 핵심 위험은 실제 Supabase admin auth env 연결, 실제 디바이스 ACK E2E 검증, savings 추정 근거 데이터 품질이다.
 
 이 문서는 구현자가 `/goal`에서 바로 TDD로 들어갈 수 있게 endpoint 계약, DB 출처, edge case, 테스트 기준, 다른 태스크 대기 조건을 고정한다.
 
@@ -56,8 +49,8 @@ Auth, Mobile, Dashboard는 동시에 구현될 수 있다. Dashboard 태스크�
 | `GET /api/v1/dashboard/stores/{store_id}` | 1차 구현됨 | store 상세, aircons, hubs, nodes, store 기본 policy |
 | `GET /api/v1/dashboard/stores/{store_id}/readings` | 1차 구현됨 | `sensor_readings`, `nodes`, `aircons` 기반 |
 | `GET /api/v1/dashboard/stores/{store_id}/commands` | 1차 구현됨 | `device_commands` 기반 |
-| `POST /api/v1/dashboard/stores/{store_id}/commands` | skeleton | auth/MQTT/command 기록 계약 확정 후 구현 |
-| `GET /api/v1/dashboard/stores/{store_id}/savings-estimate` | skeleton | 문서 확정 후 구현 |
+| `POST /api/v1/dashboard/stores/{store_id}/commands` | 구현됨 | auth/MQTT/device command 기록 연결 |
+| `GET /api/v1/dashboard/stores/{store_id}/savings-estimate` | 구현됨 | ACK 된 command와 control decision reasoning 기반 |
 
 ## Dashboard Auth
 

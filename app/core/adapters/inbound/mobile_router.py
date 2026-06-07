@@ -9,13 +9,11 @@ from app.common.dependencies import (
     get_mobile_recent_events_usecase,
     get_mobile_settings_usecase,
     get_update_mobile_business_hours_usecase,
-    get_update_mobile_temperature_range_usecase,
 )
 from app.common.response import success
 from app.core.adapters.inbound.dto.mobile_request import (
     BusinessHoursRequest,
     FeedbackRequest,
-    TemperatureRangeRequest,
 )
 from app.core.adapters.inbound.dto.mobile_response import (
     BusinessHoursOverrideResponse,
@@ -26,8 +24,6 @@ from app.core.adapters.inbound.dto.mobile_response import (
     MobileSettingsResponse,
     RecentEventsResponse,
     SuccessResponse,
-    TemperatureRangeResponse,
-    TemperatureRangeUpdateResponse,
 )
 from app.core.application import (
     CreateMobileFeedbackUsecase,
@@ -36,7 +32,6 @@ from app.core.application import (
     GetMobileRecentEventsUsecase,
     GetMobileSettingsUsecase,
     UpdateMobileBusinessHoursUsecase,
-    UpdateMobileTemperatureRangeUsecase,
 )
 
 mobile_router = APIRouter(prefix="/mobile", tags=["mobile"])
@@ -83,32 +78,7 @@ def get_mobile_settings(
     settings = usecase.execute(session)
     return success(
         MobileSettingsResponse(
-            temperature_range=TemperatureRangeResponse(
-                min_c=settings.temperature_range.min_c,
-                max_c=settings.temperature_range.max_c,
-            ),
             business_hours=_business_hours_response(settings.business_hours),
-        )
-    )
-
-
-@mobile_router.put(
-    "/settings/temperature-range",
-    response_model=SuccessResponse[TemperatureRangeUpdateResponse],
-)
-def update_mobile_temperature_range(
-    request: TemperatureRangeRequest,
-    session: CurrentSession = Depends(get_current_session),
-    usecase: UpdateMobileTemperatureRangeUsecase = Depends(get_update_mobile_temperature_range_usecase),
-):
-    temperature_range = usecase.execute(session, request)
-    return success(
-        TemperatureRangeUpdateResponse(
-            temperature_range=TemperatureRangeResponse(
-                min_c=temperature_range.min_c,
-                max_c=temperature_range.max_c,
-            ),
-            message="다음 자동제어 판단부터 반영됩니다",
         )
     )
 

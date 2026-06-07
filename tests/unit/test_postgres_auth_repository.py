@@ -198,12 +198,10 @@ def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context(mo
     assert "insert into comfort_feedback" in sql
     assert "insert into control_decisions" in sql
     assert "insert into device_commands" in sql
-    assert "insert into settings_update_events" in sql
-    assert "target_temperature_updated" in sql
     assert "'acked'" in sql
     assert any(call[1].get("feedback_type") == "PAUSE_AUTOMATION" for call in engine.calls)
     assert "from memberships mship" in sql
-    assert len(engine.calls) == 16
+    assert len(engine.calls) == 15
     assert engine.begin_count == 1
 
 

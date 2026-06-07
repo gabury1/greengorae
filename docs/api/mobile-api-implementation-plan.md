@@ -27,9 +27,8 @@
 | --- | --- | --- |
 | `GET /api/v1/mobile/home` | 구현됨 | store/sensor/policy/control/savings aggregate |
 | `POST /api/v1/mobile/feedback` | 구현됨 | `hot`, `cold`, `pause`만 허용 |
-| `GET /api/v1/mobile/recent-events` | 구현됨 | feedback/device command/settings update event projection |
+| `GET /api/v1/mobile/recent-events` | 구현됨 | feedback/device command projection |
 | `GET /api/v1/mobile/settings` | 구현됨 | `control_policies`, `stores.business_hours` 조회 |
-| `PUT /api/v1/mobile/settings/temperature-range` | 구현됨 | `16.0 <= min_c <= max_c <= 30.0` |
 | `PUT /api/v1/mobile/settings/business-hours` | 구현됨 | weekly/override 검증 후 `stores.business_hours` 저장 |
 
 ## 1. Business Hours
@@ -88,7 +87,6 @@ Content-Type: application/json
 ### 저장 위치
 
 - `stores.business_hours` JSONB에 normalized object를 저장한다.
-- 목표 온도 범위 변경 이력은 `settings_update_events`에 `target_temperature_updated` event로 저장한다.
 - 영업시간 변경 이벤트는 이번 MVP recent-events 범위에 포함하지 않는다. 필요하면 business-hours 변경 이벤트를 별도 확정한다.
 
 ### Validation
@@ -224,7 +222,6 @@ MVP에서 recent events source는 다음만 사용한다.
 
 - `comfort_feedback`: 더워요/추워요/자동제어 중지 요청이 시스템에 반영된 결과
 - `device_commands`: 실제 장치 명령이 적용 완료된 결과
-- settings update event: 목표 온도 범위가 몇 도로 설정됐는지 보여주는 이벤트
 
 `control_decisions`는 앱 recent events에 직접 노출하지 않는다. 자동제어 판단은 내부 판단 로그이고, 앱에는 실제 장치 명령 결과나 설정 변경 결과만 보여준다.
 
@@ -235,7 +232,6 @@ MVP에서 recent events source는 다음만 사용한다.
 | Status | Label | 쓰는 경우 |
 | --- | --- | --- |
 | `reflected` | 요청 반영 | 더워요/추워요/자동제어 중지 요청 |
-| `configured` | 설정 변경 | 목표 온도 범위 변경 |
 | `applied` | 적용 완료 | 장치 명령 ACK 수신 |
 
 `FAILED`를 앱에 "적용 실패"로 보여줄지는 다음 결정에서 확정한다. MVP 문서에서는 우선 raw 실패 사유나 만료 상태를 노출하지 않는다.
@@ -272,25 +268,6 @@ Notes:
 - `PENDING`, `SENT`, `EXPIRED`는 내부 명령 처리 상태이므로 앱 recent events에 노출하지 않는다.
 - `IR_SEND` payload에 `temp`가 있으면 `action`, `body`, `detail_rows`에 몇 도로 설정했는지 포함한다.
 
-#### settings update event
-
-목표 온도 범위 변경은 recent events에 노출한다.
-
-예:
-
-```json
-{
-  "event_type": "target_temperature_updated",
-  "location": null,
-  "action": "목표 온도 24~27도로 설정",
-  "status": "configured",
-  "title": "목표 온도가 변경됐습니다",
-  "body": "목표 온도 범위가 24~27도로 설정됐습니다."
-}
-```
-
-현재 `control_policies`는 현재 설정값만 안정적으로 보관하고, 여러 번의 설정 변경 이력을 보존하는 테이블은 없다. 따라서 정확한 recent events 이력을 만들려면 temperature-range update usecase가 설정 변경 이벤트를 별도 저장해야 한다.
-
 `stores.business_hours` 변경은 이번 recent-events 결정 범위에 포함하지 않는다. 필요하면 business-hours 변경 이벤트를 별도 확정한다.
 
 ### Tests to write first
@@ -298,14 +275,13 @@ Notes:
 1. feedback `TOO_HOT` row가 `comfort_feedback_reflected`와 `status: "reflected"`로 projection된다.
 2. feedback `PAUSE_AUTOMATION` row가 `automation_pause_reflected`와 `status: "reflected"`로 projection된다.
 3. `device_commands.ACKED` row가 `status: "applied"`로 projection되고 설정 온도를 포함한다.
-4. 목표 온도 변경 이벤트가 `status: "configured"`와 "목표 온도 24~27도로 설정" 문구로 projection된다.
-5. `PENDING`, `SENT`, `EXPIRED` command row는 앱 recent events에 노출하지 않는다.
-6. raw command payload, raw ACK, `source_type`, `source_id`는 response에 없다.
-7. `limit` default는 20이다.
-8. `limit > 50`은 실패한다.
-9. cursor가 있으면 이전 page만 반환한다.
-10. created_at이 같은 row도 stable sort로 순서가 흔들리지 않는다.
-11. `control_decisions`는 직접 recent event로 노출하지 않는다.
+4. `PENDING`, `SENT`, `EXPIRED` command row는 앱 recent events에 노출하지 않는다.
+5. raw command payload, raw ACK, `source_type`, `source_id`는 response에 없다.
+6. `limit` default는 20이다.
+7. `limit > 50`은 실패한다.
+8. cursor가 있으면 이전 page만 반환한다.
+9. created_at이 같은 row도 stable sort로 순서가 흔들리지 않는다.
+10. `control_decisions`는 직접 recent event로 노출하지 않는다.
 
 ## 3. Home
 

@@ -30,7 +30,6 @@ from app.core.application import (
     SocialLoginUsecase,
     TestUsecase,
     UpdateMobileBusinessHoursUsecase,
-    UpdateMobileTemperatureRangeUsecase,
     VerifyDashboardAdminUsecase,
 )
 from app.core.domain.services import CommandService, ReportService
@@ -54,7 +53,6 @@ class AppContainer:
     create_mobile_feedback_usecase: CreateMobileFeedbackUsecase
     get_mobile_recent_events_usecase: GetMobileRecentEventsUsecase
     get_mobile_settings_usecase: GetMobileSettingsUsecase
-    update_mobile_temperature_range_usecase: UpdateMobileTemperatureRangeUsecase
     update_mobile_business_hours_usecase: UpdateMobileBusinessHoursUsecase
     get_dashboard_store_lists_usecase: GetStoreListsUsecase
     get_dashboard_store_detail_usecase: GetStoreDetailUsecase
@@ -137,7 +135,6 @@ def build_app_container(settings: Settings) -> AppContainer:
         create_mobile_feedback_usecase=CreateMobileFeedbackUsecase(repo),
         get_mobile_recent_events_usecase=GetMobileRecentEventsUsecase(repo),
         get_mobile_settings_usecase=GetMobileSettingsUsecase(repo),
-        update_mobile_temperature_range_usecase=UpdateMobileTemperatureRangeUsecase(repo),
         update_mobile_business_hours_usecase=UpdateMobileBusinessHoursUsecase(repo),
         get_dashboard_store_lists_usecase=GetStoreListsUsecase(repo),
         get_dashboard_store_detail_usecase=GetStoreDetailUsecase(repo),

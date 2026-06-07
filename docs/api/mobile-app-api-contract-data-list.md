@@ -410,28 +410,23 @@ Data source:
 
 - `device_commands`
 - `comfort_feedback`
-- settings update event storage
 
-MVP recent events는 `comfort_feedback`, `device_commands`, 목표 온도 변경 이벤트를 user-facing projection으로 조립한다. `control_decisions`는 직접 노출하지 않는다.
+MVP recent events는 `comfort_feedback`, `device_commands`를 user-facing projection으로 조립한다. `control_decisions`는 직접 노출하지 않는다.
 
 앱 응답에는 원천 테이블 정보인 `source_type`, `source_id`를 직접 노출하지 않는다. 서버 내부에서는 `id = "{source_type}:{source_id}"` 형태의 안정적인 파생 id를 만들고, 앱에는 언제(`created_at`), 어느 위치에(`location`), 어떤 동작이(`action`), 어떤 적용 상태인지(`status`)를 내려준다.
 
-앱에 내부 MQTT 상태인 `PENDING`, `SENT`, `EXPIRED`를 그대로 보여주지 않는다. 사용자-facing status는 우선 `reflected`(요청 반영), `configured`(설정 변경), `applied`(적용 완료)를 사용한다. 더워요/추워요/자동제어 중지 요청은 요청이 반영됐다고 보여준다. 자동제어 적용 이벤트는 어떤 설정을 넣었는지와 몇 도로 설정했는지를 포함한다. 목표 온도 변경 이벤트는 `action`/`body`에 "목표 온도 24~27도로 설정"처럼 실제 설정값을 포함한다.
+앱에 내부 MQTT 상태인 `PENDING`, `SENT`, `EXPIRED`를 그대로 보여주지 않는다. 사용자-facing status는 우선 `reflected`(요청 반영), `applied`(적용 완료)를 사용한다. 더워요/추워요/자동제어 중지 요청은 요청이 반영됐다고 보여준다. 자동제어 적용 이벤트는 어떤 설정을 넣었는지와 몇 도로 설정했는지를 포함한다.
 
 ### Settings
 
 #### GET `/api/v1/mobile/settings`
 
-Settings 탭 렌더링에 필요한 목표 온도 범위, 영업시간, 휴무일을 반환한다.
+Settings 탭 렌더링에 필요한 영업시간, 휴무일을 반환한다. 목표 온도 범위는 모바일 사용자가 직접 설정하는 값이 아니라 내부 자동제어 정책으로만 관리한다.
 
 Response data:
 
 ```json
 {
-  "temperature_range": {
-    "min_c": 24,
-    "max_c": 27
-  },
   "business_hours": {
     "weekly": {
       "mon": { "open": "09:00", "close": "22:00" },
@@ -449,25 +444,8 @@ Response data:
 
 Data source:
 
-- `control_policies`
 - `stores.business_hours`
 - `memberships`
-
-#### PUT `/api/v1/mobile/settings/temperature-range`
-
-Request:
-
-```json
-{
-  "min_c": 24,
-  "max_c": 27
-}
-```
-
-Validation:
-
-- `min_c <= max_c`
-- 값은 백엔드가 정한 안전 HVAC 범위 안에 있어야 한다.
 
 Data source:
 

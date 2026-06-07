@@ -102,11 +102,6 @@ class RecentEventsResponse(BaseModel):
     next_cursor: Optional[str] = None
 
 
-class TemperatureRangeResponse(BaseModel):
-    min_c: float
-    max_c: float
-
-
 class BusinessDayHoursResponse(BaseModel):
     open: Optional[str] = None
     close: Optional[str] = None
@@ -136,13 +131,7 @@ class BusinessHoursResponse(BaseModel):
 
 
 class MobileSettingsResponse(BaseModel):
-    temperature_range: TemperatureRangeResponse
     business_hours: BusinessHoursResponse
-
-
-class TemperatureRangeUpdateResponse(BaseModel):
-    temperature_range: TemperatureRangeResponse
-    message: str
 
 
 class BusinessHoursUpdateResponse(BaseModel):

@@ -13,11 +13,6 @@ class FeedbackRequest(BaseModel):
     type: FeedbackType
 
 
-class TemperatureRangeRequest(BaseModel):
-    min_c: float
-    max_c: float
-
-
 class BusinessDayHoursRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

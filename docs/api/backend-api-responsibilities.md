@@ -409,22 +409,20 @@ Home 탭에 필요한 현재 매장 상태를 한 번에 반환한다.
 해야 할 일:
 
 - raw table row를 그대로 반환하지 않는다.
-- 자동제어 적용, 피드백 반영, 목표 온도 설정 변경 같은 user-facing event로 projection한다.
+- 자동제어 적용, 피드백 반영 같은 user-facing event로 projection한다.
 - `control_decisions`는 직접 노출하지 않는다.
 - raw ACK, command id, 내부 오류 상세, Slack delivery status는 노출하지 않는다.
 - 내부 MQTT 상태인 `PENDING`, `SENT`, `EXPIRED`는 앱에 노출하지 않는다.
 - 더워요/추워요/자동제어 중지 요청은 "요청 접수"가 아니라 "요청 반영"으로 보여준다.
 - 자동제어 적용은 어떤 설정을 넣었는지, 몇 도로 설정했는지 보여준다. 예: `자동제어가 냉방 25도로 설정`.
-- 목표 온도 변경은 몇 도로 설정했는지 보여준다. 예: `목표 온도 24~27도로 설정`.
 - cursor pagination 또는 limit 기반 pagination을 제공한다. MVP 기본은 `limit=20`, 최대 `50`.
-- `comfort_feedback`, `device_commands`, settings update event projection 세부 규칙은 `docs/api/mobile-api-implementation-plan.md`의 Recent Events section을 따른다.
+- `comfort_feedback`, `device_commands` projection 세부 규칙은 `docs/api/mobile-api-implementation-plan.md`의 Recent Events section을 따른다.
 
 데이터 출처:
 
 - `control_decisions`는 `device_commands.decision_id`를 통해 자동제어 여부를 보조 판단할 때만 사용하고, recent event source로 직접 노출하지 않는다.
 - `device_commands`
 - `comfort_feedback`
-- settings update event storage
 
 ### `GET /api/v1/mobile/settings`
 
@@ -432,29 +430,14 @@ Home 탭에 필요한 현재 매장 상태를 한 번에 반환한다.
 
 해야 할 일:
 
-- 목표 온도 범위와 영업시간/휴무일을 반환한다.
+- 영업시간/휴무일을 반환한다.
+- 목표 온도 범위는 모바일 사용자가 직접 수정하는 설정이 아니라 내부 자동제어 정책이므로 Settings API에서 노출하지 않는다.
 - 사용자의 store membership 권한에 따라 수정 가능 여부를 함께 내려줄 수 있다.
 
 데이터 출처:
 
-- `control_policies`
 - `stores.business_hours`
 - `memberships`
-
-### `PUT /api/v1/mobile/settings/temperature-range`
-
-목표 온도 범위를 저장한다.
-
-해야 할 일:
-
-- 사용자 권한을 확인한다.
-- `min_c <= max_c`를 검증한다.
-- 백엔드가 정한 안전 HVAC 범위 안인지 확인한다.
-- 다음 자동제어 판단부터 반영된다는 message를 반환한다.
-
-데이터 출처:
-
-- `control_policies`
 
 ### `PUT /api/v1/mobile/settings/business-hours`
 

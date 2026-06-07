@@ -8,14 +8,7 @@ from app.core.application.mobile import GetMobileSettingsUsecase
 
 
 @dataclass
-class FakeMobileTemperatureRange:
-    min_c: float
-    max_c: float
-
-
-@dataclass
 class FakeMobileSettings:
-    temperature_range: FakeMobileTemperatureRange
     business_hours: dict
 
 
@@ -29,9 +22,8 @@ class FakeMobileSettingsRepository:
         return self.settings
 
 
-def test_get_mobile_settings_reads_store_scoped_policy_and_business_hours():
+def test_get_mobile_settings_reads_store_scoped_business_hours():
     settings = FakeMobileSettings(
-        temperature_range=FakeMobileTemperatureRange(min_c=24.0, max_c=27.0),
         business_hours={
             "weekly": {
                 "mon": {"open": "09:00", "close": "22:00"},
@@ -56,8 +48,6 @@ def test_get_mobile_settings_reads_store_scoped_policy_and_business_hours():
     result = usecase.execute(session)
 
     assert repo.calls == [session.store_id]
-    assert result.temperature_range.min_c == 24.0
-    assert result.temperature_range.max_c == 27.0
     assert result.business_hours["weekly"]["mon"] == {"open": "09:00", "close": "22:00"}
 
 

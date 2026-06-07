@@ -42,7 +42,6 @@ Content-Type: application/json
 - fresh `sensor_readings`
 - hot/cold/pause `comfort_feedback`
 - ACKED `device_commands` IR_SEND event
-- `settings_update_events` target temperature event
 - savings estimate용 `control_decisions`
 
 ## Expected Checks
@@ -54,7 +53,6 @@ Content-Type: application/json
 - `GET /api/v1/mobile/settings`
 - `GET /api/v1/mobile/recent-events`
 - `POST /api/v1/mobile/feedback`
-- `PUT /api/v1/mobile/settings/temperature-range`
 - `PUT /api/v1/mobile/settings/business-hours`
 
 ## Safety

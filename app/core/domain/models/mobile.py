@@ -4,13 +4,7 @@ from typing import Optional
 from pydantic import BaseModel, Field
 
 
-class MobileTemperatureRange(BaseModel):
-    min_c: float
-    max_c: float
-
-
 class MobileSettings(BaseModel):
-    temperature_range: MobileTemperatureRange
     business_hours: dict
 
 
@@ -42,5 +36,3 @@ class MobileRecentEventSource(BaseModel):
     decision_id: Optional[str] = None
     payload: dict = Field(default_factory=dict)
     location: Optional[str] = None
-    min_target_temp: Optional[float] = None
-    max_target_temp: Optional[float] = None

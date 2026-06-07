@@ -29,7 +29,6 @@ from app.core.domain.models import (
     MobileHomeSnapshot,
     MobileRecentEventSource,
     MobileSettings,
-    MobileTemperatureRange,
     SensorReportRecord,
 )
 from app.core.ports.repository import SensorRepository
@@ -62,7 +61,6 @@ class PostgresRepository(SensorRepository):
                             ('public.dashboard_ac_control_requests'),
                             ('public.control_decisions'),
                             ('public.device_commands'),
-                            ('public.settings_update_events'),
                             ('runtime.sensor_reports'),
                             ('runtime.command_logs')
                     ) as required(name)
@@ -833,14 +831,8 @@ class PostgresRepository(SensorRepository):
                 text(
                     """
                     select
-                        s.business_hours,
-                        cp.min_target_temp,
-                        cp.max_target_temp
+                        s.business_hours
                     from stores s
-                    left join control_policies cp
-                      on cp.store_id = s.id
-                     and cp.aircon_id is null
-                     and cp.status = 'ACTIVE'
                     where s.id = :store_id
                     limit 1
                     """
@@ -848,75 +840,11 @@ class PostgresRepository(SensorRepository):
                 {"store_id": store_id},
             ).mappings().first()
 
-        if row is None or row["min_target_temp"] is None or row["max_target_temp"] is None:
-            return None
-
-        return MobileSettings(
-            temperature_range=MobileTemperatureRange(
-                min_c=self._float_or_none(row["min_target_temp"]),
-                max_c=self._float_or_none(row["max_target_temp"]),
-            ),
-            business_hours=row["business_hours"] or self._empty_business_hours(),
-        )
-
-    def update_mobile_temperature_range(
-        self,
-        store_id: str,
-        min_c: float,
-        max_c: float,
-    ) -> Optional[MobileTemperatureRange]:
-        with self.engine.begin() as conn:
-            row = conn.execute(
-                text(
-                    """
-                    with updated_policy as (
-                        update control_policies
-                        set
-                            min_target_temp = :min_c,
-                            max_target_temp = :max_c,
-                            default_target_temp = greatest(
-                                :min_c,
-                                least(default_target_temp, :max_c)
-                            ),
-                            updated_at = now()
-                        where store_id = :store_id
-                          and aircon_id is null
-                          and status = 'ACTIVE'
-                        returning min_target_temp, max_target_temp
-                    ),
-                    inserted_event as (
-                        insert into settings_update_events (
-                            id, store_id, event_type, payload
-                        )
-                        select
-                            :event_id,
-                            :store_id,
-                            'target_temperature_updated',
-                            jsonb_build_object(
-                                'min_target_temp', min_target_temp,
-                                'max_target_temp', max_target_temp
-                            )
-                        from updated_policy
-                        returning id
-                    )
-                    select min_target_temp, max_target_temp
-                    from updated_policy
-                    """
-                ),
-                {
-                    "event_id": uuid7(),
-                    "store_id": store_id,
-                    "min_c": min_c,
-                    "max_c": max_c,
-                },
-            ).mappings().first()
-
         if row is None:
             return None
 
-        return MobileTemperatureRange(
-            min_c=self._float_or_none(row["min_target_temp"]),
-            max_c=self._float_or_none(row["max_target_temp"]),
+        return MobileSettings(
+            business_hours=row["business_hours"] or self._empty_business_hours(),
         )
 
     def update_mobile_business_hours(
@@ -959,9 +887,7 @@ class PostgresRepository(SensorRepository):
                         null::text as command_source,
                         null::text as decision_id,
                         '{}'::jsonb as payload,
-                        null::text as location,
-                        null::numeric as min_target_temp,
-                        null::numeric as max_target_temp
+                        null::text as location
                     from comfort_feedback cf
                     where cf.store_id = :store_id
 
@@ -977,9 +903,7 @@ class PostgresRepository(SensorRepository):
                         dc.source as command_source,
                         dc.decision_id::text as decision_id,
                         dc.payload as payload,
-                        coalesce(direct_aircon.install_location, direct_aircon.name, target_node.install_location, target_node.name) as location,
-                        null::numeric as min_target_temp,
-                        null::numeric as max_target_temp
+                        coalesce(direct_aircon.install_location, direct_aircon.name, target_node.install_location, target_node.name) as location
                     from device_commands dc
                     left join aircons direct_aircon on direct_aircon.id = dc.aircon_id
                     left join nodes target_node on target_node.id = dc.node_id
@@ -995,33 +919,6 @@ class PostgresRepository(SensorRepository):
                 {"store_id": store_id, "limit": 500},
             ).mappings().all()
 
-            settings_rows = conn.execute(
-                text(
-                    """
-                    select
-                        'settings_update_event' as source_type,
-                        sue.id::text as source_id,
-                        sue.created_at as created_at,
-                        null::text as feedback_type,
-                        null::text as command_type,
-                        null::text as command_status,
-                        null::text as command_source,
-                        null::text as decision_id,
-                        '{}'::jsonb as payload,
-                        null::text as location,
-                        (sue.payload->>'min_target_temp')::numeric as min_target_temp,
-                        (sue.payload->>'max_target_temp')::numeric as max_target_temp
-                    from settings_update_events sue
-                    where sue.store_id = :store_id
-                      and sue.event_type = 'target_temperature_updated'
-                    order by created_at desc
-                    limit :limit
-                    """
-                ),
-                {"store_id": store_id, "limit": 500},
-            ).mappings().all()
-
-        rows = list(rows) + list(settings_rows)
         return [
             MobileRecentEventSource(
                 source_type=row["source_type"],
@@ -1034,8 +931,6 @@ class PostgresRepository(SensorRepository):
                 decision_id=row["decision_id"],
                 payload=row["payload"] or {},
                 location=row["location"],
-                min_target_temp=self._float_or_none(row["min_target_temp"]),
-                max_target_temp=self._float_or_none(row["max_target_temp"]),
             )
             for row in rows
         ]
