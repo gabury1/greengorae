@@ -21,10 +21,10 @@ class Aircon(BaseModel):
 
 class Hub(BaseModel):
     id: UUID
-    store_id: UUID
+    store_id: Optional[UUID] = None
     name: str
     mac_address: str
-    firmware_version: str
+    firmware_version: Optional[str] = None
     ip_address: Optional[str] = None
     status: str = "PROVISIONING"
     last_seen_at: Optional[datetime] = None
@@ -34,7 +34,7 @@ class Hub(BaseModel):
 
 class Node(BaseModel):
     id: UUID
-    aircon_id: UUID
+    aircon_id: Optional[UUID] = None
     hub_id: UUID
     name: Optional[str] = None
     mac_address: str
