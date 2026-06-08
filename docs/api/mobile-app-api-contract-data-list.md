@@ -15,6 +15,7 @@
 ## 기준 문서
 
 - Backend router 기준: `docs/api/backend-api-routing.md`
+- Mobile API 구현 기준: `docs/api/mobile-api-implementation-plan.md`
 - Mobile app 상세 계약: `../mobile-app/docs/api-contract.md`
 - Mobile app 화면별 데이터 요구사항: `../mobile-app/docs/mvp-frontend-db-api-spec.md`
 - Backend DB 설계: `docs/database/web-app-db-design.md`
@@ -75,7 +76,7 @@ Content-Type: application/json
 
 소셜 provider token을 앱 세션으로 교환한다. 별도 signup/login을 두지 않고 이 endpoint 하나가 OAuth identity 기준 login-or-create를 처리한다.
 
-`members.oauth_provider + oauth_subject`가 이미 있으면 기존 member login으로 처리하고, 없으면 신규 member record를 생성한다. active membership이 있으면 access/refresh token을 발급하고, 없으면 store invite code 입력에 쓸 temporary token을 반환한다.
+`members.oauth_provider + oauth_subject`가 이미 있으면 기존 member login으로 처리하고, 없으면 신규 member record를 생성한다. active membership이 있으면 access/refresh token을 발급하고, 없으면 store invite code 입력에 쓸 `join_store_token`을 반환한다. `join_store_token`의 TTL은 10분이다.
 
 Request:
 
@@ -95,7 +96,7 @@ Response data:
   "role": "owner-or-null",
   "membership_status": "active-or-none",
   "requires_store_invite": false,
-  "social_session_token": null,
+  "join_store_token": "token-or-null",
   "access_token": "token-or-null",
   "refresh_token": "token-or-null"
 }
@@ -115,7 +116,7 @@ Request:
 
 ```json
 {
-  "social_session_token": "temporary_social_session_token",
+  "join_store_token": "temporary_join_store_token",
   "invite_code": "K7M4-92QD"
 }
 ```
@@ -236,18 +237,19 @@ Response data:
   "automation": {
     "status": "running",
     "label": "자동제어 중",
-    "active_pause_request": null
+    "pause_reflected_at": null
   },
   "sensor_status": {
     "temperature_c": 25.1,
     "humidity_percent": 48.0,
     "last_sensor_seen_at": "2026-06-02T20:10:00+09:00"
   },
-  "summary": {
-    "comfort_status": "comfortable",
-    "alert_count": 0,
-    "last_successful_control_at": "2026-06-02T19:42:00+09:00",
+  "comfort": {
+    "status": "comfortable",
     "message": "쾌적함을 유지하며 운영 중입니다"
+  },
+  "control": {
+    "last_applied_at": "2026-06-02T19:42:00+09:00"
   },
   "freshness": {
     "status": "fresh",
@@ -280,7 +282,6 @@ Data source:
 - `sensor_readings`
 - `control_policies`
 - `device_commands`
-- `control_decisions`
 - `comfort_feedback`
 
 Freshness:
@@ -290,7 +291,34 @@ Freshness:
 | `fresh` | 마지막 센서 수신 5분 이내 |
 | `delayed` | 5분 초과 15분 이내 |
 | `stale` | 15분 초과 |
-| `offline` | 앱이 API에 도달하지 못함 |
+| `no_data` | 센서값 없음 |
+
+`offline`은 앱 네트워크 상태라 API 응답 값으로 사용하지 않는다.
+
+Comfort:
+
+`comfort.status`는 최신 실내 온도와 active control policy의 목표 온도 범위로 계산한다.
+
+| status | 기준 |
+| --- | --- |
+| `comfortable` | `min_c <= temperature_c <= max_c` |
+| `warm` | `temperature_c > max_c` |
+| `cold` | `temperature_c < min_c` |
+| `unknown` | 최신 온도 또는 active policy 없음 |
+
+습도는 Home에 표시하지만 MVP comfort 계산에는 사용하지 않는다.
+
+Quick alert:
+
+`quick_alert`는 Home에 보여줄 가장 중요한 알림 하나만 반환한다. 알림이 없으면 null이다.
+
+우선순위:
+
+1. `freshness.status = no_data`
+2. `freshness.status = stale`
+3. `automation.status = paused`
+4. `comfort.status = warm`
+5. `comfort.status = cold`
 
 Savings:
 
@@ -310,12 +338,11 @@ Request:
 
 ```json
 {
-  "type": "hot",
-  "current_temp_c": 27.4,
-  "current_humidity_percent": 52.0,
-  "message": null
+  "type": "hot"
 }
 ```
+
+DB 설계 기준으로 feedback request는 quick action 타입만 받는다. 클라이언트가 보낸 온도/습도나 메시지는 저장하지 않는다.
 
 Allowed `type`:
 
@@ -337,8 +364,7 @@ Response data:
 Data source:
 
 - `comfort_feedback`
-- `sensor_readings`
-- user-facing event projection from `comfort_feedback`
+- Recent events user-facing projection from `comfort_feedback`
 
 ### Recent events
 
@@ -361,15 +387,19 @@ Response data:
     {
       "id": "event_001",
       "event_type": "automation_applied",
-      "title": "자동제어 명령이 적용됐습니다",
-      "body": "냉방 운전을 줄이는 상태로 전환했습니다.",
-      "source": "automation",
-      "zone_name": "창가 좌석",
+      "created_at": "2026-06-02T19:42:00+09:00",
+      "location": "창가 좌석",
+      "action": "자동제어가 냉방 25도로 설정",
+      "status": "applied",
+      "title": "자동제어 설정이 적용됐습니다",
+      "body": "자동제어가 냉방 온도를 25도로 설정했습니다.",
       "detail_rows": [
         { "label": "발생 시각", "value": "2026-06-02T19:42:00+09:00" },
+        { "label": "위치", "value": "창가 좌석" },
+        { "label": "동작", "value": "냉방 설정" },
+        { "label": "설정 온도", "value": "25도" },
         { "label": "상태", "value": "적용 완료" }
-      ],
-      "created_at": "2026-06-02T19:42:00+09:00"
+      ]
     }
   ],
   "next_cursor": null
@@ -378,27 +408,25 @@ Response data:
 
 Data source:
 
-- `control_decisions`
 - `device_commands`
 - `comfort_feedback`
-- settings update history if added later
 
-MVP에서는 event 저장 테이블을 따로 두지 않고, 위 테이블에서 user-facing projection으로 조립한다.
+MVP recent events는 `comfort_feedback`, `device_commands`를 user-facing projection으로 조립한다. `control_decisions`는 직접 노출하지 않는다.
+
+앱 응답에는 원천 테이블 정보인 `source_type`, `source_id`를 직접 노출하지 않는다. 서버 내부에서는 `id = "{source_type}:{source_id}"` 형태의 안정적인 파생 id를 만들고, 앱에는 언제(`created_at`), 어느 위치에(`location`), 어떤 동작이(`action`), 어떤 적용 상태인지(`status`)를 내려준다.
+
+앱에 내부 MQTT 상태인 `PENDING`, `SENT`, `EXPIRED`를 그대로 보여주지 않는다. 사용자-facing status는 우선 `reflected`(요청 반영), `applied`(적용 완료)를 사용한다. 더워요/추워요/자동제어 중지 요청은 요청이 반영됐다고 보여준다. 자동제어 적용 이벤트는 어떤 설정을 넣었는지와 몇 도로 설정했는지를 포함한다.
 
 ### Settings
 
 #### GET `/api/v1/mobile/settings`
 
-Settings 탭 렌더링에 필요한 목표 온도 범위, 영업시간, 휴무일을 반환한다.
+Settings 탭 렌더링에 필요한 영업시간, 휴무일을 반환한다. 목표 온도 범위는 모바일 사용자가 직접 설정하는 값이 아니라 내부 자동제어 정책으로만 관리한다.
 
 Response data:
 
 ```json
 {
-  "temperature_range": {
-    "min_c": 24,
-    "max_c": 27
-  },
   "business_hours": {
     "weekly": {
       "mon": { "open": "09:00", "close": "22:00" },
@@ -416,25 +444,8 @@ Response data:
 
 Data source:
 
-- `control_policies`
 - `stores.business_hours`
 - `memberships`
-
-#### PUT `/api/v1/mobile/settings/temperature-range`
-
-Request:
-
-```json
-{
-  "min_c": 24,
-  "max_c": 27
-}
-```
-
-Validation:
-
-- `min_c <= max_c`
-- 값은 백엔드가 정한 안전 HVAC 범위 안에 있어야 한다.
 
 Data source:
 
@@ -464,35 +475,39 @@ Request:
 Validation:
 
 - 7개 요일이 모두 포함되어야 한다.
-- 휴무일은 `open`, `close`가 모두 `null`이다.
+- 휴무일은 `null`이다. `{ "open": null, "close": null }` 입력은 저장 시 `null`로 normalize한다.
 - 영업일은 `open`, `close`가 모두 있어야 한다.
-- 앱은 `24:00`을 보낼 수 있고, 백엔드는 내부 canonical representation으로 변환한다.
+- `24:00`은 `close`에만 허용한다.
+- 24시간 운영은 `00:00~24:00`만 지원한다.
+- 자정 넘김 영업시간은 MVP에서 지원하지 않는다.
+- 특정일 예외 휴무/특별 영업시간 `overrides`는 MVP에 포함한다.
+- override, 중복 날짜 등 세부 검증 규칙은 `docs/api/mobile-api-implementation-plan.md`를 따른다.
 
 Data source:
 
 - `stores.business_hours`
 
-## Current backend gap
+## Current backend status
 
-| Area | Current backend | Needed for TG-70 |
+| Area | Current backend | Remaining work |
 | --- | --- | --- |
-| API prefix | `/api/v1/devices` | `/api/v1/mobile` |
-| Auth | `X-API-Key` for command endpoints | OAuth social login + bearer token session |
-| Store membership | DB schema/model only | active membership resolver |
-| Home | no app home endpoint | aggregate store, sensor, automation, savings |
-| Feedback | DB schema/model only | create feedback + event projection |
-| Pause feedback | DB schema/model only | save `pause` feedback as `PAUSE_AUTOMATION` |
-| Recent events | no user-facing projection | projection from decisions/commands/feedback |
-| Settings | DB schema/model only | read/update policy and business hours |
-| Response envelope | numeric `status` + `message` | mobile draft sync needed |
+| API prefix | `/api/v1/mobile` router exists | endpoint implementation completion |
+| Auth | mobile assumes bearer session dependency | auth internals are implemented in auth side |
+| Store membership | mobile receives `CurrentSession` | mobile usecases stay store-scoped |
+| Home | endpoint skeleton exists | aggregate store, sensor, automation, savings |
+| Feedback | implemented for `hot`, `cold`, `pause` | recent-events projection uses this source |
+| Pause feedback | saved as `PAUSE_AUTOMATION` | home/recent-events display semantics |
+| Recent events | endpoint skeleton exists | projection from commands/feedback |
+| Settings read | implemented | keep response synced with DTO |
+| Temperature range update | implemented | no remaining mobile work |
+| Business hours update | endpoint skeleton exists | validation, normalization, JSONB save |
+| Response envelope | numeric `status` + `message` | mobile app draft should sync to backend shape |
 
 ## Implementation order
 
-1. Add mobile API router at `/api/v1/mobile`.
-2. Add auth/session layer: social login adapter placeholder, refresh token persistence, bearer dependency.
-3. Add membership resolver: token -> member -> active store membership.
-4. Implement `GET /home` from stores, latest sensor readings, policies, commands, decisions.
-5. Implement mobile feedback.
-6. Implement recent event projection.
-7. Implement settings read/update.
-8. Sync mobile app contract if response envelope changes from the current mobile draft.
+구현은 이후 `/goal`에서 진행한다. Mobile 후속 구현 순서는 `docs/api/mobile-api-implementation-plan.md` 기준이다.
+
+1. Implement `PUT /api/v1/mobile/settings/business-hours`.
+2. Implement `GET /api/v1/mobile/recent-events`.
+3. Implement `GET /api/v1/mobile/home`.
+4. Sync mobile app contract if response envelope changes from the current mobile draft.

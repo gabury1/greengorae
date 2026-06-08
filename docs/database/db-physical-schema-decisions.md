@@ -163,6 +163,7 @@ Table constraints 후보:
 Table constraints 후보:
 
 - `unique(member_id, store_id)`
+- partial unique: `unique(member_id) where status = 'active'`
 - partial unique: `unique(store_id) where store_role = 'owner' and status = 'active'`
 
 ### store_invitations
@@ -320,7 +321,7 @@ Why:
 | `input_outdoor_temp` | `numeric(5,2)` | yes | 없음 | - | 외기 없을 수 있음 | 확정 |
 | `input_humidity` | `numeric(5,2)` | yes | 없음 | `input_humidity IS NULL OR input_humidity BETWEEN 0 AND 100` | 습도 없을 수 있음 | 확정 |
 | `target_temp` | `numeric(5,2)` | no | 없음 | - | 목표 온도 | 확정 |
-| `decided_action` | `text` | no | 없음 | check `MAINTAIN/COOL_ON/COOL_OFF/ADJUST_TEMP` | 판단 결과 | 확정 |
+| `decided_action` | `text` | no | 없음 | check `MAINTAIN/COOL_ON/COOL_OFF/FAN_ONLY/HEAT_ON/ADJUST_TEMP` | 판단 결과 | 확정 |
 | `decided_temp` | `numeric(5,2)` | yes | 없음 | ADJUST_TEMP면 not null | 설정 온도 | 확정 |
 | `reasoning` | `jsonb` | no | 없음 | - | 왜 동작했는지 | 확정 |
 | `command_issued` | `boolean` | no | `false` | - | 실제 명령 여부 | 확정 |

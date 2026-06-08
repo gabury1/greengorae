@@ -1,0 +1,177 @@
+import pytest
+
+from app.core.adapters.inbound.dto.dashboard_request import ManualControlRequest
+from app.core.application.dashboard import ManualControlUsecase
+from app.core.ports.dashboard_auth import DashboardAdminSession
+from app.core.domain.models import DashboardManualControlRecords, DashboardManualControlTarget
+
+
+class FakeDashboardManualControlRepository:
+    def __init__(self, target: DashboardManualControlTarget | None):
+        self.target = target
+        self.created_records = []
+        self.failed_commands = []
+        self.sent_commands = []
+
+    def get_dashboard_manual_control_target(
+        self,
+        store_id: str,
+        aircon_id: str,
+    ) -> DashboardManualControlTarget | None:
+        return self.target
+
+    def create_dashboard_manual_control_records(
+        self,
+        store_id: str,
+        aircon_id: str,
+        member_id: str,
+        payload: dict,
+    ) -> DashboardManualControlRecords:
+        self.created_records.append((store_id, aircon_id, member_id, payload))
+        return DashboardManualControlRecords(
+            control_request_id="control-request-1",
+            command_id="device-command-1",
+        )
+
+    def mark_dashboard_device_command_failed(self, command_id: str, error_message: str) -> None:
+        self.failed_commands.append((command_id, error_message))
+
+    def mark_dashboard_device_command_sent(self, command_id: str, mqtt_cmd_id: int) -> None:
+        self.sent_commands.append((command_id, mqtt_cmd_id))
+
+
+class FakeCommandService:
+    def __init__(self, should_fail: bool = False):
+        self.should_fail = should_fail
+        self.envelopes = []
+        self.next_cmd_id = 41
+
+    async def send_command(self, hub_id: str, commands: list) -> None:
+        for command in commands:
+            if command.cmd_id == 0:
+                command.cmd_id = self.next_cmd_id
+                self.next_cmd_id += 1
+        envelope = type("Envelope", (), {"hub_id": hub_id, "commands": commands})
+        self.envelopes.append(envelope)
+        if self.should_fail:
+            raise RuntimeError("mqtt publish failed")
+
+
+@pytest.mark.asyncio
+async def test_manual_control_records_request_and_publishes_existing_ir_send_command():
+    repo = FakeDashboardManualControlRepository(
+        DashboardManualControlTarget(
+            aircon_id="aircon-1",
+            hub_id="hub-1",
+            ir_node_id="node-1",
+        )
+    )
+    command_service = FakeCommandService()
+    usecase = ManualControlUsecase(repo, command_service)
+    admin = DashboardAdminSession(member_id="member-1", email="admin@example.com")
+    request = ManualControlRequest(
+        aircon_id="aircon-1",
+        power="ON",
+        mode="COOL",
+        target_temp_c=24,
+        fan="AUTO",
+        swing="OFF",
+    )
+
+    result = await usecase.execute("store-1", request, admin)
+
+    assert result.control_request_id == "control-request-1"
+    assert result.command_id == "device-command-1"
+    assert result.status == "PENDING"
+    assert repo.created_records == [
+        (
+            "store-1",
+            "aircon-1",
+            "member-1",
+            {"power": "ON", "mode": "COOL", "temp": 24, "fan": "AUTO", "swing": "OFF"},
+        )
+    ]
+    assert len(command_service.envelopes) == 1
+    envelope = command_service.envelopes[0]
+    assert envelope.hub_id == "hub-1"
+    assert len(envelope.commands) == 1
+    assert envelope.commands[0].target == "node-1"
+    assert envelope.commands[0].type == "IR_SEND"
+    assert envelope.commands[0].cmd_id == 41
+    assert envelope.commands[0].payload == {
+        "power": "ON",
+        "mode": "COOL",
+        "temp": 24,
+        "fan": "AUTO",
+        "swing": "OFF",
+    }
+    assert repo.sent_commands == [("device-command-1", 41)]
+
+
+@pytest.mark.asyncio
+async def test_manual_control_keeps_db_records_and_returns_failed_when_publish_fails():
+    repo = FakeDashboardManualControlRepository(
+        DashboardManualControlTarget(
+            aircon_id="aircon-1",
+            hub_id="hub-1",
+            ir_node_id="node-1",
+        )
+    )
+    usecase = ManualControlUsecase(repo, FakeCommandService(should_fail=True))
+    admin = DashboardAdminSession(member_id="member-1", email="admin@example.com")
+    request = ManualControlRequest(aircon_id="aircon-1", power="OFF")
+
+    result = await usecase.execute("store-1", request, admin)
+
+    assert result.control_request_id == "control-request-1"
+    assert result.command_id == "device-command-1"
+    assert result.status == "FAILED"
+    assert repo.failed_commands == [("device-command-1", "mqtt publish failed")]
+
+
+@pytest.mark.asyncio
+async def test_manual_control_rejects_invalid_payload_with_dashboard_400_error():
+    repo = FakeDashboardManualControlRepository(
+        DashboardManualControlTarget(
+            aircon_id="aircon-1",
+            hub_id="hub-1",
+            ir_node_id="node-1",
+        )
+    )
+    usecase = ManualControlUsecase(repo, FakeCommandService())
+    admin = DashboardAdminSession(member_id="member-1", email="admin@example.com")
+    request = ManualControlRequest(aircon_id="aircon-1", power="INVALID")
+
+    from app.common.error import AppException, DashboardErrorCode
+
+    with pytest.raises(AppException) as exc_info:
+        await usecase.execute("store-1", request, admin)
+
+    assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "control_request",
+    [
+        ManualControlRequest(aircon_id="aircon-1", power="ON", fan="TURBO"),
+        ManualControlRequest(aircon_id="aircon-1", power="ON", swing="DIAGONAL"),
+    ],
+)
+async def test_manual_control_rejects_invalid_fan_or_swing_values(control_request):
+    repo = FakeDashboardManualControlRepository(
+        DashboardManualControlTarget(
+            aircon_id="aircon-1",
+            hub_id="hub-1",
+            ir_node_id="node-1",
+        )
+    )
+    usecase = ManualControlUsecase(repo, FakeCommandService())
+    admin = DashboardAdminSession(member_id="member-1", email="admin@example.com")
+
+    from app.common.error import AppException, DashboardErrorCode
+
+    with pytest.raises(AppException) as exc_info:
+        await usecase.execute("store-1", control_request, admin)
+
+    assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD

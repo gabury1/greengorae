@@ -1,6 +1,6 @@
 from typing import Generic, Literal, Optional, TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 DataT = TypeVar("DataT")
@@ -17,15 +17,10 @@ class StoreSummaryResponse(BaseModel):
     name: str
 
 
-class PauseRequestSummaryResponse(BaseModel):
-    feedback_id: str
-    requested_at: str
-
-
 class AutomationResponse(BaseModel):
     status: str
     label: str
-    active_pause_request: Optional[PauseRequestSummaryResponse] = None
+    pause_reflected_at: Optional[str] = None
 
 
 class SensorStatusResponse(BaseModel):
@@ -34,11 +29,13 @@ class SensorStatusResponse(BaseModel):
     last_sensor_seen_at: Optional[str] = None
 
 
-class HomeSummaryResponse(BaseModel):
-    comfort_status: str
-    alert_count: int
-    last_successful_control_at: Optional[str] = None
+class ComfortResponse(BaseModel):
+    status: str
     message: Optional[str] = None
+
+
+class ControlResponse(BaseModel):
+    last_applied_at: Optional[str] = None
 
 
 class FreshnessResponse(BaseModel):
@@ -70,7 +67,8 @@ class MobileHomeResponse(BaseModel):
     store: StoreSummaryResponse
     automation: AutomationResponse
     sensor_status: SensorStatusResponse
-    summary: HomeSummaryResponse
+    comfort: ComfortResponse
+    control: ControlResponse
     freshness: FreshnessResponse
     savings_estimate: SavingsEstimateResponse
     quick_alert: Optional[QuickAlertResponse] = None
@@ -90,22 +88,18 @@ class RecentEventDetailRowResponse(BaseModel):
 class RecentEventResponse(BaseModel):
     id: str
     event_type: str
+    created_at: str
+    location: Optional[str] = None
+    action: str
+    status: str
     title: str
     body: Optional[str] = None
-    source: str
-    zone_name: Optional[str] = None
-    detail_rows: list[RecentEventDetailRowResponse] = []
-    created_at: str
+    detail_rows: list[RecentEventDetailRowResponse] = Field(default_factory=list)
 
 
 class RecentEventsResponse(BaseModel):
     items: list[RecentEventResponse]
     next_cursor: Optional[str] = None
-
-
-class TemperatureRangeResponse(BaseModel):
-    min_c: float
-    max_c: float
 
 
 class BusinessDayHoursResponse(BaseModel):
@@ -125,7 +119,7 @@ class WeeklyBusinessHoursResponse(BaseModel):
 
 class BusinessHoursOverrideResponse(BaseModel):
     date: str
-    closed: bool
+    closed: Optional[bool] = None
     reason: Optional[str] = None
     open: Optional[str] = None
     close: Optional[str] = None
@@ -133,17 +127,11 @@ class BusinessHoursOverrideResponse(BaseModel):
 
 class BusinessHoursResponse(BaseModel):
     weekly: WeeklyBusinessHoursResponse
-    overrides: list[BusinessHoursOverrideResponse] = []
+    overrides: list[BusinessHoursOverrideResponse] = Field(default_factory=list)
 
 
 class MobileSettingsResponse(BaseModel):
-    temperature_range: TemperatureRangeResponse
     business_hours: BusinessHoursResponse
-
-
-class TemperatureRangeUpdateResponse(BaseModel):
-    temperature_range: TemperatureRangeResponse
-    message: str
 
 
 class BusinessHoursUpdateResponse(BaseModel):

@@ -1,22 +1,50 @@
 from typing import Optional
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 
 from app.common.dependencies import (
+    get_aircon_detail_usecase,
+    get_create_aircon_usecase,
+    get_dashboard_admin_session,
     get_dashboard_commands_logs_usecase,
+    get_dashboard_list_stores_usecase,
     get_dashboard_manual_control_usecase,
     get_dashboard_savings_estimate_usecase,
     get_dashboard_sensor_reading_logs_usecase,
     get_dashboard_store_detail_usecase,
-    get_dashboard_store_lists_usecase,
+    get_delete_aircon_usecase,
+    get_hub_detail_usecase,
+    get_list_aircons_with_nodes_usecase,
+    get_list_hubs_usecase,
+    get_list_unassigned_nodes_usecase,
+    get_list_unregistered_hubs_usecase,
+    get_pair_nodes_with_aircon_usecase,
+    get_register_hub_usecase,
+    get_unpair_node_from_aircon_usecase,
+    get_unregister_hub_usecase,
 )
-from app.core.adapters.inbound.dto.dashboard_request import ManualControlRequest
+from app.common.response import success
+from app.core.adapters.inbound.dto.dashboard_request import (
+    CreateAirconRequest,
+    ManualControlRequest,
+    PairNodesRequest,
+    RegisterHubRequest,
+)
 from app.core.adapters.inbound.dto.dashboard_response import (
+    CommandLogResponse,
     CommandLogsResponse,
+    DashboardAirconResponse,
+    DashboardDeviceSummaryResponse,
+    DashboardHubResponse,
+    DashboardNodeResponse,
+    DashboardPolicySummaryResponse,
     DashboardStoreDetailResponse,
     DashboardStoreListsResponse,
+    DashboardStoreSummaryResponse,
     ManualControlResponse,
     SavingsEstimateResponse,
+    SensorReadingLogResponse,
     SensorReadingLogsResponse,
     SuccessResponse,
 )
@@ -25,26 +53,122 @@ from app.core.application import (
     GetSavingsEstimateUsecase,
     GetSensorReadingLogsUsecase,
     GetStoreDetailUsecase,
-    GetStoreListsUsecase,
+    ListStoresUsecase,
     ManualControlUsecase,
 )
+from app.core.application.dashboard import (
+    CreateAirconUsecase,
+    DeleteAirconUsecase,
+    GetAirconDetailUsecase,
+    GetHubDetailUsecase,
+    ListAirconsWithNodesUsecase,
+    ListHubsUsecase,
+    ListUnassignedNodesUsecase,
+    ListUnregisteredHubsUsecase,
+    PairNodesWithAirconUsecase,
+    RegisterHubUsecase,
+    UnpairNodeFromAirconUsecase,
+    UnregisterHubUsecase,
+)
+from app.core.ports.dashboard_auth import DashboardAdminSession
 
 dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 
 @dashboard_router.get("/stores", response_model=SuccessResponse[DashboardStoreListsResponse])
-def get_store_lists(
-    usecase: GetStoreListsUsecase = Depends(get_dashboard_store_lists_usecase),
+def list_stores(
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
+    usecase: ListStoresUsecase = Depends(get_dashboard_list_stores_usecase),
 ):
-    return usecase.execute()
+    stores = usecase.execute()
+    return SuccessResponse(
+        data=DashboardStoreListsResponse(
+            items=[
+                DashboardStoreSummaryResponse(
+                    id=store.id,
+                    name=store.name,
+                    region=store.region,
+                    status=store.status,
+                    latest_metric=None,
+                    devices=DashboardDeviceSummaryResponse(
+                        online_hub_count=store.devices.online_hub_count,
+                        total_hub_count=store.devices.total_hub_count,
+                        online_node_count=store.devices.online_node_count,
+                        total_node_count=store.devices.total_node_count,
+                    ),
+                    today_command_count=store.today_command_count,
+                    alert_count=store.alert_count,
+                )
+                for store in stores
+            ]
+        )
+    )
 
 
 @dashboard_router.get("/stores/{store_id}", response_model=SuccessResponse[DashboardStoreDetailResponse])
 def get_store_detail(
     store_id: str,
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: GetStoreDetailUsecase = Depends(get_dashboard_store_detail_usecase),
 ):
-    return usecase.execute(store_id)
+    detail = usecase.execute(store_id)
+    return SuccessResponse(
+        data=DashboardStoreDetailResponse(
+            id=detail.id,
+            name=detail.name,
+            address=detail.address,
+            region=detail.region,
+            store_type=detail.store_type,
+            status=detail.status,
+            latest_metric=None,
+            aircons=[
+                DashboardAirconResponse(
+                    id=aircon.id,
+                    name=aircon.name,
+                    brand=aircon.brand,
+                    protocol=aircon.protocol,
+                    status=aircon.status,
+                    install_location=aircon.install_location,
+                )
+                for aircon in detail.aircons
+            ],
+            hubs=[
+                DashboardHubResponse(
+                    id=hub.id,
+                    name=hub.name,
+                    status=hub.status,
+                    firmware_version=hub.firmware_version,
+                    last_seen_at=hub.last_seen_at,
+                )
+                for hub in detail.hubs
+            ],
+            nodes=[
+                DashboardNodeResponse(
+                    id=node.id,
+                    aircon_id=node.aircon_id,
+                    hub_id=node.hub_id,
+                    name=node.name,
+                    node_type=node.node_type,
+                    status=node.status,
+                    firmware_version=node.firmware_version,
+                    last_seen_at=node.last_seen_at,
+                )
+                for node in detail.nodes
+            ],
+            control_policy=(
+                DashboardPolicySummaryResponse(
+                    id=detail.control_policy.id,
+                    mode=detail.control_policy.mode,
+                    status=detail.control_policy.status,
+                    min_target_temp=detail.control_policy.min_target_temp,
+                    max_target_temp=detail.control_policy.max_target_temp,
+                    default_target_temp=detail.control_policy.default_target_temp,
+                )
+                if detail.control_policy is not None
+                else None
+            ),
+        )
+    )
 
 
 @dashboard_router.get("/stores/{store_id}/readings", response_model=SuccessResponse[SensorReadingLogsResponse])
@@ -52,9 +176,26 @@ def get_sensor_reading_logs(
     store_id: str,
     limit: int = Query(default=100, ge=1, le=500),
     cursor: Optional[str] = None,
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: GetSensorReadingLogsUsecase = Depends(get_dashboard_sensor_reading_logs_usecase),
 ):
-    return usecase.execute(store_id, limit, cursor)
+    logs = usecase.execute(store_id, limit, cursor)
+    return SuccessResponse(
+        data=SensorReadingLogsResponse(
+            items=[
+                SensorReadingLogResponse(
+                    id=log.id,
+                    node_id=log.node_id,
+                    temperature_c=log.temperature_c,
+                    humidity_percent=log.humidity_percent,
+                    measured_at=log.measured_at,
+                    extra=log.extra,
+                )
+                for log in logs
+            ],
+            next_cursor=None,
+        )
+    )
 
 
 @dashboard_router.get("/stores/{store_id}/commands", response_model=SuccessResponse[CommandLogsResponse])
@@ -62,18 +203,49 @@ def get_commands_logs(
     store_id: str,
     limit: int = Query(default=50, ge=1, le=200),
     cursor: Optional[str] = None,
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: GetCommandsLogsUsecase = Depends(get_dashboard_commands_logs_usecase),
 ):
-    return usecase.execute(store_id, limit, cursor)
+    logs = usecase.execute(store_id, limit, cursor)
+    return SuccessResponse(
+        data=CommandLogsResponse(
+            items=[
+                CommandLogResponse(
+                    id=log.id,
+                    command_type=log.command_type,
+                    source=log.source,
+                    status=log.status,
+                    aircon_id=log.aircon_id,
+                    node_id=log.node_id,
+                    hub_id=log.hub_id,
+                    payload=log.payload,
+                    sent_at=log.sent_at,
+                    acked_at=log.acked_at,
+                    failure_reason=log.failure_reason,
+                    created_at=log.created_at,
+                )
+                for log in logs
+            ],
+            next_cursor=None,
+        )
+    )
 
 
 @dashboard_router.post("/stores/{store_id}/commands", response_model=SuccessResponse[ManualControlResponse])
-def manual_control(
+async def manual_control(
     store_id: str,
     request: ManualControlRequest,
+    admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: ManualControlUsecase = Depends(get_dashboard_manual_control_usecase),
 ):
-    return usecase.execute(store_id, request)
+    result = await usecase.execute(store_id, request, admin)
+    return SuccessResponse(
+        data=ManualControlResponse(
+            control_request_id=result.control_request_id,
+            command_id=result.command_id,
+            status=result.status,
+        )
+    )
 
 
 @dashboard_router.get(
@@ -83,6 +255,160 @@ def manual_control(
 def get_savings_estimate(
     store_id: str,
     period: str = Query(default="today"),
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: GetSavingsEstimateUsecase = Depends(get_dashboard_savings_estimate_usecase),
 ):
-    return usecase.execute(store_id, period)
+    estimate = usecase.execute(store_id, period)
+    return SuccessResponse(
+        data=SavingsEstimateResponse(
+            period=estimate.period,
+            estimated_kwh=estimate.estimated_kwh,
+            avoided_runtime_min=estimate.avoided_runtime_min,
+            assumed_power_kw=estimate.assumed_power_kw,
+            ac_count=estimate.ac_count,
+            confidence=estimate.confidence,
+            method=estimate.method,
+            basis=estimate.basis,
+            is_metered=estimate.is_metered,
+        )
+    )
+
+
+# --- 에어컨 CRUD ---
+
+@dashboard_router.get("/stores/{store_id}/aircons")
+def list_aircons(
+    store_id: str,
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
+    usecase: ListAirconsWithNodesUsecase = Depends(get_list_aircons_with_nodes_usecase),
+):
+    return success(usecase.execute(UUID(store_id)))
+
+
+@dashboard_router.post("/stores/{store_id}/aircons")
+def create_aircon(
+    store_id: str,
+    req: CreateAirconRequest,
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
+    usecase: CreateAirconUsecase = Depends(get_create_aircon_usecase),
+):
+    result = usecase.execute(UUID(store_id), req.name, req.brand, req.protocol, req.rated_kw, req.model, req.install_location)
+    return success(result)
+
+
+@dashboard_router.get("/stores/{store_id}/aircons/{aircon_id}")
+def get_aircon_detail(
+    store_id: str,
+    aircon_id: str,
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
+    usecase: GetAirconDetailUsecase = Depends(get_aircon_detail_usecase),
+):
+    result = usecase.execute(UUID(store_id), UUID(aircon_id))
+    if result is None:
+        from app.common.error import AppException, DashboardErrorCode
+        raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
+    return success(result)
+
+
+@dashboard_router.delete("/stores/{store_id}/aircons/{aircon_id}")
+def delete_aircon(
+    store_id: str,
+    aircon_id: str,
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
+    usecase: DeleteAirconUsecase = Depends(get_delete_aircon_usecase),
+):
+    count = usecase.execute(UUID(store_id), UUID(aircon_id))
+    return success({"unpaired_nodes": count})
+
+
+# --- 노드 페어링 ---
+
+@dashboard_router.patch("/stores/{store_id}/aircons/{aircon_id}/nodes")
+def pair_nodes(
+    store_id: str,
+    aircon_id: str,
+    req: PairNodesRequest,
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
+    usecase: PairNodesWithAirconUsecase = Depends(get_pair_nodes_with_aircon_usecase),
+):
+    nodes = [{"node_type": n["node_type"], "node_id": UUID(n["node_id"])} for n in req.nodes]
+    usecase.execute(UUID(aircon_id), nodes)
+    return success()
+
+
+@dashboard_router.delete("/stores/{store_id}/aircons/{aircon_id}/nodes/{node_id}")
+def unpair_node(
+    store_id: str,
+    aircon_id: str,
+    node_id: str,
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
+    usecase: UnpairNodeFromAirconUsecase = Depends(get_unpair_node_from_aircon_usecase),
+):
+    usecase.execute(UUID(node_id), UUID(aircon_id))
+    return success()
+
+
+# --- 허브 관리 ---
+
+@dashboard_router.get("/stores/{store_id}/hubs")
+def list_hubs(
+    store_id: str,
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
+    usecase: ListHubsUsecase = Depends(get_list_hubs_usecase),
+):
+    return success(usecase.execute(UUID(store_id)))
+
+
+@dashboard_router.post("/stores/{store_id}/hubs")
+def register_hub(
+    store_id: str,
+    req: RegisterHubRequest,
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
+    usecase: RegisterHubUsecase = Depends(get_register_hub_usecase),
+):
+    result = usecase.execute(req.mac_address, UUID(store_id), req.name)
+    return success(result)
+
+
+@dashboard_router.get("/stores/{store_id}/hubs/{hub_id}")
+def get_hub_detail(
+    store_id: str,
+    hub_id: str,
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
+    usecase: GetHubDetailUsecase = Depends(get_hub_detail_usecase),
+):
+    result = usecase.execute(UUID(store_id), UUID(hub_id))
+    if result is None:
+        from app.common.error import AppException, DashboardErrorCode
+        raise AppException(DashboardErrorCode.HUB_NOT_FOUND)
+    return success(result)
+
+
+@dashboard_router.delete("/stores/{store_id}/hubs/{hub_id}")
+def unregister_hub(
+    store_id: str,
+    hub_id: str,
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
+    usecase: UnregisterHubUsecase = Depends(get_unregister_hub_usecase),
+):
+    count = usecase.execute(UUID(hub_id), UUID(store_id))
+    return success({"unpaired_nodes": count})
+
+
+# --- 미배정/미등록 ---
+
+@dashboard_router.get("/stores/{store_id}/nodes/unassigned")
+def list_unassigned_nodes(
+    store_id: str,
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
+    usecase: ListUnassignedNodesUsecase = Depends(get_list_unassigned_nodes_usecase),
+):
+    return success(usecase.execute(UUID(store_id)))
+
+
+@dashboard_router.get("/hubs/unregistered")
+def list_unregistered_hubs(
+    _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
+    usecase: ListUnregisteredHubsUsecase = Depends(get_list_unregistered_hubs_usecase),
+):
+    return success(usecase.execute())

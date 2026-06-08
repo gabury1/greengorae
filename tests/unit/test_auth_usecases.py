@@ -1,0 +1,541 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from uuid import UUID
+
+import pytest
+
+from app.common.error import AppException, AuthErrorCode
+from app.core.application.auth import (
+    CurrentSession,
+    DevAuthTokenUsecase,
+    GetCurrentSessionUsecase,
+    JoinStoreUsecase,
+    LogoutUsecase,
+    RefreshTokenUsecase,
+    SocialLoginUsecase,
+)
+from app.core.ports.auth_repository import (
+    AuthMember,
+    AuthMembership,
+    AuthMembershipContext,
+    AuthRefreshToken,
+    AuthStore,
+)
+from app.core.ports.auth_token import (
+    AccessTokenClaims,
+    JoinStoreTokenClaims,
+    RefreshTokenClaims,
+)
+from app.core.ports.social_auth import SocialAccount
+
+
+NOW = datetime(2026, 6, 7, 12, 0, tzinfo=UTC)
+MEMBER_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a67")
+STORE_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a68")
+MEMBERSHIP_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a69")
+OLD_REFRESH_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a70")
+NEW_REFRESH_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a71")
+
+
+def request(**kwargs):
+    return SimpleNamespace(**kwargs)
+
+
+def member(*, status="active", withdrawn_at=None) -> AuthMember:
+    return AuthMember(
+        id=MEMBER_ID,
+        email="member@example.com",
+        name="Tempio Member",
+        oauth_provider="kakao",
+        status=status,
+        withdrawn_at=withdrawn_at,
+    )
+
+
+def membership_context(*, store_status="ACTIVE", member_status="active", withdrawn_at=None) -> AuthMembershipContext:
+    return AuthMembershipContext(
+        member=member(status=member_status, withdrawn_at=withdrawn_at),
+        store=AuthStore(
+            id=STORE_ID,
+            name="Tempio Store",
+            address="Seoul",
+            status=store_status,
+        ),
+        membership=AuthMembership(
+            id=MEMBERSHIP_ID,
+            member_id=MEMBER_ID,
+            store_id=STORE_ID,
+            store_role="owner",
+            status="active",
+        ),
+    )
+
+
+class FakeSocialVerifier:
+    def __init__(self):
+        self.calls = []
+
+    def verify(self, provider, provider_token):
+        self.calls.append((provider, provider_token))
+        return SocialAccount(
+            provider=provider,
+            oauth_subject="oauth-subject-1",
+            email="member@example.com",
+            display_name="Tempio Member",
+        )
+
+
+class FakeTokenService:
+    def __init__(self):
+        self.access_claims: list[AccessTokenClaims] = []
+        self.refresh_claims: list[RefreshTokenClaims] = []
+        self.join_store_claims: list[JoinStoreTokenClaims] = []
+        self.access_to_verify = AccessTokenClaims(MEMBER_ID, STORE_ID, "owner", NOW + timedelta(minutes=15))
+        self.refresh_to_verify = RefreshTokenClaims(OLD_REFRESH_ID, MEMBER_ID, NOW + timedelta(days=60))
+        self.join_store_to_verify = JoinStoreTokenClaims(MEMBER_ID, NOW + timedelta(minutes=10))
+
+    def issue_access_token(self, claims: AccessTokenClaims) -> str:
+        self.access_claims.append(claims)
+        return f"access-{len(self.access_claims)}"
+
+    def issue_refresh_token(self, claims: RefreshTokenClaims) -> str:
+        self.refresh_claims.append(claims)
+        return f"refresh-{len(self.refresh_claims)}"
+
+    def issue_join_store_token(self, claims: JoinStoreTokenClaims) -> str:
+        self.join_store_claims.append(claims)
+        return f"join-{len(self.join_store_claims)}"
+
+    def verify_access_token(self, token: str) -> AccessTokenClaims:
+        if token != "access-token":
+            raise AppException(AuthErrorCode.AUTH_TOKEN_INVALID)
+        return self.access_to_verify
+
+    def verify_refresh_token(self, token: str) -> RefreshTokenClaims:
+        if token != "refresh-token":
+            raise AppException(AuthErrorCode.AUTH_TOKEN_INVALID)
+        return self.refresh_to_verify
+
+    def verify_join_store_token(self, token: str) -> JoinStoreTokenClaims:
+        if token != "join-store-token":
+            raise AppException(AuthErrorCode.AUTH_TOKEN_INVALID)
+        return self.join_store_to_verify
+
+
+class FakeAuthRepository:
+    def __init__(
+        self,
+        *,
+        member_record=None,
+        context=None,
+        refresh_row=None,
+        rotate_id=NEW_REFRESH_ID,
+    ):
+        self.member_record = member_record or member()
+        self.context = context
+        self.refresh_row = refresh_row
+        self.rotate_id = rotate_id
+        self.find_or_create_calls = []
+        self.context_calls = []
+        self.context_by_store_calls = []
+        self.created_refresh_tokens = []
+        self.join_calls = []
+        self.find_refresh_calls = []
+        self.rotate_calls = []
+        self.revoke_calls = []
+        self.ensure_dev_context_calls = 0
+
+    def find_or_create_member_by_oauth(self, oauth_provider, oauth_subject, email, name):
+        self.find_or_create_calls.append((oauth_provider, oauth_subject, email, name))
+        return self.member_record
+
+    def find_active_membership_context_by_member_id(self, member_id):
+        self.context_calls.append(member_id)
+        return self.context
+
+    def find_active_membership_context_by_member_id_and_store_id(self, member_id, store_id):
+        self.context_by_store_calls.append((member_id, store_id))
+        return self.context
+
+    def ensure_dev_membership_context(self):
+        self.ensure_dev_context_calls += 1
+        return self.context
+
+    def use_invitation_to_create_membership(self, member_id, invite_code):
+        self.join_calls.append((member_id, invite_code))
+        return self.context
+
+    def create_refresh_token(self, token_id, member_id, expires_at):
+        row = AuthRefreshToken(token_id, member_id, expires_at, None)
+        self.created_refresh_tokens.append(row)
+        return row
+
+    def find_refresh_token(self, token_id):
+        self.find_refresh_calls.append(token_id)
+        return self.refresh_row
+
+    def rotate_refresh_token(self, current_token_id, next_token_id, member_id, expires_at):
+        self.rotate_calls.append((current_token_id, next_token_id, member_id, expires_at))
+        return AuthRefreshToken(next_token_id, member_id, expires_at, None)
+
+    def revoke_refresh_token(self, token_id):
+        self.revoke_calls.append(token_id)
+
+
+def refresh_row(*, token_id=OLD_REFRESH_ID, member_id=MEMBER_ID, expires_at=None, revoked_at=None):
+    return AuthRefreshToken(
+        id=token_id,
+        member_id=member_id,
+        expires_at=expires_at or NOW + timedelta(days=60),
+        revoked_at=revoked_at,
+    )
+
+
+def assert_error(exc_info, error_code):
+    assert exc_info.value.error_code == error_code
+
+
+def test_social_login_with_active_membership_issues_session_tokens_and_persists_refresh_row():
+    verifier = FakeSocialVerifier()
+    tokens = FakeTokenService()
+    repo = FakeAuthRepository(context=membership_context())
+    usecase = SocialLoginUsecase(repo, verifier, tokens, clock=lambda: NOW)
+
+    result = usecase.execute(request(provider="kakao", provider_token="provider-token"))
+
+    assert verifier.calls == [("kakao", "provider-token")]
+    assert repo.find_or_create_calls == [("kakao", "oauth-subject-1", "member@example.com", "Tempio Member")]
+    assert repo.context_calls == [MEMBER_ID]
+    assert result == {
+        "member_id": str(MEMBER_ID),
+        "store_id": str(STORE_ID),
+        "store_role": "owner",
+        "membership_status": "active",
+        "requires_store_invite": False,
+        "join_store_token": None,
+        "access_token": "access-1",
+        "refresh_token": "refresh-1",
+    }
+    assert tokens.access_claims == [AccessTokenClaims(MEMBER_ID, STORE_ID, "owner", NOW + timedelta(minutes=15))]
+    assert len(tokens.refresh_claims) == 1
+    assert repo.created_refresh_tokens[0].id == tokens.refresh_claims[0].token_id
+    assert repo.created_refresh_tokens[0].expires_at == NOW + timedelta(days=60)
+
+
+def test_social_login_uses_configured_token_ttls():
+    tokens = FakeTokenService()
+    repo = FakeAuthRepository(context=membership_context())
+    usecase = SocialLoginUsecase(
+        repo,
+        FakeSocialVerifier(),
+        tokens,
+        clock=lambda: NOW,
+        access_token_ttl=timedelta(minutes=5),
+        refresh_token_ttl=timedelta(days=7),
+    )
+
+    usecase.execute(request(provider="kakao", provider_token="provider-token"))
+
+    assert tokens.access_claims[0].expires_at == NOW + timedelta(minutes=5)
+    assert tokens.refresh_claims[0].expires_at == NOW + timedelta(days=7)
+
+
+def test_social_login_without_membership_returns_join_store_token_only():
+    tokens = FakeTokenService()
+    repo = FakeAuthRepository(context=None)
+    usecase = SocialLoginUsecase(repo, FakeSocialVerifier(), tokens, clock=lambda: NOW)
+
+    result = usecase.execute(request(provider="kakao", provider_token="provider-token"))
+
+    assert result == {
+        "member_id": str(MEMBER_ID),
+        "store_id": None,
+        "store_role": None,
+        "membership_status": "none",
+        "requires_store_invite": True,
+        "join_store_token": "join-1",
+        "access_token": None,
+        "refresh_token": None,
+    }
+    assert tokens.join_store_claims == [JoinStoreTokenClaims(MEMBER_ID, NOW + timedelta(minutes=10))]
+    assert tokens.access_claims == []
+    assert tokens.refresh_claims == []
+    assert repo.created_refresh_tokens == []
+
+
+def test_social_login_without_membership_uses_configured_join_store_token_ttl():
+    tokens = FakeTokenService()
+    repo = FakeAuthRepository(context=None)
+    usecase = SocialLoginUsecase(
+        repo,
+        FakeSocialVerifier(),
+        tokens,
+        clock=lambda: NOW,
+        join_store_token_ttl=timedelta(minutes=3),
+    )
+
+    usecase.execute(request(provider="kakao", provider_token="provider-token"))
+
+    assert tokens.join_store_claims == [JoinStoreTokenClaims(MEMBER_ID, NOW + timedelta(minutes=3))]
+
+
+@pytest.mark.parametrize(
+    "member_record",
+    [
+        member(status="suspended"),
+        member(withdrawn_at=NOW),
+    ],
+)
+def test_social_login_rejects_suspended_or_withdrawn_member(member_record):
+    repo = FakeAuthRepository(member_record=member_record, context=None)
+    usecase = SocialLoginUsecase(repo, FakeSocialVerifier(), FakeTokenService(), clock=lambda: NOW)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute(request(provider="kakao", provider_token="provider-token"))
+
+    assert_error(exc_info, AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)
+
+
+def test_social_login_rejects_existing_membership_on_non_active_store():
+    repo = FakeAuthRepository(context=membership_context(store_status="ONBOARDING"))
+    usecase = SocialLoginUsecase(repo, FakeSocialVerifier(), FakeTokenService(), clock=lambda: NOW)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute(request(provider="kakao", provider_token="provider-token"))
+
+    assert_error(exc_info, AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
+
+
+def test_join_store_verifies_join_token_uses_invitation_transaction_and_issues_session():
+    tokens = FakeTokenService()
+    repo = FakeAuthRepository(context=membership_context())
+    usecase = JoinStoreUsecase(repo, tokens, clock=lambda: NOW)
+
+    result = usecase.execute(request(join_store_token="join-store-token", invite_code="ABCD-1234"))
+
+    assert repo.join_calls == [(MEMBER_ID, "ABCD-1234")]
+    assert result == {
+        "member_id": str(MEMBER_ID),
+        "store_id": str(STORE_ID),
+        "store_role": "owner",
+        "membership_status": "active",
+        "access_token": "access-1",
+        "refresh_token": "refresh-1",
+    }
+    assert tokens.access_claims == [AccessTokenClaims(MEMBER_ID, STORE_ID, "owner", NOW + timedelta(minutes=15))]
+    assert repo.created_refresh_tokens[0].id == tokens.refresh_claims[0].token_id
+
+
+def test_join_store_rejects_non_active_store_after_transaction_result():
+    repo = FakeAuthRepository(context=membership_context(store_status="INACTIVE"))
+    usecase = JoinStoreUsecase(repo, FakeTokenService(), clock=lambda: NOW)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute(request(join_store_token="join-store-token", invite_code="ABCD-1234"))
+
+    assert_error(exc_info, AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
+
+
+def test_dev_auth_token_disabled_rejects_token_issuance():
+    repo = FakeAuthRepository(context=membership_context())
+    usecase = DevAuthTokenUsecase(repo, FakeTokenService(), enabled=False, clock=lambda: NOW)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute(request(member_id=MEMBER_ID, store_id=STORE_ID))
+
+    assert_error(exc_info, AuthErrorCode.AUTH_DEV_TOKEN_DISABLED)
+    assert repo.context_by_store_calls == []
+
+
+def test_dev_auth_token_issues_session_for_existing_active_membership():
+    tokens = FakeTokenService()
+    repo = FakeAuthRepository(context=membership_context())
+    usecase = DevAuthTokenUsecase(
+        repo,
+        tokens,
+        enabled=True,
+        clock=lambda: NOW,
+        token_id_factory=lambda: NEW_REFRESH_ID,
+    )
+
+    result = usecase.execute(request(member_id=MEMBER_ID, store_id=STORE_ID))
+
+    assert repo.context_by_store_calls == [(MEMBER_ID, STORE_ID)]
+    assert result == {
+        "member_id": str(MEMBER_ID),
+        "store_id": str(STORE_ID),
+        "store_role": "owner",
+        "membership_status": "active",
+        "access_token": "access-1",
+        "refresh_token": "refresh-1",
+    }
+    assert tokens.access_claims == [AccessTokenClaims(MEMBER_ID, STORE_ID, "owner", NOW + timedelta(minutes=15))]
+    assert tokens.refresh_claims == [RefreshTokenClaims(NEW_REFRESH_ID, MEMBER_ID, NOW + timedelta(days=60))]
+    assert repo.created_refresh_tokens[0].id == NEW_REFRESH_ID
+
+
+def test_dev_auth_token_without_ids_creates_or_reuses_dev_membership_context():
+    tokens = FakeTokenService()
+    repo = FakeAuthRepository(context=membership_context())
+    usecase = DevAuthTokenUsecase(repo, tokens, enabled=True, clock=lambda: NOW)
+
+    result = usecase.execute(request(member_id=None, store_id=None))
+
+    assert repo.ensure_dev_context_calls == 1
+    assert repo.context_by_store_calls == []
+    assert result["access_token"] == "access-1"
+    assert result["refresh_token"] == "refresh-1"
+
+
+def test_refresh_revalidates_refresh_row_context_and_rotates_refresh_token():
+    tokens = FakeTokenService()
+    repo = FakeAuthRepository(context=membership_context(), refresh_row=refresh_row())
+    usecase = RefreshTokenUsecase(repo, tokens, clock=lambda: NOW, token_id_factory=lambda: NEW_REFRESH_ID)
+
+    result = usecase.execute(request(refresh_token="refresh-token"))
+
+    assert repo.find_refresh_calls == [OLD_REFRESH_ID]
+    assert repo.context_calls == [MEMBER_ID]
+    assert repo.rotate_calls == [(OLD_REFRESH_ID, NEW_REFRESH_ID, MEMBER_ID, NOW + timedelta(days=60))]
+    assert result == {"access_token": "access-1", "refresh_token": "refresh-1"}
+    assert tokens.access_claims == [AccessTokenClaims(MEMBER_ID, STORE_ID, "owner", NOW + timedelta(minutes=15))]
+    assert tokens.refresh_claims == [RefreshTokenClaims(NEW_REFRESH_ID, MEMBER_ID, NOW + timedelta(days=60))]
+
+
+def test_refresh_uses_configured_token_ttls():
+    tokens = FakeTokenService()
+    repo = FakeAuthRepository(context=membership_context(), refresh_row=refresh_row())
+    usecase = RefreshTokenUsecase(
+        repo,
+        tokens,
+        clock=lambda: NOW,
+        token_id_factory=lambda: NEW_REFRESH_ID,
+        access_token_ttl=timedelta(minutes=4),
+        refresh_token_ttl=timedelta(days=9),
+    )
+
+    usecase.execute(request(refresh_token="refresh-token"))
+
+    assert tokens.access_claims[0].expires_at == NOW + timedelta(minutes=4)
+    assert tokens.refresh_claims[0].expires_at == NOW + timedelta(days=9)
+
+
+@pytest.mark.parametrize(
+    ("row", "expected_error"),
+    [
+        (None, AuthErrorCode.AUTH_TOKEN_INVALID),
+        (refresh_row(revoked_at=NOW), AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED),
+        (refresh_row(expires_at=NOW - timedelta(seconds=1)), AuthErrorCode.AUTH_TOKEN_EXPIRED),
+        (refresh_row(member_id=UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a99")), AuthErrorCode.AUTH_TOKEN_INVALID),
+    ],
+)
+def test_refresh_rejects_unknown_revoked_expired_or_member_mismatched_refresh_row(row, expected_error):
+    repo = FakeAuthRepository(context=membership_context(), refresh_row=row)
+    usecase = RefreshTokenUsecase(repo, FakeTokenService(), clock=lambda: NOW)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute(request(refresh_token="refresh-token"))
+
+    assert_error(exc_info, expected_error)
+
+
+def test_refresh_rejects_context_on_non_active_store():
+    repo = FakeAuthRepository(context=membership_context(store_status="ARCHIVED"), refresh_row=refresh_row())
+    usecase = RefreshTokenUsecase(repo, FakeTokenService(), clock=lambda: NOW)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute(request(refresh_token="refresh-token"))
+
+    assert_error(exc_info, AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
+
+
+def test_logout_revokes_refresh_token_and_treats_already_revoked_row_as_success():
+    active_repo = FakeAuthRepository(refresh_row=refresh_row())
+    active_usecase = LogoutUsecase(active_repo, FakeTokenService(), clock=lambda: NOW)
+
+    active_result = active_usecase.execute(request(refresh_token="refresh-token"))
+
+    revoked_repo = FakeAuthRepository(refresh_row=refresh_row(revoked_at=NOW))
+    revoked_usecase = LogoutUsecase(revoked_repo, FakeTokenService(), clock=lambda: NOW)
+    revoked_result = revoked_usecase.execute(request(refresh_token="refresh-token"))
+
+    assert active_result == {"logged_out": True}
+    assert active_repo.revoke_calls == [OLD_REFRESH_ID]
+    assert revoked_result == {"logged_out": True}
+    assert revoked_repo.revoke_calls == []
+
+
+def test_logout_rejects_unknown_or_expired_refresh_token_rows():
+    repo = FakeAuthRepository(refresh_row=None)
+    usecase = LogoutUsecase(repo, FakeTokenService(), clock=lambda: NOW)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute(request(refresh_token="refresh-token"))
+
+    assert_error(exc_info, AuthErrorCode.AUTH_TOKEN_INVALID)
+
+
+def test_get_current_session_verifies_access_token_revalidates_db_and_returns_session_with_auth_me_data():
+    repo = FakeAuthRepository(context=membership_context())
+    usecase = GetCurrentSessionUsecase(repo, FakeTokenService())
+
+    result = usecase.execute("access-token")
+
+    assert repo.context_calls == []
+    assert repo.context_by_store_calls == [(MEMBER_ID, STORE_ID)]
+    assert isinstance(result, CurrentSession)
+    assert result.member_id == str(MEMBER_ID)
+    assert result.store_id == str(STORE_ID)
+    assert result.store_role == "owner"
+    assert dict(result) == {
+        "member": {
+            "id": str(MEMBER_ID),
+            "email": "member@example.com",
+            "display_name": "Tempio Member",
+            "provider": "kakao",
+        },
+        "store": {
+            "id": str(STORE_ID),
+            "name": "Tempio Store",
+            "address": "Seoul",
+        },
+        "membership": {
+            "role": "owner",
+            "status": "active",
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        AccessTokenClaims(MEMBER_ID, UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a99"), "owner", NOW + timedelta(minutes=15)),
+        AccessTokenClaims(MEMBER_ID, STORE_ID, "staff", NOW + timedelta(minutes=15)),
+    ],
+)
+def test_get_current_session_rejects_access_token_context_mismatch(claims):
+    tokens = FakeTokenService()
+    tokens.access_to_verify = claims
+    usecase = GetCurrentSessionUsecase(FakeAuthRepository(context=membership_context()), tokens)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute("access-token")
+
+    assert_error(exc_info, AuthErrorCode.AUTH_TOKEN_INVALID)
+
+
+def test_get_current_session_rejects_invalid_token_and_non_active_store():
+    usecase = GetCurrentSessionUsecase(
+        FakeAuthRepository(context=membership_context(store_status="ONBOARDING")),
+        FakeTokenService(),
+    )
+
+    with pytest.raises(AppException) as invalid_header:
+        usecase.execute("invalid-token")
+    with pytest.raises(AppException) as inactive_store:
+        usecase.execute("access-token")
+
+    assert_error(invalid_header, AuthErrorCode.AUTH_TOKEN_INVALID)
+    assert_error(inactive_store, AuthErrorCode.AUTH_STORE_NOT_ACTIVE)

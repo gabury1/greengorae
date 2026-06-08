@@ -1,0 +1,109 @@
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.common.dependencies import (
+    get_dashboard_admin_session,
+    get_dashboard_manual_control_usecase,
+    get_dashboard_savings_estimate_usecase,
+)
+from app.core.adapters.inbound.api_v1_router import api_v1_router
+from app.core.domain.models import DashboardManualControlResult, DashboardSavingsEstimate
+from app.core.ports.dashboard_auth import DashboardAdminSession
+
+
+class FakeSavingsEstimateUsecase:
+    def __init__(self):
+        self.calls = []
+
+    def execute(self, store_id: str, period: str):
+        self.calls.append((store_id, period))
+        return DashboardSavingsEstimate(
+            period=period,
+            estimated_kwh=1.5,
+            avoided_runtime_min=45,
+            assumed_power_kw=3.6,
+            ac_count=3,
+            confidence="low",
+            method="control_decision_reasoning_based",
+            basis="ACK 된 자동제어 판단의 avoided_runtime_min과 에어컨 rated_kw 기준 추정",
+            is_metered=False,
+        )
+
+
+class FakeManualControlUsecase:
+    def __init__(self):
+        self.calls = []
+
+    async def execute(self, store_id: str, request, admin: DashboardAdminSession):
+        self.calls.append((store_id, request, admin))
+        return DashboardManualControlResult(
+            control_request_id="control-request-1",
+            command_id="device-command-1",
+            status="FAILED",
+        )
+
+
+def build_test_client(savings_usecase, manual_usecase) -> TestClient:
+    app = FastAPI()
+    app.include_router(api_v1_router)
+    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardAdminSession(
+        member_id="member-1",
+        email="admin@example.com",
+    )
+    app.dependency_overrides[get_dashboard_savings_estimate_usecase] = lambda: savings_usecase
+    app.dependency_overrides[get_dashboard_manual_control_usecase] = lambda: manual_usecase
+    return TestClient(app)
+
+
+def test_dashboard_savings_estimate_endpoint_returns_success_envelope():
+    savings_usecase = FakeSavingsEstimateUsecase()
+    manual_usecase = FakeManualControlUsecase()
+    client = build_test_client(savings_usecase, manual_usecase)
+
+    response = client.get("/api/v1/dashboard/stores/store-1/savings-estimate?period=today")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": 200,
+        "data": {
+            "period": "today",
+            "estimated_kwh": 1.5,
+            "avoided_runtime_min": 45,
+            "assumed_power_kw": 3.6,
+            "ac_count": 3,
+            "confidence": "low",
+            "method": "control_decision_reasoning_based",
+            "basis": "ACK 된 자동제어 판단의 avoided_runtime_min과 에어컨 rated_kw 기준 추정",
+            "is_metered": False,
+        },
+        "message": None,
+    }
+    assert savings_usecase.calls == [("store-1", "today")]
+
+
+def test_dashboard_manual_control_endpoint_returns_failed_status_in_success_envelope():
+    savings_usecase = FakeSavingsEstimateUsecase()
+    manual_usecase = FakeManualControlUsecase()
+    client = build_test_client(savings_usecase, manual_usecase)
+
+    response = client.post(
+        "/api/v1/dashboard/stores/store-1/commands",
+        json={
+            "aircon_id": "aircon-1",
+            "power": "OFF",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": 200,
+        "data": {
+            "control_request_id": "control-request-1",
+            "command_id": "device-command-1",
+            "status": "FAILED",
+        },
+        "message": None,
+    }
+    assert manual_usecase.calls[0][0] == "store-1"
+    assert manual_usecase.calls[0][1].aircon_id == "aircon-1"
+    assert manual_usecase.calls[0][2].member_id == "member-1"

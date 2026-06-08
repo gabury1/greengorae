@@ -32,12 +32,24 @@ app/core/adapters/inbound/
 └── mqtt_subscriber.py
 ```
 
+## FastAPI Composition And Dependencies
+
+FastAPI 앱 조립 기준은 다음과 같다.
+
+- `app/main.py`는 FastAPI app entrypoint와 lifespan만 담당한다.
+- `app/common/container.py`의 `build_app_container(settings)`가 repository, MQTT publisher/subscriber, domain service, usecase를 조립한다.
+- `app/main.py`는 조립된 `AppContainer`를 `app.state.container`에 저장한다.
+- `app/common/dependencies.py`는 FastAPI `Request`에서 `request.app.state.container`를 꺼내 router에 필요한 service/usecase/session dependency를 반환한다.
+- Router는 `app.state`에 직접 접근하지 않는다. Router는 `Depends(...)` provider만 사용한다.
+
+`app.state`에는 요청별 데이터를 저장하지 않는다. 앱 실행 중 공유할 객체 그래프만 `AppContainer` 하나로 보관한다.
+
 ## Prefixes
 
 | Router file | APIRouter variable | URL prefix | 역할 |
 | --- | --- | --- | --- |
 | `api_v1_router.py` | `api_v1_router` | `/api/v1` | v1 JSON API aggregate router |
-| `auth_router.py` | `auth_router` | `/auth` | 소셜 login-or-create, 초대코드, 토큰 갱신/폐기 |
+| `auth_router.py` | `auth_router` | `/auth` | 소셜 login-or-create, 초대코드, 토큰 갱신/폐기, dev-only 토큰 발급 |
 | `mobile_router.py` | `mobile_router` | `/mobile` | 매장 사용자용 모바일 앱 API |
 | `dashboard_router.py` | `dashboard_router` | `/dashboard` | Next.js 웹 대시보드가 호출하는 내부 운영 API |
 | `device_router.py` | `device_router` | `/devices` | 허브/디바이스 확인, 명령, MQTT/Postgres E2E 확인 API. 실제 구현/확장은 은수 담당 |
@@ -96,7 +108,7 @@ API surface는 클라이언트 단위로 분리한다.
 
 ## Current Implemented Routes
 
-현재 실제 endpoint가 구현된 router는 `device_router.py`다.
+`device_router.py`는 아래 endpoint가 구현되어 있다.
 
 ```text
 GET  /api/v1/devices/reports
@@ -106,19 +118,30 @@ GET  /api/v1/devices/hubs/{hub_id}/commands
 POST /api/v1/devices/hubs/{hub_id}/test
 ```
 
-`auth_router.py`는 endpoint skeleton이 등록되어 있으며 현재는 공통 `AppException(AuthErrorCode.AUTH_NOT_IMPLEMENTED)`로 501을 반환한다.
+`auth_router.py`는 아래 endpoint가 구현되어 있으며, 성공 응답은 공통 envelope `{"status": 200, "data": ..., "message": null}`로 반환한다. OAuth provider token의 실제 외부 검증은 provider별 client/env 확정 전까지 `OAuthSocialProviderVerifier`의 대기 조건으로 남긴다. 프론트 통합 테스트용 `/dev-token`은 `TEMPIO_ENABLE_DEV_AUTH_TOKEN=true`와 `X-API-Key`가 모두 있어야 동작한다.
 
 ```text
 POST /api/v1/auth/social-login
+POST /api/v1/auth/dev-token
 POST /api/v1/auth/join-store
 POST /api/v1/auth/refresh
 POST /api/v1/auth/logout
 GET  /api/v1/auth/me
 ```
 
-`mobile_router.py`, `dashboard_router.py`는 endpoint skeleton이 등록되어 있으며 현재는 공통 not implemented error로 501을 반환한다.
+`mobile_router.py`는 아래 endpoint가 구현되어 있으며, 인증은 Auth의 bearer session dependency를 사용한다.
 
-Dashboard skeleton:
+```text
+GET  /api/v1/mobile/home
+POST /api/v1/mobile/feedback
+GET  /api/v1/mobile/recent-events
+GET  /api/v1/mobile/settings
+PUT  /api/v1/mobile/settings/business-hours
+```
+
+`dashboard_router.py`는 아래 endpoint가 구현되어 있으며, FastAPI에서 Supabase bearer token과 `members.is_platform_admin`을 검증한다. `POST /api/v1/dashboard/stores/{store_id}/commands`는 `dashboard_ac_control_requests`와 `device_commands`에 기록하고 MQTT `IR_SEND`를 발행한다. `GET /api/v1/dashboard/stores/{store_id}/savings-estimate`는 ACK 된 `device_commands`와 `control_decisions.reasoning.avoided_runtime_min` 기준으로 추정한다.
+
+Dashboard routes:
 
 ```text
 GET  /api/v1/dashboard/stores

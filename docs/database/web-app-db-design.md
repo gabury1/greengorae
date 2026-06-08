@@ -26,7 +26,7 @@
 - `device_commands`
 - `control_decisions`
 
-아직 빠진 범위는 사용자 노출 이벤트 저장 테이블, 저장형 절감 추정, 실측 전력량, 대시보드 명령 보안 감사 확장이다.
+아직 빠진 범위는 저장형 절감 추정, 실측 전력량, 대시보드 명령 보안 감사 확장이다.
 
 ## 검토한 문서
 
@@ -541,7 +541,7 @@ Constraints:
 | `input_outdoor_temp` | Numeric | No | 입력 외기 온도 |
 | `input_humidity` | Numeric | No | 입력 습도 |
 | `target_temp` | Numeric | Yes | 정책 범위 안에서 결정한 목표 온도 |
-| `decided_action` | Text | Yes | `MAINTAIN`, `COOL_ON`, `COOL_OFF`, `ADJUST_TEMP` |
+| `decided_action` | Text | Yes | `MAINTAIN`, `COOL_ON`, `COOL_OFF`, `FAN_ONLY`, `HEAT_ON`, `ADJUST_TEMP` |
 | `decided_temp` | Numeric | No | 설정할 온도. `ADJUST_TEMP` 시 사용 |
 | `reasoning` | JSONB | Yes | 판단 근거. 예: delta, trend, 외기 영향 |
 | `command_issued` | Boolean | Yes | 실제 명령 발행 여부 |
@@ -549,7 +549,7 @@ Constraints:
 
 Constraints:
 
-- `decided_action`은 `MAINTAIN`, `COOL_ON`, `COOL_OFF`, `ADJUST_TEMP` 중 하나다.
+- `decided_action`은 `MAINTAIN`, `COOL_ON`, `COOL_OFF`, `FAN_ONLY`, `HEAT_ON`, `ADJUST_TEMP` 중 하나다.
 - `decided_action = ADJUST_TEMP`이면 `decided_temp`가 있어야 한다.
 - `command_issued = true`이면 이후 `device_commands.decision_id`로 연결되는 명령이 있어야 한다.
 - `policy_id`는 non-null FK다. 자동 판단은 항상 어떤 정책을 기준으로 내려졌는지 남긴다.
@@ -604,11 +604,9 @@ MVP에서는 별도 `control_events` 테이블 없이 recent events API를 시�
 
 | Source table | Source condition | Derived event |
 | --- | --- | --- |
-| `control_decisions` | 자동제어 판단 생성 | `automation_applied`, `automation_resumed` 등 자동제어 판단 이벤트 |
-| `device_commands` | 명령 ACK/실패/만료 | 운영자/자동제어 명령 결과. 앱에는 raw ACK나 command id를 노출하지 않음 |
-| `comfort_feedback` | 너무 더워요/너무 추워요/자동제어 중지 요청 접수 | `comfort_feedback_received`, `automation_pause_requested` |
-| `control_policies` | 목표 온도 범위 변경 | `target_temperature_updated` |
-| `stores.business_hours` | 영업시간/휴무일 변경 | `business_hours_updated` |
+| `control_decisions` | 자동제어 판단 생성 | 앱에 직접 노출하지 않음. 자동제어 판단은 내부 판단 로그로 유지 |
+| `device_commands` | 명령 ACK | 운영자/자동제어 명령 적용 결과. 어떤 설정을 몇 도로 넣었는지 보여줌. 앱에는 raw ACK나 command id를 노출하지 않음 |
+| `comfort_feedback` | 너무 더워요/너무 추워요/자동제어 중지 요청 | `comfort_feedback_reflected`, `automation_pause_reflected` |
 
 `comfort_feedback`은 앱 quick action의 원천 테이블이다. Recent Events 응답에서는 이 테이블을 그대로 노출하지 않고 user-facing event로 변환한다.
 
@@ -619,36 +617,38 @@ API 응답 직전에는 source별 row를 다음 형태로 맞춘다.
 | Field | Meaning |
 | --- | --- |
 | `id` | 안정적인 파생 id. 예: `device_commands:{id}` |
-| `source_type` | 원천 테이블명. 예: `device_commands` |
-| `source_id` | 원천 row id |
 | `event_type` | 앱에 노출할 이벤트 타입 |
+| `created_at` | 정렬 기준 시각 |
+| `location` | 영향을 받은 위치/에어컨 표시명. 없으면 null |
+| `action` | 앱에 노출할 동작 이름 |
+| `status` | 앱에 노출할 상태. MVP 우선값: `reflected`, `applied` |
 | `title` | 사용자-facing 제목 |
 | `body` | 사용자-facing 설명 |
-| `source` | `automation`, `user`, `operator`, `settings` |
-| `zone_name` | 영향을 받은 위치/에어컨 표시명. 없으면 null |
 | `detail_rows` | bottom sheet에 표시할 label/value 목록 |
-| `created_at` | 정렬 기준 시각 |
 
 예시:
 
 ```json
 {
   "id": "device_commands:018ff6f2-7b4a-7000-8d84-54c93f5b8a66",
-  "source_type": "device_commands",
-  "source_id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a66",
   "event_type": "automation_applied",
-  "title": "자동제어 명령이 적용됐습니다",
-  "body": "냉방 운전을 조정했습니다.",
-  "source": "automation",
-  "zone_name": "1번 에어컨",
+  "created_at": "2026-06-02T19:42:00+09:00",
+  "location": "1번 에어컨",
+  "action": "자동제어가 냉방 25도로 설정",
+  "status": "applied",
+  "title": "자동제어 설정이 적용됐습니다",
+  "body": "자동제어가 냉방 온도를 25도로 설정했습니다.",
   "detail_rows": [
     { "label": "발생 시각", "value": "2026-06-02T19:42:00+09:00" },
     { "label": "대상", "value": "1번 에어컨" },
+    { "label": "동작", "value": "냉방 설정" },
+    { "label": "설정 온도", "value": "25도" },
     { "label": "상태", "value": "적용 완료" }
-  ],
-  "created_at": "2026-06-02T19:42:00+09:00"
+  ]
 }
 ```
+
+원천 테이블 정보인 `source_type`, `source_id`는 앱 응답 필드로 직접 노출하지 않는다. 서버 내부에서는 파생 id와 cursor 생성을 위해 원천 정보를 사용한다.
 
 ### Query and pagination
 
@@ -665,7 +665,10 @@ API 응답 직전에는 source별 row를 다음 형태로 맞춘다.
 
 - 앱 recent events에는 raw ACK payload, command id, webhook 상태, 내부 운영 링크를 노출하지 않는다.
 - `device_commands`는 내부 디버깅/ACK 확인의 원천이고, recent events에서는 사용자에게 의미 있는 문장으로 변환한다.
-- `control_decisions.reasoning`은 내부 판단 근거로 보관하고, 앱에는 필요한 수준만 `body`나 `detail_rows`로 요약한다.
+- 내부 MQTT command 상태인 `PENDING`, `SENT`, `EXPIRED`는 앱에 그대로 노출하지 않는다.
+- `control_decisions.reasoning`은 내부 판단 근거로 보관하고, recent events에 직접 노출하지 않는다.
+- 더워요/추워요/자동제어 중지 요청은 "요청 반영" 상태로 보여준다.
+- 자동제어 적용 이벤트는 `device_commands.payload.temp` 등 사용자-facing payload 값을 이용해 어떤 설정을 몇 도로 넣었는지 보여준다.
 - 같은 사용자 행동이 여러 원천 row를 만들면 하나만 recent event로 노출할지 결정한다.
 
 ### When to add a real event table

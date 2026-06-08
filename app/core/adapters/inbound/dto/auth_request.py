@@ -1,4 +1,5 @@
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel
 
@@ -12,7 +13,7 @@ class SocialLoginRequest(BaseModel):
 
 
 class JoinStoreRequest(BaseModel):
-    social_session_token: str
+    join_store_token: str
     invite_code: str
 
 
@@ -22,3 +23,8 @@ class RefreshTokenRequest(BaseModel):
 
 class LogoutRequest(BaseModel):
     refresh_token: str
+
+
+class DevAuthTokenRequest(BaseModel):
+    member_id: UUID | None = None
+    store_id: UUID | None = None

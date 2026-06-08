@@ -1,0 +1,282 @@
+from dataclasses import FrozenInstanceError
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+import pytest
+
+from app.core.ports.auth_repository import (
+    AuthInvitation,
+    AuthMember,
+    AuthMembership,
+    AuthMembershipContext,
+    AuthRefreshToken,
+    AuthRepository,
+    AuthStore,
+)
+from app.core.ports.auth_token import (
+    AccessTokenClaims,
+    JoinStoreTokenClaims,
+    RefreshTokenClaims,
+    TokenIssuer,
+    TokenVerifier,
+)
+from app.core.ports.social_auth import SocialAccount, SocialProviderVerifier
+
+
+def test_auth_repository_port_models_are_frozen_and_match_auth_docs():
+    member_id = uuid4()
+    store_id = uuid4()
+    membership_id = uuid4()
+    invitation_id = uuid4()
+    token_id = uuid4()
+    now = datetime(2026, 6, 7, 12, 0, tzinfo=UTC)
+
+    member = AuthMember(
+        id=member_id,
+        email="member@example.com",
+        name="Member",
+        oauth_provider="kakao",
+        status="active",
+        withdrawn_at=None,
+    )
+    store = AuthStore(
+        id=store_id,
+        name="A PC",
+        address="Seoul",
+        status="ACTIVE",
+    )
+    membership = AuthMembership(
+        id=membership_id,
+        member_id=member_id,
+        store_id=store_id,
+        store_role="owner",
+        status="active",
+    )
+    context = AuthMembershipContext(
+        member=member,
+        store=store,
+        membership=membership,
+    )
+    invitation = AuthInvitation(
+        id=invitation_id,
+        store_id=store_id,
+        invite_role="staff",
+        expires_at=now,
+        revoked_at=None,
+        used_at=None,
+    )
+    refresh_token = AuthRefreshToken(
+        id=token_id,
+        member_id=member_id,
+        expires_at=now,
+        revoked_at=None,
+    )
+
+    assert tuple(AuthMember.__dataclass_fields__) == (
+        "id",
+        "email",
+        "name",
+        "oauth_provider",
+        "status",
+        "withdrawn_at",
+    )
+    assert tuple(AuthStore.__dataclass_fields__) == ("id", "name", "address", "status")
+    assert tuple(AuthMembership.__dataclass_fields__) == (
+        "id",
+        "member_id",
+        "store_id",
+        "store_role",
+        "status",
+    )
+    assert tuple(AuthMembershipContext.__dataclass_fields__) == (
+        "member",
+        "store",
+        "membership",
+    )
+    assert tuple(AuthInvitation.__dataclass_fields__) == (
+        "id",
+        "store_id",
+        "invite_role",
+        "expires_at",
+        "revoked_at",
+        "used_at",
+    )
+    assert tuple(AuthRefreshToken.__dataclass_fields__) == (
+        "id",
+        "member_id",
+        "expires_at",
+        "revoked_at",
+    )
+
+    with pytest.raises(FrozenInstanceError):
+        member.status = "suspended"
+
+    assert context.store.id == store_id
+    assert invitation.invite_role == "staff"
+    assert refresh_token.id == token_id
+
+
+def test_auth_token_and_social_port_models_are_frozen_and_use_internal_claim_names():
+    member_id = uuid4()
+    store_id = uuid4()
+    token_id = uuid4()
+    expires_at = datetime(2030, 6, 7, 12, 15, tzinfo=UTC)
+
+    access_claims = AccessTokenClaims(
+        member_id=member_id,
+        store_id=store_id,
+        store_role="manager",
+        expires_at=expires_at,
+    )
+    refresh_claims = RefreshTokenClaims(
+        token_id=token_id,
+        member_id=member_id,
+        expires_at=expires_at,
+    )
+    join_claims = JoinStoreTokenClaims(
+        member_id=member_id,
+        expires_at=expires_at,
+    )
+    social_account = SocialAccount(
+        provider="naver",
+        oauth_subject="provider-subject",
+        email=None,
+        display_name=None,
+    )
+
+    assert tuple(AccessTokenClaims.__dataclass_fields__) == (
+        "member_id",
+        "store_id",
+        "store_role",
+        "expires_at",
+    )
+    assert tuple(RefreshTokenClaims.__dataclass_fields__) == (
+        "token_id",
+        "member_id",
+        "expires_at",
+    )
+    assert tuple(JoinStoreTokenClaims.__dataclass_fields__) == (
+        "member_id",
+        "expires_at",
+    )
+    assert tuple(SocialAccount.__dataclass_fields__) == (
+        "provider",
+        "oauth_subject",
+        "email",
+        "display_name",
+    )
+
+    with pytest.raises(FrozenInstanceError):
+        access_claims.store_role = "viewer"
+
+    assert refresh_claims.token_id == token_id
+    assert join_claims.member_id == member_id
+    assert social_account.email is None
+
+
+class FakeAuthRepository:
+    def find_or_create_member_by_oauth(
+        self,
+        oauth_provider: str,
+        oauth_subject: str,
+        email: str | None,
+        name: str | None,
+    ) -> AuthMember:
+        return AuthMember(
+            id=UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a67"),
+            email=email,
+            name=name,
+            oauth_provider="kakao",
+            status="active",
+            withdrawn_at=None,
+        )
+
+    def find_active_membership_context_by_member_id(
+        self,
+        member_id: UUID,
+    ) -> AuthMembershipContext | None:
+        return None
+
+    def find_active_membership_context_by_member_id_and_store_id(
+        self,
+        member_id: UUID,
+        store_id: UUID,
+    ) -> AuthMembershipContext | None:
+        return None
+
+    def ensure_dev_membership_context(self) -> AuthMembershipContext:
+        raise NotImplementedError
+
+    def use_invitation_to_create_membership(
+        self,
+        member_id: UUID,
+        invite_code_hash: str,
+        used_at: datetime,
+    ) -> AuthMembershipContext:
+        raise NotImplementedError
+
+    def create_refresh_token(self, refresh_token: AuthRefreshToken) -> None:
+        return None
+
+    def find_refresh_token(self, token_id: UUID) -> AuthRefreshToken | None:
+        return None
+
+    def rotate_refresh_token(
+        self,
+        current_token_id: UUID,
+        next_refresh_token: AuthRefreshToken,
+        revoked_at: datetime,
+    ) -> None:
+        return None
+
+    def revoke_refresh_token(self, token_id: UUID, revoked_at: datetime) -> None:
+        return None
+
+
+class FakeSocialProviderVerifier:
+    def verify(self, provider: str, provider_token: str) -> SocialAccount:
+        return SocialAccount(
+            provider="google",
+            oauth_subject=provider_token,
+            email="member@example.com",
+            display_name="Member",
+        )
+
+
+class FakeTokenService:
+    def issue_access_token(self, claims: AccessTokenClaims) -> str:
+        return "access-token"
+
+    def issue_refresh_token(self, claims: RefreshTokenClaims) -> str:
+        return "refresh-token"
+
+    def issue_join_store_token(self, claims: JoinStoreTokenClaims) -> str:
+        return "join-store-token"
+
+    def verify_access_token(self, token: str) -> AccessTokenClaims:
+        return AccessTokenClaims(
+            member_id=uuid4(),
+            store_id=uuid4(),
+            store_role="viewer",
+            expires_at=datetime(2030, 6, 7, 12, 15, tzinfo=UTC),
+        )
+
+    def verify_refresh_token(self, token: str) -> RefreshTokenClaims:
+        return RefreshTokenClaims(
+            token_id=uuid4(),
+            member_id=uuid4(),
+            expires_at=datetime(2030, 8, 6, 12, 0, tzinfo=UTC),
+        )
+
+    def verify_join_store_token(self, token: str) -> JoinStoreTokenClaims:
+        return JoinStoreTokenClaims(
+            member_id=uuid4(),
+            expires_at=datetime(2030, 6, 7, 12, 10, tzinfo=UTC),
+        )
+
+
+def test_auth_protocols_accept_structural_implementations():
+    assert isinstance(FakeAuthRepository(), AuthRepository)
+    assert isinstance(FakeSocialProviderVerifier(), SocialProviderVerifier)
+    assert isinstance(FakeTokenService(), TokenIssuer)
+    assert isinstance(FakeTokenService(), TokenVerifier)
