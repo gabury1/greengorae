@@ -4,10 +4,10 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.common.container import build_app_container
 from app.common.config import Settings
-from app.core.adapters.inbound.api_v1_router import api_v1_router
+from app.common.container import build_app_container
 from app.common.error.error_handler import register_error_handlers
+from app.core.adapters.inbound.api_v1_router import api_v1_router
 
 logger = logging.getLogger(__name__)
 

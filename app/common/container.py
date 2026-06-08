@@ -6,6 +6,7 @@ from app.core.adapters.inbound.mqtt_subscriber import MqttSubscriber
 from app.core.adapters.outbound.jwt_auth_token_service import JwtAuthTokenService
 from app.core.adapters.outbound.mqtt_publisher import MqttPublisher
 from app.core.adapters.outbound.oauth_social_provider_verifier import OAuthSocialProviderVerifier
+from app.core.adapters.outbound.device_repo import DeviceRepositoryImpl
 from app.core.adapters.outbound.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.postgres_dashboard_admin_repository import PostgresDashboardAdminRepository
 from app.core.adapters.outbound.postgres_repo import PostgresRepository
@@ -13,26 +14,52 @@ from app.core.adapters.outbound.supabase_dashboard_token_verifier import Supabas
 from app.core.application import (
     CreateMobileFeedbackUsecase,
     DevAuthTokenUsecase,
+    CreateAirconUsecase,
+    DeleteAirconUsecase,
+    GetAirconDetailUsecase,
     GetCommandsLogsUsecase,
     GetCurrentSessionUsecase,
+    GetHubDetailUsecase,
     GetSavingsEstimateUsecase,
     GetSensorReadingLogsUsecase,
     GetStoreDetailUsecase,
-    GetStoreListsUsecase,
+    ListStoresUsecase,
     GetMobileHomeUsecase,
     GetMobileRecentEventsUsecase,
     GetMobileSettingsUsecase,
     HubStatusUsecase,
     JoinStoreUsecase,
+    ListAirconsWithNodesUsecase,
+    ListHubsUsecase,
+    ListUnassignedNodesUsecase,
+    ListUnregisteredHubsUsecase,
     LogoutUsecase,
     ManualControlUsecase,
+    PairNodesWithAirconUsecase,
     RefreshTokenUsecase,
+    RegisterHubUsecase,
     SocialLoginUsecase,
     TestUsecase,
+    UnpairNodeFromAirconUsecase,
+    UnregisterHubUsecase,
     UpdateMobileBusinessHoursUsecase,
     VerifyDashboardAdminUsecase,
 )
-from app.core.domain.services import CommandService, ReportService
+from app.core.application.device import (
+    ResetHubUsecase,
+    ResetNodeUsecase,
+    SetIntervalUsecase,
+    SetProtocolUsecase,
+)
+from app.core.domain.services import (
+    AirconService,
+    CommandService,
+    DeviceRegistrationService,
+    HubService,
+    NodeConfigService,
+    NodeService,
+    ReportService,
+)
 
 
 @dataclass
@@ -54,13 +81,29 @@ class AppContainer:
     get_mobile_recent_events_usecase: GetMobileRecentEventsUsecase
     get_mobile_settings_usecase: GetMobileSettingsUsecase
     update_mobile_business_hours_usecase: UpdateMobileBusinessHoursUsecase
-    get_dashboard_store_lists_usecase: GetStoreListsUsecase
+    list_dashboard_stores_usecase: ListStoresUsecase
     get_dashboard_store_detail_usecase: GetStoreDetailUsecase
     get_dashboard_sensor_reading_logs_usecase: GetSensorReadingLogsUsecase
     get_dashboard_commands_logs_usecase: GetCommandsLogsUsecase
     dashboard_manual_control_usecase: ManualControlUsecase
     get_dashboard_savings_estimate_usecase: GetSavingsEstimateUsecase
     verify_dashboard_admin_usecase: VerifyDashboardAdminUsecase
+    create_aircon_usecase: CreateAirconUsecase
+    list_aircons_with_nodes_usecase: ListAirconsWithNodesUsecase
+    get_aircon_detail_usecase: GetAirconDetailUsecase
+    delete_aircon_usecase: DeleteAirconUsecase
+    pair_nodes_with_aircon_usecase: PairNodesWithAirconUsecase
+    unpair_node_from_aircon_usecase: UnpairNodeFromAirconUsecase
+    list_hubs_usecase: ListHubsUsecase
+    register_hub_usecase: RegisterHubUsecase
+    get_hub_detail_usecase: GetHubDetailUsecase
+    unregister_hub_usecase: UnregisterHubUsecase
+    list_unassigned_nodes_usecase: ListUnassignedNodesUsecase
+    list_unregistered_hubs_usecase: ListUnregisteredHubsUsecase
+    set_protocol_usecase: SetProtocolUsecase
+    set_interval_usecase: SetIntervalUsecase
+    reset_node_usecase: ResetNodeUsecase
+    reset_hub_usecase: ResetHubUsecase
     test_usecase: TestUsecase
     api_key: str | None
 
@@ -70,8 +113,14 @@ def build_app_container(settings: Settings) -> AppContainer:
     repo.verify_ready()
     publisher = MqttPublisher(settings.mqtt_broker_host, settings.mqtt_broker_port)
     subscriber = MqttSubscriber(settings.mqtt_broker_host, settings.mqtt_broker_port)
-    report_service = ReportService(repo=repo)
+    device_repo = DeviceRepositoryImpl(repo.engine)
+    device_registration = DeviceRegistrationService(device_repo)
+    report_service = ReportService(repo=repo, device_registration=device_registration)
     command_service = CommandService(repo=repo, publisher=publisher)
+    aircon_service = AirconService(device_repo)
+    node_service = NodeService(device_repo)
+    hub_service = HubService(device_repo)
+    node_config_service = NodeConfigService()
     auth_repository = PostgresAuthRepository(
         settings.database_url,
         invite_code_hash_secret=settings.invite_code_hash_secret,
@@ -136,7 +185,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         get_mobile_recent_events_usecase=GetMobileRecentEventsUsecase(repo),
         get_mobile_settings_usecase=GetMobileSettingsUsecase(repo),
         update_mobile_business_hours_usecase=UpdateMobileBusinessHoursUsecase(repo),
-        get_dashboard_store_lists_usecase=GetStoreListsUsecase(repo),
+        list_dashboard_stores_usecase=ListStoresUsecase(repo),
         get_dashboard_store_detail_usecase=GetStoreDetailUsecase(repo),
         get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(repo),
         get_dashboard_commands_logs_usecase=GetCommandsLogsUsecase(repo),
@@ -146,6 +195,22 @@ def build_app_container(settings: Settings) -> AppContainer:
             dashboard_token_verifier,
             dashboard_admin_repository,
         ),
+        create_aircon_usecase=CreateAirconUsecase(aircon_service),
+        list_aircons_with_nodes_usecase=ListAirconsWithNodesUsecase(aircon_service),
+        get_aircon_detail_usecase=GetAirconDetailUsecase(aircon_service),
+        delete_aircon_usecase=DeleteAirconUsecase(node_service, aircon_service),
+        pair_nodes_with_aircon_usecase=PairNodesWithAirconUsecase(node_service),
+        unpair_node_from_aircon_usecase=UnpairNodeFromAirconUsecase(node_service),
+        list_hubs_usecase=ListHubsUsecase(hub_service),
+        register_hub_usecase=RegisterHubUsecase(hub_service),
+        get_hub_detail_usecase=GetHubDetailUsecase(hub_service),
+        unregister_hub_usecase=UnregisterHubUsecase(hub_service),
+        list_unassigned_nodes_usecase=ListUnassignedNodesUsecase(node_service),
+        list_unregistered_hubs_usecase=ListUnregisteredHubsUsecase(hub_service),
+        set_protocol_usecase=SetProtocolUsecase(node_config_service, command_service),
+        set_interval_usecase=SetIntervalUsecase(node_config_service, command_service),
+        reset_node_usecase=ResetNodeUsecase(node_config_service, command_service),
+        reset_hub_usecase=ResetHubUsecase(node_config_service, command_service),
         test_usecase=TestUsecase(command_service),
         api_key=settings.api_key or None,
     )

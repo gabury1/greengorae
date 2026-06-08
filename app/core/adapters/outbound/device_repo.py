@@ -1,0 +1,442 @@
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Optional
+from uuid import UUID
+
+from sqlalchemy import text
+from sqlalchemy.engine import Engine, RowMapping
+
+from app.core.ports.device_repository import DeviceRepository
+from app.core.domain.models.device import Aircon, Hub, Node
+from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
+
+
+class DeviceRepositoryImpl(DeviceRepository):
+    def __init__(self, engine: Engine):
+        self.engine = engine
+
+    # ------------------------------------------------------------------ #
+    # Helpers                                                              #
+    # ------------------------------------------------------------------ #
+
+    @staticmethod
+    def _hub(row: RowMapping) -> Hub:
+        return Hub(
+            id=row["id"],
+            store_id=row["store_id"],
+            name=row["name"],
+            mac_address=row["mac_address"],
+            firmware_version=row["firmware_version"],
+            ip_address=row["ip_address"],
+            status=row["status"],
+            last_seen_at=row["last_seen_at"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    @staticmethod
+    def _node(row: RowMapping) -> Node:
+        return Node(
+            id=row["id"],
+            aircon_id=row["aircon_id"],
+            hub_id=row["hub_id"],
+            name=row["name"],
+            mac_address=row["mac_address"],
+            node_type=row["node_type"],
+            firmware_version=row["firmware_version"],
+            install_location=row["install_location"],
+            install_note=row["install_note"],
+            status=row["status"],
+            last_seen_at=row["last_seen_at"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    @staticmethod
+    def _aircon(row: RowMapping) -> Aircon:
+        return Aircon(
+            id=row["id"],
+            store_id=row["store_id"],
+            name=row["name"],
+            brand=row["brand"],
+            protocol=row["protocol"],
+            model=row["model"],
+            rated_kw=row["rated_kw"],
+            install_location=row["install_location"],
+            status=row["status"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    # ------------------------------------------------------------------ #
+    # Upsert                                                               #
+    # ------------------------------------------------------------------ #
+
+    def upsert_hub(self, mac_address: str, name: str, firmware_version: str) -> Hub:
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                text(
+                    """
+                    INSERT INTO hubs (id, name, mac_address, firmware_version, status, created_at, updated_at)
+                    VALUES (gen_random_uuid(), :name, :mac_address, :firmware_version, 'ONLINE', now(), now())
+                    ON CONFLICT (mac_address) DO UPDATE
+                        SET last_seen_at = now(),
+                            status       = 'ONLINE',
+                            updated_at   = now()
+                    RETURNING *
+                    """
+                ),
+                {
+                    "name": name,
+                    "mac_address": mac_address,
+                    "firmware_version": firmware_version,
+                },
+            ).mappings().first()
+        return self._hub(row)
+
+    def upsert_node(
+        self, hub_id: UUID, mac_address: str, node_type: str, firmware_version: str
+    ) -> Node:
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                text(
+                    """
+                    INSERT INTO nodes (
+                        id, hub_id, mac_address, node_type, firmware_version,
+                        status, created_at, updated_at
+                    )
+                    VALUES (
+                        gen_random_uuid(), :hub_id, :mac_address, :node_type, :firmware_version,
+                        'ONLINE', now(), now()
+                    )
+                    ON CONFLICT (mac_address) DO UPDATE
+                        SET hub_id           = EXCLUDED.hub_id,
+                            node_type        = EXCLUDED.node_type,
+                            firmware_version = EXCLUDED.firmware_version,
+                            last_seen_at     = now(),
+                            status           = 'ONLINE',
+                            updated_at       = now()
+                    RETURNING *
+                    """
+                ),
+                {
+                    "hub_id": str(hub_id),
+                    "mac_address": mac_address,
+                    "node_type": node_type,
+                    "firmware_version": firmware_version,
+                },
+            ).mappings().first()
+        return self._node(row)
+
+    # ------------------------------------------------------------------ #
+    # Aircon CRUD                                                          #
+    # ------------------------------------------------------------------ #
+
+    def insert_aircon(
+        self,
+        store_id: UUID,
+        name: str,
+        brand: str,
+        protocol: str,
+        rated_kw: Decimal,
+        model: Optional[str] = None,
+        install_location: Optional[str] = None,
+    ) -> Aircon:
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                text(
+                    """
+                    INSERT INTO aircons (
+                        id, store_id, name, brand, protocol, rated_kw,
+                        model, install_location, status, created_at, updated_at
+                    )
+                    VALUES (
+                        gen_random_uuid(), :store_id, :name, :brand, :protocol, :rated_kw,
+                        :model, :install_location, 'ACTIVE', now(), now()
+                    )
+                    RETURNING *
+                    """
+                ),
+                {
+                    "store_id": str(store_id),
+                    "name": name,
+                    "brand": brand,
+                    "protocol": protocol,
+                    "rated_kw": rated_kw,
+                    "model": model,
+                    "install_location": install_location,
+                },
+            ).mappings().first()
+        return self._aircon(row)
+
+    def delete_aircon(self, aircon_id: UUID) -> bool:
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                text("DELETE FROM aircons WHERE id = :id"),
+                {"id": str(aircon_id)},
+            )
+        return result.rowcount > 0
+
+    def find_aircon(self, store_id: UUID, aircon_id: UUID) -> Optional[Aircon]:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT * FROM aircons WHERE id = :id AND store_id = :store_id"),
+                {"id": str(aircon_id), "store_id": str(store_id)},
+            ).mappings().first()
+        if row is None:
+            return None
+        return self._aircon(row)
+
+    def find_aircon_by_id(self, aircon_id: UUID) -> Optional[Aircon]:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT * FROM aircons WHERE id = :id"),
+                {"id": str(aircon_id)},
+            ).mappings().first()
+        if row is None:
+            return None
+        return self._aircon(row)
+
+    def find_aircons_with_nodes(self, store_id: UUID) -> list[AirconWithNodes]:
+        with self.engine.connect() as conn:
+            aircon_rows = conn.execute(
+                text("SELECT * FROM aircons WHERE store_id = :store_id ORDER BY created_at"),
+                {"store_id": str(store_id)},
+            ).mappings().all()
+
+            if not aircon_rows:
+                return []
+
+            aircon_ids = [str(row["id"]) for row in aircon_rows]
+            node_rows = conn.execute(
+                text(
+                    """
+                    SELECT n.*
+                    FROM nodes n
+                    JOIN hubs h ON h.id = n.hub_id
+                    WHERE h.store_id = :store_id
+                      AND n.aircon_id = ANY(:aircon_ids::uuid[])
+                    """
+                ),
+                {"store_id": str(store_id), "aircon_ids": aircon_ids},
+            ).mappings().all()
+
+        # aircon_id → {node_type: Node} マッピング
+        node_map: dict[str, dict[str, Node]] = {}
+        for nr in node_rows:
+            aid = str(nr["aircon_id"])
+            if aid not in node_map:
+                node_map[aid] = {}
+            node_map[aid][nr["node_type"]] = self._node(nr)
+
+        result = []
+        for ar in aircon_rows:
+            aid = str(ar["id"])
+            by_type = node_map.get(aid, {})
+            result.append(
+                AirconWithNodes(
+                    aircon=self._aircon(ar),
+                    sensor_node=by_type.get("SENSOR_NODE"),
+                    ir_node=by_type.get("IR_NODE"),
+                )
+            )
+        return result
+
+    def find_aircon_with_nodes(
+        self, store_id: UUID, aircon_id: UUID
+    ) -> Optional[AirconWithNodes]:
+        with self.engine.connect() as conn:
+            aircon_row = conn.execute(
+                text("SELECT * FROM aircons WHERE id = :id AND store_id = :store_id"),
+                {"id": str(aircon_id), "store_id": str(store_id)},
+            ).mappings().first()
+
+            if aircon_row is None:
+                return None
+
+            node_rows = conn.execute(
+                text("SELECT * FROM nodes WHERE aircon_id = :aircon_id"),
+                {"aircon_id": str(aircon_id)},
+            ).mappings().all()
+
+        by_type: dict[str, Node] = {nr["node_type"]: self._node(nr) for nr in node_rows}
+        return AirconWithNodes(
+            aircon=self._aircon(aircon_row),
+            sensor_node=by_type.get("SENSOR_NODE"),
+            ir_node=by_type.get("IR_NODE"),
+        )
+
+    # ------------------------------------------------------------------ #
+    # Node                                                                 #
+    # ------------------------------------------------------------------ #
+
+    def find_node(self, node_id: UUID) -> Optional[Node]:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT * FROM nodes WHERE id = :id"),
+                {"id": str(node_id)},
+            ).mappings().first()
+        if row is None:
+            return None
+        return self._node(row)
+
+    def find_node_by_aircon_and_type(
+        self, aircon_id: UUID, node_type: str
+    ) -> Optional[Node]:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT * FROM nodes WHERE aircon_id = :aircon_id AND node_type = :node_type"
+                ),
+                {"aircon_id": str(aircon_id), "node_type": node_type},
+            ).mappings().first()
+        if row is None:
+            return None
+        return self._node(row)
+
+    def update_node_aircon(self, node_id: UUID, aircon_id: Optional[UUID]) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE nodes SET aircon_id = :aircon_id, updated_at = now() WHERE id = :id"
+                ),
+                {
+                    "id": str(node_id),
+                    "aircon_id": str(aircon_id) if aircon_id is not None else None,
+                },
+            )
+
+    def clear_nodes_by_aircon(self, aircon_id: UUID) -> int:
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                text(
+                    "UPDATE nodes SET aircon_id = NULL, updated_at = now() WHERE aircon_id = :id"
+                ),
+                {"id": str(aircon_id)},
+            )
+        return result.rowcount
+
+    def find_unassigned_nodes(self, store_id: UUID) -> list[Node]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    """
+                    SELECT n.*
+                    FROM nodes n
+                    JOIN hubs h ON h.id = n.hub_id
+                    WHERE h.store_id = :store_id
+                      AND n.aircon_id IS NULL
+                    ORDER BY n.created_at
+                    """
+                ),
+                {"store_id": str(store_id)},
+            ).mappings().all()
+        return [self._node(r) for r in rows]
+
+    # ------------------------------------------------------------------ #
+    # Hub                                                                  #
+    # ------------------------------------------------------------------ #
+
+    def find_hub(self, store_id: UUID, hub_id: UUID) -> Optional[Hub]:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT * FROM hubs WHERE id = :id AND store_id = :store_id"),
+                {"id": str(hub_id), "store_id": str(store_id)},
+            ).mappings().first()
+        if row is None:
+            return None
+        return self._hub(row)
+
+    def find_hub_by_mac(self, mac_address: str) -> Optional[Hub]:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT * FROM hubs WHERE mac_address = :mac_address"),
+                {"mac_address": mac_address},
+            ).mappings().first()
+        if row is None:
+            return None
+        return self._hub(row)
+
+    def find_hubs_by_store(self, store_id: UUID) -> list[Hub]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                text("SELECT * FROM hubs WHERE store_id = :store_id ORDER BY created_at"),
+                {"store_id": str(store_id)},
+            ).mappings().all()
+        return [self._hub(r) for r in rows]
+
+    def find_hub_with_nodes(
+        self, store_id: UUID, hub_id: UUID
+    ) -> Optional[HubWithNodes]:
+        with self.engine.connect() as conn:
+            hub_row = conn.execute(
+                text("SELECT * FROM hubs WHERE id = :id AND store_id = :store_id"),
+                {"id": str(hub_id), "store_id": str(store_id)},
+            ).mappings().first()
+
+            if hub_row is None:
+                return None
+
+            node_rows = conn.execute(
+                text("SELECT * FROM nodes WHERE hub_id = :hub_id ORDER BY created_at"),
+                {"hub_id": str(hub_id)},
+            ).mappings().all()
+
+        return HubWithNodes(
+            hub=self._hub(hub_row),
+            nodes=[self._node(r) for r in node_rows],
+        )
+
+    def update_hub_store(self, hub_id: UUID, store_id: Optional[UUID]) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE hubs SET store_id = :store_id, updated_at = now() WHERE id = :id"
+                ),
+                {
+                    "id": str(hub_id),
+                    "store_id": str(store_id) if store_id is not None else None,
+                },
+            )
+
+    def update_hub_name(self, hub_id: UUID, name: str) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(
+                text("UPDATE hubs SET name = :name, updated_at = now() WHERE id = :id"),
+                {"id": str(hub_id), "name": name},
+            )
+
+    def find_unregistered_hubs(self) -> list[Hub]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                text("SELECT * FROM hubs WHERE store_id IS NULL ORDER BY created_at"),
+            ).mappings().all()
+        return [self._hub(r) for r in rows]
+
+    def clear_nodes_aircon_by_hub(self, hub_id: UUID) -> int:
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                text(
+                    """
+                    UPDATE nodes
+                    SET aircon_id = NULL, updated_at = now()
+                    WHERE hub_id = :hub_id
+                      AND aircon_id IS NOT NULL
+                    """
+                ),
+                {"hub_id": str(hub_id)},
+            )
+        return result.rowcount
+
+    # ------------------------------------------------------------------ #
+    # Store                                                                #
+    # ------------------------------------------------------------------ #
+
+    def store_exists(self, store_id: UUID) -> bool:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT 1 FROM stores WHERE id = :id"),
+                {"id": str(store_id)},
+            ).first()
+        return row is not None

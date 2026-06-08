@@ -8,24 +8,42 @@ from app.core.application import (
     CreateMobileFeedbackUsecase,
     CurrentSession,
     DevAuthTokenUsecase,
+    CreateAirconUsecase,
+    DeleteAirconUsecase,
+    GetAirconDetailUsecase,
     GetCommandsLogsUsecase,
     GetCurrentSessionUsecase,
+    GetHubDetailUsecase,
     GetSavingsEstimateUsecase,
     GetSensorReadingLogsUsecase,
     GetStoreDetailUsecase,
-    GetStoreListsUsecase,
+    ListStoresUsecase,
     GetMobileHomeUsecase,
     GetMobileRecentEventsUsecase,
     GetMobileSettingsUsecase,
     HubStatusUsecase,
     JoinStoreUsecase,
+    ListAirconsWithNodesUsecase,
+    ListHubsUsecase,
+    ListUnassignedNodesUsecase,
+    ListUnregisteredHubsUsecase,
     LogoutUsecase,
     ManualControlUsecase,
+    PairNodesWithAirconUsecase,
     RefreshTokenUsecase,
+    RegisterHubUsecase,
     SocialLoginUsecase,
     TestUsecase,
+    UnpairNodeFromAirconUsecase,
+    UnregisterHubUsecase,
     UpdateMobileBusinessHoursUsecase,
     VerifyDashboardAdminUsecase,
+)
+from app.core.application.device import (
+    ResetHubUsecase,
+    ResetNodeUsecase,
+    SetIntervalUsecase,
+    SetProtocolUsecase,
 )
 from app.core.ports.dashboard_auth import DashboardAdminSession
 from app.core.domain.services import CommandService, ReportService
@@ -112,8 +130,8 @@ def get_update_mobile_business_hours_usecase(request: Request) -> UpdateMobileBu
     return get_container(request).update_mobile_business_hours_usecase
 
 
-def get_dashboard_store_lists_usecase(request: Request) -> GetStoreListsUsecase:
-    return get_container(request).get_dashboard_store_lists_usecase
+def get_dashboard_list_stores_usecase(request: Request) -> ListStoresUsecase:
+    return get_container(request).list_dashboard_stores_usecase
 
 
 def get_dashboard_store_detail_usecase(request: Request) -> GetStoreDetailUsecase:
@@ -164,3 +182,67 @@ def get_required_api_key_verifier(request: Request, x_api_key: str = Header(None
         raise AppException(AuthErrorCode.AUTH_CONFIG_NOT_READY)
     if not x_api_key or not hmac.compare_digest(x_api_key, api_key):
         raise AppException(AuthErrorCode.INVALID_API_KEY)
+
+
+def get_create_aircon_usecase(request: Request) -> CreateAirconUsecase:
+    return get_container(request).create_aircon_usecase
+
+
+def get_list_aircons_with_nodes_usecase(request: Request) -> ListAirconsWithNodesUsecase:
+    return get_container(request).list_aircons_with_nodes_usecase
+
+
+def get_aircon_detail_usecase(request: Request) -> GetAirconDetailUsecase:
+    return get_container(request).get_aircon_detail_usecase
+
+
+def get_delete_aircon_usecase(request: Request) -> DeleteAirconUsecase:
+    return get_container(request).delete_aircon_usecase
+
+
+def get_pair_nodes_with_aircon_usecase(request: Request) -> PairNodesWithAirconUsecase:
+    return get_container(request).pair_nodes_with_aircon_usecase
+
+
+def get_unpair_node_from_aircon_usecase(request: Request) -> UnpairNodeFromAirconUsecase:
+    return get_container(request).unpair_node_from_aircon_usecase
+
+
+def get_list_hubs_usecase(request: Request) -> ListHubsUsecase:
+    return get_container(request).list_hubs_usecase
+
+
+def get_register_hub_usecase(request: Request) -> RegisterHubUsecase:
+    return get_container(request).register_hub_usecase
+
+
+def get_hub_detail_usecase(request: Request) -> GetHubDetailUsecase:
+    return get_container(request).get_hub_detail_usecase
+
+
+def get_unregister_hub_usecase(request: Request) -> UnregisterHubUsecase:
+    return get_container(request).unregister_hub_usecase
+
+
+def get_list_unassigned_nodes_usecase(request: Request) -> ListUnassignedNodesUsecase:
+    return get_container(request).list_unassigned_nodes_usecase
+
+
+def get_list_unregistered_hubs_usecase(request: Request) -> ListUnregisteredHubsUsecase:
+    return get_container(request).list_unregistered_hubs_usecase
+
+
+def get_set_protocol_usecase(request: Request) -> SetProtocolUsecase:
+    return get_container(request).set_protocol_usecase
+
+
+def get_set_interval_usecase(request: Request) -> SetIntervalUsecase:
+    return get_container(request).set_interval_usecase
+
+
+def get_reset_node_usecase(request: Request) -> ResetNodeUsecase:
+    return get_container(request).reset_node_usecase
+
+
+def get_reset_hub_usecase(request: Request) -> ResetHubUsecase:
+    return get_container(request).reset_hub_usecase

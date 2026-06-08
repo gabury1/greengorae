@@ -1,0 +1,178 @@
+"""추가 서비스 단위 테스트 — 서비스 미구현(NotImplementedError) 상태에서 실패해야 함.
+
+기존 test_aircon_service.py / test_node_service.py / test_hub_service.py에서
+다루지 않은 메서드를 보완하는 테스트.
+"""
+
+import pytest
+from uuid import uuid4
+from decimal import Decimal
+
+from app.core.domain.services.aircon_service import AirconService
+from app.core.domain.services.node_service import NodeService
+from app.core.domain.services.hub_service import HubService
+from app.core.domain.models.device import Hub, Node
+from tests.conftest import make_hub, make_node, make_aircon, FakeDeviceRepository
+
+
+# ---------------------------------------------------------------------------
+# 공통 fixture
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def setup_store(fake_repo):
+    store_id = uuid4()
+    fake_repo.stores.add(store_id)
+    return store_id
+
+
+# ---------------------------------------------------------------------------
+# AirconService 추가 테스트
+# ---------------------------------------------------------------------------
+
+
+class TestAirconServiceCreateOptional:
+
+    def test_create_aircon_with_optional_fields(self, aircon_service, fake_repo, setup_store):
+        """model, install_location 선택 필드가 있을 때 정상 저장되어야 한다."""
+        store_id = setup_store
+
+        result = aircon_service.create(
+            store_id,
+            "매장 에어컨",
+            "WINIA",
+            "PBV-18GHH",
+            Decimal("2.5"),
+            model="PBV-18GHH",
+            install_location="1층 홀",
+        )
+
+        assert result.model == "PBV-18GHH"
+        assert result.install_location == "1층 홀"
+
+
+class TestAirconServiceListByStore:
+
+    def test_list_by_store_returns_multiple(self, aircon_service, fake_repo, setup_store):
+        """매장에 에어컨 2개가 있으면 2개의 AirconWithNodes를 반환한다."""
+        store_id = setup_store
+        aircon1 = make_aircon(store_id, name="1번 에어컨", brand="WINIA")
+        aircon2 = make_aircon(store_id, name="2번 에어컨", brand="LG")
+        fake_repo.aircons[aircon1.id] = aircon1
+        fake_repo.aircons[aircon2.id] = aircon2
+
+        result = aircon_service.list_by_store(store_id)
+
+        assert len(result) == 2
+
+    def test_list_by_store_empty(self, aircon_service, fake_repo, setup_store):
+        """매장은 존재하지만 에어컨이 없으면 빈 리스트를 반환한다."""
+        store_id = setup_store
+
+        result = aircon_service.list_by_store(store_id)
+
+        assert result == []
+
+
+# ---------------------------------------------------------------------------
+# NodeService 추가 테스트
+# ---------------------------------------------------------------------------
+
+
+class TestNodeServicePair:
+
+    def test_pair_success(self, node_service, fake_repo, setup_store):
+        """미배정 노드 + 에어컨이 있을 때 pair() 호출 시 node.aircon_id가 설정된다."""
+        store_id = setup_store
+        hub = make_hub(store_id=store_id)
+        fake_repo.hubs[hub.id] = hub
+        aircon = make_aircon(store_id)
+        fake_repo.aircons[aircon.id] = aircon
+        node = make_node(hub.id, aircon_id=None, node_type="SENSOR_NODE")
+        fake_repo.nodes[node.id] = node
+
+        node_service.pair(node.id, aircon.id)
+
+        assert fake_repo.nodes[node.id].aircon_id == aircon.id
+
+
+class TestNodeServiceUnpairSlot:
+
+    def test_unpair_slot_existing(self, node_service, fake_repo, setup_store):
+        """SENSOR_NODE 슬롯에 노드가 있을 때 unpair_slot() 호출 시 aircon_id가 None이 된다."""
+        store_id = setup_store
+        hub = make_hub(store_id=store_id)
+        fake_repo.hubs[hub.id] = hub
+        aircon = make_aircon(store_id)
+        fake_repo.aircons[aircon.id] = aircon
+        sensor = make_node(hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE")
+        fake_repo.nodes[sensor.id] = sensor
+
+        node_service.unpair_slot(aircon.id, "SENSOR_NODE")
+
+        assert fake_repo.nodes[sensor.id].aircon_id is None
+
+    def test_unpair_slot_no_existing(self, node_service, fake_repo, setup_store):
+        """SENSOR_NODE 슬롯에 노드가 없을 때 unpair_slot() 호출 시 예외 없이 no-op 처리된다."""
+        store_id = setup_store
+        aircon = make_aircon(store_id)
+        fake_repo.aircons[aircon.id] = aircon
+
+        # 예외 없이 정상 종료되어야 함
+        node_service.unpair_slot(aircon.id, "SENSOR_NODE")
+
+
+class TestNodeServiceListUnassigned:
+
+    def test_list_unassigned_returns_only_unassigned(self, node_service, fake_repo, setup_store):
+        """허브 소속 노드 3개 중 2개 미배정, 1개 배정 시 미배정 2개만 반환된다."""
+        store_id = setup_store
+        hub = make_hub(store_id=store_id)
+        fake_repo.hubs[hub.id] = hub
+        aircon = make_aircon(store_id)
+        fake_repo.aircons[aircon.id] = aircon
+
+        unassigned1 = make_node(hub.id, aircon_id=None, node_type="SENSOR_NODE", mac_address="AA:BB:CC:DD:EE:01")
+        unassigned2 = make_node(hub.id, aircon_id=None, node_type="IR_NODE", mac_address="AA:BB:CC:DD:EE:02")
+        paired = make_node(hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="AA:BB:CC:DD:EE:03")
+        fake_repo.nodes[unassigned1.id] = unassigned1
+        fake_repo.nodes[unassigned2.id] = unassigned2
+        fake_repo.nodes[paired.id] = paired
+
+        result = node_service.list_unassigned(store_id)
+
+        assert len(result) == 2
+        result_ids = {n.id for n in result}
+        assert unassigned1.id in result_ids
+        assert unassigned2.id in result_ids
+        assert paired.id not in result_ids
+
+
+# ---------------------------------------------------------------------------
+# HubService 추가 테스트
+# ---------------------------------------------------------------------------
+
+
+class TestHubServiceGetDetail:
+
+    def test_hub_get_detail_success(self, hub_service, fake_repo, setup_store):
+        """허브와 노드 2개가 있을 때 get_detail()이 HubWithNodes를 반환한다."""
+        store_id = setup_store
+        hub = make_hub(store_id=store_id)
+        fake_repo.hubs[hub.id] = hub
+        fake_repo._hub_mac_index[hub.mac_address] = hub.id
+
+        node1 = make_node(hub.id, node_type="SENSOR_NODE", mac_address="AA:BB:CC:DD:EE:01")
+        node2 = make_node(hub.id, node_type="IR_NODE", mac_address="AA:BB:CC:DD:EE:02")
+        fake_repo.nodes[node1.id] = node1
+        fake_repo.nodes[node2.id] = node2
+
+        result = hub_service.get_detail(store_id, hub.id)
+
+        assert result is not None
+        assert result.hub.id == hub.id
+        assert len(result.nodes) == 2
+        node_ids = {n.id for n in result.nodes}
+        assert node1.id in node_ids
+        assert node2.id in node_ids

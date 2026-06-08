@@ -1,0 +1,440 @@
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Optional
+from uuid import UUID, uuid4
+
+import pytest
+
+from app.core.domain.models.device import Aircon, Hub, Node
+from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
+from app.core.ports.device_repository import DeviceRepository
+from app.core.domain.services.aircon_service import AirconService
+from app.core.domain.services.node_service import NodeService
+from app.core.domain.services.hub_service import HubService
+from app.core.domain.services.device_registration_service import DeviceRegistrationService
+from app.core.domain.services.node_config_service import NodeConfigService
+
+
+# ---------------------------------------------------------------------------
+# FakeDeviceRepository
+# ---------------------------------------------------------------------------
+
+
+class FakeDeviceRepository(DeviceRepository):
+    def __init__(self):
+        self.hubs: dict[UUID, Hub] = {}
+        self.nodes: dict[UUID, Node] = {}
+        self.aircons: dict[UUID, Aircon] = {}
+        self.stores: set[UUID] = set()
+        self._hub_mac_index: dict[str, UUID] = {}
+
+    # -- Hub --
+
+    def upsert_hub(self, mac_address: str, name: str, firmware_version: str) -> Hub:
+        now = datetime.now(timezone.utc)
+        if mac_address in self._hub_mac_index:
+            hub_id = self._hub_mac_index[mac_address]
+            hub = self.hubs[hub_id]
+            hub = hub.model_copy(update={"last_seen_at": now, "updated_at": now})
+            self.hubs[hub_id] = hub
+            return hub
+        hub_id = uuid4()
+        hub = Hub(
+            id=hub_id,
+            store_id=None,
+            name=name,
+            mac_address=mac_address,
+            firmware_version=firmware_version,
+            last_seen_at=now,
+            created_at=now,
+            updated_at=now,
+        )
+        self.hubs[hub_id] = hub
+        self._hub_mac_index[mac_address] = hub_id
+        return hub
+
+    def upsert_node(self, hub_id: UUID, mac_address: str, node_type: str, firmware_version: str) -> Node:
+        now = datetime.now(timezone.utc)
+        # Check if node with this mac already exists
+        for node in self.nodes.values():
+            if node.mac_address == mac_address:
+                updated = node.model_copy(update={
+                    "hub_id": hub_id,
+                    "node_type": node_type,
+                    "firmware_version": firmware_version,
+                    "last_seen_at": now,
+                    "updated_at": now,
+                })
+                self.nodes[node.id] = updated
+                return updated
+        node_id = uuid4()
+        node = Node(
+            id=node_id,
+            aircon_id=None,
+            hub_id=hub_id,
+            mac_address=mac_address,
+            node_type=node_type,
+            firmware_version=firmware_version,
+            last_seen_at=now,
+            created_at=now,
+            updated_at=now,
+        )
+        self.nodes[node_id] = node
+        return node
+
+    def find_hub(self, store_id: UUID, hub_id: UUID) -> Optional[Hub]:
+        hub = self.hubs.get(hub_id)
+        if hub and hub.store_id == store_id:
+            return hub
+        return None
+
+    def find_hub_by_mac(self, mac_address: str) -> Optional[Hub]:
+        hub_id = self._hub_mac_index.get(mac_address)
+        if hub_id is None:
+            return None
+        return self.hubs.get(hub_id)
+
+    def find_hubs_by_store(self, store_id: UUID) -> list[Hub]:
+        return [h for h in self.hubs.values() if h.store_id == store_id]
+
+    def find_hub_with_nodes(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodes]:
+        hub = self.find_hub(store_id, hub_id)
+        if hub is None:
+            return None
+        nodes = [n for n in self.nodes.values() if n.hub_id == hub_id]
+        return HubWithNodes(hub=hub, nodes=nodes)
+
+    def update_hub_store(self, hub_id: UUID, store_id: Optional[UUID]) -> None:
+        hub = self.hubs.get(hub_id)
+        if hub:
+            self.hubs[hub_id] = hub.model_copy(update={"store_id": store_id, "updated_at": datetime.now(timezone.utc)})
+
+    def update_hub_name(self, hub_id: UUID, name: str) -> None:
+        hub = self.hubs.get(hub_id)
+        if hub:
+            self.hubs[hub_id] = hub.model_copy(update={"name": name, "updated_at": datetime.now(timezone.utc)})
+
+    def find_unregistered_hubs(self) -> list[Hub]:
+        return [h for h in self.hubs.values() if h.store_id is None]
+
+    def clear_nodes_aircon_by_hub(self, hub_id: UUID) -> int:
+        count = 0
+        for node_id, node in self.nodes.items():
+            if node.hub_id == hub_id and node.aircon_id is not None:
+                self.nodes[node_id] = node.model_copy(update={"aircon_id": None, "updated_at": datetime.now(timezone.utc)})
+                count += 1
+        return count
+
+    # -- Aircon --
+
+    def insert_aircon(self, store_id: UUID, name: str, brand: str, protocol: str, rated_kw: Decimal, model: Optional[str] = None, install_location: Optional[str] = None) -> Aircon:
+        now = datetime.now(timezone.utc)
+        aircon_id = uuid4()
+        aircon = Aircon(
+            id=aircon_id,
+            store_id=store_id,
+            name=name,
+            brand=brand,
+            protocol=protocol,
+            rated_kw=rated_kw,
+            model=model,
+            install_location=install_location,
+            status="ACTIVE",
+            created_at=now,
+            updated_at=now,
+        )
+        self.aircons[aircon_id] = aircon
+        return aircon
+
+    def delete_aircon(self, aircon_id: UUID) -> bool:
+        return self.aircons.pop(aircon_id, None) is not None
+
+    def find_aircon(self, store_id: UUID, aircon_id: UUID) -> Optional[Aircon]:
+        aircon = self.aircons.get(aircon_id)
+        if aircon and aircon.store_id == store_id:
+            return aircon
+        return None
+
+    def find_aircon_by_id(self, aircon_id: UUID) -> Optional[Aircon]:
+        return self.aircons.get(aircon_id)
+
+    def find_aircons_with_nodes(self, store_id: UUID) -> list[AirconWithNodes]:
+        result = []
+        for aircon in self.aircons.values():
+            if aircon.store_id != store_id:
+                continue
+            sensor_node = None
+            ir_node = None
+            for node in self.nodes.values():
+                if node.aircon_id == aircon.id:
+                    if node.node_type == "SENSOR_NODE":
+                        sensor_node = node
+                    elif node.node_type == "IR_NODE":
+                        ir_node = node
+            result.append(AirconWithNodes(aircon=aircon, sensor_node=sensor_node, ir_node=ir_node))
+        return result
+
+    def find_aircon_with_nodes(self, store_id: UUID, aircon_id: UUID) -> Optional[AirconWithNodes]:
+        aircon = self.find_aircon(store_id, aircon_id)
+        if aircon is None:
+            return None
+        sensor_node = None
+        ir_node = None
+        for node in self.nodes.values():
+            if node.aircon_id == aircon.id:
+                if node.node_type == "SENSOR_NODE":
+                    sensor_node = node
+                elif node.node_type == "IR_NODE":
+                    ir_node = node
+        return AirconWithNodes(aircon=aircon, sensor_node=sensor_node, ir_node=ir_node)
+
+    # -- Node --
+
+    def find_node(self, node_id: UUID) -> Optional[Node]:
+        return self.nodes.get(node_id)
+
+    def find_node_by_aircon_and_type(self, aircon_id: UUID, node_type: str) -> Optional[Node]:
+        for node in self.nodes.values():
+            if node.aircon_id == aircon_id and node.node_type == node_type:
+                return node
+        return None
+
+    def update_node_aircon(self, node_id: UUID, aircon_id: Optional[UUID]) -> None:
+        node = self.nodes.get(node_id)
+        if node:
+            self.nodes[node_id] = node.model_copy(update={"aircon_id": aircon_id, "updated_at": datetime.now(timezone.utc)})
+
+    def clear_nodes_by_aircon(self, aircon_id: UUID) -> int:
+        count = 0
+        for node_id, node in self.nodes.items():
+            if node.aircon_id == aircon_id:
+                self.nodes[node_id] = node.model_copy(update={"aircon_id": None, "updated_at": datetime.now(timezone.utc)})
+                count += 1
+        return count
+
+    def find_unassigned_nodes(self, store_id: UUID) -> list[Node]:
+        store_hub_ids = {h.id for h in self.hubs.values() if h.store_id == store_id}
+        return [n for n in self.nodes.values() if n.aircon_id is None and n.hub_id in store_hub_ids]
+
+    # -- Store --
+
+    def store_exists(self, store_id: UUID) -> bool:
+        return store_id in self.stores
+
+
+# ---------------------------------------------------------------------------
+# Factory functions
+# ---------------------------------------------------------------------------
+
+
+def make_hub(store_id=None, mac_address="AA:BB:CC:DD:EE:00", name="테스트 허브", **overrides) -> Hub:
+    now = datetime.now(timezone.utc)
+    fields = {
+        "id": uuid4(),
+        "store_id": store_id,
+        "mac_address": mac_address,
+        "name": name,
+        "firmware_version": "1.0.0",
+        "last_seen_at": now,
+        "created_at": now,
+        "updated_at": now,
+    }
+    fields.update(overrides)
+    return Hub(**fields)
+
+
+def make_node(hub_id, aircon_id=None, node_type="SENSOR_NODE", mac_address="AA:BB:CC:DD:EE:01", **overrides) -> Node:
+    now = datetime.now(timezone.utc)
+    fields = {
+        "id": uuid4(),
+        "hub_id": hub_id,
+        "aircon_id": aircon_id,
+        "node_type": node_type,
+        "mac_address": mac_address,
+        "firmware_version": "1.0.0",
+        "last_seen_at": now,
+        "created_at": now,
+        "updated_at": now,
+    }
+    fields.update(overrides)
+    return Node(**fields)
+
+
+def make_aircon(store_id, name="홀 에어컨", brand="WINIA", protocol="TCL112AC", rated_kw=Decimal("2.5"), **overrides) -> Aircon:
+    now = datetime.now(timezone.utc)
+    fields = {
+        "id": uuid4(),
+        "store_id": store_id,
+        "name": name,
+        "brand": brand,
+        "protocol": protocol,
+        "rated_kw": rated_kw,
+        "status": "ACTIVE",
+        "created_at": now,
+        "updated_at": now,
+    }
+    fields.update(overrides)
+    return Aircon(**fields)
+
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def fake_repo() -> FakeDeviceRepository:
+    return FakeDeviceRepository()
+
+
+@pytest.fixture
+def aircon_service(fake_repo) -> AirconService:
+    return AirconService(repo=fake_repo)
+
+
+@pytest.fixture
+def node_service(fake_repo) -> NodeService:
+    return NodeService(repo=fake_repo)
+
+
+@pytest.fixture
+def hub_service(fake_repo) -> HubService:
+    return HubService(repo=fake_repo)
+
+
+@pytest.fixture
+def device_registration_service(fake_repo) -> DeviceRegistrationService:
+    return DeviceRegistrationService(repo=fake_repo)
+
+
+@pytest.fixture
+def node_config_service() -> NodeConfigService:
+    return NodeConfigService()
+
+
+# ---------------------------------------------------------------------------
+# FakeCommandService
+# ---------------------------------------------------------------------------
+
+
+from app.core.ports.models.device import Command, CommandEnvelope
+
+
+class FakeCommandService:
+    def __init__(self):
+        self.sent_commands: list[CommandEnvelope] = []
+        self._next_cmd_id = 1
+
+    def send_command(self, hub_id: str, commands: list[Command]) -> int:
+        cmd_id = self._next_cmd_id
+        self._next_cmd_id += 1
+        for cmd in commands:
+            cmd.cmd_id = cmd_id
+        self.sent_commands.append(CommandEnvelope(hub_id=hub_id, commands=commands))
+        return cmd_id
+
+
+# ---------------------------------------------------------------------------
+# Fixtures — new usecases
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def fake_command_service():
+    return FakeCommandService()
+
+
+@pytest.fixture
+def delete_aircon_usecase(node_service, aircon_service):
+    from app.core.application.dashboard import DeleteAirconUsecase
+    return DeleteAirconUsecase(node_service, aircon_service)
+
+
+@pytest.fixture
+def pair_nodes_with_aircon_usecase(node_service):
+    from app.core.application.dashboard import PairNodesWithAirconUsecase
+    return PairNodesWithAirconUsecase(node_service)
+
+
+@pytest.fixture
+def create_aircon_usecase(aircon_service):
+    from app.core.application.dashboard import CreateAirconUsecase
+    return CreateAirconUsecase(aircon_service)
+
+
+@pytest.fixture
+def list_aircons_with_nodes_usecase(aircon_service):
+    from app.core.application.dashboard import ListAirconsWithNodesUsecase
+    return ListAirconsWithNodesUsecase(aircon_service)
+
+
+@pytest.fixture
+def get_aircon_detail_usecase(aircon_service):
+    from app.core.application.dashboard import GetAirconDetailUsecase
+    return GetAirconDetailUsecase(aircon_service)
+
+
+@pytest.fixture
+def unpair_node_from_aircon_usecase(node_service):
+    from app.core.application.dashboard import UnpairNodeFromAirconUsecase
+    return UnpairNodeFromAirconUsecase(node_service)
+
+
+@pytest.fixture
+def list_hubs_usecase(hub_service):
+    from app.core.application.dashboard import ListHubsUsecase
+    return ListHubsUsecase(hub_service)
+
+
+@pytest.fixture
+def register_hub_usecase(hub_service):
+    from app.core.application.dashboard import RegisterHubUsecase
+    return RegisterHubUsecase(hub_service)
+
+
+@pytest.fixture
+def get_hub_detail_usecase(hub_service):
+    from app.core.application.dashboard import GetHubDetailUsecase
+    return GetHubDetailUsecase(hub_service)
+
+
+@pytest.fixture
+def unregister_hub_usecase(hub_service):
+    from app.core.application.dashboard import UnregisterHubUsecase
+    return UnregisterHubUsecase(hub_service)
+
+
+@pytest.fixture
+def list_unassigned_nodes_usecase(node_service):
+    from app.core.application.dashboard import ListUnassignedNodesUsecase
+    return ListUnassignedNodesUsecase(node_service)
+
+
+@pytest.fixture
+def list_unregistered_hubs_usecase(hub_service):
+    from app.core.application.dashboard import ListUnregisteredHubsUsecase
+    return ListUnregisteredHubsUsecase(hub_service)
+
+
+@pytest.fixture
+def set_protocol_usecase(node_config_service, fake_command_service):
+    from app.core.application.device import SetProtocolUsecase
+    return SetProtocolUsecase(node_config_service, fake_command_service)
+
+
+@pytest.fixture
+def set_interval_usecase(node_config_service, fake_command_service):
+    from app.core.application.device import SetIntervalUsecase
+    return SetIntervalUsecase(node_config_service, fake_command_service)
+
+
+@pytest.fixture
+def reset_node_usecase(node_config_service, fake_command_service):
+    from app.core.application.device import ResetNodeUsecase
+    return ResetNodeUsecase(node_config_service, fake_command_service)
+
+
+@pytest.fixture
+def reset_hub_usecase(node_config_service, fake_command_service):
+    from app.core.application.device import ResetHubUsecase
+    return ResetHubUsecase(node_config_service, fake_command_service)

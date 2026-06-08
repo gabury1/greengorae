@@ -1,6 +1,7 @@
 from typing import Optional
+from decimal import Decimal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ManualControlRequest(BaseModel):
@@ -10,3 +11,21 @@ class ManualControlRequest(BaseModel):
     mode: Optional[str] = None
     fan: Optional[str] = None
     swing: Optional[str] = None
+
+
+class CreateAirconRequest(BaseModel):
+    name: str
+    brand: str
+    protocol: str
+    rated_kw: Decimal = Field(gt=0)
+    model: Optional[str] = None
+    install_location: Optional[str] = None
+
+
+class PairNodesRequest(BaseModel):
+    nodes: list[dict]  # [{node_type: str, node_id: str(UUID)}]
+
+
+class RegisterHubRequest(BaseModel):
+    mac_address: str
+    name: str
