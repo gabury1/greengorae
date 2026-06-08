@@ -1,7 +1,7 @@
 """make hubs.store_id and nodes.aircon_id nullable for device registration flow
 
 Revision ID: 20260608_0001
-Revises: 20260606_0003
+Revises: 20260607_0004
 Create Date: 2026-06-08
 
 hubs.store_id nullable: hub connects via MQTT before store assignment.
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 
 
 revision: str = "20260608_0001"
-down_revision: Union[str, None] = "20260606_0003"
+down_revision: Union[str, None] = "20260607_0004"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
