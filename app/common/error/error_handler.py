@@ -12,6 +12,18 @@ from app.common.error.app_exception import AppException
 logger = logging.getLogger(__name__)
 
 
+def _error_body(status: int, code: str, message: str, path: str) -> dict:
+    """에러 응답 envelope. code는 FE 분기용 머신리더블 식별자."""
+    return {
+        "status": status,
+        "code": code,
+        "error": HTTPStatus(status).phrase,
+        "timestamp": datetime.now().isoformat(),
+        "message": message,
+        "path": path,
+    }
+
+
 def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(AppException)
@@ -22,39 +34,36 @@ def register_error_handlers(app: FastAPI) -> None:
         )
         return JSONResponse(
             status_code=exc.error_code.http_status,
-            content={
-                "status": int(exc.error_code.http_status),
-                "error": exc.error_code.http_status.phrase,
-                "timestamp": datetime.now().isoformat(),
-                "message": exc.error_code.message,
-                "path": request.url.path,
-            },
+            content=_error_body(
+                status=int(exc.error_code.http_status),
+                code=exc.error_code.name,
+                message=exc.error_code.message,
+                path=request.url.path,
+            ),
         )
 
     @app.exception_handler(HTTPException)
     async def handle_http_exception(request: Request, exc: HTTPException) -> JSONResponse:
         return JSONResponse(
             status_code=exc.status_code,
-            content={
-                "status": exc.status_code,
-                "error": HTTPStatus(exc.status_code).phrase,
-                "timestamp": datetime.now().isoformat(),
-                "message": exc.detail,
-                "path": request.url.path,
-            },
+            content=_error_body(
+                status=exc.status_code,
+                code=HTTPStatus(exc.status_code).name,
+                message=exc.detail,
+                path=request.url.path,
+            ),
         )
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         return JSONResponse(
             status_code=422,
-            content={
-                "status": 422,
-                "error": HTTPStatus.UNPROCESSABLE_ENTITY.phrase,
-                "timestamp": datetime.now().isoformat(),
-                "message": str(exc),
-                "path": request.url.path,
-            },
+            content=_error_body(
+                status=422,
+                code="VALIDATION_ERROR",
+                message=str(exc),
+                path=request.url.path,
+            ),
         )
 
     @app.exception_handler(Exception)
@@ -65,11 +74,10 @@ def register_error_handlers(app: FastAPI) -> None:
         )
         return JSONResponse(
             status_code=500,
-            content={
-                "status": 500,
-                "error": HTTPStatus.INTERNAL_SERVER_ERROR.phrase,
-                "timestamp": datetime.now().isoformat(),
-                "message": "내부 서버 오류가 발생했습니다",
-                "path": request.url.path,
-            },
+            content=_error_body(
+                status=500,
+                code="INTERNAL_ERROR",
+                message="내부 서버 오류가 발생했습니다",
+                path=request.url.path,
+            ),
         )
