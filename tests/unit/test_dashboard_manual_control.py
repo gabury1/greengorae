@@ -64,6 +64,8 @@ async def test_manual_control_records_request_and_publishes_existing_ir_send_com
             aircon_id="aircon-1",
             hub_id="hub-1",
             ir_node_id="node-1",
+            hub_mac="hub-mac-1",
+            ir_node_mac="node-mac-1",
         )
     )
     command_service = FakeCommandService()
@@ -93,9 +95,9 @@ async def test_manual_control_records_request_and_publishes_existing_ir_send_com
     ]
     assert len(command_service.envelopes) == 1
     envelope = command_service.envelopes[0]
-    assert envelope.hub_id == "hub-1"
+    assert envelope.hub_id == "hub-mac-1"
     assert len(envelope.commands) == 1
-    assert envelope.commands[0].target == "node-1"
+    assert envelope.commands[0].target == "node-mac-1"
     assert envelope.commands[0].type == "IR_SEND"
     assert envelope.commands[0].cmd_id == 41
     assert envelope.commands[0].payload == {
@@ -109,12 +111,39 @@ async def test_manual_control_records_request_and_publishes_existing_ir_send_com
 
 
 @pytest.mark.asyncio
+async def test_manual_control_publishes_mac_not_uuid():
+    """MQTT 계층은 MAC 기반이다 — 허브는 tempio/{자기 MAC}/commands를 구독하므로
+    UUID로 발행하면 실허브/모커가 명령을 영원히 받지 못한다."""
+    repo = FakeDashboardManualControlRepository(
+        DashboardManualControlTarget(
+            aircon_id="aircon-1",
+            hub_id="hub-uuid-1",
+            ir_node_id="node-uuid-1",
+            hub_mac="AA:BB:CC:DD:EE:01",
+            ir_node_mac="AA:BB:CC:DD:EE:12",
+        )
+    )
+    command_service = FakeCommandService()
+    usecase = ManualControlUsecase(repo, command_service)
+    admin = DashboardAdminSession(member_id="member-1", email="admin@example.com")
+    request = ManualControlRequest(aircon_id="aircon-1", power="ON", mode="COOL")
+
+    await usecase.execute("store-1", request, admin)
+
+    envelope = command_service.envelopes[0]
+    assert envelope.hub_id == "AA:BB:CC:DD:EE:01"  # MQTT topic = MAC
+    assert envelope.commands[0].target == "AA:BB:CC:DD:EE:12"  # BLE target = MAC
+
+
+@pytest.mark.asyncio
 async def test_manual_control_keeps_db_records_and_returns_failed_when_publish_fails():
     repo = FakeDashboardManualControlRepository(
         DashboardManualControlTarget(
             aircon_id="aircon-1",
             hub_id="hub-1",
             ir_node_id="node-1",
+            hub_mac="hub-mac-1",
+            ir_node_mac="node-mac-1",
         )
     )
     usecase = ManualControlUsecase(repo, FakeCommandService(should_fail=True))
@@ -136,6 +165,8 @@ async def test_manual_control_rejects_invalid_payload_with_dashboard_400_error()
             aircon_id="aircon-1",
             hub_id="hub-1",
             ir_node_id="node-1",
+            hub_mac="hub-mac-1",
+            ir_node_mac="node-mac-1",
         )
     )
     usecase = ManualControlUsecase(repo, FakeCommandService())
@@ -164,6 +195,8 @@ async def test_manual_control_rejects_invalid_fan_or_swing_values(control_reques
             aircon_id="aircon-1",
             hub_id="hub-1",
             ir_node_id="node-1",
+            hub_mac="hub-mac-1",
+            ir_node_mac="node-mac-1",
         )
     )
     usecase = ManualControlUsecase(repo, FakeCommandService())

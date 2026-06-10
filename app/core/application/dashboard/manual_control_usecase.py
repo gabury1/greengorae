@@ -32,14 +32,15 @@ class ManualControlUsecase:
             payload,
         )
 
+        # MQTT 계층은 MAC 기반 — UUID로 발행하면 허브가 못 받는다
         command = Command(
-            target=target.ir_node_id,
+            target=target.ir_node_mac,
             type="IR_SEND",
             payload=payload,
         )
 
         try:
-            await self.command_service.send_command(target.hub_id, [command])
+            await self.command_service.send_command(target.hub_mac, [command])
         except Exception as exc:
             self.repo.mark_dashboard_device_command_failed(records.command_id, str(exc))
             return DashboardManualControlResult(

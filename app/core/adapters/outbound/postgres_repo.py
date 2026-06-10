@@ -73,6 +73,27 @@ class PostgresRepository(SensorRepository):
                 from app.common.error import AppException, InfraErrorCode
                 raise AppException(InfraErrorCode.DB_NOT_READY)
 
+    def save_sensor_reading(self, node_id, temperature, humidity, extra, measured_at) -> None:
+        import json as _json
+
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    insert into sensor_readings (id, node_id, temperature, humidity, extra, measured_at)
+                    values (:id, :node_id, :temperature, :humidity, cast(:extra as jsonb), :measured_at)
+                    """
+                ),
+                {
+                    "id": str(uuid7()),
+                    "node_id": str(node_id),
+                    "temperature": temperature,
+                    "humidity": humidity,
+                    "extra": _json.dumps(extra) if extra is not None else None,
+                    "measured_at": self._to_utc(measured_at) or datetime.now(timezone.utc),
+                },
+            )
+
     def save_report(self, report: SensorReport) -> None:
         timestamp = self._to_utc(report.timestamp)
         with self.engine.begin() as conn:
@@ -164,6 +185,12 @@ class PostgresRepository(SensorRepository):
             ).mappings().all()
         return {row["node_id"]: self._report_record(row) for row in rows}
 
+    def get_max_cmd_id(self) -> int:
+        with self.engine.connect() as conn:
+            return conn.execute(
+                text("select coalesce(max(cmd_id), 0) from runtime.command_logs")
+            ).scalar_one()
+
     def save_command_log(self, log: CommandLog) -> None:
         with self.engine.begin() as conn:
             conn.execute(
@@ -216,7 +243,7 @@ class PostgresRepository(SensorRepository):
                     set status = :status,
                         acked_at = case when :status = 'ACKED' then now() else acked_at end,
                         error_message = coalesce(:error_message, error_message)
-                    where hub_id = :hub_id
+                    where hub_id = (select id from hubs where mac_address = :hub_id)
                       and payload->>'mqtt_cmd_id' = :cmd_id
                       and status in ('PENDING', 'SENT')
                     """
@@ -658,7 +685,9 @@ class PostgresRepository(SensorRepository):
                     select
                         a.id::text as aircon_id,
                         h.id::text as hub_id,
-                        n.id::text as ir_node_id
+                        n.id::text as ir_node_id,
+                        h.mac_address as hub_mac,
+                        n.mac_address as ir_node_mac
                     from aircons a
                     join nodes n on n.aircon_id = a.id
                     join hubs h on h.id = n.hub_id
@@ -685,6 +714,8 @@ class PostgresRepository(SensorRepository):
             aircon_id=row["aircon_id"],
             hub_id=row["hub_id"],
             ir_node_id=row["ir_node_id"],
+            hub_mac=row["hub_mac"],
+            ir_node_mac=row["ir_node_mac"],
         )
 
     def create_dashboard_manual_control_records(

@@ -55,6 +55,19 @@ services:
       postgres:
         condition: service_healthy
 
+  # 펌웨어 모커 — 실허브 없이 MQTT 파이프라인 E2E 검증용.
+  # 기본으로는 안 뜨고, `docker compose --profile mock up -d`일 때만 기동한다.
+  mock-hub:
+    build:
+      context: .
+    container_name: tempio-mock-hub
+    restart: unless-stopped
+    command: ["uv", "run", "--no-sync", "python", "scripts/mock_hub.py", "--broker-host", "mosquitto", "--interval", "${MOCK_HUB_INTERVAL:-30}"]
+    profiles: ["mock"]
+    depends_on:
+      mosquitto:
+        condition: service_started
+
 volumes:
   mosquitto-data:
   postgres-data:

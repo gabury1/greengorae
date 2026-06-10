@@ -137,6 +137,66 @@ def test_find_aircons_with_nodes_returns_paired_nodes(engine):
     assert result[0].sensor_node.id == SENSOR_NODE_ID
 
 
+def test_manual_control_target_carries_macs(engine):
+    """타깃은 FK용 UUID와 MQTT용 MAC을 모두 가진다 — MAC 누락 시 발행 불가."""
+    from app.core.adapters.outbound.postgres_repo import PostgresRepository
+
+    repo = DeviceRepositoryImpl(engine)
+    aircon_id = _create_aircon(repo)
+    ir_node_id = uuid4()
+    ir_mac = f"IT:IR:{str(ir_node_id)[-6:]}"
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into nodes (id, aircon_id, hub_id, mac_address, node_type, firmware_version, status)
+                values (:id, :aircon_id, :hub_id, :mac, 'IR_NODE', '1.0.0', 'ONLINE')
+                """
+            ),
+            {"id": str(ir_node_id), "aircon_id": str(aircon_id), "hub_id": str(HUB_ID), "mac": ir_mac},
+        )
+
+    target = PostgresRepository(DB_URL).get_dashboard_manual_control_target(str(STORE_ID), str(aircon_id))
+
+    with engine.begin() as conn:  # cleanup용 IR 노드 제거
+        conn.execute(text("delete from nodes where id = :id"), {"id": str(ir_node_id)})
+    assert target is not None
+    assert target.hub_mac == f"IT:{str(HUB_ID)[-8:]}"
+    assert target.ir_node_mac == ir_mac
+    assert target.hub_id != target.hub_mac  # UUID와 MAC은 별개 필드
+
+
+def test_update_device_command_ack_matches_by_hub_mac(engine):
+    """MQTT ACK는 허브 MAC으로 도착한다 — device_commands.hub_id(UUID)와
+    직접 비교하면 영원히 매칭되지 않는다. MAC→UUID 변환 매칭 검증."""
+    from app.core.adapters.outbound.postgres_repo import PostgresRepository
+
+    repo = DeviceRepositoryImpl(engine)
+    aircon_id = _create_aircon(repo)
+    command_id = uuid4()
+    hub_mac = f"IT:{str(HUB_ID)[-8:]}"
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into device_commands (id, aircon_id, hub_id, member_id, command_type, payload, source, status, sent_at)
+                values (:id, :aircon_id, :hub_id, :member_id, 'IR_SEND',
+                        '{"power": "ON", "mqtt_cmd_id": "77"}', 'MANUAL', 'SENT', now())
+                """
+            ),
+            {"id": str(command_id), "aircon_id": str(aircon_id), "hub_id": str(HUB_ID), "member_id": str(MEMBER_ID)},
+        )
+
+    pg_repo = PostgresRepository(DB_URL)
+    pg_repo.update_device_command_ack(hub_mac, 77, True)
+
+    with engine.connect() as conn:
+        status = conn.execute(
+            text("select status from device_commands where id = :id"), {"id": str(command_id)}
+        ).scalar_one()
+    assert status == "ACKED"
+
+
 def test_delete_aircon_with_command_history(engine):
     """버그 #2: 명령 이력이 있는 에어컨 hard delete 시 FK 위반으로 500.
 

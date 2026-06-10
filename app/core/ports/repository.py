@@ -24,6 +24,11 @@ class SensorRepository(ABC):
     def save_report(self, report: SensorReport) -> None: ...
 
     @abstractmethod
+    def save_sensor_reading(self, node_id, temperature, humidity, extra, measured_at) -> None:
+        """public.sensor_readings에 도메인 시계열을 기록한다 (대시보드/알고리즘 조회용)."""
+        ...
+
+    @abstractmethod
     def get_reports(self, limit: int = 100) -> list[SensorReportRecord]: ...
 
     @abstractmethod
@@ -34,6 +39,11 @@ class SensorRepository(ABC):
 
     @abstractmethod
     def save_command_log(self, log: CommandLog) -> None: ...
+
+    @abstractmethod
+    def get_max_cmd_id(self) -> int:
+        """runtime.command_logs의 마지막 cmd_id (재시작 시 채번 이어가기용)."""
+        ...
 
     @abstractmethod
     def update_command_ack(self, hub_id: str, cmd_id: int, success: bool) -> None: ...

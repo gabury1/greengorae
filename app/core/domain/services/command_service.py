@@ -15,12 +15,21 @@ class CommandService:
     def __init__(self, repo: SensorRepository, publisher: CommandPublisher):
         self.repo = repo
         self.publisher = publisher
-        self._cmd_id_counter = 0
+        self._cmd_id_counter: int | None = None  # lazy — 첫 채번 때 DB max에서 이어간다
         self._cmd_id_lock = threading.Lock()
 
     def _next_cmd_id(self) -> int:
-        """1~65535 순환 채번 (thread-safe)."""
+        """1~65535 순환 채번 (thread-safe).
+
+        메모리 전용 카운터는 재시작 시 1부터 다시 시작해 runtime.command_logs의
+        pending 부분 UNIQUE (hub_id, cmd_id)와 충돌한다 → DB max에서 이어간다.
+        """
         with self._cmd_id_lock:
+            if self._cmd_id_counter is None:
+                try:
+                    self._cmd_id_counter = int(self.repo.get_max_cmd_id() or 0)
+                except Exception:
+                    self._cmd_id_counter = 0
             self._cmd_id_counter = (self._cmd_id_counter % 65535) + 1
             return self._cmd_id_counter
 
