@@ -3,6 +3,7 @@ import json
 import aiomqtt
 
 from app.common.constants import MQTT_TOPIC_COMMANDS_TEMPLATE
+from app.common.mac import topic_hub_id
 from app.core.ports.models import CommandEnvelope
 from app.core.ports.message_broker import CommandPublisher
 
@@ -29,7 +30,8 @@ class MqttPublisher(CommandPublisher):
         if not self._client:
             from app.common.error import AppException, InfraErrorCode
             raise AppException(InfraErrorCode.MQTT_NOT_CONNECTED)
-        topic = MQTT_TOPIC_COMMANDS_TEMPLATE.format(hub_id=envelope.hub_id)
+        # envelope.hub_id는 canonical MAC → 펌웨어 토픽 형식(콜론 없는 소문자)으로 변환
+        topic = MQTT_TOPIC_COMMANDS_TEMPLATE.format(hub_id=topic_hub_id(envelope.hub_id))
         payload = json.dumps(
             {"commands": [cmd.model_dump() for cmd in envelope.commands]}
         )

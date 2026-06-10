@@ -1,6 +1,13 @@
 from pydantic import BaseModel
 from datetime import datetime, timezone
-from typing import Optional
+from typing import ClassVar, Optional
+
+
+# 실펌웨어(ble_data.cpp)가 소문자로 전송하는 node_type → DB CHECK 제약 대문자로 정규화
+_NODE_TYPE_MAP: dict[str, str] = {
+    "sensor": "SENSOR_NODE",
+    "ir": "IR_NODE",
+}
 
 
 class SensorReport(BaseModel):
@@ -19,10 +26,13 @@ class SensorReport(BaseModel):
 
     @classmethod
     def from_mqtt_payload(cls, hub_id: str, data: dict) -> "SensorReport":
+        filtered = {k: v for k, v in data.items() if k in cls.model_fields and k not in ("hub_id", "timestamp")}
+        if "node_type" in filtered:
+            filtered["node_type"] = _NODE_TYPE_MAP.get(filtered["node_type"], filtered["node_type"])
         return cls(
             hub_id=hub_id,
             timestamp=datetime.now(timezone.utc),
-            **{k: v for k, v in data.items() if k in cls.model_fields and k not in ("hub_id", "timestamp")},
+            **filtered,
         )
 
 

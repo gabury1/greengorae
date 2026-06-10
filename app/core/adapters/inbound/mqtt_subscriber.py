@@ -6,6 +6,7 @@ from typing import Callable
 import aiomqtt
 
 from app.common.constants import MQTT_TOPIC_REPORT_PATTERN
+from app.common.mac import canonical_mac
 from app.core.ports.models import SensorReport
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,9 @@ class MqttSubscriber:
                             parts = str(message.topic).split("/")
                             if len(parts) != 3:
                                 continue
-                            hub_id = parts[1]
+                            # 펌웨어는 토픽에 콜론 없는 소문자 hub_id를 사용 (hub_id.cpp)
+                            # → canonical MAC으로 정규화
+                            hub_id = canonical_mac(parts[1])
 
                             data: dict = json.loads(
                                 message.payload.decode()
@@ -56,10 +59,14 @@ class MqttSubscriber:
                                         self._ack_callback,
                                         hub_id,
                                         data.get("cmd_id", 0),
-                                        bool(data.get("success", 0)),
+                                        bool(data.get("success", False)),
                                     )
                                 continue
 
+                            # 펌웨어는 payload의 node_id를 소문자+콜론으로 전송 (ble_data.cpp)
+                            # → canonical MAC으로 정규화 후 from_mqtt_payload 호출
+                            if "node_id" in data:
+                                data = {**data, "node_id": canonical_mac(data["node_id"])}
                             report = SensorReport.from_mqtt_payload(hub_id, data)
 
                             if self._callback:
