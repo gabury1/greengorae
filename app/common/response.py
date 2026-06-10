@@ -1,18 +1,15 @@
 from typing import Any
 
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
-
-
-def _serialize(obj: Any) -> Any:
-    if isinstance(obj, BaseModel):
-        return obj.model_dump()
-    if isinstance(obj, list):
-        return [_serialize(item) for item in obj]
-    if isinstance(obj, dict):
-        return {k: _serialize(v) for k, v in obj.items()}
-    return obj
 
 
 def success(data: Any = None) -> JSONResponse:
-    return JSONResponse({"status": 200, "data": _serialize(data), "message": None})
+    """성공 응답 envelope.
+
+    jsonable_encoder가 Pydantic 모델·dict·list를 재귀 순회하며
+    UUID/datetime/Decimal 같은 비-JSON 타입을 문자열/숫자로 변환한다.
+    (model_dump()만으로는 모델 필드의 UUID가 파이썬 객체로 남아
+    JSONResponse 렌더링에서 TypeError → HTTP 500이 났다.)
+    """
+    return JSONResponse({"status": 200, "data": jsonable_encoder(data), "message": None})
