@@ -35,8 +35,6 @@ def fk(column: str, target: str, name: str) -> sa.ForeignKeyConstraint:
 
 
 def upgrade() -> None:
-    op.execute("CREATE EXTENSION IF NOT EXISTS timescaledb")
-
     op.create_table(
         "members",
         sa.Column("id", uuid_col(), nullable=False),
@@ -278,14 +276,10 @@ def upgrade() -> None:
         ["region", sa.text("measured_at desc")],
     )
 
-    for table_name, time_column in (
-        ("sensor_readings", "measured_at"),
-        ("device_status_logs", "recorded_at"),
-        ("weather_readings", "measured_at"),
-    ):
-        op.execute(
-            f"SELECT create_hypertable('{table_name}', '{time_column}', if_not_exists => TRUE)"
-        )
+    # 시계열 테이블(sensor_readings, device_status_logs, weather_readings)은
+    # 일반 테이블 + (time, id) 복합 PK + 시간 내림차순 인덱스로 운영한다.
+    # TimescaleDB hypertable은 Supabase deprecation(PG17 미지원)으로 제거했고,
+    # 데이터가 커지면 pg_partman 네이티브 파티셔닝으로 전환한다.
 
     op.create_table(
         "control_policies",

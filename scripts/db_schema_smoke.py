@@ -30,12 +30,6 @@ EXPECTED_TABLES = {
     "device_commands",
 }
 
-EXPECTED_HYPERTABLES = {
-    "sensor_readings",
-    "device_status_logs",
-    "weather_readings",
-}
-
 EXPECTED_RUNTIME_TABLES = {
     "sensor_reports",
     "command_logs",
@@ -176,19 +170,6 @@ def main() -> None:
                     f"{table_name}.{column_name} nullable mismatch: "
                     f"expected {expected_nullable}, got {actual_nullable}"
                 )
-
-        hypertables = set(
-            connection.execute(
-                text(
-                    """
-                    select hypertable_name
-                    from timescaledb_information.hypertables
-                    where hypertable_schema = 'public'
-                    """
-                )
-            ).scalars()
-        )
-        assert_empty("missing hypertables", EXPECTED_HYPERTABLES - hypertables)
 
         non_no_action_fks = connection.execute(
             text(
