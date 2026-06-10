@@ -10,7 +10,7 @@ from app.core.adapters.outbound.device_repo import DeviceRepositoryImpl
 from app.core.adapters.outbound.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.postgres_dashboard_admin_repository import PostgresDashboardAdminRepository
 from app.core.adapters.outbound.postgres_repo import PostgresRepository
-from app.core.adapters.outbound.supabase_dashboard_token_verifier import SupabaseDashboardTokenVerifier
+from app.core.adapters.outbound.not_configured_dashboard_token_verifier import NotConfiguredDashboardTokenVerifier
 from app.core.application import (
     CreateMobileFeedbackUsecase,
     DevAuthTokenUsecase,
@@ -133,12 +133,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     access_token_ttl = timedelta(minutes=settings.access_token_ttl_minutes)
     refresh_token_ttl = timedelta(days=settings.refresh_token_ttl_days)
     join_store_token_ttl = timedelta(minutes=settings.join_store_token_ttl_minutes)
-    dashboard_token_verifier = SupabaseDashboardTokenVerifier(
-        settings.supabase_project_url,
-        settings.supabase_anon_key,
-        settings.supabase_jwt_issuer,
-        settings.supabase_jwt_audience,
-    )
+    dashboard_token_verifier = NotConfiguredDashboardTokenVerifier()
     dashboard_admin_repository = PostgresDashboardAdminRepository(repo.engine)
 
     subscriber.on_report(report_service.process_report)

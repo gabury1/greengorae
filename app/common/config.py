@@ -14,10 +14,6 @@ class Settings(BaseSettings):
     enable_dev_auth_token: bool = False
     enable_dev_dashboard_auth: bool = False
     invite_code_hash_secret: str = ""
-    supabase_project_url: str = ""
-    supabase_anon_key: str = ""
-    supabase_jwt_issuer: str = ""
-    supabase_jwt_audience: str = "authenticated"
 
     class Config:
         env_prefix = "TEMPIO_"
