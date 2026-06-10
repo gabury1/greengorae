@@ -1,5 +1,6 @@
 from typing import Optional
 from decimal import Decimal
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -22,8 +23,13 @@ class CreateAirconRequest(BaseModel):
     install_location: Optional[str] = None
 
 
+class PairNodeItem(BaseModel):
+    node_type: str
+    node_id: UUID
+
+
 class PairNodesRequest(BaseModel):
-    nodes: list[dict]  # [{node_type: str, node_id: str(UUID)}]
+    nodes: list[PairNodeItem]
 
 
 class RegisterHubRequest(BaseModel):

@@ -278,32 +278,32 @@ def get_savings_estimate(
 
 @dashboard_router.get("/stores/{store_id}/aircons")
 def list_aircons(
-    store_id: str,
+    store_id: UUID,
     _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: ListAirconsWithNodesUsecase = Depends(get_list_aircons_with_nodes_usecase),
 ):
-    return success(usecase.execute(UUID(store_id)))
+    return success(usecase.execute(store_id))
 
 
 @dashboard_router.post("/stores/{store_id}/aircons")
 def create_aircon(
-    store_id: str,
+    store_id: UUID,
     req: CreateAirconRequest,
     _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: CreateAirconUsecase = Depends(get_create_aircon_usecase),
 ):
-    result = usecase.execute(UUID(store_id), req.name, req.brand, req.protocol, req.rated_kw, req.model, req.install_location)
+    result = usecase.execute(store_id, req.name, req.brand, req.protocol, req.rated_kw, req.model, req.install_location)
     return success(result)
 
 
 @dashboard_router.get("/stores/{store_id}/aircons/{aircon_id}")
 def get_aircon_detail(
-    store_id: str,
-    aircon_id: str,
+    store_id: UUID,
+    aircon_id: UUID,
     _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: GetAirconDetailUsecase = Depends(get_aircon_detail_usecase),
 ):
-    result = usecase.execute(UUID(store_id), UUID(aircon_id))
+    result = usecase.execute(store_id, aircon_id)
     if result is None:
         from app.common.error import AppException, DashboardErrorCode
         raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
@@ -312,12 +312,12 @@ def get_aircon_detail(
 
 @dashboard_router.delete("/stores/{store_id}/aircons/{aircon_id}")
 def delete_aircon(
-    store_id: str,
-    aircon_id: str,
+    store_id: UUID,
+    aircon_id: UUID,
     _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: DeleteAirconUsecase = Depends(get_delete_aircon_usecase),
 ):
-    count = usecase.execute(UUID(store_id), UUID(aircon_id))
+    count = usecase.execute(store_id, aircon_id)
     return success({"unpaired_nodes": count})
 
 
@@ -325,26 +325,26 @@ def delete_aircon(
 
 @dashboard_router.patch("/stores/{store_id}/aircons/{aircon_id}/nodes")
 def pair_nodes(
-    store_id: str,
-    aircon_id: str,
+    store_id: UUID,
+    aircon_id: UUID,
     req: PairNodesRequest,
     _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: PairNodesWithAirconUsecase = Depends(get_pair_nodes_with_aircon_usecase),
 ):
-    nodes = [{"node_type": n["node_type"], "node_id": UUID(n["node_id"])} for n in req.nodes]
-    usecase.execute(UUID(aircon_id), nodes)
+    nodes = [{"node_type": n.node_type, "node_id": n.node_id} for n in req.nodes]
+    usecase.execute(aircon_id, nodes)
     return success()
 
 
 @dashboard_router.delete("/stores/{store_id}/aircons/{aircon_id}/nodes/{node_id}")
 def unpair_node(
-    store_id: str,
-    aircon_id: str,
-    node_id: str,
+    store_id: UUID,
+    aircon_id: UUID,
+    node_id: UUID,
     _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: UnpairNodeFromAirconUsecase = Depends(get_unpair_node_from_aircon_usecase),
 ):
-    usecase.execute(UUID(node_id), UUID(aircon_id))
+    usecase.execute(node_id, aircon_id)
     return success()
 
 
@@ -352,32 +352,32 @@ def unpair_node(
 
 @dashboard_router.get("/stores/{store_id}/hubs")
 def list_hubs(
-    store_id: str,
+    store_id: UUID,
     _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: ListHubsUsecase = Depends(get_list_hubs_usecase),
 ):
-    return success(usecase.execute(UUID(store_id)))
+    return success(usecase.execute(store_id))
 
 
 @dashboard_router.post("/stores/{store_id}/hubs")
 def register_hub(
-    store_id: str,
+    store_id: UUID,
     req: RegisterHubRequest,
     _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: RegisterHubUsecase = Depends(get_register_hub_usecase),
 ):
-    result = usecase.execute(req.mac_address, UUID(store_id), req.name)
+    result = usecase.execute(req.mac_address, store_id, req.name)
     return success(result)
 
 
 @dashboard_router.get("/stores/{store_id}/hubs/{hub_id}")
 def get_hub_detail(
-    store_id: str,
-    hub_id: str,
+    store_id: UUID,
+    hub_id: UUID,
     _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: GetHubDetailUsecase = Depends(get_hub_detail_usecase),
 ):
-    result = usecase.execute(UUID(store_id), UUID(hub_id))
+    result = usecase.execute(store_id, hub_id)
     if result is None:
         from app.common.error import AppException, DashboardErrorCode
         raise AppException(DashboardErrorCode.HUB_NOT_FOUND)
@@ -386,12 +386,12 @@ def get_hub_detail(
 
 @dashboard_router.delete("/stores/{store_id}/hubs/{hub_id}")
 def unregister_hub(
-    store_id: str,
-    hub_id: str,
+    store_id: UUID,
+    hub_id: UUID,
     _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: UnregisterHubUsecase = Depends(get_unregister_hub_usecase),
 ):
-    count = usecase.execute(UUID(hub_id), UUID(store_id))
+    count = usecase.execute(hub_id, store_id)
     return success({"unpaired_nodes": count})
 
 
@@ -399,11 +399,11 @@ def unregister_hub(
 
 @dashboard_router.get("/stores/{store_id}/nodes/unassigned")
 def list_unassigned_nodes(
-    store_id: str,
+    store_id: UUID,
     _admin: DashboardAdminSession = Depends(get_dashboard_admin_session),
     usecase: ListUnassignedNodesUsecase = Depends(get_list_unassigned_nodes_usecase),
 ):
-    return success(usecase.execute(UUID(store_id)))
+    return success(usecase.execute(store_id))
 
 
 @dashboard_router.get("/hubs/unregistered")
