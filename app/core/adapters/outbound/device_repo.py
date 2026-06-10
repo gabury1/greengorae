@@ -171,11 +171,28 @@ class DeviceRepositoryImpl(DeviceRepository):
         return self._aircon(row)
 
     def delete_aircon(self, aircon_id: UUID) -> bool:
+        """에어컨 hard delete.
+
+        합의된 의미론(docs/api/dashboard-api.md): 노드 해제 후 레코드 hard delete.
+        FK(NO ACTION)가 걸린 제어 흔적(명령/판단/제어요청/정책)을 같은 트랜잭션에서
+        먼저 정리해야 한다 — 안 하면 명령 이력이 생긴 에어컨은 FK 위반으로 500.
+        """
+        params = {"id": str(aircon_id)}
         with self.engine.begin() as conn:
-            result = conn.execute(
-                text("DELETE FROM aircons WHERE id = :id"),
-                {"id": str(aircon_id)},
+            conn.execute(
+                text(
+                    """
+                    DELETE FROM device_commands
+                    WHERE aircon_id = :id
+                       OR decision_id IN (SELECT id FROM control_decisions WHERE aircon_id = :id)
+                    """
+                ),
+                params,
             )
+            conn.execute(text("DELETE FROM control_decisions WHERE aircon_id = :id"), params)
+            conn.execute(text("DELETE FROM dashboard_ac_control_requests WHERE aircon_id = :id"), params)
+            conn.execute(text("DELETE FROM control_policies WHERE aircon_id = :id"), params)
+            result = conn.execute(text("DELETE FROM aircons WHERE id = :id"), params)
         return result.rowcount > 0
 
     def find_aircon(self, store_id: UUID, aircon_id: UUID) -> Optional[Aircon]:
@@ -216,7 +233,7 @@ class DeviceRepositoryImpl(DeviceRepository):
                     FROM nodes n
                     JOIN hubs h ON h.id = n.hub_id
                     WHERE h.store_id = :store_id
-                      AND n.aircon_id = ANY(:aircon_ids::uuid[])
+                      AND n.aircon_id = ANY(CAST(:aircon_ids AS uuid[]))
                     """
                 ),
                 {"store_id": str(store_id), "aircon_ids": aircon_ids},
