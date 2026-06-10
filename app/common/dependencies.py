@@ -1,6 +1,7 @@
 import hmac
 
-from fastapi import Depends, Header, Request
+from fastapi import Depends, Header, Request, Security
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.common.container import AppContainer
 from app.common.error import AppException, AuthErrorCode
@@ -158,10 +159,20 @@ def get_verify_dashboard_admin_usecase(request: Request) -> VerifyDashboardAdmin
     return get_container(request).verify_dashboard_admin_usecase
 
 
+# Swagger UI 자물쇠/Authorize 버튼용 보안 스키마.
+# auto_error=False — 토큰 부재 시 FastAPI 기본 403 대신 우리 401 envelope을 유지한다.
+dashboard_bearer_scheme = HTTPBearer(
+    auto_error=False,
+    scheme_name="DashboardBearer",
+    description="대시보드 관리자 액세스 토큰",
+)
+
+
 def get_dashboard_admin_session(
     request: Request,
-    authorization: str | None = Header(default=None, alias="Authorization"),
+    credentials: HTTPAuthorizationCredentials | None = Security(dashboard_bearer_scheme),
 ) -> DashboardAdminSession:
+    authorization = f"Bearer {credentials.credentials}" if credentials else None
     return get_container(request).verify_dashboard_admin_usecase.execute(authorization)
 
 
