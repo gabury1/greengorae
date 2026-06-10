@@ -194,6 +194,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         verify_dashboard_admin_usecase=VerifyDashboardAdminUsecase(
             dashboard_token_verifier,
             dashboard_admin_repository,
+            dev_mode=settings.enable_dev_dashboard_auth,
         ),
         create_aircon_usecase=CreateAirconUsecase(aircon_service),
         list_aircons_with_nodes_usecase=ListAirconsWithNodesUsecase(aircon_service),

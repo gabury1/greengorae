@@ -82,3 +82,21 @@ class PostgresDashboardAdminRepository:
             member_id=row["member_id"],
             email=row["email"],
         )
+
+    def find_any_active_dashboard_admin(self) -> DashboardAdminSession | None:
+        """dev 모드용 — seed된 활성 platform admin 1명."""
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    """
+                    select id::text as member_id, email
+                    from members
+                    where is_platform_admin = true
+                      and status = 'active'
+                      and withdrawn_at is null
+                    order by created_at asc
+                    limit 1
+                    """
+                )
+            ).mappings().first()
+        return self._session_or_none(row)

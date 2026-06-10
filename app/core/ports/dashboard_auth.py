@@ -32,3 +32,7 @@ class DashboardAdminRepository(Protocol):
         email: str,
         oauth_subject: str,
     ) -> DashboardAdminSession | None: ...
+
+    def find_any_active_dashboard_admin(self) -> DashboardAdminSession | None:
+        """dev 모드용 — 아무 활성 platform admin 1명 (seed된 admin)."""
+        ...

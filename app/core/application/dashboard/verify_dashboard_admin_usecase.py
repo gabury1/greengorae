@@ -11,11 +11,21 @@ class VerifyDashboardAdminUsecase:
         self,
         token_verifier: DashboardTokenVerifier,
         admin_repository: DashboardAdminRepository,
+        dev_mode: bool = False,
     ):
         self.token_verifier = token_verifier
         self.admin_repository = admin_repository
+        # 정식 OAuth 전환 전까지의 개발용 우회 (TEMPIO_ENABLE_DEV_DASHBOARD_AUTH).
+        # 켜면 Bearer 없이 seed된 platform admin으로 통과한다. 기본 off.
+        self.dev_mode = dev_mode
 
     def execute(self, authorization: str | None) -> DashboardAdminSession:
+        if self.dev_mode:
+            admin = self.admin_repository.find_any_active_dashboard_admin()
+            if admin is None:
+                raise AppException(DashboardErrorCode.DASHBOARD_FORBIDDEN)
+            return admin
+
         access_token = self._extract_bearer_token(authorization)
         claims = self.token_verifier.verify(access_token)
 
