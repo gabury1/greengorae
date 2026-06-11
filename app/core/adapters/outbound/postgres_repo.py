@@ -638,9 +638,10 @@ class PostgresRepository(SensorRepository):
                         sr.extra
                     from sensor_readings sr
                     join nodes n on n.id = sr.node_id
-                    join aircons a on a.id = n.aircon_id
-                    where a.store_id = :store_id
-                      and n.node_type = 'SENSOR_NODE'
+                    -- B-a: 매장 귀속은 허브 소속 기준 — aircon 페어링 경로면
+                    -- 언페어된(aircon_id null) 노드의 로그가 사라진다 (제품 결정: 유지)
+                    join hubs h on h.id = n.hub_id and h.store_id = :store_id
+                    where n.node_type = 'SENSOR_NODE'
                     order by sr.measured_at desc, sr.id desc
                     limit :limit
                     """
@@ -1066,9 +1067,9 @@ class PostgresRepository(SensorRepository):
                             sr.measured_at
                         from sensor_readings sr
                         join nodes n on n.id = sr.node_id
-                        join aircons a on a.id = n.aircon_id
-                        where a.store_id = s.id
-                          and n.node_type = 'SENSOR_NODE'
+                        -- B-a: 매장 귀속은 허브 소속 기준 (언페어 노드 리딩 유지)
+                        join hubs nh on nh.id = n.hub_id and nh.store_id = s.id
+                        where n.node_type = 'SENSOR_NODE'
                         order by sr.measured_at desc, sr.id desc
                         limit 1
                     ) latest_sensor on true
