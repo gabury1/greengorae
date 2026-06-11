@@ -239,6 +239,40 @@ def test_find_hubs_by_store_counts_owned_nodes(engine):
     assert hub.node_count == 2
 
 
+def test_stale_node_displays_offline_without_db_mutation(engine):
+    """BE7: last_seen 2분 전 ONLINE 노드 → 조회 시 OFFLINE 표시, DB status는 불변."""
+    repo = DeviceRepositoryImpl(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            text("update nodes set last_seen_at = now() - interval '2 minutes' where id = :id"),
+            {"id": str(SENSOR_NODE_ID)},
+        )
+
+    detail = repo.find_hub_with_nodes(STORE_ID, HUB_ID)
+
+    node = next(n for n in detail.nodes if n.id == SENSOR_NODE_ID)
+    assert node.status == "OFFLINE"
+    with engine.connect() as conn:
+        db_status = conn.execute(
+            text("select status from nodes where id = :id"), {"id": str(SENSOR_NODE_ID)}
+        ).scalar_one()
+    assert db_status == "ONLINE"
+
+
+def test_recently_seen_node_displays_online(engine):
+    repo = DeviceRepositoryImpl(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            text("update nodes set last_seen_at = now() where id = :id"),
+            {"id": str(SENSOR_NODE_ID)},
+        )
+
+    detail = repo.find_hub_with_nodes(STORE_ID, HUB_ID)
+
+    node = next(n for n in detail.nodes if n.id == SENSOR_NODE_ID)
+    assert node.status == "ONLINE"
+
+
 def test_delete_aircon_with_command_history(engine):
     """버그 #2: 명령 이력이 있는 에어컨 hard delete 시 FK 위반으로 500.
 

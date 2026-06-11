@@ -134,3 +134,28 @@ def test_store_summaries_latest_metric_is_null_without_readings(engine):
 
     without_readings = _summary_by_id(summaries, STORE_WITHOUT_READINGS_ID)
     assert without_readings.latest_metric is None
+
+
+def test_store_summaries_exclude_stale_hub_from_online_count(engine):
+    """BE7: ONLINE 상태라도 last_seen이 임계(90초)보다 오래되면 online 카운트 제외."""
+    repo = PostgresRepository(DB_URL)
+    with engine.begin() as conn:
+        conn.execute(
+            text("update hubs set last_seen_at = now() - interval '2 minutes' where id = :id"),
+            {"id": str(HUB_ID)},
+        )
+
+    summaries = repo.list_dashboard_store_summaries()
+
+    summary = _summary_by_id(summaries, STORE_WITH_READINGS_ID)
+    assert summary.devices.total_hub_count == 1
+    assert summary.devices.online_hub_count == 0
+
+
+def test_store_summaries_count_recently_seen_hub_as_online(engine):
+    repo = PostgresRepository(DB_URL)
+
+    summaries = repo.list_dashboard_store_summaries()
+
+    summary = _summary_by_id(summaries, STORE_WITH_READINGS_ID)
+    assert summary.devices.online_hub_count == 1

@@ -112,11 +112,15 @@ def build_app_container(settings: Settings) -> AppContainer:
     repo = PostgresRepository(
         settings.database_url,
         command_ack_ttl_seconds=settings.dashboard_command_ack_ttl_seconds,
+        device_offline_threshold_seconds=settings.device_offline_threshold_seconds,
     )
     repo.verify_ready()
     publisher = MqttPublisher(settings.mqtt_broker_host, settings.mqtt_broker_port)
     subscriber = MqttSubscriber(settings.mqtt_broker_host, settings.mqtt_broker_port)
-    device_repo = DeviceRepositoryImpl(repo.engine)
+    device_repo = DeviceRepositoryImpl(
+        repo.engine,
+        offline_threshold_seconds=settings.device_offline_threshold_seconds,
+    )
     device_registration = DeviceRegistrationService(device_repo)
     report_service = ReportService(repo=repo, device_registration=device_registration)
     command_service = CommandService(repo=repo, publisher=publisher)

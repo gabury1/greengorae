@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 from uuid import UUID
@@ -15,15 +16,35 @@ from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
 
 
 class DeviceRepositoryImpl(DeviceRepository):
-    def __init__(self, engine: Engine):
+    def __init__(self, engine: Engine, offline_threshold_seconds: int = 90):
         self.engine = engine
+        # 오프라인 판정 임계 — 실펌웨어 리포트 주기 30s×3
+        self.offline_threshold_seconds = offline_threshold_seconds
 
     # ------------------------------------------------------------------ #
     # Helpers                                                              #
     # ------------------------------------------------------------------ #
 
-    @staticmethod
-    def _hub(row: RowMapping) -> Hub:
+    def _display_status(self, status: str, last_seen_at, created_at) -> str:
+        """lazy 오프라인 표시 — ONLINE인데 last_seen이 임계보다 오래되면 OFFLINE.
+
+        DB status는 건드리지 않는다 (다음 리포트 도착 시 자연 복귀).
+        last_seen_at이 null인 갓 등록 장비는 created_at 기준으로 판정한다.
+        PROVISIONING(연결 전)·OFFLINE은 그대로 둔다.
+        """
+        if status != "ONLINE":
+            return status
+        reference = last_seen_at or created_at
+        if reference is None:
+            return status
+        if reference.tzinfo is None:
+            reference = reference.replace(tzinfo=timezone.utc)
+        threshold = datetime.now(timezone.utc) - timedelta(seconds=self.offline_threshold_seconds)
+        if reference < threshold:
+            return "OFFLINE"
+        return status
+
+    def _hub(self, row: RowMapping) -> Hub:
         return Hub(
             id=row["id"],
             store_id=row["store_id"],
@@ -31,15 +52,14 @@ class DeviceRepositoryImpl(DeviceRepository):
             mac_address=row["mac_address"],
             firmware_version=row["firmware_version"],
             ip_address=row["ip_address"],
-            status=row["status"],
+            status=self._display_status(row["status"], row["last_seen_at"], row["created_at"]),
             node_count=row.get("node_count", 0) or 0,  # 목록 쿼리에서만 채워진다
             last_seen_at=row["last_seen_at"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
 
-    @staticmethod
-    def _node(row: RowMapping) -> Node:
+    def _node(self, row: RowMapping) -> Node:
         return Node(
             id=row["id"],
             aircon_id=row["aircon_id"],
@@ -50,7 +70,7 @@ class DeviceRepositoryImpl(DeviceRepository):
             firmware_version=row["firmware_version"],
             install_location=row["install_location"],
             install_note=row["install_note"],
-            status=row["status"],
+            status=self._display_status(row["status"], row["last_seen_at"], row["created_at"]),
             last_seen_at=row["last_seen_at"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],

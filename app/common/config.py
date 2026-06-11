@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     invite_code_hash_secret: str = ""
     # 수동 제어 명령 ACK 대기 TTL — 초과 시 조회에서 EXPIRED로 표시 (DB 불변)
     dashboard_command_ack_ttl_seconds: int = 30
+    # 허브/노드 오프라인 판정 임계 — 실펌웨어 리포트 주기 30s×3 (조회 시 표시만, DB 불변)
+    device_offline_threshold_seconds: int = 90
 
     class Config:
         env_prefix = "TEMPIO_"

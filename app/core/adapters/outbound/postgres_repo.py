@@ -36,10 +36,17 @@ from app.core.ports.repository import SensorRepository
 
 
 class PostgresRepository(SensorRepository):
-    def __init__(self, database_url: str, command_ack_ttl_seconds: int = 30):
+    def __init__(
+        self,
+        database_url: str,
+        command_ack_ttl_seconds: int = 30,
+        device_offline_threshold_seconds: int = 90,
+    ):
         self.engine = create_engine(database_url, pool_pre_ping=True)
         # 수동 제어 명령 ACK 대기 TTL — INSERT 시 expires_at = now() + TTL 기록
         self.command_ack_ttl_seconds = command_ack_ttl_seconds
+        # 허브/노드 오프라인 판정 임계 — 조회 시 표시만 (DB status 불변)
+        self.device_offline_threshold_seconds = device_offline_threshold_seconds
 
     def verify_ready(self) -> None:
         with self.engine.connect() as conn:
@@ -298,9 +305,18 @@ class PostgresRepository(SensorRepository):
                         s.name,
                         s.region,
                         s.status,
-                        count(distinct h.id) filter (where h.status = 'ONLINE') as online_hub_count,
+                        -- BE7: ONLINE이라도 last_seen이 임계보다 오래되면 online에서 제외 (표시만)
+                        count(distinct h.id) filter (
+                            where h.status = 'ONLINE'
+                              and coalesce(h.last_seen_at, h.created_at)
+                                  >= now() - make_interval(secs => :offline_threshold)
+                        ) as online_hub_count,
                         count(distinct h.id) as total_hub_count,
-                        count(distinct n.id) filter (where n.status = 'ONLINE') as online_node_count,
+                        count(distinct n.id) filter (
+                            where n.status = 'ONLINE'
+                              and coalesce(n.last_seen_at, n.created_at)
+                                  >= now() - make_interval(secs => :offline_threshold)
+                        ) as online_node_count,
                         count(distinct n.id) as total_node_count,
                         latest_sensor.temperature as latest_temperature,
                         latest_sensor.humidity as latest_humidity,
@@ -325,7 +341,8 @@ class PostgresRepository(SensorRepository):
                              latest_sensor.temperature, latest_sensor.humidity, latest_sensor.measured_at
                     order by s.created_at desc
                     """
-                )
+                ),
+                {"offline_threshold": self.device_offline_threshold_seconds},
             ).mappings().all()
 
         return [
@@ -399,7 +416,14 @@ class PostgresRepository(SensorRepository):
                     select
                         id::text as id,
                         name,
-                        status,
+                        -- BE7: lazy 오프라인 표시 (DB status 불변)
+                        case
+                            when status = 'ONLINE'
+                                 and coalesce(last_seen_at, created_at)
+                                     < now() - make_interval(secs => :offline_threshold)
+                                then 'OFFLINE'
+                            else status
+                        end as status,
                         firmware_version,
                         last_seen_at
                     from hubs
@@ -407,7 +431,7 @@ class PostgresRepository(SensorRepository):
                     order by name
                     """
                 ),
-                {"store_id": store_id},
+                {"store_id": store_id, "offline_threshold": self.device_offline_threshold_seconds},
             ).mappings().all()
 
             nodes = conn.execute(
@@ -419,7 +443,14 @@ class PostgresRepository(SensorRepository):
                         n.hub_id::text as hub_id,
                         n.name,
                         n.node_type,
-                        n.status,
+                        -- BE7: lazy 오프라인 표시 (DB status 불변)
+                        case
+                            when n.status = 'ONLINE'
+                                 and coalesce(n.last_seen_at, n.created_at)
+                                     < now() - make_interval(secs => :offline_threshold)
+                                then 'OFFLINE'
+                            else n.status
+                        end as status,
                         n.firmware_version,
                         n.last_seen_at
                     from nodes n
@@ -428,7 +459,7 @@ class PostgresRepository(SensorRepository):
                     order by n.node_type, n.name nulls last, n.id
                     """
                 ),
-                {"store_id": store_id},
+                {"store_id": store_id, "offline_threshold": self.device_offline_threshold_seconds},
             ).mappings().all()
 
             policy = conn.execute(
