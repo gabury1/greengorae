@@ -53,7 +53,7 @@ class DeviceRepositoryImpl(DeviceRepository):
             firmware_version=row["firmware_version"],
             ip_address=row["ip_address"],
             status=self._display_status(row["status"], row["last_seen_at"], row["created_at"]),
-            node_count=row.get("node_count", 0) or 0,  # 목록 쿼리에서만 채워진다
+            node_count=row.get("node_count", 0) or 0,  # 목록·단건·미등록·upsert에서 채워진다
             last_seen_at=row["last_seen_at"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -107,7 +107,8 @@ class DeviceRepositoryImpl(DeviceRepository):
                         SET last_seen_at = now(),
                             status       = 'ONLINE',
                             updated_at   = now()
-                    RETURNING *
+                    RETURNING *,
+                        (SELECT count(*) FROM nodes n WHERE n.hub_id = hubs.id) AS node_count
                     """
                 ),
                 {
@@ -391,7 +392,14 @@ class DeviceRepositoryImpl(DeviceRepository):
     def find_hub(self, store_id: UUID, hub_id: UUID) -> Optional[Hub]:
         with self.engine.connect() as conn:
             row = conn.execute(
-                text("SELECT * FROM hubs WHERE id = :id AND store_id = :store_id"),
+                text(
+                    """
+                    SELECT h.*,
+                           (SELECT count(*) FROM nodes n WHERE n.hub_id = h.id) AS node_count
+                    FROM hubs h
+                    WHERE h.id = :id AND h.store_id = :store_id
+                    """
+                ),
                 {"id": str(hub_id), "store_id": str(store_id)},
             ).mappings().first()
         if row is None:
@@ -468,7 +476,15 @@ class DeviceRepositoryImpl(DeviceRepository):
     def find_unregistered_hubs(self) -> list[Hub]:
         with self.engine.connect() as conn:
             rows = conn.execute(
-                text("SELECT * FROM hubs WHERE store_id IS NULL ORDER BY created_at"),
+                text(
+                    """
+                    SELECT h.*,
+                           (SELECT count(*) FROM nodes n WHERE n.hub_id = h.id) AS node_count
+                    FROM hubs h
+                    WHERE h.store_id IS NULL
+                    ORDER BY h.created_at
+                    """
+                ),
             ).mappings().all()
         return [self._hub(r) for r in rows]
 

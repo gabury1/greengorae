@@ -304,3 +304,62 @@ def test_delete_aircon_with_command_history(engine):
         ).scalar_one()
     assert remaining_aircon == 0
     assert remaining_commands == 0
+
+
+def test_find_hub_counts_owned_nodes(engine):
+    """B-c: 허브 단건 조회도 목록과 동일하게 node_count 실값 — '단건=0' 불일치 제거."""
+    repo = DeviceRepositoryImpl(engine)
+
+    hub = repo.find_hub(STORE_ID, HUB_ID)
+
+    assert hub is not None
+    assert hub.node_count == 1  # seed: SENSOR_NODE 1개 소유
+
+
+def test_upsert_hub_returns_node_count(engine):
+    """B-c: 리포트 경유 upsert 응답에도 소속 노드 수가 채워진다."""
+    repo = DeviceRepositoryImpl(engine)
+    hub_mac = f"IT:{str(HUB_ID)[-8:]}"
+
+    hub = repo.upsert_hub(hub_mac, name="IT 허브", firmware_version="1.0.0")
+
+    assert hub.id == HUB_ID
+    assert hub.node_count == 1
+
+
+def test_find_unregistered_hubs_counts_owned_nodes(engine):
+    """B-c: 미등록 허브 목록에도 node_count 실값 (노드는 등록 전에도 리포트한다)."""
+    from uuid import uuid4 as _uuid4
+
+    repo = DeviceRepositoryImpl(engine)
+    unreg_hub_id = _uuid4()
+    unreg_node_id = _uuid4()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into hubs (id, store_id, name, mac_address, firmware_version, status)
+                values (:id, null, 'IT 미등록 허브', :mac, '1.0.0', 'ONLINE')
+                """
+            ),
+            {"id": str(unreg_hub_id), "mac": f"IT:U:{str(unreg_hub_id)[-6:]}"},
+        )
+        conn.execute(
+            text(
+                """
+                insert into nodes (id, aircon_id, hub_id, mac_address, node_type, firmware_version, status)
+                values (:id, null, :hub_id, :mac, 'SENSOR_NODE', '1.0.0', 'ONLINE')
+                """
+            ),
+            {"id": str(unreg_node_id), "hub_id": str(unreg_hub_id), "mac": f"IT:UN:{str(unreg_node_id)[-6:]}"},
+        )
+
+    try:
+        hubs = repo.find_unregistered_hubs()
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("delete from nodes where id = :id"), {"id": str(unreg_node_id)})
+            conn.execute(text("delete from hubs where id = :id"), {"id": str(unreg_hub_id)})
+
+    hub = next(h for h in hubs if h.id == unreg_hub_id)
+    assert hub.node_count == 1
