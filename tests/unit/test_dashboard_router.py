@@ -107,3 +107,48 @@ def test_dashboard_manual_control_endpoint_returns_failed_status_in_success_enve
     assert manual_usecase.calls[0][0] == "store-1"
     assert manual_usecase.calls[0][1].aircon_id == "aircon-1"
     assert manual_usecase.calls[0][2].member_id == "member-1"
+
+
+def test_dashboard_store_list_passes_latest_metric_through():
+    """BE5: 라우터가 latest_metric=None을 하드코딩하지 않고 모델값을 통과시킨다."""
+    from app.common.dependencies import get_dashboard_list_stores_usecase
+    from app.core.domain.models import (
+        DashboardDeviceSummary,
+        DashboardMetric,
+        DashboardStoreSummary,
+    )
+
+    class FakeListStoresUsecase:
+        def execute(self):
+            return [
+                DashboardStoreSummary(
+                    id="store-1",
+                    name="카페 서늘",
+                    region="서울",
+                    status="ACTIVE",
+                    latest_metric=DashboardMetric(
+                        temperature_c=24.5,
+                        humidity_percent=51.0,
+                        measured_at="2026-06-11T10:00:00+00:00",
+                    ),
+                    devices=DashboardDeviceSummary(
+                        online_hub_count=1,
+                        total_hub_count=1,
+                        online_node_count=2,
+                        total_node_count=2,
+                    ),
+                )
+            ]
+
+    client = build_test_client(FakeSavingsEstimateUsecase(), FakeManualControlUsecase())
+    client.app.dependency_overrides[get_dashboard_list_stores_usecase] = lambda: FakeListStoresUsecase()
+
+    response = client.get("/api/v1/dashboard/stores")
+
+    assert response.status_code == 200
+    item = response.json()["data"]["items"][0]
+    assert item["latest_metric"] == {
+        "temperature_c": 24.5,
+        "humidity_percent": 51.0,
+        "measured_at": "2026-06-11T10:00:00+00:00",
+    }

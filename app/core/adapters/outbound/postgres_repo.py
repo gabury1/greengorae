@@ -19,6 +19,7 @@ from app.core.domain.models import (
     DashboardHub,
     DashboardManualControlRecords,
     DashboardManualControlTarget,
+    DashboardMetric,
     DashboardNode,
     DashboardPolicySummary,
     DashboardSavingsCandidate,
@@ -300,12 +301,28 @@ class PostgresRepository(SensorRepository):
                         count(distinct h.id) filter (where h.status = 'ONLINE') as online_hub_count,
                         count(distinct h.id) as total_hub_count,
                         count(distinct n.id) filter (where n.status = 'ONLINE') as online_node_count,
-                        count(distinct n.id) as total_node_count
+                        count(distinct n.id) as total_node_count,
+                        latest_sensor.temperature as latest_temperature,
+                        latest_sensor.humidity as latest_humidity,
+                        latest_sensor.measured_at as latest_measured_at
                     from stores s
                     left join hubs h on h.store_id = s.id
                     left join aircons a on a.store_id = s.id
                     left join nodes n on n.aircon_id = a.id
-                    group by s.id, s.name, s.region, s.status, s.created_at
+                    -- 최신 리딩은 '매장 소속 허브의 노드' 기준 — nodes.aircon_id는
+                    -- nullable이라(페어링 전에도 리포트) aircon 경로면 누락이 생긴다
+                    left join lateral (
+                        select sr.temperature, sr.humidity, sr.measured_at
+                        from sensor_readings sr
+                        join nodes sn on sn.id = sr.node_id
+                        join hubs sh on sh.id = sn.hub_id
+                        where sh.store_id = s.id
+                          and sn.node_type = 'SENSOR_NODE'
+                        order by sr.measured_at desc, sr.id desc
+                        limit 1
+                    ) latest_sensor on true
+                    group by s.id, s.name, s.region, s.status, s.created_at,
+                             latest_sensor.temperature, latest_sensor.humidity, latest_sensor.measured_at
                     order by s.created_at desc
                     """
                 )
@@ -317,6 +334,15 @@ class PostgresRepository(SensorRepository):
                 name=row["name"],
                 region=row["region"],
                 status=row["status"],
+                latest_metric=(
+                    DashboardMetric(
+                        temperature_c=self._float_or_none(row["latest_temperature"]),
+                        humidity_percent=self._float_or_none(row["latest_humidity"]),
+                        measured_at=self._iso_or_none(row["latest_measured_at"]),
+                    )
+                    if row["latest_measured_at"] is not None
+                    else None
+                ),
                 devices=DashboardDeviceSummary(
                     online_hub_count=row["online_hub_count"],
                     total_hub_count=row["total_hub_count"],

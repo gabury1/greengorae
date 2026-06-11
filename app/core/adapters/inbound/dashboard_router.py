@@ -37,6 +37,7 @@ from app.core.adapters.inbound.dto.dashboard_response import (
     DashboardAirconResponse,
     DashboardDeviceSummaryResponse,
     DashboardHubResponse,
+    DashboardMetricResponse,
     DashboardNodeResponse,
     DashboardPolicySummaryResponse,
     DashboardStoreDetailResponse,
@@ -89,7 +90,15 @@ def list_stores(
                     name=store.name,
                     region=store.region,
                     status=store.status,
-                    latest_metric=None,
+                    latest_metric=(
+                        DashboardMetricResponse(
+                            temperature_c=store.latest_metric.temperature_c,
+                            humidity_percent=store.latest_metric.humidity_percent,
+                            measured_at=store.latest_metric.measured_at,
+                        )
+                        if store.latest_metric is not None
+                        else None
+                    ),
                     devices=DashboardDeviceSummaryResponse(
                         online_hub_count=store.devices.online_hub_count,
                         total_hub_count=store.devices.total_hub_count,
