@@ -6,7 +6,9 @@ from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine, RowMapping
+from sqlalchemy.exc import IntegrityError
 
+from app.common.error import AppException, DashboardErrorCode
 from app.core.ports.device_repository import DeviceRepository
 from app.core.domain.models.device import Aircon, Hub, Node
 from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
@@ -143,31 +145,41 @@ class DeviceRepositoryImpl(DeviceRepository):
         model: Optional[str] = None,
         install_location: Optional[str] = None,
     ) -> Aircon:
-        with self.engine.begin() as conn:
-            row = conn.execute(
-                text(
-                    """
-                    INSERT INTO aircons (
-                        id, store_id, name, brand, protocol, rated_kw,
-                        model, install_location, status, created_at, updated_at
-                    )
-                    VALUES (
-                        gen_random_uuid(), :store_id, :name, :brand, :protocol, :rated_kw,
-                        :model, :install_location, 'ACTIVE', now(), now()
-                    )
-                    RETURNING *
-                    """
-                ),
-                {
-                    "store_id": str(store_id),
-                    "name": name,
-                    "brand": brand,
-                    "protocol": protocol,
-                    "rated_kw": rated_kw,
-                    "model": model,
-                    "install_location": install_location,
-                },
-            ).mappings().first()
+        try:
+            with self.engine.begin() as conn:
+                row = conn.execute(
+                    text(
+                        """
+                        INSERT INTO aircons (
+                            id, store_id, name, brand, protocol, rated_kw,
+                            model, install_location, status, created_at, updated_at
+                        )
+                        VALUES (
+                            gen_random_uuid(), :store_id, :name, :brand, :protocol, :rated_kw,
+                            :model, :install_location, 'ACTIVE', now(), now()
+                        )
+                        RETURNING *
+                        """
+                    ),
+                    {
+                        "store_id": str(store_id),
+                        "name": name,
+                        "brand": brand,
+                        "protocol": protocol,
+                        "rated_kw": rated_kw,
+                        "model": model,
+                        "install_location": install_location,
+                    },
+                ).mappings().first()
+        except IntegrityError as exc:
+            # SQLAlchemy 예외는 어댑터 경계에서 도메인 예외로 변환한다.
+            # uq_aircons_store_id_name 위반만 409 — 다른 제약 위반은 그대로 전파.
+            if "uq_aircons_store_id_name" in str(exc.orig):
+                raise AppException(
+                    DashboardErrorCode.DASHBOARD_AIRCON_NAME_TAKEN,
+                    detail=f"이미 매장에서 사용 중인 에어컨 이름입니다: {name}",
+                ) from exc
+            raise
         return self._aircon(row)
 
     def delete_aircon(self, aircon_id: UUID) -> bool:

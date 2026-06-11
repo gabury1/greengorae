@@ -1,0 +1,167 @@
+"""BE4 — 에어컨 중복 이름 409.
+
+aircons에는 uq_aircons_store_id_name UNIQUE 제약이 있어 같은 매장에 같은 이름을
+두 번 등록하면 IntegrityError로 500이 났다. 어댑터(repo) 경계에서 도메인 예외
+(DASHBOARD_AIRCON_NAME_TAKEN, 409)로 변환해야 한다.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy.exc import IntegrityError
+
+from app.common.dependencies import get_create_aircon_usecase, get_dashboard_admin_session
+from app.common.error import AppException, DashboardErrorCode
+from app.common.error.error_handler import register_error_handlers
+from app.core.adapters.inbound.api_v1_router import api_v1_router
+from app.core.adapters.outbound.device_repo import DeviceRepositoryImpl
+from app.core.application.dashboard import CreateAirconUsecase
+from app.core.domain.services.aircon_service import AirconService
+from app.core.ports.dashboard_auth import DashboardAdminSession
+
+
+def _duplicate_name_error(params) -> IntegrityError:
+    return IntegrityError(
+        "INSERT INTO aircons ...",
+        params,
+        Exception('duplicate key value violates unique constraint "uq_aircons_store_id_name"'),
+    )
+
+
+class FakeResult:
+    def __init__(self, row=None):
+        self.row = row
+
+    def mappings(self):
+        return self
+
+    def first(self):
+        return self.row
+
+
+class FakeUniqueAirconConnection:
+    """같은 매장+이름 INSERT 2회차에 실 DB처럼 IntegrityError를 던지는 커넥션."""
+
+    def __init__(self, engine: "FakeUniqueAirconEngine"):
+        self.engine = engine
+
+    def execute(self, statement, params: dict[str, Any] | None = None):
+        sql = " ".join(str(statement).lower().split())
+        params = params or {}
+        if "select 1 from stores" in sql:
+            return FakeResult(row=(1,))
+        if "insert into aircons" in sql:
+            key = (params["store_id"], params["name"])
+            if key in self.engine.inserted:
+                raise _duplicate_name_error(params)
+            self.engine.inserted.add(key)
+            now = datetime.now(timezone.utc)
+            return FakeResult(
+                row={
+                    "id": uuid4(),
+                    "store_id": params["store_id"],
+                    "name": params["name"],
+                    "brand": params["brand"],
+                    "protocol": params["protocol"],
+                    "model": params["model"],
+                    "rated_kw": params["rated_kw"],
+                    "install_location": params["install_location"],
+                    "status": "ACTIVE",
+                    "created_at": now,
+                    "updated_at": now,
+                }
+            )
+        raise AssertionError(f"unexpected sql: {sql}")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        return None
+
+
+class FakeUniqueAirconEngine:
+    def __init__(self):
+        self.inserted: set[tuple[str, str]] = set()
+
+    def connect(self):
+        return FakeUniqueAirconConnection(self)
+
+    def begin(self):
+        return FakeUniqueAirconConnection(self)
+
+
+def test_insert_aircon_translates_unique_violation_to_409_app_exception():
+    repo = DeviceRepositoryImpl(FakeUniqueAirconEngine())
+    store_id = uuid4()
+
+    repo.insert_aircon(store_id, "홀 에어컨", "WINIA", "TCL112AC", Decimal("2.5"))
+
+    with pytest.raises(AppException) as exc_info:
+        repo.insert_aircon(store_id, "홀 에어컨", "WINIA", "TCL112AC", Decimal("2.5"))
+
+    assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_AIRCON_NAME_TAKEN
+    assert exc_info.value.status == 409
+    assert "홀 에어컨" in exc_info.value.message
+
+
+def test_insert_aircon_reraises_unrelated_integrity_error():
+    """다른 제약 위반(FK 등)은 그대로 전파 — 무차별 409 변환 금지."""
+
+    class OtherViolationEngine(FakeUniqueAirconEngine):
+        def begin(self):
+            conn = FakeUniqueAirconConnection(self)
+            original = conn.execute
+
+            def execute(statement, params=None):
+                sql = str(statement).lower()
+                if "insert into aircons" in sql:
+                    raise IntegrityError(
+                        "INSERT INTO aircons ...",
+                        params,
+                        Exception('violates foreign key constraint "fk_aircons_store_id_stores"'),
+                    )
+                return original(statement, params)
+
+            conn.execute = execute
+            return conn
+
+    repo = DeviceRepositoryImpl(OtherViolationEngine())
+
+    with pytest.raises(IntegrityError):
+        repo.insert_aircon(uuid4(), "홀 에어컨", "WINIA", "TCL112AC", Decimal("2.5"))
+
+
+def test_create_aircon_twice_with_same_name_returns_409_envelope():
+    """라우터 레벨: 같은 매장에 같은 이름 2회 POST → 409 + 머신리더블 코드 + 이름 포함 메시지."""
+    repo = DeviceRepositoryImpl(FakeUniqueAirconEngine())
+    usecase = CreateAirconUsecase(AirconService(repo))
+
+    app = FastAPI()
+    register_error_handlers(app)
+    app.include_router(api_v1_router)
+    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardAdminSession(
+        member_id="member-1",
+        email="admin@example.com",
+    )
+    app.dependency_overrides[get_create_aircon_usecase] = lambda: usecase
+    client = TestClient(app, raise_server_exceptions=False)
+
+    store_id = uuid4()
+    payload = {"name": "홀 에어컨", "brand": "WINIA", "protocol": "TCL112AC", "rated_kw": 2.5}
+
+    first = client.post(f"/api/v1/dashboard/stores/{store_id}/aircons", json=payload)
+    second = client.post(f"/api/v1/dashboard/stores/{store_id}/aircons", json=payload)
+
+    assert first.status_code == 200
+    assert second.status_code == 409
+    body = second.json()
+    assert body["code"] == "DASHBOARD_AIRCON_NAME_TAKEN"
+    assert "홀 에어컨" in body["message"]

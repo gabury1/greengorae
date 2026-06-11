@@ -197,6 +197,23 @@ def test_update_device_command_ack_matches_by_hub_mac(engine):
     assert status == "ACKED"
 
 
+def test_insert_aircon_duplicate_name_raises_409_via_real_unique_violation(engine):
+    """BE4: 실 uq_aircons_store_id_name 위반 경유 — 같은 매장 같은 이름 2회 등록 시
+    IntegrityError가 도메인 예외(DASHBOARD_AIRCON_NAME_TAKEN, 409)로 변환된다."""
+    from app.common.error import AppException, DashboardErrorCode
+
+    repo = DeviceRepositoryImpl(engine)
+    name = f"IT 중복이름 {uuid4().hex[:6]}"
+    repo.insert_aircon(STORE_ID, name, "WINIA", "TCL112AC", Decimal("2.5"))
+
+    with pytest.raises(AppException) as exc_info:
+        repo.insert_aircon(STORE_ID, name, "WINIA", "TCL112AC", Decimal("2.5"))
+
+    assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_AIRCON_NAME_TAKEN
+    assert exc_info.value.status == 409
+    assert name in exc_info.value.message
+
+
 def test_delete_aircon_with_command_history(engine):
     """버그 #2: 명령 이력이 있는 에어컨 hard delete 시 FK 위반으로 500.
 

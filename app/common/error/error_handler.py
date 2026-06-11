@@ -51,7 +51,7 @@ def register_error_handlers(app: FastAPI) -> None:
             content=_error_body(
                 status=int(exc.error_code.http_status),
                 code=exc.error_code.name,
-                message=exc.error_code.message,
+                message=exc.message,
                 path=request.url.path,
             ),
         )
