@@ -155,7 +155,43 @@ async def test_manual_control_keeps_db_records_and_returns_failed_when_publish_f
     assert result.control_request_id == "control-request-1"
     assert result.command_id == "device-command-1"
     assert result.status == "FAILED"
-    assert repo.failed_commands == [("device-command-1", "mqtt publish failed")]
+    # raw 예외 메시지(str(exc))가 아니라 고정 사용자 사유만 저장한다
+    assert repo.failed_commands == [("device-command-1", "허브로 명령을 전송하지 못했습니다")]
+
+
+@pytest.mark.asyncio
+async def test_manual_control_failure_reason_hides_raw_exception_but_logs_it(caplog):
+    """raw 예외 메시지는 SQL 조각·내부 구현이 섞일 수 있으므로 DB(=FE 노출 경로)에
+    저장하지 않는다. 대신 서버 로그에는 logger.exception으로 raw가 남아야 한다."""
+
+    class SqlLeakCommandService(FakeCommandService):
+        async def send_command(self, hub_id: str, commands: list) -> None:
+            raise RuntimeError("insert into device_commands values ('leak')")
+
+    repo = FakeDashboardManualControlRepository(
+        DashboardManualControlTarget(
+            aircon_id="aircon-1",
+            hub_id="hub-1",
+            ir_node_id="node-1",
+            hub_mac="hub-mac-1",
+            ir_node_mac="node-mac-1",
+        )
+    )
+    usecase = ManualControlUsecase(repo, SqlLeakCommandService())
+    admin = DashboardAdminSession(member_id="member-1", email="admin@example.com")
+    request = ManualControlRequest(aircon_id="aircon-1", power="OFF")
+
+    import logging
+
+    with caplog.at_level(logging.ERROR):
+        result = await usecase.execute("store-1", request, admin)
+
+    assert result.status == "FAILED"
+    _, stored_reason = repo.failed_commands[0]
+    assert stored_reason == "허브로 명령을 전송하지 못했습니다"
+    assert "insert into" not in stored_reason
+    # raw 예외는 서버 로그에만 남는다 (exc_info 포함)
+    assert "insert into device_commands values ('leak')" in caplog.text
 
 
 @pytest.mark.asyncio

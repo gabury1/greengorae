@@ -1,7 +1,14 @@
+import logging
+
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models import DashboardManualControlResult
 from app.core.ports.dashboard_auth import DashboardAdminSession
 from app.core.ports.models import Command
+
+logger = logging.getLogger(__name__)
+
+# DB error_message는 FE 노출 경로다 — raw 예외(SQL 조각 등) 대신 고정 사유만 저장
+PUBLISH_FAILED_REASON = "허브로 명령을 전송하지 못했습니다"
 
 
 class ManualControlUsecase:
@@ -41,8 +48,12 @@ class ManualControlUsecase:
 
         try:
             await self.command_service.send_command(target.hub_mac, [command])
-        except Exception as exc:
-            self.repo.mark_dashboard_device_command_failed(records.command_id, str(exc))
+        except Exception:
+            logger.exception(
+                "manual control publish failed: store=%s aircon=%s command=%s",
+                store_id, request.aircon_id, records.command_id,
+            )
+            self.repo.mark_dashboard_device_command_failed(records.command_id, PUBLISH_FAILED_REASON)
             return DashboardManualControlResult(
                 control_request_id=records.control_request_id,
                 command_id=records.command_id,
