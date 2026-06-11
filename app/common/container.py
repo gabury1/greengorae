@@ -109,7 +109,10 @@ class AppContainer:
 
 
 def build_app_container(settings: Settings) -> AppContainer:
-    repo = PostgresRepository(settings.database_url)
+    repo = PostgresRepository(
+        settings.database_url,
+        command_ack_ttl_seconds=settings.dashboard_command_ack_ttl_seconds,
+    )
     repo.verify_ready()
     publisher = MqttPublisher(settings.mqtt_broker_host, settings.mqtt_broker_port)
     subscriber = MqttSubscriber(settings.mqtt_broker_host, settings.mqtt_broker_port)

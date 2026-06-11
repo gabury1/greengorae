@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     enable_dev_auth_token: bool = False
     enable_dev_dashboard_auth: bool = False
     invite_code_hash_secret: str = ""
+    # 수동 제어 명령 ACK 대기 TTL — 초과 시 조회에서 EXPIRED로 표시 (DB 불변)
+    dashboard_command_ack_ttl_seconds: int = 30
 
     class Config:
         env_prefix = "TEMPIO_"

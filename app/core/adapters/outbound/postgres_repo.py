@@ -35,8 +35,10 @@ from app.core.ports.repository import SensorRepository
 
 
 class PostgresRepository(SensorRepository):
-    def __init__(self, database_url: str):
+    def __init__(self, database_url: str, command_ack_ttl_seconds: int = 30):
         self.engine = create_engine(database_url, pool_pre_ping=True)
+        # 수동 제어 명령 ACK 대기 TTL — INSERT 시 expires_at = now() + TTL 기록
+        self.command_ack_ttl_seconds = command_ack_ttl_seconds
 
     def verify_ready(self) -> None:
         with self.engine.connect() as conn:
@@ -501,7 +503,14 @@ class PostgresRepository(SensorRepository):
                         dc.id::text as id,
                         dc.command_type,
                         dc.source,
-                        dc.status,
+                        -- lazy EXPIRED 표시 — DB UPDATE 없음, 늦은 ACK 도착 시 ACKED로 자연 복귀
+                        case
+                            when dc.status in ('PENDING', 'SENT')
+                                 and dc.expires_at is not null
+                                 and dc.expires_at < now()
+                                then 'EXPIRED'
+                            else dc.status
+                        end as status,
                         dc.aircon_id::text as aircon_id,
                         dc.node_id::text as node_id,
                         dc.hub_id::text as hub_id,
@@ -757,11 +766,12 @@ class PostgresRepository(SensorRepository):
                     """
                     insert into device_commands (
                         id, aircon_id, node_id, hub_id, member_id,
-                        command_type, payload, source, status
+                        command_type, payload, source, status, expires_at
                     )
                     values (
                         :id, :aircon_id, :node_id, :hub_id, :member_id,
-                        'IR_SEND', :payload, 'MANUAL', 'PENDING'
+                        'IR_SEND', :payload, 'MANUAL', 'PENDING',
+                        now() + make_interval(secs => :ack_ttl_seconds)
                     )
                     """
                 ).bindparams(bindparam("payload", type_=postgresql.JSONB)),
@@ -772,6 +782,7 @@ class PostgresRepository(SensorRepository):
                     "hub_id": target.hub_id,
                     "member_id": member_id,
                     "payload": payload,
+                    "ack_ttl_seconds": self.command_ack_ttl_seconds,
                 },
             )
 
