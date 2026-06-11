@@ -128,8 +128,10 @@ class DashboardSavingsEstimate(BaseModel):
 
 class DashboardManualControlTarget(BaseModel):
     aircon_id: str
-    hub_id: str
-    ir_node_id: str
+    hub_id: str          # FK용 UUID (device_commands 기록)
+    ir_node_id: str      # FK용 UUID (device_commands 기록)
+    hub_mac: str         # MQTT topic용 — 허브는 자기 MAC 토픽을 구독한다
+    ir_node_mac: str     # BLE target용 — 허브가 MAC으로 노드를 찾는다
 
 
 class DashboardManualControlRecords(BaseModel):

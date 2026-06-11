@@ -24,17 +24,36 @@ class ReportService:
 
         실행 흐름:
             1. 허브/노드 자동등록 (upsert — 없으면 생성, 있으면 last_seen 갱신)
-            2. 센서 데이터 저장
+            2. runtime.sensor_reports 저장 (수신 원본)
+            3. public.sensor_readings 저장 (대시보드/알고리즘이 읽는 도메인 테이블)
+               — 측정값(temperature) 있는 리포트만. IR 헬스 리포트는 스킵.
+               — 자동등록 실패로 node UUID를 모르면 스킵 (runtime엔 남는다).
         """
         # 1. 디바이스 자동등록 (MQTT 최초 수신 시 DB에 허브/노드 레코드 생성)
+        node = None
         if self._device_registration:
             try:
                 self._device_registration.upsert_hub(report.hub_id)
-                self._device_registration.upsert_node(report.hub_id, report.node_id, report.node_type)
+                node = self._device_registration.upsert_node(report.hub_id, report.node_id, report.node_type)
             except Exception as e:
                 logger.warning("device auto-registration failed: %s", e)
-        # 2. 센서 데이터 저장
+        # 2. 수신 원본 저장 (runtime)
         self.repo.save_report(report)
+        # 3. 도메인 시계열 저장 (public)
+        if node is not None and report.temperature is not None:
+            extra = {}
+            if report.lux is not None:
+                extra["illuminance_lux"] = report.lux
+            try:
+                self.repo.save_sensor_reading(
+                    node_id=node.id,
+                    temperature=report.temperature,
+                    humidity=report.humidity,
+                    extra=extra or None,
+                    measured_at=report.timestamp,
+                )
+            except Exception as e:
+                logger.warning("public sensor_readings write failed: %s", e)
 
     def get_history(self, limit: int = 100):
         """최근 센서 리포트 이력을 조회한다."""

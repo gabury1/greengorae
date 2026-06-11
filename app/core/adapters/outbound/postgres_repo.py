@@ -19,6 +19,7 @@ from app.core.domain.models import (
     DashboardHub,
     DashboardManualControlRecords,
     DashboardManualControlTarget,
+    DashboardMetric,
     DashboardNode,
     DashboardPolicySummary,
     DashboardSavingsCandidate,
@@ -35,8 +36,17 @@ from app.core.ports.repository import SensorRepository
 
 
 class PostgresRepository(SensorRepository):
-    def __init__(self, database_url: str):
+    def __init__(
+        self,
+        database_url: str,
+        command_ack_ttl_seconds: int = 30,
+        device_offline_threshold_seconds: int = 90,
+    ):
         self.engine = create_engine(database_url, pool_pre_ping=True)
+        # 수동 제어 명령 ACK 대기 TTL — INSERT 시 expires_at = now() + TTL 기록
+        self.command_ack_ttl_seconds = command_ack_ttl_seconds
+        # 허브/노드 오프라인 판정 임계 — 조회 시 표시만 (DB status 불변)
+        self.device_offline_threshold_seconds = device_offline_threshold_seconds
 
     def verify_ready(self) -> None:
         with self.engine.connect() as conn:
@@ -72,6 +82,27 @@ class PostgresRepository(SensorRepository):
                 joined = ", ".join(missing_tables)
                 from app.common.error import AppException, InfraErrorCode
                 raise AppException(InfraErrorCode.DB_NOT_READY)
+
+    def save_sensor_reading(self, node_id, temperature, humidity, extra, measured_at) -> None:
+        import json as _json
+
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    insert into sensor_readings (id, node_id, temperature, humidity, extra, measured_at)
+                    values (:id, :node_id, :temperature, :humidity, cast(:extra as jsonb), :measured_at)
+                    """
+                ),
+                {
+                    "id": str(uuid7()),
+                    "node_id": str(node_id),
+                    "temperature": temperature,
+                    "humidity": humidity,
+                    "extra": _json.dumps(extra) if extra is not None else None,
+                    "measured_at": self._to_utc(measured_at) or datetime.now(timezone.utc),
+                },
+            )
 
     def save_report(self, report: SensorReport) -> None:
         timestamp = self._to_utc(report.timestamp)
@@ -164,6 +195,12 @@ class PostgresRepository(SensorRepository):
             ).mappings().all()
         return {row["node_id"]: self._report_record(row) for row in rows}
 
+    def get_max_cmd_id(self) -> int:
+        with self.engine.connect() as conn:
+            return conn.execute(
+                text("select coalesce(max(cmd_id), 0) from runtime.command_logs")
+            ).scalar_one()
+
     def save_command_log(self, log: CommandLog) -> None:
         with self.engine.begin() as conn:
             conn.execute(
@@ -216,7 +253,7 @@ class PostgresRepository(SensorRepository):
                     set status = :status,
                         acked_at = case when :status = 'ACKED' then now() else acked_at end,
                         error_message = coalesce(:error_message, error_message)
-                    where hub_id = :hub_id
+                    where hub_id = (select id from hubs where mac_address = :hub_id)
                       and payload->>'mqtt_cmd_id' = :cmd_id
                       and status in ('PENDING', 'SENT')
                     """
@@ -268,18 +305,44 @@ class PostgresRepository(SensorRepository):
                         s.name,
                         s.region,
                         s.status,
-                        count(distinct h.id) filter (where h.status = 'ONLINE') as online_hub_count,
+                        -- BE7: ONLINE이라도 last_seen이 임계보다 오래되면 online에서 제외 (표시만)
+                        count(distinct h.id) filter (
+                            where h.status = 'ONLINE'
+                              and coalesce(h.last_seen_at, h.created_at)
+                                  >= now() - make_interval(secs => :offline_threshold)
+                        ) as online_hub_count,
                         count(distinct h.id) as total_hub_count,
-                        count(distinct n.id) filter (where n.status = 'ONLINE') as online_node_count,
-                        count(distinct n.id) as total_node_count
+                        count(distinct n.id) filter (
+                            where n.status = 'ONLINE'
+                              and coalesce(n.last_seen_at, n.created_at)
+                                  >= now() - make_interval(secs => :offline_threshold)
+                        ) as online_node_count,
+                        count(distinct n.id) as total_node_count,
+                        latest_sensor.temperature as latest_temperature,
+                        latest_sensor.humidity as latest_humidity,
+                        latest_sensor.measured_at as latest_measured_at
                     from stores s
                     left join hubs h on h.store_id = s.id
                     left join aircons a on a.store_id = s.id
                     left join nodes n on n.aircon_id = a.id
-                    group by s.id, s.name, s.region, s.status, s.created_at
+                    -- 최신 리딩은 '매장 소속 허브의 노드' 기준 — nodes.aircon_id는
+                    -- nullable이라(페어링 전에도 리포트) aircon 경로면 누락이 생긴다
+                    left join lateral (
+                        select sr.temperature, sr.humidity, sr.measured_at
+                        from sensor_readings sr
+                        join nodes sn on sn.id = sr.node_id
+                        join hubs sh on sh.id = sn.hub_id
+                        where sh.store_id = s.id
+                          and sn.node_type = 'SENSOR_NODE'
+                        order by sr.measured_at desc, sr.id desc
+                        limit 1
+                    ) latest_sensor on true
+                    group by s.id, s.name, s.region, s.status, s.created_at,
+                             latest_sensor.temperature, latest_sensor.humidity, latest_sensor.measured_at
                     order by s.created_at desc
                     """
-                )
+                ),
+                {"offline_threshold": self.device_offline_threshold_seconds},
             ).mappings().all()
 
         return [
@@ -288,6 +351,15 @@ class PostgresRepository(SensorRepository):
                 name=row["name"],
                 region=row["region"],
                 status=row["status"],
+                latest_metric=(
+                    DashboardMetric(
+                        temperature_c=self._float_or_none(row["latest_temperature"]),
+                        humidity_percent=self._float_or_none(row["latest_humidity"]),
+                        measured_at=self._iso_or_none(row["latest_measured_at"]),
+                    )
+                    if row["latest_measured_at"] is not None
+                    else None
+                ),
                 devices=DashboardDeviceSummary(
                     online_hub_count=row["online_hub_count"],
                     total_hub_count=row["total_hub_count"],
@@ -344,7 +416,14 @@ class PostgresRepository(SensorRepository):
                     select
                         id::text as id,
                         name,
-                        status,
+                        -- BE7: lazy 오프라인 표시 (DB status 불변)
+                        case
+                            when status = 'ONLINE'
+                                 and coalesce(last_seen_at, created_at)
+                                     < now() - make_interval(secs => :offline_threshold)
+                                then 'OFFLINE'
+                            else status
+                        end as status,
                         firmware_version,
                         last_seen_at
                     from hubs
@@ -352,7 +431,7 @@ class PostgresRepository(SensorRepository):
                     order by name
                     """
                 ),
-                {"store_id": store_id},
+                {"store_id": store_id, "offline_threshold": self.device_offline_threshold_seconds},
             ).mappings().all()
 
             nodes = conn.execute(
@@ -364,7 +443,14 @@ class PostgresRepository(SensorRepository):
                         n.hub_id::text as hub_id,
                         n.name,
                         n.node_type,
-                        n.status,
+                        -- BE7: lazy 오프라인 표시 (DB status 불변)
+                        case
+                            when n.status = 'ONLINE'
+                                 and coalesce(n.last_seen_at, n.created_at)
+                                     < now() - make_interval(secs => :offline_threshold)
+                                then 'OFFLINE'
+                            else n.status
+                        end as status,
                         n.firmware_version,
                         n.last_seen_at
                     from nodes n
@@ -373,7 +459,7 @@ class PostgresRepository(SensorRepository):
                     order by n.node_type, n.name nulls last, n.id
                     """
                 ),
-                {"store_id": store_id},
+                {"store_id": store_id, "offline_threshold": self.device_offline_threshold_seconds},
             ).mappings().all()
 
             policy = conn.execute(
@@ -474,7 +560,14 @@ class PostgresRepository(SensorRepository):
                         dc.id::text as id,
                         dc.command_type,
                         dc.source,
-                        dc.status,
+                        -- lazy EXPIRED 표시 — DB UPDATE 없음, 늦은 ACK 도착 시 ACKED로 자연 복귀
+                        case
+                            when dc.status in ('PENDING', 'SENT')
+                                 and dc.expires_at is not null
+                                 and dc.expires_at < now()
+                                then 'EXPIRED'
+                            else dc.status
+                        end as status,
                         dc.aircon_id::text as aircon_id,
                         dc.node_id::text as node_id,
                         dc.hub_id::text as hub_id,
@@ -658,7 +751,9 @@ class PostgresRepository(SensorRepository):
                     select
                         a.id::text as aircon_id,
                         h.id::text as hub_id,
-                        n.id::text as ir_node_id
+                        n.id::text as ir_node_id,
+                        h.mac_address as hub_mac,
+                        n.mac_address as ir_node_mac
                     from aircons a
                     join nodes n on n.aircon_id = a.id
                     join hubs h on h.id = n.hub_id
@@ -685,6 +780,8 @@ class PostgresRepository(SensorRepository):
             aircon_id=row["aircon_id"],
             hub_id=row["hub_id"],
             ir_node_id=row["ir_node_id"],
+            hub_mac=row["hub_mac"],
+            ir_node_mac=row["ir_node_mac"],
         )
 
     def create_dashboard_manual_control_records(
@@ -726,11 +823,12 @@ class PostgresRepository(SensorRepository):
                     """
                     insert into device_commands (
                         id, aircon_id, node_id, hub_id, member_id,
-                        command_type, payload, source, status
+                        command_type, payload, source, status, expires_at
                     )
                     values (
                         :id, :aircon_id, :node_id, :hub_id, :member_id,
-                        'IR_SEND', :payload, 'MANUAL', 'PENDING'
+                        'IR_SEND', :payload, 'MANUAL', 'PENDING',
+                        now() + make_interval(secs => :ack_ttl_seconds)
                     )
                     """
                 ).bindparams(bindparam("payload", type_=postgresql.JSONB)),
@@ -741,6 +839,7 @@ class PostgresRepository(SensorRepository):
                     "hub_id": target.hub_id,
                     "member_id": member_id,
                     "payload": payload,
+                    "ack_ttl_seconds": self.command_ack_ttl_seconds,
                 },
             )
 

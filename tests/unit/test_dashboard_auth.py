@@ -116,3 +116,53 @@ def test_verify_dashboard_admin_requires_bearer_token():
         usecase.execute(None)
 
     assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_UNAUTHORIZED
+
+
+# ── dev 모드 (TEMPIO_ENABLE_DEV_DASHBOARD_AUTH) ─────────────────────────────
+# 인증 체계가 정식 OAuth로 갈아타기 전까지, 로컬/E2E 검증에서 Bearer 없이
+# seed된 platform admin으로 통과시키는 개발용 우회. 기본값 off.
+
+
+class FakeDevAdminRepository(FakeDashboardAdminRepository):
+    def __init__(self, any_admin: DashboardAdminSession | None = None, **kwargs):
+        super().__init__(**kwargs)
+        self.any_admin = any_admin
+        self.any_calls = 0
+
+    def find_any_active_dashboard_admin(self) -> DashboardAdminSession | None:
+        self.any_calls += 1
+        return self.any_admin
+
+
+def test_dev_mode_bypasses_bearer_and_returns_seeded_admin():
+    admin = DashboardAdminSession(member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67", email="dev@local")
+    verifier = FakeDashboardTokenVerifier(None)
+    repo = FakeDevAdminRepository(any_admin=admin)
+    usecase = VerifyDashboardAdminUsecase(verifier, repo, dev_mode=True)
+
+    result = usecase.execute(None)  # Authorization 헤더 없음
+
+    assert result == admin
+    assert verifier.calls == []  # 토큰 검증 안 거침
+
+
+def test_dev_mode_without_seeded_admin_raises_forbidden():
+    usecase = VerifyDashboardAdminUsecase(
+        FakeDashboardTokenVerifier(None), FakeDevAdminRepository(any_admin=None), dev_mode=True
+    )
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute(None)
+
+    assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_FORBIDDEN
+
+
+def test_dev_mode_off_by_default_keeps_bearer_required():
+    usecase = VerifyDashboardAdminUsecase(
+        FakeDashboardTokenVerifier(None), FakeDevAdminRepository(any_admin=None)
+    )
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute(None)
+
+    assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_UNAUTHORIZED

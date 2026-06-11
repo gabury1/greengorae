@@ -66,7 +66,50 @@ def test_validation_error_carries_code():
     response = client.post("/validate", json={"count": "not-a-number"})
 
     assert response.status_code == 422
-    assert response.json()["code"] == "VALIDATION_ERROR"
+    body = response.json()
+    assert body["code"] == "VALIDATION_ERROR"
+    # 필드별 요약만 노출 — pydantic raw 덤프(input=..., 객체 repr)는 미노출
+    assert body["message"].startswith("body.count: ")
+    assert "input=" not in body["message"]
+    assert "ValidationError" not in body["message"]
+
+
+def test_validation_error_message_summarizes_missing_field():
+    client = build_test_client()
+
+    response = client.post("/validate", json={})
+
+    assert response.status_code == 422
+    assert response.json()["message"] == "body.count: Field required"
+
+
+def test_validation_error_message_joins_multiple_errors(caplog):
+    """여러 필드 오류는 '; '로 연결하고, raw 덤프는 서버 로그에만 남긴다."""
+    import logging
+
+    from pydantic import BaseModel
+
+    app = FastAPI()
+    register_error_handlers(app)
+
+    class MultiPayload(BaseModel):
+        count: int
+        name: str
+
+    @app.post("/validate-multi")
+    async def validate_multi(payload: MultiPayload):
+        return {"ok": True}
+
+    client = TestClient(app, raise_server_exceptions=False)
+
+    with caplog.at_level(logging.WARNING):
+        response = client.post("/validate-multi", json={})
+
+    assert response.status_code == 422
+    message = response.json()["message"]
+    assert message == "body.count: Field required; body.name: Field required"
+    # raw 상세(input 덤프 포함)는 서버 로그에 남는다
+    assert "'input':" in caplog.text
 
 
 def test_unexpected_error_carries_code():

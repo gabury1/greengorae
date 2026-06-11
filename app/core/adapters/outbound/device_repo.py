@@ -1,27 +1,50 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine, RowMapping
+from sqlalchemy.exc import IntegrityError
 
+from app.common.error import AppException, DashboardErrorCode
 from app.core.ports.device_repository import DeviceRepository
 from app.core.domain.models.device import Aircon, Hub, Node
 from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
 
 
 class DeviceRepositoryImpl(DeviceRepository):
-    def __init__(self, engine: Engine):
+    def __init__(self, engine: Engine, offline_threshold_seconds: int = 90):
         self.engine = engine
+        # 오프라인 판정 임계 — 실펌웨어 리포트 주기 30s×3
+        self.offline_threshold_seconds = offline_threshold_seconds
 
     # ------------------------------------------------------------------ #
     # Helpers                                                              #
     # ------------------------------------------------------------------ #
 
-    @staticmethod
-    def _hub(row: RowMapping) -> Hub:
+    def _display_status(self, status: str, last_seen_at, created_at) -> str:
+        """lazy 오프라인 표시 — ONLINE인데 last_seen이 임계보다 오래되면 OFFLINE.
+
+        DB status는 건드리지 않는다 (다음 리포트 도착 시 자연 복귀).
+        last_seen_at이 null인 갓 등록 장비는 created_at 기준으로 판정한다.
+        PROVISIONING(연결 전)·OFFLINE은 그대로 둔다.
+        """
+        if status != "ONLINE":
+            return status
+        reference = last_seen_at or created_at
+        if reference is None:
+            return status
+        if reference.tzinfo is None:
+            reference = reference.replace(tzinfo=timezone.utc)
+        threshold = datetime.now(timezone.utc) - timedelta(seconds=self.offline_threshold_seconds)
+        if reference < threshold:
+            return "OFFLINE"
+        return status
+
+    def _hub(self, row: RowMapping) -> Hub:
         return Hub(
             id=row["id"],
             store_id=row["store_id"],
@@ -29,14 +52,14 @@ class DeviceRepositoryImpl(DeviceRepository):
             mac_address=row["mac_address"],
             firmware_version=row["firmware_version"],
             ip_address=row["ip_address"],
-            status=row["status"],
+            status=self._display_status(row["status"], row["last_seen_at"], row["created_at"]),
+            node_count=row.get("node_count", 0) or 0,  # 목록 쿼리에서만 채워진다
             last_seen_at=row["last_seen_at"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
 
-    @staticmethod
-    def _node(row: RowMapping) -> Node:
+    def _node(self, row: RowMapping) -> Node:
         return Node(
             id=row["id"],
             aircon_id=row["aircon_id"],
@@ -47,7 +70,7 @@ class DeviceRepositoryImpl(DeviceRepository):
             firmware_version=row["firmware_version"],
             install_location=row["install_location"],
             install_note=row["install_note"],
-            status=row["status"],
+            status=self._display_status(row["status"], row["last_seen_at"], row["created_at"]),
             last_seen_at=row["last_seen_at"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -143,39 +166,66 @@ class DeviceRepositoryImpl(DeviceRepository):
         model: Optional[str] = None,
         install_location: Optional[str] = None,
     ) -> Aircon:
-        with self.engine.begin() as conn:
-            row = conn.execute(
-                text(
-                    """
-                    INSERT INTO aircons (
-                        id, store_id, name, brand, protocol, rated_kw,
-                        model, install_location, status, created_at, updated_at
-                    )
-                    VALUES (
-                        gen_random_uuid(), :store_id, :name, :brand, :protocol, :rated_kw,
-                        :model, :install_location, 'ACTIVE', now(), now()
-                    )
-                    RETURNING *
-                    """
-                ),
-                {
-                    "store_id": str(store_id),
-                    "name": name,
-                    "brand": brand,
-                    "protocol": protocol,
-                    "rated_kw": rated_kw,
-                    "model": model,
-                    "install_location": install_location,
-                },
-            ).mappings().first()
+        try:
+            with self.engine.begin() as conn:
+                row = conn.execute(
+                    text(
+                        """
+                        INSERT INTO aircons (
+                            id, store_id, name, brand, protocol, rated_kw,
+                            model, install_location, status, created_at, updated_at
+                        )
+                        VALUES (
+                            gen_random_uuid(), :store_id, :name, :brand, :protocol, :rated_kw,
+                            :model, :install_location, 'ACTIVE', now(), now()
+                        )
+                        RETURNING *
+                        """
+                    ),
+                    {
+                        "store_id": str(store_id),
+                        "name": name,
+                        "brand": brand,
+                        "protocol": protocol,
+                        "rated_kw": rated_kw,
+                        "model": model,
+                        "install_location": install_location,
+                    },
+                ).mappings().first()
+        except IntegrityError as exc:
+            # SQLAlchemy 예외는 어댑터 경계에서 도메인 예외로 변환한다.
+            # uq_aircons_store_id_name 위반만 409 — 다른 제약 위반은 그대로 전파.
+            if "uq_aircons_store_id_name" in str(exc.orig):
+                raise AppException(
+                    DashboardErrorCode.DASHBOARD_AIRCON_NAME_TAKEN,
+                    detail=f"이미 매장에서 사용 중인 에어컨 이름입니다: {name}",
+                ) from exc
+            raise
         return self._aircon(row)
 
     def delete_aircon(self, aircon_id: UUID) -> bool:
+        """에어컨 hard delete.
+
+        합의된 의미론(docs/api/dashboard-api.md): 노드 해제 후 레코드 hard delete.
+        FK(NO ACTION)가 걸린 제어 흔적(명령/판단/제어요청/정책)을 같은 트랜잭션에서
+        먼저 정리해야 한다 — 안 하면 명령 이력이 생긴 에어컨은 FK 위반으로 500.
+        """
+        params = {"id": str(aircon_id)}
         with self.engine.begin() as conn:
-            result = conn.execute(
-                text("DELETE FROM aircons WHERE id = :id"),
-                {"id": str(aircon_id)},
+            conn.execute(
+                text(
+                    """
+                    DELETE FROM device_commands
+                    WHERE aircon_id = :id
+                       OR decision_id IN (SELECT id FROM control_decisions WHERE aircon_id = :id)
+                    """
+                ),
+                params,
             )
+            conn.execute(text("DELETE FROM control_decisions WHERE aircon_id = :id"), params)
+            conn.execute(text("DELETE FROM dashboard_ac_control_requests WHERE aircon_id = :id"), params)
+            conn.execute(text("DELETE FROM control_policies WHERE aircon_id = :id"), params)
+            result = conn.execute(text("DELETE FROM aircons WHERE id = :id"), params)
         return result.rowcount > 0
 
     def find_aircon(self, store_id: UUID, aircon_id: UUID) -> Optional[Aircon]:
@@ -216,7 +266,7 @@ class DeviceRepositoryImpl(DeviceRepository):
                     FROM nodes n
                     JOIN hubs h ON h.id = n.hub_id
                     WHERE h.store_id = :store_id
-                      AND n.aircon_id = ANY(:aircon_ids::uuid[])
+                      AND n.aircon_id = ANY(CAST(:aircon_ids AS uuid[]))
                     """
                 ),
                 {"store_id": str(store_id), "aircon_ids": aircon_ids},
@@ -361,7 +411,15 @@ class DeviceRepositoryImpl(DeviceRepository):
     def find_hubs_by_store(self, store_id: UUID) -> list[Hub]:
         with self.engine.connect() as conn:
             rows = conn.execute(
-                text("SELECT * FROM hubs WHERE store_id = :store_id ORDER BY created_at"),
+                text(
+                    """
+                    SELECT h.*,
+                           (SELECT count(*) FROM nodes n WHERE n.hub_id = h.id) AS node_count
+                    FROM hubs h
+                    WHERE h.store_id = :store_id
+                    ORDER BY h.created_at
+                    """
+                ),
                 {"store_id": str(store_id)},
             ).mappings().all()
         return [self._hub(r) for r in rows]

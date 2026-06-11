@@ -12,11 +12,12 @@ class Settings(BaseSettings):
     refresh_token_ttl_days: int = 60
     join_store_token_ttl_minutes: int = 10
     enable_dev_auth_token: bool = False
+    enable_dev_dashboard_auth: bool = False
     invite_code_hash_secret: str = ""
-    supabase_project_url: str = ""
-    supabase_anon_key: str = ""
-    supabase_jwt_issuer: str = ""
-    supabase_jwt_audience: str = "authenticated"
+    # 수동 제어 명령 ACK 대기 TTL — 초과 시 조회에서 EXPIRED로 표시 (DB 불변)
+    dashboard_command_ack_ttl_seconds: int = 30
+    # 허브/노드 오프라인 판정 임계 — 실펌웨어 리포트 주기 30s×3 (조회 시 표시만, DB 불변)
+    device_offline_threshold_seconds: int = 90
 
     class Config:
         env_prefix = "TEMPIO_"

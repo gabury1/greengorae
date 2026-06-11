@@ -10,7 +10,7 @@ from app.core.adapters.outbound.device_repo import DeviceRepositoryImpl
 from app.core.adapters.outbound.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.postgres_dashboard_admin_repository import PostgresDashboardAdminRepository
 from app.core.adapters.outbound.postgres_repo import PostgresRepository
-from app.core.adapters.outbound.supabase_dashboard_token_verifier import SupabaseDashboardTokenVerifier
+from app.core.adapters.outbound.not_configured_dashboard_token_verifier import NotConfiguredDashboardTokenVerifier
 from app.core.application import (
     CreateMobileFeedbackUsecase,
     DevAuthTokenUsecase,
@@ -109,11 +109,18 @@ class AppContainer:
 
 
 def build_app_container(settings: Settings) -> AppContainer:
-    repo = PostgresRepository(settings.database_url)
+    repo = PostgresRepository(
+        settings.database_url,
+        command_ack_ttl_seconds=settings.dashboard_command_ack_ttl_seconds,
+        device_offline_threshold_seconds=settings.device_offline_threshold_seconds,
+    )
     repo.verify_ready()
     publisher = MqttPublisher(settings.mqtt_broker_host, settings.mqtt_broker_port)
     subscriber = MqttSubscriber(settings.mqtt_broker_host, settings.mqtt_broker_port)
-    device_repo = DeviceRepositoryImpl(repo.engine)
+    device_repo = DeviceRepositoryImpl(
+        repo.engine,
+        offline_threshold_seconds=settings.device_offline_threshold_seconds,
+    )
     device_registration = DeviceRegistrationService(device_repo)
     report_service = ReportService(repo=repo, device_registration=device_registration)
     command_service = CommandService(repo=repo, publisher=publisher)
@@ -133,12 +140,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     access_token_ttl = timedelta(minutes=settings.access_token_ttl_minutes)
     refresh_token_ttl = timedelta(days=settings.refresh_token_ttl_days)
     join_store_token_ttl = timedelta(minutes=settings.join_store_token_ttl_minutes)
-    dashboard_token_verifier = SupabaseDashboardTokenVerifier(
-        settings.supabase_project_url,
-        settings.supabase_anon_key,
-        settings.supabase_jwt_issuer,
-        settings.supabase_jwt_audience,
-    )
+    dashboard_token_verifier = NotConfiguredDashboardTokenVerifier()
     dashboard_admin_repository = PostgresDashboardAdminRepository(repo.engine)
 
     subscriber.on_report(report_service.process_report)
@@ -194,6 +196,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         verify_dashboard_admin_usecase=VerifyDashboardAdminUsecase(
             dashboard_token_verifier,
             dashboard_admin_repository,
+            dev_mode=settings.enable_dev_dashboard_auth,
         ),
         create_aircon_usecase=CreateAirconUsecase(aircon_service),
         list_aircons_with_nodes_usecase=ListAirconsWithNodesUsecase(aircon_service),
