@@ -119,3 +119,54 @@ def test_unexpected_error_carries_code():
 
     assert response.status_code == 500
     assert response.json()["code"] == "INTERNAL_ERROR"
+
+
+def test_4xx_app_exception_logs_warning_without_traceback(caplog):
+    """B-d: 4xx는 기대된 거부 — ERROR/traceback 없이 WARNING으로 코드·메시지만."""
+    import logging
+
+    client = build_test_client()
+
+    with caplog.at_level(logging.WARNING, logger="app.common.error.error_handler"):
+        response = client.get("/raise-app-exception")
+
+    assert response.status_code == 409
+    handler_records = [r for r in caplog.records if r.name == "app.common.error.error_handler"]
+    assert [r for r in handler_records if r.levelno >= logging.ERROR] == []
+    warnings = [r for r in handler_records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert warnings[0].exc_info is None  # traceback 없음
+    assert "HUB_ALREADY_REGISTERED" in warnings[0].getMessage()
+    assert "이미 매장에 등록된 허브입니다" in warnings[0].getMessage()
+    assert "Traceback" not in caplog.text
+
+
+def test_5xx_app_exception_logs_error_with_traceback(caplog):
+    """B-d: 500+는 운영 이슈 — ERROR 레벨 + traceback 유지."""
+    import logging
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.common.error.errorcode.infra_error_code import InfraErrorCode
+
+    app = FastAPI()
+    register_error_handlers(app)
+
+    @app.get("/raise-503")
+    async def raise_503():
+        raise AppException(InfraErrorCode.MQTT_NOT_CONNECTED)
+
+    client = TestClient(app, raise_server_exceptions=False)
+
+    with caplog.at_level(logging.WARNING, logger="app.common.error.error_handler"):
+        response = client.get("/raise-503")
+
+    assert response.status_code == 503
+    errors = [
+        r for r in caplog.records
+        if r.name == "app.common.error.error_handler" and r.levelno >= logging.ERROR
+    ]
+    assert len(errors) == 1
+    assert errors[0].exc_info is not None  # traceback 포함
+    assert "Traceback" in caplog.text

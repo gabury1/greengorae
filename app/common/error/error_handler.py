@@ -42,10 +42,19 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(AppException)
     async def handle_app_exception(request: Request, exc: AppException) -> JSONResponse:
-        logger.error(
-            "%s %s → %s", request.method, request.url.path, exc,
-            exc_info=True,
-        )
+        # B-d: 4xx는 기대된 거부(검증/권한/중복 등) — traceback 없이 코드·메시지만.
+        # 500+만 운영 이슈로 보고 ERROR + traceback을 남긴다.
+        if int(exc.error_code.http_status) >= 500:
+            logger.error(
+                "%s %s → %s", request.method, request.url.path, exc,
+                exc_info=True,
+            )
+        else:
+            logger.warning(
+                "%s %s → %s %s: %s",
+                request.method, request.url.path,
+                int(exc.error_code.http_status), exc.error_code.name, exc.message,
+            )
         return JSONResponse(
             status_code=exc.error_code.http_status,
             content=_error_body(
