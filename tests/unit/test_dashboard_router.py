@@ -152,3 +152,37 @@ def test_dashboard_store_list_passes_latest_metric_through():
         "humidity_percent": 51.0,
         "measured_at": "2026-06-11T10:00:00+00:00",
     }
+
+
+def test_dashboard_store_detail_passes_latest_metric_through():
+    """B-b: 상세 라우터가 latest_metric=None을 하드코딩하지 않고 모델값을 통과시킨다."""
+    from app.common.dependencies import get_dashboard_store_detail_usecase
+    from app.core.domain.models import DashboardMetric, DashboardStoreDetail
+
+    class FakeGetStoreDetailUsecase:
+        def execute(self, store_id: str):
+            return DashboardStoreDetail(
+                id=store_id,
+                name="카페 서늘",
+                address="서울 어딘가",
+                region="서울",
+                store_type="CAFE",
+                status="ACTIVE",
+                latest_metric=DashboardMetric(
+                    temperature_c=24.5,
+                    humidity_percent=51.0,
+                    measured_at="2026-06-11T10:00:00+00:00",
+                ),
+            )
+
+    client = build_test_client(FakeSavingsEstimateUsecase(), FakeManualControlUsecase())
+    client.app.dependency_overrides[get_dashboard_store_detail_usecase] = lambda: FakeGetStoreDetailUsecase()
+
+    response = client.get("/api/v1/dashboard/stores/store-1")
+
+    assert response.status_code == 200
+    assert response.json()["data"]["latest_metric"] == {
+        "temperature_c": 24.5,
+        "humidity_percent": 51.0,
+        "measured_at": "2026-06-11T10:00:00+00:00",
+    }

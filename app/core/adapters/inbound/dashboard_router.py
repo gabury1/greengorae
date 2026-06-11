@@ -129,7 +129,15 @@ def get_store_detail(
             region=detail.region,
             store_type=detail.store_type,
             status=detail.status,
-            latest_metric=None,
+            latest_metric=(
+                DashboardMetricResponse(
+                    temperature_c=detail.latest_metric.temperature_c,
+                    humidity_percent=detail.latest_metric.humidity_percent,
+                    measured_at=detail.latest_metric.measured_at,
+                )
+                if detail.latest_metric is not None
+                else None
+            ),
             aircons=[
                 DashboardAirconResponse(
                     id=aircon.id,
