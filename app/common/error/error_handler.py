@@ -24,6 +24,20 @@ def _error_body(status: int, code: str, message: str, path: str) -> dict:
     }
 
 
+def _validation_summary(exc: RequestValidationError) -> str:
+    """RequestValidationError를 'body.field: 사유' 형태의 필드별 요약으로 변환.
+
+    str(exc)는 pydantic raw 덤프(input=..., url=...)를 포함해 내부 구현이 새므로
+    loc 경로 + msg만 추려서 노출한다.
+    """
+    parts = []
+    for error in exc.errors():
+        loc = ".".join(str(piece) for piece in error.get("loc", ()))
+        msg = error.get("msg", "Invalid input")
+        parts.append(f"{loc}: {msg}" if loc else msg)
+    return "; ".join(parts) or "요청이 유효하지 않습니다"
+
+
 def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(AppException)
@@ -56,12 +70,14 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        # raw 덤프(input=..., 객체 repr)는 서버 로그에만 — 응답에는 필드별 요약만
+        logger.warning("validation error on %s %s: %s", request.method, request.url.path, exc)
         return JSONResponse(
             status_code=422,
             content=_error_body(
                 status=422,
                 code="VALIDATION_ERROR",
-                message=str(exc),
+                message=_validation_summary(exc),
                 path=request.url.path,
             ),
         )
