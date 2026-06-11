@@ -214,6 +214,31 @@ def test_insert_aircon_duplicate_name_raises_409_via_real_unique_violation(engin
     assert name in exc_info.value.message
 
 
+def test_find_hubs_by_store_counts_owned_nodes(engine):
+    """BE6: 허브 목록의 node_count가 항상 0이던 문제 — 노드 2개 소유 허브는 2."""
+    repo = DeviceRepositoryImpl(engine)
+    second_node_id = uuid4()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into nodes (id, aircon_id, hub_id, mac_address, node_type, firmware_version, status)
+                values (:id, null, :hub_id, :mac, 'IR_NODE', '1.0.0', 'ONLINE')
+                """
+            ),
+            {"id": str(second_node_id), "hub_id": str(HUB_ID), "mac": f"IT:N2:{str(second_node_id)[-6:]}"},
+        )
+
+    try:
+        hubs = repo.find_hubs_by_store(STORE_ID)
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("delete from nodes where id = :id"), {"id": str(second_node_id)})
+
+    hub = next(h for h in hubs if h.id == HUB_ID)
+    assert hub.node_count == 2
+
+
 def test_delete_aircon_with_command_history(engine):
     """버그 #2: 명령 이력이 있는 에어컨 hard delete 시 FK 위반으로 500.
 

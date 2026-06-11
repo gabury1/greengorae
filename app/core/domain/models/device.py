@@ -27,6 +27,7 @@ class Hub(BaseModel):
     firmware_version: Optional[str] = None
     ip_address: Optional[str] = None
     status: str = "PROVISIONING"
+    node_count: int = 0  # 소속 노드 수 — 목록 조회 시 채워진다 (BE6)
     last_seen_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime

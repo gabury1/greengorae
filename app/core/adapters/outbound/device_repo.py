@@ -32,6 +32,7 @@ class DeviceRepositoryImpl(DeviceRepository):
             firmware_version=row["firmware_version"],
             ip_address=row["ip_address"],
             status=row["status"],
+            node_count=row.get("node_count", 0) or 0,  # 목록 쿼리에서만 채워진다
             last_seen_at=row["last_seen_at"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -390,7 +391,15 @@ class DeviceRepositoryImpl(DeviceRepository):
     def find_hubs_by_store(self, store_id: UUID) -> list[Hub]:
         with self.engine.connect() as conn:
             rows = conn.execute(
-                text("SELECT * FROM hubs WHERE store_id = :store_id ORDER BY created_at"),
+                text(
+                    """
+                    SELECT h.*,
+                           (SELECT count(*) FROM nodes n WHERE n.hub_id = h.id) AS node_count
+                    FROM hubs h
+                    WHERE h.store_id = :store_id
+                    ORDER BY h.created_at
+                    """
+                ),
                 {"store_id": str(store_id)},
             ).mappings().all()
         return [self._hub(r) for r in rows]
