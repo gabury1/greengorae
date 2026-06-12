@@ -392,6 +392,23 @@ class PostgresRepository(SensorRepository):
             if store is None:
                 return None
 
+            # B-b: 목록(list_dashboard_store_summaries)과 동일 기준의 최신 리딩 —
+            # 매장 귀속은 허브 소속 경로 (언페어 노드 리딩도 유지)
+            latest_sensor = conn.execute(
+                text(
+                    """
+                    select sr.temperature, sr.humidity, sr.measured_at
+                    from sensor_readings sr
+                    join nodes n on n.id = sr.node_id
+                    join hubs h on h.id = n.hub_id and h.store_id = :store_id
+                    where n.node_type = 'SENSOR_NODE'
+                    order by sr.measured_at desc, sr.id desc
+                    limit 1
+                    """
+                ),
+                {"store_id": store_id},
+            ).mappings().first()
+
             aircons = conn.execute(
                 text(
                     """
@@ -490,6 +507,15 @@ class PostgresRepository(SensorRepository):
             region=store["region"],
             store_type=store["store_type"],
             status=store["status"],
+            latest_metric=(
+                DashboardMetric(
+                    temperature_c=self._float_or_none(latest_sensor["temperature"]),
+                    humidity_percent=self._float_or_none(latest_sensor["humidity"]),
+                    measured_at=self._iso_or_none(latest_sensor["measured_at"]),
+                )
+                if latest_sensor is not None
+                else None
+            ),
             aircons=[
                 DashboardAircon(
                     id=row["id"],
@@ -638,9 +664,10 @@ class PostgresRepository(SensorRepository):
                         sr.extra
                     from sensor_readings sr
                     join nodes n on n.id = sr.node_id
-                    join aircons a on a.id = n.aircon_id
-                    where a.store_id = :store_id
-                      and n.node_type = 'SENSOR_NODE'
+                    -- B-a: 매장 귀속은 허브 소속 기준 — aircon 페어링 경로면
+                    -- 언페어된(aircon_id null) 노드의 로그가 사라진다 (제품 결정: 유지)
+                    join hubs h on h.id = n.hub_id and h.store_id = :store_id
+                    where n.node_type = 'SENSOR_NODE'
                     order by sr.measured_at desc, sr.id desc
                     limit :limit
                     """
@@ -1066,9 +1093,9 @@ class PostgresRepository(SensorRepository):
                             sr.measured_at
                         from sensor_readings sr
                         join nodes n on n.id = sr.node_id
-                        join aircons a on a.id = n.aircon_id
-                        where a.store_id = s.id
-                          and n.node_type = 'SENSOR_NODE'
+                        -- B-a: 매장 귀속은 허브 소속 기준 (언페어 노드 리딩 유지)
+                        join hubs nh on nh.id = n.hub_id and nh.store_id = s.id
+                        where n.node_type = 'SENSOR_NODE'
                         order by sr.measured_at desc, sr.id desc
                         limit 1
                     ) latest_sensor on true

@@ -136,6 +136,30 @@ def test_store_summaries_latest_metric_is_null_without_readings(engine):
     assert without_readings.latest_metric is None
 
 
+def test_store_detail_fills_latest_metric_from_latest_reading(engine):
+    """B-b: 매장 상세도 목록과 동일하게 최신 리딩을 latest_metric으로 채운다."""
+    repo = PostgresRepository(DB_URL)
+    _insert_reading(engine, temperature=27.0, humidity=70.0, minutes_ago=10)
+    _insert_reading(engine, temperature=24.5, humidity=51.0, minutes_ago=1)
+
+    detail = repo.get_dashboard_store_detail(str(STORE_WITH_READINGS_ID))
+
+    assert detail is not None
+    assert detail.latest_metric is not None
+    assert detail.latest_metric.temperature_c == 24.5
+    assert detail.latest_metric.humidity_percent == 51.0
+    assert detail.latest_metric.measured_at is not None
+
+
+def test_store_detail_latest_metric_is_null_without_readings(engine):
+    repo = PostgresRepository(DB_URL)
+
+    detail = repo.get_dashboard_store_detail(str(STORE_WITHOUT_READINGS_ID))
+
+    assert detail is not None
+    assert detail.latest_metric is None
+
+
 def test_store_summaries_exclude_stale_hub_from_online_count(engine):
     """BE7: ONLINE 상태라도 last_seen이 임계(90초)보다 오래되면 online 카운트 제외."""
     repo = PostgresRepository(DB_URL)

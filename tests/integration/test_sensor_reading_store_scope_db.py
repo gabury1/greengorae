@@ -1,0 +1,174 @@
+"""B-a — 센서 리딩의 매장 귀속을 aircon 페어링이 아닌 허브 소속으로 판단.
+
+제품 결정: 노드가 에어컨에서 언페어돼도(aircon_id null) 그 노드의 리딩은
+매장 로그에 계속 보여야 한다. nodes.aircon_id는 nullable(페어링 전에도
+리포트)이라 aircon 조인 경로면 리딩이 누락된다 — 허브 경로(h.store_id)로
+귀속을 판단한다. 타 매장 허브의 노드 리딩은 섞이면 안 된다.
+
+로컬 Postgres(compose)가 떠 있을 때만 실행, 없으면 skip.
+"""
+
+from __future__ import annotations
+
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy import create_engine, text
+
+from app.core.adapters.outbound.postgres_repo import PostgresRepository
+
+DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
+
+STORE_ID = UUID("019700ff-0000-7000-8000-0000000000a7")
+OTHER_STORE_ID = UUID("019700ff-0000-7000-8000-0000000000a8")
+HUB_ID = UUID("019700ff-0000-7000-8000-0000000000b7")
+OTHER_HUB_ID = UUID("019700ff-0000-7000-8000-0000000000b8")
+SENSOR_NODE_ID = UUID("019700ff-0000-7000-8000-0000000000c7")
+OTHER_SENSOR_NODE_ID = UUID("019700ff-0000-7000-8000-0000000000c8")
+
+
+def _make_engine():
+    engine = create_engine(DB_URL)
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("select 1"))
+    except Exception:
+        pytest.skip("local postgres unavailable")
+    return engine
+
+
+@pytest.fixture()
+def engine():
+    engine = _make_engine()
+    _cleanup(engine)
+    _seed_base(engine)
+    yield engine
+    _cleanup(engine)
+    engine.dispose()
+
+
+def _seed_base(engine) -> None:
+    with engine.begin() as conn:
+        for store_id, name in (
+            (STORE_ID, "Ba 본 매장"),
+            (OTHER_STORE_ID, "Ba 타 매장"),
+        ):
+            conn.execute(
+                text(
+                    """
+                    insert into stores (id, name, address, region, store_type, status)
+                    values (:id, :name, '주소', '지역', 'CAFE', 'ACTIVE')
+                    """
+                ),
+                {"id": str(store_id), "name": name},
+            )
+        for hub_id, store_id in ((HUB_ID, STORE_ID), (OTHER_HUB_ID, OTHER_STORE_ID)):
+            conn.execute(
+                text(
+                    """
+                    insert into hubs (id, store_id, name, mac_address, firmware_version, status, last_seen_at)
+                    values (:id, :store_id, 'Ba 허브', :mac, '1.0.0', 'ONLINE', now())
+                    """
+                ),
+                {"id": str(hub_id), "store_id": str(store_id), "mac": f"BA:{str(hub_id)[-8:]}"},
+            )
+        for node_id, hub_id in ((SENSOR_NODE_ID, HUB_ID), (OTHER_SENSOR_NODE_ID, OTHER_HUB_ID)):
+            conn.execute(
+                text(
+                    """
+                    insert into nodes (id, aircon_id, hub_id, mac_address, node_type, firmware_version, status, last_seen_at)
+                    values (:id, null, :hub_id, :mac, 'SENSOR_NODE', '1.0.0', 'ONLINE', now())
+                    """
+                ),
+                {"id": str(node_id), "hub_id": str(hub_id), "mac": f"BA:{str(node_id)[-8:]}"},
+            )
+
+
+def _cleanup(engine) -> None:
+    with engine.begin() as conn:
+        for node_id in (SENSOR_NODE_ID, OTHER_SENSOR_NODE_ID):
+            conn.execute(text("delete from sensor_readings where node_id = :id"), {"id": str(node_id)})
+            conn.execute(text("delete from nodes where id = :id"), {"id": str(node_id)})
+        for hub_id in (HUB_ID, OTHER_HUB_ID):
+            conn.execute(text("delete from hubs where id = :id"), {"id": str(hub_id)})
+        for store_id in (STORE_ID, OTHER_STORE_ID):
+            conn.execute(text("delete from aircons where store_id = :id"), {"id": str(store_id)})
+            conn.execute(text("delete from stores where id = :id"), {"id": str(store_id)})
+
+
+def _insert_reading(engine, node_id: UUID, temperature: float, minutes_ago: int = 1) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into sensor_readings (id, node_id, temperature, humidity, measured_at)
+                values (:id, :node_id, :temperature, 50.0, now() - make_interval(mins => :minutes_ago))
+                """
+            ),
+            {
+                "id": str(uuid4()),
+                "node_id": str(node_id),
+                "temperature": temperature,
+                "minutes_ago": minutes_ago,
+            },
+        )
+
+
+def _pair_then_unpair(engine) -> None:
+    """에어컨에 페어링했다가 언페어(aircon_id null) — 리딩은 유지돼야 한다."""
+    aircon_id = uuid4()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into aircons (id, store_id, name, brand, protocol, rated_kw, status)
+                values (:id, :store_id, :name, 'WINIA', 'TCL112AC', 2.5, 'ACTIVE')
+                """
+            ),
+            {"id": str(aircon_id), "store_id": str(STORE_ID), "name": f"Ba 에어컨 {uuid4().hex[:6]}"},
+        )
+        conn.execute(
+            text("update nodes set aircon_id = :aircon_id where id = :id"),
+            {"aircon_id": str(aircon_id), "id": str(SENSOR_NODE_ID)},
+        )
+        conn.execute(
+            text("update nodes set aircon_id = null where id = :id"),
+            {"id": str(SENSOR_NODE_ID)},
+        )
+
+
+def test_readings_survive_node_unpair(engine):
+    """노드 언페어(aircon_id null) 후에도 매장 readings 조회에 리딩 잔존."""
+    repo = PostgresRepository(DB_URL)
+    _insert_reading(engine, SENSOR_NODE_ID, temperature=24.5)
+    _pair_then_unpair(engine)
+
+    logs = repo.list_dashboard_sensor_reading_logs(str(STORE_ID))
+
+    assert logs is not None
+    assert [log.node_id for log in logs] == [str(SENSOR_NODE_ID)]
+    assert logs[0].temperature_c == 24.5
+
+
+def test_readings_exclude_other_store_hub_nodes(engine):
+    """타 매장 허브 소속 노드의 리딩은 혼입되지 않는다."""
+    repo = PostgresRepository(DB_URL)
+    _insert_reading(engine, SENSOR_NODE_ID, temperature=24.5)
+    _insert_reading(engine, OTHER_SENSOR_NODE_ID, temperature=99.9)
+
+    logs = repo.list_dashboard_sensor_reading_logs(str(STORE_ID))
+
+    assert logs is not None
+    assert {log.node_id for log in logs} == {str(SENSOR_NODE_ID)}
+
+
+def test_mobile_home_snapshot_latest_sensor_survives_unpair(engine):
+    """모바일 홈 스냅샷의 최신 리딩도 허브 귀속 기준 — 언페어 노드 리딩 유지."""
+    repo = PostgresRepository(DB_URL)
+    _insert_reading(engine, SENSOR_NODE_ID, temperature=26.0)
+    _pair_then_unpair(engine)
+
+    snapshot = repo.get_mobile_home_snapshot(str(STORE_ID))
+
+    assert snapshot is not None
+    assert snapshot.latest_temperature_c == 26.0

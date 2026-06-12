@@ -1,11 +1,15 @@
 import json
+import logging
 
 import aiomqtt
 
 from app.common.constants import MQTT_TOPIC_COMMANDS_TEMPLATE
+from app.common.error import AppException, InfraErrorCode
 from app.common.mac import topic_hub_id
 from app.core.ports.models import CommandEnvelope
 from app.core.ports.message_broker import CommandPublisher
+
+logger = logging.getLogger(__name__)
 
 
 class MqttPublisher(CommandPublisher):
@@ -26,13 +30,41 @@ class MqttPublisher(CommandPublisher):
             await self._client.__aexit__(None, None, None)
             self._client = None
 
+    async def _reconnect(self) -> None:
+        """기존 클라이언트를 폐기(__aexit__, 예외 무시)하고 새로 연결한다."""
+        old_client, self._client = self._client, None
+        if old_client is not None:
+            try:
+                await old_client.__aexit__(None, None, None)
+            except Exception:  # noqa: BLE001 — 죽은 세션 정리 실패는 무시
+                pass
+        await self.connect()
+
     async def publish_commands(self, envelope: CommandEnvelope) -> None:
-        if not self._client:
-            from app.common.error import AppException, InfraErrorCode
-            raise AppException(InfraErrorCode.MQTT_NOT_CONNECTED)
         # envelope.hub_id는 canonical MAC → 펌웨어 토픽 형식(콜론 없는 소문자)으로 변환
         topic = MQTT_TOPIC_COMMANDS_TEMPLATE.format(hub_id=topic_hub_id(envelope.hub_id))
         payload = json.dumps(
             {"commands": [cmd.model_dump() for cmd in envelope.commands]}
         )
-        await self._client.publish(topic, payload)
+
+        # BE10: 미연결 상태도 즉시 실패 대신 재연결 시도로 흡수한다.
+        # 모든 호출처(manual_control은 FAILED 전환, device_router 등은 에러 응답)가
+        # '발행 실패' 자체만 구분하므로 자가 복구가 의미를 깨지 않는다.
+        # 단, 재연결까지 실패하면 기존 MQTT_NOT_CONNECTED(503) 의미를 유지한다.
+        if self._client is None:
+            try:
+                await self._reconnect()
+            except Exception as exc:
+                logger.warning("mqtt reconnect failed (not connected): %s", exc)
+                raise AppException(InfraErrorCode.MQTT_NOT_CONNECTED) from exc
+            await self._client.publish(topic, payload)
+            return
+
+        try:
+            await self._client.publish(topic, payload)
+        except Exception as exc:
+            # 브로커 재시작 등으로 세션이 죽은 경우 — 재연결 후 1회만 재시도.
+            # 재연결/재시도 실패는 예외 전파 (기존 FAILED 경로 보존).
+            logger.warning("mqtt publish failed, reconnecting and retrying once: %s", exc)
+            await self._reconnect()
+            await self._client.publish(topic, payload)
