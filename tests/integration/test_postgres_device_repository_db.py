@@ -1,4 +1,4 @@
-"""device_repo 실 DB 통합 테스트.
+"""postgres_device_repository 실 DB 통합 테스트.
 
 FakeEngine 단위 테스트는 SQL 문자열을 기록만 하므로 실제 SQL 문법/FK 오류를
 잡지 못한다 (스모크에서 500 두 건이 그렇게 새어나갔다). 이 테스트는 로컬
@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import create_engine, text
 
-from app.core.adapters.outbound.device_repo import DeviceRepositoryImpl
+from app.core.adapters.outbound.postgres_device_repository import PostgresDeviceRepository
 
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 
@@ -121,7 +121,7 @@ def _create_aircon(repo) -> UUID:
 
 def test_find_aircons_with_nodes_returns_paired_nodes(engine):
     """버그 #1: 에어컨 1개 이상 + 노드 페어링 상태에서 SQL 캐스트 오류로 500."""
-    repo = DeviceRepositoryImpl(engine)
+    repo = PostgresDeviceRepository(engine)
     aircon_id = _create_aircon(repo)
     with engine.begin() as conn:
         conn.execute(
@@ -141,7 +141,7 @@ def test_manual_control_target_carries_macs(engine):
     """타깃은 FK용 UUID와 MQTT용 MAC을 모두 가진다 — MAC 누락 시 발행 불가."""
     from app.core.adapters.outbound.postgres_repo import PostgresRepository
 
-    repo = DeviceRepositoryImpl(engine)
+    repo = PostgresDeviceRepository(engine)
     aircon_id = _create_aircon(repo)
     ir_node_id = uuid4()
     ir_mac = f"IT:IR:{str(ir_node_id)[-6:]}"
@@ -171,7 +171,7 @@ def test_update_device_command_ack_matches_by_hub_mac(engine):
     직접 비교하면 영원히 매칭되지 않는다. MAC→UUID 변환 매칭 검증."""
     from app.core.adapters.outbound.postgres_repo import PostgresRepository
 
-    repo = DeviceRepositoryImpl(engine)
+    repo = PostgresDeviceRepository(engine)
     aircon_id = _create_aircon(repo)
     command_id = uuid4()
     hub_mac = f"IT:{str(HUB_ID)[-8:]}"
@@ -202,7 +202,7 @@ def test_insert_aircon_duplicate_name_raises_409_via_real_unique_violation(engin
     IntegrityError가 도메인 예외(DASHBOARD_AIRCON_NAME_TAKEN, 409)로 변환된다."""
     from app.common.error import AppException, DashboardErrorCode
 
-    repo = DeviceRepositoryImpl(engine)
+    repo = PostgresDeviceRepository(engine)
     name = f"IT 중복이름 {uuid4().hex[:6]}"
     repo.insert_aircon(STORE_ID, name, "WINIA", "TCL112AC", Decimal("2.5"))
 
@@ -216,7 +216,7 @@ def test_insert_aircon_duplicate_name_raises_409_via_real_unique_violation(engin
 
 def test_find_hubs_by_store_counts_owned_nodes(engine):
     """BE6: 허브 목록의 node_count가 항상 0이던 문제 — 노드 2개 소유 허브는 2."""
-    repo = DeviceRepositoryImpl(engine)
+    repo = PostgresDeviceRepository(engine)
     second_node_id = uuid4()
     with engine.begin() as conn:
         conn.execute(
@@ -241,7 +241,7 @@ def test_find_hubs_by_store_counts_owned_nodes(engine):
 
 def test_stale_node_displays_offline_without_db_mutation(engine):
     """BE7: last_seen 2분 전 ONLINE 노드 → 조회 시 OFFLINE 표시, DB status는 불변."""
-    repo = DeviceRepositoryImpl(engine)
+    repo = PostgresDeviceRepository(engine)
     with engine.begin() as conn:
         conn.execute(
             text("update nodes set last_seen_at = now() - interval '2 minutes' where id = :id"),
@@ -260,7 +260,7 @@ def test_stale_node_displays_offline_without_db_mutation(engine):
 
 
 def test_recently_seen_node_displays_online(engine):
-    repo = DeviceRepositoryImpl(engine)
+    repo = PostgresDeviceRepository(engine)
     with engine.begin() as conn:
         conn.execute(
             text("update nodes set last_seen_at = now() where id = :id"),
@@ -279,7 +279,7 @@ def test_delete_aircon_with_command_history(engine):
     합의된 의미론(dashboard-api.md): 노드 해제 후 에어컨 레코드 hard delete.
     제어 흔적(명령/판단/정책/요청)도 함께 삭제되어야 한다.
     """
-    repo = DeviceRepositoryImpl(engine)
+    repo = PostgresDeviceRepository(engine)
     aircon_id = _create_aircon(repo)
     with engine.begin() as conn:
         conn.execute(
@@ -308,7 +308,7 @@ def test_delete_aircon_with_command_history(engine):
 
 def test_find_hub_counts_owned_nodes(engine):
     """B-c: 허브 단건 조회도 목록과 동일하게 node_count 실값 — '단건=0' 불일치 제거."""
-    repo = DeviceRepositoryImpl(engine)
+    repo = PostgresDeviceRepository(engine)
 
     hub = repo.find_hub(STORE_ID, HUB_ID)
 
@@ -318,7 +318,7 @@ def test_find_hub_counts_owned_nodes(engine):
 
 def test_upsert_hub_returns_node_count(engine):
     """B-c: 리포트 경유 upsert 응답에도 소속 노드 수가 채워진다."""
-    repo = DeviceRepositoryImpl(engine)
+    repo = PostgresDeviceRepository(engine)
     hub_mac = f"IT:{str(HUB_ID)[-8:]}"
 
     hub = repo.upsert_hub(hub_mac, name="IT 허브", firmware_version="1.0.0")
@@ -331,7 +331,7 @@ def test_find_unregistered_hubs_counts_owned_nodes(engine):
     """B-c: 미등록 허브 목록에도 node_count 실값 (노드는 등록 전에도 리포트한다)."""
     from uuid import uuid4 as _uuid4
 
-    repo = DeviceRepositoryImpl(engine)
+    repo = PostgresDeviceRepository(engine)
     unreg_hub_id = _uuid4()
     unreg_node_id = _uuid4()
     with engine.begin() as conn:

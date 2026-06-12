@@ -134,9 +134,17 @@ Usecase는 서비스를 조합만 한다. 비즈니스 로직(검증, 분기, �
 **`app/core/ports/device_repository.py`** (신규)
 
 Repository는 순수 데이터 접근. 비즈니스 검증 없음.
+Port는 Protocol로 두고, Postgres 구현체는 구현체 역할을 드러내기 위해 port를 명시 상속한다.
+
+이 이름/상속 구조를 쓰는 이유:
+- `DeviceRepository`는 application/domain이 기대하는 기술 독립 port다. DB 종류나 구현 방식을 이름에 넣지 않는다.
+- 구현체는 `PostgresDeviceRepository(DeviceRepository)`처럼 기술과 책임을 이름에 드러낸다. `Impl`은 구현체라는 사실만 말할 뿐, Postgres SQL adapter라는 중요한 정보를 숨긴다.
+- Protocol은 구조적 타입 계약을 제공하고, 구현체의 명시 상속은 의무는 아니지만 "이 클래스가 해당 port의 adapter"라는 의도를 코드에 남긴다.
+- 이 규칙은 Auth 쪽 `AuthRepository(Protocol)` / `PostgresAuthRepository(AuthRepository)`와 같은 naming style을 Device 쪽에도 맞추기 위한 것이다.
+- 이 변경은 naming/port style 정리이며 SQL, DB schema, runtime 동작은 바꾸지 않는다.
 
 ```python
-class DeviceRepository(ABC):
+class DeviceRepository(Protocol):
     # Upsert (MQTT 자동등록)
     def upsert_hub(mac_address: str, name: str, firmware_version: str) -> Hub
     def upsert_node(hub_id: UUID, mac_address: str, node_type: str, firmware_version: str) -> Node
@@ -170,7 +178,7 @@ class DeviceRepository(ABC):
 
 ### Layer 4: Adapter (Repository 구현)
 
-**`app/core/adapters/outbound/device_repo.py`** (신규)
+**`app/core/adapters/outbound/postgres_device_repository.py`** (신규)
 
 - `sqlalchemy.text()` + raw SQL (기존 PostgresRepository 패턴)
 - `Engine` 주입, `public.*` 테이블 쿼리
@@ -238,7 +246,7 @@ Usecase는 Domain Service를 조합만 한다. 로직 없음.
 ### Layer 8: DI Wiring
 
 **`app/main.py`** lifespan:
-- `DeviceRepositoryImpl(engine)` 생성
+- `PostgresDeviceRepository(engine)` 생성
 - Domain Service 5개 인스턴스화 (AirconService, NodeService, HubService, DeviceRegistrationService, NodeConfigService)
 - Usecase 16개 인스턴스화 (서비스 주입)
 - `app.state.*`에 등록
@@ -270,10 +278,10 @@ Usecase는 Domain Service를 조합만 한다. 로직 없음.
 > 다음 세션에서 "이어서 해"로 시작. 서브에이전트(sonnet) Writer→Runner 사이클.
 
 ### Phase 1: 기반 인프라
-- [x] `DeviceRepositoryImpl` SQL adapter 구현 (`app/core/adapters/outbound/device_repo.py`)
+- [x] `PostgresDeviceRepository` SQL adapter 구현 (`app/core/adapters/outbound/postgres_device_repository.py`)
 - [x] `DeviceRegistrationService` 구현 (upsert_hub, upsert_node) — 4 tests green
 - [ ] DB 마이그레이션 적용 (`migrations/20260608_0001_nullable_device_fks.py`)
-- [ ] DI wiring: main.py lifespan에 DeviceRepositoryImpl + DeviceRegistrationService 등록
+- [ ] DI wiring: main.py lifespan에 PostgresDeviceRepository + DeviceRegistrationService 등록
 - [x] **커밋**: `bdc2c04` (Phase 2~5와 합산 커밋)
 
 ### Phase 0: MQTT 디바이스 자동등록
@@ -369,7 +377,7 @@ Phase 5 → commit: "feat: 노드 설정/리셋 서비스 구현"
 
 **작업**:
 1. `DeviceRepository`에 `upsert_hub()`, `upsert_node()` 정의
-2. `DeviceRepositoryImpl`에 단일 atomic SQL로 구현:
+2. `PostgresDeviceRepository`에 단일 atomic SQL로 구현:
    ```sql
    INSERT INTO hubs (id, mac_address, name, firmware_version, status, store_id, ...)
    VALUES (gen_random_uuid(), :mac, :mac, 'unknown', 'ONLINE', NULL, ...)
@@ -380,7 +388,7 @@ Phase 5 → commit: "feat: 노드 설정/리셋 서비스 구현"
    - 리포트 수신 → hub MAC으로 hubs upsert (store_id=NULL) → node MAC으로 nodes upsert (aircon_id=NULL)
    - last_seen_at 갱신
 4. `main.py` lifespan에서 콜백 연결
-5. 테스트: FakeDeviceRepo + MqttSubscriber 단위
+5. 테스트: FakeDeviceRepository + MqttSubscriber 단위
 
 **Phase 1보다 먼저 구현 불가** — DeviceRepository port/adapter가 Phase 1에서 만들어지므로, 실제로는 Phase 1과 함께 진행.
 
@@ -389,7 +397,7 @@ Phase 5 → commit: "feat: 노드 설정/리셋 서비스 구현"
 **작업**:
 1. ~~Domain model 수정 (device.py — Optional FK)~~ ✅
 2. ~~`DeviceRepository` port 인터페이스 전체 정의~~ ✅
-3. `DeviceRepositoryImpl` adapter 구현 (전체 SQL)
+3. `PostgresDeviceRepository` adapter 구현 (전체 SQL)
 4. `DeviceRegistrationService` 구현 (upsert_hub, upsert_node)
 5. DB 마이그레이션 적용 (`make up` → `alembic upgrade head`)
 6. ~~테스트 conftest: `FakeDeviceRepository` (in-memory dict)~~ ✅

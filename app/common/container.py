@@ -6,7 +6,7 @@ from app.core.adapters.inbound.mqtt_subscriber import MqttSubscriber
 from app.core.adapters.outbound.jwt_auth_token_service import JwtAuthTokenService
 from app.core.adapters.outbound.mqtt_publisher import MqttPublisher
 from app.core.adapters.outbound.oauth_social_provider_verifier import OAuthSocialProviderVerifier
-from app.core.adapters.outbound.device_repo import DeviceRepositoryImpl
+from app.core.adapters.outbound.postgres_device_repository import PostgresDeviceRepository
 from app.core.adapters.outbound.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.postgres_dashboard_admin_repository import PostgresDashboardAdminRepository
 from app.core.adapters.outbound.postgres_repo import PostgresRepository
@@ -118,7 +118,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     repo.verify_ready()
     publisher = MqttPublisher(settings.mqtt_broker_host, settings.mqtt_broker_port)
     subscriber = MqttSubscriber(settings.mqtt_broker_host, settings.mqtt_broker_port)
-    device_repo = DeviceRepositoryImpl(
+    device_repo = PostgresDeviceRepository(
         repo.engine,
         offline_threshold_seconds=settings.device_offline_threshold_seconds,
     )

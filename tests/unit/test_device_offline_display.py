@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
-from app.core.adapters.outbound.device_repo import DeviceRepositoryImpl
+from app.core.adapters.outbound.postgres_device_repository import PostgresDeviceRepository
 
 
 class FakeResult:
@@ -91,7 +91,7 @@ def _node_row(*, last_seen_at, status="ONLINE"):
 
 def test_stale_online_hub_displays_offline():
     stale = datetime.now(timezone.utc) - timedelta(seconds=120)
-    repo = DeviceRepositoryImpl(FakeEngine([_hub_row(last_seen_at=stale)]), offline_threshold_seconds=90)
+    repo = PostgresDeviceRepository(FakeEngine([_hub_row(last_seen_at=stale)]), offline_threshold_seconds=90)
 
     hubs = repo.find_hubs_by_store(uuid4())
 
@@ -100,7 +100,7 @@ def test_stale_online_hub_displays_offline():
 
 def test_fresh_online_hub_stays_online():
     fresh = datetime.now(timezone.utc) - timedelta(seconds=10)
-    repo = DeviceRepositoryImpl(FakeEngine([_hub_row(last_seen_at=fresh)]), offline_threshold_seconds=90)
+    repo = PostgresDeviceRepository(FakeEngine([_hub_row(last_seen_at=fresh)]), offline_threshold_seconds=90)
 
     hubs = repo.find_hubs_by_store(uuid4())
 
@@ -109,7 +109,7 @@ def test_fresh_online_hub_stays_online():
 
 def test_stale_online_node_displays_offline():
     stale = datetime.now(timezone.utc) - timedelta(seconds=120)
-    repo = DeviceRepositoryImpl(FakeEngine([_node_row(last_seen_at=stale)]), offline_threshold_seconds=90)
+    repo = PostgresDeviceRepository(FakeEngine([_node_row(last_seen_at=stale)]), offline_threshold_seconds=90)
 
     nodes = repo.find_unassigned_nodes(uuid4())
 
@@ -119,7 +119,7 @@ def test_stale_online_node_displays_offline():
 def test_provisioning_device_is_not_marked_offline():
     """PROVISIONING은 아직 연결 전 상태 — 임계와 무관하게 그대로 둔다."""
     stale = datetime.now(timezone.utc) - timedelta(seconds=600)
-    repo = DeviceRepositoryImpl(
+    repo = PostgresDeviceRepository(
         FakeEngine([_hub_row(last_seen_at=stale, status="PROVISIONING")]),
         offline_threshold_seconds=90,
     )
@@ -132,7 +132,7 @@ def test_provisioning_device_is_not_marked_offline():
 def test_online_hub_without_last_seen_falls_back_to_created_at():
     """last_seen_at이 null인 갓 등록 허브는 created_at 기준으로 판정한다."""
     old_created = datetime.now(timezone.utc) - timedelta(minutes=30)
-    repo = DeviceRepositoryImpl(
+    repo = PostgresDeviceRepository(
         FakeEngine([_hub_row(last_seen_at=None, created_at=old_created)]),
         offline_threshold_seconds=90,
     )

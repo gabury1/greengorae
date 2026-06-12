@@ -21,7 +21,7 @@ from app.common.dependencies import get_create_aircon_usecase, get_dashboard_adm
 from app.common.error import AppException, DashboardErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.adapters.outbound.device_repo import DeviceRepositoryImpl
+from app.core.adapters.outbound.postgres_device_repository import PostgresDeviceRepository
 from app.core.application.dashboard import CreateAirconUsecase
 from app.core.domain.services.aircon_service import AirconService
 from app.core.ports.dashboard_auth import DashboardAdminSession
@@ -99,7 +99,7 @@ class FakeUniqueAirconEngine:
 
 
 def test_insert_aircon_translates_unique_violation_to_409_app_exception():
-    repo = DeviceRepositoryImpl(FakeUniqueAirconEngine())
+    repo = PostgresDeviceRepository(FakeUniqueAirconEngine())
     store_id = uuid4()
 
     repo.insert_aircon(store_id, "홀 에어컨", "WINIA", "TCL112AC", Decimal("2.5"))
@@ -133,7 +133,7 @@ def test_insert_aircon_reraises_unrelated_integrity_error():
             conn.execute = execute
             return conn
 
-    repo = DeviceRepositoryImpl(OtherViolationEngine())
+    repo = PostgresDeviceRepository(OtherViolationEngine())
 
     with pytest.raises(IntegrityError):
         repo.insert_aircon(uuid4(), "홀 에어컨", "WINIA", "TCL112AC", Decimal("2.5"))
@@ -141,7 +141,7 @@ def test_insert_aircon_reraises_unrelated_integrity_error():
 
 def test_create_aircon_twice_with_same_name_returns_409_envelope():
     """라우터 레벨: 같은 매장에 같은 이름 2회 POST → 409 + 머신리더블 코드 + 이름 포함 메시지."""
-    repo = DeviceRepositoryImpl(FakeUniqueAirconEngine())
+    repo = PostgresDeviceRepository(FakeUniqueAirconEngine())
     usecase = CreateAirconUsecase(AirconService(repo))
 
     app = FastAPI()

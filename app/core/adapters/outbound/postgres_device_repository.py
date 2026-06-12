@@ -15,7 +15,7 @@ from app.core.domain.models.device import Aircon, Hub, Node
 from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
 
 
-class DeviceRepositoryImpl(DeviceRepository):
+class PostgresDeviceRepository(DeviceRepository):
     def __init__(self, engine: Engine, offline_threshold_seconds: int = 90):
         self.engine = engine
         # 오프라인 판정 임계 — 실펌웨어 리포트 주기 30s×3
