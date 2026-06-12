@@ -64,6 +64,7 @@ from app.core.domain.services import (
 
 @dataclass
 class AppContainer:
+    settings: Settings
     repo: PostgresRepository
     publisher: MqttPublisher
     subscriber: MqttSubscriber
@@ -136,7 +137,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         settings.jwt_secret_key,
         algorithm=settings.jwt_algorithm,
     )
-    social_provider_verifier = OAuthSocialProviderVerifier()
+    social_provider_verifier = OAuthSocialProviderVerifier(settings=settings)
     access_token_ttl = timedelta(minutes=settings.access_token_ttl_minutes)
     refresh_token_ttl = timedelta(days=settings.refresh_token_ttl_days)
     join_store_token_ttl = timedelta(minutes=settings.join_store_token_ttl_minutes)
@@ -147,6 +148,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     subscriber.on_ack(command_service.process_ack)
 
     return AppContainer(
+        settings=settings,
         repo=repo,
         publisher=publisher,
         subscriber=subscriber,

@@ -1,7 +1,9 @@
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
 
 from app.core.ports.auth_repository import OAuthProvider
+
+OAuthCredentialType = Literal["authorization_code", "access_token", "id_token"]
 
 
 @dataclass(frozen=True)
@@ -12,6 +14,15 @@ class SocialAccount:
     display_name: str | None
 
 
+@dataclass(frozen=True)
+class SocialCredential:
+    provider: OAuthProvider
+    credential_type: OAuthCredentialType
+    credential: str
+    raw_nonce: str | None = None
+    provider_client_id: str | None = None
+
+
 @runtime_checkable
 class SocialProviderVerifier(Protocol):
-    def verify(self, provider: OAuthProvider, provider_token: str) -> SocialAccount: ...
+    def verify(self, credential: SocialCredential) -> SocialAccount: ...

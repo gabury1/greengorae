@@ -4,7 +4,7 @@ from typing import Literal, Protocol, runtime_checkable
 from uuid import UUID
 
 
-OAuthProvider = Literal["kakao", "naver", "google", "apple"]
+OAuthProvider = Literal["kakao", "google", "apple"]
 StoreRole = Literal["owner", "manager", "staff", "viewer"]
 MemberStatus = Literal["active", "suspended"]
 MembershipStatus = Literal["active", "archived"]

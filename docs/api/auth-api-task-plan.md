@@ -71,7 +71,7 @@ Auth 태스크에서 침범하지 않는 일:
 Literal 기준:
 
 ```python
-OAuthProvider = Literal["kakao", "naver", "google", "apple"]
+OAuthProvider = Literal["kakao", "google", "apple"]
 StoreRole = Literal["owner", "manager", "staff", "viewer"]
 MemberStatus = Literal["active", "suspended"]
 MembershipStatus = Literal["active", "archived"]
@@ -169,7 +169,7 @@ class SocialProviderVerifier(Protocol): ...
 class OAuthSocialProviderVerifier(SocialProviderVerifier): ...
 ```
 
-`postgres_auth_repository.py`는 DB 통신용 구현체다. `jwt_auth_token_service.py`는 DB 통신을 하지 않고 JWT 발급/검증만 담당한다. `oauth_social_provider_verifier.py`는 외부 OAuth provider token 검증을 담당한다.
+`postgres_auth_repository.py`는 DB 통신용 구현체다. `jwt_auth_token_service.py`는 DB 통신을 하지 않고 JWT 발급/검증만 담당한다. `oauth_social_provider_verifier.py`는 외부 OAuth provider credential 검증을 담당한다.
 
 ## 공통 완료 기준
 
@@ -354,20 +354,20 @@ Dependency:
 
 목표:
 
-- provider token을 검증하고 내부 `SocialAccount`로 변환하는 경계를 만든다.
+- provider credential을 검증하고 내부 `SocialAccount`로 변환하는 경계를 만든다.
 
 Scope:
 
 - `OAuthSocialProviderVerifier`
 - provider 값 검증
-- Kakao/Naver/Google/Apple provider별 verifier method boundary
+- Google/Apple/Kakao provider별 verifier method boundary
 - 실제 provider 응답을 `SocialAccount`로 normalize
 
 완료 기준:
 
 - verifier는 `SocialAccount(provider, oauth_subject, email, display_name)`을 반환한다.
 - `email`, `display_name`이 없어도 실패하지 않는다.
-- provider token 실패는 auth error로 변환 가능한 예외를 낸다.
+- provider credential 실패는 auth error로 변환 가능한 예외를 낸다.
 - 실제 provider API 연동이 준비되지 않았으면 skeleton은 명시적으로 not implemented error를 낸다.
 
 Dependency:
@@ -447,7 +447,7 @@ POST /api/v1/auth/social-login
 
 목표:
 
-- provider token을 검증하고, OAuth identity 기준으로 member를 확보한 뒤 app session 또는 join-store flow로 분기한다.
+- provider credential을 검증하고, OAuth identity 기준으로 member를 확보한 뒤 app session 또는 join-store flow로 분기한다.
 
 Scope:
 
@@ -644,7 +644,7 @@ Auth error code matrix:
 | `AUTH_TOKEN_INVALID` | 401 | JWT 서명/형식/`token_type`/`sub`/`jti` 불일치 |
 | `AUTH_TOKEN_EXPIRED` | 401 | access/refresh/join_store token 만료 |
 | `AUTH_PROVIDER_UNSUPPORTED` | 400 | 지원하지 않는 OAuth provider |
-| `AUTH_PROVIDER_TOKEN_INVALID` | 401 | provider token 검증 실패 |
+| `PROVIDER_CREDENTIAL_INVALID` | 401 | provider credential 검증 실패 |
 | `AUTH_MEMBER_NOT_ALLOWED` | 403 | member suspended 또는 withdrawn |
 | `AUTH_MEMBER_ALREADY_HAS_STORE` | 409 | MVP 1명 1store 정책에서 이미 active membership이 있음 |
 | `AUTH_MEMBERSHIP_NOT_FOUND` | 403 | active membership 없음 |

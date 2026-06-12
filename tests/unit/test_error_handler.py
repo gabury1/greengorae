@@ -83,8 +83,8 @@ def test_validation_error_message_summarizes_missing_field():
     assert response.json()["message"] == "body.count: Field required"
 
 
-def test_validation_error_message_joins_multiple_errors(caplog):
-    """여러 필드 오류는 '; '로 연결하고, raw 덤프는 서버 로그에만 남긴다."""
+def test_validation_error_message_joins_multiple_errors_without_raw_input_log(caplog):
+    """여러 필드 오류는 '; '로 연결하고, raw request input은 서버 로그에도 남기지 않는다."""
     import logging
 
     from pydantic import BaseModel
@@ -108,8 +108,35 @@ def test_validation_error_message_joins_multiple_errors(caplog):
     assert response.status_code == 422
     message = response.json()["message"]
     assert message == "body.count: Field required; body.name: Field required"
-    # raw 상세(input 덤프 포함)는 서버 로그에 남는다
-    assert "'input':" in caplog.text
+    assert "'input':" not in caplog.text
+
+
+def test_validation_error_does_not_log_social_login_credential(caplog):
+    """Provider credential 원문은 validation 실패 로그에도 남기지 않는다."""
+    import logging
+
+    from app.common.dependencies import get_social_login_usecase
+    from app.core.adapters.inbound.auth_router import auth_router
+
+    app = FastAPI()
+    register_error_handlers(app)
+    app.include_router(auth_router)
+    app.dependency_overrides[get_social_login_usecase] = lambda: object()
+    client = TestClient(app, raise_server_exceptions=False)
+
+    with caplog.at_level(logging.WARNING):
+        response = client.post(
+            "/auth/social-login",
+            json={
+                "provider": "google",
+                "credential_type": "invalid_type",
+                "credential": "raw-google-id-token",
+                "raw_nonce": None,
+            },
+        )
+
+    assert response.status_code == 422
+    assert "raw-google-id-token" not in caplog.text
 
 
 def test_unexpected_error_carries_code():

@@ -10,6 +10,8 @@ from app.common.dependencies import (
     get_required_api_key_verifier,
     get_social_login_usecase,
 )
+from app.common.error import AppException, AuthErrorCode
+from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.auth_router import auth_router
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 
@@ -30,6 +32,16 @@ class FakeSocialLoginUsecase:
             "access_token": None,
             "refresh_token": None,
         }
+
+
+class FailingSocialLoginUsecase:
+    def __init__(self, error_code):
+        self.error_code = error_code
+        self.calls = []
+
+    def execute(self, request):
+        self.calls.append(request)
+        raise AppException(self.error_code)
 
 
 class FakeJoinStoreUsecase:
@@ -116,6 +128,7 @@ def build_client(
     dev_auth_token_usecase=None,
 ) -> TestClient:
     app = FastAPI()
+    register_error_handlers(app)
     app.include_router(api_v1_router)
     if social_login_usecase is not None:
         app.dependency_overrides[get_social_login_usecase] = lambda: social_login_usecase
@@ -139,7 +152,12 @@ def test_social_login_returns_success_envelope():
 
     response = client.post(
         "/api/v1/auth/social-login",
-        json={"provider": "kakao", "provider_token": "provider-token"},
+        json={
+            "provider": "kakao",
+            "credential_type": "access_token",
+            "credential": "provider-token",
+            "provider_client_id": "kakao-native-client",
+        },
     )
 
     assert response.status_code == 200
@@ -158,6 +176,45 @@ def test_social_login_returns_success_envelope():
         "message": None,
     }
     assert usecase.calls[0].provider == "kakao"
+    assert usecase.calls[0].credential_type == "access_token"
+    assert usecase.calls[0].credential == "provider-token"
+    assert usecase.calls[0].raw_nonce is None
+    assert usecase.calls[0].provider_client_id == "kakao-native-client"
+
+
+def test_social_login_rejects_legacy_provider_token_contract():
+    usecase = FakeSocialLoginUsecase()
+    client = build_client(social_login_usecase=usecase)
+
+    response = client.post(
+        "/api/v1/auth/social-login",
+        json={"provider": "kakao", "provider_token": "provider-token"},
+    )
+
+    assert response.status_code == 422
+    assert usecase.calls == []
+
+
+def test_social_login_provider_credential_failure_returns_canonical_error_code():
+    usecase = FailingSocialLoginUsecase(AuthErrorCode.PROVIDER_CREDENTIAL_INVALID)
+    client = build_client(social_login_usecase=usecase)
+
+    response = client.post(
+        "/api/v1/auth/social-login",
+        json={
+            "provider": "google",
+            "credential_type": "id_token",
+            "credential": "provider-id-token",
+            "raw_nonce": None,
+        },
+    )
+
+    assert response.status_code == 401
+    body = response.json()
+    assert body["code"] == "PROVIDER_CREDENTIAL_INVALID"
+    assert body["path"] == "/api/v1/auth/social-login"
+    assert "provider-id-token" not in str(body)
+    assert usecase.calls[0].provider == "google"
 
 
 def test_auth_me_dependency_extracts_bearer_token_and_returns_store_address():

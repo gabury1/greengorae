@@ -5,7 +5,7 @@ from pydantic import BaseModel
 
 StoreRole = Literal["owner", "manager", "staff", "viewer"]
 MembershipStatus = Literal["active", "none"]
-OAuthProvider = Literal["kakao", "naver", "google", "apple"]
+OAuthProvider = Literal["kakao", "google", "apple"]
 T = TypeVar("T")
 
 

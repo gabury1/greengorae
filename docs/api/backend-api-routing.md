@@ -11,6 +11,8 @@ FastAPI router 파일은 `app/core/adapters/inbound/` 바로 아래에 두고, �
 
 HTML 페이지 라우터는 두지 않는다. 웹 대시보드 화면은 Next.js `web-dashboard`가 담당하고, 백엔드는 JSON API만 제공한다.
 
+Auth는 JSON API만 제공한다. Apple 로그인은 iOS native flow에서 받은 credential을 모바일 앱이 `/api/v1/auth/social-login`으로 전달하는 방식이며, 별도 backend callback route를 active API surface로 두지 않는다.
+
 각 API surface가 해야 할 일과 endpoint별 책임은 `docs/api/backend-api-responsibilities.md`를 기준으로 한다.
 
 ## Router Files
@@ -62,6 +64,17 @@ FastAPI 앱 조립 기준은 다음과 같다.
 /api/v1/dashboard/*
 /api/v1/devices/*
 ```
+
+## OAuth Callback Rule
+
+현재 active Auth routing에는 OAuth provider callback route를 두지 않는다.
+
+원칙:
+
+- Apple은 iOS only provider로 다룬다.
+- iOS Apple 로그인은 native Sign in with Apple flow에서 받은 authorization code와 raw nonce를 모바일 앱이 `/api/v1/auth/social-login`으로 보낸다.
+- Android active provider는 Google/Kakao만 둔다.
+- HTML page, meta refresh, script redirect, deep link bridge 같은 browser-facing callback surface는 active API routing에 포함하지 않는다.
 
 ## Naming Rules
 
@@ -118,7 +131,7 @@ GET  /api/v1/devices/hubs/{hub_id}/commands
 POST /api/v1/devices/hubs/{hub_id}/test
 ```
 
-`auth_router.py`는 아래 endpoint가 구현되어 있으며, 성공 응답은 공통 envelope `{"status": 200, "data": ..., "message": null}`로 반환한다. OAuth provider token의 실제 외부 검증은 provider별 client/env 확정 전까지 `OAuthSocialProviderVerifier`의 대기 조건으로 남긴다. 프론트 통합 테스트용 `/dev-token`은 `TEMPIO_ENABLE_DEV_AUTH_TOKEN=true`와 `X-API-Key`가 모두 있어야 동작한다.
+`auth_router.py`는 아래 endpoint가 구현되어 있다. JSON endpoint의 성공 응답은 공통 envelope `{"status": 200, "data": ..., "message": null}`로 반환한다. 프론트 통합 테스트용 `/dev-token`은 `TEMPIO_ENABLE_DEV_AUTH_TOKEN=true`와 `X-API-Key`가 모두 있어야 동작한다.
 
 ```text
 POST /api/v1/auth/social-login

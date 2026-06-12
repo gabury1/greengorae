@@ -28,7 +28,7 @@ from app.core.ports.auth_token import (
     JoinStoreTokenClaims,
     RefreshTokenClaims,
 )
-from app.core.ports.social_auth import SocialAccount
+from app.core.ports.social_auth import SocialAccount, SocialCredential
 
 
 NOW = datetime(2026, 6, 7, 12, 0, tzinfo=UTC)
@@ -77,10 +77,10 @@ class FakeSocialVerifier:
     def __init__(self):
         self.calls = []
 
-    def verify(self, provider, provider_token):
-        self.calls.append((provider, provider_token))
+    def verify(self, credential):
+        self.calls.append(credential)
         return SocialAccount(
-            provider=provider,
+            provider=credential.provider,
             oauth_subject="oauth-subject-1",
             email="member@example.com",
             display_name="Tempio Member",
@@ -203,9 +203,9 @@ def test_social_login_with_active_membership_issues_session_tokens_and_persists_
     repo = FakeAuthRepository(context=membership_context())
     usecase = SocialLoginUsecase(repo, verifier, tokens, clock=lambda: NOW)
 
-    result = usecase.execute(request(provider="kakao", provider_token="provider-token"))
+    result = usecase.execute(request(provider="kakao", credential_type="access_token", credential="provider-token"))
 
-    assert verifier.calls == [("kakao", "provider-token")]
+    assert verifier.calls == [SocialCredential("kakao", "access_token", "provider-token", None, None)]
     assert repo.find_or_create_calls == [("kakao", "oauth-subject-1", "member@example.com", "Tempio Member")]
     assert repo.context_calls == [MEMBER_ID]
     assert result == {
@@ -224,6 +224,36 @@ def test_social_login_with_active_membership_issues_session_tokens_and_persists_
     assert repo.created_refresh_tokens[0].expires_at == NOW + timedelta(days=60)
 
 
+def test_social_login_passes_provider_client_id_to_verifier_for_platform_specific_oauth():
+    verifier = FakeSocialVerifier()
+    usecase = SocialLoginUsecase(
+        FakeAuthRepository(context=None),
+        verifier,
+        FakeTokenService(),
+        clock=lambda: NOW,
+    )
+
+    usecase.execute(
+        request(
+            provider="apple",
+            credential_type="authorization_code",
+            credential="apple-code",
+            raw_nonce="raw-nonce",
+            provider_client_id="com.greengorae.store",
+        )
+    )
+
+    assert verifier.calls == [
+        SocialCredential(
+            "apple",
+            "authorization_code",
+            "apple-code",
+            "raw-nonce",
+            "com.greengorae.store",
+        )
+    ]
+
+
 def test_social_login_uses_configured_token_ttls():
     tokens = FakeTokenService()
     repo = FakeAuthRepository(context=membership_context())
@@ -236,7 +266,7 @@ def test_social_login_uses_configured_token_ttls():
         refresh_token_ttl=timedelta(days=7),
     )
 
-    usecase.execute(request(provider="kakao", provider_token="provider-token"))
+    usecase.execute(request(provider="kakao", credential_type="access_token", credential="provider-token"))
 
     assert tokens.access_claims[0].expires_at == NOW + timedelta(minutes=5)
     assert tokens.refresh_claims[0].expires_at == NOW + timedelta(days=7)
@@ -247,7 +277,7 @@ def test_social_login_without_membership_returns_join_store_token_only():
     repo = FakeAuthRepository(context=None)
     usecase = SocialLoginUsecase(repo, FakeSocialVerifier(), tokens, clock=lambda: NOW)
 
-    result = usecase.execute(request(provider="kakao", provider_token="provider-token"))
+    result = usecase.execute(request(provider="kakao", credential_type="access_token", credential="provider-token"))
 
     assert result == {
         "member_id": str(MEMBER_ID),
@@ -276,7 +306,7 @@ def test_social_login_without_membership_uses_configured_join_store_token_ttl():
         join_store_token_ttl=timedelta(minutes=3),
     )
 
-    usecase.execute(request(provider="kakao", provider_token="provider-token"))
+    usecase.execute(request(provider="kakao", credential_type="access_token", credential="provider-token"))
 
     assert tokens.join_store_claims == [JoinStoreTokenClaims(MEMBER_ID, NOW + timedelta(minutes=3))]
 
@@ -293,7 +323,7 @@ def test_social_login_rejects_suspended_or_withdrawn_member(member_record):
     usecase = SocialLoginUsecase(repo, FakeSocialVerifier(), FakeTokenService(), clock=lambda: NOW)
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(request(provider="kakao", provider_token="provider-token"))
+        usecase.execute(request(provider="kakao", credential_type="access_token", credential="provider-token"))
 
     assert_error(exc_info, AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)
 
@@ -303,7 +333,7 @@ def test_social_login_rejects_existing_membership_on_non_active_store():
     usecase = SocialLoginUsecase(repo, FakeSocialVerifier(), FakeTokenService(), clock=lambda: NOW)
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(request(provider="kakao", provider_token="provider-token"))
+        usecase.execute(request(provider="kakao", credential_type="access_token", credential="provider-token"))
 
     assert_error(exc_info, AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
 

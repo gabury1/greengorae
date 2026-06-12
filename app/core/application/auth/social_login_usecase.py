@@ -10,7 +10,7 @@ from app.core.application.auth.current_session import (
 )
 from app.core.ports.auth_repository import AuthRepository
 from app.core.ports.auth_token import JoinStoreTokenClaims, TokenIssuer
-from app.core.ports.social_auth import SocialProviderVerifier
+from app.core.ports.social_auth import SocialCredential, SocialProviderVerifier
 
 
 class SocialLoginUsecase:
@@ -38,7 +38,15 @@ class SocialLoginUsecase:
     def execute(self, request):
         require_dependencies(self.repository, self.social_verifier, self.token_issuer)
 
-        account = self.social_verifier.verify(request.provider, request.provider_token)
+        account = self.social_verifier.verify(
+            SocialCredential(
+                provider=request.provider,
+                credential_type=request.credential_type,
+                credential=request.credential,
+                raw_nonce=getattr(request, "raw_nonce", None),
+                provider_client_id=getattr(request, "provider_client_id", None),
+            )
+        )
         member = self.repository.find_or_create_member_by_oauth(
             account.provider,
             account.oauth_subject,

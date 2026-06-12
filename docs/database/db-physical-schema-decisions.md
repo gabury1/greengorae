@@ -59,7 +59,7 @@
 | `birthdate` | `date` | yes | 없음 | - | optional profile. 소셜 provider가 안 줄 수 있음 | 확정 |
 | `gender` | `text` | yes | 없음 | check 없음 | provider마다 값 체계가 다를 수 있어 DB에서는 제한하지 않음 | 확정 |
 | `region` | `text` | yes | 없음 | - | 사용자 지역은 필수 기능 아님 | 확정 |
-| `oauth_provider` | `text` | no | 없음 | check `kakao/naver/google/apple` | 로그인 식별자 일부. provider 오타 방지 | 확정 |
+| `oauth_provider` | `text` | no | 없음 | check `kakao/google/apple` | 로그인 식별자 일부. provider 오타 방지 | 확정 |
 | `oauth_subject` | `text` | no | 없음 | `unique(oauth_provider, oauth_subject)` | 로그인 식별자 일부 | 확정 |
 | `is_platform_admin` | `boolean` | no | `false` | - | 플랫폼 운영자 권한. seed/manual SQL/운영자 전용 API로만 true 부여 | 확정 |
 | `status` | `text` | no | `active` | check `active/suspended` | 정상/운영 정지 상태. 탈퇴는 `withdrawn_at`으로 분리 | 확정 |

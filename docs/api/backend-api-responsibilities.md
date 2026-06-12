@@ -36,7 +36,7 @@ Auth API의 태스크별 목표/완료 기준, port 계약, token 정책, 다른
 
 Auth API는 mobile/dashboard가 공통으로 사용할 수 있다. 단, MVP 초기에는 모바일 매장 사용자 인증을 먼저 구현한다. Dashboard admin auth는 Supabase Auth + Google OAuth + platform admin 검증을 사용하는 별도 흐름이며, 세부 기준은 `docs/api/dashboard-api-implementation-plan.md`의 Dashboard Auth section을 따른다.
 
-현재 Auth endpoint는 JWT 발급/검증, refresh token DB row, 초대코드 membership 연결, 현재 세션 확인까지 구현한다. 실제 OAuth provider 외부 검증 adapter만 provider별 client/env 확정 전까지 대기 조건으로 남긴다.
+현재 Auth endpoint는 JWT 발급/검증, refresh token DB row, 초대코드 membership 연결, 현재 세션 확인, Google/Apple/Kakao provider credential 검증을 구현한다. Apple은 iOS only provider로 다루고, Android active provider는 Google/Kakao만 둔다.
 
 프론트 통합 테스트를 위해 `POST /api/v1/auth/dev-token`을 제공한다. 이 endpoint는 `TEMPIO_ENABLE_DEV_AUTH_TOKEN=true`일 때만 켜지고, `X-API-Key`도 함께 요구한다. 운영 로그인 flow가 아니다. 요청 body에 `member_id`와 `store_id`를 주면 기존 active `memberships`를 검증해 토큰을 발급하고, body를 비우면 deterministic dev member/store/membership을 생성 또는 재사용한 뒤 정상 access/refresh token을 발급한다.
 
@@ -53,7 +53,7 @@ app/core/application/auth/logout_usecase.py
 app/core/application/auth/get_current_session_usecase.py
 ```
 
-Router는 FastAPI Request DTO를 받고 `Depends()` provider로 주입된 usecase를 호출하지만, application 계층은 FastAPI나 inbound DTO에 직접 의존하지 않는다. OAuth provider token의 실제 외부 검증은 provider별 client/env 확정 전까지 `OAuthSocialProviderVerifier`의 대기 조건으로 남긴다.
+Router는 FastAPI Request DTO를 받고 `Depends()` provider로 주입된 usecase를 호출하지만, application 계층은 FastAPI나 inbound DTO에 직접 의존하지 않는다.
 
 Auth port는 외부 기술 경계만 둔다. 모든 class에 interface를 만들지 않고, JWT, OAuth provider, DB처럼 application usecase 밖의 구현체가 필요한 곳만 Protocol 기반 port로 둔다.
 
@@ -74,7 +74,7 @@ app/core/adapters/outbound/postgres_auth_repository.py
 구현체 이름 기준:
 
 - `jwt_auth_token_service.py`는 `TokenIssuer`와 `TokenVerifier`를 JWT 라이브러리로 구현한다. DB 통신은 하지 않는다.
-- `oauth_social_provider_verifier.py`는 `SocialProviderVerifier`를 구현하고 Kakao/Naver/Google/Apple provider token 검증을 담당한다.
+- `oauth_social_provider_verifier.py`는 `SocialProviderVerifier`를 구현하고 Google/Apple/Kakao provider credential 검증을 담당한다.
 - `postgres_auth_repository.py`는 `AuthRepository`를 Postgres DB 쿼리로 구현한다. `postgres`를 붙이는 이유는 이 파일이 DB 종류가 Postgres인 repository 구현체임을 드러내기 위해서다. port 이름은 기술 독립적인 `AuthRepository`이고, 구현체 이름만 `PostgresAuthRepository`로 둔다.
 - `outbound`에 두는 이유는 port 구현체가 application/usecase 밖의 기술 구현이기 때문이다. JWT는 네트워크 I/O는 아니지만 JWT 라이브러리, 서명키, crypto 설정을 다루는 port 구현체이므로 adapter로 둔다. DB 통신을 하는 구현체는 `postgres_auth_repository.py`다.
 
@@ -88,7 +88,7 @@ Auth port 결정:
 - `TokenIssuer`와 `TokenVerifier`는 분리한다.
 - refresh token `jti`/`token_id`는 usecase가 만들고, `refresh_tokens.id`와 JWT payload `jti`에 같은 값을 사용한다.
 - `TokenVerifier`는 dict가 아니라 dataclass claim 객체를 반환한다.
-- `SocialProviderVerifier`는 provider token 검증 결과를 `SocialAccount` dataclass로 반환한다. `email`, `display_name`은 provider 정책과 동의항목 차이 때문에 nullable로 둔다.
+- `SocialProviderVerifier`는 provider credential 검증 결과를 `SocialAccount` dataclass로 반환한다. `email`, `display_name`은 provider 정책과 동의항목 차이 때문에 nullable로 둔다.
 - Authorization bearer token 문자열 추출은 FastAPI dependency에서 하고, token 검증은 usecase에서 `TokenVerifier`로 처리한다.
 
 Port 내부 모델은 API Request/Response DTO가 아니다. HTTP request/response shape은 `app/core/adapters/inbound/dto/`에 두고, port 내부 모델은 usecase와 adapter 사이의 내부 계약으로 둔다.
@@ -170,7 +170,7 @@ AuthRepository.revoke_refresh_token(...)
 - refresh token JWT의 `jti`는 `refresh_tokens.id`와 같게 둔다.
 - refresh 시 refresh token은 rotate한다.
 - refresh 시 DB에서 `members.status`, `members.withdrawn_at`, active membership, store status를 다시 확인한다. suspended/withdrawn member, archived membership, non-ACTIVE store이면 refresh를 실패 처리한다.
-- provider token 실제 검증은 나중에 붙이고, 지금은 verifier adapter 경계만 고려한다.
+- provider credential 실제 검증은 `OAuthSocialProviderVerifier`가 담당한다.
 - active membership은 MVP에서 member당 1개 store로 제한한다.
 - invite code hash는 normalize 후 HMAC-SHA256으로 계산한다.
 - JWT 설정은 `Settings`에 `jwt_secret_key`, `jwt_algorithm`, `access_token_ttl_minutes`, `refresh_token_ttl_days`, `join_store_token_ttl_minutes`, `invite_code_hash_secret`, `enable_dev_auth_token`으로 둔다. 실제 env 이름은 `TEMPIO_` prefix가 붙는다.
@@ -181,12 +181,12 @@ AuthRepository.revoke_refresh_token(...)
 
 ### `POST /api/v1/auth/social-login`
 
-소셜 provider token을 백엔드 세션으로 교환한다. 이 endpoint는 별도 signup/login 분리 없이 login-or-create로 동작한다.
+소셜 provider credential을 백엔드 세션으로 교환한다. 이 endpoint는 별도 signup/login 분리 없이 login-or-create로 동작한다.
 
 해야 할 일:
 
-- provider 값을 검증한다. MVP 후보: `kakao`, `naver`, `google`, `apple`.
-- provider token을 검증한다. 실제 provider 검증 구현 전에는 verifier adapter boundary를 명확히 둔다.
+- provider 값을 검증한다. MVP 지원 provider는 `google`, `apple`, `kakao`다.
+- provider credential을 검증한다.
 - `members.oauth_provider + oauth_subject`가 이미 있으면 기존 member login으로 처리한다.
 - `members.oauth_provider + oauth_subject`가 없으면 신규 member record를 생성한다.
 - active `memberships`가 있으면 app session으로 보고 `access_token`, `refresh_token`, `store_id`, `store_role`을 반환한다.

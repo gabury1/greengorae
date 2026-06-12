@@ -11,7 +11,7 @@ BLUE = \033[34m
 MAGENTA = \033[35m
 CYAN = \033[36m
 
-.PHONY: all up down clean fclean re build rebuild logs ps shell
+.PHONY: all up down clean fclean reset-local-db reset-local-volumes re build rebuild logs ps shell
 
 # 기본 실행: Docker Compose 서비스를 백그라운드로 올립니다.
 all: up
@@ -41,6 +41,19 @@ fclean:
 	@$(COMPOSE) down --remove-orphans --rmi local
 	@docker system prune -af
 	@printf "$(GREEN)$(BOLD)OK$(RESET) Docker resources cleaned. Volumes preserved.\n"
+
+# Compose 서비스를 내리고 로컬 PostgreSQL 데이터 볼륨만 삭제합니다.
+reset-local-db:
+	@printf "$(MAGENTA)$(BOLD)==> Removing local PostgreSQL volume$(RESET)\n"
+	@$(COMPOSE) down --remove-orphans
+	@docker volume rm -f tempio_postgres-data
+	@printf "$(GREEN)$(BOLD)OK$(RESET) Local PostgreSQL volume removed.\n"
+
+# Compose 서비스를 내리고 이 프로젝트의 로컬 데이터 볼륨을 모두 삭제합니다.
+reset-local-volumes:
+	@printf "$(MAGENTA)$(BOLD)==> Removing local Compose volumes$(RESET)\n"
+	@$(COMPOSE) down --volumes --remove-orphans
+	@printf "$(GREEN)$(BOLD)OK$(RESET) Local Compose volumes removed.\n"
 
 # clean 후 다시 all을 실행해 컨테이너를 새로 올립니다.
 re: clean all

@@ -20,7 +20,7 @@ from app.core.ports.auth_token import (
     TokenIssuer,
     TokenVerifier,
 )
-from app.core.ports.social_auth import SocialAccount, SocialProviderVerifier
+from app.core.ports.social_auth import SocialAccount, SocialCredential, SocialProviderVerifier
 
 
 def test_auth_repository_port_models_are_frozen_and_match_auth_docs():
@@ -138,10 +138,17 @@ def test_auth_token_and_social_port_models_are_frozen_and_use_internal_claim_nam
         expires_at=expires_at,
     )
     social_account = SocialAccount(
-        provider="naver",
+        provider="google",
         oauth_subject="provider-subject",
         email=None,
         display_name=None,
+    )
+    social_credential = SocialCredential(
+        provider="apple",
+        credential_type="authorization_code",
+        credential="provider-credential",
+        raw_nonce="raw-nonce",
+        provider_client_id="com.greengorae.store",
     )
 
     assert tuple(AccessTokenClaims.__dataclass_fields__) == (
@@ -165,6 +172,13 @@ def test_auth_token_and_social_port_models_are_frozen_and_use_internal_claim_nam
         "email",
         "display_name",
     )
+    assert tuple(SocialCredential.__dataclass_fields__) == (
+        "provider",
+        "credential_type",
+        "credential",
+        "raw_nonce",
+        "provider_client_id",
+    )
 
     with pytest.raises(FrozenInstanceError):
         access_claims.store_role = "viewer"
@@ -172,6 +186,8 @@ def test_auth_token_and_social_port_models_are_frozen_and_use_internal_claim_nam
     assert refresh_claims.token_id == token_id
     assert join_claims.member_id == member_id
     assert social_account.email is None
+    assert social_credential.raw_nonce == "raw-nonce"
+    assert social_credential.provider_client_id == "com.greengorae.store"
 
 
 class FakeAuthRepository:
@@ -234,10 +250,10 @@ class FakeAuthRepository:
 
 
 class FakeSocialProviderVerifier:
-    def verify(self, provider: str, provider_token: str) -> SocialAccount:
+    def verify(self, credential: SocialCredential) -> SocialAccount:
         return SocialAccount(
-            provider="google",
-            oauth_subject=provider_token,
+            provider=credential.provider,
+            oauth_subject=credential.credential,
             email="member@example.com",
             display_name="Member",
         )

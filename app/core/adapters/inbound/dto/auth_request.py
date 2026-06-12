@@ -1,15 +1,19 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
-OAuthProvider = Literal["kakao", "naver", "google", "apple"]
+OAuthProvider = Literal["kakao", "google", "apple"]
+OAuthCredentialType = Literal["authorization_code", "access_token", "id_token"]
 
 
 class SocialLoginRequest(BaseModel):
     provider: OAuthProvider
-    provider_token: str
+    credential_type: OAuthCredentialType
+    credential: str = Field(min_length=1)
+    raw_nonce: str | None = None
+    provider_client_id: str | None = None
 
 
 class JoinStoreRequest(BaseModel):

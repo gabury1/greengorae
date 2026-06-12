@@ -83,7 +83,7 @@ UUID는 MVP 설계 기준으로 UUID v7을 사용한다.
 | `birthdate` | Date | No | 생년월일 |
 | `gender` | Text | No | 성별 값. provider/프로필 정책 확정 전까지 text |
 | `region` | Text | No | 사용자 지역 |
-| `oauth_provider` | Text | Yes | `kakao`, `naver`, `google`, `apple` |
+| `oauth_provider` | Text | Yes | `kakao`, `google`, `apple` |
 | `oauth_subject` | Text | Yes | provider가 내려주는 user id/sub |
 | `is_platform_admin` | Boolean | Yes | 서비스 전체 관리자 여부. Default `false` |
 | `status` | Text | Yes | `active`, `suspended`. 탈퇴는 `withdrawn_at`으로 표현 |
@@ -687,7 +687,7 @@ API 응답 직전에는 source별 row를 다음 형태로 맞춘다.
 
 `../mobile-app` 문서 기준으로 다음 요구는 현재 설계가 담는다.
 
-- Google/Kakao/Naver/Apple 소셜 로그인 기반 내부 사용자 식별
+- Google/Kakao/Apple 소셜 로그인 기반 내부 사용자 식별
 - 소셜 로그인 후 active membership 여부 판단
 - active membership이 없을 때 invite code로 membership 생성
 - access token refresh를 위한 refresh token 저장/폐기
@@ -718,7 +718,7 @@ API 응답 직전에는 source별 row를 다음 형태로 맞춘다.
 
 | 항목 | sibling 문서 | 현재 결정 |
 | --- | --- | --- |
-| Social provider | mobile 문서 대부분은 Google/Kakao/Naver | 현재 DB는 Kakao/Naver/Google/Apple |
+| Social provider | mobile 문서는 Google/Kakao/Apple | 현재 DB 설계 문서는 Kakao/Google/Apple |
 | Account table | mobile은 `user_accounts` + `social_identities` 분리 | MVP에서는 `members`에 `oauth_provider`, `oauth_subject`를 직접 둠 |
 | Store role | mobile DB 문서는 `owner/manager/staff` | 현재 DB는 `owner/manager/staff/viewer` |
 | Invite uses | mobile 문서는 `max_uses`, `used_count`, `status` | 현재 DB는 일회용 `used_at`, `revoked_at`, `expires_at` |

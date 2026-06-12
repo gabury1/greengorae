@@ -18,6 +18,14 @@ class Settings(BaseSettings):
     dashboard_command_ack_ttl_seconds: int = 30
     # 허브/노드 오프라인 판정 임계 — 실펌웨어 리포트 주기 30s×3 (조회 시 표시만, DB 불변)
     device_offline_threshold_seconds: int = 90
+    google_oauth_client_id: str = ""
+    apple_client_id: str = ""
+    apple_ios_client_id: str = ""
+    apple_team_id: str = ""
+    apple_key_id: str = ""
+    apple_private_key: str = ""
+    apple_private_key_path: str = ""
+    kakao_app_id: str = ""
 
     class Config:
         env_prefix = "TEMPIO_"

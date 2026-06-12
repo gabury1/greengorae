@@ -74,7 +74,7 @@ Content-Type: application/json
 
 #### POST `/api/v1/auth/social-login`
 
-소셜 provider token을 앱 세션으로 교환한다. 별도 signup/login을 두지 않고 이 endpoint 하나가 OAuth identity 기준 login-or-create를 처리한다.
+소셜 provider credential을 앱 세션으로 교환한다. 별도 signup/login을 두지 않고 이 endpoint 하나가 OAuth identity 기준 login-or-create를 처리한다.
 
 `members.oauth_provider + oauth_subject`가 이미 있으면 기존 member login으로 처리하고, 없으면 신규 member record를 생성한다. active membership이 있으면 access/refresh token을 발급하고, 없으면 store invite code 입력에 쓸 `join_store_token`을 반환한다. `join_store_token`의 TTL은 10분이다.
 
@@ -82,10 +82,26 @@ Request:
 
 ```json
 {
-  "provider": "kakao",
-  "provider_token": "provider_access_or_id_token"
+  "provider": "google",
+  "credential_type": "id_token",
+  "credential": "<Google ID token>",
+  "raw_nonce": null
 }
 ```
+
+Provider별 MVP 입력:
+
+| provider | credential_type | credential | raw_nonce | provider_client_id |
+| --- | --- | --- | --- | --- |
+| `google` | `id_token` | Google ID token | `null` | optional |
+| `apple` | `authorization_code` | Apple authorization code | required | required: iOS bundle id |
+| `kakao` | `access_token` | Kakao access token | `null` | optional |
+
+Google mobile-app은 `account.authentication.idToken` 값을 `credential`로 보낸다. `authorizeServer()`를 호출하지 않으며, 백엔드는 Google code credential 교환을 하지 않는다.
+
+Apple은 iOS only provider로 다룬다. iOS 앱은 Apple `id_token` audience 검증을 위해 `provider_client_id`에 iOS bundle id를 반드시 보낸다. 백엔드는 요청의 `provider_client_id`가 설정된 iOS Apple client id 후보 중 하나인지 먼저 확인한 뒤 해당 client id로만 검증한다. Android active provider는 Google/Kakao만 둔다.
+
+`provider_token` 구계약은 더 이상 성공 경로로 지원하지 않는다. Provider credential, authorization code, access token, id token, raw nonce 원문은 DB나 로그에 남기지 않는다.
 
 Response data:
 
@@ -93,7 +109,7 @@ Response data:
 {
   "member_id": "uuid",
   "store_id": "uuid-or-null",
-  "role": "owner-or-null",
+  "store_role": "owner-or-null",
   "membership_status": "active-or-none",
   "requires_store_invite": false,
   "join_store_token": "token-or-null",

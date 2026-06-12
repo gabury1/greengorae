@@ -42,10 +42,10 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(AppException)
     async def handle_app_exception(request: Request, exc: AppException) -> JSONResponse:
-        logger.error(
-            "%s %s → %s", request.method, request.url.path, exc,
-            exc_info=True,
-        )
+        if int(exc.error_code.http_status) >= 500:
+            logger.error("%s %s -> %s", request.method, request.url.path, exc, exc_info=True)
+        else:
+            logger.warning("%s %s -> %s", request.method, request.url.path, exc)
         return JSONResponse(
             status_code=exc.error_code.http_status,
             content=_error_body(
@@ -70,8 +70,13 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
-        # raw 덤프(input=..., 객체 repr)는 서버 로그에만 — 응답에는 필드별 요약만
-        logger.warning("validation error on %s %s: %s", request.method, request.url.path, exc)
+        # Provider credential 같은 request 원문이 로그에 남지 않도록 필드별 요약만 기록한다.
+        logger.warning(
+            "validation error on %s %s: %s",
+            request.method,
+            request.url.path,
+            _validation_summary(exc),
+        )
         return JSONResponse(
             status_code=422,
             content=_error_body(
