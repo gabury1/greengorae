@@ -32,6 +32,53 @@ class ControlMappingConfig:
     round_command: bool = True
 
 
+def controller_config(config: ControlMappingConfig) -> ControllerConfig:
+    """ControlMappingConfig → greengorae_control.ControllerConfig."""
+    return ControllerConfig(
+        setback=config.setback,
+        online_enabled=config.online_enabled,
+        map_center="target",
+        max_depression=config.max_depression,
+        round_command=config.round_command,
+    )
+
+
+# 테스트 호환 별칭 (test가 _mapping_to_controller_config로 호출)
+_mapping_to_controller_config = controller_config
+
+
+def build_initial_state(
+    aircons_with_nodes: list[AirconWithNodes],
+    config: ControlMappingConfig,
+) -> ControllerState:
+    """cold-start ControllerState. Phase 1A: probing 생략, 대각 seed gain.
+
+    zone=aircon 1:1 → N==M. prediction_gain = seed_gain * I.
+    """
+    order = [str(awn.aircon.id) for awn in aircons_with_nodes]
+    m = len(order)
+    return ControllerState(
+        phase=ControllerPhase.CONTROLLING,
+        aircon_order=list(order),
+        zone_order=list(order),                       # 1:1 가정
+        prediction_gain=config.seed_gain * np.eye(m),
+        drift=np.zeros(m),
+        previous_temperatures=None,                   # 첫 사이클 drift=0
+        last_command=np.zeros(m),
+        actuator_latch=[False] * m,
+        command_hysteresis=np.round(np.full(m, config.setpoint)),
+        disturbance_coeffs=DisturbanceCoeffs(
+            ambient=np.full(m, 0.001),
+            solar=np.zeros(m),
+            internal=np.zeros(m),
+        ),
+        excitation_buffer=[],
+        online_previous=None,
+        update_counters=UpdateCounters(0, 0),
+        schema_version=1,
+    )
+
+
 def build_control_input(
     aircons_with_nodes: list[AirconWithNodes],
     readings_by_mac: dict[str, float],
