@@ -88,7 +88,21 @@ async def test_run_cycle_emits_one_command_per_aircon_and_persists_state():
     for _hub, commands in cmd.sent:
         assert len(commands) == 1
         assert commands[0].type == "IR_SEND"
-        assert "power" in commands[0].payload
+        payload = commands[0].payload
+        assert "power" in payload
+        if payload["power"] == "ON":
+            # ON 페이로드: 정확히 power/mode/temp 3개 키, temp는 정수
+            assert set(payload.keys()) == {"power", "mode", "temp"}, \
+                f"ON payload에 예상치 못한 키: {payload.keys()}"
+            assert payload["mode"] == "COOL", f"mode != COOL: {payload['mode']}"
+            assert isinstance(payload["temp"], int), \
+                f"temp가 int가 아님: {type(payload['temp'])} = {payload['temp']}"
+        elif payload["power"] == "OFF":
+            # OFF 페이로드: 정확히 {"power": "OFF"} 1개 키
+            assert payload == {"power": "OFF"}, \
+                f"OFF payload 구조 불일치: {payload}"
+        else:
+            raise AssertionError(f"power 값이 ON/OFF 아님: {payload['power']!r}")
     # 상태가 다음 사이클용으로 저장됐는지
     assert state_repo.load("store-x") is not None
 
@@ -105,5 +119,12 @@ async def test_run_cycle_reuses_persisted_state_across_cycles():
     await uc.run_cycle("store-x", ambient_temperature=31.0)
     second = state_repo.load("store-x")
 
-    # 두 번째 사이클이 첫 사이클 상태를 이어받아 갱신(update_counters 증가 등)
+    # 두 번째 사이클이 첫 사이클 상태를 이어받아 갱신했음을 행동적으로 검증:
+    # excitation_buffer는 매 사이클마다 최근 command 벡터가 1개씩 누적되므로,
+    # 상태를 재사용하면 사이클 2 이후 len > 사이클 1 이후 len 이어야 한다.
+    # 만약 상태를 이어받지 않고 매번 초기화하면 두 값은 동일(둘 다 1)이 된다.
     assert second is not first
+    assert len(second.excitation_buffer) > len(first.excitation_buffer), (
+        f"excitation_buffer가 누적되지 않음: cycle1={len(first.excitation_buffer)}, "
+        f"cycle2={len(second.excitation_buffer)} — 상태 캐리 실패 의심"
+    )
