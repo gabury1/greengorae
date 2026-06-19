@@ -57,22 +57,33 @@ class AutoControlUsecase:
             return AutoControlCycleResult(status="SKIPPED_MISSING_READING",
                                           aircon_count=len(awns))
 
+        # hub mac 프리패치: hub.id → hub.mac_address 맵
+        hubs = self.device_repo.find_hubs_by_store(store_id)
+        hubs_by_id = {str(hub.id): hub.mac_address for hub in hubs}
+
         state = self.state_repo.load(store_id)
         if state is None:
             state = build_initial_state(awns, self.config)
 
         decision = decide(control_input, state, controller_config(self.config))
 
-        sent = await self._emit(store_id, awns, decision)
+        sent = await self._emit(store_id, awns, decision, hubs_by_id)
         self.state_repo.save(store_id, decision.next_state)
         return AutoControlCycleResult(status="OK", aircon_count=len(awns), commands_sent=sent)
 
-    async def _emit(self, store_id, awns, decision) -> int:
+    async def _emit(self, store_id, awns, decision, hubs_by_id: dict) -> int:
         sent = 0
         for i, awn in enumerate(awns):
             ir_node = awn.ir_node
             if ir_node is None:
                 logger.warning("auto control: aircon %s ir_node 없음 — 발행 skip", awn.aircon.id)
+                continue
+            hub_mac = hubs_by_id.get(str(ir_node.hub_id))
+            if hub_mac is None:
+                logger.warning(
+                    "auto control: aircon %s hub_id=%s mac 미조회 — 발행 skip",
+                    awn.aircon.id, ir_node.hub_id,
+                )
                 continue
             on = bool(decision.commands_on[i])
             if on:
@@ -82,7 +93,7 @@ class AutoControlUsecase:
                 payload = {"power": "OFF"}
             command = Command(target=ir_node.mac_address, type="IR_SEND", payload=payload)
             try:
-                await self.command_service.send_command(str(ir_node.hub_id), [command])  # 알려진 통합 갭
+                await self.command_service.send_command(hub_mac, [command])
                 sent += 1
             except Exception:
                 logger.exception("auto control 발행 실패 store=%s aircon=%s", store_id, awn.aircon.id)
