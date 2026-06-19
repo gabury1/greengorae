@@ -13,6 +13,10 @@ from app.core.domain.services.control_mapping import (
     build_initial_state,
     controller_config,
 )
+from app.core.ports.controller_state_repository import ControllerStateRepository
+from app.core.ports.device_repository import DeviceRepository
+from app.core.ports.repository import SensorRepository
+from app.core.domain.services.command_service import CommandService
 
 from greengorae_control import decide
 
@@ -27,7 +31,8 @@ class AutoControlCycleResult:
 
 
 class AutoControlUsecase:
-    def __init__(self, device_repo, sensor_repo, state_repo, command_service,
+    def __init__(self, device_repo: DeviceRepository, sensor_repo: SensorRepository,
+                 state_repo: ControllerStateRepository, command_service: CommandService,
                  config: ControlMappingConfig):
         self.device_repo = device_repo
         self.sensor_repo = sensor_repo
@@ -61,6 +66,7 @@ class AutoControlUsecase:
         hubs = self.device_repo.find_hubs_by_store(store_id)
         hubs_by_id = {str(hub.id): hub.mac_address for hub in hubs}
 
+        # 의도적: 누락 판정 후에 상태 로드 → MissingReadingError 시 상태를 건드리지 않는다 (Phase 1A)
         state = self.state_repo.load(store_id)
         if state is None:
             state = build_initial_state(awns, self.config)

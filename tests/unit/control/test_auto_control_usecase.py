@@ -67,7 +67,7 @@ class _FakeSensorRepo:
 
 
 class _FakeCommandService:
-    def __init__(self): self.sent = []   # list[(hub_id, commands)]
+    def __init__(self): self.sent = []   # list[(hub_mac, commands)]
     async def send_command(self, hub_id, commands): self.sent.append((hub_id, commands))
 
 
