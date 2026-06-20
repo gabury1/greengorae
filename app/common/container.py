@@ -54,6 +54,10 @@ from app.core.application.device import (
 from app.core.adapters.outbound.in_memory_controller_state_repository import (
     InMemoryControllerStateRepository,
 )
+from app.core.adapters.outbound.postgres_controller_state_repository import (
+    PostgresControllerStateRepository,
+)
+from app.core.ports.controller_state_repository import ControllerStateRepository
 from app.core.application.control import AutoControlUsecase
 from app.core.domain.services.control_mapping import ControlMappingConfig
 from app.core.domain.services import (
@@ -113,7 +117,7 @@ class AppContainer:
     test_usecase: TestUsecase
     api_key: str | None
     auto_control_usecase: AutoControlUsecase
-    controller_state_repository: InMemoryControllerStateRepository
+    controller_state_repository: ControllerStateRepository
 
 
 def build_app_container(settings: Settings) -> AppContainer:
@@ -154,7 +158,12 @@ def build_app_container(settings: Settings) -> AppContainer:
     subscriber.on_report(report_service.process_report)
     subscriber.on_ack(command_service.process_ack)
 
-    controller_state_repository = InMemoryControllerStateRepository()
+    if settings.controller_state_backend == "postgres":
+        controller_state_repository: ControllerStateRepository = PostgresControllerStateRepository(
+            repo.engine, algorithm_id=settings.control_algorithm_id
+        )
+    else:
+        controller_state_repository = InMemoryControllerStateRepository()
     # Phase 1A 기본 제어 파라미터(전 매장 공통). Phase 2에서 control_policies로 대체.
     default_control_config = ControlMappingConfig(
         setpoint=26.0, inner_band=1.0, outer_band=2.0, seed_gain=0.5,

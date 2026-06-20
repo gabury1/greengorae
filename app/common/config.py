@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     apple_private_key: str = ""
     apple_private_key_path: str = ""
     kakao_app_id: str = ""
+    # 알고리즘 상태 영속화 백엔드: "memory" (기본) | "postgres" (opt-in)
+    controller_state_backend: str = "memory"
+    # 알고리즘 variant 식별자 (controller_state_snapshots.algorithm_id)
+    control_algorithm_id: str = "qp"
 
     class Config:
         env_prefix = "TEMPIO_"
