@@ -5,19 +5,23 @@ manual_control_usecase와 같은 뼈대 — 사람이 누른 명령 대신 decid
 import logging
 from dataclasses import dataclass
 
+# Command = 허브로 내려보내는 IR 명령 1건 (target MAC + type + payload)
 from app.core.ports.models import Command
+# control_mapping = tempio 도메인 ↔ 알고리즘(greengorae_control) 데이터 변환 모음
 from app.core.domain.services.control_mapping import (
-    ControlMappingConfig,
-    MissingReadingError,
-    build_control_input,
-    build_initial_state,
-    controller_config,
+    ControlMappingConfig,    # 제어 파라미터(setpoint·밴드·seed_gain 등) — Phase 2에서 control_policies로 대체 예정
+    MissingReadingError,     # 센서 온도가 빠졌을 때 build_control_input이 던지는 예외
+    build_control_input,     # 센서/외기/설정 → 알고리즘 입력(ControlInput)으로 묶기
+    build_initial_state,     # 콜드스타트용 가짜 초기 상태(대각 seed W) 생성 — ★probing 생략판
+    controller_config,       # ControlMappingConfig → 알고리즘 ControllerConfig 변환
 )
-from app.core.ports.controller_state_repository import ControllerStateRepository
-from app.core.ports.device_repository import DeviceRepository
-from app.core.ports.repository import SensorRepository
-from app.core.domain.services.command_service import CommandService
+# 아래 3개 = 이 usecase가 외부에 요구하는 포트(인터페이스). 실제 구현은 DI로 주입(테스트는 Fake).
+from app.core.ports.controller_state_repository import ControllerStateRepository  # 상태(W 등) 저장/로드
+from app.core.ports.device_repository import DeviceRepository                     # 에어컨·노드·허브 조회
+from app.core.ports.repository import SensorRepository                           # 센서 측정값 조회
+from app.core.domain.services.command_service import CommandService              # 명령 채번+DB로그+MQTT 발행
 
+# ★ 알고리즘 본체. 순수함수 decide(input, state, config) → decision. greengorae_control 패키지(Xian).
 from greengorae_control import decide
 
 logger = logging.getLogger(__name__)
@@ -25,80 +29,103 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class AutoControlCycleResult:
+    """한 사이클 결과 요약 (로깅·관측용, 불변)."""
     status: str            # OK / SKIPPED_NO_AIRCONS / SKIPPED_MISSING_READING
-    aircon_count: int = 0
-    commands_sent: int = 0
+    aircon_count: int = 0  # 이 매장 에어컨 수
+    commands_sent: int = 0 # 실제 발행에 성공한 IR 명령 수
 
 
 class AutoControlUsecase:
+    # 생성자 = 의존성 주입만. 실제 동작은 run_cycle. (헥사고널: usecase는 포트만 알고 구현은 모름)
     def __init__(self, device_repo: DeviceRepository, sensor_repo: SensorRepository,
                  state_repo: ControllerStateRepository, command_service: CommandService,
                  config: ControlMappingConfig):
-        self.device_repo = device_repo
-        self.sensor_repo = sensor_repo
-        self.state_repo = state_repo
-        self.command_service = command_service
-        self.config = config
+        self.device_repo = device_repo            # 에어컨/노드/허브 조회용
+        self.sensor_repo = sensor_repo            # 센서 온도 조회용
+        self.state_repo = state_repo              # controller_state 저장/로드용
+        self.command_service = command_service    # IR 발행용 (채번+로그+MQTT)
+        self.config = config                      # 매장 제어 파라미터
 
+    # 매장 1개에 대한 5분 1사이클. control loop가 매장마다 이걸 await로 호출.
     async def run_cycle(self, store_id: str, ambient_temperature: float) -> AutoControlCycleResult:
+        # [1] 이 매장의 에어컨+딸린 노드 묶음(AirconWithNodes) 조회
         awns = self.device_repo.find_aircons_with_nodes(store_id)
         if not awns:
+            # 에어컨 0대 → 제어할 게 없음. 상태도 안 건드리고 즉시 종료.
             return AutoControlCycleResult(status="SKIPPED_NO_AIRCONS")
 
-        # 정렬 계약: aircon.id 문자열 오름차순으로 zone/aircon 순서 고정
+        # [2] 정렬 계약: aircon.id 문자열 오름차순으로 zone/aircon 순서 고정
+        #     ★W 행렬·명령 배열의 인덱스 순서가 매 사이클 같아야 상태(W) 해석이 안 깨짐.
         awns = sorted(awns, key=lambda a: str(a.aircon.id))
 
+        # [3] 최신 센서 측정값 수집 → {노드 id: 온도} 맵. 온도 None(미보고)인 노드는 제외.
         readings_by_mac = {
             rec.node_id: rec.temperature
             for rec in self.sensor_repo.get_latest_by_node().values()
             if rec.temperature is not None
         }
 
+        # [4] 센서·외기·설정 → 알고리즘 입력으로 묶기
         try:
             control_input = build_control_input(
                 awns, readings_by_mac, ambient_temperature, self.config)
         except MissingReadingError as exc:
+            # 필요한 zone 온도가 빠짐 → 추측으로 제어하면 위험 → 이 사이클 건너뜀.
+            # ★상태 로드 전에 처리 = 상태(W)를 안 건드림(부실 데이터로 학습 오염 방지).
             logger.info("auto control skip store=%s: %s", store_id, exc)
             return AutoControlCycleResult(status="SKIPPED_MISSING_READING",
                                           aircon_count=len(awns))
 
-        # hub mac 프리패치: hub.id → hub.mac_address 맵
+        # [5] 허브 mac 프리패치: hub.id → hub.mac_address 맵 (발행 단계서 노드의 hub_id로 mac 찾으려고)
         hubs = self.device_repo.find_hubs_by_store(store_id)
         hubs_by_id = {str(hub.id): hub.mac_address for hub in hubs}
 
-        # 의도적: 누락 판정 후에 상태 로드 → MissingReadingError 시 상태를 건드리지 않는다 (Phase 1A)
+        # [6] 상태 로드 — 의도적으로 누락 판정(위 [4]) 후에 로드 → SKIP 시 상태 무접촉 (Phase 1A)
         state = self.state_repo.load(store_id)
         if state is None:
+            # DB에 상태 없음(신규 매장) → 콜드스타트 가짜 상태(대각 seed W, phase=CONTROLLING).
+            # ★probing 미구현이라 진짜 W 아님 — 머지 후 보강 대상.
             state = build_initial_state(awns, self.config)
 
+        # [7] ★알고리즘 실행: 입력+상태+설정 → 결정. (현재 sync 호출 = 이벤트루프 블락 소지, 에어컨 적으면 무해)
+        #     decision.commands_on / commands_temperature(에어컨별) + next_state(갱신된 W 등)
         decision = decide(control_input, state, controller_config(self.config))
 
+        # [8] 결정 → 에어컨별 IR 발행 (성공 건수 sent)
         sent = await self._emit(store_id, awns, decision, hubs_by_id)
+        # [9] 갱신된 상태 저장 (append-only 스냅샷 1행 INSERT) → 다음 사이클이 이어받음
         self.state_repo.save(store_id, decision.next_state)
         return AutoControlCycleResult(status="OK", aircon_count=len(awns), commands_sent=sent)
 
+    # 결정을 에어컨별로 풀어 IR 명령으로 발행. awns 순서 = [2]에서 고정한 순서 = 배열 인덱스 i와 일치.
     async def _emit(self, store_id, awns, decision, hubs_by_id: dict) -> int:
         sent = 0
-        for i, awn in enumerate(awns):
+        for i, awn in enumerate(awns):           # i = 에어컨 인덱스 (commands_on[i] 등과 매칭)
             ir_node = awn.ir_node
             if ir_node is None:
+                # IR 송신 노드 없는 에어컨 → 보낼 길 없음, 경고하고 다음 에어컨으로
                 logger.warning("auto control: aircon %s ir_node 없음 — 발행 skip", awn.aircon.id)
                 continue
             hub_mac = hubs_by_id.get(str(ir_node.hub_id))
             if hub_mac is None:
+                # 노드가 속한 허브 mac을 못 찾음 → 발행 불가, 경고하고 skip
                 logger.warning(
                     "auto control: aircon %s hub_id=%s mac 미조회 — 발행 skip",
                     awn.aircon.id, ir_node.hub_id,
                 )
                 continue
-            on = bool(decision.commands_on[i])
+            on = bool(decision.commands_on[i])   # 이 에어컨 켤지(True)/끌지(False)
             if on:
+                # 켜기: COOL 모드 + 목표온도(소수 → 정수 반올림, IR은 1℃ 격자)
                 payload = {"power": "ON", "mode": "COOL",
                            "temp": int(round(float(decision.commands_temperature[i])))}
             else:
+                # 끄기: power OFF만
                 payload = {"power": "OFF"}
+            # IR 명령 1건 = 그 에어컨 IR노드 MAC 대상
             command = Command(target=ir_node.mac_address, type="IR_SEND", payload=payload)
             try:
+                # 허브로 발행 (CommandService가 채번+DB로그+MQTT). 에어컨 하나 실패해도 루프 계속.
                 await self.command_service.send_command(hub_mac, [command])
                 sent += 1
             except Exception:
