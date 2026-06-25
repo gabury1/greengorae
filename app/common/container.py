@@ -51,6 +51,15 @@ from app.core.application.device import (
     SetIntervalUsecase,
     SetProtocolUsecase,
 )
+from app.core.adapters.outbound.in_memory_controller_state_repository import (
+    InMemoryControllerStateRepository,
+)
+from app.core.adapters.outbound.postgres_controller_state_repository import (
+    PostgresControllerStateRepository,
+)
+from app.core.ports.controller_state_repository import ControllerStateRepository
+from app.core.application.control import AutoControlUsecase
+from app.core.domain.services.control_mapping import ControlMappingConfig
 from app.core.domain.services import (
     AirconService,
     CommandService,
@@ -107,6 +116,8 @@ class AppContainer:
     reset_hub_usecase: ResetHubUsecase
     test_usecase: TestUsecase
     api_key: str | None
+    auto_control_usecase: AutoControlUsecase
+    controller_state_repository: ControllerStateRepository
 
 
 def build_app_container(settings: Settings) -> AppContainer:
@@ -146,6 +157,24 @@ def build_app_container(settings: Settings) -> AppContainer:
 
     subscriber.on_report(report_service.process_report)
     subscriber.on_ack(command_service.process_ack)
+
+    if settings.controller_state_backend == "postgres":
+        controller_state_repository: ControllerStateRepository = PostgresControllerStateRepository(
+            repo.engine, algorithm_id=settings.control_algorithm_id
+        )
+    else:
+        controller_state_repository = InMemoryControllerStateRepository()
+    # Phase 1A 기본 제어 파라미터(전 매장 공통). Phase 2에서 control_policies로 대체.
+    default_control_config = ControlMappingConfig(
+        setpoint=26.0, inner_band=1.0, outer_band=2.0, seed_gain=0.5,
+    )
+    auto_control_usecase = AutoControlUsecase(
+        device_repo=device_repo,
+        sensor_repo=repo,
+        state_repo=controller_state_repository,
+        command_service=command_service,
+        config=default_control_config,
+    )
 
     return AppContainer(
         settings=settings,
@@ -218,4 +247,6 @@ def build_app_container(settings: Settings) -> AppContainer:
         reset_hub_usecase=ResetHubUsecase(node_config_service, command_service),
         test_usecase=TestUsecase(command_service),
         api_key=settings.api_key or None,
+        auto_control_usecase=auto_control_usecase,
+        controller_state_repository=controller_state_repository,
     )

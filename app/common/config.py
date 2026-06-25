@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     dashboard_command_ack_ttl_seconds: int = 30
     # 허브/노드 오프라인 판정 임계 — 실펌웨어 리포트 주기 30s×3 (조회 시 표시만, DB 불변)
     device_offline_threshold_seconds: int = 90
+    # 자동제어 루프 주기 (초) 및 외기온 폴백 (Phase 2 이전)
+    control_interval_seconds: int = 300
+    control_ambient_fallback: float = 31.0
     google_oauth_client_id: str = ""
     apple_client_id: str = ""
     apple_ios_client_id: str = ""
@@ -26,6 +29,10 @@ class Settings(BaseSettings):
     apple_private_key: str = ""
     apple_private_key_path: str = ""
     kakao_app_id: str = ""
+    # 알고리즘 상태 영속화 백엔드: "memory" (기본) | "postgres" (opt-in)
+    controller_state_backend: str = "memory"
+    # 알고리즘 variant 식별자 (controller_state_snapshots.algorithm_id)
+    control_algorithm_id: str = "qp"
 
     class Config:
         env_prefix = "TEMPIO_"
