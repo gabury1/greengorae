@@ -29,4 +29,4 @@ dev = [
 package = false
 
 [tool.uv.sources]
-greengorae-control = { path = "/home/xianxian02/greengorae-sim/greengorae-control", editable = true }
+greengorae-control = { git = "https://github.com/T-Gates/greengorae-sim", subdirectory = "greengorae-control", rev = "45803f1d2bd74196375883e3faf75d55da7311f7" }

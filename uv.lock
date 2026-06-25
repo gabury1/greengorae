@@ -170,18 +170,10 @@ wheels = [
 [[package]]
 name = "greengorae-control"
 version = "0.1.0"
-source = { editable = "/home/xianxian02/greengorae-sim/greengorae-control" }
+source = { git = "https://github.com/T-Gates/greengorae-sim?subdirectory=greengorae-control&rev=45803f1d2bd74196375883e3faf75d55da7311f7#45803f1d2bd74196375883e3faf75d55da7311f7" }
 dependencies = [
     { name = "numpy" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "numpy", specifier = ">=1.26" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.5" },
-]
-provides-extras = ["dev"]
 
 [[package]]
 name = "greenlet"
@@ -581,7 +573,7 @@ requires-dist = [
     { name = "aiomqtt", specifier = ">=2.0" },
     { name = "alembic", specifier = ">=1.13" },
     { name = "fastapi", specifier = ">=0.115" },
-    { name = "greengorae-control", editable = "/home/xianxian02/greengorae-sim/greengorae-control" },
+    { name = "greengorae-control", git = "https://github.com/T-Gates/greengorae-sim?subdirectory=greengorae-control&rev=45803f1d2bd74196375883e3faf75d55da7311f7" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "jinja2", specifier = ">=3.1" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
