@@ -169,8 +169,9 @@ def build_app_container(settings: Settings) -> AppContainer:
         setpoint=26.0, inner_band=1.0, outer_band=2.0, seed_gain=0.5,
     )
     auto_control_usecase = AutoControlUsecase(
-        device_repo=device_repo,
-        sensor_repo=repo,
+        aircon_service=aircon_service,
+        hub_service=hub_service,
+        report_service=report_service,
         state_repo=controller_state_repository,
         command_service=command_service,
         config=default_control_config,

@@ -15,10 +15,11 @@ from app.core.domain.services.control_mapping import (
     build_initial_state,     # 콜드스타트용 가짜 초기 상태(대각 seed W) 생성 — ★probing 생략판
     controller_config,       # ControlMappingConfig → 알고리즘 ControllerConfig 변환
 )
-# 아래 3개 = 이 usecase가 외부에 요구하는 포트(인터페이스). 실제 구현은 DI로 주입(테스트는 Fake).
+# 아래 = 이 usecase가 외부에 요구하는 의존성. 실제 구현은 DI로 주입(테스트는 Fake).
 from app.core.ports.controller_state_repository import ControllerStateRepository  # 상태(W 등) 저장/로드
-from app.core.ports.device_repository import DeviceRepository                     # 에어컨·노드·허브 조회
-from app.core.ports.repository import SensorRepository                           # 센서 측정값 조회
+from app.core.domain.services.aircon_service import AirconService                 # 에어컨+노드 조회 (도메인 서비스)
+from app.core.domain.services.hub_service import HubService                       # 허브 조회 (도메인 서비스)
+from app.core.domain.services.report_service import ReportService                 # 센서 측정값 조회 (도메인 서비스)
 from app.core.domain.services.command_service import CommandService              # 명령 채번+DB로그+MQTT 발행
 
 # ★ 알고리즘 본체. 순수함수 decide(input, state, config) → decision. greengorae_control 패키지(Xian).
@@ -36,20 +37,21 @@ class AutoControlCycleResult:
 
 
 class AutoControlUsecase:
-    # 생성자 = 의존성 주입만. 실제 동작은 run_cycle. (헥사고널: usecase는 포트만 알고 구현은 모름)
-    def __init__(self, device_repo: DeviceRepository, sensor_repo: SensorRepository,
-                 state_repo: ControllerStateRepository, command_service: CommandService,
-                 config: ControlMappingConfig):
-        self.device_repo = device_repo            # 에어컨/노드/허브 조회용
-        self.sensor_repo = sensor_repo            # 센서 온도 조회용
+    # 생성자 = 의존성 주입만. 실제 동작은 run_cycle. (헥사고널: usecase는 도메인 서비스만 알고 구현은 모름)
+    def __init__(self, aircon_service: AirconService, hub_service: HubService,
+                 report_service: ReportService, state_repo: ControllerStateRepository,
+                 command_service: CommandService, config: ControlMappingConfig):
+        self.aircon_service = aircon_service      # 에어컨+노드 조회용
+        self.hub_service = hub_service            # 허브 조회용
+        self.report_service = report_service      # 센서 온도 조회용
         self.state_repo = state_repo              # controller_state 저장/로드용
         self.command_service = command_service    # IR 발행용 (채번+로그+MQTT)
         self.config = config                      # 매장 제어 파라미터
 
     # 매장 1개에 대한 5분 1사이클. control loop가 매장마다 이걸 await로 호출.
     async def run_cycle(self, store_id: str, ambient_temperature: float) -> AutoControlCycleResult:
-        # [1] 이 매장의 에어컨+딸린 노드 묶음(AirconWithNodes) 조회
-        awns = self.device_repo.find_aircons_with_nodes(store_id)
+        # [1] 이 매장의 에어컨+딸린 노드 묶음(AirconWithNodes) 조회 (aircon_service 경유)
+        awns = self.aircon_service.list_by_store(store_id)
         if not awns:
             # 에어컨 0대 → 제어할 게 없음. 상태도 안 건드리고 즉시 종료.
             return AutoControlCycleResult(status="SKIPPED_NO_AIRCONS")
@@ -58,10 +60,10 @@ class AutoControlUsecase:
         #     ★W 행렬·명령 배열의 인덱스 순서가 매 사이클 같아야 상태(W) 해석이 안 깨짐.
         awns = sorted(awns, key=lambda a: str(a.aircon.id))
 
-        # [3] 최신 센서 측정값 수집 → {노드 id: 온도} 맵. 온도 None(미보고)인 노드는 제외.
+        # [3] 최신 센서 측정값 수집 (report_service 경유) → {노드 id: 온도} 맵. 온도 None(미보고)인 노드는 제외.
         readings_by_mac = {
             rec.node_id: rec.temperature
-            for rec in self.sensor_repo.get_latest_by_node().values()
+            for rec in self.report_service.get_latest_sensors().values()
             if rec.temperature is not None
         }
 
@@ -76,8 +78,8 @@ class AutoControlUsecase:
             return AutoControlCycleResult(status="SKIPPED_MISSING_READING",
                                           aircon_count=len(awns))
 
-        # [5] 허브 mac 프리패치: hub.id → hub.mac_address 맵 (발행 단계서 노드의 hub_id로 mac 찾으려고)
-        hubs = self.device_repo.find_hubs_by_store(store_id)
+        # [5] 허브 mac 프리패치 (hub_service 경유): hub.id → hub.mac_address 맵 (발행 단계서 노드의 hub_id로 mac 찾으려고)
+        hubs = self.hub_service.list_by_store(store_id)
         hubs_by_id = {str(hub.id): hub.mac_address for hub in hubs}
 
         # [6] 상태 로드 — 의도적으로 누락 판정(위 [4]) 후에 로드 → SKIP 시 상태 무접촉 (Phase 1A)

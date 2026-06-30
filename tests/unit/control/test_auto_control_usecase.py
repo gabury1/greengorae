@@ -13,6 +13,9 @@ from app.core.adapters.outbound.in_memory_controller_state_repository import (
 from app.core.domain.models.composite import AirconWithNodes
 from app.core.domain.models.device import Hub
 from app.core.domain.services.control_mapping import ControlMappingConfig
+from app.core.domain.services.aircon_service import AirconService
+from app.core.domain.services.hub_service import HubService
+from app.core.domain.services.report_service import ReportService
 from tests.unit.control.test_control_mapping import _aircon, _sensor_node
 
 pytestmark = pytest.mark.asyncio
@@ -75,14 +78,25 @@ def _cfg():
     return ControlMappingConfig(setpoint=26.0, inner_band=1.0, outer_band=2.0, seed_gain=0.5)
 
 
+def _make_uc(device_repo, sensor_repo, state_repo, cmd, cfg):
+    return AutoControlUsecase(
+        aircon_service=AirconService(device_repo),
+        hub_service=HubService(device_repo),
+        report_service=ReportService(repo=sensor_repo, device_registration=None),
+        state_repo=state_repo,
+        command_service=cmd,
+        config=cfg,
+    )
+
+
 def _awn(name, sensor_mac, ir_mac, hub_id=None):
     return AirconWithNodes(aircon=_aircon(name), sensor_node=_sensor_node(sensor_mac),
                            ir_node=_ir_node(ir_mac, hub_id=hub_id or _HUB1_ID))
 
 
 async def test_run_cycle_skips_when_no_aircons():
-    uc = AutoControlUsecase(_FakeDeviceRepo([]), _FakeSensorRepo({}),
-                            InMemoryControllerStateRepository(), _FakeCommandService(), _cfg())
+    uc = _make_uc(_FakeDeviceRepo([]), _FakeSensorRepo({}),
+                  InMemoryControllerStateRepository(), _FakeCommandService(), _cfg())
     result = await uc.run_cycle("store-x", ambient_temperature=31.0)
     assert result.status == "SKIPPED_NO_AIRCONS"
 
@@ -91,8 +105,8 @@ async def test_run_cycle_skips_when_reading_missing():
     awns = [_awn("A", "S1", "I1")]
     hubs = [_fake_hub(_HUB1_ID, _HUB1_MAC)]
     sensor = _FakeSensorRepo({})   # S1 온도 없음
-    uc = AutoControlUsecase(_FakeDeviceRepo(awns, hubs), sensor,
-                            InMemoryControllerStateRepository(), _FakeCommandService(), _cfg())
+    uc = _make_uc(_FakeDeviceRepo(awns, hubs), sensor,
+                  InMemoryControllerStateRepository(), _FakeCommandService(), _cfg())
     result = await uc.run_cycle("store-x", ambient_temperature=31.0)
     assert result.status == "SKIPPED_MISSING_READING"
 
@@ -103,7 +117,7 @@ async def test_run_cycle_emits_one_command_per_aircon_and_persists_state():
     sensor = _FakeSensorRepo({"S1": _Rec("S1", 29.0), "S2": _Rec("S2", 29.0)})
     state_repo = InMemoryControllerStateRepository()
     cmd = _FakeCommandService()
-    uc = AutoControlUsecase(_FakeDeviceRepo(awns, hubs), sensor, state_repo, cmd, _cfg())
+    uc = _make_uc(_FakeDeviceRepo(awns, hubs), sensor, state_repo, cmd, _cfg())
 
     result = await uc.run_cycle("store-x", ambient_temperature=31.0)
 
@@ -146,8 +160,8 @@ async def test_run_cycle_skips_aircon_when_hub_not_found():
     hubs = [_fake_hub(_HUB1_ID, _HUB1_MAC)]
     sensor = _FakeSensorRepo({"S1": _Rec("S1", 29.0), "S2": _Rec("S2", 29.0)})
     cmd = _FakeCommandService()
-    uc = AutoControlUsecase(_FakeDeviceRepo(awns, hubs), sensor,
-                            InMemoryControllerStateRepository(), cmd, _cfg())
+    uc = _make_uc(_FakeDeviceRepo(awns, hubs), sensor,
+                  InMemoryControllerStateRepository(), cmd, _cfg())
 
     result = await uc.run_cycle("store-x", ambient_temperature=31.0)
 
@@ -165,8 +179,8 @@ async def test_run_cycle_reuses_persisted_state_across_cycles():
     hubs = [_fake_hub(_HUB1_ID, _HUB1_MAC)]
     sensor = _FakeSensorRepo({"S1": _Rec("S1", 29.0)})
     state_repo = InMemoryControllerStateRepository()
-    uc = AutoControlUsecase(_FakeDeviceRepo(awns, hubs), sensor, state_repo,
-                            _FakeCommandService(), _cfg())
+    uc = _make_uc(_FakeDeviceRepo(awns, hubs), sensor, state_repo,
+                  _FakeCommandService(), _cfg())
 
     await uc.run_cycle("store-x", ambient_temperature=31.0)
     first = state_repo.load("store-x")
