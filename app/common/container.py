@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from app.common.config import Settings
+from app.core.adapters.inbound.control_scheduler import ControlScheduler
 from app.core.adapters.inbound.mqtt_subscriber import MqttSubscriber
 from app.core.adapters.outbound.jwt_auth_token_service import JwtAuthTokenService
 from app.core.adapters.outbound.mqtt_publisher import MqttPublisher
@@ -118,6 +119,7 @@ class AppContainer:
     api_key: str | None
     auto_control_usecase: AutoControlUsecase
     controller_state_repository: ControllerStateRepository
+    control_scheduler: ControlScheduler
 
 
 def build_app_container(settings: Settings) -> AppContainer:
@@ -177,6 +179,14 @@ def build_app_container(settings: Settings) -> AppContainer:
         config=default_control_config,
     )
 
+    list_dashboard_stores_usecase = ListStoresUsecase(repo)
+    control_scheduler = ControlScheduler(
+        list_stores_usecase=list_dashboard_stores_usecase,
+        auto_control_usecase=auto_control_usecase,
+        interval_seconds=settings.control_interval_seconds,
+        ambient_fallback=settings.control_ambient_fallback,
+    )
+
     return AppContainer(
         settings=settings,
         repo=repo,
@@ -219,7 +229,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         get_mobile_recent_events_usecase=GetMobileRecentEventsUsecase(repo),
         get_mobile_settings_usecase=GetMobileSettingsUsecase(repo),
         update_mobile_business_hours_usecase=UpdateMobileBusinessHoursUsecase(repo),
-        list_dashboard_stores_usecase=ListStoresUsecase(repo),
+        list_dashboard_stores_usecase=list_dashboard_stores_usecase,
         get_dashboard_store_detail_usecase=GetStoreDetailUsecase(repo),
         get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(repo),
         get_dashboard_commands_logs_usecase=GetCommandsLogsUsecase(repo),
@@ -250,4 +260,5 @@ def build_app_container(settings: Settings) -> AppContainer:
         api_key=settings.api_key or None,
         auto_control_usecase=auto_control_usecase,
         controller_state_repository=controller_state_repository,
+        control_scheduler=control_scheduler,
     )
