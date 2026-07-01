@@ -60,6 +60,7 @@ from app.core.adapters.outbound.postgres_controller_state_repository import (
 )
 from app.core.ports.controller_state_repository import ControllerStateRepository
 from app.core.application.control import AutoControlUsecase
+from app.core.application.control.scheduled_auto_control_usecase import ScheduledAutoControlUsecase
 from app.core.domain.services.control_mapping import ControlMappingConfig
 from app.core.domain.services import (
     AirconService,
@@ -119,6 +120,7 @@ class AppContainer:
     api_key: str | None
     auto_control_usecase: AutoControlUsecase
     controller_state_repository: ControllerStateRepository
+    scheduled_auto_control_usecase: ScheduledAutoControlUsecase
     control_scheduler: ControlScheduler
 
 
@@ -180,11 +182,14 @@ def build_app_container(settings: Settings) -> AppContainer:
     )
 
     list_dashboard_stores_usecase = ListStoresUsecase(repo)
-    control_scheduler = ControlScheduler(
+    scheduled_auto_control_usecase = ScheduledAutoControlUsecase(
         list_stores_usecase=list_dashboard_stores_usecase,
         auto_control_usecase=auto_control_usecase,
-        interval_seconds=settings.control_interval_seconds,
         ambient_fallback=settings.control_ambient_fallback,
+    )
+    control_scheduler = ControlScheduler(
+        usecase=scheduled_auto_control_usecase,
+        interval_seconds=settings.control_interval_seconds,
     )
 
     return AppContainer(
@@ -260,5 +265,6 @@ def build_app_container(settings: Settings) -> AppContainer:
         api_key=settings.api_key or None,
         auto_control_usecase=auto_control_usecase,
         controller_state_repository=controller_state_repository,
+        scheduled_auto_control_usecase=scheduled_auto_control_usecase,
         control_scheduler=control_scheduler,
     )
