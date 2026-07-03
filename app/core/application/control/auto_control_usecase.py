@@ -180,6 +180,8 @@ class AutoControlUsecase:
             state = self.state_repo.load(store_id)
             if state is None:
                 state = build_initial_state(awns, self.config)
+            else:
+                state = self._validate_state_dimensions(state, awns, store_id)
 
             # 진입엣지: phase != PROBING → ProbeProgress 주입 (decide는 pp 생성 안 함)
             if state.phase != ControllerPhase.PROBING:
@@ -279,6 +281,8 @@ class AutoControlUsecase:
             logger.info("📂 콜드스타트 → build_initial_state (store=%s)", store_id)
             state = build_initial_state(awns, self.config)
         else:
+            # R2: 에어컨 구성 변경 시 옛 state 폐기 (차원 불일치 → IndexError 방지)
+            state = self._validate_state_dimensions(state, awns, store_id)
             # C1: leaked PROBING 가드 — probe override 없는데 state가 PROBING이면 CONTROLLING 리셋
             if state.phase == ControllerPhase.PROBING:
                 probe_actives_normal = [o for o in effective_active if o.kind == "probe"]
@@ -307,6 +311,22 @@ class AutoControlUsecase:
         logger.info("💾 저장: phase=%s last_occupied=%s (store=%s)", decision.next_state.phase.value, occupied, store_id)
         logger.info("🏪 store %s 사이클 완료 (발행 %d/%d)", store_id, sent, len(awns))
         return AutoControlCycleResult(status="OK", aircon_count=len(awns), commands_sent=sent)
+
+    def _validate_state_dimensions(self, state, awns, store_id: str):
+        """R2 차원 불일치 가드 — 에어컨 구성 변경(추가·제거·순서) 시 옛 state 폐기.
+
+        state.aircon_order(스냅샷 시점 구성)와 현재 awns가 다르면 decide가 옛 M차원
+        명령을 내고 _emit이 현재 구성으로 순회 → IndexError(2026-07-04 라이브 실증).
+        구성 불일치 = 학습된 gain도 물리와 안 맞으므로 콜드스타트가 안전.
+        """
+        current_order = [str(a.aircon.id) for a in awns]
+        if list(state.aircon_order) != current_order:
+            logger.warning(
+                "⚠️ 에어컨 구성 변경 감지 (state=%d대, 현재=%d대) → 콜드스타트 재생성 (store=%s)",
+                len(state.aircon_order), len(current_order), store_id,
+            )
+            return build_initial_state(awns, self.config)
+        return state
 
     async def _emit(self, store_id: str, awns, decision, hubs_by_id: dict) -> int:
         """decide() 결과를 에어컨별 IR 명령으로 발행. awns 순서 = [2]에서 고정."""

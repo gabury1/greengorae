@@ -610,3 +610,27 @@ async def test_probe_emit_failure_skips_state_save():
     assert saved.probe_progress.cycles_in_step == 2, (
         f"발행 실패 시 state 저장 보류 실패: cycles={saved.probe_progress.cycles_in_step}"
     )
+
+
+async def test_run_cycle_rebuilds_state_when_aircon_set_changes():
+    """R2: 에어컨 구성 변경(1대→2대) 시 옛 state를 폐기하고 콜드스타트 — IndexError 방지 (2026-07-04 라이브 실증)."""
+    # 1대 구성으로 state 생성
+    awns_one = [_awn("A", "S1", "I1", hub_id=_HUB1_ID)]
+    hubs = [_fake_hub(_HUB1_ID, _HUB1_MAC)]
+    state_repo = InMemoryControllerStateRepository()
+    uc1 = _make_uc(_FakeDeviceRepo(awns_one, hubs), _FakeSensorRepo({"S1": _Rec("S1", 29.0)}),
+                   state_repo, _FakeCommandService(), _cfg())
+    await uc1.run_cycle("store-x", ambient_temperature=31.0, now=_NOW)
+    assert len(state_repo.load("store-x").aircon_order) == 1
+
+    # 2대 구성으로 같은 store tick — 옛 1대 state가 있어도 크래시 없이 재생성
+    awns_two = [_awn("A", "S1", "I1", hub_id=_HUB1_ID), _awn("B", "S2", "I2", hub_id=_HUB1_ID)]
+    cmd = _FakeCommandService()
+    uc2 = _make_uc(_FakeDeviceRepo(awns_two, hubs),
+                   _FakeSensorRepo({"S1": _Rec("S1", 29.0), "S2": _Rec("S2", 29.0)}),
+                   state_repo, cmd, _cfg())
+    result = await uc2.run_cycle("store-x", ambient_temperature=31.0, now=_NOW)
+
+    assert result.status == "OK"
+    assert result.commands_sent == 2  # IndexError 없이 2대 모두 발행
+    assert len(state_repo.load("store-x").aircon_order) == 2
