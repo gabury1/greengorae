@@ -324,7 +324,7 @@ class FakeCommandService:
         self.sent_commands: list[CommandEnvelope] = []
         self._next_cmd_id = 1
 
-    def send_command(self, hub_id: str, commands: list[Command]) -> int:
+    async def send_command(self, hub_id: str, commands: list[Command]) -> int:
         cmd_id = self._next_cmd_id
         self._next_cmd_id += 1
         for cmd in commands:
@@ -416,24 +416,24 @@ def list_unregistered_hubs_usecase(hub_service):
 
 
 @pytest.fixture
-def set_protocol_usecase(node_config_service, fake_command_service):
+def set_protocol_usecase(node_config_service, fake_command_service, hub_service):
     from app.core.application.device import SetProtocolUsecase
-    return SetProtocolUsecase(node_config_service, fake_command_service)
+    return SetProtocolUsecase(node_config_service, fake_command_service, hub_service)
 
 
 @pytest.fixture
-def set_interval_usecase(node_config_service, fake_command_service):
+def set_interval_usecase(node_config_service, fake_command_service, hub_service):
     from app.core.application.device import SetIntervalUsecase
-    return SetIntervalUsecase(node_config_service, fake_command_service)
+    return SetIntervalUsecase(node_config_service, fake_command_service, hub_service)
 
 
 @pytest.fixture
-def reset_node_usecase(node_config_service, fake_command_service):
+def reset_node_usecase(node_config_service, fake_command_service, hub_service):
     from app.core.application.device import ResetNodeUsecase
-    return ResetNodeUsecase(node_config_service, fake_command_service)
+    return ResetNodeUsecase(node_config_service, fake_command_service, hub_service)
 
 
 @pytest.fixture
-def reset_hub_usecase(node_config_service, fake_command_service):
+def reset_hub_usecase(node_config_service, fake_command_service, hub_service):
     from app.core.application.device import ResetHubUsecase
-    return ResetHubUsecase(node_config_service, fake_command_service)
+    return ResetHubUsecase(node_config_service, fake_command_service, hub_service)

@@ -416,6 +416,16 @@ class PostgresDeviceRepository(DeviceRepository):
             return None
         return self._hub(row)
 
+    def find_hub_by_id(self, hub_id: UUID) -> Optional[Hub]:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT * FROM hubs WHERE id = :id"),
+                {"id": str(hub_id)},
+            ).mappings().first()
+        if row is None:
+            return None
+        return self._hub(row)
+
     def find_hubs_by_store(self, store_id: UUID) -> list[Hub]:
         with self.engine.connect() as conn:
             rows = conn.execute(

@@ -284,9 +284,10 @@ class TestListUnregisteredHubsUsecase:
 
 class TestSetProtocolUsecase:
 
-    def test_set_protocol_usecase_success(self, set_protocol_usecase, fake_command_service):
+    @pytest.mark.asyncio
+    async def test_set_protocol_usecase_success(self, set_protocol_usecase, fake_command_service):
         """SET_PROTOCOL 명령이 FakeCommandService에 1건 전송되어야 한다."""
-        set_protocol_usecase.execute("hub-001", "AA:BB:CC:DD:EE:01", "TCL112AC")
+        await set_protocol_usecase.execute("hub-001", "AA:BB:CC:DD:EE:01", "TCL112AC")
 
         assert len(fake_command_service.sent_commands) == 1
         envelope = fake_command_service.sent_commands[0]
@@ -296,9 +297,10 @@ class TestSetProtocolUsecase:
 
 class TestSetIntervalUsecase:
 
-    def test_set_interval_usecase_success(self, set_interval_usecase, fake_command_service):
+    @pytest.mark.asyncio
+    async def test_set_interval_usecase_success(self, set_interval_usecase, fake_command_service):
         """SET_INTERVAL 명령이 전송되고 payload에 interval_sec이 포함되어야 한다."""
-        set_interval_usecase.execute("hub-001", "AA:BB:CC:DD:EE:01", 30)
+        await set_interval_usecase.execute("hub-001", "AA:BB:CC:DD:EE:01", 30)
 
         assert len(fake_command_service.sent_commands) == 1
         envelope = fake_command_service.sent_commands[0]
@@ -309,9 +311,10 @@ class TestSetIntervalUsecase:
 
 class TestResetNodeUsecase:
 
-    def test_reset_node_usecase_success(self, reset_node_usecase, fake_command_service):
+    @pytest.mark.asyncio
+    async def test_reset_node_usecase_success(self, reset_node_usecase, fake_command_service):
         """RESET 명령이 FakeCommandService에 1건 전송되어야 한다."""
-        reset_node_usecase.execute("hub-001", "AA:BB:CC:DD:EE:01")
+        await reset_node_usecase.execute("hub-001", "AA:BB:CC:DD:EE:01")
 
         assert len(fake_command_service.sent_commands) == 1
         envelope = fake_command_service.sent_commands[0]
@@ -320,9 +323,10 @@ class TestResetNodeUsecase:
 
 class TestResetHubUsecase:
 
-    def test_reset_hub_usecase_success(self, reset_hub_usecase, fake_command_service):
+    @pytest.mark.asyncio
+    async def test_reset_hub_usecase_success(self, reset_hub_usecase, fake_command_service):
         """HUB_RESET 명령이 FakeCommandService에 1건 전송되어야 한다."""
-        reset_hub_usecase.execute("hub-001")
+        await reset_hub_usecase.execute("hub-001")
 
         assert len(fake_command_service.sent_commands) == 1
         envelope = fake_command_service.sent_commands[0]

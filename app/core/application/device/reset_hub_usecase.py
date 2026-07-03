@@ -1,5 +1,7 @@
 from app.core.domain.services.node_config_service import NodeConfigService
 from app.core.domain.services.command_service import CommandService
+from app.core.domain.services.hub_service import HubService
+from app.core.application.device._hub_resolver import resolve_hub_mac
 
 class ResetHubUsecase:
     """허브 하드 리셋 유즈케이스.
@@ -10,14 +12,17 @@ class ResetHubUsecase:
         3. cmd_id 반환 (비동기 결과 추적용)
     """
 
-    def __init__(self, node_config_service: NodeConfigService, command_service: CommandService):
+    def __init__(self, node_config_service: NodeConfigService, command_service: CommandService,
+                 hub_service: HubService):
         self._config = node_config_service
         self._command = command_service
+        self._hub_service = hub_service
 
-    def execute(self, hub_id: str) -> dict:
-        # 1. HUB_RESET 커맨드 빌드
-        cmd = self._config.build_hub_reset(hub_id)
+    async def execute(self, hub_id: str) -> dict:
+        # 1. hub 식별자(UUID→MAC) 해석 — 커맨드 target·MQTT 토픽 둘 다 MAC
+        hub_mac = resolve_hub_mac(self._hub_service, hub_id)
+        cmd = self._config.build_hub_reset(hub_mac)
         # 2. MQTT로 허브에 리셋 명령 발행
-        cmd_id = self._command.send_command(hub_id, [cmd])
+        cmd_id = await self._command.send_command(hub_mac, [cmd])
         # 3. 추적용 cmd_id 반환
         return {"cmd_id": cmd_id}

@@ -34,5 +34,8 @@ class HubService:
     def list_by_store(self, store_id: UUID) -> list[Hub]:
         return self.repo.find_hubs_by_store(store_id)
 
+    def get_by_id(self, hub_id: UUID) -> Hub | None:
+        return self.repo.find_hub_by_id(hub_id)
+
     def list_unregistered(self) -> list[Hub]:
         return self.repo.find_unregistered_hubs()

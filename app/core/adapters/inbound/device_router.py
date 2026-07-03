@@ -65,24 +65,24 @@ async def send_test(
 
 
 @device_router.post("/hubs/{hub_id}/nodes/{mac_address}/set-protocol", dependencies=[Depends(get_api_key_verifier)])
-def set_protocol(hub_id: str, mac_address: str, req: SetProtocolRequest, usecase: SetProtocolUsecase = Depends(get_set_protocol_usecase)):
-    result = usecase.execute(hub_id, mac_address, req.protocol)
+async def set_protocol(hub_id: str, mac_address: str, req: SetProtocolRequest, usecase: SetProtocolUsecase = Depends(get_set_protocol_usecase)):
+    result = await usecase.execute(hub_id, mac_address, req.protocol)
     return success(result)
 
 
 @device_router.post("/hubs/{hub_id}/nodes/{mac_address}/set-interval", dependencies=[Depends(get_api_key_verifier)])
-def set_interval(hub_id: str, mac_address: str, req: SetIntervalRequest, usecase: SetIntervalUsecase = Depends(get_set_interval_usecase)):
-    result = usecase.execute(hub_id, mac_address, req.interval_sec)
+async def set_interval(hub_id: str, mac_address: str, req: SetIntervalRequest, usecase: SetIntervalUsecase = Depends(get_set_interval_usecase)):
+    result = await usecase.execute(hub_id, mac_address, req.interval_sec)
     return success(result)
 
 
 @device_router.post("/hubs/{hub_id}/nodes/{mac_address}/reset", dependencies=[Depends(get_api_key_verifier)])
-def reset_node(hub_id: str, mac_address: str, usecase: ResetNodeUsecase = Depends(get_reset_node_usecase)):
-    result = usecase.execute(hub_id, mac_address)
+async def reset_node(hub_id: str, mac_address: str, usecase: ResetNodeUsecase = Depends(get_reset_node_usecase)):
+    result = await usecase.execute(hub_id, mac_address)
     return success(result)
 
 
 @device_router.post("/hubs/{hub_id}/reset", dependencies=[Depends(get_api_key_verifier)])
-def reset_hub(hub_id: str, usecase: ResetHubUsecase = Depends(get_reset_hub_usecase)):
-    result = usecase.execute(hub_id)
+async def reset_hub(hub_id: str, usecase: ResetHubUsecase = Depends(get_reset_hub_usecase)):
+    result = await usecase.execute(hub_id)
     return success(result)
