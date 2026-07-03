@@ -97,13 +97,13 @@ def upgrade() -> None:
         CREATE UNIQUE INDEX uq_control_overrides_store_axis_active
         ON control_overrides (
             store_id,
-            CASE kind
+            (CASE kind
                 WHEN 'off'      THEN 'A'
                 WHEN 'on'       THEN 'A'
                 WHEN 'setpoint' THEN 'B'
                 WHEN 'probe'    THEN 'P'
                 ELSE NULL
-            END
+            END)
         )
         WHERE status = 'active'
         """
