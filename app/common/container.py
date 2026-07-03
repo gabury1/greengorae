@@ -298,5 +298,6 @@ def build_app_container(settings: Settings) -> AppContainer:
         manage_override_usecase=ManageOverrideUsecase(
             override_repo=control_override_repository,
             sensor_repo=repo,
+            state_repo=controller_state_repository,
         ),
     )

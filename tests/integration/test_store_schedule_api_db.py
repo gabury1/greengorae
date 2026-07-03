@@ -20,6 +20,8 @@ Alembic head(20260703_0001 포함)까지 마이그레이션이 적용돼 있어�
   O4  POST /control/overrides kind=setpoint payload 있음 → 생성
   O5  POST /control/overrides kind=probe, off 활성 중 → 409
   O6  GET  /control → 현재 상태 조회
+  O7  POST /control/overrides kind=setpoint, 영업 외 → 422 (09 시나리오 O4)
+  O8  POST /control/overrides kind=setpoint, PROBING 중 → 409 (09 시나리오 O5)
 """
 from __future__ import annotations
 
@@ -116,10 +118,10 @@ def _cleanup(engine) -> None:
         )
 
 
-def _build_client(engine) -> TestClient:
+def _build_client(engine, state_repo=None) -> TestClient:
     repo = PostgresRepository(DB_URL)
     override_repo = PostgresControlOverrideRepository(engine)
-    state_repo = InMemoryControllerStateRepository()
+    state_repo = state_repo or InMemoryControllerStateRepository()
 
     get_schedule_uc = GetStoreScheduleUsecase(repo)
     save_schedule_uc = SaveStoreScheduleUsecase(repo)
@@ -131,6 +133,7 @@ def _build_client(engine) -> TestClient:
     manage_uc = ManageOverrideUsecase(
         override_repo=override_repo,
         sensor_repo=repo,
+        state_repo=state_repo,
     )
 
     app = FastAPI()
@@ -156,6 +159,53 @@ def client():
     _cleanup(engine)
     _ensure_store(engine)
     cli = _build_client(engine)
+    yield cli
+    _cleanup(engine)
+    engine.dispose()
+
+
+def _probing_state():
+    """phase=PROBING인 최소 ControllerState (O8 가드 검증용)."""
+    import numpy as np
+    from greengorae_control.domain.types import (
+        ControllerPhase,
+        ControllerState,
+        DisturbanceCoeffs,
+        ProbeProgress,
+    )
+
+    return ControllerState(
+        phase=ControllerPhase.PROBING,
+        aircon_order=["ac-1"],
+        zone_order=["zone-1"],
+        prediction_gain=np.eye(1) * 0.5,
+        drift=np.zeros(1),
+        previous_temperatures=None,
+        last_command=np.zeros(1),
+        actuator_latch=[False],
+        command_hysteresis=np.zeros(1),
+        disturbance_coeffs=DisturbanceCoeffs(
+            ambient=np.zeros(1), solar=np.zeros(1), internal=np.zeros(1)
+        ),
+        probe_progress=ProbeProgress(
+            step_index=0,
+            cycles_in_step=0,
+            trace=[],
+            collected_steps=[],
+            collected_decay=[],
+        ),
+    )
+
+
+@pytest.fixture()
+def probing_client():
+    """controller_state가 PROBING인 클라이언트."""
+    engine = _make_engine()
+    _cleanup(engine)
+    _ensure_store(engine)
+    state_repo = InMemoryControllerStateRepository()
+    state_repo.save(str(STORE_ID), _probing_state())
+    cli = _build_client(engine, state_repo=state_repo)
     yield cli
     _cleanup(engine)
     engine.dispose()
@@ -345,21 +395,34 @@ def test_o3_cancel_override(client):
 
 
 def test_o4_create_setpoint_override(client):
-    """O4: kind=setpoint → effective_until이 서버 계산 영업종료 시각(당일 22:00 KST 또는 자정).
+    """O4: kind=setpoint → effective_until이 서버 계산 영업종료 시각.
 
-    검증:
-    - effective_until 존재 (서버 계산 필수)
-    - tz-aware ISO 문자열로 파싱 가능
-    - 평일(월~금) 영업시간(10~22) 내 실행 시 → 오늘 22:00 KST
-    - 22:00 이후 또는 주말/휴무 → 당일 KST 자정 (익일 00:00)
+    실행 시각 비결정성 제거: 오늘을 special_day(custom 00:00~24:00)로 고정
+    → 항상 영업 중(가드 통과) + close="24:00" → effective_until = 당일 KST 자정(익일 00:00).
     """
-    from datetime import datetime, time, timedelta
+    from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
 
     KST = ZoneInfo("Asia/Seoul")
+    today = datetime.now(KST).date()
 
-    # 알려진 스케줄 저장 (평일 10~22, 토 11~20, 일 휴무)
-    client.put(f"{_BASE}/schedule", json=_VALID_SCHEDULE)
+    always_open_today = {
+        **_VALID_SCHEDULE,
+        "operating": {
+            **_VALID_SCHEDULE["operating"],
+            "special_days": [
+                {
+                    "date": today.isoformat(),
+                    "kind": "custom",
+                    "open": "00:00",
+                    "close": "24:00",
+                    "label": "테스트 상시영업",
+                },
+            ],
+        },
+    }
+    put_resp = client.put(f"{_BASE}/schedule", json=always_open_today)
+    assert put_resp.status_code == 200
 
     resp = client.post(
         f"{_BASE}/control/overrides",
@@ -376,35 +439,9 @@ def test_o4_create_setpoint_override(client):
     assert until_dt.tzinfo is not None, "effective_until must be tz-aware"
     until_kst = until_dt.astimezone(KST)
 
-    now_kst = datetime.now(KST)
-    today = now_kst.date()
-    iso_day = today.isoweekday()  # 1=월~7=일
-
-    # 예상 영업종료 시각 계산 (_VALID_SCHEDULE 기준)
-    if iso_day in (1, 2, 3, 4, 5):  # 평일: 22:00
-        expected_close = time(22, 0)
-        if now_kst.time().replace(second=0, microsecond=0) < expected_close:
-            # 아직 22:00 전 → 오늘 22:00 KST
-            assert until_kst.date() == today
-            assert until_kst.hour == 22
-            assert until_kst.minute == 0
-            assert until_kst.second == 0
-        else:
-            # 22:00 이후 → 오늘 KST 자정 (익일 00:00)
-            assert until_kst.date() == today + timedelta(days=1)
-            assert until_kst.hour == 0
-    elif iso_day == 6:  # 토: 20:00
-        expected_close = time(20, 0)
-        if now_kst.time().replace(second=0, microsecond=0) < expected_close:
-            assert until_kst.date() == today
-            assert until_kst.hour == 20
-            assert until_kst.minute == 0
-        else:
-            assert until_kst.date() == today + timedelta(days=1)
-            assert until_kst.hour == 0
-    else:  # 일: 정기 휴무 → 자정
-        assert until_kst.date() == today + timedelta(days=1)
-        assert until_kst.hour == 0
+    # close="24:00" → 당일 KST 자정(익일 00:00)
+    assert until_kst.date() == today + timedelta(days=1)
+    assert (until_kst.hour, until_kst.minute, until_kst.second) == (0, 0, 0)
 
 
 def test_o5_probe_blocked_when_off_active(client):
@@ -429,3 +466,69 @@ def test_o6_get_control_status(client):
     assert "scheduled_overrides" in data
     assert "zones" in data
     assert data["phase"] in ("controlling", "probing")
+
+
+def test_o7_setpoint_rejected_outside_business_hours(client):
+    """O7 (09-O4): 영업 외 시간 setpoint → 422. probe/off는 허용."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    today = datetime.now(ZoneInfo("Asia/Seoul")).date().isoformat()
+    closed_today = {
+        **_VALID_SCHEDULE,
+        "operating": {
+            **_VALID_SCHEDULE["operating"],
+            "special_days": [{"date": today, "kind": "closed", "label": "임시휴무"}],
+        },
+    }
+    put_resp = client.put(f"{_BASE}/schedule", json=closed_today)
+    assert put_resp.status_code == 200
+
+    # setpoint → 422 (영업 외 온도 조정은 무의미 — 성공처럼 보이면 안 됨)
+    resp = client.post(
+        f"{_BASE}/control/overrides",
+        json={"kind": "setpoint", "payload": {"target_temp_c": 22.0}},
+    )
+    assert resp.status_code == 422
+
+    # probe·off는 영업 외 허용 (probe=폐점 열분석, off=킬 스위치)
+    probe_resp = client.post(f"{_BASE}/control/overrides", json={"kind": "probe"})
+    assert probe_resp.status_code == 200
+    off_resp = client.post(f"{_BASE}/control/overrides", json={"kind": "off"})
+    assert off_resp.status_code == 200
+
+
+def test_o8_setpoint_rejected_during_probing(probing_client):
+    """O8 (09-O5): PROBING 진행 중 setpoint → 409. off는 허용(킬 스위치)."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    today = datetime.now(ZoneInfo("Asia/Seoul")).date().isoformat()
+    always_open_today = {
+        **_VALID_SCHEDULE,
+        "operating": {
+            **_VALID_SCHEDULE["operating"],
+            "special_days": [
+                {
+                    "date": today,
+                    "kind": "custom",
+                    "open": "00:00",
+                    "close": "24:00",
+                    "label": "테스트 상시영업",
+                },
+            ],
+        },
+    }
+    put_resp = probing_client.put(f"{_BASE}/schedule", json=always_open_today)
+    assert put_resp.status_code == 200
+
+    # 영업 중(영업외 가드 통과)이어도 PROBING이면 setpoint → 409
+    resp = probing_client.post(
+        f"{_BASE}/control/overrides",
+        json={"kind": "setpoint", "payload": {"target_temp_c": 22.0}},
+    )
+    assert resp.status_code == 409
+
+    # off는 PROBING 중에도 허용 (킬 스위치는 항상 동작)
+    off_resp = probing_client.post(f"{_BASE}/control/overrides", json={"kind": "off"})
+    assert off_resp.status_code == 200

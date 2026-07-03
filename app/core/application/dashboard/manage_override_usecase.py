@@ -3,6 +3,8 @@
 불변식:
 - active 축별 유니크: A축(off/on), B축(setpoint). 생성 시 같은 축 active를 트랜잭션 내 취소.
 - probe: off 활성 중 → 409.
+- setpoint: controller phase=PROBING → 409 (probe 트랙은 A/B 오버라이드 무시 — 성공처럼 보이면 안 됨).
+- setpoint: effective_from 시점 영업 외(occupied=False) → 422 (영업 안 하는데 온도 조정 무의미).
 - setpoint effective_until: 서버가 당일 영업종료(또는 KST 자정)으로 계산 — 도메인 compute_setpoint_until 위임.
 - off effective_until: FE 제공값 유지(일시정지 허용). 생략 시 None(무기한 킬 스위치).
 - probe effective_until: 항상 None(무기한 — 졸업/취소까지).
@@ -13,11 +15,17 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from greengorae_control.domain.types import ControllerPhase
+
 from app.common.error import AppException, DashboardErrorCode
 from app.core.adapters.inbound.dto.dashboard_request import CreateOverrideRequest
 from app.core.domain.models.schedule import ControlOverride
-from app.core.domain.services.store_schedule import compute_setpoint_until
+from app.core.domain.services.store_schedule import (
+    compute_setpoint_until,
+    resolve_schedule_state,
+)
 from app.core.ports.control_override_repository import ControlOverrideRepository
+from app.core.ports.controller_state_repository import ControllerStateRepository
 from app.core.ports.repository import SensorRepository
 
 # 축 정의
@@ -30,9 +38,11 @@ class ManageOverrideUsecase:
         self,
         override_repo: ControlOverrideRepository,
         sensor_repo: SensorRepository,
+        state_repo: ControllerStateRepository,
     ) -> None:
         self.override_repo = override_repo
         self.sensor_repo = sensor_repo
+        self.state_repo = state_repo
 
     def create(
         self,
@@ -55,10 +65,27 @@ class ManageOverrideUsecase:
         # effective_until 결정
         effective_until = req.effective_until
         if req.kind == "setpoint":
-            # 서버가 당일 영업종료 시각 계산 (FE 값 무시) — 도메인 서비스 위임
+            # [가드] PROBING 진행 중 → 409
+            # (probe 트랙은 A/B 오버라이드를 무시하므로 어차피 안 먹음 — 성공처럼 보이면 안 됨)
+            state = self.state_repo.load(store_id)
+            if state is not None and state.phase == ControllerPhase.PROBING:
+                raise AppException(DashboardErrorCode.OVERRIDE_PROBING_IN_PROGRESS)
+
             schedule = self.sensor_repo.get_store_schedule(store_id)
             if schedule is None:
                 raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
+
+            # [가드] effective_from 시점 영업 외(occupied=False) → 422
+            # (B9 게이트로 무해화는 되지만 사장님께 성공처럼 보이는 걸 차단.
+            #  on 오버라이드 활성 중이면 occupied=True → 허용)
+            active_overrides = self.override_repo.list_by_store_and_statuses(
+                store_id, ["active"]
+            )
+            resolved = resolve_schedule_state(schedule, active_overrides, effective_from)
+            if not resolved.occupied:
+                raise AppException(DashboardErrorCode.OVERRIDE_OUTSIDE_BUSINESS_HOURS)
+
+            # 서버가 당일 영업종료 시각 계산 (FE 값 무시) — 도메인 서비스 위임
             effective_until = compute_setpoint_until(schedule, effective_from)
         elif req.kind == "probe":
             effective_until = None  # probe: 무기한 (졸업/취소까지)
