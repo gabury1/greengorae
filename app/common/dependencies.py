@@ -38,6 +38,7 @@ from app.core.application import (
     UnpairNodeFromAirconUsecase,
     UnregisterHubUsecase,
     UpdateMobileBusinessHoursUsecase,
+    UpdateMobileTemperatureRangeUsecase,
     VerifyDashboardAdminUsecase,
 )
 from app.core.application.device import (
@@ -129,6 +130,10 @@ def get_mobile_settings_usecase(request: Request) -> GetMobileSettingsUsecase:
 
 def get_update_mobile_business_hours_usecase(request: Request) -> UpdateMobileBusinessHoursUsecase:
     return get_container(request).update_mobile_business_hours_usecase
+
+
+def get_update_mobile_temperature_range_usecase(request: Request) -> UpdateMobileTemperatureRangeUsecase:
+    return get_container(request).update_mobile_temperature_range_usecase
 
 
 def get_dashboard_list_stores_usecase(request: Request) -> ListStoresUsecase:

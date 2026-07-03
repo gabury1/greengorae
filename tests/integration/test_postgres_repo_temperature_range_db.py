@@ -1,0 +1,176 @@
+"""mobile temperature-range 실 DB 통합 테스트.
+
+로컬 Postgres(compose)가 떠 있을 때만 실행되고, 없으면 skip된다.
+Alembic head까지 마이그레이션이 적용되어 있어야 한다.
+
+검증 시나리오:
+  ① default가 새 범위 안 -> 유지, CHECK 통과
+  ② default가 새 min보다 낮음 -> 새 min으로 클램프
+  ③ default가 새 max보다 높음 -> 새 max로 클램프
+  ④ get_mobile_settings -> 활성 정책의 temperature_range 반환
+  ⑤ 정책 없는 store -> temperature_range None + business_hours (P2 폴백)
+  ⑥ 정책 없는 store update -> None
+"""
+from __future__ import annotations
+
+import pytest
+from sqlalchemy import create_engine, text
+
+from app.core.adapters.outbound.postgres_repo import PostgresRepository
+
+DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
+
+STORE_ID = "019700ff-0000-7000-8000-0000000000f1"
+POLICY_ID = "019700ff-0000-7000-8000-0000000000f2"
+STORE_NO_POLICY_ID = "019700ff-0000-7000-8000-0000000000f3"
+
+_ALL_STORE_IDS = (STORE_ID, STORE_NO_POLICY_ID)
+
+
+def _make_engine():
+    engine = create_engine(DB_URL)
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("select 1"))
+    except Exception:
+        pytest.skip("local postgres unavailable")
+    return engine
+
+
+def _cleanup(engine) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text("delete from control_policies where store_id = any(:ids)"),
+            {"ids": list(_ALL_STORE_IDS)},
+        )
+        conn.execute(
+            text("delete from stores where id = any(:ids)"),
+            {"ids": list(_ALL_STORE_IDS)},
+        )
+
+
+def _seed_store(conn, store_id: str, business_hours_json: str = "{}") -> None:
+    conn.execute(
+        text(
+            """
+            insert into stores (id, name, address, region, store_type, status, business_hours)
+            values (:id, 'TEMP TEST', 'addr', 'seoul', 'pc_cafe', 'ACTIVE', cast(:bh as jsonb))
+            """
+        ),
+        {"id": store_id, "bh": business_hours_json},
+    )
+
+
+def _seed_policy(conn, store_id: str, min_c: float, max_c: float, default_c: float) -> None:
+    conn.execute(
+        text(
+            """
+            insert into control_policies (
+                id, store_id, name, mode, status,
+                min_target_temp, max_target_temp, default_target_temp,
+                temperature_deadband_c, min_command_interval_seconds
+            )
+            values (
+                :id, :store_id, 'default', 'AUTO_CONTROL', 'ACTIVE',
+                :min_c, :max_c, :default_c,
+                0.5, 300
+            )
+            """
+        ),
+        {
+            "id": POLICY_ID,
+            "store_id": store_id,
+            "min_c": min_c,
+            "max_c": max_c,
+            "default_c": default_c,
+        },
+    )
+
+
+def _stored_default(engine, store_id: str) -> float:
+    with engine.connect() as conn:
+        row = conn.execute(
+            text(
+                "select default_target_temp from control_policies "
+                "where store_id = :sid and aircon_id is null and status = 'ACTIVE'"
+            ),
+            {"sid": store_id},
+        ).mappings().first()
+    return float(row["default_target_temp"])
+
+
+@pytest.fixture()
+def repo():
+    engine = _make_engine()
+    _cleanup(engine)
+    yield PostgresRepository(DB_URL)
+    _cleanup(engine)
+
+
+def _seed(min_c, max_c, default_c, store_id=STORE_ID):
+    engine = create_engine(DB_URL)
+    with engine.begin() as conn:
+        _seed_store(conn, store_id, '{"weekly": {}, "overrides": []}')
+        _seed_policy(conn, store_id, min_c, max_c, default_c)
+    return engine
+
+
+def test_update_keeps_default_inside_new_range(repo):
+    engine = _seed(min_c=22.0, max_c=28.0, default_c=25.0)
+
+    result = repo.update_mobile_temperature_range(STORE_ID, 24.0, 27.0)
+
+    assert result is not None
+    assert result.min_c == 24.0
+    assert result.max_c == 27.0
+    # 25 is inside [24, 27] -> unchanged, CHECK(min<=default<=max) holds.
+    assert _stored_default(engine, STORE_ID) == 25.0
+
+
+def test_update_clamps_default_up_to_new_min(repo):
+    engine = _seed(min_c=20.0, max_c=28.0, default_c=21.0)
+
+    repo.update_mobile_temperature_range(STORE_ID, 24.0, 27.0)
+
+    # old default 21 < new min 24 -> clamps up to 24.
+    assert _stored_default(engine, STORE_ID) == 24.0
+
+
+def test_update_clamps_default_down_to_new_max(repo):
+    engine = _seed(min_c=20.0, max_c=29.0, default_c=29.0)
+
+    repo.update_mobile_temperature_range(STORE_ID, 24.0, 27.0)
+
+    # old default 29 > new max 27 -> clamps down to 27.
+    assert _stored_default(engine, STORE_ID) == 27.0
+
+
+def test_get_mobile_settings_returns_active_policy_range(repo):
+    _seed(min_c=24.0, max_c=27.0, default_c=25.0)
+
+    settings = repo.get_mobile_settings(STORE_ID)
+
+    assert settings is not None
+    assert settings.temperature_range is not None
+    assert settings.temperature_range.min_c == 24.0
+    assert settings.temperature_range.max_c == 27.0
+
+
+def test_get_mobile_settings_falls_back_when_store_has_no_policy(repo):
+    engine = create_engine(DB_URL)
+    with engine.begin() as conn:
+        _seed_store(conn, STORE_NO_POLICY_ID, '{"weekly": {}, "overrides": []}')
+
+    settings = repo.get_mobile_settings(STORE_NO_POLICY_ID)
+
+    assert settings is not None
+    assert settings.temperature_range is None
+    assert settings.business_hours == {"weekly": {}, "overrides": []}
+
+
+def test_update_without_active_policy_returns_none(repo):
+    engine = create_engine(DB_URL)
+    with engine.begin() as conn:
+        _seed_store(conn, STORE_NO_POLICY_ID)
+
+    assert repo.update_mobile_temperature_range(STORE_NO_POLICY_ID, 24.0, 27.0) is None

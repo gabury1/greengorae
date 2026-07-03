@@ -437,12 +437,15 @@ MVP recent events는 `comfort_feedback`, `device_commands`를 user-facing projec
 
 #### GET `/api/v1/mobile/settings`
 
-Settings 탭 렌더링에 필요한 영업시간, 휴무일을 반환한다. 목표 온도 범위는 모바일 사용자가 직접 설정하는 값이 아니라 내부 자동제어 정책으로만 관리한다.
+Settings 탭 렌더링에 필요한 목표 온도 범위, 영업시간, 휴무일을 반환한다.
+
+`temperature_range`는 활성 store-level `control_policies`(aircon_id NULL, status ACTIVE)의 `min_target_temp`/`max_target_temp`에서 온다. 활성 정책이 없는 매장은 `temperature_range: null`로 명시하고(키는 유지) 영업시간만 서빙한다. store row 자체가 없을 때만 `MOBILE_SETTINGS_NOT_FOUND`.
 
 Response data:
 
 ```json
 {
+  "temperature_range": { "min_c": 24.0, "max_c": 27.0 },
   "business_hours": {
     "weekly": {
       "mon": { "open": "09:00", "close": "22:00" },
@@ -460,8 +463,32 @@ Response data:
 
 Data source:
 
+- `control_policies` (temperature_range)
 - `stores.business_hours`
 - `memberships`
+
+#### PUT `/api/v1/mobile/settings/temperature-range`
+
+목표 온도 범위를 활성 store-level `control_policies`에 저장한다. `default_target_temp`는 새 범위 안으로 클램프(`greatest(min, least(default, max))`)해 `CHECK(min<=default<=max)`를 유지한다.
+
+> Note: 현재 자동제어(Phase 1A)는 `ControlMappingConfig`의 고정 setpoint를 쓰며 아직 `control_policies`를 읽지 않는다. 이 값은 저장되고 GET에 반영되지만, 실제 자동제어 반영은 Phase 2(제어기 정책 연동) 이후다.
+
+Request:
+
+```json
+{ "min_c": 24.0, "max_c": 27.0 }
+```
+
+검증: `18.0 <= min_c <= max_c <= 30.0` 클라이언트 UI 클램프 / 백엔드는 `16.0 <= min_c`, `max_c <= 30.0` + `min_c <= max_c` + 비유한 값 거부(`INVALID_MOBILE_TEMPERATURE_RANGE`). 활성 정책 없으면 `MOBILE_SETTINGS_NOT_FOUND`.
+
+Response data:
+
+```json
+{
+  "temperature_range": { "min_c": 24.0, "max_c": 27.0 },
+  "message": "다음 자동제어 판단부터 반영됩니다"
+}
+```
 
 Data source:
 
