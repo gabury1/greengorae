@@ -9,6 +9,12 @@ from app.common.container import build_app_container  # 앱 객체그래프(repo
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 
+# app.* 로거를 stdout으로 흘려 docker logs에서 control 체인 추적이 보이게 한다.
+# (uvicorn은 자기 로거만 설정하므로 app 로거는 basicConfig로 root 핸들러를 붙여야 출력됨)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+)
 logger = logging.getLogger(__name__)
 
 
@@ -34,6 +40,7 @@ async def lifespan(app: FastAPI):
     #   ★ control_task가 여기서 뜸 = 머지+서버기동 즉시 전매장 제어 시작 (파일럿 게이트 필요 지점)
     sub_task = asyncio.create_task(container.subscriber.run())
     control_task = asyncio.create_task(container.control_scheduler.run())
+    logger.info("🚀 control task 기동 — 자동제어 스케줄러 시작")
     logger.info("MQTT connected: %s:%d", settings.mqtt_broker_host, settings.mqtt_broker_port)
     yield                                         # ← 여기서 앱이 실제 요청 처리 (운영 구간)
     # --- 종료 정리 ---
