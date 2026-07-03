@@ -23,6 +23,6 @@ class SetProtocolUsecase:
         cmd = self._config.build_set_protocol(mac_address, protocol)
         # 2. hub 식별자(UUID→MAC) 해석 후 MQTT 발행 — UUID 토픽은 허브가 구독 안 함
         hub_mac = resolve_hub_mac(self._hub_service, hub_id)
-        cmd_id = await self._command.send_command(hub_mac, [cmd])
-        # 3. 추적용 cmd_id 반환
-        return {"cmd_id": cmd_id}
+        await self._command.send_command(hub_mac, [cmd])
+        # 3. 추적용 cmd_id 반환 (send_command가 cmd에 채번)
+        return {"cmd_id": cmd.cmd_id}

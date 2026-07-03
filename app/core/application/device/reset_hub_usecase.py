@@ -23,6 +23,6 @@ class ResetHubUsecase:
         hub_mac = resolve_hub_mac(self._hub_service, hub_id)
         cmd = self._config.build_hub_reset(hub_mac)
         # 2. MQTT로 허브에 리셋 명령 발행
-        cmd_id = await self._command.send_command(hub_mac, [cmd])
-        # 3. 추적용 cmd_id 반환
-        return {"cmd_id": cmd_id}
+        await self._command.send_command(hub_mac, [cmd])
+        # 3. 추적용 cmd_id 반환 (send_command가 cmd에 채번)
+        return {"cmd_id": cmd.cmd_id}
