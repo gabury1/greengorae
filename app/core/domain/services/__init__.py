@@ -1,3 +1,7 @@
+from app.core.domain.services.store_schedule import (
+    compute_setpoint_until,
+    resolve_schedule_state,
+)
 from app.core.domain.services.report_service import ReportService
 from app.core.domain.services.command_service import CommandService
 from app.core.domain.services.aircon_service import AirconService
@@ -7,6 +11,8 @@ from app.core.domain.services.device_registration_service import DeviceRegistrat
 from app.core.domain.services.node_config_service import NodeConfigService
 
 __all__ = [
+    "compute_setpoint_until",
+    "resolve_schedule_state",
     "ReportService",
     "CommandService",
     "AirconService",
