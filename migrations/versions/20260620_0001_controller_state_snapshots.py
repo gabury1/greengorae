@@ -53,7 +53,7 @@ def upgrade() -> None:
         fk("store_id", "stores.id", "fk_controller_state_snapshots_store_id_stores"),
         check(
             "ck_controller_state_snapshots_phase",
-            "phase in ('PROBING', 'IDENTIFIED', 'CONTROLLING')",
+            "phase in ('probing', 'identified', 'controlling')",
         ),
     )
     op.create_index(
