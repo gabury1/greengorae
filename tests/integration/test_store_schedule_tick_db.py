@@ -105,9 +105,14 @@ def _make_fake_awn() -> AirconWithNodes:
     )
 
 
+# 모듈 레벨 고정 — 실DB처럼 같은 에어컨 id를 반환해야 한다.
+# tick마다 새 UUID면 R2 차원 가드가 "구성 변경"으로 보고 state를 재생성한다(정당한 동작).
+_FIXED_AWN = _make_fake_awn()
+
+
 class _FakeDeviceRepo:
     def find_aircons_with_nodes(self, store_id):
-        return [_make_fake_awn()]
+        return [_FIXED_AWN]
 
     def find_hubs_by_store(self, store_id):
         now = datetime.now(timezone.utc)
