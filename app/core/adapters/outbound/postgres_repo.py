@@ -208,7 +208,21 @@ class PostgresRepository(SensorRepository):
             ).scalar_one()
 
     def save_command_log(self, log: CommandLog) -> None:
+        # cmd_id는 1~65535 순환 채번 — 한 바퀴 돌면 같은 번호가 재사용된다.
+        # ack를 영영 못 받은 옛 pending이 부분 UNIQUE (hub_id, cmd_id)를 점유하면
+        # 재사용 번호 INSERT가 충돌해 발행이 전멸 → 죽은 pending(ack TTL 한참 경과)을
+        # timeout으로 밀어내고 새 명령을 기록한다. (2026-07-04 라이브: 6/10부터 155건 잔존 실증)
         with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    update runtime.command_logs
+                       set status = 'timeout'
+                     where hub_id = :hub_id and cmd_id = :cmd_id and status = 'pending'
+                    """
+                ),
+                {"hub_id": log.hub_id, "cmd_id": log.cmd_id},
+            )
             conn.execute(
                 text(
                     """
