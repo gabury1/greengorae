@@ -1,4 +1,3 @@
-import pytest
 from uuid import uuid4
 
 from app.core.domain.services.device_registration_service import DeviceRegistrationService

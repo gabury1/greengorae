@@ -5,7 +5,6 @@ from decimal import Decimal
 from uuid import uuid4
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.domain.services.aircon_service import AirconService
 from tests.conftest import make_aircon, make_hub, make_node
 
 

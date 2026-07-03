@@ -4,7 +4,6 @@ import pytest
 from uuid import uuid4
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.domain.services.node_service import NodeService
 from tests.conftest import make_aircon, make_hub, make_node
 
 

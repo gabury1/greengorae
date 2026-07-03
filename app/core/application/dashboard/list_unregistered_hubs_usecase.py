@@ -1,4 +1,3 @@
-from uuid import UUID
 from app.core.domain.services.hub_service import HubService
 from app.core.domain.models.device import Hub
 
