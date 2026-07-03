@@ -197,6 +197,8 @@ def build_app_container(settings: Settings) -> AppContainer:
         state_repo=controller_state_repository,
         command_service=command_service,
         config=default_control_config,
+        store_repo=repo,
+        override_repo=control_override_repository,
     )
 
     list_dashboard_stores_usecase = ListStoresUsecase(repo)

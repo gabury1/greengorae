@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy import text
@@ -167,6 +168,26 @@ class PostgresControlOverrideRepository(ControlOverrideRepository):
             return None
         return _row_to_override(dict(row))
 
+    def mark_done(self, override_id: str) -> Optional[ControlOverride]:
+        """단건을 status='done'으로 전이 (졸업 등 정상 완료). 없으면 None."""
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                text(
+                    f"""
+                    UPDATE control_overrides
+                    SET status = 'done'
+                    WHERE id = cast(:override_id as uuid)
+                      AND status NOT IN ('done', 'cancelled')
+                    RETURNING {_SELECT_COLS}
+                    """
+                ),
+                {"override_id": override_id},
+            ).mappings().first()
+
+        if row is None:
+            return None
+        return _row_to_override(dict(row))
+
     def create_cancelling_axis(
         self,
         override: ControlOverride,
@@ -246,3 +267,144 @@ class PostgresControlOverrideRepository(ControlOverrideRepository):
         if result is None:
             raise RuntimeError("INSERT 후 ControlOverride 파싱 실패")
         return result
+
+    def transition_due_overrides(
+        self,
+        store_id: str,
+        now: datetime,
+    ) -> tuple[list[ControlOverride], list[ControlOverride]]:
+        """tick마다 만기 상태전이를 단일 트랜잭션에서 실행.
+
+        전이 정책 (§08 §3 준수):
+        1. store row FOR UPDATE — 동시 tick 직렬화 (P1-4)
+        2. scheduled & effective_from <= now 로드
+           a. effective_from + 30분 < now → cancelled (놓친 예약 유예, P1-5)
+           b. 같은 축(kind) overdue 여러 개 → effective_from 최신 1개만 active, 나머지 cancelled (P1-5)
+           c. 같은 축 이미 active → 기존 active done → 새것 active (축 유니크 보존, P1-5)
+        3. active & effective_until IS NOT NULL & effective_until <= now → done (만료)
+        4. 전이 후 active 목록 반환
+        """
+        _GRACE = timedelta(minutes=30)
+
+        with self.engine.begin() as conn:
+            # (P1-4) store row 잠금 — 동시 요청 직렬화
+            conn.execute(
+                text("SELECT id FROM stores WHERE id = cast(:store_id as uuid) FOR UPDATE"),
+                {"store_id": store_id},
+            )
+
+            # 만기된 scheduled 전체 로드
+            due_rows = conn.execute(
+                text(
+                    f"""
+                    SELECT {_SELECT_COLS}
+                    FROM control_overrides
+                    WHERE store_id = cast(:store_id as uuid)
+                      AND status = 'scheduled'
+                      AND effective_from <= :now
+                    ORDER BY effective_from
+                    """
+                ),
+                {"store_id": store_id, "now": now},
+            ).mappings().all()
+
+            # P1-5a: 30분 유예 초과 → cancelled (놓친 예약)
+            # P1-5b: 같은 축 여러 개 overdue → 최신 1개만 활성 후보, 나머지 cancelled
+            stale_ids: list[str] = []
+            by_kind: dict[str, list] = defaultdict(list)
+            for row in due_rows:
+                ov = _row_to_override(dict(row))
+                if ov is None:
+                    continue
+                if ov.effective_from + _GRACE < now:
+                    stale_ids.append(ov.id)
+                else:
+                    by_kind[ov.kind].append(ov)
+
+            for stale_id in stale_ids:
+                conn.execute(
+                    text(
+                        "UPDATE control_overrides SET status = 'cancelled' "
+                        "WHERE id = cast(:id as uuid)"
+                    ),
+                    {"id": stale_id},
+                )
+
+            newly_activated: list[ControlOverride] = []
+            for kind, ovs in by_kind.items():
+                # effective_from 내림차순 정렬 → 첫 번째가 최신
+                ovs_sorted = sorted(ovs, key=lambda o: o.effective_from, reverse=True)
+                # 최신 제외 나머지 → cancelled
+                for ov in ovs_sorted[1:]:
+                    conn.execute(
+                        text(
+                            "UPDATE control_overrides SET status = 'cancelled' "
+                            "WHERE id = cast(:id as uuid)"
+                        ),
+                        {"id": ov.id},
+                    )
+                # P1-5c: 같은 축 기존 active → done (축 유니크 보존)
+                conn.execute(
+                    text(
+                        """
+                        UPDATE control_overrides
+                        SET status = 'done'
+                        WHERE store_id = cast(:store_id as uuid)
+                          AND kind = :kind
+                          AND status = 'active'
+                        """
+                    ),
+                    {"store_id": store_id, "kind": kind},
+                )
+                # 최신 scheduled → active
+                to_activate = ovs_sorted[0]
+                new_row = conn.execute(
+                    text(
+                        f"""
+                        UPDATE control_overrides
+                        SET status = 'active'
+                        WHERE id = cast(:id as uuid)
+                        RETURNING {_SELECT_COLS}
+                        """
+                    ),
+                    {"id": to_activate.id},
+                ).mappings().first()
+                if new_row is not None:
+                    activated_ov = _row_to_override(dict(new_row))
+                    if activated_ov is not None:
+                        newly_activated.append(activated_ov)
+
+            # 만료: active & effective_until <= now → done
+            conn.execute(
+                text(
+                    """
+                    UPDATE control_overrides
+                    SET status = 'done'
+                    WHERE store_id = cast(:store_id as uuid)
+                      AND status = 'active'
+                      AND effective_until IS NOT NULL
+                      AND effective_until <= :now
+                    """
+                ),
+                {"store_id": store_id, "now": now},
+            )
+
+            # 전이 후 active 전체 조회 (단일 트랜잭션 내)
+            active_rows = conn.execute(
+                text(
+                    f"""
+                    SELECT {_SELECT_COLS}
+                    FROM control_overrides
+                    WHERE store_id = cast(:store_id as uuid)
+                      AND status = 'active'
+                    ORDER BY effective_from
+                    """
+                ),
+                {"store_id": store_id},
+            ).mappings().all()
+
+        effective_active = [
+            o for o in (_row_to_override(dict(r)) for r in active_rows)
+            if o is not None
+        ]
+        return effective_active, newly_activated

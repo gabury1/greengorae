@@ -10,7 +10,7 @@ import numpy as np  # W·온도 등 배열/행렬 표현용
 
 # 알고리즘 패키지의 입력/설정/상태 타입 (이 모듈은 이것들을 "조립"만 함)
 from greengorae_control import ControlInput, ControllerConfig, ControllerPhase, ControllerState
-from greengorae_control.domain.types import DisturbanceCoeffs, ProbeProgress, UpdateCounters
+from greengorae_control.domain.types import DisturbanceCoeffs, UpdateCounters
 
 # AirconWithNodes = 에어컨 + 딸린 노드(센서노드·IR노드) 묶음 (composite 도메인 모델)
 from app.core.domain.models.composite import AirconWithNodes
@@ -55,21 +55,17 @@ def build_initial_state(
     aircons_with_nodes: list[AirconWithNodes],
     config: ControlMappingConfig,
 ) -> ControllerState:
-    """cold-start ControllerState. Phase 1A: probing 생략, 대각 seed gain.
+    """cold-start ControllerState. 운영 설계: CONTROLLING 시작, 대각 seed gain.
 
+    PROBING 진입은 외부 오버라이드(probe override) 경유. 자동 진입 없음(TG-136).
     zone=aircon 1:1 → N==M. prediction_gain = seed_gain * I.
     """
     # 에어컨 id 목록 = 배열 행/열 순서의 기준 (run_cycle의 정렬과 동일해야 함)
     order = [str(awn.aircon.id) for awn in aircons_with_nodes]
     m = len(order)  # 에어컨 수 = 행렬 차원
     return ControllerState(
-        # ⚠️ 스모크 임시(커밋 금지): probe E2E 확인용 콜드스타트 PROBING.
-        #    운영 설계 = CONTROLLING 시작 + 모드 레버로 PROBING 진입(TG-136).
-        phase=ControllerPhase.PROBING,
-        probe_progress=ProbeProgress(                 # PROBING이면 필수(decide가 pp.step_index 직접 접근)
-            step_index=0, cycles_in_step=0,
-            trace=[], collected_steps=[], collected_decay=[],
-        ),
+        phase=ControllerPhase.CONTROLLING,
+        probe_progress=None,                         # CONTROLLING 시작 — probe_progress 불필요
         aircon_order=list(order),                     # W 행 순서 ↔ 물리 에어컨 id
         zone_order=list(order),                       # 1:1 가정 (zone=aircon, 진짜론 다대다)
         prediction_gain=config.seed_gain * np.eye(m), # ★W = 대각 단위행렬×seed = "각 에어컨 자기 zone만" 가짜 지도
@@ -86,7 +82,7 @@ def build_initial_state(
         excitation_buffer=[],                         # 온라인 학습용 명령 이력 비어있음
         online_previous=None,                         # 직전 학습 입력 없음
         update_counters=UpdateCounters(0, 0),         # W 갱신 적용/스킵 카운트 0/0
-        schema_version=1,                             # 상태 JSON 구조 버전
+        # schema_version: 라이브러리 기본값(2) 사용 — 명시 제거
     )
 
 
@@ -95,10 +91,16 @@ def build_control_input(
     readings_by_mac: dict[str, float],
     ambient_temperature: float,
     config: ControlMappingConfig,
+    *,
+    occupied: bool,
+    setpoint: float | None = None,
 ) -> ControlInput:
     """에어컨 리스트 순서 = zone/aircon 순서. 각 에어컨 sensor_node mac으로 온도 매핑.
 
-    Phase 1A: occupied=True 고정(영업시간 연동은 Phase 2). zone=aircon 1:1 가정.
+    occupied·setpoint는 호출처(run_cycle)에서 주입:
+      - 정상 트랙: occupied=resolve_schedule_state 결과, setpoint=resolve값
+      - probe 트랙: occupied=False 강제(M3 우회), setpoint=config.setpoint(None 전달)
+    zone=aircon 1:1 가정.
     """
     temps: list[float] = []
     # 에어컨 순서대로 그 에어컨의 센서노드 온도를 모음 → zone_temperatures 배열
@@ -117,8 +119,8 @@ def build_control_input(
     return ControlInput(
         zone_temperatures=np.asarray(temps, float),   # 에어컨 순서와 같은 zone 온도 배열
         ambient_temperature=float(ambient_temperature),  # 외기(현재 fallback 하드코딩, Phase 2서 실날씨)
-        setpoint=config.setpoint,
+        setpoint=setpoint if setpoint is not None else config.setpoint,
         inner_band=config.inner_band,
         outer_band=config.outer_band,
-        occupied=False,                               # ⚠️ 스모크 임시(커밋 금지): probe 게이트 통과용. 운영=business_hours 연동
+        occupied=occupied,
     )

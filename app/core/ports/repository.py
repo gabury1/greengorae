@@ -157,3 +157,13 @@ class SensorRepository(ABC):
         센서 리딩이 없는 에어컨은 목록에서 제외.
         """
         ...
+
+    @abstractmethod
+    def get_last_occupied(self, store_id: str) -> bool | None:
+        """stores.last_occupied 반환. NULL(첫 배포·truncate 직후)이면 None."""
+        ...
+
+    @abstractmethod
+    def save_last_occupied(self, store_id: str, occupied: bool) -> None:
+        """stores.last_occupied를 갱신. 매장이 없으면 무시."""
+        ...

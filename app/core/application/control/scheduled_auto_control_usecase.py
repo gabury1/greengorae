@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime, timezone
 
 from app.core.application.control.auto_control_usecase import AutoControlUsecase
 from app.core.application.dashboard.list_stores_usecase import ListStoresUsecase
@@ -19,20 +20,25 @@ class ScheduledAutoControlUsecase:
         self.auto_control_usecase = auto_control_usecase
         self.ambient_fallback = ambient_fallback
 
-    async def run_all_stores(self) -> None:
+    async def run_all_stores(self, now: datetime | None = None) -> None:
+        """전 매장 1패스. now=None이면 tick당 1회 datetime.now(UTC) 캡처."""
+        # tick당 1회 시각 캡처 — 매장마다 다른 시각 쓰지 않도록
+        tick_now = now if now is not None else datetime.now(timezone.utc)
         # 외측: 매장목록 조회 + 순회 전체(어떤 에러든 삼키고 다음 주기로).
         try:
             summaries = self.list_stores_usecase.execute()
-            logger.info("🏬 대상 매장 %d개: %s",
-                        len(summaries), [str(s.id) for s in summaries])
+            logger.info("🏬 대상 매장 %d개", len(summaries))
             for summary in summaries:
                 # 내측: 매장 1개(str 변환 포함). 한 매장 터져도 다음 계속.
                 try:
                     store_id = str(summary.id)
                     result = await self.auto_control_usecase.run_cycle(
-                        store_id=store_id, ambient_temperature=self.ambient_fallback)
-                    logger.info("control cycle store=%s -> %s", store_id, result.status)
+                        store_id=store_id,
+                        ambient_temperature=self.ambient_fallback,
+                        now=tick_now,
+                    )
+                    logger.info("🔄 control cycle store=%s -> %s", store_id, result.status)
                 except Exception:
-                    logger.exception("control cycle 실패 store=%s", summary.id)
+                    logger.exception("❌ control cycle 실패 store=%s", summary.id)
         except Exception:
-            logger.exception("control loop 반복 실패")
+            logger.exception("❌ control loop 반복 실패")

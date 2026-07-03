@@ -1281,6 +1281,36 @@ class PostgresRepository(SensorRepository):
                 result.append({"name": row["aircon_name"], "temp": temp})
         return result
 
+    def get_last_occupied(self, store_id: str) -> bool | None:
+        """stores.last_occupied 반환. NULL(첫 배포·truncate 직후)이면 None."""
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT last_occupied FROM stores WHERE id = cast(:store_id as uuid)"
+                ),
+                {"store_id": store_id},
+            ).mappings().first()
+        if row is None:
+            return None
+        val = row["last_occupied"]
+        if val is None:
+            return None
+        return bool(val)
+
+    def save_last_occupied(self, store_id: str, occupied: bool) -> None:
+        """stores.last_occupied 갱신. 매장이 없으면 무시."""
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    UPDATE stores
+                    SET last_occupied = :occupied, updated_at = now()
+                    WHERE id = cast(:store_id as uuid)
+                    """
+                ),
+                {"store_id": store_id, "occupied": occupied},
+            )
+
     @staticmethod
     def _empty_business_hours() -> dict:
         return {
