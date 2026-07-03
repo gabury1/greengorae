@@ -43,14 +43,14 @@ def test_build_control_input_orders_zones_by_aircon_list_order():
     readings = {"AA:AA": 27.0, "BB:BB": 25.5}
     cfg = ControlMappingConfig(setpoint=26.0, inner_band=1.0, outer_band=2.0, seed_gain=0.5)
 
-    ci = build_control_input(awns, readings, ambient_temperature=31.0, config=cfg)
+    ci = build_control_input(awns, readings, ambient_temperature=31.0, config=cfg, occupied=True)
 
     assert np.allclose(ci.zone_temperatures, [27.0, 25.5])
     assert ci.ambient_temperature == 31.0
     assert ci.setpoint == 26.0
     assert ci.inner_band == 1.0
     assert ci.outer_band == 2.0
-    assert ci.occupied is True  # Phase 1A 고정
+    assert ci.occupied is True
 
 
 def test_build_control_input_raises_when_reading_missing():
@@ -59,7 +59,7 @@ def test_build_control_input_raises_when_reading_missing():
     cfg = ControlMappingConfig(setpoint=26.0, inner_band=1.0, outer_band=2.0, seed_gain=0.5)
 
     with pytest.raises(MissingReadingError):
-        build_control_input(awns, readings, ambient_temperature=31.0, config=cfg)
+        build_control_input(awns, readings, ambient_temperature=31.0, config=cfg, occupied=True)
 
 
 def test_build_control_input_raises_when_sensor_node_absent():
@@ -67,7 +67,7 @@ def test_build_control_input_raises_when_sensor_node_absent():
     cfg = ControlMappingConfig(setpoint=26.0, inner_band=1.0, outer_band=2.0, seed_gain=0.5)
 
     with pytest.raises(MissingReadingError):
-        build_control_input([awn], {"AA:AA": 27.0}, ambient_temperature=31.0, config=cfg)
+        build_control_input([awn], {"AA:AA": 27.0}, ambient_temperature=31.0, config=cfg, occupied=True)
 
 
 def test_build_initial_state_seeds_diagonal_gain_and_orders():
@@ -87,7 +87,7 @@ def test_build_initial_state_seeds_diagonal_gain_and_orders():
     assert state.previous_temperatures is None
     assert state.last_command.shape == (2,)
     assert state.actuator_latch == [False, False]
-    assert state.schema_version == 1
+    assert state.schema_version == 2  # P3-9: 라이브러리 기본값(2) 따름
 
 
 def test_build_initial_state_is_accepted_by_decide():
@@ -99,7 +99,7 @@ def test_build_initial_state_is_accepted_by_decide():
     cfg = ControlMappingConfig(setpoint=26.0, inner_band=1.0, outer_band=2.0, seed_gain=0.5)
     state = build_initial_state(awns, cfg)
     config = _mapping_to_controller_config(cfg)  # Task 3 Step 3에서 추가하는 헬퍼
-    ci = build_control_input(awns, {"AA:AA": 29.0, "BB:BB": 29.0}, 31.0, cfg)
+    ci = build_control_input(awns, {"AA:AA": 29.0, "BB:BB": 29.0}, 31.0, cfg, occupied=True)
 
     decision = decide(ci, state, config)
 

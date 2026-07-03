@@ -22,13 +22,17 @@ class FakeListStoresUsecase:
 
 
 class FakeAutoControlUsecase:
-    """run_cycle 호출 인자 기록. fail_on_store_id에 걸리면 raise."""
+    """run_cycle 호출 인자 기록. fail_on_store_id에 걸리면 raise.
+
+    사이클3 이후 run_cycle 시그니처: run_cycle(store_id, ambient_temperature, *, now).
+    now는 기록하지 않음(기존 assertion과 호환 유지).
+    """
 
     def __init__(self, fail_on_store_id=None):
         self.calls = []
         self._fail_on_store_id = fail_on_store_id
 
-    async def run_cycle(self, store_id, ambient_temperature):
+    async def run_cycle(self, store_id, ambient_temperature, *, now):
         self.calls.append((store_id, ambient_temperature))
         if store_id == self._fail_on_store_id:
             raise RuntimeError(f"boom {store_id}")
