@@ -8,6 +8,12 @@ from pydantic import BaseModel, Field, model_validator
 from app.core.domain.models.schedule import StoreSchedule
 
 
+class CreateStoreRequest(BaseModel):
+    name: str
+    store_type: str
+    address: str = ""
+
+
 class ManualControlRequest(BaseModel):
     aircon_id: str
     power: str

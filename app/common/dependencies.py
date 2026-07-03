@@ -7,6 +7,7 @@ from app.common.container import AppContainer
 from app.common.error import AppException, AuthErrorCode
 from app.core.application import (
     CreateMobileFeedbackUsecase,
+    CreateStoreUsecase,
     CurrentSession,
     DevAuthTokenUsecase,
     CreateAirconUsecase,
@@ -137,6 +138,10 @@ def get_update_mobile_business_hours_usecase(request: Request) -> UpdateMobileBu
 
 def get_dashboard_list_stores_usecase(request: Request) -> ListStoresUsecase:
     return get_container(request).list_dashboard_stores_usecase
+
+
+def get_create_store_usecase(request: Request) -> CreateStoreUsecase:
+    return get_container(request).create_store_usecase
 
 
 def get_dashboard_store_detail_usecase(request: Request) -> GetStoreDetailUsecase:

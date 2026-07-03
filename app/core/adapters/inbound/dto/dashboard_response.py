@@ -41,6 +41,11 @@ class DashboardStoreListsResponse(BaseModel):
     items: list[DashboardStoreSummaryResponse]
 
 
+class StoreCreatedResponse(BaseModel):
+    id: str
+    name: str
+
+
 class DashboardAirconResponse(BaseModel):
     id: str
     name: str

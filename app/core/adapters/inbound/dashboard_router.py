@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query, Security
 from app.common.dependencies import (
     get_aircon_detail_usecase,
     get_create_aircon_usecase,
+    get_create_store_usecase,
     get_dashboard_admin_session,
     get_dashboard_commands_logs_usecase,
     get_dashboard_list_stores_usecase,
@@ -32,6 +33,7 @@ from app.common.response import success
 from app.core.adapters.inbound.dto.dashboard_request import (
     CreateAirconRequest,
     CreateOverrideRequest,
+    CreateStoreRequest,
     ManualControlRequest,
     PairNodesRequest,
     RegisterHubRequest,
@@ -59,6 +61,7 @@ from app.core.adapters.inbound.dto.dashboard_response import (
     SensorReadingLogResponse,
     SensorReadingLogsResponse,
     SpecialDayResponse,
+    StoreCreatedResponse,
     StoreScheduleResponse,
     SuccessResponse,
     TemperatureScheduleResponse,
@@ -78,6 +81,7 @@ from app.core.application import (
 )
 from app.core.application.dashboard import (
     CreateAirconUsecase,
+    CreateStoreUsecase,
     DeleteAirconUsecase,
     GetAirconDetailUsecase,
     GetHubDetailUsecase,
@@ -94,6 +98,20 @@ from app.core.domain.models.schedule import StoreSchedule
 from app.core.ports.dashboard_auth import DashboardAdminSession
 
 dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
+
+
+@dashboard_router.post(
+    "/stores",
+    status_code=201,
+    response_model=SuccessResponse[StoreCreatedResponse],
+)
+def create_store(
+    req: CreateStoreRequest,
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: CreateStoreUsecase = Depends(get_create_store_usecase),
+):
+    result = usecase.execute(req)
+    return SuccessResponse(data=result)
 
 
 @dashboard_router.get("/stores", response_model=SuccessResponse[DashboardStoreListsResponse])

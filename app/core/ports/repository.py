@@ -59,6 +59,11 @@ class SensorRepository(ABC):
     def list_dashboard_store_summaries(self) -> list[DashboardStoreSummary]: ...
 
     @abstractmethod
+    def create_store(self, name: str, store_type: str, address: str) -> str:
+        """stores 테이블에 신규 매장 INSERT. 생성된 id(uuid str)를 반환한다."""
+        ...
+
+    @abstractmethod
     def get_dashboard_store_detail(self, store_id: str) -> Optional[DashboardStoreDetail]: ...
 
     @abstractmethod

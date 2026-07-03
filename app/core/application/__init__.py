@@ -9,6 +9,7 @@ from app.core.application.auth import (
 )
 from app.core.application.dashboard import (
     CreateAirconUsecase,
+    CreateStoreUsecase,
     DeleteAirconUsecase,
     GetAirconDetailUsecase,
     GetCommandsLogsUsecase,
@@ -45,6 +46,7 @@ from app.core.application.test_usecase import TestUsecase
 __all__ = [
     "CreateMobileFeedbackUsecase",
     "CreateAirconUsecase",
+    "CreateStoreUsecase",
     "CurrentSession",
     "DeleteAirconUsecase",
     "DevAuthTokenUsecase",

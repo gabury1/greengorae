@@ -300,6 +300,25 @@ class PostgresRepository(SensorRepository):
             for row in rows
         ]
 
+    def create_store(self, name: str, store_type: str, address: str) -> str:
+        store_id = str(uuid7())
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO stores (id, name, address, region, store_type)
+                    VALUES (cast(:id as uuid), :name, :address, '', :store_type)
+                    """
+                ),
+                {
+                    "id": store_id,
+                    "name": name,
+                    "address": address,
+                    "store_type": store_type,
+                },
+            )
+        return store_id
+
     def list_dashboard_store_summaries(self) -> list[DashboardStoreSummary]:
         with self.engine.connect() as conn:
             rows = conn.execute(

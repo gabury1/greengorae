@@ -14,6 +14,7 @@ from app.core.adapters.outbound.postgres_repo import PostgresRepository
 from app.core.adapters.outbound.not_configured_dashboard_token_verifier import NotConfiguredDashboardTokenVerifier
 from app.core.application import (
     CreateMobileFeedbackUsecase,
+    CreateStoreUsecase,
     DevAuthTokenUsecase,
     CreateAirconUsecase,
     DeleteAirconUsecase,
@@ -135,6 +136,7 @@ class AppContainer:
     save_store_schedule_usecase: SaveStoreScheduleUsecase
     get_control_status_usecase: GetControlStatusUsecase
     manage_override_usecase: ManageOverrideUsecase
+    create_store_usecase: CreateStoreUsecase
 
 
 def build_app_container(settings: Settings) -> AppContainer:
@@ -300,4 +302,5 @@ def build_app_container(settings: Settings) -> AppContainer:
             sensor_repo=repo,
             state_repo=controller_state_repository,
         ),
+        create_store_usecase=CreateStoreUsecase(repo),
     )
