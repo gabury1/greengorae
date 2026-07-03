@@ -320,7 +320,9 @@ class AutoControlUsecase:
         구성 불일치 = 학습된 gain도 물리와 안 맞으므로 콜드스타트가 안전.
         """
         current_order = [str(a.aircon.id) for a in awns]
-        if list(state.aircon_order) != current_order:
+        # str 정규화 — postgres roundtrip은 str, in-memory는 UUID 객체 그대로일 수 있음
+        state_order = [str(x) for x in state.aircon_order]
+        if state_order != current_order:
             logger.warning(
                 "⚠️ 에어컨 구성 변경 감지 (state=%d대, 현재=%d대) → 콜드스타트 재생성 (store=%s)",
                 len(state.aircon_order), len(current_order), store_id,
