@@ -1,4 +1,5 @@
-from typing import Generic, Literal, Optional, TypeVar
+from datetime import datetime
+from typing import Any, Generic, Literal, Optional, TypeVar
 
 from pydantic import BaseModel
 
@@ -141,3 +142,63 @@ class SavingsEstimateResponse(BaseModel):
     method: str
     basis: str
     is_metered: bool
+
+
+# ── 스케줄 / 오버라이드 응답 DTO ──────────────────────────────────────────
+
+class OperatingHourGroupResponse(BaseModel):
+    days: list[int]
+    open: str
+    close: str
+
+
+class SpecialDayResponse(BaseModel):
+    date: str
+    kind: str
+    open: Optional[str] = None
+    close: Optional[str] = None
+    label: Optional[str] = None
+
+
+class PeakPeriodResponse(BaseModel):
+    start: str
+    end: str
+    target_c: float
+
+
+class TemperatureScheduleResponse(BaseModel):
+    default_c: float
+    peaks: list[PeakPeriodResponse]
+
+
+class OperatingScheduleResponse(BaseModel):
+    hours: list[OperatingHourGroupResponse]
+    special_days: list[SpecialDayResponse]
+    closed_on_holidays: bool
+
+
+class StoreScheduleResponse(BaseModel):
+    operating: OperatingScheduleResponse
+    temperature: TemperatureScheduleResponse
+
+
+class ControlOverrideResponse(BaseModel):
+    id: str
+    store_id: str
+    kind: str
+    payload: Optional[dict[str, Any]] = None
+    effective_from: datetime
+    effective_until: Optional[datetime] = None
+    status: str
+
+
+class ZoneSummaryResponse(BaseModel):
+    name: str
+    temp: float
+
+
+class ControlStatusResponse(BaseModel):
+    phase: str
+    active_overrides: list[ControlOverrideResponse]
+    scheduled_overrides: list[ControlOverrideResponse]
+    zones: list[ZoneSummaryResponse]

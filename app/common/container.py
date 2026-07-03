@@ -19,11 +19,13 @@ from app.core.application import (
     DeleteAirconUsecase,
     GetAirconDetailUsecase,
     GetCommandsLogsUsecase,
+    GetControlStatusUsecase,
     GetCurrentSessionUsecase,
     GetHubDetailUsecase,
     GetSavingsEstimateUsecase,
     GetSensorReadingLogsUsecase,
     GetStoreDetailUsecase,
+    GetStoreScheduleUsecase,
     ListStoresUsecase,
     GetMobileHomeUsecase,
     GetMobileRecentEventsUsecase,
@@ -35,10 +37,12 @@ from app.core.application import (
     ListUnassignedNodesUsecase,
     ListUnregisteredHubsUsecase,
     LogoutUsecase,
+    ManageOverrideUsecase,
     ManualControlUsecase,
     PairNodesWithAirconUsecase,
     RefreshTokenUsecase,
     RegisterHubUsecase,
+    SaveStoreScheduleUsecase,
     SocialLoginUsecase,
     TestUsecase,
     UnpairNodeFromAirconUsecase,
@@ -55,9 +59,13 @@ from app.core.application.device import (
 from app.core.adapters.outbound.in_memory_controller_state_repository import (
     InMemoryControllerStateRepository,
 )
+from app.core.adapters.outbound.postgres_control_override_repository import (
+    PostgresControlOverrideRepository,
+)
 from app.core.adapters.outbound.postgres_controller_state_repository import (
     PostgresControllerStateRepository,
 )
+from app.core.ports.control_override_repository import ControlOverrideRepository
 from app.core.ports.controller_state_repository import ControllerStateRepository
 from app.core.application.control import AutoControlUsecase
 from app.core.application.control.scheduled_auto_control_usecase import ScheduledAutoControlUsecase
@@ -122,6 +130,11 @@ class AppContainer:
     controller_state_repository: ControllerStateRepository
     scheduled_auto_control_usecase: ScheduledAutoControlUsecase
     control_scheduler: ControlScheduler
+    control_override_repository: ControlOverrideRepository
+    get_store_schedule_usecase: GetStoreScheduleUsecase
+    save_store_schedule_usecase: SaveStoreScheduleUsecase
+    get_control_status_usecase: GetControlStatusUsecase
+    manage_override_usecase: ManageOverrideUsecase
 
 
 def build_app_container(settings: Settings) -> AppContainer:
@@ -168,6 +181,11 @@ def build_app_container(settings: Settings) -> AppContainer:
         )
     else:
         controller_state_repository = InMemoryControllerStateRepository()
+
+    control_override_repository: ControlOverrideRepository = PostgresControlOverrideRepository(
+        repo.engine
+    )
+
     # Phase 1A 기본 제어 파라미터(전 매장 공통). Phase 2에서 control_policies로 대체.
     default_control_config = ControlMappingConfig(
         setpoint=26.0, inner_band=1.0, outer_band=2.0, seed_gain=0.5,
@@ -267,4 +285,16 @@ def build_app_container(settings: Settings) -> AppContainer:
         controller_state_repository=controller_state_repository,
         scheduled_auto_control_usecase=scheduled_auto_control_usecase,
         control_scheduler=control_scheduler,
+        control_override_repository=control_override_repository,
+        get_store_schedule_usecase=GetStoreScheduleUsecase(repo),
+        save_store_schedule_usecase=SaveStoreScheduleUsecase(repo),
+        get_control_status_usecase=GetControlStatusUsecase(
+            override_repo=control_override_repository,
+            state_repo=controller_state_repository,
+            sensor_repo=repo,
+        ),
+        manage_override_usecase=ManageOverrideUsecase(
+            override_repo=control_override_repository,
+            sensor_repo=repo,
+        ),
     )

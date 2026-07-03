@@ -13,11 +13,13 @@ from app.core.application import (
     DeleteAirconUsecase,
     GetAirconDetailUsecase,
     GetCommandsLogsUsecase,
+    GetControlStatusUsecase,
     GetCurrentSessionUsecase,
     GetHubDetailUsecase,
     GetSavingsEstimateUsecase,
     GetSensorReadingLogsUsecase,
     GetStoreDetailUsecase,
+    GetStoreScheduleUsecase,
     ListStoresUsecase,
     GetMobileHomeUsecase,
     GetMobileRecentEventsUsecase,
@@ -29,10 +31,12 @@ from app.core.application import (
     ListUnassignedNodesUsecase,
     ListUnregisteredHubsUsecase,
     LogoutUsecase,
+    ManageOverrideUsecase,
     ManualControlUsecase,
     PairNodesWithAirconUsecase,
     RefreshTokenUsecase,
     RegisterHubUsecase,
+    SaveStoreScheduleUsecase,
     SocialLoginUsecase,
     TestUsecase,
     UnpairNodeFromAirconUsecase,
@@ -257,3 +261,19 @@ def get_reset_node_usecase(request: Request) -> ResetNodeUsecase:
 
 def get_reset_hub_usecase(request: Request) -> ResetHubUsecase:
     return get_container(request).reset_hub_usecase
+
+
+def get_get_store_schedule_usecase(request: Request) -> GetStoreScheduleUsecase:
+    return get_container(request).get_store_schedule_usecase
+
+
+def get_save_store_schedule_usecase(request: Request) -> SaveStoreScheduleUsecase:
+    return get_container(request).save_store_schedule_usecase
+
+
+def get_get_control_status_usecase(request: Request) -> GetControlStatusUsecase:
+    return get_container(request).get_control_status_usecase
+
+
+def get_manage_override_usecase(request: Request) -> ManageOverrideUsecase:
+    return get_container(request).manage_override_usecase
