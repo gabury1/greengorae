@@ -116,11 +116,16 @@ def build_control_input(
         temps.append(float(temp))
 
     # 알고리즘 입력으로 묶기
+    # ★inner_band/outer_band는 라이브러리 계약상 "절대 경계온도"(T_in/T_out, types.py:22-23)다.
+    #   qp_solver가 predicted(절대온도) - inner_band로 위반량을 재고, decide ⑤가 center=inner
+    #   기준으로 송신 setpoint를 만든다. 상대 밴드폭(1.0)을 그대로 넣으면 전 온도가 항상 위반
+    #   → 제어 폭주 → 송신온도 음수 → clamp 16℃(최저 냉방) 사고. (2026-07-03 라이브서 실증)
+    effective_setpoint = setpoint if setpoint is not None else config.setpoint
     return ControlInput(
         zone_temperatures=np.asarray(temps, float),   # 에어컨 순서와 같은 zone 온도 배열
         ambient_temperature=float(ambient_temperature),  # 외기(현재 fallback 하드코딩, Phase 2서 실날씨)
-        setpoint=setpoint if setpoint is not None else config.setpoint,
-        inner_band=config.inner_band,
-        outer_band=config.outer_band,
+        setpoint=effective_setpoint,
+        inner_band=effective_setpoint + config.inner_band,   # 절대 경계 = setpoint + 밴드폭
+        outer_band=effective_setpoint + config.outer_band,
         occupied=occupied,
     )

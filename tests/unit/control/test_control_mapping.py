@@ -48,8 +48,10 @@ def test_build_control_input_orders_zones_by_aircon_list_order():
     assert np.allclose(ci.zone_temperatures, [27.0, 25.5])
     assert ci.ambient_temperature == 31.0
     assert ci.setpoint == 26.0
-    assert ci.inner_band == 1.0
-    assert ci.outer_band == 2.0
+    # 라이브러리 계약: inner/outer는 절대 경계온도(T_in/T_out) = setpoint + 밴드폭.
+    # 상대폭(1.0)을 그대로 넣으면 제어 폭주 → 16℃ 발행 사고 (2026-07-03 라이브 실증).
+    assert ci.inner_band == 27.0
+    assert ci.outer_band == 28.0
     assert ci.occupied is True
 
 
