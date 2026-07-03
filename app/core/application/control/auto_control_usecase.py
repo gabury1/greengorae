@@ -1,11 +1,32 @@
-"""자동제어 한 사이클: 센서 → decide() → 노드별 IR 발행 (Phase 1A).
+"""자동제어 한 사이클: 오버라이드 전이 → 게이트 판정 → 스케줄 resolve → decide() → IR 발행.
 
-manual_control_usecase와 같은 뼈대 — 사람이 누른 명령 대신 decide()가 계산한 명령.
+파이프라인 (10-구현계획.md §3-1 15단계):
+[1] 에어컨+노드 조회
+[2] 정렬 (aircon.id 오름차순 — W 행렬 인덱스 고정)
+[3] 허브 프리패치 (hubs_by_id) — off/probe 발행에도 hub_mac 필요하므로 앞으로 hoist
+[4] override 로드 + 상태전이 (transition_due_overrides)
+[5] off 게이트: off 활성? → 진입엣지=IR OFF 발행+probe 취소+last_occupied=False·return /
+                             steady=발행0·return
+[6] 센서 리딩
+[7] probe 게이트: probe 활성? → 독립 트랙(occupied=False 강제, PP 주입, 졸업 감지, return)
+[8] schedule 로드 + resolve_schedule_state
+[9] 맞춤주기: last_occupied vs occupied (하강엣지→OFF+return / false steady→return)
+[10] build_control_input(occupied=True, setpoint=resolve값)
+[11] state 로드 (콜드스타트=CONTROLLING)
+[12] decide()
+[13] 발행 (_emit)
+[14] last_occupied 갱신 + state 저장
 """
+import dataclasses
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 
-from app.core.ports.models import Command
+from greengorae_control import decide
+from greengorae_control.domain.types import ControllerPhase, ProbeProgress
+
+from app.core.domain.services.aircon_service import AirconService
+from app.core.domain.services.command_service import CommandService
 from app.core.domain.services.control_mapping import (
     ControlMappingConfig,
     MissingReadingError,
@@ -13,94 +34,330 @@ from app.core.domain.services.control_mapping import (
     build_initial_state,
     controller_config,
 )
+from app.core.domain.services.hub_service import HubService
+from app.core.domain.services.report_service import ReportService
+from app.core.domain.services.store_schedule import resolve_schedule_state
+from app.core.ports.control_override_repository import ControlOverrideRepository
 from app.core.ports.controller_state_repository import ControllerStateRepository
-from app.core.ports.device_repository import DeviceRepository
+from app.core.ports.models import Command
 from app.core.ports.repository import SensorRepository
-from app.core.domain.services.command_service import CommandService
-
-from greengorae_control import decide
 
 logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
 class AutoControlCycleResult:
-    status: str            # OK / SKIPPED_NO_AIRCONS / SKIPPED_MISSING_READING
+    """한 사이클 결과 요약 (로깅·관측용, 불변)."""
+    status: str            # OK / SKIPPED_NO_AIRCONS / SKIPPED_MISSING_READING / OFF_GATE / OFF_STEADY / PROBE_TRACK / FELL_EDGE / FALSE_STEADY
     aircon_count: int = 0
     commands_sent: int = 0
 
 
 class AutoControlUsecase:
-    def __init__(self, device_repo: DeviceRepository, sensor_repo: SensorRepository,
-                 state_repo: ControllerStateRepository, command_service: CommandService,
-                 config: ControlMappingConfig):
-        self.device_repo = device_repo
-        self.sensor_repo = sensor_repo
+    def __init__(
+        self,
+        aircon_service: AirconService,
+        hub_service: HubService,
+        report_service: ReportService,
+        state_repo: ControllerStateRepository,
+        command_service: CommandService,
+        config: ControlMappingConfig,
+        store_repo: SensorRepository,
+        override_repo: ControlOverrideRepository,
+    ):
+        self.aircon_service = aircon_service
+        self.hub_service = hub_service
+        self.report_service = report_service
         self.state_repo = state_repo
         self.command_service = command_service
         self.config = config
+        self.store_repo = store_repo
+        self.override_repo = override_repo
 
-    async def run_cycle(self, store_id: str, ambient_temperature: float) -> AutoControlCycleResult:
-        awns = self.device_repo.find_aircons_with_nodes(store_id)
+    async def run_cycle(
+        self,
+        store_id: str,
+        ambient_temperature: float,
+        *,
+        now: datetime,
+    ) -> AutoControlCycleResult:
+        if now.tzinfo is None:
+            raise ValueError("now must be timezone-aware")
+        logger.info("🏪 store %s 사이클 시작 (ambient=%s now=%s)", store_id, ambient_temperature, now.isoformat())
+
+        # ─── [1] 에어컨+노드 조회 ─────────────────────────────────────────────
+        awns = self.aircon_service.list_by_store(store_id)
         if not awns:
+            logger.info("⚠️ SKIP %s: SKIPPED_NO_AIRCONS", store_id)
             return AutoControlCycleResult(status="SKIPPED_NO_AIRCONS")
 
-        # 정렬 계약: aircon.id 문자열 오름차순으로 zone/aircon 순서 고정
+        # ─── [2] 정렬 ─────────────────────────────────────────────────────────
         awns = sorted(awns, key=lambda a: str(a.aircon.id))
+        logger.info("🏪 store %s 에어컨 %d대: %s", store_id, len(awns), [str(a.aircon.id) for a in awns])
 
-        readings_by_mac = {
-            rec.node_id: rec.temperature
-            for rec in self.sensor_repo.get_latest_by_node().values()
-            if rec.temperature is not None
-        }
-
-        try:
-            control_input = build_control_input(
-                awns, readings_by_mac, ambient_temperature, self.config)
-        except MissingReadingError as exc:
-            logger.info("auto control skip store=%s: %s", store_id, exc)
-            return AutoControlCycleResult(status="SKIPPED_MISSING_READING",
-                                          aircon_count=len(awns))
-
-        # hub mac 프리패치: hub.id → hub.mac_address 맵
-        hubs = self.device_repo.find_hubs_by_store(store_id)
+        # ─── [3] 허브 프리패치 ───────────────────────────────────────────────
+        hubs = self.hub_service.list_by_store(store_id)
         hubs_by_id = {str(hub.id): hub.mac_address for hub in hubs}
 
-        # 의도적: 누락 판정 후에 상태 로드 → MissingReadingError 시 상태를 건드리지 않는다 (Phase 1A)
+        # ─── [4] override 로드 + 상태전이 ────────────────────────────────────
+        effective_active, newly_activated = self.override_repo.transition_due_overrides(
+            store_id, now
+        )
+        newly_ids = {o.id for o in newly_activated}
+        logger.info(
+            "🔀 override: active=%d newly_activated=%d",
+            len(effective_active), len(newly_activated),
+        )
+
+        # ─── [5] off 게이트 ───────────────────────────────────────────────────
+        off_overrides = [o for o in effective_active if o.kind == "off"]
+        if off_overrides:
+            off_is_new = any(o.id in newly_ids for o in off_overrides)
+
+            if off_is_new:
+                # 진입엣지: probe cancel (newly_activated 트리거) + 항상 IR OFF 발행
+                logger.info("🔴 off 진입엣지 → probe cancel + IR OFF 발행 (store=%s)", store_id)
+                probe_actives = [o for o in effective_active if o.kind == "probe"]
+                for probe_ov in probe_actives:
+                    self.override_repo.cancel(probe_ov.id)
+                    _s = self.state_repo.load(store_id)
+                    if _s is not None and _s.phase == ControllerPhase.PROBING:
+                        self.state_repo.save(
+                            store_id,
+                            dataclasses.replace(
+                                _s,
+                                phase=ControllerPhase.CONTROLLING,
+                                probe_progress=None,
+                            ),
+                        )
+                sent = await self._emit_off(store_id, awns, hubs_by_id)
+                reachable = len([a for a in awns if a.ir_node is not None and hubs_by_id.get(str(a.ir_node.hub_id))])
+                if sent == reachable:
+                    self.store_repo.save_last_occupied(store_id, False)
+                else:
+                    logger.warning("⚠️ off 진입 일부 발행 실패(%d/%d) — last_occupied 미갱신, 다음 tick 재시도", sent, reachable)
+                return AutoControlCycleResult(status="OFF_GATE", aircon_count=len(awns), commands_sent=sent)
+            else:
+                # steady: last_occupied 확정 여부로 발행 결정 (C2: 부분실패 재시도)
+                last_occupied_off = self.store_repo.get_last_occupied(store_id)
+                if last_occupied_off is False:
+                    logger.info("🔴 off steady — 발행 없음 (store=%s)", store_id)
+                    return AutoControlCycleResult(status="OFF_STEADY", aircon_count=len(awns))
+                # last_occupied != False → 진입 OFF 미완, 재발행
+                logger.info("🔴 off steady 재시도 (last_occupied=%s store=%s)", last_occupied_off, store_id)
+                sent = await self._emit_off(store_id, awns, hubs_by_id)
+                reachable = len([a for a in awns if a.ir_node is not None and hubs_by_id.get(str(a.ir_node.hub_id))])
+                if sent == reachable:
+                    self.store_repo.save_last_occupied(store_id, False)
+                else:
+                    logger.warning("⚠️ off steady 재시도 일부 실패(%d/%d) — last_occupied 미갱신", sent, reachable)
+                return AutoControlCycleResult(status="OFF_GATE", aircon_count=len(awns), commands_sent=sent)
+
+        # ─── [6] 센서 리딩 ───────────────────────────────────────────────────
+        readings_by_mac = {
+            rec.node_id: rec.temperature
+            for rec in self.report_service.get_latest_sensors().values()
+            if rec.temperature is not None
+        }
+        logger.info("🌡️ 센서 리딩 %d건: %s", len(readings_by_mac), readings_by_mac)
+
+        # ─── [7] probe 게이트 — 독립 트랙 ───────────────────────────────────
+        probe_overrides = [o for o in effective_active if o.kind == "probe"]
+        if probe_overrides:
+            probe_ov = probe_overrides[0]
+            logger.info("🔬 probe 트랙 (store=%s, override_id=%s)", store_id, probe_ov.id)
+
+            # 센서 없으면 skip (probe도 온도 입력 필요)
+            try:
+                ctrl_input = build_control_input(
+                    awns, readings_by_mac, ambient_temperature, self.config,
+                    occupied=False,  # M3 우회: 스텝 전진 조건
+                )
+            except MissingReadingError as exc:
+                logger.info("⚠️ SKIP probe %s: %s", store_id, exc)
+                return AutoControlCycleResult(status="SKIPPED_MISSING_READING", aircon_count=len(awns))
+
+            state = self.state_repo.load(store_id)
+            if state is None:
+                state = build_initial_state(awns, self.config)
+
+            # 진입엣지: phase != PROBING → ProbeProgress 주입 (decide는 pp 생성 안 함)
+            if state.phase != ControllerPhase.PROBING:
+                state = dataclasses.replace(
+                    state,
+                    phase=ControllerPhase.PROBING,
+                    probe_progress=ProbeProgress(
+                        step_index=0, cycles_in_step=0,
+                        trace=[], collected_steps=[], collected_decay=[],
+                    ),
+                )
+                logger.info("🔬 probe 진입엣지: phase→PROBING, ProbeProgress 초기화")
+
+            decision = decide(ctrl_input, state, controller_config(self.config))
+
+            # 졸업 감지: PROBING→CONTROLLING 전환 (P1-3: mark_done — cancelled 아님)
+            if (state.phase == ControllerPhase.PROBING
+                    and decision.next_state.phase == ControllerPhase.CONTROLLING):
+                self.override_repo.mark_done(probe_ov.id)
+                logger.info("🎓 probe 졸업: override_id=%s → done", probe_ov.id)
+
+            # P2-6: 발행 부분실패 시 state 저장 보류 (열분석 오염 방지)
+            sent = await self._emit(store_id, awns, decision, hubs_by_id)
+            reachable_probe = len([a for a in awns if a.ir_node is not None and hubs_by_id.get(str(a.ir_node.hub_id))])
+            self.store_repo.save_last_occupied(store_id, False)
+            if sent < reachable_probe:
+                logger.warning(
+                    "⚠️ probe 발행 부분실패(%d/%d) — state 저장 보류, 다음 tick 재시도 (store=%s)",
+                    sent, reachable_probe, store_id,
+                )
+            else:
+                self.state_repo.save(store_id, decision.next_state)
+            logger.info("🔬 probe 트랙 완료 sent=%d", sent)
+            return AutoControlCycleResult(status="PROBE_TRACK", aircon_count=len(awns), commands_sent=sent)
+
+        # ─── [8] schedule 로드 + resolve ─────────────────────────────────────
+        schedule = self.store_repo.get_store_schedule(store_id)
+        if schedule is None:
+            logger.warning("⚠️ get_store_schedule → None (store=%s), occupied=False 폴백", store_id)
+            from app.core.domain.models.schedule import StoreSchedule
+            schedule = StoreSchedule()
+        schedule_state = resolve_schedule_state(schedule, effective_active, now)
+        occupied = schedule_state.occupied
+        setpoint = schedule_state.setpoint if schedule_state.setpoint is not None else self.config.setpoint
+        logger.info("📅 resolve: occupied=%s setpoint=%s", occupied, setpoint)
+
+        # ─── [9] 맞춤주기 (decide 앞! 이중발행 방지) ─────────────────────────
+        last_occupied = self.store_repo.get_last_occupied(store_id)
+        logger.info("⚖️ last_occupied=%s occupied=%s", last_occupied, occupied)
+
+        if last_occupied is True and occupied is False:
+            # 하강엣지: True→False → OFF 발행 + last_occupied=False → return
+            logger.info("📉 하강엣지(True→False): hub별 OFF 발행 (store=%s)", store_id)
+            sent = await self._emit_off(store_id, awns, hubs_by_id)
+            reachable_count = len([
+                a for a in awns
+                if a.ir_node is not None and hubs_by_id.get(str(a.ir_node.hub_id))
+            ])
+            if sent >= reachable_count:
+                self.store_repo.save_last_occupied(store_id, False)
+            else:
+                logger.warning("⚠️ 하강엣지 일부 발행 실패(%d/%d) — last_occupied 미갱신, 다음 tick 재시도", sent, reachable_count)
+            return AutoControlCycleResult(status="FELL_EDGE", aircon_count=len(awns), commands_sent=sent)
+
+        if last_occupied is False and occupied is False:
+            # false steady: 관망, 발행 0 → return (매tick 발행 금지)
+            logger.info("🔇 false steady — 발행 없음 (store=%s)", store_id)
+            return AutoControlCycleResult(status="FALSE_STEADY", aircon_count=len(awns))
+
+        # last_occupied is None (첫 배포·재기동) → 엣지 판정 보류, 아래로 계속
+        # last_occupied is True and occupied is True → 계속 진행
+
+        # ─── [10] build_control_input ────────────────────────────────────────
+        # 센서 없으면 skip
+        # occupied: 하강엣지·false steady는 위에서 return되므로 여기 도달하면
+        #   · last_occupied=True, occupied=True (true→true)
+        #   · last_occupied=None (첫 배포, 엣지 판정 보류 — occupied대로 전달)
+        try:
+            ctrl_input = build_control_input(
+                awns, readings_by_mac, ambient_temperature, self.config,
+                occupied=occupied,
+                setpoint=setpoint,
+            )
+        except MissingReadingError as exc:
+            logger.info("⚠️ SKIP %s: SKIPPED_MISSING_READING (%s)", store_id, exc)
+            return AutoControlCycleResult(status="SKIPPED_MISSING_READING", aircon_count=len(awns))
+
+        logger.info(
+            "📥 입력: zone_temps=%s ambient=%s setpoint=%s occupied=%s",
+            ctrl_input.zone_temperatures, ctrl_input.ambient_temperature,
+            ctrl_input.setpoint, ctrl_input.occupied,
+        )
+
+        # ─── [11] state 로드 ─────────────────────────────────────────────────
         state = self.state_repo.load(store_id)
         if state is None:
+            logger.info("📂 콜드스타트 → build_initial_state (store=%s)", store_id)
             state = build_initial_state(awns, self.config)
+        else:
+            # C1: leaked PROBING 가드 — probe override 없는데 state가 PROBING이면 CONTROLLING 리셋
+            if state.phase == ControllerPhase.PROBING:
+                probe_actives_normal = [o for o in effective_active if o.kind == "probe"]
+                if not probe_actives_normal:
+                    logger.warning(
+                        "⚠️ leaked PROBING 감지: probe override 없음 → CONTROLLING 강제 리셋 (store=%s)",
+                        store_id,
+                    )
+                    state = dataclasses.replace(state, phase=ControllerPhase.CONTROLLING, probe_progress=None)
+        logger.info("📂 state: phase=%s", state.phase.value)
 
-        decision = decide(control_input, state, controller_config(self.config))
+        # ─── [12] decide ─────────────────────────────────────────────────────
+        decision = decide(ctrl_input, state, controller_config(self.config))
+        logger.info(
+            "🧠 decide → phase=%s commands_on=%s commands_temp=%s",
+            decision.next_state.phase.value,
+            decision.commands_on, decision.commands_temperature,
+        )
 
+        # ─── [13] 발행 ───────────────────────────────────────────────────────
         sent = await self._emit(store_id, awns, decision, hubs_by_id)
+
+        # ─── [14] last_occupied 갱신 + state 저장 ────────────────────────────
+        self.store_repo.save_last_occupied(store_id, occupied)
         self.state_repo.save(store_id, decision.next_state)
+        logger.info("💾 저장: phase=%s last_occupied=%s (store=%s)", decision.next_state.phase.value, occupied, store_id)
+        logger.info("🏪 store %s 사이클 완료 (발행 %d/%d)", store_id, sent, len(awns))
         return AutoControlCycleResult(status="OK", aircon_count=len(awns), commands_sent=sent)
 
-    async def _emit(self, store_id, awns, decision, hubs_by_id: dict) -> int:
+    async def _emit(self, store_id: str, awns, decision, hubs_by_id: dict) -> int:
+        """decide() 결과를 에어컨별 IR 명령으로 발행. awns 순서 = [2]에서 고정."""
         sent = 0
         for i, awn in enumerate(awns):
             ir_node = awn.ir_node
             if ir_node is None:
-                logger.warning("auto control: aircon %s ir_node 없음 — 발행 skip", awn.aircon.id)
+                logger.warning("⚠️ SKIP aircon %s: ir_node 없음", awn.aircon.id)
                 continue
             hub_mac = hubs_by_id.get(str(ir_node.hub_id))
             if hub_mac is None:
-                logger.warning(
-                    "auto control: aircon %s hub_id=%s mac 미조회 — 발행 skip",
-                    awn.aircon.id, ir_node.hub_id,
-                )
+                logger.warning("⚠️ SKIP aircon %s: hub mac 미조회", awn.aircon.id)
                 continue
             on = bool(decision.commands_on[i])
-            if on:
-                payload = {"power": "ON", "mode": "COOL",
-                           "temp": int(round(float(decision.commands_temperature[i])))}
-            else:
-                payload = {"power": "OFF"}
-            command = Command(target=ir_node.mac_address, type="IR_SEND", payload=payload)
+            command = Command.build_ir_command(
+                target=ir_node.mac_address,
+                power=on,
+                mode="COOL" if on else None,
+                temp=decision.commands_temperature[i] if on else None,
+            )
+            logger.info("📡 aircon %s (idx=%d) → hub=%s: %s", awn.aircon.id, i, hub_mac, command.payload)
             try:
                 await self.command_service.send_command(hub_mac, [command])
                 sent += 1
             except Exception:
-                logger.exception("auto control 발행 실패 store=%s aircon=%s", store_id, awn.aircon.id)
+                logger.exception("❌ 발행 실패 store=%s aircon=%s", store_id, awn.aircon.id)
+        return sent
+
+    async def _emit_off(self, store_id: str, awns, hubs_by_id: dict) -> int:
+        """OFF 전용 루프 — decision 없이 hub별 power=False 1건씩 발행.
+
+        _emit 재사용 불가(_emit은 decision.commands_on/temperature에 의존).
+        실패 시 그 에어컨만 스킵하고 계속 (부분 실패 보상은 last_occupied 미갱신으로 호출처에서 처리).
+        """
+        sent = 0
+        for awn in awns:
+            ir_node = awn.ir_node
+            if ir_node is None:
+                continue
+            hub_mac = hubs_by_id.get(str(ir_node.hub_id))
+            if hub_mac is None:
+                logger.warning("⚠️ SKIP aircon %s: hub mac 미조회 (OFF 발행)", awn.aircon.id)
+                continue
+            command = Command.build_ir_command(
+                target=ir_node.mac_address,
+                power=False,
+            )
+            logger.info("📡 OFF aircon %s → hub=%s", awn.aircon.id, hub_mac)
+            try:
+                await self.command_service.send_command(hub_mac, [command])
+                sent += 1
+            except Exception:
+                logger.exception("❌ OFF 발행 실패 store=%s aircon=%s", store_id, awn.aircon.id)
         return sent

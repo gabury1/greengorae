@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import json
+import logging
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Optional
+from typing import Any, Optional
 
+from pydantic import ValidationError
 from sqlalchemy import bindparam, create_engine, text
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.engine import Engine, RowMapping
+from sqlalchemy.engine import RowMapping
 from uuid6 import uuid7
 
 from app.core.ports.models import SensorReport
@@ -34,6 +37,9 @@ from app.core.domain.models import (
     SensorReportRecord,
 )
 from app.core.ports.repository import SensorRepository
+from app.core.domain.models.schedule import StoreSchedule
+
+_logger = logging.getLogger(__name__)
 
 
 class PostgresRepository(SensorRepository):
@@ -80,7 +86,6 @@ class PostgresRepository(SensorRepository):
                 )
             ).scalars().all()
             if missing_tables:
-                joined = ", ".join(missing_tables)
                 from app.common.error import AppException, InfraErrorCode
                 raise AppException(InfraErrorCode.DB_NOT_READY)
 
@@ -295,6 +300,25 @@ class PostgresRepository(SensorRepository):
             )
             for row in rows
         ]
+
+    def create_store(self, name: str, store_type: str, address: str) -> str:
+        store_id = str(uuid7())
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO stores (id, name, address, region, store_type)
+                    VALUES (cast(:id as uuid), :name, :address, '', :store_type)
+                    """
+                ),
+                {
+                    "id": store_id,
+                    "name": name,
+                    "address": address,
+                    "store_type": store_type,
+                },
+            )
+        return store_id
 
     def list_dashboard_store_summaries(self) -> list[DashboardStoreSummary]:
         with self.engine.connect() as conn:
@@ -1224,6 +1248,135 @@ class PostgresRepository(SensorRepository):
             rated_power_kw=self._float_or_none(row["rated_power_kw"]),
             avoided_runtime_min=row["avoided_runtime_min"],
         )
+
+    # ── 스케줄 / 제어 상태 ────────────────────────────────────────────────
+
+    def get_store_schedule(self, store_id: str) -> Optional[StoreSchedule]:
+        """stores.schedule JSONB 조회 → StoreSchedule 반환.
+        매장 없음 → None. 깨진 JSONB → ValidationError 잡아 StoreSchedule() 강하 + 에러 로그.
+        """
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT schedule FROM stores WHERE id = cast(:store_id as uuid)"),
+                {"store_id": store_id},
+            ).mappings().first()
+
+        if row is None:
+            return None
+
+        raw = row["schedule"]
+        if raw is None:
+            _logger.error(
+                "get_store_schedule: store %s schedule is null — safe fallback StoreSchedule()",
+                store_id,
+            )
+            return StoreSchedule()
+
+        try:
+            data = raw if isinstance(raw, dict) else json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError(
+                    f"get_store_schedule: schedule JSONB가 dict가 아님 (type={type(data).__name__})"
+                )
+            return StoreSchedule.model_validate(data)
+        except Exception as exc:
+            _logger.error(
+                "get_store_schedule: store %s — 파싱 실패, safe fallback StoreSchedule(). err=%s",
+                store_id,
+                exc,
+            )
+            return StoreSchedule()
+
+    def save_store_schedule(
+        self,
+        store_id: str,
+        schedule: StoreSchedule,
+    ) -> Optional[StoreSchedule]:
+        """stores.schedule 전체 교체. 매장 없으면 None 반환."""
+        schedule_dict = json.loads(schedule.model_dump_json())
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                text(
+                    """
+                    UPDATE stores
+                    SET schedule = cast(:schedule as jsonb), updated_at = now()
+                    WHERE id = cast(:store_id as uuid)
+                    RETURNING schedule
+                    """
+                ).bindparams(bindparam("schedule", type_=postgresql.JSONB)),
+                {"store_id": store_id, "schedule": schedule_dict},
+            ).mappings().first()
+
+        if row is None:
+            return None
+
+        raw = row["schedule"]
+        data = raw if isinstance(raw, dict) else json.loads(raw)
+        try:
+            return StoreSchedule.model_validate(data)
+        except ValidationError as exc:
+            _logger.error(
+                "save_store_schedule: post-write validate failed for store %s: %s",
+                store_id,
+                exc,
+            )
+            return schedule
+
+    def get_store_zone_temperatures(self, store_id: str) -> list[dict[str, Any]]:
+        """매장 에어컨별 최신 센서 온도 반환. [{"name": str, "temp": float}, ...]."""
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    """
+                    SELECT DISTINCT ON (a.id)
+                        a.name AS aircon_name,
+                        sr.temperature AS temp
+                    FROM sensor_readings sr
+                    JOIN nodes n ON n.id = sr.node_id AND n.node_type = 'SENSOR_NODE'
+                    JOIN aircons a ON a.id = n.aircon_id
+                        AND a.store_id = cast(:store_id as uuid)
+                    ORDER BY a.id, sr.measured_at DESC, sr.id DESC
+                    """
+                ),
+                {"store_id": store_id},
+            ).mappings().all()
+
+        result = []
+        for row in rows:
+            temp = self._float_or_none(row["temp"])
+            if temp is not None:
+                result.append({"name": row["aircon_name"], "temp": temp})
+        return result
+
+    def get_last_occupied(self, store_id: str) -> bool | None:
+        """stores.last_occupied 반환. NULL(첫 배포·truncate 직후)이면 None."""
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT last_occupied FROM stores WHERE id = cast(:store_id as uuid)"
+                ),
+                {"store_id": store_id},
+            ).mappings().first()
+        if row is None:
+            return None
+        val = row["last_occupied"]
+        if val is None:
+            return None
+        return bool(val)
+
+    def save_last_occupied(self, store_id: str, occupied: bool) -> None:
+        """stores.last_occupied 갱신. 매장이 없으면 무시."""
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    UPDATE stores
+                    SET last_occupied = :occupied, updated_at = now()
+                    WHERE id = cast(:store_id as uuid)
+                    """
+                ),
+                {"store_id": store_id, "occupied": occupied},
+            )
 
     @staticmethod
     def _empty_business_hours() -> dict:

@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from app.common.config import Settings
+from app.core.adapters.inbound.control_scheduler import ControlScheduler
 from app.core.adapters.inbound.mqtt_subscriber import MqttSubscriber
 from app.core.adapters.outbound.jwt_auth_token_service import JwtAuthTokenService
 from app.core.adapters.outbound.mqtt_publisher import MqttPublisher
@@ -13,16 +14,19 @@ from app.core.adapters.outbound.postgres_repo import PostgresRepository
 from app.core.adapters.outbound.not_configured_dashboard_token_verifier import NotConfiguredDashboardTokenVerifier
 from app.core.application import (
     CreateMobileFeedbackUsecase,
+    CreateStoreUsecase,
     DevAuthTokenUsecase,
     CreateAirconUsecase,
     DeleteAirconUsecase,
     GetAirconDetailUsecase,
     GetCommandsLogsUsecase,
+    GetControlStatusUsecase,
     GetCurrentSessionUsecase,
     GetHubDetailUsecase,
     GetSavingsEstimateUsecase,
     GetSensorReadingLogsUsecase,
     GetStoreDetailUsecase,
+    GetStoreScheduleUsecase,
     ListStoresUsecase,
     GetMobileHomeUsecase,
     GetMobileRecentEventsUsecase,
@@ -34,10 +38,12 @@ from app.core.application import (
     ListUnassignedNodesUsecase,
     ListUnregisteredHubsUsecase,
     LogoutUsecase,
+    ManageOverrideUsecase,
     ManualControlUsecase,
     PairNodesWithAirconUsecase,
     RefreshTokenUsecase,
     RegisterHubUsecase,
+    SaveStoreScheduleUsecase,
     SocialLoginUsecase,
     TestUsecase,
     UnpairNodeFromAirconUsecase,
@@ -55,11 +61,16 @@ from app.core.application.device import (
 from app.core.adapters.outbound.in_memory_controller_state_repository import (
     InMemoryControllerStateRepository,
 )
+from app.core.adapters.outbound.postgres_control_override_repository import (
+    PostgresControlOverrideRepository,
+)
 from app.core.adapters.outbound.postgres_controller_state_repository import (
     PostgresControllerStateRepository,
 )
+from app.core.ports.control_override_repository import ControlOverrideRepository
 from app.core.ports.controller_state_repository import ControllerStateRepository
 from app.core.application.control import AutoControlUsecase
+from app.core.application.control.scheduled_auto_control_usecase import ScheduledAutoControlUsecase
 from app.core.domain.services.control_mapping import ControlMappingConfig
 from app.core.domain.services import (
     AirconService,
@@ -120,6 +131,14 @@ class AppContainer:
     api_key: str | None
     auto_control_usecase: AutoControlUsecase
     controller_state_repository: ControllerStateRepository
+    scheduled_auto_control_usecase: ScheduledAutoControlUsecase
+    control_scheduler: ControlScheduler
+    control_override_repository: ControlOverrideRepository
+    get_store_schedule_usecase: GetStoreScheduleUsecase
+    save_store_schedule_usecase: SaveStoreScheduleUsecase
+    get_control_status_usecase: GetControlStatusUsecase
+    manage_override_usecase: ManageOverrideUsecase
+    create_store_usecase: CreateStoreUsecase
 
 
 def build_app_container(settings: Settings) -> AppContainer:
@@ -166,16 +185,35 @@ def build_app_container(settings: Settings) -> AppContainer:
         )
     else:
         controller_state_repository = InMemoryControllerStateRepository()
+
+    control_override_repository: ControlOverrideRepository = PostgresControlOverrideRepository(
+        repo.engine
+    )
+
     # Phase 1A 기본 제어 파라미터(전 매장 공통). Phase 2에서 control_policies로 대체.
     default_control_config = ControlMappingConfig(
         setpoint=26.0, inner_band=1.0, outer_band=2.0, seed_gain=0.5,
     )
     auto_control_usecase = AutoControlUsecase(
-        device_repo=device_repo,
-        sensor_repo=repo,
+        aircon_service=aircon_service,
+        hub_service=hub_service,
+        report_service=report_service,
         state_repo=controller_state_repository,
         command_service=command_service,
         config=default_control_config,
+        store_repo=repo,
+        override_repo=control_override_repository,
+    )
+
+    list_dashboard_stores_usecase = ListStoresUsecase(repo)
+    scheduled_auto_control_usecase = ScheduledAutoControlUsecase(
+        list_stores_usecase=list_dashboard_stores_usecase,
+        auto_control_usecase=auto_control_usecase,
+        ambient_fallback=settings.control_ambient_fallback,
+    )
+    control_scheduler = ControlScheduler(
+        usecase=scheduled_auto_control_usecase,
+        interval_seconds=settings.control_interval_seconds,
     )
 
     return AppContainer(
@@ -221,7 +259,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         get_mobile_settings_usecase=GetMobileSettingsUsecase(repo),
         update_mobile_business_hours_usecase=UpdateMobileBusinessHoursUsecase(repo),
         update_mobile_temperature_range_usecase=UpdateMobileTemperatureRangeUsecase(repo),
-        list_dashboard_stores_usecase=ListStoresUsecase(repo),
+        list_dashboard_stores_usecase=list_dashboard_stores_usecase,
         get_dashboard_store_detail_usecase=GetStoreDetailUsecase(repo),
         get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(repo),
         get_dashboard_commands_logs_usecase=GetCommandsLogsUsecase(repo),
@@ -252,4 +290,20 @@ def build_app_container(settings: Settings) -> AppContainer:
         api_key=settings.api_key or None,
         auto_control_usecase=auto_control_usecase,
         controller_state_repository=controller_state_repository,
+        scheduled_auto_control_usecase=scheduled_auto_control_usecase,
+        control_scheduler=control_scheduler,
+        control_override_repository=control_override_repository,
+        get_store_schedule_usecase=GetStoreScheduleUsecase(repo),
+        save_store_schedule_usecase=SaveStoreScheduleUsecase(repo),
+        get_control_status_usecase=GetControlStatusUsecase(
+            override_repo=control_override_repository,
+            state_repo=controller_state_repository,
+            sensor_repo=repo,
+        ),
+        manage_override_usecase=ManageOverrideUsecase(
+            override_repo=control_override_repository,
+            sensor_repo=repo,
+            state_repo=controller_state_repository,
+        ),
+        create_store_usecase=CreateStoreUsecase(repo),
     )

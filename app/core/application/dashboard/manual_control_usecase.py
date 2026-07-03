@@ -80,13 +80,15 @@ class ManualControlUsecase:
         if request.swing is not None and request.swing not in ManualControlUsecase.ALLOWED_SWING:
             raise AppException(DashboardErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
 
-        payload = {"power": request.power}
-        if request.mode is not None:
-            payload["mode"] = request.mode
-        if request.target_temp_c is not None:
-            payload["temp"] = request.target_temp_c
-        if request.fan is not None:
-            payload["fan"] = request.fan
-        if request.swing is not None:
-            payload["swing"] = request.swing
-        return payload
+        # 검증은 위에서 끝 — payload 직렬화만 팩토리 경유(TG-140: 문자열→bool/uint 계약 한 곳에서).
+        # ALLOWED_MODES/ALLOWED_FAN 값이 곧 팩토리 매핑 키다("COOL","MEDIUM" 등 그대로 대응).
+        # request.power("ON"/"OFF")·swing("ON"/"OFF")은 팩토리가 bool로, None 필드는 생략한다.
+        # target은 여기선 payload만 필요해 미사용 — 실제 MAC은 execute()에서 Command에 넣는다.
+        return Command.build_ir_command(
+            target="",
+            power=request.power,
+            temp=request.target_temp_c,
+            mode=request.mode,
+            fan=request.fan,
+            swing=request.swing,
+        ).payload

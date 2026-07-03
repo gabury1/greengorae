@@ -33,6 +33,8 @@ services:
   server:
     build:
       context: .
+      secrets:
+        - gh_token
     container_name: tempio-server
     restart: unless-stopped
     ports:
@@ -50,6 +52,9 @@ services:
       TEMPIO_ENABLE_DEV_DASHBOARD_AUTH: ${TEMPIO_ENABLE_DEV_DASHBOARD_AUTH:-false}
       TEMPIO_DASHBOARD_COMMAND_ACK_TTL_SECONDS: ${TEMPIO_DASHBOARD_COMMAND_ACK_TTL_SECONDS:-30}
       TEMPIO_DEVICE_OFFLINE_THRESHOLD_SECONDS: ${TEMPIO_DEVICE_OFFLINE_THRESHOLD_SECONDS:-90}
+      TEMPIO_CONTROL_INTERVAL_SECONDS: ${TEMPIO_CONTROL_INTERVAL_SECONDS:-300}
+      TZ: Asia/Seoul  # 로그 타임스탬프 가독용 — 연산은 전부 tz-aware(UTC)라 무영향
+      TEMPIO_CONTROLLER_STATE_BACKEND: ${TEMPIO_CONTROLLER_STATE_BACKEND:-postgres}
       TEMPIO_GOOGLE_OAUTH_CLIENT_ID: ${TEMPIO_GOOGLE_OAUTH_CLIENT_ID:-}
       TEMPIO_APPLE_CLIENT_ID: ${TEMPIO_APPLE_CLIENT_ID:-}
       TEMPIO_APPLE_IOS_CLIENT_ID: ${TEMPIO_APPLE_IOS_CLIENT_ID:-}
@@ -69,9 +74,11 @@ services:
   mock-hub:
     build:
       context: .
+      secrets:
+        - gh_token
     container_name: tempio-mock-hub
     restart: unless-stopped
-    command: ["uv", "run", "--no-sync", "python", "scripts/mock_hub.py", "--broker-host", "mosquitto", "--interval", "${MOCK_HUB_INTERVAL:-30}"]
+    command: ["uv", "run", "--no-sync", "python", "scripts/mock_hub.py", "--broker-host", "mosquitto", "--interval", "${MOCK_HUB_INTERVAL:-5}", "--sensors", "3", "--ir-nodes", "3"]
     profiles: ["mock"]
     depends_on:
       mosquitto:
@@ -80,3 +87,7 @@ services:
 volumes:
   mosquitto-data:
   postgres-data:
+
+secrets:
+  gh_token:
+    file: /home/euns/.tempio-gh-token

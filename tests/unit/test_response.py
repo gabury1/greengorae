@@ -8,7 +8,7 @@ TypeError(HTTP 500)가 발생한다. 빈 목록은 통과하므로 반드시 실
 import json
 from datetime import datetime, timezone
 from decimal import Decimal
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from app.common.response import success
 from app.core.domain.models.device import Aircon, Hub

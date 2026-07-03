@@ -12,6 +12,7 @@ Alembic head까지 마이그레이션이 적용되어 있어야 한다.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from uuid import UUID
 
 import numpy as np
@@ -22,7 +23,8 @@ from app.core.adapters.outbound.postgres_controller_state_repository import (
     PostgresControllerStateRepository,
 )
 from app.core.domain.services.control_mapping import ControlMappingConfig, build_initial_state
-from greengorae_control.serialization import state_to_dict
+from greengorae_control.domain.types import ControllerPhase
+
 from tests.unit.control.test_control_mapping import _awn
 
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
@@ -195,3 +197,29 @@ def test_algorithm_id_isolation(engine):
     # qp로 load — 자신이 저장한 것은 반환
     result_qp = repo_qp.load(store_id)
     assert result_qp is not None
+
+
+# ------------------------------------------------------------------ #
+# A7 회귀 : 소문자 phase value가 CHECK 제약을 통과해야 한다              #
+# ------------------------------------------------------------------ #
+
+@pytest.mark.parametrize("phase", list(ControllerPhase))
+def test_lowercase_phase_value_passes_check_constraint(engine, phase):
+    """A7: ControllerPhase.value는 소문자('probing'/'identified'/'controlling').
+
+    greengorae_control.serialization.state_to_dict가 state.phase.value(소문자)를 그대로 INSERT하므로
+    controller_state_snapshots.phase의 CHECK 제약도 소문자여야 한다.
+    대문자 CHECK였던 시절엔 콜드스타트 첫 save부터 CheckViolation으로 100% 실패했다.
+    모든 phase 값에 대해 save가 성공하고 round-trip으로 phase가 보존돼야 한다.
+    """
+    repo = PostgresControllerStateRepository(engine, algorithm_id="qp")
+    store_id = str(STORE_ID)
+
+    state = replace(_make_state(1), phase=phase)
+    # 픽스 전(대문자 CHECK)에는 여기서 CheckViolation(IntegrityError)이 난다.
+    repo.save(store_id, state)
+
+    loaded = repo.load(store_id)
+    assert loaded is not None
+    assert loaded.phase is phase
+    assert loaded.phase.value == phase.value

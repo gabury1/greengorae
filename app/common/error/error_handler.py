@@ -1,6 +1,6 @@
 import logging
 import traceback
-from datetime import datetime
+from datetime import datetime, timezone
 from http import HTTPStatus
 
 from fastapi import FastAPI, HTTPException, Request
@@ -18,7 +18,7 @@ def _error_body(status: int, code: str, message: str, path: str) -> dict:
         "status": status,
         "code": code,
         "error": HTTPStatus(status).phrase,
-        "timestamp": datetime.now().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),  # tz-aware — 컨테이너 TZ 무관
         "message": message,
         "path": path,
     }

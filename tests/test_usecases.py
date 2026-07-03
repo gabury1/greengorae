@@ -9,7 +9,7 @@ from uuid import uuid4
 from decimal import Decimal
 
 from app.common.error import AppException, DashboardErrorCode
-from tests.conftest import make_hub, make_node, make_aircon, FakeDeviceRepository, FakeCommandService
+from tests.conftest import make_hub, make_node, make_aircon
 
 
 # ===========================================================================
@@ -196,7 +196,7 @@ class TestRegisterHubUsecase:
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index["AA:BB:CC:DD:EE:00"] = hub.id
 
-        result = register_hub_usecase.execute("AA:BB:CC:DD:EE:00", store_id, "매장 허브")
+        register_hub_usecase.execute("AA:BB:CC:DD:EE:00", store_id, "매장 허브")
 
         assert fake_repo.hubs[hub.id].store_id == store_id
 

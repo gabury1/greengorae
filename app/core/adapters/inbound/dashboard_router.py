@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query, Security
 from app.common.dependencies import (
     get_aircon_detail_usecase,
     get_create_aircon_usecase,
+    get_create_store_usecase,
     get_dashboard_admin_session,
     get_dashboard_commands_logs_usecase,
     get_dashboard_list_stores_usecase,
@@ -14,26 +15,35 @@ from app.common.dependencies import (
     get_dashboard_sensor_reading_logs_usecase,
     get_dashboard_store_detail_usecase,
     get_delete_aircon_usecase,
+    get_get_control_status_usecase,
+    get_get_store_schedule_usecase,
     get_hub_detail_usecase,
     get_list_aircons_with_nodes_usecase,
     get_list_hubs_usecase,
     get_list_unassigned_nodes_usecase,
     get_list_unregistered_hubs_usecase,
+    get_manage_override_usecase,
     get_pair_nodes_with_aircon_usecase,
     get_register_hub_usecase,
+    get_save_store_schedule_usecase,
     get_unpair_node_from_aircon_usecase,
     get_unregister_hub_usecase,
 )
 from app.common.response import success
 from app.core.adapters.inbound.dto.dashboard_request import (
     CreateAirconRequest,
+    CreateOverrideRequest,
+    CreateStoreRequest,
     ManualControlRequest,
     PairNodesRequest,
     RegisterHubRequest,
+    StoreScheduleRequest,
 )
 from app.core.adapters.inbound.dto.dashboard_response import (
     CommandLogResponse,
     CommandLogsResponse,
+    ControlOverrideResponse,
+    ControlStatusResponse,
     DashboardAirconResponse,
     DashboardDeviceSummaryResponse,
     DashboardHubResponse,
@@ -44,21 +54,34 @@ from app.core.adapters.inbound.dto.dashboard_response import (
     DashboardStoreListsResponse,
     DashboardStoreSummaryResponse,
     ManualControlResponse,
+    OperatingHourGroupResponse,
+    OperatingScheduleResponse,
+    PeakPeriodResponse,
     SavingsEstimateResponse,
     SensorReadingLogResponse,
     SensorReadingLogsResponse,
+    SpecialDayResponse,
+    StoreCreatedResponse,
+    StoreScheduleResponse,
     SuccessResponse,
+    TemperatureScheduleResponse,
+    ZoneSummaryResponse,
 )
 from app.core.application import (
     GetCommandsLogsUsecase,
+    GetControlStatusUsecase,
     GetSavingsEstimateUsecase,
     GetSensorReadingLogsUsecase,
     GetStoreDetailUsecase,
+    GetStoreScheduleUsecase,
     ListStoresUsecase,
+    ManageOverrideUsecase,
     ManualControlUsecase,
+    SaveStoreScheduleUsecase,
 )
 from app.core.application.dashboard import (
     CreateAirconUsecase,
+    CreateStoreUsecase,
     DeleteAirconUsecase,
     GetAirconDetailUsecase,
     GetHubDetailUsecase,
@@ -71,9 +94,24 @@ from app.core.application.dashboard import (
     UnpairNodeFromAirconUsecase,
     UnregisterHubUsecase,
 )
+from app.core.domain.models.schedule import StoreSchedule
 from app.core.ports.dashboard_auth import DashboardAdminSession
 
 dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
+
+
+@dashboard_router.post(
+    "/stores",
+    status_code=201,
+    response_model=SuccessResponse[StoreCreatedResponse],
+)
+def create_store(
+    req: CreateStoreRequest,
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: CreateStoreUsecase = Depends(get_create_store_usecase),
+):
+    result = usecase.execute(req)
+    return SuccessResponse(data=result)
 
 
 @dashboard_router.get("/stores", response_model=SuccessResponse[DashboardStoreListsResponse])
@@ -429,3 +467,144 @@ def list_unregistered_hubs(
     usecase: ListUnregisteredHubsUsecase = Depends(get_list_unregistered_hubs_usecase),
 ):
     return success(usecase.execute())
+
+
+# ── 스케줄 / 오버라이드 엔드포인트 ──────────────────────────────────────────
+
+def _schedule_to_response(schedule: StoreSchedule) -> StoreScheduleResponse:
+    return StoreScheduleResponse(
+        operating=OperatingScheduleResponse(
+            hours=[
+                OperatingHourGroupResponse(
+                    days=g.days,
+                    open=g.open,
+                    close=g.close,
+                )
+                for g in schedule.operating.hours
+            ],
+            special_days=[
+                SpecialDayResponse(
+                    date=sd.date,
+                    kind=sd.kind,
+                    open=sd.open,
+                    close=sd.close,
+                    label=sd.label,
+                )
+                for sd in schedule.operating.special_days
+            ],
+            closed_on_holidays=schedule.operating.closed_on_holidays,
+        ),
+        temperature=TemperatureScheduleResponse(
+            default_c=schedule.temperature.default_c,
+            peaks=[
+                PeakPeriodResponse(
+                    start=p.start,
+                    end=p.end,
+                    target_c=p.target_c,
+                )
+                for p in schedule.temperature.peaks
+            ],
+        ),
+    )
+
+
+def _override_to_response(override) -> ControlOverrideResponse:
+    return ControlOverrideResponse(
+        id=override.id,
+        store_id=override.store_id,
+        kind=override.kind,
+        payload=override.payload,
+        effective_from=override.effective_from,
+        effective_until=override.effective_until,
+        status=override.status,
+    )
+
+
+@dashboard_router.get(
+    "/stores/{store_id}/schedule",
+    response_model=SuccessResponse[StoreScheduleResponse],
+)
+def get_store_schedule(
+    store_id: str,
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: GetStoreScheduleUsecase = Depends(get_get_store_schedule_usecase),
+):
+    schedule = usecase.execute(store_id)
+    return success(_schedule_to_response(schedule))
+
+
+@dashboard_router.put(
+    "/stores/{store_id}/schedule",
+    response_model=SuccessResponse[StoreScheduleResponse],
+)
+def save_store_schedule(
+    store_id: str,
+    req: StoreScheduleRequest,
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: SaveStoreScheduleUsecase = Depends(get_save_store_schedule_usecase),
+):
+    saved = usecase.execute(store_id, req)
+    return success(_schedule_to_response(saved))
+
+
+@dashboard_router.get(
+    "/stores/{store_id}/control",
+    response_model=SuccessResponse[ControlStatusResponse],
+)
+def get_control_status(
+    store_id: str,
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: GetControlStatusUsecase = Depends(get_get_control_status_usecase),
+):
+    result = usecase.execute(store_id)
+    return success(
+        ControlStatusResponse(
+            phase=result.phase,
+            active_overrides=[_override_to_response(o) for o in result.active_overrides],
+            scheduled_overrides=[_override_to_response(o) for o in result.scheduled_overrides],
+            zones=[ZoneSummaryResponse(name=z["name"], temp=z["temp"]) for z in result.zones],
+        )
+    )
+
+
+@dashboard_router.get(
+    "/stores/{store_id}/control/overrides",
+    response_model=SuccessResponse[list[ControlOverrideResponse]],
+)
+def list_overrides(
+    store_id: str,
+    status: Optional[str] = None,
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: ManageOverrideUsecase = Depends(get_manage_override_usecase),
+):
+    statuses = [status] if status else []
+    overrides = usecase.list_overrides(store_id, statuses)
+    return success([_override_to_response(o) for o in overrides])
+
+
+@dashboard_router.post(
+    "/stores/{store_id}/control/overrides",
+    response_model=SuccessResponse[ControlOverrideResponse],
+)
+def create_override(
+    store_id: str,
+    req: CreateOverrideRequest,
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: ManageOverrideUsecase = Depends(get_manage_override_usecase),
+):
+    override = usecase.create(store_id, req)
+    return success(_override_to_response(override))
+
+
+@dashboard_router.delete(
+    "/stores/{store_id}/control/overrides/{override_id}",
+    response_model=SuccessResponse[ControlOverrideResponse],
+)
+def cancel_override(
+    store_id: str,
+    override_id: str,
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: ManageOverrideUsecase = Depends(get_manage_override_usecase),
+):
+    override = usecase.cancel(store_id, override_id)
+    return success(_override_to_response(override))

@@ -9,7 +9,6 @@
 서버/seed는 canonical MAC(대문자+콜론)과 대문자 node_type을 쓴다.
 """
 
-import pytest
 
 from app.common.mac import canonical_mac, topic_hub_id
 from app.core.ports.models import SensorReport

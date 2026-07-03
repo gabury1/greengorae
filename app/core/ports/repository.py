@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Optional
+from typing import Any, Optional
 
 from app.core.ports.models import SensorReport
 from app.core.domain.models import (
@@ -18,6 +18,7 @@ from app.core.domain.models import (
     SensorReportRecord,
     CommandLog,
 )
+from app.core.domain.models.schedule import StoreSchedule
 
 
 class SensorRepository(ABC):
@@ -57,6 +58,11 @@ class SensorRepository(ABC):
 
     @abstractmethod
     def list_dashboard_store_summaries(self) -> list[DashboardStoreSummary]: ...
+
+    @abstractmethod
+    def create_store(self, name: str, store_type: str, address: str) -> str:
+        """stores 테이블에 신규 매장 INSERT. 생성된 id(uuid str)를 반환한다."""
+        ...
 
     @abstractmethod
     def get_dashboard_store_detail(self, store_id: str) -> Optional[DashboardStoreDetail]: ...
@@ -137,3 +143,41 @@ class SensorRepository(ABC):
 
     @abstractmethod
     def get_mobile_home_snapshot(self, store_id: str) -> Optional[MobileHomeSnapshot]: ...
+
+    # ── 스케줄 / 제어 상태 ────────────────────────────────────────────────
+
+    @abstractmethod
+    def get_store_schedule(self, store_id: str) -> Optional[StoreSchedule]:
+        """stores.schedule JSONB를 StoreSchedule로 파싱하여 반환.
+        매장이 없으면 None. 깨진 JSONB는 ValidationError를 잡아 StoreSchedule()로 강하 + 에러 로그.
+        """
+        ...
+
+    @abstractmethod
+    def save_store_schedule(
+        self,
+        store_id: str,
+        schedule: StoreSchedule,
+    ) -> Optional[StoreSchedule]:
+        """stores.schedule을 전체 교체(PUT semantics). 매장 없으면 None."""
+        ...
+
+    @abstractmethod
+    def get_store_zone_temperatures(
+        self,
+        store_id: str,
+    ) -> list[dict[str, Any]]:
+        """매장 에어컨별 최신 온도 반환. 항목: {"name": str, "temp": float}.
+        센서 리딩이 없는 에어컨은 목록에서 제외.
+        """
+        ...
+
+    @abstractmethod
+    def get_last_occupied(self, store_id: str) -> bool | None:
+        """stores.last_occupied 반환. NULL(첫 배포·truncate 직후)이면 None."""
+        ...
+
+    @abstractmethod
+    def save_last_occupied(self, store_id: str, occupied: bool) -> None:
+        """stores.last_occupied를 갱신. 매장이 없으면 무시."""
+        ...

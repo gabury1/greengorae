@@ -8,11 +8,7 @@ import pytest
 from uuid import uuid4
 from decimal import Decimal
 
-from app.core.domain.services.aircon_service import AirconService
-from app.core.domain.services.node_service import NodeService
-from app.core.domain.services.hub_service import HubService
-from app.core.domain.models.device import Hub, Node
-from tests.conftest import make_hub, make_node, make_aircon, FakeDeviceRepository
+from tests.conftest import make_hub, make_node, make_aircon
 
 
 # ---------------------------------------------------------------------------
