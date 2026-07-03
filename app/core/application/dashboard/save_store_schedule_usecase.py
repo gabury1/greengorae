@@ -3,16 +3,20 @@
 저장 시 과거 special_days를 자동 제거(오늘 이전 날짜 정리 — JSONB 비대화 방지).
 트랜잭션 commit은 repo 메서드 내부에서 처리(engine.begin()).
 """
-from datetime import date
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.schedule import OperatingSchedule, StoreSchedule
 from app.core.ports.repository import SensorRepository
 
+_KST = ZoneInfo("Asia/Seoul")
+
 
 def _strip_past_special_days(schedule: StoreSchedule) -> StoreSchedule:
     """오늘(KST) 이전 날짜의 special_days를 제거한 새 StoreSchedule을 반환."""
-    today_str = date.today().isoformat()  # YYYY-MM-DD (KST 기준)
+    # date.today()는 컨테이너 TZ(UTC)를 따라 KST 자정~09:00에 어제 날짜가 됨 — KST 명시 변환.
+    today_str = datetime.now(timezone.utc).astimezone(_KST).date().isoformat()
     filtered = [
         sd for sd in schedule.operating.special_days
         if sd.date >= today_str
