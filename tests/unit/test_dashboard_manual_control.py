@@ -85,12 +85,14 @@ async def test_manual_control_records_request_and_publishes_existing_ir_send_com
     assert result.control_request_id == "control-request-1"
     assert result.command_id == "device-command-1"
     assert result.status == "PENDING"
+    # TG-140: payload는 펌웨어 계약대로 bool/uint (문자열 아님).
+    # power ON→True, mode COOL→1, fan AUTO→0, swing OFF→False.
     assert repo.created_records == [
         (
             "store-1",
             "aircon-1",
             "member-1",
-            {"power": "ON", "mode": "COOL", "temp": 24, "fan": "AUTO", "swing": "OFF"},
+            {"power": True, "mode": 1, "temp": 24, "fan": 0, "swing": False},
         )
     ]
     assert len(command_service.envelopes) == 1
@@ -100,12 +102,13 @@ async def test_manual_control_records_request_and_publishes_existing_ir_send_com
     assert envelope.commands[0].target == "node-mac-1"
     assert envelope.commands[0].type == "IR_SEND"
     assert envelope.commands[0].cmd_id == 41
+    # TG-140: 펌웨어 계약(bool/uint)으로 직렬화된 payload
     assert envelope.commands[0].payload == {
-        "power": "ON",
-        "mode": "COOL",
+        "power": True,
+        "mode": 1,
         "temp": 24,
-        "fan": "AUTO",
-        "swing": "OFF",
+        "fan": 0,
+        "swing": False,
     }
     assert repo.sent_commands == [("device-command-1", 41)]
 

@@ -4,7 +4,6 @@ from uuid import uuid4
 from datetime import datetime, timezone
 
 from app.core.application.control.auto_control_usecase import (
-    AutoControlCycleResult,
     AutoControlUsecase,
 )
 from app.core.adapters.outbound.in_memory_controller_state_repository import (
@@ -135,19 +134,20 @@ async def test_run_cycle_emits_one_command_per_aircon_and_persists_state():
         assert commands[0].type == "IR_SEND"
         payload = commands[0].payload
         assert "power" in payload
-        if payload["power"] == "ON":
-            # ON 페이로드: 정확히 power/mode/temp 3개 키, temp는 정수
+        # TG-140: power는 문자열 "ON"/"OFF"가 아니라 펌웨어 계약 bool.
+        assert isinstance(payload["power"], bool), \
+            f"power가 bool이 아님: {type(payload['power'])} = {payload['power']!r}"
+        if payload["power"] is True:
+            # ON 페이로드: 정확히 power/mode/temp 3개 키, mode=1(냉방·uint), temp는 정수
             assert set(payload.keys()) == {"power", "mode", "temp"}, \
                 f"ON payload에 예상치 못한 키: {payload.keys()}"
-            assert payload["mode"] == "COOL", f"mode != COOL: {payload['mode']}"
+            assert payload["mode"] == 1, f"mode != 1(COOL): {payload['mode']}"
             assert isinstance(payload["temp"], int), \
                 f"temp가 int가 아님: {type(payload['temp'])} = {payload['temp']}"
-        elif payload["power"] == "OFF":
-            # OFF 페이로드: 정확히 {"power": "OFF"} 1개 키
-            assert payload == {"power": "OFF"}, \
-                f"OFF payload 구조 불일치: {payload}"
         else:
-            raise AssertionError(f"power 값이 ON/OFF 아님: {payload['power']!r}")
+            # OFF 페이로드: 정확히 {"power": False} 1개 키
+            assert payload == {"power": False}, \
+                f"OFF payload 구조 불일치: {payload}"
     # 상태가 다음 사이클용으로 저장됐는지
     assert state_repo.load("store-x") is not None
 

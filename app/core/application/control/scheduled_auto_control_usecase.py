@@ -23,6 +23,8 @@ class ScheduledAutoControlUsecase:
         # 외측: 매장목록 조회 + 순회 전체(어떤 에러든 삼키고 다음 주기로).
         try:
             summaries = self.list_stores_usecase.execute()
+            logger.info("🏬 대상 매장 %d개: %s",
+                        len(summaries), [str(s.id) for s in summaries])
             for summary in summaries:
                 # 내측: 매장 1개(str 변환 포함). 한 매장 터져도 다음 계속.
                 try:

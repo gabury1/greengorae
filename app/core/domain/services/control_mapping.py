@@ -10,7 +10,7 @@ import numpy as np  # W·온도 등 배열/행렬 표현용
 
 # 알고리즘 패키지의 입력/설정/상태 타입 (이 모듈은 이것들을 "조립"만 함)
 from greengorae_control import ControlInput, ControllerConfig, ControllerPhase, ControllerState
-from greengorae_control.domain.types import DisturbanceCoeffs, UpdateCounters
+from greengorae_control.domain.types import DisturbanceCoeffs, ProbeProgress, UpdateCounters
 
 # AirconWithNodes = 에어컨 + 딸린 노드(센서노드·IR노드) 묶음 (composite 도메인 모델)
 from app.core.domain.models.composite import AirconWithNodes
@@ -63,7 +63,13 @@ def build_initial_state(
     order = [str(awn.aircon.id) for awn in aircons_with_nodes]
     m = len(order)  # 에어컨 수 = 행렬 차원
     return ControllerState(
-        phase=ControllerPhase.CONTROLLING,            # ★probing 건너뛰고 바로 제어단계로 박음(가짜 W라 사실상 naive)
+        # ⚠️ 스모크 임시(커밋 금지): probe E2E 확인용 콜드스타트 PROBING.
+        #    운영 설계 = CONTROLLING 시작 + 모드 레버로 PROBING 진입(TG-136).
+        phase=ControllerPhase.PROBING,
+        probe_progress=ProbeProgress(                 # PROBING이면 필수(decide가 pp.step_index 직접 접근)
+            step_index=0, cycles_in_step=0,
+            trace=[], collected_steps=[], collected_decay=[],
+        ),
         aircon_order=list(order),                     # W 행 순서 ↔ 물리 에어컨 id
         zone_order=list(order),                       # 1:1 가정 (zone=aircon, 진짜론 다대다)
         prediction_gain=config.seed_gain * np.eye(m), # ★W = 대각 단위행렬×seed = "각 에어컨 자기 zone만" 가짜 지도
@@ -114,5 +120,5 @@ def build_control_input(
         setpoint=config.setpoint,
         inner_band=config.inner_band,
         outer_band=config.outer_band,
-        occupied=True,                                # ★Phase 1A 고정 — 재실 감지(setback) 연동은 Phase 2
+        occupied=False,                               # ⚠️ 스모크 임시(커밋 금지): probe 게이트 통과용. 운영=business_hours 연동
     )

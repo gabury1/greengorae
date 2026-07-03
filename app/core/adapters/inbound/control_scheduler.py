@@ -18,6 +18,9 @@ class ControlScheduler:
         self.interval_seconds = interval_seconds
 
     async def run(self) -> None:
+        logger.info("⏱️ control scheduler 시작 (interval=%ss)", self.interval_seconds)
         while True:
+            logger.info("🔄 control tick 시작")
             await self.usecase.run_all_stores()
+            logger.info("✅ tick 완료 (%ss 후 다음)", self.interval_seconds)
             await asyncio.sleep(self.interval_seconds)
