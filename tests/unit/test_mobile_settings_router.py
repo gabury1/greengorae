@@ -9,7 +9,14 @@ from app.core.application.auth import CurrentSession
 
 
 @dataclass
+class FakeMobileTemperatureRange:
+    min_c: float
+    max_c: float
+
+
+@dataclass
 class FakeMobileSettings:
+    temperature_range: FakeMobileTemperatureRange
     business_hours: dict
 
 
@@ -20,6 +27,7 @@ class FakeGetMobileSettingsUsecase:
     def execute(self, session: CurrentSession):
         self.calls.append(session)
         return FakeMobileSettings(
+            temperature_range=FakeMobileTemperatureRange(min_c=24.0, max_c=27.0),
             business_hours={
                 "weekly": {
                     "mon": {"open": "09:00", "close": "22:00"},
@@ -57,6 +65,7 @@ def test_mobile_settings_endpoint_returns_success_envelope():
     assert response.json() == {
         "status": 200,
         "data": {
+            "temperature_range": {"min_c": 24.0, "max_c": 27.0},
             "business_hours": {
                 "weekly": {
                     "mon": {"open": "09:00", "close": "22:00"},
@@ -73,3 +82,35 @@ def test_mobile_settings_endpoint_returns_success_envelope():
         "message": None,
     }
     assert usecase.calls[0].store_id == "018ff6f2-7b4a-7000-8d84-54c93f5b8a68"
+
+
+class FakeGetMobileSettingsUsecaseWithoutPolicy:
+    def execute(self, session: CurrentSession):
+        return FakeMobileSettings(
+            temperature_range=None,
+            business_hours={
+                "weekly": {
+                    "mon": None,
+                    "tue": None,
+                    "wed": None,
+                    "thu": None,
+                    "fri": None,
+                    "sat": None,
+                    "sun": None,
+                },
+                "overrides": [],
+            },
+        )
+
+
+def test_mobile_settings_returns_null_temperature_range_without_policy():
+    client = build_test_client(FakeGetMobileSettingsUsecaseWithoutPolicy())
+
+    response = client.get("/api/v1/mobile/settings")
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    # explicit null, key present (stable JSON shape for the mobile client)
+    assert "temperature_range" in data
+    assert data["temperature_range"] is None
+    assert data["business_hours"]["overrides"] == []

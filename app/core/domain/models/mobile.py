@@ -4,7 +4,13 @@ from typing import Optional
 from pydantic import BaseModel, Field
 
 
+class MobileTemperatureRange(BaseModel):
+    min_c: float
+    max_c: float
+
+
 class MobileSettings(BaseModel):
+    temperature_range: Optional[MobileTemperatureRange] = None
     business_hours: dict
 
 

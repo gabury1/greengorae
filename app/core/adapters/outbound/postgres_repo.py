@@ -30,6 +30,7 @@ from app.core.domain.models import (
     MobileHomeSnapshot,
     MobileRecentEventSource,
     MobileSettings,
+    MobileTemperatureRange,
     SensorReportRecord,
 )
 from app.core.ports.repository import SensorRepository
@@ -957,8 +958,14 @@ class PostgresRepository(SensorRepository):
                 text(
                     """
                     select
-                        s.business_hours
+                        s.business_hours,
+                        cp.min_target_temp,
+                        cp.max_target_temp
                     from stores s
+                    left join control_policies cp
+                      on cp.store_id = s.id
+                     and cp.aircon_id is null
+                     and cp.status = 'ACTIVE'
                     where s.id = :store_id
                     limit 1
                     """
@@ -969,8 +976,49 @@ class PostgresRepository(SensorRepository):
         if row is None:
             return None
 
+        temperature_range = None
+        if row["min_target_temp"] is not None and row["max_target_temp"] is not None:
+            temperature_range = MobileTemperatureRange(
+                min_c=self._float_or_none(row["min_target_temp"]),
+                max_c=self._float_or_none(row["max_target_temp"]),
+            )
+
         return MobileSettings(
+            temperature_range=temperature_range,
             business_hours=row["business_hours"] or self._empty_business_hours(),
+        )
+
+    def update_mobile_temperature_range(
+        self,
+        store_id: str,
+        min_c: float,
+        max_c: float,
+    ) -> Optional[MobileTemperatureRange]:
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                text(
+                    """
+                    update control_policies
+                    set
+                        min_target_temp = :min_c,
+                        max_target_temp = :max_c,
+                        default_target_temp = greatest(:min_c, least(default_target_temp, :max_c)),
+                        updated_at = now()
+                    where store_id = :store_id
+                      and aircon_id is null
+                      and status = 'ACTIVE'
+                    returning min_target_temp, max_target_temp
+                    """
+                ),
+                {"store_id": store_id, "min_c": min_c, "max_c": max_c},
+            ).mappings().first()
+
+        if row is None:
+            return None
+
+        return MobileTemperatureRange(
+            min_c=self._float_or_none(row["min_target_temp"]),
+            max_c=self._float_or_none(row["max_target_temp"]),
         )
 
     def update_mobile_business_hours(

@@ -430,9 +430,9 @@ Home 탭에 필요한 현재 매장 상태를 한 번에 반환한다.
 
 해야 할 일:
 
-- 영업시간/휴무일을 반환한다.
-- 목표 온도 범위는 모바일 사용자가 직접 수정하는 설정이 아니라 내부 자동제어 정책이므로 Settings API에서 노출하지 않는다.
-- 사용자의 store membership 권한에 따라 수정 가능 여부를 함께 내려줄 수 있다.
+- 목표 온도 범위/영업시간/휴무일을 반환한다.
+- 목표 온도 범위는 활성 `control_policies`(store-level)에서 읽어 반환하고, `PUT /settings/temperature-range`로 저장한다. 활성 정책이 없으면 `temperature_range: null`로 내리고 영업시간만 서빙한다. (2026-07-03 복구 — 이전엔 내부 정책으로만 관리하며 미노출이었음)
+- 사용자의 store membership 권한에 따라 수정 가능 여부를 함께 내려줄 수 있다. (현재 usecase 레이어는 store_role 쓰기 권한을 강제하지 않음 — 모바일 mutation 공통 선재 갭)
 
 데이터 출처:
 

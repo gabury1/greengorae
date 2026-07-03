@@ -3,6 +3,7 @@ from app.core.application.mobile.get_mobile_home_usecase import GetMobileHomeUse
 from app.core.application.mobile.get_mobile_recent_events_usecase import GetMobileRecentEventsUsecase
 from app.core.application.mobile.get_mobile_settings_usecase import GetMobileSettingsUsecase
 from app.core.application.mobile.update_mobile_business_hours_usecase import UpdateMobileBusinessHoursUsecase
+from app.core.application.mobile.update_mobile_temperature_range_usecase import UpdateMobileTemperatureRangeUsecase
 
 __all__ = [
     "CreateMobileFeedbackUsecase",
@@ -10,4 +11,5 @@ __all__ = [
     "GetMobileRecentEventsUsecase",
     "GetMobileSettingsUsecase",
     "UpdateMobileBusinessHoursUsecase",
+    "UpdateMobileTemperatureRangeUsecase",
 ]

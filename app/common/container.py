@@ -43,6 +43,7 @@ from app.core.application import (
     UnpairNodeFromAirconUsecase,
     UnregisterHubUsecase,
     UpdateMobileBusinessHoursUsecase,
+    UpdateMobileTemperatureRangeUsecase,
     VerifyDashboardAdminUsecase,
 )
 from app.core.application.device import (
@@ -91,6 +92,7 @@ class AppContainer:
     get_mobile_recent_events_usecase: GetMobileRecentEventsUsecase
     get_mobile_settings_usecase: GetMobileSettingsUsecase
     update_mobile_business_hours_usecase: UpdateMobileBusinessHoursUsecase
+    update_mobile_temperature_range_usecase: UpdateMobileTemperatureRangeUsecase
     list_dashboard_stores_usecase: ListStoresUsecase
     get_dashboard_store_detail_usecase: GetStoreDetailUsecase
     get_dashboard_sensor_reading_logs_usecase: GetSensorReadingLogsUsecase
@@ -218,6 +220,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         get_mobile_recent_events_usecase=GetMobileRecentEventsUsecase(repo),
         get_mobile_settings_usecase=GetMobileSettingsUsecase(repo),
         update_mobile_business_hours_usecase=UpdateMobileBusinessHoursUsecase(repo),
+        update_mobile_temperature_range_usecase=UpdateMobileTemperatureRangeUsecase(repo),
         list_dashboard_stores_usecase=ListStoresUsecase(repo),
         get_dashboard_store_detail_usecase=GetStoreDetailUsecase(repo),
         get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(repo),

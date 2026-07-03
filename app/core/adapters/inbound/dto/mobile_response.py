@@ -130,8 +130,19 @@ class BusinessHoursResponse(BaseModel):
     overrides: list[BusinessHoursOverrideResponse] = Field(default_factory=list)
 
 
+class TemperatureRangeResponse(BaseModel):
+    min_c: float
+    max_c: float
+
+
 class MobileSettingsResponse(BaseModel):
+    temperature_range: Optional[TemperatureRangeResponse] = None
     business_hours: BusinessHoursResponse
+
+
+class TemperatureRangeUpdateResponse(BaseModel):
+    temperature_range: TemperatureRangeResponse
+    message: str
 
 
 class BusinessHoursUpdateResponse(BaseModel):

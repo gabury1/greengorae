@@ -35,6 +35,7 @@ from app.core.application.mobile import (
     GetMobileRecentEventsUsecase,
     GetMobileSettingsUsecase,
     UpdateMobileBusinessHoursUsecase,
+    UpdateMobileTemperatureRangeUsecase,
 )
 from app.core.application.test_usecase import TestUsecase
 
@@ -71,5 +72,6 @@ __all__ = [
     "UnpairNodeFromAirconUsecase",
     "UnregisterHubUsecase",
     "UpdateMobileBusinessHoursUsecase",
+    "UpdateMobileTemperatureRangeUsecase",
     "VerifyDashboardAdminUsecase",
 ]
