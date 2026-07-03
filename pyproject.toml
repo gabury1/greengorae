@@ -17,6 +17,7 @@ dependencies = [
     "python-multipart>=0.0.9",
     "uvicorn>=0.34",
     "uuid6>=2024.7.10",
+    "holidays>=0.99",
 ]
 
 [dependency-groups]
@@ -29,4 +30,4 @@ dev = [
 package = false
 
 [tool.uv.sources]
-greengorae-control = { git = "https://github.com/T-Gates/greengorae-sim", subdirectory = "greengorae-control", rev = "45803f1d2bd74196375883e3faf75d55da7311f7" }
+greengorae-control = { git = "https://github.com/T-Gates/greengorae-control", tag = "v0.1.0" }
