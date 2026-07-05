@@ -61,12 +61,16 @@ from app.core.application.device import (
 from app.core.adapters.outbound.in_memory_controller_state_repository import (
     InMemoryControllerStateRepository,
 )
+from app.core.adapters.outbound.postgres_control_influence_repository import (
+    PostgresControlInfluenceRepository,
+)
 from app.core.adapters.outbound.postgres_control_override_repository import (
     PostgresControlOverrideRepository,
 )
 from app.core.adapters.outbound.postgres_controller_state_repository import (
     PostgresControllerStateRepository,
 )
+from app.core.ports.control_influence_repository import ControlInfluenceRepository
 from app.core.ports.control_override_repository import ControlOverrideRepository
 from app.core.ports.controller_state_repository import ControllerStateRepository
 from app.core.application.control import AutoControlUsecase
@@ -134,6 +138,7 @@ class AppContainer:
     scheduled_auto_control_usecase: ScheduledAutoControlUsecase
     control_scheduler: ControlScheduler
     control_override_repository: ControlOverrideRepository
+    control_influence_repository: ControlInfluenceRepository
     get_store_schedule_usecase: GetStoreScheduleUsecase
     save_store_schedule_usecase: SaveStoreScheduleUsecase
     get_control_status_usecase: GetControlStatusUsecase
@@ -189,6 +194,9 @@ def build_app_container(settings: Settings) -> AppContainer:
     control_override_repository: ControlOverrideRepository = PostgresControlOverrideRepository(
         repo.engine
     )
+    control_influence_repository: ControlInfluenceRepository = PostgresControlInfluenceRepository(
+        repo.engine
+    )
 
     # Phase 1A 기본 제어 파라미터(전 매장 공통). Phase 2에서 control_policies로 대체.
     default_control_config = ControlMappingConfig(
@@ -203,6 +211,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         config=default_control_config,
         store_repo=repo,
         override_repo=control_override_repository,
+        influence_repo=control_influence_repository,
     )
 
     list_dashboard_stores_usecase = ListStoresUsecase(repo)
@@ -294,6 +303,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         scheduled_auto_control_usecase=scheduled_auto_control_usecase,
         control_scheduler=control_scheduler,
         control_override_repository=control_override_repository,
+        control_influence_repository=control_influence_repository,
         get_store_schedule_usecase=GetStoreScheduleUsecase(repo),
         save_store_schedule_usecase=SaveStoreScheduleUsecase(repo),
         get_control_status_usecase=GetControlStatusUsecase(

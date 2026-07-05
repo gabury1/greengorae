@@ -14,6 +14,7 @@ from greengorae_control.domain.types import DisturbanceCoeffs, UpdateCounters
 
 # AirconWithNodes = 에어컨 + 딸린 노드(센서노드·IR노드) 묶음 (composite 도메인 모델)
 from app.core.domain.models.composite import AirconWithNodes
+from app.core.domain.models.control import AirconZoneInfluence
 
 
 class MissingReadingError(Exception):
@@ -51,14 +52,63 @@ def controller_config(config: ControlMappingConfig) -> ControllerConfig:
 _mapping_to_controller_config = controller_config
 
 
+def _materialize_prediction_gain(
+    aircons_with_nodes: list[AirconWithNodes],
+    config: ControlMappingConfig,
+    influences: list[AirconZoneInfluence] | None,
+) -> np.ndarray:
+    """구조 seed prior(관계형 influences) → prediction_gain[N×N] 행렬.
+
+    ★계약(control_mapping 스펙 TG-158):
+      - 차원·순서는 aircon_id 순서 그대로(N==M, zone_order==aircon_order). 스냅샷 차원 보존을
+        위해 sensor_node 축으로 절대 바꾸지 않는다.
+      - materialize 방향 = [zone, aircon]: gain[zone_idx, aircon_idx] = w_ij.
+        (qp_solver의 gain@u_aircon→zone 정합. row=zone, col=제어 aircon)
+      - zone_idx = 그 sensor_node를 소유한 aircon의 order idx (zone=aircon 1:1 가정).
+      - influences가 없으면(백필 전·빈 store) seed_gain*eye 폴백 → 기존 cold-start와 동일(무회귀).
+      - influences가 있어도 **base가 seed_gain*eye**라, 특정 aircon 대각 행이 누락돼도
+        self-gain은 seed_gain 유지(부분커버리지 무회귀 방지). influence 있는 셀만 override.
+      - 대각만 담긴 influences(각 aircon 자기 zone, w=seed_gain)면 결과 == seed_gain*eye.
+    """
+    order = [str(awn.aircon.id) for awn in aircons_with_nodes]
+    m = len(order)
+
+    # influences 없으면 기존과 동일한 대각 seed로 폴백.
+    if not influences:
+        return config.seed_gain * np.eye(m)
+
+    aircon_to_idx = {aircon_id: idx for idx, aircon_id in enumerate(order)}
+    # sensor_node → 소유 aircon의 order idx = zone idx (zone=aircon 1:1)
+    node_to_zone_idx: dict[str, int] = {}
+    for idx, awn in enumerate(aircons_with_nodes):
+        if awn.sensor_node is not None:
+            node_to_zone_idx[str(awn.sensor_node.id)] = idx
+
+    # ★per-cell 폴백: base를 seed_gain*eye로 시작 → influences에 대각 행이 없는 aircon도
+    # self-gain이 seed_gain으로 유지된다(백필 후 신규 aircon·백필시 오프라인 센서 등
+    # 부분커버리지에서 self-gain이 0으로 조용히 떨어지는 무회귀 갭 차단). influence 행이
+    # 있는 셀만 그 값으로 override(명시적 0 포함). 대각만 채워지면 결과 == seed_gain*eye.
+    gain = config.seed_gain * np.eye(m)
+    for inf in influences:
+        aircon_idx = aircon_to_idx.get(str(inf.aircon_id))
+        zone_idx = node_to_zone_idx.get(str(inf.sensor_node_id))
+        if aircon_idx is None or zone_idx is None:
+            # 현재 구성에 없는 aircon/sensor_node 참조(구성 변경 잔여 행) → 무시
+            continue
+        gain[zone_idx, aircon_idx] = float(inf.w_ij)
+    return gain
+
+
 def build_initial_state(
     aircons_with_nodes: list[AirconWithNodes],
     config: ControlMappingConfig,
+    influences: list[AirconZoneInfluence] | None = None,
 ) -> ControllerState:
-    """cold-start ControllerState. 운영 설계: CONTROLLING 시작, 대각 seed gain.
+    """cold-start ControllerState. 운영 설계: CONTROLLING 시작, 구조 seed prior gain.
 
     PROBING 진입은 외부 오버라이드(probe override) 경유. 자동 진입 없음(TG-136).
-    zone=aircon 1:1 → N==M. prediction_gain = seed_gain * I.
+    zone=aircon 1:1 → N==M.
+    prediction_gain = influences materialize([zone, aircon]) — influences 없으면 seed_gain*I.
     """
     # 에어컨 id 목록 = 배열 행/열 순서의 기준 (run_cycle의 정렬과 동일해야 함)
     order = [str(awn.aircon.id) for awn in aircons_with_nodes]
@@ -68,7 +118,9 @@ def build_initial_state(
         probe_progress=None,                         # CONTROLLING 시작 — probe_progress 불필요
         aircon_order=list(order),                     # W 행 순서 ↔ 물리 에어컨 id
         zone_order=list(order),                       # 1:1 가정 (zone=aircon, 진짜론 다대다)
-        prediction_gain=config.seed_gain * np.eye(m), # ★W = 대각 단위행렬×seed = "각 에어컨 자기 zone만" 가짜 지도
+        prediction_gain=_materialize_prediction_gain(  # ★구조 seed prior(없으면 seed_gain*eye)
+            aircons_with_nodes, config, influences
+        ),
         drift=np.zeros(m),                            # drift observer 초기 0
         previous_temperatures=None,                   # 첫 사이클 drift=0 (직전 온도 없음)
         last_command=np.zeros(m),                     # 직전 명령 없음 (warm-start 0)

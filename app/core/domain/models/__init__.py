@@ -15,6 +15,7 @@ from app.core.domain.models.device import Aircon, Hub, Node
 from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
 from app.core.domain.models.reading import SensorReading, DeviceStatusLog, WeatherReading
 from app.core.domain.models.control import (
+    AirconZoneInfluence,
     ControlPolicy,
     ControlDecision,
     DeviceCommand,
@@ -70,6 +71,7 @@ __all__ = [
     "SensorReading",
     "DeviceStatusLog",
     "WeatherReading",
+    "AirconZoneInfluence",
     "ControlPolicy",
     "ControlDecision",
     "DeviceCommand",
