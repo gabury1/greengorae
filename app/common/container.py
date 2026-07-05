@@ -210,6 +210,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         list_stores_usecase=list_dashboard_stores_usecase,
         auto_control_usecase=auto_control_usecase,
         ambient_fallback=settings.control_ambient_fallback,
+        store_allowlist=settings.control_store_allowlist_ids,
     )
     control_scheduler = ControlScheduler(
         usecase=scheduled_auto_control_usecase,

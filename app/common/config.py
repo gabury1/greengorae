@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     # 자동제어 루프 주기 (초) 및 외기온 폴백 (Phase 2 이전)
     control_interval_seconds: int = 300
     control_ambient_fallback: float = 31.0
+    # 파일럿 제어 게이트 (TG-156): 콤마구분 store id allowlist.
+    # 빈값이면 전매장 제어(기존 동작 유지). 설정 시 그 매장만 자동제어.
+    control_store_allowlist: str = ""
     google_oauth_client_id: str = ""
     apple_client_id: str = ""
     apple_ios_client_id: str = ""
@@ -33,6 +36,14 @@ class Settings(BaseSettings):
     controller_state_backend: str = "memory"
     # 알고리즘 variant 식별자 (controller_state_snapshots.algorithm_id)
     control_algorithm_id: str = "qp"
+
+    @property
+    def control_store_allowlist_ids(self) -> list[str]:
+        """control_store_allowlist(콤마구분 문자열)를 store id 리스트로 파싱.
+
+        빈값·공백만 있으면 [] → 게이트 미적용(전매장 제어).
+        """
+        return [s.strip() for s in self.control_store_allowlist.split(",") if s.strip()]
 
     class Config:
         env_prefix = "TEMPIO_"
