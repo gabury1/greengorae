@@ -22,6 +22,10 @@ class SensorReport(BaseModel):
     wifi_rssi: Optional[int] = None
     free_heap: Optional[int] = None
     uptime_ms: Optional[int] = None
+    # 노드 계측 메타 — seq: 노드 광고 순번(wake마다 +1, uint8), 서버가 갭으로 수신률 계산
+    seq: Optional[int] = None
+    # reset_anomaly: 노드 비정상 리셋/브라운아웃 의심 플래그
+    reset_anomaly: Optional[bool] = None
     timestamp: Optional[datetime] = None
 
     @classmethod
