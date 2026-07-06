@@ -33,6 +33,7 @@ from app.common.dependencies import (
     get_save_store_schedule_usecase,
     get_unpair_node_from_aircon_usecase,
     get_unregister_hub_usecase,
+    get_update_aircon_usecase,
     get_work_order_detail_usecase,
 )
 from app.common.response import success
@@ -45,6 +46,7 @@ from app.core.adapters.inbound.dto.dashboard_request import (
     PairNodesRequest,
     RegisterHubRequest,
     StoreScheduleRequest,
+    UpdateAirconRequest,
 )
 from app.core.adapters.inbound.dto.dashboard_response import (
     CommandLogResponse,
@@ -106,6 +108,7 @@ from app.core.application.dashboard import (
     RegisterHubUsecase,
     UnpairNodeFromAirconUsecase,
     UnregisterHubUsecase,
+    UpdateAirconUsecase,
 )
 from app.core.domain.models.schedule import StoreSchedule
 from app.core.ports.dashboard_auth import DashboardAdminSession
@@ -196,6 +199,7 @@ def get_store_detail(
                     brand=aircon.brand,
                     protocol=aircon.protocol,
                     status=aircon.status,
+                    model=aircon.model,
                     install_location=aircon.install_location,
                 )
                 for aircon in detail.aircons
@@ -397,6 +401,19 @@ def delete_aircon(
 ):
     count = usecase.execute(store_id, aircon_id)
     return success({"unpaired_nodes": count})
+
+
+@dashboard_router.patch("/stores/{store_id}/aircons/{aircon_id}")
+def update_aircon(
+    store_id: UUID,
+    aircon_id: UUID,
+    req: UpdateAirconRequest,
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: UpdateAirconUsecase = Depends(get_update_aircon_usecase),
+):
+    fields = req.model_dump(exclude_unset=True)
+    result = usecase.execute(store_id, aircon_id, fields)
+    return success(result)
 
 
 # --- 노드 페어링 ---

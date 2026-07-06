@@ -37,6 +37,7 @@ from app.core.application.dashboard import (
     SaveStoreScheduleUsecase,
     UnpairNodeFromAirconUsecase,
     UnregisterHubUsecase,
+    UpdateAirconUsecase,
     VerifyDashboardAdminUsecase,
 )
 from app.core.application.hub_status_usecase import HubStatusUsecase
@@ -93,6 +94,7 @@ __all__ = [
     "TestUsecase",
     "UnpairNodeFromAirconUsecase",
     "UnregisterHubUsecase",
+    "UpdateAirconUsecase",
     "UpdateMobileBusinessHoursUsecase",
     "UpdateMobileTemperatureRangeUsecase",
     "VerifyDashboardAdminUsecase",

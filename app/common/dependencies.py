@@ -48,6 +48,7 @@ from app.core.application import (
     TestUsecase,
     UnpairNodeFromAirconUsecase,
     UnregisterHubUsecase,
+    UpdateAirconUsecase,
     UpdateMobileBusinessHoursUsecase,
     UpdateMobileTemperatureRangeUsecase,
     VerifyDashboardAdminUsecase,
@@ -217,6 +218,10 @@ def get_required_api_key_verifier(request: Request, x_api_key: str = Header(None
 
 def get_create_aircon_usecase(request: Request) -> CreateAirconUsecase:
     return get_container(request).create_aircon_usecase
+
+
+def get_update_aircon_usecase(request: Request) -> UpdateAirconUsecase:
+    return get_container(request).update_aircon_usecase
 
 
 def get_create_store_invitation_usecase(request: Request) -> CreateStoreInvitationUsecase:

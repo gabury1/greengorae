@@ -457,6 +457,7 @@ class PostgresRepository(SensorRepository):
                         name,
                         brand,
                         protocol,
+                        model,
                         status,
                         install_location
                     from aircons
@@ -563,6 +564,7 @@ class PostgresRepository(SensorRepository):
                     brand=row["brand"],
                     protocol=row["protocol"],
                     status=row["status"],
+                    model=row["model"],
                     install_location=row["install_location"],
                 )
                 for row in aircons

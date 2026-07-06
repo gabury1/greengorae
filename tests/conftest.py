@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.device import Aircon, Hub, Node
 from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
 from app.core.ports.device_repository import DeviceRepository
@@ -146,6 +147,19 @@ class FakeDeviceRepository(DeviceRepository):
         )
         self.aircons[aircon_id] = aircon
         return aircon
+
+    def update_aircon(self, store_id: UUID, aircon_id: UUID, fields: dict) -> Aircon:
+        aircon = self.aircons.get(aircon_id)
+        if aircon is None or aircon.store_id != store_id:
+            raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
+        data = aircon.model_dump()
+        for key in ("name", "brand", "model", "install_location"):
+            if key in fields:
+                data[key] = fields[key]
+        data["updated_at"] = datetime.now(timezone.utc)
+        updated = Aircon(**data)
+        self.aircons[aircon_id] = updated
+        return updated
 
     def delete_aircon(self, aircon_id: UUID) -> bool:
         return self.aircons.pop(aircon_id, None) is not None

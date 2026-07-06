@@ -25,6 +25,11 @@ class AirconService:
             raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
         return self.repo.insert_aircon(store_id, name, brand, protocol, rated_kw, model, install_location)
 
+    def update(self, store_id: UUID, aircon_id: UUID, fields: dict) -> Aircon:
+        if self.repo.find_aircon(store_id, aircon_id) is None:
+            raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
+        return self.repo.update_aircon(store_id, aircon_id, fields)
+
     def delete(self, store_id: UUID, aircon_id: UUID) -> None:
         if self.repo.find_aircon(store_id, aircon_id) is None:
             raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)

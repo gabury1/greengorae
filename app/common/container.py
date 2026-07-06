@@ -55,6 +55,7 @@ from app.core.application import (
     TestUsecase,
     UnpairNodeFromAirconUsecase,
     UnregisterHubUsecase,
+    UpdateAirconUsecase,
     UpdateMobileBusinessHoursUsecase,
     UpdateMobileTemperatureRangeUsecase,
     VerifyDashboardAdminUsecase,
@@ -129,6 +130,7 @@ class AppContainer:
     delete_aircon_usecase: DeleteAirconUsecase
     pair_nodes_with_aircon_usecase: PairNodesWithAirconUsecase
     unpair_node_from_aircon_usecase: UnpairNodeFromAirconUsecase
+    update_aircon_usecase: UpdateAirconUsecase
     list_hubs_usecase: ListHubsUsecase
     register_hub_usecase: RegisterHubUsecase
     get_hub_detail_usecase: GetHubDetailUsecase
@@ -295,6 +297,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             dev_mode=settings.enable_dev_dashboard_auth,
         ),
         create_aircon_usecase=CreateAirconUsecase(aircon_service),
+        update_aircon_usecase=UpdateAirconUsecase(aircon_service),
         create_store_invitation_usecase=CreateStoreInvitationUsecase(auth_repository),
         list_aircons_with_nodes_usecase=ListAirconsWithNodesUsecase(aircon_service),
         get_aircon_detail_usecase=GetAirconDetailUsecase(aircon_service),

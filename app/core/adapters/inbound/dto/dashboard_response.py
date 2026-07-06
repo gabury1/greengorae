@@ -52,6 +52,7 @@ class DashboardAirconResponse(BaseModel):
     brand: str
     protocol: str
     status: str
+    model: Optional[str] = None
     install_location: Optional[str] = None
 
 

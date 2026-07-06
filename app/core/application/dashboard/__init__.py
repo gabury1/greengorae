@@ -27,6 +27,7 @@ from app.core.application.dashboard.register_hub_usecase import RegisterHubUseca
 from app.core.application.dashboard.save_store_schedule_usecase import SaveStoreScheduleUsecase
 from app.core.application.dashboard.unpair_node_from_aircon_usecase import UnpairNodeFromAirconUsecase
 from app.core.application.dashboard.unregister_hub_usecase import UnregisterHubUsecase
+from app.core.application.dashboard.update_aircon_usecase import UpdateAirconUsecase
 from app.core.application.dashboard.verify_dashboard_admin_usecase import VerifyDashboardAdminUsecase
 
 __all__ = [
@@ -59,5 +60,6 @@ __all__ = [
     "SaveStoreScheduleUsecase",
     "UnpairNodeFromAirconUsecase",
     "UnregisterHubUsecase",
+    "UpdateAirconUsecase",
     "VerifyDashboardAdminUsecase",
 ]
