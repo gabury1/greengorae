@@ -8,6 +8,7 @@ from app.core.adapters.outbound.jwt_auth_token_service import JwtAuthTokenServic
 from app.core.adapters.outbound.mqtt_publisher import MqttPublisher
 from app.core.adapters.outbound.oauth_social_provider_verifier import OAuthSocialProviderVerifier
 from app.core.adapters.outbound.postgres_device_repository import PostgresDeviceRepository
+from app.core.adapters.outbound.postgres_work_order_repository import PostgresWorkOrderRepository
 from app.core.adapters.outbound.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.postgres_dashboard_admin_repository import PostgresDashboardAdminRepository
 from app.core.adapters.outbound.postgres_repo import PostgresRepository
@@ -15,6 +16,9 @@ from app.core.adapters.outbound.not_configured_dashboard_token_verifier import N
 from app.core.application import (
     CreateMobileFeedbackUsecase,
     CreateStoreUsecase,
+    CancelWorkOrderUsecase,
+    CompleteWorkOrderUsecase,
+    CreateWorkOrderUsecase,
     DevAuthTokenUsecase,
     CreateAirconUsecase,
     CreateStoreInvitationUsecase,
@@ -38,6 +42,8 @@ from app.core.application import (
     ListHubsUsecase,
     ListUnassignedNodesUsecase,
     ListUnregisteredHubsUsecase,
+    ListWorkOrdersUsecase,
+    GetWorkOrderDetailUsecase,
     LogoutUsecase,
     ManageOverrideUsecase,
     ManualControlUsecase,
@@ -129,6 +135,11 @@ class AppContainer:
     unregister_hub_usecase: UnregisterHubUsecase
     list_unassigned_nodes_usecase: ListUnassignedNodesUsecase
     list_unregistered_hubs_usecase: ListUnregisteredHubsUsecase
+    create_work_order_usecase: CreateWorkOrderUsecase
+    list_work_orders_usecase: ListWorkOrdersUsecase
+    get_work_order_detail_usecase: GetWorkOrderDetailUsecase
+    complete_work_order_usecase: CompleteWorkOrderUsecase
+    cancel_work_order_usecase: CancelWorkOrderUsecase
     set_protocol_usecase: SetProtocolUsecase
     set_interval_usecase: SetIntervalUsecase
     reset_node_usecase: ResetNodeUsecase
@@ -181,6 +192,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     refresh_token_ttl = timedelta(days=settings.refresh_token_ttl_days)
     join_store_token_ttl = timedelta(minutes=settings.join_store_token_ttl_minutes)
     dashboard_token_verifier = NotConfiguredDashboardTokenVerifier()
+    work_order_repo = PostgresWorkOrderRepository(repo.engine)
     dashboard_admin_repository = PostgresDashboardAdminRepository(repo.engine)
 
     subscriber.on_report(report_service.process_report)
@@ -320,4 +332,9 @@ def build_app_container(settings: Settings) -> AppContainer:
             state_repo=controller_state_repository,
         ),
         create_store_usecase=CreateStoreUsecase(repo),
+        create_work_order_usecase=CreateWorkOrderUsecase(work_order_repo, device_repo),
+        list_work_orders_usecase=ListWorkOrdersUsecase(work_order_repo),
+        get_work_order_detail_usecase=GetWorkOrderDetailUsecase(work_order_repo),
+        complete_work_order_usecase=CompleteWorkOrderUsecase(work_order_repo),
+        cancel_work_order_usecase=CancelWorkOrderUsecase(work_order_repo),
     )

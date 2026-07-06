@@ -31,3 +31,7 @@ class DashboardErrorCode(BaseErrorCode):
     OVERRIDE_ALREADY_TERMINAL = (HTTPStatus.UNPROCESSABLE_ENTITY, "이미 완료 또는 취소된 오버라이드입니다")
     OVERRIDE_OUTSIDE_BUSINESS_HOURS = (HTTPStatus.UNPROCESSABLE_ENTITY, "영업 외 시간에는 setpoint 오버라이드를 생성할 수 없습니다")
     OVERRIDE_PROBING_IN_PROGRESS = (HTTPStatus.CONFLICT, "열분석(PROBING) 진행 중에는 setpoint 오버라이드를 생성할 수 없습니다")
+    WORK_ORDER_NOT_FOUND = (HTTPStatus.NOT_FOUND, "설치 작업을 찾을 수 없습니다")
+    WORK_ORDER_ALREADY_CLOSED = (HTTPStatus.CONFLICT, "이미 완료 또는 취소된 설치 작업입니다")
+    WORK_ORDER_EMPTY_DEVICES = (HTTPStatus.UNPROCESSABLE_ENTITY, "설치할 장치가 없습니다")
+    WORK_ORDER_DEVICE_NOT_IN_STORE = (HTTPStatus.UNPROCESSABLE_ENTITY, "해당 매장 소속이 아닌 장치입니다")

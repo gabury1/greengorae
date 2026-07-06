@@ -1,9 +1,9 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.domain.models.schedule import StoreSchedule
 
@@ -50,6 +50,25 @@ class RegisterHubRequest(BaseModel):
 
 # 도메인 모델이 스키마 SoT이며 모든 검증 로직을 포함하므로 직접 사용
 StoreScheduleRequest = StoreSchedule
+
+
+class CreateWorkOrderRequest(BaseModel):
+    """설치 작업서 생성 — 설치기사는 자유텍스트(계정 아님), 장치는 허브/노드 id 목록."""
+
+    installer_name: str = Field(min_length=1, max_length=100)
+    installer_phone: Optional[str] = Field(default=None, max_length=32)
+    scheduled_date: date
+    note: Optional[str] = Field(default=None, max_length=500)
+    hub_ids: list[UUID] = Field(default_factory=list, max_length=200)
+    node_ids: list[UUID] = Field(default_factory=list, max_length=200)
+
+    @field_validator("installer_name")
+    @classmethod
+    def strip_installer_name(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("installer_name은 공백일 수 없습니다")
+        return stripped
 
 
 class CreateOverrideRequest(BaseModel):

@@ -163,4 +163,14 @@ GET  /api/v1/dashboard/stores/{store_id}/readings
 GET  /api/v1/dashboard/stores/{store_id}/commands
 POST /api/v1/dashboard/stores/{store_id}/commands
 GET  /api/v1/dashboard/stores/{store_id}/savings-estimate
+POST /api/v1/dashboard/stores/{store_id}/work-orders
+GET  /api/v1/dashboard/work-orders
+GET  /api/v1/dashboard/work-orders/{work_order_id}
+POST /api/v1/dashboard/work-orders/{work_order_id}/complete
+POST /api/v1/dashboard/work-orders/{work_order_id}/cancel
 ```
+
+설치 작업(work order, TG-192): 설치 SOP 2단계에서 운영이 생성(설치기사 자유텍스트 +
+장치 묶음 스냅샷), 3단계에서 수동 "완료" 처리. complete는 매장 `ONBOARDING→ACTIVE`
+전환까지 단일 트랜잭션(이미 ACTIVE면 멱등, INACTIVE/ARCHIVED는 승격 생략). 설계는
+`docs/superpowers/specs/2026-07-06-tg192-work-order-design.md` 참조.

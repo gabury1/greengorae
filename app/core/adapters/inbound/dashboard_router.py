@@ -1,13 +1,16 @@
-from typing import Optional
+from typing import Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Security
 
 from app.common.dependencies import (
     get_aircon_detail_usecase,
+    get_cancel_work_order_usecase,
+    get_complete_work_order_usecase,
     get_create_aircon_usecase,
     get_create_store_invitation_usecase,
     get_create_store_usecase,
+    get_create_work_order_usecase,
     get_dashboard_admin_session,
     get_dashboard_commands_logs_usecase,
     get_dashboard_list_stores_usecase,
@@ -23,18 +26,21 @@ from app.common.dependencies import (
     get_list_hubs_usecase,
     get_list_unassigned_nodes_usecase,
     get_list_unregistered_hubs_usecase,
+    get_list_work_orders_usecase,
     get_manage_override_usecase,
     get_pair_nodes_with_aircon_usecase,
     get_register_hub_usecase,
     get_save_store_schedule_usecase,
     get_unpair_node_from_aircon_usecase,
     get_unregister_hub_usecase,
+    get_work_order_detail_usecase,
 )
 from app.common.response import success
 from app.core.adapters.inbound.dto.dashboard_request import (
     CreateAirconRequest,
     CreateOverrideRequest,
     CreateStoreRequest,
+    CreateWorkOrderRequest,
     ManualControlRequest,
     PairNodesRequest,
     RegisterHubRequest,
@@ -81,9 +87,14 @@ from app.core.application import (
     SaveStoreScheduleUsecase,
 )
 from app.core.application.dashboard import (
+    CancelWorkOrderUsecase,
+    CompleteWorkOrderUsecase,
     CreateAirconUsecase,
     CreateStoreInvitationUsecase,
     CreateStoreUsecase,
+    CreateWorkOrderUsecase,
+    GetWorkOrderDetailUsecase,
+    ListWorkOrdersUsecase,
     DeleteAirconUsecase,
     GetAirconDetailUsecase,
     GetHubDetailUsecase,
@@ -479,6 +490,65 @@ def list_unregistered_hubs(
     usecase: ListUnregisteredHubsUsecase = Depends(get_list_unregistered_hubs_usecase),
 ):
     return success(usecase.execute())
+
+
+# --- 설치 작업(work order) ---
+
+@dashboard_router.post("/stores/{store_id}/work-orders")
+def create_work_order(
+    store_id: UUID,
+    req: CreateWorkOrderRequest,
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: CreateWorkOrderUsecase = Depends(get_create_work_order_usecase),
+):
+    result = usecase.execute(
+        store_id=store_id,
+        installer_name=req.installer_name,
+        installer_phone=req.installer_phone,
+        scheduled_date=req.scheduled_date,
+        note=req.note,
+        hub_ids=req.hub_ids,
+        node_ids=req.node_ids,
+    )
+    return success(result)
+
+
+@dashboard_router.get("/work-orders")
+def list_work_orders(
+    status: Optional[Literal["SCHEDULED", "COMPLETED", "CANCELED"]] = Query(default=None),
+    store_id: Optional[UUID] = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: ListWorkOrdersUsecase = Depends(get_list_work_orders_usecase),
+):
+    return success(usecase.execute(status=status, store_id=store_id, limit=limit))
+
+
+@dashboard_router.get("/work-orders/{work_order_id}")
+def get_work_order_detail(
+    work_order_id: UUID,
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: GetWorkOrderDetailUsecase = Depends(get_work_order_detail_usecase),
+):
+    return success(usecase.execute(work_order_id))
+
+
+@dashboard_router.post("/work-orders/{work_order_id}/complete")
+def complete_work_order(
+    work_order_id: UUID,
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: CompleteWorkOrderUsecase = Depends(get_complete_work_order_usecase),
+):
+    return success(usecase.execute(work_order_id))
+
+
+@dashboard_router.post("/work-orders/{work_order_id}/cancel")
+def cancel_work_order(
+    work_order_id: UUID,
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: CancelWorkOrderUsecase = Depends(get_cancel_work_order_usecase),
+):
+    return success(usecase.execute(work_order_id))
 
 
 # ── 스케줄 / 오버라이드 엔드포인트 ──────────────────────────────────────────
