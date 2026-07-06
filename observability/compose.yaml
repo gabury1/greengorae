@@ -38,6 +38,10 @@ services:
     restart: unless-stopped
     ports:
       - "3001:3000"                  # 호스트 3001 → 컨테이너 3000 (3000은 next-server 점유)
+    # Slack bot token 은 여기(observability/.env)에서만 주입 — 커밋되는 파일엔 평문 없음.
+    # 파일이 없어도 up 은 되지만 알림 발송 시 인증 실패하니, 검증 전에 .env 를 채운다.
+    env_file:
+      - .env
     environment:
       # 로컬 개발: 익명 접근 허용(Viewer) + admin/admin. UI 로그인 마찰 제거.
       GF_AUTH_ANONYMOUS_ENABLED: "true"
@@ -46,7 +50,10 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: "admin"
       GF_USERS_DEFAULT_THEME: "dark"
       # 프로비저닝 경로(아래 볼륨 마운트와 일치).
+      # provisioning/ 하위의 datasources·dashboards·alerting 을 모두 자동 로드한다.
       GF_PATHS_PROVISIONING: /etc/grafana/provisioning
+      # provisioning yaml 안의 ${SLACK_BOT_TOKEN} 치환용. .env 에서 공급.
+      SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN}
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro

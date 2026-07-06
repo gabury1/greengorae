@@ -1,0 +1,109 @@
+# Grafana Alerting — 알림 룰 프로비저닝 (UI 클릭 없이 코드로).
+#
+# 크리티컬 5 이벤트(env=prod 만)가 최근 5분 window 에 1건 이상 발생하면 발화.
+# Loki 로그 쿼리는 그대로는 숫자가 아니라 발화 판정이 안 되므로,
+# count_over_time 으로 집계 → reduce(last) 로 스칼라화 → threshold(> 0) 로 판정한다.
+#
+# 데이터 흐름(3-스테이지 표준 패턴):
+#   A: Loki query   — count_over_time(...[5m]) : 시계열(에러 개수)
+#   B: reduce        — A 의 마지막 값 → 스칼라 1개
+#   C: threshold     — B > 0 이면 발화 (condition = C)
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: tempio-critical
+    folder: Tempio Alerts        # 부팅 시 이 폴더가 없으면 Grafana 가 생성한다.
+    interval: 1m                 # 평가 주기 1분.
+    rules:
+      - uid: tempio-critical-events
+        title: Tempio 크리티컬 에러 (prod)
+        # 발화 판정에 쓸 refId.
+        condition: C
+        data:
+          # --- A: Loki 에서 크리티컬 이벤트 개수 집계 ---
+          - refId: A
+            # 최근 5분 window 를 본다 (from=300s 전, to=now).
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: loki      # datasources/loki.yaml 의 uid.
+            model:
+              refId: A
+              datasource:
+                type: loki
+                uid: loki
+              # env="prod" 하드필터 필수 — local/dev 에러는 절대 알림 안 감(이중 차단).
+              # level 라벨은 파이썬 levelname 이라 대문자(ERROR).
+              # event 는 | json 파싱 후 필드.
+              #
+              # sum by (event, env): event 라벨을 집계 후에도 보존한다.
+              #  → 발화 알림 인스턴스마다 어떤 이벤트가 터졌는지 라벨로 남아
+              #    Slack 메시지에서 {{ .Labels.event }} 로 보여줄 수 있다.
+              #  (store_id 는 고카디널리티라 group-by 하지 않음 — 상세는 대시보드에서 확인.)
+              expr: >-
+                sum by (event, env) (count_over_time({env="prod", level="ERROR"} | json | event=~"mqtt_startup_failed|db_schema_check_failed|control_loop_failed|control_ir_send_failed|mqtt_publish_failed" [5m]))
+              queryType: range
+              intervalMs: 1000
+              maxDataPoints: 43200
+
+          # --- B: A 시계열을 스칼라 1개로 축약(last) ---
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              reducer: last
+              # 데이터가 아예 없으면(에러 0건) reduce 결과가 비어 NoData 가 된다.
+              # → 0 으로 채워 threshold 가 정상적으로 "0 > 0 = false" 판정하게 한다.
+              settings:
+                mode: replaceNN
+                replaceWithValue: 0
+
+          # --- C: threshold — 5분간 1건이라도 있으면(> 0) 발화 ---
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+
+        # 에러가 안 나면(NoData) 알림 안 보냄 — 위 replaceNN 으로 0 처리하므로 OK.
+        noDataState: OK
+        # 쿼리 실행 자체가 실패하면 알림(파이프라인 이상 신호).
+        execErrState: Alerting
+        # window 안에 1건이라도 걸리면 즉시 발화(추가 지속시간 요구 안 함).
+        for: 0m
+        annotations:
+          summary: 'prod 크리티컬: {{ $labels.event }} — 최근 5분 {{ $values.B.Value }}건'
+          description: '이벤트 {{ $labels.event }} 가 최근 5분간 {{ $values.B.Value }}회 발생 (env=prod). 상세 로그는 Grafana Tempio Observability 대시보드 참조.'
+        labels:
+          severity: critical       # policies.yaml 가 이 라벨로 slack-critical 로 라우팅.
+          env: prod
+        isPaused: false

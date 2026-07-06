@@ -1,0 +1,24 @@
+# Grafana Alerting — notification policy 프로비저닝 (UI 클릭 없이 코드로).
+#
+# 루트 정책 아래 severity=critical 라벨이 붙은 알림을 slack-critical 로 라우팅.
+# (rules.yaml 의 룰이 labels.severity=critical 를 달아준다.)
+#
+# ⚠ policies.yaml 은 루트 정책 "전체를 덮어쓴다"(단일 루트). receiver 에 지정한
+#    contact point(여기선 slack-critical)가 반드시 존재해야 프로비저닝이 통과한다.
+apiVersion: 1
+
+policies:
+  - orgId: 1
+    # 루트 receiver — 매칭 안 되는 알림도 일단 여기로(크리티컬 채널로 통일).
+    receiver: slack-critical
+    group_by:
+      - grafana_folder
+      - alertname
+    routes:
+      # 크리티컬만 명시적으로 slack-critical 로.
+      - receiver: slack-critical
+        matchers:
+          - severity = critical
+        group_wait: 30s        # 첫 알림 전 30초 그룹핑 대기.
+        group_interval: 1m     # 같은 그룹 후속 알림 최소 간격.
+        repeat_interval: 4h    # 미해결 시 재통지 간격.

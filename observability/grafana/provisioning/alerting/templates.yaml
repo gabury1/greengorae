@@ -1,0 +1,31 @@
+# Grafana Alerting — Slack 메시지 템플릿 프로비저닝 (선택).
+# contactpoints.yaml 의 title/text 가 이 템플릿을 참조한다.
+#
+# 알림 라벨 = rules.yaml 의 sum by (event, env) 로 보존된 라벨 + 룰 정적 라벨.
+#   .Labels.event      크리티컬 이벤트명(예: mqtt_publish_failed) — 집계 후에도 살아있음
+#   .Labels.env        prod (룰 정적 라벨)
+#   .Labels.severity   critical (룰 정적 라벨)
+#   .Annotations.summary/description  rules.yaml 에서 만든 요약/상세
+# (store_id 는 고카디널리티라 집계 후 라벨에 없음 → 상세는 대시보드에서.)
+apiVersion: 1
+
+templates:
+  - orgId: 1
+    name: slack-critical-templates
+    template: |
+      {{ define "slack.critical.title" -}}
+      🔴 [PROD 크리티컬] {{ .Status | toUpper }} — {{ len .Alerts.Firing }}건 발화
+      {{- end }}
+
+      {{ define "slack.critical.text" -}}
+      {{ range .Alerts -}}
+      *상태*: {{ .Status | toUpper }}
+      *이벤트*: {{ if .Labels.event }}{{ .Labels.event }}{{ else }}(unknown){{ end }}
+      *요약*: {{ .Annotations.summary }}
+      {{ if .Annotations.description }}*상세*: {{ .Annotations.description }}
+      {{ end }}*env*: {{ .Labels.env }}
+      {{ if .DashboardURL }}<{{ .DashboardURL }}|대시보드 열기>
+      {{ end }}
+      --------------------------------
+      {{ end }}
+      {{- end }}
