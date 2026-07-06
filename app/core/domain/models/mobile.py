@@ -31,6 +31,16 @@ class MobileHomeSnapshot(BaseModel):
     avoided_runtime_min: Optional[int] = None
 
 
+class MobileHomeZoneSnapshot(BaseModel):
+    """TG-193: 에어컨(zone)별 최신 센서 스냅샷. 리딩 없는 에어컨은 latest_* None."""
+
+    aircon_id: str
+    aircon_name: str
+    latest_temperature_c: Optional[float] = None
+    latest_humidity_percent: Optional[float] = None
+    latest_sensor_seen_at: Optional[datetime] = None
+
+
 class MobileRecentEventSource(BaseModel):
     source_type: str
     source_id: str

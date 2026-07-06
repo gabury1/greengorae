@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 from app.common.error import AppException, MobileErrorCode
 from app.core.application.auth.current_session import CurrentSession
-from app.core.domain.models import MobileHomeSnapshot
+from app.core.domain.models import MobileHomeSnapshot, MobileHomeZoneSnapshot
 from app.core.ports.repository import SensorRepository
 
 
@@ -17,18 +17,23 @@ class GetMobileHomeUsecase:
         if snapshot is None:
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND)
 
+        zone_snapshots = self.repo.list_mobile_home_zone_snapshots(session.store_id)
+        # TG-193: 헤드라인 온도/습도는 화면의 zone 타일과 항상 일치하도록
+        # 에어컨-페어링 경로(zones)의 최신값에서 뽑는다. hub-path(미페어 센서 포함)
+        # 스냅샷은 freshness/last_seen("센서가 살아있나") 신호로만 계속 쓴다.
+        rep_temperature_c, rep_humidity_percent = self._representative_reading(zone_snapshots)
         server_time = self.clock()
         automation = self._automation(snapshot)
         freshness = self._freshness(snapshot, server_time)
-        comfort = self._comfort(snapshot)
+        comfort = self._comfort(rep_temperature_c, snapshot)
         quick_alert = self._quick_alert(freshness["status"], automation["status"], comfort["status"], snapshot, server_time)
 
         return {
             "store": {"id": snapshot.store_id, "name": snapshot.store_name},
             "automation": automation,
             "sensor_status": {
-                "temperature_c": snapshot.latest_temperature_c,
-                "humidity_percent": snapshot.latest_humidity_percent,
+                "temperature_c": rep_temperature_c,
+                "humidity_percent": rep_humidity_percent,
                 "last_sensor_seen_at": self._iso_or_none(snapshot.latest_sensor_seen_at),
             },
             "comfort": comfort,
@@ -36,6 +41,7 @@ class GetMobileHomeUsecase:
             "freshness": freshness,
             "savings_estimate": self._savings_estimate(snapshot),
             "quick_alert": quick_alert,
+            "zones": self._zones(zone_snapshots, snapshot, automation["status"]),
             "server_time": server_time.isoformat(),
         }
 
@@ -85,15 +91,72 @@ class GetMobileHomeUsecase:
             "message": message,
         }
 
-    def _comfort(self, snapshot: MobileHomeSnapshot) -> dict:
-        temperature = snapshot.latest_temperature_c
+    def _representative_reading(
+        self, zone_snapshots: list[MobileHomeZoneSnapshot]
+    ) -> tuple[float | None, float | None]:
+        """헤드라인 대표 온도/습도 = 가장 최근 수신된 zone(에어컨-페어링)의 값.
+
+        hub-path 미페어 센서가 헤드라인을 끌고 가서 zone 타일과 어긋나는 것을 막는다.
+        리딩 있는 zone이 없으면 (None, None) — hub-path로 폴백하지 않는다(TG-193 결정).
+        `sensor_readings.temperature`는 NOT NULL이라 last_sensor_seen_at 이 있으면 온도도 있다.
+        """
+        freshest: MobileHomeZoneSnapshot | None = None
+        for zone in zone_snapshots:
+            if zone.latest_sensor_seen_at is None:
+                continue
+            if freshest is None or zone.latest_sensor_seen_at > freshest.latest_sensor_seen_at:
+                freshest = zone
+        if freshest is None:
+            return None, None
+        return freshest.latest_temperature_c, freshest.latest_humidity_percent
+
+    def _comfort(self, temperature: float | None, snapshot: MobileHomeSnapshot) -> dict:
+        status = self._comfort_status(temperature, snapshot)
+        messages = {
+            "unknown": "쾌적 상태를 판단할 데이터가 부족합니다",
+            "warm": "설정한 목표 온도보다 높습니다",
+            "cold": "설정한 목표 온도보다 낮습니다",
+            "comfortable": "쾌적함을 유지하며 운영 중입니다",
+        }
+        return {"status": status, "message": messages[status]}
+
+    def _comfort_status(self, temperature: float | None, snapshot: MobileHomeSnapshot) -> str:
+        """매장 대표 정책(target range) 기준 comfort 판정. 온도/정책 없으면 unknown."""
         if temperature is None or snapshot.policy_min_c is None or snapshot.policy_max_c is None:
-            return {"status": "unknown", "message": "쾌적 상태를 판단할 데이터가 부족합니다"}
+            return "unknown"
         if temperature > snapshot.policy_max_c:
-            return {"status": "warm", "message": "설정한 목표 온도보다 높습니다"}
+            return "warm"
         if temperature < snapshot.policy_min_c:
-            return {"status": "cold", "message": "설정한 목표 온도보다 낮습니다"}
-        return {"status": "comfortable", "message": "쾌적함을 유지하며 운영 중입니다"}
+            return "cold"
+        return "comfortable"
+
+    def _zones(
+        self,
+        zone_snapshots: list[MobileHomeZoneSnapshot],
+        snapshot: MobileHomeSnapshot,
+        automation_status: str,
+    ) -> list[dict]:
+        """TG-193: 에어컨(zone)별 상태 배열.
+
+        v1 결정:
+        - comfort_status는 매장 대표 정책(target range)으로 각 zone 온도에 대해 계산
+          (zone별 정책 미지원). zone 온도 없으면 'unknown'.
+        - automation_status는 매장 대표 값을 모든 zone이 공유 (zone별 자동제어 상태 미지원).
+        - co2_ppm은 v1 센서 미지원 — 항상 None.
+        """
+        return [
+            {
+                "id": zone.aircon_id,
+                "name": zone.aircon_name,
+                "temperature_c": zone.latest_temperature_c,
+                "humidity_percent": zone.latest_humidity_percent,
+                "co2_ppm": None,
+                "comfort_status": self._comfort_status(zone.latest_temperature_c, snapshot),
+                "automation_status": automation_status,
+                "last_sensor_seen_at": self._iso_or_none(zone.latest_sensor_seen_at),
+            }
+            for zone in zone_snapshots
+        ]
 
     def _quick_alert(
         self,

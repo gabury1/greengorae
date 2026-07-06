@@ -42,6 +42,7 @@ from app.core.domain.models.dashboard import (
 )
 from app.core.domain.models.mobile import (
     MobileHomeSnapshot,
+    MobileHomeZoneSnapshot,
     MobileRecentEventSource,
     MobileSettings,
     MobileTemperatureRange,
@@ -97,4 +98,5 @@ __all__ = [
     "MobileTemperatureRange",
     "MobileRecentEventSource",
     "MobileHomeSnapshot",
+    "MobileHomeZoneSnapshot",
 ]

@@ -63,6 +63,19 @@ class QuickAlertResponse(BaseModel):
     message: str
 
 
+class ZoneStatusResponse(BaseModel):
+    """TG-193: 에어컨(zone)별 상태. co2_ppm은 v1 센서 미지원 — 항상 None."""
+
+    id: str
+    name: str
+    temperature_c: Optional[float] = None
+    humidity_percent: Optional[float] = None
+    co2_ppm: Optional[int] = None
+    comfort_status: str
+    automation_status: str
+    last_sensor_seen_at: Optional[str] = None
+
+
 class MobileHomeResponse(BaseModel):
     store: StoreSummaryResponse
     automation: AutomationResponse
@@ -72,6 +85,7 @@ class MobileHomeResponse(BaseModel):
     freshness: FreshnessResponse
     savings_estimate: SavingsEstimateResponse
     quick_alert: Optional[QuickAlertResponse] = None
+    zones: list[ZoneStatusResponse] = Field(default_factory=list)
     server_time: str
 
 
