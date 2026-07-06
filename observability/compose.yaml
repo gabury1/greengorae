@@ -1,0 +1,81 @@
+# 관측(observability) 스택 — Loki + Grafana. 로컬(라즈베리파이 arm64) 개발 검증용.
+#
+# ⚠ 기존 tempio 스택(compose.yaml: postgres/mosquitto/server)과 완전히 분리된 별도 스택이다.
+#   이 파일로 up/down 해도 tempio 스택은 건드리지 않는다.
+#   포트: Loki 3100(비어있음), Grafana 3001(3000은 next-server가 씀).
+#
+# 띄우기:  docker compose -f observability/compose.yaml up -d
+# 내리기:  docker compose -f observability/compose.yaml down
+# (bind-mount 상대경로는 compose 파일이 있는 이 디렉토리(observability/) 기준으로 해석된다.
+#  → repo 루트에서 -f 로 실행해도, observability/ 안에서 실행해도 동일하게 동작.)
+
+name: tempio-observability
+
+services:
+  loki:
+    image: grafana/loki:3.5.1        # arm64 공식 지원(multi-arch manifest)
+    container_name: tempio-loki
+    restart: unless-stopped
+    ports:
+      - "3100:3100"                  # 앱이 http://<pi-ip>:3100/loki/api/v1/push 로 push
+    command: -config.file=/etc/loki/loki-config.yaml
+    volumes:
+      - ./loki/loki-config.yaml:/etc/loki/loki-config.yaml:ro
+      - loki-data:/loki             # 청크·인덱스·compactor 전부 이 볼륨(로컬 filesystem 백엔드)
+    healthcheck:
+      # wget은 loki 이미지에 기본 포함. /ready 는 준비 완료 시 200.
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:3100/ready || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - observability
+
+  grafana:
+    image: grafana/grafana:11.6.1    # arm64 공식 지원
+    container_name: tempio-grafana
+    restart: unless-stopped
+    ports:
+      - "3001:3000"                  # 호스트 3001 → 컨테이너 3000 (3000은 next-server 점유)
+    environment:
+      # 로컬 개발: 익명 접근 허용(Viewer) + admin/admin. UI 로그인 마찰 제거.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Admin"
+      GF_SECURITY_ADMIN_USER: "admin"
+      GF_SECURITY_ADMIN_PASSWORD: "admin"
+      GF_USERS_DEFAULT_THEME: "dark"
+      # 프로비저닝 경로(아래 볼륨 마운트와 일치).
+      GF_PATHS_PROVISIONING: /etc/grafana/provisioning
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      loki:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:3000/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    networks:
+      - observability
+
+volumes:
+  loki-data:
+  grafana-data:
+
+networks:
+  observability:
+    name: tempio-observability
+    driver: bridge
+    # 앱(별도 compose)이 이 네트워크로 loki 에 붙으려면 external 공유가 필요하다.
+    # → 앱 compose 쪽에서 아래처럼 external 로 참조:
+    #     networks:
+    #       tempio-observability:
+    #         external: true
+    #   그러면 앱 컨테이너에서 TEMPIO_LOKI_URL=http://loki:3100/loki/api/v1/push 로 접근.
+    # 다만 로컬 스모크는 앱을 컨테이너 대신 `uv run`으로 띄우고
+    #   TEMPIO_LOKI_URL=http://localhost:3100/loki/api/v1/push 로 붙는 게 제일 간단(README 참조).
