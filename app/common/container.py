@@ -9,6 +9,7 @@ from app.core.adapters.outbound.jwt_auth_token_service import JwtAuthTokenServic
 from app.core.adapters.outbound.mqtt_publisher import MqttPublisher
 from app.core.adapters.outbound.oauth_social_provider_verifier import OAuthSocialProviderVerifier
 from app.core.adapters.outbound.postgres_device_repository import PostgresDeviceRepository
+from app.core.adapters.outbound.postgres_work_order_repository import PostgresWorkOrderRepository
 from app.core.adapters.outbound.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.postgres_dashboard_admin_repository import PostgresDashboardAdminRepository
 from app.core.adapters.outbound.postgres_repo import PostgresRepository
@@ -16,8 +17,12 @@ from app.core.adapters.outbound.not_configured_dashboard_token_verifier import N
 from app.core.application import (
     CreateMobileFeedbackUsecase,
     CreateStoreUsecase,
+    CancelWorkOrderUsecase,
+    CompleteWorkOrderUsecase,
+    CreateWorkOrderUsecase,
     DevAuthTokenUsecase,
     CreateAirconUsecase,
+    CreateStoreInvitationUsecase,
     DeleteAirconUsecase,
     GetAirconDetailUsecase,
     GetCommandsLogsUsecase,
@@ -38,6 +43,8 @@ from app.core.application import (
     ListHubsUsecase,
     ListUnassignedNodesUsecase,
     ListUnregisteredHubsUsecase,
+    ListWorkOrdersUsecase,
+    GetWorkOrderDetailUsecase,
     LogoutUsecase,
     ManageOverrideUsecase,
     ManualControlUsecase,
@@ -49,6 +56,7 @@ from app.core.application import (
     TestUsecase,
     UnpairNodeFromAirconUsecase,
     UnregisterHubUsecase,
+    UpdateAirconUsecase,
     UpdateMobileBusinessHoursUsecase,
     UpdateMobileTemperatureRangeUsecase,
     VerifyDashboardAdminUsecase,
@@ -62,12 +70,16 @@ from app.core.application.device import (
 from app.core.adapters.outbound.in_memory_controller_state_repository import (
     InMemoryControllerStateRepository,
 )
+from app.core.adapters.outbound.postgres_control_influence_repository import (
+    PostgresControlInfluenceRepository,
+)
 from app.core.adapters.outbound.postgres_control_override_repository import (
     PostgresControlOverrideRepository,
 )
 from app.core.adapters.outbound.postgres_controller_state_repository import (
     PostgresControllerStateRepository,
 )
+from app.core.ports.control_influence_repository import ControlInfluenceRepository
 from app.core.ports.control_override_repository import ControlOverrideRepository
 from app.core.ports.controller_state_repository import ControllerStateRepository
 from app.core.application.control import AutoControlUsecase
@@ -116,17 +128,24 @@ class AppContainer:
     get_dashboard_savings_estimate_usecase: GetSavingsEstimateUsecase
     verify_dashboard_admin_usecase: VerifyDashboardAdminUsecase
     create_aircon_usecase: CreateAirconUsecase
+    create_store_invitation_usecase: CreateStoreInvitationUsecase
     list_aircons_with_nodes_usecase: ListAirconsWithNodesUsecase
     get_aircon_detail_usecase: GetAirconDetailUsecase
     delete_aircon_usecase: DeleteAirconUsecase
     pair_nodes_with_aircon_usecase: PairNodesWithAirconUsecase
     unpair_node_from_aircon_usecase: UnpairNodeFromAirconUsecase
+    update_aircon_usecase: UpdateAirconUsecase
     list_hubs_usecase: ListHubsUsecase
     register_hub_usecase: RegisterHubUsecase
     get_hub_detail_usecase: GetHubDetailUsecase
     unregister_hub_usecase: UnregisterHubUsecase
     list_unassigned_nodes_usecase: ListUnassignedNodesUsecase
     list_unregistered_hubs_usecase: ListUnregisteredHubsUsecase
+    create_work_order_usecase: CreateWorkOrderUsecase
+    list_work_orders_usecase: ListWorkOrdersUsecase
+    get_work_order_detail_usecase: GetWorkOrderDetailUsecase
+    complete_work_order_usecase: CompleteWorkOrderUsecase
+    cancel_work_order_usecase: CancelWorkOrderUsecase
     set_protocol_usecase: SetProtocolUsecase
     set_interval_usecase: SetIntervalUsecase
     reset_node_usecase: ResetNodeUsecase
@@ -138,6 +157,7 @@ class AppContainer:
     scheduled_auto_control_usecase: ScheduledAutoControlUsecase
     control_scheduler: ControlScheduler
     control_override_repository: ControlOverrideRepository
+    control_influence_repository: ControlInfluenceRepository
     get_store_schedule_usecase: GetStoreScheduleUsecase
     save_store_schedule_usecase: SaveStoreScheduleUsecase
     get_control_status_usecase: GetControlStatusUsecase
@@ -185,6 +205,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     refresh_token_ttl = timedelta(days=settings.refresh_token_ttl_days)
     join_store_token_ttl = timedelta(minutes=settings.join_store_token_ttl_minutes)
     dashboard_token_verifier = NotConfiguredDashboardTokenVerifier()
+    work_order_repo = PostgresWorkOrderRepository(repo.engine)
     dashboard_admin_repository = PostgresDashboardAdminRepository(repo.engine)
 
     subscriber.on_report(report_service.process_report)
@@ -198,6 +219,9 @@ def build_app_container(settings: Settings) -> AppContainer:
         controller_state_repository = InMemoryControllerStateRepository()
 
     control_override_repository: ControlOverrideRepository = PostgresControlOverrideRepository(
+        repo.engine
+    )
+    control_influence_repository: ControlInfluenceRepository = PostgresControlInfluenceRepository(
         repo.engine
     )
 
@@ -214,6 +238,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         config=default_control_config,
         store_repo=repo,
         override_repo=control_override_repository,
+        influence_repo=control_influence_repository,
     )
 
     list_dashboard_stores_usecase = ListStoresUsecase(repo)
@@ -221,6 +246,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         list_stores_usecase=list_dashboard_stores_usecase,
         auto_control_usecase=auto_control_usecase,
         ambient_fallback=settings.control_ambient_fallback,
+        store_allowlist=settings.control_store_allowlist_ids,
     )
     control_scheduler = ControlScheduler(
         usecase=scheduled_auto_control_usecase,
@@ -282,6 +308,8 @@ def build_app_container(settings: Settings) -> AppContainer:
             dev_mode=settings.enable_dev_dashboard_auth,
         ),
         create_aircon_usecase=CreateAirconUsecase(aircon_service),
+        update_aircon_usecase=UpdateAirconUsecase(aircon_service),
+        create_store_invitation_usecase=CreateStoreInvitationUsecase(auth_repository),
         list_aircons_with_nodes_usecase=ListAirconsWithNodesUsecase(aircon_service),
         get_aircon_detail_usecase=GetAirconDetailUsecase(aircon_service),
         delete_aircon_usecase=DeleteAirconUsecase(node_service, aircon_service),
@@ -304,6 +332,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         scheduled_auto_control_usecase=scheduled_auto_control_usecase,
         control_scheduler=control_scheduler,
         control_override_repository=control_override_repository,
+        control_influence_repository=control_influence_repository,
         get_store_schedule_usecase=GetStoreScheduleUsecase(repo),
         save_store_schedule_usecase=SaveStoreScheduleUsecase(repo),
         get_control_status_usecase=GetControlStatusUsecase(
@@ -317,4 +346,9 @@ def build_app_container(settings: Settings) -> AppContainer:
             state_repo=controller_state_repository,
         ),
         create_store_usecase=CreateStoreUsecase(repo),
+        create_work_order_usecase=CreateWorkOrderUsecase(work_order_repo, device_repo),
+        list_work_orders_usecase=ListWorkOrdersUsecase(work_order_repo),
+        get_work_order_detail_usecase=GetWorkOrderDetailUsecase(work_order_repo),
+        complete_work_order_usecase=CompleteWorkOrderUsecase(work_order_repo),
+        cancel_work_order_usecase=CancelWorkOrderUsecase(work_order_repo),
     )

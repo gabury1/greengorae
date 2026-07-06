@@ -186,3 +186,44 @@ def test_dashboard_store_detail_passes_latest_metric_through():
         "humidity_percent": 51.0,
         "measured_at": "2026-06-11T10:00:00+00:00",
     }
+
+
+def test_dashboard_store_detail_includes_aircon_model():
+    """codex P1 회귀: 상세 응답의 aircon 객체에 model이 포함되고 500이 나지 않는다.
+
+    라우터가 aircon.model을 읽는데 DashboardAircon에 model 필드가 없으면
+    AttributeError → 500. 에어컨이 하나라도 있는 매장 상세가 전부 깨진다.
+    """
+    from app.common.dependencies import get_dashboard_store_detail_usecase
+    from app.core.domain.models import DashboardAircon, DashboardStoreDetail
+
+    class FakeGetStoreDetailUsecase:
+        def execute(self, store_id: str):
+            return DashboardStoreDetail(
+                id=store_id,
+                name="카페 서늘",
+                address="서울 어딘가",
+                region="서울",
+                store_type="CAFE",
+                status="ACTIVE",
+                aircons=[
+                    DashboardAircon(
+                        id="aircon-1",
+                        name="홀",
+                        brand="WINIA",
+                        protocol="TCL112AC",
+                        status="ACTIVE",
+                        model="AP-2024",
+                        install_location="홀 남측",
+                    )
+                ],
+            )
+
+    client = build_test_client(FakeSavingsEstimateUsecase(), FakeManualControlUsecase())
+    client.app.dependency_overrides[get_dashboard_store_detail_usecase] = lambda: FakeGetStoreDetailUsecase()
+
+    response = client.get("/api/v1/dashboard/stores/store-1")
+
+    assert response.status_code == 200
+    aircon = response.json()["data"]["aircons"][0]
+    assert aircon["model"] == "AP-2024"

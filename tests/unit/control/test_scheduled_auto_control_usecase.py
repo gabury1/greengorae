@@ -39,11 +39,12 @@ class FakeAutoControlUsecase:
         return SimpleNamespace(status="OK")
 
 
-def _make(list_uc, auto_uc, ambient=31.0):
+def _make(list_uc, auto_uc, ambient=31.0, store_allowlist=None):
     return ScheduledAutoControlUsecase(
         list_stores_usecase=list_uc,
         auto_control_usecase=auto_uc,
         ambient_fallback=ambient,
+        store_allowlist=store_allowlist,
     )
 
 
@@ -148,3 +149,72 @@ async def test_run_all_stores_survives_broken_summary_id():
     # _BrokenSummary는 내측 except의 summary.id 로깅에서 또 raise→외측 try가 잡음.
     # 그래서 그 이후(store-3)는 호출 안 될 수 있음(기존 _control_loop과 동일한 동작).
     assert "store-1" in [c[0] for c in auto_uc.calls]
+
+
+# ─── TG-156: 파일럿 제어 게이트 (store allowlist) ───────────────────────────
+# main.py 주석 "머지+서버기동 즉시 전매장 제어 시작 (파일럿 게이트 필요 지점)" 실현.
+# allowlist가 비어있으면 전매장(현 동작 유지, 무회귀). 설정 시 그 매장만 제어.
+
+
+async def test_allowlist_none_controls_all_stores():
+    # 게이트 미설정(None) → 기존 동작: 전매장 제어.
+    summaries = [SimpleNamespace(id="store-1"),
+                 SimpleNamespace(id="store-2"),
+                 SimpleNamespace(id="store-3")]
+    list_uc = FakeListStoresUsecase(summaries)
+    auto_uc = FakeAutoControlUsecase()
+    usecase = _make(list_uc, auto_uc, store_allowlist=None)
+
+    await usecase.run_all_stores()
+
+    assert [c[0] for c in auto_uc.calls] == ["store-1", "store-2", "store-3"]
+
+
+async def test_allowlist_empty_controls_all_stores():
+    # 빈 리스트도 게이트 미설정으로 취급 → 전매장 제어(무회귀).
+    summaries = [SimpleNamespace(id="store-1"), SimpleNamespace(id="store-2")]
+    list_uc = FakeListStoresUsecase(summaries)
+    auto_uc = FakeAutoControlUsecase()
+    usecase = _make(list_uc, auto_uc, store_allowlist=[])
+
+    await usecase.run_all_stores()
+
+    assert [c[0] for c in auto_uc.calls] == ["store-1", "store-2"]
+
+
+async def test_allowlist_filters_to_listed_stores_only():
+    # allowlist에 있는 매장만 run_cycle 호출.
+    summaries = [SimpleNamespace(id="store-1"),
+                 SimpleNamespace(id="store-2"),
+                 SimpleNamespace(id="store-3")]
+    list_uc = FakeListStoresUsecase(summaries)
+    auto_uc = FakeAutoControlUsecase()
+    usecase = _make(list_uc, auto_uc, store_allowlist=["store-2"])
+
+    await usecase.run_all_stores()
+
+    assert [c[0] for c in auto_uc.calls] == ["store-2"]
+
+
+async def test_allowlist_str_normalizes_summary_id():
+    # summary.id가 비-str(int/UUID)이어도 str 비교로 매칭.
+    summaries = [SimpleNamespace(id=101), SimpleNamespace(id=202)]
+    list_uc = FakeListStoresUsecase(summaries)
+    auto_uc = FakeAutoControlUsecase()
+    usecase = _make(list_uc, auto_uc, store_allowlist=["202"])
+
+    await usecase.run_all_stores()
+
+    assert [c[0] for c in auto_uc.calls] == ["202"]
+
+
+async def test_allowlist_unknown_id_controls_nothing():
+    # allowlist에 매칭되는 매장이 없으면 아무 매장도 제어하지 않는다.
+    summaries = [SimpleNamespace(id="store-1"), SimpleNamespace(id="store-2")]
+    list_uc = FakeListStoresUsecase(summaries)
+    auto_uc = FakeAutoControlUsecase()
+    usecase = _make(list_uc, auto_uc, store_allowlist=["nope"])
+
+    await usecase.run_all_stores()
+
+    assert auto_uc.calls == []

@@ -10,7 +10,11 @@ from app.core.application import (
     CreateStoreUsecase,
     CurrentSession,
     DevAuthTokenUsecase,
+    CancelWorkOrderUsecase,
+    CompleteWorkOrderUsecase,
     CreateAirconUsecase,
+    CreateStoreInvitationUsecase,
+    CreateWorkOrderUsecase,
     DeleteAirconUsecase,
     GetAirconDetailUsecase,
     GetCommandsLogsUsecase,
@@ -21,6 +25,7 @@ from app.core.application import (
     GetSensorReadingLogsUsecase,
     GetStoreDetailUsecase,
     GetStoreScheduleUsecase,
+    GetWorkOrderDetailUsecase,
     ListStoresUsecase,
     GetMobileHomeUsecase,
     GetMobileRecentEventsUsecase,
@@ -31,6 +36,7 @@ from app.core.application import (
     ListHubsUsecase,
     ListUnassignedNodesUsecase,
     ListUnregisteredHubsUsecase,
+    ListWorkOrdersUsecase,
     LogoutUsecase,
     ManageOverrideUsecase,
     ManualControlUsecase,
@@ -42,6 +48,7 @@ from app.core.application import (
     TestUsecase,
     UnpairNodeFromAirconUsecase,
     UnregisterHubUsecase,
+    UpdateAirconUsecase,
     UpdateMobileBusinessHoursUsecase,
     UpdateMobileTemperatureRangeUsecase,
     VerifyDashboardAdminUsecase,
@@ -213,6 +220,14 @@ def get_create_aircon_usecase(request: Request) -> CreateAirconUsecase:
     return get_container(request).create_aircon_usecase
 
 
+def get_update_aircon_usecase(request: Request) -> UpdateAirconUsecase:
+    return get_container(request).update_aircon_usecase
+
+
+def get_create_store_invitation_usecase(request: Request) -> CreateStoreInvitationUsecase:
+    return get_container(request).create_store_invitation_usecase
+
+
 def get_list_aircons_with_nodes_usecase(request: Request) -> ListAirconsWithNodesUsecase:
     return get_container(request).list_aircons_with_nodes_usecase
 
@@ -255,6 +270,26 @@ def get_list_unassigned_nodes_usecase(request: Request) -> ListUnassignedNodesUs
 
 def get_list_unregistered_hubs_usecase(request: Request) -> ListUnregisteredHubsUsecase:
     return get_container(request).list_unregistered_hubs_usecase
+
+
+def get_create_work_order_usecase(request: Request) -> CreateWorkOrderUsecase:
+    return get_container(request).create_work_order_usecase
+
+
+def get_list_work_orders_usecase(request: Request) -> ListWorkOrdersUsecase:
+    return get_container(request).list_work_orders_usecase
+
+
+def get_work_order_detail_usecase(request: Request) -> GetWorkOrderDetailUsecase:
+    return get_container(request).get_work_order_detail_usecase
+
+
+def get_complete_work_order_usecase(request: Request) -> CompleteWorkOrderUsecase:
+    return get_container(request).complete_work_order_usecase
+
+
+def get_cancel_work_order_usecase(request: Request) -> CancelWorkOrderUsecase:
+    return get_container(request).cancel_work_order_usecase
 
 
 def get_set_protocol_usecase(request: Request) -> SetProtocolUsecase:

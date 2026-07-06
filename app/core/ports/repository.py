@@ -14,6 +14,7 @@ from app.core.domain.models import (
     MobileSettings,
     MobileTemperatureRange,
     MobileHomeSnapshot,
+    MobileHomeZoneSnapshot,
     MobileRecentEventSource,
     SensorReportRecord,
     CommandLog,
@@ -143,6 +144,13 @@ class SensorRepository(ABC):
 
     @abstractmethod
     def get_mobile_home_snapshot(self, store_id: str) -> Optional[MobileHomeSnapshot]: ...
+
+    @abstractmethod
+    def list_mobile_home_zone_snapshots(self, store_id: str) -> list[MobileHomeZoneSnapshot]:
+        """TG-193: 매장 ACTIVE 에어컨별(zone) 최신 센서 스냅샷.
+        페어링된 SENSOR_NODE(nodes.aircon_id) 기준 — 리딩 없는 에어컨도 포함(latest_* None).
+        """
+        ...
 
     # ── 스케줄 / 제어 상태 ────────────────────────────────────────────────
 

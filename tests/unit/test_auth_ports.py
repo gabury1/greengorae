@@ -231,6 +231,16 @@ class FakeAuthRepository:
     ) -> AuthMembershipContext:
         raise NotImplementedError
 
+    def create_store_invitation(
+        self,
+        store_id: UUID,
+        connection_key: str,
+        invite_role: str,
+        expires_at: datetime,
+        created_by_member_id: UUID | None,
+    ) -> None:
+        return None
+
     def create_refresh_token(self, refresh_token: AuthRefreshToken) -> None:
         return None
 

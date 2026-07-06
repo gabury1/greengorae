@@ -226,7 +226,7 @@ def test_use_invitation_to_create_membership_hashes_normalized_code_and_uses_tra
     assert "revoked_at is null" in sql
     assert "used_at is null" in sql
     assert "expires_at >= now()" in sql
-    assert "s.status = 'active'".lower() in sql
+    assert "s.status in ('active', 'onboarding')" in sql
     assert "m.status = 'active'" in sql
     assert "m.withdrawn_at is null" in sql
     assert "insert into memberships" in sql

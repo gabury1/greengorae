@@ -115,6 +115,7 @@ prefix: `/api/v1/dashboard`
 | GET | `/dashboard/stores/{store_id}/aircons` | 에어컨 목록 |
 | POST | `/dashboard/stores/{store_id}/aircons` | 에어컨 등록 |
 | GET | `/dashboard/stores/{store_id}/aircons/{aircon_id}` | 에어컨 상세 (연결된 노드 포함) |
+| PATCH | `/dashboard/stores/{store_id}/aircons/{aircon_id}` | 에어컨 필드 수정 (name/brand/model/install_location 부분수정) |
 | PATCH | `/dashboard/stores/{store_id}/aircons/{aircon_id}/nodes` | 에어컨에 노드 페어링 (센서+IR) |
 | DELETE | `/dashboard/stores/{store_id}/aircons/{aircon_id}` | 에어컨 삭제 (노드 해제 후 hard delete) |
 | DELETE | `/dashboard/stores/{store_id}/aircons/{aircon_id}/nodes/{node_id}` | 노드 페어링 해제 |
@@ -213,6 +214,50 @@ Response (`201`):
   "message": "OK"
 }
 ```
+
+### PATCH /dashboard/stores/{store_id}/aircons/{aircon_id}
+에어컨 필드 부분 수정 (TG-197). 제공한 필드만 갱신하고 나머지는 보존한다.
+
+Request (모든 필드 optional, **최소 1개는 있어야 함**):
+```json
+{
+  "name": "홀 에어컨",
+  "brand": "WINIA",
+  "model": "PBV-18GHH",
+  "install_location": "1층 홀"
+}
+```
+- `name` / `brand`: 값을 비울 수 없음(null·빈문자열·공백만 → `422`). 앞뒤 공백 strip, 최대 100자, 제어문자 금지(로그 인젝션 차단).
+- `model` / `install_location`: clear 가능. `null` 또는 빈문자열·공백만 보내면 명시적으로 `NULL`로 저장. strip, 최대 200자.
+- 스키마에 없는 필드(예: `rated_kw`, `protocol`)를 섞으면 `422` (`extra=forbid`).
+
+Response (`200`) — 수정된 에어컨 전체(생성 응답과 동일한 `AirconResponse` 계약):
+```json
+{
+  "status": 200,
+  "data": {
+    "id": "uuid",
+    "store_id": "uuid",
+    "name": "홀 에어컨",
+    "brand": "WINIA",
+    "protocol": "TCL112AC",
+    "model": "PBV-18GHH",
+    "rated_kw": "2.50",
+    "install_location": "1층 홀",
+    "status": "ACTIVE",
+    "created_at": "2026-06-10T09:54:34.408093Z",
+    "updated_at": "2026-07-06T13:24:47.000000Z"
+  },
+  "message": null
+}
+```
+
+에러:
+| status | 조건 |
+|--------|------|
+| 404 | 매장 없음 or 에어컨 없음 (타 매장 에어컨 접근 포함 — UPDATE가 `store_id`까지 스코프해 원자적으로 차단) |
+| 409 | 같은 매장에 이미 존재하는 이름으로 변경 시도 (`DASHBOARD_AIRCON_NAME_TAKEN`) |
+| 422 | 검증 실패(빈 필드 없음·name/brand 비우기·길이초과·제어문자·미허용 필드) |
 
 ### DELETE /dashboard/stores/{store_id}/aircons/{aircon_id}
 에어컨 삭제. 연결된 노드가 있으면 전부 `aircon_id = NULL` 처리 후 에어컨 레코드 hard delete.
@@ -420,7 +465,7 @@ Response:
 | 기능 | 이유 |
 |------|------|
 | 매장 CRUD (POST/PATCH/DELETE) | MVP에서 매장 등록은 admin 직접 처리 |
-| 에어컨/허브 수정 (PATCH) | 등록+삭제만 우선 구현, 수정은 후순위 |
+| 허브 수정 (PATCH) | 등록+삭제만 구현, 수정은 후순위 (에어컨 수정은 TG-197에서 구현됨) |
 | 멤버 관리, 초대 | 앱 쪽 API로 분리 예정 |
 | 날씨 데이터 조회 | 내부 수집용, 대시보드 노출 불필요 |
 | 센서 current/history (시계열 집계) | 준형 readings로 당분간 충분 |

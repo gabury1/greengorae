@@ -1,9 +1,9 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.domain.models.schedule import StoreSchedule
 
@@ -32,6 +32,64 @@ class CreateAirconRequest(BaseModel):
     install_location: Optional[str] = None
 
 
+class UpdateAirconRequest(BaseModel):
+    # 4개 필드 모두 default=None + model_fields_set으로 omitted vs explicit-null을 구분한다.
+    # (pydantic v2 표준: explicit None을 보내면 해당 키가 model_fields_set에 포함됨.)
+    #
+    # extra="forbid": 스키마에 없는 필드(예: rated_kw, protocol)가 섞여 들어오면 422로
+    # 거부한다 — 스펠링 실수나 다른 리소스의 필드를 조용히 무시하지 않고 드러낸다. (codex Medium)
+    model_config = ConfigDict(extra="forbid")
+
+    name: Optional[str] = Field(default=None, max_length=100)
+    brand: Optional[str] = Field(default=None, max_length=100)
+    model: Optional[str] = Field(default=None, max_length=200)
+    install_location: Optional[str] = Field(default=None, max_length=200)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _clean_name(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            v = v.strip()
+            if v == "":
+                raise ValueError("name은 공백일 수 없습니다.")
+            # 제어 문자 차단 — 409 conflict detail에 name이 그대로 echo되므로
+            # 개행/제어문자를 허용하면 로그 인젝션 벡터가 된다. (codex High)
+            if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in v):
+                raise ValueError("name에 제어 문자를 사용할 수 없습니다.")
+        return v
+
+    @field_validator("brand", mode="before")
+    @classmethod
+    def _clean_brand(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            v = v.strip()
+            if v == "":
+                raise ValueError("brand는 공백일 수 없습니다.")
+        return v
+
+    @field_validator("model", "install_location", mode="before")
+    @classmethod
+    def _clean_nullable(cls, v: Any) -> Any:
+        # model/install_location은 clear 가능한 필드 — 공백만 있는 문자열은 "비우기 의도"로
+        # 취급해 None으로 정규화한다 (FE가 trim() || null로 보내는 것과 BE 의미를 맞춘다).
+        if isinstance(v, str):
+            v = v.strip()
+            if v == "":
+                return None
+        return v
+
+    @model_validator(mode="after")
+    def _validate_partial(self) -> "UpdateAirconRequest":
+        provided = self.model_fields_set
+        if not provided:
+            raise ValueError("수정할 필드가 최소 하나 있어야 합니다.")
+        # name/brand는 값을 비울 수 없음 (null 금지). model/install_location만 clear 허용.
+        for non_nullable in ("name", "brand"):
+            if non_nullable in provided and getattr(self, non_nullable) is None:
+                raise ValueError(f"{non_nullable}은(는) 비울 수 없습니다.")
+        return self
+
+
 class PairNodeItem(BaseModel):
     node_type: str
     node_id: UUID
@@ -50,6 +108,25 @@ class RegisterHubRequest(BaseModel):
 
 # 도메인 모델이 스키마 SoT이며 모든 검증 로직을 포함하므로 직접 사용
 StoreScheduleRequest = StoreSchedule
+
+
+class CreateWorkOrderRequest(BaseModel):
+    """설치 작업서 생성 — 설치기사는 자유텍스트(계정 아님), 장치는 허브/노드 id 목록."""
+
+    installer_name: str = Field(min_length=1, max_length=100)
+    installer_phone: Optional[str] = Field(default=None, max_length=32)
+    scheduled_date: date
+    note: Optional[str] = Field(default=None, max_length=500)
+    hub_ids: list[UUID] = Field(default_factory=list, max_length=200)
+    node_ids: list[UUID] = Field(default_factory=list, max_length=200)
+
+    @field_validator("installer_name")
+    @classmethod
+    def strip_installer_name(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("installer_name은 공백일 수 없습니다")
+        return stripped
 
 
 class CreateOverrideRequest(BaseModel):

@@ -1,12 +1,16 @@
-from typing import Optional
+from typing import Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Security
 
 from app.common.dependencies import (
     get_aircon_detail_usecase,
+    get_cancel_work_order_usecase,
+    get_complete_work_order_usecase,
     get_create_aircon_usecase,
+    get_create_store_invitation_usecase,
     get_create_store_usecase,
+    get_create_work_order_usecase,
     get_dashboard_admin_session,
     get_dashboard_commands_logs_usecase,
     get_dashboard_list_stores_usecase,
@@ -22,24 +26,30 @@ from app.common.dependencies import (
     get_list_hubs_usecase,
     get_list_unassigned_nodes_usecase,
     get_list_unregistered_hubs_usecase,
+    get_list_work_orders_usecase,
     get_manage_override_usecase,
     get_pair_nodes_with_aircon_usecase,
     get_register_hub_usecase,
     get_save_store_schedule_usecase,
     get_unpair_node_from_aircon_usecase,
     get_unregister_hub_usecase,
+    get_update_aircon_usecase,
+    get_work_order_detail_usecase,
 )
 from app.common.response import success
 from app.core.adapters.inbound.dto.dashboard_request import (
     CreateAirconRequest,
     CreateOverrideRequest,
     CreateStoreRequest,
+    CreateWorkOrderRequest,
     ManualControlRequest,
     PairNodesRequest,
     RegisterHubRequest,
     StoreScheduleRequest,
+    UpdateAirconRequest,
 )
 from app.core.adapters.inbound.dto.dashboard_response import (
+    AirconResponse,
     CommandLogResponse,
     CommandLogsResponse,
     ControlOverrideResponse,
@@ -80,8 +90,14 @@ from app.core.application import (
     SaveStoreScheduleUsecase,
 )
 from app.core.application.dashboard import (
+    CancelWorkOrderUsecase,
+    CompleteWorkOrderUsecase,
     CreateAirconUsecase,
+    CreateStoreInvitationUsecase,
     CreateStoreUsecase,
+    CreateWorkOrderUsecase,
+    GetWorkOrderDetailUsecase,
+    ListWorkOrdersUsecase,
     DeleteAirconUsecase,
     GetAirconDetailUsecase,
     GetHubDetailUsecase,
@@ -93,6 +109,7 @@ from app.core.application.dashboard import (
     RegisterHubUsecase,
     UnpairNodeFromAirconUsecase,
     UnregisterHubUsecase,
+    UpdateAirconUsecase,
 )
 from app.core.domain.models.schedule import StoreSchedule
 from app.core.ports.dashboard_auth import DashboardAdminSession
@@ -183,6 +200,7 @@ def get_store_detail(
                     brand=aircon.brand,
                     protocol=aircon.protocol,
                     status=aircon.status,
+                    model=aircon.model,
                     install_location=aircon.install_location,
                 )
                 for aircon in detail.aircons
@@ -348,6 +366,16 @@ def create_aircon(
     usecase: CreateAirconUsecase = Depends(get_create_aircon_usecase),
 ):
     result = usecase.execute(store_id, req.name, req.brand, req.protocol, req.rated_kw, req.model, req.install_location)
+    return success(AirconResponse.model_validate(result.model_dump()))
+
+
+@dashboard_router.post("/stores/{store_id}/invitations")
+def issue_store_invitation(
+    store_id: UUID,
+    admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: CreateStoreInvitationUsecase = Depends(get_create_store_invitation_usecase),
+):
+    result = usecase.execute(store_id, admin.member_id)
     return success(result)
 
 
@@ -374,6 +402,19 @@ def delete_aircon(
 ):
     count = usecase.execute(store_id, aircon_id)
     return success({"unpaired_nodes": count})
+
+
+@dashboard_router.patch("/stores/{store_id}/aircons/{aircon_id}")
+def update_aircon(
+    store_id: UUID,
+    aircon_id: UUID,
+    req: UpdateAirconRequest,
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: UpdateAirconUsecase = Depends(get_update_aircon_usecase),
+):
+    fields = req.model_dump(exclude_unset=True)
+    result = usecase.execute(store_id, aircon_id, fields)
+    return success(AirconResponse.model_validate(result.model_dump()))
 
 
 # --- 노드 페어링 ---
@@ -467,6 +508,65 @@ def list_unregistered_hubs(
     usecase: ListUnregisteredHubsUsecase = Depends(get_list_unregistered_hubs_usecase),
 ):
     return success(usecase.execute())
+
+
+# --- 설치 작업(work order) ---
+
+@dashboard_router.post("/stores/{store_id}/work-orders")
+def create_work_order(
+    store_id: UUID,
+    req: CreateWorkOrderRequest,
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: CreateWorkOrderUsecase = Depends(get_create_work_order_usecase),
+):
+    result = usecase.execute(
+        store_id=store_id,
+        installer_name=req.installer_name,
+        installer_phone=req.installer_phone,
+        scheduled_date=req.scheduled_date,
+        note=req.note,
+        hub_ids=req.hub_ids,
+        node_ids=req.node_ids,
+    )
+    return success(result)
+
+
+@dashboard_router.get("/work-orders")
+def list_work_orders(
+    status: Optional[Literal["SCHEDULED", "COMPLETED", "CANCELED"]] = Query(default=None),
+    store_id: Optional[UUID] = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: ListWorkOrdersUsecase = Depends(get_list_work_orders_usecase),
+):
+    return success(usecase.execute(status=status, store_id=store_id, limit=limit))
+
+
+@dashboard_router.get("/work-orders/{work_order_id}")
+def get_work_order_detail(
+    work_order_id: UUID,
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: GetWorkOrderDetailUsecase = Depends(get_work_order_detail_usecase),
+):
+    return success(usecase.execute(work_order_id))
+
+
+@dashboard_router.post("/work-orders/{work_order_id}/complete")
+def complete_work_order(
+    work_order_id: UUID,
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: CompleteWorkOrderUsecase = Depends(get_complete_work_order_usecase),
+):
+    return success(usecase.execute(work_order_id))
+
+
+@dashboard_router.post("/work-orders/{work_order_id}/cancel")
+def cancel_work_order(
+    work_order_id: UUID,
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: CancelWorkOrderUsecase = Depends(get_cancel_work_order_usecase),
+):
+    return success(usecase.execute(work_order_id))
 
 
 # ── 스케줄 / 오버라이드 엔드포인트 ──────────────────────────────────────────

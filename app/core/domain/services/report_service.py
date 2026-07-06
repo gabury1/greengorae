@@ -58,6 +58,10 @@ class ReportService:
             extra = {}
             if report.lux is not None:
                 extra["illuminance_lux"] = report.lux
+            if report.seq is not None:
+                extra["seq"] = report.seq
+            if report.reset_anomaly is not None:
+                extra["reset_anomaly"] = report.reset_anomaly
             try:
                 self.repo.save_sensor_reading(
                     node_id=node.id,

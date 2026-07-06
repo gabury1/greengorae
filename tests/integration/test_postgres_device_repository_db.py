@@ -214,6 +214,61 @@ def test_insert_aircon_duplicate_name_raises_409_via_real_unique_violation(engin
     assert name in exc_info.value.message
 
 
+def test_update_aircon_duplicate_name_raises_409_via_real_unique_violation(engine):
+    """TG-197: update 경로도 실 uq_aircons_store_id_name 위반 경유 — 다른 에어컨의
+    이름으로 rename 시 IntegrityError가 409(DASHBOARD_AIRCON_NAME_TAKEN)로 변환된다.
+    (unit은 FakeEngine 문자열 매칭만 검증 — 실 DB constraint명 드리프트를 못 잡는다.)"""
+    from app.common.error import AppException, DashboardErrorCode
+
+    repo = PostgresDeviceRepository(engine)
+    taken_name = f"IT 선점이름 {uuid4().hex[:6]}"
+    repo.insert_aircon(STORE_ID, taken_name, "WINIA", "TCL112AC", Decimal("2.5"))
+    target = repo.insert_aircon(STORE_ID, f"IT 대상 {uuid4().hex[:6]}", "WINIA", "TCL112AC", Decimal("2.5"))
+
+    with pytest.raises(AppException) as exc_info:
+        repo.update_aircon(STORE_ID, target.id, {"name": taken_name})
+
+    assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_AIRCON_NAME_TAKEN
+    assert exc_info.value.status == 409
+
+
+def test_update_aircon_real_db_roundtrip(engine):
+    """TG-197: 실 DB에서 부분 수정 라운드트립 — 제공 필드만 갱신, None clear 동작,
+    updated_at 갱신, 미제공 필드(brand) 보존."""
+    repo = PostgresDeviceRepository(engine)
+    aircon_id = _create_aircon(repo)
+    before = repo.find_aircon(STORE_ID, aircon_id)
+
+    updated = repo.update_aircon(
+        STORE_ID, aircon_id, {"name": "IT 수정됨", "model": "AP-2024", "install_location": None}
+    )
+
+    assert updated.name == "IT 수정됨"
+    assert updated.model == "AP-2024"
+    assert updated.install_location is None
+    assert updated.brand == before.brand  # 미제공 필드 보존
+    assert updated.updated_at >= before.updated_at
+    persisted = repo.find_aircon(STORE_ID, aircon_id)
+    assert persisted.name == "IT 수정됨"
+    assert persisted.model == "AP-2024"
+
+
+def test_update_aircon_wrong_store_scope_raises_404(engine):
+    """TG-197 하드닝: UPDATE WHERE에 store_id까지 걸려 있어 타 매장 store_id로는
+    실 DB에서도 한 행도 갱신되지 않고 404(AIRCON_NOT_FOUND)가 난다."""
+    from app.common.error import AppException, DashboardErrorCode
+
+    repo = PostgresDeviceRepository(engine)
+    aircon_id = _create_aircon(repo)
+
+    with pytest.raises(AppException) as exc_info:
+        repo.update_aircon(uuid4(), aircon_id, {"name": "탈취 시도"})
+
+    assert exc_info.value.error_code == DashboardErrorCode.AIRCON_NOT_FOUND
+    persisted = repo.find_aircon(STORE_ID, aircon_id)
+    assert persisted.name != "탈취 시도"  # 원본 무변경
+
+
 def test_find_hubs_by_store_counts_owned_nodes(engine):
     """BE6: 허브 목록의 node_count가 항상 0이던 문제 — 노드 2개 소유 허브는 2."""
     repo = PostgresDeviceRepository(engine)

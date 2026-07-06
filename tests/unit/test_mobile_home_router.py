@@ -47,6 +47,18 @@ class FakeGetMobileHomeUsecase:
                 "is_metered": False,
             },
             "quick_alert": None,
+            "zones": [
+                {
+                    "id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a70",
+                    "name": "1층 홀",
+                    "temperature_c": 25.5,
+                    "humidity_percent": 47.0,
+                    "co2_ppm": None,
+                    "comfort_status": "comfortable",
+                    "automation_status": "running",
+                    "last_sensor_seen_at": "2026-06-07T11:58:00+00:00",
+                },
+            ],
             "server_time": "2026-06-07T12:00:00+00:00",
         }
 
@@ -107,6 +119,18 @@ def test_mobile_home_endpoint_returns_success_envelope():
                 "is_metered": False,
             },
             "quick_alert": None,
+            "zones": [
+                {
+                    "id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a70",
+                    "name": "1층 홀",
+                    "temperature_c": 25.5,
+                    "humidity_percent": 47.0,
+                    "co2_ppm": None,
+                    "comfort_status": "comfortable",
+                    "automation_status": "running",
+                    "last_sensor_seen_at": "2026-06-07T11:58:00+00:00",
+                },
+            ],
             "server_time": "2026-06-07T12:00:00+00:00",
         },
         "message": None,

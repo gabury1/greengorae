@@ -5,20 +5,30 @@ import pytest
 from app.common.error import AppException, MobileErrorCode
 from app.core.application.auth import CurrentSession
 from app.core.application.mobile import GetMobileHomeUsecase
-from app.core.domain.models import MobileHomeSnapshot
+from app.core.domain.models import MobileHomeSnapshot, MobileHomeZoneSnapshot
 
 
 NOW = datetime(2026, 6, 7, 12, 0, tzinfo=timezone.utc)
 
 
 class FakeMobileHomeRepository:
-    def __init__(self, snapshot: MobileHomeSnapshot | None):
+    def __init__(
+        self,
+        snapshot: MobileHomeSnapshot | None,
+        zones: list[MobileHomeZoneSnapshot] | None = None,
+    ):
         self.snapshot = snapshot
+        self.zones = zones or []
         self.calls = []
+        self.zone_calls = []
 
     def get_mobile_home_snapshot(self, store_id: str) -> MobileHomeSnapshot | None:
         self.calls.append(store_id)
         return self.snapshot
+
+    def list_mobile_home_zone_snapshots(self, store_id: str) -> list[MobileHomeZoneSnapshot]:
+        self.zone_calls.append(store_id)
+        return self.zones
 
 
 def current_session() -> CurrentSession:
@@ -50,12 +60,16 @@ def snapshot(**overrides) -> MobileHomeSnapshot:
     return MobileHomeSnapshot(**data)
 
 
-def make_usecase(home_snapshot: MobileHomeSnapshot | None) -> GetMobileHomeUsecase:
-    return GetMobileHomeUsecase(FakeMobileHomeRepository(home_snapshot), clock=lambda: NOW)
+def make_usecase(
+    home_snapshot: MobileHomeSnapshot | None,
+    zones: list[MobileHomeZoneSnapshot] | None = None,
+) -> GetMobileHomeUsecase:
+    return GetMobileHomeUsecase(FakeMobileHomeRepository(home_snapshot, zones), clock=lambda: NOW)
 
 
 def test_mobile_home_returns_running_fresh_comfortable_state():
-    usecase = make_usecase(snapshot())
+    # 헤드라인 온도/습도는 zone(에어컨-페어링)에서 온다(TG-193 #1) — snapshot 값과 맞춘 zone 제공.
+    usecase = make_usecase(snapshot(), [zone(latest_temperature_c=25.1, latest_humidity_percent=48.0)])
 
     result = usecase.execute(current_session())
 
@@ -121,12 +135,49 @@ def test_mobile_home_returns_stale_freshness_and_alert_when_sensor_is_old():
     ],
 )
 def test_mobile_home_calculates_comfort_from_policy_range(temperature, expected_status, expected_title):
-    usecase = make_usecase(snapshot(latest_temperature_c=temperature))
+    # 헤드라인 comfort는 대표 온도(=최신 zone)로 판정한다(TG-193 #1).
+    usecase = make_usecase(snapshot(), [zone(latest_temperature_c=temperature)])
 
     result = usecase.execute(current_session())
 
     assert result["comfort"]["status"] == expected_status
     assert result["quick_alert"]["title"] == expected_title
+
+
+def test_mobile_home_headline_uses_freshest_zone_and_ignores_hub_reading():
+    """TG-193 #1: 헤드라인 온도/습도 = 여러 zone 중 가장 최근 수신된 zone 값. hub 스냅샷 값은 헤드라인에 안 쓴다."""
+    zones = [
+        zone(latest_temperature_c=22.0, latest_sensor_seen_at=NOW - timedelta(minutes=10)),
+        zone(
+            aircon_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a71",
+            aircon_name="2층 창가",
+            latest_temperature_c=26.0,
+            latest_humidity_percent=52.0,
+            latest_sensor_seen_at=NOW - timedelta(minutes=1),
+        ),
+    ]
+    usecase = make_usecase(snapshot(latest_temperature_c=99.0, latest_humidity_percent=10.0), zones)
+
+    result = usecase.execute(current_session())
+
+    assert result["sensor_status"]["temperature_c"] == 26.0
+    assert result["sensor_status"]["humidity_percent"] == 52.0
+
+
+def test_mobile_home_headline_null_when_zones_have_no_reading_despite_hub_value():
+    """TG-193 #1: zone 리딩이 없고 hub(미페어)만 값이 있으면 헤드라인은 폴백 없이 null.
+    단 freshness/last_seen 은 hub-path라 '센서 살아있음'은 유지된다."""
+    usecase = make_usecase(
+        snapshot(latest_temperature_c=30.0, latest_humidity_percent=55.0),
+        [zone(latest_temperature_c=None, latest_humidity_percent=None, latest_sensor_seen_at=None)],
+    )
+
+    result = usecase.execute(current_session())
+
+    assert result["sensor_status"]["temperature_c"] is None
+    assert result["sensor_status"]["humidity_percent"] is None
+    assert result["comfort"]["status"] == "unknown"
+    assert result["freshness"]["status"] == "fresh"
 
 
 def test_mobile_home_marks_inactive_and_unknown_comfort_without_active_policy():
@@ -176,6 +227,107 @@ def test_mobile_home_returns_insufficient_savings_estimate_without_metered_basis
     }
     assert "raw_sensor_logs" not in result
     assert "raw_command_payload" not in result
+
+
+def zone(**overrides) -> MobileHomeZoneSnapshot:
+    data = {
+        "aircon_id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a70",
+        "aircon_name": "1층 홀",
+        "latest_temperature_c": 25.5,
+        "latest_humidity_percent": 47.0,
+        "latest_sensor_seen_at": NOW - timedelta(minutes=2),
+    }
+    data.update(overrides)
+    return MobileHomeZoneSnapshot(**data)
+
+
+def test_mobile_home_maps_zones_with_per_zone_comfort():
+    """TG-193: 에어컨(zone)별 최신 온도 배열 — 온도 있는 zone은 매장 정책으로 comfort 계산,
+    센서 리딩 없는 zone은 comfort 'unknown'."""
+    zones = [
+        zone(),
+        zone(
+            aircon_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a71",
+            aircon_name="2층 창가",
+            latest_temperature_c=None,
+            latest_humidity_percent=None,
+            latest_sensor_seen_at=None,
+        ),
+    ]
+    usecase = make_usecase(snapshot(), zones)
+
+    result = usecase.execute(current_session())
+
+    assert result["zones"] == [
+        {
+            "id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a70",
+            "name": "1층 홀",
+            "temperature_c": 25.5,
+            "humidity_percent": 47.0,
+            "co2_ppm": None,
+            "comfort_status": "comfortable",
+            "automation_status": "running",
+            "last_sensor_seen_at": "2026-06-07T11:58:00+00:00",
+        },
+        {
+            "id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a71",
+            "name": "2층 창가",
+            "temperature_c": None,
+            "humidity_percent": None,
+            "co2_ppm": None,
+            "comfort_status": "unknown",
+            "automation_status": "running",
+            "last_sensor_seen_at": None,
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    ("temperature", "expected_status"),
+    [
+        (28.0, "warm"),
+        (23.0, "cold"),
+        (24.0, "comfortable"),
+    ],
+)
+def test_mobile_home_zone_comfort_uses_store_policy_range(temperature, expected_status):
+    """zone comfort는 매장 대표 정책(target range) 기준으로 zone 온도를 판정한다."""
+    usecase = make_usecase(snapshot(), [zone(latest_temperature_c=temperature)])
+
+    result = usecase.execute(current_session())
+
+    assert result["zones"][0]["comfort_status"] == expected_status
+
+
+def test_mobile_home_zone_comfort_unknown_without_policy_range():
+    """정책 범위가 없으면 온도가 있어도 zone comfort 'unknown'."""
+    usecase = make_usecase(
+        snapshot(active_policy_exists=False, policy_min_c=None, policy_max_c=None),
+        [zone()],
+    )
+
+    result = usecase.execute(current_session())
+
+    assert result["zones"][0]["comfort_status"] == "unknown"
+    assert result["zones"][0]["automation_status"] == "inactive"
+
+
+def test_mobile_home_zones_share_store_automation_status_when_paused():
+    """v1 결정: zone automation_status는 매장 대표 값 공유."""
+    usecase = make_usecase(snapshot(pause_reflected_at=NOW - timedelta(minutes=1)), [zone()])
+
+    result = usecase.execute(current_session())
+
+    assert result["zones"][0]["automation_status"] == "paused"
+
+
+def test_mobile_home_returns_empty_zones_for_store_without_aircons():
+    """에어컨 0개(ONBOARDING) 매장 — zones는 빈 배열, 에러 없이."""
+    usecase = make_usecase(snapshot(ac_count=0), [])
+
+    result = usecase.execute(current_session())
+
+    assert result["zones"] == []
 
 
 def test_mobile_home_raises_when_store_snapshot_does_not_exist():

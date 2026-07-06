@@ -58,6 +58,19 @@ class DeviceCommand(BaseModel):
     created_at: datetime
 
 
+class AirconZoneInfluence(BaseModel):
+    """열모델 W(prediction_gain) 구조 seed prior의 한 셀.
+
+    제어축(aircon_id) × zone축(sensor_node_id, =SENSOR_NODE)의 커플링 계수 w_ij(℃/u).
+    대각(자기 zone) 행만 있으면 materialize 결과가 seed_gain*eye와 동일(무회귀).
+    off-diagonal 행이 있으면 cross-zone 영향을 gain[zone, aircon] 셀에 싣는다.
+    """
+
+    aircon_id: UUID
+    sensor_node_id: UUID
+    w_ij: float
+
+
 class ComfortFeedback(BaseModel):
     id: UUID
     store_id: UUID

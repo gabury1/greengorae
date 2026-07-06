@@ -31,6 +31,7 @@ from app.core.domain.models import (
     DashboardStoreDetail,
     DashboardStoreSummary,
     MobileHomeSnapshot,
+    MobileHomeZoneSnapshot,
     MobileRecentEventSource,
     MobileSettings,
     MobileTemperatureRange,
@@ -471,6 +472,7 @@ class PostgresRepository(SensorRepository):
                         name,
                         brand,
                         protocol,
+                        model,
                         status,
                         install_location
                     from aircons
@@ -577,6 +579,7 @@ class PostgresRepository(SensorRepository):
                     brand=row["brand"],
                     protocol=row["protocol"],
                     status=row["status"],
+                    model=row["model"],
                     install_location=row["install_location"],
                 )
                 for row in aircons
@@ -1277,6 +1280,56 @@ class PostgresRepository(SensorRepository):
             rated_power_kw=self._float_or_none(row["rated_power_kw"]),
             avoided_runtime_min=row["avoided_runtime_min"],
         )
+
+    def list_mobile_home_zone_snapshots(self, store_id: str) -> list[MobileHomeZoneSnapshot]:
+        """TG-193: 매장 ACTIVE 에어컨별(zone) 최신 센서 스냅샷.
+
+        zone 귀속은 nodes.aircon_id 페어링 기준(SENSOR_NODE) — 언페어 노드(aircon_id null)의
+        리딩은 제외된다(매장 대표 sensor_status의 허브 귀속(B-a)과 의도된 차이).
+        중복 SENSOR_NODE(OFFLINE 교체 등)가 있어도 LATERAL limit 1로 최신 리딩 1개만 잡는다.
+        리딩 없는 에어컨도 포함(latest_* None). 정렬은 이름 → 생성순으로 일관되게.
+        """
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    """
+                    select
+                        a.id::text as aircon_id,
+                        a.name as aircon_name,
+                        latest.temperature as latest_temperature_c,
+                        latest.humidity as latest_humidity_percent,
+                        latest.measured_at as latest_sensor_seen_at
+                    from aircons a
+                    left join lateral (
+                        select
+                            sr.temperature,
+                            sr.humidity,
+                            sr.measured_at
+                        from sensor_readings sr
+                        join nodes n on n.id = sr.node_id
+                        where n.aircon_id = a.id
+                          and n.node_type = 'SENSOR_NODE'
+                        order by sr.measured_at desc, sr.id desc
+                        limit 1
+                    ) latest on true
+                    where a.store_id = cast(:store_id as uuid)
+                      and a.status = 'ACTIVE'
+                    order by a.name asc, a.created_at asc, a.id asc
+                    """
+                ),
+                {"store_id": store_id},
+            ).mappings().all()
+
+        return [
+            MobileHomeZoneSnapshot(
+                aircon_id=row["aircon_id"],
+                aircon_name=row["aircon_name"],
+                latest_temperature_c=self._float_or_none(row["latest_temperature_c"]),
+                latest_humidity_percent=self._float_or_none(row["latest_humidity_percent"]),
+                latest_sensor_seen_at=row["latest_sensor_seen_at"],
+            )
+            for row in rows
+        ]
 
     # ── 스케줄 / 제어 상태 ────────────────────────────────────────────────
 

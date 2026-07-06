@@ -1,11 +1,11 @@
 import hmac
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import create_engine, text
 from uuid6 import uuid7
 
-from app.common.error import AppException, AuthErrorCode
+from app.common.error import AppException, AuthErrorCode, DashboardErrorCode
 from app.core.ports.auth_repository import (
     AuthMember,
     AuthMembership,
@@ -28,6 +28,9 @@ DEV_FEEDBACK_COLD_ID = UUID("00000000-0000-7000-8000-000000000010")
 DEV_FEEDBACK_PAUSE_ID = UUID("00000000-0000-7000-8000-000000000011")
 DEV_CONTROL_DECISION_ID = UUID("00000000-0000-7000-8000-000000000012")
 DEV_DEVICE_COMMAND_ID = UUID("00000000-0000-7000-8000-000000000013")
+
+# 같은 매장 owner 연결 키를 연타 발급하지 못하게 하는 최소 간격.
+_OWNER_INVITATION_COOLDOWN = timedelta(seconds=30)
 
 
 class PostgresAuthRepository:
@@ -609,7 +612,7 @@ class PostgresAuthRepository:
                           and si.revoked_at is null
                           and si.used_at is null
                           and si.expires_at >= now()
-                          and s.status = 'ACTIVE'
+                          and s.status in ('ACTIVE', 'ONBOARDING')
                           and m.status = 'active'
                           and m.withdrawn_at is null
                           and not exists (
@@ -665,6 +668,111 @@ class PostgresAuthRepository:
             if row is None:
                 self._raise_invitation_error(conn, code_hash, member_id)
         return self._context(row)
+
+    def create_store_invitation(
+        self,
+        store_id: UUID,
+        connection_key: str,
+        invite_role: str,
+        expires_at: datetime,
+        created_by_member_id: UUID | None,
+    ) -> None:
+        code_hash = self._hash_invite_code(connection_key)
+        invitation_id = uuid7()
+        with self.engine.begin() as conn:
+            store = conn.execute(
+                text("select status from stores where id = :store_id for update"),
+                {"store_id": store_id},
+            ).mappings().first()
+            if store is None:
+                raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
+            # 소비 게이트(ACTIVE/ONBOARDING)에서 영원히 거부될 죽은 키는 발급 자체를 막는다.
+            if store["status"] not in ("ACTIVE", "ONBOARDING"):
+                raise AppException(DashboardErrorCode.STORE_NOT_CONNECTABLE)
+
+            owner = conn.execute(
+                text(
+                    """
+                    select true
+                    from memberships
+                    where store_id = :store_id
+                      and store_role = 'owner'
+                      and status = 'active'
+                    limit 1
+                    """
+                ),
+                {"store_id": store_id},
+            ).mappings().first()
+            if owner is not None:
+                raise AppException(DashboardErrorCode.STORE_OWNER_ALREADY_EXISTS)
+
+            # 쿨다운 비교는 created_at(server_default now() = DB 시계)과 같은 시계로 —
+            # 앱 호스트 시계와 섞으면 clock skew로 rate limit이 죽거나 계속 걸린다.
+            # revoked/used 행도 윈도우 안이면 카운트한다(폐기-재발급 스팸도 스로틀).
+            recent = conn.execute(
+                text(
+                    """
+                    select 1
+                    from store_invitations
+                    where store_id = :store_id
+                      and invite_role = 'owner'
+                      and created_at > now() - make_interval(secs => :cooldown_seconds)
+                    limit 1
+                    """
+                ),
+                {
+                    "store_id": store_id,
+                    "cooldown_seconds": _OWNER_INVITATION_COOLDOWN.total_seconds(),
+                },
+            ).first()
+            if recent is not None:
+                raise AppException(DashboardErrorCode.INVITATION_RATE_LIMITED)
+
+            # attribution은 있으면 좋은 값 — 세션의 member가 members에 없으면(삭제/dev 엣지)
+            # FK 위반으로 500 나는 대신 null로 낮춘다. 발급 자체는 막지 않는다.
+            if created_by_member_id is not None:
+                member_exists = conn.execute(
+                    text("select 1 from members where id = :m limit 1"),
+                    {"m": created_by_member_id},
+                ).first()
+                if member_exists is None:
+                    created_by_member_id = None
+
+            # 아직 안 쓴 미만료 owner 초대는 폐기 — 최신 키만 유효(single active owner code).
+            conn.execute(
+                text(
+                    """
+                    update store_invitations
+                    set revoked_at = now()
+                    where store_id = :store_id
+                      and invite_role = 'owner'
+                      and used_at is null
+                      and revoked_at is null
+                    """
+                ),
+                {"store_id": store_id},
+            )
+
+            conn.execute(
+                text(
+                    """
+                    insert into store_invitations (
+                        id, store_id, code_hash, invite_role, expires_at, created_by_member_id
+                    )
+                    values (
+                        :id, :store_id, :code_hash, :invite_role, :expires_at, :created_by_member_id
+                    )
+                    """
+                ),
+                {
+                    "id": invitation_id,
+                    "store_id": store_id,
+                    "code_hash": code_hash,
+                    "invite_role": invite_role,
+                    "expires_at": expires_at,
+                    "created_by_member_id": created_by_member_id,
+                },
+            )
 
     def create_refresh_token(
         self,
@@ -792,7 +900,7 @@ class PostgresAuthRepository:
             raise AppException(AuthErrorCode.AUTH_INVITE_ALREADY_USED)
         if row["expires_at"] < datetime.now(tz=row["expires_at"].tzinfo):
             raise AppException(AuthErrorCode.AUTH_INVITE_EXPIRED)
-        if row["store_status"] != "ACTIVE":
+        if row["store_status"] not in ("ACTIVE", "ONBOARDING"):
             raise AppException(AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
         if row["member_status"] != "active" or row["member_withdrawn_at"] is not None:
             raise AppException(AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)

@@ -204,6 +204,44 @@ class PostgresDeviceRepository(DeviceRepository):
             raise
         return self._aircon(row)
 
+    def update_aircon(self, store_id: UUID, aircon_id: UUID, fields: dict) -> Aircon:
+        # allowlist된 컬럼만 SET에 넣는다 (SQL injection / 미허용 필드 차단).
+        allowed = ("name", "brand", "model", "install_location")
+        set_cols = [col for col in allowed if col in fields]
+        if not set_cols:
+            # DTO/service에서 이미 막지만 방어적으로 현재 상태를 반환.
+            existing = self.find_aircon(store_id, aircon_id)
+            if existing is None:
+                raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
+            return existing
+        set_clause = ", ".join(f"{col} = :{col}" for col in set_cols) + ", updated_at = now()"
+        params = {
+            "id": str(aircon_id),
+            "store_id": str(store_id),
+            **{col: fields[col] for col in set_cols},
+        }
+        try:
+            with self.engine.begin() as conn:
+                row = conn.execute(
+                    text(
+                        f"UPDATE aircons SET {set_clause} "
+                        "WHERE id = :id AND store_id = :store_id RETURNING *"
+                    ),
+                    params,
+                ).mappings().first()
+        except IntegrityError as exc:
+            if "uq_aircons_store_id_name" in str(exc.orig):
+                raise AppException(
+                    DashboardErrorCode.DASHBOARD_AIRCON_NAME_TAKEN,
+                    detail=f"이미 매장에서 사용 중인 에어컨 이름입니다: {fields.get('name')}",
+                ) from exc
+            raise
+        if row is None:
+            # 사전검증과 UPDATE 사이에 삭제/타 매장 이관된 경우(TOCTOU) — 500 대신 404.
+            # WHERE에 store_id까지 걸려있어 소유권 경계가 원자적으로 보장된다.
+            raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
+        return self._aircon(row)
+
     def delete_aircon(self, aircon_id: UUID) -> bool:
         """에어컨 hard delete.
 

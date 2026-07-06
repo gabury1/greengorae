@@ -116,3 +116,42 @@ def test_registration_failure_still_saves_runtime_only():
 
     assert len(repo.reports) == 1
     assert repo.readings == []
+
+
+def test_seq_and_reset_anomaly_stored_in_extra():
+    """TG-162: 노드 계측 메타(seq·reset_anomaly)가 sensor_readings.extra에 저장된다."""
+    node_id = uuid4()
+    repo = FakeRepo()
+    service = ReportService(repo=repo, device_registration=FakeRegistration(_node(node_id)))
+
+    service.process_report(_report(seq=42, reset_anomaly=True))
+
+    extra = repo.readings[0]["extra"]
+    assert extra["seq"] == 42
+    assert extra["reset_anomaly"] is True
+    assert extra["illuminance_lux"] == 310.0  # 기존 필드 공존
+
+
+def test_seq_anomaly_absent_when_not_reported():
+    """seq/reset_anomaly 미보고 시 extra에 안 들어간다(하위호환)."""
+    repo = FakeRepo()
+    service = ReportService(repo=repo, device_registration=FakeRegistration(_node(uuid4())))
+
+    service.process_report(_report())
+
+    assert repo.readings[0]["extra"] == {"illuminance_lux": 310.0}
+
+
+def test_from_mqtt_payload_parses_seq_and_reset_anomaly():
+    """TG-162: MQTT payload의 seq/reset_anomaly가 SensorReport로 자동 파싱된다."""
+    data = {
+        "node_id": "AA:BB:CC:DD:EE:11",
+        "node_type": "sensor",
+        "temperature": 25.0,
+        "seq": 7,
+        "reset_anomaly": True,
+    }
+    report = SensorReport.from_mqtt_payload("AA:BB:CC:DD:EE:01", data)
+
+    assert report.seq == 7
+    assert report.reset_anomaly is True

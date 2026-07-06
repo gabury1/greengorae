@@ -38,6 +38,7 @@ from app.core.domain.services.control_mapping import (
 from app.core.domain.services.hub_service import HubService
 from app.core.domain.services.report_service import ReportService
 from app.core.domain.services.store_schedule import resolve_schedule_state
+from app.core.ports.control_influence_repository import ControlInfluenceRepository
 from app.core.ports.control_override_repository import ControlOverrideRepository
 from app.core.ports.controller_state_repository import ControllerStateRepository
 from app.core.ports.models import Command
@@ -65,6 +66,7 @@ class AutoControlUsecase:
         config: ControlMappingConfig,
         store_repo: SensorRepository,
         override_repo: ControlOverrideRepository,
+        influence_repo: ControlInfluenceRepository | None = None,
     ):
         self.aircon_service = aircon_service
         self.hub_service = hub_service
@@ -74,6 +76,7 @@ class AutoControlUsecase:
         self.config = config
         self.store_repo = store_repo
         self.override_repo = override_repo
+        self.influence_repo = influence_repo
 
     async def run_cycle(
         self,
@@ -210,7 +213,7 @@ class AutoControlUsecase:
 
             state = self.state_repo.load(store_id)
             if state is None:
-                state = build_initial_state(awns, self.config)
+                state = self._cold_start_state(awns, store_id)
             else:
                 state = self._validate_state_dimensions(state, awns, store_id)
 
@@ -359,7 +362,7 @@ class AutoControlUsecase:
         state = self.state_repo.load(store_id)
         if state is None:
             logger.info("📂 콜드스타트 → build_initial_state (store=%s)", store_id)
-            state = build_initial_state(awns, self.config)
+            state = self._cold_start_state(awns, store_id)
         else:
             # R2: 에어컨 구성 변경 시 옛 state 폐기 (차원 불일치 → IndexError 방지)
             state = self._validate_state_dimensions(state, awns, store_id)
@@ -428,6 +431,22 @@ class AutoControlUsecase:
         logger.info("🏪 store %s 사이클 완료 (발행 %d/%d)", store_id, sent, len(awns))
         return AutoControlCycleResult(status="OK", aircon_count=len(awns), commands_sent=sent)
 
+    def _cold_start_state(self, awns, store_id: str):
+        """콜드스타트 ControllerState 생성 — 구조 seed prior(influences) 주입.
+
+        influence_repo가 배선돼 있으면 매장 영향행을 로드해 prediction_gain을
+        [zone, aircon]로 materialize한다(TG-158). 미배선·로드실패·빈 결과면
+        build_initial_state가 seed_gain*eye로 폴백(무회귀).
+        """
+        influences = None
+        if self.influence_repo is not None:
+            try:
+                influences = self.influence_repo.load_active_influences_by_store(store_id)
+            except Exception:
+                logger.exception("⚠️ 영향행렬 로드 실패 → seed_gain*eye 폴백 (store=%s)", store_id)
+                influences = None
+        return build_initial_state(awns, self.config, influences=influences)
+
     def _validate_state_dimensions(self, state, awns, store_id: str):
         """R2 차원 불일치 가드 — 에어컨 구성 변경(추가·제거·순서) 시 옛 state 폐기.
 
@@ -443,7 +462,7 @@ class AutoControlUsecase:
                 "⚠️ 에어컨 구성 변경 감지 (state=%d대, 현재=%d대) → 콜드스타트 재생성 (store=%s)",
                 len(state.aircon_order), len(current_order), store_id,
             )
-            return build_initial_state(awns, self.config)
+            return self._cold_start_state(awns, store_id)
         return state
 
     async def _emit(self, store_id: str, awns, decision, hubs_by_id: dict) -> int:

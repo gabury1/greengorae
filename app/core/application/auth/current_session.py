@@ -46,7 +46,9 @@ def ensure_session_context_allowed(context: AuthMembershipContext | None) -> Aut
     ensure_member_allowed(context.member)
     if context.membership.status != "active":
         raise AppException(AuthErrorCode.AUTH_MEMBERSHIP_NOT_FOUND)
-    if context.store.status != "ACTIVE":
+    # 연결 키는 ONBOARDING 매장에서 발급/소비되므로 세션도 ONBOARDING까지 허용한다.
+    # (INACTIVE/ARCHIVED는 계속 거부 — 소비 게이트와 동일한 기준)
+    if context.store.status not in ("ACTIVE", "ONBOARDING"):
         raise AppException(AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
     return context
 

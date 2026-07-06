@@ -89,3 +89,49 @@ class TestAirconServiceGetDetail:
         result = aircon_service.get_detail(store_id, uuid4())
 
         assert result is None
+
+
+class TestAirconServiceUpdate:
+
+    def test_update_name_only_preserves_rest(self, aircon_service, fake_repo):
+        """name만 바꾸면 나머지 필드는 그대로 보존."""
+        store_id = uuid4()
+        fake_repo.stores.add(store_id)
+        aircon = make_aircon(store_id, name="홀", brand="WINIA")
+        aircon.model = "AP-2024"
+        aircon.install_location = "홀 남측"
+        fake_repo.aircons[aircon.id] = aircon
+
+        result = aircon_service.update(store_id, aircon.id, {"name": "홀 A"})
+
+        assert result.name == "홀 A"
+        assert result.brand == "WINIA"
+        assert result.model == "AP-2024"
+        assert result.install_location == "홀 남측"
+
+    def test_update_clear_model_and_location(self, aircon_service, fake_repo):
+        """explicit None으로 model/install_location을 비울 수 있다."""
+        store_id = uuid4()
+        fake_repo.stores.add(store_id)
+        aircon = make_aircon(store_id)
+        aircon.model = "AP-2024"
+        aircon.install_location = "홀 남측"
+        fake_repo.aircons[aircon.id] = aircon
+
+        result = aircon_service.update(store_id, aircon.id, {"model": None, "install_location": None})
+
+        assert result.model is None
+        assert result.install_location is None
+
+    def test_update_cross_tenant_not_found(self, aircon_service, fake_repo):
+        """다른 store_id로 수정 시 AIRCON_NOT_FOUND."""
+        owner = uuid4()
+        other = uuid4()
+        fake_repo.stores.add(owner)
+        fake_repo.stores.add(other)
+        aircon = make_aircon(owner)
+        fake_repo.aircons[aircon.id] = aircon
+
+        with pytest.raises(AppException) as exc_info:
+            aircon_service.update(other, aircon.id, {"name": "탈취"})
+        assert exc_info.value.error_code == DashboardErrorCode.AIRCON_NOT_FOUND
