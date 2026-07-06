@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import threading
 from datetime import datetime, timezone
 
@@ -7,6 +8,8 @@ from app.core.ports.models import Command, CommandEnvelope
 from app.core.domain.models import CommandLog
 from app.core.ports.repository import SensorRepository
 from app.core.ports.message_broker import CommandPublisher
+
+logger = logging.getLogger(__name__)
 
 
 class CommandService:
@@ -29,6 +32,10 @@ class CommandService:
                 try:
                     self._cmd_id_counter = int(self.repo.get_max_cmd_id() or 0)
                 except Exception:
+                    logger.error("cmd_id seed 실패 — 0으로 폴백", extra={"_obs": {
+                        "event": "cmd_id_seed_failed", "log_group": "system",
+                        "payload": {"counter_source": "db_max_cmd_id"},
+                    }})
                     self._cmd_id_counter = 0
             self._cmd_id_counter = (self._cmd_id_counter % 65535) + 1
             return self._cmd_id_counter

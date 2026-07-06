@@ -37,7 +37,10 @@ class MqttPublisher(CommandPublisher):
             try:
                 await old_client.__aexit__(None, None, None)
             except Exception:  # noqa: BLE001 — 죽은 세션 정리 실패는 무시
-                pass
+                logger.warning("mqtt dead-session cleanup failed", extra={"_obs": {
+                    "event": "mqtt_client_exit_failed", "log_group": "system",
+                    "payload": {"broker_host": self.broker_host},
+                }})
         await self.connect()
 
     async def publish_commands(self, envelope: CommandEnvelope) -> None:
@@ -55,7 +58,20 @@ class MqttPublisher(CommandPublisher):
             try:
                 await self._reconnect()
             except Exception as exc:
-                logger.warning("mqtt reconnect failed (not connected): %s", exc)
+                logger.warning(
+                    "mqtt reconnect failed (not connected): %s", exc,
+                    extra={"_obs": {
+                        "event": "mqtt_publish_failed",
+                        "log_group": "system",
+                        "payload": {
+                            "hub_id": envelope.hub_id,
+                            "topic": topic,
+                            "command_count": len(envelope.commands),
+                            "retry": 0,
+                            "error_type": type(exc).__name__,
+                        },
+                    }},
+                )
                 raise AppException(InfraErrorCode.MQTT_NOT_CONNECTED) from exc
             await self._client.publish(topic, payload)
             return
@@ -66,5 +82,23 @@ class MqttPublisher(CommandPublisher):
             # 브로커 재시작 등으로 세션이 죽은 경우 — 재연결 후 1회만 재시도.
             # 재연결/재시도 실패는 예외 전파 (기존 FAILED 경로 보존).
             logger.warning("mqtt publish failed, reconnecting and retrying once: %s", exc)
-            await self._reconnect()
-            await self._client.publish(topic, payload)
+            try:
+                await self._reconnect()
+                await self._client.publish(topic, payload)
+            except Exception as exc2:
+                logger.exception(
+                    "mqtt publish retry exhausted (hub=%s topic=%s)",
+                    envelope.hub_id, topic,
+                    extra={"_obs": {
+                        "event": "mqtt_publish_failed",
+                        "log_group": "control",
+                        "payload": {
+                            "hub_id": envelope.hub_id,
+                            "topic": topic,
+                            "command_count": len(envelope.commands),
+                            "retry": 1,
+                            "error_type": type(exc2).__name__,
+                        },
+                    }},
+                )
+                raise

@@ -1,3 +1,5 @@
+import logging
+
 from app.core.application.auth.current_session import (
     ACCESS_TOKEN_TTL,
     REFRESH_TOKEN_TTL,
@@ -8,6 +10,8 @@ from app.core.application.auth.current_session import (
 )
 from app.core.ports.auth_repository import AuthRepository
 from app.core.ports.auth_token import TokenIssuer, TokenVerifier
+
+logger = logging.getLogger(__name__)
 
 
 class JoinStoreUsecase:
@@ -45,6 +49,18 @@ class JoinStoreUsecase:
             self.token_id_factory,
             self.access_token_ttl,
             self.refresh_token_ttl,
+        )
+        logger.info(
+            "초대코드로 매장 합류",
+            extra={"_obs": {
+                "event": "auth_store_joined",
+                "log_group": "audit",
+                "payload": {
+                    "member_id": str(context.member.id),
+                    "store_id": str(context.store.id),
+                    "store_role": context.membership.store_role,
+                },
+            }},
         )
         return {
             "member_id": str(context.member.id),

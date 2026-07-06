@@ -37,6 +37,7 @@ class MqttSubscriber:
                     await client.subscribe(MQTT_TOPIC_REPORT_PATTERN)
                     logger.info("mqtt connected, subscribed to %s", MQTT_TOPIC_REPORT_PATTERN)
                     async for message in client.messages:
+                        hub_id = None
                         try:
                             parts = str(message.topic).split("/")
                             if len(parts) != 3:
@@ -50,16 +51,32 @@ class MqttSubscriber:
                             )
 
                             if data.get("type") == "hub_status":
-                                logger.info("hub_status from %s: %s", hub_id, data)
+                                _node_info: dict = {"hub_id": hub_id}
+                                if data.get("free_heap") is not None:
+                                    _node_info["free_heap"] = data["free_heap"]
+                                if data.get("uptime_ms") is not None:
+                                    _node_info["uptime_ms"] = data["uptime_ms"]
+                                if data.get("wifi_rssi") is not None:
+                                    _node_info["wifi_rssi"] = data["wifi_rssi"]
+                                logger.info("hub_status from %s: %s", hub_id, data, extra={"_obs": {
+                                    "event": "hub_status_received", "log_group": "telemetry",
+                                    "payload": _node_info,
+                                }})
                                 continue
 
                             if data.get("type") == "cmd_ack":
+                                _cmd_id = data.get("cmd_id", 0)
+                                _success = bool(data.get("success", False))
+                                logger.info("mqtt ack from %s", hub_id, extra={"_obs": {
+                                    "event": "mqtt_ack_received", "log_group": "control",
+                                    "payload": {"hub_id": hub_id, "cmd_id": _cmd_id, "success": _success},
+                                }})
                                 if self._ack_callback:
                                     await asyncio.to_thread(
                                         self._ack_callback,
                                         hub_id,
-                                        data.get("cmd_id", 0),
-                                        bool(data.get("success", False)),
+                                        _cmd_id,
+                                        _success,
                                     )
                                 continue
 
@@ -74,7 +91,21 @@ class MqttSubscriber:
                                     self._callback, report
                                 )
                         except Exception as e:
-                            logger.error("mqtt parse error: %s", e)
+                            logger.error("mqtt parse error: %s", e, extra={"_obs": {
+                                "event": "mqtt_message_error", "log_group": "system",
+                                "payload": {
+                                    "topic": str(message.topic),
+                                    "hub_id": hub_id,
+                                    "callback": "on_report",
+                                    "error_type": type(e).__name__,
+                                },
+                            }})
             except aiomqtt.MqttError as e:
-                logger.warning("mqtt connection lost: %s, reconnecting in 5s...", e)
+                logger.warning("mqtt connection lost: %s, reconnecting in 5s...", e, extra={"_obs": {
+                    "event": "mqtt_connection_lost", "log_group": "system",
+                    "payload": {
+                        "broker_host": self.broker_host,
+                        "reconnect_delay_ms": 5000,
+                    },
+                }})
                 await asyncio.sleep(5)

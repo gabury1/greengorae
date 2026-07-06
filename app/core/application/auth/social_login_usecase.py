@@ -1,3 +1,5 @@
+import logging
+
 from app.core.application.auth.current_session import (
     ACCESS_TOKEN_TTL,
     JOIN_STORE_TOKEN_TTL,
@@ -11,6 +13,8 @@ from app.core.application.auth.current_session import (
 from app.core.ports.auth_repository import AuthRepository
 from app.core.ports.auth_token import JoinStoreTokenClaims, TokenIssuer
 from app.core.ports.social_auth import SocialCredential, SocialProviderVerifier
+
+logger = logging.getLogger(__name__)
 
 
 class SocialLoginUsecase:
@@ -55,6 +59,18 @@ class SocialLoginUsecase:
         )
         ensure_member_allowed(member)
 
+        logger.info(
+            "소셜 계정 인증 완료",
+            extra={"_obs": {
+                "event": "auth_member_resolved",
+                "log_group": "audit",
+                "payload": {
+                    "provider": account.provider,
+                    "member_id": str(member.id),
+                },
+            }},
+        )
+
         context = self.repository.find_active_membership_context_by_member_id(member.id)
         if context is None:
             join_store_token = self.token_issuer.issue_join_store_token(
@@ -83,6 +99,19 @@ class SocialLoginUsecase:
             self.token_id_factory,
             self.access_token_ttl,
             self.refresh_token_ttl,
+        )
+        logger.info(
+            "로그인 성공",
+            extra={"_obs": {
+                "event": "auth_login_success",
+                "log_group": "audit",
+                "payload": {
+                    "member_id": str(context.member.id),
+                    "store_id": str(context.store.id),
+                    "store_role": context.membership.store_role,
+                    "provider": account.provider,
+                },
+            }},
         )
         return {
             "member_id": str(context.member.id),

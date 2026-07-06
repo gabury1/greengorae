@@ -29,6 +29,20 @@ class ReportService:
                — 측정값(temperature) 있는 리포트만. IR 헬스 리포트는 스킵.
                — 자동등록 실패로 node UUID를 모르면 스킵 (runtime엔 남는다).
         """
+        _reading = {
+            "hub_id": report.hub_id,
+            "node_id": report.node_id,
+        }
+        if report.temperature is not None:
+            _reading["temperature_c"] = report.temperature
+        if report.humidity is not None:
+            _reading["humidity_pct"] = report.humidity
+        if report.ble_rssi is not None:
+            _reading["rssi"] = report.ble_rssi
+        logger.info("센서 수신", extra={"_obs": {
+            "event": "sensor_reading", "log_group": "telemetry",
+            "payload": _reading,
+        }})
         # 1. 디바이스 자동등록 (MQTT 최초 수신 시 DB에 허브/노드 레코드 생성)
         node = None
         if self._device_registration:
@@ -52,8 +66,15 @@ class ReportService:
                     extra=extra or None,
                     measured_at=report.timestamp,
                 )
-            except Exception as e:
-                logger.warning("public sensor_readings write failed: %s", e)
+            except Exception:
+                logger.exception("public sensor_readings write failed", extra={"_obs": {
+                    "event": "sensor_readings_save_failed", "log_group": "telemetry",
+                    "payload": {
+                        "node_id": report.node_id,
+                        "hub_id": report.hub_id,
+                        "temperature_c": report.temperature,
+                    },
+                }})
 
     def get_history(self, limit: int = 100):
         """최근 센서 리포트 이력을 조회한다."""

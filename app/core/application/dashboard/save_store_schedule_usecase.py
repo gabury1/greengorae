@@ -3,12 +3,15 @@
 저장 시 과거 special_days를 자동 제거(오늘 이전 날짜 정리 — JSONB 비대화 방지).
 트랜잭션 commit은 repo 메서드 내부에서 처리(engine.begin()).
 """
+import logging
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.schedule import OperatingSchedule, StoreSchedule
 from app.core.ports.repository import SensorRepository
+
+logger = logging.getLogger(__name__)
 
 _KST = ZoneInfo("Asia/Seoul")
 
@@ -38,7 +41,21 @@ class SaveStoreScheduleUsecase:
 
     def execute(self, store_id: str, schedule: StoreSchedule) -> StoreSchedule:
         cleaned = _strip_past_special_days(schedule)
+        removed_past_special_days = (
+            len(schedule.operating.special_days) - len(cleaned.operating.special_days)
+        )
         saved = self.repo.save_store_schedule(store_id, cleaned)
         if saved is None:
             raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
+        logger.info(
+            "매장 스케줄 저장",
+            extra={"_obs": {
+                "event": "schedule_saved",
+                "log_group": "audit",
+                "payload": {
+                    "store_id": str(store_id),
+                    "removed_past_special_days": removed_past_special_days,
+                },
+            }},
+        )
         return saved

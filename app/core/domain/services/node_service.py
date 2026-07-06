@@ -1,8 +1,11 @@
+import logging
 from uuid import UUID
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.device import Node
 from app.core.ports.device_repository import DeviceRepository
+
+logger = logging.getLogger(__name__)
 
 
 class NodeService:
@@ -31,6 +34,17 @@ class NodeService:
 
     def pair(self, node_id: UUID, aircon_id: UUID) -> None:
         self.repo.update_node_aircon(node_id, aircon_id)
+        logger.info(
+            "노드 페어링",
+            extra={"_obs": {
+                "event": "node_paired",
+                "log_group": "audit",
+                "payload": {
+                    "node_id": str(node_id),
+                    "aircon_id": str(aircon_id),
+                },
+            }},
+        )
 
     def unpair(self, node_id: UUID, aircon_id: UUID) -> None:
         node = self.repo.find_node(node_id)

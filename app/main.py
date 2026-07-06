@@ -39,6 +39,14 @@ async def lifespan(app: FastAPI):
                 logger.warning("MQTT connect attempt %d/10 failed: %s", attempt + 1, e)
                 await asyncio.sleep(2)
         else:
+            logger.error("MQTT 기동 실패 — 10회 재시도 소진", extra={"_obs": {
+                "event": "mqtt_startup_failed", "log_group": "system",
+                "payload": {
+                    "attempts": 10,
+                    "broker_host": settings.mqtt_broker_host,
+                    "broker_port": settings.mqtt_broker_port,
+                },
+            }})
             raise RuntimeError("Failed to connect to MQTT broker after 10 attempts")
 
         # 백그라운드 task 2개 기동: ①MQTT 구독(센서/ACK 수신) ②자동제어 루프
@@ -47,6 +55,30 @@ async def lifespan(app: FastAPI):
         #     (라우터 핸들러 안에서 create_task하면 request_id가 누출될 수 있음 — 그건 피할 것).
         sub_task = asyncio.create_task(container.subscriber.run())
         control_task = asyncio.create_task(container.control_scheduler.run())
+
+        def _on_task_done(task: asyncio.Task, *, name: str) -> None:
+            # 관측 전용: 취소가 아닌 조기 종료(정상/예외)면 시스템 크리티컬로 기록.
+            if task.cancelled():
+                return
+            exc = task.exception()
+            if exc is not None:
+                logger.error("백그라운드 task 조기 종료", extra={"_obs": {
+                    "event": "background_task_died", "log_group": "system",
+                    "payload": {
+                        "task_name": name,
+                        "error_type": type(exc).__name__,
+                    },
+                }})
+            else:
+                logger.info("백그라운드 task 정상 종료", extra={"_obs": {
+                    "event": "background_task_exited", "log_group": "system",
+                    "payload": {
+                        "task_name": name,
+                    },
+                }})
+
+        sub_task.add_done_callback(lambda t: _on_task_done(t, name="subscriber"))
+        control_task.add_done_callback(lambda t: _on_task_done(t, name="control_scheduler"))
         logger.info("🚀 control task 기동 — 자동제어 스케줄러 시작")
         logger.info("MQTT connected: %s:%d", settings.mqtt_broker_host, settings.mqtt_broker_port)
         try:

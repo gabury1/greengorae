@@ -1,3 +1,4 @@
+import logging
 import re
 from datetime import date
 from typing import Any
@@ -5,6 +6,8 @@ from typing import Any
 from app.common.error import AppException, MobileErrorCode
 from app.core.application.auth.current_session import CurrentSession
 from app.core.ports.repository import SensorRepository
+
+logger = logging.getLogger(__name__)
 
 
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -27,6 +30,17 @@ class UpdateMobileBusinessHoursUsecase:
         )
         if updated_business_hours is None:
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND)
+        logger.info(
+            "모바일 영업시간 변경",
+            extra={"_obs": {
+                "event": "mobile_business_hours_updated",
+                "log_group": "audit",
+                "payload": {
+                    "member_id": str(session.member_id),
+                    "store_id": str(session.store_id),
+                },
+            }},
+        )
         return updated_business_hours
 
     def _normalize_weekly(self, weekly: Any) -> dict:

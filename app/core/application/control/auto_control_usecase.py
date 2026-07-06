@@ -19,6 +19,7 @@
 """
 import dataclasses
 import logging
+import time
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -83,12 +84,31 @@ class AutoControlUsecase:
     ) -> AutoControlCycleResult:
         if now.tzinfo is None:
             raise ValueError("now must be timezone-aware")
-        logger.info("🏪 store %s 사이클 시작 (ambient=%s now=%s)", store_id, ambient_temperature, now.isoformat())
+        logger.info(
+            "🏪 store %s 사이클 시작 (ambient=%s now=%s)",
+            store_id, ambient_temperature, now.isoformat(),
+            extra={"_obs": {
+                "event": "control_cycle_start",
+                "log_group": "control",
+                "payload": {
+                    "store_id": store_id,
+                    "ambient_temperature": ambient_temperature,
+                    "tick_id": now.isoformat(),
+                },
+            }},
+        )
 
         # ─── [1] 에어컨+노드 조회 ─────────────────────────────────────────────
         awns = self.aircon_service.list_by_store(store_id)
         if not awns:
-            logger.info("⚠️ SKIP %s: SKIPPED_NO_AIRCONS", store_id)
+            logger.warning(
+                "⚠️ SKIP %s: SKIPPED_NO_AIRCONS", store_id,
+                extra={"_obs": {
+                    "event": "control_skip_no_aircons",
+                    "log_group": "control",
+                    "payload": {"store_id": store_id},
+                }},
+            )
             return AutoControlCycleResult(status="SKIPPED_NO_AIRCONS")
 
         # ─── [2] 정렬 ─────────────────────────────────────────────────────────
@@ -174,7 +194,18 @@ class AutoControlUsecase:
                     occupied=False,  # M3 우회: 스텝 전진 조건
                 )
             except MissingReadingError as exc:
-                logger.info("⚠️ SKIP probe %s: %s", store_id, exc)
+                logger.warning(
+                    "⚠️ SKIP probe %s: %s", store_id, exc,
+                    extra={"_obs": {
+                        "event": "control_skip_no_reading",
+                        "log_group": "control",
+                        "payload": {
+                            "store_id": store_id,
+                            "phase": ControllerPhase.PROBING.value,
+                            "reason": str(exc),
+                        },
+                    }},
+                )
                 return AutoControlCycleResult(status="SKIPPED_MISSING_READING", aircon_count=len(awns))
 
             state = self.state_repo.load(store_id)
@@ -185,6 +216,7 @@ class AutoControlUsecase:
 
             # 진입엣지: phase != PROBING → ProbeProgress 주입 (decide는 pp 생성 안 함)
             if state.phase != ControllerPhase.PROBING:
+                _from_phase = state.phase.value
                 state = dataclasses.replace(
                     state,
                     phase=ControllerPhase.PROBING,
@@ -193,7 +225,19 @@ class AutoControlUsecase:
                         trace=[], collected_steps=[], collected_decay=[],
                     ),
                 )
-                logger.info("🔬 probe 진입엣지: phase→PROBING, ProbeProgress 초기화")
+                logger.info(
+                    "🔬 probe 진입엣지: phase→PROBING, ProbeProgress 초기화",
+                    extra={"_obs": {
+                        "event": "control_state_transition",
+                        "log_group": "control",
+                        "payload": {
+                            "store_id": store_id,
+                            "override_id": str(probe_ov.id),
+                            "from_phase": _from_phase,
+                            "to_phase": ControllerPhase.PROBING.value,
+                        },
+                    }},
+                )
 
             decision = decide(ctrl_input, state, controller_config(self.config))
 
@@ -201,7 +245,19 @@ class AutoControlUsecase:
             if (state.phase == ControllerPhase.PROBING
                     and decision.next_state.phase == ControllerPhase.CONTROLLING):
                 self.override_repo.mark_done(probe_ov.id)
-                logger.info("🎓 probe 졸업: override_id=%s → done", probe_ov.id)
+                logger.info(
+                    "🎓 probe 졸업: override_id=%s → done", probe_ov.id,
+                    extra={"_obs": {
+                        "event": "control_state_transition",
+                        "log_group": "control",
+                        "payload": {
+                            "store_id": store_id,
+                            "override_id": str(probe_ov.id),
+                            "from_phase": ControllerPhase.PROBING.value,
+                            "to_phase": ControllerPhase.CONTROLLING.value,
+                        },
+                    }},
+                )
 
             # P2-6: 발행 부분실패 시 state 저장 보류 (열분석 오염 방지)
             sent = await self._emit(store_id, awns, decision, hubs_by_id)
@@ -214,7 +270,20 @@ class AutoControlUsecase:
                 )
             else:
                 self.state_repo.save(store_id, decision.next_state)
-            logger.info("🔬 probe 트랙 완료 sent=%d", sent)
+            _probe_obs = {"_obs": {
+                "event": "control_probe_send",
+                "log_group": "control",
+                "payload": {
+                    "store_id": store_id,
+                    "sent": sent,
+                    "reachable": reachable_probe,
+                    "phase": ControllerPhase.PROBING.value,
+                },
+            }}
+            if sent == 0:
+                logger.warning("🔬 probe 트랙 완료 sent=%d (발행 0)", sent, extra=_probe_obs)
+            else:
+                logger.info("🔬 probe 트랙 완료 sent=%d", sent, extra=_probe_obs)
             return AutoControlCycleResult(status="PROBE_TRACK", aircon_count=len(awns), commands_sent=sent)
 
         # ─── [8] schedule 로드 + resolve ─────────────────────────────────────
@@ -266,7 +335,18 @@ class AutoControlUsecase:
                 setpoint=setpoint,
             )
         except MissingReadingError as exc:
-            logger.info("⚠️ SKIP %s: SKIPPED_MISSING_READING (%s)", store_id, exc)
+            logger.warning(
+                "⚠️ SKIP %s: SKIPPED_MISSING_READING (%s)", store_id, exc,
+                extra={"_obs": {
+                    "event": "control_skip_no_reading",
+                    "log_group": "control",
+                    "payload": {
+                        "store_id": store_id,
+                        "phase": "CONTROLLING",
+                        "reason": str(exc),
+                    },
+                }},
+            )
             return AutoControlCycleResult(status="SKIPPED_MISSING_READING", aircon_count=len(awns))
 
         logger.info(
@@ -295,15 +375,51 @@ class AutoControlUsecase:
         logger.info("📂 state: phase=%s", state.phase.value)
 
         # ─── [12] decide ─────────────────────────────────────────────────────
+        _decide_start = time.monotonic()
         decision = decide(ctrl_input, state, controller_config(self.config))
+        _decide_ms = round((time.monotonic() - _decide_start) * 1000, 3)
         logger.info(
             "🧠 decide → phase=%s commands_on=%s commands_temp=%s",
             decision.next_state.phase.value,
             decision.commands_on, decision.commands_temperature,
+            extra={"_obs": {
+                "event": "control_decide",
+                "log_group": "control",
+                "payload": {
+                    "store_id": store_id,
+                    "phase": state.phase.value,
+                    "ambient_temp_c": ctrl_input.ambient_temperature,
+                    "target_temp_c": ctrl_input.setpoint,
+                    "aircon_count": len(awns),
+                    "next_phase": decision.next_state.phase.value,
+                    "decision_on_count": sum(1 for on in decision.commands_on if on),
+                    "decision_commands_on": [bool(on) for on in decision.commands_on],
+                    "decision_commands_temp": list(decision.commands_temperature),
+                    "duration_ms": _decide_ms,
+                },
+            }},
         )
 
         # ─── [13] 발행 ───────────────────────────────────────────────────────
         sent = await self._emit(store_id, awns, decision, hubs_by_id)
+
+        reachable_count = len([
+            a for a in awns
+            if a.ir_node is not None and hubs_by_id.get(str(a.ir_node.hub_id))
+        ])
+        if reachable_count == 0:
+            logger.warning(
+                "⚠️ reachable=0 인데 성공 저장 (store=%s, sent=%d)", store_id, sent,
+                extra={"_obs": {
+                    "event": "control_no_reachable",
+                    "log_group": "control",
+                    "payload": {
+                        "store_id": store_id,
+                        "reachable_count": reachable_count,
+                        "sent": sent,
+                    },
+                }},
+            )
 
         # ─── [14] last_occupied 갱신 + state 저장 ────────────────────────────
         self.store_repo.save_last_occupied(store_id, occupied)
@@ -353,8 +469,38 @@ class AutoControlUsecase:
             try:
                 await self.command_service.send_command(hub_mac, [command])
                 sent += 1
+                logger.info(
+                    "✅ IR 발행 성공 store=%s aircon=%s", store_id, awn.aircon.id,
+                    extra={"_obs": {
+                        "event": "control_ir_send",
+                        "log_group": "control",
+                        "payload": {
+                            "store_id": store_id,
+                            "aircon_id": str(awn.aircon.id),
+                            "hub_id": str(ir_node.hub_id),
+                            "node_id": str(ir_node.id),
+                            "command_type": command.type,
+                            "action": "power_on" if on else "power_off",
+                            "cmd_id": command.cmd_id,
+                            "source": "auto_control",
+                        },
+                    }},
+                )
             except Exception:
-                logger.exception("❌ 발행 실패 store=%s aircon=%s", store_id, awn.aircon.id)
+                logger.exception(
+                    "❌ 발행 실패 store=%s aircon=%s", store_id, awn.aircon.id,
+                    extra={"_obs": {
+                        "event": "control_ir_send_failed",
+                        "log_group": "control",
+                        "payload": {
+                            "store_id": store_id,
+                            "aircon_id": str(awn.aircon.id),
+                            "hub_id": str(ir_node.hub_id),
+                            "node_id": str(ir_node.id),
+                            "command_type": command.type,
+                        },
+                    }},
+                )
         return sent
 
     async def _emit_off(self, store_id: str, awns, hubs_by_id: dict) -> int:
@@ -380,6 +526,36 @@ class AutoControlUsecase:
             try:
                 await self.command_service.send_command(hub_mac, [command])
                 sent += 1
+                logger.info(
+                    "✅ IR OFF 발행 성공 store=%s aircon=%s", store_id, awn.aircon.id,
+                    extra={"_obs": {
+                        "event": "control_ir_send",
+                        "log_group": "control",
+                        "payload": {
+                            "store_id": store_id,
+                            "aircon_id": str(awn.aircon.id),
+                            "hub_id": str(ir_node.hub_id),
+                            "node_id": str(ir_node.id),
+                            "command_type": command.type,
+                            "action": "power_off",
+                            "cmd_id": command.cmd_id,
+                            "source": "auto_control",
+                        },
+                    }},
+                )
             except Exception:
-                logger.exception("❌ OFF 발행 실패 store=%s aircon=%s", store_id, awn.aircon.id)
+                logger.exception(
+                    "❌ OFF 발행 실패 store=%s aircon=%s", store_id, awn.aircon.id,
+                    extra={"_obs": {
+                        "event": "control_ir_send_failed",
+                        "log_group": "control",
+                        "payload": {
+                            "store_id": store_id,
+                            "aircon_id": str(awn.aircon.id),
+                            "hub_id": str(ir_node.hub_id),
+                            "node_id": str(ir_node.id),
+                            "command_type": command.type,
+                        },
+                    }},
+                )
         return sent
