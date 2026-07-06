@@ -638,3 +638,17 @@ def test_get_current_session_allows_onboarding_store():
 
     assert isinstance(result, CurrentSession)
     assert result.store_id == str(STORE_ID)
+
+
+def test_get_current_session_rejects_when_member_has_no_membership_for_store():
+    """매장 격리: 토큰의 (member, store)로 활성 멤버십을 못 찾으면 세션 거부.
+
+    다른 매장을 가리키는 토큰(=그 매장 멤버가 아님)은 여기서 막힌다. 실 SQL 격리는
+    tests/integration/test_mobile_store_isolation_db.py 에서 2매장으로 검증.
+    """
+    usecase = GetCurrentSessionUsecase(FakeAuthRepository(context=None), FakeTokenService())
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute("access-token")
+
+    assert_error(exc_info, AuthErrorCode.AUTH_MEMBERSHIP_NOT_FOUND)
