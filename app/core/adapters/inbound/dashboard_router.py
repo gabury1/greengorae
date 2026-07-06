@@ -49,6 +49,7 @@ from app.core.adapters.inbound.dto.dashboard_request import (
     UpdateAirconRequest,
 )
 from app.core.adapters.inbound.dto.dashboard_response import (
+    AirconResponse,
     CommandLogResponse,
     CommandLogsResponse,
     ControlOverrideResponse,
@@ -365,7 +366,7 @@ def create_aircon(
     usecase: CreateAirconUsecase = Depends(get_create_aircon_usecase),
 ):
     result = usecase.execute(store_id, req.name, req.brand, req.protocol, req.rated_kw, req.model, req.install_location)
-    return success(result)
+    return success(AirconResponse.model_validate(result.model_dump()))
 
 
 @dashboard_router.post("/stores/{store_id}/invitations")
@@ -413,7 +414,7 @@ def update_aircon(
 ):
     fields = req.model_dump(exclude_unset=True)
     result = usecase.execute(store_id, aircon_id, fields)
-    return success(result)
+    return success(AirconResponse.model_validate(result.model_dump()))
 
 
 # --- 노드 페어링 ---

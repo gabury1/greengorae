@@ -414,3 +414,79 @@ class TestUpdateAirconRouter:
             json={"name": "A", "rated_kw": 9},
         )
         assert res.status_code == 422
+
+
+# --- 응답 계약 (codex P2: 도메인 모델 직노출 대신 응답 DTO 경유) ---
+
+# fixture(docs 캡처 aircon-create.json)로 고정된 에어컨 mutation 응답 계약.
+AIRCON_CONTRACT_FIELDS = {
+    "id", "store_id", "name", "brand", "protocol", "model",
+    "rated_kw", "install_location", "status", "created_at", "updated_at",
+}
+
+
+class _AirconWithInternal(Aircon):
+    """도메인 모델에 내부 필드가 추가된 미래 상황 시뮬레이션."""
+    internal_note: str = "ops-only"
+
+
+class _StubUpdateUsecase:
+    def __init__(self, aircon):
+        self._aircon = aircon
+
+    def execute(self, store_id, aircon_id, fields):
+        return self._aircon
+
+
+class _StubCreateUsecase:
+    def __init__(self, aircon):
+        self._aircon = aircon
+
+    def execute(self, store_id, name, brand, protocol, rated_kw, model=None, install_location=None):
+        return self._aircon
+
+
+def _client_with_stub(aircon):
+    from app.common.dependencies import get_create_aircon_usecase
+
+    app = FastAPI()
+    register_error_handlers(app)
+    app.include_router(api_v1_router)
+    app.dependency_overrides[get_update_aircon_usecase] = lambda: _StubUpdateUsecase(aircon)
+    app.dependency_overrides[get_create_aircon_usecase] = lambda: _StubCreateUsecase(aircon)
+    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardAdminSession(
+        member_id="member-1",
+        email="admin@example.com",
+    )
+    return TestClient(app)
+
+
+class TestAirconResponseContract:
+    def test_update_response_has_exactly_contract_fields(self):
+        store_id = uuid4()
+        aircon = _make_aircon(store_id)
+        client, _ = _client_with(store_id, aircon)
+        res = client.patch(f"/api/v1/dashboard/stores/{store_id}/aircons/{aircon.id}", json={"name": "홀 A"})
+        assert res.status_code == 200
+        assert set(res.json()["data"].keys()) == AIRCON_CONTRACT_FIELDS
+
+    def test_update_new_domain_field_does_not_leak(self):
+        """도메인 Aircon에 필드가 추가돼도 응답 DTO가 API 유출을 차단해야 한다."""
+        store_id = uuid4()
+        aircon = _AirconWithInternal(**_make_aircon(store_id).model_dump())
+        client = _client_with_stub(aircon)
+        res = client.patch(f"/api/v1/dashboard/stores/{store_id}/aircons/{aircon.id}", json={"name": "홀 A"})
+        assert res.status_code == 200
+        assert "internal_note" not in res.json()["data"]
+
+    def test_create_new_domain_field_does_not_leak(self):
+        store_id = uuid4()
+        aircon = _AirconWithInternal(**_make_aircon(store_id).model_dump())
+        client = _client_with_stub(aircon)
+        res = client.post(
+            f"/api/v1/dashboard/stores/{store_id}/aircons",
+            json={"name": "홀", "brand": "WINIA", "protocol": "TCL112AC", "rated_kw": 2.5},
+        )
+        assert res.status_code == 200
+        assert "internal_note" not in res.json()["data"]
+        assert set(res.json()["data"].keys()) == AIRCON_CONTRACT_FIELDS
