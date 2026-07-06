@@ -17,6 +17,7 @@ from app.core.application import (
     CreateStoreUsecase,
     DevAuthTokenUsecase,
     CreateAirconUsecase,
+    CreateStoreInvitationUsecase,
     DeleteAirconUsecase,
     GetAirconDetailUsecase,
     GetCommandsLogsUsecase,
@@ -116,6 +117,7 @@ class AppContainer:
     get_dashboard_savings_estimate_usecase: GetSavingsEstimateUsecase
     verify_dashboard_admin_usecase: VerifyDashboardAdminUsecase
     create_aircon_usecase: CreateAirconUsecase
+    create_store_invitation_usecase: CreateStoreInvitationUsecase
     list_aircons_with_nodes_usecase: ListAirconsWithNodesUsecase
     get_aircon_detail_usecase: GetAirconDetailUsecase
     delete_aircon_usecase: DeleteAirconUsecase
@@ -281,6 +283,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             dev_mode=settings.enable_dev_dashboard_auth,
         ),
         create_aircon_usecase=CreateAirconUsecase(aircon_service),
+        create_store_invitation_usecase=CreateStoreInvitationUsecase(auth_repository),
         list_aircons_with_nodes_usecase=ListAirconsWithNodesUsecase(aircon_service),
         get_aircon_detail_usecase=GetAirconDetailUsecase(aircon_service),
         delete_aircon_usecase=DeleteAirconUsecase(node_service, aircon_service),

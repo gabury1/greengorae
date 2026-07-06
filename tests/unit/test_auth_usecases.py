@@ -54,7 +54,13 @@ def member(*, status="active", withdrawn_at=None) -> AuthMember:
     )
 
 
-def membership_context(*, store_status="ACTIVE", member_status="active", withdrawn_at=None) -> AuthMembershipContext:
+def membership_context(
+    *,
+    store_status="ACTIVE",
+    store_role="owner",
+    member_status="active",
+    withdrawn_at=None,
+) -> AuthMembershipContext:
     return AuthMembershipContext(
         member=member(status=member_status, withdrawn_at=withdrawn_at),
         store=AuthStore(
@@ -67,7 +73,7 @@ def membership_context(*, store_status="ACTIVE", member_status="active", withdra
             id=MEMBERSHIP_ID,
             member_id=MEMBER_ID,
             store_id=STORE_ID,
-            store_role="owner",
+            store_role=store_role,
             status="active",
         ),
     )
@@ -328,14 +334,27 @@ def test_social_login_rejects_suspended_or_withdrawn_member(member_record):
     assert_error(exc_info, AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)
 
 
-def test_social_login_rejects_existing_membership_on_non_active_store():
-    repo = FakeAuthRepository(context=membership_context(store_status="ONBOARDING"))
+@pytest.mark.parametrize("store_status", ["INACTIVE", "ARCHIVED"])
+def test_social_login_rejects_existing_membership_on_non_active_store(store_status):
+    repo = FakeAuthRepository(context=membership_context(store_status=store_status))
     usecase = SocialLoginUsecase(repo, FakeSocialVerifier(), FakeTokenService(), clock=lambda: NOW)
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(request(provider="kakao", credential_type="access_token", credential="provider-token"))
 
     assert_error(exc_info, AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
+
+
+def test_social_login_allows_existing_membership_on_onboarding_store():
+    # 연결 키 발급 시점(ONBOARDING)에도 소셜 로그인 세션은 살아 있어야 한다.
+    repo = FakeAuthRepository(context=membership_context(store_status="ONBOARDING"))
+    usecase = SocialLoginUsecase(repo, FakeSocialVerifier(), FakeTokenService(), clock=lambda: NOW)
+
+    result = usecase.execute(request(provider="kakao", credential_type="access_token", credential="provider-token"))
+
+    assert result["membership_status"] == "active"
+    assert result["access_token"] == "access-1"
+    assert result["refresh_token"] == "refresh-1"
 
 
 def test_join_store_verifies_join_token_uses_invitation_transaction_and_issues_session():
@@ -358,14 +377,41 @@ def test_join_store_verifies_join_token_uses_invitation_transaction_and_issues_s
     assert repo.created_refresh_tokens[0].id == tokens.refresh_claims[0].token_id
 
 
-def test_join_store_rejects_non_active_store_after_transaction_result():
-    repo = FakeAuthRepository(context=membership_context(store_status="INACTIVE"))
+@pytest.mark.parametrize("store_status", ["INACTIVE", "ARCHIVED"])
+def test_join_store_rejects_non_active_store_after_transaction_result(store_status):
+    repo = FakeAuthRepository(context=membership_context(store_status=store_status))
     usecase = JoinStoreUsecase(repo, FakeTokenService(), clock=lambda: NOW)
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(request(join_store_token="join-store-token", invite_code="ABCD-1234"))
 
     assert_error(exc_info, AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
+
+
+def test_join_store_allows_onboarding_store_and_issues_session():
+    # 연결 키는 ONBOARDING 매장에서 발급되므로, 소비 직후 세션 발급까지 통과해야 한다.
+    repo = FakeAuthRepository(context=membership_context(store_status="ONBOARDING"))
+    usecase = JoinStoreUsecase(repo, FakeTokenService(), clock=lambda: NOW)
+
+    result = usecase.execute(request(join_store_token="join-store-token", invite_code="ABCD-1234"))
+
+    assert result["membership_status"] == "active"
+    assert result["access_token"] == "access-1"
+    assert result["refresh_token"] == "refresh-1"
+
+
+def test_join_store_staff_invite_on_onboarding_store_creates_active_staff_membership():
+    # 제품 결정: 소비 완화는 owner뿐 아니라 staff/manager/viewer 초대에도 적용된다.
+    tokens = FakeTokenService()
+    tokens.access_to_verify = AccessTokenClaims(MEMBER_ID, STORE_ID, "staff", NOW + timedelta(minutes=15))
+    repo = FakeAuthRepository(context=membership_context(store_status="ONBOARDING", store_role="staff"))
+    usecase = JoinStoreUsecase(repo, tokens, clock=lambda: NOW)
+
+    result = usecase.execute(request(join_store_token="join-store-token", invite_code="ABCD-1234"))
+
+    assert result["store_role"] == "staff"
+    assert result["membership_status"] == "active"
+    assert result["access_token"] == "access-1"
 
 
 def test_dev_auth_token_disabled_rejects_token_issuance():
@@ -471,14 +517,24 @@ def test_refresh_rejects_unknown_revoked_expired_or_member_mismatched_refresh_ro
     assert_error(exc_info, expected_error)
 
 
-def test_refresh_rejects_context_on_non_active_store():
-    repo = FakeAuthRepository(context=membership_context(store_status="ARCHIVED"), refresh_row=refresh_row())
+@pytest.mark.parametrize("store_status", ["INACTIVE", "ARCHIVED"])
+def test_refresh_rejects_context_on_non_active_store(store_status):
+    repo = FakeAuthRepository(context=membership_context(store_status=store_status), refresh_row=refresh_row())
     usecase = RefreshTokenUsecase(repo, FakeTokenService(), clock=lambda: NOW)
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(request(refresh_token="refresh-token"))
 
     assert_error(exc_info, AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
+
+
+def test_refresh_allows_context_on_onboarding_store():
+    repo = FakeAuthRepository(context=membership_context(store_status="ONBOARDING"), refresh_row=refresh_row())
+    usecase = RefreshTokenUsecase(repo, FakeTokenService(), clock=lambda: NOW, token_id_factory=lambda: NEW_REFRESH_ID)
+
+    result = usecase.execute(request(refresh_token="refresh-token"))
+
+    assert result == {"access_token": "access-1", "refresh_token": "refresh-1"}
 
 
 def test_logout_revokes_refresh_token_and_treats_already_revoked_row_as_success():
@@ -558,7 +614,7 @@ def test_get_current_session_rejects_access_token_context_mismatch(claims):
 
 def test_get_current_session_rejects_invalid_token_and_non_active_store():
     usecase = GetCurrentSessionUsecase(
-        FakeAuthRepository(context=membership_context(store_status="ONBOARDING")),
+        FakeAuthRepository(context=membership_context(store_status="INACTIVE")),
         FakeTokenService(),
     )
 
@@ -569,3 +625,16 @@ def test_get_current_session_rejects_invalid_token_and_non_active_store():
 
     assert_error(invalid_header, AuthErrorCode.AUTH_TOKEN_INVALID)
     assert_error(inactive_store, AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
+
+
+def test_get_current_session_allows_onboarding_store():
+    # 온보딩 중 매장에 연결된 세션도 /auth/me·모바일 요청이 계속 동작해야 한다.
+    usecase = GetCurrentSessionUsecase(
+        FakeAuthRepository(context=membership_context(store_status="ONBOARDING")),
+        FakeTokenService(),
+    )
+
+    result = usecase.execute("access-token")
+
+    assert isinstance(result, CurrentSession)
+    assert result.store_id == str(STORE_ID)

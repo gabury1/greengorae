@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query, Security
 from app.common.dependencies import (
     get_aircon_detail_usecase,
     get_create_aircon_usecase,
+    get_create_store_invitation_usecase,
     get_create_store_usecase,
     get_dashboard_admin_session,
     get_dashboard_commands_logs_usecase,
@@ -81,6 +82,7 @@ from app.core.application import (
 )
 from app.core.application.dashboard import (
     CreateAirconUsecase,
+    CreateStoreInvitationUsecase,
     CreateStoreUsecase,
     DeleteAirconUsecase,
     GetAirconDetailUsecase,
@@ -348,6 +350,16 @@ def create_aircon(
     usecase: CreateAirconUsecase = Depends(get_create_aircon_usecase),
 ):
     result = usecase.execute(store_id, req.name, req.brand, req.protocol, req.rated_kw, req.model, req.install_location)
+    return success(result)
+
+
+@dashboard_router.post("/stores/{store_id}/invitations")
+def issue_store_invitation(
+    store_id: UUID,
+    admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: CreateStoreInvitationUsecase = Depends(get_create_store_invitation_usecase),
+):
+    result = usecase.execute(store_id, admin.member_id)
     return success(result)
 
 

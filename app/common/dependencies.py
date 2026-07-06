@@ -11,6 +11,7 @@ from app.core.application import (
     CurrentSession,
     DevAuthTokenUsecase,
     CreateAirconUsecase,
+    CreateStoreInvitationUsecase,
     DeleteAirconUsecase,
     GetAirconDetailUsecase,
     GetCommandsLogsUsecase,
@@ -211,6 +212,10 @@ def get_required_api_key_verifier(request: Request, x_api_key: str = Header(None
 
 def get_create_aircon_usecase(request: Request) -> CreateAirconUsecase:
     return get_container(request).create_aircon_usecase
+
+
+def get_create_store_invitation_usecase(request: Request) -> CreateStoreInvitationUsecase:
+    return get_container(request).create_store_invitation_usecase
 
 
 def get_list_aircons_with_nodes_usecase(request: Request) -> ListAirconsWithNodesUsecase:

@@ -56,6 +56,14 @@ class AuthInvitation:
 
 
 @dataclass(frozen=True)
+class StoreInvitationIssued:
+    store_id: UUID
+    connection_key: str
+    invite_role: StoreRole
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
 class AuthRefreshToken:
     id: UUID
     member_id: UUID
@@ -91,6 +99,15 @@ class AuthRepository(Protocol):
         member_id: UUID,
         invite_code: str,
     ) -> AuthMembershipContext: ...
+
+    def create_store_invitation(
+        self,
+        store_id: UUID,
+        connection_key: str,
+        invite_role: StoreRole,
+        expires_at: datetime,
+        created_by_member_id: UUID | None,
+    ) -> None: ...
 
     def create_refresh_token(
         self,
