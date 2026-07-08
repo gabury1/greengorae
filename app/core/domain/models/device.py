@@ -43,6 +43,7 @@ class Node(BaseModel):
     firmware_version: str
     install_location: Optional[str] = None
     install_note: Optional[str] = None
+    setpoint_offset: float = 0.0  # TG-159: 존(센서)별 목표온도 오프셋(℃). base setpoint에 가산. 기본 0=무회귀
     status: str = "PROVISIONING"
     last_seen_at: Optional[datetime] = None
     created_at: datetime

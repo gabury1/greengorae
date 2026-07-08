@@ -155,7 +155,8 @@ def build_control_input(
     zone=aircon 1:1 가정.
     """
     temps: list[float] = []
-    # 에어컨 순서대로 그 에어컨의 센서노드 온도를 모음 → zone_temperatures 배열
+    offsets: list[float] = []
+    # 에어컨 순서대로 그 에어컨의 센서노드 온도·존 오프셋을 모음 → (N,) 배열 (zone_order 정합)
     for awn in aircons_with_nodes:
         node = awn.sensor_node
         if node is None:
@@ -166,18 +167,31 @@ def build_control_input(
             # 노드는 있는데 최신 측정값이 없음(미보고) → 진행 불가
             raise MissingReadingError(f"sensor_node {node.mac_address} 최신 온도 없음")
         temps.append(float(temp))
+        offsets.append(float(node.setpoint_offset))  # TG-159: 존별 목표 오프셋(기본 0)
 
-    # 알고리즘 입력으로 묶기
     # ★inner_band/outer_band는 라이브러리 계약상 "절대 경계온도"(T_in/T_out, types.py:22-23)다.
     #   qp_solver가 predicted(절대온도) - inner_band로 위반량을 재고, decide ⑤가 center=inner
     #   기준으로 송신 setpoint를 만든다. 상대 밴드폭(1.0)을 그대로 넣으면 전 온도가 항상 위반
     #   → 제어 폭주 → 송신온도 음수 → clamp 16℃(최저 냉방) 사고. (2026-07-03 라이브서 실증)
-    effective_setpoint = setpoint if setpoint is not None else config.setpoint
+    #
+    # TG-159 존별 setpoint = base(store resolve) + node.setpoint_offset.
+    #   - 오프셋 전부 0 → 스칼라 fast-path(배포경로 bit-identical 무회귀).
+    #   - 하나라도 비0 → (N,) 벡터 주입. greengorae-control(핀 v0.2.0)이 벡터 setpoint/band를
+    #     브로드캐스트로 소비하고, v0.2.0 center는 zone_order(=aircon_order, N==M) 정합으로 처리.
+    base = setpoint if setpoint is not None else config.setpoint
+    if any(offsets):  # 비0 오프셋 존재 → 존별 벡터
+        sp: float | np.ndarray = np.asarray(offsets, float) + base
+        inner = sp + config.inner_band
+        outer = sp + config.outer_band
+    else:             # 전부 0 → 스칼라 (기존 배포경로와 값·dtype 동일)
+        sp = base
+        inner = base + config.inner_band
+        outer = base + config.outer_band
     return ControlInput(
         zone_temperatures=np.asarray(temps, float),   # 에어컨 순서와 같은 zone 온도 배열
         ambient_temperature=float(ambient_temperature),  # 외기(현재 fallback 하드코딩, Phase 2서 실날씨)
-        setpoint=effective_setpoint,
-        inner_band=effective_setpoint + config.inner_band,   # 절대 경계 = setpoint + 밴드폭
-        outer_band=effective_setpoint + config.outer_band,
+        setpoint=sp,
+        inner_band=inner,   # 절대 경계 = setpoint(_j) + 밴드폭
+        outer_band=outer,
         occupied=occupied,
     )

@@ -70,6 +70,8 @@ class PostgresDeviceRepository(DeviceRepository):
             firmware_version=row["firmware_version"],
             install_location=row["install_location"],
             install_note=row["install_note"],
+            # TG-159: 마이그 전 코드 경로(컬럼 부재)·NULL 방어 → 0.0 폴백
+            setpoint_offset=float(row.get("setpoint_offset", 0.0) or 0.0),
             status=self._display_status(row["status"], row["last_seen_at"], row["created_at"]),
             last_seen_at=row["last_seen_at"],
             created_at=row["created_at"],
