@@ -170,7 +170,7 @@ wheels = [
 [[package]]
 name = "greengorae-control"
 version = "0.2.0"
-source = { git = "https://github.com/T-Gates/greengorae-control?tag=v0.4.0#78830a93f930261facb6c2fa3e5695f936bf1870" }
+source = { git = "https://github.com/T-Gates/greengorae-control?tag=v0.5.0#27af882ec1f90d0192c3d52eddc4d61db080236a" }
 dependencies = [
     { name = "numpy" },
 ]
@@ -607,7 +607,7 @@ requires-dist = [
     { name = "aiomqtt", specifier = ">=2.0" },
     { name = "alembic", specifier = ">=1.13" },
     { name = "fastapi", specifier = ">=0.115" },
-    { name = "greengorae-control", git = "https://github.com/T-Gates/greengorae-control?tag=v0.4.0" },
+    { name = "greengorae-control", git = "https://github.com/T-Gates/greengorae-control?tag=v0.5.0" },
     { name = "holidays", specifier = ">=0.99" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "jinja2", specifier = ">=3.1" },
