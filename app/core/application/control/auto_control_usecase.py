@@ -200,17 +200,23 @@ class AutoControlUsecase:
 
             decision = decide(ctrl_input, state, controller_config(self.config))
 
-            # 졸업 감지: PROBING→CONTROLLING 전환 (P1-3: mark_done — cancelled 아님)
-            if (state.phase == ControllerPhase.PROBING
-                    and decision.next_state.phase == ControllerPhase.CONTROLLING):
-                self.override_repo.mark_done(probe_ov.id)
-                logger.info("🎓 probe 졸업: override_id=%s → done", probe_ov.id)
+            # 졸업 감지: PROBING→CONTROLLING 전환 (식별된 W가 next_state.prediction_gain에 실림)
+            graduated = (state.phase == ControllerPhase.PROBING
+                         and decision.next_state.phase == ControllerPhase.CONTROLLING)
 
             # P2-6: 발행 부분실패 시 state 저장 보류 (열분석 오염 방지)
             sent = await self._emit(store_id, awns, decision, hubs_by_id)
             reachable_probe = len([a for a in awns if a.ir_node is not None and hubs_by_id.get(str(a.ir_node.hub_id))])
             self.store_repo.save_last_occupied(store_id, False)
-            if sent < reachable_probe:
+            if graduated:
+                # 졸업틱: 힘들게 식별한 W를 **발행 성공과 무관하게 먼저 저장** → 그 뒤 mark_done.
+                # (졸업틱=free-decay라 전 AC OFF, 발행은 OFF뿐이라 부분실패 영향 작음.) mark_done을
+                # 저장보다 앞에 두면, 부분발행 실패로 next_state 미저장 + override만 done → 다음 틱
+                # C1 가드가 prior(가짜 seed 대각)로 폴백해 학습 W가 조용히 소실된다 — 그걸 방지.
+                self.state_repo.save(store_id, decision.next_state)
+                self.override_repo.mark_done(probe_ov.id)
+                logger.info("🎓 probe 졸업: 학습 W 저장 + override done (store=%s)", store_id)
+            elif sent < reachable_probe:
                 logger.warning(
                     "⚠️ probe 발행 부분실패(%d/%d) — state 저장 보류, 다음 tick 재시도 (store=%s)",
                     sent, reachable_probe, store_id,
@@ -332,21 +338,33 @@ class AutoControlUsecase:
         return build_initial_state(awns, self.config, influences=influences)
 
     def _validate_state_dimensions(self, state, awns, store_id: str):
-        """R2 차원 불일치 가드 — 에어컨 구성 변경(추가·제거·순서) 시 옛 state 폐기.
+        """R2/C3(TG-170) 토폴로지 가드 — 구성 변경 시 옛 state 폐기, 동일하면 학습 W 보존.
 
-        state.aircon_order(스냅샷 시점 구성)와 현재 awns가 다르면 decide가 옛 M차원
-        명령을 내고 _emit이 현재 구성으로 순회 → IndexError(2026-07-04 라이브 실증).
-        구성 불일치 = 학습된 gain도 물리와 안 맞으므로 콜드스타트가 안전.
+        비교 키(값이 아니라 토폴로지):
+          (a) aircon_order 값-일치 — 에어컨 추가·제거·순서 변경 감지(2026-07-04 IndexError 방지, 유지).
+          (b) prediction_gain.shape == (N, M) — sensor 증설/축소 등 shape 변화 감지(C3 신규).
+          (c) len(zone_order) == N — zone 수 변화 감지(C3 신규).
+        ★zone_order **값**은 절대 비교하지 않는다: TG-170으로 zone_order가 aircon-id alias→sensor-id로
+          재정의되면, 값비교 시 기존 1:1 매장이 전부 오탐 reseed되어 학습 W가 전멸한다(정본 계약 위반).
+        토폴로지 동일(1:1 shape 불변)이면 W를 그대로 보존하고, zone_order 라벨(→sensor-id)과
+        schema_version=3만 정합 맞춘다. Option A(행=aircon-행 순서)라 이 재라벨은 순열 없는 안전한 relabel.
+        토폴로지 불일치 = 학습 gain도 물리와 안 맞으므로 콜드스타트가 안전(옳은 리셋).
         """
-        current_order = [str(a.aircon.id) for a in awns]
+        current_aircon_order = [str(a.aircon.id) for a in awns]  # M
         # str 정규화 — postgres roundtrip은 str, in-memory는 UUID 객체 그대로일 수 있음
-        state_order = [str(x) for x in state.aircon_order]
-        if state_order != current_order:
+        current_zone_order = [str(a.sensor_node.id) for a in awns if a.sensor_node is not None]  # N
+        n, m = len(current_zone_order), len(current_aircon_order)
+        state_aircon = [str(x) for x in state.aircon_order]
+        gain_shape = tuple(state.prediction_gain.shape)
+        if state_aircon != current_aircon_order or gain_shape != (n, m) or len(state.zone_order) != n:
             logger.warning(
-                "⚠️ 에어컨 구성 변경 감지 (state=%d대, 현재=%d대) → 콜드스타트 재생성 (store=%s)",
-                len(state.aircon_order), len(current_order), store_id,
+                "⚠️ 토폴로지 변경 감지 (state aircon=%d shape=%s zone=%d / 현재 N=%d M=%d) → 콜드스타트 재생성 (store=%s)",
+                len(state.aircon_order), gain_shape, len(state.zone_order), n, m, store_id,
             )
             return self._cold_start_state(awns, store_id)
+        # PRESERVE: 학습 W 유지. zone_order 라벨(=sensor-id)·schema_version=3 정합만 맞춤(순열 없음).
+        if [str(z) for z in state.zone_order] != current_zone_order or state.schema_version != 3:
+            return dataclasses.replace(state, zone_order=list(current_zone_order), schema_version=3)
         return state
 
     async def _emit(self, store_id: str, awns, decision, hubs_by_id: dict) -> int:

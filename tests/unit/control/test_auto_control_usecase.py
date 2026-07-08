@@ -612,6 +612,73 @@ async def test_probe_emit_failure_skips_state_save():
     )
 
 
+async def test_probe_graduation_saves_W_even_on_emit_failure():
+    """★안전코어 회귀: 졸업틱 발행 부분실패에도 학습 W는 반드시 저장(+mark_done).
+
+    구 순서(mark_done→emit→조건부 save)에선 졸업틱 발행 실패 시 override만 done 되고
+    next_state(학습 W) 미저장 → 다음 틱 C1 가드가 prior(가짜 seed 대각)로 폴백해 W 소실.
+    졸업틱은 발행 성공과 무관하게 W를 먼저 저장해야 한다(free-decay=전 AC OFF라 발행 영향 작음).
+    """
+    import dataclasses as _dc
+    import datetime as _datetime
+
+    import numpy as np
+    from greengorae_control.domain.types import ControllerPhase, ProbeProgress
+    from greengorae_control.domain.probe_identification import ProbeStep
+    from app.core.domain.services.control_mapping import build_initial_state
+
+    awns = [_awn("A", "S1", "I1", hub_id=_HUB1_ID)]
+    hubs = [_fake_hub(_HUB1_ID, _HUB1_MAC)]
+    sensor = _FakeSensorRepo({"S1": _Rec("S1", 29.0)})
+
+    class _FailingCommandService:
+        def __init__(self): self.sent = []
+        async def send_command(self, hub_mac, commands):
+            raise RuntimeError("졸업틱 발행 실패 시뮬레이션")
+
+    cmd = _FailingCommandService()
+    state_repo = InMemoryControllerStateRepository()
+
+    # 졸업 강제: free-decay 말기(step_index=1=M, cycles_in_step=5) + 식별 데이터
+    probe_step = ProbeStep(
+        excited_aircon=0, command_vector=np.array([1.5]),
+        temperature_start=np.array([29.0]), temperature_end=np.array([27.0]),
+        ambient=31.0, dwell_minutes=90.0,
+        temperature_at_t_early=np.array([28.0]), temperature_at_t_late=np.array([27.2]),
+        t_early_minutes=4.0, t_late_minutes=19.0,
+    )
+    decay_trace = [(0.0, np.array([27.0])), (5.0, np.array([27.5])), (10.0, np.array([28.0])),
+                   (15.0, np.array([28.5])), (20.0, np.array([28.9]))]
+    pp = ProbeProgress(step_index=1, cycles_in_step=5, trace=decay_trace,
+                       collected_steps=[probe_step], collected_decay=[])
+    initial = build_initial_state(awns, _cfg())
+    state_repo.save("store-x", _dc.replace(initial, phase=ControllerPhase.PROBING, probe_progress=pp))
+
+    probe_ov = ControlOverride(
+        id=str(uuid4()), store_id="store-x", kind="probe", payload=None,
+        effective_from=_NOW - _datetime.timedelta(hours=2), effective_until=None, status="active",
+    )
+
+    class _ProbeActiveRepo(_FakeOverrideRepo):
+        def transition_due_overrides(self, store_id, now):
+            return [probe_ov], []
+
+    override_repo2 = _ProbeActiveRepo()
+    uc = _make_uc(_FakeDeviceRepo(awns, hubs), sensor, state_repo, cmd, _cfg(),
+                  store_repo=_FakeStoreRepo(last_occupied=False), override_repo=override_repo2)
+
+    result = await uc.run_cycle("store-x", ambient_temperature=31.0, now=_NOW)
+
+    assert result.status == "PROBE_TRACK"
+    saved = state_repo.load("store-x")
+    # ★발행 실패에도 졸업 W 저장: phase CONTROLLING + probe_progress None (구 순서면 PROBING로 남아 W 소실)
+    assert saved.phase == ControllerPhase.CONTROLLING, (
+        f"졸업틱 발행실패에도 학습 W 저장 필요: phase={saved.phase}"
+    )
+    assert saved.probe_progress is None
+    assert probe_ov.id in override_repo2.marked_done
+
+
 async def test_run_cycle_rebuilds_state_when_aircon_set_changes():
     """R2: 에어컨 구성 변경(1대→2대) 시 옛 state를 폐기하고 콜드스타트 — IndexError 방지 (2026-07-04 라이브 실증)."""
     # 1대 구성으로 state 생성

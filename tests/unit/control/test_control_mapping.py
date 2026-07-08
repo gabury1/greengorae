@@ -105,6 +105,21 @@ def test_build_control_input_offset_layers_on_resolved_base():
     assert np.allclose(np.asarray(ci.inner_band), [26.0, 25.0])
 
 
+def test_controller_config_probe_command_gain_matches_droop():
+    """★프로빙 W 단위 정합: probe_command_gain 은 droop(command_gain)과 같아야 한다.
+
+    probe cmd_vec 는 ℃ depression 을 담으므로 Δu=depression/probe_command_gain.
+    라이브러리 기본 1.0을 그대로 두면 ℃를 u로 오인해 학습 W가 droop배(~33%) 과소식별된다.
+    """
+    cfg = ControlMappingConfig(setpoint=26.0, inner_band=1.0, outer_band=2.0, seed_gain=0.5)
+    cc = _mapping_to_controller_config(cfg)
+
+    assert cc.probe_command_gain == cfg.command_gain
+    assert cc.command_gain == cfg.command_gain
+    assert cc.probe_command_gain != 1.0  # 옛 버그값(단위 미스칼) 회귀 방지
+
+
+
 def test_build_control_input_raises_when_reading_missing():
     awns = [_awn("A", "AA:AA"), _awn("B", "BB:BB")]
     readings = {"AA:AA": 27.0}  # B 누락
@@ -133,13 +148,14 @@ def test_build_initial_state_seeds_diagonal_gain_and_orders():
 
     assert state.phase == ControllerPhase.CONTROLLING
     assert state.aircon_order == [str(awns[0].aircon.id), str(awns[1].aircon.id)]
-    assert state.zone_order == [str(awns[0].aircon.id), str(awns[1].aircon.id)]
+    # TG-170: zone_order=sensor_node id (aircon-행 순서). N==M이라 prediction_gain은 여전히 seed*eye.
+    assert state.zone_order == [str(awns[0].sensor_node.id), str(awns[1].sensor_node.id)]
     assert state.prediction_gain.shape == (2, 2)
     np.testing.assert_allclose(state.prediction_gain, 0.5 * np.eye(2))
     assert state.previous_temperatures is None
     assert state.last_command.shape == (2,)
     assert state.actuator_latch == [False, False]
-    assert state.schema_version == 2  # P3-9: 라이브러리 기본값(2) 따름
+    assert state.schema_version == 3  # TG-170: shape 계약 신호로 3 스탬프
 
 
 def test_build_initial_state_is_accepted_by_decide():
