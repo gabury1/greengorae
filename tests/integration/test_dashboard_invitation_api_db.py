@@ -3,7 +3,7 @@
 로컬 Postgres(compose)가 떠 있을 때만 실행. 없으면 pytest.skip.
 
 시나리오:
-  I1  ONBOARDING 매장에 발급 → 200 + connection_key(16자)/expires_at, DB에 code_hash 저장
+  I1  ONBOARDING 매장에 발급 → 200 + connection_key(8자)/expires_at, DB에 code_hash 저장
   I2  즉시 재발급 → 429 (owner 초대 쿨다운)
   I3  활성 owner 멤버십 존재 매장 → 409 STORE_OWNER_ALREADY_EXISTS
 """
@@ -149,7 +149,7 @@ def test_i1_issue_returns_connection_key_and_persists_hash(engine):
     assert res.status_code == 200, res.text
     data = res.json()["data"]
     key = data["connection_key"]
-    assert len(key) == 16
+    assert len(key) == 8
     assert data["invite_role"] == "owner"
     assert data["expires_at"]
 

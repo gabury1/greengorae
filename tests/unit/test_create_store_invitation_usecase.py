@@ -32,8 +32,8 @@ def test_execute_generates_typeable_key_and_persists_hash_inputs():
 
     result = usecase.execute(STORE_ID, MEMBER_ID)
 
-    # 반환 키: 16자, 헷갈리는 문자 없는 알파벳만
-    assert len(result.connection_key) == 16
+    # 반환 키: 8자, 헷갈리는 문자 없는 대문자/숫자만
+    assert len(result.connection_key) == 8
     assert all(ch in _CONNECTION_KEY_ALPHABET for ch in result.connection_key)
     assert result.invite_role == "owner"
     assert result.store_id == STORE_ID

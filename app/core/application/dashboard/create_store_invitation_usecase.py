@@ -5,9 +5,9 @@ from uuid import UUID
 from app.core.ports.auth_repository import AuthRepository, StoreInvitationIssued
 
 # Crockford Base32에서 헷갈리는 문자(I·L·O·U)와 0·1을 뺀 30자.
-# 전화기로 받아치기 쉽고 대소문자/혼동 오타에 강하다. 16자면 약 78비트.
+# 전화기로 받아치기 쉽고 대소문자/혼동 오타에 강하다.
 _CONNECTION_KEY_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"
-_CONNECTION_KEY_LENGTH = 16
+_CONNECTION_KEY_LENGTH = 8
 _INVITE_ROLE = "owner"
 _EXPIRES_IN = timedelta(days=7)
 
