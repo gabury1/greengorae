@@ -43,9 +43,23 @@ class DashboardStoreListsResponse(BaseModel):
     items: list[DashboardStoreSummaryResponse]
 
 
+class StoreInvitationResponse(BaseModel):
+    store_id: UUID
+    connection_key: str
+    invite_role: str
+    expires_at: datetime
+
+
 class StoreCreatedResponse(BaseModel):
     id: str
     name: str
+    owner_invitation: Optional[StoreInvitationResponse] = None
+
+
+class StoreInvitationRevokedResponse(BaseModel):
+    store_id: UUID
+    invite_role: str
+    revoked_count: int
 
 
 class DashboardAirconResponse(BaseModel):
@@ -107,6 +121,13 @@ class DashboardPolicySummaryResponse(BaseModel):
     default_target_temp: float
 
 
+class DashboardStoreOwnerResponse(BaseModel):
+    member_id: str
+    name: str
+    email: Optional[str] = None
+    phone: Optional[str] = None
+
+
 class DashboardStoreDetailResponse(BaseModel):
     id: str
     name: str
@@ -114,6 +135,7 @@ class DashboardStoreDetailResponse(BaseModel):
     region: str
     store_type: str
     status: str
+    owner: Optional[DashboardStoreOwnerResponse] = None
     latest_metric: Optional[DashboardMetricResponse] = None
     aircons: list[DashboardAirconResponse] = []
     hubs: list[DashboardHubResponse] = []

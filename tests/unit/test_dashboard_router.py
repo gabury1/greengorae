@@ -188,6 +188,41 @@ def test_dashboard_store_detail_passes_latest_metric_through():
     }
 
 
+def test_dashboard_store_detail_includes_owner():
+    from app.common.dependencies import get_dashboard_store_detail_usecase
+    from app.core.domain.models import DashboardStoreDetail, DashboardStoreOwner
+
+    class FakeGetStoreDetailUsecase:
+        def execute(self, store_id: str):
+            return DashboardStoreDetail(
+                id=store_id,
+                name="카페 서늘",
+                address="서울 어딘가",
+                region="서울",
+                store_type="CAFE",
+                status="ACTIVE",
+                owner=DashboardStoreOwner(
+                    member_id="member-owner-1",
+                    name="김사장",
+                    email="owner@example.com",
+                    phone="010-0000-0000",
+                ),
+            )
+
+    client = build_test_client(FakeSavingsEstimateUsecase(), FakeManualControlUsecase())
+    client.app.dependency_overrides[get_dashboard_store_detail_usecase] = lambda: FakeGetStoreDetailUsecase()
+
+    response = client.get("/api/v1/dashboard/stores/store-1")
+
+    assert response.status_code == 200
+    assert response.json()["data"]["owner"] == {
+        "member_id": "member-owner-1",
+        "name": "김사장",
+        "email": "owner@example.com",
+        "phone": "010-0000-0000",
+    }
+
+
 def test_dashboard_store_detail_includes_aircon_model():
     """codex P1 회귀: 상세 응답의 aircon 객체에 model이 포함되고 500이 나지 않는다.
 

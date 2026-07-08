@@ -29,6 +29,7 @@ from app.core.domain.models import (
     DashboardSavingsEstimateInputs,
     DashboardSensorReadingLog,
     DashboardStoreDetail,
+    DashboardStoreOwner,
     DashboardStoreSummary,
     MobileHomeSnapshot,
     MobileHomeZoneSnapshot,
@@ -449,6 +450,25 @@ class PostgresRepository(SensorRepository):
                 {"store_id": store_id},
             ).mappings().first()
 
+            owner = conn.execute(
+                text(
+                    """
+                    select
+                        m.id::text as member_id,
+                        m.name,
+                        m.email,
+                        m.phone
+                    from memberships ms
+                    join members m on m.id = ms.member_id
+                    where ms.store_id = :store_id
+                      and ms.store_role = 'owner'
+                      and ms.status = 'active'
+                    limit 1
+                    """
+                ),
+                {"store_id": store_id},
+            ).mappings().first()
+
             aircons = conn.execute(
                 text(
                     """
@@ -548,6 +568,16 @@ class PostgresRepository(SensorRepository):
             region=store["region"],
             store_type=store["store_type"],
             status=store["status"],
+            owner=(
+                DashboardStoreOwner(
+                    member_id=owner["member_id"],
+                    name=owner["name"],
+                    email=owner["email"],
+                    phone=owner["phone"],
+                )
+                if owner is not None
+                else None
+            ),
             latest_metric=(
                 DashboardMetric(
                     temperature_c=self._float_or_none(latest_sensor["temperature"]),

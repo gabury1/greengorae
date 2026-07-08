@@ -65,6 +65,13 @@ class DashboardPolicySummary(BaseModel):
     default_target_temp: float
 
 
+class DashboardStoreOwner(BaseModel):
+    member_id: str
+    name: str
+    email: Optional[str] = None
+    phone: Optional[str] = None
+
+
 class DashboardStoreDetail(BaseModel):
     id: str
     name: str
@@ -72,6 +79,7 @@ class DashboardStoreDetail(BaseModel):
     region: str
     store_type: str
     status: str
+    owner: Optional[DashboardStoreOwner] = None
     latest_metric: Optional[DashboardMetric] = None
     aircons: list[DashboardAircon] = []
     hubs: list[DashboardHub] = []

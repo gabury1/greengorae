@@ -24,6 +24,7 @@ from app.core.application.dashboard.manage_override_usecase import ManageOverrid
 from app.core.application.dashboard.manual_control_usecase import ManualControlUsecase
 from app.core.application.dashboard.pair_nodes_with_aircon_usecase import PairNodesWithAirconUsecase
 from app.core.application.dashboard.register_hub_usecase import RegisterHubUsecase
+from app.core.application.dashboard.revoke_store_invitation_usecase import RevokeStoreInvitationUsecase
 from app.core.application.dashboard.save_store_schedule_usecase import SaveStoreScheduleUsecase
 from app.core.application.dashboard.unpair_node_from_aircon_usecase import UnpairNodeFromAirconUsecase
 from app.core.application.dashboard.unregister_hub_usecase import UnregisterHubUsecase
@@ -57,6 +58,7 @@ __all__ = [
     "ManualControlUsecase",
     "PairNodesWithAirconUsecase",
     "RegisterHubUsecase",
+    "RevokeStoreInvitationUsecase",
     "SaveStoreScheduleUsecase",
     "UnpairNodeFromAirconUsecase",
     "UnregisterHubUsecase",

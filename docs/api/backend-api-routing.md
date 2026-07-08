@@ -158,7 +158,10 @@ Dashboard routes:
 
 ```text
 GET  /api/v1/dashboard/stores
+POST /api/v1/dashboard/stores
 GET  /api/v1/dashboard/stores/{store_id}
+POST /api/v1/dashboard/stores/{store_id}/invitations
+DELETE /api/v1/dashboard/stores/{store_id}/invitations
 GET  /api/v1/dashboard/stores/{store_id}/readings
 GET  /api/v1/dashboard/stores/{store_id}/commands
 POST /api/v1/dashboard/stores/{store_id}/commands

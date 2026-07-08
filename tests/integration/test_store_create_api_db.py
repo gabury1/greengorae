@@ -15,19 +15,28 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
 from app.common.error.error_handler import register_error_handlers
+from app.core.adapters.outbound.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.inbound.dashboard_router import dashboard_router
 from app.core.adapters.outbound.postgres_repo import PostgresRepository
+from app.core.application.dashboard.create_store_invitation_usecase import (
+    CreateStoreInvitationUsecase,
+)
 from app.core.application.dashboard.create_store_usecase import CreateStoreUsecase
 from app.core.application.dashboard.list_stores_usecase import ListStoresUsecase
 from app.core.ports.dashboard_auth import DashboardAdminSession
 from app.common.dependencies import (
     get_create_store_usecase,
+    get_create_store_invitation_usecase,
     get_dashboard_admin_session,
     get_dashboard_list_stores_usecase,
 )
 
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
-FAKE_SESSION = DashboardAdminSession(member_id="test", email="test@test.com")
+INVITE_SECRET = "integration-invite-secret"
+FAKE_SESSION = DashboardAdminSession(
+    member_id="11111111-1111-7111-8111-111111111111",
+    email="test@test.com",
+)
 
 # 테스트에서 생성한 매장 이름 (정리용)
 _TEST_STORE_NAME = "TG151 통합테스트 매장"
@@ -61,6 +70,17 @@ def _make_engine():
 def _cleanup(engine) -> None:
     with engine.begin() as conn:
         conn.execute(
+            text(
+                """
+                DELETE FROM store_invitations
+                WHERE store_id IN (
+                    SELECT id FROM stores WHERE name = :name
+                )
+                """
+            ),
+            {"name": _TEST_STORE_NAME},
+        )
+        conn.execute(
             text("DELETE FROM stores WHERE name = :name"),
             {"name": _TEST_STORE_NAME},
         )
@@ -68,7 +88,9 @@ def _cleanup(engine) -> None:
 
 def _build_client(engine) -> TestClient:
     repo = PostgresRepository(DB_URL)
+    auth_repo = PostgresAuthRepository(DB_URL, invite_code_hash_secret=INVITE_SECRET)
     create_uc = CreateStoreUsecase(repo)
+    invitation_uc = CreateStoreInvitationUsecase(auth_repo)
     list_uc = ListStoresUsecase(repo)
 
     app = FastAPI()
@@ -77,6 +99,7 @@ def _build_client(engine) -> TestClient:
 
     app.dependency_overrides[get_dashboard_admin_session] = lambda: FAKE_SESSION
     app.dependency_overrides[get_create_store_usecase] = lambda: create_uc
+    app.dependency_overrides[get_create_store_invitation_usecase] = lambda: invitation_uc
     app.dependency_overrides[get_dashboard_list_stores_usecase] = lambda: list_uc
 
     return TestClient(app)
@@ -138,3 +161,41 @@ def test_c3_created_store_appears_in_list(client: TestClient):
     items = list_res.json()["data"]["items"]
     ids = [item["id"] for item in items]
     assert created_id in ids
+
+
+def test_c4_create_store_can_issue_owner_invitation(client: TestClient):
+    res = client.post(
+        "/api/v1/dashboard/stores",
+        json={
+            "name": _TEST_STORE_NAME,
+            "store_type": "카페",
+            "issue_owner_invitation": True,
+        },
+    )
+
+    assert res.status_code == 201, res.text
+    data = res.json()["data"]
+    key = data["owner_invitation"]["connection_key"]
+    assert len(key) == 8
+    assert data["owner_invitation"]["invite_role"] == "owner"
+
+    engine = _make_engine()
+    try:
+        with engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    """
+                    select si.code_hash, si.revoked_at, si.used_at
+                    from store_invitations si
+                    join stores s on s.id = si.store_id
+                    where s.name = :name
+                    """
+                ),
+                {"name": _TEST_STORE_NAME},
+            ).mappings().first()
+    finally:
+        engine.dispose()
+    assert row is not None
+    assert row["code_hash"] != key
+    assert row["revoked_at"] is None
+    assert row["used_at"] is None

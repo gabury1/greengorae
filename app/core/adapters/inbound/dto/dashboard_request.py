@@ -12,6 +12,7 @@ class CreateStoreRequest(BaseModel):
     name: str
     store_type: str
     address: str = ""
+    issue_owner_invitation: bool = False
 
 
 class ManualControlRequest(BaseModel):

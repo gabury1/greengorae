@@ -48,3 +48,4 @@ class Settings(BaseSettings):
     class Config:
         env_prefix = "TEMPIO_"
         env_file = ".env"
+        extra = "ignore"

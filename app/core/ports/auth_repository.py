@@ -64,6 +64,13 @@ class StoreInvitationIssued:
 
 
 @dataclass(frozen=True)
+class StoreInvitationRevoked:
+    store_id: UUID
+    invite_role: StoreRole
+    revoked_count: int
+
+
+@dataclass(frozen=True)
 class AuthRefreshToken:
     id: UUID
     member_id: UUID
@@ -108,6 +115,12 @@ class AuthRepository(Protocol):
         expires_at: datetime,
         created_by_member_id: UUID | None,
     ) -> None: ...
+
+    def revoke_active_store_invitation(
+        self,
+        store_id: UUID,
+        invite_role: StoreRole,
+    ) -> int: ...
 
     def create_refresh_token(
         self,

@@ -17,15 +17,20 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
+from app.common.error import AppException, AuthErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.common.dependencies import (
     get_create_store_invitation_usecase,
     get_dashboard_admin_session,
+    get_revoke_store_invitation_usecase,
 )
 from app.core.adapters.inbound.dashboard_router import dashboard_router
 from app.core.adapters.outbound.postgres_auth_repository import PostgresAuthRepository
 from app.core.application.dashboard.create_store_invitation_usecase import (
     CreateStoreInvitationUsecase,
+)
+from app.core.application.dashboard.revoke_store_invitation_usecase import (
+    RevokeStoreInvitationUsecase,
 )
 from app.core.ports.dashboard_auth import DashboardAdminSession
 
@@ -105,6 +110,7 @@ def _cleanup(engine):
 def _build_client(member_id):
     repo = PostgresAuthRepository(DB_URL, invite_code_hash_secret=INVITE_SECRET)
     usecase = CreateStoreInvitationUsecase(repo)
+    revoke_usecase = RevokeStoreInvitationUsecase(repo)
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(dashboard_router, prefix="/api/v1")
@@ -112,6 +118,7 @@ def _build_client(member_id):
         member_id=str(member_id), email="ops@example.com"
     )
     app.dependency_overrides[get_create_store_invitation_usecase] = lambda: usecase
+    app.dependency_overrides[get_revoke_store_invitation_usecase] = lambda: revoke_usecase
     return TestClient(app)
 
 
@@ -222,6 +229,129 @@ def test_i4_reissue_revokes_previous_unused_owner_invite(engine):
     fresh = [r for r in rows if r["revoked_at"] is None and r["used_at"] is None]
     assert len(old) == 1 and old[0]["revoked_at"] is not None  # 이전 키 폐기됨
     assert len(fresh) == 1 and fresh[0]["code_hash"] != old_hash  # 새 키만 유효
+
+
+def test_i4b_delete_revokes_current_unused_owner_invite(engine):
+    client = _build_client(_MEMBER_ID)
+    issue_res = client.post(f"/api/v1/dashboard/stores/{_STORE_ID}/invitations")
+    assert issue_res.status_code == 200, issue_res.text
+
+    delete_res = client.delete(f"/api/v1/dashboard/stores/{_STORE_ID}/invitations")
+
+    assert delete_res.status_code == 200, delete_res.text
+    assert delete_res.json()["data"]["revoked_count"] == 1
+    with engine.connect() as conn:
+        row = conn.execute(
+            text(
+                """
+                select revoked_at, used_at
+                from store_invitations
+                where store_id = :s
+                """
+            ),
+            {"s": _STORE_ID},
+        ).mappings().first()
+    assert row["revoked_at"] is not None
+    assert row["used_at"] is None
+
+
+def test_i4c_delete_does_not_count_expired_unused_owner_invite(engine):
+    expired_hash = _hash_key("EXPIRED1")
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into store_invitations
+                    (id, store_id, code_hash, invite_role, expires_at, created_at)
+                values
+                    (:id, :s, :h, 'owner', now() - interval '1 minute', now() - interval '2 minutes')
+                """
+            ),
+            {"id": uuid4(), "s": _STORE_ID, "h": expired_hash},
+        )
+
+    delete_res = _build_client(_MEMBER_ID).delete(f"/api/v1/dashboard/stores/{_STORE_ID}/invitations")
+
+    assert delete_res.status_code == 200, delete_res.text
+    assert delete_res.json()["data"]["revoked_count"] == 0
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("select revoked_at from store_invitations where code_hash = :h"),
+            {"h": expired_hash},
+        ).mappings().first()
+    assert row["revoked_at"] is None
+
+
+def test_i4d_delete_invitation_is_idempotent(engine):
+    client = _build_client(_MEMBER_ID)
+    issue_res = client.post(f"/api/v1/dashboard/stores/{_STORE_ID}/invitations")
+    assert issue_res.status_code == 200, issue_res.text
+
+    first = client.delete(f"/api/v1/dashboard/stores/{_STORE_ID}/invitations")
+    second = client.delete(f"/api/v1/dashboard/stores/{_STORE_ID}/invitations")
+
+    assert first.status_code == 200, first.text
+    assert first.json()["data"]["revoked_count"] == 1
+    assert second.status_code == 200, second.text
+    assert second.json()["data"]["revoked_count"] == 0
+    with engine.connect() as conn:
+        row = conn.execute(
+            text(
+                """
+                select count(*) as row_count, count(revoked_at) as revoked_count
+                from store_invitations
+                where store_id = :s
+                """
+            ),
+            {"s": _STORE_ID},
+        ).mappings().first()
+    assert row["row_count"] == 1
+    assert row["revoked_count"] == 1
+
+
+def test_i4e_deleted_invite_cannot_create_membership(engine):
+    client = _build_client(_MEMBER_ID)
+    issue_res = client.post(f"/api/v1/dashboard/stores/{_STORE_ID}/invitations")
+    assert issue_res.status_code == 200, issue_res.text
+    key = issue_res.json()["data"]["connection_key"]
+    delete_res = client.delete(f"/api/v1/dashboard/stores/{_STORE_ID}/invitations")
+    assert delete_res.status_code == 200, delete_res.text
+    with engine.begin() as conn:
+        _seed_member(conn, _CONSUMER_MEMBER_ID)
+
+    repo = PostgresAuthRepository(DB_URL, invite_code_hash_secret=INVITE_SECRET)
+    with pytest.raises(AppException) as exc_info:
+        repo.use_invitation_to_create_membership(_CONSUMER_MEMBER_ID, key)
+
+    assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_REVOKED
+    with engine.connect() as conn:
+        count = conn.execute(
+            text("select count(*) from memberships where member_id = :m"),
+            {"m": _CONSUMER_MEMBER_ID},
+        ).scalar()
+    assert count == 0
+
+
+def test_i4f_delete_then_immediate_reissue_is_rate_limited(engine):
+    client = _build_client(_MEMBER_ID)
+    issue_res = client.post(f"/api/v1/dashboard/stores/{_STORE_ID}/invitations")
+    assert issue_res.status_code == 200, issue_res.text
+    delete_res = client.delete(f"/api/v1/dashboard/stores/{_STORE_ID}/invitations")
+    assert delete_res.status_code == 200, delete_res.text
+
+    reissue = client.post(f"/api/v1/dashboard/stores/{_STORE_ID}/invitations")
+
+    assert reissue.status_code == 429, reissue.text
+    assert reissue.json()["code"] == "INVITATION_RATE_LIMITED"
+
+
+def test_i4g_delete_unknown_store_returns_404(engine):
+    missing_store_id = uuid4()
+
+    res = _build_client(_MEMBER_ID).delete(f"/api/v1/dashboard/stores/{missing_store_id}/invitations")
+
+    assert res.status_code == 404, res.text
+    assert res.json()["code"] == "STORE_NOT_FOUND"
 
 
 def test_i5_onboarding_store_consumption_creates_membership(engine):

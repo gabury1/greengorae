@@ -5,6 +5,9 @@ from app.core.application.dashboard.create_store_invitation_usecase import (
     _CONNECTION_KEY_ALPHABET,
     CreateStoreInvitationUsecase,
 )
+from app.core.application.dashboard.revoke_store_invitation_usecase import (
+    RevokeStoreInvitationUsecase,
+)
 
 STORE_ID = UUID("22222222-2222-7222-8222-222222222222")
 MEMBER_ID = "33333333-3333-7333-8333-333333333333"
@@ -24,6 +27,15 @@ class FakeAuthRepository:
                 "created_by_member_id": created_by_member_id,
             }
         )
+
+    def revoke_active_store_invitation(self, store_id, invite_role):
+        self.calls.append(
+            {
+                "store_id": store_id,
+                "invite_role": invite_role,
+            }
+        )
+        return 1
 
 
 def test_execute_generates_typeable_key_and_persists_hash_inputs():
@@ -64,3 +76,18 @@ def test_execute_generates_unique_keys_per_call():
     keys = {usecase.execute(STORE_ID, MEMBER_ID).connection_key for _ in range(20)}
 
     assert len(keys) == 20
+
+
+def test_revoke_execute_revokes_owner_key():
+    repo = FakeAuthRepository()
+    usecase = RevokeStoreInvitationUsecase(repo)
+
+    result = usecase.execute(STORE_ID)
+
+    assert result.store_id == STORE_ID
+    assert result.invite_role == "owner"
+    assert result.revoked_count == 1
+    assert repo.calls[0] == {
+        "store_id": STORE_ID,
+        "invite_role": "owner",
+    }

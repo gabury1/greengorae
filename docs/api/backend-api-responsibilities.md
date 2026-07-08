@@ -471,7 +471,10 @@ Dashboard API endpoints:
 
 ```text
 GET  /api/v1/dashboard/stores
+POST /api/v1/dashboard/stores
 GET  /api/v1/dashboard/stores/{store_id}
+POST /api/v1/dashboard/stores/{store_id}/invitations
+DELETE /api/v1/dashboard/stores/{store_id}/invitations
 GET  /api/v1/dashboard/stores/{store_id}/readings
 GET  /api/v1/dashboard/stores/{store_id}/commands
 POST /api/v1/dashboard/stores/{store_id}/commands
@@ -507,7 +510,10 @@ Dashboard auth and data source:
 | Endpoint | 상태 | 비고 |
 | --- | --- | --- |
 | `GET /api/v1/dashboard/stores` | 1차 구현됨 | `stores`, `hubs`, `aircons`, `nodes` 기반 |
+| `POST /api/v1/dashboard/stores` | 구현됨 | 매장 생성, 옵션으로 owner 연결 키 동시 발급 |
 | `GET /api/v1/dashboard/stores/{store_id}` | 1차 구현됨 | store 상세, aircons, hubs, nodes, store 기본 policy |
+| `POST /api/v1/dashboard/stores/{store_id}/invitations` | 구현됨 | owner 연결 키 발급 |
+| `DELETE /api/v1/dashboard/stores/{store_id}/invitations` | 구현됨 | 현재 미사용 owner 연결 키 폐기 |
 | `GET /api/v1/dashboard/stores/{store_id}/readings` | 1차 구현됨 | `sensor_readings`, `nodes`, `aircons` 기반 |
 | `GET /api/v1/dashboard/stores/{store_id}/commands` | 1차 구현됨 | `device_commands` 기반 |
 | `POST /api/v1/dashboard/stores/{store_id}/commands` | skeleton | auth/MQTT/command 기록 계약 확정 후 구현 |
@@ -516,7 +522,10 @@ Dashboard auth and data source:
 Endpoint별 책임:
 
 - `GET /api/v1/dashboard/stores`: 매장 목록과 장비 online count를 반환한다. 매장 데이터가 없으면 빈 배열을 반환한다.
-- `GET /api/v1/dashboard/stores/{store_id}`: 매장 상세, 에어컨 목록, 허브 목록, 노드 목록, store 기본 자동제어 정책을 반환한다. store_id가 없으면 404를 반환한다.
+- `POST /api/v1/dashboard/stores`: 매장을 생성한다. `issue_owner_invitation=true`이면 owner 연결 키를 같은 응답에 한 번만 포함한다.
+- `GET /api/v1/dashboard/stores/{store_id}`: 매장 상세, active owner 요약, 에어컨 목록, 허브 목록, 노드 목록, store 기본 자동제어 정책을 반환한다. store_id가 없으면 404를 반환한다.
+- `POST /api/v1/dashboard/stores/{store_id}/invitations`: owner 연결 키를 발급한다. 키는 8자리 대문자/숫자이고 7일 후 만료되며, 평문은 응답에서 한 번만 반환하고 DB에는 HMAC hash만 저장한다.
+- `DELETE /api/v1/dashboard/stores/{store_id}/invitations`: 현재 미사용·미폐기·미만료 owner 연결 키를 `revoked_at`으로 폐기한다. 이미 폐기됐거나 만료된 키만 있으면 `revoked_count=0`으로 성공한다.
 - `GET /api/v1/dashboard/stores/{store_id}/readings`: store에 속한 `SENSOR_NODE`의 `sensor_readings`를 최신순으로 반환한다. 1차 구현에서는 `limit`만 적용하고 `next_cursor = null`을 반환한다.
 - `GET /api/v1/dashboard/stores/{store_id}/commands`: store에 연결된 `device_commands`와 ACK 상태를 반환한다. 1차 구현에서는 `limit`만 적용하고 `next_cursor = null`을 반환한다.
 - `GET /api/v1/dashboard/stores/{store_id}/savings-estimate`: ACK 된 자동제어 판단의 `reasoning.avoided_runtime_min`과 `aircons.rated_kw`를 기준으로 절감 추정을 반환한다. 실측 전력량계가 없으므로 `is_metered = false`다.

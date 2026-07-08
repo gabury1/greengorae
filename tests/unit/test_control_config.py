@@ -8,7 +8,7 @@ from app.common.config import Settings
 
 def _settings(**over) -> Settings:
     # 다른 필드 기본값 사용, allowlist만 주입.
-    return Settings(**over)
+    return Settings(**over, _env_file=None)
 
 
 def test_allowlist_empty_string_parses_to_empty_list():

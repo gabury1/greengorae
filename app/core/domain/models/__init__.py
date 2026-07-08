@@ -38,6 +38,7 @@ from app.core.domain.models.dashboard import (
     DashboardSavingsEstimateInputs,
     DashboardSensorReadingLog,
     DashboardStoreDetail,
+    DashboardStoreOwner,
     DashboardStoreSummary,
 )
 from app.core.domain.models.mobile import (
@@ -93,6 +94,7 @@ __all__ = [
     "DashboardSavingsEstimateInputs",
     "DashboardSensorReadingLog",
     "DashboardStoreDetail",
+    "DashboardStoreOwner",
     "DashboardStoreSummary",
     "MobileSettings",
     "MobileTemperatureRange",

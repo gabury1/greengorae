@@ -43,6 +43,7 @@ from app.core.application import (
     PairNodesWithAirconUsecase,
     RefreshTokenUsecase,
     RegisterHubUsecase,
+    RevokeStoreInvitationUsecase,
     SaveStoreScheduleUsecase,
     SocialLoginUsecase,
     TestUsecase,
@@ -226,6 +227,10 @@ def get_update_aircon_usecase(request: Request) -> UpdateAirconUsecase:
 
 def get_create_store_invitation_usecase(request: Request) -> CreateStoreInvitationUsecase:
     return get_container(request).create_store_invitation_usecase
+
+
+def get_revoke_store_invitation_usecase(request: Request) -> RevokeStoreInvitationUsecase:
+    return get_container(request).revoke_store_invitation_usecase
 
 
 def get_list_aircons_with_nodes_usecase(request: Request) -> ListAirconsWithNodesUsecase:

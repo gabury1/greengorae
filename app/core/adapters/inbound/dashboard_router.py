@@ -30,6 +30,7 @@ from app.common.dependencies import (
     get_manage_override_usecase,
     get_pair_nodes_with_aircon_usecase,
     get_register_hub_usecase,
+    get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
     get_unpair_node_from_aircon_usecase,
     get_unregister_hub_usecase,
@@ -62,6 +63,7 @@ from app.core.adapters.inbound.dto.dashboard_response import (
     DashboardPolicySummaryResponse,
     DashboardStoreDetailResponse,
     DashboardStoreListsResponse,
+    DashboardStoreOwnerResponse,
     DashboardStoreSummaryResponse,
     ManualControlResponse,
     OperatingHourGroupResponse,
@@ -72,6 +74,8 @@ from app.core.adapters.inbound.dto.dashboard_response import (
     SensorReadingLogsResponse,
     SpecialDayResponse,
     StoreCreatedResponse,
+    StoreInvitationResponse,
+    StoreInvitationRevokedResponse,
     StoreScheduleResponse,
     SuccessResponse,
     TemperatureScheduleResponse,
@@ -107,6 +111,7 @@ from app.core.application.dashboard import (
     ListUnregisteredHubsUsecase,
     PairNodesWithAirconUsecase,
     RegisterHubUsecase,
+    RevokeStoreInvitationUsecase,
     UnpairNodeFromAirconUsecase,
     UnregisterHubUsecase,
     UpdateAirconUsecase,
@@ -121,14 +126,31 @@ dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
     "/stores",
     status_code=201,
     response_model=SuccessResponse[StoreCreatedResponse],
+    response_model_exclude_none=True,
 )
 def create_store(
     req: CreateStoreRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    admin: DashboardAdminSession = Security(get_dashboard_admin_session),
     usecase: CreateStoreUsecase = Depends(get_create_store_usecase),
+    invitation_usecase: CreateStoreInvitationUsecase = Depends(get_create_store_invitation_usecase),
 ):
     result = usecase.execute(req)
-    return SuccessResponse(data=result)
+    if not req.issue_owner_invitation:
+        return SuccessResponse(data=result)
+
+    invitation = invitation_usecase.execute(UUID(result.id), admin.member_id)
+    return SuccessResponse(
+        data=StoreCreatedResponse(
+            id=result.id,
+            name=result.name,
+            owner_invitation=StoreInvitationResponse(
+                store_id=invitation.store_id,
+                connection_key=invitation.connection_key,
+                invite_role=invitation.invite_role,
+                expires_at=invitation.expires_at,
+            ),
+        )
+    )
 
 
 @dashboard_router.get("/stores", response_model=SuccessResponse[DashboardStoreListsResponse])
@@ -184,6 +206,16 @@ def get_store_detail(
             region=detail.region,
             store_type=detail.store_type,
             status=detail.status,
+            owner=(
+                DashboardStoreOwnerResponse(
+                    member_id=detail.owner.member_id,
+                    name=detail.owner.name,
+                    email=detail.owner.email,
+                    phone=detail.owner.phone,
+                )
+                if detail.owner is not None
+                else None
+            ),
             latest_metric=(
                 DashboardMetricResponse(
                     temperature_c=detail.latest_metric.temperature_c,
@@ -369,14 +401,43 @@ def create_aircon(
     return success(AirconResponse.model_validate(result.model_dump()))
 
 
-@dashboard_router.post("/stores/{store_id}/invitations")
+@dashboard_router.post(
+    "/stores/{store_id}/invitations",
+    response_model=SuccessResponse[StoreInvitationResponse],
+)
 def issue_store_invitation(
     store_id: UUID,
     admin: DashboardAdminSession = Security(get_dashboard_admin_session),
     usecase: CreateStoreInvitationUsecase = Depends(get_create_store_invitation_usecase),
 ):
     result = usecase.execute(store_id, admin.member_id)
-    return success(result)
+    return SuccessResponse(
+        data=StoreInvitationResponse(
+            store_id=result.store_id,
+            connection_key=result.connection_key,
+            invite_role=result.invite_role,
+            expires_at=result.expires_at,
+        )
+    )
+
+
+@dashboard_router.delete(
+    "/stores/{store_id}/invitations",
+    response_model=SuccessResponse[StoreInvitationRevokedResponse],
+)
+def revoke_store_invitation(
+    store_id: UUID,
+    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    usecase: RevokeStoreInvitationUsecase = Depends(get_revoke_store_invitation_usecase),
+):
+    result = usecase.execute(store_id)
+    return SuccessResponse(
+        data=StoreInvitationRevokedResponse(
+            store_id=result.store_id,
+            invite_role=result.invite_role,
+            revoked_count=result.revoked_count,
+        )
+    )
 
 
 @dashboard_router.get("/stores/{store_id}/aircons/{aircon_id}")

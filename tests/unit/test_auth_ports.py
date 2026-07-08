@@ -226,8 +226,7 @@ class FakeAuthRepository:
     def use_invitation_to_create_membership(
         self,
         member_id: UUID,
-        invite_code_hash: str,
-        used_at: datetime,
+        invite_code: str,
     ) -> AuthMembershipContext:
         raise NotImplementedError
 
@@ -241,8 +240,20 @@ class FakeAuthRepository:
     ) -> None:
         return None
 
-    def create_refresh_token(self, refresh_token: AuthRefreshToken) -> None:
-        return None
+    def revoke_active_store_invitation(
+        self,
+        store_id: UUID,
+        invite_role: str,
+    ) -> int:
+        return 0
+
+    def create_refresh_token(
+        self,
+        token_id: UUID,
+        member_id: UUID,
+        expires_at: datetime,
+    ) -> AuthRefreshToken:
+        return AuthRefreshToken(token_id, member_id, expires_at, None)
 
     def find_refresh_token(self, token_id: UUID) -> AuthRefreshToken | None:
         return None
@@ -250,12 +261,13 @@ class FakeAuthRepository:
     def rotate_refresh_token(
         self,
         current_token_id: UUID,
-        next_refresh_token: AuthRefreshToken,
-        revoked_at: datetime,
-    ) -> None:
-        return None
+        next_token_id: UUID,
+        member_id: UUID,
+        expires_at: datetime,
+    ) -> AuthRefreshToken:
+        return AuthRefreshToken(next_token_id, member_id, expires_at, None)
 
-    def revoke_refresh_token(self, token_id: UUID, revoked_at: datetime) -> None:
+    def revoke_refresh_token(self, token_id: UUID) -> None:
         return None
 
 

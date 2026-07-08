@@ -54,7 +54,10 @@ prefix: `/api/v1/dashboard`
 | Method | Path | 설명 |
 |--------|------|------|
 | GET | `/dashboard/stores` | 매장 목록 (관리자: 전체, 사장: 본인 매장) |
+| POST | `/dashboard/stores` | 매장 생성. 요청 시 owner 연결 키를 함께 발급 |
 | GET | `/dashboard/stores/{store_id}` | 매장 상세 |
+| POST | `/dashboard/stores/{store_id}/invitations` | 사장님 앱 연결용 owner 연결 키 발급 |
+| DELETE | `/dashboard/stores/{store_id}/invitations` | 현재 미사용 owner 연결 키 폐기 |
 
 ### GET /dashboard/stores
 ```json
@@ -87,6 +90,12 @@ prefix: `/api/v1/dashboard`
     "region": "서울 강남구",
     "store_type": "CAFE",
     "status": "ACTIVE",
+    "owner": {
+      "member_id": "uuid",
+      "name": "김사장",
+      "email": "owner@example.com",
+      "phone": "010-0000-0000"
+    },
     "floor_area_m2": 66.0,
     "aircon_count": 3,
     "business_hours": {
@@ -103,6 +112,95 @@ prefix: `/api/v1/dashboard`
     }
   },
   "message": "OK"
+}
+```
+
+### POST /dashboard/stores
+
+Request:
+```json
+{
+  "name": "카페 서늘",
+  "store_type": "CAFE",
+  "address": "서울시 강남구",
+  "issue_owner_invitation": true
+}
+```
+
+- `issue_owner_invitation` 기본값은 `false`다.
+- `true`이면 매장 생성 후 같은 응답에 owner 연결 키를 한 번만 포함한다.
+
+Response (`201`, `issue_owner_invitation=false`):
+```json
+{
+  "status": 200,
+  "data": {
+    "id": "uuid",
+    "name": "카페 서늘"
+  },
+  "message": null
+}
+```
+
+Response (`201`, `issue_owner_invitation=true`):
+```json
+{
+  "status": 200,
+  "data": {
+    "id": "uuid",
+    "name": "카페 서늘",
+    "owner_invitation": {
+      "store_id": "uuid",
+      "connection_key": "ABCDEFGH",
+      "invite_role": "owner",
+      "expires_at": "2026-07-15T05:00:00Z"
+    }
+  },
+  "message": null
+}
+```
+
+### POST /dashboard/stores/{store_id}/invitations
+
+사장님 앱에서 입력할 owner 연결 키를 발급한다.
+
+- 키 길이: 8자
+- 문자셋: 헷갈리는 문자를 뺀 대문자/숫자
+- 만료: 발급 시점 기준 7일
+- DB에는 평문을 저장하지 않고 HMAC `code_hash`만 저장한다.
+- 같은 매장 owner 키는 30초 쿨다운이 있다.
+- 새 키 발급 시 기존 미사용 owner 키는 폐기된다.
+
+Response:
+```json
+{
+  "status": 200,
+  "data": {
+    "store_id": "uuid",
+    "connection_key": "ABCDEFGH",
+    "invite_role": "owner",
+    "expires_at": "2026-07-15T05:00:00Z"
+  },
+  "message": null
+}
+```
+
+### DELETE /dashboard/stores/{store_id}/invitations
+
+현재 미사용·미폐기·미만료 owner 연결 키를 폐기한다. 물리 삭제가 아니라
+`revoked_at`을 기록한다. 이미 폐기됐거나 만료된 키만 있으면 성공하면서
+`revoked_count`는 `0`이다.
+
+Response:
+```json
+{
+  "status": 200,
+  "data": {
+    "store_id": "uuid",
+    "invite_role": "owner",
+    "revoked_count": 1
+  },
+  "message": null
 }
 ```
 

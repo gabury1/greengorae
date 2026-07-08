@@ -774,6 +774,35 @@ class PostgresAuthRepository:
                 },
             )
 
+    def revoke_active_store_invitation(
+        self,
+        store_id: UUID,
+        invite_role: str,
+    ) -> int:
+        with self.engine.begin() as conn:
+            store = conn.execute(
+                text("select 1 from stores where id = :store_id for update"),
+                {"store_id": store_id},
+            ).first()
+            if store is None:
+                raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
+
+            result = conn.execute(
+                text(
+                    """
+                    update store_invitations
+                    set revoked_at = now()
+                    where store_id = :store_id
+                      and invite_role = :invite_role
+                      and used_at is null
+                      and revoked_at is null
+                      and expires_at >= now()
+                    """
+                ),
+                {"store_id": store_id, "invite_role": invite_role},
+            )
+        return int(result.rowcount or 0)
+
     def create_refresh_token(
         self,
         token_id: UUID,

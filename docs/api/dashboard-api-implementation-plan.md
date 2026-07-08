@@ -46,7 +46,10 @@ Auth, Mobile, Dashboard는 동시에 구현될 수 있다. Dashboard 태스크�
 | Endpoint | 상태 | 비고 |
 | --- | --- | --- |
 | `GET /api/v1/dashboard/stores` | 1차 구현됨 | `stores`, `hubs`, `aircons`, `nodes` 기반 |
+| `POST /api/v1/dashboard/stores` | 구현됨 | 매장 생성, 옵션으로 owner 연결 키 동시 발급 |
 | `GET /api/v1/dashboard/stores/{store_id}` | 1차 구현됨 | store 상세, aircons, hubs, nodes, store 기본 policy |
+| `POST /api/v1/dashboard/stores/{store_id}/invitations` | 구현됨 | owner 연결 키 발급 |
+| `DELETE /api/v1/dashboard/stores/{store_id}/invitations` | 구현됨 | 현재 미사용 owner 연결 키 폐기 |
 | `GET /api/v1/dashboard/stores/{store_id}/readings` | 1차 구현됨 | `sensor_readings`, `nodes`, `aircons` 기반 |
 | `GET /api/v1/dashboard/stores/{store_id}/commands` | 1차 구현됨 | `device_commands` 기반 |
 | `POST /api/v1/dashboard/stores/{store_id}/commands` | 구현됨 | auth/MQTT/device command 기록 연결 |
@@ -141,6 +144,7 @@ Authorization: Bearer <supabase_access_token>
 ### 현재 1차 구현 기준
 
 - `stores`, `aircons`, `hubs`, `nodes`, `control_policies`를 조회한다.
+- active owner membership이 있으면 `owner` 요약을 포함한다.
 - store 기본 정책만 반환한다. 기준은 `control_policies.aircon_id is null`, `status = 'ACTIVE'`다.
 - 최신 센서값은 1차 구현 범위 밖이므로 `latest_metric = null`로 둔다.
 - store_id가 존재하지 않으면 404를 반환한다.
