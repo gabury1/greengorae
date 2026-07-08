@@ -1,0 +1,101 @@
+import logging
+import sys
+from dataclasses import dataclass, field
+from logging import Handler
+from logging.handlers import QueueListener
+
+from app.common.config import Settings
+from app.common.logging.formatter import JsonFormatter, parse_loki_labels
+from app.common.logging.loki import build_loki_handler
+
+
+@dataclass
+class LoggingHandle:
+    """setup_logging 반환값. main lifespan이 listener 수명주기를 제어하는 핸들.
+
+    Loki 게이팅으로 listener가 없을 수도 있으므로 start/stop은 no-op 안전하게 동작.
+    """
+
+    listeners: list[QueueListener] = field(default_factory=list)
+    # stop 시 close()해야 할 핸들러(Loki 세션 정리 등).
+    closables: list[Handler] = field(default_factory=list)
+
+    def start(self) -> None:
+        # 백그라운드 push 스레드 기동. (핸들러 부착만으로는 push가 돌지 않음)
+        # 멱등하게 — 이미 스레드가 살아있으면 재시작하지 않는다. lifespan 재호출 시
+        # QueueListener.start()가 새 스레드를 덮어써 기존 스레드를 leak하는 걸 막고,
+        # stop()과 대칭을 이룬다.
+        for listener in self.listeners:
+            if getattr(listener, "_thread", None) is not None:
+                continue
+            listener.start()
+
+    def stop(self) -> None:
+        # graceful stop — 큐에 남은 레코드를 flush한 뒤 스레드 종료.
+        # 실패해도 나머지 정리는 계속 진행(재기동 가능성 확보).
+        for listener in self.listeners:
+            try:
+                listener.stop()
+            except Exception as e:  # noqa: BLE001
+                print(f"[logging.loki] listener.stop() failed: {e!r}", file=sys.stderr)
+        # HTTP 세션 등 핸들러 리소스 해제.
+        for handler in self.closables:
+            try:
+                handler.close()
+            except Exception as e:  # noqa: BLE001
+                print(f"[logging.loki] handler.close() failed: {e!r}", file=sys.stderr)
+
+
+def setup_logging(settings: Settings | None = None) -> LoggingHandle:
+    """루트 로거에 관측 핸들러를 부착한다.
+
+    - stdout(JsonFormatter): 항상. env 무관 — docker logs용.
+    - Loki: loki_url 설정 AND app_env != "local" 일 때만(게이팅).
+
+    타이밍: main.py module-level에서 Settings 인스턴스화보다 먼저 불릴 수 있으므로
+    settings를 주입받되, None이면 여기서 자체 인스턴스화한다(pydantic이라 부작용 0).
+    main은 line16에서 Settings()를 만들어 넘기고 lifespan에서 그 인스턴스를 재사용한다.
+
+    루트 핸들러를 교체하는 방식이라 기존 logging.getLogger(__name__) 패턴은 그대로 동작한다.
+    반환된 LoggingHandle로 QueueListener start/stop을 main이 제어한다.
+    """
+    if settings is None:
+        settings = Settings()
+
+    root = logging.getLogger()
+
+    # basicConfig가 이미 붙였거나 재호출(테스트 등) 시 중복 부착 방지 — 기존 핸들러 제거.
+    for existing in list(root.handlers):
+        root.removeHandler(existing)
+
+    level = logging.getLevelNamesMapping().get(settings.log_level.upper(), logging.INFO)
+    root.setLevel(level)
+
+    formatter = JsonFormatter(service=settings.service_name, env=settings.app_env)
+
+    # 1) stdout JSON 핸들러 — 항상.
+    stdout_handler = logging.StreamHandler(stream=sys.stdout)
+    stdout_handler.setFormatter(formatter)
+    root.addHandler(stdout_handler)
+
+    handle = LoggingHandle()
+
+    # 2) Loki 핸들러 — 게이팅 통과 시에만 (loki_url 설정 AND env != local).
+    if settings.loki_url and settings.app_env != "local":
+        labels = parse_loki_labels(
+            service=settings.service_name,
+            env=settings.app_env,
+            raw=settings.loki_labels,
+        )
+        queue_handler, listener = build_loki_handler(
+            url=settings.loki_url,
+            labels=labels,
+            formatter=formatter,
+        )
+        root.addHandler(queue_handler)
+        handle.listeners.append(listener)
+        # listener.handlers 안의 LokiHandler를 stop 시 close 대상으로 등록.
+        for h in listener.handlers:
+            handle.closables.append(h)
+
+    return handle

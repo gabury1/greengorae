@@ -48,6 +48,15 @@ def register_error_handlers(app: FastAPI) -> None:
             logger.error(
                 "%s %s → %s", request.method, request.url.path, exc,
                 exc_info=True,
+                extra={"_obs": {
+                    "event": "request_error", "log_group": "system",
+                    "payload": {
+                        "method": request.method,
+                        "path": request.url.path,
+                        "error_code": exc.error_code.name,
+                        "status": int(exc.error_code.http_status),
+                    },
+                }},
             )
         else:
             logger.warning(
@@ -101,6 +110,15 @@ def register_error_handlers(app: FastAPI) -> None:
         logger.error(
             "Unhandled exception on %s %s\n%s",
             request.method, request.url.path, traceback.format_exc(),
+            extra={"_obs": {
+                "event": "request_error", "log_group": "system",
+                "payload": {
+                    "method": request.method,
+                    "path": request.url.path,
+                    "error_code": "INTERNAL_ERROR",
+                    "status": 500,
+                },
+            }},
         )
         return JSONResponse(
             status_code=500,

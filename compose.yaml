@@ -54,6 +54,13 @@ services:
       TEMPIO_CONTROL_INTERVAL_SECONDS: ${TEMPIO_CONTROL_INTERVAL_SECONDS:-300}
       TZ: Asia/Seoul  # 로그 타임스탬프 가독용 — 연산은 전부 tz-aware(UTC)라 무영향
       TEMPIO_CONTROLLER_STATE_BACKEND: ${TEMPIO_CONTROLLER_STATE_BACKEND:-postgres}
+      # --- 관측(observability) 로깅 ---
+      # 기본은 local(=stdout JSON만, Loki push 비활성). 운영 배포 시 아래를 채운다.
+      TEMPIO_APP_ENV: ${TEMPIO_APP_ENV:-local}            # local이면 Loki 게이팅으로 push 안 함
+      TEMPIO_LOG_LEVEL: ${TEMPIO_LOG_LEVEL:-INFO}
+      TEMPIO_LOKI_URL: ${TEMPIO_LOKI_URL:-}               # 예: http://loki:3100/loki/api/v1/push
+      TEMPIO_SERVICE_NAME: ${TEMPIO_SERVICE_NAME:-tempio-server}
+      TEMPIO_LOKI_LABELS: ${TEMPIO_LOKI_LABELS:-}         # "k1=v1,k2=v2" 형식(저카디널리티만)
     depends_on:
       mosquitto:
         condition: service_started

@@ -18,6 +18,7 @@ dependencies = [
     "uvicorn>=0.34",
     "uuid6>=2024.7.10",
     "holidays>=0.99",
+    "python-logging-loki>=0.3.1",
 ]
 
 [dependency-groups]

@@ -1,0 +1,101 @@
+# Loki 설정 — 로컬(라즈베리파이) 개발 검증용.
+# 단일 바이너리(monolithic) 모드 + 로컬 파일시스템 백엔드 + TSDB 스키마.
+# 앱(tempio-server)이 /loki/api/v1/push 로 직접 push 하는 걸 스모크하기 위한 최소 구성.
+#
+# ┌─ AWS 이식 시 바꿀 것 (지금은 로컬 filesystem, 나중에 S3) ─────────────────┐
+# │ 1) common.storage.filesystem → common.storage.s3 (bucketnames/region/…)   │
+# │ 2) schema_config.configs[].object_store: filesystem → s3                   │
+# │ 3) storage_config.tsdb_shipper.shared_store: filesystem → s3 (신버전은     │
+# │    common.storage 로 대체됨 — 아래 주석 참조)                              │
+# │ 4) 멀티테넌시 필요하면 auth_enabled: true + X-Scope-OrgID 헤더 부여        │
+# └───────────────────────────────────────────────────────────────────────────┘
+
+auth_enabled: false  # 로컬: 멀티테넌시 끔. push/query에 X-Scope-OrgID 불필요.
+
+server:
+  http_listen_port: 3100
+  grpc_listen_port: 9096
+  log_level: info
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki            # WAL·compactor·rules 등의 베이스 경로 (볼륨)
+  replication_factor: 1         # 단일 바이너리 → 복제 1
+  ring:
+    kvstore:
+      store: inmemory
+  storage:
+    # ── 로컬 파일시스템 백엔드 ─────────────────────────────────
+    # AWS 이식: 이 filesystem 블록을 s3 블록으로 교체.
+    #   s3:
+    #     bucketnames: tempio-loki-chunks
+    #     region: ap-northeast-2
+    #     s3forcepathstyle: false
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+
+# 스키마 — TSDB(v13). 단일 스키마, filesystem object store.
+# AWS 이식: object_store: filesystem → s3 만 바꾸면 됨(schema/index는 그대로).
+schema_config:
+  configs:
+    - from: 2024-01-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+storage_config:
+  tsdb_shipper:
+    active_index_directory: /loki/tsdb-index
+    cache_location: /loki/tsdb-cache
+    # 신버전(3.x) Loki는 shared_store 를 common.storage 에서 자동 상속.
+    # AWS 이식 시 common.storage.s3 만 채우면 여기 별도 지정 불필요.
+
+# 압축 + retention. retention_enabled 켜야 실제 삭제가 일어난다.
+compactor:
+  working_directory: /loki/compactor
+  compaction_interval: 10m
+  retention_enabled: true             # ← retention 실동작 스위치
+  retention_delete_delay: 2h
+  retention_delete_worker_count: 150
+  delete_request_store: filesystem    # 삭제 요청 저장소(3.x 필수). AWS: s3
+
+limits_config:
+  # ── retention 30일 (설계 §9) ───────────────────────────────
+  retention_period: 720h              # 30d
+  # ── 라벨 카디널리티 안전장치 ───────────────────────────────
+  # 우리 라벨은 정확히 5종(service/level/logger/env/log_group)만 들어옴.
+  # log_group 은 whitelist 6값으로 접히고, level 은 로그레벨 유한집합, logger 는
+  # 파이썬 모듈 경로(유한). 그래도 방어적으로 스트림 상한을 넉넉히 잡되 폭발은 막는다.
+  max_label_names_per_series: 15      # 라벨 종류 상한(우리는 5종 → 여유)
+  max_label_name_length: 1024
+  max_label_value_length: 4096
+  # 인제스트 레이트 — 로컬 스모크라 넉넉히.
+  ingestion_rate_mb: 16
+  ingestion_burst_size_mb: 32
+  per_stream_rate_limit: 8MB
+  per_stream_rate_limit_burst: 16MB
+  # 활성 스트림 상한(카디널리티 폭발 방어). 5라벨 유한조합이라 실제론 수백 미만.
+  max_streams_per_user: 10000
+  max_global_streams_per_user: 10000
+  # 쿼리에서 너무 오래된 데이터 요청 거부 방지 — retention 과 맞춤.
+  max_query_lookback: 720h
+  reject_old_samples: true
+  reject_old_samples_max_age: 168h    # 7d 보다 오래된 샘플은 거부(시계 튐 방어)
+  allow_structured_metadata: true
+
+# 로컬 개발이라 사용량 리포트/애널리틱스 끔.
+analytics:
+  reporting_enabled: false
+
+# 룰러(알림)는 로컬 스모크 범위 밖 — 최소만 둔다.
+ruler:
+  storage:
+    type: local
+    local:
+      directory: /loki/rules
+  rule_path: /loki/rules-temp
+  enable_api: true

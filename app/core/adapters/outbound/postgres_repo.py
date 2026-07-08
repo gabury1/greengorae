@@ -87,9 +87,24 @@ class PostgresRepository(SensorRepository):
                     """
                 )
             ).scalars().all()
+            _db_host = getattr(getattr(self.engine, "url", None), "host", None)
             if missing_tables:
+                _logger.error("DB schema not ready", extra={"_obs": {
+                    "event": "db_schema_check_failed", "log_group": "system",
+                    "payload": {
+                        "database_host": _db_host,
+                        "missing_tables": ",".join(missing_tables),
+                    },
+                }})
                 from app.common.error import AppException, InfraErrorCode
                 raise AppException(InfraErrorCode.DB_NOT_READY)
+            _logger.info("DB schema ready", extra={"_obs": {
+                "event": "db_schema_ready", "log_group": "system",
+                "payload": {
+                    "database_host": _db_host,
+                    "missing_tables": "",
+                },
+            }})
 
     def save_sensor_reading(self, node_id, temperature, humidity, extra, measured_at) -> None:
         import json as _json

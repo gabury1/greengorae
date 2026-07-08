@@ -1,3 +1,4 @@
+import logging
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -96,6 +97,9 @@ from app.core.domain.services import (
 )
 
 
+_container_logger = logging.getLogger(__name__)
+
+
 @dataclass
 class AppContainer:
     settings: Settings
@@ -169,7 +173,14 @@ def build_app_container(settings: Settings) -> AppContainer:
         command_ack_ttl_seconds=settings.dashboard_command_ack_ttl_seconds,
         device_offline_threshold_seconds=settings.device_offline_threshold_seconds,
     )
-    repo.verify_ready()
+    try:
+        repo.verify_ready()
+    except Exception:
+        _container_logger.exception("app container build failed", extra={"_obs": {
+            "event": "app_container_build_failed", "log_group": "system",
+            "payload": {"component": "repo.verify_ready"},
+        }})
+        raise
     publisher = MqttPublisher(settings.mqtt_broker_host, settings.mqtt_broker_port)
     subscriber = MqttSubscriber(settings.mqtt_broker_host, settings.mqtt_broker_port)
     device_repo = PostgresDeviceRepository(

@@ -37,6 +37,19 @@ class Settings(BaseSettings):
     # 알고리즘 variant 식별자 (controller_state_snapshots.algorithm_id)
     control_algorithm_id: str = "qp"
 
+    # --- 관측(observability) 로깅 프로바이더 ---
+    # 배포 환경 식별자. "local"이면 Loki push 비활성(게이팅). 로그 envelope의 env 필드.
+    app_env: str = "local"  # TEMPIO_APP_ENV
+    # 루트 로거 레벨. 표준 logging 레벨명(DEBUG/INFO/WARNING/...).
+    log_level: str = "INFO"  # TEMPIO_LOG_LEVEL
+    # Loki push endpoint. 빈 문자열이면 미설정 취급 → Loki 핸들러 자체를 안 붙임(게이팅).
+    #   예: http://loki:3100/loki/api/v1/push
+    loki_url: str = ""  # TEMPIO_LOKI_URL
+    # 로그 envelope의 service 필드 + Loki 스트림 라벨.
+    service_name: str = "tempio-server"  # TEMPIO_SERVICE_NAME
+    # 추가 Loki 스트림 라벨. "k1=v1,k2=v2" 형식(저카디널리티 값만).
+    loki_labels: str = ""  # TEMPIO_LOKI_LABELS
+
     @property
     def control_store_allowlist_ids(self) -> list[str]:
         """control_store_allowlist(콤마구분 문자열)를 store id 리스트로 파싱.

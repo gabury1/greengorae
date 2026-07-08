@@ -1,5 +1,7 @@
 import asyncio
 import logging
+import time
+from datetime import datetime, timezone
 
 from app.core.application.control.scheduled_auto_control_usecase import ScheduledAutoControlUsecase
 
@@ -20,7 +22,24 @@ class ControlScheduler:
     async def run(self) -> None:
         logger.info("⏱️ control scheduler 시작 (interval=%ss)", self.interval_seconds)
         while True:
-            logger.info("🔄 control tick 시작")
+            tick_id = datetime.now(timezone.utc).isoformat()
+            _tick_start = time.monotonic()
+            logger.info(
+                "🔄 control tick 시작",
+                extra={"_obs": {
+                    "event": "control_tick_start",
+                    "log_group": "control",
+                    "payload": {"tick_id": tick_id},
+                }},
+            )
             await self.usecase.run_all_stores()
-            logger.info("✅ tick 완료 (%ss 후 다음)", self.interval_seconds)
+            _tick_ms = round((time.monotonic() - _tick_start) * 1000, 3)
+            logger.info(
+                "✅ tick 완료 (%ss 후 다음)", self.interval_seconds,
+                extra={"_obs": {
+                    "event": "control_tick_complete",
+                    "log_group": "control",
+                    "payload": {"tick_id": tick_id, "duration_ms": _tick_ms},
+                }},
+            )
             await asyncio.sleep(self.interval_seconds)
