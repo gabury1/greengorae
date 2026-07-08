@@ -1,0 +1,166 @@
+name: Sync production env
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: sync-production-env
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    name: Sync EC2 server.env
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+
+    steps:
+      - name: Configure SSH
+        env:
+          TEMPIO_EC2_HOST: ${{ secrets.TEMPIO_EC2_HOST }}
+          TEMPIO_EC2_SSH_KEY: ${{ secrets.TEMPIO_EC2_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$TEMPIO_EC2_SSH_KEY" > ~/.ssh/tempio-deploy.pem
+          chmod 600 ~/.ssh/tempio-deploy.pem
+          ssh-keyscan -H "$TEMPIO_EC2_HOST" >> ~/.ssh/known_hosts
+
+      - name: Render server.env and Apple key
+        env:
+          TEMPIO_API_KEY: ${{ secrets.TEMPIO_API_KEY }}
+          TEMPIO_JWT_SECRET_KEY: ${{ secrets.TEMPIO_JWT_SECRET_KEY }}
+          TEMPIO_INVITE_CODE_HASH_SECRET: ${{ secrets.TEMPIO_INVITE_CODE_HASH_SECRET }}
+          TEMPIO_GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.TEMPIO_GOOGLE_OAUTH_CLIENT_ID }}
+          TEMPIO_KAKAO_APP_ID: ${{ secrets.TEMPIO_KAKAO_APP_ID }}
+          TEMPIO_APPLE_IOS_CLIENT_ID: ${{ secrets.TEMPIO_APPLE_IOS_CLIENT_ID }}
+          TEMPIO_APPLE_TEAM_ID: ${{ secrets.TEMPIO_APPLE_TEAM_ID }}
+          TEMPIO_APPLE_KEY_ID: ${{ secrets.TEMPIO_APPLE_KEY_ID }}
+          TEMPIO_APPLE_PRIVATE_KEY_B64: ${{ secrets.TEMPIO_APPLE_PRIVATE_KEY_B64 }}
+          TEMPIO_LOKI_URL: ${{ secrets.TEMPIO_LOKI_URL }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import os
+          from pathlib import Path
+
+          required = [
+              "TEMPIO_API_KEY",
+              "TEMPIO_JWT_SECRET_KEY",
+              "TEMPIO_INVITE_CODE_HASH_SECRET",
+              "TEMPIO_GOOGLE_OAUTH_CLIENT_ID",
+              "TEMPIO_KAKAO_APP_ID",
+              "TEMPIO_APPLE_IOS_CLIENT_ID",
+              "TEMPIO_APPLE_TEAM_ID",
+              "TEMPIO_APPLE_KEY_ID",
+              "TEMPIO_APPLE_PRIVATE_KEY_B64",
+              "TEMPIO_LOKI_URL",
+          ]
+          missing = [key for key in required if not os.environ.get(key, "").strip()]
+          if missing:
+              raise SystemExit("Missing required production secrets: " + ", ".join(missing))
+
+          values = {
+              "TEMPIO_DATABASE_URL": "postgresql+psycopg://tempio:tempio@postgres:5432/tempio",
+              "TEMPIO_API_KEY": os.environ["TEMPIO_API_KEY"],
+              "TEMPIO_JWT_SECRET_KEY": os.environ["TEMPIO_JWT_SECRET_KEY"],
+              "TEMPIO_INVITE_CODE_HASH_SECRET": os.environ["TEMPIO_INVITE_CODE_HASH_SECRET"],
+              "TEMPIO_ENABLE_DEV_AUTH_TOKEN": "false",
+              "TEMPIO_ENABLE_DEV_DASHBOARD_AUTH": "true",
+              "TEMPIO_DASHBOARD_COMMAND_ACK_TTL_SECONDS": "30",
+              "TEMPIO_DEVICE_OFFLINE_THRESHOLD_SECONDS": "90",
+              "TEMPIO_CONTROL_INTERVAL_SECONDS": "300",
+              "TEMPIO_CONTROLLER_STATE_BACKEND": "postgres",
+              "TEMPIO_GOOGLE_OAUTH_CLIENT_ID": os.environ["TEMPIO_GOOGLE_OAUTH_CLIENT_ID"],
+              "TEMPIO_APPLE_CLIENT_ID": "",
+              "TEMPIO_APPLE_IOS_CLIENT_ID": os.environ["TEMPIO_APPLE_IOS_CLIENT_ID"],
+              "TEMPIO_APPLE_TEAM_ID": os.environ["TEMPIO_APPLE_TEAM_ID"],
+              "TEMPIO_APPLE_KEY_ID": os.environ["TEMPIO_APPLE_KEY_ID"],
+              "TEMPIO_APPLE_PRIVATE_KEY": "",
+              "TEMPIO_APPLE_PRIVATE_KEY_PATH": ".secrets/AuthKey_K9PC4N354A.p8",
+              "TEMPIO_KAKAO_APP_ID": os.environ["TEMPIO_KAKAO_APP_ID"],
+              "TEMPIO_APP_ENV": "prod",
+              "TEMPIO_LOKI_URL": os.environ["TEMPIO_LOKI_URL"],
+              "TEMPIO_SERVICE_NAME": "tempio-server",
+          }
+          Path("server.env").write_text("".join(f"{key}={value}\n" for key, value in values.items()))
+          Path("apple-private-key.b64").write_text(os.environ["TEMPIO_APPLE_PRIVATE_KEY_B64"])
+          PY
+
+      - name: Upload env to EC2
+        env:
+          TEMPIO_EC2_HOST: ${{ secrets.TEMPIO_EC2_HOST }}
+          TEMPIO_EC2_USER: ${{ secrets.TEMPIO_EC2_USER }}
+          TEMPIO_EC2_REMOTE_DIR: ${{ secrets.TEMPIO_EC2_REMOTE_DIR }}
+        run: |
+          set -euo pipefail
+          : "${TEMPIO_EC2_USER:=ubuntu}"
+          : "${TEMPIO_EC2_REMOTE_DIR:=/home/ubuntu/tempio}"
+          scp -i ~/.ssh/tempio-deploy.pem server.env apple-private-key.b64 \
+            "$TEMPIO_EC2_USER@$TEMPIO_EC2_HOST:$TEMPIO_EC2_REMOTE_DIR/"
+          ssh -i ~/.ssh/tempio-deploy.pem "$TEMPIO_EC2_USER@$TEMPIO_EC2_HOST" \
+            "set -euo pipefail
+             cd '$TEMPIO_EC2_REMOTE_DIR'
+             install -m 700 -d .secrets
+             base64 -d apple-private-key.b64 > .secrets/AuthKey_K9PC4N354A.p8
+             chmod 600 server.env .secrets/AuthKey_K9PC4N354A.p8
+             rm -f apple-private-key.b64"
+
+      - name: Recreate server
+        env:
+          TEMPIO_EC2_HOST: ${{ secrets.TEMPIO_EC2_HOST }}
+          TEMPIO_EC2_USER: ${{ secrets.TEMPIO_EC2_USER }}
+          TEMPIO_EC2_REMOTE_DIR: ${{ secrets.TEMPIO_EC2_REMOTE_DIR }}
+        run: |
+          set -euo pipefail
+          : "${TEMPIO_EC2_USER:=ubuntu}"
+          : "${TEMPIO_EC2_REMOTE_DIR:=/home/ubuntu/tempio}"
+          ssh -i ~/.ssh/tempio-deploy.pem "$TEMPIO_EC2_USER@$TEMPIO_EC2_HOST" \
+            "cd '$TEMPIO_EC2_REMOTE_DIR' && docker compose -f compose.prod.yaml up -d --no-deps --force-recreate server"
+
+      - name: Verify production env
+        env:
+          TEMPIO_EC2_HOST: ${{ secrets.TEMPIO_EC2_HOST }}
+          TEMPIO_EC2_USER: ${{ secrets.TEMPIO_EC2_USER }}
+        run: |
+          set -euo pipefail
+          : "${TEMPIO_EC2_USER:=ubuntu}"
+          ssh -i ~/.ssh/tempio-deploy.pem "$TEMPIO_EC2_USER@$TEMPIO_EC2_HOST" 'sh -s' <<'SH'
+          set -eu
+          missing=0
+          for key in \
+            TEMPIO_API_KEY \
+            TEMPIO_JWT_SECRET_KEY \
+            TEMPIO_INVITE_CODE_HASH_SECRET \
+            TEMPIO_GOOGLE_OAUTH_CLIENT_ID \
+            TEMPIO_KAKAO_APP_ID \
+            TEMPIO_APPLE_IOS_CLIENT_ID \
+            TEMPIO_APPLE_TEAM_ID \
+            TEMPIO_APPLE_KEY_ID \
+            TEMPIO_APPLE_PRIVATE_KEY_PATH \
+            TEMPIO_LOKI_URL
+          do
+            value=$(docker exec tempio-server printenv "$key" 2>/dev/null || true)
+            if [ -n "$value" ]; then
+              echo "$key=SET"
+            else
+              echo "$key=EMPTY"
+              missing=1
+            fi
+          done
+          if docker exec tempio-server sh -lc '[ -f /app/.secrets/AuthKey_K9PC4N354A.p8 ]'; then
+            echo "APPLE_KEY_FILE=SET"
+          else
+            echo "APPLE_KEY_FILE=MISSING"
+            missing=1
+          fi
+          exit "$missing"
+          SH
+
+      - name: Smoke API
+        run: |
+          set -euo pipefail
+          curl -fsS https://api.greengorae.com/openapi.json >/dev/null
