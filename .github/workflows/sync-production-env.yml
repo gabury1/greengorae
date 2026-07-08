@@ -163,4 +163,5 @@ jobs:
       - name: Smoke API
         run: |
           set -euo pipefail
-          curl -fsS https://api.greengorae.com/openapi.json >/dev/null
+          curl --retry 12 --retry-delay 5 --retry-all-errors -fsS \
+            https://api.greengorae.com/openapi.json >/dev/null
