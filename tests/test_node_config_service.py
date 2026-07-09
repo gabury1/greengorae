@@ -14,6 +14,31 @@ class TestNodeConfigService:
         assert result.target == "AA:BB:CC:DD:EE:01"
         assert "protocol" in result.payload
         assert result.payload["protocol"] == "TCL112AC"
+        assert result.payload["decode_type"] == 57
+
+    @pytest.mark.parametrize(
+        "protocol, decode_type",
+        [
+            ("TCL112AC", 57),
+            ("SAMSUNG_AC", 46),
+            ("LG", 10),
+            ("LG2", 51),
+            ("DAIKIN", 16),
+            ("COOLIX", 15),
+            ("HAIER_AC", 38),
+            ("MITSUBISHI_AC", 20),
+            ("GREE", 24),
+        ],
+    )
+    def test_build_set_protocol_decode_type(
+        self, node_config_service: NodeConfigService, protocol: str, decode_type: int
+    ):
+        """payload에 허브 펌웨어가 소비하는 IRremoteESP8266 decode_type 숫자가 포함된다."""
+        result = node_config_service.build_set_protocol("AA:BB:CC:DD:EE:01", protocol)
+
+        assert result.payload["protocol"] == protocol
+        assert result.payload["decode_type"] == decode_type
+        assert isinstance(result.payload["decode_type"], int)
 
     def test_build_set_protocol_unsupported(self, node_config_service: NodeConfigService):
         """지원되지 않는 프로토콜이면 UNSUPPORTED_PROTOCOL 에러."""
