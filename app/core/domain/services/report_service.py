@@ -39,8 +39,10 @@ class ReportService:
             _reading["humidity_pct"] = report.humidity
         if report.ble_rssi is not None:
             _reading["rssi"] = report.ble_rssi
+        # 온도 유무로 이벤트명 분기: IR 생존신호는 센서리딩이 아니라 노드 상태라 의미 분리.
+        _event = "sensor_reading" if report.temperature is not None else "node_status"
         logger.info("센서 수신", extra={"_obs": {
-            "event": "sensor_reading", "log_group": "telemetry",
+            "event": _event, "log_group": "telemetry",
             "payload": _reading,
         }})
         # 1. 디바이스 자동등록 (MQTT 최초 수신 시 DB에 허브/노드 레코드 생성)
