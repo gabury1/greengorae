@@ -49,12 +49,13 @@ async def lifespan(app: FastAPI):
             }})
             raise RuntimeError("Failed to connect to MQTT broker after 10 attempts")
 
-        # 백그라운드 task 2개 기동: ①MQTT 구독(센서/ACK 수신) ②자동제어 루프
-        #   ★ control_task가 여기서 뜸 = 머지+서버기동 즉시 전매장 제어 시작 (파일럿 게이트 필요 지점)
-        #   ★ 이 task들은 lifespan 컨텍스트에서 생성되므로 request_id contextvar가 None이다
+        # 백그라운드 task 기동: MQTT 구독(센서/ACK 수신)
+        #   ★ 자동제어 스케줄러(control_scheduler)는 비활성 — 전부 수동제어 운영.
+        #     자동제어 코드·테이블은 그대로 두고 tick 기동만 끔. 되살리려면 아래 control_task
+        #     생성 1줄 복원 + done_callback·종료정리에 control_task 재추가(3곳).
+        #   ★ 이 task는 lifespan 컨텍스트에서 생성되므로 request_id contextvar가 None이다
         #     (라우터 핸들러 안에서 create_task하면 request_id가 누출될 수 있음 — 그건 피할 것).
         sub_task = asyncio.create_task(container.subscriber.run())
-        control_task = asyncio.create_task(container.control_scheduler.run())
 
         def _on_task_done(task: asyncio.Task, *, name: str) -> None:
             # 관측 전용: 취소가 아닌 조기 종료(정상/예외)면 시스템 크리티컬로 기록.
@@ -78,20 +79,16 @@ async def lifespan(app: FastAPI):
                 }})
 
         sub_task.add_done_callback(lambda t: _on_task_done(t, name="subscriber"))
-        control_task.add_done_callback(lambda t: _on_task_done(t, name="control_scheduler"))
-        logger.info("🚀 control task 기동 — 자동제어 스케줄러 시작")
         logger.info("MQTT connected: %s:%d", settings.mqtt_broker_host, settings.mqtt_broker_port)
         try:
             yield                                     # ← 여기서 앱이 실제 요청 처리 (운영 구간)
         finally:
             # --- 종료 정리 ---
-            control_task.cancel()                     # 자동제어 루프 중단 요청
             sub_task.cancel()                         # 구독 task 중단 요청
-            for task in (control_task, sub_task):
-                try:
-                    await task                        # 취소 완료 대기
-                except asyncio.CancelledError:
-                    pass                              # 정상 취소 — 무시
+            try:
+                await sub_task                        # 취소 완료 대기
+            except asyncio.CancelledError:
+                pass                                  # 정상 취소 — 무시
             await container.publisher.disconnect()    # MQTT 연결 닫기
     finally:
         logging_handle.stop()                         # Loki 큐 flush 후 listener 정지 + 세션 close(graceful)
