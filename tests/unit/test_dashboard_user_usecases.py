@@ -59,6 +59,7 @@ def user(*, member_id=MEMBER_ID, is_platform_admin=True) -> DashboardUser:
         email="owner@example.com",
         name="Owner",
         phone=None,
+        oauth_provider="google",
         is_platform_admin=is_platform_admin,
         status="active",
         withdrawn_at=None,

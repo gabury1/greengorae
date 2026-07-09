@@ -45,7 +45,7 @@ class PostgresDashboardUserRepository:
             rows = conn.execute(
                 text(
                     f"""
-                    select m.id, m.email, m.name, m.phone, m.is_platform_admin,
+                    select m.id, m.email, m.name, m.phone, m.oauth_provider, m.oauth_subject, m.is_platform_admin,
                            m.status, m.withdrawn_at, m.created_at, m.updated_at
                     from members m
                     {where}
@@ -369,7 +369,7 @@ class PostgresDashboardUserRepository:
         row = conn.execute(
             text(
                 """
-                select id, email, name, phone, is_platform_admin, status,
+                select id, email, name, phone, oauth_provider, oauth_subject, is_platform_admin, status,
                        withdrawn_at, created_at, updated_at
                 from members
                 where id = :member_id
@@ -387,6 +387,7 @@ class PostgresDashboardUserRepository:
             email=row["email"],
             name=row["name"],
             phone=row["phone"],
+            oauth_provider=self._public_oauth_provider(row),
             is_platform_admin=bool(row["is_platform_admin"]),
             status=row["status"],
             withdrawn_at=row["withdrawn_at"],
@@ -397,6 +398,13 @@ class PostgresDashboardUserRepository:
 
     def _user_from_row_with_conn(self, conn, row) -> DashboardUser:
         return self._user_from_row(row, self._fetch_memberships(conn, row["id"]))
+
+    @staticmethod
+    def _public_oauth_provider(row) -> str | None:
+        oauth_subject = row["oauth_subject"]
+        if isinstance(oauth_subject, str) and oauth_subject.startswith("pending:"):
+            return None
+        return row["oauth_provider"]
 
     def _fetch_memberships(self, conn, member_id: UUID) -> list[DashboardUserMembership]:
         rows = conn.execute(

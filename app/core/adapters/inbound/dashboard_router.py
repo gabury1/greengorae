@@ -176,6 +176,7 @@ def _user_response(user: DashboardUser) -> DashboardUserResponse:
         email=user.email,
         name=user.name,
         phone=user.phone,
+        oauth_provider=user.oauth_provider,
         is_platform_admin=user.is_platform_admin,
         status=user.status,
         withdrawn_at=user.withdrawn_at,

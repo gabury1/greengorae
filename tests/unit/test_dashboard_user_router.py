@@ -55,6 +55,7 @@ def _user(*, member_id=MEMBER_ID, status="active"):
         email="owner@example.com",
         name="Owner",
         phone="010-0000-0000",
+        oauth_provider="kakao",
         is_platform_admin=True,
         status=status,
         withdrawn_at=None,
@@ -173,6 +174,7 @@ def test_list_users_returns_success_envelope_and_passes_filters():
     body = response.json()
     assert body["status"] == 200
     assert body["data"]["total"] == 1
+    assert body["data"]["items"][0]["oauth_provider"] == "kakao"
     assert body["data"]["items"][0]["memberships"][0]["store_id"] == str(STORE_ID)
     assert lister.calls == [
         {"query": "owner", "status": "active", "store_id": STORE_ID, "limit": 25}

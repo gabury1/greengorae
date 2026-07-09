@@ -28,6 +28,7 @@ class DashboardUser:
     email: str | None
     name: str
     phone: str | None
+    oauth_provider: str | None
     is_platform_admin: bool
     status: DashboardMemberStatus
     withdrawn_at: datetime | None

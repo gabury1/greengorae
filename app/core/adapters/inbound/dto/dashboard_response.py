@@ -79,6 +79,7 @@ class DashboardUserResponse(BaseModel):
     email: Optional[str] = None
     name: str
     phone: Optional[str] = None
+    oauth_provider: Optional[str] = None
     is_platform_admin: bool
     status: str
     withdrawn_at: Optional[datetime] = None

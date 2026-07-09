@@ -435,6 +435,7 @@ def test_dashboard_created_pending_member_is_claimed_by_verified_mobile_oauth(db
         },
     )
     assert create_res.status_code == 201, create_res.text
+    assert create_res.json()["data"]["oauth_provider"] is None
     member_id = UUID(create_res.json()["data"]["id"])
 
     auth_repo = PostgresAuthRepository(DB_URL, invite_code_hash_secret="secret")
@@ -455,6 +456,9 @@ def test_dashboard_created_pending_member_is_claimed_by_verified_mobile_oauth(db
     assert context.member.id == member_id
     assert context.member.oauth_provider == "kakao"
     assert context.membership.store_id == STORE_ID
+    detail_res = client.get(f"/api/v1/dashboard/users/{member_id}")
+    assert detail_res.status_code == 200, detail_res.text
+    assert detail_res.json()["data"]["oauth_provider"] == "kakao"
     with engine.connect() as conn:
         count = conn.execute(
             text("select count(*) from members where lower(email) = :email"),
