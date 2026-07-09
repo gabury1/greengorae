@@ -119,8 +119,13 @@ jobs:
           set -euo pipefail
           : "${TEMPIO_EC2_USER:=ubuntu}"
           : "${TEMPIO_EC2_REMOTE_DIR:=/home/ubuntu/tempio}"
+          # env만 바꿔 server를 재기동한다. 이미지는 CI가 배포한 sha(.deployed_tag)로 고정하고
+          # ECR에서 pull해 재생성한다 — stale 로컬 이미지(:latest)로 흐르는 드리프트를 막는다.
           ssh -i ~/.ssh/tempio-deploy.pem "$TEMPIO_EC2_USER@$TEMPIO_EC2_HOST" \
-            "cd '$TEMPIO_EC2_REMOTE_DIR' && docker compose -f compose.prod.yaml up -d --no-deps --force-recreate server"
+            "cd '$TEMPIO_EC2_REMOTE_DIR' \
+             && export TEMPIO_IMAGE_TAG=\"\$(cat .deployed_tag 2>/dev/null || echo latest)\" \
+             && docker compose -f compose.prod.yaml pull server \
+             && docker compose -f compose.prod.yaml up -d --no-deps --force-recreate server"
 
       - name: Verify production env
         env:
