@@ -53,7 +53,7 @@ Bearer token은 이번 P0에서 dashboard admin에게 발급하는 기능이 아
   - `be/migrations/versions/20260606_0001_mvp_schema.py:150-165`
 - `memberships`에는 다음 제약이 있다.
   - `(member_id, store_id)` unique: `be/migrations/versions/20260606_0001_mvp_schema.py:162`
-  - active owner는 store당 여러 명 가능: 초기 unique index는 `be/migrations/versions/20260709_0001_allow_multiple_store_owners.py`에서 제거
+  - active owner는 store당 여러 명 가능: 초기 unique index는 `be/migrations/versions/20260709_0002_allow_multiple_store_owners.py`에서 제거
   - active member는 한 store만: `be/migrations/versions/20260606_0001_mvp_schema.py:173-179`
 - `DashboardErrorCode`에는 user/membership 전용 error code가 아직 없다.
   - `be/app/common/error/errorcode/dashboard_error_code.py:6-37`

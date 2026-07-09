@@ -260,7 +260,7 @@ Constraints:
 - 하나의 member는 같은 store에 active/archived 여부와 관계없이 membership을 1개만 가질 수 있다.
 - `unique(member_id, store_id)`를 둔다.
 - 하나의 store에는 active owner membership이 여러 개 존재할 수 있다.
-- 과거 PostgreSQL partial unique `unique(store_id) where store_role = 'owner' and status = 'active'`는 `20260709_0001`에서 제거한다.
+- 과거 PostgreSQL partial unique `unique(store_id) where store_role = 'owner' and status = 'active'`는 `20260709_0002`에서 제거한다.
 - `is_billing_manager`는 두지 않는다. active owner들은 매장 최종 책임자 권한을 공유한다.
 
 ### store_invitations
