@@ -321,6 +321,61 @@ def test_mobile_home_zones_share_store_automation_status_when_paused():
     assert result["zones"][0]["automation_status"] == "paused"
 
 
+@pytest.mark.parametrize(
+    ("age", "expected_temperature", "expected_comfort"),
+    [
+        (timedelta(minutes=9), 25.5, "comfortable"),
+        (timedelta(minutes=10), None, "unknown"),
+        (timedelta(minutes=25), None, "unknown"),
+    ],
+)
+def test_mobile_home_zone_hides_stale_reading(age, expected_temperature, expected_comfort):
+    """마지막 수신이 10분 이상 지난 zone은 끊긴 것으로 보고 온도/습도를 null로 보낸다.
+    과거 리딩이 현재 온도처럼 위장되지 않게 한다. last_sensor_seen_at은 그대로 노출."""
+    seen_at = NOW - age
+    usecase = make_usecase(snapshot(), [zone(latest_sensor_seen_at=seen_at)])
+
+    result = usecase.execute(current_session())
+
+    zone_payload = result["zones"][0]
+    assert zone_payload["temperature_c"] == expected_temperature
+    assert zone_payload["humidity_percent"] == (47.0 if expected_temperature else None)
+    assert zone_payload["comfort_status"] == expected_comfort
+    assert zone_payload["last_sensor_seen_at"] == seen_at.isoformat()
+
+
+def test_mobile_home_headline_ignores_stale_zone_readings():
+    """헤드라인(sensor_status)도 같은 10분 컷 — 전 zone이 stale이면 null, comfort unknown."""
+    usecase = make_usecase(
+        snapshot(),
+        [zone(latest_sensor_seen_at=NOW - timedelta(minutes=30))],
+    )
+
+    result = usecase.execute(current_session())
+
+    assert result["sensor_status"]["temperature_c"] is None
+    assert result["sensor_status"]["humidity_percent"] is None
+    assert result["comfort"]["status"] == "unknown"
+
+
+def test_mobile_home_headline_uses_freshest_non_stale_zone():
+    """stale zone과 fresh zone이 섞이면 헤드라인은 fresh zone에서만 뽑는다."""
+    stale = zone(
+        aircon_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a71",
+        aircon_name="끊긴 에어컨",
+        latest_temperature_c=21.3,
+        latest_humidity_percent=40.0,
+        latest_sensor_seen_at=NOW - timedelta(minutes=40),
+    )
+    fresh = zone(latest_temperature_c=25.5, latest_sensor_seen_at=NOW - timedelta(minutes=2))
+    usecase = make_usecase(snapshot(), [stale, fresh])
+
+    result = usecase.execute(current_session())
+
+    assert result["sensor_status"]["temperature_c"] == 25.5
+    assert result["sensor_status"]["humidity_percent"] == 47.0
+
+
 def test_mobile_home_returns_empty_zones_for_store_without_aircons():
     """에어컨 0개(ONBOARDING) 매장 — zones는 빈 배열, 에러 없이."""
     usecase = make_usecase(snapshot(ac_count=0), [])

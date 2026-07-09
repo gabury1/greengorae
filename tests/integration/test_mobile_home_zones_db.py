@@ -238,3 +238,22 @@ def test_mobile_home_zone_uses_latest_reading_across_duplicate_nodes(engine):
 
     zone_1 = next(z for z in data["zones"] if z["id"] == str(AIRCON_1_ID))
     assert zone_1["temperature_c"] == 26.5
+
+
+def test_mobile_home_zone_hides_stale_reading(engine):
+    """마지막 수신이 10분 이상 지난 zone은 온도/습도 null(`--`) + comfort 'unknown'.
+
+    끊긴 에어컨의 과거 리딩이 현재 온도로 위장되는 것을 막는다. 전 zone이 stale이면
+    헤드라인(sensor_status)도 null. last_sensor_seen_at은 사실이므로 그대로 노출.
+    """
+    _insert_reading(engine, NODE_1_ID, temperature=21.3, minutes_ago=30)
+
+    data = _build_client().get("/api/v1/mobile/home").json()["data"]
+
+    zone_1 = next(z for z in data["zones"] if z["id"] == str(AIRCON_1_ID))
+    assert zone_1["temperature_c"] is None
+    assert zone_1["humidity_percent"] is None
+    assert zone_1["comfort_status"] == "unknown"
+    assert zone_1["last_sensor_seen_at"] is not None
+    assert data["sensor_status"]["temperature_c"] is None
+    assert data["comfort"]["status"] == "unknown"

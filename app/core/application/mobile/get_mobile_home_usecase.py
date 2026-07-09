@@ -1,10 +1,15 @@
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from app.common.error import AppException, MobileErrorCode
 from app.core.application.auth.current_session import CurrentSession
 from app.core.domain.models import MobileHomeSnapshot, MobileHomeZoneSnapshot
 from app.core.ports.repository import SensorRepository
+
+
+# 마지막 수신이 이보다 오래된 zone 리딩은 끊긴 것으로 보고 온도/습도를 숨긴다(null).
+# freshness 배너(5분 delayed / 15분 stale)는 매장 대표 신호로 별도 유지.
+ZONE_READING_STALE_AFTER = timedelta(minutes=10)
 
 
 class GetMobileHomeUsecase:
@@ -18,11 +23,11 @@ class GetMobileHomeUsecase:
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND)
 
         zone_snapshots = self.repo.list_mobile_home_zone_snapshots(session.store_id)
+        server_time = self.clock()
         # TG-193: 헤드라인 온도/습도는 화면의 zone 타일과 항상 일치하도록
         # 에어컨-페어링 경로(zones)의 최신값에서 뽑는다. hub-path(미페어 센서 포함)
         # 스냅샷은 freshness/last_seen("센서가 살아있나") 신호로만 계속 쓴다.
-        rep_temperature_c, rep_humidity_percent = self._representative_reading(zone_snapshots)
-        server_time = self.clock()
+        rep_temperature_c, rep_humidity_percent = self._representative_reading(zone_snapshots, server_time)
         automation = self._automation(snapshot)
         freshness = self._freshness(snapshot, server_time)
         comfort = self._comfort(rep_temperature_c, snapshot)
@@ -41,7 +46,7 @@ class GetMobileHomeUsecase:
             "freshness": freshness,
             "savings_estimate": self._savings_estimate(snapshot),
             "quick_alert": quick_alert,
-            "zones": self._zones(zone_snapshots, snapshot, automation["status"]),
+            "zones": self._zones(zone_snapshots, snapshot, automation["status"], server_time),
             "server_time": server_time.isoformat(),
         }
 
@@ -92,23 +97,31 @@ class GetMobileHomeUsecase:
         }
 
     def _representative_reading(
-        self, zone_snapshots: list[MobileHomeZoneSnapshot]
+        self, zone_snapshots: list[MobileHomeZoneSnapshot], server_time: datetime
     ) -> tuple[float | None, float | None]:
         """헤드라인 대표 온도/습도 = 가장 최근 수신된 zone(에어컨-페어링)의 값.
 
         hub-path 미페어 센서가 헤드라인을 끌고 가서 zone 타일과 어긋나는 것을 막는다.
+        stale(10분 컷) zone은 타일과 동일하게 제외 — 타일이 `--`인데 헤드라인만
+        과거 온도를 보여주는 모순을 막는다.
         리딩 있는 zone이 없으면 (None, None) — hub-path로 폴백하지 않는다(TG-193 결정).
         `sensor_readings.temperature`는 NOT NULL이라 last_sensor_seen_at 이 있으면 온도도 있다.
         """
         freshest: MobileHomeZoneSnapshot | None = None
         for zone in zone_snapshots:
-            if zone.latest_sensor_seen_at is None:
+            if self._reading_is_stale(zone.latest_sensor_seen_at, server_time):
                 continue
             if freshest is None or zone.latest_sensor_seen_at > freshest.latest_sensor_seen_at:
                 freshest = zone
         if freshest is None:
             return None, None
         return freshest.latest_temperature_c, freshest.latest_humidity_percent
+
+    def _reading_is_stale(self, seen_at: datetime | None, server_time: datetime) -> bool:
+        """리딩 없음 또는 마지막 수신이 컷(10분) 이상 지난 경우 stale."""
+        if seen_at is None:
+            return True
+        return server_time - seen_at >= ZONE_READING_STALE_AFTER
 
     def _comfort(self, temperature: float | None, snapshot: MobileHomeSnapshot) -> dict:
         status = self._comfort_status(temperature, snapshot)
@@ -135,6 +148,7 @@ class GetMobileHomeUsecase:
         zone_snapshots: list[MobileHomeZoneSnapshot],
         snapshot: MobileHomeSnapshot,
         automation_status: str,
+        server_time: datetime,
     ) -> list[dict]:
         """TG-193: 에어컨(zone)별 상태 배열.
 
@@ -143,20 +157,26 @@ class GetMobileHomeUsecase:
           (zone별 정책 미지원). zone 온도 없으면 'unknown'.
         - automation_status는 매장 대표 값을 모든 zone이 공유 (zone별 자동제어 상태 미지원).
         - co2_ppm은 v1 센서 미지원 — 항상 None.
+        - stale(10분 컷) zone은 온도/습도를 null로 보내 과거 리딩이 현재처럼 위장되지
+          않게 한다. last_sensor_seen_at은 그대로 노출(마지막 수신 시각은 사실이므로).
         """
-        return [
-            {
-                "id": zone.aircon_id,
-                "name": zone.aircon_name,
-                "temperature_c": zone.latest_temperature_c,
-                "humidity_percent": zone.latest_humidity_percent,
-                "co2_ppm": None,
-                "comfort_status": self._comfort_status(zone.latest_temperature_c, snapshot),
-                "automation_status": automation_status,
-                "last_sensor_seen_at": self._iso_or_none(zone.latest_sensor_seen_at),
-            }
-            for zone in zone_snapshots
-        ]
+        payloads = []
+        for zone in zone_snapshots:
+            stale = self._reading_is_stale(zone.latest_sensor_seen_at, server_time)
+            temperature_c = None if stale else zone.latest_temperature_c
+            payloads.append(
+                {
+                    "id": zone.aircon_id,
+                    "name": zone.aircon_name,
+                    "temperature_c": temperature_c,
+                    "humidity_percent": None if stale else zone.latest_humidity_percent,
+                    "co2_ppm": None,
+                    "comfort_status": self._comfort_status(temperature_c, snapshot),
+                    "automation_status": automation_status,
+                    "last_sensor_seen_at": self._iso_or_none(zone.latest_sensor_seen_at),
+                }
+            )
+        return payloads
 
     def _quick_alert(
         self,

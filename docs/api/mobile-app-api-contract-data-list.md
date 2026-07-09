@@ -285,9 +285,28 @@ Response data:
     "is_metered": false
   },
   "quick_alert": null,
+  "zones": [
+    {
+      "id": "uuid",
+      "name": "1층 홀",
+      "temperature_c": 25.0,
+      "humidity_percent": 47.0,
+      "co2_ppm": null,
+      "comfort_status": "comfortable",
+      "automation_status": "running",
+      "last_sensor_seen_at": "2026-06-02T20:10:00+09:00"
+    }
+  ],
   "server_time": "2026-06-02T20:15:00+09:00"
 }
 ```
+
+Zones (TG-193):
+
+- 매장 ACTIVE 에어컨별 최신 센서 스냅샷 배열. zone 귀속은 `nodes.aircon_id` 페어링(SENSOR_NODE) 기준.
+- **stale 컷: 마지막 수신(`last_sensor_seen_at`)이 10분 이상 지난 zone은 `temperature_c`/`humidity_percent`를 null로 반환한다.** 끊긴 에어컨의 과거 리딩을 현재 값처럼 위장하지 않는다(앱은 null을 `--`로 표시). null이면 `comfort_status`는 `unknown`. `last_sensor_seen_at`은 사실이므로 stale이어도 그대로 반환한다.
+- `sensor_status`(헤드라인 대표 온도/습도)는 stale이 아닌 zone 중 가장 최근 수신 zone의 값 — zone 타일과 항상 일치. 전 zone이 stale/리딩 없음이면 null.
+- `comfort_status`는 매장 대표 정책(target range) 기준, `automation_status`는 매장 대표 값 공유(v1). `co2_ppm`은 v1 미지원으로 항상 null.
 
 Data source:
 
@@ -439,7 +458,11 @@ MVP recent events는 `comfort_feedback`, `device_commands`를 user-facing projec
 
 Settings 탭 렌더링에 필요한 목표 온도 범위, 영업시간, 휴무일을 반환한다.
 
-`temperature_range`는 활성 store-level `control_policies`(aircon_id NULL, status ACTIVE)의 `min_target_temp`/`max_target_temp`에서 온다. 활성 정책이 없는 매장은 `temperature_range: null`로 명시하고(키는 유지) 영업시간만 서빙한다. store row 자체가 없을 때만 `MOBILE_SETTINGS_NOT_FOUND`.
+Settings endpoint는 설정 준비/수정을 위해 일반 mobile session gate와 분리한다. access token, active member, active membership은 검증하지만 `stores.status`는 `ACTIVE/ONBOARDING/INACTIVE/ARCHIVED` 모두 허용한다.
+
+`temperature_range`는 활성 store-level `control_policies`(aircon_id NULL, status ACTIVE)의 `min_target_temp`/`max_target_temp`에서 온다. 정상 신규 매장은 dashboard store 생성 시 기본 정책(24~26°C, default 25°C)이 함께 생성된다. 활성 정책이 없는 레거시/불완전 매장은 `temperature_range: null`로 명시하고(키는 유지) 영업시간만 서빙한다. store row 자체가 없을 때만 `MOBILE_SETTINGS_NOT_FOUND`.
+
+`business_hours`도 같은 패턴이다. `stores.business_hours`가 아직 저장된 적 없는 매장(레거시/신규)은 `business_hours: null`로 명시한다(키는 유지). 빈 weekly(전 요일 `null`)로 위장하지 않는다 — 전 요일 `null` weekly는 사장님이 명시적으로 저장한 "전 요일 휴무"만 의미한다. 앱은 `business_hours: null`을 미설정으로 해석해 최초 입력 흐름을 보여준다.
 
 Response data:
 
@@ -469,7 +492,7 @@ Data source:
 
 #### PUT `/api/v1/mobile/settings/temperature-range`
 
-목표 온도 범위를 활성 store-level `control_policies`에 저장한다. `default_target_temp`는 새 범위 안으로 클램프(`greatest(min, least(default, max))`)해 `CHECK(min<=default<=max)`를 유지한다.
+목표 온도 범위를 활성 store-level `control_policies`에 저장한다. 이 endpoint는 update-only이며, 활성 store-level 정책이 없으면 새로 만들지 않는다. `default_target_temp`는 새 범위 안으로 클램프(`greatest(min, least(default, max))`)해 `CHECK(min<=default<=max)`를 유지한다.
 
 > Note: 현재 자동제어(Phase 1A)는 `ControlMappingConfig`의 고정 setpoint를 쓰며 아직 `control_policies`를 읽지 않는다. 이 값은 저장되고 GET에 반영되지만, 실제 자동제어 반영은 Phase 2(제어기 정책 연동) 이후다.
 
@@ -479,7 +502,7 @@ Request:
 { "min_c": 24.0, "max_c": 27.0 }
 ```
 
-검증: `18.0 <= min_c <= max_c <= 30.0` 클라이언트 UI 클램프 / 백엔드는 `16.0 <= min_c`, `max_c <= 30.0` + `min_c <= max_c` + 비유한 값 거부(`INVALID_MOBILE_TEMPERATURE_RANGE`). 활성 정책 없으면 `MOBILE_SETTINGS_NOT_FOUND`.
+검증: `18.0 <= min_c <= max_c <= 30.0` 클라이언트 UI 클램프 / 백엔드는 `16.0 <= min_c`, `max_c <= 30.0` + `min_c <= max_c` + 비유한 값 거부(`INVALID_MOBILE_TEMPERATURE_RANGE`). store row 또는 활성 store-level 정책이 없으면 `MOBILE_SETTINGS_NOT_FOUND`.
 
 Response data:
 
@@ -517,6 +540,8 @@ Request:
 
 Validation:
 
+- store row가 있으면 `stores.status`와 무관하게 저장 가능하다. store row가 없으면 `MOBILE_SETTINGS_NOT_FOUND`.
+- access token, active member, active membership은 필요하지만, `stores.status`는 저장 가능 여부를 제한하지 않는다.
 - 7개 요일이 모두 포함되어야 한다.
 - 휴무일은 `null`이다. `{ "open": null, "close": null }` 입력은 저장 시 `null`로 normalize한다.
 - 영업일은 `open`, `close`가 모두 있어야 한다.
