@@ -3,7 +3,9 @@
 BE5: 매장별 최신 sensor_reading을 latest_metric으로 채운다.
      리딩 소속 판정은 '매장 소속 허브의 노드' 경로 — nodes.aircon_id는 nullable이라
      (페어링 전 노드도 리포트함) aircon 경로로는 누락이 생긴다.
-BE7: ONLINE이어도 last_seen_at이 임계(기본 90초)보다 오래되면 online 카운트에서 제외.
+BE7: ONLINE이어도 last_seen_at이 임계보다 오래되면 online 카운트에서 제외.
+     임계는 장비별 — 노드: 센서 리포트 주기 기준(기본 90초),
+     허브: heartbeat(hub_status) 주기 기준(기본 900초).
 
 로컬 Postgres(compose)가 떠 있을 때만 실행, 없으면 skip.
 """
@@ -161,11 +163,11 @@ def test_store_detail_latest_metric_is_null_without_readings(engine):
 
 
 def test_store_summaries_exclude_stale_hub_from_online_count(engine):
-    """BE7: ONLINE 상태라도 last_seen이 임계(90초)보다 오래되면 online 카운트 제외."""
+    """BE7: ONLINE 상태라도 last_seen이 허브 임계(heartbeat 기준 900초)보다 오래되면 online 카운트 제외."""
     repo = PostgresRepository(DB_URL)
     with engine.begin() as conn:
         conn.execute(
-            text("update hubs set last_seen_at = now() - interval '2 minutes' where id = :id"),
+            text("update hubs set last_seen_at = now() - interval '20 minutes' where id = :id"),
             {"id": str(HUB_ID)},
         )
 
@@ -178,6 +180,21 @@ def test_store_summaries_exclude_stale_hub_from_online_count(engine):
 
 def test_store_summaries_count_recently_seen_hub_as_online(engine):
     repo = PostgresRepository(DB_URL)
+
+    summaries = repo.list_dashboard_store_summaries()
+
+    summary = _summary_by_id(summaries, STORE_WITH_READINGS_ID)
+    assert summary.devices.online_hub_count == 1
+
+
+def test_store_summaries_keep_hub_online_within_heartbeat_threshold(engine):
+    """heartbeat 1회 유실(마지막 수신 2분 전) 정도로는 허브 online 카운트에서 빠지지 않는다."""
+    repo = PostgresRepository(DB_URL)
+    with engine.begin() as conn:
+        conn.execute(
+            text("update hubs set last_seen_at = now() - interval '2 minutes' where id = :id"),
+            {"id": str(HUB_ID)},
+        )
 
     summaries = repo.list_dashboard_store_summaries()
 

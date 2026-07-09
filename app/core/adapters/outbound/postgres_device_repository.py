@@ -16,18 +16,28 @@ from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
 
 
 class PostgresDeviceRepository(DeviceRepository):
-    def __init__(self, engine: Engine, offline_threshold_seconds: int = 90):
+    def __init__(
+        self,
+        engine: Engine,
+        offline_threshold_seconds: int = 90,
+        hub_offline_threshold_seconds: int = 900,
+    ):
         self.engine = engine
-        # 오프라인 판정 임계 — 실펌웨어 리포트 주기 30s×3
+        # 노드 오프라인 판정 임계 — 실펌웨어 센서 리포트 주기 30s×3
         self.offline_threshold_seconds = offline_threshold_seconds
+        # 허브 오프라인 판정 임계 — heartbeat(hub_status) 주기 5분×3.
+        # QoS0 heartbeat 1회 유실에 OFFLINE 깜빡임이 없도록 최소 2주기+여유.
+        self.hub_offline_threshold_seconds = hub_offline_threshold_seconds
 
     # ------------------------------------------------------------------ #
     # Helpers                                                              #
     # ------------------------------------------------------------------ #
 
-    def _display_status(self, status: str, last_seen_at, created_at) -> str:
+    def _display_status(self, status: str, last_seen_at, created_at, threshold_seconds: int) -> str:
         """lazy 오프라인 표시 — ONLINE인데 last_seen이 임계보다 오래되면 OFFLINE.
 
+        임계는 장비 종류별로 다르다 (호출부 _hub/_node가 각자 주입):
+          노드 = 센서 리포트 주기 기준(기본 90s), 허브 = heartbeat 주기 기준(기본 900s).
         DB status는 건드리지 않는다 (다음 리포트 도착 시 자연 복귀).
         last_seen_at이 null인 갓 등록 장비는 created_at 기준으로 판정한다.
         PROVISIONING(연결 전)·OFFLINE은 그대로 둔다.
@@ -39,7 +49,7 @@ class PostgresDeviceRepository(DeviceRepository):
             return status
         if reference.tzinfo is None:
             reference = reference.replace(tzinfo=timezone.utc)
-        threshold = datetime.now(timezone.utc) - timedelta(seconds=self.offline_threshold_seconds)
+        threshold = datetime.now(timezone.utc) - timedelta(seconds=threshold_seconds)
         if reference < threshold:
             return "OFFLINE"
         return status
@@ -52,7 +62,10 @@ class PostgresDeviceRepository(DeviceRepository):
             mac_address=row["mac_address"],
             firmware_version=row["firmware_version"],
             ip_address=row["ip_address"],
-            status=self._display_status(row["status"], row["last_seen_at"], row["created_at"]),
+            status=self._display_status(
+                row["status"], row["last_seen_at"], row["created_at"],
+                self.hub_offline_threshold_seconds,
+            ),
             node_count=row.get("node_count", 0) or 0,  # 목록·단건·미등록·upsert에서 채워진다
             last_seen_at=row["last_seen_at"],
             created_at=row["created_at"],
@@ -72,7 +85,10 @@ class PostgresDeviceRepository(DeviceRepository):
             install_note=row["install_note"],
             # TG-159: 마이그 전 코드 경로(컬럼 부재)·NULL 방어 → 0.0 폴백
             setpoint_offset=float(row.get("setpoint_offset", 0.0) or 0.0),
-            status=self._display_status(row["status"], row["last_seen_at"], row["created_at"]),
+            status=self._display_status(
+                row["status"], row["last_seen_at"], row["created_at"],
+                self.offline_threshold_seconds,
+            ),
             last_seen_at=row["last_seen_at"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -99,12 +115,17 @@ class PostgresDeviceRepository(DeviceRepository):
     # ------------------------------------------------------------------ #
 
     def upsert_hub(self, mac_address: str, name: str, firmware_version: str) -> Hub:
+        # 주의: ON CONFLICT가 heartbeat/센서 수신마다 status를 무조건
+        # 'ONLINE'으로 리셋한다. 향후 수동 비활성 상태(DISABLED 등)를
+        # 도입하면 이 갱신에 WHERE 가드(예: hubs.status <> 'DISABLED')가
+        # 필요하다 — 안 그러면 5분 주기 heartbeat가 자동 복구시켜
+        # 비활성 처리가 조용히 깨진다.
         with self.engine.begin() as conn:
             row = conn.execute(
                 text(
                     """
-                    INSERT INTO hubs (id, name, mac_address, firmware_version, status, created_at, updated_at)
-                    VALUES (gen_random_uuid(), :name, :mac_address, :firmware_version, 'ONLINE', now(), now())
+                    INSERT INTO hubs (id, name, mac_address, firmware_version, status, last_seen_at, created_at, updated_at)
+                    VALUES (gen_random_uuid(), :name, :mac_address, :firmware_version, 'ONLINE', now(), now(), now())
                     ON CONFLICT (mac_address) DO UPDATE
                         SET last_seen_at = now(),
                             status       = 'ONLINE',
@@ -124,17 +145,20 @@ class PostgresDeviceRepository(DeviceRepository):
     def upsert_node(
         self, hub_id: UUID, mac_address: str, node_type: str, firmware_version: str
     ) -> Node:
+        # 주의: upsert_hub와 동일 — 센서 리포트 수신마다 status를 무조건
+        # 'ONLINE'으로 리셋한다. 수동 비활성 상태 도입 시 WHERE 가드 필요
+        # (안 그러면 다음 리포트가 자동 복구시켜 조용히 깨짐).
         with self.engine.begin() as conn:
             row = conn.execute(
                 text(
                     """
                     INSERT INTO nodes (
                         id, hub_id, mac_address, node_type, firmware_version,
-                        status, created_at, updated_at
+                        status, last_seen_at, created_at, updated_at
                     )
                     VALUES (
                         gen_random_uuid(), :hub_id, :mac_address, :node_type, :firmware_version,
-                        'ONLINE', now(), now()
+                        'ONLINE', now(), now(), now()
                     )
                     ON CONFLICT (mac_address) DO UPDATE
                         SET hub_id           = EXCLUDED.hub_id,

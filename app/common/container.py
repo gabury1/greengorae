@@ -194,6 +194,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         settings.database_url,
         command_ack_ttl_seconds=settings.dashboard_command_ack_ttl_seconds,
         device_offline_threshold_seconds=settings.device_offline_threshold_seconds,
+        hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
     )
     try:
         repo.verify_ready()
@@ -208,6 +209,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     device_repo = PostgresDeviceRepository(
         repo.engine,
         offline_threshold_seconds=settings.device_offline_threshold_seconds,
+        hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
     )
     device_registration = DeviceRegistrationService(device_repo)
     report_service = ReportService(repo=repo, device_registration=device_registration)
@@ -239,6 +241,10 @@ def build_app_container(settings: Settings) -> AppContainer:
 
     subscriber.on_report(report_service.process_report)
     subscriber.on_ack(command_service.process_ack)
+    # 허브 heartbeat(hub_status) → 허브 last_seen_at 갱신.
+    # upsert 재사용: ON CONFLICT는 last_seen/status/updated_at만 갱신하므로
+    # 기존 name·firmware를 덮지 않고, 미등록 허브는 자동 등록되어 안 터진다.
+    subscriber.on_hub_status(device_registration.upsert_hub)
 
     if settings.controller_state_backend == "postgres":
         controller_state_repository: ControllerStateRepository = PostgresControllerStateRepository(

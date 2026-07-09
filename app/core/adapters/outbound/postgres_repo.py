@@ -50,12 +50,15 @@ class PostgresRepository(SensorRepository):
         database_url: str,
         command_ack_ttl_seconds: int = 30,
         device_offline_threshold_seconds: int = 90,
+        hub_offline_threshold_seconds: int = 900,
     ):
         self.engine = create_engine(database_url, pool_pre_ping=True)
         # 수동 제어 명령 ACK 대기 TTL — INSERT 시 expires_at = now() + TTL 기록
         self.command_ack_ttl_seconds = command_ack_ttl_seconds
-        # 허브/노드 오프라인 판정 임계 — 조회 시 표시만 (DB status 불변)
+        # 노드 오프라인 판정 임계 — 센서 리포트 주기 기준, 조회 시 표시만 (DB status 불변)
         self.device_offline_threshold_seconds = device_offline_threshold_seconds
+        # 허브 오프라인 판정 임계 — heartbeat(hub_status) 주기 5분×3 기준
+        self.hub_offline_threshold_seconds = hub_offline_threshold_seconds
 
     def verify_ready(self) -> None:
         with self.engine.connect() as conn:
@@ -362,10 +365,11 @@ class PostgresRepository(SensorRepository):
                         s.region,
                         s.status,
                         -- BE7: ONLINE이라도 last_seen이 임계보다 오래되면 online에서 제외 (표시만)
+                        -- 허브는 heartbeat(5분 주기) 기준 임계, 노드는 센서 리포트 기준 임계
                         count(distinct h.id) filter (
                             where h.status = 'ONLINE'
                               and coalesce(h.last_seen_at, h.created_at)
-                                  >= now() - make_interval(secs => :offline_threshold)
+                                  >= now() - make_interval(secs => :hub_offline_threshold)
                         ) as online_hub_count,
                         count(distinct h.id) as total_hub_count,
                         count(distinct n.id) filter (
@@ -398,7 +402,10 @@ class PostgresRepository(SensorRepository):
                     order by s.created_at desc
                     """
                 ),
-                {"offline_threshold": self.device_offline_threshold_seconds},
+                {
+                    "offline_threshold": self.device_offline_threshold_seconds,
+                    "hub_offline_threshold": self.hub_offline_threshold_seconds,
+                },
             ).mappings().all()
 
         return [
@@ -510,10 +517,11 @@ class PostgresRepository(SensorRepository):
                         id::text as id,
                         name,
                         -- BE7: lazy 오프라인 표시 (DB status 불변)
+                        -- 허브는 heartbeat(5분 주기) 기준 임계로 판정
                         case
                             when status = 'ONLINE'
                                  and coalesce(last_seen_at, created_at)
-                                     < now() - make_interval(secs => :offline_threshold)
+                                     < now() - make_interval(secs => :hub_offline_threshold)
                                 then 'OFFLINE'
                             else status
                         end as status,
@@ -524,7 +532,7 @@ class PostgresRepository(SensorRepository):
                     order by name
                     """
                 ),
-                {"store_id": store_id, "offline_threshold": self.device_offline_threshold_seconds},
+                {"store_id": store_id, "hub_offline_threshold": self.hub_offline_threshold_seconds},
             ).mappings().all()
 
             nodes = conn.execute(

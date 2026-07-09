@@ -1,8 +1,12 @@
 """BE7 — 허브/노드 오프라인 lazy 표시 단위 테스트.
 
-펌웨어는 30초 주기로 리포트한다. DB status가 ONLINE이어도 last_seen_at이
-임계(기본 90초 = 30s×3)보다 오래되면 조회 시 OFFLINE으로 '표시만' 한다
-(DB status 불변 — 다음 리포트 도착 시 자연 복귀).
+DB status가 ONLINE이어도 last_seen_at이 임계보다 오래되면 조회 시
+OFFLINE으로 '표시만' 한다 (DB status 불변 — 다음 리포트 도착 시 자연 복귀).
+
+임계는 장비 종류별로 다르다:
+  - 노드: 센서 리포트 주기 30s×3 = 기본 90초
+  - 허브: heartbeat(hub_status) 주기 5분×3 = 기본 900초
+    (QoS0 heartbeat 1회 유실에 OFFLINE 깜빡임 방지 — 최소 2주기+여유)
 """
 
 from __future__ import annotations
@@ -90,7 +94,8 @@ def _node_row(*, last_seen_at, status="ONLINE"):
 
 
 def test_stale_online_hub_displays_offline():
-    stale = datetime.now(timezone.utc) - timedelta(seconds=120)
+    """허브 임계(기본 900초)를 넘긴 허브는 OFFLINE으로 표시된다."""
+    stale = datetime.now(timezone.utc) - timedelta(seconds=1000)
     repo = PostgresDeviceRepository(FakeEngine([_hub_row(last_seen_at=stale)]), offline_threshold_seconds=90)
 
     hubs = repo.find_hubs_by_store(uuid4())
@@ -107,13 +112,58 @@ def test_fresh_online_hub_stays_online():
     assert hubs[0].status == "ONLINE"
 
 
+def test_hub_within_heartbeat_threshold_stays_online():
+    """heartbeat 1회 유실(마지막 수신 10분 전)로는 허브가 OFFLINE으로 깜빡이지 않는다.
+
+    허브 liveness는 5분 주기 hub_status heartbeat 기준 — 노드 임계(90초)를
+    허브에 그대로 쓰면 heartbeat 사이 구간이 전부 OFFLINE으로 보인다.
+    """
+    stale_for_node_but_fresh_for_hub = datetime.now(timezone.utc) - timedelta(seconds=600)
+    repo = PostgresDeviceRepository(
+        FakeEngine([_hub_row(last_seen_at=stale_for_node_but_fresh_for_hub)]),
+        offline_threshold_seconds=90,
+    )
+
+    hubs = repo.find_hubs_by_store(uuid4())
+
+    assert hubs[0].status == "ONLINE"
+
+
+def test_hub_threshold_is_overridable():
+    """허브 임계는 설정 주입값을 따른다 (하드코딩 금지)."""
+    stale = datetime.now(timezone.utc) - timedelta(seconds=600)
+    repo = PostgresDeviceRepository(
+        FakeEngine([_hub_row(last_seen_at=stale)]),
+        offline_threshold_seconds=90,
+        hub_offline_threshold_seconds=300,
+    )
+
+    hubs = repo.find_hubs_by_store(uuid4())
+
+    assert hubs[0].status == "OFFLINE"
+
+
 def test_stale_online_node_displays_offline():
+    """노드는 여전히 센서 리포트 주기 기준 임계(90초)로 판정된다.
+
+    허브 임계(900초)가 노드까지 끌어올리면 센서 죽음 감지가 15분 늦어진다.
+    """
     stale = datetime.now(timezone.utc) - timedelta(seconds=120)
     repo = PostgresDeviceRepository(FakeEngine([_node_row(last_seen_at=stale)]), offline_threshold_seconds=90)
 
     nodes = repo.find_unassigned_nodes(uuid4())
 
     assert nodes[0].status == "OFFLINE"
+
+
+def test_settings_hub_threshold_default_covers_two_heartbeats():
+    """설정 기본값 검증 — 허브 임계 ≥ heartbeat 2주기+여유(900초), 노드 임계는 90초 유지."""
+    from app.common.config import Settings
+
+    settings = Settings(_env_file=None)
+
+    assert settings.hub_offline_threshold_seconds >= 900
+    assert settings.device_offline_threshold_seconds == 90
 
 
 def test_provisioning_device_is_not_marked_offline():

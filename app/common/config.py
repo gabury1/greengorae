@@ -17,8 +17,12 @@ class Settings(BaseSettings):
     invite_code_hash_secret: str = ""
     # 수동 제어 명령 ACK 대기 TTL — 초과 시 조회에서 EXPIRED로 표시 (DB 불변)
     dashboard_command_ack_ttl_seconds: int = 30
-    # 허브/노드 오프라인 판정 임계 — 실펌웨어 리포트 주기 30s×3 (조회 시 표시만, DB 불변)
+    # 노드 오프라인 판정 임계 — 실펌웨어 센서 리포트 주기 30s×3 (조회 시 표시만, DB 불변)
     device_offline_threshold_seconds: int = 90
+    # 허브 오프라인 판정 임계 — 허브 heartbeat(hub_status) 주기 5분×3 = 900s.
+    # heartbeat는 QoS0라 1회 유실이 정상 범주 — 최소 2주기+여유를 둬야
+    # OFFLINE 깜빡임이 없다. (조회 시 표시만, DB 불변)
+    hub_offline_threshold_seconds: int = 900
     # 자동제어 루프 주기 (초) 및 외기온 폴백 (Phase 2 이전)
     control_interval_seconds: int = 300
     control_ambient_fallback: float = 31.0
