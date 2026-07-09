@@ -1,3 +1,5 @@
+import hashlib
+import logging
 from uuid import uuid4
 
 from app.common.error import AppException, AuthErrorCode
@@ -15,6 +17,13 @@ from app.core.ports.auth_token import (
     TokenIssuer,
     TokenVerifier,
 )
+
+logger = logging.getLogger(__name__)
+
+
+def _token_id_hash(token_id) -> str:
+    """token_id 원문 대신 SHA-256 앞 16자리만 남긴다(감사 상관관계용, 역추적 불가)."""
+    return hashlib.sha256(str(token_id).encode()).hexdigest()[:16]
 
 
 class RefreshTokenUsecase:
@@ -44,6 +53,17 @@ class RefreshTokenUsecase:
         if row is None or row.id != claims.token_id or row.member_id != claims.member_id:
             raise AppException(AuthErrorCode.AUTH_TOKEN_INVALID)
         if row.revoked_at is not None:
+            logger.warning(
+                "폐기된 refresh 토큰 재사용 감지",
+                extra={"_obs": {
+                    "event": "auth_token_reuse",
+                    "log_group": "security",
+                    "payload": {
+                        "member_id": str(claims.member_id),
+                        "token_id_hash": _token_id_hash(claims.token_id),
+                    },
+                }},
+            )
             raise AppException(AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED)
         if row.expires_at <= now:
             raise AppException(AuthErrorCode.AUTH_TOKEN_EXPIRED)

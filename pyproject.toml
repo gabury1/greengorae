@@ -18,6 +18,7 @@ dependencies = [
     "uvicorn>=0.34",
     "uuid6>=2024.7.10",
     "holidays>=0.99",
+    "python-logging-loki>=0.3.1",
 ]
 
 [dependency-groups]
@@ -30,4 +31,4 @@ dev = [
 package = false
 
 [tool.uv.sources]
-greengorae-control = { git = "https://github.com/T-Gates/greengorae-control", tag = "v0.1.0" }
+greengorae-control = { git = "https://github.com/T-Gates/greengorae-control", tag = "v0.5.0" }

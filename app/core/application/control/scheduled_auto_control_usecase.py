@@ -54,7 +54,30 @@ class ScheduledAutoControlUsecase:
                         now=tick_now,
                     )
                     logger.info("🔄 control cycle store=%s -> %s", store_id, result.status)
-                except Exception:
-                    logger.exception("❌ control cycle 실패 store=%s", summary.id)
-        except Exception:
-            logger.exception("❌ control loop 반복 실패")
+                except Exception as exc:
+                    logger.exception(
+                        "❌ control cycle 실패 store=%s", summary.id,
+                        extra={"_obs": {
+                            "event": "control_loop_failed",
+                            "log_group": "control",
+                            "payload": {
+                                "tick_id": tick_now.isoformat(),
+                                "phase": "store_cycle",
+                                "store_id": str(summary.id),
+                                "error_type": type(exc).__name__,
+                            },
+                        }},
+                    )
+        except Exception as exc:
+            logger.exception(
+                "❌ control loop 반복 실패",
+                extra={"_obs": {
+                    "event": "control_loop_failed",
+                    "log_group": "control",
+                    "payload": {
+                        "tick_id": tick_now.isoformat(),
+                        "phase": "list_stores",
+                        "error_type": type(exc).__name__,
+                    },
+                }},
+            )

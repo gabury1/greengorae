@@ -1,0 +1,28 @@
+# Grafana Alerting — contact point 프로비저닝 (UI 클릭 없이 코드로).
+# 크리티컬 알림을 Slack #critical 채널로 보낸다.
+#
+# 🔴 시크릿: bot token 은 평문 금지. Grafana 는 settings 값 안의 ${ENV_VAR} 를
+#    부팅 시 치환한다. token: ${SLACK_BOT_TOKEN} 로 두고, 실제 토큰은
+#    compose grafana 서비스에 주입되는 환경변수 SLACK_BOT_TOKEN 으로 공급.
+#    (observability/.env = gitignore. 커밋되는 파일엔 절대 평문 토큰 없음.)
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: slack-critical            # policies.yaml 가 이 이름으로 라우팅한다.
+    receivers:
+      - uid: slack-critical
+        type: slack
+        settings:
+          # Incoming Webhook 이 아니라 bot token 방식.
+          # token 이 채워지면 Grafana 는 Slack chat.postMessage API 를 쓴다.
+          token: ${SLACK_BOT_TOKEN}
+          # bot token 방식은 채널 ID 로 지정하는 게 안전하다(이름 변경에도 안 깨짐).
+          # 이 채널은 원래 "critical" 이었다가 "9-critical" 로 rename 됨 → #critical 은 channel_not_found.
+          # C0BF8LQEQJZ = 그 채널의 ID.
+          recipient: "C0BF8LQEQJZ"
+          # 메시지 제목/본문 — templates.yaml 의 커스텀 템플릿 사용.
+          title: '{{ template "slack.critical.title" . }}'
+          text: '{{ template "slack.critical.text" . }}'
+        # 정상 복구(resolved) 알림도 보낸다.
+        disableResolveMessage: false

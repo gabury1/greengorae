@@ -11,6 +11,15 @@ from app.core.ports.message_broker import CommandPublisher
 
 logger = logging.getLogger(__name__)
 
+# TG-209 Part B: 명령은 QoS1로 발행한다. 허브는 durable session(clean_session=False)
+# + QoS1 구독이므로, 서버가 QoS1로 내면 허브 offline 중에도 브로커가 durable 큐에
+# 담아 재접속 시 재전달한다. retain은 False 유지 — retained면 신규 구독자마다 마지막
+# 명령이 재실행되는 사고가 난다.
+_COMMAND_QOS = 1
+# QoS1은 PUBACK을 기다린다. 브로커가 죽거나 응답 없으면 무한 대기 위험 → 유한 timeout.
+# 초과 시 aiomqtt가 MqttError를 던지고, 아래 재시도/예외 전파 로직이 흡수한다.
+_PUBLISH_TIMEOUT_S = 10.0
+
 
 class MqttPublisher(CommandPublisher):
 
@@ -37,7 +46,10 @@ class MqttPublisher(CommandPublisher):
             try:
                 await old_client.__aexit__(None, None, None)
             except Exception:  # noqa: BLE001 — 죽은 세션 정리 실패는 무시
-                pass
+                logger.warning("mqtt dead-session cleanup failed", extra={"_obs": {
+                    "event": "mqtt_client_exit_failed", "log_group": "system",
+                    "payload": {"broker_host": self.broker_host},
+                }})
         await self.connect()
 
     async def publish_commands(self, envelope: CommandEnvelope) -> None:
@@ -55,16 +67,53 @@ class MqttPublisher(CommandPublisher):
             try:
                 await self._reconnect()
             except Exception as exc:
-                logger.warning("mqtt reconnect failed (not connected): %s", exc)
+                logger.warning(
+                    "mqtt reconnect failed (not connected): %s", exc,
+                    extra={"_obs": {
+                        "event": "mqtt_publish_failed",
+                        "log_group": "system",
+                        "payload": {
+                            "hub_id": envelope.hub_id,
+                            "topic": topic,
+                            "command_count": len(envelope.commands),
+                            "retry": 0,
+                            "error_type": type(exc).__name__,
+                        },
+                    }},
+                )
                 raise AppException(InfraErrorCode.MQTT_NOT_CONNECTED) from exc
-            await self._client.publish(topic, payload)
+            await self._client.publish(
+                topic, payload, qos=_COMMAND_QOS, timeout=_PUBLISH_TIMEOUT_S
+            )
             return
 
         try:
-            await self._client.publish(topic, payload)
+            await self._client.publish(
+                topic, payload, qos=_COMMAND_QOS, timeout=_PUBLISH_TIMEOUT_S
+            )
         except Exception as exc:
             # 브로커 재시작 등으로 세션이 죽은 경우 — 재연결 후 1회만 재시도.
             # 재연결/재시도 실패는 예외 전파 (기존 FAILED 경로 보존).
             logger.warning("mqtt publish failed, reconnecting and retrying once: %s", exc)
-            await self._reconnect()
-            await self._client.publish(topic, payload)
+            try:
+                await self._reconnect()
+                await self._client.publish(
+                    topic, payload, qos=_COMMAND_QOS, timeout=_PUBLISH_TIMEOUT_S
+                )
+            except Exception as exc2:
+                logger.exception(
+                    "mqtt publish retry exhausted (hub=%s topic=%s)",
+                    envelope.hub_id, topic,
+                    extra={"_obs": {
+                        "event": "mqtt_publish_failed",
+                        "log_group": "control",
+                        "payload": {
+                            "hub_id": envelope.hub_id,
+                            "topic": topic,
+                            "command_count": len(envelope.commands),
+                            "retry": 1,
+                            "error_type": type(exc2).__name__,
+                        },
+                    }},
+                )
+                raise

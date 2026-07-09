@@ -41,9 +41,9 @@ def test_diagonal_only_influences_reproduce_seed_gain_eye():
 
     assert state.prediction_gain.shape == (3, 3)
     np.testing.assert_allclose(state.prediction_gain, cfg.seed_gain * np.eye(3))
-    # 순서·차원 보존
+    # 순서·차원 보존 (TG-170: zone_order=sensor id, aircon-행 순서 → N==M seed_gain*eye 무회귀)
     assert state.aircon_order == [str(a.aircon.id) for a in awns]
-    assert state.zone_order == [str(a.aircon.id) for a in awns]
+    assert state.zone_order == [str(a.sensor_node.id) for a in awns]
 
 
 def test_off_diagonal_influence_lands_in_zone_aircon_cell():

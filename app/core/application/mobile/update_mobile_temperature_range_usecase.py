@@ -1,9 +1,12 @@
+import logging
 import math
 
 from app.common.error import AppException, MobileErrorCode
 from app.core.application.auth.current_session import CurrentSession
 from app.core.domain.models import MobileTemperatureRange
 from app.core.ports.repository import SensorRepository
+
+logger = logging.getLogger(__name__)
 
 
 MIN_SAFE_TARGET_TEMP_C = 16.0
@@ -29,4 +32,17 @@ class UpdateMobileTemperatureRangeUsecase:
         )
         if updated_range is None:
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND)
+        logger.info(
+            "모바일 온도 범위 변경",
+            extra={"_obs": {
+                "event": "mobile_temp_range_updated",
+                "log_group": "audit",
+                "payload": {
+                    "member_id": str(session.member_id),
+                    "store_id": str(session.store_id),
+                    "min_c": request.min_c,
+                    "max_c": request.max_c,
+                },
+            }},
+        )
         return updated_range

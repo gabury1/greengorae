@@ -39,6 +39,22 @@ class ManualControlUsecase:
             payload,
         )
 
+        logger.info(
+            "수동 제어 접수",
+            extra={"_obs": {
+                "event": "manual_control",
+                "log_group": "control",
+                "payload": {
+                    "admin_id": str(admin.member_id),
+                    "store_id": str(store_id),
+                    "aircon_id": str(request.aircon_id),
+                    "control_request_id": str(records.control_request_id),
+                    "power": request.power,
+                    "target_temp_c": request.target_temp_c,
+                },
+            }},
+        )
+
         # MQTT 계층은 MAC 기반 — UUID로 발행하면 허브가 못 받는다
         command = Command(
             target=target.ir_node_mac,

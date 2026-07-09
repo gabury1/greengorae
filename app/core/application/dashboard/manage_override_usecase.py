@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 
 from greengorae_control.domain.types import ControllerPhase
@@ -27,6 +28,8 @@ from app.core.domain.services.store_schedule import (
 from app.core.ports.control_override_repository import ControlOverrideRepository
 from app.core.ports.controller_state_repository import ControllerStateRepository
 from app.core.ports.repository import SensorRepository
+
+logger = logging.getLogger(__name__)
 
 # 축 정의
 _AXIS_A = ["off", "on"]
@@ -115,7 +118,21 @@ class ManageOverrideUsecase:
             status="scheduled",
         )
 
-        return self.override_repo.create_cancelling_axis(override, axis_kinds)
+        created = self.override_repo.create_cancelling_axis(override, axis_kinds)
+        logger.info(
+            "오버라이드 생성",
+            extra={"_obs": {
+                "event": "override_created",
+                "log_group": "audit",
+                "payload": {
+                    "store_id": str(created.store_id),
+                    "override_id": str(created.id),
+                    "kind": created.kind,
+                    "status": created.status,
+                },
+            }},
+        )
+        return created
 
     def list_overrides(
         self,
@@ -138,4 +155,17 @@ class ManageOverrideUsecase:
         result = self.override_repo.cancel(override_id)
         if result is None:
             raise AppException(DashboardErrorCode.OVERRIDE_NOT_FOUND)
+        logger.info(
+            "오버라이드 취소",
+            extra={"_obs": {
+                "event": "override_cancelled",
+                "log_group": "audit",
+                "payload": {
+                    "store_id": str(result.store_id),
+                    "override_id": str(result.id),
+                    "kind": result.kind,
+                    "status": result.status,
+                },
+            }},
+        )
         return result

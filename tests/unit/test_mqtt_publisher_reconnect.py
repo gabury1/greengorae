@@ -30,6 +30,7 @@ class FakeClient:
         self.entered = False
         self.exited = False
         self.published: list[tuple[str, str]] = []
+        self.publish_kwargs: list[dict] = []
 
     async def __aenter__(self):
         if self.enter_error is not None:
@@ -40,10 +41,11 @@ class FakeClient:
     async def __aexit__(self, exc_type, exc, tb):
         self.exited = True
 
-    async def publish(self, topic, payload):
+    async def publish(self, topic, payload, **kwargs):
         if self.publish_errors:
             raise self.publish_errors.pop(0)
         self.published.append((topic, payload))
+        self.publish_kwargs.append(kwargs)
 
 
 class FakeBroker:
@@ -145,3 +147,22 @@ async def test_not_connected_and_reconnect_failure_keeps_503_semantics(broker):
         await publisher.publish_commands(_envelope())
 
     assert exc_info.value.error_code == InfraErrorCode.MQTT_NOT_CONNECTED
+
+
+@pytest.mark.asyncio
+async def test_commands_published_with_qos1_finite_timeout_not_retained(broker):
+    """TG-209 Part B: 명령은 QoS1 + 유한 timeout으로 발행, retain은 하지 않는다.
+
+    허브 durable session이 offline 중에도 브로커 큐에 담아 재전달하려면 서버가
+    QoS1로 내야 한다. retain=True면 신규 구독자마다 마지막 명령이 재실행되므로 금지.
+    """
+    broker.scripts = [{}]
+    publisher = MqttPublisher()
+    await publisher.connect()
+
+    await publisher.publish_commands(_envelope())
+
+    [kwargs] = broker.clients[0].publish_kwargs
+    assert kwargs["qos"] == 1
+    assert kwargs["timeout"] is not None and kwargs["timeout"] > 0
+    assert kwargs.get("retain", False) is False

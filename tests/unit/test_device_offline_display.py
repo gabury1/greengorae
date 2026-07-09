@@ -129,6 +129,29 @@ def test_provisioning_device_is_not_marked_offline():
     assert hubs[0].status == "PROVISIONING"
 
 
+def test_node_maps_setpoint_offset_from_row():
+    """TG-159: nodes.setpoint_offset 컬럼이 Node 도메인 모델로 매핑된다."""
+    fresh = datetime.now(timezone.utc) - timedelta(seconds=10)
+    row = _node_row(last_seen_at=fresh)
+    row["setpoint_offset"] = -1.5
+    repo = PostgresDeviceRepository(FakeEngine([row]), offline_threshold_seconds=90)
+
+    nodes = repo.find_unassigned_nodes(uuid4())
+
+    assert nodes[0].setpoint_offset == -1.5
+
+
+def test_node_defaults_setpoint_offset_when_column_absent():
+    """롤링배포(코드-선-마이그) 안전: 컬럼 없는 row도 0.0으로 매핑(하드에러 금지)."""
+    fresh = datetime.now(timezone.utc) - timedelta(seconds=10)
+    row = _node_row(last_seen_at=fresh)  # setpoint_offset 키 없음
+    repo = PostgresDeviceRepository(FakeEngine([row]), offline_threshold_seconds=90)
+
+    nodes = repo.find_unassigned_nodes(uuid4())
+
+    assert nodes[0].setpoint_offset == 0.0
+
+
 def test_online_hub_without_last_seen_falls_back_to_created_at():
     """last_seen_at이 null인 갓 등록 허브는 created_at 기준으로 판정한다."""
     old_created = datetime.now(timezone.utc) - timedelta(minutes=30)
