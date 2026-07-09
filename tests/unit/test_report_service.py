@@ -142,6 +142,41 @@ def test_seq_anomaly_absent_when_not_reported():
     assert repo.readings[0]["extra"] == {"illuminance_lux": 310.0}
 
 
+def _obs_events(caplog):
+    """caplog 레코드에서 _obs 관측 이벤트명만 뽑는다."""
+    return [rec._obs["event"] for rec in caplog.records if hasattr(rec, "_obs")]
+
+
+def test_sensor_node_report_logs_sensor_reading_event(caplog):
+    """온도 있는 센서노드 리포트는 여전히 sensor_reading 로그로 찍힌다(회귀)."""
+    import logging
+
+    repo = FakeRepo()
+    service = ReportService(repo=repo, device_registration=FakeRegistration(_node(uuid4())))
+
+    with caplog.at_level(logging.INFO):
+        service.process_report(_report())
+
+    events = _obs_events(caplog)
+    assert "sensor_reading" in events
+    assert "node_status" not in events
+
+
+def test_ir_node_health_report_logs_node_status_event(caplog):
+    """온도 없는 IR 노드 생존신호는 node_status 로그로 찍힌다(sensor_reading 아님)."""
+    import logging
+
+    repo = FakeRepo()
+    service = ReportService(repo=repo, device_registration=FakeRegistration(_node(uuid4())))
+
+    with caplog.at_level(logging.INFO):
+        service.process_report(_report(node_type="IR_NODE", temperature=None, humidity=None, lux=None))
+
+    events = _obs_events(caplog)
+    assert "node_status" in events
+    assert "sensor_reading" not in events
+
+
 def test_from_mqtt_payload_parses_seq_and_reset_anomaly():
     """TG-162: MQTT payload의 seq/reset_anomaly가 SensorReport로 자동 파싱된다."""
     data = {
