@@ -1,0 +1,80 @@
+name: tempio
+
+# 프로덕션 스택 (EC2 tempio-core, arm64). 이 파일은 레포가 SoT이며 CI 배포가
+# EC2 ~/tempio/compose.prod.yaml 로 덮어쓴다. server.env·.secrets·Caddyfile·
+# mosquitto.conf 등 시크릿/호스트 설정은 CI가 건드리지 않는다(별도 관리).
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: tempio-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tempio}
+      POSTGRES_USER: ${POSTGRES_USER:-tempio}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tempio}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: tempio-mosquitto
+    restart: unless-stopped
+    volumes:
+      - ./infra/mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-data:/mosquitto/data
+
+  server:
+    # 태그는 CI 배포가 TEMPIO_IMAGE_TAG=<git-sha>로 주입한다. 미지정 시 latest.
+    image: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/tempio-server:${TEMPIO_IMAGE_TAG:-latest}
+    container_name: tempio-server
+    restart: unless-stopped
+    volumes:
+      - ./.secrets:/app/.secrets:ro
+      - /srv/ota:/srv/ota:ro
+    env_file:
+      - ./server.env
+    environment:
+      TEMPIO_MQTT_BROKER_HOST: mosquitto
+      TEMPIO_MQTT_BROKER_PORT: 1883
+      TZ: Asia/Seoul
+    # 배포 성공 판정의 근거. CMD가 alembic upgrade 후 uvicorn을 띄우므로
+    # start_period로 마이그레이션+기동 시간을 준다. openapi.json은 무인증 200.
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/openapi.json', timeout=3).status==200 else 1)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    depends_on:
+      mosquitto:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: tempio-caddy
+    restart: unless-stopped
+    ports:
+      - "443:443"
+      - "80:80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./.secrets/origin.pem:/etc/caddy/origin.pem:ro
+      - ./.secrets/origin.key:/etc/caddy/origin.key:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - server
+      - mosquitto
+
+volumes:
+  postgres-data:
+  mosquitto-data:
+  caddy-data:
+  caddy-config:
