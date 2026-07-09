@@ -170,18 +170,6 @@ def test_issue_invitation_non_uuid_store_id_returns_422():
     assert usecase.calls == []
 
 
-def test_issue_invitation_owner_exists_returns_409():
-    usecase = FakeCreateStoreInvitationUsecase(
-        error=AppException(DashboardErrorCode.STORE_OWNER_ALREADY_EXISTS)
-    )
-    client = build_client(usecase)
-
-    response = client.post(f"/api/v1/dashboard/stores/{STORE_ID}/invitations")
-
-    assert response.status_code == 409
-    assert response.json()["code"] == "STORE_OWNER_ALREADY_EXISTS"
-
-
 def test_issue_invitation_not_connectable_store_returns_409():
     usecase = FakeCreateStoreInvitationUsecase(
         error=AppException(DashboardErrorCode.STORE_NOT_CONNECTABLE)

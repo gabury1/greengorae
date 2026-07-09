@@ -8,12 +8,17 @@ from app.core.adapters.outbound.jwt_auth_token_service import JwtAuthTokenServic
 from app.core.adapters.outbound.mqtt_publisher import MqttPublisher
 from app.core.adapters.outbound.oauth_social_provider_verifier import OAuthSocialProviderVerifier
 from app.core.adapters.outbound.postgres_device_repository import PostgresDeviceRepository
+from app.core.adapters.outbound.postgres_dashboard_user_repository import PostgresDashboardUserRepository
 from app.core.adapters.outbound.postgres_work_order_repository import PostgresWorkOrderRepository
 from app.core.adapters.outbound.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.postgres_dashboard_admin_repository import PostgresDashboardAdminRepository
 from app.core.adapters.outbound.postgres_repo import PostgresRepository
 from app.core.adapters.outbound.not_configured_dashboard_token_verifier import NotConfiguredDashboardTokenVerifier
+from app.core.adapters.outbound.supabase_dashboard_token_verifier import SupabaseDashboardTokenVerifier
 from app.core.application import (
+    ArchiveDashboardMembershipUsecase,
+    CreateDashboardMembershipUsecase,
+    CreateDashboardUserUsecase,
     CreateMobileFeedbackUsecase,
     CreateStoreUsecase,
     CancelWorkOrderUsecase,
@@ -27,6 +32,7 @@ from app.core.application import (
     GetCommandsLogsUsecase,
     GetControlStatusUsecase,
     GetCurrentSessionUsecase,
+    GetDashboardUserUsecase,
     GetHubDetailUsecase,
     GetSavingsEstimateUsecase,
     GetSensorReadingLogsUsecase,
@@ -39,6 +45,8 @@ from app.core.application import (
     HubStatusUsecase,
     JoinStoreUsecase,
     ListAirconsWithNodesUsecase,
+    ListDashboardMembershipsUsecase,
+    ListDashboardUsersUsecase,
     ListHubsUsecase,
     ListUnassignedNodesUsecase,
     ListUnregisteredHubsUsecase,
@@ -53,10 +61,14 @@ from app.core.application import (
     RevokeStoreInvitationUsecase,
     SaveStoreScheduleUsecase,
     SocialLoginUsecase,
+    SuspendDashboardUserUsecase,
     TestUsecase,
+    TransferStoreOwnerUsecase,
     UnpairNodeFromAirconUsecase,
     UnregisterHubUsecase,
     UpdateAirconUsecase,
+    UpdateDashboardMembershipUsecase,
+    UpdateDashboardUserUsecase,
     UpdateMobileBusinessHoursUsecase,
     UpdateMobileTemperatureRangeUsecase,
     VerifyDashboardAdminUsecase,
@@ -124,6 +136,16 @@ class AppContainer:
     dashboard_manual_control_usecase: ManualControlUsecase
     get_dashboard_savings_estimate_usecase: GetSavingsEstimateUsecase
     verify_dashboard_admin_usecase: VerifyDashboardAdminUsecase
+    list_dashboard_users_usecase: ListDashboardUsersUsecase
+    get_dashboard_user_usecase: GetDashboardUserUsecase
+    create_dashboard_user_usecase: CreateDashboardUserUsecase
+    update_dashboard_user_usecase: UpdateDashboardUserUsecase
+    suspend_dashboard_user_usecase: SuspendDashboardUserUsecase
+    list_dashboard_memberships_usecase: ListDashboardMembershipsUsecase
+    create_dashboard_membership_usecase: CreateDashboardMembershipUsecase
+    update_dashboard_membership_usecase: UpdateDashboardMembershipUsecase
+    archive_dashboard_membership_usecase: ArchiveDashboardMembershipUsecase
+    transfer_store_owner_usecase: TransferStoreOwnerUsecase
     create_aircon_usecase: CreateAirconUsecase
     create_store_invitation_usecase: CreateStoreInvitationUsecase
     revoke_store_invitation_usecase: RevokeStoreInvitationUsecase
@@ -195,9 +217,14 @@ def build_app_container(settings: Settings) -> AppContainer:
     access_token_ttl = timedelta(minutes=settings.access_token_ttl_minutes)
     refresh_token_ttl = timedelta(days=settings.refresh_token_ttl_days)
     join_store_token_ttl = timedelta(minutes=settings.join_store_token_ttl_minutes)
-    dashboard_token_verifier = NotConfiguredDashboardTokenVerifier()
+    dashboard_token_verifier = (
+        SupabaseDashboardTokenVerifier(settings=settings)
+        if settings.is_dashboard_supabase_auth_configured
+        else NotConfiguredDashboardTokenVerifier()
+    )
     work_order_repo = PostgresWorkOrderRepository(repo.engine)
     dashboard_admin_repository = PostgresDashboardAdminRepository(repo.engine)
+    dashboard_user_repository = PostgresDashboardUserRepository(repo.engine)
 
     subscriber.on_report(report_service.process_report)
     subscriber.on_ack(command_service.process_ack)
@@ -297,7 +324,18 @@ def build_app_container(settings: Settings) -> AppContainer:
             dashboard_token_verifier,
             dashboard_admin_repository,
             dev_mode=settings.enable_dev_dashboard_auth,
+            allow_dev_mode=settings.allows_dev_dashboard_auth,
         ),
+        list_dashboard_users_usecase=ListDashboardUsersUsecase(dashboard_user_repository),
+        get_dashboard_user_usecase=GetDashboardUserUsecase(dashboard_user_repository),
+        create_dashboard_user_usecase=CreateDashboardUserUsecase(dashboard_user_repository),
+        update_dashboard_user_usecase=UpdateDashboardUserUsecase(dashboard_user_repository),
+        suspend_dashboard_user_usecase=SuspendDashboardUserUsecase(dashboard_user_repository),
+        list_dashboard_memberships_usecase=ListDashboardMembershipsUsecase(dashboard_user_repository),
+        create_dashboard_membership_usecase=CreateDashboardMembershipUsecase(dashboard_user_repository),
+        update_dashboard_membership_usecase=UpdateDashboardMembershipUsecase(dashboard_user_repository),
+        archive_dashboard_membership_usecase=ArchiveDashboardMembershipUsecase(dashboard_user_repository),
+        transfer_store_owner_usecase=TransferStoreOwnerUsecase(dashboard_user_repository),
         create_aircon_usecase=CreateAirconUsecase(aircon_service),
         update_aircon_usecase=UpdateAirconUsecase(aircon_service),
         create_store_invitation_usecase=CreateStoreInvitationUsecase(auth_repository),

@@ -96,6 +96,14 @@ prefix: `/api/v1/dashboard`
       "email": "owner@example.com",
       "phone": "010-0000-0000"
     },
+    "owners": [
+      {
+        "member_id": "uuid",
+        "name": "김사장",
+        "email": "owner@example.com",
+        "phone": "010-0000-0000"
+      }
+    ],
     "floor_area_m2": 66.0,
     "aircon_count": 3,
     "business_hours": {
@@ -170,6 +178,7 @@ Response (`201`, `issue_owner_invitation=true`):
 - DB에는 평문을 저장하지 않고 HMAC `code_hash`만 저장한다.
 - 같은 매장 owner 키는 30초 쿨다운이 있다.
 - 새 키 발급 시 기존 미사용 owner 키는 폐기된다.
+- 기존 active owner가 있어도 발급 가능하다. 새 사용자가 키를 사용하면 기존 owner는 유지되고, 새 사용자도 owner로 추가된다.
 
 Response:
 ```json

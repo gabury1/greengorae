@@ -164,7 +164,12 @@ def test_verifier_rejects_missing_provider_settings_before_http(credential):
 def test_google_id_token_claims_become_social_account_without_token_exchange():
     http_client = NoHttpClient()
     jwt_decode = FakeJwtDecode(
-        {"sub": "google-subject", "email": "g@example.com", "name": "Google User"}
+        {
+            "sub": "google-subject",
+            "email": "g@example.com",
+            "email_verified": True,
+            "name": "Google User",
+        }
     )
     jwks_clients = []
 
@@ -185,6 +190,7 @@ def test_google_id_token_claims_become_social_account_without_token_exchange():
     assert account.provider == "google"
     assert account.oauth_subject == "google-subject"
     assert account.email == "g@example.com"
+    assert account.email_verified is True
     assert account.display_name == "Google User"
     assert http_client.called is False
     assert jwks_clients[0].url == "https://www.googleapis.com/oauth2/v3/certs"
@@ -282,7 +288,14 @@ def test_apple_authorization_code_uses_client_secret_and_validates_nonce_hash():
     nonce = "raw-nonce"
     nonce_hash = hashlib.sha256(nonce.encode()).hexdigest()
     http_client = FakeHttpClient(post_responses=[FakeResponse({"id_token": "apple-id-token"})])
-    jwt_decode = FakeJwtDecode({"sub": "apple-subject", "email": "a@example.com", "nonce": nonce_hash})
+    jwt_decode = FakeJwtDecode(
+        {
+            "sub": "apple-subject",
+            "email": "a@example.com",
+            "email_verified": "true",
+            "nonce": nonce_hash,
+        }
+    )
     jwt_encode_calls = []
 
     def jwt_encode(payload, key, **kwargs):
@@ -310,6 +323,7 @@ def test_apple_authorization_code_uses_client_secret_and_validates_nonce_hash():
     assert account.provider == "apple"
     assert account.oauth_subject == "apple-subject"
     assert account.email == "a@example.com"
+    assert account.email_verified is True
     assert account.display_name is None
     assert http_client.post_calls[0][0] == "https://appleid.apple.com/auth/token"
     assert http_client.post_calls[0][1]["data"]["client_secret"] == "apple-client-secret"
@@ -367,6 +381,7 @@ def test_kakao_access_token_uses_provider_id_and_profile_fields():
                     "id": 987654321,
                     "kakao_account": {
                         "email": "k@example.com",
+                        "is_email_verified": True,
                         "profile": {"nickname": "Kakao User"},
                     },
                 }
@@ -380,6 +395,7 @@ def test_kakao_access_token_uses_provider_id_and_profile_fields():
     assert account.provider == "kakao"
     assert account.oauth_subject == "987654321"
     assert account.email == "k@example.com"
+    assert account.email_verified is True
     assert account.display_name == "Kakao User"
     assert http_client.get_calls[0][0] == "https://kapi.kakao.com/v1/user/access_token_info"
     assert http_client.get_calls[1][0] == "https://kapi.kakao.com/v2/user/me"

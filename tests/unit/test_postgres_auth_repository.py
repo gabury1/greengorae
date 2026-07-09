@@ -5,6 +5,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
+import pytest
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql.elements import TextClause
 
 from app.common.error import AppException, AuthErrorCode
@@ -43,9 +45,16 @@ class FakeConnection:
     def execute(self, statement: TextClause, params: dict[str, Any] | None = None) -> FakeResult:
         sql = str(statement)
         self.engine.calls.append((sql, params or {}))
+        if self.engine.exceptions:
+            exc = self.engine.exceptions.pop(0)
+            if exc is not None:
+                raise exc
         lowered = sql.lower()
-        has_row = lowered.lstrip().startswith(("select", "insert", "with")) and (
-            "returning" in lowered or lowered.lstrip().startswith(("select", "with"))
+        is_advisory_lock = "pg_advisory_xact_lock" in lowered
+        has_row = (
+            not is_advisory_lock
+            and lowered.lstrip().startswith(("select", "insert", "with"))
+            and ("returning" in lowered or lowered.lstrip().startswith(("select", "with")))
         )
         row = self.engine.rows.pop(0) if has_row and self.engine.rows else None
         rowcount = self.engine.rowcounts.pop(0) if lowered.lstrip().startswith("update") and self.engine.rowcounts else 1
@@ -59,9 +68,15 @@ class FakeConnection:
 
 
 class FakeEngine:
-    def __init__(self, rows: list[dict[str, Any] | None] | None = None, rowcounts: list[int] | None = None):
+    def __init__(
+        self,
+        rows: list[dict[str, Any] | None] | None = None,
+        rowcounts: list[int] | None = None,
+        exceptions: list[Exception | None] | None = None,
+    ):
         self.rows = rows or []
         self.rowcounts = rowcounts or []
+        self.exceptions = exceptions or []
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.begin_count = 0
         self.connect_count = 0
@@ -73,6 +88,17 @@ class FakeEngine:
     def connect(self) -> FakeConnection:
         self.connect_count += 1
         return FakeConnection(self)
+
+
+class FakeDiag:
+    def __init__(self, constraint_name: str):
+        self.constraint_name = constraint_name
+
+
+class FakeOrigWithDiag(Exception):
+    def __init__(self, constraint_name: str):
+        super().__init__("database constraint failure")
+        self.diag = FakeDiag(constraint_name)
 
 
 def test_find_or_create_member_by_oauth_upserts_by_oauth_identity(monkeypatch):
@@ -109,16 +135,120 @@ def test_find_or_create_member_by_oauth_upserts_by_oauth_identity(monkeypatch):
         status="active",
         withdrawn_at=None,
     )
-    sql, params = engine.calls[0]
+    lock_sql, lock_params = engine.calls[0]
+    assert "pg_advisory_xact_lock" in lock_sql.lower()
+    assert lock_params == {"email": "member@example.com"}
+    sql, params = engine.calls[1]
     assert "on conflict (oauth_provider, oauth_subject)" in sql.lower()
+    assert "claimed as" in sql.lower()
     assert params == {
         "id": params["id"],
         "oauth_provider": "kakao",
         "oauth_subject": "oauth-subject-1",
         "email": "member@example.com",
+        "email_normalized": "member@example.com",
+        "pending_subject": "pending:member@example.com",
+        "can_claim_pending": False,
         "name": "Tempio Member",
+        "insert_name": "Tempio Member",
     }
     assert engine.begin_count == 1
+
+
+def test_find_or_create_member_by_oauth_without_email_does_not_take_email_lock(monkeypatch):
+    engine = FakeEngine(
+        [
+            {
+                "id": MEMBER_ID,
+                "email": None,
+                "name": "사용자",
+                "oauth_provider": "apple",
+                "status": "active",
+                "withdrawn_at": None,
+            }
+        ]
+    )
+    monkeypatch.setattr(
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
+        lambda *args, **kwargs: engine,
+    )
+    repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="secret")
+
+    member = repo.find_or_create_member_by_oauth(
+        oauth_provider="apple",
+        oauth_subject="apple-subject-no-email",
+        email=None,
+        name=None,
+    )
+
+    assert member == AuthMember(
+        id=MEMBER_ID,
+        email=None,
+        name="사용자",
+        oauth_provider="apple",
+        status="active",
+        withdrawn_at=None,
+    )
+    sql, params = engine.calls[0]
+    lowered = sql.lower()
+    assert "pg_advisory_xact_lock" not in lowered
+    assert "on conflict (oauth_provider, oauth_subject)" in lowered
+    assert params == {
+        "id": params["id"],
+        "oauth_provider": "apple",
+        "oauth_subject": "apple-subject-no-email",
+        "email": None,
+        "email_normalized": None,
+        "pending_subject": None,
+        "can_claim_pending": False,
+        "name": None,
+        "insert_name": "사용자",
+    }
+    assert engine.begin_count == 1
+
+
+def test_find_or_create_member_by_oauth_can_claim_verified_pending_email(monkeypatch):
+    engine = FakeEngine(
+        [
+            {
+                "id": MEMBER_ID,
+                "email": "member@example.com",
+                "name": "Pending Member",
+                "oauth_provider": "google",
+                "status": "active",
+                "withdrawn_at": None,
+            }
+        ]
+    )
+    monkeypatch.setattr(
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
+        lambda *args, **kwargs: engine,
+    )
+    repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="secret")
+
+    member = repo.find_or_create_member_by_oauth(
+        oauth_provider="google",
+        oauth_subject="google-subject-1",
+        email=" Member@Example.COM ",
+        name="Google Member",
+        email_verified=True,
+    )
+
+    assert member.id == MEMBER_ID
+    lock_sql, lock_params = engine.calls[0]
+    assert "pg_advisory_xact_lock" in lock_sql.lower()
+    assert lock_params == {"email": "member@example.com"}
+    sql, params = engine.calls[1]
+    lowered = sql.lower()
+    assert "set oauth_provider = :oauth_provider" in lowered
+    assert "pending.oauth_subject = :pending_subject" in lowered
+    assert "pending.is_platform_admin = false" in lowered
+    assert "pending.status = 'active'" in lowered
+    assert "pending.withdrawn_at is null" in lowered
+    assert params["email"] == "member@example.com"
+    assert params["email_normalized"] == "member@example.com"
+    assert params["pending_subject"] == "pending:member@example.com"
+    assert params["can_claim_pending"] is True
 
 
 def test_find_active_membership_context_returns_store_status_for_usecase(monkeypatch):
@@ -208,7 +338,18 @@ def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context(mo
 def test_use_invitation_to_create_membership_hashes_normalized_code_and_uses_transaction(
     monkeypatch,
 ):
-    engine = FakeEngine([membership_context_row(store_role="manager")])
+    engine = FakeEngine(
+        [
+            membership_context_row(store_role="manager"),
+            {
+                "id": MEMBERSHIP_ID,
+                "member_id": MEMBER_ID,
+                "store_id": STORE_ID,
+                "store_role": "manager",
+                "status": "active",
+            },
+        ]
+    )
     monkeypatch.setattr(
         "app.core.adapters.outbound.postgres_auth_repository.create_engine",
         lambda *args, **kwargs: engine,
@@ -234,6 +375,32 @@ def test_use_invitation_to_create_membership_hashes_normalized_code_and_uses_tra
     assert params["member_id"] == MEMBER_ID
     assert params["code_hash"] == expected_hash
     assert engine.begin_count == 1
+
+
+def test_use_owner_invitation_keeps_existing_owner_when_creating_membership(monkeypatch):
+    engine = FakeEngine(
+        [
+            membership_context_row(store_role="owner"),
+            {
+                "id": MEMBERSHIP_ID,
+                "member_id": MEMBER_ID,
+                "store_id": STORE_ID,
+                "store_role": "owner",
+                "status": "active",
+            },
+        ]
+    )
+    monkeypatch.setattr(
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
+        lambda *args, **kwargs: engine,
+    )
+    repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="invite-secret")
+
+    context = repo.use_invitation_to_create_membership(MEMBER_ID, "owner-code")
+
+    assert context.membership.store_role == "owner"
+    sql = "\n".join(call[0].lower() for call in engine.calls)
+    assert "set store_role = 'manager'" not in sql
 
 
 def test_use_invitation_to_create_membership_rejects_member_with_existing_active_membership(monkeypatch):
@@ -268,6 +435,90 @@ def test_use_invitation_to_create_membership_rejects_member_with_existing_active
     assert "not exists" in sql
     assert "existing.member_id = :member_id" in sql
     assert "existing.status = 'active'" in sql
+
+
+def test_use_invitation_maps_membership_unique_race_to_member_already_has_store(monkeypatch):
+    invitation_row = {
+        "invitation_id": INVITATION_ID,
+        "invite_role": "staff",
+        "member_id": MEMBER_ID,
+        "member_email": "member@example.com",
+        "member_name": "Member",
+        "member_oauth_provider": "kakao",
+        "member_status": "active",
+        "member_withdrawn_at": None,
+        "store_id": STORE_ID,
+        "store_name": "Store",
+        "store_address": "Address",
+        "store_status": "ACTIVE",
+    }
+    engine = FakeEngine(
+        rows=[invitation_row],
+        exceptions=[
+            None,
+            IntegrityError(
+                "insert memberships",
+                {},
+                Exception("uq_memberships_active_member_one_store"),
+            ),
+        ],
+    )
+    monkeypatch.setattr(
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
+        lambda *args, **kwargs: engine,
+    )
+    repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="secret")
+    monkeypatch.setattr(repo, "_hash_invite_code", lambda code: "hash")
+
+    with pytest.raises(AppException) as exc_info:
+        repo.use_invitation_to_create_membership(MEMBER_ID, "INVITE-CODE")
+
+    assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE
+    assert isinstance(exc_info.value.__cause__, IntegrityError)
+    assert "insert into memberships" in engine.calls[1][0].lower()
+    assert all("used_at = now()" not in sql.lower() for sql, _ in engine.calls)
+
+
+def test_use_invitation_reraises_unexpected_membership_insert_integrity_error(monkeypatch):
+    invitation_row = {
+        "invitation_id": INVITATION_ID,
+        "invite_role": "staff",
+        "member_id": MEMBER_ID,
+        "member_email": "member@example.com",
+        "member_name": "Member",
+        "member_oauth_provider": "kakao",
+        "member_status": "active",
+        "member_withdrawn_at": None,
+        "store_id": STORE_ID,
+        "store_name": "Store",
+        "store_address": "Address",
+        "store_status": "ACTIVE",
+    }
+    integrity_error = IntegrityError(
+        "insert memberships",
+        {},
+        FakeOrigWithDiag("fk_memberships_store_id_stores"),
+    )
+    engine = FakeEngine(
+        rows=[invitation_row],
+        exceptions=[
+            None,
+            integrity_error,
+        ],
+    )
+    monkeypatch.setattr(
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
+        lambda *args, **kwargs: engine,
+    )
+    repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="secret")
+    monkeypatch.setattr(repo, "_hash_invite_code", lambda code: "hash")
+
+    with pytest.raises(IntegrityError) as exc_info:
+        repo.use_invitation_to_create_membership(MEMBER_ID, "INVITE-CODE")
+
+    assert exc_info.value is integrity_error
+    assert "insert into memberships" in engine.calls[1][0].lower()
+    assert all("used_at = now()" not in sql.lower() for sql, _ in engine.calls)
 
 
 def test_constructor_rejects_empty_invite_hash_secret(monkeypatch):
@@ -462,6 +713,7 @@ def membership_context_row(
         "membership_store_role": store_role,
         "membership_status": "active",
         "invitation_id": INVITATION_ID,
+        "invite_role": store_role,
         "invitation_store_id": STORE_ID,
         "invitation_invite_role": store_role,
         "invitation_expires_at": datetime.now(timezone.utc) + timedelta(days=1),

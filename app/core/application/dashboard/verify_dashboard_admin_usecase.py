@@ -12,11 +12,16 @@ class VerifyDashboardAdminUsecase:
         token_verifier: DashboardTokenVerifier,
         admin_repository: DashboardAdminRepository,
         dev_mode: bool = False,
+        allow_dev_mode: bool = False,
     ):
         self.token_verifier = token_verifier
         self.admin_repository = admin_repository
         # 정식 OAuth 전환 전까지의 개발용 우회 (TEMPIO_ENABLE_DEV_DASHBOARD_AUTH).
         # 켜면 Bearer 없이 seed된 platform admin으로 통과한다. 기본 off.
+        if dev_mode and not allow_dev_mode:
+            raise RuntimeError(
+                "TEMPIO_ENABLE_DEV_DASHBOARD_AUTH requires TEMPIO_ENVIRONMENT=local/dev/test."
+            )
         self.dev_mode = dev_mode
 
     def execute(self, authorization: str | None) -> DashboardAdminSession:

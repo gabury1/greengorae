@@ -52,6 +52,7 @@ class SocialLoginUsecase:
             account.oauth_subject,
             account.email,
             account.display_name,
+            account.email_verified,
         )
         ensure_member_allowed(member)
 

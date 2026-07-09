@@ -450,7 +450,7 @@ class PostgresRepository(SensorRepository):
                 {"store_id": store_id},
             ).mappings().first()
 
-            owner = conn.execute(
+            owner_rows = conn.execute(
                 text(
                     """
                     select
@@ -463,11 +463,11 @@ class PostgresRepository(SensorRepository):
                     where ms.store_id = :store_id
                       and ms.store_role = 'owner'
                       and ms.status = 'active'
-                    limit 1
+                    order by ms.created_at asc, ms.id asc
                     """
                 ),
                 {"store_id": store_id},
-            ).mappings().first()
+            ).mappings().all()
 
             aircons = conn.execute(
                 text(
@@ -561,6 +561,16 @@ class PostgresRepository(SensorRepository):
                 {"store_id": store_id},
             ).mappings().first()
 
+        owners = [
+            DashboardStoreOwner(
+                member_id=owner["member_id"],
+                name=owner["name"],
+                email=owner["email"],
+                phone=owner["phone"],
+            )
+            for owner in owner_rows
+        ]
+
         return DashboardStoreDetail(
             id=store["id"],
             name=store["name"],
@@ -568,16 +578,8 @@ class PostgresRepository(SensorRepository):
             region=store["region"],
             store_type=store["store_type"],
             status=store["status"],
-            owner=(
-                DashboardStoreOwner(
-                    member_id=owner["member_id"],
-                    name=owner["name"],
-                    email=owner["email"],
-                    phone=owner["phone"],
-                )
-                if owner is not None
-                else None
-            ),
+            owner=owners[0] if owners else None,
+            owners=owners,
             latest_metric=(
                 DashboardMetric(
                     temperature_c=self._float_or_none(latest_sensor["temperature"]),

@@ -164,7 +164,7 @@ Table constraints 후보:
 
 - `unique(member_id, store_id)`
 - partial unique: `unique(member_id) where status = 'active'`
-- partial unique: `unique(store_id) where store_role = 'owner' and status = 'active'`
+- active owner는 매장당 여러 명 가능하다. 과거 partial unique `unique(store_id) where store_role = 'owner' and status = 'active'`는 `20260709_0001`에서 제거한다.
 
 ### store_invitations
 

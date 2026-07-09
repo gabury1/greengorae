@@ -5,7 +5,7 @@
 시나리오:
   I1  ONBOARDING 매장에 발급 → 200 + connection_key(8자)/expires_at, DB에 code_hash 저장
   I2  즉시 재발급 → 429 (owner 초대 쿨다운)
-  I3  활성 owner 멤버십 존재 매장 → 409 STORE_OWNER_ALREADY_EXISTS
+  I3  활성 owner 멤버십 존재 매장 → 발급 가능, 소비 시 owner 추가
 """
 from __future__ import annotations
 
@@ -189,13 +189,40 @@ def test_i2_immediate_reissue_is_rate_limited(engine):
     assert second.json()["code"] == "INVITATION_RATE_LIMITED"
 
 
-def test_i3_existing_owner_returns_409(engine):
+def test_i3_existing_owner_can_issue_and_add_another_owner(engine):
     client = _build_client(_OWNER_MEMBER_ID)
 
     res = client.post(f"/api/v1/dashboard/stores/{_OWNER_STORE_ID}/invitations")
 
-    assert res.status_code == 409, res.text
-    assert res.json()["code"] == "STORE_OWNER_ALREADY_EXISTS"
+    assert res.status_code == 200, res.text
+    key = res.json()["data"]["connection_key"]
+
+    with engine.begin() as conn:
+        _seed_member(conn, _CONSUMER_MEMBER_ID)
+
+    repo = PostgresAuthRepository(DB_URL, invite_code_hash_secret=INVITE_SECRET)
+    context = repo.use_invitation_to_create_membership(_CONSUMER_MEMBER_ID, key)
+
+    assert context.store.id == _OWNER_STORE_ID
+    assert context.membership.member_id == _CONSUMER_MEMBER_ID
+    assert context.membership.store_role == "owner"
+    with engine.connect() as conn:
+        roles = conn.execute(
+            text(
+                """
+                select member_id, store_role, status
+                from memberships
+                where store_id = :store_id
+                order by member_id::text
+                """
+            ),
+            {"store_id": _OWNER_STORE_ID},
+        ).mappings().all()
+
+    assert {row["member_id"]: row["store_role"] for row in roles} == {
+        _OWNER_MEMBER_ID: "owner",
+        _CONSUMER_MEMBER_ID: "owner",
+    }
 
 
 def test_i4_reissue_revokes_previous_unused_owner_invite(engine):
@@ -250,6 +277,40 @@ def test_i4b_delete_revokes_current_unused_owner_invite(engine):
                 """
             ),
             {"s": _STORE_ID},
+        ).mappings().first()
+    assert row["revoked_at"] is not None
+    assert row["used_at"] is None
+
+
+def test_i4bb_delete_revokes_existing_owner_invite_without_plaintext_key(engine):
+    existing_hash = _hash_key("EXISTING")
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into store_invitations
+                    (id, store_id, code_hash, invite_role, expires_at, created_at)
+                values
+                    (:id, :s, :h, 'owner', now() + interval '7 days', now() - interval '2 minutes')
+                """
+            ),
+            {"id": uuid4(), "s": _STORE_ID, "h": existing_hash},
+        )
+
+    delete_res = _build_client(_MEMBER_ID).delete(f"/api/v1/dashboard/stores/{_STORE_ID}/invitations")
+
+    assert delete_res.status_code == 200, delete_res.text
+    assert delete_res.json()["data"]["revoked_count"] == 1
+    with engine.connect() as conn:
+        row = conn.execute(
+            text(
+                """
+                select revoked_at, used_at
+                from store_invitations
+                where code_hash = :h
+                """
+            ),
+            {"h": existing_hash},
         ).mappings().first()
     assert row["revoked_at"] is not None
     assert row["used_at"] is None

@@ -80,6 +80,7 @@ class DashboardStoreDetail(BaseModel):
     store_type: str
     status: str
     owner: Optional[DashboardStoreOwner] = None
+    owners: list[DashboardStoreOwner] = []
     latest_metric: Optional[DashboardMetric] = None
     aircons: list[DashboardAircon] = []
     hubs: list[DashboardHub] = []

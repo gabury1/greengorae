@@ -169,7 +169,7 @@ AuthRepository.revoke_refresh_token(...)
 - refresh token payload에는 `token_type=refresh`, `jti`, `sub`, `exp`를 넣는다.
 - refresh token JWT의 `jti`는 `refresh_tokens.id`와 같게 둔다.
 - refresh 시 refresh token은 rotate한다.
-- refresh 시 DB에서 `members.status`, `members.withdrawn_at`, active membership, store status를 다시 확인한다. suspended/withdrawn member, archived membership, non-ACTIVE store이면 refresh를 실패 처리한다.
+- refresh 시 DB에서 `members.status`, `members.withdrawn_at`, active membership, store status를 다시 확인한다. suspended/withdrawn member, archived membership, ACTIVE/ONBOARDING이 아닌 store이면 refresh를 실패 처리한다.
 - provider credential 실제 검증은 `OAuthSocialProviderVerifier`가 담당한다.
 - active membership은 MVP에서 member당 1개 store로 제한한다.
 - invite code hash는 normalize 후 HMAC-SHA256으로 계산한다.
@@ -209,7 +209,7 @@ AuthRepository.revoke_refresh_token(...)
 - 초대코드는 입력값을 normalize한 뒤 HMAC-SHA256 hash로 조회한다.
 - 초대코드가 존재하고, 만료되지 않았고, 이미 사용/폐기되지 않았는지 확인한다.
 - `memberships`를 생성한다.
-- owner 초대코드는 매장당 active owner 1명 제약을 지킨다.
+- owner 초대코드는 기존 active owner가 있어도 사용할 수 있으며, 새 사용자를 추가 owner로 만든다.
 - 성공 시 app access/refresh token을 발급한다.
 
 데이터 출처:
@@ -300,7 +300,7 @@ refresh token을 폐기한다.
 - token subject의 member를 조회한다.
 - active membership을 조회한다.
 - MVP에서는 active membership을 member당 1개 store로 제한한다.
-- member가 없거나, member가 suspended/withdrawn 상태이거나, membership이 archived이거나, store status가 ACTIVE가 아니면 인증/권한 오류로 처리한다.
+- member가 없거나, member가 suspended/withdrawn 상태이거나, membership이 archived이거나, store status가 ACTIVE 또는 ONBOARDING이 아니면 인증/권한 오류로 처리한다.
 - 응답은 `member`, `store`, `membership`을 분리한 nested object로 반환한다.
 
 Response data:
@@ -523,8 +523,8 @@ Endpoint별 책임:
 
 - `GET /api/v1/dashboard/stores`: 매장 목록과 장비 online count를 반환한다. 매장 데이터가 없으면 빈 배열을 반환한다.
 - `POST /api/v1/dashboard/stores`: 매장을 생성한다. `issue_owner_invitation=true`이면 owner 연결 키를 같은 응답에 한 번만 포함한다.
-- `GET /api/v1/dashboard/stores/{store_id}`: 매장 상세, active owner 요약, 에어컨 목록, 허브 목록, 노드 목록, store 기본 자동제어 정책을 반환한다. store_id가 없으면 404를 반환한다.
-- `POST /api/v1/dashboard/stores/{store_id}/invitations`: owner 연결 키를 발급한다. 키는 8자리 대문자/숫자이고 7일 후 만료되며, 평문은 응답에서 한 번만 반환하고 DB에는 HMAC hash만 저장한다.
+- `GET /api/v1/dashboard/stores/{store_id}`: 매장 상세, active owner 목록(`owners`)과 호환용 첫 owner 요약(`owner`), 에어컨 목록, 허브 목록, 노드 목록, store 기본 자동제어 정책을 반환한다. store_id가 없으면 404를 반환한다.
+- `POST /api/v1/dashboard/stores/{store_id}/invitations`: owner 연결 키를 발급한다. 키는 8자리 대문자/숫자이고 7일 후 만료되며, 평문은 응답에서 한 번만 반환하고 DB에는 HMAC hash만 저장한다. 기존 active owner가 있어도 발급 가능하며, 새 사용자는 기존 owner를 유지한 채 추가 owner가 된다.
 - `DELETE /api/v1/dashboard/stores/{store_id}/invitations`: 현재 미사용·미폐기·미만료 owner 연결 키를 `revoked_at`으로 폐기한다. 이미 폐기됐거나 만료된 키만 있으면 `revoked_count=0`으로 성공한다.
 - `GET /api/v1/dashboard/stores/{store_id}/readings`: store에 속한 `SENSOR_NODE`의 `sensor_readings`를 최신순으로 반환한다. 1차 구현에서는 `limit`만 적용하고 `next_cursor = null`을 반환한다.
 - `GET /api/v1/dashboard/stores/{store_id}/commands`: store에 연결된 `device_commands`와 ACK 상태를 반환한다. 1차 구현에서는 `limit`만 적용하고 `next_cursor = null`을 반환한다.

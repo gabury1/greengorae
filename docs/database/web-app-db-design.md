@@ -250,7 +250,7 @@ Role meanings:
 
 | Role | Meaning |
 | --- | --- |
-| `owner` | 매장 최종 책임자. MVP에서는 active owner를 매장당 1명만 둔다 |
+| `owner` | 매장 최종 책임자. active owner는 매장당 여러 명 가능 |
 | `manager` | 공동관리자. 여러 명 가능 |
 | `staff` | 실무 사용자 |
 | `viewer` | 조회 전용 사용자 |
@@ -259,9 +259,9 @@ Constraints:
 
 - 하나의 member는 같은 store에 active/archived 여부와 관계없이 membership을 1개만 가질 수 있다.
 - `unique(member_id, store_id)`를 둔다.
-- 하나의 store에는 active owner membership이 1개만 존재할 수 있다.
-- PostgreSQL 기준 `unique(store_id) where store_role = 'owner' and status = 'active'`를 둔다.
-- `is_billing_manager`는 두지 않는다. MVP에서는 active owner 1명이 매장 최종 책임자이자 결제 책임자다.
+- 하나의 store에는 active owner membership이 여러 개 존재할 수 있다.
+- 과거 PostgreSQL partial unique `unique(store_id) where store_role = 'owner' and status = 'active'`는 `20260709_0001`에서 제거한다.
+- `is_billing_manager`는 두지 않는다. active owner들은 매장 최종 책임자 권한을 공유한다.
 
 ### store_invitations
 
@@ -301,7 +301,7 @@ Constraints:
 1. 초대코드 원본을 hash한다.
 2. `store_invitations.code_hash`로 row를 찾는다.
 3. 사용 가능 조건을 검증한다.
-4. `invite_role = 'owner'`라면 해당 매장에 active owner가 없는지 확인한다.
+4. `invite_role = 'owner'`라도 기존 active owner 존재 여부로 차단하지 않는다.
 5. 같은 `member_id`, `store_id` membership이 없는지 확인한다.
 6. `memberships` row를 생성한다.
 7. `store_invitations.used_at`을 기록한다.

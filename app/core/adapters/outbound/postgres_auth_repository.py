@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import IntegrityError
 from uuid6 import uuid7
 
 from app.common.error import AppException, AuthErrorCode, DashboardErrorCode
@@ -31,6 +32,23 @@ DEV_DEVICE_COMMAND_ID = UUID("00000000-0000-7000-8000-000000000013")
 
 # 같은 매장 owner 연결 키를 연타 발급하지 못하게 하는 최소 간격.
 _OWNER_INVITATION_COOLDOWN = timedelta(seconds=30)
+_MEMBERSHIP_UNIQUENESS_CONSTRAINTS = frozenset(
+    {
+        "uq_memberships_active_member_one_store",
+        "uq_memberships_member_id_store_id",
+    }
+)
+
+
+def _is_membership_uniqueness_integrity_error(exc: IntegrityError) -> bool:
+    orig = getattr(exc, "orig", None)
+    diag = getattr(orig, "diag", None)
+    constraint_name = getattr(diag, "constraint_name", None)
+    if constraint_name is not None:
+        return constraint_name in _MEMBERSHIP_UNIQUENESS_CONSTRAINTS
+
+    error_text = f"{exc} {orig}"
+    return any(constraint in error_text for constraint in _MEMBERSHIP_UNIQUENESS_CONSTRAINTS)
 
 
 class PostgresAuthRepository:
@@ -46,30 +64,74 @@ class PostgresAuthRepository:
         oauth_subject: str,
         email: str | None,
         name: str | None,
+        email_verified: bool = False,
     ) -> AuthMember:
+        email_normalized = email.strip().lower() if email else None
         with self.engine.begin() as conn:
+            if email_normalized:
+                conn.execute(
+                    text("select pg_advisory_xact_lock(hashtext(lower(:email)))"),
+                    {"email": email_normalized},
+                )
             row = conn.execute(
                 text(
                     """
-                    insert into members (
-                        id, oauth_provider, oauth_subject, email, name
+                    with claimed as (
+                        update members
+                        set oauth_provider = :oauth_provider,
+                            oauth_subject = :oauth_subject,
+                            email = coalesce(:email, members.email),
+                            name = coalesce(:name, members.name),
+                            updated_at = now()
+                        where id = (
+                            select pending.id
+                            from members pending
+                            where :can_claim_pending
+                              and pending.oauth_subject = :pending_subject
+                              and lower(pending.email) = :email_normalized
+                              and pending.is_platform_admin = false
+                              and pending.status = 'active'
+                              and pending.withdrawn_at is null
+                              and not exists (
+                                  select 1
+                                  from members existing
+                                  where existing.oauth_provider = :oauth_provider
+                                    and existing.oauth_subject = :oauth_subject
+                              )
+                            order by pending.created_at asc, pending.id asc
+                            limit 1
+                          )
+                        returning id, email, name, oauth_provider, status, withdrawn_at
+                    ),
+                    upserted as (
+                        insert into members (
+                            id, oauth_provider, oauth_subject, email, name
+                        )
+                        select
+                            :id, :oauth_provider, :oauth_subject, :email, :insert_name
+                        where not exists (select 1 from claimed)
+                        on conflict (oauth_provider, oauth_subject)
+                        do update set
+                            email = coalesce(excluded.email, members.email),
+                            name = coalesce(:name, members.name)
+                        returning id, email, name, oauth_provider, status, withdrawn_at
                     )
-                    values (
-                        :id, :oauth_provider, :oauth_subject, :email, :name
-                    )
-                    on conflict (oauth_provider, oauth_subject)
-                    do update set
-                        email = coalesce(excluded.email, members.email),
-                        name = coalesce(excluded.name, members.name)
-                    returning id, email, name, oauth_provider, status, withdrawn_at
+                    select id, email, name, oauth_provider, status, withdrawn_at from claimed
+                    union all
+                    select id, email, name, oauth_provider, status, withdrawn_at from upserted
+                    limit 1
                     """
                 ),
                 {
                     "id": uuid7(),
                     "oauth_provider": oauth_provider,
                     "oauth_subject": oauth_subject,
-                    "email": email,
-                    "name": name or "사용자",
+                    "email": email_normalized,
+                    "email_normalized": email_normalized,
+                    "pending_subject": f"pending:{email_normalized}" if email_normalized else None,
+                    "can_claim_pending": bool(email_verified and email_normalized),
+                    "name": name,
+                    "insert_name": name or "사용자",
                 },
             ).mappings().first()
         return self._member(row)
@@ -600,45 +662,12 @@ class PostgresAuthRepository:
         code_hash = self._hash_invite_code(invite_code)
         membership_id = uuid7()
         with self.engine.begin() as conn:
-            row = conn.execute(
+            invitation = conn.execute(
                 text(
                     """
-                    with invitation as (
-                        select si.id, si.store_id, si.invite_role
-                        from store_invitations si
-                        join stores s on s.id = si.store_id
-                        join members m on m.id = :member_id
-                        where si.code_hash = :code_hash
-                          and si.revoked_at is null
-                          and si.used_at is null
-                          and si.expires_at >= now()
-                          and s.status in ('ACTIVE', 'ONBOARDING')
-                          and m.status = 'active'
-                          and m.withdrawn_at is null
-                          and not exists (
-                              select 1
-                              from memberships existing
-                              where existing.member_id = :member_id
-                                and existing.status = 'active'
-                          )
-                        for update
-                    ),
-                    inserted_membership as (
-                        insert into memberships (
-                            id, member_id, store_id, store_role, status
-                        )
-                        select
-                            :membership_id, :member_id, store_id, invite_role, 'active'
-                        from invitation
-                        returning id, member_id, store_id, store_role, status
-                    ),
-                    used_invitation as (
-                        update store_invitations
-                        set used_at = now()
-                        where id in (select id from invitation)
-                        returning id
-                    )
                     select
+                        si.id as invitation_id,
+                        si.invite_role as invite_role,
                         m.id as member_id,
                         m.email as member_email,
                         m.name as member_name,
@@ -648,25 +677,80 @@ class PostgresAuthRepository:
                         s.id as store_id,
                         s.name as store_name,
                         s.address as store_address,
-                        s.status as store_status,
-                        im.id as membership_id,
-                        im.member_id as membership_member_id,
-                        im.store_id as membership_store_id,
-                        im.store_role as membership_store_role,
-                        im.status as membership_status
-                    from inserted_membership im
-                    join members m on m.id = im.member_id
-                    join stores s on s.id = im.store_id
+                        s.status as store_status
+                    from store_invitations si
+                    join stores s on s.id = si.store_id
+                    join members m on m.id = :member_id
+                    where si.code_hash = :code_hash
+                      and si.revoked_at is null
+                      and si.used_at is null
+                      and si.expires_at >= now()
+                      and s.status in ('ACTIVE', 'ONBOARDING')
+                      and m.status = 'active'
+                      and m.withdrawn_at is null
+                      and not exists (
+                          select 1
+                          from memberships existing
+                          where existing.member_id = :member_id
+                            and existing.status = 'active'
+                      )
+                    for update of si
                     """
                 ),
                 {
                     "code_hash": code_hash,
                     "member_id": member_id,
-                    "membership_id": membership_id,
                 },
             ).mappings().first()
-            if row is None:
+            if invitation is None:
                 self._raise_invitation_error(conn, code_hash, member_id)
+
+            try:
+                membership = conn.execute(
+                    text(
+                        """
+                        insert into memberships (
+                            id, member_id, store_id, store_role, status
+                        )
+                        values (
+                            :membership_id, :member_id, :store_id, :store_role, 'active'
+                        )
+                        returning id, member_id, store_id, store_role, status
+                        """
+                    ),
+                    {
+                        "membership_id": membership_id,
+                        "member_id": member_id,
+                        "store_id": invitation["store_id"],
+                        "store_role": invitation["invite_role"],
+                    },
+                ).mappings().first()
+            except IntegrityError as exc:
+                if _is_membership_uniqueness_integrity_error(exc):
+                    raise AppException(AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE) from exc
+                raise
+
+            conn.execute(
+                text(
+                    """
+                    update store_invitations
+                    set used_at = now()
+                    where id = :invitation_id
+                    """
+                ),
+                {"invitation_id": invitation["invitation_id"]},
+            )
+
+            row = dict(invitation)
+            row.update(
+                {
+                    "membership_id": membership["id"],
+                    "membership_member_id": membership["member_id"],
+                    "membership_store_id": membership["store_id"],
+                    "membership_store_role": membership["store_role"],
+                    "membership_status": membership["status"],
+                }
+            )
         return self._context(row)
 
     def create_store_invitation(
@@ -689,22 +773,6 @@ class PostgresAuthRepository:
             # 소비 게이트(ACTIVE/ONBOARDING)에서 영원히 거부될 죽은 키는 발급 자체를 막는다.
             if store["status"] not in ("ACTIVE", "ONBOARDING"):
                 raise AppException(DashboardErrorCode.STORE_NOT_CONNECTABLE)
-
-            owner = conn.execute(
-                text(
-                    """
-                    select true
-                    from memberships
-                    where store_id = :store_id
-                      and store_role = 'owner'
-                      and status = 'active'
-                    limit 1
-                    """
-                ),
-                {"store_id": store_id},
-            ).mappings().first()
-            if owner is not None:
-                raise AppException(DashboardErrorCode.STORE_OWNER_ALREADY_EXISTS)
 
             # 쿨다운 비교는 created_at(server_default now() = DB 시계)과 같은 시계로 —
             # 앱 호스트 시계와 섞으면 clock skew로 rate limit이 죽거나 계속 걸린다.
@@ -738,7 +806,7 @@ class PostgresAuthRepository:
                 if member_exists is None:
                     created_by_member_id = None
 
-            # 아직 안 쓴 미만료 owner 초대는 폐기 — 최신 키만 유효(single active owner code).
+            # 아직 안 쓴 미만료 owner 초대는 폐기 — owner 초대코드는 최신 키 하나만 유효.
             conn.execute(
                 text(
                     """

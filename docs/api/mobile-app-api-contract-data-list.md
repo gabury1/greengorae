@@ -143,7 +143,7 @@ Response data:
 {
   "member_id": "uuid",
   "store_id": "uuid",
-  "role": "owner",
+  "store_role": "owner",
   "membership_status": "active",
   "access_token": "token",
   "refresh_token": "token"

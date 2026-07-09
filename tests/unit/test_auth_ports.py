@@ -171,6 +171,7 @@ def test_auth_token_and_social_port_models_are_frozen_and_use_internal_claim_nam
         "oauth_subject",
         "email",
         "display_name",
+        "email_verified",
     )
     assert tuple(SocialCredential.__dataclass_fields__) == (
         "provider",
@@ -197,6 +198,7 @@ class FakeAuthRepository:
         oauth_subject: str,
         email: str | None,
         name: str | None,
+        email_verified: bool = False,
     ) -> AuthMember:
         return AuthMember(
             id=UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a67"),
@@ -278,6 +280,7 @@ class FakeSocialProviderVerifier:
             oauth_subject=credential.credential,
             email="member@example.com",
             display_name="Member",
+            email_verified=True,
         )
 
 

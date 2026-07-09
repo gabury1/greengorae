@@ -6,7 +6,10 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from app.common.container import AppContainer
 from app.common.error import AppException, AuthErrorCode
 from app.core.application import (
+    ArchiveDashboardMembershipUsecase,
     CreateMobileFeedbackUsecase,
+    CreateDashboardMembershipUsecase,
+    CreateDashboardUserUsecase,
     CreateStoreUsecase,
     CurrentSession,
     DevAuthTokenUsecase,
@@ -20,6 +23,7 @@ from app.core.application import (
     GetCommandsLogsUsecase,
     GetControlStatusUsecase,
     GetCurrentSessionUsecase,
+    GetDashboardUserUsecase,
     GetHubDetailUsecase,
     GetSavingsEstimateUsecase,
     GetSensorReadingLogsUsecase,
@@ -33,6 +37,8 @@ from app.core.application import (
     HubStatusUsecase,
     JoinStoreUsecase,
     ListAirconsWithNodesUsecase,
+    ListDashboardMembershipsUsecase,
+    ListDashboardUsersUsecase,
     ListHubsUsecase,
     ListUnassignedNodesUsecase,
     ListUnregisteredHubsUsecase,
@@ -46,10 +52,14 @@ from app.core.application import (
     RevokeStoreInvitationUsecase,
     SaveStoreScheduleUsecase,
     SocialLoginUsecase,
+    SuspendDashboardUserUsecase,
     TestUsecase,
+    TransferStoreOwnerUsecase,
     UnpairNodeFromAirconUsecase,
     UnregisterHubUsecase,
     UpdateAirconUsecase,
+    UpdateDashboardMembershipUsecase,
+    UpdateDashboardUserUsecase,
     UpdateMobileBusinessHoursUsecase,
     UpdateMobileTemperatureRangeUsecase,
     VerifyDashboardAdminUsecase,
@@ -179,6 +189,46 @@ def get_dashboard_savings_estimate_usecase(request: Request) -> GetSavingsEstima
 
 def get_verify_dashboard_admin_usecase(request: Request) -> VerifyDashboardAdminUsecase:
     return get_container(request).verify_dashboard_admin_usecase
+
+
+def get_list_dashboard_users_usecase(request: Request) -> ListDashboardUsersUsecase:
+    return get_container(request).list_dashboard_users_usecase
+
+
+def get_dashboard_user_usecase(request: Request) -> GetDashboardUserUsecase:
+    return get_container(request).get_dashboard_user_usecase
+
+
+def get_create_dashboard_user_usecase(request: Request) -> CreateDashboardUserUsecase:
+    return get_container(request).create_dashboard_user_usecase
+
+
+def get_update_dashboard_user_usecase(request: Request) -> UpdateDashboardUserUsecase:
+    return get_container(request).update_dashboard_user_usecase
+
+
+def get_suspend_dashboard_user_usecase(request: Request) -> SuspendDashboardUserUsecase:
+    return get_container(request).suspend_dashboard_user_usecase
+
+
+def get_list_dashboard_memberships_usecase(request: Request) -> ListDashboardMembershipsUsecase:
+    return get_container(request).list_dashboard_memberships_usecase
+
+
+def get_create_dashboard_membership_usecase(request: Request) -> CreateDashboardMembershipUsecase:
+    return get_container(request).create_dashboard_membership_usecase
+
+
+def get_update_dashboard_membership_usecase(request: Request) -> UpdateDashboardMembershipUsecase:
+    return get_container(request).update_dashboard_membership_usecase
+
+
+def get_archive_dashboard_membership_usecase(request: Request) -> ArchiveDashboardMembershipUsecase:
+    return get_container(request).archive_dashboard_membership_usecase
+
+
+def get_transfer_store_owner_usecase(request: Request) -> TransferStoreOwnerUsecase:
+    return get_container(request).transfer_store_owner_usecase
 
 
 # Swagger UI 자물쇠/Authorize 버튼용 보안 스키마.

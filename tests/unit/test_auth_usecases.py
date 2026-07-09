@@ -58,6 +58,7 @@ def membership_context(
     *,
     store_status="ACTIVE",
     store_role="owner",
+    membership_status="active",
     member_status="active",
     withdrawn_at=None,
 ) -> AuthMembershipContext:
@@ -74,14 +75,15 @@ def membership_context(
             member_id=MEMBER_ID,
             store_id=STORE_ID,
             store_role=store_role,
-            status="active",
+            status=membership_status,
         ),
     )
 
 
 class FakeSocialVerifier:
-    def __init__(self):
+    def __init__(self, *, email_verified: bool = False):
         self.calls = []
+        self.email_verified = email_verified
 
     def verify(self, credential):
         self.calls.append(credential)
@@ -90,6 +92,7 @@ class FakeSocialVerifier:
             oauth_subject="oauth-subject-1",
             email="member@example.com",
             display_name="Tempio Member",
+            email_verified=self.email_verified,
         )
 
 
@@ -153,8 +156,8 @@ class FakeAuthRepository:
         self.revoke_calls = []
         self.ensure_dev_context_calls = 0
 
-    def find_or_create_member_by_oauth(self, oauth_provider, oauth_subject, email, name):
-        self.find_or_create_calls.append((oauth_provider, oauth_subject, email, name))
+    def find_or_create_member_by_oauth(self, oauth_provider, oauth_subject, email, name, email_verified=False):
+        self.find_or_create_calls.append((oauth_provider, oauth_subject, email, name, email_verified))
         return self.member_record
 
     def find_active_membership_context_by_member_id(self, member_id):
@@ -212,7 +215,9 @@ def test_social_login_with_active_membership_issues_session_tokens_and_persists_
     result = usecase.execute(request(provider="kakao", credential_type="access_token", credential="provider-token"))
 
     assert verifier.calls == [SocialCredential("kakao", "access_token", "provider-token", None, None)]
-    assert repo.find_or_create_calls == [("kakao", "oauth-subject-1", "member@example.com", "Tempio Member")]
+    assert repo.find_or_create_calls == [
+        ("kakao", "oauth-subject-1", "member@example.com", "Tempio Member", False)
+    ]
     assert repo.context_calls == [MEMBER_ID]
     assert result == {
         "member_id": str(MEMBER_ID),
@@ -257,6 +262,17 @@ def test_social_login_passes_provider_client_id_to_verifier_for_platform_specifi
             "raw-nonce",
             "com.greengorae.store",
         )
+    ]
+
+
+def test_social_login_passes_verified_email_signal_to_repository_for_pending_claim():
+    repo = FakeAuthRepository(context=membership_context())
+    usecase = SocialLoginUsecase(repo, FakeSocialVerifier(email_verified=True), FakeTokenService(), clock=lambda: NOW)
+
+    usecase.execute(request(provider="google", credential_type="id_token", credential="provider-token"))
+
+    assert repo.find_or_create_calls == [
+        ("google", "oauth-subject-1", "member@example.com", "Tempio Member", True)
     ]
 
 
@@ -647,6 +663,18 @@ def test_get_current_session_rejects_when_member_has_no_membership_for_store():
     tests/integration/test_mobile_store_isolation_db.py 에서 2매장으로 검증.
     """
     usecase = GetCurrentSessionUsecase(FakeAuthRepository(context=None), FakeTokenService())
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute("access-token")
+
+    assert_error(exc_info, AuthErrorCode.AUTH_MEMBERSHIP_NOT_FOUND)
+
+
+def test_get_current_session_rejects_archived_membership_context():
+    usecase = GetCurrentSessionUsecase(
+        FakeAuthRepository(context=membership_context(membership_status="archived")),
+        FakeTokenService(),
+    )
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute("access-token")

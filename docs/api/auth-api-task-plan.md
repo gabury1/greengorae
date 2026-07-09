@@ -402,7 +402,7 @@ Scope:
 - `AuthMembershipContext.store.status`가 ACTIVE가 아니면 app session 발급 경로에서 실패 처리할 수 있어야 한다.
 - `use_invitation_to_create_membership(...)`는 transaction으로 초대코드 검증, membership 생성, 초대코드 사용 처리를 묶는다.
 - invitation 유효성은 `revoked_at`, `used_at`, `expires_at`로 판단한다. 별도 status 컬럼을 가정하지 않는다.
-- owner 초대코드는 store당 active owner 1명 제약을 지킨다.
+- owner 초대코드는 기존 active owner가 있어도 사용할 수 있으며, 새 사용자를 추가 owner로 만든다.
 - `rotate_refresh_token(...)`는 transaction으로 기존 token revoke와 새 token insert를 묶는다.
 - `revoke_refresh_token(...)`은 logout용으로 유지한다.
 
@@ -430,7 +430,7 @@ Scope:
 - token 검증은 usecase에서 `TokenVerifier`로 수행한다.
 - `auth/me`는 DB에서 member/membership/store context를 다시 확인한다.
 - membership이 archived이거나 member가 suspended 또는 withdrawn 상태이면 실패한다.
-- store status가 ACTIVE가 아니면 실패한다.
+- store status가 ACTIVE 또는 ONBOARDING이 아니면 실패한다.
 
 Dependency:
 
@@ -462,9 +462,9 @@ Scope:
 
 완료 기준:
 
-- active membership이 있고 store status가 ACTIVE이면 access/refresh token을 반환한다.
+- active membership이 있고 store status가 ACTIVE 또는 ONBOARDING이면 access/refresh token을 반환한다.
 - active membership이 없으면 access/refresh token을 반환하지 않고 `join_store_token`, `requires_store_invite=true`, `membership_status=none`을 반환한다.
-- active membership이 있어도 store status가 ACTIVE가 아니면 app session 발급은 실패한다.
+- active membership이 있어도 store status가 ACTIVE 또는 ONBOARDING이 아니면 app session 발급은 실패한다.
 - `join_store_token` TTL은 10분이다.
 - OAuth identity 동시 요청에서도 member 중복 생성이 발생하지 않는다.
 - 별도 signup/login endpoint를 만들지 않는다.
@@ -500,7 +500,7 @@ Scope:
 - `join_store_token`이 access/refresh token이면 실패한다.
 - 만료된 `join_store_token`은 실패한다.
 - invalid/revoked/expired/overused invite code는 실패한다.
-- invitation 대상 store status가 ACTIVE가 아니면 실패한다.
+- invitation 대상 store status가 ACTIVE 또는 ONBOARDING이 아니면 실패한다.
 - 성공 시 membership이 생성되고 invitation 사용 처리가 같은 transaction으로 완료된다.
 - 성공 시 access/refresh token을 반환한다.
 
@@ -612,7 +612,7 @@ Response data:
 - access token `token_type=access`만 허용한다.
 - token claim만 반환하지 않고 DB에서 member/membership/store를 다시 확인한다.
 - suspended/withdrawn member는 실패한다.
-- store status가 ACTIVE가 아니면 실패한다.
+- store status가 ACTIVE 또는 ONBOARDING이 아니면 실패한다.
 - active membership이 없으면 실패한다.
 - 응답은 `member`, `store`, `membership` nested object를 유지한다.
 
@@ -648,7 +648,7 @@ Auth error code matrix:
 | `AUTH_MEMBER_NOT_ALLOWED` | 403 | member suspended 또는 withdrawn |
 | `AUTH_MEMBER_ALREADY_HAS_STORE` | 409 | MVP 1명 1store 정책에서 이미 active membership이 있음 |
 | `AUTH_MEMBERSHIP_NOT_FOUND` | 403 | active membership 없음 |
-| `AUTH_STORE_NOT_ACTIVE` | 403 | store status가 ACTIVE가 아님 |
+| `AUTH_STORE_NOT_ACTIVE` | 403 | store status가 ACTIVE 또는 ONBOARDING이 아님 |
 | `AUTH_INVITE_INVALID` | 400 | 초대코드 hash 매칭 실패 또는 형식 오류 |
 | `AUTH_INVITE_EXPIRED` | 400 | 초대코드 만료 |
 | `AUTH_INVITE_REVOKED` | 400 | 초대코드 revoked |

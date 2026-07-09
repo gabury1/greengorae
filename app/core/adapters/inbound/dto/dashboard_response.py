@@ -62,6 +62,42 @@ class StoreInvitationRevokedResponse(BaseModel):
     revoked_count: int
 
 
+class DashboardMembershipResponse(BaseModel):
+    id: UUID
+    member_id: UUID
+    store_id: UUID
+    store_name: str
+    store_status: str
+    store_role: str
+    status: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class DashboardUserResponse(BaseModel):
+    id: UUID
+    email: Optional[str] = None
+    name: str
+    phone: Optional[str] = None
+    is_platform_admin: bool
+    status: str
+    withdrawn_at: Optional[datetime] = None
+    created_at: datetime
+    updated_at: datetime
+    memberships: list[DashboardMembershipResponse] = []
+
+
+class DashboardUserListsResponse(BaseModel):
+    items: list[DashboardUserResponse]
+    total: int
+
+
+class DashboardOwnerTransferResponse(BaseModel):
+    store_id: UUID
+    owner: DashboardMembershipResponse
+    previous_owner: Optional[DashboardMembershipResponse] = None
+
+
 class DashboardAirconResponse(BaseModel):
     id: str
     name: str
@@ -136,6 +172,7 @@ class DashboardStoreDetailResponse(BaseModel):
     store_type: str
     status: str
     owner: Optional[DashboardStoreOwnerResponse] = None
+    owners: list[DashboardStoreOwnerResponse] = []
     latest_metric: Optional[DashboardMetricResponse] = None
     aircons: list[DashboardAirconResponse] = []
     hubs: list[DashboardHubResponse] = []

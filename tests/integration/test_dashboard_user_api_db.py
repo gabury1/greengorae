@@ -1,0 +1,695 @@
+from uuid import UUID
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event, text
+
+from app.common.dependencies import (
+    get_archive_dashboard_membership_usecase,
+    get_create_dashboard_membership_usecase,
+    get_create_dashboard_user_usecase,
+    get_dashboard_admin_session,
+    get_dashboard_user_usecase,
+    get_list_dashboard_memberships_usecase,
+    get_list_dashboard_users_usecase,
+    get_suspend_dashboard_user_usecase,
+    get_transfer_store_owner_usecase,
+    get_update_dashboard_membership_usecase,
+    get_update_dashboard_user_usecase,
+)
+from app.common.error.error_handler import register_error_handlers
+from app.core.adapters.inbound.dashboard_router import dashboard_router
+from app.core.adapters.outbound.postgres_dashboard_user_repository import (
+    PostgresDashboardUserRepository,
+)
+from app.core.adapters.outbound.postgres_auth_repository import PostgresAuthRepository
+from app.core.application.dashboard.dashboard_user_usecases import (
+    ArchiveDashboardMembershipUsecase,
+    CreateDashboardMembershipUsecase,
+    CreateDashboardUserUsecase,
+    GetDashboardUserUsecase,
+    ListDashboardMembershipsUsecase,
+    ListDashboardUsersUsecase,
+    SuspendDashboardUserUsecase,
+    TransferStoreOwnerUsecase,
+    UpdateDashboardMembershipUsecase,
+    UpdateDashboardUserUsecase,
+)
+from app.core.ports.dashboard_auth import DashboardAdminSession
+
+DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
+
+ADMIN_ID = UUID("10000000-0000-7000-8000-000000000001")
+OWNER_ID = UUID("10000000-0000-7000-8000-000000000002")
+MANAGER_ID = UUID("10000000-0000-7000-8000-000000000003")
+EXTRA_ID = UUID("10000000-0000-7000-8000-000000000004")
+STORE_ID = UUID("20000000-0000-7000-8000-000000000001")
+STORE_2_ID = UUID("20000000-0000-7000-8000-000000000002")
+OWNER_MEMBERSHIP_ID = UUID("30000000-0000-7000-8000-000000000001")
+MANAGER_MEMBERSHIP_ID = UUID("30000000-0000-7000-8000-000000000002")
+
+
+def _make_engine():
+    engine = create_engine(DB_URL)
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("select 1"))
+            exists = conn.execute(text("select to_regclass('public.memberships')")).scalar()
+            if exists is None:
+                pytest.skip("memberships table not found")
+    except Exception:
+        pytest.skip("local postgres unavailable")
+    return engine
+
+
+def _cleanup(engine):
+    ids = [ADMIN_ID, OWNER_ID, MANAGER_ID, EXTRA_ID]
+    store_ids = [STORE_ID, STORE_2_ID]
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                delete from memberships
+                where member_id = any(:ids)
+                   or store_id = any(:store_ids)
+                   or member_id in (
+                       select id from members where email like '%.tg194@example.com'
+                   )
+                """
+            ),
+            {"ids": ids, "store_ids": store_ids},
+        )
+        conn.execute(text("delete from stores where id = any(:store_ids)"), {"store_ids": store_ids})
+        conn.execute(
+            text("delete from members where id = any(:ids) or email like '%.tg194@example.com'"),
+            {"ids": ids},
+        )
+
+
+def _seed_base(engine):
+    with engine.begin() as conn:
+        for member_id, email, name, is_admin in [
+            (ADMIN_ID, "admin.tg194@example.com", "Admin", True),
+            (OWNER_ID, "owner.tg194@example.com", "Owner", False),
+            (MANAGER_ID, "manager.tg194@example.com", "Manager", False),
+            (EXTRA_ID, "extra.tg194@example.com", "Extra", False),
+        ]:
+            conn.execute(
+                text(
+                    """
+                    insert into members (
+                        id, email, name, oauth_provider, oauth_subject,
+                        is_platform_admin, status, withdrawn_at
+                    )
+                    values (:id, :email, :name, 'google', :subject, :is_admin, 'active', null)
+                    """
+                ),
+                {
+                    "id": member_id,
+                    "email": email,
+                    "name": name,
+                    "subject": f"tg194:{member_id}",
+                    "is_admin": is_admin,
+                },
+            )
+        for store_id, name in [(STORE_ID, "TG194 매장"), (STORE_2_ID, "TG194 두번째")]:
+            conn.execute(
+                text(
+                    """
+                    insert into stores (id, name, address, region, store_type, status)
+                    values (:id, :name, '', '', 'CAFE', 'ACTIVE')
+                    """
+                ),
+                {"id": store_id, "name": name},
+            )
+
+
+def _build_client(engine) -> TestClient:
+    repo = PostgresDashboardUserRepository(engine)
+    app = FastAPI()
+    register_error_handlers(app)
+    app.include_router(dashboard_router, prefix="/api/v1")
+    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardAdminSession(
+        member_id=str(ADMIN_ID),
+        email="admin.tg194@example.com",
+    )
+    app.dependency_overrides[get_list_dashboard_users_usecase] = lambda: ListDashboardUsersUsecase(repo)
+    app.dependency_overrides[get_dashboard_user_usecase] = lambda: GetDashboardUserUsecase(repo)
+    app.dependency_overrides[get_create_dashboard_user_usecase] = lambda: CreateDashboardUserUsecase(repo)
+    app.dependency_overrides[get_update_dashboard_user_usecase] = lambda: UpdateDashboardUserUsecase(repo)
+    app.dependency_overrides[get_suspend_dashboard_user_usecase] = lambda: SuspendDashboardUserUsecase(repo)
+    app.dependency_overrides[get_list_dashboard_memberships_usecase] = lambda: ListDashboardMembershipsUsecase(repo)
+    app.dependency_overrides[get_create_dashboard_membership_usecase] = lambda: CreateDashboardMembershipUsecase(repo)
+    app.dependency_overrides[get_update_dashboard_membership_usecase] = lambda: UpdateDashboardMembershipUsecase(repo)
+    app.dependency_overrides[get_archive_dashboard_membership_usecase] = lambda: ArchiveDashboardMembershipUsecase(repo)
+    app.dependency_overrides[get_transfer_store_owner_usecase] = lambda: TransferStoreOwnerUsecase(repo)
+    return TestClient(app)
+
+
+@pytest.fixture()
+def db_client():
+    engine = _make_engine()
+    _cleanup(engine)
+    _seed_base(engine)
+    client = _build_client(engine)
+    yield client, engine
+    _cleanup(engine)
+    engine.dispose()
+
+
+def test_create_archive_reactivate_membership_uses_same_row(db_client):
+    client, engine = db_client
+
+    create_res = client.post(
+        f"/api/v1/dashboard/users/{MANAGER_ID}/memberships",
+        json={"store_id": str(STORE_ID), "store_role": "staff"},
+    )
+    assert create_res.status_code == 200, create_res.text
+    membership_id = create_res.json()["data"]["id"]
+
+    archive_res = client.delete(f"/api/v1/dashboard/users/{MANAGER_ID}/memberships/{membership_id}")
+    assert archive_res.status_code == 200, archive_res.text
+    assert archive_res.json()["data"]["status"] == "archived"
+
+    reactivate_res = client.post(
+        f"/api/v1/dashboard/users/{MANAGER_ID}/memberships",
+        json={"store_id": str(STORE_ID), "store_role": "manager"},
+    )
+    assert reactivate_res.status_code == 200, reactivate_res.text
+    assert reactivate_res.json()["data"]["id"] == membership_id
+    assert reactivate_res.json()["data"]["status"] == "active"
+    assert reactivate_res.json()["data"]["store_role"] == "manager"
+
+    with engine.connect() as conn:
+        count = conn.execute(
+            text("select count(*) from memberships where member_id = :member_id and store_id = :store_id"),
+            {"member_id": MANAGER_ID, "store_id": STORE_ID},
+        ).scalar_one()
+    assert count == 1
+
+
+def test_store_owner_put_adds_owner_without_demoting_existing_owner(db_client):
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values
+                    (:owner_membership, :owner_id, :store_id, 'owner', 'active'),
+                    (:manager_membership, :manager_id, :store_id, 'manager', 'active')
+                """
+            ),
+            {
+                "owner_membership": OWNER_MEMBERSHIP_ID,
+                "owner_id": OWNER_ID,
+                "manager_membership": MANAGER_MEMBERSHIP_ID,
+                "manager_id": MANAGER_ID,
+                "store_id": STORE_ID,
+            },
+        )
+
+    response = client.put(
+        f"/api/v1/dashboard/stores/{STORE_ID}/owner",
+        json={"member_id": str(MANAGER_ID)},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["owner"]["member_id"] == str(MANAGER_ID)
+    assert response.json()["data"]["previous_owner"] is None
+    with engine.connect() as conn:
+        owner_count = conn.execute(
+            text(
+                """
+                select count(*)
+                from memberships
+                where store_id = :store_id
+                  and store_role = 'owner'
+                  and status = 'active'
+                """
+            ),
+            {"store_id": STORE_ID},
+        ).scalar_one()
+        previous_role = conn.execute(
+            text("select store_role from memberships where id = :id"),
+            {"id": OWNER_MEMBERSHIP_ID},
+        ).scalar_one()
+    assert owner_count == 2
+    assert previous_role == "owner"
+
+
+def test_last_owner_archive_is_blocked(db_client):
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values (:id, :member_id, :store_id, 'owner', 'active')
+                """
+            ),
+            {"id": OWNER_MEMBERSHIP_ID, "member_id": OWNER_ID, "store_id": STORE_ID},
+        )
+
+    response = client.delete(f"/api/v1/dashboard/users/{OWNER_ID}/memberships/{OWNER_MEMBERSHIP_ID}")
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "DASHBOARD_LAST_OWNER_FORBIDDEN"
+
+
+def test_suspend_user_soft_deletes_without_physical_delete(db_client):
+    client, engine = db_client
+
+    response = client.delete(f"/api/v1/dashboard/users/{EXTRA_ID}")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["status"] == "suspended"
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("select status, withdrawn_at from members where id = :id"),
+            {"id": EXTRA_ID},
+        ).mappings().first()
+    assert row is not None
+    assert row["status"] == "suspended"
+    assert row["withdrawn_at"] is not None
+
+
+def test_patch_status_suspended_sets_withdrawn_at(db_client):
+    client, engine = db_client
+
+    response = client.patch(
+        f"/api/v1/dashboard/users/{EXTRA_ID}",
+        json={"status": "suspended"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["status"] == "suspended"
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("select status, withdrawn_at from members where id = :id"),
+            {"id": EXTRA_ID},
+        ).mappings().first()
+    assert row["status"] == "suspended"
+    assert row["withdrawn_at"] is not None
+
+
+def test_suspend_then_reactivate_clears_withdrawn_at_and_restores_auth_context(db_client):
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values (:id, :member_id, :store_id, 'staff', 'active')
+                """
+            ),
+            {"id": MANAGER_MEMBERSHIP_ID, "member_id": MANAGER_ID, "store_id": STORE_ID},
+        )
+
+    suspend_res = client.delete(f"/api/v1/dashboard/users/{MANAGER_ID}")
+    assert suspend_res.status_code == 200, suspend_res.text
+    auth_repo = PostgresAuthRepository(DB_URL, invite_code_hash_secret="secret")
+    try:
+        assert auth_repo.find_active_membership_context_by_member_id(MANAGER_ID) is None
+
+        reactivate_res = client.patch(
+            f"/api/v1/dashboard/users/{MANAGER_ID}",
+            json={"status": "active"},
+        )
+        assert reactivate_res.status_code == 200, reactivate_res.text
+        assert reactivate_res.json()["data"]["status"] == "active"
+        assert reactivate_res.json()["data"]["withdrawn_at"] is None
+        context = auth_repo.find_active_membership_context_by_member_id(MANAGER_ID)
+    finally:
+        auth_repo.engine.dispose()
+    assert context is not None
+    assert context.member.id == MANAGER_ID
+
+
+def test_self_suspend_is_blocked(db_client):
+    client, _engine = db_client
+
+    response = client.delete(f"/api/v1/dashboard/users/{ADMIN_ID}")
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "DASHBOARD_SELF_LOCKOUT_FORBIDDEN"
+
+
+def test_last_owner_suspend_is_blocked(db_client):
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values (:id, :member_id, :store_id, 'owner', 'active')
+                """
+            ),
+            {"id": OWNER_MEMBERSHIP_ID, "member_id": OWNER_ID, "store_id": STORE_ID},
+        )
+
+    response = client.delete(f"/api/v1/dashboard/users/{OWNER_ID}")
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "DASHBOARD_LAST_OWNER_FORBIDDEN"
+
+
+def test_suspend_owner_is_allowed_when_store_has_another_active_owner(db_client):
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values
+                    (:owner_membership, :owner_id, :store_id, 'owner', 'active'),
+                    (:manager_membership, :manager_id, :store_id, 'owner', 'active')
+                """
+            ),
+            {
+                "owner_membership": OWNER_MEMBERSHIP_ID,
+                "owner_id": OWNER_ID,
+                "manager_membership": MANAGER_MEMBERSHIP_ID,
+                "manager_id": MANAGER_ID,
+                "store_id": STORE_ID,
+            },
+        )
+
+    response = client.delete(f"/api/v1/dashboard/users/{OWNER_ID}")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["status"] == "suspended"
+    with engine.connect() as conn:
+        active_owner_ids = conn.execute(
+            text(
+                """
+                select mship.member_id
+                from memberships mship
+                join members m on m.id = mship.member_id
+                where mship.store_id = :store_id
+                  and mship.store_role = 'owner'
+                  and mship.status = 'active'
+                  and m.status = 'active'
+                  and m.withdrawn_at is null
+                order by mship.member_id::text
+                """
+            ),
+            {"store_id": STORE_ID},
+        ).scalars().all()
+    assert active_owner_ids == [MANAGER_ID]
+
+
+def test_active_member_cannot_be_added_to_second_store(db_client):
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values (:id, :member_id, :store_id, 'staff', 'active')
+                """
+            ),
+            {"id": MANAGER_MEMBERSHIP_ID, "member_id": MANAGER_ID, "store_id": STORE_ID},
+        )
+
+    response = client.post(
+        f"/api/v1/dashboard/users/{MANAGER_ID}/memberships",
+        json={"store_id": str(STORE_2_ID), "store_role": "staff"},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "DASHBOARD_MEMBER_ALREADY_ACTIVE_IN_STORE"
+
+
+def test_dashboard_created_pending_member_is_claimed_by_verified_mobile_oauth(db_client):
+    client, engine = db_client
+    email = "pending.claim.tg194@example.com"
+
+    create_res = client.post(
+        "/api/v1/dashboard/users",
+        json={
+            "email": email,
+            "name": "Pending Claim",
+            "membership": {"store_id": str(STORE_ID), "store_role": "staff"},
+        },
+    )
+    assert create_res.status_code == 201, create_res.text
+    member_id = UUID(create_res.json()["data"]["id"])
+
+    auth_repo = PostgresAuthRepository(DB_URL, invite_code_hash_secret="secret")
+    try:
+        claimed = auth_repo.find_or_create_member_by_oauth(
+            "kakao",
+            "kakao-real-subject-tg194",
+            email,
+            "Kakao Name",
+            email_verified=True,
+        )
+        context = auth_repo.find_active_membership_context_by_member_id(claimed.id)
+    finally:
+        auth_repo.engine.dispose()
+
+    assert claimed.id == member_id
+    assert context is not None
+    assert context.member.id == member_id
+    assert context.member.oauth_provider == "kakao"
+    assert context.membership.store_id == STORE_ID
+    with engine.connect() as conn:
+        count = conn.execute(
+            text("select count(*) from members where lower(email) = :email"),
+            {"email": email},
+        ).scalar_one()
+    assert count == 1
+
+
+def test_pending_member_email_edit_rewrites_pending_subject_for_mobile_claim(db_client):
+    client, engine = db_client
+    old_email = "pending.old.tg194@example.com"
+    new_email = "pending.new.tg194@example.com"
+
+    create_res = client.post(
+        "/api/v1/dashboard/users",
+        json={
+            "email": old_email,
+            "name": "Pending Rename",
+            "membership": {"store_id": str(STORE_ID), "store_role": "staff"},
+        },
+    )
+    assert create_res.status_code == 201, create_res.text
+    member_id = UUID(create_res.json()["data"]["id"])
+
+    patch_res = client.patch(
+        f"/api/v1/dashboard/users/{member_id}",
+        json={"email": new_email},
+    )
+    assert patch_res.status_code == 200, patch_res.text
+
+    auth_repo = PostgresAuthRepository(DB_URL, invite_code_hash_secret="secret")
+    try:
+        claimed = auth_repo.find_or_create_member_by_oauth(
+            "kakao",
+            "kakao-renamed-pending-subject-tg194",
+            new_email,
+            "Renamed Kakao",
+            email_verified=True,
+        )
+        context = auth_repo.find_active_membership_context_by_member_id(claimed.id)
+    finally:
+        auth_repo.engine.dispose()
+
+    assert claimed.id == member_id
+    assert context is not None
+    assert context.membership.store_id == STORE_ID
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("select oauth_provider, oauth_subject from members where id = :id"),
+            {"id": member_id},
+        ).mappings().first()
+        count = conn.execute(
+            text("select count(*) from members where lower(email) = :email"),
+            {"email": new_email},
+        ).scalar_one()
+    assert row["oauth_provider"] == "kakao"
+    assert row["oauth_subject"] == "kakao-renamed-pending-subject-tg194"
+    assert count == 1
+
+
+def test_unverified_oauth_does_not_claim_pending_member(db_client):
+    client, engine = db_client
+    email = "pending.unverified.tg194@example.com"
+    create_res = client.post(
+        "/api/v1/dashboard/users",
+        json={"email": email, "name": "Pending Unverified"},
+    )
+    assert create_res.status_code == 201, create_res.text
+    pending_id = UUID(create_res.json()["data"]["id"])
+
+    auth_repo = PostgresAuthRepository(DB_URL, invite_code_hash_secret="secret")
+    try:
+        member = auth_repo.find_or_create_member_by_oauth(
+            "google",
+            "google-unverified-subject-tg194",
+            email,
+            "Unverified Google",
+            email_verified=False,
+        )
+    finally:
+        auth_repo.engine.dispose()
+
+    assert member.id != pending_id
+    with engine.connect() as conn:
+        count = conn.execute(
+            text("select count(*) from members where lower(email) = :email"),
+            {"email": email},
+        ).scalar_one()
+    assert count == 2
+
+
+def test_mobile_oauth_does_not_claim_platform_admin_pending_member(db_client):
+    client, engine = db_client
+    email = "pending.admin.tg194@example.com"
+
+    create_res = client.post(
+        "/api/v1/dashboard/users",
+        json={
+            "email": email,
+            "name": "Pending Admin",
+            "is_platform_admin": True,
+        },
+    )
+    assert create_res.status_code == 201, create_res.text
+    pending_id = UUID(create_res.json()["data"]["id"])
+
+    auth_repo = PostgresAuthRepository(DB_URL, invite_code_hash_secret="secret")
+    try:
+        member = auth_repo.find_or_create_member_by_oauth(
+            "kakao",
+            "kakao-platform-admin-should-not-claim-tg194",
+            email,
+            "Mobile Kakao",
+            email_verified=True,
+        )
+    finally:
+        auth_repo.engine.dispose()
+
+    assert member.id != pending_id
+    with engine.connect() as conn:
+        pending = conn.execute(
+            text("select oauth_subject, is_platform_admin from members where id = :id"),
+            {"id": pending_id},
+        ).mappings().first()
+        count = conn.execute(
+            text("select count(*) from members where lower(email) = :email"),
+            {"email": email},
+        ).scalar_one()
+    assert pending["oauth_subject"] == f"pending:{email}"
+    assert pending["is_platform_admin"] is True
+    assert count == 2
+
+
+def test_active_membership_post_conflicting_role_returns_409(db_client):
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values (:id, :member_id, :store_id, 'staff', 'active')
+                """
+            ),
+            {"id": MANAGER_MEMBERSHIP_ID, "member_id": MANAGER_ID, "store_id": STORE_ID},
+        )
+
+    same_role = client.post(
+        f"/api/v1/dashboard/users/{MANAGER_ID}/memberships",
+        json={"store_id": str(STORE_ID), "store_role": "staff"},
+    )
+    conflict = client.post(
+        f"/api/v1/dashboard/users/{MANAGER_ID}/memberships",
+        json={"store_id": str(STORE_ID), "store_role": "manager"},
+    )
+
+    assert same_role.status_code == 200, same_role.text
+    assert same_role.json()["data"]["id"] == str(MANAGER_MEMBERSHIP_ID)
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT"
+    with engine.connect() as conn:
+        role = conn.execute(
+            text("select store_role from memberships where id = :id"),
+            {"id": MANAGER_MEMBERSHIP_ID},
+        ).scalar_one()
+    assert role == "staff"
+
+
+def test_create_owner_membership_allows_multiple_active_owners(db_client):
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values (:id, :member_id, :store_id, 'owner', 'active')
+                """
+            ),
+            {"id": OWNER_MEMBERSHIP_ID, "member_id": OWNER_ID, "store_id": STORE_ID},
+        )
+
+    response = client.post(
+        f"/api/v1/dashboard/users/{MANAGER_ID}/memberships",
+        json={"store_id": str(STORE_ID), "store_role": "owner"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["store_role"] == "owner"
+    with engine.connect() as conn:
+        owner_count = conn.execute(
+            text(
+                """
+                select count(*)
+                from memberships
+                where store_id = :store_id
+                  and store_role = 'owner'
+                  and status = 'active'
+                """
+            ),
+            {"store_id": STORE_ID},
+        ).scalar_one()
+    assert owner_count == 2
+
+
+def test_list_users_batches_membership_query(db_client):
+    _client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values
+                    (:owner_membership, :owner_id, :store_id, 'staff', 'active'),
+                    (:manager_membership, :manager_id, :store_id, 'staff', 'active')
+                """
+            ),
+            {
+                "owner_membership": OWNER_MEMBERSHIP_ID,
+                "owner_id": OWNER_ID,
+                "manager_membership": MANAGER_MEMBERSHIP_ID,
+                "manager_id": MANAGER_ID,
+                "store_id": STORE_ID,
+            },
+        )
+    repo = PostgresDashboardUserRepository(engine)
+    query_count = 0
+
+    def count_query(*_args):
+        nonlocal query_count
+        query_count += 1
+
+    event.listen(engine, "before_cursor_execute", count_query)
+    try:
+        result = repo.list_users(limit=100)
+    finally:
+        event.remove(engine, "before_cursor_execute", count_query)
+
+    assert result.total >= 4
+    assert query_count == 3

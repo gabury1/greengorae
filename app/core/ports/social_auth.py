@@ -12,6 +12,7 @@ class SocialAccount:
     oauth_subject: str
     email: str | None
     display_name: str | None
+    email_verified: bool = False
 
 
 @dataclass(frozen=True)

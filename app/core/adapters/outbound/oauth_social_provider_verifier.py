@@ -90,6 +90,7 @@ class OAuthSocialProviderVerifier:
                 oauth_subject=str(subject),
                 email=claims.get("email"),
                 display_name=claims.get("name"),
+                email_verified=self._truthy(claims.get("email_verified")),
             )
         except AppException:
             raise
@@ -152,6 +153,7 @@ class OAuthSocialProviderVerifier:
                 oauth_subject=str(subject),
                 email=claims.get("email"),
                 display_name=None,
+                email_verified=self._truthy(claims.get("email_verified")),
             )
         except AppException:
             raise
@@ -184,6 +186,7 @@ class OAuthSocialProviderVerifier:
                 oauth_subject=str(subject),
                 email=kakao_account.get("email"),
                 display_name=profile.get("nickname"),
+                email_verified=self._truthy(kakao_account.get("is_email_verified")),
             )
         except AppException:
             raise
@@ -208,6 +211,10 @@ class OAuthSocialProviderVerifier:
             issuer=issuer,
             leeway=ID_TOKEN_LEEWAY_SECONDS,
         )
+
+    @staticmethod
+    def _truthy(value: Any) -> bool:
+        return value is True or (isinstance(value, str) and value.lower() == "true")
 
     def _build_apple_client_secret(self, client_id: str) -> str:
         now = datetime.now(UTC)

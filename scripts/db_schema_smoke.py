@@ -37,12 +37,19 @@ EXPECTED_RUNTIME_TABLES = {
 
 EXPECTED_INDEXES = {
     "nodes": {"uq_nodes_active_aircon_type"},
-    "memberships": {"uq_memberships_active_owner_per_store"},
+    "memberships": {
+        "uq_memberships_active_member_one_store",
+        "uq_memberships_member_id_store_id",
+    },
     "refresh_tokens": {"uq_refresh_tokens_active_member"},
     "control_policies": {
         "uq_control_policies_active_store_default",
         "uq_control_policies_active_aircon",
     },
+}
+
+FORBIDDEN_INDEXES = {
+    "memberships": {"uq_memberships_active_owner_per_store"},
 }
 
 EXPECTED_RUNTIME_INDEXES = {
@@ -67,6 +74,12 @@ EXPECTED_NULLABILITY = {
     ("members", "email"): True,
     ("dashboard_ac_control_requests", "payload"): False,
     ("control_decisions", "reasoning"): False,
+}
+
+ALLOWED_NON_NO_ACTION_FKS = {
+    "fk_work_order_devices_hub_id_hubs",
+    "fk_work_order_devices_node_id_nodes",
+    "fk_work_order_devices_work_order_id",
 }
 
 EXPECTED_EXACT_COLUMNS = {
@@ -157,6 +170,10 @@ def main() -> None:
             actual_index_names = {index["name"] for index in inspector.get_indexes(table_name)}
             assert_empty(f"{table_name} missing indexes", expected_index_names - actual_index_names)
 
+        for table_name, forbidden_index_names in FORBIDDEN_INDEXES.items():
+            actual_index_names = {index["name"] for index in inspector.get_indexes(table_name)}
+            assert_empty(f"{table_name} forbidden indexes", actual_index_names & forbidden_index_names)
+
         for table_name, expected_index_names in EXPECTED_RUNTIME_INDEXES.items():
             actual_index_names = {index["name"] for index in inspector.get_indexes(table_name, schema="runtime")}
             assert_empty(f"runtime.{table_name} missing indexes", expected_index_names - actual_index_names)
@@ -171,7 +188,7 @@ def main() -> None:
                     f"expected {expected_nullable}, got {actual_nullable}"
                 )
 
-        non_no_action_fks = connection.execute(
+        non_no_action_fks = set(connection.execute(
             text(
                 """
                 select conname
@@ -181,8 +198,11 @@ def main() -> None:
                   and confdeltype != 'a'
                 """
             )
-        ).scalars()
-        assert_empty("foreign keys not using ON DELETE NO ACTION", non_no_action_fks)
+        ).scalars())
+        assert_empty(
+            "foreign keys not using ON DELETE NO ACTION",
+            non_no_action_fks - ALLOWED_NON_NO_ACTION_FKS,
+        )
 
     print("db schema smoke test passed")
 

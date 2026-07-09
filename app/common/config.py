@@ -2,6 +2,7 @@ from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
+    environment: str = ""
     mqtt_broker_host: str = "localhost"
     mqtt_broker_port: int = 1883
     database_url: str = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
@@ -32,6 +33,10 @@ class Settings(BaseSettings):
     apple_private_key: str = ""
     apple_private_key_path: str = ""
     kakao_app_id: str = ""
+    supabase_project_url: str = ""
+    supabase_anon_key: str = ""
+    supabase_jwt_issuer: str = ""
+    supabase_jwt_audience: str = "authenticated"
     # 알고리즘 상태 영속화 백엔드: "memory" (기본) | "postgres" (opt-in)
     controller_state_backend: str = "memory"
     # 알고리즘 variant 식별자 (controller_state_snapshots.algorithm_id)
@@ -44,6 +49,18 @@ class Settings(BaseSettings):
         빈값·공백만 있으면 [] → 게이트 미적용(전매장 제어).
         """
         return [s.strip() for s in self.control_store_allowlist.split(",") if s.strip()]
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment.strip().lower() in {"prod", "production"}
+
+    @property
+    def allows_dev_dashboard_auth(self) -> bool:
+        return self.environment.strip().lower() in {"local", "dev", "development", "test", "testing"}
+
+    @property
+    def is_dashboard_supabase_auth_configured(self) -> bool:
+        return bool(self.supabase_project_url.strip() and self.supabase_anon_key.strip())
 
     class Config:
         env_prefix = "TEMPIO_"

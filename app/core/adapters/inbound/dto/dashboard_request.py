@@ -130,6 +130,125 @@ class CreateWorkOrderRequest(BaseModel):
         return stripped
 
 
+DashboardUserStatus = Literal["active", "suspended"]
+DashboardMembershipRole = Literal["owner", "manager", "staff", "viewer"]
+DashboardMembershipStatus = Literal["active", "archived"]
+
+
+def _strip_text(v: Any) -> Any:
+    if isinstance(v, str):
+        return v.strip()
+    return v
+
+
+def _normalize_email(v: Any) -> Any:
+    if isinstance(v, str):
+        value = v.strip().lower()
+        if not value or "@" not in value or value.startswith("@") or value.endswith("@"):
+            raise ValueError("email 형식이 올바르지 않습니다")
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+            raise ValueError("email에 제어 문자를 사용할 수 없습니다")
+        return value
+    return v
+
+
+class DashboardInitialMembershipRequest(BaseModel):
+    store_id: UUID
+    store_role: DashboardMembershipRole = "staff"
+
+
+class CreateDashboardUserRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(max_length=320)
+    name: str = Field(min_length=1, max_length=100)
+    phone: Optional[str] = Field(default=None, max_length=32)
+    is_platform_admin: bool = False
+    membership: Optional[DashboardInitialMembershipRequest] = None
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, v: Any) -> Any:
+        return _normalize_email(v)
+
+    @field_validator("name", "phone", mode="before")
+    @classmethod
+    def strip_strings(cls, v: Any) -> Any:
+        stripped = _strip_text(v)
+        if stripped == "":
+            return None
+        return stripped
+
+    @model_validator(mode="after")
+    def validate_name(self) -> "CreateDashboardUserRequest":
+        if not self.name:
+            raise ValueError("name은 공백일 수 없습니다")
+        return self
+
+
+class UpdateDashboardUserRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: Optional[str] = Field(default=None, max_length=320)
+    name: Optional[str] = Field(default=None, max_length=100)
+    phone: Optional[str] = Field(default=None, max_length=32)
+    is_platform_admin: Optional[bool] = None
+    status: Optional[DashboardUserStatus] = None
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_optional_email(cls, v: Any) -> Any:
+        if v is None:
+            return None
+        return _normalize_email(v)
+
+    @field_validator("name", "phone", mode="before")
+    @classmethod
+    def strip_optional_strings(cls, v: Any) -> Any:
+        stripped = _strip_text(v)
+        if stripped == "":
+            return None
+        return stripped
+
+    @model_validator(mode="after")
+    def validate_partial(self) -> "UpdateDashboardUserRequest":
+        if not self.model_fields_set:
+            raise ValueError("수정할 필드가 최소 하나 있어야 합니다")
+        for field in ("email", "name", "is_platform_admin", "status"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field}은(는) 비울 수 없습니다")
+        return self
+
+
+class CreateDashboardMembershipRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    store_id: UUID
+    store_role: DashboardMembershipRole = "staff"
+
+
+class UpdateDashboardMembershipRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    store_role: Optional[DashboardMembershipRole] = None
+    status: Optional[DashboardMembershipStatus] = None
+
+    @model_validator(mode="after")
+    def validate_partial(self) -> "UpdateDashboardMembershipRequest":
+        if not self.model_fields_set:
+            raise ValueError("수정할 필드가 최소 하나 있어야 합니다")
+        for field in ("store_role", "status"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field}은(는) 비울 수 없습니다")
+        return self
+
+
+class TransferStoreOwnerRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    member_id: UUID
+
+
 class CreateOverrideRequest(BaseModel):
     """오버라이드 생성 요청. effective_from 생략 시 서버 now 주입."""
 

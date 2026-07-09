@@ -207,6 +207,20 @@ def test_dashboard_store_detail_includes_owner():
                     email="owner@example.com",
                     phone="010-0000-0000",
                 ),
+                owners=[
+                    DashboardStoreOwner(
+                        member_id="member-owner-1",
+                        name="김사장",
+                        email="owner@example.com",
+                        phone="010-0000-0000",
+                    ),
+                    DashboardStoreOwner(
+                        member_id="member-owner-2",
+                        name="박사장",
+                        email="owner2@example.com",
+                        phone=None,
+                    ),
+                ],
             )
 
     client = build_test_client(FakeSavingsEstimateUsecase(), FakeManualControlUsecase())
@@ -221,6 +235,20 @@ def test_dashboard_store_detail_includes_owner():
         "email": "owner@example.com",
         "phone": "010-0000-0000",
     }
+    assert response.json()["data"]["owners"] == [
+        {
+            "member_id": "member-owner-1",
+            "name": "김사장",
+            "email": "owner@example.com",
+            "phone": "010-0000-0000",
+        },
+        {
+            "member_id": "member-owner-2",
+            "name": "박사장",
+            "email": "owner2@example.com",
+            "phone": None,
+        },
+    ]
 
 
 def test_dashboard_store_detail_includes_aircon_model():

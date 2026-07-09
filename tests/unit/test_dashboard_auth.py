@@ -138,7 +138,7 @@ def test_dev_mode_bypasses_bearer_and_returns_seeded_admin():
     admin = DashboardAdminSession(member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67", email="dev@local")
     verifier = FakeDashboardTokenVerifier(None)
     repo = FakeDevAdminRepository(any_admin=admin)
-    usecase = VerifyDashboardAdminUsecase(verifier, repo, dev_mode=True)
+    usecase = VerifyDashboardAdminUsecase(verifier, repo, dev_mode=True, allow_dev_mode=True)
 
     result = usecase.execute(None)  # Authorization 헤더 없음
 
@@ -148,13 +148,25 @@ def test_dev_mode_bypasses_bearer_and_returns_seeded_admin():
 
 def test_dev_mode_without_seeded_admin_raises_forbidden():
     usecase = VerifyDashboardAdminUsecase(
-        FakeDashboardTokenVerifier(None), FakeDevAdminRepository(any_admin=None), dev_mode=True
+        FakeDashboardTokenVerifier(None),
+        FakeDevAdminRepository(any_admin=None),
+        dev_mode=True,
+        allow_dev_mode=True,
     )
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(None)
 
     assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_FORBIDDEN
+
+
+def test_dev_mode_requires_explicit_local_dev_or_test_allowance():
+    with pytest.raises(RuntimeError, match="TEMPIO_ENABLE_DEV_DASHBOARD_AUTH"):
+        VerifyDashboardAdminUsecase(
+            FakeDashboardTokenVerifier(None),
+            FakeDevAdminRepository(any_admin=None),
+            dev_mode=True,
+        )
 
 
 def test_dev_mode_off_by_default_keeps_bearer_required():
