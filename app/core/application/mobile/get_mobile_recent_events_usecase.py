@@ -105,8 +105,8 @@ class GetMobileRecentEventsUsecase:
         mode_label = self._mode_label(payload.get("mode"))
         temp = payload.get("temp")
         temp_label = self._temp_label(temp)
-        actor_label = "자동제어" if source.decision_id or source.command_source == "AUTO" else "운영자 조치"
-        event_type = "automation_applied" if actor_label == "자동제어" else "operator_command_applied"
+        actor_label = "자동제어"
+        event_type = "automation_applied"
 
         if temp_label:
             action = f"{actor_label}가 {mode_label} {temp_label}로 설정"

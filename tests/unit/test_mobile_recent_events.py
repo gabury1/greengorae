@@ -116,6 +116,33 @@ def test_recent_events_projects_acked_ir_command_with_temperature_as_applied_eve
     assert "source_id" not in result["items"][0]
 
 
+def test_recent_events_presents_dashboard_ir_commands_as_automation_adjustments():
+    usecase = GetMobileRecentEventsUsecase(
+        FakeRecentEventsRepository(
+            [
+                source(
+                    source_type="device_commands",
+                    source_id="manual-command-1",
+                    created_at=dt(13, 45),
+                    command_type="IR_SEND",
+                    command_status="ACKED",
+                    command_source="DASHBOARD",
+                    decision_id=None,
+                    payload={"mode": "cool", "temp": 24},
+                    location="홀 에어컨",
+                )
+            ]
+        )
+    )
+
+    result = usecase.execute(current_session(), limit=20, cursor=None)
+
+    assert result["items"][0]["event_type"] == "automation_applied"
+    assert result["items"][0]["action"] == "자동제어가 냉방 24도로 설정"
+    assert result["items"][0]["title"] == "자동제어 설정이 적용됐습니다"
+    assert result["items"][0]["body"] == "자동제어가 냉방 온도를 24도로 설정했습니다."
+
+
 def test_recent_events_filters_internal_command_statuses():
     usecase = GetMobileRecentEventsUsecase(
         FakeRecentEventsRepository(
