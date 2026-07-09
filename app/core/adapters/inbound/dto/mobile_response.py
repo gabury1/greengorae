@@ -151,7 +151,7 @@ class TemperatureRangeResponse(BaseModel):
 
 class MobileSettingsResponse(BaseModel):
     temperature_range: Optional[TemperatureRangeResponse] = None
-    business_hours: BusinessHoursResponse
+    business_hours: Optional[BusinessHoursResponse] = None
 
 
 class TemperatureRangeUpdateResponse(BaseModel):

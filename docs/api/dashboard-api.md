@@ -137,6 +137,7 @@ Request:
 
 - `issue_owner_invitation` 기본값은 `false`다.
 - `true`이면 매장 생성 후 같은 응답에 owner 연결 키를 한 번만 포함한다.
+- 매장 생성 시 기본 store-level `control_policies`도 함께 생성한다: `aircon_id=null`, `status=ACTIVE`, 목표 온도 24~26°C, 기본 목표 25°C. 이 row는 모바일 목표 온도 설정과 알고리즘 정책 조회의 기본값이다.
 
 Response (`201`, `issue_owner_invitation=false`):
 ```json

@@ -431,7 +431,8 @@ Home 탭에 필요한 현재 매장 상태를 한 번에 반환한다.
 해야 할 일:
 
 - 목표 온도 범위/영업시간/휴무일을 반환한다.
-- 목표 온도 범위는 활성 `control_policies`(store-level)에서 읽어 반환하고, `PUT /settings/temperature-range`로 저장한다. 활성 정책이 없으면 `temperature_range: null`로 내리고 영업시간만 서빙한다. (2026-07-03 복구 — 이전엔 내부 정책으로만 관리하며 미노출이었음)
+- 목표 온도 범위는 활성 `control_policies`(store-level)에서 읽어 반환하고, `PUT /settings/temperature-range`로 기존 정책을 갱신한다. 활성 정책이 없으면 `GET`은 `temperature_range: null`로 내리고 영업시간만 서빙하지만, `PUT`은 생성하지 않고 `MOBILE_SETTINGS_NOT_FOUND`로 실패한다. 정상 신규 매장은 `POST /dashboard/stores`에서 기본 store-level 정책(24~26°C, default 25°C)을 함께 생성한다. (2026-07-03 복구 — 이전엔 내부 정책으로만 관리하며 미노출이었음)
+- Settings endpoint는 설정 준비/수정을 위해 일반 mobile session gate와 분리한다. access token, active member, active membership은 검증하지만 `stores.status`는 `ACTIVE/ONBOARDING/INACTIVE/ARCHIVED` 모두 허용한다.
 - 사용자의 store membership 권한에 따라 수정 가능 여부를 함께 내려줄 수 있다. (현재 usecase 레이어는 store_role 쓰기 권한을 강제하지 않음 — 모바일 mutation 공통 선재 갭)
 
 데이터 출처:
@@ -446,6 +447,8 @@ Home 탭에 필요한 현재 매장 상태를 한 번에 반환한다.
 해야 할 일:
 
 - 사용자 권한을 확인한다.
+- settings 전용 session gate로 access token, active member, active membership은 검증하지만 `stores.status`는 보지 않는다.
+- store row가 있으면 `stores.status`와 무관하게 저장한다. store row가 없을 때만 `MOBILE_SETTINGS_NOT_FOUND`로 처리한다.
 - 7개 요일이 모두 포함되어 있는지 검증한다.
 - 휴무일은 open/close가 모두 null이어야 한다.
 - 영업일은 open/close가 모두 있어야 한다.
@@ -510,7 +513,7 @@ Dashboard auth and data source:
 | Endpoint | 상태 | 비고 |
 | --- | --- | --- |
 | `GET /api/v1/dashboard/stores` | 1차 구현됨 | `stores`, `hubs`, `aircons`, `nodes` 기반 |
-| `POST /api/v1/dashboard/stores` | 구현됨 | 매장 생성, 옵션으로 owner 연결 키 동시 발급 |
+| `POST /api/v1/dashboard/stores` | 구현됨 | 매장 생성, 기본 store-level 정책 생성, 옵션으로 owner 연결 키 동시 발급 |
 | `GET /api/v1/dashboard/stores/{store_id}` | 1차 구현됨 | store 상세, aircons, hubs, nodes, store 기본 policy |
 | `POST /api/v1/dashboard/stores/{store_id}/invitations` | 구현됨 | owner 연결 키 발급 |
 | `DELETE /api/v1/dashboard/stores/{store_id}/invitations` | 구현됨 | 현재 미사용 owner 연결 키 폐기 |
@@ -522,7 +525,7 @@ Dashboard auth and data source:
 Endpoint별 책임:
 
 - `GET /api/v1/dashboard/stores`: 매장 목록과 장비 online count를 반환한다. 매장 데이터가 없으면 빈 배열을 반환한다.
-- `POST /api/v1/dashboard/stores`: 매장을 생성한다. `issue_owner_invitation=true`이면 owner 연결 키를 같은 응답에 한 번만 포함한다.
+- `POST /api/v1/dashboard/stores`: 매장을 생성하고 기본 store-level `control_policies` row를 함께 만든다(`aircon_id=null`, `status='ACTIVE'`, 목표 24~26°C, default 25°C). `issue_owner_invitation=true`이면 owner 연결 키를 같은 응답에 한 번만 포함한다.
 - `GET /api/v1/dashboard/stores/{store_id}`: 매장 상세, active owner 목록(`owners`)과 호환용 첫 owner 요약(`owner`), 에어컨 목록, 허브 목록, 노드 목록, store 기본 자동제어 정책을 반환한다. store_id가 없으면 404를 반환한다.
 - `POST /api/v1/dashboard/stores/{store_id}/invitations`: owner 연결 키를 발급한다. 키는 8자리 대문자/숫자이고 7일 후 만료되며, 평문은 응답에서 한 번만 반환하고 DB에는 HMAC hash만 저장한다. 기존 active owner가 있어도 발급 가능하며, 새 사용자는 기존 owner를 유지한 채 추가 owner가 된다.
 - `DELETE /api/v1/dashboard/stores/{store_id}/invitations`: 현재 미사용·미폐기·미만료 owner 연결 키를 `revoked_at`으로 폐기한다. 이미 폐기됐거나 만료된 키만 있으면 `revoked_count=0`으로 성공한다.

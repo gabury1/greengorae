@@ -40,7 +40,11 @@ def ensure_member_allowed(member: AuthMember) -> None:
         raise AppException(AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)
 
 
-def ensure_session_context_allowed(context: AuthMembershipContext | None) -> AuthMembershipContext:
+def ensure_session_context_allowed(
+    context: AuthMembershipContext | None,
+    *,
+    require_active_store: bool = True,
+) -> AuthMembershipContext:
     if context is None:
         raise AppException(AuthErrorCode.AUTH_MEMBERSHIP_NOT_FOUND)
     ensure_member_allowed(context.member)
@@ -48,7 +52,7 @@ def ensure_session_context_allowed(context: AuthMembershipContext | None) -> Aut
         raise AppException(AuthErrorCode.AUTH_MEMBERSHIP_NOT_FOUND)
     # 연결 키는 ONBOARDING 매장에서 발급/소비되므로 세션도 ONBOARDING까지 허용한다.
     # (INACTIVE/ARCHIVED는 계속 거부 — 소비 게이트와 동일한 기준)
-    if context.store.status not in ("ACTIVE", "ONBOARDING"):
+    if require_active_store and context.store.status not in ("ACTIVE", "ONBOARDING"):
         raise AppException(AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
     return context
 

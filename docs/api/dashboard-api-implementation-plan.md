@@ -46,7 +46,7 @@ Auth, Mobile, Dashboard는 동시에 구현될 수 있다. Dashboard 태스크�
 | Endpoint | 상태 | 비고 |
 | --- | --- | --- |
 | `GET /api/v1/dashboard/stores` | 1차 구현됨 | `stores`, `hubs`, `aircons`, `nodes` 기반 |
-| `POST /api/v1/dashboard/stores` | 구현됨 | 매장 생성, 옵션으로 owner 연결 키 동시 발급 |
+| `POST /api/v1/dashboard/stores` | 구현됨 | 매장 생성, 기본 store-level 정책 생성, 옵션으로 owner 연결 키 동시 발급 |
 | `GET /api/v1/dashboard/stores/{store_id}` | 1차 구현됨 | store 상세, aircons, hubs, nodes, store 기본 policy |
 | `POST /api/v1/dashboard/stores/{store_id}/invitations` | 구현됨 | owner 연결 키 발급 |
 | `DELETE /api/v1/dashboard/stores/{store_id}/invitations` | 구현됨 | 현재 미사용 owner 연결 키 폐기 |

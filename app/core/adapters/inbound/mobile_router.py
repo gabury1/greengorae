@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from app.common.dependencies import (
     get_create_mobile_feedback_usecase,
     get_current_session,
+    get_current_settings_session,
     get_mobile_home_usecase,
     get_mobile_recent_events_usecase,
     get_mobile_settings_usecase,
@@ -77,7 +78,7 @@ def get_mobile_recent_events(
 
 @mobile_router.get("/settings", response_model=SuccessResponse[MobileSettingsResponse])
 def get_mobile_settings(
-    session: CurrentSession = Depends(get_current_session),
+    session: CurrentSession = Depends(get_current_settings_session),
     usecase: GetMobileSettingsUsecase = Depends(get_mobile_settings_usecase),
 ):
     settings = usecase.execute(session)
@@ -87,10 +88,13 @@ def get_mobile_settings(
             min_c=settings.temperature_range.min_c,
             max_c=settings.temperature_range.max_c,
         )
+    business_hours = None
+    if settings.business_hours is not None:
+        business_hours = _business_hours_response(settings.business_hours)
     return success(
         MobileSettingsResponse(
             temperature_range=temperature_range,
-            business_hours=_business_hours_response(settings.business_hours),
+            business_hours=business_hours,
         )
     )
 
@@ -101,7 +105,7 @@ def get_mobile_settings(
 )
 def update_mobile_temperature_range(
     request: TemperatureRangeRequest,
-    session: CurrentSession = Depends(get_current_session),
+    session: CurrentSession = Depends(get_current_settings_session),
     usecase: UpdateMobileTemperatureRangeUsecase = Depends(get_update_mobile_temperature_range_usecase),
 ):
     temperature_range = usecase.execute(session, request)
@@ -122,7 +126,7 @@ def update_mobile_temperature_range(
 )
 def update_mobile_business_hours(
     request: BusinessHoursRequest,
-    session: CurrentSession = Depends(get_current_session),
+    session: CurrentSession = Depends(get_current_settings_session),
     usecase: UpdateMobileBusinessHoursUsecase = Depends(get_update_mobile_business_hours_usecase),
 ):
     business_hours = usecase.execute(session, request)

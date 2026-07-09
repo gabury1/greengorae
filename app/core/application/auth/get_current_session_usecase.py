@@ -17,7 +17,7 @@ class GetCurrentSessionUsecase:
         self.repository = repository
         self.token_verifier = token_verifier
 
-    def execute(self, access_token: str):
+    def execute(self, access_token: str, *, allow_inactive_store: bool = False):
         require_dependencies(self.repository, self.token_verifier)
 
         claims = self.token_verifier.verify_access_token(access_token)
@@ -25,7 +25,8 @@ class GetCurrentSessionUsecase:
             self.repository.find_active_membership_context_by_member_id_and_store_id(
                 claims.member_id,
                 claims.store_id,
-            )
+            ),
+            require_active_store=not allow_inactive_store,
         )
         ensure_access_claim_matches_context(claims, context)
         return build_current_session(context)

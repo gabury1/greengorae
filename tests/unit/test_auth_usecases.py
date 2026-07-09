@@ -656,6 +656,19 @@ def test_get_current_session_allows_onboarding_store():
     assert result.store_id == str(STORE_ID)
 
 
+@pytest.mark.parametrize("store_status", ["INACTIVE", "ARCHIVED"])
+def test_get_current_session_can_skip_store_status_gate_for_settings(store_status):
+    usecase = GetCurrentSessionUsecase(
+        FakeAuthRepository(context=membership_context(store_status=store_status)),
+        FakeTokenService(),
+    )
+
+    result = usecase.execute("access-token", allow_inactive_store=True)
+
+    assert isinstance(result, CurrentSession)
+    assert result.store_id == str(STORE_ID)
+
+
 def test_get_current_session_rejects_when_member_has_no_membership_for_store():
     """매장 격리: 토큰의 (member, store)로 활성 멤버십을 못 찾으면 세션 거부.
 

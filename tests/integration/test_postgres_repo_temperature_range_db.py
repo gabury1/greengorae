@@ -49,15 +49,20 @@ def _cleanup(engine) -> None:
         )
 
 
-def _seed_store(conn, store_id: str, business_hours_json: str = "{}") -> None:
+def _seed_store(
+    conn,
+    store_id: str,
+    business_hours_json: str = "{}",
+    status: str = "ACTIVE",
+) -> None:
     conn.execute(
         text(
             """
             insert into stores (id, name, address, region, store_type, status, business_hours)
-            values (:id, 'TEMP TEST', 'addr', 'seoul', 'pc_cafe', 'ACTIVE', cast(:bh as jsonb))
+            values (:id, 'TEMP TEST', 'addr', 'seoul', 'pc_cafe', :status, cast(:bh as jsonb))
             """
         ),
-        {"id": store_id, "bh": business_hours_json},
+        {"id": store_id, "bh": business_hours_json, "status": status},
     )
 
 
@@ -174,3 +179,41 @@ def test_update_without_active_policy_returns_none(repo):
         _seed_store(conn, STORE_NO_POLICY_ID)
 
     assert repo.update_mobile_temperature_range(STORE_NO_POLICY_ID, 24.0, 27.0) is None
+
+    with engine.connect() as conn:
+        count = conn.execute(
+            text(
+                """
+                select count(*)
+                from control_policies
+                where store_id = :sid
+                  and aircon_id is null
+                  and status = 'ACTIVE'
+                """
+            ),
+            {"sid": STORE_NO_POLICY_ID},
+        ).scalar_one()
+
+    assert count == 0
+
+
+def test_update_business_hours_does_not_filter_by_store_status(repo):
+    engine = create_engine(DB_URL)
+    business_hours = {
+        "weekly": {
+            "mon": {"open": "09:00", "close": "22:00"},
+            "tue": {"open": "09:00", "close": "22:00"},
+            "wed": {"open": "09:00", "close": "22:00"},
+            "thu": {"open": "09:00", "close": "22:00"},
+            "fri": {"open": "09:00", "close": "23:00"},
+            "sat": {"open": "00:00", "close": "24:00"},
+            "sun": None,
+        },
+        "overrides": [],
+    }
+    with engine.begin() as conn:
+        _seed_store(conn, STORE_NO_POLICY_ID, "{}", status="ARCHIVED")
+
+    result = repo.update_mobile_business_hours(STORE_NO_POLICY_ID, business_hours)
+
+    assert result == business_hours

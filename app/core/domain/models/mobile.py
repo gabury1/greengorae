@@ -11,7 +11,8 @@ class MobileTemperatureRange(BaseModel):
 
 class MobileSettings(BaseModel):
     temperature_range: Optional[MobileTemperatureRange] = None
-    business_hours: dict
+    # None = 영업시간 미설정(레거시/신규 store). 빈 weekly로 위장하지 않는다.
+    business_hours: Optional[dict] = None
 
 
 class MobileHomeSnapshot(BaseModel):

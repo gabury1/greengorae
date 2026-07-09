@@ -9,3 +9,4 @@ __pycache__/
 .DS_Store
 backups/
 apple_key
+.tmp/

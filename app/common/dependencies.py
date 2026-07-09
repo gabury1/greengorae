@@ -135,6 +135,16 @@ def get_current_session(
     return get_container(request).get_current_session_usecase.execute(access_token)
 
 
+def get_current_settings_session(
+    request: Request,
+    access_token: str = Depends(get_bearer_token),
+) -> CurrentSession:
+    return get_container(request).get_current_session_usecase.execute(
+        access_token,
+        allow_inactive_store=True,
+    )
+
+
 def get_mobile_home_usecase(request: Request) -> GetMobileHomeUsecase:
     return get_container(request).get_mobile_home_usecase
 

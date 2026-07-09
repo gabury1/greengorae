@@ -352,6 +352,46 @@ class PostgresRepository(SensorRepository):
                     "store_type": store_type,
                 },
             )
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO control_policies (
+                        id,
+                        store_id,
+                        aircon_id,
+                        name,
+                        mode,
+                        status,
+                        min_target_temp,
+                        max_target_temp,
+                        default_target_temp,
+                        temperature_deadband_c,
+                        min_command_interval_seconds,
+                        business_hours_only,
+                        parameters
+                    )
+                    VALUES (
+                        cast(:id as uuid),
+                        cast(:store_id as uuid),
+                        null,
+                        'Dashboard Default Policy',
+                        'AUTO_CONTROL',
+                        'ACTIVE',
+                        24.00,
+                        26.00,
+                        25.00,
+                        0.50,
+                        300,
+                        true,
+                        jsonb_build_object('source', 'dashboard_store_create')
+                    )
+                    """
+                ),
+                {
+                    "id": str(uuid7()),
+                    "store_id": store_id,
+                },
+            )
         return store_id
 
     def list_dashboard_store_summaries(self) -> list[DashboardStoreSummary]:
@@ -1081,7 +1121,7 @@ class PostgresRepository(SensorRepository):
 
         return MobileSettings(
             temperature_range=temperature_range,
-            business_hours=row["business_hours"] or self._empty_business_hours(),
+            business_hours=row["business_hours"],
         )
 
     def update_mobile_temperature_range(
@@ -1131,7 +1171,6 @@ class PostgresRepository(SensorRepository):
                         business_hours = :business_hours,
                         updated_at = now()
                     where id = :store_id
-                      and status = 'ACTIVE'
                     returning business_hours
                     """
                 ).bindparams(bindparam("business_hours", type_=postgresql.JSONB)),

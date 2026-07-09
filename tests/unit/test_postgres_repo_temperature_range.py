@@ -135,3 +135,22 @@ def test_update_mobile_temperature_range_returns_none_when_policy_missing(monkey
     repo, engine = build_repo(monkeypatch, None)
 
     assert repo.update_mobile_temperature_range("store-1", 24.0, 27.0) is None
+    joined = _joined(engine)
+    assert "update control_policies" in joined
+    assert "insert into control_policies" not in joined
+
+
+def test_update_mobile_business_hours_does_not_filter_by_store_status(monkeypatch):
+    business_hours = {"weekly": {}, "overrides": []}
+    repo, engine = build_repo(monkeypatch, {"business_hours": business_hours})
+
+    result = repo.update_mobile_business_hours("store-1", business_hours)
+
+    assert result == business_hours
+    update_sql, params = next(
+        (sql, p) for sql, p in engine.calls if "update stores" in sql.lower()
+    )
+    low = update_sql.lower()
+    assert "status" not in low
+    assert params["store_id"] == "store-1"
+    assert params["business_hours"] == business_hours

@@ -72,6 +72,17 @@ def _cleanup(engine) -> None:
         conn.execute(
             text(
                 """
+                DELETE FROM control_policies
+                WHERE store_id IN (
+                    SELECT id FROM stores WHERE name = :name
+                )
+                """
+            ),
+            {"name": _TEST_STORE_NAME},
+        )
+        conn.execute(
+            text(
+                """
                 DELETE FROM store_invitations
                 WHERE store_id IN (
                     SELECT id FROM stores WHERE name = :name
@@ -130,6 +141,29 @@ def test_c1_create_store_returns_201(client: TestClient):
     data = body["data"]
     assert data["name"] == _TEST_STORE_NAME
     assert "id" in data and len(data["id"]) > 0
+
+    engine = _make_engine()
+    try:
+        with engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    """
+                    select min_target_temp, max_target_temp, default_target_temp
+                    from control_policies
+                    where store_id = :store_id
+                      and aircon_id is null
+                      and status = 'ACTIVE'
+                    """
+                ),
+                {"store_id": data["id"]},
+            ).mappings().first()
+    finally:
+        engine.dispose()
+
+    assert row is not None
+    assert float(row["min_target_temp"]) == 24.0
+    assert float(row["max_target_temp"]) == 26.0
+    assert float(row["default_target_temp"]) == 25.0
 
 
 # ────────────────────────────────────────────────────────────────────────────

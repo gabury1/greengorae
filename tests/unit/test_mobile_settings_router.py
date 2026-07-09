@@ -3,7 +3,8 @@ from dataclasses import dataclass
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.common.dependencies import get_current_session, get_mobile_settings_usecase
+from app.common.dependencies import get_current_session, get_current_settings_session, get_mobile_settings_usecase
+from app.common.error import AppException, AuthErrorCode
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.application.auth import CurrentSession
 
@@ -46,7 +47,10 @@ class FakeGetMobileSettingsUsecase:
 def build_test_client(usecase: FakeGetMobileSettingsUsecase) -> TestClient:
     app = FastAPI()
     app.include_router(api_v1_router)
-    app.dependency_overrides[get_current_session] = lambda: CurrentSession(
+    app.dependency_overrides[get_current_session] = lambda: (_ for _ in ()).throw(
+        AppException(AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
+    )
+    app.dependency_overrides[get_current_settings_session] = lambda: CurrentSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
         store_role="owner",
@@ -114,3 +118,23 @@ def test_mobile_settings_returns_null_temperature_range_without_policy():
     assert "temperature_range" in data
     assert data["temperature_range"] is None
     assert data["business_hours"]["overrides"] == []
+
+
+class FakeGetMobileSettingsUsecaseWithoutBusinessHours:
+    def execute(self, session: CurrentSession):
+        return FakeMobileSettings(
+            temperature_range=None,
+            business_hours=None,
+        )
+
+
+def test_mobile_settings_returns_null_business_hours_when_not_configured():
+    client = build_test_client(FakeGetMobileSettingsUsecaseWithoutBusinessHours())
+
+    response = client.get("/api/v1/mobile/settings")
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    # 미설정 store는 빈 weekly(전 요일 휴무처럼 보이는 값)가 아니라 명시적 null
+    assert "business_hours" in data
+    assert data["business_hours"] is None
