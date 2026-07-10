@@ -75,24 +75,54 @@ def classify_freshness(
     """관측 목록의 신선도 분류. 스펙 §6.
 
     - STALE: 유효 관측 없음 또는 최신이 stale_seconds 초과
-    - FRESH_PAIR: 최신 2개가 모두 stale_seconds 이내 + 간격 60~600초
+    - FRESH_PAIR: 최신 + "60~600초 이전인 가장 최근 관측" 쌍이 존재 (둘 다 fresh)
     - PARTIAL: 그 외 (최신은 fresh)
+
+    쌍 선택은 '최신 2개 고정'이 아니라 탐색이다 — 파일럿 센서는 30초 주기로 보고하므로
+    최신 2개 고정이면 간격이 항상 60초 미만이라 영원히 PARTIAL(FSM 동결)이 된다.
     """
+    return (
+        Freshness.FRESH_PAIR
+        if _find_pair(observations, now, config) is not None
+        else _classify_without_pair(observations, now, config)
+    )
+
+
+def _classify_without_pair(
+    observations: list[ZoneObservation],
+    now: datetime,
+    config: ZoneRuleConfig,
+) -> Freshness:
     ordered = _valid_temperature_obs(observations, now)
     if not ordered:
         return Freshness.STALE
     latest = ordered[0]
     if (now - latest.measured_at).total_seconds() >= config.stale_seconds:
         return Freshness.STALE
-    if len(ordered) < 2:
-        return Freshness.PARTIAL
-    second = ordered[1]
-    if (now - second.measured_at).total_seconds() >= config.stale_seconds:
-        return Freshness.PARTIAL
-    gap = (latest.measured_at - second.measured_at).total_seconds()
-    if not (config.obs_min_gap_seconds <= gap <= config.obs_max_gap_seconds):
-        return Freshness.PARTIAL
-    return Freshness.FRESH_PAIR
+    return Freshness.PARTIAL
+
+
+def _find_pair(
+    observations: list[ZoneObservation],
+    now: datetime,
+    config: ZoneRuleConfig,
+) -> tuple[ZoneObservation, ZoneObservation] | None:
+    """(최신 fresh 관측, 그보다 60~600초 이전인 가장 최근 fresh 관측) 탐색."""
+    ordered = _valid_temperature_obs(observations, now)
+    if not ordered:
+        return None
+    latest = ordered[0]
+    if (now - latest.measured_at).total_seconds() >= config.stale_seconds:
+        return None
+    for candidate in ordered[1:]:
+        if (now - candidate.measured_at).total_seconds() >= config.stale_seconds:
+            break  # 최신순 정렬이라 이후는 전부 stale
+        gap = (latest.measured_at - candidate.measured_at).total_seconds()
+        if gap > config.obs_max_gap_seconds:
+            break
+        if gap >= config.obs_min_gap_seconds:
+            return latest, candidate
+    return None
 
 
 def fresh_pair(
@@ -100,11 +130,8 @@ def fresh_pair(
     now: datetime,
     config: ZoneRuleConfig,
 ) -> tuple[ZoneObservation, ZoneObservation] | None:
-    """FRESH_PAIR일 때 (최신, 그 다음) 관측쌍. 아니면 None."""
-    if classify_freshness(observations, now, config) is not Freshness.FRESH_PAIR:
-        return None
-    ordered = _valid_temperature_obs(observations, now)
-    return ordered[0], ordered[1]
+    """FRESH_PAIR일 때 (최신, 60~600초 이전 최근) 관측쌍. 아니면 None."""
+    return _find_pair(observations, now, config)
 
 
 def command_for_mode(mode: ZoneFsmMode, config: ZoneRuleConfig) -> DesiredCommand:

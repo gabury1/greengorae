@@ -239,7 +239,8 @@ class RuleAutoControlUsecase:
         node_ids = [
             str(a.sensor_node.id) for a in awns if a.sensor_node is not None
         ]
-        observations = self._reading_repo.get_recent_observations(node_ids, per_node=2)
+        # per_node=6: 센서 30초 주기 기준 최근 ~3분 창 — fresh 쌍 탐색(60~600초 간격)에 충분
+        observations = self._reading_repo.get_recent_observations(node_ids, per_node=6)
 
         sent = 0
         new_zones: dict[str, ZoneControlState] = dict(state.zones)

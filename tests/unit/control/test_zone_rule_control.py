@@ -286,3 +286,48 @@ class TestFutureObservations:
                             measured_at=NOW - timedelta(minutes=2)),
         ]
         assert classify_freshness(obs, NOW, CFG) is Freshness.FRESH_PAIR
+
+
+class TestHighFrequencySensor:
+    """Fable 적대검증 생존 개선안 controls-1: 30초 보고 주기 센서에서 FSM 동결 방지.
+
+    파일럿 펌웨어는 30초마다 보고한다(config: 리포트 주기 30s×3=offline 90s).
+    '최신 2개' 고정 선택이면 간격 30초 < 60초라 영원히 PARTIAL → 전이 불능.
+    수정: 최신 유효 관측 + 그보다 60~600초 이전인 가장 최근 관측을 쌍으로 탐색.
+    """
+
+    def _cadence_obs(self, period_seconds: float, count: int, temp: float):
+        from datetime import timedelta
+        return [
+            ZoneObservation(
+                temperature=temp, humidity=50.0,
+                measured_at=NOW - timedelta(seconds=period_seconds * i),
+            )
+            for i in range(1, count + 1)
+        ]
+
+    def test_30s_cadence_forms_fresh_pair(self):
+        obs = self._cadence_obs(30, 8, 23.0)  # 30초 간격 8개
+        assert classify_freshness(obs, NOW, CFG) is Freshness.FRESH_PAIR
+
+    def test_30s_cadence_pair_spans_at_least_60s(self):
+        from app.core.domain.services.zone_rule_control import fresh_pair
+        obs = self._cadence_obs(30, 8, 23.0)
+        pair = fresh_pair(obs, NOW, CFG)
+        assert pair is not None
+        gap = (pair[0].measured_at - pair[1].measured_at).total_seconds()
+        assert 60 <= gap <= 600
+
+    def test_30s_cadence_fsm_transitions(self):
+        obs = self._cadence_obs(30, 8, 23.8)  # 전부 hot
+        state = ZoneControlState(
+            fsm=ZoneFsmMode.HOLD, desired=command_for_mode(ZoneFsmMode.HOLD, CFG)
+        )
+        new = step_zone_open(state, obs, NOW, CFG)
+        assert new.fsm is ZoneFsmMode.BOOST
+
+    def test_only_two_close_observations_still_partial(self):
+        obs = self._cadence_obs(30, 2, 23.0)  # 30초·60초 전 — 60초 쌍 존재
+        # 최신(30초 전) + 60초 이전 조건: 두 번째는 60초 전 → 간격 30초 < 60 → 쌍 불가?
+        # 아니다: 최신과 두 번째의 간격은 30초. 유효쌍 없음 → PARTIAL.
+        assert classify_freshness(obs, NOW, CFG) is Freshness.PARTIAL
