@@ -14,6 +14,7 @@ TEMPIO_CONTROL_STORE_ALLOWLIST에서 이 매장 제외로 비활성화하고, �
   이 매장 제외 필수(서버 자동제어와 충돌 방지).
 """
 import json
+import os
 import sys
 import time as _time
 from datetime import datetime, time as dtime, timedelta, date
@@ -31,8 +32,8 @@ KST = ZoneInfo("Asia/Seoul")
 # ══════════════════════════════════════════════════════════════════════
 STORE_ID    = "019f4806"                 # 서버 allowlist에서 제외할 store id
 HUB_TOPIC   = "14c19fc6a238"             # hub MAC 14:C1:9F:C6:A2:38 → 토픽 형식
-BROKER_HOST = "localhost"                # EC2 호스트에서 실행 시 localhost
-BROKER_PORT = 1883
+BROKER_HOST = os.environ.get("SIMPLE_CONTROL_BROKER_HOST", "localhost")   # compose에선 mosquitto
+BROKER_PORT = int(os.environ.get("SIMPLE_CONTROL_BROKER_PORT", "1883"))
 
 # 존별: 자기 센서(node_id)로 자기 AC(IR target) 독립 제어
 ZONES = {
