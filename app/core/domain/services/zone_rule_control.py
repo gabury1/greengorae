@@ -1,0 +1,209 @@
+"""OPEN 존 FSM — HOLD/BOOST/ECO + fresh 2회 판정 + stale fail-safe. 순수 함수.
+
+스펙 §4·§6. 모든 함수는 now·관측·상태를 인자로 받고 DB/MQTT를 모른다.
+
+전이표 (모두 fresh 2회 필요):
+  HOLD → BOOST : T ≥ M+deadband
+  HOLD → ECO   : T ≤ M−deadband 그리고 (RH gate 통과 또는 T < L 과냉)
+  BOOST → HOLD : T ≤ M
+  BOOST → ECO  : T < L (과냉 직행 — 유일한 2단계 점프)
+  ECO → HOLD   : T ≥ M, 또는 (T ≥ L 이고 RH ≥ gate)
+  ECO 유지     : T < L이면 RH 무관 (과냉 방지 > 습도)
+
+stale fail-safe:
+  BOOST 중 stale → COOL(H) 1회 후 정지 (아는 마지막 공격 명령만 보수적으로 해제)
+  HOLD/ECO 중 stale → 명령 변경 없이 정지 (M/H는 안전한 온도)
+  복구: fresh 2회 확보 → HOLD 재진입
+"""
+from dataclasses import dataclass
+from datetime import datetime
+from enum import Enum
+
+from app.core.domain.models.rule_control import (
+    DesiredCommand,
+    ZoneControlState,
+    ZoneFsmMode,
+    ZoneObservation,
+)
+
+
+@dataclass(frozen=True)
+class ZoneRuleConfig:
+    """존 FSM 파라미터. L/M/H는 policy min/default/max_target_temp."""
+
+    low_c: float
+    mid_c: float
+    high_c: float
+    deadband_c: float = 0.5
+    rh_gate_pct: float = 65.0
+    stale_seconds: int = 600
+    obs_min_gap_seconds: int = 60
+    obs_max_gap_seconds: int = 600
+
+
+class Freshness(str, Enum):
+    FRESH_PAIR = "FRESH_PAIR"  # 유효 관측쌍 확보 — 전이 가능
+    PARTIAL = "PARTIAL"        # 최신은 fresh지만 쌍 미충족 — 전이 보류
+    STALE = "STALE"            # 최신 관측이 없거나 오래됨 — fail-safe
+
+
+def _valid_temperature_obs(
+    observations: list[ZoneObservation],
+) -> list[ZoneObservation]:
+    """temperature 있는 관측만, 최신순 정렬."""
+    valid = [o for o in observations if o.temperature is not None]
+    return sorted(valid, key=lambda o: o.measured_at, reverse=True)
+
+
+def classify_freshness(
+    observations: list[ZoneObservation],
+    now: datetime,
+    config: ZoneRuleConfig,
+) -> Freshness:
+    """관측 목록의 신선도 분류. 스펙 §6.
+
+    - STALE: 유효 관측 없음 또는 최신이 stale_seconds 초과
+    - FRESH_PAIR: 최신 2개가 모두 stale_seconds 이내 + 간격 60~600초
+    - PARTIAL: 그 외 (최신은 fresh)
+    """
+    ordered = _valid_temperature_obs(observations)
+    if not ordered:
+        return Freshness.STALE
+    latest = ordered[0]
+    if (now - latest.measured_at).total_seconds() >= config.stale_seconds:
+        return Freshness.STALE
+    if len(ordered) < 2:
+        return Freshness.PARTIAL
+    second = ordered[1]
+    if (now - second.measured_at).total_seconds() >= config.stale_seconds:
+        return Freshness.PARTIAL
+    gap = (latest.measured_at - second.measured_at).total_seconds()
+    if not (config.obs_min_gap_seconds <= gap <= config.obs_max_gap_seconds):
+        return Freshness.PARTIAL
+    return Freshness.FRESH_PAIR
+
+
+def fresh_pair(
+    observations: list[ZoneObservation],
+    now: datetime,
+    config: ZoneRuleConfig,
+) -> tuple[ZoneObservation, ZoneObservation] | None:
+    """FRESH_PAIR일 때 (최신, 그 다음) 관측쌍. 아니면 None."""
+    if classify_freshness(observations, now, config) is not Freshness.FRESH_PAIR:
+        return None
+    ordered = _valid_temperature_obs(observations)
+    return ordered[0], ordered[1]
+
+
+def command_for_mode(mode: ZoneFsmMode, config: ZoneRuleConfig) -> DesiredCommand:
+    """FSM 상태 → IR 절대 상태. OPEN은 COOL-only, fan=AUTO 고정 (습도 계약)."""
+    temp_by_mode = {
+        ZoneFsmMode.HOLD: config.mid_c,
+        ZoneFsmMode.BOOST: config.low_c,
+        ZoneFsmMode.ECO: config.high_c,
+    }
+    return DesiredCommand(
+        power=True, mode="COOL", temp=int(round(temp_by_mode[mode])), fan="AUTO"
+    )
+
+
+def _both(pair: tuple[ZoneObservation, ZoneObservation], predicate) -> bool:
+    return predicate(pair[0]) and predicate(pair[1])
+
+
+def _rh_gate_passes(
+    pair: tuple[ZoneObservation, ZoneObservation], config: ZoneRuleConfig
+) -> bool:
+    """soft ECO 허용 조건: 두 관측 모두 유효 RH < gate. RH 미상은 불통과."""
+    return _both(
+        pair, lambda o: o.humidity is not None and o.humidity < config.rh_gate_pct
+    )
+
+
+def _rh_high(pair: tuple[ZoneObservation, ZoneObservation], config: ZoneRuleConfig) -> bool:
+    """ECO→HOLD 습도 복귀 조건: 두 관측 모두 유효 RH ≥ gate."""
+    return _both(
+        pair, lambda o: o.humidity is not None and o.humidity >= config.rh_gate_pct
+    )
+
+
+def _next_mode(
+    mode: ZoneFsmMode,
+    pair: tuple[ZoneObservation, ZoneObservation],
+    config: ZoneRuleConfig,
+) -> ZoneFsmMode:
+    low, mid, db = config.low_c, config.mid_c, config.deadband_c
+    overcool = _both(pair, lambda o: o.temperature < low)
+
+    if mode is ZoneFsmMode.HOLD:
+        if _both(pair, lambda o: o.temperature >= mid + db):
+            return ZoneFsmMode.BOOST
+        if _both(pair, lambda o: o.temperature <= mid - db):
+            if overcool or _rh_gate_passes(pair, config):
+                return ZoneFsmMode.ECO
+        return ZoneFsmMode.HOLD
+
+    if mode is ZoneFsmMode.BOOST:
+        if overcool:
+            return ZoneFsmMode.ECO
+        if _both(pair, lambda o: o.temperature <= mid):
+            return ZoneFsmMode.HOLD
+        return ZoneFsmMode.BOOST
+
+    # ECO
+    if overcool:
+        return ZoneFsmMode.ECO  # 과냉 방지 > 습도
+    if _both(pair, lambda o: o.temperature >= mid):
+        return ZoneFsmMode.HOLD
+    if _rh_high(pair, config) and _both(pair, lambda o: o.temperature >= low):
+        return ZoneFsmMode.HOLD  # 습도 복귀
+    return ZoneFsmMode.ECO
+
+
+def step_zone_open(
+    state: ZoneControlState,
+    observations: list[ZoneObservation],
+    now: datetime,
+    config: ZoneRuleConfig,
+) -> ZoneControlState:
+    """OPEN phase의 존 1대 1틱 판정. 새 ZoneControlState를 반환(입력 불변).
+
+    desired가 이전과 달라졌는지는 호출처(usecase)가 비교해 발행을 결정한다.
+    """
+    freshness = classify_freshness(observations, now, config)
+
+    if freshness is Freshness.STALE:
+        if state.stale_halted:
+            return state  # 이미 정지 — 변화 없음
+        if state.fsm is ZoneFsmMode.BOOST:
+            # 공격 냉방(L) 방치가 침묵보다 위험 → H로 1회 해제 후 정지
+            return state.model_copy(
+                update={
+                    "stale_halted": True,
+                    "desired": command_for_mode(ZoneFsmMode.ECO, config),
+                }
+            )
+        return state.model_copy(update={"stale_halted": True})
+
+    if state.stale_halted:
+        if freshness is Freshness.FRESH_PAIR:
+            # 복구: HOLD 재진입, 다음 틱부터 전이 허용
+            return state.model_copy(
+                update={
+                    "stale_halted": False,
+                    "fsm": ZoneFsmMode.HOLD,
+                    "desired": command_for_mode(ZoneFsmMode.HOLD, config),
+                }
+            )
+        return state  # PARTIAL — 복구 보류
+
+    if freshness is Freshness.PARTIAL:
+        # 전이 보류 — 현 모드 명령 유지
+        return state.model_copy(update={"desired": command_for_mode(state.fsm, config)})
+
+    pair = fresh_pair(observations, now, config)
+    assert pair is not None  # FRESH_PAIR 분기
+    new_mode = _next_mode(state.fsm, pair, config)
+    return state.model_copy(
+        update={"fsm": new_mode, "desired": command_for_mode(new_mode, config)}
+    )
