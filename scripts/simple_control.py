@@ -9,9 +9,10 @@ TEMPIO_CONTROL_STORE_ALLOWLIST에서 이 매장 제외로 비활성화하고, �
 실행:  python3 scripts/simple_control.py           # 실제(MQTT)
        python3 scripts/simple_control.py test      # 요일별 시뮬(로직 검증, MQTT 없음)
 
-★ 배포 전 확인(2개, DB nodes/control_policy):
-  - ZONES["K"]["ir"] 주방 IR 풀 MAC (현재 suffix 3b:7a만 확인됨)
-  - ZONES["H"]["open_setpoint"] 홀 목표온도(사장 설정 min_target_temp)
+★ 배포 전 확인(1개, coreDB nodes):
+  - ZONES["K"]["ir_target"] 주방 IR 풀 MAC (현재 suffix 3b:7a만 확인된 플레이스홀더)
+※ main 머지=자동배포(CI)지만 이 스크립트는 standalone — 배포돼도 스스로 실행되지 않는다.
+  EC2에서 수동 실행(systemd 권장). 실행 전 위 MAC + allowlist 제외 필수.
 """
 import json
 import sys
@@ -83,11 +84,25 @@ _last  = {}   # zone -> datetime (마지막 발행)
 _kfsm  = {"phase": "IDLE", "vent_since": None}   # 주방 CLOSED FSM
 
 
-def _emit(zone, power, mode, temp, fan, now, *, force=False):
-    """명령 발행(중복 skip + 15분 가드). force=스케줄전환·드라이오프·FSM(항상 통과)."""
+def _emit(zone, power, mode, temp, fan, now, *, force=False, reassert=None):
+    """명령 발행(중복 skip + 15분 가드). force=스케줄전환·드라이오프·FSM(항상 통과).
+
+    reassert: 같은 목표 상태라도 마지막 발행 후 이 시간이 지나면 재전송(QoS0/IR 유실 대비).
+    안전 크리티컬(야간 주방 COOL)에만 사용 — 영업 중엔 미사용(불필요한 비프음 방지).
+    재전송은 sent_at만 갱신하고 since(상태 진입 시각)는 유지한다(드라이오프 타이머 보존).
+    """
     target = (power, mode, temp, fan)
     cur = _state.get(zone)
     if cur and (cur["power"], cur["mode"], cur["setpoint"], cur["fan"]) == target:
+        if reassert is None or now - cur["sent_at"] < reassert:
+            return
+        cmd = Command.build_ir_command(
+            target=ZONES[zone]["ir_target"], power=power,
+            mode=mode, temp=temp, fan=fan,
+        )
+        _publish(cmd)                                    # 재전송 (멱등)
+        cur["sent_at"] = now
+        _last[zone] = now
         return
     if not force and zone in _last and now - _last[zone] < MIN_INTERVAL:
         return
@@ -96,7 +111,8 @@ def _emit(zone, power, mode, temp, fan, now, *, force=False):
         mode=mode, temp=temp, fan=fan,
     )
     _publish(cmd)
-    _state[zone] = {"power": power, "mode": mode, "setpoint": temp, "fan": fan, "since": now}
+    _state[zone] = {"power": power, "mode": mode, "setpoint": temp, "fan": fan,
+                    "since": now, "sent_at": now}
     _last[zone] = now
 
 
@@ -131,12 +147,17 @@ def phase_of(now):
     return "OPEN", open_dt, close_dt
 
 
-def in_break(now):
+def break_state(now):
+    """브레이크타임 구간 판정: 'BREAK'(송풍) / 'PRE_REOPEN'(재오픈 예열) / None."""
     if now.date() in HOLIDAY_HOURS:          # 공휴일은 브레이크 없음 (공지 기준)
-        return False
+        return None
     bs = datetime.combine(now.date(), BREAK_START, tzinfo=KST)
     be = datetime.combine(now.date(), BREAK_END, tzinfo=KST)
-    return bs <= now < be - PRE_OPEN_LEAD   # 재오픈 10분 전 냉방 복귀
+    if bs <= now < be - PRE_OPEN_LEAD:
+        return "BREAK"
+    if be - PRE_OPEN_LEAD <= now < be:       # 재오픈 10분 전 냉방 복귀
+        return "PRE_REOPEN"
+    return None
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -151,8 +172,12 @@ def control_zone(zone, now, phase):
     elif phase == "PRE_CLOSE":
         _emit(zone, True, "FAN", None, "MEDIUM", now, force=True)   # 마감 전 송풍
     elif phase == "OPEN":
-        if in_break(now):
+        brk = break_state(now)
+        if brk == "BREAK":
             _emit(zone, True, "FAN", None, "MEDIUM", now, force=True)
+            return
+        if brk == "PRE_REOPEN":              # 재오픈 10분 전 냉방 복귀 (스펙 §4)
+            _emit(zone, True, "COOL", S, "MEDIUM", now, force=True)
             return
         if _state.get(zone) is None:         # 콜드스타트(재시작) → COOL(S) 1회, 쾌적 안전 기본
             _emit(zone, True, "COOL", S, "MEDIUM", now, force=True)
@@ -177,7 +202,8 @@ def control_kitchen_closed(now, T):
     if T is None:                            # 센서 없으면 관망(안전: 무행동)
         return
     if T >= K_HOT:                           # 재과열은 어느 상태서든 냉각
-        _emit("K", True, "COOL", K_TARGET, "HIGH", now, force=True)
+        # reassert: 야간 COOL 명령이 유실돼도(QoS0/IR) T≥28 지속 시 30분마다 재전송 — 야채 보호
+        _emit("K", True, "COOL", K_TARGET, "HIGH", now, force=True, reassert=timedelta(minutes=30))
         _kfsm["phase"], _kfsm["vent_since"] = "COOLING", None
     elif p == "COOLING" and T <= K_COOL_DONE:
         _emit("K", True, "FAN", None, "HIGH", now, force=True)      # 송풍(냉각완료)
@@ -228,7 +254,7 @@ def _publish(cmd):
     if _mqtt is None:
         print(f"[{_now():%H:%M}] PUB {topic}  {payload}")   # 시뮬
     else:
-        _mqtt.publish(topic, payload, qos=0)
+        _mqtt.publish(topic, payload, qos=1)   # 브로커까지 전달 보장(재연결 순간 유실 방지)
         print(f"[{_now():%H:%M}] PUB {topic}  {cmd.payload}")
 
 
