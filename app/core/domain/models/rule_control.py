@@ -81,6 +81,8 @@ class ZoneControlState(BaseModel):
 class KitchenControlState(BaseModel):
     phase: KitchenFsmPhase = KitchenFsmPhase.IDLE
     venting_until: Optional[datetime] = None
+    # COOLING 중 fresh→stale로 감시가 정지됐는가 (H 해제 1회 후 복구 대기)
+    stale_halted: bool = False
 
 
 class StoreRuleControlState(BaseModel):
