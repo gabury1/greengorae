@@ -1,7 +1,9 @@
 # 규칙 기반 자동제어 설계 v1 (decide() 교체 — 최종 합의)
 
 - 날짜: 2026-07-11
-- 상태: Fable(Claude) ↔ GPT 5.6 적대적 토론 2라운드 수렴안. 구현 전.
+- 상태: **구현 완료 + 문헌 검증 사이클 1 반영** (Fable↔GPT 토론 2라운드 수렴 → 구현 →
+  문헌 114편 평가·적대검증 → codex 재채점 8.6/10, 조건부 canary GO).
+  평가 상세: `docs/research/2026-07-11-hvac-literature-review.md`
 - 배경: 기존 `greengorae_control.decide()`(W행렬 학습 + probe 컨트롤러)를 버리고,
   검증 가능한 규칙 기반 자동제어로 교체한다. 목표: "단순, 효과, 무오류".
 - 토론 이력: 초안(`47c4fce`) → 존별 독립·절감 근거 보강(`ed6e4b3`) → 본 문서(2라운드 최종).
@@ -43,7 +45,10 @@
 - `L = policy.min_target_temp`, `M = policy.default_target_temp`, `H = policy.max_target_temp`,
   `16 ≤ L < M < H ≤ 30`. 파일럿: L=22, M=23, H=24.
 - `stores.schedule.operating`에 오늘 영업 구간 존재 (모바일 `business_hours`는 정본 아님).
-- 제어 대상 에어컨에 SENSOR_NODE 연결.
+- **전 에어컨에 SENSOR_NODE·IR_NODE 페어링** — 하나라도 빠지면 매장 전체 미시작
+  (일부 존만 제어하면 사장 기대와 달리 조용히 빠진 존이 생김).
+- 파라미터 상호검증: deadband 0.3~2.0, interval 300~3600, 주방 16≤target≤stop<trigger≤35,
+  vent 60~3600초, **IR 정수화(round) 후에도 L<M<H 유지**.
 - 주방 규칙은 `parameters.rule_control.kitchen_sensor_node_id` 있을 때만 활성.
 
 **제어 우선순위** (위가 이김):
@@ -63,7 +68,7 @@
 | PRE_OPEN | [open−10분, open) | 전 존 `COOL(L)/HIGH`. fresh 2회 T≤M이면 `COOL(M)/AUTO` 완화(완화 후 L 복귀 없음). stale이어도 예약 기동은 발행 |
 | OPEN | [open, close−30분) | 존별 HOLD/BOOST/ECO FSM (§4). fan=AUTO 고정 |
 | PRE_CLOSE | [close−30분, close) | `pre_close_fan_enabled=true`(기본): 전 존 `FAN/AUTO`. false: OPEN FSM 유지. setpoint 오버라이드가 있으면 그게 우선 |
-| CLOSED | 그 외 | 진입 엣지에 일반 존 OFF(재단언 없음). 주방 지정 존은 주방 FSM(§5). 휴무일 종일 CLOSED → 주방 보호 상시 동작 |
+| CLOSED | 그 외 | 진입 엣지에 **주방 포함 전 존** OFF(재단언 없음) → 주방 FSM은 다음 틱부터(§5). 휴무일 종일 CLOSED → 주방 보호 상시 동작 |
 
 - 브레이크타임(다중 구간): 각 구간에 동일 규칙 (구간별 PRE_OPEN/PRE_CLOSE, 사이는 CLOSED).
 - phase 엣지 명령은 1회 발행 + 부분실패 시 다음 틱 재발행 (기존 하강엣지 패턴).
@@ -91,6 +96,9 @@ ECO   : COOL(H)/AUTO   ← 절감 (시원할 때)
 | ECO 유지 | T < L이면 RH 높아도 유지 (과냉 방지 > 습도) |
 
 **RH soft gate**: soft ECO(절감 목적 진입)는 fresh 2회 모두 RH < 65%일 때만.
+(65%는 표준의 직접 인용이 아니라 **ECO 차단용 보수적 제품 임계값** — ASHRAE FAQ의
+"재실공간 RH 65% 미만 권고"·ASHRAE 55 습도비 12 g/kg(22~24°C에서 RH 64~72% 상당)과
+정합. 62.1-2022의 기계냉방 규범은 이슬점 15°C — v1은 이슬점 계산을 넣지 않는다.)
 RH ≥ 65% 또는 RH 판정 불가 → `L ≤ T ≤ M−deadband` 구간에서 HOLD 유지(냉방 지속 = 제습 지속).
 RH만으로 BOOST/L/DRY 명령 금지. RH 장기 초과는 "제습 성능 부족"으로 기록만.
 
@@ -122,18 +130,21 @@ VENTING : now ≥ venting_until → OFF → IDLE
   매장 요구 기반 운영 임계값임을 명시.
 - VENTING 목적 = **증발기 코일 건조**(냄새·곰팡이 저감). 실내 제습 아님.
 - COOLING 중 센서 fresh인 동안 30분 재단언.
-- 콜드스타트: state 없음 + fresh 2회 T≥28 → COOLING / 그 외 → OFF 1회 후 IDLE /
-  DB에 `venting_until` 남아 있으면 남은 시간만 VENTING 복원.
+- 콜드스타트·CLOSED 진입 엣지: 주방 존도 기준 OFF 1회 발행 후 IDLE에서 시작 (FSM은
+  다음 틱부터 — 물리 상태 미상인 단방향 IR에서 기준 상태 확립).
+- OPEN 복귀 시 주방 FSM 상태(VENTING 타이머 포함) 리셋 — 다음 CLOSED에 이월 금지.
 - VENTING은 센서 stale이어도 저장된 타이머까지 수행 후 OFF.
 
 ## 6. 센서 신뢰 규칙
 
 **stale**: 최신 유효 관측이 600초 이상 과거.
 
-**fresh 2회**: 서로 다른 최근 관측 2개가 모두 — (a) 600초 이내, (b) 관측 간격 60~600초,
-(c) 시간순 정상·중복 아님, (d) 해당 전이 조건 만족. **틱 2회가 아니라 관측 2개**
-(틱 기준이면 반응이 10분+ 지연됨). RH 조건은 같은 두 관측의 유효 humidity 사용.
-관측 1개뿐이면 stale 단정은 안 하되 상태 전이 보류.
+**fresh 2회**: (최신 fresh 관측) + (그보다 60~600초 이전인 가장 최근 fresh 관측)의
+**탐색 쌍** — 두 관측 모두 해당 전이 조건을 만족해야 한다. **"최신 2개 고정"이 아니다**:
+파일럿 센서는 30초 주기로 보고하므로 최신 2개 고정이면 간격이 항상 60초 미만이라
+영원히 쌍 불성립(FSM 동결)이 된다 (사이클 1 검증에서 발견·수정, per_node=6 조회).
+미래 timestamp 관측(now+30초 초과)은 clock skew·오류로 보고 무효 처리.
+RH 조건은 같은 두 관측의 유효 humidity 사용. 유효쌍 없고 최신만 fresh면 전이 보류(PARTIAL).
 
 **stale fail-safe** (일반 존):
 - HOLD/ECO 중 stale → 재단언 중지, FSM 정지 (현 상태 방치 — M/H는 안전한 온도)
@@ -152,8 +163,11 @@ VENTING : now ≥ venting_until → OFF → IDLE
 덮어써질 수 있다 (파일럿 사장님께 고지).
 
 - 대상: OPEN FSM COOL / on·setpoint 오버라이드 COOL / 주방 COOLING — non-OFF만.
-- 조건: desired command 불변 + 마지막 성공 `acked_at`부터 1,800초 경과 + stale 정지 존 아님
-  + phase·오버라이드 변경 없음.
+- 조건: desired command 불변 + 마지막 publish 성공(`last_publish_at`)부터 1,800초 경과
+  + stale 정지 존 아님 + phase·오버라이드 변경 없음.
+- **정직한 계약**: `last_publish_at`은 MQTT publish 성공까지만 의미한다 — 허브 ACK·
+  에어컨 수신은 보장하지 않는다. 실제 ACK 루프(pending_cmd_id + process_ack + timeout
+  재시도)는 v2. 주방 최초 냉방 명령 유실 시 최대 30분 지연 가능 → 주방 canary는 유인 관찰.
 - 제외: CLOSED 일반 존 OFF(사장 수동 ON을 30분마다 꺼버리는 참사 방지), stale 정지 존,
   종료 시각 도달한 PRE_CLOSE FAN·VENTING.
 - desired 변경 시 타이머 초기화. ACK 실패는 재단언과 별개로 즉시 전송 실패 처리.
@@ -162,7 +176,9 @@ VENTING : now ≥ venting_until → OFF → IDLE
 
 ## 8. 오버라이드 상호작용
 
-- off: 항상 최우선. OFF 발행, 재단언 없음.
+- 오버라이드 시작·만료는 `override_key` 지문 변경으로 감지해 **phase 엣지와 동일하게
+  즉시 반영**한다 (min_command_interval 우회 — 만료 후 최대 5분 구명령 유지 방지).
+- off: 항상 최우선. OFF 발행, 재단언 없음. 주방 FSM 상태도 리셋.
 - on: CLOSED → effective OPEN (OPEN FSM 적용). 만료 시 실제 phase가 CLOSED면 OFF.
 - setpoint: `COOL(지정온도)/AUTO` 고정, FSM·RH gate·PRE_CLOSE FAN 무시, 30분 재단언 대상.
   CLOSED에서 setpoint 단독으로는 전원 안 켬(on과 함께여야). 만료 시 영업 중이면 HOLD, 영업 외면 OFF.
@@ -224,7 +240,9 @@ state 내용: 매장 phase, 에어컨별 {FSM 상태, 마지막 desired command(
 
 1. 정책값·schedule·주방 UUID 검증 (설정 필요 로그 확인)
 2. feature flag OFF로 배포
-3. shadow 3~7일 — phase 판정·밴드·RH·stale·예상 명령 수 로그 검증
+3. shadow 3~7일 — phase 판정·밴드·RH·stale·예상 명령·재단언 로그 검증
+   (shadow는 in-memory 상태로 FSM 연속성·가상 publish 시각·재단언까지 시뮬레이션 —
+   실제 rule_control_state 오염 없음, 재기동 시 리셋은 의도)
 4. 존 1개 canary — PRE_OPEN·OPEN 전이·온도 하강률·BOOST 오버슈트 실측 (정속/인버터 판별)
 5. 주방 FSM canary — 28/25 전이·VENTING 타이머
 6. 전체 존 확대. 이상 시 flag 즉시 OFF (manual-only 복귀)
