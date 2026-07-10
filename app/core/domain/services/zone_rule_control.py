@@ -47,11 +47,23 @@ class Freshness(str, Enum):
     STALE = "STALE"            # 최신 관측이 없거나 오래됨 — fail-safe
 
 
+_FUTURE_SKEW_TOLERANCE_SECONDS = 30  # clock skew 허용치 — 초과 미래 관측은 무효 (P0-5)
+
+
 def _valid_temperature_obs(
     observations: list[ZoneObservation],
+    now: datetime,
 ) -> list[ZoneObservation]:
-    """temperature 있는 관측만, 최신순 정렬."""
-    valid = [o for o in observations if o.temperature is not None]
+    """temperature 있고 미래가 아닌 관측만, 최신순 정렬.
+
+    measured_at이 now보다 30초 이상 미래면 clock skew·오류 timestamp로 보고 버린다 —
+    미래 관측을 fresh로 믿으면 잘못된 냉방이 장기간 유지될 수 있다.
+    """
+    valid = [
+        o for o in observations
+        if o.temperature is not None
+        and (o.measured_at - now).total_seconds() <= _FUTURE_SKEW_TOLERANCE_SECONDS
+    ]
     return sorted(valid, key=lambda o: o.measured_at, reverse=True)
 
 
@@ -66,7 +78,7 @@ def classify_freshness(
     - FRESH_PAIR: 최신 2개가 모두 stale_seconds 이내 + 간격 60~600초
     - PARTIAL: 그 외 (최신은 fresh)
     """
-    ordered = _valid_temperature_obs(observations)
+    ordered = _valid_temperature_obs(observations, now)
     if not ordered:
         return Freshness.STALE
     latest = ordered[0]
@@ -91,7 +103,7 @@ def fresh_pair(
     """FRESH_PAIR일 때 (최신, 그 다음) 관측쌍. 아니면 None."""
     if classify_freshness(observations, now, config) is not Freshness.FRESH_PAIR:
         return None
-    ordered = _valid_temperature_obs(observations)
+    ordered = _valid_temperature_obs(observations, now)
     return ordered[0], ordered[1]
 
 
@@ -171,6 +183,17 @@ def step_zone_open(
     desired가 이전과 달라졌는지는 호출처(usecase)가 비교해 발행을 결정한다.
     """
     freshness = classify_freshness(observations, now, config)
+
+    # 콜드스타트 (스펙 §4): desired 없음 → 관측과 무관하게 COOL(M)/AUTO 1회 → HOLD.
+    # 다음 틱부터 전이 허용. 재시작 직후 hot pair가 곧바로 BOOST(L)를 쏘는 것 방지 (P0-4).
+    if state.desired is None:
+        return state.model_copy(
+            update={
+                "fsm": ZoneFsmMode.HOLD,
+                "desired": command_for_mode(ZoneFsmMode.HOLD, config),
+                "stale_halted": freshness is Freshness.STALE,
+            }
+        )
 
     if freshness is Freshness.STALE:
         if state.stale_halted:

@@ -98,7 +98,10 @@ class TestFreshness:
 
 class TestHoldTransitions:
     def _state(self) -> ZoneControlState:
-        return ZoneControlState(fsm=ZoneFsmMode.HOLD)
+        # 확립된 HOLD 상태 (desired 있음 — 콜드스타트 아님)
+        return ZoneControlState(
+            fsm=ZoneFsmMode.HOLD, desired=command_for_mode(ZoneFsmMode.HOLD, CFG)
+        )
 
     def test_hot_pair_enters_boost(self):
         new = step_zone_open(self._state(), _pair(23.5, 23.6), NOW, CFG)
@@ -140,7 +143,9 @@ class TestHoldTransitions:
 
 class TestBoostTransitions:
     def _state(self) -> ZoneControlState:
-        return ZoneControlState(fsm=ZoneFsmMode.BOOST)
+        return ZoneControlState(
+            fsm=ZoneFsmMode.BOOST, desired=command_for_mode(ZoneFsmMode.BOOST, CFG)
+        )
 
     def test_returns_to_hold_at_or_below_mid(self):
         new = step_zone_open(self._state(), _pair(23.0, 22.9), NOW, CFG)
@@ -159,7 +164,9 @@ class TestBoostTransitions:
 
 class TestEcoTransitions:
     def _state(self) -> ZoneControlState:
-        return ZoneControlState(fsm=ZoneFsmMode.ECO)
+        return ZoneControlState(
+            fsm=ZoneFsmMode.ECO, desired=command_for_mode(ZoneFsmMode.ECO, CFG)
+        )
 
     def test_returns_to_hold_at_or_above_mid(self):
         new = step_zone_open(self._state(), _pair(23.0, 23.2), NOW, CFG)
@@ -229,3 +236,53 @@ class TestStaleFailSafe:
         new = step_zone_open(state, [_obs(2, 23.0)], NOW, CFG)  # PARTIAL
         assert new.stale_halted is True
         assert new.desired == state.desired
+
+
+class TestColdStart:
+    """스펙 §4: 콜드스타트(desired 없음)는 관측과 무관하게 COOL(M)/AUTO 1회 → HOLD.
+
+    codex 검증 P0-4: 재시작 직후 hot pair가 곧바로 BOOST(L)를 쏘던 스펙 위반 수정.
+    """
+
+    def test_cold_start_hot_pair_still_holds_first(self):
+        state = ZoneControlState()  # desired=None
+        new = step_zone_open(state, _pair(23.8, 23.9), NOW, CFG)
+        assert new.fsm is ZoneFsmMode.HOLD
+        assert new.desired == command_for_mode(ZoneFsmMode.HOLD, CFG)
+
+    def test_cold_start_stale_sends_hold_once_and_halts(self):
+        state = ZoneControlState()
+        new = step_zone_open(state, [], NOW, CFG)
+        assert new.desired == command_for_mode(ZoneFsmMode.HOLD, CFG)
+        assert new.stale_halted is True
+
+    def test_second_tick_after_cold_start_can_transition(self):
+        state = ZoneControlState(
+            fsm=ZoneFsmMode.HOLD, desired=command_for_mode(ZoneFsmMode.HOLD, CFG)
+        )
+        new = step_zone_open(state, _pair(23.8, 23.9), NOW, CFG)
+        assert new.fsm is ZoneFsmMode.BOOST
+
+
+class TestFutureObservations:
+    """codex 검증 P0-5: clock skew·미래 timestamp 관측은 판정에 쓰지 않는다."""
+
+    def test_future_observations_are_ignored(self):
+        from datetime import timedelta
+        future = [
+            ZoneObservation(temperature=23.0, humidity=50.0,
+                            measured_at=NOW + timedelta(minutes=1)),
+            ZoneObservation(temperature=23.0, humidity=50.0,
+                            measured_at=NOW + timedelta(minutes=3)),
+        ]
+        assert classify_freshness(future, NOW, CFG) is Freshness.STALE
+
+    def test_slight_clock_skew_tolerated(self):
+        from datetime import timedelta
+        obs = [
+            ZoneObservation(temperature=23.0, humidity=50.0,
+                            measured_at=NOW + timedelta(seconds=10)),  # 30초 허용 내
+            ZoneObservation(temperature=23.0, humidity=50.0,
+                            measured_at=NOW - timedelta(minutes=2)),
+        ]
+        assert classify_freshness(obs, NOW, CFG) is Freshness.FRESH_PAIR
