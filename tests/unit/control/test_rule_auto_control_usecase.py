@@ -354,14 +354,20 @@ class TestClosedPhase:
         policy = _policy(
             parameters={"rule_control": {"kitchen_sensor_node_id": kitchen_node_id}}
         )
-        usecase, cmd, _ = _build(
-            [hall, kitchen], policy=lambda: policy,
-            readings={kitchen_node_id: _obs_pair(CLOSED_NOW, 28.5, 28.2)},
-        )
+        readings = {kitchen_node_id: _obs_pair(CLOSED_NOW, 28.5, 28.2)}
+        usecase, cmd, _ = _build([hall, kitchen], policy=lambda: policy, readings=readings)
+
+        # CLOSED 진입 틱: 전 존 기준 OFF (주방 포함 — P0-2)
         await usecase.run_cycle("s1", now=CLOSED_NOW)
         by_target = {c.target: c.payload for _, c in cmd.sent}
-        assert by_target["IR:01"] == {"power": False}  # 일반 존 OFF
-        assert by_target["IR:02"] == {
+        assert by_target["IR:01"] == {"power": False}
+        assert by_target["IR:02"] == {"power": False}
+
+        # 다음 틱부터 주방 FSM: IDLE → COOLING
+        next_now = CLOSED_NOW + timedelta(minutes=5)
+        readings[kitchen_node_id] = _obs_pair(next_now, 28.5, 28.2)
+        await usecase.run_cycle("s1", now=next_now)
+        assert cmd.sent[-1][1].payload == {
             "power": True, "mode": MODE_COOL, "temp": 22, "fan": FAN_HIGH,
         }
 
@@ -445,3 +451,191 @@ class TestPartialFailure:
         usecase._command_service._fail_targets = set()  # 회복
         await usecase.run_cycle("s1", now=next_now)
         assert [c.target for _, c in cmd.sent] == ["IR:01", "IR:02"]
+
+
+class TestKitchenClosedEntry:
+    """codex 검증 P0-2/3, P1-10: CLOSED 진입·콜드스타트 시 주방 존 기준 OFF + OPEN 복귀 리셋."""
+
+    def _kitchen_setup(self, state_repo=None):
+        hall = _awn("홀", "IR:01", "SN:01")
+        kitchen = _awn("주방", "IR:02", "SN:02")
+        kitchen_node_id = str(kitchen.sensor_node.id)
+        policy = _policy(
+            parameters={"rule_control": {"kitchen_sensor_node_id": kitchen_node_id}}
+        )
+        usecase, cmd, state = _build(
+            [hall, kitchen], policy=lambda: policy, readings={},
+            state_repo=state_repo,
+        )
+        return usecase, cmd, state, hall, kitchen
+
+    async def test_closed_entry_turns_kitchen_zone_off_too(self):
+        """영업 중 COOL이던 주방 에어컨이 CLOSED 진입 엣지에 OFF를 받아야 한다."""
+        usecase, cmd, state, hall, kitchen = self._kitchen_setup()
+        usecase._reading_repo.by_node.update({
+            str(hall.sensor_node.id): _obs_pair(OPEN_NOW, 23.0, 23.0),
+            str(kitchen.sensor_node.id): _obs_pair(OPEN_NOW, 23.0, 23.0),
+        })
+        await usecase.run_cycle("s1", now=OPEN_NOW)  # OPEN — 둘 다 COOL(M)
+        # 마감 후 첫 틱 (주방 온도 26 — FSM IDLE 조건)
+        readings = usecase._reading_repo.by_node
+        readings[str(hall.sensor_node.id)] = _obs_pair(CLOSED_NOW, 26.0, 26.0)
+        readings[str(kitchen.sensor_node.id)] = _obs_pair(CLOSED_NOW, 26.0, 26.0)
+        await usecase.run_cycle("s1", now=CLOSED_NOW)
+
+        offs = [c.target for _, c in cmd.sent if c.payload == {"power": False}]
+        assert "IR:02" in offs  # 주방도 OFF (기존 버그: COOL 유지 방치)
+        assert "IR:01" in offs
+
+    async def test_kitchen_cold_start_in_closed_sends_baseline_off(self):
+        """상태 없음 + 주방 온도 < 28 → 기준 OFF 1회 (스펙 §5 콜드스타트)."""
+        usecase, cmd, state, hall, kitchen = self._kitchen_setup()
+        usecase._reading_repo.by_node[str(kitchen.sensor_node.id)] = _obs_pair(CLOSED_NOW, 26.0, 26.0)
+        await usecase.run_cycle("s1", now=CLOSED_NOW)
+        by_target = {c.target: c.payload for _, c in cmd.sent}
+        assert by_target["IR:02"] == {"power": False}
+
+    async def test_kitchen_fsm_engages_after_entry_off(self):
+        """진입 OFF 후 다음 틱부터 FSM — 뜨거우면 COOLING 진입."""
+        usecase, cmd, state, hall, kitchen = self._kitchen_setup()
+        usecase._reading_repo.by_node[str(kitchen.sensor_node.id)] = _obs_pair(CLOSED_NOW, 29.0, 29.0)
+        await usecase.run_cycle("s1", now=CLOSED_NOW)  # 진입 틱: 기준 OFF
+        next_now = CLOSED_NOW + timedelta(minutes=5)
+        usecase._reading_repo.by_node[str(kitchen.sensor_node.id)] = _obs_pair(next_now, 29.0, 29.0)
+        await usecase.run_cycle("s1", now=next_now)
+        assert cmd.sent[-1][1].payload == {
+            "power": True, "mode": MODE_COOL, "temp": 22, "fan": FAN_HIGH,
+        }
+
+    async def test_leaving_closed_resets_kitchen_state(self):
+        """OPEN 복귀 시 주방 FSM 상태(VENTING 타이머 등) 리셋 (P1-10)."""
+        from app.core.domain.models.rule_control import (
+            KitchenControlState, KitchenFsmPhase,
+        )
+        state_repo = _FakeStateRepo()
+        usecase, cmd, state, hall, kitchen = self._kitchen_setup(state_repo=state_repo)
+        usecase._reading_repo.by_node.update({
+            str(hall.sensor_node.id): _obs_pair(OPEN_NOW, 23.0, 23.0),
+            str(kitchen.sensor_node.id): _obs_pair(OPEN_NOW, 23.0, 23.0),
+        })
+        # 어제 밤 VENTING 중이던 상태를 주입
+        from app.core.domain.models.rule_control import StoreRuleControlState, StorePhase
+        state_repo.save("s1", StoreRuleControlState(
+            phase=StorePhase.CLOSED,
+            kitchen=KitchenControlState(
+                phase=KitchenFsmPhase.VENTING,
+                venting_until=OPEN_NOW + timedelta(hours=1),
+            ),
+        ))
+        await usecase.run_cycle("s1", now=OPEN_NOW)
+        saved = state_repo.load("s1")
+        assert saved.kitchen.phase is KitchenFsmPhase.IDLE
+        assert saved.kitchen.venting_until is None
+
+
+class TestOverrideEdges:
+    """codex 검증 P1-7/8: 오버라이드 시작·만료는 phase 엣지처럼 즉시 반영 (interval 우회)."""
+
+    async def test_setpoint_expiry_applies_hold_immediately(self):
+        awns = [_awn("홀", "IR:01", "SN:01")]
+        node_id = str(awns[0].sensor_node.id)
+        override_repo = _FakeOverrideRepo(
+            [_override("setpoint", payload={"target_temp_c": 20.0})]
+        )
+        readings = {node_id: _obs_pair(OPEN_NOW, 23.0, 23.0)}
+        usecase, cmd, state = _build(awns, readings=readings)
+        usecase._override_repo = override_repo
+        await usecase.run_cycle("s1", now=OPEN_NOW)
+        assert cmd.sent[-1][1].payload["temp"] == 20
+
+        # 만료 (60초 뒤 — interval 300초 미경과)
+        override_repo._active = []
+        soon = OPEN_NOW + timedelta(seconds=60)
+        readings[node_id] = _obs_pair(soon, 23.0, 23.0)
+        await usecase.run_cycle("s1", now=soon)
+        assert cmd.sent[-1][1].payload["temp"] == 23  # 즉시 HOLD 복귀
+
+    async def test_off_expiry_resumes_control_immediately(self):
+        awns = [_awn("홀", "IR:01", "SN:01")]
+        node_id = str(awns[0].sensor_node.id)
+        override_repo = _FakeOverrideRepo([_override("off")])
+        readings = {node_id: _obs_pair(OPEN_NOW, 23.0, 23.0)}
+        usecase, cmd, state = _build(awns, readings=readings)
+        usecase._override_repo = override_repo
+        await usecase.run_cycle("s1", now=OPEN_NOW)
+        assert cmd.sent[-1][1].payload == {"power": False}
+
+        override_repo._active = []
+        soon = OPEN_NOW + timedelta(seconds=60)
+        readings[node_id] = _obs_pair(soon, 23.0, 23.0)
+        await usecase.run_cycle("s1", now=soon)
+        assert cmd.sent[-1][1].payload["mode"] == MODE_COOL  # 즉시 냉방 복귀
+
+
+class TestPreconditions:
+    """codex 검증 P0-6: 센서 미페어링 에어컨이 있으면 자동제어 미시작 (스펙 §2)."""
+
+    async def test_aircon_without_sensor_node_means_not_configured(self):
+        from app.core.domain.models.composite import AirconWithNodes
+        broken = AirconWithNodes(aircon=_aircon("센서없음"), sensor_node=None, ir_node=_ir_node("IR:09"))
+        ok = _awn("홀", "IR:01", "SN:01")
+        usecase, cmd, _ = _build([ok, broken])
+        result = await usecase.run_cycle("s1", now=OPEN_NOW)
+        assert result.status == "NOT_CONFIGURED"
+        assert cmd.sent == []
+
+    async def test_aircon_without_ir_node_means_not_configured(self):
+        from app.core.domain.models.composite import AirconWithNodes
+        broken = AirconWithNodes(aircon=_aircon("IR없음"), sensor_node=_sensor_node("SN:09"), ir_node=None)
+        usecase, cmd, _ = _build([broken])
+        result = await usecase.run_cycle("s1", now=OPEN_NOW)
+        assert result.status == "NOT_CONFIGURED"
+
+
+class TestParameterValidation:
+    """codex 검증 P1-11: 파라미터 상호검증 — 잘못된 정책이면 미시작."""
+
+    async def test_rounded_temps_must_stay_distinct(self):
+        bad = _policy().model_copy(update={
+            "min_target_temp": Decimal("22.0"),
+            "default_target_temp": Decimal("22.4"),  # round → 22 == L
+            "max_target_temp": Decimal("24.0"),
+        })
+        usecase, cmd, _ = _build([_awn("홀", "IR:01", "SN:01")], policy=lambda: bad)
+        result = await usecase.run_cycle("s1", now=OPEN_NOW)
+        assert result.status == "NOT_CONFIGURED"
+
+    async def test_kitchen_thresholds_must_be_ordered(self):
+        policy = _policy(parameters={"rule_control": {
+            "kitchen_sensor_node_id": str(uuid4()),
+            "kitchen_trigger_c": 25.0, "kitchen_stop_c": 28.0,  # stop > trigger 역전
+        }})
+        usecase, cmd, _ = _build([_awn("홀", "IR:01", "SN:01")], policy=lambda: policy)
+        result = await usecase.run_cycle("s1", now=OPEN_NOW)
+        assert result.status == "NOT_CONFIGURED"
+
+    async def test_deadband_out_of_range_rejected(self):
+        bad = _policy().model_copy(update={"temperature_deadband_c": Decimal("-0.5")})
+        usecase, cmd, _ = _build([_awn("홀", "IR:01", "SN:01")], policy=lambda: bad)
+        result = await usecase.run_cycle("s1", now=OPEN_NOW)
+        assert result.status == "NOT_CONFIGURED"
+
+
+class TestShadowContinuity:
+    """codex 검증 P0-9: shadow는 발행·DB 저장 없이도 FSM 연속성을 유지해야 한다."""
+
+    async def test_shadow_fsm_progresses_across_ticks(self):
+        awns = [_awn("홀", "IR:01", "SN:01")]
+        node_id = str(awns[0].sensor_node.id)
+        readings = {node_id: _obs_pair(OPEN_NOW, 23.8, 23.9)}
+        usecase, cmd, state = _build(awns, shadow=True, readings=readings)
+
+        await usecase.run_cycle("s1", now=OPEN_NOW)  # 콜드스타트 HOLD
+        next_now = OPEN_NOW + timedelta(minutes=10)
+        readings[node_id] = _obs_pair(next_now, 23.8, 23.9)
+        await usecase.run_cycle("s1", now=next_now)  # HOLD→BOOST (in-memory)
+
+        assert cmd.sent == []          # 발행 없음
+        assert state.save_count == 0   # DB 저장 없음
+        aid = str(awns[0].aircon.id)
+        assert usecase._shadow_states["s1"].zones[aid].fsm.value == "BOOST"

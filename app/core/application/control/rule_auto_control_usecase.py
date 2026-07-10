@@ -77,7 +77,14 @@ class _StoreRuleParams:
 
 
 def _build_params(policy: ControlPolicy) -> Optional[_StoreRuleParams]:
-    """policy → 규칙 파라미터. 범위 오류면 None (가짜 기본값 운전 금지, §2)."""
+    """policy → 규칙 파라미터. 검증 실패면 None (가짜 기본값 운전 금지, §2).
+
+    상호검증 (codex 검증 P1-11):
+    - 16≤L<M<H≤30 그리고 IR 정수화(round) 후에도 L<M<H 유지
+      (round(22.4)==22라 float 순서만 보면 HOLD와 BOOST가 같은 IR 온도가 될 수 있음)
+    - deadband 0.3~2.0°C, min_command_interval 300~3600초
+    - 주방: 16≤target≤stop<trigger≤35, vent 60~3600초
+    """
     low = float(policy.min_target_temp)
     mid = float(policy.default_target_temp)
     high = float(policy.max_target_temp)
@@ -87,26 +94,55 @@ def _build_params(policy: ControlPolicy) -> Optional[_StoreRuleParams]:
             low, mid, high,
         )
         return None
+    if not (int(round(low)) < int(round(mid)) < int(round(high))):
+        logger.error(
+            "정책 온도 IR 정수화 충돌 (L=%s M=%s H=%s → %d/%d/%d) — 자동제어 미시작",
+            low, mid, high, int(round(low)), int(round(mid)), int(round(high)),
+        )
+        return None
+    deadband = float(policy.temperature_deadband_c or Decimal("0.5"))
+    if not (0.3 <= deadband <= 2.0):
+        logger.error("deadband 범위 오류 (%s): 0.3~2.0 — 자동제어 미시작", deadband)
+        return None
+    min_interval = int(policy.min_command_interval_seconds or 300)
+    if not (300 <= min_interval <= 3600):
+        logger.error("min_command_interval 범위 오류 (%s): 300~3600 — 자동제어 미시작", min_interval)
+        return None
+
     rule_params = {}
     if isinstance(policy.parameters, dict):
         candidate = policy.parameters.get("rule_control")
         if isinstance(candidate, dict):
             rule_params = candidate
+    kitchen_target = float(rule_params.get("kitchen_target_c", 22.0))
+    kitchen_stop = float(rule_params.get("kitchen_stop_c", 25.0))
+    kitchen_trigger = float(rule_params.get("kitchen_trigger_c", 28.0))
+    kitchen_vent = int(rule_params.get("kitchen_vent_seconds", 1800))
+    if not (16.0 <= kitchen_target <= kitchen_stop < kitchen_trigger <= 35.0):
+        logger.error(
+            "주방 임계 순서 오류 (target=%s stop=%s trigger=%s) — 자동제어 미시작",
+            kitchen_target, kitchen_stop, kitchen_trigger,
+        )
+        return None
+    if not (60 <= kitchen_vent <= 3600):
+        logger.error("주방 vent 시간 범위 오류 (%s): 60~3600초 — 자동제어 미시작", kitchen_vent)
+        return None
+
     return _StoreRuleParams(
         zone=ZoneRuleConfig(
             low_c=low,
             mid_c=mid,
             high_c=high,
-            deadband_c=float(policy.temperature_deadband_c or Decimal("0.5")),
+            deadband_c=deadband,
         ),
         kitchen=KitchenRuleConfig(
-            trigger_c=float(rule_params.get("kitchen_trigger_c", 28.0)),
-            stop_c=float(rule_params.get("kitchen_stop_c", 25.0)),
-            target_c=float(rule_params.get("kitchen_target_c", 22.0)),
-            vent_seconds=int(rule_params.get("kitchen_vent_seconds", 1800)),
+            trigger_c=kitchen_trigger,
+            stop_c=kitchen_stop,
+            target_c=kitchen_target,
+            vent_seconds=kitchen_vent,
             high_c=high,
         ),
-        min_command_interval_seconds=int(policy.min_command_interval_seconds or 300),
+        min_command_interval_seconds=min_interval,
         pre_close_fan_enabled=bool(rule_params.get("pre_close_fan_enabled", True)),
         kitchen_sensor_node_id=(
             str(rule_params["kitchen_sensor_node_id"])
@@ -138,6 +174,10 @@ class RuleAutoControlUsecase:
         self._reading_repo = reading_repo
         self._policy_repo = policy_repo
         self._shadow = shadow
+        # shadow 모드 전용 in-memory 상태 — 실제 rule_control_state를 오염시키지 않으면서
+        # 3~7일 shadow 동안 FSM 연속성(전이·재단언·타이머)을 검증 가능하게 한다 (P0-9).
+        # 프로세스 재기동 시 리셋되는 것은 의도된 동작(콜드스타트 로그도 검증 대상).
+        self._shadow_states: dict[str, StoreRuleControlState] = {}
 
     # ── 사이클 ───────────────────────────────────────────────────────────────
 
@@ -149,6 +189,18 @@ class RuleAutoControlUsecase:
         if not awns:
             return RuleControlCycleResult(status="SKIPPED_NO_AIRCONS")
         awns = sorted(awns, key=lambda a: str(a.aircon.id))
+
+        # 전제조건 (§2, codex 검증 P0-6): 페어링 안 된 에어컨이 하나라도 있으면 미시작.
+        # 일부 존만 제어하면 사장은 전 존 자동제어를 기대하는데 조용히 빠진 존이 생긴다.
+        unpaired = [
+            str(a.aircon.id) for a in awns
+            if a.sensor_node is None or a.ir_node is None
+        ]
+        if unpaired:
+            self._log_not_configured(
+                store_id, f"센서/IR 노드 미페어링 에어컨 존재: {unpaired}"
+            )
+            return RuleControlCycleResult(status="NOT_CONFIGURED", aircon_count=len(awns))
 
         hubs_by_id = {
             str(hub.id): hub.mac_address for hub in self._hub_service.list_by_store(store_id)
@@ -169,7 +221,7 @@ class RuleAutoControlUsecase:
             self._log_not_configured(store_id, "영업시간(schedule.operating) 미설정")
             return RuleControlCycleResult(status="NOT_CONFIGURED", aircon_count=len(awns))
 
-        state = self._state_repo.load(store_id) or StoreRuleControlState()
+        state = self._load_state(store_id)
 
         # off 오버라이드 — 전부에 우선 (§2)
         if any(o.kind == "off" for o in effective_active):
@@ -181,6 +233,8 @@ class RuleAutoControlUsecase:
             StorePhase.OPEN if (on_active and actual_phase is StorePhase.CLOSED) else actual_phase
         )
         setpoint_temp = self._active_setpoint(effective_active)
+        # 오버라이드 지문 — 시작·만료를 phase 엣지처럼 즉시 반영 (codex 검증 P1-7/8)
+        override_key = f"on={on_active}|sp={setpoint_temp}"
 
         node_ids = [
             str(a.sensor_node.id) for a in awns if a.sensor_node is not None
@@ -189,8 +243,13 @@ class RuleAutoControlUsecase:
 
         sent = 0
         new_zones: dict[str, ZoneControlState] = dict(state.zones)
-        new_kitchen: KitchenControlState = state.kitchen
+        # OPEN 복귀 시 주방 FSM 리셋 — 지난밤 VENTING 타이머·COOLING이 다음 CLOSED로
+        # 새어들어 현재 존 desired와 충돌하는 것 방지 (codex 검증 P1-10)
+        new_kitchen: KitchenControlState = (
+            state.kitchen if effective_phase is StorePhase.CLOSED else KitchenControlState()
+        )
         phase_changed = state.phase != effective_phase
+        edge = phase_changed or override_key != state.override_key
 
         for awn in awns:
             aircon_id = str(awn.aircon.id)
@@ -209,6 +268,28 @@ class RuleAutoControlUsecase:
             )
 
             if is_kitchen:
+                # CLOSED 진입 엣지·콜드스타트: 주방 존도 기준 OFF 먼저 확립 (스펙 §3·§5,
+                # codex 검증 P0-2/3 — 영업 중 COOL이 마감 후 무기한 유지되던 버그).
+                # FSM은 다음 틱부터 관측 기반으로 시작한다.
+                if phase_changed or old_zone.desired is None:
+                    new_zone = old_zone.model_copy(
+                        update={
+                            "desired": _OFF,
+                            "fsm": ZoneFsmMode.HOLD,
+                            "pre_open_relaxed": False,
+                            "stale_halted": False,
+                        }
+                    )
+                    ok, did_send = await self._sync_zone(
+                        store_id, awn, hubs_by_id, old_zone, new_zone, now,
+                        allow_reassert=False,
+                    )
+                    if ok:
+                        new_kitchen = KitchenControlState()
+                        new_zones[aircon_id] = self._stamp_ack(new_zone, old_zone, now, did_send)
+                        sent += 1 if did_send else 0
+                    continue
+
                 stepped_kitchen, kitchen_cmd = step_kitchen_closed(
                     state.kitchen, obs, now, params.kitchen, params.zone
                 )
@@ -232,11 +313,12 @@ class RuleAutoControlUsecase:
             new_zone = self._step_general_zone(
                 effective_phase, old_zone, obs, now, params, setpoint_temp
             )
-            # min_command_interval — 일반 FSM 전환에만 (phase 엣지·오버라이드·stale 우회, §4)
+            # min_command_interval — 일반 FSM 전환에만.
+            # phase 엣지·오버라이드 시작/만료(edge)·stale 전환은 우회 (§4, P1-7/8)
             if (
                 effective_phase is StorePhase.OPEN
                 and setpoint_temp is None
-                and not phase_changed
+                and not edge
                 and not old_zone.stale_halted
                 and not new_zone.stale_halted
                 and old_zone.desired is not None
@@ -251,7 +333,11 @@ class RuleAutoControlUsecase:
                 new_zone.desired is not None
                 and new_zone.desired.power
                 and not new_zone.stale_halted
-                and effective_phase is not StorePhase.PRE_CLOSE
+                # PRE_CLOSE FAN은 종료 시각이 정해진 명령이라 재단언 제외 (§7).
+                # 단 setpoint 오버라이드 COOL은 PRE_CLOSE에서도 재단언 대상 (P1-12).
+                and not (
+                    effective_phase is StorePhase.PRE_CLOSE and setpoint_temp is None
+                )
             )
             ok, did_send = await self._sync_zone(
                 store_id, awn, hubs_by_id, old_zone, new_zone, now,
@@ -261,13 +347,15 @@ class RuleAutoControlUsecase:
                 new_zones[aircon_id] = self._stamp_ack(new_zone, old_zone, now, did_send)
                 sent += 1 if did_send else 0
 
-        if not self._shadow:
-            self._state_repo.save(
-                store_id,
-                StoreRuleControlState(
-                    phase=effective_phase, zones=new_zones, kitchen=new_kitchen
-                ),
-            )
+        self._save_state(
+            store_id,
+            StoreRuleControlState(
+                phase=effective_phase,
+                zones=new_zones,
+                kitchen=new_kitchen,
+                override_key=override_key,
+            ),
+        )
 
         status = "SHADOW" if self._shadow else "OK"
         logger.info(
@@ -360,19 +448,35 @@ class RuleAutoControlUsecase:
             if ok:
                 new_zones[aircon_id] = self._stamp_ack(new_zone, old_zone, now, did_send)
                 sent += 1 if did_send else 0
-        if not self._shadow:
-            self._state_repo.save(
-                store_id,
-                StoreRuleControlState(
-                    phase=state.phase, zones=new_zones, kitchen=state.kitchen
-                ),
-            )
+        self._save_state(
+            store_id,
+            StoreRuleControlState(
+                phase=state.phase,
+                zones=new_zones,
+                kitchen=KitchenControlState(),  # off는 주방 감시도 정지 — 상태 리셋
+                override_key="off",
+            ),
+        )
         return RuleControlCycleResult(
             status="SHADOW" if self._shadow else "OFF_GATE",
             phase=state.phase,
             aircon_count=len(awns),
             commands_sent=sent,
         )
+
+    # ── 상태 저장 (shadow 분리) ──────────────────────────────────────────────
+
+    def _load_state(self, store_id: str) -> StoreRuleControlState:
+        """shadow는 in-memory 상태, 실모드는 DB 상태. 서로 오염 없음 (P0-9)."""
+        if self._shadow:
+            return self._shadow_states.get(store_id) or StoreRuleControlState()
+        return self._state_repo.load(store_id) or StoreRuleControlState()
+
+    def _save_state(self, store_id: str, state: StoreRuleControlState) -> None:
+        if self._shadow:
+            self._shadow_states[store_id] = state
+            return
+        self._state_repo.save(store_id, state)
 
     # ── 발행 ────────────────────────────────────────────────────────────────
 

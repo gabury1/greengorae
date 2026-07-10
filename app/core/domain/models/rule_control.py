@@ -92,3 +92,5 @@ class StoreRuleControlState(BaseModel):
     phase: Optional[StorePhase] = None
     zones: dict[str, ZoneControlState] = Field(default_factory=dict)  # key = aircon_id(str)
     kitchen: KitchenControlState = Field(default_factory=KitchenControlState)
+    # 직전 틱의 오버라이드 지문 — 변경 감지 시 phase 엣지처럼 즉시 반영 (interval 우회)
+    override_key: Optional[str] = None
