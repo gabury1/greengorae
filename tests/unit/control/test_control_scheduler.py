@@ -36,3 +36,20 @@ async def test_run_calls_run_all_stores_then_sleeps(monkeypatch):
 
     # run_all_stores가 sleep보다 먼저 1번 실행됐다.
     assert usecase.calls == 1
+
+
+class TestBoundaryAlignment:
+    """5분 경계 정렬 — 다음 tick이 interval 배수 시각(:00/:05/:10…)에 오도록 sleep 계산."""
+
+    def test_seconds_until_next_boundary(self):
+        from datetime import datetime, timezone
+        from app.core.adapters.inbound.control_scheduler import seconds_until_next_boundary
+
+        t = datetime(2026, 7, 10, 12, 3, 20, tzinfo=timezone.utc)  # 12:03:20
+        assert seconds_until_next_boundary(t, 300) == 100  # → 12:05:00
+
+        exact = datetime(2026, 7, 10, 12, 5, 0, tzinfo=timezone.utc)
+        assert seconds_until_next_boundary(exact, 300) == 300  # 경계 정각이면 다음 경계
+
+        t2 = datetime(2026, 7, 10, 12, 59, 59, tzinfo=timezone.utc)
+        assert seconds_until_next_boundary(t2, 300) == 1

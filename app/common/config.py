@@ -23,9 +23,15 @@ class Settings(BaseSettings):
     # heartbeat는 QoS0라 1회 유실이 정상 범주 — 최소 2주기+여유를 둬야
     # OFFLINE 깜빡임이 없다. (조회 시 표시만, DB 불변)
     hub_offline_threshold_seconds: int = 900
-    # 자동제어 루프 주기 (초) 및 외기온 폴백 (Phase 2 이전)
+    # 자동제어 루프 주기 (초) — tick은 이 간격의 벽시계 경계(5분 정렬)에 맞춰 돈다
     control_interval_seconds: int = 300
+    # (구 QP decide() 경로 잔재 — 규칙 기반 v1은 외기온을 쓰지 않음. 후속 정리 대상)
     control_ambient_fallback: float = 31.0
+    # 규칙 기반 자동제어 v1 (스펙: docs/superpowers/specs/2026-07-11-rule-based-auto-control-design.md)
+    # enabled=False면 스케줄러 task 자체를 기동하지 않는다 (배포 기본값 — flag OFF 배포 → shadow → canary).
+    rule_control_enabled: bool = False
+    # shadow=True면 판정 로그만 남기고 IR 발행·상태 저장을 모두 생략한다.
+    rule_control_shadow: bool = False
     # 파일럿 제어 게이트 (TG-156): 콤마구분 store id allowlist.
     # 빈값이면 전매장 제어(기존 동작 유지). 설정 시 그 매장만 자동제어.
     control_store_allowlist: str = ""
