@@ -9,10 +9,9 @@ TEMPIO_CONTROL_STORE_ALLOWLIST에서 이 매장 제외로 비활성화하고, �
 실행:  python3 scripts/simple_control.py           # 실제(MQTT)
        python3 scripts/simple_control.py test      # 요일별 시뮬(로직 검증, MQTT 없음)
 
-★ 배포 전 확인(1개, coreDB nodes):
-  - ZONES["K"]["ir_target"] 주방 IR 풀 MAC (현재 suffix 3b:7a만 확인된 플레이스홀더)
 ※ main 머지=자동배포(CI)지만 이 스크립트는 standalone — 배포돼도 스스로 실행되지 않는다.
-  EC2에서 수동 실행(systemd 권장). 실행 전 위 MAC + allowlist 제외 필수.
+  EC2에서 수동 실행(systemd 권장). 실행 전 TEMPIO_CONTROL_STORE_ALLOWLIST에서
+  이 매장 제외 필수(서버 자동제어와 충돌 방지).
 """
 import json
 import sys
@@ -39,7 +38,7 @@ BROKER_PORT = 1883
 ZONES = {
     "K": {  # 주방
         "sensor_node": "44:b1:76:19:a4:a6",
-        "ir_target":   "9c:cc:01:00:3b:7a",   # ⚠️TODO 풀 MAC 확인 (suffix 3b:7a만 확인됨)
+        "ir_target":   "44:b1:76:18:3b:7a",   # 실측 확정 — 매장 MQTT report에서 type=ir로 직접 확인 (2026-07-11)
         "open_setpoint": 23,                   # 영업중 목표
     },
     "H": {  # 홀
