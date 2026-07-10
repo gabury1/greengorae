@@ -46,6 +46,19 @@ class Settings(BaseSettings):
     # 알고리즘 variant 식별자 (controller_state_snapshots.algorithm_id)
     control_algorithm_id: str = "qp"
 
+    # --- 규칙 기반 자동제어 (rule engine — decide() 교체, 준형 스펙 2026-07-11) ---
+    # control_algorithm_id == "rule" 일 때 활성. phase 머신 + 밴드 + 주방 과열 FSM.
+    control_deadband_c: float = 1.0            # 밴드 폭 (T≥S+db COOL / T≤S-db FAN)
+    control_min_command_interval_seconds: int = 900  # 존별 setpoint/fan 미세조정 최소 간격
+    pre_open_minutes: int = 10                 # 오픈 전 예열 냉방 시작
+    pre_close_fan_minutes: int = 30            # 마감 전 송풍 전환(드라이-오프)
+    # 주방 과열 감시 FSM (마감 후, 야채 보호)
+    kitchen_sensor_mac: str = "44:B1:76:19:A4:A6"   # 주방 zone 센서 MAC (안양성원점)
+    kitchen_hot_c: float = 28.0                # 발동 온도
+    kitchen_cool_done_c: float = 25.0          # 냉각완료 → 송풍
+    kitchen_target_c: int = 22                 # 냉각 목표
+    kitchen_vent_minutes: int = 30             # 송풍 유지 후 OFF
+
     # --- 관측(observability) 로깅 프로바이더 ---
     # 배포 환경 식별자. "local"이면 Loki push 비활성(게이팅). 로그 envelope의 env 필드.
     app_env: str = "local"  # TEMPIO_APP_ENV

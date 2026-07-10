@@ -96,7 +96,14 @@ from app.core.ports.control_influence_repository import ControlInfluenceReposito
 from app.core.ports.control_override_repository import ControlOverrideRepository
 from app.core.ports.controller_state_repository import ControllerStateRepository
 from app.core.application.control import AutoControlUsecase
+from app.core.application.control.rule_auto_control_usecase import RuleAutoControlUsecase
 from app.core.application.control.scheduled_auto_control_usecase import ScheduledAutoControlUsecase
+from app.core.adapters.outbound.in_memory_rule_control_state_repository import (
+    InMemoryRuleControlStateRepository,
+)
+from app.core.adapters.outbound.postgres_rule_control_state_repository import (
+    PostgresRuleControlStateRepository,
+)
 from app.core.domain.services.control_mapping import ControlMappingConfig
 from app.core.domain.services import (
     AirconService,
@@ -276,10 +283,32 @@ def build_app_container(settings: Settings) -> AppContainer:
         influence_repo=control_influence_repository,
     )
 
+    # 규칙 기반 자동제어 (control_algorithm_id=="rule"일 때 decide() 대신 사용).
+    rule_state_repo = (
+        PostgresRuleControlStateRepository(repo.engine)
+        if settings.controller_state_backend == "postgres"
+        else InMemoryRuleControlStateRepository()
+    )
+    rule_auto_control_usecase = RuleAutoControlUsecase(
+        aircon_service=aircon_service,
+        hub_service=hub_service,
+        report_service=report_service,
+        command_service=command_service,
+        store_repo=repo,
+        override_repo=control_override_repository,
+        rule_state_repo=rule_state_repo,
+        settings=settings,
+    )
+    active_control_usecase = (
+        rule_auto_control_usecase
+        if settings.control_algorithm_id == "rule"
+        else auto_control_usecase
+    )
+
     list_dashboard_stores_usecase = ListStoresUsecase(repo)
     scheduled_auto_control_usecase = ScheduledAutoControlUsecase(
         list_stores_usecase=list_dashboard_stores_usecase,
-        auto_control_usecase=auto_control_usecase,
+        auto_control_usecase=active_control_usecase,
         ambient_fallback=settings.control_ambient_fallback,
         store_allowlist=settings.control_store_allowlist_ids,
     )
