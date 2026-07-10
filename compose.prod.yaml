@@ -42,6 +42,10 @@ services:
       TEMPIO_MQTT_BROKER_HOST: mosquitto
       TEMPIO_MQTT_BROKER_PORT: 1883
       TZ: Asia/Seoul
+      # 서버 자동제어 정지 — 안양성원점은 simple-control 컨테이너가 단독 제어(2026-07-11).
+      # ⚠️빈값은 '게이트 미적용=전매장 제어'라 금지. 매칭 0인 더미로 게이트를 명시 적용.
+      # compose environment가 env_file(server.env)보다 우선하므로 SSH 없이 여기서 제어.
+      TEMPIO_CONTROL_STORE_ALLOWLIST: "disabled"
     # 배포 성공 판정의 근거. CMD가 alembic upgrade 후 uvicorn을 띄우므로
     # start_period로 마이그레이션+기동 시간을 준다. openapi.json은 무인증 200.
     healthcheck:
@@ -55,6 +59,22 @@ services:
         condition: service_started
       postgres:
         condition: service_healthy
+
+  # 간단 규칙 제어 (안양성원점 단독) — scripts/simple_control.py standalone 컨테이너.
+  # 서버 자동제어는 위 allowlist 더미로 정지, 이 컨테이너가 매장을 제어한다.
+  # 서버와 같은 이미지(paho-mqtt 포함, COPY . .로 scripts/ 포함). CI 배포가 up 한다.
+  simple-control:
+    image: 615894662111.dkr.ecr.ap-northeast-2.amazonaws.com/tempio-server:${TEMPIO_IMAGE_TAG:-latest}
+    container_name: tempio-simple-control
+    restart: unless-stopped
+    command: ["uv", "run", "--no-sync", "python", "scripts/simple_control.py"]
+    environment:
+      SIMPLE_CONTROL_BROKER_HOST: mosquitto
+      PYTHONUNBUFFERED: "1"
+      TZ: Asia/Seoul
+    depends_on:
+      mosquitto:
+        condition: service_started
 
   caddy:
     image: caddy:2-alpine

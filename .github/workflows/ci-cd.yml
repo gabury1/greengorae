@@ -171,6 +171,9 @@ jobs:
           if ! curl --retry 8 --retry-delay 3 --retry-all-errors -fsS https://api.greengorae.com/openapi.json >/dev/null; then
             echo "SMOKE_FAILED tag=$TAG — rolling back"; rollback; exit 1
           fi
+          # 간단제어 컨테이너(안양성원점 단독 제어) — 서버 게이트 통과 후 기동/갱신.
+          # 크래시는 restart 정책이 복구하므로 --wait 게이트는 걸지 않는다.
+          docker compose -f compose.prod.yaml up -d simple-control
           printf '%s\n' "$TAG" > .deployed_tag   # 배포된 sha 기록(다른 워크플로가 참조)
           echo "DEPLOY_OK tag=$TAG"
           REMOTE
