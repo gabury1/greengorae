@@ -12,7 +12,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AliasChoices, BaseModel, Field, model_validator
 
 
 class StorePhase(str, Enum):
@@ -70,8 +70,14 @@ class ZoneControlState(BaseModel):
 
     fsm: ZoneFsmMode = ZoneFsmMode.HOLD
     desired: Optional[DesiredCommand] = None
-    # 마지막 발행 성공(허브 ack) 시각 — 30분 재단언 타이머 기준
-    last_acked_at: Optional[datetime] = None
+    # 마지막 MQTT publish 성공 시각 — 30분 재단언 타이머 기준.
+    # ★정직한 의미: 허브 ACK도 에어컨 수신도 보장하지 않는다 (단방향 IR 한계, 스펙 §7).
+    #   실제 ACK 루프(pending_cmd_id + process_ack + timeout retry)는 v2.
+    # validation_alias: 구 필드명(last_acked_at)으로 저장된 기존 jsonb 상태 호환.
+    last_publish_at: Optional[datetime] = Field(
+        default=None,
+        validation_alias=AliasChoices("last_publish_at", "last_acked_at"),
+    )
     # PRE_OPEN에서 L→M 완화가 발생했는가 (완화 후 L 복귀 금지)
     pre_open_relaxed: bool = False
     # stale fail-safe로 자동제어가 정지된 존인가 (fresh 2회 복구 시 해제)

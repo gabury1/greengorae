@@ -182,7 +182,7 @@ class TestStateRoundTrip:
                 str(AIRCON_1_ID): ZoneControlState(
                     fsm=ZoneFsmMode.BOOST,
                     desired=DesiredCommand(power=True, mode="COOL", temp=22, fan="AUTO"),
-                    last_acked_at=datetime(2026, 7, 11, 12, 0, tzinfo=timezone.utc),
+                    last_publish_at=datetime(2026, 7, 11, 12, 0, tzinfo=timezone.utc),
                 )
             },
             kitchen=KitchenControlState(
@@ -200,7 +200,7 @@ class TestStateRoundTrip:
         zone = loaded.zones[str(AIRCON_1_ID)]
         assert zone.fsm is ZoneFsmMode.BOOST
         assert zone.desired == DesiredCommand(power=True, mode="COOL", temp=22, fan="AUTO")
-        assert zone.last_acked_at is not None and zone.last_acked_at.tzinfo is not None
+        assert zone.last_publish_at is not None and zone.last_publish_at.tzinfo is not None
         assert loaded.kitchen.phase is KitchenFsmPhase.VENTING
 
         with engine.connect() as conn:

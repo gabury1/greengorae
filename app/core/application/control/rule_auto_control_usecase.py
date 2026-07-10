@@ -9,10 +9,12 @@
 stale fail-safe > phase 명령 > FSM > 30분 재단언.
 
 발행 계약:
-- 같은 desired는 재발행하지 않는다. 단 non-OFF desired가 1,800초 이상
-  ack 없이 유지되면 1회 재단언한다(단방향 IR 보상, §7).
+- 같은 desired는 재발행하지 않는다. 단 non-OFF desired가 마지막 publish 성공 후
+  1,800초 이상 유지되면 1회 재단언한다(단방향 IR 보상, §7).
+- publish 성공은 MQTT 발행까지만 의미한다 — 허브 ACK·에어컨 수신은 미보장(정직한 계약).
+  실제 ACK 루프는 v2. 유실 보상은 재단언 + canary 온도반응 관찰.
 - 발행 실패 존은 상태를 갱신하지 않는다 → 다음 틱 재시도.
-- shadow 모드는 판정 로그만 남기고 발행·저장을 모두 생략한다.
+- shadow 모드는 실제 발행·DB 저장 없이 in-memory 상태로 판정·재단언을 시뮬레이션한다.
 """
 import logging
 from dataclasses import dataclass
@@ -287,7 +289,7 @@ class RuleAutoControlUsecase:
                     )
                     if ok:
                         new_kitchen = KitchenControlState()
-                        new_zones[aircon_id] = self._stamp_ack(new_zone, old_zone, now, did_send)
+                        new_zones[aircon_id] = self._stamp_publish(new_zone, old_zone, now, did_send)
                         sent += 1 if did_send else 0
                     continue
 
@@ -307,7 +309,7 @@ class RuleAutoControlUsecase:
                 )
                 if ok:
                     new_kitchen = stepped_kitchen
-                    new_zones[aircon_id] = self._stamp_ack(new_zone, old_zone, now, did_send)
+                    new_zones[aircon_id] = self._stamp_publish(new_zone, old_zone, now, did_send)
                     sent += 1 if did_send else 0
                 continue
 
@@ -324,8 +326,8 @@ class RuleAutoControlUsecase:
                 and not new_zone.stale_halted
                 and old_zone.desired is not None
                 and new_zone.desired != old_zone.desired
-                and old_zone.last_acked_at is not None
-                and (now - old_zone.last_acked_at).total_seconds()
+                and old_zone.last_publish_at is not None
+                and (now - old_zone.last_publish_at).total_seconds()
                 < params.min_command_interval_seconds
             ):
                 new_zone = old_zone  # 전환 억제 (명령·상태 모두 유지)
@@ -345,7 +347,7 @@ class RuleAutoControlUsecase:
                 allow_reassert=allow_reassert,
             )
             if ok:
-                new_zones[aircon_id] = self._stamp_ack(new_zone, old_zone, now, did_send)
+                new_zones[aircon_id] = self._stamp_publish(new_zone, old_zone, now, did_send)
                 sent += 1 if did_send else 0
 
         self._save_state(
@@ -447,7 +449,7 @@ class RuleAutoControlUsecase:
                 store_id, awn, hubs_by_id, old_zone, new_zone, now, allow_reassert=False
             )
             if ok:
-                new_zones[aircon_id] = self._stamp_ack(new_zone, old_zone, now, did_send)
+                new_zones[aircon_id] = self._stamp_publish(new_zone, old_zone, now, did_send)
                 sent += 1 if did_send else 0
         self._save_state(
             store_id,
@@ -503,18 +505,21 @@ class RuleAutoControlUsecase:
             and not changed
             and desired is not None
             and desired.power
-            and old_zone.last_acked_at is not None
-            and (now - old_zone.last_acked_at).total_seconds() >= REASSERT_SECONDS
+            and old_zone.last_publish_at is not None
+            and (now - old_zone.last_publish_at).total_seconds() >= REASSERT_SECONDS
         )
         if not changed and not reassert_due:
             return True, False
 
         if self._shadow:
+            # 가상 publish: 발행은 생략하되 did_send=True로 publish 시각을 기록해
+            # shadow에서도 30분 재단언 판단·로그가 실동작과 동일하게 진행되게 한다.
             logger.info(
-                "👻 shadow: store=%s aircon=%s → %s (발행 생략)",
+                "👻 shadow: store=%s aircon=%s → %s%s (발행 생략)",
                 store_id, awn.aircon.id, desired.model_dump(exclude_none=True),
+                " (재단언)" if reassert_due else "",
             )
-            return True, False
+            return True, True
 
         ir_node = awn.ir_node
         if ir_node is None:
@@ -572,16 +577,16 @@ class RuleAutoControlUsecase:
         return True, True
 
     @staticmethod
-    def _stamp_ack(
+    def _stamp_publish(
         new_zone: ZoneControlState,
         old_zone: ZoneControlState,
         now: datetime,
         did_send: bool,
     ) -> ZoneControlState:
         if did_send:
-            return new_zone.model_copy(update={"last_acked_at": now})
-        if new_zone.last_acked_at is None and old_zone.last_acked_at is not None:
-            return new_zone.model_copy(update={"last_acked_at": old_zone.last_acked_at})
+            return new_zone.model_copy(update={"last_publish_at": now})
+        if new_zone.last_publish_at is None and old_zone.last_publish_at is not None:
+            return new_zone.model_copy(update={"last_publish_at": old_zone.last_publish_at})
         return new_zone
 
     @staticmethod
