@@ -417,3 +417,123 @@
 - **Utility control of residential cooling: resident-perceived effects and potential program improvements (Kempton et al., 뉴저지 DLC 파일럿)** (Energy and Buildings, Vol. 18, 1992) — https://www.sciencedirect.com/science/article/abs/pii/0378778892900148
   - 뉴저지 유틸리티 직접부하제어(DLC) 파일럿에서 자원 가구 에어컨을 원격 듀티사이클링(통상 off 비율 25~50%): 실내온도는 78.4→79.0°F(약 25.8→26.1°C, +0.3°C)로 소폭 상승, 불쾌 응답은 7%→15%로 증가. 가장 더운 날 16% 가구는 자연 듀티사이클이 이미 0.5 미만이라 50% 컷으로는 절감이 안 나옴.
   - → tempio: tempio ECO(오프 비율 ≤50% 듀티사이클)의 체감 영향이 +0.3°C 수준으로 작다는 필드 근거이자, 고부하 매장에선 듀티사이클 절감이 0에 수렴하므로 존센서 온도로 효과를 검증해야 한다는 경고.
+
+## 4. Fable 3렌즈 평가 (루브릭 기준, 워크플로 52 에이전트)
+
+### 열쾌적·습도 (ASHRAE 55 준수, RH 65% 게이트, 온도 드리프트, PRE_CLOSE 송풍 습도 영향) — 평균 7.6/10
+
+| 기준 | 점수 | 근거 요약 |
+|---|---|---|
+| TC-1 | 7/10 | 설정 구조는 밴드 준수에 유리: L/M/H=22/23/24가 정책 setpoint 23±1.0°C 밴드와 일치하고(스펙 §10), command_for_mode가 IR setpoint를 이 3값으로만 제한(zone_rule_control.py:110-119). BOOST 트리거 M+0. |
+| TC-2 | 7/10 | 한 틱 한 단계 이동이 _next_mode에 구조적으로 강제됨(zone_rule_control.py:150-172): HOLD↔BOOST, HOLD↔ECO만 허용, H↔L 직접 점프는 과냉 보호용 BOOST→ECO 단 하나(스펙 §4). setpoint 계단은 1°C/틱(≥5분) + f |
+| TC-3 | 6/10 | RH 65% soft gate 구현 존재: rh_gate_pct=65.0(zone_rule_control.py:38), soft ECO 진입은 fresh 2회 모두 RH<65일 때만(_rh_gate_passes, :127-133), RH 미상은 fail-closed로 HOLD 유지(냉방 |
+| TC-4 | 9/10 | 과냉 방지 플로어가 다중으로 구현됨: (a) BOOST 중 fresh 2회 T<L(22) → ECO(24) 직행(zone_rule_control.py:158-160, 유일한 2단계 점프 허용), (b) ECO 중 T<L이면 RH 높아도 ECO 유지 '과냉 방지 > 습도'(:166-167 |
+| TC-5 | 10/10 | 단방향 soft gate 요건 완전 충족. RH gate는 '65% 이상이면 ECO 차단·HOLD 복귀'만 수행하고(zone_rule_control.py:154, 170-171), RH 하향 목표 추적 로직이 어디에도 없음. DRY 모드는 v1 명시 제외(스펙 §1: '기종별 동작 상이 |
+| EQ-2 | 8/10 | 습도 대응의 부분부하 품질이 설계 원칙 수준에서 정합: FAN 스윙(COOL↔FAN 왕복)을 '젖은 코일 재증발로 습도 악화'로 폐기하고(스펙 §1) COOL-only setpoint 조절 채택 — Shirey & Henderson 2004의 t_wet≈12분·짧은 사이클 제습 무효 원 |
+| OP-2 | 6/10 | 주방 분리는 우수: CLOSED 주방 FSM이 28/25°C 3°C 히스테리시스 별도 존 그룹으로 동작(kitchen_rule_control.py:54-143), 존별 독립 FSM(스펙 §4 '자기 zone 센서만')이라 한 존 과열이 다른 존 BOOST를 유발하는 rogue zone  |
+
+### 에너지 절감 관점 (setpoint 전략, ECO 실효성, deadband, 기동정지, 부분부하 효율) — 평균 5.4/10
+
+| 기준 | 점수 | 근거 요약 |
+|---|---|---|
+| EN-1 | 5/10 | ECO(H=24)가 존재하고 RH<65% 게이트 후 진입(스펙 §4, zone_rule_control.py:150-156)하나 구조가 'higher-first'가 아니라 mid-first: 콜드스타트·복구 진입점이 HOLD(M=23)(스펙 §4:99, :206)이고 ECO 진입은 T≤2 |
+| EN-2 | 3/10 | HOLD→BOOST 트리거 M+deadband=23.5(정책 +0.5K, zone_rule_control.py:151)는 합격 기준 '정책 +1.0K 이상' 미달, BOOST 해제는 T≤M=23.0 정각(:161)으로 '정책 −0.5K 이하' 미달. 밴드 폭 ±0.5K는 불합격 경계선에 |
+| EN-3 | 6/10 | no-op 기본은 충족: 같은 desired는 재발행하지 않음(스펙 §4:100, usecase _sync_zone :404 'not changed and not reassert → 발행 없음'), 밴드 내에서는 상태·명령 유지. 비대칭 로직도 존재(진입 M+db vs 복귀 M). 그러 |
+| EN-4 | 8/10 | PRE_OPEN/OPEN/PRE_CLOSE/CLOSED 명시적 상태머신(control_phase.py, 스펙 §3) + CLOSED 일반 존 OFF + 주방 28/25°C(3°C 밴드) 보호 FSM(kitchen_rule_control.py:32-35) — G36 존 그룹 운영모드 형식 |
+| EN-5 | 5/10 | 얕은 선냉 충족: PRE_OPEN 블라스트가 L=22(정책 하한, pre_open_rule.py:51-53)로 하한 미만 금지 만족, T≤M 도달 시 M/AUTO 완화 후 L 복귀 없음(:41-49)으로 오버슈트 억제. 목적도 kWh 절감이 아닌 오픈 시 쾌적(고객 요구)으로 명시. 감 |
+| EQ-1 | 5/10 | min_command_interval_seconds=300(usecase :245-247)이 유일한 전환 억제인데 틱 주기(300초)와 동일해 매 틱 방향 반전 허용 — 합격 기준 '냉방 강화 후 최소 2틱(10분) 반대 방향 금지' 미충족. 사이클 수 추정 로깅 없음(불합격 판별 자체 |
+| EQ-2 | 7/10 | RH≥65% 대응이 짧은 펄스가 아니라 'ECO 진입 차단 + HOLD(COOL M) 연속 완만 냉방 유지'(스펙 §4:94 '냉방 지속=제습 지속', zone_rule_control.py:154·:170) — 합격 기준 'BOOST보다 HOLD 연속 완만 냉방 우선'을 정확히 충족.  |
+| OP-1 | 5/10 | 영업시간 외 OFF 보장(CLOSED 진입 엣지 OFF, usecase :307-315) + schedule 미설정 시 가짜 기본값 없이 미시작(:167-170, 스펙 §2) + 재실 신호 자체를 안 쓰므로 'OFF 하드 트리거 금지' 자동 충족. special_days/공휴일/브레이크 |
+| OP-3 | 5/10 | 측정 기반 베이스라인은 충족: '23°C 고정 기준일과 kWh 비교'(스펙 §4:107-108) + shadow 3-7일 → canary 단계 배포(§13) + 'kWh와 22-24°C 유지시간 동시 개선' 이중 성공 기준(§13:231) — 시뮬레이션 베이스라인 금지 취지 부합. 감점 |
+
+### 제어공학·강건성 (히스테리시스 안정성, 단주기 보호, fresh 2회/stale 규칙, 단방향 IR 재단언, 상태 복구, 엣지 케이스) — 평균 6.4/10
+
+| 기준 | 점수 | 근거 요약 |
+|---|---|---|
+| TC-2 | 8/10 | 한 틱 한 단계 규칙이 FSM 구조로 강제됨(zone_rule_control.py:150-172, 스펙 §4 'H↔L 직접 점프 금지'), L/M/H=22/23/24라 setpoint 계단이 정확히 1°C — ASHRAE 55 드리프트 한도(1.1°C/15min) 이내 설계. 유일한 2 |
+| TC-3 | 4/10 | RH 65% 게이트 자체는 fresh 2회 + RH 미상 시 보수 처리로 구현(zone_rule_control.py:126-139, 스펙 §4). 그러나 루브릭이 요구하는 62-65% 히스테리시스가 없음: ECO 진입 차단과 ECO→HOLD 복귀가 동일 임계 65% 단일값(zone_ru |
+| TC-4 | 7/10 | 과냉 플로어 존재: fresh 2회 T<L이면 BOOST에서 ECO 직행(zone_rule_control.py:159-160), ECO는 RH 높아도 유지(166-167, '과냉 방지 > 습도' 스펙 §4) — Building and Environment 2021의 24°C 미만 과냉  |
+| TC-5 | 9/10 | 단방향 soft gate가 스펙·코드 양쪽에서 엄격: RH는 ECO 진입 차단과 ECO→HOLD 복귀에만 쓰이고(zone_rule_control.py:154,170), 'RH만으로 BOOST/L/DRY 명령 금지'가 스펙 §4에 명문화, DRY 모드는 v1 제외(스펙 §1 — IR 상태 |
+| EN-2 | 4/10 | 비대칭 방향은 맞으나 폭이 좁음: HOLD→BOOST 진입 M+0.5=23.5, BOOST→HOLD 해제 M=23(zone_rule_control.py:151,161, deadband 0.5 스펙 §10) — 루브릭 합격선(재냉방 트리거 ≥ 정책+1.0K)에 미달하고, 에어컨 내장 데드 |
+| EN-3 | 6/10 | 밴드 내 no-op 기본은 충족: 같은 desired는 재발행 안 함(rule_auto_control_usecase.py:395-405 changed 판정, 스펙 §4 '같은 desired command는 재발행하지 않음'). trim(ECO 진입)은 RH gate까지 통과해야 해 re |
+| EN-4 | 8/10 | 명시적 상태머신 충족: phase resolver 순수 함수(control_phase.py:26-78, 반개구간·브레이크타임·special_days·안전 강하 CLOSED), CLOSED 진입 엣지 OFF + 발행 실패 존은 상태 미갱신 → 다음 틱 재시도 자기치유(rule_auto_c |
+| EQ-1 | 6/10 | 아키텍처 차원 보호가 강점: OPEN은 COOL-only setpoint 조절이라 소프트웨어가 압축기 OFF/ON을 직접 왕복시키지 않고(스펙 §1 FAN 스윙 폐기 근거), 주방 28/25 3K 히스테리시스(kitchen_rule_control.py:33-34)는 EA Technolo |
+| EQ-2 | 7/10 | RH≥65% 대응이 짧은 펄스가 아니라 'HOLD 유지(COOL(M) 연속)'(스펙 §4 RH soft gate: 냉방 지속=제습 지속) — Shirey & Henderson 2004의 t_wet≈12분·가동률 40% 조건에 부합하는 완만 연속 냉방 우선 설계이고 BOOST 남발 없음. |
+| RB-1 | 4/10 | 30분 재단언은 구현됨(REASSERT_SECONDS=1800, rule_auto_control_usecase.py:56,396-403; non-OFF만, desired 변경 시 타이머 리셋, PRE_CLOSE FAN·VENTING 제외 — 스펙 §7 정확) + 발행 실패 시 다음 틱  |
+| RB-2 | 7/10 | 강점 다수: stale 600초 컷 + 미래 timestamp 30초 skew 거부(zone_rule_control.py:50-67, clock skew 엣지 방어), PARTIAL은 전이 보류(스펙 §6 '관측 1개뿐이면 stale 단정 안 하되 보류'), BOOST 중 stale → |
+
+## 5. 개선안 적대검증 결과 (반박자 2인 패널)
+
+제안 17건 중 **생존 1 / 기각 16**. 기각 다수는 "setpoint 전환 ≠ 압축기 사이클" 범주 오류 교정, 이미 구조적으로 억제된 채터링에 대한 중복 방어, 문헌 수치의 방향 오적용이었다.
+
+### ✅ 생존: fresh 쌍 선택을 '최신 2개 고정'에서 '간격 조건 만족 쌍 탐색'으로 변경 (영구 PARTIAL 동결 방지)
+
+- 문제: classify_freshness/fresh_pair(app/core/domain/services/zone_rule_control.py:70-107)가 정렬된 최신 2개 관측만 보고, usecase는 get_recent_observations(node_ids, per_node=2)(app/core/application/control/rule_auto_control_usecase.py:188)로 딱 2개만 조회한다. 센서 보고 주기가 60초 미만(예: 30초)이면 최신 2개 간격이 항상 obs_min_gap(60초) 미달 → 영구 PARTIAL → OPEN FSM·주방 FSM이 무기한 동결된다. stale도 아니어서 fail-safe조차 발동하지 않는 가용성 사각지대.
+- 제안: usecase의 조회를 per_node=6으로 늘리고, zone_rule_control.py의 쌍 선택 로직을 '최신 유효 관측 + 그보다 60~600초 이전인 가장 최근 관측'을 탐색하는 방식으로 변경(ordered[1] 고정 참조 제거). classify_freshness는 그런 쌍이 존재하면 FRESH_PAIR, 최신만 fresh면 PARTIAL 유지. 기존 단위테스트에 '30초 간격 고빈도 관측 6개 → FRESH_PAIR 성립' 케이스 추가.
+- 근거: Shinoda et al. 2021 (Energy and Buildings 231): 상용 센서 간 특성 편차가 제어 품질의 전제 조건 — 센서 cadence 가정이 하드코딩되면 기기 교체·펌웨어 변경만으로 제어가 죽는다. RB-2 루브릭의 'stale 센서로 판정 지속 금지'의 쌍대 문제(fresh인데 판정 불능)로, fail-operational 설계 원칙.
+- 기대효과: 센서 보고 주기 30~600초 전 구간에서 FSM 전이 지연 상한을 2틱(10분) 이내로 보장. 현재 구조 대비 고빈도 센서 환경에서 제어 가용성 0% → 100%.
+- **반영 완료** (`4756509`) — 파일럿 센서 30초 보고 주기에서 FSM 영구 동결을 막는 치명 수정.
+
+### 기각 목록 (사유 1줄)
+
+- ❌ `comfort-1` RH gate 히스테리시스 밴드 도입 (진입 62% / 복귀 65%): 채터링 시나리오·문헌 근거·실익 세 축이 모두 흔들린다. (1) 실패 시나리오가 과장됨: "센서 노이즈 ±2-3%RH"는 통상 RH 센서의 절대 정확도(바이어스) 스펙이지 단기 반복성(노이즈)이 아니다 — SHT계열 반복성은 ±0.1~0.25%RH 수준이라, 60~60
+- ❌ `comfort-2` PRE_CLOSE 송풍 습도 조건부화 (존 RH≥62%면 FAN 생략, COOL 유지 후 마감 OFF): 1) 문헌이 제안의 결론을 지지하지 않는다 — 오히려 뒤집는다. FSEC 1987/Shirey & Henderson의 요지는 "젖은 코일 위 송풍 → 수분이 실내로 재증발"인데, 이 수분의 종착지가 문제의 본질이다. FAN을 돌리면 코일 수분이 30분간 실내 공기로 빠
+- ❌ `comfort-3` RH gate 내부 판정을 절대습도(습도비 12 g/kg) 기준으로 전환: 핵심 반박: 제안이 내세운 "±1.4 g/kg 판정 편차(22↔24°C)"는 setpoint와 존 센서 온도를 혼동한 것이다. RH gate는 IR setpoint(22/23/24)가 아니라 존 관측 온도로 판정되는데, FSM 온도 조건이 gate의 실제 동작 구간을 
+- ❌ `comfort-4` 과냉 전이의 min_command_interval 억제 면제: 전제 시나리오가 실운전에서 사실상 발생 불가능하고, 스펙 해석도 틀렸다.  1) 억제가 걸리는 타이밍 창이 사실상 없다. 판정은 5분 경계 정렬 틱(control_scheduler.py: seconds_until_next_boundary)에서만 일어나고, last_ac
+- ❌ `comfort-5` 존별 쾌적 KPI 시계열 로깅 (밴드 체류·드리프트율·RH 초과) 사이클 로그에 추가: 핵심 전제가 사실과 다르다. (1) "TC-1/2/3 어느 것도 산출할 수 없다, 측정 스키마가 없다"는 주장은 틀렸다 — `sensor_readings` 테이블(postgres_rule_control_repository.py:92-104)이 node_id/temper
+- ❌ `energy-1` BOOST 데드밴드 확대·비대칭화 (±0.5K → 진입 +1.0K / 해제 −0.5K): (1) 플래핑 전제가 허구: 현행 설계는 이미 진입 23.5/복귀 23.0의 0.5K 히스테리시스이고(zone_rule_control.py:151,161, 스펙 §4 "왕복은 비대칭 복귀 임계(M)가 막는다"), fresh 2회+5분 틱+min_command_inter
+- ❌ `energy-2` ECO 체류 연장 — higher-first에 가깝게 전이 임계 이동: (1) 전제가 미검증 추측이다. "H=24로 두면 존온도가 곧 23.0을 넘어 ECO 체류가 0.5K뿐"이라는 문제 진술은 스펙 자체의 물리 논거(§4:104-106 — 에어컨 천장 흡입 센서가 존 센서보다 1~3°C 높게 읽음)와 충돌한다. IR setpoint 24
+- ❌ `energy-3` PRE_OPEN 리드타임 10분 → 30분(얕은 선기동) + 기동→도달 로그: 1) 문헌 인용이 주장 방향과 반대다. Optimal start 문헌(PNNL-25985 5.9%, Kim et al. adaptive optimal start)의 절감은 '과잉 선기동 리드타임을 데이터로 줄여서' 나온 수치다. 이 개선안은 그 문헌을 '고정 리드타임을
+- ❌ `energy-4` 방향 반전 최소 홀드 600초 — 단주기 방지 강화: 핵심 반박 4가지. (1) 문헌-주장 불일치: EA Technology/DECC 2012와 LBNL-42175의 COP 30-40% 하락은 '압축기 ON/OFF 사이클' 실측이다. tempio OPEN FSM은 HOLD/BOOST/ECO 전부 COOL 유지·전원 ON 
+- ❌ `energy-5` 절감 검증 프로토콜 보강 — 도수일(CDD) 정규화 + A/B 최소 7-14일 명문화: (1) 대외 신뢰성 리스크는 스펙 §4가 이미 "계측 전 외부 문구 사용 금지"로 차단했고 개선안도 이 표기를 유지한다고 하므로, 남는 실익은 측정 정밀도뿐인데 제안된 설계로는 그 정밀도가 나오지 않는다. (2) 파일럿 1매장 + 매장 전체(주방 포함) 계측에서는 식당
+- ❌ `energy-6` 모드 체류시간·전환 로그로 밴드 A/B 실측 기반 마련: 핵심 주장("검증할 데이터가 없음")이 코드 실측과 어긋난다. (1) rule_auto_control_usecase.py:551-570의 control_ir_send 이벤트가 발행 건별로 aircon_id·타임스탬프·reassert 플래그를 이미 구조화 로그로 남기고,
+- ❌ `controls-2` HOLD→BOOST 진입 임계를 M+1.0K로 상향한 비대칭 광밴드 (boost_deadband_c 분리): (1) 인과 오류: HOLD↔BOOST는 IR setpoint(COOL 23↔22) 교체이지 압축기 on/off가 아니다. 압축기 사이클은 에어컨 내장 서모스탯(천장 흡입구, zone보다 1~3°C 높게 읽음 — 스펙 §4)이 결정하며, zone 23.5°C 상황이면 
+- ❌ `controls-3` RH 게이트 히스테리시스: 진입 차단 65% / ECO 재허용 62% 이중 임계: 핵심 실패 시나리오와 문헌 적용이 모두 과장이고, 제안된 62% 진입 임계는 측정 없는 실질적 절감 손실을 낳는다.  (1) "5분 주기 ECO↔HOLD 교대"는 구조적으로 이미 억제돼 있다. fresh 2회 쌍 판정(zone_rule_control.py:122-139
+- ❌ `controls-4` 안전 방향 강등의 증거 요건 비대칭화: 과냉 강등은 fresh 관측 1개로 허용: [결론] 이 개선안은 (1) 발생 확률이 극히 낮은 복합 시나리오를 겨냥하면서, (2) 그 시나리오에서조차 이득이 최대 1~2틱 수준이고, (3) 자기 전제(지속 PARTIAL) 하에서 더 나쁜 새 실패 모드(단일 오검출로 ECO 강등 후 복귀 불능)를 만들며, (4)
+- ❌ `controls-5` BOOST 최소 체류 2틱(600초) 도입 — 5분 왕복 setpoint 채터링 차단: 1) 핵심 전제가 범주 오류다 — setpoint 전환 ≠ 압축기 사이클. HOLD/BOOST/ECO 세 상태 모두 COOL 모드 유지이고 IR은 setpoint(22↔23)만 바꾼다. 압축기 on/off는 에어컨 내장 서모스탯이 천장 흡입구 센서 기준으로 결정하며, 
+- ❌ `controls-6` 온도 기울기 기반 액추에이션 검증 루프 (BOOST/PRE_OPEN 블라스트 미적용 탐지): 결론: 이 검증 루프는 물리적으로 판별력이 없는 신호(−0.3°C/10min)에 FSM 상태·타이머·재전송 경로를 추가로 얹는 것이라 기각한다. 핵심 반박 4가지.  [1] 검출기가 측정하려는 것을 측정하지 못한다 (물리적 결함). HOLD→BOOST 전이는 setpo
+
+## 6. codex(GPT 5.6) 독립 평가 트랙
+
+Fable과 별개로 codex가 문헌 34편 조사 + 스펙·코드 직접 독해 + **코드 경로 실행 재현**으로 독립 평가했다.
+
+- 1차 평가: **4.2/10** — "shadow/canary 후보로는 타당하나 실매장 자동제어를 켜면 안 됨"
+- 실행 재현으로 발견한 P0 버그 6건: MQTT publish를 ACK로 오인, **마감 후 주방 존 OFF 미발행(냉방 무기한 방치)**, 주방 콜드스타트 기준 OFF 누락, OPEN 콜드스타트 즉시 BOOST(스펙 위반), 미래 timestamp 관측 허용, 센서 미페어링 미검증
+- P1 7건: 오버라이드 만료 지연, shadow FSM 미검증, 주방 상태 OPEN 오염, 파라미터 미검증, PRE_CLOSE 재단언 누락 등
+
+## 7. 크로스 토론 최종 합의 (Fable ↔ codex)
+
+| 쟁점 | Fable 입장 | codex 최종 |
+|---|---|---|
+| RH 이중임계 60/65+이슬점 | 기각 (60%는 에너지 페널티 비선형, 채터링 이미 억제) | **수용** — 65% 단일 soft gate 유지. 단 "62.1이 기계냉방에 65% 규범"은 과장 — 62.1-2022 핵심은 이슬점 15°C, 65%는 증발냉각 조항. 65%는 표준 인용이 아니라 "ECO 차단용 보수적 제품 임계값"으로 표기 |
+| deadband 확대·dwell 900s·최소체류 | 기각 (setpoint 전환 ≠ 압축기 사이클 — 범주 오류) | **수용** — 자기 제안 철회. 오버슈트는 canary 실측으로 |
+| PRE_CLOSE FAN 기본값 | 유지 (고객 명시 요구) | **수용** — RH 상승 폭은 파일럿 지표로 실측 |
+| ACK 통합 | — | **선택지 1 합의**: last_publish_at 정직화 + 30분 재단언 + canary 관찰. 실제 ACK 루프(pending_cmd_id+process_ack+timeout)는 v2. 주방 최초 냉방 명령 유실 시 최대 30분 지연 가능 → 주방 canary는 유인 관찰 필수 |
+
+**수정 반영 후 codex 재채점: 8.6/10** (1차 4.2 → 8.6). "알고리즘 설계는 canary 후보 수준. 남은 위험은 알고리즘이 아니라 실제 DB·MQTT·IR·기종 반응."
+
+## 8. 사이클 1에서 반영된 코드 변경
+
+| 커밋 | 내용 |
+|---|---|
+| `2d8dcdf` | OPEN 콜드스타트 HOLD 강제 + 미래 관측 거부 |
+| `e5f0cc6` | 주방 CLOSED 진입 OFF·콜드스타트 OFF·OPEN 복귀 리셋, 오버라이드 엣지 즉시 반영, 미페어링 미시작, 파라미터 상호검증, shadow in-memory 연속성 |
+| `4756509` | fresh 쌍 탐색(30초 센서 동결 방지) — Fable 검증 유일 생존 개선안 |
+| `34f6c68` | last_publish_at 정직화(alias 호환) + shadow 가상 publish 재단언 시뮬레이션 |
+
+## 9. Live canary 게이트 (codex 최종 판정 — 조건부 GO)
+
+1. ~~last_publish_at 정직화 + shadow 재단언 시뮬레이션~~ (`34f6c68` 완료)
+2. DB 연결 환경에서 migration smoke + 규칙제어 repository 통합 7건 통과 (throwaway 컨테이너에서 완료 — 프로덕션 migration은 별도 승인)
+3. 3~7일 shadow — NOT_CONFIGURED·stale 비율·phase·override·예상 재단언 로그 확인
+4. allowlist를 파일럿 매장 1개 store ID로 제한
+5. L/M/H=22/23/24·schedule·주방 UUID·페어링 확인 + IR toggle 아님 확인 (LG2 절대상태 — 펌웨어 IR 분석으로 기확인)
+6. 일반 존 1대 canary → 주방 FSM 유인 관찰 canary → 전매장 (즉시 flag OFF 담당자 대기)
+
+## 10. 미확정·후속 (v2 백로그)
+
+- 실제 ACK 루프 (pending_cmd_id + process_ack + 30초 timeout 재시도)
+- adaptive optimal start (고정 10분 → 열관성 학습 기동)
+- TOU/피크 선냉 (요금제·전력계 확인 후), MPC (4~8주 데이터 후), 주방 환기/DCKV 통합
+- business_hours ↔ schedule.operating 정본 통일 (별도 PR)
+- "오늘 매장 데이터와 비교" — 이 머신에서 prod DB 접근 불가로 미수행. 접근 확보 후: 자동제어 전 존온도 vs 설정온도 차이 로깅(과냉 정도 = 절감 여지 사전 검증), 23°C 고정 baseline과 kWh 비교
