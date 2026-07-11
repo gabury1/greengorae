@@ -54,6 +54,15 @@ class SensorRepository(ABC):
     @abstractmethod
     def update_device_command_ack(self, hub_id: str, cmd_id: int, success: bool) -> None: ...
 
+    def record_rule_device_command(
+        self, cmd_id: int, aircon_id, node_id, hub_id, payload: dict
+    ) -> None:
+        """규칙 자동제어 명령을 device_commands에 기록(대시보드 명령뷰 가시성).
+
+        기본 no-op — 관측용 best-effort. Postgres 구현체가 override.
+        """
+        return None
+
     @abstractmethod
     def get_command_logs(self, hub_id: str, limit: int = 50) -> list[CommandLog]: ...
 

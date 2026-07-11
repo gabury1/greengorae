@@ -215,8 +215,8 @@ class TestStateRoundTrip:
             conn.execute(
                 text(
                     """
-                    insert into rule_control_state (store_id, schema_version, state)
-                    values (:s, 1, cast(:state as jsonb))
+                    insert into rule_control_state (store_id, state)
+                    values (:s, cast(:state as jsonb))
                     """
                 ),
                 {"s": str(STORE_ID), "state": '{"zones": "이건 dict가 아님"}'},

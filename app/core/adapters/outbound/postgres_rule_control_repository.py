@@ -59,21 +59,21 @@ class PostgresRuleControlRepository(
             return None
 
     def save(self, store_id: str, state: StoreRuleControlState) -> None:
+        # 테이블 스키마는 main(프로덕션 적용분, 20260711_0001) 기준: store_id/state/updated_at.
+        # schema_version은 별도 컬럼이 아니라 state jsonb 내부 필드로 보관한다.
         with self.engine.begin() as conn:
             conn.execute(
                 text(
                     """
-                    INSERT INTO rule_control_state (store_id, schema_version, state, updated_at)
-                    VALUES (cast(:store_id as uuid), :schema_version, cast(:state as jsonb), now())
+                    INSERT INTO rule_control_state (store_id, state, updated_at)
+                    VALUES (cast(:store_id as uuid), cast(:state as jsonb), now())
                     ON CONFLICT (store_id) DO UPDATE SET
-                        schema_version = excluded.schema_version,
                         state = excluded.state,
                         updated_at = now()
                     """
                 ),
                 {
                     "store_id": str(store_id),
-                    "schema_version": state.schema_version,
                     "state": state.model_dump_json(),
                 },
             )
