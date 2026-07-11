@@ -48,8 +48,14 @@ class Settings(BaseSettings):
 
     # --- 규칙 기반 자동제어 (rule engine — decide() 교체, 준형 스펙 2026-07-11) ---
     # control_algorithm_id == "rule" 일 때 활성. phase 머신 + 밴드 + 주방 과열 FSM.
-    control_deadband_c: float = 1.0            # 밴드 폭 (T≥S+db COOL / T≤S-db FAN)
-    control_min_command_interval_seconds: int = 900  # 존별 setpoint/fan 미세조정 최소 간격
+    control_deadband_c: float = 1.0            # 관망 폭 (목표±db 안이면 유지)
+    # 실온 목표 추종 setpoint 제어: 실온이 목표+db 넘고 안 떨어지면 리모컨 setpoint를
+    # step씩 낮춰(min까지) 냉방을 더 세게 건다. 목표 도달 시 목표로 완화.
+    control_setpoint_step: int = 2             # 한 틱당 하향 폭(℃)
+    control_min_setpoint: int = 18             # 리모컨 최저(풀냉방 하한)
+    # setpoint 조정 최소 간격 — 0이면 틱 주기(control_interval_seconds)가 실질 제한.
+    # 목표추종은 deadband+추세 판정으로 채터링을 막으므로 틱마다 조정 허용(0).
+    control_min_command_interval_seconds: int = 0
     pre_open_minutes: int = 10                 # 오픈 전 예열 냉방 시작
     pre_close_fan_minutes: int = 30            # 마감 전 송풍 전환(드라이-오프)
     # 주방 과열 감시 FSM (마감 후, 야채 보호)

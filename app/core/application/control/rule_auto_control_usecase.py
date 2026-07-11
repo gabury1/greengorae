@@ -16,7 +16,7 @@ from app.core.domain.services.hub_service import HubService
 from app.core.domain.services.report_service import ReportService
 from app.core.domain.services.store_schedule import resolve_schedule_state
 from app.core.domain.services.rule_control import (
-    Phase, resolve_phase, band_decision, kitchen_fsm_step, KitchenState,
+    Phase, resolve_phase, target_follow_decision, kitchen_fsm_step, KitchenState,
 )
 from app.core.ports.control_override_repository import ControlOverrideRepository
 from app.core.ports.models import Command
@@ -132,17 +132,30 @@ class RuleAutoControlUsecase:
                                     "FAN", None, "MEDIUM", force=True)
         if phase == Phase.OPEN:
             cur = state["aircons"].get(key)
-            if cur is None:  # 콜드스타트 → COOL 1회(쾌적 안전 기본)
+            if cur is None:  # 콜드스타트 → COOL 목표 1회(쾌적 안전 기본)
                 return await self._emit(store_id, awn, hubs_by_id, state, now,
                                         "COOL", int(round(setpoint)), "MEDIUM", force=True)
             if temp is None:  # 센서 stale/없음 → 관망
                 return 0
-            dec = band_decision(temp, setpoint, self.s.control_deadband_c)
-            if dec is None:
-                return 0
-            mode, sp = dec
-            return await self._emit(store_id, awn, hubs_by_id, state, now,
-                                    mode, int(round(sp)) if sp is not None else None, "MEDIUM")
+            # 실온 목표 추종: 직전 발행 setpoint(COOL이었을 때만)와 직전 온도로 판정
+            prev_temp = cur.get("last_temp")
+            cur_sp = cur.get("setpoint") if cur.get("mode") == "COOL" else None
+            mode, sp = target_follow_decision(
+                temp, prev_temp, setpoint, cur_sp,
+                self.s.control_deadband_c, self.s.control_setpoint_step,
+                self.s.control_min_setpoint,
+            )
+            sent = 0
+            if mode == "COOL":
+                sent = await self._emit(store_id, awn, hubs_by_id, state, now,
+                                        "COOL", sp, "MEDIUM")
+            elif mode == "FAN":
+                sent = await self._emit(store_id, awn, hubs_by_id, state, now,
+                                        "FAN", None, "MEDIUM")
+            # last_temp 갱신 (발행 여부 무관 — 다음 틱 추세 판정용)
+            if key in state["aircons"]:
+                state["aircons"][key]["last_temp"] = temp
+            return sent
         # CLOSED
         if is_kitchen:
             return await self._kitchen(store_id, awn, hubs_by_id, temp, state, now)
