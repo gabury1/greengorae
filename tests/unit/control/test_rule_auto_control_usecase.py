@@ -118,11 +118,22 @@ class _FakeCommandService:
 
 
 class _FakeStoreRepo:
-    def __init__(self, schedule):
+    def __init__(self, schedule, fail_record=False):
         self._schedule = schedule
+        self._fail_record = fail_record
+        self.recorded_device_commands = []   # (cmd_id, aircon_id, node_id, hub_id, payload)
+        self.saved_last_occupied = []
 
     def get_store_schedule(self, store_id):
         return self._schedule
+
+    def record_rule_device_command(self, cmd_id, aircon_id, node_id, hub_id, payload):
+        if self._fail_record:
+            raise RuntimeError("device_commands insert failed")
+        self.recorded_device_commands.append((cmd_id, aircon_id, node_id, hub_id, payload))
+
+    def save_last_occupied(self, store_id, occupied):
+        self.saved_last_occupied.append(occupied)
 
 
 class _FakeOverrideRepo:
@@ -186,11 +197,12 @@ def _build(
     device_repo = _FakeDeviceRepo(awns, [_hub()])
     cmd = _FakeCommandService(fail_targets=fail_targets)
     state = state_repo or _FakeStateRepo()
+    store_repo = _FakeStoreRepo(schedule if schedule is not None else _schedule())
     usecase = RuleAutoControlUsecase(
         aircon_service=AirconService(device_repo),
         hub_service=HubService(device_repo),
         command_service=cmd,
-        store_repo=_FakeStoreRepo(schedule if schedule is not None else _schedule()),
+        store_repo=store_repo,
         override_repo=_FakeOverrideRepo(overrides),
         state_repo=state,
         reading_repo=_FakeReadingRepo(readings),
@@ -639,3 +651,64 @@ class TestShadowContinuity:
         assert state.save_count == 0   # DB 저장 없음
         aid = str(awns[0].aircon.id)
         assert usecase._shadow_states["s1"].zones[aid].fsm.value == "BOOST"
+
+
+class TestDashboardVisibility:
+    """PR #48 회귀 방지: rule 명령은 device_commands에도 기록 (모바일·대시보드 가시성).
+
+    runtime.command_logs(Loki)에만 남고 device_commands에 안 남으면
+    "그라파나엔 보이는데 앱엔 안 보이는" 저장 위치 불일치가 재발한다.
+    """
+
+    async def test_emitted_command_is_recorded_to_device_commands(self):
+        awns = [_awn("홀", "IR:01", "SN:01")]
+        node_id = str(awns[0].sensor_node.id)
+        usecase, cmd, _ = _build(awns, readings={node_id: _obs_pair(OPEN_NOW, 23.0, 23.0)})
+        await usecase.run_cycle("s1", now=OPEN_NOW)
+
+        store_repo = usecase._store_repo
+        assert len(store_repo.recorded_device_commands) == 1
+        cmd_id, aircon_id, rec_node_id, hub_id, payload = store_repo.recorded_device_commands[0]
+        assert aircon_id == awns[0].aircon.id
+        assert rec_node_id == awns[0].ir_node.id
+        assert hub_id == awns[0].ir_node.hub_id
+        assert payload["mode"] == MODE_COOL and payload["temp"] == 23
+
+    async def test_record_failure_does_not_break_cycle(self):
+        awns = [_awn("홀", "IR:01", "SN:01")]
+        node_id = str(awns[0].sensor_node.id)
+        usecase, cmd, _ = _build(awns, readings={node_id: _obs_pair(OPEN_NOW, 23.0, 23.0)})
+        usecase._store_repo._fail_record = True
+        result = await usecase.run_cycle("s1", now=OPEN_NOW)
+        assert result.status == "OK"          # 관측용 best-effort — 제어는 계속
+        assert len(cmd.sent) == 1             # IR 발행은 성공
+
+    async def test_shadow_records_nothing(self):
+        awns = [_awn("홀", "IR:01", "SN:01")]
+        node_id = str(awns[0].sensor_node.id)
+        usecase, cmd, _ = _build(awns, shadow=True, readings={node_id: _obs_pair(OPEN_NOW, 23.0, 23.0)})
+        await usecase.run_cycle("s1", now=OPEN_NOW)
+        assert usecase._store_repo.recorded_device_commands == []
+
+
+class TestLastOccupiedContinuity:
+    """stores.last_occupied 갱신 유지 — 라이브(junhy) 버전과의 데이터 연속성."""
+
+    async def test_open_saves_occupied_true(self):
+        awns = [_awn("홀", "IR:01", "SN:01")]
+        node_id = str(awns[0].sensor_node.id)
+        usecase, cmd, _ = _build(awns, readings={node_id: _obs_pair(OPEN_NOW, 23.0, 23.0)})
+        await usecase.run_cycle("s1", now=OPEN_NOW)
+        assert usecase._store_repo.saved_last_occupied[-1] is True
+
+    async def test_closed_saves_occupied_false(self):
+        awns = [_awn("홀", "IR:01", "SN:01")]
+        usecase, cmd, _ = _build(awns)
+        await usecase.run_cycle("s1", now=CLOSED_NOW)
+        assert usecase._store_repo.saved_last_occupied[-1] is False
+
+    async def test_off_gate_saves_occupied_false(self):
+        awns = [_awn("홀", "IR:01", "SN:01")]
+        usecase, cmd, _ = _build(awns, overrides=[_override("off")])
+        await usecase.run_cycle("s1", now=OPEN_NOW)
+        assert usecase._store_repo.saved_last_occupied[-1] is False

@@ -359,6 +359,7 @@ class RuleAutoControlUsecase:
                 override_key=override_key,
             ),
         )
+        self._save_last_occupied(store_id, effective_phase is not StorePhase.CLOSED)
 
         status = "SHADOW" if self._shadow else "OK"
         logger.info(
@@ -460,6 +461,7 @@ class RuleAutoControlUsecase:
                 override_key="off",
             ),
         )
+        self._save_last_occupied(store_id, False)
         return RuleControlCycleResult(
             status="SHADOW" if self._shadow else "OFF_GATE",
             phase=state.phase,
@@ -480,6 +482,15 @@ class RuleAutoControlUsecase:
             self._shadow_states[store_id] = state
             return
         self._state_repo.save(store_id, state)
+
+    def _save_last_occupied(self, store_id: str, occupied: bool) -> None:
+        """stores.last_occupied 연속성 유지 (라이브 버전과 동일 의미). shadow는 DB 불변."""
+        if self._shadow:
+            return
+        try:
+            self._store_repo.save_last_occupied(store_id, occupied)
+        except Exception:
+            logger.warning("last_occupied 갱신 실패(무시) store=%s", store_id, exc_info=True)
 
     # ── 발행 ────────────────────────────────────────────────────────────────
 
@@ -554,6 +565,18 @@ class RuleAutoControlUsecase:
             )
             return False, False
 
+        # 대시보드·모바일 가시성 (PR #48 계약): runtime.command_logs 외에
+        # device_commands(source=SYSTEM)에도 기록 — 앱 최근 이벤트가 이 테이블을 읽는다.
+        # best-effort 관측용: 실패해도 제어는 계속한다.
+        try:
+            self._store_repo.record_rule_device_command(
+                command.cmd_id, awn.aircon.id, ir_node.id, ir_node.hub_id, command.payload,
+            )
+        except Exception:
+            logger.warning(
+                "device_commands 기록 실패(관측용, 무시) store=%s aircon=%s",
+                store_id, awn.aircon.id, exc_info=True,
+            )
         logger.info(
             "✅ IR 발행 store=%s aircon=%s payload=%s%s",
             store_id, awn.aircon.id, command.payload,
