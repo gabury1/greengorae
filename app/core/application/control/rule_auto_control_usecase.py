@@ -215,6 +215,15 @@ class RuleAutoControlUsecase:
         command = Command.build_ir_command(target=ir.mac_address, power=power,
                                            mode=mode, temp=temp, fan=fan)
         await self.command_service.send_command(hub_mac, [command])
+        # 대시보드 명령뷰 가시성: device_commands에도 기록(best-effort, 관측용).
+        # send_command가 cmd_id를 채번한 뒤라 command.cmd_id가 채워져 있다.
+        try:
+            self.store_repo.record_rule_device_command(
+                command.cmd_id, awn.aircon.id, ir.id, ir.hub_id, command.payload,
+            )
+        except Exception:
+            logger.warning("device_command 기록 실패(관측용, 무시) store=%s aircon=%s",
+                           store_id, awn.aircon.id, exc_info=True)
         logger.info("📡 rule emit store=%s aircon=%s power=%s mode=%s temp=%s fan=%s",
                     store_id, awn.aircon.id, power, mode, temp, fan)
         return 1

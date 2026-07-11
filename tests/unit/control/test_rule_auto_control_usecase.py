@@ -116,6 +116,18 @@ async def test_closed_kitchen_overheat_cools_hall_off():
     assert len(hall_off) == 1
 
 
+async def test_records_device_command_for_dashboard_visibility():
+    # rule 명령이 device_commands에 aircon_id·mqtt_cmd_id와 함께 기록돼야 대시보드에 뜬다
+    awns = [_awn("홀", HALL_MAC, "IR-H")]
+    store = _FakeStoreRepo(schedule=_WEEKDAY_SCHED)
+    uc, cmd = _make_uc(awns, {}, store)
+    await uc.run_cycle("s1", 31.0, now=_at(6, 55))  # PRE_OPEN → COOL 발행
+    rec = getattr(store, "recorded_device_commands", [])
+    assert len(rec) == 1
+    assert rec[0]["aircon_id"] == str(awns[0].aircon.id)
+    assert rec[0]["payload"]["mode"] == 1  # COOL, dashboard payload
+
+
 async def test_off_override_turns_all_off():
     awns = [_awn("주방", KITCHEN_MAC, "IR-K"), _awn("홀", HALL_MAC, "IR-H")]
     store = _FakeStoreRepo(schedule=_WEEKDAY_SCHED)
