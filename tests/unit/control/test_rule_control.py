@@ -13,7 +13,8 @@ from app.core.domain.models.schedule import (
     TemperatureSchedule,
 )
 from app.core.domain.services.rule_control import (
-    Phase, resolve_phase, band_decision, kitchen_fsm_step, KitchenState,
+    Phase, resolve_phase, band_decision, target_follow_decision,
+    kitchen_fsm_step, KitchenState,
 )
 
 KST = ZoneInfo("Asia/Seoul")
@@ -109,6 +110,40 @@ class TestBandDecision:
     def test_within_band_holds(self):
         assert band_decision(23.0, 23.0, 1.0) is None
         assert band_decision(23.5, 23.0, 1.0) is None
+
+
+# ─────────────────── 실온 목표 추종 setpoint 제어 ───────────────────
+class TestTargetFollow:
+    # target=23, deadband=1, step=2, min=18
+    def _d(self, T, prev, cur):
+        return target_follow_decision(T, prev, 23.0, cur, 1.0, 2, 18)
+
+    def test_too_warm_not_falling_pushes_colder(self):
+        # 24℃(목표+1)인데 안 떨어짐(24≥23) → 23-2=21로 하향
+        assert self._d(24.0, 23.0, 23) == ("COOL", 21)
+
+    def test_keeps_pushing_step_by_step(self):
+        assert self._d(25.0, 24.0, 21) == ("COOL", 19)   # 21-2
+        assert self._d(25.0, 25.0, 19) == ("COOL", 18)   # 19-2=17→min 18
+        assert self._d(25.0, 25.0, 18) == ("COOL", 18)   # 이미 최저
+
+    def test_falling_holds_current_aggressive(self):
+        # 24℃지만 25→24로 떨어지는 중 → 현 세기(19) 유지, 오버슛 방지
+        assert self._d(24.0, 25.0, 19) == ("COOL", 19)
+
+    def test_reached_target_relaxes_back(self):
+        # 23℃(목표 도달), 공격적 19였음 → 21로 완화(목표쪽)
+        assert self._d(23.0, 24.0, 19) == ("COOL", 21)
+        # 목표에서 이미 목표 setpoint면 유지
+        assert self._d(23.0, 23.0, 23) == (None, None)
+
+    def test_overcooled_fans(self):
+        # 21℃(목표-2, 즉 목표-deadband 밑) → 송풍
+        assert self._d(21.0, 22.0, 19) == ("FAN", None)
+
+    def test_slightly_warm_within_band_holds(self):
+        # 23.5℃ (목표~목표+1 사이) → 유지
+        assert self._d(23.5, 23.4, 23) == (None, None)
 
 
 # ─────────────────────────── 주방 CLOSED FSM ───────────────────────────

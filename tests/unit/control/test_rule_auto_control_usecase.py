@@ -13,6 +13,7 @@ from app.core.domain.models.composite import AirconWithNodes
 from app.core.domain.models.device import Node
 from app.core.domain.models.schedule import (
     ControlOverride, OperatingHourGroup, OperatingSchedule, StoreSchedule,
+    TemperatureSchedule,
 )
 from app.core.domain.services.aircon_service import AirconService
 from app.core.domain.services.hub_service import HubService
@@ -101,6 +102,42 @@ async def test_open_band_cools_when_hot_and_holds_in_band():
     uc.report_service = ReportService(repo=_FakeSensorRepo(_recs({HALL_MAC: 24.0})))
     await uc.run_cycle("s1", 31.0, now=_at(12, 1))
     assert len(cmd.sent) == n1  # 발행 없음(관망)
+
+
+async def test_open_target_follow_pushes_colder_when_not_dropping():
+    # 목표 23℃인데 온도 25에서 안 떨어지면 리모컨 setpoint를 23→21→19로 하향
+    sched = StoreSchedule(
+        operating=OperatingSchedule(
+            hours=[OperatingHourGroup(days=[1, 2, 3, 4, 5], open="07:00", close="20:00")]),
+        temperature=TemperatureSchedule(default_c=23.0),
+    )
+    awns = [_awn("홀", HALL_MAC, "IR-H")]
+    store = _FakeStoreRepo(schedule=sched)
+    uc, cmd = _make_uc(awns, {HALL_MAC: 25.0}, store)
+    await uc.run_cycle("s1", 31.0, now=_at(12, 0))   # 콜드스타트 COOL 23
+    assert _payloads(cmd)[-1]["temp"] == 23
+    await uc.run_cycle("s1", 31.0, now=_at(12, 5))   # 25 유지(안 떨어짐) → 21
+    assert _payloads(cmd)[-1]["temp"] == 21
+    await uc.run_cycle("s1", 31.0, now=_at(12, 10))  # 여전히 25 → 19
+    assert _payloads(cmd)[-1]["temp"] == 19
+
+
+async def test_open_target_follow_relaxes_when_target_reached():
+    # 공격적 냉방으로 목표 도달하면 setpoint를 목표쪽으로 완화
+    sched = StoreSchedule(
+        operating=OperatingSchedule(
+            hours=[OperatingHourGroup(days=[1, 2, 3, 4, 5], open="07:00", close="20:00")]),
+        temperature=TemperatureSchedule(default_c=23.0),
+    )
+    awns = [_awn("홀", HALL_MAC, "IR-H")]
+    store = _FakeStoreRepo(schedule=sched)
+    uc, cmd = _make_uc(awns, {HALL_MAC: 25.0}, store)
+    await uc.run_cycle("s1", 31.0, now=_at(12, 0))   # COOL 23
+    await uc.run_cycle("s1", 31.0, now=_at(12, 5))   # COOL 21 (안 떨어짐)
+    # 이제 목표 도달(23) → 완화
+    uc.report_service = ReportService(repo=_FakeSensorRepo(_recs({HALL_MAC: 23.0})))
+    await uc.run_cycle("s1", 31.0, now=_at(12, 10))
+    assert _payloads(cmd)[-1]["temp"] == 23   # 21 → min(23, 21+2)=23
 
 
 async def test_closed_kitchen_overheat_cools_hall_off():

@@ -97,7 +97,7 @@ def resolve_phase(
 def band_decision(
     temp: float, setpoint: float, deadband: float
 ) -> Optional[tuple[str, Optional[float]]]:
-    """자기 zone 밴드 판정.
+    """(구) 자기 zone 밴드 판정 — target_follow_decision으로 대체됨. 참조용 보존.
 
     T ≥ S+deadband → ("COOL", S) / T ≤ S-deadband → ("FAN", None) / 그 사이 → None(관망).
     """
@@ -106,6 +106,46 @@ def band_decision(
     if temp <= setpoint - deadband:
         return ("FAN", None)
     return None
+
+
+def target_follow_decision(
+    temp: float,
+    prev_temp: Optional[float],
+    target: float,
+    cur_setpoint: Optional[int],
+    deadband: float,
+    step: int,
+    min_setpoint: int,
+) -> tuple[Optional[str], Optional[int]]:
+    """실온 목표(target) 추종 setpoint 제어 — 리모컨 온도를 실온이 목표에 닿을 때까지 조절.
+
+    핵심: 리모컨 온도는 "목표"가 아니라 냉방 세기의 프록시다. 실온이 목표+deadband를
+    넘고 안 떨어지면 발행 setpoint를 step씩 내려(min_setpoint까지) 압축기를 더 세게 돌린다.
+    목표에 닿으면 setpoint를 목표로 완화, 과냉(목표-deadband 밑)이면 FAN.
+
+    반환: (mode, setpoint)
+      ("COOL", sp) 발행 / ("FAN", None) 발행 / (None, None) 관망(유지)
+    cur_setpoint = 직전에 발행한 COOL setpoint (없으면 target으로 간주).
+    """
+    if cur_setpoint is None:
+        cur_setpoint = int(round(target))
+    # 과냉 — 목표-deadband 밑 → 송풍(압축기 정지)
+    if temp <= target - deadband:
+        return ("FAN", None)
+    # 너무 더움 — 목표+deadband 이상: 안 떨어지면 setpoint 하향(더 세게)
+    if temp >= target + deadband:
+        falling = prev_temp is not None and temp < prev_temp - 0.05
+        if falling:
+            return ("COOL", cur_setpoint)   # 내려가는 중 → 현 세기 유지(오버슛 방지)
+        return ("COOL", max(min_setpoint, cur_setpoint - step))
+    # 목표 도달(≤target) → 공격적 냉방 되돌림(setpoint를 목표쪽으로 완화)
+    if temp <= target:
+        new_sp = min(int(round(target)), cur_setpoint + step)
+        if new_sp != cur_setpoint:
+            return ("COOL", new_sp)
+        return (None, None)
+    # 살짝 더움(target < T < target+deadband) → 유지
+    return (None, None)
 
 
 # ─────────────────────────── 주방 CLOSED FSM ───────────────────────────
