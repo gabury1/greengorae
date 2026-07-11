@@ -1,0 +1,35 @@
+name: Debug server (임시 진단)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Configure SSH
+        env:
+          EC2_HOST: ${{ secrets.TEMPIO_EC2_HOST }}
+          EC2_KEY: ${{ secrets.TEMPIO_EC2_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$EC2_KEY" > ~/.ssh/ec2.pem
+          chmod 600 ~/.ssh/ec2.pem
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+      - name: Dump
+        env:
+          EC2_HOST: ${{ secrets.TEMPIO_EC2_HOST }}
+          EC2_USER: ${{ secrets.TEMPIO_EC2_USER }}
+        run: |
+          set -euo pipefail
+          : "${EC2_USER:=ubuntu}"
+          ssh -i ~/.ssh/ec2.pem "$EC2_USER@$EC2_HOST" 'bash -s' <<'REMOTE'
+          echo "===== control/rule 로그 (최근 800줄에서 제어 관련) ====="
+          docker logs tempio-server --tail 800 2>&1 | grep -iE 'control_tick|rule_control_tick|rule emit|control cycle|대상 매장|SKIP|missing_reading|관망|error|exception|traceback|background_task_died' | tail -50
+          echo; echo "===== rule_control_state 테이블 행 ====="
+          docker exec tempio-postgres psql -U tempio -d tempio -c "SELECT store_id, updated_at, state FROM rule_control_state;" 2>&1 | tail -12
+          echo; echo "===== command_logs 최근 8건 (source·payload) ====="
+          docker exec tempio-postgres psql -U tempio -d tempio -c "SELECT created_at, source, payload FROM command_logs ORDER BY created_at DESC LIMIT 8;" 2>&1 | tail -14
+          REMOTE
