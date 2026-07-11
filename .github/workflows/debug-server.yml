@@ -17,7 +17,7 @@ jobs:
           install -m 700 -d ~/.ssh
           printf '%s\n' "$EC2_KEY" > ~/.ssh/ec2.pem; chmod 600 ~/.ssh/ec2.pem
           ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null
-      - name: Dump
+      - name: ForceEmit
         env:
           EC2_HOST: ${{ secrets.TEMPIO_EC2_HOST }}
           EC2_USER: ${{ secrets.TEMPIO_EC2_USER }}
@@ -25,10 +25,7 @@ jobs:
           set -euo pipefail
           : "${EC2_USER:=ubuntu}"
           ssh -i ~/.ssh/ec2.pem "$EC2_USER@$EC2_HOST" 'bash -s' <<'REMOTE'
-          echo "===== rule emit + device_command 기록 로그 ====="
-          docker logs tempio-server --tail 500 2>&1 | grep -iE 'rule emit|rule cycle|device_command 기록 실패|record_rule|error|exception' | tail -25
-          echo; echo "===== device_commands 최근 6건 (source·payload) ====="
-          docker exec tempio-postgres psql -U tempio -d tempio -c "SELECT created_at, source, status, payload->>'mqtt_cmd_id' cmd, payload->>'temp' temp FROM device_commands ORDER BY created_at DESC LIMIT 6;" 2>&1 | tail -12
-          echo; echo "===== SYSTEM source 명령 있나 ====="
-          docker exec tempio-postgres psql -U tempio -d tempio -c "SELECT count(*), max(created_at) FROM device_commands WHERE source='SYSTEM';" 2>&1 | tail -4
+          echo "===== rule_control_state 삭제 (다음 틱 콜드스타트 강제발행) ====="
+          docker exec tempio-postgres psql -U tempio -d tempio -c "DELETE FROM rule_control_state WHERE store_id='019f4806-88cd-7cb4-82af-39759affa964';" 2>&1 | tail -2
+          echo "삭제 완료 — 다음 rule 틱(≤5분)에 COOL 23 강제발행 + device_command SYSTEM 기록 예정"
           REMOTE
