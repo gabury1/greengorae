@@ -107,6 +107,13 @@ class _FakeStoreRepo:
     def get_store_schedule(self, store_id: str):
         return self._schedule
 
+    def record_rule_device_command(self, cmd_id, aircon_id, node_id, hub_id, payload):
+        if not hasattr(self, "recorded_device_commands"):
+            self.recorded_device_commands = []
+        self.recorded_device_commands.append(
+            {"cmd_id": cmd_id, "aircon_id": str(aircon_id), "payload": payload}
+        )
+
     # 다른 SensorRepository 메서드는 이 테스트에서 호출 안 됨
 
 

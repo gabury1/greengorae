@@ -1012,6 +1012,39 @@ class PostgresRepository(SensorRepository):
             command_id=str(command_id),
         )
 
+    def record_rule_device_command(
+        self, cmd_id: int, aircon_id, node_id, hub_id, payload: dict
+    ) -> None:
+        """규칙 자동제어 IR 명령을 device_commands에 기록 — 대시보드 명령뷰 가시성용.
+
+        source='SYSTEM'(AUTO는 decision_id 필수라 회피). payload에 mqtt_cmd_id를 심어
+        update_device_command_ack(hub mac + payload->>'mqtt_cmd_id')가 매칭되게 한다.
+        관측용 best-effort — 실패해도 제어에는 영향 없다(호출처에서 예외 격리).
+        """
+        full = dict(payload)
+        full["mqtt_cmd_id"] = cmd_id
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    insert into device_commands
+                        (id, aircon_id, node_id, hub_id, command_type, payload,
+                         source, status, sent_at, expires_at)
+                    values
+                        (gen_random_uuid(), cast(:aircon_id as uuid), cast(:node_id as uuid),
+                         cast(:hub_id as uuid), 'IR_SEND', cast(:payload as jsonb),
+                         'SYSTEM', 'SENT', now(), now() + make_interval(secs => :ttl))
+                    """
+                ),
+                {
+                    "aircon_id": str(aircon_id),
+                    "node_id": str(node_id) if node_id is not None else None,
+                    "hub_id": str(hub_id) if hub_id is not None else None,
+                    "payload": json.dumps(full),
+                    "ttl": self.command_ack_ttl_seconds,
+                },
+            )
+
     def mark_dashboard_device_command_failed(self, command_id: str, error_message: str) -> None:
         with self.engine.begin() as conn:
             conn.execute(
