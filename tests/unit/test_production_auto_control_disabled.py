@@ -4,6 +4,7 @@ from app.common.config import Settings
 
 
 COMPOSE_PATH = Path(__file__).resolve().parents[2] / "compose.prod.yaml"
+MAIN_PATH = Path(__file__).resolve().parents[2] / "app" / "main.py"
 
 
 def _compose_environment_value(name: str) -> str | None:
@@ -28,3 +29,9 @@ def test_current_runtime_accepts_the_forward_compatible_kill_switch(monkeypatch)
     settings = Settings()
     assert settings.control_store_allowlist_ids == []
     assert settings.rule_control_enabled is False
+
+
+def test_application_startup_cannot_launch_the_auto_control_scheduler() -> None:
+    main_source = MAIN_PATH.read_text(encoding="utf-8")
+
+    assert "control_scheduler.run(" not in main_source
