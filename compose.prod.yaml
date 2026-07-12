@@ -44,7 +44,7 @@ services:
       TZ: Asia/Seoul
       # 자동제어 비활성화(2026-07-12): 현재 배포본은 빈 allowlist로 스케줄러를 기동하지 않고,
       # 차기 통합본은 RULE_CONTROL_ENABLED=false로 같은 상태를 이중 보장한다.
-      # 재활성화는 현장 안전 검증과 별도 운영 승인 후 두 게이트를 함께 변경해야 한다.
+      # 재활성화는 현장 안전 검증·별도 운영 승인 후 제거한 런타임 배선까지 코드로 복구해야 한다.
       TEMPIO_CONTROL_STORE_ALLOWLIST: ""
       TEMPIO_CONTROL_ALGORITHM_ID: "rule"
       TEMPIO_CONTROLLER_STATE_BACKEND: "postgres"

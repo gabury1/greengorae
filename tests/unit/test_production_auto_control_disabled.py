@@ -5,6 +5,7 @@ from app.common.config import Settings
 
 COMPOSE_PATH = Path(__file__).resolve().parents[2] / "compose.prod.yaml"
 MAIN_PATH = Path(__file__).resolve().parents[2] / "app" / "main.py"
+CONTAINER_PATH = Path(__file__).resolve().parents[2] / "app" / "common" / "container.py"
 
 
 def _compose_environment_value(name: str) -> str | None:
@@ -35,3 +36,13 @@ def test_application_startup_cannot_launch_the_auto_control_scheduler() -> None:
     main_source = MAIN_PATH.read_text(encoding="utf-8")
 
     assert "control_scheduler.run(" not in main_source
+
+
+def test_application_container_does_not_construct_or_expose_a_scheduler() -> None:
+    container_source = CONTAINER_PATH.read_text(encoding="utf-8")
+
+    assert "ControlScheduler" not in container_source
+    assert "ScheduledAutoControlUsecase" not in container_source
+    assert "RuleAutoControlUsecase" not in container_source
+    assert "control_scheduler" not in container_source
+    assert "scheduled_auto_control_usecase" not in container_source
