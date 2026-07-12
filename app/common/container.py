@@ -3,7 +3,6 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from app.common.config import Settings
-from app.core.adapters.inbound.control_scheduler import ControlScheduler
 from app.core.adapters.inbound.mqtt_subscriber import MqttSubscriber
 from app.core.adapters.outbound.jwt_auth_token_service import JwtAuthTokenService
 from app.core.adapters.outbound.mqtt_publisher import MqttPublisher
@@ -95,16 +94,6 @@ from app.core.adapters.outbound.postgres_controller_state_repository import (
 from app.core.ports.control_influence_repository import ControlInfluenceRepository
 from app.core.ports.control_override_repository import ControlOverrideRepository
 from app.core.ports.controller_state_repository import ControllerStateRepository
-from app.core.application.control import AutoControlUsecase
-from app.core.application.control.rule_auto_control_usecase import RuleAutoControlUsecase
-from app.core.application.control.scheduled_auto_control_usecase import ScheduledAutoControlUsecase
-from app.core.adapters.outbound.in_memory_rule_control_state_repository import (
-    InMemoryRuleControlStateRepository,
-)
-from app.core.adapters.outbound.postgres_rule_control_state_repository import (
-    PostgresRuleControlStateRepository,
-)
-from app.core.domain.services.control_mapping import ControlMappingConfig
 from app.core.domain.services import (
     AirconService,
     CommandService,
@@ -183,10 +172,7 @@ class AppContainer:
     reset_hub_usecase: ResetHubUsecase
     test_usecase: TestUsecase
     api_key: str | None
-    auto_control_usecase: AutoControlUsecase
     controller_state_repository: ControllerStateRepository
-    scheduled_auto_control_usecase: ScheduledAutoControlUsecase
-    control_scheduler: ControlScheduler
     control_override_repository: ControlOverrideRepository
     control_influence_repository: ControlInfluenceRepository
     get_store_schedule_usecase: GetStoreScheduleUsecase
@@ -267,55 +253,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         repo.engine
     )
 
-    # Phase 1A 기본 제어 파라미터(전 매장 공통). Phase 2에서 control_policies로 대체.
-    default_control_config = ControlMappingConfig(
-        setpoint=26.0, inner_band=1.0, outer_band=2.0, seed_gain=0.5,
-    )
-    auto_control_usecase = AutoControlUsecase(
-        aircon_service=aircon_service,
-        hub_service=hub_service,
-        report_service=report_service,
-        state_repo=controller_state_repository,
-        command_service=command_service,
-        config=default_control_config,
-        store_repo=repo,
-        override_repo=control_override_repository,
-        influence_repo=control_influence_repository,
-    )
-
-    # 규칙 기반 자동제어 (control_algorithm_id=="rule"일 때 decide() 대신 사용).
-    rule_state_repo = (
-        PostgresRuleControlStateRepository(repo.engine)
-        if settings.controller_state_backend == "postgres"
-        else InMemoryRuleControlStateRepository()
-    )
-    rule_auto_control_usecase = RuleAutoControlUsecase(
-        aircon_service=aircon_service,
-        hub_service=hub_service,
-        report_service=report_service,
-        command_service=command_service,
-        store_repo=repo,
-        override_repo=control_override_repository,
-        rule_state_repo=rule_state_repo,
-        settings=settings,
-    )
-    active_control_usecase = (
-        rule_auto_control_usecase
-        if settings.control_algorithm_id == "rule"
-        else auto_control_usecase
-    )
-
     list_dashboard_stores_usecase = ListStoresUsecase(repo)
-    scheduled_auto_control_usecase = ScheduledAutoControlUsecase(
-        list_stores_usecase=list_dashboard_stores_usecase,
-        auto_control_usecase=active_control_usecase,
-        ambient_fallback=settings.control_ambient_fallback,
-        store_allowlist=settings.control_store_allowlist_ids,
-    )
-    control_scheduler = ControlScheduler(
-        usecase=scheduled_auto_control_usecase,
-        interval_seconds=settings.control_interval_seconds,
-    )
 
     return AppContainer(
         settings=settings,
@@ -403,10 +341,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         reset_hub_usecase=ResetHubUsecase(node_config_service, command_service, hub_service),
         test_usecase=TestUsecase(command_service),
         api_key=settings.api_key or None,
-        auto_control_usecase=auto_control_usecase,
         controller_state_repository=controller_state_repository,
-        scheduled_auto_control_usecase=scheduled_auto_control_usecase,
-        control_scheduler=control_scheduler,
         control_override_repository=control_override_repository,
         control_influence_repository=control_influence_repository,
         get_store_schedule_usecase=GetStoreScheduleUsecase(repo),
