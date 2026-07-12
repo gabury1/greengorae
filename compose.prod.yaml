@@ -42,15 +42,13 @@ services:
       TEMPIO_MQTT_BROKER_HOST: mosquitto
       TEMPIO_MQTT_BROKER_PORT: 1883
       TZ: Asia/Seoul
-      # 규칙 기반 자동제어 컷오버 (2026-07-11) — 안양성원점을 서버 스케줄러가 rule 엔진으로 제어.
-      # simple-control 독립 컨테이너(A)는 제거하고, 이제 서버 도메인 로직 경유(로키·CommandLog·대시보드).
-      # allowlist = 이 매장만(파일럿 게이트). compose environment가 env_file보다 우선.
-      TEMPIO_CONTROL_STORE_ALLOWLIST: "019f4806-88cd-7cb4-82af-39759affa964"
+      # 자동제어 비활성화(2026-07-12): 현재 배포본은 빈 allowlist로 스케줄러를 기동하지 않고,
+      # 차기 통합본은 RULE_CONTROL_ENABLED=false로 같은 상태를 이중 보장한다.
+      # 재활성화는 현장 안전 검증과 별도 운영 승인 후 두 게이트를 함께 변경해야 한다.
+      TEMPIO_CONTROL_STORE_ALLOWLIST: ""
       TEMPIO_CONTROL_ALGORITHM_ID: "rule"
       TEMPIO_CONTROLLER_STATE_BACKEND: "postgres"
-      # develop 통합본은 enabled+allowlist 이중 게이트 — 이 플래그 없으면 배포 시
-      # 자동제어가 조용히 꺼진다 (main 초기버전은 allowlist만으로 기동했음).
-      TEMPIO_RULE_CONTROL_ENABLED: "true"
+      TEMPIO_RULE_CONTROL_ENABLED: "false"
     # 배포 성공 판정의 근거. CMD가 alembic upgrade 후 uvicorn을 띄우므로
     # start_period로 마이그레이션+기동 시간을 준다. openapi.json은 무인증 200.
     healthcheck:
