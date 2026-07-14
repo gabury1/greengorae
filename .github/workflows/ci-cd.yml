@@ -40,16 +40,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: greengorae-control deploy key 셋업 (private git 의존성)
-        run: |
-          set -euo pipefail
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "${{ secrets.GG_DEPLOY_KEY }}" > ~/.ssh/gg
-          chmod 600 ~/.ssh/gg
-          ssh-keyscan -t ed25519,rsa github.com >> ~/.ssh/known_hosts 2>/dev/null
-          printf 'Host github.com\n  IdentityFile ~/.ssh/gg\n  IdentitiesOnly yes\n' >> ~/.ssh/config
-          git config --global url."git@github.com:".insteadOf "https://github.com/"
-
       - uses: astral-sh/setup-uv@v5
         with:
           version: "0.5.31"
@@ -79,12 +69,6 @@ jobs:
       - id: meta
         run: echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: deploy key 파일 배치 (buildx ssh forward용)
-        run: |
-          set -euo pipefail
-          printf '%s\n' "${{ secrets.GG_DEPLOY_KEY }}" > "${{ runner.temp }}/gg_key"
-          chmod 600 "${{ runner.temp }}/gg_key"
-
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_GHA_ROLE_ARN }}
@@ -101,7 +85,6 @@ jobs:
           context: .
           platforms: linux/arm64
           push: true
-          ssh: default=${{ runner.temp }}/gg_key
           provenance: false
           tags: |
             ${{ env.ECR }}:${{ steps.meta.outputs.sha }}

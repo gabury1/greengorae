@@ -33,10 +33,6 @@ services:
   server:
     build:
       context: .
-      # private git 의존성(greengorae-control) 인증 = 개발자 개인 github ssh 키.
-      # `docker compose build`가 ssh-agent를 빌드에 포워딩한다(Dockerfile --mount=type=ssh).
-      ssh:
-        - default
     container_name: tempio-server
     restart: unless-stopped
     ports:
@@ -53,9 +49,7 @@ services:
       TEMPIO_ENABLE_DEV_DASHBOARD_AUTH: ${TEMPIO_ENABLE_DEV_DASHBOARD_AUTH:-false}
       TEMPIO_DASHBOARD_COMMAND_ACK_TTL_SECONDS: ${TEMPIO_DASHBOARD_COMMAND_ACK_TTL_SECONDS:-30}
       TEMPIO_DEVICE_OFFLINE_THRESHOLD_SECONDS: ${TEMPIO_DEVICE_OFFLINE_THRESHOLD_SECONDS:-90}
-      TEMPIO_CONTROL_INTERVAL_SECONDS: ${TEMPIO_CONTROL_INTERVAL_SECONDS:-300}
       TZ: Asia/Seoul  # 로그 타임스탬프 가독용 — 연산은 전부 tz-aware(UTC)라 무영향
-      TEMPIO_CONTROLLER_STATE_BACKEND: ${TEMPIO_CONTROLLER_STATE_BACKEND:-postgres}
       # --- 관측(observability) 로깅 ---
       # 기본은 local(=stdout JSON만, Loki push 비활성). 운영 배포 시 아래를 채운다.
       TEMPIO_APP_ENV: ${TEMPIO_APP_ENV:-local}            # local이면 Loki 게이팅으로 push 안 함
@@ -74,8 +68,6 @@ services:
   mock-hub:
     build:
       context: .
-      ssh:
-        - default
     container_name: tempio-mock-hub
     restart: unless-stopped
     command: ["uv", "run", "--no-sync", "python", "scripts/mock_hub.py", "--broker-host", "mosquitto", "--interval", "${MOCK_HUB_INTERVAL:-5}", "--sensors", "3", "--ir-nodes", "3"]

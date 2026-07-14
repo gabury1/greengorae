@@ -4,7 +4,6 @@ version = "0.1.0"
 description = "Greengorae Tempio FastAPI backend"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "greengorae-control",
     "aiomqtt>=2.0",
     "alembic>=1.13",
     "fastapi>=0.115",
@@ -29,6 +28,3 @@ dev = [
 
 [tool.uv]
 package = false
-
-[tool.uv.sources]
-greengorae-control = { git = "https://github.com/T-Gates/greengorae-control", tag = "v0.5.0" }
