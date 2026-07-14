@@ -29,8 +29,8 @@ tempio-server는 매장 에어컨 온도 최적화(서늘/그린고래)의 **백
  │  │ mobile_router    │────>│ usecase ~54개     │────>│ mqtt_publisher     │  │
  │  │ dashboard_router │     │                   │     │ jwt/supabase/oauth │  │
  │  │ device_router    │     │                   │     │ verifier들          │  │
- │  │ control_scheduler│     │                   │     └───────────────────┘  │
- │  └─────────────────┘      └──────────────────┘               │             │
+ │  └─────────────────┘      └──────────────────┘     └───────────────────┘  │
+ │                                                                │             │
  │        ▲    ▲    ▲                                           ▼             │
  └────────┼────┼────┼──────────────────────────────────── PostgreSQL ─────────┘
           │    │    │                                     (24 테이블)
@@ -46,7 +46,7 @@ tempio-server는 매장 에어컨 온도 최적화(서늘/그린고래)의 **백
 | 관리 대시보드 (우리 팀/운영) | `dashboard_router` | 43 | Supabase Bearer |
 | 디바이스 세팅 스크립트 | `device_router` | 9 | X-API-Key |
 
-HTTP 외의 입력이 둘 더 있다. **MQTT subscriber**(`app/core/adapters/inbound/mqtt_subscriber.py`)는 `tempio/+/report` 와일드카드 하나로 모든 허브의 리포트를 받고, **ControlScheduler**(`app/core/adapters/inbound/control_scheduler.py:21`)는 주기 tick으로 자동제어를 구동한다 — 단, 자동제어 런타임 배선은 현재 의도적으로 꺼져 있다(§4.4).
+HTTP 외의 입력은 **MQTT subscriber**(`app/core/adapters/inbound/mqtt_subscriber.py`) 하나뿐이다. `tempio/+/report` 와일드카드 하나로 모든 허브의 리포트를 받는다. 예전에는 시간 tick으로 자동제어를 구동하는 `ControlScheduler`도 있었지만, qp/rule 자동제어 전체가 삭제되며(TG-222, §4) 함께 사라졌다.
 
 프로세스 구조는 단순하게 유지했다: FastAPI 프로세스 하나가 HTTP + MQTT 구독 + (스케줄러)를 전부 품는다. `app/main.py:24-93`의 lifespan에서 컨테이너 조립 → MQTT 연결(10회 재시도, 실패 시 기동 자체 중단, `app/main.py:34-50`) → subscriber를 asyncio task로 띄운다. 파일럿 규모(매장 수 개, 허브 수 대)에서 프로세스를 쪼갤 이유가 없고, 단일 프로세스면 배포·관측·로컬 재현(compose.yaml 하나)이 전부 쉬워진다.
 
@@ -56,7 +56,7 @@ HTTP 외의 입력이 둘 더 있다. **MQTT subscriber**(`app/core/adapters/inb
 
 `app/core/`는 `domain / application / ports / adapters` 4레이어다. 흔히 말하는 "DB 교체 대비"가 이유가 **아니다** — DB는 Postgres 고정이고 raw SQL을 쓴다(§3.1). 이 프로젝트에서 포트-어댑터 분리가 실제로 돈값을 하는 지점은 세 곳이다.
 
-**① 제어 알고리즘 교체.** 제어 두뇌는 갈아끼우는 게 전제다. 실제로 QP 기반 엔진과 규칙 기반 엔진 두 벌이 존재하고(§4.2), 같은 `run_cycle(store_id, *, now)` 계약 위에서 교체된다. 판단 로직이 라우터·DB에 눌어붙어 있었다면 이 교체는 불가능했다.
+**① 제어 알고리즘 교체.** 제어 두뇌는 갈아끼우는 게 전제다. 실제로 QP 기반 엔진과 규칙 기반 엔진(+병렬 실험 구현) 세 벌이 같은 `run_cycle(store_id, *, now)` 계약 위에서 오갔다. 판단 로직이 라우터·DB에 눌어붙어 있었다면 이 교체는 불가능했다. 그 세 벌은 TG-222에서 전부 삭제됐지만(§4), 판단이 도메인 서비스로 분리돼 있었기 때문에 **판정 순수함수만 재작성 자산으로 보존**하고 상태저장·오케스트레이션만 걷어내는 정리가 가능했다 — 포트-어댑터 분리가 "삭제도 쉽게" 만든 사례다.
 
 **② 하드웨어 없이 테스트.** 허브는 매장에 있다. `MqttSubscriber`는 "받아서 파싱해 콜백에 넘기기"까지만 하고, 저장·비즈니스 로직은 콜백 너머에 있다(`mqtt_subscriber.py:23-25` 모듈 docstring, 콜백 배선은 `app/common/container.py:235-240`). 덕분에 메시지 라우팅은 MQTT 연결 없이 단위 테스트가 되고(`mqtt_subscriber.py:104-106`), 유즈케이스는 fake repo로 테스트한다. 테스트가 unit ~600개 / integration 131개(DB 필요, `tests/integration/` 16파일)로 유지되는 기반이다.
 
@@ -121,60 +121,32 @@ POST /api/v1/dashboard/... (manual control)
 
 ---
 
-## 4. 제어 루프 설계
+## 4. 제어 루프 — 삭제됨, 판정 로직만 재작성 자산으로 보존 (TG-222)
 
-자동제어는 이 서버의 존재 이유이면서 가장 조심스럽게 다루는 부분이다. 구조는 3단으로 쪼개져 있다.
+이 절은 예전엔 "자동제어 루프 설계"였다. **TG-222(2026-07-14)에서 qp 제어 알고리즘·프로빙(probe)·자동제어 스케줄러·rule 실행부(orchestration)·junhy 병렬 구현을 전부 삭제**했으므로, 지금 시점의 사실만 남긴다.
 
-### 4.1 타이머 / 오케스트레이션 / 사이클의 3분리
+**없어진 것 (~2,450 LOC, 18파일):**
 
-```
-ControlScheduler (adapters/inbound/control_scheduler.py:21)
-  └ 소유: 타이머뿐. tick을 벽시계 5분 경계(:00/:05/…)에 정렬 (:11-18)
-ScheduledAutoControlUsecase (application/control/scheduled_auto_control_usecase.py:9)
-  └ 소유: 전매장 1패스 — 매장 목록 조회, allowlist 게이트, 매장별 예외 격리
-XxxAutoControlUsecase.run_cycle(store_id, *, now)
-  └ 소유: 매장 1개의 판단 + 발행 + 상태 저장
-```
+- **자동제어 usecase 4종** — `AutoControlUsecase`(QP 최적화, 외부 패키지 `greengorae_control.decide()`에 위임), `RuleAutoControlUsecase`(규칙 기반 v1), `JunhyRuleAutoControlUsecase`(규칙 기반 병렬 실험, §6.4가 지적하던 바로 그 코드), `ScheduledAutoControlUsecase`(전매장 순회 오케스트레이션).
+- **`ControlScheduler`**(inbound adapter) — 벽시계 tick 타이머. 삭제 전에도 `app/main.py`에서 이미 미기동 상태였다 — 실물 에어컨을 건드리는 기능이라 "끄는 것"을 env 플래그가 아니라 코드 삭제(런타임 배선 제거)로 먼저 처리해뒀던 운영 안전 조치의 연장선이 이번 전삭제다.
+- **qp 코어** — `control_mapping.py`(greengorae 매핑), `ControllerStateRepository` 포트/Postgres/InMemory 구현, `ControlInfluenceRepository` 포트/Postgres 구현.
+- **rule 상태저장 인프라 + junhy 전부** — `RuleControlStateRepository`, `postgres_rule_control_repository.py`, junhy 전용 서비스·포트·리포지토리.
+- **외부 의존성** `greengorae-control`(private git 패키지, `pyproject.toml`) 자체도 제거.
+- **DB 테이블 3개 drop** — `controller_state_snapshots`·`rule_control_state`·`aircon_zone_influence` (마이그레이션 `20260714_0001`).
+- **API** — `GET /control`의 `phase`는 이제 항상 `"controlling"` 고정(다른 값이 존재하지 않음). override `kind`에서 `"probe"` 제거(off/on/setpoint만).
 
-이유:
+**남은 것 — rule 판정 순수함수 (재작성 자산, `app/core/domain/services/`):**
 
-- **스케줄러는 MqttSubscriber와 같은 결의 driving adapter다.** "시간"도 MQTT처럼 외부에서 들어오는 트리거일 뿐이므로 inbound adapter에 두고, 매장 순회 로직은 application으로 뺐다 (`control_scheduler.py:22-27` docstring). 덕분에 `run_all_stores`는 타이머 없이 테스트된다.
-- **경계 정렬 tick.** 마감 정각 OFF·오픈 예열 시각의 지터를 줄이려고 tick을 `:00/:05` 경계에 맞춘다 (`control_scheduler.py:11-18`).
-- **격리 2중.** 매장 하나가 터져도 다음 매장은 계속 돌고, 목록 조회가 터져도 데몬은 안 죽는다 — `run_all_stores`는 CancelledError 외에는 예외를 안 던지는 게 계약이다 (`scheduled_auto_control_usecase.py:14, 36-83`).
-- **allowlist 게이트 (TG-156).** `TEMPIO_CONTROL_STORE_ALLOWLIST`(콤마구분)가 설정되면 그 매장만 제어한다 (`scheduled_auto_control_usecase.py:39-46`, `app/common/config.py:35-37, 82-87`). 서버가 뜨자마자 전 매장을 제어해버리는 사고를 막는 config 레벨 killswitch.
+| 파일 | 내용 |
+|---|---|
+| `control_phase.py` | phase 머신(`resolve_store_phase`→`StorePhase`). `schedule`/`rule_control` 모델만 참조 |
+| `zone_rule_control.py` | OPEN 존 FSM(HOLD/BOOST/ECO) + fresh 판정 순수함수 |
+| `kitchen_rule_control.py` | 주방 과열 FSM(IDLE/COOLING/VENTING) |
+| `pre_open_rule.py` | 오픈 예열 규칙 |
 
-### 4.2 제어 엔진이 왜 두 벌인가
+이 4개 + `domain/models/rule_control.py`(`StorePhase`/`StoreRuleControlState`/`ZoneObservation` 등)는 **런타임 소비자가 없는 상태(orphan)로 의도적으로 남겼다** — greengorae 의존이 0이고, 삭제된 usecase들의 상태저장·오케스트레이션과 분리된 순수 판정 로직이라 다음 제어 루프를 짤 때 그대로 재사용할 수 있다. 유닛테스트(`test_control_phase.py`·`test_zone_rule_control.py`·`test_kitchen_rule_control.py`)가 런타임 소비자 부재를 대신해 이 자산을 고정한다.
 
-`app/core/application/control/`에 같은 `run_cycle` 계약을 가진 엔진이 병존한다:
-
-| 엔진 | 파일 | 방식 |
-|---|---|---|
-| `AutoControlUsecase` | `auto_control_usecase.py` (598 LOC) | QP 최적화 — 외부 패키지 `greengorae_control.decide()`에 위임 (:26-27) |
-| `RuleAutoControlUsecase` | `rule_auto_control_usecase.py` (633 LOC) | 규칙 기반 v1 — phase 머신 + 온도 밴드 + 주방 FSM (순수 함수에 위임) |
-| `junhy_rule_auto_control_usecase.py` | (234 LOC) | 규칙 기반의 병렬 실험 구현 (§6.4) |
-
-두 벌인 이유는 과도기이기 때문이다. QP 엔진은 probe(체계적 탐침)로 매장별 열응답 행렬 W를 식별한 뒤 최적화를 푸는 접근인데, 파일럿에서 예측 불가한 거동이 부담이라 **설명 가능한 규칙 기반 v1**(`docs/superpowers/specs/2026-07-11-rule-based-auto-control-design.md`)을 만들어 대체하는 중이다. 선택은 `TEMPIO_CONTROL_ALGORITHM_ID`(기본 `"qp"`, `config.py:53`)로 갈린다. 두 엔진이 같은 인터페이스라 스케줄러·override·발행 경로·로그·대시보드를 전부 그대로 재사용한다 (`junhy_rule_auto_control_usecase.py:4-6`).
-
-**greengorae-control을 외부 패키지로 뺀 이유** (`pyproject.toml:34`, git tag `v0.5.0` 고정): 제어 알고리즘은 수학 코드라 서버와 릴리스 주기가 다르다. 알고리즘 개선이 서버 배포를 강제하지 않고, 서버는 태그 고정으로 "어떤 버전의 두뇌가 돌았는지"가 재현 가능하다. 서버 쪽 `AutoControlUsecase`는 decide()의 입출력을 DB·MQTT와 연결하는 오케스트레이션만 담당한다.
-
-### 4.3 controller state — 무엇을 왜 저장하나
-
-QP 엔진의 매장 상태는 `ControllerPhase`(PROBING/CONTROLLING)와 probe 진행도를 갖고, `TEMPIO_CONTROLLER_STATE_BACKEND=postgres`면 `controller_state_snapshots` 테이블에, 아니면 in-memory에 저장된다 (`container.py:242-247`). 사이클은 크게 세 트랙으로 갈린다 (`auto_control_usecase.py:53` 상태코드 참고):
-
-- **off 게이트 트랙** — off override가 활성이면 진입엣지에 IR OFF 발행 + probe 취소, 이후 steady면 아무것도 안 한다 (:141-177).
-- **probe 트랙** — probe override 진입엣지에 phase→PROBING + ProbeProgress 초기화 (:220-232), W 식별이 끝나면 PROBING→CONTROLLING 졸업 (:247-248). override 없이 state만 PROBING인 "leaked PROBING"은 가드로 CONTROLLING에 리셋한다 (:375-383).
-- **controlling 트랙** — decide() 결과대로 발행 후 state 저장 (:413-435).
-
-**발행 성공 가드**가 규칙 엔진 쪽엔 더 명시적으로 계약화돼 있다 (`rule_auto_control_usecase.py:9-17` docstring):
-
-- 같은 desired는 재발행하지 않는다. 단 non-OFF desired는 마지막 publish 성공 후 1,800초가 지나면 1회 재단언한다 — IR은 단방향이라 유실 보상이 필요하다.
-- **publish 성공은 "MQTT 발행까지"만 의미한다.** 허브 ACK·에어컨 수신은 미보장이라고 docstring에 못 박아뒀다 (정직한 계약). 실제 ACK 루프는 v2.
-- **발행 실패한 존은 상태를 갱신하지 않는다** → 다음 tick에 자동 재시도. "보냈다고 착각한 채 상태만 전진"하는 최악의 케이스를 막는다.
-- shadow 모드는 발행·DB 저장 없이 판정만 시뮬레이션한다 — 실매장에 붙이기 전 드라이런용.
-
-### 4.4 지금은 꺼져 있다 (중요)
-
-현재 브랜치에서 자동제어 **런타임 배선은 코드 레벨에서 제거**됐다. `app/main.py:56-57` — "환경변수 오설정만으로 다시 켜지지 않도록 scheduler task 생성 경로를 제거했다." `container.py`도 제어 엔진 유즈케이스를 조립하지 않는다 (조회·override용 `GetControlStatusUsecase`/`ManageOverrideUsecase`만 배선, `container.py:349-358`). 파일럿 매장에서 실물 에어컨을 건드리는 기능이라, "끄는 것"을 env 플래그가 아니라 코드 삭제로 처리한 운영 안전 조치다 (커밋 `28a0651`, `bcc424f`). 엔진·스케줄러 코드와 테스트는 살아 있으므로, 재가동은 배선 커밋을 되살리는 명시적 PR로만 가능하다.
+**왜 이게 가능했나 — §2의 포트-어댑터 분리 덕.** 판정 로직이 상태저장·MQTT 발행·스케줄러와 레이어로 갈라져 있었기 때문에, "판단은 남기고 배선만 뜯어내는" 삭제가 라인 단위 수술 없이 가능했다. 자동제어를 다시 짤 때는 이 4개 서비스 위에 새 상태 스키마 + orchestration usecase를 얹으면 된다.
 
 ---
 
@@ -208,19 +180,20 @@ TG-222 리팩토링이 존재하는 이유다. 새로 합류했다면 "왜 이�
 - `application/dashboard/create_store_usecase.py:3-4`와 `application/dashboard/manage_override_usecase.py:22`가 `adapters/inbound/dto`를 import한다 — **application→inbound 역의존**. 유즈케이스가 HTTP 요청 DTO 타입을 알아버려서, 그 유즈케이스를 스케줄러나 CLI에서 재사용하려면 HTTP DTO를 만들어 넘겨야 하는 모순이 생긴다. 입력 모델을 application 쪽에 정의하고 라우터가 변환해 넘기는 게 원칙.
 - `domain/services/command_service.py:18-20` — 도메인 서비스가 repo와 MQTT publisher를 **직접** 보유한다. 포트 타입이긴 하지만 "도메인 서비스가 I/O를 오케스트레이션"하는 것 자체가 application 책임과 섞인 상태다. 동작은 문제없으나 레이어 정의가 흐려지는 지점.
 
-### 6.4 병렬 구현 혼재
+### 6.4 병렬 구현 혼재 — ✅ 해소됨 (TG-222)
 
-규칙 제어에 개발자 이름이 붙은 병렬 파일들이 커밋돼 있다: `junhy_rule_auto_control_usecase.py`, `domain/services/junhy_rule_control.py`, `ports/junhy_rule_control_state_repository.py`, outbound의 `junhy_*` repo 2종. 실험을 본선과 분리하려는 의도였지만, 지금은 "어느 게 canonical인지"를 코드가 말해주지 않는다. 로컬 브랜치도 19개가 살아 있다. → 방향: 규칙 엔진 canonical 확정 후 병렬 구현 삭제, 죽은 브랜치 정리.
+한때 규칙 제어에 개발자 이름이 붙은 병렬 파일들(`junhy_rule_auto_control_usecase.py`, `domain/services/junhy_rule_control.py`, `ports/junhy_rule_control_state_repository.py`, outbound의 `junhy_*` repo 2종)이 커밋돼 있었다. "어느 게 canonical인지" 코드가 말해주지 않는 문제였는데, TG-222에서 qp·rule 실행부 전체를 삭제하며 junhy 구현도 통째로 함께 제거해 해소됐다(§4). canonical을 가릴 필요 자체가 없어졌다 — 살아남은 건 rule 판정 순수함수 4개뿐이고 병렬 버전이 없다.
 
-### 6.5 요약 — TG-222가 고칠 것
+### 6.5 요약 — TG-222가 고친 것 / 남은 것
 
-| 부채 | 조치 |
+| 부채 | 상태 |
 |---|---|
-| 위임-only 래퍼 | 순수 위임 통폐합 |
-| `postgres_repo.py` 1,640 LOC | 도메인별 repo 분리 (기존 분리 repo 패턴 따라) |
-| `dashboard_router.py` 43라우트 | 도메인별 서브라우터 분리 |
-| application→inbound DTO 역의존 | 입력 모델을 application으로 이동 |
-| junhy_* 병렬 구현 | canonical 확정 후 제거 |
+| qp/probe/자동제어 스케줄러/junhy 전체 | ✅ 삭제 완료 (§4) — rule 판정 순수함수만 재작성 자산으로 보존 |
+| junhy_* 병렬 구현 | ✅ 삭제 완료 (§6.4) |
+| 위임-only 래퍼 | 남음 — 순수 위임 통폐합 |
+| `postgres_repo.py` 1,640 LOC | 남음 — 도메인별 repo 분리 (기존 분리 repo 패턴 따라) |
+| `dashboard_router.py` 43라우트 | 남음 — 도메인별 서브라우터 분리 |
+| application→inbound DTO 역의존 | 남음 — 입력 모델을 application으로 이동 |
 
 ---
 
@@ -246,8 +219,8 @@ TG-222 리팩토링이 존재하는 이유다. 새로 합류했다면 "왜 이�
 - env는 전부 `TEMPIO_` prefix (`app/common/config.py`). 시크릿은 `.env`, 커밋 금지.
 - MAC은 항상 `canonical_mac()`으로 정규화 후 사용 (`app/common/mac.py`) — 펌웨어가 콜론 유무·대소문자를 섞어 보낸다.
 - 구조화 로그는 `logger.info(..., extra={"_obs": {...}})` 패턴 — Loki 조회의 기반이므로 event 이름을 아무렇게나 짓지 말고 기존 event 목록을 먼저 확인.
-- 실물 에어컨을 건드리는 코드(제어 배선)는 env 플래그가 아니라 **명시적 PR**로만 켠다 (§4.4의 선례).
+- 실물 에어컨을 건드리는 코드(제어 배선)는 env 플래그가 아니라 **명시적 PR**로만 켠다 — qp/rule 자동제어를 껐다가 결국 전삭제(§4)까지 간 것이 선례다.
 
 ---
 
-*문서 이력: 2026-07-14 초판 (TG-217, feature/tg-222 워크트리 기준). 코드가 리팩토링되면 인용 라인은 어긋날 수 있다 — 구조 변경 PR에서 이 문서도 함께 갱신할 것.*
+*문서 이력: 2026-07-14 초판 (TG-217, feature/tg-222 워크트리 기준). 같은 날 TG-222 qp/probe/자동제어 스케줄러/junhy 삭제에 맞춰 §1·§2·§4·§6.4·§6.5 갱신(§4는 전면 재작성 — 대상 코드 자체가 삭제됨). 코드가 리팩토링되면 인용 라인은 어긋날 수 있다 — 구조 변경 PR에서 이 문서도 함께 갱신할 것.*
