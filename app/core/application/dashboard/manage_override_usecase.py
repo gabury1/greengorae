@@ -26,6 +26,12 @@ from app.core.ports.repository import SensorRepository
 logger = logging.getLogger(__name__)
 
 # 축 정의
+# TODO(제어 재작성): 축(axis) 정의가 3곳에 흩어져 있고 서로 다르다.
+#   ① 여기 (_AXIS_A/_AXIS_B)
+#   ② DB partial unique index (migrations/20260703_0001, CASE kind → 'A'/'B')
+#   ③ postgres_control_override_repository.transition_due_overrides (축이 아니라 kind별로 처리 — 버그)
+# OverridePolicy 도메인 서비스(순수함수)로 통합해 3곳이 그걸 참조하게 할 것.
+# 상세: Obsidian 정리기간-리팩토링/작업문서/오버라이드-축-정합-작업문서.md
 _AXIS_A = ["off", "on"]
 _AXIS_B = ["setpoint"]
 
