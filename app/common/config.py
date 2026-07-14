@@ -23,17 +23,12 @@ class Settings(BaseSettings):
     # heartbeat는 QoS0라 1회 유실이 정상 범주 — 최소 2주기+여유를 둬야
     # OFFLINE 깜빡임이 없다. (조회 시 표시만, DB 불변)
     hub_offline_threshold_seconds: int = 900
-    # 자동제어 루프 주기 (초) — tick은 이 간격의 벽시계 경계(5분 정렬)에 맞춰 돈다
-    control_interval_seconds: int = 300
-    # (구 QP decide() 경로 잔재 — 규칙 기반 v1은 외기온을 쓰지 않음. 후속 정리 대상)
-    control_ambient_fallback: float = 31.0
-    # 규칙 기반 자동제어 v1 (스펙: docs/superpowers/specs/2026-07-11-rule-based-auto-control-design.md)
-    # enabled=False면 스케줄러 task 자체를 기동하지 않는다 (배포 기본값 — flag OFF 배포 → shadow → canary).
+    # --- qp/자동제어 킬스위치 잔재 (TG-222 qp 삭제 이후에도 회귀가드 목적 유지) ---
+    # 자동제어 자체가 삭제됐으므로 더 이상 아무것도 게이팅하지 않지만,
+    # compose.prod.yaml + test_production_auto_control_disabled.py가 "자동제어가
+    # 실수로 다시 켜지지 않는다"를 이 두 값으로 계속 고정 검증한다.
     rule_control_enabled: bool = False
-    # shadow=True면 판정 로그만 남기고 IR 발행·상태 저장을 모두 생략한다.
-    rule_control_shadow: bool = False
-    # 파일럿 제어 게이트 (TG-156): 콤마구분 store id allowlist.
-    # 빈값이면 전매장 제어(기존 동작 유지). 설정 시 그 매장만 자동제어.
+    # 파일럿 제어 게이트 (TG-156)로 쓰이던 콤마구분 store id allowlist. 위와 동일한 이유로 유지.
     control_store_allowlist: str = ""
     google_oauth_client_id: str = ""
     apple_client_id: str = ""
@@ -47,13 +42,11 @@ class Settings(BaseSettings):
     supabase_anon_key: str = ""
     supabase_jwt_issuer: str = ""
     supabase_jwt_audience: str = "authenticated"
-    # 알고리즘 상태 영속화 백엔드: "memory" (기본) | "postgres" (opt-in)
-    controller_state_backend: str = "memory"
-    # 알고리즘 variant 식별자 (controller_state_snapshots.algorithm_id)
-    control_algorithm_id: str = "qp"
 
-    # --- 규칙 기반 자동제어 (rule engine — decide() 교체, 준형 스펙 2026-07-11) ---
-    # control_algorithm_id == "rule" 일 때 활성. phase 머신 + 밴드 + 주방 과열 FSM.
+    # NOTE(qp 삭제 작업, 커밋4): 아래 7+2 필드는 junhy_rule_auto_control_usecase.py
+    # (§1-D, 커밋5 삭제 대상)만 읽는다 — Settings에서 먼저 지우면 아직 살아있는
+    # test_junhy_rule_auto_control_usecase.py가 AttributeError로 깨진다.
+    # 소비자(usecase) 삭제와 같은 커밋(5)에서 함께 제거한다.
     control_deadband_c: float = 1.0            # 밴드 폭 (T≥S+db COOL / T≤S-db FAN)
     control_min_command_interval_seconds: int = 900  # 존별 setpoint/fan 미세조정 최소 간격
     pre_open_minutes: int = 10                 # 오픈 전 예열 냉방 시작
