@@ -2,7 +2,9 @@
 
 qp 삭제 작업문서(§6-5) 대상:
 - override CRUD(off/on/setpoint)는 probe 삭제와 무관하게 정상 동작한다.
-- kind="probe" 요청은 더 이상 유효하지 않다(Literal 축소 → 422).
+- kind="probe" 요청은 DTO 레벨에서는 받아지지만(422 아님), 유스케이스에서 410 Gone으로
+  거절된다. HACK: 대시보드 전격 수정 전까지 임시 다리 — FE가 열분석 버튼을 제거하면
+  이 probe 410 처리 전부 삭제하고 kind Literal도 off/on/setpoint로 되돌릴 것.
 - GET 상당 유스케이스(GetControlStatusUsecase)는 phase="controlling"을 반환한다
   (probe/자동제어 삭제 이후 다른 값이 존재하지 않음).
 - app.common.container 모듈은 greengorae 등 삭제 대상 심볼 없이 임포트된다(smoke).
@@ -13,8 +15,8 @@ from datetime import datetime, timezone
 from typing import Optional
 
 import pytest
-from pydantic import ValidationError
 
+from app.common.error import AppException, DashboardErrorCode
 from app.core.adapters.inbound.dto.dashboard_request import CreateOverrideRequest
 from app.core.application.dashboard.get_control_status_usecase import GetControlStatusUsecase
 from app.core.application.dashboard.manage_override_usecase import ManageOverrideUsecase
@@ -169,10 +171,23 @@ def test_get_control_status_returns_controlling_phase_when_no_state_saved():
     assert result.zones == [{"name": "zone-1", "temp": 24.0}]
 
 
-def test_create_override_request_rejects_probe_kind():
-    """kind="probe"는 Literal에서 빠졌으므로 422로 이어지는 ValidationError가 나야 한다."""
-    with pytest.raises(ValidationError):
-        CreateOverrideRequest(kind="probe")
+def test_create_override_request_accepts_probe_kind_at_dto_level():
+    """HACK: DTO는 kind="probe"를 여전히 받아준다(422 방지) — 유스케이스가 410으로 거절한다."""
+    req = CreateOverrideRequest(kind="probe")
+    assert req.kind == "probe"
+
+
+def test_manage_override_usecase_rejects_probe_kind_with_410():
+    """HACK: probe 요청은 유스케이스 진입점에서 410 Gone + OVERRIDE_PROBE_DISCONTINUED로 거절된다.
+
+    대시보드 열분석 버튼이 아직 probe override를 발행하므로, FE 전격 수정 전까지
+    422 대신 410로 "열분석 종료됨"을 명확히 알리는 임시 다리.
+    """
+    usecase = _manage_override_usecase(FakeSensorRepo())
+    with pytest.raises(AppException) as exc_info:
+        usecase.create("store-1", CreateOverrideRequest(kind="probe"))
+    assert exc_info.value.error_code == DashboardErrorCode.OVERRIDE_PROBE_DISCONTINUED
+    assert exc_info.value.status == 410
 
 
 def test_container_module_imports_without_greengorae_errors():

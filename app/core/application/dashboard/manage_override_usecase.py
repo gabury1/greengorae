@@ -44,6 +44,11 @@ class ManageOverrideUsecase:
         store_id: str,
         req: CreateOverrideRequest,
     ) -> ControlOverride:
+        # HACK: 대시보드 전격 수정 전까지 임시 다리. FE(greengorae-dashboard)가 열분석 버튼
+        # 제거하면 이 probe 410 처리 전부 삭제 — kind Literal도 off/on/setpoint로 되돌릴 것.
+        if req.kind == "probe":
+            raise AppException(DashboardErrorCode.OVERRIDE_PROBE_DISCONTINUED)
+
         now_utc = datetime.now(timezone.utc)
         effective_from = req.effective_from or now_utc
 
