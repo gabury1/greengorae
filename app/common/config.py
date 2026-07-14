@@ -43,21 +43,6 @@ class Settings(BaseSettings):
     supabase_jwt_issuer: str = ""
     supabase_jwt_audience: str = "authenticated"
 
-    # NOTE(qp 삭제 작업, 커밋4): 아래 7+2 필드는 junhy_rule_auto_control_usecase.py
-    # (§1-D, 커밋5 삭제 대상)만 읽는다 — Settings에서 먼저 지우면 아직 살아있는
-    # test_junhy_rule_auto_control_usecase.py가 AttributeError로 깨진다.
-    # 소비자(usecase) 삭제와 같은 커밋(5)에서 함께 제거한다.
-    control_deadband_c: float = 1.0            # 밴드 폭 (T≥S+db COOL / T≤S-db FAN)
-    control_min_command_interval_seconds: int = 900  # 존별 setpoint/fan 미세조정 최소 간격
-    pre_open_minutes: int = 10                 # 오픈 전 예열 냉방 시작
-    pre_close_fan_minutes: int = 30            # 마감 전 송풍 전환(드라이-오프)
-    # 주방 과열 감시 FSM (마감 후, 야채 보호)
-    kitchen_sensor_mac: str = "44:B1:76:19:A4:A6"   # 주방 zone 센서 MAC (안양성원점)
-    kitchen_hot_c: float = 28.0                # 발동 온도
-    kitchen_cool_done_c: float = 25.0          # 냉각완료 → 송풍
-    kitchen_target_c: int = 22                 # 냉각 목표
-    kitchen_vent_minutes: int = 30             # 송풍 유지 후 OFF
-
     # --- 관측(observability) 로깅 프로바이더 ---
     # 배포 환경 식별자. "local"이면 Loki push 비활성(게이팅). 로그 envelope의 env 필드.
     app_env: str = "local"  # TEMPIO_APP_ENV

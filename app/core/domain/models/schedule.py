@@ -143,11 +143,7 @@ class StoreSchedule(BaseModel):
 class ControlOverride(BaseModel):
     id: str
     store_id: str
-    # NOTE(qp 삭제 작업, 커밋3): "probe"는 API 레벨(CreateOverrideRequest, dashboard_request.py)
-    # 에서는 이미 거부되지만, 도메인 모델의 Literal 축소는 커밋5(qp 코드·테스트 삭제)로 미룬다.
-    # test_auto_control_usecase.py(§6-1, 커밋5 삭제 대상)가 kind="probe" ControlOverride를
-    # 직접 생성해 검증 중이라 여기서 먼저 좁히면 아직 살아있는 그 테스트가 깨진다.
-    kind: Literal["off", "on", "setpoint", "probe"]
+    kind: Literal["off", "on", "setpoint"]
     payload: dict[str, Any] | None = None
     effective_from: datetime
     effective_until: datetime | None = None
