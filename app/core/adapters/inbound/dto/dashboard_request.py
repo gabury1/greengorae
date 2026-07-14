@@ -252,7 +252,7 @@ class TransferStoreOwnerRequest(BaseModel):
 class CreateOverrideRequest(BaseModel):
     """오버라이드 생성 요청. effective_from 생략 시 서버 now 주입."""
 
-    kind: Literal["off", "on", "setpoint", "probe"]
+    kind: Literal["off", "on", "setpoint"]
     payload: Optional[dict[str, Any]] = None
     effective_from: Optional[datetime] = None
     effective_until: Optional[datetime] = None  # setpoint는 서버 계산, FE 값 무시

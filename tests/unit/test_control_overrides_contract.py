@@ -2,17 +2,18 @@
 
 qp 삭제 작업문서(§6-5) 대상:
 - override CRUD(off/on/setpoint)는 probe 삭제와 무관하게 정상 동작한다.
+- kind="probe" 요청은 더 이상 유효하지 않다(Literal 축소 → 422).
 - GET 상당 유스케이스(GetControlStatusUsecase)는 phase="controlling"을 반환한다
-  (probing 트랙 삭제 이후에도 항상 참이어야 하는 값 — probing 저장값이 없으면 원래도 controlling).
+  (probe/자동제어 삭제 이후 다른 값이 존재하지 않음).
 - app.common.container 모듈은 greengorae 등 삭제 대상 심볼 없이 임포트된다(smoke).
-
-주의: 이 파일은 커밋 3~4에서 ManageOverrideUsecase/GetControlStatusUsecase 생성자 시그니처가
-바뀌면(state_repo 파라미터 제거) 그 시점에 함께 갱신된다.
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Optional
+
+import pytest
+from pydantic import ValidationError
 
 from app.core.adapters.inbound.dto.dashboard_request import CreateOverrideRequest
 from app.core.application.dashboard.get_control_status_usecase import GetControlStatusUsecase
@@ -24,16 +25,6 @@ from app.core.domain.models.schedule import (
     StoreSchedule,
     TemperatureSchedule,
 )
-
-
-class FakeControllerStateRepository:
-    """probing 상태를 절대 갖지 않는 더미 — probe 삭제 이후 실제 구현이 사라질 자리."""
-
-    def load(self, store_id: str):
-        return None
-
-    def save(self, store_id: str, state) -> None:  # pragma: no cover - 미사용
-        raise AssertionError("save()는 이 계약 테스트에서 호출되지 않아야 한다")
 
 
 class FakeOverrideRepository:
@@ -112,7 +103,6 @@ def _manage_override_usecase(sensor_repo: FakeSensorRepo) -> ManageOverrideUseca
     return ManageOverrideUsecase(
         override_repo=FakeOverrideRepository(),
         sensor_repo=sensor_repo,
-        state_repo=FakeControllerStateRepository(),
     )
 
 
@@ -129,7 +119,6 @@ def test_on_override_cancels_active_off_on_same_axis():
     usecase = ManageOverrideUsecase(
         override_repo=override_repo,
         sensor_repo=FakeSensorRepo(),
-        state_repo=FakeControllerStateRepository(),
     )
     off = usecase.create("store-1", CreateOverrideRequest(kind="off"))
     assert off.status == "active"
@@ -158,7 +147,6 @@ def test_override_list_and_cancel_roundtrip():
     usecase = ManageOverrideUsecase(
         override_repo=override_repo,
         sensor_repo=FakeSensorRepo(),
-        state_repo=FakeControllerStateRepository(),
     )
     created = usecase.create("store-1", CreateOverrideRequest(kind="off"))
 
@@ -172,7 +160,6 @@ def test_override_list_and_cancel_roundtrip():
 def test_get_control_status_returns_controlling_phase_when_no_state_saved():
     usecase = GetControlStatusUsecase(
         override_repo=FakeOverrideRepository(),
-        state_repo=FakeControllerStateRepository(),
         sensor_repo=FakeSensorRepo(zones=[{"name": "zone-1", "temp": 24.0}]),
     )
     result = usecase.execute("store-1")
@@ -180,6 +167,12 @@ def test_get_control_status_returns_controlling_phase_when_no_state_saved():
     assert result.active_overrides == []
     assert result.scheduled_overrides == []
     assert result.zones == [{"name": "zone-1", "temp": 24.0}]
+
+
+def test_create_override_request_rejects_probe_kind():
+    """kind="probe"는 Literal에서 빠졌으므로 422로 이어지는 ValidationError가 나야 한다."""
+    with pytest.raises(ValidationError):
+        CreateOverrideRequest(kind="probe")
 
 
 def test_container_module_imports_without_greengorae_errors():
