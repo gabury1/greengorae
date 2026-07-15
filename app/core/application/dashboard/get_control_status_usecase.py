@@ -1,7 +1,7 @@
 """GetControlStatusUsecase — GET /dashboard/stores/{store_id}/control.
 
 현재 제어 상태를 반환한다:
-- phase: ControllerState에서 조회 (없으면 'controlling' 기본값)
+- phase: 항상 'controlling' 고정 (probe/자동제어 삭제 이후 다른 값이 존재하지 않음)
 - activeOverrides: status='active' 중 effective_until이 이미 만료된 것 제외
 - scheduledOverrides: status='scheduled'
 - zones: 에어컨별 최신 온도
@@ -10,7 +10,6 @@ from datetime import datetime, timezone
 
 from app.core.domain.models.schedule import ControlOverride
 from app.core.ports.control_override_repository import ControlOverrideRepository
-from app.core.ports.controller_state_repository import ControllerStateRepository
 from app.core.ports.repository import SensorRepository
 
 
@@ -44,19 +43,13 @@ class GetControlStatusUsecase:
     def __init__(
         self,
         override_repo: ControlOverrideRepository,
-        state_repo: ControllerStateRepository,
         sensor_repo: SensorRepository,
     ) -> None:
         self.override_repo = override_repo
-        self.state_repo = state_repo
         self.sensor_repo = sensor_repo
 
     def execute(self, store_id: str) -> ControlStatusResult:
-        state = self.state_repo.load(store_id)
-        if state is None:
-            phase = "controlling"
-        else:
-            phase = "probing" if state.phase.value == "probing" else "controlling"
+        phase = "controlling"
 
         now_utc = datetime.now(timezone.utc)
         active_raw = self.override_repo.list_by_store_and_statuses(

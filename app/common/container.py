@@ -79,21 +79,10 @@ from app.core.application.device import (
     SetIntervalUsecase,
     SetProtocolUsecase,
 )
-from app.core.adapters.outbound.in_memory_controller_state_repository import (
-    InMemoryControllerStateRepository,
-)
-from app.core.adapters.outbound.postgres_control_influence_repository import (
-    PostgresControlInfluenceRepository,
-)
 from app.core.adapters.outbound.postgres_control_override_repository import (
     PostgresControlOverrideRepository,
 )
-from app.core.adapters.outbound.postgres_controller_state_repository import (
-    PostgresControllerStateRepository,
-)
-from app.core.ports.control_influence_repository import ControlInfluenceRepository
 from app.core.ports.control_override_repository import ControlOverrideRepository
-from app.core.ports.controller_state_repository import ControllerStateRepository
 from app.core.domain.services import (
     AirconService,
     CommandService,
@@ -172,9 +161,7 @@ class AppContainer:
     reset_hub_usecase: ResetHubUsecase
     test_usecase: TestUsecase
     api_key: str | None
-    controller_state_repository: ControllerStateRepository
     control_override_repository: ControlOverrideRepository
-    control_influence_repository: ControlInfluenceRepository
     get_store_schedule_usecase: GetStoreScheduleUsecase
     save_store_schedule_usecase: SaveStoreScheduleUsecase
     get_control_status_usecase: GetControlStatusUsecase
@@ -239,17 +226,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 기존 name·firmware를 덮지 않고, 미등록 허브는 자동 등록되어 안 터진다.
     subscriber.on_hub_status(device_registration.upsert_hub)
 
-    if settings.controller_state_backend == "postgres":
-        controller_state_repository: ControllerStateRepository = PostgresControllerStateRepository(
-            repo.engine, algorithm_id=settings.control_algorithm_id
-        )
-    else:
-        controller_state_repository = InMemoryControllerStateRepository()
-
     control_override_repository: ControlOverrideRepository = PostgresControlOverrideRepository(
-        repo.engine
-    )
-    control_influence_repository: ControlInfluenceRepository = PostgresControlInfluenceRepository(
         repo.engine
     )
 
@@ -341,20 +318,16 @@ def build_app_container(settings: Settings) -> AppContainer:
         reset_hub_usecase=ResetHubUsecase(node_config_service, command_service, hub_service),
         test_usecase=TestUsecase(command_service),
         api_key=settings.api_key or None,
-        controller_state_repository=controller_state_repository,
         control_override_repository=control_override_repository,
-        control_influence_repository=control_influence_repository,
         get_store_schedule_usecase=GetStoreScheduleUsecase(repo),
         save_store_schedule_usecase=SaveStoreScheduleUsecase(repo),
         get_control_status_usecase=GetControlStatusUsecase(
             override_repo=control_override_repository,
-            state_repo=controller_state_repository,
             sensor_repo=repo,
         ),
         manage_override_usecase=ManageOverrideUsecase(
             override_repo=control_override_repository,
             sensor_repo=repo,
-            state_repo=controller_state_repository,
         ),
         create_store_usecase=CreateStoreUsecase(repo),
         create_work_order_usecase=CreateWorkOrderUsecase(work_order_repo, device_repo),

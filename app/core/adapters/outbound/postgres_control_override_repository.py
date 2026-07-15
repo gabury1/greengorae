@@ -275,6 +275,16 @@ class PostgresControlOverrideRepository(ControlOverrideRepository):
     ) -> tuple[list[ControlOverride], list[ControlOverride]]:
         """tick마다 만기 상태전이를 단일 트랜잭션에서 실행.
 
+        TODO(제어 재작성): 축(axis) 기준으로 고칠 것 — 지금은 kind별로 done 처리한다.
+          A축은 kind가 2개(off/on)인데 `WHERE kind = :kind` 로만 기존 active를 done 처리하므로,
+          "예약 on + 강제 off" 시나리오에서 A축에 off·on이 동시에 active가 될 수 있다
+          → uq_control_overrides_store_axis_active 위반 → IntegrityError(500).
+          현재는 이 함수의 호출자가 0이라(제어 루프 삭제, PR#53) 발화하지 않지만,
+          재작성이 예약 발화를 되살리는 순간 부활한다.
+          수정: `WHERE kind = :kind` → `WHERE kind = ANY(:axis_kinds)`, `by_kind` → `by_axis`.
+          ⚠️ 예약 오버라이드(status='scheduled')는 지금 아무도 전이시키지 않는다 = 기능 공백.
+          상세: Obsidian 정리기간-리팩토링/작업문서/오버라이드-축-정합-작업문서.md
+
         전이 정책 (§08 §3 준수):
         1. store row FOR UPDATE — 동시 tick 직렬화 (P1-4)
         2. scheduled & effective_from <= now 로드

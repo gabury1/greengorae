@@ -55,8 +55,6 @@ class ControlOverrideRepository(ABC):
         1. axis_kinds 중 status='active'인 오버라이드를 'cancelled'로 전이 (축 유니크 보장).
         2. override를 INSERT.
         3. effective_from <= now(UTC)이면 즉시 status='active'로 전이.
-
-        axis_kinds=[] → 취소 없이 INSERT만 (probe 생성 등).
         """
         ...
 

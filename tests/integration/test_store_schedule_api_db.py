@@ -18,10 +18,8 @@ Alembic head(20260703_0001 포함)까지 마이그레이션이 적용돼 있어�
   O2  GET  /control/overrides → 목록 조회
   O3  DELETE /control/overrides/{id} → status='cancelled'
   O4  POST /control/overrides kind=setpoint payload 있음 → 생성
-  O5  POST /control/overrides kind=probe, off 활성 중 → 409
-  O6  GET  /control → 현재 상태 조회
+  O6  GET  /control → 현재 상태 조회 (phase는 항상 'controlling' 고정)
   O7  POST /control/overrides kind=setpoint, 영업 외 → 422 (09 시나리오 O4)
-  O8  POST /control/overrides kind=setpoint, PROBING 중 → 409 (09 시나리오 O5)
 """
 from __future__ import annotations
 
@@ -34,9 +32,6 @@ from sqlalchemy import create_engine, text
 
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.dashboard_router import dashboard_router
-from app.core.adapters.outbound.in_memory_controller_state_repository import (
-    InMemoryControllerStateRepository,
-)
 from app.core.adapters.outbound.postgres_control_override_repository import (
     PostgresControlOverrideRepository,
 )
@@ -118,22 +113,19 @@ def _cleanup(engine) -> None:
         )
 
 
-def _build_client(engine, state_repo=None) -> TestClient:
+def _build_client(engine) -> TestClient:
     repo = PostgresRepository(DB_URL)
     override_repo = PostgresControlOverrideRepository(engine)
-    state_repo = state_repo or InMemoryControllerStateRepository()
 
     get_schedule_uc = GetStoreScheduleUsecase(repo)
     save_schedule_uc = SaveStoreScheduleUsecase(repo)
     get_status_uc = GetControlStatusUsecase(
         override_repo=override_repo,
-        state_repo=state_repo,
         sensor_repo=repo,
     )
     manage_uc = ManageOverrideUsecase(
         override_repo=override_repo,
         sensor_repo=repo,
-        state_repo=state_repo,
     )
 
     app = FastAPI()
@@ -159,53 +151,6 @@ def client():
     _cleanup(engine)
     _ensure_store(engine)
     cli = _build_client(engine)
-    yield cli
-    _cleanup(engine)
-    engine.dispose()
-
-
-def _probing_state():
-    """phase=PROBING인 최소 ControllerState (O8 가드 검증용)."""
-    import numpy as np
-    from greengorae_control.domain.types import (
-        ControllerPhase,
-        ControllerState,
-        DisturbanceCoeffs,
-        ProbeProgress,
-    )
-
-    return ControllerState(
-        phase=ControllerPhase.PROBING,
-        aircon_order=["ac-1"],
-        zone_order=["zone-1"],
-        prediction_gain=np.eye(1) * 0.5,
-        drift=np.zeros(1),
-        previous_temperatures=None,
-        last_command=np.zeros(1),
-        actuator_latch=[False],
-        command_hysteresis=np.zeros(1),
-        disturbance_coeffs=DisturbanceCoeffs(
-            ambient=np.zeros(1), solar=np.zeros(1), internal=np.zeros(1)
-        ),
-        probe_progress=ProbeProgress(
-            step_index=0,
-            cycles_in_step=0,
-            trace=[],
-            collected_steps=[],
-            collected_decay=[],
-        ),
-    )
-
-
-@pytest.fixture()
-def probing_client():
-    """controller_state가 PROBING인 클라이언트."""
-    engine = _make_engine()
-    _cleanup(engine)
-    _ensure_store(engine)
-    state_repo = InMemoryControllerStateRepository()
-    state_repo.save(str(STORE_ID), _probing_state())
-    cli = _build_client(engine, state_repo=state_repo)
     yield cli
     _cleanup(engine)
     engine.dispose()
@@ -444,20 +389,8 @@ def test_o4_create_setpoint_override(client):
     assert (until_kst.hour, until_kst.minute, until_kst.second) == (0, 0, 0)
 
 
-def test_o5_probe_blocked_when_off_active(client):
-    """O5: off 활성 중 probe → 409."""
-    # off 생성 (즉시 active)
-    resp = client.post(f"{_BASE}/control/overrides", json={"kind": "off"})
-    assert resp.status_code == 200
-    assert resp.json()["data"]["status"] == "active"
-
-    # probe 시도
-    probe_resp = client.post(f"{_BASE}/control/overrides", json={"kind": "probe"})
-    assert probe_resp.status_code == 409
-
-
 def test_o6_get_control_status(client):
-    """O6: GET /control → phase + overrides + zones 반환."""
+    """O6: GET /control → phase + overrides + zones 반환. phase는 항상 'controlling' 고정."""
     resp = client.get(f"{_BASE}/control")
     assert resp.status_code == 200
     data = resp.json()["data"]
@@ -465,11 +398,11 @@ def test_o6_get_control_status(client):
     assert "active_overrides" in data
     assert "scheduled_overrides" in data
     assert "zones" in data
-    assert data["phase"] in ("controlling", "probing")
+    assert data["phase"] == "controlling"
 
 
 def test_o7_setpoint_rejected_outside_business_hours(client):
-    """O7 (09-O4): 영업 외 시간 setpoint → 422. probe/off는 허용."""
+    """O7 (09-O4): 영업 외 시간 setpoint → 422. off는 허용."""
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
@@ -491,44 +424,16 @@ def test_o7_setpoint_rejected_outside_business_hours(client):
     )
     assert resp.status_code == 422
 
-    # probe·off는 영업 외 허용 (probe=폐점 열분석, off=킬 스위치)
-    probe_resp = client.post(f"{_BASE}/control/overrides", json={"kind": "probe"})
-    assert probe_resp.status_code == 200
+    # off는 영업 외에도 허용 (킬 스위치)
     off_resp = client.post(f"{_BASE}/control/overrides", json={"kind": "off"})
     assert off_resp.status_code == 200
 
 
-def test_o8_setpoint_rejected_during_probing(probing_client):
-    """O8 (09-O5): PROBING 진행 중 setpoint → 409. off는 허용(킬 스위치)."""
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
+def test_o9_probe_kind_rejected_as_gone(client):
+    """kind=probe는 410 Gone 임시 다리로 거절된다.
 
-    today = datetime.now(ZoneInfo("Asia/Seoul")).date().isoformat()
-    always_open_today = {
-        **_VALID_SCHEDULE,
-        "operating": {
-            **_VALID_SCHEDULE["operating"],
-            "special_days": [
-                {
-                    "date": today,
-                    "kind": "custom",
-                    "open": "00:00",
-                    "close": "24:00",
-                    "label": "테스트 상시영업",
-                },
-            ],
-        },
-    }
-    put_resp = probing_client.put(f"{_BASE}/schedule", json=always_open_today)
-    assert put_resp.status_code == 200
-
-    # 영업 중(영업외 가드 통과)이어도 PROBING이면 setpoint → 409
-    resp = probing_client.post(
-        f"{_BASE}/control/overrides",
-        json={"kind": "setpoint", "payload": {"target_temp_c": 22.0}},
-    )
-    assert resp.status_code == 409
-
-    # off는 PROBING 중에도 허용 (킬 스위치는 항상 동작)
-    off_resp = probing_client.post(f"{_BASE}/control/overrides", json={"kind": "off"})
-    assert off_resp.status_code == 200
+    HACK 다리(OVERRIDE_PROBE_DISCONTINUED): FE가 열분석 버튼을 제거하고
+    다리를 철거하면 이 테스트도 함께 삭제할 것.
+    """
+    resp = client.post(f"{_BASE}/control/overrides", json={"kind": "probe"})
+    assert resp.status_code == 410

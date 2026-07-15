@@ -252,6 +252,9 @@ class TransferStoreOwnerRequest(BaseModel):
 class CreateOverrideRequest(BaseModel):
     """오버라이드 생성 요청. effective_from 생략 시 서버 now 주입."""
 
+    # HACK: 대시보드 전격 수정 전까지 임시 다리. FE(greengorae-dashboard)가 열분석 버튼
+    # 제거하면 이 probe 410 처리 전부 삭제 — kind Literal도 off/on/setpoint로 되돌릴 것.
+    # "probe"는 DTO 레벨에서는 받아주고(422 방지), ManageOverrideUsecase.create에서 410으로 거절한다.
     kind: Literal["off", "on", "setpoint", "probe"]
     payload: Optional[dict[str, Any]] = None
     effective_from: Optional[datetime] = None

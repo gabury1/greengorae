@@ -143,7 +143,7 @@ class StoreSchedule(BaseModel):
 class ControlOverride(BaseModel):
     id: str
     store_id: str
-    kind: Literal["off", "on", "setpoint", "probe"]
+    kind: Literal["off", "on", "setpoint"]
     payload: dict[str, Any] | None = None
     effective_from: datetime
     effective_until: datetime | None = None
