@@ -21,8 +21,8 @@ from app.core.adapters.outbound.postgres_repo import PostgresRepository
 from app.core.application.dashboard.create_store_invitation_usecase import (
     CreateStoreInvitationUsecase,
 )
-from app.core.application.dashboard.create_store_usecase import CreateStoreUsecase
-from app.core.application.dashboard.list_stores_usecase import ListStoresUsecase
+from app.core.application.store.create_store_usecase import CreateStoreUsecase
+from app.core.application.store.list_stores_usecase import ListStoresUsecase
 from app.core.ports.dashboard_auth import DashboardAdminSession
 from app.common.dependencies import (
     get_create_store_usecase,

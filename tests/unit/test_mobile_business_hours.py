@@ -4,7 +4,7 @@ from pydantic import ValidationError
 from app.common.error import AppException, MobileErrorCode
 from app.core.adapters.inbound.dto.mobile_request import BusinessHoursRequest
 from app.core.application.auth import CurrentSession
-from app.core.application.mobile import UpdateMobileBusinessHoursUsecase
+from app.core.application.store import UpdateMobileBusinessHoursUsecase
 
 
 class FakeBusinessHoursRepository:

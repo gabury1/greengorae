@@ -37,9 +37,9 @@ from app.core.adapters.outbound.postgres_control_override_repository import (
 )
 from app.core.adapters.outbound.postgres_repo import PostgresRepository
 from app.core.application.dashboard.get_control_status_usecase import GetControlStatusUsecase
-from app.core.application.dashboard.get_store_schedule_usecase import GetStoreScheduleUsecase
+from app.core.application.store.get_store_schedule_usecase import GetStoreScheduleUsecase
 from app.core.application.dashboard.manage_override_usecase import ManageOverrideUsecase
-from app.core.application.dashboard.save_store_schedule_usecase import SaveStoreScheduleUsecase
+from app.core.application.store.save_store_schedule_usecase import SaveStoreScheduleUsecase
 from app.core.ports.dashboard_auth import DashboardAdminSession
 from app.common.dependencies import (
     get_dashboard_admin_session,

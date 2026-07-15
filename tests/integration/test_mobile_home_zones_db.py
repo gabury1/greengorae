@@ -22,7 +22,7 @@ from app.common.dependencies import get_current_session, get_mobile_home_usecase
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.adapters.outbound.postgres_repo import PostgresRepository
 from app.core.application.auth import CurrentSession
-from app.core.application.mobile import GetMobileHomeUsecase
+from app.core.application.store import GetMobileHomeUsecase
 
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 

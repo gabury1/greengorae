@@ -5,7 +5,7 @@ import pytest
 from app.common.error import AppException, MobileErrorCode
 from app.core.adapters.inbound.dto.mobile_request import TemperatureRangeRequest
 from app.core.application.auth import CurrentSession
-from app.core.application.mobile import UpdateMobileTemperatureRangeUsecase
+from app.core.application.store import UpdateMobileTemperatureRangeUsecase
 
 
 @dataclass
