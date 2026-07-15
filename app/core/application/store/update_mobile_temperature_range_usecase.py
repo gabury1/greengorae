@@ -1,5 +1,6 @@
 import logging
-import math
+
+from pydantic import ValidationError
 
 from app.common.error import AppException, MobileErrorCode
 from app.core.application.auth.current_session import CurrentSession
@@ -9,26 +10,20 @@ from app.core.ports.repository import SensorRepository
 logger = logging.getLogger(__name__)
 
 
-MIN_SAFE_TARGET_TEMP_C = 16.0
-MAX_SAFE_TARGET_TEMP_C = 30.0
-
-
 class UpdateMobileTemperatureRangeUsecase:
     def __init__(self, repo: SensorRepository):
         self.repo = repo
 
     def execute(self, session: CurrentSession, request) -> MobileTemperatureRange:
-        if not math.isfinite(request.min_c) or not math.isfinite(request.max_c):
-            raise AppException(MobileErrorCode.INVALID_MOBILE_TEMPERATURE_RANGE)
-        if request.min_c > request.max_c:
-            raise AppException(MobileErrorCode.INVALID_MOBILE_TEMPERATURE_RANGE)
-        if request.min_c < MIN_SAFE_TARGET_TEMP_C or request.max_c > MAX_SAFE_TARGET_TEMP_C:
-            raise AppException(MobileErrorCode.INVALID_MOBILE_TEMPERATURE_RANGE)
+        try:
+            requested_range = MobileTemperatureRange(min_c=request.min_c, max_c=request.max_c)
+        except ValidationError as exc:
+            raise AppException(MobileErrorCode.INVALID_MOBILE_TEMPERATURE_RANGE) from exc
 
         updated_range = self.repo.update_mobile_temperature_range(
             store_id=session.store_id,
-            min_c=request.min_c,
-            max_c=request.max_c,
+            min_c=requested_range.min_c,
+            max_c=requested_range.max_c,
         )
         if updated_range is None:
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND)
