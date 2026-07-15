@@ -2,6 +2,7 @@
 
 resolve_schedule_state: occupied + setpoint 순수 판정 함수.
 compute_setpoint_until: setpoint 오버라이드 만료 시각 계산.
+strip_past_special_days: 과거(KST 기준) special_days 제거.
 
 공통 규칙:
 - 첫 줄: local = now.astimezone(ZoneInfo("Asia/Seoul")) — 이후 전부 KST 기준.
@@ -19,6 +20,7 @@ import holidays  # 순수계산(외부 IO 없음)이라 도메인 잔류 — 후
 
 from app.core.domain.models.schedule import (
     ControlOverride,
+    OperatingSchedule,
     ScheduleState,
     StoreSchedule,
 )
@@ -197,6 +199,32 @@ def _parse_hhmm(s: str) -> time:
 # ---------------------------------------------------------------------------
 # compute_setpoint_until — setpoint 오버라이드 만료 시각 계산
 # ---------------------------------------------------------------------------
+
+def strip_past_special_days(schedule: StoreSchedule, now: datetime) -> StoreSchedule:
+    """오늘(KST) 이전 날짜의 special_days를 제거한 새 StoreSchedule을 반환.
+
+    now는 timezone-aware여야 함 — KST로 변환 후 비교(컨테이너 TZ가 UTC라도
+    KST 자정~09:00 구간에서 어제 날짜로 새는 것을 방지).
+    변경 없으면(제거 대상 없으면) 원본 schedule을 그대로 반환.
+    """
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware (naive datetime 금지)")
+
+    today_str = now.astimezone(_KST).date().isoformat()
+    filtered = [
+        sd for sd in schedule.operating.special_days
+        if sd.date >= today_str
+    ]
+    if len(filtered) == len(schedule.operating.special_days):
+        return schedule
+
+    new_operating = OperatingSchedule(
+        hours=schedule.operating.hours,
+        special_days=filtered,
+        closed_on_holidays=schedule.operating.closed_on_holidays,
+    )
+    return StoreSchedule(operating=new_operating, temperature=schedule.temperature)
+
 
 def compute_setpoint_until(schedule: StoreSchedule, now: datetime) -> datetime:
     """now 이후 가장 가까운 영업 종료 시각을 반환.
