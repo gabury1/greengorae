@@ -429,7 +429,11 @@ def test_o7_setpoint_rejected_outside_business_hours(client):
     assert off_resp.status_code == 200
 
 
-def test_o9_probe_kind_rejected_by_schema(client):
-    """kind=probe는 Literal에서 빠졌으므로 422(pydantic validation)."""
+def test_o9_probe_kind_rejected_as_gone(client):
+    """kind=probe는 410 Gone 임시 다리로 거절된다.
+
+    HACK 다리(OVERRIDE_PROBE_DISCONTINUED): FE가 열분석 버튼을 제거하고
+    다리를 철거하면 이 테스트도 함께 삭제할 것.
+    """
     resp = client.post(f"{_BASE}/control/overrides", json={"kind": "probe"})
-    assert resp.status_code == 422
+    assert resp.status_code == 410
