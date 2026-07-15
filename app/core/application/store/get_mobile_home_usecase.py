@@ -3,7 +3,12 @@ from datetime import datetime, timedelta, timezone
 
 from app.common.error import AppException, MobileErrorCode
 from app.core.application.auth.current_session import CurrentSession
-from app.core.domain.models import MobileHomeSnapshot, MobileHomeZoneSnapshot
+from app.core.domain.models import (
+    DashboardSavingsEstimateInputs,
+    MobileHomeSnapshot,
+    MobileHomeZoneSnapshot,
+)
+from app.core.domain.services import SavingsEstimateService
 from app.core.ports.repository import SensorRepository
 
 
@@ -16,6 +21,7 @@ class GetMobileHomeUsecase:
     def __init__(self, repo: SensorRepository, clock: Callable[[], datetime] | None = None):
         self.repo = repo
         self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.savings_estimate_service = SavingsEstimateService()
 
     def execute(self, session: CurrentSession):
         snapshot = self.repo.get_mobile_home_snapshot(session.store_id)
@@ -44,7 +50,7 @@ class GetMobileHomeUsecase:
             "comfort": comfort,
             "control": {"last_applied_at": self._iso_or_none(snapshot.last_applied_at)},
             "freshness": freshness,
-            "savings_estimate": self._savings_estimate(snapshot),
+            "savings_estimate": self._savings_estimate(session.store_id, snapshot),
             "quick_alert": quick_alert,
             "zones": self._zones(zone_snapshots, snapshot, automation["status"], server_time),
             "server_time": server_time.isoformat(),
@@ -219,31 +225,34 @@ class GetMobileHomeUsecase:
             }
         return None
 
-    def _savings_estimate(self, snapshot: MobileHomeSnapshot) -> dict:
-        if snapshot.avoided_runtime_min is None or snapshot.rated_power_kw is None or snapshot.ac_count <= 0:
-            return {
-                "period": "today",
-                "estimated_kwh": None,
-                "avoided_runtime_min": None,
-                "rated_power_kw": None,
-                "ac_count": snapshot.ac_count,
-                "confidence": "insufficient_data",
-                "method": "insufficient_data",
-                "basis": "전력량계 실측 데이터가 없어 추정하지 않았습니다",
-                "is_metered": False,
-            }
+    def _savings_estimate(self, store_id: str, snapshot: MobileHomeSnapshot) -> dict:
+        """D1: 절감 kWh는 SavingsEstimateService의 정밀합산(후보별 rated_kw × avoided_runtime_min
+        개별 계산 후 합산)이 정본이다. 기존 '균일 rated_power_kw 합 × ac_count' 단순곱은
+        후보별 실제 rated_kw 편차를 반영하지 못해 폐기 — 이 전환으로 estimated_kwh 수치가
+        바뀌는 것은 의도된 버그수정이다(D1). 응답 JSON 키/라벨 형태는 유지한다."""
+        inputs = self.repo.get_dashboard_savings_estimate_inputs(
+            store_id, "today"
+        ) or DashboardSavingsEstimateInputs(active_ac_count=snapshot.ac_count, candidates=[])
 
-        estimated_kwh = round(snapshot.avoided_runtime_min / 60 * snapshot.rated_power_kw * snapshot.ac_count, 2)
+        estimate = self.savings_estimate_service.estimate(
+            inputs,
+            period="today",
+            method="control_log_based",
+            basis="자동제어 전 같은 시간대 기준 대비",
+            insufficient_method="insufficient_data",
+            insufficient_basis="전력량계 실측 데이터가 없어 추정하지 않았습니다",
+        )
+
         return {
-            "period": "today",
-            "estimated_kwh": estimated_kwh,
-            "avoided_runtime_min": snapshot.avoided_runtime_min,
-            "rated_power_kw": snapshot.rated_power_kw,
-            "ac_count": snapshot.ac_count,
-            "confidence": "low",
-            "method": "control_log_based",
-            "basis": "자동제어 전 같은 시간대 기준 대비",
-            "is_metered": False,
+            "period": estimate.period,
+            "estimated_kwh": estimate.estimated_kwh,
+            "avoided_runtime_min": estimate.avoided_runtime_min,
+            "rated_power_kw": estimate.assumed_power_kw,
+            "ac_count": estimate.ac_count,
+            "confidence": estimate.confidence,
+            "method": estimate.method,
+            "basis": estimate.basis,
+            "is_metered": estimate.is_metered,
         }
 
     def _iso_or_none(self, value: datetime | None) -> str | None:

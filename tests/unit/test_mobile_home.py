@@ -5,7 +5,11 @@ import pytest
 from app.common.error import AppException, MobileErrorCode
 from app.core.application.auth import CurrentSession
 from app.core.application.store import GetMobileHomeUsecase
-from app.core.domain.models import MobileHomeSnapshot, MobileHomeZoneSnapshot
+from app.core.domain.models import (
+    DashboardSavingsEstimateInputs,
+    MobileHomeSnapshot,
+    MobileHomeZoneSnapshot,
+)
 
 
 NOW = datetime(2026, 6, 7, 12, 0, tzinfo=timezone.utc)
@@ -16,11 +20,14 @@ class FakeMobileHomeRepository:
         self,
         snapshot: MobileHomeSnapshot | None,
         zones: list[MobileHomeZoneSnapshot] | None = None,
+        savings_inputs: DashboardSavingsEstimateInputs | None = None,
     ):
         self.snapshot = snapshot
         self.zones = zones or []
+        self.savings_inputs = savings_inputs
         self.calls = []
         self.zone_calls = []
+        self.savings_calls = []
 
     def get_mobile_home_snapshot(self, store_id: str) -> MobileHomeSnapshot | None:
         self.calls.append(store_id)
@@ -29,6 +36,15 @@ class FakeMobileHomeRepository:
     def list_mobile_home_zone_snapshots(self, store_id: str) -> list[MobileHomeZoneSnapshot]:
         self.zone_calls.append(store_id)
         return self.zones
+
+    def get_dashboard_savings_estimate_inputs(self, store_id: str, period: str):
+        self.savings_calls.append((store_id, period))
+        if self.savings_inputs is not None:
+            return self.savings_inputs
+        return DashboardSavingsEstimateInputs(
+            active_ac_count=self.snapshot.ac_count if self.snapshot else 0,
+            candidates=[],
+        )
 
 
 def current_session() -> CurrentSession:
@@ -63,8 +79,11 @@ def snapshot(**overrides) -> MobileHomeSnapshot:
 def make_usecase(
     home_snapshot: MobileHomeSnapshot | None,
     zones: list[MobileHomeZoneSnapshot] | None = None,
+    savings_inputs: DashboardSavingsEstimateInputs | None = None,
 ) -> GetMobileHomeUsecase:
-    return GetMobileHomeUsecase(FakeMobileHomeRepository(home_snapshot, zones), clock=lambda: NOW)
+    return GetMobileHomeUsecase(
+        FakeMobileHomeRepository(home_snapshot, zones, savings_inputs), clock=lambda: NOW
+    )
 
 
 def test_mobile_home_returns_running_fresh_comfortable_state():
@@ -227,6 +246,45 @@ def test_mobile_home_returns_insufficient_savings_estimate_without_metered_basis
     }
     assert "raw_sensor_logs" not in result
     assert "raw_command_payload" not in result
+
+
+def test_mobile_home_calculates_precise_sum_savings_estimate_via_shared_service():
+    """D1: get_mobile_home도 SavingsEstimateService의 후보별 정밀합산을 쓴다 —
+    균일 rated_power_kw 합 × ac_count의 단순곱(구 버그)이 아니다."""
+    from app.core.domain.models import DashboardSavingsCandidate
+
+    savings_inputs = DashboardSavingsEstimateInputs(
+        active_ac_count=3,
+        candidates=[
+            DashboardSavingsCandidate(
+                aircon_id="aircon-1",
+                decided_action="COOL_OFF",
+                avoided_runtime_min=30,
+                rated_kw=2.4,
+            ),
+            DashboardSavingsCandidate(
+                aircon_id="aircon-2",
+                decided_action="FAN_ONLY",
+                avoided_runtime_min=15,
+                rated_kw=1.2,
+            ),
+        ],
+    )
+    usecase = make_usecase(snapshot(ac_count=3), savings_inputs=savings_inputs)
+
+    result = usecase.execute(current_session())
+
+    assert result["savings_estimate"] == {
+        "period": "today",
+        "estimated_kwh": pytest.approx(1.5),
+        "avoided_runtime_min": 45,
+        "rated_power_kw": pytest.approx(3.6),
+        "ac_count": 3,
+        "confidence": "low",
+        "method": "control_log_based",
+        "basis": "자동제어 전 같은 시간대 기준 대비",
+        "is_metered": False,
+    }
 
 
 def zone(**overrides) -> MobileHomeZoneSnapshot:
