@@ -26,10 +26,10 @@ from app.common.dependencies import (
 )
 from app.core.adapters.inbound.dashboard_router import dashboard_router
 from app.core.adapters.outbound.postgres_auth_repository import PostgresAuthRepository
-from app.core.application.dashboard.create_store_invitation_usecase import (
+from app.core.application.member.create_store_invitation_usecase import (
     CreateStoreInvitationUsecase,
 )
-from app.core.application.dashboard.revoke_store_invitation_usecase import (
+from app.core.application.member.revoke_store_invitation_usecase import (
     RevokeStoreInvitationUsecase,
 )
 from app.core.ports.dashboard_auth import DashboardAdminSession

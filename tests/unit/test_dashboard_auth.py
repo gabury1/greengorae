@@ -1,7 +1,7 @@
 import pytest
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.application.dashboard import VerifyDashboardAdminUsecase
+from app.core.application.member import VerifyDashboardAdminUsecase
 from app.core.ports.dashboard_auth import DashboardAdminSession, DashboardTokenClaims
 
 

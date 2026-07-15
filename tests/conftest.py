@@ -359,73 +359,73 @@ def fake_command_service():
 
 @pytest.fixture
 def delete_aircon_usecase(node_service, aircon_service):
-    from app.core.application.dashboard import DeleteAirconUsecase
+    from app.core.application.device import DeleteAirconUsecase
     return DeleteAirconUsecase(node_service, aircon_service)
 
 
 @pytest.fixture
 def pair_nodes_with_aircon_usecase(node_service):
-    from app.core.application.dashboard import PairNodesWithAirconUsecase
+    from app.core.application.device import PairNodesWithAirconUsecase
     return PairNodesWithAirconUsecase(node_service)
 
 
 @pytest.fixture
 def create_aircon_usecase(aircon_service):
-    from app.core.application.dashboard import CreateAirconUsecase
+    from app.core.application.device import CreateAirconUsecase
     return CreateAirconUsecase(aircon_service)
 
 
 @pytest.fixture
 def list_aircons_with_nodes_usecase(aircon_service):
-    from app.core.application.dashboard import ListAirconsWithNodesUsecase
+    from app.core.application.device import ListAirconsWithNodesUsecase
     return ListAirconsWithNodesUsecase(aircon_service)
 
 
 @pytest.fixture
 def get_aircon_detail_usecase(aircon_service):
-    from app.core.application.dashboard import GetAirconDetailUsecase
+    from app.core.application.device import GetAirconDetailUsecase
     return GetAirconDetailUsecase(aircon_service)
 
 
 @pytest.fixture
 def unpair_node_from_aircon_usecase(node_service):
-    from app.core.application.dashboard import UnpairNodeFromAirconUsecase
+    from app.core.application.device import UnpairNodeFromAirconUsecase
     return UnpairNodeFromAirconUsecase(node_service)
 
 
 @pytest.fixture
 def list_hubs_usecase(hub_service):
-    from app.core.application.dashboard import ListHubsUsecase
+    from app.core.application.device import ListHubsUsecase
     return ListHubsUsecase(hub_service)
 
 
 @pytest.fixture
 def register_hub_usecase(hub_service):
-    from app.core.application.dashboard import RegisterHubUsecase
+    from app.core.application.device import RegisterHubUsecase
     return RegisterHubUsecase(hub_service)
 
 
 @pytest.fixture
 def get_hub_detail_usecase(hub_service):
-    from app.core.application.dashboard import GetHubDetailUsecase
+    from app.core.application.device import GetHubDetailUsecase
     return GetHubDetailUsecase(hub_service)
 
 
 @pytest.fixture
 def unregister_hub_usecase(hub_service):
-    from app.core.application.dashboard import UnregisterHubUsecase
+    from app.core.application.device import UnregisterHubUsecase
     return UnregisterHubUsecase(hub_service)
 
 
 @pytest.fixture
 def list_unassigned_nodes_usecase(node_service):
-    from app.core.application.dashboard import ListUnassignedNodesUsecase
+    from app.core.application.device import ListUnassignedNodesUsecase
     return ListUnassignedNodesUsecase(node_service)
 
 
 @pytest.fixture
 def list_unregistered_hubs_usecase(hub_service):
-    from app.core.application.dashboard import ListUnregisteredHubsUsecase
+    from app.core.application.device import ListUnregisteredHubsUsecase
     return ListUnregisteredHubsUsecase(hub_service)
 
 

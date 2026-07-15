@@ -4,7 +4,7 @@ import pytest
 
 from app.common.error import AppException, MobileErrorCode
 from app.core.application.auth import CurrentSession
-from app.core.application.mobile import GetMobileRecentEventsUsecase
+from app.core.application.insights import GetMobileRecentEventsUsecase
 from app.core.domain.models import MobileRecentEventSource
 
 

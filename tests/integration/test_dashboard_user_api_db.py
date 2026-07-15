@@ -24,7 +24,7 @@ from app.core.adapters.outbound.postgres_dashboard_user_repository import (
     PostgresDashboardUserRepository,
 )
 from app.core.adapters.outbound.postgres_auth_repository import PostgresAuthRepository
-from app.core.application.dashboard.dashboard_user_usecases import (
+from app.core.application.member.dashboard_user_usecases import (
     ArchiveDashboardMembershipUsecase,
     CreateDashboardMembershipUsecase,
     CreateDashboardUserUsecase,

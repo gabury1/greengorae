@@ -11,11 +11,11 @@ from app.core.application.auth import (
     CurrentSession,
     DevAuthTokenUsecase,
     GetCurrentSessionUsecase,
-    JoinStoreUsecase,
     LogoutUsecase,
     RefreshTokenUsecase,
     SocialLoginUsecase,
 )
+from app.core.application.member import JoinStoreUsecase
 from app.core.ports.auth_repository import (
     AuthMember,
     AuthMembership,

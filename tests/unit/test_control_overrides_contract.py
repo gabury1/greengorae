@@ -18,8 +18,8 @@ import pytest
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.adapters.inbound.dto.dashboard_request import CreateOverrideRequest
-from app.core.application.dashboard.get_control_status_usecase import GetControlStatusUsecase
-from app.core.application.dashboard.manage_override_usecase import ManageOverrideUsecase
+from app.core.application.control.get_control_status_usecase import GetControlStatusUsecase
+from app.core.application.control.manage_override_usecase import ManageOverrideUsecase
 from app.core.domain.models.schedule import (
     ControlOverride,
     OperatingHourGroup,

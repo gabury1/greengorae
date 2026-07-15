@@ -89,7 +89,7 @@ class FakeWorkOrderRepo:
 
 
 def _create(repo=None, **overrides):
-    from app.core.application.dashboard.create_work_order_usecase import CreateWorkOrderUsecase
+    from app.core.application.ops.create_work_order_usecase import CreateWorkOrderUsecase
     usecase = CreateWorkOrderUsecase(repo or FakeWorkOrderRepo(), FakeDeviceRepo())
     kwargs = dict(
         store_id=STORE_ID, installer_name="김기사", installer_phone=None,
@@ -157,7 +157,7 @@ def test_create_work_order_duplicate_device_ids_deduped():
 
 
 def test_list_work_orders_passes_filters():
-    from app.core.application.dashboard.list_work_orders_usecase import ListWorkOrdersUsecase
+    from app.core.application.ops.list_work_orders_usecase import ListWorkOrdersUsecase
     repo = FakeWorkOrderRepo()
     result = ListWorkOrdersUsecase(repo).execute(status="SCHEDULED", store_id=STORE_ID, limit=10)
     assert result[0].device_count == 2
@@ -165,7 +165,7 @@ def test_list_work_orders_passes_filters():
 
 
 def test_get_work_order_detail_not_found_raises_404():
-    from app.core.application.dashboard.get_work_order_detail_usecase import GetWorkOrderDetailUsecase
+    from app.core.application.ops.get_work_order_detail_usecase import GetWorkOrderDetailUsecase
     with pytest.raises(AppException) as exc:
         GetWorkOrderDetailUsecase(FakeWorkOrderRepo()).execute(uuid4())
     assert exc.value.error_code.name == "WORK_ORDER_NOT_FOUND"
@@ -190,7 +190,7 @@ def _ok_result(status="COMPLETED"):
     ("cancel_work_order_usecase", "CancelWorkOrderUsecase"),
 ])
 def test_close_usecase_ok_returns_result(usecase_module, usecase_name):
-    mod = __import__(f"app.core.application.dashboard.{usecase_module}", fromlist=[usecase_name])
+    mod = __import__(f"app.core.application.ops.{usecase_module}", fromlist=[usecase_name])
     repo = FakeWorkOrderRepo()
     repo.close_result = _ok_result()
     result = getattr(mod, usecase_name)(repo).execute(uuid4())
@@ -202,7 +202,7 @@ def test_close_usecase_ok_returns_result(usecase_module, usecase_name):
     ("cancel_work_order_usecase", "CancelWorkOrderUsecase"),
 ])
 def test_close_usecase_not_found_raises_404(usecase_module, usecase_name):
-    mod = __import__(f"app.core.application.dashboard.{usecase_module}", fromlist=[usecase_name])
+    mod = __import__(f"app.core.application.ops.{usecase_module}", fromlist=[usecase_name])
     repo = FakeWorkOrderRepo()
     repo.close_result = WorkOrderCloseResult(outcome="NOT_FOUND")
     with pytest.raises(AppException) as exc:
@@ -215,7 +215,7 @@ def test_close_usecase_not_found_raises_404(usecase_module, usecase_name):
     ("cancel_work_order_usecase", "CancelWorkOrderUsecase"),
 ])
 def test_close_usecase_already_closed_raises_409(usecase_module, usecase_name):
-    mod = __import__(f"app.core.application.dashboard.{usecase_module}", fromlist=[usecase_name])
+    mod = __import__(f"app.core.application.ops.{usecase_module}", fromlist=[usecase_name])
     repo = FakeWorkOrderRepo()
     repo.close_result = WorkOrderCloseResult(outcome="ALREADY_CLOSED")
     with pytest.raises(AppException) as exc:

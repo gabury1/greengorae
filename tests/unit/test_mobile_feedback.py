@@ -9,7 +9,7 @@ from app.core.adapters.inbound.dto.mobile_request import (
     FeedbackRequest,
 )
 from app.core.application.auth import CurrentSession
-from app.core.application.mobile import CreateMobileFeedbackUsecase
+from app.core.application.feedback import CreateMobileFeedbackUsecase
 from app.core.domain.models import ComfortFeedback
 
 

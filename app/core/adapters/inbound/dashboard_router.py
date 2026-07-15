@@ -113,7 +113,7 @@ from app.core.application import (
     ManualControlUsecase,
     SaveStoreScheduleUsecase,
 )
-from app.core.application.dashboard import (
+from app.core.application import (
     ArchiveDashboardMembershipUsecase,
     CancelWorkOrderUsecase,
     CompleteWorkOrderUsecase,

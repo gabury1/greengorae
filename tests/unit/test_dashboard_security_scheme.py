@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.application.dashboard import VerifyDashboardAdminUsecase
+from app.core.application.member import VerifyDashboardAdminUsecase
 
 
 def build_client() -> TestClient:

@@ -18,7 +18,7 @@ from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.outbound.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.inbound.dashboard_router import dashboard_router
 from app.core.adapters.outbound.postgres_repo import PostgresRepository
-from app.core.application.dashboard.create_store_invitation_usecase import (
+from app.core.application.member.create_store_invitation_usecase import (
     CreateStoreInvitationUsecase,
 )
 from app.core.application.store.create_store_usecase import CreateStoreUsecase

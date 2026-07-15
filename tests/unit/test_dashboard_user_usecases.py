@@ -4,7 +4,7 @@ from uuid import UUID
 import pytest
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.application.dashboard.dashboard_user_usecases import (
+from app.core.application.member.dashboard_user_usecases import (
     ArchiveDashboardMembershipUsecase,
     CreateDashboardMembershipUsecase,
     CreateDashboardUserUsecase,

@@ -1,7 +1,7 @@
 import pytest
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.application.dashboard import GetSensorReadingLogsUsecase
+from app.core.application.device import GetSensorReadingLogsUsecase
 from app.core.domain.models import DashboardSensorReadingLog
 
 

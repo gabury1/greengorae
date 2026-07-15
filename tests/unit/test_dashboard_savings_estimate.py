@@ -1,7 +1,7 @@
 import pytest
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.application.dashboard import GetSavingsEstimateUsecase
+from app.core.application.insights import GetSavingsEstimateUsecase
 from app.core.domain.models import DashboardSavingsCandidate, DashboardSavingsEstimateInputs
 
 
