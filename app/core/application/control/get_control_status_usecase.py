@@ -2,25 +2,17 @@
 
 현재 제어 상태를 반환한다:
 - phase: 항상 'controlling' 고정 (probe/자동제어 삭제 이후 다른 값이 존재하지 않음)
-- activeOverrides: status='active' 중 effective_until이 이미 만료된 것 제외
+- activeOverrides: status='active' 중 domain.store_schedule._filter_active_overrides
+  판정(effective_from 이전/effective_until 만료/effective_until 없는 setpoint) 제외
 - scheduledOverrides: status='scheduled'
 - zones: 에어컨별 최신 온도
 """
 from datetime import datetime, timezone
 
 from app.core.domain.models.schedule import ControlOverride
+from app.core.domain.services.store_schedule import _filter_active_overrides
 from app.core.ports.control_override_repository import ControlOverrideRepository
 from app.core.ports.repository import SensorRepository
-
-
-def _not_expired(override: ControlOverride, now_utc: datetime) -> bool:
-    """active 오버라이드 중 effective_until이 이미 지난 것(만료)을 걸러냄."""
-    if override.effective_until is None:
-        return True
-    until = override.effective_until
-    if until.tzinfo is None:
-        until = until.replace(tzinfo=timezone.utc)
-    return until > now_utc
 
 
 class ControlStatusResult:
@@ -55,7 +47,7 @@ class GetControlStatusUsecase:
         active_raw = self.override_repo.list_by_store_and_statuses(
             store_id, ["active"]
         )
-        active_overrides = [o for o in active_raw if _not_expired(o, now_utc)]
+        active_overrides = _filter_active_overrides(active_raw, now_utc)
         scheduled_overrides = self.override_repo.list_by_store_and_statuses(
             store_id, ["scheduled"]
         )
