@@ -110,7 +110,7 @@ def _manage_override_usecase(sensor_repo: FakeSensorRepo) -> ManageOverrideUseca
 
 def test_off_override_create_activates_immediately():
     usecase = _manage_override_usecase(FakeSensorRepo())
-    created = usecase.create("store-1", CreateOverrideRequest(kind="off"))
+    created = usecase.create("store-1", kind="off")
     assert created.kind == "off"
     assert created.status == "active"
     assert created.effective_until is None
@@ -122,10 +122,10 @@ def test_on_override_cancels_active_off_on_same_axis():
         override_repo=override_repo,
         sensor_repo=FakeSensorRepo(),
     )
-    off = usecase.create("store-1", CreateOverrideRequest(kind="off"))
+    off = usecase.create("store-1", kind="off")
     assert off.status == "active"
 
-    on = usecase.create("store-1", CreateOverrideRequest(kind="on"))
+    on = usecase.create("store-1", kind="on")
     assert on.status == "active"
 
     refreshed_off = override_repo.get_by_id(off.id)
@@ -137,7 +137,8 @@ def test_setpoint_override_create_succeeds_during_business_hours():
     usecase = _manage_override_usecase(FakeSensorRepo(schedule=_always_open_schedule()))
     created = usecase.create(
         "store-1",
-        CreateOverrideRequest(kind="setpoint", payload={"target_temp_c": 22.0}),
+        kind="setpoint",
+        payload={"target_temp_c": 22.0},
     )
     assert created.kind == "setpoint"
     assert created.payload == {"target_temp_c": 22.0}
@@ -150,7 +151,7 @@ def test_override_list_and_cancel_roundtrip():
         override_repo=override_repo,
         sensor_repo=FakeSensorRepo(),
     )
-    created = usecase.create("store-1", CreateOverrideRequest(kind="off"))
+    created = usecase.create("store-1", kind="off")
 
     listed = usecase.list_overrides("store-1", [])
     assert [o.id for o in listed] == [created.id]
@@ -185,7 +186,7 @@ def test_manage_override_usecase_rejects_probe_kind_with_410():
     """
     usecase = _manage_override_usecase(FakeSensorRepo())
     with pytest.raises(AppException) as exc_info:
-        usecase.create("store-1", CreateOverrideRequest(kind="probe"))
+        usecase.create("store-1", kind="probe")
     assert exc_info.value.error_code == DashboardErrorCode.OVERRIDE_PROBE_DISCONTINUED
     assert exc_info.value.status == 410
 

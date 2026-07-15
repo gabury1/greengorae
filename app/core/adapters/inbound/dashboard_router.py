@@ -362,15 +362,19 @@ def create_store(
     usecase: CreateStoreUsecase = Depends(get_create_store_usecase),
     invitation_usecase: CreateStoreInvitationUsecase = Depends(get_create_store_invitation_usecase),
 ):
-    result = usecase.execute(req)
+    store_id = usecase.execute(
+        name=req.name,
+        store_type=req.store_type,
+        address=req.address,
+    )
     if not req.issue_owner_invitation:
-        return SuccessResponse(data=result)
+        return SuccessResponse(data=StoreCreatedResponse(id=store_id, name=req.name))
 
-    invitation = invitation_usecase.execute(UUID(result.id), admin.member_id)
+    invitation = invitation_usecase.execute(UUID(store_id), admin.member_id)
     return SuccessResponse(
         data=StoreCreatedResponse(
-            id=result.id,
-            name=result.name,
+            id=store_id,
+            name=req.name,
             owner_invitation=StoreInvitationResponse(
                 store_id=invitation.store_id,
                 connection_key=invitation.connection_key,
@@ -990,7 +994,13 @@ def create_override(
     _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
     usecase: ManageOverrideUsecase = Depends(get_manage_override_usecase),
 ):
-    override = usecase.create(store_id, req)
+    override = usecase.create(
+        store_id,
+        kind=req.kind,
+        payload=req.payload,
+        effective_from=req.effective_from,
+        effective_until=req.effective_until,
+    )
     return success(_override_to_response(override))
 
 

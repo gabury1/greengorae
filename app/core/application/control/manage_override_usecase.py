@@ -12,9 +12,9 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
+from typing import Any, Optional
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.adapters.inbound.dto.dashboard_request import CreateOverrideRequest
 from app.core.domain.models.schedule import ControlOverride
 from app.core.domain.services.store_schedule import (
     compute_setpoint_until,
@@ -48,23 +48,26 @@ class ManageOverrideUsecase:
     def create(
         self,
         store_id: str,
-        req: CreateOverrideRequest,
+        *,
+        kind: str,
+        payload: Optional[dict[str, Any]] = None,
+        effective_from: Optional[datetime] = None,
+        effective_until: Optional[datetime] = None,
     ) -> ControlOverride:
         # HACK: 대시보드 전격 수정 전까지 임시 다리. FE(greengorae-dashboard)가 열분석 버튼
         # 제거하면 이 probe 410 처리 전부 삭제 — kind Literal도 off/on/setpoint로 되돌릴 것.
-        if req.kind == "probe":
+        if kind == "probe":
             raise AppException(DashboardErrorCode.OVERRIDE_PROBE_DISCONTINUED)
 
         now_utc = datetime.now(timezone.utc)
-        effective_from = req.effective_from or now_utc
+        effective_from = effective_from or now_utc
 
         # tz-aware 보장
         if effective_from.tzinfo is None:
             effective_from = effective_from.replace(tzinfo=timezone.utc)
 
         # effective_until 결정
-        effective_until = req.effective_until
-        if req.kind == "setpoint":
+        if kind == "setpoint":
             schedule = self.sensor_repo.get_store_schedule(store_id)
             if schedule is None:
                 raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
@@ -89,14 +92,14 @@ class ManageOverrideUsecase:
                 effective_until = effective_until.replace(tzinfo=timezone.utc)
 
         # 축 결정
-        axis_kinds = _AXIS_A if req.kind in _AXIS_A else _AXIS_B
+        axis_kinds = _AXIS_A if kind in _AXIS_A else _AXIS_B
 
         # 도메인 모델 임시 생성 (id는 repo가 uuid7로 발급)
         override = ControlOverride(
             id="00000000-0000-0000-0000-000000000000",  # repo가 교체
             store_id=store_id,
-            kind=req.kind,
-            payload=req.payload,
+            kind=kind,
+            payload=payload,
             effective_from=effective_from,
             effective_until=effective_until,
             status="scheduled",

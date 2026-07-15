@@ -12,7 +12,6 @@ from app.common.dependencies import (
 from app.common.error import AppException, DashboardErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.adapters.inbound.dto.dashboard_response import StoreCreatedResponse
 from app.core.ports.auth_repository import StoreInvitationIssued, StoreInvitationRevoked
 from app.core.ports.dashboard_auth import DashboardAdminSession
 
@@ -49,9 +48,11 @@ class FakeCreateStoreUsecase:
     def __init__(self):
         self.calls = []
 
-    def execute(self, req):
-        self.calls.append(req)
-        return StoreCreatedResponse(id=str(STORE_ID), name=req.name)
+    def execute(self, name, store_type, address=""):
+        self.calls.append(
+            {"name": name, "store_type": store_type, "address": address}
+        )
+        return str(STORE_ID)
 
 
 def build_client(usecase, revoke_usecase=None, create_store_usecase=None) -> TestClient:
@@ -131,7 +132,7 @@ def test_create_store_can_issue_owner_invitation_in_same_response():
             "expires_at": "2026-07-13T00:00:00Z",
         },
     }
-    assert create_store_usecase.calls[0].issue_owner_invitation is True
+    assert create_store_usecase.calls[0]["name"] == "신규 매장"
     assert issue_usecase.calls == [
         (STORE_ID, "11111111-1111-7111-8111-111111111111")
     ]
@@ -155,7 +156,7 @@ def test_create_store_without_invitation_keeps_legacy_response_shape():
         "id": str(STORE_ID),
         "name": "신규 매장",
     }
-    assert create_store_usecase.calls[0].issue_owner_invitation is False
+    assert create_store_usecase.calls[0]["name"] == "신규 매장"
     assert issue_usecase.calls == []
 
 
