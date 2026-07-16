@@ -32,6 +32,15 @@ class FakeConnection:
         sql = str(statement)
         self.engine.calls.append((sql, params or {}))
         lowered = sql.lower()
+        if (
+            "from stores s" in lowered
+            and "cp.min_target_temp" in lowered
+            and "latest_sensor" not in lowered
+        ):
+            # get_mobile_settings 조회 — home_snapshot 쿼리(latest_sensor 포함)와 구분한다.
+            # 범위 밖 legacy 온도(min=10, max=40)를 주입해 읽기 경로가 검증으로 500나지
+            # 않고 저장값을 보존하는지 검증한다.
+            return FakeResult(self.engine.settings_row)
         if "from stores s" in lowered and "latest_sensor.temperature" in lowered:
             return FakeResult(
                 {
@@ -63,6 +72,11 @@ class FakeConnection:
 class FakeEngine:
     def __init__(self):
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.settings_row: dict[str, Any] | None = {
+            "business_hours": None,
+            "min_target_temp": Decimal("24.0"),
+            "max_target_temp": Decimal("27.0"),
+        }
 
     def begin(self) -> FakeConnection:
         return FakeConnection(self)
@@ -104,3 +118,93 @@ def test_mobile_home_snapshot_queries_recent_pause_and_savings_inputs(monkeypatc
     assert "reasoning->>'avoided_runtime_min'" in joined_sql
     assert "null::numeric as rated_power_kw" not in joined_sql
     assert "null::integer as avoided_runtime_min" not in joined_sql
+
+
+def test_get_mobile_settings_preserves_out_of_range_stored_temps(monkeypatch):
+    # 회귀: control_policies엔 16~30 CHECK가 없어 범위 밖 legacy 온도가 저장돼 있을 수
+    # 있다. 읽기 경로가 MobileTemperatureRange validator로 500나지 않고 저장값을 그대로
+    # 반환해야 한다(strict write / lenient read).
+    repo, engine = build_repo(monkeypatch)
+    engine.settings_row = {
+        "business_hours": None,
+        "min_target_temp": Decimal("10.0"),  # 16 미만
+        "max_target_temp": Decimal("40.0"),  # 30 초과
+    }
+
+    settings = repo.get_mobile_settings("store-1")
+
+    assert settings is not None
+    assert settings.temperature_range is not None
+    # clamp 없이 저장값 그대로 보존
+    assert settings.temperature_range.min_c == 10.0
+    assert settings.temperature_range.max_c == 40.0
+
+
+def test_get_mobile_settings_treats_infinite_stored_temps_as_no_policy(monkeypatch):
+    # 회귀: DB CHECK(min ≤ default ≤ max 순서만 검사)는 min=-inf/max=+inf를 통과시켜
+    # 비유한 값이 저장될 수 있다. 이 값이 응답까지 새면 JSONResponse 직렬화에서
+    # `Out of range float values are not JSON compliant`로 500이 난다.
+    # repo 경계에서 정책 없음(None)으로 차단해 500이 나지 않아야 한다.
+    repo, engine = build_repo(monkeypatch)
+    engine.settings_row = {
+        "business_hours": None,
+        "min_target_temp": Decimal("-Infinity"),
+        "max_target_temp": Decimal("Infinity"),
+    }
+
+    settings = repo.get_mobile_settings("store-1")
+
+    assert settings is not None
+    # 비유한 값은 보존 의미가 없으므로 정책 없음으로 방어
+    assert settings.temperature_range is None
+    # 응답 직렬화 시 500 유발 안 함(JSON 호환 검증)
+    import json as _json
+
+    _json.dumps(settings.model_dump())
+
+
+def test_get_mobile_settings_treats_nan_stored_temps_as_no_policy(monkeypatch):
+    # 회귀: NaN은 CHECK(비교 false)가 막지만 방어 일관성을 위해 repo에서도 차단한다.
+    repo, engine = build_repo(monkeypatch)
+    engine.settings_row = {
+        "business_hours": None,
+        "min_target_temp": Decimal("NaN"),
+        "max_target_temp": Decimal("NaN"),
+    }
+
+    settings = repo.get_mobile_settings("store-1")
+
+    assert settings is not None
+    assert settings.temperature_range is None
+    import json as _json
+
+    _json.dumps(settings.model_dump())
+
+
+def test_mobile_temperature_range_helper_blocks_nonfinite_preserves_finite():
+    # 헬퍼는 두 read 경로(get_mobile_settings·update RETURNING)가 공유한다.
+    # finite 범위 밖 값은 보존, 비유한 값은 None.
+    assert (
+        PostgresRepository._mobile_temperature_range_or_none(
+            Decimal("10.0"), Decimal("40.0"), context="test"
+        ).min_c
+        == 10.0
+    )
+    assert (
+        PostgresRepository._mobile_temperature_range_or_none(
+            Decimal("Infinity"), Decimal("27.0"), context="test"
+        )
+        is None
+    )
+    assert (
+        PostgresRepository._mobile_temperature_range_or_none(
+            Decimal("24.0"), Decimal("-Infinity"), context="test"
+        )
+        is None
+    )
+    assert (
+        PostgresRepository._mobile_temperature_range_or_none(
+            None, Decimal("27.0"), context="test"
+        )
+        is None
+    )

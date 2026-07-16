@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Optional
@@ -1145,14 +1146,21 @@ class PostgresRepository(SensorRepository):
         if row is None:
             return None
 
-        temperature_range = None
-        if row["min_target_temp"] is not None and row["max_target_temp"] is not None:
-            temperature_range = MobileTemperatureRange(
-                min_c=self._float_or_none(row["min_target_temp"]),
-                max_c=self._float_or_none(row["max_target_temp"]),
-            )
+        # 읽기 경로는 저장된 값을 그대로 보존한다(strict write / lenient read).
+        # control_policies엔 16~30 CHECK가 없어 범위 밖 legacy 값이 있을 수 있고,
+        # MobileTemperatureRange() 검증으로 감싸면 조회가 500난다. 헬퍼가 finite 값은
+        # model_construct로 validator를 우회해 보존하고, 비유한(NaN/inf) 쓰레기만
+        # None으로 차단한다. 입력 검증은 write 경로가 계속 강제한다.
+        temperature_range = self._mobile_temperature_range_or_none(
+            row["min_target_temp"],
+            row["max_target_temp"],
+            context="get_mobile_settings",
+        )
 
-        return MobileSettings(
+        # MobileSettings()는 중첩된 temperature_range를 재검증하므로(model_construct로 만든
+        # 인스턴스도 부모 생성 시 다시 validator를 탄다) 부모도 model_construct로 조립해
+        # 저장값을 보존한다.
+        return MobileSettings.model_construct(
             temperature_range=temperature_range,
             business_hours=row["business_hours"],
         )
@@ -1185,9 +1193,14 @@ class PostgresRepository(SensorRepository):
         if row is None:
             return None
 
-        return MobileTemperatureRange(
-            min_c=self._float_or_none(row["min_target_temp"]),
-            max_c=self._float_or_none(row["max_target_temp"]),
+        # RETURNING으로 되읽은 DB 값 반환도 읽기 경로다. 입력값은 usecase(:19)에서
+        # 이미 MobileTemperatureRange()로 검증됐으므로 여기선 저장값을 validator로
+        # 다시 안 터뜨리고 그대로 보존한다. finite 값은 model_construct로 보존하고,
+        # 비유한 값(방어)만 None으로 차단한다.
+        return self._mobile_temperature_range_or_none(
+            row["min_target_temp"],
+            row["max_target_temp"],
+            context="update_mobile_temperature_range",
         )
 
     def update_mobile_business_hours(
@@ -1612,6 +1625,37 @@ class PostgresRepository(SensorRepository):
         if isinstance(value, Decimal):
             return float(value)
         return value  # type: ignore[return-value]
+
+    @staticmethod
+    def _mobile_temperature_range_or_none(
+        min_raw: object,
+        max_raw: object,
+        *,
+        context: str,
+    ) -> Optional[MobileTemperatureRange]:
+        """DB 저장 온도값을 읽기 경로용 MobileTemperatureRange로 변환.
+
+        strict write / lenient read 원칙: finite 값은 범위 밖(legacy 10·40 등)이라도
+        model_construct로 validator를 우회해 저장값을 왜곡 없이 그대로 보존한다.
+
+        단, 비유한(NaN·inf·-inf) 값은 DB CHECK(min ≤ default ≤ max 순서만 검사)를
+        통과해 저장될 수 있는데, 보존해봤자 JSONResponse 직렬화에서
+        `Out of range float values are not JSON compliant`로 500을 유발하는 쓰레기다.
+        보존 의미가 없으므로 repo 경계에서 정책 없음(None)으로 차단하고 에러 로그를 남긴다.
+        """
+        min_c = PostgresRepository._float_or_none(min_raw)
+        max_c = PostgresRepository._float_or_none(max_raw)
+        if min_c is None or max_c is None:
+            return None
+        if not (math.isfinite(min_c) and math.isfinite(max_c)):
+            _logger.error(
+                "%s: 비유한 온도값 감지 (min_c=%r, max_c=%r) → 정책 없음(None) 취급",
+                context,
+                min_c,
+                max_c,
+            )
+            return None
+        return MobileTemperatureRange.model_construct(min_c=min_c, max_c=max_c)
 
     @staticmethod
     def _float(value: object) -> float:
