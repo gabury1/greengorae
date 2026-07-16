@@ -10,7 +10,7 @@
 from datetime import datetime, timezone
 
 from app.core.domain.models.schedule import ControlOverride
-from app.core.domain.services.store_schedule import _filter_active_overrides
+from app.core.domain.services.store_schedule_policy import _filter_active_overrides
 from app.core.ports.control_override_repository import ControlOverrideRepository
 from app.core.ports.repository import SensorRepository
 

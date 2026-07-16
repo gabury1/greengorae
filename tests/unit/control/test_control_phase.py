@@ -20,7 +20,7 @@ from app.core.domain.models.schedule import (
     SpecialDay,
     StoreSchedule,
 )
-from app.core.domain.services.control_phase import resolve_store_phase
+from app.core.domain.services.control_phase_policy import resolve_store_phase
 
 _KST = ZoneInfo("Asia/Seoul")
 

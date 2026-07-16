@@ -27,7 +27,7 @@ from app.core.domain.models.schedule import (
     StoreSchedule,
     TemperatureSchedule,
 )
-from app.core.domain.services.store_schedule import (
+from app.core.domain.services.store_schedule_policy import (
     compute_setpoint_until,
     resolve_schedule_state,
     strip_past_special_days,

@@ -1,4 +1,4 @@
-from app.core.domain.services.store_schedule import (
+from app.core.domain.services.store_schedule_policy import (
     compute_setpoint_until,
     resolve_schedule_state,
 )
