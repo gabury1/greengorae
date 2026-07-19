@@ -1,3 +1,31 @@
+#══════════════════ 헥사고날 레이어 ══════════════════
+# 소속: Domain · Model (일부 Domain 규칙 동반)   [폴더: ports/models]
+# 왜 이 레이어인가: 이 파일은 인터페이스(Protocol/ABC) 계약을 '정의'하지 않는다.
+#   SensorReport/Command/CommandEnvelope 라는 구체 값객체(엔티티)를 정의하고, 그 위에
+#   from_mqtt_payload(수신 정규화)·build_ir_command(펌웨어 계약 매핑/clamp/coerce) 같은
+#   '순수 판정·변환 규칙'을 얹는다. I/O도 프레임워크 I/O도 없다 → 폴더명은 ports지만
+#   실제 역할은 도메인 모델(+ 모델에 붙은 도메인 규칙)이다.
+# 의존 규칙: 도메인은 안쪽 끝 — 어댑터/애플리케이션/인프라(fastapi·sqlalchemy·mqtt)를
+#   절대 import하지 않는다. 바깥이 이 파일을 향해 의존해야지, 이 파일이 바깥을 향하면 안 됨.
+# 경계 점검: ✅ import는 pydantic(모델링 라이브러리) + stdlib(datetime, typing)뿐 —
+#   인프라/어댑터/유스케이스를 하나도 참조하지 않아 의존 화살표가 안쪽을 유지한다.
+#   (주의: pydantic BaseModel은 엄밀히는 외부 라이브러리 의존이나, I/O·부작용이 없는
+#    순수 직렬화/검증 도구라 도메인 모델에서 관례적으로 허용되는 수준. 어댑터가 이 계약을
+#    소비하는 방향이므로 헥사고날 화살표는 뒤집히지 않는다.)
+#═══════════════════════════════════════════════════════
+"""디바이스 도메인 값객체 모음 (센서 보고 / IR 명령 / 명령 봉투).
+
+핵심 책임:
+  - SensorReport: 노드가 올린 계측치의 정규화된 표현. from_mqtt_payload로 펌웨어
+    원시 payload(소문자 node_type 등)를 서버 도메인 표현으로 흡수한다.
+  - Command: 에어컨으로 나갈 단일 명령. build_ir_command 팩토리에 '펌웨어 IR 계약'
+    (bool/uint 타입·temp clamp·mode/fan enum 매핑)이라는 도메인 규칙을 한 곳에 고정한다.
+  - CommandEnvelope: 허브 단위로 여러 Command를 묶는 전송 단위.
+
+주요 협력자: 이 값객체들은 인바운드 어댑터(MQTT 수신)가 만들어 넣고, 아웃바운드
+어댑터(IR 발행)가 소비한다. 단, 이 파일 자체는 그 어댑터/포트를 import하지 않는다 —
+계약은 이쪽에 있고 방향은 항상 바깥→안이다.
+"""
 from pydantic import BaseModel
 from datetime import datetime, timezone
 from typing import ClassVar, Optional
@@ -30,12 +58,15 @@ class SensorReport(BaseModel):
 
     @classmethod
     def from_mqtt_payload(cls, hub_id: str, data: dict) -> "SensorReport":
+        # 신뢰경계 방어: 모델에 정의된 필드만 통과시키고 hub_id/timestamp는 서버가 주입 →
+        # 펌웨어가 임의 키/스푸핑한 hub_id·timestamp를 payload로 밀어넣어도 무시된다.
         filtered = {k: v for k, v in data.items() if k in cls.model_fields and k not in ("hub_id", "timestamp")}
         if "node_type" in filtered:
+            # 소문자 원시값 → 정규화. 매핑에 없으면 원본 유지(뒤단 검증이 걸러내도록).
             filtered["node_type"] = _NODE_TYPE_MAP.get(filtered["node_type"], filtered["node_type"])
         return cls(
             hub_id=hub_id,
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(timezone.utc),  # 수신 시각을 서버 UTC로 확정(노드 시계 불신)
             **filtered,
         )
 
@@ -76,6 +107,7 @@ class Command(BaseModel):
     @staticmethod
     def _coerce_bool(value) -> bool:
         # 자동 경로는 bool(on/off), 수동 경로는 "ON"/"OFF" 문자열을 준다 → 둘 다 bool로.
+        # (TG-140 버그의 핵: 문자열을 그대로 두면 펌웨어에서 falsy=OFF로 씹힘)
         if isinstance(value, str):
             return value.strip().upper() == "ON"
         return bool(value)

@@ -1,3 +1,27 @@
+#══════════════════ 헥사고날 레이어 ══════════════════
+# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound]
+# 왜 이 레이어인가: CommandPublisher 포트를 실제 MQTT 인프라(aiomqtt)로 '구현'한다.
+#   도메인/애플리케이션이 정의한 발행 계약을 브로커 연결·QoS1 발행·재연결/재시도라는
+#   구체 기술로 번역하는, 안→바깥으로 나가는 문이다. 자기 비즈니스 규칙은 없고
+#   순수 인프라 관심사(세션 durability, PUBACK timeout, retain 정책)만 담당한다.
+# 의존 규칙: 어댑터는 안(ports/domain)을 향할 수 있고, 인프라 SDK(aiomqtt) 의존은
+#   이 레이어의 정당한 몫. 단 도메인/애플리케이션 코드는 이 구체 클래스를 직접 import하면
+#   안 되고 반드시 CommandPublisher 포트를 통해서만 이 어댑터를 받는다(의존성 역전).
+# 경계 점검: ✅ import는 app.common(크로스커팅), app.core.ports.*(계약·모델),
+#   aiomqtt(인프라)뿐 — application/adapters의 다른 구체 모듈을 역참조하지 않는다.
+#   CommandPublisher를 상속해 포트 계약을 준수하며, 화살표가 바깥→안으로만 향한다.
+#═══════════════════════════════════════════════════════
+"""허브로 에어컨 제어 명령을 내보내는 MQTT 발행 어댑터.
+
+목적: CommandPublisher 포트의 MQTT 구현체. CommandEnvelope(대상 허브 + 명령 목록)를
+받아 펌웨어가 구독하는 토픽으로 QoS1 발행한다.
+핵심책임: (1) aiomqtt 클라이언트 생명주기(connect/disconnect/재연결) 관리,
+(2) canonical MAC → 펌웨어 토픽 변환 및 payload 직렬화, (3) 미연결·죽은 세션에 대한
+자가 복구(재연결 후 1회 재시도)와 그마저 실패 시 인프라 예외 전파.
+주요 협력자: app.core.ports.message_broker.CommandPublisher(구현 대상 포트),
+app.core.ports.models.CommandEnvelope(입력 값객체), app.common(토픽 템플릿·MAC 변환·
+AppException/InfraErrorCode), 외부 aiomqtt(MQTT 브로커).
+"""
 import json
 import logging
 
@@ -31,6 +55,8 @@ class MqttPublisher(CommandPublisher):
         self._client: aiomqtt.Client | None = None
 
     async def connect(self) -> None:
+        # aiomqtt.Client는 async context manager라 __aenter__로 세션을 연다.
+        # 여기선 컨텍스트 블록이 아니라 어댑터 수명 동안 열어두므로 수동 진입.
         self._client = aiomqtt.Client(self.broker_host, self.broker_port)
         await self._client.__aenter__()
 
@@ -41,6 +67,7 @@ class MqttPublisher(CommandPublisher):
 
     async def _reconnect(self) -> None:
         """기존 클라이언트를 폐기(__aexit__, 예외 무시)하고 새로 연결한다."""
+        # 폐기 실패가 새 연결을 막지 않도록, 참조를 먼저 떼고(None) 정리를 시도한다.
         old_client, self._client = self._client, None
         if old_client is not None:
             try:
@@ -81,7 +108,9 @@ class MqttPublisher(CommandPublisher):
                         },
                     }},
                 )
+                # 인프라 실패를 포트 계약 위의 도메인 에러코드로 번역해 올린다.
                 raise AppException(InfraErrorCode.MQTT_NOT_CONNECTED) from exc
+            # 재연결 성공 시엔 그 자리에서 발행하고 종료 — 아래 정상 경로를 타지 않는다.
             await self._client.publish(
                 topic, payload, qos=_COMMAND_QOS, timeout=_PUBLISH_TIMEOUT_S
             )
@@ -101,6 +130,8 @@ class MqttPublisher(CommandPublisher):
                     topic, payload, qos=_COMMAND_QOS, timeout=_PUBLISH_TIMEOUT_S
                 )
             except Exception as exc2:
+                # 2차 실패는 control 로그그룹으로 남긴다 — 1차 미연결(system)과 달리
+                # 명령이 실제로 유실됐을 수 있는 제어 관점 사건이라 관측 채널을 구분한다.
                 logger.exception(
                     "mqtt publish retry exhausted (hub=%s topic=%s)",
                     envelope.hub_id, topic,

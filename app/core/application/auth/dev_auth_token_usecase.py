@@ -1,6 +1,25 @@
+#══════════════════ 헥사고날 레이어 ══════════════════
+# 소속: Application · Use Case   [폴더: application/auth]
+# 왜 이 레이어인가: 개발용 토큰 발급이라는 하나의 유스케이스를 조율한다. 자기 비즈니스 규칙은
+#   갖지 않고, 요청 조합에 따라 어떤 멤버십 조회 포트를 부를지 분기한 뒤 세션 규칙 헬퍼
+#   (ensure_session_context_allowed / issue_session_token_pair)에 판정과 발급을 위임한다.
+#   I/O는 전부 AuthRepository·TokenIssuer 포트 경유 — driving측과 도메인 사이의 조정자.
+# 의존 규칙: application → (ports · domain · common)만. adapters/fastapi/sqlalchemy 직접 import 금지.
+# 경계 점검: ✅ import는 app.common.error(크로스커팅), app.core.application.auth.current_session(같은
+#   레이어 헬퍼), app.core.ports.*(계약)뿐. 구체 어댑터·프레임워크·DB 직접 참조 없음. repository·
+#   token_issuer 모두 포트 타입 힌트로 주입받아 구체클래스 우회 없음. 의존 방향 준수.
+#═══════════════════════════════════════════════════════
 """DEVELOPMENT TEST ONLY.
 
 Remove this module and its route/container wiring before production deployment.
+
+목적: 개발/테스트 환경에서 임의 멤버십에 대한 세션 토큰쌍(access/refresh)을 발급하는 유스케이스.
+핵심책임:
+  - enabled 플래그로 개발 토큰 발급 자체를 게이트(운영에서 꺼짐 보장).
+  - 요청의 member_id/store_id 조합에 따라 멤버십 컨텍스트 확보 경로를 분기.
+  - 세션 허용 판정·토큰쌍 발급은 current_session 헬퍼에 위임하고 결과를 dict로 포장.
+주요 협력자: AuthRepository·TokenIssuer 포트(주입), current_session 세션 규칙 헬퍼,
+  AppException/AuthErrorCode(공통 에러).
 """
 
 from app.common.error import AppException, AuthErrorCode
@@ -23,6 +42,8 @@ class DevAuthTokenUsecase:
         token_issuer: TokenIssuer | None = None,
         *,
         enabled: bool = False,
+        # clock/token_id_factory/ttl을 인자로 주입 — 시간·랜덤 같은 부작용을 밖에서 통제해
+        # 테스트 결정성을 확보(순수 조율자로 유지).
         clock=utc_now,
         token_id_factory=None,
         access_token_ttl=ACCESS_TOKEN_TTL,
@@ -37,10 +58,15 @@ class DevAuthTokenUsecase:
         self.refresh_token_ttl = refresh_token_ttl
 
     def execute(self, request):
+        # 운영 안전장치: 명시적으로 켜지 않으면 개발 토큰 발급 경로를 차단.
         if not self.enabled:
             raise AppException(AuthErrorCode.AUTH_DEV_TOKEN_DISABLED)
         require_dependencies(self.repository, self.token_issuer)
 
+        # 멤버십 컨텍스트 확보 분기:
+        #  - 둘 다 없으면: 개발용 기본 멤버십을 만들어/찾아 사용(편의 경로).
+        #  - 하나만 있으면: 반쪽짜리 지정은 모호하므로 토큰 무효로 거절.
+        #  - 둘 다 있으면: 지정한 member/store의 활성 멤버십을 조회.
         if request.member_id is None and request.store_id is None:
             context = self.repository.ensure_dev_membership_context()
         elif request.member_id is None or request.store_id is None:

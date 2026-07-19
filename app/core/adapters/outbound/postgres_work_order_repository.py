@@ -1,3 +1,27 @@
+#══════════════════ 헥사고날 레이어 ══════════════════
+# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound]
+# 왜 이 레이어인가: 작업서 저장소 포트를 Postgres raw SQL로 '구현'한다. 도메인 개념
+#   (WorkOrderDetail 등)을 INSERT/SELECT/UPDATE로 영속화하고, 트랜잭션·행잠금(FOR UPDATE)
+#   ·롤백 같은 인프라 관심사를 여기서 진다. 즉 안(application/domain)→바깥(DB)으로 나가는 문.
+# 의존 규칙: adapters → domain 방향만 허용. 도메인 모델·common은 import 가능하나
+#   application/inbound 어댑터는 참조 금지. DB/SQLAlchemy 의존은 이 레이어에서 끝나야 함.
+# 경계 점검: ✅ import는 domain.models.work_order(안쪽 모델)·common.error(크로스커팅)·
+#   sqlalchemy/uuid(인프라)뿐 — 유스케이스나 다른 어댑터를 거꾸로 끌어오지 않고,
+#   SQL·트랜잭션이 이 파일 밖으로 새지 않아 방향(바깥→안)을 지킨다.
+#═══════════════════════════════════════════════════════
+"""설치 작업서(work order) 영속화 어댑터 (driven).
+
+작업서 저장소 포트의 Postgres 구현체. 작업서 생성·목록·완료/취소·상세조회를
+raw SQL로 수행하며, 다중 row 삽입과 터미널 전이+매장 승격 같은 원자성 요구를
+단일 트랜잭션으로 보장한다.
+
+핵심 책임:
+- 생성 시 대상 장치(hub/node)의 mac·name 스냅샷을 같은 트랜잭션으로 복사
+- 완료/취소의 터미널 전이를 FOR UPDATE로 직렬화하고, 완료 시 매장을 조건 승격
+
+주요 협력자: 도메인 모델(WorkOrderDetail/Summary/Device/CloseResult),
+공통 에러(AppException·DashboardErrorCode), 외부 인프라(SQLAlchemy Engine, uuid7).
+"""
 from datetime import date
 from typing import Optional
 from uuid import UUID
@@ -14,6 +38,7 @@ from app.core.domain.models.work_order import (
     WorkOrderSummary,
 )
 
+# 목록/상세가 공유하는 work_orders 컬럼 목록 — SELECT마다 "w." 접두를 붙여 재사용한다.
 _WORK_ORDER_COLUMNS = (
     "id, store_id, installer_name, installer_phone, scheduled_date, "
     "status, note, completed_at, canceled_at, created_at"
@@ -71,6 +96,7 @@ class PostgresWorkOrderRepository:
                     ),
                     {"id": str(uuid7()), "wo": work_order_id, "hub": str(hub_id)},
                 )
+                # SELECT가 0행이면 INSERT도 0행 — 검증-후-삭제된 허브. 커밋 대신 예외로 롤백.
                 if result.rowcount == 0:
                     raise AppException(DashboardErrorCode.HUB_NOT_FOUND)
             for node_id in node_ids:
@@ -99,6 +125,7 @@ class PostgresWorkOrderRepository:
         store_id: Optional[UUID] = None,
         limit: int = 50,
     ) -> list[WorkOrderSummary]:
+        # 선택적 필터를 동적 WHERE로 조립 — 값은 바인드 파라미터로만 넘겨 인젝션 차단.
         clauses, params = [], {"limit": limit}
         if status:
             clauses.append("w.status = :status")
@@ -127,9 +154,11 @@ class PostgresWorkOrderRepository:
         return [WorkOrderSummary(**dict(row)) for row in rows]
 
     def complete_work_order(self, work_order_id: UUID) -> WorkOrderCloseResult:
+        # 완료 = 터미널 전이 + 매장 승격(ONBOARDING→ACTIVE).
         return self._close(work_order_id, "COMPLETED", promote_store=True)
 
     def cancel_work_order(self, work_order_id: UUID) -> WorkOrderCloseResult:
+        # 취소 = 터미널 전이만, 매장 상태는 건드리지 않음.
         return self._close(work_order_id, "CANCELED", promote_store=False)
 
     def _close(self, work_order_id: UUID, new_status: str, promote_store: bool) -> WorkOrderCloseResult:
@@ -149,9 +178,11 @@ class PostgresWorkOrderRepository:
             ).mappings().first()
             if row is None:
                 return WorkOrderCloseResult(outcome="NOT_FOUND")
+            # SCHEDULED만 닫을 수 있음 — 이미 닫힌 작업서는 멱등하게 ALREADY_CLOSED로 반환.
             if row["status"] != "SCHEDULED":
                 return WorkOrderCloseResult(outcome="ALREADY_CLOSED")
 
+            # 완료/취소에 따라 찍는 타임스탬프 컬럼이 갈린다.
             ts_column = "completed_at" if new_status == "COMPLETED" else "canceled_at"
             conn.execute(
                 text(
@@ -178,6 +209,7 @@ class PostgresWorkOrderRepository:
                     )
                     store_status = "ACTIVE"
                 else:
+                    # 이미 ACTIVE거나 그 외 상태는 그대로 반영(승격 없음).
                     store_status = locked_status
 
             detail = self._fetch_detail(conn, work_order_id)
@@ -189,6 +221,7 @@ class PostgresWorkOrderRepository:
             return self._fetch_detail(conn, work_order_id)
 
     def _fetch_detail(self, conn, work_order_id: UUID) -> Optional[WorkOrderDetail]:
+        # conn을 인자로 받아 재사용 — 커밋 전 트랜잭션 안(_close)에서도, 독립 조회에서도 같은 경로.
         row = conn.execute(
             text(
                 f"""
@@ -203,6 +236,8 @@ class PostgresWorkOrderRepository:
         ).mappings().first()
         if row is None:
             return None
+        # 장치는 스냅샷(mac/name)과 함께, 현재 라이브 상태(live_status/node_type)를 조인으로 덧붙인다.
+        # device_kind로 hubs/nodes 중 어느 쪽 status를 볼지 분기.
         device_rows = conn.execute(
             text(
                 """

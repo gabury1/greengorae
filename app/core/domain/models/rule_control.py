@@ -1,4 +1,25 @@
+#══════════════════ 헥사고날 레이어 ══════════════════
+# 소속: Domain · Model   [폴더: domain/models]
+# 왜 이 레이어인가: 규칙 기반 자동제어의 순수 상태/값객체를 정의만 한다.
+#   StorePhase·ZoneFsmMode 등 값 열거, DesiredCommand 같은 불변 IR 명령,
+#   jsonb에 직렬화될 매장 전체 상태(StoreRuleControlState)를 표현한다.
+#   시간대·제어·프레임워크를 갈아끼워도 안 바뀌는 사업 개념의 핵이라 도메인 모델이다.
+#   DB/MQTT/HTTP를 부르는 코드가 전혀 없고 계약(unwrap/publish)도 정의하지 않는다.
+# 의존 규칙: domain은 아무것도 import 안 한다(안쪽 최심부). 바깥이 나를 import할 뿐.
+# 경계 점검: ✅ import는 표준 라이브러리(datetime/enum/typing)와 pydantic뿐 —
+#   인프라(sqlalchemy/mqtt/fastapi)·ports·application을 전혀 참조하지 않는다.
+#   pydantic은 순수 데이터 검증 라이브러리(I/O 없음)라 도메인 값객체 정의 용도로 허용 범위.
+#   validator들도 순수 판정(부작용 없음)이라 도메인 규칙의 결에 맞는다.
+#═══════════════════════════════════════════════════════
 """규칙 기반 자동제어 v1 도메인 모델.
+
+목적: 자동제어 유스케이스가 다루는 '상태'와 '명령'을 프레임워크 독립적으로 정의한다.
+핵심 책임:
+- 시간대/FSM 상태를 값으로 고정(StorePhase, ZoneFsmMode, KitchenFsmPhase).
+- 존에 내릴 IR 절대 상태를 불변 값객체로 표현하고 무결성 규칙을 검증(DesiredCommand).
+- rule_control_state.state jsonb에 통째로 실릴 매장 상태 트리를 표현(StoreRuleControlState).
+주요 협력자: pydantic(값검증 전용). 이 모델은 도메인 서비스(decide 류)의 입력·출력이자
+outbound 어댑터가 jsonb로 직렬화/역직렬화하는 대상이지만, 그들을 직접 알지 못한다(단방향).
 
 스펙: docs/superpowers/specs/2026-07-11-rule-based-auto-control-design.md
 - StorePhase: 매장 단위 시간대 (PRE_OPEN/OPEN/PRE_CLOSE/CLOSED)
@@ -37,6 +58,7 @@ class KitchenFsmPhase(str, Enum):
 class DesiredCommand(BaseModel):
     """존 1개의 IR 절대 상태. 동일성 비교로 재발행 중복 제거에 사용."""
 
+    # frozen: 값객체로서 불변 — 동일성(==) 비교가 안정적이어야 재발행 중복 제거가 성립.
     model_config = {"frozen": True}
 
     power: bool
@@ -46,6 +68,7 @@ class DesiredCommand(BaseModel):
 
     @model_validator(mode="after")
     def validate_off_carries_nothing(self) -> "DesiredCommand":
+        # OFF는 OFF뿐 — mode/temp를 실은 OFF는 동일성 비교를 흐트려 멱등성을 깬다.
         if not self.power and (self.mode is not None or self.temp is not None):
             raise ValueError("power=False 명령은 mode/temp를 갖지 않는다 (OFF는 OFF뿐)")
         return self
@@ -60,6 +83,7 @@ class ZoneObservation(BaseModel):
 
     @model_validator(mode="after")
     def validate_tz_aware(self) -> "ZoneObservation":
+        # tz-naive 시각은 fresh/stale 경과시간 계산을 어긋나게 하므로 입구에서 차단.
         if self.measured_at.tzinfo is None:
             raise ValueError("measured_at must be timezone-aware")
         return self

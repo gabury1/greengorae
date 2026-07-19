@@ -1,3 +1,25 @@
+#══════════════════ 헥사고날 레이어 ══════════════════
+# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound]
+# 왜 이 레이어인가: auth_repository 포트(AuthMember/AuthMembershipContext/AuthRefreshToken 등
+#   계약)를 실제 Postgres로 '구현'한다. create_engine·text SQL·advisory lock·IntegrityError
+#   처리 등 인프라 디테일이 여기 다 산다. 즉 애플리케이션이 정의한 저장소 계약을 바깥 DB로
+#   내보내는 driven 어댑터 — 안(도메인/애플리케이션)이 요구한 걸 바깥 세계에 이행하는 문.
+# 의존 규칙: 안쪽(ports·common)만 import. 애플리케이션/인바운드 어댑터를 절대 역참조하지 않는다.
+# 경계 점검: ✅ import는 app.common.error(크로스커팅)와 app.core.ports.auth_repository(계약)뿐.
+#   sqlalchemy/uuid6 같은 인프라 라이브러리는 '구현'하는 이 레이어에서 정상. 반환 타입도 포트가
+#   정의한 값객체(AuthMember 등)로만 매핑해 계약을 그대로 지킨다 — 화살표가 바깥→안으로만 흐름.
+#═══════════════════════════════════════════════════════
+"""Postgres 기반 인증/멤버십 저장소 어댑터.
+
+app.core.ports.auth_repository가 정의한 AuthRepository 계약을 SQLAlchemy Core(text SQL)로
+구현한다. 핵심 책임: OAuth 회원 upsert·pending 계정 claim, 활성 멤버십 컨텍스트 조회,
+초대코드 소비/발급/폐기(HMAC 해시 + owner 쿨다운), refresh token 회전·폐기, 그리고
+개발용 시드(ensure_dev_*). 주요 협력자: 포트의 값객체(AuthMember/AuthStore/AuthMembership/
+AuthMembershipContext/AuthRefreshToken)로 결과를 매핑하고, app.common.error의 AppException/
+에러코드로 실패를 도메인 언어로 번역한다. 실제 저장소는 Postgres(members/stores/memberships/
+store_invitations/refresh_tokens 등).
+"""
+
 import hmac
 from datetime import datetime, timedelta
 from uuid import UUID
@@ -41,6 +63,8 @@ _MEMBERSHIP_UNIQUENESS_CONSTRAINTS = frozenset(
 
 
 def _is_membership_uniqueness_integrity_error(exc: IntegrityError) -> bool:
+    # 우선 psycopg diag.constraint_name으로 정확 판별. 드라이버/버전이 그걸 안 채우면(None)
+    # 메시지 문자열 fallback으로라도 유니크 위반을 잡아, "이미 매장 있음"을 500 대신 도메인 에러로.
     orig = getattr(exc, "orig", None)
     diag = getattr(orig, "diag", None)
     constraint_name = getattr(diag, "constraint_name", None)
@@ -53,6 +77,7 @@ def _is_membership_uniqueness_integrity_error(exc: IntegrityError) -> bool:
 
 class PostgresAuthRepository:
     def __init__(self, database_url: str, invite_code_hash_secret: str):
+        # 초대코드 해시 비밀키가 없으면 초대 검증 자체가 불가 — 조용히 뜨는 대신 즉시 설정 에러.
         if not invite_code_hash_secret:
             raise AppException(AuthErrorCode.AUTH_CONFIG_NOT_READY)
         self.engine = create_engine(database_url, pool_pre_ping=True)
@@ -69,10 +94,16 @@ class PostgresAuthRepository:
         email_normalized = email.strip().lower() if email else None
         with self.engine.begin() as conn:
             if email_normalized:
+                # 같은 이메일로 동시 로그인이 들어와도 pending-claim/insert가 겹치지 않게
+                # 이메일 단위 advisory 트랜잭션 락으로 직렬화(중복 회원 생성 방지).
                 conn.execute(
                     text("select pg_advisory_xact_lock(hashtext(lower(:email)))"),
                     {"email": email_normalized},
                 )
+            # 단일 왕복으로 두 경로를 시도한다:
+            #  claimed  = 미리 만들어 둔 pending 계정(초대로 선생성)을 이 OAuth 신원으로 흡수,
+            #  upserted = claim 대상이 없을 때 신규 insert 또는 (provider,subject) 충돌 시 갱신.
+            # union all + limit 1 은 둘 중 실제 발생한 행 하나만 집어낸다.
             row = conn.execute(
                 text(
                     """
@@ -128,9 +159,11 @@ class PostgresAuthRepository:
                     "oauth_subject": oauth_subject,
                     "email": email_normalized,
                     "email_normalized": email_normalized,
+                    # pending 계정은 'pending:<email>' subject로 심어둠 — 검증된 이메일일 때만 claim 허용.
                     "pending_subject": f"pending:{email_normalized}" if email_normalized else None,
                     "can_claim_pending": bool(email_verified and email_normalized),
                     "name": name,
+                    # 이름 미제공 신규 회원의 NOT NULL 기본값.
                     "insert_name": name or "사용자",
                 },
             ).mappings().first()
@@ -508,6 +541,7 @@ class PostgresAuthRepository:
             ),
             {"policy_id": DEV_POLICY_ID, "store_id": DEV_STORE_ID},
         )
+        # 시드 센서값은 고정 id라 재실행 시 delete 후 insert — measured_at을 매번 '방금'으로 갱신.
         conn.execute(
             text("delete from sensor_readings where id = :sensor_reading_id"),
             {"sensor_reading_id": DEV_SENSOR_READING_ID},
@@ -662,6 +696,8 @@ class PostgresAuthRepository:
         code_hash = self._hash_invite_code(invite_code)
         membership_id = uuid7()
         with self.engine.begin() as conn:
+            # 초대·매장·회원을 한 쿼리로 검증하고 초대행을 for update로 잠근다 —
+            # 같은 코드로 동시에 두 명이 소비하려는 레이스를 직렬화(더블 소비 방지).
             invitation = conn.execute(
                 text(
                     """
@@ -702,6 +738,7 @@ class PostgresAuthRepository:
                     "member_id": member_id,
                 },
             ).mappings().first()
+            # 위 쿼리는 유효할 때만 행을 낸다. None이면 '왜' 실패인지 재조회해 정확한 에러코드로.
             if invitation is None:
                 self._raise_invitation_error(conn, code_hash, member_id)
 
@@ -726,10 +763,13 @@ class PostgresAuthRepository:
                     },
                 ).mappings().first()
             except IntegrityError as exc:
+                # 위 not exists 게이트를 통과한 뒤에도 동시 삽입이 유니크 제약에 걸릴 수 있음 —
+                # DB 제약이 최종 심판. 유니크 위반이면 '이미 매장 있음' 도메인 에러로 번역.
                 if _is_membership_uniqueness_integrity_error(exc):
                     raise AppException(AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE) from exc
                 raise
 
+            # 같은 트랜잭션 안에서 초대를 소비 처리 — 멤버십 생성과 원자적으로 묶여야 함.
             conn.execute(
                 text(
                     """
@@ -741,6 +781,7 @@ class PostgresAuthRepository:
                 {"invitation_id": invitation["invitation_id"]},
             )
 
+            # _context가 기대하는 membership_* 키를 초대 조회 결과에 덧대 하나의 행으로 합친다.
             row = dict(invitation)
             row.update(
                 {
@@ -869,6 +910,7 @@ class PostgresAuthRepository:
                 ),
                 {"store_id": store_id, "invite_role": invite_role},
             )
+        # 실제로 폐기된 행 수를 호출측에 돌려줌(0이면 폐기할 활성 초대가 없었다는 뜻).
         return int(result.rowcount or 0)
 
     def create_refresh_token(
@@ -878,6 +920,7 @@ class PostgresAuthRepository:
         expires_at: datetime,
     ) -> AuthRefreshToken:
         with self.engine.begin() as conn:
+            # 새 토큰 발급 전 이 회원의 기존 유효 토큰을 모두 폐기 — 단일 활성 세션 보장.
             conn.execute(
                 text(
                     """
@@ -934,6 +977,8 @@ class PostgresAuthRepository:
                 ),
                 {"current_token_id": current_token_id},
             )
+            # rowcount != 1 이면 현재 토큰이 이미 폐기됨(재사용 탐지) — 회전 거부.
+            # 조건부 update 자체가 원자적 CAS라 동시 회전 레이스도 하나만 통과한다.
             if result.rowcount != 1:
                 raise AppException(AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED)
             row = conn.execute(
@@ -950,6 +995,7 @@ class PostgresAuthRepository:
 
     def revoke_refresh_token(self, token_id: UUID) -> None:
         with self.engine.begin() as conn:
+            # coalesce로 이미 폐기된 토큰의 원래 revoked_at을 보존(멱등 — 재호출해도 시각 안 밀림).
             conn.execute(
                 text(
                     """
@@ -962,6 +1008,7 @@ class PostgresAuthRepository:
             )
 
     def _hash_invite_code(self, invite_code: str) -> str:
+        # 초대코드는 평문 저장 금지 — 정규화 후 HMAC-SHA256으로 해시해 code_hash로만 비교/저장.
         normalized = invite_code.strip().lower()
         return hmac.digest(
             self._invite_code_hash_secret.encode("utf-8"),
@@ -970,6 +1017,8 @@ class PostgresAuthRepository:
         ).hex()
 
     def _raise_invitation_error(self, conn, code_hash: str, member_id: UUID) -> None:
+        # 소비 쿼리가 실패했을 때 '무엇이 원인인지'를 게이트를 하나씩 되짚어 구체 에러코드로 매핑.
+        # 순서가 곧 우선순위(폐기 > 사용됨 > 만료 > 매장 비활성 > 회원 불가 > 이미 매장 보유).
         row = conn.execute(
             text(
                 """
@@ -995,6 +1044,7 @@ class PostgresAuthRepository:
             raise AppException(AuthErrorCode.AUTH_INVITE_REVOKED)
         if row["used_at"] is not None:
             raise AppException(AuthErrorCode.AUTH_INVITE_ALREADY_USED)
+        # DB now()가 아닌 앱 시계지만 만료는 tz-aware 비교라 안전 — 초대의 tzinfo에 맞춰 비교.
         if row["expires_at"] < datetime.now(tz=row["expires_at"].tzinfo):
             raise AppException(AuthErrorCode.AUTH_INVITE_EXPIRED)
         if row["store_status"] not in ("ACTIVE", "ONBOARDING"):
@@ -1015,8 +1065,10 @@ class PostgresAuthRepository:
         ).mappings().first()
         if active_membership is not None:
             raise AppException(AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE)
+        # 모든 개별 게이트를 통과했는데도 소비가 실패했다면 원인 불명 — 안전하게 무효 처리.
         raise AppException(AuthErrorCode.AUTH_INVITE_INVALID)
 
+    # ── 아래 매퍼들: DB row(dict-like)를 포트가 정의한 값객체로 변환하는 경계 번역기.
     @staticmethod
     def _member(row) -> AuthMember:
         return AuthMember(

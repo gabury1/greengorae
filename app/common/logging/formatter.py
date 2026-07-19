@@ -1,3 +1,28 @@
+#══════════════════ 헥사고날 레이어 ══════════════════
+# 소속: Common · 크로스커팅   [폴더: logging]
+# 왜 이 레이어인가: 어느 도메인·유스케이스에도 속하지 않는 로깅 인프라의 순수 표현 계층이다.
+#   LogRecord 하나를 Loki가 소비할 envelope+payload 1줄 JSON으로 직렬화하고(JsonFormatter),
+#   Loki 스트림 라벨 스키마(log_group whitelist·base 라벨)를 강제한다. 모든 레이어의 로거가
+#   공통으로 거치는 횡단 관심사라 특정 레이어에 귀속시키지 않는다.
+# 의존 규칙: 크로스커팅은 도메인/애플리케이션/어댑터 어디서든 import될 수 있으나, 반대로
+#   그들을 끌어와선 안 된다(도메인·유스케이스·구체 어댑터 무의존). 표준 로깅·직렬화만 안다.
+# 경계 점검: ✅ import는 stdlib(json/logging/datetime)와 같은 common 하위 모듈
+#   (app.common.logging.context)뿐 — domain/application/adapters/fastapi/sqlalchemy 무참조.
+#   contextvar(get_request_id)를 통해 request_id를 읽을 뿐 요청 처리 로직엔 관여하지 않는다.
+#═══════════════════════════════════════════════════════
+"""로그 레코드를 Loki 소비용 구조화 JSON으로 직렬화하는 크로스커팅 로깅 포매터.
+
+핵심 책임:
+- JsonFormatter: LogRecord → envelope(라벨 축+메타) + payload(도메인 값) 1줄 JSON.
+  직렬화가 어디서 터져도 유효 JSON을 뱉는 3중 폴백으로 로그 유실을 원천 차단한다.
+- normalize_log_group: log_group을 6종 whitelist로 정규화 — formatter와 loki emitter가
+  공유하는 단일 진실 소스라 envelope와 스트림 라벨의 log_group이 항상 일치한다.
+- parse_loki_labels: base 스트림 라벨을 service/env 2종으로 고정(카디널리티 방어).
+
+주요 협력자: app.common.logging.context.get_request_id(요청 상관관계 ID를 contextvar에서
+읽음), 하류 loki emitter(같은 normalize_log_group을 공유), 소비자 Loki 쿼리·대시보드.
+"""
+
 import json
 import logging
 from datetime import datetime, timezone
@@ -153,6 +178,8 @@ class JsonFormatter(logging.Formatter):
 
     @staticmethod
     def _extract_obs(record: logging.LogRecord) -> dict:
+        # 관측 필드는 record.__dict__의 _obs 하나에만 격리돼 있다고 계약 — dict가 아니면
+        # (호출측이 계약을 어겼거나 키 부재) 조용히 {}로 접어 포맷을 계속 진행한다.
         obs = getattr(record, OBS_KEY, None)
         return obs if isinstance(obs, dict) else {}
 
@@ -167,6 +194,7 @@ class JsonFormatter(logging.Formatter):
     @staticmethod
     def _format_ts(created: float) -> str:
         # ISO8601 UTC, 밀리초 3자리 + 'Z'. (record.created는 epoch seconds)
+        # strftime엔 밀리초 포맷이 없어 microsecond를 1000으로 나눠 수동 조립한다.
         dt = datetime.fromtimestamp(created, tz=timezone.utc)
         return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{int(dt.microsecond / 1000):03d}Z"
 

@@ -1,3 +1,28 @@
+#══════════════════ 헥사고날 레이어 ══════════════════
+# 소속: Common · 크로스커팅   [폴더: error]
+# 왜 이 레이어인가: FastAPI 앱에 예외 핸들러를 배선(register)해, 어느 레이어에서
+#   던져진 예외든 일관된 JSON envelope(status/code/error/timestamp/message/path)로
+#   번역하고 로깅 정책(4xx=warning, 5xx=error+traceback)을 한 곳에 모은다.
+#   특정 유스케이스에 속하지 않고 모든 요청 경로를 횡단하는 관심사 → 크로스커팅.
+# 의존 규칙: Common은 레이어를 횡단하므로 프레임워크(fastapi)·표준lib 의존 허용.
+#   단, 도메인/애플리케이션의 구체 로직을 끌어와선 안 되고 계약(예외 타입)만 참조.
+# 경계 점검: ✅ import는 fastapi(프레임워크)·표준lib·app.common.error.app_exception(같은
+#   common 레이어의 예외 계약)뿐. domain/application/adapters 어느 안쪽 레이어도
+#   직접 참조하지 않아 크로스커팅 배선의 경계를 지킴.
+#═══════════════════════════════════════════════════════
+"""FastAPI 전역 예외 핸들러 배선 모듈.
+
+목적: 애플리케이션 전역에서 발생하는 예외를 단일 JSON 응답 규격으로 통일해
+FE가 code 필드로 기계적 분기를 할 수 있게 하고, 심각도별 로깅 정책을 일원화한다.
+
+핵심 책임:
+- `_error_body`: 모든 에러 응답의 envelope 생성기(단일 포맷 소스).
+- `register_error_handlers`: AppException / HTTPException / RequestValidationError /
+  포괄 Exception 4종 핸들러를 앱에 등록.
+
+주요 협력자: FastAPI(app 인스턴스), 도메인/유스케이스가 던지는 `AppException`
+(error_code로 http_status·머신리더블 name 보유), pydantic의 RequestValidationError.
+"""
 import logging
 import traceback
 from datetime import datetime, timezone
@@ -107,6 +132,8 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        # 위 핸들러에 안 걸린 진짜 예상 밖 예외 — 항상 500 + traceback으로 남기고,
+        # 내부 구현이 새지 않도록 클라이언트엔 고정 메시지만 반환한다.
         logger.error(
             "Unhandled exception on %s %s\n%s",
             request.method, request.url.path, traceback.format_exc(),

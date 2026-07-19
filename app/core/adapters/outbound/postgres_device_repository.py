@@ -1,3 +1,29 @@
+#══════════════════ 헥사고날 레이어 ══════════════════
+# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound]
+# 왜 이 레이어인가: DeviceRepository 포트(계약)를 Postgres/SQLAlchemy로 '구현'한다.
+#   허브·노드·에어컨의 upsert/조회/삭제를 raw SQL(text())로 실제 DB에 수행하고,
+#   RowMapping을 도메인 모델(Hub/Node/Aircon, AirconWithNodes/HubWithNodes)로 조립해
+#   반환한다. 즉 애플리케이션이 포트 뒤에서 부르는 "안→바깥으로 나가는 문".
+# 의존 규칙: 바깥→안만 허용. 어댑터는 ports·domain을 import해도 되지만,
+#   application(유스케이스)이나 inbound 어댑터를 역참조하면 안 된다.
+# 경계 점검: ✅ import가 ports(device_repository)·domain(models.device/composite)·
+#   common(error)·인프라(sqlalchemy)뿐 — 애플리케이션/인바운드 역참조 없음.
+#   포트를 상속(DeviceRepository)해 계약을 만족하고, SQLAlchemy IntegrityError를
+#   경계에서 AppException(도메인 에러)으로 변환(L222-230, 258-264)해 인프라 예외가
+#   안쪽으로 새지 않게 막는다 — outbound 어댑터의 정석.
+#═══════════════════════════════════════════════════════
+"""DeviceRepository 포트의 Postgres 구현 어댑터.
+
+목적: 그린고래 매장의 IoT 장비 인벤토리(허브·노드·에어컨)를 Postgres에 영속화/조회한다.
+핵심 책임:
+  - upsert_hub/upsert_node: heartbeat·센서 리포트 수신 시 장비 등록 및 last_seen 갱신.
+  - 에어컨 CRUD 및 노드↔에어컨 매핑, 매장별 조회(포트 계약 이행).
+  - DB의 raw status를 '_display_status'로 lazy 오프라인 판정해 도메인 모델로 조립.
+주요 협력자:
+  - 포트: app.core.ports.device_repository.DeviceRepository (이 클래스가 구현).
+  - 도메인: models.device(Aircon/Hub/Node), models.composite(AirconWithNodes/HubWithNodes).
+  - 인프라: SQLAlchemy Engine(주입), Postgres. 에러는 app.common.error로 변환.
+"""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -47,6 +73,7 @@ class PostgresDeviceRepository(DeviceRepository):
         reference = last_seen_at or created_at
         if reference is None:
             return status
+        # naive datetime은 UTC로 간주 — DB에서 tz 정보 없이 온 값을 aware와 비교 가능하게.
         if reference.tzinfo is None:
             reference = reference.replace(tzinfo=timezone.utc)
         threshold = datetime.now(timezone.utc) - timedelta(seconds=threshold_seconds)
@@ -240,6 +267,7 @@ class PostgresDeviceRepository(DeviceRepository):
             if existing is None:
                 raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
             return existing
+        # 컬럼명은 위 allowlist에서만 왔으므로 f-string 조립이 안전(값은 여전히 바인딩).
         set_clause = ", ".join(f"{col} = :{col}" for col in set_cols) + ", updated_at = now()"
         params = {
             "id": str(aircon_id),
@@ -277,6 +305,8 @@ class PostgresDeviceRepository(DeviceRepository):
         """
         params = {"id": str(aircon_id)}
         with self.engine.begin() as conn:
+            # 삭제 순서가 곧 FK 의존 순서 — 자식(commands)→판단→요청→정책→부모(aircons).
+            # device_commands는 aircon_id 직접 참조 + decision 경유 참조 둘 다 끊어야 한다.
             conn.execute(
                 text(
                     """
@@ -314,6 +344,7 @@ class PostgresDeviceRepository(DeviceRepository):
         return self._aircon(row)
 
     def find_aircons_with_nodes(self, store_id: UUID) -> list[AirconWithNodes]:
+        # N+1 회피: 에어컨 목록 1쿼리 + 소속 노드 전량 1쿼리로 당겨 파이썬에서 조립.
         with self.engine.connect() as conn:
             aircon_rows = conn.execute(
                 text("SELECT * FROM aircons WHERE store_id = :store_id ORDER BY created_at"),
@@ -324,6 +355,7 @@ class PostgresDeviceRepository(DeviceRepository):
                 return []
 
             aircon_ids = [str(row["id"]) for row in aircon_rows]
+            # 노드는 hub 경유로 store에 묶이므로 JOIN hubs로 매장 경계를 이중 확인.
             node_rows = conn.execute(
                 text(
                     """
@@ -349,6 +381,7 @@ class PostgresDeviceRepository(DeviceRepository):
         for ar in aircon_rows:
             aid = str(ar["id"])
             by_type = node_map.get(aid, {})
+            # 에어컨 1대 = 센서노드 0/1 + IR노드 0/1 슬롯 구조로 노출.
             result.append(
                 AirconWithNodes(
                     aircon=self._aircon(ar),
@@ -418,6 +451,7 @@ class PostgresDeviceRepository(DeviceRepository):
                 ),
                 {
                     "id": str(node_id),
+                    # aircon_id=None이면 노드 매핑 해제(NULL) — 미할당 풀로 되돌림.
                     "aircon_id": str(aircon_id) if aircon_id is not None else None,
                 },
             )
@@ -536,6 +570,7 @@ class PostgresDeviceRepository(DeviceRepository):
                 ),
                 {
                     "id": str(hub_id),
+                    # store_id=None이면 허브를 매장에서 떼어내 미등록 풀로 되돌림.
                     "store_id": str(store_id) if store_id is not None else None,
                 },
             )
@@ -548,6 +583,7 @@ class PostgresDeviceRepository(DeviceRepository):
             )
 
     def find_unregistered_hubs(self) -> list[Hub]:
+        # store_id IS NULL = 아직 매장에 배정 안 된 허브(온보딩 대기 풀).
         with self.engine.connect() as conn:
             rows = conn.execute(
                 text(

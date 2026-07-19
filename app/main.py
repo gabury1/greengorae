@@ -1,3 +1,25 @@
+#══════════════════ 헥사고날 레이어 ══════════════════
+# 소속: Common · 크로스커팅 (Composition Root / 부트스트랩)   [폴더: app/main.py]
+# 왜 이 레이어인가: 이 파일은 어떤 비즈니스 규칙도 조율하지 않는다. 하는 일은
+#   (1) DI 컨테이너 조립(build_app_container)으로 객체그래프를 세우고,
+#   (2) 앱 수명주기(lifespan)로 인프라 자원(MQTT publisher/subscriber, Loki listener)을 기동·정리하며,
+#   (3) FastAPI 앱에 미들웨어·에러핸들러·inbound 라우터를 배선하는 것뿐 — 전형적 조립/배선 지점이다.
+# 의존 규칙: 배선 지점(가장 바깥)이므로 모든 안쪽 레이어와 common을 import해도 된다.
+#   단 도메인 규칙·유스케이스 조율은 직접 품지 않고 컨테이너 뒤로 위임해야 한다.
+# 경계 점검: ✅ import는 app.common.*(설정·로깅·에러·컨테이너)와 app.core.adapters.inbound.api_v1_router뿐.
+#   유스케이스/도메인/포트를 직접 손대지 않고 container를 통해서만 인프라(publisher/subscriber)에 접근 →
+#   조립 로직과 도메인 규칙이 섞이지 않았다. 배선 지점이 adapters·fastapi를 참조하는 것은 규칙 위반이 아니라 이 레이어의 정의.
+#═══════════════════════════════════════════════════════
+"""애플리케이션 부트스트랩 / 조립 지점(Composition Root).
+
+목적: FastAPI 앱 인스턴스를 만들고, 프로세스 수명주기 동안 인프라 자원을 기동·정리한다.
+핵심책임:
+  - 모듈 로드시 Settings 로드 + 관측 로깅 셋업(Loki 핸들러 게이팅 포함).
+  - lifespan에서 DI 컨테이너 조립, MQTT publisher 연결(재시도), subscriber 백그라운드 task 기동, 종료시 역순 정리.
+  - 미들웨어(RequestId)·에러핸들러·inbound 라우터 배선.
+주요 협력자: app.common(config·container·logging·error) — 조립/횡단 관심사,
+  app.core.adapters.inbound.api_v1_router — 바깥→안 진입문. 실제 인프라 접근은 전부 container 경유(직접 구체클래스 사용 안 함).
+"""
 import asyncio
 import logging
 from contextlib import asynccontextmanager
@@ -31,6 +53,7 @@ async def lifespan(app: FastAPI):
         app.state.container = container               # 라우터·task가 꺼내쓰게 보관
 
         # MQTT 브로커 연결 — 최대 10회 재시도(2초 간격). 다 실패하면 기동 자체 중단.
+        # WHY 기동 중단: 브로커 없이 뜨면 센서 수신·IR 발행이 조용히 죽은 채 서비스가 정상인 척함 → fail-fast.
         for attempt in range(10):
             try:
                 await container.publisher.connect()
@@ -39,6 +62,7 @@ async def lifespan(app: FastAPI):
                 logger.warning("MQTT connect attempt %d/10 failed: %s", attempt + 1, e)
                 await asyncio.sleep(2)
         else:
+            # for-else: break 없이 10회 소진(전부 실패)했을 때만 실행 → 기동 abort.
             logger.error("MQTT 기동 실패 — 10회 재시도 소진", extra={"_obs": {
                 "event": "mqtt_startup_failed", "log_group": "system",
                 "payload": {
@@ -58,8 +82,9 @@ async def lifespan(app: FastAPI):
 
         def _on_task_done(task: asyncio.Task, *, name: str) -> None:
             # 관측 전용: 취소가 아닌 조기 종료(정상/예외)면 시스템 크리티컬로 기록.
+            # WHY: subscriber가 조용히 죽으면 센서/ACK 수신이 끊긴 채 앱은 살아있음 → 로그로 반드시 드러내야 함.
             if task.cancelled():
-                return
+                return                                # 우리가 건 종료 정리(cancel)는 정상 → 무시
             exc = task.exception()
             if exc is not None:
                 logger.error("백그라운드 task 조기 종료", extra={"_obs": {
@@ -82,7 +107,7 @@ async def lifespan(app: FastAPI):
         try:
             yield                                     # ← 여기서 앱이 실제 요청 처리 (운영 구간)
         finally:
-            # --- 종료 정리 ---
+            # --- 종료 정리 --- (기동 역순: task 먼저 멈추고 그다음 연결 닫기)
             sub_task.cancel()                         # 구독 task 중단 요청
             try:
                 await sub_task                        # 취소 완료 대기
@@ -90,6 +115,7 @@ async def lifespan(app: FastAPI):
                 pass                                  # 정상 취소 — 무시
             await container.publisher.disconnect()    # MQTT 연결 닫기
     finally:
+        # 바깥 try/finally: connect 재시도 실패로 raise돼도 로깅 자원은 항상 회수(멱등 stop).
         logging_handle.stop()                         # Loki 큐 flush 후 listener 정지 + 세션 close(graceful)
 
 

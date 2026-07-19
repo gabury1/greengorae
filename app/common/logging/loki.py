@@ -1,3 +1,26 @@
+#══════════════════ 헥사고날 레이어 ══════════════════
+# 소속: Common · 크로스커팅 (로깅 인프라)   [폴더: logging]
+# 왜 이 레이어인가: 이 파일은 사업 규칙이나 유스케이스를 하나도 담지 않는다.
+#   앱 어디서나 발생하는 로그 레코드를 큐에 실어 백그라운드 스레드에서 Loki(외부 관측 인프라)로
+#   push하는 로깅 파이프라인을 '조립·구현'할 뿐이다. 스트림 라벨 체계·큐 drop 정책·graceful
+#   shutdown 같은 순수 로깅/운영 관심사만 다룬다 → 모든 레이어를 횡단하는 크로스커팅 관심사.
+# 의존 규칙: Common은 어느 레이어에도 속하지 않는 지원 코드. domain/application/adapters의
+#   구체 타입을 import하면 안 되고(역방향 결합 유발), 외부 인프라 라이브러리와 같은 common 유틸만 쓴다.
+# 경계 점검: ✅ import는 stdlib(logging/queue/time/sys) + 외부 인프라(requests, logging_loki) +
+#   같은 common 모듈(app.common.logging.context/formatter)뿐. domain·application·adapters·fastapi를
+#   전혀 참조하지 않는다. 로깅 인프라가 사업 코드를 모르는 올바른 방향이라 위반 없음.
+#═══════════════════════════════════════════════════════
+"""Loki 로그 전송 파이프라인 조립 모듈.
+
+목적: 앱 로그를 논블로킹 큐에 담아 백그라운드 스레드에서 Grafana Loki로 push한다.
+핵심 책임:
+  - 앱 스레드에서 envelope JSON을 미리 렌더(contextvar/exc_info가 살아있는 시점)해 리스너 유실 방지.
+  - 스트림 라벨을 우리 체계(service/level/logger/env/log_group 5종)로 고정.
+  - 큐 포화 시 blocking 대신 drop, shutdown 시 hang 대신 bounded 재시도 — 제어 시스템 가용성 최우선.
+주요 협력자: python-logging-loki(LokiHandler/Emitter), requests(HTTP), 그리고 같은 common의
+  context(get_request_id)·formatter(normalize_log_group/envelope 포맷). 포트/도메인은 쓰지 않는다.
+"""
+
 import logging
 import sys
 import time
@@ -37,6 +60,7 @@ class _TimeoutSession(requests.Session):
     """
 
     def request(self, *args, **kwargs):
+        # setdefault라 호출측이 명시 timeout을 줬으면 존중, 없을 때만 강제 주입.
         kwargs.setdefault("timeout", _LOKI_TIMEOUT)
         return super().request(*args, **kwargs)
 
@@ -106,6 +130,7 @@ class _TempioLokiHandler(LokiHandler):
         try:
             self.emitter.close()  # LokiEmitter.close() → _session.close()
         finally:
+            # emitter.close()가 실패해도 표준 handler 정리는 반드시 수행.
             super().close()
 
 
@@ -129,6 +154,7 @@ class _LokiQueueHandler(QueueHandler):
     def prepare(self, record: logging.LogRecord) -> logging.LogRecord:
         # ★ 앱 스레드에서 실행됨 — contextvar/exc_info가 아직 살아있는 유일한 시점.
         # request_id를 record에 고정(리스너 스레드는 get_request_id()가 None).
+        # 이미 박혀있으면(상위 handler가 세팅) 덮지 않는다.
         if getattr(record, "request_id", None) is None:
             record.request_id = get_request_id()
         # log_group을 _obs 네임스페이스에서 꺼내 record 최상위로 승격 → emitter가 라벨로 씀.
@@ -144,6 +170,7 @@ class _LokiQueueHandler(QueueHandler):
 
     def enqueue(self, record: logging.LogRecord) -> None:
         try:
+            # put_nowait: 큐가 차 있으면 즉시 Full 예외 — 앱 스레드를 절대 블로킹하지 않는다.
             self.queue.put_nowait(record)
         except Full:
             self.dropped += 1
@@ -184,6 +211,7 @@ class _GracefulQueueListener(QueueListener):
                 f"{self._JOIN_TIMEOUT}s; abandoning (leak over hang)",
                 file=sys.stderr,
             )
+        # _thread를 None으로 비워 다음 stop() 호출이 ①에서 즉시 빠지게(멱등 유지).
         self._thread = None
 
     def _insert_sentinel(self) -> None:
@@ -201,6 +229,7 @@ class _GracefulQueueListener(QueueListener):
         try:
             self.queue.get_nowait()
         except Empty:
+            # 그 사이 리스너가 비웠을 수도 — Empty면 그냥 아래 재삽입 시도로 진행.
             pass
         try:
             self.queue.put_nowait(self._sentinel)

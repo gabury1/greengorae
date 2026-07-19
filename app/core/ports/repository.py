@@ -1,3 +1,26 @@
+#══════════════════ 헥사고날 레이어 ══════════════════
+# 소속: Ports · 계약   [폴더: ports]
+# 왜 이 레이어인가: 도메인/애플리케이션이 "영속화가 필요하다"고 선언하는 저장소 인터페이스(ABC)를
+#   정의만 한다 — SQL·Postgres·ORM 같은 구현은 전혀 없다. 센서 리포트·명령 로그·대시보드/모바일
+#   조회·스케줄·재실 상태를 저장/조회하는 계약을 도메인 타입으로 서명한다.
+#   이 추상이 곧 의존성 역전의 축: 도메인은 이 포트만 알고, 실제 DB 어댑터는 이걸 구현한다.
+# 의존 규칙: ports는 순수 계약 — domain 타입만 import, 바깥(adapters/fastapi/sqlalchemy)은 절대 참조 금지.
+# 경계 점검: ✅ import는 abc·typing(표준)과 app.core.ports.models·app.core.domain.models·domain.schedule뿐 —
+#   인프라(psycopg/sqlalchemy)나 어댑터를 전혀 끌어오지 않아 안쪽만 바라본다. 시그니처 반환형도 전부 도메인 모델.
+#═══════════════════════════════════════════════════════
+"""SensorRepository 포트 — tempio-server의 모든 영속화 계약을 한곳에 모은 저장소 인터페이스.
+
+핵심 책임:
+- 센서 리포트/시계열, 명령 로그, ACK 갱신 등 제어 파이프라인의 쓰기·조회 계약
+- 대시보드(웹)·모바일 앱이 요구하는 매장/명령/센서/절감/제어 조회 계약
+- 매장 스케줄·존별 온도·재실(last_occupied) 상태의 read/write 계약
+
+주요 협력자(도메인 타입만 사용):
+- app.core.ports.models.SensorReport (포트 경계 DTO)
+- app.core.domain.models.* (Dashboard*/Mobile*/Comfort/Command/SensorReport 레코드)
+- app.core.domain.models.schedule.StoreSchedule
+구현체(Postgres 등 outbound 어댑터)가 이 ABC를 상속해 실제 SQL을 채운다.
+"""
 from abc import ABC, abstractmethod
 from typing import Any, Optional
 
@@ -54,6 +77,8 @@ class SensorRepository(ABC):
     @abstractmethod
     def update_device_command_ack(self, hub_id: str, cmd_id: int, success: bool) -> None: ...
 
+    # 유일한 non-abstract 메서드: 기본 no-op 구현을 두어 관측용 부가기능을 옵셔널로 만든다.
+    # 계약은 여전히 포트에 있되, 이 기록을 못/안 하는 어댑터도 ABC를 만족할 수 있게 한 것.
     def record_rule_device_command(
         self, cmd_id: int, aircon_id, node_id, hub_id, payload: dict
     ) -> None:
@@ -82,7 +107,7 @@ class SensorRepository(ABC):
         self,
         store_id: str,
         limit: int = 50,
-        cursor: str | None = None,
+        cursor: str | None = None,  # 커서 기반 페이지네이션 — None이면 최신부터
     ) -> Optional[list[DashboardCommandLog]]: ...
 
     @abstractmethod

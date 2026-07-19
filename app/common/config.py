@@ -1,3 +1,24 @@
+#══════════════════ 헥사고날 레이어 ══════════════════
+# 소속: Common · 크로스커팅 (설정)   [폴더: app/common]
+# 왜 이 레이어인가: 앱 전역 설정(BaseSettings)을 단일 지점에서 정의·파싱한다.
+#   MQTT·DB·JWT·OAuth·Loki 등 모든 어댑터/유스케이스가 참조하는 환경변수 배선 값이라
+#   특정 레이어(ports/domain/application/adapters)에 속하지 않고 전 레이어를 횡단한다.
+#   비즈니스 규칙이 아니라 "환경에서 값을 읽어 타입으로 굳히는" 인프라 설정 관심사.
+# 의존 규칙: 크로스커팅은 어느 레이어에도 안기지 않고 모두에게 읽힌다. 단 도메인이
+#   이걸 import하면 도메인 순수성이 깨지므로, 설정은 어댑터·애플리케이션 배선 지점에서만 주입되어야 한다.
+# 경계 점검: ✅ import는 pydantic_settings 하나뿐 — ports/domain/application/adapters 어느 것도
+#   역참조하지 않는다. 순수 설정 값객체+파생 property만 있고 I/O·프레임워크(fastapi/sqlalchemy) 결합 없음.
+#══════════════════════════════════════════════════════
+"""앱 전역 설정 소스(single source of truth).
+
+목적: TEMPIO_* 환경변수 / .env를 pydantic BaseSettings로 읽어 타입 안전한 Settings로 굳힌다.
+핵심책임:
+  - 인프라 접속값(MQTT 브로커, database_url) 및 인증/토큰 정책(JWT·OAuth·Supabase) 보관
+  - 오프라인 판정 임계·ACK TTL 등 "조회 시 표시만" 하는 파생 임계값 정의(DB 불변)
+  - 콤마구분 문자열 → 리스트 파싱, 환경명 기반 부울 판정 등 파생 property 제공
+주요 협력자: 값을 소비하는 모든 어댑터(MQTT/HTTP/DB)와 애플리케이션 배선 코드.
+  이 파일 자체는 아무 레이어도 import하지 않는 잎(leaf) 모듈이다.
+"""
 from pydantic_settings import BaseSettings
 
 
@@ -62,18 +83,22 @@ class Settings(BaseSettings):
 
         빈값·공백만 있으면 [] → 게이트 미적용(전매장 제어).
         """
+        # strip 후 truthy 필터 — "a,,b"·트레일링 콤마·공백토큰이 만드는 빈 id를 제거.
         return [s.strip() for s in self.control_store_allowlist.split(",") if s.strip()]
 
     @property
     def is_production(self) -> bool:
+        # strip+lower 정규화로 "Prod"/" production " 등 환경변수 표기 흔들림을 흡수.
         return self.environment.strip().lower() in {"prod", "production"}
 
     @property
     def allows_dev_dashboard_auth(self) -> bool:
+        # 개발 계열 환경에서만 대시보드 dev 인증 우회 허용 — prod에서는 절대 True가 안 되게 화이트리스트로.
         return self.environment.strip().lower() in {"local", "dev", "development", "test", "testing"}
 
     @property
     def is_dashboard_supabase_auth_configured(self) -> bool:
+        # URL·anon key 둘 다 있어야 Supabase 인증 구성됨으로 판정(부분 설정은 미구성 취급).
         return bool(self.supabase_project_url.strip() and self.supabase_anon_key.strip())
 
     class Config:

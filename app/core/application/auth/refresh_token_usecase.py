@@ -1,3 +1,13 @@
+#══════════════════ 헥사고날 레이어 ══════════════════
+# 소속: Application · Use Case   [폴더: application/auth]
+# 왜 이 레이어인가: refresh 토큰 회전(rotation)이라는 하나의 유스케이스를 조율한다 —
+#   verify→검증(폐기/만료/소유주 확인)→멤버십 컨텍스트 조회→새 access/refresh 클레임 생성→저장소 회전.
+#   토큰 서명·저장 같은 실제 I/O는 전부 포트(TokenIssuer/Verifier, AuthRepository)에 위임하고,
+#   자신은 어느 포트를 어떤 순서로 부를지만 결정한다. 규칙 판정은 도메인 클레임/에러코드에 얹혀 있고 직접 인프라를 만지지 않는다.
+# 의존 규칙: application → (ports · domain)만. adapters·fastapi·sqlalchemy·crypto 저장소 직접 import 금지.
+# 경계 점검: ✅ import가 app.core.ports.*(계약)와 app.common.error(크로스커팅), 표준 hashlib/uuid뿐 —
+#   구체 어댑터·DB·HTTP를 직접 참조하지 않고 repository/token_service는 생성자 주입 포트 타입으로만 다룬다.
+#═══════════════════════════════════════════════════════
 import hashlib
 import logging
 from uuid import uuid4
@@ -27,6 +37,18 @@ def _token_id_hash(token_id) -> str:
 
 
 class RefreshTokenUsecase:
+    """
+    refresh 토큰을 검증·회전하여 새 access/refresh 쌍을 발급하는 유스케이스.
+
+    핵심 책임: 제출된 refresh 토큰의 유효성(위조/폐기/만료/소유주 일치)을 판정하고,
+    통과 시 기존 토큰을 폐기·신규 토큰으로 교체(rotation)한 뒤 새 토큰 쌍을 돌려준다.
+    주요 협력자:
+      - TokenVerifier/TokenIssuer 포트: refresh 검증 및 access/refresh 서명 발급.
+      - AuthRepository 포트: refresh 토큰 조회·회전, 멤버 활성 멤버십 컨텍스트 조회.
+      - current_session 헬퍼: 의존성 검사·시각·TTL·세션 컨텍스트 허용 판정 공유.
+    시간/토큰ID/TTL은 생성자로 주입돼 테스트에서 결정적으로 고정 가능하다.
+    """
+
     def __init__(
         self,
         repository: AuthRepository | None = None,
@@ -50,9 +72,11 @@ class RefreshTokenUsecase:
         now = self.clock()
         claims = self.token_service.verify_refresh_token(request.refresh_token)
         row = self.repository.find_refresh_token(claims.token_id)
+        # 저장소에 없거나 id·소유주가 클레임과 어긋나면 위조/불일치로 간주해 무효.
         if row is None or row.id != claims.token_id or row.member_id != claims.member_id:
             raise AppException(AuthErrorCode.AUTH_TOKEN_INVALID)
         if row.revoked_at is not None:
+            # 이미 폐기된 토큰의 재사용 = 탈취 정황. security 로그로 남기되 token_id는 해시로만.
             logger.warning(
                 "폐기된 refresh 토큰 재사용 감지",
                 extra={"_obs": {
@@ -68,6 +92,7 @@ class RefreshTokenUsecase:
         if row.expires_at <= now:
             raise AppException(AuthErrorCode.AUTH_TOKEN_EXPIRED)
 
+        # 토큰이 유효해도 멤버십이 비활성이면 세션 재발급 불가 — 컨텍스트 허용 판정에 위임.
         context = ensure_session_context_allowed(
             self.repository.find_active_membership_context_by_member_id(claims.member_id)
         )
@@ -83,6 +108,7 @@ class RefreshTokenUsecase:
             member_id=context.member.id,
             expires_at=now + self.refresh_token_ttl,
         )
+        # rotation: 옛 token_id를 새 token_id로 원자적 교체(재사용 탐지가 성립하도록 옛 것 폐기).
         self.repository.rotate_refresh_token(
             claims.token_id,
             refresh_claims.token_id,
