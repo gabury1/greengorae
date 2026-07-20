@@ -18,7 +18,7 @@
 """
 
 from app.common.error import AppException, MobileErrorCode
-from app.core.application.auth.current_session import CurrentSession
+from app.core.domain.models.session import CurrentSession
 from app.core.ports.repository import SensorRepository
 
 

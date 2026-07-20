@@ -1,40 +1,31 @@
 #══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · Use Case (인증 세션 조립의 공용 조각)   [폴더: application/auth]
-# 왜 이 레이어인가: 로그인/토큰재발급 유스케이스가 공유하는 세션 조립 로직을 모아둔다.
-#   AuthMembershipContext(회원·매장·멤버십)를 CurrentSession 값객체와 auth/me 응답 dict 로
-#   변환하는 순수 조립 함수들이며, 자기 인프라(DB/프레임워크)는 몰라도 되는 조정자 역할.
-#   (토큰쌍 발급 조율은 helpers/session_tokens 로 분리 — 이 파일은 조회·조립·정책상수만 담당.)
-# 의존 규칙: application → ports·domain 만 참조. adapters·fastapi·sqlalchemy 직접 import 금지, 도메인/인프라 안쪽으로만 화살표.
-# 경계 점검: ✅ import는 app.common.error(크로스커팅)와 app.core.ports.* (계약)뿐 —
-#   AuthMembershipContext 라는 포트 계약 타입만 받아 순수 변환하고,
-#   구체 어댑터·ORM·프레임워크를 전혀 참조하지 않는다.
+# 소속: Application · 헬퍼 (세션 뷰 조립)   [폴더: application/auth/helpers]
+# 왜 이 레이어인가: 멤버십 컨텍스트(회원·매장·멤버십)를 요청자용 표현으로 조립하는 함수들.
+#   AuthMembershipContext(포트 계약 타입)를 받아 도메인 값객체 CurrentSession 과 auth/me
+#   응답 dict 로 변환한다. 포트 타입을 입력으로 받으므로 도메인엔 못 들어가고(화살표 역행 방지)
+#   application 이 제자리 — "타입은 도메인, 그 타입을 경계입력에서 조립하는 함수는 밖".
+# 의존 규칙: application → ports·domain 만 참조. adapters·fastapi·sqlalchemy 직접 import 금지, 안쪽으로만 화살표.
+# 경계 점검: ✅ import는 domain.models.session(CurrentSession)과 ports.auth_repository
+#   (AuthMembershipContext)뿐 — 구체 어댑터·프레임워크 참조 0.
 #═══════════════════════════════════════════════════════
-"""인증 세션 조립 유스케이스의 공용 헬퍼 모음.
+"""세션 뷰 조립 헬퍼.
 
-목적: 로그인·세션 재발급 등 auth 유스케이스가 공통으로 쓰는 세션 조립 조각을 제공한다.
+목적: 멤버십 컨텍스트로부터 요청자 신원 값객체(CurrentSession)와 auth/me 화면 페이로드를 만든다.
 핵심 책임:
-  - AuthMembershipContext → CurrentSession 값객체로 조립.
-  - AuthMembershipContext → auth/me 응답 dict(회원·매장·멤버십)로 직렬화.
-  - 로그인·재발급 흐름이 공유하는 토큰 TTL 정책 상수를 한곳에 보관.
-주요 협력자: ports.auth_repository(AuthMembershipContext), common.error(AppException/AuthErrorCode).
+  - auth_me_data: AuthMembershipContext → auth/me 응답 dict(회원·매장·멤버십 3블록) 직렬화.
+  - build_current_session: AuthMembershipContext → CurrentSession 값객체 조립(신원 필드 + 페이로드).
+주요 협력자: domain.models.session(CurrentSession), ports.auth_repository(AuthMembershipContext).
 """
 
-from datetime import timedelta
-
-from app.common.error import AppException, AuthErrorCode
 from app.core.domain.models.session import CurrentSession
 from app.core.ports.auth_repository import AuthMembershipContext
-
-
-ACCESS_TOKEN_TTL = timedelta(minutes=15)
-REFRESH_TOKEN_TTL = timedelta(days=60)
-JOIN_STORE_TOKEN_TTL = timedelta(minutes=10)
 
 
 # 멤버십 컨텍스트를 auth/me 응답용 dict(회원·매장·멤버십 3블록)로 직렬화한다.
 # 프론트가 로그인 직후 사용자·매장 정보를 한 번에 받도록 하는 화면용 페이로드이며,
 # null 대신 빈 문자열로 정규화해 프론트가 방어코드 없이 바로 렌더할 수 있게 한다.
 def auth_me_data(context: AuthMembershipContext) -> dict:
+    """멤버십 컨텍스트를 auth/me 응답 dict(회원·매장·멤버십)로 직렬화한다(None→"" 정규화)."""
     # None 을 빈 문자열로 정규화 — 프론트 auth/me 응답이 null 대신 안전한 기본값을 받도록.
     return {
         "member": {
@@ -59,6 +50,7 @@ def auth_me_data(context: AuthMembershipContext) -> dict:
 # 신원 필드(member_id/store_id/store_role)와 화면용 auth_me_data 를 한데 묶어,
 # 이후 유스케이스·라우터가 CurrentSession 하나만 들고 다니면 되게 만든다.
 def build_current_session(context: AuthMembershipContext) -> CurrentSession:
+    """멤버십 컨텍스트에서 신원 필드 + auth/me 페이로드를 묶어 CurrentSession 을 만든다."""
     return CurrentSession(
         member_id=str(context.member.id),
         store_id=str(context.store.id),

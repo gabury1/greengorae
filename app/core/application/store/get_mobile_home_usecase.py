@@ -2,7 +2,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 from app.common.error import AppException, MobileErrorCode
-from app.core.application.auth.current_session import CurrentSession
+from app.core.domain.models.session import CurrentSession
 from app.core.domain.models import (
     DashboardSavingsEstimateInputs,
     MobileHomeSnapshot,

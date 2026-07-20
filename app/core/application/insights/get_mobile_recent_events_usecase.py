@@ -29,7 +29,7 @@ from datetime import datetime
 from typing import Any
 
 from app.common.error import AppException, MobileErrorCode
-from app.core.application.auth.current_session import CurrentSession
+from app.core.domain.models.session import CurrentSession
 from app.core.domain.models import MobileRecentEventSource
 from app.core.ports.repository import SensorRepository
 

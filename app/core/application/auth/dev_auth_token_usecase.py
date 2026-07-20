@@ -24,11 +24,11 @@ Remove this module and its route/container wiring before production deployment.
 
 from app.common.clock import utc_now
 from app.common.error import AppException, AuthErrorCode
-from app.core.application.auth.current_session import (
+from app.core.application.auth.helpers.token_issuing import (
     ACCESS_TOKEN_TTL,
     REFRESH_TOKEN_TTL,
+    issue_session_token_pair,
 )
-from app.core.application.auth.helpers.session_tokens import issue_session_token_pair
 from app.core.domain.services.auth_policy import (
     ensure_session_context_allowed,
 )

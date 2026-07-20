@@ -18,7 +18,7 @@
              (Dev/GetCurrentSession/Logout/RefreshToken/SocialLogin). 모두 동일 application 레이어.
 """
 
-from app.core.application.auth.current_session import CurrentSession
+from app.core.domain.models.session import CurrentSession
 from app.core.application.auth.dev_auth_token_usecase import DevAuthTokenUsecase
 from app.core.application.auth.get_current_session_usecase import GetCurrentSessionUsecase
 from app.core.application.auth.logout_usecase import LogoutUsecase

@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from app.common.clock import utc_now
 from app.common.error import AppException, AuthErrorCode
-from app.core.application.auth.current_session import (
+from app.core.application.auth.helpers.token_issuing import (
     ACCESS_TOKEN_TTL,
     REFRESH_TOKEN_TTL,
 )
