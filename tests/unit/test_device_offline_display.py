@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
-from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
+from app.core.adapters.outbound.postgres_device_repository import PostgresDeviceRepository
 
 
 class FakeResult:

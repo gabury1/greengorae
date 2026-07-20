@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.adapters.outbound.persistence.postgres_dashboard_user_repository import (
+from app.core.adapters.outbound.postgres_dashboard_user_repository import (
     PostgresDashboardUserRepository,
 )
 from app.core.ports.dashboard_user_repository import DashboardInitialMembership

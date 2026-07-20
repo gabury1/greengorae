@@ -32,10 +32,10 @@ from sqlalchemy import create_engine, text
 
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.dashboard_router import dashboard_router
-from app.core.adapters.outbound.persistence.postgres_control_override_repository import (
+from app.core.adapters.outbound.postgres_control_override_repository import (
     PostgresControlOverrideRepository,
 )
-from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.postgres_repo import PostgresRepository
 from app.core.application.control.get_control_status_usecase import GetControlStatusUsecase
 from app.core.application.store.get_store_schedule_usecase import GetStoreScheduleUsecase
 from app.core.application.control.manage_override_usecase import ManageOverrideUsecase

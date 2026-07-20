@@ -7,7 +7,7 @@ import pytest
 
 from app.common.config import Settings
 from app.common.error import AppException, DashboardErrorCode
-from app.core.adapters.outbound.auth.supabase_dashboard_token_verifier import (
+from app.core.adapters.outbound.supabase_dashboard_token_verifier import (
     SupabaseDashboardTokenVerifier,
 )
 

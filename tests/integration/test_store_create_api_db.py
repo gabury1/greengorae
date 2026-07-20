@@ -15,9 +15,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
 from app.common.error.error_handler import register_error_handlers
-from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
+from app.core.adapters.outbound.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.inbound.dashboard_router import dashboard_router
-from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.postgres_repo import PostgresRepository
 from app.core.application.member.create_store_invitation_usecase import (
     CreateStoreInvitationUsecase,
 )

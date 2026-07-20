@@ -12,8 +12,8 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy import create_engine, text
 
-from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
-from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.postgres_device_repository import PostgresDeviceRepository
+from app.core.adapters.outbound.postgres_repo import PostgresRepository
 from app.core.domain.services.device_registration_service import DeviceRegistrationService
 from app.core.domain.services.report_service import ReportService
 from app.core.ports.models import SensorReport

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.postgres_repo import PostgresRepository
 
 
 class FakeConnection:
@@ -34,10 +34,10 @@ def test_create_store_creates_default_store_level_control_policy(monkeypatch):
     ids = iter([store_id, policy_id])
 
     monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_repo.create_engine",
+        "app.core.adapters.outbound.postgres_repo.create_engine",
         lambda *args, **kwargs: engine,
     )
-    monkeypatch.setattr("app.core.adapters.outbound.persistence.postgres_repo.uuid7", lambda: next(ids))
+    monkeypatch.setattr("app.core.adapters.outbound.postgres_repo.uuid7", lambda: next(ids))
 
     result = PostgresRepository("postgresql://tempio").create_store(
         name="카페 서늘",

@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.common.error import AppException, AuthErrorCode
-from app.core.adapters.outbound.auth.jwt_auth_token_service import JwtAuthTokenService
+from app.core.adapters.outbound.jwt_auth_token_service import JwtAuthTokenService
 from app.core.ports.auth_token import (
     AccessTokenClaims,
     JoinStoreTokenClaims,

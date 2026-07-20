@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 #══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/auth]
+# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound]
 # 왜 이 레이어인가: DashboardTokenVerifier 포트를 Supabase라는 구체 인프라로 '구현'한다.
 #   JWT 라이브러리(pyjwt)로 클레임을 풀고 Supabase Auth REST(/auth/v1/user)를 HTTP 호출해
 #   토큰을 검증 → 안(도메인)이 필요로 하는 DashboardTokenClaims 값객체로 번역해 돌려준다.

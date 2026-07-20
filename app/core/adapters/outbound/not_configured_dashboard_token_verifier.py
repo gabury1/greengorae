@@ -1,5 +1,5 @@
 #══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/auth]
+# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound]
 # 왜 이 레이어인가: DashboardTokenVerifier 포트를 실제로 '구현'하는 어댑터다.
 #   다만 아직 정식 OAuth 검증 인프라가 없어, 토큰 검증 요청이 오면 항상
 #   실패(NOT_CONFIGURED)를 던지는 널-오브젝트/자리표시 구현이다. 포트를 채워

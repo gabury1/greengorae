@@ -7,7 +7,7 @@ DASHBOARD_AUTH_NOT_CONFIGURED를 올바르게 던지는지 확인한다.
 import pytest
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.adapters.outbound.auth.not_configured_dashboard_token_verifier import (
+from app.core.adapters.outbound.not_configured_dashboard_token_verifier import (
     NotConfiguredDashboardTokenVerifier,
 )
 

@@ -1,5 +1,5 @@
 #══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/auth]
+# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound]
 # 왜 이 레이어인가: auth_token 포트가 정의한 토큰 발급/검증 계약을,
 #   실제 인프라(HMAC-SHA256 + base64url JWT 직접 구현)로 '구현'하는 driven 어댑터다.
 #   비즈니스 규칙이 아니라 "밖으로 나가는 기술 구현"(암호 서명·인코딩)이 본체이므로 outbound.

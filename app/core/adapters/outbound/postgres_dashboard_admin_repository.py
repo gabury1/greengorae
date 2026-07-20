@@ -1,5 +1,5 @@
 #══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/persistence]
+# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound]
 # 왜 이 레이어인가: DashboardAdmin 조회/바인딩 포트를 실제 Postgres로 '구현'한다.
 #   원시 SQL을 SQLAlchemy Engine으로 발행하고 그 row를 도메인 값객체
 #   (DashboardAdminSession)로 매핑해 돌려준다 — 안(애플리케이션)→바깥(DB)으로

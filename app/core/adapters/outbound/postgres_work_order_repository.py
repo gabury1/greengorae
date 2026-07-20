@@ -1,5 +1,5 @@
 #══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/persistence]
+# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound]
 # 왜 이 레이어인가: 작업서 저장소 포트를 Postgres raw SQL로 '구현'한다. 도메인 개념
 #   (WorkOrderDetail 등)을 INSERT/SELECT/UPDATE로 영속화하고, 트랜잭션·행잠금(FOR UPDATE)
 #   ·롤백 같은 인프라 관심사를 여기서 진다. 즉 안(application/domain)→바깥(DB)으로 나가는 문.

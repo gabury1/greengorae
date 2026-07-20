@@ -15,7 +15,7 @@ from app.core.ports.auth_repository import (
     AuthMembershipContext,
     AuthRefreshToken,
 )
-from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
+from app.core.adapters.outbound.postgres_auth_repository import PostgresAuthRepository
 
 
 MEMBER_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a67")
@@ -115,7 +115,7 @@ def test_find_or_create_member_by_oauth_upserts_by_oauth_identity(monkeypatch):
         ]
     )
     monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_auth_repository.create_engine",
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
         lambda *args, **kwargs: engine,
     )
     repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="secret")
@@ -169,7 +169,7 @@ def test_find_or_create_member_by_oauth_without_email_does_not_take_email_lock(m
         ]
     )
     monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_auth_repository.create_engine",
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
         lambda *args, **kwargs: engine,
     )
     repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="secret")
@@ -221,7 +221,7 @@ def test_find_or_create_member_by_oauth_can_claim_verified_pending_email(monkeyp
         ]
     )
     monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_auth_repository.create_engine",
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
         lambda *args, **kwargs: engine,
     )
     repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="secret")
@@ -254,7 +254,7 @@ def test_find_or_create_member_by_oauth_can_claim_verified_pending_email(monkeyp
 def test_find_active_membership_context_returns_store_status_for_usecase(monkeypatch):
     engine = FakeEngine([membership_context_row(store_status="ONBOARDING")])
     monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_auth_repository.create_engine",
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
         lambda *args, **kwargs: engine,
     )
     repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="secret")
@@ -282,7 +282,7 @@ def test_find_active_membership_context_returns_store_status_for_usecase(monkeyp
 def test_find_active_membership_context_by_member_and_store_id_filters_store(monkeypatch):
     engine = FakeEngine([membership_context_row(store_status="ACTIVE")])
     monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_auth_repository.create_engine",
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
         lambda *args, **kwargs: engine,
     )
     repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="secret")
@@ -306,7 +306,7 @@ def test_find_active_membership_context_by_member_and_store_id_filters_store(mon
 def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context(monkeypatch):
     engine = FakeEngine([membership_context_row()])
     monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_auth_repository.create_engine",
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
         lambda *args, **kwargs: engine,
     )
     repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="secret")
@@ -351,7 +351,7 @@ def test_use_invitation_to_create_membership_hashes_normalized_code_and_uses_tra
         ]
     )
     monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_auth_repository.create_engine",
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
         lambda *args, **kwargs: engine,
     )
     repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="invite-secret")
@@ -391,7 +391,7 @@ def test_use_owner_invitation_keeps_existing_owner_when_creating_membership(monk
         ]
     )
     monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_auth_repository.create_engine",
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
         lambda *args, **kwargs: engine,
     )
     repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="invite-secret")
@@ -419,7 +419,7 @@ def test_use_invitation_to_create_membership_rejects_member_with_existing_active
         ]
     )
     monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_auth_repository.create_engine",
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
         lambda *args, **kwargs: engine,
     )
     repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="invite-secret")
@@ -464,7 +464,7 @@ def test_use_invitation_maps_membership_unique_race_to_member_already_has_store(
         ],
     )
     monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_auth_repository.create_engine",
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
         lambda *args, **kwargs: engine,
     )
     repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="secret")
@@ -507,7 +507,7 @@ def test_use_invitation_reraises_unexpected_membership_insert_integrity_error(mo
         ],
     )
     monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_auth_repository.create_engine",
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
         lambda *args, **kwargs: engine,
     )
     repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="secret")
@@ -523,7 +523,7 @@ def test_use_invitation_reraises_unexpected_membership_insert_integrity_error(mo
 
 def test_constructor_rejects_empty_invite_hash_secret(monkeypatch):
     monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_auth_repository.create_engine",
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
         lambda *args, **kwargs: FakeEngine(),
     )
 
@@ -538,7 +538,7 @@ def test_constructor_rejects_empty_invite_hash_secret(monkeypatch):
 def test_use_invitation_to_create_membership_rejects_invalid_invite_without_context(monkeypatch):
     engine = FakeEngine([None])
     monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_auth_repository.create_engine",
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
         lambda *args, **kwargs: engine,
     )
     repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="invite-secret")
@@ -614,7 +614,7 @@ def test_use_invitation_to_create_membership_maps_invite_state_errors(monkeypatc
     for state_row, expected_error in cases:
         engine = FakeEngine([None, state_row])
         monkeypatch.setattr(
-            "app.core.adapters.outbound.persistence.postgres_auth_repository.create_engine",
+            "app.core.adapters.outbound.postgres_auth_repository.create_engine",
             lambda *args, **kwargs: engine,
         )
         repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="invite-secret")
@@ -638,7 +638,7 @@ def test_refresh_token_lifecycle_creates_finds_rotates_and_revokes(monkeypatch):
         ]
     )
     monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_auth_repository.create_engine",
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
         lambda *args, **kwargs: engine,
     )
     repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="secret")
@@ -674,7 +674,7 @@ def test_rotate_refresh_token_fails_when_current_token_was_not_revoked(monkeypat
     expires_at = datetime.now(timezone.utc) + timedelta(days=60)
     engine = FakeEngine(rowcounts=[0])
     monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_auth_repository.create_engine",
+        "app.core.adapters.outbound.postgres_auth_repository.create_engine",
         lambda *args, **kwargs: engine,
     )
     repo = PostgresAuthRepository("postgresql://tempio", invite_code_hash_secret="secret")

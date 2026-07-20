@@ -25,7 +25,7 @@ from app.common.dependencies import (
     get_revoke_store_invitation_usecase,
 )
 from app.core.adapters.inbound.dashboard_router import dashboard_router
-from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
+from app.core.adapters.outbound.postgres_auth_repository import PostgresAuthRepository
 from app.core.application.member.create_store_invitation_usecase import (
     CreateStoreInvitationUsecase,
 )
