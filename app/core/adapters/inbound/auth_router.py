@@ -67,7 +67,15 @@ def social_login(
     request: SocialLoginRequest,
     usecase: SocialLoginUsecase = Depends(get_social_login_usecase),
 ):
-    return success(usecase.execute(request))
+    return success(
+        usecase.execute(
+            provider=request.provider,
+            credential_type=request.credential_type,
+            credential=request.credential,
+            raw_nonce=request.raw_nonce,
+            provider_client_id=request.provider_client_id,
+        )
+    )
 
 
 @auth_router.post(
@@ -82,7 +90,13 @@ def dev_auth_token(
     usecase: DevAuthTokenUsecase = Depends(get_dev_auth_token_usecase),
 ):
     """DEVELOPMENT TEST ONLY. Remove this endpoint before production deployment."""
-    return success(usecase.execute(request))
+    # req: HTTP DTO 를 원시값으로 풀어 넘긴다(usecase 는 HTTP 를 모른다).
+    return success(
+        usecase.execute(
+            member_id=request.member_id,
+            store_id=request.store_id,
+        )
+    )
 
 
 @auth_router.post("/join-store", response_model=JoinStoreEnvelope)
@@ -90,7 +104,12 @@ def join_store(
     request: JoinStoreRequest,
     usecase: JoinStoreUsecase = Depends(get_join_store_usecase),
 ):
-    return success(usecase.execute(request))
+    return success(
+        usecase.execute(
+            join_store_token=request.join_store_token,
+            invite_code=request.invite_code,
+        )
+    )
 
 
 @auth_router.post("/refresh", response_model=RefreshTokenEnvelope)
@@ -98,7 +117,7 @@ def refresh_token(
     request: RefreshTokenRequest,
     usecase: RefreshTokenUsecase = Depends(get_refresh_token_usecase),
 ):
-    return success(usecase.execute(request))
+    return success(usecase.execute(refresh_token=request.refresh_token))
 
 
 @auth_router.post("/logout", response_model=LogoutEnvelope)
@@ -106,7 +125,7 @@ def logout(
     request: LogoutRequest,
     usecase: LogoutUsecase = Depends(get_logout_usecase),
 ):
-    return success(usecase.execute(request))
+    return success(usecase.execute(refresh_token=request.refresh_token))
 
 
 @auth_router.get("/me", response_model=AuthMeEnvelope)

@@ -66,11 +66,12 @@ class RefreshTokenUsecase:
         self.access_token_ttl = access_token_ttl
         self.refresh_token_ttl = refresh_token_ttl
 
-    def execute(self, request):
+    # req 는 원시값으로 받는다(HTTP DTO 를 모른다) — 라우터가 request.refresh_token 을 풀어 넘긴다.
+    def execute(self, refresh_token):
         require_dependencies(self.repository, self.token_service)
 
         now = self.clock()
-        claims = self.token_service.verify_refresh_token(request.refresh_token)
+        claims = self.token_service.verify_refresh_token(refresh_token)
         row = self.repository.find_refresh_token(claims.token_id)
         # 저장소에 없거나 id·소유주가 클레임과 어긋나면 위조/불일치로 간주해 무효.
         if row is None or row.id != claims.token_id or row.member_id != claims.member_id:

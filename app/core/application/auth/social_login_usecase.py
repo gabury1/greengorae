@@ -68,20 +68,20 @@ class SocialLoginUsecase:
         self.refresh_token_ttl = refresh_token_ttl
         self.join_store_token_ttl = join_store_token_ttl
 
-    def execute(self, request):
+    # req 는 원시값으로 받는다(HTTP DTO 를 모른다) — 라우터가 request 필드를 풀어 넘긴다.
+    # raw_nonce/provider_client_id 는 provider별 선택값이라 기본 None(없어도 안전 통과).
+    def execute(self, provider, credential_type, credential, raw_nonce=None, provider_client_id=None):
         # 포트들이 실제 주입됐는지 먼저 확인 — 기본값 None 생성자를 허용하므로
         # 조율 시작 전에 필수 협력자 부재를 명시적으로 걸러낸다.
         require_dependencies(self.repository, self.social_verifier, self.token_issuer)
 
-        # getattr(..., None): request는 provider별로 선택 필드(raw_nonce, provider_client_id)가
-        # 있을 수도 없을 수도 있어 존재하지 않아도 안전하게 통과시킨다.
         account = self.social_verifier.verify(
             SocialCredential(
-                provider=request.provider,
-                credential_type=request.credential_type,
-                credential=request.credential,
-                raw_nonce=getattr(request, "raw_nonce", None),
-                provider_client_id=getattr(request, "provider_client_id", None),
+                provider=provider,
+                credential_type=credential_type,
+                credential=credential,
+                raw_nonce=raw_nonce,
+                provider_client_id=provider_client_id,
             )
         )
         member = self.repository.find_or_create_member_by_oauth(

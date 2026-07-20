@@ -57,7 +57,9 @@ class DevAuthTokenUsecase:
         self.access_token_ttl = access_token_ttl
         self.refresh_token_ttl = refresh_token_ttl
 
-    def execute(self, request):
+    # req 는 원시값으로 받는다(HTTP DTO 를 모른다) — 라우터가 request.member_id/store_id 를
+    # 풀어서 넘긴다. 덕분에 이 usecase 는 HTTP 외 채널(테스트/CLI)에서도 그대로 호출 가능.
+    def execute(self, member_id=None, store_id=None):
         # 운영 안전장치: 명시적으로 켜지 않으면 개발 토큰 발급 경로를 차단.
         if not self.enabled:
             raise AppException(AuthErrorCode.AUTH_DEV_TOKEN_DISABLED)
@@ -67,14 +69,14 @@ class DevAuthTokenUsecase:
         #  - 둘 다 없으면: 개발용 기본 멤버십을 만들어/찾아 사용(편의 경로).
         #  - 하나만 있으면: 반쪽짜리 지정은 모호하므로 토큰 무효로 거절.
         #  - 둘 다 있으면: 지정한 member/store의 활성 멤버십을 조회.
-        if request.member_id is None and request.store_id is None:
+        if member_id is None and store_id is None:
             context = self.repository.ensure_dev_membership_context()
-        elif request.member_id is None or request.store_id is None:
+        elif member_id is None or store_id is None:
             raise AppException(AuthErrorCode.AUTH_TOKEN_INVALID)
         else:
             context = self.repository.find_active_membership_context_by_member_id_and_store_id(
-                request.member_id,
-                request.store_id,
+                member_id,
+                store_id,
             )
         context = ensure_session_context_allowed(context)
         access_token, refresh_token = issue_session_token_pair(

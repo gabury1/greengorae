@@ -49,12 +49,13 @@ class LogoutUsecase:
         self.token_verifier = token_verifier
         self.clock = clock
 
-    def execute(self, request):
+    # req 는 원시값으로 받는다(HTTP DTO 를 모른다) — 라우터가 request.refresh_token 을 풀어 넘긴다.
+    def execute(self, refresh_token):
         # 주입 누락 방어: 포트가 None인 채 호출되면 여기서 즉시 실패시킨다.
         require_dependencies(self.repository, self.token_verifier)
 
         now = self.clock()
-        claims = self.token_verifier.verify_refresh_token(request.refresh_token)
+        claims = self.token_verifier.verify_refresh_token(refresh_token)
         row = self.repository.find_refresh_token(claims.token_id)
         # 삼중 대조: 행 존재 + id 일치 + 소유자(member_id) 일치. 하나라도 어긋나면
         # 토큰 위조·바꿔치기로 보고 INVALID(정보 노출 최소화 위해 사유 구분 안 함).

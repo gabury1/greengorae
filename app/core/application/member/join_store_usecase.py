@@ -56,16 +56,17 @@ class JoinStoreUsecase:
         self.access_token_ttl = access_token_ttl
         self.refresh_token_ttl = refresh_token_ttl
 
-    def execute(self, request):
+    # req 는 원시값으로 받는다(HTTP DTO 를 모른다) — 라우터가 join_store_token/invite_code 를 풀어 넘긴다.
+    def execute(self, join_store_token, invite_code):
         # 포트가 None으로 주입될 수 있는 시그니처(기본값 None)라, 실행 시점에 존재를 강제한다.
         require_dependencies(self.repository, self.token_service)
 
         # 1) 조인 토큰을 신뢰 가능한 member_id로 환원(위조/만료 검증은 토큰 서비스 책임).
-        claims = self.token_service.verify_join_store_token(request.join_store_token)
+        claims = self.token_service.verify_join_store_token(join_store_token)
         # 2) 초대코드 소진과 멤버십 생성은 한 번의 포트 호출로 위임 — 원자성은 어댑터 몫.
         context = self.repository.use_invitation_to_create_membership(
             claims.member_id,
-            request.invite_code,
+            invite_code,
         )
         # 3) 생성된 세션 컨텍스트가 로그인 허용 상태인지 정책 판정.
         context = ensure_session_context_allowed(context)
