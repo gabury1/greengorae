@@ -156,8 +156,8 @@ class FakeAuthRepository:
         self.revoke_calls = []
         self.ensure_dev_context_calls = 0
 
-    def find_or_create_member_by_oauth(self, oauth_provider, oauth_subject, email, name, email_verified=False):
-        self.find_or_create_calls.append((oauth_provider, oauth_subject, email, name, email_verified))
+    def find_or_create_member_by_oauth(self, oauth_provider, oauth_subject, email_normalized, name, resolved_name, can_claim):
+        self.find_or_create_calls.append((oauth_provider, oauth_subject, email_normalized, name, resolved_name, can_claim))
         return self.member_record
 
     def find_active_membership_context_by_member_id(self, member_id):
@@ -216,7 +216,7 @@ def test_social_login_with_active_membership_issues_session_tokens_and_persists_
 
     assert verifier.calls == [SocialCredential("kakao", "access_token", "provider-token", None, None)]
     assert repo.find_or_create_calls == [
-        ("kakao", "oauth-subject-1", "member@example.com", "Tempio Member", False)
+        ("kakao", "oauth-subject-1", "member@example.com", "Tempio Member", "Tempio Member", False)
     ]
     assert repo.context_calls == [MEMBER_ID]
     assert result == {
@@ -272,7 +272,7 @@ def test_social_login_passes_verified_email_signal_to_repository_for_pending_cla
     usecase.execute(request(provider="google", credential_type="id_token", credential="provider-token"))
 
     assert repo.find_or_create_calls == [
-        ("google", "oauth-subject-1", "member@example.com", "Tempio Member", True)
+        ("google", "oauth-subject-1", "member@example.com", "Tempio Member", "Tempio Member", True)
     ]
 
 

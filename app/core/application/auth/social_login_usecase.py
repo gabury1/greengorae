@@ -35,8 +35,11 @@ from app.core.application.auth.current_session import (
     issue_session_token_pair,
 )
 from app.core.domain.services.auth_policy import (
+    can_claim_pending,
     ensure_member_allowed,
     ensure_session_context_allowed,
+    normalize_email,
+    resolve_member_name,
 )
 from app.core.ports.auth_repository import AuthRepository
 from app.core.ports.auth_token import JoinStoreTokenClaims, TokenIssuer
@@ -81,12 +84,18 @@ class SocialLoginUsecase:
                 provider_client_id=provider_client_id,
             )
         )
+        # 회원 확정의 도메인 규칙(정규화·claim 판정·기본 이름)은 여기(application)에서 적용하고,
+        # 저장소에는 그 결과값만 넘긴다 — 저장소가 도메인 policy 를 몰라도 되게 한다.
+        email_normalized = normalize_email(account.email)
         member = self.repository.find_or_create_member_by_oauth(
-            account.provider,
-            account.oauth_subject,
-            account.email,
-            account.display_name,
-            account.email_verified,
+            oauth_provider=account.provider,
+            oauth_subject=account.oauth_subject,
+            email_normalized=email_normalized,
+            name=account.display_name,
+            resolved_name=resolve_member_name(account.display_name),
+            can_claim=can_claim_pending(
+                email_verified=account.email_verified, email_normalized=email_normalized
+            ),
         )
         ensure_member_allowed(member)
 

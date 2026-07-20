@@ -28,9 +28,10 @@ class AuthRepository(Protocol):
         self,
         oauth_provider: OAuthProvider,
         oauth_subject: str,
-        email: str | None,
+        email_normalized: str | None,
         name: str | None,
-        email_verified: bool = False,
+        resolved_name: str,
+        can_claim: bool,
     ) -> AuthMember: ...
 
     def find_active_membership_context_by_member_id(

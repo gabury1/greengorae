@@ -243,8 +243,10 @@ class TestFindOrCreateMemberByOauth:
         member = repo.find_or_create_member_by_oauth(
             oauth_provider="kakao",
             oauth_subject="oauth-subject-1",
-            email="member@example.com",
+            email_normalized="member@example.com",
             name="Tempio Member",
+            resolved_name="Tempio Member",
+            can_claim=False,
         )
 
         assert member == AuthMember(
@@ -289,8 +291,10 @@ class TestFindOrCreateMemberByOauth:
         member = repo.find_or_create_member_by_oauth(
             oauth_provider="apple",
             oauth_subject="apple-subject-no-email",
-            email=None,
+            email_normalized=None,
             name=None,
+            resolved_name="사용자",
+            can_claim=False,
         )
 
         assert member.id == MEMBER_ID
@@ -324,13 +328,14 @@ class TestFindOrCreateMemberByOauth:
         member = repo.find_or_create_member_by_oauth(
             oauth_provider="google",
             oauth_subject="google-subject-1",
-            email=" Member@Example.COM ",
+            email_normalized="member@example.com",
             name="Google Member",
-            email_verified=True,
+            resolved_name="Google Member",
+            can_claim=True,
         )
 
         assert member.id == MEMBER_ID
-        # (1) CTE에 정규화 이메일·pending 서브젝트·claim 허용 플래그가 실려 나간다.
+        # (1) CTE에 (usecase가 넘긴) 정규화 이메일·pending 서브젝트·claim 허용 플래그가 실려 나간다.
         params = _pg_params(session.statements[1])
         assert params["email_normalized"] == "member@example.com"
         assert params["pending_subject"] == "pending:member@example.com"

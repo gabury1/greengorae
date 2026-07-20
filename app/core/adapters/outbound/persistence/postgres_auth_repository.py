@@ -43,11 +43,6 @@ from app.core.adapters.outbound.persistence.orm.store import (
     SensorReading as _SensorReadingEntity,
     Store as _StoreEntity,
 )
-from app.core.domain.services.auth_policy import (
-    can_claim_pending,
-    normalize_email,
-    resolve_member_name,
-)
 from app.core.ports.auth_repository import (
     AuthMember,
     AuthMembership,
@@ -188,14 +183,13 @@ class PostgresAuthRepository:
         self,
         oauth_provider: str,
         oauth_subject: str,
-        email: str | None,
+        email_normalized: str | None,
         name: str | None,
-        email_verified: bool = False,
+        resolved_name: str,
+        can_claim: bool,
     ) -> AuthMember:
-        # 도메인 규칙(정규화·claim 판정·기본 이름)은 auth_policy 가 소유 — 저장소는 결과만 받아 SQL에 싣는다.
-        email_normalized = normalize_email(email)
-        can_claim = can_claim_pending(email_verified=email_verified, email_normalized=email_normalized)
-        insert_name = resolve_member_name(name)
+        # 도메인 규칙(정규화·claim 판정·기본 이름)은 usecase 가 적용해 넘긴다 —
+        # 저장소는 결과값(email_normalized·resolved_name·can_claim)만 받아 SQL에 싣는다.
         # 아래 둘은 저장소(인프라) 관심사 — uuid 채번 전략, pending 계정 식별 DB 규약.
         new_id = uuid7()
         pending_subject = f"pending:{email_normalized}" if email_normalized else None
@@ -266,7 +260,7 @@ class PostgresAuthRepository:
             literal(oauth_provider),
             literal(oauth_subject),
             bindparam("insert_email", email_normalized),
-            bindparam("insert_name", insert_name),
+            bindparam("insert_name", resolved_name),
         ).where(~exists(select(literal(1)).select_from(claimed)))
         upsert_stmt = pg_insert(members_t).from_select(
             ["id", "oauth_provider", "oauth_subject", "email", "name"],

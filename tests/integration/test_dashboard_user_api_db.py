@@ -25,6 +25,11 @@ from app.core.adapters.outbound.persistence.postgres_dashboard_user_repository i
     PostgresDashboardUserRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
+from app.core.domain.services.auth_policy import (
+    can_claim_pending,
+    normalize_email,
+    resolve_member_name,
+)
 from app.core.application.member.dashboard_user_usecases import (
     ArchiveDashboardMembershipUsecase,
     CreateDashboardMembershipUsecase,
@@ -443,12 +448,14 @@ def test_dashboard_created_pending_member_is_claimed_by_verified_mobile_oauth(db
     _auth_engine = create_engine(DB_URL)
     auth_repo = PostgresAuthRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
     try:
+        email_normalized = normalize_email(email)
         claimed = auth_repo.find_or_create_member_by_oauth(
             "kakao",
             "kakao-real-subject-tg194",
-            email,
+            email_normalized,
             "Kakao Name",
-            email_verified=True,
+            resolve_member_name("Kakao Name"),
+            can_claim_pending(email_verified=True, email_normalized=email_normalized),
         )
         context = auth_repo.find_active_membership_context_by_member_id(claimed.id)
     finally:
@@ -495,12 +502,14 @@ def test_pending_member_email_edit_rewrites_pending_subject_for_mobile_claim(db_
     _auth_engine = create_engine(DB_URL)
     auth_repo = PostgresAuthRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
     try:
+        email_normalized = normalize_email(new_email)
         claimed = auth_repo.find_or_create_member_by_oauth(
             "kakao",
             "kakao-renamed-pending-subject-tg194",
-            new_email,
+            email_normalized,
             "Renamed Kakao",
-            email_verified=True,
+            resolve_member_name("Renamed Kakao"),
+            can_claim_pending(email_verified=True, email_normalized=email_normalized),
         )
         context = auth_repo.find_active_membership_context_by_member_id(claimed.id)
     finally:
@@ -536,12 +545,14 @@ def test_unverified_oauth_does_not_claim_pending_member(db_client):
     _auth_engine = create_engine(DB_URL)
     auth_repo = PostgresAuthRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
     try:
+        email_normalized = normalize_email(email)
         member = auth_repo.find_or_create_member_by_oauth(
             "google",
             "google-unverified-subject-tg194",
-            email,
+            email_normalized,
             "Unverified Google",
-            email_verified=False,
+            resolve_member_name("Unverified Google"),
+            can_claim_pending(email_verified=False, email_normalized=email_normalized),
         )
     finally:
         _auth_engine.dispose()
@@ -573,12 +584,14 @@ def test_mobile_oauth_does_not_claim_platform_admin_pending_member(db_client):
     _auth_engine = create_engine(DB_URL)
     auth_repo = PostgresAuthRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
     try:
+        email_normalized = normalize_email(email)
         member = auth_repo.find_or_create_member_by_oauth(
             "kakao",
             "kakao-platform-admin-should-not-claim-tg194",
-            email,
+            email_normalized,
             "Mobile Kakao",
-            email_verified=True,
+            resolve_member_name("Mobile Kakao"),
+            can_claim_pending(email_verified=True, email_normalized=email_normalized),
         )
     finally:
         _auth_engine.dispose()

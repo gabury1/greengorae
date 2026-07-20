@@ -196,13 +196,14 @@ class FakeAuthRepository:
         self,
         oauth_provider: str,
         oauth_subject: str,
-        email: str | None,
+        email_normalized: str | None,
         name: str | None,
-        email_verified: bool = False,
+        resolved_name: str,
+        can_claim: bool,
     ) -> AuthMember:
         return AuthMember(
             id=UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a67"),
-            email=email,
+            email=email_normalized,
             name=name,
             oauth_provider="kakao",
             status="active",
