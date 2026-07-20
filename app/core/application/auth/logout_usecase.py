@@ -24,7 +24,7 @@ import hashlib
 import logging
 
 from app.common.error import AppException, AuthErrorCode
-from app.core.application.auth.current_session import utc_now
+from app.common.clock import utc_now
 from app.core.ports.auth_repository import AuthRepository
 from app.core.ports.auth_token import TokenVerifier
 

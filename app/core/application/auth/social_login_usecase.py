@@ -27,6 +27,7 @@
 
 import logging
 
+from app.common.clock import utc_now
 from app.core.application.auth.current_session import (
     ACCESS_TOKEN_TTL,
     JOIN_STORE_TOKEN_TTL,
@@ -34,7 +35,6 @@ from app.core.application.auth.current_session import (
     ensure_member_allowed,
     ensure_session_context_allowed,
     issue_session_token_pair,
-    utc_now,
 )
 from app.core.ports.auth_repository import AuthRepository
 from app.core.ports.auth_token import JoinStoreTokenClaims, TokenIssuer

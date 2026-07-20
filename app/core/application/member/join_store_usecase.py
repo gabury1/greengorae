@@ -22,12 +22,12 @@
 """
 import logging
 
+from app.common.clock import utc_now
 from app.core.application.auth.current_session import (
     ACCESS_TOKEN_TTL,
     REFRESH_TOKEN_TTL,
     ensure_session_context_allowed,
     issue_session_token_pair,
-    utc_now,
 )
 from app.core.ports.auth_repository import AuthRepository
 from app.core.ports.auth_token import TokenIssuer, TokenVerifier

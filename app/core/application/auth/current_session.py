@@ -21,7 +21,7 @@
 """
 
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
 from app.common.error import AppException, AuthErrorCode
@@ -53,13 +53,6 @@ class CurrentSession(dict):
         self.member_id = member_id
         self.store_id = store_id
         self.store_role = store_role
-
-
-# 현재 UTC 시각을 반환하는 얇은 래퍼.
-# 유스케이스가 datetime.now 를 직접 부르지 않고 이걸 거치게 해서, 테스트에서
-# 시각을 고정(monkeypatch)하거나 now 를 인자로 주입할 여지를 남긴다.
-def utc_now() -> datetime:
-    return datetime.now(UTC)
 
 
 # 회원 개인 수준의 세션 허용 게이트.
