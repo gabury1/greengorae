@@ -24,6 +24,29 @@ from app.core.ports.auth_repository import AuthMember, AuthMembershipContext
 from app.core.ports.auth_token import AccessTokenClaims
 
 
+# 소셜 로그인 회원의 기본 표시 이름 — provider가 이름을 안 주면 이 값으로 채운다(사업 결정).
+DEFAULT_MEMBER_NAME = "사용자"
+
+
+# 이메일 정규화 규칙 — 같은 이메일 판정(pending 계정 매칭)의 기준.
+# 앞뒤 공백 제거 + 소문자화. None(이메일 미제공)은 그대로 None.
+def normalize_email(email: str | None) -> str | None:
+    return email.strip().lower() if email else None
+
+
+# pending 계정 claim(흡수) 허용 판정.
+# 남이 미리 만들어 둔 pending 계정을 이 소셜 신원으로 넘겨받으려면, 이메일이
+# provider에서 '검증됨'이고 실제 이메일 값이 있어야 한다(미검증 이메일로 타인
+# pending 을 탈취하는 것을 막는 보안 게이트).
+def can_claim_pending(*, email_verified: bool, email_normalized: str | None) -> bool:
+    return bool(email_verified and email_normalized)
+
+
+# provider가 표시 이름을 안 준 경우 기본 이름으로 대체.
+def resolve_member_name(name: str | None) -> str:
+    return name or DEFAULT_MEMBER_NAME
+
+
 # 회원 개인 수준의 세션 허용 게이트.
 # 계정이 active 가 아니거나 탈퇴 흔적(withdrawn_at)이 있으면 세션 발급 자체를 막는다.
 # (멤버십·매장 수준 검사는 아래 ensure_session_context_allowed 가 담당 — 책임 분리)

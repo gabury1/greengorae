@@ -43,6 +43,11 @@ from app.core.adapters.outbound.persistence.orm.store import (
     SensorReading as _SensorReadingEntity,
     Store as _StoreEntity,
 )
+from app.core.domain.services.auth_policy import (
+    can_claim_pending,
+    normalize_email,
+    resolve_member_name,
+)
 from app.core.ports.auth_repository import (
     AuthMember,
     AuthMembership,
@@ -187,11 +192,13 @@ class PostgresAuthRepository:
         name: str | None,
         email_verified: bool = False,
     ) -> AuthMember:
-        email_normalized = email.strip().lower() if email else None
+        # 도메인 규칙(정규화·claim 판정·기본 이름)은 auth_policy 가 소유 — 저장소는 결과만 받아 SQL에 싣는다.
+        email_normalized = normalize_email(email)
+        can_claim = can_claim_pending(email_verified=email_verified, email_normalized=email_normalized)
+        insert_name = resolve_member_name(name)
+        # 아래 둘은 저장소(인프라) 관심사 — uuid 채번 전략, pending 계정 식별 DB 규약.
         new_id = uuid7()
         pending_subject = f"pending:{email_normalized}" if email_normalized else None
-        can_claim_pending = bool(email_verified and email_normalized)
-        insert_name = name or "사용자"
 
         members_t = _MemberEntity.__table__
         return_cols = (
@@ -211,7 +218,7 @@ class PostgresAuthRepository:
         pending_id = (
             select(pending.c.id)
             .where(
-                bindparam("can_claim_pending", can_claim_pending),
+                bindparam("can_claim_pending", can_claim),
                 pending.c.oauth_subject == bindparam("pending_subject", pending_subject),
                 # None이어도 `IS NULL`이 아니라 `lower(email) = :param`으로 나가도록
                 # bindparam으로 고정 — 구 raw `lower(pending.email) = :email_normalized`와
