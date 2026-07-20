@@ -33,12 +33,11 @@ from app.core.domain.models.member import Member, Membership, RefreshToken
 from app.core.domain.models.store import Store, StoreInvitation
 from app.core.domain.models.device import Aircon, Hub, Node
 from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
-from app.core.domain.models.reading import SensorReading, DeviceStatusLog, WeatherReading
+from app.core.domain.models.reading import SensorReading
 from app.core.domain.models.control import (
     ControlDecision,
     DeviceCommand,
     ComfortFeedback,
-    DashboardAcControlRequest,
 )
 from app.core.domain.models.dashboard import (
     DashboardAircon,
@@ -67,8 +66,8 @@ from app.core.domain.models.mobile import (
     MobileTemperatureRange,
 )
 
-# NOTE: __all__ ⊋/⊊ 위 import 목록이 아니다 — 일부 임포트된 이름(예: DashboardAcControlRequest는
-#   있음)과 별개로, 이 목록이 `from ...models import *`의 공개 계약이다. 유지보수 시 둘을 함께 맞출 것.
+# NOTE: __all__ 은 `from ...models import *`의 공개 계약이다 — 위 import 목록과 별개 관리이니
+#   모델 추가/삭제 시 둘(import·__all__)을 함께 맞출 것.
 __all__ = [
     "ControlOverride",
     "OperatingHourGroup",
@@ -91,12 +90,9 @@ __all__ = [
     "AirconWithNodes",
     "HubWithNodes",
     "SensorReading",
-    "DeviceStatusLog",
-    "WeatherReading",
     "ControlDecision",
     "DeviceCommand",
     "ComfortFeedback",
-    "DashboardAcControlRequest",
     "DashboardDeviceSummary",
     "DashboardAircon",
     "DashboardCommandLog",

@@ -2,7 +2,7 @@
 # 소속: Domain · Model   [폴더: domain/models]
 # 왜 이 레이어인가: 규칙 기반 자동제어의 순수 상태/값객체를 정의만 한다.
 #   StorePhase·ZoneFsmMode 등 값 열거, DesiredCommand 같은 불변 IR 명령,
-#   jsonb에 직렬화될 매장 전체 상태(StoreRuleControlState)를 표현한다.
+#   존/주방 FSM 제어 상태(ZoneControlState·KitchenControlState)를 표현한다.
 #   시간대·제어·프레임워크를 갈아끼워도 안 바뀌는 사업 개념의 핵이라 도메인 모델이다.
 #   DB/MQTT/HTTP를 부르는 코드가 전혀 없고 계약(unwrap/publish)도 정의하지 않는다.
 # 의존 규칙: domain은 아무것도 import 안 한다(안쪽 최심부). 바깥이 나를 import할 뿐.
@@ -17,7 +17,7 @@
 핵심 책임:
 - 시간대/FSM 상태를 값으로 고정(StorePhase, ZoneFsmMode, KitchenFsmPhase).
 - 존에 내릴 IR 절대 상태를 불변 값객체로 표현하고 무결성 규칙을 검증(DesiredCommand).
-- rule_control_state.state jsonb에 통째로 실릴 매장 상태 트리를 표현(StoreRuleControlState).
+- 존/주방 FSM 제어 상태를 값객체로 표현(ZoneControlState, KitchenControlState).
 주요 협력자: pydantic(값검증 전용). 이 모델은 도메인 서비스(decide 류)의 입력·출력이자
 outbound 어댑터가 jsonb로 직렬화/역직렬화하는 대상이지만, 그들을 직접 알지 못한다(단방향).
 
@@ -27,7 +27,7 @@ outbound 어댑터가 jsonb로 직렬화/역직렬화하는 대상이지만, 그
 - KitchenFsmPhase: CLOSED 주방 FSM 상태 (IDLE/COOLING/VENTING)
 - DesiredCommand: 존 1개에 보낼 IR 절대 상태 (멱등 — toggle 금지)
 - ZoneObservation: 센서 관측 1건 (fresh 2회 판정의 단위)
-- StoreRuleControlState: rule_control_state.state jsonb에 저장되는 전체 상태
+- ZoneControlState/KitchenControlState: 존/주방 FSM의 현재 제어 상태
 """
 from datetime import datetime
 from enum import Enum
@@ -113,14 +113,3 @@ class KitchenControlState(BaseModel):
     venting_until: Optional[datetime] = None
     # COOLING 중 fresh→stale로 감시가 정지됐는가 (H 해제 1회 후 복구 대기)
     stale_halted: bool = False
-
-
-class StoreRuleControlState(BaseModel):
-    """rule_control_state.state jsonb 전체. 매장 1행."""
-
-    schema_version: int = 1
-    phase: Optional[StorePhase] = None
-    zones: dict[str, ZoneControlState] = Field(default_factory=dict)  # key = aircon_id(str)
-    kitchen: KitchenControlState = Field(default_factory=KitchenControlState)
-    # 직전 틱의 오버라이드 지문 — 변경 감지 시 phase 엣지처럼 즉시 반영 (interval 우회)
-    override_key: Optional[str] = None
