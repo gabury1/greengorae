@@ -32,8 +32,8 @@ from app.core.application.auth.current_session import (
     ACCESS_TOKEN_TTL,
     JOIN_STORE_TOKEN_TTL,
     REFRESH_TOKEN_TTL,
-    issue_session_token_pair,
 )
+from app.core.application.auth.helpers.session_tokens import issue_session_token_pair
 from app.core.domain.services.auth_policy import (
     can_claim_pending,
     ensure_member_allowed,

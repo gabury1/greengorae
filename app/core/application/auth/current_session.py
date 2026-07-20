@@ -1,32 +1,28 @@
 #══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · Use Case (인증 세션 조립·발급의 공용 조각)   [폴더: application/auth]
-# 왜 이 레이어인가: 로그인/토큰재발급 유스케이스가 공유하는 조율 로직을 모아둔다.
-#   ensure_*/build_current_session 는 도메인 규칙(회원·멤버십·매장 상태 검증)을 코드화하고,
-#   issue_session_token_pair 는 AuthRepository·TokenIssuer '포트'를 직접 호출해 토큰쌍 발급을 조율한다.
-#   자기 인프라(DB/JWT 라이브러리)는 몰라도 되고 포트를 통해서만 바깥과 닿는 전형적 조정자 역할.
+# 소속: Application · Use Case (인증 세션 조립의 공용 조각)   [폴더: application/auth]
+# 왜 이 레이어인가: 로그인/토큰재발급 유스케이스가 공유하는 세션 조립 로직을 모아둔다.
+#   AuthMembershipContext(회원·매장·멤버십)를 CurrentSession 값객체와 auth/me 응답 dict 로
+#   변환하는 순수 조립 함수들이며, 자기 인프라(DB/프레임워크)는 몰라도 되는 조정자 역할.
+#   (토큰쌍 발급 조율은 helpers/session_tokens 로 분리 — 이 파일은 조회·조립·정책상수만 담당.)
 # 의존 규칙: application → ports·domain 만 참조. adapters·fastapi·sqlalchemy 직접 import 금지, 도메인/인프라 안쪽으로만 화살표.
 # 경계 점검: ✅ import는 app.common.error(크로스커팅)와 app.core.ports.* (계약)뿐 —
-#   repository.create_refresh_token / token_issuer.issue_*(...) 모두 포트 인터페이스 경유로 호출하고
-#   구체 어댑터·ORM·프레임워크를 전혀 참조하지 않는다. now/token_id_factory 도 인자 주입이라 부작용을 바깥에서 통제.
+#   AuthMembershipContext 라는 포트 계약 타입만 받아 순수 변환하고,
+#   구체 어댑터·ORM·프레임워크를 전혀 참조하지 않는다.
 #═══════════════════════════════════════════════════════
-"""인증 세션 조립·토큰 발급 유스케이스의 공용 헬퍼 모음.
+"""인증 세션 조립 유스케이스의 공용 헬퍼 모음.
 
-목적: 로그인·세션 재발급 등 auth 유스케이스가 공통으로 쓰는 검증/조립/발급 조각을 제공한다.
+목적: 로그인·세션 재발급 등 auth 유스케이스가 공통으로 쓰는 세션 조립 조각을 제공한다.
 핵심 책임:
-  - 회원/멤버십/매장 상태 게이트(ensure_*)로 세션 허용 여부를 판정.
-  - AuthMembershipContext → CurrentSession / auth/me 응답 dict 로 변환.
-  - AuthRepository·TokenIssuer 포트를 조율해 access/refresh 토큰쌍을 발급하고 refresh 토큰을 저장.
-주요 협력자: ports.auth_repository(AuthMember/AuthMembershipContext/AuthRepository),
-  ports.auth_token(AccessTokenClaims/RefreshTokenClaims/TokenIssuer), common.error(AppException/AuthErrorCode).
+  - AuthMembershipContext → CurrentSession 값객체로 조립.
+  - AuthMembershipContext → auth/me 응답 dict(회원·매장·멤버십)로 직렬화.
+  - 로그인·재발급 흐름이 공유하는 토큰 TTL 정책 상수를 한곳에 보관.
+주요 협력자: ports.auth_repository(AuthMembershipContext), common.error(AppException/AuthErrorCode).
 """
 
-from collections.abc import Callable
-from datetime import datetime, timedelta
-from uuid import UUID, uuid4
+from datetime import timedelta
 
 from app.common.error import AppException, AuthErrorCode
-from app.core.ports.auth_repository import AuthMembershipContext, AuthRepository
-from app.core.ports.auth_token import AccessTokenClaims, RefreshTokenClaims, TokenIssuer
+from app.core.ports.auth_repository import AuthMembershipContext
 
 
 ACCESS_TOKEN_TTL = timedelta(minutes=15)
@@ -89,41 +85,3 @@ def build_current_session(context: AuthMembershipContext) -> CurrentSession:
         store_role=context.membership.store_role,
         auth_me_data=auth_me_data(context),
     )
-
-
-# 로그인/재발급 유스케이스의 핵심 조율 함수 — access·refresh 토큰쌍을 발급한다.
-# 흐름: ①access/refresh 클레임 구성(now+TTL 로 만료 산정) ②TokenIssuer 포트로 각 토큰 서명
-#       ③refresh 토큰 id 를 AuthRepository 에 저장(이후 회전·폐기 검증의 근거) ④두 토큰 반환.
-# now·token_id_factory·TTL 을 전부 인자로 받아 부작용(시간·랜덤)을 바깥에서 통제 →
-# 테스트에서 결정적으로 재현 가능. 인프라는 두 포트를 통해서만 닿는다(어댑터/JWT 라이브러리 모름).
-def issue_session_token_pair(
-    repository: AuthRepository,
-    token_issuer: TokenIssuer,
-    context: AuthMembershipContext,
-    now: datetime,
-    token_id_factory: Callable[[], UUID] | None = uuid4,
-    access_token_ttl: timedelta = ACCESS_TOKEN_TTL,
-    refresh_token_ttl: timedelta = REFRESH_TOKEN_TTL,
-) -> tuple[str, str]:
-    # 호출측이 token_id_factory=None 을 넘겨도 안전하도록 uuid4 로 복구(기본 인자 우회 방어).
-    token_id_factory = token_id_factory or uuid4
-    access_claims = AccessTokenClaims(
-        member_id=context.member.id,
-        store_id=context.store.id,
-        store_role=context.membership.store_role,
-        expires_at=now + access_token_ttl,
-    )
-    refresh_claims = RefreshTokenClaims(
-        token_id=token_id_factory(),
-        member_id=context.member.id,
-        expires_at=now + refresh_token_ttl,
-    )
-    access_token = token_issuer.issue_access_token(access_claims)
-    refresh_token = token_issuer.issue_refresh_token(refresh_claims)
-    # refresh 토큰 id 를 저장소에 남겨야 이후 재발급/폐기 검증이 가능(회전·무효화의 근거).
-    repository.create_refresh_token(
-        refresh_claims.token_id,
-        refresh_claims.member_id,
-        refresh_claims.expires_at,
-    )
-    return access_token, refresh_token

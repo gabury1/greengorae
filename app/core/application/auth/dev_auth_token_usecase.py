@@ -27,8 +27,8 @@ from app.common.error import AppException, AuthErrorCode
 from app.core.application.auth.current_session import (
     ACCESS_TOKEN_TTL,
     REFRESH_TOKEN_TTL,
-    issue_session_token_pair,
 )
+from app.core.application.auth.helpers.session_tokens import issue_session_token_pair
 from app.core.domain.services.auth_policy import (
     ensure_session_context_allowed,
 )
