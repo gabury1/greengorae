@@ -21,37 +21,15 @@
 주요 협력자: 같은 ports 레이어의 StoreRole(AccessTokenClaims 의 권한 필드).
 이 계약의 구현체는 outbound 어댑터, 소비자는 인증 관련 application 유스케이스.
 """
-from dataclasses import dataclass
-from datetime import datetime
 from typing import Protocol, runtime_checkable
-from uuid import UUID
 
-from app.core.ports.auth_repository import StoreRole
-
-
-@dataclass(frozen=True)
-class AccessTokenClaims:
-    # 액세스 토큰: 매 요청 인가에 필요한 최소 신원+권한(store_role)까지 담아
-    # 검증 시 DB 재조회 없이 권한 판정이 가능하게 한다.
-    member_id: UUID
-    store_id: UUID
-    store_role: StoreRole
-    expires_at: datetime
-
-
-@dataclass(frozen=True)
-class RefreshTokenClaims:
-    # 리프레시 토큰: token_id 로 서버측 회전/폐기 추적이 가능하도록 식별자를 별도로 실는다.
-    token_id: UUID
-    member_id: UUID
-    expires_at: datetime
-
-
-@dataclass(frozen=True)
-class JoinStoreTokenClaims:
-    # 매장 가입 초대용 단기 토큰: 아직 매장 소속이 없으므로 member_id만 담는다(store 정보 없음).
-    member_id: UUID
-    expires_at: datetime
+# 토큰 클레임 값객체는 domain/models/token.py 로 승격됨 — 포트엔 발급/검증 Protocol 만 남기고
+# 클레임은 여기서 재수출한다(기존 `from app.core.ports.auth_token import AccessTokenClaims` 호환).
+from app.core.domain.models.token import (
+    AccessTokenClaims as AccessTokenClaims,
+    JoinStoreTokenClaims as JoinStoreTokenClaims,
+    RefreshTokenClaims as RefreshTokenClaims,
+)
 
 
 @runtime_checkable
