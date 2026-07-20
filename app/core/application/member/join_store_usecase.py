@@ -27,7 +27,6 @@ from app.core.application.auth.current_session import (
     REFRESH_TOKEN_TTL,
     ensure_session_context_allowed,
     issue_session_token_pair,
-    require_dependencies,
     utc_now,
 )
 from app.core.ports.auth_repository import AuthRepository
@@ -39,8 +38,8 @@ logger = logging.getLogger(__name__)
 class JoinStoreUsecase:
     def __init__(
         self,
-        repository: AuthRepository | None = None,
-        token_service: TokenIssuer | TokenVerifier | None = None,
+        repository: AuthRepository,
+        token_service: TokenIssuer | TokenVerifier,
         *,
         # clock/token_id_factory/ttl은 부작용원(시간·랜덤·정책)을 인자로 주입 —
         # 유스케이스를 결정론적으로 테스트 가능하게 하려는 의도.
@@ -58,9 +57,6 @@ class JoinStoreUsecase:
 
     # req 는 원시값으로 받는다(HTTP DTO 를 모른다) — 라우터가 join_store_token/invite_code 를 풀어 넘긴다.
     def execute(self, join_store_token, invite_code):
-        # 포트가 None으로 주입될 수 있는 시그니처(기본값 None)라, 실행 시점에 존재를 강제한다.
-        require_dependencies(self.repository, self.token_service)
-
         # 1) 조인 토큰을 신뢰 가능한 member_id로 환원(위조/만료 검증은 토큰 서비스 책임).
         claims = self.token_service.verify_join_store_token(join_store_token)
         # 2) 초대코드 소진과 멤버십 생성은 한 번의 포트 호출로 위임 — 원자성은 어댑터 몫.

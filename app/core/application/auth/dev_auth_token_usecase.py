@@ -28,7 +28,6 @@ from app.core.application.auth.current_session import (
     REFRESH_TOKEN_TTL,
     ensure_session_context_allowed,
     issue_session_token_pair,
-    require_dependencies,
     utc_now,
 )
 from app.core.ports.auth_repository import AuthRepository
@@ -38,8 +37,8 @@ from app.core.ports.auth_token import TokenIssuer
 class DevAuthTokenUsecase:
     def __init__(
         self,
-        repository: AuthRepository | None = None,
-        token_issuer: TokenIssuer | None = None,
+        repository: AuthRepository,
+        token_issuer: TokenIssuer,
         *,
         enabled: bool = False,
         # clock/token_id_factory/ttl을 인자로 주입 — 시간·랜덤 같은 부작용을 밖에서 통제해
@@ -63,7 +62,6 @@ class DevAuthTokenUsecase:
         # 운영 안전장치: 명시적으로 켜지 않으면 개발 토큰 발급 경로를 차단.
         if not self.enabled:
             raise AppException(AuthErrorCode.AUTH_DEV_TOKEN_DISABLED)
-        require_dependencies(self.repository, self.token_issuer)
 
         # 멤버십 컨텍스트 확보 분기:
         #  - 둘 다 없으면: 개발용 기본 멤버십을 만들어/찾아 사용(편의 경로).

@@ -17,7 +17,6 @@ from app.core.application.auth.current_session import (
     ACCESS_TOKEN_TTL,
     REFRESH_TOKEN_TTL,
     ensure_session_context_allowed,
-    require_dependencies,
     utc_now,
 )
 from app.core.ports.auth_repository import AuthRepository
@@ -51,8 +50,8 @@ class RefreshTokenUsecase:
 
     def __init__(
         self,
-        repository: AuthRepository | None = None,
-        token_service: TokenIssuer | TokenVerifier | None = None,
+        repository: AuthRepository,
+        token_service: TokenIssuer | TokenVerifier,
         *,
         clock=utc_now,
         token_id_factory=uuid4,
@@ -68,8 +67,6 @@ class RefreshTokenUsecase:
 
     # req 는 원시값으로 받는다(HTTP DTO 를 모른다) — 라우터가 request.refresh_token 을 풀어 넘긴다.
     def execute(self, refresh_token):
-        require_dependencies(self.repository, self.token_service)
-
         now = self.clock()
         claims = self.token_service.verify_refresh_token(refresh_token)
         row = self.repository.find_refresh_token(claims.token_id)

@@ -34,7 +34,6 @@ from app.core.application.auth.current_session import (
     ensure_member_allowed,
     ensure_session_context_allowed,
     issue_session_token_pair,
-    require_dependencies,
     utc_now,
 )
 from app.core.ports.auth_repository import AuthRepository
@@ -47,9 +46,9 @@ logger = logging.getLogger(__name__)
 class SocialLoginUsecase:
     def __init__(
         self,
-        repository: AuthRepository | None = None,
-        social_verifier: SocialProviderVerifier | None = None,
-        token_issuer: TokenIssuer | None = None,
+        repository: AuthRepository,
+        social_verifier: SocialProviderVerifier,
+        token_issuer: TokenIssuer,
         *,
         # clock/token_id_factory/ttl을 주입 가능하게 열어둠 — 부작용(현재시각·랜덤 ID)을
         # 인자로 밀어내 테스트에서 시간·토큰 발급을 고정할 수 있게 하기 위함.
@@ -71,10 +70,6 @@ class SocialLoginUsecase:
     # req 는 원시값으로 받는다(HTTP DTO 를 모른다) — 라우터가 request 필드를 풀어 넘긴다.
     # raw_nonce/provider_client_id 는 provider별 선택값이라 기본 None(없어도 안전 통과).
     def execute(self, provider, credential_type, credential, raw_nonce=None, provider_client_id=None):
-        # 포트들이 실제 주입됐는지 먼저 확인 — 기본값 None 생성자를 허용하므로
-        # 조율 시작 전에 필수 협력자 부재를 명시적으로 걸러낸다.
-        require_dependencies(self.repository, self.social_verifier, self.token_issuer)
-
         account = self.social_verifier.verify(
             SocialCredential(
                 provider=provider,

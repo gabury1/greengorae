@@ -17,14 +17,13 @@
     최종 CurrentSession 조립까지의 순서를 규정(각 단계 판정 로직 자체는 위임).
 주요 협력자:
   - 포트: TokenVerifier(access token 검증), AuthRepository(멤버십 컨텍스트 조회).
-  - 도메인/헬퍼: current_session의 require_dependencies·ensure_*·build_current_session.
+  - 도메인/헬퍼: current_session의 ensure_*·build_current_session.
 """
 
 from app.core.application.auth.current_session import (
     build_current_session,
     ensure_access_claim_matches_context,
     ensure_session_context_allowed,
-    require_dependencies,
 )
 from app.core.ports.auth_repository import AuthRepository
 from app.core.ports.auth_token import TokenVerifier
@@ -33,17 +32,14 @@ from app.core.ports.auth_token import TokenVerifier
 class GetCurrentSessionUsecase:
     def __init__(
         self,
-        repository: AuthRepository | None = None,
-        token_verifier: TokenVerifier | None = None,
+        repository: AuthRepository,
+        token_verifier: TokenVerifier,
     ):
         # 포트는 선택적으로 주입(테스트/부분배선 편의). 실제 사용 전 execute에서 존재를 강제한다.
         self.repository = repository
         self.token_verifier = token_verifier
 
     def execute(self, access_token: str, *, allow_inactive_store: bool = False):
-        # 미주입 상태로 진입하면 즉시 실패시켜 아래 단계의 모호한 AttributeError를 예방.
-        require_dependencies(self.repository, self.token_verifier)
-
         claims = self.token_verifier.verify_access_token(access_token)
         context = ensure_session_context_allowed(
             self.repository.find_active_membership_context_by_member_id_and_store_id(

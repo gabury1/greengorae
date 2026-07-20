@@ -62,15 +62,6 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-# 주입돼야 할 선택적 의존(포트/구현)이 아직 배선 안 됐을 때 조기 차단하는 가드.
-# None 이 하나라도 있으면 나중에 AttributeError(500) 로 터지는 대신, 여기서
-# 명시적 인증오류(AUTH_NOT_IMPLEMENTED)로 끊어 원인을 분명히 한다.
-def require_dependencies(*dependencies: object | None) -> None:
-    # 선택적으로 주입되는 포트/구현이 미배선일 때 500 대신 명시적 인증오류로 조기 차단.
-    if any(dependency is None for dependency in dependencies):
-        raise AppException(AuthErrorCode.AUTH_NOT_IMPLEMENTED)
-
-
 # 회원 개인 수준의 세션 허용 게이트.
 # 계정이 active 가 아니거나 탈퇴 흔적(withdrawn_at)이 있으면 세션 발급 자체를 막는다.
 # (멤버십·매장 수준 검사는 아래 ensure_session_context_allowed 가 담당 — 책임 분리)

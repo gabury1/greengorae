@@ -24,7 +24,7 @@ import hashlib
 import logging
 
 from app.common.error import AppException, AuthErrorCode
-from app.core.application.auth.current_session import require_dependencies, utc_now
+from app.core.application.auth.current_session import utc_now
 from app.core.ports.auth_repository import AuthRepository
 from app.core.ports.auth_token import TokenVerifier
 
@@ -39,8 +39,8 @@ def _token_id_hash(token_id) -> str:
 class LogoutUsecase:
     def __init__(
         self,
-        repository: AuthRepository | None = None,
-        token_verifier: TokenVerifier | None = None,
+        repository: AuthRepository,
+        token_verifier: TokenVerifier,
         *,
         clock=utc_now,
     ):
@@ -51,9 +51,6 @@ class LogoutUsecase:
 
     # req 는 원시값으로 받는다(HTTP DTO 를 모른다) — 라우터가 request.refresh_token 을 풀어 넘긴다.
     def execute(self, refresh_token):
-        # 주입 누락 방어: 포트가 None인 채 호출되면 여기서 즉시 실패시킨다.
-        require_dependencies(self.repository, self.token_verifier)
-
         now = self.clock()
         claims = self.token_verifier.verify_refresh_token(refresh_token)
         row = self.repository.find_refresh_token(claims.token_id)
