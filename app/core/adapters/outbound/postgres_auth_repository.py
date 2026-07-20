@@ -26,9 +26,11 @@ from uuid import UUID
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 from uuid6 import uuid7
 
 from app.common.error import AppException, AuthErrorCode, DashboardErrorCode
+from app.core.adapters.outbound.orm.refresh_token_orm import RefreshTokenOrm
 from app.core.ports.auth_repository import (
     AuthMember,
     AuthMembership,
@@ -945,18 +947,22 @@ class PostgresAuthRepository:
         return self._refresh_token(row)
 
     def find_refresh_token(self, token_id: UUID) -> AuthRefreshToken | None:
-        with self.engine.connect() as conn:
-            row = conn.execute(
-                text(
-                    """
-                    select id, member_id, expires_at, revoked_at
-                    from refresh_tokens
-                    where id = :id
-                    """
-                ),
-                {"id": token_id},
-            ).mappings().first()
-        return self._refresh_token(row) if row else None
+        # [ORM 전환 슬라이스] raw text() 대신 ORM 조회.
+        # RefreshTokenOrm(DB 표현)으로 읽고, 포트 반환 타입(AuthRefreshToken)으로 변환한다.
+        # ORM 엔티티는 이 어댑터 밖으로 나가지 않는다(_orm_to_refresh_token 이 경계 문지기).
+        with Session(self.engine) as session:
+            orm = session.get(RefreshTokenOrm, token_id)
+            return self._orm_to_refresh_token(orm) if orm else None
+
+    @staticmethod
+    def _orm_to_refresh_token(orm: RefreshTokenOrm) -> AuthRefreshToken:
+        # ORM 엔티티(DB) → 포트 값객체 변환. 어댑터가 지는 ORM↔경계 변환 책임.
+        return AuthRefreshToken(
+            id=orm.id,
+            member_id=orm.member_id,
+            expires_at=orm.expires_at,
+            revoked_at=orm.revoked_at,
+        )
 
     def rotate_refresh_token(
         self,
