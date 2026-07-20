@@ -3,7 +3,18 @@ from datetime import datetime, timedelta
 from typing import cast
 from uuid import UUID
 
-from sqlalchemy import CursorResult, func, select, text, update
+from sqlalchemy import (
+    CursorResult,
+    column,
+    exists,
+    func,
+    literal,
+    select,
+    table,
+    text,
+    true,
+    update,
+)
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
@@ -13,7 +24,10 @@ from app.core.adapters.outbound.persistence.orm.auth import (
     RefreshToken as _RefreshTokenEntity,
     StoreInvitation as _StoreInvitationEntity,
 )
-from app.core.adapters.outbound.persistence.orm.dashboard_user import Membership as _MembershipEntity
+from app.core.adapters.outbound.persistence.orm.dashboard_user import (
+    Member as _MemberEntity,
+    Membership as _MembershipEntity,
+)
 from app.core.ports.auth_repository import (
     AuthMember,
     AuthMembership,
@@ -47,6 +61,20 @@ _MEMBERSHIP_UNIQUENESS_CONSTRAINTS = frozenset(
 )
 
 
+# `stores`는 아직 ORM 미매핑(O6 몫)이라 declarative 엔티티가 없다. 잠금·가드·조인
+# read에서 이 테이블을 SQLAlchemy Core 표현식으로 참조하려고 경량 `table()` 절을
+# 둔다(이 어댑터가 읽는 물리 컬럼만). 새 테이블 정의가 아니라 기존 `stores`를
+# 가리키는 Core 핸들 — `Base.metadata`에 등록되지 않으므로 O3/O5 엔티티들과
+# `__tablename__` 중복 충돌도 없다.
+_stores = table(
+    "stores",
+    column("id"),
+    column("status"),
+    column("name"),
+    column("address"),
+)
+
+
 def _is_membership_uniqueness_integrity_error(exc: IntegrityError) -> bool:
     orig = getattr(exc, "orig", None)
     diag = getattr(orig, "diag", None)
@@ -62,33 +90,43 @@ class PostgresAuthRepository:
     """인증/매장연결 저장소 — O5 ORM화(07-ORM-전환-설계.md §5-1 확장, §8 O5).
 
     entity CRUD(초대 수락 시 멤버십 생성, 초대키 발급/폐기, refresh token
-    생성/조회/회전/폐기)는 ORM `Session`(`select()`/`update()` Core 구문 포함,
-    §4-1 select()-only 규약)으로, 다음은 raw `text()`로 남긴다(§6 raw by
-    necessity/policy):
+    생성/조회/회전/폐기)와 초대 lock+검증 read·발급/폐기 가드 read는 모두
+    SQLAlchemy 표현식(`select()`/`update()`/`with_for_update()`/`exists()` 등,
+    §4-1 select()-only 규약)으로 표현한다. 초대 lock+검증 SELECT
+    (`use_invitation_to_create_membership`), `create_store_invitation`/
+    `revoke_active_store_invitation`의 `stores` 락(`FOR UPDATE`)·rate-limit·
+    존재확인 가드, `_raise_invitation_error`의 진단 read는 raw `text()`에서
+    Core 표현식으로 이식됐다 — `FOR UPDATE OF si`는 `.with_for_update(of=
+    _StoreInvitationEntity)`, `now() - make_interval(secs => N)` 쿨다운은
+    bind되는 `timedelta`(psycopg가 interval로 송신)로 등가 이식한다.
+
+    다음만 raw `text()`로 남긴다(§6 raw by necessity/policy):
     - `find_or_create_member_by_oauth`의 claim-or-upsert CTE — 원자적
       `ON CONFLICT DO UPDATE` + 조건부 claim을 단일 쿼리로 묶어 `session.add()`
-      로 표현 불가(O1 INSERT…SELECT/O4 `upsert_hub`와 같은 클래스).
+      로 표현 불가(O1 INSERT…SELECT/O4 `upsert_hub`와 같은 클래스). 또한 유닛
+      테스트(`test_postgres_auth_repository.py`)가 `params` 딕셔너리 키
+      (`email_normalized`/`can_claim_pending`/`pending_subject`/`insert_name`)와
+      `on conflict (oauth_provider, oauth_subject)`·`claimed as` SQL 문자열을
+      직접 단언해, Core로 옮기면 execute에 params 딕셔너리가 사라져 단언이 깨진다.
     - `find_active_membership_context_by_member_id(_and_store_id)` — members+
-      stores+memberships 조인 합성 dataclass read(§6 표 "auth.find_active_
-      membership_context_by_member_id" raw by policy — 순수 read라 (c)
-      write/identity-map 미충족).
+      stores+memberships 조인 합성 dataclass read(§6 표 raw by policy — 순수
+      read라 (c) write/identity-map 미충족). 유닛테스트가 `params == {...}`와
+      `mship.store_id = :store_id`(리터럴 bindparam) SQL 문자열을 단언하므로
+      Core 이식 시 단언이 깨진다(위와 동일 사유).
     - `ensure_dev_membership_context`/`_ensure_dev_mobile_test_data` — dev
       전용 시드 경로. `stores`(O6까지 미매핑)를 포함해 여러 미매핑 테이블에
-      `ON CONFLICT DO UPDATE` upsert를 쓰므로 전량 raw 유지.
-    - `use_invitation_to_create_membership`의 초대 lock+검증 SELECT
-      (`FOR UPDATE OF si`, stores/members 조인) — 조건이 많은 유효성 판정
-      read라 raw 유지. 락 이후의 실제 쓰기(멤버십 생성·초대 소진 표시)는
-      ORM으로 치환.
-    - `create_store_invitation`/`revoke_active_store_invitation`의 `stores`
-      락(`FOR UPDATE`)과 rate-limit/존재확인 가드 read — stores 미매핑
-      (O1/O3와 같은 이유) + 가드는 엔티티를 반환하지 않아 raw 유지.
+      `ON CONFLICT DO UPDATE`(부분 유니크 인덱스 타깃 포함) upsert + jsonb/
+      interval 시드를 쓰고, 유닛테스트가 `feedback_type` params 딕셔너리와
+      `from memberships mship` 별칭 문자열을 단언하므로 전량 raw 유지(개발
+      전용이라 잔존 무해).
 
-    `stores` 행 잠금은 O1/O3와 동일하게 raw `text(... FOR UPDATE)`로 남는다
-    (stores ORM 엔티티는 O6 몫). advisory 락(`_email_normalized` 클레임)은
-    O3와 동형으로 `func.pg_advisory_xact_lock(func.hashtext(func.lower(...)))`
-    로 이식한다(§7 R5). `members`/`memberships` 엔티티는 O3(`orm/dashboard_user.py`)
-    가 이미 매핑한 것을 재사용— 같은 테이블을 이 어댑터에서 다시 매핑하지
-    않는다.
+    `stores`(O6까지 ORM 미매핑)는 모듈 상단의 경량 `_stores = table("stores",
+    …)` Core 절로 참조한다 — 잠금·가드·조인 read가 `select(_stores.c.…)`/
+    `.with_for_update()`로 원자성을 그대로 유지한다. advisory 락
+    (`_email_normalized` 클레임)은 O3와 동형으로 `func.pg_advisory_xact_lock(
+    func.hashtext(func.lower(...)))`로 이식한다(§7 R5). `members`/`memberships`
+    엔티티는 O3(`orm/dashboard_user.py`)가 이미 매핑한 것을 재사용— 같은
+    테이블을 이 어댑터에서 다시 매핑하지 않는다.
 
     메서드 하나 = `Session` 하나(open→flush→commit/rollback→close, §4-4) —
     구 "메서드=트랜잭션"(`engine.begin()`) 경계를 그대로 보존한다.
@@ -712,44 +750,45 @@ class PostgresAuthRepository:
         try:
             with self.session_factory() as session:
                 invitation = session.execute(
-                    text(
-                        """
-                        select
-                            si.id as invitation_id,
-                            si.invite_role as invite_role,
-                            m.id as member_id,
-                            m.email as member_email,
-                            m.name as member_name,
-                            m.oauth_provider as member_oauth_provider,
-                            m.status as member_status,
-                            m.withdrawn_at as member_withdrawn_at,
-                            s.id as store_id,
-                            s.name as store_name,
-                            s.address as store_address,
-                            s.status as store_status
-                        from store_invitations si
-                        join stores s on s.id = si.store_id
-                        join members m on m.id = :member_id
-                        where si.code_hash = :code_hash
-                          and si.revoked_at is null
-                          and si.used_at is null
-                          and si.expires_at >= now()
-                          and s.status in ('ACTIVE', 'ONBOARDING')
-                          and m.status = 'active'
-                          and m.withdrawn_at is null
-                          and not exists (
-                              select 1
-                              from memberships existing
-                              where existing.member_id = :member_id
-                                and existing.status = 'active'
-                          )
-                        for update of si
-                        """
-                    ),
-                    {
-                        "code_hash": code_hash,
-                        "member_id": member_id,
-                    },
+                    select(
+                        _StoreInvitationEntity.id.label("invitation_id"),
+                        _StoreInvitationEntity.invite_role.label("invite_role"),
+                        _MemberEntity.id.label("member_id"),
+                        _MemberEntity.email.label("member_email"),
+                        _MemberEntity.name.label("member_name"),
+                        _MemberEntity.oauth_provider.label("member_oauth_provider"),
+                        _MemberEntity.status.label("member_status"),
+                        _MemberEntity.withdrawn_at.label("member_withdrawn_at"),
+                        _stores.c.id.label("store_id"),
+                        _stores.c.name.label("store_name"),
+                        _stores.c.address.label("store_address"),
+                        _stores.c.status.label("store_status"),
+                    )
+                    .select_from(
+                        _StoreInvitationEntity.__table__.join(
+                            _stores, _stores.c.id == _StoreInvitationEntity.store_id
+                        ).join(_MemberEntity.__table__, _MemberEntity.id == member_id)
+                    )
+                    .where(
+                        _StoreInvitationEntity.code_hash == code_hash,
+                        _StoreInvitationEntity.revoked_at.is_(None),
+                        _StoreInvitationEntity.used_at.is_(None),
+                        _StoreInvitationEntity.expires_at >= func.now(),
+                        _stores.c.status.in_(("ACTIVE", "ONBOARDING")),
+                        _MemberEntity.status == "active",
+                        _MemberEntity.withdrawn_at.is_(None),
+                        ~exists(
+                            select(literal(1))
+                            .select_from(_MembershipEntity)
+                            .where(
+                                _MembershipEntity.member_id == member_id,
+                                _MembershipEntity.status == "active",
+                            )
+                        ),
+                    )
+                    # `FOR UPDATE OF store_invitations` — 초대행만 잠근다(원본 `for update
+                    # of si`와 동일 대상). stores/members 조인행은 잠그지 않는다.
+                    .with_for_update(of=_StoreInvitationEntity)
                 ).mappings().first()
                 if invitation is None:
                     self._raise_invitation_error(session, code_hash, member_id)
@@ -800,10 +839,10 @@ class PostgresAuthRepository:
         code_hash = self._hash_invite_code(connection_key)
         invitation_id = uuid7()
         with self.session_factory() as session:
-            # stores는 아직 ORM 미매핑 — raw FOR UPDATE 유지(O1/O3와 같은 이유).
+            # stores는 아직 ORM 미매핑 — 경량 `_stores` table() 절에 대한 Core
+            # select + FOR UPDATE로 행을 잠근다(O6 엔티티 매핑 전까지의 핸들).
             store = session.execute(
-                text("select status from stores where id = :store_id for update"),
-                {"store_id": store_id},
+                select(_stores.c.status).where(_stores.c.id == store_id).with_for_update()
             ).mappings().first()
             if store is None:
                 raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
@@ -815,20 +854,17 @@ class PostgresAuthRepository:
             # 앱 호스트 시계와 섞으면 clock skew로 rate limit이 죽거나 계속 걸린다.
             # revoked/used 행도 윈도우 안이면 카운트한다(폐기-재발급 스팸도 스로틀).
             recent = session.execute(
-                text(
-                    """
-                    select 1
-                    from store_invitations
-                    where store_id = :store_id
-                      and invite_role = 'owner'
-                      and created_at > now() - make_interval(secs => :cooldown_seconds)
-                    limit 1
-                    """
-                ),
-                {
-                    "store_id": store_id,
-                    "cooldown_seconds": _OWNER_INVITATION_COOLDOWN.total_seconds(),
-                },
+                select(literal(1))
+                .select_from(_StoreInvitationEntity)
+                .where(
+                    _StoreInvitationEntity.store_id == store_id,
+                    _StoreInvitationEntity.invite_role == "owner",
+                    # `now() - make_interval(secs => 30)`과 등가 — DB now()에서 쿨다운
+                    # 만큼 뺀 임계시각. bind되는 timedelta를 psycopg가 interval로 보낸다.
+                    _StoreInvitationEntity.created_at
+                    > func.now() - literal(_OWNER_INVITATION_COOLDOWN),
+                )
+                .limit(1)
             ).first()
             if recent is not None:
                 raise AppException(DashboardErrorCode.INVITATION_RATE_LIMITED)
@@ -837,8 +873,7 @@ class PostgresAuthRepository:
             # FK 위반으로 500 나는 대신 null로 낮춘다. 발급 자체는 막지 않는다.
             if created_by_member_id is not None:
                 member_exists = session.execute(
-                    text("select 1 from members where id = :m limit 1"),
-                    {"m": created_by_member_id},
+                    select(literal(1)).where(_MemberEntity.id == created_by_member_id).limit(1)
                 ).first()
                 if member_exists is None:
                     created_by_member_id = None
@@ -875,8 +910,7 @@ class PostgresAuthRepository:
     ) -> int:
         with self.session_factory() as session:
             store = session.execute(
-                text("select 1 from stores where id = :store_id for update"),
-                {"store_id": store_id},
+                select(literal(1)).select_from(_stores).where(_stores.c.id == store_id).with_for_update()
             ).first()
             if store is None:
                 raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
@@ -974,23 +1008,21 @@ class PostgresAuthRepository:
 
     def _raise_invitation_error(self, session: Session, code_hash: str, member_id: UUID) -> None:
         row = session.execute(
-            text(
-                """
-                select
-                    si.expires_at,
-                    si.revoked_at,
-                    si.used_at,
-                    s.status as store_status,
-                    m.status as member_status,
-                    m.withdrawn_at as member_withdrawn_at
-                from store_invitations si
-                join stores s on s.id = si.store_id
-                join members m on m.id = :member_id
-                where si.code_hash = :code_hash
-                limit 1
-                """
-            ),
-            {"code_hash": code_hash, "member_id": member_id},
+            select(
+                _StoreInvitationEntity.expires_at,
+                _StoreInvitationEntity.revoked_at,
+                _StoreInvitationEntity.used_at,
+                _stores.c.status.label("store_status"),
+                _MemberEntity.status.label("member_status"),
+                _MemberEntity.withdrawn_at.label("member_withdrawn_at"),
+            )
+            .select_from(
+                _StoreInvitationEntity.__table__.join(
+                    _stores, _stores.c.id == _StoreInvitationEntity.store_id
+                ).join(_MemberEntity.__table__, _MemberEntity.id == member_id)
+            )
+            .where(_StoreInvitationEntity.code_hash == code_hash)
+            .limit(1)
         ).mappings().first()
         if row is None:
             raise AppException(AuthErrorCode.AUTH_INVITE_INVALID)
@@ -1005,16 +1037,13 @@ class PostgresAuthRepository:
         if row["member_status"] != "active" or row["member_withdrawn_at"] is not None:
             raise AppException(AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)
         active_membership = session.execute(
-            text(
-                """
-                select true as active_membership_exists
-                from memberships existing
-                where existing.member_id = :member_id
-                  and existing.status = 'active'
-                limit 1
-                """
-            ),
-            {"member_id": member_id},
+            select(true().label("active_membership_exists"))
+            .select_from(_MembershipEntity)
+            .where(
+                _MembershipEntity.member_id == member_id,
+                _MembershipEntity.status == "active",
+            )
+            .limit(1)
         ).mappings().first()
         if active_membership is not None:
             raise AppException(AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE)
