@@ -26,7 +26,7 @@ from app.core.adapters.outbound.persistence.orm.auth import (
     RefreshToken as _RefreshTokenEntity,
     StoreInvitation as _StoreInvitationEntity,
 )
-from app.core.adapters.outbound.persistence.orm.dashboard_user import (
+from app.core.adapters.outbound.persistence.orm.member import (
     Member as _MemberEntity,
     Membership as _MembershipEntity,
 )
@@ -174,7 +174,7 @@ class PostgresAuthRepository:
     유지하고, dev seed upsert도 각 엔티티에 `pg_insert`한다. advisory 락
     (`_email_normalized` 클레임)은 O3와 동형으로 `func.pg_advisory_xact_lock(
     func.hashtext(func.lower(...)))`로 이식한다(§7 R5). `members`/`memberships`
-    엔티티는 O3(`orm/dashboard_user.py`)가, `stores` 등은 O6(`orm/store.py`)가
+    엔티티는 O3(`orm/member.py`)가, `stores` 등은 O6(`orm/store.py`)가
     이미 매핑한 것을 재사용— 같은 테이블을 이 어댑터에서 다시 매핑하지 않는다.
 
     메서드 하나 = `Session` 하나(open→flush→commit/rollback→close, §4-4) —

@@ -51,7 +51,7 @@ auth 저장소(`postgres_auth_repository.py`)의 dev seed
   `ForeignKey("control_policies.id")`: `ControlPolicy`가 이 파일 안에서 함께
   매핑되므로 즉시 해소.
 - `ComfortFeedback.member_id`/`DashboardAcControlRequest.member_id`/
-  `DeviceCommand.member_id` → `ForeignKey("members.id")`: O3(`orm/dashboard_user.py`)가
+  `DeviceCommand.member_id` → `ForeignKey("members.id")`: O3(`orm/member.py`)가
   이미 매핑한 `members` 재사용(위와 동일 근거).
 - `DeviceCommand.decision_id` → `ForeignKey("control_decisions.id")`: 원본 O6은
   `control_decisions` 미매핑이라 이 FK를 비워 뒀으나, 이 이식본이 위와 같이

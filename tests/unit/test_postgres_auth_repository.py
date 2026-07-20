@@ -39,7 +39,7 @@ from app.core.adapters.outbound.persistence.orm.auth import (
     RefreshToken as RefreshTokenEntity,
     StoreInvitation as StoreInvitationEntity,
 )
-from app.core.adapters.outbound.persistence.orm.dashboard_user import Membership as MembershipEntity
+from app.core.adapters.outbound.persistence.orm.member import Membership as MembershipEntity
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
 from app.core.ports.auth_repository import AuthMember, AuthMembershipContext, AuthRefreshToken
 

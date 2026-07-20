@@ -16,7 +16,7 @@ from sqlalchemy import create_engine
 
 from app.core.adapters.outbound.persistence.orm.auth import RefreshToken, StoreInvitation
 from app.core.adapters.outbound.persistence.orm.base import Base
-from app.core.adapters.outbound.persistence.orm.dashboard_user import Member
+from app.core.adapters.outbound.persistence.orm.member import Member
 
 
 def test_refresh_token_table_matches_migration_columns():

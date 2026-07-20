@@ -5,7 +5,7 @@
 inbound 어디서도 이 패키지를 import하지 않는다(07-ORM-전환-설계.md §4-2).
 
 공통 `Base`(base.py) 위에 테이블별 declarative 모델이 슬라이스 단위로 올라간다:
-- `dashboard_user.py` (O3) — `members`/`memberships`
+- `member.py` — `members`/`memberships`
 - `auth.py` (O5) — `refresh_tokens`/`store_invitations`
 - `device.py` (O4) — `aircons`/`hubs`/`nodes`
 - `store.py` (O6) — `stores`/`control_policies`/`comfort_feedback`/
@@ -18,7 +18,7 @@ inbound 어디서도 이 패키지를 import하지 않는다(07-ORM-전환-설�
 
 from app.core.adapters.outbound.persistence.orm.auth import RefreshToken, StoreInvitation
 from app.core.adapters.outbound.persistence.orm.base import Base
-from app.core.adapters.outbound.persistence.orm.dashboard_user import Member, Membership
+from app.core.adapters.outbound.persistence.orm.member import Member, Membership
 from app.core.adapters.outbound.persistence.orm.device import Aircon, Hub, Node
 from app.core.adapters.outbound.persistence.orm.store import (
     CommandLog,

@@ -9,7 +9,7 @@
 의 컬럼·타입·nullable·server_default와 정확히 일치시킨다(R1 드리프트 방지).
 
 ## `Aircon.store_id`/`Hub.store_id`에 `ForeignKey(...)`를 안 붙인 이유
-O1(`orm/work_order.py`)·O2(`orm/control_override.py`)·O3(`orm/dashboard_user.py`)와
+O1(`orm/work_order.py`)·O2(`orm/control_override.py`)·O3(`orm/member.py`)와
 같은 이유로 이 파일은 원본(O4 슬라이스) 그대로 이식한다: 원본 O4는 `stores`가
 아직 미매핑일 때 작성돼 `Aircon.store_id`/`Hub.store_id`에 FK를 붙이지 않았다.
 `stores`가 O6(`orm/store.py`)에서 매핑된 지금도 이미 수렴한 O4 파일을

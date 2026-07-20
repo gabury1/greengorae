@@ -5,12 +5,12 @@
 마이그레이션(`migrations/versions/20260606_0001_mvp_schema.py:182-215`)의
 컬럼·타입·server_default와 정확히 일치시킨다(R1 드리프트 방지).
 
-`members`/`memberships`는 O3(`orm/dashboard_user.py`)가 이미 매핑했다 —
+`members`/`memberships`는 O3(`orm/member.py`)가 이미 매핑했다 —
 같은 물리 테이블을 이 파일에서 다시 선언하면 SQLAlchemy가 같은
 `Base.metadata`에 동일 `__tablename__`을 중복 등록하려다 죽는다
 (`InvalidRequestError: Table 'members' is already defined`). auth
 저장소가 `Membership` 엔티티(초대 수락 시 멤버십 생성)를 써야 할 땐
-`orm/dashboard_user.py`의 클래스를 그대로 import해 재사용한다.
+`orm/member.py`의 클래스를 그대로 import해 재사용한다.
 
 ## `StoreInvitation.store_id → stores.id` FK 복원
 과거 이 파일이 작성될 땐 `stores`가 아직 이 `Base.metadata`에 매핑되지
