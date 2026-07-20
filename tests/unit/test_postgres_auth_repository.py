@@ -27,6 +27,7 @@ Fake로 검증한다.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -158,24 +159,32 @@ def membership_context_row(
     *,
     store_status: str = "ACTIVE",
     store_role: str = "owner",
-) -> dict[str, Any]:
-    return {
-        "member_id": MEMBER_ID,
-        "member_email": "member@example.com",
-        "member_name": "Tempio Member",
-        "member_oauth_provider": "kakao",
-        "member_status": "active",
-        "member_withdrawn_at": None,
-        "store_id": STORE_ID,
-        "store_name": "Tempio Store",
-        "store_address": "Seoul",
-        "store_status": store_status,
-        "membership_id": MEMBERSHIP_ID,
-        "membership_member_id": MEMBER_ID,
-        "membership_store_id": STORE_ID,
-        "membership_store_role": store_role,
-        "membership_status": "active",
-    }
+):
+    """_membership_context_select() 는 (Member, Store, Membership) 세 엔티티를 통째로
+    select 하므로, FakeResult.first() 도 그 3-튜플을 흉내낸다(컬럼 label dict 아님).
+    _context() 가 orm 객체 속성(member.id 등)으로 읽으므로 SimpleNamespace 로 대역."""
+    member = SimpleNamespace(
+        id=MEMBER_ID,
+        email="member@example.com",
+        name="Tempio Member",
+        oauth_provider="kakao",
+        status="active",
+        withdrawn_at=None,
+    )
+    store = SimpleNamespace(
+        id=STORE_ID,
+        name="Tempio Store",
+        address="Seoul",
+        status=store_status,
+    )
+    membership = SimpleNamespace(
+        id=MEMBERSHIP_ID,
+        member_id=MEMBER_ID,
+        store_id=STORE_ID,
+        store_role=store_role,
+        status="active",
+    )
+    return (member, store, membership)
 
 
 def _repo(session: FakeSession, *, invite_secret: str = "secret") -> PostgresAuthRepository:

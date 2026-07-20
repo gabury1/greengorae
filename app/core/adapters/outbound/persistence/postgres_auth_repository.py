@@ -82,28 +82,16 @@ def _membership_context_select(member_id: UUID, store_id: UUID | None = None):
     `find_active_membership_context_by_member_id(_and_store_id)`와
     `ensure_dev_membership_context`의 컨텍스트 확인 SELECT가 공유한다 —
     구 raw SQL(`from memberships mship join members m ... join stores s ...`)과
-    동일한 조인/필터/컬럼 라벨을 표현식으로 낸다. `_context()` 매퍼가 읽는
-    키(`member_id`/`store_id`/`membership_id` 등)에 정확히 대응하도록 라벨링한다.
+    동일한 조인/필터를 표현식으로 낸다. 세 엔티티를 통째로 select 하므로
+    컬럼 label(문자열)이 필요 없고, `_context()` 매퍼가 orm 객체 속성으로 읽어
+    문자열 키 정합성 리스크가 없다.
     `store_id`가 주어지면 특정 매장으로 좁힌다(구 `_and_store_id` 변형).
     """
+    # 세 엔티티를 통째로 select 한다(컬럼 label 대신). 각 엔티티가 자기 네임스페이스를
+    # 가지므로 id/store_id 이름 충돌이 없고, _context() 매퍼가 orm 객체 속성(member.id 등)으로
+    # 읽어 문자열 키(row["member_id"]) 정합성 리스크를 제거한다.
     stmt = (
-        select(
-            _MemberEntity.id.label("member_id"),
-            _MemberEntity.email.label("member_email"),
-            _MemberEntity.name.label("member_name"),
-            _MemberEntity.oauth_provider.label("member_oauth_provider"),
-            _MemberEntity.status.label("member_status"),
-            _MemberEntity.withdrawn_at.label("member_withdrawn_at"),
-            _StoreEntity.id.label("store_id"),
-            _StoreEntity.name.label("store_name"),
-            _StoreEntity.address.label("store_address"),
-            _StoreEntity.status.label("store_status"),
-            _MembershipEntity.id.label("membership_id"),
-            _MembershipEntity.member_id.label("membership_member_id"),
-            _MembershipEntity.store_id.label("membership_store_id"),
-            _MembershipEntity.store_role.label("membership_store_role"),
-            _MembershipEntity.status.label("membership_status"),
-        )
+        select(_MemberEntity, _StoreEntity, _MembershipEntity)
         .select_from(
             _MembershipEntity.__table__.join(
                 _MemberEntity.__table__, _MemberEntity.id == _MembershipEntity.member_id
@@ -329,7 +317,7 @@ class PostgresAuthRepository:
         with self.session_factory() as session:
             row = session.execute(
                 _membership_context_select(member_id)
-            ).mappings().first()
+            ).first()
         return self._context(row) if row else None
 
     def find_active_membership_context_by_member_id_and_store_id(
@@ -340,7 +328,7 @@ class PostgresAuthRepository:
         with self.session_factory() as session:
             row = session.execute(
                 _membership_context_select(member_id, store_id)
-            ).mappings().first()
+            ).first()
         return self._context(row) if row else None
 
     def ensure_dev_membership_context(self) -> AuthMembershipContext:
@@ -432,7 +420,7 @@ class PostgresAuthRepository:
             self._ensure_dev_mobile_test_data(session)
             row = session.execute(
                 _membership_context_select(DEV_MEMBER_ID, DEV_STORE_ID)
-            ).mappings().first()
+            ).first()
             session.commit()
         return self._context(row)
 
@@ -754,18 +742,33 @@ class PostgresAuthRepository:
                     .values(used_at=func.now())
                 )
 
-                row = dict(invitation)
-                row.update(
-                    {
-                        "membership_id": membership_entity.id,
-                        "membership_member_id": membership_entity.member_id,
-                        "membership_store_id": membership_entity.store_id,
-                        "membership_store_role": membership_entity.store_role,
-                        "membership_status": membership_entity.status,
-                    }
+                # 방금 만든 membership_entity + 위 read(invitation)의 member/store 값으로
+                # 컨텍스트를 직접 조립(_context 는 엔티티 튜플 전용이라 여기선 안 씀).
+                context = AuthMembershipContext(
+                    member=AuthMember(
+                        id=invitation["member_id"],
+                        email=invitation["member_email"],
+                        name=invitation["member_name"],
+                        oauth_provider=invitation["member_oauth_provider"],
+                        status=invitation["member_status"],
+                        withdrawn_at=invitation["member_withdrawn_at"],
+                    ),
+                    store=AuthStore(
+                        id=invitation["store_id"],
+                        name=invitation["store_name"],
+                        address=invitation["store_address"],
+                        status=invitation["store_status"],
+                    ),
+                    membership=AuthMembership(
+                        id=membership_entity.id,
+                        member_id=membership_entity.member_id,
+                        store_id=membership_entity.store_id,
+                        store_role=membership_entity.store_role,
+                        status=membership_entity.status,
+                    ),
                 )
                 session.commit()
-            return self._context(row)
+            return context
         except IntegrityError as exc:
             if _is_membership_uniqueness_integrity_error(exc):
                 raise AppException(AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE) from exc
@@ -1005,27 +1008,30 @@ class PostgresAuthRepository:
 
     @staticmethod
     def _context(row) -> AuthMembershipContext:
+        # row = (MemberOrm, StoreOrm, MembershipOrm) 튜플. 각 orm 엔티티 속성으로 읽어
+        # 포트 값객체로 변환한다 — 오타는 속성접근이라 타입체커/런타임이 즉시 잡는다.
+        member_orm, store_orm, membership_orm = row
         return AuthMembershipContext(
             member=AuthMember(
-                id=row["member_id"],
-                email=row["member_email"],
-                name=row["member_name"],
-                oauth_provider=row["member_oauth_provider"],
-                status=row["member_status"],
-                withdrawn_at=row["member_withdrawn_at"],
+                id=member_orm.id,
+                email=member_orm.email,
+                name=member_orm.name,
+                oauth_provider=member_orm.oauth_provider,
+                status=member_orm.status,
+                withdrawn_at=member_orm.withdrawn_at,
             ),
             store=AuthStore(
-                id=row["store_id"],
-                name=row["store_name"],
-                address=row["store_address"],
-                status=row["store_status"],
+                id=store_orm.id,
+                name=store_orm.name,
+                address=store_orm.address,
+                status=store_orm.status,
             ),
             membership=AuthMembership(
-                id=row["membership_id"],
-                member_id=row["membership_member_id"],
-                store_id=row["membership_store_id"],
-                store_role=row["membership_store_role"],
-                status=row["membership_status"],
+                id=membership_orm.id,
+                member_id=membership_orm.member_id,
+                store_id=membership_orm.store_id,
+                store_role=membership_orm.store_role,
+                status=membership_orm.status,
             ),
         )
 
