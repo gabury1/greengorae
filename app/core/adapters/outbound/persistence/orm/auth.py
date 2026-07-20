@@ -12,16 +12,16 @@
 저장소가 `Membership` 엔티티(초대 수락 시 멤버십 생성)를 써야 할 땐
 `orm/dashboard_user.py`의 클래스를 그대로 import해 재사용한다.
 
-## `StoreInvitation.store_id`에 `ForeignKey(...)`를 안 붙인 이유
-O1/O2/O3/O4와 같은 이유: `stores` 테이블은 아직 이 `Base.metadata`에
-매핑되어 있지 않다(O6 몫). 미매핑 테이블을 문자열로 가리키는 `ForeignKey`는
-`Base.metadata.create_all()`/`sorted_tables`가 의존순서를 정렬하며
-`NoReferencedTableError`로 죽는다. DB 레벨 FK
-(`fk_store_invitations_store_id_stores`)는 이미 마이그레이션이 보장하므로
-정합성 손실은 없다. 반대로 `RefreshToken.member_id`·
-`StoreInvitation.created_by_member_id → members.id`는 `members`가 O3에서
-이미 이 `Base.metadata`에 매핑되어 있으므로 FK를 유지한다(O1의
-`work_order_id`/O3의 `member_id` 패턴과 동일).
+## `StoreInvitation.store_id → stores.id` FK 복원
+과거 이 파일이 작성될 땐 `stores`가 아직 이 `Base.metadata`에 매핑되지
+않아(O6 몫) `store_id`에 FK를 붙일 수 없었다 — 미매핑 테이블을 문자열로
+가리키는 `ForeignKey`는 `Base.metadata.create_all()`/`sorted_tables`가
+의존순서를 정렬하며 `NoReferencedTableError`로 죽기 때문이다. 이제
+`orm/store.py`(O6)가 `Store`를 같은 `Base.metadata`에 매핑했으므로 타깃이
+해소된다 — DB 레벨 FK(`fk_store_invitations_store_id_stores`)를 ORM에도
+복원한다. `RefreshToken.member_id`·`StoreInvitation.created_by_member_id →
+members.id`도 `members`(O3 매핑) 타깃이 같은 metadata에 있으므로 FK를
+유지한다(O1의 `work_order_id`/O3의 `member_id` 패턴과 동일).
 
 ## CHECK 제약/부분 UNIQUE는 ORM에 안 옮긴다
 `ck_store_invitations_invite_role`, 부분 UNIQUE 인덱스
@@ -71,7 +71,7 @@ class StoreInvitation(Base):
     __tablename__ = "store_invitations"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
-    store_id: Mapped[uuid.UUID]  # stores 미매핑 — 클래스 docstring 참조
+    store_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("stores.id"))
     code_hash: Mapped[str] = mapped_column(Text)
     invite_role: Mapped[str] = mapped_column(Text)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

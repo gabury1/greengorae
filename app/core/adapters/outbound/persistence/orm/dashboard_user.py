@@ -6,14 +6,15 @@
 (`migrations/versions/20260606_0001_mvp_schema.py:38-61,150-165`)의
 컬럼·타입·server_default와 정확히 일치시킨다(R1 드리프트 방지).
 
-## `Membership.store_id`에 `ForeignKey(...)`를 안 붙인 이유
-O1(`orm/work_order.py`)·O2(`orm/control_override.py`)와 같은 이유: `stores`
-테이블은 아직 이 `Base.metadata`에 매핑되어 있지 않다(O6 몫). 미매핑 테이블을
-문자열로 가리키는 `ForeignKey`는 `Base.metadata.create_all()`/`sorted_tables`가
-의존순서를 정렬하며 `NoReferencedTableError`로 죽는다. DB 레벨 FK
-(`fk_memberships_store_id_stores`)는 이미 마이그레이션이 보장하므로 정합성
-손실은 없다. 반대로 `Membership.member_id → Member.id`는 같은 파일/메타데이터
-안에서 즉시 해소되므로 FK를 유지한다(O1의 `work_order_id` FK 패턴과 동일).
+## `Membership.store_id → stores.id` FK 복원
+과거 이 파일이 작성될 땐 `stores`가 아직 이 `Base.metadata`에 매핑되지
+않아(O6 몫) `store_id`에 FK를 붙일 수 없었다 — 미매핑 테이블을 문자열로
+가리키는 `ForeignKey`는 `Base.metadata.create_all()`/`sorted_tables`가
+의존순서를 정렬하며 `NoReferencedTableError`로 죽기 때문이다. 이제
+`orm/store.py`(O6)가 `Store`를 같은 `Base.metadata`에 매핑했으므로 타깃이
+해소된다 — DB 레벨 FK(`fk_memberships_store_id_stores`)를 ORM에도 복원한다.
+`Membership.member_id → Member.id`도 같은 파일/메타데이터 안에서 해소되므로
+FK를 유지한다(O1의 `work_order_id` FK 패턴과 동일).
 
 ## CHECK 제약/부분 UNIQUE는 ORM에 안 옮긴다
 `ck_members_oauth_provider`·`ck_members_status`·`ck_memberships_store_role`·
@@ -67,7 +68,7 @@ class Membership(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     member_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("members.id"))
-    store_id: Mapped[uuid.UUID]  # stores 미매핑 — 모듈 docstring 참조
+    store_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("stores.id"))
     store_role: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, server_default=text("'active'"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

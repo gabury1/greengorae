@@ -7,14 +7,12 @@ from sqlalchemy import (
     CursorResult,
     and_,
     bindparam,
-    column,
     delete,
     exists,
     false,
     func,
     literal,
     select,
-    table,
     true,
     update,
 )
@@ -31,6 +29,19 @@ from app.core.adapters.outbound.persistence.orm.auth import (
 from app.core.adapters.outbound.persistence.orm.dashboard_user import (
     Member as _MemberEntity,
     Membership as _MembershipEntity,
+)
+from app.core.adapters.outbound.persistence.orm.device import (
+    Aircon as _AirconEntity,
+    Hub as _HubEntity,
+    Node as _NodeEntity,
+)
+from app.core.adapters.outbound.persistence.orm.store import (
+    ComfortFeedback as _ComfortFeedbackEntity,
+    ControlDecision as _ControlDecisionEntity,
+    ControlPolicy as _ControlPolicyEntity,
+    DeviceCommand as _DeviceCommandEntity,
+    SensorReading as _SensorReadingEntity,
+    Store as _StoreEntity,
 )
 from app.core.ports.auth_repository import (
     AuthMember,
@@ -65,138 +76,6 @@ _MEMBERSHIP_UNIQUENESS_CONSTRAINTS = frozenset(
 )
 
 
-# `stores`는 아직 ORM 미매핑(O6 몫)이라 declarative 엔티티가 없다. 잠금·가드·조인
-# read에서 이 테이블을 SQLAlchemy Core 표현식으로 참조하려고 경량 `table()` 절을
-# 둔다(이 어댑터가 읽는/쓰는 물리 컬럼만). 새 테이블 정의가 아니라 기존 `stores`를
-# 가리키는 Core 핸들 — `Base.metadata`에 등록되지 않으므로 O3/O5 엔티티들과
-# `__tablename__` 중복 충돌도 없다.
-_stores = table(
-    "stores",
-    column("id"),
-    column("status"),
-    column("name"),
-    column("address"),
-    column("region"),
-    column("store_type"),
-    column("aircon_count"),
-    column("business_hours"),
-    column("updated_at"),
-)
-
-# dev seed 전용(ensure_dev_membership_context / _ensure_dev_mobile_test_data)으로만
-# 쓰이는 미매핑 런타임 테이블들의 경량 Core 핸들. `_stores`와 동일한 이유 —
-# 아직 O6/런타임 ORM 매핑 전이라 declarative 엔티티가 없어 `table()`로 참조한다.
-# ON CONFLICT upsert 타깃이라 pg_insert(...).excluded로 각 컬럼을 가리킨다.
-_aircons = table(
-    "aircons",
-    column("id"),
-    column("store_id"),
-    column("name"),
-    column("brand"),
-    column("protocol"),
-    column("model"),
-    column("rated_kw"),
-    column("install_location"),
-    column("status"),
-    column("updated_at"),
-)
-_hubs = table(
-    "hubs",
-    column("id"),
-    column("store_id"),
-    column("name"),
-    column("mac_address"),
-    column("firmware_version"),
-    column("ip_address"),
-    column("status"),
-    column("last_seen_at"),
-    column("updated_at"),
-)
-_nodes = table(
-    "nodes",
-    column("id"),
-    column("aircon_id"),
-    column("hub_id"),
-    column("name"),
-    column("mac_address"),
-    column("node_type"),
-    column("firmware_version"),
-    column("install_location"),
-    column("install_note"),
-    column("status"),
-    column("last_seen_at"),
-    column("updated_at"),
-)
-_control_policies = table(
-    "control_policies",
-    column("id"),
-    column("store_id"),
-    column("aircon_id"),
-    column("name"),
-    column("mode"),
-    column("status"),
-    column("min_target_temp"),
-    column("max_target_temp"),
-    column("default_target_temp"),
-    column("temperature_deadband_c"),
-    column("min_command_interval_seconds"),
-    column("business_hours_only"),
-    column("parameters"),
-    column("updated_at"),
-)
-_sensor_readings = table(
-    "sensor_readings",
-    column("id"),
-    column("node_id"),
-    column("temperature"),
-    column("humidity"),
-    column("extra"),
-    column("measured_at"),
-)
-_comfort_feedback = table(
-    "comfort_feedback",
-    column("id"),
-    column("store_id"),
-    column("member_id"),
-    column("feedback_type"),
-    column("created_at"),
-)
-_control_decisions = table(
-    "control_decisions",
-    column("id"),
-    column("store_id"),
-    column("aircon_id"),
-    column("policy_id"),
-    column("cycle_at"),
-    column("input_indoor_temp"),
-    column("input_outdoor_temp"),
-    column("input_humidity"),
-    column("target_temp"),
-    column("decided_action"),
-    column("decided_temp"),
-    column("reasoning"),
-    column("command_issued"),
-)
-_device_commands = table(
-    "device_commands",
-    column("id"),
-    column("decision_id"),
-    column("aircon_id"),
-    column("node_id"),
-    column("hub_id"),
-    column("member_id"),
-    column("command_type"),
-    column("payload"),
-    column("source"),
-    column("status"),
-    column("sent_at"),
-    column("acked_at"),
-    column("expires_at"),
-    column("error_message"),
-    column("created_at"),
-)
-
-
 def _membership_context_select(member_id: UUID, store_id: UUID | None = None):
     """활성 멤버십 컨텍스트 조인 read(members+stores+memberships)를 Core select로.
 
@@ -215,10 +94,10 @@ def _membership_context_select(member_id: UUID, store_id: UUID | None = None):
             _MemberEntity.oauth_provider.label("member_oauth_provider"),
             _MemberEntity.status.label("member_status"),
             _MemberEntity.withdrawn_at.label("member_withdrawn_at"),
-            _stores.c.id.label("store_id"),
-            _stores.c.name.label("store_name"),
-            _stores.c.address.label("store_address"),
-            _stores.c.status.label("store_status"),
+            _StoreEntity.id.label("store_id"),
+            _StoreEntity.name.label("store_name"),
+            _StoreEntity.address.label("store_address"),
+            _StoreEntity.status.label("store_status"),
             _MembershipEntity.id.label("membership_id"),
             _MembershipEntity.member_id.label("membership_member_id"),
             _MembershipEntity.store_id.label("membership_store_id"),
@@ -228,7 +107,7 @@ def _membership_context_select(member_id: UUID, store_id: UUID | None = None):
         .select_from(
             _MembershipEntity.__table__.join(
                 _MemberEntity.__table__, _MemberEntity.id == _MembershipEntity.member_id
-            ).join(_stores, _stores.c.id == _MembershipEntity.store_id)
+            ).join(_StoreEntity, _StoreEntity.id == _MembershipEntity.store_id)
         )
         .where(
             _MembershipEntity.member_id == member_id,
@@ -281,20 +160,22 @@ class PostgresAuthRepository:
       stores+memberships 조인 합성 dataclass read를 모듈 레벨
       `_membership_context_select()` Core select로 공유 표현한다.
     - `ensure_dev_membership_context`/`_ensure_dev_mobile_test_data` — dev
-      전용 시드 경로. 미매핑 런타임 테이블(경량 `table()` 핸들) 대상
+      전용 시드 경로. 매핑된 런타임 엔티티(`orm/device.py`·`orm/store.py`) 대상
       `pg_insert(...).on_conflict_do_update(...)`(부분 유니크 인덱스 타깃은
       `index_where=`로) upsert + `func.jsonb_build_object/array` jsonb 시드 +
       `now() - literal(timedelta)` interval로 표현. 개발 전용 경로도 정책상
       동일하게 표현식화한다.
 
-    `stores`(O6까지 ORM 미매핑)는 모듈 상단의 경량 `_stores = table("stores",
-    …)` Core 절로 참조한다 — 잠금·가드·조인 read가 `select(_stores.c.…)`/
-    `.with_for_update()`로 원자성을 그대로 유지하고, dev seed upsert도 `_stores`
-    등 경량 `table()` 핸들에 `pg_insert`한다. advisory 락
+    `stores`/`aircons`/`hubs`/`nodes`/`control_policies`/`sensor_readings`/
+    `comfort_feedback`/`control_decisions`/`device_commands`는 이제 declarative
+    엔티티(`orm/device.py`·`orm/store.py`)로 매핑됐다 — 과거 이 어댑터 상단에
+    두던 경량 `table()` Core 핸들 9개를 걷어내고 엔티티로 교체했다. 잠금·가드·
+    조인 read는 `select(_StoreEntity.…)`/`.with_for_update()`로 원자성을 그대로
+    유지하고, dev seed upsert도 각 엔티티에 `pg_insert`한다. advisory 락
     (`_email_normalized` 클레임)은 O3와 동형으로 `func.pg_advisory_xact_lock(
     func.hashtext(func.lower(...)))`로 이식한다(§7 R5). `members`/`memberships`
-    엔티티는 O3(`orm/dashboard_user.py`)가 이미 매핑한 것을 재사용— 같은
-    테이블을 이 어댑터에서 다시 매핑하지 않는다.
+    엔티티는 O3(`orm/dashboard_user.py`)가, `stores` 등은 O6(`orm/store.py`)가
+    이미 매핑한 것을 재사용— 같은 테이블을 이 어댑터에서 다시 매핑하지 않는다.
 
     메서드 하나 = `Session` 하나(open→flush→commit/rollback→close, §4-4) —
     구 "메서드=트랜잭션"(`engine.begin()`) 경계를 그대로 보존한다.
@@ -489,7 +370,7 @@ class PostgresAuthRepository:
             )
             session.execute(member_stmt)
 
-            store_stmt = pg_insert(_stores).values(
+            store_stmt = pg_insert(_StoreEntity).values(
                 id=DEV_STORE_ID,
                 name="Tempio Dev Store",
                 address="Local Dev Address",
@@ -562,9 +443,10 @@ class PostgresAuthRepository:
         ON CONFLICT DO UPDATE upsert는 `pg_insert(...).on_conflict_do_update(...)`,
         jsonb 시드는 `func.jsonb_build_object/array`, `now() - interval '…'`는
         DB now()에서 바인드 `timedelta`를 빼는 식(psycopg가 interval로 송신)으로
-        원본과 등가. 미매핑 런타임 테이블은 모듈 상단 경량 `table()` 핸들 참조.
+        원본과 등가. 런타임 테이블은 declarative 엔티티(`orm/device.py`·
+        `orm/store.py`)로 매핑돼 각 엔티티에 `pg_insert`한다.
         """
-        aircon_stmt = pg_insert(_aircons).values(
+        aircon_stmt = pg_insert(_AirconEntity).values(
             id=DEV_AIRCON_ID,
             store_id=DEV_STORE_ID,
             name="Dev Aircon 1",
@@ -589,7 +471,7 @@ class PostgresAuthRepository:
         )
         session.execute(aircon_stmt)
 
-        hub_stmt = pg_insert(_hubs).values(
+        hub_stmt = pg_insert(_HubEntity).values(
             id=DEV_HUB_ID,
             store_id=DEV_STORE_ID,
             name="Dev Hub 1",
@@ -613,7 +495,7 @@ class PostgresAuthRepository:
         )
         session.execute(hub_stmt)
 
-        node_stmt = pg_insert(_nodes).values(
+        node_stmt = pg_insert(_NodeEntity).values(
             [
                 {
                     "id": DEV_SENSOR_NODE_ID,
@@ -660,7 +542,7 @@ class PostgresAuthRepository:
         )
         session.execute(node_stmt)
 
-        policy_stmt = pg_insert(_control_policies).values(
+        policy_stmt = pg_insert(_ControlPolicyEntity).values(
             id=DEV_POLICY_ID,
             store_id=DEV_STORE_ID,
             aircon_id=None,
@@ -678,8 +560,8 @@ class PostgresAuthRepository:
         policy_stmt = policy_stmt.on_conflict_do_update(
             index_elements=["store_id"],
             index_where=and_(
-                _control_policies.c.aircon_id.is_(None),
-                _control_policies.c.status == "ACTIVE",
+                _ControlPolicyEntity.aircon_id.is_(None),
+                _ControlPolicyEntity.status == "ACTIVE",
             ),
             set_={
                 "name": policy_stmt.excluded.name,
@@ -697,10 +579,10 @@ class PostgresAuthRepository:
         session.execute(policy_stmt)
 
         session.execute(
-            delete(_sensor_readings).where(_sensor_readings.c.id == DEV_SENSOR_READING_ID)
+            delete(_SensorReadingEntity).where(_SensorReadingEntity.id == DEV_SENSOR_READING_ID)
         )
         session.execute(
-            pg_insert(_sensor_readings).values(
+            pg_insert(_SensorReadingEntity).values(
                 id=DEV_SENSOR_READING_ID,
                 node_id=DEV_SENSOR_NODE_ID,
                 temperature=25.40,
@@ -715,7 +597,7 @@ class PostgresAuthRepository:
             (DEV_FEEDBACK_COLD_ID, "TOO_COLD", timedelta(minutes=8)),
             (DEV_FEEDBACK_PAUSE_ID, "PAUSE_AUTOMATION", timedelta(minutes=4)),
         ):
-            feedback_stmt = pg_insert(_comfort_feedback).values(
+            feedback_stmt = pg_insert(_ComfortFeedbackEntity).values(
                 id=feedback_id,
                 store_id=DEV_STORE_ID,
                 member_id=DEV_MEMBER_ID,
@@ -731,7 +613,7 @@ class PostgresAuthRepository:
             )
             session.execute(feedback_stmt)
 
-        decision_stmt = pg_insert(_control_decisions).values(
+        decision_stmt = pg_insert(_ControlDecisionEntity).values(
             id=DEV_CONTROL_DECISION_ID,
             store_id=DEV_STORE_ID,
             aircon_id=DEV_AIRCON_ID,
@@ -764,7 +646,7 @@ class PostgresAuthRepository:
         )
         session.execute(decision_stmt)
 
-        command_stmt = pg_insert(_device_commands).values(
+        command_stmt = pg_insert(_DeviceCommandEntity).values(
             id=DEV_DEVICE_COMMAND_ID,
             decision_id=DEV_CONTROL_DECISION_ID,
             aircon_id=DEV_AIRCON_ID,
@@ -820,14 +702,14 @@ class PostgresAuthRepository:
                         _MemberEntity.oauth_provider.label("member_oauth_provider"),
                         _MemberEntity.status.label("member_status"),
                         _MemberEntity.withdrawn_at.label("member_withdrawn_at"),
-                        _stores.c.id.label("store_id"),
-                        _stores.c.name.label("store_name"),
-                        _stores.c.address.label("store_address"),
-                        _stores.c.status.label("store_status"),
+                        _StoreEntity.id.label("store_id"),
+                        _StoreEntity.name.label("store_name"),
+                        _StoreEntity.address.label("store_address"),
+                        _StoreEntity.status.label("store_status"),
                     )
                     .select_from(
                         _StoreInvitationEntity.__table__.join(
-                            _stores, _stores.c.id == _StoreInvitationEntity.store_id
+                            _StoreEntity, _StoreEntity.id == _StoreInvitationEntity.store_id
                         ).join(_MemberEntity.__table__, _MemberEntity.id == member_id)
                     )
                     .where(
@@ -835,7 +717,7 @@ class PostgresAuthRepository:
                         _StoreInvitationEntity.revoked_at.is_(None),
                         _StoreInvitationEntity.used_at.is_(None),
                         _StoreInvitationEntity.expires_at >= func.now(),
-                        _stores.c.status.in_(("ACTIVE", "ONBOARDING")),
+                        _StoreEntity.status.in_(("ACTIVE", "ONBOARDING")),
                         _MemberEntity.status == "active",
                         _MemberEntity.withdrawn_at.is_(None),
                         ~exists(
@@ -900,10 +782,10 @@ class PostgresAuthRepository:
         code_hash = self._hash_invite_code(connection_key)
         invitation_id = uuid7()
         with self.session_factory() as session:
-            # stores는 아직 ORM 미매핑 — 경량 `_stores` table() 절에 대한 Core
-            # select + FOR UPDATE로 행을 잠근다(O6 엔티티 매핑 전까지의 핸들).
+            # stores 락 — `Store` 엔티티(O6, orm/store.py)에 대한 Core select +
+            # FOR UPDATE로 행을 잠근다(구 경량 `table()` 핸들 대체).
             store = session.execute(
-                select(_stores.c.status).where(_stores.c.id == store_id).with_for_update()
+                select(_StoreEntity.status).where(_StoreEntity.id == store_id).with_for_update()
             ).mappings().first()
             if store is None:
                 raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
@@ -971,7 +853,7 @@ class PostgresAuthRepository:
     ) -> int:
         with self.session_factory() as session:
             store = session.execute(
-                select(literal(1)).select_from(_stores).where(_stores.c.id == store_id).with_for_update()
+                select(literal(1)).select_from(_StoreEntity).where(_StoreEntity.id == store_id).with_for_update()
             ).first()
             if store is None:
                 raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
@@ -1073,13 +955,13 @@ class PostgresAuthRepository:
                 _StoreInvitationEntity.expires_at,
                 _StoreInvitationEntity.revoked_at,
                 _StoreInvitationEntity.used_at,
-                _stores.c.status.label("store_status"),
+                _StoreEntity.status.label("store_status"),
                 _MemberEntity.status.label("member_status"),
                 _MemberEntity.withdrawn_at.label("member_withdrawn_at"),
             )
             .select_from(
                 _StoreInvitationEntity.__table__.join(
-                    _stores, _stores.c.id == _StoreInvitationEntity.store_id
+                    _StoreEntity, _StoreEntity.id == _StoreInvitationEntity.store_id
                 ).join(_MemberEntity.__table__, _MemberEntity.id == member_id)
             )
             .where(_StoreInvitationEntity.code_hash == code_hash)
