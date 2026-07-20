@@ -1,34 +1,19 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound]
-# 왜 이 레이어인가: auth_repository 포트(AuthMember/AuthMembershipContext/AuthRefreshToken 등
-#   계약)를 실제 Postgres로 '구현'한다. create_engine·text SQL·advisory lock·IntegrityError
-#   처리 등 인프라 디테일이 여기 다 산다. 즉 애플리케이션이 정의한 저장소 계약을 바깥 DB로
-#   내보내는 driven 어댑터 — 안(도메인/애플리케이션)이 요구한 걸 바깥 세계에 이행하는 문.
-# 의존 규칙: 안쪽(ports·common)만 import. 애플리케이션/인바운드 어댑터를 절대 역참조하지 않는다.
-# 경계 점검: ✅ import는 app.common.error(크로스커팅)와 app.core.ports.auth_repository(계약)뿐.
-#   sqlalchemy/uuid6 같은 인프라 라이브러리는 '구현'하는 이 레이어에서 정상. 반환 타입도 포트가
-#   정의한 값객체(AuthMember 등)로만 매핑해 계약을 그대로 지킨다 — 화살표가 바깥→안으로만 흐름.
-#═══════════════════════════════════════════════════════
-"""Postgres 기반 인증/멤버십 저장소 어댑터.
-
-app.core.ports.auth_repository가 정의한 AuthRepository 계약을 SQLAlchemy Core(text SQL)로
-구현한다. 핵심 책임: OAuth 회원 upsert·pending 계정 claim, 활성 멤버십 컨텍스트 조회,
-초대코드 소비/발급/폐기(HMAC 해시 + owner 쿨다운), refresh token 회전·폐기, 그리고
-개발용 시드(ensure_dev_*). 주요 협력자: 포트의 값객체(AuthMember/AuthStore/AuthMembership/
-AuthMembershipContext/AuthRefreshToken)로 결과를 매핑하고, app.common.error의 AppException/
-에러코드로 실패를 도메인 언어로 번역한다. 실제 저장소는 Postgres(members/stores/memberships/
-store_invitations/refresh_tokens 등).
-"""
-
 import hmac
 from datetime import datetime, timedelta
+from typing import cast
 from uuid import UUID
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import CursorResult, func, select, text, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
 from app.common.error import AppException, AuthErrorCode, DashboardErrorCode
+from app.core.adapters.outbound.persistence.orm.auth import (
+    RefreshToken as _RefreshTokenEntity,
+    StoreInvitation as _StoreInvitationEntity,
+)
+from app.core.adapters.outbound.persistence.orm.dashboard_user import Membership as _MembershipEntity
 from app.core.ports.auth_repository import (
     AuthMember,
     AuthMembership,
@@ -63,8 +48,6 @@ _MEMBERSHIP_UNIQUENESS_CONSTRAINTS = frozenset(
 
 
 def _is_membership_uniqueness_integrity_error(exc: IntegrityError) -> bool:
-    # 우선 psycopg diag.constraint_name으로 정확 판별. 드라이버/버전이 그걸 안 채우면(None)
-    # 메시지 문자열 fallback으로라도 유니크 위반을 잡아, "이미 매장 있음"을 500 대신 도메인 에러로.
     orig = getattr(exc, "orig", None)
     diag = getattr(orig, "diag", None)
     constraint_name = getattr(diag, "constraint_name", None)
@@ -76,11 +59,49 @@ def _is_membership_uniqueness_integrity_error(exc: IntegrityError) -> bool:
 
 
 class PostgresAuthRepository:
-    def __init__(self, database_url: str, invite_code_hash_secret: str):
-        # 초대코드 해시 비밀키가 없으면 초대 검증 자체가 불가 — 조용히 뜨는 대신 즉시 설정 에러.
+    """인증/매장연결 저장소 — O5 ORM화(07-ORM-전환-설계.md §5-1 확장, §8 O5).
+
+    entity CRUD(초대 수락 시 멤버십 생성, 초대키 발급/폐기, refresh token
+    생성/조회/회전/폐기)는 ORM `Session`(`select()`/`update()` Core 구문 포함,
+    §4-1 select()-only 규약)으로, 다음은 raw `text()`로 남긴다(§6 raw by
+    necessity/policy):
+    - `find_or_create_member_by_oauth`의 claim-or-upsert CTE — 원자적
+      `ON CONFLICT DO UPDATE` + 조건부 claim을 단일 쿼리로 묶어 `session.add()`
+      로 표현 불가(O1 INSERT…SELECT/O4 `upsert_hub`와 같은 클래스).
+    - `find_active_membership_context_by_member_id(_and_store_id)` — members+
+      stores+memberships 조인 합성 dataclass read(§6 표 "auth.find_active_
+      membership_context_by_member_id" raw by policy — 순수 read라 (c)
+      write/identity-map 미충족).
+    - `ensure_dev_membership_context`/`_ensure_dev_mobile_test_data` — dev
+      전용 시드 경로. `stores`(O6까지 미매핑)를 포함해 여러 미매핑 테이블에
+      `ON CONFLICT DO UPDATE` upsert를 쓰므로 전량 raw 유지.
+    - `use_invitation_to_create_membership`의 초대 lock+검증 SELECT
+      (`FOR UPDATE OF si`, stores/members 조인) — 조건이 많은 유효성 판정
+      read라 raw 유지. 락 이후의 실제 쓰기(멤버십 생성·초대 소진 표시)는
+      ORM으로 치환.
+    - `create_store_invitation`/`revoke_active_store_invitation`의 `stores`
+      락(`FOR UPDATE`)과 rate-limit/존재확인 가드 read — stores 미매핑
+      (O1/O3와 같은 이유) + 가드는 엔티티를 반환하지 않아 raw 유지.
+
+    `stores` 행 잠금은 O1/O3와 동일하게 raw `text(... FOR UPDATE)`로 남는다
+    (stores ORM 엔티티는 O6 몫). advisory 락(`_email_normalized` 클레임)은
+    O3와 동형으로 `func.pg_advisory_xact_lock(func.hashtext(func.lower(...)))`
+    로 이식한다(§7 R5). `members`/`memberships` 엔티티는 O3(`orm/dashboard_user.py`)
+    가 이미 매핑한 것을 재사용— 같은 테이블을 이 어댑터에서 다시 매핑하지
+    않는다.
+
+    메서드 하나 = `Session` 하나(open→flush→commit/rollback→close, §4-4) —
+    구 "메서드=트랜잭션"(`engine.begin()`) 경계를 그대로 보존한다.
+
+    O5는 auth의 독립 엔진(구 `postgres_auth_repository.py:58 create_engine`)을
+    완전히 제거한다 — container가 소유한 프로세스 단일 `sessionmaker`를
+    주입받는다(§4-3/§4-4, O0-1/O0-2에서 예고된 2엔진→1엔진 병합의 완결).
+    """
+
+    def __init__(self, session_factory: sessionmaker[Session], invite_code_hash_secret: str):
         if not invite_code_hash_secret:
             raise AppException(AuthErrorCode.AUTH_CONFIG_NOT_READY)
-        self.engine = create_engine(database_url, pool_pre_ping=True)
+        self.session_factory = session_factory
         self._invite_code_hash_secret = invite_code_hash_secret
 
     def find_or_create_member_by_oauth(
@@ -92,19 +113,12 @@ class PostgresAuthRepository:
         email_verified: bool = False,
     ) -> AuthMember:
         email_normalized = email.strip().lower() if email else None
-        with self.engine.begin() as conn:
+        with self.session_factory() as session:
             if email_normalized:
-                # 같은 이메일로 동시 로그인이 들어와도 pending-claim/insert가 겹치지 않게
-                # 이메일 단위 advisory 트랜잭션 락으로 직렬화(중복 회원 생성 방지).
-                conn.execute(
-                    text("select pg_advisory_xact_lock(hashtext(lower(:email)))"),
-                    {"email": email_normalized},
+                session.execute(
+                    select(func.pg_advisory_xact_lock(func.hashtext(func.lower(email_normalized))))
                 )
-            # 단일 왕복으로 두 경로를 시도한다:
-            #  claimed  = 미리 만들어 둔 pending 계정(초대로 선생성)을 이 OAuth 신원으로 흡수,
-            #  upserted = claim 대상이 없을 때 신규 insert 또는 (provider,subject) 충돌 시 갱신.
-            # union all + limit 1 은 둘 중 실제 발생한 행 하나만 집어낸다.
-            row = conn.execute(
+            row = session.execute(
                 text(
                     """
                     with claimed as (
@@ -159,22 +173,21 @@ class PostgresAuthRepository:
                     "oauth_subject": oauth_subject,
                     "email": email_normalized,
                     "email_normalized": email_normalized,
-                    # pending 계정은 'pending:<email>' subject로 심어둠 — 검증된 이메일일 때만 claim 허용.
                     "pending_subject": f"pending:{email_normalized}" if email_normalized else None,
                     "can_claim_pending": bool(email_verified and email_normalized),
                     "name": name,
-                    # 이름 미제공 신규 회원의 NOT NULL 기본값.
                     "insert_name": name or "사용자",
                 },
             ).mappings().first()
+            session.commit()
         return self._member(row)
 
     def find_active_membership_context_by_member_id(
         self,
         member_id: UUID,
     ) -> AuthMembershipContext | None:
-        with self.engine.connect() as conn:
-            row = conn.execute(
+        with self.session_factory() as session:
+            row = session.execute(
                 text(
                     """
                     select
@@ -212,8 +225,8 @@ class PostgresAuthRepository:
         member_id: UUID,
         store_id: UUID,
     ) -> AuthMembershipContext | None:
-        with self.engine.connect() as conn:
-            row = conn.execute(
+        with self.session_factory() as session:
+            row = session.execute(
                 text(
                     """
                     select
@@ -250,8 +263,8 @@ class PostgresAuthRepository:
     def ensure_dev_membership_context(self) -> AuthMembershipContext:
         """DEVELOPMENT TEST ONLY. Remove this dev seed path before production deployment."""
         membership_id = uuid7()
-        with self.engine.begin() as conn:
-            conn.execute(
+        with self.session_factory() as session:
+            session.execute(
                 text(
                     """
                     insert into members (
@@ -277,7 +290,7 @@ class PostgresAuthRepository:
                 ),
                 {"member_id": DEV_MEMBER_ID},
             )
-            conn.execute(
+            session.execute(
                 text(
                     """
                     insert into stores (
@@ -322,7 +335,7 @@ class PostgresAuthRepository:
                 ),
                 {"store_id": DEV_STORE_ID},
             )
-            conn.execute(
+            session.execute(
                 text(
                     """
                     insert into memberships (
@@ -348,8 +361,8 @@ class PostgresAuthRepository:
                     "store_id": DEV_STORE_ID,
                 },
             )
-            self._ensure_dev_mobile_test_data(conn)
-            row = conn.execute(
+            self._ensure_dev_mobile_test_data(session)
+            row = session.execute(
                 text(
                     """
                     select
@@ -384,11 +397,12 @@ class PostgresAuthRepository:
                     "store_id": DEV_STORE_ID,
                 },
             ).mappings().first()
+            session.commit()
         return self._context(row)
 
-    def _ensure_dev_mobile_test_data(self, conn) -> None:
+    def _ensure_dev_mobile_test_data(self, session: Session) -> None:
         """DEVELOPMENT TEST ONLY. Seed enough data for mobile app integration checks."""
-        conn.execute(
+        session.execute(
             text(
                 """
                 insert into aircons (
@@ -418,7 +432,7 @@ class PostgresAuthRepository:
             ),
             {"aircon_id": DEV_AIRCON_ID, "store_id": DEV_STORE_ID},
         )
-        conn.execute(
+        session.execute(
             text(
                 """
                 insert into hubs (
@@ -447,7 +461,7 @@ class PostgresAuthRepository:
             ),
             {"hub_id": DEV_HUB_ID, "store_id": DEV_STORE_ID},
         )
-        conn.execute(
+        session.execute(
             text(
                 """
                 insert into nodes (
@@ -502,7 +516,7 @@ class PostgresAuthRepository:
                 "hub_id": DEV_HUB_ID,
             },
         )
-        conn.execute(
+        session.execute(
             text(
                 """
                 insert into control_policies (
@@ -541,12 +555,11 @@ class PostgresAuthRepository:
             ),
             {"policy_id": DEV_POLICY_ID, "store_id": DEV_STORE_ID},
         )
-        # 시드 센서값은 고정 id라 재실행 시 delete 후 insert — measured_at을 매번 '방금'으로 갱신.
-        conn.execute(
+        session.execute(
             text("delete from sensor_readings where id = :sensor_reading_id"),
             {"sensor_reading_id": DEV_SENSOR_READING_ID},
         )
-        conn.execute(
+        session.execute(
             text(
                 """
                 insert into sensor_readings (
@@ -572,7 +585,7 @@ class PostgresAuthRepository:
             (DEV_FEEDBACK_COLD_ID, "TOO_COLD", "8 minutes"),
             (DEV_FEEDBACK_PAUSE_ID, "PAUSE_AUTOMATION", "4 minutes"),
         ):
-            conn.execute(
+            session.execute(
                 text(
                     """
                     insert into comfort_feedback (
@@ -599,7 +612,7 @@ class PostgresAuthRepository:
                     "offset": offset,
                 },
             )
-        conn.execute(
+        session.execute(
             text(
                 """
                 insert into control_decisions (
@@ -642,7 +655,7 @@ class PostgresAuthRepository:
                 "policy_id": DEV_POLICY_ID,
             },
         )
-        conn.execute(
+        session.execute(
             text(
                 """
                 insert into device_commands (
@@ -688,6 +701,7 @@ class PostgresAuthRepository:
                 "hub_id": DEV_HUB_ID,
             },
         )
+
     def use_invitation_to_create_membership(
         self,
         member_id: UUID,
@@ -695,104 +709,85 @@ class PostgresAuthRepository:
     ) -> AuthMembershipContext:
         code_hash = self._hash_invite_code(invite_code)
         membership_id = uuid7()
-        with self.engine.begin() as conn:
-            # 초대·매장·회원을 한 쿼리로 검증하고 초대행을 for update로 잠근다 —
-            # 같은 코드로 동시에 두 명이 소비하려는 레이스를 직렬화(더블 소비 방지).
-            invitation = conn.execute(
-                text(
-                    """
-                    select
-                        si.id as invitation_id,
-                        si.invite_role as invite_role,
-                        m.id as member_id,
-                        m.email as member_email,
-                        m.name as member_name,
-                        m.oauth_provider as member_oauth_provider,
-                        m.status as member_status,
-                        m.withdrawn_at as member_withdrawn_at,
-                        s.id as store_id,
-                        s.name as store_name,
-                        s.address as store_address,
-                        s.status as store_status
-                    from store_invitations si
-                    join stores s on s.id = si.store_id
-                    join members m on m.id = :member_id
-                    where si.code_hash = :code_hash
-                      and si.revoked_at is null
-                      and si.used_at is null
-                      and si.expires_at >= now()
-                      and s.status in ('ACTIVE', 'ONBOARDING')
-                      and m.status = 'active'
-                      and m.withdrawn_at is null
-                      and not exists (
-                          select 1
-                          from memberships existing
-                          where existing.member_id = :member_id
-                            and existing.status = 'active'
-                      )
-                    for update of si
-                    """
-                ),
-                {
-                    "code_hash": code_hash,
-                    "member_id": member_id,
-                },
-            ).mappings().first()
-            # 위 쿼리는 유효할 때만 행을 낸다. None이면 '왜' 실패인지 재조회해 정확한 에러코드로.
-            if invitation is None:
-                self._raise_invitation_error(conn, code_hash, member_id)
-
-            try:
-                membership = conn.execute(
+        try:
+            with self.session_factory() as session:
+                invitation = session.execute(
                     text(
                         """
-                        insert into memberships (
-                            id, member_id, store_id, store_role, status
-                        )
-                        values (
-                            :membership_id, :member_id, :store_id, :store_role, 'active'
-                        )
-                        returning id, member_id, store_id, store_role, status
+                        select
+                            si.id as invitation_id,
+                            si.invite_role as invite_role,
+                            m.id as member_id,
+                            m.email as member_email,
+                            m.name as member_name,
+                            m.oauth_provider as member_oauth_provider,
+                            m.status as member_status,
+                            m.withdrawn_at as member_withdrawn_at,
+                            s.id as store_id,
+                            s.name as store_name,
+                            s.address as store_address,
+                            s.status as store_status
+                        from store_invitations si
+                        join stores s on s.id = si.store_id
+                        join members m on m.id = :member_id
+                        where si.code_hash = :code_hash
+                          and si.revoked_at is null
+                          and si.used_at is null
+                          and si.expires_at >= now()
+                          and s.status in ('ACTIVE', 'ONBOARDING')
+                          and m.status = 'active'
+                          and m.withdrawn_at is null
+                          and not exists (
+                              select 1
+                              from memberships existing
+                              where existing.member_id = :member_id
+                                and existing.status = 'active'
+                          )
+                        for update of si
                         """
                     ),
                     {
-                        "membership_id": membership_id,
+                        "code_hash": code_hash,
                         "member_id": member_id,
-                        "store_id": invitation["store_id"],
-                        "store_role": invitation["invite_role"],
                     },
                 ).mappings().first()
-            except IntegrityError as exc:
-                # 위 not exists 게이트를 통과한 뒤에도 동시 삽입이 유니크 제약에 걸릴 수 있음 —
-                # DB 제약이 최종 심판. 유니크 위반이면 '이미 매장 있음' 도메인 에러로 번역.
-                if _is_membership_uniqueness_integrity_error(exc):
-                    raise AppException(AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE) from exc
-                raise
+                if invitation is None:
+                    self._raise_invitation_error(session, code_hash, member_id)
 
-            # 같은 트랜잭션 안에서 초대를 소비 처리 — 멤버십 생성과 원자적으로 묶여야 함.
-            conn.execute(
-                text(
-                    """
-                    update store_invitations
-                    set used_at = now()
-                    where id = :invitation_id
-                    """
-                ),
-                {"invitation_id": invitation["invitation_id"]},
-            )
+                # entity CRUD(§5-1 확장): 잠금·유효성 판정은 위 raw read가 끝냈으니
+                # 실제 쓰기(멤버십 생성, 초대 소진 표시)는 ORM으로 치환한다.
+                membership_entity = _MembershipEntity(
+                    id=membership_id,
+                    member_id=member_id,
+                    store_id=invitation["store_id"],
+                    store_role=invitation["invite_role"],
+                    status="active",
+                )
+                session.add(membership_entity)
+                session.flush()
 
-            # _context가 기대하는 membership_* 키를 초대 조회 결과에 덧대 하나의 행으로 합친다.
-            row = dict(invitation)
-            row.update(
-                {
-                    "membership_id": membership["id"],
-                    "membership_member_id": membership["member_id"],
-                    "membership_store_id": membership["store_id"],
-                    "membership_store_role": membership["store_role"],
-                    "membership_status": membership["status"],
-                }
-            )
-        return self._context(row)
+                session.execute(
+                    update(_StoreInvitationEntity)
+                    .where(_StoreInvitationEntity.id == invitation["invitation_id"])
+                    .values(used_at=func.now())
+                )
+
+                row = dict(invitation)
+                row.update(
+                    {
+                        "membership_id": membership_entity.id,
+                        "membership_member_id": membership_entity.member_id,
+                        "membership_store_id": membership_entity.store_id,
+                        "membership_store_role": membership_entity.store_role,
+                        "membership_status": membership_entity.status,
+                    }
+                )
+                session.commit()
+            return self._context(row)
+        except IntegrityError as exc:
+            if _is_membership_uniqueness_integrity_error(exc):
+                raise AppException(AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE) from exc
+            raise
 
     def create_store_invitation(
         self,
@@ -804,8 +799,9 @@ class PostgresAuthRepository:
     ) -> None:
         code_hash = self._hash_invite_code(connection_key)
         invitation_id = uuid7()
-        with self.engine.begin() as conn:
-            store = conn.execute(
+        with self.session_factory() as session:
+            # stores는 아직 ORM 미매핑 — raw FOR UPDATE 유지(O1/O3와 같은 이유).
+            store = session.execute(
                 text("select status from stores where id = :store_id for update"),
                 {"store_id": store_id},
             ).mappings().first()
@@ -818,7 +814,7 @@ class PostgresAuthRepository:
             # 쿨다운 비교는 created_at(server_default now() = DB 시계)과 같은 시계로 —
             # 앱 호스트 시계와 섞으면 clock skew로 rate limit이 죽거나 계속 걸린다.
             # revoked/used 행도 윈도우 안이면 카운트한다(폐기-재발급 스팸도 스로틀).
-            recent = conn.execute(
+            recent = session.execute(
                 text(
                     """
                     select 1
@@ -840,7 +836,7 @@ class PostgresAuthRepository:
             # attribution은 있으면 좋은 값 — 세션의 member가 members에 없으면(삭제/dev 엣지)
             # FK 위반으로 500 나는 대신 null로 낮춘다. 발급 자체는 막지 않는다.
             if created_by_member_id is not None:
-                member_exists = conn.execute(
+                member_exists = session.execute(
                     text("select 1 from members where id = :m limit 1"),
                     {"m": created_by_member_id},
                 ).first()
@@ -848,69 +844,58 @@ class PostgresAuthRepository:
                     created_by_member_id = None
 
             # 아직 안 쓴 미만료 owner 초대는 폐기 — owner 초대코드는 최신 키 하나만 유효.
-            conn.execute(
-                text(
-                    """
-                    update store_invitations
-                    set revoked_at = now()
-                    where store_id = :store_id
-                      and invite_role = 'owner'
-                      and used_at is null
-                      and revoked_at is null
-                    """
-                ),
-                {"store_id": store_id},
+            session.execute(
+                update(_StoreInvitationEntity)
+                .where(
+                    _StoreInvitationEntity.store_id == store_id,
+                    _StoreInvitationEntity.invite_role == "owner",
+                    _StoreInvitationEntity.used_at.is_(None),
+                    _StoreInvitationEntity.revoked_at.is_(None),
+                )
+                .values(revoked_at=func.now())
             )
 
-            conn.execute(
-                text(
-                    """
-                    insert into store_invitations (
-                        id, store_id, code_hash, invite_role, expires_at, created_by_member_id
-                    )
-                    values (
-                        :id, :store_id, :code_hash, :invite_role, :expires_at, :created_by_member_id
-                    )
-                    """
-                ),
-                {
-                    "id": invitation_id,
-                    "store_id": store_id,
-                    "code_hash": code_hash,
-                    "invite_role": invite_role,
-                    "expires_at": expires_at,
-                    "created_by_member_id": created_by_member_id,
-                },
+            session.add(
+                _StoreInvitationEntity(
+                    id=invitation_id,
+                    store_id=store_id,
+                    code_hash=code_hash,
+                    invite_role=invite_role,
+                    expires_at=expires_at,
+                    created_by_member_id=created_by_member_id,
+                )
             )
+            session.flush()
+            session.commit()
 
     def revoke_active_store_invitation(
         self,
         store_id: UUID,
         invite_role: str,
     ) -> int:
-        with self.engine.begin() as conn:
-            store = conn.execute(
+        with self.session_factory() as session:
+            store = session.execute(
                 text("select 1 from stores where id = :store_id for update"),
                 {"store_id": store_id},
             ).first()
             if store is None:
                 raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
 
-            result = conn.execute(
-                text(
-                    """
-                    update store_invitations
-                    set revoked_at = now()
-                    where store_id = :store_id
-                      and invite_role = :invite_role
-                      and used_at is null
-                      and revoked_at is null
-                      and expires_at >= now()
-                    """
+            result = cast(
+                CursorResult,
+                session.execute(
+                    update(_StoreInvitationEntity)
+                    .where(
+                        _StoreInvitationEntity.store_id == store_id,
+                        _StoreInvitationEntity.invite_role == invite_role,
+                        _StoreInvitationEntity.used_at.is_(None),
+                        _StoreInvitationEntity.revoked_at.is_(None),
+                        _StoreInvitationEntity.expires_at >= func.now(),
+                    )
+                    .values(revoked_at=func.now())
                 ),
-                {"store_id": store_id, "invite_role": invite_role},
             )
-        # 실제로 폐기된 행 수를 호출측에 돌려줌(0이면 폐기할 활성 초대가 없었다는 뜻).
+            session.commit()
         return int(result.rowcount or 0)
 
     def create_refresh_token(
@@ -919,44 +904,28 @@ class PostgresAuthRepository:
         member_id: UUID,
         expires_at: datetime,
     ) -> AuthRefreshToken:
-        with self.engine.begin() as conn:
-            # 새 토큰 발급 전 이 회원의 기존 유효 토큰을 모두 폐기 — 단일 활성 세션 보장.
-            conn.execute(
-                text(
-                    """
-                    update refresh_tokens
-                    set revoked_at = now()
-                    where member_id = :member_id
-                      and revoked_at is null
-                    """
-                ),
-                {"member_id": member_id},
+        with self.session_factory() as session:
+            session.execute(
+                update(_RefreshTokenEntity)
+                .where(
+                    _RefreshTokenEntity.member_id == member_id,
+                    _RefreshTokenEntity.revoked_at.is_(None),
+                )
+                .values(revoked_at=func.now())
             )
-            row = conn.execute(
-                text(
-                    """
-                    insert into refresh_tokens (id, member_id, expires_at)
-                    values (:id, :member_id, :expires_at)
-                    returning id, member_id, expires_at, revoked_at
-                    """
-                ),
-                {"id": token_id, "member_id": member_id, "expires_at": expires_at},
-            ).mappings().first()
-        return self._refresh_token(row)
+            entity = _RefreshTokenEntity(id=token_id, member_id=member_id, expires_at=expires_at)
+            session.add(entity)
+            session.flush()
+            token = self._refresh_token_from_entity(entity)
+            session.commit()
+        return token
 
     def find_refresh_token(self, token_id: UUID) -> AuthRefreshToken | None:
-        with self.engine.connect() as conn:
-            row = conn.execute(
-                text(
-                    """
-                    select id, member_id, expires_at, revoked_at
-                    from refresh_tokens
-                    where id = :id
-                    """
-                ),
-                {"id": token_id},
-            ).mappings().first()
-        return self._refresh_token(row) if row else None
+        with self.session_factory() as session:
+            entity = session.execute(
+                select(_RefreshTokenEntity).where(_RefreshTokenEntity.id == token_id)
+            ).scalar_one_or_none()
+        return self._refresh_token_from_entity(entity) if entity is not None else None
 
     def rotate_refresh_token(
         self,
@@ -965,50 +934,37 @@ class PostgresAuthRepository:
         member_id: UUID,
         expires_at: datetime,
     ) -> AuthRefreshToken:
-        with self.engine.begin() as conn:
-            result = conn.execute(
-                text(
-                    """
-                    update refresh_tokens
-                    set revoked_at = now()
-                    where id = :current_token_id
-                      and revoked_at is null
-                    """
+        with self.session_factory() as session:
+            result = cast(
+                CursorResult,
+                session.execute(
+                    update(_RefreshTokenEntity)
+                    .where(
+                        _RefreshTokenEntity.id == current_token_id,
+                        _RefreshTokenEntity.revoked_at.is_(None),
+                    )
+                    .values(revoked_at=func.now())
                 ),
-                {"current_token_id": current_token_id},
             )
-            # rowcount != 1 이면 현재 토큰이 이미 폐기됨(재사용 탐지) — 회전 거부.
-            # 조건부 update 자체가 원자적 CAS라 동시 회전 레이스도 하나만 통과한다.
             if result.rowcount != 1:
                 raise AppException(AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED)
-            row = conn.execute(
-                text(
-                    """
-                    insert into refresh_tokens (id, member_id, expires_at)
-                    values (:id, :member_id, :expires_at)
-                    returning id, member_id, expires_at, revoked_at
-                    """
-                ),
-                {"id": next_token_id, "member_id": member_id, "expires_at": expires_at},
-            ).mappings().first()
-        return self._refresh_token(row)
+            entity = _RefreshTokenEntity(id=next_token_id, member_id=member_id, expires_at=expires_at)
+            session.add(entity)
+            session.flush()
+            token = self._refresh_token_from_entity(entity)
+            session.commit()
+        return token
 
     def revoke_refresh_token(self, token_id: UUID) -> None:
-        with self.engine.begin() as conn:
-            # coalesce로 이미 폐기된 토큰의 원래 revoked_at을 보존(멱등 — 재호출해도 시각 안 밀림).
-            conn.execute(
-                text(
-                    """
-                    update refresh_tokens
-                    set revoked_at = coalesce(revoked_at, now())
-                    where id = :id
-                    """
-                ),
-                {"id": token_id},
+        with self.session_factory() as session:
+            session.execute(
+                update(_RefreshTokenEntity)
+                .where(_RefreshTokenEntity.id == token_id)
+                .values(revoked_at=func.coalesce(_RefreshTokenEntity.revoked_at, func.now()))
             )
+            session.commit()
 
     def _hash_invite_code(self, invite_code: str) -> str:
-        # 초대코드는 평문 저장 금지 — 정규화 후 HMAC-SHA256으로 해시해 code_hash로만 비교/저장.
         normalized = invite_code.strip().lower()
         return hmac.digest(
             self._invite_code_hash_secret.encode("utf-8"),
@@ -1016,10 +972,8 @@ class PostgresAuthRepository:
             "sha256",
         ).hex()
 
-    def _raise_invitation_error(self, conn, code_hash: str, member_id: UUID) -> None:
-        # 소비 쿼리가 실패했을 때 '무엇이 원인인지'를 게이트를 하나씩 되짚어 구체 에러코드로 매핑.
-        # 순서가 곧 우선순위(폐기 > 사용됨 > 만료 > 매장 비활성 > 회원 불가 > 이미 매장 보유).
-        row = conn.execute(
+    def _raise_invitation_error(self, session: Session, code_hash: str, member_id: UUID) -> None:
+        row = session.execute(
             text(
                 """
                 select
@@ -1044,14 +998,13 @@ class PostgresAuthRepository:
             raise AppException(AuthErrorCode.AUTH_INVITE_REVOKED)
         if row["used_at"] is not None:
             raise AppException(AuthErrorCode.AUTH_INVITE_ALREADY_USED)
-        # DB now()가 아닌 앱 시계지만 만료는 tz-aware 비교라 안전 — 초대의 tzinfo에 맞춰 비교.
         if row["expires_at"] < datetime.now(tz=row["expires_at"].tzinfo):
             raise AppException(AuthErrorCode.AUTH_INVITE_EXPIRED)
         if row["store_status"] not in ("ACTIVE", "ONBOARDING"):
             raise AppException(AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
         if row["member_status"] != "active" or row["member_withdrawn_at"] is not None:
             raise AppException(AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)
-        active_membership = conn.execute(
+        active_membership = session.execute(
             text(
                 """
                 select true as active_membership_exists
@@ -1065,10 +1018,8 @@ class PostgresAuthRepository:
         ).mappings().first()
         if active_membership is not None:
             raise AppException(AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE)
-        # 모든 개별 게이트를 통과했는데도 소비가 실패했다면 원인 불명 — 안전하게 무효 처리.
         raise AppException(AuthErrorCode.AUTH_INVITE_INVALID)
 
-    # ── 아래 매퍼들: DB row(dict-like)를 포트가 정의한 값객체로 변환하는 경계 번역기.
     @staticmethod
     def _member(row) -> AuthMember:
         return AuthMember(
@@ -1107,10 +1058,10 @@ class PostgresAuthRepository:
         )
 
     @staticmethod
-    def _refresh_token(row) -> AuthRefreshToken:
+    def _refresh_token_from_entity(entity: _RefreshTokenEntity) -> AuthRefreshToken:
         return AuthRefreshToken(
-            id=row["id"],
-            member_id=row["member_id"],
-            expires_at=row["expires_at"],
-            revoked_at=row["revoked_at"],
+            id=entity.id,
+            member_id=entity.member_id,
+            expires_at=entity.expires_at,
+            revoked_at=entity.revoked_at,
         )

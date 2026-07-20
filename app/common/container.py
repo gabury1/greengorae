@@ -30,19 +30,21 @@ import logging
 from dataclasses import dataclass
 from datetime import timedelta
 
+from sqlalchemy.orm import sessionmaker
+
 from app.common.config import Settings
 from app.core.adapters.inbound.mqtt_subscriber import MqttSubscriber
-from app.core.adapters.outbound.jwt_auth_token_service import JwtAuthTokenService
-from app.core.adapters.outbound.mqtt_publisher import MqttPublisher
-from app.core.adapters.outbound.oauth_social_provider_verifier import OAuthSocialProviderVerifier
-from app.core.adapters.outbound.postgres_device_repository import PostgresDeviceRepository
-from app.core.adapters.outbound.postgres_dashboard_user_repository import PostgresDashboardUserRepository
-from app.core.adapters.outbound.postgres_work_order_repository import PostgresWorkOrderRepository
-from app.core.adapters.outbound.postgres_auth_repository import PostgresAuthRepository
-from app.core.adapters.outbound.postgres_dashboard_admin_repository import PostgresDashboardAdminRepository
-from app.core.adapters.outbound.postgres_repo import PostgresRepository
-from app.core.adapters.outbound.not_configured_dashboard_token_verifier import NotConfiguredDashboardTokenVerifier
-from app.core.adapters.outbound.supabase_dashboard_token_verifier import SupabaseDashboardTokenVerifier
+from app.core.adapters.outbound.auth.jwt_auth_token_service import JwtAuthTokenService
+from app.core.adapters.outbound.messaging.mqtt_publisher import MqttPublisher
+from app.core.adapters.outbound.auth.oauth_social_provider_verifier import OAuthSocialProviderVerifier
+from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
+from app.core.adapters.outbound.persistence.postgres_dashboard_user_repository import PostgresDashboardUserRepository
+from app.core.adapters.outbound.persistence.postgres_work_order_repository import PostgresWorkOrderRepository
+from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
+from app.core.adapters.outbound.persistence.postgres_dashboard_admin_repository import PostgresDashboardAdminRepository
+from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.auth.not_configured_dashboard_token_verifier import NotConfiguredDashboardTokenVerifier
+from app.core.adapters.outbound.auth.supabase_dashboard_token_verifier import SupabaseDashboardTokenVerifier
 from app.core.application import (
     ArchiveDashboardMembershipUsecase,
     CreateDashboardMembershipUsecase,
@@ -109,7 +111,7 @@ from app.core.application.device import (
     SetIntervalUsecase,
     SetProtocolUsecase,
 )
-from app.core.adapters.outbound.postgres_control_override_repository import (
+from app.core.adapters.outbound.persistence.postgres_control_override_repository import (
     PostgresControlOverrideRepository,
 )
 from app.core.ports.control_override_repository import ControlOverrideRepository
@@ -232,8 +234,13 @@ def build_app_container(settings: Settings) -> AppContainer:
     node_service = NodeService(device_repo)
     hub_service = HubService(device_repo)
     node_config_service = NodeConfigService()
+    # auth 저장소는 ORM(Session) 기반이라 sessionmaker 를 주입받는다.
+    # 별도 엔진을 또 만들지 않고 repo(PostgresRepository)가 소유한 프로세스 단일
+    # 엔진을 재사용해 sessionmaker 하나를 만든다 — 2엔진 파편을 auth 범위에서 해소.
+    # (나머지 raw 리포는 아직 repo.engine 직접 사용 — ORM 전환 시 순차 이관.)
+    session_factory = sessionmaker(repo.engine)
     auth_repository = PostgresAuthRepository(
-        settings.database_url,
+        session_factory,
         invite_code_hash_secret=settings.invite_code_hash_secret,
     )
     auth_token_service = JwtAuthTokenService(

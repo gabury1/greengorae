@@ -20,8 +20,8 @@ from sqlalchemy import create_engine, text
 from app.common.dependencies import get_current_session_usecase
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.adapters.outbound.jwt_auth_token_service import JwtAuthTokenService
-from app.core.adapters.outbound.postgres_auth_repository import PostgresAuthRepository
+from app.core.adapters.outbound.auth.jwt_auth_token_service import JwtAuthTokenService
+from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
 from app.core.application.auth import GetCurrentSessionUsecase
 from app.core.ports.auth_token import AccessTokenClaims
 

@@ -1,5 +1,5 @@
 #══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound]
+# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/persistence]
 # 왜 이 레이어인가: DeviceRepository 포트(계약)를 Postgres/SQLAlchemy로 '구현'한다.
 #   허브·노드·에어컨의 upsert/조회/삭제를 raw SQL(text())로 실제 DB에 수행하고,
 #   RowMapping을 도메인 모델(Hub/Node/Aircon, AirconWithNodes/HubWithNodes)로 조립해

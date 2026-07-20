@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import create_engine, text
 
-from app.core.adapters.outbound.postgres_device_repository import PostgresDeviceRepository
+from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
 
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 
@@ -139,7 +139,7 @@ def test_find_aircons_with_nodes_returns_paired_nodes(engine):
 
 def test_manual_control_target_carries_macs(engine):
     """타깃은 FK용 UUID와 MQTT용 MAC을 모두 가진다 — MAC 누락 시 발행 불가."""
-    from app.core.adapters.outbound.postgres_repo import PostgresRepository
+    from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
 
     repo = PostgresDeviceRepository(engine)
     aircon_id = _create_aircon(repo)
@@ -169,7 +169,7 @@ def test_manual_control_target_carries_macs(engine):
 def test_update_device_command_ack_matches_by_hub_mac(engine):
     """MQTT ACK는 허브 MAC으로 도착한다 — device_commands.hub_id(UUID)와
     직접 비교하면 영원히 매칭되지 않는다. MAC→UUID 변환 매칭 검증."""
-    from app.core.adapters.outbound.postgres_repo import PostgresRepository
+    from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
 
     repo = PostgresDeviceRepository(engine)
     aircon_id = _create_aircon(repo)

@@ -1,5 +1,5 @@
 #══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound]
+# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/persistence]
 # 왜 이 레이어인가: dashboard_user_repository 포트가 정의한 계약(list/get/create/update/
 #   suspend user, membership CRUD, owner transfer)을 실제 Postgres(SQLAlchemy Engine + raw SQL)로
 #   '구현'한다. 자체 비즈니스 규칙을 정하는 게 아니라, 도메인이 요구한 저장·조회·상태전이 요청을

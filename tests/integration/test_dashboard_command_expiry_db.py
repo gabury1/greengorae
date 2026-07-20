@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import create_engine, text
 
-from app.core.adapters.outbound.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
 
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 

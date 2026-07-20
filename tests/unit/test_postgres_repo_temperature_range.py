@@ -3,7 +3,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
-from app.core.adapters.outbound.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
 
 
 class FakeResult:
@@ -47,7 +47,7 @@ class FakeEngine:
 def build_repo(monkeypatch, row: dict[str, Any] | None):
     engine = FakeEngine(row)
     monkeypatch.setattr(
-        "app.core.adapters.outbound.postgres_repo.create_engine",
+        "app.core.adapters.outbound.persistence.postgres_repo.create_engine",
         lambda *args, **kwargs: engine,
     )
     return PostgresRepository("postgresql://tempio"), engine

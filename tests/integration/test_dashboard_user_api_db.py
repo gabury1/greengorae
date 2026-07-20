@@ -20,10 +20,10 @@ from app.common.dependencies import (
 )
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.dashboard_router import dashboard_router
-from app.core.adapters.outbound.postgres_dashboard_user_repository import (
+from app.core.adapters.outbound.persistence.postgres_dashboard_user_repository import (
     PostgresDashboardUserRepository,
 )
-from app.core.adapters.outbound.postgres_auth_repository import PostgresAuthRepository
+from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
 from app.core.application.member.dashboard_user_usecases import (
     ArchiveDashboardMembershipUsecase,
     CreateDashboardMembershipUsecase,

@@ -1,5 +1,5 @@
 #══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound]
+# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/messaging]
 # 왜 이 레이어인가: CommandPublisher 포트를 실제 MQTT 인프라(aiomqtt)로 '구현'한다.
 #   도메인/애플리케이션이 정의한 발행 계약을 브로커 연결·QoS1 발행·재연결/재시도라는
 #   구체 기술로 번역하는, 안→바깥으로 나가는 문이다. 자기 비즈니스 규칙은 없고

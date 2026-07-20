@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.adapters.outbound.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
 
 
 class FakeScalarResult:
@@ -40,7 +40,7 @@ class FakeEngine:
 
 def test_verify_ready_checks_all_tables_required_by_wired_api_surfaces(monkeypatch):
     engine = FakeEngine()
-    monkeypatch.setattr("app.core.adapters.outbound.postgres_repo.create_engine", lambda *args, **kwargs: engine)
+    monkeypatch.setattr("app.core.adapters.outbound.persistence.postgres_repo.create_engine", lambda *args, **kwargs: engine)
     repo = PostgresRepository("postgresql://tempio")
 
     repo.verify_ready()

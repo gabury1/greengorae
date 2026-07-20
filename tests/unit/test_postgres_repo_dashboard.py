@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.adapters.outbound.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
 
 
 class FakeResult:
@@ -54,7 +54,7 @@ class FakeEngine:
 
 def build_repo(monkeypatch):
     engine = FakeEngine()
-    monkeypatch.setattr("app.core.adapters.outbound.postgres_repo.create_engine", lambda *args, **kwargs: engine)
+    monkeypatch.setattr("app.core.adapters.outbound.persistence.postgres_repo.create_engine", lambda *args, **kwargs: engine)
     return PostgresRepository("postgresql://tempio"), engine
 
 
@@ -89,7 +89,7 @@ def test_store_summaries_use_hub_threshold_for_hub_and_node_threshold_for_node(m
     """
     engine = FakeEngine()
     monkeypatch.setattr(
-        "app.core.adapters.outbound.postgres_repo.create_engine",
+        "app.core.adapters.outbound.persistence.postgres_repo.create_engine",
         lambda *args, **kwargs: engine,
     )
     repo = PostgresRepository(
@@ -125,7 +125,7 @@ def test_store_detail_uses_hub_threshold_for_hub_case_and_node_threshold_for_nod
     # 첫 execute(매장 조회)만 row 반환 — 이후 쿼리는 빈 결과로 충분
     engine = FakeEngine(results=[FakeResult([store_row])])
     monkeypatch.setattr(
-        "app.core.adapters.outbound.postgres_repo.create_engine",
+        "app.core.adapters.outbound.persistence.postgres_repo.create_engine",
         lambda *args, **kwargs: engine,
     )
     repo = PostgresRepository(
