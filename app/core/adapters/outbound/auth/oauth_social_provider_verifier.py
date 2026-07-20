@@ -1,5 +1,5 @@
 #══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound]
+# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/auth]
 # 왜 이 레이어인가: SocialCredential을 실제 OAuth 제공자(Google/Apple/Kakao)의 HTTP
 #   엔드포인트·JWKS·JWT 검증으로 '구현'해 도메인 값객체 SocialAccount로 번역한다.
 #   포트(social_auth)가 선언한 신원검증 계약을 httpx·PyJWT라는 구체 인프라로 채우는

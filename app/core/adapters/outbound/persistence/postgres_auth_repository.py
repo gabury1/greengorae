@@ -1,5 +1,5 @@
 #══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound]
+# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/persistence]
 # 왜 이 레이어인가: auth_repository 포트(AuthMember/AuthMembershipContext/AuthRefreshToken 등
 #   계약)를 실제 Postgres로 '구현'한다. create_engine·text SQL·advisory lock·IntegrityError
 #   처리 등 인프라 디테일이 여기 다 산다. 즉 애플리케이션이 정의한 저장소 계약을 바깥 DB로
@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from uuid6 import uuid7
 
 from app.common.error import AppException, AuthErrorCode, DashboardErrorCode
-from app.core.adapters.outbound.orm.refresh_token_orm import RefreshTokenOrm
+from app.core.adapters.outbound.persistence.orm.refresh_token_orm import RefreshTokenOrm
 from app.core.ports.auth_repository import (
     AuthMember,
     AuthMembership,

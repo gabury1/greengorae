@@ -1,5 +1,5 @@
 #══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound]
+# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/persistence]
 # 왜 이 레이어인가: ControlOverrideRepository '포트'를 SQLAlchemy Engine + 생 SQL로
 #   '구현'하는 driven 어댑터다. control_overrides 테이블 CRUD, 축 유니크 불변식 유지,
 #   만기 상태전이 트랜잭션 등 실제 Postgres I/O가 여기서 일어난다(안→바깥으로 나가는 문).

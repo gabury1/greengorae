@@ -98,7 +98,7 @@ def store_fixture(engine):
 
 
 def _repo(engine):
-    from app.core.adapters.outbound.postgres_work_order_repository import (
+    from app.core.adapters.outbound.persistence.postgres_work_order_repository import (
         PostgresWorkOrderRepository,
     )
     return PostgresWorkOrderRepository(engine)

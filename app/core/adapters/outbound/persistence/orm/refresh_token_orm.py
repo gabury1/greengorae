@@ -14,7 +14,7 @@ from uuid import UUID
 from sqlalchemy import DateTime, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.adapters.outbound.orm.base import Base
+from app.core.adapters.outbound.persistence.orm.base import Base
 
 
 class RefreshTokenOrm(Base):

@@ -13,9 +13,9 @@ from __future__ import annotations
 
 import pytest
 
-import app.core.adapters.outbound.mqtt_publisher as mqtt_publisher_module
+import app.core.adapters.outbound.messaging.mqtt_publisher as mqtt_publisher_module
 from app.common.error import AppException, InfraErrorCode
-from app.core.adapters.outbound.mqtt_publisher import MqttPublisher
+from app.core.adapters.outbound.messaging.mqtt_publisher import MqttPublisher
 from app.core.ports.models import Command, CommandEnvelope
 
 
