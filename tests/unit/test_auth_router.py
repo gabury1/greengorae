@@ -14,6 +14,7 @@ from app.common.error import AppException, AuthErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.auth_router import auth_router
 from app.core.adapters.inbound.api_v1_router import api_v1_router
+from app.core.application.auth import CurrentSession
 
 
 class FakeSocialLoginUsecase:
@@ -84,23 +85,30 @@ class FakeCurrentSessionUsecase:
 
     def execute(self, access_token):
         self.calls.append(access_token)
-        return {
-            "member": {
-                "id": "member-1",
-                "email": "user@example.com",
-                "display_name": "홍길동",
-                "provider": "kakao",
+        # 실제 GetCurrentSessionUsecase 와 동일하게 CurrentSession 을 반환한다 —
+        # /me 라우터가 .auth_me_data 로 화면 페이로드를 꺼내 쓴다.
+        return CurrentSession(
+            member_id="member-1",
+            store_id="store-1",
+            store_role="owner",
+            auth_me_data={
+                "member": {
+                    "id": "member-1",
+                    "email": "user@example.com",
+                    "display_name": "홍길동",
+                    "provider": "kakao",
+                },
+                "store": {
+                    "id": "store-1",
+                    "name": "A PC방",
+                    "address": "서울시 ...",
+                },
+                "membership": {
+                    "role": "owner",
+                    "status": "active",
+                },
             },
-            "store": {
-                "id": "store-1",
-                "name": "A PC방",
-                "address": "서울시 ...",
-            },
-            "membership": {
-                "role": "owner",
-                "status": "active",
-            },
-        }
+        )
 
 
 class FakeDevAuthTokenUsecase:

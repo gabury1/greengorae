@@ -591,7 +591,7 @@ def test_get_current_session_verifies_access_token_revalidates_db_and_returns_se
     assert result.member_id == str(MEMBER_ID)
     assert result.store_id == str(STORE_ID)
     assert result.store_role == "owner"
-    assert dict(result) == {
+    assert result.auth_me_data == {
         "member": {
             "id": str(MEMBER_ID),
             "email": "member@example.com",
