@@ -32,17 +32,19 @@ from app.core.ports.auth_token import TokenVerifier
 class GetCurrentSessionUsecase:
     def __init__(
         self,
-        repository: AuthRepository,
+        auth_repository: AuthRepository,
         token_verifier: TokenVerifier,
     ):
+        """세션 조회에 필요한 저장소·토큰 검증기 포트를 주입받아 보관한다."""
         # 포트는 선택적으로 주입(테스트/부분배선 편의). 실제 사용 전 execute에서 존재를 강제한다.
-        self.repository = repository
+        self.auth_repository = auth_repository
         self.token_verifier = token_verifier
 
     def execute(self, access_token: str, *, allow_inactive_store: bool = False):
+        """액세스 토큰을 검증해 현재 로그인 세션(CurrentSession)을 복원한다."""
         claims = self.token_verifier.verify_access_token(access_token)
         context = ensure_session_context_allowed(
-            self.repository.find_active_membership_context_by_member_id_and_store_id(
+            self.auth_repository.find_active_membership_context_by_member_id_and_store_id(
                 claims.member_id,
                 claims.store_id,
             ),

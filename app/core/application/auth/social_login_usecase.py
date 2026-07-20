@@ -51,7 +51,7 @@ logger = logging.getLogger(__name__)
 class SocialLoginUsecase:
     def __init__(
         self,
-        repository: AuthRepository,
+        auth_repository: AuthRepository,
         social_verifier: SocialProviderVerifier,
         token_issuer: TokenIssuer,
         *,
@@ -63,7 +63,8 @@ class SocialLoginUsecase:
         refresh_token_ttl=REFRESH_TOKEN_TTL,
         join_store_token_ttl=JOIN_STORE_TOKEN_TTL,
     ):
-        self.repository = repository
+        """소셜 로그인에 필요한 포트(저장소·소셜 검증기·토큰 발급기)와 시간·TTL 정책값을 주입받아 보관한다."""
+        self.auth_repository = auth_repository
         self.social_verifier = social_verifier
         self.token_issuer = token_issuer
         self.clock = clock
@@ -75,6 +76,7 @@ class SocialLoginUsecase:
     # req 는 원시값으로 받는다(HTTP DTO 를 모른다) — 라우터가 request 필드를 풀어 넘긴다.
     # raw_nonce/provider_client_id 는 provider별 선택값이라 기본 None(없어도 안전 통과).
     def execute(self, provider, credential_type, credential, raw_nonce=None, provider_client_id=None):
+        """소셜 자격증명을 검증해 회원을 확정하고, 활성 멤버십 유무에 따라 가입 토큰 또는 세션 토큰쌍을 발급해 응답 dict로 돌려준다."""
         account = self.social_verifier.verify(
             SocialCredential(
                 provider=provider,
@@ -87,7 +89,7 @@ class SocialLoginUsecase:
         # 회원 확정의 도메인 규칙(정규화·claim 판정·기본 이름)은 여기(application)에서 적용하고,
         # 저장소에는 그 결과값만 넘긴다 — 저장소가 도메인 policy 를 몰라도 되게 한다.
         email_normalized = normalize_email(account.email)
-        member = self.repository.find_or_create_member_by_oauth(
+        member = self.auth_repository.find_or_create_member_by_oauth(
             oauth_provider=account.provider,
             oauth_subject=account.oauth_subject,
             email_normalized=email_normalized,
@@ -113,7 +115,7 @@ class SocialLoginUsecase:
 
         # 분기점: 활성 멤버십(매장 소속)이 없으면 세션을 열지 않고 '매장 가입 토큰'만 발급해
         # 가입 플로우로 유도한다. access/refresh는 None으로 남긴다(아직 로그인 아님).
-        context = self.repository.find_active_membership_context_by_member_id(member.id)
+        context = self.auth_repository.find_active_membership_context_by_member_id(member.id)
         if context is None:
             join_store_token = self.token_issuer.issue_join_store_token(
                 JoinStoreTokenClaims(
@@ -135,7 +137,7 @@ class SocialLoginUsecase:
         # 정상 로그인 경로: 멤버십 컨텍스트 정책 검증 후 세션 토큰 쌍 발급.
         context = ensure_session_context_allowed(context)
         access_token, refresh_token = issue_session_token_pair(
-            self.repository,
+            self.auth_repository,
             self.token_issuer,
             context,
             self.clock(),

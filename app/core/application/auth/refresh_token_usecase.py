@@ -52,7 +52,7 @@ class RefreshTokenUsecase:
 
     def __init__(
         self,
-        repository: AuthRepository,
+        auth_repository: AuthRepository,
         token_service: TokenIssuer | TokenVerifier,
         *,
         clock=utc_now,
@@ -60,7 +60,8 @@ class RefreshTokenUsecase:
         access_token_ttl=ACCESS_TOKEN_TTL,
         refresh_token_ttl=REFRESH_TOKEN_TTL,
     ):
-        self.repository = repository
+        """refresh 회전에 필요한 저장소·토큰 서비스 포트와 시간·토큰ID·TTL 값을 주입받아 보관한다."""
+        self.auth_repository = auth_repository
         self.token_service = token_service
         self.clock = clock
         self.token_id_factory = token_id_factory
@@ -69,9 +70,10 @@ class RefreshTokenUsecase:
 
     # req 는 원시값으로 받는다(HTTP DTO 를 모른다) — 라우터가 request.refresh_token 을 풀어 넘긴다.
     def execute(self, refresh_token):
+        """제출된 refresh 토큰을 검증·회전해 새 access/refresh 쌍을 발급한다."""
         now = self.clock()
         claims = self.token_service.verify_refresh_token(refresh_token)
-        row = self.repository.find_refresh_token(claims.token_id)
+        row = self.auth_repository.find_refresh_token(claims.token_id)
         # 저장소에 없거나 id·소유주가 클레임과 어긋나면 위조/불일치로 간주해 무효.
         if row is None or row.id != claims.token_id or row.member_id != claims.member_id:
             raise AppException(AuthErrorCode.AUTH_TOKEN_INVALID)
@@ -94,7 +96,7 @@ class RefreshTokenUsecase:
 
         # 토큰이 유효해도 멤버십이 비활성이면 세션 재발급 불가 — 컨텍스트 허용 판정에 위임.
         context = ensure_session_context_allowed(
-            self.repository.find_active_membership_context_by_member_id(claims.member_id)
+            self.auth_repository.find_active_membership_context_by_member_id(claims.member_id)
         )
         next_token_id = self.token_id_factory()
         access_claims = AccessTokenClaims(
@@ -109,7 +111,7 @@ class RefreshTokenUsecase:
             expires_at=now + self.refresh_token_ttl,
         )
         # rotation: 옛 token_id를 새 token_id로 원자적 교체(재사용 탐지가 성립하도록 옛 것 폐기).
-        self.repository.rotate_refresh_token(
+        self.auth_repository.rotate_refresh_token(
             claims.token_id,
             refresh_claims.token_id,
             refresh_claims.member_id,
