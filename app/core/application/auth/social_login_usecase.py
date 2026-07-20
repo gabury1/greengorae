@@ -32,9 +32,11 @@ from app.core.application.auth.current_session import (
     ACCESS_TOKEN_TTL,
     JOIN_STORE_TOKEN_TTL,
     REFRESH_TOKEN_TTL,
+    issue_session_token_pair,
+)
+from app.core.domain.services.auth_policy import (
     ensure_member_allowed,
     ensure_session_context_allowed,
-    issue_session_token_pair,
 )
 from app.core.ports.auth_repository import AuthRepository
 from app.core.ports.auth_token import JoinStoreTokenClaims, TokenIssuer

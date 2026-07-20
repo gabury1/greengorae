@@ -22,8 +22,10 @@
 
 from app.core.application.auth.current_session import (
     build_current_session,
-    ensure_access_claim_matches_context,
+)
+from app.core.domain.services.auth_policy import (
     ensure_session_context_allowed,
+    ensure_access_claim_matches_context,
 )
 from app.core.ports.auth_repository import AuthRepository
 from app.core.ports.auth_token import TokenVerifier

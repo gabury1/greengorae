@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
 from app.common.error import AppException, AuthErrorCode
-from app.core.ports.auth_repository import AuthMember, AuthMembershipContext, AuthRepository
+from app.core.ports.auth_repository import AuthMembershipContext, AuthRepository
 from app.core.ports.auth_token import AccessTokenClaims, RefreshTokenClaims, TokenIssuer
 
 
@@ -53,48 +53,6 @@ class CurrentSession(dict):
         self.member_id = member_id
         self.store_id = store_id
         self.store_role = store_role
-
-
-# 회원 개인 수준의 세션 허용 게이트.
-# 계정이 active 가 아니거나 탈퇴 흔적(withdrawn_at)이 있으면 세션 발급 자체를 막는다.
-# (멤버십·매장 수준 검사는 아래 ensure_session_context_allowed 가 담당 — 책임 분리)
-def ensure_member_allowed(member: AuthMember) -> None:
-    # active 아니거나 탈퇴 흔적(withdrawn_at) 있으면 세션 자체를 불허.
-    if member.status != "active" or member.withdrawn_at is not None:
-        raise AppException(AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)
-
-
-# 멤버십 컨텍스트(회원+멤버십+매장) 전체를 검증하는 종합 게이트.
-# 순서대로 ①컨텍스트 존재 ②회원 허용 ③멤버십 active ④매장 상태를 확인하고,
-# 통과하면 그대로 컨텍스트를 돌려줘 호출측이 이어서 쓰게 한다(검증+통과 반환 겸용).
-# require_active_store=False 로 부르면 매장 상태 검사만 건너뛴다(연결키 소비 등 특수 흐름).
-def ensure_session_context_allowed(
-    context: AuthMembershipContext | None,
-    *,
-    require_active_store: bool = True,
-) -> AuthMembershipContext:
-    if context is None:
-        raise AppException(AuthErrorCode.AUTH_MEMBERSHIP_NOT_FOUND)
-    ensure_member_allowed(context.member)
-    if context.membership.status != "active":
-        raise AppException(AuthErrorCode.AUTH_MEMBERSHIP_NOT_FOUND)
-    # 연결 키는 ONBOARDING 매장에서 발급/소비되므로 세션도 ONBOARDING까지 허용한다.
-    # (INACTIVE/ARCHIVED는 계속 거부 — 소비 게이트와 동일한 기준)
-    if require_active_store and context.store.status not in ("ACTIVE", "ONBOARDING"):
-        raise AppException(AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
-    return context
-
-
-# 액세스 토큰 클레임이 "현재" 멤버십 컨텍스트와 여전히 일치하는지 확인하는 게이트.
-# 토큰은 과거에 발급됐으므로 그 사이 매장/역할이 바뀌었을 수 있다 — 옛 권한으로
-# 접근하는 걸 막기 위해 store_id·store_role 이 어긋나면 토큰을 무효 처리한다.
-def ensure_access_claim_matches_context(
-    claims: AccessTokenClaims,
-    context: AuthMembershipContext,
-) -> None:
-    # 토큰이 발급된 뒤 매장/역할이 바뀌었을 수 있으므로, 클레임과 현재 컨텍스트 불일치 시 무효 처리.
-    if claims.store_id != context.store.id or claims.store_role != context.membership.store_role:
-        raise AppException(AuthErrorCode.AUTH_TOKEN_INVALID)
 
 
 # 멤버십 컨텍스트를 auth/me 응답용 dict(회원·매장·멤버십 3블록)로 직렬화한다.
