@@ -16,6 +16,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
 
 from app.common.dependencies import get_current_session_usecase
 from app.common.error.error_handler import register_error_handlers
@@ -103,7 +104,10 @@ def client():
         _seed(conn, MEMBER_B, STORE_B, MEMBERSHIP_B, "사장B")
 
     usecase = GetCurrentSessionUsecase(
-        PostgresAuthRepository(DB_URL, invite_code_hash_secret="x"), _tokens
+        PostgresAuthRepository(
+            sessionmaker(create_engine(DB_URL)), invite_code_hash_secret="x"
+        ),
+        _tokens,
     )
     app = FastAPI()
     register_error_handlers(app)

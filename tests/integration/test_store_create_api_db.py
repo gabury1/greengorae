@@ -13,6 +13,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
 
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
@@ -99,7 +100,9 @@ def _cleanup(engine) -> None:
 
 def _build_client(engine) -> TestClient:
     repo = PostgresRepository(DB_URL)
-    auth_repo = PostgresAuthRepository(DB_URL, invite_code_hash_secret=INVITE_SECRET)
+    auth_repo = PostgresAuthRepository(
+        sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET
+    )
     create_uc = CreateStoreUsecase(repo)
     invitation_uc = CreateStoreInvitationUsecase(auth_repo)
     list_uc = ListStoresUsecase(repo)

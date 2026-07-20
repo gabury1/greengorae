@@ -4,6 +4,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, text
+from sqlalchemy.orm import sessionmaker
 
 from app.common.dependencies import (
     get_archive_dashboard_membership_usecase,
@@ -309,7 +310,8 @@ def test_suspend_then_reactivate_clears_withdrawn_at_and_restores_auth_context(d
 
     suspend_res = client.delete(f"/api/v1/dashboard/users/{MANAGER_ID}")
     assert suspend_res.status_code == 200, suspend_res.text
-    auth_repo = PostgresAuthRepository(DB_URL, invite_code_hash_secret="secret")
+    _auth_engine = create_engine(DB_URL)
+    auth_repo = PostgresAuthRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
     try:
         assert auth_repo.find_active_membership_context_by_member_id(MANAGER_ID) is None
 
@@ -322,7 +324,7 @@ def test_suspend_then_reactivate_clears_withdrawn_at_and_restores_auth_context(d
         assert reactivate_res.json()["data"]["withdrawn_at"] is None
         context = auth_repo.find_active_membership_context_by_member_id(MANAGER_ID)
     finally:
-        auth_repo.engine.dispose()
+        _auth_engine.dispose()
     assert context is not None
     assert context.member.id == MANAGER_ID
 
@@ -438,7 +440,8 @@ def test_dashboard_created_pending_member_is_claimed_by_verified_mobile_oauth(db
     assert create_res.json()["data"]["oauth_provider"] is None
     member_id = UUID(create_res.json()["data"]["id"])
 
-    auth_repo = PostgresAuthRepository(DB_URL, invite_code_hash_secret="secret")
+    _auth_engine = create_engine(DB_URL)
+    auth_repo = PostgresAuthRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
     try:
         claimed = auth_repo.find_or_create_member_by_oauth(
             "kakao",
@@ -449,7 +452,7 @@ def test_dashboard_created_pending_member_is_claimed_by_verified_mobile_oauth(db
         )
         context = auth_repo.find_active_membership_context_by_member_id(claimed.id)
     finally:
-        auth_repo.engine.dispose()
+        _auth_engine.dispose()
 
     assert claimed.id == member_id
     assert context is not None
@@ -489,7 +492,8 @@ def test_pending_member_email_edit_rewrites_pending_subject_for_mobile_claim(db_
     )
     assert patch_res.status_code == 200, patch_res.text
 
-    auth_repo = PostgresAuthRepository(DB_URL, invite_code_hash_secret="secret")
+    _auth_engine = create_engine(DB_URL)
+    auth_repo = PostgresAuthRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
     try:
         claimed = auth_repo.find_or_create_member_by_oauth(
             "kakao",
@@ -500,7 +504,7 @@ def test_pending_member_email_edit_rewrites_pending_subject_for_mobile_claim(db_
         )
         context = auth_repo.find_active_membership_context_by_member_id(claimed.id)
     finally:
-        auth_repo.engine.dispose()
+        _auth_engine.dispose()
 
     assert claimed.id == member_id
     assert context is not None
@@ -529,7 +533,8 @@ def test_unverified_oauth_does_not_claim_pending_member(db_client):
     assert create_res.status_code == 201, create_res.text
     pending_id = UUID(create_res.json()["data"]["id"])
 
-    auth_repo = PostgresAuthRepository(DB_URL, invite_code_hash_secret="secret")
+    _auth_engine = create_engine(DB_URL)
+    auth_repo = PostgresAuthRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
     try:
         member = auth_repo.find_or_create_member_by_oauth(
             "google",
@@ -539,7 +544,7 @@ def test_unverified_oauth_does_not_claim_pending_member(db_client):
             email_verified=False,
         )
     finally:
-        auth_repo.engine.dispose()
+        _auth_engine.dispose()
 
     assert member.id != pending_id
     with engine.connect() as conn:
@@ -565,7 +570,8 @@ def test_mobile_oauth_does_not_claim_platform_admin_pending_member(db_client):
     assert create_res.status_code == 201, create_res.text
     pending_id = UUID(create_res.json()["data"]["id"])
 
-    auth_repo = PostgresAuthRepository(DB_URL, invite_code_hash_secret="secret")
+    _auth_engine = create_engine(DB_URL)
+    auth_repo = PostgresAuthRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
     try:
         member = auth_repo.find_or_create_member_by_oauth(
             "kakao",
@@ -575,7 +581,7 @@ def test_mobile_oauth_does_not_claim_platform_admin_pending_member(db_client):
             email_verified=True,
         )
     finally:
-        auth_repo.engine.dispose()
+        _auth_engine.dispose()
 
     assert member.id != pending_id
     with engine.connect() as conn:

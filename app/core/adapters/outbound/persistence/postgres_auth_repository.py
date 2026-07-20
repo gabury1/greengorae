@@ -5,16 +5,20 @@ from uuid import UUID
 
 from sqlalchemy import (
     CursorResult,
+    and_,
+    bindparam,
     column,
+    delete,
     exists,
+    false,
     func,
     literal,
     select,
     table,
-    text,
     true,
     update,
 )
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
@@ -63,7 +67,7 @@ _MEMBERSHIP_UNIQUENESS_CONSTRAINTS = frozenset(
 
 # `stores`는 아직 ORM 미매핑(O6 몫)이라 declarative 엔티티가 없다. 잠금·가드·조인
 # read에서 이 테이블을 SQLAlchemy Core 표현식으로 참조하려고 경량 `table()` 절을
-# 둔다(이 어댑터가 읽는 물리 컬럼만). 새 테이블 정의가 아니라 기존 `stores`를
+# 둔다(이 어댑터가 읽는/쓰는 물리 컬럼만). 새 테이블 정의가 아니라 기존 `stores`를
 # 가리키는 Core 핸들 — `Base.metadata`에 등록되지 않으므로 O3/O5 엔티티들과
 # `__tablename__` 중복 충돌도 없다.
 _stores = table(
@@ -72,7 +76,171 @@ _stores = table(
     column("status"),
     column("name"),
     column("address"),
+    column("region"),
+    column("store_type"),
+    column("aircon_count"),
+    column("business_hours"),
+    column("updated_at"),
 )
+
+# dev seed 전용(ensure_dev_membership_context / _ensure_dev_mobile_test_data)으로만
+# 쓰이는 미매핑 런타임 테이블들의 경량 Core 핸들. `_stores`와 동일한 이유 —
+# 아직 O6/런타임 ORM 매핑 전이라 declarative 엔티티가 없어 `table()`로 참조한다.
+# ON CONFLICT upsert 타깃이라 pg_insert(...).excluded로 각 컬럼을 가리킨다.
+_aircons = table(
+    "aircons",
+    column("id"),
+    column("store_id"),
+    column("name"),
+    column("brand"),
+    column("protocol"),
+    column("model"),
+    column("rated_kw"),
+    column("install_location"),
+    column("status"),
+    column("updated_at"),
+)
+_hubs = table(
+    "hubs",
+    column("id"),
+    column("store_id"),
+    column("name"),
+    column("mac_address"),
+    column("firmware_version"),
+    column("ip_address"),
+    column("status"),
+    column("last_seen_at"),
+    column("updated_at"),
+)
+_nodes = table(
+    "nodes",
+    column("id"),
+    column("aircon_id"),
+    column("hub_id"),
+    column("name"),
+    column("mac_address"),
+    column("node_type"),
+    column("firmware_version"),
+    column("install_location"),
+    column("install_note"),
+    column("status"),
+    column("last_seen_at"),
+    column("updated_at"),
+)
+_control_policies = table(
+    "control_policies",
+    column("id"),
+    column("store_id"),
+    column("aircon_id"),
+    column("name"),
+    column("mode"),
+    column("status"),
+    column("min_target_temp"),
+    column("max_target_temp"),
+    column("default_target_temp"),
+    column("temperature_deadband_c"),
+    column("min_command_interval_seconds"),
+    column("business_hours_only"),
+    column("parameters"),
+    column("updated_at"),
+)
+_sensor_readings = table(
+    "sensor_readings",
+    column("id"),
+    column("node_id"),
+    column("temperature"),
+    column("humidity"),
+    column("extra"),
+    column("measured_at"),
+)
+_comfort_feedback = table(
+    "comfort_feedback",
+    column("id"),
+    column("store_id"),
+    column("member_id"),
+    column("feedback_type"),
+    column("created_at"),
+)
+_control_decisions = table(
+    "control_decisions",
+    column("id"),
+    column("store_id"),
+    column("aircon_id"),
+    column("policy_id"),
+    column("cycle_at"),
+    column("input_indoor_temp"),
+    column("input_outdoor_temp"),
+    column("input_humidity"),
+    column("target_temp"),
+    column("decided_action"),
+    column("decided_temp"),
+    column("reasoning"),
+    column("command_issued"),
+)
+_device_commands = table(
+    "device_commands",
+    column("id"),
+    column("decision_id"),
+    column("aircon_id"),
+    column("node_id"),
+    column("hub_id"),
+    column("member_id"),
+    column("command_type"),
+    column("payload"),
+    column("source"),
+    column("status"),
+    column("sent_at"),
+    column("acked_at"),
+    column("expires_at"),
+    column("error_message"),
+    column("created_at"),
+)
+
+
+def _membership_context_select(member_id: UUID, store_id: UUID | None = None):
+    """활성 멤버십 컨텍스트 조인 read(members+stores+memberships)를 Core select로.
+
+    `find_active_membership_context_by_member_id(_and_store_id)`와
+    `ensure_dev_membership_context`의 컨텍스트 확인 SELECT가 공유한다 —
+    구 raw SQL(`from memberships mship join members m ... join stores s ...`)과
+    동일한 조인/필터/컬럼 라벨을 표현식으로 낸다. `_context()` 매퍼가 읽는
+    키(`member_id`/`store_id`/`membership_id` 등)에 정확히 대응하도록 라벨링한다.
+    `store_id`가 주어지면 특정 매장으로 좁힌다(구 `_and_store_id` 변형).
+    """
+    stmt = (
+        select(
+            _MemberEntity.id.label("member_id"),
+            _MemberEntity.email.label("member_email"),
+            _MemberEntity.name.label("member_name"),
+            _MemberEntity.oauth_provider.label("member_oauth_provider"),
+            _MemberEntity.status.label("member_status"),
+            _MemberEntity.withdrawn_at.label("member_withdrawn_at"),
+            _stores.c.id.label("store_id"),
+            _stores.c.name.label("store_name"),
+            _stores.c.address.label("store_address"),
+            _stores.c.status.label("store_status"),
+            _MembershipEntity.id.label("membership_id"),
+            _MembershipEntity.member_id.label("membership_member_id"),
+            _MembershipEntity.store_id.label("membership_store_id"),
+            _MembershipEntity.store_role.label("membership_store_role"),
+            _MembershipEntity.status.label("membership_status"),
+        )
+        .select_from(
+            _MembershipEntity.__table__.join(
+                _MemberEntity.__table__, _MemberEntity.id == _MembershipEntity.member_id
+            ).join(_stores, _stores.c.id == _MembershipEntity.store_id)
+        )
+        .where(
+            _MembershipEntity.member_id == member_id,
+            _MembershipEntity.status == "active",
+            _MemberEntity.status == "active",
+            _MemberEntity.withdrawn_at.is_(None),
+        )
+        .limit(1)
+    )
+    if store_id is not None:
+        stmt = stmt.where(_MembershipEntity.store_id == store_id)
+    return stmt
 
 
 def _is_membership_uniqueness_integrity_error(exc: IntegrityError) -> bool:
@@ -100,29 +268,29 @@ class PostgresAuthRepository:
     _StoreInvitationEntity)`, `now() - make_interval(secs => N)` 쿨다운은
     bind되는 `timedelta`(psycopg가 interval로 송신)로 등가 이식한다.
 
-    다음만 raw `text()`로 남긴다(§6 raw by necessity/policy):
-    - `find_or_create_member_by_oauth`의 claim-or-upsert CTE — 원자적
-      `ON CONFLICT DO UPDATE` + 조건부 claim을 단일 쿼리로 묶어 `session.add()`
-      로 표현 불가(O1 INSERT…SELECT/O4 `upsert_hub`와 같은 클래스). 또한 유닛
-      테스트(`test_postgres_auth_repository.py`)가 `params` 딕셔너리 키
-      (`email_normalized`/`can_claim_pending`/`pending_subject`/`insert_name`)와
-      `on conflict (oauth_provider, oauth_subject)`·`claimed as` SQL 문자열을
-      직접 단언해, Core로 옮기면 execute에 params 딕셔너리가 사라져 단언이 깨진다.
+    이제 raw `text()` SQL은 이 어댑터에 하나도 없다 — 아래 세 부류까지 전량
+    SQLAlchemy Core 표현식으로 이식됐다(원자성/결과 동일성은 라이브 DB parity로
+    검증):
+    - `find_or_create_member_by_oauth`의 claim-or-upsert — 조건부 claim
+      (`update(...).returning(...).cte("claimed")`) + `pg_insert(...).from_select
+      (...).on_conflict_do_update(...)` upsert를 `union_all(...).limit(1)`로 묶은
+      단일 CTE 문. `session.add()`로 쪼개지 않아 원자성을 유지한다(O1 INSERT…
+      SELECT/O4 `upsert_hub`와 같은 클래스). `:can_claim_pending`/`:pending_subject`
+      /`:email_normalized`/`:insert_name`은 이름 있는 `bindparam`으로 실린다.
     - `find_active_membership_context_by_member_id(_and_store_id)` — members+
-      stores+memberships 조인 합성 dataclass read(§6 표 raw by policy — 순수
-      read라 (c) write/identity-map 미충족). 유닛테스트가 `params == {...}`와
-      `mship.store_id = :store_id`(리터럴 bindparam) SQL 문자열을 단언하므로
-      Core 이식 시 단언이 깨진다(위와 동일 사유).
+      stores+memberships 조인 합성 dataclass read를 모듈 레벨
+      `_membership_context_select()` Core select로 공유 표현한다.
     - `ensure_dev_membership_context`/`_ensure_dev_mobile_test_data` — dev
-      전용 시드 경로. `stores`(O6까지 미매핑)를 포함해 여러 미매핑 테이블에
-      `ON CONFLICT DO UPDATE`(부분 유니크 인덱스 타깃 포함) upsert + jsonb/
-      interval 시드를 쓰고, 유닛테스트가 `feedback_type` params 딕셔너리와
-      `from memberships mship` 별칭 문자열을 단언하므로 전량 raw 유지(개발
-      전용이라 잔존 무해).
+      전용 시드 경로. 미매핑 런타임 테이블(경량 `table()` 핸들) 대상
+      `pg_insert(...).on_conflict_do_update(...)`(부분 유니크 인덱스 타깃은
+      `index_where=`로) upsert + `func.jsonb_build_object/array` jsonb 시드 +
+      `now() - literal(timedelta)` interval로 표현. 개발 전용 경로도 정책상
+      동일하게 표현식화한다.
 
     `stores`(O6까지 ORM 미매핑)는 모듈 상단의 경량 `_stores = table("stores",
     …)` Core 절로 참조한다 — 잠금·가드·조인 read가 `select(_stores.c.…)`/
-    `.with_for_update()`로 원자성을 그대로 유지한다. advisory 락
+    `.with_for_update()`로 원자성을 그대로 유지하고, dev seed upsert도 `_stores`
+    등 경량 `table()` 핸들에 `pg_insert`한다. advisory 락
     (`_email_normalized` 클레임)은 O3와 동형으로 `func.pg_advisory_xact_lock(
     func.hashtext(func.lower(...)))`로 이식한다(§7 R5). `members`/`memberships`
     엔티티는 O3(`orm/dashboard_user.py`)가 이미 매핑한 것을 재사용— 같은
@@ -151,72 +319,125 @@ class PostgresAuthRepository:
         email_verified: bool = False,
     ) -> AuthMember:
         email_normalized = email.strip().lower() if email else None
+        new_id = uuid7()
+        pending_subject = f"pending:{email_normalized}" if email_normalized else None
+        can_claim_pending = bool(email_verified and email_normalized)
+        insert_name = name or "사용자"
+
+        members_t = _MemberEntity.__table__
+        return_cols = (
+            members_t.c.id,
+            members_t.c.email,
+            members_t.c.name,
+            members_t.c.oauth_provider,
+            members_t.c.status,
+            members_t.c.withdrawn_at,
+        )
+
+        # claimed: 검증된 이메일이 pending 계정을 이 oauth identity로 넘겨받는(claim)
+        # 조건부 UPDATE...RETURNING을 CTE로. 구 raw의 서브셀렉트/정렬/락 프리 조건을
+        # 그대로 이식한다 — `:can_claim_pending`(bool 바인드)이 false면 매칭 0행.
+        pending = members_t.alias("pending")
+        existing = members_t.alias("existing")
+        pending_id = (
+            select(pending.c.id)
+            .where(
+                bindparam("can_claim_pending", can_claim_pending),
+                pending.c.oauth_subject == bindparam("pending_subject", pending_subject),
+                # None이어도 `IS NULL`이 아니라 `lower(email) = :param`으로 나가도록
+                # bindparam으로 고정 — 구 raw `lower(pending.email) = :email_normalized`와
+                # 동일(can_claim_pending=false면 상단 바인드로 어차피 매칭 0).
+                func.lower(pending.c.email)
+                == bindparam("email_normalized", email_normalized),
+                pending.c.is_platform_admin == false(),
+                pending.c.status == "active",
+                pending.c.withdrawn_at.is_(None),
+                ~exists(
+                    select(literal(1))
+                    .select_from(existing)
+                    .where(
+                        existing.c.oauth_provider == oauth_provider,
+                        existing.c.oauth_subject == oauth_subject,
+                    )
+                ),
+            )
+            .order_by(pending.c.created_at.asc(), pending.c.id.asc())
+            .limit(1)
+            .scalar_subquery()
+        )
+        claimed = (
+            update(members_t)
+            .where(members_t.c.id == pending_id)
+            .values(
+                oauth_provider=oauth_provider,
+                oauth_subject=oauth_subject,
+                email=func.coalesce(
+                    bindparam("claim_email", email_normalized), members_t.c.email
+                ),
+                name=func.coalesce(bindparam("claim_name", name), members_t.c.name),
+                updated_at=func.now(),
+            )
+            .returning(*return_cols)
+            .cte("claimed")
+        )
+
+        # upserted: claim이 없을 때만(WHERE NOT EXISTS claimed) 새 oauth identity를
+        # INSERT하되 (oauth_provider, oauth_subject) 충돌 시 기존 행을 갱신하는
+        # ON CONFLICT DO UPDATE. INSERT...SELECT + 조건부 claim 참조 + upsert를
+        # 단일 문으로 유지(원자성).
+        insert_source = select(
+            literal(new_id),
+            literal(oauth_provider),
+            literal(oauth_subject),
+            bindparam("insert_email", email_normalized),
+            bindparam("insert_name", insert_name),
+        ).where(~exists(select(literal(1)).select_from(claimed)))
+        upsert_stmt = pg_insert(members_t).from_select(
+            ["id", "oauth_provider", "oauth_subject", "email", "name"],
+            insert_source,
+        )
+        upserted = (
+            upsert_stmt.on_conflict_do_update(
+                index_elements=["oauth_provider", "oauth_subject"],
+                set_={
+                    "email": func.coalesce(upsert_stmt.excluded.email, members_t.c.email),
+                    "name": func.coalesce(
+                        bindparam("upsert_name", name), members_t.c.name
+                    ),
+                },
+            )
+            .returning(*return_cols)
+            .cte("upserted")
+        )
+
+        final = (
+            select(
+                claimed.c.id,
+                claimed.c.email,
+                claimed.c.name,
+                claimed.c.oauth_provider,
+                claimed.c.status,
+                claimed.c.withdrawn_at,
+            )
+            .union_all(
+                select(
+                    upserted.c.id,
+                    upserted.c.email,
+                    upserted.c.name,
+                    upserted.c.oauth_provider,
+                    upserted.c.status,
+                    upserted.c.withdrawn_at,
+                )
+            )
+            .limit(1)
+        )
+
         with self.session_factory() as session:
             if email_normalized:
                 session.execute(
                     select(func.pg_advisory_xact_lock(func.hashtext(func.lower(email_normalized))))
                 )
-            row = session.execute(
-                text(
-                    """
-                    with claimed as (
-                        update members
-                        set oauth_provider = :oauth_provider,
-                            oauth_subject = :oauth_subject,
-                            email = coalesce(:email, members.email),
-                            name = coalesce(:name, members.name),
-                            updated_at = now()
-                        where id = (
-                            select pending.id
-                            from members pending
-                            where :can_claim_pending
-                              and pending.oauth_subject = :pending_subject
-                              and lower(pending.email) = :email_normalized
-                              and pending.is_platform_admin = false
-                              and pending.status = 'active'
-                              and pending.withdrawn_at is null
-                              and not exists (
-                                  select 1
-                                  from members existing
-                                  where existing.oauth_provider = :oauth_provider
-                                    and existing.oauth_subject = :oauth_subject
-                              )
-                            order by pending.created_at asc, pending.id asc
-                            limit 1
-                          )
-                        returning id, email, name, oauth_provider, status, withdrawn_at
-                    ),
-                    upserted as (
-                        insert into members (
-                            id, oauth_provider, oauth_subject, email, name
-                        )
-                        select
-                            :id, :oauth_provider, :oauth_subject, :email, :insert_name
-                        where not exists (select 1 from claimed)
-                        on conflict (oauth_provider, oauth_subject)
-                        do update set
-                            email = coalesce(excluded.email, members.email),
-                            name = coalesce(:name, members.name)
-                        returning id, email, name, oauth_provider, status, withdrawn_at
-                    )
-                    select id, email, name, oauth_provider, status, withdrawn_at from claimed
-                    union all
-                    select id, email, name, oauth_provider, status, withdrawn_at from upserted
-                    limit 1
-                    """
-                ),
-                {
-                    "id": uuid7(),
-                    "oauth_provider": oauth_provider,
-                    "oauth_subject": oauth_subject,
-                    "email": email_normalized,
-                    "email_normalized": email_normalized,
-                    "pending_subject": f"pending:{email_normalized}" if email_normalized else None,
-                    "can_claim_pending": bool(email_verified and email_normalized),
-                    "name": name,
-                    "insert_name": name or "사용자",
-                },
-            ).mappings().first()
+            row = session.execute(final).mappings().first()
             session.commit()
         return self._member(row)
 
@@ -226,35 +447,7 @@ class PostgresAuthRepository:
     ) -> AuthMembershipContext | None:
         with self.session_factory() as session:
             row = session.execute(
-                text(
-                    """
-                    select
-                        m.id as member_id,
-                        m.email as member_email,
-                        m.name as member_name,
-                        m.oauth_provider as member_oauth_provider,
-                        m.status as member_status,
-                        m.withdrawn_at as member_withdrawn_at,
-                        s.id as store_id,
-                        s.name as store_name,
-                        s.address as store_address,
-                        s.status as store_status,
-                        mship.id as membership_id,
-                        mship.member_id as membership_member_id,
-                        mship.store_id as membership_store_id,
-                        mship.store_role as membership_store_role,
-                        mship.status as membership_status
-                    from memberships mship
-                    join members m on m.id = mship.member_id
-                    join stores s on s.id = mship.store_id
-                    where mship.member_id = :member_id
-                      and mship.status = 'active'
-                      and m.status = 'active'
-                      and m.withdrawn_at is null
-                    limit 1
-                    """
-                ),
-                {"member_id": member_id},
+                _membership_context_select(member_id)
             ).mappings().first()
         return self._context(row) if row else None
 
@@ -265,480 +458,348 @@ class PostgresAuthRepository:
     ) -> AuthMembershipContext | None:
         with self.session_factory() as session:
             row = session.execute(
-                text(
-                    """
-                    select
-                        m.id as member_id,
-                        m.email as member_email,
-                        m.name as member_name,
-                        m.oauth_provider as member_oauth_provider,
-                        m.status as member_status,
-                        m.withdrawn_at as member_withdrawn_at,
-                        s.id as store_id,
-                        s.name as store_name,
-                        s.address as store_address,
-                        s.status as store_status,
-                        mship.id as membership_id,
-                        mship.member_id as membership_member_id,
-                        mship.store_id as membership_store_id,
-                        mship.store_role as membership_store_role,
-                        mship.status as membership_status
-                    from memberships mship
-                    join members m on m.id = mship.member_id
-                    join stores s on s.id = mship.store_id
-                    where mship.member_id = :member_id
-                      and mship.store_id = :store_id
-                      and mship.status = 'active'
-                      and m.status = 'active'
-                      and m.withdrawn_at is null
-                    limit 1
-                    """
-                ),
-                {"member_id": member_id, "store_id": store_id},
+                _membership_context_select(member_id, store_id)
             ).mappings().first()
         return self._context(row) if row else None
 
     def ensure_dev_membership_context(self) -> AuthMembershipContext:
         """DEVELOPMENT TEST ONLY. Remove this dev seed path before production deployment."""
         membership_id = uuid7()
+        members_t = _MemberEntity.__table__
+        memberships_t = _MembershipEntity.__table__
         with self.session_factory() as session:
-            session.execute(
-                text(
-                    """
-                    insert into members (
-                        id, oauth_provider, oauth_subject, email, name, status, withdrawn_at
-                    )
-                    values (
-                        :member_id,
-                        'google',
-                        'tempio-dev-member',
-                        'dev@tempio.local',
-                        'Tempio Dev User',
-                        'active',
-                        null
-                    )
-                    on conflict (oauth_provider, oauth_subject)
-                    do update set
-                        email = excluded.email,
-                        name = excluded.name,
-                        status = 'active',
-                        withdrawn_at = null,
-                        updated_at = now()
-                    """
-                ),
-                {"member_id": DEV_MEMBER_ID},
+            member_stmt = pg_insert(members_t).values(
+                id=DEV_MEMBER_ID,
+                oauth_provider="google",
+                oauth_subject="tempio-dev-member",
+                email="dev@tempio.local",
+                name="Tempio Dev User",
+                status="active",
+                withdrawn_at=None,
             )
-            session.execute(
-                text(
-                    """
-                    insert into stores (
-                        id, name, address, region, store_type, status, aircon_count, business_hours
-                    )
-                    values (
-                        :store_id,
-                        'Tempio Dev Store',
-                        'Local Dev Address',
-                        'local',
-                        'pc_room',
-                        'ACTIVE',
-                        1,
-                        jsonb_build_object(
-                            'weekly',
-                            jsonb_build_object(
-                                'mon', jsonb_build_object('open', '09:00', 'close', '22:00'),
-                                'tue', jsonb_build_object('open', '09:00', 'close', '22:00'),
-                                'wed', jsonb_build_object('open', '09:00', 'close', '22:00'),
-                                'thu', jsonb_build_object('open', '09:00', 'close', '22:00'),
-                                'fri', jsonb_build_object('open', '09:00', 'close', '23:00'),
-                                'sat', jsonb_build_object('open', '10:00', 'close', '24:00'),
-                                'sun', null
-                            ),
-                            'overrides',
-                            jsonb_build_array(
-                                jsonb_build_object('date', '2026-09-24', 'closed', true, 'reason', 'holiday')
-                            )
-                        )
-                    )
-                    on conflict (id)
-                    do update set
-                        name = excluded.name,
-                        address = excluded.address,
-                        region = excluded.region,
-                        store_type = excluded.store_type,
-                        status = 'ACTIVE',
-                        aircon_count = excluded.aircon_count,
-                        business_hours = excluded.business_hours,
-                        updated_at = now()
-                    """
-                ),
-                {"store_id": DEV_STORE_ID},
-            )
-            session.execute(
-                text(
-                    """
-                    insert into memberships (
-                        id, member_id, store_id, store_role, status
-                    )
-                    values (
-                        :membership_id,
-                        :member_id,
-                        :store_id,
-                        'owner',
-                        'active'
-                    )
-                    on conflict (member_id, store_id)
-                    do update set
-                        store_role = 'owner',
-                        status = 'active',
-                        updated_at = now()
-                    """
-                ),
-                {
-                    "membership_id": membership_id,
-                    "member_id": DEV_MEMBER_ID,
-                    "store_id": DEV_STORE_ID,
+            member_stmt = member_stmt.on_conflict_do_update(
+                index_elements=["oauth_provider", "oauth_subject"],
+                set_={
+                    "email": member_stmt.excluded.email,
+                    "name": member_stmt.excluded.name,
+                    "status": "active",
+                    "withdrawn_at": None,
+                    "updated_at": func.now(),
                 },
             )
+            session.execute(member_stmt)
+
+            store_stmt = pg_insert(_stores).values(
+                id=DEV_STORE_ID,
+                name="Tempio Dev Store",
+                address="Local Dev Address",
+                region="local",
+                store_type="pc_room",
+                status="ACTIVE",
+                aircon_count=1,
+                business_hours=func.jsonb_build_object(
+                    "weekly",
+                    func.jsonb_build_object(
+                        "mon", func.jsonb_build_object("open", "09:00", "close", "22:00"),
+                        "tue", func.jsonb_build_object("open", "09:00", "close", "22:00"),
+                        "wed", func.jsonb_build_object("open", "09:00", "close", "22:00"),
+                        "thu", func.jsonb_build_object("open", "09:00", "close", "22:00"),
+                        "fri", func.jsonb_build_object("open", "09:00", "close", "23:00"),
+                        "sat", func.jsonb_build_object("open", "10:00", "close", "24:00"),
+                        "sun", None,
+                    ),
+                    "overrides",
+                    func.jsonb_build_array(
+                        func.jsonb_build_object(
+                            "date", "2026-09-24", "closed", true(), "reason", "holiday"
+                        )
+                    ),
+                ),
+            )
+            store_stmt = store_stmt.on_conflict_do_update(
+                index_elements=["id"],
+                set_={
+                    "name": store_stmt.excluded.name,
+                    "address": store_stmt.excluded.address,
+                    "region": store_stmt.excluded.region,
+                    "store_type": store_stmt.excluded.store_type,
+                    "status": "ACTIVE",
+                    "aircon_count": store_stmt.excluded.aircon_count,
+                    "business_hours": store_stmt.excluded.business_hours,
+                    "updated_at": func.now(),
+                },
+            )
+            session.execute(store_stmt)
+
+            membership_stmt = pg_insert(memberships_t).values(
+                id=membership_id,
+                member_id=DEV_MEMBER_ID,
+                store_id=DEV_STORE_ID,
+                store_role="owner",
+                status="active",
+            )
+            membership_stmt = membership_stmt.on_conflict_do_update(
+                index_elements=["member_id", "store_id"],
+                set_={
+                    "store_role": "owner",
+                    "status": "active",
+                    "updated_at": func.now(),
+                },
+            )
+            session.execute(membership_stmt)
+
             self._ensure_dev_mobile_test_data(session)
             row = session.execute(
-                text(
-                    """
-                    select
-                        m.id as member_id,
-                        m.email as member_email,
-                        m.name as member_name,
-                        m.oauth_provider as member_oauth_provider,
-                        m.status as member_status,
-                        m.withdrawn_at as member_withdrawn_at,
-                        s.id as store_id,
-                        s.name as store_name,
-                        s.address as store_address,
-                        s.status as store_status,
-                        mship.id as membership_id,
-                        mship.member_id as membership_member_id,
-                        mship.store_id as membership_store_id,
-                        mship.store_role as membership_store_role,
-                        mship.status as membership_status
-                    from memberships mship
-                    join members m on m.id = mship.member_id
-                    join stores s on s.id = mship.store_id
-                    where mship.member_id = :member_id
-                      and mship.store_id = :store_id
-                      and mship.status = 'active'
-                      and m.status = 'active'
-                      and m.withdrawn_at is null
-                    limit 1
-                    """
-                ),
-                {
-                    "member_id": DEV_MEMBER_ID,
-                    "store_id": DEV_STORE_ID,
-                },
+                _membership_context_select(DEV_MEMBER_ID, DEV_STORE_ID)
             ).mappings().first()
             session.commit()
         return self._context(row)
 
     def _ensure_dev_mobile_test_data(self, session: Session) -> None:
-        """DEVELOPMENT TEST ONLY. Seed enough data for mobile app integration checks."""
-        session.execute(
-            text(
-                """
-                insert into aircons (
-                    id, store_id, name, brand, protocol, model, rated_kw, install_location, status
-                )
-                values (
-                    :aircon_id,
-                    :store_id,
-                    'Dev Aircon 1',
-                    'samsung',
-                    'SAMSUNG_AC',
-                    'DEV-WALL-1',
-                    3.20,
-                    '창가 좌석',
-                    'ACTIVE'
-                )
-                on conflict (store_id, name)
-                do update set
-                    brand = excluded.brand,
-                    protocol = excluded.protocol,
-                    model = excluded.model,
-                    rated_kw = excluded.rated_kw,
-                    install_location = excluded.install_location,
-                    status = 'ACTIVE',
-                    updated_at = now()
-                """
-            ),
-            {"aircon_id": DEV_AIRCON_ID, "store_id": DEV_STORE_ID},
+        """DEVELOPMENT TEST ONLY. Seed enough data for mobile app integration checks.
+
+        구 raw `text()` dev seed를 SQLAlchemy Core 표현식으로 이식한다 —
+        ON CONFLICT DO UPDATE upsert는 `pg_insert(...).on_conflict_do_update(...)`,
+        jsonb 시드는 `func.jsonb_build_object/array`, `now() - interval '…'`는
+        DB now()에서 바인드 `timedelta`를 빼는 식(psycopg가 interval로 송신)으로
+        원본과 등가. 미매핑 런타임 테이블은 모듈 상단 경량 `table()` 핸들 참조.
+        """
+        aircon_stmt = pg_insert(_aircons).values(
+            id=DEV_AIRCON_ID,
+            store_id=DEV_STORE_ID,
+            name="Dev Aircon 1",
+            brand="samsung",
+            protocol="SAMSUNG_AC",
+            model="DEV-WALL-1",
+            rated_kw=3.20,
+            install_location="창가 좌석",
+            status="ACTIVE",
         )
-        session.execute(
-            text(
-                """
-                insert into hubs (
-                    id, store_id, name, mac_address, firmware_version, ip_address, status, last_seen_at
-                )
-                values (
-                    :hub_id,
-                    :store_id,
-                    'Dev Hub 1',
-                    '02:00:00:00:00:04',
-                    'dev-1.0.0',
-                    '192.168.45.200',
-                    'ONLINE',
-                    now() - interval '1 minute'
-                )
-                on conflict (mac_address)
-                do update set
-                    store_id = excluded.store_id,
-                    name = excluded.name,
-                    firmware_version = excluded.firmware_version,
-                    ip_address = excluded.ip_address,
-                    status = 'ONLINE',
-                    last_seen_at = excluded.last_seen_at,
-                    updated_at = now()
-                """
-            ),
-            {"hub_id": DEV_HUB_ID, "store_id": DEV_STORE_ID},
-        )
-        session.execute(
-            text(
-                """
-                insert into nodes (
-                    id, aircon_id, hub_id, name, mac_address, node_type, firmware_version,
-                    install_location, install_note, status, last_seen_at
-                )
-                values
-                    (
-                        :sensor_node_id,
-                        :aircon_id,
-                        :hub_id,
-                        'Dev Sensor Node',
-                        '02:00:00:00:00:05',
-                        'SENSOR_NODE',
-                        'dev-1.0.0',
-                        '창가 좌석',
-                        'mobile integration seed',
-                        'ONLINE',
-                        now() - interval '1 minute'
-                    ),
-                    (
-                        :ir_node_id,
-                        :aircon_id,
-                        :hub_id,
-                        'Dev IR Node',
-                        '02:00:00:00:00:06',
-                        'IR_NODE',
-                        'dev-1.0.0',
-                        '창가 좌석',
-                        'mobile integration seed',
-                        'ONLINE',
-                        now() - interval '1 minute'
-                    )
-                on conflict (mac_address)
-                do update set
-                    aircon_id = excluded.aircon_id,
-                    hub_id = excluded.hub_id,
-                    name = excluded.name,
-                    node_type = excluded.node_type,
-                    firmware_version = excluded.firmware_version,
-                    install_location = excluded.install_location,
-                    install_note = excluded.install_note,
-                    status = 'ONLINE',
-                    last_seen_at = excluded.last_seen_at,
-                    updated_at = now()
-                """
-            ),
-            {
-                "sensor_node_id": DEV_SENSOR_NODE_ID,
-                "ir_node_id": DEV_IR_NODE_ID,
-                "aircon_id": DEV_AIRCON_ID,
-                "hub_id": DEV_HUB_ID,
+        aircon_stmt = aircon_stmt.on_conflict_do_update(
+            index_elements=["store_id", "name"],
+            set_={
+                "brand": aircon_stmt.excluded.brand,
+                "protocol": aircon_stmt.excluded.protocol,
+                "model": aircon_stmt.excluded.model,
+                "rated_kw": aircon_stmt.excluded.rated_kw,
+                "install_location": aircon_stmt.excluded.install_location,
+                "status": "ACTIVE",
+                "updated_at": func.now(),
             },
         )
-        session.execute(
-            text(
-                """
-                insert into control_policies (
-                    id, store_id, aircon_id, name, mode, status, min_target_temp, max_target_temp,
-                    default_target_temp, temperature_deadband_c, min_command_interval_seconds,
-                    business_hours_only, parameters
-                )
-                values (
-                    :policy_id,
-                    :store_id,
-                    null,
-                    'Dev Default Policy',
-                    'AUTO_CONTROL',
-                    'ACTIVE',
-                    24.00,
-                    27.00,
-                    25.00,
-                    0.50,
-                    300,
-                    true,
-                    jsonb_build_object('seed', 'dev-token')
-                )
-                on conflict (store_id) where aircon_id is null and status = 'ACTIVE'
-                do update set
-                    name = excluded.name,
-                    mode = excluded.mode,
-                    min_target_temp = excluded.min_target_temp,
-                    max_target_temp = excluded.max_target_temp,
-                    default_target_temp = excluded.default_target_temp,
-                    temperature_deadband_c = excluded.temperature_deadband_c,
-                    min_command_interval_seconds = excluded.min_command_interval_seconds,
-                    business_hours_only = excluded.business_hours_only,
-                    parameters = excluded.parameters,
-                    updated_at = now()
-                """
-            ),
-            {"policy_id": DEV_POLICY_ID, "store_id": DEV_STORE_ID},
+        session.execute(aircon_stmt)
+
+        hub_stmt = pg_insert(_hubs).values(
+            id=DEV_HUB_ID,
+            store_id=DEV_STORE_ID,
+            name="Dev Hub 1",
+            mac_address="02:00:00:00:00:04",
+            firmware_version="dev-1.0.0",
+            ip_address="192.168.45.200",
+            status="ONLINE",
+            last_seen_at=func.now() - literal(timedelta(minutes=1)),
         )
-        session.execute(
-            text("delete from sensor_readings where id = :sensor_reading_id"),
-            {"sensor_reading_id": DEV_SENSOR_READING_ID},
-        )
-        session.execute(
-            text(
-                """
-                insert into sensor_readings (
-                    id, node_id, temperature, humidity, extra, measured_at
-                )
-                values (
-                    :sensor_reading_id,
-                    :sensor_node_id,
-                    25.40,
-                    48.00,
-                    jsonb_build_object('seed', 'dev-token'),
-                    now() - interval '2 minutes'
-                )
-                """
-            ),
-            {
-                "sensor_reading_id": DEV_SENSOR_READING_ID,
-                "sensor_node_id": DEV_SENSOR_NODE_ID,
+        hub_stmt = hub_stmt.on_conflict_do_update(
+            index_elements=["mac_address"],
+            set_={
+                "store_id": hub_stmt.excluded.store_id,
+                "name": hub_stmt.excluded.name,
+                "firmware_version": hub_stmt.excluded.firmware_version,
+                "ip_address": hub_stmt.excluded.ip_address,
+                "status": "ONLINE",
+                "last_seen_at": hub_stmt.excluded.last_seen_at,
+                "updated_at": func.now(),
             },
         )
-        for feedback_id, feedback_type, offset in (
-            (DEV_FEEDBACK_HOT_ID, "TOO_HOT", "12 minutes"),
-            (DEV_FEEDBACK_COLD_ID, "TOO_COLD", "8 minutes"),
-            (DEV_FEEDBACK_PAUSE_ID, "PAUSE_AUTOMATION", "4 minutes"),
-        ):
-            session.execute(
-                text(
-                    """
-                    insert into comfort_feedback (
-                        id, store_id, member_id, feedback_type, created_at
-                    )
-                    values (
-                        :feedback_id,
-                        :store_id,
-                        :member_id,
-                        :feedback_type,
-                        now() - cast(:offset as interval)
-                    )
-                    on conflict (id)
-                    do update set
-                        feedback_type = excluded.feedback_type,
-                        created_at = excluded.created_at
-                    """
-                ),
+        session.execute(hub_stmt)
+
+        node_stmt = pg_insert(_nodes).values(
+            [
                 {
-                    "feedback_id": feedback_id,
-                    "store_id": DEV_STORE_ID,
-                    "member_id": DEV_MEMBER_ID,
-                    "feedback_type": feedback_type,
-                    "offset": offset,
+                    "id": DEV_SENSOR_NODE_ID,
+                    "aircon_id": DEV_AIRCON_ID,
+                    "hub_id": DEV_HUB_ID,
+                    "name": "Dev Sensor Node",
+                    "mac_address": "02:00:00:00:00:05",
+                    "node_type": "SENSOR_NODE",
+                    "firmware_version": "dev-1.0.0",
+                    "install_location": "창가 좌석",
+                    "install_note": "mobile integration seed",
+                    "status": "ONLINE",
+                    "last_seen_at": func.now() - literal(timedelta(minutes=1)),
+                },
+                {
+                    "id": DEV_IR_NODE_ID,
+                    "aircon_id": DEV_AIRCON_ID,
+                    "hub_id": DEV_HUB_ID,
+                    "name": "Dev IR Node",
+                    "mac_address": "02:00:00:00:00:06",
+                    "node_type": "IR_NODE",
+                    "firmware_version": "dev-1.0.0",
+                    "install_location": "창가 좌석",
+                    "install_note": "mobile integration seed",
+                    "status": "ONLINE",
+                    "last_seen_at": func.now() - literal(timedelta(minutes=1)),
+                },
+            ]
+        )
+        node_stmt = node_stmt.on_conflict_do_update(
+            index_elements=["mac_address"],
+            set_={
+                "aircon_id": node_stmt.excluded.aircon_id,
+                "hub_id": node_stmt.excluded.hub_id,
+                "name": node_stmt.excluded.name,
+                "node_type": node_stmt.excluded.node_type,
+                "firmware_version": node_stmt.excluded.firmware_version,
+                "install_location": node_stmt.excluded.install_location,
+                "install_note": node_stmt.excluded.install_note,
+                "status": "ONLINE",
+                "last_seen_at": node_stmt.excluded.last_seen_at,
+                "updated_at": func.now(),
+            },
+        )
+        session.execute(node_stmt)
+
+        policy_stmt = pg_insert(_control_policies).values(
+            id=DEV_POLICY_ID,
+            store_id=DEV_STORE_ID,
+            aircon_id=None,
+            name="Dev Default Policy",
+            mode="AUTO_CONTROL",
+            status="ACTIVE",
+            min_target_temp=24.00,
+            max_target_temp=27.00,
+            default_target_temp=25.00,
+            temperature_deadband_c=0.50,
+            min_command_interval_seconds=300,
+            business_hours_only=true(),
+            parameters=func.jsonb_build_object("seed", "dev-token"),
+        )
+        policy_stmt = policy_stmt.on_conflict_do_update(
+            index_elements=["store_id"],
+            index_where=and_(
+                _control_policies.c.aircon_id.is_(None),
+                _control_policies.c.status == "ACTIVE",
+            ),
+            set_={
+                "name": policy_stmt.excluded.name,
+                "mode": policy_stmt.excluded.mode,
+                "min_target_temp": policy_stmt.excluded.min_target_temp,
+                "max_target_temp": policy_stmt.excluded.max_target_temp,
+                "default_target_temp": policy_stmt.excluded.default_target_temp,
+                "temperature_deadband_c": policy_stmt.excluded.temperature_deadband_c,
+                "min_command_interval_seconds": policy_stmt.excluded.min_command_interval_seconds,
+                "business_hours_only": policy_stmt.excluded.business_hours_only,
+                "parameters": policy_stmt.excluded.parameters,
+                "updated_at": func.now(),
+            },
+        )
+        session.execute(policy_stmt)
+
+        session.execute(
+            delete(_sensor_readings).where(_sensor_readings.c.id == DEV_SENSOR_READING_ID)
+        )
+        session.execute(
+            pg_insert(_sensor_readings).values(
+                id=DEV_SENSOR_READING_ID,
+                node_id=DEV_SENSOR_NODE_ID,
+                temperature=25.40,
+                humidity=48.00,
+                extra=func.jsonb_build_object("seed", "dev-token"),
+                measured_at=func.now() - literal(timedelta(minutes=2)),
+            )
+        )
+
+        for feedback_id, feedback_type, offset in (
+            (DEV_FEEDBACK_HOT_ID, "TOO_HOT", timedelta(minutes=12)),
+            (DEV_FEEDBACK_COLD_ID, "TOO_COLD", timedelta(minutes=8)),
+            (DEV_FEEDBACK_PAUSE_ID, "PAUSE_AUTOMATION", timedelta(minutes=4)),
+        ):
+            feedback_stmt = pg_insert(_comfort_feedback).values(
+                id=feedback_id,
+                store_id=DEV_STORE_ID,
+                member_id=DEV_MEMBER_ID,
+                feedback_type=feedback_type,
+                created_at=func.now() - literal(offset),
+            )
+            feedback_stmt = feedback_stmt.on_conflict_do_update(
+                index_elements=["id"],
+                set_={
+                    "feedback_type": feedback_stmt.excluded.feedback_type,
+                    "created_at": feedback_stmt.excluded.created_at,
                 },
             )
-        session.execute(
-            text(
-                """
-                insert into control_decisions (
-                    id, store_id, aircon_id, policy_id, cycle_at, input_indoor_temp,
-                    input_outdoor_temp, input_humidity, target_temp, decided_action,
-                    decided_temp, reasoning, command_issued
-                )
-                values (
-                    :decision_id,
-                    :store_id,
-                    :aircon_id,
-                    :policy_id,
-                    now() - interval '6 minutes',
-                    28.20,
-                    30.10,
-                    52.00,
-                    25.00,
-                    'COOL_OFF',
-                    null,
-                    jsonb_build_object('avoided_runtime_min', 12, 'seed', 'dev-token'),
-                    true
-                )
-                on conflict (id)
-                do update set
-                    cycle_at = excluded.cycle_at,
-                    input_indoor_temp = excluded.input_indoor_temp,
-                    input_outdoor_temp = excluded.input_outdoor_temp,
-                    input_humidity = excluded.input_humidity,
-                    target_temp = excluded.target_temp,
-                    decided_action = excluded.decided_action,
-                    decided_temp = excluded.decided_temp,
-                    reasoning = excluded.reasoning,
-                    command_issued = excluded.command_issued
-                """
+            session.execute(feedback_stmt)
+
+        decision_stmt = pg_insert(_control_decisions).values(
+            id=DEV_CONTROL_DECISION_ID,
+            store_id=DEV_STORE_ID,
+            aircon_id=DEV_AIRCON_ID,
+            policy_id=DEV_POLICY_ID,
+            cycle_at=func.now() - literal(timedelta(minutes=6)),
+            input_indoor_temp=28.20,
+            input_outdoor_temp=30.10,
+            input_humidity=52.00,
+            target_temp=25.00,
+            decided_action="COOL_OFF",
+            decided_temp=None,
+            reasoning=func.jsonb_build_object(
+                "avoided_runtime_min", 12, "seed", "dev-token"
             ),
-            {
-                "decision_id": DEV_CONTROL_DECISION_ID,
-                "store_id": DEV_STORE_ID,
-                "aircon_id": DEV_AIRCON_ID,
-                "policy_id": DEV_POLICY_ID,
+            command_issued=true(),
+        )
+        decision_stmt = decision_stmt.on_conflict_do_update(
+            index_elements=["id"],
+            set_={
+                "cycle_at": decision_stmt.excluded.cycle_at,
+                "input_indoor_temp": decision_stmt.excluded.input_indoor_temp,
+                "input_outdoor_temp": decision_stmt.excluded.input_outdoor_temp,
+                "input_humidity": decision_stmt.excluded.input_humidity,
+                "target_temp": decision_stmt.excluded.target_temp,
+                "decided_action": decision_stmt.excluded.decided_action,
+                "decided_temp": decision_stmt.excluded.decided_temp,
+                "reasoning": decision_stmt.excluded.reasoning,
+                "command_issued": decision_stmt.excluded.command_issued,
             },
         )
-        session.execute(
-            text(
-                """
-                insert into device_commands (
-                    id, decision_id, aircon_id, node_id, hub_id, member_id, command_type,
-                    payload, source, status, sent_at, acked_at, expires_at, error_message, created_at
-                )
-                values (
-                    :command_id,
-                    :decision_id,
-                    :aircon_id,
-                    null,
-                    :hub_id,
-                    null,
-                    'IR_SEND',
-                    jsonb_build_object('mode', 'cool', 'temp', 25, 'seed', 'dev-token'),
-                    'AUTO',
-                    'ACKED',
-                    now() - interval '5 minutes',
-                    now() - interval '4 minutes',
-                    now() + interval '1 minute',
-                    null,
-                    now() - interval '5 minutes'
-                )
-                on conflict (id)
-                do update set
-                    decision_id = excluded.decision_id,
-                    aircon_id = excluded.aircon_id,
-                    hub_id = excluded.hub_id,
-                    payload = excluded.payload,
-                    source = excluded.source,
-                    status = excluded.status,
-                    sent_at = excluded.sent_at,
-                    acked_at = excluded.acked_at,
-                    expires_at = excluded.expires_at,
-                    error_message = excluded.error_message,
-                    created_at = excluded.created_at
-                """
+        session.execute(decision_stmt)
+
+        command_stmt = pg_insert(_device_commands).values(
+            id=DEV_DEVICE_COMMAND_ID,
+            decision_id=DEV_CONTROL_DECISION_ID,
+            aircon_id=DEV_AIRCON_ID,
+            node_id=None,
+            hub_id=DEV_HUB_ID,
+            member_id=None,
+            command_type="IR_SEND",
+            payload=func.jsonb_build_object(
+                "mode", "cool", "temp", 25, "seed", "dev-token"
             ),
-            {
-                "command_id": DEV_DEVICE_COMMAND_ID,
-                "decision_id": DEV_CONTROL_DECISION_ID,
-                "aircon_id": DEV_AIRCON_ID,
-                "hub_id": DEV_HUB_ID,
+            source="AUTO",
+            status="ACKED",
+            sent_at=func.now() - literal(timedelta(minutes=5)),
+            acked_at=func.now() - literal(timedelta(minutes=4)),
+            expires_at=func.now() + literal(timedelta(minutes=1)),
+            error_message=None,
+            created_at=func.now() - literal(timedelta(minutes=5)),
+        )
+        command_stmt = command_stmt.on_conflict_do_update(
+            index_elements=["id"],
+            set_={
+                "decision_id": command_stmt.excluded.decision_id,
+                "aircon_id": command_stmt.excluded.aircon_id,
+                "hub_id": command_stmt.excluded.hub_id,
+                "payload": command_stmt.excluded.payload,
+                "source": command_stmt.excluded.source,
+                "status": command_stmt.excluded.status,
+                "sent_at": command_stmt.excluded.sent_at,
+                "acked_at": command_stmt.excluded.acked_at,
+                "expires_at": command_stmt.excluded.expires_at,
+                "error_message": command_stmt.excluded.error_message,
+                "created_at": command_stmt.excluded.created_at,
             },
         )
+        session.execute(command_stmt)
 
     def use_invitation_to_create_membership(
         self,

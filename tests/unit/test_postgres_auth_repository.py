@@ -31,6 +31,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 
 from app.common.error import AppException, AuthErrorCode, DashboardErrorCode
@@ -41,6 +42,26 @@ from app.core.adapters.outbound.persistence.orm.auth import (
 from app.core.adapters.outbound.persistence.orm.dashboard_user import Membership as MembershipEntity
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
 from app.core.ports.auth_repository import AuthMember, AuthMembershipContext, AuthRefreshToken
+
+
+def _pg_sql(statement) -> str:
+    """Core statement을 postgresql 방언으로 컴파일한 SQL 문자열(소문자).
+
+    ORM 전환 후 raw `text()`가 사라져 execute에 params 딕셔너리가 따로 넘어오지
+    않는다. 대신 표현식(select/pg_insert/update/delete)이 담은 구조와 바인드 값을
+    실제 발행 방언(postgresql)으로 컴파일해 검증한다 — `ON CONFLICT`·CTE 같은
+    pg 전용 구문은 기본 방언 `str()`엔 안 나오므로 방언 지정이 필요하다.
+    """
+    return str(statement.compile(dialect=postgresql.dialect())).lower()
+
+
+def _pg_params(statement) -> dict[str, Any]:
+    """Core statement의 바인드 파라미터 딕셔너리(postgresql 컴파일 기준).
+
+    구 raw SQL 시절 `session.execute(sql, params)`의 `params`를 단언하던 것을,
+    표현식에 실린 bindparam 값 검증으로 등가 대체한다.
+    """
+    return dict(statement.compile(dialect=postgresql.dialect()).params)
 
 
 MEMBER_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a67")
@@ -79,6 +100,9 @@ class FakeSession:
     ):
         self._results = list(results)
         self.calls: list[tuple[str, dict[str, Any] | None]] = []
+        # execute된 실제 statement 객체도 보관 — Core 표현식(select/pg_insert/…)의
+        # 구조·바인드 값을 postgresql 방언으로 컴파일해 검증하기 위함.
+        self.statements: list[Any] = []
         self.added: list[Any] = []
         self.committed = False
         self.flush_count = 0
@@ -86,6 +110,7 @@ class FakeSession:
 
     def execute(self, statement, params: dict[str, Any] | None = None) -> FakeResult:
         self.calls.append((str(statement), params))
+        self.statements.append(statement)
         return self._results.pop(0)
 
     def add(self, obj: Any) -> None:
@@ -198,11 +223,16 @@ class TestFindOrCreateMemberByOauth:
             status="active",
             withdrawn_at=None,
         )
+        # (0) advisory lock이 먼저 나간다.
         advisory_sql, _ = session.calls[0]
         assert "pg_advisory_xact_lock" in advisory_sql
-        cte_sql, params = session.calls[1]
-        assert "on conflict (oauth_provider, oauth_subject)" in cte_sql.lower()
-        assert "claimed as" in cte_sql.lower()
+        # (1) claim-or-upsert는 단일 CTE 문. Core statement을 postgresql로 컴파일해
+        # ON CONFLICT upsert + `claimed` CTE 구조와 정규화된 이메일/claim 플래그를 검증.
+        cte_stmt = session.statements[1]
+        cte_sql = _pg_sql(cte_stmt)
+        assert "on conflict (oauth_provider, oauth_subject)" in cte_sql
+        assert "claimed as" in cte_sql
+        params = _pg_params(cte_stmt)
         assert params["email_normalized"] == "member@example.com"
         assert params["can_claim_pending"] is False
         assert session.committed is True
@@ -232,9 +262,11 @@ class TestFindOrCreateMemberByOauth:
         )
 
         assert member.id == MEMBER_ID
+        # 이메일 없으면 advisory lock을 건너뛰고 단일 CTE만 execute한다.
         assert len(session.calls) == 1
-        sql, params = session.calls[0]
-        assert "pg_advisory_xact_lock" not in sql.lower()
+        stmt = session.statements[0]
+        assert "pg_advisory_xact_lock" not in _pg_sql(stmt)
+        params = _pg_params(stmt)
         assert params["email_normalized"] is None
         assert params["pending_subject"] is None
         assert params["insert_name"] == "사용자"
@@ -266,7 +298,8 @@ class TestFindOrCreateMemberByOauth:
         )
 
         assert member.id == MEMBER_ID
-        _, params = session.calls[1]
+        # (1) CTE에 정규화 이메일·pending 서브젝트·claim 허용 플래그가 실려 나간다.
+        params = _pg_params(session.statements[1])
         assert params["email_normalized"] == "member@example.com"
         assert params["pending_subject"] == "pending:member@example.com"
         assert params["can_claim_pending"] is True
@@ -282,10 +315,19 @@ class TestFindActiveMembershipContext:
         assert isinstance(context, AuthMembershipContext)
         assert context.member.id == MEMBER_ID
         assert context.store.status == "ONBOARDING"
-        sql, params = session.calls[0]
-        assert "memberships mship" in sql.lower()
-        assert "mship.status = 'active'" in sql.lower()
-        assert params == {"member_id": MEMBER_ID}
+        # memberships→members→stores 조인 read를 Core select로. 조인 대상과
+        # active/member_id 필터가 표현식으로 실려 나가는지 검증(구 raw 별칭 문자열 대체).
+        stmt = session.statements[0]
+        sql = _pg_sql(stmt)
+        assert "from memberships" in sql
+        assert "join members" in sql
+        assert "join stores" in sql
+        params = _pg_params(stmt)
+        assert MEMBER_ID in params.values()
+        # active 상태 필터가 바인드로 실린다(memberships/members 양쪽).
+        assert "active" in params.values()
+        # 단일 member 조회이므로 store_id 제약은 없다.
+        assert STORE_ID not in params.values()
 
     def test_by_member_and_store_id_filters_store(self):
         session = FakeSession([FakeResult(value=membership_context_row(store_status="ACTIVE"))])
@@ -295,9 +337,13 @@ class TestFindActiveMembershipContext:
 
         assert context is not None
         assert context.store.id == STORE_ID
-        sql, params = session.calls[0]
-        assert "mship.store_id = :store_id" in sql.lower()
-        assert params == {"member_id": MEMBER_ID, "store_id": STORE_ID}
+        # _and_store_id 변형은 memberships.store_id 필터가 추가된다.
+        stmt = session.statements[0]
+        sql = _pg_sql(stmt)
+        assert "memberships.store_id = " in sql
+        params = _pg_params(stmt)
+        assert MEMBER_ID in params.values()
+        assert STORE_ID in params.values()
 
     def test_returns_none_when_no_active_membership(self):
         session = FakeSession([FakeResult(value=None)])
@@ -315,7 +361,9 @@ def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context():
 
     assert isinstance(context, AuthMembershipContext)
     assert context.member.id == MEMBER_ID
-    sql = "\n---\n".join(call[0].lower() for call in session.calls)
+    # 모든 dev seed upsert가 표현식(pg_insert/delete/select)으로 나간다 —
+    # postgresql 컴파일 SQL에서 각 대상 테이블과 원자적 ON CONFLICT를 확인.
+    sql = "\n---\n".join(_pg_sql(st) for st in session.statements)
     assert "insert into members" in sql
     assert "insert into stores" in sql
     assert "insert into memberships" in sql
@@ -328,8 +376,15 @@ def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context():
     assert "insert into comfort_feedback" in sql
     assert "insert into control_decisions" in sql
     assert "insert into device_commands" in sql
-    assert any(call[1] is not None and call[1].get("feedback_type") == "PAUSE_AUTOMATION" for call in session.calls)
-    assert "from memberships mship" in sql
+    # 시드는 원자적 upsert(ON CONFLICT DO UPDATE)로 표현된다.
+    assert "on conflict" in sql
+    # comfort_feedback 3종 중 PAUSE_AUTOMATION 타입이 바인드로 실려 나간다
+    # (구 raw params["feedback_type"] 단언의 표현식 대응).
+    assert any(
+        "PAUSE_AUTOMATION" in _pg_params(st).values() for st in session.statements
+    )
+    # 마지막은 memberships 조인 컨텍스트 SELECT.
+    assert "from memberships" in sql
     assert len(session.calls) == 15
     assert session.committed is True
 
