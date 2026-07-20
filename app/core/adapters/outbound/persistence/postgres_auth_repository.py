@@ -5,15 +5,12 @@ from uuid import UUID
 
 from sqlalchemy import (
     CursorResult,
-    and_,
     bindparam,
-    delete,
     exists,
     false,
     func,
     literal,
     select,
-    true,
     update,
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -30,17 +27,7 @@ from app.core.adapters.outbound.persistence.orm.member import (
     Member as _MemberEntity,
     Membership as _MembershipEntity,
 )
-from app.core.adapters.outbound.persistence.orm.device import (
-    Aircon as _AirconEntity,
-    Hub as _HubEntity,
-    Node as _NodeEntity,
-)
 from app.core.adapters.outbound.persistence.orm.store import (
-    ComfortFeedback as _ComfortFeedbackEntity,
-    ControlDecision as _ControlDecisionEntity,
-    ControlPolicy as _ControlPolicyEntity,
-    DeviceCommand as _DeviceCommandEntity,
-    SensorReading as _SensorReadingEntity,
     Store as _StoreEntity,
 )
 from app.core.ports.auth_repository import (
@@ -51,20 +38,6 @@ from app.core.ports.auth_repository import (
     AuthStore,
 )
 
-
-DEV_MEMBER_ID = UUID("00000000-0000-7000-8000-000000000001")
-DEV_STORE_ID = UUID("00000000-0000-7000-8000-000000000002")
-DEV_AIRCON_ID = UUID("00000000-0000-7000-8000-000000000003")
-DEV_HUB_ID = UUID("00000000-0000-7000-8000-000000000004")
-DEV_SENSOR_NODE_ID = UUID("00000000-0000-7000-8000-000000000005")
-DEV_IR_NODE_ID = UUID("00000000-0000-7000-8000-000000000006")
-DEV_POLICY_ID = UUID("00000000-0000-7000-8000-000000000007")
-DEV_SENSOR_READING_ID = UUID("00000000-0000-7000-8000-000000000008")
-DEV_FEEDBACK_HOT_ID = UUID("00000000-0000-7000-8000-000000000009")
-DEV_FEEDBACK_COLD_ID = UUID("00000000-0000-7000-8000-000000000010")
-DEV_FEEDBACK_PAUSE_ID = UUID("00000000-0000-7000-8000-000000000011")
-DEV_CONTROL_DECISION_ID = UUID("00000000-0000-7000-8000-000000000012")
-DEV_DEVICE_COMMAND_ID = UUID("00000000-0000-7000-8000-000000000013")
 
 # 같은 매장 owner 연결 키를 연타 발급하지 못하게 하는 최소 간격.
 _OWNER_INVITATION_COOLDOWN = timedelta(seconds=30)
@@ -333,344 +306,17 @@ class PostgresAuthRepository:
         return self._context(row) if row else None
 
     def ensure_dev_membership_context(self) -> AuthMembershipContext:
-        """DEVELOPMENT TEST ONLY. Remove this dev seed path before production deployment."""
-        membership_id = uuid7()
-        members_t = _MemberEntity.__table__
-        memberships_t = _MembershipEntity.__table__
-        with self.session_factory() as session:
-            member_stmt = pg_insert(members_t).values(
-                id=DEV_MEMBER_ID,
-                oauth_provider="google",
-                oauth_subject="tempio-dev-member",
-                email="dev@tempio.local",
-                name="Tempio Dev User",
-                status="active",
-                withdrawn_at=None,
-            )
-            member_stmt = member_stmt.on_conflict_do_update(
-                index_elements=["oauth_provider", "oauth_subject"],
-                set_={
-                    "email": member_stmt.excluded.email,
-                    "name": member_stmt.excluded.name,
-                    "status": "active",
-                    "withdrawn_at": None,
-                    "updated_at": func.now(),
-                },
-            )
-            session.execute(member_stmt)
+        """DEVELOPMENT TEST ONLY. Remove this dev seed path before production deployment.
 
-            store_stmt = pg_insert(_StoreEntity).values(
-                id=DEV_STORE_ID,
-                name="Tempio Dev Store",
-                address="Local Dev Address",
-                region="local",
-                store_type="pc_room",
-                status="ACTIVE",
-                aircon_count=1,
-                business_hours=func.jsonb_build_object(
-                    "weekly",
-                    func.jsonb_build_object(
-                        "mon", func.jsonb_build_object("open", "09:00", "close", "22:00"),
-                        "tue", func.jsonb_build_object("open", "09:00", "close", "22:00"),
-                        "wed", func.jsonb_build_object("open", "09:00", "close", "22:00"),
-                        "thu", func.jsonb_build_object("open", "09:00", "close", "22:00"),
-                        "fri", func.jsonb_build_object("open", "09:00", "close", "23:00"),
-                        "sat", func.jsonb_build_object("open", "10:00", "close", "24:00"),
-                        "sun", None,
-                    ),
-                    "overrides",
-                    func.jsonb_build_array(
-                        func.jsonb_build_object(
-                            "date", "2026-09-24", "closed", true(), "reason", "holiday"
-                        )
-                    ),
-                ),
-            )
-            store_stmt = store_stmt.on_conflict_do_update(
-                index_elements=["id"],
-                set_={
-                    "name": store_stmt.excluded.name,
-                    "address": store_stmt.excluded.address,
-                    "region": store_stmt.excluded.region,
-                    "store_type": store_stmt.excluded.store_type,
-                    "status": "ACTIVE",
-                    "aircon_count": store_stmt.excluded.aircon_count,
-                    "business_hours": store_stmt.excluded.business_hours,
-                    "updated_at": func.now(),
-                },
-            )
-            session.execute(store_stmt)
-
-            membership_stmt = pg_insert(memberships_t).values(
-                id=membership_id,
-                member_id=DEV_MEMBER_ID,
-                store_id=DEV_STORE_ID,
-                store_role="owner",
-                status="active",
-            )
-            membership_stmt = membership_stmt.on_conflict_do_update(
-                index_elements=["member_id", "store_id"],
-                set_={
-                    "store_role": "owner",
-                    "status": "active",
-                    "updated_at": func.now(),
-                },
-            )
-            session.execute(membership_stmt)
-
-            self._ensure_dev_mobile_test_data(session)
-            row = session.execute(
-                _membership_context_select(DEV_MEMBER_ID, DEV_STORE_ID)
-            ).first()
-            session.commit()
-        return self._context(row)
-
-    def _ensure_dev_mobile_test_data(self, session: Session) -> None:
-        """DEVELOPMENT TEST ONLY. Seed enough data for mobile app integration checks.
-
-        구 raw `text()` dev seed를 SQLAlchemy Core 표현식으로 이식한다 —
-        ON CONFLICT DO UPDATE upsert는 `pg_insert(...).on_conflict_do_update(...)`,
-        jsonb 시드는 `func.jsonb_build_object/array`, `now() - interval '…'`는
-        DB now()에서 바인드 `timedelta`를 빼는 식(psycopg가 interval로 송신)으로
-        원본과 등가. 런타임 테이블은 declarative 엔티티(`orm/device.py`·
-        `orm/store.py`)로 매핑돼 각 엔티티에 `pg_insert`한다.
+        dev 전용 seed 구현은 `dev_seed` 모듈로 분리했다(위치만 이동, 동작 동일).
+        저장소는 포트 계약(시그니처)만 유지한 채 얇게 위임한다. `dev_seed`가
+        저장소의 `_membership_context_select`/`_context`를 재사용하므로, 순환
+        import을 피하려 여기서 지연 import 한다(저장소는 top-level에서 dev_seed를
+        import하지 않는다).
         """
-        aircon_stmt = pg_insert(_AirconEntity).values(
-            id=DEV_AIRCON_ID,
-            store_id=DEV_STORE_ID,
-            name="Dev Aircon 1",
-            brand="samsung",
-            protocol="SAMSUNG_AC",
-            model="DEV-WALL-1",
-            rated_kw=3.20,
-            install_location="창가 좌석",
-            status="ACTIVE",
-        )
-        aircon_stmt = aircon_stmt.on_conflict_do_update(
-            index_elements=["store_id", "name"],
-            set_={
-                "brand": aircon_stmt.excluded.brand,
-                "protocol": aircon_stmt.excluded.protocol,
-                "model": aircon_stmt.excluded.model,
-                "rated_kw": aircon_stmt.excluded.rated_kw,
-                "install_location": aircon_stmt.excluded.install_location,
-                "status": "ACTIVE",
-                "updated_at": func.now(),
-            },
-        )
-        session.execute(aircon_stmt)
+        from app.core.adapters.outbound.persistence import dev_seed
 
-        hub_stmt = pg_insert(_HubEntity).values(
-            id=DEV_HUB_ID,
-            store_id=DEV_STORE_ID,
-            name="Dev Hub 1",
-            mac_address="02:00:00:00:00:04",
-            firmware_version="dev-1.0.0",
-            ip_address="192.168.45.200",
-            status="ONLINE",
-            last_seen_at=func.now() - literal(timedelta(minutes=1)),
-        )
-        hub_stmt = hub_stmt.on_conflict_do_update(
-            index_elements=["mac_address"],
-            set_={
-                "store_id": hub_stmt.excluded.store_id,
-                "name": hub_stmt.excluded.name,
-                "firmware_version": hub_stmt.excluded.firmware_version,
-                "ip_address": hub_stmt.excluded.ip_address,
-                "status": "ONLINE",
-                "last_seen_at": hub_stmt.excluded.last_seen_at,
-                "updated_at": func.now(),
-            },
-        )
-        session.execute(hub_stmt)
-
-        node_stmt = pg_insert(_NodeEntity).values(
-            [
-                {
-                    "id": DEV_SENSOR_NODE_ID,
-                    "aircon_id": DEV_AIRCON_ID,
-                    "hub_id": DEV_HUB_ID,
-                    "name": "Dev Sensor Node",
-                    "mac_address": "02:00:00:00:00:05",
-                    "node_type": "SENSOR_NODE",
-                    "firmware_version": "dev-1.0.0",
-                    "install_location": "창가 좌석",
-                    "install_note": "mobile integration seed",
-                    "status": "ONLINE",
-                    "last_seen_at": func.now() - literal(timedelta(minutes=1)),
-                },
-                {
-                    "id": DEV_IR_NODE_ID,
-                    "aircon_id": DEV_AIRCON_ID,
-                    "hub_id": DEV_HUB_ID,
-                    "name": "Dev IR Node",
-                    "mac_address": "02:00:00:00:00:06",
-                    "node_type": "IR_NODE",
-                    "firmware_version": "dev-1.0.0",
-                    "install_location": "창가 좌석",
-                    "install_note": "mobile integration seed",
-                    "status": "ONLINE",
-                    "last_seen_at": func.now() - literal(timedelta(minutes=1)),
-                },
-            ]
-        )
-        node_stmt = node_stmt.on_conflict_do_update(
-            index_elements=["mac_address"],
-            set_={
-                "aircon_id": node_stmt.excluded.aircon_id,
-                "hub_id": node_stmt.excluded.hub_id,
-                "name": node_stmt.excluded.name,
-                "node_type": node_stmt.excluded.node_type,
-                "firmware_version": node_stmt.excluded.firmware_version,
-                "install_location": node_stmt.excluded.install_location,
-                "install_note": node_stmt.excluded.install_note,
-                "status": "ONLINE",
-                "last_seen_at": node_stmt.excluded.last_seen_at,
-                "updated_at": func.now(),
-            },
-        )
-        session.execute(node_stmt)
-
-        policy_stmt = pg_insert(_ControlPolicyEntity).values(
-            id=DEV_POLICY_ID,
-            store_id=DEV_STORE_ID,
-            aircon_id=None,
-            name="Dev Default Policy",
-            mode="AUTO_CONTROL",
-            status="ACTIVE",
-            min_target_temp=24.00,
-            max_target_temp=27.00,
-            default_target_temp=25.00,
-            temperature_deadband_c=0.50,
-            min_command_interval_seconds=300,
-            business_hours_only=true(),
-            parameters=func.jsonb_build_object("seed", "dev-token"),
-        )
-        policy_stmt = policy_stmt.on_conflict_do_update(
-            index_elements=["store_id"],
-            index_where=and_(
-                _ControlPolicyEntity.aircon_id.is_(None),
-                _ControlPolicyEntity.status == "ACTIVE",
-            ),
-            set_={
-                "name": policy_stmt.excluded.name,
-                "mode": policy_stmt.excluded.mode,
-                "min_target_temp": policy_stmt.excluded.min_target_temp,
-                "max_target_temp": policy_stmt.excluded.max_target_temp,
-                "default_target_temp": policy_stmt.excluded.default_target_temp,
-                "temperature_deadband_c": policy_stmt.excluded.temperature_deadband_c,
-                "min_command_interval_seconds": policy_stmt.excluded.min_command_interval_seconds,
-                "business_hours_only": policy_stmt.excluded.business_hours_only,
-                "parameters": policy_stmt.excluded.parameters,
-                "updated_at": func.now(),
-            },
-        )
-        session.execute(policy_stmt)
-
-        session.execute(
-            delete(_SensorReadingEntity).where(_SensorReadingEntity.id == DEV_SENSOR_READING_ID)
-        )
-        session.execute(
-            pg_insert(_SensorReadingEntity).values(
-                id=DEV_SENSOR_READING_ID,
-                node_id=DEV_SENSOR_NODE_ID,
-                temperature=25.40,
-                humidity=48.00,
-                extra=func.jsonb_build_object("seed", "dev-token"),
-                measured_at=func.now() - literal(timedelta(minutes=2)),
-            )
-        )
-
-        for feedback_id, feedback_type, offset in (
-            (DEV_FEEDBACK_HOT_ID, "TOO_HOT", timedelta(minutes=12)),
-            (DEV_FEEDBACK_COLD_ID, "TOO_COLD", timedelta(minutes=8)),
-            (DEV_FEEDBACK_PAUSE_ID, "PAUSE_AUTOMATION", timedelta(minutes=4)),
-        ):
-            feedback_stmt = pg_insert(_ComfortFeedbackEntity).values(
-                id=feedback_id,
-                store_id=DEV_STORE_ID,
-                member_id=DEV_MEMBER_ID,
-                feedback_type=feedback_type,
-                created_at=func.now() - literal(offset),
-            )
-            feedback_stmt = feedback_stmt.on_conflict_do_update(
-                index_elements=["id"],
-                set_={
-                    "feedback_type": feedback_stmt.excluded.feedback_type,
-                    "created_at": feedback_stmt.excluded.created_at,
-                },
-            )
-            session.execute(feedback_stmt)
-
-        decision_stmt = pg_insert(_ControlDecisionEntity).values(
-            id=DEV_CONTROL_DECISION_ID,
-            store_id=DEV_STORE_ID,
-            aircon_id=DEV_AIRCON_ID,
-            policy_id=DEV_POLICY_ID,
-            cycle_at=func.now() - literal(timedelta(minutes=6)),
-            input_indoor_temp=28.20,
-            input_outdoor_temp=30.10,
-            input_humidity=52.00,
-            target_temp=25.00,
-            decided_action="COOL_OFF",
-            decided_temp=None,
-            reasoning=func.jsonb_build_object(
-                "avoided_runtime_min", 12, "seed", "dev-token"
-            ),
-            command_issued=true(),
-        )
-        decision_stmt = decision_stmt.on_conflict_do_update(
-            index_elements=["id"],
-            set_={
-                "cycle_at": decision_stmt.excluded.cycle_at,
-                "input_indoor_temp": decision_stmt.excluded.input_indoor_temp,
-                "input_outdoor_temp": decision_stmt.excluded.input_outdoor_temp,
-                "input_humidity": decision_stmt.excluded.input_humidity,
-                "target_temp": decision_stmt.excluded.target_temp,
-                "decided_action": decision_stmt.excluded.decided_action,
-                "decided_temp": decision_stmt.excluded.decided_temp,
-                "reasoning": decision_stmt.excluded.reasoning,
-                "command_issued": decision_stmt.excluded.command_issued,
-            },
-        )
-        session.execute(decision_stmt)
-
-        command_stmt = pg_insert(_DeviceCommandEntity).values(
-            id=DEV_DEVICE_COMMAND_ID,
-            decision_id=DEV_CONTROL_DECISION_ID,
-            aircon_id=DEV_AIRCON_ID,
-            node_id=None,
-            hub_id=DEV_HUB_ID,
-            member_id=None,
-            command_type="IR_SEND",
-            payload=func.jsonb_build_object(
-                "mode", "cool", "temp", 25, "seed", "dev-token"
-            ),
-            source="AUTO",
-            status="ACKED",
-            sent_at=func.now() - literal(timedelta(minutes=5)),
-            acked_at=func.now() - literal(timedelta(minutes=4)),
-            expires_at=func.now() + literal(timedelta(minutes=1)),
-            error_message=None,
-            created_at=func.now() - literal(timedelta(minutes=5)),
-        )
-        command_stmt = command_stmt.on_conflict_do_update(
-            index_elements=["id"],
-            set_={
-                "decision_id": command_stmt.excluded.decision_id,
-                "aircon_id": command_stmt.excluded.aircon_id,
-                "hub_id": command_stmt.excluded.hub_id,
-                "payload": command_stmt.excluded.payload,
-                "source": command_stmt.excluded.source,
-                "status": command_stmt.excluded.status,
-                "sent_at": command_stmt.excluded.sent_at,
-                "acked_at": command_stmt.excluded.acked_at,
-                "expires_at": command_stmt.excluded.expires_at,
-                "error_message": command_stmt.excluded.error_message,
-                "created_at": command_stmt.excluded.created_at,
-            },
-        )
-        session.execute(command_stmt)
+        return dev_seed.ensure_dev_membership_context(self.session_factory)
 
     def use_invitation_to_create_membership(
         self,
