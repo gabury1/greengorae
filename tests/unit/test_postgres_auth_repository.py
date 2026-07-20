@@ -257,18 +257,14 @@ class TestFindOrCreateMemberByOauth:
             status="active",
             withdrawn_at=None,
         )
-        # (0) advisory lock이 먼저 나간다.
+        # can_claim=False → claim UPDATE는 건너뛴다. 흐름 = advisory lock(call0) → upsert(call1).
+        # 내부 SQL 형태가 아니라 '호출 몇 번·어떤 경로·무엇을 반환' 계약을 검증한다(리팩터 내성).
+        assert len(session.calls) == 2
         advisory_sql, _ = session.calls[0]
         assert "pg_advisory_xact_lock" in advisory_sql
-        # (1) claim-or-upsert는 단일 CTE 문. Core statement을 postgresql로 컴파일해
-        # ON CONFLICT upsert + `claimed` CTE 구조와 정규화된 이메일/claim 플래그를 검증.
-        cte_stmt = session.statements[1]
-        cte_sql = _pg_sql(cte_stmt)
-        assert "on conflict (oauth_provider, oauth_subject)" in cte_sql
-        assert "claimed as" in cte_sql
-        params = _pg_params(cte_stmt)
-        assert params["email_normalized"] == "member@example.com"
-        assert params["can_claim_pending"] is False
+        upsert_sql = _pg_sql(session.statements[1])
+        assert "insert into members" in upsert_sql
+        assert "on conflict (oauth_provider, oauth_subject)" in upsert_sql
         assert session.committed is True
 
     def test_without_email_does_not_take_advisory_lock(self):
@@ -298,14 +294,12 @@ class TestFindOrCreateMemberByOauth:
         )
 
         assert member.id == MEMBER_ID
-        # 이메일 없으면 advisory lock을 건너뛰고 단일 CTE만 execute한다.
+        # 이메일 없으면 advisory lock을 건너뛰고 upsert 한 문장만 execute한다.
         assert len(session.calls) == 1
-        stmt = session.statements[0]
-        assert "pg_advisory_xact_lock" not in _pg_sql(stmt)
-        params = _pg_params(stmt)
-        assert params["email_normalized"] is None
-        assert params["pending_subject"] is None
-        assert params["insert_name"] == "사용자"
+        upsert_sql = _pg_sql(session.statements[0])
+        assert "pg_advisory_xact_lock" not in upsert_sql
+        assert "insert into members" in upsert_sql
+        assert "on conflict (oauth_provider, oauth_subject)" in upsert_sql
 
     def test_verified_email_can_claim_pending_member(self):
         session = FakeSession(
@@ -335,11 +329,14 @@ class TestFindOrCreateMemberByOauth:
         )
 
         assert member.id == MEMBER_ID
-        # (1) CTE에 (usecase가 넘긴) 정규화 이메일·pending 서브젝트·claim 허용 플래그가 실려 나간다.
-        params = _pg_params(session.statements[1])
-        assert params["email_normalized"] == "member@example.com"
-        assert params["pending_subject"] == "pending:member@example.com"
-        assert params["can_claim_pending"] is True
+        # can_claim=True + 이메일 → advisory lock 후 claim UPDATE 경로. FakeResult가 값을
+        # 돌려주면 거기서 조기 반환(upsert까지 안 감). 흐름 = lock(call0) → claim UPDATE(call1).
+        assert len(session.calls) == 2
+        advisory_sql, _ = session.calls[0]
+        assert "pg_advisory_xact_lock" in advisory_sql
+        claim_sql = _pg_sql(session.statements[1])
+        assert "update members" in claim_sql  # claim 경로 = UPDATE(create의 INSERT 아님)
+        assert "insert into members" not in claim_sql
 
 
 class TestFindActiveMembershipContext:

@@ -5,7 +5,6 @@ from uuid import UUID
 
 from sqlalchemy import (
     CursorResult,
-    bindparam,
     exists,
     false,
     func,
@@ -162,127 +161,99 @@ class PostgresAuthRepository:
         can_claim: bool,
     ) -> AuthMember:
         # 도메인 규칙(정규화·claim 판정·기본 이름)은 usecase 가 적용해 넘긴다 —
-        # 저장소는 결과값(email_normalized·resolved_name·can_claim)만 받아 SQL에 싣는다.
-        # 아래 둘은 저장소(인프라) 관심사 — uuid 채번 전략, pending 계정 식별 DB 규약.
-        new_id = uuid7()
-        pending_subject = f"pending:{email_normalized}" if email_normalized else None
-
-        members_t = _MemberEntity.__table__
+        # 저장소는 계산된 값(email_normalized·resolved_name·can_claim)만 받아 SQL에 싣는다.
+        members = _MemberEntity.__table__
         return_cols = (
-            members_t.c.id,
-            members_t.c.email,
-            members_t.c.name,
-            members_t.c.oauth_provider,
-            members_t.c.status,
-            members_t.c.withdrawn_at,
-        )
-
-        # claimed: 검증된 이메일이 pending 계정을 이 oauth identity로 넘겨받는(claim)
-        # 조건부 UPDATE...RETURNING을 CTE로. 구 raw의 서브셀렉트/정렬/락 프리 조건을
-        # 그대로 이식한다 — `:can_claim_pending`(bool 바인드)이 false면 매칭 0행.
-        pending = members_t.alias("pending")
-        existing = members_t.alias("existing")
-        pending_id = (
-            select(pending.c.id)
-            .where(
-                bindparam("can_claim_pending", can_claim),
-                pending.c.oauth_subject == bindparam("pending_subject", pending_subject),
-                # None이어도 `IS NULL`이 아니라 `lower(email) = :param`으로 나가도록
-                # bindparam으로 고정 — 구 raw `lower(pending.email) = :email_normalized`와
-                # 동일(can_claim_pending=false면 상단 바인드로 어차피 매칭 0).
-                func.lower(pending.c.email)
-                == bindparam("email_normalized", email_normalized),
-                pending.c.is_platform_admin == false(),
-                pending.c.status == "active",
-                pending.c.withdrawn_at.is_(None),
-                ~exists(
-                    select(literal(1))
-                    .select_from(existing)
-                    .where(
-                        existing.c.oauth_provider == oauth_provider,
-                        existing.c.oauth_subject == oauth_subject,
-                    )
-                ),
-            )
-            .order_by(pending.c.created_at.asc(), pending.c.id.asc())
-            .limit(1)
-            .scalar_subquery()
-        )
-        claimed = (
-            update(members_t)
-            .where(members_t.c.id == pending_id)
-            .values(
-                oauth_provider=oauth_provider,
-                oauth_subject=oauth_subject,
-                email=func.coalesce(
-                    bindparam("claim_email", email_normalized), members_t.c.email
-                ),
-                name=func.coalesce(bindparam("claim_name", name), members_t.c.name),
-                updated_at=func.now(),
-            )
-            .returning(*return_cols)
-            .cte("claimed")
-        )
-
-        # upserted: claim이 없을 때만(WHERE NOT EXISTS claimed) 새 oauth identity를
-        # INSERT하되 (oauth_provider, oauth_subject) 충돌 시 기존 행을 갱신하는
-        # ON CONFLICT DO UPDATE. INSERT...SELECT + 조건부 claim 참조 + upsert를
-        # 단일 문으로 유지(원자성).
-        insert_source = select(
-            literal(new_id),
-            literal(oauth_provider),
-            literal(oauth_subject),
-            bindparam("insert_email", email_normalized),
-            bindparam("insert_name", resolved_name),
-        ).where(~exists(select(literal(1)).select_from(claimed)))
-        upsert_stmt = pg_insert(members_t).from_select(
-            ["id", "oauth_provider", "oauth_subject", "email", "name"],
-            insert_source,
-        )
-        upserted = (
-            upsert_stmt.on_conflict_do_update(
-                index_elements=["oauth_provider", "oauth_subject"],
-                set_={
-                    "email": func.coalesce(upsert_stmt.excluded.email, members_t.c.email),
-                    "name": func.coalesce(
-                        bindparam("upsert_name", name), members_t.c.name
-                    ),
-                },
-            )
-            .returning(*return_cols)
-            .cte("upserted")
-        )
-
-        final = (
-            select(
-                claimed.c.id,
-                claimed.c.email,
-                claimed.c.name,
-                claimed.c.oauth_provider,
-                claimed.c.status,
-                claimed.c.withdrawn_at,
-            )
-            .union_all(
-                select(
-                    upserted.c.id,
-                    upserted.c.email,
-                    upserted.c.name,
-                    upserted.c.oauth_provider,
-                    upserted.c.status,
-                    upserted.c.withdrawn_at,
-                )
-            )
-            .limit(1)
+            members.c.id,
+            members.c.email,
+            members.c.name,
+            members.c.oauth_provider,
+            members.c.status,
+            members.c.withdrawn_at,
         )
 
         with self.session_factory() as session:
+            # 이메일 단위 직렬화. 아래 claim→create 를 같은 트랜잭션·같은 락 아래 순차로
+            # 실행해 한 문장처럼 원자적으로 만든다(옛 CTE 융합이 하던 TOCTOU 방지를 락이 대신함).
             if email_normalized:
+                # 락 키에 lower() 방어적 유지 — 호출측이 대소문자 안 맞춘 이메일을 넘겨도
+                # 같은 이메일이 같은 키로 직렬화되게(옛 버전과 동일, claim 경합 재발 방지).
                 session.execute(
                     select(func.pg_advisory_xact_lock(func.hashtext(func.lower(email_normalized))))
                 )
-            row = session.execute(final).mappings().first()
+
+            # ① claim: 검증된 이메일이 남이 만든 pending 계정을 이 oauth 신원으로 넘겨받기.
+            #    can_claim=False 이거나 이메일이 없으면 애초에 성립 불가 → 통째 건너뛴다.
+            if can_claim and email_normalized:
+                pending = members.alias("pending")
+                existing = members.alias("existing")
+                pending_id = (
+                    select(pending.c.id)
+                    .where(
+                        pending.c.oauth_subject == f"pending:{email_normalized}",
+                        func.lower(pending.c.email) == email_normalized,
+                        pending.c.is_platform_admin == false(),
+                        pending.c.status == "active",
+                        pending.c.withdrawn_at.is_(None),
+                        ~exists(
+                            select(literal(1))
+                            .select_from(existing)
+                            .where(
+                                existing.c.oauth_provider == oauth_provider,
+                                existing.c.oauth_subject == oauth_subject,
+                            )
+                        ),
+                    )
+                    .order_by(pending.c.created_at.asc(), pending.c.id.asc())
+                    .limit(1)
+                    .scalar_subquery()
+                )
+                claimed = (
+                    session.execute(
+                        update(members)
+                        .where(members.c.id == pending_id)
+                        .values(
+                            oauth_provider=oauth_provider,
+                            oauth_subject=oauth_subject,
+                            email=email_normalized,
+                            name=func.coalesce(name, members.c.name),
+                            updated_at=func.now(),
+                        )
+                        .returning(*return_cols)
+                    )
+                    .mappings()
+                    .first()
+                )
+                if claimed is not None:
+                    session.commit()
+                    return self._member(claimed)
+
+            # ② create/upsert: claim 이 없으면 새 신원 INSERT, (oauth_provider, oauth_subject)
+            #    충돌 시 기존 행 UPDATE(재로그인 멱등). ON CONFLICT 가 동시 삽입 경합을 처리.
+            insert_stmt = pg_insert(members).values(
+                id=uuid7(),
+                oauth_provider=oauth_provider,
+                oauth_subject=oauth_subject,
+                email=email_normalized,
+                name=resolved_name,
+            )
+            row = (
+                session.execute(
+                    insert_stmt.on_conflict_do_update(
+                        index_elements=["oauth_provider", "oauth_subject"],
+                        set_={
+                            "email": func.coalesce(
+                                insert_stmt.excluded.email, members.c.email
+                            ),
+                            "name": func.coalesce(name, members.c.name),
+                        },
+                    ).returning(*return_cols)
+                )
+                .mappings()
+                .first()
+            )
             session.commit()
-        return self._member(row)
+            return self._member(row)
 
     def find_active_membership_context_by_member_id(
         self,
