@@ -681,20 +681,10 @@ class PostgresAuthRepository:
         try:
             with self.session_factory() as session:
                 invitation = session.execute(
-                    select(
-                        _StoreInvitationEntity.id.label("invitation_id"),
-                        _StoreInvitationEntity.invite_role.label("invite_role"),
-                        _MemberEntity.id.label("member_id"),
-                        _MemberEntity.email.label("member_email"),
-                        _MemberEntity.name.label("member_name"),
-                        _MemberEntity.oauth_provider.label("member_oauth_provider"),
-                        _MemberEntity.status.label("member_status"),
-                        _MemberEntity.withdrawn_at.label("member_withdrawn_at"),
-                        _StoreEntity.id.label("store_id"),
-                        _StoreEntity.name.label("store_name"),
-                        _StoreEntity.address.label("store_address"),
-                        _StoreEntity.status.label("store_status"),
-                    )
+                    # 세 엔티티를 통째로 select(컬럼 label 대신) — 각 엔티티가 자기
+                    # 네임스페이스를 가져 id/store_id 이름 충돌이 없고, 아래 orm 속성
+                    # 접근(invitation_orm.store_id 등)이 문자열 키 정합성 리스크를 없앤다.
+                    select(_StoreInvitationEntity, _MemberEntity, _StoreEntity)
                     .select_from(
                         _StoreInvitationEntity.__table__.join(
                             _StoreEntity, _StoreEntity.id == _StoreInvitationEntity.store_id
@@ -720,17 +710,21 @@ class PostgresAuthRepository:
                     # `FOR UPDATE OF store_invitations` — 초대행만 잠근다(원본 `for update
                     # of si`와 동일 대상). stores/members 조인행은 잠그지 않는다.
                     .with_for_update(of=_StoreInvitationEntity)
-                ).mappings().first()
+                ).first()
                 if invitation is None:
                     self._raise_invitation_error(session, code_hash, member_id)
 
-                # entity CRUD(§5-1 확장): 잠금·유효성 판정은 위 raw read가 끝냈으니
+                # (StoreInvitation, Member, Store) 3-튜플 언팩 — orm 속성으로 읽어
+                # 오타를 타입체커/런타임이 즉시 잡는다(구 문자열 label dict 대체).
+                invitation_orm, member_orm, store_orm = invitation
+
+                # entity CRUD(§5-1 확장): 잠금·유효성 판정은 위 조인 read가 끝냈으니
                 # 실제 쓰기(멤버십 생성, 초대 소진 표시)는 ORM으로 치환한다.
                 membership_entity = _MembershipEntity(
                     id=membership_id,
                     member_id=member_id,
-                    store_id=invitation["store_id"],
-                    store_role=invitation["invite_role"],
+                    store_id=invitation_orm.store_id,
+                    store_role=invitation_orm.invite_role,
                     status="active",
                 )
                 session.add(membership_entity)
@@ -738,26 +732,27 @@ class PostgresAuthRepository:
 
                 session.execute(
                     update(_StoreInvitationEntity)
-                    .where(_StoreInvitationEntity.id == invitation["invitation_id"])
+                    .where(_StoreInvitationEntity.id == invitation_orm.id)
                     .values(used_at=func.now())
                 )
 
-                # 방금 만든 membership_entity + 위 read(invitation)의 member/store 값으로
-                # 컨텍스트를 직접 조립(_context 는 엔티티 튜플 전용이라 여기선 안 씀).
+                # 방금 만든 membership_entity + 위 read의 member/store 엔티티로 컨텍스트를
+                # 직접 조립한다(_context 는 (Member,Store,Membership) 튜플 전용이고, 여기
+                # read엔 membership 엔티티가 없어 재사용하지 못한다).
                 context = AuthMembershipContext(
                     member=AuthMember(
-                        id=invitation["member_id"],
-                        email=invitation["member_email"],
-                        name=invitation["member_name"],
-                        oauth_provider=invitation["member_oauth_provider"],
-                        status=invitation["member_status"],
-                        withdrawn_at=invitation["member_withdrawn_at"],
+                        id=member_orm.id,
+                        email=member_orm.email,
+                        name=member_orm.name,
+                        oauth_provider=member_orm.oauth_provider,
+                        status=member_orm.status,
+                        withdrawn_at=member_orm.withdrawn_at,
                     ),
                     store=AuthStore(
-                        id=invitation["store_id"],
-                        name=invitation["store_name"],
-                        address=invitation["store_address"],
-                        status=invitation["store_status"],
+                        id=store_orm.id,
+                        name=store_orm.name,
+                        address=store_orm.address,
+                        status=store_orm.status,
                     ),
                     membership=AuthMembership(
                         id=membership_entity.id,
@@ -954,14 +949,8 @@ class PostgresAuthRepository:
 
     def _raise_invitation_error(self, session: Session, code_hash: str, member_id: UUID) -> None:
         row = session.execute(
-            select(
-                _StoreInvitationEntity.expires_at,
-                _StoreInvitationEntity.revoked_at,
-                _StoreInvitationEntity.used_at,
-                _StoreEntity.status.label("store_status"),
-                _MemberEntity.status.label("member_status"),
-                _MemberEntity.withdrawn_at.label("member_withdrawn_at"),
-            )
+            # 진단용도 세 엔티티 통째 select — orm 속성 접근으로 문자열 label 제거.
+            select(_StoreInvitationEntity, _StoreEntity, _MemberEntity)
             .select_from(
                 _StoreInvitationEntity.__table__.join(
                     _StoreEntity, _StoreEntity.id == _StoreInvitationEntity.store_id
@@ -969,28 +958,29 @@ class PostgresAuthRepository:
             )
             .where(_StoreInvitationEntity.code_hash == code_hash)
             .limit(1)
-        ).mappings().first()
+        ).first()
         if row is None:
             raise AppException(AuthErrorCode.AUTH_INVITE_INVALID)
-        if row["revoked_at"] is not None:
+        inv_orm, store_orm, member_orm = row
+        if inv_orm.revoked_at is not None:
             raise AppException(AuthErrorCode.AUTH_INVITE_REVOKED)
-        if row["used_at"] is not None:
+        if inv_orm.used_at is not None:
             raise AppException(AuthErrorCode.AUTH_INVITE_ALREADY_USED)
-        if row["expires_at"] < datetime.now(tz=row["expires_at"].tzinfo):
+        if inv_orm.expires_at < datetime.now(tz=inv_orm.expires_at.tzinfo):
             raise AppException(AuthErrorCode.AUTH_INVITE_EXPIRED)
-        if row["store_status"] not in ("ACTIVE", "ONBOARDING"):
+        if store_orm.status not in ("ACTIVE", "ONBOARDING"):
             raise AppException(AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
-        if row["member_status"] != "active" or row["member_withdrawn_at"] is not None:
+        if member_orm.status != "active" or member_orm.withdrawn_at is not None:
             raise AppException(AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)
         active_membership = session.execute(
-            select(true().label("active_membership_exists"))
+            select(_MembershipEntity.id)
             .select_from(_MembershipEntity)
             .where(
                 _MembershipEntity.member_id == member_id,
                 _MembershipEntity.status == "active",
             )
             .limit(1)
-        ).mappings().first()
+        ).first()
         if active_membership is not None:
             raise AppException(AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE)
         raise AppException(AuthErrorCode.AUTH_INVITE_INVALID)

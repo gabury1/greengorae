@@ -187,6 +187,29 @@ def membership_context_row(
     return (member, store, membership)
 
 
+def invitation_state_row(
+    *,
+    expires_at: datetime,
+    revoked_at: datetime | None = None,
+    used_at: datetime | None = None,
+    store_status: str = "ACTIVE",
+    member_status: str = "active",
+    member_withdrawn_at: datetime | None = None,
+):
+    """_raise_invitation_error 의 진단 SELECT 는 (StoreInvitation, Store, Member)
+    세 엔티티를 통째로 select 한다 — .first() 가 그 3-튜플을 흉내내고, 코드가 orm
+    속성(inv.revoked_at, store.status, member.status 등)으로 읽으므로 SimpleNamespace
+    로 대역한다(컬럼 label dict 아님)."""
+    invitation = SimpleNamespace(
+        expires_at=expires_at,
+        revoked_at=revoked_at,
+        used_at=used_at,
+    )
+    store = SimpleNamespace(status=store_status)
+    member = SimpleNamespace(status=member_status, withdrawn_at=member_withdrawn_at)
+    return (invitation, store, member)
+
+
 def _repo(session: FakeSession, *, invite_secret: str = "secret") -> PostgresAuthRepository:
     return PostgresAuthRepository(FakeSessionFactory(session), invite_code_hash_secret=invite_secret)
 
@@ -399,21 +422,31 @@ def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context():
 
 
 class TestUseInvitationToCreateMembership:
-    def _invitation_row(self, *, invite_role: str = "manager") -> dict[str, Any]:
-        return {
-            "invitation_id": INVITATION_ID,
-            "invite_role": invite_role,
-            "member_id": MEMBER_ID,
-            "member_email": "member@example.com",
-            "member_name": "Member",
-            "member_oauth_provider": "kakao",
-            "member_status": "active",
-            "member_withdrawn_at": None,
-            "store_id": STORE_ID,
-            "store_name": "Store",
-            "store_address": "Address",
-            "store_status": "ACTIVE",
-        }
+    def _invitation_row(self, *, invite_role: str = "manager"):
+        """lock+validity SELECT 는 (StoreInvitation, Member, Store) 세 엔티티를 통째로
+        select 한다 — .first() 가 그 3-튜플을 흉내내고, 코드가 orm 속성
+        (invitation_orm.store_id, member_orm.email, store_orm.name 등)으로 읽으므로
+        SimpleNamespace 로 대역한다(컬럼 label dict 아님)."""
+        invitation = SimpleNamespace(
+            id=INVITATION_ID,
+            store_id=STORE_ID,
+            invite_role=invite_role,
+        )
+        member = SimpleNamespace(
+            id=MEMBER_ID,
+            email="member@example.com",
+            name="Member",
+            oauth_provider="kakao",
+            status="active",
+            withdrawn_at=None,
+        )
+        store = SimpleNamespace(
+            id=STORE_ID,
+            name="Store",
+            address="Address",
+            status="ACTIVE",
+        )
+        return (invitation, member, store)
 
     def test_happy_path_adds_membership_entity_and_marks_invitation_used(self, monkeypatch):
         monkeypatch.setattr(
@@ -520,16 +553,13 @@ class TestUseInvitationToCreateMembership:
             [
                 FakeResult(value=None),  # lock+validity SELECT — no match
                 FakeResult(
-                    value={
-                        "expires_at": datetime.now(timezone.utc) + timedelta(days=1),
-                        "revoked_at": None,
-                        "used_at": None,
-                        "store_status": "ACTIVE",
-                        "member_status": "active",
-                        "member_withdrawn_at": None,
-                    }
+                    value=invitation_state_row(
+                        expires_at=datetime.now(timezone.utc) + timedelta(days=1),
+                    )
                 ),
-                FakeResult(value={"active_membership_exists": True}),
+                # 활성 멤버십 존재 확인 SELECT — select(_MembershipEntity.id).first() 이
+                # non-None Row 를 반환하는 상황을 흉내낸다(id 1-튜플).
+                FakeResult(value=(MEMBERSHIP_ID,)),
             ]
         )
         repo = _repo(session, invite_secret="invite-secret")
@@ -551,60 +581,38 @@ class TestUseInvitationToCreateMembership:
 
     def test_maps_invite_state_errors(self):
         expired_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        valid_expires_at = datetime.now(timezone.utc) + timedelta(days=1)
         cases = [
             (
-                {
-                    "expires_at": datetime.now(timezone.utc) + timedelta(days=1),
-                    "revoked_at": datetime.now(timezone.utc),
-                    "used_at": None,
-                    "store_status": "ACTIVE",
-                    "member_status": "active",
-                    "member_withdrawn_at": None,
-                },
+                invitation_state_row(
+                    expires_at=valid_expires_at,
+                    revoked_at=datetime.now(timezone.utc),
+                ),
                 AuthErrorCode.AUTH_INVITE_REVOKED,
             ),
             (
-                {
-                    "expires_at": datetime.now(timezone.utc) + timedelta(days=1),
-                    "revoked_at": None,
-                    "used_at": datetime.now(timezone.utc),
-                    "store_status": "ACTIVE",
-                    "member_status": "active",
-                    "member_withdrawn_at": None,
-                },
+                invitation_state_row(
+                    expires_at=valid_expires_at,
+                    used_at=datetime.now(timezone.utc),
+                ),
                 AuthErrorCode.AUTH_INVITE_ALREADY_USED,
             ),
             (
-                {
-                    "expires_at": expired_at,
-                    "revoked_at": None,
-                    "used_at": None,
-                    "store_status": "ACTIVE",
-                    "member_status": "active",
-                    "member_withdrawn_at": None,
-                },
+                invitation_state_row(expires_at=expired_at),
                 AuthErrorCode.AUTH_INVITE_EXPIRED,
             ),
             (
-                {
-                    "expires_at": datetime.now(timezone.utc) + timedelta(days=1),
-                    "revoked_at": None,
-                    "used_at": None,
-                    "store_status": "INACTIVE",
-                    "member_status": "active",
-                    "member_withdrawn_at": None,
-                },
+                invitation_state_row(
+                    expires_at=valid_expires_at,
+                    store_status="INACTIVE",
+                ),
                 AuthErrorCode.AUTH_STORE_NOT_ACTIVE,
             ),
             (
-                {
-                    "expires_at": datetime.now(timezone.utc) + timedelta(days=1),
-                    "revoked_at": None,
-                    "used_at": None,
-                    "store_status": "ACTIVE",
-                    "member_status": "suspended",
-                    "member_withdrawn_at": None,
-                },
+                invitation_state_row(
+                    expires_at=valid_expires_at,
+                    member_status="suspended",
+                ),
                 AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED,
             ),
         ]
