@@ -22,33 +22,13 @@
 from datetime import timedelta
 
 from app.common.error import AppException, AuthErrorCode
+from app.core.domain.models.session import CurrentSession
 from app.core.ports.auth_repository import AuthMembershipContext
 
 
 ACCESS_TOKEN_TTL = timedelta(minutes=15)
 REFRESH_TOKEN_TTL = timedelta(days=60)
 JOIN_STORE_TOKEN_TTL = timedelta(minutes=10)
-
-
-# 인증된 요청자의 신원 컨텍스트(회원·매장·역할)를 담는 값객체.
-# 라우터가 Depends(get_current_session)로 만들어 유스케이스에 넘기며, 이후 코드는
-# 이 객체 하나로 "지금 요청한 사람이 누구/어느 매장/무슨 역할"을 안다.
-# dict 를 상속하는 이유는 auth/me 응답 페이로드(auth_me_data)를 그대로 담아
-# session[...] 처럼 매핑으로도 쓰고, session.member_id 처럼 속성으로도 쓰기 위함.
-# (주의: 이 이중 인터페이스는 타입 불명확성의 원인 — 추후 frozen dataclass 로 분리 검토)
-class CurrentSession(dict):
-    # dict 상속: auth/me 페이로드를 그대로 담으면서 member_id 등 속성 접근도 열어두기 위함.
-    def __init__(
-        self,
-        member_id: str,
-        store_id: str,
-        store_role: str,
-        auth_me_data: dict | None = None,
-    ):
-        super().__init__(auth_me_data or {})
-        self.member_id = member_id
-        self.store_id = store_id
-        self.store_role = store_role
 
 
 # 멤버십 컨텍스트를 auth/me 응답용 dict(회원·매장·멤버십 3블록)로 직렬화한다.
