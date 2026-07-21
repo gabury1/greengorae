@@ -54,8 +54,14 @@ class FakeUniqueAirconSession:
 
     def execute(self, statement, params: dict[str, Any] | None = None):
         sql = " ".join(str(statement).lower().split())
-        params = params or {}
-        if "select 1 from stores" in sql:
+        if not params:
+            # SQLAlchemy Core 표현식은 값을 statement에 바인딩한다 — 별도 params
+            # dict 대신 컴파일된 파라미터에서 꺼낸다(insert_aircon/store_exists 전환).
+            try:
+                params = dict(statement.compile().params)
+            except Exception:
+                params = {}
+        if "from stores" in sql:
             return FakeResult(row=(1,))
         if "insert into aircons" in sql:
             key = (params["store_id"], params["name"])
