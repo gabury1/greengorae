@@ -19,7 +19,7 @@ from uuid import UUID
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.device import Node
-from app.core.domain.services.pairing_policy import PairingPolicy
+from app.core.domain.services.pairing_service import PairingService
 from app.core.ports.repositories.device_repository import DeviceRepository
 
 logger = logging.getLogger(__name__)
@@ -30,17 +30,17 @@ class NodeService:
         self.repo = repo
 
     def validate_for_pairing(self, node_id: UUID, aircon_id: UUID, expected_type: str) -> Node:
-        # 페어링 사전검증. 판정 규칙 자체는 PairingPolicy(순수 도메인)가 소유하고,
+        # 페어링 사전검증. 판정 규칙 자체는 PairingService(순수 도메인)가 소유하고,
         # 여기서는 저장소 조회(I/O)만 하며 조회 결과를 정책에 넘겨 판정시킨다.
         # 조회↔판정 인터리브 순서가 계약: 노드 존재/타입 확인 뒤라야 hub 조회가 안전하다.
         node = self.repo.find_node(node_id)
-        PairingPolicy.check_node(node, expected_type)
+        PairingService.check_node(node, expected_type)
 
         aircon = self.repo.find_aircon_by_id(aircon_id)
         # aircon이 없으면 hub 조회가 불가하므로 None을 넘긴다(정책이 AIRCON_NOT_FOUND 먼저 발동).
         # 타 매장 노드를 남의 에어컨에 붙이는 것을 hub 존재로 차단한다.
         hub = self.repo.find_hub(aircon.store_id, node.hub_id) if aircon is not None else None
-        PairingPolicy.check_placement(node, aircon, hub, aircon_id)
+        PairingService.check_placement(node, aircon, hub, aircon_id)
 
         return node
 

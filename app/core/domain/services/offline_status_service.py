@@ -21,7 +21,7 @@ from typing import Optional
 from app.core.domain.models.device import DeviceStatus
 
 
-class OfflineStatusPolicy:
+class OfflineStatusService:
     """오프라인 lazy 판정 규칙 + 장비 종류별 기본 임계."""
 
     # 노드 오프라인 판정 기본 임계 — 실펌웨어 센서 리포트 주기 30s×3.

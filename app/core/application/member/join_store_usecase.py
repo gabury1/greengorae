@@ -17,7 +17,7 @@ from app.core.application.auth.helpers.token_issuing import (
     REFRESH_TOKEN_TTL,
     issue_session_token_pair,
 )
-from app.core.domain.services.auth_policy import (
+from app.core.domain.services.auth_service import (
     ensure_session_context_allowed,
 )
 from app.core.ports.repositories.auth_repository import AuthRepository

@@ -1,4 +1,4 @@
-from app.core.domain.services.store_schedule_policy import (
+from app.core.domain.services.store_schedule_service import (
     compute_setpoint_until,
     resolve_schedule_state,
 )
@@ -9,7 +9,7 @@ from app.core.domain.services.node_service import NodeService
 from app.core.domain.services.hub_service import HubService
 from app.core.domain.services.device_registration_service import DeviceRegistrationService
 from app.core.domain.services.node_config_service import NodeConfigService
-from app.core.domain.services.offline_status_policy import OfflineStatusPolicy
+from app.core.domain.services.offline_status_service import OfflineStatusService
 from app.core.domain.services.savings_estimate_service import SavingsEstimateService
 
 __all__ = [
@@ -22,6 +22,6 @@ __all__ = [
     "HubService",
     "DeviceRegistrationService",
     "NodeConfigService",
-    "OfflineStatusPolicy",
+    "OfflineStatusService",
     "SavingsEstimateService",
 ]

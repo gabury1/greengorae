@@ -17,7 +17,7 @@ from typing import Any, Optional
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.schedule import ControlOverride
-from app.core.domain.services.store_schedule_policy import (
+from app.core.domain.services.store_schedule_service import (
     compute_setpoint_until,
     resolve_schedule_state,
 )

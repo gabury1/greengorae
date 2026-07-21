@@ -29,7 +29,7 @@ from app.core.adapters.outbound.persistence.orm.store import (
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.domain.models.device import Aircon, DeviceStatus, Hub, Node
 from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
-from app.core.domain.services.offline_status_policy import OfflineStatusPolicy
+from app.core.domain.services.offline_status_service import OfflineStatusService
 
 
 class PostgresDeviceRepository(DeviceRepository):
@@ -50,12 +50,12 @@ class PostgresDeviceRepository(DeviceRepository):
     def __init__(
         self,
         session_factory: sessionmaker[Session],
-        offline_threshold_seconds: int = OfflineStatusPolicy.NODE_OFFLINE_THRESHOLD_SECONDS,
-        hub_offline_threshold_seconds: int = OfflineStatusPolicy.HUB_OFFLINE_THRESHOLD_SECONDS,
+        offline_threshold_seconds: int = OfflineStatusService.NODE_OFFLINE_THRESHOLD_SECONDS,
+        hub_offline_threshold_seconds: int = OfflineStatusService.HUB_OFFLINE_THRESHOLD_SECONDS,
     ):
         self.session_factory = session_factory
         # 오프라인 판정 임계 — 운영 튜닝용 주입값(기본값·판정 규칙은 도메인
-        # OfflineStatusPolicy 소유). 노드=센서 리포트 주기, 허브=heartbeat 주기.
+        # OfflineStatusService 소유). 노드=센서 리포트 주기, 허브=heartbeat 주기.
         self.offline_threshold_seconds = offline_threshold_seconds
         self.hub_offline_threshold_seconds = hub_offline_threshold_seconds
 
@@ -71,7 +71,7 @@ class PostgresDeviceRepository(DeviceRepository):
             mac_address=row["mac_address"],
             firmware_version=row["firmware_version"],
             ip_address=row["ip_address"],
-            status=OfflineStatusPolicy.effective_status(
+            status=OfflineStatusService.effective_status(
                 row["status"],
                 row["last_seen_at"],
                 row["created_at"],
@@ -97,7 +97,7 @@ class PostgresDeviceRepository(DeviceRepository):
             install_note=row["install_note"],
             # TG-159: 마이그 전 코드 경로(컬럼 부재)·NULL 방어 → 0.0 폴백
             setpoint_offset=float(row.get("setpoint_offset", 0.0) or 0.0),
-            status=OfflineStatusPolicy.effective_status(
+            status=OfflineStatusService.effective_status(
                 row["status"],
                 row["last_seen_at"],
                 row["created_at"],

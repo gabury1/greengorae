@@ -1,7 +1,7 @@
 """액세스 토큰으로 현재 로그인 세션(CurrentSession)을 복원하는 유스케이스."""
 
 from app.core.application.auth.helpers.session_builder import build_current_session
-from app.core.domain.services.auth_policy import (
+from app.core.domain.services.auth_service import (
     ensure_session_context_allowed,
     ensure_access_claim_matches_context,
 )

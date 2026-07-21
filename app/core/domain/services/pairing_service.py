@@ -18,7 +18,7 @@ from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.device import Node
 
 
-class PairingPolicy:
+class PairingService:
     """페어링 가능 판정 규칙 (배치 + 단건). 순수 — I/O 없음."""
 
     @staticmethod

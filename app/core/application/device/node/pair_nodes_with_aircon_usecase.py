@@ -2,7 +2,7 @@
 
 from uuid import UUID
 from app.core.domain.services.node_service import NodeService
-from app.core.domain.services.pairing_policy import PairingPolicy
+from app.core.domain.services.pairing_service import PairingService
 
 
 class PairNodesWithAirconUsecase:
@@ -22,9 +22,9 @@ class PairNodesWithAirconUsecase:
 
     def execute(self, aircon_id: UUID, nodes: list[dict]) -> None:
         """nodes: list of {node_type: str, node_id: UUID}"""
-        # 1~2. 배치 규칙 판정(빈 요청 거부 + 동일 node_type 중복 거부)은 PairingPolicy가 소유.
+        # 1~2. 배치 규칙 판정(빈 요청 거부 + 동일 node_type 중복 거부)은 PairingService가 소유.
         #    유스케이스는 정책 판정 → 배정 조율만 한다.
-        PairingPolicy.validate_batch(nodes)
+        PairingService.validate_batch(nodes)
         # 3. 각 노드에 대해 검증 → 슬롯 교체 → 배정
         #    순서가 계약: 반드시 validate(불가하면 여기서 중단) → unpair_slot(교체 위해 기존 자리 비움)
         #    → pair(새 노드 배정). unpair를 pair보다 먼저 둬야 같은 타입 슬롯이 교체로 동작한다.

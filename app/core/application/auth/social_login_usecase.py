@@ -9,7 +9,7 @@ from app.core.application.auth.helpers.token_issuing import (
     REFRESH_TOKEN_TTL,
     issue_session_token_pair,
 )
-from app.core.domain.services.auth_policy import (
+from app.core.domain.services.auth_service import (
     can_claim_pending,
     ensure_member_allowed,
     ensure_session_context_allowed,

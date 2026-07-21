@@ -26,7 +26,7 @@ from app.core.adapters.outbound.persistence.postgres_dashboard_user_repository i
 )
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
-from app.core.domain.services.auth_policy import (
+from app.core.domain.services.auth_service import (
     can_claim_pending,
     normalize_email,
     resolve_member_name,
