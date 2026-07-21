@@ -47,13 +47,15 @@ class LogoutUsecase:
             self.auth_repository.revoke_refresh_token(claims.token_id)
         logger.info(
             "로그아웃",
-            extra={"_obs": {
-                "event": "auth_logout",
-                "log_group": "audit",
-                "payload": {
-                    "member_id": str(claims.member_id),
-                    "token_id_hash": _token_id_hash(claims.token_id),
-                },
-            }},
+            extra={
+                "_obs": {
+                    "event": "auth_logout",
+                    "log_group": "audit",
+                    "payload": {
+                        "member_id": str(claims.member_id),
+                        "token_id_hash": _token_id_hash(claims.token_id),
+                    },
+                }
+            },
         )
         return {"logged_out": True}

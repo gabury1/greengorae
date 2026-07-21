@@ -32,11 +32,7 @@ class FakeConnection:
         sql = str(statement)
         self.engine.calls.append((sql, params or {}))
         lowered = sql.lower()
-        if (
-            "from stores s" in lowered
-            and "cp.min_target_temp" in lowered
-            and "latest_sensor" not in lowered
-        ):
+        if "from stores s" in lowered and "cp.min_target_temp" in lowered and "latest_sensor" not in lowered:
             # get_store_settings 조회 — home_snapshot 쿼리(latest_sensor 포함)와 구분한다.
             # 범위 밖 legacy 온도(min=10, max=40)를 주입해 읽기 경로가 검증으로 500나지
             # 않고 저장값을 보존하는지 검증한다.
@@ -87,7 +83,9 @@ class FakeEngine:
 
 def build_repo(monkeypatch):
     engine = FakeEngine()
-    monkeypatch.setattr("app.core.adapters.outbound.persistence.postgres_repo.create_engine", lambda *args, **kwargs: engine)
+    monkeypatch.setattr(
+        "app.core.adapters.outbound.persistence.postgres_repo.create_engine", lambda *args, **kwargs: engine
+    )
     return PostgresRepository("postgresql://tempio"), engine
 
 
@@ -202,9 +200,4 @@ def test_mobile_temperature_range_helper_blocks_nonfinite_preserves_finite():
         )
         is None
     )
-    assert (
-        PostgresRepository._mobile_temperature_range_or_none(
-            None, Decimal("27.0"), context="test"
-        )
-        is None
-    )
+    assert PostgresRepository._mobile_temperature_range_or_none(None, Decimal("27.0"), context="test") is None

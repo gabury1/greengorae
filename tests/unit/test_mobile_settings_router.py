@@ -3,7 +3,11 @@ from dataclasses import dataclass
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.common.dependencies import get_current_session, get_current_settings_session, get_mobile_settings_usecase
+from app.common.dependencies import (
+    get_current_session,
+    get_current_settings_session,
+    get_mobile_settings_usecase,
+)
 from app.common.error import AppException, AuthErrorCode
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.application.auth import CurrentSession

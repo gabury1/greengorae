@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Domain · Model (모델 패키지 집약/공개 표면)   [폴더: domain/models]
 # 왜 이 레이어인가: 이 파일은 로직이 아니라, domain/models 하위의 순수 엔티티/값객체
 #   모듈들(schedule·record·member·device·composite·reading·control·dashboard·mobile)을
@@ -7,7 +7,7 @@
 # 의존 규칙: domain은 아무것도(인프라·프레임워크·타 레이어) import하지 않는다 — 오직 자기 자신(domain 내부)만.
 # 경계 점검: ✅ 모든 import가 app.core.domain.models.* 즉 domain 내부 형제 모듈뿐 —
 #   fastapi/sqlalchemy/ports/adapters/application 참조가 전혀 없어 의존 방향(안쪽 고립)을 지킨다.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """domain/models 패키지의 공개 표면(barrel export).
 
 목적: 흩어진 도메인 모델 모듈을 `app.core.domain.models`에서 한 번에 꺼내 쓰게 모아 준다.

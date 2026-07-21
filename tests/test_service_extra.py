@@ -29,7 +29,6 @@ def setup_store(fake_repo):
 
 
 class TestAirconServiceCreateOptional:
-
     def test_create_aircon_with_optional_fields(self, aircon_service, fake_repo, setup_store):
         """model, install_location 선택 필드가 있을 때 정상 저장되어야 한다."""
         store_id = setup_store
@@ -49,7 +48,6 @@ class TestAirconServiceCreateOptional:
 
 
 class TestAirconServiceListByStore:
-
     def test_list_by_store_returns_multiple(self, aircon_service, fake_repo, setup_store):
         """매장에 에어컨 2개가 있으면 2개의 AirconWithNodes를 반환한다."""
         store_id = setup_store
@@ -77,7 +75,6 @@ class TestAirconServiceListByStore:
 
 
 class TestNodeServicePair:
-
     def test_pair_success(self, node_service, fake_repo, setup_store):
         """미배정 노드 + 에어컨이 있을 때 pair() 호출 시 node.aircon_id가 설정된다."""
         store_id = setup_store
@@ -94,7 +91,6 @@ class TestNodeServicePair:
 
 
 class TestNodeServiceUnpairSlot:
-
     def test_unpair_slot_existing(self, node_service, fake_repo, setup_store):
         """SENSOR_NODE 슬롯에 노드가 있을 때 unpair_slot() 호출 시 aircon_id가 None이 된다."""
         store_id = setup_store
@@ -120,7 +116,6 @@ class TestNodeServiceUnpairSlot:
 
 
 class TestNodeServiceListUnassigned:
-
     def test_list_unassigned_returns_only_unassigned(self, node_service, fake_repo, setup_store):
         """허브 소속 노드 3개 중 2개 미배정, 1개 배정 시 미배정 2개만 반환된다."""
         store_id = setup_store
@@ -129,9 +124,13 @@ class TestNodeServiceListUnassigned:
         aircon = make_aircon(store_id)
         fake_repo.aircons[aircon.id] = aircon
 
-        unassigned1 = make_node(hub.id, aircon_id=None, node_type="SENSOR_NODE", mac_address="AA:BB:CC:DD:EE:01")
+        unassigned1 = make_node(
+            hub.id, aircon_id=None, node_type="SENSOR_NODE", mac_address="AA:BB:CC:DD:EE:01"
+        )
         unassigned2 = make_node(hub.id, aircon_id=None, node_type="IR_NODE", mac_address="AA:BB:CC:DD:EE:02")
-        paired = make_node(hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="AA:BB:CC:DD:EE:03")
+        paired = make_node(
+            hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="AA:BB:CC:DD:EE:03"
+        )
         fake_repo.nodes[unassigned1.id] = unassigned1
         fake_repo.nodes[unassigned2.id] = unassigned2
         fake_repo.nodes[paired.id] = paired
@@ -151,7 +150,6 @@ class TestNodeServiceListUnassigned:
 
 
 class TestHubServiceGetDetail:
-
     def test_hub_get_detail_success(self, hub_service, fake_repo, setup_store):
         """허브와 노드 2개가 있을 때 get_detail()이 HubWithNodes를 반환한다."""
         store_id = setup_store

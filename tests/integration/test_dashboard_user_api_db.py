@@ -146,10 +146,18 @@ def _build_client(engine) -> TestClient:
     app.dependency_overrides[get_create_dashboard_user_usecase] = lambda: CreateDashboardUserUsecase(repo)
     app.dependency_overrides[get_update_dashboard_user_usecase] = lambda: UpdateDashboardUserUsecase(repo)
     app.dependency_overrides[get_suspend_dashboard_user_usecase] = lambda: SuspendDashboardUserUsecase(repo)
-    app.dependency_overrides[get_list_dashboard_memberships_usecase] = lambda: ListDashboardMembershipsUsecase(repo)
-    app.dependency_overrides[get_create_dashboard_membership_usecase] = lambda: CreateDashboardMembershipUsecase(repo)
-    app.dependency_overrides[get_update_dashboard_membership_usecase] = lambda: UpdateDashboardMembershipUsecase(repo)
-    app.dependency_overrides[get_archive_dashboard_membership_usecase] = lambda: ArchiveDashboardMembershipUsecase(repo)
+    app.dependency_overrides[get_list_dashboard_memberships_usecase] = lambda: (
+        ListDashboardMembershipsUsecase(repo)
+    )
+    app.dependency_overrides[get_create_dashboard_membership_usecase] = lambda: (
+        CreateDashboardMembershipUsecase(repo)
+    )
+    app.dependency_overrides[get_update_dashboard_membership_usecase] = lambda: (
+        UpdateDashboardMembershipUsecase(repo)
+    )
+    app.dependency_overrides[get_archive_dashboard_membership_usecase] = lambda: (
+        ArchiveDashboardMembershipUsecase(repo)
+    )
     app.dependency_overrides[get_transfer_store_owner_usecase] = lambda: TransferStoreOwnerUsecase(repo)
     return TestClient(app)
 
@@ -273,10 +281,14 @@ def test_suspend_user_soft_deletes_without_physical_delete(db_client):
     assert response.status_code == 200, response.text
     assert response.json()["data"]["status"] == "suspended"
     with engine.connect() as conn:
-        row = conn.execute(
-            text("select status, withdrawn_at from members where id = :id"),
-            {"id": EXTRA_ID},
-        ).mappings().first()
+        row = (
+            conn.execute(
+                text("select status, withdrawn_at from members where id = :id"),
+                {"id": EXTRA_ID},
+            )
+            .mappings()
+            .first()
+        )
     assert row is not None
     assert row["status"] == "suspended"
     assert row["withdrawn_at"] is not None
@@ -293,10 +305,14 @@ def test_patch_status_suspended_sets_withdrawn_at(db_client):
     assert response.status_code == 200, response.text
     assert response.json()["data"]["status"] == "suspended"
     with engine.connect() as conn:
-        row = conn.execute(
-            text("select status, withdrawn_at from members where id = :id"),
-            {"id": EXTRA_ID},
-        ).mappings().first()
+        row = (
+            conn.execute(
+                text("select status, withdrawn_at from members where id = :id"),
+                {"id": EXTRA_ID},
+            )
+            .mappings()
+            .first()
+        )
     assert row["status"] == "suspended"
     assert row["withdrawn_at"] is not None
 
@@ -389,9 +405,10 @@ def test_suspend_owner_is_allowed_when_store_has_another_active_owner(db_client)
     assert response.status_code == 200, response.text
     assert response.json()["data"]["status"] == "suspended"
     with engine.connect() as conn:
-        active_owner_ids = conn.execute(
-            text(
-                """
+        active_owner_ids = (
+            conn.execute(
+                text(
+                    """
                 select mship.member_id
                 from memberships mship
                 join members m on m.id = mship.member_id
@@ -402,9 +419,12 @@ def test_suspend_owner_is_allowed_when_store_has_another_active_owner(db_client)
                   and m.withdrawn_at is null
                 order by mship.member_id::text
                 """
-            ),
-            {"store_id": STORE_ID},
-        ).scalars().all()
+                ),
+                {"store_id": STORE_ID},
+            )
+            .scalars()
+            .all()
+        )
     assert active_owner_ids == [MANAGER_ID]
 
 
@@ -458,7 +478,9 @@ def test_dashboard_created_pending_member_is_claimed_by_verified_mobile_oauth(db
             resolve_member_name("Kakao Name"),
             can_claim_pending(email_verified=True, email_normalized=email_normalized),
         )
-        context = PostgresAuthRepository(sessionmaker(_auth_engine)).find_active_membership_context_by_member_id(claimed.id)
+        context = PostgresAuthRepository(
+            sessionmaker(_auth_engine)
+        ).find_active_membership_context_by_member_id(claimed.id)
     finally:
         _auth_engine.dispose()
 
@@ -512,7 +534,9 @@ def test_pending_member_email_edit_rewrites_pending_subject_for_mobile_claim(db_
             resolve_member_name("Renamed Kakao"),
             can_claim_pending(email_verified=True, email_normalized=email_normalized),
         )
-        context = PostgresAuthRepository(sessionmaker(_auth_engine)).find_active_membership_context_by_member_id(claimed.id)
+        context = PostgresAuthRepository(
+            sessionmaker(_auth_engine)
+        ).find_active_membership_context_by_member_id(claimed.id)
     finally:
         _auth_engine.dispose()
 
@@ -520,10 +544,14 @@ def test_pending_member_email_edit_rewrites_pending_subject_for_mobile_claim(db_
     assert context is not None
     assert context.membership.store_id == STORE_ID
     with engine.connect() as conn:
-        row = conn.execute(
-            text("select oauth_provider, oauth_subject from members where id = :id"),
-            {"id": member_id},
-        ).mappings().first()
+        row = (
+            conn.execute(
+                text("select oauth_provider, oauth_subject from members where id = :id"),
+                {"id": member_id},
+            )
+            .mappings()
+            .first()
+        )
         count = conn.execute(
             text("select count(*) from members where lower(email) = :email"),
             {"email": new_email},
@@ -599,10 +627,14 @@ def test_mobile_oauth_does_not_claim_platform_admin_pending_member(db_client):
 
     assert member.id != pending_id
     with engine.connect() as conn:
-        pending = conn.execute(
-            text("select oauth_subject, is_platform_admin from members where id = :id"),
-            {"id": pending_id},
-        ).mappings().first()
+        pending = (
+            conn.execute(
+                text("select oauth_subject, is_platform_admin from members where id = :id"),
+                {"id": pending_id},
+            )
+            .mappings()
+            .first()
+        )
         count = conn.execute(
             text("select count(*) from members where lower(email) = :email"),
             {"email": email},

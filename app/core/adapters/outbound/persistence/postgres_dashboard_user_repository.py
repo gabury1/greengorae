@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/persistence]
 # 왜 이 레이어인가: dashboard_user_repository 포트가 정의한 계약(list/get/create/update/
 #   suspend user, membership CRUD, owner transfer)을 실제 Postgres(SQLAlchemy Engine + raw SQL)로
@@ -9,7 +9,7 @@
 # 경계 점검: ✅ import는 sqlalchemy·uuid6(인프라), app.common.error(크로스커팅),
 #   app.core.ports.dashboard_user_repository(구현 대상 포트의 계약 타입)뿐 —
 #   application/inbound/도메인서비스를 역참조하지 않고, 반환은 전부 포트 DTO(DashboardUser 등)라 계약을 정직히 만족.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """Postgres 구현 — Dashboard 회원(member)·소속(membership) 저장소 어댑터.
 
 목적: `app.core.ports.dashboard_user_repository`가 선언한 저장소 포트를 SQLAlchemy Engine과
@@ -69,9 +69,10 @@ class PostgresDashboardUserRepository:
                 text(f"select count(*) from members m {where}"),
                 params,
             ).scalar_one()
-            rows = conn.execute(
-                text(
-                    f"""
+            rows = (
+                conn.execute(
+                    text(
+                        f"""
                     select m.id, m.email, m.name, m.phone, m.oauth_provider, m.oauth_subject, m.is_platform_admin,
                            m.status, m.withdrawn_at, m.created_at, m.updated_at
                     from members m
@@ -79,9 +80,12 @@ class PostgresDashboardUserRepository:
                     order by m.created_at desc, m.id desc
                     limit :limit
                     """
-                ),
-                params,
-            ).mappings().all()
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
             # N+1 회피: 페이지의 회원 id를 한 번에 모아 소속을 배치 조회한 뒤 매핑.
             memberships = self._fetch_memberships_for_members(conn, [row["id"] for row in rows])
             items = [self._user_from_row(row, memberships.get(row["id"], [])) for row in rows]
@@ -411,17 +415,21 @@ class PostgresDashboardUserRepository:
         return where, params
 
     def _fetch_user(self, conn, member_id: UUID) -> DashboardUser | None:
-        row = conn.execute(
-            text(
-                """
+        row = (
+            conn.execute(
+                text(
+                    """
                 select id, email, name, phone, oauth_provider, oauth_subject, is_platform_admin, status,
                        withdrawn_at, created_at, updated_at
                 from members
                 where id = :member_id
                 """
-            ),
-            {"member_id": member_id},
-        ).mappings().first()
+                ),
+                {"member_id": member_id},
+            )
+            .mappings()
+            .first()
+        )
         if row is None:
             return None
         return self._user_from_row_with_conn(conn, row)
@@ -453,9 +461,10 @@ class PostgresDashboardUserRepository:
         return row["oauth_provider"]
 
     def _fetch_memberships(self, conn, member_id: UUID) -> list[DashboardUserMembership]:
-        rows = conn.execute(
-            text(
-                """
+        rows = (
+            conn.execute(
+                text(
+                    """
                 select ms.id, ms.member_id, ms.store_id, s.name as store_name,
                        s.status as store_status, ms.store_role, ms.status,
                        ms.created_at, ms.updated_at
@@ -464,9 +473,12 @@ class PostgresDashboardUserRepository:
                 where ms.member_id = :member_id
                 order by ms.status asc, ms.created_at desc, ms.id desc
                 """
-            ),
-            {"member_id": member_id},
-        ).mappings().all()
+                ),
+                {"member_id": member_id},
+            )
+            .mappings()
+            .all()
+        )
         return [self._membership_from_row(row) for row in rows]
 
     def _fetch_memberships_for_members(
@@ -477,9 +489,10 @@ class PostgresDashboardUserRepository:
         if not member_ids:
             return {}
         # 목록 조회의 N+1 방지용 배치 로더: any(:member_ids)로 한 방에 긁어 member_id별로 그룹핑.
-        rows = conn.execute(
-            text(
-                """
+        rows = (
+            conn.execute(
+                text(
+                    """
                 select ms.id, ms.member_id, ms.store_id, s.name as store_name,
                        s.status as store_status, ms.store_role, ms.status,
                        ms.created_at, ms.updated_at
@@ -488,18 +501,22 @@ class PostgresDashboardUserRepository:
                 where ms.member_id = any(:member_ids)
                 order by ms.member_id, ms.status asc, ms.created_at desc, ms.id desc
                 """
-            ),
-            {"member_ids": member_ids},
-        ).mappings().all()
+                ),
+                {"member_ids": member_ids},
+            )
+            .mappings()
+            .all()
+        )
         grouped: dict[UUID, list[DashboardUserMembership]] = {member_id: [] for member_id in member_ids}
         for row in rows:
             grouped.setdefault(row["member_id"], []).append(self._membership_from_row(row))
         return grouped
 
     def _fetch_membership(self, conn, membership_id: UUID) -> DashboardUserMembership | None:
-        row = conn.execute(
-            text(
-                """
+        row = (
+            conn.execute(
+                text(
+                    """
                 select ms.id, ms.member_id, ms.store_id, s.name as store_name,
                        s.status as store_status, ms.store_role, ms.status,
                        ms.created_at, ms.updated_at
@@ -507,9 +524,12 @@ class PostgresDashboardUserRepository:
                 join stores s on s.id = ms.store_id
                 where ms.id = :membership_id
                 """
-            ),
-            {"membership_id": membership_id},
-        ).mappings().first()
+                ),
+                {"membership_id": membership_id},
+            )
+            .mappings()
+            .first()
+        )
         if row is None:
             return None
         return self._membership_from_row(row)
@@ -530,17 +550,21 @@ class PostgresDashboardUserRepository:
 
     def _lock_member(self, conn, member_id: UUID):
         # for update: 회원 수정/정지 트랜잭션 동안 동일 행에 대한 경합을 직렬화.
-        return conn.execute(
-            text(
-                """
+        return (
+            conn.execute(
+                text(
+                    """
                 select id, email, status, withdrawn_at, oauth_provider, oauth_subject
                 from members
                 where id = :member_id
                 for update
                 """
-            ),
-            {"member_id": member_id},
-        ).mappings().first()
+                ),
+                {"member_id": member_id},
+            )
+            .mappings()
+            .first()
+        )
 
     def _member_exists(self, conn, member_id: UUID) -> bool:
         return (
@@ -620,9 +644,10 @@ class PostgresDashboardUserRepository:
 
     def _ensure_membership_not_last_owner(self, conn, membership_id: UUID) -> None:
         # 위와 같은 불변식을 '특정 소속 행' 기준으로 검사(회원 단위가 아닌 membership 단위 변경 경로용).
-        row = conn.execute(
-            text(
-                """
+        row = (
+            conn.execute(
+                text(
+                    """
                 select target.store_id
                 from memberships target
                 where target.id = :membership_id
@@ -640,32 +665,43 @@ class PostgresDashboardUserRepository:
                         and remaining_member.withdrawn_at is null
                   )
                 """
-            ),
-            {"membership_id": membership_id},
-        ).mappings().first()
+                ),
+                {"membership_id": membership_id},
+            )
+            .mappings()
+            .first()
+        )
         if row is not None:
             raise AppException(DashboardErrorCode.DASHBOARD_LAST_OWNER_FORBIDDEN)
 
     def _ensure_member_and_store_connectable(self, conn, *, member_id: UUID, store_id: UUID) -> None:
         # 소속 부여/재활성화의 선행조건: 회원은 active&미탈퇴여야, 매장은 존재하며 ACTIVE/ONBOARDING이어야.
         # 두 행 모두 for update로 잠가 검사~쓰기 사이의 상태 변화를 방지.
-        member = conn.execute(
-            text(
-                """
+        member = (
+            conn.execute(
+                text(
+                    """
                 select status, withdrawn_at
                 from members
                 where id = :member_id
                 for update
                 """
-            ),
-            {"member_id": member_id},
-        ).mappings().first()
+                ),
+                {"member_id": member_id},
+            )
+            .mappings()
+            .first()
+        )
         if member is None or member["status"] != "active" or member["withdrawn_at"] is not None:
             raise AppException(DashboardErrorCode.DASHBOARD_USER_NOT_FOUND)
-        store = conn.execute(
-            text("select status from stores where id = :store_id for update"),
-            {"store_id": store_id},
-        ).mappings().first()
+        store = (
+            conn.execute(
+                text("select status from stores where id = :store_id for update"),
+                {"store_id": store_id},
+            )
+            .mappings()
+            .first()
+        )
         if store is None:
             raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
         # 폐점/휴면 등 비운영 상태 매장에는 신규 소속 연결 금지.
@@ -697,32 +733,40 @@ class PostgresDashboardUserRepository:
 
     def _lock_membership(self, conn, member_id: UUID, membership_id: UUID):
         # membership_id와 member_id를 함께 조건에 넣어, 남의 소속을 오조작하는 것을 원천 차단하면서 잠금.
-        return conn.execute(
-            text(
-                """
+        return (
+            conn.execute(
+                text(
+                    """
                 select id, member_id, store_id, store_role, status
                 from memberships
                 where id = :membership_id
                   and member_id = :member_id
                 for update
                 """
-            ),
-            {"membership_id": membership_id, "member_id": member_id},
-        ).mappings().first()
+                ),
+                {"membership_id": membership_id, "member_id": member_id},
+            )
+            .mappings()
+            .first()
+        )
 
     def _lock_member_store_membership(self, conn, member_id: UUID, store_id: UUID):
-        return conn.execute(
-            text(
-                """
+        return (
+            conn.execute(
+                text(
+                    """
                 select id, member_id, store_id, store_role, status
                 from memberships
                 where member_id = :member_id
                   and store_id = :store_id
                 for update
                 """
-            ),
-            {"member_id": member_id, "store_id": store_id},
-        ).mappings().first()
+                ),
+                {"member_id": member_id, "store_id": store_id},
+            )
+            .mappings()
+            .first()
+        )
 
     def _create_or_reactivate_membership_in_tx(
         self,

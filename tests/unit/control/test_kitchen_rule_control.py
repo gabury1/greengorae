@@ -4,6 +4,7 @@
 주방 FSM: IDLE --(fresh2 T≥28)--> COOLING --(fresh2 T≤25)--> VENTING --(30분)--> IDLE
 VENTING 중 fresh2 T≥28 → COOLING 복귀 (식재료 보호 > 코일 건조).
 """
+
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 

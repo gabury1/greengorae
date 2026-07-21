@@ -365,9 +365,7 @@ def test_apple_requires_provider_client_id_before_http():
     )
 
     with pytest.raises(AppException) as exc_info:
-        verifier.verify(
-            SocialCredential("apple", "authorization_code", "apple-code", raw_nonce="raw-nonce")
-        )
+        verifier.verify(SocialCredential("apple", "authorization_code", "apple-code", raw_nonce="raw-nonce"))
 
     assert_error(exc_info, AuthErrorCode.PROVIDER_CREDENTIAL_INVALID)
 

@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/messaging]
 # 왜 이 레이어인가: CommandPublisher 포트를 실제 MQTT 인프라(aiomqtt)로 '구현'한다.
 #   도메인/애플리케이션이 정의한 발행 계약을 브로커 연결·QoS1 발행·재연결/재시도라는
@@ -10,7 +10,7 @@
 # 경계 점검: ✅ import는 app.common(크로스커팅), app.core.ports.*(계약·모델),
 #   aiomqtt(인프라)뿐 — application/adapters의 다른 구체 모듈을 역참조하지 않는다.
 #   CommandPublisher를 상속해 포트 계약을 준수하며, 화살표가 바깥→안으로만 향한다.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """허브로 에어컨 제어 명령을 내보내는 MQTT 발행 어댑터.
 
 목적: CommandPublisher 포트의 MQTT 구현체. CommandEnvelope(대상 허브 + 명령 목록)를
@@ -22,6 +22,7 @@
 app.core.ports.models.CommandEnvelope(입력 값객체), app.common(토픽 템플릿·MAC 변환·
 AppException/InfraErrorCode), 외부 aiomqtt(MQTT 브로커).
 """
+
 import json
 import logging
 
@@ -46,10 +47,7 @@ _PUBLISH_TIMEOUT_S = 10.0
 
 
 class MqttPublisher(CommandPublisher):
-
-    def __init__(
-        self, broker_host: str = "localhost", broker_port: int = 1883
-    ) -> None:
+    def __init__(self, broker_host: str = "localhost", broker_port: int = 1883) -> None:
         self.broker_host = broker_host
         self.broker_port = broker_port
         self._client: aiomqtt.Client | None = None
@@ -73,18 +71,22 @@ class MqttPublisher(CommandPublisher):
             try:
                 await old_client.__aexit__(None, None, None)
             except Exception:  # noqa: BLE001 — 죽은 세션 정리 실패는 무시
-                logger.warning("mqtt dead-session cleanup failed", extra={"_obs": {
-                    "event": "mqtt_client_exit_failed", "log_group": "system",
-                    "payload": {"broker_host": self.broker_host},
-                }})
+                logger.warning(
+                    "mqtt dead-session cleanup failed",
+                    extra={
+                        "_obs": {
+                            "event": "mqtt_client_exit_failed",
+                            "log_group": "system",
+                            "payload": {"broker_host": self.broker_host},
+                        }
+                    },
+                )
         await self.connect()
 
     async def publish_commands(self, envelope: CommandEnvelope) -> None:
         # envelope.hub_id는 canonical MAC → 펌웨어 토픽 형식(콜론 없는 소문자)으로 변환
         topic = MQTT_TOPIC_COMMANDS_TEMPLATE.format(hub_id=topic_hub_id(envelope.hub_id))
-        payload = json.dumps(
-            {"commands": [cmd.model_dump() for cmd in envelope.commands]}
-        )
+        payload = json.dumps({"commands": [cmd.model_dump() for cmd in envelope.commands]})
 
         # BE10: 미연결 상태도 즉시 실패 대신 재연결 시도로 흡수한다.
         # 모든 호출처(manual_control은 FAILED 전환, device_router 등은 에러 응답)가
@@ -95,56 +97,56 @@ class MqttPublisher(CommandPublisher):
                 await self._reconnect()
             except Exception as exc:
                 logger.warning(
-                    "mqtt reconnect failed (not connected): %s", exc,
-                    extra={"_obs": {
-                        "event": "mqtt_publish_failed",
-                        "log_group": "system",
-                        "payload": {
-                            "hub_id": envelope.hub_id,
-                            "topic": topic,
-                            "command_count": len(envelope.commands),
-                            "retry": 0,
-                            "error_type": type(exc).__name__,
-                        },
-                    }},
+                    "mqtt reconnect failed (not connected): %s",
+                    exc,
+                    extra={
+                        "_obs": {
+                            "event": "mqtt_publish_failed",
+                            "log_group": "system",
+                            "payload": {
+                                "hub_id": envelope.hub_id,
+                                "topic": topic,
+                                "command_count": len(envelope.commands),
+                                "retry": 0,
+                                "error_type": type(exc).__name__,
+                            },
+                        }
+                    },
                 )
                 # 인프라 실패를 포트 계약 위의 도메인 에러코드로 번역해 올린다.
                 raise AppException(InfraErrorCode.MQTT_NOT_CONNECTED) from exc
             # 재연결 성공 시엔 그 자리에서 발행하고 종료 — 아래 정상 경로를 타지 않는다.
-            await self._client.publish(
-                topic, payload, qos=_COMMAND_QOS, timeout=_PUBLISH_TIMEOUT_S
-            )
+            await self._client.publish(topic, payload, qos=_COMMAND_QOS, timeout=_PUBLISH_TIMEOUT_S)
             return
 
         try:
-            await self._client.publish(
-                topic, payload, qos=_COMMAND_QOS, timeout=_PUBLISH_TIMEOUT_S
-            )
+            await self._client.publish(topic, payload, qos=_COMMAND_QOS, timeout=_PUBLISH_TIMEOUT_S)
         except Exception as exc:
             # 브로커 재시작 등으로 세션이 죽은 경우 — 재연결 후 1회만 재시도.
             # 재연결/재시도 실패는 예외 전파 (기존 FAILED 경로 보존).
             logger.warning("mqtt publish failed, reconnecting and retrying once: %s", exc)
             try:
                 await self._reconnect()
-                await self._client.publish(
-                    topic, payload, qos=_COMMAND_QOS, timeout=_PUBLISH_TIMEOUT_S
-                )
+                await self._client.publish(topic, payload, qos=_COMMAND_QOS, timeout=_PUBLISH_TIMEOUT_S)
             except Exception as exc2:
                 # 2차 실패는 control 로그그룹으로 남긴다 — 1차 미연결(system)과 달리
                 # 명령이 실제로 유실됐을 수 있는 제어 관점 사건이라 관측 채널을 구분한다.
                 logger.exception(
                     "mqtt publish retry exhausted (hub=%s topic=%s)",
-                    envelope.hub_id, topic,
-                    extra={"_obs": {
-                        "event": "mqtt_publish_failed",
-                        "log_group": "control",
-                        "payload": {
-                            "hub_id": envelope.hub_id,
-                            "topic": topic,
-                            "command_count": len(envelope.commands),
-                            "retry": 1,
-                            "error_type": type(exc2).__name__,
-                        },
-                    }},
+                    envelope.hub_id,
+                    topic,
+                    extra={
+                        "_obs": {
+                            "event": "mqtt_publish_failed",
+                            "log_group": "control",
+                            "payload": {
+                                "hub_id": envelope.hub_id,
+                                "topic": topic,
+                                "command_count": len(envelope.commands),
+                                "retry": 1,
+                                "error_type": type(exc2).__name__,
+                            },
+                        }
+                    },
                 )
                 raise

@@ -8,6 +8,7 @@
 우선순위(중첩 시): OPEN > PRE_CLOSE > PRE_OPEN > CLOSED
 (이미 영업 중이면 다음 구간 예열 블라스트가 필요 없다)
 """
+
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -49,15 +50,15 @@ class TestStandardDay:
     @pytest.mark.parametrize(
         "hh,mm,expected",
         [
-            (9, 49, StorePhase.CLOSED),      # pre-open 직전
-            (9, 50, StorePhase.PRE_OPEN),    # open−10분 정각 (포함)
+            (9, 49, StorePhase.CLOSED),  # pre-open 직전
+            (9, 50, StorePhase.PRE_OPEN),  # open−10분 정각 (포함)
             (9, 59, StorePhase.PRE_OPEN),
-            (10, 0, StorePhase.OPEN),        # open 정각
+            (10, 0, StorePhase.OPEN),  # open 정각
             (14, 0, StorePhase.OPEN),
             (20, 29, StorePhase.OPEN),
             (20, 30, StorePhase.PRE_CLOSE),  # close−30분 정각 (포함)
             (20, 59, StorePhase.PRE_CLOSE),
-            (21, 0, StorePhase.CLOSED),      # close 정각 (반개구간)
+            (21, 0, StorePhase.CLOSED),  # close 정각 (반개구간)
             (23, 0, StorePhase.CLOSED),
             (3, 0, StorePhase.CLOSED),
         ],
@@ -78,9 +79,7 @@ class TestStandardDay:
 
 class TestMidnightClose:
     def test_close_2400(self):
-        schedule = _schedule(
-            [OperatingHourGroup(days=_ALL_DAYS, open="15:00", close="24:00")]
-        )
+        schedule = _schedule([OperatingHourGroup(days=_ALL_DAYS, open="15:00", close="24:00")])
         assert resolve_store_phase(schedule, _kst(2026, 7, 10, 23, 29)) == StorePhase.OPEN
         assert resolve_store_phase(schedule, _kst(2026, 7, 10, 23, 30)) == StorePhase.PRE_CLOSE
         assert resolve_store_phase(schedule, _kst(2026, 7, 10, 23, 59)) == StorePhase.PRE_CLOSE
@@ -104,7 +103,7 @@ class TestBreakTime:
     def test_each_interval_gets_pre_open_and_pre_close(self):
         s = self._two_intervals()
         assert resolve_store_phase(s, _kst(2026, 7, 10, 14, 30)) == StorePhase.PRE_CLOSE  # 1구간 마감 전
-        assert resolve_store_phase(s, _kst(2026, 7, 10, 16, 50)) == StorePhase.PRE_OPEN   # 2구간 예열
+        assert resolve_store_phase(s, _kst(2026, 7, 10, 16, 50)) == StorePhase.PRE_OPEN  # 2구간 예열
         assert resolve_store_phase(s, _kst(2026, 7, 10, 17, 0)) == StorePhase.OPEN
         assert resolve_store_phase(s, _kst(2026, 7, 10, 20, 30)) == StorePhase.PRE_CLOSE
 
@@ -141,9 +140,7 @@ class TestSpecialDaysAndHolidays:
     def test_special_custom_day_overrides_hours(self):
         s = _schedule(
             [OperatingHourGroup(days=_ALL_DAYS, open="10:00", close="21:00")],
-            special_days=[
-                SpecialDay(date="2026-07-10", kind="custom", open="12:00", close="18:00")
-            ],
+            special_days=[SpecialDay(date="2026-07-10", kind="custom", open="12:00", close="18:00")],
         )
         assert resolve_store_phase(s, _kst(2026, 7, 10, 10, 30)) == StorePhase.CLOSED
         assert resolve_store_phase(s, _kst(2026, 7, 10, 11, 50)) == StorePhase.PRE_OPEN

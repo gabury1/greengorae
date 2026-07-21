@@ -423,13 +423,23 @@ class TestUpdateAirconRouter:
 
 # fixture(docs 캡처 aircon-create.json)로 고정된 에어컨 mutation 응답 계약.
 AIRCON_CONTRACT_FIELDS = {
-    "id", "store_id", "name", "brand", "protocol", "model",
-    "rated_kw", "install_location", "status", "created_at", "updated_at",
+    "id",
+    "store_id",
+    "name",
+    "brand",
+    "protocol",
+    "model",
+    "rated_kw",
+    "install_location",
+    "status",
+    "created_at",
+    "updated_at",
 }
 
 
 class _AirconWithInternal(Aircon):
     """도메인 모델에 내부 필드가 추가된 미래 상황 시뮬레이션."""
+
     internal_note: str = "ops-only"
 
 

@@ -32,14 +32,16 @@ class CreateStoreUsecase:
         # 추적 가능해야 함. _obs 규약은 로그 파이프라인(Loki)이 집계에 사용.
         logger.info(
             "매장 생성",
-            extra={"_obs": {
-                "event": "store_created",
-                "log_group": "audit",
-                "payload": {
-                    "store_id": str(store_id),
-                    "store_name": name,
-                    "store_type": store_type,
-                },
-            }},
+            extra={
+                "_obs": {
+                    "event": "store_created",
+                    "log_group": "audit",
+                    "payload": {
+                        "store_id": str(store_id),
+                        "store_name": name,
+                        "store_type": store_type,
+                    },
+                }
+            },
         )
         return store_id

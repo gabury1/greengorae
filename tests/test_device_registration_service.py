@@ -5,7 +5,6 @@ from tests.conftest import make_hub
 
 
 class TestDeviceRegistrationService:
-
     def test_upsert_hub_new(self, device_registration_service: DeviceRegistrationService, fake_repo):
         """새 MAC 주소의 허브는 생성되며 name=MAC, firmware='unknown', store_id=None."""
         result = device_registration_service.upsert_hub("AA:BB:CC:DD:EE:00")
@@ -38,7 +37,9 @@ class TestDeviceRegistrationService:
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
 
-        result = device_registration_service.upsert_node("HH:HH:HH:HH:HH:HH", "NN:NN:NN:NN:NN:NN", "SENSOR_NODE")
+        result = device_registration_service.upsert_node(
+            "HH:HH:HH:HH:HH:HH", "NN:NN:NN:NN:NN:NN", "SENSOR_NODE"
+        )
 
         assert result.hub_id == hub.id
         assert result.mac_address == "NN:NN:NN:NN:NN:NN"
@@ -56,6 +57,7 @@ class TestDeviceRegistrationService:
         aircon_id = uuid4()
         # 기존 노드를 직접 넣기
         from tests.conftest import make_node
+
         node = make_node(
             hub_id=hub.id,
             aircon_id=aircon_id,
@@ -65,7 +67,9 @@ class TestDeviceRegistrationService:
         fake_repo.nodes[node.id] = node
         original_last_seen = node.last_seen_at
 
-        result = device_registration_service.upsert_node("HH:HH:HH:HH:HH:HH", "NN:NN:NN:NN:NN:NN", "SENSOR_NODE")
+        result = device_registration_service.upsert_node(
+            "HH:HH:HH:HH:HH:HH", "NN:NN:NN:NN:NN:NN", "SENSOR_NODE"
+        )
 
         assert result.aircon_id == aircon_id
         assert result.last_seen_at >= original_last_seen

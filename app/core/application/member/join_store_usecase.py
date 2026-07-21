@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Application · Use Case   [폴더: application/member]
 # 왜 이 레이어인가: "초대코드로 매장 합류" 단일 유스케이스를 조율한다 — 조인 토큰 검증 →
 #   초대코드로 멤버십 생성 → 세션 허용 판정 → 액세스/리프레시 토큰 쌍 발급 → 감사 로그.
@@ -9,7 +9,7 @@
 # 경계 점검: ✅ import는 app.core.ports.* (계약)와 app.core.application.auth.current_session
 #   (동일 application 레이어의 공유 유스케이스 로직)뿐 — 어댑터/인프라/웹프레임워크 직접 참조 0.
 #   repository·token_service는 생성자로 주입되는 포트 타입이라 구체 구현을 모른다(의존성 역전 준수).
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """초대코드 매장 합류 유스케이스.
 
 목적: 조인 스토어 토큰과 초대코드를 받아 회원을 매장 멤버십에 합류시키고,
@@ -20,6 +20,7 @@
   - 포트 TokenIssuer/TokenVerifier: 조인 토큰 검증 및 세션 토큰 서명.
   - application/auth/current_session: 세션 허용 판정·토큰쌍 발급·의존성 가드 등 공유 로직.
 """
+
 import logging
 
 from app.common.clock import utc_now
@@ -84,15 +85,17 @@ class JoinStoreUsecase:
         )
         logger.info(
             "초대코드로 매장 합류",
-            extra={"_obs": {
-                "event": "auth_store_joined",
-                "log_group": "audit",  # 합류는 보안 감사 대상 이벤트로 분류.
-                "payload": {
-                    "member_id": str(context.member.id),
-                    "store_id": str(context.store.id),
-                    "store_role": context.membership.store_role,
-                },
-            }},
+            extra={
+                "_obs": {
+                    "event": "auth_store_joined",
+                    "log_group": "audit",  # 합류는 보안 감사 대상 이벤트로 분류.
+                    "payload": {
+                        "member_id": str(context.member.id),
+                        "store_id": str(context.store.id),
+                        "store_role": context.membership.store_role,
+                    },
+                }
+            },
         )
         return {
             "member_id": str(context.member.id),

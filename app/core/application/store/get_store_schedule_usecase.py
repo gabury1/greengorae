@@ -2,6 +2,7 @@
 
 GET 응답의 special_days는 오늘(KST) 이후만 반환 — 과거 날짜 제거(JSONB 비대화 방지 + 노이즈 제거).
 """
+
 from datetime import datetime, timezone
 
 from app.common.error import AppException, DashboardErrorCode

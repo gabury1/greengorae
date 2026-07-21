@@ -1,8 +1,10 @@
 """노드 IR 프로토콜 설정 유스케이스."""
+
 from app.core.domain.services.node_config_service import NodeConfigService
 from app.core.domain.services.command_service import CommandService
 from app.core.domain.services.hub_service import HubService
 from app.core.application.device.helpers.hub import dispatch_to_hub
+
 
 class SetProtocolUsecase:
     """IR 프로토콜 설정 유즈케이스.
@@ -13,8 +15,9 @@ class SetProtocolUsecase:
         3. cmd_id 반환 (비동기 결과 추적용)
     """
 
-    def __init__(self, node_config_service: NodeConfigService, command_service: CommandService,
-                 hub_service: HubService):
+    def __init__(
+        self, node_config_service: NodeConfigService, command_service: CommandService, hub_service: HubService
+    ):
         self._config = node_config_service
         self._command = command_service
         self._hub_service = hub_service

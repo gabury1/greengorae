@@ -165,9 +165,7 @@ class PostgresMemberRepository:
                     insert_stmt.on_conflict_do_update(
                         index_elements=["oauth_provider", "oauth_subject"],
                         set_={
-                            "email": func.coalesce(
-                                insert_stmt.excluded.email, members.c.email
-                            ),
+                            "email": func.coalesce(insert_stmt.excluded.email, members.c.email),
                             "name": func.coalesce(name, members.c.name),
                         },
                     ).returning(*return_cols)
@@ -289,9 +287,13 @@ class PostgresMemberRepository:
         with self.session_factory() as session:
             # stores 락 — `Store` 엔티티(O6, orm/store.py)에 대한 Core select +
             # FOR UPDATE로 행을 잠근다(구 경량 `table()` 핸들 대체).
-            store = session.execute(
-                select(_StoreEntity.status).where(_StoreEntity.id == store_id).with_for_update()
-            ).mappings().first()
+            store = (
+                session.execute(
+                    select(_StoreEntity.status).where(_StoreEntity.id == store_id).with_for_update()
+                )
+                .mappings()
+                .first()
+            )
             if store is None:
                 raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
             # 소비 게이트(ACTIVE/ONBOARDING)에서 영원히 거부될 죽은 키는 발급 자체를 막는다.
@@ -309,8 +311,7 @@ class PostgresMemberRepository:
                     _StoreInvitationEntity.invite_role == "owner",
                     # `now() - make_interval(secs => 30)`과 등가 — DB now()에서 쿨다운
                     # 만큼 뺀 임계시각. bind되는 timedelta를 psycopg가 interval로 보낸다.
-                    _StoreInvitationEntity.created_at
-                    > func.now() - literal(_OWNER_INVITATION_COOLDOWN),
+                    _StoreInvitationEntity.created_at > func.now() - literal(_OWNER_INVITATION_COOLDOWN),
                 )
                 .limit(1)
             ).first()
@@ -358,7 +359,10 @@ class PostgresMemberRepository:
     ) -> int:
         with self.session_factory() as session:
             store = session.execute(
-                select(literal(1)).select_from(_StoreEntity).where(_StoreEntity.id == store_id).with_for_update()
+                select(literal(1))
+                .select_from(_StoreEntity)
+                .where(_StoreEntity.id == store_id)
+                .with_for_update()
             ).first()
             if store is None:
                 raise AppException(DashboardErrorCode.STORE_NOT_FOUND)

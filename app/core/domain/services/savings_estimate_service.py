@@ -22,14 +22,11 @@ class SavingsEstimateService:
         insufficient_basis: str,
     ) -> DashboardSavingsEstimate:
         candidates = [
-            candidate
-            for candidate in inputs.candidates
-            if candidate.decided_action in self.SAVING_ACTIONS
+            candidate for candidate in inputs.candidates if candidate.decided_action in self.SAVING_ACTIONS
         ]
 
         if not candidates or any(
-            candidate.avoided_runtime_min is None or candidate.rated_kw is None
-            for candidate in candidates
+            candidate.avoided_runtime_min is None or candidate.rated_kw is None for candidate in candidates
         ):
             return DashboardSavingsEstimate(
                 period=period,
@@ -46,8 +43,7 @@ class SavingsEstimateService:
         avoided_runtime_min = sum(candidate.avoided_runtime_min or 0 for candidate in candidates)
         assumed_power_kw = sum(candidate.rated_kw or 0 for candidate in candidates)
         estimated_kwh = sum(
-            (candidate.avoided_runtime_min or 0) / 60 * (candidate.rated_kw or 0)
-            for candidate in candidates
+            (candidate.avoided_runtime_min or 0) / 60 * (candidate.rated_kw or 0) for candidate in candidates
         )
 
         return DashboardSavingsEstimate(

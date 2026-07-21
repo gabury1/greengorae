@@ -104,19 +104,24 @@ def ensure_dev_membership_context(
             business_hours=func.jsonb_build_object(
                 "weekly",
                 func.jsonb_build_object(
-                    "mon", func.jsonb_build_object("open", "09:00", "close", "22:00"),
-                    "tue", func.jsonb_build_object("open", "09:00", "close", "22:00"),
-                    "wed", func.jsonb_build_object("open", "09:00", "close", "22:00"),
-                    "thu", func.jsonb_build_object("open", "09:00", "close", "22:00"),
-                    "fri", func.jsonb_build_object("open", "09:00", "close", "23:00"),
-                    "sat", func.jsonb_build_object("open", "10:00", "close", "24:00"),
-                    "sun", None,
+                    "mon",
+                    func.jsonb_build_object("open", "09:00", "close", "22:00"),
+                    "tue",
+                    func.jsonb_build_object("open", "09:00", "close", "22:00"),
+                    "wed",
+                    func.jsonb_build_object("open", "09:00", "close", "22:00"),
+                    "thu",
+                    func.jsonb_build_object("open", "09:00", "close", "22:00"),
+                    "fri",
+                    func.jsonb_build_object("open", "09:00", "close", "23:00"),
+                    "sat",
+                    func.jsonb_build_object("open", "10:00", "close", "24:00"),
+                    "sun",
+                    None,
                 ),
                 "overrides",
                 func.jsonb_build_array(
-                    func.jsonb_build_object(
-                        "date", "2026-09-24", "closed", true(), "reason", "holiday"
-                    )
+                    func.jsonb_build_object("date", "2026-09-24", "closed", true(), "reason", "holiday")
                 ),
             ),
         )
@@ -153,9 +158,7 @@ def ensure_dev_membership_context(
         session.execute(membership_stmt)
 
         ensure_dev_mobile_test_data(session)
-        row = session.execute(
-            _membership_context_select(DEV_MEMBER_ID, DEV_STORE_ID)
-        ).first()
+        row = session.execute(_membership_context_select(DEV_MEMBER_ID, DEV_STORE_ID)).first()
         session.commit()
     return PostgresAuthRepository._context(row)
 
@@ -302,9 +305,7 @@ def ensure_dev_mobile_test_data(session: Session) -> None:
     )
     session.execute(policy_stmt)
 
-    session.execute(
-        delete(_SensorReadingEntity).where(_SensorReadingEntity.id == DEV_SENSOR_READING_ID)
-    )
+    session.execute(delete(_SensorReadingEntity).where(_SensorReadingEntity.id == DEV_SENSOR_READING_ID))
     session.execute(
         pg_insert(_SensorReadingEntity).values(
             id=DEV_SENSOR_READING_ID,
@@ -349,9 +350,7 @@ def ensure_dev_mobile_test_data(session: Session) -> None:
         target_temp=25.00,
         decided_action="COOL_OFF",
         decided_temp=None,
-        reasoning=func.jsonb_build_object(
-            "avoided_runtime_min", 12, "seed", "dev-token"
-        ),
+        reasoning=func.jsonb_build_object("avoided_runtime_min", 12, "seed", "dev-token"),
         command_issued=true(),
     )
     decision_stmt = decision_stmt.on_conflict_do_update(
@@ -378,9 +377,7 @@ def ensure_dev_mobile_test_data(session: Session) -> None:
         hub_id=DEV_HUB_ID,
         member_id=None,
         command_type="IR_SEND",
-        payload=func.jsonb_build_object(
-            "mode", "cool", "temp", 25, "seed", "dev-token"
-        ),
+        payload=func.jsonb_build_object("mode", "cool", "temp", 25, "seed", "dev-token"),
         source="AUTO",
         status="ACKED",
         sent_at=func.now() - literal(timedelta(minutes=5)),

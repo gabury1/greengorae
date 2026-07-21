@@ -71,14 +71,16 @@ class RefreshTokenUsecase:
             # 이미 폐기된 토큰의 재사용 = 탈취 정황. security 로그로 남기되 token_id는 해시로만.
             logger.warning(
                 "폐기된 refresh 토큰 재사용 감지",
-                extra={"_obs": {
-                    "event": "auth_token_reuse",
-                    "log_group": "security",
-                    "payload": {
-                        "member_id": str(claims.member_id),
-                        "token_id_hash": _token_id_hash(claims.token_id),
-                    },
-                }},
+                extra={
+                    "_obs": {
+                        "event": "auth_token_reuse",
+                        "log_group": "security",
+                        "payload": {
+                            "member_id": str(claims.member_id),
+                            "token_id_hash": _token_id_hash(claims.token_id),
+                        },
+                    }
+                },
             )
             raise AppException(AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED)
         if row.expires_at <= now:

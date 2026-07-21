@@ -1,4 +1,5 @@
 """대시보드 센서 측정 로그 조회 유스케이스."""
+
 from app.core.application.device.helpers.dashboard import require_store
 from app.core.ports.repository import SensorRepository
 

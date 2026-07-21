@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Common · 크로스커팅 (Composition Root / 부트스트랩)   [폴더: app/main.py]
 # 왜 이 레이어인가: 이 파일은 어떤 비즈니스 규칙도 조율하지 않는다. 하는 일은
 #   (1) DI 컨테이너 조립(build_app_container)으로 객체그래프를 세우고,
@@ -9,7 +9,7 @@
 # 경계 점검: ✅ import는 app.common.*(설정·로깅·에러·컨테이너)와 app.core.adapters.inbound.api_v1_router뿐.
 #   유스케이스/도메인/포트를 직접 손대지 않고 container를 통해서만 인프라(publisher/subscriber)에 접근 →
 #   조립 로직과 도메인 규칙이 섞이지 않았다. 배선 지점이 adapters·fastapi를 참조하는 것은 규칙 위반이 아니라 이 레이어의 정의.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """애플리케이션 부트스트랩 / 조립 지점(Composition Root).
 
 목적: FastAPI 앱 인스턴스를 만들고, 프로세스 수명주기 동안 인프라 자원을 기동·정리한다.
@@ -20,13 +20,14 @@
 주요 협력자: app.common(config·container·logging·error) — 조립/횡단 관심사,
   app.core.adapters.inbound.api_v1_router — 바깥→안 진입문. 실제 인프라 접근은 전부 container 경유(직접 구체클래스 사용 안 함).
 """
+
 import asyncio
 import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.common.config import Settings              # TEMPIO_ env 설정
+from app.common.config import Settings  # TEMPIO_ env 설정
 from app.common.container import build_app_container  # 앱 객체그래프(repo·publisher·usecase) 조립
 from app.common.error.error_handler import register_error_handlers
 from app.common.logging import RequestIdMiddleware, setup_logging  # 관측 로깅 프로바이더
@@ -36,7 +37,7 @@ from app.core.adapters.inbound.api_v1_router import api_v1_router
 # 루트 핸들러 교체 방식이라 기존 logging.getLogger(__name__) 패턴은 그대로 동작한다.
 # Loki QueueListener는 lifespan에서 start/stop한다(logging_handle).
 # Settings를 여기서 한 번 만들어 setup_logging에 넘기고 lifespan에서 재사용한다(이중 인스턴스화 방지).
-settings = Settings()                             # TEMPIO_ env 로드 (module-level, setup보다 먼저 필요)
+settings = Settings()  # TEMPIO_ env 로드 (module-level, setup보다 먼저 필요)
 logging_handle = setup_logging(settings)
 logger = logging.getLogger(__name__)
 
@@ -48,9 +49,9 @@ async def lifespan(app: FastAPI):
     # finally가 반드시 listener/session을 정리해 누수·재기동 불능을 막는다.
     # start()는 멱등(LoggingHandle.start): 이미 기동됐으면 no-op이라 재호출도 안전.
     try:
-        logging_handle.start()                        # Loki push 백그라운드 스레드 기동(핸들러 없으면 no-op)
-        container = build_app_container(settings)     # 객체그래프 조립 (module-level settings 재사용)
-        app.state.container = container               # 라우터·task가 꺼내쓰게 보관
+        logging_handle.start()  # Loki push 백그라운드 스레드 기동(핸들러 없으면 no-op)
+        container = build_app_container(settings)  # 객체그래프 조립 (module-level settings 재사용)
+        app.state.container = container  # 라우터·task가 꺼내쓰게 보관
 
         # MQTT 브로커 연결 — 최대 10회 재시도(2초 간격). 다 실패하면 기동 자체 중단.
         # WHY 기동 중단: 브로커 없이 뜨면 센서 수신·IR 발행이 조용히 죽은 채 서비스가 정상인 척함 → fail-fast.
@@ -63,14 +64,20 @@ async def lifespan(app: FastAPI):
                 await asyncio.sleep(2)
         else:
             # for-else: break 없이 10회 소진(전부 실패)했을 때만 실행 → 기동 abort.
-            logger.error("MQTT 기동 실패 — 10회 재시도 소진", extra={"_obs": {
-                "event": "mqtt_startup_failed", "log_group": "system",
-                "payload": {
-                    "attempts": 10,
-                    "broker_host": settings.mqtt_broker_host,
-                    "broker_port": settings.mqtt_broker_port,
+            logger.error(
+                "MQTT 기동 실패 — 10회 재시도 소진",
+                extra={
+                    "_obs": {
+                        "event": "mqtt_startup_failed",
+                        "log_group": "system",
+                        "payload": {
+                            "attempts": 10,
+                            "broker_host": settings.mqtt_broker_host,
+                            "broker_port": settings.mqtt_broker_port,
+                        },
+                    }
                 },
-            }})
+            )
             raise RuntimeError("Failed to connect to MQTT broker after 10 attempts")
 
         # 백그라운드 task 기동: MQTT 구독(센서/ACK 수신)
@@ -84,43 +91,55 @@ async def lifespan(app: FastAPI):
             # 관측 전용: 취소가 아닌 조기 종료(정상/예외)면 시스템 크리티컬로 기록.
             # WHY: subscriber가 조용히 죽으면 센서/ACK 수신이 끊긴 채 앱은 살아있음 → 로그로 반드시 드러내야 함.
             if task.cancelled():
-                return                                # 우리가 건 종료 정리(cancel)는 정상 → 무시
+                return  # 우리가 건 종료 정리(cancel)는 정상 → 무시
             exc = task.exception()
             if exc is not None:
-                logger.error("백그라운드 task 조기 종료", extra={"_obs": {
-                    "event": "background_task_died", "log_group": "system",
-                    "payload": {
-                        "task_name": name,
-                        "error_type": type(exc).__name__,
+                logger.error(
+                    "백그라운드 task 조기 종료",
+                    extra={
+                        "_obs": {
+                            "event": "background_task_died",
+                            "log_group": "system",
+                            "payload": {
+                                "task_name": name,
+                                "error_type": type(exc).__name__,
+                            },
+                        }
                     },
-                }})
+                )
             else:
-                logger.info("백그라운드 task 정상 종료", extra={"_obs": {
-                    "event": "background_task_exited", "log_group": "system",
-                    "payload": {
-                        "task_name": name,
+                logger.info(
+                    "백그라운드 task 정상 종료",
+                    extra={
+                        "_obs": {
+                            "event": "background_task_exited",
+                            "log_group": "system",
+                            "payload": {
+                                "task_name": name,
+                            },
+                        }
                     },
-                }})
+                )
 
         sub_task.add_done_callback(lambda t: _on_task_done(t, name="subscriber"))
         logger.info("MQTT connected: %s:%d", settings.mqtt_broker_host, settings.mqtt_broker_port)
         try:
-            yield                                     # ← 여기서 앱이 실제 요청 처리 (운영 구간)
+            yield  # ← 여기서 앱이 실제 요청 처리 (운영 구간)
         finally:
             # --- 종료 정리 --- (기동 역순: task 먼저 멈추고 그다음 연결 닫기)
-            sub_task.cancel()                         # 구독 task 중단 요청
+            sub_task.cancel()  # 구독 task 중단 요청
             try:
-                await sub_task                        # 취소 완료 대기
+                await sub_task  # 취소 완료 대기
             except asyncio.CancelledError:
-                pass                                  # 정상 취소 — 무시
-            await container.publisher.disconnect()    # MQTT 연결 닫기
+                pass  # 정상 취소 — 무시
+            await container.publisher.disconnect()  # MQTT 연결 닫기
     finally:
         # 바깥 try/finally: connect 재시도 실패로 raise돼도 로깅 자원은 항상 회수(멱등 stop).
-        logging_handle.stop()                         # Loki 큐 flush 후 listener 정지 + 세션 close(graceful)
+        logging_handle.stop()  # Loki 큐 flush 후 listener 정지 + 세션 close(graceful)
 
 
 # FastAPI 앱 생성 + lifespan 연결 + 미들웨어·에러핸들러·라우터 등록
 app = FastAPI(title="Tempio API", lifespan=lifespan)
-app.add_middleware(RequestIdMiddleware)           # 요청마다 request_id 발급 → 로그 envelope에 병합
+app.add_middleware(RequestIdMiddleware)  # 요청마다 request_id 발급 → 로그 envelope에 병합
 register_error_handlers(app)
 app.include_router(api_v1_router)

@@ -1,4 +1,5 @@
 """Google·Apple·Kakao OAuth 제공자를 httpx·PyJWT로 검증해 SocialCredential을 SocialAccount로 번역하는 outbound 어댑터."""
+
 from __future__ import annotations
 
 import hashlib

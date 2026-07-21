@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Ports · 계약   [폴더: ports]
 # 왜 이 레이어인가: 도메인/애플리케이션이 "영속화가 필요하다"고 선언하는 저장소 인터페이스(ABC)를
 #   정의만 한다 — SQL·Postgres·ORM 같은 구현은 전혀 없다. 센서 리포트·명령 로그·대시보드/모바일
@@ -7,7 +7,7 @@
 # 의존 규칙: ports는 순수 계약 — domain 타입만 import, 바깥(adapters/fastapi/sqlalchemy)은 절대 참조 금지.
 # 경계 점검: ✅ import는 abc·typing(표준)과 app.core.ports.models·app.core.domain.models·domain.schedule뿐 —
 #   인프라(psycopg/sqlalchemy)나 어댑터를 전혀 끌어오지 않아 안쪽만 바라본다. 시그니처 반환형도 전부 도메인 모델.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """SensorRepository 포트 — tempio-server의 모든 영속화 계약을 한곳에 모은 저장소 인터페이스.
 
 핵심 책임:
@@ -21,6 +21,7 @@
 - app.core.domain.models.schedule.StoreSchedule
 구현체(Postgres 등 outbound 어댑터)가 이 ABC를 상속해 실제 SQL을 채운다.
 """
+
 from abc import ABC, abstractmethod
 from typing import Any, Optional
 
@@ -79,9 +80,7 @@ class SensorRepository(ABC):
 
     # 유일한 non-abstract 메서드: 기본 no-op 구현을 두어 관측용 부가기능을 옵셔널로 만든다.
     # 계약은 여전히 포트에 있되, 이 기록을 못/안 하는 어댑터도 ABC를 만족할 수 있게 한 것.
-    def record_rule_device_command(
-        self, cmd_id: int, aircon_id, node_id, hub_id, payload: dict
-    ) -> None:
+    def record_rule_device_command(self, cmd_id: int, aircon_id, node_id, hub_id, payload: dict) -> None:
         """규칙 자동제어 명령을 device_commands에 기록(대시보드 명령뷰 가시성).
 
         기본 no-op — 관측용 best-effort. Postgres 구현체가 override.

@@ -3,6 +3,7 @@
 from uuid import UUID
 from app.core.domain.services.hub_service import HubService
 
+
 class UnregisterHubUsecase:
     """허브 등록 해제 유즈케이스 (매장에서 허브 분리).
 

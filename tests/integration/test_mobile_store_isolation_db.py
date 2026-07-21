@@ -7,6 +7,7 @@
   T2  A가 B 매장을 가리키는 (서명 유효) 토큰 → 거부: A는 B의 멤버가 아님
       = 클라이언트가 store_id를 못 넘기는 것과 별개로, 세션 계층에서 실 SQL로 막힌다
 """
+
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone

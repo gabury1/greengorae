@@ -7,6 +7,7 @@
   I2  즉시 재발급 → 429 (owner 초대 쿨다운)
   I3  활성 owner 멤버십 존재 매장 → 발급 가능, 소비 시 owner 추가
 """
+
 from __future__ import annotations
 
 import hmac
@@ -109,7 +110,9 @@ def _cleanup(engine):
 
 
 def _build_client(member_id):
-    repo = PostgresMemberRepository(sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET)
+    repo = PostgresMemberRepository(
+        sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET
+    )
     usecase = CreateStoreInvitationUsecase(repo)
     revoke_usecase = RevokeStoreInvitationUsecase(repo)
     app = FastAPI()
@@ -162,16 +165,18 @@ def test_i1_issue_returns_connection_key_and_persists_hash(engine):
     assert data["expires_at"]
 
     # DB에 평문이 아니라 해시가 저장됐고, 소비 로직과 같은 방식의 해시여야 한다.
-    expected_hash = hmac.digest(
-        INVITE_SECRET.encode(), key.strip().lower().encode(), "sha256"
-    ).hex()
+    expected_hash = hmac.digest(INVITE_SECRET.encode(), key.strip().lower().encode(), "sha256").hex()
     with engine.connect() as conn:
-        row = conn.execute(
-            text(
-                "select code_hash, invite_role, used_at, revoked_at from store_invitations where store_id = :s"
-            ),
-            {"s": _STORE_ID},
-        ).mappings().first()
+        row = (
+            conn.execute(
+                text(
+                    "select code_hash, invite_role, used_at, revoked_at from store_invitations where store_id = :s"
+                ),
+                {"s": _STORE_ID},
+            )
+            .mappings()
+            .first()
+        )
     assert row is not None
     assert row["code_hash"] == expected_hash
     assert row["invite_role"] == "owner"
@@ -201,24 +206,30 @@ def test_i3_existing_owner_can_issue_and_add_another_owner(engine):
     with engine.begin() as conn:
         _seed_member(conn, _CONSUMER_MEMBER_ID)
 
-    repo = PostgresMemberRepository(sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET)
+    repo = PostgresMemberRepository(
+        sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET
+    )
     context = repo.use_invitation_to_create_membership(_CONSUMER_MEMBER_ID, key)
 
     assert context.store.id == _OWNER_STORE_ID
     assert context.membership.member_id == _CONSUMER_MEMBER_ID
     assert context.membership.store_role == "owner"
     with engine.connect() as conn:
-        roles = conn.execute(
-            text(
-                """
+        roles = (
+            conn.execute(
+                text(
+                    """
                 select member_id, store_role, status
                 from memberships
                 where store_id = :store_id
                 order by member_id::text
                 """
-            ),
-            {"store_id": _OWNER_STORE_ID},
-        ).mappings().all()
+                ),
+                {"store_id": _OWNER_STORE_ID},
+            )
+            .mappings()
+            .all()
+        )
 
     assert {row["member_id"]: row["store_role"] for row in roles} == {
         _OWNER_MEMBER_ID: "owner",
@@ -246,12 +257,14 @@ def test_i4_reissue_revokes_previous_unused_owner_invite(engine):
     assert res.status_code == 200, res.text
 
     with engine.connect() as conn:
-        rows = conn.execute(
-            text(
-                "select code_hash, revoked_at, used_at from store_invitations where store_id = :s"
-            ),
-            {"s": _STORE_ID},
-        ).mappings().all()
+        rows = (
+            conn.execute(
+                text("select code_hash, revoked_at, used_at from store_invitations where store_id = :s"),
+                {"s": _STORE_ID},
+            )
+            .mappings()
+            .all()
+        )
 
     old = [r for r in rows if r["code_hash"] == old_hash]
     fresh = [r for r in rows if r["revoked_at"] is None and r["used_at"] is None]
@@ -269,16 +282,20 @@ def test_i4b_delete_revokes_current_unused_owner_invite(engine):
     assert delete_res.status_code == 200, delete_res.text
     assert delete_res.json()["data"]["revoked_count"] == 1
     with engine.connect() as conn:
-        row = conn.execute(
-            text(
-                """
+        row = (
+            conn.execute(
+                text(
+                    """
                 select revoked_at, used_at
                 from store_invitations
                 where store_id = :s
                 """
-            ),
-            {"s": _STORE_ID},
-        ).mappings().first()
+                ),
+                {"s": _STORE_ID},
+            )
+            .mappings()
+            .first()
+        )
     assert row["revoked_at"] is not None
     assert row["used_at"] is None
 
@@ -303,16 +320,20 @@ def test_i4bb_delete_revokes_existing_owner_invite_without_plaintext_key(engine)
     assert delete_res.status_code == 200, delete_res.text
     assert delete_res.json()["data"]["revoked_count"] == 1
     with engine.connect() as conn:
-        row = conn.execute(
-            text(
-                """
+        row = (
+            conn.execute(
+                text(
+                    """
                 select revoked_at, used_at
                 from store_invitations
                 where code_hash = :h
                 """
-            ),
-            {"h": existing_hash},
-        ).mappings().first()
+                ),
+                {"h": existing_hash},
+            )
+            .mappings()
+            .first()
+        )
     assert row["revoked_at"] is not None
     assert row["used_at"] is None
 
@@ -337,10 +358,14 @@ def test_i4c_delete_does_not_count_expired_unused_owner_invite(engine):
     assert delete_res.status_code == 200, delete_res.text
     assert delete_res.json()["data"]["revoked_count"] == 0
     with engine.connect() as conn:
-        row = conn.execute(
-            text("select revoked_at from store_invitations where code_hash = :h"),
-            {"h": expired_hash},
-        ).mappings().first()
+        row = (
+            conn.execute(
+                text("select revoked_at from store_invitations where code_hash = :h"),
+                {"h": expired_hash},
+            )
+            .mappings()
+            .first()
+        )
     assert row["revoked_at"] is None
 
 
@@ -357,16 +382,20 @@ def test_i4d_delete_invitation_is_idempotent(engine):
     assert second.status_code == 200, second.text
     assert second.json()["data"]["revoked_count"] == 0
     with engine.connect() as conn:
-        row = conn.execute(
-            text(
-                """
+        row = (
+            conn.execute(
+                text(
+                    """
                 select count(*) as row_count, count(revoked_at) as revoked_count
                 from store_invitations
                 where store_id = :s
                 """
-            ),
-            {"s": _STORE_ID},
-        ).mappings().first()
+                ),
+                {"s": _STORE_ID},
+            )
+            .mappings()
+            .first()
+        )
     assert row["row_count"] == 1
     assert row["revoked_count"] == 1
 
@@ -381,7 +410,9 @@ def test_i4e_deleted_invite_cannot_create_membership(engine):
     with engine.begin() as conn:
         _seed_member(conn, _CONSUMER_MEMBER_ID)
 
-    repo = PostgresMemberRepository(sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET)
+    repo = PostgresMemberRepository(
+        sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET
+    )
     with pytest.raises(AppException) as exc_info:
         repo.use_invitation_to_create_membership(_CONSUMER_MEMBER_ID, key)
 
@@ -418,7 +449,9 @@ def test_i4g_delete_unknown_store_returns_404(engine):
 
 def test_i5_onboarding_store_consumption_creates_membership(engine):
     # 소비 완화(ACTIVE→ACTIVE/ONBOARDING)를 실DB로: ONBOARDING 매장에서 사장 연결이 된다.
-    repo = PostgresMemberRepository(sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET)
+    repo = PostgresMemberRepository(
+        sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET
+    )
     issued = CreateStoreInvitationUsecase(repo).execute(_STORE_ID, None)
 
     with engine.begin() as conn:
@@ -449,7 +482,9 @@ def test_i7_staff_invite_on_onboarding_store_is_consumable(engine):
             {"id": uuid4(), "s": _STORE_ID, "h": _hash_key(staff_key)},
         )
 
-    repo = PostgresMemberRepository(sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET)
+    repo = PostgresMemberRepository(
+        sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET
+    )
     context = repo.use_invitation_to_create_membership(_STAFF_MEMBER_ID, staff_key)
 
     assert context.store.id == _STORE_ID
@@ -480,9 +515,13 @@ def test_i6_unknown_admin_member_is_nulled_not_500(engine):
     assert res.status_code == 200, res.text
 
     with engine.connect() as conn:
-        row = conn.execute(
-            text("select created_by_member_id from store_invitations where store_id = :s"),
-            {"s": _STORE_ID},
-        ).mappings().first()
+        row = (
+            conn.execute(
+                text("select created_by_member_id from store_invitations where store_id = :s"),
+                {"s": _STORE_ID},
+            )
+            .mappings()
+            .first()
+        )
     assert row is not None
     assert row["created_by_member_id"] is None

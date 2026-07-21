@@ -9,6 +9,7 @@ qp 삭제 작업문서(§6-5) 대상:
   (probe/자동제어 삭제 이후 다른 값이 존재하지 않음).
 - app.common.container 모듈은 greengorae 등 삭제 대상 심볼 없이 임포트된다(smoke).
 """
+
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -36,13 +37,15 @@ class FakeOverrideRepository:
 
     def list_active_by_kinds(self, store_id: str, kinds: list[str]) -> list[ControlOverride]:
         return [
-            o for o in self._by_id.values()
+            o
+            for o in self._by_id.values()
             if o.store_id == store_id and o.status == "active" and o.kind in kinds
         ]
 
     def list_by_store_and_statuses(self, store_id: str, statuses: list[str]) -> list[ControlOverride]:
         return [
-            o for o in self._by_id.values()
+            o
+            for o in self._by_id.values()
             if o.store_id == store_id and (not statuses or o.status in statuses)
         ]
 
@@ -57,9 +60,7 @@ class FakeOverrideRepository:
     def get_by_id(self, override_id: str) -> Optional[ControlOverride]:
         return self._by_id.get(override_id)
 
-    def create_cancelling_axis(
-        self, override: ControlOverride, axis_kinds: list[str]
-    ) -> ControlOverride:
+    def create_cancelling_axis(self, override: ControlOverride, axis_kinds: list[str]) -> ControlOverride:
         for existing_id, existing in list(self._by_id.items()):
             if (
                 existing.store_id == override.store_id
@@ -70,11 +71,7 @@ class FakeOverrideRepository:
 
         new_id = f"override-{self._next_id}"
         self._next_id += 1
-        status = (
-            "active"
-            if override.effective_from <= datetime.now(timezone.utc)
-            else "scheduled"
-        )
+        status = "active" if override.effective_from <= datetime.now(timezone.utc) else "scheduled"
         created = override.model_copy(update={"id": new_id, "status": status})
         self._by_id[new_id] = created
         return created

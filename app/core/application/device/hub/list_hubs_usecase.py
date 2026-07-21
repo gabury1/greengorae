@@ -1,7 +1,9 @@
 """매장별 허브 목록 조회 유스케이스."""
+
 from uuid import UUID
 from app.core.domain.services.hub_service import HubService
 from app.core.domain.models.device import Hub
+
 
 class ListHubsUsecase:
     """매장별 허브 목록 조회 유즈케이스.

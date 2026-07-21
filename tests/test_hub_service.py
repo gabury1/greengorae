@@ -7,7 +7,6 @@ from tests.conftest import make_hub, make_node, make_aircon
 
 
 class TestHubService:
-
     def test_register_hub_success(self, hub_service: HubService, fake_repo):
         """미등록 허브를 매장에 등록하면 store_id가 설정된다."""
         store_id = uuid4()
@@ -79,8 +78,12 @@ class TestHubService:
         fake_repo.aircons[aircon1.id] = aircon1
         fake_repo.aircons[aircon2.id] = aircon2
 
-        node1 = make_node(hub_id=hub.id, aircon_id=aircon1.id, mac_address="11:11:11:11:11:11", node_type="SENSOR_NODE")
-        node2 = make_node(hub_id=hub.id, aircon_id=aircon2.id, mac_address="22:22:22:22:22:22", node_type="IR_NODE")
+        node1 = make_node(
+            hub_id=hub.id, aircon_id=aircon1.id, mac_address="11:11:11:11:11:11", node_type="SENSOR_NODE"
+        )
+        node2 = make_node(
+            hub_id=hub.id, aircon_id=aircon2.id, mac_address="22:22:22:22:22:22", node_type="IR_NODE"
+        )
         fake_repo.nodes[node1.id] = node1
         fake_repo.nodes[node2.id] = node2
 

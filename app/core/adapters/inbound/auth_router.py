@@ -1,4 +1,5 @@
 """인증/세션 HTTP 진입점 (/auth/*) — 소셜 로그인·매장 조인·토큰 리프레시·로그아웃·세션 조회 라우터."""
+
 from fastapi import APIRouter, Depends
 
 from app.common.response import success

@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/persistence]
 # 왜 이 레이어인가: 작업서 저장소 포트를 Postgres raw SQL로 '구현'한다. 도메인 개념
 #   (WorkOrderDetail 등)을 INSERT/SELECT/UPDATE로 영속화하고, 트랜잭션·행잠금(FOR UPDATE)
@@ -8,7 +8,7 @@
 # 경계 점검: ✅ import는 domain.models.work_order(안쪽 모델)·common.error(크로스커팅)·
 #   sqlalchemy/uuid(인프라)뿐 — 유스케이스나 다른 어댑터를 거꾸로 끌어오지 않고,
 #   SQL·트랜잭션이 이 파일 밖으로 새지 않아 방향(바깥→안)을 지킨다.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """설치 작업서(work order) 영속화 어댑터 (driven).
 
 작업서 저장소 포트의 Postgres 구현체. 작업서 생성·목록·완료/취소·상세조회를
@@ -22,6 +22,7 @@ raw SQL로 수행하며, 다중 row 삽입과 터미널 전이+매장 승격 같
 주요 협력자: 도메인 모델(WorkOrderDetail/Summary/Device/CloseResult),
 공통 에러(AppException·DashboardErrorCode), 외부 인프라(SQLAlchemy Engine, uuid7).
 """
+
 from datetime import date
 from typing import Optional
 from uuid import UUID
@@ -135,9 +136,10 @@ class PostgresWorkOrderRepository:
             params["store_id"] = str(store_id)
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
         with self.engine.connect() as conn:
-            rows = conn.execute(
-                text(
-                    f"""
+            rows = (
+                conn.execute(
+                    text(
+                        f"""
                     SELECT {", ".join("w." + c.strip() for c in _WORK_ORDER_COLUMNS.split(","))},
                            s.name AS store_name,
                            (SELECT count(*) FROM work_order_devices d
@@ -148,9 +150,12 @@ class PostgresWorkOrderRepository:
                     ORDER BY w.scheduled_date ASC, w.created_at ASC
                     LIMIT :limit
                     """
-                ),
-                params,
-            ).mappings().all()
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
         return [WorkOrderSummary(**dict(row)) for row in rows]
 
     def complete_work_order(self, work_order_id: UUID) -> WorkOrderCloseResult:
@@ -172,10 +177,16 @@ class PostgresWorkOrderRepository:
         "상태는 바뀌었는데 500" 경로가 생기기 때문(codex Phase B 지적).
         """
         with self.engine.begin() as conn:
-            row = conn.execute(
-                text("SELECT id, store_id, status FROM work_orders WHERE id = cast(:id as uuid) FOR UPDATE"),
-                {"id": str(work_order_id)},
-            ).mappings().first()
+            row = (
+                conn.execute(
+                    text(
+                        "SELECT id, store_id, status FROM work_orders WHERE id = cast(:id as uuid) FOR UPDATE"
+                    ),
+                    {"id": str(work_order_id)},
+                )
+                .mappings()
+                .first()
+            )
             if row is None:
                 return WorkOrderCloseResult(outcome="NOT_FOUND")
             # SCHEDULED만 닫을 수 있음 — 이미 닫힌 작업서는 멱등하게 ALREADY_CLOSED로 반환.
@@ -222,25 +233,30 @@ class PostgresWorkOrderRepository:
 
     def _fetch_detail(self, conn, work_order_id: UUID) -> Optional[WorkOrderDetail]:
         # conn을 인자로 받아 재사용 — 커밋 전 트랜잭션 안(_close)에서도, 독립 조회에서도 같은 경로.
-        row = conn.execute(
-            text(
-                f"""
+        row = (
+            conn.execute(
+                text(
+                    f"""
                 SELECT {", ".join("w." + c.strip() for c in _WORK_ORDER_COLUMNS.split(","))},
                        s.name AS store_name
                 FROM work_orders w
                 JOIN stores s ON s.id = w.store_id
                 WHERE w.id = cast(:id as uuid)
                 """
-            ),
-            {"id": str(work_order_id)},
-        ).mappings().first()
+                ),
+                {"id": str(work_order_id)},
+            )
+            .mappings()
+            .first()
+        )
         if row is None:
             return None
         # 장치는 스냅샷(mac/name)과 함께, 현재 라이브 상태(live_status/node_type)를 조인으로 덧붙인다.
         # device_kind로 hubs/nodes 중 어느 쪽 status를 볼지 분기.
-        device_rows = conn.execute(
-            text(
-                """
+        device_rows = (
+            conn.execute(
+                text(
+                    """
                 SELECT d.id, d.device_kind, d.hub_id, d.node_id, d.mac_address, d.name,
                        n.node_type AS live_node_type,
                        CASE WHEN d.device_kind = 'HUB' THEN h.status ELSE n.status END
@@ -251,9 +267,12 @@ class PostgresWorkOrderRepository:
                 WHERE d.work_order_id = cast(:id as uuid)
                 ORDER BY d.device_kind, d.created_at, d.id
                 """
-            ),
-            {"id": str(work_order_id)},
-        ).mappings().all()
+                ),
+                {"id": str(work_order_id)},
+            )
+            .mappings()
+            .all()
+        )
         devices = [
             WorkOrderDevice(
                 id=d["id"],

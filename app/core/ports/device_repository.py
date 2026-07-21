@@ -1,4 +1,5 @@
 """허브·노드·에어컨 영속화를 위한 저장소 포트(계약)."""
+
 from decimal import Decimal
 from typing import Optional, Protocol, runtime_checkable
 from uuid import UUID
@@ -14,9 +15,20 @@ class DeviceRepository(Protocol):
     # status: 도메인이 결정한 상태 전이(수신 = ONLINE)를 저장소가 반영만 하도록 넘겨받는다.
     def upsert_hub(self, mac_address: str, name: str, firmware_version: str, status: DeviceStatus) -> Hub: ...
 
-    def upsert_node(self, hub_id: UUID, mac_address: str, node_type: str, firmware_version: str, status: DeviceStatus) -> Node: ...
+    def upsert_node(
+        self, hub_id: UUID, mac_address: str, node_type: str, firmware_version: str, status: DeviceStatus
+    ) -> Node: ...
 
-    def insert_aircon(self, store_id: UUID, name: str, brand: str, protocol: str, rated_kw: Decimal, model: Optional[str] = None, install_location: Optional[str] = None) -> Aircon: ...
+    def insert_aircon(
+        self,
+        store_id: UUID,
+        name: str,
+        brand: str,
+        protocol: str,
+        rated_kw: Decimal,
+        model: Optional[str] = None,
+        install_location: Optional[str] = None,
+    ) -> Aircon: ...
 
     def update_aircon(self, store_id: UUID, aircon_id: UUID, fields: dict) -> Aircon: ...
 

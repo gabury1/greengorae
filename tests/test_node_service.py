@@ -8,7 +8,6 @@ from tests.conftest import make_aircon, make_hub, make_node
 
 
 class TestNodeServiceValidateForPairing:
-
     def test_validate_for_pairing_success(self, node_service, fake_repo):
         """노드가 존재하고, 미배정이며, 타입 일치, 같은 매장 소속이면 Node 반환."""
         store_id = uuid4()
@@ -86,7 +85,9 @@ class TestNodeServiceValidateForPairing:
         fake_repo.aircons[aircon_b.id] = aircon_b
 
         # 노드는 aircon_a에 배정됨
-        node = make_node(hub.id, aircon_id=aircon_a.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01")
+        node = make_node(
+            hub.id, aircon_id=aircon_a.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01"
+        )
         fake_repo.nodes[node.id] = node
 
         with pytest.raises(AppException) as exc_info:
@@ -95,7 +96,6 @@ class TestNodeServiceValidateForPairing:
 
 
 class TestNodeServiceUnpair:
-
     def test_unpair_success(self, node_service, fake_repo):
         """배정된 노드를 해제하면 aircon_id가 None이 된다."""
         store_id = uuid4()
@@ -104,7 +104,9 @@ class TestNodeServiceUnpair:
         fake_repo.hubs[hub.id] = hub
         aircon = make_aircon(store_id)
         fake_repo.aircons[aircon.id] = aircon
-        node = make_node(hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01")
+        node = make_node(
+            hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01"
+        )
         fake_repo.nodes[node.id] = node
 
         node_service.unpair(node.id, aircon.id)
@@ -121,7 +123,9 @@ class TestNodeServiceUnpair:
         aircon_b = make_aircon(store_id)
         fake_repo.aircons[aircon_a.id] = aircon_a
         fake_repo.aircons[aircon_b.id] = aircon_b
-        node = make_node(hub.id, aircon_id=aircon_a.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01")
+        node = make_node(
+            hub.id, aircon_id=aircon_a.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01"
+        )
         fake_repo.nodes[node.id] = node
 
         with pytest.raises(AppException) as exc_info:
@@ -137,7 +141,9 @@ class TestNodeServiceUnpair:
         aircon = make_aircon(store_id)
         fake_repo.aircons[aircon.id] = aircon
 
-        node1 = make_node(hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01")
+        node1 = make_node(
+            hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01"
+        )
         node2 = make_node(hub.id, aircon_id=aircon.id, node_type="IR_NODE", mac_address="11:22:33:44:55:02")
         fake_repo.nodes[node1.id] = node1
         fake_repo.nodes[node2.id] = node2

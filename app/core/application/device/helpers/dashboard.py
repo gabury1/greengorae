@@ -1,4 +1,5 @@
 """device 계열 대시보드 usecase 공용 — 매장 존재 가드 헬퍼."""
+
 from app.common.error import AppException, DashboardErrorCode
 
 

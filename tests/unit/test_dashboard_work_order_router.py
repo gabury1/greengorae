@@ -1,4 +1,5 @@
 """TG-192 work order 라우터 단위 테스트 — fake usecase 주입."""
+
 from datetime import date
 from uuid import uuid4
 
@@ -34,9 +35,11 @@ class FakeCreateUsecase:
     def execute(self, **kwargs):
         self.calls.append(kwargs)
         return WorkOrderDetail(
-            id=WO_ID, store_id=kwargs["store_id"],
+            id=WO_ID,
+            store_id=kwargs["store_id"],
             installer_name=kwargs["installer_name"],
-            scheduled_date=kwargs["scheduled_date"], store_name="매장",
+            scheduled_date=kwargs["scheduled_date"],
+            store_name="매장",
         )
 
 
@@ -46,17 +49,27 @@ class FakeListUsecase:
 
     def execute(self, status, store_id, limit):
         self.calls.append((status, store_id, limit))
-        return [WorkOrderSummary(
-            id=WO_ID, store_id=STORE_ID, installer_name="김기사",
-            scheduled_date=date(2026, 7, 10), store_name="매장", device_count=3,
-        )]
+        return [
+            WorkOrderSummary(
+                id=WO_ID,
+                store_id=STORE_ID,
+                installer_name="김기사",
+                scheduled_date=date(2026, 7, 10),
+                store_name="매장",
+                device_count=3,
+            )
+        ]
 
 
 class FakeDetailUsecase:
     def execute(self, work_order_id):
         return WorkOrderDetail(
-            id=work_order_id, store_id=STORE_ID, installer_name="김기사",
-            scheduled_date=date(2026, 7, 10), store_name="매장", devices=[],
+            id=work_order_id,
+            store_id=STORE_ID,
+            installer_name="김기사",
+            scheduled_date=date(2026, 7, 10),
+            store_name="매장",
+            devices=[],
         )
 
 
@@ -79,8 +92,12 @@ def _closed_result(status: str) -> WorkOrderCloseResult:
     return WorkOrderCloseResult(
         outcome="OK",
         work_order=WorkOrderDetail(
-            id=WO_ID, store_id=STORE_ID, installer_name="김기사",
-            scheduled_date=date(2026, 7, 10), status=status, store_name="매장",
+            id=WO_ID,
+            store_id=STORE_ID,
+            installer_name="김기사",
+            scheduled_date=date(2026, 7, 10),
+            status=status,
+            store_name="매장",
         ),
         store_status="ACTIVE" if status == "COMPLETED" else None,
     )
@@ -91,16 +108,17 @@ def build_client(create=None, lister=None, detail=None, complete=None, cancel=No
     app.include_router(api_v1_router)
     register_error_handlers(app)
     app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardAdminSession(
-        member_id="member-1", email="admin@example.com",
+        member_id="member-1",
+        email="admin@example.com",
     )
     app.dependency_overrides[get_create_work_order_usecase] = lambda: create or FakeCreateUsecase()
     app.dependency_overrides[get_list_work_orders_usecase] = lambda: lister or FakeListUsecase()
     app.dependency_overrides[get_work_order_detail_usecase] = lambda: detail or FakeDetailUsecase()
-    app.dependency_overrides[get_complete_work_order_usecase] = (
-        lambda: complete or FakeCloseUsecase(_closed_result("COMPLETED"))
+    app.dependency_overrides[get_complete_work_order_usecase] = lambda: (
+        complete or FakeCloseUsecase(_closed_result("COMPLETED"))
     )
-    app.dependency_overrides[get_cancel_work_order_usecase] = (
-        lambda: cancel or FakeCloseUsecase(_closed_result("CANCELED"))
+    app.dependency_overrides[get_cancel_work_order_usecase] = lambda: (
+        cancel or FakeCloseUsecase(_closed_result("CANCELED"))
     )
     return TestClient(app)
 

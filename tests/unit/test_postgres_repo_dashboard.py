@@ -54,7 +54,9 @@ class FakeEngine:
 
 def build_repo(monkeypatch):
     engine = FakeEngine()
-    monkeypatch.setattr("app.core.adapters.outbound.persistence.postgres_repo.create_engine", lambda *args, **kwargs: engine)
+    monkeypatch.setattr(
+        "app.core.adapters.outbound.persistence.postgres_repo.create_engine", lambda *args, **kwargs: engine
+    )
     return PostgresRepository("postgresql://tempio"), engine
 
 
@@ -137,12 +139,8 @@ def test_store_detail_uses_hub_threshold_for_hub_case_and_node_threshold_for_nod
     detail = repo.get_store_detail("store-1")
 
     assert detail is not None
-    hub_sql, hub_params = next(
-        (sql, params) for sql, params in engine.calls if "from hubs" in sql.lower()
-    )
-    node_sql, node_params = next(
-        (sql, params) for sql, params in engine.calls if "from nodes" in sql.lower()
-    )
+    hub_sql, hub_params = next((sql, params) for sql, params in engine.calls if "from hubs" in sql.lower())
+    node_sql, node_params = next((sql, params) for sql, params in engine.calls if "from nodes" in sql.lower())
 
     # 허브 CASE는 허브 임계만 사용 (노드 임계 혼입 금지)
     assert ":hub_offline_threshold" in hub_sql

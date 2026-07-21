@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Application · Use Case   [폴더: domain/services]
 # 왜 이 레이어인가: 폴더는 domain/services지만, 이 클래스는 순수 규칙 판정에
 #   그치지 않고 DeviceRepository '포트'를 통해 조회·쓰기 I/O를 조율하고 감사 로그를
@@ -11,7 +11,7 @@
 #   ports.device_repository(계약)뿐 — 구체 어댑터·DB 라이브러리 0, 모든 I/O가
 #   DeviceRepository 포트로만 나간다. 다만 파일 위치(domain/services)는 실제 역할
 #   (application)과 불일치하는 배치 냄새 — 의존 방향 위반은 아니라 ✅ 유지.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """허브(Hub) 등록·해제·조회 유스케이스.
 
 핵심 책임:
@@ -56,15 +56,17 @@ class HubService:
         self.repo.update_hub_name(hub.id, name)
         logger.info(
             "허브 등록",
-            extra={"_obs": {
-                "event": "hub_registered",
-                "log_group": "audit",
-                "payload": {
-                    "store_id": str(store_id),
-                    "hub_id": str(hub.id),
-                    "hub_mac": hub.mac_address,
-                },
-            }},
+            extra={
+                "_obs": {
+                    "event": "hub_registered",
+                    "log_group": "audit",
+                    "payload": {
+                        "store_id": str(store_id),
+                        "hub_id": str(hub.id),
+                        "hub_mac": hub.mac_address,
+                    },
+                }
+            },
         )
         # DB를 다시 읽지 않고, 방금 적용한 값으로 in-memory 사본을 만들어 반환(왕복 절약).
         return hub.model_copy(update={"store_id": store_id, "name": name})
@@ -79,15 +81,17 @@ class HubService:
         self.repo.update_hub_store(hub_id, None)
         logger.info(
             "허브 해제",
-            extra={"_obs": {
-                "event": "hub_unregistered",
-                "log_group": "audit",
-                "payload": {
-                    "store_id": str(store_id),
-                    "hub_id": str(hub_id),
-                    "hub_mac": hub.mac_address,
-                },
-            }},
+            extra={
+                "_obs": {
+                    "event": "hub_unregistered",
+                    "log_group": "audit",
+                    "payload": {
+                        "store_id": str(store_id),
+                        "hub_id": str(hub_id),
+                        "hub_mac": hub.mac_address,
+                    },
+                }
+            },
         )
         return count  # 정리된 노드-에어컨 매핑 수
 

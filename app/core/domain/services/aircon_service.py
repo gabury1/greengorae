@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Application · Use Case   [폴더: domain/services]
 # 왜 이 레이어인가: 순수 도메인 규칙(pure decide)이 아니라, DeviceRepository '포트'를
 #   조율해 에어컨 CRUD 유스케이스를 완성한다. 존재검증(store_exists/find_aircon) 후
@@ -9,7 +9,7 @@
 #   · common.error(크로스커팅)뿐. 구체 어댑터·ORM·프레임워크 참조 0, 영속화는 전부 포트 경유.
 #   다만 '순수 도메인 서비스'가 아닌 조율자라 폴더(domain/services)와 실제 역할(Application)이
 #   어긋난 배치 스멜 — 의존 화살표 위반은 아니므로 리팩터 시 core/application 이동 고려.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """에어컨(Aircon) 관리 유스케이스.
 
 목적: 대시보드에서 오는 에어컨 등록/수정/삭제/조회 요청을 처리한다.
@@ -19,6 +19,7 @@
   - domain.models.device.Aircon / composite.AirconWithNodes : 반환 도메인 타입.
   - common.error.AppException/DashboardErrorCode : 검증 실패를 도메인 무관 에러코드로 표현.
 """
+
 from decimal import Decimal
 from uuid import UUID
 

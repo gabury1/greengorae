@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Domain · Service   [폴더: domain/services]
 # 왜 이 레이어인가: 매장 스케줄로부터 occupied/setpoint 및 오버라이드 만료 시각을
 #   '판정'하는 순수 비즈니스 규칙만 담는다. now를 인자로 받아 시각을 외부에서 주입받고
@@ -11,7 +11,7 @@
 #   외부 IO 없는 순수 공휴일 계산 라이브러리라 도메인 잔류가 정당(파일 주석도 명시);
 #   만약 이 라이브러리가 네트워크로 공휴일을 받아오게 되면 HolidayPort로 뽑아 역전해야 한다.
 #   logging은 크로스커팅이라 도메인에서도 허용 관례.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """매장 스케줄 판정 서비스.
 
 목적: 매장 운영 스케줄 + 제어 오버라이드로부터 "지금 사람이 있나(occupied)"와
@@ -217,9 +217,7 @@ def _in_half_open(time_value: time, open_string: str, close_string: str) -> bool
         return open_time <= time_value < close_time
     except (ValueError, AttributeError):
         # 잘못된 시각 문자열은 크래시 대신 '구간 미포함'으로 흡수(안전 강하 원칙).
-        logger.error(
-            "시각 파싱 실패: open=%r close=%r", open_string, close_string, exc_info=True
-        )
+        logger.error("시각 파싱 실패: open=%r close=%r", open_string, close_string, exc_info=True)
         return False
 
 
@@ -233,6 +231,7 @@ def _parse_hhmm(s: str) -> time:
 # compute_setpoint_until — setpoint 오버라이드 만료 시각 계산
 # ---------------------------------------------------------------------------
 
+
 def strip_past_special_days(schedule: StoreSchedule, now: datetime) -> StoreSchedule:
     """오늘(KST) 이전 날짜의 special_days를 제거한 새 StoreSchedule을 반환.
 
@@ -244,10 +243,7 @@ def strip_past_special_days(schedule: StoreSchedule, now: datetime) -> StoreSche
         raise ValueError("now must be timezone-aware (naive datetime 금지)")
 
     today_str = now.astimezone(_KST).date().isoformat()
-    filtered = [
-        sd for sd in schedule.operating.special_days
-        if sd.date >= today_str
-    ]
+    filtered = [sd for sd in schedule.operating.special_days if sd.date >= today_str]
     if len(filtered) == len(schedule.operating.special_days):
         return schedule
 

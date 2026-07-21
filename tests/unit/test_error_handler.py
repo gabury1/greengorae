@@ -191,8 +191,7 @@ def test_5xx_app_exception_logs_error_with_traceback(caplog):
 
     assert response.status_code == 503
     errors = [
-        r for r in caplog.records
-        if r.name == "app.common.error.error_handler" and r.levelno >= logging.ERROR
+        r for r in caplog.records if r.name == "app.common.error.error_handler" and r.levelno >= logging.ERROR
     ]
     assert len(errors) == 1
     assert errors[0].exc_info is not None  # traceback 포함

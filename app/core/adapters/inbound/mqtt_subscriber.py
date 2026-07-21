@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Adapters · Inbound(driving)   [폴더: adapters/inbound]
 # 왜 이 레이어인가: 외부 입력(MQTT 브로커가 push하는 report 메시지)을 받아
 #   토픽으로 발신자를 식별하고 JSON을 파싱한 뒤, type별로 주입된 콜백
@@ -13,7 +13,7 @@
 #   꽂아주는 콜백(_callback/_ack_callback/_hub_status_callback)으로만 접근한다.
 #   특히 _hub_status_callback 반환형을 object로 둬(line 56) 도메인 모델 Hub를
 #   import하지 않고도 반환 있는 함수를 받는다 — 어댑터가 도메인을 모르게 지킨 흔적.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """MQTT 인바운드 어댑터 — 허브(ESP32)가 발행한 report 메시지의 유일한 수신 창구.
 
 데이터 흐름:
@@ -40,6 +40,7 @@ payload 라우팅 (전부 같은 토픽, JSON의 "type" 필드로 구분 — 펌
 저장·비즈니스 로직은 콜백 너머(application/domain 레이어)에 있고, 콜백 조립은
 container.py(build_app_container)가 담당한다.
 """
+
 import asyncio
 import json
 import logging
@@ -55,10 +56,7 @@ logger = logging.getLogger(__name__)
 
 
 class MqttSubscriber:
-
-    def __init__(
-        self, broker_host: str = "localhost", broker_port: int = 1883
-    ) -> None:
+    def __init__(self, broker_host: str = "localhost", broker_port: int = 1883) -> None:
         self.broker_host = broker_host
         self.broker_port = broker_port
         # 콜백 3개는 생성 시점엔 비어 있고 container.py가 조립 단계에서 꽂아준다.
@@ -87,9 +85,7 @@ class MqttSubscriber:
         # async for에 머물고, MqttError로 끊기면 5초 쉬고 처음부터 다시 붙는다.
         while True:
             try:
-                async with aiomqtt.Client(
-                    self.broker_host, self.broker_port
-                ) as client:
+                async with aiomqtt.Client(self.broker_host, self.broker_port) as client:
                     # "tempio/+/report" — '+'는 한 세그먼트 와일드카드.
                     # 모든 허브의 report를 이 구독 하나로 받는다.
                     await client.subscribe(MQTT_TOPIC_REPORT_PATTERN)
@@ -105,13 +101,20 @@ class MqttSubscriber:
             # QoS0 report는 유실된다 — report가 "최신값만 의미 있는" 데이터라
             # 의도적으로 감수하는 트레이드오프.
             except aiomqtt.MqttError as e:
-                logger.warning("mqtt connection lost: %s, reconnecting in 5s...", e, extra={"_obs": {
-                    "event": "mqtt_connection_lost", "log_group": "system",
-                    "payload": {
-                        "broker_host": self.broker_host,
-                        "reconnect_delay_ms": 5000,
+                logger.warning(
+                    "mqtt connection lost: %s, reconnecting in 5s...",
+                    e,
+                    extra={
+                        "_obs": {
+                            "event": "mqtt_connection_lost",
+                            "log_group": "system",
+                            "payload": {
+                                "broker_host": self.broker_host,
+                                "reconnect_delay_ms": 5000,
+                            },
+                        }
                     },
-                }})
+                )
                 await asyncio.sleep(5)
 
     async def _handle_message(self, message) -> None:
@@ -135,9 +138,7 @@ class MqttSubscriber:
             # → canonical MAC으로 정규화
             hub_id = canonical_mac(parts[1])
 
-            data: dict = json.loads(
-                message.payload.decode()
-            )
+            data: dict = json.loads(message.payload.decode())
 
             # ── 분기 1: 허브 상태 스냅샷 ──────────────────────
             # 펌웨어 hub_command.cpp handleHubStatus()가 발행.
@@ -155,21 +156,32 @@ class MqttSubscriber:
                 # 전체 payload는 로그 메시지 문자열(%s)에는 남는다.
                 _node_info: dict = {"hub_id": hub_id}
                 for _field in (
-                    "free_heap", "uptime_ms", "wifi_rssi", "ble_connected",
-                    "pending_slots", "pending_commands", "mqtt_connected",
+                    "free_heap",
+                    "uptime_ms",
+                    "wifi_rssi",
+                    "ble_connected",
+                    "pending_slots",
+                    "pending_commands",
+                    "mqtt_connected",
                 ):
                     if data.get(_field) is not None:
                         _node_info[_field] = data[_field]
-                logger.info("hub_status from %s: %s", hub_id, data, extra={"_obs": {
-                    "event": "hub_status_received", "log_group": "telemetry",
-                    "payload": _node_info,
-                }})
+                logger.info(
+                    "hub_status from %s: %s",
+                    hub_id,
+                    data,
+                    extra={
+                        "_obs": {
+                            "event": "hub_status_received",
+                            "log_group": "telemetry",
+                            "payload": _node_info,
+                        }
+                    },
+                )
                 # 콜백이 동기(blocking DB 작업)라 이벤트 루프를 막지
                 # 않도록 to_thread로 감싼다 (cmd_ack와 동일 패턴).
                 if self._hub_status_callback:
-                    await asyncio.to_thread(
-                        self._hub_status_callback, hub_id
-                    )
+                    await asyncio.to_thread(self._hub_status_callback, hub_id)
                 return
 
             # ── 분기 2: 명령 ACK ─────────────────────────────
@@ -181,10 +193,17 @@ class MqttSubscriber:
                 _callback_label = "on_ack"
                 _cmd_id = data.get("cmd_id", 0)
                 _success = bool(data.get("success", False))
-                logger.info("mqtt ack from %s", hub_id, extra={"_obs": {
-                    "event": "mqtt_ack_received", "log_group": "control",
-                    "payload": {"hub_id": hub_id, "cmd_id": _cmd_id, "success": _success},
-                }})
+                logger.info(
+                    "mqtt ack from %s",
+                    hub_id,
+                    extra={
+                        "_obs": {
+                            "event": "mqtt_ack_received",
+                            "log_group": "control",
+                            "payload": {"hub_id": hub_id, "cmd_id": _cmd_id, "success": _success},
+                        }
+                    },
+                )
                 if self._ack_callback:
                     await asyncio.to_thread(
                         self._ack_callback,
@@ -209,20 +228,25 @@ class MqttSubscriber:
             report = SensorReport.from_mqtt_payload(hub_id, data)
 
             if self._callback:
-                await asyncio.to_thread(
-                    self._callback, report
-                )
+                await asyncio.to_thread(self._callback, report)
         # 메시지 1건의 실패가 루프 전체를 죽이면 안 되므로 여기서
         # 전부 흡수한다. json 깨짐·미지의 type·필드 누락 등은
         # from_mqtt_payload 예외로 흘러들어와 ERROR 로그로 남는다.
         # (silent drop 아님 — Loki event=mqtt_message_error로 조회 가능)
         except Exception as e:
-            logger.error("mqtt parse error: %s", e, extra={"_obs": {
-                "event": "mqtt_message_error", "log_group": "system",
-                "payload": {
-                    "topic": str(message.topic),
-                    "hub_id": hub_id,
-                    "callback": _callback_label,
-                    "error_type": type(e).__name__,
+            logger.error(
+                "mqtt parse error: %s",
+                e,
+                extra={
+                    "_obs": {
+                        "event": "mqtt_message_error",
+                        "log_group": "system",
+                        "payload": {
+                            "topic": str(message.topic),
+                            "hub_id": hub_id,
+                            "callback": _callback_label,
+                            "error_type": type(e).__name__,
+                        },
+                    }
                 },
-            }})
+            )

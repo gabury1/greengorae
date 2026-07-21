@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Common · 크로스커팅   [폴더: error]
 # 왜 이 레이어인가: FastAPI 앱에 예외 핸들러를 배선(register)해, 어느 레이어에서
 #   던져진 예외든 일관된 JSON envelope(status/code/error/timestamp/message/path)로
@@ -9,7 +9,7 @@
 # 경계 점검: ✅ import는 fastapi(프레임워크)·표준lib·app.common.error.app_exception(같은
 #   common 레이어의 예외 계약)뿐. domain/application/adapters 어느 안쪽 레이어도
 #   직접 참조하지 않아 크로스커팅 배선의 경계를 지킴.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """FastAPI 전역 예외 핸들러 배선 모듈.
 
 목적: 애플리케이션 전역에서 발생하는 예외를 단일 JSON 응답 규격으로 통일해
@@ -23,6 +23,7 @@ FE가 code 필드로 기계적 분기를 할 수 있게 하고, 심각도별 로
 주요 협력자: FastAPI(app 인스턴스), 도메인/유스케이스가 던지는 `AppException`
 (error_code로 http_status·머신리더블 name 보유), pydantic의 RequestValidationError.
 """
+
 import logging
 import traceback
 from datetime import datetime, timezone
@@ -71,23 +72,32 @@ def register_error_handlers(app: FastAPI) -> None:
         # 500+만 운영 이슈로 보고 ERROR + traceback을 남긴다.
         if int(exc.error_code.http_status) >= 500:
             logger.error(
-                "%s %s → %s", request.method, request.url.path, exc,
+                "%s %s → %s",
+                request.method,
+                request.url.path,
+                exc,
                 exc_info=True,
-                extra={"_obs": {
-                    "event": "request_error", "log_group": "system",
-                    "payload": {
-                        "method": request.method,
-                        "path": request.url.path,
-                        "error_code": exc.error_code.name,
-                        "status": int(exc.error_code.http_status),
-                    },
-                }},
+                extra={
+                    "_obs": {
+                        "event": "request_error",
+                        "log_group": "system",
+                        "payload": {
+                            "method": request.method,
+                            "path": request.url.path,
+                            "error_code": exc.error_code.name,
+                            "status": int(exc.error_code.http_status),
+                        },
+                    }
+                },
             )
         else:
             logger.warning(
                 "%s %s → %s %s: %s",
-                request.method, request.url.path,
-                int(exc.error_code.http_status), exc.error_code.name, exc.message,
+                request.method,
+                request.url.path,
+                int(exc.error_code.http_status),
+                exc.error_code.name,
+                exc.message,
             )
         return JSONResponse(
             status_code=exc.error_code.http_status,
@@ -136,16 +146,21 @@ def register_error_handlers(app: FastAPI) -> None:
         # 내부 구현이 새지 않도록 클라이언트엔 고정 메시지만 반환한다.
         logger.error(
             "Unhandled exception on %s %s\n%s",
-            request.method, request.url.path, traceback.format_exc(),
-            extra={"_obs": {
-                "event": "request_error", "log_group": "system",
-                "payload": {
-                    "method": request.method,
-                    "path": request.url.path,
-                    "error_code": "INTERNAL_ERROR",
-                    "status": 500,
-                },
-            }},
+            request.method,
+            request.url.path,
+            traceback.format_exc(),
+            extra={
+                "_obs": {
+                    "event": "request_error",
+                    "log_group": "system",
+                    "payload": {
+                        "method": request.method,
+                        "path": request.url.path,
+                        "error_code": "INTERNAL_ERROR",
+                        "status": 500,
+                    },
+                }
+            },
         )
         return JSONResponse(
             status_code=500,

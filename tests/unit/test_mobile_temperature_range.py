@@ -38,17 +38,13 @@ def current_session() -> CurrentSession:
 
 
 def test_update_store_temperature_range_updates_store_scoped_active_policy():
-    repo = FakeTemperatureRangeRepository(
-        FakeMobileTemperatureRange(min_c=24.0, max_c=27.0)
-    )
+    repo = FakeTemperatureRangeRepository(FakeMobileTemperatureRange(min_c=24.0, max_c=27.0))
     usecase = UpdateStoreTemperatureRangeUsecase(repo)
     session = current_session()
 
     result = usecase.execute(session, TemperatureRangeRequest(min_c=24.0, max_c=27.0))
 
-    assert repo.calls == [
-        {"store_id": session.store_id, "min_c": 24.0, "max_c": 27.0}
-    ]
+    assert repo.calls == [{"store_id": session.store_id, "min_c": 24.0, "max_c": 27.0}]
     assert result.min_c == 24.0
     assert result.max_c == 27.0
 

@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/persistence]
 # 왜 이 레이어인가: DashboardAdmin 조회/바인딩 포트를 실제 Postgres로 '구현'한다.
 #   원시 SQL을 SQLAlchemy Engine으로 발행하고 그 row를 도메인 값객체
@@ -10,7 +10,7 @@
 # 경계 점검: ✅ import는 sqlalchemy(인프라)와 ports.dashboard_auth(계약)뿐 —
 #   포트가 정의한 DashboardAdminSession으로만 결과를 표현하고, application 내부를
 #   역참조하지 않는다. 화살표가 바깥→안으로만 흐른다.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """플랫폼 대시보드 관리자(platform admin) 조회·바인딩용 Postgres 아웃바운드 어댑터.
 
 핵심 책임:
@@ -22,6 +22,7 @@
 - 포트: `app.core.ports.dashboard_auth.DashboardAdminSession` (반환 값객체 계약)
 - 외부: SQLAlchemy `Engine` (DI로 주입받는 Postgres 커넥션 소스)
 """
+
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
@@ -38,11 +39,12 @@ class PostgresDashboardAdminRepository:
         oauth_subject: str,
     ) -> DashboardAdminSession | None:
         with self.engine.connect() as conn:
-            row = conn.execute(
-                text(
-                    # 활성 조건 3중: platform admin + status active + 미탈퇴.
-                    # 탈퇴/비활성 계정이 로그인 세션을 얻지 못하도록 SQL에서 걸러낸다.
-                    """
+            row = (
+                conn.execute(
+                    text(
+                        # 활성 조건 3중: platform admin + status active + 미탈퇴.
+                        # 탈퇴/비활성 계정이 로그인 세션을 얻지 못하도록 SQL에서 걸러낸다.
+                        """
                     select id::text as member_id, email
                     from members
                     where oauth_provider = :oauth_provider
@@ -52,12 +54,15 @@ class PostgresDashboardAdminRepository:
                       and withdrawn_at is null
                     limit 1
                     """
-                ),
-                {
-                    "oauth_provider": oauth_provider,
-                    "oauth_subject": oauth_subject,
-                },
-            ).mappings().first()
+                    ),
+                    {
+                        "oauth_provider": oauth_provider,
+                        "oauth_subject": oauth_subject,
+                    },
+                )
+                .mappings()
+                .first()
+            )
 
         return self._session_or_none(row)
 
@@ -73,11 +78,12 @@ class PostgresDashboardAdminRepository:
         pending_subject = f"pending:{email}"
         # begin(): update가 트랜잭션으로 커밋되어야 하므로 connect가 아닌 begin 사용.
         with self.engine.begin() as conn:
-            row = conn.execute(
-                text(
-                    # 서브쿼리로 대상 1행을 확정(order by created_at, limit 1)한 뒤
-                    # 그 id만 update — 동명 pending 다수 시 가장 먼저 만든 하나만 바인딩.
-                    """
+            row = (
+                conn.execute(
+                    text(
+                        # 서브쿼리로 대상 1행을 확정(order by created_at, limit 1)한 뒤
+                        # 그 id만 update — 동명 pending 다수 시 가장 먼저 만든 하나만 바인딩.
+                        """
                     update members
                     set oauth_subject = :oauth_subject,
                         updated_at = now()
@@ -95,14 +101,17 @@ class PostgresDashboardAdminRepository:
                     )
                     returning id::text as member_id, email
                     """
-                ),
-                {
-                    "oauth_provider": oauth_provider,
-                    "pending_subject": pending_subject,
-                    "email": email,
-                    "oauth_subject": oauth_subject,
-                },
-            ).mappings().first()
+                    ),
+                    {
+                        "oauth_provider": oauth_provider,
+                        "pending_subject": pending_subject,
+                        "email": email,
+                        "oauth_subject": oauth_subject,
+                    },
+                )
+                .mappings()
+                .first()
+            )
 
         return self._session_or_none(row)
 
@@ -122,9 +131,10 @@ class PostgresDashboardAdminRepository:
         # OAuth 검증을 건너뛰는 개발 편의용. subject 조건 없이 활성 admin 중
         # 가장 먼저 만든 1명을 그냥 반환하므로 프로덕션 인증 경로와 혼용 금지.
         with self.engine.connect() as conn:
-            row = conn.execute(
-                text(
-                    """
+            row = (
+                conn.execute(
+                    text(
+                        """
                     select id::text as member_id, email
                     from members
                     where is_platform_admin = true
@@ -133,6 +143,9 @@ class PostgresDashboardAdminRepository:
                     order by created_at asc
                     limit 1
                     """
+                    )
                 )
-            ).mappings().first()
+                .mappings()
+                .first()
+            )
         return self._session_or_none(row)

@@ -7,6 +7,7 @@
 - scheduledOverrides: status='scheduled'
 - zones: 에어컨별 최신 온도
 """
+
 from datetime import datetime, timezone
 
 from app.core.domain.models.schedule import ControlOverride
@@ -44,13 +45,9 @@ class GetControlStatusUsecase:
         phase = "controlling"
 
         now_utc = datetime.now(timezone.utc)
-        active_raw = self.override_repo.list_by_store_and_statuses(
-            store_id, ["active"]
-        )
+        active_raw = self.override_repo.list_by_store_and_statuses(store_id, ["active"])
         active_overrides = _filter_active_overrides(active_raw, now_utc)
-        scheduled_overrides = self.override_repo.list_by_store_and_statuses(
-            store_id, ["scheduled"]
-        )
+        scheduled_overrides = self.override_repo.list_by_store_and_statuses(store_id, ["scheduled"])
         zones = self.sensor_repo.get_store_zone_temperatures(store_id)
 
         return ControlStatusResult(

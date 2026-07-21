@@ -9,6 +9,7 @@ from app.core.domain.models.device import Aircon
 
 logger = logging.getLogger(__name__)
 
+
 class CreateAirconUsecase:
     """에어컨 등록 유즈케이스.
 
@@ -21,22 +22,35 @@ class CreateAirconUsecase:
         # 도메인 서비스를 주입받음(구체 리포지토리가 아니라 서비스 추상에 의존) → 조율만.
         self._aircon_service = aircon_service
 
-    def execute(self, store_id: UUID, name: str, brand: str, protocol: str, rated_kw: Decimal, model: Optional[str] = None, install_location: Optional[str] = None) -> Aircon:
+    def execute(
+        self,
+        store_id: UUID,
+        name: str,
+        brand: str,
+        protocol: str,
+        rated_kw: Decimal,
+        model: Optional[str] = None,
+        install_location: Optional[str] = None,
+    ) -> Aircon:
         # 1. store 존재 검증 + 2. 에어컨 생성
-        aircon = self._aircon_service.create(store_id, name, brand, protocol, rated_kw, model, install_location)
+        aircon = self._aircon_service.create(
+            store_id, name, brand, protocol, rated_kw, model, install_location
+        )
         # 생성 성공 후에만 감사 로그 발행 — 실패 시 예외로 여기 도달 못하므로 "등록됨"의 진실성 보장.
         # _obs/log_group=audit 구조로 남겨 누가 어떤 장비를 등록했는지 추적 가능하게 한다.
         logger.info(
             "에어컨 등록",
-            extra={"_obs": {
-                "event": "aircon_created",
-                "log_group": "audit",
-                "payload": {
-                    "store_id": str(aircon.store_id),
-                    "aircon_id": str(aircon.id),
-                    "brand": aircon.brand,
-                    "protocol": aircon.protocol,
-                },
-            }},
+            extra={
+                "_obs": {
+                    "event": "aircon_created",
+                    "log_group": "audit",
+                    "payload": {
+                        "store_id": str(aircon.store_id),
+                        "aircon_id": str(aircon.id),
+                        "brand": aircon.brand,
+                        "protocol": aircon.protocol,
+                    },
+                }
+            },
         )
         return aircon

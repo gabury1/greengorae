@@ -151,16 +151,34 @@ def build_client(**overrides):
         member_id=str(MEMBER_ID),
         email="admin@example.com",
     )
-    app.dependency_overrides[get_list_dashboard_users_usecase] = lambda: overrides.get("list_users", FakeListUsers())
+    app.dependency_overrides[get_list_dashboard_users_usecase] = lambda: overrides.get(
+        "list_users", FakeListUsers()
+    )
     app.dependency_overrides[get_dashboard_user_usecase] = lambda: overrides.get("get_user", FakeGetUser())
-    app.dependency_overrides[get_create_dashboard_user_usecase] = lambda: overrides.get("create_user", FakeCreateUser())
-    app.dependency_overrides[get_update_dashboard_user_usecase] = lambda: overrides.get("update_user", FakeUpdateUser())
-    app.dependency_overrides[get_suspend_dashboard_user_usecase] = lambda: overrides.get("suspend_user", FakeSuspendUser())
-    app.dependency_overrides[get_list_dashboard_memberships_usecase] = lambda: overrides.get("list_memberships", FakeListMemberships())
-    app.dependency_overrides[get_create_dashboard_membership_usecase] = lambda: overrides.get("create_membership", FakeCreateMembership())
-    app.dependency_overrides[get_update_dashboard_membership_usecase] = lambda: overrides.get("update_membership", FakeUpdateMembership())
-    app.dependency_overrides[get_archive_dashboard_membership_usecase] = lambda: overrides.get("archive_membership", FakeArchiveMembership())
-    app.dependency_overrides[get_transfer_store_owner_usecase] = lambda: overrides.get("transfer_owner", FakeTransferOwner())
+    app.dependency_overrides[get_create_dashboard_user_usecase] = lambda: overrides.get(
+        "create_user", FakeCreateUser()
+    )
+    app.dependency_overrides[get_update_dashboard_user_usecase] = lambda: overrides.get(
+        "update_user", FakeUpdateUser()
+    )
+    app.dependency_overrides[get_suspend_dashboard_user_usecase] = lambda: overrides.get(
+        "suspend_user", FakeSuspendUser()
+    )
+    app.dependency_overrides[get_list_dashboard_memberships_usecase] = lambda: overrides.get(
+        "list_memberships", FakeListMemberships()
+    )
+    app.dependency_overrides[get_create_dashboard_membership_usecase] = lambda: overrides.get(
+        "create_membership", FakeCreateMembership()
+    )
+    app.dependency_overrides[get_update_dashboard_membership_usecase] = lambda: overrides.get(
+        "update_membership", FakeUpdateMembership()
+    )
+    app.dependency_overrides[get_archive_dashboard_membership_usecase] = lambda: overrides.get(
+        "archive_membership", FakeArchiveMembership()
+    )
+    app.dependency_overrides[get_transfer_store_owner_usecase] = lambda: overrides.get(
+        "transfer_owner", FakeTransferOwner()
+    )
     return TestClient(app)
 
 
@@ -176,9 +194,7 @@ def test_list_users_returns_success_envelope_and_passes_filters():
     assert body["data"]["total"] == 1
     assert body["data"]["items"][0]["oauth_provider"] == "kakao"
     assert body["data"]["items"][0]["memberships"][0]["store_id"] == str(STORE_ID)
-    assert lister.calls == [
-        {"query": "owner", "status": "active", "store_id": STORE_ID, "limit": 25}
-    ]
+    assert lister.calls == [{"query": "owner", "status": "active", "store_id": STORE_ID, "limit": 25}]
 
 
 def test_create_user_returns_201_and_pending_membership_payload():

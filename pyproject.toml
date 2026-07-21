@@ -28,3 +28,12 @@ dev = [
 
 [tool.uv]
 package = false
+
+[tool.ruff]
+# 한국어 주석·설명이 많은 코드베이스 — 88자는 빡빡, 120자는 헐렁해서 110으로.
+line-length = 110
+
+[tool.ruff.format]
+# 마지막 인자 뒤 콤마(magic trailing comma)를 남기면 길이와 무관하게 인자를 한 줄씩 편다.
+# 긴 다인자 호출을 개별적으로 강제 전개하는 수동 제어 수단.
+skip-magic-trailing-comma = false

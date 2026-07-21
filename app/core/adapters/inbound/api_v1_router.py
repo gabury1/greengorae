@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Adapters · Inbound(driving)   [폴더: adapters/inbound]
 # 왜 이 레이어인가: HTTP 입력을 받는 하위 라우터(auth/mobile/dashboard/device)를
 #   "/api/v1" 프리픽스 아래로 묶어 하나의 진입점으로 조립하는 배선 파일이다.
@@ -9,7 +9,7 @@
 # 경계 점검: ✅ import는 fastapi(프레임워크)와 형제 inbound 라우터뿐 —
 #   application/domain을 직접 건드리지 않고, domain/ports가 이 파일을 참조하지도 않는다.
 #   inbound 어댑터가 프레임워크(fastapi)에 의존하는 것은 이 레이어의 정상 형태다.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """API v1 라우터 집합기(aggregator).
 
 목적: 각 도메인별 inbound HTTP 라우터를 "/api/v1" 하나의 버전 프리픽스 아래로
@@ -18,6 +18,7 @@
 주요 협력자: auth_router / mobile_router / dashboard_router / device_router
 (모두 같은 inbound 어댑터), fastapi.APIRouter.
 """
+
 from fastapi import APIRouter
 
 from app.core.adapters.inbound.auth_router import auth_router

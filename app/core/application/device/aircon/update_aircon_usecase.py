@@ -1,7 +1,9 @@
 """에어컨 필드 수정 유스케이스."""
+
 from uuid import UUID
 from app.core.domain.services.aircon_service import AirconService
 from app.core.domain.models.device import Aircon
+
 
 class UpdateAirconUsecase:
     """에어컨 필드 수정 유즈케이스.

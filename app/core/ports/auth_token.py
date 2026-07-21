@@ -1,4 +1,5 @@
 """토큰 발급기(TokenIssuer)·검증기(TokenVerifier)의 도메인측 계약 포트."""
+
 from typing import Protocol, runtime_checkable
 
 # 토큰 클레임 값객체는 domain/models/token.py 로 승격됨 — 포트엔 발급/검증 Protocol 만 남기고

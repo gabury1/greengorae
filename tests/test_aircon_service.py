@@ -9,7 +9,6 @@ from tests.conftest import make_aircon, make_hub, make_node
 
 
 class TestAirconServiceCreate:
-
     def test_create_aircon_success(self, aircon_service, fake_repo):
         """매장이 존재하면 에어컨이 정상 생성되어야 한다."""
         store_id = uuid4()
@@ -34,7 +33,6 @@ class TestAirconServiceCreate:
 
 
 class TestAirconServiceDelete:
-
     def test_delete_aircon_success(self, aircon_service, fake_repo):
         """존재하는 에어컨 삭제 시 repo에서 제거되어야 한다."""
         store_id = uuid4()
@@ -57,7 +55,6 @@ class TestAirconServiceDelete:
 
 
 class TestAirconServiceGetDetail:
-
     def test_get_detail_with_nodes(self, aircon_service, fake_repo):
         """에어컨 + 센서/IR 노드가 있을 때 AirconWithNodes로 반환."""
         store_id = uuid4()
@@ -67,7 +64,9 @@ class TestAirconServiceGetDetail:
         aircon = make_aircon(store_id)
         fake_repo.aircons[aircon.id] = aircon
 
-        sensor_node = make_node(hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01")
+        sensor_node = make_node(
+            hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01"
+        )
         ir_node = make_node(hub.id, aircon_id=aircon.id, node_type="IR_NODE", mac_address="11:22:33:44:55:02")
         fake_repo.nodes[sensor_node.id] = sensor_node
         fake_repo.nodes[ir_node.id] = ir_node
@@ -92,7 +91,6 @@ class TestAirconServiceGetDetail:
 
 
 class TestAirconServiceUpdate:
-
     def test_update_name_only_preserves_rest(self, aircon_service, fake_repo):
         """name만 바꾸면 나머지 필드는 그대로 보존."""
         store_id = uuid4()

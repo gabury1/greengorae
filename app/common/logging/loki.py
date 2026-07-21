@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Common · 크로스커팅 (로깅 인프라)   [폴더: logging]
 # 왜 이 레이어인가: 이 파일은 사업 규칙이나 유스케이스를 하나도 담지 않는다.
 #   앱 어디서나 발생하는 로그 레코드를 큐에 실어 백그라운드 스레드에서 Loki(외부 관측 인프라)로
@@ -9,7 +9,7 @@
 # 경계 점검: ✅ import는 stdlib(logging/queue/time/sys) + 외부 인프라(requests, logging_loki) +
 #   같은 common 모듈(app.common.logging.context/formatter)뿐. domain·application·adapters·fastapi를
 #   전혀 참조하지 않는다. 로깅 인프라가 사업 코드를 모르는 올바른 방향이라 위반 없음.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """Loki 로그 전송 파이프라인 조립 모듈.
 
 목적: 앱 로그를 논블로킹 큐에 담아 백그라운드 스레드에서 Grafana Loki로 push한다.
@@ -94,9 +94,7 @@ class _TempioLokiEmitter(LokiEmitterV1):
             "level": record.levelname,  # severity 아님
             "logger": record.name,
             # record에 log_group이 없어도 정규화가 system을 채운다 → 항상 발행.
-            _LABEL_LOG_GROUP: normalize_log_group(
-                getattr(record, _LABEL_LOG_GROUP, None)
-            ),
+            _LABEL_LOG_GROUP: normalize_log_group(getattr(record, _LABEL_LOG_GROUP, None)),
         }
         # 라벨은 정확히 5종만. base에 섞였을 수 있는 잉여 키를 방어적으로 배제.
         return {k: tags[k] for k in _STREAM_LABELS}

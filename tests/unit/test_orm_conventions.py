@@ -24,8 +24,8 @@ def test_no_legacy_session_query_api() -> None:
         for lineno, line in enumerate(path.read_text().splitlines(), start=1)
         if ".query(" in line
     ]
-    assert offenders == [], (
-        "legacy session.query() 사용 금지(select()-only 규약, §4-1):\n" + "\n".join(offenders)
+    assert offenders == [], "legacy session.query() 사용 금지(select()-only 규약, §4-1):\n" + "\n".join(
+        offenders
     )
 
 

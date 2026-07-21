@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Application · Use Case   [폴더: application/member]
 # 왜 이 레이어인가: 대시보드 관리자 인증이라는 하나의 유스케이스를 조율한다. 토큰 검증(DashboardTokenVerifier)과
 #   관리자 조회/바인딩(DashboardAdminRepository) 포트를 순서대로 엮어 "이 요청자가 유효한 admin인가"를 판정하되,
@@ -8,7 +8,7 @@
 # 경계 점검: ✅ import는 app.common.error(크로스커팅)와 app.core.ports.dashboard_auth(순수 계약)뿐 —
 #   구체 어댑터·인프라 참조 없음. token_verifier/admin_repository 모두 Protocol/ABC 타입으로만 다뤄
 #   의존성 역전이 유지된다(구현체는 바깥에서 주입).
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """대시보드 관리자 인증 유스케이스.
 
 목적: 들어온 Authorization 헤더를 받아 유효한 platform admin 세션(DashboardAdminSession)으로 환원한다.
@@ -21,6 +21,7 @@
   - DashboardAdminRepository(포트): admin 조회/바인딩.
   - AppException/DashboardErrorCode(공통): 401/403 신호 전달.
 """
+
 from app.common.error import AppException, DashboardErrorCode
 from app.core.ports.dashboard_auth import (
     DashboardAdminRepository,
@@ -44,9 +45,7 @@ class VerifyDashboardAdminUsecase:
         # WHY 이중 플래그: dev_mode(요청)만으론 부족하고 allow_dev_mode(환경이 local/dev/test라는 증거)가
         # 함께여야 한다. 운영 환경에서 실수로 인증 우회가 켜지는 걸 생성 시점에 fail-fast로 차단.
         if dev_mode and not allow_dev_mode:
-            raise RuntimeError(
-                "TEMPIO_ENABLE_DEV_DASHBOARD_AUTH requires TEMPIO_ENVIRONMENT=local/dev/test."
-            )
+            raise RuntimeError("TEMPIO_ENABLE_DEV_DASHBOARD_AUTH requires TEMPIO_ENVIRONMENT=local/dev/test.")
         self.dev_mode = dev_mode
 
     def execute(self, authorization: str | None) -> DashboardAdminSession:

@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Application · Use Case   [폴더: domain/services]
 # 왜 이 레이어인가: 이름·폴더는 "domain service"지만 실제 역할은 유스케이스 조정자다.
 #   생성자로 DeviceRepository '포트'를 주입받아, 노드 페어링/해제/조회라는 유스케이스를
@@ -11,7 +11,7 @@
 #   직접 참조하지 않는다 → 의존 방향(바깥→안, 포트 경유) 준수.
 #   ※ 순수성 관점 참고: 이 파일은 도메인 폴더에 있으나 I/O 조정을 하므로 개념상 application이며,
 #     엄밀히는 app/core/application 아래로 옮기는 게 레이어-폴더 일치 측면에서 더 정확하다.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """노드 페어링 유스케이스 조정자.
 
 목적: 센서/제어 노드를 에어컨 슬롯에 붙이고(pair) 떼는(unpair) 유스케이스를 담당.
@@ -24,6 +24,7 @@
   - 도메인: Node 모델.
   - 크로스커팅: AppException/DashboardErrorCode(에러 규약), 감사 로깅(_obs audit).
 """
+
 import logging
 from uuid import UUID
 
@@ -59,14 +60,16 @@ class NodeService:
         # 페어링은 되돌리기 어려운 매핑 변경이라 audit 로그그룹에 남긴다(누가 언제 어떤 매핑을 걸었나 추적용).
         logger.info(
             "노드 페어링",
-            extra={"_obs": {
-                "event": "node_paired",
-                "log_group": "audit",
-                "payload": {
-                    "node_id": str(node_id),
-                    "aircon_id": str(aircon_id),
-                },
-            }},
+            extra={
+                "_obs": {
+                    "event": "node_paired",
+                    "log_group": "audit",
+                    "payload": {
+                        "node_id": str(node_id),
+                        "aircon_id": str(aircon_id),
+                    },
+                }
+            },
         )
 
     def unpair(self, node_id: UUID, aircon_id: UUID) -> None:

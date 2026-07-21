@@ -77,9 +77,7 @@ def test_business_hours_request_uses_independent_override_lists():
     first = BusinessHoursRequest(weekly=weekly)
     second = BusinessHoursRequest(weekly=weekly)
 
-    first.overrides.append(
-        BusinessHoursOverrideRequest(date="2026-09-24", closed=True)
-    )
+    first.overrides.append(BusinessHoursOverrideRequest(date="2026-09-24", closed=True))
 
     assert len(first.overrides) == 1
     assert second.overrides == []

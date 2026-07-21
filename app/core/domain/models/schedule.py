@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Domain · Model   [폴더: domain/models]
 # 왜 이 레이어인가: 매장 영업/온도 스케줄과 제어 오버라이드를 표현하는 순수
 #   값객체·엔티티 묶음이다. DB·MQTT·HTTP 같은 I/O를 전혀 하지 않고, 각 모델의
@@ -10,7 +10,7 @@
 #   포트/어댑터/애플리케이션 참조 0, I/O 코드 0. (⚠ 경미한 유의: pydantic은
 #   엄밀히는 외부 프레임워크라 "프레임워크 의존 0" 원칙엔 살짝 걸치지만, 순수
 #   검증/직렬화 용도이며 인프라가 아니라 의존 방향은 위배하지 않음.)
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """매장 스케줄·온도·제어 오버라이드 도메인 모델.
 
 목적: 그린고래 매장 에어컨 제어가 참조하는 "언제·몇 도로 운영하나"를 표현하는
@@ -59,16 +59,12 @@ class OperatingHourGroup(BaseModel):
         for d in self.days:
             # ISO isoweekday 규약(1~7) 밖 요일은 스케줄 매칭을 조용히 깨뜨리므로 거부.
             if not (1 <= d <= 7):
-                raise ValueError(
-                    f"days 원소는 1~7(ISO isoweekday) 범위여야 합니다: {d}"
-                )
+                raise ValueError(f"days 원소는 1~7(ISO isoweekday) 범위여야 합니다: {d}")
         open_minutes = _parse_hhmm_minutes(self.open)
         close_minutes = _parse_hhmm_minutes(self.close)
         # 동일(>=)도 금지: 길이 0 구간은 영업시간으로 의미 없음 + 겹침 판정을 오염.
         if open_minutes >= close_minutes:
-            raise ValueError(
-                f"open({self.open}) >= close({self.close}): 역전·동일 금지"
-            )
+            raise ValueError(f"open({self.open}) >= close({self.close}): 역전·동일 금지")
         return self
 
 
@@ -98,9 +94,7 @@ class PeakPeriod(BaseModel):
         start_minutes = _parse_hhmm_minutes(self.start)
         end_minutes = _parse_hhmm_minutes(self.end)
         if start_minutes >= end_minutes:
-            raise ValueError(
-                f"start({self.start}) >= end({self.end}): 역전·동일 금지"
-            )
+            raise ValueError(f"start({self.start}) >= end({self.end}): 역전·동일 금지")
         return self
 
 
@@ -112,29 +106,20 @@ class TemperatureSchedule(BaseModel):
     def validate_temperature_range(self) -> "TemperatureSchedule":
         # 10~40℃: 물리적으로 말이 되는 setpoint 안전 범위. 밖이면 오타/버그로 간주해 차단.
         if not (10.0 <= self.default_c <= 40.0):
-            raise ValueError(
-                f"default_c 범위 오류: {self.default_c} (허용: 10~40℃)"
-            )
+            raise ValueError(f"default_c 범위 오류: {self.default_c} (허용: 10~40℃)")
         for peak in self.peaks:
             if not (10.0 <= peak.target_c <= 40.0):
-                raise ValueError(
-                    f"peak.target_c 범위 오류: {peak.target_c} (허용: 10~40℃)"
-                )
+                raise ValueError(f"peak.target_c 범위 오류: {peak.target_c} (허용: 10~40℃)")
         return self
 
     @model_validator(mode="after")
     def validate_no_peak_overlap(self) -> "TemperatureSchedule":
         # 시작분 기준 정렬 후 인접 구간만 비교하면 O(n log n)으로 겹침 전수 검출 가능.
         # 겹치는 피크가 있으면 "지금 어느 target_c냐"가 모호해지므로 원천 차단.
-        intervals = sorted(
-            (_parse_hhmm_minutes(p.start), _parse_hhmm_minutes(p.end))
-            for p in self.peaks
-        )
+        intervals = sorted((_parse_hhmm_minutes(p.start), _parse_hhmm_minutes(p.end)) for p in self.peaks)
         for i in range(len(intervals) - 1):
             if intervals[i][1] > intervals[i + 1][0]:
-                raise ValueError(
-                    f"피크 구간 겹침: {intervals[i]} vs {intervals[i + 1]}"
-                )
+                raise ValueError(f"피크 구간 겹침: {intervals[i]} vs {intervals[i + 1]}")
         return self
 
 
@@ -149,9 +134,7 @@ class OperatingSchedule(BaseModel):
         dates = [sd.date for sd in self.special_days]
         dupes = [d for d, cnt in Counter(dates).items() if cnt > 1]
         if dupes:
-            raise ValueError(
-                f"special_days에 중복된 날짜가 있습니다: {sorted(dupes)}"
-            )
+            raise ValueError(f"special_days에 중복된 날짜가 있습니다: {sorted(dupes)}")
         return self
 
     @model_validator(mode="after")
@@ -170,10 +153,7 @@ class OperatingSchedule(BaseModel):
             intervals.sort()
             for i in range(len(intervals) - 1):
                 if intervals[i][1] > intervals[i + 1][0]:
-                    raise ValueError(
-                        f"요일 {day}의 영업시간 구간 겹침: "
-                        f"{intervals[i]} vs {intervals[i + 1]}"
-                    )
+                    raise ValueError(f"요일 {day}의 영업시간 구간 겹침: {intervals[i]} vs {intervals[i + 1]}")
         return self
 
 
@@ -203,9 +183,7 @@ class ControlOverride(BaseModel):
         # off/on은 목표온도가 필요 없으므로 이 조건에서 제외.
         if self.kind == "setpoint":
             if self.payload is None or self.payload.get("target_temp_c") is None:
-                raise ValueError(
-                    "setpoint override는 payload.target_temp_c가 필수입니다"
-                )
+                raise ValueError("setpoint override는 payload.target_temp_c가 필수입니다")
         return self
 
 

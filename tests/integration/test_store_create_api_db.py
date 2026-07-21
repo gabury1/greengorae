@@ -7,6 +7,7 @@
   C2  POST /dashboard/stores — name 누락 → 422
   C3  POST then GET /dashboard/stores — 생성 후 목록에 포함 확인
 """
+
 from __future__ import annotations
 
 import pytest
@@ -59,10 +60,7 @@ def _make_engine():
                 )
             ).scalar()
             if not exists:
-                pytest.skip(
-                    "control_overrides table not found "
-                    "— migration 20260703_0001 not applied yet"
-                )
+                pytest.skip("control_overrides table not found — migration 20260703_0001 not applied yet")
     except Exception:
         pytest.skip("local postgres unavailable")
     return engine
@@ -133,6 +131,7 @@ def client():
 # C1: 정상 생성 → 201
 # ────────────────────────────────────────────────────────────────────────────
 
+
 def test_c1_create_store_returns_201(client: TestClient):
     res = client.post(
         "/api/v1/dashboard/stores",
@@ -148,18 +147,22 @@ def test_c1_create_store_returns_201(client: TestClient):
     engine = _make_engine()
     try:
         with engine.connect() as conn:
-            row = conn.execute(
-                text(
-                    """
+            row = (
+                conn.execute(
+                    text(
+                        """
                     select min_target_temp, max_target_temp, default_target_temp
                     from control_policies
                     where store_id = :store_id
                       and aircon_id is null
                       and status = 'ACTIVE'
                     """
-                ),
-                {"store_id": data["id"]},
-            ).mappings().first()
+                    ),
+                    {"store_id": data["id"]},
+                )
+                .mappings()
+                .first()
+            )
     finally:
         engine.dispose()
 
@@ -173,6 +176,7 @@ def test_c1_create_store_returns_201(client: TestClient):
 # C2: name 누락 → 422
 # ────────────────────────────────────────────────────────────────────────────
 
+
 def test_c2_missing_name_returns_422(client: TestClient):
     res = client.post(
         "/api/v1/dashboard/stores",
@@ -184,6 +188,7 @@ def test_c2_missing_name_returns_422(client: TestClient):
 # ────────────────────────────────────────────────────────────────────────────
 # C3: 생성 후 GET /stores 목록에 포함
 # ────────────────────────────────────────────────────────────────────────────
+
 
 def test_c3_created_store_appears_in_list(client: TestClient):
     create_res = client.post(
@@ -219,17 +224,21 @@ def test_c4_create_store_can_issue_owner_invitation(client: TestClient):
     engine = _make_engine()
     try:
         with engine.connect() as conn:
-            row = conn.execute(
-                text(
-                    """
+            row = (
+                conn.execute(
+                    text(
+                        """
                     select si.code_hash, si.revoked_at, si.used_at
                     from store_invitations si
                     join stores s on s.id = si.store_id
                     where s.name = :name
                     """
-                ),
-                {"name": _TEST_STORE_NAME},
-            ).mappings().first()
+                    ),
+                    {"name": _TEST_STORE_NAME},
+                )
+                .mappings()
+                .first()
+            )
     finally:
         engine.dispose()
     assert row is not None

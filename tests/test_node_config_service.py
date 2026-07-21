@@ -5,7 +5,6 @@ from app.core.domain.services.node_config_service import NodeConfigService
 
 
 class TestNodeConfigService:
-
     def test_build_set_protocol_success(self, node_config_service: NodeConfigService):
         """지원되는 프로토콜로 SET_PROTOCOL 명령을 빌드하면 Command가 반환된다."""
         result = node_config_service.build_set_protocol("AA:BB:CC:DD:EE:01", "TCL112AC")

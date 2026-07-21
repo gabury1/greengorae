@@ -10,6 +10,7 @@
 - 세션: CurrentSession (store_id·member_id 획득)
 - 공통: AppException / MobileErrorCode (도메인/모바일 오류 코드로 실패 표현)
 """
+
 import logging
 import re
 from datetime import date
@@ -46,14 +47,16 @@ class UpdateStoreBusinessHoursUsecase:
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND)
         logger.info(
             "모바일 영업시간 변경",
-            extra={"_obs": {
-                "event": "mobile_business_hours_updated",
-                "log_group": "audit",
-                "payload": {
-                    "member_id": str(session.member_id),
-                    "store_id": str(session.store_id),
-                },
-            }},
+            extra={
+                "_obs": {
+                    "event": "mobile_business_hours_updated",
+                    "log_group": "audit",
+                    "payload": {
+                        "member_id": str(session.member_id),
+                        "store_id": str(session.store_id),
+                    },
+                }
+            },
         )
         return updated_business_hours
 
@@ -63,10 +66,7 @@ class UpdateStoreBusinessHoursUsecase:
         if set(weekly_data.keys()) != set(WEEKDAYS):
             self._raise_invalid()
 
-        return {
-            day: self._normalize_day(weekly_data[day])
-            for day in WEEKDAYS
-        }
+        return {day: self._normalize_day(weekly_data[day]) for day in WEEKDAYS}
 
     def _normalize_overrides(self, overrides: list[Any]) -> list[dict]:
         normalized = []

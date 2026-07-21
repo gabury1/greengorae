@@ -11,6 +11,7 @@ Alembic head까지 마이그레이션이 적용되어 있어야 한다.
   ⑤ 정책 없는 store -> temperature_range None + business_hours (P2 폴백)
   ⑥ 정책 없는 store update -> None
 """
+
 from __future__ import annotations
 
 import pytest
@@ -94,13 +95,17 @@ def _seed_policy(conn, store_id: str, min_c: float, max_c: float, default_c: flo
 
 def _stored_default(engine, store_id: str) -> float:
     with engine.connect() as conn:
-        row = conn.execute(
-            text(
-                "select default_target_temp from control_policies "
-                "where store_id = :sid and aircon_id is null and status = 'ACTIVE'"
-            ),
-            {"sid": store_id},
-        ).mappings().first()
+        row = (
+            conn.execute(
+                text(
+                    "select default_target_temp from control_policies "
+                    "where store_id = :sid and aircon_id is null and status = 'ACTIVE'"
+                ),
+                {"sid": store_id},
+            )
+            .mappings()
+            .first()
+        )
     return float(row["default_target_temp"])
 
 

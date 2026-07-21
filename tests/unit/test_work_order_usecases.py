@@ -1,4 +1,5 @@
 """TG-192 work order usecase 단위 테스트 — fake port로 DB 없이 검증."""
+
 from datetime import date, datetime, timezone
 from uuid import uuid4
 
@@ -23,16 +24,24 @@ _NOW = datetime(2026, 7, 6, tzinfo=timezone.utc)
 
 def _hub(hub_id, store_id):
     return Hub(
-        id=hub_id, store_id=store_id, name="hub", mac_address="AA:BB:CC:DD:EE:01",
-        created_at=_NOW, updated_at=_NOW,
+        id=hub_id,
+        store_id=store_id,
+        name="hub",
+        mac_address="AA:BB:CC:DD:EE:01",
+        created_at=_NOW,
+        updated_at=_NOW,
     )
 
 
 def _node(node_id, hub_id):
     return Node(
-        id=node_id, hub_id=hub_id, mac_address="AA:BB:CC:DD:EE:02",
-        node_type="SENSOR_NODE", firmware_version="1.0.0",
-        created_at=_NOW, updated_at=_NOW,
+        id=node_id,
+        hub_id=hub_id,
+        mac_address="AA:BB:CC:DD:EE:02",
+        node_type="SENSOR_NODE",
+        firmware_version="1.0.0",
+        created_at=_NOW,
+        updated_at=_NOW,
     )
 
 
@@ -62,21 +71,32 @@ class FakeWorkOrderRepo:
         self.created = []
         self.close_result = WorkOrderCloseResult(outcome="NOT_FOUND")
 
-    def create_work_order(self, store_id, installer_name, installer_phone,
-                          scheduled_date, note, hub_ids, node_ids):
+    def create_work_order(
+        self, store_id, installer_name, installer_phone, scheduled_date, note, hub_ids, node_ids
+    ):
         self.created.append((store_id, installer_name, hub_ids, node_ids))
         return WorkOrderDetail(
-            id=uuid4(), store_id=store_id, installer_name=installer_name,
-            installer_phone=installer_phone, scheduled_date=scheduled_date,
-            note=note, store_name="매장",
+            id=uuid4(),
+            store_id=store_id,
+            installer_name=installer_name,
+            installer_phone=installer_phone,
+            scheduled_date=scheduled_date,
+            note=note,
+            store_name="매장",
         )
 
     def list_work_orders(self, status=None, store_id=None, limit=50):
         self.list_args = (status, store_id, limit)
-        return [WorkOrderSummary(
-            id=uuid4(), store_id=STORE_ID, installer_name="기사",
-            scheduled_date=date(2026, 7, 10), store_name="매장", device_count=2,
-        )]
+        return [
+            WorkOrderSummary(
+                id=uuid4(),
+                store_id=STORE_ID,
+                installer_name="기사",
+                scheduled_date=date(2026, 7, 10),
+                store_name="매장",
+                device_count=2,
+            )
+        ]
 
     def get_work_order_detail(self, work_order_id):
         return None
@@ -90,10 +110,16 @@ class FakeWorkOrderRepo:
 
 def _create(repo=None, **overrides):
     from app.core.application.ops.create_work_order_usecase import CreateWorkOrderUsecase
+
     usecase = CreateWorkOrderUsecase(repo or FakeWorkOrderRepo(), FakeDeviceRepo())
     kwargs = dict(
-        store_id=STORE_ID, installer_name="김기사", installer_phone=None,
-        scheduled_date=date(2026, 7, 10), note=None, hub_ids=[HUB_ID], node_ids=[NODE_ID],
+        store_id=STORE_ID,
+        installer_name="김기사",
+        installer_phone=None,
+        scheduled_date=date(2026, 7, 10),
+        note=None,
+        hub_ids=[HUB_ID],
+        node_ids=[NODE_ID],
     )
     kwargs.update(overrides)
     return usecase.execute(**kwargs)
@@ -158,6 +184,7 @@ def test_create_work_order_duplicate_device_ids_deduped():
 
 def test_list_work_orders_passes_filters():
     from app.core.application.ops.list_work_orders_usecase import ListWorkOrdersUsecase
+
     repo = FakeWorkOrderRepo()
     result = ListWorkOrdersUsecase(repo).execute(status="SCHEDULED", store_id=STORE_ID, limit=10)
     assert result[0].device_count == 2
@@ -166,6 +193,7 @@ def test_list_work_orders_passes_filters():
 
 def test_get_work_order_detail_not_found_raises_404():
     from app.core.application.ops.get_work_order_detail_usecase import GetWorkOrderDetailUsecase
+
     with pytest.raises(AppException) as exc:
         GetWorkOrderDetailUsecase(FakeWorkOrderRepo()).execute(uuid4())
     assert exc.value.error_code.name == "WORK_ORDER_NOT_FOUND"
@@ -178,17 +206,24 @@ def _ok_result(status="COMPLETED"):
     return WorkOrderCloseResult(
         outcome="OK",
         work_order=WorkOrderDetail(
-            id=uuid4(), store_id=STORE_ID, installer_name="김기사",
-            scheduled_date=date(2026, 7, 10), status=status, store_name="매장",
+            id=uuid4(),
+            store_id=STORE_ID,
+            installer_name="김기사",
+            scheduled_date=date(2026, 7, 10),
+            status=status,
+            store_name="매장",
         ),
         store_status="ACTIVE" if status == "COMPLETED" else None,
     )
 
 
-@pytest.mark.parametrize("usecase_module,usecase_name", [
-    ("complete_work_order_usecase", "CompleteWorkOrderUsecase"),
-    ("cancel_work_order_usecase", "CancelWorkOrderUsecase"),
-])
+@pytest.mark.parametrize(
+    "usecase_module,usecase_name",
+    [
+        ("complete_work_order_usecase", "CompleteWorkOrderUsecase"),
+        ("cancel_work_order_usecase", "CancelWorkOrderUsecase"),
+    ],
+)
 def test_close_usecase_ok_returns_result(usecase_module, usecase_name):
     mod = __import__(f"app.core.application.ops.{usecase_module}", fromlist=[usecase_name])
     repo = FakeWorkOrderRepo()
@@ -197,10 +232,13 @@ def test_close_usecase_ok_returns_result(usecase_module, usecase_name):
     assert result.outcome == "OK"
 
 
-@pytest.mark.parametrize("usecase_module,usecase_name", [
-    ("complete_work_order_usecase", "CompleteWorkOrderUsecase"),
-    ("cancel_work_order_usecase", "CancelWorkOrderUsecase"),
-])
+@pytest.mark.parametrize(
+    "usecase_module,usecase_name",
+    [
+        ("complete_work_order_usecase", "CompleteWorkOrderUsecase"),
+        ("cancel_work_order_usecase", "CancelWorkOrderUsecase"),
+    ],
+)
 def test_close_usecase_not_found_raises_404(usecase_module, usecase_name):
     mod = __import__(f"app.core.application.ops.{usecase_module}", fromlist=[usecase_name])
     repo = FakeWorkOrderRepo()
@@ -210,10 +248,13 @@ def test_close_usecase_not_found_raises_404(usecase_module, usecase_name):
     assert exc.value.error_code.name == "WORK_ORDER_NOT_FOUND"
 
 
-@pytest.mark.parametrize("usecase_module,usecase_name", [
-    ("complete_work_order_usecase", "CompleteWorkOrderUsecase"),
-    ("cancel_work_order_usecase", "CancelWorkOrderUsecase"),
-])
+@pytest.mark.parametrize(
+    "usecase_module,usecase_name",
+    [
+        ("complete_work_order_usecase", "CompleteWorkOrderUsecase"),
+        ("cancel_work_order_usecase", "CancelWorkOrderUsecase"),
+    ],
+)
 def test_close_usecase_already_closed_raises_409(usecase_module, usecase_name):
     mod = __import__(f"app.core.application.ops.{usecase_module}", fromlist=[usecase_name])
     repo = FakeWorkOrderRepo()

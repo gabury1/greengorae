@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Common · 크로스커팅 (에러 카탈로그)   [폴더: error/errorcode]
 # 왜 이 레이어인가: 인증/인가 도메인의 실패 상황을 (HTTP status, 사용자 메시지)
 #   쌍의 열거형으로 '정의'만 하는 에러 코드 사전이다. 비즈니스 판정도, 조율도,
@@ -9,7 +9,7 @@
 # 경계 점검: ✅ import는 표준 http.HTTPStatus와 형제 common 모듈
 #   (app.common.error.error_code.BaseErrorCode)뿐 — adapters/ports/domain/
 #   application을 전혀 참조하지 않아, 누구나 안전하게 끌어다 쓰는 잎(leaf) 모듈.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """인증/인가(auth) 실패 상황을 표준화한 에러 코드 카탈로그.
 
 핵심 책임:
@@ -23,6 +23,7 @@
 - http.HTTPStatus: 응답 상태코드 상수 출처.
 - 인바운드 어댑터의 예외 핸들러가 이 코드를 HTTP 에러 응답으로 번역해 소비.
 """
+
 from http import HTTPStatus
 
 from app.common.error.error_code import BaseErrorCode

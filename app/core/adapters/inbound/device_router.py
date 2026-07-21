@@ -1,4 +1,5 @@
 """디바이스(허브/노드) 제어 HTTP 인바운드 어댑터."""
+
 from fastapi import APIRouter, Depends
 
 from app.common.dependencies import (
@@ -15,7 +16,12 @@ from app.common.dependencies import (
 from app.common.response import success
 from app.core.adapters.inbound.dto.device_request import SetIntervalRequest, SetProtocolRequest
 from app.core.application import HubStatusUsecase, TestUsecase
-from app.core.application.device import ResetHubUsecase, ResetNodeUsecase, SetIntervalUsecase, SetProtocolUsecase
+from app.core.application.device import (
+    ResetHubUsecase,
+    ResetNodeUsecase,
+    SetIntervalUsecase,
+    SetProtocolUsecase,
+)
 from app.core.domain.services import CommandService, ReportService
 
 device_router = APIRouter(prefix="/devices", tags=["devices"])
@@ -68,20 +74,36 @@ async def send_test(
     return success({"cmd_id": cmd.cmd_id, "target": target, "led": led})
 
 
-@device_router.post("/hubs/{hub_id}/nodes/{mac_address}/set-protocol", dependencies=[Depends(get_api_key_verifier)])
-async def set_protocol(hub_id: str, mac_address: str, req: SetProtocolRequest, usecase: SetProtocolUsecase = Depends(get_set_protocol_usecase)):
+@device_router.post(
+    "/hubs/{hub_id}/nodes/{mac_address}/set-protocol", dependencies=[Depends(get_api_key_verifier)]
+)
+async def set_protocol(
+    hub_id: str,
+    mac_address: str,
+    req: SetProtocolRequest,
+    usecase: SetProtocolUsecase = Depends(get_set_protocol_usecase),
+):
     result = await usecase.execute(hub_id, mac_address, req.protocol)
     return success(result)
 
 
-@device_router.post("/hubs/{hub_id}/nodes/{mac_address}/set-interval", dependencies=[Depends(get_api_key_verifier)])
-async def set_interval(hub_id: str, mac_address: str, req: SetIntervalRequest, usecase: SetIntervalUsecase = Depends(get_set_interval_usecase)):
+@device_router.post(
+    "/hubs/{hub_id}/nodes/{mac_address}/set-interval", dependencies=[Depends(get_api_key_verifier)]
+)
+async def set_interval(
+    hub_id: str,
+    mac_address: str,
+    req: SetIntervalRequest,
+    usecase: SetIntervalUsecase = Depends(get_set_interval_usecase),
+):
     result = await usecase.execute(hub_id, mac_address, req.interval_sec)
     return success(result)
 
 
 @device_router.post("/hubs/{hub_id}/nodes/{mac_address}/reset", dependencies=[Depends(get_api_key_verifier)])
-async def reset_node(hub_id: str, mac_address: str, usecase: ResetNodeUsecase = Depends(get_reset_node_usecase)):
+async def reset_node(
+    hub_id: str, mac_address: str, usecase: ResetNodeUsecase = Depends(get_reset_node_usecase)
+):
     result = await usecase.execute(hub_id, mac_address)
     return success(result)
 

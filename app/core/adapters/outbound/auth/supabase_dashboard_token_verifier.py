@@ -43,9 +43,7 @@ class SupabaseDashboardTokenVerifier(DashboardTokenVerifier):
         email = str(user.get("email") or claims.get("email") or "").strip().lower()
         # 이메일 인증 여부: user쪽 확인 타임스탬프 또는 클레임 플래그 중 하나라도 참이면 인증됨.
         email_verified = bool(
-            user.get("email_confirmed_at")
-            or user.get("confirmed_at")
-            or claims.get("email_verified") is True
+            user.get("email_confirmed_at") or user.get("confirmed_at") or claims.get("email_verified") is True
         )
         # 신원 3요소가 모두 갖춰져야 통과 — 하나라도 빠지면 인가 거부(403).
         if not subject or not email or not email_verified:
@@ -73,10 +71,7 @@ class SupabaseDashboardTokenVerifier(DashboardTokenVerifier):
 
         issuer = str(claims.get("iss") or "")
         # 발급자 기대값: 명시 설정이 있으면 그걸, 없으면 project_url에서 규약대로 유도.
-        expected_issuer = (
-            self.settings.supabase_jwt_issuer.strip()
-            or f"{project_url}/auth/v1"
-        )
+        expected_issuer = self.settings.supabase_jwt_issuer.strip() or f"{project_url}/auth/v1"
         if issuer != expected_issuer:
             raise AppException(DashboardErrorCode.DASHBOARD_UNAUTHORIZED)
 

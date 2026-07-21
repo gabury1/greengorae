@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Application · Use Case   [폴더: domain/services]
 # 왜 이 레이어인가: 자기만의 순수 비즈니스 규칙을 판정하는 게 아니라, 명령 전송이라는
 #   하나의 유스케이스를 "cmd_id 채번 → CommandLog DB 저장(포트) → MQTT 발행(포트)"
@@ -11,7 +11,7 @@
 #   인프라 클래스를 직접 참조하지 않는다. 다만 폴더 위치(domain/services)는 실제 역할(유스케이스)과
 #   어긋난 배치 스멜: 순수 규칙이 없고 포트를 조율하므로 core/application으로 옮기는 게 맞다.
 #   (의존 화살표 위반은 아님 — 배치만 부정확)
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """디바이스 명령 전송 유스케이스.
 
 핵심 책임:
@@ -24,6 +24,7 @@
 - CommandPublisher(포트): CommandEnvelope를 MQTT로 발행.
 - Command·CommandEnvelope·CommandLog(domain.models): 주고받는 데이터 형태.
 """
+
 import asyncio
 import json
 import logging
@@ -60,10 +61,16 @@ class CommandService:
                     self._cmd_id_counter = int(self.repo.get_max_cmd_id() or 0)
                 except Exception:
                     # seed 실패해도 0 폴백으로 서비스 지속 — 최악의 경우만 pending 충돌 가능.
-                    logger.error("cmd_id seed 실패 — 0으로 폴백", extra={"_obs": {
-                        "event": "cmd_id_seed_failed", "log_group": "system",
-                        "payload": {"counter_source": "db_max_cmd_id"},
-                    }})
+                    logger.error(
+                        "cmd_id seed 실패 — 0으로 폴백",
+                        extra={
+                            "_obs": {
+                                "event": "cmd_id_seed_failed",
+                                "log_group": "system",
+                                "payload": {"counter_source": "db_max_cmd_id"},
+                            }
+                        },
+                    )
                     self._cmd_id_counter = 0
             # 65535에서 %65535+1 → 1로 되돌아 0을 절대 내지 않음(0은 "미채번" 센티널).
             self._cmd_id_counter = (self._cmd_id_counter % 65535) + 1
@@ -79,8 +86,11 @@ class CommandService:
         now = datetime.now(timezone.utc).isoformat()
         logs = [
             CommandLog(
-                cmd_id=cmd.cmd_id, hub_id=hub_id, target=cmd.target,
-                type=cmd.type, payload=json.dumps(cmd.payload),
+                cmd_id=cmd.cmd_id,
+                hub_id=hub_id,
+                target=cmd.target,
+                type=cmd.type,
+                payload=json.dumps(cmd.payload),
                 created_at=now,
             )
             for cmd in commands

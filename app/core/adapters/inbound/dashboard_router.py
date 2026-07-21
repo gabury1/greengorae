@@ -342,9 +342,7 @@ def transfer_store_owner(
             store_id=result.store_id,
             owner=_membership_response(result.owner),
             previous_owner=(
-                _membership_response(result.previous_owner)
-                if result.previous_owner is not None
-                else None
+                _membership_response(result.previous_owner) if result.previous_owner is not None else None
             ),
         )
     )
@@ -517,7 +515,9 @@ def get_store_detail(
     )
 
 
-@dashboard_router.get("/stores/{store_id}/readings", response_model=SuccessResponse[SensorReadingLogsResponse])
+@dashboard_router.get(
+    "/stores/{store_id}/readings", response_model=SuccessResponse[SensorReadingLogsResponse]
+)
 def get_sensor_reading_logs(
     store_id: str,
     limit: int = Query(default=100, ge=1, le=500),
@@ -622,6 +622,7 @@ def get_savings_estimate(
 
 # --- 에어컨 CRUD ---
 
+
 @dashboard_router.get("/stores/{store_id}/aircons")
 def list_aircons(
     store_id: UUID,
@@ -638,7 +639,9 @@ def create_aircon(
     _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
     usecase: CreateAirconUsecase = Depends(get_create_aircon_usecase),
 ):
-    result = usecase.execute(store_id, req.name, req.brand, req.protocol, req.rated_kw, req.model, req.install_location)
+    result = usecase.execute(
+        store_id, req.name, req.brand, req.protocol, req.rated_kw, req.model, req.install_location
+    )
     return success(AirconResponse.model_validate(result.model_dump()))
 
 
@@ -691,6 +694,7 @@ def get_aircon_detail(
     result = usecase.execute(store_id, aircon_id)
     if result is None:
         from app.common.error import AppException, DashboardErrorCode
+
         raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
     return success(result)
 
@@ -721,6 +725,7 @@ def update_aircon(
 
 # --- 노드 페어링 ---
 
+
 @dashboard_router.patch("/stores/{store_id}/aircons/{aircon_id}/nodes")
 def pair_nodes(
     store_id: UUID,
@@ -747,6 +752,7 @@ def unpair_node(
 
 
 # --- 허브 관리 ---
+
 
 @dashboard_router.get("/stores/{store_id}/hubs")
 def list_hubs(
@@ -778,6 +784,7 @@ def get_hub_detail(
     result = usecase.execute(store_id, hub_id)
     if result is None:
         from app.common.error import AppException, DashboardErrorCode
+
         raise AppException(DashboardErrorCode.HUB_NOT_FOUND)
     return success(result)
 
@@ -794,6 +801,7 @@ def unregister_hub(
 
 
 # --- 미배정/미등록 ---
+
 
 @dashboard_router.get("/stores/{store_id}/nodes/unassigned")
 def list_unassigned_nodes(
@@ -813,6 +821,7 @@ def list_unregistered_hubs(
 
 
 # --- 설치 작업(work order) ---
+
 
 @dashboard_router.post("/stores/{store_id}/work-orders")
 def create_work_order(
@@ -872,6 +881,7 @@ def cancel_work_order(
 
 
 # ── 스케줄 / 오버라이드 엔드포인트 ──────────────────────────────────────────
+
 
 def _schedule_to_response(schedule: StoreSchedule) -> StoreScheduleResponse:
     return StoreScheduleResponse(

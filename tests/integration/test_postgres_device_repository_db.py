@@ -98,7 +98,9 @@ def _cleanup(engine) -> None:
             {"store_id": str(STORE_ID), "node_id": str(SENSOR_NODE_ID), "hub_id": str(HUB_ID)},
         )
         conn.execute(text("delete from control_decisions where store_id = :id"), {"id": str(STORE_ID)})
-        conn.execute(text("delete from dashboard_ac_control_requests where store_id = :id"), {"id": str(STORE_ID)})
+        conn.execute(
+            text("delete from dashboard_ac_control_requests where store_id = :id"), {"id": str(STORE_ID)}
+        )
         conn.execute(text("delete from control_policies where store_id = :id"), {"id": str(STORE_ID)})
         conn.execute(text("update nodes set aircon_id = null where id = :id"), {"id": str(SENSOR_NODE_ID)})
         conn.execute(text("delete from aircons where store_id = :id"), {"id": str(STORE_ID)})
@@ -186,7 +188,12 @@ def test_update_device_command_ack_matches_by_hub_mac(engine):
                         '{"power": "ON", "mqtt_cmd_id": "77"}', 'MANUAL', 'SENT', now())
                 """
             ),
-            {"id": str(command_id), "aircon_id": str(aircon_id), "hub_id": str(HUB_ID), "member_id": str(MEMBER_ID)},
+            {
+                "id": str(command_id),
+                "aircon_id": str(aircon_id),
+                "hub_id": str(HUB_ID),
+                "member_id": str(MEMBER_ID),
+            },
         )
 
     pg_repo = PostgresRepository(DB_URL)
@@ -408,7 +415,11 @@ def test_find_unregistered_hubs_counts_owned_nodes(engine):
                 values (:id, null, :hub_id, :mac, 'SENSOR_NODE', '1.0.0', 'ONLINE')
                 """
             ),
-            {"id": str(unreg_node_id), "hub_id": str(unreg_hub_id), "mac": f"IT:UN:{str(unreg_node_id)[-6:]}"},
+            {
+                "id": str(unreg_node_id),
+                "hub_id": str(unreg_hub_id),
+                "mac": f"IT:UN:{str(unreg_node_id)[-6:]}",
+            },
         )
 
     try:

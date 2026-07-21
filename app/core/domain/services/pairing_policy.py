@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Domain · Service   [폴더: domain/services]
 # 왜 이 레이어인가: "노드를 에어컨 슬롯에 붙일 수 있는가"라는 판정은 장비 페어링에 대한
 #   순수 사업 규칙이다. 저장소·프레임워크를 건드리지 않고, 이미 조회된 엔티티(노드/에어컨/허브)와
@@ -11,7 +11,7 @@
 # 경계 점검: ✅ import는 stdlib(uuid)·app.core.domain.models.device.Node(도메인 모델)·
 #   app.common.error(크로스커팅 에러 규약)뿐. FastAPI·MQTT·DB·어댑터 참조 0, I/O 0.
 #   저장소 조회는 호출자(NodeService)가 수행하고, 판정만 이 정책이 소유한다.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """노드-에어컨 페어링 가능 판정 정책 (순수 도메인 서비스).
 
 목적: 페어링 요청이 규칙을 위반하는지 판정한다. 저장소 조회는 호출자가 하고,
@@ -25,6 +25,7 @@
       호출자가 원인을 구분한다.
 협력자: app.core.domain.models.device.Node(판정 대상), DashboardErrorCode(에러 규약).
 """
+
 from uuid import UUID
 
 from app.common.error import AppException, DashboardErrorCode

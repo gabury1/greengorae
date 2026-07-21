@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Application · Use Case   [폴더: domain/services]
 # 왜 이 레이어인가: 이 파일은 순수 규칙 판정이 아니라, 주입받은 DeviceRepository '포트'를 통해
 #   허브/노드를 조회·upsert 하는 영속화 부작용을 조율한다. 즉 driving 입력(허브/노드 등록)을
@@ -10,7 +10,7 @@
 # 경계 점검: ✅ import는 app.common.error(크로스커팅)·domain.models.device·ports.device_repository뿐.
 #   영속화는 self.repo(포트) 인터페이스로만 하고 구체 리포지토리 구현을 직접 참조하지 않는다 →
 #   의존 화살표(바깥→안, 구현은 주입) 준수. (폴더 위치와 실제 역할의 불일치만 구조적 참고사항)
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """기기(허브/노드) 등록 유스케이스.
 
 목적: 디바이스가 최초 접속하거나 재보고할 때 허브와 그 하위 노드를 존재 보장(upsert)한다.
@@ -22,6 +22,7 @@
   - Hub/Node(도메인 모델): 반환 타입이자 개념 핵.
   - AppException/DeviceErrorCode(크로스커팅): 허브 부재 등 도메인 오류 신호.
 """
+
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device import DeviceStatus, Hub, Node
 from app.core.ports.device_repository import DeviceRepository

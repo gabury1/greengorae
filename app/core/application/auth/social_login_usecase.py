@@ -81,14 +81,16 @@ class SocialLoginUsecase:
 
         logger.info(
             "소셜 계정 인증 완료",
-            extra={"_obs": {
-                "event": "auth_member_resolved",
-                "log_group": "audit",
-                "payload": {
-                    "provider": account.provider,
-                    "member_id": str(member.id),
-                },
-            }},
+            extra={
+                "_obs": {
+                    "event": "auth_member_resolved",
+                    "log_group": "audit",
+                    "payload": {
+                        "provider": account.provider,
+                        "member_id": str(member.id),
+                    },
+                }
+            },
         )
 
         # 분기점: 활성 멤버십(매장 소속)이 없으면 세션을 열지 않고 '매장 가입 토큰'만 발급해
@@ -125,16 +127,18 @@ class SocialLoginUsecase:
         )
         logger.info(
             "로그인 성공",
-            extra={"_obs": {
-                "event": "auth_login_success",
-                "log_group": "audit",
-                "payload": {
-                    "member_id": str(context.member.id),
-                    "store_id": str(context.store.id),
-                    "store_role": context.membership.store_role,
-                    "provider": account.provider,
-                },
-            }},
+            extra={
+                "_obs": {
+                    "event": "auth_login_success",
+                    "log_group": "audit",
+                    "payload": {
+                        "member_id": str(context.member.id),
+                        "store_id": str(context.store.id),
+                        "store_role": context.membership.store_role,
+                        "provider": account.provider,
+                    },
+                }
+            },
         )
         return {
             "member_id": str(context.member.id),

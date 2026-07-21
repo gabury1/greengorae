@@ -1,4 +1,5 @@
 """모바일 목표 온도범위 변경 유스케이스 — 요청값을 검증해 매장 설정에 반영한다."""
+
 import logging
 
 from pydantic import ValidationError
@@ -31,15 +32,17 @@ class UpdateStoreTemperatureRangeUsecase:
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND)
         logger.info(
             "모바일 온도 범위 변경",
-            extra={"_obs": {
-                "event": "mobile_temp_range_updated",
-                "log_group": "audit",
-                "payload": {
-                    "member_id": str(session.member_id),
-                    "store_id": str(session.store_id),
-                    "min_c": request.min_c,
-                    "max_c": request.max_c,
-                },
-            }},
+            extra={
+                "_obs": {
+                    "event": "mobile_temp_range_updated",
+                    "log_group": "audit",
+                    "payload": {
+                        "member_id": str(session.member_id),
+                        "store_id": str(session.store_id),
+                        "min_c": request.min_c,
+                        "max_c": request.max_c,
+                    },
+                }
+            },
         )
         return updated_range

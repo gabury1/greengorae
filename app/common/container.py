@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Common · 크로스커팅 (DI 배선 / Composition Root)   [폴더: app/common]
 # 왜 이 레이어인가: 어떤 유스케이스도 실행하지 않는다. 구체 어댑터(Postgres/MQTT/JWT/OAuth)를
 #   인스턴스화하고, 도메인 서비스를 조립하고, 그 구현들을 각 유스케이스 생성자에 주입해
@@ -11,7 +11,7 @@
 #   조립자의 역할이며(예: control_override_repository는 ControlOverrideRepository 포트 타입으로
 #   선언 후 PostgresControlOverrideRepository 주입, line 231/166), 유스케이스 생성자는 포트를
 #   받는다. adapters를 import 하는 건 application이 아니라 이 Common 조립자라서 방향 위반 아님.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """애플리케이션 Composition Root — 의존성 주입 배선.
 
 목적: 프로세스 기동 시 인프라 어댑터·도메인 서비스·유스케이스를 한 번 조립해
@@ -26,6 +26,7 @@
 주요 협력자: app.core.adapters(구체 구현), app.core.application(유스케이스),
     app.core.domain.services(도메인 서비스), app.core.ports(계약 타입), Settings.
 """
+
 import logging
 from dataclasses import dataclass
 from datetime import timedelta
@@ -38,13 +39,19 @@ from app.core.adapters.outbound.auth.jwt_auth_token_service import JwtAuthTokenS
 from app.core.adapters.outbound.messaging.mqtt_publisher import MqttPublisher
 from app.core.adapters.outbound.auth.oauth_social_provider_verifier import OAuthSocialProviderVerifier
 from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
-from app.core.adapters.outbound.persistence.postgres_dashboard_user_repository import PostgresDashboardUserRepository
+from app.core.adapters.outbound.persistence.postgres_dashboard_user_repository import (
+    PostgresDashboardUserRepository,
+)
 from app.core.adapters.outbound.persistence.postgres_work_order_repository import PostgresWorkOrderRepository
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
-from app.core.adapters.outbound.persistence.postgres_dashboard_admin_repository import PostgresDashboardAdminRepository
+from app.core.adapters.outbound.persistence.postgres_dashboard_admin_repository import (
+    PostgresDashboardAdminRepository,
+)
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
-from app.core.adapters.outbound.auth.not_configured_dashboard_token_verifier import NotConfiguredDashboardTokenVerifier
+from app.core.adapters.outbound.auth.not_configured_dashboard_token_verifier import (
+    NotConfiguredDashboardTokenVerifier,
+)
 from app.core.adapters.outbound.auth.supabase_dashboard_token_verifier import SupabaseDashboardTokenVerifier
 from app.core.application import (
     ArchiveDashboardMembershipUsecase,
@@ -216,10 +223,16 @@ def build_app_container(settings: Settings) -> AppContainer:
         # 반쪽짜리 컨테이너로 요청을 받다 뒤늦게 터지는 상황을 막는다(fail-fast).
         repo.verify_ready()
     except Exception:
-        _container_logger.exception("app container build failed", extra={"_obs": {
-            "event": "app_container_build_failed", "log_group": "system",
-            "payload": {"component": "repo.verify_ready"},
-        }})
+        _container_logger.exception(
+            "app container build failed",
+            extra={
+                "_obs": {
+                    "event": "app_container_build_failed",
+                    "log_group": "system",
+                    "payload": {"component": "repo.verify_ready"},
+                }
+            },
+        )
         raise
     publisher = MqttPublisher(settings.mqtt_broker_host, settings.mqtt_broker_port)
     subscriber = MqttSubscriber(settings.mqtt_broker_host, settings.mqtt_broker_port)
@@ -275,9 +288,7 @@ def build_app_container(settings: Settings) -> AppContainer:
 
     # 포트 타입으로 선언하고 구체 어댑터를 주입 — 이 명시적 어노테이션이
     # "안쪽은 포트만 안다"는 규칙을 조립 지점에서 문서화한다.
-    control_override_repository: ControlOverrideRepository = PostgresControlOverrideRepository(
-        repo.engine
-    )
+    control_override_repository: ControlOverrideRepository = PostgresControlOverrideRepository(repo.engine)
 
     list_dashboard_stores_usecase = ListStoresUsecase(repo)
 

@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Domain · Service   [폴더: domain/services]
 # 왜 이 레이어인가: 노드/허브 설정 커맨드를 '만드는' 순수 규칙 덩어리다.
 #   프로토콜이 지원 목록에 있는지, interval이 5~3600초 범위인지 같은 판정을
@@ -10,7 +10,7 @@
 #   app.core.domain.models.device.Command(순수 데이터 값객체) 둘뿐. FastAPI·MQTT·DB·
 #   어댑터 참조 0, I/O 0. 같은 domain 레이어의 값객체만 참조하므로
 #   의존 화살표 안쪽 유지(허브로 실제 발행하는 건 바깥 어댑터의 몫).
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """노드/허브 설정 커맨드 빌더 (순수 도메인 서비스).
 
 목적: 에어컨 IR 노드·허브의 설정 변경 요청을 검증하고, 전송 가능한
@@ -23,6 +23,7 @@
   - app.core.domain.models.device.Command (반환 값객체)
   - app.common.error.AppException / DeviceErrorCode (규칙 위반 시그널)
 """
+
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device import Command
 

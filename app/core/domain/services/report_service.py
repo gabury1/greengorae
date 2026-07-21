@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Application · Use Case   [폴더: domain/services]
 # 왜 이 레이어인가: 순수 도메인 규칙을 담기보다, MQTT로 들어온 센서 리포트 처리라는
 #   유스케이스를 '조율'한다 — 디바이스 자동등록 서비스를 부르고, SensorRepository 포트로
@@ -9,7 +9,7 @@
 # 경계 점검: ✅ import는 app.core.domain.models(SensorReport)·ports.repository(SensorRepository)와
 #   동레이어 domain.services(DeviceRegistrationService, TYPE_CHECKING) + stdlib logging뿐.
 #   어댑터/ORM/HTTP 직접 참조 없음. 저장은 전부 self.repo(포트)로만 나가므로 의존 화살표 안쪽 유지.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """센서 리포트 처리 유스케이스.
 
 목적: MQTT로 수신한 센서 리포트를 받아 DB에 영속화하는 인바운드 유스케이스를 조율한다.
@@ -21,6 +21,7 @@
 주요 협력자: SensorRepository(driven 포트, 저장·조회), DeviceRegistrationService(동레이어
   서비스, 허브/노드 upsert), SensorReport(도메인 값객체). 실제 인프라는 전부 포트 뒤에 있다.
 """
+
 from __future__ import annotations
 
 import logging
@@ -66,10 +67,16 @@ class ReportService:
             _reading["rssi"] = report.ble_rssi
         # 온도 유무로 이벤트명 분기: IR 생존신호는 센서리딩이 아니라 노드 상태라 의미 분리.
         _event = "sensor_reading" if report.temperature is not None else "node_status"
-        logger.info("센서 수신", extra={"_obs": {
-            "event": _event, "log_group": "telemetry",
-            "payload": _reading,
-        }})
+        logger.info(
+            "센서 수신",
+            extra={
+                "_obs": {
+                    "event": _event,
+                    "log_group": "telemetry",
+                    "payload": _reading,
+                }
+            },
+        )
         # 1. 디바이스 자동등록 (MQTT 최초 수신 시 DB에 허브/노드 레코드 생성)
         node = None
         if self._device_registration:
@@ -102,14 +109,20 @@ class ReportService:
             except Exception:
                 # public 쓰기 실패를 삼킨다: 원본(runtime)은 이미 저장됐고, 시계열 유실이
                 # 리포트 수신 파이프라인 전체를 멈추게 하면 안 된다. 감사 로그만 남긴다.
-                logger.exception("public sensor_readings write failed", extra={"_obs": {
-                    "event": "sensor_readings_save_failed", "log_group": "telemetry",
-                    "payload": {
-                        "node_id": report.node_id,
-                        "hub_id": report.hub_id,
-                        "temperature_c": report.temperature,
+                logger.exception(
+                    "public sensor_readings write failed",
+                    extra={
+                        "_obs": {
+                            "event": "sensor_readings_save_failed",
+                            "log_group": "telemetry",
+                            "payload": {
+                                "node_id": report.node_id,
+                                "hub_id": report.hub_id,
+                                "temperature_c": report.temperature,
+                            },
+                        }
                     },
-                }})
+                )
 
     def get_history(self, limit: int = 100):
         """최근 센서 리포트 이력을 조회한다."""

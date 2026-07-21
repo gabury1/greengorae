@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Domain · Service   [폴더: domain/services]
 # 왜 이 레이어인가: 영업 스케줄(StoreSchedule)과 현재 시각을 받아 PRE_OPEN/OPEN/
 #   PRE_CLOSE/CLOSED 어느 phase인지 '판정'만 하는 순수 규칙 함수 모음이다. I/O·DB·
@@ -9,7 +9,7 @@
 # 경계 점검: ✅ import는 stdlib(datetime/zoneinfo/logging), domain.models(rule_control·
 #   schedule), 그리고 holidays뿐. holidays는 외부 IO 없는 순수 룩업 계산이라 도메인 잔류가
 #   정당(13행 주석과 일치). 인프라·포트·어댑터 참조 없음 → 의존 화살표 위반 없음.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """매장 phase 판정 — 영업 스케줄을 PRE_OPEN/OPEN/PRE_CLOSE/CLOSED로 변환하는 순수 함수.
 
 목적: 제어 틱이 "지금 이 매장이 어떤 영업 단계인가"를 물을 때 답하는 도메인 규칙 계산기.
@@ -24,6 +24,7 @@ StorePhase(출력 열거형), holidays(공휴일 순수 룩업). 포트·어댑�
 - 중첩 시 우선순위: OPEN > PRE_CLOSE > PRE_OPEN > CLOSED
   (이미 영업 중이면 다음 구간 예열이 필요 없다.)
 """
+
 import logging
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -163,8 +164,7 @@ def today_close_at(schedule: StoreSchedule, now: datetime) -> datetime | None:
     minute_of_day = local.hour * 60 + local.minute
     # 이미 지난 종료는 제외하고 아직 남은 종료 후보만 수집.
     candidates = [
-        close_m for _open_m, close_m in _today_intervals(schedule, local)
-        if close_m > minute_of_day
+        close_m for _open_m, close_m in _today_intervals(schedule, local) if close_m > minute_of_day
     ]
     if not candidates:
         return None

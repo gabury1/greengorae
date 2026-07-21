@@ -40,7 +40,9 @@ class FakeEngine:
 
 def test_verify_ready_checks_all_tables_required_by_wired_api_surfaces(monkeypatch):
     engine = FakeEngine()
-    monkeypatch.setattr("app.core.adapters.outbound.persistence.postgres_repo.create_engine", lambda *args, **kwargs: engine)
+    monkeypatch.setattr(
+        "app.core.adapters.outbound.persistence.postgres_repo.create_engine", lambda *args, **kwargs: engine
+    )
     repo = PostgresRepository("postgresql://tempio")
 
     repo.verify_ready()

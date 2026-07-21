@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Domain · Service   [폴더: domain/services]
 # 왜 이 레이어인가: OPEN 존 FSM(HOLD/BOOST/ECO)의 순수 비즈니스 규칙만 담는다.
 #   모든 함수가 now·관측·상태·config를 인자로 받아 다음 상태/명령을 '판정'만 하고
@@ -8,7 +8,7 @@
 # 경계 점검: ✅ import는 표준 라이브러리(dataclasses·datetime·enum)와 같은 도메인의
 #   models.rule_control(DesiredCommand/ZoneControlState/ZoneFsmMode/ZoneObservation)뿐 —
 #   인프라·포트·유스케이스·fastapi/sqlalchemy 참조 0. datetime은 전부 파라미터로 주입.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """OPEN 존 FSM — HOLD/BOOST/ECO + fresh 2회 판정 + stale fail-safe. 순수 함수.
 
 스펙 §4·§6. 모든 함수는 now·관측·상태를 인자로 받고 DB/MQTT를 모른다.
@@ -33,6 +33,7 @@ stale fail-safe:
   HOLD/ECO 중 stale → 명령 변경 없이 정지 (M/H는 안전한 온도)
   복구: fresh 2회 확보 → HOLD 재진입
 """
+
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -61,8 +62,8 @@ class ZoneRuleConfig:
 
 class Freshness(str, Enum):
     FRESH_PAIR = "FRESH_PAIR"  # 유효 관측쌍 확보 — 전이 가능
-    PARTIAL = "PARTIAL"        # 최신은 fresh지만 쌍 미충족 — 전이 보류
-    STALE = "STALE"            # 최신 관측이 없거나 오래됨 — fail-safe
+    PARTIAL = "PARTIAL"  # 최신은 fresh지만 쌍 미충족 — 전이 보류
+    STALE = "STALE"  # 최신 관측이 없거나 오래됨 — fail-safe
 
 
 _FUTURE_SKEW_TOLERANCE_SECONDS = 30  # clock skew 허용치 — 초과 미래 관측은 무효 (P0-5)
@@ -78,7 +79,8 @@ def _valid_temperature_obs(
     미래 관측을 fresh로 믿으면 잘못된 냉방이 장기간 유지될 수 있다.
     """
     valid = [
-        o for o in observations
+        o
+        for o in observations
         if o.temperature is not None
         and (o.measured_at - now).total_seconds() <= _FUTURE_SKEW_TOLERANCE_SECONDS
     ]
@@ -161,9 +163,7 @@ def command_for_mode(mode: ZoneFsmMode, config: ZoneRuleConfig) -> DesiredComman
         ZoneFsmMode.BOOST: config.low_c,
         ZoneFsmMode.ECO: config.high_c,
     }
-    return DesiredCommand(
-        power=True, mode="COOL", temp=int(round(temp_by_mode[mode])), fan="AUTO"
-    )
+    return DesiredCommand(power=True, mode="COOL", temp=int(round(temp_by_mode[mode])), fan="AUTO")
 
 
 def _both(pair: tuple[ZoneObservation, ZoneObservation], predicate) -> bool:
@@ -171,20 +171,14 @@ def _both(pair: tuple[ZoneObservation, ZoneObservation], predicate) -> bool:
     return predicate(pair[0]) and predicate(pair[1])
 
 
-def _rh_gate_passes(
-    pair: tuple[ZoneObservation, ZoneObservation], config: ZoneRuleConfig
-) -> bool:
+def _rh_gate_passes(pair: tuple[ZoneObservation, ZoneObservation], config: ZoneRuleConfig) -> bool:
     """soft ECO 허용 조건: 두 관측 모두 유효 RH < gate. RH 미상은 불통과."""
-    return _both(
-        pair, lambda o: o.humidity is not None and o.humidity < config.rh_gate_pct
-    )
+    return _both(pair, lambda o: o.humidity is not None and o.humidity < config.rh_gate_pct)
 
 
 def _rh_high(pair: tuple[ZoneObservation, ZoneObservation], config: ZoneRuleConfig) -> bool:
     """ECO→HOLD 습도 복귀 조건: 두 관측 모두 유효 RH ≥ gate."""
-    return _both(
-        pair, lambda o: o.humidity is not None and o.humidity >= config.rh_gate_pct
-    )
+    return _both(pair, lambda o: o.humidity is not None and o.humidity >= config.rh_gate_pct)
 
 
 def _next_mode(
@@ -279,6 +273,4 @@ def step_zone_open(
     pair = fresh_pair(observations, now, config)
     assert pair is not None  # FRESH_PAIR 분기라 항상 non-None — 정적 계약 표명
     new_mode = _next_mode(state.fsm, pair, config)
-    return state.model_copy(
-        update={"fsm": new_mode, "desired": command_for_mode(new_mode, config)}
-    )
+    return state.model_copy(update={"fsm": new_mode, "desired": command_for_mode(new_mode, config)})

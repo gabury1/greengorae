@@ -49,9 +49,7 @@ class FakeCreateStoreUsecase:
         self.calls = []
 
     def execute(self, name, store_type, address=""):
-        self.calls.append(
-            {"name": name, "store_type": store_type, "address": address}
-        )
+        self.calls.append({"name": name, "store_type": store_type, "address": address})
         return str(STORE_ID)
 
 
@@ -133,9 +131,7 @@ def test_create_store_can_issue_owner_invitation_in_same_response():
         },
     }
     assert create_store_usecase.calls[0]["name"] == "신규 매장"
-    assert issue_usecase.calls == [
-        (STORE_ID, "11111111-1111-7111-8111-111111111111")
-    ]
+    assert issue_usecase.calls == [(STORE_ID, "11111111-1111-7111-8111-111111111111")]
 
 
 def test_create_store_without_invitation_keeps_legacy_response_shape():
@@ -172,9 +168,7 @@ def test_issue_invitation_non_uuid_store_id_returns_422():
 
 
 def test_issue_invitation_not_connectable_store_returns_409():
-    usecase = FakeCreateStoreInvitationUsecase(
-        error=AppException(DashboardErrorCode.STORE_NOT_CONNECTABLE)
-    )
+    usecase = FakeCreateStoreInvitationUsecase(error=AppException(DashboardErrorCode.STORE_NOT_CONNECTABLE))
     client = build_client(usecase)
 
     response = client.post(f"/api/v1/dashboard/stores/{STORE_ID}/invitations")
@@ -184,9 +178,7 @@ def test_issue_invitation_not_connectable_store_returns_409():
 
 
 def test_issue_invitation_rate_limited_returns_429():
-    usecase = FakeCreateStoreInvitationUsecase(
-        error=AppException(DashboardErrorCode.INVITATION_RATE_LIMITED)
-    )
+    usecase = FakeCreateStoreInvitationUsecase(error=AppException(DashboardErrorCode.INVITATION_RATE_LIMITED))
     client = build_client(usecase)
 
     response = client.post(f"/api/v1/dashboard/stores/{STORE_ID}/invitations")
@@ -223,9 +215,7 @@ def test_delete_invitation_revokes_active_owner_key():
 
 def test_delete_invitation_unknown_store_returns_404():
     issue_usecase = FakeCreateStoreInvitationUsecase()
-    revoke_usecase = FakeRevokeStoreInvitationUsecase(
-        error=AppException(DashboardErrorCode.STORE_NOT_FOUND)
-    )
+    revoke_usecase = FakeRevokeStoreInvitationUsecase(error=AppException(DashboardErrorCode.STORE_NOT_FOUND))
     client = build_client(issue_usecase, revoke_usecase)
 
     response = client.delete(f"/api/v1/dashboard/stores/{STORE_ID}/invitations")

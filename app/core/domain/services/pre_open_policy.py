@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Domain · Service   [폴더: domain/services]
 # 왜 이 레이어인가: PRE_OPEN(오픈 예열) 페이즈에서 존 1대의 desired 명령을 순수하게
 #   '판정'한다. state+관측+config를 받아 새 ZoneControlState를 반환하는 결정함수일 뿐,
@@ -9,7 +9,7 @@
 # 경계 점검: ✅ import는 app.core.domain.models.rule_control(값객체·enum)과
 #   app.core.domain.services.zone_rule_control(같은 레이어 헬퍼)뿐 — 인프라/fastapi/sqlalchemy 0.
 #   now: datetime을 파라미터로 받아 시간 부작용도 밖으로 밀어냈다(순수성 유지).
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """PRE_OPEN 존 판정 — 예열 블라스트 COOL(L)/HIGH + 완화 규칙. 순수 함수.
 
 이 파일의 목적: 오픈 직전 예열(PRE_OPEN) 페이즈에서 한 존의 다음 desired 명령을
@@ -25,6 +25,7 @@ zone_rule_control의 command_for_mode·fresh_pair·ZoneRuleConfig(같은 도메�
 - 센서 stale이어도 예약 기동은 발행한다 (10분 유계 + OPEN FSM 인계로 위험 억제).
 - fsm 필드는 OPEN 인계용: 블라스트 중이면 BOOST(L), 완화됐으면 HOLD(M).
 """
+
 from datetime import datetime
 
 from app.core.domain.models.rule_control import (
@@ -74,9 +75,5 @@ def step_zone_pre_open(
     # 기본/폴백 경로: 예열 저온 블라스트. int(round(low_c))는 에어컨 setpoint가 정수라
     # 실수 low_c를 반올림. stale이어도 여기 도달 → 예약 기동은 무조건 발행(스펙 §3),
     # 그래서 stale_halted=False로 정지 플래그를 명시적으로 내린다.
-    blast = DesiredCommand(
-        power=True, mode="COOL", temp=int(round(config.low_c)), fan="HIGH"
-    )
-    return state.model_copy(
-        update={"fsm": ZoneFsmMode.BOOST, "desired": blast, "stale_halted": False}
-    )
+    blast = DesiredCommand(power=True, mode="COOL", temp=int(round(config.low_c)), fan="HIGH")
+    return state.model_copy(update={"fsm": ZoneFsmMode.BOOST, "desired": blast, "stale_halted": False})

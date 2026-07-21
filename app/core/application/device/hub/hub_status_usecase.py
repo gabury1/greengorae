@@ -19,6 +19,4 @@ class HubStatusUsecase:
         hub_mac = resolve_hub_mac(self.hub_service, hub_id)
         # target=""·payload={}: 상태 조회는 특정 에어컨/노드를 겨냥하지 않는 허브 전역 질의라
         # 대상과 페이로드가 비어 있음(단순 "지금 상태 보고해" 신호).
-        await self.command_service.send_command(
-            hub_mac, [Command(target="", type="HUB_STATUS", payload={})]
-        )
+        await self.command_service.send_command(hub_mac, [Command(target="", type="HUB_STATUS", payload={})])

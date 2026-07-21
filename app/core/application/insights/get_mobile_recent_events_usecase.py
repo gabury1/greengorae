@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Application · Use Case   [폴더: application/insights]
 # 왜 이 레이어인가: 모바일 "최근 이벤트" 피드 한 화면을 완성하는 유스케이스다.
 #   SensorRepository 포트로 원천 이벤트를 가져와(직접 I/O 없음), 정렬·커서 페이지네이션·
@@ -8,7 +8,7 @@
 # 경계 점검: ✅ import가 domain(models.MobileRecentEventSource)·ports(SensorRepository)·
 #   application(auth.CurrentSession)·common(error)로만 향한다. 구체 리포지토리 클래스나
 #   DB/HTTP 인프라를 직접 참조하지 않고 SensorRepository 포트만 쓴다. 방향 위반 없음.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """모바일 앱 '최근 이벤트' 피드 유스케이스.
 
 핵심 책임:

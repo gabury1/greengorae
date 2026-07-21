@@ -98,7 +98,9 @@ def _node_row(*, last_seen_at, status="ONLINE"):
 def test_stale_online_hub_displays_offline():
     """허브 임계(기본 900초)를 넘긴 허브는 OFFLINE으로 표시된다."""
     stale = datetime.now(timezone.utc) - timedelta(seconds=1000)
-    repo = PostgresDeviceRepository(FakeSessionFactory([_hub_row(last_seen_at=stale)]), offline_threshold_seconds=90)
+    repo = PostgresDeviceRepository(
+        FakeSessionFactory([_hub_row(last_seen_at=stale)]), offline_threshold_seconds=90
+    )
 
     hubs = repo.find_hubs_by_store(uuid4())
 
@@ -107,7 +109,9 @@ def test_stale_online_hub_displays_offline():
 
 def test_fresh_online_hub_stays_online():
     fresh = datetime.now(timezone.utc) - timedelta(seconds=10)
-    repo = PostgresDeviceRepository(FakeSessionFactory([_hub_row(last_seen_at=fresh)]), offline_threshold_seconds=90)
+    repo = PostgresDeviceRepository(
+        FakeSessionFactory([_hub_row(last_seen_at=fresh)]), offline_threshold_seconds=90
+    )
 
     hubs = repo.find_hubs_by_store(uuid4())
 
@@ -151,7 +155,9 @@ def test_stale_online_node_displays_offline():
     허브 임계(900초)가 노드까지 끌어올리면 센서 죽음 감지가 15분 늦어진다.
     """
     stale = datetime.now(timezone.utc) - timedelta(seconds=120)
-    repo = PostgresDeviceRepository(FakeSessionFactory([_node_row(last_seen_at=stale)]), offline_threshold_seconds=90)
+    repo = PostgresDeviceRepository(
+        FakeSessionFactory([_node_row(last_seen_at=stale)]), offline_threshold_seconds=90
+    )
 
     nodes = repo.find_unassigned_nodes(uuid4())
 

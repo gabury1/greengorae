@@ -97,10 +97,7 @@ async def test_hub_status_callback_error_is_absorbed(caplog):
     with caplog.at_level("ERROR", logger="app.core.adapters.inbound.mqtt_subscriber"):
         await sub._handle_message(msg)  # 예외 없으면 통과
 
-    error_records = [
-        r for r in caplog.records
-        if getattr(r, "_obs", {}).get("event") == "mqtt_message_error"
-    ]
+    error_records = [r for r in caplog.records if getattr(r, "_obs", {}).get("event") == "mqtt_message_error"]
     assert len(error_records) == 1
     # 실패 지점이 on_report로 오라벨되지 않고 실제 분기명으로 남는다.
     assert error_records[0]._obs["payload"]["callback"] == "on_hub_status"

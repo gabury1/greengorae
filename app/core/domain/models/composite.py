@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Domain · Model   [폴더: domain/models]
 # 왜 이 레이어인가: 에어컨/허브 같은 개별 엔티티를 한 덩어리로 묶은 '조합 값객체'만 정의한다.
 #   메서드·비즈니스 규칙·I/O 없이 순수 데이터 형상(어떤 노드가 이 에어컨의 센서/IR인지, 허브가 거느린 노드 목록)만 표현.
@@ -6,7 +6,7 @@
 # 의존 규칙: domain은 안쪽 끝 — 같은 domain(device 모델) 외엔 application·adapters·인프라를 절대 import 안 함.
 # 경계 점검: ✅ import는 domain.models.device(Aircon/Hub/Node)뿐이라 방향 위반 없음.
 #   (pydantic BaseModel 의존은 있으나 검증·직렬화용 순수 데이터 선언 도구로만 쓰여 인프라 유출은 아님 — 도메인 전반의 관례.)
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """에어컨·허브 도메인 엔티티를 조합한 값객체 모음.
 
 핵심 책임:
@@ -14,6 +14,7 @@
 - HubWithNodes: 한 허브와 그 밑에 붙은 노드 목록을 묶는다(노드 없을 수 있음 → 기본 빈 리스트).
 주요 협력자: domain.models.device의 Aircon·Hub·Node 엔티티. 애플리케이션/어댑터가 조회 결과를 담아 나르는 운반 형상.
 """
+
 from pydantic import BaseModel
 from typing import Iterable, Optional
 from app.core.domain.models.device import Aircon, Hub, Node, NodeType

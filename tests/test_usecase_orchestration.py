@@ -23,7 +23,6 @@ def services(repo):
 
 
 class TestDeleteAirconOrchestration:
-
     def test_delete_aircon_unpairs_then_deletes(self, services):
         """에어컨 삭제 시 노드 unpair → 에어컨 삭제 순서로 동작."""
         aircon_svc, node_svc, repo = services
@@ -35,7 +34,9 @@ class TestDeleteAirconOrchestration:
         aircon = make_aircon(store_id)
         repo.aircons[aircon.id] = aircon
 
-        node1 = make_node(hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01")
+        node1 = make_node(
+            hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01"
+        )
         node2 = make_node(hub.id, aircon_id=aircon.id, node_type="IR_NODE", mac_address="11:22:33:44:55:02")
         repo.nodes[node1.id] = node1
         repo.nodes[node2.id] = node2
@@ -70,7 +71,6 @@ class TestDeleteAirconOrchestration:
 
 
 class TestPairNodesOrchestration:
-
     def test_pair_nodes_validate_then_pair(self, services):
         """검증 후 페어링: 센서 + IR 노드 모두 에어컨에 배정."""
         aircon_svc, node_svc, repo = services
@@ -110,7 +110,9 @@ class TestPairNodesOrchestration:
         repo.aircons[aircon.id] = aircon
 
         # 기존 센서 노드 (이미 페어링됨)
-        old_sensor = make_node(hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01")
+        old_sensor = make_node(
+            hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01"
+        )
         repo.nodes[old_sensor.id] = old_sensor
 
         # 새 센서 노드 (미배정)

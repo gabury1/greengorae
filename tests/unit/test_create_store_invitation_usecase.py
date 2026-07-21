@@ -17,7 +17,9 @@ class FakeMemberRepository:
     def __init__(self):
         self.calls = []
 
-    def create_store_invitation(self, store_id, connection_key, invite_role, expires_at, created_by_member_id):
+    def create_store_invitation(
+        self, store_id, connection_key, invite_role, expires_at, created_by_member_id
+    ):
         self.calls.append(
             {
                 "store_id": store_id,

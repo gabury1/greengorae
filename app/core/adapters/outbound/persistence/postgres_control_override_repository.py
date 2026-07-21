@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/persistence]
 # 왜 이 레이어인가: ControlOverrideRepository '포트'를 SQLAlchemy Engine + 생 SQL로
 #   '구현'하는 driven 어댑터다. control_overrides 테이블 CRUD, 축 유니크 불변식 유지,
@@ -10,7 +10,7 @@
 #   (control_override_repository.ControlOverrideRepository) + 인프라(sqlalchemy·uuid6·json).
 #   포트를 상속(class ...(ControlOverrideRepository))하고 application/inbound은 전혀
 #   참조하지 않는다 — 화살표가 바깥→안으로 올바르게 향한다.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """Postgres 구현체 — ControlOverrideRepository 포트.
 
 control_overrides 테이블에 대한 CRUD + 축 유니크 불변식 유지.
@@ -29,6 +29,7 @@ repo 경계 안전강하:
 - list_* 조회 시 각 row를 ControlOverride.model_validate()로 파싱.
   ValidationError 발생 시 해당 row 스킵 + 에러 로그 (깨진 row → 전체 조회 실패 금지).
 """
+
 from __future__ import annotations
 
 import json
@@ -94,16 +95,20 @@ class PostgresControlOverrideRepository(ControlOverrideRepository):
 
     def get_by_id(self, override_id: str) -> Optional[ControlOverride]:
         with self.engine.connect() as conn:
-            row = conn.execute(
-                text(
-                    f"""
+            row = (
+                conn.execute(
+                    text(
+                        f"""
                     SELECT {_SELECT_COLS}
                     FROM control_overrides
                     WHERE id = cast(:override_id as uuid)
                     """
-                ),
-                {"override_id": override_id},
-            ).mappings().first()
+                    ),
+                    {"override_id": override_id},
+                )
+                .mappings()
+                .first()
+            )
 
         if row is None:
             return None
@@ -156,9 +161,10 @@ class PostgresControlOverrideRepository(ControlOverrideRepository):
         if not kinds:
             return []
         with self.engine.connect() as conn:
-            rows = conn.execute(
-                text(
-                    f"""
+            rows = (
+                conn.execute(
+                    text(
+                        f"""
                     SELECT {_SELECT_COLS}
                     FROM control_overrides
                     WHERE store_id = cast(:store_id as uuid)
@@ -166,9 +172,12 @@ class PostgresControlOverrideRepository(ControlOverrideRepository):
                       AND kind = ANY(:kinds)
                     ORDER BY effective_from
                     """
-                ),
-                {"store_id": store_id, "kinds": kinds},
-            ).mappings().all()
+                    ),
+                    {"store_id": store_id, "kinds": kinds},
+                )
+                .mappings()
+                .all()
+            )
 
         result = []
         for row in rows:
@@ -179,18 +188,22 @@ class PostgresControlOverrideRepository(ControlOverrideRepository):
 
     def cancel(self, override_id: str) -> Optional[ControlOverride]:
         with self.engine.begin() as conn:
-            row = conn.execute(
-                text(
-                    f"""
+            row = (
+                conn.execute(
+                    text(
+                        f"""
                     UPDATE control_overrides
                     SET status = 'cancelled'
                     WHERE id = cast(:override_id as uuid)
                       AND status NOT IN ('done', 'cancelled')
                     RETURNING {_SELECT_COLS}
                     """
-                ),
-                {"override_id": override_id},
-            ).mappings().first()
+                    ),
+                    {"override_id": override_id},
+                )
+                .mappings()
+                .first()
+            )
 
         # 이미 종료(done/cancelled)면 WHERE 불일치로 0행 → None (멱등: 재취소 무해).
         if row is None:
@@ -200,18 +213,22 @@ class PostgresControlOverrideRepository(ControlOverrideRepository):
     def mark_done(self, override_id: str) -> Optional[ControlOverride]:
         """단건을 status='done'으로 전이 (졸업 등 정상 완료). 없으면 None."""
         with self.engine.begin() as conn:
-            row = conn.execute(
-                text(
-                    f"""
+            row = (
+                conn.execute(
+                    text(
+                        f"""
                     UPDATE control_overrides
                     SET status = 'done'
                     WHERE id = cast(:override_id as uuid)
                       AND status NOT IN ('done', 'cancelled')
                     RETURNING {_SELECT_COLS}
                     """
-                ),
-                {"override_id": override_id},
-            ).mappings().first()
+                    ),
+                    {"override_id": override_id},
+                )
+                .mappings()
+                .first()
+            )
 
         if row is None:
             return None
@@ -226,11 +243,7 @@ class PostgresControlOverrideRepository(ControlOverrideRepository):
         now_utc = datetime.now(timezone.utc)
 
         # 발효시각이 이미 지났으면 곧장 active, 미래면 scheduled로 넣는다(예약).
-        initial_status = (
-            "active"
-            if override.effective_from <= now_utc
-            else "scheduled"
-        )
+        initial_status = "active" if override.effective_from <= now_utc else "scheduled"
 
         payload_json = json.dumps(override.payload) if override.payload is not None else None
 
@@ -238,9 +251,7 @@ class PostgresControlOverrideRepository(ControlOverrideRepository):
         with self.engine.begin() as conn:
             # (0) store 행 잠금 — 동시 요청 직렬화 (partial unique index 보완)
             conn.execute(
-                text(
-                    "SELECT id FROM stores WHERE id = cast(:store_id as uuid) FOR UPDATE"
-                ),
+                text("SELECT id FROM stores WHERE id = cast(:store_id as uuid) FOR UPDATE"),
                 {"store_id": override.store_id},
             )
 
@@ -264,9 +275,10 @@ class PostgresControlOverrideRepository(ControlOverrideRepository):
                 )
 
             # (2) INSERT (+ (3) 즉시 status 반영). PK는 uuid7 — 시간순 정렬성 확보.
-            row = conn.execute(
-                text(
-                    f"""
+            row = (
+                conn.execute(
+                    text(
+                        f"""
                     INSERT INTO control_overrides
                         (id, store_id, kind, payload, effective_from, effective_until, status)
                     VALUES (
@@ -280,17 +292,20 @@ class PostgresControlOverrideRepository(ControlOverrideRepository):
                     )
                     RETURNING {_SELECT_COLS}
                     """
-                ),
-                {
-                    "id": str(uuid7()),
-                    "store_id": override.store_id,
-                    "kind": override.kind,
-                    "payload": payload_json,
-                    "effective_from": override.effective_from,
-                    "effective_until": override.effective_until,
-                    "status": initial_status,
-                },
-            ).mappings().first()
+                    ),
+                    {
+                        "id": str(uuid7()),
+                        "store_id": override.store_id,
+                        "kind": override.kind,
+                        "payload": payload_json,
+                        "effective_from": override.effective_from,
+                        "effective_until": override.effective_until,
+                        "status": initial_status,
+                    },
+                )
+                .mappings()
+                .first()
+            )
 
         # RETURNING이 있는 INSERT는 정상시 반드시 1행 → None이면 계약 위반이므로 즉시 예외.
         if row is None:
@@ -338,9 +353,10 @@ class PostgresControlOverrideRepository(ControlOverrideRepository):
             )
 
             # 만기된 scheduled 전체 로드
-            due_rows = conn.execute(
-                text(
-                    f"""
+            due_rows = (
+                conn.execute(
+                    text(
+                        f"""
                     SELECT {_SELECT_COLS}
                     FROM control_overrides
                     WHERE store_id = cast(:store_id as uuid)
@@ -348,9 +364,12 @@ class PostgresControlOverrideRepository(ControlOverrideRepository):
                       AND effective_from <= :now
                     ORDER BY effective_from
                     """
-                ),
-                {"store_id": store_id, "now": now},
-            ).mappings().all()
+                    ),
+                    {"store_id": store_id, "now": now},
+                )
+                .mappings()
+                .all()
+            )
 
             # P1-5a: 30분 유예 초과 → cancelled (놓친 예약)
             # P1-5b: 같은 축 여러 개 overdue → 최신 1개만 활성 후보, 나머지 cancelled
@@ -368,10 +387,7 @@ class PostgresControlOverrideRepository(ControlOverrideRepository):
 
             for stale_id in stale_ids:
                 conn.execute(
-                    text(
-                        "UPDATE control_overrides SET status = 'cancelled' "
-                        "WHERE id = cast(:id as uuid)"
-                    ),
+                    text("UPDATE control_overrides SET status = 'cancelled' WHERE id = cast(:id as uuid)"),
                     {"id": stale_id},
                 )
 
@@ -383,8 +399,7 @@ class PostgresControlOverrideRepository(ControlOverrideRepository):
                 for ov in ovs_sorted[1:]:
                     conn.execute(
                         text(
-                            "UPDATE control_overrides SET status = 'cancelled' "
-                            "WHERE id = cast(:id as uuid)"
+                            "UPDATE control_overrides SET status = 'cancelled' WHERE id = cast(:id as uuid)"
                         ),
                         {"id": ov.id},
                     )
@@ -404,17 +419,21 @@ class PostgresControlOverrideRepository(ControlOverrideRepository):
                 )
                 # 최신 scheduled → active
                 to_activate = ovs_sorted[0]
-                new_row = conn.execute(
-                    text(
-                        f"""
+                new_row = (
+                    conn.execute(
+                        text(
+                            f"""
                         UPDATE control_overrides
                         SET status = 'active'
                         WHERE id = cast(:id as uuid)
                         RETURNING {_SELECT_COLS}
                         """
-                    ),
-                    {"id": to_activate.id},
-                ).mappings().first()
+                        ),
+                        {"id": to_activate.id},
+                    )
+                    .mappings()
+                    .first()
+                )
                 if new_row is not None:
                     activated_ov = _row_to_override(dict(new_row))
                     if activated_ov is not None:
@@ -436,21 +455,22 @@ class PostgresControlOverrideRepository(ControlOverrideRepository):
             )
 
             # 전이 후 active 전체 조회 (단일 트랜잭션 내) — 커밋 전 확정 스냅샷을 반환.
-            active_rows = conn.execute(
-                text(
-                    f"""
+            active_rows = (
+                conn.execute(
+                    text(
+                        f"""
                     SELECT {_SELECT_COLS}
                     FROM control_overrides
                     WHERE store_id = cast(:store_id as uuid)
                       AND status = 'active'
                     ORDER BY effective_from
                     """
-                ),
-                {"store_id": store_id},
-            ).mappings().all()
+                    ),
+                    {"store_id": store_id},
+                )
+                .mappings()
+                .all()
+            )
 
-        effective_active = [
-            o for o in (_row_to_override(dict(r)) for r in active_rows)
-            if o is not None
-        ]
+        effective_active = [o for o in (_row_to_override(dict(r)) for r in active_rows) if o is not None]
         return effective_active, newly_activated

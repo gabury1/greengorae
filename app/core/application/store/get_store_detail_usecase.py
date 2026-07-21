@@ -8,6 +8,7 @@
   - 포트: SensorRepository.get_store_detail (실제 조회는 outbound 어댑터가 구현)
   - 크로스커팅: AppException / DashboardErrorCode (공통 에러 표현)
 """
+
 from app.common.error import AppException, DashboardErrorCode
 from app.core.ports.repository import SensorRepository
 

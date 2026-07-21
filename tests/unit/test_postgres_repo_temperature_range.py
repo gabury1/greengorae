@@ -115,9 +115,7 @@ def test_update_store_temperature_range_updates_policy_with_default_clamp(monkey
     assert result.min_c == 24.0
     assert result.max_c == 27.0
 
-    update_sql, params = next(
-        (sql, p) for sql, p in engine.calls if "update control_policies" in sql.lower()
-    )
+    update_sql, params = next((sql, p) for sql, p in engine.calls if "update control_policies" in sql.lower())
     low = update_sql.lower()
     assert "min_target_temp = :min_c" in low
     assert "max_target_temp = :max_c" in low
@@ -147,9 +145,7 @@ def test_update_store_business_hours_does_not_filter_by_store_status(monkeypatch
     result = repo.update_store_business_hours("store-1", business_hours)
 
     assert result == business_hours
-    update_sql, params = next(
-        (sql, p) for sql, p in engine.calls if "update stores" in sql.lower()
-    )
+    update_sql, params = next((sql, p) for sql, p in engine.calls if "update stores" in sql.lower())
     low = update_sql.lower()
     assert "status" not in low
     assert params["store_id"] == "store-1"

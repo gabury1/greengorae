@@ -21,6 +21,7 @@ Alembic head(20260703_0001 포함)까지 마이그레이션이 적용돼 있어�
   O6  GET  /control → 현재 상태 조회 (phase는 항상 'controlling' 고정)
   O7  POST /control/overrides kind=setpoint, 영업 외 → 422 (09 시나리오 O4)
 """
+
 from __future__ import annotations
 
 from uuid import UUID
@@ -59,6 +60,7 @@ FAKE_SESSION = DashboardAdminSession(member_id="test", email="test@test.com")
 # 기반 헬퍼
 # ────────────────────────────────────────────────────────────────────────────
 
+
 def _make_engine():
     engine = create_engine(DB_URL)
     try:
@@ -76,10 +78,7 @@ def _make_engine():
                 )
             ).scalar()
             if not exists:
-                pytest.skip(
-                    "control_overrides table not found "
-                    "— migration 20260703_0001 not applied yet"
-                )
+                pytest.skip("control_overrides table not found — migration 20260703_0001 not applied yet")
     except Exception:
         pytest.skip("local postgres unavailable")
     return engine
@@ -102,9 +101,7 @@ def _ensure_store(engine) -> None:
 def _cleanup(engine) -> None:
     with engine.begin() as conn:
         conn.execute(
-            text(
-                "DELETE FROM control_overrides WHERE store_id = cast(:id as uuid)"
-            ),
+            text("DELETE FROM control_overrides WHERE store_id = cast(:id as uuid)"),
             {"id": str(STORE_ID)},
         )
         conn.execute(
@@ -145,6 +142,7 @@ def _build_client(engine) -> TestClient:
 # Fixture
 # ────────────────────────────────────────────────────────────────────────────
 
+
 @pytest.fixture()
 def client():
     engine = _make_engine()
@@ -169,9 +167,7 @@ _VALID_SCHEDULE = {
     },
     "temperature": {
         "default_c": 24.0,
-        "peaks": [
-            {"start": "14:00", "end": "17:00", "target_c": 23.0}
-        ],
+        "peaks": [{"start": "14:00", "end": "17:00", "target_c": 23.0}],
     },
 }
 
@@ -179,6 +175,7 @@ _VALID_SCHEDULE = {
 # ────────────────────────────────────────────────────────────────────────────
 # V1~V9 : PUT /schedule 검증
 # ────────────────────────────────────────────────────────────────────────────
+
 
 def test_v1_put_schedule_valid(client):
     """V1: 유효한 스케줄 저장 → 200."""
@@ -240,9 +237,7 @@ def test_v5_put_schedule_custom_missing_times(client):
         **_VALID_SCHEDULE,
         "operating": {
             **_VALID_SCHEDULE["operating"],
-            "special_days": [
-                {"date": "2026-12-26", "kind": "custom"}
-            ],
+            "special_days": [{"date": "2026-12-26", "kind": "custom"}],
         },
     }
     resp = client.put(f"{_BASE}/schedule", json=bad)
@@ -302,6 +297,7 @@ def test_v9_get_schedule_store_not_found(client):
 # ────────────────────────────────────────────────────────────────────────────
 # O1~O6 : Override CRUD 왕복
 # ────────────────────────────────────────────────────────────────────────────
+
 
 def test_o1_create_off_override(client):
     """O1: kind=off 생성 → 200, status active 또는 scheduled."""

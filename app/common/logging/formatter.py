@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Common · 크로스커팅   [폴더: logging]
 # 왜 이 레이어인가: 어느 도메인·유스케이스에도 속하지 않는 로깅 인프라의 순수 표현 계층이다.
 #   LogRecord 하나를 Loki가 소비할 envelope+payload 1줄 JSON으로 직렬화하고(JsonFormatter),
@@ -9,7 +9,7 @@
 # 경계 점검: ✅ import는 stdlib(json/logging/datetime)와 같은 common 하위 모듈
 #   (app.common.logging.context)뿐 — domain/application/adapters/fastapi/sqlalchemy 무참조.
 #   contextvar(get_request_id)를 통해 request_id를 읽을 뿐 요청 처리 로직엔 관여하지 않는다.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """로그 레코드를 Loki 소비용 구조화 JSON으로 직렬화하는 크로스커팅 로깅 포매터.
 
 핵심 책임:
@@ -40,9 +40,7 @@ _DEFAULT_LOG_GROUP = "system"
 # 미지값·누락은 거부하지 않고 system으로 "접는다"(로그 유실 금지).
 # ★ formatter(envelope)와 emitter(스트림 라벨 승격)가 반드시 이 함수 하나를 공유해야
 #   envelope의 log_group과 Loki 라벨의 log_group이 항상 일치한다.
-_ALLOWED_LOG_GROUPS = frozenset(
-    {"control", "telemetry", "audit", "access", "system", "security"}
-)
+_ALLOWED_LOG_GROUPS = frozenset({"control", "telemetry", "audit", "access", "system", "security"})
 
 
 def normalize_log_group(value: object) -> str:
@@ -53,6 +51,7 @@ def normalize_log_group(value: object) -> str:
     if isinstance(value, str) and value in _ALLOWED_LOG_GROUPS:
         return value
     return _DEFAULT_LOG_GROUP
+
 
 # 호출측이 extra로 관측 필드를 넘길 때 쓰는 네임스페이스 키.
 # LogRecord 예약속성(exc_info/msg/args/levelname 등)과의 충돌을 원천 차단하려고

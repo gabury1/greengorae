@@ -5,6 +5,7 @@ from typing import Optional
 from app.core.domain.services.aircon_service import AirconService
 from app.core.domain.models.composite import AirconWithNodes
 
+
 class GetAirconDetailUsecase:
     """에어컨 상세 조회 유즈케이스.
 

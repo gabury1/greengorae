@@ -1,7 +1,9 @@
 """에어컨 삭제 유스케이스."""
+
 from uuid import UUID
 from app.core.domain.services.aircon_service import AirconService
 from app.core.domain.services.node_service import NodeService
+
 
 class DeleteAirconUsecase:
     """에어컨 삭제 유즈케이스.
@@ -26,6 +28,7 @@ class DeleteAirconUsecase:
         if detail is None:
             # 에러 심볼을 함수 지역에서 import — 핵심 협력자가 아닌 예외 경로라 상단 오염 회피
             from app.common.error import AppException, DashboardErrorCode
+
             raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
         # 삭제(3)보다 노드 해제(2)를 먼저 — 에어컨 삭제 후엔 aircon_id로 노드를 못 찾아
         # 고아 참조가 남을 수 있으므로 순서가 곧 정합성 보장

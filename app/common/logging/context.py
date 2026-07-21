@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Common · 크로스커팅 (로깅 상관관계 인프라)   [폴더: logging]
 # 왜 이 레이어인가: 요청 하나가 만들어내는 모든 로그를 같은 request_id로 묶기 위한
 #   상관관계(correlation) 배선이다. contextvar로 요청 스코프 id를 심고(get_request_id),
@@ -9,7 +9,7 @@
 # 경계 점검: ✅ import는 stdlib(uuid/contextvars)와 Starlette뿐 — core.{domain,application,ports}를
 #   전혀 건드리지 않는다. 방향은 인프라→인프라로 닫혀 있고 안쪽 레이어로의 역의존 없음.
 #   (Starlette 직접 의존은 이 파일이 driving측 미들웨어이자 로깅 배선이라 정당하다.)
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """요청 단위 로그 상관관계(request_id) 배선.
 
 목적: 한 HTTP 요청이 처리되는 동안 발생한 모든 로그가 동일한 request_id를
@@ -21,6 +21,7 @@
 주요 협력자: Starlette 미들웨어 스택(구동측), 로깅 formatter(이 contextvar를 소비하는 쪽).
             도메인·애플리케이션 코드와는 직접 협력하지 않는다.
 """
+
 import uuid
 from contextvars import ContextVar
 

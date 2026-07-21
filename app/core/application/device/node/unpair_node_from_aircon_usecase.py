@@ -3,6 +3,7 @@
 from uuid import UUID
 from app.core.domain.services.node_service import NodeService
 
+
 class UnpairNodeFromAirconUsecase:
     """노드 페어링 해제 유즈케이스.
 

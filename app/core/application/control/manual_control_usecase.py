@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Application · Use Case   [폴더: application/control]
 # 왜 이 레이어인가: 대시보드 "수동 에어컨 제어" 한 유스케이스를 조율한다.
 #   repo(영속성 포트)로 대상 조회·명령 레코드 생성/상태갱신을 하고, command_service(발행 포트)로
@@ -9,7 +9,7 @@
 #   repo·command_service는 생성자로 주입받는 추상(포트)이라 구체 어댑터를 직접 참조하지 않는다.
 #   Command·DashboardManualControlResult는 도메인 모델, DashboardAdminSession은 포트 타입 — 화살표가
 #   모두 안쪽을 향한다.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """수동 에어컨 제어 유스케이스.
 
 목적: 관리자가 대시보드에서 특정 에어컨에 IR 명령(전원/모드/온도/풍량/스윙)을 직접 내릴 때
@@ -25,6 +25,7 @@
 - 도메인: Command(IR 페이로드 계약·빌더), DashboardManualControlResult(결과 값객체).
 - 포트: DashboardAdminSession(인증된 관리자 신원).
 """
+
 import logging
 
 from app.common.error import AppException, DashboardErrorCode
@@ -70,18 +71,20 @@ class ManualControlUsecase:
 
         logger.info(
             "수동 제어 접수",
-            extra={"_obs": {
-                "event": "manual_control",
-                "log_group": "control",
-                "payload": {
-                    "admin_id": str(admin.member_id),
-                    "store_id": str(store_id),
-                    "aircon_id": str(request.aircon_id),
-                    "control_request_id": str(records.control_request_id),
-                    "power": request.power,
-                    "target_temp_c": request.target_temp_c,
-                },
-            }},
+            extra={
+                "_obs": {
+                    "event": "manual_control",
+                    "log_group": "control",
+                    "payload": {
+                        "admin_id": str(admin.member_id),
+                        "store_id": str(store_id),
+                        "aircon_id": str(request.aircon_id),
+                        "control_request_id": str(records.control_request_id),
+                        "power": request.power,
+                        "target_temp_c": request.target_temp_c,
+                    },
+                }
+            },
         )
 
         # MQTT 계층은 MAC 기반 — UUID로 발행하면 허브가 못 받는다
@@ -98,7 +101,9 @@ class ManualControlUsecase:
             # FE에는 고정 사유만 저장해(원인 SQL/예외 누설 방지) 정상 응답으로 결과를 돌려준다.
             logger.exception(
                 "manual control publish failed: store=%s aircon=%s command=%s",
-                store_id, request.aircon_id, records.command_id,
+                store_id,
+                request.aircon_id,
+                records.command_id,
             )
             self.repo.mark_dashboard_device_command_failed(records.command_id, PUBLISH_FAILED_REASON)
             return DashboardManualControlResult(

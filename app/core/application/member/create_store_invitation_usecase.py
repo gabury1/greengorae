@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Application · Use Case   [폴더: application/member]
 # 왜 이 레이어인가: 매장 연결 키 발급이라는 하나의 유스케이스를 조율한다 —
 #   평문 키 생성 → 만료시각 계산 → AuthRepository 포트로 저장 위임 → 결과 DTO 반환.
@@ -7,7 +7,7 @@
 # 의존 규칙: application → ports·domain 만 import. 어댑터·DB드라이버·프레임워크 직접 import 금지.
 # 경계 점검: ✅ import는 stdlib(secrets/datetime/uuid)와 ports.auth_repository(포트 계약)뿐.
 #   구체 repository 구현이나 sqlalchemy/fastapi를 직접 참조하지 않고 AuthRepository 포트로만 소통 → 규칙 준수.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """매장 연결 키(owner 초대코드) 발급 유즈케이스 모듈.
 
 목적: 매장 소유자를 초대하기 위한 1회용 연결 키를 발급한다.
@@ -37,9 +37,7 @@ _EXPIRES_IN = timedelta(days=7)
 
 def _generate_connection_key() -> str:
     # secrets.choice = CSPRNG. 초대코드는 추측 시 매장 탈취로 이어지므로 random 대신 필수.
-    return "".join(
-        secrets.choice(_CONNECTION_KEY_ALPHABET) for _ in range(_CONNECTION_KEY_LENGTH)
-    )
+    return "".join(secrets.choice(_CONNECTION_KEY_ALPHABET) for _ in range(_CONNECTION_KEY_LENGTH))
 
 
 class CreateStoreInvitationUsecase:

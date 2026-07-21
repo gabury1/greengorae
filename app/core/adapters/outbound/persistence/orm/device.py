@@ -66,9 +66,7 @@ class Node(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     # aircon_id: 노드가 허브에 먼저 붙고 에어컨 페어링은 나중(20260608_0001) — nullable.
-    aircon_id: Mapped[Optional[uuid.UUID]] = mapped_column(
-        ForeignKey("aircons.id"), default=None
-    )
+    aircon_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("aircons.id"), default=None)
     hub_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hubs.id"))
     name: Mapped[Optional[str]] = mapped_column(Text, default=None)
     mac_address: Mapped[str] = mapped_column(Text)

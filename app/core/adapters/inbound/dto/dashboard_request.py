@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Adapters · Inbound(driving)   [폴더: adapters/inbound/dto]
 # 왜 이 레이어인가: HTTP 요청 본문(JSON)을 애플리케이션이 다룰 수 있는 타입 있는
 #   커맨드 객체로 '번역'하는 입력 경계의 계약. Pydantic 검증(형식·범위·partial-update 규칙)으로
@@ -8,7 +8,7 @@
 # 경계 점검: ✅ import는 pydantic(프레임워크)과 domain.models.schedule(StoreSchedule)뿐.
 #   도메인을 스키마 SoT로 재사용(line 8·111)하는 건 어댑터→도메인 정방향이라 규칙 준수.
 #   유스케이스 참조 없음(주석에 언급된 ManageOverrideUsecase는 실제 import 아님, line 257).
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """대시보드/설치/제어 인바운드 REST 요청 DTO 모음.
 
 목적: FastAPI 라우터가 받는 JSON 본문을 Pydantic 모델로 파싱·검증해 유스케이스에 넘길
@@ -303,12 +303,8 @@ class CreateOverrideRequest(BaseModel):
         # 냉난방 오작동/장비 보호를 위해 입력 경계에서 못 박는다 (도메인까지 흘려보내지 않음).
         if self.kind == "setpoint":
             if self.payload is None or self.payload.get("target_temp_c") is None:
-                raise ValueError(
-                    "setpoint 오버라이드는 payload.target_temp_c가 필수입니다"
-                )
+                raise ValueError("setpoint 오버라이드는 payload.target_temp_c가 필수입니다")
             temp = self.payload["target_temp_c"]
             if not (18.0 <= float(temp) <= 30.0):
-                raise ValueError(
-                    f"target_temp_c 범위 오류: {temp} (허용: 18~30℃)"
-                )
+                raise ValueError(f"target_temp_c 범위 오류: {temp} (허용: 18~30℃)")
         return self

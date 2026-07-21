@@ -1,11 +1,11 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Application · Use Case (집약 배럴)   [폴더: application]
 # 왜 이 레이어인가: 이 파일은 로직이 없는 패키지 배럴(re-export)이다. control/device/store/auth 등
 #   각 유스케이스 서브모듈의 Usecase 클래스들을 한곳에 모아 application 패키지의 공개 API로 노출한다.
 #   즉 "driving 어댑터가 무엇을 조율자로 부를 수 있는가"의 목록 — 애플리케이션 레이어의 정면 현관.
 # 의존 규칙: application은 ports·domain·같은 레이어(application) 내부만 import. adapters/fastapi/sqlalchemy 직접 import 금지.
 # 경계 점검: ✅ import 대상이 전부 app.core.application.* (동일 레이어)뿐 — 바깥(adapters)·프레임워크·인프라 참조 0. 배럴로서 경계 위반 없음.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """application 레이어의 유스케이스 집약 배럴(public API).
 
 목적: auth·control·device·feedback·insights·member·ops·store 서브모듈에 흩어진

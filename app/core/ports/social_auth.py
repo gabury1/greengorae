@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Ports · 계약   [폴더: ports]
 # 왜 이 레이어인가: 소셜 로그인 검증에 필요한 인터페이스(SocialProviderVerifier
 #   Protocol)와 그 계약이 오가는 값객체(SocialCredential 입력 / SocialAccount 출력)를
@@ -10,7 +10,7 @@
 # 경계 점검: ✅ import는 stdlib(dataclasses, typing)와 동일 ports 레이어의
 #   auth_repository.OAuthProvider 뿐. 인프라·프레임워크 유입 없음. Protocol로 계약만 선언하고
 #   구현 클래스는 존재하지 않아 포트로서 정상.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """소셜 인증(OAuth/OIDC) provider 검증 포트.
 
 목적: 외부 소셜 자격증명을 검증해 신원(SocialAccount)으로 환원하는 계약을 정의한다.
@@ -21,6 +21,7 @@
 주요 협력자: ports.auth_repository.OAuthProvider(provider 열거)를 재사용하고, 실제 구현은
   provider별 outbound 어댑터가 담당한다. 유스케이스는 이 Protocol에만 의존한다.
 """
+
 from dataclasses import dataclass
 from typing import Literal, Protocol, runtime_checkable
 

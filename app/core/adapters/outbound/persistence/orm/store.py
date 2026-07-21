@@ -143,9 +143,7 @@ class DeviceCommand(Base):
     __tablename__ = "device_commands"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
-    decision_id: Mapped[Optional[uuid.UUID]] = mapped_column(
-        ForeignKey("control_decisions.id"), default=None
-    )
+    decision_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("control_decisions.id"), default=None)
     aircon_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("aircons.id"), default=None)
     node_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("nodes.id"), default=None)
     hub_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("hubs.id"), default=None)

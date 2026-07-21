@@ -173,9 +173,24 @@ def test_recent_events_uses_cursor_pagination_with_stable_sort():
     usecase = GetMobileRecentEventsUsecase(
         FakeRecentEventsRepository(
             [
-                source(source_type="comfort_feedback", source_id="c", created_at=same_time, feedback_type="PAUSE_AUTOMATION"),
-                source(source_type="comfort_feedback", source_id="b", created_at=same_time, feedback_type="TOO_COLD"),
-                source(source_type="comfort_feedback", source_id="a", created_at=same_time, feedback_type="TOO_HOT"),
+                source(
+                    source_type="comfort_feedback",
+                    source_id="c",
+                    created_at=same_time,
+                    feedback_type="PAUSE_AUTOMATION",
+                ),
+                source(
+                    source_type="comfort_feedback",
+                    source_id="b",
+                    created_at=same_time,
+                    feedback_type="TOO_COLD",
+                ),
+                source(
+                    source_type="comfort_feedback",
+                    source_id="a",
+                    created_at=same_time,
+                    feedback_type="TOO_HOT",
+                ),
             ]
         )
     )
@@ -198,9 +213,24 @@ def test_recent_events_cursor_uses_last_visible_event_when_filtered_rows_precede
     usecase = GetMobileRecentEventsUsecase(
         FakeRecentEventsRepository(
             [
-                source(source_type="comfort_feedback", source_id="a-filtered", created_at=same_time, feedback_type="UNKNOWN"),
-                source(source_type="comfort_feedback", source_id="b-visible", created_at=same_time, feedback_type="TOO_HOT"),
-                source(source_type="comfort_feedback", source_id="c-visible", created_at=same_time, feedback_type="TOO_COLD"),
+                source(
+                    source_type="comfort_feedback",
+                    source_id="a-filtered",
+                    created_at=same_time,
+                    feedback_type="UNKNOWN",
+                ),
+                source(
+                    source_type="comfort_feedback",
+                    source_id="b-visible",
+                    created_at=same_time,
+                    feedback_type="TOO_HOT",
+                ),
+                source(
+                    source_type="comfort_feedback",
+                    source_id="c-visible",
+                    created_at=same_time,
+                    feedback_type="TOO_COLD",
+                ),
             ]
         )
     )

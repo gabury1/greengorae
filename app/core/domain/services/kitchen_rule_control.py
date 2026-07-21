@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Domain · Service   [폴더: domain/services]
 # 왜 이 레이어인가: CLOSED 주방 존의 상태전이(IDLE/COOLING/VENTING FSM)를 순수 함수로 '판정'만 한다.
 #   입력(상태·관측·now·config)만 받아 (새 상태, 발행 명령|None)을 반환할 뿐 I/O·발행·시간읽기를 스스로 하지 않는다.
@@ -6,7 +6,7 @@
 # 의존 규칙: domain은 아무것도 바깥에서 import하지 않는다(같은 domain 계층끼리만 허용, ports/adapters/framework 금지).
 # 경계 점검: ✅ import는 dataclasses·datetime(stdlib) + domain.models.rule_control + domain.services.zone_rule_control 뿐.
 #   인프라·포트·fastapi·pydantic 세션 등 바깥 의존 0. model_copy는 도메인 모델(KitchenControlState) 자신의 메서드라 경계 위반 아님.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """CLOSED 주방 FSM — IDLE/COOLING/VENTING. 순수 함수.
 
 목적: CLOSED phase에서 주방 존 에어컨을 과열 냉각→코일 건조 송풍→정지 순환으로 몰아가는
@@ -26,6 +26,7 @@ domain.services.zone_rule_control(신선도 분류 classify_freshness·fresh_pai
 반환 계약: (새 상태, 발행할 명령 | None). None이면 이 틱에 발행 없음 —
 동일 desired 유지 중 재발행은 usecase의 30분 재단언이 담당한다.
 """
+
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -45,11 +46,11 @@ from app.core.domain.services.zone_rule_control import (
 
 @dataclass(frozen=True)
 class KitchenRuleConfig:
-    trigger_c: float = 28.0   # 감시 발동 온도
-    stop_c: float = 25.0      # 냉각 완료 → 송풍 전환 온도
-    target_c: float = 22.0    # 냉각 목표 (고객 명시 요구: 22°C 강풍)
+    trigger_c: float = 28.0  # 감시 발동 온도
+    stop_c: float = 25.0  # 냉각 완료 → 송풍 전환 온도
+    target_c: float = 22.0  # 냉각 목표 (고객 명시 요구: 22°C 강풍)
     vent_seconds: int = 1800  # 코일 건조 송풍 시간
-    high_c: float = 24.0      # stale 해제용 보수 온도 (policy H)
+    high_c: float = 24.0  # stale 해제용 보수 온도 (policy H)
 
 
 _OFF = DesiredCommand(power=False)

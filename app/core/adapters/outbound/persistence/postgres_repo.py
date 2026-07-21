@@ -63,9 +63,10 @@ class PostgresRepository(SensorRepository):
 
     def verify_ready(self) -> None:
         with self.engine.connect() as conn:
-            missing_tables = conn.execute(
-                text(
-                    """
+            missing_tables = (
+                conn.execute(
+                    text(
+                        """
                     select required.name
                     from (
                         values
@@ -89,26 +90,42 @@ class PostgresRepository(SensorRepository):
                     ) as required(name)
                     where to_regclass(required.name) is null
                     """
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             _db_host = getattr(getattr(self.engine, "url", None), "host", None)
             if missing_tables:
-                _logger.error("DB schema not ready", extra={"_obs": {
-                    "event": "db_schema_check_failed", "log_group": "system",
-                    "payload": {
-                        "database_host": _db_host,
-                        "missing_tables": ",".join(missing_tables),
+                _logger.error(
+                    "DB schema not ready",
+                    extra={
+                        "_obs": {
+                            "event": "db_schema_check_failed",
+                            "log_group": "system",
+                            "payload": {
+                                "database_host": _db_host,
+                                "missing_tables": ",".join(missing_tables),
+                            },
+                        }
                     },
-                }})
+                )
                 from app.common.error import AppException, InfraErrorCode
+
                 raise AppException(InfraErrorCode.DB_NOT_READY)
-            _logger.info("DB schema ready", extra={"_obs": {
-                "event": "db_schema_ready", "log_group": "system",
-                "payload": {
-                    "database_host": _db_host,
-                    "missing_tables": "",
+            _logger.info(
+                "DB schema ready",
+                extra={
+                    "_obs": {
+                        "event": "db_schema_ready",
+                        "log_group": "system",
+                        "payload": {
+                            "database_host": _db_host,
+                            "missing_tables": "",
+                        },
+                    }
                 },
-            }})
+            )
 
     def save_sensor_reading(self, node_id, temperature, humidity, extra, measured_at) -> None:
         import json as _json
@@ -165,33 +182,41 @@ class PostgresRepository(SensorRepository):
 
     def get_reports(self, limit: int = 100) -> list[SensorReportRecord]:
         with self.engine.connect() as conn:
-            rows = conn.execute(
-                text(
-                    """
+            rows = (
+                conn.execute(
+                    text(
+                        """
                     select *
                     from runtime.sensor_reports
                     order by id desc
                     limit :limit
                     """
-                ),
-                {"limit": limit},
-            ).mappings().all()
+                    ),
+                    {"limit": limit},
+                )
+                .mappings()
+                .all()
+            )
         result = [self._report_record(row) for row in rows]
         result.reverse()
         return result
 
     def get_latest_report(self) -> Optional[SensorReport]:
         with self.engine.connect() as conn:
-            row = conn.execute(
-                text(
-                    """
+            row = (
+                conn.execute(
+                    text(
+                        """
                     select *
                     from runtime.sensor_reports
                     order by id desc
                     limit 1
                     """
+                    )
                 )
-            ).mappings().first()
+                .mappings()
+                .first()
+            )
         if row is None:
             return None
         return SensorReport(
@@ -211,15 +236,19 @@ class PostgresRepository(SensorRepository):
 
     def get_latest_by_node(self) -> dict[str, SensorReportRecord]:
         with self.engine.connect() as conn:
-            rows = conn.execute(
-                text(
-                    """
+            rows = (
+                conn.execute(
+                    text(
+                        """
                     select distinct on (node_id) *
                     from runtime.sensor_reports
                     order by node_id, id desc
                     """
+                    )
                 )
-            ).mappings().all()
+                .mappings()
+                .all()
+            )
         return {row["node_id"]: self._report_record(row) for row in rows}
 
     def get_max_cmd_id(self) -> int:
@@ -309,18 +338,22 @@ class PostgresRepository(SensorRepository):
 
     def get_command_logs(self, hub_id: str, limit: int = 50) -> list[CommandLog]:
         with self.engine.connect() as conn:
-            rows = conn.execute(
-                text(
-                    """
+            rows = (
+                conn.execute(
+                    text(
+                        """
                     select *
                     from runtime.command_logs
                     where hub_id = :hub_id
                     order by id desc
                     limit :limit
                     """
-                ),
-                {"hub_id": hub_id, "limit": limit},
-            ).mappings().all()
+                    ),
+                    {"hub_id": hub_id, "limit": limit},
+                )
+                .mappings()
+                .all()
+            )
         return [
             CommandLog(
                 id=row["id"],
@@ -399,9 +432,10 @@ class PostgresRepository(SensorRepository):
     def list_store_summaries(self) -> list[DashboardStoreSummary]:
         """대시보드 매장 목록용 요약(상태·온라인 집계 포함) 리스트를 반환한다."""
         with self.engine.connect() as conn:
-            rows = conn.execute(
-                text(
-                    """
+            rows = (
+                conn.execute(
+                    text(
+                        """
                     select
                         s.id::text as id,
                         s.name,
@@ -444,12 +478,15 @@ class PostgresRepository(SensorRepository):
                              latest_sensor.temperature, latest_sensor.humidity, latest_sensor.measured_at
                     order by s.created_at desc
                     """
-                ),
-                {
-                    "offline_threshold": self.device_offline_threshold_seconds,
-                    "hub_offline_threshold": self.hub_offline_threshold_seconds,
-                },
-            ).mappings().all()
+                    ),
+                    {
+                        "offline_threshold": self.device_offline_threshold_seconds,
+                        "hub_offline_threshold": self.hub_offline_threshold_seconds,
+                    },
+                )
+                .mappings()
+                .all()
+            )
 
         return [
             DashboardStoreSummary(
@@ -479,9 +516,10 @@ class PostgresRepository(SensorRepository):
     def get_store_detail(self, store_id: str) -> Optional[DashboardStoreDetail]:
         """대시보드 매장 상세(여러 도메인 집계 조립) projection을 반환한다(없으면 None)."""
         with self.engine.connect() as conn:
-            store = conn.execute(
-                text(
-                    """
+            store = (
+                conn.execute(
+                    text(
+                        """
                     select
                         id::text as id,
                         name,
@@ -492,18 +530,22 @@ class PostgresRepository(SensorRepository):
                     from stores
                     where id = :store_id
                     """
-                ),
-                {"store_id": store_id},
-            ).mappings().first()
+                    ),
+                    {"store_id": store_id},
+                )
+                .mappings()
+                .first()
+            )
 
             if store is None:
                 return None
 
             # B-b: 목록(list_store_summaries)과 동일 기준의 최신 리딩 —
             # 매장 귀속은 허브 소속 경로 (언페어 노드 리딩도 유지)
-            latest_sensor = conn.execute(
-                text(
-                    """
+            latest_sensor = (
+                conn.execute(
+                    text(
+                        """
                     select sr.temperature, sr.humidity, sr.measured_at
                     from sensor_readings sr
                     join nodes n on n.id = sr.node_id
@@ -512,13 +554,17 @@ class PostgresRepository(SensorRepository):
                     order by sr.measured_at desc, sr.id desc
                     limit 1
                     """
-                ),
-                {"store_id": store_id},
-            ).mappings().first()
+                    ),
+                    {"store_id": store_id},
+                )
+                .mappings()
+                .first()
+            )
 
-            owner_rows = conn.execute(
-                text(
-                    """
+            owner_rows = (
+                conn.execute(
+                    text(
+                        """
                     select
                         m.id::text as member_id,
                         m.name,
@@ -531,13 +577,17 @@ class PostgresRepository(SensorRepository):
                       and ms.status = 'active'
                     order by ms.created_at asc, ms.id asc
                     """
-                ),
-                {"store_id": store_id},
-            ).mappings().all()
+                    ),
+                    {"store_id": store_id},
+                )
+                .mappings()
+                .all()
+            )
 
-            aircons = conn.execute(
-                text(
-                    """
+            aircons = (
+                conn.execute(
+                    text(
+                        """
                     select
                         id::text as id,
                         name,
@@ -550,13 +600,17 @@ class PostgresRepository(SensorRepository):
                     where store_id = :store_id
                     order by name
                     """
-                ),
-                {"store_id": store_id},
-            ).mappings().all()
+                    ),
+                    {"store_id": store_id},
+                )
+                .mappings()
+                .all()
+            )
 
-            hubs = conn.execute(
-                text(
-                    """
+            hubs = (
+                conn.execute(
+                    text(
+                        """
                     select
                         id::text as id,
                         name,
@@ -575,13 +629,17 @@ class PostgresRepository(SensorRepository):
                     where store_id = :store_id
                     order by name
                     """
-                ),
-                {"store_id": store_id, "hub_offline_threshold": self.hub_offline_threshold_seconds},
-            ).mappings().all()
+                    ),
+                    {"store_id": store_id, "hub_offline_threshold": self.hub_offline_threshold_seconds},
+                )
+                .mappings()
+                .all()
+            )
 
-            nodes = conn.execute(
-                text(
-                    """
+            nodes = (
+                conn.execute(
+                    text(
+                        """
                     select
                         n.id::text as id,
                         n.aircon_id::text as aircon_id,
@@ -603,13 +661,17 @@ class PostgresRepository(SensorRepository):
                     where a.store_id = :store_id
                     order by n.node_type, n.name nulls last, n.id
                     """
-                ),
-                {"store_id": store_id, "offline_threshold": self.device_offline_threshold_seconds},
-            ).mappings().all()
+                    ),
+                    {"store_id": store_id, "offline_threshold": self.device_offline_threshold_seconds},
+                )
+                .mappings()
+                .all()
+            )
 
-            policy = conn.execute(
-                text(
-                    """
+            policy = (
+                conn.execute(
+                    text(
+                        """
                     select
                         id::text as id,
                         mode,
@@ -624,9 +686,12 @@ class PostgresRepository(SensorRepository):
                     order by created_at desc
                     limit 1
                     """
-                ),
-                {"store_id": store_id},
-            ).mappings().first()
+                    ),
+                    {"store_id": store_id},
+                )
+                .mappings()
+                .first()
+            )
 
         owners = [
             DashboardStoreOwner(
@@ -720,9 +785,10 @@ class PostgresRepository(SensorRepository):
             if not store_exists:
                 return None
 
-            rows = conn.execute(
-                text(
-                    """
+            rows = (
+                conn.execute(
+                    text(
+                        """
                     select
                         dc.id::text as id,
                         dc.command_type,
@@ -756,9 +822,12 @@ class PostgresRepository(SensorRepository):
                     order by dc.created_at desc, dc.id desc
                     limit :limit
                     """
-                ),
-                {"store_id": store_id, "limit": limit},
-            ).mappings().all()
+                    ),
+                    {"store_id": store_id, "limit": limit},
+                )
+                .mappings()
+                .all()
+            )
 
         return [
             DashboardCommandLog(
@@ -793,9 +862,10 @@ class PostgresRepository(SensorRepository):
             if not store_exists:
                 return None
 
-            rows = conn.execute(
-                text(
-                    """
+            rows = (
+                conn.execute(
+                    text(
+                        """
                     select
                         sr.id::text as id,
                         sr.node_id::text as node_id,
@@ -812,9 +882,12 @@ class PostgresRepository(SensorRepository):
                     order by sr.measured_at desc, sr.id desc
                     limit :limit
                     """
-                ),
-                {"store_id": store_id, "limit": limit},
-            ).mappings().all()
+                    ),
+                    {"store_id": store_id, "limit": limit},
+                )
+                .mappings()
+                .all()
+            )
 
         return [
             DashboardSensorReadingLog(
@@ -857,9 +930,10 @@ class PostgresRepository(SensorRepository):
                 {"store_id": store_id},
             ).scalar_one()
 
-            rows = conn.execute(
-                text(
-                    """
+            rows = (
+                conn.execute(
+                    text(
+                        """
                     select
                         cd.aircon_id::text as aircon_id,
                         cd.decided_action,
@@ -890,9 +964,12 @@ class PostgresRepository(SensorRepository):
                     where cd.store_id = :store_id
                     order by cd.cycle_at asc, cd.id asc
                     """
-                ),
-                {"store_id": store_id},
-            ).mappings().all()
+                    ),
+                    {"store_id": store_id},
+                )
+                .mappings()
+                .all()
+            )
 
         return DashboardSavingsEstimateInputs(
             active_ac_count=active_ac_count,
@@ -913,9 +990,10 @@ class PostgresRepository(SensorRepository):
         aircon_id: str,
     ) -> Optional[DashboardManualControlTarget]:
         with self.engine.connect() as conn:
-            row = conn.execute(
-                text(
-                    """
+            row = (
+                conn.execute(
+                    text(
+                        """
                     select
                         a.id::text as aircon_id,
                         h.id::text as hub_id,
@@ -937,9 +1015,12 @@ class PostgresRepository(SensorRepository):
                         n.created_at asc
                     limit 1
                     """
-                ),
-                {"store_id": store_id, "aircon_id": aircon_id},
-            ).mappings().first()
+                    ),
+                    {"store_id": store_id, "aircon_id": aircon_id},
+                )
+                .mappings()
+                .first()
+            )
 
         if row is None:
             return None
@@ -962,6 +1043,7 @@ class PostgresRepository(SensorRepository):
         target = self.get_dashboard_manual_control_target(store_id, aircon_id)
         if target is None:
             from app.common.error import AppException, DashboardErrorCode
+
             raise AppException(DashboardErrorCode.DASHBOARD_AIRCON_NOT_FOUND)
 
         control_request_id = uuid7()
@@ -1016,9 +1098,7 @@ class PostgresRepository(SensorRepository):
             command_id=str(command_id),
         )
 
-    def record_rule_device_command(
-        self, cmd_id: int, aircon_id, node_id, hub_id, payload: dict
-    ) -> None:
+    def record_rule_device_command(self, cmd_id: int, aircon_id, node_id, hub_id, payload: dict) -> None:
         """규칙 자동제어 IR 명령을 device_commands에 기록 — 대시보드 명령뷰 가시성용.
 
         source='SYSTEM'(AUTO는 decision_id 필수라 회피). payload에 mqtt_cmd_id를 심어
@@ -1092,9 +1172,10 @@ class PostgresRepository(SensorRepository):
     ) -> ComfortFeedback:
         feedback_id = uuid7()
         with self.engine.begin() as conn:
-            row = conn.execute(
-                text(
-                    """
+            row = (
+                conn.execute(
+                    text(
+                        """
                     insert into comfort_feedback (
                         id, store_id, member_id, feedback_type
                     )
@@ -1108,14 +1189,17 @@ class PostgresRepository(SensorRepository):
                         feedback_type,
                         created_at
                     """
-                ),
-                {
-                    "id": feedback_id,
-                    "store_id": store_id,
-                    "member_id": member_id,
-                    "feedback_type": feedback_type,
-                },
-            ).mappings().one()
+                    ),
+                    {
+                        "id": feedback_id,
+                        "store_id": store_id,
+                        "member_id": member_id,
+                        "feedback_type": feedback_type,
+                    },
+                )
+                .mappings()
+                .one()
+            )
 
         return ComfortFeedback(
             id=row["id"],
@@ -1128,9 +1212,10 @@ class PostgresRepository(SensorRepository):
     def get_store_settings(self, store_id: str) -> Optional[MobileSettings]:
         """매장의 모바일 설정(온도범위·영업시간)을 조회한다(없으면 None)."""
         with self.engine.connect() as conn:
-            row = conn.execute(
-                text(
-                    """
+            row = (
+                conn.execute(
+                    text(
+                        """
                     select
                         s.business_hours,
                         cp.min_target_temp,
@@ -1143,9 +1228,12 @@ class PostgresRepository(SensorRepository):
                     where s.id = :store_id
                     limit 1
                     """
-                ),
-                {"store_id": store_id},
-            ).mappings().first()
+                    ),
+                    {"store_id": store_id},
+                )
+                .mappings()
+                .first()
+            )
 
         if row is None:
             return None
@@ -1177,9 +1265,10 @@ class PostgresRepository(SensorRepository):
     ) -> Optional[MobileTemperatureRange]:
         """매장 대표 제어정책의 목표 온도범위를 갱신하고 반영된 값을 반환한다(대상 없으면 None)."""
         with self.engine.begin() as conn:
-            row = conn.execute(
-                text(
-                    """
+            row = (
+                conn.execute(
+                    text(
+                        """
                     update control_policies
                     set
                         min_target_temp = :min_c,
@@ -1191,9 +1280,12 @@ class PostgresRepository(SensorRepository):
                       and status = 'ACTIVE'
                     returning min_target_temp, max_target_temp
                     """
-                ),
-                {"store_id": store_id, "min_c": min_c, "max_c": max_c},
-            ).mappings().first()
+                    ),
+                    {"store_id": store_id, "min_c": min_c, "max_c": max_c},
+                )
+                .mappings()
+                .first()
+            )
 
         if row is None:
             return None
@@ -1215,9 +1307,10 @@ class PostgresRepository(SensorRepository):
     ) -> Optional[dict]:
         """매장 영업시간(JSONB)을 교체하고 저장된 값을 반환한다(대상 없으면 None)."""
         with self.engine.begin() as conn:
-            row = conn.execute(
-                text(
-                    """
+            row = (
+                conn.execute(
+                    text(
+                        """
                     update stores
                     set
                         business_hours = :business_hours,
@@ -1225,9 +1318,12 @@ class PostgresRepository(SensorRepository):
                     where id = :store_id
                     returning business_hours
                     """
-                ).bindparams(bindparam("business_hours", type_=postgresql.JSONB)),
-                {"store_id": store_id, "business_hours": business_hours},
-            ).mappings().first()
+                    ).bindparams(bindparam("business_hours", type_=postgresql.JSONB)),
+                    {"store_id": store_id, "business_hours": business_hours},
+                )
+                .mappings()
+                .first()
+            )
 
         if row is None:
             return None
@@ -1235,9 +1331,10 @@ class PostgresRepository(SensorRepository):
 
     def list_mobile_recent_event_sources(self, store_id: str) -> list[MobileRecentEventSource]:
         with self.engine.connect() as conn:
-            rows = conn.execute(
-                text(
-                    """
+            rows = (
+                conn.execute(
+                    text(
+                        """
                     select
                         'comfort_feedback' as source_type,
                         cf.id::text as source_id,
@@ -1276,9 +1373,12 @@ class PostgresRepository(SensorRepository):
                     order by created_at desc
                     limit :limit
                     """
-                ),
-                {"store_id": store_id, "limit": 500},
-            ).mappings().all()
+                    ),
+                    {"store_id": store_id, "limit": 500},
+                )
+                .mappings()
+                .all()
+            )
 
         return [
             MobileRecentEventSource(
@@ -1299,9 +1399,10 @@ class PostgresRepository(SensorRepository):
     def get_store_status_snapshot(self, store_id: str) -> Optional[MobileHomeSnapshot]:
         """모바일 홈용 매장 현황 스냅샷(정책·센서·제어 상태 집계)을 반환한다(없으면 None)."""
         with self.engine.connect() as conn:
-            row = conn.execute(
-                text(
-                    """
+            row = (
+                conn.execute(
+                    text(
+                        """
                     select
                         s.id::text as store_id,
                         s.name as store_name,
@@ -1389,9 +1490,12 @@ class PostgresRepository(SensorRepository):
 	                    where s.id = :store_id
                     limit 1
                     """
-                ),
-                {"store_id": store_id},
-            ).mappings().first()
+                    ),
+                    {"store_id": store_id},
+                )
+                .mappings()
+                .first()
+            )
 
         if row is None:
             return None
@@ -1422,9 +1526,10 @@ class PostgresRepository(SensorRepository):
         리딩 없는 에어컨도 포함(latest_* None). 정렬은 이름 → 생성순으로 일관되게.
         """
         with self.engine.connect() as conn:
-            rows = conn.execute(
-                text(
-                    """
+            rows = (
+                conn.execute(
+                    text(
+                        """
                     select
                         a.id::text as aircon_id,
                         a.name as aircon_name,
@@ -1448,9 +1553,12 @@ class PostgresRepository(SensorRepository):
                       and a.status = 'ACTIVE'
                     order by a.name asc, a.created_at asc, a.id asc
                     """
-                ),
-                {"store_id": store_id},
-            ).mappings().all()
+                    ),
+                    {"store_id": store_id},
+                )
+                .mappings()
+                .all()
+            )
 
         return [
             MobileHomeZoneSnapshot(
@@ -1470,10 +1578,14 @@ class PostgresRepository(SensorRepository):
         매장 없음 → None. 깨진 JSONB → ValidationError 잡아 StoreSchedule() 강하 + 에러 로그.
         """
         with self.engine.connect() as conn:
-            row = conn.execute(
-                text("SELECT schedule FROM stores WHERE id = cast(:store_id as uuid)"),
-                {"store_id": store_id},
-            ).mappings().first()
+            row = (
+                conn.execute(
+                    text("SELECT schedule FROM stores WHERE id = cast(:store_id as uuid)"),
+                    {"store_id": store_id},
+                )
+                .mappings()
+                .first()
+            )
 
         if row is None:
             return None
@@ -1509,17 +1621,21 @@ class PostgresRepository(SensorRepository):
         """stores.schedule 전체 교체. 매장 없으면 None 반환."""
         schedule_dict = json.loads(schedule.model_dump_json())
         with self.engine.begin() as conn:
-            row = conn.execute(
-                text(
-                    """
+            row = (
+                conn.execute(
+                    text(
+                        """
                     UPDATE stores
                     SET schedule = cast(:schedule as jsonb), updated_at = now()
                     WHERE id = cast(:store_id as uuid)
                     RETURNING schedule
                     """
-                ).bindparams(bindparam("schedule", type_=postgresql.JSONB)),
-                {"store_id": store_id, "schedule": schedule_dict},
-            ).mappings().first()
+                    ).bindparams(bindparam("schedule", type_=postgresql.JSONB)),
+                    {"store_id": store_id, "schedule": schedule_dict},
+                )
+                .mappings()
+                .first()
+            )
 
         if row is None:
             return None
@@ -1539,9 +1655,10 @@ class PostgresRepository(SensorRepository):
     def get_store_zone_temperatures(self, store_id: str) -> list[dict[str, Any]]:
         """매장 에어컨별 최신 센서 온도 반환. [{"name": str, "temp": float}, ...]."""
         with self.engine.connect() as conn:
-            rows = conn.execute(
-                text(
-                    """
+            rows = (
+                conn.execute(
+                    text(
+                        """
                     SELECT DISTINCT ON (a.id)
                         a.name AS aircon_name,
                         sr.temperature AS temp
@@ -1551,9 +1668,12 @@ class PostgresRepository(SensorRepository):
                         AND a.store_id = cast(:store_id as uuid)
                     ORDER BY a.id, sr.measured_at DESC, sr.id DESC
                     """
-                ),
-                {"store_id": store_id},
-            ).mappings().all()
+                    ),
+                    {"store_id": store_id},
+                )
+                .mappings()
+                .all()
+            )
 
         result = []
         for row in rows:

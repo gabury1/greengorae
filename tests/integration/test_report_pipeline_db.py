@@ -74,9 +74,13 @@ def test_report_flows_into_runtime_and_public(engine):
 
     with engine.connect() as conn:
         # 자동등록: 허브/노드 생성
-        node_row = conn.execute(
-            text("select id, hub_id, status from nodes where mac_address = :mac"), {"mac": SENSOR_MAC}
-        ).mappings().first()
+        node_row = (
+            conn.execute(
+                text("select id, hub_id, status from nodes where mac_address = :mac"), {"mac": SENSOR_MAC}
+            )
+            .mappings()
+            .first()
+        )
         assert node_row is not None
         assert node_row["status"] == "ONLINE"
 
@@ -87,15 +91,19 @@ def test_report_flows_into_runtime_and_public(engine):
         assert runtime_count == 1
 
         # public 도메인 시계열 (대시보드가 읽는 곳)
-        reading = conn.execute(
-            text(
-                """
+        reading = (
+            conn.execute(
+                text(
+                    """
                 select temperature, humidity, extra from sensor_readings
                 where node_id = :node_id
                 """
-            ),
-            {"node_id": node_row["id"]},
-        ).mappings().first()
+                ),
+                {"node_id": node_row["id"]},
+            )
+            .mappings()
+            .first()
+        )
         assert reading is not None
         assert float(reading["temperature"]) == 24.8
         assert float(reading["humidity"]) == 51.0

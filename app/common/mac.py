@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Common · 크로스커팅   [폴더: app/common]
 # 왜 이 레이어인가: MAC 주소 표기(콜론/대소문자)를 서버 canonical 형식과 펌웨어 토픽
 #   형식 사이에서 순수 문자열 변환하는 무상태 헬퍼다. 도메인 규칙도, 유스케이스 조율도,
@@ -7,7 +7,7 @@
 # 의존 규칙: 크로스커팅은 순수·무의존이어야 안전하게 어디서나 import될 수 있다(안쪽을 오염 금지).
 # 경계 점검: ✅ import는 표준 re뿐 — adapters/application/domain/fastapi/sqlalchemy 어느 것도
 #   참조하지 않는다. 순수 함수만 노출해 아무 레이어에서 호출해도 방향 위반이 생기지 않는다.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """MAC 주소 정규화 유틸.
 
 목적: 서로 다른 MAC 표기 사이의 무손실 변환을 한곳에 모아, 식별자 형식 불일치가
@@ -26,7 +26,7 @@
 
 import re
 
-_HEX_RE = re.compile(r"^[0-9a-fA-F]{12}$")          # 콜론 없는 12자리 hex
+_HEX_RE = re.compile(r"^[0-9a-fA-F]{12}$")  # 콜론 없는 12자리 hex
 _COLON_HEX_RE = re.compile(r"^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$")  # 콜론 포함 MAC
 
 
@@ -41,7 +41,7 @@ def canonical_mac(raw: str) -> str:
     if _HEX_RE.match(stripped):
         # MAC로 확정된 경우만 대문자화 + 2자리씩 콜론 삽입해 canonical로 재조립.
         upper = stripped.upper()
-        return ":".join(upper[i:i+2] for i in range(0, 12, 2))
+        return ":".join(upper[i : i + 2] for i in range(0, 12, 2))
     # 형식 불일치 = MAC가 아닌 식별자로 보고, 훼손 없이 원본 반환(오변환 방지 가드).
     return raw
 

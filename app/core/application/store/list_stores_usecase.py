@@ -1,4 +1,5 @@
 """매장 목록 조회 유스케이스 — 대시보드용 매장 요약 목록을 반환한다."""
+
 from app.core.ports.repository import SensorRepository
 
 

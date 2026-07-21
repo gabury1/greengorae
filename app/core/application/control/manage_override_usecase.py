@@ -8,6 +8,7 @@
 - effective_from 생략 → now() 주입.
 - effective_from <= now → INSERT 후 즉시 status='active'.
 """
+
 from __future__ import annotations
 
 import logging
@@ -75,9 +76,7 @@ class ManageOverrideUsecase:
             # [가드] effective_from 시점 영업 외(occupied=False) → 422
             # (B9 게이트로 무해화는 되지만 사장님께 성공처럼 보이는 걸 차단.
             #  on 오버라이드 활성 중이면 occupied=True → 허용)
-            active_overrides = self.override_repo.list_by_store_and_statuses(
-                store_id, ["active"]
-            )
+            active_overrides = self.override_repo.list_by_store_and_statuses(store_id, ["active"])
             resolved = resolve_schedule_state(schedule, active_overrides, effective_from)
             if not resolved.occupied:
                 raise AppException(DashboardErrorCode.OVERRIDE_OUTSIDE_BUSINESS_HOURS)
@@ -108,16 +107,18 @@ class ManageOverrideUsecase:
         created = self.override_repo.create_cancelling_axis(override, axis_kinds)
         logger.info(
             "오버라이드 생성",
-            extra={"_obs": {
-                "event": "override_created",
-                "log_group": "audit",
-                "payload": {
-                    "store_id": str(created.store_id),
-                    "override_id": str(created.id),
-                    "kind": created.kind,
-                    "status": created.status,
-                },
-            }},
+            extra={
+                "_obs": {
+                    "event": "override_created",
+                    "log_group": "audit",
+                    "payload": {
+                        "store_id": str(created.store_id),
+                        "override_id": str(created.id),
+                        "kind": created.kind,
+                        "status": created.status,
+                    },
+                }
+            },
         )
         return created
 
@@ -144,15 +145,17 @@ class ManageOverrideUsecase:
             raise AppException(DashboardErrorCode.OVERRIDE_NOT_FOUND)
         logger.info(
             "오버라이드 취소",
-            extra={"_obs": {
-                "event": "override_cancelled",
-                "log_group": "audit",
-                "payload": {
-                    "store_id": str(result.store_id),
-                    "override_id": str(result.id),
-                    "kind": result.kind,
-                    "status": result.status,
-                },
-            }},
+            extra={
+                "_obs": {
+                    "event": "override_cancelled",
+                    "log_group": "audit",
+                    "payload": {
+                        "store_id": str(result.store_id),
+                        "override_id": str(result.id),
+                        "kind": result.kind,
+                        "status": result.status,
+                    },
+                }
+            },
         )
         return result

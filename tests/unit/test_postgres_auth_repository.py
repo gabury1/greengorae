@@ -419,9 +419,7 @@ def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context():
     assert "on conflict" in sql
     # comfort_feedback 3종 중 PAUSE_AUTOMATION 타입이 바인드로 실려 나간다
     # (구 raw params["feedback_type"] 단언의 표현식 대응).
-    assert any(
-        "PAUSE_AUTOMATION" in _pg_params(st).values() for st in session.statements
-    )
+    assert any("PAUSE_AUTOMATION" in _pg_params(st).values() for st in session.statements)
     # 마지막은 memberships 조인 컨텍스트 SELECT.
     assert "from memberships" in sql
     assert len(session.calls) == 15

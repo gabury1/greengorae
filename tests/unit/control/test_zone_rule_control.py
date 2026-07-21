@@ -5,6 +5,7 @@
 - RH soft gate: soft ECO 진입은 fresh 2회 모두 RH<65%일 때만. T<L이면 RH 무관(과냉 우선).
 - stale fail-safe: BOOST 중 stale → COOL(H) 1회 후 정지. HOLD/ECO 중 stale → 무발행 정지.
 """
+
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -45,6 +46,7 @@ def _pair(t1: float, t2: float, rh1: float | None = 50.0, rh2: float | None = 50
 
 # ── 명령 매핑 ────────────────────────────────────────────────────────────────
 
+
 class TestCommandForMode:
     def test_hold_is_cool_mid_auto(self):
         assert command_for_mode(ZoneFsmMode.HOLD, CFG) == DesiredCommand(
@@ -63,6 +65,7 @@ class TestCommandForMode:
 
 
 # ── fresh 2회 판정 ───────────────────────────────────────────────────────────
+
 
 class TestFreshness:
     def test_no_observations_is_stale(self):
@@ -96,12 +99,11 @@ class TestFreshness:
 
 # ── HOLD 전이 ────────────────────────────────────────────────────────────────
 
+
 class TestHoldTransitions:
     def _state(self) -> ZoneControlState:
         # 확립된 HOLD 상태 (desired 있음 — 콜드스타트 아님)
-        return ZoneControlState(
-            fsm=ZoneFsmMode.HOLD, desired=command_for_mode(ZoneFsmMode.HOLD, CFG)
-        )
+        return ZoneControlState(fsm=ZoneFsmMode.HOLD, desired=command_for_mode(ZoneFsmMode.HOLD, CFG))
 
     def test_hot_pair_enters_boost(self):
         new = step_zone_open(self._state(), _pair(23.5, 23.6), NOW, CFG)
@@ -141,11 +143,10 @@ class TestHoldTransitions:
 
 # ── BOOST 전이 ───────────────────────────────────────────────────────────────
 
+
 class TestBoostTransitions:
     def _state(self) -> ZoneControlState:
-        return ZoneControlState(
-            fsm=ZoneFsmMode.BOOST, desired=command_for_mode(ZoneFsmMode.BOOST, CFG)
-        )
+        return ZoneControlState(fsm=ZoneFsmMode.BOOST, desired=command_for_mode(ZoneFsmMode.BOOST, CFG))
 
     def test_returns_to_hold_at_or_below_mid(self):
         new = step_zone_open(self._state(), _pair(23.0, 22.9), NOW, CFG)
@@ -162,11 +163,10 @@ class TestBoostTransitions:
 
 # ── ECO 전이 ─────────────────────────────────────────────────────────────────
 
+
 class TestEcoTransitions:
     def _state(self) -> ZoneControlState:
-        return ZoneControlState(
-            fsm=ZoneFsmMode.ECO, desired=command_for_mode(ZoneFsmMode.ECO, CFG)
-        )
+        return ZoneControlState(fsm=ZoneFsmMode.ECO, desired=command_for_mode(ZoneFsmMode.ECO, CFG))
 
     def test_returns_to_hold_at_or_above_mid(self):
         new = step_zone_open(self._state(), _pair(23.0, 23.2), NOW, CFG)
@@ -186,6 +186,7 @@ class TestEcoTransitions:
 
 
 # ── stale fail-safe ──────────────────────────────────────────────────────────
+
 
 class TestStaleFailSafe:
     def test_boost_going_stale_releases_to_high_once_and_halts(self):
@@ -257,9 +258,7 @@ class TestColdStart:
         assert new.stale_halted is True
 
     def test_second_tick_after_cold_start_can_transition(self):
-        state = ZoneControlState(
-            fsm=ZoneFsmMode.HOLD, desired=command_for_mode(ZoneFsmMode.HOLD, CFG)
-        )
+        state = ZoneControlState(fsm=ZoneFsmMode.HOLD, desired=command_for_mode(ZoneFsmMode.HOLD, CFG))
         new = step_zone_open(state, _pair(23.8, 23.9), NOW, CFG)
         assert new.fsm is ZoneFsmMode.BOOST
 
@@ -269,21 +268,21 @@ class TestFutureObservations:
 
     def test_future_observations_are_ignored(self):
         from datetime import timedelta
+
         future = [
-            ZoneObservation(temperature=23.0, humidity=50.0,
-                            measured_at=NOW + timedelta(minutes=1)),
-            ZoneObservation(temperature=23.0, humidity=50.0,
-                            measured_at=NOW + timedelta(minutes=3)),
+            ZoneObservation(temperature=23.0, humidity=50.0, measured_at=NOW + timedelta(minutes=1)),
+            ZoneObservation(temperature=23.0, humidity=50.0, measured_at=NOW + timedelta(minutes=3)),
         ]
         assert classify_freshness(future, NOW, CFG) is Freshness.STALE
 
     def test_slight_clock_skew_tolerated(self):
         from datetime import timedelta
+
         obs = [
-            ZoneObservation(temperature=23.0, humidity=50.0,
-                            measured_at=NOW + timedelta(seconds=10)),  # 30초 허용 내
-            ZoneObservation(temperature=23.0, humidity=50.0,
-                            measured_at=NOW - timedelta(minutes=2)),
+            ZoneObservation(
+                temperature=23.0, humidity=50.0, measured_at=NOW + timedelta(seconds=10)
+            ),  # 30초 허용 내
+            ZoneObservation(temperature=23.0, humidity=50.0, measured_at=NOW - timedelta(minutes=2)),
         ]
         assert classify_freshness(obs, NOW, CFG) is Freshness.FRESH_PAIR
 
@@ -298,9 +297,11 @@ class TestHighFrequencySensor:
 
     def _cadence_obs(self, period_seconds: float, count: int, temp: float):
         from datetime import timedelta
+
         return [
             ZoneObservation(
-                temperature=temp, humidity=50.0,
+                temperature=temp,
+                humidity=50.0,
                 measured_at=NOW - timedelta(seconds=period_seconds * i),
             )
             for i in range(1, count + 1)
@@ -312,6 +313,7 @@ class TestHighFrequencySensor:
 
     def test_30s_cadence_pair_spans_at_least_60s(self):
         from app.core.domain.services.zone_rule_control import fresh_pair
+
         obs = self._cadence_obs(30, 8, 23.0)
         pair = fresh_pair(obs, NOW, CFG)
         assert pair is not None
@@ -320,9 +322,7 @@ class TestHighFrequencySensor:
 
     def test_30s_cadence_fsm_transitions(self):
         obs = self._cadence_obs(30, 8, 23.8)  # 전부 hot
-        state = ZoneControlState(
-            fsm=ZoneFsmMode.HOLD, desired=command_for_mode(ZoneFsmMode.HOLD, CFG)
-        )
+        state = ZoneControlState(fsm=ZoneFsmMode.HOLD, desired=command_for_mode(ZoneFsmMode.HOLD, CFG))
         new = step_zone_open(state, obs, NOW, CFG)
         assert new.fsm is ZoneFsmMode.BOOST
 

@@ -41,6 +41,7 @@ UTC = timezone.utc
 # 공통 fixture 헬퍼
 # ---------------------------------------------------------------------------
 
+
 def _make_schedule() -> StoreSchedule:
     """공통 fixture: 월~금 10~22 / 토 11~20 / 일 휴무, 피크 14~17 23도, 기본 24도,
     closed_on_holidays=True, 특별일 [7/17 closed, 7/20 custom 12~18]."""
@@ -147,22 +148,26 @@ def _schedule_with_extra_special_day(
 # §1-A  occupied 판정 (A1~A15)
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("now_kst, expected_occupied", [
-    # A1 — 평일(수) 15:00 영업 중
-    (datetime(2026, 7, 8, 15, 0, tzinfo=KST), True),
-    # A2 — 평일(수) 09:59 영업 전
-    (datetime(2026, 7, 8, 9, 59, tzinfo=KST), False),
-    # A3 ⭐ — 평일(수) 10:00 정각: 반개구간 [open, close) → 경계 포함
-    (datetime(2026, 7, 8, 10, 0, tzinfo=KST), True),
-    # A4 ⭐ — 평일(수) 22:00 정각: close는 미포함
-    (datetime(2026, 7, 8, 22, 0, tzinfo=KST), False),
-    # A5 — 토(7/4) 10:30: 토는 11시 오픈
-    (datetime(2026, 7, 4, 10, 30, tzinfo=KST), False),
-    # A6 — 토(7/4) 11:00 정각: 토 오픈 경계 포함
-    (datetime(2026, 7, 4, 11, 0, tzinfo=KST), True),
-    # A7 — 일(7/5) 14:00: 정기 휴무 (operating.hours에 요일 부재)
-    (datetime(2026, 7, 5, 14, 0, tzinfo=KST), False),
-])
+
+@pytest.mark.parametrize(
+    "now_kst, expected_occupied",
+    [
+        # A1 — 평일(수) 15:00 영업 중
+        (datetime(2026, 7, 8, 15, 0, tzinfo=KST), True),
+        # A2 — 평일(수) 09:59 영업 전
+        (datetime(2026, 7, 8, 9, 59, tzinfo=KST), False),
+        # A3 ⭐ — 평일(수) 10:00 정각: 반개구간 [open, close) → 경계 포함
+        (datetime(2026, 7, 8, 10, 0, tzinfo=KST), True),
+        # A4 ⭐ — 평일(수) 22:00 정각: close는 미포함
+        (datetime(2026, 7, 8, 22, 0, tzinfo=KST), False),
+        # A5 — 토(7/4) 10:30: 토는 11시 오픈
+        (datetime(2026, 7, 4, 10, 30, tzinfo=KST), False),
+        # A6 — 토(7/4) 11:00 정각: 토 오픈 경계 포함
+        (datetime(2026, 7, 4, 11, 0, tzinfo=KST), True),
+        # A7 — 일(7/5) 14:00: 정기 휴무 (operating.hours에 요일 부재)
+        (datetime(2026, 7, 5, 14, 0, tzinfo=KST), False),
+    ],
+)
 def test_A1_to_A7_occupied_standard(now_kst: datetime, expected_occupied: bool) -> None:
     schedule = _make_schedule()
     state = resolve_schedule_state(schedule, [], now_kst)
@@ -252,16 +257,20 @@ def test_A15_substitute_holiday_recognized() -> None:
 # §1-B  setpoint 판정 (B1~B9)
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("now_kst, expected_setpoint", [
-    # B1 — 기본 온도 (피크 밖)
-    (datetime(2026, 7, 8, 11, 0, tzinfo=KST), 24.0),
-    # B2 — 피크 구간 안 (14~17)
-    (datetime(2026, 7, 8, 15, 0, tzinfo=KST), 23.0),
-    # B3 ⭐ — 14:00 정각: 피크 시작 경계 포함 [start, end)
-    (datetime(2026, 7, 8, 14, 0, tzinfo=KST), 23.0),
-    # B4 ⭐ — 17:00 정각: 피크 끝 경계 미포함 → 기본 복귀
-    (datetime(2026, 7, 8, 17, 0, tzinfo=KST), 24.0),
-])
+
+@pytest.mark.parametrize(
+    "now_kst, expected_setpoint",
+    [
+        # B1 — 기본 온도 (피크 밖)
+        (datetime(2026, 7, 8, 11, 0, tzinfo=KST), 24.0),
+        # B2 — 피크 구간 안 (14~17)
+        (datetime(2026, 7, 8, 15, 0, tzinfo=KST), 23.0),
+        # B3 ⭐ — 14:00 정각: 피크 시작 경계 포함 [start, end)
+        (datetime(2026, 7, 8, 14, 0, tzinfo=KST), 23.0),
+        # B4 ⭐ — 17:00 정각: 피크 끝 경계 미포함 → 기본 복귀
+        (datetime(2026, 7, 8, 17, 0, tzinfo=KST), 24.0),
+    ],
+)
 def test_B1_to_B4_setpoint_schedule(now_kst: datetime, expected_setpoint: float) -> None:
     schedule = _make_schedule()
     state = resolve_schedule_state(schedule, [], now_kst)
@@ -336,6 +345,7 @@ def test_B9_setpoint_gate_on_occupied_false() -> None:
 # ---------------------------------------------------------------------------
 # §1-C  방어 — 깨진 입력 (C1~C6)
 # ---------------------------------------------------------------------------
+
 
 def test_C1_empty_schedule_no_crash() -> None:
     """C1: schedule = {}(빈 객체 = 모든 필드 기본값) → occupied=False, 크래시 금지."""
@@ -415,6 +425,7 @@ def test_C6_out_of_range_days_raises_validation_error() -> None:
 # §1-D  타임존 (D1~D3)
 # ---------------------------------------------------------------------------
 
+
 def test_D1_utc_now_converted_to_kst() -> None:
     """D1: UTC 2026-07-08T01:00:00Z = KST 수 10:00 → KST 변환 후 occupied=True."""
     schedule = _make_schedule()
@@ -446,6 +457,7 @@ def test_D3_naive_datetime_raises() -> None:
 # ---------------------------------------------------------------------------
 # §E  on/off override 단위 케이스 (E1~E3)
 # ---------------------------------------------------------------------------
+
 
 def test_E1_off_indefinite_kill_switch() -> None:
     """E1: off 무기한(effective_until=None) → occupied=False (킬스위치).
@@ -490,6 +502,7 @@ def test_E3_off_beats_setpoint_override() -> None:
 # §U  compute_setpoint_until (U1~U7)
 # ---------------------------------------------------------------------------
 
+
 def test_U1_setpoint_until_single_period_close() -> None:
     """U1: 단일구간 — now=15:00, close=22:00 → 22:00."""
     schedule = _make_schedule()  # 평일 10~22
@@ -501,9 +514,7 @@ def test_U1_setpoint_until_single_period_close() -> None:
 def test_U2_setpoint_until_close_24h_midnight() -> None:
     """U2: close='24:00' 24h 영업 → 익일 자정(00:00)."""
     schedule = StoreSchedule(
-        operating=OperatingSchedule(
-            hours=[OperatingHourGroup(days=[3], open="00:00", close="24:00")]
-        )
+        operating=OperatingSchedule(hours=[OperatingHourGroup(days=[3], open="00:00", close="24:00")])
     )
     now = datetime(2026, 7, 8, 15, 0, tzinfo=KST)  # 수요일
     result = compute_setpoint_until(schedule, now)
@@ -558,6 +569,7 @@ def test_U7_setpoint_until_after_business_hours_midnight() -> None:
 # §F  미래 effective_from / 경계(from==now) (F1~F2)
 # ---------------------------------------------------------------------------
 
+
 def test_F1_future_effective_from_not_yet_applied() -> None:
     """F1: effective_from이 now보다 미래인 override는 아직 미적용 (예약 핵심 개념).
 
@@ -593,6 +605,7 @@ def test_F2_override_effective_from_equals_now_included() -> None:
 # §P  P2 추가 케이스 (P1~P2)
 # ---------------------------------------------------------------------------
 
+
 def test_P1_special_custom_missing_open_close_raises_validation_error() -> None:
     """P1: special custom인데 open/close 누락 → ValidationError (P1-1 validator).
 
@@ -605,9 +618,7 @@ def test_P1_special_custom_missing_open_close_raises_validation_error() -> None:
 def test_P2_24h_close_always_occupied() -> None:
     """P2: close='24:00' 24h 영업 → 자정 직전(23:59)도 occupied=True."""
     schedule = StoreSchedule(
-        operating=OperatingSchedule(
-            hours=[OperatingHourGroup(days=[3], open="00:00", close="24:00")]
-        )
+        operating=OperatingSchedule(hours=[OperatingHourGroup(days=[3], open="00:00", close="24:00")])
     )
     now = datetime(2026, 7, 8, 23, 59, tzinfo=KST)  # 수요일 23:59
     state = resolve_schedule_state(schedule, [], now)
@@ -617,6 +628,7 @@ def test_P2_24h_close_always_occupied() -> None:
 # ---------------------------------------------------------------------------
 # §S  strip_past_special_days (S1~S4)
 # ---------------------------------------------------------------------------
+
 
 def test_S1_strip_past_special_days_removes_past_only() -> None:
     """S1: 과거 날짜의 special_days만 선택적으로 제거하고, 오늘 및 미래 날짜는 보존."""

@@ -9,7 +9,6 @@
 서버/seed는 canonical MAC(대문자+콜론)과 대문자 node_type을 쓴다.
 """
 
-
 from app.common.mac import canonical_mac, topic_hub_id
 from app.core.ports.models import SensorReport
 
@@ -17,6 +16,7 @@ from app.core.ports.models import SensorReport
 # ---------------------------------------------------------------------------
 # canonical_mac
 # ---------------------------------------------------------------------------
+
 
 class TestCanonicalMac:
     def test_lowercase_no_colon_to_canonical(self):
@@ -52,6 +52,7 @@ class TestCanonicalMac:
 # topic_hub_id
 # ---------------------------------------------------------------------------
 
+
 class TestTopicHubId:
     def test_canonical_to_topic_format(self):
         """canonical MAC → 펌웨어 토픽 형식 (콜론 제거 + 소문자)"""
@@ -70,6 +71,7 @@ class TestTopicHubId:
 # ---------------------------------------------------------------------------
 # SensorReport.from_mqtt_payload — node_type 소문자 → 대문자 매핑
 # ---------------------------------------------------------------------------
+
 
 class TestSensorReportFromMqttPayload:
     def test_lowercase_sensor_mapped_to_sensor_node(self):
@@ -108,6 +110,7 @@ class TestSensorReportFromMqttPayload:
 # ---------------------------------------------------------------------------
 # mqtt_subscriber 수신 시 hub_id / node_id 정규화
 # ---------------------------------------------------------------------------
+
 
 class TestMqttSubscriberNormalization:
     """MqttSubscriber가 토픽에서 추출한 hub_id와 payload의 node_id를 canonical MAC으로
@@ -151,6 +154,7 @@ class TestMqttSubscriberNormalization:
 # MQTT publisher — 발행 토픽이 펌웨어 형식인지 검증
 # ---------------------------------------------------------------------------
 
+
 class TestMqttPublisherTopicFormat:
     """CommandEnvelope.hub_id가 canonical MAC일 때 발행 토픽이
     tempio/{topic_hub_id}/commands 형식이 되어야 한다.
@@ -159,6 +163,7 @@ class TestMqttPublisherTopicFormat:
     def test_publish_topic_uses_firmware_format(self):
         """canonical MAC 'AA:BB:CC:DD:EE:01' → 토픽 'tempio/aabbccddee01/commands'"""
         from app.common.constants import MQTT_TOPIC_COMMANDS_TEMPLATE
+
         hub_id_canonical = "AA:BB:CC:DD:EE:01"
         # publisher가 topic_hub_id를 사용해야 하므로, 기대 토픽을 검증한다.
         expected_topic = f"tempio/{topic_hub_id(hub_id_canonical)}/commands"

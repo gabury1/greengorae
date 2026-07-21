@@ -1,4 +1,5 @@
 """device 계열 usecase 공용 — hub 식별자 해석 + 허브 경유 커맨드 발행 헬퍼."""
+
 from uuid import UUID
 
 from app.common.error import AppException, DeviceErrorCode
@@ -22,8 +23,9 @@ def resolve_hub_mac(hub_service: HubService, hub_id: str) -> str:
     return hub.mac_address
 
 
-async def dispatch_to_hub(command_service: CommandService, hub_service: HubService,
-                          hub_id: str, cmd: Command) -> dict:
+async def dispatch_to_hub(
+    command_service: CommandService, hub_service: HubService, hub_id: str, cmd: Command
+) -> dict:
     """빌드된 커맨드를 허브 경유로 발행하고 추적용 cmd_id를 반환.
 
     cluster A(reset_hub·reset_node·set_interval·set_protocol)가 공유하던

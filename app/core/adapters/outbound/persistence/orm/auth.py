@@ -47,7 +47,5 @@ class StoreInvitation(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=None)
     used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=None)
-    created_by_member_id: Mapped[Optional[uuid.UUID]] = mapped_column(
-        ForeignKey("members.id"), default=None
-    )
+    created_by_member_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("members.id"), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

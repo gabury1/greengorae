@@ -1,4 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
+# ══════════════════ 헥사고날 레이어 ══════════════════
 # 소속: Domain · Model   [폴더: domain/models]
 # 왜 이 레이어인가: 규칙 기반 자동제어의 순수 상태/값객체를 정의만 한다.
 #   StorePhase·ZoneFsmMode 등 값 열거, DesiredCommand 같은 불변 IR 명령,
@@ -10,7 +10,7 @@
 #   인프라(sqlalchemy/mqtt/fastapi)·ports·application을 전혀 참조하지 않는다.
 #   pydantic은 순수 데이터 검증 라이브러리(I/O 없음)라 도메인 값객체 정의 용도로 허용 범위.
 #   validator들도 순수 판정(부작용 없음)이라 도메인 규칙의 결에 맞는다.
-#═══════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════
 """규칙 기반 자동제어 v1 도메인 모델.
 
 목적: 자동제어 유스케이스가 다루는 '상태'와 '명령'을 프레임워크 독립적으로 정의한다.
@@ -29,6 +29,7 @@ outbound 어댑터가 jsonb로 직렬화/역직렬화하는 대상이지만, 그
 - ZoneObservation: 센서 관측 1건 (fresh 2회 판정의 단위)
 - ZoneControlState/KitchenControlState: 존/주방 FSM의 현재 제어 상태
 """
+
 from datetime import datetime
 from enum import Enum
 from typing import Optional
@@ -44,15 +45,15 @@ class StorePhase(str, Enum):
 
 
 class ZoneFsmMode(str, Enum):
-    HOLD = "HOLD"    # COOL(M)/AUTO — 기본
+    HOLD = "HOLD"  # COOL(M)/AUTO — 기본
     BOOST = "BOOST"  # COOL(L)/AUTO — 당기기
-    ECO = "ECO"      # COOL(H)/AUTO — 절감
+    ECO = "ECO"  # COOL(H)/AUTO — 절감
 
 
 class KitchenFsmPhase(str, Enum):
     IDLE = "IDLE"
-    COOLING = "COOLING"    # COOL(kitchen_target)/HIGH
-    VENTING = "VENTING"    # FAN/AUTO — 증발기 코일 건조
+    COOLING = "COOLING"  # COOL(kitchen_target)/HIGH
+    VENTING = "VENTING"  # FAN/AUTO — 증발기 코일 건조
 
 
 class DesiredCommand(BaseModel):
@@ -62,9 +63,9 @@ class DesiredCommand(BaseModel):
     model_config = {"frozen": True}
 
     power: bool
-    mode: Optional[str] = None   # COOL | FAN (v1은 DRY/HEAT 미사용)
-    temp: Optional[int] = None   # 16~30 정수 (IR 격자)
-    fan: Optional[str] = None    # AUTO | LOW | MEDIUM | HIGH
+    mode: Optional[str] = None  # COOL | FAN (v1은 DRY/HEAT 미사용)
+    temp: Optional[int] = None  # 16~30 정수 (IR 격자)
+    fan: Optional[str] = None  # AUTO | LOW | MEDIUM | HIGH
 
     @model_validator(mode="after")
     def validate_off_carries_nothing(self) -> "DesiredCommand":

@@ -124,9 +124,7 @@ class PostgresAuthRepository:
         member_id: UUID,
     ) -> AuthMembershipContext | None:
         with self.session_factory() as session:
-            row = session.execute(
-                _membership_context_select(member_id)
-            ).first()
+            row = session.execute(_membership_context_select(member_id)).first()
         return self._context(row) if row else None
 
     def find_active_membership_context_by_member_id_and_store_id(
@@ -135,9 +133,7 @@ class PostgresAuthRepository:
         store_id: UUID,
     ) -> AuthMembershipContext | None:
         with self.session_factory() as session:
-            row = session.execute(
-                _membership_context_select(member_id, store_id)
-            ).first()
+            row = session.execute(_membership_context_select(member_id, store_id)).first()
         return self._context(row) if row else None
 
     def ensure_dev_membership_context(self) -> AuthMembershipContext:

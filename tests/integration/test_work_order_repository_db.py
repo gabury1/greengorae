@@ -17,6 +17,7 @@
   W10 매장 INACTIVE → 완료는 기록되고 매장은 INACTIVE 그대로 (승격 안 함)
   W11 동시 complete vs cancel — FOR UPDATE 직렬화로 정확히 하나만 OK
 """
+
 from __future__ import annotations
 
 import threading
@@ -78,7 +79,11 @@ def store_fixture(engine):
                 VALUES (:hid, :sid, 'tg192-hub', :mac, '1.0.0')
                 """
             ),
-            {"hid": str(hub_id), "sid": str(store_id), "mac": f"AA:19:20:{suffix[:2]}:{suffix[2:4]}:{suffix[4:6]}".upper()},
+            {
+                "hid": str(hub_id),
+                "sid": str(store_id),
+                "mac": f"AA:19:20:{suffix[:2]}:{suffix[2:4]}:{suffix[4:6]}".upper(),
+            },
         )
         conn.execute(
             text(
@@ -87,9 +92,18 @@ def store_fixture(engine):
                 VALUES (:nid, :hid, 'tg192-node', :mac, 'SENSOR_NODE', '1.0.0')
                 """
             ),
-            {"nid": str(node_id), "hid": str(hub_id), "mac": f"BB:19:20:{suffix[:2]}:{suffix[2:4]}:{suffix[4:6]}".upper()},
+            {
+                "nid": str(node_id),
+                "hid": str(hub_id),
+                "mac": f"BB:19:20:{suffix[:2]}:{suffix[2:4]}:{suffix[4:6]}".upper(),
+            },
         )
-    yield {"store_id": store_id, "hub_id": hub_id, "node_id": node_id, "name": f"TG192 통합테스트 매장 {suffix}"}
+    yield {
+        "store_id": store_id,
+        "hub_id": hub_id,
+        "node_id": node_id,
+        "name": f"TG192 통합테스트 매장 {suffix}",
+    }
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM work_orders WHERE store_id = :sid"), {"sid": str(store_id)})
         conn.execute(text("DELETE FROM nodes WHERE id = :nid"), {"nid": str(node_id)})
@@ -101,6 +115,7 @@ def _repo(engine):
     from app.core.adapters.outbound.persistence.postgres_work_order_repository import (
         PostgresWorkOrderRepository,
     )
+
     return PostgresWorkOrderRepository(engine)
 
 

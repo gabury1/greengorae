@@ -1,4 +1,5 @@
 """모바일 홈(매장 현황) 조회 유스케이스 — 스냅샷·존별 리딩을 모아 홈 화면 응답을 조립한다."""
+
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
@@ -39,7 +40,9 @@ class GetStoreStatusSnapshotUsecase:
         automation = self._automation(snapshot)
         freshness = self._freshness(snapshot, server_time)
         comfort = self._comfort(rep_temperature_c, snapshot)
-        quick_alert = self._quick_alert(freshness["status"], automation["status"], comfort["status"], snapshot, server_time)
+        quick_alert = self._quick_alert(
+            freshness["status"], automation["status"], comfort["status"], snapshot, server_time
+        )
 
         return {
             "store": {"id": snapshot.store_id, "name": snapshot.store_name},
@@ -205,7 +208,11 @@ class GetStoreStatusSnapshotUsecase:
                 "message": "아직 수신된 센서 데이터가 없습니다.",
             }
         if freshness_status == "stale":
-            age_minutes = int((server_time - snapshot.latest_sensor_seen_at).total_seconds() // 60) if snapshot.latest_sensor_seen_at else 0
+            age_minutes = (
+                int((server_time - snapshot.latest_sensor_seen_at).total_seconds() // 60)
+                if snapshot.latest_sensor_seen_at
+                else 0
+            )
             return {
                 "level": "warning",
                 "title": "센서 수신이 지연되고 있습니다",
