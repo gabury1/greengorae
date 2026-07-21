@@ -116,7 +116,7 @@ class SensorRepository(ABC):
         store_id: str,
         limit: int = 50,
         cursor: str | None = None,  # 커서 기반 페이지네이션 — None이면 최신부터
-    ) -> Optional[list[DashboardCommandLog]]: ...
+    ) -> list[DashboardCommandLog]: ...
 
     @abstractmethod
     def list_dashboard_sensor_reading_logs(
@@ -124,14 +124,14 @@ class SensorRepository(ABC):
         store_id: str,
         limit: int = 100,
         cursor: str | None = None,
-    ) -> Optional[list[DashboardSensorReadingLog]]: ...
+    ) -> list[DashboardSensorReadingLog]: ...
 
     @abstractmethod
     def get_dashboard_savings_estimate_inputs(
         self,
         store_id: str,
         period: str,
-    ) -> Optional[DashboardSavingsEstimateInputs]: ...
+    ) -> DashboardSavingsEstimateInputs: ...
 
     @abstractmethod
     def get_dashboard_manual_control_target(

@@ -13,6 +13,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine import RowMapping
 from uuid6 import uuid7
 
+from app.common.error import AppException, DashboardErrorCode
 from app.core.ports.models import SensorReport
 from app.core.domain.models import (
     CommandLog,
@@ -790,7 +791,9 @@ class PostgresRepository(SensorRepository):
             ).scalar_one()
 
             if not store_exists:
-                return None
+                # '매장 없음'을 반환값(None)에 실으면 호출자마다 디코딩 가드가 필요해지고,
+                # 소비처가 그 신호를 서로 다르게(에러/무시) 다뤄 계약이 흐려진다. 여기서 확정한다.
+                raise AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND)
 
             rows = (
                 conn.execute(
@@ -867,7 +870,9 @@ class PostgresRepository(SensorRepository):
             ).scalar_one()
 
             if not store_exists:
-                return None
+                # '매장 없음'을 반환값(None)에 실으면 호출자마다 디코딩 가드가 필요해지고,
+                # 소비처가 그 신호를 서로 다르게(에러/무시) 다뤄 계약이 흐려진다. 여기서 확정한다.
+                raise AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND)
 
             rows = (
                 conn.execute(
@@ -923,7 +928,9 @@ class PostgresRepository(SensorRepository):
             ).scalar_one()
 
             if not store_exists:
-                return None
+                # '매장 없음'을 반환값(None)에 실으면 호출자마다 디코딩 가드가 필요해지고,
+                # 소비처가 그 신호를 서로 다르게(에러/무시) 다뤄 계약이 흐려진다. 여기서 확정한다.
+                raise AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND)
 
             active_ac_count = conn.execute(
                 text(

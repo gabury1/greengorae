@@ -16,9 +16,8 @@ class GetSavingsEstimateUsecase:
         if period != "today":
             raise AppException(DashboardErrorCode.DASHBOARD_INVALID_PERIOD)
 
+        # 매장이 없으면 저장소가 도메인 에러를 던진다.
         inputs = self.repo.get_dashboard_savings_estimate_inputs(store_id, period)
-        if inputs is None:
-            raise AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND)
 
         return self.savings_estimate_service.estimate(
             inputs,

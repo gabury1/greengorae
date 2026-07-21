@@ -177,3 +177,32 @@ def test_mobile_home_snapshot_latest_sensor_survives_unpair(engine):
 
     assert snapshot is not None
     assert snapshot.latest_temperature_c == 26.0
+
+
+def test_dashboard_reads_raise_when_store_does_not_exist(engine):
+    """존재하지 않는 매장이면 저장소가 도메인 에러로 확정한다(반환값에 싣지 않는다).
+
+    한때 '매장 없음'을 None으로 돌려주고 호출자가 디코딩했다. 그 신호를 소비처마다
+    다르게(에러로 승격 / 빈 값으로 대체) 다뤄 같은 상황에서 응답이 갈렸다.
+    이제 저장소가 확정하므로 세 조회 모두 같은 도메인 에러를 낸다.
+    """
+    from app.common.error import AppException, DashboardErrorCode
+
+    repo = PostgresRepository(DB_URL)
+    missing_store = str(uuid4())
+
+    for call in (
+        lambda: repo.list_dashboard_sensor_reading_logs(missing_store),
+        lambda: repo.list_dashboard_command_logs(missing_store),
+        lambda: repo.get_dashboard_savings_estimate_inputs(missing_store, "today"),
+    ):
+        with pytest.raises(AppException) as exc_info:
+            call()
+        assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND
+
+
+def test_dashboard_reads_return_empty_for_existing_store_without_rows(engine):
+    """매장은 있는데 데이터가 없으면 빈 목록이다 — '없음'과 '매장 없음'은 다른 상황이다."""
+    repo = PostgresRepository(DB_URL)
+
+    assert repo.list_dashboard_command_logs(str(OTHER_STORE_ID)) == []

@@ -262,9 +262,9 @@ class GetStoreStatusSnapshotUsecase:
         개별 계산 후 합산)이 정본이다. 기존 '균일 rated_power_kw 합 × ac_count' 단순곱은
         후보별 실제 rated_kw 편차를 반영하지 못해 폐기 — 이 전환으로 estimated_kwh 수치가
         바뀌는 것은 의도된 버그수정이다(D1). 응답 JSON 키/라벨 형태는 유지한다."""
-        inputs = self.repo.get_dashboard_savings_estimate_inputs(
-            store_id, "today"
-        ) or DashboardSavingsEstimateInputs(active_ac_count=snapshot.ac_count, candidates=[])
+        # 매장 없음은 저장소가 도메인 에러로 확정한다. 여기 도달했으면 위에서 이미 매장을
+        # 확인한 뒤이므로, 에러가 나는 건 요청 도중 매장이 사라진 경우뿐이다(그땐 404가 정직하다).
+        inputs = self.repo.get_dashboard_savings_estimate_inputs(store_id, "today")
 
         estimate = self.savings_estimate_service.estimate(
             inputs,
