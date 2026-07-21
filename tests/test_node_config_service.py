@@ -1,7 +1,7 @@
 import pytest
 
 from app.common.error import AppException, DeviceErrorCode
-from app.core.domain.services.node_config_service import NodeConfigService
+from app.core.domain.services.device.node_config_service import NodeConfigService
 
 
 class TestNodeConfigService:

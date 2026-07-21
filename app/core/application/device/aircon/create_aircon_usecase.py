@@ -4,7 +4,7 @@ import logging
 from uuid import UUID
 from decimal import Decimal
 from typing import Optional
-from app.core.domain.services.aircon_service import AirconService
+from app.core.domain.services.device.aircon_service import AirconService
 from app.core.domain.models.device import Aircon
 
 logger = logging.getLogger(__name__)

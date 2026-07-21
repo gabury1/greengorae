@@ -1,7 +1,7 @@
 """에어컨 필드 수정 유스케이스."""
 
 from uuid import UUID
-from app.core.domain.services.aircon_service import AirconService
+from app.core.domain.services.device.aircon_service import AirconService
 from app.core.domain.models.device import Aircon
 
 

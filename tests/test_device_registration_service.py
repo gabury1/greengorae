@@ -1,6 +1,6 @@
 from uuid import uuid4
 
-from app.core.domain.services.device_registration_service import DeviceRegistrationService
+from app.core.domain.services.device.device_registration_service import DeviceRegistrationService
 from tests.conftest import make_hub
 
 

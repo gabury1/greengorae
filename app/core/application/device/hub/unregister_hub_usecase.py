@@ -1,7 +1,7 @@
 """허브 등록 해제 유스케이스 (매장에서 허브를 분리)."""
 
 from uuid import UUID
-from app.core.domain.services.hub_service import HubService
+from app.core.domain.services.device.hub_service import HubService
 
 
 class UnregisterHubUsecase:

@@ -2,7 +2,7 @@
 
 from uuid import UUID
 from typing import Optional
-from app.core.domain.services.hub_service import HubService
+from app.core.domain.services.device.hub_service import HubService
 from app.core.domain.models.composite import HubWithNodes
 
 

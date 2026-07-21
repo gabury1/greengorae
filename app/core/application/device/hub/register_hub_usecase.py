@@ -1,7 +1,7 @@
 """허브 등록 유스케이스 모듈."""
 
 from uuid import UUID
-from app.core.domain.services.hub_service import HubService
+from app.core.domain.services.device.hub_service import HubService
 from app.core.domain.models.device import Hub
 
 

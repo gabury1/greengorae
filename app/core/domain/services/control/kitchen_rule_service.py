@@ -4,7 +4,7 @@
 비즈니스 규칙을 한 틱씩 판정한다(부작용 없음, 실제 IR 발행은 상위 usecase 담당).
 핵심 책임: (1) 관측 온도쌍으로 임계값(28/25) 판정, (2) FSM 상태전이 계산, (3) 각 전이에 맞는 DesiredCommand 산출.
 주요 협력자: domain.models.rule_control(DesiredCommand·KitchenControlState·KitchenFsmPhase·ZoneObservation),
-domain.services.zone_rule_service(신선도 분류 classify_freshness·fresh_pair, ZoneRuleConfig).
+domain.services.control.zone_rule_service(신선도 분류 classify_freshness·fresh_pair, ZoneRuleConfig).
 외부 포트/인프라와의 접촉은 전혀 없고, now·config는 호출자가 주입한다.
 
 스펙 §5·§6(주방 stale).
@@ -35,7 +35,7 @@ from app.core.domain.models.rule_control import (
     KitchenFsmPhase,
     ZoneObservation,
 )
-from app.core.domain.services.zone_rule_service import (
+from app.core.domain.services.control.zone_rule_service import (
     Freshness,
     ZoneRuleConfig,
     classify_freshness,

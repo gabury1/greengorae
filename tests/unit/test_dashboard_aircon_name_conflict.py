@@ -23,7 +23,7 @@ from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
 from app.core.application.device import CreateAirconUsecase
-from app.core.domain.services.aircon_service import AirconService
+from app.core.domain.services.device.aircon_service import AirconService
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
 
 

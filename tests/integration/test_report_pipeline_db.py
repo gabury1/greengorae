@@ -15,8 +15,8 @@ from sqlalchemy.orm import sessionmaker
 
 from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
-from app.core.domain.services.device_registration_service import DeviceRegistrationService
-from app.core.domain.services.report_service import ReportService
+from app.core.domain.services.device.device_registration_service import DeviceRegistrationService
+from app.core.domain.services.device.report_service import ReportService
 from app.core.ports.models import SensorReport
 
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"

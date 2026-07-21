@@ -1,8 +1,8 @@
 """에어컨 삭제 유스케이스."""
 
 from uuid import UUID
-from app.core.domain.services.aircon_service import AirconService
-from app.core.domain.services.node_service import NodeService
+from app.core.domain.services.device.aircon_service import AirconService
+from app.core.domain.services.device.node_service import NodeService
 
 
 class DeleteAirconUsecase:

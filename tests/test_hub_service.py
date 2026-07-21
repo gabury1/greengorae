@@ -2,7 +2,7 @@ import pytest
 from uuid import uuid4
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.domain.services.hub_service import HubService
+from app.core.domain.services.device.hub_service import HubService
 from tests.conftest import make_hub, make_node, make_aircon
 
 

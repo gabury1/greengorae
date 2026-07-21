@@ -7,8 +7,8 @@ FakeDeviceRepository를 공유하는 real service 인스턴스를 사용한다.
 import pytest
 from uuid import uuid4
 
-from app.core.domain.services.aircon_service import AirconService
-from app.core.domain.services.node_service import NodeService
+from app.core.domain.services.device.aircon_service import AirconService
+from app.core.domain.services.device.node_service import NodeService
 from tests.conftest import make_aircon, make_hub, make_node, FakeDeviceRepository
 
 

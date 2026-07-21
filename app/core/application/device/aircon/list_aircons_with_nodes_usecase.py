@@ -1,7 +1,7 @@
 """매장별 에어컨 목록(각 에어컨의 연결 노드 포함) 조회 유스케이스."""
 
 from uuid import UUID
-from app.core.domain.services.aircon_service import AirconService
+from app.core.domain.services.device.aircon_service import AirconService
 from app.core.domain.models.composite import AirconWithNodes
 
 

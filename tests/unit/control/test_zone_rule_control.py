@@ -17,7 +17,7 @@ from app.core.domain.models.rule_control import (
     ZoneFsmMode,
     ZoneObservation,
 )
-from app.core.domain.services.zone_rule_service import (
+from app.core.domain.services.control.zone_rule_service import (
     Freshness,
     ZoneRuleConfig,
     classify_freshness,
@@ -312,7 +312,7 @@ class TestHighFrequencySensor:
         assert classify_freshness(obs, NOW, CFG) is Freshness.FRESH_PAIR
 
     def test_30s_cadence_pair_spans_at_least_60s(self):
-        from app.core.domain.services.zone_rule_service import fresh_pair
+        from app.core.domain.services.control.zone_rule_service import fresh_pair
 
         obs = self._cadence_obs(30, 8, 23.0)
         pair = fresh_pair(obs, NOW, CFG)

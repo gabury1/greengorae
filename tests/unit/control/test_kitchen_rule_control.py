@@ -15,12 +15,12 @@ from app.core.domain.models.rule_control import (
     ZoneControlState,
     ZoneObservation,
 )
-from app.core.domain.services.kitchen_rule_service import (
+from app.core.domain.services.control.kitchen_rule_service import (
     KitchenRuleConfig,
     step_kitchen_closed,
 )
-from app.core.domain.services.zone_rule_service import ZoneRuleConfig, command_for_mode
-from app.core.domain.services.pre_open_service import step_zone_pre_open
+from app.core.domain.services.control.zone_rule_service import ZoneRuleConfig, command_for_mode
+from app.core.domain.services.control.pre_open_service import step_zone_pre_open
 
 _KST = ZoneInfo("Asia/Seoul")
 NOW = datetime(2026, 7, 10, 22, 0, tzinfo=_KST)

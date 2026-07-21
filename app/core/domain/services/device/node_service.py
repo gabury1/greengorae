@@ -16,7 +16,7 @@ from uuid import UUID
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.device import Node
-from app.core.domain.services.pairing_service import PairingService
+from app.core.domain.services.device.pairing_service import PairingService
 from app.core.ports.repositories.device_repository import DeviceRepository
 
 logger = logging.getLogger(__name__)

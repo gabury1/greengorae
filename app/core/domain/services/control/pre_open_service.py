@@ -22,7 +22,7 @@ from app.core.domain.models.rule_control import (
     ZoneFsmMode,
     ZoneObservation,
 )
-from app.core.domain.services.zone_rule_service import (
+from app.core.domain.services.control.zone_rule_service import (
     ZoneRuleConfig,
     command_for_mode,
     fresh_pair,

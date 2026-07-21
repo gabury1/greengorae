@@ -29,7 +29,7 @@ from app.core.adapters.outbound.persistence.orm.store import (
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.domain.models.device import Aircon, DeviceStatus, Hub, Node
 from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
-from app.core.domain.services.offline_status_service import OfflineStatusService
+from app.core.domain.services.device.offline_status_service import OfflineStatusService
 
 
 class PostgresDeviceRepository(DeviceRepository):

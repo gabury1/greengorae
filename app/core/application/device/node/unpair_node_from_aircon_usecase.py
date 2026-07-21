@@ -1,7 +1,7 @@
 """노드 페어링 해제 유스케이스."""
 
 from uuid import UUID
-from app.core.domain.services.node_service import NodeService
+from app.core.domain.services.device.node_service import NodeService
 
 
 class UnpairNodeFromAirconUsecase:

@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from app.core.domain.models.device import Node
-from app.core.domain.services.report_service import ReportService
+from app.core.domain.services.device.report_service import ReportService
 from app.core.ports.models import SensorReport
 
 

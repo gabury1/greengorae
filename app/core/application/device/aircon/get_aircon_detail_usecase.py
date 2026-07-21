@@ -2,7 +2,7 @@
 
 from uuid import UUID
 from typing import Optional
-from app.core.domain.services.aircon_service import AirconService
+from app.core.domain.services.device.aircon_service import AirconService
 from app.core.domain.models.composite import AirconWithNodes
 
 

@@ -4,8 +4,8 @@ from uuid import UUID
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device import Command
-from app.core.domain.services.command_service import CommandService
-from app.core.domain.services.hub_service import HubService
+from app.core.domain.services.device.command_service import CommandService
+from app.core.domain.services.device.hub_service import HubService
 
 
 def resolve_hub_mac(hub_service: HubService, hub_id: str) -> str:

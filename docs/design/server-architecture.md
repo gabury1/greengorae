@@ -78,7 +78,7 @@ HTTP 외의 입력은 **MQTT subscriber**(`app/core/adapters/inbound/mqtt_subscr
       토픽 가운데 세그먼트 = hub_id (payload 아님, :113-120)
       JSON "type" 필드로 3분기: hub_status / cmd_ack / 센서 report (:134, :164, :191)
   → report_callback = ReportService.process_report   (배선: common/container.py:235)
-  → ReportService.process_report          (domain/services/report_service.py:22)
+  → ReportService.process_report          (domain/services/device/report_service.py:22)
       1. 허브/노드 자동등록 upsert (없으면 생성, 있으면 last_seen 갱신)
       2. runtime.sensor_reports 저장 (수신 원본)
       3. public.sensor_readings 저장 (대시보드·알고리즘이 읽는 도메인 테이블)
@@ -105,7 +105,7 @@ POST /api/v1/dashboard/... (manual control)
       2. 요청 검증: power/mode/fan/swing/온도 화이트리스트 (:86-97)
       3. DB에 제어요청 레코드 먼저 생성 (감사 추적, :35-40)
       4. Command(type="IR_SEND", target=ir_node_mac) 빌드 (:59-63)
-  → CommandService.send_command           (domain/services/command_service.py:43)
+  → CommandService.send_command           (domain/services/device/command_service.py:43)
       cmd_id 채번 → CommandLog DB 저장 → MQTT 발행
   → MqttPublisher → "tempio/<hub_mac>/commands"   (common/constants.py:2)
   → (나중에) 허브가 cmd_ack 발행 → subscriber 분기 2 → CommandService.process_ack (:66)
@@ -178,7 +178,7 @@ TG-222 리팩토링이 존재하는 이유다. 새로 합류했다면 "왜 이�
 ### 6.3 레이어 경계 위반
 
 - `application/dashboard/create_store_usecase.py:3-4`와 `application/dashboard/manage_override_usecase.py:22`가 `adapters/inbound/dto`를 import한다 — **application→inbound 역의존**. 유즈케이스가 HTTP 요청 DTO 타입을 알아버려서, 그 유즈케이스를 스케줄러나 CLI에서 재사용하려면 HTTP DTO를 만들어 넘겨야 하는 모순이 생긴다. 입력 모델을 application 쪽에 정의하고 라우터가 변환해 넘기는 게 원칙.
-- `domain/services/command_service.py:18-20` — 도메인 서비스가 repo와 MQTT publisher를 **직접** 보유한다. 포트 타입이긴 하지만 "도메인 서비스가 I/O를 오케스트레이션"하는 것 자체가 application 책임과 섞인 상태다. 동작은 문제없으나 레이어 정의가 흐려지는 지점.
+- `domain/services/device/command_service.py:18-20` — 도메인 서비스가 repo와 MQTT publisher를 **직접** 보유한다. 포트 타입이긴 하지만 "도메인 서비스가 I/O를 오케스트레이션"하는 것 자체가 application 책임과 섞인 상태다. 동작은 문제없으나 레이어 정의가 흐려지는 지점.
 
 ### 6.4 병렬 구현 혼재 — ✅ 해소됨 (TG-222)
 

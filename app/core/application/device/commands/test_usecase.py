@@ -2,7 +2,7 @@
 
 from app.core.ports.models import Command
 from app.core.domain.services import CommandService
-from app.core.domain.services.hub_service import HubService
+from app.core.domain.services.device.hub_service import HubService
 from app.core.application.device.helpers.hub import resolve_hub_mac
 
 

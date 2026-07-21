@@ -8,7 +8,7 @@ runtime.command_logs의 pending 부분 UNIQUE (hub_id, cmd_id)와 충돌한다
 
 import pytest
 
-from app.core.domain.services.command_service import CommandService
+from app.core.domain.services.device.command_service import CommandService
 from app.core.ports.models import Command
 
 

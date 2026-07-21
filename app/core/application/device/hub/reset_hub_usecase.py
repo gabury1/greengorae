@@ -1,8 +1,8 @@
 """허브 하드 리셋 유스케이스."""
 
-from app.core.domain.services.node_config_service import NodeConfigService
-from app.core.domain.services.command_service import CommandService
-from app.core.domain.services.hub_service import HubService
+from app.core.domain.services.device.node_config_service import NodeConfigService
+from app.core.domain.services.device.command_service import CommandService
+from app.core.domain.services.device.hub_service import HubService
 from app.core.application.device.helpers.hub import dispatch_to_hub, resolve_hub_mac
 
 
