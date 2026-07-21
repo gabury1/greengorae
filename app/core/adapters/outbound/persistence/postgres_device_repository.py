@@ -274,7 +274,12 @@ class PostgresDeviceRepository(DeviceRepository):
         # 가변필드 화이트리스트는 도메인(Aircon.MUTABLE_FIELDS)이 단일 소유 — 그 컬럼만 SET에 담는다.
         set_values = {col: fields[col] for col in Aircon.MUTABLE_FIELDS if col in fields}
         if not set_values:
-            # DTO/service에서 이미 막지만 방어적으로 현재 상태를 반환.
+            # 막는 곳은 라우터 DTO(UpdateAirconRequest, extra="forbid")뿐이다 — AirconService는
+            # 에어컨 존재만 확인하고 필드는 검증하지 않는다(원래 "DTO/service에서 이미 막지만"이라
+            # 적혀 있었으나 service는 막지 않는다. 2026-07-22 정정).
+            # TODO(계약 강화): 그래서 이 분기가 침묵 실패 지점이다 — 모르는 키만 담겨 오면
+            #   에러가 아니라 현재 상태를 성공으로 반환한다. fields를 타입 있는 값객체로
+            #   바꾸면 이 분기 자체가 불필요해진다(UpdateAirconUsecase docstring 참조).
             existing = self.find_aircon(store_id, aircon_id)
             if existing is None:
                 raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
