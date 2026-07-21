@@ -29,6 +29,7 @@ from uuid import UUID
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.device import Node
+from app.core.domain.services.pairing_policy import PairingPolicy
 from app.core.ports.device_repository import DeviceRepository
 
 logger = logging.getLogger(__name__)
@@ -39,28 +40,17 @@ class NodeService:
         self.repo = repo
 
     def validate_for_pairing(self, node_id: UUID, aircon_id: UUID, expected_type: str) -> Node:
-        # 페어링 사전검증. 검사 순서가 의미를 가진다: 노드 존재 → 타입 일치 → 에어컨 존재 →
-        # 같은 매장 소속 → 중복 여부. 각 단계가 서로 다른 에러코드를 내야 호출자가 원인을 구분한다.
+        # 페어링 사전검증. 판정 규칙 자체는 PairingPolicy(순수 도메인)가 소유하고,
+        # 여기서는 저장소 조회(I/O)만 하며 조회 결과를 정책에 넘겨 판정시킨다.
+        # 조회↔판정 인터리브 순서가 계약: 노드 존재/타입 확인 뒤라야 hub 조회가 안전하다.
         node = self.repo.find_node(node_id)
-        if node is None:
-            raise AppException(DashboardErrorCode.NODE_NOT_FOUND)
-
-        # 예: 온도센서 슬롯에 제어노드를 붙이는 오배선을 막는다.
-        if node.node_type != expected_type:
-            raise AppException(DashboardErrorCode.NODE_TYPE_MISMATCH)
+        PairingPolicy.check_node(node, expected_type)
 
         aircon = self.repo.find_aircon_by_id(aircon_id)
-        if aircon is None:
-            raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
-        # 노드의 허브가 에어컨과 같은 매장(store_id)에 실제로 존재하는지로 '동일 매장' 소속을 검증.
-        # 타 매장 노드를 남의 에어컨에 붙이는 것을 차단한다.
-        hub = self.repo.find_hub(aircon.store_id, node.hub_id)
-        if hub is None:
-            raise AppException(DashboardErrorCode.NODE_NOT_IN_STORE)
-
-        # 이미 '다른' 에어컨에 물린 노드만 거절. 같은 에어컨으로의 재페어링은 멱등 허용(에러 아님).
-        if node.aircon_id is not None and node.aircon_id != aircon_id:
-            raise AppException(DashboardErrorCode.NODE_ALREADY_PAIRED)
+        # aircon이 없으면 hub 조회가 불가하므로 None을 넘긴다(정책이 AIRCON_NOT_FOUND 먼저 발동).
+        # 타 매장 노드를 남의 에어컨에 붙이는 것을 hub 존재로 차단한다.
+        hub = self.repo.find_hub(aircon.store_id, node.hub_id) if aircon is not None else None
+        PairingPolicy.check_placement(node, aircon, hub, aircon_id)
 
         return node
 

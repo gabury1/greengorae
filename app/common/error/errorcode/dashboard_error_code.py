@@ -47,6 +47,9 @@ class DashboardErrorCode(BaseErrorCode):
     NODE_TYPE_MISMATCH = (HTTPStatus.BAD_REQUEST, "노드 타입이 일치하지 않습니다")
     NODE_NOT_IN_STORE = (HTTPStatus.BAD_REQUEST, "해당 매장 소속 노드가 아닙니다")
     PAIR_EMPTY_REQUEST = (HTTPStatus.BAD_REQUEST, "페어링할 노드가 없습니다")
+    # 한 배치 요청에 같은 node_type이 2개 이상 담긴 경우. '타입 불일치'(NODE_TYPE_MISMATCH)가
+    # 아니라 '중복'이 원인이므로 별도 코드로 구분한다 — FE가 원인을 정확히 안내할 수 있게.
+    PAIR_DUPLICATE_NODE_TYPE = (HTTPStatus.BAD_REQUEST, "같은 타입의 노드를 한 요청에 중복으로 페어링할 수 없습니다")
     OVERRIDE_NOT_FOUND = (HTTPStatus.NOT_FOUND, "오버라이드를 찾을 수 없습니다")
     OVERRIDE_ALREADY_TERMINAL = (HTTPStatus.UNPROCESSABLE_ENTITY, "이미 완료 또는 취소된 오버라이드입니다")
     OVERRIDE_OUTSIDE_BUSINESS_HOURS = (HTTPStatus.UNPROCESSABLE_ENTITY, "영업 외 시간에는 setpoint 오버라이드를 생성할 수 없습니다")

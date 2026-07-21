@@ -1,7 +1,7 @@
 """노드-에어컨 페어링 유스케이스 오케스트레이터."""
 from uuid import UUID
 from app.core.domain.services.node_service import NodeService
-from app.common.error import AppException, DashboardErrorCode
+from app.core.domain.services.pairing_policy import PairingPolicy
 
 class PairNodesWithAirconUsecase:
     """노드 페어링 유즈케이스.
@@ -20,18 +20,9 @@ class PairNodesWithAirconUsecase:
 
     def execute(self, aircon_id: UUID, nodes: list[dict]) -> None:
         """nodes: list of {node_type: str, node_id: UUID}"""
-        # 1. 빈 요청 검증
-        if not nodes:
-            raise AppException(DashboardErrorCode.PAIR_EMPTY_REQUEST)
-        # 2. 동일 node_type 중복 요청 차단
-        #    WHY: 같은 타입을 한 요청에 2개 넣으면, 뒤 노드의 unpair_slot이 앞 노드의 방금 배정을
-        #    도로 해제해버려 '첫 배정이 소리 없이 풀리는' 버그가 난다. 그래서 배정 루프 전에 선차단.
-        seen_types = set()
-        for item in nodes:
-            node_type = item["node_type"]
-            if node_type in seen_types:
-                raise AppException(DashboardErrorCode.NODE_TYPE_MISMATCH)
-            seen_types.add(node_type)
+        # 1~2. 배치 규칙 판정(빈 요청 거부 + 동일 node_type 중복 거부)은 PairingPolicy가 소유.
+        #    유스케이스는 정책 판정 → 배정 조율만 한다.
+        PairingPolicy.validate_batch(nodes)
         # 3. 각 노드에 대해 검증 → 슬롯 교체 → 배정
         #    순서가 계약: 반드시 validate(불가하면 여기서 중단) → unpair_slot(교체 위해 기존 자리 비움)
         #    → pair(새 노드 배정). unpair를 pair보다 먼저 둬야 같은 타입 슬롯이 교체로 동작한다.
