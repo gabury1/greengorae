@@ -1,4 +1,4 @@
-"""허브(Hub) 등록·해제·조회 유스케이스.
+"""허브(Hub) 등록·해제·조회 서비스.
 
 핵심 책임:
   - register/unregister: 허브를 매장에 귀속/해제하고, 그 사실을 audit 로그로 남긴다.
@@ -6,10 +6,7 @@
 주요 협력자:
   - DeviceRepository(포트): 모든 허브/노드 영속성 I/O의 유일한 출구.
   - Hub / HubWithNodes(도메인 모델): 반환 타입.
-  - AppException/DashboardErrorCode(크로스커팅): 유스케이스 실패를 표준 에러로 표현.
-
-※ 배치 스멜: 폴더는 domain/services지만 실제 역할은 포트를 조율하는 애플리케이션 유스케이스다.
-  리팩터 시 core/application으로 옮기는 게 맞다(의존 화살표 위반은 아님).
+  - AppException/DashboardErrorCode(크로스커팅): 동작 실패를 표준 에러로 표현.
 """
 
 import logging

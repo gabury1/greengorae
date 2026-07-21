@@ -1,4 +1,4 @@
-"""기기(허브/노드) 등록 유스케이스.
+"""기기(허브/노드) 등록 서비스.
 
 목적: 디바이스가 최초 접속하거나 재보고할 때 허브와 그 하위 노드를 존재 보장(upsert)한다.
 핵심 책임:
@@ -8,9 +8,6 @@
   - DeviceRepository(포트): 실제 저장/조회는 이 포트 구현(아웃바운드 어댑터)에 위임.
   - Hub/Node(도메인 모델): 반환 타입이자 개념 핵.
   - AppException/DeviceErrorCode(크로스커팅): 허브 부재 등 도메인 오류 신호.
-
-※ 배치 스멜: 폴더는 domain/services지만 실제 역할은 포트를 조율하는 애플리케이션 유스케이스다.
-  리팩터 시 core/application으로 옮기는 게 맞다(의존 화살표 위반은 아님).
 """
 
 from app.common.error import AppException, DeviceErrorCode

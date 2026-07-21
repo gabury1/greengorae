@@ -1,4 +1,4 @@
-"""디바이스 명령 전송 유스케이스.
+"""디바이스 명령 전송 서비스.
 
 핵심 책임:
 - send_command: cmd_id 채번 → CommandLog 저장 → MQTT 발행을 한 흐름으로 조율.
@@ -9,9 +9,6 @@
 - SensorRepository(포트): cmd_id seed, CommandLog 저장/조회, ACK 상태 갱신.
 - CommandPublisher(포트): CommandEnvelope를 MQTT로 발행.
 - Command·CommandEnvelope·CommandLog(domain.models): 주고받는 데이터 형태.
-
-※ 배치 스멜: 폴더는 domain/services지만 실제 역할은 포트를 조율하는 애플리케이션 유스케이스다.
-  리팩터 시 core/application으로 옮기는 게 맞다(의존 화살표 위반은 아님).
 """
 
 import asyncio

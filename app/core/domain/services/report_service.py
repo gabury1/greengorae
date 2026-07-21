@@ -1,16 +1,13 @@
-"""센서 리포트 처리 유스케이스.
+"""센서 리포트 처리 서비스.
 
-목적: MQTT로 수신한 센서 리포트를 받아 DB에 영속화하는 인바운드 유스케이스를 조율한다.
+목적: MQTT로 수신한 센서 리포트를 받아 DB에 영속화하는 인바운드 처리를 조율한다.
 핵심 책임:
   - 허브/노드 자동등록(upsert) 위임 → 최초 수신 시 디바이스 레코드 생성.
   - 수신 원본을 runtime.sensor_reports에, 측정값이 있으면 도메인 시계열
     public.sensor_readings에 저장. IR 헬스 리포트(온도 없음)는 시계열 스킵.
-  - 조회 유스케이스(이력/최신 허브/노드별 최신) 제공.
+  - 조회 동작(이력·최신 허브·노드별 최신) 제공.
 주요 협력자: SensorRepository(driven 포트, 저장·조회), DeviceRegistrationService(동레이어
   서비스, 허브/노드 upsert), SensorReport(도메인 값객체). 실제 인프라는 전부 포트 뒤에 있다.
-
-※ 배치 스멜: 폴더는 domain/services지만 실제 역할은 포트를 조율하는 애플리케이션 유스케이스다.
-  리팩터 시 core/application으로 옮기는 게 맞다(의존 화살표 위반은 아님).
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""에어컨(Aircon) 관리 유스케이스.
+"""에어컨(Aircon) 관리 서비스.
 
 목적: 대시보드에서 오는 에어컨 등록/수정/삭제/조회 요청을 처리한다.
 핵심책임: 상위 존재조건(매장·에어컨 존재) 검증 후 영속화를 DeviceRepository 포트에 위임.
@@ -6,9 +6,6 @@
   - ports.DeviceRepository : 모든 DB 접근의 유일한 통로(구현은 outbound 어댑터가 주입).
   - domain.models.device.Aircon / composite.AirconWithNodes : 반환 도메인 타입.
   - common.error.AppException/DashboardErrorCode : 검증 실패를 도메인 무관 에러코드로 표현.
-
-※ 배치 스멜: 폴더는 domain/services지만 실제 역할은 포트를 조율하는 애플리케이션 유스케이스다.
-  리팩터 시 core/application으로 옮기는 게 맞다(의존 화살표 위반은 아님).
 """
 
 from decimal import Decimal

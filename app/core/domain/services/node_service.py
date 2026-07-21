@@ -1,6 +1,6 @@
-"""노드 페어링 유스케이스 조정자.
+"""노드 페어링 서비스.
 
-목적: 센서/제어 노드를 에어컨 슬롯에 붙이고(pair) 떼는(unpair) 유스케이스를 담당.
+목적: 센서/제어 노드를 에어컨 슬롯에 붙이고(pair) 떼는(unpair) 동작을 담당.
 핵심 책임:
   - validate_for_pairing: 노드 존재·타입 일치·에어컨 존재·같은 매장 소속·중복 페어링 여부를
     순서대로 판정해 잘못된 페어링을 원천 차단.
@@ -9,9 +9,6 @@
   - 포트: DeviceRepository (노드/에어컨/허브 조회 및 노드-에어컨 매핑 갱신).
   - 도메인: Node 모델.
   - 크로스커팅: AppException/DashboardErrorCode(에러 규약), 감사 로깅(_obs audit).
-
-※ 배치 스멜: 폴더는 domain/services지만 실제 역할은 포트를 조율하는 애플리케이션 유스케이스다.
-  리팩터 시 core/application으로 옮기는 게 맞다(의존 화살표 위반은 아님).
 """
 
 import logging
