@@ -242,10 +242,11 @@ def build_app_container(settings: Settings) -> AppContainer:
     )
     device_registration = DeviceRegistrationService(device_repo)
     report_service = ReportService(repo=repo, device_registration=device_registration)
-    command_service = CommandService(repo=repo, publisher=publisher)
     aircon_service = AirconService(device_repo)
     node_service = NodeService(device_repo)
+    # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
     hub_service = HubService(device_repo)
+    command_service = CommandService(repo=repo, publisher=publisher, hub_service=hub_service)
     node_config_service = NodeConfigService()
     # 바운디드 컨텍스트 분리: 회원/초대/멤버십생성은 member 저장소(초대코드 해싱 시크릿 소유),
     # 세션검증·컨텍스트조회·리프레시토큰은 auth 저장소가 담당한다.

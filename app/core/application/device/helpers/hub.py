@@ -1,12 +1,12 @@
 """device 계열 usecase 공용 — 허브 경유 커맨드 발행 조립 헬퍼.
 
-허브 식별자 해석 규칙은 도메인이 소유한다(`HubService.resolve_mac`). 여기 남은 것은
-"해석 → 발행 → 추적키 반환"이라는 응용 조립뿐이다.
+허브 식별자 해석 규칙은 도메인이 소유하고(`HubService.resolve_mac`), 발행 시 해석은
+`CommandService.send_command`가 계약으로 강제한다. 그래서 여기 남은 것은
+"발행 → 추적키 반환"이라는 얇은 응용 조립뿐이다.
 
-TODO(계약 강화): 이 헬퍼가 존재한다는 것 자체가 `CommandService.send_command`의 계약이
-  약하다는 신호다(그쪽 FIXME 참조). send_command가 MAC만 받도록 계약을 강제하면
-  "발행 전에 resolve를 잊지 말자"는 규율이 필요 없어지고, 이 헬퍼는 cmd_id 반환만
-  남는 얇은 조립이 된다.
+TODO(정리): send_command가 해석을 소유하게 되면서 이 헬퍼의 `hub_service` 인자와
+  내부 resolve 호출은 중복이 됐다(멱등이라 무해). 인자를 걷어내고 호출부 4곳
+  (reset_node·set_interval·set_protocol·reset_hub)을 함께 정리할 것.
 """
 
 from app.core.domain.models.device import Command

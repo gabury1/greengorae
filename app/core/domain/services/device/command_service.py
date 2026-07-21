@@ -8,6 +8,7 @@
 주요 협력자:
 - SensorRepository(포트): cmd_id seed, CommandLog 저장/조회, ACK 상태 갱신.
 - CommandPublisher(포트): CommandEnvelope를 MQTT로 발행.
+- HubService(도메인 서비스): 허브 식별자(UUID|MAC)를 발행용 MAC으로 해석.
 - Command·CommandEnvelope·CommandLog(domain.models): 주고받는 데이터 형태.
 """
 
@@ -20,6 +21,7 @@ from datetime import datetime, timezone
 from app.core.domain.models import Command, CommandEnvelope, CommandLog
 from app.core.ports.repositories.repository import SensorRepository
 from app.core.ports.external.message_broker import CommandPublisher
+from app.core.domain.services.device.hub_service import HubService
 
 logger = logging.getLogger(__name__)
 
@@ -27,9 +29,16 @@ logger = logging.getLogger(__name__)
 class CommandService:
     """디바이스 명령 도메인 서비스. cmd_id 채번, DB 저장, MQTT 발행을 원자적으로 처리한다."""
 
-    def __init__(self, repo: SensorRepository, publisher: CommandPublisher):
+    def __init__(
+        self,
+        repo: SensorRepository,
+        publisher: CommandPublisher,
+        hub_service: HubService,
+    ):
         self.repo = repo
         self.publisher = publisher
+        # 허브 식별자 해석을 이 서비스가 직접 소유한다 — 호출자 규율에 맡기지 않기 위함.
+        self.hub_service = hub_service
         self._cmd_id_counter: int | None = None  # lazy — 첫 채번 때 DB max에서 이어간다
         self._cmd_id_lock = threading.Lock()
 
@@ -63,19 +72,17 @@ class CommandService:
             return self._cmd_id_counter
 
     async def send_command(self, hub_id: str, commands: list[Command]):
-        """명령을 허브에 전송한다. cmd_id 채번 → CommandLog DB 저장 → MQTT 발행.
+        """명령을 허브에 전송한다. 식별자 해석 → cmd_id 채번 → CommandLog 저장 → MQTT 발행.
 
-        FIXME(허브 식별자 계약): 파라미터 이름이 실제 계약과 다르다. 이름은 `hub_id`인데
-          발행 토픽이 MAC 기준이라 실계약은 **MAC**이며, 정상 호출자는 전부 `hub_mac`을
-          넘긴다(manual_control은 `target.hub_mac`, 나머지는 `HubService.resolve_mac()` 결과).
-          이름도 타입(`str`)도 무엇을 넣어야 하는지 말해주지 않고, UUID를 넣어도 예외가
-          나지 않고 허브가 구독하지 않는 토픽으로 발행돼 **조용히 유실**된다.
-          이것이 F3 버그(hub_status·test가 UUID를 그대로 넘기던 문제, `2242fd0`)의 근본
-          원인이며, `device_router`의 `/hubs/{hub_id}/command`에 아직 같은 형태가 남아 있다.
-          고치는 방향: "호출 전에 resolve_mac을 잊지 말자"는 규율에 기대지 말고
-          파라미터를 `hub_mac`으로 정명(더 가면 `HubMac` 값객체)해 계약을 강제한다.
-          그러면 UUID를 넘기는 실수가 구조적으로 불가능해진다.
+        `hub_id`는 UUID(내부 id)와 MAC 둘 다 받는다 — 어느 쪽이 오든 여기서 MAC으로
+        해석한 뒤 발행한다. 허브는 자기 MAC 토픽만 구독하므로 해석을 빠뜨리면 예외 없이
+        명령이 유실되는데(F3 버그, `2242fd0`), 그 해석을 호출자 규율에 맡기지 않고
+        이 계약 안으로 들여와 실수 자체를 구조적으로 불가능하게 만든다.
+        이미 MAC이면 해석은 no-op이라 기존 호출자 동작은 그대로다.
         """
+        # 발행 토픽·명령 로그·ACK 조회가 전부 같은 키를 쓰도록, 해석을 맨 앞에서 한 번만 한다.
+        hub_mac = self.hub_service.resolve_mac(hub_id)
+
         # cmd_id==0은 "아직 미채번" 센티널 — 호출자가 지정한 id는 그대로 존중한다.
         for cmd in commands:
             if cmd.cmd_id == 0:
@@ -85,7 +92,7 @@ class CommandService:
         logs = [
             CommandLog(
                 cmd_id=cmd.cmd_id,
-                hub_id=hub_id,
+                hub_id=hub_mac,
                 target=cmd.target,
                 type=cmd.type,
                 payload=json.dumps(cmd.payload),
@@ -96,7 +103,7 @@ class CommandService:
         # 순서 보장: 발행 전에 로그를 먼저 남겨야 ACK가 참조할 pending 행이 존재한다.
         #   동기 DB 호출을 to_thread로 밀어 async 이벤트 루프를 막지 않는다.
         await asyncio.to_thread(self._save_command_logs, logs)
-        envelope = CommandEnvelope(hub_id=hub_id, commands=commands)
+        envelope = CommandEnvelope(hub_id=hub_mac, commands=commands)
         await self.publisher.publish_commands(envelope)
 
     def _save_command_logs(self, logs: list[CommandLog]) -> None:

@@ -40,13 +40,8 @@ async def send_command(
     commands: list,
     command_svc: CommandService = Depends(get_command_service),
 ):
-    # FIXME(허브 식별자 계약): 이 엔드포인트만 허브 식별자 해석(HubService.resolve_mac)을 태우지 않는다.
-    #   형제 엔드포인트(/hubs/{hub_id}/status·/test)는 유스케이스가 UUID→MAC 변환을
-    #   태우므로 UUID를 받아준다. 여기만 경로 파라미터를 그대로 넘기므로 UUID가 오면
-    #   허브가 구독하지 않는 토픽으로 발행돼 명령이 조용히 유실된다(예외도 안 난다).
-    #   지금 안 터지는 이유: raw 명령 발행(E2E 확인용) 엔드포인트라 호출자가 MAC을 보낸다.
-    #   같은 `{hub_id}` 경로인데 형제와 동작이 다른 상태 자체가 결함이다.
-    #   근본 원인은 CommandService.send_command의 파라미터 계약(그쪽 FIXME 참조).
+    # hub_id는 UUID·MAC 둘 다 허용 — 발행용 MAC 해석은 send_command가 소유한다.
+    # (한때 이 엔드포인트만 해석을 안 태워 UUID로 부르면 명령이 조용히 유실됐다.)
     await command_svc.send_command(hub_id, commands)
     return success()
 
