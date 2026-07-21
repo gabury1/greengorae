@@ -4,7 +4,7 @@
 비즈니스 규칙을 한 틱씩 판정한다(부작용 없음, 실제 IR 발행은 상위 usecase 담당).
 핵심 책임: (1) 관측 온도쌍으로 임계값(28/25) 판정, (2) FSM 상태전이 계산, (3) 각 전이에 맞는 DesiredCommand 산출.
 주요 협력자: domain.models.rule_control(DesiredCommand·KitchenControlState·KitchenFsmPhase·ZoneObservation),
-domain.services.zone_rule_control(신선도 분류 classify_freshness·fresh_pair, ZoneRuleConfig).
+domain.services.zone_rule_service(신선도 분류 classify_freshness·fresh_pair, ZoneRuleConfig).
 외부 포트/인프라와의 접촉은 전혀 없고, now·config는 호출자가 주입한다.
 
 스펙 §5·§6(주방 stale).
@@ -16,6 +16,14 @@ domain.services.zone_rule_control(신선도 분류 classify_freshness·fresh_pai
 
 반환 계약: (새 상태, 발행할 명령 | None). None이면 이 틱에 발행 없음 —
 동일 desired 유지 중 재발행은 usecase의 30분 재단언이 담당한다.
+
+⚠️ HACK — 일반 제어 규칙이 아니라 특수 분기다(은수 확인, 2026-07-22).
+- 주방만 zone 일반 경로(zone_rule_service)를 벗어나 전용 FSM을 탄다. 존 종류가 늘 때마다
+  같은 식으로 분기를 하나씩 더 다는 구조라 확장에 약하다.
+- 임계값 28/25는 위에 적힌 대로 도출값이 아니라 매장 요구로 정한 운영 수치다.
+  즉 이 모듈의 "규칙"은 도메인 법칙이라기보다 특정 현장 설정에 가깝다.
+- 정리는 control 도메인 전개(9렌즈) 때 — 존별 규칙을 데이터/설정으로 일반화할지,
+  이 분기를 정식 도메인 개념으로 승격할지 그때 판단한다. 지금은 동작 보존이 우선이라 유지.
 """
 
 from dataclasses import dataclass
@@ -27,7 +35,7 @@ from app.core.domain.models.rule_control import (
     KitchenFsmPhase,
     ZoneObservation,
 )
-from app.core.domain.services.zone_rule_control import (
+from app.core.domain.services.zone_rule_service import (
     Freshness,
     ZoneRuleConfig,
     classify_freshness,

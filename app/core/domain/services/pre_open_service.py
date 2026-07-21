@@ -5,7 +5,7 @@
 관측 2건이 모두 mid_c 이하면 완화(COOL(M)/AUTO계열)로 1회성 전환, (3) 그 외엔
 저온 블라스트 COOL(L)/HIGH를 발행하는 것.
 주요 협력자: ZoneControlState/DesiredCommand/ZoneFsmMode/ZoneObservation(도메인 모델),
-zone_rule_control의 command_for_mode·fresh_pair·ZoneRuleConfig(같은 도메인 서비스 헬퍼).
+zone_rule_service의 command_for_mode·fresh_pair·ZoneRuleConfig(같은 도메인 서비스 헬퍼).
 
 스펙 §3(PRE_OPEN):
 - 기본: COOL(L)/HIGH (고객 원문 "오픈 10분 전 최저기온으로 켜기")
@@ -22,7 +22,7 @@ from app.core.domain.models.rule_control import (
     ZoneFsmMode,
     ZoneObservation,
 )
-from app.core.domain.services.zone_rule_control import (
+from app.core.domain.services.zone_rule_service import (
     ZoneRuleConfig,
     command_for_mode,
     fresh_pair,

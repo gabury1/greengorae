@@ -1,4 +1,4 @@
-"""zone_rule_control 단위 테스트 — fresh 2회 판정 + HOLD/BOOST/ECO FSM.
+"""zone_rule_service 단위 테스트 — fresh 2회 판정 + HOLD/BOOST/ECO FSM.
 
 스펙 §4(존 FSM)·§6(센서 신뢰 규칙).
 - 모든 전이는 fresh 2회(최근 관측 2개, 600초 이내, 간격 60~600초) 필요.
@@ -17,7 +17,7 @@ from app.core.domain.models.rule_control import (
     ZoneFsmMode,
     ZoneObservation,
 )
-from app.core.domain.services.zone_rule_control import (
+from app.core.domain.services.zone_rule_service import (
     Freshness,
     ZoneRuleConfig,
     classify_freshness,
@@ -312,7 +312,7 @@ class TestHighFrequencySensor:
         assert classify_freshness(obs, NOW, CFG) is Freshness.FRESH_PAIR
 
     def test_30s_cadence_pair_spans_at_least_60s(self):
-        from app.core.domain.services.zone_rule_control import fresh_pair
+        from app.core.domain.services.zone_rule_service import fresh_pair
 
         obs = self._cadence_obs(30, 8, 23.0)
         pair = fresh_pair(obs, NOW, CFG)

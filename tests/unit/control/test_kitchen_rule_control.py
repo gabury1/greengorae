@@ -1,4 +1,4 @@
-"""kitchen_rule_control + pre_open 판정 단위 테스트.
+"""kitchen_rule_service + pre_open 판정 단위 테스트.
 
 스펙 §3(PRE_OPEN)·§5(주방 FSM)·§6(주방 stale).
 주방 FSM: IDLE --(fresh2 T≥28)--> COOLING --(fresh2 T≤25)--> VENTING --(30분)--> IDLE
@@ -15,11 +15,11 @@ from app.core.domain.models.rule_control import (
     ZoneControlState,
     ZoneObservation,
 )
-from app.core.domain.services.kitchen_rule_control import (
+from app.core.domain.services.kitchen_rule_service import (
     KitchenRuleConfig,
     step_kitchen_closed,
 )
-from app.core.domain.services.zone_rule_control import ZoneRuleConfig, command_for_mode
+from app.core.domain.services.zone_rule_service import ZoneRuleConfig, command_for_mode
 from app.core.domain.services.pre_open_service import step_zone_pre_open
 
 _KST = ZoneInfo("Asia/Seoul")
