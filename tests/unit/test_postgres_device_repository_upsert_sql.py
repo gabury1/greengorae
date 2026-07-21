@@ -65,13 +65,16 @@ class FakeResult:
         return self.rows[0] if self.rows else None
 
 
-class FakeConnection:
-    def __init__(self, engine: "FakeEngine"):
-        self.engine = engine
+class FakeSession:
+    def __init__(self, factory: "FakeSessionFactory"):
+        self.factory = factory
 
     def execute(self, statement, params: dict[str, Any] | None = None):
-        self.engine.calls.append((str(statement), params or {}))
-        return FakeResult(self.engine.rows)
+        self.factory.calls.append((str(statement), params or {}))
+        return FakeResult(self.factory.rows)
+
+    def commit(self):
+        return None
 
     def __enter__(self):
         return self
@@ -80,16 +83,15 @@ class FakeConnection:
         return None
 
 
-class FakeEngine:
+class FakeSessionFactory:
+    """`sessionmaker()` 대역 — 발행된 (sql, params)를 factory에 기록한다."""
+
     def __init__(self, rows):
         self.rows = rows
         self.calls: list[tuple[str, dict[str, Any]]] = []
 
-    def connect(self):
-        return FakeConnection(self)
-
-    def begin(self):
-        return FakeConnection(self)
+    def __call__(self):
+        return FakeSession(self)
 
 
 def _split_top_level(segment: str) -> list[str]:
@@ -140,7 +142,7 @@ def test_upsert_hub_insert_sets_last_seen_at():
     빠지면 첫 행이 last_seen_at=NULL인 ONLINE으로 생성되고, created_at
     폴백이 없는 소비처에서는 즉시 오프라인 오판정 여지가 생긴다.
     """
-    engine = FakeEngine([_hub_row()])
+    engine = FakeSessionFactory([_hub_row()])
     repo = PostgresDeviceRepository(engine)
 
     repo.upsert_hub("AA:BB:CC:DD:EE:00", "허브", "1.0.0")
@@ -154,7 +156,7 @@ def test_upsert_hub_insert_sets_last_seen_at():
 
 def test_upsert_node_insert_sets_last_seen_at():
     """upsert_hub와 같은 구조 — 노드 첫 리포트도 last_seen_at=now() INSERT."""
-    engine = FakeEngine([_node_row()])
+    engine = FakeSessionFactory([_node_row()])
     repo = PostgresDeviceRepository(engine)
 
     repo.upsert_node(uuid4(), "AA:BB:CC:DD:EE:01", "SENSOR_NODE", "1.0.0")

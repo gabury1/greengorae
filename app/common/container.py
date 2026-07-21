@@ -223,8 +223,13 @@ def build_app_container(settings: Settings) -> AppContainer:
         raise
     publisher = MqttPublisher(settings.mqtt_broker_host, settings.mqtt_broker_port)
     subscriber = MqttSubscriber(settings.mqtt_broker_host, settings.mqtt_broker_port)
+    # ORM(Session) 기반 저장소는 sessionmaker 를 주입받는다. 별도 엔진을 또 만들지
+    # 않고 repo(PostgresRepository)가 소유한 프로세스 단일 엔진을 재사용해
+    # sessionmaker 하나를 만든다 — auth 저장소와 device 저장소가 이 팩토리를 공유한다.
+    # (아직 raw text() SQL을 쓰는 리포도 이 세션 위에서 실행 — ORM 표현식 전환은 순차.)
+    session_factory = sessionmaker(repo.engine)
     device_repo = PostgresDeviceRepository(
-        repo.engine,
+        session_factory,
         offline_threshold_seconds=settings.device_offline_threshold_seconds,
         hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
     )
@@ -235,11 +240,6 @@ def build_app_container(settings: Settings) -> AppContainer:
     node_service = NodeService(device_repo)
     hub_service = HubService(device_repo)
     node_config_service = NodeConfigService()
-    # auth 저장소는 ORM(Session) 기반이라 sessionmaker 를 주입받는다.
-    # 별도 엔진을 또 만들지 않고 repo(PostgresRepository)가 소유한 프로세스 단일
-    # 엔진을 재사용해 sessionmaker 하나를 만든다 — 2엔진 파편을 auth 범위에서 해소.
-    # (나머지 raw 리포는 아직 repo.engine 직접 사용 — ORM 전환 시 순차 이관.)
-    session_factory = sessionmaker(repo.engine)
     # 바운디드 컨텍스트 분리: 회원/초대/멤버십생성은 member 저장소(초대코드 해싱 시크릿 소유),
     # 세션검증·컨텍스트조회·리프레시토큰은 auth 저장소가 담당한다.
     member_repository = PostgresMemberRepository(

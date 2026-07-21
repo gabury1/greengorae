@@ -46,11 +46,11 @@ class FakeResult:
         return self.row
 
 
-class FakeUniqueAirconConnection:
-    """같은 매장+이름 INSERT 2회차에 실 DB처럼 IntegrityError를 던지는 커넥션."""
+class FakeUniqueAirconSession:
+    """같은 매장+이름 INSERT 2회차에 실 DB처럼 IntegrityError를 던지는 세션."""
 
-    def __init__(self, engine: "FakeUniqueAirconEngine"):
-        self.engine = engine
+    def __init__(self, factory: "FakeUniqueAirconSessionFactory"):
+        self.factory = factory
 
     def execute(self, statement, params: dict[str, Any] | None = None):
         sql = " ".join(str(statement).lower().split())
@@ -59,9 +59,9 @@ class FakeUniqueAirconConnection:
             return FakeResult(row=(1,))
         if "insert into aircons" in sql:
             key = (params["store_id"], params["name"])
-            if key in self.engine.inserted:
+            if key in self.factory.inserted:
                 raise _duplicate_name_error(params)
-            self.engine.inserted.add(key)
+            self.factory.inserted.add(key)
             now = datetime.now(timezone.utc)
             return FakeResult(
                 row={
@@ -80,6 +80,9 @@ class FakeUniqueAirconConnection:
             )
         raise AssertionError(f"unexpected sql: {sql}")
 
+    def commit(self):
+        return None
+
     def __enter__(self):
         return self
 
@@ -87,19 +90,16 @@ class FakeUniqueAirconConnection:
         return None
 
 
-class FakeUniqueAirconEngine:
+class FakeUniqueAirconSessionFactory:
     def __init__(self):
         self.inserted: set[tuple[str, str]] = set()
 
-    def connect(self):
-        return FakeUniqueAirconConnection(self)
-
-    def begin(self):
-        return FakeUniqueAirconConnection(self)
+    def __call__(self):
+        return FakeUniqueAirconSession(self)
 
 
 def test_insert_aircon_translates_unique_violation_to_409_app_exception():
-    repo = PostgresDeviceRepository(FakeUniqueAirconEngine())
+    repo = PostgresDeviceRepository(FakeUniqueAirconSessionFactory())
     store_id = uuid4()
 
     repo.insert_aircon(store_id, "홀 에어컨", "WINIA", "TCL112AC", Decimal("2.5"))
@@ -115,10 +115,10 @@ def test_insert_aircon_translates_unique_violation_to_409_app_exception():
 def test_insert_aircon_reraises_unrelated_integrity_error():
     """다른 제약 위반(FK 등)은 그대로 전파 — 무차별 409 변환 금지."""
 
-    class OtherViolationEngine(FakeUniqueAirconEngine):
-        def begin(self):
-            conn = FakeUniqueAirconConnection(self)
-            original = conn.execute
+    class OtherViolationSessionFactory(FakeUniqueAirconSessionFactory):
+        def __call__(self):
+            session = FakeUniqueAirconSession(self)
+            original = session.execute
 
             def execute(statement, params=None):
                 sql = str(statement).lower()
@@ -130,10 +130,10 @@ def test_insert_aircon_reraises_unrelated_integrity_error():
                     )
                 return original(statement, params)
 
-            conn.execute = execute
-            return conn
+            session.execute = execute
+            return session
 
-    repo = PostgresDeviceRepository(OtherViolationEngine())
+    repo = PostgresDeviceRepository(OtherViolationSessionFactory())
 
     with pytest.raises(IntegrityError):
         repo.insert_aircon(uuid4(), "홀 에어컨", "WINIA", "TCL112AC", Decimal("2.5"))
@@ -141,7 +141,7 @@ def test_insert_aircon_reraises_unrelated_integrity_error():
 
 def test_create_aircon_twice_with_same_name_returns_409_envelope():
     """라우터 레벨: 같은 매장에 같은 이름 2회 POST → 409 + 머신리더블 코드 + 이름 포함 메시지."""
-    repo = PostgresDeviceRepository(FakeUniqueAirconEngine())
+    repo = PostgresDeviceRepository(FakeUniqueAirconSessionFactory())
     usecase = CreateAirconUsecase(AirconService(repo))
 
     app = FastAPI()

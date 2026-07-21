@@ -32,12 +32,15 @@ class FakeResult:
         return self.rows[0] if self.rows else None
 
 
-class FakeConnection:
+class FakeSession:
     def __init__(self, rows):
         self.rows = rows
 
     def execute(self, statement, params: dict[str, Any] | None = None):
         return FakeResult(self.rows)
+
+    def commit(self):
+        return None
 
     def __enter__(self):
         return self
@@ -46,15 +49,14 @@ class FakeConnection:
         return None
 
 
-class FakeEngine:
+class FakeSessionFactory:
+    """`sessionmaker()` 대역 — 호출될 때마다 지정된 rows를 반환하는 FakeSession."""
+
     def __init__(self, rows):
         self.rows = rows
 
-    def connect(self):
-        return FakeConnection(self.rows)
-
-    def begin(self):
-        return FakeConnection(self.rows)
+    def __call__(self):
+        return FakeSession(self.rows)
 
 
 def _hub_row(*, last_seen_at, status="ONLINE", created_at=None):
@@ -96,7 +98,7 @@ def _node_row(*, last_seen_at, status="ONLINE"):
 def test_stale_online_hub_displays_offline():
     """허브 임계(기본 900초)를 넘긴 허브는 OFFLINE으로 표시된다."""
     stale = datetime.now(timezone.utc) - timedelta(seconds=1000)
-    repo = PostgresDeviceRepository(FakeEngine([_hub_row(last_seen_at=stale)]), offline_threshold_seconds=90)
+    repo = PostgresDeviceRepository(FakeSessionFactory([_hub_row(last_seen_at=stale)]), offline_threshold_seconds=90)
 
     hubs = repo.find_hubs_by_store(uuid4())
 
@@ -105,7 +107,7 @@ def test_stale_online_hub_displays_offline():
 
 def test_fresh_online_hub_stays_online():
     fresh = datetime.now(timezone.utc) - timedelta(seconds=10)
-    repo = PostgresDeviceRepository(FakeEngine([_hub_row(last_seen_at=fresh)]), offline_threshold_seconds=90)
+    repo = PostgresDeviceRepository(FakeSessionFactory([_hub_row(last_seen_at=fresh)]), offline_threshold_seconds=90)
 
     hubs = repo.find_hubs_by_store(uuid4())
 
@@ -120,7 +122,7 @@ def test_hub_within_heartbeat_threshold_stays_online():
     """
     stale_for_node_but_fresh_for_hub = datetime.now(timezone.utc) - timedelta(seconds=600)
     repo = PostgresDeviceRepository(
-        FakeEngine([_hub_row(last_seen_at=stale_for_node_but_fresh_for_hub)]),
+        FakeSessionFactory([_hub_row(last_seen_at=stale_for_node_but_fresh_for_hub)]),
         offline_threshold_seconds=90,
     )
 
@@ -133,7 +135,7 @@ def test_hub_threshold_is_overridable():
     """허브 임계는 설정 주입값을 따른다 (하드코딩 금지)."""
     stale = datetime.now(timezone.utc) - timedelta(seconds=600)
     repo = PostgresDeviceRepository(
-        FakeEngine([_hub_row(last_seen_at=stale)]),
+        FakeSessionFactory([_hub_row(last_seen_at=stale)]),
         offline_threshold_seconds=90,
         hub_offline_threshold_seconds=300,
     )
@@ -149,7 +151,7 @@ def test_stale_online_node_displays_offline():
     허브 임계(900초)가 노드까지 끌어올리면 센서 죽음 감지가 15분 늦어진다.
     """
     stale = datetime.now(timezone.utc) - timedelta(seconds=120)
-    repo = PostgresDeviceRepository(FakeEngine([_node_row(last_seen_at=stale)]), offline_threshold_seconds=90)
+    repo = PostgresDeviceRepository(FakeSessionFactory([_node_row(last_seen_at=stale)]), offline_threshold_seconds=90)
 
     nodes = repo.find_unassigned_nodes(uuid4())
 
@@ -170,7 +172,7 @@ def test_provisioning_device_is_not_marked_offline():
     """PROVISIONING은 아직 연결 전 상태 — 임계와 무관하게 그대로 둔다."""
     stale = datetime.now(timezone.utc) - timedelta(seconds=600)
     repo = PostgresDeviceRepository(
-        FakeEngine([_hub_row(last_seen_at=stale, status="PROVISIONING")]),
+        FakeSessionFactory([_hub_row(last_seen_at=stale, status="PROVISIONING")]),
         offline_threshold_seconds=90,
     )
 
@@ -184,7 +186,7 @@ def test_node_maps_setpoint_offset_from_row():
     fresh = datetime.now(timezone.utc) - timedelta(seconds=10)
     row = _node_row(last_seen_at=fresh)
     row["setpoint_offset"] = -1.5
-    repo = PostgresDeviceRepository(FakeEngine([row]), offline_threshold_seconds=90)
+    repo = PostgresDeviceRepository(FakeSessionFactory([row]), offline_threshold_seconds=90)
 
     nodes = repo.find_unassigned_nodes(uuid4())
 
@@ -195,7 +197,7 @@ def test_node_defaults_setpoint_offset_when_column_absent():
     """롤링배포(코드-선-마이그) 안전: 컬럼 없는 row도 0.0으로 매핑(하드에러 금지)."""
     fresh = datetime.now(timezone.utc) - timedelta(seconds=10)
     row = _node_row(last_seen_at=fresh)  # setpoint_offset 키 없음
-    repo = PostgresDeviceRepository(FakeEngine([row]), offline_threshold_seconds=90)
+    repo = PostgresDeviceRepository(FakeSessionFactory([row]), offline_threshold_seconds=90)
 
     nodes = repo.find_unassigned_nodes(uuid4())
 
@@ -206,7 +208,7 @@ def test_online_hub_without_last_seen_falls_back_to_created_at():
     """last_seen_at이 null인 갓 등록 허브는 created_at 기준으로 판정한다."""
     old_created = datetime.now(timezone.utc) - timedelta(minutes=30)
     repo = PostgresDeviceRepository(
-        FakeEngine([_hub_row(last_seen_at=None, created_at=old_created)]),
+        FakeSessionFactory([_hub_row(last_seen_at=None, created_at=old_created)]),
         offline_threshold_seconds=90,
     )
 

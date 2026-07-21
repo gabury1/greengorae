@@ -128,12 +128,15 @@ def _dup_name_error(params) -> IntegrityError:
     )
 
 
-class _FakeConn:
+class _FakeSession:
     def __init__(self, behavior):
         self.behavior = behavior
 
     def execute(self, statement, params=None):
         return self.behavior(str(statement).lower(), params or {})
+
+    def commit(self):
+        return None
 
     def __enter__(self):
         return self
@@ -142,15 +145,12 @@ class _FakeConn:
         return False
 
 
-class _FakeEngine:
+class _FakeSessionFactory:
     def __init__(self, behavior):
         self.behavior = behavior
 
-    def begin(self):
-        return _FakeConn(self.behavior)
-
-    def connect(self):
-        return _FakeConn(self.behavior)
+    def __call__(self):
+        return _FakeSession(self.behavior)
 
 
 class TestPostgresUpdateAirconConflict:
@@ -163,7 +163,7 @@ class TestPostgresUpdateAirconConflict:
                 raise _dup_name_error(params)
             raise AssertionError(f"unexpected sql: {sql}")
 
-        repo = PostgresDeviceRepository(_FakeEngine(behavior))
+        repo = PostgresDeviceRepository(_FakeSessionFactory(behavior))
         with pytest.raises(AppException) as exc:
             repo.update_aircon(store_id, aircon_id, {"name": "중복이름"})
         assert exc.value.error_code == DashboardErrorCode.DASHBOARD_AIRCON_NAME_TAKEN
@@ -180,16 +180,19 @@ class _FakeResult:
         return self.row
 
 
-class _CapturingConn:
-    """실행된 (sql, params)를 기록하고 지정된 row를 돌려주는 커넥션."""
+class _CapturingSession:
+    """실행된 (sql, params)를 기록하고 지정된 row를 돌려주는 세션."""
 
-    def __init__(self, engine: "_CapturingEngine"):
-        self.engine = engine
+    def __init__(self, factory: "_CapturingSessionFactory"):
+        self.factory = factory
 
     def execute(self, statement, params=None):
         sql = " ".join(str(statement).split())
-        self.engine.executed.append((sql, params or {}))
-        return _FakeResult(row=self.engine.row)
+        self.factory.executed.append((sql, params or {}))
+        return _FakeResult(row=self.factory.row)
+
+    def commit(self):
+        return None
 
     def __enter__(self):
         return self
@@ -198,16 +201,13 @@ class _CapturingConn:
         return False
 
 
-class _CapturingEngine:
+class _CapturingSessionFactory:
     def __init__(self, row=None):
         self.row = row
         self.executed: list[tuple[str, dict]] = []
 
-    def begin(self):
-        return _CapturingConn(self)
-
-    def connect(self):
-        return _CapturingConn(self)
+    def __call__(self):
+        return _CapturingSession(self)
 
 
 class TestPostgresUpdateAirconDynamicSet:
@@ -228,7 +228,7 @@ class TestPostgresUpdateAirconDynamicSet:
             "created_at": now,
             "updated_at": now,
         }
-        engine = _CapturingEngine(row=row)
+        engine = _CapturingSessionFactory(row=row)
         repo = PostgresDeviceRepository(engine)
 
         result = repo.update_aircon(store_id, aircon_id, {"name": "새이름", "model": None})
@@ -275,7 +275,7 @@ class TestPostgresUpdateAirconDynamicSet:
         RETURNING이 빈 결과 → _aircon(None) TypeError 500 대신 AIRCON_NOT_FOUND 404."""
         store_id = uuid4()
         aircon_id = uuid4()
-        engine = _CapturingEngine(row=None)
+        engine = _CapturingSessionFactory(row=None)
         repo = PostgresDeviceRepository(engine)
 
         with pytest.raises(AppException) as exc:
@@ -296,7 +296,7 @@ class TestPostgresUpdateAirconDynamicSet:
                 )
             raise AssertionError(f"unexpected sql: {sql}")
 
-        repo = PostgresDeviceRepository(_FakeEngine(behavior))
+        repo = PostgresDeviceRepository(_FakeSessionFactory(behavior))
         with pytest.raises(IntegrityError):
             repo.update_aircon(store_id, aircon_id, {"name": "이름"})
 
@@ -319,7 +319,7 @@ class TestPostgresUpdateAirconDynamicSet:
             "created_at": now,
             "updated_at": now,
         }
-        engine = _CapturingEngine(row=row)
+        engine = _CapturingSessionFactory(row=row)
         repo = PostgresDeviceRepository(engine)
 
         repo.update_aircon(store_id, aircon_id, {"name": "이름"})

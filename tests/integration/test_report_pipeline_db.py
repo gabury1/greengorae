@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 
 import pytest
 from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
 
 from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
@@ -56,7 +57,7 @@ def _cleanup(engine) -> None:
 
 def test_report_flows_into_runtime_and_public(engine):
     repo = PostgresRepository(DB_URL)
-    registration = DeviceRegistrationService(PostgresDeviceRepository(engine))
+    registration = DeviceRegistrationService(PostgresDeviceRepository(sessionmaker(engine)))
     service = ReportService(repo=repo, device_registration=registration)
 
     report = SensorReport(

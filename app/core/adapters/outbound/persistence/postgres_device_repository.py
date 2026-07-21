@@ -7,8 +7,9 @@ from typing import Optional
 from uuid import UUID
 
 from sqlalchemy import text
-from sqlalchemy.engine import Engine, RowMapping
+from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.ports.device_repository import DeviceRepository
@@ -17,13 +18,22 @@ from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
 
 
 class PostgresDeviceRepository(DeviceRepository):
+    """엔진 대신 container 소유의 단일 `sessionmaker`를 주입받는다(auth 저장소와 동형).
+
+    메서드 하나 = `Session` 하나(open → commit/rollback → close) — 구 "메서드=
+    트랜잭션"(`engine.begin()`/`engine.connect()`) 경계를 그대로 보존한다. 쓰기
+    메서드는 `session.commit()`으로 명시 커밋하고, 읽기 메서드는 커밋 없이
+    `with` 종료 시 Session.close()의 암묵적 rollback으로 닫힌다.
+    SQL 본문은 아직 raw `text()` 유지(ORM 표현식 전환은 후속 항목).
+    """
+
     def __init__(
         self,
-        engine: Engine,
+        session_factory: sessionmaker[Session],
         offline_threshold_seconds: int = 90,
         hub_offline_threshold_seconds: int = 900,
     ):
-        self.engine = engine
+        self.session_factory = session_factory
         # 노드 오프라인 판정 임계 — 실펌웨어 센서 리포트 주기 30s×3
         self.offline_threshold_seconds = offline_threshold_seconds
         # 허브 오프라인 판정 임계 — heartbeat(hub_status) 주기 5분×3.
@@ -122,8 +132,8 @@ class PostgresDeviceRepository(DeviceRepository):
         # 도입하면 이 갱신에 WHERE 가드(예: hubs.status <> 'DISABLED')가
         # 필요하다 — 안 그러면 5분 주기 heartbeat가 자동 복구시켜
         # 비활성 처리가 조용히 깨진다.
-        with self.engine.begin() as conn:
-            row = conn.execute(
+        with self.session_factory() as session:
+            row = session.execute(
                 text(
                     """
                     INSERT INTO hubs (id, name, mac_address, firmware_version, status, last_seen_at, created_at, updated_at)
@@ -142,6 +152,7 @@ class PostgresDeviceRepository(DeviceRepository):
                     "firmware_version": firmware_version,
                 },
             ).mappings().first()
+            session.commit()
         return self._hub(row)
 
     def upsert_node(
@@ -150,8 +161,8 @@ class PostgresDeviceRepository(DeviceRepository):
         # 주의: upsert_hub와 동일 — 센서 리포트 수신마다 status를 무조건
         # 'ONLINE'으로 리셋한다. 수동 비활성 상태 도입 시 WHERE 가드 필요
         # (안 그러면 다음 리포트가 자동 복구시켜 조용히 깨짐).
-        with self.engine.begin() as conn:
-            row = conn.execute(
+        with self.session_factory() as session:
+            row = session.execute(
                 text(
                     """
                     INSERT INTO nodes (
@@ -179,6 +190,7 @@ class PostgresDeviceRepository(DeviceRepository):
                     "firmware_version": firmware_version,
                 },
             ).mappings().first()
+            session.commit()
         return self._node(row)
 
     # ------------------------------------------------------------------ #
@@ -196,8 +208,8 @@ class PostgresDeviceRepository(DeviceRepository):
         install_location: Optional[str] = None,
     ) -> Aircon:
         try:
-            with self.engine.begin() as conn:
-                row = conn.execute(
+            with self.session_factory() as session:
+                row = session.execute(
                     text(
                         """
                         INSERT INTO aircons (
@@ -221,6 +233,7 @@ class PostgresDeviceRepository(DeviceRepository):
                         "install_location": install_location,
                     },
                 ).mappings().first()
+                session.commit()
         except IntegrityError as exc:
             # SQLAlchemy 예외는 어댑터 경계에서 도메인 예외로 변환한다.
             # uq_aircons_store_id_name 위반만 409 — 다른 제약 위반은 그대로 전파.
@@ -250,14 +263,15 @@ class PostgresDeviceRepository(DeviceRepository):
             **{col: fields[col] for col in set_cols},
         }
         try:
-            with self.engine.begin() as conn:
-                row = conn.execute(
+            with self.session_factory() as session:
+                row = session.execute(
                     text(
                         f"UPDATE aircons SET {set_clause} "
                         "WHERE id = :id AND store_id = :store_id RETURNING *"
                     ),
                     params,
                 ).mappings().first()
+                session.commit()
         except IntegrityError as exc:
             if "uq_aircons_store_id_name" in str(exc.orig):
                 raise AppException(
@@ -279,10 +293,10 @@ class PostgresDeviceRepository(DeviceRepository):
         먼저 정리해야 한다 — 안 하면 명령 이력이 생긴 에어컨은 FK 위반으로 500.
         """
         params = {"id": str(aircon_id)}
-        with self.engine.begin() as conn:
+        with self.session_factory() as session:
             # 삭제 순서가 곧 FK 의존 순서 — 자식(commands)→판단→요청→정책→부모(aircons).
             # device_commands는 aircon_id 직접 참조 + decision 경유 참조 둘 다 끊어야 한다.
-            conn.execute(
+            session.execute(
                 text(
                     """
                     DELETE FROM device_commands
@@ -292,15 +306,16 @@ class PostgresDeviceRepository(DeviceRepository):
                 ),
                 params,
             )
-            conn.execute(text("DELETE FROM control_decisions WHERE aircon_id = :id"), params)
-            conn.execute(text("DELETE FROM dashboard_ac_control_requests WHERE aircon_id = :id"), params)
-            conn.execute(text("DELETE FROM control_policies WHERE aircon_id = :id"), params)
-            result = conn.execute(text("DELETE FROM aircons WHERE id = :id"), params)
+            session.execute(text("DELETE FROM control_decisions WHERE aircon_id = :id"), params)
+            session.execute(text("DELETE FROM dashboard_ac_control_requests WHERE aircon_id = :id"), params)
+            session.execute(text("DELETE FROM control_policies WHERE aircon_id = :id"), params)
+            result = session.execute(text("DELETE FROM aircons WHERE id = :id"), params)
+            session.commit()
         return result.rowcount > 0
 
     def find_aircon(self, store_id: UUID, aircon_id: UUID) -> Optional[Aircon]:
-        with self.engine.connect() as conn:
-            row = conn.execute(
+        with self.session_factory() as session:
+            row = session.execute(
                 text("SELECT * FROM aircons WHERE id = :id AND store_id = :store_id"),
                 {"id": str(aircon_id), "store_id": str(store_id)},
             ).mappings().first()
@@ -309,8 +324,8 @@ class PostgresDeviceRepository(DeviceRepository):
         return self._aircon(row)
 
     def find_aircon_by_id(self, aircon_id: UUID) -> Optional[Aircon]:
-        with self.engine.connect() as conn:
-            row = conn.execute(
+        with self.session_factory() as session:
+            row = session.execute(
                 text("SELECT * FROM aircons WHERE id = :id"),
                 {"id": str(aircon_id)},
             ).mappings().first()
@@ -320,8 +335,8 @@ class PostgresDeviceRepository(DeviceRepository):
 
     def find_aircons_with_nodes(self, store_id: UUID) -> list[AirconWithNodes]:
         # N+1 회피: 에어컨 목록 1쿼리 + 소속 노드 전량 1쿼리로 당겨 파이썬에서 조립.
-        with self.engine.connect() as conn:
-            aircon_rows = conn.execute(
+        with self.session_factory() as session:
+            aircon_rows = session.execute(
                 text("SELECT * FROM aircons WHERE store_id = :store_id ORDER BY created_at"),
                 {"store_id": str(store_id)},
             ).mappings().all()
@@ -331,7 +346,7 @@ class PostgresDeviceRepository(DeviceRepository):
 
             aircon_ids = [str(row["id"]) for row in aircon_rows]
             # 노드는 hub 경유로 store에 묶이므로 JOIN hubs로 매장 경계를 이중 확인.
-            node_rows = conn.execute(
+            node_rows = session.execute(
                 text(
                     """
                     SELECT n.*
@@ -369,8 +384,8 @@ class PostgresDeviceRepository(DeviceRepository):
     def find_aircon_with_nodes(
         self, store_id: UUID, aircon_id: UUID
     ) -> Optional[AirconWithNodes]:
-        with self.engine.connect() as conn:
-            aircon_row = conn.execute(
+        with self.session_factory() as session:
+            aircon_row = session.execute(
                 text("SELECT * FROM aircons WHERE id = :id AND store_id = :store_id"),
                 {"id": str(aircon_id), "store_id": str(store_id)},
             ).mappings().first()
@@ -378,7 +393,7 @@ class PostgresDeviceRepository(DeviceRepository):
             if aircon_row is None:
                 return None
 
-            node_rows = conn.execute(
+            node_rows = session.execute(
                 text("SELECT * FROM nodes WHERE aircon_id = :aircon_id"),
                 {"aircon_id": str(aircon_id)},
             ).mappings().all()
@@ -395,8 +410,8 @@ class PostgresDeviceRepository(DeviceRepository):
     # ------------------------------------------------------------------ #
 
     def find_node(self, node_id: UUID) -> Optional[Node]:
-        with self.engine.connect() as conn:
-            row = conn.execute(
+        with self.session_factory() as session:
+            row = session.execute(
                 text("SELECT * FROM nodes WHERE id = :id"),
                 {"id": str(node_id)},
             ).mappings().first()
@@ -407,8 +422,8 @@ class PostgresDeviceRepository(DeviceRepository):
     def find_node_by_aircon_and_type(
         self, aircon_id: UUID, node_type: str
     ) -> Optional[Node]:
-        with self.engine.connect() as conn:
-            row = conn.execute(
+        with self.session_factory() as session:
+            row = session.execute(
                 text(
                     "SELECT * FROM nodes WHERE aircon_id = :aircon_id AND node_type = :node_type"
                 ),
@@ -419,8 +434,8 @@ class PostgresDeviceRepository(DeviceRepository):
         return self._node(row)
 
     def update_node_aircon(self, node_id: UUID, aircon_id: Optional[UUID]) -> None:
-        with self.engine.begin() as conn:
-            conn.execute(
+        with self.session_factory() as session:
+            session.execute(
                 text(
                     "UPDATE nodes SET aircon_id = :aircon_id, updated_at = now() WHERE id = :id"
                 ),
@@ -430,20 +445,22 @@ class PostgresDeviceRepository(DeviceRepository):
                     "aircon_id": str(aircon_id) if aircon_id is not None else None,
                 },
             )
+            session.commit()
 
     def clear_nodes_by_aircon(self, aircon_id: UUID) -> int:
-        with self.engine.begin() as conn:
-            result = conn.execute(
+        with self.session_factory() as session:
+            result = session.execute(
                 text(
                     "UPDATE nodes SET aircon_id = NULL, updated_at = now() WHERE aircon_id = :id"
                 ),
                 {"id": str(aircon_id)},
             )
+            session.commit()
         return result.rowcount
 
     def find_unassigned_nodes(self, store_id: UUID) -> list[Node]:
-        with self.engine.connect() as conn:
-            rows = conn.execute(
+        with self.session_factory() as session:
+            rows = session.execute(
                 text(
                     """
                     SELECT n.*
@@ -463,8 +480,8 @@ class PostgresDeviceRepository(DeviceRepository):
     # ------------------------------------------------------------------ #
 
     def find_hub(self, store_id: UUID, hub_id: UUID) -> Optional[Hub]:
-        with self.engine.connect() as conn:
-            row = conn.execute(
+        with self.session_factory() as session:
+            row = session.execute(
                 text(
                     """
                     SELECT h.*,
@@ -480,8 +497,8 @@ class PostgresDeviceRepository(DeviceRepository):
         return self._hub(row)
 
     def find_hub_by_mac(self, mac_address: str) -> Optional[Hub]:
-        with self.engine.connect() as conn:
-            row = conn.execute(
+        with self.session_factory() as session:
+            row = session.execute(
                 text("SELECT * FROM hubs WHERE mac_address = :mac_address"),
                 {"mac_address": mac_address},
             ).mappings().first()
@@ -490,8 +507,8 @@ class PostgresDeviceRepository(DeviceRepository):
         return self._hub(row)
 
     def find_hub_by_id(self, hub_id: UUID) -> Optional[Hub]:
-        with self.engine.connect() as conn:
-            row = conn.execute(
+        with self.session_factory() as session:
+            row = session.execute(
                 text("SELECT * FROM hubs WHERE id = :id"),
                 {"id": str(hub_id)},
             ).mappings().first()
@@ -500,8 +517,8 @@ class PostgresDeviceRepository(DeviceRepository):
         return self._hub(row)
 
     def find_hubs_by_store(self, store_id: UUID) -> list[Hub]:
-        with self.engine.connect() as conn:
-            rows = conn.execute(
+        with self.session_factory() as session:
+            rows = session.execute(
                 text(
                     """
                     SELECT h.*,
@@ -518,8 +535,8 @@ class PostgresDeviceRepository(DeviceRepository):
     def find_hub_with_nodes(
         self, store_id: UUID, hub_id: UUID
     ) -> Optional[HubWithNodes]:
-        with self.engine.connect() as conn:
-            hub_row = conn.execute(
+        with self.session_factory() as session:
+            hub_row = session.execute(
                 text("SELECT * FROM hubs WHERE id = :id AND store_id = :store_id"),
                 {"id": str(hub_id), "store_id": str(store_id)},
             ).mappings().first()
@@ -527,7 +544,7 @@ class PostgresDeviceRepository(DeviceRepository):
             if hub_row is None:
                 return None
 
-            node_rows = conn.execute(
+            node_rows = session.execute(
                 text("SELECT * FROM nodes WHERE hub_id = :hub_id ORDER BY created_at"),
                 {"hub_id": str(hub_id)},
             ).mappings().all()
@@ -538,8 +555,8 @@ class PostgresDeviceRepository(DeviceRepository):
         )
 
     def update_hub_store(self, hub_id: UUID, store_id: Optional[UUID]) -> None:
-        with self.engine.begin() as conn:
-            conn.execute(
+        with self.session_factory() as session:
+            session.execute(
                 text(
                     "UPDATE hubs SET store_id = :store_id, updated_at = now() WHERE id = :id"
                 ),
@@ -549,18 +566,20 @@ class PostgresDeviceRepository(DeviceRepository):
                     "store_id": str(store_id) if store_id is not None else None,
                 },
             )
+            session.commit()
 
     def update_hub_name(self, hub_id: UUID, name: str) -> None:
-        with self.engine.begin() as conn:
-            conn.execute(
+        with self.session_factory() as session:
+            session.execute(
                 text("UPDATE hubs SET name = :name, updated_at = now() WHERE id = :id"),
                 {"id": str(hub_id), "name": name},
             )
+            session.commit()
 
     def find_unregistered_hubs(self) -> list[Hub]:
         # store_id IS NULL = 아직 매장에 배정 안 된 허브(온보딩 대기 풀).
-        with self.engine.connect() as conn:
-            rows = conn.execute(
+        with self.session_factory() as session:
+            rows = session.execute(
                 text(
                     """
                     SELECT h.*,
@@ -574,8 +593,8 @@ class PostgresDeviceRepository(DeviceRepository):
         return [self._hub(r) for r in rows]
 
     def clear_nodes_aircon_by_hub(self, hub_id: UUID) -> int:
-        with self.engine.begin() as conn:
-            result = conn.execute(
+        with self.session_factory() as session:
+            result = session.execute(
                 text(
                     """
                     UPDATE nodes
@@ -586,6 +605,7 @@ class PostgresDeviceRepository(DeviceRepository):
                 ),
                 {"hub_id": str(hub_id)},
             )
+            session.commit()
         return result.rowcount
 
     # ------------------------------------------------------------------ #
@@ -593,8 +613,8 @@ class PostgresDeviceRepository(DeviceRepository):
     # ------------------------------------------------------------------ #
 
     def store_exists(self, store_id: UUID) -> bool:
-        with self.engine.connect() as conn:
-            row = conn.execute(
+        with self.session_factory() as session:
+            row = session.execute(
                 text("SELECT 1 FROM stores WHERE id = :id"),
                 {"id": str(store_id)},
             ).first()
