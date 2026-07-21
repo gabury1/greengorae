@@ -7,6 +7,7 @@ from typing import Optional
 from uuid import UUID
 
 from sqlalchemy import func, insert, literal, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
@@ -19,7 +20,7 @@ from app.core.adapters.outbound.persistence.orm.device import (
 )
 from app.core.adapters.outbound.persistence.orm.store import Store as _StoreEntity
 from app.core.ports.device_repository import DeviceRepository
-from app.core.domain.models.device import Aircon, Hub, Node
+from app.core.domain.models.device import Aircon, DeviceStatus, Hub, Node
 from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
 from app.core.domain.services.offline_status_policy import OfflineStatusPolicy
 
@@ -32,8 +33,9 @@ class PostgresDeviceRepository(DeviceRepository):
     메서드는 `session.commit()`으로 명시 커밋하고, 읽기 메서드는 커밋 없이
     `with` 종료 시 Session.close()의 암묵적 rollback으로 닫힌다.
     순수 CRUD·단건 SELECT는 SQLAlchemy Core `select()`/`insert()`/`update()`
-    표현식(ORM 엔티티 `__table__`)으로 수행한다. 상관 서브쿼리(node_count)·JOIN·
-    ON CONFLICT·배열 캐스팅·동적 SET이 얽힌 문장만 raw `text()`를 유지한다(후속 항목).
+    표현식(ORM 엔티티 `__table__`)으로 수행한다. upsert는 Postgres dialect
+    `pg_insert().on_conflict_do_update()` 표현식으로 수행하며, 배열 캐스팅·동적
+    SET·control FK 그래프 삭제가 얽힌 문장만 raw `text()`를 유지한다(후속 항목).
     """
 
     def __init__(
@@ -127,70 +129,75 @@ class PostgresDeviceRepository(DeviceRepository):
     # Upsert                                                               #
     # ------------------------------------------------------------------ #
 
-    def upsert_hub(self, mac_address: str, name: str, firmware_version: str) -> Hub:
-        # 주의: ON CONFLICT가 heartbeat/센서 수신마다 status를 무조건
-        # 'ONLINE'으로 리셋한다. 향후 수동 비활성 상태(DISABLED 등)를
-        # 도입하면 이 갱신에 WHERE 가드(예: hubs.status <> 'DISABLED')가
-        # 필요하다 — 안 그러면 5분 주기 heartbeat가 자동 복구시켜
-        # 비활성 처리가 조용히 깨진다.
+    def upsert_hub(
+        self, mac_address: str, name: str, firmware_version: str, status: DeviceStatus
+    ) -> Hub:
+        # 상태 전이는 도메인이 결정한다(heartbeat 수신 = ONLINE). 저장소는 넘겨받은
+        # status를 INSERT엔 그대로, ON CONFLICT엔 excluded(들어온 값)로 '반영만' 한다 —
+        # 예전처럼 'ONLINE' 리터럴을 SQL에 못박지 않으므로, 도메인이 DISABLED 등
+        # 비복구 전이를 도입해도 저장소는 손대지 않는다.
+        hubs = _HubEntity.__table__
+        nodes = _NodeEntity.__table__
+        stmt = pg_insert(hubs).values(
+            id=func.gen_random_uuid(),
+            name=name,
+            mac_address=mac_address,
+            firmware_version=firmware_version,
+            status=status,
+            last_seen_at=func.now(),
+            created_at=func.now(),
+            updated_at=func.now(),
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[hubs.c.mac_address],
+            set_={
+                "status": stmt.excluded.status,
+                "last_seen_at": func.now(),
+                "updated_at": func.now(),
+            },
+        ).returning(*hubs.c)
         with self.session_factory() as session:
-            row = session.execute(
-                text(
-                    """
-                    INSERT INTO hubs (id, name, mac_address, firmware_version, status, last_seen_at, created_at, updated_at)
-                    VALUES (gen_random_uuid(), :name, :mac_address, :firmware_version, 'ONLINE', now(), now(), now())
-                    ON CONFLICT (mac_address) DO UPDATE
-                        SET last_seen_at = now(),
-                            status       = 'ONLINE',
-                            updated_at   = now()
-                    RETURNING *,
-                        (SELECT count(*) FROM nodes n WHERE n.hub_id = hubs.id) AS node_count
-                    """
-                ),
-                {
-                    "name": name,
-                    "mac_address": mac_address,
-                    "firmware_version": firmware_version,
-                },
-            ).mappings().first()
+            row = session.execute(stmt).mappings().first()
+            # node_count 상관 서브쿼리는 RETURNING에서 대상 행에 correlate되지 않으므로
+            # (SQLAlchemy가 hubs를 서브쿼리 FROM에 끌어와 cartesian) 동일 트랜잭션에서
+            # 값 동일한 count를 별도 조회해 채운다(구 RETURNING 서브쿼리와 결과 동일).
+            node_count = session.execute(
+                select(func.count()).select_from(nodes).where(nodes.c.hub_id == row["id"])
+            ).scalar_one()
             session.commit()
-        return self._hub(row)
+        return self._hub({**row, "node_count": node_count})
 
     def upsert_node(
-        self, hub_id: UUID, mac_address: str, node_type: str, firmware_version: str
+        self, hub_id: UUID, mac_address: str, node_type: str, firmware_version: str,
+        status: DeviceStatus,
     ) -> Node:
-        # 주의: upsert_hub와 동일 — 센서 리포트 수신마다 status를 무조건
-        # 'ONLINE'으로 리셋한다. 수동 비활성 상태 도입 시 WHERE 가드 필요
-        # (안 그러면 다음 리포트가 자동 복구시켜 조용히 깨짐).
+        # upsert_hub와 동일 — 상태 전이(리포트 수신 = ONLINE)는 도메인이 결정하고,
+        # 저장소는 넘겨받은 status를 반영만 한다(리터럴 'ONLINE' 매장 제거).
+        nodes = _NodeEntity.__table__
+        stmt = pg_insert(nodes).values(
+            id=func.gen_random_uuid(),
+            hub_id=hub_id,
+            mac_address=mac_address,
+            node_type=node_type,
+            firmware_version=firmware_version,
+            status=status,
+            last_seen_at=func.now(),
+            created_at=func.now(),
+            updated_at=func.now(),
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[nodes.c.mac_address],
+            set_={
+                "hub_id": stmt.excluded.hub_id,
+                "node_type": stmt.excluded.node_type,
+                "firmware_version": stmt.excluded.firmware_version,
+                "status": stmt.excluded.status,
+                "last_seen_at": func.now(),
+                "updated_at": func.now(),
+            },
+        ).returning(*nodes.c)
         with self.session_factory() as session:
-            row = session.execute(
-                text(
-                    """
-                    INSERT INTO nodes (
-                        id, hub_id, mac_address, node_type, firmware_version,
-                        status, last_seen_at, created_at, updated_at
-                    )
-                    VALUES (
-                        gen_random_uuid(), :hub_id, :mac_address, :node_type, :firmware_version,
-                        'ONLINE', now(), now(), now()
-                    )
-                    ON CONFLICT (mac_address) DO UPDATE
-                        SET hub_id           = EXCLUDED.hub_id,
-                            node_type        = EXCLUDED.node_type,
-                            firmware_version = EXCLUDED.firmware_version,
-                            last_seen_at     = now(),
-                            status           = 'ONLINE',
-                            updated_at       = now()
-                    RETURNING *
-                    """
-                ),
-                {
-                    "hub_id": str(hub_id),
-                    "mac_address": mac_address,
-                    "node_type": node_type,
-                    "firmware_version": firmware_version,
-                },
-            ).mappings().first()
+            row = session.execute(stmt).mappings().first()
             session.commit()
         return self._node(row)
 

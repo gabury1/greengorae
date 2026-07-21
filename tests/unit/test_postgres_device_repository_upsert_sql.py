@@ -15,6 +15,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
+from app.core.domain.models.device import DeviceStatus
 
 
 def _hub_row() -> dict[str, Any]:
@@ -63,6 +64,10 @@ class FakeResult:
 
     def first(self):
         return self.rows[0] if self.rows else None
+
+    def scalar_one(self):
+        # upsert_hub의 node_count 별도 count 조회 대역 — 텍스트 검증엔 불필요해 0.
+        return 0
 
 
 class FakeSession:
@@ -145,7 +150,7 @@ def test_upsert_hub_insert_sets_last_seen_at():
     engine = FakeSessionFactory([_hub_row()])
     repo = PostgresDeviceRepository(engine)
 
-    repo.upsert_hub("AA:BB:CC:DD:EE:00", "허브", "1.0.0")
+    repo.upsert_hub("AA:BB:CC:DD:EE:00", "허브", "1.0.0", DeviceStatus.ONLINE)
 
     sql, _params = engine.calls[0]
     columns, values = _insert_columns_and_values(sql, "hubs")
@@ -159,7 +164,7 @@ def test_upsert_node_insert_sets_last_seen_at():
     engine = FakeSessionFactory([_node_row()])
     repo = PostgresDeviceRepository(engine)
 
-    repo.upsert_node(uuid4(), "AA:BB:CC:DD:EE:01", "SENSOR_NODE", "1.0.0")
+    repo.upsert_node(uuid4(), "AA:BB:CC:DD:EE:01", "SENSOR_NODE", "1.0.0", DeviceStatus.ONLINE)
 
     sql, _params = engine.calls[0]
     columns, values = _insert_columns_and_values(sql, "nodes")

@@ -15,6 +15,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
+from app.core.domain.models.device import DeviceStatus
 
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 
@@ -377,7 +378,7 @@ def test_upsert_hub_returns_node_count(engine):
     repo = PostgresDeviceRepository(sessionmaker(engine))
     hub_mac = f"IT:{str(HUB_ID)[-8:]}"
 
-    hub = repo.upsert_hub(hub_mac, name="IT 허브", firmware_version="1.0.0")
+    hub = repo.upsert_hub(hub_mac, name="IT 허브", firmware_version="1.0.0", status=DeviceStatus.ONLINE)
 
     assert hub.id == HUB_ID
     assert hub.node_count == 1

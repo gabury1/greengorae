@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Optional, Protocol, runtime_checkable
 from uuid import UUID
 
-from app.core.domain.models.device import Aircon, Hub, Node
+from app.core.domain.models.device import Aircon, DeviceStatus, Hub, Node
 from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
 
 
@@ -11,9 +11,10 @@ from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
 # 이 계약을 만족하는지 isinstance로 런타임 검증 가능 — DI 배선 시 계약 위반 조기 발견용.
 @runtime_checkable
 class DeviceRepository(Protocol):
-    def upsert_hub(self, mac_address: str, name: str, firmware_version: str) -> Hub: ...
+    # status: 도메인이 결정한 상태 전이(수신 = ONLINE)를 저장소가 반영만 하도록 넘겨받는다.
+    def upsert_hub(self, mac_address: str, name: str, firmware_version: str, status: DeviceStatus) -> Hub: ...
 
-    def upsert_node(self, hub_id: UUID, mac_address: str, node_type: str, firmware_version: str) -> Node: ...
+    def upsert_node(self, hub_id: UUID, mac_address: str, node_type: str, firmware_version: str, status: DeviceStatus) -> Node: ...
 
     def insert_aircon(self, store_id: UUID, name: str, brand: str, protocol: str, rated_kw: Decimal, model: Optional[str] = None, install_location: Optional[str] = None) -> Aircon: ...
 

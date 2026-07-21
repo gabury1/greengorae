@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.domain.models.device import Aircon, Hub, Node
+from app.core.domain.models.device import Aircon, DeviceStatus, Hub, Node
 from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
 from app.core.ports.device_repository import DeviceRepository
 from app.core.ports.models.device import Command, CommandEnvelope
@@ -32,12 +32,13 @@ class FakeDeviceRepository(DeviceRepository):
 
     # -- Hub --
 
-    def upsert_hub(self, mac_address: str, name: str, firmware_version: str) -> Hub:
+    def upsert_hub(self, mac_address: str, name: str, firmware_version: str, status=DeviceStatus.ONLINE) -> Hub:
         now = datetime.now(timezone.utc)
         if mac_address in self._hub_mac_index:
             hub_id = self._hub_mac_index[mac_address]
             hub = self.hubs[hub_id]
-            hub = hub.model_copy(update={"last_seen_at": now, "updated_at": now})
+            # 저장소는 도메인이 결정한 status를 반영만 한다(실 repo와 동형).
+            hub = hub.model_copy(update={"status": status, "last_seen_at": now, "updated_at": now})
             self.hubs[hub_id] = hub
             return hub
         hub_id = uuid4()
@@ -47,6 +48,7 @@ class FakeDeviceRepository(DeviceRepository):
             name=name,
             mac_address=mac_address,
             firmware_version=firmware_version,
+            status=status,
             last_seen_at=now,
             created_at=now,
             updated_at=now,
@@ -55,7 +57,7 @@ class FakeDeviceRepository(DeviceRepository):
         self._hub_mac_index[mac_address] = hub_id
         return hub
 
-    def upsert_node(self, hub_id: UUID, mac_address: str, node_type: str, firmware_version: str) -> Node:
+    def upsert_node(self, hub_id: UUID, mac_address: str, node_type: str, firmware_version: str, status=DeviceStatus.ONLINE) -> Node:
         now = datetime.now(timezone.utc)
         # Check if node with this mac already exists
         for node in self.nodes.values():
@@ -64,6 +66,7 @@ class FakeDeviceRepository(DeviceRepository):
                     "hub_id": hub_id,
                     "node_type": node_type,
                     "firmware_version": firmware_version,
+                    "status": status,
                     "last_seen_at": now,
                     "updated_at": now,
                 })
@@ -77,6 +80,7 @@ class FakeDeviceRepository(DeviceRepository):
             mac_address=mac_address,
             node_type=node_type,
             firmware_version=firmware_version,
+            status=status,
             last_seen_at=now,
             created_at=now,
             updated_at=now,
