@@ -24,16 +24,6 @@ from app.core.ports.dto.auth import (
 
 @runtime_checkable
 class AuthRepository(Protocol):
-    def find_or_create_member_by_oauth(
-        self,
-        oauth_provider: OAuthProvider,
-        oauth_subject: str,
-        email_normalized: str | None,
-        name: str | None,
-        resolved_name: str,
-        can_claim: bool,
-    ) -> AuthMember: ...
-
     def find_active_membership_context_by_member_id(
         self,
         member_id: UUID,
@@ -46,27 +36,6 @@ class AuthRepository(Protocol):
     ) -> AuthMembershipContext | None: ...
 
     def ensure_dev_membership_context(self) -> AuthMembershipContext: ...
-
-    def use_invitation_to_create_membership(
-        self,
-        member_id: UUID,
-        invite_code: str,
-    ) -> AuthMembershipContext: ...
-
-    def create_store_invitation(
-        self,
-        store_id: UUID,
-        connection_key: str,
-        invite_role: StoreRole,
-        expires_at: datetime,
-        created_by_member_id: UUID | None,
-    ) -> None: ...
-
-    def revoke_active_store_invitation(
-        self,
-        store_id: UUID,
-        invite_role: StoreRole,
-    ) -> int: ...
 
     def create_refresh_token(
         self,

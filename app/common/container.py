@@ -41,6 +41,7 @@ from app.core.adapters.outbound.persistence.postgres_device_repository import Po
 from app.core.adapters.outbound.persistence.postgres_dashboard_user_repository import PostgresDashboardUserRepository
 from app.core.adapters.outbound.persistence.postgres_work_order_repository import PostgresWorkOrderRepository
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
+from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
 from app.core.adapters.outbound.persistence.postgres_dashboard_admin_repository import PostgresDashboardAdminRepository
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
 from app.core.adapters.outbound.auth.not_configured_dashboard_token_verifier import NotConfiguredDashboardTokenVerifier
@@ -239,10 +240,13 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 엔진을 재사용해 sessionmaker 하나를 만든다 — 2엔진 파편을 auth 범위에서 해소.
     # (나머지 raw 리포는 아직 repo.engine 직접 사용 — ORM 전환 시 순차 이관.)
     session_factory = sessionmaker(repo.engine)
-    auth_repository = PostgresAuthRepository(
+    # 바운디드 컨텍스트 분리: 회원/초대/멤버십생성은 member 저장소(초대코드 해싱 시크릿 소유),
+    # 세션검증·컨텍스트조회·리프레시토큰은 auth 저장소가 담당한다.
+    member_repository = PostgresMemberRepository(
         session_factory,
         invite_code_hash_secret=settings.invite_code_hash_secret,
     )
+    auth_repository = PostgresAuthRepository(session_factory)
     auth_token_service = JwtAuthTokenService(
         settings.jwt_secret_key,
         algorithm=settings.jwt_algorithm,
@@ -286,6 +290,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         command_service=command_service,
         hub_status_usecase=HubStatusUsecase(command_service),
         social_login_usecase=SocialLoginUsecase(
+            member_repository,
             auth_repository,
             social_provider_verifier,
             auth_token_service,
@@ -301,6 +306,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             refresh_token_ttl=refresh_token_ttl,
         ),
         join_store_usecase=JoinStoreUsecase(
+            member_repository,
             auth_repository,
             auth_token_service,
             access_token_ttl=access_token_ttl,
@@ -344,8 +350,8 @@ def build_app_container(settings: Settings) -> AppContainer:
         transfer_store_owner_usecase=TransferStoreOwnerUsecase(dashboard_user_repository),
         create_aircon_usecase=CreateAirconUsecase(aircon_service),
         update_aircon_usecase=UpdateAirconUsecase(aircon_service),
-        create_store_invitation_usecase=CreateStoreInvitationUsecase(auth_repository),
-        revoke_store_invitation_usecase=RevokeStoreInvitationUsecase(auth_repository),
+        create_store_invitation_usecase=CreateStoreInvitationUsecase(member_repository),
+        revoke_store_invitation_usecase=RevokeStoreInvitationUsecase(member_repository),
         list_aircons_with_nodes_usecase=ListAirconsWithNodesUsecase(aircon_service),
         get_aircon_detail_usecase=GetAirconDetailUsecase(aircon_service),
         delete_aircon_usecase=DeleteAirconUsecase(node_service, aircon_service),

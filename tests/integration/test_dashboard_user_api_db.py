@@ -25,6 +25,7 @@ from app.core.adapters.outbound.persistence.postgres_dashboard_user_repository i
     PostgresDashboardUserRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
+from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
 from app.core.domain.services.auth_policy import (
     can_claim_pending,
     normalize_email,
@@ -316,7 +317,7 @@ def test_suspend_then_reactivate_clears_withdrawn_at_and_restores_auth_context(d
     suspend_res = client.delete(f"/api/v1/dashboard/users/{MANAGER_ID}")
     assert suspend_res.status_code == 200, suspend_res.text
     _auth_engine = create_engine(DB_URL)
-    auth_repo = PostgresAuthRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
+    auth_repo = PostgresAuthRepository(sessionmaker(_auth_engine))
     try:
         assert auth_repo.find_active_membership_context_by_member_id(MANAGER_ID) is None
 
@@ -446,7 +447,7 @@ def test_dashboard_created_pending_member_is_claimed_by_verified_mobile_oauth(db
     member_id = UUID(create_res.json()["data"]["id"])
 
     _auth_engine = create_engine(DB_URL)
-    auth_repo = PostgresAuthRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
+    auth_repo = PostgresMemberRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
     try:
         email_normalized = normalize_email(email)
         claimed = auth_repo.find_or_create_member_by_oauth(
@@ -457,7 +458,7 @@ def test_dashboard_created_pending_member_is_claimed_by_verified_mobile_oauth(db
             resolve_member_name("Kakao Name"),
             can_claim_pending(email_verified=True, email_normalized=email_normalized),
         )
-        context = auth_repo.find_active_membership_context_by_member_id(claimed.id)
+        context = PostgresAuthRepository(sessionmaker(_auth_engine)).find_active_membership_context_by_member_id(claimed.id)
     finally:
         _auth_engine.dispose()
 
@@ -500,7 +501,7 @@ def test_pending_member_email_edit_rewrites_pending_subject_for_mobile_claim(db_
     assert patch_res.status_code == 200, patch_res.text
 
     _auth_engine = create_engine(DB_URL)
-    auth_repo = PostgresAuthRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
+    auth_repo = PostgresMemberRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
     try:
         email_normalized = normalize_email(new_email)
         claimed = auth_repo.find_or_create_member_by_oauth(
@@ -511,7 +512,7 @@ def test_pending_member_email_edit_rewrites_pending_subject_for_mobile_claim(db_
             resolve_member_name("Renamed Kakao"),
             can_claim_pending(email_verified=True, email_normalized=email_normalized),
         )
-        context = auth_repo.find_active_membership_context_by_member_id(claimed.id)
+        context = PostgresAuthRepository(sessionmaker(_auth_engine)).find_active_membership_context_by_member_id(claimed.id)
     finally:
         _auth_engine.dispose()
 
@@ -543,7 +544,7 @@ def test_unverified_oauth_does_not_claim_pending_member(db_client):
     pending_id = UUID(create_res.json()["data"]["id"])
 
     _auth_engine = create_engine(DB_URL)
-    auth_repo = PostgresAuthRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
+    auth_repo = PostgresMemberRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
     try:
         email_normalized = normalize_email(email)
         member = auth_repo.find_or_create_member_by_oauth(
@@ -582,7 +583,7 @@ def test_mobile_oauth_does_not_claim_platform_admin_pending_member(db_client):
     pending_id = UUID(create_res.json()["data"]["id"])
 
     _auth_engine = create_engine(DB_URL)
-    auth_repo = PostgresAuthRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
+    auth_repo = PostgresMemberRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
     try:
         email_normalized = normalize_email(email)
         member = auth_repo.find_or_create_member_by_oauth(

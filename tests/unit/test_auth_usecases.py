@@ -210,7 +210,7 @@ def test_social_login_with_active_membership_issues_session_tokens_and_persists_
     verifier = FakeSocialVerifier()
     tokens = FakeTokenService()
     repo = FakeAuthRepository(context=membership_context())
-    usecase = SocialLoginUsecase(repo, verifier, tokens, clock=lambda: NOW)
+    usecase = SocialLoginUsecase(repo, repo, verifier, tokens, clock=lambda: NOW)
 
     result = usecase.execute(request(provider="kakao", credential_type="access_token", credential="provider-token"))
 
@@ -238,7 +238,7 @@ def test_social_login_with_active_membership_issues_session_tokens_and_persists_
 def test_social_login_passes_provider_client_id_to_verifier_for_platform_specific_oauth():
     verifier = FakeSocialVerifier()
     usecase = SocialLoginUsecase(
-        FakeAuthRepository(context=None),
+        FakeAuthRepository(context=None), FakeAuthRepository(context=None),
         verifier,
         FakeTokenService(),
         clock=lambda: NOW,
@@ -267,7 +267,7 @@ def test_social_login_passes_provider_client_id_to_verifier_for_platform_specifi
 
 def test_social_login_passes_verified_email_signal_to_repository_for_pending_claim():
     repo = FakeAuthRepository(context=membership_context())
-    usecase = SocialLoginUsecase(repo, FakeSocialVerifier(email_verified=True), FakeTokenService(), clock=lambda: NOW)
+    usecase = SocialLoginUsecase(repo, repo, FakeSocialVerifier(email_verified=True), FakeTokenService(), clock=lambda: NOW)
 
     usecase.execute(request(provider="google", credential_type="id_token", credential="provider-token"))
 
@@ -280,7 +280,7 @@ def test_social_login_uses_configured_token_ttls():
     tokens = FakeTokenService()
     repo = FakeAuthRepository(context=membership_context())
     usecase = SocialLoginUsecase(
-        repo,
+        repo, repo,
         FakeSocialVerifier(),
         tokens,
         clock=lambda: NOW,
@@ -297,7 +297,7 @@ def test_social_login_uses_configured_token_ttls():
 def test_social_login_without_membership_returns_join_store_token_only():
     tokens = FakeTokenService()
     repo = FakeAuthRepository(context=None)
-    usecase = SocialLoginUsecase(repo, FakeSocialVerifier(), tokens, clock=lambda: NOW)
+    usecase = SocialLoginUsecase(repo, repo, FakeSocialVerifier(), tokens, clock=lambda: NOW)
 
     result = usecase.execute(request(provider="kakao", credential_type="access_token", credential="provider-token"))
 
@@ -321,7 +321,7 @@ def test_social_login_without_membership_uses_configured_join_store_token_ttl():
     tokens = FakeTokenService()
     repo = FakeAuthRepository(context=None)
     usecase = SocialLoginUsecase(
-        repo,
+        repo, repo,
         FakeSocialVerifier(),
         tokens,
         clock=lambda: NOW,
@@ -342,7 +342,7 @@ def test_social_login_without_membership_uses_configured_join_store_token_ttl():
 )
 def test_social_login_rejects_suspended_or_withdrawn_member(member_record):
     repo = FakeAuthRepository(member_record=member_record, context=None)
-    usecase = SocialLoginUsecase(repo, FakeSocialVerifier(), FakeTokenService(), clock=lambda: NOW)
+    usecase = SocialLoginUsecase(repo, repo, FakeSocialVerifier(), FakeTokenService(), clock=lambda: NOW)
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(request(provider="kakao", credential_type="access_token", credential="provider-token"))
@@ -353,7 +353,7 @@ def test_social_login_rejects_suspended_or_withdrawn_member(member_record):
 @pytest.mark.parametrize("store_status", ["INACTIVE", "ARCHIVED"])
 def test_social_login_rejects_existing_membership_on_non_active_store(store_status):
     repo = FakeAuthRepository(context=membership_context(store_status=store_status))
-    usecase = SocialLoginUsecase(repo, FakeSocialVerifier(), FakeTokenService(), clock=lambda: NOW)
+    usecase = SocialLoginUsecase(repo, repo, FakeSocialVerifier(), FakeTokenService(), clock=lambda: NOW)
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(request(provider="kakao", credential_type="access_token", credential="provider-token"))
@@ -364,7 +364,7 @@ def test_social_login_rejects_existing_membership_on_non_active_store(store_stat
 def test_social_login_allows_existing_membership_on_onboarding_store():
     # 연결 키 발급 시점(ONBOARDING)에도 소셜 로그인 세션은 살아 있어야 한다.
     repo = FakeAuthRepository(context=membership_context(store_status="ONBOARDING"))
-    usecase = SocialLoginUsecase(repo, FakeSocialVerifier(), FakeTokenService(), clock=lambda: NOW)
+    usecase = SocialLoginUsecase(repo, repo, FakeSocialVerifier(), FakeTokenService(), clock=lambda: NOW)
 
     result = usecase.execute(request(provider="kakao", credential_type="access_token", credential="provider-token"))
 
@@ -376,7 +376,7 @@ def test_social_login_allows_existing_membership_on_onboarding_store():
 def test_join_store_verifies_join_token_uses_invitation_transaction_and_issues_session():
     tokens = FakeTokenService()
     repo = FakeAuthRepository(context=membership_context())
-    usecase = JoinStoreUsecase(repo, tokens, clock=lambda: NOW)
+    usecase = JoinStoreUsecase(repo, repo, tokens, clock=lambda: NOW)
 
     result = usecase.execute(request(join_store_token="join-store-token", invite_code="ABCD-1234"))
 
@@ -396,7 +396,7 @@ def test_join_store_verifies_join_token_uses_invitation_transaction_and_issues_s
 @pytest.mark.parametrize("store_status", ["INACTIVE", "ARCHIVED"])
 def test_join_store_rejects_non_active_store_after_transaction_result(store_status):
     repo = FakeAuthRepository(context=membership_context(store_status=store_status))
-    usecase = JoinStoreUsecase(repo, FakeTokenService(), clock=lambda: NOW)
+    usecase = JoinStoreUsecase(repo, repo, FakeTokenService(), clock=lambda: NOW)
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(request(join_store_token="join-store-token", invite_code="ABCD-1234"))
@@ -407,7 +407,7 @@ def test_join_store_rejects_non_active_store_after_transaction_result(store_stat
 def test_join_store_allows_onboarding_store_and_issues_session():
     # 연결 키는 ONBOARDING 매장에서 발급되므로, 소비 직후 세션 발급까지 통과해야 한다.
     repo = FakeAuthRepository(context=membership_context(store_status="ONBOARDING"))
-    usecase = JoinStoreUsecase(repo, FakeTokenService(), clock=lambda: NOW)
+    usecase = JoinStoreUsecase(repo, repo, FakeTokenService(), clock=lambda: NOW)
 
     result = usecase.execute(request(join_store_token="join-store-token", invite_code="ABCD-1234"))
 
@@ -421,7 +421,7 @@ def test_join_store_staff_invite_on_onboarding_store_creates_active_staff_member
     tokens = FakeTokenService()
     tokens.access_to_verify = AccessTokenClaims(MEMBER_ID, STORE_ID, "staff", NOW + timedelta(minutes=15))
     repo = FakeAuthRepository(context=membership_context(store_status="ONBOARDING", store_role="staff"))
-    usecase = JoinStoreUsecase(repo, tokens, clock=lambda: NOW)
+    usecase = JoinStoreUsecase(repo, repo, tokens, clock=lambda: NOW)
 
     result = usecase.execute(request(join_store_token="join-store-token", invite_code="ABCD-1234"))
 

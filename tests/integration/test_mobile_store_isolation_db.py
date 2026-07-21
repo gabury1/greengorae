@@ -104,9 +104,7 @@ def client():
         _seed(conn, MEMBER_B, STORE_B, MEMBERSHIP_B, "사장B")
 
     usecase = GetCurrentSessionUsecase(
-        PostgresAuthRepository(
-            sessionmaker(create_engine(DB_URL)), invite_code_hash_secret="x"
-        ),
+        PostgresAuthRepository(sessionmaker(create_engine(DB_URL))),
         _tokens,
     )
     app = FastAPI()

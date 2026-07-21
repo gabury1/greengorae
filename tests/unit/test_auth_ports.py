@@ -13,6 +13,7 @@ from app.core.ports.auth_repository import (
     AuthRepository,
     AuthStore,
 )
+from app.core.ports.member_repository import MemberRepository
 from app.core.ports.auth_token import (
     AccessTokenClaims,
     JoinStoreTokenClaims,
@@ -191,7 +192,7 @@ def test_auth_token_and_social_port_models_are_frozen_and_use_internal_claim_nam
     assert social_credential.provider_client_id == "com.greengorae.store"
 
 
-class FakeAuthRepository:
+class FakeMemberRepository:
     def find_or_create_member_by_oauth(
         self,
         oauth_provider: str,
@@ -209,22 +210,6 @@ class FakeAuthRepository:
             status="active",
             withdrawn_at=None,
         )
-
-    def find_active_membership_context_by_member_id(
-        self,
-        member_id: UUID,
-    ) -> AuthMembershipContext | None:
-        return None
-
-    def find_active_membership_context_by_member_id_and_store_id(
-        self,
-        member_id: UUID,
-        store_id: UUID,
-    ) -> AuthMembershipContext | None:
-        return None
-
-    def ensure_dev_membership_context(self) -> AuthMembershipContext:
-        raise NotImplementedError
 
     def use_invitation_to_create_membership(
         self,
@@ -249,6 +234,24 @@ class FakeAuthRepository:
         invite_role: str,
     ) -> int:
         return 0
+
+
+class FakeAuthRepository:
+    def find_active_membership_context_by_member_id(
+        self,
+        member_id: UUID,
+    ) -> AuthMembershipContext | None:
+        return None
+
+    def find_active_membership_context_by_member_id_and_store_id(
+        self,
+        member_id: UUID,
+        store_id: UUID,
+    ) -> AuthMembershipContext | None:
+        return None
+
+    def ensure_dev_membership_context(self) -> AuthMembershipContext:
+        raise NotImplementedError
 
     def create_refresh_token(
         self,
@@ -318,6 +321,7 @@ class FakeTokenService:
 
 
 def test_auth_protocols_accept_structural_implementations():
+    assert isinstance(FakeMemberRepository(), MemberRepository)
     assert isinstance(FakeAuthRepository(), AuthRepository)
     assert isinstance(FakeSocialProviderVerifier(), SocialProviderVerifier)
     assert isinstance(FakeTokenService(), TokenIssuer)

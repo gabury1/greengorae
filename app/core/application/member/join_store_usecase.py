@@ -32,6 +32,7 @@ from app.core.domain.services.auth_policy import (
     ensure_session_context_allowed,
 )
 from app.core.ports.auth_repository import AuthRepository
+from app.core.ports.member_repository import MemberRepository
 from app.core.ports.auth_token import TokenIssuer, TokenVerifier
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,8 @@ logger = logging.getLogger(__name__)
 class JoinStoreUsecase:
     def __init__(
         self,
-        repository: AuthRepository,
+        member_repository: MemberRepository,
+        auth_repository: AuthRepository,
         token_service: TokenIssuer | TokenVerifier,
         *,
         # clock/token_id_factory/ttl은 부작용원(시간·랜덤·정책)을 인자로 주입 —
@@ -50,7 +52,9 @@ class JoinStoreUsecase:
         access_token_ttl=ACCESS_TOKEN_TTL,
         refresh_token_ttl=REFRESH_TOKEN_TTL,
     ):
-        self.repository = repository
+        # 초대코드 소진·멤버십 생성은 member 저장소, 리프레시 토큰 저장은 auth 저장소가 담당.
+        self.member_repository = member_repository
+        self.auth_repository = auth_repository
         self.token_service = token_service
         self.clock = clock
         self.token_id_factory = token_id_factory
@@ -62,7 +66,7 @@ class JoinStoreUsecase:
         # 1) 조인 토큰을 신뢰 가능한 member_id로 환원(위조/만료 검증은 토큰 서비스 책임).
         claims = self.token_service.verify_join_store_token(join_store_token)
         # 2) 초대코드 소진과 멤버십 생성은 한 번의 포트 호출로 위임 — 원자성은 어댑터 몫.
-        context = self.repository.use_invitation_to_create_membership(
+        context = self.member_repository.use_invitation_to_create_membership(
             claims.member_id,
             invite_code,
         )
@@ -70,7 +74,7 @@ class JoinStoreUsecase:
         context = ensure_session_context_allowed(context)
         # 4) 액세스+리프레시 토큰 발급(리프레시 저장까지 헬퍼가 포트로 처리).
         access_token, refresh_token = issue_session_token_pair(
-            self.repository,
+            self.auth_repository,
             self.token_service,
             context,
             self.clock(),

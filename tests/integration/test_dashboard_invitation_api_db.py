@@ -26,7 +26,7 @@ from app.common.dependencies import (
     get_revoke_store_invitation_usecase,
 )
 from app.core.adapters.inbound.dashboard_router import dashboard_router
-from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
+from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
 from app.core.application.member.create_store_invitation_usecase import (
     CreateStoreInvitationUsecase,
 )
@@ -109,7 +109,7 @@ def _cleanup(engine):
 
 
 def _build_client(member_id):
-    repo = PostgresAuthRepository(sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET)
+    repo = PostgresMemberRepository(sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET)
     usecase = CreateStoreInvitationUsecase(repo)
     revoke_usecase = RevokeStoreInvitationUsecase(repo)
     app = FastAPI()
@@ -201,7 +201,7 @@ def test_i3_existing_owner_can_issue_and_add_another_owner(engine):
     with engine.begin() as conn:
         _seed_member(conn, _CONSUMER_MEMBER_ID)
 
-    repo = PostgresAuthRepository(sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET)
+    repo = PostgresMemberRepository(sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET)
     context = repo.use_invitation_to_create_membership(_CONSUMER_MEMBER_ID, key)
 
     assert context.store.id == _OWNER_STORE_ID
@@ -381,7 +381,7 @@ def test_i4e_deleted_invite_cannot_create_membership(engine):
     with engine.begin() as conn:
         _seed_member(conn, _CONSUMER_MEMBER_ID)
 
-    repo = PostgresAuthRepository(sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET)
+    repo = PostgresMemberRepository(sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET)
     with pytest.raises(AppException) as exc_info:
         repo.use_invitation_to_create_membership(_CONSUMER_MEMBER_ID, key)
 
@@ -418,7 +418,7 @@ def test_i4g_delete_unknown_store_returns_404(engine):
 
 def test_i5_onboarding_store_consumption_creates_membership(engine):
     # 소비 완화(ACTIVE→ACTIVE/ONBOARDING)를 실DB로: ONBOARDING 매장에서 사장 연결이 된다.
-    repo = PostgresAuthRepository(sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET)
+    repo = PostgresMemberRepository(sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET)
     issued = CreateStoreInvitationUsecase(repo).execute(_STORE_ID, None)
 
     with engine.begin() as conn:
@@ -449,7 +449,7 @@ def test_i7_staff_invite_on_onboarding_store_is_consumable(engine):
             {"id": uuid4(), "s": _STORE_ID, "h": _hash_key(staff_key)},
         )
 
-    repo = PostgresAuthRepository(sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET)
+    repo = PostgresMemberRepository(sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET)
     context = repo.use_invitation_to_create_membership(_STAFF_MEMBER_ID, staff_key)
 
     assert context.store.id == _STORE_ID

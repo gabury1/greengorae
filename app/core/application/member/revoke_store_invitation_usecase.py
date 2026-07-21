@@ -19,10 +19,8 @@
 
 from uuid import UUID
 
-from app.core.ports.auth_repository import (
-    AuthRepository,
-    StoreInvitationRevoked,
-)
+from app.core.domain.models.auth import StoreInvitationRevoked
+from app.core.ports.member_repository import MemberRepository
 
 # owner 역할 초대만 폐기 대상. 유스케이스가 고정 상수로 못박아, 호출측이 임의 역할을
 # 넘겨 다른 역할 초대를 건드리는 실수를 원천 차단한다.
@@ -32,13 +30,13 @@ _INVITE_ROLE = "owner"
 class RevokeStoreInvitationUsecase:
     """매장 owner 연결 키 폐기 유즈케이스."""
 
-    def __init__(self, auth_repository: AuthRepository):
-        self._auth_repository = auth_repository
+    def __init__(self, member_repository: MemberRepository):
+        self._member_repository = member_repository
 
     def execute(self, store_id: UUID) -> StoreInvitationRevoked:
         # 포트 경유로 실제 폐기 수행. revoked_count로 몇 건이 무효화됐는지 회신받아
         # (0이면 이미 없거나 폐기된 상태) 호출측이 결과를 알 수 있게 한다.
-        revoked_count = self._auth_repository.revoke_active_store_invitation(
+        revoked_count = self._member_repository.revoke_active_store_invitation(
             store_id=store_id,
             invite_role=_INVITE_ROLE,
         )

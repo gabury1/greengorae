@@ -13,7 +13,7 @@ STORE_ID = UUID("22222222-2222-7222-8222-222222222222")
 MEMBER_ID = "33333333-3333-7333-8333-333333333333"
 
 
-class FakeAuthRepository:
+class FakeMemberRepository:
     def __init__(self):
         self.calls = []
 
@@ -39,7 +39,7 @@ class FakeAuthRepository:
 
 
 def test_execute_generates_typeable_key_and_persists_hash_inputs():
-    repo = FakeAuthRepository()
+    repo = FakeMemberRepository()
     usecase = CreateStoreInvitationUsecase(repo)
 
     result = usecase.execute(STORE_ID, MEMBER_ID)
@@ -61,7 +61,7 @@ def test_execute_generates_typeable_key_and_persists_hash_inputs():
 
 
 def test_execute_allows_null_created_by_member():
-    repo = FakeAuthRepository()
+    repo = FakeMemberRepository()
     usecase = CreateStoreInvitationUsecase(repo)
 
     usecase.execute(STORE_ID, None)
@@ -70,7 +70,7 @@ def test_execute_allows_null_created_by_member():
 
 
 def test_execute_generates_unique_keys_per_call():
-    repo = FakeAuthRepository()
+    repo = FakeMemberRepository()
     usecase = CreateStoreInvitationUsecase(repo)
 
     keys = {usecase.execute(STORE_ID, MEMBER_ID).connection_key for _ in range(20)}
@@ -79,7 +79,7 @@ def test_execute_generates_unique_keys_per_call():
 
 
 def test_revoke_execute_revokes_owner_key():
-    repo = FakeAuthRepository()
+    repo = FakeMemberRepository()
     usecase = RevokeStoreInvitationUsecase(repo)
 
     result = usecase.execute(STORE_ID)

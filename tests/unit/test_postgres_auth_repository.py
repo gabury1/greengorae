@@ -42,6 +42,7 @@ from app.core.adapters.outbound.persistence.orm.auth import (
 )
 from app.core.adapters.outbound.persistence.orm.member import Membership as MembershipEntity
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
+from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
 from app.core.ports.auth_repository import AuthMember, AuthMembershipContext, AuthRefreshToken
 
 
@@ -210,14 +211,18 @@ def invitation_state_row(
     return (invitation, store, member)
 
 
-def _repo(session: FakeSession, *, invite_secret: str = "secret") -> PostgresAuthRepository:
-    return PostgresAuthRepository(FakeSessionFactory(session), invite_code_hash_secret=invite_secret)
+def _repo(session: FakeSession, *, invite_secret: str = "secret") -> PostgresMemberRepository:
+    return PostgresMemberRepository(FakeSessionFactory(session), invite_code_hash_secret=invite_secret)
+
+
+def _auth_repo(session: FakeSession) -> PostgresAuthRepository:
+    return PostgresAuthRepository(FakeSessionFactory(session))
 
 
 def test_constructor_rejects_empty_invite_hash_secret():
     session = FakeSession([])
     with pytest.raises(AppException) as exc_info:
-        PostgresAuthRepository(FakeSessionFactory(session), invite_code_hash_secret="")
+        PostgresMemberRepository(FakeSessionFactory(session), invite_code_hash_secret="")
     assert exc_info.value.error_code == AuthErrorCode.AUTH_CONFIG_NOT_READY
 
 
@@ -342,7 +347,7 @@ class TestFindOrCreateMemberByOauth:
 class TestFindActiveMembershipContext:
     def test_by_member_id_maps_row_to_context(self):
         session = FakeSession([FakeResult(value=membership_context_row(store_status="ONBOARDING"))])
-        repo = _repo(session)
+        repo = _auth_repo(session)
 
         context = repo.find_active_membership_context_by_member_id(MEMBER_ID)
 
@@ -365,7 +370,7 @@ class TestFindActiveMembershipContext:
 
     def test_by_member_and_store_id_filters_store(self):
         session = FakeSession([FakeResult(value=membership_context_row(store_status="ACTIVE"))])
-        repo = _repo(session)
+        repo = _auth_repo(session)
 
         context = repo.find_active_membership_context_by_member_id_and_store_id(MEMBER_ID, STORE_ID)
 
@@ -381,7 +386,7 @@ class TestFindActiveMembershipContext:
 
     def test_returns_none_when_no_active_membership(self):
         session = FakeSession([FakeResult(value=None)])
-        repo = _repo(session)
+        repo = _auth_repo(session)
 
         assert repo.find_active_membership_context_by_member_id(MEMBER_ID) is None
 
@@ -389,7 +394,7 @@ class TestFindActiveMembershipContext:
 def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context():
     results = [FakeResult() for _ in range(14)] + [FakeResult(value=membership_context_row())]
     session = FakeSession(results)
-    repo = _repo(session)
+    repo = _auth_repo(session)
 
     context = repo.ensure_dev_membership_context()
 
@@ -452,7 +457,7 @@ class TestUseInvitationToCreateMembership:
 
     def test_happy_path_adds_membership_entity_and_marks_invitation_used(self, monkeypatch):
         monkeypatch.setattr(
-            "app.core.adapters.outbound.persistence.postgres_auth_repository.uuid7",
+            "app.core.adapters.outbound.persistence.postgres_member_repository.uuid7",
             lambda: MEMBERSHIP_ID,
         )
         session = FakeSession(
@@ -485,7 +490,7 @@ class TestUseInvitationToCreateMembership:
 
     def test_owner_invitation_creates_owner_membership(self, monkeypatch):
         monkeypatch.setattr(
-            "app.core.adapters.outbound.persistence.postgres_auth_repository.uuid7",
+            "app.core.adapters.outbound.persistence.postgres_member_repository.uuid7",
             lambda: MEMBERSHIP_ID,
         )
         session = FakeSession(
@@ -503,7 +508,7 @@ class TestUseInvitationToCreateMembership:
 
     def test_maps_membership_unique_race_to_member_already_has_store(self, monkeypatch):
         monkeypatch.setattr(
-            "app.core.adapters.outbound.persistence.postgres_auth_repository.uuid7",
+            "app.core.adapters.outbound.persistence.postgres_member_repository.uuid7",
             lambda: MEMBERSHIP_ID,
         )
         session = FakeSession(
@@ -529,7 +534,7 @@ class TestUseInvitationToCreateMembership:
 
     def test_reraises_unexpected_membership_insert_integrity_error(self, monkeypatch):
         monkeypatch.setattr(
-            "app.core.adapters.outbound.persistence.postgres_auth_repository.uuid7",
+            "app.core.adapters.outbound.persistence.postgres_member_repository.uuid7",
             lambda: MEMBERSHIP_ID,
         )
         integrity_error = IntegrityError(
@@ -633,7 +638,7 @@ class TestCreateStoreInvitation:
     def test_happy_path_revokes_prior_owner_invite_then_adds_entity(self, monkeypatch):
         invitation_id = uuid4()
         monkeypatch.setattr(
-            "app.core.adapters.outbound.persistence.postgres_auth_repository.uuid7",
+            "app.core.adapters.outbound.persistence.postgres_member_repository.uuid7",
             lambda: invitation_id,
         )
         expires_at = datetime.now(timezone.utc) + timedelta(days=7)
@@ -668,7 +673,7 @@ class TestCreateStoreInvitation:
 
     def test_drops_attribution_when_member_not_found(self, monkeypatch):
         monkeypatch.setattr(
-            "app.core.adapters.outbound.persistence.postgres_auth_repository.uuid7",
+            "app.core.adapters.outbound.persistence.postgres_member_repository.uuid7",
             lambda: uuid4(),
         )
         creator_id = uuid4()
@@ -777,7 +782,7 @@ class TestRefreshTokenLifecycle:
                 FakeResult(),  # revoke existing active tokens for member
             ]
         )
-        repo = _repo(session)
+        repo = _auth_repo(session)
 
         created = repo.create_refresh_token(OLD_REFRESH_ID, MEMBER_ID, expires_at)
 
@@ -800,7 +805,7 @@ class TestRefreshTokenLifecycle:
         expires_at = datetime.now(timezone.utc) + timedelta(days=60)
         entity = RefreshTokenEntity(id=OLD_REFRESH_ID, member_id=MEMBER_ID, expires_at=expires_at)
         session = FakeSession([FakeResult(value=entity)])
-        repo = _repo(session)
+        repo = _auth_repo(session)
 
         found = repo.find_refresh_token(OLD_REFRESH_ID)
 
@@ -813,14 +818,14 @@ class TestRefreshTokenLifecycle:
 
     def test_find_returns_none_when_absent(self):
         session = FakeSession([FakeResult(value=None)])
-        repo = _repo(session)
+        repo = _auth_repo(session)
 
         assert repo.find_refresh_token(OLD_REFRESH_ID) is None
 
     def test_rotate_revokes_current_then_adds_next(self):
         expires_at = datetime.now(timezone.utc) + timedelta(days=60)
         session = FakeSession([FakeResult(rowcount=1)])
-        repo = _repo(session)
+        repo = _auth_repo(session)
 
         rotated = repo.rotate_refresh_token(OLD_REFRESH_ID, NEW_REFRESH_ID, MEMBER_ID, expires_at)
 
@@ -839,7 +844,7 @@ class TestRefreshTokenLifecycle:
     def test_rotate_fails_when_current_token_was_not_revoked(self):
         expires_at = datetime.now(timezone.utc) + timedelta(days=60)
         session = FakeSession([FakeResult(rowcount=0)])
-        repo = _repo(session)
+        repo = _auth_repo(session)
 
         with pytest.raises(AppException) as exc_info:
             repo.rotate_refresh_token(OLD_REFRESH_ID, NEW_REFRESH_ID, MEMBER_ID, expires_at)
@@ -850,7 +855,7 @@ class TestRefreshTokenLifecycle:
 
     def test_revoke_issues_coalesce_update(self):
         session = FakeSession([FakeResult()])
-        repo = _repo(session)
+        repo = _auth_repo(session)
 
         repo.revoke_refresh_token(NEW_REFRESH_ID)
 

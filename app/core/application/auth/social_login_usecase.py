@@ -17,6 +17,7 @@ from app.core.domain.services.auth_policy import (
     resolve_member_name,
 )
 from app.core.ports.auth_repository import AuthRepository
+from app.core.ports.member_repository import MemberRepository
 from app.core.ports.auth_token import JoinStoreTokenClaims, TokenIssuer
 from app.core.ports.social_auth import SocialCredential, SocialProviderVerifier
 
@@ -26,6 +27,7 @@ logger = logging.getLogger(__name__)
 class SocialLoginUsecase:
     def __init__(
         self,
+        member_repository: MemberRepository,
         auth_repository: AuthRepository,
         social_verifier: SocialProviderVerifier,
         token_issuer: TokenIssuer,
@@ -38,7 +40,8 @@ class SocialLoginUsecase:
         refresh_token_ttl=REFRESH_TOKEN_TTL,
         join_store_token_ttl=JOIN_STORE_TOKEN_TTL,
     ):
-        """소셜 로그인에 필요한 포트(저장소·소셜 검증기·토큰 발급기)와 시간·TTL 정책값을 주입받아 보관한다."""
+        """소셜 로그인에 필요한 포트(회원저장소·인증저장소·소셜 검증기·토큰 발급기)와 시간·TTL 정책값을 주입받아 보관한다."""
+        self.member_repository = member_repository
         self.auth_repository = auth_repository
         self.social_verifier = social_verifier
         self.token_issuer = token_issuer
@@ -64,7 +67,7 @@ class SocialLoginUsecase:
         # 회원 확정의 도메인 규칙(정규화·claim 판정·기본 이름)은 여기(application)에서 적용하고,
         # 저장소에는 그 결과값만 넘긴다 — 저장소가 도메인 policy 를 몰라도 되게 한다.
         email_normalized = normalize_email(account.email)
-        member = self.auth_repository.find_or_create_member_by_oauth(
+        member = self.member_repository.find_or_create_member_by_oauth(
             oauth_provider=account.provider,
             oauth_subject=account.oauth_subject,
             email_normalized=email_normalized,
