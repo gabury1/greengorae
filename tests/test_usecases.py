@@ -23,7 +23,13 @@ class TestCreateAirconUsecase:
         store_id = uuid4()
         fake_repo.stores.add(store_id)
 
-        result = create_aircon_usecase.execute(store_id, "홀 에어컨", "WINIA", "TCL112AC", Decimal("2.5"))
+        result = create_aircon_usecase.execute(
+            store_id,
+            "홀 에어컨",
+            "WINIA",
+            "TCL112AC",
+            Decimal("2.5"),
+        )
 
         assert result.store_id == store_id
         assert result.name == "홀 에어컨"
@@ -33,7 +39,11 @@ class TestCreateAirconUsecase:
 
 
 class TestListAirconsWithNodesUsecase:
-    def test_list_aircons_with_nodes_usecase_success(self, list_aircons_with_nodes_usecase, fake_repo):
+    def test_list_aircons_with_nodes_usecase_success(
+        self,
+        list_aircons_with_nodes_usecase,
+        fake_repo,
+    ):
         """매장에 에어컨 2개가 있으면 2개의 항목을 반환해야 한다."""
         store_id = uuid4()
         fake_repo.stores.add(store_id)
@@ -57,7 +67,10 @@ class TestGetAirconDetailUsecase:
         aircon = make_aircon(store_id)
         fake_repo.aircons[aircon.id] = aircon
         sensor = make_node(
-            hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01"
+            hub.id,
+            aircon_id=aircon.id,
+            node_type="SENSOR_NODE",
+            mac_address="11:22:33:44:55:01",
         )
         fake_repo.nodes[sensor.id] = sensor
 
@@ -66,7 +79,11 @@ class TestGetAirconDetailUsecase:
         assert result is not None
         assert result.aircon.id == aircon.id
 
-    def test_get_aircon_detail_usecase_not_found(self, get_aircon_detail_usecase, fake_repo):
+    def test_get_aircon_detail_usecase_not_found(
+        self,
+        get_aircon_detail_usecase,
+        fake_repo,
+    ):
         """존재하지 않는 aircon_id로 조회하면 None을 반환해야 한다."""
         store_id = uuid4()
         fake_repo.stores.add(store_id)
@@ -86,9 +103,17 @@ class TestDeleteAirconUsecase:
         aircon = make_aircon(store_id)
         fake_repo.aircons[aircon.id] = aircon
         node1 = make_node(
-            hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01"
+            hub.id,
+            aircon_id=aircon.id,
+            node_type="SENSOR_NODE",
+            mac_address="11:22:33:44:55:01",
         )
-        node2 = make_node(hub.id, aircon_id=aircon.id, node_type="IR_NODE", mac_address="11:22:33:44:55:02")
+        node2 = make_node(
+            hub.id,
+            aircon_id=aircon.id,
+            node_type="IR_NODE",
+            mac_address="11:22:33:44:55:02",
+        )
         fake_repo.nodes[node1.id] = node1
         fake_repo.nodes[node2.id] = node2
 
@@ -101,7 +126,11 @@ class TestDeleteAirconUsecase:
 
 
 class TestPairNodesWithAirconUsecase:
-    def test_pair_nodes_with_aircon_usecase_success(self, pair_nodes_with_aircon_usecase, fake_repo):
+    def test_pair_nodes_with_aircon_usecase_success(
+        self,
+        pair_nodes_with_aircon_usecase,
+        fake_repo,
+    ):
         """미배정 센서/IR 노드 2개를 에어컨에 페어링하면 aircon_id가 설정되어야 한다."""
         store_id = uuid4()
         fake_repo.stores.add(store_id)
@@ -109,8 +138,18 @@ class TestPairNodesWithAirconUsecase:
         fake_repo.hubs[hub.id] = hub
         aircon = make_aircon(store_id)
         fake_repo.aircons[aircon.id] = aircon
-        sensor = make_node(hub.id, aircon_id=None, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01")
-        ir = make_node(hub.id, aircon_id=None, node_type="IR_NODE", mac_address="11:22:33:44:55:02")
+        sensor = make_node(
+            hub.id,
+            aircon_id=None,
+            node_type="SENSOR_NODE",
+            mac_address="11:22:33:44:55:01",
+        )
+        ir = make_node(
+            hub.id,
+            aircon_id=None,
+            node_type="IR_NODE",
+            mac_address="11:22:33:44:55:02",
+        )
         fake_repo.nodes[sensor.id] = sensor
         fake_repo.nodes[ir.id] = ir
 
@@ -125,7 +164,11 @@ class TestPairNodesWithAirconUsecase:
         assert fake_repo.nodes[sensor.id].aircon_id == aircon.id
         assert fake_repo.nodes[ir.id].aircon_id == aircon.id
 
-    def test_pair_nodes_with_aircon_usecase_conflict(self, pair_nodes_with_aircon_usecase, fake_repo):
+    def test_pair_nodes_with_aircon_usecase_conflict(
+        self,
+        pair_nodes_with_aircon_usecase,
+        fake_repo,
+    ):
         """이미 다른 에어컨에 페어링된 노드를 페어링 시도하면 NODE_ALREADY_PAIRED 예외."""
         store_id = uuid4()
         fake_repo.stores.add(store_id)
@@ -136,7 +179,10 @@ class TestPairNodesWithAirconUsecase:
         fake_repo.aircons[other_aircon.id] = other_aircon
         fake_repo.aircons[target_aircon.id] = target_aircon
         already_paired = make_node(
-            hub.id, aircon_id=other_aircon.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01"
+            hub.id,
+            aircon_id=other_aircon.id,
+            node_type="SENSOR_NODE",
+            mac_address="11:22:33:44:55:01",
         )
         fake_repo.nodes[already_paired.id] = already_paired
 
@@ -150,7 +196,11 @@ class TestPairNodesWithAirconUsecase:
 
 
 class TestUnpairNodeFromAirconUsecase:
-    def test_unpair_node_from_aircon_usecase_success(self, unpair_node_from_aircon_usecase, fake_repo):
+    def test_unpair_node_from_aircon_usecase_success(
+        self,
+        unpair_node_from_aircon_usecase,
+        fake_repo,
+    ):
         """에어컨에 페어링된 노드를 unpair하면 node.aircon_id가 None이 되어야 한다."""
         store_id = uuid4()
         fake_repo.stores.add(store_id)
@@ -203,7 +253,11 @@ class TestGetHubDetailUsecase:
         hub = make_hub(store_id=store_id)
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
-        node1 = make_node(hub.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01")
+        node1 = make_node(
+            hub.id,
+            node_type="SENSOR_NODE",
+            mac_address="11:22:33:44:55:01",
+        )
         node2 = make_node(hub.id, node_type="IR_NODE", mac_address="11:22:33:44:55:02")
         fake_repo.nodes[node1.id] = node1
         fake_repo.nodes[node2.id] = node2
@@ -226,9 +280,17 @@ class TestUnregisterHubUsecase:
         aircon = make_aircon(store_id)
         fake_repo.aircons[aircon.id] = aircon
         node1 = make_node(
-            hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01"
+            hub.id,
+            aircon_id=aircon.id,
+            node_type="SENSOR_NODE",
+            mac_address="11:22:33:44:55:01",
         )
-        node2 = make_node(hub.id, aircon_id=aircon.id, node_type="IR_NODE", mac_address="11:22:33:44:55:02")
+        node2 = make_node(
+            hub.id,
+            aircon_id=aircon.id,
+            node_type="IR_NODE",
+            mac_address="11:22:33:44:55:02",
+        )
         fake_repo.nodes[node1.id] = node1
         fake_repo.nodes[node2.id] = node2
 
@@ -241,7 +303,11 @@ class TestUnregisterHubUsecase:
 
 
 class TestListUnassignedNodesUsecase:
-    def test_list_unassigned_nodes_usecase(self, list_unassigned_nodes_usecase, fake_repo):
+    def test_list_unassigned_nodes_usecase(
+        self,
+        list_unassigned_nodes_usecase,
+        fake_repo,
+    ):
         """매장 허브에 미배정 노드 1개가 있으면 그 노드를 반환해야 한다."""
         store_id = uuid4()
         fake_repo.stores.add(store_id)
@@ -257,7 +323,11 @@ class TestListUnassignedNodesUsecase:
 
 
 class TestListUnregisteredHubsUsecase:
-    def test_list_unregistered_hubs_usecase(self, list_unregistered_hubs_usecase, fake_repo):
+    def test_list_unregistered_hubs_usecase(
+        self,
+        list_unregistered_hubs_usecase,
+        fake_repo,
+    ):
         """미등록 허브 2개가 있으면 2개를 반환해야 한다."""
         hub1 = make_hub(store_id=None, mac_address="AA:BB:CC:DD:EE:01")
         hub2 = make_hub(store_id=None, mac_address="AA:BB:CC:DD:EE:02")
@@ -276,7 +346,11 @@ class TestListUnregisteredHubsUsecase:
 
 class TestSetProtocolUsecase:
     @pytest.mark.asyncio
-    async def test_set_protocol_usecase_success(self, set_protocol_usecase, fake_command_service):
+    async def test_set_protocol_usecase_success(
+        self,
+        set_protocol_usecase,
+        fake_command_service,
+    ):
         """SET_PROTOCOL 명령이 FakeCommandService에 1건 전송되어야 한다."""
         await set_protocol_usecase.execute("hub-001", "AA:BB:CC:DD:EE:01", "TCL112AC")
 
@@ -288,7 +362,11 @@ class TestSetProtocolUsecase:
 
 class TestSetIntervalUsecase:
     @pytest.mark.asyncio
-    async def test_set_interval_usecase_success(self, set_interval_usecase, fake_command_service):
+    async def test_set_interval_usecase_success(
+        self,
+        set_interval_usecase,
+        fake_command_service,
+    ):
         """SET_INTERVAL 명령이 전송되고 payload에 interval_sec이 포함되어야 한다."""
         await set_interval_usecase.execute("hub-001", "AA:BB:CC:DD:EE:01", 30)
 
@@ -301,7 +379,11 @@ class TestSetIntervalUsecase:
 
 class TestResetNodeUsecase:
     @pytest.mark.asyncio
-    async def test_reset_node_usecase_success(self, reset_node_usecase, fake_command_service):
+    async def test_reset_node_usecase_success(
+        self,
+        reset_node_usecase,
+        fake_command_service,
+    ):
         """RESET 명령이 FakeCommandService에 1건 전송되어야 한다."""
         await reset_node_usecase.execute("hub-001", "AA:BB:CC:DD:EE:01")
 
@@ -312,7 +394,11 @@ class TestResetNodeUsecase:
 
 class TestResetHubUsecase:
     @pytest.mark.asyncio
-    async def test_reset_hub_usecase_success(self, reset_hub_usecase, fake_command_service):
+    async def test_reset_hub_usecase_success(
+        self,
+        reset_hub_usecase,
+        fake_command_service,
+    ):
         """HUB_RESET 명령이 FakeCommandService에 1건 전송되어야 한다."""
         await reset_hub_usecase.execute("hub-001")
 
@@ -323,7 +409,11 @@ class TestResetHubUsecase:
 
 class TestHubStatusUsecase:
     @pytest.mark.asyncio
-    async def test_hub_status_usecase_success(self, hub_status_usecase, fake_command_service):
+    async def test_hub_status_usecase_success(
+        self,
+        hub_status_usecase,
+        fake_command_service,
+    ):
         """HUB_STATUS 명령이 FakeCommandService에 1건 전송되어야 한다."""
         await hub_status_usecase.execute("AA:BB:CC:DD:EE:00")
 
@@ -333,7 +423,10 @@ class TestHubStatusUsecase:
 
     @pytest.mark.asyncio
     async def test_hub_status_usecase_resolves_uuid_to_mac(
-        self, hub_status_usecase, fake_command_service, fake_repo
+        self,
+        hub_status_usecase,
+        fake_command_service,
+        fake_repo,
     ):
         """회귀: UUID(hub_id)를 raw로 넘기던 버그 방지.
 
@@ -364,7 +457,12 @@ class TestTestUsecase:
         assert test_cmds[0].payload.get("led") is True
 
     @pytest.mark.asyncio
-    async def test_test_usecase_resolves_uuid_to_mac(self, test_usecase, fake_command_service, fake_repo):
+    async def test_test_usecase_resolves_uuid_to_mac(
+        self,
+        test_usecase,
+        fake_command_service,
+        fake_repo,
+    ):
         """회귀: UUID(hub_id)를 raw로 넘기던 버그 방지.
 
         허브는 자기 MAC 토픽만 구독하므로 UUID로 발행하면 명령이 유실된다.

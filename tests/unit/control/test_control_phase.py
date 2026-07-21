@@ -79,10 +79,42 @@ class TestStandardDay:
 
 class TestMidnightClose:
     def test_close_2400(self):
-        schedule = _schedule([OperatingHourGroup(days=_ALL_DAYS, open="15:00", close="24:00")])
+        schedule = _schedule(
+            [
+                OperatingHourGroup(
+                    days=_ALL_DAYS,
+                    open="15:00",
+                    close="24:00",
+                )
+            ]
+        )
         assert resolve_store_phase(schedule, _kst(2026, 7, 10, 23, 29)) == StorePhase.OPEN
-        assert resolve_store_phase(schedule, _kst(2026, 7, 10, 23, 30)) == StorePhase.PRE_CLOSE
-        assert resolve_store_phase(schedule, _kst(2026, 7, 10, 23, 59)) == StorePhase.PRE_CLOSE
+        assert (
+            resolve_store_phase(
+                schedule,
+                _kst(
+                    2026,
+                    7,
+                    10,
+                    23,
+                    30,
+                ),
+            )
+            == StorePhase.PRE_CLOSE
+        )
+        assert (
+            resolve_store_phase(
+                schedule,
+                _kst(
+                    2026,
+                    7,
+                    10,
+                    23,
+                    59,
+                ),
+            )
+            == StorePhase.PRE_CLOSE
+        )
         # 자정(익일 00:00)은 CLOSED
         assert resolve_store_phase(schedule, _kst(2026, 7, 11, 0, 0)) == StorePhase.CLOSED
 
@@ -97,13 +129,61 @@ class TestBreakTime:
         )
 
     def test_between_intervals_closed(self):
-        assert resolve_store_phase(self._two_intervals(), _kst(2026, 7, 10, 15, 30)) == StorePhase.CLOSED
-        assert resolve_store_phase(self._two_intervals(), _kst(2026, 7, 10, 16, 0)) == StorePhase.CLOSED
+        assert (
+            resolve_store_phase(
+                self._two_intervals(),
+                _kst(
+                    2026,
+                    7,
+                    10,
+                    15,
+                    30,
+                ),
+            )
+            == StorePhase.CLOSED
+        )
+        assert (
+            resolve_store_phase(
+                self._two_intervals(),
+                _kst(
+                    2026,
+                    7,
+                    10,
+                    16,
+                    0,
+                ),
+            )
+            == StorePhase.CLOSED
+        )
 
     def test_each_interval_gets_pre_open_and_pre_close(self):
         s = self._two_intervals()
-        assert resolve_store_phase(s, _kst(2026, 7, 10, 14, 30)) == StorePhase.PRE_CLOSE  # 1구간 마감 전
-        assert resolve_store_phase(s, _kst(2026, 7, 10, 16, 50)) == StorePhase.PRE_OPEN  # 2구간 예열
+        assert (
+            resolve_store_phase(
+                s,
+                _kst(
+                    2026,
+                    7,
+                    10,
+                    14,
+                    30,
+                ),
+            )
+            == StorePhase.PRE_CLOSE
+        )  # 1구간 마감 전
+        assert (
+            resolve_store_phase(
+                s,
+                _kst(
+                    2026,
+                    7,
+                    10,
+                    16,
+                    50,
+                ),
+            )
+            == StorePhase.PRE_OPEN
+        )  # 2구간 예열
         assert resolve_store_phase(s, _kst(2026, 7, 10, 17, 0)) == StorePhase.OPEN
         assert resolve_store_phase(s, _kst(2026, 7, 10, 20, 30)) == StorePhase.PRE_CLOSE
 
@@ -140,7 +220,14 @@ class TestSpecialDaysAndHolidays:
     def test_special_custom_day_overrides_hours(self):
         s = _schedule(
             [OperatingHourGroup(days=_ALL_DAYS, open="10:00", close="21:00")],
-            special_days=[SpecialDay(date="2026-07-10", kind="custom", open="12:00", close="18:00")],
+            special_days=[
+                SpecialDay(
+                    date="2026-07-10",
+                    kind="custom",
+                    open="12:00",
+                    close="18:00",
+                )
+            ],
         )
         assert resolve_store_phase(s, _kst(2026, 7, 10, 10, 30)) == StorePhase.CLOSED
         assert resolve_store_phase(s, _kst(2026, 7, 10, 11, 50)) == StorePhase.PRE_OPEN
@@ -167,8 +254,28 @@ class TestSpecialDaysAndHolidays:
 class TestNoMatchingDay:
     def test_day_without_hours_is_closed(self):
         # 월~금만 영업, 2026-07-12는 일요일
-        s = _schedule([OperatingHourGroup(days=[1, 2, 3, 4, 5], open="10:00", close="21:00")])
+        s = _schedule(
+            [
+                OperatingHourGroup(
+                    days=[1, 2, 3, 4, 5],
+                    open="10:00",
+                    close="21:00",
+                )
+            ]
+        )
         assert resolve_store_phase(s, _kst(2026, 7, 12, 12, 0)) == StorePhase.CLOSED
 
     def test_empty_hours_is_closed(self):
-        assert resolve_store_phase(_schedule([]), _kst(2026, 7, 10, 12, 0)) == StorePhase.CLOSED
+        assert (
+            resolve_store_phase(
+                _schedule([]),
+                _kst(
+                    2026,
+                    7,
+                    10,
+                    12,
+                    0,
+                ),
+            )
+            == StorePhase.CLOSED
+        )

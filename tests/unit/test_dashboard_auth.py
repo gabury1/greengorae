@@ -138,7 +138,12 @@ def test_dev_mode_bypasses_bearer_and_returns_seeded_admin():
     admin = DashboardAdminSession(member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67", email="dev@local")
     verifier = FakeDashboardTokenVerifier(None)
     repo = FakeDevAdminRepository(any_admin=admin)
-    usecase = VerifyDashboardAdminUsecase(verifier, repo, dev_mode=True, allow_dev_mode=True)
+    usecase = VerifyDashboardAdminUsecase(
+        verifier,
+        repo,
+        dev_mode=True,
+        allow_dev_mode=True,
+    )
 
     result = usecase.execute(None)  # Authorization 헤더 없음
 

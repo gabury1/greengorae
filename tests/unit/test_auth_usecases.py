@@ -101,8 +101,17 @@ class FakeTokenService:
         self.access_claims: list[AccessTokenClaims] = []
         self.refresh_claims: list[RefreshTokenClaims] = []
         self.join_store_claims: list[JoinStoreTokenClaims] = []
-        self.access_to_verify = AccessTokenClaims(MEMBER_ID, STORE_ID, "owner", NOW + timedelta(minutes=15))
-        self.refresh_to_verify = RefreshTokenClaims(OLD_REFRESH_ID, MEMBER_ID, NOW + timedelta(days=60))
+        self.access_to_verify = AccessTokenClaims(
+            MEMBER_ID,
+            STORE_ID,
+            "owner",
+            NOW + timedelta(minutes=15),
+        )
+        self.refresh_to_verify = RefreshTokenClaims(
+            OLD_REFRESH_ID,
+            MEMBER_ID,
+            NOW + timedelta(days=60),
+        )
         self.join_store_to_verify = JoinStoreTokenClaims(MEMBER_ID, NOW + timedelta(minutes=10))
 
     def issue_access_token(self, claims: AccessTokenClaims) -> str:
@@ -157,7 +166,13 @@ class FakeAuthRepository:
         self.ensure_dev_context_calls = 0
 
     def find_or_create_member_by_oauth(
-        self, oauth_provider, oauth_subject, email_normalized, name, resolved_name, can_claim
+        self,
+        oauth_provider,
+        oauth_subject,
+        email_normalized,
+        name,
+        resolved_name,
+        can_claim,
     ):
         self.find_or_create_calls.append(
             (oauth_provider, oauth_subject, email_normalized, name, resolved_name, can_claim)
@@ -168,7 +183,11 @@ class FakeAuthRepository:
         self.context_calls.append(member_id)
         return self.context
 
-    def find_active_membership_context_by_member_id_and_store_id(self, member_id, store_id):
+    def find_active_membership_context_by_member_id_and_store_id(
+        self,
+        member_id,
+        store_id,
+    ):
         self.context_by_store_calls.append((member_id, store_id))
         return self.context
 
@@ -189,7 +208,13 @@ class FakeAuthRepository:
         self.find_refresh_calls.append(token_id)
         return self.refresh_row
 
-    def rotate_refresh_token(self, current_token_id, next_token_id, member_id, expires_at):
+    def rotate_refresh_token(
+        self,
+        current_token_id,
+        next_token_id,
+        member_id,
+        expires_at,
+    ):
         self.rotate_calls.append((current_token_id, next_token_id, member_id, expires_at))
         return AuthRefreshToken(next_token_id, member_id, expires_at, None)
 
@@ -197,7 +222,13 @@ class FakeAuthRepository:
         self.revoke_calls.append(token_id)
 
 
-def refresh_row(*, token_id=OLD_REFRESH_ID, member_id=MEMBER_ID, expires_at=None, revoked_at=None):
+def refresh_row(
+    *,
+    token_id=OLD_REFRESH_ID,
+    member_id=MEMBER_ID,
+    expires_at=None,
+    revoked_at=None,
+):
     return AuthRefreshToken(
         id=token_id,
         member_id=member_id,
@@ -217,10 +248,22 @@ def test_social_login_with_active_membership_issues_session_tokens_and_persists_
     usecase = SocialLoginUsecase(repo, repo, verifier, tokens, clock=lambda: NOW)
 
     result = usecase.execute(
-        request(provider="kakao", credential_type="access_token", credential="provider-token")
+        request(
+            provider="kakao",
+            credential_type="access_token",
+            credential="provider-token",
+        )
     )
 
-    assert verifier.calls == [SocialCredential("kakao", "access_token", "provider-token", None, None)]
+    assert verifier.calls == [
+        SocialCredential(
+            "kakao",
+            "access_token",
+            "provider-token",
+            None,
+            None,
+        )
+    ]
     assert repo.find_or_create_calls == [
         ("kakao", "oauth-subject-1", "member@example.com", "Tempio Member", "Tempio Member", False)
     ]
@@ -277,10 +320,20 @@ def test_social_login_passes_provider_client_id_to_verifier_for_platform_specifi
 def test_social_login_passes_verified_email_signal_to_repository_for_pending_claim():
     repo = FakeAuthRepository(context=membership_context())
     usecase = SocialLoginUsecase(
-        repo, repo, FakeSocialVerifier(email_verified=True), FakeTokenService(), clock=lambda: NOW
+        repo,
+        repo,
+        FakeSocialVerifier(email_verified=True),
+        FakeTokenService(),
+        clock=lambda: NOW,
     )
 
-    usecase.execute(request(provider="google", credential_type="id_token", credential="provider-token"))
+    usecase.execute(
+        request(
+            provider="google",
+            credential_type="id_token",
+            credential="provider-token",
+        )
+    )
 
     assert repo.find_or_create_calls == [
         ("google", "oauth-subject-1", "member@example.com", "Tempio Member", "Tempio Member", True)
@@ -300,7 +353,13 @@ def test_social_login_uses_configured_token_ttls():
         refresh_token_ttl=timedelta(days=7),
     )
 
-    usecase.execute(request(provider="kakao", credential_type="access_token", credential="provider-token"))
+    usecase.execute(
+        request(
+            provider="kakao",
+            credential_type="access_token",
+            credential="provider-token",
+        )
+    )
 
     assert tokens.access_claims[0].expires_at == NOW + timedelta(minutes=5)
     assert tokens.refresh_claims[0].expires_at == NOW + timedelta(days=7)
@@ -309,10 +368,20 @@ def test_social_login_uses_configured_token_ttls():
 def test_social_login_without_membership_returns_join_store_token_only():
     tokens = FakeTokenService()
     repo = FakeAuthRepository(context=None)
-    usecase = SocialLoginUsecase(repo, repo, FakeSocialVerifier(), tokens, clock=lambda: NOW)
+    usecase = SocialLoginUsecase(
+        repo,
+        repo,
+        FakeSocialVerifier(),
+        tokens,
+        clock=lambda: NOW,
+    )
 
     result = usecase.execute(
-        request(provider="kakao", credential_type="access_token", credential="provider-token")
+        request(
+            provider="kakao",
+            credential_type="access_token",
+            credential="provider-token",
+        )
     )
 
     assert result == {
@@ -343,7 +412,13 @@ def test_social_login_without_membership_uses_configured_join_store_token_ttl():
         join_store_token_ttl=timedelta(minutes=3),
     )
 
-    usecase.execute(request(provider="kakao", credential_type="access_token", credential="provider-token"))
+    usecase.execute(
+        request(
+            provider="kakao",
+            credential_type="access_token",
+            credential="provider-token",
+        )
+    )
 
     assert tokens.join_store_claims == [JoinStoreTokenClaims(MEMBER_ID, NOW + timedelta(minutes=3))]
 
@@ -357,11 +432,21 @@ def test_social_login_without_membership_uses_configured_join_store_token_ttl():
 )
 def test_social_login_rejects_suspended_or_withdrawn_member(member_record):
     repo = FakeAuthRepository(member_record=member_record, context=None)
-    usecase = SocialLoginUsecase(repo, repo, FakeSocialVerifier(), FakeTokenService(), clock=lambda: NOW)
+    usecase = SocialLoginUsecase(
+        repo,
+        repo,
+        FakeSocialVerifier(),
+        FakeTokenService(),
+        clock=lambda: NOW,
+    )
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(
-            request(provider="kakao", credential_type="access_token", credential="provider-token")
+            request(
+                provider="kakao",
+                credential_type="access_token",
+                credential="provider-token",
+            )
         )
 
     assert_error(exc_info, AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)
@@ -370,11 +455,21 @@ def test_social_login_rejects_suspended_or_withdrawn_member(member_record):
 @pytest.mark.parametrize("store_status", ["INACTIVE", "ARCHIVED"])
 def test_social_login_rejects_existing_membership_on_non_active_store(store_status):
     repo = FakeAuthRepository(context=membership_context(store_status=store_status))
-    usecase = SocialLoginUsecase(repo, repo, FakeSocialVerifier(), FakeTokenService(), clock=lambda: NOW)
+    usecase = SocialLoginUsecase(
+        repo,
+        repo,
+        FakeSocialVerifier(),
+        FakeTokenService(),
+        clock=lambda: NOW,
+    )
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(
-            request(provider="kakao", credential_type="access_token", credential="provider-token")
+            request(
+                provider="kakao",
+                credential_type="access_token",
+                credential="provider-token",
+            )
         )
 
     assert_error(exc_info, AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
@@ -383,10 +478,20 @@ def test_social_login_rejects_existing_membership_on_non_active_store(store_stat
 def test_social_login_allows_existing_membership_on_onboarding_store():
     # 연결 키 발급 시점(ONBOARDING)에도 소셜 로그인 세션은 살아 있어야 한다.
     repo = FakeAuthRepository(context=membership_context(store_status="ONBOARDING"))
-    usecase = SocialLoginUsecase(repo, repo, FakeSocialVerifier(), FakeTokenService(), clock=lambda: NOW)
+    usecase = SocialLoginUsecase(
+        repo,
+        repo,
+        FakeSocialVerifier(),
+        FakeTokenService(),
+        clock=lambda: NOW,
+    )
 
     result = usecase.execute(
-        request(provider="kakao", credential_type="access_token", credential="provider-token")
+        request(
+            provider="kakao",
+            credential_type="access_token",
+            credential="provider-token",
+        )
     )
 
     assert result["membership_status"] == "active"
@@ -442,7 +547,12 @@ def test_join_store_allows_onboarding_store_and_issues_session():
 def test_join_store_staff_invite_on_onboarding_store_creates_active_staff_membership():
     # 제품 결정: 소비 완화는 owner뿐 아니라 staff/manager/viewer 초대에도 적용된다.
     tokens = FakeTokenService()
-    tokens.access_to_verify = AccessTokenClaims(MEMBER_ID, STORE_ID, "staff", NOW + timedelta(minutes=15))
+    tokens.access_to_verify = AccessTokenClaims(
+        MEMBER_ID,
+        STORE_ID,
+        "staff",
+        NOW + timedelta(minutes=15),
+    )
     repo = FakeAuthRepository(context=membership_context(store_status="ONBOARDING", store_role="staff"))
     usecase = JoinStoreUsecase(repo, repo, tokens, clock=lambda: NOW)
 
@@ -455,7 +565,12 @@ def test_join_store_staff_invite_on_onboarding_store_creates_active_staff_member
 
 def test_dev_auth_token_disabled_rejects_token_issuance():
     repo = FakeAuthRepository(context=membership_context())
-    usecase = DevAuthTokenUsecase(repo, FakeTokenService(), enabled=False, clock=lambda: NOW)
+    usecase = DevAuthTokenUsecase(
+        repo,
+        FakeTokenService(),
+        enabled=False,
+        clock=lambda: NOW,
+    )
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(request(member_id=MEMBER_ID, store_id=STORE_ID))
@@ -489,7 +604,13 @@ def test_dev_auth_token_issues_session_for_existing_active_membership():
     assert tokens.access_claims == [
         AccessTokenClaims(MEMBER_ID, STORE_ID, "owner", NOW + timedelta(minutes=15))
     ]
-    assert tokens.refresh_claims == [RefreshTokenClaims(NEW_REFRESH_ID, MEMBER_ID, NOW + timedelta(days=60))]
+    assert tokens.refresh_claims == [
+        RefreshTokenClaims(
+            NEW_REFRESH_ID,
+            MEMBER_ID,
+            NOW + timedelta(days=60),
+        )
+    ]
     assert repo.created_refresh_tokens[0].id == NEW_REFRESH_ID
 
 
@@ -509,7 +630,12 @@ def test_dev_auth_token_without_ids_creates_or_reuses_dev_membership_context():
 def test_refresh_revalidates_refresh_row_context_and_rotates_refresh_token():
     tokens = FakeTokenService()
     repo = FakeAuthRepository(context=membership_context(), refresh_row=refresh_row())
-    usecase = RefreshTokenUsecase(repo, tokens, clock=lambda: NOW, token_id_factory=lambda: NEW_REFRESH_ID)
+    usecase = RefreshTokenUsecase(
+        repo,
+        tokens,
+        clock=lambda: NOW,
+        token_id_factory=lambda: NEW_REFRESH_ID,
+    )
 
     result = usecase.execute(request(refresh_token="refresh-token"))
 
@@ -520,7 +646,13 @@ def test_refresh_revalidates_refresh_row_context_and_rotates_refresh_token():
     assert tokens.access_claims == [
         AccessTokenClaims(MEMBER_ID, STORE_ID, "owner", NOW + timedelta(minutes=15))
     ]
-    assert tokens.refresh_claims == [RefreshTokenClaims(NEW_REFRESH_ID, MEMBER_ID, NOW + timedelta(days=60))]
+    assert tokens.refresh_claims == [
+        RefreshTokenClaims(
+            NEW_REFRESH_ID,
+            MEMBER_ID,
+            NOW + timedelta(days=60),
+        )
+    ]
 
 
 def test_refresh_uses_configured_token_ttls():
@@ -581,7 +713,10 @@ def test_refresh_allows_context_on_onboarding_store():
         context=membership_context(store_status="ONBOARDING"), refresh_row=refresh_row()
     )
     usecase = RefreshTokenUsecase(
-        repo, FakeTokenService(), clock=lambda: NOW, token_id_factory=lambda: NEW_REFRESH_ID
+        repo,
+        FakeTokenService(),
+        clock=lambda: NOW,
+        token_id_factory=lambda: NEW_REFRESH_ID,
     )
 
     result = usecase.execute(request(refresh_token="refresh-token"))
@@ -650,7 +785,10 @@ def test_get_current_session_verifies_access_token_revalidates_db_and_returns_se
     "claims",
     [
         AccessTokenClaims(
-            MEMBER_ID, UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a99"), "owner", NOW + timedelta(minutes=15)
+            MEMBER_ID,
+            UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a99"),
+            "owner",
+            NOW + timedelta(minutes=15),
         ),
         AccessTokenClaims(MEMBER_ID, STORE_ID, "staff", NOW + timedelta(minutes=15)),
     ],

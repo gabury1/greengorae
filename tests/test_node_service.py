@@ -86,7 +86,10 @@ class TestNodeServiceValidateForPairing:
 
         # 노드는 aircon_a에 배정됨
         node = make_node(
-            hub.id, aircon_id=aircon_a.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01"
+            hub.id,
+            aircon_id=aircon_a.id,
+            node_type="SENSOR_NODE",
+            mac_address="11:22:33:44:55:01",
         )
         fake_repo.nodes[node.id] = node
 
@@ -105,7 +108,10 @@ class TestNodeServiceUnpair:
         aircon = make_aircon(store_id)
         fake_repo.aircons[aircon.id] = aircon
         node = make_node(
-            hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01"
+            hub.id,
+            aircon_id=aircon.id,
+            node_type="SENSOR_NODE",
+            mac_address="11:22:33:44:55:01",
         )
         fake_repo.nodes[node.id] = node
 
@@ -124,7 +130,10 @@ class TestNodeServiceUnpair:
         fake_repo.aircons[aircon_a.id] = aircon_a
         fake_repo.aircons[aircon_b.id] = aircon_b
         node = make_node(
-            hub.id, aircon_id=aircon_a.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01"
+            hub.id,
+            aircon_id=aircon_a.id,
+            node_type="SENSOR_NODE",
+            mac_address="11:22:33:44:55:01",
         )
         fake_repo.nodes[node.id] = node
 
@@ -142,9 +151,17 @@ class TestNodeServiceUnpair:
         fake_repo.aircons[aircon.id] = aircon
 
         node1 = make_node(
-            hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01"
+            hub.id,
+            aircon_id=aircon.id,
+            node_type="SENSOR_NODE",
+            mac_address="11:22:33:44:55:01",
         )
-        node2 = make_node(hub.id, aircon_id=aircon.id, node_type="IR_NODE", mac_address="11:22:33:44:55:02")
+        node2 = make_node(
+            hub.id,
+            aircon_id=aircon.id,
+            node_type="IR_NODE",
+            mac_address="11:22:33:44:55:02",
+        )
         fake_repo.nodes[node1.id] = node1
         fake_repo.nodes[node2.id] = node2
 

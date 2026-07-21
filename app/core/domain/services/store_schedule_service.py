@@ -203,7 +203,12 @@ def _in_half_open(time_value: time, open_string: str, close_string: str) -> bool
         return open_time <= time_value < close_time
     except (ValueError, AttributeError):
         # 잘못된 시각 문자열은 크래시 대신 '구간 미포함'으로 흡수(안전 강하 원칙).
-        logger.error("시각 파싱 실패: open=%r close=%r", open_string, close_string, exc_info=True)
+        logger.error(
+            "시각 파싱 실패: open=%r close=%r",
+            open_string,
+            close_string,
+            exc_info=True,
+        )
         return False
 
 

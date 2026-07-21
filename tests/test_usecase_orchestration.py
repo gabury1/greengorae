@@ -35,9 +35,17 @@ class TestDeleteAirconOrchestration:
         repo.aircons[aircon.id] = aircon
 
         node1 = make_node(
-            hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01"
+            hub.id,
+            aircon_id=aircon.id,
+            node_type="SENSOR_NODE",
+            mac_address="11:22:33:44:55:01",
         )
-        node2 = make_node(hub.id, aircon_id=aircon.id, node_type="IR_NODE", mac_address="11:22:33:44:55:02")
+        node2 = make_node(
+            hub.id,
+            aircon_id=aircon.id,
+            node_type="IR_NODE",
+            mac_address="11:22:33:44:55:02",
+        )
         repo.nodes[node1.id] = node1
         repo.nodes[node2.id] = node2
 
@@ -82,7 +90,11 @@ class TestPairNodesOrchestration:
         aircon = make_aircon(store_id)
         repo.aircons[aircon.id] = aircon
 
-        sensor_node = make_node(hub.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01")
+        sensor_node = make_node(
+            hub.id,
+            node_type="SENSOR_NODE",
+            mac_address="11:22:33:44:55:01",
+        )
         ir_node = make_node(hub.id, node_type="IR_NODE", mac_address="11:22:33:44:55:02")
         repo.nodes[sensor_node.id] = sensor_node
         repo.nodes[ir_node.id] = ir_node
@@ -111,12 +123,19 @@ class TestPairNodesOrchestration:
 
         # 기존 센서 노드 (이미 페어링됨)
         old_sensor = make_node(
-            hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01"
+            hub.id,
+            aircon_id=aircon.id,
+            node_type="SENSOR_NODE",
+            mac_address="11:22:33:44:55:01",
         )
         repo.nodes[old_sensor.id] = old_sensor
 
         # 새 센서 노드 (미배정)
-        new_sensor = make_node(hub.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:03")
+        new_sensor = make_node(
+            hub.id,
+            node_type="SENSOR_NODE",
+            mac_address="11:22:33:44:55:03",
+        )
         repo.nodes[new_sensor.id] = new_sensor
 
         # Execute: unpair_slot → validate → pair

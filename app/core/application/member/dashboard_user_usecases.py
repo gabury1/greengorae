@@ -120,7 +120,13 @@ class CreateDashboardMembershipUsecase:
     def __init__(self, repository: DashboardUserRepository):
         self.repository = repository
 
-    def execute(self, *, member_id: UUID, store_id: UUID, store_role: DashboardMembershipRole):
+    def execute(
+        self,
+        *,
+        member_id: UUID,
+        store_id: UUID,
+        store_role: DashboardMembershipRole,
+    ):
         # create_or_reactivate: 과거 아카이브된 멤버십이면 재활성, 없으면 신규 — 중복생성 방지는 포트 구현 몫.
         return self.repository.create_or_reactivate_membership(
             member_id=member_id,
@@ -169,7 +175,11 @@ class TransferStoreOwnerUsecase:
 # 순수 판정 헬퍼: 관리자가 '자기 자신'에게 self-lockout이 될 변경을 시도하는지 결정.
 # 부작용 없음(입력만 보고 bool 반환)이라 도메인 규칙 성격이지만, self-lockout은 인증주체(admin)
 # 맥락에 묶인 유스케이스 가드라 여기 두는 게 자연스럽다.
-def _would_self_lockout(member_id: UUID, fields: dict, admin: DashboardAdminSession) -> bool:
+def _would_self_lockout(
+    member_id: UUID,
+    fields: dict,
+    admin: DashboardAdminSession,
+) -> bool:
     if str(member_id) != str(admin.member_id):
         return False
     # 자기 자신의 플랫폼 관리자 권한 회수 → 다음 요청부터 관리 불가.

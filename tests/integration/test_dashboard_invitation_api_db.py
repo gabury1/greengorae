@@ -50,7 +50,11 @@ _ARCHIVED_STORE_ID = uuid4()
 
 
 def _hash_key(key: str) -> str:
-    return hmac.digest(INVITE_SECRET.encode(), key.strip().lower().encode(), "sha256").hex()
+    return hmac.digest(
+        INVITE_SECRET.encode(),
+        key.strip().lower().encode(),
+        "sha256",
+    ).hex()
 
 
 def _make_engine():
@@ -165,7 +169,11 @@ def test_i1_issue_returns_connection_key_and_persists_hash(engine):
     assert data["expires_at"]
 
     # DB에 평문이 아니라 해시가 저장됐고, 소비 로직과 같은 방식의 해시여야 한다.
-    expected_hash = hmac.digest(INVITE_SECRET.encode(), key.strip().lower().encode(), "sha256").hex()
+    expected_hash = hmac.digest(
+        INVITE_SECRET.encode(),
+        key.strip().lower().encode(),
+        "sha256",
+    ).hex()
     with engine.connect() as conn:
         row = (
             conn.execute(

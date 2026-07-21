@@ -29,7 +29,12 @@ def setup_store(fake_repo):
 
 
 class TestAirconServiceCreateOptional:
-    def test_create_aircon_with_optional_fields(self, aircon_service, fake_repo, setup_store):
+    def test_create_aircon_with_optional_fields(
+        self,
+        aircon_service,
+        fake_repo,
+        setup_store,
+    ):
         """model, install_location 선택 필드가 있을 때 정상 저장되어야 한다."""
         store_id = setup_store
 
@@ -116,7 +121,12 @@ class TestNodeServiceUnpairSlot:
 
 
 class TestNodeServiceListUnassigned:
-    def test_list_unassigned_returns_only_unassigned(self, node_service, fake_repo, setup_store):
+    def test_list_unassigned_returns_only_unassigned(
+        self,
+        node_service,
+        fake_repo,
+        setup_store,
+    ):
         """허브 소속 노드 3개 중 2개 미배정, 1개 배정 시 미배정 2개만 반환된다."""
         store_id = setup_store
         hub = make_hub(store_id=store_id)
@@ -125,11 +135,22 @@ class TestNodeServiceListUnassigned:
         fake_repo.aircons[aircon.id] = aircon
 
         unassigned1 = make_node(
-            hub.id, aircon_id=None, node_type="SENSOR_NODE", mac_address="AA:BB:CC:DD:EE:01"
+            hub.id,
+            aircon_id=None,
+            node_type="SENSOR_NODE",
+            mac_address="AA:BB:CC:DD:EE:01",
         )
-        unassigned2 = make_node(hub.id, aircon_id=None, node_type="IR_NODE", mac_address="AA:BB:CC:DD:EE:02")
+        unassigned2 = make_node(
+            hub.id,
+            aircon_id=None,
+            node_type="IR_NODE",
+            mac_address="AA:BB:CC:DD:EE:02",
+        )
         paired = make_node(
-            hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="AA:BB:CC:DD:EE:03"
+            hub.id,
+            aircon_id=aircon.id,
+            node_type="SENSOR_NODE",
+            mac_address="AA:BB:CC:DD:EE:03",
         )
         fake_repo.nodes[unassigned1.id] = unassigned1
         fake_repo.nodes[unassigned2.id] = unassigned2
@@ -157,7 +178,11 @@ class TestHubServiceGetDetail:
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
 
-        node1 = make_node(hub.id, node_type="SENSOR_NODE", mac_address="AA:BB:CC:DD:EE:01")
+        node1 = make_node(
+            hub.id,
+            node_type="SENSOR_NODE",
+            mac_address="AA:BB:CC:DD:EE:01",
+        )
         node2 = make_node(hub.id, node_type="IR_NODE", mac_address="AA:BB:CC:DD:EE:02")
         fake_repo.nodes[node1.id] = node1
         fake_repo.nodes[node2.id] = node2

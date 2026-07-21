@@ -194,7 +194,16 @@ class Command(BaseModel):
         return bool(value)
 
     @classmethod
-    def build_ir_command(cls, target: str, *, power, temp=None, mode=None, fan=None, swing=None) -> "Command":
+    def build_ir_command(
+        cls,
+        target: str,
+        *,
+        power,
+        temp=None,
+        mode=None,
+        fan=None,
+        swing=None,
+    ) -> "Command":
         """IR 명령(IR_SEND) 1건을 펌웨어 계약대로 만든다.
 
         None으로 준 필드는 payload에서 생략한다(펌웨어에 기본값이 있음: doc["x"]|default).

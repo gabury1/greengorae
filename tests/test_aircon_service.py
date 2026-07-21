@@ -16,7 +16,13 @@ class TestAirconServiceCreate:
         hub = make_hub(store_id=store_id)
         fake_repo.hubs[hub.id] = hub
 
-        result = aircon_service.create(store_id, "홀 에어컨", "WINIA", "TCL112AC", Decimal("2.5"))
+        result = aircon_service.create(
+            store_id,
+            "홀 에어컨",
+            "WINIA",
+            "TCL112AC",
+            Decimal("2.5"),
+        )
 
         assert result.store_id == store_id
         assert result.name == "홀 에어컨"
@@ -65,9 +71,17 @@ class TestAirconServiceGetDetail:
         fake_repo.aircons[aircon.id] = aircon
 
         sensor_node = make_node(
-            hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE", mac_address="11:22:33:44:55:01"
+            hub.id,
+            aircon_id=aircon.id,
+            node_type="SENSOR_NODE",
+            mac_address="11:22:33:44:55:01",
         )
-        ir_node = make_node(hub.id, aircon_id=aircon.id, node_type="IR_NODE", mac_address="11:22:33:44:55:02")
+        ir_node = make_node(
+            hub.id,
+            aircon_id=aircon.id,
+            node_type="IR_NODE",
+            mac_address="11:22:33:44:55:02",
+        )
         fake_repo.nodes[sensor_node.id] = sensor_node
         fake_repo.nodes[ir_node.id] = ir_node
 
@@ -116,7 +130,11 @@ class TestAirconServiceUpdate:
         aircon.install_location = "홀 남측"
         fake_repo.aircons[aircon.id] = aircon
 
-        result = aircon_service.update(store_id, aircon.id, {"model": None, "install_location": None})
+        result = aircon_service.update(
+            store_id,
+            aircon.id,
+            {"model": None, "install_location": None},
+        )
 
         assert result.model is None
         assert result.install_location is None

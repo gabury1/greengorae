@@ -72,7 +72,14 @@ def broker(monkeypatch) -> FakeBroker:
 def _envelope() -> CommandEnvelope:
     return CommandEnvelope(
         hub_id="AA:BB:CC:DD:EE:01",
-        commands=[Command(cmd_id=1, target="AA:BB:CC:DD:EE:02", type="IR_SEND", payload={"power": "ON"})],
+        commands=[
+            Command(
+                cmd_id=1,
+                target="AA:BB:CC:DD:EE:02",
+                type="IR_SEND",
+                payload={"power": "ON"},
+            )
+        ],
     )
 
 

@@ -13,10 +13,21 @@ from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
 @runtime_checkable
 class DeviceRepository(Protocol):
     # status: 도메인이 결정한 상태 전이(수신 = ONLINE)를 저장소가 반영만 하도록 넘겨받는다.
-    def upsert_hub(self, mac_address: str, name: str, firmware_version: str, status: DeviceStatus) -> Hub: ...
+    def upsert_hub(
+        self,
+        mac_address: str,
+        name: str,
+        firmware_version: str,
+        status: DeviceStatus,
+    ) -> Hub: ...
 
     def upsert_node(
-        self, hub_id: UUID, mac_address: str, node_type: str, firmware_version: str, status: DeviceStatus
+        self,
+        hub_id: UUID,
+        mac_address: str,
+        node_type: str,
+        firmware_version: str,
+        status: DeviceStatus,
     ) -> Node: ...
 
     def insert_aircon(
@@ -42,11 +53,19 @@ class DeviceRepository(Protocol):
 
     def find_aircons_with_nodes(self, store_id: UUID) -> list[AirconWithNodes]: ...
 
-    def find_aircon_with_nodes(self, store_id: UUID, aircon_id: UUID) -> Optional[AirconWithNodes]: ...
+    def find_aircon_with_nodes(
+        self,
+        store_id: UUID,
+        aircon_id: UUID,
+    ) -> Optional[AirconWithNodes]: ...
 
     def find_node(self, node_id: UUID) -> Optional[Node]: ...
 
-    def find_node_by_aircon_and_type(self, aircon_id: UUID, node_type: str) -> Optional[Node]: ...
+    def find_node_by_aircon_and_type(
+        self,
+        aircon_id: UUID,
+        node_type: str,
+    ) -> Optional[Node]: ...
 
     # aircon_id=None 허용: 노드를 에어컨에서 '해제'(매핑 끊기)하는 의미까지 한 시그니처에 포함.
     def update_node_aircon(self, node_id: UUID, aircon_id: Optional[UUID]) -> None: ...
@@ -65,7 +84,11 @@ class DeviceRepository(Protocol):
 
     def find_hubs_by_store(self, store_id: UUID) -> list[Hub]: ...
 
-    def find_hub_with_nodes(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodes]: ...
+    def find_hub_with_nodes(
+        self,
+        store_id: UUID,
+        hub_id: UUID,
+    ) -> Optional[HubWithNodes]: ...
 
     # store_id=None 허용: 허브를 매장에서 떼어내는 '등록 해제' 케이스 포함.
     def update_hub_store(self, hub_id: UUID, store_id: Optional[UUID]) -> None: ...

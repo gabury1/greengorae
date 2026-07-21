@@ -101,7 +101,14 @@ def test_health_report_without_temperature_skips_public_reading():
     repo = FakeRepo()
     service = ReportService(repo=repo, device_registration=FakeRegistration(_node(uuid4())))
 
-    service.process_report(_report(node_type="IR_NODE", temperature=None, humidity=None, lux=None))
+    service.process_report(
+        _report(
+            node_type="IR_NODE",
+            temperature=None,
+            humidity=None,
+            lux=None,
+        )
+    )
 
     assert len(repo.reports) == 1
     assert repo.readings == []
@@ -170,7 +177,14 @@ def test_ir_node_health_report_logs_node_status_event(caplog):
     service = ReportService(repo=repo, device_registration=FakeRegistration(_node(uuid4())))
 
     with caplog.at_level(logging.INFO):
-        service.process_report(_report(node_type="IR_NODE", temperature=None, humidity=None, lux=None))
+        service.process_report(
+            _report(
+                node_type="IR_NODE",
+                temperature=None,
+                humidity=None,
+                lux=None,
+            )
+        )
 
     events = _obs_events(caplog)
     assert "node_status" in events

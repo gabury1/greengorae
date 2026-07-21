@@ -33,10 +33,18 @@ class FakeDashboardManualControlRepository:
             command_id="device-command-1",
         )
 
-    def mark_dashboard_device_command_failed(self, command_id: str, error_message: str) -> None:
+    def mark_dashboard_device_command_failed(
+        self,
+        command_id: str,
+        error_message: str,
+    ) -> None:
         self.failed_commands.append((command_id, error_message))
 
-    def mark_dashboard_device_command_sent(self, command_id: str, mqtt_cmd_id: int) -> None:
+    def mark_dashboard_device_command_sent(
+        self,
+        command_id: str,
+        mqtt_cmd_id: int,
+    ) -> None:
         self.sent_commands.append((command_id, mqtt_cmd_id))
 
 

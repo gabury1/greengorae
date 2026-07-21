@@ -31,7 +31,11 @@ NOW = datetime(2026, 7, 10, 14, 0, tzinfo=_KST)
 CFG = ZoneRuleConfig(low_c=22.0, mid_c=23.0, high_c=24.0, deadband_c=0.5)
 
 
-def _obs(minutes_ago: float, temp: float | None, rh: float | None = 50.0) -> ZoneObservation:
+def _obs(
+    minutes_ago: float,
+    temp: float | None,
+    rh: float | None = 50.0,
+) -> ZoneObservation:
     return ZoneObservation(
         temperature=temp,
         humidity=rh,
@@ -50,17 +54,26 @@ def _pair(t1: float, t2: float, rh1: float | None = 50.0, rh2: float | None = 50
 class TestCommandForMode:
     def test_hold_is_cool_mid_auto(self):
         assert command_for_mode(ZoneFsmMode.HOLD, CFG) == DesiredCommand(
-            power=True, mode="COOL", temp=23, fan="AUTO"
+            power=True,
+            mode="COOL",
+            temp=23,
+            fan="AUTO",
         )
 
     def test_boost_is_cool_low_auto(self):
         assert command_for_mode(ZoneFsmMode.BOOST, CFG) == DesiredCommand(
-            power=True, mode="COOL", temp=22, fan="AUTO"
+            power=True,
+            mode="COOL",
+            temp=22,
+            fan="AUTO",
         )
 
     def test_eco_is_cool_high_auto(self):
         assert command_for_mode(ZoneFsmMode.ECO, CFG) == DesiredCommand(
-            power=True, mode="COOL", temp=24, fan="AUTO"
+            power=True,
+            mode="COOL",
+            temp=24,
+            fan="AUTO",
         )
 
 
@@ -124,7 +137,12 @@ class TestHoldTransitions:
         assert new.fsm is ZoneFsmMode.HOLD  # 제습 지속 우선
 
     def test_rh_unknown_blocks_soft_eco(self):
-        new = step_zone_open(self._state(), _pair(22.4, 22.5, rh1=None, rh2=None), NOW, CFG)
+        new = step_zone_open(
+            self._state(),
+            _pair(22.4, 22.5, rh1=None, rh2=None),
+            NOW,
+            CFG,
+        )
         assert new.fsm is ZoneFsmMode.HOLD
 
     def test_overcool_below_low_enters_eco_regardless_of_rh(self):
@@ -270,8 +288,16 @@ class TestFutureObservations:
         from datetime import timedelta
 
         future = [
-            ZoneObservation(temperature=23.0, humidity=50.0, measured_at=NOW + timedelta(minutes=1)),
-            ZoneObservation(temperature=23.0, humidity=50.0, measured_at=NOW + timedelta(minutes=3)),
+            ZoneObservation(
+                temperature=23.0,
+                humidity=50.0,
+                measured_at=NOW + timedelta(minutes=1),
+            ),
+            ZoneObservation(
+                temperature=23.0,
+                humidity=50.0,
+                measured_at=NOW + timedelta(minutes=3),
+            ),
         ]
         assert classify_freshness(future, NOW, CFG) is Freshness.STALE
 
@@ -280,9 +306,15 @@ class TestFutureObservations:
 
         obs = [
             ZoneObservation(
-                temperature=23.0, humidity=50.0, measured_at=NOW + timedelta(seconds=10)
+                temperature=23.0,
+                humidity=50.0,
+                measured_at=NOW + timedelta(seconds=10),
             ),  # 30초 허용 내
-            ZoneObservation(temperature=23.0, humidity=50.0, measured_at=NOW - timedelta(minutes=2)),
+            ZoneObservation(
+                temperature=23.0,
+                humidity=50.0,
+                measured_at=NOW - timedelta(minutes=2),
+            ),
         ]
         assert classify_freshness(obs, NOW, CFG) is Freshness.FRESH_PAIR
 

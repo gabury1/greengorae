@@ -72,7 +72,14 @@ class FakeWorkOrderRepo:
         self.close_result = WorkOrderCloseResult(outcome="NOT_FOUND")
 
     def create_work_order(
-        self, store_id, installer_name, installer_phone, scheduled_date, note, hub_ids, node_ids
+        self,
+        store_id,
+        installer_name,
+        installer_phone,
+        scheduled_date,
+        note,
+        hub_ids,
+        node_ids,
     ):
         self.created.append((store_id, installer_name, hub_ids, node_ids))
         return WorkOrderDetail(
@@ -186,7 +193,11 @@ def test_list_work_orders_passes_filters():
     from app.core.application.ops.list_work_orders_usecase import ListWorkOrdersUsecase
 
     repo = FakeWorkOrderRepo()
-    result = ListWorkOrdersUsecase(repo).execute(status="SCHEDULED", store_id=STORE_ID, limit=10)
+    result = ListWorkOrdersUsecase(repo).execute(
+        status="SCHEDULED",
+        store_id=STORE_ID,
+        limit=10,
+    )
     assert result[0].device_count == 2
     assert repo.list_args == ("SCHEDULED", STORE_ID, 10)
 

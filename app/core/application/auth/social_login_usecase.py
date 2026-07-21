@@ -53,7 +53,14 @@ class SocialLoginUsecase:
 
     # req 는 원시값으로 받는다(HTTP DTO 를 모른다) — 라우터가 request 필드를 풀어 넘긴다.
     # raw_nonce/provider_client_id 는 provider별 선택값이라 기본 None(없어도 안전 통과).
-    def execute(self, provider, credential_type, credential, raw_nonce=None, provider_client_id=None):
+    def execute(
+        self,
+        provider,
+        credential_type,
+        credential,
+        raw_nonce=None,
+        provider_client_id=None,
+    ):
         """소셜 자격증명을 검증해 회원을 확정하고, 활성 멤버십 유무에 따라 가입 토큰 또는 세션 토큰쌍을 발급해 응답 dict로 돌려준다."""
         account = self.social_verifier.verify(
             SocialCredential(

@@ -7,7 +7,11 @@ from app.core.adapters.outbound.persistence.postgres_repo import PostgresReposit
 
 
 class FakeResult:
-    def __init__(self, row: dict[str, Any] | None = None, rows: list[dict[str, Any]] | None = None):
+    def __init__(
+        self,
+        row: dict[str, Any] | None = None,
+        rows: list[dict[str, Any]] | None = None,
+    ):
         self.row = row
         self.rows = rows or []
 
@@ -184,20 +188,33 @@ def test_mobile_temperature_range_helper_blocks_nonfinite_preserves_finite():
     # finite 범위 밖 값은 보존, 비유한 값은 None.
     assert (
         PostgresRepository._mobile_temperature_range_or_none(
-            Decimal("10.0"), Decimal("40.0"), context="test"
+            Decimal("10.0"),
+            Decimal("40.0"),
+            context="test",
         ).min_c
         == 10.0
     )
     assert (
         PostgresRepository._mobile_temperature_range_or_none(
-            Decimal("Infinity"), Decimal("27.0"), context="test"
+            Decimal("Infinity"),
+            Decimal("27.0"),
+            context="test",
         )
         is None
     )
     assert (
         PostgresRepository._mobile_temperature_range_or_none(
-            Decimal("24.0"), Decimal("-Infinity"), context="test"
+            Decimal("24.0"),
+            Decimal("-Infinity"),
+            context="test",
         )
         is None
     )
-    assert PostgresRepository._mobile_temperature_range_or_none(None, Decimal("27.0"), context="test") is None
+    assert (
+        PostgresRepository._mobile_temperature_range_or_none(
+            None,
+            Decimal("27.0"),
+            context="test",
+        )
+        is None
+    )

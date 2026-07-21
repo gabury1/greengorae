@@ -5,7 +5,11 @@ from tests.conftest import make_hub
 
 
 class TestDeviceRegistrationService:
-    def test_upsert_hub_new(self, device_registration_service: DeviceRegistrationService, fake_repo):
+    def test_upsert_hub_new(
+        self,
+        device_registration_service: DeviceRegistrationService,
+        fake_repo,
+    ):
         """새 MAC 주소의 허브는 생성되며 name=MAC, firmware='unknown', store_id=None."""
         result = device_registration_service.upsert_hub("AA:BB:CC:DD:EE:00")
 
@@ -16,7 +20,11 @@ class TestDeviceRegistrationService:
         # fake_repo에도 저장되어 있어야 함
         assert len(fake_repo.hubs) == 1
 
-    def test_upsert_hub_existing(self, device_registration_service: DeviceRegistrationService, fake_repo):
+    def test_upsert_hub_existing(
+        self,
+        device_registration_service: DeviceRegistrationService,
+        fake_repo,
+    ):
         """이미 존재하는 MAC의 허브는 store_id와 name이 변경되지 않고 last_seen_at만 갱신된다."""
         store_id = uuid4()
         hub = make_hub(store_id=store_id, mac_address="AA:BB:CC:DD:EE:00", name="커스텀 이름")
@@ -31,14 +39,20 @@ class TestDeviceRegistrationService:
         assert result.last_seen_at is not None
         assert result.last_seen_at >= original_last_seen
 
-    def test_upsert_node_new(self, device_registration_service: DeviceRegistrationService, fake_repo):
+    def test_upsert_node_new(
+        self,
+        device_registration_service: DeviceRegistrationService,
+        fake_repo,
+    ):
         """새 노드 MAC이면 생성되며 hub_id가 매칭되고 aircon_id=None, firmware='unknown'."""
         hub = make_hub(mac_address="HH:HH:HH:HH:HH:HH")
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
 
         result = device_registration_service.upsert_node(
-            "HH:HH:HH:HH:HH:HH", "NN:NN:NN:NN:NN:NN", "SENSOR_NODE"
+            "HH:HH:HH:HH:HH:HH",
+            "NN:NN:NN:NN:NN:NN",
+            "SENSOR_NODE",
         )
 
         assert result.hub_id == hub.id
@@ -48,7 +62,11 @@ class TestDeviceRegistrationService:
         assert result.firmware_version == "unknown"
         assert len(fake_repo.nodes) == 1
 
-    def test_upsert_node_existing(self, device_registration_service: DeviceRegistrationService, fake_repo):
+    def test_upsert_node_existing(
+        self,
+        device_registration_service: DeviceRegistrationService,
+        fake_repo,
+    ):
         """이미 존재하는 노드 MAC이면 aircon_id가 유지되고 last_seen_at만 갱신된다."""
         hub = make_hub(mac_address="HH:HH:HH:HH:HH:HH")
         fake_repo.hubs[hub.id] = hub
@@ -68,7 +86,9 @@ class TestDeviceRegistrationService:
         original_last_seen = node.last_seen_at
 
         result = device_registration_service.upsert_node(
-            "HH:HH:HH:HH:HH:HH", "NN:NN:NN:NN:NN:NN", "SENSOR_NODE"
+            "HH:HH:HH:HH:HH:HH",
+            "NN:NN:NN:NN:NN:NN",
+            "SENSOR_NODE",
         )
 
         assert result.aircon_id == aircon_id

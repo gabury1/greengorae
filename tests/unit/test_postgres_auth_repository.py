@@ -801,7 +801,11 @@ class TestRefreshTokenLifecycle:
 
     def test_find_returns_token_when_present(self):
         expires_at = datetime.now(timezone.utc) + timedelta(days=60)
-        entity = RefreshTokenEntity(id=OLD_REFRESH_ID, member_id=MEMBER_ID, expires_at=expires_at)
+        entity = RefreshTokenEntity(
+            id=OLD_REFRESH_ID,
+            member_id=MEMBER_ID,
+            expires_at=expires_at,
+        )
         session = FakeSession([FakeResult(value=entity)])
         repo = _auth_repo(session)
 
@@ -825,7 +829,12 @@ class TestRefreshTokenLifecycle:
         session = FakeSession([FakeResult(rowcount=1)])
         repo = _auth_repo(session)
 
-        rotated = repo.rotate_refresh_token(OLD_REFRESH_ID, NEW_REFRESH_ID, MEMBER_ID, expires_at)
+        rotated = repo.rotate_refresh_token(
+            OLD_REFRESH_ID,
+            NEW_REFRESH_ID,
+            MEMBER_ID,
+            expires_at,
+        )
 
         assert rotated == AuthRefreshToken(
             id=NEW_REFRESH_ID,
@@ -845,7 +854,12 @@ class TestRefreshTokenLifecycle:
         repo = _auth_repo(session)
 
         with pytest.raises(AppException) as exc_info:
-            repo.rotate_refresh_token(OLD_REFRESH_ID, NEW_REFRESH_ID, MEMBER_ID, expires_at)
+            repo.rotate_refresh_token(
+                OLD_REFRESH_ID,
+                NEW_REFRESH_ID,
+                MEMBER_ID,
+                expires_at,
+            )
 
         assert exc_info.value.error_code == AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED
         assert session.added == []

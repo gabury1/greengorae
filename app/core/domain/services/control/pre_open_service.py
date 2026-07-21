@@ -63,5 +63,10 @@ def step_zone_pre_open(
     # 기본/폴백 경로: 예열 저온 블라스트. int(round(low_c))는 에어컨 setpoint가 정수라
     # 실수 low_c를 반올림. stale이어도 여기 도달 → 예약 기동은 무조건 발행(스펙 §3),
     # 그래서 stale_halted=False로 정지 플래그를 명시적으로 내린다.
-    blast = DesiredCommand(power=True, mode="COOL", temp=int(round(config.low_c)), fan="HIGH")
+    blast = DesiredCommand(
+        power=True,
+        mode="COOL",
+        temp=int(round(config.low_c)),
+        fan="HIGH",
+    )
     return state.model_copy(update={"fsm": ZoneFsmMode.BOOST, "desired": blast, "stale_halted": False})

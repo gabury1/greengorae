@@ -28,4 +28,8 @@ class ListWorkOrdersUsecase:
         limit: int = 50,  # 기본 상한 50 — 무제한 조회로 응답 폭주 방지
     ) -> list[WorkOrderSummary]:
         # 필터·상한을 그대로 포트에 전달만 함. 규칙 판정 없이 조회 위임하는 유스케이스 본질.
-        return self._work_orders.list_work_orders(status=status, store_id=store_id, limit=limit)
+        return self._work_orders.list_work_orders(
+            status=status,
+            store_id=store_id,
+            limit=limit,
+        )

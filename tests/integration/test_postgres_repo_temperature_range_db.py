@@ -67,7 +67,13 @@ def _seed_store(
     )
 
 
-def _seed_policy(conn, store_id: str, min_c: float, max_c: float, default_c: float) -> None:
+def _seed_policy(
+    conn,
+    store_id: str,
+    min_c: float,
+    max_c: float,
+    default_c: float,
+) -> None:
     conn.execute(
         text(
             """

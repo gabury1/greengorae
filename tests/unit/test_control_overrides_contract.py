@@ -35,14 +35,22 @@ class FakeOverrideRepository:
         self._by_id: dict[str, ControlOverride] = {}
         self._next_id = 1
 
-    def list_active_by_kinds(self, store_id: str, kinds: list[str]) -> list[ControlOverride]:
+    def list_active_by_kinds(
+        self,
+        store_id: str,
+        kinds: list[str],
+    ) -> list[ControlOverride]:
         return [
             o
             for o in self._by_id.values()
             if o.store_id == store_id and o.status == "active" and o.kind in kinds
         ]
 
-    def list_by_store_and_statuses(self, store_id: str, statuses: list[str]) -> list[ControlOverride]:
+    def list_by_store_and_statuses(
+        self,
+        store_id: str,
+        statuses: list[str],
+    ) -> list[ControlOverride]:
         return [
             o
             for o in self._by_id.values()
@@ -60,7 +68,11 @@ class FakeOverrideRepository:
     def get_by_id(self, override_id: str) -> Optional[ControlOverride]:
         return self._by_id.get(override_id)
 
-    def create_cancelling_axis(self, override: ControlOverride, axis_kinds: list[str]) -> ControlOverride:
+    def create_cancelling_axis(
+        self,
+        override: ControlOverride,
+        axis_kinds: list[str],
+    ) -> ControlOverride:
         for existing_id, existing in list(self._by_id.items()):
             if (
                 existing.store_id == override.store_id
@@ -78,7 +90,11 @@ class FakeOverrideRepository:
 
 
 class FakeSensorRepo:
-    def __init__(self, schedule: StoreSchedule | None = None, zones: list[dict] | None = None):
+    def __init__(
+        self,
+        schedule: StoreSchedule | None = None,
+        zones: list[dict] | None = None,
+    ):
         self._schedule = schedule
         self._zones = zones or []
 
@@ -92,7 +108,13 @@ class FakeSensorRepo:
 def _always_open_schedule() -> StoreSchedule:
     return StoreSchedule(
         operating=OperatingSchedule(
-            hours=[OperatingHourGroup(days=[1, 2, 3, 4, 5, 6, 7], open="00:00", close="24:00")],
+            hours=[
+                OperatingHourGroup(
+                    days=[1, 2, 3, 4, 5, 6, 7],
+                    open="00:00",
+                    close="24:00",
+                )
+            ],
         ),
         temperature=TemperatureSchedule(default_c=24.0),
     )

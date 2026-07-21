@@ -103,18 +103,33 @@ class MqttPublisher(CommandPublisher):
                 # 인프라 실패를 포트 계약 위의 도메인 에러코드로 번역해 올린다.
                 raise AppException(InfraErrorCode.MQTT_NOT_CONNECTED) from exc
             # 재연결 성공 시엔 그 자리에서 발행하고 종료 — 아래 정상 경로를 타지 않는다.
-            await self._client.publish(topic, payload, qos=_COMMAND_QOS, timeout=_PUBLISH_TIMEOUT_S)
+            await self._client.publish(
+                topic,
+                payload,
+                qos=_COMMAND_QOS,
+                timeout=_PUBLISH_TIMEOUT_S,
+            )
             return
 
         try:
-            await self._client.publish(topic, payload, qos=_COMMAND_QOS, timeout=_PUBLISH_TIMEOUT_S)
+            await self._client.publish(
+                topic,
+                payload,
+                qos=_COMMAND_QOS,
+                timeout=_PUBLISH_TIMEOUT_S,
+            )
         except Exception as exc:
             # 브로커 재시작 등으로 세션이 죽은 경우 — 재연결 후 1회만 재시도.
             # 재연결/재시도 실패는 예외 전파 (기존 FAILED 경로 보존).
             logger.warning("mqtt publish failed, reconnecting and retrying once: %s", exc)
             try:
                 await self._reconnect()
-                await self._client.publish(topic, payload, qos=_COMMAND_QOS, timeout=_PUBLISH_TIMEOUT_S)
+                await self._client.publish(
+                    topic,
+                    payload,
+                    qos=_COMMAND_QOS,
+                    timeout=_PUBLISH_TIMEOUT_S,
+                )
             except Exception as exc2:
                 # 2차 실패는 control 로그그룹으로 남긴다 — 1차 미연결(system)과 달리
                 # 명령이 실제로 유실됐을 수 있는 제어 관점 사건이라 관측 채널을 구분한다.

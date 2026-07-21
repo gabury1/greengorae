@@ -21,7 +21,9 @@ class FakeResponse:
     def raise_for_status(self):
         if self.status_code >= 400:
             raise httpx.HTTPStatusError(
-                "bad token", request=self.request, response=httpx.Response(self.status_code)
+                "bad token",
+                request=self.request,
+                response=httpx.Response(self.status_code),
             )
 
     def json(self):

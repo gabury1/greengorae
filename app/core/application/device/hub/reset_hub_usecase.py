@@ -16,7 +16,10 @@ class ResetHubUsecase:
     """
 
     def __init__(
-        self, node_config_service: NodeConfigService, command_service: CommandService, hub_service: HubService
+        self,
+        node_config_service: NodeConfigService,
+        command_service: CommandService,
+        hub_service: HubService,
     ):
         # 세 도메인 서비스를 생성자 주입 — 유스케이스는 구체 구현이 아닌 협력자만 받아 조율에 집중
         self._config = node_config_service

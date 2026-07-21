@@ -82,7 +82,13 @@ class _TempioLokiEmitter(LokiEmitterV1):
             "level": record.levelname,  # severity 아님
             "logger": record.name,
             # record에 log_group이 없어도 정규화가 system을 채운다 → 항상 발행.
-            _LABEL_LOG_GROUP: normalize_log_group(getattr(record, _LABEL_LOG_GROUP, None)),
+            _LABEL_LOG_GROUP: normalize_log_group(
+                getattr(
+                    record,
+                    _LABEL_LOG_GROUP,
+                    None,
+                )
+            ),
         }
         # 라벨은 정확히 5종만. base에 섞였을 수 있는 잉여 키를 방어적으로 배제.
         return {k: tags[k] for k in _STREAM_LABELS}

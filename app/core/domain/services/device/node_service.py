@@ -26,7 +26,12 @@ class NodeService:
     def __init__(self, repo: DeviceRepository):
         self.repo = repo
 
-    def validate_for_pairing(self, node_id: UUID, aircon_id: UUID, expected_type: str) -> Node:
+    def validate_for_pairing(
+        self,
+        node_id: UUID,
+        aircon_id: UUID,
+        expected_type: str,
+    ) -> Node:
         # 페어링 사전검증. 판정 규칙 자체는 PairingService(순수 도메인)가 소유하고,
         # 여기서는 저장소 조회(I/O)만 하며 조회 결과를 정책에 넘겨 판정시킨다.
         # 조회↔판정 인터리브 순서가 계약: 노드 존재/타입 확인 뒤라야 hub 조회가 안전하다.

@@ -65,7 +65,11 @@ class TestHubService:
         # 검증 실패 시 store_id가 박히지 않아야(고아 미생성)
         assert fake_repo.hubs[hub.id].store_id is None
 
-    def test_unregister_hub_success_with_node_unpair(self, hub_service: HubService, fake_repo):
+    def test_unregister_hub_success_with_node_unpair(
+        self,
+        hub_service: HubService,
+        fake_repo,
+    ):
         """허브 해제 시 소속 노드의 에어컨 페어링도 모두 해제되고, 해제된 노드 수를 반환한다."""
         store_id = uuid4()
         fake_repo.stores.add(store_id)
@@ -79,10 +83,16 @@ class TestHubService:
         fake_repo.aircons[aircon2.id] = aircon2
 
         node1 = make_node(
-            hub_id=hub.id, aircon_id=aircon1.id, mac_address="11:11:11:11:11:11", node_type="SENSOR_NODE"
+            hub_id=hub.id,
+            aircon_id=aircon1.id,
+            mac_address="11:11:11:11:11:11",
+            node_type="SENSOR_NODE",
         )
         node2 = make_node(
-            hub_id=hub.id, aircon_id=aircon2.id, mac_address="22:22:22:22:22:22", node_type="IR_NODE"
+            hub_id=hub.id,
+            aircon_id=aircon2.id,
+            mac_address="22:22:22:22:22:22",
+            node_type="IR_NODE",
         )
         fake_repo.nodes[node1.id] = node1
         fake_repo.nodes[node2.id] = node2

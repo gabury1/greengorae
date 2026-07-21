@@ -20,7 +20,11 @@ ZONE_READING_STALE_AFTER = timedelta(minutes=10)
 
 
 class GetStoreStatusSnapshotUsecase:
-    def __init__(self, repo: SensorRepository, clock: Callable[[], datetime] | None = None):
+    def __init__(
+        self,
+        repo: SensorRepository,
+        clock: Callable[[], datetime] | None = None,
+    ):
         self.repo = repo
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.savings_estimate_service = SavingsEstimateService()
@@ -41,7 +45,11 @@ class GetStoreStatusSnapshotUsecase:
         freshness = self._freshness(snapshot, server_time)
         comfort = self._comfort(rep_temperature_c, snapshot)
         quick_alert = self._quick_alert(
-            freshness["status"], automation["status"], comfort["status"], snapshot, server_time
+            freshness["status"],
+            automation["status"],
+            comfort["status"],
+            snapshot,
+            server_time,
         )
 
         return {
@@ -57,7 +65,12 @@ class GetStoreStatusSnapshotUsecase:
             "freshness": freshness,
             "savings_estimate": self._savings_estimate(session.store_id, snapshot),
             "quick_alert": quick_alert,
-            "zones": self._zones(zone_snapshots, snapshot, automation["status"], server_time),
+            "zones": self._zones(
+                zone_snapshots,
+                snapshot,
+                automation["status"],
+                server_time,
+            ),
             "server_time": server_time.isoformat(),
         }
 
@@ -110,7 +123,9 @@ class GetStoreStatusSnapshotUsecase:
         }
 
     def _representative_reading(
-        self, zone_snapshots: list[MobileHomeZoneSnapshot], server_time: datetime
+        self,
+        zone_snapshots: list[MobileHomeZoneSnapshot],
+        server_time: datetime,
     ) -> tuple[float | None, float | None]:
         """헤드라인 대표 온도/습도 = 가장 최근 수신된 zone(에어컨-페어링)의 값.
 
@@ -147,7 +162,11 @@ class GetStoreStatusSnapshotUsecase:
         }
         return {"status": status, "message": messages[status]}
 
-    def _comfort_status(self, temperature: float | None, snapshot: MobileHomeSnapshot) -> str:
+    def _comfort_status(
+        self,
+        temperature: float | None,
+        snapshot: MobileHomeSnapshot,
+    ) -> str:
         """매장 대표 정책(target range) 기준 comfort 판정. 온도/정책 없으면 unknown."""
         if temperature is None or snapshot.policy_min_c is None or snapshot.policy_max_c is None:
             return "unknown"

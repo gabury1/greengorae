@@ -27,7 +27,11 @@ logger = logging.getLogger(__name__)
 class ReportService:
     """센서 리포트 도메인 서비스. MQTT 리포트 저장 및 조회를 담당한다."""
 
-    def __init__(self, repo: SensorRepository, device_registration: DeviceRegistrationService | None = None):
+    def __init__(
+        self,
+        repo: SensorRepository,
+        device_registration: DeviceRegistrationService | None = None,
+    ):
         # device_registration은 선택 의존 — 없으면 자동등록을 건너뛰고 저장만 수행(테스트/부분배선 허용).
         self.repo = repo
         self._device_registration = device_registration
@@ -70,7 +74,11 @@ class ReportService:
         if self._device_registration:
             try:
                 self._device_registration.upsert_hub(report.hub_id)
-                node = self._device_registration.upsert_node(report.hub_id, report.node_id, report.node_type)
+                node = self._device_registration.upsert_node(
+                    report.hub_id,
+                    report.node_id,
+                    report.node_type,
+                )
             except Exception as e:
                 # 자동등록 실패는 치명적이지 않음 — 원본은 아래 runtime 저장으로 보존, node만 미상 처리.
                 logger.warning("device auto-registration failed: %s", e)

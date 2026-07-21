@@ -102,7 +102,9 @@ async def set_interval(
 
 @device_router.post("/hubs/{hub_id}/nodes/{mac_address}/reset", dependencies=[Depends(get_api_key_verifier)])
 async def reset_node(
-    hub_id: str, mac_address: str, usecase: ResetNodeUsecase = Depends(get_reset_node_usecase)
+    hub_id: str,
+    mac_address: str,
+    usecase: ResetNodeUsecase = Depends(get_reset_node_usecase),
 ):
     result = await usecase.execute(hub_id, mac_address)
     return success(result)

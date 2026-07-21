@@ -164,7 +164,13 @@ def test_upsert_node_insert_sets_last_seen_at():
     engine = FakeSessionFactory([_node_row()])
     repo = PostgresDeviceRepository(engine)
 
-    repo.upsert_node(uuid4(), "AA:BB:CC:DD:EE:01", "SENSOR_NODE", "1.0.0", DeviceStatus.ONLINE)
+    repo.upsert_node(
+        uuid4(),
+        "AA:BB:CC:DD:EE:01",
+        "SENSOR_NODE",
+        "1.0.0",
+        DeviceStatus.ONLINE,
+    )
 
     sql, _params = engine.calls[0]
     columns, values = _insert_columns_and_values(sql, "nodes")

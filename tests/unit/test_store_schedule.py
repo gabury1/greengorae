@@ -514,7 +514,15 @@ def test_U1_setpoint_until_single_period_close() -> None:
 def test_U2_setpoint_until_close_24h_midnight() -> None:
     """U2: close='24:00' 24h 영업 → 익일 자정(00:00)."""
     schedule = StoreSchedule(
-        operating=OperatingSchedule(hours=[OperatingHourGroup(days=[3], open="00:00", close="24:00")])
+        operating=OperatingSchedule(
+            hours=[
+                OperatingHourGroup(
+                    days=[3],
+                    open="00:00",
+                    close="24:00",
+                )
+            ]
+        )
     )
     now = datetime(2026, 7, 8, 15, 0, tzinfo=KST)  # 수요일
     result = compute_setpoint_until(schedule, now)
@@ -618,7 +626,15 @@ def test_P1_special_custom_missing_open_close_raises_validation_error() -> None:
 def test_P2_24h_close_always_occupied() -> None:
     """P2: close='24:00' 24h 영업 → 자정 직전(23:59)도 occupied=True."""
     schedule = StoreSchedule(
-        operating=OperatingSchedule(hours=[OperatingHourGroup(days=[3], open="00:00", close="24:00")])
+        operating=OperatingSchedule(
+            hours=[
+                OperatingHourGroup(
+                    days=[3],
+                    open="00:00",
+                    close="24:00",
+                )
+            ]
+        )
     )
     now = datetime(2026, 7, 8, 23, 59, tzinfo=KST)  # 수요일 23:59
     state = resolve_schedule_state(schedule, [], now)

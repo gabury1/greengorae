@@ -155,7 +155,12 @@ class PostgresWorkOrderRepository:
         # 취소 = 터미널 전이만, 매장 상태는 건드리지 않음.
         return self._close(work_order_id, "CANCELED", promote_store=False)
 
-    def _close(self, work_order_id: UUID, new_status: str, promote_store: bool) -> WorkOrderCloseResult:
+    def _close(
+        self,
+        work_order_id: UUID,
+        new_status: str,
+        promote_store: bool,
+    ) -> WorkOrderCloseResult:
         """터미널 전이 + (완료 시) 매장 승격 + 결과 조회를 단일 트랜잭션으로 처리.
 
         FOR UPDATE로 같은 작업서의 동시 complete/cancel 경쟁을 직렬화하고,
@@ -214,7 +219,11 @@ class PostgresWorkOrderRepository:
 
             detail = self._fetch_detail(conn, work_order_id)
         assert detail is not None  # 같은 트랜잭션에서 FOR UPDATE로 존재 확인한 작업서
-        return WorkOrderCloseResult(outcome="OK", work_order=detail, store_status=store_status)
+        return WorkOrderCloseResult(
+            outcome="OK",
+            work_order=detail,
+            store_status=store_status,
+        )
 
     def get_work_order_detail(self, work_order_id: UUID) -> Optional[WorkOrderDetail]:
         with self.engine.connect() as conn:

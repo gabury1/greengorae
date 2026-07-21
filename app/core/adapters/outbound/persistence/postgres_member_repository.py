@@ -68,7 +68,11 @@ class PostgresMemberRepository:
     →close). 초대코드 해싱 시크릿을 소유한다.
     """
 
-    def __init__(self, session_factory: sessionmaker[Session], invite_code_hash_secret: str):
+    def __init__(
+        self,
+        session_factory: sessionmaker[Session],
+        invite_code_hash_secret: str,
+    ):
         if not invite_code_hash_secret:
             raise AppException(AuthErrorCode.AUTH_CONFIG_NOT_READY)
         self.session_factory = session_factory
@@ -392,7 +396,12 @@ class PostgresMemberRepository:
             "sha256",
         ).hex()
 
-    def _raise_invitation_error(self, session: Session, code_hash: str, member_id: UUID) -> None:
+    def _raise_invitation_error(
+        self,
+        session: Session,
+        code_hash: str,
+        member_id: UUID,
+    ) -> None:
         row = session.execute(
             # 진단용도 세 엔티티 통째 select — orm 속성 접근으로 문자열 label 제거.
             select(_StoreInvitationEntity, _StoreEntity, _MemberEntity)

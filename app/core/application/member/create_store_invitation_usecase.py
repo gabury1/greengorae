@@ -43,7 +43,11 @@ class CreateStoreInvitationUsecase:
         # 구체 구현이 아닌 포트(Protocol/ABC)를 주입받아 의존성 역전을 유지.
         self._member_repository = member_repository
 
-    def execute(self, store_id: UUID, created_by_member_id: str | None) -> StoreInvitationIssued:
+    def execute(
+        self,
+        store_id: UUID,
+        created_by_member_id: str | None,
+    ) -> StoreInvitationIssued:
         connection_key = _generate_connection_key()
         # 만료는 UTC 기준으로 계산 — 서버/DB 타임존 차이로 인한 조기·지연 만료를 방지.
         expires_at = datetime.now(timezone.utc) + _EXPIRES_IN

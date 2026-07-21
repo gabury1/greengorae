@@ -103,7 +103,13 @@ def _closed_result(status: str) -> WorkOrderCloseResult:
     )
 
 
-def build_client(create=None, lister=None, detail=None, complete=None, cancel=None) -> TestClient:
+def build_client(
+    create=None,
+    lister=None,
+    detail=None,
+    complete=None,
+    cancel=None,
+) -> TestClient:
     app = FastAPI()
     app.include_router(api_v1_router)
     register_error_handlers(app)

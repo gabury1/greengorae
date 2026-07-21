@@ -54,7 +54,11 @@ class SupabaseDashboardTokenVerifier(DashboardTokenVerifier):
             email_verified=email_verified,
         )
 
-    def _decode_and_validate_claims(self, access_token: str, project_url: str) -> dict[str, Any]:
+    def _decode_and_validate_claims(
+        self,
+        access_token: str,
+        project_url: str,
+    ) -> dict[str, Any]:
         try:
             # 서명검증은 끄고(verify_signature=False) 클레임만 추출 — 최종 진위는 아래
             # /auth/v1/user 호출(Supabase가 서명·유효성 판정)로 보장하기 때문. exp/aud는 여기서 직접 검사.
@@ -91,7 +95,12 @@ class SupabaseDashboardTokenVerifier(DashboardTokenVerifier):
             raise AppException(DashboardErrorCode.DASHBOARD_UNAUTHORIZED)
         return claims
 
-    def _fetch_user(self, project_url: str, anon_key: str, access_token: str) -> dict[str, Any]:
+    def _fetch_user(
+        self,
+        project_url: str,
+        anon_key: str,
+        access_token: str,
+    ) -> dict[str, Any]:
         try:
             response = self.http_client.get(
                 f"{project_url}/auth/v1/user",

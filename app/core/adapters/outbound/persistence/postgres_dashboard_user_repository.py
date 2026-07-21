@@ -158,7 +158,11 @@ class PostgresDashboardUserRepository:
                 if "email" in update_fields and update_fields["email"] != current["email"]:
                     new_email = update_fields["email"]
                     self._lock_email_key(conn, new_email)
-                    self._ensure_email_available(conn, new_email, exclude_member_id=member_id)
+                    self._ensure_email_available(
+                        conn,
+                        new_email,
+                        exclude_member_id=member_id,
+                    )
                     # 아직 OAuth 미완료(pending) 계정이면 이메일 변경 시 pending subject도 새 이메일로 동기화.
                     current_email = (current["email"] or "").strip().lower()
                     if current["oauth_subject"] == f"pending:{current_email}":
@@ -272,7 +276,11 @@ class PostgresDashboardUserRepository:
                         member_id=member_id,
                         store_id=row["store_id"],
                     )
-                    self._ensure_no_active_membership_in_other_store(conn, member_id, row["store_id"])
+                    self._ensure_no_active_membership_in_other_store(
+                        conn,
+                        member_id,
+                        row["store_id"],
+                    )
                 assignments = []
                 params = {"membership_id": membership_id}
                 for key in ("store_role", "status"):
@@ -321,7 +329,11 @@ class PostgresDashboardUserRepository:
                     member_id=member_id,
                     store_id=store_id,
                 )
-                self._ensure_no_active_membership_in_other_store(conn, member_id, store_id)
+                self._ensure_no_active_membership_in_other_store(
+                    conn,
+                    member_id,
+                    store_id,
+                )
 
                 # 대상 회원의 해당 매장 소속이 이미 있으면 owner로 승격, 없으면 새로 삽입(upsert 성격).
                 target_row = self._lock_member_store_membership(conn, member_id, store_id)
@@ -422,7 +434,11 @@ class PostgresDashboardUserRepository:
             return None
         return self._user_from_row_with_conn(conn, row)
 
-    def _user_from_row(self, row, memberships: list[DashboardUserMembership]) -> DashboardUser:
+    def _user_from_row(
+        self,
+        row,
+        memberships: list[DashboardUserMembership],
+    ) -> DashboardUser:
         return DashboardUser(
             id=row["id"],
             email=row["email"],
@@ -500,7 +516,11 @@ class PostgresDashboardUserRepository:
             grouped.setdefault(row["member_id"], []).append(self._membership_from_row(row))
         return grouped
 
-    def _fetch_membership(self, conn, membership_id: UUID) -> DashboardUserMembership | None:
+    def _fetch_membership(
+        self,
+        conn,
+        membership_id: UUID,
+    ) -> DashboardUserMembership | None:
         row = (
             conn.execute(
                 text(
@@ -662,7 +682,13 @@ class PostgresDashboardUserRepository:
         if row is not None:
             raise AppException(DashboardErrorCode.DASHBOARD_LAST_OWNER_FORBIDDEN)
 
-    def _ensure_member_and_store_connectable(self, conn, *, member_id: UUID, store_id: UUID) -> None:
+    def _ensure_member_and_store_connectable(
+        self,
+        conn,
+        *,
+        member_id: UUID,
+        store_id: UUID,
+    ) -> None:
         # 소속 부여/재활성화의 선행조건: 회원은 active&미탈퇴여야, 매장은 존재하며 ACTIVE/ONBOARDING이어야.
         # 두 행 모두 for update로 잠가 검사~쓰기 사이의 상태 변화를 방지.
         member = (
@@ -765,7 +791,11 @@ class PostgresDashboardUserRepository:
         store_role: DashboardMembershipRole,
     ) -> DashboardUserMembership:
         # 트랜잭션을 여는 게 아니라 '이미 열린 conn'을 받는 내부 헬퍼 → create_user/transfer 등과 원자적으로 합성 가능.
-        self._ensure_member_and_store_connectable(conn, member_id=member_id, store_id=store_id)
+        self._ensure_member_and_store_connectable(
+            conn,
+            member_id=member_id,
+            store_id=store_id,
+        )
         existing = self._lock_member_store_membership(conn, member_id, store_id)
         # 이미 active인 소속이 있으면 멱등 처리하되, 요청 role이 기존과 다르면 충돌로 거부.
         if existing is not None and existing["status"] == "active":

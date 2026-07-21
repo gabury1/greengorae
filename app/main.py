@@ -110,7 +110,11 @@ async def lifespan(app: FastAPI):
                 )
 
         sub_task.add_done_callback(lambda t: _on_task_done(t, name="subscriber"))
-        logger.info("MQTT connected: %s:%d", settings.mqtt_broker_host, settings.mqtt_broker_port)
+        logger.info(
+            "MQTT connected: %s:%d",
+            settings.mqtt_broker_host,
+            settings.mqtt_broker_port,
+        )
         try:
             yield  # ← 여기서 앱이 실제 요청 처리 (운영 구간)
         finally:

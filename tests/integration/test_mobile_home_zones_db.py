@@ -142,7 +142,12 @@ def _cleanup(engine) -> None:
         conn.execute(text("delete from stores where id = :id"), {"id": str(STORE_ID)})
 
 
-def _insert_reading(engine, node_id: UUID, temperature: float, minutes_ago: int = 1) -> None:
+def _insert_reading(
+    engine,
+    node_id: UUID,
+    temperature: float,
+    minutes_ago: int = 1,
+) -> None:
     with engine.begin() as conn:
         conn.execute(
             text(
@@ -202,7 +207,12 @@ def test_mobile_home_headline_uses_zone_reading_not_newer_unpaired(engine):
     단 freshness/last_seen 은 hub-path라 '센서가 살아있다'는 신호는 언페어 리딩으로도 유지된다.
     """
     _insert_reading(engine, NODE_1_ID, temperature=25.5, minutes_ago=5)
-    _insert_reading(engine, UNPAIRED_NODE_ID, temperature=99.9, minutes_ago=1)  # 더 신선하지만 언페어
+    _insert_reading(
+        engine,
+        UNPAIRED_NODE_ID,
+        temperature=99.9,
+        minutes_ago=1,
+    )  # 더 신선하지만 언페어
 
     data = _build_client().get("/api/v1/mobile/home").json()["data"]
 

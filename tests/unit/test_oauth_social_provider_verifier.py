@@ -365,7 +365,14 @@ def test_apple_requires_provider_client_id_before_http():
     )
 
     with pytest.raises(AppException) as exc_info:
-        verifier.verify(SocialCredential("apple", "authorization_code", "apple-code", raw_nonce="raw-nonce"))
+        verifier.verify(
+            SocialCredential(
+                "apple",
+                "authorization_code",
+                "apple-code",
+                raw_nonce="raw-nonce",
+            )
+        )
 
     assert_error(exc_info, AuthErrorCode.PROVIDER_CREDENTIAL_INVALID)
 
@@ -388,7 +395,13 @@ def test_kakao_access_token_uses_provider_id_and_profile_fields():
     )
     verifier = OAuthSocialProviderVerifier(settings=valid_settings(), http_client=http_client)
 
-    account = verifier.verify(SocialCredential("kakao", "access_token", "kakao-access-token"))
+    account = verifier.verify(
+        SocialCredential(
+            "kakao",
+            "access_token",
+            "kakao-access-token",
+        )
+    )
 
     assert account.provider == "kakao"
     assert account.oauth_subject == "987654321"

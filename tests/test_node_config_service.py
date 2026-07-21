@@ -30,7 +30,10 @@ class TestNodeConfigService:
         ],
     )
     def test_build_set_protocol_decode_type(
-        self, node_config_service: NodeConfigService, protocol: str, decode_type: int
+        self,
+        node_config_service: NodeConfigService,
+        protocol: str,
+        decode_type: int,
     ):
         """payload에 허브 펌웨어가 소비하는 IRremoteESP8266 decode_type 숫자가 포함된다."""
         result = node_config_service.build_set_protocol("AA:BB:CC:DD:EE:01", protocol)

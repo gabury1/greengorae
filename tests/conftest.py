@@ -33,7 +33,11 @@ class FakeDeviceRepository(DeviceRepository):
     # -- Hub --
 
     def upsert_hub(
-        self, mac_address: str, name: str, firmware_version: str, status=DeviceStatus.ONLINE
+        self,
+        mac_address: str,
+        name: str,
+        firmware_version: str,
+        status=DeviceStatus.ONLINE,
     ) -> Hub:
         now = datetime.now(timezone.utc)
         if mac_address in self._hub_mac_index:
@@ -219,10 +223,20 @@ class FakeDeviceRepository(DeviceRepository):
                         sensor_node = node
                     elif node.node_type == "IR_NODE":
                         ir_node = node
-            result.append(AirconWithNodes(aircon=aircon, sensor_node=sensor_node, ir_node=ir_node))
+            result.append(
+                AirconWithNodes(
+                    aircon=aircon,
+                    sensor_node=sensor_node,
+                    ir_node=ir_node,
+                )
+            )
         return result
 
-    def find_aircon_with_nodes(self, store_id: UUID, aircon_id: UUID) -> Optional[AirconWithNodes]:
+    def find_aircon_with_nodes(
+        self,
+        store_id: UUID,
+        aircon_id: UUID,
+    ) -> Optional[AirconWithNodes]:
         aircon = self.find_aircon(store_id, aircon_id)
         if aircon is None:
             return None
@@ -241,7 +255,11 @@ class FakeDeviceRepository(DeviceRepository):
     def find_node(self, node_id: UUID) -> Optional[Node]:
         return self.nodes.get(node_id)
 
-    def find_node_by_aircon_and_type(self, aircon_id: UUID, node_type: str) -> Optional[Node]:
+    def find_node_by_aircon_and_type(
+        self,
+        aircon_id: UUID,
+        node_type: str,
+    ) -> Optional[Node]:
         for node in self.nodes.values():
             if node.aircon_id == aircon_id and node.node_type == node_type:
                 return node

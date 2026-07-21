@@ -153,7 +153,11 @@ def test_mobile_home_returns_stale_freshness_and_alert_when_sensor_is_old():
         (23.0, "cold", "매장이 설정 범위보다 춥습니다"),
     ],
 )
-def test_mobile_home_calculates_comfort_from_policy_range(temperature, expected_status, expected_title):
+def test_mobile_home_calculates_comfort_from_policy_range(
+    temperature,
+    expected_status,
+    expected_title,
+):
     # 헤드라인 comfort는 대표 온도(=최신 zone)로 판정한다(TG-193 #1).
     usecase = make_usecase(snapshot(), [zone(latest_temperature_c=temperature)])
 
@@ -188,7 +192,13 @@ def test_mobile_home_headline_null_when_zones_have_no_reading_despite_hub_value(
     단 freshness/last_seen 은 hub-path라 '센서 살아있음'은 유지된다."""
     usecase = make_usecase(
         snapshot(latest_temperature_c=30.0, latest_humidity_percent=55.0),
-        [zone(latest_temperature_c=None, latest_humidity_percent=None, latest_sensor_seen_at=None)],
+        [
+            zone(
+                latest_temperature_c=None,
+                latest_humidity_percent=None,
+                latest_sensor_seen_at=None,
+            )
+        ],
     )
 
     result = usecase.execute(current_session())
@@ -200,7 +210,13 @@ def test_mobile_home_headline_null_when_zones_have_no_reading_despite_hub_value(
 
 
 def test_mobile_home_marks_inactive_and_unknown_comfort_without_active_policy():
-    usecase = make_usecase(snapshot(active_policy_exists=False, policy_min_c=None, policy_max_c=None))
+    usecase = make_usecase(
+        snapshot(
+            active_policy_exists=False,
+            policy_min_c=None,
+            policy_max_c=None,
+        )
+    )
 
     result = usecase.execute(current_session())
 
@@ -387,7 +403,11 @@ def test_mobile_home_zones_share_store_automation_status_when_paused():
         (timedelta(minutes=25), None, "unknown"),
     ],
 )
-def test_mobile_home_zone_hides_stale_reading(age, expected_temperature, expected_comfort):
+def test_mobile_home_zone_hides_stale_reading(
+    age,
+    expected_temperature,
+    expected_comfort,
+):
     """마지막 수신이 10분 이상 지난 zone은 끊긴 것으로 보고 온도/습도를 null로 보낸다.
     과거 리딩이 현재 온도처럼 위장되지 않게 한다. last_sensor_seen_at은 그대로 노출."""
     seen_at = NOW - age

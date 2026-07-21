@@ -26,15 +26,29 @@ _KST = ZoneInfo("Asia/Seoul")
 NOW = datetime(2026, 7, 10, 22, 0, tzinfo=_KST)
 
 ZCFG = ZoneRuleConfig(low_c=22.0, mid_c=23.0, high_c=24.0)
-KCFG = KitchenRuleConfig(trigger_c=28.0, stop_c=25.0, target_c=22.0, vent_seconds=1800, high_c=24.0)
+KCFG = KitchenRuleConfig(
+    trigger_c=28.0,
+    stop_c=25.0,
+    target_c=22.0,
+    vent_seconds=1800,
+    high_c=24.0,
+)
 
 OFF = DesiredCommand(power=False)
 KITCHEN_COOL = DesiredCommand(power=True, mode="COOL", temp=22, fan="HIGH")
 KITCHEN_VENT = DesiredCommand(power=True, mode="FAN", fan="AUTO")
 
 
-def _obs(minutes_ago: float, temp: float | None, rh: float | None = 50.0) -> ZoneObservation:
-    return ZoneObservation(temperature=temp, humidity=rh, measured_at=NOW - timedelta(minutes=minutes_ago))
+def _obs(
+    minutes_ago: float,
+    temp: float | None,
+    rh: float | None = 50.0,
+) -> ZoneObservation:
+    return ZoneObservation(
+        temperature=temp,
+        humidity=rh,
+        measured_at=NOW - timedelta(minutes=minutes_ago),
+    )
 
 
 def _pair(t1: float, t2: float):

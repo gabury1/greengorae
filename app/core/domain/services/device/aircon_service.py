@@ -35,7 +35,15 @@ class AirconService:
         # 부모 매장이 없으면 삽입 자체가 무의미(FK 고아 방지) — 삽입 전 선검증.
         if not self.repo.store_exists(store_id):
             raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
-        return self.repo.insert_aircon(store_id, name, brand, protocol, rated_kw, model, install_location)
+        return self.repo.insert_aircon(
+            store_id,
+            name,
+            brand,
+            protocol,
+            rated_kw,
+            model,
+            install_location,
+        )
 
     def update(self, store_id: UUID, aircon_id: UUID, fields: dict) -> Aircon:
         # store_id로 스코프한 조회 — 다른 매장의 에어컨을 수정하지 못하도록 소유권 경계 검증.

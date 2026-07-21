@@ -32,7 +32,11 @@ class CreateWorkOrderUsecase:
         4. 작업서 + 장치 조인(스냅샷) INSERT — repo가 단일 트랜잭션 보장
     """
 
-    def __init__(self, work_order_repo: WorkOrderRepository, device_repo: DeviceRepository):
+    def __init__(
+        self,
+        work_order_repo: WorkOrderRepository,
+        device_repo: DeviceRepository,
+    ):
         self._work_orders = work_order_repo
         self._devices = device_repo
 

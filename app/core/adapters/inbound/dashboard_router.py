@@ -640,7 +640,13 @@ def create_aircon(
     usecase: CreateAirconUsecase = Depends(get_create_aircon_usecase),
 ):
     result = usecase.execute(
-        store_id, req.name, req.brand, req.protocol, req.rated_kw, req.model, req.install_location
+        store_id,
+        req.name,
+        req.brand,
+        req.protocol,
+        req.rated_kw,
+        req.model,
+        req.install_location,
     )
     return success(AirconResponse.model_validate(result.model_dump()))
 

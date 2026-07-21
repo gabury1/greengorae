@@ -182,7 +182,11 @@ def test_update_user_blocks_self_platform_admin_demotion():
 def test_update_user_blocks_self_suspend():
     repo = FakeRepo()
     with pytest.raises(AppException) as exc:
-        UpdateDashboardUserUsecase(repo).execute(MEMBER_ID, {"status": "suspended"}, ADMIN)
+        UpdateDashboardUserUsecase(repo).execute(
+            MEMBER_ID,
+            {"status": "suspended"},
+            ADMIN,
+        )
 
     assert exc.value.error_code == DashboardErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN
     assert repo.calls == []

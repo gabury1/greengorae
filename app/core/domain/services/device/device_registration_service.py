@@ -24,7 +24,10 @@ class DeviceRegistrationService:
         # 이후 실제 보고가 오면 갱신되는 것을 전제로 한 멱등 upsert.
         # 상태 전이 결정은 도메인 몫: heartbeat 수신 = ONLINE 복귀(저장소는 이 값을 반영만).
         return self.repo.upsert_hub(
-            mac_address, name=mac_address, firmware_version="unknown", status=DeviceStatus.ONLINE
+            mac_address,
+            name=mac_address,
+            firmware_version="unknown",
+            status=DeviceStatus.ONLINE,
         )
 
     def upsert_node(self, hub_mac: str, node_mac: str, node_type: str) -> Node:
@@ -34,5 +37,9 @@ class DeviceRegistrationService:
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
         # 센서 리포트 수신 = ONLINE 전이(도메인 결정, 저장소 반영만).
         return self.repo.upsert_node(
-            hub.id, node_mac, node_type, firmware_version="unknown", status=DeviceStatus.ONLINE
+            hub.id,
+            node_mac,
+            node_type,
+            firmware_version="unknown",
+            status=DeviceStatus.ONLINE,
         )

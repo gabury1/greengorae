@@ -34,7 +34,13 @@ class CreateAirconUsecase:
     ) -> Aircon:
         # 1. store 존재 검증 + 2. 에어컨 생성
         aircon = self._aircon_service.create(
-            store_id, name, brand, protocol, rated_kw, model, install_location
+            store_id,
+            name,
+            brand,
+            protocol,
+            rated_kw,
+            model,
+            install_location,
         )
         # 생성 성공 후에만 감사 로그 발행 — 실패 시 예외로 여기 도달 못하므로 "등록됨"의 진실성 보장.
         # _obs/log_group=audit 구조로 남겨 누가 어떤 장비를 등록했는지 추적 가능하게 한다.

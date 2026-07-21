@@ -164,7 +164,11 @@ class PostgresAuthRepository:
                 )
                 .values(revoked_at=func.now())
             )
-            entity = _RefreshTokenEntity(id=token_id, member_id=member_id, expires_at=expires_at)
+            entity = _RefreshTokenEntity(
+                id=token_id,
+                member_id=member_id,
+                expires_at=expires_at,
+            )
             session.add(entity)
             session.flush()
             token = self._refresh_token_from_entity(entity)
@@ -199,7 +203,11 @@ class PostgresAuthRepository:
             )
             if result.rowcount != 1:
                 raise AppException(AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED)
-            entity = _RefreshTokenEntity(id=next_token_id, member_id=member_id, expires_at=expires_at)
+            entity = _RefreshTokenEntity(
+                id=next_token_id,
+                member_id=member_id,
+                expires_at=expires_at,
+            )
             session.add(entity)
             session.flush()
             token = self._refresh_token_from_entity(entity)

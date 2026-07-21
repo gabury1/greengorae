@@ -121,7 +121,14 @@ def ensure_dev_membership_context(
                 ),
                 "overrides",
                 func.jsonb_build_array(
-                    func.jsonb_build_object("date", "2026-09-24", "closed", true(), "reason", "holiday")
+                    func.jsonb_build_object(
+                        "date",
+                        "2026-09-24",
+                        "closed",
+                        true(),
+                        "reason",
+                        "holiday",
+                    )
                 ),
             ),
         )

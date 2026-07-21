@@ -18,7 +18,12 @@ class FakeMemberRepository:
         self.calls = []
 
     def create_store_invitation(
-        self, store_id, connection_key, invite_role, expires_at, created_by_member_id
+        self,
+        store_id,
+        connection_key,
+        invite_role,
+        expires_at,
+        created_by_member_id,
     ):
         self.calls.append(
             {

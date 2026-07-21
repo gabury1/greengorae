@@ -16,7 +16,10 @@ class ResetNodeUsecase:
     """
 
     def __init__(
-        self, node_config_service: NodeConfigService, command_service: CommandService, hub_service: HubService
+        self,
+        node_config_service: NodeConfigService,
+        command_service: CommandService,
+        hub_service: HubService,
     ):
         self._config = node_config_service
         self._command = command_service

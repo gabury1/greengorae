@@ -24,7 +24,10 @@ def resolve_hub_mac(hub_service: HubService, hub_id: str) -> str:
 
 
 async def dispatch_to_hub(
-    command_service: CommandService, hub_service: HubService, hub_id: str, cmd: Command
+    command_service: CommandService,
+    hub_service: HubService,
+    hub_id: str,
+    cmd: Command,
 ) -> dict:
     """빌드된 커맨드를 허브 경유로 발행하고 추적용 cmd_id를 반환.
 

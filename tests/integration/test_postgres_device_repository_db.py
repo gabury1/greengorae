@@ -232,7 +232,13 @@ def test_update_aircon_duplicate_name_raises_409_via_real_unique_violation(engin
     repo = PostgresDeviceRepository(sessionmaker(engine))
     taken_name = f"IT 선점이름 {uuid4().hex[:6]}"
     repo.insert_aircon(STORE_ID, taken_name, "WINIA", "TCL112AC", Decimal("2.5"))
-    target = repo.insert_aircon(STORE_ID, f"IT 대상 {uuid4().hex[:6]}", "WINIA", "TCL112AC", Decimal("2.5"))
+    target = repo.insert_aircon(
+        STORE_ID,
+        f"IT 대상 {uuid4().hex[:6]}",
+        "WINIA",
+        "TCL112AC",
+        Decimal("2.5"),
+    )
 
     with pytest.raises(AppException) as exc_info:
         repo.update_aircon(STORE_ID, target.id, {"name": taken_name})
@@ -249,7 +255,9 @@ def test_update_aircon_real_db_roundtrip(engine):
     before = repo.find_aircon(STORE_ID, aircon_id)
 
     updated = repo.update_aircon(
-        STORE_ID, aircon_id, {"name": "IT 수정됨", "model": "AP-2024", "install_location": None}
+        STORE_ID,
+        aircon_id,
+        {"name": "IT 수정됨", "model": "AP-2024", "install_location": None},
     )
 
     assert updated.name == "IT 수정됨"
@@ -385,7 +393,12 @@ def test_upsert_hub_returns_node_count(engine):
     repo = PostgresDeviceRepository(sessionmaker(engine))
     hub_mac = f"IT:{str(HUB_ID)[-8:]}"
 
-    hub = repo.upsert_hub(hub_mac, name="IT 허브", firmware_version="1.0.0", status=DeviceStatus.ONLINE)
+    hub = repo.upsert_hub(
+        hub_mac,
+        name="IT 허브",
+        firmware_version="1.0.0",
+        status=DeviceStatus.ONLINE,
+    )
 
     assert hub.id == HUB_ID
     assert hub.node_count == 1

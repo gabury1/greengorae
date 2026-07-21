@@ -152,7 +152,12 @@ def command_for_mode(mode: ZoneFsmMode, config: ZoneRuleConfig) -> DesiredComman
         ZoneFsmMode.BOOST: config.low_c,
         ZoneFsmMode.ECO: config.high_c,
     }
-    return DesiredCommand(power=True, mode="COOL", temp=int(round(temp_by_mode[mode])), fan="AUTO")
+    return DesiredCommand(
+        power=True,
+        mode="COOL",
+        temp=int(round(temp_by_mode[mode])),
+        fan="AUTO",
+    )
 
 
 def _both(pair: tuple[ZoneObservation, ZoneObservation], predicate) -> bool:

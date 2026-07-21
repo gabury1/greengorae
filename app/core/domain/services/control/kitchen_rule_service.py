@@ -57,7 +57,12 @@ _OFF = DesiredCommand(power=False)
 
 def _cool_command(config: KitchenRuleConfig) -> DesiredCommand:
     # 공격적 냉각: 목표온도 강풍. temp은 정수 계약이라 반올림.
-    return DesiredCommand(power=True, mode="COOL", temp=int(round(config.target_c)), fan="HIGH")
+    return DesiredCommand(
+        power=True,
+        mode="COOL",
+        temp=int(round(config.target_c)),
+        fan="HIGH",
+    )
 
 
 def _vent_command() -> DesiredCommand:
@@ -67,7 +72,12 @@ def _vent_command() -> DesiredCommand:
 
 def _release_command(config: KitchenRuleConfig) -> DesiredCommand:
     # stale 진입 시 22/HIGH 방치를 막는 1회 보수 명령(H온도·AUTO).
-    return DesiredCommand(power=True, mode="COOL", temp=int(round(config.high_c)), fan="AUTO")
+    return DesiredCommand(
+        power=True,
+        mode="COOL",
+        temp=int(round(config.high_c)),
+        fan="AUTO",
+    )
 
 
 def step_kitchen_closed(

@@ -96,7 +96,12 @@ def _cleanup(engine) -> None:
             conn.execute(text("delete from stores where id = :id"), {"id": str(store_id)})
 
 
-def _insert_reading(engine, node_id: UUID, temperature: float, minutes_ago: int = 1) -> None:
+def _insert_reading(
+    engine,
+    node_id: UUID,
+    temperature: float,
+    minutes_ago: int = 1,
+) -> None:
     with engine.begin() as conn:
         conn.execute(
             text(

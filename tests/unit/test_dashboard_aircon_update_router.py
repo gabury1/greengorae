@@ -455,7 +455,16 @@ class _StubCreateUsecase:
     def __init__(self, aircon):
         self._aircon = aircon
 
-    def execute(self, store_id, name, brand, protocol, rated_kw, model=None, install_location=None):
+    def execute(
+        self,
+        store_id,
+        name,
+        brand,
+        protocol,
+        rated_kw,
+        model=None,
+        install_location=None,
+    ):
         return self._aircon
 
 

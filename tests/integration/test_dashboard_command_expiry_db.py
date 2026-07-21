@@ -119,7 +119,13 @@ def _cleanup(engine) -> None:
         conn.execute(text("delete from stores where id = :id"), {"id": str(STORE_ID)})
 
 
-def _insert_command(engine, *, status: str, expires_offset_seconds: int | None, acked: bool = False) -> UUID:
+def _insert_command(
+    engine,
+    *,
+    status: str,
+    expires_offset_seconds: int | None,
+    acked: bool = False,
+) -> UUID:
     command_id = uuid4()
     with engine.begin() as conn:
         conn.execute(
@@ -160,7 +166,10 @@ def test_manual_control_insert_records_expires_at_as_created_at_plus_ttl(engine)
     repo = PostgresRepository(DB_URL, command_ack_ttl_seconds=ACK_TTL_SECONDS)
 
     records = repo.create_dashboard_manual_control_records(
-        str(STORE_ID), str(AIRCON_ID), str(MEMBER_ID), {"power": "ON"}
+        str(STORE_ID),
+        str(AIRCON_ID),
+        str(MEMBER_ID),
+        {"power": "ON"},
     )
 
     with engine.connect() as conn:
@@ -201,7 +210,12 @@ def test_command_list_displays_expired_for_stale_pending_and_sent(engine):
 def test_command_list_keeps_acked_even_after_expires_at(engine):
     """늦은 ACK 도착으로 ACKED가 된 행은 expires_at이 지나도 ACKED 유지."""
     repo = PostgresRepository(DB_URL, command_ack_ttl_seconds=ACK_TTL_SECONDS)
-    late_acked = _insert_command(engine, status="ACKED", expires_offset_seconds=-60, acked=True)
+    late_acked = _insert_command(
+        engine,
+        status="ACKED",
+        expires_offset_seconds=-60,
+        acked=True,
+    )
 
     logs = repo.list_dashboard_command_logs(str(STORE_ID))
 

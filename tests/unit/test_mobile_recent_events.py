@@ -46,7 +46,11 @@ def test_recent_events_projects_feedback_rows_as_reflected_user_events():
         FakeRecentEventsRepository(
             [
                 source(source_id="hot", feedback_type="TOO_HOT", created_at=dt(12)),
-                source(source_id="pause", feedback_type="PAUSE_AUTOMATION", created_at=dt(11)),
+                source(
+                    source_id="pause",
+                    feedback_type="PAUSE_AUTOMATION",
+                    created_at=dt(11),
+                ),
             ]
         )
     )
@@ -147,9 +151,21 @@ def test_recent_events_filters_internal_command_statuses():
     usecase = GetMobileRecentEventsUsecase(
         FakeRecentEventsRepository(
             [
-                source(source_type="device_commands", source_id="pending", command_status="PENDING"),
-                source(source_type="device_commands", source_id="sent", command_status="SENT"),
-                source(source_type="device_commands", source_id="expired", command_status="EXPIRED"),
+                source(
+                    source_type="device_commands",
+                    source_id="pending",
+                    command_status="PENDING",
+                ),
+                source(
+                    source_type="device_commands",
+                    source_id="sent",
+                    command_status="SENT",
+                ),
+                source(
+                    source_type="device_commands",
+                    source_id="expired",
+                    command_status="EXPIRED",
+                ),
                 source(
                     source_type="device_commands",
                     source_id="acked",
@@ -196,7 +212,11 @@ def test_recent_events_uses_cursor_pagination_with_stable_sort():
     )
 
     first_page = usecase.execute(current_session(), limit=2, cursor=None)
-    second_page = usecase.execute(current_session(), limit=2, cursor=first_page["next_cursor"])
+    second_page = usecase.execute(
+        current_session(),
+        limit=2,
+        cursor=first_page["next_cursor"],
+    )
 
     assert [item["id"] for item in first_page["items"]] == [
         "comfort_feedback:a",
@@ -236,7 +256,11 @@ def test_recent_events_cursor_uses_last_visible_event_when_filtered_rows_precede
     )
 
     first_page = usecase.execute(current_session(), limit=1, cursor=None)
-    second_page = usecase.execute(current_session(), limit=1, cursor=first_page["next_cursor"])
+    second_page = usecase.execute(
+        current_session(),
+        limit=1,
+        cursor=first_page["next_cursor"],
+    )
 
     assert [item["id"] for item in first_page["items"]] == ["comfort_feedback:b-visible"]
     assert [item["id"] for item in second_page["items"]] == ["comfort_feedback:c-visible"]

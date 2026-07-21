@@ -41,7 +41,14 @@ class SensorRepository(ABC):
     def save_report(self, report: SensorReport) -> None: ...
 
     @abstractmethod
-    def save_sensor_reading(self, node_id, temperature, humidity, extra, measured_at) -> None:
+    def save_sensor_reading(
+        self,
+        node_id,
+        temperature,
+        humidity,
+        extra,
+        measured_at,
+    ) -> None:
         """public.sensor_readings에 도메인 시계열을 기록한다 (대시보드/알고리즘 조회용)."""
         ...
 
@@ -66,11 +73,23 @@ class SensorRepository(ABC):
     def update_command_ack(self, hub_id: str, cmd_id: int, success: bool) -> None: ...
 
     @abstractmethod
-    def update_device_command_ack(self, hub_id: str, cmd_id: int, success: bool) -> None: ...
+    def update_device_command_ack(
+        self,
+        hub_id: str,
+        cmd_id: int,
+        success: bool,
+    ) -> None: ...
 
     # 유일한 non-abstract 메서드: 기본 no-op 구현을 두어 관측용 부가기능을 옵셔널로 만든다.
     # 계약은 여전히 포트에 있되, 이 기록을 못/안 하는 어댑터도 ABC를 만족할 수 있게 한 것.
-    def record_rule_device_command(self, cmd_id: int, aircon_id, node_id, hub_id, payload: dict) -> None:
+    def record_rule_device_command(
+        self,
+        cmd_id: int,
+        aircon_id,
+        node_id,
+        hub_id,
+        payload: dict,
+    ) -> None:
         """규칙 자동제어 명령을 device_commands에 기록(대시보드 명령뷰 가시성).
 
         기본 no-op — 관측용 best-effort. Postgres 구현체가 override.
@@ -131,10 +150,18 @@ class SensorRepository(ABC):
     ) -> DashboardManualControlRecords: ...
 
     @abstractmethod
-    def mark_dashboard_device_command_failed(self, command_id: str, error_message: str) -> None: ...
+    def mark_dashboard_device_command_failed(
+        self,
+        command_id: str,
+        error_message: str,
+    ) -> None: ...
 
     @abstractmethod
-    def mark_dashboard_device_command_sent(self, command_id: str, mqtt_cmd_id: int) -> None: ...
+    def mark_dashboard_device_command_sent(
+        self,
+        command_id: str,
+        mqtt_cmd_id: int,
+    ) -> None: ...
 
     @abstractmethod
     def create_comfort_feedback(

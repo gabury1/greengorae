@@ -144,7 +144,13 @@ class PostgresDeviceRepository(DeviceRepository):
     # Upsert                                                               #
     # ------------------------------------------------------------------ #
 
-    def upsert_hub(self, mac_address: str, name: str, firmware_version: str, status: DeviceStatus) -> Hub:
+    def upsert_hub(
+        self,
+        mac_address: str,
+        name: str,
+        firmware_version: str,
+        status: DeviceStatus,
+    ) -> Hub:
         # 상태 전이는 도메인이 결정한다(heartbeat 수신 = ONLINE). 저장소는 넘겨받은
         # status를 INSERT엔 그대로, ON CONFLICT엔 excluded(들어온 값)로 '반영만' 한다 —
         # 예전처럼 'ONLINE' 리터럴을 SQL에 못박지 않으므로, 도메인이 DISABLED 등
@@ -420,7 +426,11 @@ class PostgresDeviceRepository(DeviceRepository):
             for ar in aircon_rows
         ]
 
-    def find_aircon_with_nodes(self, store_id: UUID, aircon_id: UUID) -> Optional[AirconWithNodes]:
+    def find_aircon_with_nodes(
+        self,
+        store_id: UUID,
+        aircon_id: UUID,
+    ) -> Optional[AirconWithNodes]:
         aircons = _AirconEntity.__table__
         nodes = _NodeEntity.__table__
         with self.session_factory() as session:
@@ -454,7 +464,11 @@ class PostgresDeviceRepository(DeviceRepository):
             return None
         return self._node(row)
 
-    def find_node_by_aircon_and_type(self, aircon_id: UUID, node_type: str) -> Optional[Node]:
+    def find_node_by_aircon_and_type(
+        self,
+        aircon_id: UUID,
+        node_type: str,
+    ) -> Optional[Node]:
         nodes = _NodeEntity.__table__
         with self.session_factory() as session:
             row = (

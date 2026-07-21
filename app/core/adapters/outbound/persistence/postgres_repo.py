@@ -127,7 +127,14 @@ class PostgresRepository(SensorRepository):
                 },
             )
 
-    def save_sensor_reading(self, node_id, temperature, humidity, extra, measured_at) -> None:
+    def save_sensor_reading(
+        self,
+        node_id,
+        temperature,
+        humidity,
+        extra,
+        measured_at,
+    ) -> None:
         import json as _json
 
         with self.engine.begin() as conn:
@@ -1098,7 +1105,14 @@ class PostgresRepository(SensorRepository):
             command_id=str(command_id),
         )
 
-    def record_rule_device_command(self, cmd_id: int, aircon_id, node_id, hub_id, payload: dict) -> None:
+    def record_rule_device_command(
+        self,
+        cmd_id: int,
+        aircon_id,
+        node_id,
+        hub_id,
+        payload: dict,
+    ) -> None:
         """규칙 자동제어 IR 명령을 device_commands에 기록 — 대시보드 명령뷰 가시성용.
 
         source='SYSTEM'(AUTO는 decision_id 필수라 회피). payload에 mqtt_cmd_id를 심어
@@ -1129,7 +1143,11 @@ class PostgresRepository(SensorRepository):
                 },
             )
 
-    def mark_dashboard_device_command_failed(self, command_id: str, error_message: str) -> None:
+    def mark_dashboard_device_command_failed(
+        self,
+        command_id: str,
+        error_message: str,
+    ) -> None:
         with self.engine.begin() as conn:
             conn.execute(
                 text(
@@ -1146,7 +1164,11 @@ class PostgresRepository(SensorRepository):
                 },
             )
 
-    def mark_dashboard_device_command_sent(self, command_id: str, mqtt_cmd_id: int) -> None:
+    def mark_dashboard_device_command_sent(
+        self,
+        command_id: str,
+        mqtt_cmd_id: int,
+    ) -> None:
         with self.engine.begin() as conn:
             conn.execute(
                 text(
