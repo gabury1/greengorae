@@ -30,5 +30,5 @@ class ResetHubUsecase:
         # 커맨드 target·MQTT 토픽 둘 다 MAC 기준 — build_hub_reset도 MAC을 받으므로 먼저 해석한다.
         hub_mac = self._hub_service.resolve_mac(hub_id)
         cmd = self._config.build_hub_reset(hub_mac)
-        # 이미 MAC이므로 dispatch에 hub_mac을 그대로 넘긴다(재조회는 no-op 통과).
-        return await dispatch_to_hub(self._command, self._hub_service, hub_mac, cmd)
+        # build_hub_reset이 MAC을 요구해 여기서 먼저 해석했다 — dispatch엔 그 값을 그대로 넘긴다.
+        return await dispatch_to_hub(self._command, hub_mac, cmd)

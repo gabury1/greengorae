@@ -392,16 +392,26 @@ def node_config_service() -> NodeConfigService:
 
 
 class FakeCommandService:
-    def __init__(self):
+    """진짜 CommandService의 계약을 반영한다 — send_command가 허브 식별자를 MAC으로 해석한다.
+
+    해석을 흉내내지 않으면 가짜가 진짜 계약과 갈라져 테스트가 거짓 안심을 준다:
+    유스케이스가 UUID를 넘겨도 가짜는 그대로 기록하므로 "MAC 토픽으로 나가는가"를
+    검증할 수 없다. 해석 책임은 CommandService가 소유하므로(eaadda5) 가짜도 같이 진다.
+    """
+
+    def __init__(self, hub_service=None):
+        self.hub_service = hub_service
         self.sent_commands: list[CommandEnvelope] = []
         self._next_cmd_id = 1
 
     async def send_command(self, hub_id: str, commands: list[Command]) -> int:
+        # 진짜와 동일하게 진입점에서 한 번 해석 — 이미 MAC이면 no-op.
+        hub_mac = self.hub_service.resolve_mac(hub_id) if self.hub_service else hub_id
         cmd_id = self._next_cmd_id
         self._next_cmd_id += 1
         for cmd in commands:
             cmd.cmd_id = cmd_id
-        self.sent_commands.append(CommandEnvelope(hub_id=hub_id, commands=commands))
+        self.sent_commands.append(CommandEnvelope(hub_id=hub_mac, commands=commands))
         return cmd_id
 
 
@@ -411,8 +421,8 @@ class FakeCommandService:
 
 
 @pytest.fixture
-def fake_command_service():
-    return FakeCommandService()
+def fake_command_service(hub_service):
+    return FakeCommandService(hub_service=hub_service)
 
 
 @pytest.fixture
@@ -500,24 +510,24 @@ def list_unregistered_hubs_usecase(hub_service):
 
 
 @pytest.fixture
-def set_protocol_usecase(node_config_service, fake_command_service, hub_service):
+def set_protocol_usecase(node_config_service, fake_command_service):
     from app.core.application.device import SetProtocolUsecase
 
-    return SetProtocolUsecase(node_config_service, fake_command_service, hub_service)
+    return SetProtocolUsecase(node_config_service, fake_command_service)
 
 
 @pytest.fixture
-def set_interval_usecase(node_config_service, fake_command_service, hub_service):
+def set_interval_usecase(node_config_service, fake_command_service):
     from app.core.application.device import SetIntervalUsecase
 
-    return SetIntervalUsecase(node_config_service, fake_command_service, hub_service)
+    return SetIntervalUsecase(node_config_service, fake_command_service)
 
 
 @pytest.fixture
-def reset_node_usecase(node_config_service, fake_command_service, hub_service):
+def reset_node_usecase(node_config_service, fake_command_service):
     from app.core.application.device import ResetNodeUsecase
 
-    return ResetNodeUsecase(node_config_service, fake_command_service, hub_service)
+    return ResetNodeUsecase(node_config_service, fake_command_service)
 
 
 @pytest.fixture
@@ -528,14 +538,14 @@ def reset_hub_usecase(node_config_service, fake_command_service, hub_service):
 
 
 @pytest.fixture
-def hub_status_usecase(fake_command_service, hub_service):
+def hub_status_usecase(fake_command_service):
     from app.core.application.device import HubStatusUsecase
 
-    return HubStatusUsecase(fake_command_service, hub_service)
+    return HubStatusUsecase(fake_command_service)
 
 
 @pytest.fixture
-def test_usecase(fake_command_service, hub_service):
+def test_usecase(fake_command_service):
     from app.core.application.device import TestUsecase
 
-    return TestUsecase(fake_command_service, hub_service)
+    return TestUsecase(fake_command_service)
