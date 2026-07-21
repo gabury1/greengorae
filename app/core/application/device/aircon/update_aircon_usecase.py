@@ -12,7 +12,7 @@ class UpdateAirconUsecase:
         1. 매장 소속 검증 (AirconService.update 내부의 find_aircon)
         2. 제공된 필드만 부분 수정 후 반환
 
-    TODO(계약 강화): `fields: dict`를 타입 있는 값객체로 바꾸기.
+    FIXME(계약 강화): `fields: dict`를 타입 있는 값객체로 바꾸기.
       현재 문제 — 오늘 터지는 버그는 아니다(실사용 호출처가 라우터 하나뿐이고
       UpdateAirconRequest가 extra="forbid"로 오타 키를 422로 막는다). 다만:
       (1) 시그니처가 계약을 말하지 않는다. 허용 키를 알려면 라우터 DTO와

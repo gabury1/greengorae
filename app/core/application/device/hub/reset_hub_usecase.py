@@ -3,7 +3,7 @@
 from app.core.domain.services.device.node_config_service import NodeConfigService
 from app.core.domain.services.device.command_service import CommandService
 from app.core.domain.services.device.hub_service import HubService
-from app.core.application.device.helpers.hub import dispatch_to_hub, resolve_hub_mac
+from app.core.application.device.helpers.hub import dispatch_to_hub
 
 
 class ResetHubUsecase:
@@ -28,7 +28,7 @@ class ResetHubUsecase:
 
     async def execute(self, hub_id: str) -> dict:
         # 커맨드 target·MQTT 토픽 둘 다 MAC 기준 — build_hub_reset도 MAC을 받으므로 먼저 해석한다.
-        hub_mac = resolve_hub_mac(self._hub_service, hub_id)
+        hub_mac = self._hub_service.resolve_mac(hub_id)
         cmd = self._config.build_hub_reset(hub_mac)
         # 이미 MAC이므로 dispatch에 hub_mac을 그대로 넘긴다(재조회는 no-op 통과).
         return await dispatch_to_hub(self._command, self._hub_service, hub_mac, cmd)

@@ -63,7 +63,19 @@ class CommandService:
             return self._cmd_id_counter
 
     async def send_command(self, hub_id: str, commands: list[Command]):
-        """명령을 허브에 전송한다. cmd_id 채번 → CommandLog DB 저장 → MQTT 발행."""
+        """명령을 허브에 전송한다. cmd_id 채번 → CommandLog DB 저장 → MQTT 발행.
+
+        FIXME(허브 식별자 계약): 파라미터 이름이 실제 계약과 다르다. 이름은 `hub_id`인데
+          발행 토픽이 MAC 기준이라 실계약은 **MAC**이며, 정상 호출자는 전부 `hub_mac`을
+          넘긴다(manual_control은 `target.hub_mac`, 나머지는 `HubService.resolve_mac()` 결과).
+          이름도 타입(`str`)도 무엇을 넣어야 하는지 말해주지 않고, UUID를 넣어도 예외가
+          나지 않고 허브가 구독하지 않는 토픽으로 발행돼 **조용히 유실**된다.
+          이것이 F3 버그(hub_status·test가 UUID를 그대로 넘기던 문제, `2242fd0`)의 근본
+          원인이며, `device_router`의 `/hubs/{hub_id}/command`에 아직 같은 형태가 남아 있다.
+          고치는 방향: "호출 전에 resolve_mac을 잊지 말자"는 규율에 기대지 말고
+          파라미터를 `hub_mac`으로 정명(더 가면 `HubMac` 값객체)해 계약을 강제한다.
+          그러면 UUID를 넘기는 실수가 구조적으로 불가능해진다.
+        """
         # cmd_id==0은 "아직 미채번" 센티널 — 호출자가 지정한 id는 그대로 존중한다.
         for cmd in commands:
             if cmd.cmd_id == 0:

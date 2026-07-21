@@ -27,7 +27,7 @@ from app.core.ports.repositories.repository import SensorRepository
 logger = logging.getLogger(__name__)
 
 # 축 정의
-# TODO(제어 재작성): 축(axis) 정의가 3곳에 흩어져 있고 서로 다르다.
+# FIXME(제어 재작성): 축(axis) 정의가 3곳에 흩어져 있고 서로 다르다.
 #   ① 여기 (_AXIS_A/_AXIS_B)
 #   ② DB partial unique index (migrations/20260703_0001, CASE kind → 'A'/'B')
 #   ③ postgres_control_override_repository.transition_due_overrides (축이 아니라 kind별로 처리 — 버그)

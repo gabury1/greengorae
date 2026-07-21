@@ -12,7 +12,7 @@
 import logging
 from uuid import UUID
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, DashboardErrorCode, DeviceErrorCode
 from app.core.domain.models.device import Hub
 from app.core.domain.models.composite import HubWithNodes
 from app.core.ports.repositories.device_repository import DeviceRepository
@@ -89,6 +89,26 @@ class HubService:
 
     def get_by_id(self, hub_id: UUID) -> Hub | None:
         return self.repo.find_hub_by_id(hub_id)
+
+    def resolve_mac(self, hub_id: str) -> str:
+        """허브 식별자를 MAC으로 해석한다 — UUID면 매핑을 조회하고, 아니면 이미 MAC으로 본다.
+
+        허브 신원 해석 규칙: 외부에서 들어오는 허브 식별자는 UUID(내부 id)와
+        MAC(허브가 스스로 쓰는 주소) 두 형식을 모두 허용한다. UUID면 매핑을 조회해
+        MAC으로 바꾸고, 매핑이 없으면 HUB_NOT_FOUND로 승격한다.
+        발행 토픽이 MAC 기준이므로 이 해석을 건너뛰면 명령이 유실된다.
+        """
+        # UUID 파싱 성공/실패를 형식 판별기로 사용 — 실패(ValueError)면 MAC 형식 문자열로 취급해
+        # DB 조회 없이 그대로 통과시킨다(허브가 이미 MAC을 보낸 경로 지원).
+        try:
+            hub_uuid = UUID(hub_id)
+        except ValueError:
+            return hub_id  # 이미 MAC 형식
+        hub = self.get_by_id(hub_uuid)
+        if hub is None:
+            # 유효한 UUID지만 매핑 없음 = 도메인 에러로 승격(호출측 유스케이스가 일관된 에러 처리).
+            raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
+        return hub.mac_address
 
     def list_unregistered(self) -> list[Hub]:
         return self.repo.find_unregistered_hubs()
