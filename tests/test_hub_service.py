@@ -47,6 +47,25 @@ class TestHubService:
 
         assert exc_info.value.error_code == DashboardErrorCode.HUB_ALREADY_REGISTERED
 
+    def test_register_hub_store_not_found(self, hub_service: HubService, fake_repo):
+        """존재하지 않는 매장에 허브를 등록하면 STORE_NOT_FOUND (FK 고아 방지).
+
+        Hub.store_id엔 DB FK가 없어(orm/device.py 의도적 미부여) 앱 레벨 선검증이
+        유일한 무결성 방벽이다. 에어컨 등록(aircon_service.create)엔 있던 store_exists
+        검증이 허브 등록 경로엔 누락돼, 존재하지 않는 매장으로 허브가 조용히 등록됐다.
+        """
+        store_id = uuid4()  # fake_repo.stores에 넣지 않음 = 존재하지 않는 매장
+        hub = make_hub(store_id=None, mac_address="AA:BB:CC:DD:EE:00")
+        fake_repo.hubs[hub.id] = hub
+        fake_repo._hub_mac_index[hub.mac_address] = hub.id
+
+        with pytest.raises(AppException) as exc_info:
+            hub_service.register("AA:BB:CC:DD:EE:00", store_id, "고아 허브")
+
+        assert exc_info.value.error_code == DashboardErrorCode.STORE_NOT_FOUND
+        # 검증 실패 시 store_id가 박히지 않아야(고아 미생성)
+        assert fake_repo.hubs[hub.id].store_id is None
+
     def test_unregister_hub_success_with_node_unpair(self, hub_service: HubService, fake_repo):
         """허브 해제 시 소속 노드의 에어컨 페어링도 모두 해제되고, 해제된 노드 수를 반환한다."""
         store_id = uuid4()
