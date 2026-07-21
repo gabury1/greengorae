@@ -3,7 +3,6 @@
 from app.core.domain.services.device.node_config_service import NodeConfigService
 from app.core.domain.services.device.command_service import CommandService
 from app.core.domain.services.device.hub_service import HubService
-from app.core.application.device.helpers.hub import dispatch_to_hub
 
 
 class ResetHubUsecase:
@@ -30,5 +29,6 @@ class ResetHubUsecase:
         # 커맨드 target·MQTT 토픽 둘 다 MAC 기준 — build_hub_reset도 MAC을 받으므로 먼저 해석한다.
         hub_mac = self._hub_service.resolve_mac(hub_id)
         cmd = self._config.build_hub_reset(hub_mac)
-        # build_hub_reset이 MAC을 요구해 여기서 먼저 해석했다 — dispatch엔 그 값을 그대로 넘긴다.
-        return await dispatch_to_hub(self._command, hub_mac, cmd)
+        # 발행 → 추적용 cmd_id 반환. 위에서 이미 해석한 MAC을 그대로 넘긴다(재해석은 no-op).
+        await self._command.send_command(hub_mac, [cmd])
+        return {"cmd_id": cmd.cmd_id}

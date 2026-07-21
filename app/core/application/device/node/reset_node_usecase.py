@@ -2,7 +2,6 @@
 
 from app.core.domain.services.device.node_config_service import NodeConfigService
 from app.core.domain.services.device.command_service import CommandService
-from app.core.application.device.helpers.hub import dispatch_to_hub
 
 
 class ResetNodeUsecase:
@@ -25,5 +24,6 @@ class ResetNodeUsecase:
     async def execute(self, hub_id: str, mac_address: str) -> dict:
         # 1. RESET 커맨드 빌드 (target: 노드 MAC)
         cmd = self._config.build_reset(mac_address)
-        # 2. hub 식별자(UUID→MAC) 해석 후 발행 → cmd_id 반환 (허브는 자기 MAC 토픽만 구독)
-        return await dispatch_to_hub(self._command, hub_id, cmd)
+        # 2. 발행 → 추적용 cmd_id 반환. hub_id는 UUID·MAC 둘 다 가능(해석은 send_command 계약).
+        await self._command.send_command(hub_id, [cmd])
+        return {"cmd_id": cmd.cmd_id}
