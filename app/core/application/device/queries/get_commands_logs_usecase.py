@@ -1,6 +1,6 @@
 """대시보드 '명령 로그' 조회 유스케이스."""
 
-from app.core.application.device.helpers.dashboard import require_store
+from app.common.error import AppException, DashboardErrorCode
 from app.core.ports.repositories.repository import SensorRepository
 
 
@@ -13,5 +13,8 @@ class GetCommandsLogsUsecase:
     def execute(self, store_id: str, limit: int, cursor: str | None):
         """매장의 명령 로그를 조회한다. 매장이 없으면 도메인 에러를 던진다."""
         logs = self.sensor_repository.list_dashboard_command_logs(store_id, limit, cursor)
-        # None(매장 없음)은 require_store가 404성 도메인 에러로 번역, 빈 목록([])은 통과.
-        return require_store(logs)
+        # 저장소가 '매장 자체가 없음'은 None으로, '로그가 없음'은 빈 목록으로 구분해 돌려준다.
+        # None만 404성 도메인 에러로 승격하고 []는 정상 통과시킨다.
+        if logs is None:
+            raise AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND)
+        return logs
