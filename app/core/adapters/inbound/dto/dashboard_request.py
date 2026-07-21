@@ -28,6 +28,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.domain.models.device import Aircon
 from app.core.domain.models.schedule import StoreSchedule
 
 
@@ -109,8 +110,9 @@ class UpdateAirconRequest(BaseModel):
         if not provided:
             raise ValueError("수정할 필드가 최소 하나 있어야 합니다.")
         # name/brand는 값을 비울 수 없음 (null 금지). model/install_location만 clear 허용.
+        # 비우기 금지 필드 목록은 도메인(Aircon.NON_CLEARABLE_FIELDS)이 단일 소유.
         # → explicit-null로 왔는지(provided에 포함 + 값 None)를 체크해 구분.
-        for non_nullable in ("name", "brand"):
+        for non_nullable in Aircon.NON_CLEARABLE_FIELDS:
             if non_nullable in provided and getattr(self, non_nullable) is None:
                 raise ValueError(f"{non_nullable}은(는) 비울 수 없습니다.")
         return self

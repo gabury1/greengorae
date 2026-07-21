@@ -59,6 +59,13 @@ class AirconStatus(StrEnum):
 
 
 class Aircon(BaseModel):
+    # ── 대시보드 PATCH 가변필드 정책 (단일 진실원) ──────────────────────────
+    # 부분수정으로 바꿀 수 있는 필드 화이트리스트. DTO(요청 스키마 검증)와
+    # repo.update_aircon(SET 컬럼)이 각자 리터럴로 갖던 목록을 도메인 한 곳으로 모은다.
+    MUTABLE_FIELDS: ClassVar[tuple[str, ...]] = ("name", "brand", "model", "install_location")
+    # 그중 값 비우기(null)를 금지하는 필드 — 나머지(model/install_location)만 clear 허용.
+    NON_CLEARABLE_FIELDS: ClassVar[tuple[str, ...]] = ("name", "brand")
+
     id: UUID
     store_id: UUID
     name: str
@@ -67,6 +74,7 @@ class Aircon(BaseModel):
     model: Optional[str] = None
     rated_kw: Optional[Decimal] = None  # 정격 냉방출력(kW). 금전 정밀도가 아니라도 반올림 오차 회피 위해 Decimal
     install_location: Optional[str] = None
+    # 신규 에어컨 초기 상태의 단일 진실원 — insert_aircon(어댑터)이 이 default를 참조한다.
     status: AirconStatus = AirconStatus.ACTIVE  # 신규 에어컨은 바로 가동 대상 — 기본 ACTIVE
     created_at: datetime
     updated_at: datetime

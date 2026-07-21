@@ -34,8 +34,8 @@ class PostgresDeviceRepository(DeviceRepository):
     `with` 종료 시 Session.close()의 암묵적 rollback으로 닫힌다.
     순수 CRUD·단건 SELECT는 SQLAlchemy Core `select()`/`insert()`/`update()`
     표현식(ORM 엔티티 `__table__`)으로 수행한다. upsert는 Postgres dialect
-    `pg_insert().on_conflict_do_update()` 표현식으로 수행하며, 배열 캐스팅·동적
-    SET·control FK 그래프 삭제가 얽힌 문장만 raw `text()`를 유지한다(후속 항목).
+    `pg_insert().on_conflict_do_update()` 표현식으로 수행하며, 배열 캐스팅·
+    control FK 그래프 삭제가 얽힌 문장만 raw `text()`를 유지한다(후속 항목).
     """
 
     def __init__(
@@ -229,7 +229,8 @@ class PostgresDeviceRepository(DeviceRepository):
                         rated_kw=rated_kw,
                         model=model,
                         install_location=install_location,
-                        status="ACTIVE",
+                        # 초기 status는 도메인 모델 default를 단일 진실원으로 참조(리터럴 'ACTIVE' 이중정의 제거).
+                        status=Aircon.model_fields["status"].default.value,
                         created_at=func.now(),
                         updated_at=func.now(),
                     )
@@ -248,30 +249,24 @@ class PostgresDeviceRepository(DeviceRepository):
         return self._aircon(row)
 
     def update_aircon(self, store_id: UUID, aircon_id: UUID, fields: dict) -> Aircon:
-        # allowlist된 컬럼만 SET에 넣는다 (SQL injection / 미허용 필드 차단).
-        allowed = ("name", "brand", "model", "install_location")
-        set_cols = [col for col in allowed if col in fields]
-        if not set_cols:
+        aircons = _AirconEntity.__table__
+        # 가변필드 화이트리스트는 도메인(Aircon.MUTABLE_FIELDS)이 단일 소유 — 그 컬럼만 SET에 담는다.
+        set_values = {col: fields[col] for col in Aircon.MUTABLE_FIELDS if col in fields}
+        if not set_values:
             # DTO/service에서 이미 막지만 방어적으로 현재 상태를 반환.
             existing = self.find_aircon(store_id, aircon_id)
             if existing is None:
                 raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
             return existing
-        # 컬럼명은 위 allowlist에서만 왔으므로 f-string 조립이 안전(값은 여전히 바인딩).
-        set_clause = ", ".join(f"{col} = :{col}" for col in set_cols) + ", updated_at = now()"
-        params = {
-            "id": str(aircon_id),
-            "store_id": str(store_id),
-            **{col: fields[col] for col in set_cols},
-        }
         try:
             with self.session_factory() as session:
+                # 동적 f-string SET → Core update().values(**dict). 컬럼은 도메인 화이트리스트에서만,
+                # 값은 바인딩 파라미터. WHERE는 id+store_id로 소유권 경계를 원자적으로 스코핑.
                 row = session.execute(
-                    text(
-                        f"UPDATE aircons SET {set_clause} "
-                        "WHERE id = :id AND store_id = :store_id RETURNING *"
-                    ),
-                    params,
+                    update(aircons)
+                    .where(aircons.c.id == aircon_id, aircons.c.store_id == store_id)
+                    .values(**set_values, updated_at=func.now())
+                    .returning(*aircons.c)
                 ).mappings().first()
                 session.commit()
         except IntegrityError as exc:

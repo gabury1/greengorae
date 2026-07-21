@@ -188,7 +188,14 @@ class _CapturingSession:
 
     def execute(self, statement, params=None):
         sql = " ".join(str(statement).split())
-        self.factory.executed.append((sql, params or {}))
+        if params is None:
+            # Core update() 표현식은 값을 statement에 바인딩한다 — 별도 params
+            # dict 대신 컴파일된 파라미터에서 꺼낸다(동적 f-string → Core 전환).
+            try:
+                params = dict(statement.compile().params)
+            except Exception:
+                params = {}
+        self.factory.executed.append((sql, params))
         return _FakeResult(row=self.factory.row)
 
     def commit(self):
@@ -237,27 +244,25 @@ class TestPostgresUpdateAirconDynamicSet:
         assert len(engine.executed) == 1
         sql, params = engine.executed[0]
 
-        # SET 절: 전달한 컬럼 + updated_at만 들어간다
+        # SET 절: 전달한 컬럼 + updated_at만 assign된다 (Core update().values())
         assert "UPDATE aircons SET" in sql
-        assert "name = :name" in sql
-        assert "model = :model" in sql
-        assert "updated_at = now()" in sql
-        # 생략된 키는 SET에 포함되지 않는다
-        assert "brand" not in sql
-        assert "install_location" not in sql
-        assert "RETURNING *" in sql
+        assert "name=:name" in sql
+        assert "model=:model" in sql
+        assert "updated_at=now()" in sql
+        # 생략된 키는 SET에 assign되지 않는다 (RETURNING 컬럼 목록엔 등장하므로 assign 형태로 확인)
+        assert "brand=:brand" not in sql
+        assert "install_location=:install_location" not in sql
+        assert "RETURNING" in sql
 
         # WHERE 절: id와 store_id 둘 다로 스코핑 (원자적 소유권 경계 — TOCTOU 방지)
-        assert "id = :id" in sql
-        assert "store_id = :store_id" in sql
+        assert "aircons.id" in sql
+        assert "aircons.store_id" in sql
 
-        # 파라미터: None(클리어)도 그대로 바인딩된다
-        assert params == {
-            "id": str(aircon_id),
-            "store_id": str(store_id),
-            "name": "새이름",
-            "model": None,
-        }
+        # 파라미터: 전달값(None 클리어 포함)과 스코핑 UUID가 바인딩된다
+        assert params["name"] == "새이름"
+        assert params["model"] is None
+        assert aircon_id in params.values()
+        assert store_id in params.values()
 
         # RETURNING row → _aircon 매핑 검증
         assert isinstance(result, Aircon)
@@ -325,10 +330,8 @@ class TestPostgresUpdateAirconDynamicSet:
         repo.update_aircon(store_id, aircon_id, {"name": "이름"})
 
         sql, params = engine.executed[0]
-        assert "WHERE id = :id AND store_id = :store_id" in sql or (
-            "id = :id" in sql and "store_id = :store_id" in sql
-        )
-        assert params["store_id"] == str(store_id)
+        assert "aircons.id" in sql and "aircons.store_id" in sql
+        assert store_id in params.values()
 
 
 def _client_with(store_id, aircon):
