@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import func, insert, literal, select, text, update
+from sqlalchemy import delete, func, insert, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
@@ -18,7 +18,13 @@ from app.core.adapters.outbound.persistence.orm.device import (
     Hub as _HubEntity,
     Node as _NodeEntity,
 )
-from app.core.adapters.outbound.persistence.orm.store import Store as _StoreEntity
+from app.core.adapters.outbound.persistence.orm.store import (
+    ControlDecision as _ControlDecisionEntity,
+    ControlPolicy as _ControlPolicyEntity,
+    DashboardAcControlRequest as _DashboardAcControlRequestEntity,
+    DeviceCommand as _DeviceCommandEntity,
+    Store as _StoreEntity,
+)
 from app.core.ports.device_repository import DeviceRepository
 from app.core.domain.models.device import Aircon, DeviceStatus, Hub, Node
 from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
@@ -34,8 +40,10 @@ class PostgresDeviceRepository(DeviceRepository):
     `with` 종료 시 Session.close()의 암묵적 rollback으로 닫힌다.
     순수 CRUD·단건 SELECT는 SQLAlchemy Core `select()`/`insert()`/`update()`
     표현식(ORM 엔티티 `__table__`)으로 수행한다. upsert는 Postgres dialect
-    `pg_insert().on_conflict_do_update()` 표현식으로 수행하며, 배열 캐스팅·
-    control FK 그래프 삭제가 얽힌 문장만 raw `text()`를 유지한다(후속 항목).
+    `pg_insert().on_conflict_do_update()` 표현식으로 수행한다. control FK 그래프
+    삭제(delete_aircon)도 orm/store.py에 매핑된 control 테이블 엔티티로 Core
+    `delete()`를 조합해 raw SQL 없이 같은 세션(=트랜잭션)에서 원자 삭제하며,
+    삭제 순서(자식→부모)는 FK 의존 순서 그대로 보존한다 — raw `text()`는 없다.
     """
 
     def __init__(
@@ -288,25 +296,36 @@ class PostgresDeviceRepository(DeviceRepository):
         합의된 의미론(docs/api/dashboard-api.md): 노드 해제 후 레코드 hard delete.
         FK(NO ACTION)가 걸린 제어 흔적(명령/판단/제어요청/정책)을 같은 트랜잭션에서
         먼저 정리해야 한다 — 안 하면 명령 이력이 생긴 에어컨은 FK 위반으로 500.
+
+        control 테이블(device_commands/control_decisions/dashboard_ac_control_requests/
+        control_policies)은 다른 바운디드 컨텍스트 소유지만, "session=메서드" 경계
+        아래서 원자 삭제를 보장하려면 이 한 트랜잭션 안에서 함께 정리해야 한다(별도
+        control 저장소로 분리하면 트랜잭션이 쪼개져 원자성이 깨진다). 표현 방식만
+        raw SQL → orm/store.py에 이미 매핑된 control 엔티티 기반 Core `delete()`로
+        바꿔 문자열 SQL을 제거하고, 삭제 순서(FK 의존 순서)는 그대로 보존한다.
         """
-        params = {"id": str(aircon_id)}
+        aircons = _AirconEntity.__table__
+        commands = _DeviceCommandEntity.__table__
+        decisions = _ControlDecisionEntity.__table__
+        requests = _DashboardAcControlRequestEntity.__table__
+        policies = _ControlPolicyEntity.__table__
         with self.session_factory() as session:
             # 삭제 순서가 곧 FK 의존 순서 — 자식(commands)→판단→요청→정책→부모(aircons).
             # device_commands는 aircon_id 직접 참조 + decision 경유 참조 둘 다 끊어야 한다.
             session.execute(
-                text(
-                    """
-                    DELETE FROM device_commands
-                    WHERE aircon_id = :id
-                       OR decision_id IN (SELECT id FROM control_decisions WHERE aircon_id = :id)
-                    """
-                ),
-                params,
+                delete(commands).where(
+                    or_(
+                        commands.c.aircon_id == aircon_id,
+                        commands.c.decision_id.in_(
+                            select(decisions.c.id).where(decisions.c.aircon_id == aircon_id)
+                        ),
+                    )
+                )
             )
-            session.execute(text("DELETE FROM control_decisions WHERE aircon_id = :id"), params)
-            session.execute(text("DELETE FROM dashboard_ac_control_requests WHERE aircon_id = :id"), params)
-            session.execute(text("DELETE FROM control_policies WHERE aircon_id = :id"), params)
-            result = session.execute(text("DELETE FROM aircons WHERE id = :id"), params)
+            session.execute(delete(decisions).where(decisions.c.aircon_id == aircon_id))
+            session.execute(delete(requests).where(requests.c.aircon_id == aircon_id))
+            session.execute(delete(policies).where(policies.c.aircon_id == aircon_id))
+            result = session.execute(delete(aircons).where(aircons.c.id == aircon_id))
             session.commit()
         return result.rowcount > 0
 
@@ -335,28 +354,30 @@ class PostgresDeviceRepository(DeviceRepository):
 
     def find_aircons_with_nodes(self, store_id: UUID) -> list[AirconWithNodes]:
         # N+1 회피: 에어컨 목록 1쿼리 + 소속 노드 전량 1쿼리로 당겨 파이썬에서 조립.
+        aircons = _AirconEntity.__table__
+        nodes = _NodeEntity.__table__
+        hubs = _HubEntity.__table__
         with self.session_factory() as session:
             aircon_rows = session.execute(
-                text("SELECT * FROM aircons WHERE store_id = :store_id ORDER BY created_at"),
-                {"store_id": str(store_id)},
+                select(aircons)
+                .where(aircons.c.store_id == store_id)
+                .order_by(aircons.c.created_at)
             ).mappings().all()
 
             if not aircon_rows:
                 return []
 
-            aircon_ids = [str(row["id"]) for row in aircon_rows]
+            # uuid[] 캐스팅 raw SQL 제거 — Core `.in_()`이 UUID 목록을 바인딩 파라미터로
+            # 펼쳐 준다(구 `= ANY(CAST(:ids AS uuid[]))`와 동일 결과, 문자열 캐스팅 불필요).
+            aircon_ids = [row["id"] for row in aircon_rows]
             # 노드는 hub 경유로 store에 묶이므로 JOIN hubs로 매장 경계를 이중 확인.
             node_rows = session.execute(
-                text(
-                    """
-                    SELECT n.*
-                    FROM nodes n
-                    JOIN hubs h ON h.id = n.hub_id
-                    WHERE h.store_id = :store_id
-                      AND n.aircon_id = ANY(CAST(:aircon_ids AS uuid[]))
-                    """
-                ),
-                {"store_id": str(store_id), "aircon_ids": aircon_ids},
+                select(nodes)
+                .select_from(nodes.join(hubs, hubs.c.id == nodes.c.hub_id))
+                .where(
+                    hubs.c.store_id == store_id,
+                    nodes.c.aircon_id.in_(aircon_ids),
+                )
             ).mappings().all()
 
         # aircon_id → 노드 목록. 슬롯(센서/IR) 조립은 도메인(from_nodes)에 위임.
