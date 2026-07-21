@@ -1,3 +1,4 @@
+"""모바일 목표 온도범위 변경 유스케이스 — 요청값을 검증해 매장 설정에 반영한다."""
 import logging
 
 from pydantic import ValidationError
@@ -15,6 +16,7 @@ class UpdateMobileTemperatureRangeUsecase:
         self.repo = repo
 
     def execute(self, session: CurrentSession, request) -> MobileTemperatureRange:
+        """온도범위 요청을 검증해 매장에 저장하고, 대상 없으면 도메인 에러로 승격한다."""
         try:
             requested_range = MobileTemperatureRange(min_c=request.min_c, max_c=request.max_c)
         except ValidationError as exc:

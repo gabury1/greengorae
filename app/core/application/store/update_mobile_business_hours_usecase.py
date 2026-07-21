@@ -1,16 +1,3 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · Use Case   [폴더: application/store]
-# 왜 이 레이어인가: 모바일 영업시간 변경이라는 단일 유스케이스를 조율한다. 요청 페이로드를
-#   정규화·검증한 뒤 SensorRepository 포트로 저장을 위임하고, 없으면 도메인 오류로 번역해 던지고
-#   감사 로그를 남긴다. 직접 I/O(DB/HTTP)는 하지 않고 오로지 포트를 경유하며, 자신은 driving측과
-#   저장소 포트 사이의 조정자 역할만 한다.
-# 의존 규칙: application → ports·domain·common만 참조. adapters·fastapi·sqlalchemy 직접 import 금지.
-# 경계 점검: ✅ import는 app.common.error(공통), app.core.application.auth.current_session(같은 application),
-#   app.core.ports.repository.SensorRepository(포트)뿐 — 어댑터/프레임워크/구체 저장소를 직접 참조하지 않고
-#   저장은 line 27 self.repo(포트) 경유. 규칙 준수.
-#   참고: 시간·요일 정규화/검증 규칙(_normalize_*, _parse_time 등)은 순수 로직이라 domain service로 추출
-#   가능한 후보지만, 현재 어떤 인프라도 참조하지 않으므로 의존 방향 위반은 아님.
-#═══════════════════════════════════════════════════════
 """모바일 앱에서 넘어온 영업시간(주간 스케줄 + 날짜별 override) 변경 유스케이스.
 
 핵심 책임:
@@ -44,6 +31,7 @@ class UpdateMobileBusinessHoursUsecase:
         self.repo = repo
 
     def execute(self, session: CurrentSession, request) -> dict:
+        """영업시간 요청을 정규화·검증해 매장에 저장하고, 대상 없으면 도메인 에러로 승격한다."""
         normalized = {
             "weekly": self._normalize_weekly(request.weekly),
             "overrides": self._normalize_overrides(request.overrides),

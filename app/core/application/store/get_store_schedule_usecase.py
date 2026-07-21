@@ -15,6 +15,7 @@ class GetStoreScheduleUsecase:
         self.repo = repo
 
     def execute(self, store_id: str) -> StoreSchedule:
+        """매장 스케줄을 조회해 과거 special_days를 제거한 뒤 반환한다(없으면 도메인 에러)."""
         schedule = self.repo.get_store_schedule(store_id)
         if schedule is None:
             raise AppException(DashboardErrorCode.STORE_NOT_FOUND)

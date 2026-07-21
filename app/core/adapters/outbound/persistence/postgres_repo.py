@@ -337,6 +337,7 @@ class PostgresRepository(SensorRepository):
         ]
 
     def create_store(self, name: str, store_type: str, address: str) -> str:
+        """매장 행과 기본 제어정책을 한 트랜잭션으로 생성하고 새 store_id를 반환한다."""
         store_id = str(uuid7())
         with self.engine.begin() as conn:
             conn.execute(
@@ -396,6 +397,7 @@ class PostgresRepository(SensorRepository):
         return store_id
 
     def list_dashboard_store_summaries(self) -> list[DashboardStoreSummary]:
+        """대시보드 매장 목록용 요약(상태·온라인 집계 포함) 리스트를 반환한다."""
         with self.engine.connect() as conn:
             rows = conn.execute(
                 text(
@@ -475,6 +477,7 @@ class PostgresRepository(SensorRepository):
         ]
 
     def get_dashboard_store_detail(self, store_id: str) -> Optional[DashboardStoreDetail]:
+        """대시보드 매장 상세(여러 도메인 집계 조립) projection을 반환한다(없으면 None)."""
         with self.engine.connect() as conn:
             store = conn.execute(
                 text(
@@ -1123,6 +1126,7 @@ class PostgresRepository(SensorRepository):
         )
 
     def get_mobile_settings(self, store_id: str) -> Optional[MobileSettings]:
+        """매장의 모바일 설정(온도범위·영업시간)을 조회한다(없으면 None)."""
         with self.engine.connect() as conn:
             row = conn.execute(
                 text(
@@ -1171,6 +1175,7 @@ class PostgresRepository(SensorRepository):
         min_c: float,
         max_c: float,
     ) -> Optional[MobileTemperatureRange]:
+        """매장 대표 제어정책의 목표 온도범위를 갱신하고 반영된 값을 반환한다(대상 없으면 None)."""
         with self.engine.begin() as conn:
             row = conn.execute(
                 text(
@@ -1208,6 +1213,7 @@ class PostgresRepository(SensorRepository):
         store_id: str,
         business_hours: dict,
     ) -> Optional[dict]:
+        """매장 영업시간(JSONB)을 교체하고 저장된 값을 반환한다(대상 없으면 None)."""
         with self.engine.begin() as conn:
             row = conn.execute(
                 text(
@@ -1291,6 +1297,7 @@ class PostgresRepository(SensorRepository):
         ]
 
     def get_mobile_home_snapshot(self, store_id: str) -> Optional[MobileHomeSnapshot]:
+        """모바일 홈용 매장 현황 스냅샷(정책·센서·제어 상태 집계)을 반환한다(없으면 None)."""
         with self.engine.connect() as conn:
             row = conn.execute(
                 text(

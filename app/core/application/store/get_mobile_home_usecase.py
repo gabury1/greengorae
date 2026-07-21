@@ -1,3 +1,4 @@
+"""모바일 홈(매장 현황) 조회 유스케이스 — 스냅샷·존별 리딩을 모아 홈 화면 응답을 조립한다."""
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
@@ -24,6 +25,7 @@ class GetMobileHomeUsecase:
         self.savings_estimate_service = SavingsEstimateService()
 
     def execute(self, session: CurrentSession):
+        """매장 스냅샷·존별 리딩을 조회해 홈 화면 응답(자동제어·쾌적·freshness 등)을 조립한다."""
         snapshot = self.repo.get_mobile_home_snapshot(session.store_id)
         if snapshot is None:
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND)
@@ -57,6 +59,7 @@ class GetMobileHomeUsecase:
         }
 
     def _automation(self, snapshot: MobileHomeSnapshot) -> dict:
+        """자동제어 상태(paused/inactive/running)와 라벨을 판정한다."""
         if snapshot.pause_reflected_at is not None:
             return {
                 "status": "paused",
@@ -76,6 +79,7 @@ class GetMobileHomeUsecase:
         }
 
     def _freshness(self, snapshot: MobileHomeSnapshot, server_time: datetime) -> dict:
+        """마지막 센서 수신 경과로 freshness(fresh/delayed/stale/no_data)를 판정한다."""
         if snapshot.latest_sensor_seen_at is None:
             return {
                 "status": "no_data",
@@ -130,6 +134,7 @@ class GetMobileHomeUsecase:
         return server_time - seen_at >= ZONE_READING_STALE_AFTER
 
     def _comfort(self, temperature: float | None, snapshot: MobileHomeSnapshot) -> dict:
+        """comfort 상태와 사용자 안내 메시지를 조립한다."""
         status = self._comfort_status(temperature, snapshot)
         messages = {
             "unknown": "쾌적 상태를 판단할 데이터가 부족합니다",
@@ -192,6 +197,7 @@ class GetMobileHomeUsecase:
         snapshot: MobileHomeSnapshot,
         server_time: datetime,
     ) -> dict | None:
+        """freshness·automation·comfort를 우선순위로 훑어 가장 시급한 알림 하나를 고른다(없으면 None)."""
         if freshness_status == "no_data":
             return {
                 "level": "warning",
@@ -256,6 +262,7 @@ class GetMobileHomeUsecase:
         }
 
     def _iso_or_none(self, value: datetime | None) -> str | None:
+        """datetime을 ISO 문자열로 변환하고, None이면 None을 반환한다."""
         if value is None:
             return None
         return value.isoformat()

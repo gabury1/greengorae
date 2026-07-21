@@ -19,6 +19,10 @@ class SaveStoreScheduleUsecase:
         self.repo = repo
 
     def execute(self, store_id: str, schedule: StoreSchedule) -> StoreSchedule:
+        """과거 special_days를 정리한 스케줄을 저장하고, 매장 없으면 도메인 에러로 승격한다.
+
+        라우터가 넘기는 StoreScheduleRequest는 도메인 StoreSchedule의 별칭이므로 타입이 일치한다.
+        """
         cleaned = strip_past_special_days(schedule, datetime.now(timezone.utc))
         removed_past_special_days = (
             len(schedule.operating.special_days) - len(cleaned.operating.special_days)
