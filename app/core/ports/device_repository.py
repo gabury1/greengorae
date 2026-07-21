@@ -1,25 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Ports · 계약   [폴더: ports]
-# 왜 이 레이어인가: 허브/노드/에어컨 영속화가 필요한 도메인·유스케이스가 의존할
-#   저장소 인터페이스(Protocol)를 '정의만' 한다. 실제 DB/SQL 코드는 한 줄도 없고
-#   메서드 본문은 전부 `...`. 즉 "무엇이 필요한가"만 선언하고 "어떻게"는 어댑터에 위임 —
-#   의존성 역전의 축(도메인이 인프라를 모르게 하는 계약).
-# 의존 규칙: ports는 순수 계약. domain 모델(엔티티/값객체)만 참조 가능, 어댑터·DB·프레임워크 금지.
-# 경계 점검: ✅ import는 stdlib(decimal/typing/uuid)와 app.core.domain.models(device·composite) 뿐.
-#   SQLAlchemy·Session·구체 리포지토리 등 인프라 참조 0. 계약이 도메인만 바라봐 화살표 방향(안→핵) 준수.
-#═══════════════════════════════════════════════════════
-"""허브·노드·에어컨 영속화를 위한 저장소 포트(계약).
-
-핵심 책임:
-- 도메인/애플리케이션이 기대하는 저장소 연산(upsert/insert/update/delete/find)의 시그니처만 규정.
-- 반환·인자 타입을 도메인 모델(Hub, Node, Aircon)과 조합 뷰(HubWithNodes, AirconWithNodes)로 고정해
-  호출측이 구현 세부(DB 스키마·SQL)에 물들지 않게 격리.
-
-주요 협력자:
-- 안쪽: app.core.domain.models.device / composite 의 순수 도메인 타입.
-- 바깥쪽(런타임): 이 Protocol을 실제로 구현하는 outbound 어댑터(DB 리포지토리)가 주입됨 —
-  단, 그 어댑터는 이 파일이 아니라 adapters 레이어에 존재한다.
-"""
+"""허브·노드·에어컨 영속화를 위한 저장소 포트(계약)."""
 from decimal import Decimal
 from typing import Optional, Protocol, runtime_checkable
 from uuid import UUID

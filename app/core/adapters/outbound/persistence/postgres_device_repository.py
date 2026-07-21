@@ -1,29 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/persistence]
-# 왜 이 레이어인가: DeviceRepository 포트(계약)를 Postgres/SQLAlchemy로 '구현'한다.
-#   허브·노드·에어컨의 upsert/조회/삭제를 raw SQL(text())로 실제 DB에 수행하고,
-#   RowMapping을 도메인 모델(Hub/Node/Aircon, AirconWithNodes/HubWithNodes)로 조립해
-#   반환한다. 즉 애플리케이션이 포트 뒤에서 부르는 "안→바깥으로 나가는 문".
-# 의존 규칙: 바깥→안만 허용. 어댑터는 ports·domain을 import해도 되지만,
-#   application(유스케이스)이나 inbound 어댑터를 역참조하면 안 된다.
-# 경계 점검: ✅ import가 ports(device_repository)·domain(models.device/composite)·
-#   common(error)·인프라(sqlalchemy)뿐 — 애플리케이션/인바운드 역참조 없음.
-#   포트를 상속(DeviceRepository)해 계약을 만족하고, SQLAlchemy IntegrityError를
-#   경계에서 AppException(도메인 에러)으로 변환(L222-230, 258-264)해 인프라 예외가
-#   안쪽으로 새지 않게 막는다 — outbound 어댑터의 정석.
-#═══════════════════════════════════════════════════════
-"""DeviceRepository 포트의 Postgres 구현 어댑터.
-
-목적: 그린고래 매장의 IoT 장비 인벤토리(허브·노드·에어컨)를 Postgres에 영속화/조회한다.
-핵심 책임:
-  - upsert_hub/upsert_node: heartbeat·센서 리포트 수신 시 장비 등록 및 last_seen 갱신.
-  - 에어컨 CRUD 및 노드↔에어컨 매핑, 매장별 조회(포트 계약 이행).
-  - DB의 raw status를 '_display_status'로 lazy 오프라인 판정해 도메인 모델로 조립.
-주요 협력자:
-  - 포트: app.core.ports.device_repository.DeviceRepository (이 클래스가 구현).
-  - 도메인: models.device(Aircon/Hub/Node), models.composite(AirconWithNodes/HubWithNodes).
-  - 인프라: SQLAlchemy Engine(주입), Postgres. 에러는 app.common.error로 변환.
-"""
+"""DeviceRepository 포트의 Postgres 구현 어댑터."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone

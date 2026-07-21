@@ -1,29 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Inbound(driving)   [폴더: adapters/inbound]
-# 왜 이 레이어인가: FastAPI APIRouter로 HTTP 엔드포인트를 노출하고, 경로/쿼리/바디를
-#   Depends로 주입받은 Usecase·Service 호출로 번역만 한다. 자기 비즈니스 규칙이 전혀 없고
-#   결과를 success()로 포장해 돌려줄 뿐 — 전형적인 "바깥→안"으로 들어오는 문(driving adapter).
-# 의존 규칙: adapters → application → domain (안쪽만 import 가능). fastapi/DTO 등 프레임워크
-#   의존은 이 바깥 레이어에서만 허용. 반대로 application/domain이 이 파일을 import하면 안 됨.
-# 경계 점검: ✅ 화살표 방향은 모두 안쪽/동일레이어(fastapi=자기 인프라, application 유스케이스,
-#   같은 inbound의 dto, domain.services)로 위반 없음. domain이나 outbound 구현을 역참조하지 않음.
-#   [주의(위반 아님)] line24·34·53의 report_history/send_command/command_history는 application
-#   유스케이스를 거치지 않고 domain.services(CommandService/ReportService)를 직접 호출한다.
-#   방향은 여전히 안쪽이라 규칙 위반은 아니지만, application 조율 계층을 건너뛴 지름길이라
-#   조율 로직이 늘어나면 유스케이스로 승격하는 편이 일관적이다.
-#═══════════════════════════════════════════════════════
-"""디바이스(허브/노드) 제어 HTTP 인바운드 어댑터.
-
-목적: 그린고래 매장 에어컨 허브·노드에 대한 명령/상태/리셋/설정 REST 엔드포인트 제공.
-핵심 책임: HTTP 요청을 파싱해 알맞은 애플리케이션 유스케이스 또는 도메인 서비스로 위임하고,
-  공통 응답 포맷(success)으로 감싼다. 인증이 필요한 쓰기 계열은 라우터 데코레이터 레벨에서
-  api_key_verifier 의존성으로 방어한다.
-주요 협력자:
-  - Application: HubStatusUsecase, TestUsecase, ResetHubUsecase, ResetNodeUsecase,
-    SetIntervalUsecase, SetProtocolUsecase (조율이 필요한 유스케이스)
-  - Domain services: CommandService, ReportService (조회/명령 로그 등 단순 위임)
-  - Common: dependencies(DI 배선), response(success), inbound DTO(SetIntervalRequest 등)
-"""
+"""디바이스(허브/노드) 제어 HTTP 인바운드 어댑터."""
 from fastapi import APIRouter, Depends
 
 from app.common.dependencies import (
