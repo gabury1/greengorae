@@ -1,18 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Common · 크로스커팅 (DI 배선 / 조합 루트)   [폴더: app/common]
-# 왜 이 레이어인가: 이 파일은 자기 비즈니스 로직이 없다. FastAPI의 Depends/Security 훅에
-#   물릴 provider 함수들을 정의해, AppContainer(조합 루트)가 이미 조립해둔 유스케이스·도메인
-#   서비스 인스턴스를 request.app.state에서 꺼내 라우터에 주입한다. 즉 "어떤 유스케이스를
-#   어떤 엔드포인트에 꽂을지"를 배선하는 크로스커팅 배선표이지, 특정 레이어의 알맹이가 아니다.
-#   (bearer 파싱·API 키 검증 같은 얇은 인증 게이트도 여기서 프레임워크 훅으로 노출한다.)
-# 의존 규칙: 조합 루트/배선이므로 안쪽(application·ports·domain)과 프레임워크(fastapi)를
-#   동시에 알아도 되는 특권 지점. 단, 여전히 outbound 어댑터 구현(sqlalchemy/mqtt/http
-#   client 등)을 직접 import하면 안 되고 반드시 컨테이너 경유로만 구체 구현을 만진다.
-# 경계 점검: ✅ import는 fastapi, app.common.container(조합 루트), app.core.application·
-#   app.core.ports·app.core.domain.services(안쪽 계약/유스케이스)뿐 — outbound 어댑터
-#   구체 클래스(DB/MQTT/HTTP 구현)를 직접 참조하지 않고 전부 get_container(...) 를 거쳐
-#   해석한다. domain/application을 프레임워크로 오염시키지도 않는다(오염은 이 배선층에만 격리).
-# ═══════════════════════════════════════════════════════
 """FastAPI 의존성 주입 배선 모듈.
 
 목적: HTTP 라우터가 `Depends(...)`로 요청할 유스케이스·도메인 서비스·인증 게이트를
@@ -23,6 +8,10 @@ provider 함수로 노출한다. 실제 객체 생성은 하지 않고, 조합 �
 - 유스케이스/도메인 서비스 provider: 컨테이너에서 인스턴스를 조회해 타입 힌트와 함께 주입.
 - 인증 게이트: bearer 토큰 파싱(get_bearer_token), 세션 해석(get_current_session*),
   대시보드 관리자 세션(get_dashboard_admin_session), API 키 검증(get_*api_key_verifier).
+
+배선 규약: outbound 어댑터 구현(sqlalchemy/mqtt/http client 등)을 직접 import하지 않는다 —
+구체 구현은 반드시 컨테이너 경유로만 해석한다. 프레임워크(fastapi) 결합도 이 배선층에만 격리하고
+domain/application으로 새어나가지 않게 한다.
 
 주요 협력자: AppContainer(모든 usecase/service 보유), app.core.application 유스케이스들,
 app.core.ports.DashboardAdminSession(계약 타입), app.core.domain.services(Command/Report),

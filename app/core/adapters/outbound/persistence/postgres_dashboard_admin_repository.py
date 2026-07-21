@@ -1,16 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/persistence]
-# 왜 이 레이어인가: DashboardAdmin 조회/바인딩 포트를 실제 Postgres로 '구현'한다.
-#   원시 SQL을 SQLAlchemy Engine으로 발행하고 그 row를 도메인 값객체
-#   (DashboardAdminSession)로 매핑해 돌려준다 — 안(애플리케이션)→바깥(DB)으로
-#   나가는 문. 자기 비즈니스 규칙은 없고 영속성 세부만 담는다.
-# 의존 규칙: 어댑터는 안쪽(ports·domain)을 향해 의존해도 되고, 인프라(sqlalchemy)를
-#   직접 붙잡아도 되는 유일한 바깥층. 단 애플리케이션/도메인이 이 파일을 역으로
-#   import하면 안 된다(반드시 포트를 통해 주입받아야).
-# 경계 점검: ✅ import는 sqlalchemy(인프라)와 ports.dashboard_auth(계약)뿐 —
-#   포트가 정의한 DashboardAdminSession으로만 결과를 표현하고, application 내부를
-#   역참조하지 않는다. 화살표가 바깥→안으로만 흐른다.
-# ═══════════════════════════════════════════════════════
 """플랫폼 대시보드 관리자(platform admin) 조회·바인딩용 Postgres 아웃바운드 어댑터.
 
 핵심 책임:

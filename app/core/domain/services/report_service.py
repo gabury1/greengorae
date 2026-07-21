@@ -1,15 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · Use Case   [폴더: domain/services]
-# 왜 이 레이어인가: 순수 도메인 규칙을 담기보다, MQTT로 들어온 센서 리포트 처리라는
-#   유스케이스를 '조율'한다 — 디바이스 자동등록 서비스를 부르고, SensorRepository 포트로
-#   원본(runtime)·시계열(public)을 저장하며, 온도 유무로 이벤트를 분기·로깅한다. 저장·I/O가
-#   본질(부작용 있음)이고 규칙은 얇으므로 폴더명(domain/services)과 달리 실질은 Use Case다.
-# 의존 규칙: 안쪽만 참조 — ports·domain만 import, adapters/fastapi/sqlalchemy 직접 import 금지.
-#   실제 I/O는 반드시 포트(SensorRepository) 경유, 구체 구현을 직접 알면 안 됨.
-# 경계 점검: ✅ import는 app.core.domain.models(SensorReport)·ports.repository(SensorRepository)와
-#   동레이어 domain.services(DeviceRegistrationService, TYPE_CHECKING) + stdlib logging뿐.
-#   어댑터/ORM/HTTP 직접 참조 없음. 저장은 전부 self.repo(포트)로만 나가므로 의존 화살표 안쪽 유지.
-# ═══════════════════════════════════════════════════════
 """센서 리포트 처리 유스케이스.
 
 목적: MQTT로 수신한 센서 리포트를 받아 DB에 영속화하는 인바운드 유스케이스를 조율한다.
@@ -20,6 +8,9 @@
   - 조회 유스케이스(이력/최신 허브/노드별 최신) 제공.
 주요 협력자: SensorRepository(driven 포트, 저장·조회), DeviceRegistrationService(동레이어
   서비스, 허브/노드 upsert), SensorReport(도메인 값객체). 실제 인프라는 전부 포트 뒤에 있다.
+
+※ 배치 스멜: 폴더는 domain/services지만 실제 역할은 포트를 조율하는 애플리케이션 유스케이스다.
+  리팩터 시 core/application으로 옮기는 게 맞다(의존 화살표 위반은 아님).
 """
 
 from __future__ import annotations

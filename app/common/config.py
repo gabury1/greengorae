@@ -1,14 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Common · 크로스커팅 (설정)   [폴더: app/common]
-# 왜 이 레이어인가: 앱 전역 설정(BaseSettings)을 단일 지점에서 정의·파싱한다.
-#   MQTT·DB·JWT·OAuth·Loki 등 모든 어댑터/유스케이스가 참조하는 환경변수 배선 값이라
-#   특정 레이어(ports/domain/application/adapters)에 속하지 않고 전 레이어를 횡단한다.
-#   비즈니스 규칙이 아니라 "환경에서 값을 읽어 타입으로 굳히는" 인프라 설정 관심사.
-# 의존 규칙: 크로스커팅은 어느 레이어에도 안기지 않고 모두에게 읽힌다. 단 도메인이
-#   이걸 import하면 도메인 순수성이 깨지므로, 설정은 어댑터·애플리케이션 배선 지점에서만 주입되어야 한다.
-# 경계 점검: ✅ import는 pydantic_settings 하나뿐 — ports/domain/application/adapters 어느 것도
-#   역참조하지 않는다. 순수 설정 값객체+파생 property만 있고 I/O·프레임워크(fastapi/sqlalchemy) 결합 없음.
-# ══════════════════════════════════════════════════════
 """앱 전역 설정 소스(single source of truth).
 
 목적: TEMPIO_* 환경변수 / .env를 pydantic BaseSettings로 읽어 타입 안전한 Settings로 굳힌다.
@@ -16,6 +5,8 @@
   - 인프라 접속값(MQTT 브로커, database_url) 및 인증/토큰 정책(JWT·OAuth·Supabase) 보관
   - 오프라인 판정 임계·ACK TTL 등 "조회 시 표시만" 하는 파생 임계값 정의(DB 불변)
   - 콤마구분 문자열 → 리스트 파싱, 환경명 기반 부울 판정 등 파생 property 제공
+사용 규칙: 도메인이 Settings를 직접 import하면 도메인 순수성이 깨진다 — 설정은 어댑터·배선
+  지점(main/container)에서 읽어 안쪽으로 주입한다.
 주요 협력자: 값을 소비하는 모든 어댑터(MQTT/HTTP/DB)와 애플리케이션 배선 코드.
   이 파일 자체는 아무 레이어도 import하지 않는 잎(leaf) 모듈이다.
 """

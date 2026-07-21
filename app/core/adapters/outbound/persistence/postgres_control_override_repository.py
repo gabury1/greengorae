@@ -1,16 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/persistence]
-# 왜 이 레이어인가: ControlOverrideRepository '포트'를 SQLAlchemy Engine + 생 SQL로
-#   '구현'하는 driven 어댑터다. control_overrides 테이블 CRUD, 축 유니크 불변식 유지,
-#   만기 상태전이 트랜잭션 등 실제 Postgres I/O가 여기서 일어난다(안→바깥으로 나가는 문).
-#   비즈니스 규칙을 새로 만들지 않고, 포트 계약을 인프라 기술로 번역할 뿐이다.
-# 의존 규칙: 어댑터는 안쪽(ports·domain)을 향해서만 의존. 포트를 상속해 구현하고
-#   도메인 모델을 재료로 쓴다. application/inbound 어댑터를 역참조하면 안 된다.
-# 경계 점검: ✅ import는 domain(models.schedule.ControlOverride) + ports
-#   (control_override_repository.ControlOverrideRepository) + 인프라(sqlalchemy·uuid6·json).
-#   포트를 상속(class ...(ControlOverrideRepository))하고 application/inbound은 전혀
-#   참조하지 않는다 — 화살표가 바깥→안으로 올바르게 향한다.
-# ═══════════════════════════════════════════════════════
 """Postgres 구현체 — ControlOverrideRepository 포트.
 
 control_overrides 테이블에 대한 CRUD + 축 유니크 불변식 유지.

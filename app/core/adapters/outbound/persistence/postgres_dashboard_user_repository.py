@@ -1,15 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/persistence]
-# 왜 이 레이어인가: dashboard_user_repository 포트가 정의한 계약(list/get/create/update/
-#   suspend user, membership CRUD, owner transfer)을 실제 Postgres(SQLAlchemy Engine + raw SQL)로
-#   '구현'한다. 자체 비즈니스 규칙을 정하는 게 아니라, 도메인이 요구한 저장·조회·상태전이 요청을
-#   인프라(DB 트랜잭션·advisory lock·SELECT FOR UPDATE)로 번역하는 안→바깥 나가는 문이다.
-# 의존 규칙: adapters → ports/domain 방향만 허용. 포트가 정의한 타입/DTO에 의존하고 그 계약을 만족시킬 것.
-#   application·inbound 어댑터를 역참조하면 안 됨. DB 세부(SQL·SQLAlchemy)는 이 레이어에 갇혀야 함.
-# 경계 점검: ✅ import는 sqlalchemy·uuid6(인프라), app.common.error(크로스커팅),
-#   app.core.ports.dashboard_user_repository(구현 대상 포트의 계약 타입)뿐 —
-#   application/inbound/도메인서비스를 역참조하지 않고, 반환은 전부 포트 DTO(DashboardUser 등)라 계약을 정직히 만족.
-# ═══════════════════════════════════════════════════════
 """Postgres 구현 — Dashboard 회원(member)·소속(membership) 저장소 어댑터.
 
 목적: `app.core.ports.dashboard_user_repository`가 선언한 저장소 포트를 SQLAlchemy Engine과

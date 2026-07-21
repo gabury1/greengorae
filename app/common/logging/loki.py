@@ -1,15 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Common · 크로스커팅 (로깅 인프라)   [폴더: logging]
-# 왜 이 레이어인가: 이 파일은 사업 규칙이나 유스케이스를 하나도 담지 않는다.
-#   앱 어디서나 발생하는 로그 레코드를 큐에 실어 백그라운드 스레드에서 Loki(외부 관측 인프라)로
-#   push하는 로깅 파이프라인을 '조립·구현'할 뿐이다. 스트림 라벨 체계·큐 drop 정책·graceful
-#   shutdown 같은 순수 로깅/운영 관심사만 다룬다 → 모든 레이어를 횡단하는 크로스커팅 관심사.
-# 의존 규칙: Common은 어느 레이어에도 속하지 않는 지원 코드. domain/application/adapters의
-#   구체 타입을 import하면 안 되고(역방향 결합 유발), 외부 인프라 라이브러리와 같은 common 유틸만 쓴다.
-# 경계 점검: ✅ import는 stdlib(logging/queue/time/sys) + 외부 인프라(requests, logging_loki) +
-#   같은 common 모듈(app.common.logging.context/formatter)뿐. domain·application·adapters·fastapi를
-#   전혀 참조하지 않는다. 로깅 인프라가 사업 코드를 모르는 올바른 방향이라 위반 없음.
-# ═══════════════════════════════════════════════════════
 """Loki 로그 전송 파이프라인 조립 모듈.
 
 목적: 앱 로그를 논블로킹 큐에 담아 백그라운드 스레드에서 Grafana Loki로 push한다.

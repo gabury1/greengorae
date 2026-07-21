@@ -1,17 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Common · 크로스커팅 (DI 배선 / Composition Root)   [폴더: app/common]
-# 왜 이 레이어인가: 어떤 유스케이스도 실행하지 않는다. 구체 어댑터(Postgres/MQTT/JWT/OAuth)를
-#   인스턴스화하고, 도메인 서비스를 조립하고, 그 구현들을 각 유스케이스 생성자에 주입해
-#   AppContainer 하나로 묶는 배선 코드다. 즉 "누가 무엇을 얻는가"의 조립 도면 —
-#   비즈니스 규칙도 조율도 아니고 오직 의존성 그래프를 세우는 크로스커팅 관심사.
-# 의존 규칙: Composition Root는 유일하게 모든 레이어(adapters·application·domain·ports)를
-#   import 해도 되는 예외 지점. 대신 "구체는 여기서만 안다" — 유스케이스/도메인은 포트만 보고,
-#   구체 타입 지식은 이 파일에 격리되어야 안쪽 레이어가 인프라를 모르게 유지된다.
-# 경계 점검: ✅ 안쪽 레이어의 경계는 지켜진다. 구체 어댑터를 만들어 포트 자리에 넣어주는 것은
-#   조립자의 역할이며(예: control_override_repository는 ControlOverrideRepository 포트 타입으로
-#   선언 후 PostgresControlOverrideRepository 주입, line 231/166), 유스케이스 생성자는 포트를
-#   받는다. adapters를 import 하는 건 application이 아니라 이 Common 조립자라서 방향 위반 아님.
-# ═══════════════════════════════════════════════════════
 """애플리케이션 Composition Root — 의존성 주입 배선.
 
 목적: 프로세스 기동 시 인프라 어댑터·도메인 서비스·유스케이스를 한 번 조립해
@@ -22,6 +8,14 @@
     - 구체 어댑터 생성(PostgresRepository, MqttPublisher/Subscriber, JWT/OAuth 등)
     - 도메인 서비스 조립 후 유스케이스 생성자에 포트/서비스 주입
     - MQTT 인바운드 콜백을 도메인 서비스 핸들러에 연결(subscriber.on_*)
+
+조립 규약:
+    - "구체는 여기서만 안다" — 구체 어댑터 타입 지식은 이 파일에 격리하고, 유스케이스·도메인은
+      포트 타입만 받는다(예: control_override_repository는 ControlOverrideRepository 포트로
+      선언 후 PostgresControlOverrideRepository 주입). 그래서 이 파일만이 모든 레이어를
+      import 해도 되는 예외 지점이다.
+    - DB 엔진은 프로세스당 하나 — repo(PostgresRepository)가 소유한 엔진을 재사용하고,
+      여기서 엔진을 새로 만들지 않는다(sessionmaker도 하나만 만들어 공유).
 
 주요 협력자: app.core.adapters(구체 구현), app.core.application(유스케이스),
     app.core.domain.services(도메인 서비스), app.core.ports(계약 타입), Settings.

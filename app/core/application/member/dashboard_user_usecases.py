@@ -1,15 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · Use Case   [폴더: application/member]
-# 왜 이 레이어인가: 대시보드 사용자·멤버십 CRUD 유스케이스들을 모아, 각 유스케이스가
-#   DashboardUserRepository 포트를 '조율'해 한 흐름을 완성한다. 직접 I/O(DB/HTTP)는 없고
-#   전부 포트 호출로 위임하며, 못 찾으면 AppException으로 도메인 에러코드를 던진다.
-#   자기만의 무거운 사업규칙은 없고 not-found/self-lockout 같은 경계 판정만 얹는 조정자다.
-# 의존 규칙: adapters→application→domain. application은 ports·domain·common만 import.
-#   (fastapi·sqlalchemy·어댑터 구체클래스 직접 import 금지)
-# 경계 점검: ✅ import는 app.common.error(크로스커팅)와 app.core.ports.* 계약뿐 —
-#   구체 어댑터/프레임워크/인프라 참조 0. 저장소는 생성자로 주입받은 포트(Protocol)만 사용해
-#   의존성 역전을 지킨다.
-# ═══════════════════════════════════════════════════════
 """대시보드 회원/멤버십 관리 유스케이스 모음.
 
 목적: 플랫폼 관리자 대시보드에서 사용자·매장 멤버십을 조회/생성/수정/정지/이관하는

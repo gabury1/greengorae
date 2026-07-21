@@ -1,12 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Domain · Service   [폴더: domain/services]
-# 왜 이 레이어인가: CLOSED 주방 존의 상태전이(IDLE/COOLING/VENTING FSM)를 순수 함수로 '판정'만 한다.
-#   입력(상태·관측·now·config)만 받아 (새 상태, 발행 명령|None)을 반환할 뿐 I/O·발행·시간읽기를 스스로 하지 않는다.
-#   now·config를 인자로 주입받아 부작용이 없으므로 규칙을 테스트로 고정할 수 있는 비즈니스 규칙의 핵이다.
-# 의존 규칙: domain은 아무것도 바깥에서 import하지 않는다(같은 domain 계층끼리만 허용, ports/adapters/framework 금지).
-# 경계 점검: ✅ import는 dataclasses·datetime(stdlib) + domain.models.rule_control + domain.services.zone_rule_control 뿐.
-#   인프라·포트·fastapi·pydantic 세션 등 바깥 의존 0. model_copy는 도메인 모델(KitchenControlState) 자신의 메서드라 경계 위반 아님.
-# ═══════════════════════════════════════════════════════
 """CLOSED 주방 FSM — IDLE/COOLING/VENTING. 순수 함수.
 
 목적: CLOSED phase에서 주방 존 에어컨을 과열 냉각→코일 건조 송풍→정지 순환으로 몰아가는

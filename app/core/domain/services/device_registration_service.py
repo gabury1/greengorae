@@ -1,16 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · Use Case   [폴더: domain/services]
-# 왜 이 레이어인가: 이 파일은 순수 규칙 판정이 아니라, 주입받은 DeviceRepository '포트'를 통해
-#   허브/노드를 조회·upsert 하는 영속화 부작용을 조율한다. 즉 driving 입력(허브/노드 등록)을
-#   받아 도메인 모델(Hub/Node)과 포트를 엮어 '기기 등록'이라는 유스케이스를 완성한다.
-#   자체 비즈니스 규칙은 "허브 없으면 등록 거부" 정도로 얕고, 본질은 포트 경유 조율이라 도메인
-#   서비스(부작용 0)가 아니라 애플리케이션 유스케이스로 판정한다(폴더는 domain/services지만).
-# 의존 규칙: application은 ports·domain·common(크로스커팅)만 import. 어댑터/FastAPI/SQLAlchemy 등
-#   구체 인프라 직접 import 금지, I/O는 반드시 포트(DeviceRepository) 경유.
-# 경계 점검: ✅ import는 app.common.error(크로스커팅)·domain.models.device·ports.device_repository뿐.
-#   영속화는 self.repo(포트) 인터페이스로만 하고 구체 리포지토리 구현을 직접 참조하지 않는다 →
-#   의존 화살표(바깥→안, 구현은 주입) 준수. (폴더 위치와 실제 역할의 불일치만 구조적 참고사항)
-# ═══════════════════════════════════════════════════════
 """기기(허브/노드) 등록 유스케이스.
 
 목적: 디바이스가 최초 접속하거나 재보고할 때 허브와 그 하위 노드를 존재 보장(upsert)한다.
@@ -21,6 +8,9 @@
   - DeviceRepository(포트): 실제 저장/조회는 이 포트 구현(아웃바운드 어댑터)에 위임.
   - Hub/Node(도메인 모델): 반환 타입이자 개념 핵.
   - AppException/DeviceErrorCode(크로스커팅): 허브 부재 등 도메인 오류 신호.
+
+※ 배치 스멜: 폴더는 domain/services지만 실제 역할은 포트를 조율하는 애플리케이션 유스케이스다.
+  리팩터 시 core/application으로 옮기는 게 맞다(의존 화살표 위반은 아님).
 """
 
 from app.common.error import AppException, DeviceErrorCode

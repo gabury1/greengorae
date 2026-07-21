@@ -1,14 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/persistence]
-# 왜 이 레이어인가: 작업서 저장소 포트를 Postgres raw SQL로 '구현'한다. 도메인 개념
-#   (WorkOrderDetail 등)을 INSERT/SELECT/UPDATE로 영속화하고, 트랜잭션·행잠금(FOR UPDATE)
-#   ·롤백 같은 인프라 관심사를 여기서 진다. 즉 안(application/domain)→바깥(DB)으로 나가는 문.
-# 의존 규칙: adapters → domain 방향만 허용. 도메인 모델·common은 import 가능하나
-#   application/inbound 어댑터는 참조 금지. DB/SQLAlchemy 의존은 이 레이어에서 끝나야 함.
-# 경계 점검: ✅ import는 domain.models.work_order(안쪽 모델)·common.error(크로스커팅)·
-#   sqlalchemy/uuid(인프라)뿐 — 유스케이스나 다른 어댑터를 거꾸로 끌어오지 않고,
-#   SQL·트랜잭션이 이 파일 밖으로 새지 않아 방향(바깥→안)을 지킨다.
-# ═══════════════════════════════════════════════════════
 """설치 작업서(work order) 영속화 어댑터 (driven).
 
 작업서 저장소 포트의 Postgres 구현체. 작업서 생성·목록·완료/취소·상세조회를

@@ -1,14 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · Use Case   [폴더: application/member]
-# 왜 이 레이어인가: 대시보드 관리자 인증이라는 하나의 유스케이스를 조율한다. 토큰 검증(DashboardTokenVerifier)과
-#   관리자 조회/바인딩(DashboardAdminRepository) 포트를 순서대로 엮어 "이 요청자가 유효한 admin인가"를 판정하되,
-#   토큰 파싱·DB 접근 같은 실제 I/O는 직접 하지 않고 전부 포트 뒤에 숨긴다. 규칙 조각(email_verified 체크,
-#   dev 우회 게이트)은 얇은 조정 로직 수준이라 도메인 서비스가 아니라 조율자에 남는다.
-# 의존 규칙: application → ports·domain 만. adapters/fastapi/sqlalchemy 직접 import 금지.
-# 경계 점검: ✅ import는 app.common.error(크로스커팅)와 app.core.ports.dashboard_auth(순수 계약)뿐 —
-#   구체 어댑터·인프라 참조 없음. token_verifier/admin_repository 모두 Protocol/ABC 타입으로만 다뤄
-#   의존성 역전이 유지된다(구현체는 바깥에서 주입).
-# ═══════════════════════════════════════════════════════
 """대시보드 관리자 인증 유스케이스.
 
 목적: 들어온 Authorization 헤더를 받아 유효한 platform admin 세션(DashboardAdminSession)으로 환원한다.

@@ -1,17 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · Use Case   [폴더: domain/services]
-# 왜 이 레이어인가: 폴더는 domain/services지만, 이 클래스는 순수 규칙 판정에
-#   그치지 않고 DeviceRepository '포트'를 통해 조회·쓰기 I/O를 조율하고 감사 로그를
-#   남긴다(register/unregister = 허브 등록·해제 유스케이스의 완성). 부작용 없는 순수
-#   도메인 서비스의 정의(시간·랜덤은 인자로, I/O 0)를 어기므로, 실제 역할은
-#   도메인+포트를 엮어 하나의 유스케이스를 끝내는 애플리케이션 조정자다.
-# 의존 규칙: 안쪽만 참조 — ports·domain·common만 import. adapters/fastapi/
-#   sqlalchemy 등 구체 인프라 직접 import 금지(반드시 포트 경유).
-# 경계 점검: ✅ import는 app.common.error(크로스커팅)·domain.models(Hub/HubWithNodes)·
-#   ports.device_repository(계약)뿐 — 구체 어댑터·DB 라이브러리 0, 모든 I/O가
-#   DeviceRepository 포트로만 나간다. 다만 파일 위치(domain/services)는 실제 역할
-#   (application)과 불일치하는 배치 냄새 — 의존 방향 위반은 아니라 ✅ 유지.
-# ═══════════════════════════════════════════════════════
 """허브(Hub) 등록·해제·조회 유스케이스.
 
 핵심 책임:
@@ -21,6 +7,9 @@
   - DeviceRepository(포트): 모든 허브/노드 영속성 I/O의 유일한 출구.
   - Hub / HubWithNodes(도메인 모델): 반환 타입.
   - AppException/DashboardErrorCode(크로스커팅): 유스케이스 실패를 표준 에러로 표현.
+
+※ 배치 스멜: 폴더는 domain/services지만 실제 역할은 포트를 조율하는 애플리케이션 유스케이스다.
+  리팩터 시 core/application으로 옮기는 게 맞다(의존 화살표 위반은 아님).
 """
 
 import logging

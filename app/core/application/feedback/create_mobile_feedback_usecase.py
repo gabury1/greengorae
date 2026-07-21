@@ -1,16 +1,5 @@
 import logging
 
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · Use Case   [폴더: application/feedback]
-# 왜 이 레이어인가: "모바일 손님 쾌적도 피드백 접수" 유스케이스 하나를 조율한다.
-#   입력 type을 도메인 피드백 종류로 변환·검증하고, SensorRepository 포트로
-#   저장을 위임한 뒤 감사 로그를 남긴다. DB·HTTP를 직접 만지지 않고(포트 경유),
-#   자기만의 비즈니스 규칙 대신 driving측 입력과 도메인/포트를 잇는 조정만 한다.
-# 의존 규칙: application → ports·domain 만 참조. adapters·fastapi·sqlalchemy 직접 import 금지.
-# 경계 점검: ✅ import가 common.error(크로스커팅)·application.auth(같은 레이어)·
-#   domain.models(안쪽)·ports.repository(계약)뿐. self.repo는 구체 클래스가 아닌
-#   SensorRepository 포트 타입으로 주입받아 의존성 역전을 지킨다. 어댑터/인프라 참조 없음.
-# ═══════════════════════════════════════════════════════
 """모바일 앱에서 올라온 손님 쾌적도 피드백(더워요/추워요/자동화 일시정지)을 접수하는 유스케이스.
 
 핵심 책임:

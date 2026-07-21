@@ -1,13 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Ports · 계약   [폴더: ports]
-# 왜 이 레이어인가: 작업서(work order) 저장소가 제공해야 할 연산을 Protocol로
-#   '정의'만 한다(create/list/get/complete/cancel). 구현체 없이 시그니처와
-#   docstring으로 계약(트랜잭션 경계·상태전이 규칙)만 선언 — 애플리케이션이
-#   이 인터페이스에 의존하고 실제 DB 어댑터가 이를 구현하는 의존성 역전의 축.
-# 의존 규칙: ports는 순수 계약 — domain 모델만 참조, 인프라(sqlalchemy/fastapi)·adapters 참조 금지.
-# 경계 점검: ✅ import는 표준 라이브러리(datetime/typing/uuid)와 domain.models.work_order뿐.
-#   구체 구현·ORM·프레임워크 참조 0. 순수 Protocol 계약으로 경계 준수.
-# ═══════════════════════════════════════════════════════
 """작업서(work order) 저장소 포트.
 
 목적: 매장 온보딩 설치 작업서의 생성·조회·완료·취소를 위한 영속성 계약 정의.

@@ -1,15 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Common · 크로스커팅 (Composition Root / 부트스트랩)   [폴더: app/main.py]
-# 왜 이 레이어인가: 이 파일은 어떤 비즈니스 규칙도 조율하지 않는다. 하는 일은
-#   (1) DI 컨테이너 조립(build_app_container)으로 객체그래프를 세우고,
-#   (2) 앱 수명주기(lifespan)로 인프라 자원(MQTT publisher/subscriber, Loki listener)을 기동·정리하며,
-#   (3) FastAPI 앱에 미들웨어·에러핸들러·inbound 라우터를 배선하는 것뿐 — 전형적 조립/배선 지점이다.
-# 의존 규칙: 배선 지점(가장 바깥)이므로 모든 안쪽 레이어와 common을 import해도 된다.
-#   단 도메인 규칙·유스케이스 조율은 직접 품지 않고 컨테이너 뒤로 위임해야 한다.
-# 경계 점검: ✅ import는 app.common.*(설정·로깅·에러·컨테이너)와 app.core.adapters.inbound.api_v1_router뿐.
-#   유스케이스/도메인/포트를 직접 손대지 않고 container를 통해서만 인프라(publisher/subscriber)에 접근 →
-#   조립 로직과 도메인 규칙이 섞이지 않았다. 배선 지점이 adapters·fastapi를 참조하는 것은 규칙 위반이 아니라 이 레이어의 정의.
-# ═══════════════════════════════════════════════════════
 """애플리케이션 부트스트랩 / 조립 지점(Composition Root).
 
 목적: FastAPI 앱 인스턴스를 만들고, 프로세스 수명주기 동안 인프라 자원을 기동·정리한다.

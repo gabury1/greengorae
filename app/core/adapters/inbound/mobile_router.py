@@ -1,16 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Inbound(driving)   [폴더: adapters/inbound]
-# 왜 이 레이어인가: FastAPI APIRouter로 모바일 앱의 HTTP 요청(GET/POST/PUT)을
-#   받아, 인증·쿼리 파라미터를 파싱하고 애플리케이션 유스케이스 호출로 번역한다.
-#   비즈니스 규칙은 없고(도메인/유스케이스에 위임), DTO↔응답 매핑만 수행하는
-#   전형적인 바깥→안 진입문(driving adapter)이다.
-# 의존 규칙: inbound 어댑터는 application(유스케이스)·inbound DTO만 의존. 도메인
-#   규칙을 직접 실행하거나 outbound 인프라(DB/MQTT)를 직접 만지지 않는다.
-# 경계 점검: ✅ import가 fastapi + app.common(DI 배선·공통 응답) + inbound DTO +
-#   app.core.application(유스케이스·CurrentSession)뿐. outbound 어댑터나
-#   sqlalchemy 등 인프라를 직접 참조하지 않고, 실제 협력은 Depends로 주입된
-#   유스케이스를 통해서만 이뤄진다 — 화살표가 바깥→안으로만 흐른다.
-# ═══════════════════════════════════════════════════════
 """모바일 앱용 인바운드 HTTP 어댑터.
 
 목적: 그린고래 매장 모바일 앱의 홈/피드백/최근이벤트/설정 API를 노출한다.

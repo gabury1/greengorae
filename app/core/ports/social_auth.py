@@ -1,16 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Ports · 계약   [폴더: ports]
-# 왜 이 레이어인가: 소셜 로그인 검증에 필요한 인터페이스(SocialProviderVerifier
-#   Protocol)와 그 계약이 오가는 값객체(SocialCredential 입력 / SocialAccount 출력)를
-#   '정의'만 한다. verify의 실제 구현(구글·카카오 등 토큰 서명검증, HTTP 호출)은 여기 없고
-#   outbound 어댑터가 채운다. 도메인/유스케이스가 구체 provider SDK를 모른 채 이 축에
-#   의존하게 만드는 의존성 역전의 경계.
-# 의존 규칙: ports는 순수 계약 — 표준 라이브러리와 같은 레이어(ports)/domain만 참조,
-#   adapters·fastapi·httpx·provider SDK 직접 import 금지.
-# 경계 점검: ✅ import는 stdlib(dataclasses, typing)와 동일 ports 레이어의
-#   auth_repository.OAuthProvider 뿐. 인프라·프레임워크 유입 없음. Protocol로 계약만 선언하고
-#   구현 클래스는 존재하지 않아 포트로서 정상.
-# ═══════════════════════════════════════════════════════
 """소셜 인증(OAuth/OIDC) provider 검증 포트.
 
 목적: 외부 소셜 자격증명을 검증해 신원(SocialAccount)으로 환원하는 계약을 정의한다.

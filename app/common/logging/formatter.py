@@ -1,15 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Common · 크로스커팅   [폴더: logging]
-# 왜 이 레이어인가: 어느 도메인·유스케이스에도 속하지 않는 로깅 인프라의 순수 표현 계층이다.
-#   LogRecord 하나를 Loki가 소비할 envelope+payload 1줄 JSON으로 직렬화하고(JsonFormatter),
-#   Loki 스트림 라벨 스키마(log_group whitelist·base 라벨)를 강제한다. 모든 레이어의 로거가
-#   공통으로 거치는 횡단 관심사라 특정 레이어에 귀속시키지 않는다.
-# 의존 규칙: 크로스커팅은 도메인/애플리케이션/어댑터 어디서든 import될 수 있으나, 반대로
-#   그들을 끌어와선 안 된다(도메인·유스케이스·구체 어댑터 무의존). 표준 로깅·직렬화만 안다.
-# 경계 점검: ✅ import는 stdlib(json/logging/datetime)와 같은 common 하위 모듈
-#   (app.common.logging.context)뿐 — domain/application/adapters/fastapi/sqlalchemy 무참조.
-#   contextvar(get_request_id)를 통해 request_id를 읽을 뿐 요청 처리 로직엔 관여하지 않는다.
-# ═══════════════════════════════════════════════════════
 """로그 레코드를 Loki 소비용 구조화 JSON으로 직렬화하는 크로스커팅 로깅 포매터.
 
 핵심 책임:

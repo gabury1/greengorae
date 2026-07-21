@@ -1,12 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Ports · 계약   [폴더: ports]
-# 왜 이 레이어인가: control_overrides 저장소의 인터페이스(ABC + @abstractmethod)를
-#   '정의'만 하고 구현은 전혀 없다. 도메인/애플리케이션이 오버라이드를 어떻게 저장·조회·
-#   상태전이할지 계약으로 선언해, 실제 Postgres 구현(driven 어댑터)에 대한 의존을 역전시킨다.
-# 의존 규칙: ports는 순수 계약 — domain만 참조하고, 어댑터/인프라(sqlalchemy 등)는 몰라야 한다.
-# 경계 점검: ✅ import는 abc·datetime·typing(표준) + app.core.domain.models.schedule.ControlOverride뿐.
-#   구체 인프라(DB 세션·SQLAlchemy)나 어댑터 참조 없음 — 의존 역전의 축으로서 규칙 준수.
-# ═══════════════════════════════════════════════════════
 """ControlOverrideRepository 포트 — control_overrides 테이블 CRUD + 상태전이 계약.
 
 목적: 매장별 제어 오버라이드(수동 개입/예약)의 영속화·조회·수명주기 상태전이를

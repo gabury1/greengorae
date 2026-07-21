@@ -1,14 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · Use Case (패키지 집약 인덱스)   [폴더: application/member]
-# 왜 이 레이어인가: member 유스케이스 모듈들(초대 생성/철회, 매장 가입, 대시보드
-#   유저·멤버십 CRUD, 소유권 이전, 관리자 검증)을 한 네임스페이스로 재수출하는
-#   패키지 진입점이다. 자체 로직·I/O 없이 use case 클래스만 노출 → 이 파일의 역할은
-#   "애플리케이션 유스케이스 계층의 공개 표면(façade)"이므로 Application·Use Case에 속한다.
-# 의존 규칙: application → ports·domain 방향만 허용. 어댑터(HTTP/DB/MQTT)나
-#   fastapi·sqlalchemy를 직접 import 금지.
-# 경계 점검: ✅ import 대상이 전부 app.core.application.member.* (동일 레이어 형제 모듈)
-#   뿐이라 바깥→안 화살표를 어기지 않는다. 어댑터/프레임워크 참조 없음.
-# ═══════════════════════════════════════════════════════
 """member 애플리케이션 유스케이스 패키지의 공개 인덱스.
 
 목적: 흩어진 member 유스케이스 클래스들을 `app.core.application.member`

@@ -1,19 +1,8 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Common · 크로스커팅   [폴더: error]
-# 왜 이 레이어인가: FastAPI 앱에 예외 핸들러를 배선(register)해, 어느 레이어에서
-#   던져진 예외든 일관된 JSON envelope(status/code/error/timestamp/message/path)로
-#   번역하고 로깅 정책(4xx=warning, 5xx=error+traceback)을 한 곳에 모은다.
-#   특정 유스케이스에 속하지 않고 모든 요청 경로를 횡단하는 관심사 → 크로스커팅.
-# 의존 규칙: Common은 레이어를 횡단하므로 프레임워크(fastapi)·표준lib 의존 허용.
-#   단, 도메인/애플리케이션의 구체 로직을 끌어와선 안 되고 계약(예외 타입)만 참조.
-# 경계 점검: ✅ import는 fastapi(프레임워크)·표준lib·app.common.error.app_exception(같은
-#   common 레이어의 예외 계약)뿐. domain/application/adapters 어느 안쪽 레이어도
-#   직접 참조하지 않아 크로스커팅 배선의 경계를 지킴.
-# ═══════════════════════════════════════════════════════
 """FastAPI 전역 예외 핸들러 배선 모듈.
 
-목적: 애플리케이션 전역에서 발생하는 예외를 단일 JSON 응답 규격으로 통일해
-FE가 code 필드로 기계적 분기를 할 수 있게 하고, 심각도별 로깅 정책을 일원화한다.
+목적: 애플리케이션 전역에서 발생하는 예외를 단일 JSON 응답 규격
+(status/code/error/timestamp/message/path)으로 통일해 FE가 code 필드로 기계적 분기를 할 수 있게
+하고, 로깅 정책(4xx=warning, 5xx=error+traceback)을 한 곳에 모은다.
 
 핵심 책임:
 - `_error_body`: 모든 에러 응답의 envelope 생성기(단일 포맷 소스).

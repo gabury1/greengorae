@@ -1,17 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Domain · Service   [폴더: domain/services]
-# 왜 이 레이어인가: 매장 스케줄로부터 occupied/setpoint 및 오버라이드 만료 시각을
-#   '판정'하는 순수 비즈니스 규칙만 담는다. now를 인자로 받아 시각을 외부에서 주입받고
-#   (부작용 없음), DB·MQTT·HTTP 어떤 I/O도 직접 하지 않는다. 프레임워크를 갈아끼워도
-#   규칙 자체는 불변 — 그래서 도메인 서비스다.
-# 의존 규칙: domain은 안쪽 끝. 바깥(application·adapters·ports)을 import하면 안 되고
-#   프레임워크(fastapi/sqlalchemy 등) 의존도 0이어야 한다.
-# 경계 점검: ✅ import는 stdlib(logging·datetime·zoneinfo)와 동일 도메인 모델
-#   (app.core.domain.models.schedule)뿐 — 어댑터/포트/프레임워크 참조 없음. `holidays`(line 18)는
-#   외부 IO 없는 순수 공휴일 계산 라이브러리라 도메인 잔류가 정당(파일 주석도 명시);
-#   만약 이 라이브러리가 네트워크로 공휴일을 받아오게 되면 HolidayPort로 뽑아 역전해야 한다.
-#   logging은 크로스커팅이라 도메인에서도 허용 관례.
-# ═══════════════════════════════════════════════════════
 """매장 스케줄 판정 서비스.
 
 목적: 매장 운영 스케줄 + 제어 오버라이드로부터 "지금 사람이 있나(occupied)"와

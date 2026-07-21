@@ -1,14 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · Use Case   [폴더: application/ops]
-# 왜 이 레이어인가: 설치 작업서 생성이라는 하나의 유스케이스를 조율한다.
-#   장치 저장소·작업서 저장소(둘 다 포트)를 순서대로 호출해 매장/허브/노드
-#   유효성을 검증하고 마지막에 작업서를 INSERT한다. 자기 비즈니스 규칙(판정)은
-#   두지 않고 흐름과 검증 순서만 지휘하며, DB·HTTP 직접 접근은 전부 포트에 위임한다.
-# 의존 규칙: application → ports·domain 만. adapters·fastapi·sqlalchemy 직접 import 금지.
-# 경계 점검: ✅ import는 common.error(크로스커팅), domain.models.work_order,
-#   ports.device_repository, ports.work_order_repository 뿐 — 모든 I/O가 포트 인터페이스
-#   경유(self._devices / self._work_orders)이고 구체 어댑터·ORM·프레임워크 참조 0. 방향 준수.
-# ═══════════════════════════════════════════════════════
 """설치 작업서(work order) 생성 유스케이스.
 
 목적: 설치 SOP 2단계 말미에 매장/허브/노드 매핑 스냅샷을 담은 작업서를 만든다.

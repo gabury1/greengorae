@@ -1,16 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/messaging]
-# 왜 이 레이어인가: CommandPublisher 포트를 실제 MQTT 인프라(aiomqtt)로 '구현'한다.
-#   도메인/애플리케이션이 정의한 발행 계약을 브로커 연결·QoS1 발행·재연결/재시도라는
-#   구체 기술로 번역하는, 안→바깥으로 나가는 문이다. 자기 비즈니스 규칙은 없고
-#   순수 인프라 관심사(세션 durability, PUBACK timeout, retain 정책)만 담당한다.
-# 의존 규칙: 어댑터는 안(ports/domain)을 향할 수 있고, 인프라 SDK(aiomqtt) 의존은
-#   이 레이어의 정당한 몫. 단 도메인/애플리케이션 코드는 이 구체 클래스를 직접 import하면
-#   안 되고 반드시 CommandPublisher 포트를 통해서만 이 어댑터를 받는다(의존성 역전).
-# 경계 점검: ✅ import는 app.common(크로스커팅), app.core.ports.*(계약·모델),
-#   aiomqtt(인프라)뿐 — application/adapters의 다른 구체 모듈을 역참조하지 않는다.
-#   CommandPublisher를 상속해 포트 계약을 준수하며, 화살표가 바깥→안으로만 향한다.
-# ═══════════════════════════════════════════════════════
 """허브로 에어컨 제어 명령을 내보내는 MQTT 발행 어댑터.
 
 목적: CommandPublisher 포트의 MQTT 구현체. CommandEnvelope(대상 허브 + 명령 목록)를

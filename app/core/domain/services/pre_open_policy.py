@@ -1,15 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Domain · Service   [폴더: domain/services]
-# 왜 이 레이어인가: PRE_OPEN(오픈 예열) 페이즈에서 존 1대의 desired 명령을 순수하게
-#   '판정'한다. state+관측+config를 받아 새 ZoneControlState를 반환하는 결정함수일 뿐,
-#   DB/MQTT/시계 등 부작용이 전혀 없다(now는 인자로 주입). 예열 블라스트 COOL(L)/HIGH,
-#   fresh 2회 온도 완화, stale 정책 같은 '사업 규칙'이 여기 산다 → 규칙의 집이라 도메인 서비스.
-# 의존 규칙: domain은 아무것도(인프라/프레임워크/포트) import하지 않는다. 같은 도메인 내부
-#   (models·다른 domain service)만 참조 가능. 안쪽 끝단이라 바깥으로 나가는 화살표 없음.
-# 경계 점검: ✅ import는 app.core.domain.models.rule_control(값객체·enum)과
-#   app.core.domain.services.zone_rule_control(같은 레이어 헬퍼)뿐 — 인프라/fastapi/sqlalchemy 0.
-#   now: datetime을 파라미터로 받아 시간 부작용도 밖으로 밀어냈다(순수성 유지).
-# ═══════════════════════════════════════════════════════
 """PRE_OPEN 존 판정 — 예열 블라스트 COOL(L)/HIGH + 완화 규칙. 순수 함수.
 
 이 파일의 목적: 오픈 직전 예열(PRE_OPEN) 페이즈에서 한 존의 다음 desired 명령을

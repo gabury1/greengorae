@@ -1,15 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Ports · 계약   [폴더: ports]
-# 왜 이 레이어인가: 대시보드 관리자 인증에 도메인/유스케이스가 필요로 하는 두 개의
-#   경계 계약을 Protocol로 '정의만' 한다 — 토큰 검증(DashboardTokenVerifier)과
-#   관리자 조회/바인딩(DashboardAdminRepository). 구현은 하나도 없고, OAuth 제공자·DB
-#   같은 인프라를 전혀 모른다. 딸린 dataclass는 이 계약이 주고받는 값객체(계약의 DTO)다.
-#   구현을 뒤로 밀어내는 의존성 역전의 축이므로 Ports.
-# 의존 규칙: ports는 순수 계약 — 표준 라이브러리만. adapters·application·fastapi·
-#   sqlalchemy·OAuth SDK 등 바깥/구체 어느 것도 import 금지.
-# 경계 점검: ✅ import가 dataclasses·typing(표준 라이브러리)뿐이고, 선언된 것은
-#   frozen dataclass 값객체와 메서드 본문이 ...(ellipsis)인 Protocol 계약뿐 — 구현·I/O 0.
-# ═══════════════════════════════════════════════════════
 """대시보드 관리자 인증의 경계 계약(포트) 정의.
 
 핵심 책임:

@@ -1,12 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · Use Case   [폴더: application/ops]
-# 왜 이 레이어인가: 단일 유스케이스(작업서 상세 조회)를 완성하는 조율자다.
-#   자기 비즈니스 규칙은 없고, WorkOrderRepository 포트로 데이터를 끌어와
-#   없으면 도메인 에러로 번역해 반환할 뿐이다. 직접 I/O(DB/HTTP) 없이 포트 경유만 한다.
-# 의존 규칙: application → ports·domain 만 import. 어댑터/fastapi/sqlalchemy 직접 import 금지.
-# 경계 점검: ✅ import는 common.error(크로스커팅), domain.models(WorkOrderDetail),
-#   ports.work_order_repository(계약)뿐 — 구체 어댑터/인프라 참조 0, 저장소는 포트 타입으로만 주입받음.
-# ═══════════════════════════════════════════════════════
 """설치 작업서 상세 조회 유스케이스.
 
 목적: work_order_id로 작업서 상세(배정 장치 스냅샷 + 라이브 상태)를 조회한다.

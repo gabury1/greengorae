@@ -1,14 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Inbound(driving)   [폴더: adapters/inbound/dto]
-# 왜 이 레이어인가: HTTP 요청 본문(JSON)을 애플리케이션이 다룰 수 있는 타입 있는
-#   커맨드 객체로 '번역'하는 입력 경계의 계약. Pydantic 검증(형식·범위·partial-update 규칙)으로
-#   바깥→안으로 들어오는 페이로드를 정화한다. 유스케이스를 호출하지 않고 그 재료만 만든다.
-# 의존 규칙: 어댑터는 안쪽(application·domain)만 바라본다. domain을 import해도 OK(바깥→안),
-#   단 application/다른 어댑터/인프라를 끌어오면 안 된다.
-# 경계 점검: ✅ import는 pydantic(프레임워크)과 domain.models.schedule(StoreSchedule)뿐.
-#   도메인을 스키마 SoT로 재사용(line 8·111)하는 건 어댑터→도메인 정방향이라 규칙 준수.
-#   유스케이스 참조 없음(주석에 언급된 ManageOverrideUsecase는 실제 import 아님, line 257).
-# ═══════════════════════════════════════════════════════
 """대시보드/설치/제어 인바운드 REST 요청 DTO 모음.
 
 목적: FastAPI 라우터가 받는 JSON 본문을 Pydantic 모델로 파싱·검증해 유스케이스에 넘길

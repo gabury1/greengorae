@@ -1,13 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · Use Case   [폴더: application/ops]
-# 왜 이 레이어인가: 단일 유스케이스(설치 작업서 취소)를 조율만 한다. WorkOrderRepository 포트로
-#   취소를 위임하고, 포트가 돌려준 outcome을 도메인 에러코드로 번역해 실패를 알린다. 자기만의
-#   비즈니스 규칙(취소 가능 여부 판정)은 포트/도메인 뒤에 두고, DB 접근도 포트 경유로만 한다.
-# 의존 규칙: application → ports·domain(+common)만. 어댑터·fastapi·sqlalchemy 직접 import 금지.
-# 경계 점검: ✅ import가 common.error(크로스커팅)·domain.models.work_order(도메인)·
-#   ports.work_order_repository(포트)뿐. 구체 리포지토리 구현이 아니라 포트 타입만 주입받아 인프라를
-#   모른다. 어댑터/프레임워크 참조 없음.
-# ═══════════════════════════════════════════════════════
 """설치 작업서 취소 유스케이스.
 
 핵심 책임: work_order_id로 SCHEDULED 상태의 작업서를 취소하되, 매장 운영 상태는 손대지 않는다.

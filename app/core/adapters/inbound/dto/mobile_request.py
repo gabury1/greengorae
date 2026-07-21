@@ -1,14 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Inbound(driving)   [폴더: adapters/inbound/dto]
-# 왜 이 레이어인가: 모바일 앱이 보내는 HTTP 요청 바디를 pydantic으로 검증·파싱하는
-#   입력 계약(wire DTO)이다. 바깥(HTTP/JSON)에서 안(application)으로 들어오는 문의
-#   '입력 형태'를 정의만 하며, 비즈니스 규칙도 조율도 하지 않는다. 프레임워크(pydantic)에
-#   묶인 표현형이라 순수 도메인 모델이 아니라 driving 어댑터의 부속이다.
-# 의존 규칙: adapters→application→domain. 어댑터는 안쪽을 참조해도 되지만, DTO는
-#   가급적 프레임워크(pydantic)와 표준 타입에만 의존하고 도메인/애플리케이션은 끌어오지 않는 게 이상적.
-# 경계 점검: ✅ import는 datetime/typing/pydantic(표준·프레임워크)뿐 — domain·application·
-#   outbound 어댑터를 전혀 참조하지 않아 안쪽으로의 역방향 오염이 없다. 경계 위반 없음.
-# ═══════════════════════════════════════════════════════
 """모바일 앱 → tempio-server 인바운드 HTTP 요청 바디 스키마 모음.
 
 목적: 쾌적도 피드백·온도범위·영업시간(주간/예외일) 설정 등 모바일이 POST/PUT로

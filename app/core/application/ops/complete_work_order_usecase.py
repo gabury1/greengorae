@@ -1,14 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · Use Case   [폴더: application/ops]
-# 왜 이 레이어인가: "설치 완료" 유스케이스 하나를 조율한다. 자기 비즈니스 규칙은
-#   갖지 않고(완료·매장 승격 판정과 트랜잭션은 repo/도메인 몫), repo 포트를 호출한 뒤
-#   그 결과(outcome)를 애플리케이션 예외로 번역하는 얇은 조정자다.
-#   직접 I/O 없음 — DB 접근은 전부 WorkOrderRepository 포트를 경유한다.
-# 의존 규칙: application → ports·domain 만. 어댑터·fastapi·sqlalchemy 직접 import 금지.
-# 경계 점검: ✅ import 셋이 전부 안쪽/횡단이다 — domain.models(WorkOrderCloseResult),
-#   ports(WorkOrderRepository), common.error(크로스커팅). 구체 repo 구현체를 직접
-#   참조하지 않고 포트 타입에만 의존하며, 어댑터·ORM·웹 프레임워크 import가 전혀 없다.
-# ═══════════════════════════════════════════════════════
 """설치 완료 수동 처리 유스케이스.
 
 설치 SOP 3단계의 "완료" 버튼을 담당한다. WorkOrderRepository 포트를 통해

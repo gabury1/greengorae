@@ -1,15 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · Use Case   [폴더: application/control]
-# 왜 이 레이어인가: 대시보드 "수동 에어컨 제어" 한 유스케이스를 조율한다.
-#   repo(영속성 포트)로 대상 조회·명령 레코드 생성/상태갱신을 하고, command_service(발행 포트)로
-#   허브에 IR 명령을 내보낸다. 자기 소유의 사업규칙은 없고(페이로드 값 검증은 도메인 Command 계약을
-#   경유), driving 어댑터(HTTP 라우터)와 도메인/포트 사이에서 순서·트랜잭션 흐름만 엮는다.
-# 의존 규칙: application → (ports, domain, common)만. 어댑터·fastapi·sqlalchemy 직접 import 금지.
-# 경계 점검: ✅ import가 common.error / domain.models / ports.dashboard_auth / ports.models 뿐이다.
-#   repo·command_service는 생성자로 주입받는 추상(포트)이라 구체 어댑터를 직접 참조하지 않는다.
-#   Command·DashboardManualControlResult는 도메인 모델, DashboardAdminSession은 포트 타입 — 화살표가
-#   모두 안쪽을 향한다.
-# ═══════════════════════════════════════════════════════
 """수동 에어컨 제어 유스케이스.
 
 목적: 관리자가 대시보드에서 특정 에어컨에 IR 명령(전원/모드/온도/풍량/스윙)을 직접 내릴 때

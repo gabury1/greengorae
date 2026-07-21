@@ -1,17 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · Use Case   [폴더: domain/services]
-# 왜 이 레이어인가: 이름·폴더는 "domain service"지만 실제 역할은 유스케이스 조정자다.
-#   생성자로 DeviceRepository '포트'를 주입받아, 노드 페어링/해제/조회라는 유스케이스를
-#   도메인 규칙(validate_for_pairing의 판정)과 저장소 호출로 '조율'한다.
-#   update_node_aircon 같은 쓰기 부작용을 포트 경유로 일으키므로(순수 아님) 순수 도메인
-#   서비스 정의(부작용 없음)에 안 맞고, 포트+도메인만 조립하는 Application 특성에 부합한다.
-# 의존 규칙: application은 ports·domain·common만 import (adapters·fastapi·sqlalchemy 직접 import 금지).
-# 경계 점검: ✅ import는 common.error(크로스커팅)·domain.models.Node(도메인)·ports.DeviceRepository(포트)뿐.
-#   구체 저장소 구현이 아니라 포트 추상에만 의존하고, 인바운드/아웃바운드 어댑터나 프레임워크를
-#   직접 참조하지 않는다 → 의존 방향(바깥→안, 포트 경유) 준수.
-#   ※ 순수성 관점 참고: 이 파일은 도메인 폴더에 있으나 I/O 조정을 하므로 개념상 application이며,
-#     엄밀히는 app/core/application 아래로 옮기는 게 레이어-폴더 일치 측면에서 더 정확하다.
-# ═══════════════════════════════════════════════════════
 """노드 페어링 유스케이스 조정자.
 
 목적: 센서/제어 노드를 에어컨 슬롯에 붙이고(pair) 떼는(unpair) 유스케이스를 담당.
@@ -23,6 +9,9 @@
   - 포트: DeviceRepository (노드/에어컨/허브 조회 및 노드-에어컨 매핑 갱신).
   - 도메인: Node 모델.
   - 크로스커팅: AppException/DashboardErrorCode(에러 규약), 감사 로깅(_obs audit).
+
+※ 배치 스멜: 폴더는 domain/services지만 실제 역할은 포트를 조율하는 애플리케이션 유스케이스다.
+  리팩터 시 core/application으로 옮기는 게 맞다(의존 화살표 위반은 아님).
 """
 
 import logging

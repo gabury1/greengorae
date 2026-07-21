@@ -1,16 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Domain · Model   [폴더: domain/models]
-# 왜 이 레이어인가: 규칙 기반 자동제어의 순수 상태/값객체를 정의만 한다.
-#   StorePhase·ZoneFsmMode 등 값 열거, DesiredCommand 같은 불변 IR 명령,
-#   존/주방 FSM 제어 상태(ZoneControlState·KitchenControlState)를 표현한다.
-#   시간대·제어·프레임워크를 갈아끼워도 안 바뀌는 사업 개념의 핵이라 도메인 모델이다.
-#   DB/MQTT/HTTP를 부르는 코드가 전혀 없고 계약(unwrap/publish)도 정의하지 않는다.
-# 의존 규칙: domain은 아무것도 import 안 한다(안쪽 최심부). 바깥이 나를 import할 뿐.
-# 경계 점검: ✅ import는 표준 라이브러리(datetime/enum/typing)와 pydantic뿐 —
-#   인프라(sqlalchemy/mqtt/fastapi)·ports·application을 전혀 참조하지 않는다.
-#   pydantic은 순수 데이터 검증 라이브러리(I/O 없음)라 도메인 값객체 정의 용도로 허용 범위.
-#   validator들도 순수 판정(부작용 없음)이라 도메인 규칙의 결에 맞는다.
-# ═══════════════════════════════════════════════════════
 """규칙 기반 자동제어 v1 도메인 모델.
 
 목적: 자동제어 유스케이스가 다루는 '상태'와 '명령'을 프레임워크 독립적으로 정의한다.

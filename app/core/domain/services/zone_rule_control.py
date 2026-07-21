@@ -1,14 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Domain · Service   [폴더: domain/services]
-# 왜 이 레이어인가: OPEN 존 FSM(HOLD/BOOST/ECO)의 순수 비즈니스 규칙만 담는다.
-#   모든 함수가 now·관측·상태·config를 인자로 받아 다음 상태/명령을 '판정'만 하고
-#   DB/MQTT/시간(datetime.now)·프레임워크를 전혀 건드리지 않는다(부작용 0, 시간은 인자).
-#   냉방 전이 규칙이 사는 곳이라 테스트로 고정 가능한 도메인 서비스가 맞다.
-# 의존 규칙: domain은 아무것도 import 안 함(안쪽 핵). ports·application·adapters 참조 금지.
-# 경계 점검: ✅ import는 표준 라이브러리(dataclasses·datetime·enum)와 같은 도메인의
-#   models.rule_control(DesiredCommand/ZoneControlState/ZoneFsmMode/ZoneObservation)뿐 —
-#   인프라·포트·유스케이스·fastapi/sqlalchemy 참조 0. datetime은 전부 파라미터로 주입.
-# ═══════════════════════════════════════════════════════
 """OPEN 존 FSM — HOLD/BOOST/ECO + fresh 2회 판정 + stale fail-safe. 순수 함수.
 
 스펙 §4·§6. 모든 함수는 now·관측·상태를 인자로 받고 DB/MQTT를 모른다.

@@ -1,15 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Domain · Service   [폴더: domain/services]
-# 왜 이 레이어인가: 영업 스케줄(StoreSchedule)과 현재 시각을 받아 PRE_OPEN/OPEN/
-#   PRE_CLOSE/CLOSED 어느 phase인지 '판정'만 하는 순수 규칙 함수 모음이다. I/O·DB·
-#   HTTP·프레임워크 의존이 0이고, 시각은 인자(now)로 주입받아 부작용이 없다. 우선순위·
-#   반개구간·예열 클램프 같은 사업 규칙이 여기 산다 — 규칙이 사는 곳이라 Domain Service.
-# 의존 규칙: domain은 안쪽 최심부 — 바깥(ports/application/adapters)을 절대 import 안 함.
-#   같은 domain(models)과 순수 표준라이브러리/순수계산 패키지만 허용.
-# 경계 점검: ✅ import는 stdlib(datetime/zoneinfo/logging), domain.models(rule_control·
-#   schedule), 그리고 holidays뿐. holidays는 외부 IO 없는 순수 룩업 계산이라 도메인 잔류가
-#   정당(13행 주석과 일치). 인프라·포트·어댑터 참조 없음 → 의존 화살표 위반 없음.
-# ═══════════════════════════════════════════════════════
 """매장 phase 판정 — 영업 스케줄을 PRE_OPEN/OPEN/PRE_CLOSE/CLOSED로 변환하는 순수 함수.
 
 목적: 제어 틱이 "지금 이 매장이 어떤 영업 단계인가"를 물을 때 답하는 도메인 규칙 계산기.

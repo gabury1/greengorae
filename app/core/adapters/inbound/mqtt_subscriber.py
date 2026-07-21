@@ -1,19 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Inbound(driving)   [폴더: adapters/inbound]
-# 왜 이 레이어인가: 외부 입력(MQTT 브로커가 push하는 report 메시지)을 받아
-#   토픽으로 발신자를 식별하고 JSON을 파싱한 뒤, type별로 주입된 콜백
-#   (on_report/on_ack/on_hub_status)을 호출해 애플리케이션으로 "번역"만 한다.
-#   저장·판정 같은 비즈니스 로직은 콜백 너머(application/domain)에 있다 →
-#   바깥(MQTT)에서 안으로 들어오는 문이므로 inbound 어댑터.
-# 의존 규칙: 바깥→안 한 방향. 어댑터는 ports·domain 계약과 common만 참조하고,
-#   application 유스케이스는 콜백(Callable)로 주입받아 구체 구현을 직접 import하지 않는다.
-# 경계 점검: ✅ import는 aiomqtt(인프라)·app.common(크로스커팅)·
-#   app.core.ports.models.SensorReport(포트 계약)뿐. application/domain 구체
-#   클래스나 fastapi를 직접 import하지 않고, 저장 로직은 container.py가 조립 단계에
-#   꽂아주는 콜백(_callback/_ack_callback/_hub_status_callback)으로만 접근한다.
-#   특히 _hub_status_callback 반환형을 object로 둬(line 56) 도메인 모델 Hub를
-#   import하지 않고도 반환 있는 함수를 받는다 — 어댑터가 도메인을 모르게 지킨 흔적.
-# ═══════════════════════════════════════════════════════
 """MQTT 인바운드 어댑터 — 허브(ESP32)가 발행한 report 메시지의 유일한 수신 창구.
 
 데이터 흐름:

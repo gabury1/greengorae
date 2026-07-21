@@ -1,15 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · Use Case   [폴더: domain/services]
-# 왜 이 레이어인가: 순수 도메인 규칙(pure decide)이 아니라, DeviceRepository '포트'를
-#   조율해 에어컨 CRUD 유스케이스를 완성한다. 존재검증(store_exists/find_aircon) 후
-#   포트로 영속화를 위임 — 자기 비즈니스 규칙은 사실상 없고 흐름 조정이 본질.
-#   포트 경유 I/O + 도메인 모델 조립 = domain/services 폴더에 있지만 역할은 Application.
-# 의존 규칙: application은 ports·domain·common만 참조. 어댑터/fastapi/sqlalchemy 직접 import 금지.
-# 경계 점검: ✅ import는 domain.models(Aircon/AirconWithNodes) · ports.DeviceRepository(추상 포트)
-#   · common.error(크로스커팅)뿐. 구체 어댑터·ORM·프레임워크 참조 0, 영속화는 전부 포트 경유.
-#   다만 '순수 도메인 서비스'가 아닌 조율자라 폴더(domain/services)와 실제 역할(Application)이
-#   어긋난 배치 스멜 — 의존 화살표 위반은 아니므로 리팩터 시 core/application 이동 고려.
-# ═══════════════════════════════════════════════════════
 """에어컨(Aircon) 관리 유스케이스.
 
 목적: 대시보드에서 오는 에어컨 등록/수정/삭제/조회 요청을 처리한다.
@@ -18,6 +6,9 @@
   - ports.DeviceRepository : 모든 DB 접근의 유일한 통로(구현은 outbound 어댑터가 주입).
   - domain.models.device.Aircon / composite.AirconWithNodes : 반환 도메인 타입.
   - common.error.AppException/DashboardErrorCode : 검증 실패를 도메인 무관 에러코드로 표현.
+
+※ 배치 스멜: 폴더는 domain/services지만 실제 역할은 포트를 조율하는 애플리케이션 유스케이스다.
+  리팩터 시 core/application으로 옮기는 게 맞다(의존 화살표 위반은 아님).
 """
 
 from decimal import Decimal

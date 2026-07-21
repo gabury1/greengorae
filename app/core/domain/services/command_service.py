@@ -1,17 +1,3 @@
-# ══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · Use Case   [폴더: domain/services]
-# 왜 이 레이어인가: 자기만의 순수 비즈니스 규칙을 판정하는 게 아니라, 명령 전송이라는
-#   하나의 유스케이스를 "cmd_id 채번 → CommandLog DB 저장(포트) → MQTT 발행(포트)"
-#   순서로 조율한다. DB·브로커 I/O를 전부 포트(SensorRepository / CommandPublisher)
-#   경유로만 건드리고 직접 인프라를 만지지 않는다 → 도메인 서비스가 아니라 조정자(유스케이스).
-# 의존 규칙: application은 ports·domain만 import (어댑터·fastapi·sqlalchemy 직접 import 금지),
-#   바깥(adapters)→안 방향만 허용.
-# 경계 점검: ✅ import는 domain.models / ports.repository / ports.message_broker
-#   와 표준 라이브러리(asyncio·json·logging·threading·datetime)뿐 — 어댑터·프레임워크·구체
-#   인프라 클래스를 직접 참조하지 않는다. 다만 폴더 위치(domain/services)는 실제 역할(유스케이스)과
-#   어긋난 배치 스멜: 순수 규칙이 없고 포트를 조율하므로 core/application으로 옮기는 게 맞다.
-#   (의존 화살표 위반은 아님 — 배치만 부정확)
-# ═══════════════════════════════════════════════════════
 """디바이스 명령 전송 유스케이스.
 
 핵심 책임:
@@ -23,6 +9,9 @@
 - SensorRepository(포트): cmd_id seed, CommandLog 저장/조회, ACK 상태 갱신.
 - CommandPublisher(포트): CommandEnvelope를 MQTT로 발행.
 - Command·CommandEnvelope·CommandLog(domain.models): 주고받는 데이터 형태.
+
+※ 배치 스멜: 폴더는 domain/services지만 실제 역할은 포트를 조율하는 애플리케이션 유스케이스다.
+  리팩터 시 core/application으로 옮기는 게 맞다(의존 화살표 위반은 아님).
 """
 
 import asyncio
