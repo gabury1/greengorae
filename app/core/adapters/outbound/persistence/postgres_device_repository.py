@@ -1,7 +1,7 @@
 """DeviceRepository 포트의 Postgres 구현 어댑터."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 from uuid import UUID
@@ -15,6 +15,7 @@ from app.common.error import AppException, DashboardErrorCode
 from app.core.ports.device_repository import DeviceRepository
 from app.core.domain.models.device import Aircon, Hub, Node
 from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
+from app.core.domain.services.offline_status_policy import OfflineStatusPolicy
 
 
 class PostgresDeviceRepository(DeviceRepository):
@@ -30,41 +31,18 @@ class PostgresDeviceRepository(DeviceRepository):
     def __init__(
         self,
         session_factory: sessionmaker[Session],
-        offline_threshold_seconds: int = 90,
-        hub_offline_threshold_seconds: int = 900,
+        offline_threshold_seconds: int = OfflineStatusPolicy.NODE_OFFLINE_THRESHOLD_SECONDS,
+        hub_offline_threshold_seconds: int = OfflineStatusPolicy.HUB_OFFLINE_THRESHOLD_SECONDS,
     ):
         self.session_factory = session_factory
-        # 노드 오프라인 판정 임계 — 실펌웨어 센서 리포트 주기 30s×3
+        # 오프라인 판정 임계 — 운영 튜닝용 주입값(기본값·판정 규칙은 도메인
+        # OfflineStatusPolicy 소유). 노드=센서 리포트 주기, 허브=heartbeat 주기.
         self.offline_threshold_seconds = offline_threshold_seconds
-        # 허브 오프라인 판정 임계 — heartbeat(hub_status) 주기 5분×3.
-        # QoS0 heartbeat 1회 유실에 OFFLINE 깜빡임이 없도록 최소 2주기+여유.
         self.hub_offline_threshold_seconds = hub_offline_threshold_seconds
 
     # ------------------------------------------------------------------ #
     # Helpers                                                              #
     # ------------------------------------------------------------------ #
-
-    def _display_status(self, status: str, last_seen_at, created_at, threshold_seconds: int) -> str:
-        """lazy 오프라인 표시 — ONLINE인데 last_seen이 임계보다 오래되면 OFFLINE.
-
-        임계는 장비 종류별로 다르다 (호출부 _hub/_node가 각자 주입):
-          노드 = 센서 리포트 주기 기준(기본 90s), 허브 = heartbeat 주기 기준(기본 900s).
-        DB status는 건드리지 않는다 (다음 리포트 도착 시 자연 복귀).
-        last_seen_at이 null인 갓 등록 장비는 created_at 기준으로 판정한다.
-        PROVISIONING(연결 전)·OFFLINE은 그대로 둔다.
-        """
-        if status != "ONLINE":
-            return status
-        reference = last_seen_at or created_at
-        if reference is None:
-            return status
-        # naive datetime은 UTC로 간주 — DB에서 tz 정보 없이 온 값을 aware와 비교 가능하게.
-        if reference.tzinfo is None:
-            reference = reference.replace(tzinfo=timezone.utc)
-        threshold = datetime.now(timezone.utc) - timedelta(seconds=threshold_seconds)
-        if reference < threshold:
-            return "OFFLINE"
-        return status
 
     def _hub(self, row: RowMapping) -> Hub:
         return Hub(
@@ -74,9 +52,9 @@ class PostgresDeviceRepository(DeviceRepository):
             mac_address=row["mac_address"],
             firmware_version=row["firmware_version"],
             ip_address=row["ip_address"],
-            status=self._display_status(
+            status=OfflineStatusPolicy.effective_status(
                 row["status"], row["last_seen_at"], row["created_at"],
-                self.hub_offline_threshold_seconds,
+                datetime.now(timezone.utc), self.hub_offline_threshold_seconds,
             ),
             node_count=row.get("node_count", 0) or 0,  # 목록·단건·미등록·upsert에서 채워진다
             last_seen_at=row["last_seen_at"],
@@ -97,9 +75,9 @@ class PostgresDeviceRepository(DeviceRepository):
             install_note=row["install_note"],
             # TG-159: 마이그 전 코드 경로(컬럼 부재)·NULL 방어 → 0.0 폴백
             setpoint_offset=float(row.get("setpoint_offset", 0.0) or 0.0),
-            status=self._display_status(
+            status=OfflineStatusPolicy.effective_status(
                 row["status"], row["last_seen_at"], row["created_at"],
-                self.offline_threshold_seconds,
+                datetime.now(timezone.utc), self.offline_threshold_seconds,
             ),
             last_seen_at=row["last_seen_at"],
             created_at=row["created_at"],
