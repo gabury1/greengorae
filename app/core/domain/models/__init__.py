@@ -31,7 +31,14 @@ from app.core.domain.models.schedule import (
 from app.core.domain.models.record import SensorReportRecord, CommandLog
 from app.core.domain.models.member import Member, Membership, RefreshToken
 from app.core.domain.models.store import Store, StoreInvitation
-from app.core.domain.models.device import Aircon, Hub, Node
+from app.core.domain.models.device import (
+    Aircon,
+    Command,
+    CommandEnvelope,
+    Hub,
+    Node,
+    SensorReport,
+)
 from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
 from app.core.domain.models.reading import SensorReading
 from app.core.domain.models.control import (
@@ -85,8 +92,11 @@ __all__ = [
     "Store",
     "StoreInvitation",
     "Aircon",
+    "Command",
+    "CommandEnvelope",
     "Hub",
     "Node",
+    "SensorReport",
     "AirconWithNodes",
     "HubWithNodes",
     "SensorReading",

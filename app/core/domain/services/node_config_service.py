@@ -7,9 +7,9 @@
 # 의존 규칙: domain은 안쪽 끝 — application/adapters/프레임워크를 절대 import 안 함.
 #   (common 크로스커팅과 순수 값객체만 허용)
 # 경계 점검: ✅ import는 app.common.error(에러 계약·크로스커팅)와
-#   app.core.ports.models.device.Command(순수 데이터 값객체) 둘뿐. FastAPI·MQTT·DB·
-#   어댑터 참조 0, I/O 0. Command가 ports/models 아래 있으나 인프라가 아닌 DTO라
-#   의존 역전 위반 아님(허브로 실제 발행하는 건 바깥 어댑터의 몫).
+#   app.core.domain.models.device.Command(순수 데이터 값객체) 둘뿐. FastAPI·MQTT·DB·
+#   어댑터 참조 0, I/O 0. 같은 domain 레이어의 값객체만 참조하므로
+#   의존 화살표 안쪽 유지(허브로 실제 발행하는 건 바깥 어댑터의 몫).
 #═══════════════════════════════════════════════════════
 """노드/허브 설정 커맨드 빌더 (순수 도메인 서비스).
 
@@ -20,11 +20,11 @@
   - build_set_interval: 센서 보고 주기의 허용 범위 판정
   - build_reset / build_hub_reset: 초기화 커맨드 조립
 주요 협력자:
-  - app.core.ports.models.device.Command (반환 값객체)
+  - app.core.domain.models.device.Command (반환 값객체)
   - app.common.error.AppException / DeviceErrorCode (규칙 위반 시그널)
 """
 from app.common.error import AppException, DeviceErrorCode
-from app.core.ports.models.device import Command
+from app.core.domain.models.device import Command
 
 # 프로토콜 이름 → IRremoteESP8266 decode_type_t 값.
 # 허브 펌웨어 handleSetProtocol은 payload의 "decode_type" 숫자를 소비한다.

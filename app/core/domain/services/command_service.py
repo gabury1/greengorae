@@ -6,7 +6,7 @@
 #   경유로만 건드리고 직접 인프라를 만지지 않는다 → 도메인 서비스가 아니라 조정자(유스케이스).
 # 의존 규칙: application은 ports·domain만 import (어댑터·fastapi·sqlalchemy 직접 import 금지),
 #   바깥(adapters)→안 방향만 허용.
-# 경계 점검: ✅ import는 ports.models / domain.models / ports.repository / ports.message_broker
+# 경계 점검: ✅ import는 domain.models / ports.repository / ports.message_broker
 #   와 표준 라이브러리(asyncio·json·logging·threading·datetime)뿐 — 어댑터·프레임워크·구체
 #   인프라 클래스를 직접 참조하지 않는다. 다만 폴더 위치(domain/services)는 실제 역할(유스케이스)과
 #   어긋난 배치 스멜: 순수 규칙이 없고 포트를 조율하므로 core/application으로 옮기는 게 맞다.
@@ -22,7 +22,7 @@
 주요 협력자:
 - SensorRepository(포트): cmd_id seed, CommandLog 저장/조회, ACK 상태 갱신.
 - CommandPublisher(포트): CommandEnvelope를 MQTT로 발행.
-- Command·CommandEnvelope(ports.models), CommandLog(domain.models): 주고받는 데이터 형태.
+- Command·CommandEnvelope·CommandLog(domain.models): 주고받는 데이터 형태.
 """
 import asyncio
 import json
@@ -30,8 +30,7 @@ import logging
 import threading
 from datetime import datetime, timezone
 
-from app.core.ports.models import Command, CommandEnvelope
-from app.core.domain.models import CommandLog
+from app.core.domain.models import Command, CommandEnvelope, CommandLog
 from app.core.ports.repository import SensorRepository
 from app.core.ports.message_broker import CommandPublisher
 

@@ -6,7 +6,7 @@
 #   본질(부작용 있음)이고 규칙은 얇으므로 폴더명(domain/services)과 달리 실질은 Use Case다.
 # 의존 규칙: 안쪽만 참조 — ports·domain만 import, adapters/fastapi/sqlalchemy 직접 import 금지.
 #   실제 I/O는 반드시 포트(SensorRepository) 경유, 구체 구현을 직접 알면 안 됨.
-# 경계 점검: ✅ import는 app.core.ports.models(SensorReport)·ports.repository(SensorRepository)와
+# 경계 점검: ✅ import는 app.core.domain.models(SensorReport)·ports.repository(SensorRepository)와
 #   동레이어 domain.services(DeviceRegistrationService, TYPE_CHECKING) + stdlib logging뿐.
 #   어댑터/ORM/HTTP 직접 참조 없음. 저장은 전부 self.repo(포트)로만 나가므로 의존 화살표 안쪽 유지.
 #═══════════════════════════════════════════════════════
@@ -19,14 +19,14 @@
     public.sensor_readings에 저장. IR 헬스 리포트(온도 없음)는 시계열 스킵.
   - 조회 유스케이스(이력/최신 허브/노드별 최신) 제공.
 주요 협력자: SensorRepository(driven 포트, 저장·조회), DeviceRegistrationService(동레이어
-  서비스, 허브/노드 upsert), SensorReport(포트 모델). 실제 인프라는 전부 포트 뒤에 있다.
+  서비스, 허브/노드 upsert), SensorReport(도메인 값객체). 실제 인프라는 전부 포트 뒤에 있다.
 """
 from __future__ import annotations
 
 import logging
 from typing import TYPE_CHECKING
 
-from app.core.ports.models import SensorReport
+from app.core.domain.models import SensorReport
 from app.core.ports.repository import SensorRepository
 
 if TYPE_CHECKING:
