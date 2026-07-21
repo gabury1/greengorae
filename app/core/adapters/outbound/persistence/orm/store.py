@@ -1,87 +1,25 @@
 """`stores`/`control_policies`/`comfort_feedback`/`dashboard_ac_control_requests`/
 `control_decisions`/`device_commands`/`sensor_readings`/`runtime.sensor_reports`/
-`runtime.command_logs` declarative 모델 (O6 — God repo `postgres_repo.py`의 CRUD
-전용 슬라이스, §5-3 마지막 슬라이스).
+`runtime.command_logs` declarative 모델.
 
-근거: 07-ORM-전환-설계.md §4-3(declarative 모델 배치)·§6(postgres_repo.py 확정
-잔존 10개 — `list_dashboard_store_summaries`/`get_dashboard_store_detail`/
-`list_dashboard_command_logs`/`list_dashboard_sensor_reading_logs`/
-`get_dashboard_savings_estimate_inputs`/`get_dashboard_manual_control_target`/
-`list_mobile_recent_event_sources`/`get_mobile_home_snapshot`/
-`list_mobile_home_zone_snapshots`/`get_store_zone_temperatures`는 raw `text()`
-유지 — 이 파일이 매핑하는 엔티티는 그 10개 밖의 CRUD 메서드에서만 쓰인다).
-손작성 마이그레이션(`migrations/versions/20260606_0001_mvp_schema.py`,
-`20260606_0002_runtime_repository_tables.py`,
-`20260703_0001_add_store_schedule_control_overrides.py`의 `stores.schedule`/
-`stores.last_occupied` 추가분)의 컬럼·타입·nullable·server_default와 정확히
-일치시킨다(R1 드리프트 방지).
-
-## `Store`가 O6에서 처음 매핑되는 이유
-§5-1: "store 전용 ORM 슬라이스는 없음(store CRUD는 O6 `postgres_repo`에 있음)".
-O1(`work_order`)·O2(`control_override`)·O3(`dashboard_user`)·O4(`device`)는
-모두 `stores`를 참조하면서도 `stores`가 미매핑이라 raw `text()` 락/조회로
-혼용했다(각 파일 클래스 docstring 참조). 여기서 `Store`가 처음 매핑된다.
-
-## `ControlDecision`도 이 슬라이스에서 함께 매핑되는 이유(이식본 확장)
-원본 O6은 `control_decisions`를 매핑하지 않았다(당시 CRUD 소비자가 없고
-postgres_repo의 read는 전부 확정 잔존 10개 안의 raw projection). 이 이식본은
-auth 저장소(`postgres_auth_repository.py`)의 dev seed
-(`_ensure_dev_mobile_test_data`)가 `control_decisions`에 upsert하므로 —
-경량 `table()` 핸들 대신 정식 엔티티를 쓰도록 — `ControlDecision`을 여기서
-함께 매핑한다. 타깃(stores/aircons/control_policies)이 같은 `Base.metadata`
-안에서 해소되므로 FK도 그대로 붙인다.
-
-## FK 정책 — 이 파일 안에서는 신규 매핑 테이블 연결, 기존 파일은 안 건드림
-- `ControlPolicy.store_id`/`ComfortFeedback.store_id`/
-  `DashboardAcControlRequest.store_id`/`ControlDecision.store_id` →
-  `ForeignKey("stores.id")`: 같은 파일 안에서 `Store`가 함께 매핑되므로 즉시
-  해소(§4-3 O1 원칙과 동일).
-- `ControlPolicy.aircon_id`/`DashboardAcControlRequest.aircon_id`/
-  `DeviceCommand.aircon_id`/`ControlDecision.aircon_id` → `ForeignKey("aircons.id")`,
-  `DeviceCommand.node_id` → `ForeignKey("nodes.id")`, `DeviceCommand.hub_id`
-  → `ForeignKey("hubs.id")`, `SensorReading.node_id` → `ForeignKey("nodes.id")`:
-  `aircons`/`hubs`/`nodes`는 O4(`orm/device.py`)가 이미 매핑했고 같은
-  `Base.metadata`를 공유한다 — O5의 `RefreshToken.member_id → members.id`(O3가
-  먼저 매핑한 `members` 재사용)와 동일한 크로스파일 FK 패턴. **역방향으로
-  `orm/device.py`의 `Aircon.store_id`/`Hub.store_id`에 FK를 소급 추가하지는
-  않는다** — 이미 수렴한 O4 파일을 건드리는 건 이 슬라이스의 범위 밖이고(§3
-  최소 변경 규율), DB 레벨 FK는 마이그레이션이 이미 보장하므로 정합성 손실이
-  없다.
-- `ControlPolicy.aircon_id`(재확인)/`ControlDecision.policy_id` →
-  `ForeignKey("control_policies.id")`: `ControlPolicy`가 이 파일 안에서 함께
-  매핑되므로 즉시 해소.
-- `ComfortFeedback.member_id`/`DashboardAcControlRequest.member_id`/
-  `DeviceCommand.member_id` → `ForeignKey("members.id")`: O3(`orm/member.py`)가
-  이미 매핑한 `members` 재사용(위와 동일 근거).
-- `DeviceCommand.decision_id` → `ForeignKey("control_decisions.id")`: 원본 O6은
-  `control_decisions` 미매핑이라 이 FK를 비워 뒀으나, 이 이식본이 위와 같이
-  `ControlDecision`을 함께 매핑하므로 같은 metadata 안에서 타깃이 해소된다 —
-  DB 레벨 FK(`fk_device_commands_decision_id_control_decisions`)를 ORM에도
-  복원한다.
-
-## JSONB 컬럼 (R6)
-`Store.business_hours`/`Store.schedule`, `ControlPolicy.parameters`,
-`DashboardAcControlRequest.payload`, `DeviceCommand.payload`,
-`ControlDecision.reasoning`, `SensorReading.extra`는 전부 `postgresql.JSONB`로
-명시 타입 선언한다(R6). 값 교체(전체 재할당, 예:
-`update_mobile_business_hours`/`save_store_schedule`)는 컬럼 전체를 새 dict로
-덮어써 dirty 추적이 자동으로 잡히므로 `MutableDict.as_mutable(...)`이 필요
-없다. `mark_dashboard_device_command_sent`(구 `jsonb_set(...)` 부분갱신, R6가
-지목한 라인)만 예외 — 기존 payload의 제자리(in-place) 딕셔너리 mutate가
-아니라 여전히 **DB 표현식**(`func.jsonb_set`/`func.to_jsonb`)으로 남기되(§6
-"raw by necessity"류 표현), `text()` 문자열이 아니라 ORM `update()` Core
-구문으로 표현해 select()-only 규약(§4-1)을 지킨다 — repo 파일 docstring 참조.
-
-## CHECK 제약/부분 UNIQUE 인덱스는 ORM에 안 옮긴다
-`ck_stores_*`(없음)·`ck_control_policies_*`·`ck_comfort_feedback_feedback_type`·
-`ck_control_decisions_*`·`ck_device_commands_*`·부분 UNIQUE
-(`uq_control_policies_active_store_default` 등)는 DB가 이미 강제한다.
-손작성 마이그레이션과의 2번째 진실원을 늘리지 않기 위해(§4-2 R1) 컬럼
-타입/nullable/server_default만 미러링한다.
-
-## `relationship()` 없음
-이 파일이 매핑하는 어떤 엔티티도 `relationship()`을 선언하지 않는다(§6:
-이 마이그레이션 전체에서 신규 `relationship()` 0).
+- Store가 이 파일에서 처음 매핑돼, 다른 파일의 `*.store_id → stores.id` FK가 해소된다.
+- ControlDecision을 함께 매핑하는 이유 = auth dev seed가 control_decisions에 upsert하기 때문
+  (경량 table() 핸들 대신 정식 엔티티 사용). FK 타깃도 같은 Base.metadata에서 해소.
+- FK 정책: 이 파일 안에서 매핑되는 테이블(stores/control_policies/control_decisions)로의
+  FK와 orm/device.py(aircons/hubs/nodes)·orm/member.py(members)로의 크로스파일 FK는 같은
+  Base.metadata 공유로 해소된다. 단, 역방향으로 이미 수렴한 orm/device.py의
+  `Aircon.store_id`/`Hub.store_id`에 store FK를 소급 추가하지 않는다(최소 변경 —
+  DB FK는 마이그레이션이 보장). `DeviceCommand.decision_id → control_decisions.id`도
+  ControlDecision을 여기서 매핑하므로 붙인다.
+- JSONB 컬럼(`Store.business_hours`/`schedule`, `ControlPolicy.parameters`,
+  `DashboardAcControlRequest.payload`, `DeviceCommand.payload`,
+  `ControlDecision.reasoning`, `SensorReading.extra`)은 값 전체 재할당이라
+  `MutableDict.as_mutable(...)`이 불필요. 예외로 `mark_dashboard_device_command_sent`의
+  부분갱신은 in-place mutate가 아니라 DB 표현식(`func.jsonb_set`/`func.to_jsonb`)으로,
+  단 `text()` 문자열이 아니라 ORM `update()` Core 구문으로 표현해 select()-only를 지킨다.
+- DB CHECK/부분 UNIQUE 제약은 ORM에 미러링하지 않는다(DB가 강제 — 중복 선언은 2번째
+  진실원). 컬럼 타입/nullable/server_default만 맞춘다.
+- `relationship()` 없음.
 """
 
 from __future__ import annotations
@@ -107,7 +45,7 @@ _STORE_SCHEDULE_SERVER_DEFAULT = (
 
 
 class Store(Base):
-    """`stores` 테이블 — 매장. O6에서 최초 매핑(위 모듈 docstring 참조)."""
+    """`stores` 테이블 — 매장. 이 파일에서 최초 매핑(위 모듈 docstring 참조)."""
 
     __tablename__ = "stores"
 
@@ -178,8 +116,7 @@ class DashboardAcControlRequest(Base):
 class ControlDecision(Base):
     """`control_decisions` 테이블 — 제어 틱마다 남기는 판단 이력.
 
-    원본 O6에는 없던 엔티티 — auth dev seed가 이 테이블에 쓰기 때문에 이식본에서
-    함께 매핑한다(위 모듈 docstring "ControlDecision도 이 슬라이스에서" 참조).
+    auth dev seed가 이 테이블에 쓰기 때문에 함께 매핑한다(위 모듈 docstring 참조).
     """
 
     __tablename__ = "control_decisions"

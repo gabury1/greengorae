@@ -1,27 +1,6 @@
 from __future__ import annotations
 
-#══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/auth]
-# 왜 이 레이어인가: DashboardTokenVerifier 포트를 Supabase라는 구체 인프라로 '구현'한다.
-#   JWT 라이브러리(pyjwt)로 클레임을 풀고 Supabase Auth REST(/auth/v1/user)를 HTTP 호출해
-#   토큰을 검증 → 안(도메인)이 필요로 하는 DashboardTokenClaims 값객체로 번역해 돌려준다.
-#   외부 세계(HTTP/JWT)와 실제로 대화하는 '나가는 문'이라 driven adapter가 맞다.
-# 의존 규칙: 어댑터는 안쪽(ports·domain)으로만 의존한다. 도메인/포트는 이 파일을 몰라야 한다.
-# 경계 점검: ✅ 포트 계약(DashboardTokenVerifier)을 상속·구현하고 DashboardTokenClaims만 반환한다.
-#   인프라(httpx·jwt)와 크로스커팅(app.common: Settings·AppException)만 import하며,
-#   application·다른 adapter를 역참조하지 않는다. 방향 화살표(밖→안) 준수.
-#═══════════════════════════════════════════════════════
-"""Supabase 기반 대시보드 토큰 검증 아웃바운드 어댑터.
-
-목적: 대시보드 사용자가 들고 온 Supabase access_token이 진짜/유효한지 확인하고,
-      도메인이 쓰는 DashboardTokenClaims(oauth_subject·email·email_verified)로 번역한다.
-핵심책임:
-  - JWT 클레임을 서명검증 없이 디코드하되 issuer/audience/exp를 자체 검증(_decode_and_validate_claims).
-  - Supabase Auth의 /auth/v1/user를 호출해 실제 사용자 신원을 재확인(_fetch_user).
-  - 실패는 모두 도메인 에러코드(DashboardErrorCode → AppException)로 정규화.
-주요 협력자: 포트 DashboardTokenVerifier/DashboardTokenClaims, 설정 Settings,
-      외부 인프라 httpx(HTTP)·jwt(디코드).
-"""
+"""Supabase Auth(/auth/v1/user)와 JWT 클레임 검증으로 대시보드 access_token을 확인해 DashboardTokenClaims로 번역하는 outbound 어댑터."""
 
 import time
 from typing import Any

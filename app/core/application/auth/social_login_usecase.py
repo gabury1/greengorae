@@ -1,29 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · Use Case   [폴더: application/auth]
-# 왜 이 레이어인가: 소셜 로그인이라는 하나의 유스케이스를 '조율'한다 —
-#   소셜 검증기로 계정 확인 → 저장소로 멤버/멤버십 조회·생성 → 토큰 발급기로
-#   가입/세션 토큰 발급 → 응답 dict 조립. 자기만의 비즈니스 규칙(판정)은
-#   application/auth의 헬퍼(ensure_*, issue_*)에 위임하고, I/O는 전부 포트로만 나간다.
-# 의존 규칙: application → (ports, domain)만. 어댑터/FastAPI/DB 직접 import 금지.
-# 경계 점검: ✅ import는 ports.auth_repository/auth_token/social_auth(순수 계약)와
-#   같은 application 계층 헬퍼(current_session)뿐. 구체 어댑터·프레임워크 참조 0,
-#   모든 외부 접촉(verify/find_or_create/issue_*)이 주입된 포트 인터페이스 경유.
-#═══════════════════════════════════════════════════════
-"""소셜 로그인 유스케이스.
-
-목적: 외부 소셜 자격증명(Apple/Google 등)을 검증해 회원을 식별/생성하고,
-멤버십 상태에 따라 '매장 가입 토큰' 또는 '세션 토큰 쌍(access/refresh)'을 발급한다.
-
-핵심 책임:
-- 소셜 계정 검증 → 회원 확정 → 로그인 허용 판정 → 토큰 발급의 흐름 조율
-- 활성 멤버십 유무로 두 갈래 응답(가입 유도 vs 정상 로그인)을 분기
-
-주요 협력자(모두 포트/application 헬퍼 경유):
-- SocialProviderVerifier: 소셜 자격증명 검증(SocialCredential → account)
-- AuthRepository: 회원/멤버십 컨텍스트 조회·생성
-- TokenIssuer: 가입 토큰 및 세션 토큰 발급
-- current_session 헬퍼: 정책 판정(ensure_*)·토큰 쌍 발급(issue_session_token_pair)
-"""
+"""소셜 자격증명을 검증해 회원을 확정하고, 활성 멤버십 유무에 따라 매장 가입 토큰 또는 세션 토큰쌍을 발급하는 유스케이스."""
 
 import logging
 

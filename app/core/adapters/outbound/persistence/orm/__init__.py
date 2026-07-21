@@ -1,19 +1,17 @@
-"""ORM 파운데이션 패키지 (O0-4).
+"""ORM 파운데이션 패키지 — SQLAlchemy 2.0 declarative 엔티티가 사는 곳.
 
-이 패키지(`app.core.adapters.outbound.persistence.orm`)는 SQLAlchemy 2.0 declarative
-엔티티가 사는 곳이다 — outbound 어댑터 내부 구현 디테일이며, 포트/도메인/
-inbound 어디서도 이 패키지를 import하지 않는다(07-ORM-전환-설계.md §4-2).
+outbound 어댑터 내부 구현 디테일이며, 포트/도메인/inbound 어디서도 import하지 않는다.
 
-공통 `Base`(base.py) 위에 테이블별 declarative 모델이 슬라이스 단위로 올라간다:
+공통 `Base`(base.py) 위 테이블→파일 슬라이스 맵:
 - `member.py` — `members`/`memberships`
-- `auth.py` (O5) — `refresh_tokens`/`store_invitations`
-- `device.py` (O4) — `aircons`/`hubs`/`nodes`
-- `store.py` (O6) — `stores`/`control_policies`/`comfort_feedback`/
+- `auth.py` — `refresh_tokens`/`store_invitations`
+- `device.py` — `aircons`/`hubs`/`nodes`
+- `store.py` — `stores`/`control_policies`/`comfort_feedback`/
   `dashboard_ac_control_requests`/`control_decisions`/`device_commands`/
   `sensor_readings`/`runtime.sensor_reports`/`runtime.command_logs`
 
-여기서 각 엔티티를 재노출(export)하면 이 패키지 import만으로 모든 테이블이
-`Base.metadata`에 등록된다(어느 하위 모듈을 먼저 import하든 등록 순서 무관).
+각 엔티티를 여기서 재노출하므로 이 패키지 import만으로 전 테이블이
+`Base.metadata`에 등록된다(하위 모듈 import 순서 무관).
 """
 
 from app.core.adapters.outbound.persistence.orm.auth import RefreshToken, StoreInvitation

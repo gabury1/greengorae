@@ -1,13 +1,3 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · Use Case   [폴더: application/auth]
-# 왜 이 레이어인가: refresh 토큰 회전(rotation)이라는 하나의 유스케이스를 조율한다 —
-#   verify→검증(폐기/만료/소유주 확인)→멤버십 컨텍스트 조회→새 access/refresh 클레임 생성→저장소 회전.
-#   토큰 서명·저장 같은 실제 I/O는 전부 포트(TokenIssuer/Verifier, AuthRepository)에 위임하고,
-#   자신은 어느 포트를 어떤 순서로 부를지만 결정한다. 규칙 판정은 도메인 클레임/에러코드에 얹혀 있고 직접 인프라를 만지지 않는다.
-# 의존 규칙: application → (ports · domain)만. adapters·fastapi·sqlalchemy·crypto 저장소 직접 import 금지.
-# 경계 점검: ✅ import가 app.core.ports.*(계약)와 app.common.error(크로스커팅), 표준 hashlib/uuid뿐 —
-#   구체 어댑터·DB·HTTP를 직접 참조하지 않고 repository/token_service는 생성자 주입 포트 타입으로만 다룬다.
-#═══════════════════════════════════════════════════════
 import hashlib
 import logging
 from uuid import uuid4

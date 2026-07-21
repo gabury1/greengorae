@@ -1,24 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Domain · Service (인증 정책 판정)   [폴더: app/core/domain/services]
-# 왜 이 레이어인가: "이 회원/세션이 허용되는가"의 사업 규칙을 코드화한다. 기술(DB/토큰
-#   라이브러리)이 뭐든 안 바뀌는 순수 판정 — active 회원인가, 멤버십이 살아있나, 매장
-#   상태가 세션을 허용하나, 토큰 권한이 현재와 일치하나. 부작용 0(값 받아 판정만, I/O 없음).
-#   원래 application/auth/current_session.py 에 묻혀 있던 도메인 규칙을 제자리로 옮긴 것.
-# 의존 규칙: domain → domain·common(에러)만. ports·어댑터·프레임워크·인프라 참조 0.
-# 경계 점검: ✅ import는 app.common.error(에러 taxonomy — 이 레포 확립 관례)와 같은 도메인의
-#   값객체(domain.models.auth·domain.models.token)뿐 — 규칙과 데이터가 한 레이어. 포트 참조 0
-#   (구엔 ports 의 값객체를 참조했으나, 값객체를 도메인으로 승격해 화살표 역행을 제거함).
-#═══════════════════════════════════════════════════════
-"""인증 정책 도메인 서비스.
-
-목적: 로그인·세션 발급·토큰 검증 흐름이 공유하는 '허용 여부' 판정 규칙을 도메인에 둔다.
-핵심 책임:
-  - ensure_member_allowed: 회원 개인 수준 허용(active·미탈퇴).
-  - ensure_session_context_allowed: 멤버십 컨텍스트 종합 게이트(회원·멤버십·매장 상태).
-  - ensure_access_claim_matches_context: 발급된 토큰 권한이 현재 컨텍스트와 일치하는지.
-주요 협력자: domain.models.auth(AuthMember/AuthMembershipContext),
-  domain.models.token(AccessTokenClaims), common.error(AppException/AuthErrorCode).
-"""
+"""로그인·세션 발급·토큰 검증이 공유하는 인증 허용 판정 규칙을 담은 도메인 서비스."""
 
 from app.common.error import AppException, AuthErrorCode
 from app.core.domain.models.auth import AuthMember, AuthMembershipContext

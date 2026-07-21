@@ -1,24 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · 헬퍼 (세션 토큰쌍 발급 조율 + 토큰 TTL 정책)   [폴더: application/auth/helpers]
-# 왜 이 레이어인가: 로그인·세션 재발급 유스케이스가 공통으로 쓰는 "access/refresh 토큰쌍 발급"
-#   조율 로직과 그 토큰들의 수명(TTL) 정책 상수를 한곳에 담는다. access/refresh 클레임을
-#   구성해 TokenIssuer 포트로 서명하고, refresh 토큰 id 를 AuthRepository 포트에 저장할 뿐 —
-#   자기 인프라(DB/JWT 라이브러리)는 모른다. now·token_id_factory·TTL 을 인자로 받아
-#   부작용(시간·랜덤)을 바깥에서 통제하는 순수 조정자.
-# 의존 규칙: application → ports·domain 만 참조. adapters·fastapi·sqlalchemy 직접 import 금지, 안쪽으로만 화살표.
-# 경계 점검: ✅ 바깥과의 접촉은 포트 인터페이스(AuthRepository.create_refresh_token·TokenIssuer.issue_*)로만 —
-#   구체 어댑터·ORM·프레임워크 참조 0. TTL 상수는 이 파일이 소유(발급의 진짜 주인).
-#═══════════════════════════════════════════════════════
-"""세션 토큰쌍(access/refresh) 발급 헬퍼 + 토큰 TTL 정책 상수.
-
-목적: 로그인·세션 재발급 유스케이스가 공유하는 토큰쌍 발급 조율 로직과 토큰 수명 정책을 전담한다.
-핵심 책임:
-  - ACCESS/REFRESH/JOIN_STORE 토큰의 만료 정책(TTL)을 상수로 고정.
-  - now+TTL 로 access/refresh 클레임을 구성하고 TokenIssuer 포트로 각 토큰을 서명.
-  - refresh 토큰 id 를 AuthRepository 에 저장(이후 회전·폐기 검증의 근거).
-주요 협력자: ports.auth_repository(AuthMembershipContext/AuthRepository),
-  ports.auth_token(AccessTokenClaims/RefreshTokenClaims/TokenIssuer).
-"""
+"""세션 토큰쌍(access/refresh)을 발급하는 헬퍼와 토큰 TTL 정책 상수."""
 
 from collections.abc import Callable
 from datetime import datetime, timedelta

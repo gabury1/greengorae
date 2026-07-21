@@ -1,28 +1,10 @@
-"""`members`/`memberships` declarative 모델 (O3).
+"""`members`/`memberships` declarative 모델.
 
-근거: 07-ORM-전환-설계.md §4-3(declarative 모델 배치)·§5-1(선행 O1/O2 템플릿
-확장)·R5(락 시맨틱 이식 — dashboard_user는 advisory lock + FOR UPDATE가
-가장 밀집된 repo). 손작성 마이그레이션
-(`migrations/versions/20260606_0001_mvp_schema.py:38-61,150-165`)의
-컬럼·타입·server_default와 정확히 일치시킨다(R1 드리프트 방지).
-
-## `Membership.store_id → stores.id` FK 복원
-과거 이 파일이 작성될 땐 `stores`가 아직 이 `Base.metadata`에 매핑되지
-않아(O6 몫) `store_id`에 FK를 붙일 수 없었다 — 미매핑 테이블을 문자열로
-가리키는 `ForeignKey`는 `Base.metadata.create_all()`/`sorted_tables`가
-의존순서를 정렬하며 `NoReferencedTableError`로 죽기 때문이다. 이제
-`orm/store.py`(O6)가 `Store`를 같은 `Base.metadata`에 매핑했으므로 타깃이
-해소된다 — DB 레벨 FK(`fk_memberships_store_id_stores`)를 ORM에도 복원한다.
-`Membership.member_id → Member.id`도 같은 파일/메타데이터 안에서 해소되므로
-FK를 유지한다(O1의 `work_order_id` FK 패턴과 동일).
-
-## CHECK 제약/부분 UNIQUE는 ORM에 안 옮긴다
-`ck_members_oauth_provider`·`ck_members_status`·`ck_memberships_store_role`·
-`ck_memberships_status`, 부분 UNIQUE 인덱스
-(`uq_memberships_active_member_one_store` 등)는 DB가 이미 강제한다.
-SQLAlchemy `CheckConstraint`/`Index`로 중복 선언하면 손작성 마이그레이션과의
-2번째 진실원이 하나 더 늘 뿐이라(§4-2 R1 드리프트 부담) 컬럼
-타입/nullable/server_default만 미러링한다.
+- FK: `Membership.member_id → members.id`, `Membership.store_id → stores.id`.
+  store_id FK는 orm/store.py가 Store를 같은 Base.metadata에 매핑한 뒤에야 붙는다 —
+  미매핑 테이블을 문자열로 가리키는 FK는 sorted_tables 정렬에서 NoReferencedTableError로 죽기 때문.
+- DB CHECK/부분 UNIQUE 제약은 ORM에 미러링하지 않는다(DB가 강제 — 중복 선언은 2번째 진실원).
+  컬럼 타입/nullable/server_default만 맞춘다.
 """
 
 from __future__ import annotations

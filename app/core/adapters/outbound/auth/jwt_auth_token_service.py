@@ -1,26 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/auth]
-# 왜 이 레이어인가: auth_token 포트가 정의한 토큰 발급/검증 계약을,
-#   실제 인프라(HMAC-SHA256 + base64url JWT 직접 구현)로 '구현'하는 driven 어댑터다.
-#   비즈니스 규칙이 아니라 "밖으로 나가는 기술 구현"(암호 서명·인코딩)이 본체이므로 outbound.
-#   application은 이 구체클래스가 아니라 포트 타입에 의존하고, DI 배선에서 이게 주입된다.
-# 의존 규칙: adapters → (ports·domain) 방향만 허용. 안쪽(application/domain)을 구현·보조하되
-#   안쪽이 이 어댑터를 import해선 안 됨(의존성 역전의 바깥쪽 끝).
-# 경계 점검: ✅ import가 app.common(크로스커팅)과 app.core.ports.auth_token(포트 계약)뿐이다.
-#   포트가 정의한 값객체(AccessTokenClaims 등)만 주고받고, application/adapters 안쪽을 역참조하지 않는다.
-#   외부 의존(hashlib/hmac/base64/json)은 전부 stdlib 인프라라 outbound 어댑터에 위치가 맞다.
-#═══════════════════════════════════════════════════════
-"""JWT 기반 인증 토큰 발급/검증 outbound 어댑터.
-
-목적: `app.core.ports.auth_token`이 요구하는 토큰 서비스 계약을, 외부 JWT 라이브러리
-      없이 stdlib(hmac·hashlib·base64·json)만으로 HS256 JWT를 직접 조립해 구현한다.
-핵심 책임:
-  - access / refresh / join_store 3종 토큰의 발급(issue_*)과 검증(verify_*).
-  - 서명 검증·alg/typ 확인·token_type 일치·만료(exp) 검사까지의 무결성 게이트.
-주요 협력자:
-  - 포트 값객체: AccessTokenClaims / RefreshTokenClaims / JoinStoreTokenClaims (ports.auth_token).
-  - 오류 계약: AppException + AuthErrorCode (app.common.error) — 실패를 도메인 에러코드로 번역.
-"""
+"""stdlib(hmac/hashlib/base64/json)만으로 HS256 JWT를 조립해 토큰 발급/검증 포트를 구현하는 outbound 어댑터."""
 
 import base64
 import hashlib

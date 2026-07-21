@@ -1,21 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Application · 헬퍼 (세션 뷰 조립)   [폴더: application/auth/helpers]
-# 왜 이 레이어인가: 멤버십 컨텍스트(회원·매장·멤버십)를 요청자용 표현으로 조립하는 함수들.
-#   AuthMembershipContext(포트 계약 타입)를 받아 도메인 값객체 CurrentSession 과 auth/me
-#   응답 dict 로 변환한다. 포트 타입을 입력으로 받으므로 도메인엔 못 들어가고(화살표 역행 방지)
-#   application 이 제자리 — "타입은 도메인, 그 타입을 경계입력에서 조립하는 함수는 밖".
-# 의존 규칙: application → ports·domain 만 참조. adapters·fastapi·sqlalchemy 직접 import 금지, 안쪽으로만 화살표.
-# 경계 점검: ✅ import는 domain.models.session(CurrentSession)과 ports.auth_repository
-#   (AuthMembershipContext)뿐 — 구체 어댑터·프레임워크 참조 0.
-#═══════════════════════════════════════════════════════
-"""세션 뷰 조립 헬퍼.
-
-목적: 멤버십 컨텍스트로부터 요청자 신원 값객체(CurrentSession)와 auth/me 화면 페이로드를 만든다.
-핵심 책임:
-  - auth_me_data: AuthMembershipContext → auth/me 응답 dict(회원·매장·멤버십 3블록) 직렬화.
-  - build_current_session: AuthMembershipContext → CurrentSession 값객체 조립(신원 필드 + 페이로드).
-주요 협력자: domain.models.session(CurrentSession), ports.auth_repository(AuthMembershipContext).
-"""
+"""멤버십 컨텍스트로부터 CurrentSession 값객체와 auth/me 응답 페이로드를 조립하는 헬퍼."""
 
 from app.core.domain.models.session import CurrentSession
 from app.core.ports.auth_repository import AuthMembershipContext

@@ -1,26 +1,4 @@
-#══════════════════ 헥사고날 레이어 ══════════════════
-# 소속: Adapters · Outbound(driven)   [폴더: adapters/outbound/auth]
-# 왜 이 레이어인가: SocialCredential을 실제 OAuth 제공자(Google/Apple/Kakao)의 HTTP
-#   엔드포인트·JWKS·JWT 검증으로 '구현'해 도메인 값객체 SocialAccount로 번역한다.
-#   포트(social_auth)가 선언한 신원검증 계약을 httpx·PyJWT라는 구체 인프라로 채우는
-#   '안→바깥으로 나가는 문'이라, 조율(application)이나 규칙(domain)이 아닌 driven 어댑터다.
-# 의존 규칙: 어댑터는 안쪽(ports·domain)만 향한다. 인프라(httpx/jwt/파일IO)는 이 안에 가두고,
-#   바깥에 SocialAccount/SocialCredential(포트 계약 타입)만 노출한다.
-# 경계 점검: ✅ import는 ports.social_auth(계약)와 app.common(크로스커팅=config/error)뿐이고,
-#   HTTP·JWT·경로 IO를 전부 이 파일 내부에 봉인한다. application/domain/fastapi/sqlalchemy를
-#   역참조하지 않으며 다른 어댑터도 끌어오지 않는다 — 의존 화살표가 바깥→안으로만 흐른다.
-#═══════════════════════════════════════════════════════
-"""소셜 OAuth 신원검증 아웃바운드 어댑터.
-
-목적: ports.social_auth가 요구하는 자격증명 검증 계약을 Google·Apple·Kakao 제공자별
-프로토콜로 실제 구현한다.
-핵심책임: 제공자 판별 → 자격증명 형태 검증 → (Google) id_token 서명검증,
-(Apple) authorization_code 교환 후 id_token+nonce 검증, (Kakao) 액세스토큰으로 앱/유저
-정합성 확인 → 성공 시 도메인 값객체 SocialAccount 반환.
-주요 협력자: 포트 계약 타입 SocialCredential/SocialAccount(core.ports.social_auth),
-설정 Settings·에러 AppException/AuthErrorCode(app.common), 외부 인프라 httpx(제공자 HTTP)와
-PyJWT(서명검증·client_secret 서명). httpx/jwt는 테스트 대체가 가능하도록 생성자로 주입한다.
-"""
+"""Google·Apple·Kakao OAuth 제공자를 httpx·PyJWT로 검증해 SocialCredential을 SocialAccount로 번역하는 outbound 어댑터."""
 from __future__ import annotations
 
 import hashlib

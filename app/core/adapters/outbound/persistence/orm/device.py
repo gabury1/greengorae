@@ -1,39 +1,12 @@
-"""`aircons`/`hubs`/`nodes` declarative 모델 (O4).
+"""`aircons`/`hubs`/`nodes` declarative 모델.
 
-근거: 07-ORM-전환-설계.md §4-3(declarative 모델 배치)·§5-1(O1 템플릿 확장)·
-§6(device graph read는 raw 유지·relationship 신규 0 — `find_aircons_with_nodes`
-/`find_aircon_with_nodes`/`find_hub_with_nodes` (316,509)는 (c) write/identity
-미충족으로 raw by policy 확정). 손작성 마이그레이션
-(`migrations/versions/20260606_0001_mvp_schema.py:82-148`,
-`20260608_0001_nullable_device_fks.py`, `20260705_0002_add_node_setpoint_offset.py`)
-의 컬럼·타입·nullable·server_default와 정확히 일치시킨다(R1 드리프트 방지).
-
-## `Aircon.store_id`/`Hub.store_id`에 `ForeignKey(...)`를 안 붙인 이유
-O1(`orm/work_order.py`)·O2(`orm/control_override.py`)·O3(`orm/member.py`)와
-같은 이유로 이 파일은 원본(O4 슬라이스) 그대로 이식한다: 원본 O4는 `stores`가
-아직 미매핑일 때 작성돼 `Aircon.store_id`/`Hub.store_id`에 FK를 붙이지 않았다.
-`stores`가 O6(`orm/store.py`)에서 매핑된 지금도 이미 수렴한 O4 파일을
-소급 수정하지 않는다(§3 최소 변경 규율). DB 레벨 FK
-(`fk_aircons_store_id_stores`/`fk_hubs_store_id_stores`)는 이미 마이그레이션이
-보장하므로 정합성 손실은 없다.
-
-## `Node.aircon_id → Aircon.id`, `Node.hub_id → Hub.id`는 FK를 유지
-`WorkOrderDevice.work_order_id → WorkOrder.id`(O1)·`Membership.member_id →
-Member.id`(O3)와 같은 이유: `Aircon`/`Hub` 둘 다 이 파일 안에서 함께
-매핑되므로 FK 타깃이 같은 `Base.metadata` 안에서 즉시 해소된다.
-
-## CHECK 제약/부분 UNIQUE/UNIQUE는 ORM에 안 옮긴다
-`ck_aircons_status`·`ck_aircons_rated_kw`·`uq_aircons_store_id_name`·
-`ck_hubs_status`·`uq_hubs_mac_address`·`ck_nodes_node_type`·`ck_nodes_status`·
-`uq_nodes_mac_address`·부분 UNIQUE 인덱스(`uq_nodes_active_aircon_type`)는
-DB가 이미 강제한다. SQLAlchemy로 중복 선언하면 손작성 마이그레이션과의 2번째
-진실원이 하나 더 늘 뿐이라(§4-2 R1 드리프트 부담) 컬럼 타입/nullable/
-server_default만 미러링한다(O1~O3과 동일 원칙).
-
-## `relationship()` 없음
-§6 3조건(AND) 판정 결과 device graph는 (c) write/identity-map 미충족이라
-전량 raw 유지 확정(§6 "확정 잔존" 표) — 이 파일 어떤 엔티티도 `relationship()`을
-선언하지 않는다.
+- FK: `Node.aircon_id → aircons.id`, `Node.hub_id → hubs.id` 유지(Aircon/Hub 둘 다
+  이 파일 안에서 함께 매핑돼 같은 Base.metadata에서 즉시 해소).
+- `Aircon.store_id`/`Hub.store_id`에는 FK를 붙이지 않는다 — 이미 수렴한 이 파일에
+  store FK를 소급 추가하지 않는다(최소 변경 — DB FK는 마이그레이션이 보장).
+- DB CHECK/부분 UNIQUE/UNIQUE 제약은 ORM에 미러링하지 않는다(DB가 강제 — 중복 선언은
+  2번째 진실원). 컬럼 타입/nullable/server_default만 맞춘다.
+- `relationship()` 없음 — device graph read는 raw 유지.
 """
 
 from __future__ import annotations
