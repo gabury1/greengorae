@@ -93,6 +93,21 @@ class PostgresDeviceRepository(DeviceRepository):
         )
 
     @staticmethod
+    def _node_count() -> object:
+        # node_count 상관 스칼라 서브쿼리: (SELECT count(*) FROM nodes n WHERE n.hub_id = h.id).
+        # nodes만 FROM에 두면 바깥 hubs.c.id 참조가 자동 correlate 되어 허브당 노드 수를
+        # 계산한다(구 raw text와 동일 SQL). 허브 목록·단건·미등록 3곳이 공유.
+        nodes = _NodeEntity.__table__
+        hubs = _HubEntity.__table__
+        return (
+            select(func.count())
+            .select_from(nodes)
+            .where(nodes.c.hub_id == hubs.c.id)
+            .scalar_subquery()
+            .label("node_count")
+        )
+
+    @staticmethod
     def _aircon(row: RowMapping) -> Aircon:
         return Aircon(
             id=row["id"],
@@ -430,19 +445,18 @@ class PostgresDeviceRepository(DeviceRepository):
         return result.rowcount
 
     def find_unassigned_nodes(self, store_id: UUID) -> list[Node]:
+        # 노드는 hub 경유로 store에 묶이므로 JOIN hubs로 매장 경계를 확인.
+        nodes = _NodeEntity.__table__
+        hubs = _HubEntity.__table__
         with self.session_factory() as session:
             rows = session.execute(
-                text(
-                    """
-                    SELECT n.*
-                    FROM nodes n
-                    JOIN hubs h ON h.id = n.hub_id
-                    WHERE h.store_id = :store_id
-                      AND n.aircon_id IS NULL
-                    ORDER BY n.created_at
-                    """
-                ),
-                {"store_id": str(store_id)},
+                select(nodes)
+                .select_from(nodes.join(hubs, hubs.c.id == nodes.c.hub_id))
+                .where(
+                    hubs.c.store_id == store_id,
+                    nodes.c.aircon_id.is_(None),
+                )
+                .order_by(nodes.c.created_at)
             ).mappings().all()
         return [self._node(r) for r in rows]
 
@@ -451,17 +465,13 @@ class PostgresDeviceRepository(DeviceRepository):
     # ------------------------------------------------------------------ #
 
     def find_hub(self, store_id: UUID, hub_id: UUID) -> Optional[Hub]:
+        hubs = _HubEntity.__table__
         with self.session_factory() as session:
             row = session.execute(
-                text(
-                    """
-                    SELECT h.*,
-                           (SELECT count(*) FROM nodes n WHERE n.hub_id = h.id) AS node_count
-                    FROM hubs h
-                    WHERE h.id = :id AND h.store_id = :store_id
-                    """
-                ),
-                {"id": str(hub_id), "store_id": str(store_id)},
+                select(hubs, self._node_count()).where(
+                    hubs.c.id == hub_id,
+                    hubs.c.store_id == store_id,
+                )
             ).mappings().first()
         if row is None:
             return None
@@ -488,18 +498,12 @@ class PostgresDeviceRepository(DeviceRepository):
         return self._hub(row)
 
     def find_hubs_by_store(self, store_id: UUID) -> list[Hub]:
+        hubs = _HubEntity.__table__
         with self.session_factory() as session:
             rows = session.execute(
-                text(
-                    """
-                    SELECT h.*,
-                           (SELECT count(*) FROM nodes n WHERE n.hub_id = h.id) AS node_count
-                    FROM hubs h
-                    WHERE h.store_id = :store_id
-                    ORDER BY h.created_at
-                    """
-                ),
-                {"store_id": str(store_id)},
+                select(hubs, self._node_count())
+                .where(hubs.c.store_id == store_id)
+                .order_by(hubs.c.created_at)
             ).mappings().all()
         return [self._hub(r) for r in rows]
 
@@ -553,17 +557,12 @@ class PostgresDeviceRepository(DeviceRepository):
 
     def find_unregistered_hubs(self) -> list[Hub]:
         # store_id IS NULL = 아직 매장에 배정 안 된 허브(온보딩 대기 풀).
+        hubs = _HubEntity.__table__
         with self.session_factory() as session:
             rows = session.execute(
-                text(
-                    """
-                    SELECT h.*,
-                           (SELECT count(*) FROM nodes n WHERE n.hub_id = h.id) AS node_count
-                    FROM hubs h
-                    WHERE h.store_id IS NULL
-                    ORDER BY h.created_at
-                    """
-                ),
+                select(hubs, self._node_count())
+                .where(hubs.c.store_id.is_(None))
+                .order_by(hubs.c.created_at)
             ).mappings().all()
         return [self._hub(r) for r in rows]
 
