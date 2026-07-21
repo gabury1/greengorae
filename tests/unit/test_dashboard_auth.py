@@ -2,7 +2,7 @@ import pytest
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.application.member import VerifyDashboardAdminUsecase
-from app.core.ports.dashboard_auth import DashboardAdminSession, DashboardTokenClaims
+from app.core.ports.external.dashboard_auth import DashboardAdminSession, DashboardTokenClaims
 
 
 class FakeDashboardTokenVerifier:

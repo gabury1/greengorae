@@ -16,19 +16,19 @@ from app.core.application.auth import (
     SocialLoginUsecase,
 )
 from app.core.application.member import JoinStoreUsecase
-from app.core.ports.auth_repository import (
+from app.core.ports.repositories.auth_repository import (
     AuthMember,
     AuthMembership,
     AuthMembershipContext,
     AuthRefreshToken,
     AuthStore,
 )
-from app.core.ports.auth_token import (
+from app.core.ports.external.auth_token import (
     AccessTokenClaims,
     JoinStoreTokenClaims,
     RefreshTokenClaims,
 )
-from app.core.ports.social_auth import SocialAccount, SocialCredential
+from app.core.ports.external.social_auth import SocialAccount, SocialCredential
 
 
 NOW = datetime(2026, 6, 7, 12, 0, tzinfo=UTC)

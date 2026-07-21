@@ -21,8 +21,8 @@ import threading
 from datetime import datetime, timezone
 
 from app.core.domain.models import Command, CommandEnvelope, CommandLog
-from app.core.ports.repository import SensorRepository
-from app.core.ports.message_broker import CommandPublisher
+from app.core.ports.repositories.repository import SensorRepository
+from app.core.ports.external.message_broker import CommandPublisher
 
 logger = logging.getLogger(__name__)
 

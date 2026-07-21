@@ -8,7 +8,7 @@ from app.common.dependencies import (
 )
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.domain.models import DashboardManualControlResult, DashboardSavingsEstimate
-from app.core.ports.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardAdminSession
 
 
 class FakeSavingsEstimateUsecase:

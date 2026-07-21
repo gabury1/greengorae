@@ -21,7 +21,7 @@ from app.common.container import build_app_container
 from app.common.dependencies import get_dashboard_admin_session
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.ports.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardAdminSession
 
 # ── 상수 ──────────────────────────────────────────────────────────────────────
 STORE_ID       = "019700aa-0000-7000-8000-000000000001"

@@ -41,7 +41,7 @@ from app.core.application.control.get_control_status_usecase import GetControlSt
 from app.core.application.store.get_store_schedule_usecase import GetStoreScheduleUsecase
 from app.core.application.control.manage_override_usecase import ManageOverrideUsecase
 from app.core.application.store.save_store_schedule_usecase import SaveStoreScheduleUsecase
-from app.core.ports.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardAdminSession
 from app.common.dependencies import (
     get_dashboard_admin_session,
     get_get_control_status_usecase,

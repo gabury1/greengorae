@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from app.core.ports.auth_repository import (
+from app.core.ports.repositories.auth_repository import (
     AuthInvitation,
     AuthMember,
     AuthMembership,
@@ -13,15 +13,15 @@ from app.core.ports.auth_repository import (
     AuthRepository,
     AuthStore,
 )
-from app.core.ports.member_repository import MemberRepository
-from app.core.ports.auth_token import (
+from app.core.ports.repositories.member_repository import MemberRepository
+from app.core.ports.external.auth_token import (
     AccessTokenClaims,
     JoinStoreTokenClaims,
     RefreshTokenClaims,
     TokenIssuer,
     TokenVerifier,
 )
-from app.core.ports.social_auth import SocialAccount, SocialCredential, SocialProviderVerifier
+from app.core.ports.external.social_auth import SocialAccount, SocialCredential, SocialProviderVerifier
 
 
 def test_auth_repository_port_models_are_frozen_and_match_auth_docs():

@@ -22,7 +22,7 @@ from app.core.domain.models.work_order import (
     WorkOrderDetail,
     WorkOrderSummary,
 )
-from app.core.ports.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardAdminSession
 
 STORE_ID = uuid4()
 WO_ID = uuid4()

@@ -9,7 +9,7 @@ import pytest
 
 from app.common.error import AppException, AuthErrorCode
 from app.core.adapters.outbound.auth.jwt_auth_token_service import JwtAuthTokenService
-from app.core.ports.auth_token import (
+from app.core.ports.external.auth_token import (
     AccessTokenClaims,
     JoinStoreTokenClaims,
     RefreshTokenClaims,

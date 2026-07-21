@@ -15,7 +15,7 @@
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device import DeviceStatus, Hub, Node
-from app.core.ports.device_repository import DeviceRepository
+from app.core.ports.repositories.device_repository import DeviceRepository
 
 
 class DeviceRegistrationService:

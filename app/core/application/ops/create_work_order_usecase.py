@@ -16,8 +16,8 @@ from uuid import UUID
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.work_order import WorkOrderDetail
-from app.core.ports.device_repository import DeviceRepository
-from app.core.ports.work_order_repository import WorkOrderRepository
+from app.core.ports.repositories.device_repository import DeviceRepository
+from app.core.ports.repositories.work_order_repository import WorkOrderRepository
 
 
 class CreateWorkOrderUsecase:

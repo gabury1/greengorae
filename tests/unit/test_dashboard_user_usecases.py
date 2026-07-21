@@ -16,8 +16,8 @@ from app.core.application.member.dashboard_user_usecases import (
     UpdateDashboardMembershipUsecase,
     UpdateDashboardUserUsecase,
 )
-from app.core.ports.dashboard_auth import DashboardAdminSession
-from app.core.ports.dashboard_user_repository import (
+from app.core.ports.external.dashboard_auth import DashboardAdminSession
+from app.core.ports.repositories.dashboard_user_repository import (
     DashboardInitialMembership,
     DashboardOwnerTransfer,
     DashboardUser,

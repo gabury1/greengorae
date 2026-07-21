@@ -6,7 +6,7 @@
 # ORM 전환(O3/O5)이 매퍼 출력타입으로 소비하기 전에 한 곳으로 모은다(O3-0, move-only).
 #
 # 각 포트 모듈(`ports/auth_repository.py`, `ports/dashboard_user_repository.py`)은
-# 여기서 재수출(re-export)하므로 기존 `from app.core.ports.auth_repository import AuthMember`
+# 여기서 재수출(re-export)하므로 기존 `from app.core.ports.repositories.auth_repository import AuthMember`
 # 같은 소비자 임포트는 변경 없이 그대로 동작한다.
 
 from app.core.ports.dto.auth import (

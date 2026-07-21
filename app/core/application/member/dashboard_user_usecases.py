@@ -13,8 +13,8 @@
 from uuid import UUID
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.ports.dashboard_auth import DashboardAdminSession
-from app.core.ports.dashboard_user_repository import (
+from app.core.ports.external.dashboard_auth import DashboardAdminSession
+from app.core.ports.repositories.dashboard_user_repository import (
     DashboardInitialMembership,
     DashboardMembershipRole,
     DashboardMemberStatus,

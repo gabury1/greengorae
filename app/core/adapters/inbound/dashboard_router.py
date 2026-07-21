@@ -145,13 +145,13 @@ from app.core.application import (
     UpdateDashboardMembershipUsecase,
     UpdateDashboardUserUsecase,
 )
-from app.core.ports.dashboard_user_repository import (
+from app.core.ports.repositories.dashboard_user_repository import (
     DashboardInitialMembership,
     DashboardUser,
     DashboardUserMembership,
 )
 from app.core.domain.models.schedule import StoreSchedule
-from app.core.ports.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardAdminSession
 
 dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 

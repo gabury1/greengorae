@@ -9,7 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from app.common.error import AppException, AuthErrorCode
-from app.core.ports.auth_token import (
+from app.core.ports.external.auth_token import (
     AccessTokenClaims,
     JoinStoreTokenClaims,
     RefreshTokenClaims,

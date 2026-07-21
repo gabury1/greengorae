@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from app.core.domain.models.auth import StoreInvitationIssued
-from app.core.ports.member_repository import MemberRepository
+from app.core.ports.repositories.member_repository import MemberRepository
 
 # Crockford Base32에서 헷갈리는 문자(I·L·O·U)와 0·1을 뺀 30자.
 # 전화기로 받아치기 쉽고 대소문자/혼동 오타에 강하다.

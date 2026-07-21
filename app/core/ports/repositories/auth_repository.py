@@ -3,7 +3,7 @@ from typing import Protocol, runtime_checkable
 from uuid import UUID
 
 # DTO 정의는 ports/dto/auth.py로 이관됨(O3-0, move-only, §4-2/§8 precondition 3).
-# 기존 소비자(`from app.core.ports.auth_repository import AuthMember` 등)가
+# 기존 소비자(`from app.core.ports.repositories.auth_repository import AuthMember` 등)가
 # 그대로 동작하도록 여기서 재수출한다.
 from app.core.ports.dto.auth import (
     AuthInvitation as AuthInvitation,

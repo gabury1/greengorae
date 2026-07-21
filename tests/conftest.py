@@ -8,7 +8,7 @@ import pytest
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.device import Aircon, DeviceStatus, Hub, Node
 from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
-from app.core.ports.device_repository import DeviceRepository
+from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.models.device import Command, CommandEnvelope
 from app.core.domain.services.aircon_service import AirconService
 from app.core.domain.services.node_service import NodeService

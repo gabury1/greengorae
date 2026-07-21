@@ -92,7 +92,7 @@ from app.core.application.device import (
     SetIntervalUsecase,
     SetProtocolUsecase,
 )
-from app.core.ports.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardAdminSession
 from app.core.domain.services import CommandService, ReportService
 
 

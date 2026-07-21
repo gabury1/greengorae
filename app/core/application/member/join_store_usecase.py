@@ -20,9 +20,9 @@ from app.core.application.auth.helpers.token_issuing import (
 from app.core.domain.services.auth_policy import (
     ensure_session_context_allowed,
 )
-from app.core.ports.auth_repository import AuthRepository
-from app.core.ports.member_repository import MemberRepository
-from app.core.ports.auth_token import TokenIssuer, TokenVerifier
+from app.core.ports.repositories.auth_repository import AuthRepository
+from app.core.ports.repositories.member_repository import MemberRepository
+from app.core.ports.external.auth_token import TokenIssuer, TokenVerifier
 
 logger = logging.getLogger(__name__)
 

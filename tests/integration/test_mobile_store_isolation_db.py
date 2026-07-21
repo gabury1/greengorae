@@ -25,7 +25,7 @@ from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.adapters.outbound.auth.jwt_auth_token_service import JwtAuthTokenService
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
 from app.core.application.auth import GetCurrentSessionUsecase
-from app.core.ports.auth_token import AccessTokenClaims
+from app.core.ports.external.auth_token import AccessTokenClaims
 
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 JWT_SECRET = "isolation-test-jwt-secret"

@@ -46,7 +46,7 @@ from app.core.adapters.outbound.persistence.postgres_auth_repository import (
     PostgresAuthRepository,
     _membership_context_select,
 )
-from app.core.ports.auth_repository import AuthMembershipContext
+from app.core.ports.repositories.auth_repository import AuthMembershipContext
 
 
 DEV_MEMBER_ID = UUID("00000000-0000-7000-8000-000000000001")

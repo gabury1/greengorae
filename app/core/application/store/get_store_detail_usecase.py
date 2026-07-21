@@ -10,7 +10,7 @@
 """
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.ports.repository import SensorRepository
+from app.core.ports.repositories.repository import SensorRepository
 
 
 class GetStoreDetailUsecase:

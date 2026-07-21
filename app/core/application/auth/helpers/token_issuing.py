@@ -4,8 +4,8 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
-from app.core.ports.auth_repository import AuthMembershipContext, AuthRepository
-from app.core.ports.auth_token import AccessTokenClaims, RefreshTokenClaims, TokenIssuer
+from app.core.ports.repositories.auth_repository import AuthMembershipContext, AuthRepository
+from app.core.ports.external.auth_token import AccessTokenClaims, RefreshTokenClaims, TokenIssuer
 
 
 # 토큰 수명 정책 — access 는 짧게(탈취 노출 최소), refresh 는 길게(재로그인 빈도 완화),

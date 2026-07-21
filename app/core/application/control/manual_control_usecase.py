@@ -18,7 +18,7 @@ import logging
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models import DashboardManualControlResult
-from app.core.ports.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardAdminSession
 from app.core.ports.models import Command
 
 logger = logging.getLogger(__name__)

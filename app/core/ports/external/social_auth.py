@@ -12,7 +12,7 @@
 from dataclasses import dataclass
 from typing import Literal, Protocol, runtime_checkable
 
-from app.core.ports.auth_repository import OAuthProvider
+from app.core.ports.repositories.auth_repository import OAuthProvider
 
 # provider가 넘기는 자격증명의 형태 구분 — 검증 경로(코드 교환 vs 토큰 직접검증)가 갈린다.
 OAuthCredentialType = Literal["authorization_code", "access_token", "id_token"]

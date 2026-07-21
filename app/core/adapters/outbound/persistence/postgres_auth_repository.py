@@ -21,7 +21,7 @@ from app.core.adapters.outbound.persistence.orm.member import (
 from app.core.adapters.outbound.persistence.orm.store import (
     Store as _StoreEntity,
 )
-from app.core.ports.auth_repository import (
+from app.core.ports.repositories.auth_repository import (
     AuthMember,
     AuthMembership,
     AuthMembershipContext,

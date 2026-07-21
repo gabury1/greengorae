@@ -10,7 +10,7 @@ from app.common.error import AppException, DashboardErrorCode
 from app.core.adapters.outbound.persistence.postgres_dashboard_user_repository import (
     PostgresDashboardUserRepository,
 )
-from app.core.ports.dashboard_user_repository import DashboardInitialMembership
+from app.core.ports.repositories.dashboard_user_repository import DashboardInitialMembership
 
 
 STORE_ID = UUID("33333333-3333-7333-8333-333333333333")

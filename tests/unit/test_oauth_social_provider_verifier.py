@@ -10,7 +10,7 @@ from app.common.config import Settings
 from app.common.error import AppException, AuthErrorCode
 from app.core.adapters.outbound import oauth_social_provider_verifier
 from app.core.adapters.outbound.auth.oauth_social_provider_verifier import OAuthSocialProviderVerifier
-from app.core.ports.social_auth import SocialCredential
+from app.core.ports.external.social_auth import SocialCredential
 
 
 class FakeResponse:

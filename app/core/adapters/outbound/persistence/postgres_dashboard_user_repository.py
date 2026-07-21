@@ -1,6 +1,6 @@
 """Postgres 구현 — Dashboard 회원(member)·소속(membership) 저장소 어댑터.
 
-목적: `app.core.ports.dashboard_user_repository`가 선언한 저장소 포트를 SQLAlchemy Engine과
+목적: `app.core.ports.repositories.dashboard_user_repository`가 선언한 저장소 포트를 SQLAlchemy Engine과
 raw SQL로 구현한다. 대시보드 관리자용 회원 관리 유스케이스(조회/생성/수정/정지, 소속 부여·
 변경·아카이브, 점주 이관)의 영속성 담당.
 
@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from uuid6 import uuid7
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.ports.dashboard_user_repository import (
+from app.core.ports.repositories.dashboard_user_repository import (
     DashboardInitialMembership,
     DashboardMembershipRole,
     DashboardMemberStatus,

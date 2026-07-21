@@ -1,7 +1,7 @@
 """멤버십 컨텍스트로부터 CurrentSession 값객체와 auth/me 응답 페이로드를 조립하는 헬퍼."""
 
 from app.core.domain.models.session import CurrentSession
-from app.core.ports.auth_repository import AuthMembershipContext
+from app.core.ports.repositories.auth_repository import AuthMembershipContext
 
 
 # 멤버십 컨텍스트를 auth/me 응답용 dict(회원·매장·멤버십 3블록)로 직렬화한다.

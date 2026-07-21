@@ -1,7 +1,7 @@
 """정식 OAuth 검증기가 붙기 전까지 verify() 호출을 항상 거부하는(fail-closed) 대시보드 토큰 검증 자리표시 outbound 어댑터."""
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.ports.dashboard_auth import DashboardTokenClaims, DashboardTokenVerifier
+from app.core.ports.external.dashboard_auth import DashboardTokenClaims, DashboardTokenVerifier
 
 
 # 포트를 명시 상속한다 — Protocol이라 의무는 아니지만, 구현체임을 코드에 드러내고

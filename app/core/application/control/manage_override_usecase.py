@@ -21,8 +21,8 @@ from app.core.domain.services.store_schedule_policy import (
     compute_setpoint_until,
     resolve_schedule_state,
 )
-from app.core.ports.control_override_repository import ControlOverrideRepository
-from app.core.ports.repository import SensorRepository
+from app.core.ports.repositories.control_override_repository import ControlOverrideRepository
+from app.core.ports.repositories.repository import SensorRepository
 
 logger = logging.getLogger(__name__)
 

@@ -39,7 +39,7 @@ from app.core.domain.models import (
     MobileTemperatureRange,
     SensorReportRecord,
 )
-from app.core.ports.repository import SensorRepository
+from app.core.ports.repositories.repository import SensorRepository
 from app.core.domain.models.schedule import StoreSchedule
 
 _logger = logging.getLogger(__name__)

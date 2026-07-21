@@ -17,7 +17,7 @@ from app.core.adapters.outbound.persistence.postgres_device_repository import Po
 from app.core.application.device import UpdateAirconUsecase
 from app.core.domain.models.device import Aircon
 from app.core.domain.services.aircon_service import AirconService
-from app.core.ports.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardAdminSession
 from tests.conftest import FakeDeviceRepository
 
 

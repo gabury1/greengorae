@@ -6,7 +6,7 @@
 - 원천 소스(comfort_feedback / device_commands)를 사용자 표시용 dict로 투영한다.
 
 주요 협력자:
-- 포트: app.core.ports.repository.SensorRepository (원천 조회 계약)
+- 포트: app.core.ports.repositories.repository.SensorRepository (원천 조회 계약)
 - 도메인: app.core.domain.models.MobileRecentEventSource (투영 대상 값)
 - application: auth.CurrentSession (요청자의 store_id 스코프)
 - common: AppException / MobileErrorCode (커서 파싱 실패 표준 에러)
@@ -20,7 +20,7 @@ from typing import Any
 from app.common.error import AppException, MobileErrorCode
 from app.core.domain.models.session import CurrentSession
 from app.core.domain.models import MobileRecentEventSource
-from app.core.ports.repository import SensorRepository
+from app.core.ports.repositories.repository import SensorRepository
 
 
 STATUS_LABELS = {

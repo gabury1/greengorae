@@ -19,7 +19,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from app.core.domain.models import SensorReport
-from app.core.ports.repository import SensorRepository
+from app.core.ports.repositories.repository import SensorRepository
 
 if TYPE_CHECKING:
     from app.core.domain.services.device_registration_service import DeviceRegistrationService

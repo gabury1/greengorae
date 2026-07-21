@@ -18,7 +18,7 @@ from uuid import UUID
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.device import Hub
 from app.core.domain.models.composite import HubWithNodes
-from app.core.ports.device_repository import DeviceRepository
+from app.core.ports.repositories.device_repository import DeviceRepository
 
 
 logger = logging.getLogger(__name__)

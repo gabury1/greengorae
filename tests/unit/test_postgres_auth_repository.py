@@ -43,7 +43,7 @@ from app.core.adapters.outbound.persistence.orm.auth import (
 from app.core.adapters.outbound.persistence.orm.member import Membership as MembershipEntity
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
-from app.core.ports.auth_repository import AuthMember, AuthMembershipContext, AuthRefreshToken
+from app.core.ports.repositories.auth_repository import AuthMember, AuthMembershipContext, AuthRefreshToken
 
 
 def _pg_sql(statement) -> str:

@@ -116,7 +116,7 @@ from app.core.application.device import (
 from app.core.adapters.outbound.persistence.postgres_control_override_repository import (
     PostgresControlOverrideRepository,
 )
-from app.core.ports.control_override_repository import ControlOverrideRepository
+from app.core.ports.repositories.control_override_repository import ControlOverrideRepository
 from app.core.domain.services import (
     AirconService,
     CommandService,

@@ -10,7 +10,7 @@ import jwt
 
 from app.common.config import Settings
 from app.common.error import AppException, DashboardErrorCode
-from app.core.ports.dashboard_auth import DashboardTokenClaims, DashboardTokenVerifier
+from app.core.ports.external.dashboard_auth import DashboardTokenClaims, DashboardTokenVerifier
 
 
 class SupabaseDashboardTokenVerifier(DashboardTokenVerifier):

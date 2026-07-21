@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from app.common.error import AppException, MobileErrorCode
 from app.core.domain.models.session import CurrentSession
 from app.core.domain.models import MobileTemperatureRange
-from app.core.ports.repository import SensorRepository
+from app.core.ports.repositories.repository import SensorRepository
 
 logger = logging.getLogger(__name__)
 

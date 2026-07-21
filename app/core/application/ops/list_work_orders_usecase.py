@@ -11,7 +11,7 @@ from typing import Optional
 from uuid import UUID
 
 from app.core.domain.models.work_order import WorkOrderSummary
-from app.core.ports.work_order_repository import WorkOrderRepository
+from app.core.ports.repositories.work_order_repository import WorkOrderRepository
 
 
 class ListWorkOrdersUsecase:

@@ -20,7 +20,7 @@ from uuid import UUID
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.device import Node
 from app.core.domain.services.pairing_policy import PairingPolicy
-from app.core.ports.device_repository import DeviceRepository
+from app.core.ports.repositories.device_repository import DeviceRepository
 
 logger = logging.getLogger(__name__)
 

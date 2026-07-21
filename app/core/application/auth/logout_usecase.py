@@ -5,8 +5,8 @@ import logging
 
 from app.common.error import AppException, AuthErrorCode
 from app.common.clock import utc_now
-from app.core.ports.auth_repository import AuthRepository
-from app.core.ports.auth_token import TokenVerifier
+from app.core.ports.repositories.auth_repository import AuthRepository
+from app.core.ports.external.auth_token import TokenVerifier
 
 logger = logging.getLogger(__name__)
 

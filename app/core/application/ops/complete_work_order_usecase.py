@@ -14,7 +14,7 @@ from uuid import UUID
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.work_order import WorkOrderCloseResult
-from app.core.ports.work_order_repository import WorkOrderRepository
+from app.core.ports.repositories.work_order_repository import WorkOrderRepository
 
 
 class CompleteWorkOrderUsecase:

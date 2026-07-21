@@ -20,8 +20,8 @@ from app.common.dependencies import (
 from app.common.error import AppException, DashboardErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.ports.dashboard_auth import DashboardAdminSession
-from app.core.ports.dashboard_user_repository import (
+from app.core.ports.external.dashboard_auth import DashboardAdminSession
+from app.core.ports.repositories.dashboard_user_repository import (
     DashboardOwnerTransfer,
     DashboardUser,
     DashboardUserList,

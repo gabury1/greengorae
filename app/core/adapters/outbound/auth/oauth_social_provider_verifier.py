@@ -12,7 +12,7 @@ import jwt
 
 from app.common.config import Settings
 from app.common.error import AppException, AuthErrorCode
-from app.core.ports.social_auth import SocialAccount, SocialCredential
+from app.core.ports.external.social_auth import SocialAccount, SocialCredential
 
 
 GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"

@@ -3,7 +3,7 @@
 from typing import Protocol, runtime_checkable
 
 # 토큰 클레임 값객체는 domain/models/token.py 로 승격됨 — 포트엔 발급/검증 Protocol 만 남기고
-# 클레임은 여기서 재수출한다(기존 `from app.core.ports.auth_token import AccessTokenClaims` 호환).
+# 클레임은 여기서 재수출한다(기존 `from app.core.ports.external.auth_token import AccessTokenClaims` 호환).
 from app.core.domain.models.token import (
     AccessTokenClaims as AccessTokenClaims,
     JoinStoreTokenClaims as JoinStoreTokenClaims,

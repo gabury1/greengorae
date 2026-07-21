@@ -14,7 +14,7 @@ ComfortFeedback(도메인 모델, 반환), AppException/MobileErrorCode(크로�
 from app.common.error import AppException, MobileErrorCode
 from app.core.domain.models.session import CurrentSession
 from app.core.domain.models import ComfortFeedback
-from app.core.ports.repository import SensorRepository
+from app.core.ports.repositories.repository import SensorRepository
 
 logger = logging.getLogger(__name__)
 

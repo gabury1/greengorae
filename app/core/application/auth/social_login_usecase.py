@@ -16,10 +16,10 @@ from app.core.domain.services.auth_policy import (
     normalize_email,
     resolve_member_name,
 )
-from app.core.ports.auth_repository import AuthRepository
-from app.core.ports.member_repository import MemberRepository
-from app.core.ports.auth_token import JoinStoreTokenClaims, TokenIssuer
-from app.core.ports.social_auth import SocialCredential, SocialProviderVerifier
+from app.core.ports.repositories.auth_repository import AuthRepository
+from app.core.ports.repositories.member_repository import MemberRepository
+from app.core.ports.external.auth_token import JoinStoreTokenClaims, TokenIssuer
+from app.core.ports.external.social_auth import SocialCredential, SocialProviderVerifier
 
 logger = logging.getLogger(__name__)
 

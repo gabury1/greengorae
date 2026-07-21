@@ -8,7 +8,7 @@ control_overrides 테이블에 대한 CRUD + 축 유니크 불변식 유지.
 - DB row → 도메인 모델(ControlOverride) 경계 안전강하.
 
 주요 협력자:
-- 포트: app.core.ports.control_override_repository.ControlOverrideRepository (구현 대상).
+- 포트: app.core.ports.repositories.control_override_repository.ControlOverrideRepository (구현 대상).
 - 도메인: app.core.domain.models.schedule.ControlOverride (조회 결과·입력 재료).
 - 외부: SQLAlchemy Engine(Postgres), uuid6.uuid7(정렬가능 PK).
 
@@ -30,7 +30,7 @@ from sqlalchemy.engine import Engine
 from uuid6 import uuid7
 
 from app.core.domain.models.schedule import ControlOverride
-from app.core.ports.control_override_repository import ControlOverrideRepository
+from app.core.ports.repositories.control_override_repository import ControlOverrideRepository
 
 _logger = logging.getLogger(__name__)
 

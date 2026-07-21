@@ -6,14 +6,14 @@
 - dev 모드용으로 seed된 활성 admin 아무나 1명을 반환한다.
 
 주요 협력자:
-- 포트: `app.core.ports.dashboard_auth.DashboardAdminSession` (반환 값객체 계약)
+- 포트: `app.core.ports.external.dashboard_auth.DashboardAdminSession` (반환 값객체 계약)
 - 외부: SQLAlchemy `Engine` (DI로 주입받는 Postgres 커넥션 소스)
 """
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from app.core.ports.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardAdminSession
 
 
 class PostgresDashboardAdminRepository:

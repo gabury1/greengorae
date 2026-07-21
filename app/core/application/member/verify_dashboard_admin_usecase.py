@@ -12,7 +12,7 @@
 """
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.ports.dashboard_auth import (
+from app.core.ports.external.dashboard_auth import (
     DashboardAdminRepository,
     DashboardAdminSession,
     DashboardTokenVerifier,

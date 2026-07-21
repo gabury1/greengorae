@@ -12,8 +12,8 @@ from app.common.dependencies import (
 from app.common.error import AppException, DashboardErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.ports.auth_repository import StoreInvitationIssued, StoreInvitationRevoked
-from app.core.ports.dashboard_auth import DashboardAdminSession
+from app.core.ports.repositories.auth_repository import StoreInvitationIssued, StoreInvitationRevoked
+from app.core.ports.external.dashboard_auth import DashboardAdminSession
 
 STORE_ID = UUID("22222222-2222-7222-8222-222222222222")
 

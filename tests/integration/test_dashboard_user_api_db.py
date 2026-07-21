@@ -43,7 +43,7 @@ from app.core.application.member.dashboard_user_usecases import (
     UpdateDashboardMembershipUsecase,
     UpdateDashboardUserUsecase,
 )
-from app.core.ports.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardAdminSession
 
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 

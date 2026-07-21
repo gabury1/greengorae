@@ -11,7 +11,7 @@ from app.core.domain.models import (
     MobileHomeZoneSnapshot,
 )
 from app.core.domain.services import SavingsEstimateService
-from app.core.ports.repository import SensorRepository
+from app.core.ports.repositories.repository import SensorRepository
 
 
 # 마지막 수신이 이보다 오래된 zone 리딩은 끊긴 것으로 보고 온도/습도를 숨긴다(null).

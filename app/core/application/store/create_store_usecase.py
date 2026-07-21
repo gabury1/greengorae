@@ -11,7 +11,7 @@
 
 import logging
 
-from app.core.ports.repository import SensorRepository
+from app.core.ports.repositories.repository import SensorRepository
 
 logger = logging.getLogger(__name__)
 

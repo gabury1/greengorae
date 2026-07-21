@@ -34,7 +34,7 @@ from app.core.application.member.create_store_invitation_usecase import (
 from app.core.application.member.revoke_store_invitation_usecase import (
     RevokeStoreInvitationUsecase,
 )
-from app.core.ports.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardAdminSession
 
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 INVITE_SECRET = "integration-invite-secret"

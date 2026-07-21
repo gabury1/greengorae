@@ -26,7 +26,7 @@ from app.core.adapters.outbound.persistence.orm.store import (
     DeviceCommand as _DeviceCommandEntity,
     Store as _StoreEntity,
 )
-from app.core.ports.device_repository import DeviceRepository
+from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.domain.models.device import Aircon, DeviceStatus, Hub, Node
 from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
 from app.core.domain.services.offline_status_policy import OfflineStatusPolicy
