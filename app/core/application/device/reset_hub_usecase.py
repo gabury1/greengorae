@@ -3,7 +3,7 @@
 from app.core.domain.services.node_config_service import NodeConfigService
 from app.core.domain.services.command_service import CommandService
 from app.core.domain.services.hub_service import HubService
-from app.core.application.device._hub_resolver import resolve_hub_mac
+from app.core.application.device.helpers.hub import dispatch_to_hub, resolve_hub_mac
 
 class ResetHubUsecase:
     """허브 하드 리셋 유즈케이스.
@@ -22,10 +22,8 @@ class ResetHubUsecase:
         self._hub_service = hub_service
 
     async def execute(self, hub_id: str) -> dict:
-        # 1. hub 식별자(UUID→MAC) 해석 — 커맨드 target·MQTT 토픽 둘 다 MAC 기준이라 여기서 한 번에 변환
+        # 커맨드 target·MQTT 토픽 둘 다 MAC 기준 — build_hub_reset도 MAC을 받으므로 먼저 해석한다.
         hub_mac = resolve_hub_mac(self._hub_service, hub_id)
         cmd = self._config.build_hub_reset(hub_mac)
-        # 2. MQTT로 허브에 리셋 명령 발행
-        await self._command.send_command(hub_mac, [cmd])
-        # 3. 추적용 cmd_id 반환 (send_command가 cmd에 채번) — 리셋은 비동기라 응답 대신 추적키만 돌려줌
-        return {"cmd_id": cmd.cmd_id}
+        # 이미 MAC이므로 dispatch에 hub_mac을 그대로 넘긴다(재조회는 no-op 통과).
+        return await dispatch_to_hub(self._command, self._hub_service, hub_mac, cmd)
