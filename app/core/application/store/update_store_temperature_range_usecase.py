@@ -11,7 +11,7 @@ from app.core.ports.repository import SensorRepository
 logger = logging.getLogger(__name__)
 
 
-class UpdateMobileTemperatureRangeUsecase:
+class UpdateStoreTemperatureRangeUsecase:
     def __init__(self, repo: SensorRepository):
         self.repo = repo
 
@@ -22,7 +22,7 @@ class UpdateMobileTemperatureRangeUsecase:
         except ValidationError as exc:
             raise AppException(MobileErrorCode.INVALID_MOBILE_TEMPERATURE_RANGE) from exc
 
-        updated_range = self.repo.update_mobile_temperature_range(
+        updated_range = self.repo.update_store_temperature_range(
             store_id=session.store_id,
             min_c=requested_range.min_c,
             max_c=requested_range.max_c,

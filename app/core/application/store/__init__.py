@@ -9,24 +9,24 @@ application/store 하위의 개별 유스케이스 클래스를 한 네임스페
 """
 
 from app.core.application.store.create_store_usecase import CreateStoreUsecase
-from app.core.application.store.get_mobile_home_usecase import GetMobileHomeUsecase
-from app.core.application.store.get_mobile_settings_usecase import GetMobileSettingsUsecase
+from app.core.application.store.get_store_status_snapshot_usecase import GetStoreStatusSnapshotUsecase
+from app.core.application.store.get_store_settings_usecase import GetStoreSettingsUsecase
 from app.core.application.store.get_store_detail_usecase import GetStoreDetailUsecase
 from app.core.application.store.get_store_schedule_usecase import GetStoreScheduleUsecase
 from app.core.application.store.list_stores_usecase import ListStoresUsecase
 from app.core.application.store.save_store_schedule_usecase import SaveStoreScheduleUsecase
-from app.core.application.store.update_mobile_business_hours_usecase import UpdateMobileBusinessHoursUsecase
-from app.core.application.store.update_mobile_temperature_range_usecase import UpdateMobileTemperatureRangeUsecase
+from app.core.application.store.update_store_business_hours_usecase import UpdateStoreBusinessHoursUsecase
+from app.core.application.store.update_store_temperature_range_usecase import UpdateStoreTemperatureRangeUsecase
 
 # __all__: 배럴의 공개 계약 — 여기 나열된 이름만 이 패키지의 안정 API로 보장한다.
 __all__ = [
     "CreateStoreUsecase",
-    "GetMobileHomeUsecase",
-    "GetMobileSettingsUsecase",
+    "GetStoreStatusSnapshotUsecase",
+    "GetStoreSettingsUsecase",
     "GetStoreDetailUsecase",
     "GetStoreScheduleUsecase",
     "ListStoresUsecase",
     "SaveStoreScheduleUsecase",
-    "UpdateMobileBusinessHoursUsecase",
-    "UpdateMobileTemperatureRangeUsecase",
+    "UpdateStoreBusinessHoursUsecase",
+    "UpdateStoreTemperatureRangeUsecase",
 ]

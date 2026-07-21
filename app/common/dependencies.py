@@ -88,14 +88,14 @@ from app.core.application import (
 )
 from app.core.application.store import (
     CreateStoreUsecase,
-    GetMobileHomeUsecase,
-    GetMobileSettingsUsecase,
+    GetStoreStatusSnapshotUsecase,
+    GetStoreSettingsUsecase,
     GetStoreDetailUsecase,
     GetStoreScheduleUsecase,
     ListStoresUsecase,
     SaveStoreScheduleUsecase,
-    UpdateMobileBusinessHoursUsecase,
-    UpdateMobileTemperatureRangeUsecase,
+    UpdateStoreBusinessHoursUsecase,
+    UpdateStoreTemperatureRangeUsecase,
 )
 from app.core.application.device import (
     ResetHubUsecase,
@@ -184,7 +184,7 @@ def get_current_settings_session(
     )
 
 
-def get_mobile_home_usecase(request: Request) -> GetMobileHomeUsecase:
+def get_mobile_home_usecase(request: Request) -> GetStoreStatusSnapshotUsecase:
     return get_container(request).get_mobile_home_usecase
 
 
@@ -196,15 +196,15 @@ def get_mobile_recent_events_usecase(request: Request) -> GetMobileRecentEventsU
     return get_container(request).get_mobile_recent_events_usecase
 
 
-def get_mobile_settings_usecase(request: Request) -> GetMobileSettingsUsecase:
+def get_mobile_settings_usecase(request: Request) -> GetStoreSettingsUsecase:
     return get_container(request).get_mobile_settings_usecase
 
 
-def get_update_mobile_business_hours_usecase(request: Request) -> UpdateMobileBusinessHoursUsecase:
+def get_update_mobile_business_hours_usecase(request: Request) -> UpdateStoreBusinessHoursUsecase:
     return get_container(request).update_mobile_business_hours_usecase
 
 
-def get_update_mobile_temperature_range_usecase(request: Request) -> UpdateMobileTemperatureRangeUsecase:
+def get_update_mobile_temperature_range_usecase(request: Request) -> UpdateStoreTemperatureRangeUsecase:
     return get_container(request).update_mobile_temperature_range_usecase
 
 

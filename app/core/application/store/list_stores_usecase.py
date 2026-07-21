@@ -8,4 +8,4 @@ class ListStoresUsecase:
 
     def execute(self):
         """매장 요약 목록을 저장소에서 조회해 반환한다."""
-        return self.repo.list_dashboard_store_summaries()
+        return self.repo.list_store_summaries()

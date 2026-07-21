@@ -4,7 +4,7 @@ from pydantic import ValidationError
 from app.common.error import AppException, MobileErrorCode
 from app.core.adapters.inbound.dto.mobile_request import BusinessHoursRequest
 from app.core.application.auth import CurrentSession
-from app.core.application.store import UpdateMobileBusinessHoursUsecase
+from app.core.application.store import UpdateStoreBusinessHoursUsecase
 
 
 class FakeBusinessHoursRepository:
@@ -12,7 +12,7 @@ class FakeBusinessHoursRepository:
         self.updated_business_hours = updated_business_hours
         self.calls = []
 
-    def update_mobile_business_hours(self, store_id: str, business_hours: dict):
+    def update_store_business_hours(self, store_id: str, business_hours: dict):
         self.calls.append({"store_id": store_id, "business_hours": business_hours})
         return self.updated_business_hours
 
@@ -44,7 +44,7 @@ def make_request(weekly: dict | None = None, overrides: list[dict] | None = None
     )
 
 
-def test_update_mobile_business_hours_normalizes_and_persists_store_scoped_hours():
+def test_update_store_business_hours_normalizes_and_persists_store_scoped_hours():
     updated = {
         "weekly": valid_weekly(),
         "overrides": [
@@ -53,7 +53,7 @@ def test_update_mobile_business_hours_normalizes_and_persists_store_scoped_hours
         ],
     }
     repo = FakeBusinessHoursRepository(updated)
-    usecase = UpdateMobileBusinessHoursUsecase(repo)
+    usecase = UpdateStoreBusinessHoursUsecase(repo)
     request = make_request(
         weekly={**valid_weekly(), "sun": {"open": None, "close": None}},
         overrides=[
@@ -83,8 +83,8 @@ def test_update_mobile_business_hours_normalizes_and_persists_store_scoped_hours
         ({**valid_weekly(), "mon": {"open": "09:60", "close": "22:00"}}, "bad minute"),
     ],
 )
-def test_update_mobile_business_hours_rejects_invalid_weekly_rules(weekly, reason):
-    usecase = UpdateMobileBusinessHoursUsecase(FakeBusinessHoursRepository(None))
+def test_update_store_business_hours_rejects_invalid_weekly_rules(weekly, reason):
+    usecase = UpdateStoreBusinessHoursUsecase(FakeBusinessHoursRepository(None))
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(current_session(), make_request(weekly=weekly))
@@ -104,18 +104,18 @@ def test_mobile_business_hours_request_rejects_missing_or_extra_weekday_keys(wee
         make_request(weekly=weekly)
 
 
-def test_update_mobile_business_hours_allows_close_24_00_for_24_hour_operation():
+def test_update_store_business_hours_allows_close_24_00_for_24_hour_operation():
     updated = {"weekly": valid_weekly(), "overrides": []}
     repo = FakeBusinessHoursRepository(updated)
-    usecase = UpdateMobileBusinessHoursUsecase(repo)
+    usecase = UpdateStoreBusinessHoursUsecase(repo)
 
     result = usecase.execute(current_session(), make_request())
 
     assert result["weekly"]["sat"] == {"open": "00:00", "close": "24:00"}
 
 
-def test_update_mobile_business_hours_rejects_duplicate_override_dates():
-    usecase = UpdateMobileBusinessHoursUsecase(FakeBusinessHoursRepository(None))
+def test_update_store_business_hours_rejects_duplicate_override_dates():
+    usecase = UpdateStoreBusinessHoursUsecase(FakeBusinessHoursRepository(None))
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(
@@ -139,8 +139,8 @@ def test_update_mobile_business_hours_rejects_duplicate_override_dates():
         {"date": "2026-09-24", "open": "18:00", "close": "12:00"},
     ],
 )
-def test_update_mobile_business_hours_rejects_invalid_overrides(override):
-    usecase = UpdateMobileBusinessHoursUsecase(FakeBusinessHoursRepository(None))
+def test_update_store_business_hours_rejects_invalid_overrides(override):
+    usecase = UpdateStoreBusinessHoursUsecase(FakeBusinessHoursRepository(None))
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(current_session(), make_request(overrides=[override]))
@@ -148,8 +148,8 @@ def test_update_mobile_business_hours_rejects_invalid_overrides(override):
     assert exc_info.value.error_code == MobileErrorCode.INVALID_MOBILE_BUSINESS_HOURS
 
 
-def test_update_mobile_business_hours_raises_when_store_settings_do_not_exist():
-    usecase = UpdateMobileBusinessHoursUsecase(FakeBusinessHoursRepository(None))
+def test_update_store_business_hours_raises_when_store_settings_do_not_exist():
+    usecase = UpdateStoreBusinessHoursUsecase(FakeBusinessHoursRepository(None))
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(current_session(), make_request())

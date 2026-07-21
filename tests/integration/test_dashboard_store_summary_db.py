@@ -120,7 +120,7 @@ def test_store_summaries_fill_latest_metric_from_latest_reading(engine):
     _insert_reading(engine, temperature=27.0, humidity=70.0, minutes_ago=10)
     _insert_reading(engine, temperature=24.5, humidity=51.0, minutes_ago=1)
 
-    summaries = repo.list_dashboard_store_summaries()
+    summaries = repo.list_store_summaries()
 
     with_readings = _summary_by_id(summaries, STORE_WITH_READINGS_ID)
     assert with_readings.latest_metric is not None
@@ -132,7 +132,7 @@ def test_store_summaries_fill_latest_metric_from_latest_reading(engine):
 def test_store_summaries_latest_metric_is_null_without_readings(engine):
     repo = PostgresRepository(DB_URL)
 
-    summaries = repo.list_dashboard_store_summaries()
+    summaries = repo.list_store_summaries()
 
     without_readings = _summary_by_id(summaries, STORE_WITHOUT_READINGS_ID)
     assert without_readings.latest_metric is None
@@ -144,7 +144,7 @@ def test_store_detail_fills_latest_metric_from_latest_reading(engine):
     _insert_reading(engine, temperature=27.0, humidity=70.0, minutes_ago=10)
     _insert_reading(engine, temperature=24.5, humidity=51.0, minutes_ago=1)
 
-    detail = repo.get_dashboard_store_detail(str(STORE_WITH_READINGS_ID))
+    detail = repo.get_store_detail(str(STORE_WITH_READINGS_ID))
 
     assert detail is not None
     assert detail.latest_metric is not None
@@ -156,7 +156,7 @@ def test_store_detail_fills_latest_metric_from_latest_reading(engine):
 def test_store_detail_latest_metric_is_null_without_readings(engine):
     repo = PostgresRepository(DB_URL)
 
-    detail = repo.get_dashboard_store_detail(str(STORE_WITHOUT_READINGS_ID))
+    detail = repo.get_store_detail(str(STORE_WITHOUT_READINGS_ID))
 
     assert detail is not None
     assert detail.latest_metric is None
@@ -171,7 +171,7 @@ def test_store_summaries_exclude_stale_hub_from_online_count(engine):
             {"id": str(HUB_ID)},
         )
 
-    summaries = repo.list_dashboard_store_summaries()
+    summaries = repo.list_store_summaries()
 
     summary = _summary_by_id(summaries, STORE_WITH_READINGS_ID)
     assert summary.devices.total_hub_count == 1
@@ -181,7 +181,7 @@ def test_store_summaries_exclude_stale_hub_from_online_count(engine):
 def test_store_summaries_count_recently_seen_hub_as_online(engine):
     repo = PostgresRepository(DB_URL)
 
-    summaries = repo.list_dashboard_store_summaries()
+    summaries = repo.list_store_summaries()
 
     summary = _summary_by_id(summaries, STORE_WITH_READINGS_ID)
     assert summary.devices.online_hub_count == 1
@@ -196,7 +196,7 @@ def test_store_summaries_keep_hub_online_within_heartbeat_threshold(engine):
             {"id": str(HUB_ID)},
         )
 
-    summaries = repo.list_dashboard_store_summaries()
+    summaries = repo.list_store_summaries()
 
     summary = _summary_by_id(summaries, STORE_WITH_READINGS_ID)
     assert summary.devices.online_hub_count == 1

@@ -4,7 +4,7 @@ import pytest
 
 from app.common.error import AppException, MobileErrorCode
 from app.core.application.auth import CurrentSession
-from app.core.application.store import GetMobileSettingsUsecase
+from app.core.application.store import GetStoreSettingsUsecase
 
 
 @dataclass
@@ -17,12 +17,12 @@ class FakeMobileSettingsRepository:
         self.settings = settings
         self.calls = []
 
-    def get_mobile_settings(self, store_id: str):
+    def get_store_settings(self, store_id: str):
         self.calls.append(store_id)
         return self.settings
 
 
-def test_get_mobile_settings_reads_store_scoped_business_hours():
+def test_get_store_settings_reads_store_scoped_business_hours():
     settings = FakeMobileSettings(
         business_hours={
             "weekly": {
@@ -38,7 +38,7 @@ def test_get_mobile_settings_reads_store_scoped_business_hours():
         },
     )
     repo = FakeMobileSettingsRepository(settings)
-    usecase = GetMobileSettingsUsecase(repo)
+    usecase = GetStoreSettingsUsecase(repo)
     session = CurrentSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
@@ -51,8 +51,8 @@ def test_get_mobile_settings_reads_store_scoped_business_hours():
     assert result.business_hours["weekly"]["mon"] == {"open": "09:00", "close": "22:00"}
 
 
-def test_get_mobile_settings_raises_when_store_settings_do_not_exist():
-    usecase = GetMobileSettingsUsecase(FakeMobileSettingsRepository(None))
+def test_get_store_settings_raises_when_store_settings_do_not_exist():
+    usecase = GetStoreSettingsUsecase(FakeMobileSettingsRepository(None))
     session = CurrentSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",

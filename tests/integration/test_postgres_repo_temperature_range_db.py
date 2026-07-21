@@ -7,7 +7,7 @@ Alembic head까지 마이그레이션이 적용되어 있어야 한다.
   ① default가 새 범위 안 -> 유지, CHECK 통과
   ② default가 새 min보다 낮음 -> 새 min으로 클램프
   ③ default가 새 max보다 높음 -> 새 max로 클램프
-  ④ get_mobile_settings -> 활성 정책의 temperature_range 반환
+  ④ get_store_settings -> 활성 정책의 temperature_range 반환
   ⑤ 정책 없는 store -> temperature_range None + business_hours (P2 폴백)
   ⑥ 정책 없는 store update -> None
 """
@@ -123,7 +123,7 @@ def _seed(min_c, max_c, default_c, store_id=STORE_ID):
 def test_update_keeps_default_inside_new_range(repo):
     engine = _seed(min_c=22.0, max_c=28.0, default_c=25.0)
 
-    result = repo.update_mobile_temperature_range(STORE_ID, 24.0, 27.0)
+    result = repo.update_store_temperature_range(STORE_ID, 24.0, 27.0)
 
     assert result is not None
     assert result.min_c == 24.0
@@ -135,7 +135,7 @@ def test_update_keeps_default_inside_new_range(repo):
 def test_update_clamps_default_up_to_new_min(repo):
     engine = _seed(min_c=20.0, max_c=28.0, default_c=21.0)
 
-    repo.update_mobile_temperature_range(STORE_ID, 24.0, 27.0)
+    repo.update_store_temperature_range(STORE_ID, 24.0, 27.0)
 
     # old default 21 < new min 24 -> clamps up to 24.
     assert _stored_default(engine, STORE_ID) == 24.0
@@ -144,16 +144,16 @@ def test_update_clamps_default_up_to_new_min(repo):
 def test_update_clamps_default_down_to_new_max(repo):
     engine = _seed(min_c=20.0, max_c=29.0, default_c=29.0)
 
-    repo.update_mobile_temperature_range(STORE_ID, 24.0, 27.0)
+    repo.update_store_temperature_range(STORE_ID, 24.0, 27.0)
 
     # old default 29 > new max 27 -> clamps down to 27.
     assert _stored_default(engine, STORE_ID) == 27.0
 
 
-def test_get_mobile_settings_returns_active_policy_range(repo):
+def test_get_store_settings_returns_active_policy_range(repo):
     _seed(min_c=24.0, max_c=27.0, default_c=25.0)
 
-    settings = repo.get_mobile_settings(STORE_ID)
+    settings = repo.get_store_settings(STORE_ID)
 
     assert settings is not None
     assert settings.temperature_range is not None
@@ -161,12 +161,12 @@ def test_get_mobile_settings_returns_active_policy_range(repo):
     assert settings.temperature_range.max_c == 27.0
 
 
-def test_get_mobile_settings_falls_back_when_store_has_no_policy(repo):
+def test_get_store_settings_falls_back_when_store_has_no_policy(repo):
     engine = create_engine(DB_URL)
     with engine.begin() as conn:
         _seed_store(conn, STORE_NO_POLICY_ID, '{"weekly": {}, "overrides": []}')
 
-    settings = repo.get_mobile_settings(STORE_NO_POLICY_ID)
+    settings = repo.get_store_settings(STORE_NO_POLICY_ID)
 
     assert settings is not None
     assert settings.temperature_range is None
@@ -178,7 +178,7 @@ def test_update_without_active_policy_returns_none(repo):
     with engine.begin() as conn:
         _seed_store(conn, STORE_NO_POLICY_ID)
 
-    assert repo.update_mobile_temperature_range(STORE_NO_POLICY_ID, 24.0, 27.0) is None
+    assert repo.update_store_temperature_range(STORE_NO_POLICY_ID, 24.0, 27.0) is None
 
     with engine.connect() as conn:
         count = conn.execute(
@@ -214,6 +214,6 @@ def test_update_business_hours_does_not_filter_by_store_status(repo):
     with engine.begin() as conn:
         _seed_store(conn, STORE_NO_POLICY_ID, "{}", status="ARCHIVED")
 
-    result = repo.update_mobile_business_hours(STORE_NO_POLICY_ID, business_hours)
+    result = repo.update_store_business_hours(STORE_NO_POLICY_ID, business_hours)
 
     assert result == business_hours

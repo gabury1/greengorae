@@ -396,7 +396,7 @@ class PostgresRepository(SensorRepository):
             )
         return store_id
 
-    def list_dashboard_store_summaries(self) -> list[DashboardStoreSummary]:
+    def list_store_summaries(self) -> list[DashboardStoreSummary]:
         """대시보드 매장 목록용 요약(상태·온라인 집계 포함) 리스트를 반환한다."""
         with self.engine.connect() as conn:
             rows = conn.execute(
@@ -476,7 +476,7 @@ class PostgresRepository(SensorRepository):
             for row in rows
         ]
 
-    def get_dashboard_store_detail(self, store_id: str) -> Optional[DashboardStoreDetail]:
+    def get_store_detail(self, store_id: str) -> Optional[DashboardStoreDetail]:
         """대시보드 매장 상세(여러 도메인 집계 조립) projection을 반환한다(없으면 None)."""
         with self.engine.connect() as conn:
             store = conn.execute(
@@ -499,7 +499,7 @@ class PostgresRepository(SensorRepository):
             if store is None:
                 return None
 
-            # B-b: 목록(list_dashboard_store_summaries)과 동일 기준의 최신 리딩 —
+            # B-b: 목록(list_store_summaries)과 동일 기준의 최신 리딩 —
             # 매장 귀속은 허브 소속 경로 (언페어 노드 리딩도 유지)
             latest_sensor = conn.execute(
                 text(
@@ -1125,7 +1125,7 @@ class PostgresRepository(SensorRepository):
             created_at=row["created_at"],
         )
 
-    def get_mobile_settings(self, store_id: str) -> Optional[MobileSettings]:
+    def get_store_settings(self, store_id: str) -> Optional[MobileSettings]:
         """매장의 모바일 설정(온도범위·영업시간)을 조회한다(없으면 None)."""
         with self.engine.connect() as conn:
             row = conn.execute(
@@ -1158,7 +1158,7 @@ class PostgresRepository(SensorRepository):
         temperature_range = self._mobile_temperature_range_or_none(
             row["min_target_temp"],
             row["max_target_temp"],
-            context="get_mobile_settings",
+            context="get_store_settings",
         )
 
         # MobileSettings()는 중첩된 temperature_range를 재검증하므로(model_construct로 만든
@@ -1169,7 +1169,7 @@ class PostgresRepository(SensorRepository):
             business_hours=row["business_hours"],
         )
 
-    def update_mobile_temperature_range(
+    def update_store_temperature_range(
         self,
         store_id: str,
         min_c: float,
@@ -1205,10 +1205,10 @@ class PostgresRepository(SensorRepository):
         return self._mobile_temperature_range_or_none(
             row["min_target_temp"],
             row["max_target_temp"],
-            context="update_mobile_temperature_range",
+            context="update_store_temperature_range",
         )
 
-    def update_mobile_business_hours(
+    def update_store_business_hours(
         self,
         store_id: str,
         business_hours: dict,
@@ -1296,7 +1296,7 @@ class PostgresRepository(SensorRepository):
             for row in rows
         ]
 
-    def get_mobile_home_snapshot(self, store_id: str) -> Optional[MobileHomeSnapshot]:
+    def get_store_status_snapshot(self, store_id: str) -> Optional[MobileHomeSnapshot]:
         """모바일 홈용 매장 현황 스냅샷(정책·센서·제어 상태 집계)을 반환한다(없으면 None)."""
         with self.engine.connect() as conn:
             row = conn.execute(
@@ -1413,7 +1413,7 @@ class PostgresRepository(SensorRepository):
             avoided_runtime_min=row["avoided_runtime_min"],
         )
 
-    def list_mobile_home_zone_snapshots(self, store_id: str) -> list[MobileHomeZoneSnapshot]:
+    def list_store_zone_snapshots(self, store_id: str) -> list[MobileHomeZoneSnapshot]:
         """TG-193: 매장 ACTIVE 에어컨별(zone) 최신 센서 스냅샷.
 
         zone 귀속은 nodes.aircon_id 페어링 기준(SENSOR_NODE) — 언페어 노드(aircon_id null)의

@@ -97,14 +97,14 @@ from app.core.application import (
 )
 from app.core.application.store import (
     CreateStoreUsecase,
-    GetMobileHomeUsecase,
-    GetMobileSettingsUsecase,
+    GetStoreStatusSnapshotUsecase,
+    GetStoreSettingsUsecase,
     GetStoreDetailUsecase,
     GetStoreScheduleUsecase,
     ListStoresUsecase,
     SaveStoreScheduleUsecase,
-    UpdateMobileBusinessHoursUsecase,
-    UpdateMobileTemperatureRangeUsecase,
+    UpdateStoreBusinessHoursUsecase,
+    UpdateStoreTemperatureRangeUsecase,
 )
 from app.core.application.device import (
     ResetHubUsecase,
@@ -147,12 +147,12 @@ class AppContainer:
     refresh_token_usecase: RefreshTokenUsecase
     logout_usecase: LogoutUsecase
     get_current_session_usecase: GetCurrentSessionUsecase
-    get_mobile_home_usecase: GetMobileHomeUsecase
+    get_mobile_home_usecase: GetStoreStatusSnapshotUsecase
     create_mobile_feedback_usecase: CreateMobileFeedbackUsecase
     get_mobile_recent_events_usecase: GetMobileRecentEventsUsecase
-    get_mobile_settings_usecase: GetMobileSettingsUsecase
-    update_mobile_business_hours_usecase: UpdateMobileBusinessHoursUsecase
-    update_mobile_temperature_range_usecase: UpdateMobileTemperatureRangeUsecase
+    get_mobile_settings_usecase: GetStoreSettingsUsecase
+    update_mobile_business_hours_usecase: UpdateStoreBusinessHoursUsecase
+    update_mobile_temperature_range_usecase: UpdateStoreTemperatureRangeUsecase
     list_dashboard_stores_usecase: ListStoresUsecase
     get_dashboard_store_detail_usecase: GetStoreDetailUsecase
     get_dashboard_sensor_reading_logs_usecase: GetSensorReadingLogsUsecase
@@ -320,12 +320,12 @@ def build_app_container(settings: Settings) -> AppContainer:
         ),
         logout_usecase=LogoutUsecase(auth_repository, auth_token_service),
         get_current_session_usecase=GetCurrentSessionUsecase(auth_repository, auth_token_service),
-        get_mobile_home_usecase=GetMobileHomeUsecase(repo),
+        get_mobile_home_usecase=GetStoreStatusSnapshotUsecase(repo),
         create_mobile_feedback_usecase=CreateMobileFeedbackUsecase(repo),
         get_mobile_recent_events_usecase=GetMobileRecentEventsUsecase(repo),
-        get_mobile_settings_usecase=GetMobileSettingsUsecase(repo),
-        update_mobile_business_hours_usecase=UpdateMobileBusinessHoursUsecase(repo),
-        update_mobile_temperature_range_usecase=UpdateMobileTemperatureRangeUsecase(repo),
+        get_mobile_settings_usecase=GetStoreSettingsUsecase(repo),
+        update_mobile_business_hours_usecase=UpdateStoreBusinessHoursUsecase(repo),
+        update_mobile_temperature_range_usecase=UpdateStoreTemperatureRangeUsecase(repo),
         list_dashboard_stores_usecase=list_dashboard_stores_usecase,
         get_dashboard_store_detail_usecase=GetStoreDetailUsecase(repo),
         get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(repo),

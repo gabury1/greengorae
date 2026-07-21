@@ -168,7 +168,7 @@ def test_mobile_home_snapshot_latest_sensor_survives_unpair(engine):
     _insert_reading(engine, SENSOR_NODE_ID, temperature=26.0)
     _pair_then_unpair(engine)
 
-    snapshot = repo.get_mobile_home_snapshot(str(STORE_ID))
+    snapshot = repo.get_store_status_snapshot(str(STORE_ID))
 
     assert snapshot is not None
     assert snapshot.latest_temperature_c == 26.0

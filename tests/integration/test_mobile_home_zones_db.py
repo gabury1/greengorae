@@ -22,7 +22,7 @@ from app.common.dependencies import get_current_session, get_mobile_home_usecase
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
 from app.core.application.auth import CurrentSession
-from app.core.application.store import GetMobileHomeUsecase
+from app.core.application.store import GetStoreStatusSnapshotUsecase
 
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 
@@ -169,7 +169,7 @@ def _build_client() -> TestClient:
         store_id=str(STORE_ID),
         store_role="owner",
     )
-    app.dependency_overrides[get_mobile_home_usecase] = lambda: GetMobileHomeUsecase(
+    app.dependency_overrides[get_mobile_home_usecase] = lambda: GetStoreStatusSnapshotUsecase(
         PostgresRepository(DB_URL)
     )
     return TestClient(app)

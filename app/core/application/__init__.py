@@ -79,14 +79,14 @@ from app.core.application.ops import (
 )
 from app.core.application.store import (
     CreateStoreUsecase,
-    GetMobileHomeUsecase,
-    GetMobileSettingsUsecase,
+    GetStoreStatusSnapshotUsecase,
+    GetStoreSettingsUsecase,
     GetStoreDetailUsecase,
     GetStoreScheduleUsecase,
     ListStoresUsecase,
     SaveStoreScheduleUsecase,
-    UpdateMobileBusinessHoursUsecase,
-    UpdateMobileTemperatureRangeUsecase,
+    UpdateStoreBusinessHoursUsecase,
+    UpdateStoreTemperatureRangeUsecase,
 )
 
 # __all__: `from app.core.application import *` 시 노출 이름을 명시 고정 —
@@ -124,9 +124,9 @@ __all__ = [
     "ListUnassignedNodesUsecase",
     "ListUnregisteredHubsUsecase",
     "ListWorkOrdersUsecase",
-    "GetMobileHomeUsecase",
+    "GetStoreStatusSnapshotUsecase",
     "GetMobileRecentEventsUsecase",
-    "GetMobileSettingsUsecase",
+    "GetStoreSettingsUsecase",
     "HubStatusUsecase",
     "JoinStoreUsecase",
     "LogoutUsecase",
@@ -146,7 +146,7 @@ __all__ = [
     "UpdateAirconUsecase",
     "UpdateDashboardMembershipUsecase",
     "UpdateDashboardUserUsecase",
-    "UpdateMobileBusinessHoursUsecase",
-    "UpdateMobileTemperatureRangeUsecase",
+    "UpdateStoreBusinessHoursUsecase",
+    "UpdateStoreTemperatureRangeUsecase",
     "VerifyDashboardAdminUsecase",
 ]

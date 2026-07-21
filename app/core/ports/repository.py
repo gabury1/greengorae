@@ -92,7 +92,7 @@ class SensorRepository(ABC):
     def get_command_logs(self, hub_id: str, limit: int = 50) -> list[CommandLog]: ...
 
     @abstractmethod
-    def list_dashboard_store_summaries(self) -> list[DashboardStoreSummary]: ...
+    def list_store_summaries(self) -> list[DashboardStoreSummary]: ...
 
     @abstractmethod
     def create_store(self, name: str, store_type: str, address: str) -> str:
@@ -100,7 +100,7 @@ class SensorRepository(ABC):
         ...
 
     @abstractmethod
-    def get_dashboard_store_detail(self, store_id: str) -> Optional[DashboardStoreDetail]: ...
+    def get_store_detail(self, store_id: str) -> Optional[DashboardStoreDetail]: ...
 
     @abstractmethod
     def list_dashboard_command_logs(
@@ -156,10 +156,10 @@ class SensorRepository(ABC):
     ) -> ComfortFeedback: ...
 
     @abstractmethod
-    def get_mobile_settings(self, store_id: str) -> Optional[MobileSettings]: ...
+    def get_store_settings(self, store_id: str) -> Optional[MobileSettings]: ...
 
     @abstractmethod
-    def update_mobile_temperature_range(
+    def update_store_temperature_range(
         self,
         store_id: str,
         min_c: float,
@@ -167,7 +167,7 @@ class SensorRepository(ABC):
     ) -> Optional[MobileTemperatureRange]: ...
 
     @abstractmethod
-    def update_mobile_business_hours(
+    def update_store_business_hours(
         self,
         store_id: str,
         business_hours: dict,
@@ -177,10 +177,10 @@ class SensorRepository(ABC):
     def list_mobile_recent_event_sources(self, store_id: str) -> list[MobileRecentEventSource]: ...
 
     @abstractmethod
-    def get_mobile_home_snapshot(self, store_id: str) -> Optional[MobileHomeSnapshot]: ...
+    def get_store_status_snapshot(self, store_id: str) -> Optional[MobileHomeSnapshot]: ...
 
     @abstractmethod
-    def list_mobile_home_zone_snapshots(self, store_id: str) -> list[MobileHomeZoneSnapshot]:
+    def list_store_zone_snapshots(self, store_id: str) -> list[MobileHomeZoneSnapshot]:
         """TG-193: 매장 ACTIVE 에어컨별(zone) 최신 센서 스냅샷.
         페어링된 SENSOR_NODE(nodes.aircon_id) 기준 — 리딩 없는 에어컨도 포함(latest_* None).
         """

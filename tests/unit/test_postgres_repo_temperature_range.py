@@ -57,7 +57,7 @@ def _joined(engine: FakeEngine) -> str:
     return "\n".join(sql.lower() for sql, _ in engine.calls)
 
 
-def test_get_mobile_settings_returns_temperature_range_from_active_policy(monkeypatch):
+def test_get_store_settings_returns_temperature_range_from_active_policy(monkeypatch):
     repo, engine = build_repo(
         monkeypatch,
         {
@@ -67,7 +67,7 @@ def test_get_mobile_settings_returns_temperature_range_from_active_policy(monkey
         },
     )
 
-    settings = repo.get_mobile_settings("store-1")
+    settings = repo.get_store_settings("store-1")
 
     assert settings is not None
     assert settings.temperature_range.min_c == 24.0
@@ -79,7 +79,7 @@ def test_get_mobile_settings_returns_temperature_range_from_active_policy(monkey
     assert "status = 'active'" in joined
 
 
-def test_get_mobile_settings_falls_back_to_business_hours_without_policy(monkeypatch):
+def test_get_store_settings_falls_back_to_business_hours_without_policy(monkeypatch):
     # Store exists (row present) but no active control policy -> temp cols null.
     repo, engine = build_repo(
         monkeypatch,
@@ -90,26 +90,26 @@ def test_get_mobile_settings_falls_back_to_business_hours_without_policy(monkeyp
         },
     )
 
-    settings = repo.get_mobile_settings("store-1")
+    settings = repo.get_store_settings("store-1")
 
     assert settings is not None
     assert settings.temperature_range is None
     assert settings.business_hours == {"weekly": {}, "overrides": []}
 
 
-def test_get_mobile_settings_returns_none_when_store_missing(monkeypatch):
+def test_get_store_settings_returns_none_when_store_missing(monkeypatch):
     repo, engine = build_repo(monkeypatch, None)
 
-    assert repo.get_mobile_settings("store-1") is None
+    assert repo.get_store_settings("store-1") is None
 
 
-def test_update_mobile_temperature_range_updates_policy_with_default_clamp(monkeypatch):
+def test_update_store_temperature_range_updates_policy_with_default_clamp(monkeypatch):
     repo, engine = build_repo(
         monkeypatch,
         {"min_target_temp": Decimal("24.0"), "max_target_temp": Decimal("27.0")},
     )
 
-    result = repo.update_mobile_temperature_range("store-1", 24.0, 27.0)
+    result = repo.update_store_temperature_range("store-1", 24.0, 27.0)
 
     assert result is not None
     assert result.min_c == 24.0
@@ -131,20 +131,20 @@ def test_update_mobile_temperature_range_updates_policy_with_default_clamp(monke
     assert params["store_id"] == "store-1"
 
 
-def test_update_mobile_temperature_range_returns_none_when_policy_missing(monkeypatch):
+def test_update_store_temperature_range_returns_none_when_policy_missing(monkeypatch):
     repo, engine = build_repo(monkeypatch, None)
 
-    assert repo.update_mobile_temperature_range("store-1", 24.0, 27.0) is None
+    assert repo.update_store_temperature_range("store-1", 24.0, 27.0) is None
     joined = _joined(engine)
     assert "update control_policies" in joined
     assert "insert into control_policies" not in joined
 
 
-def test_update_mobile_business_hours_does_not_filter_by_store_status(monkeypatch):
+def test_update_store_business_hours_does_not_filter_by_store_status(monkeypatch):
     business_hours = {"weekly": {}, "overrides": []}
     repo, engine = build_repo(monkeypatch, {"business_hours": business_hours})
 
-    result = repo.update_mobile_business_hours("store-1", business_hours)
+    result = repo.update_store_business_hours("store-1", business_hours)
 
     assert result == business_hours
     update_sql, params = next(

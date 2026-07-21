@@ -98,7 +98,7 @@ def test_store_summaries_use_hub_threshold_for_hub_and_node_threshold_for_node(m
         hub_offline_threshold_seconds=900,
     )
 
-    repo.list_dashboard_store_summaries()
+    repo.list_store_summaries()
 
     sql, params = engine.calls[0]
     assert ":hub_offline_threshold" in sql
@@ -134,7 +134,7 @@ def test_store_detail_uses_hub_threshold_for_hub_case_and_node_threshold_for_nod
         hub_offline_threshold_seconds=900,
     )
 
-    detail = repo.get_dashboard_store_detail("store-1")
+    detail = repo.get_store_detail("store-1")
 
     assert detail is not None
     hub_sql, hub_params = next(

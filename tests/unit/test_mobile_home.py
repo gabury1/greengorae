@@ -4,7 +4,7 @@ import pytest
 
 from app.common.error import AppException, MobileErrorCode
 from app.core.application.auth import CurrentSession
-from app.core.application.store import GetMobileHomeUsecase
+from app.core.application.store import GetStoreStatusSnapshotUsecase
 from app.core.domain.models import (
     DashboardSavingsEstimateInputs,
     MobileHomeSnapshot,
@@ -29,11 +29,11 @@ class FakeMobileHomeRepository:
         self.zone_calls = []
         self.savings_calls = []
 
-    def get_mobile_home_snapshot(self, store_id: str) -> MobileHomeSnapshot | None:
+    def get_store_status_snapshot(self, store_id: str) -> MobileHomeSnapshot | None:
         self.calls.append(store_id)
         return self.snapshot
 
-    def list_mobile_home_zone_snapshots(self, store_id: str) -> list[MobileHomeZoneSnapshot]:
+    def list_store_zone_snapshots(self, store_id: str) -> list[MobileHomeZoneSnapshot]:
         self.zone_calls.append(store_id)
         return self.zones
 
@@ -80,8 +80,8 @@ def make_usecase(
     home_snapshot: MobileHomeSnapshot | None,
     zones: list[MobileHomeZoneSnapshot] | None = None,
     savings_inputs: DashboardSavingsEstimateInputs | None = None,
-) -> GetMobileHomeUsecase:
-    return GetMobileHomeUsecase(
+) -> GetStoreStatusSnapshotUsecase:
+    return GetStoreStatusSnapshotUsecase(
         FakeMobileHomeRepository(home_snapshot, zones, savings_inputs), clock=lambda: NOW
     )
 

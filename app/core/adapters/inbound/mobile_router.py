@@ -57,11 +57,11 @@ from app.core.adapters.inbound.dto.mobile_response import (
 from app.core.application import (
     CreateMobileFeedbackUsecase,
     CurrentSession,
-    GetMobileHomeUsecase,
+    GetStoreStatusSnapshotUsecase,
     GetMobileRecentEventsUsecase,
-    GetMobileSettingsUsecase,
-    UpdateMobileBusinessHoursUsecase,
-    UpdateMobileTemperatureRangeUsecase,
+    GetStoreSettingsUsecase,
+    UpdateStoreBusinessHoursUsecase,
+    UpdateStoreTemperatureRangeUsecase,
 )
 
 mobile_router = APIRouter(prefix="/mobile", tags=["mobile"])
@@ -70,7 +70,7 @@ mobile_router = APIRouter(prefix="/mobile", tags=["mobile"])
 @mobile_router.get("/home", response_model=SuccessResponse[MobileHomeResponse])
 def get_mobile_home(
     session: CurrentSession = Depends(get_current_session),
-    usecase: GetMobileHomeUsecase = Depends(get_mobile_home_usecase),
+    usecase: GetStoreStatusSnapshotUsecase = Depends(get_mobile_home_usecase),
 ):
     return success(usecase.execute(session))
 
@@ -107,7 +107,7 @@ def get_mobile_recent_events(
 def get_mobile_settings(
     # 설정 계열은 일반 세션과 다른 권한 범위(get_current_settings_session)를 요구한다.
     session: CurrentSession = Depends(get_current_settings_session),
-    usecase: GetMobileSettingsUsecase = Depends(get_mobile_settings_usecase),
+    usecase: GetStoreSettingsUsecase = Depends(get_mobile_settings_usecase),
 ):
     settings = usecase.execute(session)
     # 온도범위/영업시간은 아직 미설정일 수 있어 None을 그대로 유지 —
@@ -136,7 +136,7 @@ def get_mobile_settings(
 def update_mobile_temperature_range(
     request: TemperatureRangeRequest,
     session: CurrentSession = Depends(get_current_settings_session),
-    usecase: UpdateMobileTemperatureRangeUsecase = Depends(get_update_mobile_temperature_range_usecase),
+    usecase: UpdateStoreTemperatureRangeUsecase = Depends(get_update_mobile_temperature_range_usecase),
 ):
     temperature_range = usecase.execute(session, request)
     return success(
@@ -158,7 +158,7 @@ def update_mobile_temperature_range(
 def update_mobile_business_hours(
     request: BusinessHoursRequest,
     session: CurrentSession = Depends(get_current_settings_session),
-    usecase: UpdateMobileBusinessHoursUsecase = Depends(get_update_mobile_business_hours_usecase),
+    usecase: UpdateStoreBusinessHoursUsecase = Depends(get_update_mobile_business_hours_usecase),
 ):
     business_hours = usecase.execute(session, request)
     return success(

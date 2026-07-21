@@ -6,7 +6,7 @@
 - 갱신 대상이 없으면 MOBILE_SETTINGS_NOT_FOUND로 번역, 성공 시 audit 로그 기록
 
 주요 협력자:
-- 포트: SensorRepository.update_mobile_business_hours (실제 저장은 outbound 어댑터가 구현)
+- 포트: SensorRepository.update_store_business_hours (실제 저장은 outbound 어댑터가 구현)
 - 세션: CurrentSession (store_id·member_id 획득)
 - 공통: AppException / MobileErrorCode (도메인/모바일 오류 코드로 실패 표현)
 """
@@ -26,7 +26,7 @@ WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 TIME_PATTERN = re.compile(r"^(?P<hour>[0-9]{2}):(?P<minute>[0-9]{2})$")
 
 
-class UpdateMobileBusinessHoursUsecase:
+class UpdateStoreBusinessHoursUsecase:
     def __init__(self, repo: SensorRepository):
         self.repo = repo
 
@@ -37,7 +37,7 @@ class UpdateMobileBusinessHoursUsecase:
             "overrides": self._normalize_overrides(request.overrides),
         }
 
-        updated_business_hours = self.repo.update_mobile_business_hours(
+        updated_business_hours = self.repo.update_store_business_hours(
             store_id=session.store_id,
             business_hours=normalized,
         )

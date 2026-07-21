@@ -18,7 +18,7 @@ from app.core.ports.repository import SensorRepository
 ZONE_READING_STALE_AFTER = timedelta(minutes=10)
 
 
-class GetMobileHomeUsecase:
+class GetStoreStatusSnapshotUsecase:
     def __init__(self, repo: SensorRepository, clock: Callable[[], datetime] | None = None):
         self.repo = repo
         self.clock = clock or (lambda: datetime.now(timezone.utc))
@@ -26,11 +26,11 @@ class GetMobileHomeUsecase:
 
     def execute(self, session: CurrentSession):
         """매장 스냅샷·존별 리딩을 조회해 홈 화면 응답(자동제어·쾌적·freshness 등)을 조립한다."""
-        snapshot = self.repo.get_mobile_home_snapshot(session.store_id)
+        snapshot = self.repo.get_store_status_snapshot(session.store_id)
         if snapshot is None:
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND)
 
-        zone_snapshots = self.repo.list_mobile_home_zone_snapshots(session.store_id)
+        zone_snapshots = self.repo.list_store_zone_snapshots(session.store_id)
         server_time = self.clock()
         # TG-193: 헤드라인 온도/습도는 화면의 zone 타일과 항상 일치하도록
         # 에어컨-페어링 경로(zones)의 최신값에서 뽑는다. hub-path(미페어 센서 포함)
