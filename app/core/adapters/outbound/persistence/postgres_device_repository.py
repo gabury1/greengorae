@@ -359,27 +359,17 @@ class PostgresDeviceRepository(DeviceRepository):
                 {"store_id": str(store_id), "aircon_ids": aircon_ids},
             ).mappings().all()
 
-        # aircon_id → {node_type: Node} マッピング
-        node_map: dict[str, dict[str, Node]] = {}
+        # aircon_id → 노드 목록. 슬롯(센서/IR) 조립은 도메인(from_nodes)에 위임.
+        nodes_by_aircon: dict[str, list[Node]] = {}
         for nr in node_rows:
-            aid = str(nr["aircon_id"])
-            if aid not in node_map:
-                node_map[aid] = {}
-            node_map[aid][nr["node_type"]] = self._node(nr)
+            nodes_by_aircon.setdefault(str(nr["aircon_id"]), []).append(self._node(nr))
 
-        result = []
-        for ar in aircon_rows:
-            aid = str(ar["id"])
-            by_type = node_map.get(aid, {})
-            # 에어컨 1대 = 센서노드 0/1 + IR노드 0/1 슬롯 구조로 노출.
-            result.append(
-                AirconWithNodes(
-                    aircon=self._aircon(ar),
-                    sensor_node=by_type.get("SENSOR_NODE"),
-                    ir_node=by_type.get("IR_NODE"),
-                )
+        return [
+            AirconWithNodes.from_nodes(
+                self._aircon(ar), nodes_by_aircon.get(str(ar["id"]), [])
             )
-        return result
+            for ar in aircon_rows
+        ]
 
     def find_aircon_with_nodes(
         self, store_id: UUID, aircon_id: UUID
@@ -398,11 +388,8 @@ class PostgresDeviceRepository(DeviceRepository):
                 {"aircon_id": str(aircon_id)},
             ).mappings().all()
 
-        by_type: dict[str, Node] = {nr["node_type"]: self._node(nr) for nr in node_rows}
-        return AirconWithNodes(
-            aircon=self._aircon(aircon_row),
-            sensor_node=by_type.get("SENSOR_NODE"),
-            ir_node=by_type.get("IR_NODE"),
+        return AirconWithNodes.from_nodes(
+            self._aircon(aircon_row), [self._node(nr) for nr in node_rows]
         )
 
     # ------------------------------------------------------------------ #

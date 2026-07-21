@@ -15,8 +15,8 @@
 주요 협력자: domain.models.device의 Aircon·Hub·Node 엔티티. 애플리케이션/어댑터가 조회 결과를 담아 나르는 운반 형상.
 """
 from pydantic import BaseModel
-from typing import Optional
-from app.core.domain.models.device import Aircon, Hub, Node
+from typing import Iterable, Optional
+from app.core.domain.models.device import Aircon, Hub, Node, NodeType
 
 
 class AirconWithNodes(BaseModel):
@@ -24,6 +24,22 @@ class AirconWithNodes(BaseModel):
     # 센서/IR 노드는 아직 매핑 안 됐을 수 있어 Optional — 미배정 에어컨도 표현 가능해야 함
     sensor_node: Optional[Node] = None
     ir_node: Optional[Node] = None
+
+    @classmethod
+    def from_nodes(cls, aircon: Aircon, nodes: Iterable[Node]) -> "AirconWithNodes":
+        """에어컨의 노드 목록을 '센서 0/1 + IR 0/1' 슬롯 구조로 조립한다.
+
+        node_type→슬롯 매핑 규칙을 도메인 한 곳에 고정 — 저장소 조립부
+        (find_aircon(s)_with_nodes)에 "SENSOR_NODE"/"IR_NODE" 리터럴이 흩어지지
+        않게 한다. 같은 타입이 여럿이면 뒤 노드가 슬롯을 차지한다(기존 저장소
+        dict 조립의 last-wins 동작 보존).
+        """
+        by_type: dict[NodeType, Node] = {node.node_type: node for node in nodes}
+        return cls(
+            aircon=aircon,
+            sensor_node=by_type.get(NodeType.SENSOR_NODE),
+            ir_node=by_type.get(NodeType.IR_NODE),
+        )
 
 
 class HubWithNodes(BaseModel):

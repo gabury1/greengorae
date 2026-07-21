@@ -25,8 +25,37 @@
 from pydantic import BaseModel
 from datetime import datetime, timezone
 from decimal import Decimal
+from enum import StrEnum
 from typing import ClassVar, Optional
 from uuid import UUID
+
+
+class NodeType(StrEnum):
+    """노드 종류 값객체. 값은 DB CHECK 제약(ck_nodes_node_type)과 1:1 —
+    센서/IR '슬롯' 규칙이 문자열 리터럴로 저장소·유스케이스에 흩어지지 않게
+    여기 한 곳에 못박는다. str 하위형이라 기존 raw str 소비자와 그대로 호환된다.
+    """
+    SENSOR_NODE = "SENSOR_NODE"
+    IR_NODE = "IR_NODE"
+
+
+class DeviceStatus(StrEnum):
+    """허브·노드 공용 상태 값객체. 값은 DB CHECK(ck_hubs_status·ck_nodes_status)와 1:1.
+    PROVISIONING(연결 전) → ONLINE(수신 중) ↔ OFFLINE(임계 초과). str 하위형이라
+    `status == "ONLINE"` 같은 기존 비교·직렬화가 무변경으로 성립한다.
+    """
+    ONLINE = "ONLINE"
+    OFFLINE = "OFFLINE"
+    PROVISIONING = "PROVISIONING"
+
+
+class AirconStatus(StrEnum):
+    """에어컨 상태 값객체. 값은 DB CHECK(ck_aircons_status)와 1:1. 허브·노드의
+    ONLINE/OFFLINE 계보와 어휘가 다른 별개 개념(가동/비가동/점검)이라 분리한다.
+    """
+    ACTIVE = "ACTIVE"
+    INACTIVE = "INACTIVE"
+    MAINTENANCE = "MAINTENANCE"
 
 
 class Aircon(BaseModel):
@@ -38,7 +67,7 @@ class Aircon(BaseModel):
     model: Optional[str] = None
     rated_kw: Optional[Decimal] = None  # 정격 냉방출력(kW). 금전 정밀도가 아니라도 반올림 오차 회피 위해 Decimal
     install_location: Optional[str] = None
-    status: str = "ACTIVE"  # 신규 에어컨은 바로 가동 대상 — 기본 ACTIVE
+    status: AirconStatus = AirconStatus.ACTIVE  # 신규 에어컨은 바로 가동 대상 — 기본 ACTIVE
     created_at: datetime
     updated_at: datetime
 
@@ -50,7 +79,7 @@ class Hub(BaseModel):
     mac_address: str
     firmware_version: Optional[str] = None
     ip_address: Optional[str] = None
-    status: str = "PROVISIONING"  # 등록 직후엔 아직 매장/노드 미확정 상태로 출발
+    status: DeviceStatus = DeviceStatus.PROVISIONING  # 등록 직후엔 아직 매장/노드 미확정 상태로 출발
     node_count: int = 0  # 소속 노드 수 — 목록 조회 시 채워진다 (BE6)
     last_seen_at: Optional[datetime] = None  # 미접속 허브는 None으로 온라인 판정 기준이 됨
     created_at: datetime
@@ -63,21 +92,23 @@ class Node(BaseModel):
     hub_id: UUID
     name: Optional[str] = None
     mac_address: str
-    node_type: str
+    node_type: NodeType
     firmware_version: str
     install_location: Optional[str] = None
     install_note: Optional[str] = None
     setpoint_offset: float = 0.0  # TG-159: 존(센서)별 목표온도 오프셋(℃). base setpoint에 가산. 기본 0=무회귀
-    status: str = "PROVISIONING"  # Hub와 동일하게 등록 초기 상태
+    status: DeviceStatus = DeviceStatus.PROVISIONING  # Hub와 동일하게 등록 초기 상태
     last_seen_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
 
 
-# 실펌웨어(ble_data.cpp)가 소문자로 전송하는 node_type → DB CHECK 제약 대문자로 정규화
+# 실펌웨어(ble_data.cpp)가 소문자로 전송하는 node_type → 정규 NodeType으로 흡수.
+# 값은 NodeType(=DB CHECK 대문자)이지만 SensorReport.node_type이 str 경계라
+# 매핑에 없는 원시값은 원본 유지되어 뒤단(DB CHECK) 검증에 넘어간다.
 _NODE_TYPE_MAP: dict[str, str] = {
-    "sensor": "SENSOR_NODE",
-    "ir": "IR_NODE",
+    "sensor": NodeType.SENSOR_NODE,
+    "ir": NodeType.IR_NODE,
 }
 
 
