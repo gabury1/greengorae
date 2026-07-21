@@ -13,7 +13,7 @@
 핵심 책임:
 - 센서 리포트/시계열, 명령 로그, ACK 갱신 등 제어 파이프라인의 쓰기·조회 계약
 - 대시보드(웹)·모바일 앱이 요구하는 매장/명령/센서/절감/제어 조회 계약
-- 매장 스케줄·존별 온도·재실(last_occupied) 상태의 read/write 계약
+- 매장 스케줄·존별 온도 상태의 read/write 계약
 
 주요 협력자(도메인 타입만 사용):
 - app.core.ports.models.SensorReport (포트 경계 DTO)
@@ -212,14 +212,4 @@ class SensorRepository(ABC):
         """매장 에어컨별 최신 온도 반환. 항목: {"name": str, "temp": float}.
         센서 리딩이 없는 에어컨은 목록에서 제외.
         """
-        ...
-
-    @abstractmethod
-    def get_last_occupied(self, store_id: str) -> bool | None:
-        """stores.last_occupied 반환. NULL(첫 배포·truncate 직후)이면 None."""
-        ...
-
-    @abstractmethod
-    def save_last_occupied(self, store_id: str, occupied: bool) -> None:
-        """stores.last_occupied를 갱신. 매장이 없으면 무시."""
         ...
