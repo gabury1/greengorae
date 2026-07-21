@@ -96,6 +96,9 @@ class FakeDeviceRepository(DeviceRepository):
             return None
         return self.hubs.get(hub_id)
 
+    def find_hub_by_id(self, hub_id: UUID) -> Optional[Hub]:
+        return self.hubs.get(hub_id)
+
     def find_hubs_by_store(self, store_id: UUID) -> list[Hub]:
         return [h for h in self.hubs.values() if h.store_id == store_id]
 
@@ -451,3 +454,15 @@ def reset_node_usecase(node_config_service, fake_command_service, hub_service):
 def reset_hub_usecase(node_config_service, fake_command_service, hub_service):
     from app.core.application.device import ResetHubUsecase
     return ResetHubUsecase(node_config_service, fake_command_service, hub_service)
+
+
+@pytest.fixture
+def hub_status_usecase(fake_command_service, hub_service):
+    from app.core.application.device import HubStatusUsecase
+    return HubStatusUsecase(fake_command_service, hub_service)
+
+
+@pytest.fixture
+def test_usecase(fake_command_service, hub_service):
+    from app.core.application.device import TestUsecase
+    return TestUsecase(fake_command_service, hub_service)

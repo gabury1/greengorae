@@ -331,3 +331,67 @@ class TestResetHubUsecase:
         assert len(fake_command_service.sent_commands) == 1
         envelope = fake_command_service.sent_commands[0]
         assert any(cmd.type == "HUB_RESET" for cmd in envelope.commands)
+
+
+class TestHubStatusUsecase:
+
+    @pytest.mark.asyncio
+    async def test_hub_status_usecase_success(self, hub_status_usecase, fake_command_service):
+        """HUB_STATUS 명령이 FakeCommandService에 1건 전송되어야 한다."""
+        await hub_status_usecase.execute("AA:BB:CC:DD:EE:00")
+
+        assert len(fake_command_service.sent_commands) == 1
+        envelope = fake_command_service.sent_commands[0]
+        assert any(cmd.type == "HUB_STATUS" for cmd in envelope.commands)
+
+    @pytest.mark.asyncio
+    async def test_hub_status_usecase_resolves_uuid_to_mac(
+        self, hub_status_usecase, fake_command_service, fake_repo
+    ):
+        """회귀: UUID(hub_id)를 raw로 넘기던 버그 방지.
+
+        허브는 자기 MAC 토픽만 구독하므로 UUID로 발행하면 명령이 유실된다.
+        UUID를 넘겨도 발행 대상 hub_id는 반드시 MAC으로 해석돼야 한다.
+        """
+        hub = fake_repo.upsert_hub("AA:BB:CC:DD:EE:00", "테스트 허브", "1.0.0")
+
+        await hub_status_usecase.execute(str(hub.id))
+
+        assert len(fake_command_service.sent_commands) == 1
+        envelope = fake_command_service.sent_commands[0]
+        # 버그가 있으면 envelope.hub_id == str(hub.id) (UUID) → 이 단언에서 실패
+        assert envelope.hub_id == hub.mac_address
+        assert envelope.hub_id != str(hub.id)
+
+
+class TestTestUsecase:
+
+    @pytest.mark.asyncio
+    async def test_test_usecase_success(self, test_usecase, fake_command_service):
+        """TEST 명령이 FakeCommandService에 1건 전송되어야 한다."""
+        await test_usecase.execute("AA:BB:CC:DD:EE:00", "AA:BB:CC:DD:EE:01", led=True)
+
+        assert len(fake_command_service.sent_commands) == 1
+        envelope = fake_command_service.sent_commands[0]
+        test_cmds = [cmd for cmd in envelope.commands if cmd.type == "TEST"]
+        assert len(test_cmds) == 1
+        assert test_cmds[0].payload.get("led") is True
+
+    @pytest.mark.asyncio
+    async def test_test_usecase_resolves_uuid_to_mac(
+        self, test_usecase, fake_command_service, fake_repo
+    ):
+        """회귀: UUID(hub_id)를 raw로 넘기던 버그 방지.
+
+        허브는 자기 MAC 토픽만 구독하므로 UUID로 발행하면 명령이 유실된다.
+        UUID를 넘겨도 발행 대상 hub_id는 반드시 MAC으로 해석돼야 한다.
+        """
+        hub = fake_repo.upsert_hub("AA:BB:CC:DD:EE:00", "테스트 허브", "1.0.0")
+
+        await test_usecase.execute(str(hub.id), "AA:BB:CC:DD:EE:01")
+
+        assert len(fake_command_service.sent_commands) == 1
+        envelope = fake_command_service.sent_commands[0]
+        # 버그가 있으면 envelope.hub_id == str(hub.id) (UUID) → 이 단언에서 실패
+        assert envelope.hub_id == hub.mac_address
+        assert envelope.hub_id != str(hub.id)

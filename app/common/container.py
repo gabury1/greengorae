@@ -288,7 +288,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         subscriber=subscriber,
         report_service=report_service,
         command_service=command_service,
-        hub_status_usecase=HubStatusUsecase(command_service),
+        hub_status_usecase=HubStatusUsecase(command_service, hub_service),
         social_login_usecase=SocialLoginUsecase(
             member_repository,
             auth_repository,
@@ -367,7 +367,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         set_interval_usecase=SetIntervalUsecase(node_config_service, command_service, hub_service),
         reset_node_usecase=ResetNodeUsecase(node_config_service, command_service, hub_service),
         reset_hub_usecase=ResetHubUsecase(node_config_service, command_service, hub_service),
-        test_usecase=TestUsecase(command_service),
+        test_usecase=TestUsecase(command_service, hub_service),
         api_key=settings.api_key or None,
         control_override_repository=control_override_repository,
         get_store_schedule_usecase=GetStoreScheduleUsecase(repo),
