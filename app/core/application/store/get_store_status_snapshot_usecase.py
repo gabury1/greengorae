@@ -11,6 +11,7 @@ from app.core.domain.models import (
 )
 from app.core.domain.services import SavingsEstimateService
 from app.core.ports.repositories.repository import SensorRepository
+from app.core.ports.repositories.store_repository import StoreRepository
 
 
 # 마지막 수신이 이보다 오래된 zone 리딩은 끊긴 것으로 보고 온도/습도를 숨긴다(null).
@@ -27,21 +28,26 @@ ZONE_READING_STALE_AFTER = timedelta(minutes=10)
 class GetStoreStatusSnapshotUsecase:
     def __init__(
         self,
-        repo: SensorRepository,
+        store_repository: StoreRepository,
+        sensor_repository: SensorRepository,
         savings_estimate_service: SavingsEstimateService,
         clock: Callable[[], datetime] | None = None,
     ):
-        self.repo = repo
+        self.store_repository = store_repository
+        # 아직 God 포트에 남아 있는 `get_dashboard_savings_estimate_inputs` 하나 때문에 받는다.
+        # 그 메서드는 데이터 소유가 insights 도메인이라 StoreRepository에 넣지 않았고, 별도
+        # 항목에서 insights 저장소로 이관될 예정이다 — 그때 이 주입은 통째로 사라진다.
+        self.sensor_repository = sensor_repository
         self.savings_estimate_service = savings_estimate_service
         self.clock = clock or (lambda: datetime.now(timezone.utc))
 
     def execute(self, session: CurrentSession):
         """매장 스냅샷·존별 리딩을 조회해 홈 화면 응답(자동제어·쾌적·freshness 등)을 조립한다."""
-        snapshot = self.repo.get_store_status_snapshot(session.store_id)
+        snapshot = self.store_repository.get_store_status_snapshot(session.store_id)
         if snapshot is None:
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND)
 
-        zone_snapshots = self.repo.list_store_zone_snapshots(session.store_id)
+        zone_snapshots = self.store_repository.list_store_zone_snapshots(session.store_id)
         server_time = self.clock()
         # TG-193: 헤드라인 온도/습도는 화면의 zone 타일과 항상 일치하도록
         # 에어컨-페어링 경로(zones)의 최신값에서 뽑는다. hub-path(미페어 센서 포함)
@@ -276,7 +282,7 @@ class GetStoreStatusSnapshotUsecase:
         """
         # 매장 없음은 저장소가 도메인 에러로 확정한다. 여기 도달했으면 위에서 이미 매장을
         # 확인한 뒤이므로, 에러가 나는 건 요청 도중 매장이 사라진 경우뿐이다(그땐 404가 정직하다).
-        inputs = self.repo.get_dashboard_savings_estimate_inputs(store_id, "today")
+        inputs = self.sensor_repository.get_dashboard_savings_estimate_inputs(store_id, "today")
 
         estimate = self.savings_estimate_service.estimate(
             inputs,

@@ -123,7 +123,7 @@ def _always_open_schedule() -> StoreSchedule:
 def _manage_override_usecase(sensor_repo: FakeSensorRepo) -> ManageOverrideUsecase:
     return ManageOverrideUsecase(
         override_repo=FakeOverrideRepository(),
-        sensor_repo=sensor_repo,
+        store_repository=sensor_repo,
     )
 
 
@@ -139,7 +139,7 @@ def test_on_override_cancels_active_off_on_same_axis():
     override_repo = FakeOverrideRepository()
     usecase = ManageOverrideUsecase(
         override_repo=override_repo,
-        sensor_repo=FakeSensorRepo(),
+        store_repository=FakeSensorRepo(),
     )
     off = usecase.create("store-1", kind="off")
     assert off.status == "active"
@@ -168,7 +168,7 @@ def test_override_list_and_cancel_roundtrip():
     override_repo = FakeOverrideRepository()
     usecase = ManageOverrideUsecase(
         override_repo=override_repo,
-        sensor_repo=FakeSensorRepo(),
+        store_repository=FakeSensorRepo(),
     )
     created = usecase.create("store-1", kind="off")
 

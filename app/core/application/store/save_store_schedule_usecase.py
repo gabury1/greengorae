@@ -9,14 +9,14 @@ from datetime import datetime, timezone
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.schedule import StoreSchedule
 from app.core.domain.services.store_schedule_service import strip_past_special_days
-from app.core.ports.repositories.repository import SensorRepository
+from app.core.ports.repositories.store_repository import StoreRepository
 
 logger = logging.getLogger(__name__)
 
 
 class SaveStoreScheduleUsecase:
-    def __init__(self, repo: SensorRepository) -> None:
-        self.repo = repo
+    def __init__(self, store_repository: StoreRepository) -> None:
+        self.store_repository = store_repository
 
     def execute(self, store_id: str, schedule: StoreSchedule) -> StoreSchedule:
         """과거 special_days를 정리한 스케줄을 저장하고, 매장 없으면 도메인 에러로 승격한다.
@@ -25,7 +25,7 @@ class SaveStoreScheduleUsecase:
         """
         cleaned = strip_past_special_days(schedule, datetime.now(timezone.utc))
         removed_past_special_days = len(schedule.operating.special_days) - len(cleaned.operating.special_days)
-        saved = self.repo.save_store_schedule(store_id, cleaned)
+        saved = self.store_repository.save_store_schedule(store_id, cleaned)
         if saved is None:
             raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
         logger.info(

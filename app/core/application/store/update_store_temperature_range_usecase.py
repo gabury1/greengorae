@@ -7,14 +7,14 @@ from pydantic import ValidationError
 from app.common.error import AppException, MobileErrorCode
 from app.core.domain.models.session import CurrentSession
 from app.core.domain.models import MobileTemperatureRange
-from app.core.ports.repositories.repository import SensorRepository
+from app.core.ports.repositories.store_repository import StoreRepository
 
 logger = logging.getLogger(__name__)
 
 
 class UpdateStoreTemperatureRangeUsecase:
-    def __init__(self, repo: SensorRepository):
-        self.repo = repo
+    def __init__(self, store_repository: StoreRepository):
+        self.store_repository = store_repository
 
     def execute(self, session: CurrentSession, min_c: float, max_c: float) -> MobileTemperatureRange:
         """온도범위를 검증해 매장에 저장하고, 대상 없으면 도메인 에러로 승격한다."""
@@ -23,7 +23,7 @@ class UpdateStoreTemperatureRangeUsecase:
         except ValidationError as exc:
             raise AppException(MobileErrorCode.INVALID_MOBILE_TEMPERATURE_RANGE) from exc
 
-        updated_range = self.repo.update_store_temperature_range(
+        updated_range = self.store_repository.update_store_temperature_range(
             store_id=session.store_id,
             min_c=requested_range.min_c,
             max_c=requested_range.max_c,

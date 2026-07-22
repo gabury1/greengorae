@@ -18,10 +18,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.orm import sessionmaker
 
 from app.common.dependencies import get_current_session, get_mobile_home_usecase
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 from app.core.application.auth import CurrentSession
 from app.core.application.store import GetStoreStatusSnapshotUsecase
 from app.core.domain.services import SavingsEstimateService
@@ -174,6 +176,7 @@ def _build_client() -> TestClient:
         store_role="owner",
     )
     app.dependency_overrides[get_mobile_home_usecase] = lambda: GetStoreStatusSnapshotUsecase(
+        PostgresStoreRepository(sessionmaker(_make_engine())),
         PostgresRepository(DB_URL),
         SavingsEstimateService(),
     )

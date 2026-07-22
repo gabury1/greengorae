@@ -90,8 +90,11 @@ def make_usecase(
     savings_inputs: DashboardSavingsEstimateInputs | None = None,
     savings_error: AppException | None = None,
 ) -> GetStoreStatusSnapshotUsecase:
+    # 같은 가짜가 store 포트(스냅샷·존)와 절감 입력 조회를 함께 만족한다.
+    repository = FakeMobileHomeRepository(home_snapshot, zones, savings_inputs, savings_error)
     return GetStoreStatusSnapshotUsecase(
-        FakeMobileHomeRepository(home_snapshot, zones, savings_inputs, savings_error),
+        repository,
+        repository,
         SavingsEstimateService(),
         clock=lambda: NOW,
     )
@@ -327,7 +330,7 @@ def test_mobile_home_propagates_savings_inputs_domain_error():
 
     assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND
     # raise 경로를 실제로 밟았는지 — 저장소가 호출됐다는 기록으로 확인한다.
-    assert usecase.repo.savings_calls == [(current_session().store_id, "today")]
+    assert usecase.sensor_repository.savings_calls == [(current_session().store_id, "today")]
 
 
 def zone(**overrides) -> MobileHomeZoneSnapshot:

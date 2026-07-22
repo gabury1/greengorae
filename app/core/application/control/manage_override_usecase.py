@@ -22,7 +22,7 @@ from app.core.domain.services.store_schedule_service import (
     resolve_schedule_state,
 )
 from app.core.ports.repositories.control_override_repository import ControlOverrideRepository
-from app.core.ports.repositories.repository import SensorRepository
+from app.core.ports.repositories.store_repository import StoreRepository
 
 logger = logging.getLogger(__name__)
 
@@ -41,10 +41,10 @@ class ManageOverrideUsecase:
     def __init__(
         self,
         override_repo: ControlOverrideRepository,
-        sensor_repo: SensorRepository,
+        store_repository: StoreRepository,
     ) -> None:
         self.override_repo = override_repo
-        self.sensor_repo = sensor_repo
+        self.store_repository = store_repository
 
     def create(
         self,
@@ -69,7 +69,7 @@ class ManageOverrideUsecase:
 
         # effective_until 결정
         if kind == "setpoint":
-            schedule = self.sensor_repo.get_store_schedule(store_id)
+            schedule = self.store_repository.get_store_schedule(store_id)
             if schedule is None:
                 raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
 

@@ -211,8 +211,6 @@ def build_app_container(settings: Settings) -> AppContainer:
     repo = PostgresRepository(
         settings.database_url,
         command_ack_ttl_seconds=settings.dashboard_command_ack_ttl_seconds,
-        device_offline_threshold_seconds=settings.device_offline_threshold_seconds,
-        hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
     )
     try:
         # DB 연결/스키마를 배선 초기에 강제 검증 — 기동 시 실패를 크래시로 드러내
@@ -242,7 +240,11 @@ def build_app_container(settings: Settings) -> AppContainer:
         offline_threshold_seconds=settings.device_offline_threshold_seconds,
         hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
     )
-    store_repo = PostgresStoreRepository(session_factory)
+    store_repo = PostgresStoreRepository(
+        session_factory,
+        device_offline_threshold_seconds=settings.device_offline_threshold_seconds,
+        hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
+    )
     device_registration = DeviceRegistrationService(device_repo)
     report_service = ReportService(repo=repo, device_registration=device_registration)
     aircon_service = AirconService(device_repo, store_repo)
@@ -290,7 +292,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     # "안쪽은 포트만 안다"는 규칙을 조립 지점에서 문서화한다.
     control_override_repository: ControlOverrideRepository = PostgresControlOverrideRepository(repo.engine)
 
-    list_dashboard_stores_usecase = ListStoresUsecase(repo)
+    list_dashboard_stores_usecase = ListStoresUsecase(store_repo)
 
     return AppContainer(
         settings=settings,
@@ -331,14 +333,14 @@ def build_app_container(settings: Settings) -> AppContainer:
         ),
         logout_usecase=LogoutUsecase(auth_repository, auth_token_service),
         get_current_session_usecase=GetCurrentSessionUsecase(auth_repository, auth_token_service),
-        get_mobile_home_usecase=GetStoreStatusSnapshotUsecase(repo, savings_estimate_service),
+        get_mobile_home_usecase=GetStoreStatusSnapshotUsecase(store_repo, repo, savings_estimate_service),
         create_mobile_feedback_usecase=CreateMobileFeedbackUsecase(repo),
         get_mobile_recent_events_usecase=GetMobileRecentEventsUsecase(repo),
-        get_mobile_settings_usecase=GetStoreSettingsUsecase(repo),
-        update_mobile_business_hours_usecase=UpdateStoreBusinessHoursUsecase(repo),
-        update_mobile_temperature_range_usecase=UpdateStoreTemperatureRangeUsecase(repo),
+        get_mobile_settings_usecase=GetStoreSettingsUsecase(store_repo),
+        update_mobile_business_hours_usecase=UpdateStoreBusinessHoursUsecase(store_repo),
+        update_mobile_temperature_range_usecase=UpdateStoreTemperatureRangeUsecase(store_repo),
         list_dashboard_stores_usecase=list_dashboard_stores_usecase,
-        get_dashboard_store_detail_usecase=GetStoreDetailUsecase(repo),
+        get_dashboard_store_detail_usecase=GetStoreDetailUsecase(store_repo),
         get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(repo),
         get_dashboard_commands_logs_usecase=GetCommandsLogsUsecase(repo),
         dashboard_manual_control_usecase=ManualControlUsecase(repo, command_service),
@@ -394,17 +396,17 @@ def build_app_container(settings: Settings) -> AppContainer:
         test_usecase=TestUsecase(command_service),
         api_key=settings.api_key or None,
         control_override_repository=control_override_repository,
-        get_store_schedule_usecase=GetStoreScheduleUsecase(repo),
-        save_store_schedule_usecase=SaveStoreScheduleUsecase(repo),
+        get_store_schedule_usecase=GetStoreScheduleUsecase(store_repo),
+        save_store_schedule_usecase=SaveStoreScheduleUsecase(store_repo),
         get_control_status_usecase=GetControlStatusUsecase(
             override_repo=control_override_repository,
             sensor_repo=repo,
         ),
         manage_override_usecase=ManageOverrideUsecase(
             override_repo=control_override_repository,
-            sensor_repo=repo,
+            store_repository=store_repo,
         ),
-        create_store_usecase=CreateStoreUsecase(repo),
+        create_store_usecase=CreateStoreUsecase(store_repo),
         create_work_order_usecase=CreateWorkOrderUsecase(work_order_repo, device_repo, store_repo),
         list_work_orders_usecase=ListWorkOrdersUsecase(work_order_repo),
         get_work_order_detail_usecase=GetWorkOrderDetailUsecase(work_order_repo),

@@ -31,6 +31,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.orm import sessionmaker
 
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.dashboard_router import dashboard_router
@@ -38,6 +39,7 @@ from app.core.adapters.outbound.persistence.postgres_control_override_repository
     PostgresControlOverrideRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 from app.core.application.control.get_control_status_usecase import GetControlStatusUsecase
 from app.core.application.store.get_store_schedule_usecase import GetStoreScheduleUsecase
 from app.core.application.control.manage_override_usecase import ManageOverrideUsecase
@@ -99,17 +101,18 @@ def _cleanup(engine) -> None:
 
 def _build_client(engine) -> TestClient:
     repo = PostgresRepository(DB_URL)
+    store_repo = PostgresStoreRepository(sessionmaker(engine))
     override_repo = PostgresControlOverrideRepository(engine)
 
-    get_schedule_uc = GetStoreScheduleUsecase(repo)
-    save_schedule_uc = SaveStoreScheduleUsecase(repo)
+    get_schedule_uc = GetStoreScheduleUsecase(store_repo)
+    save_schedule_uc = SaveStoreScheduleUsecase(store_repo)
     get_status_uc = GetControlStatusUsecase(
         override_repo=override_repo,
         sensor_repo=repo,
     )
     manage_uc = ManageOverrideUsecase(
         override_repo=override_repo,
-        sensor_repo=repo,
+        store_repository=store_repo,
     )
 
     app = FastAPI()

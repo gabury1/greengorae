@@ -3,7 +3,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
-from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 
 
 class FakeResult:
@@ -17,49 +17,47 @@ class FakeResult:
         return self._row
 
 
-class FakeConnection:
-    def __init__(self, engine: "FakeEngine"):
-        self.engine = engine
+class FakeSession:
+    def __init__(self, factory: "FakeSessionFactory"):
+        self.factory = factory
 
     def execute(self, statement, params: dict[str, Any] | None = None) -> FakeResult:
-        self.engine.calls.append((str(statement), params or {}))
-        return FakeResult(self.engine.row)
+        self.factory.calls.append((str(statement), params or {}))
+        return FakeResult(self.factory.row)
 
-    def __enter__(self) -> "FakeConnection":
+    def commit(self) -> None:
+        self.factory.commits += 1
+
+    def __enter__(self) -> "FakeSession":
         return self
 
     def __exit__(self, exc_type, exc, traceback) -> None:
         return None
 
 
-class FakeEngine:
+class FakeSessionFactory:
+    """sessionmaker 대역 — 모든 execute가 같은 row를 돌려주고 호출/커밋을 기록한다."""
+
     def __init__(self, row: dict[str, Any] | None):
         self.row = row
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.commits = 0
 
-    def begin(self) -> FakeConnection:
-        return FakeConnection(self)
-
-    def connect(self) -> FakeConnection:
-        return FakeConnection(self)
+    def __call__(self) -> FakeSession:
+        return FakeSession(self)
 
 
-def build_repo(monkeypatch, row: dict[str, Any] | None):
-    engine = FakeEngine(row)
-    monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_repo.create_engine",
-        lambda *args, **kwargs: engine,
-    )
-    return PostgresRepository("postgresql://tempio"), engine
+def build_repo(row: dict[str, Any] | None):
+    session_factory = FakeSessionFactory(row)
+    return PostgresStoreRepository(session_factory), session_factory
 
 
-def _joined(engine: FakeEngine) -> str:
-    return "\n".join(sql.lower() for sql, _ in engine.calls)
+def _joined(session_factory: FakeSessionFactory) -> str:
+    return "\n".join(sql.lower() for sql, _ in session_factory.calls)
 
 
-def test_get_store_settings_returns_temperature_range_from_active_policy(monkeypatch):
-    repo, engine = build_repo(
-        monkeypatch,
+def test_get_store_settings_returns_temperature_range_from_active_policy():
+    repo, session_factory = build_repo(
         {
             "business_hours": {"weekly": {}, "overrides": []},
             "min_target_temp": Decimal("24.0"),
@@ -72,17 +70,16 @@ def test_get_store_settings_returns_temperature_range_from_active_policy(monkeyp
     assert settings is not None
     assert settings.temperature_range.min_c == 24.0
     assert settings.temperature_range.max_c == 27.0
-    joined = _joined(engine)
+    joined = _joined(session_factory)
     assert "control_policies" in joined
     assert "min_target_temp" in joined
     assert "aircon_id is null" in joined
     assert "status = 'active'" in joined
 
 
-def test_get_store_settings_falls_back_to_business_hours_without_policy(monkeypatch):
+def test_get_store_settings_falls_back_to_business_hours_without_policy():
     # Store exists (row present) but no active control policy -> temp cols null.
-    repo, engine = build_repo(
-        monkeypatch,
+    repo, _session_factory = build_repo(
         {
             "business_hours": {"weekly": {}, "overrides": []},
             "min_target_temp": None,
@@ -97,15 +94,14 @@ def test_get_store_settings_falls_back_to_business_hours_without_policy(monkeypa
     assert settings.business_hours == {"weekly": {}, "overrides": []}
 
 
-def test_get_store_settings_returns_none_when_store_missing(monkeypatch):
-    repo, engine = build_repo(monkeypatch, None)
+def test_get_store_settings_returns_none_when_store_missing():
+    repo, _session_factory = build_repo(None)
 
     assert repo.get_store_settings("store-1") is None
 
 
-def test_update_store_temperature_range_updates_policy_with_default_clamp(monkeypatch):
-    repo, engine = build_repo(
-        monkeypatch,
+def test_update_store_temperature_range_updates_policy_with_default_clamp():
+    repo, session_factory = build_repo(
         {"min_target_temp": Decimal("24.0"), "max_target_temp": Decimal("27.0")},
     )
 
@@ -115,7 +111,9 @@ def test_update_store_temperature_range_updates_policy_with_default_clamp(monkey
     assert result.min_c == 24.0
     assert result.max_c == 27.0
 
-    update_sql, params = next((sql, p) for sql, p in engine.calls if "update control_policies" in sql.lower())
+    update_sql, params = next(
+        (sql, p) for sql, p in session_factory.calls if "update control_policies" in sql.lower()
+    )
     low = update_sql.lower()
     assert "min_target_temp = :min_c" in low
     assert "max_target_temp = :max_c" in low
@@ -127,26 +125,29 @@ def test_update_store_temperature_range_updates_policy_with_default_clamp(monkey
     assert params["min_c"] == 24.0
     assert params["max_c"] == 27.0
     assert params["store_id"] == "store-1"
+    # 쓰기 경로는 명시 커밋으로 닫힌다 — 커밋이 빠지면 UPDATE가 롤백된다.
+    assert session_factory.commits == 1
 
 
-def test_update_store_temperature_range_returns_none_when_policy_missing(monkeypatch):
-    repo, engine = build_repo(monkeypatch, None)
+def test_update_store_temperature_range_returns_none_when_policy_missing():
+    repo, session_factory = build_repo(None)
 
     assert repo.update_store_temperature_range("store-1", 24.0, 27.0) is None
-    joined = _joined(engine)
+    joined = _joined(session_factory)
     assert "update control_policies" in joined
     assert "insert into control_policies" not in joined
 
 
-def test_update_store_business_hours_does_not_filter_by_store_status(monkeypatch):
+def test_update_store_business_hours_does_not_filter_by_store_status():
     business_hours = {"weekly": {}, "overrides": []}
-    repo, engine = build_repo(monkeypatch, {"business_hours": business_hours})
+    repo, session_factory = build_repo({"business_hours": business_hours})
 
     result = repo.update_store_business_hours("store-1", business_hours)
 
     assert result == business_hours
-    update_sql, params = next((sql, p) for sql, p in engine.calls if "update stores" in sql.lower())
+    update_sql, params = next((sql, p) for sql, p in session_factory.calls if "update stores" in sql.lower())
     low = update_sql.lower()
     assert "status" not in low
     assert params["store_id"] == "store-1"
     assert params["business_hours"] == business_hours
+    assert session_factory.commits == 1

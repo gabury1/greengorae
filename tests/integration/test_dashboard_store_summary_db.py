@@ -18,7 +18,9 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import text
 
-from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+from sqlalchemy.orm import sessionmaker
+
+from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 
 from tests.integration.conftest import make_integration_engine
 
@@ -33,6 +35,10 @@ SENSOR_NODE_ID = UUID("019700ff-0000-7000-8000-0000000000c5")
 
 def _make_engine():
     return make_integration_engine(DB_URL)
+
+
+def _store_repo() -> PostgresStoreRepository:
+    return PostgresStoreRepository(sessionmaker(_make_engine()))
 
 
 @pytest.fixture()
@@ -119,7 +125,7 @@ def _summary_by_id(summaries, store_id: UUID):
 
 
 def test_store_summaries_fill_latest_metric_from_latest_reading(engine):
-    repo = PostgresRepository(DB_URL)
+    repo = _store_repo()
     _insert_reading(engine, temperature=27.0, humidity=70.0, minutes_ago=10)
     _insert_reading(engine, temperature=24.5, humidity=51.0, minutes_ago=1)
 
@@ -133,7 +139,7 @@ def test_store_summaries_fill_latest_metric_from_latest_reading(engine):
 
 
 def test_store_summaries_latest_metric_is_null_without_readings(engine):
-    repo = PostgresRepository(DB_URL)
+    repo = _store_repo()
 
     summaries = repo.list_store_summaries()
 
@@ -143,7 +149,7 @@ def test_store_summaries_latest_metric_is_null_without_readings(engine):
 
 def test_store_detail_fills_latest_metric_from_latest_reading(engine):
     """B-b: 매장 상세도 목록과 동일하게 최신 리딩을 latest_metric으로 채운다."""
-    repo = PostgresRepository(DB_URL)
+    repo = _store_repo()
     _insert_reading(engine, temperature=27.0, humidity=70.0, minutes_ago=10)
     _insert_reading(engine, temperature=24.5, humidity=51.0, minutes_ago=1)
 
@@ -157,7 +163,7 @@ def test_store_detail_fills_latest_metric_from_latest_reading(engine):
 
 
 def test_store_detail_latest_metric_is_null_without_readings(engine):
-    repo = PostgresRepository(DB_URL)
+    repo = _store_repo()
 
     detail = repo.get_store_detail(str(STORE_WITHOUT_READINGS_ID))
 
@@ -167,7 +173,7 @@ def test_store_detail_latest_metric_is_null_without_readings(engine):
 
 def test_store_summaries_exclude_stale_hub_from_online_count(engine):
     """BE7: ONLINE 상태라도 last_seen이 허브 임계(heartbeat 기준 900초)보다 오래되면 online 카운트 제외."""
-    repo = PostgresRepository(DB_URL)
+    repo = _store_repo()
     with engine.begin() as conn:
         conn.execute(
             text("update hubs set last_seen_at = now() - interval '20 minutes' where id = :id"),
@@ -182,7 +188,7 @@ def test_store_summaries_exclude_stale_hub_from_online_count(engine):
 
 
 def test_store_summaries_count_recently_seen_hub_as_online(engine):
-    repo = PostgresRepository(DB_URL)
+    repo = _store_repo()
 
     summaries = repo.list_store_summaries()
 
@@ -192,7 +198,7 @@ def test_store_summaries_count_recently_seen_hub_as_online(engine):
 
 def test_store_summaries_keep_hub_online_within_heartbeat_threshold(engine):
     """heartbeat 1회 유실(마지막 수신 2분 전) 정도로는 허브 online 카운트에서 빠지지 않는다."""
-    repo = PostgresRepository(DB_URL)
+    repo = _store_repo()
     with engine.begin() as conn:
         conn.execute(
             text("update hubs set last_seen_at = now() - interval '2 minutes' where id = :id"),

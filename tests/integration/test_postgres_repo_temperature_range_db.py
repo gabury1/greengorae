@@ -17,8 +17,9 @@ from __future__ import annotations
 
 import pytest
 from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
 
-from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 
 from tests.integration.conftest import make_integration_engine
 
@@ -117,7 +118,7 @@ def _stored_default(engine, store_id: str) -> float:
 def repo():
     engine = _make_engine()
     _cleanup(engine)
-    yield PostgresRepository(DB_URL)
+    yield PostgresStoreRepository(sessionmaker(engine))
     _cleanup(engine)
 
 
@@ -226,3 +227,10 @@ def test_update_business_hours_does_not_filter_by_store_status(repo):
     result = repo.update_store_business_hours(STORE_NO_POLICY_ID, business_hours)
 
     assert result == business_hours
+    # RETURNING 값만 보면 커밋 누락을 못 잡는다 — 별도 연결로 되읽어 반영을 확인한다.
+    with engine.connect() as conn:
+        stored = conn.execute(
+            text("select business_hours from stores where id = :sid"),
+            {"sid": STORE_NO_POLICY_ID},
+        ).scalar_one()
+    assert stored == business_hours

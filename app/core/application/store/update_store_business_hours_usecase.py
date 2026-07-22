@@ -2,11 +2,11 @@
 
 핵심 책임:
 - 주간 스케줄·날짜별 override 입력을 dict로 정규화하고 형식/무결성(요일 집합·시간 형식·open<close·override 날짜 중복)을 검증
-- 검증 통과분을 SensorRepository 포트에 위임해 매장별 영업시간을 갱신
+- 검증 통과분을 StoreRepository 포트에 위임해 매장별 영업시간을 갱신
 - 갱신 대상이 없으면 MOBILE_SETTINGS_NOT_FOUND로 번역, 성공 시 audit 로그 기록
 
 주요 협력자:
-- 포트: SensorRepository.update_store_business_hours (실제 저장은 outbound 어댑터가 구현)
+- 포트: StoreRepository.update_store_business_hours (실제 저장은 outbound 어댑터가 구현)
 - 세션: CurrentSession (store_id·member_id 획득)
 - 공통: AppException / MobileErrorCode (도메인/모바일 오류 코드로 실패 표현)
 """
@@ -18,7 +18,7 @@ from typing import Any
 
 from app.common.error import AppException, MobileErrorCode
 from app.core.domain.models.session import CurrentSession
-from app.core.ports.repositories.repository import SensorRepository
+from app.core.ports.repositories.store_repository import StoreRepository
 
 logger = logging.getLogger(__name__)
 
@@ -42,8 +42,8 @@ TIME_PATTERN = re.compile(r"^(?P<hour>[0-9]{2}):(?P<minute>[0-9]{2})$")
 #   상세·결정 근거: docs/superpowers/specs/2026-07-11-rule-based-auto-control-design.md
 #   (§14 비범위 — business_hours↔schedule 통합은 별도 PR)
 class UpdateStoreBusinessHoursUsecase:
-    def __init__(self, repo: SensorRepository):
-        self.repo = repo
+    def __init__(self, store_repository: StoreRepository):
+        self.store_repository = store_repository
 
     def execute(self, session: CurrentSession, weekly: Any, overrides: list[Any]) -> dict:
         """영업시간을 정규화·검증해 매장에 저장하고, 대상 없으면 도메인 에러로 승격한다.
@@ -62,7 +62,7 @@ class UpdateStoreBusinessHoursUsecase:
             "overrides": self._normalize_overrides(overrides),
         }
 
-        updated_business_hours = self.repo.update_store_business_hours(
+        updated_business_hours = self.store_repository.update_store_business_hours(
             store_id=session.store_id,
             business_hours=normalized,
         )

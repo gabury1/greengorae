@@ -16,7 +16,10 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import text
 
+from sqlalchemy.orm import sessionmaker
+
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 
 from tests.integration.conftest import make_integration_engine
 
@@ -167,7 +170,7 @@ def test_readings_exclude_other_store_hub_nodes(engine):
 
 def test_mobile_home_snapshot_latest_sensor_survives_unpair(engine):
     """모바일 홈 스냅샷의 최신 리딩도 허브 귀속 기준 — 언페어 노드 리딩 유지."""
-    repo = PostgresRepository(DB_URL)
+    repo = PostgresStoreRepository(sessionmaker(_make_engine()))
     _insert_reading(engine, SENSOR_NODE_ID, temperature=26.0)
     _pair_then_unpair(engine)
 
