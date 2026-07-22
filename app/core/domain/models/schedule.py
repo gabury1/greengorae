@@ -6,8 +6,18 @@
 그리고 특정 시점의 판정 결과(ScheduleState)를 담는다.
 
 핵심 책임: 각 모델이 스스로의 불변식을 pydantic model_validator로 강제한다 —
-시각 포맷/범위, open<close 역전 금지, 구간 겹침 금지, 온도 허용범위, 타임존 필수.
-잘못된 값이 도메인 안으로 들어오지 못하게 하는 1차 방어선.
+날짜 표기(YYYY-MM-DD), 시각 포맷/범위, open<close 역전 금지, 요일 코드 범위,
+구간 겹침 금지, 특정일 날짜 중복 금지, 온도 허용범위, 타임존 필수.
+잘못된 값이 도메인 안으로 들어오지 못하게 하는 1차 방어선인데, **방벽 겹 수는
+모델마다 다르다** — 저장처가 다르기 때문이다:
+  - 스케줄 계열(위 `타임존 필수`를 뺀 나머지)은 `stores.schedule` JSONB에 통째로
+    들어간다. JSONB 내부는 CHECK로 못 거는 데다 stores의 CHECK는
+    status·floor_area_m2·aircon_count 셋뿐이라(2026-07-22 `pg_constraint` 실조회),
+    **여기가 유일한 겹이다.**
+  - `ControlOverride`는 별도 `control_overrides` 테이블이고 `kind`·`status`에
+    CHECK가 실재한다(`ck_control_overrides_kind`·`_status`). 그쪽은 2겹이다.
+    ⚠️ 단 `starts_at`/`ends_at`의 **타임존 필수는 DB가 안 막는다** — 그 규칙만은
+    여기가 유일한 겹이다.
 
 주요 협력자: 이 모델들을 조합해 "지금 시점의 목표온도"를 계산하는 도메인 서비스나
 이를 로드/저장하는 아웃바운드 어댑터가 바깥에서 이 파일을 import한다(역방향 아님).
@@ -15,7 +25,7 @@
 """
 
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import date as date_type, datetime
 import re
 from typing import Any, Literal
 
@@ -34,6 +44,25 @@ def _parse_hhmm_minutes(s: str) -> int:
     if not (0 <= hour <= 23 and 0 <= minute <= 59):
         raise ValueError(f"시각 범위 오류: {s!r} (00:00~23:59 또는 24:00)")
     return hour * 60 + minute
+
+
+def _parse_iso_date(s: str) -> date_type:
+    """'YYYY-MM-DD'(0채움 확장표기)를 date로 파싱. 포맷·달력 오류 시 ValueError."""
+    try:
+        parsed = date_type.fromisoformat(s)
+    except (ValueError, TypeError) as exc:
+        raise ValueError(f"날짜 포맷 오류: {s!r} (YYYY-MM-DD 이어야 함)") from exc
+    # fromisoformat은 구분자 없는 기본표기('20260705')도 받는다. 소비처는 이 문자열을
+    # date.isoformat() 결과와 == 로 맞추거나 >= 로 렉시컬 정렬하므로 확장표기만
+    # 허용해야 비교가 성립한다. 소비처 전수(2026-07-22 grep):
+    #   store_schedule_service — _occupied_from_schedule(==) · compute_setpoint_until(==)
+    #                            · strip_past_special_days(>=)
+    #   control_phase_service  — _today_intervals(==)
+    # ⚠️ compute_setpoint_until이 렌즈 J 「증상 A」의 도달 가능한 500을 만든 함수다.
+    #    목록에서 빠뜨리면 "소비처 사라졌으니 이 검증 완화해도 된다"는 오판을 부른다.
+    if parsed.isoformat() != s:
+        raise ValueError(f"날짜 포맷 오류: {s!r} (YYYY-MM-DD 이어야 함)")
+    return parsed
 
 
 class OperatingHourGroup(BaseModel):
@@ -63,11 +92,28 @@ class SpecialDay(BaseModel):
     label: str | None = None
 
     @model_validator(mode="after")
+    def validate_date(self) -> "SpecialDay":
+        _parse_iso_date(self.date)
+        return self
+
+    @model_validator(mode="after")
     def validate_custom_requires_times(self) -> "SpecialDay":
         # kind='custom'은 그날만의 별도 영업시간을 뜻하므로 open/close가 반드시 있어야
         # 의미가 성립. 'closed'는 휴무라 시각이 없어도 됨(그래서 조건에서 제외).
         if self.kind == "custom" and (self.open is None or self.close is None):
             raise ValueError("kind='custom'이면 open과 close가 모두 필요합니다")
+        return self
+
+    @model_validator(mode="after")
+    def validate_times(self) -> "SpecialDay":
+        # 형제 모델(OperatingHourGroup·PeakPeriod)과 같은 겹: 포맷 + 역전 금지.
+        # open/close는 None 허용 필드라 있는 값만 검사한다.
+        open_minutes = _parse_hhmm_minutes(self.open) if self.open is not None else None
+        close_minutes = _parse_hhmm_minutes(self.close) if self.close is not None else None
+        if open_minutes is not None and close_minutes is not None:
+            # 동일(>=)도 금지: 길이 0 구간은 그날 영업시간으로 의미가 없음.
+            if open_minutes >= close_minutes:
+                raise ValueError(f"open({self.open}) >= close({self.close}): 역전·동일 금지")
         return self
 
 
