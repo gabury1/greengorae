@@ -19,7 +19,7 @@ from app.core.adapters.outbound.persistence.orm.device import (
     Hub as _HubEntity,
     Node as _NodeEntity,
 )
-from app.core.adapters.outbound.persistence.orm.store import (
+from app.core.adapters.outbound.persistence.orm.control import (
     ControlDecision as _ControlDecisionEntity,
     ControlPolicy as _ControlPolicyEntity,
     DashboardAcControlRequest as _DashboardAcControlRequestEntity,
@@ -41,7 +41,7 @@ class PostgresDeviceRepository(DeviceRepository):
     순수 CRUD·단건 SELECT는 SQLAlchemy Core `select()`/`insert()`/`update()`
     표현식(ORM 엔티티 `__table__`)으로 수행한다. upsert는 Postgres dialect
     `pg_insert().on_conflict_do_update()` 표현식으로 수행한다. control FK 그래프
-    삭제(delete_aircon)도 orm/store.py에 매핑된 control 테이블 엔티티로 Core
+    삭제(delete_aircon)도 orm/control.py에 매핑된 control 테이블 엔티티로 Core
     `delete()`를 조합해 raw SQL 없이 같은 세션(=트랜잭션)에서 원자 삭제하며,
     삭제 순서(자식→부모)는 FK 의존 순서 그대로 보존한다 — raw `text()`는 없다.
     """
@@ -328,7 +328,7 @@ class PostgresDeviceRepository(DeviceRepository):
         control_policies)은 다른 바운디드 컨텍스트 소유지만, "session=메서드" 경계
         아래서 원자 삭제를 보장하려면 이 한 트랜잭션 안에서 함께 정리해야 한다(별도
         control 저장소로 분리하면 트랜잭션이 쪼개져 원자성이 깨진다). 표현 방식만
-        raw SQL → orm/store.py에 이미 매핑된 control 엔티티 기반 Core `delete()`로
+        raw SQL → orm/control.py에 이미 매핑된 control 엔티티 기반 Core `delete()`로
         바꿔 문자열 SQL을 제거하고, 삭제 순서(FK 의존 순서)는 그대로 보존한다.
         """
         # FIXME(제어 재작성): 이 정리 목록이 낡았다 — aircons.id를 참조하는 FK는 6개인데

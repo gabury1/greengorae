@@ -91,7 +91,7 @@ class PostgresAuthRepository:
       stores+memberships 조인 합성 dataclass read를 모듈 레벨
       `_membership_context_select()` Core select로 공유 표현한다.
     - `ensure_dev_membership_context`/`_ensure_dev_mobile_test_data` — dev
-      전용 시드 경로. 매핑된 런타임 엔티티(`orm/device.py`·`orm/store.py`) 대상
+      전용 시드 경로. 매핑된 런타임 엔티티(`orm/` 패키지) 대상
       `pg_insert(...).on_conflict_do_update(...)`(부분 유니크 인덱스 타깃은
       `index_where=`로) upsert + `func.jsonb_build_object/array` jsonb 시드 +
       `now() - literal(timedelta)` interval로 표현. 개발 전용 경로도 정책상
@@ -99,14 +99,15 @@ class PostgresAuthRepository:
 
     `stores`/`aircons`/`hubs`/`nodes`/`control_policies`/`sensor_readings`/
     `comfort_feedback`/`control_decisions`/`device_commands`는 이제 declarative
-    엔티티(`orm/device.py`·`orm/store.py`)로 매핑됐다 — 과거 이 어댑터 상단에
+    엔티티(`orm/` 패키지)로 매핑됐다 — 과거 이 어댑터 상단에
     두던 경량 `table()` Core 핸들 9개를 걷어내고 엔티티로 교체했다. 잠금·가드·
     조인 read는 `select(_StoreEntity.…)`/`.with_for_update()`로 원자성을 그대로
     유지하고, dev seed upsert도 각 엔티티에 `pg_insert`한다. advisory 락
     (`_email_normalized` 클레임)은 O3와 동형으로 `func.pg_advisory_xact_lock(
     func.hashtext(func.lower(...)))`로 이식한다(§7 R5). `members`/`memberships`
-    엔티티는 O3(`orm/member.py`)가, `stores` 등은 O6(`orm/store.py`)가
-    이미 매핑한 것을 재사용— 같은 테이블을 이 어댑터에서 다시 매핑하지 않는다.
+    엔티티는 O3(`orm/member.py`)가, `stores`는 O6(`orm/store.py`)가, 나머지는
+    `orm/` 패키지의 각 파일이 이미 매핑한 것을 재사용— 같은 테이블을 이 어댑터에서
+    다시 매핑하지 않는다. 파일별 테이블 슬라이스는 `orm/__init__.py` docstring이 단일 출처.
 
     메서드 하나 = `Session` 하나(open→flush→commit/rollback→close, §4-4) —
     구 "메서드=트랜잭션"(`engine.begin()`) 경계를 그대로 보존한다.

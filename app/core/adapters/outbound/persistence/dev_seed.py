@@ -5,7 +5,7 @@
 구현을 이 모듈로 분리했다. 인증/매장연결 저장소는 이제 얇은 위임만 남기고,
 기능·동작·seed 데이터 값은 100% 그대로 유지한다(위치만 이동).
 
-매핑된 런타임 엔티티(`orm/device.py`·`orm/store.py`) 대상
+매핑된 런타임 엔티티(`orm/` 패키지) 대상
 `pg_insert(...).on_conflict_do_update(...)`(부분 유니크 인덱스 타깃은
 `index_where=`로) upsert + `func.jsonb_build_object/array` jsonb 시드 +
 `now() - literal(timedelta)` interval로 표현한다. 컨텍스트 확인 SELECT는
@@ -34,13 +34,17 @@ from app.core.adapters.outbound.persistence.orm.member import (
     Member as _MemberEntity,
     Membership as _MembershipEntity,
 )
-from app.core.adapters.outbound.persistence.orm.store import (
-    ComfortFeedback as _ComfortFeedbackEntity,
+from app.core.adapters.outbound.persistence.orm.control import (
     ControlDecision as _ControlDecisionEntity,
     ControlPolicy as _ControlPolicyEntity,
     DeviceCommand as _DeviceCommandEntity,
+)
+from app.core.adapters.outbound.persistence.orm.feedback import (
+    ComfortFeedback as _ComfortFeedbackEntity,
+)
+from app.core.adapters.outbound.persistence.orm.store import Store as _StoreEntity
+from app.core.adapters.outbound.persistence.orm.telemetry import (
     SensorReading as _SensorReadingEntity,
-    Store as _StoreEntity,
 )
 from app.core.adapters.outbound.persistence.postgres_auth_repository import (
     PostgresAuthRepository,
@@ -177,8 +181,8 @@ def ensure_dev_mobile_test_data(session: Session) -> None:
     ON CONFLICT DO UPDATE upsert는 `pg_insert(...).on_conflict_do_update(...)`,
     jsonb 시드는 `func.jsonb_build_object/array`, `now() - interval '…'`는
     DB now()에서 바인드 `timedelta`를 빼는 식(psycopg가 interval로 송신)으로
-    원본과 등가. 런타임 테이블은 declarative 엔티티(`orm/device.py`·
-    `orm/store.py`)로 매핑돼 각 엔티티에 `pg_insert`한다.
+    원본과 등가. 런타임 테이블은 declarative 엔티티(`orm/` 패키지)로 매핑돼
+    각 엔티티에 `pg_insert`한다.
     """
     aircon_stmt = pg_insert(_AirconEntity).values(
         id=DEV_AIRCON_ID,

@@ -6,9 +6,11 @@ outbound 어댑터 내부 구현 디테일이며, 포트/도메인/inbound 어�
 - `member.py` — `members`/`memberships`
 - `auth.py` — `refresh_tokens`/`store_invitations`
 - `device.py` — `aircons`/`hubs`/`nodes`
-- `store.py` — `stores`/`control_policies`/`comfort_feedback`/
-  `dashboard_ac_control_requests`/`control_decisions`/`device_commands`/
-  `sensor_readings`/`runtime.sensor_reports`/`runtime.command_logs`
+- `store.py` — `stores`
+- `control.py` — `control_policies`/`dashboard_ac_control_requests`/
+  `control_decisions`/`device_commands`
+- `telemetry.py` — `sensor_readings`/`runtime.sensor_reports`/`runtime.command_logs`
+- `feedback.py` — `comfort_feedback`
 
 각 엔티티를 여기서 재노출하므로 이 패키지 import만으로 전 테이블이
 `Base.metadata`에 등록된다(하위 모듈 import 순서 무관).
@@ -18,17 +20,19 @@ from app.core.adapters.outbound.persistence.orm.auth import RefreshToken, StoreI
 from app.core.adapters.outbound.persistence.orm.base import Base
 from app.core.adapters.outbound.persistence.orm.member import Member, Membership
 from app.core.adapters.outbound.persistence.orm.device import Aircon, Hub, Node
-from app.core.adapters.outbound.persistence.orm.store import (
-    CommandLog,
-    ComfortFeedback,
+from app.core.adapters.outbound.persistence.orm.store import Store
+from app.core.adapters.outbound.persistence.orm.control import (
     ControlDecision,
     ControlPolicy,
     DashboardAcControlRequest,
     DeviceCommand,
+)
+from app.core.adapters.outbound.persistence.orm.telemetry import (
+    CommandLog,
     SensorReading,
     SensorReport,
-    Store,
 )
+from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedback
 
 __all__ = [
     "Base",
