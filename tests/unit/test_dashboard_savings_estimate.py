@@ -3,6 +3,7 @@ import pytest
 from app.common.error import AppException, DashboardErrorCode
 from app.core.application.insights import GetSavingsEstimateUsecase
 from app.core.domain.models import DashboardSavingsCandidate, DashboardSavingsEstimateInputs
+from app.core.domain.services import SavingsEstimateService
 
 
 class FakeDashboardSavingsRepository:
@@ -50,7 +51,7 @@ def test_savings_estimate_calculates_acknowledged_cooling_runtime_savings():
         ],
     )
     repo = FakeDashboardSavingsRepository(inputs)
-    usecase = GetSavingsEstimateUsecase(repo)
+    usecase = GetSavingsEstimateUsecase(repo, SavingsEstimateService())
 
     result = usecase.execute("store-1", "today")
 
@@ -76,7 +77,7 @@ def test_savings_estimate_returns_insufficient_data_when_reasoning_is_missing():
             )
         ],
     )
-    usecase = GetSavingsEstimateUsecase(FakeDashboardSavingsRepository(inputs))
+    usecase = GetSavingsEstimateUsecase(FakeDashboardSavingsRepository(inputs), SavingsEstimateService())
 
     result = usecase.execute("store-1", "today")
 
@@ -89,7 +90,7 @@ def test_savings_estimate_returns_insufficient_data_when_reasoning_is_missing():
 
 
 def test_savings_estimate_rejects_unsupported_period():
-    usecase = GetSavingsEstimateUsecase(FakeDashboardSavingsRepository(None))
+    usecase = GetSavingsEstimateUsecase(FakeDashboardSavingsRepository(None), SavingsEstimateService())
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute("store-1", "week")
@@ -99,7 +100,7 @@ def test_savings_estimate_rejects_unsupported_period():
 
 def test_savings_estimate_propagates_store_not_found_from_repository():
     """매장 없음은 저장소가 도메인 에러로 확정하고, 유스케이스는 삼키지 않고 통과시킨다."""
-    usecase = GetSavingsEstimateUsecase(FakeDashboardSavingsRepository(None))
+    usecase = GetSavingsEstimateUsecase(FakeDashboardSavingsRepository(None), SavingsEstimateService())
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute("missing-store", "today")

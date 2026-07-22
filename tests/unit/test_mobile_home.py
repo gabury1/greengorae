@@ -10,6 +10,7 @@ from app.core.domain.models import (
     MobileHomeSnapshot,
     MobileHomeZoneSnapshot,
 )
+from app.core.domain.services import SavingsEstimateService
 
 
 NOW = datetime(2026, 6, 7, 12, 0, tzinfo=timezone.utc)
@@ -91,6 +92,7 @@ def make_usecase(
 ) -> GetStoreStatusSnapshotUsecase:
     return GetStoreStatusSnapshotUsecase(
         FakeMobileHomeRepository(home_snapshot, zones, savings_inputs, savings_error),
+        SavingsEstimateService(),
         clock=lambda: NOW,
     )
 

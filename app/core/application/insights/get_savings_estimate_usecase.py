@@ -8,9 +8,9 @@ class GetSavingsEstimateUsecase:
     BASIS = "ACK 된 자동제어 판단의 avoided_runtime_min과 에어컨 rated_kw 기준 추정"
     INSUFFICIENT_BASIS = "ACK 된 자동제어 판단 또는 avoided_runtime_min 근거가 부족합니다"
 
-    def __init__(self, repo):
+    def __init__(self, repo, savings_estimate_service: SavingsEstimateService):
         self.repo = repo
-        self.savings_estimate_service = SavingsEstimateService()
+        self.savings_estimate_service = savings_estimate_service
 
     def execute(self, store_id: str, period: str) -> DashboardSavingsEstimate:
         if period != "today":

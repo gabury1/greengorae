@@ -126,6 +126,7 @@ from app.core.domain.services import (
     NodeConfigService,
     NodeService,
     ReportService,
+    SavingsEstimateService,
 )
 
 
@@ -250,6 +251,8 @@ def build_app_container(settings: Settings) -> AppContainer:
     hub_service = HubService(device_repo, store_repo)
     command_service = CommandService(repo=repo, publisher=publisher, hub_service=hub_service)
     node_config_service = NodeConfigService()
+    # 무상태 도메인 서비스 — 인스턴스 하나를 홈 화면·대시보드 절감 유스케이스가 공유한다.
+    savings_estimate_service = SavingsEstimateService()
     # 바운디드 컨텍스트 분리: 회원/초대/멤버십생성은 member 저장소(초대코드 해싱 시크릿 소유),
     # 세션검증·컨텍스트조회·리프레시토큰은 auth 저장소가 담당한다.
     member_repository = PostgresMemberRepository(
@@ -328,7 +331,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         ),
         logout_usecase=LogoutUsecase(auth_repository, auth_token_service),
         get_current_session_usecase=GetCurrentSessionUsecase(auth_repository, auth_token_service),
-        get_mobile_home_usecase=GetStoreStatusSnapshotUsecase(repo),
+        get_mobile_home_usecase=GetStoreStatusSnapshotUsecase(repo, savings_estimate_service),
         create_mobile_feedback_usecase=CreateMobileFeedbackUsecase(repo),
         get_mobile_recent_events_usecase=GetMobileRecentEventsUsecase(repo),
         get_mobile_settings_usecase=GetStoreSettingsUsecase(repo),
@@ -339,7 +342,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(repo),
         get_dashboard_commands_logs_usecase=GetCommandsLogsUsecase(repo),
         dashboard_manual_control_usecase=ManualControlUsecase(repo, command_service),
-        get_dashboard_savings_estimate_usecase=GetSavingsEstimateUsecase(repo),
+        get_dashboard_savings_estimate_usecase=GetSavingsEstimateUsecase(repo, savings_estimate_service),
         verify_dashboard_admin_usecase=VerifyDashboardAdminUsecase(
             dashboard_token_verifier,
             dashboard_admin_repository,

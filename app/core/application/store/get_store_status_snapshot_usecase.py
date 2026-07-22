@@ -28,11 +28,12 @@ class GetStoreStatusSnapshotUsecase:
     def __init__(
         self,
         repo: SensorRepository,
+        savings_estimate_service: SavingsEstimateService,
         clock: Callable[[], datetime] | None = None,
     ):
         self.repo = repo
+        self.savings_estimate_service = savings_estimate_service
         self.clock = clock or (lambda: datetime.now(timezone.utc))
-        self.savings_estimate_service = SavingsEstimateService()
 
     def execute(self, session: CurrentSession):
         """매장 스냅샷·존별 리딩을 조회해 홈 화면 응답(자동제어·쾌적·freshness 등)을 조립한다."""
