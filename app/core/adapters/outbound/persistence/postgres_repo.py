@@ -217,56 +217,6 @@ class PostgresRepository(SensorRepository):
         result.reverse()
         return result
 
-    def get_latest_report(self) -> Optional[SensorReport]:
-        with self.engine.connect() as conn:
-            row = (
-                conn.execute(
-                    text(
-                        """
-                    select *
-                    from runtime.sensor_reports
-                    order by id desc
-                    limit 1
-                    """
-                    )
-                )
-                .mappings()
-                .first()
-            )
-        if row is None:
-            return None
-        return SensorReport(
-            hub_id=row["hub_id"],
-            node_id=row["node_id"],
-            node_type=row["node_type"],
-            temperature=self._float_or_none(row["temperature"]),
-            humidity=self._float_or_none(row["humidity"]),
-            lux=self._float_or_none(row["lux"]),
-            battery_voltage=self._float_or_none(row["battery_voltage"]),
-            ble_rssi=row["ble_rssi"],
-            wifi_rssi=row["wifi_rssi"],
-            free_heap=row["free_heap"],
-            uptime_ms=row["uptime_ms"],
-            timestamp=row["timestamp"],
-        )
-
-    def get_latest_by_node(self) -> dict[str, SensorReportRecord]:
-        with self.engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    text(
-                        """
-                    select distinct on (node_id) *
-                    from runtime.sensor_reports
-                    order by node_id, id desc
-                    """
-                    )
-                )
-                .mappings()
-                .all()
-            )
-        return {row["node_id"]: self._report_record(row) for row in rows}
-
     def get_max_cmd_id(self) -> int:
         with self.engine.connect() as conn:
             return conn.execute(

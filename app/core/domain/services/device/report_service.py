@@ -5,7 +5,7 @@
   - 허브/노드 자동등록(upsert) 위임 → 최초 수신 시 디바이스 레코드 생성.
   - 수신 원본을 runtime.sensor_reports에, 측정값이 있으면 도메인 시계열
     public.sensor_readings에 저장. IR 헬스 리포트(온도 없음)는 시계열 스킵.
-  - 조회 동작(이력·최신 허브·노드별 최신) 제공.
+  - 수신 이력 조회 제공.
 주요 협력자: SensorRepository(driven 포트, 저장·조회), DeviceRegistrationService(동레이어
   서비스, 허브/노드 upsert), SensorReport(도메인 값객체). 실제 인프라는 전부 포트 뒤에 있다.
 """
@@ -30,9 +30,8 @@ class ReportService:
     def __init__(
         self,
         repo: SensorRepository,
-        device_registration: DeviceRegistrationService | None = None,
+        device_registration: DeviceRegistrationService,
     ):
-        # device_registration은 선택 의존 — 없으면 자동등록을 건너뛰고 저장만 수행(테스트/부분배선 허용).
         self.repo = repo
         self._device_registration = device_registration
 
@@ -71,17 +70,16 @@ class ReportService:
         )
         # 1. 디바이스 자동등록 (MQTT 최초 수신 시 DB에 허브/노드 레코드 생성)
         node = None
-        if self._device_registration:
-            try:
-                self._device_registration.upsert_hub(report.hub_id)
-                node = self._device_registration.upsert_node(
-                    report.hub_id,
-                    report.node_id,
-                    report.node_type,
-                )
-            except Exception as e:
-                # 자동등록 실패는 치명적이지 않음 — 원본은 아래 runtime 저장으로 보존, node만 미상 처리.
-                logger.warning("device auto-registration failed: %s", e)
+        try:
+            self._device_registration.upsert_hub(report.hub_id)
+            node = self._device_registration.upsert_node(
+                report.hub_id,
+                report.node_id,
+                report.node_type,
+            )
+        except Exception as e:
+            # 자동등록 실패는 치명적이지 않음 — 원본은 아래 runtime 저장으로 보존, node만 미상 처리.
+            logger.warning("device auto-registration failed: %s", e)
         # 2. 수신 원본 저장 (runtime)
         self.repo.save_report(report)
         # 3. 도메인 시계열 저장 (public)
@@ -123,11 +121,3 @@ class ReportService:
     def get_history(self, limit: int = 100):
         """최근 센서 리포트 이력을 조회한다."""
         return self.repo.get_reports(limit)
-
-    def get_latest_hub(self):
-        """가장 최근 허브 리포트를 반환한다."""
-        return self.repo.get_latest_report()
-
-    def get_latest_sensors(self):
-        """노드별 최신 센서 데이터를 반환한다."""
-        return self.repo.get_latest_by_node()
