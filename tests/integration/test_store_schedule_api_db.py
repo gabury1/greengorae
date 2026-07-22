@@ -1,6 +1,7 @@
 """TG-148 사이클2 통합 테스트 — Store Schedule + Control Overrides API.
 
-로컬 Postgres(compose)가 떠 있을 때만 실행. 없으면 pytest.skip.
+로컬 Postgres(compose)가 떠 있을 때만 실행 — 없으면 skip.
+가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 Alembic head(20260703_0001 포함)까지 마이그레이션이 적용돼 있어야 한다.
 
 시나리오:
@@ -29,7 +30,7 @@ from uuid import UUID
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.dashboard_router import dashboard_router
@@ -50,6 +51,9 @@ from app.common.dependencies import (
     get_save_store_schedule_usecase,
 )
 
+from tests.integration.conftest import make_integration_engine
+
+
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 
 STORE_ID = UUID("019700ff-0000-7000-8000-00000000014b")
@@ -62,26 +66,9 @@ FAKE_SESSION = DashboardAdminSession(member_id="test", email="test@test.com")
 
 
 def _make_engine():
-    engine = create_engine(DB_URL)
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-            # 마이그레이션 20260703_0001 적용 여부 확인 — 미적용이면 skip
-            exists = conn.execute(
-                text(
-                    """
-                    SELECT EXISTS(
-                        SELECT 1 FROM information_schema.tables
-                        WHERE table_name = 'control_overrides'
-                    )
-                    """
-                )
-            ).scalar()
-            if not exists:
-                pytest.skip("control_overrides table not found — migration 20260703_0001 not applied yet")
-    except Exception:
-        pytest.skip("local postgres unavailable")
-    return engine
+    return make_integration_engine(
+        DB_URL, required_tables={"control_overrides": "migration 20260703_0001 not applied yet"}
+    )
 
 
 def _ensure_store(engine) -> None:

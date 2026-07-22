@@ -37,6 +37,9 @@ jobs:
     env:
       # 통합테스트는 이 URL을 하드코딩으로 사용 → alembic도 같은 DB로 마이그레이션.
       TEMPIO_DATABASE_URL: postgresql+psycopg://tempio:tempio@localhost:5432/tempio
+      # 위 postgres service가 있으므로 DB 미가용은 실패로 다룬다 — 통합테스트가
+      # 전건 skip돼도 pytest는 exit 0이라 초록으로 보인다.
+      TEMPIO_REQUIRE_DB: "1"
     steps:
       - uses: actions/checkout@v4
 

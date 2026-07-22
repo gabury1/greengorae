@@ -58,7 +58,7 @@ HTTP 외의 입력은 **MQTT subscriber**(`app/core/adapters/inbound/mqtt_subscr
 
 **① 제어 알고리즘 교체.** 제어 두뇌는 갈아끼우는 게 전제다. 실제로 QP 기반 엔진과 규칙 기반 엔진(+병렬 실험 구현) 세 벌이 같은 `run_cycle(store_id, *, now)` 계약 위에서 오갔다. 판단 로직이 라우터·DB에 눌어붙어 있었다면 이 교체는 불가능했다. 그 세 벌은 TG-222에서 전부 삭제됐지만(§4), 판단이 도메인 서비스로 분리돼 있었기 때문에 **판정 순수함수만 재작성 자산으로 보존**하고 상태저장·오케스트레이션만 걷어내는 정리가 가능했다 — 포트-어댑터 분리가 "삭제도 쉽게" 만든 사례다.
 
-**② 하드웨어 없이 테스트.** 허브는 매장에 있다. `MqttSubscriber`는 "받아서 파싱해 콜백에 넘기기"까지만 하고, 저장·비즈니스 로직은 콜백 너머에 있다(`mqtt_subscriber.py:23-25` 모듈 docstring, 콜백 배선은 `app/common/container.py:235-240`). 덕분에 메시지 라우팅은 MQTT 연결 없이 단위 테스트가 되고(`mqtt_subscriber.py:104-106`), 유즈케이스는 fake repo로 테스트한다. 테스트가 unit ~600개 / integration 131개(DB 필요, `tests/integration/` 16파일)로 유지되는 기반이다.
+**② 하드웨어 없이 테스트.** 허브는 매장에 있다. `MqttSubscriber`는 "받아서 파싱해 콜백에 넘기기"까지만 하고, 저장·비즈니스 로직은 콜백 너머에 있다(`mqtt_subscriber.py:23-25` 모듈 docstring, 콜백 배선은 `app/common/container.py:235-240`). 덕분에 메시지 라우팅은 MQTT 연결 없이 단위 테스트가 되고(`mqtt_subscriber.py:104-106`), 유즈케이스는 fake repo로 테스트한다. 테스트가 unit ~600개 / integration 108개(DB 필요, `tests/integration/` 14파일 — 2026-07-22 실측)로 유지되는 기반이다.
 
 **③ 조립 지점이 한 곳.** 객체 그래프는 전부 `app/common/container.py`의 `build_app_container()`(185행~)에서 조립되고, `app/main.py:30-31`이 `app.state.container`에 싣는다. 라우터는 `app/common/dependencies.py:77-78`의 `get_container()`로 꺼내 쓴다. "이 유즈케이스에 뭐가 주입되는지"를 알고 싶으면 container.py 한 파일만 보면 된다. dev/prod 스위치(대시보드 인증 verifier 택1, controller state 백엔드 택1 — `container.py:226-230, 242-247`)도 전부 여기서 갈린다.
 

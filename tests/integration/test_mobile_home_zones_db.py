@@ -6,7 +6,8 @@
   언페어 노드 리딩이 계속 잡힐 수 있다 — 의도된 차이.
 - zone comfort는 매장 대표 정책(target range)으로 계산, automation_status는 매장 대표 값 공유.
 
-로컬 Postgres(compose)가 떠 있을 때만 실행, 없으면 skip.
+로컬 Postgres(compose)가 떠 있을 때만 실행 — 없으면 skip.
+가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 """
 
 from __future__ import annotations
@@ -16,13 +17,16 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
 from app.common.dependencies import get_current_session, get_mobile_home_usecase
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
 from app.core.application.auth import CurrentSession
 from app.core.application.store import GetStoreStatusSnapshotUsecase
+
+from tests.integration.conftest import make_integration_engine
+
 
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 
@@ -37,13 +41,7 @@ POLICY_ID = UUID("019701aa-0000-7000-8000-0000000000e1")
 
 
 def _make_engine():
-    engine = create_engine(DB_URL)
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("select 1"))
-    except Exception:
-        pytest.skip("local postgres unavailable")
-    return engine
+    return make_integration_engine(DB_URL)
 
 
 @pytest.fixture()

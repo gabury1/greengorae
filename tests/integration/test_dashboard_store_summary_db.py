@@ -7,7 +7,8 @@ BE7: ONLINE이어도 last_seen_at이 임계보다 오래되면 online 카운트�
      임계는 장비별 — 노드: 센서 리포트 주기 기준(기본 90초),
      허브: heartbeat(hub_status) 주기 기준(기본 900초).
 
-로컬 Postgres(compose)가 떠 있을 때만 실행, 없으면 skip.
+로컬 Postgres(compose)가 떠 있을 때만 실행 — 없으면 skip.
+가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 """
 
 from __future__ import annotations
@@ -15,9 +16,12 @@ from __future__ import annotations
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+
+from tests.integration.conftest import make_integration_engine
+
 
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 
@@ -28,13 +32,7 @@ SENSOR_NODE_ID = UUID("019700ff-0000-7000-8000-0000000000c5")
 
 
 def _make_engine():
-    engine = create_engine(DB_URL)
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("select 1"))
-    except Exception:
-        pytest.skip("local postgres unavailable")
-    return engine
+    return make_integration_engine(DB_URL)
 
 
 @pytest.fixture()

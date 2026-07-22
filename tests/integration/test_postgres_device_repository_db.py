@@ -2,7 +2,8 @@
 
 FakeEngine 단위 테스트는 SQL 문자열을 기록만 하므로 실제 SQL 문법/FK 오류를
 잡지 못한다 (스모크에서 500 두 건이 그렇게 새어나갔다). 이 테스트는 로컬
-Postgres(compose)가 떠 있을 때만 실행되고, 없으면 skip된다.
+Postgres(compose)가 떠 있을 때만 실행 — 없으면 skip.
+가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 """
 
 from __future__ import annotations
@@ -11,11 +12,14 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
 from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
 from app.core.domain.models.device import DeviceStatus
+
+from tests.integration.conftest import make_integration_engine
+
 
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 
@@ -26,13 +30,7 @@ MEMBER_ID = UUID("019700ff-0000-7000-8000-0000000000d1")
 
 
 def _make_engine():
-    engine = create_engine(DB_URL)
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("select 1"))
-    except Exception:
-        pytest.skip("local postgres unavailable")
-    return engine
+    return make_integration_engine(DB_URL)
 
 
 @pytest.fixture()

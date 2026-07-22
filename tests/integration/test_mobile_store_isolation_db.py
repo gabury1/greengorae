@@ -1,6 +1,7 @@
 """매장 격리(멀티테넌시) 통합 테스트 — 사장은 자기 매장만 본다.
 
-로컬 Postgres(compose)가 떠 있을 때만 실행. 없으면 pytest.skip.
+로컬 Postgres(compose)가 떠 있을 때만 실행 — 없으면 skip.
+가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 
 시나리오 (GET /auth/me = 세션이 매장을 어떻게 식별하는지의 경계):
   T1  사장 A 토큰 → A 매장, 사장 B 토큰 → B 매장 (서로 안 섞임)
@@ -27,6 +28,9 @@ from app.core.adapters.outbound.persistence.postgres_auth_repository import Post
 from app.core.application.auth import GetCurrentSessionUsecase
 from app.core.ports.external.auth_token import AccessTokenClaims
 
+from tests.integration.conftest import make_integration_engine
+
+
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 JWT_SECRET = "isolation-test-jwt-secret"
 
@@ -37,13 +41,7 @@ _tokens = JwtAuthTokenService(secret_key=JWT_SECRET)
 
 
 def _make_engine():
-    engine = create_engine(DB_URL)
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-    except Exception:
-        pytest.skip("local postgres unavailable")
-    return engine
+    return make_integration_engine(DB_URL)
 
 
 def _seed(conn, member_id, store_id, membership_id, name):

@@ -1,6 +1,7 @@
 """mobile temperature-range 실 DB 통합 테스트.
 
-로컬 Postgres(compose)가 떠 있을 때만 실행되고, 없으면 skip된다.
+로컬 Postgres(compose)가 떠 있을 때만 실행 — 없으면 skip.
+가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 Alembic head까지 마이그레이션이 적용되어 있어야 한다.
 
 검증 시나리오:
@@ -19,6 +20,9 @@ from sqlalchemy import create_engine, text
 
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
 
+from tests.integration.conftest import make_integration_engine
+
+
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 
 STORE_ID = "019700ff-0000-7000-8000-0000000000f1"
@@ -29,13 +33,7 @@ _ALL_STORE_IDS = (STORE_ID, STORE_NO_POLICY_ID)
 
 
 def _make_engine():
-    engine = create_engine(DB_URL)
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("select 1"))
-    except Exception:
-        pytest.skip("local postgres unavailable")
-    return engine
+    return make_integration_engine(DB_URL)
 
 
 def _cleanup(engine) -> None:

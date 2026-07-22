@@ -1,6 +1,8 @@
 """TG-151 통합 테스트 — POST /dashboard/stores 매장 생성 API.
 
-로컬 Postgres(compose)가 떠 있을 때만 실행. 없으면 pytest.skip.
+로컬 Postgres(compose)가 떠 있고 `control_overrides` 테이블이 있을 때만 실행 — 아니면 skip.
+(마이그레이션 `20260703_0001` 미적용이면 접속돼도 못 돈다.)
+가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 
 시나리오:
   C1  POST /dashboard/stores — 정상 생성 → 201 + id/name 반환
@@ -33,6 +35,9 @@ from app.common.dependencies import (
     get_dashboard_list_stores_usecase,
 )
 
+from tests.integration.conftest import make_integration_engine
+
+
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 INVITE_SECRET = "integration-invite-secret"
 FAKE_SESSION = DashboardAdminSession(
@@ -45,25 +50,9 @@ _TEST_STORE_NAME = "TG151 통합테스트 매장"
 
 
 def _make_engine():
-    engine = create_engine(DB_URL)
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-            exists = conn.execute(
-                text(
-                    """
-                    SELECT EXISTS(
-                        SELECT 1 FROM information_schema.tables
-                        WHERE table_name = 'control_overrides'
-                    )
-                    """
-                )
-            ).scalar()
-            if not exists:
-                pytest.skip("control_overrides table not found — migration 20260703_0001 not applied yet")
-    except Exception:
-        pytest.skip("local postgres unavailable")
-    return engine
+    return make_integration_engine(
+        DB_URL, required_tables={"control_overrides": "migration 20260703_0001 not applied yet"}
+    )
 
 
 def _cleanup(engine) -> None:

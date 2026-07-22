@@ -1,6 +1,7 @@
 """TG-192 통합 테스트 — PostgresWorkOrderRepository.
 
-로컬 Postgres(compose)가 떠 있고 work_orders 테이블이 있을 때만 실행. 없으면 skip.
+로컬 Postgres(compose)가 떠 있고 work_orders 테이블이 있을 때만 실행 — 아니면 skip.
+가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 
 시나리오 (Phase A):
   W1  create → detail 왕복 — 허브 1 + 노드 1, store_name/MAC 스냅샷/디바이스 kind 확인
@@ -25,31 +26,16 @@ from datetime import date
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
+
+from tests.integration.conftest import make_integration_engine
+
 
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 
 
 def _make_engine():
-    engine = create_engine(DB_URL)
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-            exists = conn.execute(
-                text(
-                    """
-                    SELECT EXISTS(
-                        SELECT 1 FROM information_schema.tables
-                        WHERE table_name = 'work_orders'
-                    )
-                    """
-                )
-            ).scalar()
-            if not exists:
-                pytest.skip("로컬 DB에 work_orders 테이블 없음 (마이그레이션 미적용)")
-    except Exception as exc:  # noqa: BLE001 — DB 미가동 등 모든 연결 실패는 skip
-        pytest.skip(f"로컬 Postgres 접속 불가: {exc}")
-    return engine
+    return make_integration_engine(DB_URL, required_tables={"work_orders": "마이그레이션 미적용"})
 
 
 @pytest.fixture(scope="module")

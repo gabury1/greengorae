@@ -1,6 +1,7 @@
 """TG-195 통합 테스트 — POST /dashboard/stores/{id}/invitations 연결키 발급.
 
-로컬 Postgres(compose)가 떠 있을 때만 실행. 없으면 pytest.skip.
+로컬 Postgres(compose)가 떠 있고 `store_invitations` 테이블이 있을 때만 실행 — 아니면 skip.
+가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 
 시나리오:
   I1  ONBOARDING 매장에 발급 → 200 + connection_key(8자)/expires_at, DB에 code_hash 저장
@@ -36,6 +37,9 @@ from app.core.application.member.revoke_store_invitation_usecase import (
 )
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
 
+from tests.integration.conftest import make_integration_engine
+
+
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 INVITE_SECRET = "integration-invite-secret"
 
@@ -58,25 +62,7 @@ def _hash_key(key: str) -> str:
 
 
 def _make_engine():
-    engine = create_engine(DB_URL)
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-            exists = conn.execute(
-                text(
-                    """
-                    SELECT EXISTS(
-                        SELECT 1 FROM information_schema.tables
-                        WHERE table_name = 'store_invitations'
-                    )
-                    """
-                )
-            ).scalar()
-            if not exists:
-                pytest.skip("store_invitations table not found — schema not applied")
-    except Exception:
-        pytest.skip("local postgres unavailable")
-    return engine
+    return make_integration_engine(DB_URL, required_tables={"store_invitations": "schema not applied"})
 
 
 def _seed_member(conn, member_id):

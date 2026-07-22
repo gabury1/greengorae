@@ -5,7 +5,8 @@
 리포트)이라 aircon 조인 경로면 리딩이 누락된다 — 허브 경로(h.store_id)로
 귀속을 판단한다. 타 매장 허브의 노드 리딩은 섞이면 안 된다.
 
-로컬 Postgres(compose)가 떠 있을 때만 실행, 없으면 skip.
+로컬 Postgres(compose)가 떠 있을 때만 실행 — 없으면 skip.
+가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 """
 
 from __future__ import annotations
@@ -13,9 +14,12 @@ from __future__ import annotations
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+
+from tests.integration.conftest import make_integration_engine
+
 
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 
@@ -28,13 +32,7 @@ OTHER_SENSOR_NODE_ID = UUID("019700ff-0000-7000-8000-0000000000c8")
 
 
 def _make_engine():
-    engine = create_engine(DB_URL)
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("select 1"))
-    except Exception:
-        pytest.skip("local postgres unavailable")
-    return engine
+    return make_integration_engine(DB_URL)
 
 
 @pytest.fixture()

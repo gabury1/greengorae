@@ -5,7 +5,8 @@ PENDING/SENT 명령이 ACK 없이 영원히 그 상태로 남는 문제:
 - 조회 시 status in (PENDING, SENT) and expires_at < now() → EXPIRED로 '표시만' 한다.
   (DB UPDATE 없음 — 늦은 ACK가 도착하면 ACKED로 자연 복귀하는 게 의도)
 
-로컬 Postgres(compose)가 떠 있을 때만 실행, 없으면 skip.
+로컬 Postgres(compose)가 떠 있을 때만 실행 — 없으면 skip.
+가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 """
 
 from __future__ import annotations
@@ -14,9 +15,12 @@ from datetime import timedelta
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+
+from tests.integration.conftest import make_integration_engine
+
 
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 
@@ -30,13 +34,7 @@ ACK_TTL_SECONDS = 30
 
 
 def _make_engine():
-    engine = create_engine(DB_URL)
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("select 1"))
-    except Exception:
-        pytest.skip("local postgres unavailable")
-    return engine
+    return make_integration_engine(DB_URL)
 
 
 @pytest.fixture()

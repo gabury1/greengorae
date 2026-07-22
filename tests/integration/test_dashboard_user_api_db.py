@@ -45,6 +45,9 @@ from app.core.application.member.dashboard_user_usecases import (
 )
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
 
+from tests.integration.conftest import make_integration_engine
+
+
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 
 ADMIN_ID = UUID("10000000-0000-7000-8000-000000000001")
@@ -58,16 +61,7 @@ MANAGER_MEMBERSHIP_ID = UUID("30000000-0000-7000-8000-000000000002")
 
 
 def _make_engine():
-    engine = create_engine(DB_URL)
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("select 1"))
-            exists = conn.execute(text("select to_regclass('public.memberships')")).scalar()
-            if exists is None:
-                pytest.skip("memberships table not found")
-    except Exception:
-        pytest.skip("local postgres unavailable")
-    return engine
+    return make_integration_engine(DB_URL, required_tables={"memberships": ""})
 
 
 def _cleanup(engine):

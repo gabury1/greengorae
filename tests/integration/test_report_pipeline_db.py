@@ -2,7 +2,8 @@
 
 펌웨어 모커/실허브가 보낼 리포트와 동일한 모양으로 ReportService를 통과시켜
 자동등록(upsert) + runtime.sensor_reports + public.sensor_readings 적재를 검증한다.
-로컬 Postgres 없으면 skip.
+로컬 Postgres가 없으면 skip.
+가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
 from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
@@ -18,6 +19,9 @@ from app.core.adapters.outbound.persistence.postgres_repo import PostgresReposit
 from app.core.domain.services.device.device_registration_service import DeviceRegistrationService
 from app.core.domain.services.device.report_service import ReportService
 from app.core.ports.models import SensorReport
+
+from tests.integration.conftest import make_integration_engine
+
 
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 
@@ -27,12 +31,7 @@ SENSOR_MAC = "IT:PIPE:SENS:01"
 
 @pytest.fixture()
 def engine():
-    engine = create_engine(DB_URL)
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("select 1"))
-    except Exception:
-        pytest.skip("local postgres unavailable")
+    engine = make_integration_engine(DB_URL)
     _cleanup(engine)
     yield engine
     _cleanup(engine)

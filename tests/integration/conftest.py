@@ -1,0 +1,63 @@
+"""통합테스트 공용 DB 가드.
+
+DB를 못 쓰면 기본값은 skip이지만, 환경변수 `TEMPIO_REQUIRE_DB=1`이면 대신 예외를
+던진다 — DB가 반드시 있어야 하는 환경(CI)에서 통합테스트가 전건 스킵되고도 초록으로
+보이는 걸 막는다.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from typing import NoReturn
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Engine
+
+REQUIRE_DB_ENV = "TEMPIO_REQUIRE_DB"
+
+
+class IntegrationDatabaseUnavailable(RuntimeError):
+    """`TEMPIO_REQUIRE_DB=1`인데 통합테스트용 DB를 쓸 수 없다."""
+
+
+def skip_or_fail_without_db(reason: str) -> NoReturn:
+    """DB 미가용을 보고한다 — `TEMPIO_REQUIRE_DB=1`이면 raise, 아니면 skip."""
+    if os.environ.get(REQUIRE_DB_ENV) == "1":
+        raise IntegrationDatabaseUnavailable(f"{REQUIRE_DB_ENV}=1 — {reason}")
+    pytest.skip(reason)
+
+
+def make_integration_engine(
+    db_url: str,
+    *,
+    required_tables: Mapping[str, str] | None = None,
+) -> Engine:
+    """접속(과 필요하면 테이블 존재)을 확인한 엔진을 돌려준다.
+
+    required_tables: 테이블명 → 없을 때 메시지에 덧붙일 메모(마이그레이션 리비전 등).
+        스키마를 안 붙이면 `public`으로 본다. 이 레포엔 `runtime` 스키마도 있고
+        `sensor_reports`·`command_logs`가 거기 사니, 그런 테이블은
+        `"runtime.sensor_reports"`처럼 **정규화 이름으로 넘겨라** — 안 그러면
+        존재하는데도 "table not found"가 되고, `TEMPIO_REQUIRE_DB=1`에선 그게
+        skip이 아니라 CI 하드 실패다.
+    확인에 실패하면 `skip_or_fail_without_db`로 넘긴다.
+    """
+    engine = create_engine(db_url)
+    missing: list[str] = []
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("select 1"))
+            for table, note in (required_tables or {}).items():
+                qualified = table if "." in table else f"public.{table}"
+                found = conn.execute(
+                    text("select to_regclass(:qualified)"), {"qualified": qualified}
+                ).scalar()
+                if found is None:
+                    missing.append(f"{table} ({note})" if note else table)
+    except Exception as exc:
+        skip_or_fail_without_db(f"local postgres unavailable: {exc}")
+    if missing:
+        skip_or_fail_without_db("table not found: " + ", ".join(missing))
+    return engine
