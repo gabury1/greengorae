@@ -1424,6 +1424,13 @@ class PostgresRepository(SensorRepository):
                         limit 1
                     ) latest_sensor on true
                     left join lateral (
+                        -- FIXME(store 규칙 회수): "자동제어 중지 요청이 30분간 유효하다"는 도메인
+                        --   규칙이 SQL 문자열 안에 있다. 이 값을 설명하는 문장이 코드·docs·spec
+                        --   어디에도 없어(전체 grep 0건) 리팩터가 임의로 정할 수 없다.
+                        --   지금 안 터지는 건 제어가 기동하지 않아(main.py:76) 중지 요청의
+                        --   만료가 실제 냉방 동작으로 이어지지 않기 때문이다 — 제어를 켜는 순간
+                        --   "사장님이 누른 중지가 언제 풀리는가"가 곧바로 체감된다.
+                        --   ⚠️ 착수 전 제품 확인 필요(왜 30분인가).
                         select cf.created_at
                         from comfort_feedback cf
                         where cf.store_id = s.id

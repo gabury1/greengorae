@@ -16,6 +16,12 @@ from app.core.ports.repositories.repository import SensorRepository
 
 # 마지막 수신이 이보다 오래된 zone 리딩은 끊긴 것으로 보고 온도/습도를 숨긴다(null).
 # freshness 배너(5분 delayed / 15분 stale)는 매장 대표 신호로 별도 유지.
+# FIXME(제어 재작업): "센서 리딩이 오래됐나" 판정이 레포에 3벌이고, 그 중 둘이 같은 10분인데
+#   따로 구현돼 있다 — 여기(ZONE_READING_STALE_AFTER=10분)와
+#   control/zone_rule_service.py:47(stale_seconds=600). 한쪽만 바뀌면 홈 화면이 "끊김"으로
+#   숨긴 존을 제어기는 fresh로 믿고 냉방을 돌리는(또는 그 반대) 어긋남이 생긴다.
+#   지금 안 터지는 건 제어 스케줄러가 기동하지 않아(main.py:76) 두 판정이 동시에 살아있지
+#   않아서일 뿐이다. 정답 형태는 device/offline_status_service.py — 이름·유도근거·소유자가 있다.
 ZONE_READING_STALE_AFTER = timedelta(minutes=10)
 
 
@@ -105,6 +111,11 @@ class GetStoreStatusSnapshotUsecase:
             }
 
         age_seconds = (server_time - snapshot.latest_sensor_seen_at).total_seconds()
+        # FIXME(이름 붙이기): 5분·15분이 이름 없는 매직넘버로 박혀 있다.
+        #   ZONE_READING_STALE_AFTER(10분)와 뜻이 다른 임계인데 이름은 하나뿐이라,
+        #   읽는 사람이 셋을 같은 값으로 착각하고 한 곳만 고칠 수 있다.
+        #   ⚠️ 도메인으로 올리지 마라 — 이건 "지연 배너를 언제 띄우나"라는 화면 규칙이고
+        #   소비처가 mobile_response.py(DTO) 하나뿐이다. 여기 남기되 이름만 준다.
         if age_seconds <= 5 * 60:
             status = "fresh"
             message = None
