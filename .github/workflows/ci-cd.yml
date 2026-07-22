@@ -47,6 +47,15 @@ jobs:
       - name: uv sync (dev 포함)
         run: uv sync --frozen
 
+      # 설정만 있고 아무 데서도 강제되지 않던 규칙을 CI가 지키게 한다 — 로컬 집행 장치는
+      # 없다(Makefile 타깃·pre-commit·git hook 전부 0개). 여기가 유일한 집행자다.
+      # 도입 시점 위반 0건. (ruff check는 잔여 위반이 있어 아직 게이트에 안 넣는다)
+      - name: lint-imports (헥사고날 계약 4개)
+        run: uv run lint-imports
+
+      - name: ruff format --check
+        run: uv run ruff format --check app tests
+
       - name: alembic upgrade head
         run: uv run alembic upgrade head
 
