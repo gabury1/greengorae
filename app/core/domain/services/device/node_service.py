@@ -23,8 +23,8 @@ logger = logging.getLogger(__name__)
 
 
 class NodeService:
-    def __init__(self, repo: DeviceRepository):
-        self.repo = repo
+    def __init__(self, device_repository: DeviceRepository):
+        self.device_repository = device_repository
 
     def validate_for_pairing(
         self,
@@ -35,19 +35,19 @@ class NodeService:
         # 페어링 사전검증. 판정 규칙 자체는 PairingService(순수 도메인)가 소유하고,
         # 여기서는 저장소 조회(I/O)만 하며 조회 결과를 정책에 넘겨 판정시킨다.
         # 조회↔판정 인터리브 순서가 계약: 노드 존재/타입 확인 뒤라야 hub 조회가 안전하다.
-        node = self.repo.find_node(node_id)
+        node = self.device_repository.find_node(node_id)
         PairingService.check_node(node, expected_type)
 
-        aircon = self.repo.find_aircon_by_id(aircon_id)
+        aircon = self.device_repository.find_aircon_by_id(aircon_id)
         # aircon이 없으면 hub 조회가 불가하므로 None을 넘긴다(정책이 AIRCON_NOT_FOUND 먼저 발동).
         # 타 매장 노드를 남의 에어컨에 붙이는 것을 hub 존재로 차단한다.
-        hub = self.repo.find_hub(aircon.store_id, node.hub_id) if aircon is not None else None
+        hub = self.device_repository.find_hub(aircon.store_id, node.hub_id) if aircon is not None else None
         PairingService.check_placement(node, aircon, hub, aircon_id)
 
         return node
 
     def pair(self, node_id: UUID, aircon_id: UUID) -> None:
-        self.repo.update_node_aircon(node_id, aircon_id)
+        self.device_repository.update_node_aircon(node_id, aircon_id)
         # 페어링은 되돌리기 어려운 매핑 변경이라 audit 로그그룹에 남긴다(누가 언제 어떤 매핑을 걸었나 추적용).
         logger.info(
             "노드 페어링",
@@ -64,23 +64,23 @@ class NodeService:
         )
 
     def unpair(self, node_id: UUID, aircon_id: UUID) -> None:
-        node = self.repo.find_node(node_id)
+        node = self.device_repository.find_node(node_id)
         if node is None:
             raise AppException(DashboardErrorCode.NODE_NOT_FOUND)
         # '이 에어컨에 물려있지 않은' 노드를 떼려는 요청도 NOT_FOUND로 통일 처리.
         # (관계가 없으면 "떼어낼 대상 자체가 없다"고 보아 별도 에러코드를 두지 않음)
         if node.aircon_id != aircon_id:
             raise AppException(DashboardErrorCode.NODE_NOT_FOUND)
-        self.repo.update_node_aircon(node_id, None)
+        self.device_repository.update_node_aircon(node_id, None)
 
     def unpair_slot(self, aircon_id: UUID, node_type: str) -> None:
         # 새 노드를 슬롯에 붙이기 전 기존 점유 노드를 비우는 용도. 슬롯이 이미 비어있으면 조용히 no-op.
-        existing = self.repo.find_node_by_aircon_and_type(aircon_id, node_type)
+        existing = self.device_repository.find_node_by_aircon_and_type(aircon_id, node_type)
         if existing is not None:
-            self.repo.update_node_aircon(existing.id, None)
+            self.device_repository.update_node_aircon(existing.id, None)
 
     def unpair_all(self, aircon_id: UUID) -> int:
-        return self.repo.clear_nodes_by_aircon(aircon_id)
+        return self.device_repository.clear_nodes_by_aircon(aircon_id)
 
     def list_unassigned(self, store_id: UUID) -> list[Node]:
-        return self.repo.find_unassigned_nodes(store_id)
+        return self.device_repository.find_unassigned_nodes(store_id)

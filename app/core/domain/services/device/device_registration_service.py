@@ -16,14 +16,14 @@ from app.core.ports.repositories.device_repository import DeviceRepository
 
 
 class DeviceRegistrationService:
-    def __init__(self, repo: DeviceRepository):
-        self.repo = repo
+    def __init__(self, device_repository: DeviceRepository):
+        self.device_repository = device_repository
 
     def upsert_hub(self, mac_address: str) -> Hub:
         # 최초 접속 시 이름/펌웨어를 알 수 없으므로 MAC을 이름 자리표시자로, 펌웨어는 "unknown"으로.
         # 이후 실제 보고가 오면 갱신되는 것을 전제로 한 멱등 upsert.
         # 상태 전이 결정은 도메인 몫: heartbeat 수신 = ONLINE 복귀(저장소는 이 값을 반영만).
-        return self.repo.upsert_hub(
+        return self.device_repository.upsert_hub(
             mac_address,
             name=mac_address,
             firmware_version="unknown",
@@ -31,12 +31,12 @@ class DeviceRegistrationService:
         )
 
     def upsert_node(self, hub_mac: str, node_mac: str, node_type: str) -> Node:
-        hub = self.repo.find_hub_by_mac(hub_mac)
+        hub = self.device_repository.find_hub_by_mac(hub_mac)
         # WHY: 상위 허브가 없는 노드는 소속이 없는 고아가 되므로 등록 자체를 거부한다.
         if hub is None:
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
         # 센서 리포트 수신 = ONLINE 전이(도메인 결정, 저장소 반영만).
-        return self.repo.upsert_node(
+        return self.device_repository.upsert_node(
             hub.id,
             node_mac,
             node_type,

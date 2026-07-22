@@ -21,14 +21,14 @@ class ResetHubUsecase:
         hub_service: HubService,
     ):
         # 세 도메인 서비스를 생성자 주입 — 유스케이스는 구체 구현이 아닌 협력자만 받아 조율에 집중
-        self._config = node_config_service
-        self._command = command_service
+        self._node_config_service = node_config_service
+        self._command_service = command_service
         self._hub_service = hub_service
 
     async def execute(self, hub_id: str) -> dict:
         # 커맨드 target·MQTT 토픽 둘 다 MAC 기준 — build_hub_reset도 MAC을 받으므로 먼저 해석한다.
         hub_mac = self._hub_service.resolve_mac(hub_id)
-        cmd = self._config.build_hub_reset(hub_mac)
+        cmd = self._node_config_service.build_hub_reset(hub_mac)
         # 발행 → 추적용 cmd_id 반환. 위에서 이미 해석한 MAC을 그대로 넘긴다(재해석은 no-op).
-        await self._command.send_command(hub_mac, [cmd])
+        await self._command_service.send_command(hub_mac, [cmd])
         return {"cmd_id": cmd.cmd_id}

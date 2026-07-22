@@ -18,11 +18,11 @@ class SetIntervalUsecase:
         node_config_service: NodeConfigService,
         command_service: CommandService,
     ):
-        self._config = node_config_service
-        self._command = command_service
+        self._node_config_service = node_config_service
+        self._command_service = command_service
 
     async def execute(self, hub_id: str, mac_address: str, interval_sec: int) -> dict:
-        cmd = self._config.build_set_interval(mac_address, interval_sec)
+        cmd = self._node_config_service.build_set_interval(mac_address, interval_sec)
         # 2. 발행 → 추적용 cmd_id 반환. hub_id는 UUID·MAC 둘 다 가능(해석은 send_command 계약).
-        await self._command.send_command(hub_id, [cmd])
+        await self._command_service.send_command(hub_id, [cmd])
         return {"cmd_id": cmd.cmd_id}

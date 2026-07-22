@@ -19,7 +19,7 @@ def repo() -> FakeDeviceRepository:
 
 @pytest.fixture
 def services(repo):
-    return AirconService(repo=repo), NodeService(repo=repo), repo
+    return AirconService(device_repository=repo), NodeService(device_repository=repo), repo
 
 
 class TestDeleteAirconOrchestration:

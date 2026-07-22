@@ -28,8 +28,8 @@ device_router = APIRouter(prefix="/devices", tags=["devices"])
 
 
 @device_router.get("/reports")
-def report_history(report_svc: ReportService = Depends(get_report_service)):
-    return success(report_svc.get_history())
+def report_history(report_service: ReportService = Depends(get_report_service)):
+    return success(report_service.get_history())
 
 
 # 쓰기 계열 엔드포인트: dependencies=[Depends(get_api_key_verifier)]로 라우트 진입 전 인증.
@@ -38,11 +38,11 @@ def report_history(report_svc: ReportService = Depends(get_report_service)):
 async def send_command(
     hub_id: str,
     commands: list,
-    command_svc: CommandService = Depends(get_command_service),
+    command_service: CommandService = Depends(get_command_service),
 ):
     # hub_id는 UUID·MAC 둘 다 허용 — 발행용 MAC 해석은 send_command가 소유한다.
     # (한때 이 엔드포인트만 해석을 안 태워 UUID로 부르면 명령이 조용히 유실됐다.)
-    await command_svc.send_command(hub_id, commands)
+    await command_service.send_command(hub_id, commands)
     return success()
 
 
@@ -59,9 +59,9 @@ async def request_hub_status(
 def command_history(
     hub_id: str,
     limit: int = 50,  # 조회 상한 기본값. 무한 로그 반환을 막는 안전 페이지 크기.
-    command_svc: CommandService = Depends(get_command_service),
+    command_service: CommandService = Depends(get_command_service),
 ):
-    return success(command_svc.get_command_logs(hub_id, limit))
+    return success(command_service.get_command_logs(hub_id, limit))
 
 
 @device_router.post("/hubs/{hub_id}/test", dependencies=[Depends(get_api_key_verifier)])

@@ -18,9 +18,9 @@ from app.core.ports.repositories.device_repository import DeviceRepository
 
 
 class AirconService:
-    def __init__(self, repo: DeviceRepository):
+    def __init__(self, device_repository: DeviceRepository):
         # 구체 DB 클래스가 아닌 포트 추상만 주입받아 의존성 역전을 유지.
-        self.repo = repo
+        self.device_repository = device_repository
 
     def create(
         self,
@@ -34,9 +34,9 @@ class AirconService:
     ) -> Aircon:
         # 무결성은 DB FK(fk_aircons_store_id_stores)가 지킨다 — 여기서 선검증하는 건
         # IntegrityError(500) 대신 STORE_NOT_FOUND(404)를 주기 위해서다.
-        if not self.repo.store_exists(store_id):
+        if not self.device_repository.store_exists(store_id):
             raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
-        return self.repo.insert_aircon(
+        return self.device_repository.insert_aircon(
             store_id,
             name,
             brand,
@@ -48,19 +48,19 @@ class AirconService:
 
     def update(self, store_id: UUID, aircon_id: UUID, fields: dict) -> Aircon:
         # store_id로 스코프한 조회 — 다른 매장의 에어컨을 수정하지 못하도록 소유권 경계 검증.
-        if self.repo.find_aircon(store_id, aircon_id) is None:
+        if self.device_repository.find_aircon(store_id, aircon_id) is None:
             raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
-        return self.repo.update_aircon(store_id, aircon_id, fields)
+        return self.device_repository.update_aircon(store_id, aircon_id, fields)
 
     def delete(self, store_id: UUID, aircon_id: UUID) -> None:
         # 삭제도 매장 스코프로 존재확인 후 진행(타 매장 리소스 삭제 차단).
-        if self.repo.find_aircon(store_id, aircon_id) is None:
+        if self.device_repository.find_aircon(store_id, aircon_id) is None:
             raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
-        self.repo.delete_aircon(aircon_id)
+        self.device_repository.delete_aircon(aircon_id)
 
     def get_detail(self, store_id: UUID, aircon_id: UUID) -> AirconWithNodes | None:
         # 조회는 예외 없이 None 패스스루 — 존재판정을 호출측(어댑터)에 위임.
-        return self.repo.find_aircon_with_nodes(store_id, aircon_id)
+        return self.device_repository.find_aircon_with_nodes(store_id, aircon_id)
 
     def list_by_store(self, store_id: UUID) -> list[AirconWithNodes]:
-        return self.repo.find_aircons_with_nodes(store_id)
+        return self.device_repository.find_aircons_with_nodes(store_id)
