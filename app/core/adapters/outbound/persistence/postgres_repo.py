@@ -4,7 +4,6 @@ import json
 import logging
 import math
 from datetime import datetime, timezone
-from decimal import Decimal
 from typing import Any, Optional
 
 from pydantic import ValidationError
@@ -14,6 +13,12 @@ from sqlalchemy.engine import RowMapping
 from uuid6 import uuid7
 
 from app.common.error import AppException, DashboardErrorCode
+from app.core.adapters.outbound.persistence.row_converters import (
+    _float,
+    _float_or_none,
+    _iso_or_none,
+    _to_utc,
+)
 from app.core.ports.models import SensorReport
 from app.core.domain.models import (
     CommandLog,
@@ -160,12 +165,12 @@ class PostgresRepository(SensorRepository):
                     "temperature": temperature,
                     "humidity": humidity,
                     "extra": _json.dumps(extra) if extra is not None else None,
-                    "measured_at": self._to_utc(measured_at) or datetime.now(timezone.utc),
+                    "measured_at": _to_utc(measured_at) or datetime.now(timezone.utc),
                 },
             )
 
     def save_report(self, report: SensorReport) -> None:
-        timestamp = self._to_utc(report.timestamp)
+        timestamp = _to_utc(report.timestamp)
         with self.engine.begin() as conn:
             conn.execute(
                 text(
@@ -257,7 +262,7 @@ class PostgresRepository(SensorRepository):
                     "type": log.type,
                     "payload": log.payload,
                     "status": log.status,
-                    "created_at": self._to_utc(log.created_at),
+                    "created_at": _to_utc(log.created_at),
                 },
             )
 
@@ -329,8 +334,8 @@ class PostgresRepository(SensorRepository):
                 type=row["type"],
                 payload=row["payload"] or "",
                 status=row["status"],
-                created_at=self._iso_or_none(row["created_at"]),
-                acked_at=self._iso_or_none(row["acked_at"]),
+                created_at=_iso_or_none(row["created_at"]),
+                acked_at=_iso_or_none(row["acked_at"]),
             )
             for row in rows
         ]
@@ -462,9 +467,9 @@ class PostgresRepository(SensorRepository):
                 status=row["status"],
                 latest_metric=(
                     DashboardMetric(
-                        temperature_c=self._float_or_none(row["latest_temperature"]),
-                        humidity_percent=self._float_or_none(row["latest_humidity"]),
-                        measured_at=self._iso_or_none(row["latest_measured_at"]),
+                        temperature_c=_float_or_none(row["latest_temperature"]),
+                        humidity_percent=_float_or_none(row["latest_humidity"]),
+                        measured_at=_iso_or_none(row["latest_measured_at"]),
                     )
                     if row["latest_measured_at"] is not None
                     else None
@@ -680,9 +685,9 @@ class PostgresRepository(SensorRepository):
             owners=owners,
             latest_metric=(
                 DashboardMetric(
-                    temperature_c=self._float_or_none(latest_sensor["temperature"]),
-                    humidity_percent=self._float_or_none(latest_sensor["humidity"]),
-                    measured_at=self._iso_or_none(latest_sensor["measured_at"]),
+                    temperature_c=_float_or_none(latest_sensor["temperature"]),
+                    humidity_percent=_float_or_none(latest_sensor["humidity"]),
+                    measured_at=_iso_or_none(latest_sensor["measured_at"]),
                 )
                 if latest_sensor is not None
                 else None
@@ -705,7 +710,7 @@ class PostgresRepository(SensorRepository):
                     name=row["name"],
                     status=row["status"],
                     firmware_version=row["firmware_version"],
-                    last_seen_at=self._iso_or_none(row["last_seen_at"]),
+                    last_seen_at=_iso_or_none(row["last_seen_at"]),
                 )
                 for row in hubs
             ],
@@ -718,7 +723,7 @@ class PostgresRepository(SensorRepository):
                     node_type=row["node_type"],
                     status=row["status"],
                     firmware_version=row["firmware_version"],
-                    last_seen_at=self._iso_or_none(row["last_seen_at"]),
+                    last_seen_at=_iso_or_none(row["last_seen_at"]),
                 )
                 for row in nodes
             ],
@@ -727,9 +732,9 @@ class PostgresRepository(SensorRepository):
                     id=policy["id"],
                     mode=policy["mode"],
                     status=policy["status"],
-                    min_target_temp=self._float_or_none(policy["min_target_temp"]),
-                    max_target_temp=self._float_or_none(policy["max_target_temp"]),
-                    default_target_temp=self._float_or_none(policy["default_target_temp"]),
+                    min_target_temp=_float_or_none(policy["min_target_temp"]),
+                    max_target_temp=_float_or_none(policy["max_target_temp"]),
+                    default_target_temp=_float_or_none(policy["default_target_temp"]),
                 )
                 if policy is not None
                 else None
@@ -807,10 +812,10 @@ class PostgresRepository(SensorRepository):
                 node_id=row["node_id"],
                 hub_id=row["hub_id"],
                 payload=row["payload"] or {},
-                sent_at=self._iso_or_none(row["sent_at"]),
-                acked_at=self._iso_or_none(row["acked_at"]),
+                sent_at=_iso_or_none(row["sent_at"]),
+                acked_at=_iso_or_none(row["acked_at"]),
                 failure_reason=row["failure_reason"],
-                created_at=self._iso_or_none(row["created_at"]) or "",
+                created_at=_iso_or_none(row["created_at"]) or "",
             )
             for row in rows
         ]
@@ -863,9 +868,9 @@ class PostgresRepository(SensorRepository):
             DashboardSensorReadingLog(
                 id=row["id"],
                 node_id=row["node_id"],
-                temperature_c=self._float(row["temperature"]),
-                humidity_percent=self._float_or_none(row["humidity"]),
-                measured_at=self._iso_or_none(row["measured_at"]) or "",
+                temperature_c=_float(row["temperature"]),
+                humidity_percent=_float_or_none(row["humidity"]),
+                measured_at=_iso_or_none(row["measured_at"]) or "",
                 extra=row["extra"],
             )
             for row in rows
@@ -950,7 +955,7 @@ class PostgresRepository(SensorRepository):
                     aircon_id=row["aircon_id"],
                     decided_action=row["decided_action"],
                     avoided_runtime_min=row["avoided_runtime_min"],
-                    rated_kw=self._float_or_none(row["rated_kw"]),
+                    rated_kw=_float_or_none(row["rated_kw"]),
                 )
                 for row in rows
             ],
@@ -1499,15 +1504,15 @@ class PostgresRepository(SensorRepository):
             store_name=row["store_name"],
             store_status=row["store_status"],
             active_policy_exists=bool(row["active_policy_exists"]),
-            policy_min_c=self._float_or_none(row["min_target_temp"]),
-            policy_max_c=self._float_or_none(row["max_target_temp"]),
-            latest_temperature_c=self._float_or_none(row["latest_temperature_c"]),
-            latest_humidity_percent=self._float_or_none(row["latest_humidity_percent"]),
+            policy_min_c=_float_or_none(row["min_target_temp"]),
+            policy_max_c=_float_or_none(row["max_target_temp"]),
+            latest_temperature_c=_float_or_none(row["latest_temperature_c"]),
+            latest_humidity_percent=_float_or_none(row["latest_humidity_percent"]),
             latest_sensor_seen_at=row["latest_sensor_seen_at"],
             pause_reflected_at=row["pause_reflected_at"],
             last_applied_at=row["last_applied_at"],
             ac_count=int(row["ac_count"] or 0),
-            rated_power_kw=self._float_or_none(row["rated_power_kw"]),
+            rated_power_kw=_float_or_none(row["rated_power_kw"]),
             avoided_runtime_min=row["avoided_runtime_min"],
         )
 
@@ -1558,8 +1563,8 @@ class PostgresRepository(SensorRepository):
             MobileHomeZoneSnapshot(
                 aircon_id=row["aircon_id"],
                 aircon_name=row["aircon_name"],
-                latest_temperature_c=self._float_or_none(row["latest_temperature_c"]),
-                latest_humidity_percent=self._float_or_none(row["latest_humidity_percent"]),
+                latest_temperature_c=_float_or_none(row["latest_temperature_c"]),
+                latest_humidity_percent=_float_or_none(row["latest_humidity_percent"]),
                 latest_sensor_seen_at=row["latest_sensor_seen_at"],
             )
             for row in rows
@@ -1685,7 +1690,7 @@ class PostgresRepository(SensorRepository):
 
         result = []
         for row in rows:
-            temp = self._float_or_none(row["temp"])
+            temp = _float_or_none(row["temp"])
             if temp is not None:
                 result.append({"name": row["aircon_name"], "temp": temp})
         return result
@@ -1712,24 +1717,16 @@ class PostgresRepository(SensorRepository):
             hub_id=row["hub_id"],
             node_id=row["node_id"],
             node_type=row["node_type"],
-            temperature=PostgresRepository._float_or_none(row["temperature"]),
-            humidity=PostgresRepository._float_or_none(row["humidity"]),
-            lux=PostgresRepository._float_or_none(row["lux"]),
-            battery_voltage=PostgresRepository._float_or_none(row["battery_voltage"]),
+            temperature=_float_or_none(row["temperature"]),
+            humidity=_float_or_none(row["humidity"]),
+            lux=_float_or_none(row["lux"]),
+            battery_voltage=_float_or_none(row["battery_voltage"]),
             ble_rssi=row["ble_rssi"],
             wifi_rssi=row["wifi_rssi"],
             free_heap=row["free_heap"],
             uptime_ms=row["uptime_ms"],
-            timestamp=PostgresRepository._iso_or_none(row["timestamp"]) or "",
+            timestamp=_iso_or_none(row["timestamp"]) or "",
         )
-
-    @staticmethod
-    def _float_or_none(value: object) -> Optional[float]:
-        if value is None:
-            return None
-        if isinstance(value, Decimal):
-            return float(value)
-        return value  # type: ignore[return-value]
 
     @staticmethod
     def _mobile_temperature_range_or_none(
@@ -1748,8 +1745,8 @@ class PostgresRepository(SensorRepository):
         `Out of range float values are not JSON compliant`로 500을 유발하는 쓰레기다.
         보존 의미가 없으므로 repo 경계에서 정책 없음(None)으로 차단하고 에러 로그를 남긴다.
         """
-        min_c = PostgresRepository._float_or_none(min_raw)
-        max_c = PostgresRepository._float_or_none(max_raw)
+        min_c = _float_or_none(min_raw)
+        max_c = _float_or_none(max_raw)
         if min_c is None or max_c is None:
             return None
         if not (math.isfinite(min_c) and math.isfinite(max_c)):
@@ -1761,29 +1758,3 @@ class PostgresRepository(SensorRepository):
             )
             return None
         return MobileTemperatureRange.model_construct(min_c=min_c, max_c=max_c)
-
-    @staticmethod
-    def _float(value: object) -> float:
-        if isinstance(value, Decimal):
-            return float(value)
-        return value  # type: ignore[return-value]
-
-    @staticmethod
-    def _iso_or_none(value: object) -> Optional[str]:
-        if value is None:
-            return None
-        if isinstance(value, datetime):
-            return value.isoformat()
-        return str(value)
-
-    @staticmethod
-    def _to_utc(value: object) -> datetime:
-        if value is None:
-            return datetime.now(timezone.utc)
-        if isinstance(value, str):
-            value = datetime.fromisoformat(value)
-        if isinstance(value, datetime):
-            if value.tzinfo is None:
-                return value.replace(tzinfo=timezone.utc)
-            return value.astimezone(timezone.utc)
-        raise TypeError(f"Unsupported datetime value: {value!r}")
