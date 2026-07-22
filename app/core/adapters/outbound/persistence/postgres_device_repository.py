@@ -332,6 +332,16 @@ class PostgresDeviceRepository(DeviceRepository):
         raw SQL → orm/store.py에 이미 매핑된 control 엔티티 기반 Core `delete()`로
         바꿔 문자열 SQL을 제거하고, 삭제 순서(FK 의존 순서)는 그대로 보존한다.
         """
+        # FIXME(제어 재작성): 이 정리 목록이 낡았다 — aircons.id를 참조하는 FK는 6개인데
+        #   여기서 4개만 지운다. 빠진 것: aircon_zone_influence
+        #   (migrations/versions/20260705_0001_add_aircon_zone_influence.py:60,
+        #    fk_aircon_zone_influence_aircon_id_aircons, ondelete=NO ACTION).
+        #   나머지 1개 nodes는 usecase가 unpair_all로 선해제하므로 정상.
+        #   지금 안 터지는 이유: aircon_zone_influence를 읽거나 쓰는 앱 코드가 0건이라
+        #   (ORM 엔티티도 없다) 행이 생기지 않는다. TG-159 존 영향도 기능이 착지해
+        #   행이 쌓이는 순간, 그 에어컨 삭제가 IntegrityError → 500이 된다.
+        #   ⚠️ 위 docstring이 "왜 이 4개를 여기서 지워야 하는지"를 성실히 논증하는 바람에
+        #   "이 목록이 완전한가"라는 질문이 가려졌다. 개별 서술은 전부 참인데 집합이 불완전했다.
         aircons = _AirconEntity.__table__
         commands = _DeviceCommandEntity.__table__
         decisions = _ControlDecisionEntity.__table__

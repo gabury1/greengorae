@@ -1,3 +1,17 @@
+"""auth usecase 단위 테스트.
+
+FIXME(auth 계약 추종): 이 파일 26건 + test_auth_router.py 5건이 RED다. 렌즈 B(경계 정리)로
+    usecase가 inbound Request DTO 대신 원시값을 받도록 계약을 바꿨는데 테스트와 가짜가
+    안 따라왔다. 두 형태로 터진다 —
+      TypeError: SocialLoginUsecase.execute() missing 2 required positional arguments
+      TypeError: FakeSocialLoginUsecase.execute() got an unexpected keyword argument 'provider'
+    뒤쪽이 렌즈 I가 경고한 "계약을 바꾸면 가짜도 따라가야 한다"의 실물이다(이번엔 다행히
+    빨간불로 드러났다 — 가짜가 조용히 통과했으면 보증만 잃었을 것이다).
+    지금 안 터지는 게 아니라 **이미 터져 있다.** 프로덕션 영향은 없지만(테스트만 RED)
+    CI가 계속 실패하고, 다른 도메인 작업의 stash-diff 기준선을 오염시킨다.
+    → auth 도메인 차례에 계약에 맞춰 테스트·가짜를 갱신할 것.
+"""
+
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta

@@ -54,6 +54,14 @@ class PostgresRepository(SensorRepository):
         device_offline_threshold_seconds: int = 90,
         hub_offline_threshold_seconds: int = 900,
     ):
+        # FIXME(G-1 God repo 분리): 엔진은 container 단독 소유여야 하는데 여기가 만들고 있다.
+        #   container.py가 이 엔진을 sessionmaker(repo.engine)으로 빌려 쓰는 역전 구조다.
+        #   tests/unit/test_orm_conventions.py::test_create_engine_only_in_container 가
+        #   이걸 RED로 잡고 있다 — **정당한 red다. 테스트를 완화해 통과시키지 마라.**
+        #   완화하면 렌즈 I의 래칫이 영구 무력화돼 신규 create_engine 위반을 못 잡는다.
+        #   지금 안 터지는 이유: 엔진이 하나뿐이라 동작은 정상이다. 다만 이 저장소를
+        #   도메인별로 쪼갤 때(G-1) 조각마다 엔진을 만들지 않으려면 소유권을 먼저 올려야 한다.
+        #   → G-1에서 생성자를 sessionmaker 주입형으로 바꾸면 red가 초록이 된다.
         self.engine = create_engine(database_url, pool_pre_ping=True)
         # 수동 제어 명령 ACK 대기 TTL — INSERT 시 expires_at = now() + TTL 기록
         self.command_ack_ttl_seconds = command_ack_ttl_seconds
