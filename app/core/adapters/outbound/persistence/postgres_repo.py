@@ -1648,6 +1648,20 @@ class PostgresRepository(SensorRepository):
         schedule: StoreSchedule,
     ) -> Optional[StoreSchedule]:
         """stores.schedule 전체 교체. 매장 없으면 None 반환."""
+        # FIXME(정본 통일): 제어가 읽는 영업시간 정본이 이 컬럼인데, 여기로 쓰는 경로가
+        #   PUT /dashboard/stores/{id}/schedule 하나뿐이고 그건 플랫폼 관리자 전용이다
+        #   (dashboard_router.save_store_schedule — Security(get_dashboard_admin_session)).
+        #   사장님이 모바일에서 바꾼 영업시간은 stores.business_hours에 따로 쌓이고
+        #   (UpdateStoreBusinessHoursUsecase), 그걸 이 컬럼으로 옮겨오는 코드는 0건이다.
+        #   그래서 (1) 사장님은 제어용 영업시간을 바꿀 수단이 없고, (2) create_store가
+        #   schedule을 안 넣어 대부분의 매장이 server_default(operating.hours: [] =
+        #   영업 구간 0개)로 만들어진 뒤 아무도 이 함수를 부르지 않아 그대로 남는다.
+        #   지금 조용한 이유 — 자동제어 루프가 코드에서 삭제돼(TG-222, app/main.py) 이 값을
+        #   주기적으로 읽는 쪽이 없다. 남은 유일한 독자는 관리자 전용 setpoint 오버라이드
+        #   생성 가드뿐이다(ManageOverrideUsecase.create → resolve_schedule_state, hours가
+        #   비면 occupied=False라 422 OVERRIDE_OUTSIDE_BUSINESS_HOURS로 막힌다).
+        #   상세: docs/superpowers/specs/2026-07-11-rule-based-auto-control-design.md
+        #   (§14 비범위 — 별도 PR)
         schedule_dict = json.loads(schedule.model_dump_json())
         with self.engine.begin() as conn:
             row = (
