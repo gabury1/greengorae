@@ -22,7 +22,6 @@ class ResetNodeUsecase:
         self._command = command_service
 
     async def execute(self, hub_id: str, mac_address: str) -> dict:
-        # 1. RESET 커맨드 빌드 (target: 노드 MAC)
         cmd = self._config.build_reset(mac_address)
         # 2. 발행 → 추적용 cmd_id 반환. hub_id는 UUID·MAC 둘 다 가능(해석은 send_command 계약).
         await self._command.send_command(hub_id, [cmd])

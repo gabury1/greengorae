@@ -10,6 +10,8 @@ class ListUnassignedNodesUsecase:
 
     실행 흐름:
         1. store_id 소속 허브의 노드 중 aircon_id가 NULL인 것만 조회
+
+    이 레이어는 판정 규칙을 갖지 않는다 — "미배정"의 정의는 NodeService가 소유하고 여기선 호출만 한다.
     """
 
     def __init__(self, node_service: NodeService):
@@ -17,5 +19,4 @@ class ListUnassignedNodesUsecase:
         self._node_service = node_service
 
     def execute(self, store_id: UUID) -> list[Node]:
-        # 1. 해당 매장의 미배정 노드 조회 — 판정 규칙은 서비스에 있고 여기선 호출만 위임.
         return self._node_service.list_unassigned(store_id)

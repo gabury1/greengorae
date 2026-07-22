@@ -10,6 +10,9 @@ class ListHubsUsecase:
 
     실행 흐름:
         1. store_id로 해당 매장에 등록된 모든 허브 조회
+
+    이 레이어는 규칙 판단을 하지 않는다 — 조회 규칙은 HubService가 소유하고 여기선 위임만 한다.
+    필터링·정렬 같은 규칙이 필요해지면 여기가 아니라 서비스에 넣어라.
     """
 
     def __init__(self, hub_service: HubService):
@@ -17,5 +20,4 @@ class ListHubsUsecase:
         self._hub_service = hub_service
 
     def execute(self, store_id: UUID) -> list[Hub]:
-        # 1. 매장 소속 허브 전체 조회 — 규칙 판단 없이 도메인 서비스에 그대로 위임.
         return self._hub_service.list_by_store(store_id)

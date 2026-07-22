@@ -20,5 +20,4 @@ class GetAirconDetailUsecase:
     def execute(self, store_id: UUID, aircon_id: UUID) -> Optional[AirconWithNodes]:
         # 조회 결과를 가공 없이 반환 — 미존재(None) 시 상태코드 매핑은 유스케이스 책임이 아니라
         # driving 어댑터(라우터)의 몫이라 여기서 예외로 승격하지 않는다.
-        # 1. 에어컨 + 연결 노드 조회 (없으면 None)
         return self._aircon_service.get_detail(store_id, aircon_id)

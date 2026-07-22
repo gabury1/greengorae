@@ -32,7 +32,6 @@ class CreateAirconUsecase:
         model: Optional[str] = None,
         install_location: Optional[str] = None,
     ) -> Aircon:
-        # 1. store 존재 검증 + 2. 에어컨 생성
         aircon = self._aircon_service.create(
             store_id,
             name,

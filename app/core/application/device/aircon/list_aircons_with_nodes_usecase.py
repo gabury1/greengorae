@@ -17,5 +17,4 @@ class ListAirconsWithNodesUsecase:
         self._aircon_service = aircon_service
 
     def execute(self, store_id: UUID) -> list[AirconWithNodes]:
-        # 1. 매장 에어컨 전체 조회 (노드 포함)
         return self._aircon_service.list_by_store(store_id)

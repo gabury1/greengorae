@@ -9,6 +9,8 @@ class ListUnregisteredHubsUsecase:
 
     실행 흐름:
         1. store_id가 NULL인 허브 전체 조회 (MQTT로 자동등록됐지만 매장 미배정)
+
+    이 레이어는 판정을 하지 않는다 — "미등록"의 정의도 HubService가 소유하고 여기선 결과를 그대로 반환한다.
     """
 
     def __init__(self, hub_service: HubService):
@@ -16,5 +18,4 @@ class ListUnregisteredHubsUsecase:
         self._hub_service = hub_service
 
     def execute(self) -> list[Hub]:
-        # 1. 미등록(store_id=NULL) 허브 전체 조회 — 판정 없이 서비스 결과를 그대로 위임/반환
         return self._hub_service.list_unregistered()

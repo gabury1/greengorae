@@ -22,7 +22,6 @@ class SetIntervalUsecase:
         self._command = command_service
 
     async def execute(self, hub_id: str, mac_address: str, interval_sec: int) -> dict:
-        # 1. 주기 범위 검증 + 커맨드 빌드
         cmd = self._config.build_set_interval(mac_address, interval_sec)
         # 2. 발행 → 추적용 cmd_id 반환. hub_id는 UUID·MAC 둘 다 가능(해석은 send_command 계약).
         await self._command.send_command(hub_id, [cmd])

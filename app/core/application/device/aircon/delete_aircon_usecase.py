@@ -23,18 +23,15 @@ class DeleteAirconUsecase:
         """Returns number of unpaired nodes."""
         # store_id를 조회 조건에 함께 넘겨, 남의 매장 에어컨 삭제 시도를 여기서 차단
         # (get_detail이 None이면 이 매장 소유가 아니거나 존재하지 않음 → 삭제 진행 안 함)
-        # 1. 매장 소속 검증 (크로스 테넌트 방지)
         detail = self._aircon_service.get_detail(store_id, aircon_id)
         if detail is None:
             # 에러 심볼을 함수 지역에서 import — 핵심 협력자가 아닌 예외 경로라 상단 오염 회피
             from app.common.error import AppException, DashboardErrorCode
 
             raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
-        # 삭제(3)보다 노드 해제(2)를 먼저 — 에어컨 삭제 후엔 aircon_id로 노드를 못 찾아
-        # 고아 참조가 남을 수 있으므로 순서가 곧 정합성 보장
-        # 2. 에어컨에 배정된 모든 노드 해제
+        # 삭제보다 노드 해제를 먼저 — nodes.aircon_id FK가 ondelete=NO ACTION이라
+        # (migrations/20260606_0001_mvp_schema.py) 노드가 붙어 있으면 삭제가 거부된다.
+        # 고아가 남는 게 아니라 IntegrityError로 막히는 것 — 순서가 곧 성공 조건이다.
         count = self._node_service.unpair_all(aircon_id)
-        # 3. 에어컨 삭제
         self._aircon_service.delete(store_id, aircon_id)
-        # 4. 해제된 노드 수 반환
         return count

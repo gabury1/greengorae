@@ -31,9 +31,6 @@ class PairNodesWithAirconUsecase:
         for item in nodes:
             node_type = item["node_type"]
             node_id = item["node_id"]
-            # 3-1. 페어링 가능 여부 검증
             self._node_service.validate_for_pairing(node_id, aircon_id, node_type)
-            # 3-2. 기존 슬롯 해제 (교체 지원)
             self._node_service.unpair_slot(aircon_id, node_type)
-            # 3-3. 노드 배정
             self._node_service.pair(node_id, aircon_id)
