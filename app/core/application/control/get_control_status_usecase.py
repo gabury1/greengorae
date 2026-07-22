@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from app.core.domain.models.schedule import ControlOverride
 from app.core.domain.services.store_schedule_service import _filter_active_overrides
 from app.core.ports.repositories.control_override_repository import ControlOverrideRepository
-from app.core.ports.repositories.repository import SensorRepository
+from app.core.ports.repositories.control_zone_repository import ControlZoneRepository
 
 
 class ControlStatusResult:
@@ -36,10 +36,10 @@ class GetControlStatusUsecase:
     def __init__(
         self,
         override_repo: ControlOverrideRepository,
-        sensor_repo: SensorRepository,
+        zone_repository: ControlZoneRepository,
     ) -> None:
         self.override_repo = override_repo
-        self.sensor_repo = sensor_repo
+        self.zone_repository = zone_repository
 
     def execute(self, store_id: str) -> ControlStatusResult:
         phase = "controlling"
@@ -48,7 +48,7 @@ class GetControlStatusUsecase:
         active_raw = self.override_repo.list_by_store_and_statuses(store_id, ["active"])
         active_overrides = _filter_active_overrides(active_raw, now_utc)
         scheduled_overrides = self.override_repo.list_by_store_and_statuses(store_id, ["scheduled"])
-        zones = self.sensor_repo.get_store_zone_temperatures(store_id)
+        zones = self.zone_repository.get_store_zone_temperatures(store_id)
 
         return ControlStatusResult(
             phase=phase,

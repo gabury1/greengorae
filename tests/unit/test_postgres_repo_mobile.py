@@ -3,7 +3,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
-from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.persistence.postgres_feedback_repository import PostgresFeedbackRepository
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 
 
@@ -97,21 +97,18 @@ class FakeDb:
         return FakeExecutor(self)
 
 
-def build_repo(monkeypatch):
-    db = FakeDb()
-    monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_repo.create_engine", lambda *args, **kwargs: db
-    )
-    return PostgresRepository("postgresql://tempio"), db
-
-
 def build_store_repo():
     db = FakeDb()
     return PostgresStoreRepository(db), db
 
 
-def test_recent_event_sources_query_uses_feedback_and_device_commands_only(monkeypatch):
-    repo, db = build_repo(monkeypatch)
+def build_feedback_repo():
+    db = FakeDb()
+    return PostgresFeedbackRepository(db), db
+
+
+def test_recent_event_sources_query_uses_feedback_and_device_commands_only():
+    repo, db = build_feedback_repo()
 
     repo.list_mobile_recent_event_sources("store-1")
 

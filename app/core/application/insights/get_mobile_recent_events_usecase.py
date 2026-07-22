@@ -1,12 +1,12 @@
 """모바일 앱 '최근 이벤트' 피드 유스케이스.
 
 핵심 책임:
-- SensorRepository 포트에서 매장(store_id)의 원천 이벤트 소스를 조회한다.
+- FeedbackRepository 포트에서 매장(store_id)의 원천 이벤트 소스를 조회한다.
 - 최신순 정렬 + 불투명 커서(base64 JSON) 기반 페이지네이션을 수행한다.
 - 원천 소스(comfort_feedback / device_commands)를 사용자 표시용 dict로 투영한다.
 
 주요 협력자:
-- 포트: app.core.ports.repositories.repository.SensorRepository (원천 조회 계약)
+- 포트: app.core.ports.repositories.feedback_repository.FeedbackRepository (원천 조회 계약)
 - 도메인: app.core.domain.models.MobileRecentEventSource (투영 대상 값)
 - application: auth.CurrentSession (요청자의 store_id 스코프)
 - common: AppException / MobileErrorCode (커서 파싱 실패 표준 에러)
@@ -20,7 +20,7 @@ from typing import Any
 from app.common.error import AppException, MobileErrorCode
 from app.core.domain.models.session import CurrentSession
 from app.core.domain.models import MobileRecentEventSource
-from app.core.ports.repositories.repository import SensorRepository
+from app.core.ports.repositories.feedback_repository import FeedbackRepository
 
 
 STATUS_LABELS = {
@@ -61,13 +61,13 @@ FEEDBACK_PROJECTIONS = {
 
 
 class GetMobileRecentEventsUsecase:
-    def __init__(self, repo: SensorRepository):
-        self.repo = repo
+    def __init__(self, feedback_repository: FeedbackRepository):
+        self.feedback_repository = feedback_repository
 
     def execute(self, session: CurrentSession, limit: int, cursor: str | None):
         cursor_key = self._decode_cursor(cursor) if cursor else None
         # 스코프는 세션의 store_id로 한정 — 남의 매장 이벤트가 새지 않도록.
-        sources = self.repo.list_mobile_recent_event_sources(session.store_id)
+        sources = self.feedback_repository.list_mobile_recent_event_sources(session.store_id)
         sorted_sources = sorted(sources, key=self._sort_key)
         if cursor_key is not None:
             # 커서 이후분만 남긴다. _sort_key가 최신→과거 순이라 "> cursor_key"가 곧 "더 과거".

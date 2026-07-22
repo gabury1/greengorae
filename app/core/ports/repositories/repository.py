@@ -2,28 +2,30 @@
 
 핵심 책임:
 - 센서 리포트/시계열, 명령 로그, ACK 갱신 등 제어 파이프라인의 쓰기·조회 계약
-- 대시보드(웹)·모바일 앱이 요구하는 명령/센서/절감/쾌적 조회 계약
-- 존별 온도 상태 조회 계약
+- 대시보드(웹)·모바일 앱이 요구하는 명령/센서 조회 계약
+- 수동제어 대상 조회·기록과 기기 명령 상태 갱신 계약
 
 주요 협력자(도메인 타입만 사용):
 - app.core.ports.models.SensorReport (포트 경계 DTO)
-- app.core.domain.models.* (Dashboard*/Mobile*/Comfort/Command/SensorReport 레코드)
+- app.core.domain.models.* (Dashboard*/Command/SensorReport 레코드)
 구현체(Postgres 등 outbound 어댑터)가 이 ABC를 상속해 실제 SQL을 채운다.
-매장(stores) 계약은 이 포트가 아니라 app.core.ports.repositories.store_repository 에 있다.
+
+여기서 찾기 쉬우나 여기 없는 계약 몇 가지(전수 목록 아님) — 전부 app.core.ports.repositories 아래:
+- 매장(stores) → store_repository
+- 존별 온도 → control_zone_repository
+- 절감 추정 입력 → insights_repository
+- 쾌적도 피드백 저장·최근 이벤트 원천 조회 → feedback_repository
 """
 
 from abc import ABC, abstractmethod
-from typing import Any, Optional
+from typing import Optional
 
 from app.core.ports.models import SensorReport
 from app.core.domain.models import (
     DashboardCommandLog,
     DashboardManualControlRecords,
     DashboardManualControlTarget,
-    DashboardSavingsEstimateInputs,
     DashboardSensorReadingLog,
-    ComfortFeedback,
-    MobileRecentEventSource,
     SensorReportRecord,
     CommandLog,
 )
@@ -103,13 +105,6 @@ class SensorRepository(ABC):
     ) -> list[DashboardSensorReadingLog]: ...
 
     @abstractmethod
-    def get_dashboard_savings_estimate_inputs(
-        self,
-        store_id: str,
-        period: str,
-    ) -> DashboardSavingsEstimateInputs: ...
-
-    @abstractmethod
     def get_dashboard_manual_control_target(
         self,
         store_id: str,
@@ -138,24 +133,3 @@ class SensorRepository(ABC):
         command_id: str,
         mqtt_cmd_id: int,
     ) -> None: ...
-
-    @abstractmethod
-    def create_comfort_feedback(
-        self,
-        store_id: str,
-        member_id: str,
-        feedback_type: str,
-    ) -> ComfortFeedback: ...
-
-    @abstractmethod
-    def list_mobile_recent_event_sources(self, store_id: str) -> list[MobileRecentEventSource]: ...
-
-    @abstractmethod
-    def get_store_zone_temperatures(
-        self,
-        store_id: str,
-    ) -> list[dict[str, Any]]:
-        """매장 에어컨별 최신 온도 반환. 항목: {"name": str, "temp": float}.
-        센서 리딩이 없는 에어컨은 목록에서 제외.
-        """
-        ...

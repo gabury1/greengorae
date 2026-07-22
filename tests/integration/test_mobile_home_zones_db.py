@@ -22,7 +22,9 @@ from sqlalchemy.orm import sessionmaker
 
 from app.common.dependencies import get_current_session, get_mobile_home_usecase
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.persistence.postgres_insights_repository import (
+    PostgresInsightsRepository,
+)
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 from app.core.application.auth import CurrentSession
 from app.core.application.store import GetStoreStatusSnapshotUsecase
@@ -177,7 +179,7 @@ def _build_client() -> TestClient:
     )
     app.dependency_overrides[get_mobile_home_usecase] = lambda: GetStoreStatusSnapshotUsecase(
         PostgresStoreRepository(sessionmaker(_make_engine())),
-        PostgresRepository(DB_URL),
+        PostgresInsightsRepository(sessionmaker(_make_engine())),
         SavingsEstimateService(),
     )
     return TestClient(app)

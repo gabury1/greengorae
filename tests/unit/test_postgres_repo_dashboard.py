@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.core.adapters.outbound.persistence.postgres_insights_repository import PostgresInsightsRepository
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 
@@ -72,6 +73,11 @@ def build_repo(monkeypatch):
     return PostgresRepository("postgresql://tempio"), db
 
 
+def build_insights_repo():
+    db = FakeDb()
+    return PostgresInsightsRepository(db), db
+
+
 def test_dashboard_can_mark_manual_device_command_sent(monkeypatch):
     repo, db = build_repo(monkeypatch)
 
@@ -86,8 +92,8 @@ def test_dashboard_can_mark_manual_device_command_sent(monkeypatch):
     assert params == {"command_id": "device-command-1", "mqtt_cmd_id": 41}
 
 
-def test_savings_estimate_query_deduplicates_decisions_before_summing(monkeypatch):
-    repo, db = build_repo(monkeypatch)
+def test_savings_estimate_query_deduplicates_decisions_before_summing():
+    repo, db = build_insights_repo()
 
     repo.get_dashboard_savings_estimate_inputs("store-1", "today")
 

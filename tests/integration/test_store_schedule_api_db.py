@@ -38,7 +38,9 @@ from app.core.adapters.inbound.dashboard_router import dashboard_router
 from app.core.adapters.outbound.persistence.postgres_control_override_repository import (
     PostgresControlOverrideRepository,
 )
-from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.persistence.postgres_control_zone_repository import (
+    PostgresControlZoneRepository,
+)
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 from app.core.application.control.get_control_status_usecase import GetControlStatusUsecase
 from app.core.application.store.get_store_schedule_usecase import GetStoreScheduleUsecase
@@ -100,15 +102,15 @@ def _cleanup(engine) -> None:
 
 
 def _build_client(engine) -> TestClient:
-    repo = PostgresRepository(DB_URL)
     store_repo = PostgresStoreRepository(sessionmaker(engine))
+    zone_repo = PostgresControlZoneRepository(sessionmaker(engine))
     override_repo = PostgresControlOverrideRepository(engine)
 
     get_schedule_uc = GetStoreScheduleUsecase(store_repo)
     save_schedule_uc = SaveStoreScheduleUsecase(store_repo)
     get_status_uc = GetControlStatusUsecase(
         override_repo=override_repo,
-        sensor_repo=repo,
+        zone_repository=zone_repo,
     )
     manage_uc = ManageOverrideUsecase(
         override_repo=override_repo,

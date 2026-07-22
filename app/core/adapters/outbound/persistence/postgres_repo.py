@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Optional
 
 from sqlalchemy import bindparam, create_engine, text
 from sqlalchemy.dialects import postgresql
@@ -20,14 +20,10 @@ from app.core.adapters.outbound.persistence.row_converters import (
 from app.core.ports.models import SensorReport
 from app.core.domain.models import (
     CommandLog,
-    ComfortFeedback,
     DashboardCommandLog,
     DashboardManualControlRecords,
     DashboardManualControlTarget,
-    DashboardSavingsCandidate,
-    DashboardSavingsEstimateInputs,
     DashboardSensorReadingLog,
-    MobileRecentEventSource,
     SensorReportRecord,
 )
 from app.core.ports.repositories.repository import SensorRepository
@@ -453,91 +449,6 @@ class PostgresRepository(SensorRepository):
             for row in rows
         ]
 
-    def get_dashboard_savings_estimate_inputs(
-        self,
-        store_id: str,
-        period: str,
-    ) -> Optional[DashboardSavingsEstimateInputs]:
-        if period != "today":
-            return None
-
-        with self.engine.connect() as conn:
-            store_exists = conn.execute(
-                text("select exists(select 1 from stores where id = :store_id)"),
-                {"store_id": store_id},
-            ).scalar_one()
-
-            if not store_exists:
-                # '매장 없음'을 반환값(None)에 실으면 호출자마다 디코딩 가드가 필요해지고,
-                # 소비처가 그 신호를 서로 다르게(에러/무시) 다뤄 계약이 흐려진다. 여기서 확정한다.
-                raise AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND)
-
-            active_ac_count = conn.execute(
-                text(
-                    """
-                    select count(*)
-                    from aircons
-                    where store_id = :store_id
-                      and status = 'ACTIVE'
-                    """
-                ),
-                {"store_id": store_id},
-            ).scalar_one()
-
-            rows = (
-                conn.execute(
-                    text(
-                        """
-                    select
-                        cd.aircon_id::text as aircon_id,
-                        cd.decided_action,
-                        case
-                            when cd.reasoning->>'avoided_runtime_min' ~ '^[0-9]+$'
-                                then (cd.reasoning->>'avoided_runtime_min')::int
-                            else null
-                        end as avoided_runtime_min,
-                        a.rated_kw
-                    from (
-                        select distinct on (cd.id)
-                            cd.id,
-                            cd.store_id,
-                            cd.aircon_id,
-                            cd.decided_action,
-                            cd.reasoning,
-                            cd.cycle_at
-                        from control_decisions cd
-                        join device_commands dc on dc.decision_id = cd.id
-                        where cd.store_id = :store_id
-                          and cd.command_issued = true
-                          and dc.status = 'ACKED'
-                          and cd.cycle_at >= date_trunc('day', now())
-                          and cd.cycle_at < date_trunc('day', now()) + interval '1 day'
-                        order by cd.id, coalesce(dc.acked_at, dc.created_at) desc
-                    ) cd
-                    join aircons a on a.id = cd.aircon_id
-                    where cd.store_id = :store_id
-                    order by cd.cycle_at asc, cd.id asc
-                    """
-                    ),
-                    {"store_id": store_id},
-                )
-                .mappings()
-                .all()
-            )
-
-        return DashboardSavingsEstimateInputs(
-            active_ac_count=active_ac_count,
-            candidates=[
-                DashboardSavingsCandidate(
-                    aircon_id=row["aircon_id"],
-                    decided_action=row["decided_action"],
-                    avoided_runtime_min=row["avoided_runtime_min"],
-                    rated_kw=_float_or_none(row["rated_kw"]),
-                )
-                for row in rows
-            ],
-        )
-
     def get_dashboard_manual_control_target(
         self,
         store_id: str,
@@ -732,148 +643,6 @@ class PostgresRepository(SensorRepository):
                     "mqtt_cmd_id": mqtt_cmd_id,
                 },
             )
-
-    def create_comfort_feedback(
-        self,
-        store_id: str,
-        member_id: str,
-        feedback_type: str,
-    ) -> ComfortFeedback:
-        feedback_id = uuid7()
-        with self.engine.begin() as conn:
-            row = (
-                conn.execute(
-                    text(
-                        """
-                    insert into comfort_feedback (
-                        id, store_id, member_id, feedback_type
-                    )
-                    values (
-                        :id, :store_id, :member_id, :feedback_type
-                    )
-                    returning
-                        id,
-                        store_id,
-                        member_id,
-                        feedback_type,
-                        created_at
-                    """
-                    ),
-                    {
-                        "id": feedback_id,
-                        "store_id": store_id,
-                        "member_id": member_id,
-                        "feedback_type": feedback_type,
-                    },
-                )
-                .mappings()
-                .one()
-            )
-
-        return ComfortFeedback(
-            id=row["id"],
-            store_id=row["store_id"],
-            member_id=row["member_id"],
-            feedback_type=row["feedback_type"],
-            created_at=row["created_at"],
-        )
-
-    def list_mobile_recent_event_sources(self, store_id: str) -> list[MobileRecentEventSource]:
-        with self.engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    text(
-                        """
-                    select
-                        'comfort_feedback' as source_type,
-                        cf.id::text as source_id,
-                        cf.created_at as created_at,
-                        cf.feedback_type as feedback_type,
-                        null::text as command_type,
-                        null::text as command_status,
-                        null::text as command_source,
-                        null::text as decision_id,
-                        '{}'::jsonb as payload,
-                        null::text as location
-                    from comfort_feedback cf
-                    where cf.store_id = :store_id
-
-                    union all
-
-                    select
-                        'device_commands' as source_type,
-                        dc.id::text as source_id,
-                        coalesce(dc.acked_at, dc.created_at) as created_at,
-                        null::text as feedback_type,
-                        dc.command_type as command_type,
-                        dc.status as command_status,
-                        dc.source as command_source,
-                        dc.decision_id::text as decision_id,
-                        dc.payload as payload,
-                        coalesce(direct_aircon.install_location, direct_aircon.name, target_node.install_location, target_node.name) as location
-                    from device_commands dc
-                    left join aircons direct_aircon on direct_aircon.id = dc.aircon_id
-                    left join nodes target_node on target_node.id = dc.node_id
-                    left join aircons node_aircon on node_aircon.id = target_node.aircon_id
-                    left join control_decisions decision on decision.id = dc.decision_id
-                    where direct_aircon.store_id = :store_id
-                       or node_aircon.store_id = :store_id
-                       or decision.store_id = :store_id
-                    order by created_at desc
-                    limit :limit
-                    """
-                    ),
-                    {"store_id": store_id, "limit": 500},
-                )
-                .mappings()
-                .all()
-            )
-
-        return [
-            MobileRecentEventSource(
-                source_type=row["source_type"],
-                source_id=row["source_id"],
-                created_at=row["created_at"],
-                feedback_type=row["feedback_type"],
-                command_type=row["command_type"],
-                command_status=row["command_status"],
-                command_source=row["command_source"],
-                decision_id=row["decision_id"],
-                payload=row["payload"] or {},
-                location=row["location"],
-            )
-            for row in rows
-        ]
-
-    def get_store_zone_temperatures(self, store_id: str) -> list[dict[str, Any]]:
-        """매장 에어컨별 최신 센서 온도 반환. [{"name": str, "temp": float}, ...]."""
-        with self.engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    text(
-                        """
-                    SELECT DISTINCT ON (a.id)
-                        a.name AS aircon_name,
-                        sr.temperature AS temp
-                    FROM sensor_readings sr
-                    JOIN nodes n ON n.id = sr.node_id AND n.node_type = 'SENSOR_NODE'
-                    JOIN aircons a ON a.id = n.aircon_id
-                        AND a.store_id = cast(:store_id as uuid)
-                    ORDER BY a.id, sr.measured_at DESC, sr.id DESC
-                    """
-                    ),
-                    {"store_id": store_id},
-                )
-                .mappings()
-                .all()
-            )
-
-        result = []
-        for row in rows:
-            temp = _float_or_none(row["temp"])
-            if temp is not None:
-                result.append({"name": row["aircon_name"], "temp": temp})
-        return result
 
     @staticmethod
     def _report_record(row: RowMapping) -> SensorReportRecord:

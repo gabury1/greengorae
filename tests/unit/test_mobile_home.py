@@ -43,7 +43,7 @@ class FakeMobileHomeRepository:
     def get_dashboard_savings_estimate_inputs(self, store_id: str, period: str):
         self.savings_calls.append((store_id, period))
         # 진짜 저장소 계약을 반영한다 — 매장이 없으면 반환값이 아니라 도메인 에러로 알린다
-        # (`postgres_repo.get_dashboard_savings_estimate_inputs`). savings_error 를 준
+        # (`postgres_insights_repository.get_dashboard_savings_estimate_inputs`). savings_error 를 준
         # 테스트만 이 경로를 탄다.
         if self.savings_error is not None:
             raise self.savings_error
@@ -330,7 +330,7 @@ def test_mobile_home_propagates_savings_inputs_domain_error():
 
     assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND
     # raise 경로를 실제로 밟았는지 — 저장소가 호출됐다는 기록으로 확인한다.
-    assert usecase.sensor_repository.savings_calls == [(current_session().store_id, "today")]
+    assert usecase.insights_repository.savings_calls == [(current_session().store_id, "today")]
 
 
 def zone(**overrides) -> MobileHomeZoneSnapshot:

@@ -182,7 +182,7 @@ def test_override_list_and_cancel_roundtrip():
 def test_get_control_status_returns_controlling_phase_when_no_state_saved():
     usecase = GetControlStatusUsecase(
         override_repo=FakeOverrideRepository(),
-        sensor_repo=FakeSensorRepo(zones=[{"name": "zone-1", "temp": 24.0}]),
+        zone_repository=FakeSensorRepo(zones=[{"name": "zone-1", "temp": 24.0}]),
     )
     result = usecase.execute("store-1")
     assert result.phase == "controlling"

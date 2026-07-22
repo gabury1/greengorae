@@ -18,6 +18,9 @@ from sqlalchemy import text
 
 from sqlalchemy.orm import sessionmaker
 
+from app.core.adapters.outbound.persistence.postgres_insights_repository import (
+    PostgresInsightsRepository,
+)
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 
@@ -186,16 +189,18 @@ def test_dashboard_reads_raise_when_store_does_not_exist(engine):
     한때 '매장 없음'을 None으로 돌려주고 호출자가 디코딩했다. 그 신호를 소비처마다
     다르게(에러로 승격 / 빈 값으로 대체) 다뤄 같은 상황에서 응답이 갈렸다.
     이제 저장소가 확정하므로 세 조회 모두 같은 도메인 에러를 낸다.
+    절감 입력 조회는 저장소가 갈렸어도(insights) 같은 에러를 내야 한다.
     """
     from app.common.error import AppException, DashboardErrorCode
 
     repo = PostgresRepository(DB_URL)
+    insights_repo = PostgresInsightsRepository(sessionmaker(_make_engine()))
     missing_store = str(uuid4())
 
     for call in (
         lambda: repo.list_dashboard_sensor_reading_logs(missing_store),
         lambda: repo.list_dashboard_command_logs(missing_store),
-        lambda: repo.get_dashboard_savings_estimate_inputs(missing_store, "today"),
+        lambda: insights_repo.get_dashboard_savings_estimate_inputs(missing_store, "today"),
     ):
         with pytest.raises(AppException) as exc_info:
             call()

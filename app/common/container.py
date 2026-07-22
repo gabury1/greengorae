@@ -42,6 +42,11 @@ from app.core.adapters.outbound.persistence.postgres_member_repository import Po
 from app.core.adapters.outbound.persistence.postgres_dashboard_admin_repository import (
     PostgresDashboardAdminRepository,
 )
+from app.core.adapters.outbound.persistence.postgres_control_zone_repository import (
+    PostgresControlZoneRepository,
+)
+from app.core.adapters.outbound.persistence.postgres_feedback_repository import PostgresFeedbackRepository
+from app.core.adapters.outbound.persistence.postgres_insights_repository import PostgresInsightsRepository
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 from app.core.adapters.outbound.auth.not_configured_dashboard_token_verifier import (
@@ -245,6 +250,9 @@ def build_app_container(settings: Settings) -> AppContainer:
         device_offline_threshold_seconds=settings.device_offline_threshold_seconds,
         hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
     )
+    control_zone_repository = PostgresControlZoneRepository(session_factory)
+    insights_repository = PostgresInsightsRepository(session_factory)
+    feedback_repository = PostgresFeedbackRepository(session_factory)
     device_registration = DeviceRegistrationService(device_repo)
     report_service = ReportService(repo=repo, device_registration=device_registration)
     aircon_service = AirconService(device_repo, store_repo)
@@ -333,9 +341,13 @@ def build_app_container(settings: Settings) -> AppContainer:
         ),
         logout_usecase=LogoutUsecase(auth_repository, auth_token_service),
         get_current_session_usecase=GetCurrentSessionUsecase(auth_repository, auth_token_service),
-        get_mobile_home_usecase=GetStoreStatusSnapshotUsecase(store_repo, repo, savings_estimate_service),
-        create_mobile_feedback_usecase=CreateMobileFeedbackUsecase(repo),
-        get_mobile_recent_events_usecase=GetMobileRecentEventsUsecase(repo),
+        get_mobile_home_usecase=GetStoreStatusSnapshotUsecase(
+            store_repo,
+            insights_repository,
+            savings_estimate_service,
+        ),
+        create_mobile_feedback_usecase=CreateMobileFeedbackUsecase(feedback_repository),
+        get_mobile_recent_events_usecase=GetMobileRecentEventsUsecase(feedback_repository),
         get_mobile_settings_usecase=GetStoreSettingsUsecase(store_repo),
         update_mobile_business_hours_usecase=UpdateStoreBusinessHoursUsecase(store_repo),
         update_mobile_temperature_range_usecase=UpdateStoreTemperatureRangeUsecase(store_repo),
@@ -344,7 +356,10 @@ def build_app_container(settings: Settings) -> AppContainer:
         get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(repo),
         get_dashboard_commands_logs_usecase=GetCommandsLogsUsecase(repo),
         dashboard_manual_control_usecase=ManualControlUsecase(repo, command_service),
-        get_dashboard_savings_estimate_usecase=GetSavingsEstimateUsecase(repo, savings_estimate_service),
+        get_dashboard_savings_estimate_usecase=GetSavingsEstimateUsecase(
+            insights_repository,
+            savings_estimate_service,
+        ),
         verify_dashboard_admin_usecase=VerifyDashboardAdminUsecase(
             dashboard_token_verifier,
             dashboard_admin_repository,
@@ -400,7 +415,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         save_store_schedule_usecase=SaveStoreScheduleUsecase(store_repo),
         get_control_status_usecase=GetControlStatusUsecase(
             override_repo=control_override_repository,
-            sensor_repo=repo,
+            zone_repository=control_zone_repository,
         ),
         manage_override_usecase=ManageOverrideUsecase(
             override_repo=control_override_repository,

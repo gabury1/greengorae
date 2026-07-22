@@ -10,7 +10,7 @@ from app.core.domain.models import (
     MobileHomeZoneSnapshot,
 )
 from app.core.domain.services import SavingsEstimateService
-from app.core.ports.repositories.repository import SensorRepository
+from app.core.ports.repositories.insights_repository import InsightsRepository
 from app.core.ports.repositories.store_repository import StoreRepository
 
 
@@ -29,15 +29,14 @@ class GetStoreStatusSnapshotUsecase:
     def __init__(
         self,
         store_repository: StoreRepository,
-        sensor_repository: SensorRepository,
+        insights_repository: InsightsRepository,
         savings_estimate_service: SavingsEstimateService,
         clock: Callable[[], datetime] | None = None,
     ):
         self.store_repository = store_repository
-        # 아직 God 포트에 남아 있는 `get_dashboard_savings_estimate_inputs` 하나 때문에 받는다.
-        # 그 메서드는 데이터 소유가 insights 도메인이라 StoreRepository에 넣지 않았고, 별도
-        # 항목에서 insights 저장소로 이관될 예정이다 — 그때 이 주입은 통째로 사라진다.
-        self.sensor_repository = sensor_repository
+        # 홈 화면의 절감 조각(`get_dashboard_savings_estimate_inputs`)만 이 포트로 읽는다.
+        # 그 데이터 소유가 insights 도메인이라 StoreRepository에 넣지 않았다.
+        self.insights_repository = insights_repository
         self.savings_estimate_service = savings_estimate_service
         self.clock = clock or (lambda: datetime.now(timezone.utc))
 
@@ -282,7 +281,7 @@ class GetStoreStatusSnapshotUsecase:
         """
         # 매장 없음은 저장소가 도메인 에러로 확정한다. 여기 도달했으면 위에서 이미 매장을
         # 확인한 뒤이므로, 에러가 나는 건 요청 도중 매장이 사라진 경우뿐이다(그땐 404가 정직하다).
-        inputs = self.sensor_repository.get_dashboard_savings_estimate_inputs(store_id, "today")
+        inputs = self.insights_repository.get_dashboard_savings_estimate_inputs(store_id, "today")
 
         estimate = self.savings_estimate_service.estimate(
             inputs,

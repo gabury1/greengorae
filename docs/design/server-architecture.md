@@ -172,7 +172,7 @@ TG-222 리팩토링이 존재하는 이유다. 새로 합류했다면 "왜 이�
 
 ### 6.2 God 파일 두 개
 
-- **`adapters/outbound/persistence/postgres_repo.py` — 894 LOC.** `SensorRepository` 포트(`app/core/ports/repositories/repository.py`, 추상 메서드 18개)가 센서 저장·명령 로그·dashboard 집계·수동제어·쾌적 피드백을 아직 함께 물고 있다. 포트가 크니 fake도 크고, 어떤 유즈케이스가 실제로 뭘 쓰는지 시그니처만으로 알 수 없다. 후발 기능들은 이미 분리된 repo를 쓰고 있고(`postgres_device_repository.py`, `postgres_work_order_repository.py`, `postgres_store_repository.py` 등 도메인별 저장소 8개 — God repo를 뺀 수), 남은 덩어리를 같은 방식으로 쪼개는 게 남은 일이다. 매장(stores) 계약은 `StoreRepository` 포트 + `PostgresStoreRepository`로 떼어냈다.
+- **`adapters/outbound/persistence/postgres_repo.py` — 663 LOC.** `SensorRepository` 포트(`app/core/ports/repositories/repository.py`, 추상 메서드 14개)가 센서 저장·명령 로그·dashboard 조회 로그·수동제어를 아직 함께 물고 있다. 포트가 크니 fake도 크고, 어떤 유즈케이스가 실제로 뭘 쓰는지 시그니처만으로 알 수 없다. 후발 기능들은 이미 분리된 repo를 쓰고 있고(`postgres_device_repository.py`, `postgres_work_order_repository.py`, `postgres_store_repository.py` 등 도메인별 저장소 11개 — God repo를 뺀 수), 남은 덩어리를 같은 방식으로 쪼개는 게 남은 일이다. 떼어낸 계약: 매장(stores)은 `StoreRepository`, 존별 온도는 `ControlZoneRepository`, 절감 추정 입력은 `InsightsRepository`, 쾌적 피드백 저장과 최근 이벤트 원천 조회는 `FeedbackRepository`(각각 `Postgres*Repository` 어댑터).
 - **`adapters/inbound/dashboard_router.py` — 1,008 LOC, 43라우트.** 매장·에어컨·허브·유저·멤버십·작업지시·스케줄·제어가 한 파일이다. 도메인별 서브라우터로 분리 대상.
 
 ### 6.3 레이어 경계 위반
