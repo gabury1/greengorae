@@ -47,11 +47,12 @@ class TestHubService:
         assert exc_info.value.error_code == DashboardErrorCode.HUB_ALREADY_REGISTERED
 
     def test_register_hub_store_not_found(self, hub_service: HubService, fake_repo):
-        """존재하지 않는 매장에 허브를 등록하면 STORE_NOT_FOUND (FK 고아 방지).
+        """존재하지 않는 매장에 허브를 등록하면 STORE_NOT_FOUND.
 
-        Hub.store_id엔 DB FK가 없어(orm/device.py 의도적 미부여) 앱 레벨 선검증이
-        유일한 무결성 방벽이다. 에어컨 등록(aircon_service.create)엔 있던 store_exists
-        검증이 허브 등록 경로엔 누락돼, 존재하지 않는 매장으로 허브가 조용히 등록됐다.
+        무결성 자체는 DB FK(fk_hubs_store_id_stores)가 지킨다. 앱 레벨 선검증의 목적은
+        IntegrityError(500) 대신 도메인 에러(404)를 주는 것이다. 에어컨 등록
+        (aircon_service.create)엔 있던 store_exists 검증이 허브 등록 경로엔 누락돼,
+        존재하지 않는 매장으로 허브를 등록하면 500이 나던 것을 404로 고쳤다.
         """
         store_id = uuid4()  # fake_repo.stores에 넣지 않음 = 존재하지 않는 매장
         hub = make_hub(store_id=None, mac_address="AA:BB:CC:DD:EE:00")

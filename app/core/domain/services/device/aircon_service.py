@@ -32,7 +32,8 @@ class AirconService:
         model: str | None = None,
         install_location: str | None = None,
     ) -> Aircon:
-        # 부모 매장이 없으면 삽입 자체가 무의미(FK 고아 방지) — 삽입 전 선검증.
+        # 무결성은 DB FK(fk_aircons_store_id_stores)가 지킨다 — 여기서 선검증하는 건
+        # IntegrityError(500) 대신 STORE_NOT_FOUND(404)를 주기 위해서다.
         if not self.repo.store_exists(store_id):
             raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
         return self.repo.insert_aircon(

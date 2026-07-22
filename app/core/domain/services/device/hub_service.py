@@ -34,8 +34,8 @@ class HubService:
         # store_id가 이미 박혀 있으면 다른 매장이 선점한 상태 → 중복 등록 차단.
         if hub.store_id is not None:
             raise AppException(DashboardErrorCode.HUB_ALREADY_REGISTERED)
-        # 대상 매장이 없으면 배정 자체가 FK 고아 생성 — 삽입 전 선검증(aircon_service.create와 동일).
-        # Hub.store_id엔 DB FK가 없어(orm/device.py) 이 앱 레벨 체크가 유일한 무결성 방벽이다.
+        # 무결성은 DB FK(fk_hubs_store_id_stores)가 지킨다 — 여기서 선검증하는 건
+        # IntegrityError(500) 대신 STORE_NOT_FOUND(404)를 주기 위해서다(aircon_service.create와 동일).
         if not self.repo.store_exists(store_id):
             raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
         self.repo.update_hub_store(hub.id, store_id)
