@@ -25,6 +25,10 @@ dev = [
     "pytest>=9.0",
     "pytest-asyncio>=1.3",
     "import-linter>=2.0",
+    # 아래 [tool.ruff]/[tool.ruff.format] 설정이 이미 커밋돼 있는데도 도구 자체는
+    # 선언돼 있지 않아, `uv sync`가 미선언 패키지로 보고 지워버린 사고가 있었다.
+    # 설정만 있고 의존성이 없으면 "각자 알아서 깔아 쓰는 도구"라 CI에서도 안 돈다.
+    "ruff>=0.15",
 ]
 
 [tool.uv]
