@@ -4,7 +4,8 @@
 핵심 책임: 매장 존재 → 장치 dedup → 허브·노드가 해당 매장 소속인지 검증 →
   작업서+장치 조인 INSERT까지의 순서를 조율(검증 실패 시 도메인 에러코드로 중단).
 주요 협력자:
-  - DeviceRepository (포트): 매장 존재·허브·노드 조회로 유효성 검증
+  - DeviceRepository (포트): 허브·노드 조회로 유효성 검증
+  - StoreRepository (포트): 매장 존재 확인
   - WorkOrderRepository (포트): 작업서+장치 스냅샷을 단일 트랜잭션으로 생성
   - WorkOrderDetail (도메인 모델): 생성 결과 반환 타입
   - AppException/DashboardErrorCode (공통): 검증 실패를 계약된 에러로 표현
@@ -17,6 +18,7 @@ from uuid import UUID
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.work_order import WorkOrderDetail
 from app.core.ports.repositories.device_repository import DeviceRepository
+from app.core.ports.repositories.store_repository import StoreRepository
 from app.core.ports.repositories.work_order_repository import WorkOrderRepository
 
 
@@ -36,9 +38,11 @@ class CreateWorkOrderUsecase:
         self,
         work_order_repo: WorkOrderRepository,
         device_repo: DeviceRepository,
+        store_repo: StoreRepository,
     ):
         self._work_orders = work_order_repo
         self._devices = device_repo
+        self._stores = store_repo
 
     def execute(
         self,
@@ -51,7 +55,7 @@ class CreateWorkOrderUsecase:
         node_ids: list[UUID],
     ) -> WorkOrderDetail:
         # 매장 먼저 확인 — 뒤 장치 검증이 '해당 매장 소속' 기준이므로 매장이 선결 조건.
-        if not self._devices.store_exists(store_id):
+        if not self._stores.store_exists(store_id):
             raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
 
         # dict.fromkeys: 입력 순서를 보존하면서 중복 id 제거(같은 장치 두 번 매핑 방지).

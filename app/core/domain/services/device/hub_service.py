@@ -5,6 +5,7 @@
   - get_detail/list_by_store/get_by_id/list_unregistered: 조회 위임(read-through).
 주요 협력자:
   - DeviceRepository(포트): 모든 허브/노드 영속성 I/O의 유일한 출구.
+  - StoreRepository(포트): 등록 대상 매장의 존재 확인.
   - Hub / HubWithNodes(도메인 모델): 반환 타입.
   - AppException/DashboardErrorCode(크로스커팅): 동작 실패를 표준 에러로 표현.
 """
@@ -16,14 +17,16 @@ from app.common.error import AppException, DashboardErrorCode, DeviceErrorCode
 from app.core.domain.models.device import Hub
 from app.core.domain.models.composite import HubWithNodes
 from app.core.ports.repositories.device_repository import DeviceRepository
+from app.core.ports.repositories.store_repository import StoreRepository
 
 
 logger = logging.getLogger(__name__)
 
 
 class HubService:
-    def __init__(self, device_repository: DeviceRepository):
+    def __init__(self, device_repository: DeviceRepository, store_repository: StoreRepository):
         self.device_repository = device_repository
+        self.store_repository = store_repository
 
     def register(self, mac_address: str, store_id: UUID, name: str) -> Hub:
         hub = self.device_repository.find_hub_by_mac(mac_address)
@@ -36,7 +39,7 @@ class HubService:
             raise AppException(DashboardErrorCode.HUB_ALREADY_REGISTERED)
         # 무결성은 DB FK(fk_hubs_store_id_stores)가 지킨다 — 여기서 선검증하는 건
         # IntegrityError(500) 대신 STORE_NOT_FOUND(404)를 주기 위해서다(aircon_service.create와 동일).
-        if not self.device_repository.store_exists(store_id):
+        if not self.store_repository.store_exists(store_id):
             raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
         self.device_repository.update_hub_store(hub.id, store_id)
         self.device_repository.update_hub_name(hub.id, name)

@@ -18,7 +18,7 @@ from app.core.application.device import UpdateAirconUsecase
 from app.core.domain.models.device import Aircon
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
-from tests.conftest import FakeDeviceRepository
+from tests.conftest import FakeDeviceRepository, FakeStoreRepository
 
 
 class TestUpdateAirconRequestValidation:
@@ -336,9 +336,10 @@ class TestPostgresUpdateAirconDynamicSet:
 
 def _client_with(store_id, aircon):
     repo = FakeDeviceRepository()
-    repo.stores.add(store_id)
+    store_repo = FakeStoreRepository()
+    store_repo.stores.add(store_id)
     repo.aircons[aircon.id] = aircon
-    usecase = UpdateAirconUsecase(AirconService(repo))
+    usecase = UpdateAirconUsecase(AirconService(repo, store_repo))
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(api_v1_router)

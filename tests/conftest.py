@@ -9,6 +9,7 @@ from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.device import Aircon, DeviceStatus, Hub, Node
 from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
 from app.core.ports.repositories.device_repository import DeviceRepository
+from app.core.ports.repositories.store_repository import StoreRepository
 from app.core.ports.models.device import Command, CommandEnvelope
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.domain.services.device.node_service import NodeService
@@ -27,7 +28,6 @@ class FakeDeviceRepository(DeviceRepository):
         self.hubs: dict[UUID, Hub] = {}
         self.nodes: dict[UUID, Node] = {}
         self.aircons: dict[UUID, Aircon] = {}
-        self.stores: set[UUID] = set()
         self._hub_mac_index: dict[str, UUID] = {}
 
     # -- Hub --
@@ -286,7 +286,15 @@ class FakeDeviceRepository(DeviceRepository):
         store_hub_ids = {h.id for h in self.hubs.values() if h.store_id == store_id}
         return [n for n in self.nodes.values() if n.aircon_id is None and n.hub_id in store_hub_ids]
 
-    # -- Store --
+
+# ---------------------------------------------------------------------------
+# FakeStoreRepository
+# ---------------------------------------------------------------------------
+
+
+class FakeStoreRepository(StoreRepository):
+    def __init__(self):
+        self.stores: set[UUID] = set()
 
     def store_exists(self, store_id: UUID) -> bool:
         return store_id in self.stores
@@ -362,8 +370,13 @@ def fake_repo() -> FakeDeviceRepository:
 
 
 @pytest.fixture
-def aircon_service(fake_repo) -> AirconService:
-    return AirconService(device_repository=fake_repo)
+def fake_store_repo() -> FakeStoreRepository:
+    return FakeStoreRepository()
+
+
+@pytest.fixture
+def aircon_service(fake_repo, fake_store_repo) -> AirconService:
+    return AirconService(device_repository=fake_repo, store_repository=fake_store_repo)
 
 
 @pytest.fixture
@@ -372,8 +385,8 @@ def node_service(fake_repo) -> NodeService:
 
 
 @pytest.fixture
-def hub_service(fake_repo) -> HubService:
-    return HubService(device_repository=fake_repo)
+def hub_service(fake_repo, fake_store_repo) -> HubService:
+    return HubService(device_repository=fake_repo, store_repository=fake_store_repo)
 
 
 @pytest.fixture

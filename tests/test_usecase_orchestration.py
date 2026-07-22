@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.domain.services.device.node_service import NodeService
-from tests.conftest import make_aircon, make_hub, make_node, FakeDeviceRepository
+from tests.conftest import make_aircon, make_hub, make_node, FakeDeviceRepository, FakeStoreRepository
 
 
 @pytest.fixture
@@ -18,17 +18,27 @@ def repo() -> FakeDeviceRepository:
 
 
 @pytest.fixture
-def services(repo):
-    return AirconService(device_repository=repo), NodeService(device_repository=repo), repo
+def store_repo() -> FakeStoreRepository:
+    return FakeStoreRepository()
+
+
+@pytest.fixture
+def services(repo, store_repo):
+    return (
+        AirconService(device_repository=repo, store_repository=store_repo),
+        NodeService(device_repository=repo),
+        repo,
+        store_repo,
+    )
 
 
 class TestDeleteAirconOrchestration:
     def test_delete_aircon_unpairs_then_deletes(self, services):
         """에어컨 삭제 시 노드 unpair → 에어컨 삭제 순서로 동작."""
-        aircon_svc, node_svc, repo = services
+        aircon_svc, node_svc, repo, store_repo = services
 
         store_id = uuid4()
-        repo.stores.add(store_id)
+        store_repo.stores.add(store_id)
         hub = make_hub(store_id=store_id)
         repo.hubs[hub.id] = hub
         aircon = make_aircon(store_id)
@@ -64,10 +74,10 @@ class TestDeleteAirconOrchestration:
 
     def test_delete_aircon_no_nodes(self, services):
         """노드 없는 에어컨도 정상 삭제, unpair_all은 0 반환."""
-        aircon_svc, node_svc, repo = services
+        aircon_svc, node_svc, repo, store_repo = services
 
         store_id = uuid4()
-        repo.stores.add(store_id)
+        store_repo.stores.add(store_id)
         aircon = make_aircon(store_id)
         repo.aircons[aircon.id] = aircon
 
@@ -81,10 +91,10 @@ class TestDeleteAirconOrchestration:
 class TestPairNodesOrchestration:
     def test_pair_nodes_validate_then_pair(self, services):
         """검증 후 페어링: 센서 + IR 노드 모두 에어컨에 배정."""
-        aircon_svc, node_svc, repo = services
+        aircon_svc, node_svc, repo, store_repo = services
 
         store_id = uuid4()
-        repo.stores.add(store_id)
+        store_repo.stores.add(store_id)
         hub = make_hub(store_id=store_id)
         repo.hubs[hub.id] = hub
         aircon = make_aircon(store_id)
@@ -112,10 +122,10 @@ class TestPairNodesOrchestration:
 
     def test_pair_replaces_existing_slot(self, services):
         """기존 슬롯의 노드를 교체: 기존 노드 unpair → 새 노드 validate → pair."""
-        aircon_svc, node_svc, repo = services
+        aircon_svc, node_svc, repo, store_repo = services
 
         store_id = uuid4()
-        repo.stores.add(store_id)
+        store_repo.stores.add(store_id)
         hub = make_hub(store_id=store_id)
         repo.hubs[hub.id] = hub
         aircon = make_aircon(store_id)

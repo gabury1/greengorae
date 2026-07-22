@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import delete, func, insert, literal, or_, select, update
+from sqlalchemy import delete, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
@@ -24,7 +24,6 @@ from app.core.adapters.outbound.persistence.orm.store import (
     ControlPolicy as _ControlPolicyEntity,
     DashboardAcControlRequest as _DashboardAcControlRequestEntity,
     DeviceCommand as _DeviceCommandEntity,
-    Store as _StoreEntity,
 )
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.domain.models.device import Aircon, DeviceStatus, Hub, Node
@@ -662,15 +661,3 @@ class PostgresDeviceRepository(DeviceRepository):
             )
             session.commit()
         return result.rowcount
-
-    # ------------------------------------------------------------------ #
-    # Store                                                                #
-    # ------------------------------------------------------------------ #
-
-    def store_exists(self, store_id: UUID) -> bool:
-        stores = _StoreEntity.__table__
-        with self.session_factory() as session:
-            row = session.execute(
-                select(literal(1)).select_from(stores).where(stores.c.id == store_id).limit(1)
-            ).first()
-        return row is not None

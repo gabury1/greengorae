@@ -1,9 +1,10 @@
 """에어컨(Aircon) 관리 서비스.
 
 목적: 대시보드에서 오는 에어컨 등록/수정/삭제/조회 요청을 처리한다.
-핵심책임: 상위 존재조건(매장·에어컨 존재) 검증 후 영속화를 DeviceRepository 포트에 위임.
+핵심책임: 상위 존재조건(매장·에어컨 존재) 검증 후 영속화를 저장소 포트에 위임.
 협력자:
-  - ports.DeviceRepository : 모든 DB 접근의 유일한 통로(구현은 outbound 어댑터가 주입).
+  - ports.DeviceRepository : 에어컨 영속화·조회 통로(구현은 outbound 어댑터가 주입).
+  - ports.StoreRepository : 매장 존재 확인 전용 통로.
   - domain.models.device.Aircon / composite.AirconWithNodes : 반환 도메인 타입.
   - common.error.AppException/DashboardErrorCode : 검증 실패를 도메인 무관 에러코드로 표현.
 """
@@ -15,12 +16,14 @@ from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.device import Aircon
 from app.core.domain.models.composite import AirconWithNodes
 from app.core.ports.repositories.device_repository import DeviceRepository
+from app.core.ports.repositories.store_repository import StoreRepository
 
 
 class AirconService:
-    def __init__(self, device_repository: DeviceRepository):
+    def __init__(self, device_repository: DeviceRepository, store_repository: StoreRepository):
         # 구체 DB 클래스가 아닌 포트 추상만 주입받아 의존성 역전을 유지.
         self.device_repository = device_repository
+        self.store_repository = store_repository
 
     def create(
         self,
@@ -34,7 +37,7 @@ class AirconService:
     ) -> Aircon:
         # 무결성은 DB FK(fk_aircons_store_id_stores)가 지킨다 — 여기서 선검증하는 건
         # IntegrityError(500) 대신 STORE_NOT_FOUND(404)를 주기 위해서다.
-        if not self.device_repository.store_exists(store_id):
+        if not self.store_repository.store_exists(store_id):
             raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
         return self.device_repository.insert_aircon(
             store_id,

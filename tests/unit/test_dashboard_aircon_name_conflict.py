@@ -22,6 +22,7 @@ from app.common.error import AppException, DashboardErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
+from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 from app.core.application.device import CreateAirconUsecase
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
@@ -147,8 +148,14 @@ def test_insert_aircon_reraises_unrelated_integrity_error():
 
 def test_create_aircon_twice_with_same_name_returns_409_envelope():
     """라우터 레벨: 같은 매장에 같은 이름 2회 POST → 409 + 머신리더블 코드 + 이름 포함 메시지."""
-    repo = PostgresDeviceRepository(FakeUniqueAirconSessionFactory())
-    usecase = CreateAirconUsecase(AirconService(repo))
+    # 두 저장소에 같은 팩토리를 넘기지만, 공유되는 상태는 INSERT dedup(factory.inserted)뿐이다.
+    # 매장 조회는 fake가 "from stores"를 보고 무조건 존재(row=(1,))로 답하므로 팩토리 상태와 무관하다
+    # — 이 테스트가 재려는 건 이름 중복 409지 매장 존재 검증이 아니라서 그렇게 뒀다.
+    # ⚠️ STORE_NOT_FOUND 404를 재려면 이 fake로는 안 된다. 매장 부재를 표현할 수 있는 fake가 따로 필요하다.
+    session_factory = FakeUniqueAirconSessionFactory()
+    repo = PostgresDeviceRepository(session_factory)
+    store_repo = PostgresStoreRepository(session_factory)
+    usecase = CreateAirconUsecase(AirconService(repo, store_repo))
 
     app = FastAPI()
     register_error_handlers(app)

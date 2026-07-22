@@ -7,10 +7,10 @@ from tests.conftest import make_hub, make_node, make_aircon
 
 
 class TestHubService:
-    def test_register_hub_success(self, hub_service: HubService, fake_repo):
+    def test_register_hub_success(self, hub_service: HubService, fake_repo, fake_store_repo):
         """미등록 허브를 매장에 등록하면 store_id가 설정된다."""
         store_id = uuid4()
-        fake_repo.stores.add(store_id)
+        fake_store_repo.stores.add(store_id)
         hub = make_hub(store_id=None, mac_address="AA:BB:CC:DD:EE:00")
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
@@ -21,22 +21,22 @@ class TestHubService:
         assert result.name == "매장 허브 1"
         assert fake_repo.hubs[hub.id].store_id == store_id
 
-    def test_register_hub_not_unregistered(self, hub_service: HubService, fake_repo):
+    def test_register_hub_not_unregistered(self, hub_service: HubService, fake_repo, fake_store_repo):
         """MAC 주소가 미등록 목록에 없으면 HUB_NOT_UNREGISTERED 에러."""
         store_id = uuid4()
-        fake_repo.stores.add(store_id)
+        fake_store_repo.stores.add(store_id)
 
         with pytest.raises(AppException) as exc_info:
             hub_service.register("FF:FF:FF:FF:FF:FF", store_id, "없는 허브")
 
         assert exc_info.value.error_code == DashboardErrorCode.HUB_NOT_UNREGISTERED
 
-    def test_register_hub_already_registered(self, hub_service: HubService, fake_repo):
+    def test_register_hub_already_registered(self, hub_service: HubService, fake_repo, fake_store_repo):
         """이미 다른 매장에 등록된 허브를 등록하면 HUB_ALREADY_REGISTERED 에러 (409)."""
         store_id = uuid4()
         other_store_id = uuid4()
-        fake_repo.stores.add(store_id)
-        fake_repo.stores.add(other_store_id)
+        fake_store_repo.stores.add(store_id)
+        fake_store_repo.stores.add(other_store_id)
         hub = make_hub(store_id=other_store_id, mac_address="AA:BB:CC:DD:EE:00")
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
@@ -46,7 +46,7 @@ class TestHubService:
 
         assert exc_info.value.error_code == DashboardErrorCode.HUB_ALREADY_REGISTERED
 
-    def test_register_hub_store_not_found(self, hub_service: HubService, fake_repo):
+    def test_register_hub_store_not_found(self, hub_service: HubService, fake_repo, fake_store_repo):
         """존재하지 않는 매장에 허브를 등록하면 STORE_NOT_FOUND.
 
         무결성 자체는 DB FK(fk_hubs_store_id_stores)가 지킨다. 앱 레벨 선검증의 목적은
@@ -54,7 +54,7 @@ class TestHubService:
         (aircon_service.create)엔 있던 store_exists 검증이 허브 등록 경로엔 누락돼,
         존재하지 않는 매장으로 허브를 등록하면 500이 나던 것을 404로 고쳤다.
         """
-        store_id = uuid4()  # fake_repo.stores에 넣지 않음 = 존재하지 않는 매장
+        store_id = uuid4()  # fake_store_repo.stores에 넣지 않음 = 존재하지 않는 매장
         hub = make_hub(store_id=None, mac_address="AA:BB:CC:DD:EE:00")
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
@@ -70,10 +70,11 @@ class TestHubService:
         self,
         hub_service: HubService,
         fake_repo,
+        fake_store_repo,
     ):
         """허브 해제 시 소속 노드의 에어컨 페어링도 모두 해제되고, 해제된 노드 수를 반환한다."""
         store_id = uuid4()
-        fake_repo.stores.add(store_id)
+        fake_store_repo.stores.add(store_id)
         hub = make_hub(store_id=store_id, mac_address="AA:BB:CC:DD:EE:00")
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
@@ -105,20 +106,20 @@ class TestHubService:
         assert fake_repo.nodes[node2.id].aircon_id is None
         assert result == 2
 
-    def test_unregister_hub_not_found(self, hub_service: HubService, fake_repo):
+    def test_unregister_hub_not_found(self, hub_service: HubService, fake_repo, fake_store_repo):
         """존재하지 않는 hub_id로 해제하면 HUB_NOT_FOUND 에러."""
         store_id = uuid4()
-        fake_repo.stores.add(store_id)
+        fake_store_repo.stores.add(store_id)
 
         with pytest.raises(AppException) as exc_info:
             hub_service.unregister(uuid4(), store_id)
 
         assert exc_info.value.error_code == DashboardErrorCode.HUB_NOT_FOUND
 
-    def test_unregister_hub_no_nodes(self, hub_service: HubService, fake_repo):
+    def test_unregister_hub_no_nodes(self, hub_service: HubService, fake_repo, fake_store_repo):
         """소속 노드가 없는 허브를 해제하면 store_id가 None이 되고 반환값은 0."""
         store_id = uuid4()
-        fake_repo.stores.add(store_id)
+        fake_store_repo.stores.add(store_id)
         hub = make_hub(store_id=store_id, mac_address="AA:BB:CC:DD:EE:00")
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index[hub.mac_address] = hub.id

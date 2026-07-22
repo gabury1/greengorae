@@ -43,6 +43,7 @@ from app.core.adapters.outbound.persistence.postgres_dashboard_admin_repository 
     PostgresDashboardAdminRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 from app.core.adapters.outbound.auth.not_configured_dashboard_token_verifier import (
     NotConfiguredDashboardTokenVerifier,
 )
@@ -240,12 +241,13 @@ def build_app_container(settings: Settings) -> AppContainer:
         offline_threshold_seconds=settings.device_offline_threshold_seconds,
         hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
     )
+    store_repo = PostgresStoreRepository(session_factory)
     device_registration = DeviceRegistrationService(device_repo)
     report_service = ReportService(repo=repo, device_registration=device_registration)
-    aircon_service = AirconService(device_repo)
+    aircon_service = AirconService(device_repo, store_repo)
     node_service = NodeService(device_repo)
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
-    hub_service = HubService(device_repo)
+    hub_service = HubService(device_repo, store_repo)
     command_service = CommandService(repo=repo, publisher=publisher, hub_service=hub_service)
     node_config_service = NodeConfigService()
     # 바운디드 컨텍스트 분리: 회원/초대/멤버십생성은 member 저장소(초대코드 해싱 시크릿 소유),
@@ -400,7 +402,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             sensor_repo=repo,
         ),
         create_store_usecase=CreateStoreUsecase(repo),
-        create_work_order_usecase=CreateWorkOrderUsecase(work_order_repo, device_repo),
+        create_work_order_usecase=CreateWorkOrderUsecase(work_order_repo, device_repo, store_repo),
         list_work_orders_usecase=ListWorkOrdersUsecase(work_order_repo),
         get_work_order_detail_usecase=GetWorkOrderDetailUsecase(work_order_repo),
         complete_work_order_usecase=CompleteWorkOrderUsecase(work_order_repo),

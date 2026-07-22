@@ -45,11 +45,15 @@ def _node(node_id, hub_id):
     )
 
 
-class FakeDeviceRepo:
-    """매장 1개(STORE_ID) + 소속 허브/노드, 다른 매장 소속 허브/노드 각 1개."""
+class FakeStoreRepo:
+    """STORE_ID·OTHER_STORE_ID 두 매장만 존재한다."""
 
     def store_exists(self, store_id):
         return store_id in (STORE_ID, OTHER_STORE_ID)
+
+
+class FakeDeviceRepo:
+    """매장 1개(STORE_ID) 소속 허브/노드, 다른 매장 소속 허브/노드 각 1개."""
 
     def find_hub_by_id(self, hub_id):
         if hub_id == HUB_ID:
@@ -118,7 +122,7 @@ class FakeWorkOrderRepo:
 def _create(repo=None, **overrides):
     from app.core.application.ops.create_work_order_usecase import CreateWorkOrderUsecase
 
-    usecase = CreateWorkOrderUsecase(repo or FakeWorkOrderRepo(), FakeDeviceRepo())
+    usecase = CreateWorkOrderUsecase(repo or FakeWorkOrderRepo(), FakeDeviceRepo(), FakeStoreRepo())
     kwargs = dict(
         store_id=STORE_ID,
         installer_name="김기사",
