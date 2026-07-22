@@ -6,7 +6,6 @@ from datetime import datetime, timedelta, timezone
 from app.common.error import AppException, MobileErrorCode
 from app.core.domain.models.session import CurrentSession
 from app.core.domain.models import (
-    DashboardSavingsEstimateInputs,
     MobileHomeSnapshot,
     MobileHomeZoneSnapshot,
 )
@@ -69,7 +68,7 @@ class GetStoreStatusSnapshotUsecase:
             "comfort": comfort,
             "control": {"last_applied_at": self._iso_or_none(snapshot.last_applied_at)},
             "freshness": freshness,
-            "savings_estimate": self._savings_estimate(session.store_id, snapshot),
+            "savings_estimate": self._savings_estimate(session.store_id),
             "quick_alert": quick_alert,
             "zones": self._zones(
                 zone_snapshots,
@@ -268,11 +267,12 @@ class GetStoreStatusSnapshotUsecase:
             }
         return None
 
-    def _savings_estimate(self, store_id: str, snapshot: MobileHomeSnapshot) -> dict:
-        """D1: 절감 kWh는 SavingsEstimateService의 정밀합산(후보별 rated_kw × avoided_runtime_min
-        개별 계산 후 합산)이 정본이다. 기존 '균일 rated_power_kw 합 × ac_count' 단순곱은
-        후보별 실제 rated_kw 편차를 반영하지 못해 폐기 — 이 전환으로 estimated_kwh 수치가
-        바뀌는 것은 의도된 버그수정이다(D1). 응답 JSON 키/라벨 형태는 유지한다."""
+    def _savings_estimate(self, store_id: str) -> dict:
+        """절감 추정 응답 조각을 조립한다.
+
+        수치 산출은 SavingsEstimateService가 정본이다. 여기서는 저장소가 준 입력과
+        화면에 실릴 표시 문구(method/basis)를 서비스에 넘기고, 결과를 응답 키로 옮겨 담는다.
+        """
         # 매장 없음은 저장소가 도메인 에러로 확정한다. 여기 도달했으면 위에서 이미 매장을
         # 확인한 뒤이므로, 에러가 나는 건 요청 도중 매장이 사라진 경우뿐이다(그땐 404가 정직하다).
         inputs = self.repo.get_dashboard_savings_estimate_inputs(store_id, "today")

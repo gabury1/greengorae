@@ -6,15 +6,12 @@
 
 핵심 책임:
 - resolve_schedule_state: occupied + setpoint 순수 판정 (예외는 안전 강하로 흡수).
-- compute_setpoint_until: now 이후 가장 가까운 영업 종료 시각 산출.
+- compute_setpoint_until: setpoint 오버라이드 만료 시각 = now 이후 가장 가까운 영업 종료 시각.
+- strip_past_special_days: 과거(KST 기준) special_days 제거.
 
 주요 협력자: 도메인 모델(StoreSchedule / ControlOverride / ScheduleState)만 소비하고,
 값을 돌려줄 뿐 아무 어댑터/포트도 호출하지 않는다. 시각·공휴일 같은 외부 요인은
 now 인자와 순수 계산 라이브러리(holidays)로만 반영한다.
-
-resolve_schedule_state: occupied + setpoint 순수 판정 함수.
-compute_setpoint_until: setpoint 오버라이드 만료 시각 계산.
-strip_past_special_days: 과거(KST 기준) special_days 제거.
 
 공통 규칙:
 - 첫 줄: local = now.astimezone(ZoneInfo("Asia/Seoul")) — 이후 전부 KST 기준.
@@ -216,11 +213,6 @@ def _parse_hhmm(s: str) -> time:
     """'HH:MM' 문자열을 datetime.time으로 파싱."""
     hour, minute = s.split(":")
     return time(int(hour), int(minute))
-
-
-# ---------------------------------------------------------------------------
-# compute_setpoint_until — setpoint 오버라이드 만료 시각 계산
-# ---------------------------------------------------------------------------
 
 
 def strip_past_special_days(schedule: StoreSchedule, now: datetime) -> StoreSchedule:

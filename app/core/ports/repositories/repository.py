@@ -211,7 +211,15 @@ class SensorRepository(ABC):
         store_id: str,
         schedule: StoreSchedule,
     ) -> Optional[StoreSchedule]:
-        """stores.schedule을 전체 교체(PUT semantics). 매장 없으면 None."""
+        """stores.schedule을 전체 교체(PUT semantics). 매장 없으면 None.
+
+        트랜잭션 경계는 **이 메서드가 소유한다** — 리턴하는 순간 이미 커밋돼 있다.
+        따라서 호출자가 이 쓰기를 다른 쓰기와 원자적으로 묶을 수 없다. 스케줄 저장과
+        함께 무언가를 더 써야 하면(감사 행 INSERT·business_hours 동기화 등) 호출부에서
+        두 번 부르지 말고 **묶어줄 repo 메서드를 새로 만들어라** — 이 레포가 원자성이
+        필요할 때 쓰는 방식이다(`work_order_repository.complete`·`control_override_repository`
+        참조, 둘 다 "단일 트랜잭션"을 계약으로 명시한다).
+        """
         ...
 
     @abstractmethod

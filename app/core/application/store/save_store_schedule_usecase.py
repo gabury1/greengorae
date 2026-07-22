@@ -1,7 +1,6 @@
 """SaveStoreScheduleUsecase — PUT /dashboard/stores/{store_id}/schedule.
 
 저장 시 과거 special_days를 자동 제거(오늘 이전 날짜 정리 — JSONB 비대화 방지).
-트랜잭션 commit은 repo 메서드 내부에서 처리(engine.begin()).
 """
 
 import logging
