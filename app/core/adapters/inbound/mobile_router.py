@@ -125,7 +125,7 @@ def update_mobile_temperature_range(
     session: CurrentSession = Depends(get_current_settings_session),
     usecase: UpdateStoreTemperatureRangeUsecase = Depends(get_update_mobile_temperature_range_usecase),
 ):
-    temperature_range = usecase.execute(session, request)
+    temperature_range = usecase.execute(session, min_c=request.min_c, max_c=request.max_c)
     return success(
         TemperatureRangeUpdateResponse(
             temperature_range=TemperatureRangeResponse(
@@ -147,7 +147,7 @@ def update_mobile_business_hours(
     session: CurrentSession = Depends(get_current_settings_session),
     usecase: UpdateStoreBusinessHoursUsecase = Depends(get_update_mobile_business_hours_usecase),
 ):
-    business_hours = usecase.execute(session, request)
+    business_hours = usecase.execute(session, weekly=request.weekly, overrides=request.overrides)
     return success(
         BusinessHoursUpdateResponse(
             business_hours=_business_hours_response(business_hours),

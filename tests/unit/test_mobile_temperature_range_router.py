@@ -23,9 +23,9 @@ class FakeUpdateTemperatureRangeUsecase:
     def __init__(self):
         self.calls = []
 
-    def execute(self, session: CurrentSession, request):
-        self.calls.append((session, request))
-        return FakeUpdatedRange(min_c=request.min_c, max_c=request.max_c)
+    def execute(self, session: CurrentSession, min_c: float, max_c: float):
+        self.calls.append((session, min_c, max_c))
+        return FakeUpdatedRange(min_c=min_c, max_c=max_c)
 
 
 def build_test_client(usecase: FakeUpdateTemperatureRangeUsecase) -> TestClient:
@@ -62,6 +62,6 @@ def test_put_temperature_range_returns_success_envelope():
         "message": None,
     }
     assert len(usecase.calls) == 1
-    _, request = usecase.calls[0]
-    assert request.min_c == 24.0
-    assert request.max_c == 27.0
+    _, min_c, max_c = usecase.calls[0]
+    assert min_c == 24.0
+    assert max_c == 27.0

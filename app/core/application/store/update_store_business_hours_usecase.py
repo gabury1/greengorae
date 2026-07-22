@@ -1,7 +1,7 @@
 """모바일 앱에서 넘어온 영업시간(주간 스케줄 + 날짜별 override) 변경 유스케이스.
 
 핵심 책임:
-- 요청 페이로드를 dict로 정규화하고 형식/무결성(요일 집합·시간 형식·open<close·override 날짜 중복)을 검증
+- 주간 스케줄·날짜별 override 입력을 dict로 정규화하고 형식/무결성(요일 집합·시간 형식·open<close·override 날짜 중복)을 검증
 - 검증 통과분을 SensorRepository 포트에 위임해 매장별 영업시간을 갱신
 - 갱신 대상이 없으면 MOBILE_SETTINGS_NOT_FOUND로 번역, 성공 시 audit 로그 기록
 
@@ -45,11 +45,21 @@ class UpdateStoreBusinessHoursUsecase:
     def __init__(self, repo: SensorRepository):
         self.repo = repo
 
-    def execute(self, session: CurrentSession, request) -> dict:
-        """영업시간 요청을 정규화·검증해 매장에 저장하고, 대상 없으면 도메인 에러로 승격한다."""
+    def execute(self, session: CurrentSession, weekly: Any, overrides: list[Any]) -> dict:
+        """영업시간을 정규화·검증해 매장에 저장하고, 대상 없으면 도메인 에러로 승격한다.
+
+        weekly는 7요일 키를 가진 dict 또는 대응하는 pydantic 모델.
+        overrides는 반드시 list이고, 그 원소 각각이 dict 또는 pydantic 모델이다
+        (dict를 overrides 자리에 통째로 넘기면 키 문자열을 순회해 깨진다).
+        dict·모델 양쪽 수용은 `_model_to_dict`가 담당한다.
+
+        미완: 유일한 호출자인 mobile_router는 request 대신 weekly/overrides를 넘기지만
+        그 런타임 타입은 여전히 인바운드 DTO(WeeklyBusinessHoursRequest·
+        BusinessHoursOverrideRequest)다. 어댑터 타입 탈피는 별도 항목으로 남아 있다.
+        """
         normalized = {
-            "weekly": self._normalize_weekly(request.weekly),
-            "overrides": self._normalize_overrides(request.overrides),
+            "weekly": self._normalize_weekly(weekly),
+            "overrides": self._normalize_overrides(overrides),
         }
 
         updated_business_hours = self.repo.update_store_business_hours(

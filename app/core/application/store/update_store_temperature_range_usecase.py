@@ -16,10 +16,10 @@ class UpdateStoreTemperatureRangeUsecase:
     def __init__(self, repo: SensorRepository):
         self.repo = repo
 
-    def execute(self, session: CurrentSession, request) -> MobileTemperatureRange:
-        """온도범위 요청을 검증해 매장에 저장하고, 대상 없으면 도메인 에러로 승격한다."""
+    def execute(self, session: CurrentSession, min_c: float, max_c: float) -> MobileTemperatureRange:
+        """온도범위를 검증해 매장에 저장하고, 대상 없으면 도메인 에러로 승격한다."""
         try:
-            requested_range = MobileTemperatureRange(min_c=request.min_c, max_c=request.max_c)
+            requested_range = MobileTemperatureRange(min_c=min_c, max_c=max_c)
         except ValidationError as exc:
             raise AppException(MobileErrorCode.INVALID_MOBILE_TEMPERATURE_RANGE) from exc
 
@@ -39,8 +39,8 @@ class UpdateStoreTemperatureRangeUsecase:
                     "payload": {
                         "member_id": str(session.member_id),
                         "store_id": str(session.store_id),
-                        "min_c": request.min_c,
-                        "max_c": request.max_c,
+                        "min_c": min_c,
+                        "max_c": max_c,
                     },
                 }
             },

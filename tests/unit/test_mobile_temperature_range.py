@@ -3,7 +3,6 @@ from dataclasses import dataclass
 import pytest
 
 from app.common.error import AppException, MobileErrorCode
-from app.core.adapters.inbound.dto.mobile_request import TemperatureRangeRequest
 from app.core.application.auth import CurrentSession
 from app.core.application.store import UpdateStoreTemperatureRangeUsecase
 
@@ -42,7 +41,7 @@ def test_update_store_temperature_range_updates_store_scoped_active_policy():
     usecase = UpdateStoreTemperatureRangeUsecase(repo)
     session = current_session()
 
-    result = usecase.execute(session, TemperatureRangeRequest(min_c=24.0, max_c=27.0))
+    result = usecase.execute(session, min_c=24.0, max_c=27.0)
 
     assert repo.calls == [{"store_id": session.store_id, "min_c": 24.0, "max_c": 27.0}]
     assert result.min_c == 24.0
@@ -53,7 +52,7 @@ def test_update_store_temperature_range_rejects_reversed_range():
     usecase = UpdateStoreTemperatureRangeUsecase(FakeTemperatureRangeRepository(None))
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(current_session(), TemperatureRangeRequest(min_c=28.0, max_c=24.0))
+        usecase.execute(current_session(), min_c=28.0, max_c=24.0)
 
     assert exc_info.value.error_code == MobileErrorCode.INVALID_MOBILE_TEMPERATURE_RANGE
 
@@ -62,7 +61,7 @@ def test_update_store_temperature_range_rejects_values_outside_safe_hvac_range()
     usecase = UpdateStoreTemperatureRangeUsecase(FakeTemperatureRangeRepository(None))
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(current_session(), TemperatureRangeRequest(min_c=10.0, max_c=27.0))
+        usecase.execute(current_session(), min_c=10.0, max_c=27.0)
 
     assert exc_info.value.error_code == MobileErrorCode.INVALID_MOBILE_TEMPERATURE_RANGE
 
@@ -71,7 +70,7 @@ def test_update_store_temperature_range_rejects_max_above_safe_ceiling():
     usecase = UpdateStoreTemperatureRangeUsecase(FakeTemperatureRangeRepository(None))
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(current_session(), TemperatureRangeRequest(min_c=24.0, max_c=31.0))
+        usecase.execute(current_session(), min_c=24.0, max_c=31.0)
 
     assert exc_info.value.error_code == MobileErrorCode.INVALID_MOBILE_TEMPERATURE_RANGE
 
@@ -81,7 +80,7 @@ def test_update_store_temperature_range_rejects_non_finite_values(bad):
     usecase = UpdateStoreTemperatureRangeUsecase(FakeTemperatureRangeRepository(None))
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(current_session(), TemperatureRangeRequest(min_c=bad, max_c=27.0))
+        usecase.execute(current_session(), min_c=bad, max_c=27.0)
 
     assert exc_info.value.error_code == MobileErrorCode.INVALID_MOBILE_TEMPERATURE_RANGE
 
@@ -90,6 +89,6 @@ def test_update_store_temperature_range_raises_when_active_policy_does_not_exist
     usecase = UpdateStoreTemperatureRangeUsecase(FakeTemperatureRangeRepository(None))
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(current_session(), TemperatureRangeRequest(min_c=24.0, max_c=27.0))
+        usecase.execute(current_session(), min_c=24.0, max_c=27.0)
 
     assert exc_info.value.error_code == MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND

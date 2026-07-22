@@ -15,8 +15,8 @@ class FakeUpdateMobileBusinessHoursUsecase:
     def __init__(self):
         self.calls = []
 
-    def execute(self, session: CurrentSession, request):
-        self.calls.append({"session": session, "request": request})
+    def execute(self, session: CurrentSession, weekly, overrides):
+        self.calls.append({"session": session, "weekly": weekly, "overrides": overrides})
         return {
             "weekly": {
                 "mon": {"open": "09:00", "close": "22:00"},
@@ -96,6 +96,12 @@ def test_mobile_business_hours_endpoint_returns_success_envelope():
         "message": None,
     }
     assert usecase.calls[0]["session"].store_id == "018ff6f2-7b4a-7000-8d84-54c93f5b8a68"
+    # 라우터가 request를 통째로 넘기지 않고 weekly/overrides로 풀어 넘기는지 확인
+    assert usecase.calls[0]["weekly"].mon.open == "09:00"
+    assert [str(override.date) for override in usecase.calls[0]["overrides"]] == [
+        "2026-09-25",
+        "2026-09-24",
+    ]
 
 
 def test_mobile_business_hours_endpoint_rejects_extra_weekday_key():
