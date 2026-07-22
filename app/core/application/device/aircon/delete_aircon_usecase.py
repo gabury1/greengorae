@@ -20,7 +20,11 @@ class DeleteAirconUsecase:
         self._aircon_service = aircon_service
 
     def execute(self, store_id: UUID, aircon_id: UUID) -> int:
-        """Returns number of unpaired nodes."""
+        """에어컨에 배정된 노드를 전부 해제한 뒤 에어컨을 삭제한다.
+
+        Returns:
+            해제된 노드 수.
+        """
         # store_id를 조회 조건에 함께 넘겨, 남의 매장 에어컨 삭제 시도를 여기서 차단
         # (get_detail이 None이면 이 매장 소유가 아니거나 존재하지 않음 → 삭제 진행 안 함)
         detail = self._aircon_service.get_detail(store_id, aircon_id)

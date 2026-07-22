@@ -57,7 +57,8 @@ class MqttPublisher(CommandPublisher):
         if old_client is not None:
             try:
                 await old_client.__aexit__(None, None, None)
-            except Exception:  # noqa: BLE001 — 죽은 세션 정리 실패는 무시
+            except Exception:
+                # 죽은 세션 정리 실패는 무시 — 기록만 남기고 아래에서 새 연결을 만든다
                 logger.warning(
                     "mqtt dead-session cleanup failed",
                     extra={

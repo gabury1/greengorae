@@ -19,7 +19,11 @@ class UnregisterHubUsecase:
         self._hub_service = hub_service
 
     def execute(self, hub_id: UUID, store_id: UUID) -> int:
-        """Returns number of unpaired nodes."""
+        """허브 등록 해제를 도메인 서비스에 위임한다.
+
+        Returns:
+            해제된 노드 수.
+        """
         # 위 1~4단계는 전부 도메인 서비스가 수행. 유스케이스는 조율만 하고
         # 규칙을 재구현하지 않는다(비즈니스 로직 중복 방지가 이 레이어의 핵심).
         return self._hub_service.unregister(hub_id, store_id)

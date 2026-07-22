@@ -21,7 +21,12 @@ class PairNodesWithAirconUsecase:
         self._node_service = node_service
 
     def execute(self, aircon_id: UUID, nodes: list[dict]) -> None:
-        """nodes: list of {node_type: str, node_id: UUID}"""
+        """배치 규칙을 판정한 뒤 노드를 하나씩 에어컨에 배정한다.
+
+        Args:
+            aircon_id: 배정 대상 에어컨 ID.
+            nodes: `{"node_type": str, "node_id": UUID}` 형태의 항목 목록.
+        """
         # 1~2. 배치 규칙 판정(빈 요청 거부 + 동일 node_type 중복 거부)은 PairingService가 소유.
         #    유스케이스는 정책 판정 → 배정 조율만 한다.
         PairingService.validate_batch(nodes)
