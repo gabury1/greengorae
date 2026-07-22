@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.common.error import AppException, MobileErrorCode
+from app.common.error import AppException, DashboardErrorCode, MobileErrorCode
 from app.core.application.auth import CurrentSession
 from app.core.application.store import GetStoreStatusSnapshotUsecase
 from app.core.domain.models import (
@@ -21,10 +21,12 @@ class FakeMobileHomeRepository:
         snapshot: MobileHomeSnapshot | None,
         zones: list[MobileHomeZoneSnapshot] | None = None,
         savings_inputs: DashboardSavingsEstimateInputs | None = None,
+        savings_error: AppException | None = None,
     ):
         self.snapshot = snapshot
         self.zones = zones or []
         self.savings_inputs = savings_inputs
+        self.savings_error = savings_error
         self.calls = []
         self.zone_calls = []
         self.savings_calls = []
@@ -39,6 +41,11 @@ class FakeMobileHomeRepository:
 
     def get_dashboard_savings_estimate_inputs(self, store_id: str, period: str):
         self.savings_calls.append((store_id, period))
+        # 진짜 저장소 계약을 반영한다 — 매장이 없으면 반환값이 아니라 도메인 에러로 알린다
+        # (`postgres_repo.get_dashboard_savings_estimate_inputs`). savings_error 를 준
+        # 테스트만 이 경로를 탄다.
+        if self.savings_error is not None:
+            raise self.savings_error
         if self.savings_inputs is not None:
             return self.savings_inputs
         return DashboardSavingsEstimateInputs(
@@ -80,9 +87,11 @@ def make_usecase(
     home_snapshot: MobileHomeSnapshot | None,
     zones: list[MobileHomeZoneSnapshot] | None = None,
     savings_inputs: DashboardSavingsEstimateInputs | None = None,
+    savings_error: AppException | None = None,
 ) -> GetStoreStatusSnapshotUsecase:
     return GetStoreStatusSnapshotUsecase(
-        FakeMobileHomeRepository(home_snapshot, zones, savings_inputs), clock=lambda: NOW
+        FakeMobileHomeRepository(home_snapshot, zones, savings_inputs, savings_error),
+        clock=lambda: NOW,
     )
 
 
@@ -301,6 +310,22 @@ def test_mobile_home_calculates_precise_sum_savings_estimate_via_shared_service(
         "basis": "자동제어 전 같은 시간대 기준 대비",
         "is_metered": False,
     }
+
+
+def test_mobile_home_propagates_savings_inputs_domain_error():
+    """저장소가 절감 입력 조회에서 도메인 에러를 던지면 홈 조립이 그걸 그대로 올린다 —
+    삼키고 빈 절감치로 응답하지 않는다."""
+    usecase = make_usecase(
+        snapshot(),
+        savings_error=AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND),
+    )
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute(current_session())
+
+    assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND
+    # raise 경로를 실제로 밟았는지 — 저장소가 호출됐다는 기록으로 확인한다.
+    assert usecase.repo.savings_calls == [(current_session().store_id, "today")]
 
 
 def zone(**overrides) -> MobileHomeZoneSnapshot:
