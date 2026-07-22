@@ -24,6 +24,7 @@ dependencies = [
 dev = [
     "pytest>=9.0",
     "pytest-asyncio>=1.3",
+    "import-linter>=2.0",
 ]
 
 [tool.uv]
@@ -32,6 +33,52 @@ package = false
 [tool.ruff]
 # 한국어 주석·설명이 많은 코드베이스 — 88자는 빡빡, 120자는 헐렁해서 110으로.
 line-length = 110
+
+# 헥사고날 화살표를 리뷰가 아니라 CI가 지키게 한다.
+# 여기 적힌 계약은 전부 "지금 이미 참인 사실"이다 — 도입 시점 위반 0으로 시작해,
+# 앞으로 화살표가 거꾸로 그어지는 순간에만 깨진다(래칫).
+[tool.importlinter]
+root_package = "app"
+# forbidden 계약이 fastapi·sqlalchemy 같은 외부 패키지를 가리키므로 필수.
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "헥사고날 레이어 (위 → 아래만 허용)"
+type = "layers"
+# domain.services → ports(의존성 역전)와 ports → domain.models(시그니처)가 둘 다 있어
+# domain을 한 덩이로 두면 순환으로 보인다. 실제 화살표대로 잘게 쪼개야 성립한다.
+layers = [
+    "app.core.adapters",
+    "app.core.application",
+    "app.core.domain.services",
+    "app.core.ports",
+    "app.core.domain.models",
+]
+
+[[tool.importlinter.contracts]]
+name = "라우터 밖의 core는 조립기를 모른다"
+type = "forbidden"
+# inbound 라우터는 제외한다 — FastAPI Depends() 배선이 거기서 일어나는 게 정상이고,
+# 라우터가 조립 경계 그 자체다.
+source_modules = [
+    "app.core.application",
+    "app.core.domain",
+    "app.core.ports",
+    "app.core.adapters.outbound",
+]
+forbidden_modules = ["app.common.container", "app.common.dependencies", "app.main"]
+
+[[tool.importlinter.contracts]]
+name = "도메인 모델은 프레임워크·DB를 모른다"
+type = "forbidden"
+source_modules = ["app.core.domain.models"]
+forbidden_modules = ["fastapi", "sqlalchemy", "psycopg", "app.core.adapters"]
+
+[[tool.importlinter.contracts]]
+name = "포트는 구현 기술을 모른다"
+type = "forbidden"
+source_modules = ["app.core.ports"]
+forbidden_modules = ["sqlalchemy", "fastapi", "paho"]
 
 [tool.ruff.format]
 # 마지막 인자 뒤 콤마(magic trailing comma)를 남기면 길이와 무관하게 인자를 한 줄씩 편다.
