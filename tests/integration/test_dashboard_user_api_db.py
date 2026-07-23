@@ -834,9 +834,7 @@ def test_list_users_status_filter_excludes_other_statuses(db_client):
     unfiltered_ids = _response_member_ids(client.get("/api/v1/dashboard/users?limit=200"))
     assert {str(OWNER_ID), str(EXTRA_ID)} <= unfiltered_ids
 
-    filtered_ids = _response_member_ids(
-        client.get("/api/v1/dashboard/users?status=suspended&limit=200")
-    )
+    filtered_ids = _response_member_ids(client.get("/api/v1/dashboard/users?status=suspended&limit=200"))
     assert str(EXTRA_ID) in filtered_ids
     assert str(ADMIN_ID) not in filtered_ids
     assert str(OWNER_ID) not in filtered_ids
@@ -866,9 +864,7 @@ def test_list_users_store_id_filter_excludes_members_not_in_store(db_client):
             },
         )
 
-    filtered_ids = _response_member_ids(
-        client.get(f"/api/v1/dashboard/users?store_id={STORE_ID}&limit=200")
-    )
+    filtered_ids = _response_member_ids(client.get(f"/api/v1/dashboard/users?store_id={STORE_ID}&limit=200"))
     assert str(OWNER_ID) in filtered_ids
     assert str(MANAGER_ID) not in filtered_ids
     assert str(ADMIN_ID) not in filtered_ids
@@ -889,7 +885,5 @@ def test_list_users_store_id_filter_ignores_non_active_memberships(db_client):
             {"archived": uuid4(), "owner_id": OWNER_ID, "store_id": STORE_ID},
         )
 
-    filtered_ids = _response_member_ids(
-        client.get(f"/api/v1/dashboard/users?store_id={STORE_ID}&limit=200")
-    )
+    filtered_ids = _response_member_ids(client.get(f"/api/v1/dashboard/users?store_id={STORE_ID}&limit=200"))
     assert str(OWNER_ID) not in filtered_ids

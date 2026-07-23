@@ -16,7 +16,7 @@ from sqlalchemy import create_engine
 
 from app.core.adapters.outbound.persistence.orm.auth import RefreshToken, StoreInvitation
 from app.core.adapters.outbound.persistence.orm.base import Base
-from app.core.adapters.outbound.persistence.orm.member import Member
+from app.core.adapters.outbound.persistence.orm.member import Member, Membership
 
 
 def test_refresh_token_table_matches_migration_columns():
@@ -60,6 +60,61 @@ def test_store_invitation_table_matches_migration_columns():
     # stores가 O6(orm/store.py)에서 매핑돼 store_id → stores.id FK가 복원됐다
     # (모듈 docstring 참조). created_by_member_id → members.id와 함께 두 FK가 남는다.
     fk_targets = {fk.target_fullname for fk in StoreInvitation.__table__.foreign_keys}
+    assert fk_targets == {"members.id", "stores.id"}
+
+
+def test_members_table_matches_migration_columns():
+    # 형제(refresh_tokens·store_invitations)와 같은 파리티 가드 — 마이그레이션
+    # 20260606_0001의 members 17컬럼과 ORM이 어긋나면 빨개진다.
+    columns = {c.name for c in Member.__table__.columns}
+    assert columns == {
+        "id",
+        "email",
+        "name",
+        "phone",
+        "birthdate",
+        "gender",
+        "region",
+        "oauth_provider",
+        "oauth_subject",
+        "is_platform_admin",
+        "status",
+        "withdrawn_at",
+        "terms_agreed_at",
+        "privacy_agreed_at",
+        "marketing_opt_in",
+        "created_at",
+        "updated_at",
+    }
+    assert Member.__table__.c.id.primary_key
+    assert Member.__table__.c.email.nullable
+    assert not Member.__table__.c.name.nullable
+    assert not Member.__table__.c.oauth_provider.nullable
+    assert not Member.__table__.c.oauth_subject.nullable
+    assert not Member.__table__.c.is_platform_admin.nullable
+    assert not Member.__table__.c.status.nullable
+    assert Member.__table__.c.withdrawn_at.nullable
+    # members는 루트 테이블 — 나가는 FK가 없다.
+    assert {fk.target_fullname for fk in Member.__table__.foreign_keys} == set()
+
+
+def test_memberships_table_matches_migration_columns():
+    columns = {c.name for c in Membership.__table__.columns}
+    assert columns == {
+        "id",
+        "member_id",
+        "store_id",
+        "store_role",
+        "status",
+        "created_at",
+        "updated_at",
+    }
+    assert Membership.__table__.c.id.primary_key
+    assert not Membership.__table__.c.member_id.nullable
+    assert not Membership.__table__.c.store_id.nullable
+    assert not Membership.__table__.c.store_role.nullable
+    assert not Membership.__table__.c.status.nullable
+    fk_targets = {fk.target_fullname for fk in Membership.__table__.foreign_keys}
     assert fk_targets == {"members.id", "stores.id"}
 
 

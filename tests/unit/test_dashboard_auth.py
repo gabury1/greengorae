@@ -106,6 +106,31 @@ def test_verify_dashboard_admin_rejects_when_no_platform_admin_row_exists():
     assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_FORBIDDEN
 
 
+def test_verify_dashboard_admin_rejects_unverified_email():
+    # email_verified=False면 신원을 신뢰할 수 없어 승격 후보에서 배제(403).
+    # 검증 안 된 이메일이 pending 관리자 계정을 낚아채지 못하도록, bind(승격) 경로에
+    # 도달하기 전에 차단돼야 한다.
+    claims = DashboardTokenClaims(
+        oauth_subject="supabase-sub-4",
+        email="admin@example.com",
+        email_verified=False,
+    )
+    pending = DashboardAdminSession(
+        member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a69",
+        email="admin@example.com",
+    )
+    repo = FakeDashboardAdminRepository(pending_admin=pending)
+    usecase = VerifyDashboardAdminUsecase(FakeDashboardTokenVerifier(claims), repo)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute("Bearer dashboard-token")
+
+    assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_FORBIDDEN
+    # 조회/승격 경로에 아예 진입하지 않았음을 확인 — 미검증 이메일이 차단선을 넘지 못한다.
+    assert repo.subject_calls == []
+    assert repo.pending_calls == []
+
+
 def test_verify_dashboard_admin_requires_bearer_token():
     usecase = VerifyDashboardAdminUsecase(
         FakeDashboardTokenVerifier(None),

@@ -75,17 +75,32 @@ class FakeRepo:
         self.memberships = {MEMBERSHIP_ID: membership()}
         self.calls = []
 
-    def list_users(self, **kwargs):
-        self.calls.append(("list_users", kwargs))
+    # Fake 시그니처를 포트(DashboardUserRepository)와 1:1로 맞춘다 — 포트 파라미터를
+    # 이름만 바꿔도 여기가 TypeError로 빨개져, keyword 계약 드리프트를 유스케이스 테스트가 잡는다.
+    def list_users(self, *, query=None, status=None, store_id=None, limit=50):
+        self.calls.append(
+            ("list_users", {"query": query, "status": status, "store_id": store_id, "limit": limit})
+        )
         return DashboardUserList(items=list(self.users.values()), total=len(self.users))
 
     def get_user(self, member_id):
         self.calls.append(("get_user", member_id))
         return self.users.get(member_id)
 
-    def create_user(self, **kwargs):
-        self.calls.append(("create_user", kwargs))
-        created = user(member_id=OTHER_MEMBER_ID, is_platform_admin=kwargs["is_platform_admin"])
+    def create_user(self, *, email, name, phone, is_platform_admin, membership=None):
+        self.calls.append(
+            (
+                "create_user",
+                {
+                    "email": email,
+                    "name": name,
+                    "phone": phone,
+                    "is_platform_admin": is_platform_admin,
+                    "membership": membership,
+                },
+            )
+        )
+        created = user(member_id=OTHER_MEMBER_ID, is_platform_admin=is_platform_admin)
         self.users[OTHER_MEMBER_ID] = created
         return created
 
@@ -103,23 +118,33 @@ class FakeRepo:
             return None
         return list(self.memberships.values())
 
-    def create_or_reactivate_membership(self, **kwargs):
-        self.calls.append(("create_or_reactivate_membership", kwargs))
-        return membership(member_id=kwargs["member_id"], role=kwargs["store_role"])
+    def create_or_reactivate_membership(self, *, member_id, store_id, store_role):
+        self.calls.append(
+            (
+                "create_or_reactivate_membership",
+                {"member_id": member_id, "store_id": store_id, "store_role": store_role},
+            )
+        )
+        return membership(member_id=member_id, role=store_role)
 
-    def update_membership(self, **kwargs):
-        self.calls.append(("update_membership", kwargs))
-        return self.memberships.get(kwargs["membership_id"])
+    def update_membership(self, *, member_id, membership_id, fields):
+        self.calls.append(
+            ("update_membership", {"member_id": member_id, "membership_id": membership_id, "fields": fields})
+        )
+        return self.memberships.get(membership_id)
 
-    def archive_membership(self, **kwargs):
-        self.calls.append(("archive_membership", kwargs))
-        return membership(member_id=kwargs["member_id"], status="archived")
+    def archive_membership(self, *, member_id, membership_id):
+        self.calls.append(("archive_membership", {"member_id": member_id, "membership_id": membership_id}))
+        # 포트 계약: 대상 멤버십이 없으면 None(→ 유스케이스가 NOT_FOUND로 승격).
+        if membership_id not in self.memberships:
+            return None
+        return membership(member_id=member_id, status="archived")
 
-    def transfer_store_owner(self, **kwargs):
-        self.calls.append(("transfer_store_owner", kwargs))
+    def transfer_store_owner(self, *, store_id, member_id):
+        self.calls.append(("transfer_store_owner", {"store_id": store_id, "member_id": member_id}))
         return DashboardOwnerTransfer(
-            store_id=kwargs["store_id"],
-            owner=membership(member_id=kwargs["member_id"], role="owner"),
+            store_id=store_id,
+            owner=membership(member_id=member_id, role="owner"),
             previous_owner=None,
         )
 
@@ -247,3 +272,38 @@ def test_membership_mutations_delegate_to_repository():
         "archive_membership",
         "transfer_store_owner",
     ]
+
+
+# 저장소가 None(미존재)을 돌려줄 때 유스케이스가 NOT_FOUND로 승격하는 세 경로.
+# 유스케이스의 `if x is None: raise` 가드가 없으면, 라우터가 None을 응답 매퍼에 넘겨
+# AttributeError → 404여야 할 것이 500이 된다. 단 어느 매퍼인지는 경로마다 다르다:
+#   update_user·suspend_user  → dashboard_router._user_response(None)     (:232·:262)
+#   archive_membership        → dashboard_router._membership_response(None) (:326)  ← 에러코드도 MEMBERSHIP_NOT_FOUND
+MISSING_MEMBER_ID = UUID("55555555-5555-7555-8555-555555555555")
+
+
+def test_update_user_missing_member_maps_to_not_found():
+    repo = FakeRepo()
+    with pytest.raises(AppException) as exc:
+        UpdateDashboardUserUsecase(repo).execute(MISSING_MEMBER_ID, {"name": "새이름"}, ADMIN)
+
+    assert exc.value.error_code == DashboardErrorCode.DASHBOARD_USER_NOT_FOUND
+
+
+def test_suspend_user_missing_member_maps_to_not_found():
+    repo = FakeRepo()
+    with pytest.raises(AppException) as exc:
+        SuspendDashboardUserUsecase(repo).execute(MISSING_MEMBER_ID, ADMIN)
+
+    assert exc.value.error_code == DashboardErrorCode.DASHBOARD_USER_NOT_FOUND
+
+
+def test_archive_membership_missing_maps_to_not_found():
+    repo = FakeRepo()
+    with pytest.raises(AppException) as exc:
+        ArchiveDashboardMembershipUsecase(repo).execute(
+            member_id=MEMBER_ID,
+            membership_id=MISSING_MEMBER_ID,
+        )
+
+    assert exc.value.error_code == DashboardErrorCode.DASHBOARD_MEMBERSHIP_NOT_FOUND

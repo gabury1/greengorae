@@ -51,6 +51,8 @@ _OWNER_MEMBERSHIP_ID = uuid4()
 _CONSUMER_MEMBER_ID = uuid4()
 _STAFF_MEMBER_ID = uuid4()
 _ARCHIVED_STORE_ID = uuid4()
+_SUSPENDED_MEMBER_ID = uuid4()
+_REJOIN_MEMBER_ID = uuid4()
 
 
 def _hash_key(key: str) -> str:
@@ -95,7 +97,15 @@ def _cleanup(engine):
             conn.execute(text("delete from store_invitations where store_id = :s"), {"s": sid})
             conn.execute(text("delete from memberships where store_id = :s"), {"s": sid})
             conn.execute(text("delete from stores where id = :s"), {"s": sid})
-        for mid in (_MEMBER_ID, _OWNER_MEMBER_ID, _CONSUMER_MEMBER_ID, _STAFF_MEMBER_ID):
+        for mid in (
+            _MEMBER_ID,
+            _OWNER_MEMBER_ID,
+            _CONSUMER_MEMBER_ID,
+            _STAFF_MEMBER_ID,
+            _SUSPENDED_MEMBER_ID,
+            _REJOIN_MEMBER_ID,
+        ):
+            conn.execute(text("delete from memberships where member_id = :m"), {"m": mid})
             conn.execute(text("delete from members where id = :m"), {"m": mid})
 
 
@@ -519,3 +529,182 @@ def test_i6_unknown_admin_member_is_nulled_not_500(engine):
         )
     assert row is not None
     assert row["created_by_member_id"] is None
+
+
+def _make_repo():
+    return PostgresMemberRepository(
+        sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET
+    )
+
+
+# ── I-8: use_invitation 실패 사유별 실 DB 케이스 ────────────────────────────────
+# 정상 소비가 아닌 초대는 메인 SELECT가 None을 돌려 _raise_invitation_error로 넘어가고,
+# 거기서 사유별 분기가 갈린다. 아래는 그 분기들(ALREADY_USED·EXPIRED·STORE_NOT_ACTIVE·
+# MEMBER_NOT_ALLOWED·ALREADY_HAS_STORE)이 실 Postgres에서 실제로 켜지는지 확인한다.
+
+
+def test_i9_used_invitation_maps_to_already_used(engine):
+    key = "USEDKEY012345678"
+    with engine.begin() as conn:
+        _seed_member(conn, _CONSUMER_MEMBER_ID)
+        conn.execute(
+            text(
+                """
+                insert into store_invitations
+                    (id, store_id, code_hash, invite_role, expires_at, used_at)
+                values
+                    (:id, :s, :h, 'owner', now() + interval '7 days', now())
+                """
+            ),
+            {"id": uuid4(), "s": _STORE_ID, "h": _hash_key(key)},
+        )
+
+    with pytest.raises(AppException) as exc_info:
+        _make_repo().use_invitation_to_create_membership(_CONSUMER_MEMBER_ID, key)
+
+    assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_ALREADY_USED
+
+
+def test_i10_expired_invitation_maps_to_expired(engine):
+    key = "EXPRKEY012345678"
+    with engine.begin() as conn:
+        _seed_member(conn, _CONSUMER_MEMBER_ID)
+        conn.execute(
+            text(
+                """
+                insert into store_invitations
+                    (id, store_id, code_hash, invite_role, expires_at)
+                values
+                    (:id, :s, :h, 'owner', now() - interval '1 minute')
+                """
+            ),
+            {"id": uuid4(), "s": _STORE_ID, "h": _hash_key(key)},
+        )
+
+    with pytest.raises(AppException) as exc_info:
+        _make_repo().use_invitation_to_create_membership(_CONSUMER_MEMBER_ID, key)
+
+    assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_EXPIRED
+
+
+def test_i11_invitation_on_archived_store_maps_to_store_not_active(engine):
+    # 초대 자체는 신선하지만 매장이 ARCHIVED — 소비 게이트(ACTIVE/ONBOARDING)에서 거부.
+    key = "ARCHKEY012345678"
+    with engine.begin() as conn:
+        _seed_member(conn, _CONSUMER_MEMBER_ID)
+        conn.execute(
+            text(
+                """
+                insert into store_invitations
+                    (id, store_id, code_hash, invite_role, expires_at)
+                values
+                    (:id, :s, :h, 'owner', now() + interval '7 days')
+                """
+            ),
+            {"id": uuid4(), "s": _ARCHIVED_STORE_ID, "h": _hash_key(key)},
+        )
+
+    with pytest.raises(AppException) as exc_info:
+        _make_repo().use_invitation_to_create_membership(_CONSUMER_MEMBER_ID, key)
+
+    assert exc_info.value.error_code == AuthErrorCode.AUTH_STORE_NOT_ACTIVE
+
+
+def test_i12_suspended_member_maps_to_member_not_allowed(engine):
+    key = "SUSPKEY012345678"
+    with engine.begin() as conn:
+        _seed_member(conn, _SUSPENDED_MEMBER_ID)
+        conn.execute(
+            text("update members set status = 'suspended' where id = :m"),
+            {"m": _SUSPENDED_MEMBER_ID},
+        )
+        conn.execute(
+            text(
+                """
+                insert into store_invitations
+                    (id, store_id, code_hash, invite_role, expires_at)
+                values
+                    (:id, :s, :h, 'owner', now() + interval '7 days')
+                """
+            ),
+            {"id": uuid4(), "s": _STORE_ID, "h": _hash_key(key)},
+        )
+
+    with pytest.raises(AppException) as exc_info:
+        _make_repo().use_invitation_to_create_membership(_SUSPENDED_MEMBER_ID, key)
+
+    assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED
+
+
+def test_i13_member_with_active_store_maps_to_already_has_store(engine):
+    # 이미 다른 매장에 active 멤버십이 있는 member — 메인 SELECT의 ~exists 게이트가 막아
+    # _raise_invitation_error로 넘어가고, 두 번째 SELECT(_MembershipEntity active 조회)가
+    # 실 DB에서 컴파일·실행되며 ALREADY_HAS_STORE를 낸다. _OWNER_MEMBER_ID는 fixture가
+    # _OWNER_STORE_ID에 active owner 멤버십을 심어 둔 계정이다.
+    key = "HASSTORE23456789"
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into store_invitations
+                    (id, store_id, code_hash, invite_role, expires_at)
+                values
+                    (:id, :s, :h, 'owner', now() + interval '7 days')
+                """
+            ),
+            {"id": uuid4(), "s": _STORE_ID, "h": _hash_key(key)},
+        )
+
+    with pytest.raises(AppException) as exc_info:
+        _make_repo().use_invitation_to_create_membership(_OWNER_MEMBER_ID, key)
+
+    assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE
+
+
+# ── I-7: 멤버십 유일성 IntegrityError → AUTH_MEMBER_ALREADY_HAS_STORE 번역 ──────
+
+
+def test_i14_rejoin_same_store_translates_unique_violation(engine):
+    # member가 같은 매장에 archived 멤버십을 이미 갖고 있으면, 초대 소비 시 새 active
+    # 멤버십 INSERT가 uq_memberships_member_id_store_id((member_id, store_id) 전체 유일)를
+    # 위반한다. 앱 선검증(~exists active)은 archived라 통과하므로 이 위반은 DB에서만 드러나고,
+    # _is_membership_uniqueness_integrity_error가 psycopg diag.constraint_name으로 이를 잡아
+    # AUTH_MEMBER_ALREADY_HAS_STORE로 번역한다(postgres_member_repository.py:277-278).
+    # 참고: 문서가 지목한 uq_memberships_active_member_one_store(status='active' 부분 유일)는
+    # 앱 선검증이 같은 조건을 먼저 막아, 단일 트랜잭션 테스트로는 결정적으로 위반시킬 수 없다
+    # (동시성 레이스에서만 발생). 둘 다 같은 번역 집합에 있어 함수의 실 DB 경로는 이 케이스로 검증된다.
+    key = "REJOIN0123456789"
+    with engine.begin() as conn:
+        _seed_member(conn, _REJOIN_MEMBER_ID)
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values (:id, :m, :s, 'staff', 'archived')
+                """
+            ),
+            {"id": uuid4(), "m": _REJOIN_MEMBER_ID, "s": _STORE_ID},
+        )
+        conn.execute(
+            text(
+                """
+                insert into store_invitations
+                    (id, store_id, code_hash, invite_role, expires_at)
+                values
+                    (:id, :s, :h, 'staff', now() + interval '7 days')
+                """
+            ),
+            {"id": uuid4(), "s": _STORE_ID, "h": _hash_key(key)},
+        )
+
+    with pytest.raises(AppException) as exc_info:
+        _make_repo().use_invitation_to_create_membership(_REJOIN_MEMBER_ID, key)
+
+    assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE
+    # 위반으로 롤백돼 새 active 멤버십은 생기지 않았다.
+    with engine.connect() as conn:
+        active_count = conn.execute(
+            text("select count(*) from memberships where member_id = :m and status = 'active'"),
+            {"m": _REJOIN_MEMBER_ID},
+        ).scalar()
+    assert active_count == 0
