@@ -8,8 +8,8 @@
 주의: 중복 발급·rate limit·매장 부재 같은 실제 규칙 판정은 이 유스케이스가 아니라
       저장소(어댑터) 쪽에 있다 — 여기서 찾지 말 것.
 주요 협력자:
-  - ports.auth_repository.AuthRepository (저장/검증을 담당하는 outbound 포트)
-  - ports.auth_repository.StoreInvitationIssued (발급 결과 DTO)
+  - ports.repositories.member_repository.MemberRepository (저장/검증을 담당하는 outbound 포트)
+  - domain.models.auth.StoreInvitationIssued (발급 결과 DTO)
 """
 
 import secrets

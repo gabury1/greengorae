@@ -65,56 +65,28 @@ def _membership_context_select(member_id: UUID, store_id: UUID | None = None):
 
 
 class PostgresAuthRepository:
-    """인증/매장연결 저장소 — O5 ORM화(07-ORM-전환-설계.md §5-1 확장, §8 O5).
+    """인증 저장소 어댑터 — 활성 멤버십 컨텍스트 조회와 refresh token 수명주기를
+    Postgres에 SQLAlchemy 표현식으로 구현한다(포트 `AuthRepository` 구현).
 
-    entity CRUD(초대 수락 시 멤버십 생성, 초대키 발급/폐기, refresh token
-    생성/조회/회전/폐기)와 초대 lock+검증 read·발급/폐기 가드 read는 모두
-    SQLAlchemy 표현식(`select()`/`update()`/`with_for_update()`/`exists()` 등,
-    §4-1 select()-only 규약)으로 표현한다. 초대 lock+검증 SELECT
-    (`use_invitation_to_create_membership`), `create_store_invitation`/
-    `revoke_active_store_invitation`의 `stores` 락(`FOR UPDATE`)·rate-limit·
-    존재확인 가드, `_raise_invitation_error`의 진단 read는 raw `text()`에서
-    Core 표현식으로 이식됐다 — `FOR UPDATE OF si`는 `.with_for_update(of=
-    _StoreInvitationEntity)`, `now() - make_interval(secs => N)` 쿨다운은
-    bind되는 `timedelta`(psycopg가 interval로 송신)로 등가 이식한다.
+    공개 메서드:
+    - `find_active_membership_context_by_member_id` /
+      `find_active_membership_context_by_member_id_and_store_id` — members+stores+
+      memberships 조인 read. 둘 다 모듈 레벨 `_membership_context_select()`를
+      공유하고, `_context()`가 orm 엔티티 튜플을 포트 값객체
+      `AuthMembershipContext`로 변환한다. `_and_store_id` 변형은 특정 매장으로
+      좁힌다.
+    - `ensure_dev_membership_context` — dev 전용 시드 경로. 구현은 `dev_seed`
+      모듈에 위임하고(순환 import 회피용 지연 import), 저장소는 포트 시그니처만
+      얇게 유지한다.
+    - `create_refresh_token` / `find_refresh_token` / `rotate_refresh_token` /
+      `revoke_refresh_token` — refresh token 발급·조회·회전·폐기. 발급은 같은
+      member의 기존 활성 토큰을 먼저 폐기(`revoked_at`)한 뒤 새 토큰을 넣는다.
+      회전은 현재 토큰이 활성일 때만 성공하고(그렇지 않으면
+      `AUTH_REFRESH_TOKEN_REVOKED`), 새 토큰을 넣는다. 폐기는 멱등이다
+      (`coalesce`로 이미 폐기된 시각을 보존).
 
-    이제 raw `text()` SQL은 이 어댑터에 하나도 없다 — 아래 세 부류까지 전량
-    SQLAlchemy Core 표현식으로 이식됐다(원자성/결과 동일성은 라이브 DB parity로
-    검증):
-    - `find_or_create_member_by_oauth`의 claim-or-upsert — 조건부 claim
-      (`update(...).returning(...).cte("claimed")`) + `pg_insert(...).from_select
-      (...).on_conflict_do_update(...)` upsert를 `union_all(...).limit(1)`로 묶은
-      단일 CTE 문. `session.add()`로 쪼개지 않아 원자성을 유지한다(O1 INSERT…
-      SELECT/O4 `upsert_hub`와 같은 클래스). `:can_claim_pending`/`:pending_subject`
-      /`:email_normalized`/`:insert_name`은 이름 있는 `bindparam`으로 실린다.
-    - `find_active_membership_context_by_member_id(_and_store_id)` — members+
-      stores+memberships 조인 합성 dataclass read를 모듈 레벨
-      `_membership_context_select()` Core select로 공유 표현한다.
-    - `ensure_dev_membership_context`/`_ensure_dev_mobile_test_data` — dev
-      전용 시드 경로. 매핑된 런타임 엔티티(`orm/` 패키지) 대상
-      `pg_insert(...).on_conflict_do_update(...)`(부분 유니크 인덱스 타깃은
-      `index_where=`로) upsert + `func.jsonb_build_object/array` jsonb 시드 +
-      `now() - literal(timedelta)` interval로 표현. 개발 전용 경로도 정책상
-      동일하게 표현식화한다.
-
-    `stores`/`aircons`/`hubs`/`nodes`/`control_policies`/`sensor_readings`/
-    `comfort_feedback`/`control_decisions`/`device_commands`는 이제 declarative
-    엔티티(`orm/` 패키지)로 매핑됐다 — 과거 이 어댑터 상단에
-    두던 경량 `table()` Core 핸들 9개를 걷어내고 엔티티로 교체했다. 잠금·가드·
-    조인 read는 `select(_StoreEntity.…)`/`.with_for_update()`로 원자성을 그대로
-    유지하고, dev seed upsert도 각 엔티티에 `pg_insert`한다. advisory 락
-    (`_email_normalized` 클레임)은 O3와 동형으로 `func.pg_advisory_xact_lock(
-    func.hashtext(func.lower(...)))`로 이식한다(§7 R5). `members`/`memberships`
-    엔티티는 O3(`orm/member.py`)가, `stores`는 O6(`orm/store.py`)가, 나머지는
-    `orm/` 패키지의 각 파일이 이미 매핑한 것을 재사용— 같은 테이블을 이 어댑터에서
-    다시 매핑하지 않는다. 파일별 테이블 슬라이스는 `orm/__init__.py` docstring이 단일 출처.
-
-    메서드 하나 = `Session` 하나(open→flush→commit/rollback→close, §4-4) —
-    구 "메서드=트랜잭션"(`engine.begin()`) 경계를 그대로 보존한다.
-
-    O5는 auth의 독립 엔진(구 `postgres_auth_repository.py:58 create_engine`)을
-    완전히 제거한다 — container가 소유한 프로세스 단일 `sessionmaker`를
-    주입받는다(§4-3/§4-4, O0-1/O0-2에서 예고된 2엔진→1엔진 병합의 완결).
+    메서드 하나 = `Session` 하나(open→flush→commit/rollback→close) — 메서드=트랜잭션
+    경계를 유지한다. 생성자로 주입받은 `sessionmaker`를 사용한다.
     """
 
     def __init__(self, session_factory: sessionmaker[Session]):

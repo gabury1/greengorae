@@ -1,9 +1,9 @@
 """매장 owner 초대(연결 키) 폐기 유스케이스.
 
 목적: 특정 매장의 활성 owner 초대를 무효화한다.
-핵심책임: AuthRepository 포트에 폐기를 위임하고, 폐기 건수를 담은 결과 DTO를 구성해 반환.
+핵심책임: MemberRepository 포트에 폐기를 위임하고, 폐기 건수를 담은 결과 DTO를 구성해 반환.
 주요 협력자:
-  - 포트: AuthRepository.revoke_active_store_invitation (실제 폐기 수행 지점)
+  - 포트: MemberRepository.revoke_active_store_invitation (실제 폐기 수행 지점)
   - 계약/DTO: StoreInvitationRevoked (유스케이스 결과 표현)
 """
 
