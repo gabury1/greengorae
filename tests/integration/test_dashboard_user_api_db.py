@@ -354,6 +354,52 @@ def test_self_suspend_is_blocked(db_client):
     assert response.json()["code"] == "DASHBOARD_SELF_LOCKOUT_FORBIDDEN"
 
 
+def test_patch_self_platform_admin_demotion_is_blocked_through_dto(db_client):
+    # 라우터의 req.model_dump(exclude_unset=True) → _would_self_lockout("is_platform_admin") 계약을
+    # DTO 필드명째로 건너는 유일한 커버. 필드명이나 model_dump 인자가 바뀌면 가드가 조용히 꺼진다.
+    client, engine = db_client
+
+    response = client.patch(
+        f"/api/v1/dashboard/users/{ADMIN_ID}",
+        json={"is_platform_admin": False},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "DASHBOARD_SELF_LOCKOUT_FORBIDDEN"
+    # 가드가 저장소에 닿기 전에 막았는지 확인 — 관리자 권한이 DB에 그대로 남아야 한다.
+    with engine.connect() as conn:
+        still_admin = conn.execute(
+            text("select is_platform_admin from members where id = :id"),
+            {"id": ADMIN_ID},
+        ).scalar_one()
+    assert still_admin is True
+
+
+def test_patch_self_status_suspended_is_blocked_through_dto(db_client):
+    # DELETE 경로(test_self_suspend_is_blocked)와 달리 PATCH status는 UpdateDashboardUserUsecase를
+    # 거쳐 fields={"status":"suspended"}로 _would_self_lockout에 닿는다. 두 층을 잇는 커버.
+    client, engine = db_client
+
+    response = client.patch(
+        f"/api/v1/dashboard/users/{ADMIN_ID}",
+        json={"status": "suspended"},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "DASHBOARD_SELF_LOCKOUT_FORBIDDEN"
+    with engine.connect() as conn:
+        row = (
+            conn.execute(
+                text("select status, withdrawn_at from members where id = :id"),
+                {"id": ADMIN_ID},
+            )
+            .mappings()
+            .first()
+        )
+    assert row["status"] == "active"
+    assert row["withdrawn_at"] is None
+
+
 def test_last_owner_suspend_is_blocked(db_client):
     client, engine = db_client
     with engine.begin() as conn:

@@ -95,8 +95,9 @@ class SuspendDashboardUserUsecase:
         self.repository = repository
 
     def execute(self, member_id: UUID, admin: DashboardAdminSession):
-        # 자기 자신 정지 = 즉시 자기잠금이므로 금지. UUID 타입 불일치 대비 str로 비교.
-        if str(member_id) == str(admin.member_id):
+        # 자기 자신 정지 = 즉시 자기잠금. suspend는 fields={"status":"suspended"}의 특수화라
+        # UpdateDashboardUserUsecase와 같은 판정 헬퍼로 합류한다(규칙 분기 방지).
+        if _would_self_lockout(member_id, {"status": "suspended"}, admin):
             raise AppException(DashboardErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN)
         user = self.repository.suspend_user(member_id)
         if user is None:
