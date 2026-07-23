@@ -83,5 +83,3 @@ class DashboardErrorCode(BaseErrorCode):
         HTTPStatus.FORBIDDEN,
         "자기 자신의 Dashboard 관리자 접근을 끊을 수 없습니다",
     )
-    # 회원 데이터 물리 삭제 자체를 정책상 금지(감사·복구 위해 soft-delete만 허용) → 405.
-    DASHBOARD_HARD_DELETE_FORBIDDEN = (HTTPStatus.METHOD_NOT_ALLOWED, "회원 물리 삭제는 허용되지 않습니다")

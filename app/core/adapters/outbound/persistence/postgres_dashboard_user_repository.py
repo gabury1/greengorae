@@ -559,7 +559,7 @@ class PostgresDashboardUserRepository:
             conn.execute(
                 text(
                     """
-                select id, email, status, withdrawn_at, oauth_provider, oauth_subject
+                select id, email, status, oauth_subject
                 from members
                 where id = :member_id
                 for update

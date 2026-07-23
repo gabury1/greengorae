@@ -73,7 +73,6 @@ from app.core.application import (
     UpdateAirconUsecase,
     UpdateDashboardMembershipUsecase,
     UpdateDashboardUserUsecase,
-    VerifyDashboardAdminUsecase,
 )
 from app.core.application.store import (
     CreateStoreUsecase,
@@ -223,10 +222,6 @@ def get_dashboard_manual_control_usecase(request: Request) -> ManualControlUseca
 
 def get_dashboard_savings_estimate_usecase(request: Request) -> GetSavingsEstimateUsecase:
     return get_container(request).get_dashboard_savings_estimate_usecase
-
-
-def get_verify_dashboard_admin_usecase(request: Request) -> VerifyDashboardAdminUsecase:
-    return get_container(request).verify_dashboard_admin_usecase
 
 
 def get_list_dashboard_users_usecase(request: Request) -> ListDashboardUsersUsecase:

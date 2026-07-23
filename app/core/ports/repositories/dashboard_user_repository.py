@@ -65,7 +65,8 @@ class DashboardInitialMembership:
 
 @dataclass(frozen=True)
 class DashboardOwnerTransfer:
-    # 소유권 이전 결과: 새 owner와, 있었다면 강등된 previous_owner를 함께 반환.
+    # 소유권 이전 결과: 새 owner를 반환. previous_owner는 현재 항상 None이다
+    # (기존 owner 강등은 이 연산 범위 밖 — 스키마상 다중 owner 허용). 필드는 API 계약상 유지.
     store_id: UUID
     owner: DashboardUserMembership
     previous_owner: DashboardUserMembership | None
