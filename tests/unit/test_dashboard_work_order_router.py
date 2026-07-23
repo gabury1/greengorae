@@ -32,13 +32,31 @@ class FakeCreateUsecase:
     def __init__(self):
         self.calls = []
 
-    def execute(self, **kwargs):
+    def execute(
+        self,
+        store_id,
+        installer_name,
+        installer_phone,
+        scheduled_date,
+        note,
+        hub_ids,
+        node_ids,
+    ):
+        kwargs = {
+            "store_id": store_id,
+            "installer_name": installer_name,
+            "installer_phone": installer_phone,
+            "scheduled_date": scheduled_date,
+            "note": note,
+            "hub_ids": hub_ids,
+            "node_ids": node_ids,
+        }
         self.calls.append(kwargs)
         return WorkOrderDetail(
             id=WO_ID,
-            store_id=kwargs["store_id"],
-            installer_name=kwargs["installer_name"],
-            scheduled_date=kwargs["scheduled_date"],
+            store_id=store_id,
+            installer_name=installer_name,
+            scheduled_date=scheduled_date,
             store_name="매장",
         )
 
