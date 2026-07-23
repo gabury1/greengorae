@@ -16,7 +16,7 @@ from datetime import date
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import func, insert, literal, select, text, update
+from sqlalchemy import case, func, insert, literal, select, text, update
 from sqlalchemy.engine import Engine
 from uuid6 import uuid7
 
@@ -34,11 +34,35 @@ from app.core.domain.models.work_order import (
     WorkOrderSummary,
 )
 
-# 목록/상세가 공유하는 work_orders 컬럼 목록 — SELECT마다 "w." 접두를 붙여 재사용한다.
-_WORK_ORDER_COLUMNS = (
-    "id, store_id, installer_name, installer_phone, scheduled_date, "
-    "status, note, completed_at, canceled_at, created_at"
+# 목록/상세가 공유하는 work_orders 컬럼 — 엔티티 속성을 그대로 select해 WorkOrder(Summary/Detail)로 매핑한다.
+_WORK_ORDER_SELECT_COLUMNS = (
+    WorkOrder.id,
+    WorkOrder.store_id,
+    WorkOrder.installer_name,
+    WorkOrder.installer_phone,
+    WorkOrder.scheduled_date,
+    WorkOrder.status,
+    WorkOrder.note,
+    WorkOrder.completed_at,
+    WorkOrder.canceled_at,
+    WorkOrder.created_at,
 )
+
+
+def _work_order_fields(row) -> dict:
+    """SELECT한 work_orders 컬럼 row를 WorkOrder(Summary/Detail) 공통 필드 dict로."""
+    return {
+        "id": row.id,
+        "store_id": row.store_id,
+        "installer_name": row.installer_name,
+        "installer_phone": row.installer_phone,
+        "scheduled_date": row.scheduled_date,
+        "status": row.status,
+        "note": row.note,
+        "completed_at": row.completed_at,
+        "canceled_at": row.canceled_at,
+        "created_at": row.created_at,
+    }
 
 
 class PostgresWorkOrderRepository:
@@ -131,37 +155,38 @@ class PostgresWorkOrderRepository:
         store_id: Optional[UUID] = None,
         limit: int = 50,
     ) -> list[WorkOrderSummary]:
-        # 선택적 필터를 동적 WHERE로 조립 — 값은 바인드 파라미터로만 넘겨 인젝션 차단.
-        clauses, params = [], {"limit": limit}
-        if status:
-            clauses.append("w.status = :status")
-            params["status"] = status
-        if store_id:
-            clauses.append("w.store_id = cast(:store_id as uuid)")
-            params["store_id"] = str(store_id)
-        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        with self.engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    text(
-                        f"""
-                    SELECT {", ".join("w." + c.strip() for c in _WORK_ORDER_COLUMNS.split(","))},
-                           s.name AS store_name,
-                           (SELECT count(*) FROM work_order_devices d
-                             WHERE d.work_order_id = w.id) AS device_count
-                    FROM work_orders w
-                    JOIN stores s ON s.id = w.store_id
-                    {where}
-                    ORDER BY w.scheduled_date ASC, w.created_at ASC
-                    LIMIT :limit
-                    """
-                    ),
-                    params,
-                )
-                .mappings()
-                .all()
+        # 상관 서브쿼리로 작업서별 장치 수를 센다(WorkOrder를 자동 상관).
+        device_count = (
+            select(func.count())
+            .select_from(WorkOrderDeviceEntity)
+            .where(WorkOrderDeviceEntity.work_order_id == WorkOrder.id)
+            .scalar_subquery()
+        )
+        stmt = (
+            select(
+                *_WORK_ORDER_SELECT_COLUMNS,
+                Store.name.label("store_name"),
+                device_count.label("device_count"),
             )
-        return [WorkOrderSummary(**dict(row)) for row in rows]
+            .join(Store, Store.id == WorkOrder.store_id)
+            .order_by(WorkOrder.scheduled_date.asc(), WorkOrder.created_at.asc())
+            .limit(limit)
+        )
+        # 선택적 필터 — 값은 바인드 파라미터로만 넘겨 인젝션 차단(Core 파라미터화).
+        if status:
+            stmt = stmt.where(WorkOrder.status == status)
+        if store_id:
+            stmt = stmt.where(WorkOrder.store_id == store_id)
+        with self.engine.connect() as conn:
+            rows = conn.execute(stmt).all()
+        return [
+            WorkOrderSummary(
+                **_work_order_fields(row),
+                store_name=row.store_name,
+                device_count=row.device_count,
+            )
+            for row in rows
+        ]
 
     def complete_work_order(self, work_order_id: UUID) -> WorkOrderCloseResult:
         # 완료 = 터미널 전이 + 매장 승격(ONBOARDING→ACTIVE).
@@ -234,57 +259,49 @@ class PostgresWorkOrderRepository:
 
     def _fetch_detail(self, conn, work_order_id: UUID) -> Optional[WorkOrderDetail]:
         # conn을 인자로 받아 재사용 — 커밋 전 트랜잭션 안(_close)에서도, 독립 조회에서도 같은 경로.
-        row = (
-            conn.execute(
-                text(
-                    f"""
-                SELECT {", ".join("w." + c.strip() for c in _WORK_ORDER_COLUMNS.split(","))},
-                       s.name AS store_name
-                FROM work_orders w
-                JOIN stores s ON s.id = w.store_id
-                WHERE w.id = cast(:id as uuid)
-                """
-                ),
-                {"id": str(work_order_id)},
-            )
-            .mappings()
-            .first()
-        )
+        row = conn.execute(
+            select(*_WORK_ORDER_SELECT_COLUMNS, Store.name.label("store_name"))
+            .join(Store, Store.id == WorkOrder.store_id)
+            .where(WorkOrder.id == work_order_id)
+        ).first()
         if row is None:
             return None
         # 장치는 스냅샷(mac/name)과 함께, 현재 라이브 상태(live_status/node_type)를 조인으로 덧붙인다.
-        # device_kind로 hubs/nodes 중 어느 쪽 status를 볼지 분기.
-        device_rows = (
-            conn.execute(
-                text(
-                    """
-                SELECT d.id, d.device_kind, d.hub_id, d.node_id, d.mac_address, d.name,
-                       n.node_type AS live_node_type,
-                       CASE WHEN d.device_kind = 'HUB' THEN h.status ELSE n.status END
-                           AS live_status
-                FROM work_order_devices d
-                LEFT JOIN hubs h ON h.id = d.hub_id
-                LEFT JOIN nodes n ON n.id = d.node_id
-                WHERE d.work_order_id = cast(:id as uuid)
-                ORDER BY d.device_kind, d.created_at, d.id
-                """
-                ),
-                {"id": str(work_order_id)},
+        # device_kind로 hubs/nodes 중 어느 쪽 status를 볼지 case()로 분기, 조인은 outerjoin.
+        device_rows = conn.execute(
+            select(
+                WorkOrderDeviceEntity.id,
+                WorkOrderDeviceEntity.device_kind,
+                WorkOrderDeviceEntity.hub_id,
+                WorkOrderDeviceEntity.node_id,
+                WorkOrderDeviceEntity.mac_address,
+                WorkOrderDeviceEntity.name,
+                Node.node_type.label("live_node_type"),
+                case(
+                    (WorkOrderDeviceEntity.device_kind == "HUB", Hub.status),
+                    else_=Node.status,
+                ).label("live_status"),
             )
-            .mappings()
-            .all()
-        )
+            .outerjoin(Hub, Hub.id == WorkOrderDeviceEntity.hub_id)
+            .outerjoin(Node, Node.id == WorkOrderDeviceEntity.node_id)
+            .where(WorkOrderDeviceEntity.work_order_id == work_order_id)
+            .order_by(
+                WorkOrderDeviceEntity.device_kind,
+                WorkOrderDeviceEntity.created_at,
+                WorkOrderDeviceEntity.id,
+            )
+        ).all()
         devices = [
             WorkOrderDevice(
-                id=d["id"],
-                hub_id=d["hub_id"],
-                node_id=d["node_id"],
-                device_kind=d["device_kind"],
-                mac_address=d["mac_address"],
-                name=d["name"],
-                node_type=d["live_node_type"],
-                device_status=d["live_status"],
+                id=d.id,
+                hub_id=d.hub_id,
+                node_id=d.node_id,
+                device_kind=d.device_kind,
+                mac_address=d.mac_address,
+                name=d.name,
+                node_type=d.live_node_type,
+                device_status=d.live_status,
             )
             for d in device_rows
         ]
-        return WorkOrderDetail(**{**dict(row), "devices": devices})
+        return WorkOrderDetail(**_work_order_fields(row), store_name=row.store_name, devices=devices)
