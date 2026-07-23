@@ -64,9 +64,7 @@ class PostgresAdminUserRepository:
     ) -> DashboardUserList:
         conditions = self._list_filters(query=query, status=status, store_id=store_id)
         with self.engine.connect() as conn:
-            total = conn.execute(
-                select(func.count()).select_from(Member).where(*conditions)
-            ).scalar_one()
+            total = conn.execute(select(func.count()).select_from(Member).where(*conditions)).scalar_one()
             rows = (
                 conn.execute(
                     select(*_USER_COLUMNS)
@@ -240,11 +238,7 @@ class PostgresAdminUserRepository:
         return conditions
 
     def _fetch_user(self, conn, member_id: UUID) -> DashboardUser | None:
-        row = (
-            conn.execute(select(*_USER_COLUMNS).where(Member.id == member_id))
-            .mappings()
-            .first()
-        )
+        row = conn.execute(select(*_USER_COLUMNS).where(Member.id == member_id)).mappings().first()
         if row is None:
             return None
         return self._user_from_row_with_conn(conn, row)
@@ -305,9 +299,7 @@ class PostgresAdminUserRepository:
         ]
         if exclude_member_id is not None:
             conditions.append(Member.id != exclude_member_id)
-        exists = conn.execute(
-            select(literal(1)).where(and_(*conditions)).limit(1)
-        ).first()
+        exists = conn.execute(select(literal(1)).where(and_(*conditions)).limit(1)).first()
         if exists is not None:
             raise AppException(DashboardErrorCode.DASHBOARD_USER_EMAIL_TAKEN)
 

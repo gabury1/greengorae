@@ -144,19 +144,21 @@ def _build_client(engine) -> TestClient:
     app.dependency_overrides[get_create_dashboard_user_usecase] = lambda: CreateUserUsecase(user_repo)
     app.dependency_overrides[get_update_dashboard_user_usecase] = lambda: UpdateUserUsecase(user_repo)
     app.dependency_overrides[get_suspend_dashboard_user_usecase] = lambda: SuspendUserUsecase(user_repo)
-    app.dependency_overrides[get_list_dashboard_memberships_usecase] = lambda: (
-        ListMembershipsUsecase(membership_repo)
+    app.dependency_overrides[get_list_dashboard_memberships_usecase] = lambda: ListMembershipsUsecase(
+        membership_repo
     )
-    app.dependency_overrides[get_create_dashboard_membership_usecase] = lambda: (
-        CreateMembershipUsecase(membership_repo)
+    app.dependency_overrides[get_create_dashboard_membership_usecase] = lambda: CreateMembershipUsecase(
+        membership_repo
     )
-    app.dependency_overrides[get_update_dashboard_membership_usecase] = lambda: (
-        UpdateMembershipUsecase(membership_repo)
+    app.dependency_overrides[get_update_dashboard_membership_usecase] = lambda: UpdateMembershipUsecase(
+        membership_repo
     )
-    app.dependency_overrides[get_archive_dashboard_membership_usecase] = lambda: (
-        ArchiveMembershipUsecase(membership_repo)
+    app.dependency_overrides[get_archive_dashboard_membership_usecase] = lambda: ArchiveMembershipUsecase(
+        membership_repo
     )
-    app.dependency_overrides[get_transfer_store_owner_usecase] = lambda: TransferStoreOwnerUsecase(membership_repo)
+    app.dependency_overrides[get_transfer_store_owner_usecase] = lambda: TransferStoreOwnerUsecase(
+        membership_repo
+    )
     return TestClient(app)
 
 
