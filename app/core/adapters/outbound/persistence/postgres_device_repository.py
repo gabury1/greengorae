@@ -27,7 +27,7 @@ from app.core.adapters.outbound.persistence.orm.control import (
 )
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.domain.models.device import Aircon, DeviceStatus, Hub, Node
-from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
+from app.core.ports.read_models.composite import AirconWithNodesView, HubWithNodesView
 from app.core.domain.services.device.offline_status_service import OfflineStatusService
 
 
@@ -391,7 +391,7 @@ class PostgresDeviceRepository(DeviceRepository):
             return None
         return self._aircon(row)
 
-    def find_aircons_with_nodes(self, store_id: UUID) -> list[AirconWithNodes]:
+    def find_aircons_with_nodes(self, store_id: UUID) -> list[AirconWithNodesView]:
         # N+1 회피: 에어컨 목록 1쿼리 + 소속 노드 전량 1쿼리로 당겨 파이썬에서 조립.
         aircons = _AirconEntity.__table__
         nodes = _NodeEntity.__table__
@@ -431,7 +431,7 @@ class PostgresDeviceRepository(DeviceRepository):
             nodes_by_aircon.setdefault(str(nr["aircon_id"]), []).append(self._node(nr))
 
         return [
-            AirconWithNodes.from_nodes(self._aircon(ar), nodes_by_aircon.get(str(ar["id"]), []))
+            AirconWithNodesView.from_nodes(self._aircon(ar), nodes_by_aircon.get(str(ar["id"]), []))
             for ar in aircon_rows
         ]
 
@@ -439,7 +439,7 @@ class PostgresDeviceRepository(DeviceRepository):
         self,
         store_id: UUID,
         aircon_id: UUID,
-    ) -> Optional[AirconWithNodes]:
+    ) -> Optional[AirconWithNodesView]:
         aircons = _AirconEntity.__table__
         nodes = _NodeEntity.__table__
         with self.session_factory() as session:
@@ -459,7 +459,7 @@ class PostgresDeviceRepository(DeviceRepository):
 
             node_rows = session.execute(select(nodes).where(nodes.c.aircon_id == aircon_id)).mappings().all()
 
-        return AirconWithNodes.from_nodes(self._aircon(aircon_row), [self._node(nr) for nr in node_rows])
+        return AirconWithNodesView.from_nodes(self._aircon(aircon_row), [self._node(nr) for nr in node_rows])
 
     # ------------------------------------------------------------------ #
     # Node                                                                 #
@@ -587,7 +587,7 @@ class PostgresDeviceRepository(DeviceRepository):
             )
         return [self._hub(r) for r in rows]
 
-    def find_hub_with_nodes(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodes]:
+    def find_hub_with_nodes(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodesView]:
         hubs = _HubEntity.__table__
         nodes = _NodeEntity.__table__
         with self.session_factory() as session:
@@ -611,7 +611,7 @@ class PostgresDeviceRepository(DeviceRepository):
                 .all()
             )
 
-        return HubWithNodes(
+        return HubWithNodesView(
             hub=self._hub(hub_row),
             nodes=[self._node(r) for r in node_rows],
         )

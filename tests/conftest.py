@@ -7,7 +7,7 @@ import pytest
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.device import Aircon, DeviceStatus, Hub, Node
-from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
+from app.core.ports.read_models.composite import AirconWithNodesView, HubWithNodesView
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.store_repository import StoreRepository
 from app.core.ports.models.device import Command, CommandEnvelope
@@ -121,12 +121,12 @@ class FakeDeviceRepository(DeviceRepository):
     def find_hubs_by_store(self, store_id: UUID) -> list[Hub]:
         return [h for h in self.hubs.values() if h.store_id == store_id]
 
-    def find_hub_with_nodes(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodes]:
+    def find_hub_with_nodes(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodesView]:
         hub = self.find_hub(store_id, hub_id)
         if hub is None:
             return None
         nodes = [n for n in self.nodes.values() if n.hub_id == hub_id]
-        return HubWithNodes(hub=hub, nodes=nodes)
+        return HubWithNodesView(hub=hub, nodes=nodes)
 
     def update_hub_store(self, hub_id: UUID, store_id: Optional[UUID]) -> None:
         hub = self.hubs.get(hub_id)
@@ -210,7 +210,7 @@ class FakeDeviceRepository(DeviceRepository):
     def find_aircon_by_id(self, aircon_id: UUID) -> Optional[Aircon]:
         return self.aircons.get(aircon_id)
 
-    def find_aircons_with_nodes(self, store_id: UUID) -> list[AirconWithNodes]:
+    def find_aircons_with_nodes(self, store_id: UUID) -> list[AirconWithNodesView]:
         result = []
         for aircon in self.aircons.values():
             if aircon.store_id != store_id:
@@ -224,7 +224,7 @@ class FakeDeviceRepository(DeviceRepository):
                     elif node.node_type == "IR_NODE":
                         ir_node = node
             result.append(
-                AirconWithNodes(
+                AirconWithNodesView(
                     aircon=aircon,
                     sensor_node=sensor_node,
                     ir_node=ir_node,
@@ -236,7 +236,7 @@ class FakeDeviceRepository(DeviceRepository):
         self,
         store_id: UUID,
         aircon_id: UUID,
-    ) -> Optional[AirconWithNodes]:
+    ) -> Optional[AirconWithNodesView]:
         aircon = self.find_aircon(store_id, aircon_id)
         if aircon is None:
             return None
@@ -248,7 +248,7 @@ class FakeDeviceRepository(DeviceRepository):
                     sensor_node = node
                 elif node.node_type == "IR_NODE":
                     ir_node = node
-        return AirconWithNodes(aircon=aircon, sensor_node=sensor_node, ir_node=ir_node)
+        return AirconWithNodesView(aircon=aircon, sensor_node=sensor_node, ir_node=ir_node)
 
     # -- Node --
 

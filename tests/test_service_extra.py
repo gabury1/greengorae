@@ -54,7 +54,7 @@ class TestAirconServiceCreateOptional:
 
 class TestAirconServiceListByStore:
     def test_list_by_store_returns_multiple(self, aircon_service, fake_repo, setup_store):
-        """매장에 에어컨 2개가 있으면 2개의 AirconWithNodes를 반환한다."""
+        """매장에 에어컨 2개가 있으면 2개의 AirconWithNodesView를 반환한다."""
         store_id = setup_store
         aircon1 = make_aircon(store_id, name="1번 에어컨", brand="WINIA")
         aircon2 = make_aircon(store_id, name="2번 에어컨", brand="LG")
@@ -172,7 +172,7 @@ class TestNodeServiceListUnassigned:
 
 class TestHubServiceGetDetail:
     def test_hub_get_detail_success(self, hub_service, fake_repo, setup_store):
-        """허브와 노드 2개가 있을 때 get_detail()이 HubWithNodes를 반환한다."""
+        """허브와 노드 2개가 있을 때 get_detail()이 HubWithNodesView를 반환한다."""
         store_id = setup_store
         hub = make_hub(store_id=store_id)
         fake_repo.hubs[hub.id] = hub

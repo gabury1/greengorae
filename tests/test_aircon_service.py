@@ -62,7 +62,7 @@ class TestAirconServiceDelete:
 
 class TestAirconServiceGetDetail:
     def test_get_detail_with_nodes(self, aircon_service, fake_repo, fake_store_repo):
-        """에어컨 + 센서/IR 노드가 있을 때 AirconWithNodes로 반환."""
+        """에어컨 + 센서/IR 노드가 있을 때 AirconWithNodesView로 반환."""
         store_id = uuid4()
         fake_store_repo.stores.add(store_id)
         hub = make_hub(store_id=store_id)

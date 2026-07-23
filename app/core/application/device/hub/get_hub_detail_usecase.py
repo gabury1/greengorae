@@ -3,7 +3,7 @@
 from uuid import UUID
 from typing import Optional
 from app.core.domain.services.device.hub_service import HubService
-from app.core.domain.models.composite import HubWithNodes
+from app.core.ports.read_models.composite import HubWithNodesView
 
 
 class GetHubDetailUsecase:
@@ -17,7 +17,7 @@ class GetHubDetailUsecase:
     def __init__(self, hub_service: HubService):
         self._hub_service = hub_service
 
-    def execute(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodes]:
+    def execute(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodesView]:
         # store_id를 함께 넘겨 매장 경계 밖 허브 조회를 원천 차단(테넌시 격리).
         # 미존재는 예외 대신 None으로 흘려 상위에서 404로 변환하게 둔다.
         return self._hub_service.get_detail(store_id, hub_id)

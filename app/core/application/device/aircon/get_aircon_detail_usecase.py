@@ -3,7 +3,7 @@
 from uuid import UUID
 from typing import Optional
 from app.core.domain.services.device.aircon_service import AirconService
-from app.core.domain.models.composite import AirconWithNodes
+from app.core.ports.read_models.composite import AirconWithNodesView
 
 
 class GetAirconDetailUsecase:
@@ -17,7 +17,7 @@ class GetAirconDetailUsecase:
     def __init__(self, aircon_service: AirconService):
         self._aircon_service = aircon_service
 
-    def execute(self, store_id: UUID, aircon_id: UUID) -> Optional[AirconWithNodes]:
+    def execute(self, store_id: UUID, aircon_id: UUID) -> Optional[AirconWithNodesView]:
         # 조회 결과를 가공 없이 반환 — 미존재(None) 시 상태코드 매핑은 유스케이스 책임이 아니라
         # driving 어댑터(라우터)의 몫이라 여기서 예외로 승격하지 않는다.
         return self._aircon_service.get_detail(store_id, aircon_id)

@@ -6,7 +6,7 @@
 주요 협력자:
   - DeviceRepository(포트): 모든 허브/노드 영속성 I/O의 유일한 출구.
   - StoreRepository(포트): 등록 대상 매장의 존재 확인.
-  - Hub / HubWithNodes(도메인 모델): 반환 타입.
+  - Hub / HubWithNodesView(도메인 모델): 반환 타입.
   - AppException/DashboardErrorCode(크로스커팅): 동작 실패를 표준 에러로 표현.
 """
 
@@ -15,7 +15,7 @@ from uuid import UUID
 
 from app.common.error import AppException, DashboardErrorCode, DeviceErrorCode
 from app.core.domain.models.device import Hub
-from app.core.domain.models.composite import HubWithNodes
+from app.core.ports.read_models.composite import HubWithNodesView
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.store_repository import StoreRepository
 
@@ -84,7 +84,7 @@ class HubService:
         )
         return count  # 정리된 노드-에어컨 매핑 수
 
-    def get_detail(self, store_id: UUID, hub_id: UUID) -> HubWithNodes | None:
+    def get_detail(self, store_id: UUID, hub_id: UUID) -> HubWithNodesView | None:
         return self.device_repository.find_hub_with_nodes(store_id, hub_id)
 
     def list_by_store(self, store_id: UUID) -> list[Hub]:

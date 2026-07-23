@@ -28,7 +28,6 @@ from app.core.domain.models.device import (
     Node,
     SensorReport,
 )
-from app.core.domain.models.composite import AirconWithNodes, HubWithNodes
 from app.core.domain.models.reading import SensorReading
 from app.core.domain.models.control import (
     ControlDecision,
@@ -84,8 +83,6 @@ __all__ = [
     "Hub",
     "Node",
     "SensorReport",
-    "AirconWithNodes",
-    "HubWithNodes",
     "SensorReading",
     "ControlDecision",
     "DeviceCommand",

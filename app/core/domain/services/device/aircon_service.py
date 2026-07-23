@@ -5,7 +5,7 @@
 협력자:
   - ports.DeviceRepository : 에어컨 영속화·조회 통로(구현은 outbound 어댑터가 주입).
   - ports.StoreRepository : 매장 존재 확인 전용 통로.
-  - domain.models.device.Aircon / composite.AirconWithNodes : 반환 도메인 타입.
+  - domain.models.device.Aircon / composite.AirconWithNodesView : 반환 도메인 타입.
   - common.error.AppException/DashboardErrorCode : 검증 실패를 도메인 무관 에러코드로 표현.
 """
 
@@ -14,7 +14,7 @@ from uuid import UUID
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.device import Aircon
-from app.core.domain.models.composite import AirconWithNodes
+from app.core.ports.read_models.composite import AirconWithNodesView
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.store_repository import StoreRepository
 
@@ -61,9 +61,9 @@ class AirconService:
             raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
         self.device_repository.delete_aircon(aircon_id)
 
-    def get_detail(self, store_id: UUID, aircon_id: UUID) -> AirconWithNodes | None:
+    def get_detail(self, store_id: UUID, aircon_id: UUID) -> AirconWithNodesView | None:
         # 조회는 예외 없이 None 패스스루 — 존재판정을 호출측(어댑터)에 위임.
         return self.device_repository.find_aircon_with_nodes(store_id, aircon_id)
 
-    def list_by_store(self, store_id: UUID) -> list[AirconWithNodes]:
+    def list_by_store(self, store_id: UUID) -> list[AirconWithNodesView]:
         return self.device_repository.find_aircons_with_nodes(store_id)

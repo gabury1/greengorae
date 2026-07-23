@@ -2,7 +2,7 @@
 
 from uuid import UUID
 from app.core.domain.services.device.aircon_service import AirconService
-from app.core.domain.models.composite import AirconWithNodes
+from app.core.ports.read_models.composite import AirconWithNodesView
 
 
 class ListAirconsWithNodesUsecase:
@@ -16,5 +16,5 @@ class ListAirconsWithNodesUsecase:
         # 도메인 서비스를 주입받아 보관(직접 저장소를 만들지 않음) — 의존성 역전 유지.
         self._aircon_service = aircon_service
 
-    def execute(self, store_id: UUID) -> list[AirconWithNodes]:
+    def execute(self, store_id: UUID) -> list[AirconWithNodesView]:
         return self._aircon_service.list_by_store(store_id)

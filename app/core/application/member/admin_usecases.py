@@ -25,8 +25,8 @@ from app.core.ports.repositories.admin_repository import (
 
 
 class ListUsersUsecase:
-    def __init__(self, repository: AdminUserRepository):
-        self.repository = repository
+    def __init__(self, admin_user_repository: AdminUserRepository):
+        self.admin_user_repository = admin_user_repository
 
     def execute(
         self,
@@ -36,7 +36,7 @@ class ListUsersUsecase:
         store_id: UUID | None = None,
         limit: int = 50,
     ):
-        return self.repository.list_users(
+        return self.admin_user_repository.list_users(
             query=query,
             status=status,
             store_id=store_id,
@@ -45,11 +45,11 @@ class ListUsersUsecase:
 
 
 class GetUserUsecase:
-    def __init__(self, repository: AdminUserRepository):
-        self.repository = repository
+    def __init__(self, admin_user_repository: AdminUserRepository):
+        self.admin_user_repository = admin_user_repository
 
     def execute(self, member_id: UUID):
-        user = self.repository.get_user(member_id)
+        user = self.admin_user_repository.get_user(member_id)
         # 포트가 None을 반환 = 미존재. 유스케이스가 도메인 에러코드로 승격해 상단 어댑터가 404로 번역.
         if user is None:
             raise AppException(DashboardErrorCode.DASHBOARD_USER_NOT_FOUND)
@@ -57,8 +57,8 @@ class GetUserUsecase:
 
 
 class CreateUserUsecase:
-    def __init__(self, repository: AdminUserRepository):
-        self.repository = repository
+    def __init__(self, admin_user_repository: AdminUserRepository):
+        self.admin_user_repository = admin_user_repository
 
     def execute(
         self,
@@ -72,7 +72,7 @@ class CreateUserUsecase:
         # 저장 전 이메일 정규화(strip+lower)를 여기서 수행 — 채널(DTO)이 아니라 유스케이스가
         # 단일 소유자다. non-HTTP 호출자도 같은 정규화를 거쳐 대소문자 중복 계정·pending 흡수
         # 불일치를 막는다(B-2). DTO는 형식 검증(422)만 남는다.
-        return self.repository.create_user(
+        return self.admin_user_repository.create_user(
             email=normalize_email(email),
             name=name,
             phone=phone,
@@ -82,8 +82,8 @@ class CreateUserUsecase:
 
 
 class UpdateUserUsecase:
-    def __init__(self, repository: AdminUserRepository):
-        self.repository = repository
+    def __init__(self, admin_user_repository: AdminUserRepository):
+        self.admin_user_repository = admin_user_repository
 
     def execute(self, member_id: UUID, fields: dict, admin: DashboardAdminSession):
         # 수정을 저장소에 넘기기 전에, 요청자가 자기 자신의 관리 권한/계정을 스스로 없애는지 선차단.
@@ -93,33 +93,33 @@ class UpdateUserUsecase:
         # PATCH 세만틱 유지: fields에 email 키가 있을 때만 손대고 dict 경계는 그대로 둔다.
         if "email" in fields:
             fields["email"] = normalize_email(fields["email"])
-        user = self.repository.update_user(member_id, fields)
+        user = self.admin_user_repository.update_user(member_id, fields)
         if user is None:
             raise AppException(DashboardErrorCode.DASHBOARD_USER_NOT_FOUND)
         return user
 
 
 class SuspendUserUsecase:
-    def __init__(self, repository: AdminUserRepository):
-        self.repository = repository
+    def __init__(self, admin_user_repository: AdminUserRepository):
+        self.admin_user_repository = admin_user_repository
 
     def execute(self, member_id: UUID, admin: DashboardAdminSession):
         # 자기 자신 정지 = 즉시 자기잠금. suspend는 fields={"status":"suspended"}의 특수화라
         # UpdateUserUsecase와 같은 판정 헬퍼로 합류한다(규칙 분기 방지).
         if _would_self_lockout(member_id, {"status": "suspended"}, admin):
             raise AppException(DashboardErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN)
-        user = self.repository.suspend_user(member_id)
+        user = self.admin_user_repository.suspend_user(member_id)
         if user is None:
             raise AppException(DashboardErrorCode.DASHBOARD_USER_NOT_FOUND)
         return user
 
 
 class ListMembershipsUsecase:
-    def __init__(self, repository: AdminMembershipRepository):
-        self.repository = repository
+    def __init__(self, admin_membership_repository: AdminMembershipRepository):
+        self.admin_membership_repository = admin_membership_repository
 
     def execute(self, member_id: UUID):
-        memberships = self.repository.list_memberships(member_id)
+        memberships = self.admin_membership_repository.list_memberships(member_id)
         # None = 회원 자체가 없음(빈 리스트와 구분). 빈 멤버십은 []로 정상 반환됨.
         if memberships is None:
             raise AppException(DashboardErrorCode.DASHBOARD_USER_NOT_FOUND)
@@ -127,8 +127,8 @@ class ListMembershipsUsecase:
 
 
 class CreateMembershipUsecase:
-    def __init__(self, repository: AdminMembershipRepository):
-        self.repository = repository
+    def __init__(self, admin_membership_repository: AdminMembershipRepository):
+        self.admin_membership_repository = admin_membership_repository
 
     def execute(
         self,
@@ -138,7 +138,7 @@ class CreateMembershipUsecase:
         store_role: DashboardMembershipRole,
     ):
         # create_or_reactivate: 과거 아카이브된 멤버십이면 재활성, 없으면 신규 — 중복생성 방지는 포트 구현 몫.
-        return self.repository.create_or_reactivate_membership(
+        return self.admin_membership_repository.create_or_reactivate_membership(
             member_id=member_id,
             store_id=store_id,
             store_role=store_role,
@@ -146,11 +146,11 @@ class CreateMembershipUsecase:
 
 
 class UpdateMembershipUsecase:
-    def __init__(self, repository: AdminMembershipRepository):
-        self.repository = repository
+    def __init__(self, admin_membership_repository: AdminMembershipRepository):
+        self.admin_membership_repository = admin_membership_repository
 
     def execute(self, *, member_id: UUID, membership_id: UUID, fields: dict):
-        membership = self.repository.update_membership(
+        membership = self.admin_membership_repository.update_membership(
             member_id=member_id,
             membership_id=membership_id,
             fields=fields,
@@ -161,11 +161,11 @@ class UpdateMembershipUsecase:
 
 
 class ArchiveMembershipUsecase:
-    def __init__(self, repository: AdminMembershipRepository):
-        self.repository = repository
+    def __init__(self, admin_membership_repository: AdminMembershipRepository):
+        self.admin_membership_repository = admin_membership_repository
 
     def execute(self, *, member_id: UUID, membership_id: UUID):
-        membership = self.repository.archive_membership(
+        membership = self.admin_membership_repository.archive_membership(
             member_id=member_id,
             membership_id=membership_id,
         )
@@ -175,11 +175,11 @@ class ArchiveMembershipUsecase:
 
 
 class TransferStoreOwnerUsecase:
-    def __init__(self, repository: AdminMembershipRepository):
-        self.repository = repository
+    def __init__(self, admin_membership_repository: AdminMembershipRepository):
+        self.admin_membership_repository = admin_membership_repository
 
     def execute(self, *, store_id: UUID, member_id: UUID):
-        return self.repository.transfer_store_owner(store_id=store_id, member_id=member_id)
+        return self.admin_membership_repository.transfer_store_owner(store_id=store_id, member_id=member_id)
 
 
 # 순수 판정 헬퍼: 관리자가 '자기 자신'에게 self-lockout이 될 변경을 시도하는지 결정.

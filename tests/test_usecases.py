@@ -60,7 +60,7 @@ class TestListAirconsWithNodesUsecase:
 
 class TestGetAirconDetailUsecase:
     def test_get_aircon_detail_usecase_found(self, get_aircon_detail_usecase, fake_repo, fake_store_repo):
-        """에어컨과 노드가 있을 때 AirconWithNodes를 반환해야 한다."""
+        """에어컨과 노드가 있을 때 AirconWithNodesView를 반환해야 한다."""
         store_id = uuid4()
         fake_store_repo.stores.add(store_id)
         hub = make_hub(store_id=store_id)
@@ -252,7 +252,7 @@ class TestRegisterHubUsecase:
 
 class TestGetHubDetailUsecase:
     def test_get_hub_detail_usecase_success(self, get_hub_detail_usecase, fake_repo, fake_store_repo):
-        """허브와 노드가 있으면 HubWithNodes를 반환해야 한다."""
+        """허브와 노드가 있으면 HubWithNodesView를 반환해야 한다."""
         store_id = uuid4()
         fake_store_repo.stores.add(store_id)
         hub = make_hub(store_id=store_id)
