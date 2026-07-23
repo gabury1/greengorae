@@ -288,7 +288,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         if settings.is_dashboard_supabase_auth_configured
         else NotConfiguredAdminTokenVerifier()
     )
-    work_order_repo = PostgresWorkOrderRepository(repo.engine)
+    work_order_repo = PostgresWorkOrderRepository(session_factory)
     dashboard_admin_repository = PostgresAdminAuthRepository(repo.engine)
     # 회원 CRUD 어댑터는 멤버십 어댑터를 주입받아 소속 조립·초기 멤버십·마지막 owner 방어 헬퍼를
     # 재사용한다(멤버십 SQL 단일 소유). 유스케이스는 관심사별로 알맞은 어댑터를 받는다.

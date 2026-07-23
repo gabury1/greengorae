@@ -9,7 +9,7 @@ raw SQL로 수행하며, 다중 row 삽입과 터미널 전이+매장 승격 같
 - 완료/취소의 터미널 전이를 FOR UPDATE로 직렬화하고, 완료 시 매장을 조건 승격
 
 주요 협력자: 도메인 모델(WorkOrderDetail/Summary/Device/CloseResult),
-공통 에러(AppException·DashboardErrorCode), 외부 인프라(SQLAlchemy Engine, uuid7).
+공통 에러(AppException·DashboardErrorCode), 외부 인프라(SQLAlchemy sessionmaker, uuid7).
 """
 
 from datetime import date
@@ -17,7 +17,7 @@ from typing import Optional
 from uuid import UUID
 
 from sqlalchemy import case, func, insert, literal, select, text, update
-from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
 from app.common.error import AppException, DashboardErrorCode
@@ -66,10 +66,16 @@ def _work_order_fields(row) -> dict:
 
 
 class PostgresWorkOrderRepository:
-    """설치 작업서 저장소 — raw SQL, 단일 트랜잭션 보장은 여기서 진다."""
+    """설치 작업서 저장소 — 단일 트랜잭션 보장은 여기서 진다.
 
-    def __init__(self, engine: Engine):
-        self.engine = engine
+    엔진 대신 container 소유의 단일 `sessionmaker`를 주입받는다(member/store 저장소와 동형).
+    메서드 하나 = `Session` 하나(open → commit/rollback → close). 쓰기 메서드는
+    `session.commit()`으로 명시 커밋하고, 읽기 메서드는 커밋 없이 `with` 종료 시
+    Session.close()의 암묵적 rollback으로 닫힌다.
+    """
+
+    def __init__(self, session_factory: sessionmaker[Session]):
+        self.session_factory = session_factory
 
     def create_work_order(
         self,
@@ -82,8 +88,8 @@ class PostgresWorkOrderRepository:
         node_ids: list[UUID],
     ) -> WorkOrderDetail:
         work_order_id = str(uuid7())
-        with self.engine.begin() as conn:
-            conn.execute(
+        with self.session_factory() as session:
+            session.execute(
                 text(
                     """
                     INSERT INTO work_orders
@@ -102,13 +108,14 @@ class PostgresWorkOrderRepository:
                 },
             )
             # 스냅샷(mac/name)은 장치 row에서 같은 트랜잭션으로 복사한다.
-            # usecase 검증 후 장치가 삭제됐다면(rowcount 0) 전체 롤백.
+            # usecase 검증 후 장치가 삭제됐다면(삽입 0행) 전체 롤백.
             # returning(id): Core INSERT…FROM SELECT는 psycopg3에서 rowcount를
-            # 안 채워(-1) '검증-후-삭제' 감지가 무력화되므로, RETURNING으로 삽입 행수를
-            # 결정적으로 만든다(단일 statement 유지 — SELECT-먼저 분할 아님).
+            # 안 채우고, Session.execute의 ORM 결과엔 rowcount 자체가 없으므로,
+            # RETURNING한 행이 있는지(first() is None)로 '검증-후-삭제'를 결정적으로
+            # 감지한다(단일 statement 유지 — SELECT-먼저 분할 아님).
             wo_uuid = UUID(work_order_id)
             for hub_id in hub_ids:
-                result = conn.execute(
+                result = session.execute(
                     insert(WorkOrderDeviceEntity)
                     .from_select(
                         ["id", "work_order_id", "device_kind", "hub_id", "mac_address", "name"],
@@ -123,11 +130,11 @@ class PostgresWorkOrderRepository:
                     )
                     .returning(WorkOrderDeviceEntity.id)
                 )
-                # SELECT가 0행이면 INSERT도 0행 — 검증-후-삭제된 허브. 커밋 대신 예외로 롤백.
-                if result.rowcount == 0:
+                # SELECT가 0행이면 INSERT도 0행 → RETURNING도 0행 — 검증-후-삭제된 허브. 커밋 대신 예외로 롤백.
+                if result.first() is None:
                     raise AppException(DashboardErrorCode.HUB_NOT_FOUND)
             for node_id in node_ids:
-                result = conn.execute(
+                result = session.execute(
                     insert(WorkOrderDeviceEntity)
                     .from_select(
                         ["id", "work_order_id", "device_kind", "node_id", "mac_address", "name"],
@@ -142,8 +149,11 @@ class PostgresWorkOrderRepository:
                     )
                     .returning(WorkOrderDeviceEntity.id)
                 )
-                if result.rowcount == 0:
+                if result.first() is None:
                     raise AppException(DashboardErrorCode.NODE_NOT_FOUND)
+            # engine.begin()의 자동 커밋과 달리 Session은 명시 커밋해야 쓰기가 살아남는다
+            # (예외 발생 시엔 커밋 전에 with 종료 → Session.close()의 rollback으로 전체 롤백).
+            session.commit()
 
         detail = self.get_work_order_detail(UUID(work_order_id))
         assert detail is not None  # 방금 커밋한 작업서
@@ -177,8 +187,9 @@ class PostgresWorkOrderRepository:
             stmt = stmt.where(WorkOrder.status == status)
         if store_id:
             stmt = stmt.where(WorkOrder.store_id == store_id)
-        with self.engine.connect() as conn:
-            rows = conn.execute(stmt).all()
+        # 읽기 전용 — 커밋 없이 with 종료 시 Session.close()로 닫는다.
+        with self.session_factory() as session:
+            rows = session.execute(stmt).all()
         return [
             WorkOrderSummary(
                 **_work_order_fields(row),
@@ -211,9 +222,9 @@ class PostgresWorkOrderRepository:
         결과 detail도 같은 트랜잭션에서 읽는다 — 커밋 후 조회가 실패하면
         "상태는 바뀌었는데 500" 경로가 생기기 때문(codex Phase B 지적).
         """
-        with self.engine.begin() as conn:
+        with self.session_factory() as session:
             # 작업서 row를 FOR UPDATE로 잠가 동시 complete/cancel 경쟁을 직렬화.
-            row = conn.execute(
+            row = session.execute(
                 select(WorkOrder.id, WorkOrder.store_id, WorkOrder.status)
                 .where(WorkOrder.id == work_order_id)
                 .with_for_update()
@@ -226,7 +237,7 @@ class PostgresWorkOrderRepository:
 
             # 완료/취소에 따라 찍는 타임스탬프 컬럼이 갈린다.
             ts_column = "completed_at" if new_status == "COMPLETED" else "canceled_at"
-            conn.execute(
+            session.execute(
                 update(WorkOrder)
                 .where(WorkOrder.id == work_order_id)
                 .values({"status": new_status, ts_column: func.now(), "updated_at": func.now()})
@@ -235,17 +246,19 @@ class PostgresWorkOrderRepository:
             if promote_store:
                 # 매장 row 잠금 → 조건 승격. 동시 매장 상태 변경과 섞여도
                 # store_status가 이 트랜잭션이 관측·확정한 값이 되도록.
-                locked_status = conn.execute(
+                locked_status = session.execute(
                     select(Store.status).where(Store.id == row.store_id).with_for_update()
                 ).scalar()
                 if locked_status == "ONBOARDING":
-                    conn.execute(update(Store).where(Store.id == row.store_id).values(status="ACTIVE"))
+                    session.execute(update(Store).where(Store.id == row.store_id).values(status="ACTIVE"))
                     store_status = "ACTIVE"
                 else:
                     # 이미 ACTIVE거나 그 외 상태는 그대로 반영(승격 없음).
                     store_status = locked_status
 
-            detail = self._fetch_detail(conn, work_order_id)
+            detail = self._fetch_detail(session, work_order_id)
+            # 커밋 전 같은 트랜잭션에서 결과를 읽고 나서 명시 커밋(engine.begin() 자동 커밋 대체).
+            session.commit()
         assert detail is not None  # 같은 트랜잭션에서 FOR UPDATE로 존재 확인한 작업서
         return WorkOrderCloseResult(
             outcome="OK",
@@ -254,12 +267,13 @@ class PostgresWorkOrderRepository:
         )
 
     def get_work_order_detail(self, work_order_id: UUID) -> Optional[WorkOrderDetail]:
-        with self.engine.connect() as conn:
-            return self._fetch_detail(conn, work_order_id)
+        # 읽기 전용 — 커밋 없이 with 종료 시 Session.close()로 닫는다.
+        with self.session_factory() as session:
+            return self._fetch_detail(session, work_order_id)
 
-    def _fetch_detail(self, conn, work_order_id: UUID) -> Optional[WorkOrderDetail]:
-        # conn을 인자로 받아 재사용 — 커밋 전 트랜잭션 안(_close)에서도, 독립 조회에서도 같은 경로.
-        row = conn.execute(
+    def _fetch_detail(self, session: Session, work_order_id: UUID) -> Optional[WorkOrderDetail]:
+        # session을 인자로 받아 재사용 — 커밋 전 트랜잭션 안(_close)에서도, 독립 조회에서도 같은 경로.
+        row = session.execute(
             select(*_WORK_ORDER_SELECT_COLUMNS, Store.name.label("store_name"))
             .join(Store, Store.id == WorkOrder.store_id)
             .where(WorkOrder.id == work_order_id)
@@ -268,7 +282,7 @@ class PostgresWorkOrderRepository:
             return None
         # 장치는 스냅샷(mac/name)과 함께, 현재 라이브 상태(live_status/node_type)를 조인으로 덧붙인다.
         # device_kind로 hubs/nodes 중 어느 쪽 status를 볼지 case()로 분기, 조인은 outerjoin.
-        device_rows = conn.execute(
+        device_rows = session.execute(
             select(
                 WorkOrderDeviceEntity.id,
                 WorkOrderDeviceEntity.device_kind,

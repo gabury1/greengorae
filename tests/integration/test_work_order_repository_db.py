@@ -103,11 +103,13 @@ def store_fixture(engine):
 
 
 def _repo(engine):
+    from sqlalchemy.orm import sessionmaker
+
     from app.core.adapters.outbound.persistence.postgres_work_order_repository import (
         PostgresWorkOrderRepository,
     )
 
-    return PostgresWorkOrderRepository(engine)
+    return PostgresWorkOrderRepository(sessionmaker(engine))
 
 
 def _create(repo, fx, **overrides):
