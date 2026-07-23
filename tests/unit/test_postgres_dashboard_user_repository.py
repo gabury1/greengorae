@@ -7,10 +7,10 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.adapters.outbound.persistence.postgres_dashboard_user_repository import (
-    PostgresDashboardUserRepository,
+from app.core.adapters.outbound.persistence.postgres_admin_repository import (
+    PostgresAdminRepository,
 )
-from app.core.ports.repositories.dashboard_user_repository import DashboardInitialMembership
+from app.core.ports.repositories.admin_repository import DashboardInitialMembership
 
 
 STORE_ID = UUID("33333333-3333-7333-8333-333333333333")
@@ -66,7 +66,7 @@ class FakeEngine:
 
 
 def test_create_user_membership_integrity_error_is_not_misclassified_as_email_taken():
-    repo = PostgresDashboardUserRepository(FakeEngine())
+    repo = PostgresAdminRepository(FakeEngine())
 
     with pytest.raises(AppException) as exc_info:
         repo.create_user(

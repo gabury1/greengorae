@@ -26,10 +26,10 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from app.common.container import AppContainer
 from app.common.error import AppException, AuthErrorCode
 from app.core.application import (
-    ArchiveDashboardMembershipUsecase,
+    ArchiveMembershipUsecase,
     CreateMobileFeedbackUsecase,
-    CreateDashboardMembershipUsecase,
-    CreateDashboardUserUsecase,
+    CreateMembershipUsecase,
+    CreateUserUsecase,
     CurrentSession,
     DevAuthTokenUsecase,
     CancelWorkOrderUsecase,
@@ -42,7 +42,7 @@ from app.core.application import (
     GetCommandsLogsUsecase,
     GetControlStatusUsecase,
     GetCurrentSessionUsecase,
-    GetDashboardUserUsecase,
+    GetUserUsecase,
     GetHubDetailUsecase,
     GetSavingsEstimateUsecase,
     GetSensorReadingLogsUsecase,
@@ -51,8 +51,8 @@ from app.core.application import (
     HubStatusUsecase,
     JoinStoreUsecase,
     ListAirconsWithNodesUsecase,
-    ListDashboardMembershipsUsecase,
-    ListDashboardUsersUsecase,
+    ListMembershipsUsecase,
+    ListUsersUsecase,
     ListHubsUsecase,
     ListUnassignedNodesUsecase,
     ListUnregisteredHubsUsecase,
@@ -65,14 +65,14 @@ from app.core.application import (
     RegisterHubUsecase,
     RevokeStoreInvitationUsecase,
     SocialLoginUsecase,
-    SuspendDashboardUserUsecase,
+    SuspendUserUsecase,
     TestUsecase,
     TransferStoreOwnerUsecase,
     UnpairNodeFromAirconUsecase,
     UnregisterHubUsecase,
     UpdateAirconUsecase,
-    UpdateDashboardMembershipUsecase,
-    UpdateDashboardUserUsecase,
+    UpdateMembershipUsecase,
+    UpdateUserUsecase,
 )
 from app.core.application.store import (
     CreateStoreUsecase,
@@ -224,39 +224,39 @@ def get_dashboard_savings_estimate_usecase(request: Request) -> GetSavingsEstima
     return get_container(request).get_dashboard_savings_estimate_usecase
 
 
-def get_list_dashboard_users_usecase(request: Request) -> ListDashboardUsersUsecase:
+def get_list_dashboard_users_usecase(request: Request) -> ListUsersUsecase:
     return get_container(request).list_dashboard_users_usecase
 
 
-def get_dashboard_user_usecase(request: Request) -> GetDashboardUserUsecase:
+def get_dashboard_user_usecase(request: Request) -> GetUserUsecase:
     return get_container(request).get_dashboard_user_usecase
 
 
-def get_create_dashboard_user_usecase(request: Request) -> CreateDashboardUserUsecase:
+def get_create_dashboard_user_usecase(request: Request) -> CreateUserUsecase:
     return get_container(request).create_dashboard_user_usecase
 
 
-def get_update_dashboard_user_usecase(request: Request) -> UpdateDashboardUserUsecase:
+def get_update_dashboard_user_usecase(request: Request) -> UpdateUserUsecase:
     return get_container(request).update_dashboard_user_usecase
 
 
-def get_suspend_dashboard_user_usecase(request: Request) -> SuspendDashboardUserUsecase:
+def get_suspend_dashboard_user_usecase(request: Request) -> SuspendUserUsecase:
     return get_container(request).suspend_dashboard_user_usecase
 
 
-def get_list_dashboard_memberships_usecase(request: Request) -> ListDashboardMembershipsUsecase:
+def get_list_dashboard_memberships_usecase(request: Request) -> ListMembershipsUsecase:
     return get_container(request).list_dashboard_memberships_usecase
 
 
-def get_create_dashboard_membership_usecase(request: Request) -> CreateDashboardMembershipUsecase:
+def get_create_dashboard_membership_usecase(request: Request) -> CreateMembershipUsecase:
     return get_container(request).create_dashboard_membership_usecase
 
 
-def get_update_dashboard_membership_usecase(request: Request) -> UpdateDashboardMembershipUsecase:
+def get_update_dashboard_membership_usecase(request: Request) -> UpdateMembershipUsecase:
     return get_container(request).update_dashboard_membership_usecase
 
 
-def get_archive_dashboard_membership_usecase(request: Request) -> ArchiveDashboardMembershipUsecase:
+def get_archive_dashboard_membership_usecase(request: Request) -> ArchiveMembershipUsecase:
     return get_container(request).archive_dashboard_membership_usecase
 
 
@@ -281,7 +281,7 @@ def get_dashboard_admin_session(
     # 자격 없으면(헤더 부재·비-Bearer·빈 토큰) None을 넘겨 인증 판단(401)은
     # dev_mode 분기 뒤의 유스케이스에 위임한다 — 여기서 raise하면 dev_mode 우회가 죽는다.
     access_token = credentials.credentials if credentials else None
-    return get_container(request).verify_dashboard_admin_usecase.execute(access_token)
+    return get_container(request).verify_admin_usecase.execute(access_token)
 
 
 def get_test_usecase(request: Request) -> TestUsecase:

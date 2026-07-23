@@ -6,24 +6,24 @@
   - oauth subject로 기존 admin을 찾거나, 이메일로 pending admin을 바인딩(최초 로그인 승격)한다.
   - 개발 편의용 dev_mode 우회를 안전 게이트(allow_dev_mode) 뒤에서만 허용한다.
 주요 협력자:
-  - DashboardTokenVerifier(포트): 액세스 토큰 → claims 검증.
-  - DashboardAdminRepository(포트): admin 조회/바인딩.
+  - AdminTokenVerifier(포트): 액세스 토큰 → claims 검증.
+  - AdminAuthRepository(포트): admin 조회/바인딩.
   - AppException/DashboardErrorCode(공통): 401/403 신호 전달.
 """
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.ports.external.dashboard_auth import (
-    DashboardAdminRepository,
+    AdminAuthRepository,
     DashboardAdminSession,
-    DashboardTokenVerifier,
+    AdminTokenVerifier,
 )
 
 
 class VerifyDashboardAdminUsecase:
     def __init__(
         self,
-        token_verifier: DashboardTokenVerifier,
-        admin_repository: DashboardAdminRepository,
+        token_verifier: AdminTokenVerifier,
+        admin_repository: AdminAuthRepository,
         dev_mode: bool = False,
         allow_dev_mode: bool = False,
     ):

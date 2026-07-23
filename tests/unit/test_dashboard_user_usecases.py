@@ -4,20 +4,20 @@ from uuid import UUID
 import pytest
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.application.member.dashboard_user_usecases import (
-    ArchiveDashboardMembershipUsecase,
-    CreateDashboardMembershipUsecase,
-    CreateDashboardUserUsecase,
-    GetDashboardUserUsecase,
-    ListDashboardMembershipsUsecase,
-    ListDashboardUsersUsecase,
-    SuspendDashboardUserUsecase,
+from app.core.application.member.admin_usecases import (
+    ArchiveMembershipUsecase,
+    CreateMembershipUsecase,
+    CreateUserUsecase,
+    GetUserUsecase,
+    ListMembershipsUsecase,
+    ListUsersUsecase,
+    SuspendUserUsecase,
     TransferStoreOwnerUsecase,
-    UpdateDashboardMembershipUsecase,
-    UpdateDashboardUserUsecase,
+    UpdateMembershipUsecase,
+    UpdateUserUsecase,
 )
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
-from app.core.ports.repositories.dashboard_user_repository import (
+from app.core.ports.repositories.admin_repository import (
     DashboardInitialMembership,
     DashboardOwnerTransfer,
     DashboardUser,
@@ -75,7 +75,7 @@ class FakeRepo:
         self.memberships = {MEMBERSHIP_ID: membership()}
         self.calls = []
 
-    # Fake 시그니처를 포트(DashboardUserRepository)와 1:1로 맞춘다 — 포트 파라미터를
+    # Fake 시그니처를 포트(AdminRepository)와 1:1로 맞춘다 — 포트 파라미터를
     # 이름만 바꿔도 여기가 TypeError로 빨개져, keyword 계약 드리프트를 유스케이스 테스트가 잡는다.
     def list_users(self, *, query=None, status=None, store_id=None, limit=50):
         self.calls.append(
@@ -151,7 +151,7 @@ class FakeRepo:
 
 def test_list_users_passes_filters_to_repository():
     repo = FakeRepo()
-    result = ListDashboardUsersUsecase(repo).execute(
+    result = ListUsersUsecase(repo).execute(
         query="owner",
         status="active",
         store_id=STORE_ID,
@@ -169,7 +169,7 @@ def test_list_users_passes_filters_to_repository():
 
 def test_get_user_not_found_maps_to_dashboard_error():
     with pytest.raises(AppException) as exc:
-        GetDashboardUserUsecase(FakeRepo()).execute(OTHER_MEMBER_ID)
+        GetUserUsecase(FakeRepo()).execute(OTHER_MEMBER_ID)
 
     assert exc.value.error_code == DashboardErrorCode.DASHBOARD_USER_NOT_FOUND
 
@@ -178,7 +178,7 @@ def test_create_user_passes_pending_membership_contract():
     repo = FakeRepo()
     initial = DashboardInitialMembership(store_id=STORE_ID, store_role="staff")
 
-    result = CreateDashboardUserUsecase(repo).execute(
+    result = CreateUserUsecase(repo).execute(
         email="new@example.com",
         name="신규",
         phone=None,
@@ -196,7 +196,7 @@ def test_create_user_normalizes_email_before_repository():
     # strip+lower된 값이 저장소로 내려가야 대소문자 중복·pending 흡수 불일치를 막는다.
     repo = FakeRepo()
 
-    CreateDashboardUserUsecase(repo).execute(
+    CreateUserUsecase(repo).execute(
         email="  Foo@X.COM  ",
         name="신규",
         phone=None,
@@ -211,7 +211,7 @@ def test_update_user_normalizes_email_in_fields():
     # PATCH 경로도 같은 소유자. fields dict 안의 email만 정규화하고 나머지 계약은 그대로.
     repo = FakeRepo()
 
-    UpdateDashboardUserUsecase(repo).execute(
+    UpdateUserUsecase(repo).execute(
         MEMBER_ID,
         {"email": "  Bar@Y.COM  ", "name": "새이름"},
         ADMIN,
@@ -225,7 +225,7 @@ def test_update_user_without_email_leaves_fields_untouched():
     # email 키가 없으면 fields를 건드리지 않는다(PATCH 세만틱 보존).
     repo = FakeRepo()
 
-    UpdateDashboardUserUsecase(repo).execute(MEMBER_ID, {"name": "새이름"}, ADMIN)
+    UpdateUserUsecase(repo).execute(MEMBER_ID, {"name": "새이름"}, ADMIN)
 
     call = next(c for c in repo.calls if c[0] == "update_user")
     assert call[2] == {"name": "새이름"}
@@ -234,7 +234,7 @@ def test_update_user_without_email_leaves_fields_untouched():
 def test_update_user_blocks_self_platform_admin_demotion():
     repo = FakeRepo()
     with pytest.raises(AppException) as exc:
-        UpdateDashboardUserUsecase(repo).execute(
+        UpdateUserUsecase(repo).execute(
             MEMBER_ID,
             {"is_platform_admin": False},
             ADMIN,
@@ -247,7 +247,7 @@ def test_update_user_blocks_self_platform_admin_demotion():
 def test_update_user_blocks_self_suspend():
     repo = FakeRepo()
     with pytest.raises(AppException) as exc:
-        UpdateDashboardUserUsecase(repo).execute(
+        UpdateUserUsecase(repo).execute(
             MEMBER_ID,
             {"status": "suspended"},
             ADMIN,
@@ -260,7 +260,7 @@ def test_update_user_blocks_self_suspend():
 def test_suspend_user_blocks_self_lockout():
     repo = FakeRepo()
     with pytest.raises(AppException) as exc:
-        SuspendDashboardUserUsecase(repo).execute(MEMBER_ID, ADMIN)
+        SuspendUserUsecase(repo).execute(MEMBER_ID, ADMIN)
 
     assert exc.value.error_code == DashboardErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN
     assert repo.calls == []
@@ -271,11 +271,11 @@ def test_membership_usecases_map_not_found_errors():
     missing = UUID("55555555-5555-7555-8555-555555555555")
 
     with pytest.raises(AppException) as exc:
-        ListDashboardMembershipsUsecase(repo).execute(missing)
+        ListMembershipsUsecase(repo).execute(missing)
     assert exc.value.error_code == DashboardErrorCode.DASHBOARD_USER_NOT_FOUND
 
     with pytest.raises(AppException) as exc:
-        UpdateDashboardMembershipUsecase(repo).execute(
+        UpdateMembershipUsecase(repo).execute(
             member_id=MEMBER_ID,
             membership_id=missing,
             fields={"store_role": "viewer"},
@@ -286,17 +286,17 @@ def test_membership_usecases_map_not_found_errors():
 def test_membership_mutations_delegate_to_repository():
     repo = FakeRepo()
 
-    created = CreateDashboardMembershipUsecase(repo).execute(
+    created = CreateMembershipUsecase(repo).execute(
         member_id=MEMBER_ID,
         store_id=STORE_ID,
         store_role="manager",
     )
-    updated = UpdateDashboardMembershipUsecase(repo).execute(
+    updated = UpdateMembershipUsecase(repo).execute(
         member_id=MEMBER_ID,
         membership_id=MEMBERSHIP_ID,
         fields={"store_role": "viewer"},
     )
-    archived = ArchiveDashboardMembershipUsecase(repo).execute(
+    archived = ArchiveMembershipUsecase(repo).execute(
         member_id=MEMBER_ID,
         membership_id=MEMBERSHIP_ID,
     )
@@ -325,7 +325,7 @@ MISSING_MEMBER_ID = UUID("55555555-5555-7555-8555-555555555555")
 def test_update_user_missing_member_maps_to_not_found():
     repo = FakeRepo()
     with pytest.raises(AppException) as exc:
-        UpdateDashboardUserUsecase(repo).execute(MISSING_MEMBER_ID, {"name": "새이름"}, ADMIN)
+        UpdateUserUsecase(repo).execute(MISSING_MEMBER_ID, {"name": "새이름"}, ADMIN)
 
     assert exc.value.error_code == DashboardErrorCode.DASHBOARD_USER_NOT_FOUND
 
@@ -333,7 +333,7 @@ def test_update_user_missing_member_maps_to_not_found():
 def test_suspend_user_missing_member_maps_to_not_found():
     repo = FakeRepo()
     with pytest.raises(AppException) as exc:
-        SuspendDashboardUserUsecase(repo).execute(MISSING_MEMBER_ID, ADMIN)
+        SuspendUserUsecase(repo).execute(MISSING_MEMBER_ID, ADMIN)
 
     assert exc.value.error_code == DashboardErrorCode.DASHBOARD_USER_NOT_FOUND
 
@@ -341,7 +341,7 @@ def test_suspend_user_missing_member_maps_to_not_found():
 def test_archive_membership_missing_maps_to_not_found():
     repo = FakeRepo()
     with pytest.raises(AppException) as exc:
-        ArchiveDashboardMembershipUsecase(repo).execute(
+        ArchiveMembershipUsecase(repo).execute(
             member_id=MEMBER_ID,
             membership_id=MISSING_MEMBER_ID,
         )

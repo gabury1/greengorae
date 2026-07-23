@@ -23,7 +23,7 @@ def build_client() -> TestClient:
     register_error_handlers(app)
     # 헤더 추출 → 401 경로 검증에 필요한 최소 컨테이너
     app.state.container = SimpleNamespace(
-        verify_dashboard_admin_usecase=VerifyDashboardAdminUsecase(token_verifier=None, admin_repository=None)
+        verify_admin_usecase=VerifyDashboardAdminUsecase(token_verifier=None, admin_repository=None)
     )
     return TestClient(app, raise_server_exceptions=False)
 
@@ -80,7 +80,7 @@ def test_dev_mode_grants_access_without_authorization_header():
         return {"email": session.email}
 
     app.state.container = SimpleNamespace(
-        verify_dashboard_admin_usecase=VerifyDashboardAdminUsecase(
+        verify_admin_usecase=VerifyDashboardAdminUsecase(
             token_verifier=None,
             admin_repository=DevAdminRepository(),
             dev_mode=True,

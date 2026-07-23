@@ -16,7 +16,7 @@ from sqlalchemy.engine import Engine
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
 
 
-class PostgresDashboardAdminRepository:
+class PostgresAdminAuthRepository:
     def __init__(self, engine: Engine):
         self.engine = engine
 

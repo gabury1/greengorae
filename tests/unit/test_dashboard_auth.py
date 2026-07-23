@@ -5,7 +5,7 @@ from app.core.application.member import VerifyDashboardAdminUsecase
 from app.core.ports.external.dashboard_auth import DashboardAdminSession, DashboardTokenClaims
 
 
-class FakeDashboardTokenVerifier:
+class FakeAdminTokenVerifier:
     def __init__(self, claims: DashboardTokenClaims | None):
         self.claims = claims
         self.calls = []
@@ -17,7 +17,7 @@ class FakeDashboardTokenVerifier:
         return self.claims
 
 
-class FakeDashboardAdminRepository:
+class FakeAdminAuthRepository:
     def __init__(
         self,
         existing_admin: DashboardAdminSession | None = None,
@@ -46,7 +46,7 @@ class FakeDashboardAdminRepository:
         return self.pending_admin
 
 
-def test_verify_dashboard_admin_returns_existing_platform_admin():
+def test_verify_admin_returns_existing_platform_admin():
     claims = DashboardTokenClaims(
         oauth_subject="supabase-sub-1",
         email="admin@example.com",
@@ -56,8 +56,8 @@ def test_verify_dashboard_admin_returns_existing_platform_admin():
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         email="admin@example.com",
     )
-    verifier = FakeDashboardTokenVerifier(claims)
-    repo = FakeDashboardAdminRepository(existing_admin=admin)
+    verifier = FakeAdminTokenVerifier(claims)
+    repo = FakeAdminAuthRepository(existing_admin=admin)
     usecase = VerifyDashboardAdminUsecase(verifier, repo)
 
     # 계약: 어댑터가 스킴을 벗겨 낸 access_token(순수 토큰)을 넘긴다.
@@ -69,7 +69,7 @@ def test_verify_dashboard_admin_returns_existing_platform_admin():
     assert repo.pending_calls == []
 
 
-def test_verify_dashboard_admin_binds_pending_email_row_on_first_login():
+def test_verify_admin_binds_pending_email_row_on_first_login():
     claims = DashboardTokenClaims(
         oauth_subject="supabase-sub-2",
         email="admin@example.com",
@@ -79,8 +79,8 @@ def test_verify_dashboard_admin_binds_pending_email_row_on_first_login():
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
         email="admin@example.com",
     )
-    verifier = FakeDashboardTokenVerifier(claims)
-    repo = FakeDashboardAdminRepository(pending_admin=admin)
+    verifier = FakeAdminTokenVerifier(claims)
+    repo = FakeAdminAuthRepository(pending_admin=admin)
     usecase = VerifyDashboardAdminUsecase(verifier, repo)
 
     result = usecase.execute("dashboard-token")
@@ -90,15 +90,15 @@ def test_verify_dashboard_admin_binds_pending_email_row_on_first_login():
     assert repo.pending_calls == [("google", "admin@example.com", "supabase-sub-2")]
 
 
-def test_verify_dashboard_admin_rejects_when_no_platform_admin_row_exists():
+def test_verify_admin_rejects_when_no_platform_admin_row_exists():
     claims = DashboardTokenClaims(
         oauth_subject="supabase-sub-3",
         email="not-admin@example.com",
         email_verified=True,
     )
     usecase = VerifyDashboardAdminUsecase(
-        FakeDashboardTokenVerifier(claims),
-        FakeDashboardAdminRepository(),
+        FakeAdminTokenVerifier(claims),
+        FakeAdminAuthRepository(),
     )
 
     with pytest.raises(AppException) as exc_info:
@@ -107,7 +107,7 @@ def test_verify_dashboard_admin_rejects_when_no_platform_admin_row_exists():
     assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_FORBIDDEN
 
 
-def test_verify_dashboard_admin_rejects_unverified_email():
+def test_verify_admin_rejects_unverified_email():
     # email_verified=False면 신원을 신뢰할 수 없어 승격 후보에서 배제(403).
     # 검증 안 된 이메일이 pending 관리자 계정을 낚아채지 못하도록, bind(승격) 경로에
     # 도달하기 전에 차단돼야 한다.
@@ -120,8 +120,8 @@ def test_verify_dashboard_admin_rejects_unverified_email():
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a69",
         email="admin@example.com",
     )
-    repo = FakeDashboardAdminRepository(pending_admin=pending)
-    usecase = VerifyDashboardAdminUsecase(FakeDashboardTokenVerifier(claims), repo)
+    repo = FakeAdminAuthRepository(pending_admin=pending)
+    usecase = VerifyDashboardAdminUsecase(FakeAdminTokenVerifier(claims), repo)
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute("dashboard-token")
@@ -132,10 +132,10 @@ def test_verify_dashboard_admin_rejects_unverified_email():
     assert repo.pending_calls == []
 
 
-def test_verify_dashboard_admin_requires_bearer_token():
+def test_verify_admin_requires_bearer_token():
     usecase = VerifyDashboardAdminUsecase(
-        FakeDashboardTokenVerifier(None),
-        FakeDashboardAdminRepository(),
+        FakeAdminTokenVerifier(None),
+        FakeAdminAuthRepository(),
     )
 
     with pytest.raises(AppException) as exc_info:
@@ -149,7 +149,7 @@ def test_verify_dashboard_admin_requires_bearer_token():
 # seed된 platform admin으로 통과시키는 개발용 우회. 기본값 off.
 
 
-class FakeDevAdminRepository(FakeDashboardAdminRepository):
+class FakeDevAdminRepository(FakeAdminAuthRepository):
     def __init__(self, any_admin: DashboardAdminSession | None = None, **kwargs):
         super().__init__(**kwargs)
         self.any_admin = any_admin
@@ -162,7 +162,7 @@ class FakeDevAdminRepository(FakeDashboardAdminRepository):
 
 def test_dev_mode_bypasses_bearer_and_returns_seeded_admin():
     admin = DashboardAdminSession(member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67", email="dev@local")
-    verifier = FakeDashboardTokenVerifier(None)
+    verifier = FakeAdminTokenVerifier(None)
     repo = FakeDevAdminRepository(any_admin=admin)
     usecase = VerifyDashboardAdminUsecase(
         verifier,
@@ -179,7 +179,7 @@ def test_dev_mode_bypasses_bearer_and_returns_seeded_admin():
 
 def test_dev_mode_without_seeded_admin_raises_forbidden():
     usecase = VerifyDashboardAdminUsecase(
-        FakeDashboardTokenVerifier(None),
+        FakeAdminTokenVerifier(None),
         FakeDevAdminRepository(any_admin=None),
         dev_mode=True,
         allow_dev_mode=True,
@@ -194,7 +194,7 @@ def test_dev_mode_without_seeded_admin_raises_forbidden():
 def test_dev_mode_requires_explicit_local_dev_or_test_allowance():
     with pytest.raises(RuntimeError, match="TEMPIO_ENABLE_DEV_DASHBOARD_AUTH"):
         VerifyDashboardAdminUsecase(
-            FakeDashboardTokenVerifier(None),
+            FakeAdminTokenVerifier(None),
             FakeDevAdminRepository(any_admin=None),
             dev_mode=True,
         )
@@ -202,7 +202,7 @@ def test_dev_mode_requires_explicit_local_dev_or_test_allowance():
 
 def test_dev_mode_off_by_default_keeps_bearer_required():
     usecase = VerifyDashboardAdminUsecase(
-        FakeDashboardTokenVerifier(None), FakeDevAdminRepository(any_admin=None)
+        FakeAdminTokenVerifier(None), FakeDevAdminRepository(any_admin=None)
     )
 
     with pytest.raises(AppException) as exc_info:

@@ -21,8 +21,8 @@ from app.common.dependencies import (
 )
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.dashboard_router import dashboard_router
-from app.core.adapters.outbound.persistence.postgres_dashboard_user_repository import (
-    PostgresDashboardUserRepository,
+from app.core.adapters.outbound.persistence.postgres_admin_repository import (
+    PostgresAdminRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
@@ -31,17 +31,17 @@ from app.core.domain.services.auth_service import (
     normalize_email,
     resolve_member_name,
 )
-from app.core.application.member.dashboard_user_usecases import (
-    ArchiveDashboardMembershipUsecase,
-    CreateDashboardMembershipUsecase,
-    CreateDashboardUserUsecase,
-    GetDashboardUserUsecase,
-    ListDashboardMembershipsUsecase,
-    ListDashboardUsersUsecase,
-    SuspendDashboardUserUsecase,
+from app.core.application.member.admin_usecases import (
+    ArchiveMembershipUsecase,
+    CreateMembershipUsecase,
+    CreateUserUsecase,
+    GetUserUsecase,
+    ListMembershipsUsecase,
+    ListUsersUsecase,
+    SuspendUserUsecase,
     TransferStoreOwnerUsecase,
-    UpdateDashboardMembershipUsecase,
-    UpdateDashboardUserUsecase,
+    UpdateMembershipUsecase,
+    UpdateUserUsecase,
 )
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
 
@@ -127,7 +127,7 @@ def _seed_base(engine):
 
 
 def _build_client(engine) -> TestClient:
-    repo = PostgresDashboardUserRepository(engine)
+    repo = PostgresAdminRepository(engine)
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(dashboard_router, prefix="/api/v1")
@@ -135,22 +135,22 @@ def _build_client(engine) -> TestClient:
         member_id=str(ADMIN_ID),
         email="admin.tg194@example.com",
     )
-    app.dependency_overrides[get_list_dashboard_users_usecase] = lambda: ListDashboardUsersUsecase(repo)
-    app.dependency_overrides[get_dashboard_user_usecase] = lambda: GetDashboardUserUsecase(repo)
-    app.dependency_overrides[get_create_dashboard_user_usecase] = lambda: CreateDashboardUserUsecase(repo)
-    app.dependency_overrides[get_update_dashboard_user_usecase] = lambda: UpdateDashboardUserUsecase(repo)
-    app.dependency_overrides[get_suspend_dashboard_user_usecase] = lambda: SuspendDashboardUserUsecase(repo)
+    app.dependency_overrides[get_list_dashboard_users_usecase] = lambda: ListUsersUsecase(repo)
+    app.dependency_overrides[get_dashboard_user_usecase] = lambda: GetUserUsecase(repo)
+    app.dependency_overrides[get_create_dashboard_user_usecase] = lambda: CreateUserUsecase(repo)
+    app.dependency_overrides[get_update_dashboard_user_usecase] = lambda: UpdateUserUsecase(repo)
+    app.dependency_overrides[get_suspend_dashboard_user_usecase] = lambda: SuspendUserUsecase(repo)
     app.dependency_overrides[get_list_dashboard_memberships_usecase] = lambda: (
-        ListDashboardMembershipsUsecase(repo)
+        ListMembershipsUsecase(repo)
     )
     app.dependency_overrides[get_create_dashboard_membership_usecase] = lambda: (
-        CreateDashboardMembershipUsecase(repo)
+        CreateMembershipUsecase(repo)
     )
     app.dependency_overrides[get_update_dashboard_membership_usecase] = lambda: (
-        UpdateDashboardMembershipUsecase(repo)
+        UpdateMembershipUsecase(repo)
     )
     app.dependency_overrides[get_archive_dashboard_membership_usecase] = lambda: (
-        ArchiveDashboardMembershipUsecase(repo)
+        ArchiveMembershipUsecase(repo)
     )
     app.dependency_overrides[get_transfer_store_owner_usecase] = lambda: TransferStoreOwnerUsecase(repo)
     return TestClient(app)
@@ -376,7 +376,7 @@ def test_patch_self_platform_admin_demotion_is_blocked_through_dto(db_client):
 
 
 def test_patch_self_status_suspended_is_blocked_through_dto(db_client):
-    # DELETE 경로(test_self_suspend_is_blocked)와 달리 PATCH status는 UpdateDashboardUserUsecase를
+    # DELETE 경로(test_self_suspend_is_blocked)와 달리 PATCH status는 UpdateUserUsecase를
     # 거쳐 fields={"status":"suspended"}로 _would_self_lockout에 닿는다. 두 층을 잇는 커버.
     client, engine = db_client
 
@@ -774,7 +774,7 @@ def test_list_users_batches_membership_query(db_client):
                 "store_id": STORE_ID,
             },
         )
-    repo = PostgresDashboardUserRepository(engine)
+    repo = PostgresAdminRepository(engine)
     query_count = 0
 
     def count_query(*_args):

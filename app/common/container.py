@@ -33,14 +33,14 @@ from app.core.adapters.outbound.auth.jwt_auth_token_service import JwtAuthTokenS
 from app.core.adapters.outbound.messaging.mqtt_publisher import MqttPublisher
 from app.core.adapters.outbound.auth.oauth_social_provider_verifier import OAuthSocialProviderVerifier
 from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
-from app.core.adapters.outbound.persistence.postgres_dashboard_user_repository import (
-    PostgresDashboardUserRepository,
+from app.core.adapters.outbound.persistence.postgres_admin_repository import (
+    PostgresAdminRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_work_order_repository import PostgresWorkOrderRepository
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
-from app.core.adapters.outbound.persistence.postgres_dashboard_admin_repository import (
-    PostgresDashboardAdminRepository,
+from app.core.adapters.outbound.persistence.postgres_admin_auth_repository import (
+    PostgresAdminAuthRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_control_zone_repository import (
     PostgresControlZoneRepository,
@@ -50,13 +50,13 @@ from app.core.adapters.outbound.persistence.postgres_insights_repository import 
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 from app.core.adapters.outbound.auth.not_configured_dashboard_token_verifier import (
-    NotConfiguredDashboardTokenVerifier,
+    NotConfiguredAdminTokenVerifier,
 )
-from app.core.adapters.outbound.auth.supabase_dashboard_token_verifier import SupabaseDashboardTokenVerifier
+from app.core.adapters.outbound.auth.supabase_dashboard_token_verifier import SupabaseAdminTokenVerifier
 from app.core.application import (
-    ArchiveDashboardMembershipUsecase,
-    CreateDashboardMembershipUsecase,
-    CreateDashboardUserUsecase,
+    ArchiveMembershipUsecase,
+    CreateMembershipUsecase,
+    CreateUserUsecase,
     CreateMobileFeedbackUsecase,
     CancelWorkOrderUsecase,
     CompleteWorkOrderUsecase,
@@ -69,7 +69,7 @@ from app.core.application import (
     GetCommandsLogsUsecase,
     GetControlStatusUsecase,
     GetCurrentSessionUsecase,
-    GetDashboardUserUsecase,
+    GetUserUsecase,
     GetHubDetailUsecase,
     GetSavingsEstimateUsecase,
     GetSensorReadingLogsUsecase,
@@ -77,8 +77,8 @@ from app.core.application import (
     HubStatusUsecase,
     JoinStoreUsecase,
     ListAirconsWithNodesUsecase,
-    ListDashboardMembershipsUsecase,
-    ListDashboardUsersUsecase,
+    ListMembershipsUsecase,
+    ListUsersUsecase,
     ListHubsUsecase,
     ListUnassignedNodesUsecase,
     ListUnregisteredHubsUsecase,
@@ -92,14 +92,14 @@ from app.core.application import (
     RegisterHubUsecase,
     RevokeStoreInvitationUsecase,
     SocialLoginUsecase,
-    SuspendDashboardUserUsecase,
+    SuspendUserUsecase,
     TestUsecase,
     TransferStoreOwnerUsecase,
     UnpairNodeFromAirconUsecase,
     UnregisterHubUsecase,
     UpdateAirconUsecase,
-    UpdateDashboardMembershipUsecase,
-    UpdateDashboardUserUsecase,
+    UpdateMembershipUsecase,
+    UpdateUserUsecase,
     VerifyDashboardAdminUsecase,
 )
 from app.core.application.store import (
@@ -167,16 +167,16 @@ class AppContainer:
     get_dashboard_commands_logs_usecase: GetCommandsLogsUsecase
     dashboard_manual_control_usecase: ManualControlUsecase
     get_dashboard_savings_estimate_usecase: GetSavingsEstimateUsecase
-    verify_dashboard_admin_usecase: VerifyDashboardAdminUsecase
-    list_dashboard_users_usecase: ListDashboardUsersUsecase
-    get_dashboard_user_usecase: GetDashboardUserUsecase
-    create_dashboard_user_usecase: CreateDashboardUserUsecase
-    update_dashboard_user_usecase: UpdateDashboardUserUsecase
-    suspend_dashboard_user_usecase: SuspendDashboardUserUsecase
-    list_dashboard_memberships_usecase: ListDashboardMembershipsUsecase
-    create_dashboard_membership_usecase: CreateDashboardMembershipUsecase
-    update_dashboard_membership_usecase: UpdateDashboardMembershipUsecase
-    archive_dashboard_membership_usecase: ArchiveDashboardMembershipUsecase
+    verify_admin_usecase: VerifyDashboardAdminUsecase
+    list_dashboard_users_usecase: ListUsersUsecase
+    get_dashboard_user_usecase: GetUserUsecase
+    create_dashboard_user_usecase: CreateUserUsecase
+    update_dashboard_user_usecase: UpdateUserUsecase
+    suspend_dashboard_user_usecase: SuspendUserUsecase
+    list_dashboard_memberships_usecase: ListMembershipsUsecase
+    create_dashboard_membership_usecase: CreateMembershipUsecase
+    update_dashboard_membership_usecase: UpdateMembershipUsecase
+    archive_dashboard_membership_usecase: ArchiveMembershipUsecase
     transfer_store_owner_usecase: TransferStoreOwnerUsecase
     create_aircon_usecase: CreateAirconUsecase
     create_store_invitation_usecase: CreateStoreInvitationUsecase
@@ -281,13 +281,13 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 대시보드 인증 검증기 선택: Supabase 설정이 있으면 실검증기, 없으면
     # NotConfigured 스텁을 주입 — 유스케이스는 포트만 보므로 구현 교체가 여기 국한된다.
     dashboard_token_verifier = (
-        SupabaseDashboardTokenVerifier(settings=settings)
+        SupabaseAdminTokenVerifier(settings=settings)
         if settings.is_dashboard_supabase_auth_configured
-        else NotConfiguredDashboardTokenVerifier()
+        else NotConfiguredAdminTokenVerifier()
     )
     work_order_repo = PostgresWorkOrderRepository(repo.engine)
-    dashboard_admin_repository = PostgresDashboardAdminRepository(repo.engine)
-    dashboard_user_repository = PostgresDashboardUserRepository(repo.engine)
+    dashboard_admin_repository = PostgresAdminAuthRepository(repo.engine)
+    admin_repository = PostgresAdminRepository(repo.engine)
 
     subscriber.on_report(report_service.process_report)
     subscriber.on_ack(command_service.process_ack)
@@ -360,22 +360,22 @@ def build_app_container(settings: Settings) -> AppContainer:
             insights_repository,
             savings_estimate_service,
         ),
-        verify_dashboard_admin_usecase=VerifyDashboardAdminUsecase(
+        verify_admin_usecase=VerifyDashboardAdminUsecase(
             dashboard_token_verifier,
             dashboard_admin_repository,
             dev_mode=settings.enable_dev_dashboard_auth,
             allow_dev_mode=settings.allows_dev_dashboard_auth,
         ),
-        list_dashboard_users_usecase=ListDashboardUsersUsecase(dashboard_user_repository),
-        get_dashboard_user_usecase=GetDashboardUserUsecase(dashboard_user_repository),
-        create_dashboard_user_usecase=CreateDashboardUserUsecase(dashboard_user_repository),
-        update_dashboard_user_usecase=UpdateDashboardUserUsecase(dashboard_user_repository),
-        suspend_dashboard_user_usecase=SuspendDashboardUserUsecase(dashboard_user_repository),
-        list_dashboard_memberships_usecase=ListDashboardMembershipsUsecase(dashboard_user_repository),
-        create_dashboard_membership_usecase=CreateDashboardMembershipUsecase(dashboard_user_repository),
-        update_dashboard_membership_usecase=UpdateDashboardMembershipUsecase(dashboard_user_repository),
-        archive_dashboard_membership_usecase=ArchiveDashboardMembershipUsecase(dashboard_user_repository),
-        transfer_store_owner_usecase=TransferStoreOwnerUsecase(dashboard_user_repository),
+        list_dashboard_users_usecase=ListUsersUsecase(admin_repository),
+        get_dashboard_user_usecase=GetUserUsecase(admin_repository),
+        create_dashboard_user_usecase=CreateUserUsecase(admin_repository),
+        update_dashboard_user_usecase=UpdateUserUsecase(admin_repository),
+        suspend_dashboard_user_usecase=SuspendUserUsecase(admin_repository),
+        list_dashboard_memberships_usecase=ListMembershipsUsecase(admin_repository),
+        create_dashboard_membership_usecase=CreateMembershipUsecase(admin_repository),
+        update_dashboard_membership_usecase=UpdateMembershipUsecase(admin_repository),
+        archive_dashboard_membership_usecase=ArchiveMembershipUsecase(admin_repository),
+        transfer_store_owner_usecase=TransferStoreOwnerUsecase(admin_repository),
         create_aircon_usecase=CreateAirconUsecase(aircon_service),
         update_aircon_usecase=UpdateAirconUsecase(aircon_service),
         create_store_invitation_usecase=CreateStoreInvitationUsecase(member_repository),

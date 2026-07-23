@@ -2,8 +2,8 @@
 
 핵심 책임:
 - DashboardTokenClaims / DashboardAdminSession: 인증 흐름이 주고받는 불변 값객체.
-- DashboardTokenVerifier: access token → 검증된 클레임으로 바꾸는 검증 포트 계약.
-- DashboardAdminRepository: OAuth subject/email로 활성 관리자를 조회·바인딩하는 저장소 계약.
+- AdminTokenVerifier: access token → 검증된 클레임으로 바꾸는 검증 포트 계약.
+- AdminAuthRepository: OAuth subject/email로 활성 관리자를 조회·바인딩하는 저장소 계약.
 
 주요 협력자: 이 포트들을 '조율'하는 application 유스케이스(로그인 처리 등)와,
 이 Protocol을 실제 OAuth 검증기·DB 저장소로 '구현'하는 outbound 어댑터.
@@ -27,11 +27,11 @@ class DashboardAdminSession:
     email: str
 
 
-class DashboardTokenVerifier(Protocol):
+class AdminTokenVerifier(Protocol):
     def verify(self, access_token: str) -> DashboardTokenClaims: ...
 
 
-class DashboardAdminRepository(Protocol):
+class AdminAuthRepository(Protocol):
     # 이미 subject가 바인딩된 활성 관리자 조회 — 재방문 로그인의 정상 경로.
     def find_active_dashboard_admin_by_subject(
         self,

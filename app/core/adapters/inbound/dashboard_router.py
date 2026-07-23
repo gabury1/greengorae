@@ -114,38 +114,38 @@ from app.core.application import (
     SaveStoreScheduleUsecase,
 )
 from app.core.application import (
-    ArchiveDashboardMembershipUsecase,
+    ArchiveMembershipUsecase,
     CancelWorkOrderUsecase,
     CompleteWorkOrderUsecase,
     CreateAirconUsecase,
-    CreateDashboardMembershipUsecase,
-    CreateDashboardUserUsecase,
+    CreateMembershipUsecase,
+    CreateUserUsecase,
     CreateStoreInvitationUsecase,
     CreateWorkOrderUsecase,
     GetWorkOrderDetailUsecase,
     ListWorkOrdersUsecase,
     DeleteAirconUsecase,
     GetAirconDetailUsecase,
-    GetDashboardUserUsecase,
+    GetUserUsecase,
     GetHubDetailUsecase,
     ListAirconsWithNodesUsecase,
-    ListDashboardMembershipsUsecase,
-    ListDashboardUsersUsecase,
+    ListMembershipsUsecase,
+    ListUsersUsecase,
     ListHubsUsecase,
     ListUnassignedNodesUsecase,
     ListUnregisteredHubsUsecase,
     PairNodesWithAirconUsecase,
     RegisterHubUsecase,
     RevokeStoreInvitationUsecase,
-    SuspendDashboardUserUsecase,
+    SuspendUserUsecase,
     TransferStoreOwnerUsecase,
     UnpairNodeFromAirconUsecase,
     UnregisterHubUsecase,
     UpdateAirconUsecase,
-    UpdateDashboardMembershipUsecase,
-    UpdateDashboardUserUsecase,
+    UpdateMembershipUsecase,
+    UpdateUserUsecase,
 )
-from app.core.ports.repositories.dashboard_user_repository import (
+from app.core.ports.repositories.admin_repository import (
     DashboardInitialMembership,
     DashboardUser,
     DashboardUserMembership,
@@ -193,7 +193,7 @@ def list_dashboard_users(
     store_id: Optional[UUID] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: ListDashboardUsersUsecase = Depends(get_list_dashboard_users_usecase),
+    usecase: ListUsersUsecase = Depends(get_list_dashboard_users_usecase),
 ):
     result = usecase.execute(query=q, status=status, store_id=store_id, limit=limit)
     return SuccessResponse(
@@ -212,7 +212,7 @@ def list_dashboard_users(
 def create_dashboard_user(
     req: CreateDashboardUserRequest,
     _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: CreateDashboardUserUsecase = Depends(get_create_dashboard_user_usecase),
+    usecase: CreateUserUsecase = Depends(get_create_dashboard_user_usecase),
 ):
     membership = (
         DashboardInitialMembership(
@@ -236,7 +236,7 @@ def create_dashboard_user(
 def get_dashboard_user(
     member_id: UUID,
     _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: GetDashboardUserUsecase = Depends(get_dashboard_user_usecase),
+    usecase: GetUserUsecase = Depends(get_dashboard_user_usecase),
 ):
     return SuccessResponse(data=_user_response(usecase.execute(member_id)))
 
@@ -246,7 +246,7 @@ def update_dashboard_user(
     member_id: UUID,
     req: UpdateDashboardUserRequest,
     admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: UpdateDashboardUserUsecase = Depends(get_update_dashboard_user_usecase),
+    usecase: UpdateUserUsecase = Depends(get_update_dashboard_user_usecase),
 ):
     user = usecase.execute(member_id, req.model_dump(exclude_unset=True), admin)
     return SuccessResponse(data=_user_response(user))
@@ -256,7 +256,7 @@ def update_dashboard_user(
 def suspend_dashboard_user(
     member_id: UUID,
     admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: SuspendDashboardUserUsecase = Depends(get_suspend_dashboard_user_usecase),
+    usecase: SuspendUserUsecase = Depends(get_suspend_dashboard_user_usecase),
 ):
     user = usecase.execute(member_id, admin)
     return SuccessResponse(data=_user_response(user))
@@ -269,7 +269,7 @@ def suspend_dashboard_user(
 def list_dashboard_memberships(
     member_id: UUID,
     _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: ListDashboardMembershipsUsecase = Depends(get_list_dashboard_memberships_usecase),
+    usecase: ListMembershipsUsecase = Depends(get_list_dashboard_memberships_usecase),
 ):
     memberships = usecase.execute(member_id)
     return SuccessResponse(data=[_membership_response(m) for m in memberships])
@@ -283,7 +283,7 @@ def create_dashboard_membership(
     member_id: UUID,
     req: CreateDashboardMembershipRequest,
     _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: CreateDashboardMembershipUsecase = Depends(get_create_dashboard_membership_usecase),
+    usecase: CreateMembershipUsecase = Depends(get_create_dashboard_membership_usecase),
 ):
     membership = usecase.execute(
         member_id=member_id,
@@ -302,7 +302,7 @@ def update_dashboard_membership(
     membership_id: UUID,
     req: UpdateDashboardMembershipRequest,
     _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: UpdateDashboardMembershipUsecase = Depends(get_update_dashboard_membership_usecase),
+    usecase: UpdateMembershipUsecase = Depends(get_update_dashboard_membership_usecase),
 ):
     membership = usecase.execute(
         member_id=member_id,
@@ -320,7 +320,7 @@ def archive_dashboard_membership(
     member_id: UUID,
     membership_id: UUID,
     _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: ArchiveDashboardMembershipUsecase = Depends(get_archive_dashboard_membership_usecase),
+    usecase: ArchiveMembershipUsecase = Depends(get_archive_dashboard_membership_usecase),
 ):
     membership = usecase.execute(member_id=member_id, membership_id=membership_id)
     return SuccessResponse(data=_membership_response(membership))

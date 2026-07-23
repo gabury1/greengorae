@@ -8,7 +8,7 @@ import pytest
 from app.common.config import Settings
 from app.common.error import AppException, DashboardErrorCode
 from app.core.adapters.outbound.auth.supabase_dashboard_token_verifier import (
-    SupabaseDashboardTokenVerifier,
+    SupabaseAdminTokenVerifier,
 )
 
 
@@ -69,7 +69,7 @@ def test_supabase_dashboard_token_verifier_returns_verified_claims():
             }
         )
     )
-    verifier = SupabaseDashboardTokenVerifier(
+    verifier = SupabaseAdminTokenVerifier(
         settings=settings(),
         http_client=http_client,
         jwt_decode=jwt_decode,
@@ -93,7 +93,7 @@ def test_supabase_dashboard_token_verifier_rejects_wrong_issuer():
     def wrong_issuer(_token, **_kwargs):
         return {"iss": "https://evil.example/auth/v1", "aud": "authenticated", "exp": 2_000}
 
-    verifier = SupabaseDashboardTokenVerifier(
+    verifier = SupabaseAdminTokenVerifier(
         settings=settings(),
         http_client=FakeHttpClient(FakeResponse({})),
         jwt_decode=wrong_issuer,
@@ -107,7 +107,7 @@ def test_supabase_dashboard_token_verifier_rejects_wrong_issuer():
 
 
 def test_supabase_dashboard_token_verifier_requires_confirmed_email():
-    verifier = SupabaseDashboardTokenVerifier(
+    verifier = SupabaseAdminTokenVerifier(
         settings=settings(),
         http_client=FakeHttpClient(FakeResponse({"id": "sub", "email": "admin@example.com"})),
         jwt_decode=jwt_decode,

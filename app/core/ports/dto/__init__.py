@@ -8,7 +8,7 @@
 # auth 포트 모듈(`ports/repositories/auth_repository.py`)은 여기서 재수출(re-export)하므로
 # 기존 `from app.core.ports.repositories.auth_repository import AuthMember`
 # 같은 소비자 임포트는 변경 없이 그대로 동작한다.
-# (dashboard_user 포트는 여기서 재수출하지 않고 `ports/repositories/dashboard_user_repository.py`에
+# (dashboard_user 포트는 여기서 재수출하지 않고 `ports/repositories/admin_repository.py`에
 #  자기 DTO를 직접 정의한다.)
 
 from app.core.ports.dto.auth import (

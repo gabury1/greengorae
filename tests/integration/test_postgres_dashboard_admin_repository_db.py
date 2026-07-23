@@ -1,4 +1,4 @@
-"""PostgresDashboardAdminRepository 3경로 실 DB 값 경로 테스트.
+"""PostgresAdminAuthRepository 3경로 실 DB 값 경로 테스트.
 
 이 어댑터는 대시보드 엔드포인트 전체의 인증 관문인데, 이 파일이 생기기 전까지
 tests/ 어디서도 인스턴스화되지 않았다(생성자를 engine→sessionmaker로 바꿔도 아무
@@ -20,8 +20,8 @@ from uuid import UUID
 import pytest
 from sqlalchemy import text
 
-from app.core.adapters.outbound.persistence.postgres_dashboard_admin_repository import (
-    PostgresDashboardAdminRepository,
+from app.core.adapters.outbound.persistence.postgres_admin_auth_repository import (
+    PostgresAdminAuthRepository,
 )
 
 from tests.integration.conftest import make_integration_engine
@@ -138,7 +138,7 @@ def test_find_active_dashboard_admin_by_subject_returns_bound_admin(engine):
         email=email,
         oauth_subject="n21-bound-subject",
     )
-    admin_repo = PostgresDashboardAdminRepository(engine)
+    admin_repo = PostgresAdminAuthRepository(engine)
 
     session = admin_repo.find_active_dashboard_admin_by_subject("google", "n21-bound-subject")
 
@@ -180,7 +180,7 @@ def test_find_active_dashboard_admin_by_subject_excludes_non_qualifying(engine):
         oauth_subject="n21-withdrawn-subject",
         withdrawn_at="2026-01-01T00:00:00+00",
     )
-    admin_repo = PostgresDashboardAdminRepository(engine)
+    admin_repo = PostgresAdminAuthRepository(engine)
 
     # 통제군: 조건을 다 만족하면 나온다.
     assert admin_repo.find_active_dashboard_admin_by_subject("google", "n21-control-subject") is not None
@@ -216,7 +216,7 @@ def test_bind_pending_dashboard_admin_by_email_commits_promotion(engine):
 
     write_engine = _make_engine()
     try:
-        admin_repo = PostgresDashboardAdminRepository(write_engine)
+        admin_repo = PostgresAdminAuthRepository(write_engine)
         session = admin_repo.bind_pending_dashboard_admin_by_email("google", email, "n21-real-subject")
     finally:
         write_engine.dispose()
@@ -248,7 +248,7 @@ def test_bind_pending_dashboard_admin_by_email_no_match_returns_none_and_does_no
         email="untouched.admin@n21.test",
         oauth_subject="n21-untouched-subject",
     )
-    admin_repo = PostgresDashboardAdminRepository(engine)
+    admin_repo = PostgresAdminAuthRepository(engine)
 
     session = admin_repo.bind_pending_dashboard_admin_by_email(
         "google", "nobody.pending@n21.test", "n21-would-be-subject"
@@ -281,7 +281,7 @@ def test_bind_pending_dashboard_admin_by_email_skips_pending_non_admin(engine):
         oauth_subject=f"pending:{email}",
         is_platform_admin=False,
     )
-    admin_repo = PostgresDashboardAdminRepository(engine)
+    admin_repo = PostgresAdminAuthRepository(engine)
 
     session = admin_repo.bind_pending_dashboard_admin_by_email("google", email, "n21-real-subject-2")
 
@@ -337,7 +337,7 @@ def test_find_any_active_dashboard_admin_returns_earliest(engine):
         oauth_subject="n21-any-later-subject",
         created_at="2000-01-01T00:00:00+00",
     )
-    admin_repo = PostgresDashboardAdminRepository(engine)
+    admin_repo = PostgresAdminAuthRepository(engine)
 
     session = admin_repo.find_any_active_dashboard_admin()
 
@@ -384,7 +384,7 @@ def test_find_any_active_dashboard_admin_skips_disqualified_even_when_earliest(e
         oauth_subject="n21-any-qualified-subject",
         created_at="2000-01-01T00:00:00+00",
     )
-    admin_repo = PostgresDashboardAdminRepository(engine)
+    admin_repo = PostgresAdminAuthRepository(engine)
 
     session = admin_repo.find_any_active_dashboard_admin()
 

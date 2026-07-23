@@ -5,7 +5,7 @@
 핵심 책임: 입력을 저장소 포트 호출로 조율하고, 결과 부재(None)를 도메인 에러코드로 승격,
            관리자가 스스로를 잠가버리는(self-lockout) 위험 동작을 차단한다.
 주요 협력자:
-  - port  : DashboardUserRepository (모든 영속화 위임의 대상)
+  - port  : AdminRepository (모든 영속화 위임의 대상)
   - port  : DashboardAdminSession, DashboardMember* 값들 (인증 주체·역할·상태 계약)
   - common: AppException / DashboardErrorCode (레이어 횡단 에러 표현)
 """
@@ -15,16 +15,16 @@ from uuid import UUID
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.services.auth_service import normalize_email
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
-from app.core.ports.repositories.dashboard_user_repository import (
+from app.core.ports.repositories.admin_repository import (
     DashboardInitialMembership,
     DashboardMembershipRole,
     DashboardMemberStatus,
-    DashboardUserRepository,
+    AdminRepository,
 )
 
 
-class ListDashboardUsersUsecase:
-    def __init__(self, repository: DashboardUserRepository):
+class ListUsersUsecase:
+    def __init__(self, repository: AdminRepository):
         self.repository = repository
 
     def execute(
@@ -43,8 +43,8 @@ class ListDashboardUsersUsecase:
         )
 
 
-class GetDashboardUserUsecase:
-    def __init__(self, repository: DashboardUserRepository):
+class GetUserUsecase:
+    def __init__(self, repository: AdminRepository):
         self.repository = repository
 
     def execute(self, member_id: UUID):
@@ -55,8 +55,8 @@ class GetDashboardUserUsecase:
         return user
 
 
-class CreateDashboardUserUsecase:
-    def __init__(self, repository: DashboardUserRepository):
+class CreateUserUsecase:
+    def __init__(self, repository: AdminRepository):
         self.repository = repository
 
     def execute(
@@ -80,8 +80,8 @@ class CreateDashboardUserUsecase:
         )
 
 
-class UpdateDashboardUserUsecase:
-    def __init__(self, repository: DashboardUserRepository):
+class UpdateUserUsecase:
+    def __init__(self, repository: AdminRepository):
         self.repository = repository
 
     def execute(self, member_id: UUID, fields: dict, admin: DashboardAdminSession):
@@ -98,13 +98,13 @@ class UpdateDashboardUserUsecase:
         return user
 
 
-class SuspendDashboardUserUsecase:
-    def __init__(self, repository: DashboardUserRepository):
+class SuspendUserUsecase:
+    def __init__(self, repository: AdminRepository):
         self.repository = repository
 
     def execute(self, member_id: UUID, admin: DashboardAdminSession):
         # 자기 자신 정지 = 즉시 자기잠금. suspend는 fields={"status":"suspended"}의 특수화라
-        # UpdateDashboardUserUsecase와 같은 판정 헬퍼로 합류한다(규칙 분기 방지).
+        # UpdateUserUsecase와 같은 판정 헬퍼로 합류한다(규칙 분기 방지).
         if _would_self_lockout(member_id, {"status": "suspended"}, admin):
             raise AppException(DashboardErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN)
         user = self.repository.suspend_user(member_id)
@@ -113,8 +113,8 @@ class SuspendDashboardUserUsecase:
         return user
 
 
-class ListDashboardMembershipsUsecase:
-    def __init__(self, repository: DashboardUserRepository):
+class ListMembershipsUsecase:
+    def __init__(self, repository: AdminRepository):
         self.repository = repository
 
     def execute(self, member_id: UUID):
@@ -125,8 +125,8 @@ class ListDashboardMembershipsUsecase:
         return memberships
 
 
-class CreateDashboardMembershipUsecase:
-    def __init__(self, repository: DashboardUserRepository):
+class CreateMembershipUsecase:
+    def __init__(self, repository: AdminRepository):
         self.repository = repository
 
     def execute(
@@ -144,8 +144,8 @@ class CreateDashboardMembershipUsecase:
         )
 
 
-class UpdateDashboardMembershipUsecase:
-    def __init__(self, repository: DashboardUserRepository):
+class UpdateMembershipUsecase:
+    def __init__(self, repository: AdminRepository):
         self.repository = repository
 
     def execute(self, *, member_id: UUID, membership_id: UUID, fields: dict):
@@ -159,8 +159,8 @@ class UpdateDashboardMembershipUsecase:
         return membership
 
 
-class ArchiveDashboardMembershipUsecase:
-    def __init__(self, repository: DashboardUserRepository):
+class ArchiveMembershipUsecase:
+    def __init__(self, repository: AdminRepository):
         self.repository = repository
 
     def execute(self, *, member_id: UUID, membership_id: UUID):
@@ -174,7 +174,7 @@ class ArchiveDashboardMembershipUsecase:
 
 
 class TransferStoreOwnerUsecase:
-    def __init__(self, repository: DashboardUserRepository):
+    def __init__(self, repository: AdminRepository):
         self.repository = repository
 
     def execute(self, *, store_id: UUID, member_id: UUID):
