@@ -16,13 +16,15 @@ from datetime import date
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import insert, literal, select, text
+from sqlalchemy import func, insert, literal, select, text, update
 from sqlalchemy.engine import Engine
 from uuid6 import uuid7
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.adapters.outbound.persistence.orm.device import Hub, Node
+from app.core.adapters.outbound.persistence.orm.store import Store
 from app.core.adapters.outbound.persistence.orm.work_order import (
+    WorkOrder,
     WorkOrderDevice as WorkOrderDeviceEntity,
 )
 from app.core.domain.models.work_order import (
@@ -185,47 +187,34 @@ class PostgresWorkOrderRepository:
         "상태는 바뀌었는데 500" 경로가 생기기 때문(codex Phase B 지적).
         """
         with self.engine.begin() as conn:
-            row = (
-                conn.execute(
-                    text(
-                        "SELECT id, store_id, status FROM work_orders WHERE id = cast(:id as uuid) FOR UPDATE"
-                    ),
-                    {"id": str(work_order_id)},
-                )
-                .mappings()
-                .first()
-            )
+            # 작업서 row를 FOR UPDATE로 잠가 동시 complete/cancel 경쟁을 직렬화.
+            row = conn.execute(
+                select(WorkOrder.id, WorkOrder.store_id, WorkOrder.status)
+                .where(WorkOrder.id == work_order_id)
+                .with_for_update()
+            ).first()
             if row is None:
                 return WorkOrderCloseResult(outcome="NOT_FOUND")
             # SCHEDULED만 닫을 수 있음 — 이미 닫힌 작업서는 멱등하게 ALREADY_CLOSED로 반환.
-            if row["status"] != "SCHEDULED":
+            if row.status != "SCHEDULED":
                 return WorkOrderCloseResult(outcome="ALREADY_CLOSED")
 
             # 완료/취소에 따라 찍는 타임스탬프 컬럼이 갈린다.
             ts_column = "completed_at" if new_status == "COMPLETED" else "canceled_at"
             conn.execute(
-                text(
-                    f"""
-                    UPDATE work_orders
-                    SET status = :status, {ts_column} = now(), updated_at = now()
-                    WHERE id = cast(:id as uuid)
-                    """
-                ),
-                {"id": str(work_order_id), "status": new_status},
+                update(WorkOrder)
+                .where(WorkOrder.id == work_order_id)
+                .values({"status": new_status, ts_column: func.now(), "updated_at": func.now()})
             )
             store_status = None
             if promote_store:
                 # 매장 row 잠금 → 조건 승격. 동시 매장 상태 변경과 섞여도
                 # store_status가 이 트랜잭션이 관측·확정한 값이 되도록.
                 locked_status = conn.execute(
-                    text("SELECT status FROM stores WHERE id = :sid FOR UPDATE"),
-                    {"sid": row["store_id"]},
+                    select(Store.status).where(Store.id == row.store_id).with_for_update()
                 ).scalar()
                 if locked_status == "ONBOARDING":
-                    conn.execute(
-                        text("UPDATE stores SET status = 'ACTIVE' WHERE id = :sid"),
-                        {"sid": row["store_id"]},
-                    )
+                    conn.execute(update(Store).where(Store.id == row.store_id).values(status="ACTIVE"))
                     store_status = "ACTIVE"
                 else:
                     # 이미 ACTIVE거나 그 외 상태는 그대로 반영(승격 없음).

@@ -344,8 +344,11 @@ def test_w12_for_update_serializes_concurrent_close_deterministic(engine, store_
 
     @event.listens_for(lag_engine, "after_cursor_execute")
     def _lag_after_status_read(conn, cursor, statement, params, context, executemany):
-        # _close의 상태 SELECT 직후에만 지연(FOR UPDATE 유무 무관하게 매칭). create/stores/update는 제외.
-        if "SELECT id, store_id, status FROM work_orders" in statement:
+        # _close의 상태 SELECT 직후에만 지연(FOR UPDATE 유무 무관하게 매칭 — 뮤턴트도 잡히게).
+        # Core select(WorkOrder.id, .store_id, .status)는 컬럼을 테이블 접두로 렌더하므로
+        # "work_orders.status"가 이 SELECT만 특정한다: _fetch_detail은 별칭 w.status,
+        # stores 잠금은 stores.status, work_orders UPDATE는 bare status라 전부 제외.
+        if "work_orders.status" in statement:
             time.sleep(0.5)
 
     created = _create(_repo(engine), store_fixture)  # 생성은 공용 engine(지연 없음)
