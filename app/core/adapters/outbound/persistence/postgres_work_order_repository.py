@@ -90,22 +90,14 @@ class PostgresWorkOrderRepository:
         work_order_id = str(uuid7())
         with self.session_factory() as session:
             session.execute(
-                text(
-                    """
-                    INSERT INTO work_orders
-                        (id, store_id, installer_name, installer_phone, scheduled_date, note)
-                    VALUES (cast(:id as uuid), cast(:store_id as uuid),
-                            :installer_name, :installer_phone, :scheduled_date, :note)
-                    """
-                ),
-                {
-                    "id": work_order_id,
-                    "store_id": str(store_id),
-                    "installer_name": installer_name,
-                    "installer_phone": installer_phone,
-                    "scheduled_date": scheduled_date,
-                    "note": note,
-                },
+                insert(WorkOrder).values(
+                    id=UUID(work_order_id),
+                    store_id=store_id,
+                    installer_name=installer_name,
+                    installer_phone=installer_phone,
+                    scheduled_date=scheduled_date,
+                    note=note,
+                )
             )
             # 스냅샷(mac/name)은 장치 row에서 같은 트랜잭션으로 복사한다.
             # usecase 검증 후 장치가 삭제됐다면(삽입 0행) 전체 롤백.
