@@ -138,7 +138,7 @@ def test_mobile_home_snapshot_queries_recent_pause_and_savings_inputs():
 
 def test_get_store_settings_preserves_out_of_range_stored_temps():
     # 회귀: control_policies엔 16~30 CHECK가 없어 범위 밖 legacy 온도가 저장돼 있을 수
-    # 있다. 읽기 경로가 MobileTemperatureRange validator로 500나지 않고 저장값을 그대로
+    # 있다. 읽기 경로가 TemperatureRange validator로 500나지 않고 저장값을 그대로
     # 반환해야 한다(strict write / lenient read).
     repo, db = build_store_repo()
     db.settings_row = {

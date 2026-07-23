@@ -7,8 +7,8 @@ from app.core.application.auth import CurrentSession
 from app.core.application.store import GetStoreStatusSnapshotUsecase
 from app.core.domain.models import (
     DashboardSavingsEstimateInputs,
-    MobileHomeSnapshot,
-    MobileHomeZoneSnapshot,
+    StoreStatusSnapshot,
+    StoreZoneSnapshot,
 )
 from app.core.domain.services import SavingsEstimateService
 
@@ -19,8 +19,8 @@ NOW = datetime(2026, 6, 7, 12, 0, tzinfo=timezone.utc)
 class FakeMobileHomeRepository:
     def __init__(
         self,
-        snapshot: MobileHomeSnapshot | None,
-        zones: list[MobileHomeZoneSnapshot] | None = None,
+        snapshot: StoreStatusSnapshot | None,
+        zones: list[StoreZoneSnapshot] | None = None,
         savings_inputs: DashboardSavingsEstimateInputs | None = None,
         savings_error: AppException | None = None,
     ):
@@ -32,11 +32,11 @@ class FakeMobileHomeRepository:
         self.zone_calls = []
         self.savings_calls = []
 
-    def get_store_status_snapshot(self, store_id: str) -> MobileHomeSnapshot | None:
+    def get_store_status_snapshot(self, store_id: str) -> StoreStatusSnapshot | None:
         self.calls.append(store_id)
         return self.snapshot
 
-    def list_store_zone_snapshots(self, store_id: str) -> list[MobileHomeZoneSnapshot]:
+    def list_store_zone_snapshots(self, store_id: str) -> list[StoreZoneSnapshot]:
         self.zone_calls.append(store_id)
         return self.zones
 
@@ -63,7 +63,7 @@ def current_session() -> CurrentSession:
     )
 
 
-def snapshot(**overrides) -> MobileHomeSnapshot:
+def snapshot(**overrides) -> StoreStatusSnapshot:
     data = {
         "store_id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
         "store_name": "A PC방",
@@ -81,12 +81,12 @@ def snapshot(**overrides) -> MobileHomeSnapshot:
         "avoided_runtime_min": None,
     }
     data.update(overrides)
-    return MobileHomeSnapshot(**data)
+    return StoreStatusSnapshot(**data)
 
 
 def make_usecase(
-    home_snapshot: MobileHomeSnapshot | None,
-    zones: list[MobileHomeZoneSnapshot] | None = None,
+    home_snapshot: StoreStatusSnapshot | None,
+    zones: list[StoreZoneSnapshot] | None = None,
     savings_inputs: DashboardSavingsEstimateInputs | None = None,
     savings_error: AppException | None = None,
 ) -> GetStoreStatusSnapshotUsecase:
@@ -333,7 +333,7 @@ def test_mobile_home_propagates_savings_inputs_domain_error():
     assert usecase.insights_repository.savings_calls == [(current_session().store_id, "today")]
 
 
-def zone(**overrides) -> MobileHomeZoneSnapshot:
+def zone(**overrides) -> StoreZoneSnapshot:
     data = {
         "aircon_id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a70",
         "aircon_name": "1층 홀",
@@ -342,7 +342,7 @@ def zone(**overrides) -> MobileHomeZoneSnapshot:
         "latest_sensor_seen_at": NOW - timedelta(minutes=2),
     }
     data.update(overrides)
-    return MobileHomeZoneSnapshot(**data)
+    return StoreZoneSnapshot(**data)
 
 
 def test_mobile_home_maps_zones_with_per_zone_comfort():

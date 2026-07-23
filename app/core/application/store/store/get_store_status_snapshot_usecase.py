@@ -6,8 +6,8 @@ from datetime import datetime, timedelta, timezone
 from app.common.error import AppException, MobileErrorCode
 from app.core.domain.models.session import CurrentSession
 from app.core.domain.models import (
-    MobileHomeSnapshot,
-    MobileHomeZoneSnapshot,
+    StoreStatusSnapshot,
+    StoreZoneSnapshot,
 )
 from app.core.domain.services import SavingsEstimateService
 from app.core.ports.repositories.insights_repository import InsightsRepository
@@ -85,7 +85,7 @@ class GetStoreStatusSnapshotUsecase:
             "server_time": server_time.isoformat(),
         }
 
-    def _automation(self, snapshot: MobileHomeSnapshot) -> dict:
+    def _automation(self, snapshot: StoreStatusSnapshot) -> dict:
         """자동제어 상태(paused/inactive/running)와 라벨을 판정한다."""
         if snapshot.pause_reflected_at is not None:
             return {
@@ -105,7 +105,7 @@ class GetStoreStatusSnapshotUsecase:
             "pause_reflected_at": None,
         }
 
-    def _freshness(self, snapshot: MobileHomeSnapshot, server_time: datetime) -> dict:
+    def _freshness(self, snapshot: StoreStatusSnapshot, server_time: datetime) -> dict:
         """마지막 센서 수신 경과로 freshness(fresh/delayed/stale/no_data)를 판정한다."""
         if snapshot.latest_sensor_seen_at is None:
             return {
@@ -140,7 +140,7 @@ class GetStoreStatusSnapshotUsecase:
 
     def _representative_reading(
         self,
-        zone_snapshots: list[MobileHomeZoneSnapshot],
+        zone_snapshots: list[StoreZoneSnapshot],
         server_time: datetime,
     ) -> tuple[float | None, float | None]:
         """헤드라인 대표 온도/습도 = 가장 최근 수신된 zone(에어컨-페어링)의 값.
@@ -151,7 +151,7 @@ class GetStoreStatusSnapshotUsecase:
         리딩 있는 zone이 없으면 (None, None) — hub-path로 폴백하지 않는다(TG-193 결정).
         `sensor_readings.temperature`는 NOT NULL이라 last_sensor_seen_at 이 있으면 온도도 있다.
         """
-        freshest: MobileHomeZoneSnapshot | None = None
+        freshest: StoreZoneSnapshot | None = None
         for zone in zone_snapshots:
             if self._reading_is_stale(zone.latest_sensor_seen_at, server_time):
                 continue
@@ -167,7 +167,7 @@ class GetStoreStatusSnapshotUsecase:
             return True
         return server_time - seen_at >= ZONE_READING_STALE_AFTER
 
-    def _comfort(self, temperature: float | None, snapshot: MobileHomeSnapshot) -> dict:
+    def _comfort(self, temperature: float | None, snapshot: StoreStatusSnapshot) -> dict:
         """comfort 상태와 사용자 안내 메시지를 조립한다."""
         status = self._comfort_status(temperature, snapshot)
         messages = {
@@ -181,7 +181,7 @@ class GetStoreStatusSnapshotUsecase:
     def _comfort_status(
         self,
         temperature: float | None,
-        snapshot: MobileHomeSnapshot,
+        snapshot: StoreStatusSnapshot,
     ) -> str:
         """매장 대표 정책(target range) 기준 comfort 판정. 온도/정책 없으면 unknown."""
         if temperature is None or snapshot.policy_min_c is None or snapshot.policy_max_c is None:
@@ -194,8 +194,8 @@ class GetStoreStatusSnapshotUsecase:
 
     def _zones(
         self,
-        zone_snapshots: list[MobileHomeZoneSnapshot],
-        snapshot: MobileHomeSnapshot,
+        zone_snapshots: list[StoreZoneSnapshot],
+        snapshot: StoreStatusSnapshot,
         automation_status: str,
         server_time: datetime,
     ) -> list[dict]:
@@ -232,7 +232,7 @@ class GetStoreStatusSnapshotUsecase:
         freshness_status: str,
         automation_status: str,
         comfort_status: str,
-        snapshot: MobileHomeSnapshot,
+        snapshot: StoreStatusSnapshot,
         server_time: datetime,
     ) -> dict | None:
         """freshness·automation·comfort를 우선순위로 훑어 가장 시급한 알림 하나를 고른다(없으면 None)."""

@@ -8,11 +8,11 @@ from app.core.application.store import GetStoreSettingsUsecase
 
 
 @dataclass
-class FakeMobileSettings:
+class FakeStoreSettings:
     business_hours: dict
 
 
-class FakeMobileSettingsRepository:
+class FakeStoreSettingsRepository:
     def __init__(self, settings):
         self.settings = settings
         self.calls = []
@@ -23,7 +23,7 @@ class FakeMobileSettingsRepository:
 
 
 def test_get_store_settings_reads_store_scoped_business_hours():
-    settings = FakeMobileSettings(
+    settings = FakeStoreSettings(
         business_hours={
             "weekly": {
                 "mon": {"open": "09:00", "close": "22:00"},
@@ -37,7 +37,7 @@ def test_get_store_settings_reads_store_scoped_business_hours():
             "overrides": [],
         },
     )
-    repo = FakeMobileSettingsRepository(settings)
+    repo = FakeStoreSettingsRepository(settings)
     usecase = GetStoreSettingsUsecase(repo)
     session = CurrentSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
@@ -52,7 +52,7 @@ def test_get_store_settings_reads_store_scoped_business_hours():
 
 
 def test_get_store_settings_raises_when_store_settings_do_not_exist():
-    usecase = GetStoreSettingsUsecase(FakeMobileSettingsRepository(None))
+    usecase = GetStoreSettingsUsecase(FakeStoreSettingsRepository(None))
     session = CurrentSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",

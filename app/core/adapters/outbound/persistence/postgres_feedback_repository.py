@@ -6,7 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
-from app.core.domain.models import ComfortFeedback, MobileRecentEventSource
+from app.core.domain.models import ComfortFeedback, RecentEventSource
 from app.core.ports.repositories.feedback_repository import FeedbackRepository
 
 
@@ -66,7 +66,7 @@ class PostgresFeedbackRepository(FeedbackRepository):
             created_at=row["created_at"],
         )
 
-    def list_mobile_recent_event_sources(self, store_id: str) -> list[MobileRecentEventSource]:
+    def list_mobile_recent_event_sources(self, store_id: str) -> list[RecentEventSource]:
         with self.session_factory() as session:
             rows = (
                 session.execute(
@@ -118,7 +118,7 @@ class PostgresFeedbackRepository(FeedbackRepository):
             )
 
         return [
-            MobileRecentEventSource(
+            RecentEventSource(
                 source_type=row["source_type"],
                 source_id=row["source_id"],
                 created_at=row["created_at"],

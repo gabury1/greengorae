@@ -54,12 +54,12 @@ from app.core.domain.models.dashboard import (
     DashboardStoreOwner,
     DashboardStoreSummary,
 )
-from app.core.domain.models.mobile import (
-    MobileHomeSnapshot,
-    MobileHomeZoneSnapshot,
-    MobileRecentEventSource,
-    MobileSettings,
-    MobileTemperatureRange,
+from app.core.domain.models.store import (
+    StoreStatusSnapshot,
+    StoreZoneSnapshot,
+    RecentEventSource,
+    StoreSettings,
+    TemperatureRange,
 )
 
 # NOTE: __all__ 은 `from ...models import *`의 공개 계약이다 — 위 import 목록과 별개 관리이니
@@ -107,9 +107,9 @@ __all__ = [
     "DashboardStoreDetail",
     "DashboardStoreOwner",
     "DashboardStoreSummary",
-    "MobileSettings",
-    "MobileTemperatureRange",
-    "MobileRecentEventSource",
-    "MobileHomeSnapshot",
-    "MobileHomeZoneSnapshot",
+    "StoreSettings",
+    "TemperatureRange",
+    "RecentEventSource",
+    "StoreStatusSnapshot",
+    "StoreZoneSnapshot",
 ]

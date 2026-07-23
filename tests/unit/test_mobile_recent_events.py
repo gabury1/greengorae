@@ -5,15 +5,15 @@ import pytest
 from app.common.error import AppException, MobileErrorCode
 from app.core.application.auth import CurrentSession
 from app.core.application.insights import GetMobileRecentEventsUsecase
-from app.core.domain.models import MobileRecentEventSource
+from app.core.domain.models import RecentEventSource
 
 
 class FakeRecentEventsRepository:
-    def __init__(self, sources: list[MobileRecentEventSource]):
+    def __init__(self, sources: list[RecentEventSource]):
         self.sources = sources
         self.calls = []
 
-    def list_mobile_recent_event_sources(self, store_id: str) -> list[MobileRecentEventSource]:
+    def list_mobile_recent_event_sources(self, store_id: str) -> list[RecentEventSource]:
         self.calls.append({"store_id": store_id})
         return self.sources
 
@@ -30,7 +30,7 @@ def dt(hour: int, minute: int = 0) -> datetime:
     return datetime(2026, 6, 7, hour, minute, tzinfo=timezone.utc)
 
 
-def source(**overrides) -> MobileRecentEventSource:
+def source(**overrides) -> RecentEventSource:
     data = {
         "source_type": "comfort_feedback",
         "source_id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a66",
@@ -38,7 +38,7 @@ def source(**overrides) -> MobileRecentEventSource:
         "feedback_type": "TOO_HOT",
     }
     data.update(overrides)
-    return MobileRecentEventSource(**data)
+    return RecentEventSource(**data)
 
 
 def test_recent_events_projects_feedback_rows_as_reflected_user_events():

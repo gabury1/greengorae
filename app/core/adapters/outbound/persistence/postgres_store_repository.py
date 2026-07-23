@@ -29,10 +29,10 @@ from app.core.domain.models import (
     DashboardStoreDetail,
     DashboardStoreOwner,
     DashboardStoreSummary,
-    MobileHomeSnapshot,
-    MobileHomeZoneSnapshot,
-    MobileSettings,
-    MobileTemperatureRange,
+    StoreStatusSnapshot,
+    StoreZoneSnapshot,
+    StoreSettings,
+    TemperatureRange,
 )
 from app.core.domain.models.schedule import StoreSchedule
 from app.core.ports.repositories.store_repository import StoreRepository
@@ -471,7 +471,7 @@ class PostgresStoreRepository(StoreRepository):
             ),
         )
 
-    def get_store_settings(self, store_id: str) -> Optional[MobileSettings]:
+    def get_store_settings(self, store_id: str) -> Optional[StoreSettings]:
         """매장의 모바일 설정(온도범위·영업시간)을 조회한다(없으면 None)."""
         with self.session_factory() as session:
             row = (
@@ -502,7 +502,7 @@ class PostgresStoreRepository(StoreRepository):
 
         # 읽기 경로는 저장된 값을 그대로 보존한다(strict write / lenient read).
         # control_policies엔 16~30 CHECK가 없어 범위 밖 legacy 값이 있을 수 있고,
-        # MobileTemperatureRange() 검증으로 감싸면 조회가 500난다. 헬퍼가 finite 값은
+        # TemperatureRange() 검증으로 감싸면 조회가 500난다. 헬퍼가 finite 값은
         # model_construct로 validator를 우회해 보존하고, 비유한(NaN/inf) 쓰레기만
         # None으로 차단한다. 입력 검증은 write 경로가 계속 강제한다.
         temperature_range = self._mobile_temperature_range_or_none(
@@ -511,10 +511,10 @@ class PostgresStoreRepository(StoreRepository):
             context="get_store_settings",
         )
 
-        # MobileSettings()는 중첩된 temperature_range를 재검증하므로(model_construct로 만든
+        # StoreSettings()는 중첩된 temperature_range를 재검증하므로(model_construct로 만든
         # 인스턴스도 부모 생성 시 다시 validator를 탄다) 부모도 model_construct로 조립해
         # 저장값을 보존한다.
-        return MobileSettings.model_construct(
+        return StoreSettings.model_construct(
             temperature_range=temperature_range,
             business_hours=row["business_hours"],
         )
@@ -524,7 +524,7 @@ class PostgresStoreRepository(StoreRepository):
         store_id: str,
         min_c: float,
         max_c: float,
-    ) -> Optional[MobileTemperatureRange]:
+    ) -> Optional[TemperatureRange]:
         """매장 대표 제어정책의 목표 온도범위를 갱신하고 반영된 값을 반환한다(대상 없으면 None)."""
         with self.session_factory() as session:
             row = (
@@ -554,7 +554,7 @@ class PostgresStoreRepository(StoreRepository):
             return None
 
         # RETURNING으로 되읽은 DB 값 반환도 읽기 경로다. 입력값은 usecase(:19)에서
-        # 이미 MobileTemperatureRange()로 검증됐으므로 여기선 저장값을 validator로
+        # 이미 TemperatureRange()로 검증됐으므로 여기선 저장값을 validator로
         # 다시 안 터뜨리고 그대로 보존한다. finite 값은 model_construct로 보존하고,
         # 비유한 값(방어)만 None으로 차단한다.
         return self._mobile_temperature_range_or_none(
@@ -593,7 +593,7 @@ class PostgresStoreRepository(StoreRepository):
             return None
         return row["business_hours"] or self._empty_business_hours()
 
-    def get_store_status_snapshot(self, store_id: str) -> Optional[MobileHomeSnapshot]:
+    def get_store_status_snapshot(self, store_id: str) -> Optional[StoreStatusSnapshot]:
         """모바일 홈용 매장 현황 스냅샷(정책·센서·제어 상태 집계)을 반환한다(없으면 None)."""
         with self.session_factory() as session:
             row = (
@@ -704,7 +704,7 @@ class PostgresStoreRepository(StoreRepository):
         if row is None:
             return None
 
-        return MobileHomeSnapshot(
+        return StoreStatusSnapshot(
             store_id=row["store_id"],
             store_name=row["store_name"],
             store_status=row["store_status"],
@@ -721,7 +721,7 @@ class PostgresStoreRepository(StoreRepository):
             avoided_runtime_min=row["avoided_runtime_min"],
         )
 
-    def list_store_zone_snapshots(self, store_id: str) -> list[MobileHomeZoneSnapshot]:
+    def list_store_zone_snapshots(self, store_id: str) -> list[StoreZoneSnapshot]:
         """TG-193: 매장 ACTIVE 에어컨별(zone) 최신 센서 스냅샷.
 
         zone 귀속은 nodes.aircon_id 페어링 기준(SENSOR_NODE) — 언페어 노드(aircon_id null)의
@@ -765,7 +765,7 @@ class PostgresStoreRepository(StoreRepository):
             )
 
         return [
-            MobileHomeZoneSnapshot(
+            StoreZoneSnapshot(
                 aircon_id=row["aircon_id"],
                 aircon_name=row["aircon_name"],
                 latest_temperature_c=_float_or_none(row["latest_temperature_c"]),
@@ -890,8 +890,8 @@ class PostgresStoreRepository(StoreRepository):
         max_raw: object,
         *,
         context: str,
-    ) -> Optional[MobileTemperatureRange]:
-        """DB 저장 온도값을 읽기 경로용 MobileTemperatureRange로 변환.
+    ) -> Optional[TemperatureRange]:
+        """DB 저장 온도값을 읽기 경로용 TemperatureRange로 변환.
 
         strict write / lenient read 원칙: finite 값은 범위 밖(legacy 10·40 등)이라도
         model_construct로 validator를 우회해 저장값을 왜곡 없이 그대로 보존한다.
@@ -913,4 +913,4 @@ class PostgresStoreRepository(StoreRepository):
                 max_c,
             )
             return None
-        return MobileTemperatureRange.model_construct(min_c=min_c, max_c=max_c)
+        return TemperatureRange.model_construct(min_c=min_c, max_c=max_c)

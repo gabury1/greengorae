@@ -8,7 +8,7 @@ from app.core.application.store import UpdateStoreTemperatureRangeUsecase
 
 
 @dataclass
-class FakeMobileTemperatureRange:
+class FakeTemperatureRange:
     min_c: float
     max_c: float
 
@@ -37,7 +37,7 @@ def current_session() -> CurrentSession:
 
 
 def test_update_store_temperature_range_updates_store_scoped_active_policy():
-    repo = FakeTemperatureRangeRepository(FakeMobileTemperatureRange(min_c=24.0, max_c=27.0))
+    repo = FakeTemperatureRangeRepository(FakeTemperatureRange(min_c=24.0, max_c=27.0))
     usecase = UpdateStoreTemperatureRangeUsecase(repo)
     session = current_session()
 

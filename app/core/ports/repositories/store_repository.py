@@ -17,10 +17,10 @@ from uuid import UUID
 from app.core.domain.models import (
     DashboardStoreDetail,
     DashboardStoreSummary,
-    MobileHomeSnapshot,
-    MobileHomeZoneSnapshot,
-    MobileSettings,
-    MobileTemperatureRange,
+    StoreStatusSnapshot,
+    StoreZoneSnapshot,
+    StoreSettings,
+    TemperatureRange,
 )
 from app.core.domain.models.schedule import StoreSchedule
 
@@ -58,7 +58,7 @@ class StoreRepository(Protocol):
         """
         ...
 
-    def get_store_settings(self, store_id: str) -> Optional[MobileSettings]:
+    def get_store_settings(self, store_id: str) -> Optional[StoreSettings]:
         """매장 설정(목표 온도범위·영업시간) 조회. 매장이 없으면 None.
 
         읽기 경로는 저장된 값을 보존한다(strict write / lenient read) — 범위 밖
@@ -72,7 +72,7 @@ class StoreRepository(Protocol):
         store_id: str,
         min_c: float,
         max_c: float,
-    ) -> Optional[MobileTemperatureRange]:
+    ) -> Optional[TemperatureRange]:
         """매장 대표 제어정책의 목표 온도범위를 갱신하고 반영된 값을 반환한다.
 
         갱신 대상(매장의 활성 제어정책)이 없으면 None — 예외가 아니다.
@@ -96,12 +96,12 @@ class StoreRepository(Protocol):
         """
         ...
 
-    def get_store_status_snapshot(self, store_id: str) -> Optional[MobileHomeSnapshot]:
+    def get_store_status_snapshot(self, store_id: str) -> Optional[StoreStatusSnapshot]:
         """매장 현황 스냅샷(정책·최신 리딩·중지 요청·최근 반영 시각 집계).
 
         매장이 없으면 None.
 
-        **"집계 대상 없음"의 표현은 필드마다 다르다** — `MobileHomeSnapshot` 이 그렇게 생겼다:
+        **"집계 대상 없음"의 표현은 필드마다 다르다** — `StoreStatusSnapshot` 이 그렇게 생겼다:
           - `active_policy_exists: bool` — 활성 정책이 없으면 **`False`**(None 아님)
           - `ac_count: int` — 에어컨이 없으면 **`0`**(None 아님)
           - 그 밖의 `Optional[...]` 필드(리딩·시각·절감) — 없으면 `None`
@@ -110,7 +110,7 @@ class StoreRepository(Protocol):
         """
         ...
 
-    def list_store_zone_snapshots(self, store_id: str) -> list[MobileHomeZoneSnapshot]:
+    def list_store_zone_snapshots(self, store_id: str) -> list[StoreZoneSnapshot]:
         """TG-193: 매장 ACTIVE 에어컨별(zone) 최신 센서 스냅샷.
 
         페어링된 SENSOR_NODE(nodes.aircon_id) 기준 — 리딩 없는 에어컨도 포함(latest_* None).

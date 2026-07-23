@@ -1,3 +1,5 @@
+"""매장(store) 도메인 read model — 매장 현황/설정/최근이벤트 조회용 값 객체 모음."""
+
 import math
 from datetime import datetime
 from typing import Optional
@@ -10,12 +12,12 @@ MIN_SAFE_TARGET_TEMP_C = 16.0
 MAX_SAFE_TARGET_TEMP_C = 30.0
 
 
-class MobileTemperatureRange(BaseModel):
+class TemperatureRange(BaseModel):
     min_c: float
     max_c: float
 
     @model_validator(mode="after")
-    def validate_range(self) -> "MobileTemperatureRange":
+    def validate_range(self) -> "TemperatureRange":
         if not math.isfinite(self.min_c) or not math.isfinite(self.max_c):
             raise ValueError("min_c/max_c는 유한한 값이어야 합니다")
         if self.min_c > self.max_c:
@@ -28,13 +30,13 @@ class MobileTemperatureRange(BaseModel):
         return self
 
 
-class MobileSettings(BaseModel):
-    temperature_range: Optional[MobileTemperatureRange] = None
+class StoreSettings(BaseModel):
+    temperature_range: Optional[TemperatureRange] = None
     # None = 영업시간 미설정(레거시/신규 store). 빈 weekly로 위장하지 않는다.
     business_hours: Optional[dict] = None
 
 
-class MobileHomeSnapshot(BaseModel):
+class StoreStatusSnapshot(BaseModel):
     store_id: str
     store_name: str
     store_status: str
@@ -51,7 +53,7 @@ class MobileHomeSnapshot(BaseModel):
     avoided_runtime_min: Optional[int] = None
 
 
-class MobileHomeZoneSnapshot(BaseModel):
+class StoreZoneSnapshot(BaseModel):
     """TG-193: 에어컨(zone)별 최신 센서 스냅샷. 리딩 없는 에어컨은 latest_* None."""
 
     aircon_id: str
@@ -61,7 +63,7 @@ class MobileHomeZoneSnapshot(BaseModel):
     latest_sensor_seen_at: Optional[datetime] = None
 
 
-class MobileRecentEventSource(BaseModel):
+class RecentEventSource(BaseModel):
     source_type: str
     source_id: str
     created_at: datetime
