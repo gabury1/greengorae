@@ -17,6 +17,7 @@ from uuid import UUID
 from app.core.domain.models.work_order import (
     WorkOrderCloseResult,
     WorkOrderDetail,
+    WorkOrderStatus,
     WorkOrderSummary,
 )
 
@@ -43,7 +44,7 @@ class WorkOrderRepository(Protocol):
 
     def list_work_orders(
         self,
-        status: Optional[str] = None,
+        status: Optional[WorkOrderStatus] = None,
         store_id: Optional[UUID] = None,
         limit: int = 50,
     ) -> list[WorkOrderSummary]:

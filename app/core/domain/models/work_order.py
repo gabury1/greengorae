@@ -10,10 +10,22 @@
 """
 
 from datetime import date, datetime
+from enum import StrEnum
 from typing import Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel
+
+
+class WorkOrderStatus(StrEnum):
+    """작업서 상태전이 값. DB ck_work_orders_status(SCHEDULED/COMPLETED/CANCELED)와 동일.
+
+    StrEnum이라 str과 호환 — 어댑터 바인드 파라미터·비교에 값 그대로 쓰인다.
+    """
+
+    SCHEDULED = "SCHEDULED"
+    COMPLETED = "COMPLETED"
+    CANCELED = "CANCELED"
 
 
 class WorkOrderDevice(BaseModel):

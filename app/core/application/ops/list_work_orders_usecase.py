@@ -10,7 +10,7 @@
 from typing import Optional
 from uuid import UUID
 
-from app.core.domain.models.work_order import WorkOrderSummary
+from app.core.domain.models.work_order import WorkOrderStatus, WorkOrderSummary
 from app.core.ports.repositories.work_order_repository import WorkOrderRepository
 
 
@@ -23,7 +23,7 @@ class ListWorkOrdersUsecase:
 
     def execute(
         self,
-        status: Optional[str],
+        status: Optional[WorkOrderStatus],
         store_id: Optional[UUID],
         limit: int = 50,  # 기본 상한 50 — 무제한 조회로 응답 폭주 방지
     ) -> list[WorkOrderSummary]:
