@@ -33,8 +33,11 @@ from app.core.adapters.outbound.auth.jwt_auth_token_service import JwtAuthTokenS
 from app.core.adapters.outbound.messaging.mqtt_publisher import MqttPublisher
 from app.core.adapters.outbound.auth.oauth_social_provider_verifier import OAuthSocialProviderVerifier
 from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
-from app.core.adapters.outbound.persistence.postgres_admin_repository import (
-    PostgresAdminRepository,
+from app.core.adapters.outbound.persistence.postgres_admin_membership_repository import (
+    PostgresAdminMembershipRepository,
+)
+from app.core.adapters.outbound.persistence.postgres_admin_user_repository import (
+    PostgresAdminUserRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_work_order_repository import PostgresWorkOrderRepository
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
@@ -287,7 +290,10 @@ def build_app_container(settings: Settings) -> AppContainer:
     )
     work_order_repo = PostgresWorkOrderRepository(repo.engine)
     dashboard_admin_repository = PostgresAdminAuthRepository(repo.engine)
-    admin_repository = PostgresAdminRepository(repo.engine)
+    # 회원 CRUD 어댑터는 멤버십 어댑터를 주입받아 소속 조립·초기 멤버십·마지막 owner 방어 헬퍼를
+    # 재사용한다(멤버십 SQL 단일 소유). 유스케이스는 관심사별로 알맞은 어댑터를 받는다.
+    admin_membership_repository = PostgresAdminMembershipRepository(repo.engine)
+    admin_user_repository = PostgresAdminUserRepository(repo.engine, admin_membership_repository)
 
     subscriber.on_report(report_service.process_report)
     subscriber.on_ack(command_service.process_ack)
@@ -366,16 +372,16 @@ def build_app_container(settings: Settings) -> AppContainer:
             dev_mode=settings.enable_dev_dashboard_auth,
             allow_dev_mode=settings.allows_dev_dashboard_auth,
         ),
-        list_dashboard_users_usecase=ListUsersUsecase(admin_repository),
-        get_dashboard_user_usecase=GetUserUsecase(admin_repository),
-        create_dashboard_user_usecase=CreateUserUsecase(admin_repository),
-        update_dashboard_user_usecase=UpdateUserUsecase(admin_repository),
-        suspend_dashboard_user_usecase=SuspendUserUsecase(admin_repository),
-        list_dashboard_memberships_usecase=ListMembershipsUsecase(admin_repository),
-        create_dashboard_membership_usecase=CreateMembershipUsecase(admin_repository),
-        update_dashboard_membership_usecase=UpdateMembershipUsecase(admin_repository),
-        archive_dashboard_membership_usecase=ArchiveMembershipUsecase(admin_repository),
-        transfer_store_owner_usecase=TransferStoreOwnerUsecase(admin_repository),
+        list_dashboard_users_usecase=ListUsersUsecase(admin_user_repository),
+        get_dashboard_user_usecase=GetUserUsecase(admin_user_repository),
+        create_dashboard_user_usecase=CreateUserUsecase(admin_user_repository),
+        update_dashboard_user_usecase=UpdateUserUsecase(admin_user_repository),
+        suspend_dashboard_user_usecase=SuspendUserUsecase(admin_user_repository),
+        list_dashboard_memberships_usecase=ListMembershipsUsecase(admin_membership_repository),
+        create_dashboard_membership_usecase=CreateMembershipUsecase(admin_membership_repository),
+        update_dashboard_membership_usecase=UpdateMembershipUsecase(admin_membership_repository),
+        archive_dashboard_membership_usecase=ArchiveMembershipUsecase(admin_membership_repository),
+        transfer_store_owner_usecase=TransferStoreOwnerUsecase(admin_membership_repository),
         create_aircon_usecase=CreateAirconUsecase(aircon_service),
         update_aircon_usecase=UpdateAirconUsecase(aircon_service),
         create_store_invitation_usecase=CreateStoreInvitationUsecase(member_repository),

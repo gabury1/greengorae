@@ -21,8 +21,11 @@ from app.common.dependencies import (
 )
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.dashboard_router import dashboard_router
-from app.core.adapters.outbound.persistence.postgres_admin_repository import (
-    PostgresAdminRepository,
+from app.core.adapters.outbound.persistence.postgres_admin_membership_repository import (
+    PostgresAdminMembershipRepository,
+)
+from app.core.adapters.outbound.persistence.postgres_admin_user_repository import (
+    PostgresAdminUserRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
@@ -127,7 +130,8 @@ def _seed_base(engine):
 
 
 def _build_client(engine) -> TestClient:
-    repo = PostgresAdminRepository(engine)
+    membership_repo = PostgresAdminMembershipRepository(engine)
+    user_repo = PostgresAdminUserRepository(engine, membership_repo)
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(dashboard_router, prefix="/api/v1")
@@ -135,24 +139,24 @@ def _build_client(engine) -> TestClient:
         member_id=str(ADMIN_ID),
         email="admin.tg194@example.com",
     )
-    app.dependency_overrides[get_list_dashboard_users_usecase] = lambda: ListUsersUsecase(repo)
-    app.dependency_overrides[get_dashboard_user_usecase] = lambda: GetUserUsecase(repo)
-    app.dependency_overrides[get_create_dashboard_user_usecase] = lambda: CreateUserUsecase(repo)
-    app.dependency_overrides[get_update_dashboard_user_usecase] = lambda: UpdateUserUsecase(repo)
-    app.dependency_overrides[get_suspend_dashboard_user_usecase] = lambda: SuspendUserUsecase(repo)
+    app.dependency_overrides[get_list_dashboard_users_usecase] = lambda: ListUsersUsecase(user_repo)
+    app.dependency_overrides[get_dashboard_user_usecase] = lambda: GetUserUsecase(user_repo)
+    app.dependency_overrides[get_create_dashboard_user_usecase] = lambda: CreateUserUsecase(user_repo)
+    app.dependency_overrides[get_update_dashboard_user_usecase] = lambda: UpdateUserUsecase(user_repo)
+    app.dependency_overrides[get_suspend_dashboard_user_usecase] = lambda: SuspendUserUsecase(user_repo)
     app.dependency_overrides[get_list_dashboard_memberships_usecase] = lambda: (
-        ListMembershipsUsecase(repo)
+        ListMembershipsUsecase(membership_repo)
     )
     app.dependency_overrides[get_create_dashboard_membership_usecase] = lambda: (
-        CreateMembershipUsecase(repo)
+        CreateMembershipUsecase(membership_repo)
     )
     app.dependency_overrides[get_update_dashboard_membership_usecase] = lambda: (
-        UpdateMembershipUsecase(repo)
+        UpdateMembershipUsecase(membership_repo)
     )
     app.dependency_overrides[get_archive_dashboard_membership_usecase] = lambda: (
-        ArchiveMembershipUsecase(repo)
+        ArchiveMembershipUsecase(membership_repo)
     )
-    app.dependency_overrides[get_transfer_store_owner_usecase] = lambda: TransferStoreOwnerUsecase(repo)
+    app.dependency_overrides[get_transfer_store_owner_usecase] = lambda: TransferStoreOwnerUsecase(membership_repo)
     return TestClient(app)
 
 
@@ -774,7 +778,7 @@ def test_list_users_batches_membership_query(db_client):
                 "store_id": STORE_ID,
             },
         )
-    repo = PostgresAdminRepository(engine)
+    repo = PostgresAdminUserRepository(engine, PostgresAdminMembershipRepository(engine))
     query_count = 0
 
     def count_query(*_args):

@@ -75,7 +75,7 @@ class FakeRepo:
         self.memberships = {MEMBERSHIP_ID: membership()}
         self.calls = []
 
-    # Fake 시그니처를 포트(AdminRepository)와 1:1로 맞춘다 — 포트 파라미터를
+    # Fake 시그니처를 포트(AdminUserRepository·AdminMembershipRepository)와 1:1로 맞춘다 — 포트 파라미터를
     # 이름만 바꿔도 여기가 TypeError로 빨개져, keyword 계약 드리프트를 유스케이스 테스트가 잡는다.
     def list_users(self, *, query=None, status=None, store_id=None, limit=50):
         self.calls.append(

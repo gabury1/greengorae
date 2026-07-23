@@ -4,7 +4,8 @@
       소유권 이전을 하나의 인터페이스로 규정한다. 구현은 outbound DB 어댑터가 맡는다.
 핵심 책임:
   - DashboardUser / DashboardUserMembership 등 반환 DTO(값객체) 형태 고정
-  - AdminRepository Protocol로 저장소가 제공해야 할 연산 목록 선언
+  - AdminUserRepository / AdminMembershipRepository Protocol로 회원 CRUD와
+    멤버십·소유권 연산을 각각 별도 계약으로 선언
 주요 협력자: 이 포트를 '요구'하는 쪽은 application 유스케이스(사용자 관리),
       이 포트를 '구현'하는 쪽은 core/adapters의 DB(예: SQLAlchemy) 저장소 어댑터.
 """
@@ -72,7 +73,7 @@ class DashboardOwnerTransfer:
     previous_owner: DashboardUserMembership | None
 
 
-class AdminRepository(Protocol):
+class AdminUserRepository(Protocol):
     def list_users(
         self,
         *,
@@ -99,6 +100,8 @@ class AdminRepository(Protocol):
 
     def suspend_user(self, member_id: UUID) -> DashboardUser | None: ...
 
+
+class AdminMembershipRepository(Protocol):
     def list_memberships(self, member_id: UUID) -> list[DashboardUserMembership] | None: ...
 
     # 이미 archived된 멤버십이면 되살리고, 없으면 새로 만드는 멱등적 연산(중복 소속 방지).
