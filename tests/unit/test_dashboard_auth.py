@@ -60,7 +60,8 @@ def test_verify_dashboard_admin_returns_existing_platform_admin():
     repo = FakeDashboardAdminRepository(existing_admin=admin)
     usecase = VerifyDashboardAdminUsecase(verifier, repo)
 
-    result = usecase.execute("Bearer dashboard-token")
+    # 계약: 어댑터가 스킴을 벗겨 낸 access_token(순수 토큰)을 넘긴다.
+    result = usecase.execute("dashboard-token")
 
     assert result == admin
     assert verifier.calls == ["dashboard-token"]
@@ -82,7 +83,7 @@ def test_verify_dashboard_admin_binds_pending_email_row_on_first_login():
     repo = FakeDashboardAdminRepository(pending_admin=admin)
     usecase = VerifyDashboardAdminUsecase(verifier, repo)
 
-    result = usecase.execute("Bearer dashboard-token")
+    result = usecase.execute("dashboard-token")
 
     assert result == admin
     assert repo.subject_calls == [("google", "supabase-sub-2")]
@@ -101,7 +102,7 @@ def test_verify_dashboard_admin_rejects_when_no_platform_admin_row_exists():
     )
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute("Bearer dashboard-token")
+        usecase.execute("dashboard-token")
 
     assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_FORBIDDEN
 
@@ -123,7 +124,7 @@ def test_verify_dashboard_admin_rejects_unverified_email():
     usecase = VerifyDashboardAdminUsecase(FakeDashboardTokenVerifier(claims), repo)
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute("Bearer dashboard-token")
+        usecase.execute("dashboard-token")
 
     assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_FORBIDDEN
     # 조회/승격 경로에 아예 진입하지 않았음을 확인 — 미검증 이메일이 차단선을 넘지 못한다.

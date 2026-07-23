@@ -1,8 +1,8 @@
 """대시보드 관리자 인증 유스케이스.
 
-목적: 들어온 Authorization 헤더를 받아 유효한 platform admin 세션(DashboardAdminSession)으로 환원한다.
+목적: 어댑터가 추출한 액세스 토큰을 받아 유효한 platform admin 세션(DashboardAdminSession)으로 환원한다.
 핵심 책임:
-  - Bearer 토큰을 추출·검증하고, 이메일 검증 여부를 확인한다.
+  - 액세스 토큰을 검증하고, 이메일 검증 여부를 확인한다.
   - oauth subject로 기존 admin을 찾거나, 이메일로 pending admin을 바인딩(최초 로그인 승격)한다.
   - 개발 편의용 dev_mode 우회를 안전 게이트(allow_dev_mode) 뒤에서만 허용한다.
 주요 협력자:
@@ -37,16 +37,23 @@ class VerifyDashboardAdminUsecase:
             raise RuntimeError("TEMPIO_ENABLE_DEV_DASHBOARD_AUTH requires TEMPIO_ENVIRONMENT=local/dev/test.")
         self.dev_mode = dev_mode
 
-    def execute(self, authorization: str | None) -> DashboardAdminSession:
+    def execute(self, access_token: str | None) -> DashboardAdminSession:
         # dev 우회: 토큰 검증을 통째로 건너뛰고 아무 활성 admin이나 세션으로 반환.
         # seed된 admin조차 없으면 우회여도 통과시키지 않는다(403).
+        # 이 분기가 401 판정보다 앞에 있어야 한다 — 어댑터가 헤더 부재 시 access_token=None을
+        # 그대로 넘기므로, 401을 여기보다 앞(어댑터/의존성)으로 올리면 헤더 없는 dev 요청이
+        # 유스케이스에 닿기 전에 401이 되어 dev_mode 진입 경로가 죽는다.
         if self.dev_mode:
             admin = self.admin_repository.find_any_active_dashboard_admin()
             if admin is None:
                 raise AppException(DashboardErrorCode.DASHBOARD_FORBIDDEN)
             return admin
 
-        access_token = self._extract_bearer_token(authorization)
+        # 헤더 부재·비-Bearer 스킴·빈 토큰은 어댑터의 HTTPBearer(auto_error=False)가 이미
+        # None으로 걸러 넘긴다 → 아직 인증을 시도조차 안 한 상태 → 401(UNAUTHORIZED).
+        if not access_token:
+            raise AppException(DashboardErrorCode.DASHBOARD_UNAUTHORIZED)
+
         claims = self.token_verifier.verify(access_token)
 
         # 검증된 이메일이 아니면 신원을 신뢰할 수 없으므로 승격 후보에서 배제(인증됨≠인가됨 → 403).
@@ -72,16 +79,3 @@ class VerifyDashboardAdminUsecase:
 
         # 유효 토큰이라도 등록/승격 대상이 아니면 인가 거부(403). 화이트리스트 방식.
         raise AppException(DashboardErrorCode.DASHBOARD_FORBIDDEN)
-
-    @staticmethod
-    def _extract_bearer_token(authorization: str | None) -> str:
-        # 헤더 부재는 아직 인증을 시도조차 안 한 상태 → 401(UNAUTHORIZED).
-        if not authorization:
-            raise AppException(DashboardErrorCode.DASHBOARD_UNAUTHORIZED)
-
-        # "Bearer <token>" 형식만 허용. scheme 대소문자 무시, 빈 토큰도 거부.
-        scheme, _, token = authorization.partition(" ")
-        if scheme.lower() != "bearer" or not token.strip():
-            raise AppException(DashboardErrorCode.DASHBOARD_UNAUTHORIZED)
-
-        return token.strip()

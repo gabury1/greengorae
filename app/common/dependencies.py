@@ -282,11 +282,11 @@ def get_dashboard_admin_session(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Security(dashboard_bearer_scheme),
 ) -> DashboardAdminSession:
-    # Security 스키마가 파싱한 credentials를 다시 "Bearer <token>" 문자열로 재조립해
-    # 유스케이스에 넘긴다(유스케이스 인터페이스가 raw Authorization 헤더를 기대하므로).
-    # 자격 없으면 None을 넘겨 인증 판단은 유스케이스에 위임한다.
-    authorization = f"Bearer {credentials.credentials}" if credentials else None
-    return get_container(request).verify_dashboard_admin_usecase.execute(authorization)
+    # HTTPBearer가 이미 스킴을 파싱했다. 추출된 토큰 문자열만 유스케이스에 넘긴다.
+    # 자격 없으면(헤더 부재·비-Bearer·빈 토큰) None을 넘겨 인증 판단(401)은
+    # dev_mode 분기 뒤의 유스케이스에 위임한다 — 여기서 raise하면 dev_mode 우회가 죽는다.
+    access_token = credentials.credentials if credentials else None
+    return get_container(request).verify_dashboard_admin_usecase.execute(access_token)
 
 
 def get_test_usecase(request: Request) -> TestUsecase:
