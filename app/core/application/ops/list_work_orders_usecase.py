@@ -17,9 +17,9 @@ from app.core.ports.repositories.work_order_repository import WorkOrderRepositor
 class ListWorkOrdersUsecase:
     """설치 작업서 전역 목록 — 상태/매장 필터 + limit."""
 
-    def __init__(self, work_order_repo: WorkOrderRepository):
+    def __init__(self, work_order_repository: WorkOrderRepository):
         # 구체 구현이 아닌 포트를 주입받아 보관 — 어느 어댑터가 오든 이 유스케이스는 불변.
-        self._work_orders = work_order_repo
+        self._work_orders = work_order_repository
 
     def execute(
         self,

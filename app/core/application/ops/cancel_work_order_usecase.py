@@ -21,8 +21,8 @@ class CancelWorkOrderUsecase:
     SCHEDULED가 아닌 작업서는 409, 없는 작업서는 404.
     """
 
-    def __init__(self, work_order_repo: WorkOrderRepository):
-        self._work_orders = work_order_repo
+    def __init__(self, work_order_repository: WorkOrderRepository):
+        self._work_orders = work_order_repository
 
     def execute(self, work_order_id: UUID) -> WorkOrderCloseResult:
         # 취소 판정·수행은 포트 뒤로 위임. 유스케이스는 결과 outcome을 에러코드로 번역만 한다.

@@ -24,8 +24,8 @@ class CompleteWorkOrderUsecase:
     SCHEDULED가 아닌 작업서는 409, 없는 작업서는 404.
     """
 
-    def __init__(self, work_order_repo: WorkOrderRepository):
-        self._work_orders = work_order_repo
+    def __init__(self, work_order_repository: WorkOrderRepository):
+        self._work_orders = work_order_repository
 
     def execute(self, work_order_id: UUID) -> WorkOrderCloseResult:
         result = self._work_orders.complete_work_order(work_order_id)

@@ -36,13 +36,13 @@ class CreateWorkOrderUsecase:
 
     def __init__(
         self,
-        work_order_repo: WorkOrderRepository,
-        device_repo: DeviceRepository,
-        store_repo: StoreRepository,
+        work_order_repository: WorkOrderRepository,
+        device_repository: DeviceRepository,
+        store_repository: StoreRepository,
     ):
-        self._work_orders = work_order_repo
-        self._devices = device_repo
-        self._stores = store_repo
+        self._work_orders = work_order_repository
+        self._devices = device_repository
+        self._stores = store_repository
 
     def execute(
         self,

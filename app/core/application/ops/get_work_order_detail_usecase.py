@@ -18,9 +18,9 @@ from app.core.ports.repositories.work_order_repository import WorkOrderRepositor
 class GetWorkOrderDetailUsecase:
     """설치 작업서 상세 — 장치 목록(배정 스냅샷 + 라이브 상태) 포함."""
 
-    def __init__(self, work_order_repo: WorkOrderRepository):
+    def __init__(self, work_order_repository: WorkOrderRepository):
         # 구체 저장소가 아닌 포트 타입으로 주입받아 의존성 역전 유지.
-        self._work_orders = work_order_repo
+        self._work_orders = work_order_repository
 
     def execute(self, work_order_id: UUID) -> WorkOrderDetail:
         detail = self._work_orders.get_work_order_detail(work_order_id)
