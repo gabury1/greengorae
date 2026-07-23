@@ -22,6 +22,8 @@ from app.core.domain.models.work_order import (
 
 
 class WorkOrderRepository(Protocol):
+    """작업서 저장소 계약. 각 변경 연산은 단일 트랜잭션으로 원자적으로 수행된다."""
+
     def create_work_order(
         self,
         store_id: UUID,
@@ -32,9 +34,11 @@ class WorkOrderRepository(Protocol):
         hub_ids: list[UUID],
         node_ids: list[UUID],
     ) -> WorkOrderDetail:
-        # 작업서와 대상 장치(허브/노드) 조인을 '단일 트랜잭션'으로 묶는 계약 —
-        # 설치 대상 스냅샷이 부분 저장되어 반쪽 작업서가 생기는 걸 막는다.
-        """작업서 + 장치 조인(스냅샷 포함)을 단일 트랜잭션으로 INSERT."""
+        """작업서 + 장치 조인(스냅샷 포함)을 단일 트랜잭션으로 INSERT.
+
+        작업서와 대상 장치(허브/노드) 조인을 단일 트랜잭션으로 묶어,
+        설치 대상 스냅샷이 부분 저장되어 반쪽 작업서가 생기는 걸 막는다.
+        """
         ...
 
     def list_work_orders(
@@ -42,18 +46,26 @@ class WorkOrderRepository(Protocol):
         status: Optional[str] = None,
         store_id: Optional[UUID] = None,
         limit: int = 50,
-    ) -> list[WorkOrderSummary]: ...
+    ) -> list[WorkOrderSummary]:
+        """작업서 목록을 status·store_id로 선택 필터링해 요약(Summary)으로 반환."""
+        ...
 
-    def get_work_order_detail(self, work_order_id: UUID) -> Optional[WorkOrderDetail]: ...
+    def get_work_order_detail(self, work_order_id: UUID) -> Optional[WorkOrderDetail]:
+        """작업서 상세(장치 스냅샷 + 라이브 상태)를 조회. 미존재면 None 반환."""
+        ...
 
     def complete_work_order(self, work_order_id: UUID) -> WorkOrderCloseResult:
-        # 작업서 완료와 매장 승격을 한 트랜잭션에 묶는 규칙. 매장이 ONBOARDING일 때만
-        # ACTIVE로 올리고 그 외 상태는 건드리지 않아, 재호출해도 결과가 같은 멱등 전이.
         """단일 트랜잭션: SCHEDULED → COMPLETED + completed_at 기록,
-        매장이 ONBOARDING이면 ACTIVE로 전환(그 외 상태는 그대로 두는 멱등 승격)."""
+        매장이 ONBOARDING이면 ACTIVE로 전환(그 외 상태는 그대로 두는 멱등 승격).
+
+        작업서 완료와 매장 승격을 한 트랜잭션에 묶어, 매장이 ONBOARDING일 때만
+        ACTIVE로 올리고 그 외 상태는 건드리지 않아 재호출해도 결과가 같다.
+        """
         ...
 
     def cancel_work_order(self, work_order_id: UUID) -> WorkOrderCloseResult:
-        # 완료와 대칭이되 매장 상태는 절대 바꾸지 않는다 — 취소는 온보딩 승격의 트리거가 아님.
-        """단일 트랜잭션: SCHEDULED → CANCELED + canceled_at 기록. 매장 상태 불변."""
+        """단일 트랜잭션: SCHEDULED → CANCELED + canceled_at 기록. 매장 상태 불변.
+
+        완료와 대칭이되 매장 상태는 절대 바꾸지 않는다 — 취소는 온보딩 승격의 트리거가 아니다.
+        """
         ...
