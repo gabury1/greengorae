@@ -1,19 +1,24 @@
 """Postgres 구현 — 회원(member) CRUD 저장소 어댑터.
 
-회원 조회/생성/수정/정지를 raw SQL로 구현한다. 이메일 유일성은 DB 제약이 아니라 advisory
-lock + 검사로만 지킨다. 회원의 소속 목록 조립·초기 멤버십 동봉 생성·마지막 owner 정지 방어는
-멤버십 어댑터(PostgresAdminMembershipRepository)를 주입받아 그 헬퍼를 같은 트랜잭션 안에서
-재사용한다(멤버십 SQL을 복제하지 않는다).
+회원 조회/생성/수정/정지를 ORM(SQLAlchemy select/insert/update) 구문으로 구현한다. 이메일
+유일성은 DB 제약이 아니라 advisory lock + 검사로만 지킨다. 회원의 소속 목록 조립·초기 멤버십
+동봉 생성·마지막 owner 정지 방어는 멤버십 어댑터(PostgresAdminMembershipRepository)를 주입받아
+그 헬퍼를 같은 트랜잭션 안에서 재사용한다(멤버십 SQL을 복제하지 않는다).
+
+`engine.connect()`/`engine.begin()` 커넥션 경계는 그대로 두고 쿼리 본문만 ORM 구문으로 옮겼다
+(session 이관은 별도 항목). ORM Core 구문은 `conn.execute(select(...))`로 실행하며, 행은
+기존과 동일하게 `.mappings()`로 컬럼명 dict로 받아 `_user_from_row` 매퍼를 그대로 재사용한다.
 """
 
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import and_, func, insert, literal, or_, select, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from uuid6 import uuid7
 
 from app.common.error import AppException, DashboardErrorCode
+from app.core.adapters.outbound.persistence.orm.member import Member, Membership
 from app.core.adapters.outbound.persistence.postgres_admin_membership_repository import (
     PostgresAdminMembershipRepository,
 )
@@ -23,6 +28,22 @@ from app.core.ports.repositories.admin_repository import (
     DashboardUser,
     DashboardUserList,
     DashboardUserMembership,
+)
+
+# _fetch_user·list_users가 공유하는 회원 projection 컬럼 목록(SELECT 목록과 매퍼가 갈리지
+# 않도록 한곳에서 정의). 순서·키는 옛 raw SQL과 1:1, `.mappings()` 키는 컬럼명 그대로다.
+_USER_COLUMNS = (
+    Member.id,
+    Member.email,
+    Member.name,
+    Member.phone,
+    Member.oauth_provider,
+    Member.oauth_subject,
+    Member.is_platform_admin,
+    Member.status,
+    Member.withdrawn_at,
+    Member.created_at,
+    Member.updated_at,
 )
 
 
@@ -41,26 +62,17 @@ class PostgresAdminUserRepository:
         store_id: UUID | None = None,
         limit: int = 50,
     ) -> DashboardUserList:
-        where, params = self._list_filters(query=query, status=status, store_id=store_id)
-        params["limit"] = limit
+        conditions = self._list_filters(query=query, status=status, store_id=store_id)
         with self.engine.connect() as conn:
             total = conn.execute(
-                text(f"select count(*) from members m {where}"),
-                params,
+                select(func.count()).select_from(Member).where(*conditions)
             ).scalar_one()
             rows = (
                 conn.execute(
-                    text(
-                        f"""
-                    select m.id, m.email, m.name, m.phone, m.oauth_provider, m.oauth_subject, m.is_platform_admin,
-                           m.status, m.withdrawn_at, m.created_at, m.updated_at
-                    from members m
-                    {where}
-                    order by m.created_at desc, m.id desc
-                    limit :limit
-                    """
-                    ),
-                    params,
+                    select(*_USER_COLUMNS)
+                    .where(*conditions)
+                    .order_by(Member.created_at.desc(), Member.id.desc())
+                    .limit(limit)
                 )
                 .mappings()
                 .all()
@@ -94,28 +106,19 @@ class PostgresAdminUserRepository:
             self._ensure_email_available(conn, email)
             try:
                 conn.execute(
-                    text(
-                        """
-                        insert into members (
-                            id, email, name, phone, oauth_provider, oauth_subject,
-                            is_platform_admin, status, withdrawn_at
-                        )
-                        values (
-                            :id, :email, :name, :phone, 'google', :subject,
-                            :is_platform_admin, 'active', null
-                        )
-                        """
-                    ),
-                    {
-                        "id": member_id,
-                        "email": email,
-                        "name": name,
-                        "phone": phone,
+                    insert(Member).values(
+                        id=member_id,
+                        email=email,
+                        name=name,
+                        phone=phone,
+                        oauth_provider="google",
                         # 아직 OAuth 로그인 전인 관리자 생성 계정: subject를 'pending:<email>'로 표시해
                         # 실제 인증 완료 전임을 나타냄(공개 응답에선 provider를 숨김 처리, _public_oauth_provider 참고).
-                        "subject": f"pending:{email}",
-                        "is_platform_admin": is_platform_admin,
-                    },
+                        oauth_subject=f"pending:{email}",
+                        is_platform_admin=is_platform_admin,
+                        status="active",
+                        withdrawn_at=None,
+                    )
                 )
             except IntegrityError as exc:
                 raise AppException(DashboardErrorCode.DASHBOARD_USER_EMAIL_TAKEN) from exc
@@ -166,29 +169,18 @@ class PostgresAdminUserRepository:
                 if requested_status == "suspended" and current["status"] != "suspended":
                     self._memberships._ensure_member_not_last_owner(conn, member_id)
 
-                assignments = []
-                params = {"member_id": member_id}
-                for key, value in update_fields.items():
-                    assignments.append(f"{key} = :{key}")
-                    params[key] = value
+                # 화이트리스트 컬럼은 문자열 키 그대로 .values()에 넘긴다(엔티티 미매핑 컬럼이면
+                # 로드 시점에 막힌다 — 옛 f-string SET처럼 런타임 UPDATE 실패로 새지 않는다).
+                values = dict(update_fields)
                 # 상태전이에 따라 withdrawn_at 동기화: active면 해제, suspended면 최초 정지시각 보존(coalesce).
                 if requested_status == "active":
-                    assignments.append("withdrawn_at = null")
+                    values["withdrawn_at"] = None
                 elif requested_status == "suspended":
-                    assignments.append("withdrawn_at = coalesce(withdrawn_at, now())")
+                    values["withdrawn_at"] = func.coalesce(Member.withdrawn_at, func.now())
                 if pending_subject is not None:
-                    assignments.append("oauth_subject = :oauth_subject")
-                    params["oauth_subject"] = pending_subject
-                conn.execute(
-                    text(
-                        f"""
-                        update members
-                        set {", ".join(assignments)}, updated_at = now()
-                        where id = :member_id
-                        """
-                    ),
-                    params,
-                )
+                    values["oauth_subject"] = pending_subject
+                values["updated_at"] = func.now()
+                conn.execute(update(Member).where(Member.id == member_id).values(**values))
                 user = self._fetch_user(conn, member_id)
             return user
         except IntegrityError as exc:
@@ -202,16 +194,13 @@ class PostgresAdminUserRepository:
             # 물리 삭제가 아닌 상태전이. 매장에 owner가 없어지는 걸 막기 위해 마지막 owner면 거부.
             self._memberships._ensure_member_not_last_owner(conn, member_id)
             conn.execute(
-                text(
-                    """
-                    update members
-                    set status = 'suspended',
-                        withdrawn_at = coalesce(withdrawn_at, now()),
-                        updated_at = now()
-                    where id = :member_id
-                    """
-                ),
-                {"member_id": member_id},
+                update(Member)
+                .where(Member.id == member_id)
+                .values(
+                    status="suspended",
+                    withdrawn_at=func.coalesce(Member.withdrawn_at, func.now()),
+                    updated_at=func.now(),
+                )
             )
             user = self._fetch_user(conn, member_id)
         return user
@@ -222,53 +211,37 @@ class PostgresAdminUserRepository:
         query: str | None,
         status: DashboardMemberStatus | None,
         store_id: UUID | None,
-    ) -> tuple[str, dict]:
-        # 동적 WHERE 조립: 값 바인딩은 파라미터로만(문자열 보간은 절 구조에만) → SQL 인젝션 회피.
-        clauses = []
-        params: dict = {}
+    ) -> list:
+        # 동적 WHERE 조립: 조건 리스트를 select().where(*conditions)로 넘긴다(빈 리스트면 WHERE 없음).
+        # 값은 전부 바인딩 파라미터로 들어가므로 인젝션은 아니다.
+        conditions: list = []
         if query:
-            clauses.append(
-                """
-                (
-                    lower(coalesce(m.email, '')) like :query
-                    or lower(m.name) like :query
-                    or lower(coalesce(m.phone, '')) like :query
+            pattern = f"%{query.strip().lower()}%"
+            conditions.append(
+                or_(
+                    func.lower(func.coalesce(Member.email, "")).like(pattern),
+                    func.lower(Member.name).like(pattern),
+                    func.lower(func.coalesce(Member.phone, "")).like(pattern),
                 )
-                """
             )
-            params["query"] = f"%{query.strip().lower()}%"
         if status:
-            clauses.append("m.status = :status")
-            params["status"] = status
+            conditions.append(Member.status == status)
         if store_id:
-            # 매장 필터는 '그 매장에 active 소속이 존재'로 해석(EXISTS).
-            clauses.append(
-                """
-                exists (
-                    select 1 from memberships ms
-                    where ms.member_id = m.id
-                      and ms.store_id = :store_id
-                      and ms.status = 'active'
+            # 매장 필터는 '그 매장에 active 소속이 존재'로 해석(EXISTS, m.id로 상관).
+            conditions.append(
+                select(literal(1))
+                .where(
+                    Membership.member_id == Member.id,
+                    Membership.store_id == store_id,
+                    Membership.status == "active",
                 )
-                """
+                .exists()
             )
-            params["store_id"] = store_id
-        where = f"where {' and '.join(clauses)}" if clauses else ""
-        return where, params
+        return conditions
 
     def _fetch_user(self, conn, member_id: UUID) -> DashboardUser | None:
         row = (
-            conn.execute(
-                text(
-                    """
-                select id, email, name, phone, oauth_provider, oauth_subject, is_platform_admin, status,
-                       withdrawn_at, created_at, updated_at
-                from members
-                where id = :member_id
-                """
-                ),
-                {"member_id": member_id},
-            )
+            conn.execute(select(*_USER_COLUMNS).where(Member.id == member_id))
             .mappings()
             .first()
         )
@@ -310,15 +283,9 @@ class PostgresAdminUserRepository:
         # for update: 회원 수정/정지 트랜잭션 동안 동일 행에 대한 경합을 직렬화.
         return (
             conn.execute(
-                text(
-                    """
-                select id, email, status, oauth_subject
-                from members
-                where id = :member_id
-                for update
-                """
-                ),
-                {"member_id": member_id},
+                select(Member.id, Member.email, Member.status, Member.oauth_subject)
+                .where(Member.id == member_id)
+                .with_for_update()
             )
             .mappings()
             .first()
@@ -332,23 +299,14 @@ class PostgresAdminUserRepository:
     ) -> None:
         # withdrawn(탈퇴)된 회원의 이메일은 재사용 허용 → withdrawn_at is null 인 것만 충돌로 간주.
         # 자기 자신 수정 시 자기 행은 제외(exclude_member_id).
-        params = {"email": email}
-        exclude = ""
+        conditions = [
+            func.lower(Member.email) == email,
+            Member.withdrawn_at.is_(None),
+        ]
         if exclude_member_id is not None:
-            exclude = "and id <> :exclude_member_id"
-            params["exclude_member_id"] = exclude_member_id
+            conditions.append(Member.id != exclude_member_id)
         exists = conn.execute(
-            text(
-                f"""
-                select 1
-                from members
-                where lower(email) = :email
-                  and withdrawn_at is null
-                  {exclude}
-                limit 1
-                """
-            ),
-            params,
+            select(literal(1)).where(and_(*conditions)).limit(1)
         ).first()
         if exists is not None:
             raise AppException(DashboardErrorCode.DASHBOARD_USER_EMAIL_TAKEN)
@@ -356,7 +314,4 @@ class PostgresAdminUserRepository:
     def _lock_email_key(self, conn, email: str) -> None:
         # 트랜잭션 범위 advisory lock: 같은 이메일 문자열을 hashtext로 키화해, DB 유니크 제약이
         # 못 잡는 "동시 삽입 경쟁"을 애플리케이션 레벨에서 직렬화(검사+삽입을 원자적으로 만듦).
-        conn.execute(
-            text("select pg_advisory_xact_lock(hashtext(lower(:email)))"),
-            {"email": email.strip()},
-        )
+        conn.execute(select(func.pg_advisory_xact_lock(func.hashtext(func.lower(email.strip())))))
