@@ -17,6 +17,10 @@
   W9  cancel: CANCELED + canceled_at, 매장 상태 불변(ONBOARDING 유지)
   W10 매장 INACTIVE → 완료는 기록되고 매장은 INACTIVE 그대로 (승격 안 함)
   W11 동시 complete vs cancel — FOR UPDATE 직렬화로 정확히 하나만 OK
+
+시나리오 (O0-2 / I-2 — INSERT…SELECT 롤백 분기, adapter :91·:106):
+  W13 없는 hub_id 직접 전달 → SELECT 0행 → rowcount==0 → HUB_NOT_FOUND + work_orders 롤백
+  W14 없는 node_id 직접 전달 → SELECT 0행 → rowcount==0 → NODE_NOT_FOUND + work_orders 롤백
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import text
 
+from app.common.error import AppException, DashboardErrorCode
 from tests.integration.conftest import make_integration_engine
 
 
@@ -283,6 +288,43 @@ def test_w4_device_delete_keeps_snapshot(engine, store_fixture):
     assert node_device.node_id is None  # FK SET NULL
     assert node_device.mac_address.startswith("BB:")  # 스냅샷 유지
     assert node_device.device_status is None  # 라이브 상태 없음
+
+
+def _work_order_count(engine, store_id: UUID) -> int:
+    with engine.connect() as conn:
+        return conn.execute(
+            text("SELECT count(*) FROM work_orders WHERE store_id = cast(:sid as uuid)"),
+            {"sid": str(store_id)},
+        ).scalar()
+
+
+def test_w13_missing_hub_raises_and_rolls_back(engine, store_fixture):
+    """O0-2 / I-2 — 없는 hub_id를 어댑터에 직접 넘기면 INSERT…SELECT FROM hubs가
+    0행 → rowcount==0 → adapter:91 raise HUB_NOT_FOUND. engine.begin() 블록 안
+    raise라 방금 INSERT한 work_orders 행까지 전체 롤백된다."""
+    repo = _repo(engine)
+    assert _work_order_count(engine, store_fixture["store_id"]) == 0
+
+    with pytest.raises(AppException) as exc:
+        _create(repo, store_fixture, hub_ids=[uuid4()], node_ids=[])
+
+    assert exc.value.error_code == DashboardErrorCode.HUB_NOT_FOUND
+    # 롤백 단언 — 예외 후 이 매장의 work_orders 행이 남지 않아야 한다.
+    assert _work_order_count(engine, store_fixture["store_id"]) == 0
+
+
+def test_w14_missing_node_raises_and_rolls_back(engine, store_fixture):
+    """O0-2 / I-2 — 없는 node_id를 어댑터에 직접 넘기면 INSERT…SELECT FROM nodes가
+    0행 → rowcount==0 → adapter:106 raise NODE_NOT_FOUND + work_orders 롤백.
+    hub 경로(실재 hub)는 통과시키고 node 경로에서만 0행이 나도록 구성한다."""
+    repo = _repo(engine)
+    assert _work_order_count(engine, store_fixture["store_id"]) == 0
+
+    with pytest.raises(AppException) as exc:
+        _create(repo, store_fixture, hub_ids=[store_fixture["hub_id"]], node_ids=[uuid4()])
+
+    assert exc.value.error_code == DashboardErrorCode.NODE_NOT_FOUND
+    assert _work_order_count(engine, store_fixture["store_id"]) == 0
 
 
 def test_w12_for_update_serializes_concurrent_close_deterministic(engine, store_fixture):
