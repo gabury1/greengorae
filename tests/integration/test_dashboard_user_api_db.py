@@ -1,4 +1,4 @@
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -743,3 +743,153 @@ def test_list_users_batches_membership_query(db_client):
 
     assert result.total >= 4
     assert query_count == 3
+
+
+def _response_member_ids(response) -> set[str]:
+    assert response.status_code == 200, response.text
+    return {item["id"] for item in response.json()["data"]["items"]}
+
+
+# --- GET /users/{member_id}/memberships 정상 경로 (list_memberships + _member_exists + usecase return) ---
+
+
+def test_list_memberships_returns_non_empty_result_for_member_with_memberships(db_client):
+    # 실 SQL을 태워 회원의 소속 목록이 비어있지 않게 반환되는지 검증.
+    # 저장소 list_memberships / _member_exists / _fetch_memberships 가 한 번에 켜진다.
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values
+                    (:active_membership, :owner_id, :store_id, 'owner', 'active'),
+                    (:archived_membership, :owner_id, :store_2_id, 'staff', 'archived')
+                """
+            ),
+            {
+                "active_membership": uuid4(),
+                "archived_membership": uuid4(),
+                "owner_id": OWNER_ID,
+                "store_id": STORE_ID,
+                "store_2_id": STORE_2_ID,
+            },
+        )
+
+    response = client.get(f"/api/v1/dashboard/users/{OWNER_ID}/memberships")
+
+    assert response.status_code == 200, response.text
+    memberships = response.json()["data"]
+    assert len(memberships) == 2
+    by_store = {m["store_id"]: m for m in memberships}
+    assert set(by_store) == {str(STORE_ID), str(STORE_2_ID)}
+    active = by_store[str(STORE_ID)]
+    assert active["member_id"] == str(OWNER_ID)
+    assert active["store_role"] == "owner"
+    assert active["status"] == "active"
+    assert active["store_name"] == "TG194 매장"
+    archived = by_store[str(STORE_2_ID)]
+    assert archived["store_role"] == "staff"
+    assert archived["status"] == "archived"
+
+
+def test_list_memberships_for_unknown_member_returns_404_not_empty_list(db_client):
+    # None(회원 부재) vs [](소속 없음) 분기의 None 갈래.
+    # 눈먼 구현이 200 []로 뒤집으면 이 테스트가 잡는다.
+    client, _engine = db_client
+    unknown_member_id = uuid4()
+
+    response = client.get(f"/api/v1/dashboard/users/{unknown_member_id}/memberships")
+
+    assert response.status_code == 404, response.text
+    assert response.json()["code"] == "DASHBOARD_USER_NOT_FOUND"
+
+
+# --- GET /users 필터 (q · status · store_id) 가 실제로 행을 걸러내는지 ---
+
+
+def test_list_users_query_filter_excludes_non_matching_rows(db_client):
+    # q 필터를 무력화하면 ADMIN/MANAGER/EXTRA 가 다시 나타나 빨개진다.
+    client, _engine = db_client
+
+    unfiltered_ids = _response_member_ids(client.get("/api/v1/dashboard/users?limit=200"))
+    assert {str(ADMIN_ID), str(OWNER_ID), str(MANAGER_ID), str(EXTRA_ID)} <= unfiltered_ids
+
+    filtered_ids = _response_member_ids(client.get("/api/v1/dashboard/users?q=owner&limit=200"))
+    assert str(OWNER_ID) in filtered_ids
+    assert str(ADMIN_ID) not in filtered_ids
+    assert str(MANAGER_ID) not in filtered_ids
+    assert str(EXTRA_ID) not in filtered_ids
+
+
+def test_list_users_status_filter_excludes_other_statuses(db_client):
+    # status 필터를 무력화하면 active 회원 3명이 suspended 결과에 섞여 빨개진다.
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text("update members set status = 'suspended', withdrawn_at = now() where id = :id"),
+            {"id": EXTRA_ID},
+        )
+
+    unfiltered_ids = _response_member_ids(client.get("/api/v1/dashboard/users?limit=200"))
+    assert {str(OWNER_ID), str(EXTRA_ID)} <= unfiltered_ids
+
+    filtered_ids = _response_member_ids(
+        client.get("/api/v1/dashboard/users?status=suspended&limit=200")
+    )
+    assert str(EXTRA_ID) in filtered_ids
+    assert str(ADMIN_ID) not in filtered_ids
+    assert str(OWNER_ID) not in filtered_ids
+    assert str(MANAGER_ID) not in filtered_ids
+
+
+def test_list_users_store_id_filter_excludes_members_not_in_store(db_client):
+    # store_id 필터(EXISTS active 소속)를 무력화하면 다른 매장/무소속 회원이 나타나 빨개진다.
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values
+                    (:in_store, :owner_id, :store_id, 'staff', 'active'),
+                    (:other_store, :manager_id, :store_2_id, 'staff', 'active')
+                """
+            ),
+            {
+                "in_store": uuid4(),
+                "other_store": uuid4(),
+                "owner_id": OWNER_ID,
+                "manager_id": MANAGER_ID,
+                "store_id": STORE_ID,
+                "store_2_id": STORE_2_ID,
+            },
+        )
+
+    filtered_ids = _response_member_ids(
+        client.get(f"/api/v1/dashboard/users?store_id={STORE_ID}&limit=200")
+    )
+    assert str(OWNER_ID) in filtered_ids
+    assert str(MANAGER_ID) not in filtered_ids
+    assert str(ADMIN_ID) not in filtered_ids
+    assert str(EXTRA_ID) not in filtered_ids
+
+
+def test_list_users_store_id_filter_ignores_non_active_memberships(db_client):
+    # EXISTS 절의 status='active' 조건 검증: archived 소속뿐이면 매장 필터에 걸리지 않는다.
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values (:archived, :owner_id, :store_id, 'staff', 'archived')
+                """
+            ),
+            {"archived": uuid4(), "owner_id": OWNER_ID, "store_id": STORE_ID},
+        )
+
+    filtered_ids = _response_member_ids(
+        client.get(f"/api/v1/dashboard/users?store_id={STORE_ID}&limit=200")
+    )
+    assert str(OWNER_ID) not in filtered_ids
