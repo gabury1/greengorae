@@ -16,11 +16,15 @@ from datetime import date
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import insert, literal, select, text
 from sqlalchemy.engine import Engine
 from uuid6 import uuid7
 
 from app.common.error import AppException, DashboardErrorCode
+from app.core.adapters.outbound.persistence.orm.device import Hub, Node
+from app.core.adapters.outbound.persistence.orm.work_order import (
+    WorkOrderDevice as WorkOrderDeviceEntity,
+)
 from app.core.domain.models.work_order import (
     WorkOrderCloseResult,
     WorkOrderDetail,
@@ -73,34 +77,44 @@ class PostgresWorkOrderRepository:
             )
             # 스냅샷(mac/name)은 장치 row에서 같은 트랜잭션으로 복사한다.
             # usecase 검증 후 장치가 삭제됐다면(rowcount 0) 전체 롤백.
+            # returning(id): Core INSERT…FROM SELECT는 psycopg3에서 rowcount를
+            # 안 채워(-1) '검증-후-삭제' 감지가 무력화되므로, RETURNING으로 삽입 행수를
+            # 결정적으로 만든다(단일 statement 유지 — SELECT-먼저 분할 아님).
+            wo_uuid = UUID(work_order_id)
             for hub_id in hub_ids:
                 result = conn.execute(
-                    text(
-                        """
-                        INSERT INTO work_order_devices
-                            (id, work_order_id, device_kind, hub_id, mac_address, name)
-                        SELECT cast(:id as uuid), cast(:wo as uuid), 'HUB',
-                               h.id, h.mac_address, h.name
-                        FROM hubs h WHERE h.id = cast(:hub as uuid)
-                        """
-                    ),
-                    {"id": str(uuid7()), "wo": work_order_id, "hub": str(hub_id)},
+                    insert(WorkOrderDeviceEntity)
+                    .from_select(
+                        ["id", "work_order_id", "device_kind", "hub_id", "mac_address", "name"],
+                        select(
+                            literal(uuid7()),
+                            literal(wo_uuid),
+                            literal("HUB"),
+                            Hub.id,
+                            Hub.mac_address,
+                            Hub.name,
+                        ).where(Hub.id == hub_id),
+                    )
+                    .returning(WorkOrderDeviceEntity.id)
                 )
                 # SELECT가 0행이면 INSERT도 0행 — 검증-후-삭제된 허브. 커밋 대신 예외로 롤백.
                 if result.rowcount == 0:
                     raise AppException(DashboardErrorCode.HUB_NOT_FOUND)
             for node_id in node_ids:
                 result = conn.execute(
-                    text(
-                        """
-                        INSERT INTO work_order_devices
-                            (id, work_order_id, device_kind, node_id, mac_address, name)
-                        SELECT cast(:id as uuid), cast(:wo as uuid), 'NODE',
-                               n.id, n.mac_address, n.name
-                        FROM nodes n WHERE n.id = cast(:node as uuid)
-                        """
-                    ),
-                    {"id": str(uuid7()), "wo": work_order_id, "node": str(node_id)},
+                    insert(WorkOrderDeviceEntity)
+                    .from_select(
+                        ["id", "work_order_id", "device_kind", "node_id", "mac_address", "name"],
+                        select(
+                            literal(uuid7()),
+                            literal(wo_uuid),
+                            literal("NODE"),
+                            Node.id,
+                            Node.mac_address,
+                            Node.name,
+                        ).where(Node.id == node_id),
+                    )
+                    .returning(WorkOrderDeviceEntity.id)
                 )
                 if result.rowcount == 0:
                     raise AppException(DashboardErrorCode.NODE_NOT_FOUND)
