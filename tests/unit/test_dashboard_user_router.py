@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from uuid import UUID
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -211,7 +212,10 @@ def test_create_user_returns_201_and_pending_membership_payload():
 
     assert response.status_code == 201
     assert response.json()["data"]["id"] == str(OTHER_MEMBER_ID)
-    assert creator.calls[0]["email"] == "new@example.com"
+    # B-2: 이메일 정규화(strip+lower)는 유스케이스로 옮겨졌다. 라우터/DTO는 형식 검증만 하고
+    # 원문을 그대로 유스케이스에 넘긴다 — 여기 Fake는 유스케이스를 대신하므로 원문을 받는다.
+    # 실제 정규화는 test_dashboard_user_usecases.py가 유스케이스 레벨에서 못 박는다.
+    assert creator.calls[0]["email"] == " NEW@EXAMPLE.COM "
     assert creator.calls[0]["membership"].store_id == STORE_ID
 
 
@@ -284,3 +288,23 @@ def test_last_owner_archive_error_returns_409_envelope():
 
     assert response.status_code == 409
     assert response.json()["code"] == "DASHBOARD_LAST_OWNER_FORBIDDEN"
+
+
+def test_create_dashboard_user_rejects_trailing_control_chars_in_email():
+    """B-2 회귀 방어: 양끝 제어문자(CRLF 등)를 단 email을 DTO가 422로 거부한다.
+
+    _validate_email이 strip한 probe가 아니라 **원문**으로 제어문자를 검사해야 한다 —
+    반환값이 원문이라, probe로만 검사하면 양끝 CRLF가 strip돼 통과한 뒤 그대로 흘러나가
+    "email이 에러 detail/로그에 echo될 때 로그 인젝션" 방벽이 뚫린다.
+    """
+    from pydantic import ValidationError
+
+    from app.core.adapters.inbound.dto.dashboard_request import CreateDashboardUserRequest
+
+    for bad in ("user@example.com\r\n", "user@example.com\x1f", "\tuser@example.com"):
+        with pytest.raises(ValidationError):
+            CreateDashboardUserRequest(email=bad, name="x", is_platform_admin=False)
+
+    # 정상값(공백·대소문자 포함)은 그대로 통과 — 정규화는 유스케이스 몫이라 DTO는 원문 반환.
+    ok = CreateDashboardUserRequest(email="  User@Example.com  ", name="x", is_platform_admin=False)
+    assert ok.email == "  User@Example.com  "

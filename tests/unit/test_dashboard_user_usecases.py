@@ -191,6 +191,46 @@ def test_create_user_passes_pending_membership_contract():
     assert repo.calls[0][1]["membership"] == initial
 
 
+def test_create_user_normalizes_email_before_repository():
+    # B-2: 정규화의 단일 소유자는 유스케이스. non-HTTP 호출자가 원문을 넣어도
+    # strip+lower된 값이 저장소로 내려가야 대소문자 중복·pending 흡수 불일치를 막는다.
+    repo = FakeRepo()
+
+    CreateDashboardUserUsecase(repo).execute(
+        email="  Foo@X.COM  ",
+        name="신규",
+        phone=None,
+        is_platform_admin=False,
+    )
+
+    assert repo.calls[0][0] == "create_user"
+    assert repo.calls[0][1]["email"] == "foo@x.com"
+
+
+def test_update_user_normalizes_email_in_fields():
+    # PATCH 경로도 같은 소유자. fields dict 안의 email만 정규화하고 나머지 계약은 그대로.
+    repo = FakeRepo()
+
+    UpdateDashboardUserUsecase(repo).execute(
+        MEMBER_ID,
+        {"email": "  Bar@Y.COM  ", "name": "새이름"},
+        ADMIN,
+    )
+
+    call = next(c for c in repo.calls if c[0] == "update_user")
+    assert call[2] == {"email": "bar@y.com", "name": "새이름"}
+
+
+def test_update_user_without_email_leaves_fields_untouched():
+    # email 키가 없으면 fields를 건드리지 않는다(PATCH 세만틱 보존).
+    repo = FakeRepo()
+
+    UpdateDashboardUserUsecase(repo).execute(MEMBER_ID, {"name": "새이름"}, ADMIN)
+
+    call = next(c for c in repo.calls if c[0] == "update_user")
+    assert call[2] == {"name": "새이름"}
+
+
 def test_update_user_blocks_self_platform_admin_demotion():
     repo = FakeRepo()
     with pytest.raises(AppException) as exc:

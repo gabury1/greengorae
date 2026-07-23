@@ -13,6 +13,7 @@
 from uuid import UUID
 
 from app.common.error import AppException, DashboardErrorCode
+from app.core.domain.services.auth_service import normalize_email
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
 from app.core.ports.repositories.dashboard_user_repository import (
     DashboardInitialMembership,
@@ -67,8 +68,11 @@ class CreateDashboardUserUsecase:
         is_platform_admin: bool,
         membership: DashboardInitialMembership | None = None,
     ):
+        # 저장 전 이메일 정규화(strip+lower)를 여기서 수행 — 채널(DTO)이 아니라 유스케이스가
+        # 단일 소유자다. non-HTTP 호출자도 같은 정규화를 거쳐 대소문자 중복 계정·pending 흡수
+        # 불일치를 막는다(B-2). DTO는 형식 검증(422)만 남는다.
         return self.repository.create_user(
-            email=email,
+            email=normalize_email(email),
             name=name,
             phone=phone,
             is_platform_admin=is_platform_admin,
@@ -84,6 +88,10 @@ class UpdateDashboardUserUsecase:
         # 수정을 저장소에 넘기기 전에, 요청자가 자기 자신의 관리 권한/계정을 스스로 없애는지 선차단.
         if _would_self_lockout(member_id, fields, admin):
             raise AppException(DashboardErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN)
+        # 이메일이 수정 대상이면 저장 전 정규화(strip+lower) — Create와 같은 소유자(B-2).
+        # PATCH 세만틱 유지: fields에 email 키가 있을 때만 손대고 dict 경계는 그대로 둔다.
+        if "email" in fields:
+            fields["email"] = normalize_email(fields["email"])
         user = self.repository.update_user(member_id, fields)
         if user is None:
             raise AppException(DashboardErrorCode.DASHBOARD_USER_NOT_FOUND)

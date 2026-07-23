@@ -68,7 +68,7 @@ class UpdateAirconRequest(BaseModel):
                 raise ValueError("name은 공백일 수 없습니다.")
             # 제어 문자 차단 — 409 conflict detail에 name이 그대로 echo되므로
             # 개행/제어문자를 허용하면 로그 인젝션 벡터가 된다. (codex High)
-            if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in v):
+            if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in v.strip()):
                 raise ValueError("name에 제어 문자를 사용할 수 없습니다.")
         return v
 
@@ -159,17 +159,23 @@ def _strip_text(v: Any) -> Any:
     return v
 
 
-def _normalize_email(v: Any) -> Any:
-    # 최소 형식 검증 + 소문자 정규화. 완전한 RFC 파싱이 아니라 "@ 존재/양끝 아님" 수준의
-    # 방어선 — 저장 전 일관성(대소문자 중복 계정 방지)과 명백한 오입력 차단이 목적.
+def _validate_email(v: Any) -> Any:
+    # 형식 검증 전용. 완전한 RFC 파싱이 아니라 "@ 존재/양끝 아님" 수준의 방어선으로
+    # 명백한 오입력을 422로 차단한다. strip+lower 정규화는 유스케이스로 옮겼으므로(B-2)
+    # 여기서는 검증만 하고 원문을 그대로 반환한다 — 저장 전 정규화는
+    # domain/services/auth_service.normalize_email이 Create/Update 유스케이스에서 수행.
     if isinstance(v, str):
-        value = v.strip().lower()
-        if not value or "@" not in value or value.startswith("@") or value.endswith("@"):
-            raise ValueError("email 형식이 올바르지 않습니다")
-        # 제어문자 차단: email이 에러 detail/로그에 echo되므로 로그 인젝션 벡터 방지.
-        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        # 제어문자 차단은 **원문 v 기준**이어야 한다 — 반환값이 원문이기 때문이다(B-2).
+        # v.strip()으로 만든 probe로 검사하면 양끝 제어문자(\r\n·\t·\x1f 등)를 strip이
+        # 먼저 떼어내 검사를 통과시키는데, 반환은 원문이라 그 CRLF가 그대로 흘러나가
+        # "email이 에러 detail/로그에 echo될 때 로그 인젝션" 방벽이 뚫린다.
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in v):
             raise ValueError("email에 제어 문자를 사용할 수 없습니다")
-        return value
+        # @ 존재/양끝 형식 검증은 공백·대소문자에 안 흔들리게 정규화 형태로 본다.
+        probe = v.strip().lower()
+        if not probe or "@" not in probe or probe.startswith("@") or probe.endswith("@"):
+            raise ValueError("email 형식이 올바르지 않습니다")
+        return v
     return v
 
 
@@ -189,8 +195,8 @@ class CreateDashboardUserRequest(BaseModel):
 
     @field_validator("email", mode="before")
     @classmethod
-    def normalize_email(cls, v: Any) -> Any:
-        return _normalize_email(v)
+    def validate_email(cls, v: Any) -> Any:
+        return _validate_email(v)
 
     @field_validator("name", "phone", mode="before")
     @classmethod
@@ -221,11 +227,11 @@ class UpdateDashboardUserRequest(BaseModel):
 
     @field_validator("email", mode="before")
     @classmethod
-    def normalize_optional_email(cls, v: Any) -> Any:
-        # PATCH: None(미입력)은 그대로 통과, 값이 있으면 정규화·검증.
+    def validate_optional_email(cls, v: Any) -> Any:
+        # PATCH: None(미입력)은 그대로 통과, 값이 있으면 형식만 검증(정규화는 유스케이스).
         if v is None:
             return None
-        return _normalize_email(v)
+        return _validate_email(v)
 
     @field_validator("name", "phone", mode="before")
     @classmethod
