@@ -8,6 +8,7 @@ outbound 어댑터 내부 구현 디테일이며, 포트/도메인/inbound 어�
 - `invitation.py` — `store_invitations`
 - `device.py` — `aircons`/`hubs`/`nodes`
 - `store.py` — `stores`
+- `work_order.py` — `work_orders`/`work_order_devices`
 - `control.py` — `control_policies`/`dashboard_ac_control_requests`/
   `control_decisions`/`device_commands`
 - `telemetry.py` — `sensor_readings`/`runtime.sensor_reports`/`runtime.command_logs`
@@ -35,6 +36,7 @@ from app.core.adapters.outbound.persistence.orm.telemetry import (
     SensorReport,
 )
 from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedback
+from app.core.adapters.outbound.persistence.orm.work_order import WorkOrder, WorkOrderDevice
 
 __all__ = [
     "Base",
@@ -54,4 +56,6 @@ __all__ = [
     "SensorReading",
     "SensorReport",
     "CommandLog",
+    "WorkOrder",
+    "WorkOrderDevice",
 ]
