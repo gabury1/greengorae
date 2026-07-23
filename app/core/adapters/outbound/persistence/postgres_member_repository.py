@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
 from app.common.error import AppException, AuthErrorCode, DashboardErrorCode
-from app.core.adapters.outbound.persistence.orm.auth import (
+from app.core.adapters.outbound.persistence.orm.invitation import (
     StoreInvitation as _StoreInvitationEntity,
 )
 from app.core.adapters.outbound.persistence.orm.member import (

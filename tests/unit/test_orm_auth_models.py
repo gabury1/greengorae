@@ -14,7 +14,8 @@ from __future__ import annotations
 
 from sqlalchemy import create_engine
 
-from app.core.adapters.outbound.persistence.orm.auth import RefreshToken, StoreInvitation
+from app.core.adapters.outbound.persistence.orm.auth import RefreshToken
+from app.core.adapters.outbound.persistence.orm.invitation import StoreInvitation
 from app.core.adapters.outbound.persistence.orm.base import Base
 from app.core.adapters.outbound.persistence.orm.member import Member, Membership
 

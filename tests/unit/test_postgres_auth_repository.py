@@ -38,6 +38,8 @@ from sqlalchemy.exc import IntegrityError
 from app.common.error import AppException, AuthErrorCode, DashboardErrorCode
 from app.core.adapters.outbound.persistence.orm.auth import (
     RefreshToken as RefreshTokenEntity,
+)
+from app.core.adapters.outbound.persistence.orm.invitation import (
     StoreInvitation as StoreInvitationEntity,
 )
 from app.core.adapters.outbound.persistence.orm.member import Membership as MembershipEntity

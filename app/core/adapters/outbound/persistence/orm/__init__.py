@@ -4,7 +4,8 @@ outbound 어댑터 내부 구현 디테일이며, 포트/도메인/inbound 어�
 
 공통 `Base`(base.py) 위 테이블→파일 슬라이스 맵:
 - `member.py` — `members`/`memberships`
-- `auth.py` — `refresh_tokens`/`store_invitations`
+- `auth.py` — `refresh_tokens`
+- `invitation.py` — `store_invitations`
 - `device.py` — `aircons`/`hubs`/`nodes`
 - `store.py` — `stores`
 - `control.py` — `control_policies`/`dashboard_ac_control_requests`/
@@ -16,9 +17,10 @@ outbound 어댑터 내부 구현 디테일이며, 포트/도메인/inbound 어�
 `Base.metadata`에 등록된다(하위 모듈 import 순서 무관).
 """
 
-from app.core.adapters.outbound.persistence.orm.auth import RefreshToken, StoreInvitation
+from app.core.adapters.outbound.persistence.orm.auth import RefreshToken
 from app.core.adapters.outbound.persistence.orm.base import Base
 from app.core.adapters.outbound.persistence.orm.member import Member, Membership
+from app.core.adapters.outbound.persistence.orm.invitation import StoreInvitation
 from app.core.adapters.outbound.persistence.orm.device import Aircon, Hub, Node
 from app.core.adapters.outbound.persistence.orm.store import Store
 from app.core.adapters.outbound.persistence.orm.control import (
