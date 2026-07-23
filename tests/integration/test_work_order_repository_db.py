@@ -283,3 +283,51 @@ def test_w4_device_delete_keeps_snapshot(engine, store_fixture):
     assert node_device.node_id is None  # FK SET NULL
     assert node_device.mac_address.startswith("BB:")  # 스냅샷 유지
     assert node_device.device_status is None  # 라이브 상태 없음
+
+
+def test_w12_for_update_serializes_concurrent_close_deterministic(engine, store_fixture):
+    """O0-1 검증용 — FOR UPDATE(:177) 직렬화를 결정적으로 재는 뮤테이션 테스트.
+
+    w11의 barrier(2)는 GIL+짧은 트랜잭션이라 두 트랜잭션의 read 경쟁 창이 거의
+    안 열려 FOR UPDATE 제거를 못 잡는다(뮤턴트 생존, 8/8 초록). 여기서는
+    work_orders 상태 SELECT 직후 지연을 주입해 두 read를 확정적으로 겹친다:
+      - FOR UPDATE 있으면 두 번째 SELECT가 첫 트랜잭션 락에 블록 → 직렬화 → 하나만 OK
+      - FOR UPDATE 제거하면 둘 다 SCHEDULED를 읽어 둘 다 UPDATE 성공 → 둘 다 OK → 빨개짐
+    """
+    import time
+
+    from sqlalchemy import create_engine, event
+
+    lag_engine = create_engine(DB_URL)
+
+    @event.listens_for(lag_engine, "after_cursor_execute")
+    def _lag_after_status_read(conn, cursor, statement, params, context, executemany):
+        # _close의 상태 SELECT 직후에만 지연(FOR UPDATE 유무 무관하게 매칭). create/stores/update는 제외.
+        if "SELECT id, store_id, status FROM work_orders" in statement:
+            time.sleep(0.5)
+
+    created = _create(_repo(engine), store_fixture)  # 생성은 공용 engine(지연 없음)
+    lag_repo = _repo(lag_engine)
+
+    results = {}
+    barrier = threading.Barrier(2)
+
+    def close(name, fn):
+        barrier.wait()
+        results[name] = fn(created.id)
+
+    threads = [
+        threading.Thread(target=close, args=("complete", lag_repo.complete_work_order)),
+        threading.Thread(target=close, args=("cancel", lag_repo.cancel_work_order)),
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+
+    lag_engine.dispose()
+
+    outcomes = sorted(r.outcome for r in results.values())
+    assert outcomes == ["ALREADY_CLOSED", "OK"], (
+        f"FOR UPDATE 직렬화 실패 — 두 트랜잭션이 같은 SCHEDULED를 읽어 이중 close: {outcomes}"
+    )
