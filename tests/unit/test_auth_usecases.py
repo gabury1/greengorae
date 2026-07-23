@@ -518,7 +518,7 @@ def test_join_store_verifies_join_token_uses_invitation_transaction_and_issues_s
     repo = FakeAuthRepository(context=membership_context())
     usecase = JoinStoreUsecase(repo, repo, tokens, clock=lambda: NOW)
 
-    result = usecase.execute(request(join_store_token="join-store-token", invite_code="ABCD-1234"))
+    result = usecase.execute("join-store-token", "ABCD-1234")
 
     assert repo.join_calls == [(MEMBER_ID, "ABCD-1234")]
     assert result == {
@@ -541,7 +541,7 @@ def test_join_store_rejects_non_active_store_after_transaction_result(store_stat
     usecase = JoinStoreUsecase(repo, repo, FakeTokenService(), clock=lambda: NOW)
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(request(join_store_token="join-store-token", invite_code="ABCD-1234"))
+        usecase.execute("join-store-token", "ABCD-1234")
 
     assert_error(exc_info, AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
 
@@ -551,7 +551,7 @@ def test_join_store_allows_onboarding_store_and_issues_session():
     repo = FakeAuthRepository(context=membership_context(store_status="ONBOARDING"))
     usecase = JoinStoreUsecase(repo, repo, FakeTokenService(), clock=lambda: NOW)
 
-    result = usecase.execute(request(join_store_token="join-store-token", invite_code="ABCD-1234"))
+    result = usecase.execute("join-store-token", "ABCD-1234")
 
     assert result["membership_status"] == "active"
     assert result["access_token"] == "access-1"
@@ -570,7 +570,7 @@ def test_join_store_staff_invite_on_onboarding_store_creates_active_staff_member
     repo = FakeAuthRepository(context=membership_context(store_status="ONBOARDING", store_role="staff"))
     usecase = JoinStoreUsecase(repo, repo, tokens, clock=lambda: NOW)
 
-    result = usecase.execute(request(join_store_token="join-store-token", invite_code="ABCD-1234"))
+    result = usecase.execute("join-store-token", "ABCD-1234")
 
     assert result["store_role"] == "staff"
     assert result["membership_status"] == "active"
