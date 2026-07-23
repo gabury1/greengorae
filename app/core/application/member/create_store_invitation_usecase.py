@@ -33,9 +33,8 @@ def _generate_connection_key() -> str:
 
 
 class CreateStoreInvitationUsecase:
-    """매장 연결 키(owner 초대코드) 발급 유즈케이스.
+    """평문 연결 키를 생성해 repository에 넘기고(저장은 해시만), 평문 키를 한 번만 반환한다.
 
-    평문 연결 키를 생성해 repository에 넘기고(저장은 해시만), 평문 키를 한 번만 반환한다.
     소유자 중복·rate limit·매장 부재 검증은 repository 트랜잭션에서 이뤄진다.
     """
 

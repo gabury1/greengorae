@@ -101,10 +101,10 @@ class PostgresMemberRepository:
 
         with self.session_factory() as session:
             # 이메일 단위 직렬화. 아래 claim→create 를 같은 트랜잭션·같은 락 아래 순차로
-            # 실행해 한 문장처럼 원자적으로 만든다(옛 CTE 융합이 하던 TOCTOU 방지를 락이 대신함).
+            # 실행해 한 문장처럼 원자적으로 만든다(락이 claim↔create 사이 TOCTOU 경합을 막는다).
             if email_normalized:
                 # 락 키에 lower() 방어적 유지 — 호출측이 대소문자 안 맞춘 이메일을 넘겨도
-                # 같은 이메일이 같은 키로 직렬화되게(옛 버전과 동일, claim 경합 재발 방지).
+                # 같은 이메일이 같은 키로 직렬화되게 해 claim 경합을 막는다.
                 session.execute(
                     select(func.pg_advisory_xact_lock(func.hashtext(func.lower(email_normalized))))
                 )
@@ -216,18 +216,18 @@ class PostgresMemberRepository:
                             )
                         ),
                     )
-                    # `FOR UPDATE OF store_invitations` — 초대행만 잠근다(원본 `for update
-                    # of si`와 동일 대상). stores/members 조인행은 잠그지 않는다.
+                    # `FOR UPDATE OF store_invitations` — 초대행만 잠근다.
+                    # stores/members 조인행은 잠그지 않는다.
                     .with_for_update(of=_StoreInvitationEntity)
                 ).first()
                 if invitation is None:
                     self._raise_invitation_error(session, code_hash, member_id)
 
                 # (StoreInvitation, Member, Store) 3-튜플 언팩 — orm 속성으로 읽어
-                # 오타를 타입체커/런타임이 즉시 잡는다(구 문자열 label dict 대체).
+                # 오타를 타입체커/런타임이 즉시 잡는다.
                 invitation_orm, member_orm, store_orm = invitation
 
-                # entity CRUD(§5-1 확장): 잠금·유효성 판정은 위 조인 read가 끝냈으니
+                # entity CRUD: 잠금·유효성 판정은 위 조인 read가 끝냈으니
                 # 실제 쓰기(멤버십 생성, 초대 소진 표시)는 ORM으로 치환한다.
                 membership_entity = _MembershipEntity(
                     id=membership_id,
@@ -289,8 +289,8 @@ class PostgresMemberRepository:
         code_hash = self._hash_invite_code(connection_key)
         invitation_id = uuid7()
         with self.session_factory() as session:
-            # stores 락 — `Store` 엔티티(O6, orm/store.py)에 대한 Core select +
-            # FOR UPDATE로 행을 잠근다(구 경량 `table()` 핸들 대체).
+            # stores 락 — `Store` 엔티티(orm/store.py)에 대한 Core select +
+            # FOR UPDATE로 행을 잠근다.
             store = (
                 session.execute(
                     select(_StoreEntity.status).where(_StoreEntity.id == store_id).with_for_update()

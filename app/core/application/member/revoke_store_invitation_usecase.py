@@ -18,8 +18,6 @@ _INVITE_ROLE = "owner"
 
 
 class RevokeStoreInvitationUsecase:
-    """매장 owner 연결 키 폐기 유즈케이스."""
-
     def __init__(self, member_repository: MemberRepository):
         self._member_repository = member_repository
 

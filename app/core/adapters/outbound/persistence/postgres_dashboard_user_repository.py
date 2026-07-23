@@ -33,12 +33,6 @@ from app.core.ports.repositories.dashboard_user_repository import (
 
 
 class PostgresDashboardUserRepository:
-    """Dashboard member/membership repository.
-
-    TG-194 deliberately keeps the existing schema. All destructive-looking
-    operations are state transitions in this adapter, not physical deletes.
-    """
-
     def __init__(self, engine: Engine):
         self.engine = engine
 
@@ -94,8 +88,11 @@ class PostgresDashboardUserRepository:
     ) -> DashboardUser:
         member_id = uuid7()
         with self.engine.begin() as conn:
-            # 이메일 유일성은 DB 제약만으로 부족(대소문자/withdrawn 제외 규칙) → 같은 이메일 경합을
-            # advisory lock으로 직렬화한 뒤 검사해 경쟁 조건(두 요청 동시 통과)을 막는다.
+            # 이메일 유일성은 DB가 전혀 강제하지 않는다 — members에 email UNIQUE 인덱스가 없다
+            # (`\d members`: pk_members·uq_members_oauth_identity 둘뿐). advisory lock +
+            # _ensure_email_available가 유일한 방벽이라, 같은 이메일 경합을 lock으로 직렬화한 뒤
+            # 검사해 경쟁 조건(두 요청 동시 통과)을 막는다. 아래 except IntegrityError → EMAIL_TAKEN가
+            # 잡는 건 email이 아니라 파생 subject 'pending:<email>'의 uq_members_oauth_identity다.
             self._lock_email_key(conn, email)
             self._ensure_email_available(conn, email)
             try:
