@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
 from app.core.domain.models import ComfortFeedback
-from app.core.ports.read_models.store import RecentEventSourceView
+from app.core.ports.contracts.store import RecentEventSourceView
 from app.core.ports.repositories.feedback_repository import FeedbackRepository
 
 

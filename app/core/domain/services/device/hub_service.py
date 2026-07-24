@@ -15,7 +15,7 @@ from uuid import UUID
 
 from app.common.error import AppException, DashboardErrorCode, DeviceErrorCode
 from app.core.domain.models.device.hub import Hub
-from app.core.ports.read_models.composite import HubWithNodesView
+from app.core.ports.contracts.composite import HubWithNodesView
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.store_repository import StoreRepository
 

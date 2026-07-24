@@ -5,7 +5,7 @@ import pytest
 from app.common.error import AppException, MobileErrorCode
 from app.core.application.auth import CurrentSession
 from app.core.application.insights import GetMobileRecentEventsUsecase
-from app.core.ports.read_models.store import RecentEventSourceView
+from app.core.ports.contracts.store import RecentEventSourceView
 
 
 class FakeRecentEventsRepository:

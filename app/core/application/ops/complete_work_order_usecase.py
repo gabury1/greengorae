@@ -13,7 +13,7 @@ repo가 돌려준 outcome을 대시보드용 AppException으로 번역한다.
 from uuid import UUID
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.ports.read_models.work_order import WorkOrderCloseResultView
+from app.core.ports.contracts.work_order import WorkOrderCloseResultView
 from app.core.ports.repositories.work_order_repository import WorkOrderRepository
 
 

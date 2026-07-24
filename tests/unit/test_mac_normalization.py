@@ -10,7 +10,7 @@
 """
 
 from app.common.mac import canonical_mac, topic_hub_id
-from app.core.ports.models import SensorReport
+from app.core.ports.contracts.sensor_report import SensorReport
 
 
 # ---------------------------------------------------------------------------

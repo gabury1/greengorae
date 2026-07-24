@@ -10,10 +10,10 @@ from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
-from app.core.ports.read_models.composite import AirconWithNodesView, HubWithNodesView
+from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.store_repository import StoreRepository
-from app.core.ports.models.device import Command, CommandEnvelope
+from app.core.ports.contracts.command import Command, CommandEnvelope
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.domain.services.device.node_service import NodeService
 from app.core.domain.services.device.hub_service import HubService

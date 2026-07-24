@@ -14,7 +14,7 @@ from uuid import UUID
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.device.aircon import Aircon
-from app.core.ports.read_models.composite import AirconWithNodesView
+from app.core.ports.contracts.composite import AirconWithNodesView
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.store_repository import StoreRepository
 

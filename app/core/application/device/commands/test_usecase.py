@@ -1,6 +1,6 @@
 """장치 E2E 테스트 유스케이스."""
 
-from app.core.ports.models import Command
+from app.core.ports.contracts.command import Command
 from app.core.domain.services import CommandService
 
 

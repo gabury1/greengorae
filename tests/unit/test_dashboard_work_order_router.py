@@ -17,7 +17,7 @@ from app.common.dependencies import (
 from app.common.error import AppException, DashboardErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.ports.read_models.work_order import (
+from app.core.ports.contracts.work_order import (
     WorkOrderCloseResultView,
     WorkOrderDetailView,
     WorkOrderSummaryView,

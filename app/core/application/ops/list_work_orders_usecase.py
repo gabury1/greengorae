@@ -11,7 +11,7 @@ from typing import Optional
 from uuid import UUID
 
 from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
-from app.core.ports.read_models.work_order import WorkOrderSummaryView
+from app.core.ports.contracts.work_order import WorkOrderSummaryView
 from app.core.ports.repositories.work_order_repository import WorkOrderRepository
 
 

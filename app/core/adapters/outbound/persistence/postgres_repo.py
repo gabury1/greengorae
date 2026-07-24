@@ -17,12 +17,12 @@ from app.core.adapters.outbound.persistence.row_converters import (
     _iso_or_none,
     _to_utc,
 )
-from app.core.ports.models import SensorReport
+from app.core.ports.contracts.sensor_report import SensorReport
 from app.core.domain.models import (
     CommandLog,
     SensorReportRecord,
 )
-from app.core.ports.read_models.dashboard import (
+from app.core.ports.contracts.dashboard import (
     CommandLogView,
     ManualControlRecordsView,
     ManualControlTargetView,

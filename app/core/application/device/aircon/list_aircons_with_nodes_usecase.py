@@ -2,7 +2,7 @@
 
 from uuid import UUID
 from app.core.domain.services.device.aircon_service import AirconService
-from app.core.ports.read_models.composite import AirconWithNodesView
+from app.core.ports.contracts.composite import AirconWithNodesView
 
 
 class ListAirconsWithNodesUsecase:

@@ -34,7 +34,7 @@ import aiomqtt
 
 from app.common.constants import MQTT_TOPIC_REPORT_PATTERN
 from app.common.mac import canonical_mac
-from app.core.ports.models import SensorReport
+from app.core.ports.contracts.sensor_report import SensorReport
 
 logger = logging.getLogger(__name__)
 

@@ -3,7 +3,7 @@
 from uuid import UUID
 from typing import Optional
 from app.core.domain.services.device.hub_service import HubService
-from app.core.ports.read_models.composite import HubWithNodesView
+from app.core.ports.contracts.composite import HubWithNodesView
 
 
 class GetHubDetailUsecase:

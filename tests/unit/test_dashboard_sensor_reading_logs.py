@@ -2,7 +2,7 @@ import pytest
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.application.device import GetSensorReadingLogsUsecase
-from app.core.ports.read_models.dashboard import SensorReadingLogView
+from app.core.ports.contracts.dashboard import SensorReadingLogView
 
 
 class FakeDashboardSensorReadingRepository:

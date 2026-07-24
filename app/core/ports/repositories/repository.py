@@ -6,9 +6,9 @@
 - 수동제어 대상 조회·기록과 기기 명령 상태 갱신 계약
 
 주요 협력자(도메인 타입만 사용):
-- app.core.ports.models.SensorReport (포트 경계 DTO)
+- app.core.ports.contracts.sensor_report.SensorReport (포트 경계 DTO)
 - app.core.domain.models.* (CommandLog/SensorReportRecord 레코드)
-- app.core.ports.read_models.dashboard.* (CommandLogView 등 조회 투영)
+- app.core.ports.contracts.dashboard.* (CommandLogView 등 조회 투영)
 구현체(Postgres 등 outbound 어댑터)가 이 ABC를 상속해 실제 SQL을 채운다.
 
 여기서 찾기 쉬우나 여기 없는 계약 몇 가지(전수 목록 아님) — 전부 app.core.ports.repositories 아래:
@@ -21,12 +21,12 @@
 from abc import ABC, abstractmethod
 from typing import Optional
 
-from app.core.ports.models import SensorReport
+from app.core.ports.contracts.sensor_report import SensorReport
 from app.core.domain.models import (
     SensorReportRecord,
     CommandLog,
 )
-from app.core.ports.read_models.dashboard import (
+from app.core.ports.contracts.dashboard import (
     CommandLogView,
     ManualControlRecordsView,
     ManualControlTargetView,

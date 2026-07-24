@@ -3,7 +3,7 @@ import pytest
 from app.core.adapters.inbound.dto.dashboard_request import ManualControlRequest
 from app.core.application.control import ManualControlUsecase
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
-from app.core.ports.read_models.dashboard import (
+from app.core.ports.contracts.dashboard import (
     ManualControlRecordsView,
     ManualControlTargetView,
 )

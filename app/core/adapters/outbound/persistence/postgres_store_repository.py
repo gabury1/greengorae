@@ -21,7 +21,7 @@ from app.core.adapters.outbound.persistence.row_converters import (
 )
 from app.core.domain.models import TemperatureRange
 from app.core.domain.models.store.values.schedule import StoreSchedule
-from app.core.ports.read_models.dashboard import (
+from app.core.ports.contracts.dashboard import (
     AirconView,
     DeviceSummaryView,
     HubView,
@@ -32,7 +32,7 @@ from app.core.ports.read_models.dashboard import (
     StoreOwnerView,
     StoreSummaryView,
 )
-from app.core.ports.read_models.store import (
+from app.core.ports.contracts.store import (
     StoreSettingsView,
     StoreStatusSnapshotView,
     StoreZoneSnapshotView,

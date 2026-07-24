@@ -27,7 +27,7 @@ from app.core.adapters.outbound.persistence.orm.work_order import (
     WorkOrderRow,
     WorkOrderDeviceRow,
 )
-from app.core.ports.read_models.work_order import (
+from app.core.ports.contracts.work_order import (
     WorkOrderCloseResultView,
     WorkOrderDetailView,
     WorkOrderDeviceView,

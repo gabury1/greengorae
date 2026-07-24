@@ -112,7 +112,7 @@ def test_dashboard_manual_control_endpoint_returns_failed_status_in_success_enve
 def test_dashboard_store_list_passes_latest_metric_through():
     """BE5: 라우터가 latest_metric=None을 하드코딩하지 않고 모델값을 통과시킨다."""
     from app.common.dependencies import get_dashboard_list_stores_usecase
-    from app.core.ports.read_models.dashboard import (
+    from app.core.ports.contracts.dashboard import (
         DeviceSummaryView,
         MetricView,
         StoreSummaryView,
@@ -157,7 +157,7 @@ def test_dashboard_store_list_passes_latest_metric_through():
 def test_dashboard_store_detail_passes_latest_metric_through():
     """B-b: 상세 라우터가 latest_metric=None을 하드코딩하지 않고 모델값을 통과시킨다."""
     from app.common.dependencies import get_dashboard_store_detail_usecase
-    from app.core.ports.read_models.dashboard import MetricView, StoreDetailView
+    from app.core.ports.contracts.dashboard import MetricView, StoreDetailView
 
     class FakeGetStoreDetailUsecase:
         def execute(self, store_id: str):
@@ -190,7 +190,7 @@ def test_dashboard_store_detail_passes_latest_metric_through():
 
 def test_dashboard_store_detail_includes_owner():
     from app.common.dependencies import get_dashboard_store_detail_usecase
-    from app.core.ports.read_models.dashboard import StoreDetailView, StoreOwnerView
+    from app.core.ports.contracts.dashboard import StoreDetailView, StoreOwnerView
 
     class FakeGetStoreDetailUsecase:
         def execute(self, store_id: str):
@@ -258,7 +258,7 @@ def test_dashboard_store_detail_includes_aircon_model():
     AttributeError → 500. 에어컨이 하나라도 있는 매장 상세가 전부 깨진다.
     """
     from app.common.dependencies import get_dashboard_store_detail_usecase
-    from app.core.ports.read_models.dashboard import AirconView, StoreDetailView
+    from app.core.ports.contracts.dashboard import AirconView, StoreDetailView
 
     class FakeGetStoreDetailUsecase:
         def execute(self, store_id: str):

@@ -18,7 +18,7 @@ from app.core.adapters.outbound.persistence.postgres_device_repository import Po
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
 from app.core.domain.services.device.device_registration_service import DeviceRegistrationService
 from app.core.domain.services.device.report_service import ReportService
-from app.core.ports.models import SensorReport
+from app.core.ports.contracts.sensor_report import SensorReport
 
 from tests.integration.conftest import make_integration_engine
 

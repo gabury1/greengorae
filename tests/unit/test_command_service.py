@@ -13,7 +13,7 @@ runtime.command_logs의 pending 부분 UNIQUE (hub_id, cmd_id)와 충돌한다
 import pytest
 
 from app.core.domain.services.device.command_service import CommandService
-from app.core.ports.models import Command
+from app.core.ports.contracts.command import Command
 
 _HUB_UUID = "11111111-2222-3333-4444-555555555555"
 _HUB_MAC = "AA:BB:CC:DD:EE:01"

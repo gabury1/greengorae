@@ -1,5 +1,5 @@
 from app.core.domain.models import DashboardSavingsEstimate
-from app.core.ports.read_models.dashboard import SavingsEstimateInputsView
+from app.core.ports.contracts.dashboard import SavingsEstimateInputsView
 
 
 class SavingsEstimateService:

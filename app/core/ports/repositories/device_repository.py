@@ -8,7 +8,7 @@ from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
-from app.core.ports.read_models.composite import AirconWithNodesView, HubWithNodesView
+from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
 
 
 # runtime_checkable: 구조적 타이핑(덕 타이핑)이라 어댑터가 명시적 상속 없이도

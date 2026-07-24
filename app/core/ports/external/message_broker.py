@@ -9,13 +9,13 @@
 - publish_commands: CommandEnvelope 한 건을 발행하는 계약.
 
 주요 협력자:
-- app.core.ports.models.CommandEnvelope — 발행 페이로드 값객체(포트 계약의 입력 타입).
+- app.core.ports.contracts.command.CommandEnvelope — 발행 페이로드 값객체(포트 계약의 입력 타입).
 - 이 ABC의 실제 구현체는 outbound 어댑터(MQTT 등)가 담당한다.
 """
 
 from abc import ABC, abstractmethod
 
-from app.core.ports.models import CommandEnvelope
+from app.core.ports.contracts.command import CommandEnvelope
 
 
 class CommandPublisher(ABC):

@@ -8,7 +8,7 @@ import pytest
 from app.common.error import AppException
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
-from app.core.ports.read_models.work_order import (
+from app.core.ports.contracts.work_order import (
     WorkOrderCloseResultView,
     WorkOrderDetailView,
     WorkOrderSummaryView,

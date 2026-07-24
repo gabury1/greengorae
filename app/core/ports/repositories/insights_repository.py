@@ -5,12 +5,12 @@
 주요 협력자:
   · 구현체 PostgresInsightsRepository (outbound 어댑터).
   · GetSavingsEstimateUsecase(대시보드 절감) · GetStoreStatusSnapshotUsecase(홈 화면 절감 조각).
-  · app.core.ports.read_models.dashboard.SavingsEstimateInputsView (반환 read model).
+  · app.core.ports.contracts.dashboard.SavingsEstimateInputsView (반환 read model).
 """
 
 from typing import Protocol
 
-from app.core.ports.read_models.dashboard import SavingsEstimateInputsView
+from app.core.ports.contracts.dashboard import SavingsEstimateInputsView
 
 
 class InsightsRepository(Protocol):

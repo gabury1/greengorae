@@ -13,7 +13,7 @@
 from typing import Protocol
 
 from app.core.domain.models import ComfortFeedback
-from app.core.ports.read_models.store import RecentEventSourceView
+from app.core.ports.contracts.store import RecentEventSourceView
 
 
 class FeedbackRepository(Protocol):

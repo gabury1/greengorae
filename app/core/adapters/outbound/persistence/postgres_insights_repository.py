@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.adapters.outbound.persistence.row_converters import _float_or_none
-from app.core.ports.read_models.dashboard import (
+from app.core.ports.contracts.dashboard import (
     SavingsCandidateView,
     SavingsEstimateInputsView,
 )

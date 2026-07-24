@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from app.core.domain.models.device.node import Node
 from app.core.domain.services.device.report_service import ReportService
-from app.core.ports.models import SensorReport
+from app.core.ports.contracts.sensor_report import SensorReport
 
 
 def _node(node_id):

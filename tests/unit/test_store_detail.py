@@ -2,7 +2,7 @@ import pytest
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.application.store import GetStoreDetailUsecase
-from app.core.ports.read_models.dashboard import MetricView, StoreDetailView
+from app.core.ports.contracts.dashboard import MetricView, StoreDetailView
 
 
 STORE_ID = "018ff6f2-7b4a-7000-8d84-54c93f5b8a68"

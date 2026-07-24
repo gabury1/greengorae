@@ -8,7 +8,7 @@
     매장 선행 존재 검증에 store_exists 를 쓴다.
   · app.core.application.store.* — 매장 등록·조회·설정·스케줄 능력을 쓴다.
   · ManageOverrideUsecase — 오버라이드 생성 가드에 매장 스케줄을 읽는다.
-  · app.core.ports.read_models.* (매장/대시보드 read model), domain.models StoreSchedule·TemperatureRange.
+  · app.core.ports.contracts.* (매장/대시보드 read model), domain.models StoreSchedule·TemperatureRange.
 """
 
 from typing import Optional, Protocol
@@ -16,11 +16,11 @@ from uuid import UUID
 
 from app.core.domain.models import TemperatureRange
 from app.core.domain.models.store.values.schedule import StoreSchedule
-from app.core.ports.read_models.dashboard import (
+from app.core.ports.contracts.dashboard import (
     StoreDetailView,
     StoreSummaryView,
 )
-from app.core.ports.read_models.store import (
+from app.core.ports.contracts.store import (
     StoreSettingsView,
     StoreStatusSnapshotView,
     StoreZoneSnapshotView,

@@ -11,7 +11,7 @@
 from uuid import UUID
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.ports.read_models.work_order import WorkOrderDetailView
+from app.core.ports.contracts.work_order import WorkOrderDetailView
 from app.core.ports.repositories.work_order_repository import WorkOrderRepository
 
 

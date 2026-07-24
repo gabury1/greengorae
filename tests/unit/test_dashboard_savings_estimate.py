@@ -2,7 +2,7 @@ import pytest
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.application.insights import GetSavingsEstimateUsecase
-from app.core.ports.read_models.dashboard import (
+from app.core.ports.contracts.dashboard import (
     SavingsCandidateView,
     SavingsEstimateInputsView,
 )

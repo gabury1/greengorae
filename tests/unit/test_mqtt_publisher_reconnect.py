@@ -16,7 +16,7 @@ import pytest
 import app.core.adapters.outbound.messaging.mqtt_publisher as mqtt_publisher_module
 from app.common.error import AppException, InfraErrorCode
 from app.core.adapters.outbound.messaging.mqtt_publisher import MqttPublisher
-from app.core.ports.models import Command, CommandEnvelope
+from app.core.ports.contracts.command import Command, CommandEnvelope
 
 
 class FakeMqttError(Exception):

@@ -7,7 +7,7 @@
 
 주요 협력자:
 - 포트: app.core.ports.repositories.feedback_repository.FeedbackRepository (원천 조회 계약)
-- read model: app.core.ports.read_models.store.RecentEventSourceView (투영 대상 값)
+- read model: app.core.ports.contracts.store.RecentEventSourceView (투영 대상 값)
 - application: auth.CurrentSession (요청자의 store_id 스코프)
 - common: AppException / MobileErrorCode (커서 파싱 실패 표준 에러)
 """
@@ -19,7 +19,7 @@ from typing import Any
 
 from app.common.error import AppException, MobileErrorCode
 from app.core.domain.models.auth.values.session import CurrentSession
-from app.core.ports.read_models.store import RecentEventSourceView
+from app.core.ports.contracts.store import RecentEventSourceView
 from app.core.ports.repositories.feedback_repository import FeedbackRepository
 
 
