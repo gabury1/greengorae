@@ -19,7 +19,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.adapters.outbound.persistence.orm.base import Base
 
 
-class ComfortFeedback(Base):
+class ComfortFeedbackRow(Base):
     """`comfort_feedback` 테이블 — 손님 쾌적도 피드백(추워요/더워요/일시정지)."""
 
     __tablename__ = "comfort_feedback"

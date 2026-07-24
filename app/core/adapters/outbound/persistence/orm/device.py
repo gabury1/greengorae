@@ -1,8 +1,8 @@
 """`aircons`/`hubs`/`nodes` declarative 모델.
 
-- FK: `Node.aircon_id → aircons.id`, `Node.hub_id → hubs.id` 유지(Aircon/Hub 둘 다
+- FK: `NodeRow.aircon_id → aircons.id`, `NodeRow.hub_id → hubs.id` 유지(AirconRow/HubRow 둘 다
   이 파일 안에서 함께 매핑돼 같은 Base.metadata에서 즉시 해소).
-- `Aircon.store_id`/`Hub.store_id`에는 FK를 붙이지 않는다 — 이미 수렴한 이 파일에
+- `AirconRow.store_id`/`HubRow.store_id`에는 FK를 붙이지 않는다 — 이미 수렴한 이 파일에
   store FK를 소급 추가하지 않는다(최소 변경 — DB FK는 마이그레이션이 보장).
 - DB CHECK/부분 UNIQUE/UNIQUE 제약은 ORM에 미러링하지 않는다(DB가 강제 — 중복 선언은
   2번째 진실원). 컬럼 타입/nullable/server_default만 맞춘다.
@@ -23,7 +23,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.adapters.outbound.persistence.orm.base import Base
 
 
-class Aircon(Base):
+class AirconRow(Base):
     """`aircons` 테이블 — 에어컨 장치."""
 
     __tablename__ = "aircons"
@@ -41,7 +41,7 @@ class Aircon(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class Hub(Base):
+class HubRow(Base):
     """`hubs` 테이블 — 매장 게이트웨이(ESP32) 장치."""
 
     __tablename__ = "hubs"
@@ -59,7 +59,7 @@ class Hub(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class Node(Base):
+class NodeRow(Base):
     """`nodes` 테이블 — 허브에 붙는 센서/IR 노드."""
 
     __tablename__ = "nodes"

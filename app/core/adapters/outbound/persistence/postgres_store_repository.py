@@ -14,7 +14,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
-from app.core.adapters.outbound.persistence.orm.store import Store as _StoreEntity
+from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.row_converters import (
     _float_or_none,
     _iso_or_none,
@@ -64,7 +64,7 @@ class PostgresStoreRepository(StoreRepository):
 
     def store_exists(self, store_id: UUID) -> bool:
         # 엔티티 컬럼 대신 literal(1)을 select — 존재 판정에 행 내용이 필요 없다.
-        stores = _StoreEntity.__table__
+        stores = StoreRow.__table__
         with self.session_factory() as session:
             row = session.execute(
                 select(literal(1)).select_from(stores).where(stores.c.id == store_id).limit(1)

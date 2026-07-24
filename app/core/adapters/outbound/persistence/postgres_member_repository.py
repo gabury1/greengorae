@@ -21,14 +21,14 @@ from uuid6 import uuid7
 
 from app.common.error import AppException, AuthErrorCode, DashboardErrorCode
 from app.core.adapters.outbound.persistence.orm.invitation import (
-    StoreInvitation as _StoreInvitationEntity,
+    StoreInvitationRow,
 )
 from app.core.adapters.outbound.persistence.orm.member import (
-    Member as _MemberEntity,
-    Membership as _MembershipEntity,
+    MemberRow,
+    MembershipRow,
 )
 from app.core.adapters.outbound.persistence.orm.store import (
-    Store as _StoreEntity,
+    StoreRow,
 )
 from app.core.domain.models.auth import (
     AuthMember,
@@ -89,7 +89,7 @@ class PostgresMemberRepository:
     ) -> AuthMember:
         # 도메인 규칙(정규화·claim 판정·기본 이름)은 usecase 가 적용해 넘긴다 —
         # 저장소는 계산된 값(email_normalized·resolved_name·can_claim)만 받아 SQL에 싣는다.
-        members = _MemberEntity.__table__
+        members = MemberRow.__table__
         return_cols = (
             members.c.id,
             members.c.email,
@@ -193,43 +193,43 @@ class PostgresMemberRepository:
                     # 세 엔티티를 통째로 select(컬럼 label 대신) — 각 엔티티가 자기
                     # 네임스페이스를 가져 id/store_id 이름 충돌이 없고, 아래 orm 속성
                     # 접근(invitation_orm.store_id 등)이 문자열 키 정합성 리스크를 없앤다.
-                    select(_StoreInvitationEntity, _MemberEntity, _StoreEntity)
+                    select(StoreInvitationRow, MemberRow, StoreRow)
                     .select_from(
-                        _StoreInvitationEntity.__table__.join(
-                            _StoreEntity, _StoreEntity.id == _StoreInvitationEntity.store_id
-                        ).join(_MemberEntity.__table__, _MemberEntity.id == member_id)
+                        StoreInvitationRow.__table__.join(
+                            StoreRow, StoreRow.id == StoreInvitationRow.store_id
+                        ).join(MemberRow.__table__, MemberRow.id == member_id)
                     )
                     .where(
-                        _StoreInvitationEntity.code_hash == code_hash,
-                        _StoreInvitationEntity.revoked_at.is_(None),
-                        _StoreInvitationEntity.used_at.is_(None),
-                        _StoreInvitationEntity.expires_at >= func.now(),
-                        _StoreEntity.status.in_(("ACTIVE", "ONBOARDING")),
-                        _MemberEntity.status == "active",
-                        _MemberEntity.withdrawn_at.is_(None),
+                        StoreInvitationRow.code_hash == code_hash,
+                        StoreInvitationRow.revoked_at.is_(None),
+                        StoreInvitationRow.used_at.is_(None),
+                        StoreInvitationRow.expires_at >= func.now(),
+                        StoreRow.status.in_(("ACTIVE", "ONBOARDING")),
+                        MemberRow.status == "active",
+                        MemberRow.withdrawn_at.is_(None),
                         ~exists(
                             select(literal(1))
-                            .select_from(_MembershipEntity)
+                            .select_from(MembershipRow)
                             .where(
-                                _MembershipEntity.member_id == member_id,
-                                _MembershipEntity.status == "active",
+                                MembershipRow.member_id == member_id,
+                                MembershipRow.status == "active",
                             )
                         ),
                     )
                     # `FOR UPDATE OF store_invitations` — 초대행만 잠근다.
                     # stores/members 조인행은 잠그지 않는다.
-                    .with_for_update(of=_StoreInvitationEntity)
+                    .with_for_update(of=StoreInvitationRow)
                 ).first()
                 if invitation is None:
                     self._raise_invitation_error(session, code_hash, member_id)
 
-                # (StoreInvitation, Member, Store) 3-튜플 언팩 — orm 속성으로 읽어
+                # (StoreInvitationRow, MemberRow, StoreRow) 3-튜플 언팩 — orm 속성으로 읽어
                 # 오타를 타입체커/런타임이 즉시 잡는다.
                 invitation_orm, member_orm, store_orm = invitation
 
                 # entity CRUD: 잠금·유효성 판정은 위 조인 read가 끝냈으니
                 # 실제 쓰기(멤버십 생성, 초대 소진 표시)는 ORM으로 치환한다.
-                membership_entity = _MembershipEntity(
+                membership_entity = MembershipRow(
                     id=membership_id,
                     member_id=member_id,
                     store_id=invitation_orm.store_id,
@@ -240,13 +240,13 @@ class PostgresMemberRepository:
                 session.flush()
 
                 session.execute(
-                    update(_StoreInvitationEntity)
-                    .where(_StoreInvitationEntity.id == invitation_orm.id)
+                    update(StoreInvitationRow)
+                    .where(StoreInvitationRow.id == invitation_orm.id)
                     .values(used_at=func.now())
                 )
 
                 # 방금 만든 membership_entity + 위 read의 member/store 엔티티로 컨텍스트를
-                # 직접 조립한다(_context 는 (Member,Store,Membership) 튜플 전용이고, 여기
+                # 직접 조립한다(_context 는 (MemberRow,StoreRow,MembershipRow) 튜플 전용이고, 여기
                 # read엔 membership 엔티티가 없어 재사용하지 못한다).
                 context = AuthMembershipContext(
                     member=AuthMember(
@@ -289,12 +289,10 @@ class PostgresMemberRepository:
         code_hash = self._hash_invite_code(connection_key)
         invitation_id = uuid7()
         with self.session_factory() as session:
-            # stores 락 — `Store` 엔티티(orm/store.py)에 대한 Core select +
+            # stores 락 — `StoreRow` 엔티티(orm/store.py)에 대한 Core select +
             # FOR UPDATE로 행을 잠근다.
             store = (
-                session.execute(
-                    select(_StoreEntity.status).where(_StoreEntity.id == store_id).with_for_update()
-                )
+                session.execute(select(StoreRow.status).where(StoreRow.id == store_id).with_for_update())
                 .mappings()
                 .first()
             )
@@ -309,13 +307,13 @@ class PostgresMemberRepository:
             # revoked/used 행도 윈도우 안이면 카운트한다(폐기-재발급 스팸도 스로틀).
             recent = session.execute(
                 select(literal(1))
-                .select_from(_StoreInvitationEntity)
+                .select_from(StoreInvitationRow)
                 .where(
-                    _StoreInvitationEntity.store_id == store_id,
-                    _StoreInvitationEntity.invite_role == "owner",
+                    StoreInvitationRow.store_id == store_id,
+                    StoreInvitationRow.invite_role == "owner",
                     # `now() - make_interval(secs => 30)`과 등가 — DB now()에서 쿨다운
                     # 만큼 뺀 임계시각. bind되는 timedelta를 psycopg가 interval로 보낸다.
-                    _StoreInvitationEntity.created_at > func.now() - literal(_OWNER_INVITATION_COOLDOWN),
+                    StoreInvitationRow.created_at > func.now() - literal(_OWNER_INVITATION_COOLDOWN),
                 )
                 .limit(1)
             ).first()
@@ -326,25 +324,25 @@ class PostgresMemberRepository:
             # FK 위반으로 500 나는 대신 null로 낮춘다. 발급 자체는 막지 않는다.
             if created_by_member_id is not None:
                 member_exists = session.execute(
-                    select(literal(1)).where(_MemberEntity.id == created_by_member_id).limit(1)
+                    select(literal(1)).where(MemberRow.id == created_by_member_id).limit(1)
                 ).first()
                 if member_exists is None:
                     created_by_member_id = None
 
             # 아직 안 쓴 미만료 owner 초대는 폐기 — owner 초대코드는 최신 키 하나만 유효.
             session.execute(
-                update(_StoreInvitationEntity)
+                update(StoreInvitationRow)
                 .where(
-                    _StoreInvitationEntity.store_id == store_id,
-                    _StoreInvitationEntity.invite_role == "owner",
-                    _StoreInvitationEntity.used_at.is_(None),
-                    _StoreInvitationEntity.revoked_at.is_(None),
+                    StoreInvitationRow.store_id == store_id,
+                    StoreInvitationRow.invite_role == "owner",
+                    StoreInvitationRow.used_at.is_(None),
+                    StoreInvitationRow.revoked_at.is_(None),
                 )
                 .values(revoked_at=func.now())
             )
 
             session.add(
-                _StoreInvitationEntity(
+                StoreInvitationRow(
                     id=invitation_id,
                     store_id=store_id,
                     code_hash=code_hash,
@@ -363,10 +361,7 @@ class PostgresMemberRepository:
     ) -> int:
         with self.session_factory() as session:
             store = session.execute(
-                select(literal(1))
-                .select_from(_StoreEntity)
-                .where(_StoreEntity.id == store_id)
-                .with_for_update()
+                select(literal(1)).select_from(StoreRow).where(StoreRow.id == store_id).with_for_update()
             ).first()
             if store is None:
                 raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
@@ -374,13 +369,13 @@ class PostgresMemberRepository:
             result = cast(
                 CursorResult,
                 session.execute(
-                    update(_StoreInvitationEntity)
+                    update(StoreInvitationRow)
                     .where(
-                        _StoreInvitationEntity.store_id == store_id,
-                        _StoreInvitationEntity.invite_role == invite_role,
-                        _StoreInvitationEntity.used_at.is_(None),
-                        _StoreInvitationEntity.revoked_at.is_(None),
-                        _StoreInvitationEntity.expires_at >= func.now(),
+                        StoreInvitationRow.store_id == store_id,
+                        StoreInvitationRow.invite_role == invite_role,
+                        StoreInvitationRow.used_at.is_(None),
+                        StoreInvitationRow.revoked_at.is_(None),
+                        StoreInvitationRow.expires_at >= func.now(),
                     )
                     .values(revoked_at=func.now())
                 ),
@@ -404,13 +399,13 @@ class PostgresMemberRepository:
     ) -> None:
         row = session.execute(
             # 진단용도 세 엔티티 통째 select — orm 속성 접근으로 문자열 label 제거.
-            select(_StoreInvitationEntity, _StoreEntity, _MemberEntity)
+            select(StoreInvitationRow, StoreRow, MemberRow)
             .select_from(
-                _StoreInvitationEntity.__table__.join(
-                    _StoreEntity, _StoreEntity.id == _StoreInvitationEntity.store_id
-                ).join(_MemberEntity.__table__, _MemberEntity.id == member_id)
+                StoreInvitationRow.__table__.join(StoreRow, StoreRow.id == StoreInvitationRow.store_id).join(
+                    MemberRow.__table__, MemberRow.id == member_id
+                )
             )
-            .where(_StoreInvitationEntity.code_hash == code_hash)
+            .where(StoreInvitationRow.code_hash == code_hash)
             .limit(1)
         ).first()
         if row is None:
@@ -427,11 +422,11 @@ class PostgresMemberRepository:
         if member_orm.status != "active" or member_orm.withdrawn_at is not None:
             raise AppException(AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)
         active_membership = session.execute(
-            select(_MembershipEntity.id)
-            .select_from(_MembershipEntity)
+            select(MembershipRow.id)
+            .select_from(MembershipRow)
             .where(
-                _MembershipEntity.member_id == member_id,
-                _MembershipEntity.status == "active",
+                MembershipRow.member_id == member_id,
+                MembershipRow.status == "active",
             )
             .limit(1)
         ).first()

@@ -1,13 +1,13 @@
 """`control_policies`/`dashboard_ac_control_requests`/`control_decisions`/`device_commands`
 declarative 모델.
 
-- ControlDecision을 경량 `table()` 핸들이 아니라 정식 엔티티로 매핑하는 이유 = auth dev seed가
-  `control_decisions`에 upsert하기 때문(`dev_seed.py`의 `pg_insert(_ControlDecisionEntity)`).
+- ControlDecisionRow을 경량 `table()` 핸들이 아니라 정식 엔티티로 매핑하는 이유 = auth dev seed가
+  `control_decisions`에 upsert하기 때문(`dev_seed.py`의 `pg_insert(ControlDecisionRow)`).
 - FK: `*.store_id → stores.id`는 `orm/store.py`, `*.aircon_id → aircons.id`는 `orm/device.py`가
   매핑한다 — 크로스파일이지만 같은 `Base.metadata`를 공유해 해소된다(패키지 `__init__`이 전
   서브모듈을 import하므로 어느 모듈만 import해도 등록 순서가 보장된다).
-- 🚨 **JSONB 컬럼(`ControlPolicy.parameters`·`DashboardAcControlRequest.payload`·
-  `DeviceCommand.payload`·`ControlDecision.reasoning`)에 `MutableDict.as_mutable(...)`을
+- 🚨 **JSONB 컬럼(`ControlPolicyRow.parameters`·`DashboardAcControlRequestRow.payload`·
+  `DeviceCommandRow.payload`·`ControlDecisionRow.reasoning`)에 `MutableDict.as_mutable(...)`을
   쓰지 않는다 — 값 전체를 재할당하는 것을 전제한다.**
   즉 `obj.payload["k"] = v` 같은 **in-place 변경은 dirty로 잡히지 않아 UPDATE가 발행되지 않는다.**
   실제 위험: `mark_dashboard_device_command_sent`가 `payload.mqtt_cmd_id`만 부분갱신하는데,
@@ -34,7 +34,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.adapters.outbound.persistence.orm.base import Base
 
 
-class ControlPolicy(Base):
+class ControlPolicyRow(Base):
     """`control_policies` 테이블 — 매장/에어컨별 제어 정책."""
 
     __tablename__ = "control_policies"
@@ -56,7 +56,7 @@ class ControlPolicy(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class DashboardAcControlRequest(Base):
+class DashboardAcControlRequestRow(Base):
     """`dashboard_ac_control_requests` 테이블 — 대시보드 수동 제어 요청 기록."""
 
     __tablename__ = "dashboard_ac_control_requests"
@@ -69,7 +69,7 @@ class DashboardAcControlRequest(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class ControlDecision(Base):
+class ControlDecisionRow(Base):
     """`control_decisions` 테이블 — 제어 틱마다 남기는 판단 이력.
 
     auth dev seed가 이 테이블에 쓰기 때문에 함께 매핑한다(위 모듈 docstring 참조).
@@ -93,7 +93,7 @@ class ControlDecision(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class DeviceCommand(Base):
+class DeviceCommandRow(Base):
     """`device_commands` 테이블 — 장치로 발행되는 IR/제어 명령."""
 
     __tablename__ = "device_commands"

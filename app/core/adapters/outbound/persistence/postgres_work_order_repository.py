@@ -21,11 +21,11 @@ from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.adapters.outbound.persistence.orm.device import Hub, Node
-from app.core.adapters.outbound.persistence.orm.store import Store
+from app.core.adapters.outbound.persistence.orm.device import HubRow, NodeRow
+from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.orm.work_order import (
-    WorkOrder,
-    WorkOrderDevice as WorkOrderDeviceEntity,
+    WorkOrderRow,
+    WorkOrderDeviceRow,
 )
 from app.core.ports.read_models.work_order import (
     WorkOrderCloseResultView,
@@ -36,16 +36,16 @@ from app.core.ports.read_models.work_order import (
 
 # 목록/상세가 공유하는 work_orders 컬럼 — 엔티티 속성을 그대로 select해 WorkOrder(Summary/Detail)View로 매핑한다.
 _WORK_ORDER_SELECT_COLUMNS = (
-    WorkOrder.id,
-    WorkOrder.store_id,
-    WorkOrder.installer_name,
-    WorkOrder.installer_phone,
-    WorkOrder.scheduled_date,
-    WorkOrder.status,
-    WorkOrder.note,
-    WorkOrder.completed_at,
-    WorkOrder.canceled_at,
-    WorkOrder.created_at,
+    WorkOrderRow.id,
+    WorkOrderRow.store_id,
+    WorkOrderRow.installer_name,
+    WorkOrderRow.installer_phone,
+    WorkOrderRow.scheduled_date,
+    WorkOrderRow.status,
+    WorkOrderRow.note,
+    WorkOrderRow.completed_at,
+    WorkOrderRow.canceled_at,
+    WorkOrderRow.created_at,
 )
 
 
@@ -90,7 +90,7 @@ class PostgresWorkOrderRepository:
         work_order_id = str(uuid7())
         with self.session_factory() as session:
             session.execute(
-                insert(WorkOrder).values(
+                insert(WorkOrderRow).values(
                     id=UUID(work_order_id),
                     store_id=store_id,
                     installer_name=installer_name,
@@ -108,38 +108,38 @@ class PostgresWorkOrderRepository:
             wo_uuid = UUID(work_order_id)
             for hub_id in hub_ids:
                 result = session.execute(
-                    insert(WorkOrderDeviceEntity)
+                    insert(WorkOrderDeviceRow)
                     .from_select(
                         ["id", "work_order_id", "device_kind", "hub_id", "mac_address", "name"],
                         select(
                             literal(uuid7()),
                             literal(wo_uuid),
                             literal("HUB"),
-                            Hub.id,
-                            Hub.mac_address,
-                            Hub.name,
-                        ).where(Hub.id == hub_id),
+                            HubRow.id,
+                            HubRow.mac_address,
+                            HubRow.name,
+                        ).where(HubRow.id == hub_id),
                     )
-                    .returning(WorkOrderDeviceEntity.id)
+                    .returning(WorkOrderDeviceRow.id)
                 )
                 # SELECT가 0행이면 INSERT도 0행 → RETURNING도 0행 — 검증-후-삭제된 허브. 커밋 대신 예외로 롤백.
                 if result.first() is None:
                     raise AppException(DashboardErrorCode.HUB_NOT_FOUND)
             for node_id in node_ids:
                 result = session.execute(
-                    insert(WorkOrderDeviceEntity)
+                    insert(WorkOrderDeviceRow)
                     .from_select(
                         ["id", "work_order_id", "device_kind", "node_id", "mac_address", "name"],
                         select(
                             literal(uuid7()),
                             literal(wo_uuid),
                             literal("NODE"),
-                            Node.id,
-                            Node.mac_address,
-                            Node.name,
-                        ).where(Node.id == node_id),
+                            NodeRow.id,
+                            NodeRow.mac_address,
+                            NodeRow.name,
+                        ).where(NodeRow.id == node_id),
                     )
-                    .returning(WorkOrderDeviceEntity.id)
+                    .returning(WorkOrderDeviceRow.id)
                 )
                 if result.first() is None:
                     raise AppException(DashboardErrorCode.NODE_NOT_FOUND)
@@ -157,28 +157,28 @@ class PostgresWorkOrderRepository:
         store_id: Optional[UUID] = None,
         limit: int = 50,
     ) -> list[WorkOrderSummaryView]:
-        # 상관 서브쿼리로 작업서별 장치 수를 센다(WorkOrder를 자동 상관).
+        # 상관 서브쿼리로 작업서별 장치 수를 센다(WorkOrderRow를 자동 상관).
         device_count = (
             select(func.count())
-            .select_from(WorkOrderDeviceEntity)
-            .where(WorkOrderDeviceEntity.work_order_id == WorkOrder.id)
+            .select_from(WorkOrderDeviceRow)
+            .where(WorkOrderDeviceRow.work_order_id == WorkOrderRow.id)
             .scalar_subquery()
         )
         stmt = (
             select(
                 *_WORK_ORDER_SELECT_COLUMNS,
-                Store.name.label("store_name"),
+                StoreRow.name.label("store_name"),
                 device_count.label("device_count"),
             )
-            .join(Store, Store.id == WorkOrder.store_id)
-            .order_by(WorkOrder.scheduled_date.asc(), WorkOrder.created_at.asc())
+            .join(StoreRow, StoreRow.id == WorkOrderRow.store_id)
+            .order_by(WorkOrderRow.scheduled_date.asc(), WorkOrderRow.created_at.asc())
             .limit(limit)
         )
         # 선택적 필터 — 값은 바인드 파라미터로만 넘겨 인젝션 차단(Core 파라미터화).
         if status:
-            stmt = stmt.where(WorkOrder.status == status)
+            stmt = stmt.where(WorkOrderRow.status == status)
         if store_id:
-            stmt = stmt.where(WorkOrder.store_id == store_id)
+            stmt = stmt.where(WorkOrderRow.store_id == store_id)
         # 읽기 전용 — 커밋 없이 with 종료 시 Session.close()로 닫는다.
         with self.session_factory() as session:
             rows = session.execute(stmt).all()
@@ -217,8 +217,8 @@ class PostgresWorkOrderRepository:
         with self.session_factory() as session:
             # 작업서 row를 FOR UPDATE로 잠가 동시 complete/cancel 경쟁을 직렬화.
             row = session.execute(
-                select(WorkOrder.id, WorkOrder.store_id, WorkOrder.status)
-                .where(WorkOrder.id == work_order_id)
+                select(WorkOrderRow.id, WorkOrderRow.store_id, WorkOrderRow.status)
+                .where(WorkOrderRow.id == work_order_id)
                 .with_for_update()
             ).first()
             if row is None:
@@ -230,8 +230,8 @@ class PostgresWorkOrderRepository:
             # 완료/취소에 따라 찍는 타임스탬프 컬럼이 갈린다.
             ts_column = "completed_at" if new_status == "COMPLETED" else "canceled_at"
             session.execute(
-                update(WorkOrder)
-                .where(WorkOrder.id == work_order_id)
+                update(WorkOrderRow)
+                .where(WorkOrderRow.id == work_order_id)
                 .values({"status": new_status, ts_column: func.now(), "updated_at": func.now()})
             )
             store_status = None
@@ -239,10 +239,12 @@ class PostgresWorkOrderRepository:
                 # 매장 row 잠금 → 조건 승격. 동시 매장 상태 변경과 섞여도
                 # store_status가 이 트랜잭션이 관측·확정한 값이 되도록.
                 locked_status = session.execute(
-                    select(Store.status).where(Store.id == row.store_id).with_for_update()
+                    select(StoreRow.status).where(StoreRow.id == row.store_id).with_for_update()
                 ).scalar()
                 if locked_status == "ONBOARDING":
-                    session.execute(update(Store).where(Store.id == row.store_id).values(status="ACTIVE"))
+                    session.execute(
+                        update(StoreRow).where(StoreRow.id == row.store_id).values(status="ACTIVE")
+                    )
                     store_status = "ACTIVE"
                 else:
                     # 이미 ACTIVE거나 그 외 상태는 그대로 반영(승격 없음).
@@ -266,9 +268,9 @@ class PostgresWorkOrderRepository:
     def _fetch_detail(self, session: Session, work_order_id: UUID) -> Optional[WorkOrderDetailView]:
         # session을 인자로 받아 재사용 — 커밋 전 트랜잭션 안(_close)에서도, 독립 조회에서도 같은 경로.
         row = session.execute(
-            select(*_WORK_ORDER_SELECT_COLUMNS, Store.name.label("store_name"))
-            .join(Store, Store.id == WorkOrder.store_id)
-            .where(WorkOrder.id == work_order_id)
+            select(*_WORK_ORDER_SELECT_COLUMNS, StoreRow.name.label("store_name"))
+            .join(StoreRow, StoreRow.id == WorkOrderRow.store_id)
+            .where(WorkOrderRow.id == work_order_id)
         ).first()
         if row is None:
             return None
@@ -276,25 +278,25 @@ class PostgresWorkOrderRepository:
         # device_kind로 hubs/nodes 중 어느 쪽 status를 볼지 case()로 분기, 조인은 outerjoin.
         device_rows = session.execute(
             select(
-                WorkOrderDeviceEntity.id,
-                WorkOrderDeviceEntity.device_kind,
-                WorkOrderDeviceEntity.hub_id,
-                WorkOrderDeviceEntity.node_id,
-                WorkOrderDeviceEntity.mac_address,
-                WorkOrderDeviceEntity.name,
-                Node.node_type.label("live_node_type"),
+                WorkOrderDeviceRow.id,
+                WorkOrderDeviceRow.device_kind,
+                WorkOrderDeviceRow.hub_id,
+                WorkOrderDeviceRow.node_id,
+                WorkOrderDeviceRow.mac_address,
+                WorkOrderDeviceRow.name,
+                NodeRow.node_type.label("live_node_type"),
                 case(
-                    (WorkOrderDeviceEntity.device_kind == "HUB", Hub.status),
-                    else_=Node.status,
+                    (WorkOrderDeviceRow.device_kind == "HUB", HubRow.status),
+                    else_=NodeRow.status,
                 ).label("live_status"),
             )
-            .outerjoin(Hub, Hub.id == WorkOrderDeviceEntity.hub_id)
-            .outerjoin(Node, Node.id == WorkOrderDeviceEntity.node_id)
-            .where(WorkOrderDeviceEntity.work_order_id == work_order_id)
+            .outerjoin(HubRow, HubRow.id == WorkOrderDeviceRow.hub_id)
+            .outerjoin(NodeRow, NodeRow.id == WorkOrderDeviceRow.node_id)
+            .where(WorkOrderDeviceRow.work_order_id == work_order_id)
             .order_by(
-                WorkOrderDeviceEntity.device_kind,
-                WorkOrderDeviceEntity.created_at,
-                WorkOrderDeviceEntity.id,
+                WorkOrderDeviceRow.device_kind,
+                WorkOrderDeviceRow.created_at,
+                WorkOrderDeviceRow.id,
             )
         ).all()
         devices = [

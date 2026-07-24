@@ -15,15 +15,15 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.adapters.outbound.persistence.orm.device import (
-    Aircon as _AirconEntity,
-    Hub as _HubEntity,
-    Node as _NodeEntity,
+    AirconRow,
+    HubRow,
+    NodeRow,
 )
 from app.core.adapters.outbound.persistence.orm.control import (
-    ControlDecision as _ControlDecisionEntity,
-    ControlPolicy as _ControlPolicyEntity,
-    DashboardAcControlRequest as _DashboardAcControlRequestEntity,
-    DeviceCommand as _DeviceCommandEntity,
+    ControlDecisionRow,
+    ControlPolicyRow,
+    DashboardAcControlRequestRow,
+    DeviceCommandRow,
 )
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.domain.models.device import Aircon, DeviceStatus, Hub, Node
@@ -113,8 +113,8 @@ class PostgresDeviceRepository(DeviceRepository):
         # node_count 상관 스칼라 서브쿼리: (SELECT count(*) FROM nodes n WHERE n.hub_id = h.id).
         # nodes만 FROM에 두면 바깥 hubs.c.id 참조가 자동 correlate 되어 허브당 노드 수를
         # 계산한다(구 raw text와 동일 SQL). 허브 목록·단건·미등록 3곳이 공유.
-        nodes = _NodeEntity.__table__
-        hubs = _HubEntity.__table__
+        nodes = NodeRow.__table__
+        hubs = HubRow.__table__
         return (
             select(func.count())
             .select_from(nodes)
@@ -154,8 +154,8 @@ class PostgresDeviceRepository(DeviceRepository):
         # status를 INSERT엔 그대로, ON CONFLICT엔 excluded(들어온 값)로 '반영만' 한다 —
         # 예전처럼 'ONLINE' 리터럴을 SQL에 못박지 않으므로, 도메인이 DISABLED 등
         # 비복구 전이를 도입해도 저장소는 손대지 않는다.
-        hubs = _HubEntity.__table__
-        nodes = _NodeEntity.__table__
+        hubs = HubRow.__table__
+        nodes = NodeRow.__table__
         stmt = pg_insert(hubs).values(
             id=func.gen_random_uuid(),
             name=name,
@@ -195,7 +195,7 @@ class PostgresDeviceRepository(DeviceRepository):
     ) -> Node:
         # upsert_hub와 동일 — 상태 전이(리포트 수신 = ONLINE)는 도메인이 결정하고,
         # 저장소는 넘겨받은 status를 반영만 한다(리터럴 'ONLINE' 매장 제거).
-        nodes = _NodeEntity.__table__
+        nodes = NodeRow.__table__
         stmt = pg_insert(nodes).values(
             id=func.gen_random_uuid(),
             hub_id=hub_id,
@@ -237,7 +237,7 @@ class PostgresDeviceRepository(DeviceRepository):
         model: Optional[str] = None,
         install_location: Optional[str] = None,
     ) -> Aircon:
-        aircons = _AirconEntity.__table__
+        aircons = AirconRow.__table__
         try:
             with self.session_factory() as session:
                 row = (
@@ -275,7 +275,7 @@ class PostgresDeviceRepository(DeviceRepository):
         return self._aircon(row)
 
     def update_aircon(self, store_id: UUID, aircon_id: UUID, fields: dict) -> Aircon:
-        aircons = _AirconEntity.__table__
+        aircons = AirconRow.__table__
         # 가변필드 화이트리스트는 도메인(Aircon.MUTABLE_FIELDS)이 단일 소유 — 그 컬럼만 SET에 담는다.
         set_values = {col: fields[col] for col in Aircon.MUTABLE_FIELDS if col in fields}
         if not set_values:
@@ -341,11 +341,11 @@ class PostgresDeviceRepository(DeviceRepository):
         #   행이 쌓이는 순간, 그 에어컨 삭제가 IntegrityError → 500이 된다.
         #   ⚠️ 위 docstring이 "왜 이 4개를 여기서 지워야 하는지"를 성실히 논증하는 바람에
         #   "이 목록이 완전한가"라는 질문이 가려졌다. 개별 서술은 전부 참인데 집합이 불완전했다.
-        aircons = _AirconEntity.__table__
-        commands = _DeviceCommandEntity.__table__
-        decisions = _ControlDecisionEntity.__table__
-        requests = _DashboardAcControlRequestEntity.__table__
-        policies = _ControlPolicyEntity.__table__
+        aircons = AirconRow.__table__
+        commands = DeviceCommandRow.__table__
+        decisions = ControlDecisionRow.__table__
+        requests = DashboardAcControlRequestRow.__table__
+        policies = ControlPolicyRow.__table__
         with self.session_factory() as session:
             # 삭제 순서가 곧 FK 의존 순서 — 자식(commands)→판단→요청→정책→부모(aircons).
             # device_commands는 aircon_id 직접 참조 + decision 경유 참조 둘 다 끊어야 한다.
@@ -367,7 +367,7 @@ class PostgresDeviceRepository(DeviceRepository):
         return result.rowcount > 0
 
     def find_aircon(self, store_id: UUID, aircon_id: UUID) -> Optional[Aircon]:
-        aircons = _AirconEntity.__table__
+        aircons = AirconRow.__table__
         with self.session_factory() as session:
             row = (
                 session.execute(
@@ -384,7 +384,7 @@ class PostgresDeviceRepository(DeviceRepository):
         return self._aircon(row)
 
     def find_aircon_by_id(self, aircon_id: UUID) -> Optional[Aircon]:
-        aircons = _AirconEntity.__table__
+        aircons = AirconRow.__table__
         with self.session_factory() as session:
             row = session.execute(select(aircons).where(aircons.c.id == aircon_id)).mappings().first()
         if row is None:
@@ -393,9 +393,9 @@ class PostgresDeviceRepository(DeviceRepository):
 
     def find_aircons_with_nodes(self, store_id: UUID) -> list[AirconWithNodesView]:
         # N+1 회피: 에어컨 목록 1쿼리 + 소속 노드 전량 1쿼리로 당겨 파이썬에서 조립.
-        aircons = _AirconEntity.__table__
-        nodes = _NodeEntity.__table__
-        hubs = _HubEntity.__table__
+        aircons = AirconRow.__table__
+        nodes = NodeRow.__table__
+        hubs = HubRow.__table__
         with self.session_factory() as session:
             aircon_rows = (
                 session.execute(
@@ -440,8 +440,8 @@ class PostgresDeviceRepository(DeviceRepository):
         store_id: UUID,
         aircon_id: UUID,
     ) -> Optional[AirconWithNodesView]:
-        aircons = _AirconEntity.__table__
-        nodes = _NodeEntity.__table__
+        aircons = AirconRow.__table__
+        nodes = NodeRow.__table__
         with self.session_factory() as session:
             aircon_row = (
                 session.execute(
@@ -466,7 +466,7 @@ class PostgresDeviceRepository(DeviceRepository):
     # ------------------------------------------------------------------ #
 
     def find_node(self, node_id: UUID) -> Optional[Node]:
-        nodes = _NodeEntity.__table__
+        nodes = NodeRow.__table__
         with self.session_factory() as session:
             row = session.execute(select(nodes).where(nodes.c.id == node_id)).mappings().first()
         if row is None:
@@ -478,7 +478,7 @@ class PostgresDeviceRepository(DeviceRepository):
         aircon_id: UUID,
         node_type: str,
     ) -> Optional[Node]:
-        nodes = _NodeEntity.__table__
+        nodes = NodeRow.__table__
         with self.session_factory() as session:
             row = (
                 session.execute(
@@ -495,7 +495,7 @@ class PostgresDeviceRepository(DeviceRepository):
         return self._node(row)
 
     def update_node_aircon(self, node_id: UUID, aircon_id: Optional[UUID]) -> None:
-        nodes = _NodeEntity.__table__
+        nodes = NodeRow.__table__
         with self.session_factory() as session:
             session.execute(
                 update(nodes)
@@ -506,7 +506,7 @@ class PostgresDeviceRepository(DeviceRepository):
             session.commit()
 
     def clear_nodes_by_aircon(self, aircon_id: UUID) -> int:
-        nodes = _NodeEntity.__table__
+        nodes = NodeRow.__table__
         with self.session_factory() as session:
             result = session.execute(
                 update(nodes)
@@ -518,8 +518,8 @@ class PostgresDeviceRepository(DeviceRepository):
 
     def find_unassigned_nodes(self, store_id: UUID) -> list[Node]:
         # 노드는 hub 경유로 store에 묶이므로 JOIN hubs로 매장 경계를 확인.
-        nodes = _NodeEntity.__table__
-        hubs = _HubEntity.__table__
+        nodes = NodeRow.__table__
+        hubs = HubRow.__table__
         with self.session_factory() as session:
             rows = (
                 session.execute(
@@ -541,7 +541,7 @@ class PostgresDeviceRepository(DeviceRepository):
     # ------------------------------------------------------------------ #
 
     def find_hub(self, store_id: UUID, hub_id: UUID) -> Optional[Hub]:
-        hubs = _HubEntity.__table__
+        hubs = HubRow.__table__
         with self.session_factory() as session:
             row = (
                 session.execute(
@@ -558,7 +558,7 @@ class PostgresDeviceRepository(DeviceRepository):
         return self._hub(row)
 
     def find_hub_by_mac(self, mac_address: str) -> Optional[Hub]:
-        hubs = _HubEntity.__table__
+        hubs = HubRow.__table__
         with self.session_factory() as session:
             row = session.execute(select(hubs).where(hubs.c.mac_address == mac_address)).mappings().first()
         if row is None:
@@ -566,7 +566,7 @@ class PostgresDeviceRepository(DeviceRepository):
         return self._hub(row)
 
     def find_hub_by_id(self, hub_id: UUID) -> Optional[Hub]:
-        hubs = _HubEntity.__table__
+        hubs = HubRow.__table__
         with self.session_factory() as session:
             row = session.execute(select(hubs).where(hubs.c.id == hub_id)).mappings().first()
         if row is None:
@@ -574,7 +574,7 @@ class PostgresDeviceRepository(DeviceRepository):
         return self._hub(row)
 
     def find_hubs_by_store(self, store_id: UUID) -> list[Hub]:
-        hubs = _HubEntity.__table__
+        hubs = HubRow.__table__
         with self.session_factory() as session:
             rows = (
                 session.execute(
@@ -588,8 +588,8 @@ class PostgresDeviceRepository(DeviceRepository):
         return [self._hub(r) for r in rows]
 
     def find_hub_with_nodes(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodesView]:
-        hubs = _HubEntity.__table__
-        nodes = _NodeEntity.__table__
+        hubs = HubRow.__table__
+        nodes = NodeRow.__table__
         with self.session_factory() as session:
             hub_row = (
                 session.execute(
@@ -617,7 +617,7 @@ class PostgresDeviceRepository(DeviceRepository):
         )
 
     def update_hub_store(self, hub_id: UUID, store_id: Optional[UUID]) -> None:
-        hubs = _HubEntity.__table__
+        hubs = HubRow.__table__
         with self.session_factory() as session:
             session.execute(
                 update(hubs)
@@ -628,14 +628,14 @@ class PostgresDeviceRepository(DeviceRepository):
             session.commit()
 
     def update_hub_name(self, hub_id: UUID, name: str) -> None:
-        hubs = _HubEntity.__table__
+        hubs = HubRow.__table__
         with self.session_factory() as session:
             session.execute(update(hubs).where(hubs.c.id == hub_id).values(name=name, updated_at=func.now()))
             session.commit()
 
     def find_unregistered_hubs(self) -> list[Hub]:
         # store_id IS NULL = 아직 매장에 배정 안 된 허브(온보딩 대기 풀).
-        hubs = _HubEntity.__table__
+        hubs = HubRow.__table__
         with self.session_factory() as session:
             rows = (
                 session.execute(
@@ -649,7 +649,7 @@ class PostgresDeviceRepository(DeviceRepository):
         return [self._hub(r) for r in rows]
 
     def clear_nodes_aircon_by_hub(self, hub_id: UUID) -> int:
-        nodes = _NodeEntity.__table__
+        nodes = NodeRow.__table__
         with self.session_factory() as session:
             result = session.execute(
                 update(nodes)

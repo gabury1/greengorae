@@ -26,25 +26,25 @@ from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
 from app.core.adapters.outbound.persistence.orm.device import (
-    Aircon as _AirconEntity,
-    Hub as _HubEntity,
-    Node as _NodeEntity,
+    AirconRow,
+    HubRow,
+    NodeRow,
 )
 from app.core.adapters.outbound.persistence.orm.member import (
-    Member as _MemberEntity,
-    Membership as _MembershipEntity,
+    MemberRow,
+    MembershipRow,
 )
 from app.core.adapters.outbound.persistence.orm.control import (
-    ControlDecision as _ControlDecisionEntity,
-    ControlPolicy as _ControlPolicyEntity,
-    DeviceCommand as _DeviceCommandEntity,
+    ControlDecisionRow,
+    ControlPolicyRow,
+    DeviceCommandRow,
 )
 from app.core.adapters.outbound.persistence.orm.feedback import (
-    ComfortFeedback as _ComfortFeedbackEntity,
+    ComfortFeedbackRow,
 )
-from app.core.adapters.outbound.persistence.orm.store import Store as _StoreEntity
+from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.orm.telemetry import (
-    SensorReading as _SensorReadingEntity,
+    SensorReadingRow,
 )
 from app.core.adapters.outbound.persistence.postgres_auth_repository import (
     PostgresAuthRepository,
@@ -73,8 +73,8 @@ def ensure_dev_membership_context(
 ) -> AuthMembershipContext:
     """DEVELOPMENT TEST ONLY. Remove this dev seed path before production deployment."""
     membership_id = uuid7()
-    members_t = _MemberEntity.__table__
-    memberships_t = _MembershipEntity.__table__
+    members_t = MemberRow.__table__
+    memberships_t = MembershipRow.__table__
     with session_factory() as session:
         member_stmt = pg_insert(members_t).values(
             id=DEV_MEMBER_ID,
@@ -97,7 +97,7 @@ def ensure_dev_membership_context(
         )
         session.execute(member_stmt)
 
-        store_stmt = pg_insert(_StoreEntity).values(
+        store_stmt = pg_insert(StoreRow).values(
             id=DEV_STORE_ID,
             name="Tempio Dev Store",
             address="Local Dev Address",
@@ -184,7 +184,7 @@ def ensure_dev_mobile_test_data(session: Session) -> None:
     원본과 등가. 런타임 테이블은 declarative 엔티티(`orm/` 패키지)로 매핑돼
     각 엔티티에 `pg_insert`한다.
     """
-    aircon_stmt = pg_insert(_AirconEntity).values(
+    aircon_stmt = pg_insert(AirconRow).values(
         id=DEV_AIRCON_ID,
         store_id=DEV_STORE_ID,
         name="Dev Aircon 1",
@@ -209,7 +209,7 @@ def ensure_dev_mobile_test_data(session: Session) -> None:
     )
     session.execute(aircon_stmt)
 
-    hub_stmt = pg_insert(_HubEntity).values(
+    hub_stmt = pg_insert(HubRow).values(
         id=DEV_HUB_ID,
         store_id=DEV_STORE_ID,
         name="Dev Hub 1",
@@ -233,7 +233,7 @@ def ensure_dev_mobile_test_data(session: Session) -> None:
     )
     session.execute(hub_stmt)
 
-    node_stmt = pg_insert(_NodeEntity).values(
+    node_stmt = pg_insert(NodeRow).values(
         [
             {
                 "id": DEV_SENSOR_NODE_ID,
@@ -280,7 +280,7 @@ def ensure_dev_mobile_test_data(session: Session) -> None:
     )
     session.execute(node_stmt)
 
-    policy_stmt = pg_insert(_ControlPolicyEntity).values(
+    policy_stmt = pg_insert(ControlPolicyRow).values(
         id=DEV_POLICY_ID,
         store_id=DEV_STORE_ID,
         aircon_id=None,
@@ -298,8 +298,8 @@ def ensure_dev_mobile_test_data(session: Session) -> None:
     policy_stmt = policy_stmt.on_conflict_do_update(
         index_elements=["store_id"],
         index_where=and_(
-            _ControlPolicyEntity.aircon_id.is_(None),
-            _ControlPolicyEntity.status == "ACTIVE",
+            ControlPolicyRow.aircon_id.is_(None),
+            ControlPolicyRow.status == "ACTIVE",
         ),
         set_={
             "name": policy_stmt.excluded.name,
@@ -316,9 +316,9 @@ def ensure_dev_mobile_test_data(session: Session) -> None:
     )
     session.execute(policy_stmt)
 
-    session.execute(delete(_SensorReadingEntity).where(_SensorReadingEntity.id == DEV_SENSOR_READING_ID))
+    session.execute(delete(SensorReadingRow).where(SensorReadingRow.id == DEV_SENSOR_READING_ID))
     session.execute(
-        pg_insert(_SensorReadingEntity).values(
+        pg_insert(SensorReadingRow).values(
             id=DEV_SENSOR_READING_ID,
             node_id=DEV_SENSOR_NODE_ID,
             temperature=25.40,
@@ -333,7 +333,7 @@ def ensure_dev_mobile_test_data(session: Session) -> None:
         (DEV_FEEDBACK_COLD_ID, "TOO_COLD", timedelta(minutes=8)),
         (DEV_FEEDBACK_PAUSE_ID, "PAUSE_AUTOMATION", timedelta(minutes=4)),
     ):
-        feedback_stmt = pg_insert(_ComfortFeedbackEntity).values(
+        feedback_stmt = pg_insert(ComfortFeedbackRow).values(
             id=feedback_id,
             store_id=DEV_STORE_ID,
             member_id=DEV_MEMBER_ID,
@@ -349,7 +349,7 @@ def ensure_dev_mobile_test_data(session: Session) -> None:
         )
         session.execute(feedback_stmt)
 
-    decision_stmt = pg_insert(_ControlDecisionEntity).values(
+    decision_stmt = pg_insert(ControlDecisionRow).values(
         id=DEV_CONTROL_DECISION_ID,
         store_id=DEV_STORE_ID,
         aircon_id=DEV_AIRCON_ID,
@@ -380,7 +380,7 @@ def ensure_dev_mobile_test_data(session: Session) -> None:
     )
     session.execute(decision_stmt)
 
-    command_stmt = pg_insert(_DeviceCommandEntity).values(
+    command_stmt = pg_insert(DeviceCommandRow).values(
         id=DEV_DEVICE_COMMAND_ID,
         decision_id=DEV_CONTROL_DECISION_ID,
         aircon_id=DEV_AIRCON_ID,

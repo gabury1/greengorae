@@ -1,9 +1,9 @@
-"""RefreshToken/StoreInvitation declarative 모델 규약 검증 (O5).
+"""RefreshTokenRow/StoreInvitationRow declarative 모델 규약 검증 (O5).
 
 07-ORM-전환-설계.md §4-3(테이블당 1클래스·손작성 마이그레이션과 컬럼 일치)·
 §5-1(락/advisory 대상은 auth 전반 — R5)을 코드로 고정한다.
 `Base.metadata.create_all()`이 죽지 않는다는 것 자체가 회귀 가드다 —
-`stores`가 O6(`orm/store.py`)에서 매핑돼 `StoreInvitation.store_id → stores.id`
+`stores`가 O6(`orm/store.py`)에서 매핑돼 `StoreInvitationRow.store_id → stores.id`
 FK가 복원됐으므로, create_all에 `stores`를 함께 넣으면 FK가 해소된다(orm/auth.py
 모듈 docstring 참조). `members`/`memberships`는 O3가 이미 매핑했으므로 이
 파일에서 재정의하지 않는다 — 재사용 자체가 회귀 가드다(같은 `__tablename__`을
@@ -14,14 +14,14 @@ from __future__ import annotations
 
 from sqlalchemy import create_engine
 
-from app.core.adapters.outbound.persistence.orm.auth import RefreshToken
-from app.core.adapters.outbound.persistence.orm.invitation import StoreInvitation
+from app.core.adapters.outbound.persistence.orm.auth import RefreshTokenRow
+from app.core.adapters.outbound.persistence.orm.invitation import StoreInvitationRow
 from app.core.adapters.outbound.persistence.orm.base import Base
-from app.core.adapters.outbound.persistence.orm.member import Member, Membership
+from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 
 
 def test_refresh_token_table_matches_migration_columns():
-    columns = {c.name for c in RefreshToken.__table__.columns}
+    columns = {c.name for c in RefreshTokenRow.__table__.columns}
     assert columns == {
         "id",
         "member_id",
@@ -29,16 +29,16 @@ def test_refresh_token_table_matches_migration_columns():
         "revoked_at",
         "created_at",
     }
-    assert RefreshToken.__table__.c.id.primary_key
-    assert not RefreshToken.__table__.c.member_id.nullable
-    assert not RefreshToken.__table__.c.expires_at.nullable
-    assert RefreshToken.__table__.c.revoked_at.nullable
-    fk_targets = {fk.target_fullname for fk in RefreshToken.__table__.foreign_keys}
+    assert RefreshTokenRow.__table__.c.id.primary_key
+    assert not RefreshTokenRow.__table__.c.member_id.nullable
+    assert not RefreshTokenRow.__table__.c.expires_at.nullable
+    assert RefreshTokenRow.__table__.c.revoked_at.nullable
+    fk_targets = {fk.target_fullname for fk in RefreshTokenRow.__table__.foreign_keys}
     assert fk_targets == {"members.id"}
 
 
 def test_store_invitation_table_matches_migration_columns():
-    columns = {c.name for c in StoreInvitation.__table__.columns}
+    columns = {c.name for c in StoreInvitationRow.__table__.columns}
     assert columns == {
         "id",
         "store_id",
@@ -50,24 +50,24 @@ def test_store_invitation_table_matches_migration_columns():
         "created_by_member_id",
         "created_at",
     }
-    assert StoreInvitation.__table__.c.id.primary_key
-    assert not StoreInvitation.__table__.c.store_id.nullable
-    assert not StoreInvitation.__table__.c.code_hash.nullable
-    assert not StoreInvitation.__table__.c.invite_role.nullable
-    assert not StoreInvitation.__table__.c.expires_at.nullable
-    assert StoreInvitation.__table__.c.revoked_at.nullable
-    assert StoreInvitation.__table__.c.used_at.nullable
-    assert StoreInvitation.__table__.c.created_by_member_id.nullable
+    assert StoreInvitationRow.__table__.c.id.primary_key
+    assert not StoreInvitationRow.__table__.c.store_id.nullable
+    assert not StoreInvitationRow.__table__.c.code_hash.nullable
+    assert not StoreInvitationRow.__table__.c.invite_role.nullable
+    assert not StoreInvitationRow.__table__.c.expires_at.nullable
+    assert StoreInvitationRow.__table__.c.revoked_at.nullable
+    assert StoreInvitationRow.__table__.c.used_at.nullable
+    assert StoreInvitationRow.__table__.c.created_by_member_id.nullable
     # stores가 O6(orm/store.py)에서 매핑돼 store_id → stores.id FK가 복원됐다
     # (모듈 docstring 참조). created_by_member_id → members.id와 함께 두 FK가 남는다.
-    fk_targets = {fk.target_fullname for fk in StoreInvitation.__table__.foreign_keys}
+    fk_targets = {fk.target_fullname for fk in StoreInvitationRow.__table__.foreign_keys}
     assert fk_targets == {"members.id", "stores.id"}
 
 
 def test_members_table_matches_migration_columns():
     # 형제(refresh_tokens·store_invitations)와 같은 파리티 가드 — 마이그레이션
     # 20260606_0001의 members 17컬럼과 ORM이 어긋나면 빨개진다.
-    columns = {c.name for c in Member.__table__.columns}
+    columns = {c.name for c in MemberRow.__table__.columns}
     assert columns == {
         "id",
         "email",
@@ -87,20 +87,20 @@ def test_members_table_matches_migration_columns():
         "created_at",
         "updated_at",
     }
-    assert Member.__table__.c.id.primary_key
-    assert Member.__table__.c.email.nullable
-    assert not Member.__table__.c.name.nullable
-    assert not Member.__table__.c.oauth_provider.nullable
-    assert not Member.__table__.c.oauth_subject.nullable
-    assert not Member.__table__.c.is_platform_admin.nullable
-    assert not Member.__table__.c.status.nullable
-    assert Member.__table__.c.withdrawn_at.nullable
+    assert MemberRow.__table__.c.id.primary_key
+    assert MemberRow.__table__.c.email.nullable
+    assert not MemberRow.__table__.c.name.nullable
+    assert not MemberRow.__table__.c.oauth_provider.nullable
+    assert not MemberRow.__table__.c.oauth_subject.nullable
+    assert not MemberRow.__table__.c.is_platform_admin.nullable
+    assert not MemberRow.__table__.c.status.nullable
+    assert MemberRow.__table__.c.withdrawn_at.nullable
     # members는 루트 테이블 — 나가는 FK가 없다.
-    assert {fk.target_fullname for fk in Member.__table__.foreign_keys} == set()
+    assert {fk.target_fullname for fk in MemberRow.__table__.foreign_keys} == set()
 
 
 def test_memberships_table_matches_migration_columns():
-    columns = {c.name for c in Membership.__table__.columns}
+    columns = {c.name for c in MembershipRow.__table__.columns}
     assert columns == {
         "id",
         "member_id",
@@ -110,19 +110,19 @@ def test_memberships_table_matches_migration_columns():
         "created_at",
         "updated_at",
     }
-    assert Membership.__table__.c.id.primary_key
-    assert not Membership.__table__.c.member_id.nullable
-    assert not Membership.__table__.c.store_id.nullable
-    assert not Membership.__table__.c.store_role.nullable
-    assert not Membership.__table__.c.status.nullable
-    fk_targets = {fk.target_fullname for fk in Membership.__table__.foreign_keys}
+    assert MembershipRow.__table__.c.id.primary_key
+    assert not MembershipRow.__table__.c.member_id.nullable
+    assert not MembershipRow.__table__.c.store_id.nullable
+    assert not MembershipRow.__table__.c.store_role.nullable
+    assert not MembershipRow.__table__.c.status.nullable
+    fk_targets = {fk.target_fullname for fk in MembershipRow.__table__.foreign_keys}
     assert fk_targets == {"members.id", "stores.id"}
 
 
 def test_no_relationship_defined_this_migration():
     """§6: 이 마이그레이션에서 relationship() 신규 도입 = 0."""
-    assert RefreshToken.__mapper__.relationships.keys() == []
-    assert StoreInvitation.__mapper__.relationships.keys() == []
+    assert RefreshTokenRow.__mapper__.relationships.keys() == []
+    assert StoreInvitationRow.__mapper__.relationships.keys() == []
 
 
 def test_metadata_create_all_resolves_restored_store_invitation_fk():
@@ -135,9 +135,9 @@ def test_metadata_create_all_resolves_restored_store_invitation_fk():
     (포트/행위 테스트가 아니라 스키마 형태 가드). stores 자체는 JSONB 컬럼을
     가져 SQLite가 렌더 못 하므로 생성 목록엔 넣지 않는다 — store_invitations의
     `REFERENCES stores` DDL은 SQLite가 그대로 허용한다. members는 O3가 매핑한
-    걸 재사용해 RefreshToken/StoreInvitation의 FK 대상으로 함께 만든다.
+    걸 재사용해 RefreshTokenRow/StoreInvitationRow의 FK 대상으로 함께 만든다.
     """
     engine = create_engine("sqlite+pysqlite:///:memory:")
-    tables = [Member.__table__, RefreshToken.__table__, StoreInvitation.__table__]
+    tables = [MemberRow.__table__, RefreshTokenRow.__table__, StoreInvitationRow.__table__]
     Base.metadata.create_all(engine, tables=tables)
     Base.metadata.drop_all(engine, tables=list(reversed(tables)))

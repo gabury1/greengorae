@@ -37,12 +37,12 @@ from sqlalchemy.exc import IntegrityError
 
 from app.common.error import AppException, AuthErrorCode, DashboardErrorCode
 from app.core.adapters.outbound.persistence.orm.auth import (
-    RefreshToken as RefreshTokenEntity,
+    RefreshTokenRow,
 )
 from app.core.adapters.outbound.persistence.orm.invitation import (
-    StoreInvitation as StoreInvitationEntity,
+    StoreInvitationRow,
 )
-from app.core.adapters.outbound.persistence.orm.member import Membership as MembershipEntity
+from app.core.adapters.outbound.persistence.orm.member import MembershipRow
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
 from app.core.ports.repositories.auth_repository import AuthMember, AuthMembershipContext, AuthRefreshToken
@@ -163,7 +163,7 @@ def membership_context_row(
     store_status: str = "ACTIVE",
     store_role: str = "owner",
 ):
-    """_membership_context_select() 는 (Member, Store, Membership) 세 엔티티를 통째로
+    """_membership_context_select() 는 (MemberRow, StoreRow, MembershipRow) 세 엔티티를 통째로
     select 하므로, FakeResult.first() 도 그 3-튜플을 흉내낸다(컬럼 label dict 아님).
     _context() 가 orm 객체 속성(member.id 등)으로 읽으므로 SimpleNamespace 로 대역."""
     member = SimpleNamespace(
@@ -199,7 +199,7 @@ def invitation_state_row(
     member_status: str = "active",
     member_withdrawn_at: datetime | None = None,
 ):
-    """_raise_invitation_error 의 진단 SELECT 는 (StoreInvitation, Store, Member)
+    """_raise_invitation_error 의 진단 SELECT 는 (StoreInvitationRow, StoreRow, MemberRow)
     세 엔티티를 통째로 select 한다 — .first() 가 그 3-튜플을 흉내내고, 코드가 orm
     속성(inv.revoked_at, store.status, member.status 등)으로 읽으므로 SimpleNamespace
     로 대역한다(컬럼 label dict 아님)."""
@@ -430,7 +430,7 @@ def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context():
 
 class TestUseInvitationToCreateMembership:
     def _invitation_row(self, *, invite_role: str = "manager"):
-        """lock+validity SELECT 는 (StoreInvitation, Member, Store) 세 엔티티를 통째로
+        """lock+validity SELECT 는 (StoreInvitationRow, MemberRow, StoreRow) 세 엔티티를 통째로
         select 한다 — .first() 가 그 3-튜플을 흉내내고, 코드가 orm 속성
         (invitation_orm.store_id, member_orm.email, store_orm.name 등)으로 읽으므로
         SimpleNamespace 로 대역한다(컬럼 label dict 아님)."""
@@ -475,13 +475,13 @@ class TestUseInvitationToCreateMembership:
         # entity CRUD(§5-1 확장): session.add()로 들어간다 — 순수 텍스트 INSERT 아님.
         assert len(session.added) == 1
         added = session.added[0]
-        assert isinstance(added, MembershipEntity)
+        assert isinstance(added, MembershipRow)
         assert added.id == MEMBERSHIP_ID
         assert added.member_id == MEMBER_ID
         assert added.store_id == STORE_ID
         assert added.store_role == "manager"
         assert added.status == "active"
-        # 초대 소진 표시는 StoreInvitation 엔티티 대상 Core update()로 나간다.
+        # 초대 소진 표시는 StoreInvitationRow 엔티티 대상 Core update()로 나간다.
         update_sql, _ = session.calls[1]
         assert "store_invitations" in update_sql.lower()
         assert "used_at" in update_sql.lower()
@@ -564,7 +564,7 @@ class TestUseInvitationToCreateMembership:
                         expires_at=datetime.now(timezone.utc) + timedelta(days=1),
                     )
                 ),
-                # 활성 멤버십 존재 확인 SELECT — select(_MembershipEntity.id).first() 이
+                # 활성 멤버십 존재 확인 SELECT — select(MembershipRow.id).first() 이
                 # non-None Row 를 반환하는 상황을 흉내낸다(id 1-튜플).
                 FakeResult(value=(MEMBERSHIP_ID,)),
             ]
@@ -664,7 +664,7 @@ class TestCreateStoreInvitation:
         assert "revoked_at" in revoke_sql.lower()
         assert len(session.added) == 1
         added = session.added[0]
-        assert isinstance(added, StoreInvitationEntity)
+        assert isinstance(added, StoreInvitationRow)
         assert added.id == invitation_id
         assert added.store_id == STORE_ID
         assert added.invite_role == "owner"
@@ -796,14 +796,14 @@ class TestRefreshTokenLifecycle:
         assert "refresh_tokens" in revoke_sql.lower()
         assert len(session.added) == 1
         added = session.added[0]
-        assert isinstance(added, RefreshTokenEntity)
+        assert isinstance(added, RefreshTokenRow)
         assert added.id == OLD_REFRESH_ID
         assert added.member_id == MEMBER_ID
         assert session.committed is True
 
     def test_find_returns_token_when_present(self):
         expires_at = datetime.now(timezone.utc) + timedelta(days=60)
-        entity = RefreshTokenEntity(
+        entity = RefreshTokenRow(
             id=OLD_REFRESH_ID,
             member_id=MEMBER_ID,
             expires_at=expires_at,

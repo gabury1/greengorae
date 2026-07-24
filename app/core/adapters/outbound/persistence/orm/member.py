@@ -1,7 +1,7 @@
 """`members`/`memberships` declarative 모델.
 
-- FK: `Membership.member_id → members.id`, `Membership.store_id → stores.id`.
-  store_id FK는 orm/store.py가 Store를 같은 Base.metadata에 매핑한 뒤에야 붙는다 —
+- FK: `MembershipRow.member_id → members.id`, `MembershipRow.store_id → stores.id`.
+  store_id FK는 orm/store.py가 StoreRow를 같은 Base.metadata에 매핑한 뒤에야 붙는다 —
   미매핑 테이블을 문자열로 가리키는 FK는 sorted_tables 정렬에서 NoReferencedTableError로 죽기 때문.
 - DB CHECK/부분 UNIQUE 제약은 ORM에 미러링하지 않는다(DB가 강제 — 중복 선언은 2번째 진실원).
   컬럼 타입/nullable/server_default만 맞춘다.
@@ -19,7 +19,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.adapters.outbound.persistence.orm.base import Base
 
 
-class Member(Base):
+class MemberRow(Base):
     """`members` 테이블 — 대시보드 사용자(플랫폼 admin 겸용)."""
 
     __tablename__ = "members"
@@ -43,7 +43,7 @@ class Member(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class Membership(Base):
+class MembershipRow(Base):
     """`memberships` 테이블 — member↔store 소속(role/status)."""
 
     __tablename__ = "memberships"

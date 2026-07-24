@@ -12,14 +12,14 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.common.error import AppException, AuthErrorCode
 from app.core.adapters.outbound.persistence.orm.auth import (
-    RefreshToken as _RefreshTokenEntity,
+    RefreshTokenRow,
 )
 from app.core.adapters.outbound.persistence.orm.member import (
-    Member as _MemberEntity,
-    Membership as _MembershipEntity,
+    MemberRow,
+    MembershipRow,
 )
 from app.core.adapters.outbound.persistence.orm.store import (
-    Store as _StoreEntity,
+    StoreRow,
 )
 from app.core.ports.repositories.auth_repository import (
     AuthMember,
@@ -45,22 +45,22 @@ def _membership_context_select(member_id: UUID, store_id: UUID | None = None):
     # 가지므로 id/store_id 이름 충돌이 없고, _context() 매퍼가 orm 객체 속성(member.id 등)으로
     # 읽어 문자열 키(row["member_id"]) 정합성 리스크를 제거한다.
     stmt = (
-        select(_MemberEntity, _StoreEntity, _MembershipEntity)
+        select(MemberRow, StoreRow, MembershipRow)
         .select_from(
-            _MembershipEntity.__table__.join(
-                _MemberEntity.__table__, _MemberEntity.id == _MembershipEntity.member_id
-            ).join(_StoreEntity, _StoreEntity.id == _MembershipEntity.store_id)
+            MembershipRow.__table__.join(MemberRow.__table__, MemberRow.id == MembershipRow.member_id).join(
+                StoreRow, StoreRow.id == MembershipRow.store_id
+            )
         )
         .where(
-            _MembershipEntity.member_id == member_id,
-            _MembershipEntity.status == "active",
-            _MemberEntity.status == "active",
-            _MemberEntity.withdrawn_at.is_(None),
+            MembershipRow.member_id == member_id,
+            MembershipRow.status == "active",
+            MemberRow.status == "active",
+            MemberRow.withdrawn_at.is_(None),
         )
         .limit(1)
     )
     if store_id is not None:
-        stmt = stmt.where(_MembershipEntity.store_id == store_id)
+        stmt = stmt.where(MembershipRow.store_id == store_id)
     return stmt
 
 
@@ -130,14 +130,14 @@ class PostgresAuthRepository:
     ) -> AuthRefreshToken:
         with self.session_factory() as session:
             session.execute(
-                update(_RefreshTokenEntity)
+                update(RefreshTokenRow)
                 .where(
-                    _RefreshTokenEntity.member_id == member_id,
-                    _RefreshTokenEntity.revoked_at.is_(None),
+                    RefreshTokenRow.member_id == member_id,
+                    RefreshTokenRow.revoked_at.is_(None),
                 )
                 .values(revoked_at=func.now())
             )
-            entity = _RefreshTokenEntity(
+            entity = RefreshTokenRow(
                 id=token_id,
                 member_id=member_id,
                 expires_at=expires_at,
@@ -151,7 +151,7 @@ class PostgresAuthRepository:
     def find_refresh_token(self, token_id: UUID) -> AuthRefreshToken | None:
         with self.session_factory() as session:
             entity = session.execute(
-                select(_RefreshTokenEntity).where(_RefreshTokenEntity.id == token_id)
+                select(RefreshTokenRow).where(RefreshTokenRow.id == token_id)
             ).scalar_one_or_none()
         return self._refresh_token_from_entity(entity) if entity is not None else None
 
@@ -166,17 +166,17 @@ class PostgresAuthRepository:
             result = cast(
                 CursorResult,
                 session.execute(
-                    update(_RefreshTokenEntity)
+                    update(RefreshTokenRow)
                     .where(
-                        _RefreshTokenEntity.id == current_token_id,
-                        _RefreshTokenEntity.revoked_at.is_(None),
+                        RefreshTokenRow.id == current_token_id,
+                        RefreshTokenRow.revoked_at.is_(None),
                     )
                     .values(revoked_at=func.now())
                 ),
             )
             if result.rowcount != 1:
                 raise AppException(AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED)
-            entity = _RefreshTokenEntity(
+            entity = RefreshTokenRow(
                 id=next_token_id,
                 member_id=member_id,
                 expires_at=expires_at,
@@ -190,9 +190,9 @@ class PostgresAuthRepository:
     def revoke_refresh_token(self, token_id: UUID) -> None:
         with self.session_factory() as session:
             session.execute(
-                update(_RefreshTokenEntity)
-                .where(_RefreshTokenEntity.id == token_id)
-                .values(revoked_at=func.coalesce(_RefreshTokenEntity.revoked_at, func.now()))
+                update(RefreshTokenRow)
+                .where(RefreshTokenRow.id == token_id)
+                .values(revoked_at=func.coalesce(RefreshTokenRow.revoked_at, func.now()))
             )
             session.commit()
 
@@ -226,7 +226,7 @@ class PostgresAuthRepository:
         )
 
     @staticmethod
-    def _refresh_token_from_entity(entity: _RefreshTokenEntity) -> AuthRefreshToken:
+    def _refresh_token_from_entity(entity: RefreshTokenRow) -> AuthRefreshToken:
         return AuthRefreshToken(
             id=entity.id,
             member_id=entity.member_id,

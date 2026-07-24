@@ -18,44 +18,44 @@ outbound 어댑터 내부 구현 디테일이며, 포트/도메인/inbound 어�
 `Base.metadata`에 등록된다(하위 모듈 import 순서 무관).
 """
 
-from app.core.adapters.outbound.persistence.orm.auth import RefreshToken
+from app.core.adapters.outbound.persistence.orm.auth import RefreshTokenRow
 from app.core.adapters.outbound.persistence.orm.base import Base
-from app.core.adapters.outbound.persistence.orm.member import Member, Membership
-from app.core.adapters.outbound.persistence.orm.invitation import StoreInvitation
-from app.core.adapters.outbound.persistence.orm.device import Aircon, Hub, Node
-from app.core.adapters.outbound.persistence.orm.store import Store
+from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
+from app.core.adapters.outbound.persistence.orm.invitation import StoreInvitationRow
+from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow, NodeRow
+from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.orm.control import (
-    ControlDecision,
-    ControlPolicy,
-    DashboardAcControlRequest,
-    DeviceCommand,
+    ControlDecisionRow,
+    ControlPolicyRow,
+    DashboardAcControlRequestRow,
+    DeviceCommandRow,
 )
 from app.core.adapters.outbound.persistence.orm.telemetry import (
-    CommandLog,
-    SensorReading,
-    SensorReport,
+    CommandLogRow,
+    SensorReadingRow,
+    SensorReportRow,
 )
-from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedback
-from app.core.adapters.outbound.persistence.orm.work_order import WorkOrder, WorkOrderDevice
+from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedbackRow
+from app.core.adapters.outbound.persistence.orm.work_order import WorkOrderRow, WorkOrderDeviceRow
 
 __all__ = [
     "Base",
-    "Member",
-    "Membership",
-    "RefreshToken",
-    "StoreInvitation",
-    "Aircon",
-    "Hub",
-    "Node",
-    "Store",
-    "ControlPolicy",
-    "ComfortFeedback",
-    "DashboardAcControlRequest",
-    "ControlDecision",
-    "DeviceCommand",
-    "SensorReading",
-    "SensorReport",
-    "CommandLog",
-    "WorkOrder",
-    "WorkOrderDevice",
+    "MemberRow",
+    "MembershipRow",
+    "RefreshTokenRow",
+    "StoreInvitationRow",
+    "AirconRow",
+    "HubRow",
+    "NodeRow",
+    "StoreRow",
+    "ControlPolicyRow",
+    "ComfortFeedbackRow",
+    "DashboardAcControlRequestRow",
+    "ControlDecisionRow",
+    "DeviceCommandRow",
+    "SensorReadingRow",
+    "SensorReportRow",
+    "CommandLogRow",
+    "WorkOrderRow",
+    "WorkOrderDeviceRow",
 ]

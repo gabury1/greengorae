@@ -21,8 +21,8 @@ from sqlalchemy.orm import aliased
 from uuid6 import uuid7
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.adapters.outbound.persistence.orm.member import Member, Membership
-from app.core.adapters.outbound.persistence.orm.store import Store
+from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
+from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.ports.repositories.admin_repository import (
     DashboardMembershipRole,
     DashboardOwnerTransfer,
@@ -33,15 +33,15 @@ from app.core.ports.repositories.admin_repository import (
 # 공유하는 projection 컬럼 목록(SELECT 목록과 매퍼가 갈리지 않도록 한곳에서 정의). 순서·키는
 # 옛 raw SQL과 1:1이고, `.mappings()` 키는 store_name/store_status 라벨을 제외하면 컬럼명 그대로다.
 _MEMBERSHIP_COLUMNS = (
-    Membership.id,
-    Membership.member_id,
-    Membership.store_id,
-    Store.name.label("store_name"),
-    Store.status.label("store_status"),
-    Membership.store_role,
-    Membership.status,
-    Membership.created_at,
-    Membership.updated_at,
+    MembershipRow.id,
+    MembershipRow.member_id,
+    MembershipRow.store_id,
+    StoreRow.name.label("store_name"),
+    StoreRow.status.label("store_status"),
+    MembershipRow.store_role,
+    MembershipRow.status,
+    MembershipRow.created_at,
+    MembershipRow.updated_at,
 )
 
 
@@ -116,7 +116,9 @@ class PostgresAdminMembershipRepository:
                         values[key] = fields[key]
                 if values:
                     values["updated_at"] = func.now()
-                    conn.execute(update(Membership).where(Membership.id == membership_id).values(**values))
+                    conn.execute(
+                        update(MembershipRow).where(MembershipRow.id == membership_id).values(**values)
+                    )
                 membership = self._fetch_membership(conn, membership_id)
             return membership
         except IntegrityError as exc:
@@ -159,7 +161,7 @@ class PostgresAdminMembershipRepository:
                 if target_row is None:
                     target_id = uuid7()
                     conn.execute(
-                        insert(Membership).values(
+                        insert(MembershipRow).values(
                             id=target_id,
                             member_id=member_id,
                             store_id=store_id,
@@ -170,8 +172,8 @@ class PostgresAdminMembershipRepository:
                 else:
                     target_id = target_row["id"]
                     conn.execute(
-                        update(Membership)
-                        .where(Membership.id == target_id)
+                        update(MembershipRow)
+                        .where(MembershipRow.id == target_id)
                         .values(
                             store_role="owner",
                             status="active",
@@ -194,12 +196,12 @@ class PostgresAdminMembershipRepository:
         rows = (
             conn.execute(
                 select(*_MEMBERSHIP_COLUMNS)
-                .join(Store, Store.id == Membership.store_id)
-                .where(Membership.member_id == member_id)
+                .join(StoreRow, StoreRow.id == MembershipRow.store_id)
+                .where(MembershipRow.member_id == member_id)
                 .order_by(
-                    Membership.status.asc(),
-                    Membership.created_at.desc(),
-                    Membership.id.desc(),
+                    MembershipRow.status.asc(),
+                    MembershipRow.created_at.desc(),
+                    MembershipRow.id.desc(),
                 )
             )
             .mappings()
@@ -218,13 +220,13 @@ class PostgresAdminMembershipRepository:
         rows = (
             conn.execute(
                 select(*_MEMBERSHIP_COLUMNS)
-                .join(Store, Store.id == Membership.store_id)
-                .where(Membership.member_id.in_(member_ids))
+                .join(StoreRow, StoreRow.id == MembershipRow.store_id)
+                .where(MembershipRow.member_id.in_(member_ids))
                 .order_by(
-                    Membership.member_id.asc(),
-                    Membership.status.asc(),
-                    Membership.created_at.desc(),
-                    Membership.id.desc(),
+                    MembershipRow.member_id.asc(),
+                    MembershipRow.status.asc(),
+                    MembershipRow.created_at.desc(),
+                    MembershipRow.id.desc(),
                 )
             )
             .mappings()
@@ -243,8 +245,8 @@ class PostgresAdminMembershipRepository:
         row = (
             conn.execute(
                 select(*_MEMBERSHIP_COLUMNS)
-                .join(Store, Store.id == Membership.store_id)
-                .where(Membership.id == membership_id)
+                .join(StoreRow, StoreRow.id == MembershipRow.store_id)
+                .where(MembershipRow.id == membership_id)
             )
             .mappings()
             .first()
@@ -268,15 +270,15 @@ class PostgresAdminMembershipRepository:
         )
 
     def _member_exists(self, conn, member_id: UUID) -> bool:
-        return conn.execute(select(literal(1)).where(Member.id == member_id)).first() is not None
+        return conn.execute(select(literal(1)).where(MemberRow.id == member_id)).first() is not None
 
     def _ensure_member_not_last_owner(self, conn, member_id: UUID) -> None:
         # 이 회원이 어느 매장에서든 '마지막 남은 활성 owner'라면 정지/강등 불가.
         # not exists 서브쿼리로 '이 회원 외에 살아있는 active owner가 하나도 없는' 매장이 있는지 탐지.
         # aliased()로 memberships를 owner_membership(바깥)·remaining_owner(안)로 두 번 참조한다.
-        owner_membership = aliased(Membership, name="owner_membership")
-        remaining_owner = aliased(Membership, name="remaining_owner")
-        remaining_member = aliased(Member, name="remaining_member")
+        owner_membership = aliased(MembershipRow, name="owner_membership")
+        remaining_owner = aliased(MembershipRow, name="remaining_owner")
+        remaining_member = aliased(MemberRow, name="remaining_member")
         remaining = (
             select(literal(1))
             .select_from(remaining_owner)
@@ -310,9 +312,9 @@ class PostgresAdminMembershipRepository:
         #      특정 membership 한 행만 본다(무엇을 검사하는가의 구조적 차이).
         #   ② 잔여 exclusion — 저쪽 `remaining_owner.member_id != member_id`, 이쪽 `!= target.id`.
         # (부수: 저쪽엔 .limit(1)이 있고 이쪽엔 없으나 동작 무해.)
-        target = aliased(Membership, name="target")
-        remaining_owner = aliased(Membership, name="remaining_owner")
-        remaining_member = aliased(Member, name="remaining_member")
+        target = aliased(MembershipRow, name="target")
+        remaining_owner = aliased(MembershipRow, name="remaining_owner")
+        remaining_member = aliased(MemberRow, name="remaining_member")
         remaining = (
             select(literal(1))
             .select_from(remaining_owner)
@@ -352,7 +354,9 @@ class PostgresAdminMembershipRepository:
         # 두 행 모두 for update로 잠가 검사~쓰기 사이의 상태 변화를 방지.
         member = (
             conn.execute(
-                select(Member.status, Member.withdrawn_at).where(Member.id == member_id).with_for_update()
+                select(MemberRow.status, MemberRow.withdrawn_at)
+                .where(MemberRow.id == member_id)
+                .with_for_update()
             )
             .mappings()
             .first()
@@ -360,7 +364,7 @@ class PostgresAdminMembershipRepository:
         if member is None or member["status"] != "active" or member["withdrawn_at"] is not None:
             raise AppException(DashboardErrorCode.DASHBOARD_USER_NOT_FOUND)
         store = (
-            conn.execute(select(Store.status).where(Store.id == store_id).with_for_update())
+            conn.execute(select(StoreRow.status).where(StoreRow.id == store_id).with_for_update())
             .mappings()
             .first()
         )
@@ -380,9 +384,9 @@ class PostgresAdminMembershipRepository:
         row = conn.execute(
             select(literal(1))
             .where(
-                Membership.member_id == member_id,
-                Membership.store_id != store_id,
-                Membership.status == "active",
+                MembershipRow.member_id == member_id,
+                MembershipRow.store_id != store_id,
+                MembershipRow.status == "active",
             )
             .limit(1)
         ).first()
@@ -394,15 +398,15 @@ class PostgresAdminMembershipRepository:
         return (
             conn.execute(
                 select(
-                    Membership.id,
-                    Membership.member_id,
-                    Membership.store_id,
-                    Membership.store_role,
-                    Membership.status,
+                    MembershipRow.id,
+                    MembershipRow.member_id,
+                    MembershipRow.store_id,
+                    MembershipRow.store_role,
+                    MembershipRow.status,
                 )
                 .where(
-                    Membership.id == membership_id,
-                    Membership.member_id == member_id,
+                    MembershipRow.id == membership_id,
+                    MembershipRow.member_id == member_id,
                 )
                 .with_for_update()
             )
@@ -414,15 +418,15 @@ class PostgresAdminMembershipRepository:
         return (
             conn.execute(
                 select(
-                    Membership.id,
-                    Membership.member_id,
-                    Membership.store_id,
-                    Membership.store_role,
-                    Membership.status,
+                    MembershipRow.id,
+                    MembershipRow.member_id,
+                    MembershipRow.store_id,
+                    MembershipRow.store_role,
+                    MembershipRow.status,
                 )
                 .where(
-                    Membership.member_id == member_id,
-                    Membership.store_id == store_id,
+                    MembershipRow.member_id == member_id,
+                    MembershipRow.store_id == store_id,
                 )
                 .with_for_update()
             )
@@ -458,8 +462,8 @@ class PostgresAdminMembershipRepository:
             # 비활성 소속 행이 있으면 새로 만들지 않고 재활성화(같은 매장 중복 행 누적 방지).
             membership_id = existing["id"]
             conn.execute(
-                update(Membership)
-                .where(Membership.id == membership_id)
+                update(MembershipRow)
+                .where(MembershipRow.id == membership_id)
                 .values(
                     store_role=store_role,
                     status="active",
@@ -469,7 +473,7 @@ class PostgresAdminMembershipRepository:
         else:
             membership_id = uuid7()
             conn.execute(
-                insert(Membership).values(
+                insert(MembershipRow).values(
                     id=membership_id,
                     member_id=member_id,
                     store_id=store_id,

@@ -1,6 +1,6 @@
 """`stores` declarative 모델.
 
-- Store가 이 파일에서 처음 매핑돼, 다른 파일의 `*.store_id → stores.id` FK가 해소된다.
+- StoreRow가 이 파일에서 처음 매핑돼, 다른 파일의 `*.store_id → stores.id` FK가 해소된다.
 - JSONB 컬럼(`business_hours`/`schedule`)은 값 전체 재할당이라
   `MutableDict.as_mutable(...)`이 불필요.
 - DB CHECK/부분 UNIQUE 제약은 ORM에 미러링하지 않는다(DB가 강제 — 중복 선언은 2번째
@@ -30,7 +30,7 @@ _STORE_SCHEDULE_SERVER_DEFAULT = (
 )
 
 
-class Store(Base):
+class StoreRow(Base):
     """`stores` 테이블 — 매장. 이 파일에서 최초 매핑(위 모듈 docstring 참조)."""
 
     __tablename__ = "stores"

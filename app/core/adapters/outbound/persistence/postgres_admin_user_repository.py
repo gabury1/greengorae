@@ -18,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from uuid6 import uuid7
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.adapters.outbound.persistence.orm.member import Member, Membership
+from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.postgres_admin_membership_repository import (
     PostgresAdminMembershipRepository,
 )
@@ -33,17 +33,17 @@ from app.core.ports.repositories.admin_repository import (
 # _fetch_user·list_users가 공유하는 회원 projection 컬럼 목록(SELECT 목록과 매퍼가 갈리지
 # 않도록 한곳에서 정의). 순서·키는 옛 raw SQL과 1:1, `.mappings()` 키는 컬럼명 그대로다.
 _USER_COLUMNS = (
-    Member.id,
-    Member.email,
-    Member.name,
-    Member.phone,
-    Member.oauth_provider,
-    Member.oauth_subject,
-    Member.is_platform_admin,
-    Member.status,
-    Member.withdrawn_at,
-    Member.created_at,
-    Member.updated_at,
+    MemberRow.id,
+    MemberRow.email,
+    MemberRow.name,
+    MemberRow.phone,
+    MemberRow.oauth_provider,
+    MemberRow.oauth_subject,
+    MemberRow.is_platform_admin,
+    MemberRow.status,
+    MemberRow.withdrawn_at,
+    MemberRow.created_at,
+    MemberRow.updated_at,
 )
 
 
@@ -64,12 +64,12 @@ class PostgresAdminUserRepository:
     ) -> DashboardUserList:
         conditions = self._list_filters(query=query, status=status, store_id=store_id)
         with self.engine.connect() as conn:
-            total = conn.execute(select(func.count()).select_from(Member).where(*conditions)).scalar_one()
+            total = conn.execute(select(func.count()).select_from(MemberRow).where(*conditions)).scalar_one()
             rows = (
                 conn.execute(
                     select(*_USER_COLUMNS)
                     .where(*conditions)
-                    .order_by(Member.created_at.desc(), Member.id.desc())
+                    .order_by(MemberRow.created_at.desc(), MemberRow.id.desc())
                     .limit(limit)
                 )
                 .mappings()
@@ -104,7 +104,7 @@ class PostgresAdminUserRepository:
             self._ensure_email_available(conn, email)
             try:
                 conn.execute(
-                    insert(Member).values(
+                    insert(MemberRow).values(
                         id=member_id,
                         email=email,
                         name=name,
@@ -174,11 +174,11 @@ class PostgresAdminUserRepository:
                 if requested_status == "active":
                     values["withdrawn_at"] = None
                 elif requested_status == "suspended":
-                    values["withdrawn_at"] = func.coalesce(Member.withdrawn_at, func.now())
+                    values["withdrawn_at"] = func.coalesce(MemberRow.withdrawn_at, func.now())
                 if pending_subject is not None:
                     values["oauth_subject"] = pending_subject
                 values["updated_at"] = func.now()
-                conn.execute(update(Member).where(Member.id == member_id).values(**values))
+                conn.execute(update(MemberRow).where(MemberRow.id == member_id).values(**values))
                 user = self._fetch_user(conn, member_id)
             return user
         except IntegrityError as exc:
@@ -192,11 +192,11 @@ class PostgresAdminUserRepository:
             # 물리 삭제가 아닌 상태전이. 매장에 owner가 없어지는 걸 막기 위해 마지막 owner면 거부.
             self._memberships._ensure_member_not_last_owner(conn, member_id)
             conn.execute(
-                update(Member)
-                .where(Member.id == member_id)
+                update(MemberRow)
+                .where(MemberRow.id == member_id)
                 .values(
                     status="suspended",
-                    withdrawn_at=func.coalesce(Member.withdrawn_at, func.now()),
+                    withdrawn_at=func.coalesce(MemberRow.withdrawn_at, func.now()),
                     updated_at=func.now(),
                 )
             )
@@ -217,28 +217,28 @@ class PostgresAdminUserRepository:
             pattern = f"%{query.strip().lower()}%"
             conditions.append(
                 or_(
-                    func.lower(func.coalesce(Member.email, "")).like(pattern),
-                    func.lower(Member.name).like(pattern),
-                    func.lower(func.coalesce(Member.phone, "")).like(pattern),
+                    func.lower(func.coalesce(MemberRow.email, "")).like(pattern),
+                    func.lower(MemberRow.name).like(pattern),
+                    func.lower(func.coalesce(MemberRow.phone, "")).like(pattern),
                 )
             )
         if status:
-            conditions.append(Member.status == status)
+            conditions.append(MemberRow.status == status)
         if store_id:
             # 매장 필터는 '그 매장에 active 소속이 존재'로 해석(EXISTS, m.id로 상관).
             conditions.append(
                 select(literal(1))
                 .where(
-                    Membership.member_id == Member.id,
-                    Membership.store_id == store_id,
-                    Membership.status == "active",
+                    MembershipRow.member_id == MemberRow.id,
+                    MembershipRow.store_id == store_id,
+                    MembershipRow.status == "active",
                 )
                 .exists()
             )
         return conditions
 
     def _fetch_user(self, conn, member_id: UUID) -> DashboardUser | None:
-        row = conn.execute(select(*_USER_COLUMNS).where(Member.id == member_id)).mappings().first()
+        row = conn.execute(select(*_USER_COLUMNS).where(MemberRow.id == member_id)).mappings().first()
         if row is None:
             return None
         return self._user_from_row_with_conn(conn, row)
@@ -277,8 +277,8 @@ class PostgresAdminUserRepository:
         # for update: 회원 수정/정지 트랜잭션 동안 동일 행에 대한 경합을 직렬화.
         return (
             conn.execute(
-                select(Member.id, Member.email, Member.status, Member.oauth_subject)
-                .where(Member.id == member_id)
+                select(MemberRow.id, MemberRow.email, MemberRow.status, MemberRow.oauth_subject)
+                .where(MemberRow.id == member_id)
                 .with_for_update()
             )
             .mappings()
@@ -294,11 +294,11 @@ class PostgresAdminUserRepository:
         # withdrawn(탈퇴)된 회원의 이메일은 재사용 허용 → withdrawn_at is null 인 것만 충돌로 간주.
         # 자기 자신 수정 시 자기 행은 제외(exclude_member_id).
         conditions = [
-            func.lower(Member.email) == email,
-            Member.withdrawn_at.is_(None),
+            func.lower(MemberRow.email) == email,
+            MemberRow.withdrawn_at.is_(None),
         ]
         if exclude_member_id is not None:
-            conditions.append(Member.id != exclude_member_id)
+            conditions.append(MemberRow.id != exclude_member_id)
         exists = conn.execute(select(literal(1)).where(and_(*conditions)).limit(1)).first()
         if exists is not None:
             raise AppException(DashboardErrorCode.DASHBOARD_USER_EMAIL_TAKEN)

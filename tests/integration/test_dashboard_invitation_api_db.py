@@ -638,7 +638,7 @@ def test_i12_suspended_member_maps_to_member_not_allowed(engine):
 
 def test_i13_member_with_active_store_maps_to_already_has_store(engine):
     # 이미 다른 매장에 active 멤버십이 있는 member — 메인 SELECT의 ~exists 게이트가 막아
-    # _raise_invitation_error로 넘어가고, 두 번째 SELECT(_MembershipEntity active 조회)가
+    # _raise_invitation_error로 넘어가고, 두 번째 SELECT(MembershipRow active 조회)가
     # 실 DB에서 컴파일·실행되며 ALREADY_HAS_STORE를 낸다. _OWNER_MEMBER_ID는 fixture가
     # _OWNER_STORE_ID에 active owner 멤버십을 심어 둔 계정이다.
     key = "HASSTORE23456789"
