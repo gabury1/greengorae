@@ -147,6 +147,14 @@ def _obs_events(caplog):
     return [rec._obs["event"] for rec in caplog.records if hasattr(rec, "_obs")]
 
 
+def _obs_payload(caplog, event):
+    """caplog에서 특정 관측 이벤트의 payload를 꺼낸다."""
+    for rec in caplog.records:
+        if hasattr(rec, "_obs") and rec._obs["event"] == event:
+            return rec._obs["payload"]
+    raise AssertionError(f"{event} 이벤트가 로그에 없다")
+
+
 def test_sensor_node_report_logs_sensor_reading_event(caplog):
     """온도 있는 센서노드 리포트는 여전히 sensor_reading 로그로 찍힌다(회귀)."""
     import logging
@@ -175,6 +183,70 @@ def test_ir_node_health_report_logs_node_status_event(caplog):
     events = _obs_events(caplog)
     assert "node_status" in events
     assert "sensor_reading" not in events
+
+
+def test_node_status_log_carries_seq_and_reset_anomaly(caplog):
+    """IR 노드는 public 기록을 안 타므로 seq·reset_anomaly가 로그에만 남는다.
+
+    이게 없으면 브라운아웃/crash-loop/전원차단을 원격에서 구분할 수 없다
+    (2026-07-24 I1 급사 시 사인 판별 불가).
+    """
+    import logging
+
+    repo = FakeRepo()
+    service = ReportService(repo=repo, device_registration=FakeRegistration(_node(uuid4())))
+
+    with caplog.at_level(logging.INFO):
+        service.process_report(
+            _report(
+                node_type="IR_NODE",
+                temperature=None,
+                humidity=None,
+                lux=None,
+                seq=42,
+                reset_anomaly=True,
+            )
+        )
+
+    payload = _obs_payload(caplog, "node_status")
+    assert payload["seq"] == 42
+    assert payload["reset_anomaly"] is True
+
+
+def test_node_status_log_keeps_reset_anomaly_false(caplog):
+    """reset_anomaly=False는 falsy지만 반드시 남아야 한다.
+
+    truthiness로 거르면(`if report.reset_anomaly:`) "정상 보고"와 "구펌웨어 미보고"가
+    똑같이 사라져, false→true 전이라는 브라운아웃 신호 자체를 못 본다.
+    """
+    import logging
+
+    repo = FakeRepo()
+    service = ReportService(repo=repo, device_registration=FakeRegistration(_node(uuid4())))
+
+    with caplog.at_level(logging.INFO):
+        service.process_report(
+            _report(node_type="IR_NODE", temperature=None, humidity=None, lux=None, seq=0, reset_anomaly=False)
+        )
+
+    payload = _obs_payload(caplog, "node_status")
+    assert payload["seq"] == 0
+    assert payload["reset_anomaly"] is False
+
+
+def test_node_status_log_omits_meta_when_not_reported(caplog):
+    """미보고 시 키 자체가 없어야 한다 — 구펌웨어 노드에 가짜 0/False를 만들지 않는다."""
+    import logging
+
+    repo = FakeRepo()
+    service = ReportService(repo=repo, device_registration=FakeRegistration(_node(uuid4())))
+
+    with caplog.at_level(logging.INFO):
+        service.process_report(_report(node_type="IR_NODE", temperature=None, humidity=None, lux=None))
+
+    payload = _obs_payload(caplog, "node_status")
+    assert "seq" not in payload
+    assert "reset_anomaly" not in payload
 
 
 def test_from_mqtt_payload_parses_seq_and_reset_anomaly():

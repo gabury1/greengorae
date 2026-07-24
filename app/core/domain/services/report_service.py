@@ -39,6 +39,13 @@ class ReportService:
             _reading["humidity_pct"] = report.humidity
         if report.ble_rssi is not None:
             _reading["rssi"] = report.ble_rssi
+        # IR 노드는 아래 public 기록(temperature 게이트)을 타지 않아 extra에 안 남는다.
+        # 로그가 유일한 보존처라 여기 싣는다 — seq 갭=수신유실(RF), seq 리셋=전원차단,
+        # reset_anomaly=brownout 의심. 셋을 못 가르면 급사 원인을 원격에서 못 좁힌다.
+        if report.seq is not None:
+            _reading["seq"] = report.seq
+        if report.reset_anomaly is not None:
+            _reading["reset_anomaly"] = report.reset_anomaly
         # 온도 유무로 이벤트명 분기: IR 생존신호는 센서리딩이 아니라 노드 상태라 의미 분리.
         _event = "sensor_reading" if report.temperature is not None else "node_status"
         logger.info("센서 수신", extra={"_obs": {
