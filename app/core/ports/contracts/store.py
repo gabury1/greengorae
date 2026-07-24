@@ -1,11 +1,15 @@
-"""매장(store) 조회 결과 read model 모음.
+"""ports · View — 매장 단위 조회 투영 모음(설정·현황 스냅샷·존 스냅샷·최근 이벤트).
 
-핵심 책임:
-- StoreSettingsView: 매장 설정(목표 온도 범위·영업시간) 조회 투영. 둘 다 미설정 가능 → Optional.
-- StoreStatusSnapshotView: 매장 현황 한 줄 요약(정책·최신 센서·절감 지표 조인 결과).
-- StoreZoneSnapshotView: 에어컨(zone)별 최신 센서 스냅샷.
-- RecentEventSourceView: 최근 이벤트 원천(피드백·명령)을 한 형태로 통합한 투영.
-주요 협력자: domain.models.control의 TemperatureRange 값객체. 포트가 조회 결과를 담아 반환하는 read model(도메인 불변식 없음 — validator 0).
+매장 리포지토리 포트가 돌려주는 조회 결과의 형태를 규정한다. 매장 설정, 정책·최신
+센서·절감 지표를 조인한 현황 한 줄, 에어컨(zone)별 최신 센서, 피드백·명령을 한 형태로
+합친 최근 이벤트 원천이 여기 산다. 조인 결과를 담기만 하고 도메인 불변식은 강제하지
+않는다(validator 0).
+
+- 미설정과 결측을 값으로 구분한다. 특히 business_hours의 None은 "영업시간 미설정"이며
+  빈 weekly dict로 위장하지 않는다.
+- RecentEventSourceView는 서로 다른 원천(피드백/명령)을 한 행 모양으로 합친 통합
+  투영이라, source_type에 따라 채워지는 필드가 달라진다.
+- 시각은 datetime 그대로 담는다(문자열 직렬화는 바깥에서).
 """
 
 from datetime import datetime

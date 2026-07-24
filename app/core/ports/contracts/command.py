@@ -1,12 +1,14 @@
-"""냉방 제어 대상 물리 자산의 도메인 모델 — Command·CommandEnvelope.
+"""ports · Contract — 허브로 내보내는 명령의 발행 계약(Command·CommandEnvelope).
 
-핵심 책임:
-  - Command: 에어컨으로 나갈 단일 명령. build_ir_command 팩토리에 '펌웨어 IR 계약'
-    (bool/uint 타입·temp clamp·mode/fan enum 매핑)이라는 도메인 규칙을 한 곳에 고정한다.
-  - CommandEnvelope: 허브 단위로 여러 Command를 묶는 전송 단위.
+명령 발행 포트가 받는 입력 형태를 규정한다. Command는 에어컨으로 나갈 단일 명령이고
+CommandEnvelope는 허브 단위 전송 묶음이다. build_ir_command 팩토리에 펌웨어 IR 계약
+(payload의 bool/uint 타입, temp clamp, mode/fan 매핑)을 고정해, 자동·수동 두 호출부가
+문자열 dict를 손으로 조립하지 못하게 막는다. 실제 전송·재시도·ACK 추적은 어댑터 몫이다.
 
-협력자: 순수 데이터 값객체와 그에 붙은 도메인 규칙. Application 유스케이스·Outbound 어댑터(리포지토리)와
-        인바운드 어댑터(MQTT 수신)가 이 타입을 생성·조회·전달하는 공용 계약으로 소비한다. 방향은 항상 바깥→안.
+- payload 타입은 펌웨어와의 약속이다: power/swing은 JSON bool, mode/fan은 uint,
+  temp는 16~30 정수. ★값이 바뀌면 여기와 펌웨어(protocol.h)를 동시에 고쳐야 한다.
+- IR 명령을 만들 땐 반드시 build_ir_command를 경유한다 — 직접 payload를 짜면
+  문자열 "ON"이 펌웨어에서 falsy로 읽혀 명령이 통째로 씹힌다(TG-140).
 """
 
 from pydantic import BaseModel

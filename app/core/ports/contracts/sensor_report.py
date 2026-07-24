@@ -1,11 +1,14 @@
-"""냉방 제어 대상 물리 자산의 도메인 모델 — SensorReport.
+"""ports · Contract — 노드 계측치 수신 계약(SensorReport).
 
-핵심 책임:
-  - SensorReport: 노드가 올린 계측치의 정규화된 표현. from_mqtt_payload로 펌웨어
-    원시 payload(소문자 node_type 등)를 서버 도메인 표현으로 흡수한다.
+MQTT로 들어온 노드 계측 보고를 코어가 받아들이는 형태로 규정한다. from_mqtt_payload가
+펌웨어 원시 payload를 이 형태로 흡수하는 신뢰경계이기도 하다 — 소문자 node_type 정규화,
+정의된 필드만 통과, hub_id/timestamp는 서버가 주입. 저장·집계·판정은 하지 않는다.
 
-협력자: 순수 데이터 값객체와 그에 붙은 도메인 규칙. Application 유스케이스·Outbound 어댑터(리포지토리)와
-        인바운드 어댑터(MQTT 수신)가 이 타입을 생성·조회·전달하는 공용 계약으로 소비한다. 방향은 항상 바깥→안.
+- 계측 필드는 전부 Optional이다: 노드 종류마다 올리는 항목이 다르고 결측도 정상이다.
+- from_mqtt_payload는 방어선이다. 펌웨어가 hub_id나 timestamp를 payload에 실어 보내도
+  무시하고 서버 값으로 덮는다(노드 시계·자기신고 hub_id 불신).
+- node_type은 str 경계라 매핑에 없는 원시값은 원본 그대로 흘러간다 — 최종 판정은
+  뒤단(DB CHECK)이 한다.
 """
 
 from pydantic import BaseModel

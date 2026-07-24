@@ -1,11 +1,14 @@
-"""설치 작업서(work order) 조회 결과 read model 모음.
+"""ports · View — 설치 작업서(work order) 조회 투영과 종료 트랜잭션 결과 표현.
 
-핵심 책임:
-- WorkOrderView / WorkOrderSummaryView / WorkOrderDetailView: 작업서 본체와 목록·상세 뷰.
-- WorkOrderDeviceView: 작업서에 배정된 허브 또는 노드 1개(스냅샷+라이브 혼합).
-- WorkOrderCloseResultView: complete/cancel 트랜잭션의 결과 표현.
-주요 협력자: outbound 어댑터(레포지토리)가 채워서 반환하고 application usecase가 읽어
-응답·에러 매핑에 쓴다. 상태전이 값 WorkOrderStatus(StrEnum)는 domain.models.ops.enums.work_order_status에 남는다.
+작업서 본체와 목록·상세 뷰, 작업서에 배정된 장치 1건, complete/cancel 트랜잭션의
+결과를 규정한다. outbound 어댑터가 채워 반환하고 application usecase가 읽어 응답·에러
+매핑에 쓴다. 상태 문자열을 담기만 할 뿐 상태전이를 판정하지 않으며, 전이 값
+WorkOrderStatus(StrEnum)는 domain.models.ops.enums.work_order_status에 있다.
+
+- 장치 뷰는 스냅샷과 라이브가 섞인다: mac_address/name은 배정 시점 스냅샷이라 장치가
+  삭제돼도 남고, node_type/device_status는 조회 시 라이브 조인이라 삭제되면 None이다.
+- CloseResultView의 outcome은 판정 결과일 뿐이다 — HTTP 404/409로 번역하는 책임은
+  application/adapter가 진다.
 """
 
 from datetime import date, datetime
