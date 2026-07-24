@@ -7,12 +7,13 @@
   · 구현체 PostgresFeedbackRepository (outbound 어댑터).
   · CreateMobileFeedbackUsecase — 접수한 피드백을 이 계약으로 저장한다.
   · GetMobileRecentEventsUsecase — 최근 이벤트 원천을 이 계약으로 읽어 투영한다.
-  · app.core.domain.models.ComfortFeedback / RecentEventSource (주고받는 값 객체).
+  · app.core.domain.models.ComfortFeedback (값 객체) / ports.read_models.store.RecentEventSourceView (read model).
 """
 
 from typing import Protocol
 
-from app.core.domain.models import ComfortFeedback, RecentEventSource
+from app.core.domain.models import ComfortFeedback
+from app.core.ports.read_models.store import RecentEventSourceView
 
 
 class FeedbackRepository(Protocol):
@@ -27,7 +28,7 @@ class FeedbackRepository(Protocol):
         """쾌적도 피드백 1건을 저장하고 저장된 값을 반환한다."""
         ...
 
-    def list_mobile_recent_event_sources(self, store_id: str) -> list[RecentEventSource]:
+    def list_mobile_recent_event_sources(self, store_id: str) -> list[RecentEventSourceView]:
         """매장의 최근 이벤트 원천(쾌적도 피드백 + 기기 명령)을 최신순으로 반환한다.
 
         두 원천을 한 목록으로 합쳐 주고, 표시 대상 선별·페이지네이션은 호출측이 한다.

@@ -29,12 +29,14 @@ from app.core.domain.models import (
     DashboardStoreDetail,
     DashboardStoreOwner,
     DashboardStoreSummary,
-    StoreStatusSnapshot,
-    StoreZoneSnapshot,
-    StoreSettings,
     TemperatureRange,
 )
 from app.core.domain.models.schedule import StoreSchedule
+from app.core.ports.read_models.store import (
+    StoreSettingsView,
+    StoreStatusSnapshotView,
+    StoreZoneSnapshotView,
+)
 from app.core.ports.repositories.store_repository import StoreRepository
 
 _logger = logging.getLogger(__name__)
@@ -471,7 +473,7 @@ class PostgresStoreRepository(StoreRepository):
             ),
         )
 
-    def get_store_settings(self, store_id: str) -> Optional[StoreSettings]:
+    def get_store_settings(self, store_id: str) -> Optional[StoreSettingsView]:
         """매장의 모바일 설정(온도범위·영업시간)을 조회한다(없으면 None)."""
         with self.session_factory() as session:
             row = (
@@ -511,10 +513,10 @@ class PostgresStoreRepository(StoreRepository):
             context="get_store_settings",
         )
 
-        # StoreSettings()는 중첩된 temperature_range를 재검증하므로(model_construct로 만든
+        # StoreSettingsView()는 중첩된 temperature_range를 재검증하므로(model_construct로 만든
         # 인스턴스도 부모 생성 시 다시 validator를 탄다) 부모도 model_construct로 조립해
         # 저장값을 보존한다.
-        return StoreSettings.model_construct(
+        return StoreSettingsView.model_construct(
             temperature_range=temperature_range,
             business_hours=row["business_hours"],
         )
@@ -593,7 +595,7 @@ class PostgresStoreRepository(StoreRepository):
             return None
         return row["business_hours"] or self._empty_business_hours()
 
-    def get_store_status_snapshot(self, store_id: str) -> Optional[StoreStatusSnapshot]:
+    def get_store_status_snapshot(self, store_id: str) -> Optional[StoreStatusSnapshotView]:
         """모바일 홈용 매장 현황 스냅샷(정책·센서·제어 상태 집계)을 반환한다(없으면 None)."""
         with self.session_factory() as session:
             row = (
@@ -704,7 +706,7 @@ class PostgresStoreRepository(StoreRepository):
         if row is None:
             return None
 
-        return StoreStatusSnapshot(
+        return StoreStatusSnapshotView(
             store_id=row["store_id"],
             store_name=row["store_name"],
             store_status=row["store_status"],
@@ -721,7 +723,7 @@ class PostgresStoreRepository(StoreRepository):
             avoided_runtime_min=row["avoided_runtime_min"],
         )
 
-    def list_store_zone_snapshots(self, store_id: str) -> list[StoreZoneSnapshot]:
+    def list_store_zone_snapshots(self, store_id: str) -> list[StoreZoneSnapshotView]:
         """TG-193: 매장 ACTIVE 에어컨별(zone) 최신 센서 스냅샷.
 
         zone 귀속은 nodes.aircon_id 페어링 기준(SENSOR_NODE) — 언페어 노드(aircon_id null)의
@@ -765,7 +767,7 @@ class PostgresStoreRepository(StoreRepository):
             )
 
         return [
-            StoreZoneSnapshot(
+            StoreZoneSnapshotView(
                 aircon_id=row["aircon_id"],
                 aircon_name=row["aircon_name"],
                 latest_temperature_c=_float_or_none(row["latest_temperature_c"]),

@@ -12,8 +12,18 @@ from app.core.ports.read_models.composite import (
     AirconWithNodesView,
     HubWithNodesView,
 )
+from app.core.ports.read_models.store import (
+    RecentEventSourceView,
+    StoreSettingsView,
+    StoreStatusSnapshotView,
+    StoreZoneSnapshotView,
+)
 
 __all__ = [
     "AirconWithNodesView",
     "HubWithNodesView",
+    "RecentEventSourceView",
+    "StoreSettingsView",
+    "StoreStatusSnapshotView",
+    "StoreZoneSnapshotView",
 ]

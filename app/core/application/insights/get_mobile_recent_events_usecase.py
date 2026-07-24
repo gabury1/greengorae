@@ -7,7 +7,7 @@
 
 주요 협력자:
 - 포트: app.core.ports.repositories.feedback_repository.FeedbackRepository (원천 조회 계약)
-- 도메인: app.core.domain.models.RecentEventSource (투영 대상 값)
+- read model: app.core.ports.read_models.store.RecentEventSourceView (투영 대상 값)
 - application: auth.CurrentSession (요청자의 store_id 스코프)
 - common: AppException / MobileErrorCode (커서 파싱 실패 표준 에러)
 """
@@ -19,7 +19,7 @@ from typing import Any
 
 from app.common.error import AppException, MobileErrorCode
 from app.core.domain.models.session import CurrentSession
-from app.core.domain.models import RecentEventSource
+from app.core.ports.read_models.store import RecentEventSourceView
 from app.core.ports.repositories.feedback_repository import FeedbackRepository
 
 
@@ -73,7 +73,7 @@ class GetMobileRecentEventsUsecase:
             # 커서 이후분만 남긴다. _sort_key가 최신→과거 순이라 "> cursor_key"가 곧 "더 과거".
             sorted_sources = [source for source in sorted_sources if self._sort_key(source) > cursor_key]
 
-        projected: list[tuple[RecentEventSource, dict]] = []
+        projected: list[tuple[RecentEventSourceView, dict]] = []
         for source in sorted_sources:
             event = self._project(source)
             # 투영 불가한 소스(대상 아님)는 건너뛴다 — limit은 '표시 가능한' 항목 기준으로 세어야 함.
@@ -93,7 +93,7 @@ class GetMobileRecentEventsUsecase:
 
         return {"items": page_items, "next_cursor": next_cursor}
 
-    def _project(self, source: RecentEventSource) -> dict | None:
+    def _project(self, source: RecentEventSourceView) -> dict | None:
         # 원천 종류에 따라 서로 다른 투영 규칙으로 분기. 미지원 종류는 None(=피드에서 제외).
         if source.source_type == "comfort_feedback":
             return self._project_feedback(source)
@@ -101,7 +101,7 @@ class GetMobileRecentEventsUsecase:
             return self._project_device_command(source)
         return None
 
-    def _project_feedback(self, source: RecentEventSource) -> dict | None:
+    def _project_feedback(self, source: RecentEventSourceView) -> dict | None:
         projection = FEEDBACK_PROJECTIONS.get(source.feedback_type or "")
         # 테이블에 없는 피드백 타입은 표시 대상 아님.
         if projection is None:
@@ -120,7 +120,7 @@ class GetMobileRecentEventsUsecase:
             ],
         )
 
-    def _project_device_command(self, source: RecentEventSource) -> dict | None:
+    def _project_device_command(self, source: RecentEventSourceView) -> dict | None:
         # 실제 에어컨에 IR이 나가 '수신확인(ACKED)'된 명령만 사용자에게 '적용됨'으로 보여준다.
         # 그 외(대기·실패·다른 명령종류)는 피드에 노출하지 않음.
         if source.command_status != "ACKED" or source.command_type != "IR_SEND":
@@ -163,7 +163,7 @@ class GetMobileRecentEventsUsecase:
     def _event(
         self,
         *,
-        source: RecentEventSource,
+        source: RecentEventSourceView,
         event_type: str,
         action: str,
         status: str,
@@ -189,12 +189,12 @@ class GetMobileRecentEventsUsecase:
             ],
         }
 
-    def _sort_key(self, source: RecentEventSource) -> tuple[float, str, str]:
+    def _sort_key(self, source: RecentEventSourceView) -> tuple[float, str, str]:
         # 음수 timestamp로 최신 우선 정렬. 동시각 충돌 시 (종류, 원천ID)로 결정적 순서 보장 →
         # 커서 페이지네이션이 항목을 건너뛰거나 중복하지 않도록.
         return (-source.created_at.timestamp(), source.source_type, source.source_id)
 
-    def _encode_cursor(self, source: RecentEventSource) -> str:
+    def _encode_cursor(self, source: RecentEventSourceView) -> str:
         # 커서는 _sort_key를 재구성하기 위한 최소 정보를 담은 불투명 토큰. base64 URL-safe로
         # 인코딩하고 패딩(=)은 제거 — URL/쿼리에 그대로 실어도 안전하게.
         payload = {
