@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Protocol, runtime_checkable
 from uuid import UUID
 
-from app.core.domain.models.auth import (
+from app.core.domain.models.auth.read_models import (
     AuthMember,
     AuthMembershipContext,
     OAuthProvider,

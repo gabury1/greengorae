@@ -8,13 +8,11 @@ VENTING 중 fresh2 T≥28 → COOLING 복귀 (식재료 보호 > 코일 건조).
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from app.core.domain.models.rule_control import (
-    DesiredCommand,
-    KitchenControlState,
-    KitchenFsmPhase,
-    ZoneControlState,
-    ZoneObservation,
-)
+from app.core.domain.models.control.enums.kitchen_fsm_phase import KitchenFsmPhase
+from app.core.domain.models.control.values.desired_command import DesiredCommand
+from app.core.domain.models.control.values.kitchen_control_state import KitchenControlState
+from app.core.domain.models.control.values.zone_control_state import ZoneControlState
+from app.core.domain.models.control.values.zone_observation import ZoneObservation
 from app.core.domain.services.control.kitchen_rule_service import (
     KitchenRuleConfig,
     step_kitchen_closed,

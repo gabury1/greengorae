@@ -5,7 +5,7 @@
 - StoreStatusSnapshotView: 매장 현황 한 줄 요약(정책·최신 센서·절감 지표 조인 결과).
 - StoreZoneSnapshotView: 에어컨(zone)별 최신 센서 스냅샷.
 - RecentEventSourceView: 최근 이벤트 원천(피드백·명령)을 한 형태로 통합한 투영.
-주요 협력자: domain.models.store의 TemperatureRange 값객체. 포트가 조회 결과를 담아 반환하는 read model(도메인 불변식 없음 — validator 0).
+주요 협력자: domain.models.control의 TemperatureRange 값객체. 포트가 조회 결과를 담아 반환하는 read model(도메인 불변식 없음 — validator 0).
 """
 
 from datetime import datetime
@@ -13,7 +13,7 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
-from app.core.domain.models.store import TemperatureRange
+from app.core.domain.models.control.values.temperature_range import TemperatureRange
 
 
 class StoreSettingsView(BaseModel):

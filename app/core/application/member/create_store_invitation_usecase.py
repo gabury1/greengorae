@@ -9,14 +9,14 @@
       저장소(어댑터) 쪽에 있다 — 여기서 찾지 말 것.
 주요 협력자:
   - ports.repositories.member_repository.MemberRepository (저장/검증을 담당하는 outbound 포트)
-  - domain.models.auth.StoreInvitationIssued (발급 결과 DTO)
+  - domain.models.auth.read_models.StoreInvitationIssued (발급 결과 DTO)
 """
 
 import secrets
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-from app.core.domain.models.auth import StoreInvitationIssued
+from app.core.domain.models.auth.read_models import StoreInvitationIssued
 from app.core.ports.repositories.member_repository import MemberRepository
 
 # Crockford Base32에서 헷갈리는 문자(I·L·O·U)와 0·1을 뺀 30자.

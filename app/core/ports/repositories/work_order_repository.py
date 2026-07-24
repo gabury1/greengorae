@@ -6,7 +6,7 @@
           문서로 고정한다.
 주요 협력자:
   - ports.read_models.work_order (WorkOrderDetailView/SummaryView/CloseResultView) — 반환 read model.
-  - domain.models.work_order (WorkOrderStatus) — 상태 필터 입력 값.
+  - domain.models.ops.enums.work_order_status (WorkOrderStatus) — 상태 필터 입력 값.
   - 이 포트의 구현체는 outbound 어댑터(예: SQLAlchemy 저장소)가 담당.
   - 이 포트의 소비자는 application 유스케이스가 담당.
 """
@@ -15,7 +15,7 @@ from datetime import date
 from typing import Optional, Protocol
 from uuid import UUID
 
-from app.core.domain.models.work_order import WorkOrderStatus
+from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
 from app.core.ports.read_models.work_order import (
     WorkOrderCloseResultView,
     WorkOrderDetailView,

@@ -14,8 +14,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.core.domain.models.rule_control import StorePhase
-from app.core.domain.models.schedule import (
+from app.core.domain.models.control.enums.store_phase import StorePhase
+from app.core.domain.models.store.values.schedule import (
     OperatingHourGroup,
     OperatingSchedule,
     SpecialDay,

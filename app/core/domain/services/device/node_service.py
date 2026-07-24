@@ -15,7 +15,7 @@ import logging
 from uuid import UUID
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.domain.models.device import Node
+from app.core.domain.models.device.node import Node
 from app.core.domain.services.device.pairing_service import PairingService
 from app.core.ports.repositories.device_repository import DeviceRepository
 

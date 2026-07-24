@@ -8,7 +8,7 @@ MQTT 리포트는 runtime.sensor_reports(수신 원본)와 public.sensor_reading
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from app.core.domain.models.device import Node
+from app.core.domain.models.device.node import Node
 from app.core.domain.services.device.report_service import ReportService
 from app.core.ports.models import SensorReport
 

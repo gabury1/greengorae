@@ -6,7 +6,8 @@ from uuid import uuid4
 import pytest
 
 from app.common.error import AppException
-from app.core.domain.models.device import Hub, Node
+from app.core.domain.models.device.hub import Hub
+from app.core.domain.models.device.node import Node
 from app.core.ports.read_models.work_order import (
     WorkOrderCloseResultView,
     WorkOrderDetailView,

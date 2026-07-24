@@ -26,7 +26,10 @@ from app.core.adapters.outbound.persistence.orm.control import (
     DeviceCommandRow,
 )
 from app.core.ports.repositories.device_repository import DeviceRepository
-from app.core.domain.models.device import Aircon, DeviceStatus, Hub, Node
+from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.device.enums.device_status import DeviceStatus
+from app.core.domain.models.device.hub import Hub
+from app.core.domain.models.device.node import Node
 from app.core.ports.read_models.composite import AirconWithNodesView, HubWithNodesView
 from app.core.domain.services.device.offline_status_service import OfflineStatusService
 

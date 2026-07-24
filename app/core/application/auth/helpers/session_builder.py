@@ -1,6 +1,6 @@
 """멤버십 컨텍스트로부터 CurrentSession 값객체와 auth/me 응답 페이로드를 조립하는 헬퍼."""
 
-from app.core.domain.models.session import CurrentSession
+from app.core.domain.models.auth.values.session import CurrentSession
 from app.core.ports.repositories.auth_repository import AuthMembershipContext
 
 

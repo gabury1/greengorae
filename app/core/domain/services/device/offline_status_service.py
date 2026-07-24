@@ -9,7 +9,7 @@
     QoS0 heartbeat 1회 유실에 OFFLINE 깜빡임이 없도록 최소 2주기+여유.
   - ONLINE이 아닌 상태(PROVISIONING/OFFLINE)는 임계와 무관하게 그대로 둔다.
   - last_seen_at이 null인 갓 등록 장비는 created_at 기준으로 판정한다.
-협력자: app.core.domain.models.device.DeviceStatus (판정 어휘). 임계값은 설정으로
+협력자: app.core.domain.models.device.enums.device_status.DeviceStatus (판정 어휘). 임계값은 설정으로
         주입 가능하되(운영 튜닝), 기본값·판정 로직 자체는 이 도메인이 소유한다.
 """
 
@@ -18,7 +18,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from app.core.domain.models.device import DeviceStatus
+from app.core.domain.models.device.enums.device_status import DeviceStatus
 
 
 class OfflineStatusService:

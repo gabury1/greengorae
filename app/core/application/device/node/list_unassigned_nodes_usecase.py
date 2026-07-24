@@ -2,7 +2,7 @@
 
 from uuid import UUID
 from app.core.domain.services.device.node_service import NodeService
-from app.core.domain.models.device import Node
+from app.core.domain.models.device.node import Node
 
 
 class ListUnassignedNodesUsecase:

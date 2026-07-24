@@ -15,7 +15,7 @@ from typing import Optional, Protocol
 from uuid import UUID
 
 from app.core.domain.models import TemperatureRange
-from app.core.domain.models.schedule import StoreSchedule
+from app.core.domain.models.store.values.schedule import StoreSchedule
 from app.core.ports.read_models.dashboard import (
     StoreDetailView,
     StoreSummaryView,

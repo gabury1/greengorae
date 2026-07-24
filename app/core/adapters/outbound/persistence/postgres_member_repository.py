@@ -30,7 +30,7 @@ from app.core.adapters.outbound.persistence.orm.member import (
 from app.core.adapters.outbound.persistence.orm.store import (
     StoreRow,
 )
-from app.core.domain.models.auth import (
+from app.core.domain.models.auth.read_models import (
     AuthMember,
     AuthMembership,
     AuthMembershipContext,

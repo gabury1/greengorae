@@ -9,13 +9,13 @@
   - 단건(check_node/check_placement): 존재 → 타입 일치 → 에어컨 존재 → 같은 매장 소속 →
       중복 페어링 여부. 검사 순서가 계약이며 각 단계가 서로 다른 에러코드를 내야
       호출자가 원인을 구분한다.
-협력자: app.core.domain.models.device.Node(판정 대상), DashboardErrorCode(에러 규약).
+협력자: app.core.domain.models.device.node.Node(판정 대상), DashboardErrorCode(에러 규약).
 """
 
 from uuid import UUID
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.domain.models.device import Node
+from app.core.domain.models.device.node import Node
 
 
 class PairingService:

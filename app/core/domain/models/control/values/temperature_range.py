@@ -1,4 +1,7 @@
-"""매장(store) 도메인 값객체 — 목표 온도 범위와 물리 안전 한계 상수."""
+"""제어(control) 도메인 값객체 — 목표 온도 범위와 물리 안전 한계 상수.
+
+`control_policies.min_target_temp`/`max_target_temp` 컬럼의 부분집합이라 control 도메인에 둔다.
+"""
 
 import math
 from pydantic import BaseModel, model_validator

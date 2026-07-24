@@ -2,7 +2,7 @@
 
 from uuid import UUID
 from app.core.domain.services.device.hub_service import HubService
-from app.core.domain.models.device import Hub
+from app.core.domain.models.device.hub import Hub
 
 
 class RegisterHubUsecase:

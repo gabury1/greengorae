@@ -2,7 +2,7 @@
 
 from uuid import UUID
 from app.core.domain.services.device.aircon_service import AirconService
-from app.core.domain.models.device import Aircon
+from app.core.domain.models.device.aircon import Aircon
 
 
 class UpdateAirconUsecase:

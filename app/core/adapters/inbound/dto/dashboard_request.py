@@ -17,8 +17,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.core.domain.models.device import Aircon
-from app.core.domain.models.schedule import StoreSchedule
+from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.store.values.schedule import StoreSchedule
 
 
 class CreateStoreRequest(BaseModel):

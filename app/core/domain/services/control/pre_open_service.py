@@ -16,12 +16,10 @@ zone_rule_service의 command_for_mode·fresh_pair·ZoneRuleConfig(같은 도메�
 
 from datetime import datetime
 
-from app.core.domain.models.rule_control import (
-    DesiredCommand,
-    ZoneControlState,
-    ZoneFsmMode,
-    ZoneObservation,
-)
+from app.core.domain.models.control.enums.zone_fsm_mode import ZoneFsmMode
+from app.core.domain.models.control.values.desired_command import DesiredCommand
+from app.core.domain.models.control.values.zone_control_state import ZoneControlState
+from app.core.domain.models.control.values.zone_observation import ZoneObservation
 from app.core.domain.services.control.zone_rule_service import (
     ZoneRuleConfig,
     command_for_mode,

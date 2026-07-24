@@ -7,12 +7,12 @@
   - build_set_interval: 센서 보고 주기의 허용 범위 판정
   - build_reset / build_hub_reset: 초기화 커맨드 조립
 주요 협력자:
-  - app.core.domain.models.device.Command (반환 값객체)
+  - app.core.domain.models.device.values.command.Command (반환 값객체)
   - app.common.error.AppException / DeviceErrorCode (규칙 위반 시그널)
 """
 
 from app.common.error import AppException, DeviceErrorCode
-from app.core.domain.models.device import Command
+from app.core.domain.models.device.values.command import Command
 
 # 프로토콜 이름 → IRremoteESP8266 decode_type_t 값.
 # 허브 펌웨어 handleSetProtocol은 payload의 "decode_type" 숫자를 소비한다.

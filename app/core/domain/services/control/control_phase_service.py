@@ -3,8 +3,8 @@
 목적: 제어 틱이 "지금 이 매장이 어떤 영업 단계인가"를 물을 때 답하는 도메인 규칙 계산기.
 핵심책임: (1) 오늘의 영업 구간 산출(special_days>공휴일>요일별), (2) 구간 대비 현재 분(minute
 of day)의 phase 판정, (3) 다음 종료 시각 계산(today_close_at).
-주요 협력자: domain.models.schedule.StoreSchedule(입력 값객체), domain.models.rule_control.
-StorePhase(출력 열거형), holidays(공휴일 순수 룩업). 포트·어댑터·유스케이스는 쓰지 않는다.
+주요 협력자: domain.models.store.values.schedule.StoreSchedule(입력 값객체),
+domain.models.control.enums.store_phase.StorePhase(출력 열거형), holidays(공휴일 순수 룩업). 포트·어댑터·유스케이스는 쓰지 않는다.
 
 스펙 §3. 공통 규칙은 store_schedule.py와 동일:
 - 첫 줄에서 KST 변환, 반개구간, 파싱 실패 시 안전 강하(CLOSED) + 에러 로그.
@@ -19,8 +19,8 @@ from zoneinfo import ZoneInfo
 
 import holidays  # 순수계산(외부 IO 없음) — store_schedule.py와 동일한 도메인 잔류 결정
 
-from app.core.domain.models.rule_control import StorePhase
-from app.core.domain.models.schedule import StoreSchedule
+from app.core.domain.models.control.enums.store_phase import StorePhase
+from app.core.domain.models.store.values.schedule import StoreSchedule
 
 logger = logging.getLogger(__name__)
 

@@ -7,7 +7,7 @@ import logging
 from datetime import datetime, timezone
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.domain.models.schedule import StoreSchedule
+from app.core.domain.models.store.values.schedule import StoreSchedule
 from app.core.domain.services.store_schedule_service import strip_past_special_days
 from app.core.ports.repositories.store_repository import StoreRepository
 

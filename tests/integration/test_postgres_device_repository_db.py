@@ -16,7 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
 from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
-from app.core.domain.models.device import DeviceStatus
+from app.core.domain.models.device.enums.device_status import DeviceStatus
 
 from tests.integration.conftest import make_integration_engine
 

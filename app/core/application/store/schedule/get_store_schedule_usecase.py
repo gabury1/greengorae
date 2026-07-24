@@ -6,7 +6,7 @@ GET 응답의 special_days는 오늘(KST) 이후만 반환 — 과거 날짜 제
 from datetime import datetime, timezone
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.domain.models.schedule import StoreSchedule
+from app.core.domain.models.store.values.schedule import StoreSchedule
 from app.core.domain.services.store_schedule_service import strip_past_special_days
 from app.core.ports.repositories.store_repository import StoreRepository
 

@@ -11,7 +11,8 @@ from decimal import Decimal
 from uuid import uuid4
 
 from app.common.response import success
-from app.core.domain.models.device import Aircon, Hub
+from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.device.hub import Hub
 
 
 def _body(response) -> dict:

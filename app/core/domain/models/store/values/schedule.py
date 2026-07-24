@@ -1,23 +1,23 @@
-"""매장 스케줄·온도·제어 오버라이드 도메인 모델.
+"""매장 스케줄·온도 도메인 모델.
 
 목적: 그린고래 매장 에어컨 제어가 참조하는 "언제·몇 도로 운영하나"를 표현하는
 값객체/엔티티 정의. 영업시간(OperatingSchedule), 온도 스케줄(TemperatureSchedule),
-특정일(SpecialDay), 피크 구간(PeakPeriod), 사람이 건 제어 오버라이드(ControlOverride),
+특정일(SpecialDay), 피크 구간(PeakPeriod),
 그리고 특정 시점의 판정 결과(ScheduleState)를 담는다.
 
 핵심 책임: 각 모델이 스스로의 불변식을 pydantic model_validator로 강제한다 —
 날짜 표기(YYYY-MM-DD), 시각 포맷/범위, open<close 역전 금지, 요일 코드 범위,
-구간 겹침 금지, 특정일 날짜 중복 금지, 온도 허용범위, 타임존 필수.
+구간 겹침 금지, 특정일 날짜 중복 금지, 온도 허용범위.
 잘못된 값이 도메인 안으로 들어오지 못하게 하는 1차 방어선인데, **방벽 겹 수는
 모델마다 다르다** — 저장처가 다르기 때문이다:
-  - 스케줄 계열(위 `타임존 필수`를 뺀 나머지)은 `stores.schedule` JSONB에 통째로
+  - 스케줄 계열은 `stores.schedule` JSONB에 통째로
     들어간다. JSONB 내부는 CHECK로 못 거는 데다 stores의 CHECK는
     status·floor_area_m2·aircon_count 셋뿐이라(2026-07-22 `pg_constraint` 실조회),
     **여기가 유일한 겹이다.**
-  - `ControlOverride`는 별도 `control_overrides` 테이블이고 `kind`·`status`에
-    CHECK가 실재한다(`ck_control_overrides_kind`·`_status`). 그쪽은 2겹이다.
-    ⚠️ 단 `starts_at`/`ends_at`의 **타임존 필수는 DB가 안 막는다** — 그 규칙만은
-    여기가 유일한 겹이다.
+
+비고: 이 7개 값객체는 한 합성 트리(StoreSchedule → OperatingSchedule/TemperatureSchedule
+→ OperatingHourGroup/SpecialDay/PeakPeriod)라 한 파일에 유지한다 — 쪼개면
+"부모가 자식들 사이 겹침을 검사"하는 구조가 흩어진다.
 
 주요 협력자: 이 모델들을 조합해 "지금 시점의 목표온도"를 계산하는 도메인 서비스나
 이를 로드/저장하는 아웃바운드 어댑터가 바깥에서 이 파일을 import한다(역방향 아님).
@@ -25,9 +25,9 @@
 """
 
 from collections import Counter, defaultdict
-from datetime import date as date_type, datetime
+from datetime import date as date_type
 import re
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -204,31 +204,6 @@ class OperatingSchedule(BaseModel):
 class StoreSchedule(BaseModel):
     operating: OperatingSchedule = Field(default_factory=OperatingSchedule)
     temperature: TemperatureSchedule = Field(default_factory=TemperatureSchedule)
-
-
-class ControlOverride(BaseModel):
-    id: str
-    store_id: str
-    kind: Literal["off", "on", "setpoint"]
-    payload: dict[str, Any] | None = None
-    effective_from: datetime
-    effective_until: datetime | None = None
-    status: Literal["scheduled", "active", "done", "cancelled"]
-
-    @model_validator(mode="after")
-    def validate_override(self) -> "ControlOverride":
-        # 타임존 필수: naive datetime을 허용하면 "언제부터 유효한가"가 서버 로컬시간
-        # 가정에 따라 흔들려 제어 오발동으로 이어짐. aware만 도메인에 들인다.
-        if self.effective_from.tzinfo is None:
-            raise ValueError("effective_from must be timezone-aware (naive datetime 금지)")
-        if self.effective_until is not None and self.effective_until.tzinfo is None:
-            raise ValueError("effective_until must be timezone-aware (naive datetime 금지)")
-        # setpoint 오버라이드는 목표온도가 있어야 실행 가능 → payload.target_temp_c 필수.
-        # off/on은 목표온도가 필요 없으므로 이 조건에서 제외.
-        if self.kind == "setpoint":
-            if self.payload is None or self.payload.get("target_temp_c") is None:
-                raise ValueError("setpoint override는 payload.target_temp_c가 필수입니다")
-        return self
 
 
 class ScheduleState(BaseModel):

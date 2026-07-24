@@ -20,7 +20,7 @@ from app.core.adapters.outbound.persistence.row_converters import (
     _iso_or_none,
 )
 from app.core.domain.models import TemperatureRange
-from app.core.domain.models.schedule import StoreSchedule
+from app.core.domain.models.store.values.schedule import StoreSchedule
 from app.core.ports.read_models.dashboard import (
     AirconView,
     DeviceSummaryView,

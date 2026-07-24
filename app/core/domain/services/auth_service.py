@@ -1,8 +1,8 @@
 """로그인·세션 발급·토큰 검증이 공유하는 인증 허용 판정 규칙을 담은 도메인 서비스."""
 
 from app.common.error import AppException, AuthErrorCode
-from app.core.domain.models.auth import AuthMember, AuthMembershipContext
-from app.core.domain.models.token import AccessTokenClaims
+from app.core.domain.models.auth.read_models import AuthMember, AuthMembershipContext
+from app.core.domain.models.auth.values.token import AccessTokenClaims
 
 
 # 소셜 로그인 회원의 기본 표시 이름 — provider가 이름을 안 주면 이 값으로 채운다(사업 결정).

@@ -5,7 +5,7 @@
 - WorkOrderDeviceView: 작업서에 배정된 허브 또는 노드 1개(스냅샷+라이브 혼합).
 - WorkOrderCloseResultView: complete/cancel 트랜잭션의 결과 표현.
 주요 협력자: outbound 어댑터(레포지토리)가 채워서 반환하고 application usecase가 읽어
-응답·에러 매핑에 쓴다. 상태전이 값 WorkOrderStatus(StrEnum)는 domain.models.work_order에 남는다.
+응답·에러 매핑에 쓴다. 상태전이 값 WorkOrderStatus(StrEnum)는 domain.models.ops.enums.work_order_status에 남는다.
 """
 
 from datetime import date, datetime

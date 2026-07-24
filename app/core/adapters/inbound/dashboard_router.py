@@ -150,7 +150,7 @@ from app.core.ports.repositories.admin_repository import (
     DashboardUser,
     DashboardUserMembership,
 )
-from app.core.domain.models.schedule import StoreSchedule
+from app.core.domain.models.store.values.schedule import StoreSchedule
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
 
 dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])

@@ -18,7 +18,7 @@ from datetime import datetime
 from typing import Any
 
 from app.common.error import AppException, MobileErrorCode
-from app.core.domain.models.session import CurrentSession
+from app.core.domain.models.auth.values.session import CurrentSession
 from app.core.ports.read_models.store import RecentEventSourceView
 from app.core.ports.repositories.feedback_repository import FeedbackRepository
 

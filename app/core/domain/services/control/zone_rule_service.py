@@ -6,7 +6,7 @@
 IR 절대 명령(DesiredCommand) 산출. 발행 여부·DB 저장은 상위 유스케이스 몫.
 핵심책임: (1) 신선도 분류(FRESH_PAIR/PARTIAL/STALE), (2) fresh 관측쌍 탐색,
 (3) 온도·습도 기반 모드 전이, (4) stale fail-safe로 안전 명령 유지.
-주요 협력자: domain.models.rule_control의 값객체들(입출력 계약)만 사용.
+주요 협력자: domain.models.control의 값객체들(입출력 계약)만 사용.
 외부 시스템·포트는 일절 모름 — 호출처(usecase)가 관측 주입·명령 발행을 담당.
 
 전이표 (모두 fresh 2회 필요):
@@ -27,12 +27,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 
-from app.core.domain.models.rule_control import (
-    DesiredCommand,
-    ZoneControlState,
-    ZoneFsmMode,
-    ZoneObservation,
-)
+from app.core.domain.models.control.enums.zone_fsm_mode import ZoneFsmMode
+from app.core.domain.models.control.values.desired_command import DesiredCommand
+from app.core.domain.models.control.values.zone_control_state import ZoneControlState
+from app.core.domain.models.control.values.zone_observation import ZoneObservation
 
 
 @dataclass(frozen=True)

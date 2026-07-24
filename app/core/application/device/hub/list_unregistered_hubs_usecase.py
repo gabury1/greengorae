@@ -1,7 +1,7 @@
 """미등록 허브 목록 조회 유스케이스."""
 
 from app.core.domain.services.device.hub_service import HubService
-from app.core.domain.models.device import Hub
+from app.core.domain.models.device.hub import Hub
 
 
 class ListUnregisteredHubsUsecase:

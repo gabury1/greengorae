@@ -1,6 +1,6 @@
 """auth 애플리케이션 패키지의 공개 API 취합기 — 인증 유스케이스와 세션 값객체를 재노출한다."""
 
-from app.core.domain.models.session import CurrentSession
+from app.core.domain.models.auth.values.session import CurrentSession
 from app.core.application.auth.dev_auth_token_usecase import DevAuthTokenUsecase
 from app.core.application.auth.get_current_session_usecase import GetCurrentSessionUsecase
 from app.core.application.auth.logout_usecase import LogoutUsecase

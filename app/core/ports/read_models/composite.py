@@ -8,7 +8,10 @@
 
 from pydantic import BaseModel
 from typing import Iterable, Optional
-from app.core.domain.models.device import Aircon, Hub, Node, NodeType
+from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.device.enums.node_type import NodeType
+from app.core.domain.models.device.hub import Hub
+from app.core.domain.models.device.node import Node
 
 
 class AirconWithNodesView(BaseModel):

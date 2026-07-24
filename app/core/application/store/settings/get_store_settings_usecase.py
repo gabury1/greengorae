@@ -9,7 +9,7 @@
 """
 
 from app.common.error import AppException, MobileErrorCode
-from app.core.domain.models.session import CurrentSession
+from app.core.domain.models.auth.values.session import CurrentSession
 from app.core.ports.repositories.store_repository import StoreRepository
 
 

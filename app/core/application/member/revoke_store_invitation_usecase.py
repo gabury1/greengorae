@@ -9,7 +9,7 @@
 
 from uuid import UUID
 
-from app.core.domain.models.auth import StoreInvitationRevoked
+from app.core.domain.models.auth.read_models import StoreInvitationRevoked
 from app.core.ports.repositories.member_repository import MemberRepository
 
 # owner 역할 초대만 폐기 대상. 유스케이스가 고정 상수로 못박아, 호출측이 임의 역할을

@@ -4,7 +4,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 from app.common.error import AppException, MobileErrorCode
-from app.core.domain.models.session import CurrentSession
+from app.core.domain.models.auth.values.session import CurrentSession
 from app.core.domain.services import SavingsEstimateService
 from app.core.ports.read_models.store import (
     StoreStatusSnapshotView,

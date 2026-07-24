@@ -11,7 +11,9 @@
 """
 
 from app.common.error import AppException, DeviceErrorCode
-from app.core.domain.models.device import DeviceStatus, Hub, Node
+from app.core.domain.models.device.enums.device_status import DeviceStatus
+from app.core.domain.models.device.hub import Hub
+from app.core.domain.models.device.node import Node
 from app.core.ports.repositories.device_repository import DeviceRepository
 
 

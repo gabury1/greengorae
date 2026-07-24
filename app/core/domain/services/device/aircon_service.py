@@ -5,7 +5,7 @@
 협력자:
   - ports.DeviceRepository : 에어컨 영속화·조회 통로(구현은 outbound 어댑터가 주입).
   - ports.StoreRepository : 매장 존재 확인 전용 통로.
-  - domain.models.device.Aircon / composite.AirconWithNodesView : 반환 도메인 타입.
+  - domain.models.device.aircon.Aircon / composite.AirconWithNodesView : 반환 도메인 타입.
   - common.error.AppException/DashboardErrorCode : 검증 실패를 도메인 무관 에러코드로 표현.
 """
 
@@ -13,7 +13,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.domain.models.device import Aircon
+from app.core.domain.models.device.aircon import Aircon
 from app.core.ports.read_models.composite import AirconWithNodesView
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.store_repository import StoreRepository

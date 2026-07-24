@@ -1,10 +1,8 @@
-"""회원·소속·토큰 도메인 모델.
+"""회원 도메인 모델 — Member.
 
 목적: 그린고래 매장 제어 서버의 인증/조직 축을 이루는 핵심 엔티티를 값 스키마로 고정한다.
 핵심 책임:
   - Member: 플랫폼 회원 신원(OAuth 주체, 약관/개인정보 동의 시각, 탈퇴 상태 등)을 담는 엔티티.
-  - Membership: 회원↔매장(store) 사이의 소속과 역할(store_role)을 잇는 관계 엔티티.
-  - RefreshToken: 세션 갱신용 토큰의 만료/폐기 시각을 추적하는 값.
 주요 협력자: 자체적으론 순수 모델이라 협력자가 없다. 바깥에서 인증 유스케이스(application)와
   회원/토큰 저장 포트의 구현(outbound adapter)이 이 타입들을 입력·출력으로 주고받는다.
 """
@@ -36,23 +34,3 @@ class Member(BaseModel):
     marketing_opt_in: bool = False
     created_at: datetime
     updated_at: datetime
-
-
-class Membership(BaseModel):
-    id: UUID
-    # member_id + store_id: 회원과 매장을 잇는 다대다 조인 엔티티의 양쪽 외래키.
-    member_id: UUID
-    store_id: UUID
-    store_role: str
-    status: str = "active"
-    created_at: datetime
-    updated_at: datetime
-
-
-class RefreshToken(BaseModel):
-    id: UUID
-    member_id: UUID
-    expires_at: datetime
-    # revoked_at: 만료 전 강제 폐기(로그아웃·탈취 대응) 시각. None이면 아직 유효.
-    revoked_at: Optional[datetime] = None
-    created_at: datetime

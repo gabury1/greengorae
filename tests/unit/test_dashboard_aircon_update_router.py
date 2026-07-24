@@ -15,7 +15,7 @@ from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.adapters.inbound.dto.dashboard_request import UpdateAirconRequest
 from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
 from app.core.application.device import UpdateAirconUsecase
-from app.core.domain.models.device import Aircon
+from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
 from tests.conftest import FakeDeviceRepository, FakeStoreRepository
