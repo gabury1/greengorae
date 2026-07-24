@@ -27,7 +27,7 @@ from zoneinfo import ZoneInfo
 
 import holidays  # 순수계산(외부 IO 없음)이라 도메인 잔류 — 후에 HolidayPort화 검토
 
-from app.core.domain.models.control.values.control_override import ControlOverride
+from app.core.domain.models.control.control_override import ControlOverride
 from app.core.domain.models.store.values.schedule import (
     OperatingSchedule,
     ScheduleState,

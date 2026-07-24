@@ -5,7 +5,7 @@ from app.core.domain.models.control.device_command import DeviceCommand
 from app.core.domain.models.control.enums.kitchen_fsm_phase import KitchenFsmPhase
 from app.core.domain.models.control.enums.store_phase import StorePhase
 from app.core.domain.models.control.enums.zone_fsm_mode import ZoneFsmMode
-from app.core.domain.models.control.values.control_override import ControlOverride
+from app.core.domain.models.control.control_override import ControlOverride
 from app.core.domain.models.control.values.desired_command import DesiredCommand
 from app.core.domain.models.control.values.kitchen_control_state import KitchenControlState
 from app.core.domain.models.control.values.temperature_range import (

@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from pydantic import ValidationError
 
-from app.core.domain.models.control.values.control_override import ControlOverride
+from app.core.domain.models.control.control_override import ControlOverride
 from app.core.domain.models.store.values.schedule import (
     OperatingHourGroup,
     OperatingSchedule,

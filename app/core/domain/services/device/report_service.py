@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from app.core.domain.models import SensorReport
+from app.core.ports.contracts.sensor_report import SensorReport
 from app.core.ports.repositories.repository import SensorRepository
 
 if TYPE_CHECKING:

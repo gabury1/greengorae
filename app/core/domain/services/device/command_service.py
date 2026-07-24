@@ -18,7 +18,8 @@ import logging
 import threading
 from datetime import datetime, timezone
 
-from app.core.domain.models import Command, CommandEnvelope, CommandLog
+from app.core.ports.contracts.command import Command, CommandEnvelope
+from app.core.domain.models.record import CommandLog
 from app.core.ports.repositories.repository import SensorRepository
 from app.core.ports.external.message_broker import CommandPublisher
 from app.core.domain.services.device.hub_service import HubService

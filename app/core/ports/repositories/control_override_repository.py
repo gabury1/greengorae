@@ -14,7 +14,7 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Optional
 
-from app.core.domain.models.control.values.control_override import ControlOverride
+from app.core.domain.models.control.control_override import ControlOverride
 
 
 class ControlOverrideRepository(ABC):

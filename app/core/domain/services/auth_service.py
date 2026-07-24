@@ -2,7 +2,7 @@
 
 from app.common.error import AppException, AuthErrorCode
 from app.core.domain.models.auth.read_models import AuthMember, AuthMembershipContext
-from app.core.domain.models.auth.values.token import AccessTokenClaims
+from app.core.ports.contracts.token import AccessTokenClaims
 
 
 # 소셜 로그인 회원의 기본 표시 이름 — provider가 이름을 안 주면 이 값으로 채운다(사업 결정).

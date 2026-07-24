@@ -1,6 +1,6 @@
 """control 값객체 배럴."""
 
-from app.core.domain.models.control.values.control_override import ControlOverride
+from app.core.domain.models.control.control_override import ControlOverride
 from app.core.domain.models.control.values.desired_command import DesiredCommand
 from app.core.domain.models.control.values.kitchen_control_state import KitchenControlState
 from app.core.domain.models.control.values.temperature_range import (
