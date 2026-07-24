@@ -5,7 +5,8 @@
           트랜잭션/상태전이 불변식(단일 트랜잭션, ONBOARDING→ACTIVE 멱등 승격 등)을
           문서로 고정한다.
 주요 협력자:
-  - domain.models.work_order (WorkOrderDetail/Summary/CloseResult) — 반환 값 객체.
+  - ports.read_models.work_order (WorkOrderDetailView/SummaryView/CloseResultView) — 반환 read model.
+  - domain.models.work_order (WorkOrderStatus) — 상태 필터 입력 값.
   - 이 포트의 구현체는 outbound 어댑터(예: SQLAlchemy 저장소)가 담당.
   - 이 포트의 소비자는 application 유스케이스가 담당.
 """
@@ -14,11 +15,11 @@ from datetime import date
 from typing import Optional, Protocol
 from uuid import UUID
 
-from app.core.domain.models.work_order import (
-    WorkOrderCloseResult,
-    WorkOrderDetail,
-    WorkOrderStatus,
-    WorkOrderSummary,
+from app.core.domain.models.work_order import WorkOrderStatus
+from app.core.ports.read_models.work_order import (
+    WorkOrderCloseResultView,
+    WorkOrderDetailView,
+    WorkOrderSummaryView,
 )
 
 
@@ -34,7 +35,7 @@ class WorkOrderRepository(Protocol):
         note: Optional[str],
         hub_ids: list[UUID],
         node_ids: list[UUID],
-    ) -> WorkOrderDetail:
+    ) -> WorkOrderDetailView:
         """작업서 + 장치 조인(스냅샷 포함)을 단일 트랜잭션으로 INSERT.
 
         작업서와 대상 장치(허브/노드) 조인을 단일 트랜잭션으로 묶어,
@@ -47,15 +48,15 @@ class WorkOrderRepository(Protocol):
         status: Optional[WorkOrderStatus] = None,
         store_id: Optional[UUID] = None,
         limit: int = 50,
-    ) -> list[WorkOrderSummary]:
+    ) -> list[WorkOrderSummaryView]:
         """작업서 목록을 status·store_id로 선택 필터링해 요약(Summary)으로 반환."""
         ...
 
-    def get_work_order_detail(self, work_order_id: UUID) -> Optional[WorkOrderDetail]:
+    def get_work_order_detail(self, work_order_id: UUID) -> Optional[WorkOrderDetailView]:
         """작업서 상세(장치 스냅샷 + 라이브 상태)를 조회. 미존재면 None 반환."""
         ...
 
-    def complete_work_order(self, work_order_id: UUID) -> WorkOrderCloseResult:
+    def complete_work_order(self, work_order_id: UUID) -> WorkOrderCloseResultView:
         """단일 트랜잭션: SCHEDULED → COMPLETED + completed_at 기록,
         매장이 ONBOARDING이면 ACTIVE로 전환(그 외 상태는 그대로 두는 멱등 승격).
 
@@ -64,7 +65,7 @@ class WorkOrderRepository(Protocol):
         """
         ...
 
-    def cancel_work_order(self, work_order_id: UUID) -> WorkOrderCloseResult:
+    def cancel_work_order(self, work_order_id: UUID) -> WorkOrderCloseResultView:
         """단일 트랜잭션: SCHEDULED → CANCELED + canceled_at 기록. 매장 상태 불변.
 
         완료와 대칭이되 매장 상태는 절대 바꾸지 않는다 — 취소는 온보딩 승격의 트리거가 아니다.

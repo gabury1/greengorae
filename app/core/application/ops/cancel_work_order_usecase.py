@@ -4,14 +4,14 @@
 포트가 반환한 outcome(NOT_FOUND / ALREADY_CLOSED / 성공)을 대시보드 에러코드로 매핑한다.
 주요 협력자:
 - WorkOrderRepository(포트): 실제 취소 수행 및 outcome 산출을 위임받는 driven 계약.
-- WorkOrderCloseResult(도메인): 취소 결과를 담아 호출자에게 돌려주는 값.
+- WorkOrderCloseResultView(도메인): 취소 결과를 담아 호출자에게 돌려주는 값.
 - AppException / DashboardErrorCode(common): 실패를 프레젠테이션 계층으로 올리는 크로스커팅 에러 통로.
 """
 
 from uuid import UUID
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.domain.models.work_order import WorkOrderCloseResult
+from app.core.ports.read_models.work_order import WorkOrderCloseResultView
 from app.core.ports.repositories.work_order_repository import WorkOrderRepository
 
 
@@ -24,7 +24,7 @@ class CancelWorkOrderUsecase:
     def __init__(self, work_order_repository: WorkOrderRepository):
         self._work_orders = work_order_repository
 
-    def execute(self, work_order_id: UUID) -> WorkOrderCloseResult:
+    def execute(self, work_order_id: UUID) -> WorkOrderCloseResultView:
         # 취소 판정·수행은 포트 뒤로 위임. 유스케이스는 결과 outcome을 에러코드로 번역만 한다.
         result = self._work_orders.cancel_work_order(work_order_id)
         # NOT_FOUND → 404: 없는 작업서.

@@ -7,10 +7,10 @@ import pytest
 
 from app.common.error import AppException
 from app.core.domain.models.device import Hub, Node
-from app.core.domain.models.work_order import (
-    WorkOrderCloseResult,
-    WorkOrderDetail,
-    WorkOrderSummary,
+from app.core.ports.read_models.work_order import (
+    WorkOrderCloseResultView,
+    WorkOrderDetailView,
+    WorkOrderSummaryView,
 )
 
 STORE_ID = uuid4()
@@ -73,7 +73,7 @@ class FakeDeviceRepo:
 class FakeWorkOrderRepo:
     def __init__(self):
         self.created = []
-        self.close_result = WorkOrderCloseResult(outcome="NOT_FOUND")
+        self.close_result = WorkOrderCloseResultView(outcome="NOT_FOUND")
 
     def create_work_order(
         self,
@@ -86,7 +86,7 @@ class FakeWorkOrderRepo:
         node_ids,
     ):
         self.created.append((store_id, installer_name, hub_ids, node_ids))
-        return WorkOrderDetail(
+        return WorkOrderDetailView(
             id=uuid4(),
             store_id=store_id,
             installer_name=installer_name,
@@ -99,7 +99,7 @@ class FakeWorkOrderRepo:
     def list_work_orders(self, status=None, store_id=None, limit=50):
         self.list_args = (status, store_id, limit)
         return [
-            WorkOrderSummary(
+            WorkOrderSummaryView(
                 id=uuid4(),
                 store_id=STORE_ID,
                 installer_name="기사",
@@ -218,9 +218,9 @@ def test_get_work_order_detail_not_found_raises_404():
 
 
 def _ok_result(status="COMPLETED"):
-    return WorkOrderCloseResult(
+    return WorkOrderCloseResultView(
         outcome="OK",
-        work_order=WorkOrderDetail(
+        work_order=WorkOrderDetailView(
             id=uuid4(),
             store_id=STORE_ID,
             installer_name="김기사",
@@ -257,7 +257,7 @@ def test_close_usecase_ok_returns_result(usecase_module, usecase_name):
 def test_close_usecase_not_found_raises_404(usecase_module, usecase_name):
     mod = __import__(f"app.core.application.ops.{usecase_module}", fromlist=[usecase_name])
     repo = FakeWorkOrderRepo()
-    repo.close_result = WorkOrderCloseResult(outcome="NOT_FOUND")
+    repo.close_result = WorkOrderCloseResultView(outcome="NOT_FOUND")
     with pytest.raises(AppException) as exc:
         getattr(mod, usecase_name)(repo).execute(uuid4())
     assert exc.value.error_code.name == "WORK_ORDER_NOT_FOUND"
@@ -273,7 +273,7 @@ def test_close_usecase_not_found_raises_404(usecase_module, usecase_name):
 def test_close_usecase_already_closed_raises_409(usecase_module, usecase_name):
     mod = __import__(f"app.core.application.ops.{usecase_module}", fromlist=[usecase_name])
     repo = FakeWorkOrderRepo()
-    repo.close_result = WorkOrderCloseResult(outcome="ALREADY_CLOSED")
+    repo.close_result = WorkOrderCloseResultView(outcome="ALREADY_CLOSED")
     with pytest.raises(AppException) as exc:
         getattr(mod, usecase_name)(repo).execute(uuid4())
     assert exc.value.error_code.name == "WORK_ORDER_ALREADY_CLOSED"

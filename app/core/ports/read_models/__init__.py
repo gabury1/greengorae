@@ -18,6 +18,13 @@ from app.core.ports.read_models.store import (
     StoreStatusSnapshotView,
     StoreZoneSnapshotView,
 )
+from app.core.ports.read_models.work_order import (
+    WorkOrderCloseResultView,
+    WorkOrderDetailView,
+    WorkOrderDeviceView,
+    WorkOrderSummaryView,
+    WorkOrderView,
+)
 
 __all__ = [
     "AirconWithNodesView",
@@ -26,4 +33,9 @@ __all__ = [
     "StoreSettingsView",
     "StoreStatusSnapshotView",
     "StoreZoneSnapshotView",
+    "WorkOrderCloseResultView",
+    "WorkOrderDetailView",
+    "WorkOrderDeviceView",
+    "WorkOrderSummaryView",
+    "WorkOrderView",
 ]

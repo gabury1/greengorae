@@ -8,7 +8,7 @@ raw SQL로 수행하며, 다중 row 삽입과 터미널 전이+매장 승격 같
 - 생성 시 대상 장치(hub/node)의 mac·name 스냅샷을 같은 트랜잭션으로 복사
 - 완료/취소의 터미널 전이를 FOR UPDATE로 직렬화하고, 완료 시 매장을 조건 승격
 
-주요 협력자: 도메인 모델(WorkOrderDetail/Summary/Device/CloseResult),
+주요 협력자: read model(WorkOrderDetailView/SummaryView/DeviceView/CloseResultView),
 공통 에러(AppException·DashboardErrorCode), 외부 인프라(SQLAlchemy sessionmaker, uuid7).
 """
 
@@ -27,14 +27,14 @@ from app.core.adapters.outbound.persistence.orm.work_order import (
     WorkOrder,
     WorkOrderDevice as WorkOrderDeviceEntity,
 )
-from app.core.domain.models.work_order import (
-    WorkOrderCloseResult,
-    WorkOrderDetail,
-    WorkOrderDevice,
-    WorkOrderSummary,
+from app.core.ports.read_models.work_order import (
+    WorkOrderCloseResultView,
+    WorkOrderDetailView,
+    WorkOrderDeviceView,
+    WorkOrderSummaryView,
 )
 
-# 목록/상세가 공유하는 work_orders 컬럼 — 엔티티 속성을 그대로 select해 WorkOrder(Summary/Detail)로 매핑한다.
+# 목록/상세가 공유하는 work_orders 컬럼 — 엔티티 속성을 그대로 select해 WorkOrder(Summary/Detail)View로 매핑한다.
 _WORK_ORDER_SELECT_COLUMNS = (
     WorkOrder.id,
     WorkOrder.store_id,
@@ -50,7 +50,7 @@ _WORK_ORDER_SELECT_COLUMNS = (
 
 
 def _work_order_fields(row) -> dict:
-    """SELECT한 work_orders 컬럼 row를 WorkOrder(Summary/Detail) 공통 필드 dict로."""
+    """SELECT한 work_orders 컬럼 row를 WorkOrder(Summary/Detail)View 공통 필드 dict로."""
     return {
         "id": row.id,
         "store_id": row.store_id,
@@ -86,7 +86,7 @@ class PostgresWorkOrderRepository:
         note: Optional[str],
         hub_ids: list[UUID],
         node_ids: list[UUID],
-    ) -> WorkOrderDetail:
+    ) -> WorkOrderDetailView:
         work_order_id = str(uuid7())
         with self.session_factory() as session:
             session.execute(
@@ -156,7 +156,7 @@ class PostgresWorkOrderRepository:
         status: Optional[str] = None,
         store_id: Optional[UUID] = None,
         limit: int = 50,
-    ) -> list[WorkOrderSummary]:
+    ) -> list[WorkOrderSummaryView]:
         # 상관 서브쿼리로 작업서별 장치 수를 센다(WorkOrder를 자동 상관).
         device_count = (
             select(func.count())
@@ -183,7 +183,7 @@ class PostgresWorkOrderRepository:
         with self.session_factory() as session:
             rows = session.execute(stmt).all()
         return [
-            WorkOrderSummary(
+            WorkOrderSummaryView(
                 **_work_order_fields(row),
                 store_name=row.store_name,
                 device_count=row.device_count,
@@ -191,11 +191,11 @@ class PostgresWorkOrderRepository:
             for row in rows
         ]
 
-    def complete_work_order(self, work_order_id: UUID) -> WorkOrderCloseResult:
+    def complete_work_order(self, work_order_id: UUID) -> WorkOrderCloseResultView:
         # 완료 = 터미널 전이 + 매장 승격(ONBOARDING→ACTIVE).
         return self._close(work_order_id, "COMPLETED", promote_store=True)
 
-    def cancel_work_order(self, work_order_id: UUID) -> WorkOrderCloseResult:
+    def cancel_work_order(self, work_order_id: UUID) -> WorkOrderCloseResultView:
         # 취소 = 터미널 전이만, 매장 상태는 건드리지 않음.
         return self._close(work_order_id, "CANCELED", promote_store=False)
 
@@ -204,7 +204,7 @@ class PostgresWorkOrderRepository:
         work_order_id: UUID,
         new_status: str,
         promote_store: bool,
-    ) -> WorkOrderCloseResult:
+    ) -> WorkOrderCloseResultView:
         """터미널 전이 + (완료 시) 매장 승격 + 결과 조회를 단일 트랜잭션으로 처리.
 
         FOR UPDATE로 같은 작업서의 동시 complete/cancel 경쟁을 직렬화하고,
@@ -222,10 +222,10 @@ class PostgresWorkOrderRepository:
                 .with_for_update()
             ).first()
             if row is None:
-                return WorkOrderCloseResult(outcome="NOT_FOUND")
+                return WorkOrderCloseResultView(outcome="NOT_FOUND")
             # SCHEDULED만 닫을 수 있음 — 이미 닫힌 작업서는 멱등하게 ALREADY_CLOSED로 반환.
             if row.status != "SCHEDULED":
-                return WorkOrderCloseResult(outcome="ALREADY_CLOSED")
+                return WorkOrderCloseResultView(outcome="ALREADY_CLOSED")
 
             # 완료/취소에 따라 찍는 타임스탬프 컬럼이 갈린다.
             ts_column = "completed_at" if new_status == "COMPLETED" else "canceled_at"
@@ -252,18 +252,18 @@ class PostgresWorkOrderRepository:
             # 커밋 전 같은 트랜잭션에서 결과를 읽고 나서 명시 커밋(engine.begin() 자동 커밋 대체).
             session.commit()
         assert detail is not None  # 같은 트랜잭션에서 FOR UPDATE로 존재 확인한 작업서
-        return WorkOrderCloseResult(
+        return WorkOrderCloseResultView(
             outcome="OK",
             work_order=detail,
             store_status=store_status,
         )
 
-    def get_work_order_detail(self, work_order_id: UUID) -> Optional[WorkOrderDetail]:
+    def get_work_order_detail(self, work_order_id: UUID) -> Optional[WorkOrderDetailView]:
         # 읽기 전용 — 커밋 없이 with 종료 시 Session.close()로 닫는다.
         with self.session_factory() as session:
             return self._fetch_detail(session, work_order_id)
 
-    def _fetch_detail(self, session: Session, work_order_id: UUID) -> Optional[WorkOrderDetail]:
+    def _fetch_detail(self, session: Session, work_order_id: UUID) -> Optional[WorkOrderDetailView]:
         # session을 인자로 받아 재사용 — 커밋 전 트랜잭션 안(_close)에서도, 독립 조회에서도 같은 경로.
         row = session.execute(
             select(*_WORK_ORDER_SELECT_COLUMNS, Store.name.label("store_name"))
@@ -298,7 +298,7 @@ class PostgresWorkOrderRepository:
             )
         ).all()
         devices = [
-            WorkOrderDevice(
+            WorkOrderDeviceView(
                 id=d.id,
                 hub_id=d.hub_id,
                 node_id=d.node_id,
@@ -310,4 +310,4 @@ class PostgresWorkOrderRepository:
             )
             for d in device_rows
         ]
-        return WorkOrderDetail(**_work_order_fields(row), store_name=row.store_name, devices=devices)
+        return WorkOrderDetailView(**_work_order_fields(row), store_name=row.store_name, devices=devices)

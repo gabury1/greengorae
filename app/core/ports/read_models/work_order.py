@@ -1,0 +1,69 @@
+"""설치 작업서(work order) 조회 결과 read model 모음.
+
+핵심 책임:
+- WorkOrderView / WorkOrderSummaryView / WorkOrderDetailView: 작업서 본체와 목록·상세 뷰.
+- WorkOrderDeviceView: 작업서에 배정된 허브 또는 노드 1개(스냅샷+라이브 혼합).
+- WorkOrderCloseResultView: complete/cancel 트랜잭션의 결과 표현.
+주요 협력자: outbound 어댑터(레포지토리)가 채워서 반환하고 application usecase가 읽어
+응답·에러 매핑에 쓴다. 상태전이 값 WorkOrderStatus(StrEnum)는 domain.models.work_order에 남는다.
+"""
+
+from datetime import date, datetime
+from typing import Literal, Optional
+from uuid import UUID
+
+from pydantic import BaseModel
+
+
+class WorkOrderDeviceView(BaseModel):
+    """작업서에 묶인 장치 1개 — 허브 XOR 노드.
+
+    mac_address/name은 배정 시점 스냅샷(장치가 삭제·재배정돼도 이력 유지),
+    device_status/node_type은 조회 시 라이브 조인 값(장치가 삭제됐으면 None).
+    """
+
+    id: UUID
+    hub_id: Optional[UUID] = None
+    node_id: Optional[UUID] = None
+    device_kind: Literal["HUB", "NODE"]
+    mac_address: str
+    name: Optional[str] = None
+    # 스냅샷 컬럼(mac/name)과 달리 아래 둘은 조회 시점 라이브 조인 —
+    # 원본 장치가 삭제됐으면 None으로 떨어져 "이력은 남고 현재상태만 비는" 표현이 된다.
+    node_type: Optional[str] = None  # NODE만: SENSOR_NODE | IR_NODE (라이브)
+    device_status: Optional[str] = None  # 장치 현재 상태 (라이브, 삭제 시 None)
+
+
+class WorkOrderView(BaseModel):
+    id: UUID
+    store_id: UUID
+    installer_name: str
+    installer_phone: Optional[str] = None
+    scheduled_date: date
+    status: str = "SCHEDULED"  # 생성 직후 기본 상태
+    note: Optional[str] = None
+    completed_at: Optional[datetime] = None
+    canceled_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+
+
+# 아래 둘은 WorkOrderView를 상속해 뷰별로 필드만 얹는다 — 목록엔 집계(device_count),
+# 상세엔 실제 장치 리스트. 공통 필드 중복 정의를 피하려는 상속.
+class WorkOrderSummaryView(WorkOrderView):
+    store_name: str = ""
+    device_count: int = 0
+
+
+class WorkOrderDetailView(WorkOrderView):
+    store_name: str = ""
+    devices: list[WorkOrderDeviceView] = []
+
+
+class WorkOrderCloseResultView(BaseModel):
+    """complete/cancel 트랜잭션 결과 — outcome으로 usecase가 에러를 매핑한다."""
+
+    # 순수 표현: 여기선 결과만 담고, 이 outcome을 HTTP 404/409 등으로 번역하는
+    # 책임은 application/adapter가 진다(도메인은 판정만, 매핑은 바깥).
+    outcome: Literal["OK", "NOT_FOUND", "ALREADY_CLOSED"]
+    work_order: Optional[WorkOrderDetailView] = None
+    store_status: Optional[str] = None  # complete 후 매장 상태 (cancel은 None)

@@ -17,10 +17,10 @@ from app.common.dependencies import (
 from app.common.error import AppException, DashboardErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.domain.models.work_order import (
-    WorkOrderCloseResult,
-    WorkOrderDetail,
-    WorkOrderSummary,
+from app.core.ports.read_models.work_order import (
+    WorkOrderCloseResultView,
+    WorkOrderDetailView,
+    WorkOrderSummaryView,
 )
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
 
@@ -52,7 +52,7 @@ class FakeCreateUsecase:
             "node_ids": node_ids,
         }
         self.calls.append(kwargs)
-        return WorkOrderDetail(
+        return WorkOrderDetailView(
             id=WO_ID,
             store_id=store_id,
             installer_name=installer_name,
@@ -68,7 +68,7 @@ class FakeListUsecase:
     def execute(self, status, store_id, limit):
         self.calls.append((status, store_id, limit))
         return [
-            WorkOrderSummary(
+            WorkOrderSummaryView(
                 id=WO_ID,
                 store_id=STORE_ID,
                 installer_name="김기사",
@@ -81,7 +81,7 @@ class FakeListUsecase:
 
 class FakeDetailUsecase:
     def execute(self, work_order_id):
-        return WorkOrderDetail(
+        return WorkOrderDetailView(
             id=work_order_id,
             store_id=STORE_ID,
             installer_name="김기사",
@@ -106,10 +106,10 @@ class FakeCloseUsecase:
         return self._result
 
 
-def _closed_result(status: str) -> WorkOrderCloseResult:
-    return WorkOrderCloseResult(
+def _closed_result(status: str) -> WorkOrderCloseResultView:
+    return WorkOrderCloseResultView(
         outcome="OK",
-        work_order=WorkOrderDetail(
+        work_order=WorkOrderDetailView(
             id=WO_ID,
             store_id=STORE_ID,
             installer_name="김기사",

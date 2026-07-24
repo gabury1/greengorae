@@ -7,7 +7,7 @@
   - DeviceRepository (포트): 허브·노드 조회로 유효성 검증
   - StoreRepository (포트): 매장 존재 확인
   - WorkOrderRepository (포트): 작업서+장치 스냅샷을 단일 트랜잭션으로 생성
-  - WorkOrderDetail (도메인 모델): 생성 결과 반환 타입
+  - WorkOrderDetailView (도메인 모델): 생성 결과 반환 타입
   - AppException/DashboardErrorCode (공통): 검증 실패를 계약된 에러로 표현
 """
 
@@ -16,7 +16,7 @@ from typing import Optional
 from uuid import UUID
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.domain.models.work_order import WorkOrderDetail
+from app.core.ports.read_models.work_order import WorkOrderDetailView
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.store_repository import StoreRepository
 from app.core.ports.repositories.work_order_repository import WorkOrderRepository
@@ -53,7 +53,7 @@ class CreateWorkOrderUsecase:
         note: Optional[str],
         hub_ids: list[UUID],
         node_ids: list[UUID],
-    ) -> WorkOrderDetail:
+    ) -> WorkOrderDetailView:
         # 매장 먼저 확인 — 뒤 장치 검증이 '해당 매장 소속' 기준이므로 매장이 선결 조건.
         if not self._stores.store_exists(store_id):
             raise AppException(DashboardErrorCode.STORE_NOT_FOUND)

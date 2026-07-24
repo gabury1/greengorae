@@ -4,13 +4,14 @@
 핵심책임: 입력 필터를 포트에 위임하는 얇은 조정자 — 판정/가공 로직 없음.
 주요 협력자:
   - WorkOrderRepository (포트): 실제 조회는 이 계약 뒤의 아웃바운드 어댑터가 수행.
-  - WorkOrderSummary (도메인 모델): 반환 요약 값객체.
+  - WorkOrderSummaryView (도메인 모델): 반환 요약 값객체.
 """
 
 from typing import Optional
 from uuid import UUID
 
-from app.core.domain.models.work_order import WorkOrderStatus, WorkOrderSummary
+from app.core.domain.models.work_order import WorkOrderStatus
+from app.core.ports.read_models.work_order import WorkOrderSummaryView
 from app.core.ports.repositories.work_order_repository import WorkOrderRepository
 
 
@@ -26,7 +27,7 @@ class ListWorkOrdersUsecase:
         status: Optional[WorkOrderStatus],
         store_id: Optional[UUID],
         limit: int = 50,  # 기본 상한 50 — 무제한 조회로 응답 폭주 방지
-    ) -> list[WorkOrderSummary]:
+    ) -> list[WorkOrderSummaryView]:
         # 필터·상한을 그대로 포트에 전달만 함. 규칙 판정 없이 조회 위임하는 유스케이스 본질.
         return self._work_orders.list_work_orders(
             status=status,
