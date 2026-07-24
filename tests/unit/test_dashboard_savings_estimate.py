@@ -2,7 +2,10 @@ import pytest
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.application.insights import GetSavingsEstimateUsecase
-from app.core.domain.models import DashboardSavingsCandidate, DashboardSavingsEstimateInputs
+from app.core.ports.read_models.dashboard import (
+    SavingsCandidateView,
+    SavingsEstimateInputsView,
+)
 from app.core.domain.services import SavingsEstimateService
 
 
@@ -21,28 +24,28 @@ class FakeDashboardSavingsRepository:
 
 
 def test_savings_estimate_calculates_acknowledged_cooling_runtime_savings():
-    inputs = DashboardSavingsEstimateInputs(
+    inputs = SavingsEstimateInputsView(
         active_ac_count=3,
         candidates=[
-            DashboardSavingsCandidate(
+            SavingsCandidateView(
                 aircon_id="aircon-1",
                 decided_action="COOL_OFF",
                 avoided_runtime_min=30,
                 rated_kw=2.4,
             ),
-            DashboardSavingsCandidate(
+            SavingsCandidateView(
                 aircon_id="aircon-2",
                 decided_action="FAN_ONLY",
                 avoided_runtime_min=15,
                 rated_kw=1.2,
             ),
-            DashboardSavingsCandidate(
+            SavingsCandidateView(
                 aircon_id="aircon-3",
                 decided_action="ADJUST_TEMP",
                 avoided_runtime_min=30,
                 rated_kw=3.0,
             ),
-            DashboardSavingsCandidate(
+            SavingsCandidateView(
                 aircon_id="aircon-4",
                 decided_action="HEAT_ON",
                 avoided_runtime_min=30,
@@ -66,10 +69,10 @@ def test_savings_estimate_calculates_acknowledged_cooling_runtime_savings():
 
 
 def test_savings_estimate_returns_insufficient_data_when_reasoning_is_missing():
-    inputs = DashboardSavingsEstimateInputs(
+    inputs = SavingsEstimateInputsView(
         active_ac_count=2,
         candidates=[
-            DashboardSavingsCandidate(
+            SavingsCandidateView(
                 aircon_id="aircon-1",
                 decided_action="COOL_OFF",
                 avoided_runtime_min=None,

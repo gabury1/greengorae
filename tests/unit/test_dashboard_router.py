@@ -112,26 +112,26 @@ def test_dashboard_manual_control_endpoint_returns_failed_status_in_success_enve
 def test_dashboard_store_list_passes_latest_metric_through():
     """BE5: 라우터가 latest_metric=None을 하드코딩하지 않고 모델값을 통과시킨다."""
     from app.common.dependencies import get_dashboard_list_stores_usecase
-    from app.core.domain.models import (
-        DashboardDeviceSummary,
-        DashboardMetric,
-        DashboardStoreSummary,
+    from app.core.ports.read_models.dashboard import (
+        DeviceSummaryView,
+        MetricView,
+        StoreSummaryView,
     )
 
     class FakeListStoresUsecase:
         def execute(self):
             return [
-                DashboardStoreSummary(
+                StoreSummaryView(
                     id="store-1",
                     name="카페 서늘",
                     region="서울",
                     status="ACTIVE",
-                    latest_metric=DashboardMetric(
+                    latest_metric=MetricView(
                         temperature_c=24.5,
                         humidity_percent=51.0,
                         measured_at="2026-06-11T10:00:00+00:00",
                     ),
-                    devices=DashboardDeviceSummary(
+                    devices=DeviceSummaryView(
                         online_hub_count=1,
                         total_hub_count=1,
                         online_node_count=2,
@@ -157,18 +157,18 @@ def test_dashboard_store_list_passes_latest_metric_through():
 def test_dashboard_store_detail_passes_latest_metric_through():
     """B-b: 상세 라우터가 latest_metric=None을 하드코딩하지 않고 모델값을 통과시킨다."""
     from app.common.dependencies import get_dashboard_store_detail_usecase
-    from app.core.domain.models import DashboardMetric, DashboardStoreDetail
+    from app.core.ports.read_models.dashboard import MetricView, StoreDetailView
 
     class FakeGetStoreDetailUsecase:
         def execute(self, store_id: str):
-            return DashboardStoreDetail(
+            return StoreDetailView(
                 id=store_id,
                 name="카페 서늘",
                 address="서울 어딘가",
                 region="서울",
                 store_type="CAFE",
                 status="ACTIVE",
-                latest_metric=DashboardMetric(
+                latest_metric=MetricView(
                     temperature_c=24.5,
                     humidity_percent=51.0,
                     measured_at="2026-06-11T10:00:00+00:00",
@@ -190,31 +190,31 @@ def test_dashboard_store_detail_passes_latest_metric_through():
 
 def test_dashboard_store_detail_includes_owner():
     from app.common.dependencies import get_dashboard_store_detail_usecase
-    from app.core.domain.models import DashboardStoreDetail, DashboardStoreOwner
+    from app.core.ports.read_models.dashboard import StoreDetailView, StoreOwnerView
 
     class FakeGetStoreDetailUsecase:
         def execute(self, store_id: str):
-            return DashboardStoreDetail(
+            return StoreDetailView(
                 id=store_id,
                 name="카페 서늘",
                 address="서울 어딘가",
                 region="서울",
                 store_type="CAFE",
                 status="ACTIVE",
-                owner=DashboardStoreOwner(
+                owner=StoreOwnerView(
                     member_id="member-owner-1",
                     name="김사장",
                     email="owner@example.com",
                     phone="010-0000-0000",
                 ),
                 owners=[
-                    DashboardStoreOwner(
+                    StoreOwnerView(
                         member_id="member-owner-1",
                         name="김사장",
                         email="owner@example.com",
                         phone="010-0000-0000",
                     ),
-                    DashboardStoreOwner(
+                    StoreOwnerView(
                         member_id="member-owner-2",
                         name="박사장",
                         email="owner2@example.com",
@@ -254,15 +254,15 @@ def test_dashboard_store_detail_includes_owner():
 def test_dashboard_store_detail_includes_aircon_model():
     """codex P1 회귀: 상세 응답의 aircon 객체에 model이 포함되고 500이 나지 않는다.
 
-    라우터가 aircon.model을 읽는데 DashboardAircon에 model 필드가 없으면
+    라우터가 aircon.model을 읽는데 AirconView에 model 필드가 없으면
     AttributeError → 500. 에어컨이 하나라도 있는 매장 상세가 전부 깨진다.
     """
     from app.common.dependencies import get_dashboard_store_detail_usecase
-    from app.core.domain.models import DashboardAircon, DashboardStoreDetail
+    from app.core.ports.read_models.dashboard import AirconView, StoreDetailView
 
     class FakeGetStoreDetailUsecase:
         def execute(self, store_id: str):
-            return DashboardStoreDetail(
+            return StoreDetailView(
                 id=store_id,
                 name="카페 서늘",
                 address="서울 어딘가",
@@ -270,7 +270,7 @@ def test_dashboard_store_detail_includes_aircon_model():
                 store_type="CAFE",
                 status="ACTIVE",
                 aircons=[
-                    DashboardAircon(
+                    AirconView(
                         id="aircon-1",
                         name="홀",
                         brand="WINIA",

@@ -9,7 +9,10 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.adapters.outbound.persistence.row_converters import _float_or_none
-from app.core.domain.models import DashboardSavingsCandidate, DashboardSavingsEstimateInputs
+from app.core.ports.read_models.dashboard import (
+    SavingsCandidateView,
+    SavingsEstimateInputsView,
+)
 from app.core.ports.repositories.insights_repository import InsightsRepository
 
 
@@ -26,7 +29,7 @@ class PostgresInsightsRepository(InsightsRepository):
         self,
         store_id: str,
         period: str,
-    ) -> Optional[DashboardSavingsEstimateInputs]:
+    ) -> Optional[SavingsEstimateInputsView]:
         if period != "today":
             return None
 
@@ -94,10 +97,10 @@ class PostgresInsightsRepository(InsightsRepository):
                 .all()
             )
 
-        return DashboardSavingsEstimateInputs(
+        return SavingsEstimateInputsView(
             active_ac_count=active_ac_count,
             candidates=[
-                DashboardSavingsCandidate(
+                SavingsCandidateView(
                     aircon_id=row["aircon_id"],
                     decided_action=row["decided_action"],
                     avoided_runtime_min=row["avoided_runtime_min"],

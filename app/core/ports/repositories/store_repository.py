@@ -8,18 +8,18 @@
     매장 선행 존재 검증에 store_exists 를 쓴다.
   · app.core.application.store.* — 매장 등록·조회·설정·스케줄 능력을 쓴다.
   · ManageOverrideUsecase — 오버라이드 생성 가드에 매장 스케줄을 읽는다.
-  · app.core.domain.models.* (Dashboard*/Mobile* 읽기 모델), StoreSchedule.
+  · app.core.ports.read_models.* (매장/대시보드 read model), domain.models StoreSchedule·TemperatureRange.
 """
 
 from typing import Optional, Protocol
 from uuid import UUID
 
-from app.core.domain.models import (
-    DashboardStoreDetail,
-    DashboardStoreSummary,
-    TemperatureRange,
-)
+from app.core.domain.models import TemperatureRange
 from app.core.domain.models.schedule import StoreSchedule
+from app.core.ports.read_models.dashboard import (
+    StoreDetailView,
+    StoreSummaryView,
+)
 from app.core.ports.read_models.store import (
     StoreSettingsView,
     StoreStatusSnapshotView,
@@ -46,14 +46,14 @@ class StoreRepository(Protocol):
         """
         ...
 
-    def list_store_summaries(self) -> list[DashboardStoreSummary]:
+    def list_store_summaries(self) -> list[StoreSummaryView]:
         """전체 매장의 요약(상태·장비 온라인 집계·최신 리딩) 목록.
 
         매장이 하나도 없으면 빈 리스트다(None이 아니다).
         """
         ...
 
-    def get_store_detail(self, store_id: str) -> Optional[DashboardStoreDetail]:
+    def get_store_detail(self, store_id: str) -> Optional[StoreDetailView]:
         """매장 상세(소유자·에어컨·허브·노드·대표 제어정책) projection.
 
         매장이 없으면 None. 매장이 있고 하위 목록이 비면 빈 리스트를 담아 반환한다.

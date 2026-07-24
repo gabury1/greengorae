@@ -5,8 +5,8 @@ import pytest
 from app.common.error import AppException, DashboardErrorCode, MobileErrorCode
 from app.core.application.auth import CurrentSession
 from app.core.application.store import GetStoreStatusSnapshotUsecase
-from app.core.domain.models import DashboardSavingsEstimateInputs
 from app.core.domain.services import SavingsEstimateService
+from app.core.ports.read_models.dashboard import SavingsEstimateInputsView
 from app.core.ports.read_models.store import (
     StoreStatusSnapshotView,
     StoreZoneSnapshotView,
@@ -21,7 +21,7 @@ class FakeMobileHomeRepository:
         self,
         snapshot: StoreStatusSnapshotView | None,
         zones: list[StoreZoneSnapshotView] | None = None,
-        savings_inputs: DashboardSavingsEstimateInputs | None = None,
+        savings_inputs: SavingsEstimateInputsView | None = None,
         savings_error: AppException | None = None,
     ):
         self.snapshot = snapshot
@@ -49,7 +49,7 @@ class FakeMobileHomeRepository:
             raise self.savings_error
         if self.savings_inputs is not None:
             return self.savings_inputs
-        return DashboardSavingsEstimateInputs(
+        return SavingsEstimateInputsView(
             active_ac_count=self.snapshot.ac_count if self.snapshot else 0,
             candidates=[],
         )
@@ -87,7 +87,7 @@ def snapshot(**overrides) -> StoreStatusSnapshotView:
 def make_usecase(
     home_snapshot: StoreStatusSnapshotView | None,
     zones: list[StoreZoneSnapshotView] | None = None,
-    savings_inputs: DashboardSavingsEstimateInputs | None = None,
+    savings_inputs: SavingsEstimateInputsView | None = None,
     savings_error: AppException | None = None,
 ) -> GetStoreStatusSnapshotUsecase:
     # 같은 가짜가 store 포트(스냅샷·존)와 절감 입력 조회를 함께 만족한다.
@@ -281,18 +281,18 @@ def test_mobile_home_returns_insufficient_savings_estimate_without_metered_basis
 def test_mobile_home_calculates_precise_sum_savings_estimate_via_shared_service():
     """D1: get_mobile_home도 SavingsEstimateService의 후보별 정밀합산을 쓴다 —
     균일 rated_power_kw 합 × ac_count의 단순곱(구 버그)이 아니다."""
-    from app.core.domain.models import DashboardSavingsCandidate
+    from app.core.ports.read_models.dashboard import SavingsCandidateView
 
-    savings_inputs = DashboardSavingsEstimateInputs(
+    savings_inputs = SavingsEstimateInputsView(
         active_ac_count=3,
         candidates=[
-            DashboardSavingsCandidate(
+            SavingsCandidateView(
                 aircon_id="aircon-1",
                 decided_action="COOL_OFF",
                 avoided_runtime_min=30,
                 rated_kw=2.4,
             ),
-            DashboardSavingsCandidate(
+            SavingsCandidateView(
                 aircon_id="aircon-2",
                 decided_action="FAN_ONLY",
                 avoided_runtime_min=15,

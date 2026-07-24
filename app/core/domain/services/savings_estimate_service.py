@@ -1,4 +1,5 @@
-from app.core.domain.models import DashboardSavingsEstimate, DashboardSavingsEstimateInputs
+from app.core.domain.models import DashboardSavingsEstimate
+from app.core.ports.read_models.dashboard import SavingsEstimateInputsView
 
 
 class SavingsEstimateService:
@@ -13,7 +14,7 @@ class SavingsEstimateService:
 
     def estimate(
         self,
-        inputs: DashboardSavingsEstimateInputs,
+        inputs: SavingsEstimateInputsView,
         *,
         period: str,
         method: str,

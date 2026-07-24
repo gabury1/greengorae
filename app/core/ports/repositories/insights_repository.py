@@ -5,12 +5,12 @@
 주요 협력자:
   · 구현체 PostgresInsightsRepository (outbound 어댑터).
   · GetSavingsEstimateUsecase(대시보드 절감) · GetStoreStatusSnapshotUsecase(홈 화면 절감 조각).
-  · app.core.domain.models.DashboardSavingsEstimateInputs (반환 값 객체).
+  · app.core.ports.read_models.dashboard.SavingsEstimateInputsView (반환 read model).
 """
 
 from typing import Protocol
 
-from app.core.domain.models import DashboardSavingsEstimateInputs
+from app.core.ports.read_models.dashboard import SavingsEstimateInputsView
 
 
 class InsightsRepository(Protocol):
@@ -20,7 +20,7 @@ class InsightsRepository(Protocol):
         self,
         store_id: str,
         period: str,
-    ) -> DashboardSavingsEstimateInputs:
+    ) -> SavingsEstimateInputsView:
         """매장의 절감 추정 입력을 모아 반환한다.
 
         매장이 없으면 반환값에 싣지 않고 AppException(DASHBOARD_STORE_NOT_FOUND)을 던진다.

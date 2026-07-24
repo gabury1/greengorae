@@ -7,7 +7,8 @@
 
 주요 협력자(도메인 타입만 사용):
 - app.core.ports.models.SensorReport (포트 경계 DTO)
-- app.core.domain.models.* (Dashboard*/Command/SensorReport 레코드)
+- app.core.domain.models.* (CommandLog/SensorReportRecord 레코드)
+- app.core.ports.read_models.dashboard.* (CommandLogView 등 조회 투영)
 구현체(Postgres 등 outbound 어댑터)가 이 ABC를 상속해 실제 SQL을 채운다.
 
 여기서 찾기 쉬우나 여기 없는 계약 몇 가지(전수 목록 아님) — 전부 app.core.ports.repositories 아래:
@@ -22,12 +23,14 @@ from typing import Optional
 
 from app.core.ports.models import SensorReport
 from app.core.domain.models import (
-    DashboardCommandLog,
-    DashboardManualControlRecords,
-    DashboardManualControlTarget,
-    DashboardSensorReadingLog,
     SensorReportRecord,
     CommandLog,
+)
+from app.core.ports.read_models.dashboard import (
+    CommandLogView,
+    ManualControlRecordsView,
+    ManualControlTargetView,
+    SensorReadingLogView,
 )
 
 
@@ -94,7 +97,7 @@ class SensorRepository(ABC):
         store_id: str,
         limit: int = 50,
         cursor: str | None = None,  # 커서 기반 페이지네이션 — None이면 최신부터
-    ) -> list[DashboardCommandLog]: ...
+    ) -> list[CommandLogView]: ...
 
     @abstractmethod
     def list_dashboard_sensor_reading_logs(
@@ -102,14 +105,14 @@ class SensorRepository(ABC):
         store_id: str,
         limit: int = 100,
         cursor: str | None = None,
-    ) -> list[DashboardSensorReadingLog]: ...
+    ) -> list[SensorReadingLogView]: ...
 
     @abstractmethod
     def get_dashboard_manual_control_target(
         self,
         store_id: str,
         aircon_id: str,
-    ) -> Optional[DashboardManualControlTarget]: ...
+    ) -> Optional[ManualControlTargetView]: ...
 
     @abstractmethod
     def create_dashboard_manual_control_records(
@@ -118,7 +121,7 @@ class SensorRepository(ABC):
         aircon_id: str,
         member_id: str,
         payload: dict,
-    ) -> DashboardManualControlRecords: ...
+    ) -> ManualControlRecordsView: ...
 
     @abstractmethod
     def mark_dashboard_device_command_failed(

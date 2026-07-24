@@ -20,11 +20,13 @@ from app.core.adapters.outbound.persistence.row_converters import (
 from app.core.ports.models import SensorReport
 from app.core.domain.models import (
     CommandLog,
-    DashboardCommandLog,
-    DashboardManualControlRecords,
-    DashboardManualControlTarget,
-    DashboardSensorReadingLog,
     SensorReportRecord,
+)
+from app.core.ports.read_models.dashboard import (
+    CommandLogView,
+    ManualControlRecordsView,
+    ManualControlTargetView,
+    SensorReadingLogView,
 )
 from app.core.ports.repositories.repository import SensorRepository
 
@@ -319,7 +321,7 @@ class PostgresRepository(SensorRepository):
         store_id: str,
         limit: int = 50,
         cursor: str | None = None,
-    ) -> Optional[list[DashboardCommandLog]]:
+    ) -> Optional[list[CommandLogView]]:
         with self.engine.connect() as conn:
             store_exists = conn.execute(
                 text("select exists(select 1 from stores where id = :store_id)"),
@@ -376,7 +378,7 @@ class PostgresRepository(SensorRepository):
             )
 
         return [
-            DashboardCommandLog(
+            CommandLogView(
                 id=row["id"],
                 command_type=row["command_type"],
                 source=row["source"],
@@ -398,7 +400,7 @@ class PostgresRepository(SensorRepository):
         store_id: str,
         limit: int = 100,
         cursor: str | None = None,
-    ) -> Optional[list[DashboardSensorReadingLog]]:
+    ) -> Optional[list[SensorReadingLogView]]:
         with self.engine.connect() as conn:
             store_exists = conn.execute(
                 text("select exists(select 1 from stores where id = :store_id)"),
@@ -438,7 +440,7 @@ class PostgresRepository(SensorRepository):
             )
 
         return [
-            DashboardSensorReadingLog(
+            SensorReadingLogView(
                 id=row["id"],
                 node_id=row["node_id"],
                 temperature_c=_float(row["temperature"]),
@@ -453,7 +455,7 @@ class PostgresRepository(SensorRepository):
         self,
         store_id: str,
         aircon_id: str,
-    ) -> Optional[DashboardManualControlTarget]:
+    ) -> Optional[ManualControlTargetView]:
         with self.engine.connect() as conn:
             row = (
                 conn.execute(
@@ -490,7 +492,7 @@ class PostgresRepository(SensorRepository):
         if row is None:
             return None
 
-        return DashboardManualControlTarget(
+        return ManualControlTargetView(
             aircon_id=row["aircon_id"],
             hub_id=row["hub_id"],
             ir_node_id=row["ir_node_id"],
@@ -504,7 +506,7 @@ class PostgresRepository(SensorRepository):
         aircon_id: str,
         member_id: str,
         payload: dict,
-    ) -> DashboardManualControlRecords:
+    ) -> ManualControlRecordsView:
         target = self.get_dashboard_manual_control_target(store_id, aircon_id)
         if target is None:
             from app.common.error import AppException, DashboardErrorCode
@@ -558,7 +560,7 @@ class PostgresRepository(SensorRepository):
                 },
             )
 
-        return DashboardManualControlRecords(
+        return ManualControlRecordsView(
             control_request_id=str(control_request_id),
             command_id=str(command_id),
         )

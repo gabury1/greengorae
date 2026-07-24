@@ -2,7 +2,7 @@ import pytest
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.application.device import GetSensorReadingLogsUsecase
-from app.core.domain.models import DashboardSensorReadingLog
+from app.core.ports.read_models.dashboard import SensorReadingLogView
 
 
 class FakeDashboardSensorReadingRepository:
@@ -26,7 +26,7 @@ class FakeDashboardSensorReadingRepository:
 
 def test_get_sensor_reading_logs_returns_store_scoped_sensor_readings():
     logs = [
-        DashboardSensorReadingLog(
+        SensorReadingLogView(
             id="018ff6f2-7b4a-7000-8d84-54c93f5b8a70",
             node_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a71",
             temperature_c=26.5,

@@ -19,19 +19,19 @@ from app.core.adapters.outbound.persistence.row_converters import (
     _float_or_none,
     _iso_or_none,
 )
-from app.core.domain.models import (
-    DashboardAircon,
-    DashboardDeviceSummary,
-    DashboardHub,
-    DashboardMetric,
-    DashboardNode,
-    DashboardPolicySummary,
-    DashboardStoreDetail,
-    DashboardStoreOwner,
-    DashboardStoreSummary,
-    TemperatureRange,
-)
+from app.core.domain.models import TemperatureRange
 from app.core.domain.models.schedule import StoreSchedule
+from app.core.ports.read_models.dashboard import (
+    AirconView,
+    DeviceSummaryView,
+    HubView,
+    MetricView,
+    NodeView,
+    PolicySummaryView,
+    StoreDetailView,
+    StoreOwnerView,
+    StoreSummaryView,
+)
 from app.core.ports.read_models.store import (
     StoreSettingsView,
     StoreStatusSnapshotView,
@@ -132,7 +132,7 @@ class PostgresStoreRepository(StoreRepository):
             session.commit()
         return store_id
 
-    def list_store_summaries(self) -> list[DashboardStoreSummary]:
+    def list_store_summaries(self) -> list[StoreSummaryView]:
         """대시보드 매장 목록용 요약(상태·온라인 집계 포함) 리스트를 반환한다."""
         with self.session_factory() as session:
             rows = (
@@ -192,13 +192,13 @@ class PostgresStoreRepository(StoreRepository):
             )
 
         return [
-            DashboardStoreSummary(
+            StoreSummaryView(
                 id=row["id"],
                 name=row["name"],
                 region=row["region"],
                 status=row["status"],
                 latest_metric=(
-                    DashboardMetric(
+                    MetricView(
                         temperature_c=_float_or_none(row["latest_temperature"]),
                         humidity_percent=_float_or_none(row["latest_humidity"]),
                         measured_at=_iso_or_none(row["latest_measured_at"]),
@@ -206,7 +206,7 @@ class PostgresStoreRepository(StoreRepository):
                     if row["latest_measured_at"] is not None
                     else None
                 ),
-                devices=DashboardDeviceSummary(
+                devices=DeviceSummaryView(
                     online_hub_count=row["online_hub_count"],
                     total_hub_count=row["total_hub_count"],
                     online_node_count=row["online_node_count"],
@@ -216,7 +216,7 @@ class PostgresStoreRepository(StoreRepository):
             for row in rows
         ]
 
-    def get_store_detail(self, store_id: str) -> Optional[DashboardStoreDetail]:
+    def get_store_detail(self, store_id: str) -> Optional[StoreDetailView]:
         """대시보드 매장 상세(여러 도메인 집계 조립) projection을 반환한다(없으면 None)."""
         with self.session_factory() as session:
             store = (
@@ -397,7 +397,7 @@ class PostgresStoreRepository(StoreRepository):
             )
 
         owners = [
-            DashboardStoreOwner(
+            StoreOwnerView(
                 member_id=owner["member_id"],
                 name=owner["name"],
                 email=owner["email"],
@@ -406,7 +406,7 @@ class PostgresStoreRepository(StoreRepository):
             for owner in owner_rows
         ]
 
-        return DashboardStoreDetail(
+        return StoreDetailView(
             id=store["id"],
             name=store["name"],
             address=store["address"],
@@ -416,7 +416,7 @@ class PostgresStoreRepository(StoreRepository):
             owner=owners[0] if owners else None,
             owners=owners,
             latest_metric=(
-                DashboardMetric(
+                MetricView(
                     temperature_c=_float_or_none(latest_sensor["temperature"]),
                     humidity_percent=_float_or_none(latest_sensor["humidity"]),
                     measured_at=_iso_or_none(latest_sensor["measured_at"]),
@@ -425,7 +425,7 @@ class PostgresStoreRepository(StoreRepository):
                 else None
             ),
             aircons=[
-                DashboardAircon(
+                AirconView(
                     id=row["id"],
                     name=row["name"],
                     brand=row["brand"],
@@ -437,7 +437,7 @@ class PostgresStoreRepository(StoreRepository):
                 for row in aircons
             ],
             hubs=[
-                DashboardHub(
+                HubView(
                     id=row["id"],
                     name=row["name"],
                     status=row["status"],
@@ -447,7 +447,7 @@ class PostgresStoreRepository(StoreRepository):
                 for row in hubs
             ],
             nodes=[
-                DashboardNode(
+                NodeView(
                     id=row["id"],
                     aircon_id=row["aircon_id"],
                     hub_id=row["hub_id"],
@@ -460,7 +460,7 @@ class PostgresStoreRepository(StoreRepository):
                 for row in nodes
             ],
             control_policy=(
-                DashboardPolicySummary(
+                PolicySummaryView(
                     id=policy["id"],
                     mode=policy["mode"],
                     status=policy["status"],

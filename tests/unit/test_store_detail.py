@@ -2,14 +2,14 @@ import pytest
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.application.store import GetStoreDetailUsecase
-from app.core.domain.models import DashboardMetric, DashboardStoreDetail
+from app.core.ports.read_models.dashboard import MetricView, StoreDetailView
 
 
 STORE_ID = "018ff6f2-7b4a-7000-8d84-54c93f5b8a68"
 
 
 class FakeStoreDetailRepository:
-    def __init__(self, detail: DashboardStoreDetail | None):
+    def __init__(self, detail: StoreDetailView | None):
         self.detail = detail
         self.calls = []
 
@@ -18,7 +18,7 @@ class FakeStoreDetailRepository:
         return self.detail
 
 
-def store_detail(**overrides) -> DashboardStoreDetail:
+def store_detail(**overrides) -> StoreDetailView:
     data = {
         "id": STORE_ID,
         "name": "카페 서늘",
@@ -26,14 +26,14 @@ def store_detail(**overrides) -> DashboardStoreDetail:
         "region": "서울",
         "store_type": "CAFE",
         "status": "ACTIVE",
-        "latest_metric": DashboardMetric(
+        "latest_metric": MetricView(
             temperature_c=24.5,
             humidity_percent=51.0,
             measured_at="2026-06-11T10:00:00+00:00",
         ),
     }
     data.update(overrides)
-    return DashboardStoreDetail(**data)
+    return StoreDetailView(**data)
 
 
 def test_get_store_detail_returns_repository_detail_unchanged():

@@ -3,11 +3,14 @@ import pytest
 from app.core.adapters.inbound.dto.dashboard_request import ManualControlRequest
 from app.core.application.control import ManualControlUsecase
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
-from app.core.domain.models import DashboardManualControlRecords, DashboardManualControlTarget
+from app.core.ports.read_models.dashboard import (
+    ManualControlRecordsView,
+    ManualControlTargetView,
+)
 
 
 class FakeDashboardManualControlRepository:
-    def __init__(self, target: DashboardManualControlTarget | None):
+    def __init__(self, target: ManualControlTargetView | None):
         self.target = target
         self.created_records = []
         self.failed_commands = []
@@ -17,7 +20,7 @@ class FakeDashboardManualControlRepository:
         self,
         store_id: str,
         aircon_id: str,
-    ) -> DashboardManualControlTarget | None:
+    ) -> ManualControlTargetView | None:
         return self.target
 
     def create_dashboard_manual_control_records(
@@ -26,9 +29,9 @@ class FakeDashboardManualControlRepository:
         aircon_id: str,
         member_id: str,
         payload: dict,
-    ) -> DashboardManualControlRecords:
+    ) -> ManualControlRecordsView:
         self.created_records.append((store_id, aircon_id, member_id, payload))
-        return DashboardManualControlRecords(
+        return ManualControlRecordsView(
             control_request_id="control-request-1",
             command_id="device-command-1",
         )
@@ -68,7 +71,7 @@ class FakeCommandService:
 @pytest.mark.asyncio
 async def test_manual_control_records_request_and_publishes_existing_ir_send_command():
     repo = FakeDashboardManualControlRepository(
-        DashboardManualControlTarget(
+        ManualControlTargetView(
             aircon_id="aircon-1",
             hub_id="hub-1",
             ir_node_id="node-1",
@@ -126,7 +129,7 @@ async def test_manual_control_publishes_mac_not_uuid():
     """MQTT 계층은 MAC 기반이다 — 허브는 tempio/{자기 MAC}/commands를 구독하므로
     UUID로 발행하면 실허브/모커가 명령을 영원히 받지 못한다."""
     repo = FakeDashboardManualControlRepository(
-        DashboardManualControlTarget(
+        ManualControlTargetView(
             aircon_id="aircon-1",
             hub_id="hub-uuid-1",
             ir_node_id="node-uuid-1",
@@ -149,7 +152,7 @@ async def test_manual_control_publishes_mac_not_uuid():
 @pytest.mark.asyncio
 async def test_manual_control_keeps_db_records_and_returns_failed_when_publish_fails():
     repo = FakeDashboardManualControlRepository(
-        DashboardManualControlTarget(
+        ManualControlTargetView(
             aircon_id="aircon-1",
             hub_id="hub-1",
             ir_node_id="node-1",
@@ -180,7 +183,7 @@ async def test_manual_control_failure_reason_hides_raw_exception_but_logs_it(cap
             raise RuntimeError("insert into device_commands values ('leak')")
 
     repo = FakeDashboardManualControlRepository(
-        DashboardManualControlTarget(
+        ManualControlTargetView(
             aircon_id="aircon-1",
             hub_id="hub-1",
             ir_node_id="node-1",
@@ -208,7 +211,7 @@ async def test_manual_control_failure_reason_hides_raw_exception_but_logs_it(cap
 @pytest.mark.asyncio
 async def test_manual_control_rejects_invalid_payload_with_dashboard_400_error():
     repo = FakeDashboardManualControlRepository(
-        DashboardManualControlTarget(
+        ManualControlTargetView(
             aircon_id="aircon-1",
             hub_id="hub-1",
             ir_node_id="node-1",
@@ -238,7 +241,7 @@ async def test_manual_control_rejects_invalid_payload_with_dashboard_400_error()
 )
 async def test_manual_control_rejects_invalid_fan_or_swing_values(control_request):
     repo = FakeDashboardManualControlRepository(
-        DashboardManualControlTarget(
+        ManualControlTargetView(
             aircon_id="aircon-1",
             hub_id="hub-1",
             ir_node_id="node-1",
