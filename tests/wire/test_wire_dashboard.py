@@ -1,0 +1,1039 @@
+"""dashboard_router 43개 엔드포인트의 wire 스냅샷.
+
+이 라우터는 응답을 만드는 **경로가 두 가지로 갈려 있다**:
+
+1) `return SuccessResponse(data=...)` — pydantic 모델을 돌려주므로 FastAPI가
+   `response_model`로 검증·직렬화한다. 필드 순서는 response DTO 선언 순서.
+2) `return success(...)` — JSONResponse를 직접 돌려주므로 `response_model`이
+   선언돼 있어도 건너뛴다. 필드 순서는 유스케이스가 준 도메인 모델/dict의 순서.
+
+같은 라우터 안에서 두 경로가 섞여 있어 봉투 모양·키 순서·null 처리가 엔드포인트마다
+다를 수 있다. 그 차이를 눈으로 확인 가능하게 박제하는 것이 이 파일의 목적이다.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+from uuid import UUID
+
+from app.common.dependencies import (
+    get_aircon_detail_usecase,
+    get_archive_dashboard_membership_usecase,
+    get_cancel_work_order_usecase,
+    get_complete_work_order_usecase,
+    get_create_aircon_usecase,
+    get_create_dashboard_membership_usecase,
+    get_create_dashboard_user_usecase,
+    get_create_store_invitation_usecase,
+    get_create_store_usecase,
+    get_create_work_order_usecase,
+    get_dashboard_commands_logs_usecase,
+    get_dashboard_list_stores_usecase,
+    get_dashboard_manual_control_usecase,
+    get_dashboard_savings_estimate_usecase,
+    get_dashboard_sensor_reading_logs_usecase,
+    get_dashboard_store_detail_usecase,
+    get_dashboard_user_usecase,
+    get_delete_aircon_usecase,
+    get_get_control_status_usecase,
+    get_get_store_schedule_usecase,
+    get_hub_detail_usecase,
+    get_list_aircons_with_nodes_usecase,
+    get_list_dashboard_memberships_usecase,
+    get_list_dashboard_users_usecase,
+    get_list_hubs_usecase,
+    get_list_unassigned_nodes_usecase,
+    get_list_unregistered_hubs_usecase,
+    get_list_work_orders_usecase,
+    get_manage_override_usecase,
+    get_pair_nodes_with_aircon_usecase,
+    get_register_hub_usecase,
+    get_revoke_store_invitation_usecase,
+    get_save_store_schedule_usecase,
+    get_suspend_dashboard_user_usecase,
+    get_transfer_store_owner_usecase,
+    get_unpair_node_from_aircon_usecase,
+    get_unregister_hub_usecase,
+    get_update_aircon_usecase,
+    get_update_dashboard_membership_usecase,
+    get_update_dashboard_user_usecase,
+    get_work_order_detail_usecase,
+)
+from app.common.error import AppException, DashboardErrorCode
+from app.core.application.control.get_control_status_usecase import ControlStatusResult
+from app.core.domain.models.auth.read_models import StoreInvitationIssued, StoreInvitationRevoked
+from app.core.domain.models.control.control_override import ControlOverride
+from app.core.domain.models.dashboard import DashboardManualControlResult, DashboardSavingsEstimate
+from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.device.enums.device_status import DeviceStatus
+from app.core.domain.models.device.hub import Hub
+from app.core.domain.models.device.node import Node
+from app.core.domain.models.store.values.schedule import (
+    OperatingHourGroup,
+    OperatingSchedule,
+    PeakPeriod,
+    SpecialDay,
+    StoreSchedule,
+    TemperatureSchedule,
+)
+from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
+from app.core.ports.contracts.dashboard import (
+    AirconView,
+    CommandLogView,
+    DeviceSummaryView,
+    HubView,
+    MetricView,
+    NodeView,
+    PolicySummaryView,
+    SensorReadingLogView,
+    StoreDetailView,
+    StoreOwnerView,
+    StoreSummaryView,
+)
+from app.core.ports.contracts.work_order import (
+    WorkOrderCloseResultView,
+    WorkOrderDetailView,
+    WorkOrderDeviceView,
+    WorkOrderSummaryView,
+)
+from app.core.ports.repositories.admin_repository import (
+    DashboardOwnerTransfer,
+    DashboardUser,
+    DashboardUserList,
+    DashboardUserMembership,
+)
+
+from tests.wire.conftest import (
+    AIRCON_ID,
+    AIRCON_UUID,
+    DT,
+    DT2,
+    DT_ISO,
+    HUB_ID,
+    HUB_UUID,
+    IR_NODE_ID,
+    IR_NODE_UUID,
+    MEMBER_ID,
+    MEMBER_UUID,
+    MEMBERSHIP_ID,
+    MEMBERSHIP_UUID,
+    OVERRIDE_ID,
+    SENSOR_NODE_ID,
+    SENSOR_NODE_UUID,
+    STORE_ID,
+    STORE_UUID,
+    WORK_ORDER_ID,
+    WORK_ORDER_UUID,
+    assert_wire,
+    astub,
+    bind,
+    stub,
+)
+
+BASE = "/api/v1/dashboard"
+
+# ---------------------------------------------------------------------------
+# 공통 fixture 데이터 (전부 고정값 — 실행마다 같아야 스냅샷이 성립한다)
+# ---------------------------------------------------------------------------
+
+MEMBERSHIP = DashboardUserMembership(
+    id=MEMBERSHIP_UUID,
+    member_id=MEMBER_UUID,
+    store_id=STORE_UUID,
+    store_name="본죽 안양성원점",
+    store_status="ACTIVE",
+    store_role="owner",
+    status="active",
+    created_at=DT,
+    updated_at=DT2,
+)
+
+USER = DashboardUser(
+    id=MEMBER_UUID,
+    email="owner@example.com",
+    name="홍길동",
+    phone="010-1234-5678",
+    oauth_provider="kakao",
+    is_platform_admin=False,
+    status="active",
+    withdrawn_at=None,
+    created_at=DT,
+    updated_at=DT2,
+    memberships=[MEMBERSHIP],
+)
+
+AIRCON = Aircon(
+    id=AIRCON_UUID,
+    store_id=STORE_UUID,
+    name="홀 에어컨",
+    brand="WINIA",
+    protocol="TCL112AC",
+    model=None,
+    rated_kw=Decimal("2.5"),
+    install_location="1층 홀",
+    status="ACTIVE",
+    created_at=DT,
+    updated_at=DT2,
+)
+
+HUB = Hub(
+    id=HUB_UUID,
+    store_id=STORE_UUID,
+    name="데모 허브",
+    mac_address="AA:BB:CC:DD:EE:01",
+    firmware_version="1.0.0",
+    ip_address="192.168.0.10",
+    status="ONLINE",
+    node_count=2,
+    last_seen_at=DT,
+    created_at=DT,
+    updated_at=DT2,
+)
+
+SENSOR_NODE = Node(
+    id=SENSOR_NODE_UUID,
+    aircon_id=AIRCON_UUID,
+    hub_id=HUB_UUID,
+    name="홀 센서",
+    mac_address="AA:BB:CC:DD:EE:11",
+    node_type="SENSOR_NODE",
+    firmware_version="1.0.0",
+    install_location="1층 홀 벽면",
+    install_note=None,
+    setpoint_offset=0.0,
+    status="ONLINE",
+    last_seen_at=DT,
+    created_at=DT,
+    updated_at=DT2,
+)
+
+IR_NODE = Node(
+    id=IR_NODE_UUID,
+    aircon_id=AIRCON_UUID,
+    hub_id=HUB_UUID,
+    name="홀 IR",
+    mac_address="AA:BB:CC:DD:EE:12",
+    node_type="IR_NODE",
+    firmware_version="1.0.0",
+    install_location=None,
+    install_note=None,
+    setpoint_offset=0.0,
+    status="ONLINE",
+    last_seen_at=DT,
+    created_at=DT,
+    updated_at=DT2,
+)
+
+SCHEDULE = StoreSchedule(
+    operating=OperatingSchedule(
+        hours=[OperatingHourGroup(days=[1, 2, 3, 4, 5], open="09:00", close="22:00")],
+        special_days=[SpecialDay(date="2026-07-15", kind="closed", label="정기휴무")],
+        closed_on_holidays=True,
+    ),
+    temperature=TemperatureSchedule(
+        default_c=24.0,
+        peaks=[PeakPeriod(start="12:00", end="14:00", target_c=23.0)],
+    ),
+)
+
+OVERRIDE = ControlOverride(
+    id=OVERRIDE_ID,
+    store_id=STORE_ID,
+    kind="setpoint",
+    payload={"target_temp_c": 23.0},
+    effective_from=DT,
+    effective_until=DT2,
+    status="active",
+)
+
+WORK_ORDER_DEVICE_UUID = UUID("019700aa-0000-7000-8000-000000000032")
+
+WORK_ORDER_DETAIL = WorkOrderDetailView(
+    id=WORK_ORDER_UUID,
+    store_id=STORE_UUID,
+    installer_name="김기사",
+    installer_phone="010-0000-0000",
+    scheduled_date=date(2026, 7, 10),
+    status="SCHEDULED",
+    note="1층 홀 설치",
+    completed_at=None,
+    canceled_at=None,
+    created_at=DT,
+    store_name="본죽 안양성원점",
+    devices=[
+        WorkOrderDeviceView(
+            id=WORK_ORDER_DEVICE_UUID,
+            hub_id=HUB_UUID,
+            node_id=None,
+            device_kind="HUB",
+            mac_address="AA:BB:CC:DD:EE:01",
+            name="데모 허브",
+            node_type=None,
+            device_status="ONLINE",
+        )
+    ],
+)
+
+
+class StubManageOverrideUsecase:
+    """ManageOverrideUsecase는 execute가 아니라 list/create/cancel 3메서드 계약이다."""
+
+    def __init__(self, override: ControlOverride):
+        self.override = override
+
+    def list_overrides(self, store_id, statuses):
+        return [self.override]
+
+    def create(self, store_id, *, kind, payload=None, effective_from=None, effective_until=None):
+        return self.override
+
+    def cancel(self, store_id, override_id):
+        return self.override.model_copy(update={"status": "cancelled"})
+
+
+# ---------------------------------------------------------------------------
+# users / memberships (SuccessResponse 경로 — response_model이 실제로 돈다)
+# ---------------------------------------------------------------------------
+
+
+def test_wire_dashboard_list_users(wire_app, client):
+    stub(wire_app, get_list_dashboard_users_usecase, DashboardUserList(items=[USER], total=1))
+
+    assert_wire("dashboard_list_users", client.get(f"{BASE}/users"))
+
+
+def test_wire_dashboard_create_user(wire_app, client):
+    stub(wire_app, get_create_dashboard_user_usecase, USER)
+
+    response = client.post(
+        f"{BASE}/users",
+        json={"email": "owner@example.com", "name": "홍길동", "phone": "010-1234-5678"},
+    )
+
+    # 201 — dashboard에서 유일하게 201을 쓰는 두 엔드포인트 중 하나.
+    assert_wire("dashboard_create_user", response, status_code=201)
+
+
+def test_wire_dashboard_get_user(wire_app, client):
+    stub(wire_app, get_dashboard_user_usecase, USER)
+
+    assert_wire("dashboard_get_user", client.get(f"{BASE}/users/{MEMBER_ID}"))
+
+
+def test_wire_dashboard_update_user(wire_app, client):
+    stub(wire_app, get_update_dashboard_user_usecase, USER)
+
+    response = client.patch(f"{BASE}/users/{MEMBER_ID}", json={"name": "홍길동"})
+
+    assert_wire("dashboard_update_user", response)
+
+
+def test_wire_dashboard_suspend_user(wire_app, client):
+    suspended = DashboardUser(
+        id=USER.id,
+        email=USER.email,
+        name=USER.name,
+        phone=USER.phone,
+        oauth_provider=USER.oauth_provider,
+        is_platform_admin=USER.is_platform_admin,
+        status="suspended",
+        withdrawn_at=DT2,
+        created_at=USER.created_at,
+        updated_at=DT2,
+        memberships=USER.memberships,
+    )
+    stub(wire_app, get_suspend_dashboard_user_usecase, suspended)
+
+    assert_wire("dashboard_suspend_user", client.delete(f"{BASE}/users/{MEMBER_ID}"))
+
+
+def test_wire_dashboard_list_memberships(wire_app, client):
+    stub(wire_app, get_list_dashboard_memberships_usecase, [MEMBERSHIP])
+
+    assert_wire("dashboard_list_memberships", client.get(f"{BASE}/users/{MEMBER_ID}/memberships"))
+
+
+def test_wire_dashboard_create_membership(wire_app, client):
+    stub(wire_app, get_create_dashboard_membership_usecase, MEMBERSHIP)
+
+    response = client.post(
+        f"{BASE}/users/{MEMBER_ID}/memberships",
+        json={"store_id": STORE_ID, "store_role": "staff"},
+    )
+
+    assert_wire("dashboard_create_membership", response)
+
+
+def test_wire_dashboard_update_membership(wire_app, client):
+    stub(wire_app, get_update_dashboard_membership_usecase, MEMBERSHIP)
+
+    response = client.patch(
+        f"{BASE}/users/{MEMBER_ID}/memberships/{MEMBERSHIP_ID}",
+        json={"store_role": "manager"},
+    )
+
+    assert_wire("dashboard_update_membership", response)
+
+
+def test_wire_dashboard_archive_membership(wire_app, client):
+    archived = DashboardUserMembership(
+        id=MEMBERSHIP.id,
+        member_id=MEMBERSHIP.member_id,
+        store_id=MEMBERSHIP.store_id,
+        store_name=MEMBERSHIP.store_name,
+        store_status=MEMBERSHIP.store_status,
+        store_role=MEMBERSHIP.store_role,
+        status="archived",
+        created_at=MEMBERSHIP.created_at,
+        updated_at=DT2,
+    )
+    stub(wire_app, get_archive_dashboard_membership_usecase, archived)
+
+    response = client.delete(f"{BASE}/users/{MEMBER_ID}/memberships/{MEMBERSHIP_ID}")
+
+    assert_wire("dashboard_archive_membership", response)
+
+
+def test_wire_dashboard_transfer_store_owner(wire_app, client):
+    stub(
+        wire_app,
+        get_transfer_store_owner_usecase,
+        DashboardOwnerTransfer(store_id=STORE_UUID, owner=MEMBERSHIP, previous_owner=None),
+    )
+
+    response = client.put(f"{BASE}/stores/{STORE_ID}/owner", json={"member_id": MEMBER_ID})
+
+    # previous_owner는 현재 항상 None — null로 나가는지 키가 사라지는지가 관전 포인트.
+    assert_wire("dashboard_transfer_store_owner", response)
+
+
+# ---------------------------------------------------------------------------
+# stores
+# ---------------------------------------------------------------------------
+
+
+def test_wire_dashboard_create_store_without_invitation(wire_app, client):
+    stub(wire_app, get_create_store_usecase, STORE_ID)
+    stub(wire_app, get_create_store_invitation_usecase, None)
+
+    response = client.post(
+        f"{BASE}/stores",
+        json={"name": "본죽 안양성원점", "store_type": "restaurant", "address": "경기도 안양시"},
+    )
+
+    # response_model_exclude_none=True — owner_invitation 키가 아예 빠지는지 확인.
+    assert_wire("dashboard_create_store_without_invitation", response, status_code=201)
+
+
+def test_wire_dashboard_create_store_with_invitation(wire_app, client):
+    stub(wire_app, get_create_store_usecase, STORE_ID)
+    stub(
+        wire_app,
+        get_create_store_invitation_usecase,
+        StoreInvitationIssued(
+            store_id=STORE_UUID,
+            connection_key="ABCD1234",
+            invite_role="owner",
+            expires_at=DT2,
+        ),
+    )
+
+    response = client.post(
+        f"{BASE}/stores",
+        json={
+            "name": "본죽 안양성원점",
+            "store_type": "restaurant",
+            "address": "경기도 안양시",
+            "issue_owner_invitation": True,
+        },
+    )
+
+    assert_wire("dashboard_create_store_with_invitation", response, status_code=201)
+
+
+def test_wire_dashboard_list_stores(wire_app, client):
+    stub(
+        wire_app,
+        get_dashboard_list_stores_usecase,
+        [
+            StoreSummaryView(
+                id=STORE_ID,
+                name="본죽 안양성원점",
+                region="경기",
+                status="ACTIVE",
+                latest_metric=MetricView(temperature_c=25.5, humidity_percent=48.0, measured_at=DT_ISO),
+                devices=DeviceSummaryView(
+                    online_hub_count=1,
+                    total_hub_count=1,
+                    online_node_count=2,
+                    total_node_count=2,
+                ),
+                today_command_count=3,
+                alert_count=0,
+            )
+        ],
+    )
+
+    assert_wire("dashboard_list_stores", client.get(f"{BASE}/stores"))
+
+
+def test_wire_dashboard_list_stores_uuid_case_passthrough(wire_app, client):
+    """id 필드가 `str` 타입이라 대문자 UUID가 정규화 없이 그대로 나가는지 박제.
+
+    같은 개념(id)이라도 `UUID` 타입 필드(AirconResponse.id 등)는 소문자로 정규화되고
+    `str` 타입 필드는 원문 보존이다. 리팩터가 이 비대칭을 건드리면 여기가 먼저 깨진다.
+    """
+    stub(
+        wire_app,
+        get_dashboard_list_stores_usecase,
+        [
+            StoreSummaryView(
+                id=STORE_ID.upper(),
+                name="본죽 안양성원점",
+                region="경기",
+                status="ACTIVE",
+                latest_metric=None,
+                devices=DeviceSummaryView(
+                    online_hub_count=0,
+                    total_hub_count=0,
+                    online_node_count=0,
+                    total_node_count=0,
+                ),
+                today_command_count=0,
+                alert_count=0,
+            )
+        ],
+    )
+
+    assert_wire("dashboard_list_stores_uuid_case", client.get(f"{BASE}/stores"))
+
+
+def test_wire_dashboard_get_store_detail(wire_app, client):
+    stub(
+        wire_app,
+        get_dashboard_store_detail_usecase,
+        StoreDetailView(
+            id=STORE_ID,
+            name="본죽 안양성원점",
+            address="경기도 안양시",
+            region="경기",
+            store_type="restaurant",
+            status="ACTIVE",
+            owner=StoreOwnerView(
+                member_id=MEMBER_ID, name="홍길동", email="owner@example.com", phone="010-1234-5678"
+            ),
+            owners=[
+                StoreOwnerView(
+                    member_id=MEMBER_ID, name="홍길동", email="owner@example.com", phone="010-1234-5678"
+                )
+            ],
+            latest_metric=MetricView(temperature_c=25.5, humidity_percent=48.0, measured_at=DT_ISO),
+            aircons=[
+                AirconView(
+                    id=AIRCON_ID,
+                    name="홀 에어컨",
+                    brand="WINIA",
+                    protocol="TCL112AC",
+                    status="ACTIVE",
+                    model=None,
+                    install_location="1층 홀",
+                )
+            ],
+            hubs=[
+                HubView(
+                    id=HUB_ID,
+                    name="데모 허브",
+                    status="ONLINE",
+                    firmware_version="1.0.0",
+                    last_seen_at=DT_ISO,
+                )
+            ],
+            nodes=[
+                NodeView(
+                    id=SENSOR_NODE_ID,
+                    aircon_id=AIRCON_ID,
+                    hub_id=HUB_ID,
+                    name="홀 센서",
+                    node_type="SENSOR_NODE",
+                    status="ONLINE",
+                    firmware_version="1.0.0",
+                    last_seen_at=DT_ISO,
+                )
+            ],
+            control_policy=PolicySummaryView(
+                id="019700aa-0000-7000-8000-000000000051",
+                mode="AUTO",
+                status="ACTIVE",
+                min_target_temp=22.0,
+                max_target_temp=26.0,
+                default_target_temp=24.0,
+            ),
+        ),
+    )
+
+    assert_wire("dashboard_get_store_detail", client.get(f"{BASE}/stores/{STORE_ID}"))
+
+
+def test_wire_dashboard_sensor_reading_logs(wire_app, client):
+    stub(
+        wire_app,
+        get_dashboard_sensor_reading_logs_usecase,
+        [
+            SensorReadingLogView(
+                id="019700aa-0000-7000-8000-0000000000a1",
+                node_id=SENSOR_NODE_ID,
+                temperature_c=25.5,
+                humidity_percent=48.0,
+                measured_at=DT_ISO,
+                extra={"lux": 120.0},
+            )
+        ],
+    )
+
+    assert_wire("dashboard_sensor_reading_logs", client.get(f"{BASE}/stores/{STORE_ID}/readings"))
+
+
+def test_wire_dashboard_commands_logs(wire_app, client):
+    stub(
+        wire_app,
+        get_dashboard_commands_logs_usecase,
+        [
+            CommandLogView(
+                id="019700aa-0000-7000-8000-0000000000b1",
+                command_type="IR_SEND",
+                source="DASHBOARD",
+                status="ACKED",
+                aircon_id=AIRCON_ID,
+                node_id=IR_NODE_ID,
+                hub_id=HUB_ID,
+                payload={"power": True, "temp": 24, "mode": 1},
+                sent_at=DT_ISO,
+                acked_at=DT_ISO,
+                failure_reason=None,
+                created_at=DT_ISO,
+            )
+        ],
+    )
+
+    assert_wire("dashboard_commands_logs", client.get(f"{BASE}/stores/{STORE_ID}/commands"))
+
+
+def test_wire_dashboard_manual_control(wire_app, client):
+    astub(
+        wire_app,
+        get_dashboard_manual_control_usecase,
+        DashboardManualControlResult(
+            control_request_id="019700aa-0000-7000-8000-0000000000c1",
+            command_id="019700aa-0000-7000-8000-0000000000c2",
+            status="PENDING",
+        ),
+    )
+
+    response = client.post(
+        f"{BASE}/stores/{STORE_ID}/commands",
+        json={
+            "aircon_id": AIRCON_ID,
+            "power": "ON",
+            "target_temp_c": 24.0,
+            "mode": "COOL",
+            "fan": "AUTO",
+            "swing": None,
+        },
+    )
+
+    assert_wire("dashboard_manual_control", response)
+
+
+def test_wire_dashboard_savings_estimate(wire_app, client):
+    stub(
+        wire_app,
+        get_dashboard_savings_estimate_usecase,
+        DashboardSavingsEstimate(
+            period="today",
+            estimated_kwh=1.0,
+            avoided_runtime_min=30,
+            assumed_power_kw=2.5,
+            ac_count=2,
+            confidence="low",
+            method="control_decision_reasoning_based",
+            basis="ACK 된 자동제어 판단 기준 추정",
+            is_metered=False,
+        ),
+    )
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/savings-estimate")
+
+    # estimated_kwh=1.0이 "1"로 줄어드는지 "1.0"으로 남는지 — 이 파일이 잡으려는 종류의 차이.
+    assert_wire("dashboard_savings_estimate", response)
+
+
+# ---------------------------------------------------------------------------
+# aircon (success() 경로 — response_model 선언 자체가 없다)
+# ---------------------------------------------------------------------------
+
+
+def test_wire_dashboard_list_aircons(wire_app, client):
+    stub(
+        wire_app,
+        get_list_aircons_with_nodes_usecase,
+        [AirconWithNodesView(aircon=AIRCON, sensor_node=SENSOR_NODE, ir_node=IR_NODE)],
+    )
+
+    assert_wire("dashboard_list_aircons", client.get(f"{BASE}/stores/{STORE_ID}/aircons"))
+
+
+def test_wire_dashboard_create_aircon(wire_app, client):
+    stub(wire_app, get_create_aircon_usecase, AIRCON)
+
+    response = client.post(
+        f"{BASE}/stores/{STORE_ID}/aircons",
+        json={
+            "name": "홀 에어컨",
+            "brand": "WINIA",
+            "protocol": "TCL112AC",
+            "rated_kw": 2.5,
+            "model": None,
+            "install_location": "1층 홀",
+        },
+    )
+
+    # rated_kw는 도메인에서 Decimal — wire로 나갈 때 어떤 수 표현이 되는지 박제.
+    assert_wire("dashboard_create_aircon", response)
+
+
+def test_wire_dashboard_get_aircon_detail(wire_app, client):
+    stub(
+        wire_app,
+        get_aircon_detail_usecase,
+        AirconWithNodesView(aircon=AIRCON, sensor_node=SENSOR_NODE, ir_node=None),
+    )
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/aircons/{AIRCON_ID}")
+
+    assert_wire("dashboard_get_aircon_detail", response)
+
+
+def test_wire_dashboard_delete_aircon(wire_app, client):
+    stub(wire_app, get_delete_aircon_usecase, 2)
+
+    response = client.delete(f"{BASE}/stores/{STORE_ID}/aircons/{AIRCON_ID}")
+
+    assert_wire("dashboard_delete_aircon", response)
+
+
+def test_wire_dashboard_update_aircon(wire_app, client):
+    stub(wire_app, get_update_aircon_usecase, AIRCON)
+
+    response = client.patch(
+        f"{BASE}/stores/{STORE_ID}/aircons/{AIRCON_ID}",
+        json={"name": "홀 에어컨"},
+    )
+
+    assert_wire("dashboard_update_aircon", response)
+
+
+def test_wire_dashboard_pair_nodes(wire_app, client):
+    stub(wire_app, get_pair_nodes_with_aircon_usecase, None)
+
+    response = client.patch(
+        f"{BASE}/stores/{STORE_ID}/aircons/{AIRCON_ID}/nodes",
+        json={
+            "nodes": [
+                {"node_type": "SENSOR_NODE", "node_id": SENSOR_NODE_ID},
+                {"node_type": "IR_NODE", "node_id": IR_NODE_ID},
+            ]
+        },
+    )
+
+    assert_wire("dashboard_pair_nodes", response)
+
+
+def test_wire_dashboard_unpair_node(wire_app, client):
+    stub(wire_app, get_unpair_node_from_aircon_usecase, None)
+
+    response = client.delete(f"{BASE}/stores/{STORE_ID}/aircons/{AIRCON_ID}/nodes/{SENSOR_NODE_ID}")
+
+    assert_wire("dashboard_unpair_node", response)
+
+
+# ---------------------------------------------------------------------------
+# invitations
+# ---------------------------------------------------------------------------
+
+
+def test_wire_dashboard_issue_store_invitation(wire_app, client):
+    stub(
+        wire_app,
+        get_create_store_invitation_usecase,
+        StoreInvitationIssued(
+            store_id=STORE_UUID,
+            connection_key="ABCD1234",
+            invite_role="owner",
+            expires_at=DT2,
+        ),
+    )
+
+    response = client.post(f"{BASE}/stores/{STORE_ID}/invitations")
+
+    assert_wire("dashboard_issue_store_invitation", response)
+
+
+def test_wire_dashboard_revoke_store_invitation(wire_app, client):
+    stub(
+        wire_app,
+        get_revoke_store_invitation_usecase,
+        StoreInvitationRevoked(store_id=STORE_UUID, invite_role="owner", revoked_count=1),
+    )
+
+    response = client.delete(f"{BASE}/stores/{STORE_ID}/invitations")
+
+    assert_wire("dashboard_revoke_store_invitation", response)
+
+
+# ---------------------------------------------------------------------------
+# hubs / nodes
+# ---------------------------------------------------------------------------
+
+
+def test_wire_dashboard_list_hubs(wire_app, client):
+    stub(wire_app, get_list_hubs_usecase, [HUB])
+
+    assert_wire("dashboard_list_hubs", client.get(f"{BASE}/stores/{STORE_ID}/hubs"))
+
+
+def test_wire_dashboard_register_hub(wire_app, client):
+    stub(wire_app, get_register_hub_usecase, HUB)
+
+    response = client.post(
+        f"{BASE}/stores/{STORE_ID}/hubs",
+        json={"mac_address": "AA:BB:CC:DD:EE:01", "name": "데모 허브"},
+    )
+
+    assert_wire("dashboard_register_hub", response)
+
+
+def test_wire_dashboard_get_hub_detail(wire_app, client):
+    stub(wire_app, get_hub_detail_usecase, HubWithNodesView(hub=HUB, nodes=[SENSOR_NODE, IR_NODE]))
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/hubs/{HUB_ID}")
+
+    assert_wire("dashboard_get_hub_detail", response)
+
+
+def test_wire_dashboard_unregister_hub(wire_app, client):
+    stub(wire_app, get_unregister_hub_usecase, 2)
+
+    response = client.delete(f"{BASE}/stores/{STORE_ID}/hubs/{HUB_ID}")
+
+    assert_wire("dashboard_unregister_hub", response)
+
+
+def test_wire_dashboard_list_unassigned_nodes(wire_app, client):
+    unassigned = SENSOR_NODE.model_copy(update={"aircon_id": None})
+    stub(wire_app, get_list_unassigned_nodes_usecase, [unassigned])
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/nodes/unassigned")
+
+    assert_wire("dashboard_list_unassigned_nodes", response)
+
+
+def test_wire_dashboard_list_unregistered_hubs(wire_app, client):
+    unregistered = HUB.model_copy(
+        update={"store_id": None, "status": DeviceStatus.PROVISIONING, "node_count": 0}
+    )
+    stub(wire_app, get_list_unregistered_hubs_usecase, [unregistered])
+
+    assert_wire("dashboard_list_unregistered_hubs", client.get(f"{BASE}/hubs/unregistered"))
+
+
+# ---------------------------------------------------------------------------
+# work orders
+# ---------------------------------------------------------------------------
+
+
+def test_wire_dashboard_create_work_order(wire_app, client):
+    stub(wire_app, get_create_work_order_usecase, WORK_ORDER_DETAIL)
+
+    response = client.post(
+        f"{BASE}/stores/{STORE_ID}/work-orders",
+        json={
+            "installer_name": "김기사",
+            "installer_phone": "010-0000-0000",
+            "scheduled_date": "2026-07-10",
+            "note": "1층 홀 설치",
+            "hub_ids": [HUB_ID],
+            "node_ids": [],
+        },
+    )
+
+    assert_wire("dashboard_create_work_order", response)
+
+
+def test_wire_dashboard_list_work_orders(wire_app, client):
+    stub(
+        wire_app,
+        get_list_work_orders_usecase,
+        [
+            WorkOrderSummaryView(
+                id=WORK_ORDER_UUID,
+                store_id=STORE_UUID,
+                installer_name="김기사",
+                installer_phone="010-0000-0000",
+                scheduled_date=date(2026, 7, 10),
+                status="SCHEDULED",
+                note="1층 홀 설치",
+                completed_at=None,
+                canceled_at=None,
+                created_at=DT,
+                store_name="본죽 안양성원점",
+                device_count=1,
+            )
+        ],
+    )
+
+    assert_wire("dashboard_list_work_orders", client.get(f"{BASE}/work-orders"))
+
+
+def test_wire_dashboard_get_work_order_detail(wire_app, client):
+    stub(wire_app, get_work_order_detail_usecase, WORK_ORDER_DETAIL)
+
+    assert_wire("dashboard_get_work_order_detail", client.get(f"{BASE}/work-orders/{WORK_ORDER_ID}"))
+
+
+def test_wire_dashboard_complete_work_order(wire_app, client):
+    completed = WORK_ORDER_DETAIL.model_copy(update={"status": "COMPLETED", "completed_at": DT2})
+    stub(
+        wire_app,
+        get_complete_work_order_usecase,
+        WorkOrderCloseResultView(outcome="OK", work_order=completed, store_status="ACTIVE"),
+    )
+
+    response = client.post(f"{BASE}/work-orders/{WORK_ORDER_ID}/complete")
+
+    # 라우터가 CloseResult 통째로 내보낸다 — outcome/store_status가 wire에 노출된다.
+    assert_wire("dashboard_complete_work_order", response)
+
+
+def test_wire_dashboard_cancel_work_order(wire_app, client):
+    canceled = WORK_ORDER_DETAIL.model_copy(update={"status": "CANCELED", "canceled_at": DT2})
+    stub(
+        wire_app,
+        get_cancel_work_order_usecase,
+        WorkOrderCloseResultView(outcome="OK", work_order=canceled, store_status=None),
+    )
+
+    response = client.post(f"{BASE}/work-orders/{WORK_ORDER_ID}/cancel")
+
+    assert_wire("dashboard_cancel_work_order", response)
+
+
+# ---------------------------------------------------------------------------
+# schedule / control overrides
+# ---------------------------------------------------------------------------
+
+
+def test_wire_dashboard_get_store_schedule(wire_app, client):
+    stub(wire_app, get_get_store_schedule_usecase, SCHEDULE)
+
+    assert_wire("dashboard_get_store_schedule", client.get(f"{BASE}/stores/{STORE_ID}/schedule"))
+
+
+def test_wire_dashboard_save_store_schedule(wire_app, client):
+    stub(wire_app, get_save_store_schedule_usecase, SCHEDULE)
+
+    response = client.put(
+        f"{BASE}/stores/{STORE_ID}/schedule",
+        json={
+            "operating": {
+                "hours": [{"days": [1, 2, 3, 4, 5], "open": "09:00", "close": "22:00"}],
+                "special_days": [{"date": "2026-07-15", "kind": "closed", "label": "정기휴무"}],
+                "closed_on_holidays": True,
+            },
+            "temperature": {
+                "default_c": 24.0,
+                "peaks": [{"start": "12:00", "end": "14:00", "target_c": 23.0}],
+            },
+        },
+    )
+
+    assert_wire("dashboard_save_store_schedule", response)
+
+
+def test_wire_dashboard_get_control_status(wire_app, client):
+    stub(
+        wire_app,
+        get_get_control_status_usecase,
+        ControlStatusResult(
+            phase="controlling",
+            active_overrides=[OVERRIDE],
+            scheduled_overrides=[],
+            zones=[{"name": "1층 홀", "temp": 25.5}],
+        ),
+    )
+
+    assert_wire("dashboard_get_control_status", client.get(f"{BASE}/stores/{STORE_ID}/control"))
+
+
+def test_wire_dashboard_list_overrides(wire_app, client):
+    bind(wire_app, get_manage_override_usecase, StubManageOverrideUsecase(OVERRIDE))
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/control/overrides")
+
+    assert_wire("dashboard_list_overrides", response)
+
+
+def test_wire_dashboard_create_override(wire_app, client):
+    bind(wire_app, get_manage_override_usecase, StubManageOverrideUsecase(OVERRIDE))
+
+    response = client.post(
+        f"{BASE}/stores/{STORE_ID}/control/overrides",
+        json={"kind": "setpoint", "payload": {"target_temp_c": 23.0}},
+    )
+
+    assert_wire("dashboard_create_override", response)
+
+
+def test_wire_dashboard_cancel_override(wire_app, client):
+    bind(wire_app, get_manage_override_usecase, StubManageOverrideUsecase(OVERRIDE))
+
+    response = client.delete(f"{BASE}/stores/{STORE_ID}/control/overrides/{OVERRIDE_ID}")
+
+    assert_wire("dashboard_cancel_override", response)
+
+
+# ---------------------------------------------------------------------------
+# 에러 응답 (대표 케이스)
+# ---------------------------------------------------------------------------
+
+
+def test_wire_dashboard_store_not_found_error(wire_app, client):
+    stub(
+        wire_app,
+        get_dashboard_store_detail_usecase,
+        raises=AppException(DashboardErrorCode.STORE_NOT_FOUND),
+    )
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}")
+
+    assert_wire("dashboard_store_not_found", response, status_code=404)
+
+
+def test_wire_dashboard_aircon_not_found_error(wire_app, client):
+    # 라우터가 None을 받고 스스로 AppException을 올리는 경로.
+    stub(wire_app, get_aircon_detail_usecase, None)
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/aircons/{AIRCON_ID}")
+
+    assert_wire("dashboard_aircon_not_found", response, status_code=404)
+
+
+def test_wire_dashboard_path_uuid_validation_error(wire_app, client):
+    # UUID를 요구하는 path 파라미터에 비-UUID를 넣으면 422 envelope.
+    # 유스케이스 provider도 덮는다 — FastAPI가 path 검증 실패와 무관하게 Depends를
+    # 먼저 해석하므로, 안 덮으면 컨테이너 부재 500이 422를 가린다.
+    stub(wire_app, get_list_aircons_with_nodes_usecase, [])
+
+    response = client.get(f"{BASE}/stores/not-a-uuid/aircons")
+
+    assert_wire("dashboard_path_uuid_validation_error", response, status_code=422)

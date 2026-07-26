@@ -1,0 +1,1 @@
+{"status":422,"code":"VALIDATION_ERROR","error":"Unprocessable Entity","timestamp":"2026-07-01T12:00:00+00:00","message":"path.store_id: Input should be a valid UUID, invalid character: found `n` at 1","path":"/api/v1/dashboard/stores/not-a-uuid/aircons"}

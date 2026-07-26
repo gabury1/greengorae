@@ -1,0 +1,1 @@
+{"status":200,"data":[{"id":1,"hub_id":"AA:BB:CC:DD:EE:01","node_id":"AA:BB:CC:DD:EE:11","node_type":"SENSOR_NODE","temperature":25.5,"humidity":48.0,"lux":null,"battery_voltage":3.7,"ble_rssi":-60,"wifi_rssi":-52,"free_heap":120000,"uptime_ms":987654,"timestamp":"2026-07-01T12:00:00+00:00"}],"message":null}
