@@ -1,11 +1,12 @@
 """`aircons`/`hubs`/`nodes` declarative 모델.
 
 - FK: `NodeRow.aircon_id → aircons.id`, `NodeRow.hub_id → hubs.id` 유지(AirconRow/HubRow 둘 다
-  이 파일 안에서 함께 매핑돼 같은 Base.metadata에서 즉시 해소).
-- `AirconRow.store_id`/`HubRow.store_id`에는 FK를 붙이지 않는다 — 이미 수렴한 이 파일에
-  store FK를 소급 추가하지 않는다(최소 변경 — DB FK는 마이그레이션이 보장).
-- DB CHECK/부분 UNIQUE/UNIQUE 제약은 ORM에 미러링하지 않는다(DB가 강제 — 중복 선언은
-  2번째 진실원). 컬럼 타입/nullable/server_default만 맞춘다.
+  이 파일 안에서 함께 매핑돼 같은 Base.metadata에서 즉시 해소). `AirconRow.store_id →
+  stores.id`·`HubRow.store_id → stores.id`도 D25로 ORM에 선언한다(orm/store.py가 StoreRow를
+  매핑한 뒤에야 해소되는 크로스파일 FK — 문자열 대상이라 import 순서 무관, sorted_tables
+  정렬 시점엔 배럴이 전 엔티티 등록을 보장).
+- DB CHECK/부분 UNIQUE/UNIQUE 제약을 `__table_args__`에 미러링한다(D25 — ORM이
+  스키마 진실원).
 - `relationship()` 없음 — device graph read는 raw 유지.
 """
 
@@ -16,7 +17,17 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import DateTime, ForeignKey, Numeric, Text, func, text
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Numeric,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import DOUBLE_PRECISION
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -27,9 +38,14 @@ class AirconRow(Base):
     """`aircons` 테이블 — 에어컨 장치."""
 
     __tablename__ = "aircons"
+    __table_args__ = (
+        UniqueConstraint("store_id", "name", name="uq_aircons_store_id_name"),
+        CheckConstraint("rated_kw is null or rated_kw > 0", name="ck_aircons_rated_kw"),
+        CheckConstraint("status IN ('ACTIVE', 'INACTIVE', 'MAINTENANCE')", name="ck_aircons_status"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
-    store_id: Mapped[uuid.UUID]  # stores 미매핑 — 모듈 docstring 참조
+    store_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("stores.id"))
     name: Mapped[str] = mapped_column(Text)
     brand: Mapped[str] = mapped_column(Text)
     protocol: Mapped[str] = mapped_column(Text)
@@ -45,10 +61,14 @@ class HubRow(Base):
     """`hubs` 테이블 — 매장 게이트웨이(ESP32) 장치."""
 
     __tablename__ = "hubs"
+    __table_args__ = (
+        UniqueConstraint("mac_address", name="uq_hubs_mac_address"),
+        CheckConstraint("status IN ('ONLINE', 'OFFLINE', 'PROVISIONING')", name="ck_hubs_status"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     # store_id: 매장 배정 전 MQTT 연결이 먼저 온다(20260608_0001) — nullable.
-    store_id: Mapped[Optional[uuid.UUID]] = mapped_column(default=None)  # stores 미매핑
+    store_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("stores.id"), default=None)
     name: Mapped[str] = mapped_column(Text)
     mac_address: Mapped[str] = mapped_column(Text)
     firmware_version: Mapped[str] = mapped_column(Text)
@@ -63,6 +83,18 @@ class NodeRow(Base):
     """`nodes` 테이블 — 허브에 붙는 센서/IR 노드."""
 
     __tablename__ = "nodes"
+    __table_args__ = (
+        UniqueConstraint("mac_address", name="uq_nodes_mac_address"),
+        Index(
+            "uq_nodes_active_aircon_type",
+            "aircon_id",
+            "node_type",
+            unique=True,
+            postgresql_where=text("aircon_id is not null and status in ('ONLINE', 'PROVISIONING')"),
+        ),
+        CheckConstraint("node_type IN ('SENSOR_NODE', 'IR_NODE')", name="ck_nodes_node_type"),
+        CheckConstraint("status IN ('ONLINE', 'OFFLINE', 'PROVISIONING')", name="ck_nodes_status"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     # aircon_id: 노드가 허브에 먼저 붙고 에어컨 페어링은 나중(20260608_0001) — nullable.

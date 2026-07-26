@@ -8,8 +8,8 @@
   FK 대상은 지연 해석이라 import 순서는 무관하지만, sorted_tables 정렬 시점엔 대상 테이블이
   같은 Base.metadata에 등록돼 있어야 NoReferencedTableError를 피한다 — 배럴(orm/__init__.py)이
   전 엔티티 전량 등록을 보장한다.
-- DB CHECK/부분 UNIQUE 제약은 ORM에 미러링하지 않는다(DB가 강제 — 중복 선언은 2번째
-  진실원). 컬럼 타입/nullable/server_default만 맞춘다.
+- DB CHECK/UNIQUE/부분 UNIQUE 제약을 `__table_args__`에 미러링한다(D25 — ORM이
+  스키마 진실원).
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, ForeignKey, Text, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Text, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.adapters.outbound.persistence.orm.base import Base
@@ -28,6 +28,20 @@ class StoreInvitationRow(Base):
     """`store_invitations` 테이블 — 매장 연결키(초대코드) 해시 저장."""
 
     __tablename__ = "store_invitations"
+    __table_args__ = (
+        UniqueConstraint("code_hash", name="uq_store_invitations_code_hash"),
+        Index(
+            "uq_store_invitations_open_per_store_role",
+            "store_id",
+            "invite_role",
+            unique=True,
+            postgresql_where=text("used_at is null and revoked_at is null"),
+        ),
+        CheckConstraint(
+            "invite_role IN ('owner', 'manager', 'staff', 'viewer')",
+            name="ck_store_invitations_invite_role",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     store_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("stores.id"))

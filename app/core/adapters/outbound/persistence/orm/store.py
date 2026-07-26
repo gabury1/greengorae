@@ -3,8 +3,7 @@
 - StoreRow가 이 파일에서 처음 매핑돼, 다른 파일의 `*.store_id → stores.id` FK가 해소된다.
 - JSONB 컬럼(`business_hours`/`schedule`)은 값 전체 재할당이라
   `MutableDict.as_mutable(...)`이 불필요.
-- DB CHECK/부분 UNIQUE 제약은 ORM에 미러링하지 않는다(DB가 강제 — 중복 선언은 2번째
-  진실원). 컬럼 타입/nullable/server_default만 맞춘다.
+- DB CHECK 제약을 `__table_args__`에 미러링한다(D25 — ORM이 스키마 진실원).
 - `relationship()` 없음.
 """
 
@@ -15,7 +14,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Optional
 
-from sqlalchemy import Boolean, DateTime, Integer, Numeric, Text, func, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Integer, Numeric, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -34,6 +33,14 @@ class StoreRow(Base):
     """`stores` 테이블 — 매장. 이 파일에서 최초 매핑(위 모듈 docstring 참조)."""
 
     __tablename__ = "stores"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('ACTIVE', 'INACTIVE', 'ONBOARDING', 'ARCHIVED')",
+            name="ck_stores_status",
+        ),
+        CheckConstraint("floor_area_m2 is null or floor_area_m2 > 0", name="ck_stores_floor_area_m2"),
+        CheckConstraint("aircon_count >= 0", name="ck_stores_aircon_count"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(Text)

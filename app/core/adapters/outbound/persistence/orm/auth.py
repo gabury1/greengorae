@@ -5,8 +5,7 @@
   클래스를 import 재사용한다.
 - FK: `RefreshTokenRow.member_id → members.id` 유지(members는 orm/member.py가 먼저 매핑) —
   두 파일이 orm/base.py의 공통 `Base` 하나를 공유하므로 크로스파일 FK가 해소된다.
-- DB CHECK/부분 UNIQUE 제약은 ORM에 미러링하지 않는다(DB가 강제 — 중복 선언은 2번째
-  진실원). 컬럼 타입/nullable/server_default만 맞춘다.
+- DB 부분 UNIQUE 제약을 `__table_args__`에 미러링한다(D25 — ORM이 스키마 진실원).
 - `store_invitations`(`StoreInvitationRow`)는 member 소유라 orm/invitation.py로 옮겼다.
 """
 
@@ -16,16 +15,24 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, ForeignKey, func
+from sqlalchemy import DateTime, ForeignKey, Index, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.adapters.outbound.persistence.orm.base import Base
 
 
 class RefreshTokenRow(Base):
-    """`refresh_tokens` 테이블 — member당 활성 토큰 1개(부분 UNIQUE는 DB가 강제)."""
+    """`refresh_tokens` 테이블 — member당 활성 토큰 1개(부분 UNIQUE로 강제)."""
 
     __tablename__ = "refresh_tokens"
+    __table_args__ = (
+        Index(
+            "uq_refresh_tokens_active_member",
+            "member_id",
+            unique=True,
+            postgresql_where=text("revoked_at is null"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     member_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("members.id"))

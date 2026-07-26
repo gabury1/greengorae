@@ -279,5 +279,3 @@ class TransferStoreOwnerRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     member_id: UUID
-
-
