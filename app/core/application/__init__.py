@@ -17,7 +17,6 @@ from app.core.application.auth import (
 )
 from app.core.application.control import (
     GetControlStatusUsecase,
-    ManageOverrideUsecase,
     ManualControlUsecase,
 )
 from app.core.application.device import (
@@ -122,7 +121,6 @@ __all__ = [
     "HubStatusUsecase",
     "JoinStoreUsecase",
     "LogoutUsecase",
-    "ManageOverrideUsecase",
     "ManualControlUsecase",
     "PairNodesWithAirconUsecase",
     "RefreshTokenUsecase",

@@ -10,7 +10,7 @@
 (입력 계약만 정의, 조율은 상위 레이어 몫).
 """
 
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 from typing import Any, Literal, Optional
 from uuid import UUID
@@ -281,25 +281,3 @@ class TransferStoreOwnerRequest(BaseModel):
     member_id: UUID
 
 
-class CreateOverrideRequest(BaseModel):
-    """오버라이드 생성 요청. effective_from 생략 시 서버 now 주입."""
-
-    # HACK: 대시보드 전격 수정 전까지 임시 다리. FE(greengorae-dashboard)가 열분석 버튼
-    # 제거하면 이 probe 410 처리 전부 삭제 — kind Literal도 off/on/setpoint로 되돌릴 것.
-    # "probe"는 DTO 레벨에서는 받아주고(422 방지), ManageOverrideUsecase.create에서 410으로 거절한다.
-    kind: Literal["off", "on", "setpoint", "probe"]
-    payload: Optional[dict[str, Any]] = None
-    effective_from: Optional[datetime] = None
-    effective_until: Optional[datetime] = None  # setpoint는 서버 계산, FE 값 무시
-
-    @model_validator(mode="after")
-    def validate_setpoint_payload(self) -> "CreateOverrideRequest":
-        # setpoint일 때만 payload.target_temp_c 필수 + 물리적 안전범위(18~30℃) 강제.
-        # 냉난방 오작동/장비 보호를 위해 입력 경계에서 못 박는다 (도메인까지 흘려보내지 않음).
-        if self.kind == "setpoint":
-            if self.payload is None or self.payload.get("target_temp_c") is None:
-                raise ValueError("setpoint 오버라이드는 payload.target_temp_c가 필수입니다")
-            temp = self.payload["target_temp_c"]
-            if not (18.0 <= float(temp) <= 30.0):
-                raise ValueError(f"target_temp_c 범위 오류: {temp} (허용: 18~30℃)")
-        return self

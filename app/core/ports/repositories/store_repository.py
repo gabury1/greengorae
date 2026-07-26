@@ -7,8 +7,11 @@
   · AirconService.create / HubService.register / CreateWorkOrderUsecase —
     매장 선행 존재 검증에 store_exists 를 쓴다.
   · app.core.application.store.* — 매장 등록·조회·설정·스케줄 능력을 쓴다.
-  · ManageOverrideUsecase — 오버라이드 생성 가드에 매장 스케줄을 읽는다.
   · app.core.ports.contracts.* (매장/대시보드 read model), domain.models StoreSchedule·TemperatureRange.
+
+WHY get_store_schedule 협력자가 하나 줄었나: ManageOverrideUsecase(오버라이드 생성 가드가
+매장 스케줄을 읽던 유일한 프로덕션 호출자)는 「사용처 0 경로 정리」(작업 R, 2026-07-27)로
+철거됐다. 상세: postgres_store_repository.py의 save_store_schedule 주석 참조.
 """
 
 from typing import Optional, Protocol
@@ -137,7 +140,7 @@ class StoreRepository(Protocol):
         따라서 호출자가 이 쓰기를 다른 쓰기와 원자적으로 묶을 수 없다. 스케줄 저장과
         함께 무언가를 더 써야 하면(감사 행 INSERT·business_hours 동기화 등) 호출부에서
         두 번 부르지 말고 **묶어줄 repo 메서드를 새로 만들어라** — 이 레포가 원자성이
-        필요할 때 쓰는 방식이다(`work_order_repository.complete_work_order`·`control_override_repository`
-        참조, 둘 다 "단일 트랜잭션"을 계약으로 명시한다).
+        필요할 때 쓰는 방식이다(`work_order_repository.complete_work_order` 참조,
+        "단일 트랜잭션"을 계약으로 명시한다).
         """
         ...

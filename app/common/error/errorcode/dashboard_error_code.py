@@ -43,17 +43,6 @@ class DashboardErrorCode(BaseErrorCode):
         HTTPStatus.BAD_REQUEST,
         "같은 타입의 노드를 한 요청에 중복으로 페어링할 수 없습니다",
     )
-    OVERRIDE_NOT_FOUND = (HTTPStatus.NOT_FOUND, "오버라이드를 찾을 수 없습니다")
-    OVERRIDE_ALREADY_TERMINAL = (HTTPStatus.UNPROCESSABLE_ENTITY, "이미 완료 또는 취소된 오버라이드입니다")
-    OVERRIDE_OUTSIDE_BUSINESS_HOURS = (
-        HTTPStatus.UNPROCESSABLE_ENTITY,
-        "영업 외 시간에는 setpoint 오버라이드를 생성할 수 없습니다",
-    )
-    # HACK: 대시보드 전격 수정 전까지 임시 다리. FE(greengorae-dashboard)가 열분석 버튼
-    # 제거하면 이 probe 410 처리 전부 삭제 — kind Literal도 off/on/setpoint로 되돌릴 것.
-    # WHY 410 GONE: 404(없음)가 아니라 "한때 있었으나 영구 폐기됨"을 FE에 명확히 신호해
-    # 재시도·캐시가 아니라 UI 제거를 유도하기 위함.
-    OVERRIDE_PROBE_DISCONTINUED = (HTTPStatus.GONE, "열분석(probe) 기능이 종료되었습니다")
     WORK_ORDER_NOT_FOUND = (HTTPStatus.NOT_FOUND, "설치 작업을 찾을 수 없습니다")
     WORK_ORDER_ALREADY_CLOSED = (HTTPStatus.CONFLICT, "이미 완료 또는 취소된 설치 작업입니다")
     WORK_ORDER_EMPTY_DEVICES = (HTTPStatus.UNPROCESSABLE_ENTITY, "설치할 장치가 없습니다")

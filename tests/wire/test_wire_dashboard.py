@@ -46,7 +46,6 @@ from app.common.dependencies import (
     get_list_unassigned_nodes_usecase,
     get_list_unregistered_hubs_usecase,
     get_list_work_orders_usecase,
-    get_manage_override_usecase,
     get_pair_nodes_with_aircon_usecase,
     get_register_hub_usecase,
     get_revoke_store_invitation_usecase,
@@ -63,7 +62,6 @@ from app.common.dependencies import (
 from app.common.error import AppException, DashboardErrorCode
 from app.core.application.control.get_control_status_usecase import ControlStatusResult
 from app.core.domain.models.auth.read_models import StoreInvitationIssued, StoreInvitationRevoked
-from app.core.domain.models.control.control_override import ControlOverride
 from app.core.domain.models.dashboard import DashboardManualControlResult, DashboardSavingsEstimate
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.enums.device_status import DeviceStatus
@@ -118,7 +116,6 @@ from tests.wire.conftest import (
     MEMBER_UUID,
     MEMBERSHIP_ID,
     MEMBERSHIP_UUID,
-    OVERRIDE_ID,
     SENSOR_NODE_ID,
     SENSOR_NODE_UUID,
     STORE_ID,
@@ -127,7 +124,6 @@ from tests.wire.conftest import (
     WORK_ORDER_UUID,
     assert_wire,
     astub,
-    bind,
     stub,
 )
 
@@ -237,16 +233,6 @@ SCHEDULE = StoreSchedule(
     ),
 )
 
-OVERRIDE = ControlOverride(
-    id=OVERRIDE_ID,
-    store_id=STORE_ID,
-    kind="setpoint",
-    payload={"target_temp_c": 23.0},
-    effective_from=DT,
-    effective_until=DT2,
-    status="active",
-)
-
 WORK_ORDER_DEVICE_UUID = UUID("019700aa-0000-7000-8000-000000000032")
 
 WORK_ORDER_DETAIL = WorkOrderDetailView(
@@ -274,22 +260,6 @@ WORK_ORDER_DETAIL = WorkOrderDetailView(
         )
     ],
 )
-
-
-class StubManageOverrideUsecase:
-    """ManageOverrideUsecase는 execute가 아니라 list/create/cancel 3메서드 계약이다."""
-
-    def __init__(self, override: ControlOverride):
-        self.override = override
-
-    def list_overrides(self, store_id, statuses):
-        return [self.override]
-
-    def create(self, store_id, *, kind, payload=None, effective_from=None, effective_until=None):
-        return self.override
-
-    def cancel(self, store_id, override_id):
-        return self.override.model_copy(update={"status": "cancelled"})
 
 
 # ---------------------------------------------------------------------------
@@ -929,7 +899,7 @@ def test_wire_dashboard_cancel_work_order(wire_app, client):
 
 
 # ---------------------------------------------------------------------------
-# schedule / control overrides
+# schedule / control status
 # ---------------------------------------------------------------------------
 
 
@@ -966,40 +936,11 @@ def test_wire_dashboard_get_control_status(wire_app, client):
         get_get_control_status_usecase,
         ControlStatusResult(
             phase="controlling",
-            active_overrides=[OVERRIDE],
-            scheduled_overrides=[],
             zones=[{"name": "1층 홀", "temp": 25.5}],
         ),
     )
 
     assert_wire("dashboard_get_control_status", client.get(f"{BASE}/stores/{STORE_ID}/control"))
-
-
-def test_wire_dashboard_list_overrides(wire_app, client):
-    bind(wire_app, get_manage_override_usecase, StubManageOverrideUsecase(OVERRIDE))
-
-    response = client.get(f"{BASE}/stores/{STORE_ID}/control/overrides")
-
-    assert_wire("dashboard_list_overrides", response)
-
-
-def test_wire_dashboard_create_override(wire_app, client):
-    bind(wire_app, get_manage_override_usecase, StubManageOverrideUsecase(OVERRIDE))
-
-    response = client.post(
-        f"{BASE}/stores/{STORE_ID}/control/overrides",
-        json={"kind": "setpoint", "payload": {"target_temp_c": 23.0}},
-    )
-
-    assert_wire("dashboard_create_override", response)
-
-
-def test_wire_dashboard_cancel_override(wire_app, client):
-    bind(wire_app, get_manage_override_usecase, StubManageOverrideUsecase(OVERRIDE))
-
-    response = client.delete(f"{BASE}/stores/{STORE_ID}/control/overrides/{OVERRIDE_ID}")
-
-    assert_wire("dashboard_cancel_override", response)
 
 
 # ---------------------------------------------------------------------------

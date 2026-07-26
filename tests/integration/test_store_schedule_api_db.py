@@ -1,8 +1,8 @@
-"""TG-148 사이클2 통합 테스트 — Store Schedule + Control Overrides API.
+"""TG-148 사이클2 통합 테스트 — Store Schedule API.
 
 로컬 Postgres(compose)가 떠 있을 때만 실행 — 없으면 skip.
 가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
-Alembic head(20260703_0001 포함)까지 마이그레이션이 적용돼 있어야 한다.
+Alembic head까지 마이그레이션이 적용돼 있어야 한다.
 
 시나리오:
   V1  PUT /schedule — 유효한 스케줄 저장 → 200 + 재조회 일치
@@ -14,13 +14,12 @@ Alembic head(20260703_0001 포함)까지 마이그레이션이 적용돼 있어�
   V7  GET /schedule — 저장 후 재조회 일치
   V8  PUT /schedule — 과거 special_days 자동 제거
   V9  GET /schedule — 매장 없음 → 404
-
-  O1  POST /control/overrides kind=off → 201(status='active' or 'scheduled')
-  O2  GET  /control/overrides → 목록 조회
-  O3  DELETE /control/overrides/{id} → status='cancelled'
-  O4  POST /control/overrides kind=setpoint payload 있음 → 생성
   O6  GET  /control → 현재 상태 조회 (phase는 항상 'controlling' 고정)
-  O7  POST /control/overrides kind=setpoint, 영업 외 → 422 (09 시나리오 O4)
+
+WHY Override 시나리오(O1~O4·O7·O9)가 없나: control_override 계열(도메인·포트·저장소·
+ManageOverrideUsecase)은 「사용처 0 경로 정리」(작업 R, 2026-07-27)로 철거됐다.
+O6만 남긴 이유는 GetControlStatusUsecase 자체는 살아 있는 경로라서다(override 필드만
+빠졌다).
 """
 
 from __future__ import annotations
@@ -35,23 +34,18 @@ from sqlalchemy.orm import sessionmaker
 
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.dashboard_router import dashboard_router
-from app.core.adapters.outbound.persistence.postgres_control_override_repository import (
-    PostgresControlOverrideRepository,
-)
 from app.core.adapters.outbound.persistence.postgres_control_zone_repository import (
     PostgresControlZoneRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 from app.core.application.control.get_control_status_usecase import GetControlStatusUsecase
 from app.core.application.store import GetStoreScheduleUsecase
-from app.core.application.control.manage_override_usecase import ManageOverrideUsecase
 from app.core.application.store import SaveStoreScheduleUsecase
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
 from app.common.dependencies import (
     get_dashboard_admin_session,
     get_get_control_status_usecase,
     get_get_store_schedule_usecase,
-    get_manage_override_usecase,
     get_save_store_schedule_usecase,
 )
 
@@ -70,9 +64,7 @@ FAKE_SESSION = DashboardAdminSession(member_id="test", email="test@test.com")
 
 
 def _make_engine():
-    return make_integration_engine(
-        DB_URL, required_tables={"control_overrides": "migration 20260703_0001 not applied yet"}
-    )
+    return make_integration_engine(DB_URL)
 
 
 def _ensure_store(engine) -> None:
@@ -92,10 +84,6 @@ def _ensure_store(engine) -> None:
 def _cleanup(engine) -> None:
     with engine.begin() as conn:
         conn.execute(
-            text("DELETE FROM control_overrides WHERE store_id = cast(:id as uuid)"),
-            {"id": str(STORE_ID)},
-        )
-        conn.execute(
             text("DELETE FROM stores WHERE id = cast(:id as uuid)"),
             {"id": str(STORE_ID)},
         )
@@ -104,18 +92,10 @@ def _cleanup(engine) -> None:
 def _build_client(engine) -> TestClient:
     store_repo = PostgresStoreRepository(sessionmaker(engine))
     zone_repo = PostgresControlZoneRepository(sessionmaker(engine))
-    override_repo = PostgresControlOverrideRepository(engine)
 
     get_schedule_uc = GetStoreScheduleUsecase(store_repo)
     save_schedule_uc = SaveStoreScheduleUsecase(store_repo)
-    get_status_uc = GetControlStatusUsecase(
-        override_repo=override_repo,
-        zone_repository=zone_repo,
-    )
-    manage_uc = ManageOverrideUsecase(
-        override_repo=override_repo,
-        store_repository=store_repo,
-    )
+    get_status_uc = GetControlStatusUsecase(zone_repository=zone_repo)
 
     app = FastAPI()
     register_error_handlers(app)
@@ -125,7 +105,6 @@ def _build_client(engine) -> TestClient:
     app.dependency_overrides[get_get_store_schedule_usecase] = lambda: get_schedule_uc
     app.dependency_overrides[get_save_store_schedule_usecase] = lambda: save_schedule_uc
     app.dependency_overrides[get_get_control_status_usecase] = lambda: get_status_uc
-    app.dependency_overrides[get_manage_override_usecase] = lambda: manage_uc
 
     return TestClient(app)
 
@@ -287,141 +266,15 @@ def test_v9_get_schedule_store_not_found(client):
 
 
 # ────────────────────────────────────────────────────────────────────────────
-# O1~O6 : Override CRUD 왕복
+# O6 : GET /control
 # ────────────────────────────────────────────────────────────────────────────
 
 
-def test_o1_create_off_override(client):
-    """O1: kind=off 생성 → 200, status active 또는 scheduled."""
-    resp = client.post(
-        f"{_BASE}/control/overrides",
-        json={"kind": "off"},
-    )
-    assert resp.status_code == 200
-    data = resp.json()["data"]
-    assert data["kind"] == "off"
-    assert data["status"] in ("active", "scheduled")
-    assert data["effective_until"] is None
-
-
-def test_o2_list_overrides(client):
-    """O2: 생성 후 목록 조회."""
-    client.post(f"{_BASE}/control/overrides", json={"kind": "off"})
-    resp = client.get(f"{_BASE}/control/overrides")
-    assert resp.status_code == 200
-    items = resp.json()["data"]
-    assert any(o["kind"] == "off" for o in items)
-
-
-def test_o3_cancel_override(client):
-    """O3: 생성 후 DELETE → status='cancelled'."""
-    create_resp = client.post(
-        f"{_BASE}/control/overrides",
-        json={"kind": "on", "effective_until": "2099-12-31T23:00:00+09:00"},
-    )
-    assert create_resp.status_code == 200
-    override_id = create_resp.json()["data"]["id"]
-
-    del_resp = client.delete(f"{_BASE}/control/overrides/{override_id}")
-    assert del_resp.status_code == 200
-    assert del_resp.json()["data"]["status"] == "cancelled"
-
-
-def test_o4_create_setpoint_override(client):
-    """O4: kind=setpoint → effective_until이 서버 계산 영업종료 시각.
-
-    실행 시각 비결정성 제거: 오늘을 special_day(custom 00:00~24:00)로 고정
-    → 항상 영업 중(가드 통과) + close="24:00" → effective_until = 당일 KST 자정(익일 00:00).
-    """
-    from datetime import datetime, timedelta
-    from zoneinfo import ZoneInfo
-
-    KST = ZoneInfo("Asia/Seoul")
-    today = datetime.now(KST).date()
-
-    always_open_today = {
-        **_VALID_SCHEDULE,
-        "operating": {
-            **_VALID_SCHEDULE["operating"],
-            "special_days": [
-                {
-                    "date": today.isoformat(),
-                    "kind": "custom",
-                    "open": "00:00",
-                    "close": "24:00",
-                    "label": "테스트 상시영업",
-                },
-            ],
-        },
-    }
-    put_resp = client.put(f"{_BASE}/schedule", json=always_open_today)
-    assert put_resp.status_code == 200
-
-    resp = client.post(
-        f"{_BASE}/control/overrides",
-        json={"kind": "setpoint", "payload": {"target_temp_c": 22.0}},
-    )
-    assert resp.status_code == 200
-    data = resp.json()["data"]
-    assert data["kind"] == "setpoint"
-    assert data["payload"]["target_temp_c"] == 22.0
-    assert data["effective_until"] is not None
-
-    # effective_until 파싱 및 정확성 검증
-    until_dt = datetime.fromisoformat(data["effective_until"])
-    assert until_dt.tzinfo is not None, "effective_until must be tz-aware"
-    until_kst = until_dt.astimezone(KST)
-
-    # close="24:00" → 당일 KST 자정(익일 00:00)
-    assert until_kst.date() == today + timedelta(days=1)
-    assert (until_kst.hour, until_kst.minute, until_kst.second) == (0, 0, 0)
-
-
 def test_o6_get_control_status(client):
-    """O6: GET /control → phase + overrides + zones 반환. phase는 항상 'controlling' 고정."""
+    """O6: GET /control → phase + zones 반환. phase는 항상 'controlling' 고정."""
     resp = client.get(f"{_BASE}/control")
     assert resp.status_code == 200
     data = resp.json()["data"]
     assert "phase" in data
-    assert "active_overrides" in data
-    assert "scheduled_overrides" in data
     assert "zones" in data
     assert data["phase"] == "controlling"
-
-
-def test_o7_setpoint_rejected_outside_business_hours(client):
-    """O7 (09-O4): 영업 외 시간 setpoint → 422. off는 허용."""
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-
-    today = datetime.now(ZoneInfo("Asia/Seoul")).date().isoformat()
-    closed_today = {
-        **_VALID_SCHEDULE,
-        "operating": {
-            **_VALID_SCHEDULE["operating"],
-            "special_days": [{"date": today, "kind": "closed", "label": "임시휴무"}],
-        },
-    }
-    put_resp = client.put(f"{_BASE}/schedule", json=closed_today)
-    assert put_resp.status_code == 200
-
-    # setpoint → 422 (영업 외 온도 조정은 무의미 — 성공처럼 보이면 안 됨)
-    resp = client.post(
-        f"{_BASE}/control/overrides",
-        json={"kind": "setpoint", "payload": {"target_temp_c": 22.0}},
-    )
-    assert resp.status_code == 422
-
-    # off는 영업 외에도 허용 (킬 스위치)
-    off_resp = client.post(f"{_BASE}/control/overrides", json={"kind": "off"})
-    assert off_resp.status_code == 200
-
-
-def test_o9_probe_kind_rejected_as_gone(client):
-    """kind=probe는 410 Gone 임시 다리로 거절된다.
-
-    HACK 다리(OVERRIDE_PROBE_DISCONTINUED): FE가 열분석 버튼을 제거하고
-    다리를 철거하면 이 테스트도 함께 삭제할 것.
-    """
-    resp = client.post(f"{_BASE}/control/overrides", json={"kind": "probe"})
-    assert resp.status_code == 410

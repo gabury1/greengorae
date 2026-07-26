@@ -10,7 +10,7 @@
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Generic, Literal, Optional, TypeVar
+from typing import Generic, Literal, Optional, TypeVar
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -284,16 +284,6 @@ class StoreScheduleResponse(BaseModel):
     temperature: TemperatureScheduleResponse
 
 
-class ControlOverrideResponse(BaseModel):
-    id: str
-    store_id: str
-    kind: str
-    payload: Optional[dict[str, Any]] = None  # 오버라이드 종류별 자유 형태 파라미터
-    effective_from: datetime
-    effective_until: Optional[datetime] = None  # None이면 무기한(수동 해제 전까지) 유효
-    status: str
-
-
 class ZoneSummaryResponse(BaseModel):
     name: str
     temp: float
@@ -301,6 +291,4 @@ class ZoneSummaryResponse(BaseModel):
 
 class ControlStatusResponse(BaseModel):
     phase: str
-    active_overrides: list[ControlOverrideResponse]  # 지금 적용 중
-    scheduled_overrides: list[ControlOverrideResponse]  # 미래 예약분
     zones: list[ZoneSummaryResponse]

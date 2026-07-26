@@ -11,9 +11,9 @@
 
 조립 규약:
     - "구체는 여기서만 안다" — 구체 어댑터 타입 지식은 이 파일에 격리하고, 유스케이스·도메인은
-      포트 타입만 받는다(예: control_override_repository는 ControlOverrideRepository 포트로
-      선언 후 PostgresControlOverrideRepository 주입). 그래서 이 파일만이 모든 레이어를
-      import 해도 되는 예외 지점이다.
+      포트 타입만 받는다(예: store_repo는 StoreRepository 포트로 선언 후
+      PostgresStoreRepository 주입). 그래서 이 파일만이 모든 레이어를 import 해도 되는
+      예외 지점이다.
     - DB 엔진은 프로세스당 하나 — repo(PostgresRepository)가 소유한 엔진을 재사용하고,
       여기서 엔진을 새로 만들지 않는다(sessionmaker도 하나만 만들어 공유).
 
@@ -88,7 +88,6 @@ from app.core.application import (
     ListWorkOrdersUsecase,
     GetWorkOrderDetailUsecase,
     LogoutUsecase,
-    ManageOverrideUsecase,
     ManualControlUsecase,
     PairNodesWithAirconUsecase,
     RefreshTokenUsecase,
@@ -122,10 +121,6 @@ from app.core.application.device import (
     SetIntervalUsecase,
     SetProtocolUsecase,
 )
-from app.core.adapters.outbound.persistence.postgres_control_override_repository import (
-    PostgresControlOverrideRepository,
-)
-from app.core.ports.repositories.control_override_repository import ControlOverrideRepository
 from app.core.domain.services import (
     AirconService,
     CommandService,
@@ -144,7 +139,7 @@ _container_logger = logging.getLogger(__name__)
 @dataclass
 class AppContainer:
     # 조립 완료물의 정적 목록. 여기 선언 타입은 되도록 포트/서비스 추상을 향하고
-    # (예: control_override_repository는 포트 타입), 구체 주입은 build 함수가 담당한다.
+    # (예: store_repo는 StoreRepository 포트 타입), 구체 주입은 build 함수가 담당한다.
     settings: Settings
     repo: PostgresRepository
     publisher: MqttPublisher
@@ -207,11 +202,9 @@ class AppContainer:
     reset_hub_usecase: ResetHubUsecase
     test_usecase: TestUsecase
     api_key: str | None
-    control_override_repository: ControlOverrideRepository
     get_store_schedule_usecase: GetStoreScheduleUsecase
     save_store_schedule_usecase: SaveStoreScheduleUsecase
     get_control_status_usecase: GetControlStatusUsecase
-    manage_override_usecase: ManageOverrideUsecase
     create_store_usecase: CreateStoreUsecase
 
 
@@ -301,10 +294,6 @@ def build_app_container(settings: Settings) -> AppContainer:
     # upsert 재사용: ON CONFLICT는 last_seen/status/updated_at만 갱신하므로
     # 기존 name·firmware를 덮지 않고, 미등록 허브는 자동 등록되어 안 터진다.
     subscriber.on_hub_status(device_registration.upsert_hub)
-
-    # 포트 타입으로 선언하고 구체 어댑터를 주입 — 이 명시적 어노테이션이
-    # "안쪽은 포트만 안다"는 규칙을 조립 지점에서 문서화한다.
-    control_override_repository: ControlOverrideRepository = PostgresControlOverrideRepository(repo.engine)
 
     list_dashboard_stores_usecase = ListStoresUsecase(store_repo)
 
@@ -416,16 +405,10 @@ def build_app_container(settings: Settings) -> AppContainer:
         ),
         test_usecase=TestUsecase(command_service),
         api_key=settings.api_key or None,
-        control_override_repository=control_override_repository,
         get_store_schedule_usecase=GetStoreScheduleUsecase(store_repo),
         save_store_schedule_usecase=SaveStoreScheduleUsecase(store_repo),
         get_control_status_usecase=GetControlStatusUsecase(
-            override_repo=control_override_repository,
             zone_repository=control_zone_repository,
-        ),
-        manage_override_usecase=ManageOverrideUsecase(
-            override_repo=control_override_repository,
-            store_repository=store_repo,
         ),
         create_store_usecase=CreateStoreUsecase(store_repo),
         create_work_order_usecase=CreateWorkOrderUsecase(work_order_repo, device_repo, store_repo),

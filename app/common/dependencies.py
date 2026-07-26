@@ -58,7 +58,6 @@ from app.core.application import (
     ListUnregisteredHubsUsecase,
     ListWorkOrdersUsecase,
     LogoutUsecase,
-    ManageOverrideUsecase,
     ManualControlUsecase,
     PairNodesWithAirconUsecase,
     RefreshTokenUsecase,
@@ -414,7 +413,3 @@ def get_save_store_schedule_usecase(request: Request) -> SaveStoreScheduleUsecas
 
 def get_get_control_status_usecase(request: Request) -> GetControlStatusUsecase:
     return get_container(request).get_control_status_usecase
-
-
-def get_manage_override_usecase(request: Request) -> ManageOverrideUsecase:
-    return get_container(request).manage_override_usecase

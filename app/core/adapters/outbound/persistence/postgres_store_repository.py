@@ -837,6 +837,15 @@ class PostgresStoreRepository(StoreRepository):
         #   비면 occupied=False라 422 OVERRIDE_OUTSIDE_BUSINESS_HOURS로 막힌다).
         #   상세: docs/superpowers/specs/2026-07-11-rule-based-auto-control-design.md
         #   (§14 비범위 — 별도 PR)
+        #
+        #   UPDATE(작업 R, 2026-07-27): 위 문단이 말하던 "남은 유일한 독자"도 없어졌다.
+        #   ManageOverrideUsecase가 「사용처 0 경로 정리」로 철거되며 OVERRIDE_OUTSIDE_
+        #   BUSINESS_HOURS 에러코드도 raiser 0건이라 함께 삭제했다(dashboard_error_code.py).
+        #   실측: resolve_schedule_state·compute_setpoint_until의 프로덕션 호출자는 이제
+        #   0건 — 호출하는 코드가 남은 곳은 domain/services/__init__.py의 re-export와
+        #   tests/unit/test_store_schedule.py다(그 밖엔 store/values/schedule.py의
+        #   소비처 주석이 이름만 언급한다). 즉 이 컬럼은 지금 어떤 프로덕션 경로도
+        #   읽지 않는다. 원문은 삭제 당시의 판단 근거로 남겨둔다(지우지 않는다).
         schedule_dict = json.loads(schedule.model_dump_json())
         with self.session_factory() as session:
             row = (
