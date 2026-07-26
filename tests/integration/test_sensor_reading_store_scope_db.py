@@ -23,6 +23,9 @@ from app.core.adapters.outbound.persistence.postgres_insights_repository import 
 )
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
+from app.core.adapters.outbound.persistence.postgres_telemetry_repository import (
+    PostgresTelemetryRepository,
+)
 
 from tests.integration.conftest import make_integration_engine
 
@@ -148,7 +151,7 @@ def _pair_then_unpair(engine) -> None:
 
 def test_readings_survive_node_unpair(engine):
     """노드 언페어(aircon_id null) 후에도 매장 readings 조회에 리딩 잔존."""
-    repo = PostgresRepository(engine)
+    repo = PostgresTelemetryRepository(engine)
     _insert_reading(engine, SENSOR_NODE_ID, temperature=24.5)
     _pair_then_unpair(engine)
 
@@ -161,7 +164,7 @@ def test_readings_survive_node_unpair(engine):
 
 def test_readings_exclude_other_store_hub_nodes(engine):
     """타 매장 허브 소속 노드의 리딩은 혼입되지 않는다."""
-    repo = PostgresRepository(engine)
+    repo = PostgresTelemetryRepository(engine)
     _insert_reading(engine, SENSOR_NODE_ID, temperature=24.5)
     _insert_reading(engine, OTHER_SENSOR_NODE_ID, temperature=99.9)
 
@@ -194,11 +197,12 @@ def test_dashboard_reads_raise_when_store_does_not_exist(engine):
     from app.common.error import AppException, DashboardErrorCode
 
     repo = PostgresRepository(engine)
+    telemetry_repo = PostgresTelemetryRepository(engine)
     insights_repo = PostgresInsightsRepository(sessionmaker(_make_engine()))
     missing_store = str(uuid4())
 
     for call in (
-        lambda: repo.list_dashboard_sensor_reading_logs(missing_store),
+        lambda: telemetry_repo.list_dashboard_sensor_reading_logs(missing_store),
         lambda: repo.list_dashboard_command_logs(missing_store),
         lambda: insights_repo.get_dashboard_savings_estimate_inputs(missing_store, "today"),
     ):

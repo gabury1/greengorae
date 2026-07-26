@@ -6,7 +6,7 @@
   - 수신 원본을 runtime.sensor_reports에, 측정값이 있으면 도메인 시계열
     public.sensor_readings에 저장. IR 헬스 리포트(온도 없음)는 시계열 스킵.
   - 수신 이력 조회 제공.
-주요 협력자: SensorRepository(driven 포트, 저장·조회), DeviceRegistrationService(동레이어
+주요 협력자: TelemetryRepository(driven 포트, 저장·조회), DeviceRegistrationService(동레이어
   서비스, 허브/노드 upsert), SensorReport(도메인 값객체). 실제 인프라는 전부 포트 뒤에 있다.
 """
 
@@ -16,7 +16,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from app.core.ports.contracts.sensor_report import SensorReport
-from app.core.ports.repositories.repository import SensorRepository
+from app.core.ports.repositories.telemetry_repository import TelemetryRepository
 
 if TYPE_CHECKING:
     from app.core.domain.services.device.device_registration_service import DeviceRegistrationService
@@ -29,7 +29,7 @@ class ReportService:
 
     def __init__(
         self,
-        repo: SensorRepository,
+        repo: TelemetryRepository,
         device_registration: DeviceRegistrationService,
     ):
         self.repo = repo

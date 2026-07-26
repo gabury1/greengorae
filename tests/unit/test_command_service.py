@@ -53,7 +53,9 @@ class FakeHubService:
 async def test_cmd_id_resumes_from_db_max_after_restart():
     """재시작(새 인스턴스)이어도 DB max 다음 번호부터 채번한다."""
     repo = FakeRepo(max_cmd_id=41)
-    service = CommandService(repo=repo, publisher=FakePublisher(), hub_service=FakeHubService())
+    service = CommandService(
+        repo=repo, telemetry_repo=repo, publisher=FakePublisher(), hub_service=FakeHubService()
+    )
 
     cmd = Command(target="AA:BB:CC:DD:EE:12", type="IR_SEND", payload={"power": "ON"})
     await service.send_command("AA:BB:CC:DD:EE:01", [cmd])
@@ -64,7 +66,9 @@ async def test_cmd_id_resumes_from_db_max_after_restart():
 @pytest.mark.asyncio
 async def test_cmd_id_starts_from_one_on_empty_db():
     repo = FakeRepo(max_cmd_id=0)
-    service = CommandService(repo=repo, publisher=FakePublisher(), hub_service=FakeHubService())
+    service = CommandService(
+        repo=repo, telemetry_repo=repo, publisher=FakePublisher(), hub_service=FakeHubService()
+    )
 
     cmd = Command(target="AA:BB:CC:DD:EE:12", type="IR_SEND", payload={})
     await service.send_command("AA:BB:CC:DD:EE:01", [cmd])
@@ -81,7 +85,9 @@ async def test_send_command_resolves_uuid_to_mac_before_publishing():
     """
     repo = FakeRepo()
     publisher = FakePublisher()
-    service = CommandService(repo=repo, publisher=publisher, hub_service=FakeHubService())
+    service = CommandService(
+        repo=repo, telemetry_repo=repo, publisher=publisher, hub_service=FakeHubService()
+    )
 
     cmd = Command(target="AA:BB:CC:DD:EE:12", type="TEST", payload={})
     await service.send_command(_HUB_UUID, [cmd])
@@ -97,7 +103,9 @@ async def test_send_command_passes_mac_through_unchanged():
     """이미 MAC이면 그대로 발행한다(기존 호출자 동작 보존)."""
     repo = FakeRepo()
     publisher = FakePublisher()
-    service = CommandService(repo=repo, publisher=publisher, hub_service=FakeHubService())
+    service = CommandService(
+        repo=repo, telemetry_repo=repo, publisher=publisher, hub_service=FakeHubService()
+    )
 
     cmd = Command(target="AA:BB:CC:DD:EE:12", type="TEST", payload={})
     await service.send_command(_HUB_MAC, [cmd])

@@ -45,6 +45,7 @@ from app.core.adapters.outbound.persistence.postgres_admin_user_repository impor
 )
 from app.core.adapters.outbound.persistence.postgres_work_order_repository import PostgresWorkOrderRepository
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
+from app.core.adapters.outbound.persistence import dev_seed
 from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
 from app.core.adapters.outbound.persistence.postgres_admin_auth_repository import (
     PostgresAdminAuthRepository,
@@ -56,6 +57,9 @@ from app.core.adapters.outbound.persistence.postgres_feedback_repository import 
 from app.core.adapters.outbound.persistence.postgres_insights_repository import PostgresInsightsRepository
 from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
+from app.core.adapters.outbound.persistence.postgres_telemetry_repository import (
+    PostgresTelemetryRepository,
+)
 from app.core.adapters.outbound.auth.not_configured_dashboard_token_verifier import (
     NotConfiguredAdminTokenVerifier,
 )
@@ -239,6 +243,9 @@ def build_app_container(settings: Settings) -> AppContainer:
             },
         )
         raise
+    # telemetry(sensor_readings·runtime.sensor_reports·runtime.command_logs) 전용 저장소 —
+    # 같은 프로세스 단일 엔진을 재사용한다(위 repo와 별개 자원 아님).
+    telemetry_repo = PostgresTelemetryRepository(engine)
     publisher = MqttPublisher(settings.mqtt_broker_host, settings.mqtt_broker_port)
     subscriber = MqttSubscriber(settings.mqtt_broker_host, settings.mqtt_broker_port)
     # ORM(Session) 기반 저장소는 sessionmaker 를 주입받는다. 별도 엔진을 또 만들지
@@ -260,12 +267,17 @@ def build_app_container(settings: Settings) -> AppContainer:
     insights_repository = PostgresInsightsRepository(session_factory)
     feedback_repository = PostgresFeedbackRepository(session_factory)
     device_registration = DeviceRegistrationService(device_repo)
-    report_service = ReportService(repo=repo, device_registration=device_registration)
+    report_service = ReportService(repo=telemetry_repo, device_registration=device_registration)
     aircon_service = AirconService(device_repo, store_repo)
     node_service = NodeService(device_repo)
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
     hub_service = HubService(device_repo, store_repo)
-    command_service = CommandService(repo=repo, publisher=publisher, hub_service=hub_service)
+    command_service = CommandService(
+        repo=repo,
+        telemetry_repo=telemetry_repo,
+        publisher=publisher,
+        hub_service=hub_service,
+    )
     node_config_service = NodeConfigService()
     # 무상태 도메인 서비스 — 인스턴스 하나를 홈 화면·대시보드 절감 유스케이스가 공유한다.
     savings_estimate_service = SavingsEstimateService()
@@ -275,7 +287,11 @@ def build_app_container(settings: Settings) -> AppContainer:
         session_factory,
         invite_code_hash_secret=settings.invite_code_hash_secret,
     )
-    auth_repository = PostgresAuthRepository(session_factory)
+    # dev_seed_fn 주입: PostgresAuthRepository는 dev_seed 모듈을 모른다(어댑터가 다른
+    # 어댑터를 직접 부르지 않는다) — dev 전용 시드 실행 함수를 여기(조립기)에서만 배선한다.
+    auth_repository = PostgresAuthRepository(
+        session_factory, dev_seed_fn=dev_seed.ensure_dev_membership_context
+    )
     auth_token_service = JwtAuthTokenService(
         settings.jwt_secret_key,
         algorithm=settings.jwt_algorithm,
@@ -293,10 +309,11 @@ def build_app_container(settings: Settings) -> AppContainer:
     )
     work_order_repo = PostgresWorkOrderRepository(session_factory)
     dashboard_admin_repository = PostgresAdminAuthRepository(engine)
-    # 회원 CRUD 어댑터는 멤버십 어댑터를 주입받아 소속 조립·초기 멤버십·마지막 owner 방어 헬퍼를
-    # 재사용한다(멤버십 SQL 단일 소유). 유스케이스는 관심사별로 알맞은 어댑터를 받는다.
+    # 회원 CRUD 어댑터·멤버십 어댑터 둘 다 소속 조회/생성·마지막 owner 방어 로직을
+    # `membership_helpers` 공유 모듈에서 가져다 쓴다(멤버십 SQL 단일 소유) — 서로를
+    # 주입받을 필요가 없다. 유스케이스는 관심사별로 알맞은 어댑터를 받는다.
     admin_membership_repository = PostgresAdminMembershipRepository(engine)
-    admin_user_repository = PostgresAdminUserRepository(engine, admin_membership_repository)
+    admin_user_repository = PostgresAdminUserRepository(engine)
 
     subscriber.on_report(report_service.process_report)
     subscriber.on_ack(command_service.process_ack)
@@ -359,7 +376,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         update_mobile_temperature_range_usecase=UpdateStoreTemperatureRangeUsecase(store_repo),
         list_dashboard_stores_usecase=list_dashboard_stores_usecase,
         get_dashboard_store_detail_usecase=GetStoreDetailUsecase(store_repo),
-        get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(repo),
+        get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(telemetry_repo),
         get_dashboard_commands_logs_usecase=GetCommandsLogsUsecase(repo),
         dashboard_manual_control_usecase=ManualControlUsecase(repo, command_service),
         get_dashboard_savings_estimate_usecase=GetSavingsEstimateUsecase(

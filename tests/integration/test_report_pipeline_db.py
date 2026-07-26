@@ -15,7 +15,9 @@ from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
 from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
-from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.persistence.postgres_telemetry_repository import (
+    PostgresTelemetryRepository,
+)
 from app.core.domain.services.device.device_registration_service import DeviceRegistrationService
 from app.core.domain.services.device.report_service import ReportService
 from app.core.ports.contracts.sensor_report import SensorReport
@@ -55,7 +57,7 @@ def _cleanup(engine) -> None:
 
 
 def test_report_flows_into_runtime_and_public(engine):
-    repo = PostgresRepository(engine)
+    repo = PostgresTelemetryRepository(engine)
     registration = DeviceRegistrationService(PostgresDeviceRepository(sessionmaker(engine)))
     service = ReportService(repo=repo, device_registration=registration)
 

@@ -6,7 +6,8 @@
 - process_ack / get_command_logs: ACK 반영·이력 조회를 포트로 위임.
 
 주요 협력자:
-- SensorRepository(포트): cmd_id seed, CommandLog 저장/조회, ACK 상태 갱신.
+- TelemetryRepository(포트): cmd_id seed, CommandLog 저장/조회, ACK 상태 갱신.
+- SensorRepository(포트): device_commands ACK 상태 갱신(별도 계약, 다른 테이블).
 - CommandPublisher(포트): CommandEnvelope를 MQTT로 발행.
 - HubService(도메인 서비스): 허브 식별자(UUID|MAC)를 발행용 MAC으로 해석.
 - Command·CommandEnvelope·CommandLog(domain.models): 주고받는 데이터 형태.
@@ -21,6 +22,7 @@ from datetime import datetime, timezone
 from app.core.ports.contracts.command import Command, CommandEnvelope
 from app.core.domain.models.record import CommandLog
 from app.core.ports.repositories.repository import SensorRepository
+from app.core.ports.repositories.telemetry_repository import TelemetryRepository
 from app.core.ports.external.message_broker import CommandPublisher
 from app.core.domain.services.device.hub_service import HubService
 
@@ -33,10 +35,13 @@ class CommandService:
     def __init__(
         self,
         repo: SensorRepository,
+        telemetry_repo: TelemetryRepository,
         publisher: CommandPublisher,
         hub_service: HubService,
     ):
+        # device_commands ACK 갱신 전용 — command_logs/cmd_id 채번은 telemetry_repo가 진다.
         self.repo = repo
+        self.telemetry_repo = telemetry_repo
         self.publisher = publisher
         # 허브 식별자 해석을 이 서비스가 직접 소유한다 — 호출자 규율에 맡기지 않기 위함.
         self.hub_service = hub_service
@@ -54,7 +59,7 @@ class CommandService:
         with self._cmd_id_lock:
             if self._cmd_id_counter is None:
                 try:
-                    self._cmd_id_counter = int(self.repo.get_max_cmd_id() or 0)
+                    self._cmd_id_counter = int(self.telemetry_repo.get_max_cmd_id() or 0)
                 except Exception:
                     # seed 실패해도 0 폴백으로 서비스 지속 — 최악의 경우만 pending 충돌 가능.
                     logger.error(
@@ -109,14 +114,14 @@ class CommandService:
 
     def _save_command_logs(self, logs: list[CommandLog]) -> None:
         for log in logs:
-            self.repo.save_command_log(log)
+            self.telemetry_repo.save_command_log(log)
 
     def process_ack(self, hub_id: str, cmd_id: int, success: bool):
         """MQTT ACK 수신 시 명령 상태를 업데이트한다 (pending → success/fail)."""
         # 두 테이블(command_logs / device 상태) 모두 반영 — 이력과 현재상태를 함께 맞춘다.
-        self.repo.update_command_ack(hub_id, cmd_id, success)
+        self.telemetry_repo.update_command_ack(hub_id, cmd_id, success)
         self.repo.update_device_command_ack(hub_id, cmd_id, success)
 
     def get_command_logs(self, hub_id: str, limit: int = 50):
         """허브의 명령 이력을 조회한다."""
-        return self.repo.get_command_logs(hub_id, limit)
+        return self.telemetry_repo.get_command_logs(hub_id, limit)

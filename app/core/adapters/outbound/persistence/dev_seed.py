@@ -12,9 +12,11 @@
 저장소의 모듈 레벨 `_membership_context_select()`를, row→값객체 매핑은
 `PostgresAuthRepository._context()`를 재사용한다.
 
-순환 import 회피: 이 모듈은 `postgres_auth_repository`를 top-level import하고,
-저장소는 이 모듈을 위임 메서드 안에서 지연 import 한다(top-level import 안 함) —
-어느 쪽이 먼저 로드돼도 사이클이 생기지 않는다.
+방향은 한쪽뿐이다: 이 모듈이 `postgres_auth_repository`를 top-level import해 그 SELECT/매퍼를
+재사용한다. 저장소는 이 모듈을 (심지어 지연으로도) import하지 않는다 — dev 시드 실행 함수는
+container가 `PostgresAuthRepository` 생성자에 `dev_seed_fn`으로 주입하고, 저장소는 그 콜러블을
+호출만 한다. dev 전용 모듈이 프로덕션 코드를 아는 방향은 맞지만 그 반대는 아니므로, 두 모듈은
+서로를 부르는 고리 없이 한 방향으로만 의존한다.
 """
 
 from datetime import timedelta

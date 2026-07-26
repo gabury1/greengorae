@@ -131,7 +131,7 @@ def _seed_base(engine):
 
 def _build_client(engine) -> TestClient:
     membership_repo = PostgresAdminMembershipRepository(engine)
-    user_repo = PostgresAdminUserRepository(engine, membership_repo)
+    user_repo = PostgresAdminUserRepository(engine)
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(dashboard_router, prefix="/api/v1")
@@ -780,7 +780,7 @@ def test_list_users_batches_membership_query(db_client):
                 "store_id": STORE_ID,
             },
         )
-    repo = PostgresAdminUserRepository(engine, PostgresAdminMembershipRepository(engine))
+    repo = PostgresAdminUserRepository(engine)
     query_count = 0
 
     def count_query(*_args):

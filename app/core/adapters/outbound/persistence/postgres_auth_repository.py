@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import datetime
 from typing import cast
 from uuid import UUID
@@ -75,9 +76,12 @@ class PostgresAuthRepository:
       공유하고, `_context()`가 orm 엔티티 튜플을 포트 값객체
       `AuthMembershipContext`로 변환한다. `_and_store_id` 변형은 특정 매장으로
       좁힌다.
-    - `ensure_dev_membership_context` — dev 전용 시드 경로. 구현은 `dev_seed`
-      모듈에 위임하고(순환 import 회피용 지연 import), 저장소는 포트 시그니처만
-      얇게 유지한다.
+    - `ensure_dev_membership_context` — dev 전용 시드 경로. 실제 구현(`dev_seed`
+      모듈의 함수)은 이 저장소가 import하지 않는다 — container가 생성자로
+      주입한 `dev_seed_fn` 콜러블을 호출만 한다. 이 저장소는 `dev_seed`가 무엇인지
+      몰라도 되고(어댑터가 다른 어댑터를 아는 게 아니라 포트 뒤에서 협력하는 것), `dev_seed`
+      쪽은 이 모듈의 `_membership_context_select`/`_context`를 그대로 재사용한다
+      (dev 전용 코드가 프로덕션 코드를 아는 방향 — 반대는 아니다).
     - `create_refresh_token` / `find_refresh_token` / `rotate_refresh_token` /
       `revoke_refresh_token` — refresh token 발급·조회·회전·폐기. 발급은 같은
       member의 기존 활성 토큰을 먼저 폐기(`revoked_at`)한 뒤 새 토큰을 넣는다.
@@ -89,8 +93,16 @@ class PostgresAuthRepository:
     경계를 유지한다. 생성자로 주입받은 `sessionmaker`를 사용한다.
     """
 
-    def __init__(self, session_factory: sessionmaker[Session]):
+    def __init__(
+        self,
+        session_factory: sessionmaker[Session],
+        dev_seed_fn: Callable[[sessionmaker[Session]], AuthMembershipContext] | None = None,
+    ):
         self.session_factory = session_factory
+        # dev 전용 시드 구현(`dev_seed.ensure_dev_membership_context`)은 container가
+        # 주입한다 — 이 저장소가 `dev_seed` 모듈을 top-level/지연 어느 쪽으로도 import하지
+        # 않게 하기 위함(어댑터가 다른 어댑터를 직접 부르지 않는다는 규율).
+        self._dev_seed_fn = dev_seed_fn
 
     def find_active_membership_context_by_member_id(
         self,
@@ -112,15 +124,20 @@ class PostgresAuthRepository:
     def ensure_dev_membership_context(self) -> AuthMembershipContext:
         """DEVELOPMENT TEST ONLY. Remove this dev seed path before production deployment.
 
-        dev 전용 seed 구현은 `dev_seed` 모듈로 분리했다(위치만 이동, 동작 동일).
-        저장소는 포트 계약(시그니처)만 유지한 채 얇게 위임한다. `dev_seed`가
-        저장소의 `_membership_context_select`/`_context`를 재사용하므로, 순환
-        import을 피하려 여기서 지연 import 한다(저장소는 top-level에서 dev_seed를
-        import하지 않는다).
-        """
-        from app.core.adapters.outbound.persistence import dev_seed
+        dev 전용 seed 구현은 `dev_seed` 모듈에 있다(위치만 이동, 동작 동일). 저장소는
+        포트 계약(시그니처)만 유지한 채 생성자로 주입받은 `dev_seed_fn`을 호출만 한다 —
+        `dev_seed` 모듈 자체를 import하지 않는다(어댑터가 다른 어댑터를 직접 부르지
+        않는다는 규율. 배선은 container가 한다).
 
-        return dev_seed.ensure_dev_membership_context(self.session_factory)
+        Raises:
+            RuntimeError: `dev_seed_fn`이 주입되지 않은 채(container를 거치지 않고)
+                호출되면.
+        """
+        if self._dev_seed_fn is None:
+            raise RuntimeError(
+                "ensure_dev_membership_context requires dev_seed_fn to be injected (see container.py)"
+            )
+        return self._dev_seed_fn(self.session_factory)
 
     def create_refresh_token(
         self,

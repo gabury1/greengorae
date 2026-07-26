@@ -2,8 +2,10 @@
 
 회원 조회/생성/수정/정지를 ORM(SQLAlchemy select/insert/update) 구문으로 구현한다. 이메일
 유일성은 DB 제약이 아니라 advisory lock + 검사로만 지킨다. 회원의 소속 목록 조립·초기 멤버십
-동봉 생성·마지막 owner 정지 방어는 멤버십 어댑터(PostgresAdminMembershipRepository)를 주입받아
-그 헬퍼를 같은 트랜잭션 안에서 재사용한다(멤버십 SQL을 복제하지 않는다).
+동봉 생성·마지막 owner 정지 방어는 `membership_helpers` 공유 모듈의 함수로 같은 트랜잭션(conn)
+안에서 재사용한다(멤버십 SQL을 복제하지 않는다) — 멤버십 어댑터(PostgresAdminMembershipRepository)도
+같은 모듈을 import해서 쓴다. 두 저장소는 서로를 모른다(과거엔 이 파일이 멤버십 어댑터를
+생성자로 주입받아 그 private 메서드를 직접 호출했다 — 이제는 불필요해서 뺐다).
 
 `engine.connect()`/`engine.begin()` 커넥션 경계는 그대로 두고 쿼리 본문만 ORM 구문으로 옮겼다
 (session 이관은 별도 항목). ORM Core 구문은 `conn.execute(select(...))`로 실행하며, 행은
@@ -18,10 +20,8 @@ from sqlalchemy.exc import IntegrityError
 from uuid6 import uuid7
 
 from app.common.error import AppException, DashboardErrorCode
+from app.core.adapters.outbound.persistence import membership_helpers
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
-from app.core.adapters.outbound.persistence.postgres_admin_membership_repository import (
-    PostgresAdminMembershipRepository,
-)
 from app.core.ports.repositories.admin_repository import (
     DashboardInitialMembership,
     DashboardMemberStatus,
@@ -48,11 +48,8 @@ _USER_COLUMNS = (
 
 
 class PostgresAdminUserRepository:
-    def __init__(self, engine: Engine, memberships: PostgresAdminMembershipRepository):
+    def __init__(self, engine: Engine):
         self.engine = engine
-        # 멤버십 헬퍼(_fetch_memberships·_fetch_memberships_for_members·
-        # _create_or_reactivate_membership_in_tx·_ensure_member_not_last_owner)를 주입 재사용.
-        self._memberships = memberships
 
     def list_users(
         self,
@@ -76,7 +73,7 @@ class PostgresAdminUserRepository:
                 .all()
             )
             # N+1 회피: 페이지의 회원 id를 한 번에 모아 소속을 배치 조회한 뒤 매핑.
-            memberships = self._memberships._fetch_memberships_for_members(conn, [row["id"] for row in rows])
+            memberships = membership_helpers.fetch_memberships_for_members(conn, [row["id"] for row in rows])
             items = [self._user_from_row(row, memberships.get(row["id"], [])) for row in rows]
         return DashboardUserList(items=items, total=int(total))
 
@@ -122,7 +119,7 @@ class PostgresAdminUserRepository:
                 raise AppException(DashboardErrorCode.DASHBOARD_USER_EMAIL_TAKEN) from exc
             if membership is not None:
                 try:
-                    self._memberships._create_or_reactivate_membership_in_tx(
+                    membership_helpers.create_or_reactivate_membership_in_tx(
                         conn,
                         member_id=member_id,
                         store_id=membership.store_id,
@@ -165,7 +162,7 @@ class PostgresAdminUserRepository:
                 requested_status = update_fields.get("status")
                 # active→suspended 전이 시에만 마지막 owner 정지 여부 검증(불필요한 검사 스킵).
                 if requested_status == "suspended" and current["status"] != "suspended":
-                    self._memberships._ensure_member_not_last_owner(conn, member_id)
+                    membership_helpers.ensure_member_not_last_owner(conn, member_id)
 
                 # 화이트리스트 컬럼은 문자열 키 그대로 .values()에 넘긴다(엔티티 미매핑 컬럼이면
                 # 로드 시점에 막힌다 — 옛 f-string SET처럼 런타임 UPDATE 실패로 새지 않는다).
@@ -190,7 +187,7 @@ class PostgresAdminUserRepository:
             if current is None:
                 return None
             # 물리 삭제가 아닌 상태전이. 매장에 owner가 없어지는 걸 막기 위해 마지막 owner면 거부.
-            self._memberships._ensure_member_not_last_owner(conn, member_id)
+            membership_helpers.ensure_member_not_last_owner(conn, member_id)
             conn.execute(
                 update(MemberRow)
                 .where(MemberRow.id == member_id)
@@ -263,7 +260,7 @@ class PostgresAdminUserRepository:
         )
 
     def _user_from_row_with_conn(self, conn, row) -> DashboardUser:
-        return self._user_from_row(row, self._memberships._fetch_memberships(conn, row["id"]))
+        return self._user_from_row(row, membership_helpers.fetch_memberships(conn, row["id"]))
 
     @staticmethod
     def _public_oauth_provider(row) -> str | None:

@@ -7,9 +7,6 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.adapters.outbound.persistence.postgres_admin_membership_repository import (
-    PostgresAdminMembershipRepository,
-)
 from app.core.adapters.outbound.persistence.postgres_admin_user_repository import (
     PostgresAdminUserRepository,
 )
@@ -69,12 +66,9 @@ class FakeEngine:
 
 
 def test_create_user_membership_integrity_error_is_not_misclassified_as_email_taken():
-    # create_user는 user 어댑터가 열어둔 conn을 주입된 membership 어댑터의 헬퍼에 넘겨
+    # create_user는 user 어댑터가 열어둔 conn을 membership_helpers 공유 모듈의 함수에 넘겨
     # 원자적으로 합성한다 — membership INSERT의 IntegrityError는 그 경로에서 발생한다.
-    repo = PostgresAdminUserRepository(
-        FakeEngine(),
-        PostgresAdminMembershipRepository(FakeEngine()),
-    )
+    repo = PostgresAdminUserRepository(FakeEngine())
 
     with pytest.raises(AppException) as exc_info:
         repo.create_user(

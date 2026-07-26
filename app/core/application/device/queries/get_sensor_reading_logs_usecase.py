@@ -1,12 +1,12 @@
 """대시보드 센서 측정 로그 조회 유스케이스."""
 
-from app.core.ports.repositories.repository import SensorRepository
+from app.core.ports.repositories.telemetry_repository import TelemetryRepository
 
 
 class GetSensorReadingLogsUsecase:
     """대시보드 센서 측정 로그를 커서 페이지네이션으로 조회하는 유스케이스."""
 
-    def __init__(self, sensor_repository: SensorRepository):
+    def __init__(self, sensor_repository: TelemetryRepository):
         self.sensor_repository = sensor_repository
 
     def execute(self, store_id: str, limit: int, cursor: str | None):

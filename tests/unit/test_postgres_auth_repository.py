@@ -43,6 +43,7 @@ from app.core.adapters.outbound.persistence.orm.invitation import (
     StoreInvitationRow,
 )
 from app.core.adapters.outbound.persistence.orm.member import MembershipRow
+from app.core.adapters.outbound.persistence import dev_seed
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
 from app.core.ports.repositories.auth_repository import AuthMember, AuthMembershipContext, AuthRefreshToken
@@ -396,7 +397,10 @@ class TestFindActiveMembershipContext:
 def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context():
     results = [FakeResult() for _ in range(14)] + [FakeResult(value=membership_context_row())]
     session = FakeSession(results)
-    repo = _auth_repo(session)
+    # container와 동일하게 dev_seed_fn을 명시 주입 — 저장소는 dev_seed를 스스로 import하지 않는다.
+    repo = PostgresAuthRepository(
+        FakeSessionFactory(session), dev_seed_fn=dev_seed.ensure_dev_membership_context
+    )
 
     context = repo.ensure_dev_membership_context()
 
@@ -426,6 +430,16 @@ def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context():
     assert "from memberships" in sql
     assert len(session.calls) == 15
     assert session.committed is True
+
+
+def test_ensure_dev_membership_context_without_injected_fn_raises():
+    # dev_seed_fn을 안 넘긴(container를 거치지 않은) 생성 경로 방어 — 저장소가 dev_seed를
+    # 스스로 import하지 않으므로, 주입이 없으면 명시적으로 실패해야 조용히 아무 일도
+    # 안 하는 경로가 생기지 않는다.
+    repo = _auth_repo(FakeSession([]))
+
+    with pytest.raises(RuntimeError):
+        repo.ensure_dev_membership_context()
 
 
 class TestUseInvitationToCreateMembership:
