@@ -158,7 +158,7 @@ def test_manual_control_target_carries_macs(engine):
             {"id": str(ir_node_id), "aircon_id": str(aircon_id), "hub_id": str(HUB_ID), "mac": ir_mac},
         )
 
-    target = PostgresRepository(DB_URL).get_dashboard_manual_control_target(str(STORE_ID), str(aircon_id))
+    target = PostgresRepository(engine).get_dashboard_manual_control_target(str(STORE_ID), str(aircon_id))
 
     with engine.begin() as conn:  # cleanup용 IR 노드 제거
         conn.execute(text("delete from nodes where id = :id"), {"id": str(ir_node_id)})
@@ -194,7 +194,7 @@ def test_update_device_command_ack_matches_by_hub_mac(engine):
             },
         )
 
-    pg_repo = PostgresRepository(DB_URL)
+    pg_repo = PostgresRepository(engine)
     pg_repo.update_device_command_ack(hub_mac, 77, True)
 
     with engine.connect() as conn:

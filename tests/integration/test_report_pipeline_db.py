@@ -55,7 +55,7 @@ def _cleanup(engine) -> None:
 
 
 def test_report_flows_into_runtime_and_public(engine):
-    repo = PostgresRepository(DB_URL)
+    repo = PostgresRepository(engine)
     registration = DeviceRegistrationService(PostgresDeviceRepository(sessionmaker(engine)))
     service = ReportService(repo=repo, device_registration=registration)
 

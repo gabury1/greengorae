@@ -38,12 +38,9 @@ class FakeEngine:
         return FakeConnection(self)
 
 
-def test_verify_ready_checks_all_tables_required_by_wired_api_surfaces(monkeypatch):
+def test_verify_ready_checks_all_tables_required_by_wired_api_surfaces():
     engine = FakeEngine()
-    monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_repo.create_engine", lambda *args, **kwargs: engine
-    )
-    repo = PostgresRepository("postgresql://tempio")
+    repo = PostgresRepository(engine)
 
     repo.verify_ready()
 

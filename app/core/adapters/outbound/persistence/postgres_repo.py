@@ -5,9 +5,9 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import bindparam, create_engine, text
+from sqlalchemy import bindparam, text
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.engine import RowMapping
+from sqlalchemy.engine import Engine, RowMapping
 from uuid6 import uuid7
 
 from app.common.error import AppException, DashboardErrorCode
@@ -36,18 +36,17 @@ _logger = logging.getLogger(__name__)
 class PostgresRepository(SensorRepository):
     def __init__(
         self,
-        database_url: str,
+        engine: Engine,
         command_ack_ttl_seconds: int = 30,
     ):
-        # FIXME(G-1 God repo 분리): 엔진은 container 단독 소유여야 하는데 여기가 만들고 있다.
-        #   container.py가 이 엔진을 sessionmaker(repo.engine)으로 빌려 쓰는 역전 구조다.
-        #   tests/unit/test_orm_conventions.py::test_create_engine_only_in_container 가
-        #   이걸 RED로 잡고 있다 — **정당한 red다. 테스트를 완화해 통과시키지 마라.**
-        #   완화하면 렌즈 I의 래칫이 영구 무력화돼 신규 create_engine 위반을 못 잡는다.
-        #   지금 안 터지는 이유: 엔진이 하나뿐이라 동작은 정상이다. 다만 이 저장소를
-        #   도메인별로 쪼갤 때(G-1) 조각마다 엔진을 만들지 않으려면 소유권을 먼저 올려야 한다.
-        #   → G-1에서 생성자를 sessionmaker 주입형으로 바꾸면 red가 초록이 된다.
-        self.engine = create_engine(database_url, pool_pre_ping=True)
+        # 엔진은 container.py가 프로세스 단일 인스턴스로 만들어 주입한다 — 자원은
+        # 컨테이너가 소유한다(부품 공통 규칙 §② 조립하기 전에 — Container).
+        # 여기서 엔진을 새로 만들면 test_orm_conventions.py의
+        # test_create_engine_only_in_container 래칫이 잡는다.
+        # ⚠️ 이 주석에 그 함수명을 여는괄호까지 붙여 쓰지 마라 — 래칫이 adapters/
+        #    안에서 그 문자열을 줄 단위로 스캔하므로 주석도 위반으로 센다.
+        #    (이 경고를 처음 쓸 때 예시를 그대로 적었다가 실제로 걸렸다.)
+        self.engine = engine
         # 수동 제어 명령 ACK 대기 TTL — INSERT 시 expires_at = now() + TTL 기록
         self.command_ack_ttl_seconds = command_ack_ttl_seconds
 

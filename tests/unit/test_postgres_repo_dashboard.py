@@ -65,12 +65,9 @@ class FakeDb:
         return FakeExecutor(self)
 
 
-def build_repo(monkeypatch):
+def build_repo():
     db = FakeDb()
-    monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_repo.create_engine", lambda *args, **kwargs: db
-    )
-    return PostgresRepository("postgresql://tempio"), db
+    return PostgresRepository(db), db
 
 
 def build_insights_repo():
@@ -78,8 +75,8 @@ def build_insights_repo():
     return PostgresInsightsRepository(db), db
 
 
-def test_dashboard_can_mark_manual_device_command_sent(monkeypatch):
-    repo, db = build_repo(monkeypatch)
+def test_dashboard_can_mark_manual_device_command_sent():
+    repo, db = build_repo()
 
     repo.mark_dashboard_device_command_sent("device-command-1", 41)
 

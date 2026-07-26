@@ -1,0 +1,62 @@
+"""컨테이너 엔진 단일성(engine singularity) 계약 테스트.
+
+WHY 이 파일이 있는가: C-0(엔진 소유권 이전) 적대검수 지적 — build_app_container()가
+    pool_pre_ping=True로 엔진을 만들고 모든 repo/sessionmaker에 "같은 객체"를 넣는지
+    확인하는 테스트가 없었다. 원래 test_postgres_repo_ready.py·test_postgres_repo_dashboard.py가
+    create_engine을 monkeypatch해 "생성자가 create_engine 결과를 쓰는가"를 검증했지만,
+    저장소들이 엔진을 주입받는 구조로 바뀌며 그 monkeypatch 검증은 의미를 잃고 사라졌다.
+    이 파일이 그 빈자리를 "엔진 하나 · 전원이 그 하나를 공유 · pool_pre_ping이 실제로
+    걸림"이라는 컨테이너 소유·수명 계약으로 대체한다(부품 공통 규칙 §② 조립하기
+    전에 — Container: "자원은 컨테이너가 소유한다").
+
+DB 없이 돈다: build_app_container()가 fail-fast로 부르는 repo.verify_ready()만 실제
+    DB 커넥션을 여는 지점이라 no-op으로 바꾼다. 그 외 엔진 생성(create_engine)·주입·
+    재사용 경로는 전부 진짜 객체로 검증한다 — 격리 대상과 검증 대상이 겹치면 안 된다.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy.orm import sessionmaker
+
+from app.common.config import Settings
+from app.common.container import build_app_container
+from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+
+
+def test_build_app_container_shares_single_engine_across_repositories(monkeypatch):
+    """build_app_container()가 만든 엔진 하나를 모든 repo/sessionmaker가 공유하는지 확인한다.
+
+    verify_ready()만 no-op으로 막고(DB 없이 돌기 위함), 나머지 배선(create_engine 호출,
+    각 저장소 생성자에 넘겨지는 인자, sessionmaker 바인딩)은 실제 build_app_container()
+    실행 결과를 그대로 검사한다.
+    """
+    monkeypatch.setattr(PostgresRepository, "verify_ready", lambda self: None)
+
+    settings = Settings(
+        database_url="postgresql+psycopg://u:p@localhost:5432/db",
+        invite_code_hash_secret="test-invite-secret",
+        jwt_secret_key="test-jwt-secret",
+    )
+    container = build_app_container(settings)
+
+    engine = container.engine
+
+    # PostgresRepository(코어 센서/명령 저장소) — 컨테이너 엔진과 동일 객체.
+    assert container.repo.engine is engine
+
+    # ORM(Session) 기반 저장소들의 sessionmaker — 별도 엔진을 만들지 않고 같은 엔진에 bind.
+    session_factory = container.list_dashboard_stores_usecase.store_repository.session_factory
+    assert isinstance(session_factory, sessionmaker)
+    assert session_factory.kw["bind"] is engine
+
+    # admin 저장소 3종 — 각자 물고 있는 usecase를 통해 .engine을 꺼내 동일성 확인.
+    assert container.verify_admin_usecase.admin_repository.engine is engine  # PostgresAdminAuthRepository
+    admin_user_repo = container.list_dashboard_users_usecase.admin_user_repository
+    assert admin_user_repo.engine is engine  # PostgresAdminUserRepository
+    admin_membership_repo = container.list_dashboard_memberships_usecase.admin_membership_repository
+    assert admin_membership_repo.engine is engine  # PostgresAdminMembershipRepository
+
+    # pool_pre_ping=True가 실제로 걸렸는지. Engine 공개 API에 노출된 값이 없어
+    # QueuePool 내부 플래그(_pre_ping)로 확인한다 — create_engine(..., pool_pre_ping=True)
+    # 호출 결과를 직접 들여다보는 방법이 이것뿐이다.
+    assert engine.pool._pre_ping is True

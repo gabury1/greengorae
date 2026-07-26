@@ -16,7 +16,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.common.config import Settings  # TEMPIO_ env 설정
-from app.common.container import build_app_container  # 앱 객체그래프(repo·publisher·usecase) 조립
+from app.common.container import (
+    AppContainer,
+    build_app_container,
+)  # 앱 객체그래프(repo·publisher·usecase) 조립
 from app.common.error.error_handler import register_error_handlers
 from app.common.logging import RequestIdMiddleware, setup_logging  # 관측 로깅 프로바이더
 from app.core.adapters.inbound.api_v1_router import api_v1_router
@@ -33,6 +36,10 @@ logger = logging.getLogger(__name__)
 # 앱 수명주기 훅: 기동 시 셋업(yield 전) → 운영(yield) → 종료 정리(yield 후)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # container를 try 밖에서 None으로 선언 — build_app_container() 자체가 raise하면
+    # (또는 그 전에 logging_handle.start()가 raise하면) 바깥 finally가 아직 없는
+    # container를 참조하지 않도록 None 체크의 근거가 된다.
+    container: AppContainer | None = None
     # start()까지 try 안으로 넣는다 — listener.start()가 raise해도(재호출 등)
     # finally가 반드시 listener/session을 정리해 누수·재기동 불능을 막는다.
     # start()는 멱등(LoggingHandle.start): 이미 기동됐으면 no-op이라 재호출도 안전.
@@ -118,15 +125,27 @@ async def lifespan(app: FastAPI):
         try:
             yield  # ← 여기서 앱이 실제 요청 처리 (운영 구간)
         finally:
-            # --- 종료 정리 --- (기동 역순: task 먼저 멈추고 그다음 연결 닫기)
+            # --- 종료 정리 --- (기동 역순: task 먼저 멈추고, MQTT 연결을 닫고, 마지막으로 DB 엔진을 정리)
             sub_task.cancel()  # 구독 task 중단 요청
             try:
                 await sub_task  # 취소 완료 대기
             except asyncio.CancelledError:
                 pass  # 정상 취소 — 무시
             await container.publisher.disconnect()  # MQTT 연결 닫기
+            # engine은 build_app_container() 안에서 publisher/subscriber보다 먼저
+            # create_engine()으로 만들어졌다 — 기동 역순 규율대로 가장 나중에 정리한다.
+            # dispose()는 멱등이라, 기동 실패 abort 경로의 바깥 finally와 겹쳐도 안전하다.
+            container.engine.dispose()
     finally:
         # 바깥 try/finally: connect 재시도 실패로 raise돼도 로깅 자원은 항상 회수(멱등 stop).
+        # container는 build_app_container() 성공 이후에만 채워진다 — 그 뒤 MQTT 연결
+        # 재시도가 소진돼 raise되는 abort 경로(위 for-else)는 위 inner try/finally를
+        # 거치지 않고 바로 여기로 오므로, 이미 만들어진 엔진 커넥션 풀을 여기서 회수하지
+        # 않으면 재시작 루프마다 풀이 누적된다(선행 결함 아님 — 엔진이 저장소 소유였던
+        # 시절엔 컨테이너가 엔진 수명을 지지 않았고, 이제 컨테이너 소유가 되며 이 자리가
+        # 필요해졌다). dispose()는 멱등이라 정상 종료 경로와 겹쳐 두 번 불려도 안전하다.
+        if container is not None:
+            container.engine.dispose()
         logging_handle.stop()  # Loki 큐 flush 후 listener 정지 + 세션 close(graceful)
 
 

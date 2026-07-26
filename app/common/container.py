@@ -14,8 +14,10 @@
       포트 타입만 받는다(예: store_repo는 StoreRepository 포트로 선언 후
       PostgresStoreRepository 주입). 그래서 이 파일만이 모든 레이어를 import 해도 되는
       예외 지점이다.
-    - DB 엔진은 프로세스당 하나 — repo(PostgresRepository)가 소유한 엔진을 재사용하고,
-      여기서 엔진을 새로 만들지 않는다(sessionmaker도 하나만 만들어 공유).
+    - DB 엔진은 프로세스당 하나 — 이 파일이 만들어 소유하고, PostgresRepository를
+      비롯한 모든 저장소는 엔진(또는 그 위의 sessionmaker)을 주입받아 재사용한다.
+      소유물은 AppContainer.engine 필드로 노출해, lifespan 종료 시 dispose()로
+      회수할 수 있게 한다(소유는 만들 뿐 아니라 들고 있어야 성립한다).
 
 주요 협력자: app.core.adapters(구체 구현), app.core.application(유스케이스),
     app.core.domain.services(도메인 서비스), app.core.ports(계약 타입), Settings.
@@ -25,6 +27,8 @@ import logging
 from dataclasses import dataclass
 from datetime import timedelta
 
+from sqlalchemy import create_engine
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
 
 from app.common.config import Settings
@@ -141,6 +145,9 @@ class AppContainer:
     # 조립 완료물의 정적 목록. 여기 선언 타입은 되도록 포트/서비스 추상을 향하고
     # (예: store_repo는 StoreRepository 포트 타입), 구체 주입은 build 함수가 담당한다.
     settings: Settings
+    # 프로세스 단일 엔진 그 자체 — repo·session_factory가 재사용하는 것과 같은 객체.
+    # lifespan이 종료 시 이 필드로 dispose()해 커넥션 풀을 회수한다.
+    engine: Engine
     repo: PostgresRepository
     publisher: MqttPublisher
     subscriber: MqttSubscriber
@@ -209,8 +216,11 @@ class AppContainer:
 
 
 def build_app_container(settings: Settings) -> AppContainer:
+    # 엔진은 프로세스당 하나 — 컨테이너가 만들어 소유하고, 저장소들은 받는다
+    # (부품 공통 규칙 §② 조립하기 전에 — Container: "자원은 컨테이너가 소유한다").
+    engine = create_engine(settings.database_url, pool_pre_ping=True)
     repo = PostgresRepository(
-        settings.database_url,
+        engine,
         command_ack_ttl_seconds=settings.dashboard_command_ack_ttl_seconds,
     )
     try:
@@ -232,10 +242,10 @@ def build_app_container(settings: Settings) -> AppContainer:
     publisher = MqttPublisher(settings.mqtt_broker_host, settings.mqtt_broker_port)
     subscriber = MqttSubscriber(settings.mqtt_broker_host, settings.mqtt_broker_port)
     # ORM(Session) 기반 저장소는 sessionmaker 를 주입받는다. 별도 엔진을 또 만들지
-    # 않고 repo(PostgresRepository)가 소유한 프로세스 단일 엔진을 재사용해
-    # sessionmaker 하나를 만든다 — auth 저장소와 device 저장소가 이 팩토리를 공유한다.
+    # 않고 위에서 만든 프로세스 단일 엔진을 재사용해 sessionmaker 하나를 만든다 —
+    # auth 저장소와 device 저장소가 이 팩토리를 공유한다.
     # (아직 raw text() SQL을 쓰는 리포도 이 세션 위에서 실행 — ORM 표현식 전환은 순차.)
-    session_factory = sessionmaker(repo.engine)
+    session_factory = sessionmaker(engine)
     device_repo = PostgresDeviceRepository(
         session_factory,
         offline_threshold_seconds=settings.device_offline_threshold_seconds,
@@ -282,11 +292,11 @@ def build_app_container(settings: Settings) -> AppContainer:
         else NotConfiguredAdminTokenVerifier()
     )
     work_order_repo = PostgresWorkOrderRepository(session_factory)
-    dashboard_admin_repository = PostgresAdminAuthRepository(repo.engine)
+    dashboard_admin_repository = PostgresAdminAuthRepository(engine)
     # 회원 CRUD 어댑터는 멤버십 어댑터를 주입받아 소속 조립·초기 멤버십·마지막 owner 방어 헬퍼를
     # 재사용한다(멤버십 SQL 단일 소유). 유스케이스는 관심사별로 알맞은 어댑터를 받는다.
-    admin_membership_repository = PostgresAdminMembershipRepository(repo.engine)
-    admin_user_repository = PostgresAdminUserRepository(repo.engine, admin_membership_repository)
+    admin_membership_repository = PostgresAdminMembershipRepository(engine)
+    admin_user_repository = PostgresAdminUserRepository(engine, admin_membership_repository)
 
     subscriber.on_report(report_service.process_report)
     subscriber.on_ack(command_service.process_ack)
@@ -299,6 +309,7 @@ def build_app_container(settings: Settings) -> AppContainer:
 
     return AppContainer(
         settings=settings,
+        engine=engine,
         repo=repo,
         publisher=publisher,
         subscriber=subscriber,
