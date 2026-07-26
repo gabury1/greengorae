@@ -1,21 +1,14 @@
 """auth usecase 단위 테스트.
 
-FIXME(auth 계약 추종): 이 파일 26건 + test_auth_router.py 5건이 RED다. 렌즈 B(경계 정리)로
-    usecase가 inbound Request DTO 대신 원시값을 받도록 계약을 바꿨는데 테스트와 가짜가
-    안 따라왔다. 두 형태로 터진다 —
-      TypeError: SocialLoginUsecase.execute() missing 2 required positional arguments
-      TypeError: FakeSocialLoginUsecase.execute() got an unexpected keyword argument 'provider'
-    뒤쪽이 렌즈 I가 경고한 "계약을 바꾸면 가짜도 따라가야 한다"의 실물이다(이번엔 다행히
-    빨간불로 드러났다 — 가짜가 조용히 통과했으면 보증만 잃었을 것이다).
-    지금 안 터지는 게 아니라 **이미 터져 있다.** 프로덕션 영향은 없지만(테스트만 RED)
-    CI가 계속 실패하고, 다른 도메인 작업의 stash-diff 기준선을 오염시킨다.
-    → auth 도메인 차례에 계약에 맞춰 테스트·가짜를 갱신할 것.
+usecase 는 inbound Request DTO 를 모르고 원시값만 받는다(렌즈 B: 경계 정리).
+따라서 여기서도 라우터와 똑같이 원시값을 풀어서 넘긴다 —
+usecase.execute(provider="kakao", ...) 처럼. DTO 흉내(SimpleNamespace)를 끼워 넣지 말 것:
+그렇게 하면 실제 시그니처와 어긋나도 가짜가 조용히 통과해 보증을 잃는다.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
@@ -51,10 +44,6 @@ STORE_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a68")
 MEMBERSHIP_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a69")
 OLD_REFRESH_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a70")
 NEW_REFRESH_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a71")
-
-
-def request(**kwargs):
-    return SimpleNamespace(**kwargs)
 
 
 def member(*, status="active", withdrawn_at=None) -> AuthMember:
@@ -261,13 +250,7 @@ def test_social_login_with_active_membership_issues_session_tokens_and_persists_
     repo = FakeAuthRepository(context=membership_context())
     usecase = SocialLoginUsecase(repo, repo, verifier, tokens, clock=lambda: NOW)
 
-    result = usecase.execute(
-        request(
-            provider="kakao",
-            credential_type="access_token",
-            credential="provider-token",
-        )
-    )
+    result = usecase.execute(provider="kakao", credential_type="access_token", credential="provider-token")
 
     assert verifier.calls == [
         SocialCredential(
@@ -311,13 +294,11 @@ def test_social_login_passes_provider_client_id_to_verifier_for_platform_specifi
     )
 
     usecase.execute(
-        request(
-            provider="apple",
-            credential_type="authorization_code",
-            credential="apple-code",
-            raw_nonce="raw-nonce",
-            provider_client_id="com.greengorae.store",
-        )
+        provider="apple",
+        credential_type="authorization_code",
+        credential="apple-code",
+        raw_nonce="raw-nonce",
+        provider_client_id="com.greengorae.store",
     )
 
     assert verifier.calls == [
@@ -341,13 +322,7 @@ def test_social_login_passes_verified_email_signal_to_repository_for_pending_cla
         clock=lambda: NOW,
     )
 
-    usecase.execute(
-        request(
-            provider="google",
-            credential_type="id_token",
-            credential="provider-token",
-        )
-    )
+    usecase.execute(provider="google", credential_type="id_token", credential="provider-token")
 
     assert repo.find_or_create_calls == [
         ("google", "oauth-subject-1", "member@example.com", "Tempio Member", "Tempio Member", True)
@@ -367,13 +342,7 @@ def test_social_login_uses_configured_token_ttls():
         refresh_token_ttl=timedelta(days=7),
     )
 
-    usecase.execute(
-        request(
-            provider="kakao",
-            credential_type="access_token",
-            credential="provider-token",
-        )
-    )
+    usecase.execute(provider="kakao", credential_type="access_token", credential="provider-token")
 
     assert tokens.access_claims[0].expires_at == NOW + timedelta(minutes=5)
     assert tokens.refresh_claims[0].expires_at == NOW + timedelta(days=7)
@@ -390,13 +359,7 @@ def test_social_login_without_membership_returns_join_store_token_only():
         clock=lambda: NOW,
     )
 
-    result = usecase.execute(
-        request(
-            provider="kakao",
-            credential_type="access_token",
-            credential="provider-token",
-        )
-    )
+    result = usecase.execute(provider="kakao", credential_type="access_token", credential="provider-token")
 
     assert result == {
         "member_id": str(MEMBER_ID),
@@ -426,13 +389,7 @@ def test_social_login_without_membership_uses_configured_join_store_token_ttl():
         join_store_token_ttl=timedelta(minutes=3),
     )
 
-    usecase.execute(
-        request(
-            provider="kakao",
-            credential_type="access_token",
-            credential="provider-token",
-        )
-    )
+    usecase.execute(provider="kakao", credential_type="access_token", credential="provider-token")
 
     assert tokens.join_store_claims == [JoinStoreTokenClaims(MEMBER_ID, NOW + timedelta(minutes=3))]
 
@@ -455,13 +412,7 @@ def test_social_login_rejects_suspended_or_withdrawn_member(member_record):
     )
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(
-            request(
-                provider="kakao",
-                credential_type="access_token",
-                credential="provider-token",
-            )
-        )
+        usecase.execute(provider="kakao", credential_type="access_token", credential="provider-token")
 
     assert_error(exc_info, AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)
 
@@ -478,13 +429,7 @@ def test_social_login_rejects_existing_membership_on_non_active_store(store_stat
     )
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(
-            request(
-                provider="kakao",
-                credential_type="access_token",
-                credential="provider-token",
-            )
-        )
+        usecase.execute(provider="kakao", credential_type="access_token", credential="provider-token")
 
     assert_error(exc_info, AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
 
@@ -500,13 +445,7 @@ def test_social_login_allows_existing_membership_on_onboarding_store():
         clock=lambda: NOW,
     )
 
-    result = usecase.execute(
-        request(
-            provider="kakao",
-            credential_type="access_token",
-            credential="provider-token",
-        )
-    )
+    result = usecase.execute(provider="kakao", credential_type="access_token", credential="provider-token")
 
     assert result["membership_status"] == "active"
     assert result["access_token"] == "access-1"
@@ -587,7 +526,7 @@ def test_dev_auth_token_disabled_rejects_token_issuance():
     )
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(request(member_id=MEMBER_ID, store_id=STORE_ID))
+        usecase.execute(member_id=MEMBER_ID, store_id=STORE_ID)
 
     assert_error(exc_info, AuthErrorCode.AUTH_DEV_TOKEN_DISABLED)
     assert repo.context_by_store_calls == []
@@ -604,7 +543,7 @@ def test_dev_auth_token_issues_session_for_existing_active_membership():
         token_id_factory=lambda: NEW_REFRESH_ID,
     )
 
-    result = usecase.execute(request(member_id=MEMBER_ID, store_id=STORE_ID))
+    result = usecase.execute(member_id=MEMBER_ID, store_id=STORE_ID)
 
     assert repo.context_by_store_calls == [(MEMBER_ID, STORE_ID)]
     assert result == {
@@ -633,7 +572,7 @@ def test_dev_auth_token_without_ids_creates_or_reuses_dev_membership_context():
     repo = FakeAuthRepository(context=membership_context())
     usecase = DevAuthTokenUsecase(repo, tokens, enabled=True, clock=lambda: NOW)
 
-    result = usecase.execute(request(member_id=None, store_id=None))
+    result = usecase.execute(member_id=None, store_id=None)
 
     assert repo.ensure_dev_context_calls == 1
     assert repo.context_by_store_calls == []
@@ -651,7 +590,7 @@ def test_refresh_revalidates_refresh_row_context_and_rotates_refresh_token():
         token_id_factory=lambda: NEW_REFRESH_ID,
     )
 
-    result = usecase.execute(request(refresh_token="refresh-token"))
+    result = usecase.execute(refresh_token="refresh-token")
 
     assert repo.find_refresh_calls == [OLD_REFRESH_ID]
     assert repo.context_calls == [MEMBER_ID]
@@ -681,7 +620,7 @@ def test_refresh_uses_configured_token_ttls():
         refresh_token_ttl=timedelta(days=9),
     )
 
-    usecase.execute(request(refresh_token="refresh-token"))
+    usecase.execute(refresh_token="refresh-token")
 
     assert tokens.access_claims[0].expires_at == NOW + timedelta(minutes=4)
     assert tokens.refresh_claims[0].expires_at == NOW + timedelta(days=9)
@@ -704,7 +643,7 @@ def test_refresh_rejects_unknown_revoked_expired_or_member_mismatched_refresh_ro
     usecase = RefreshTokenUsecase(repo, FakeTokenService(), clock=lambda: NOW)
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(request(refresh_token="refresh-token"))
+        usecase.execute(refresh_token="refresh-token")
 
     assert_error(exc_info, expected_error)
 
@@ -717,7 +656,7 @@ def test_refresh_rejects_context_on_non_active_store(store_status):
     usecase = RefreshTokenUsecase(repo, FakeTokenService(), clock=lambda: NOW)
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(request(refresh_token="refresh-token"))
+        usecase.execute(refresh_token="refresh-token")
 
     assert_error(exc_info, AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
 
@@ -733,7 +672,7 @@ def test_refresh_allows_context_on_onboarding_store():
         token_id_factory=lambda: NEW_REFRESH_ID,
     )
 
-    result = usecase.execute(request(refresh_token="refresh-token"))
+    result = usecase.execute(refresh_token="refresh-token")
 
     assert result == {"access_token": "access-1", "refresh_token": "refresh-1"}
 
@@ -742,11 +681,11 @@ def test_logout_revokes_refresh_token_and_treats_already_revoked_row_as_success(
     active_repo = FakeAuthRepository(refresh_row=refresh_row())
     active_usecase = LogoutUsecase(active_repo, FakeTokenService(), clock=lambda: NOW)
 
-    active_result = active_usecase.execute(request(refresh_token="refresh-token"))
+    active_result = active_usecase.execute(refresh_token="refresh-token")
 
     revoked_repo = FakeAuthRepository(refresh_row=refresh_row(revoked_at=NOW))
     revoked_usecase = LogoutUsecase(revoked_repo, FakeTokenService(), clock=lambda: NOW)
-    revoked_result = revoked_usecase.execute(request(refresh_token="refresh-token"))
+    revoked_result = revoked_usecase.execute(refresh_token="refresh-token")
 
     assert active_result == {"logged_out": True}
     assert active_repo.revoke_calls == [OLD_REFRESH_ID]
@@ -759,7 +698,7 @@ def test_logout_rejects_unknown_or_expired_refresh_token_rows():
     usecase = LogoutUsecase(repo, FakeTokenService(), clock=lambda: NOW)
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(request(refresh_token="refresh-token"))
+        usecase.execute(refresh_token="refresh-token")
 
     assert_error(exc_info, AuthErrorCode.AUTH_TOKEN_INVALID)
 

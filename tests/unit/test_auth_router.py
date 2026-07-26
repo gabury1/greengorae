@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -21,8 +23,23 @@ class FakeSocialLoginUsecase:
     def __init__(self):
         self.calls = []
 
-    def execute(self, request):
-        self.calls.append(request)
+    def execute(
+        self,
+        provider,
+        credential_type,
+        credential,
+        raw_nonce=None,
+        provider_client_id=None,
+    ):
+        self.calls.append(
+            SimpleNamespace(
+                provider=provider,
+                credential_type=credential_type,
+                credential=credential,
+                raw_nonce=raw_nonce,
+                provider_client_id=provider_client_id,
+            )
+        )
         return {
             "member_id": "member-1",
             "store_id": None,
@@ -40,8 +57,23 @@ class FailingSocialLoginUsecase:
         self.error_code = error_code
         self.calls = []
 
-    def execute(self, request):
-        self.calls.append(request)
+    def execute(
+        self,
+        provider,
+        credential_type,
+        credential,
+        raw_nonce=None,
+        provider_client_id=None,
+    ):
+        self.calls.append(
+            SimpleNamespace(
+                provider=provider,
+                credential_type=credential_type,
+                credential=credential,
+                raw_nonce=raw_nonce,
+                provider_client_id=provider_client_id,
+            )
+        )
         raise AppException(self.error_code)
 
 
@@ -49,8 +81,8 @@ class FakeJoinStoreUsecase:
     def __init__(self):
         self.calls = []
 
-    def execute(self, request):
-        self.calls.append(request)
+    def execute(self, join_store_token, invite_code):
+        self.calls.append(SimpleNamespace(join_store_token=join_store_token, invite_code=invite_code))
         return {
             "member_id": "member-1",
             "store_id": "store-1",
@@ -65,8 +97,8 @@ class FakeRefreshTokenUsecase:
     def __init__(self):
         self.calls = []
 
-    def execute(self, request):
-        self.calls.append(request)
+    def execute(self, refresh_token):
+        self.calls.append(refresh_token)
         return {"access_token": "new-access-token", "refresh_token": "new-refresh-token"}
 
 
@@ -74,8 +106,8 @@ class FakeLogoutUsecase:
     def __init__(self):
         self.calls = []
 
-    def execute(self, request):
-        self.calls.append(request)
+    def execute(self, refresh_token):
+        self.calls.append(refresh_token)
         return {"logged_out": True}
 
 
@@ -115,8 +147,8 @@ class FakeDevAuthTokenUsecase:
     def __init__(self):
         self.calls = []
 
-    def execute(self, request):
-        self.calls.append(request)
+    def execute(self, member_id=None, store_id=None):
+        self.calls.append(SimpleNamespace(member_id=member_id, store_id=store_id))
         return {
             "member_id": "member-1",
             "store_id": "store-1",
