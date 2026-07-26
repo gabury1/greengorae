@@ -89,6 +89,11 @@ class PostgresStoreRepository(StoreRepository):
                     "store_type": store_type,
                 },
             )
+            # 분류(M-2, store 저장소 잔여 정리): 아래는 control_policies write지만 이관하지
+            # 않는다 — 매장 행과 기본 정책 행을 단일 트랜잭션으로 함께 써야 한다는 게 위
+            # docstring의 계약이다. 별도 저장소로 쪼개면 두 커밋이 갈려 원자성이 깨진다.
+            # M-3(delete_aircon의 control_policies FK 정리, git 4cf8284)과 같은 판단 기준 —
+            # 받을 저장소가 있어도 트랜잭션 경계가 우선한다.
             session.execute(
                 text(
                     """
@@ -134,6 +139,8 @@ class PostgresStoreRepository(StoreRepository):
 
     def list_store_summaries(self) -> list[StoreSummaryView]:
         """대시보드 매장 목록용 요약(상태·온라인 집계 포함) 리스트를 반환한다."""
+        # 분류(M-2): 아래 hubs·aircons·nodes·sensor_readings 조회는 남의 테이블이지만
+        # 쓰기는 0 — 매장 목록의 온라인 집계·최신 리딩을 계산하기 위한 읽기 투영이다.
         with self.session_factory() as session:
             rows = (
                 session.execute(
@@ -218,6 +225,11 @@ class PostgresStoreRepository(StoreRepository):
 
     def get_store_detail(self, store_id: str) -> Optional[StoreDetailView]:
         """대시보드 매장 상세(여러 도메인 집계 조립) projection을 반환한다(없으면 None)."""
+        # 분류(M-2): 아래 hubs·aircons·nodes·control_policies·members·memberships 조회는
+        # 전부 읽기 전용 — 매장 상세 화면을 조립하는 읽기 투영이다(쓰기 0).
+        # owner_rows(members·memberships)는 매장 소유자 연락처를 보여주기 위한 조인일 뿐,
+        # 멤버십 상태 판정(마지막 owner 방어 등)은 여기서 하지 않는다 — 그 규칙은
+        # postgres_admin_membership_repository.py가 소유한다.
         with self.session_factory() as session:
             store = (
                 session.execute(
@@ -475,6 +487,12 @@ class PostgresStoreRepository(StoreRepository):
 
     def get_store_settings(self, store_id: str) -> Optional[StoreSettingsView]:
         """매장의 모바일 설정(온도범위·영업시간)을 조회한다(없으면 None)."""
+        # 분류(M-2): control_policies 읽기 — store_id·aircon_id IS NULL(매장 대표 정책)
+        # 슬라이스만 본다. 프로덕션 경로에서 이 슬라이스를 쓰는 것은 store뿐이다
+        # (create_store가 생성하고 update_store_temperature_range가 갱신한다) —
+        # 남의 몫이 아니라 매장 설정 자체다.
+        # ※ dev_seed.py 도 같은 슬라이스를 upsert 하지만 그 파일은 첫 줄부터
+        #   「DEVELOPMENT TEST ONLY · 프로덕션 배포 전 제거 대상」이라 셈에서 뺀다.
         with self.session_factory() as session:
             row = (
                 session.execute(
@@ -528,6 +546,16 @@ class PostgresStoreRepository(StoreRepository):
         max_c: float,
     ) -> Optional[TemperatureRange]:
         """매장 대표 제어정책의 목표 온도범위를 갱신하고 반영된 값을 반환한다(대상 없으면 None)."""
+        # 분류(M-2, 판단 갈림): control_policies UPDATE다. TemperatureRange 값객체 자체는
+        # app/core/domain/models/control/values/temperature_range.py에 "control 도메인"
+        # 값객체로 선언돼 있어 표면만 보면 (가) 남의 몫으로 보인다. 그런데 여기서 갱신하는
+        # 행은 store_id·aircon_id IS NULL인 "매장 대표 정책" 하나뿐이고(제약
+        # uq_control_policies_active_store_default), 그 행의 생성(create_store)·조회
+        # (get_store_settings)를 이미 이 파일이 쥐고 있다 — 쓰기만 떼어 새 저장소로
+        # 옮기면 같은 한 행의 CRUD가 두 저장소로 갈린다. 받을 저장소도 없다(자동제어
+        # 관련 control 저장소는 작업 R·L에서 대부분 철거돼, 프로덕션에서 이 슬라이스를
+        # 읽고 쓰는 것이 store뿐이다 — dev_seed.py 의 upsert 는 dev 전용이라 뺀다).
+        # 그래서 옮기지 않았다.
         with self.session_factory() as session:
             row = (
                 session.execute(
@@ -597,6 +625,12 @@ class PostgresStoreRepository(StoreRepository):
 
     def get_store_status_snapshot(self, store_id: str) -> Optional[StoreStatusSnapshotView]:
         """모바일 홈용 매장 현황 스냅샷(정책·센서·제어 상태 집계)을 반환한다(없으면 None)."""
+        # 분류(M-2): 아래 LATERAL 4개(latest_sensor·latest_pause·latest_command·savings)와
+        # ac_stats는 전부 읽기 전용 — 모바일 홈 "매장 현황" 한 화면을 조립하는 집계다.
+        # comfort_feedback(latest_pause)·device_commands(latest_command)·control_decisions
+        # (savings)를 store 저장소가 직접 읽지만, 업무 판정(피드백 처리·명령 발행·제어
+        # 판단)은 하지 않고 이미 쌓인 값을 그대로 읽어 보여줄 뿐이다. LATERAL 자체는
+        # 건드리지 않는다(재작성은 작업 C-1 소관).
         with self.session_factory() as session:
             row = (
                 session.execute(
@@ -731,6 +765,8 @@ class PostgresStoreRepository(StoreRepository):
         중복 SENSOR_NODE(OFFLINE 교체 등)가 있어도 LATERAL limit 1로 최신 리딩 1개만 잡는다.
         리딩 없는 에어컨도 포함(latest_* None). 정렬은 이름 → 생성순으로 일관되게.
         """
+        # 분류(M-2): aircons·sensor_readings·nodes 조회 — zone(에어컨)별 최신 센서
+        # 스냅샷을 만드는 읽기 투영이다(쓰기 0). LATERAL은 건드리지 않는다(C-1 소관).
         with self.session_factory() as session:
             rows = (
                 session.execute(
