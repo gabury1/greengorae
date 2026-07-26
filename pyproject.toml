@@ -60,6 +60,35 @@ layers = [
 ]
 
 [[tool.importlinter.contracts]]
+name = "공용 순수 유틸은 core 전체보다 아래다"
+type = "layers"
+# app.common이 위 레이어 목록에 아예 없으면, 도메인이 app.common.response(HTTP 봉투)를
+# 불러도 저장소가 채널 에러코드를 던져도 아무도 안 막는다. 실측 3안 중 위반 0인 안만 채택:
+# 조립기(container·dependencies)와 HTTP 표현(response)은 최하층이 아니라 빼고,
+# 프레임워크·의존성 없는 순수 공용만 core 전체보다 아래에 둔다.
+layers = [
+    "app.core",
+    "app.common.error | app.common.clock | app.common.constants | app.common.mac | app.common.config",
+]
+
+[[tool.importlinter.contracts]]
+name = "안쪽은 HTTP 봉투를 모른다"
+type = "forbidden"
+# 위 layers 계약만으로는 이게 안 잡힌다 — response 를 최하층에서 뺐기 때문에
+# 「목록에 없는 모듈」이 되어 아무 제약도 안 받는다(실측: domain/services 가
+# app.common.response 를 import 해도 6 kept 0 broken).
+# 기존 「도메인 모델은 프레임워크·DB를 모른다」는 source 가 domain.models 뿐이라
+# services·application·ports·outbound 는 전부 뚫려 있었다.
+# response 는 HTTP 봉투이므로 인바운드 라우터만 쓴다.
+source_modules = [
+    "app.core.domain",
+    "app.core.application",
+    "app.core.ports",
+    "app.core.adapters.outbound",
+]
+forbidden_modules = ["app.common.response"]
+
+[[tool.importlinter.contracts]]
 name = "라우터 밖의 core는 조립기를 모른다"
 type = "forbidden"
 # inbound 라우터는 제외한다 — FastAPI Depends() 배선이 거기서 일어나는 게 정상이고,
