@@ -20,7 +20,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.common.config import Settings
 from app.common.container import build_app_container
-from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.persistence.postgres_schema_readiness import PostgresSchemaReadiness
 
 
 def test_build_app_container_shares_single_engine_across_repositories(monkeypatch):
@@ -30,7 +30,7 @@ def test_build_app_container_shares_single_engine_across_repositories(monkeypatc
     각 저장소 생성자에 넘겨지는 인자, sessionmaker 바인딩)은 실제 build_app_container()
     실행 결과를 그대로 검사한다.
     """
-    monkeypatch.setattr(PostgresRepository, "verify_ready", lambda self: None)
+    monkeypatch.setattr(PostgresSchemaReadiness, "verify_ready", lambda self: None)
 
     settings = Settings(
         database_url="postgresql+psycopg://u:p@localhost:5432/db",
@@ -41,8 +41,8 @@ def test_build_app_container_shares_single_engine_across_repositories(monkeypatc
 
     engine = container.engine
 
-    # PostgresRepository(코어 센서/명령 저장소) — 컨테이너 엔진과 동일 객체.
-    assert container.repo.engine is engine
+    # PostgresSchemaReadiness(스키마 준비 상태 프로브) — 컨테이너 엔진과 동일 객체.
+    assert container.schema_readiness.engine is engine
 
     # ORM(Session) 기반 저장소들의 sessionmaker — 별도 엔진을 만들지 않고 같은 엔진에 bind.
     session_factory = container.list_dashboard_stores_usecase.store_repository.session_factory

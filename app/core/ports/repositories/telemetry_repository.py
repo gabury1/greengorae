@@ -7,7 +7,7 @@
   · 구현체 PostgresTelemetryRepository (outbound 어댑터).
   · ReportService — MQTT 리포트 저장·조회 도메인 서비스.
   · CommandService — cmd_id 채번·명령 로그 저장·ACK 갱신 도메인 서비스
-    (device_commands ACK 갱신은 별도 계약이라 SensorRepository에 남아 있다).
+    (device_commands ACK 갱신은 별도 계약이라 DeviceCommandRepository가 진다).
   · GetSensorReadingLogsUsecase — 대시보드 센서 측정 로그 조회.
 """
 

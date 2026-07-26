@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.core.adapters.outbound.persistence.postgres_device_command_repository import (
+    PostgresDeviceCommandRepository,
+)
 from app.core.adapters.outbound.persistence.postgres_insights_repository import PostgresInsightsRepository
-from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 
 
@@ -67,7 +69,7 @@ class FakeDb:
 
 def build_repo():
     db = FakeDb()
-    return PostgresRepository(db), db
+    return PostgresDeviceCommandRepository(db), db
 
 
 def build_insights_repo():

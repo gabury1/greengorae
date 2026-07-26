@@ -17,7 +17,9 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import text
 
-from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.persistence.postgres_device_command_repository import (
+    PostgresDeviceCommandRepository,
+)
 
 from tests.integration.conftest import make_integration_engine
 
@@ -161,7 +163,7 @@ def _status_by_id(logs, command_id: UUID) -> str:
 
 
 def test_manual_control_insert_records_expires_at_as_created_at_plus_ttl(engine):
-    repo = PostgresRepository(engine, command_ack_ttl_seconds=ACK_TTL_SECONDS)
+    repo = PostgresDeviceCommandRepository(engine, command_ack_ttl_seconds=ACK_TTL_SECONDS)
 
     records = repo.create_dashboard_manual_control_records(
         str(STORE_ID),
@@ -186,7 +188,7 @@ def test_manual_control_insert_records_expires_at_as_created_at_plus_ttl(engine)
 
 
 def test_command_list_displays_expired_for_stale_pending_and_sent(engine):
-    repo = PostgresRepository(engine, command_ack_ttl_seconds=ACK_TTL_SECONDS)
+    repo = PostgresDeviceCommandRepository(engine, command_ack_ttl_seconds=ACK_TTL_SECONDS)
     stale_pending = _insert_command(engine, status="PENDING", expires_offset_seconds=-60)
     stale_sent = _insert_command(engine, status="SENT", expires_offset_seconds=-60)
     fresh_sent = _insert_command(engine, status="SENT", expires_offset_seconds=60)
@@ -207,7 +209,7 @@ def test_command_list_displays_expired_for_stale_pending_and_sent(engine):
 
 def test_command_list_keeps_acked_even_after_expires_at(engine):
     """늦은 ACK 도착으로 ACKED가 된 행은 expires_at이 지나도 ACKED 유지."""
-    repo = PostgresRepository(engine, command_ack_ttl_seconds=ACK_TTL_SECONDS)
+    repo = PostgresDeviceCommandRepository(engine, command_ack_ttl_seconds=ACK_TTL_SECONDS)
     late_acked = _insert_command(
         engine,
         status="ACKED",

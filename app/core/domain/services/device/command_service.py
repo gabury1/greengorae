@@ -7,7 +7,7 @@
 
 주요 협력자:
 - TelemetryRepository(포트): cmd_id seed, CommandLog 저장/조회, ACK 상태 갱신.
-- SensorRepository(포트): device_commands ACK 상태 갱신(별도 계약, 다른 테이블).
+- DeviceCommandRepository(포트): device_commands ACK 상태 갱신(별도 계약, 다른 테이블).
 - CommandPublisher(포트): CommandEnvelope를 MQTT로 발행.
 - HubService(도메인 서비스): 허브 식별자(UUID|MAC)를 발행용 MAC으로 해석.
 - Command·CommandEnvelope·CommandLog(domain.models): 주고받는 데이터 형태.
@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 
 from app.core.ports.contracts.command import Command, CommandEnvelope
 from app.core.domain.models.record import CommandLog
-from app.core.ports.repositories.repository import SensorRepository
+from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
 from app.core.ports.repositories.telemetry_repository import TelemetryRepository
 from app.core.ports.external.message_broker import CommandPublisher
 from app.core.domain.services.device.hub_service import HubService
@@ -34,7 +34,7 @@ class CommandService:
 
     def __init__(
         self,
-        repo: SensorRepository,
+        repo: DeviceCommandRepository,
         telemetry_repo: TelemetryRepository,
         publisher: CommandPublisher,
         hub_service: HubService,

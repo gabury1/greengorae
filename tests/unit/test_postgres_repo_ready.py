@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.persistence.postgres_schema_readiness import PostgresSchemaReadiness
 
 
 class FakeScalarResult:
@@ -40,7 +40,7 @@ class FakeEngine:
 
 def test_verify_ready_checks_all_tables_required_by_wired_api_surfaces():
     engine = FakeEngine()
-    repo = PostgresRepository(engine)
+    repo = PostgresSchemaReadiness(engine)
 
     repo.verify_ready()
 

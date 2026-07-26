@@ -4,7 +4,7 @@
 쓰기·조회만 진다. 업무 판정은 하지 않는다 — 규칙은 usecase/도메인 서비스가 이미 적용한
 뒤 이 저장소를 부르므로, 여기서는 변환과 왕복만 한다.
 
-- Row 매핑은 postgres_repo.py와 이 파일이 함께 쓰는 row_converters를 그대로 import한다
+- Row 매핑은 postgres_device_command_repository.py와 이 파일이 함께 쓰는 row_converters를 그대로 import한다
   (사본 금지 — 저장소마다 타임존 처리가 갈리는 것을 막기 위함, row_converters.py 상단 경고 참조).
 """
 

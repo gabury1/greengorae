@@ -116,7 +116,7 @@ forbidden_modules = ["sqlalchemy", "fastapi", "paho"]
 [[tool.importlinter.contracts]]
 name = "Postgres 저장소 어댑터는 서로 무관하다 (파일 단위)"
 type = "independence"
-# outbound.persistence 패키지 하나로 묶으면 그 안 저장소 13개 사이 교차가
+# outbound.persistence 패키지 하나로 묶으면 그 안 저장소 14개 사이 교차가
 # 구조적으로 검출 불가하다(패키지 내부 임포트로 뭉개짐 → 0건으로 위장). 그래서
 # 저장소 "파일"(모듈)을 개별 노드로 나열한다 — 이래야 실제 교차(예:
 # postgres_admin_user_repository가 postgres_admin_membership_repository를 직접
@@ -130,11 +130,12 @@ modules = [
     "app.core.adapters.outbound.persistence.postgres_admin_user_repository",
     "app.core.adapters.outbound.persistence.postgres_auth_repository",
     "app.core.adapters.outbound.persistence.postgres_control_zone_repository",
+    "app.core.adapters.outbound.persistence.postgres_device_command_repository",
     "app.core.adapters.outbound.persistence.postgres_device_repository",
     "app.core.adapters.outbound.persistence.postgres_feedback_repository",
     "app.core.adapters.outbound.persistence.postgres_insights_repository",
     "app.core.adapters.outbound.persistence.postgres_member_repository",
-    "app.core.adapters.outbound.persistence.postgres_repo",
+    "app.core.adapters.outbound.persistence.postgres_schema_readiness",
     "app.core.adapters.outbound.persistence.postgres_store_repository",
     "app.core.adapters.outbound.persistence.postgres_telemetry_repository",
     "app.core.adapters.outbound.persistence.postgres_work_order_repository",
@@ -147,11 +148,12 @@ ignore_imports = [
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_admin_user_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_auth_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_control_zone_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.postgres_device_command_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_device_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_feedback_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_insights_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_member_repository",
-    "app.common.container -> app.core.adapters.outbound.persistence.postgres_repo",
+    "app.common.container -> app.core.adapters.outbound.persistence.postgres_schema_readiness",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_store_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_telemetry_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_work_order_repository",

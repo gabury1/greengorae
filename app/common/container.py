@@ -5,7 +5,7 @@
     이미 배선된 유스케이스만 꺼내 쓴다.
 
 핵심 책임:
-    - 구체 어댑터 생성(PostgresRepository, MqttPublisher/Subscriber, JWT/OAuth 등)
+    - 구체 어댑터 생성(PostgresSchemaReadiness, MqttPublisher/Subscriber, JWT/OAuth 등)
     - 도메인 서비스 조립 후 유스케이스 생성자에 포트/서비스 주입
     - MQTT 인바운드 콜백을 도메인 서비스 핸들러에 연결(subscriber.on_*)
 
@@ -14,7 +14,7 @@
       포트 타입만 받는다(예: store_repo는 StoreRepository 포트로 선언 후
       PostgresStoreRepository 주입). 그래서 이 파일만이 모든 레이어를 import 해도 되는
       예외 지점이다.
-    - DB 엔진은 프로세스당 하나 — 이 파일이 만들어 소유하고, PostgresRepository를
+    - DB 엔진은 프로세스당 하나 — 이 파일이 만들어 소유하고, PostgresSchemaReadiness를
       비롯한 모든 저장소는 엔진(또는 그 위의 sessionmaker)을 주입받아 재사용한다.
       소유물은 AppContainer.engine 필드로 노출해, lifespan 종료 시 dispose()로
       회수할 수 있게 한다(소유는 만들 뿐 아니라 들고 있어야 성립한다).
@@ -55,7 +55,10 @@ from app.core.adapters.outbound.persistence.postgres_control_zone_repository imp
 )
 from app.core.adapters.outbound.persistence.postgres_feedback_repository import PostgresFeedbackRepository
 from app.core.adapters.outbound.persistence.postgres_insights_repository import PostgresInsightsRepository
-from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+from app.core.adapters.outbound.persistence.postgres_device_command_repository import (
+    PostgresDeviceCommandRepository,
+)
+from app.core.adapters.outbound.persistence.postgres_schema_readiness import PostgresSchemaReadiness
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 from app.core.adapters.outbound.persistence.postgres_telemetry_repository import (
     PostgresTelemetryRepository,
@@ -149,10 +152,10 @@ class AppContainer:
     # 조립 완료물의 정적 목록. 여기 선언 타입은 되도록 포트/서비스 추상을 향하고
     # (예: store_repo는 StoreRepository 포트 타입), 구체 주입은 build 함수가 담당한다.
     settings: Settings
-    # 프로세스 단일 엔진 그 자체 — repo·session_factory가 재사용하는 것과 같은 객체.
+    # 프로세스 단일 엔진 그 자체 — schema_readiness·session_factory가 재사용하는 것과 같은 객체.
     # lifespan이 종료 시 이 필드로 dispose()해 커넥션 풀을 회수한다.
     engine: Engine
-    repo: PostgresRepository
+    schema_readiness: PostgresSchemaReadiness
     publisher: MqttPublisher
     subscriber: MqttSubscriber
     report_service: ReportService
@@ -223,14 +226,11 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 엔진은 프로세스당 하나 — 컨테이너가 만들어 소유하고, 저장소들은 받는다
     # (부품 공통 규칙 §② 조립하기 전에 — Container: "자원은 컨테이너가 소유한다").
     engine = create_engine(settings.database_url, pool_pre_ping=True)
-    repo = PostgresRepository(
-        engine,
-        command_ack_ttl_seconds=settings.dashboard_command_ack_ttl_seconds,
-    )
+    schema_readiness = PostgresSchemaReadiness(engine)
     try:
         # DB 연결/스키마를 배선 초기에 강제 검증 — 기동 시 실패를 크래시로 드러내
         # 반쪽짜리 컨테이너로 요청을 받다 뒤늦게 터지는 상황을 막는다(fail-fast).
-        repo.verify_ready()
+        schema_readiness.verify_ready()
     except Exception:
         _container_logger.exception(
             "app container build failed",
@@ -238,14 +238,20 @@ def build_app_container(settings: Settings) -> AppContainer:
                 "_obs": {
                     "event": "app_container_build_failed",
                     "log_group": "system",
-                    "payload": {"component": "repo.verify_ready"},
+                    "payload": {"component": "schema_readiness.verify_ready"},
                 }
             },
         )
         raise
     # telemetry(sensor_readings·runtime.sensor_reports·runtime.command_logs) 전용 저장소 —
-    # 같은 프로세스 단일 엔진을 재사용한다(위 repo와 별개 자원 아님).
+    # 같은 프로세스 단일 엔진을 재사용한다(위 schema_readiness와 별개 자원 아님).
     telemetry_repo = PostgresTelemetryRepository(engine)
+    # device_commands(수동 제어 기록·ACK 갱신·명령 로그 조회) 전용 저장소 — 같은
+    # 프로세스 단일 엔진을 재사용한다.
+    device_command_repo = PostgresDeviceCommandRepository(
+        engine,
+        command_ack_ttl_seconds=settings.dashboard_command_ack_ttl_seconds,
+    )
     publisher = MqttPublisher(settings.mqtt_broker_host, settings.mqtt_broker_port)
     subscriber = MqttSubscriber(settings.mqtt_broker_host, settings.mqtt_broker_port)
     # ORM(Session) 기반 저장소는 sessionmaker 를 주입받는다. 별도 엔진을 또 만들지
@@ -273,7 +279,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
     hub_service = HubService(device_repo, store_repo)
     command_service = CommandService(
-        repo=repo,
+        repo=device_command_repo,
         telemetry_repo=telemetry_repo,
         publisher=publisher,
         hub_service=hub_service,
@@ -327,7 +333,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     return AppContainer(
         settings=settings,
         engine=engine,
-        repo=repo,
+        schema_readiness=schema_readiness,
         publisher=publisher,
         subscriber=subscriber,
         report_service=report_service,
@@ -377,8 +383,8 @@ def build_app_container(settings: Settings) -> AppContainer:
         list_dashboard_stores_usecase=list_dashboard_stores_usecase,
         get_dashboard_store_detail_usecase=GetStoreDetailUsecase(store_repo),
         get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(telemetry_repo),
-        get_dashboard_commands_logs_usecase=GetCommandsLogsUsecase(repo),
-        dashboard_manual_control_usecase=ManualControlUsecase(repo, command_service),
+        get_dashboard_commands_logs_usecase=GetCommandsLogsUsecase(device_command_repo),
+        dashboard_manual_control_usecase=ManualControlUsecase(device_command_repo, command_service),
         get_dashboard_savings_estimate_usecase=GetSavingsEstimateUsecase(
             insights_repository,
             savings_estimate_service,

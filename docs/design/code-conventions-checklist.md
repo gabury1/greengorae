@@ -62,10 +62,11 @@ tempio-server 리팩토링 diff를 검수할 때 사용하는 규칙 목록.
 
 ## D. 회귀 위험
 
-- [ ] **D1.** raw SQL 변경(특히 `app/core/adapters/outbound/postgres_repo.py`,
-  `postgres_*_repository.py`의 `text(...)` 쿼리)에는 대응 통합테스트
-  `tests/integration/test_*_db.py`가 존재/갱신되어야 한다
+- [ ] **D1.** raw SQL 변경(`app/core/adapters/outbound/persistence/postgres_*.py`의
+  `text(...)` 쿼리)에는 대응 통합테스트 `tests/integration/test_*_db.py`가
+  존재/갱신되어야 한다
   (예: `test_postgres_device_repository_db.py`, `test_postgres_repo_temperature_range_db.py`). 없으면 HIGH.
+  ※ 옛 예시였던 `postgres_repo.py`(God 저장소)는 2026-07-27에 해체돼 더 이상 없다.
 - [ ] **D2.** 발행 성공 가드(sent vs reachable) 패턴 유지:
   `app/core/application/control/auto_control_usecase.py`의
   `sent == reachable` / `sent < reachable_probe` 비교와 "일부 발행 실패 시 last_occupied 미갱신 → 다음 tick 재시도" 로직

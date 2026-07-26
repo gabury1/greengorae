@@ -141,7 +141,9 @@ def test_find_aircons_with_nodes_returns_paired_nodes(engine):
 
 def test_manual_control_target_carries_macs(engine):
     """타깃은 FK용 UUID와 MQTT용 MAC을 모두 가진다 — MAC 누락 시 발행 불가."""
-    from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+    from app.core.adapters.outbound.persistence.postgres_device_command_repository import (
+        PostgresDeviceCommandRepository,
+    )
 
     repo = PostgresDeviceRepository(sessionmaker(engine))
     aircon_id = _create_aircon(repo)
@@ -158,7 +160,9 @@ def test_manual_control_target_carries_macs(engine):
             {"id": str(ir_node_id), "aircon_id": str(aircon_id), "hub_id": str(HUB_ID), "mac": ir_mac},
         )
 
-    target = PostgresRepository(engine).get_dashboard_manual_control_target(str(STORE_ID), str(aircon_id))
+    target = PostgresDeviceCommandRepository(engine).get_dashboard_manual_control_target(
+        str(STORE_ID), str(aircon_id)
+    )
 
     with engine.begin() as conn:  # cleanup용 IR 노드 제거
         conn.execute(text("delete from nodes where id = :id"), {"id": str(ir_node_id)})
@@ -171,7 +175,9 @@ def test_manual_control_target_carries_macs(engine):
 def test_update_device_command_ack_matches_by_hub_mac(engine):
     """MQTT ACK는 허브 MAC으로 도착한다 — device_commands.hub_id(UUID)와
     직접 비교하면 영원히 매칭되지 않는다. MAC→UUID 변환 매칭 검증."""
-    from app.core.adapters.outbound.persistence.postgres_repo import PostgresRepository
+    from app.core.adapters.outbound.persistence.postgres_device_command_repository import (
+        PostgresDeviceCommandRepository,
+    )
 
     repo = PostgresDeviceRepository(sessionmaker(engine))
     aircon_id = _create_aircon(repo)
@@ -194,7 +200,7 @@ def test_update_device_command_ack_matches_by_hub_mac(engine):
             },
         )
 
-    pg_repo = PostgresRepository(engine)
+    pg_repo = PostgresDeviceCommandRepository(engine)
     pg_repo.update_device_command_ack(hub_mac, 77, True)
 
     with engine.connect() as conn:

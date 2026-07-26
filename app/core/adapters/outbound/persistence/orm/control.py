@@ -14,7 +14,8 @@ declarative 모델.
   이걸 ORM으로 옮기며 in-place로 쓰면 status/sent_at은 반영되고 **`mqtt_cmd_id`만 조용히 유실**된다
   → ACK 매칭(`command_logs.cmd_id`)이 끊겨 명령이 영원히 PENDING처럼 보인다. 예외도 로그도 없다.
   부분갱신은 반드시 **DB 표현식**(`func.jsonb_set`/`func.to_jsonb`)으로 하라.
-  (현재 그 메서드는 아직 `postgres_repo.py`에 raw `text()`의 `jsonb_set`으로 남아 있다 — ORM 이관은 미완.)
+  (현재 그 메서드는 아직 `postgres_device_command_repository.py`에 raw `text()`의
+  `jsonb_set`으로 남아 있다 — ORM 이관은 미완.)
 - DB CHECK/부분 UNIQUE 제약을 `__table_args__`에 미러링한다(D25 — ORM이 스키마 진실원).
 - `relationship()` 없음.
 """

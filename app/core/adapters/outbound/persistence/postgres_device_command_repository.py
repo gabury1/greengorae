@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import json
-import logging
 from typing import Optional
 
 from sqlalchemy import bindparam, text
@@ -16,93 +14,18 @@ from app.core.ports.contracts.dashboard import (
     ManualControlRecordsView,
     ManualControlTargetView,
 )
-from app.core.ports.repositories.repository import SensorRepository
-
-_logger = logging.getLogger(__name__)
+from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
 
 
-class PostgresRepository(SensorRepository):
+class PostgresDeviceCommandRepository(DeviceCommandRepository):
     def __init__(
         self,
         engine: Engine,
         command_ack_ttl_seconds: int = 30,
     ):
-        # 엔진은 container.py가 프로세스 단일 인스턴스로 만들어 주입한다 — 자원은
-        # 컨테이너가 소유한다(부품 공통 규칙 §② 조립하기 전에 — Container).
-        # 여기서 엔진을 새로 만들면 test_orm_conventions.py의
-        # test_create_engine_only_in_container 래칫이 잡는다.
-        # ⚠️ 이 주석에 그 함수명을 여는괄호까지 붙여 쓰지 마라 — 래칫이 adapters/
-        #    안에서 그 문자열을 줄 단위로 스캔하므로 주석도 위반으로 센다.
-        #    (이 경고를 처음 쓸 때 예시를 그대로 적었다가 실제로 걸렸다.)
         self.engine = engine
         # 수동 제어 명령 ACK 대기 TTL — INSERT 시 expires_at = now() + TTL 기록
         self.command_ack_ttl_seconds = command_ack_ttl_seconds
-
-    def verify_ready(self) -> None:
-        with self.engine.connect() as conn:
-            missing_tables = (
-                conn.execute(
-                    text(
-                        """
-                    select required.name
-                    from (
-                        values
-                            ('public.alembic_version'),
-                            ('public.members'),
-                            ('public.stores'),
-                            ('public.memberships'),
-                            ('public.store_invitations'),
-                            ('public.refresh_tokens'),
-                            ('public.aircons'),
-                            ('public.hubs'),
-                            ('public.nodes'),
-                            ('public.sensor_readings'),
-                            ('public.control_policies'),
-                            ('public.comfort_feedback'),
-                            ('public.dashboard_ac_control_requests'),
-                            ('public.control_decisions'),
-                            ('public.device_commands'),
-                            ('runtime.sensor_reports'),
-                            ('runtime.command_logs')
-                    ) as required(name)
-                    where to_regclass(required.name) is null
-                    """
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            _db_host = getattr(getattr(self.engine, "url", None), "host", None)
-            if missing_tables:
-                _logger.error(
-                    "DB schema not ready",
-                    extra={
-                        "_obs": {
-                            "event": "db_schema_check_failed",
-                            "log_group": "system",
-                            "payload": {
-                                "database_host": _db_host,
-                                "missing_tables": ",".join(missing_tables),
-                            },
-                        }
-                    },
-                )
-                from app.common.error import AppException, InfraErrorCode
-
-                raise AppException(InfraErrorCode.DB_NOT_READY)
-            _logger.info(
-                "DB schema ready",
-                extra={
-                    "_obs": {
-                        "event": "db_schema_ready",
-                        "log_group": "system",
-                        "payload": {
-                            "database_host": _db_host,
-                            "missing_tables": "",
-                        },
-                    }
-                },
-            )
 
     def update_device_command_ack(self, hub_id: str, cmd_id: int, success: bool) -> None:
         status = "ACKED" if success else "FAILED"
@@ -320,44 +243,6 @@ class PostgresRepository(SensorRepository):
             control_request_id=str(control_request_id),
             command_id=str(command_id),
         )
-
-    def record_rule_device_command(
-        self,
-        cmd_id: int,
-        aircon_id,
-        node_id,
-        hub_id,
-        payload: dict,
-    ) -> None:
-        """규칙 자동제어 IR 명령을 device_commands에 기록 — 대시보드 명령뷰 가시성용.
-
-        source='SYSTEM'(AUTO는 decision_id 필수라 회피). payload에 mqtt_cmd_id를 심어
-        update_device_command_ack(hub mac + payload->>'mqtt_cmd_id')가 매칭되게 한다.
-        관측용 best-effort — 실패해도 제어에는 영향 없다(호출처에서 예외 격리).
-        """
-        full = dict(payload)
-        full["mqtt_cmd_id"] = cmd_id
-        with self.engine.begin() as conn:
-            conn.execute(
-                text(
-                    """
-                    insert into device_commands
-                        (id, aircon_id, node_id, hub_id, command_type, payload,
-                         source, status, sent_at, expires_at)
-                    values
-                        (gen_random_uuid(), cast(:aircon_id as uuid), cast(:node_id as uuid),
-                         cast(:hub_id as uuid), 'IR_SEND', cast(:payload as jsonb),
-                         'SYSTEM', 'SENT', now(), now() + make_interval(secs => :ttl))
-                    """
-                ),
-                {
-                    "aircon_id": str(aircon_id),
-                    "node_id": str(node_id) if node_id is not None else None,
-                    "hub_id": str(hub_id) if hub_id is not None else None,
-                    "payload": json.dumps(full),
-                    "ttl": self.command_ack_ttl_seconds,
-                },
-            )
 
     def mark_dashboard_device_command_failed(
         self,

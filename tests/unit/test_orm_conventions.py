@@ -56,7 +56,7 @@ def test_persistence_repository_contract_nodes_match_files() -> None:
     빠져 다른 저장소를 마음대로 import해도 `lint-imports`가 초록으로 나온다. 이 테스트가
     그 구멍을 막는다 — 파일 수와 노드 수가 어긋나는 순간 빨개진다.
 
-    `postgres_*_repository.py`가 아니라 `postgres_*.py`로 잡는다 — `postgres_repo.py`처럼
+    `postgres_*_repository.py`가 아니라 `postgres_*.py`로 잡는다 — `postgres_schema_readiness.py`처럼
     `_repository` 접미사가 없는 저장소 파일도 있다(이미 계약 노드에 들어있다). `persistence/`
     안에서 `postgres_` 접두사는 저장소 어댑터 파일에만 쓰인다(dev_seed·row_converters·orm/*
     같은 공유 헬퍼는 접두사가 없다).
