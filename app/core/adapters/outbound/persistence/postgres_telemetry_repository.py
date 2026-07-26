@@ -4,20 +4,30 @@
 쓰기·조회만 진다. 업무 판정은 하지 않는다 — 규칙은 usecase/도메인 서비스가 이미 적용한
 뒤 이 저장소를 부르므로, 여기서는 변환과 왕복만 한다.
 
+- 질의는 SQLAlchemy Core `select()`/`insert()`/`update()` 표현식(ORM 엔티티
+  `__table__`)으로 짠다 — 손으로 쓴 질의문 없음. `runtime.sensor_reports`·
+  `runtime.command_logs`는 `orm/telemetry.py`가 이미 `__table_args__ = {"schema":
+  "runtime"}`로 선언해 두어, `__table__`을 쓰면 스키마가 저절로 따라온다.
 - Row 매핑은 postgres_device_command_repository.py와 이 파일이 함께 쓰는 row_converters를 그대로 import한다
   (사본 금지 — 저장소마다 타임존 처리가 갈리는 것을 막기 위함, row_converters.py 상단 경고 참조).
 """
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 
-from sqlalchemy import text
+from sqlalchemy import Text, cast, exists, func, insert, select, update
 from sqlalchemy.engine import Engine, RowMapping
 from uuid6 import uuid7
 
 from app.common.error import AppException, DashboardErrorCode
+from app.core.adapters.outbound.persistence.orm.device import HubRow, NodeRow
+from app.core.adapters.outbound.persistence.orm.store import StoreRow
+from app.core.adapters.outbound.persistence.orm.telemetry import (
+    CommandLogRow,
+    SensorReadingRow,
+    SensorReportRow,
+)
 from app.core.adapters.outbound.persistence.row_converters import (
     _float,
     _float_or_none,
@@ -44,70 +54,47 @@ class PostgresTelemetryRepository(TelemetryRepository):
         extra,
         measured_at,
     ) -> None:
+        sensor_readings = SensorReadingRow.__table__
         with self.engine.begin() as conn:
             conn.execute(
-                text(
-                    """
-                    insert into sensor_readings (id, node_id, temperature, humidity, extra, measured_at)
-                    values (:id, :node_id, :temperature, :humidity, cast(:extra as jsonb), :measured_at)
-                    """
-                ),
-                {
-                    "id": str(uuid7()),
-                    "node_id": str(node_id),
-                    "temperature": temperature,
-                    "humidity": humidity,
-                    "extra": json.dumps(extra) if extra is not None else None,
-                    "measured_at": _to_utc(measured_at) or datetime.now(timezone.utc),
-                },
+                insert(sensor_readings).values(
+                    id=uuid7(),
+                    node_id=str(node_id),
+                    temperature=temperature,
+                    humidity=humidity,
+                    # extra는 JSONB 컬럼(orm/telemetry.py) — dict를 그대로 넘기면 드라이버가
+                    # json 직렬화를 진다(구 코드의 수동 json.dumps + cast(jsonb)와 동일 결과).
+                    extra=extra,
+                    measured_at=_to_utc(measured_at) or datetime.now(timezone.utc),
+                )
             )
 
     def save_report(self, report: SensorReport) -> None:
+        sensor_reports = SensorReportRow.__table__
         timestamp = _to_utc(report.timestamp)
         with self.engine.begin() as conn:
             conn.execute(
-                text(
-                    """
-                    insert into runtime.sensor_reports (
-                        hub_id, node_id, node_type, temperature, humidity, lux,
-                        battery_voltage, ble_rssi, wifi_rssi, free_heap, uptime_ms, timestamp
-                    )
-                    values (
-                        :hub_id, :node_id, :node_type, :temperature, :humidity, :lux,
-                        :battery_voltage, :ble_rssi, :wifi_rssi, :free_heap, :uptime_ms, :timestamp
-                    )
-                    """
-                ),
-                {
-                    "hub_id": report.hub_id,
-                    "node_id": report.node_id,
-                    "node_type": report.node_type,
-                    "temperature": report.temperature,
-                    "humidity": report.humidity,
-                    "lux": report.lux,
-                    "battery_voltage": report.battery_voltage,
-                    "ble_rssi": report.ble_rssi,
-                    "wifi_rssi": report.wifi_rssi,
-                    "free_heap": report.free_heap,
-                    "uptime_ms": report.uptime_ms,
-                    "timestamp": timestamp,
-                },
+                insert(sensor_reports).values(
+                    hub_id=report.hub_id,
+                    node_id=report.node_id,
+                    node_type=report.node_type,
+                    temperature=report.temperature,
+                    humidity=report.humidity,
+                    lux=report.lux,
+                    battery_voltage=report.battery_voltage,
+                    ble_rssi=report.ble_rssi,
+                    wifi_rssi=report.wifi_rssi,
+                    free_heap=report.free_heap,
+                    uptime_ms=report.uptime_ms,
+                    timestamp=timestamp,
+                )
             )
 
     def get_reports(self, limit: int = 100) -> list[SensorReportRecord]:
+        sensor_reports = SensorReportRow.__table__
         with self.engine.connect() as conn:
             rows = (
-                conn.execute(
-                    text(
-                        """
-                    select *
-                    from runtime.sensor_reports
-                    order by id desc
-                    limit :limit
-                    """
-                    ),
-                    {"limit": limit},
-                )
+                conn.execute(select(sensor_reports).order_by(sensor_reports.c.id.desc()).limit(limit))
                 .mappings()
                 .all()
             )
@@ -116,80 +103,61 @@ class PostgresTelemetryRepository(TelemetryRepository):
         return result
 
     def get_max_cmd_id(self) -> int:
+        command_logs = CommandLogRow.__table__
         with self.engine.connect() as conn:
-            return conn.execute(
-                text("select coalesce(max(cmd_id), 0) from runtime.command_logs")
-            ).scalar_one()
+            return conn.execute(select(func.coalesce(func.max(command_logs.c.cmd_id), 0))).scalar_one()
 
     def save_command_log(self, log: CommandLog) -> None:
         # cmd_id는 1~65535 순환 채번 — 한 바퀴 돌면 같은 번호가 재사용된다.
         # ack를 영영 못 받은 옛 pending이 부분 UNIQUE (hub_id, cmd_id)를 점유하면
         # 재사용 번호 INSERT가 충돌해 발행이 전멸 → 죽은 pending(ack TTL 한참 경과)을
         # timeout으로 밀어내고 새 명령을 기록한다. (2026-07-04 라이브: 6/10부터 155건 잔존 실증)
+        command_logs = CommandLogRow.__table__
         with self.engine.begin() as conn:
             conn.execute(
-                text(
-                    """
-                    update runtime.command_logs
-                       set status = 'timeout'
-                     where hub_id = :hub_id and cmd_id = :cmd_id and status = 'pending'
-                    """
-                ),
-                {"hub_id": log.hub_id, "cmd_id": log.cmd_id},
+                update(command_logs)
+                .where(
+                    command_logs.c.hub_id == log.hub_id,
+                    command_logs.c.cmd_id == log.cmd_id,
+                    command_logs.c.status == "pending",
+                )
+                .values(status="timeout")
             )
             conn.execute(
-                text(
-                    """
-                    insert into runtime.command_logs (
-                        cmd_id, hub_id, target, type, payload, status, created_at
-                    )
-                    values (
-                        :cmd_id, :hub_id, :target, :type, :payload, :status, :created_at
-                    )
-                    """
-                ),
-                {
-                    "cmd_id": log.cmd_id,
-                    "hub_id": log.hub_id,
-                    "target": log.target,
-                    "type": log.type,
-                    "payload": log.payload,
-                    "status": log.status,
-                    "created_at": _to_utc(log.created_at),
-                },
+                insert(command_logs).values(
+                    cmd_id=log.cmd_id,
+                    hub_id=log.hub_id,
+                    target=log.target,
+                    type=log.type,
+                    payload=log.payload,
+                    status=log.status,
+                    created_at=_to_utc(log.created_at),
+                )
             )
 
     def update_command_ack(self, hub_id: str, cmd_id: int, success: bool) -> None:
         status = "success" if success else "fail"
+        command_logs = CommandLogRow.__table__
         with self.engine.begin() as conn:
             conn.execute(
-                text(
-                    """
-                    update runtime.command_logs
-                    set status = :status,
-                        acked_at = now()
-                    where hub_id = :hub_id
-                      and cmd_id = :cmd_id
-                      and status = 'pending'
-                    """
-                ),
-                {"status": status, "hub_id": hub_id, "cmd_id": cmd_id},
+                update(command_logs)
+                .where(
+                    command_logs.c.hub_id == hub_id,
+                    command_logs.c.cmd_id == cmd_id,
+                    command_logs.c.status == "pending",
+                )
+                .values(status=status, acked_at=func.now())
             )
 
     def get_command_logs(self, hub_id: str, limit: int = 50) -> list[CommandLog]:
+        command_logs = CommandLogRow.__table__
         with self.engine.connect() as conn:
             rows = (
                 conn.execute(
-                    text(
-                        """
-                    select *
-                    from runtime.command_logs
-                    where hub_id = :hub_id
-                    order by id desc
-                    limit :limit
-                    """
-                    ),
-                    {"hub_id": hub_id, "limit": limit},
+                    select(command_logs)
+                    .where(command_logs.c.hub_id == hub_id)
+                    .order_by(command_logs.c.id.desc())
+                    .limit(limit)
                 )
                 .mappings()
                 .all()
@@ -215,11 +183,12 @@ class PostgresTelemetryRepository(TelemetryRepository):
         limit: int = 100,
         cursor: str | None = None,
     ) -> list[SensorReadingLogView]:
+        stores = StoreRow.__table__
+        sensor_readings = SensorReadingRow.__table__
+        nodes = NodeRow.__table__
+        hubs = HubRow.__table__
         with self.engine.connect() as conn:
-            store_exists = conn.execute(
-                text("select exists(select 1 from stores where id = :store_id)"),
-                {"store_id": store_id},
-            ).scalar_one()
+            store_exists = conn.execute(select(exists().where(stores.c.id == store_id))).scalar_one()
 
             if not store_exists:
                 # '매장 없음'을 반환값(None)에 실으면 호출자마다 디코딩 가드가 필요해지고,
@@ -228,26 +197,25 @@ class PostgresTelemetryRepository(TelemetryRepository):
 
             rows = (
                 conn.execute(
-                    text(
-                        """
-                    select
-                        sr.id::text as id,
-                        sr.node_id::text as node_id,
-                        sr.temperature,
-                        sr.humidity,
-                        sr.measured_at,
-                        sr.extra
-                    from sensor_readings sr
-                    join nodes n on n.id = sr.node_id
-                    -- B-a: 매장 귀속은 허브 소속 기준 — aircon 페어링 경로면
-                    -- 언페어된(aircon_id null) 노드의 로그가 사라진다 (제품 결정: 유지)
-                    join hubs h on h.id = n.hub_id and h.store_id = :store_id
-                    where n.node_type = 'SENSOR_NODE'
-                    order by sr.measured_at desc, sr.id desc
-                    limit :limit
-                    """
-                    ),
-                    {"store_id": store_id, "limit": limit},
+                    select(
+                        cast(sensor_readings.c.id, Text).label("id"),
+                        cast(sensor_readings.c.node_id, Text).label("node_id"),
+                        sensor_readings.c.temperature,
+                        sensor_readings.c.humidity,
+                        sensor_readings.c.measured_at,
+                        sensor_readings.c.extra,
+                    )
+                    .select_from(
+                        sensor_readings.join(nodes, nodes.c.id == sensor_readings.c.node_id).join(
+                            # B-a: 매장 귀속은 허브 소속 기준 — aircon 페어링 경로면
+                            # 언페어된(aircon_id null) 노드의 로그가 사라진다 (제품 결정: 유지)
+                            hubs,
+                            (hubs.c.id == nodes.c.hub_id) & (hubs.c.store_id == store_id),
+                        )
+                    )
+                    .where(nodes.c.node_type == "SENSOR_NODE")
+                    .order_by(sensor_readings.c.measured_at.desc(), sensor_readings.c.id.desc())
+                    .limit(limit)
                 )
                 .mappings()
                 .all()

@@ -3,8 +3,22 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
+from sqlalchemy.dialects import postgresql
+
 from app.core.adapters.outbound.persistence.postgres_feedback_repository import PostgresFeedbackRepository
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
+
+
+def _pg_literal_sql(statement) -> str:
+    """Core statement를 postgresql 방언 + 리터럴 바인딩으로 컴파일한 SQL 문자열(소문자).
+
+    ORM 전환 후 raw `text()`가 사라져 interval·jsonb 연산자 리터럴이 익명 바인드
+    파라미터 뒤에 숨는다. literal_binds=True로 재컴파일해 실제 값과 pg 전용
+    연산자(`->>`)가 SQL 문자열에 드러나게 한다.
+    """
+    return str(
+        statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+    ).lower()
 
 
 class FakeResult:
@@ -38,13 +52,18 @@ class FakeExecutor:
     def execute(self, statement, params: dict[str, Any] | None = None) -> FakeResult:
         sql = str(statement)
         self.db.calls.append((sql, params or {}))
+        # 구조·바인드값 검증(예: reasoning->>'avoided_runtime_min' 표현식)을 위해
+        # statement 객체 자체도 보관 — str(statement)만으로는 익명 리터럴이 안 보인다.
+        self.db.statements.append(statement)
         lowered = sql.lower()
-        if "from stores s" in lowered and "cp.min_target_temp" in lowered and "latest_sensor" not in lowered:
+        # ORM 전환(raw text() → Core select()) 후 stores 테이블에 "s" 별칭이 더는
+        # 붙지 않고, control_policies도 "cp"가 아니라 원래 이름으로 참조된다.
+        if "control_policies.min_target_temp" in lowered and "latest_sensor" not in lowered:
             # get_store_settings 조회 — home_snapshot 쿼리(latest_sensor 포함)와 구분한다.
             # 범위 밖 legacy 온도(min=10, max=40)를 주입해 읽기 경로가 검증으로 500나지
             # 않고 저장값을 보존하는지 검증한다.
             return FakeResult(self.db.settings_row)
-        if "from stores s" in lowered and "latest_sensor.temperature" in lowered:
+        if "latest_sensor.temperature" in lowered:
             return FakeResult(
                 {
                     "store_id": "store-1",
@@ -80,6 +99,7 @@ class FakeDb:
 
     def __init__(self):
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.statements: list[Any] = []
         self.commits = 0
         self.settings_row: dict[str, Any] | None = {
             "business_hours": None,
@@ -129,11 +149,18 @@ def test_mobile_home_snapshot_queries_recent_pause_and_savings_inputs():
     assert snapshot.rated_power_kw == 3.2
     assert snapshot.avoided_runtime_min == 20
     joined_sql = "\n".join(sql.lower() for sql, _ in db.calls)
-    assert "cf.created_at >= now() - interval '30 minutes'" in joined_sql
     assert "control_decisions" in joined_sql
-    assert "reasoning->>'avoided_runtime_min'" in joined_sql
     assert "null::numeric as rated_power_kw" not in joined_sql
     assert "null::integer as avoided_runtime_min" not in joined_sql
+
+    # ORM 전환 후 "30분 유효" interval과 jsonb `->>` 연산자는 func.make_interval(...)/
+    # .astext로 표현돼 익명 리터럴 바인드 뒤에 숨는다 — postgresql 리터럴 컴파일로
+    # 실제 값과 연산자가 SQL에 드러나는지 확인한다(구 raw text() 문자열 단언의 등가
+    # 대체 — 자동제어 중지 요청 30분 유효 규칙과 절약분 jsonb 경로 계약은 그대로).
+    stmt = db.statements[-1]
+    pg_sql = _pg_literal_sql(stmt)
+    assert "make_interval(0, 0, 0, 0, 0, 30)" in pg_sql  # 30분 = comfort_feedback 최근 pause 유효기간
+    assert "reasoning ->> 'avoided_runtime_min'" in pg_sql
 
 
 def test_get_store_settings_preserves_out_of_range_stored_temps():

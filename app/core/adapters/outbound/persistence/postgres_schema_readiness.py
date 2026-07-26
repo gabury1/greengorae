@@ -2,10 +2,32 @@ from __future__ import annotations
 
 import logging
 
-from sqlalchemy import text
+from sqlalchemy import Text, column, func, select, values
 from sqlalchemy.engine import Engine
 
 _logger = logging.getLogger(__name__)
+
+# 점검 대상 16개 테이블 — 여러 도메인에 걸친 스키마 준비 여부를 한 번에 훑는다
+# (스키마.테이블 표기: `to_regclass`가 search_path가 아니라 이 표기로 스키마를 구분한다).
+_REQUIRED_TABLES = (
+    "public.alembic_version",
+    "public.members",
+    "public.stores",
+    "public.memberships",
+    "public.store_invitations",
+    "public.refresh_tokens",
+    "public.aircons",
+    "public.hubs",
+    "public.nodes",
+    "public.sensor_readings",
+    "public.control_policies",
+    "public.comfort_feedback",
+    "public.dashboard_ac_control_requests",
+    "public.control_decisions",
+    "public.device_commands",
+    "runtime.sensor_reports",
+    "runtime.command_logs",
+)
 
 
 class PostgresSchemaReadiness:
@@ -30,39 +52,18 @@ class PostgresSchemaReadiness:
         self.engine = engine
 
     def verify_ready(self) -> None:
+        # 이 파일에서만 참인 판단: 이건 "테이블의 데이터를 읽는 질의"가 아니라 "테이블이
+        # 존재하는가"를 묻는 메타 질의라 ORM 매핑(Row)으로 표현할 대상이 없다 — 존재를
+        # 확인하려는 그 테이블들 자체가 대상이므로, 그중 하나를 매핑해도 나머지는 못 덮는다.
+        # 그래도 raw `text()` 문자열은 쓰지 않는다 — Core `values()`(VALUES 리터럴 테이블) +
+        # `func.to_regclass()`로 표현하면 컬럼명 오타도 타입체커가 잡고, 한 왕복(round trip)도
+        # 그대로 유지된다. 대안이었던 `sqlalchemy.inspect(engine).get_table_names()`는 스키마당
+        # (public/runtime) 별도 조회가 필요해 기동 시 쿼리가 1회 → 최소 2회 이상으로 늘어나므로
+        # 기각한다 — 이 프로브는 매 기동마다 도는 fail-fast 게이트라 왕복 수가 그대로 기동 지연이 된다.
+        required = values(column("name", Text), name="required").data([(t,) for t in _REQUIRED_TABLES])
+        stmt = select(required.c.name).where(func.to_regclass(required.c.name).is_(None))
         with self.engine.connect() as conn:
-            missing_tables = (
-                conn.execute(
-                    text(
-                        """
-                    select required.name
-                    from (
-                        values
-                            ('public.alembic_version'),
-                            ('public.members'),
-                            ('public.stores'),
-                            ('public.memberships'),
-                            ('public.store_invitations'),
-                            ('public.refresh_tokens'),
-                            ('public.aircons'),
-                            ('public.hubs'),
-                            ('public.nodes'),
-                            ('public.sensor_readings'),
-                            ('public.control_policies'),
-                            ('public.comfort_feedback'),
-                            ('public.dashboard_ac_control_requests'),
-                            ('public.control_decisions'),
-                            ('public.device_commands'),
-                            ('runtime.sensor_reports'),
-                            ('runtime.command_logs')
-                    ) as required(name)
-                    where to_regclass(required.name) is null
-                    """
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            missing_tables = conn.execute(stmt).scalars().all()
             _db_host = getattr(getattr(self.engine, "url", None), "host", None)
             if missing_tables:
                 _logger.error(

@@ -3,6 +3,8 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
+from sqlalchemy.dialects import postgresql
+
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 
 
@@ -23,6 +25,10 @@ class FakeSession:
 
     def execute(self, statement, params: dict[str, Any] | None = None) -> FakeResult:
         self.factory.calls.append((str(statement), params or {}))
+        # ORM 전환(raw text() → Core select()/update()) 후 리터럴 값·바인드파라미터
+        # 이름은 execute()의 params 인자로 넘어오지 않고 statement 자체에 실린다.
+        # 구조·바인드값 검증을 위해 statement 객체도 그대로 보관한다.
+        self.factory.statements.append(statement)
         return FakeResult(self.factory.row)
 
     def commit(self) -> None:
@@ -41,6 +47,7 @@ class FakeSessionFactory:
     def __init__(self, row: dict[str, Any] | None):
         self.row = row
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.statements: list[Any] = []
         self.commits = 0
 
     def __call__(self) -> FakeSession:
@@ -54,6 +61,25 @@ def build_repo(row: dict[str, Any] | None):
 
 def _joined(session_factory: FakeSessionFactory) -> str:
     return "\n".join(sql.lower() for sql, _ in session_factory.calls)
+
+
+def _pg_sql(statement) -> str:
+    """Core statement를 postgresql 방언으로 컴파일한 SQL 문자열(소문자).
+
+    ORM 전환 후 raw `text()`가 사라져 named bindparam(예: `:min_c`)이 컬럼명 기반의
+    자동 생성 이름(`:min_target_temp`)으로 바뀐다. 방언 컴파일로 실제 발행 SQL 구조를
+    검증한다 — 값 자체는 `_pg_params`로 확인한다.
+    """
+    return str(statement.compile(dialect=postgresql.dialect())).lower()
+
+
+def _pg_params(statement) -> dict[str, Any]:
+    """Core statement의 바인드 파라미터 딕셔너리(postgresql 컴파일 기준).
+
+    자동 생성 파라미터 이름(`store_id_1`, `greatest_1` 등)은 SQLAlchemy 버전에 따라
+    달라질 수 있어, 이름이 아니라 값(.values())으로 존재를 확인한다.
+    """
+    return dict(statement.compile(dialect=postgresql.dialect()).params)
 
 
 def test_get_store_settings_returns_temperature_range_from_active_policy():
@@ -74,7 +100,13 @@ def test_get_store_settings_returns_temperature_range_from_active_policy():
     assert "control_policies" in joined
     assert "min_target_temp" in joined
     assert "aircon_id is null" in joined
-    assert "status = 'active'" in joined
+    # ORM 전환 후 status 필터는 리터럴이 아니라 bindparam(:status_1)으로 컴파일된다
+    # (구 raw text()의 인라인 리터럴과 다름) — 방언 컴파일 SQL로 필터 존재를,
+    # 바인드 값으로 'ACTIVE'가 실제 실렸는지를 확인한다.
+    stmt = session_factory.statements[0]
+    pg_sql = _pg_sql(stmt)
+    assert "control_policies.status = " in pg_sql
+    assert "ACTIVE" in _pg_params(stmt).values()
 
 
 def test_get_store_settings_falls_back_to_business_hours_without_policy():
@@ -111,20 +143,27 @@ def test_update_store_temperature_range_updates_policy_with_default_clamp():
     assert result.min_c == 24.0
     assert result.max_c == 27.0
 
-    update_sql, params = next(
-        (sql, p) for sql, p in session_factory.calls if "update control_policies" in sql.lower()
+    update_stmt = next(
+        stmt for stmt in session_factory.statements if "update control_policies" in str(stmt).lower()
     )
-    low = update_sql.lower()
-    assert "min_target_temp = :min_c" in low
-    assert "max_target_temp = :max_c" in low
-    assert "default_target_temp = greatest(:min_c, least(default_target_temp, :max_c))" in low
+    low = _pg_sql(update_stmt)
+    # ORM 전환 후 바인드파라미터 이름·플레이스홀더 문법(postgresql=%(name)s)은 구 raw
+    # text()의 :min_c/:max_c와 다르다 — SET 대상 컬럼과 클램프 수식 구조(greatest(min,
+    # least(default, max)))는 방언 컴파일 SQL로, 실제 바인딩 값은 params로 확인한다.
+    assert "set min_target_temp=" in low
+    assert "max_target_temp=" in low
+    assert "default_target_temp=greatest(" in low.replace(" ", "")
+    assert "least(control_policies.default_target_temp," in low
     assert "aircon_id is null" in low
-    assert "status = 'active'" in low
+    assert "control_policies.status = " in low
     # settings_update_events table was removed; must not be referenced anymore.
     assert "settings_update_events" not in low
-    assert params["min_c"] == 24.0
-    assert params["max_c"] == 27.0
-    assert params["store_id"] == "store-1"
+
+    params = _pg_params(update_stmt)
+    assert 24.0 in params.values()
+    assert 27.0 in params.values()
+    assert "store-1" in params.values()
+    assert "ACTIVE" in params.values()
     # 쓰기 경로는 명시 커밋으로 닫힌다 — 커밋이 빠지면 UPDATE가 롤백된다.
     assert session_factory.commits == 1
 
@@ -145,9 +184,13 @@ def test_update_store_business_hours_does_not_filter_by_store_status():
     result = repo.update_store_business_hours("store-1", business_hours)
 
     assert result == business_hours
-    update_sql, params = next((sql, p) for sql, p in session_factory.calls if "update stores" in sql.lower())
-    low = update_sql.lower()
+    update_stmt = next(stmt for stmt in session_factory.statements if "update stores" in str(stmt).lower())
+    low = _pg_sql(update_stmt)
     assert "status" not in low
-    assert params["store_id"] == "store-1"
-    assert params["business_hours"] == business_hours
+
+    # ORM 전환 후 바인드파라미터 이름은 자동 생성(id_1 등)이라 구 raw text()의
+    # :store_id와 다르다 — 값으로 존재를 확인한다.
+    params = _pg_params(update_stmt)
+    assert "store-1" in params.values()
+    assert business_hours in params.values()
     assert session_factory.commits == 1

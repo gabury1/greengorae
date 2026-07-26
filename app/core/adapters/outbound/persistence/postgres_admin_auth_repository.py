@@ -10,9 +10,10 @@
 - 외부: SQLAlchemy `Engine` (DI로 주입받는 Postgres 커넥션 소스)
 """
 
-from sqlalchemy import text
+from sqlalchemy import Text, cast, func, select, update
 from sqlalchemy.engine import Engine
 
+from app.core.adapters.outbound.persistence.orm.member import MemberRow
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
 
 
@@ -28,24 +29,22 @@ class PostgresAdminAuthRepository:
         with self.engine.connect() as conn:
             row = (
                 conn.execute(
-                    text(
-                        # 활성 조건 3중: platform admin + status active + 미탈퇴.
-                        # 탈퇴/비활성 계정이 로그인 세션을 얻지 못하도록 SQL에서 걸러낸다.
-                        """
-                    select id::text as member_id, email
-                    from members
-                    where oauth_provider = :oauth_provider
-                      and oauth_subject = :oauth_subject
-                      and is_platform_admin = true
-                      and status = 'active'
-                      and withdrawn_at is null
-                    limit 1
-                    """
-                    ),
-                    {
-                        "oauth_provider": oauth_provider,
-                        "oauth_subject": oauth_subject,
-                    },
+                    # 활성 조건 3중: platform admin + status active + 미탈퇴.
+                    # 탈퇴/비활성 계정이 로그인 세션을 얻지 못하도록 SQL에서 걸러낸다.
+                    # id는 원본 raw SQL의 `id::text`와 동일하게 CAST(... AS TEXT)로
+                    # 포트 계약(`DashboardAdminSession.member_id: str`)을 맞춘다.
+                    select(
+                        cast(MemberRow.id, Text).label("member_id"),
+                        MemberRow.email,
+                    )
+                    .where(
+                        MemberRow.oauth_provider == oauth_provider,
+                        MemberRow.oauth_subject == oauth_subject,
+                        MemberRow.is_platform_admin.is_(True),
+                        MemberRow.status == "active",
+                        MemberRow.withdrawn_at.is_(None),
+                    )
+                    .limit(1)
                 )
                 .mappings()
                 .first()
@@ -63,38 +62,33 @@ class PostgresAdminAuthRepository:
         # `pending:<email>` 자리표시값을 넣어둔다. 최초 실제 로그인 시 이 값을
         # 진짜 subject로 교체(승격)하는 것이 이 메서드의 목적.
         pending_subject = f"pending:{email}"
+        # 서브쿼리로 대상 1행을 확정(order by created_at, limit 1)한 뒤
+        # 그 id만 update — 동명 pending 다수 시 가장 먼저 만든 하나만 바인딩.
+        target_id = (
+            select(MemberRow.id)
+            .where(
+                MemberRow.oauth_provider == oauth_provider,
+                MemberRow.oauth_subject == pending_subject,
+                MemberRow.email == email,
+                MemberRow.is_platform_admin.is_(True),
+                MemberRow.status == "active",
+                MemberRow.withdrawn_at.is_(None),
+            )
+            .order_by(MemberRow.created_at.asc())
+            .limit(1)
+            .scalar_subquery()
+        )
         # begin(): update가 트랜잭션으로 커밋되어야 하므로 connect가 아닌 begin 사용.
         with self.engine.begin() as conn:
             row = (
                 conn.execute(
-                    text(
-                        # 서브쿼리로 대상 1행을 확정(order by created_at, limit 1)한 뒤
-                        # 그 id만 update — 동명 pending 다수 시 가장 먼저 만든 하나만 바인딩.
-                        """
-                    update members
-                    set oauth_subject = :oauth_subject,
-                        updated_at = now()
-                    where id = (
-                        select id
-                        from members
-                        where oauth_provider = :oauth_provider
-                          and oauth_subject = :pending_subject
-                          and email = :email
-                          and is_platform_admin = true
-                          and status = 'active'
-                          and withdrawn_at is null
-                        order by created_at asc
-                        limit 1
+                    update(MemberRow)
+                    .where(MemberRow.id == target_id)
+                    .values(oauth_subject=oauth_subject, updated_at=func.now())
+                    .returning(
+                        cast(MemberRow.id, Text).label("member_id"),
+                        MemberRow.email,
                     )
-                    returning id::text as member_id, email
-                    """
-                    ),
-                    {
-                        "oauth_provider": oauth_provider,
-                        "pending_subject": pending_subject,
-                        "email": email,
-                        "oauth_subject": oauth_subject,
-                    },
                 )
                 .mappings()
                 .first()
@@ -120,17 +114,17 @@ class PostgresAdminAuthRepository:
         with self.engine.connect() as conn:
             row = (
                 conn.execute(
-                    text(
-                        """
-                    select id::text as member_id, email
-                    from members
-                    where is_platform_admin = true
-                      and status = 'active'
-                      and withdrawn_at is null
-                    order by created_at asc
-                    limit 1
-                    """
+                    select(
+                        cast(MemberRow.id, Text).label("member_id"),
+                        MemberRow.email,
                     )
+                    .where(
+                        MemberRow.is_platform_admin.is_(True),
+                        MemberRow.status == "active",
+                        MemberRow.withdrawn_at.is_(None),
+                    )
+                    .order_by(MemberRow.created_at.asc())
+                    .limit(1)
                 )
                 .mappings()
                 .first()

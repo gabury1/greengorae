@@ -5,16 +5,38 @@ from __future__ import annotations
 import json
 import logging
 import math
+from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
 from pydantic import ValidationError
-from sqlalchemy import bindparam, literal, select, text
-from sqlalchemy.dialects import postgresql
+from sqlalchemy import (
+    Integer,
+    Numeric,
+    Text,
+    and_,
+    case,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+    true,
+    update,
+)
 from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
+from app.core.adapters.outbound.persistence.orm.control import (
+    ControlDecisionRow,
+    ControlPolicyRow,
+    DeviceCommandRow,
+)
+from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow, NodeRow
+from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedbackRow
+from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
+from app.core.adapters.outbound.persistence.orm.telemetry import SensorReadingRow
 from app.core.adapters.outbound.persistence.row_converters import (
     _float_or_none,
     _iso_or_none,
@@ -74,20 +96,17 @@ class PostgresStoreRepository(StoreRepository):
     def create_store(self, name: str, store_type: str, address: str) -> str:
         """매장 행과 기본 제어정책을 한 트랜잭션으로 생성하고 새 store_id를 반환한다."""
         store_id = str(uuid7())
+        stores = StoreRow.__table__
+        control_policies = ControlPolicyRow.__table__
         with self.session_factory() as session:
             session.execute(
-                text(
-                    """
-                    INSERT INTO stores (id, name, address, region, store_type)
-                    VALUES (cast(:id as uuid), :name, :address, '', :store_type)
-                    """
-                ),
-                {
-                    "id": store_id,
-                    "name": name,
-                    "address": address,
-                    "store_type": store_type,
-                },
+                stores.insert().values(
+                    id=store_id,
+                    name=name,
+                    address=address,
+                    region="",
+                    store_type=store_type,
+                )
             )
             # 분류(M-2, store 저장소 잔여 정리): 아래는 control_policies write지만 이관하지
             # 않는다 — 매장 행과 기본 정책 행을 단일 트랜잭션으로 함께 써야 한다는 게 위
@@ -95,44 +114,21 @@ class PostgresStoreRepository(StoreRepository):
             # M-3(delete_aircon의 control_policies FK 정리, git 4cf8284)과 같은 판단 기준 —
             # 받을 저장소가 있어도 트랜잭션 경계가 우선한다.
             session.execute(
-                text(
-                    """
-                    INSERT INTO control_policies (
-                        id,
-                        store_id,
-                        aircon_id,
-                        name,
-                        mode,
-                        status,
-                        min_target_temp,
-                        max_target_temp,
-                        default_target_temp,
-                        temperature_deadband_c,
-                        min_command_interval_seconds,
-                        business_hours_only,
-                        parameters
-                    )
-                    VALUES (
-                        cast(:id as uuid),
-                        cast(:store_id as uuid),
-                        null,
-                        'Dashboard Default Policy',
-                        'AUTO_CONTROL',
-                        'ACTIVE',
-                        24.00,
-                        26.00,
-                        25.00,
-                        0.50,
-                        300,
-                        true,
-                        jsonb_build_object('source', 'dashboard_store_create')
-                    )
-                    """
-                ),
-                {
-                    "id": str(uuid7()),
-                    "store_id": store_id,
-                },
+                control_policies.insert().values(
+                    id=str(uuid7()),
+                    store_id=store_id,
+                    aircon_id=None,
+                    name="Dashboard Default Policy",
+                    mode="AUTO_CONTROL",
+                    status="ACTIVE",
+                    min_target_temp=Decimal("24.00"),
+                    max_target_temp=Decimal("26.00"),
+                    default_target_temp=Decimal("25.00"),
+                    temperature_deadband_c=Decimal("0.50"),
+                    min_command_interval_seconds=300,
+                    business_hours_only=True,
+                    parameters={"source": "dashboard_store_create"},
+                )
             )
             session.commit()
         return store_id
@@ -141,62 +137,84 @@ class PostgresStoreRepository(StoreRepository):
         """대시보드 매장 목록용 요약(상태·온라인 집계 포함) 리스트를 반환한다."""
         # 분류(M-2): 아래 hubs·aircons·nodes·sensor_readings 조회는 남의 테이블이지만
         # 쓰기는 0 — 매장 목록의 온라인 집계·최신 리딩을 계산하기 위한 읽기 투영이다.
-        with self.session_factory() as session:
-            rows = (
-                session.execute(
-                    text(
-                        """
-                    select
-                        s.id::text as id,
-                        s.name,
-                        s.region,
-                        s.status,
-                        -- BE7: ONLINE이라도 last_seen이 임계보다 오래되면 online에서 제외 (표시만)
-                        -- 허브는 heartbeat(5분 주기) 기준 임계, 노드는 센서 리포트 기준 임계
-                        count(distinct h.id) filter (
-                            where h.status = 'ONLINE'
-                              and coalesce(h.last_seen_at, h.created_at)
-                                  >= now() - make_interval(secs => :hub_offline_threshold)
-                        ) as online_hub_count,
-                        count(distinct h.id) as total_hub_count,
-                        count(distinct n.id) filter (
-                            where n.status = 'ONLINE'
-                              and coalesce(n.last_seen_at, n.created_at)
-                                  >= now() - make_interval(secs => :offline_threshold)
-                        ) as online_node_count,
-                        count(distinct n.id) as total_node_count,
-                        latest_sensor.temperature as latest_temperature,
-                        latest_sensor.humidity as latest_humidity,
-                        latest_sensor.measured_at as latest_measured_at
-                    from stores s
-                    left join hubs h on h.store_id = s.id
-                    left join aircons a on a.store_id = s.id
-                    left join nodes n on n.aircon_id = a.id
-                    -- 최신 리딩은 '매장 소속 허브의 노드' 기준 — nodes.aircon_id는
-                    -- nullable이라(페어링 전에도 리포트) aircon 경로면 누락이 생긴다
-                    left join lateral (
-                        select sr.temperature, sr.humidity, sr.measured_at
-                        from sensor_readings sr
-                        join nodes sn on sn.id = sr.node_id
-                        join hubs sh on sh.id = sn.hub_id
-                        where sh.store_id = s.id
-                          and sn.node_type = 'SENSOR_NODE'
-                        order by sr.measured_at desc, sr.id desc
-                        limit 1
-                    ) latest_sensor on true
-                    group by s.id, s.name, s.region, s.status, s.created_at,
-                             latest_sensor.temperature, latest_sensor.humidity, latest_sensor.measured_at
-                    order by s.created_at desc
-                    """
-                    ),
-                    {
-                        "offline_threshold": self.device_offline_threshold_seconds,
-                        "hub_offline_threshold": self.hub_offline_threshold_seconds,
-                    },
-                )
-                .mappings()
-                .all()
+        stores = StoreRow.__table__
+        hubs = HubRow.__table__
+        aircons = AirconRow.__table__
+        nodes = NodeRow.__table__
+        sensor_readings = SensorReadingRow.__table__
+        sn = nodes.alias("sn")
+        sh = hubs.alias("sh")
+
+        # 최신 리딩은 '매장 소속 허브의 노드' 기준 — nodes.aircon_id는 nullable이라
+        # (페어링 전에도 리포트) aircon 경로면 누락이 생긴다. LATERAL(작업 C-1) —
+        # 매장별 최신 센서 리딩 1건을 상관 서브쿼리로 뽑는다.
+        latest_sensor = (
+            select(
+                sensor_readings.c.temperature,
+                sensor_readings.c.humidity,
+                sensor_readings.c.measured_at,
             )
+            .select_from(
+                sensor_readings.join(sn, sn.c.id == sensor_readings.c.node_id).join(
+                    sh, sh.c.id == sn.c.hub_id
+                )
+            )
+            .where(sh.c.store_id == stores.c.id, sn.c.node_type == "SENSOR_NODE")
+            .order_by(sensor_readings.c.measured_at.desc(), sensor_readings.c.id.desc())
+            .limit(1)
+            .lateral("latest_sensor")
+        )
+
+        stmt = (
+            select(
+                stores.c.id.cast(Text).label("id"),
+                stores.c.name,
+                stores.c.region,
+                stores.c.status,
+                # BE7: ONLINE이라도 last_seen이 임계보다 오래되면 online에서 제외 (표시만)
+                # 허브는 heartbeat(5분 주기) 기준 임계, 노드는 센서 리포트 기준 임계
+                func.count(hubs.c.id.distinct())
+                .filter(
+                    hubs.c.status == "ONLINE",
+                    func.coalesce(hubs.c.last_seen_at, hubs.c.created_at)
+                    >= func.now() - func.make_interval(0, 0, 0, 0, 0, 0, self.hub_offline_threshold_seconds),
+                )
+                .label("online_hub_count"),
+                func.count(hubs.c.id.distinct()).label("total_hub_count"),
+                func.count(nodes.c.id.distinct())
+                .filter(
+                    nodes.c.status == "ONLINE",
+                    func.coalesce(nodes.c.last_seen_at, nodes.c.created_at)
+                    >= func.now()
+                    - func.make_interval(0, 0, 0, 0, 0, 0, self.device_offline_threshold_seconds),
+                )
+                .label("online_node_count"),
+                func.count(nodes.c.id.distinct()).label("total_node_count"),
+                latest_sensor.c.temperature.label("latest_temperature"),
+                latest_sensor.c.humidity.label("latest_humidity"),
+                latest_sensor.c.measured_at.label("latest_measured_at"),
+            )
+            .select_from(
+                stores.outerjoin(hubs, hubs.c.store_id == stores.c.id)
+                .outerjoin(aircons, aircons.c.store_id == stores.c.id)
+                .outerjoin(nodes, nodes.c.aircon_id == aircons.c.id)
+                .outerjoin(latest_sensor, true())
+            )
+            .group_by(
+                stores.c.id,
+                stores.c.name,
+                stores.c.region,
+                stores.c.status,
+                stores.c.created_at,
+                latest_sensor.c.temperature,
+                latest_sensor.c.humidity,
+                latest_sensor.c.measured_at,
+            )
+            .order_by(stores.c.created_at.desc())
+        )
+
+        with self.session_factory() as session:
+            rows = session.execute(stmt).mappings().all()
 
         return [
             StoreSummaryView(
@@ -230,23 +248,26 @@ class PostgresStoreRepository(StoreRepository):
         # owner_rows(members·memberships)는 매장 소유자 연락처를 보여주기 위한 조인일 뿐,
         # 멤버십 상태 판정(마지막 owner 방어 등)은 여기서 하지 않는다 — 그 규칙은
         # postgres_admin_membership_repository.py가 소유한다.
+        stores_t = StoreRow.__table__
+        hubs_t = HubRow.__table__
+        aircons_t = AirconRow.__table__
+        nodes_t = NodeRow.__table__
+        control_policies_t = ControlPolicyRow.__table__
+        members_t = MemberRow.__table__
+        memberships_t = MembershipRow.__table__
+        sensor_readings_t = SensorReadingRow.__table__
+
         with self.session_factory() as session:
             store = (
                 session.execute(
-                    text(
-                        """
-                    select
-                        id::text as id,
-                        name,
-                        address,
-                        region,
-                        store_type,
-                        status
-                    from stores
-                    where id = :store_id
-                    """
-                    ),
-                    {"store_id": store_id},
+                    select(
+                        stores_t.c.id.cast(Text).label("id"),
+                        stores_t.c.name,
+                        stores_t.c.address,
+                        stores_t.c.region,
+                        stores_t.c.store_type,
+                        stores_t.c.status,
+                    ).where(stores_t.c.id == store_id)
                 )
                 .mappings()
                 .first()
@@ -259,18 +280,20 @@ class PostgresStoreRepository(StoreRepository):
             # 매장 귀속은 허브 소속 경로 (언페어 노드 리딩도 유지)
             latest_sensor = (
                 session.execute(
-                    text(
-                        """
-                    select sr.temperature, sr.humidity, sr.measured_at
-                    from sensor_readings sr
-                    join nodes n on n.id = sr.node_id
-                    join hubs h on h.id = n.hub_id and h.store_id = :store_id
-                    where n.node_type = 'SENSOR_NODE'
-                    order by sr.measured_at desc, sr.id desc
-                    limit 1
-                    """
-                    ),
-                    {"store_id": store_id},
+                    select(
+                        sensor_readings_t.c.temperature,
+                        sensor_readings_t.c.humidity,
+                        sensor_readings_t.c.measured_at,
+                    )
+                    .select_from(
+                        sensor_readings_t.join(nodes_t, nodes_t.c.id == sensor_readings_t.c.node_id).join(
+                            hubs_t,
+                            and_(hubs_t.c.id == nodes_t.c.hub_id, hubs_t.c.store_id == store_id),
+                        )
+                    )
+                    .where(nodes_t.c.node_type == "SENSOR_NODE")
+                    .order_by(sensor_readings_t.c.measured_at.desc(), sensor_readings_t.c.id.desc())
+                    .limit(1)
                 )
                 .mappings()
                 .first()
@@ -278,22 +301,19 @@ class PostgresStoreRepository(StoreRepository):
 
             owner_rows = (
                 session.execute(
-                    text(
-                        """
-                    select
-                        m.id::text as member_id,
-                        m.name,
-                        m.email,
-                        m.phone
-                    from memberships ms
-                    join members m on m.id = ms.member_id
-                    where ms.store_id = :store_id
-                      and ms.store_role = 'owner'
-                      and ms.status = 'active'
-                    order by ms.created_at asc, ms.id asc
-                    """
-                    ),
-                    {"store_id": store_id},
+                    select(
+                        members_t.c.id.cast(Text).label("member_id"),
+                        members_t.c.name,
+                        members_t.c.email,
+                        members_t.c.phone,
+                    )
+                    .select_from(memberships_t.join(members_t, members_t.c.id == memberships_t.c.member_id))
+                    .where(
+                        memberships_t.c.store_id == store_id,
+                        memberships_t.c.store_role == "owner",
+                        memberships_t.c.status == "active",
+                    )
+                    .order_by(memberships_t.c.created_at.asc(), memberships_t.c.id.asc())
                 )
                 .mappings()
                 .all()
@@ -301,83 +321,81 @@ class PostgresStoreRepository(StoreRepository):
 
             aircons = (
                 session.execute(
-                    text(
-                        """
-                    select
-                        id::text as id,
-                        name,
-                        brand,
-                        protocol,
-                        model,
-                        status,
-                        install_location
-                    from aircons
-                    where store_id = :store_id
-                    order by name
-                    """
-                    ),
-                    {"store_id": store_id},
+                    select(
+                        aircons_t.c.id.cast(Text).label("id"),
+                        aircons_t.c.name,
+                        aircons_t.c.brand,
+                        aircons_t.c.protocol,
+                        aircons_t.c.model,
+                        aircons_t.c.status,
+                        aircons_t.c.install_location,
+                    )
+                    .where(aircons_t.c.store_id == store_id)
+                    .order_by(aircons_t.c.name)
                 )
                 .mappings()
                 .all()
             )
 
+            # BE7: lazy 오프라인 표시 (DB status 불변) — 허브는 heartbeat(5분 주기) 기준 임계로 판정
             hubs = (
                 session.execute(
-                    text(
-                        """
-                    select
-                        id::text as id,
-                        name,
-                        -- BE7: lazy 오프라인 표시 (DB status 불변)
-                        -- 허브는 heartbeat(5분 주기) 기준 임계로 판정
-                        case
-                            when status = 'ONLINE'
-                                 and coalesce(last_seen_at, created_at)
-                                     < now() - make_interval(secs => :hub_offline_threshold)
-                                then 'OFFLINE'
-                            else status
-                        end as status,
-                        firmware_version,
-                        last_seen_at
-                    from hubs
-                    where store_id = :store_id
-                    order by name
-                    """
-                    ),
-                    {"store_id": store_id, "hub_offline_threshold": self.hub_offline_threshold_seconds},
+                    select(
+                        hubs_t.c.id.cast(Text).label("id"),
+                        hubs_t.c.name,
+                        case(
+                            (
+                                and_(
+                                    hubs_t.c.status == "ONLINE",
+                                    func.coalesce(hubs_t.c.last_seen_at, hubs_t.c.created_at)
+                                    < func.now()
+                                    - func.make_interval(
+                                        0, 0, 0, 0, 0, 0, self.hub_offline_threshold_seconds
+                                    ),
+                                ),
+                                "OFFLINE",
+                            ),
+                            else_=hubs_t.c.status,
+                        ).label("status"),
+                        hubs_t.c.firmware_version,
+                        hubs_t.c.last_seen_at,
+                    )
+                    .where(hubs_t.c.store_id == store_id)
+                    .order_by(hubs_t.c.name)
                 )
                 .mappings()
                 .all()
             )
 
+            # BE7: lazy 오프라인 표시 (DB status 불변)
             nodes = (
                 session.execute(
-                    text(
-                        """
-                    select
-                        n.id::text as id,
-                        n.aircon_id::text as aircon_id,
-                        n.hub_id::text as hub_id,
-                        n.name,
-                        n.node_type,
-                        -- BE7: lazy 오프라인 표시 (DB status 불변)
-                        case
-                            when n.status = 'ONLINE'
-                                 and coalesce(n.last_seen_at, n.created_at)
-                                     < now() - make_interval(secs => :offline_threshold)
-                                then 'OFFLINE'
-                            else n.status
-                        end as status,
-                        n.firmware_version,
-                        n.last_seen_at
-                    from nodes n
-                    join aircons a on a.id = n.aircon_id
-                    where a.store_id = :store_id
-                    order by n.node_type, n.name nulls last, n.id
-                    """
-                    ),
-                    {"store_id": store_id, "offline_threshold": self.device_offline_threshold_seconds},
+                    select(
+                        nodes_t.c.id.cast(Text).label("id"),
+                        nodes_t.c.aircon_id.cast(Text).label("aircon_id"),
+                        nodes_t.c.hub_id.cast(Text).label("hub_id"),
+                        nodes_t.c.name,
+                        nodes_t.c.node_type,
+                        case(
+                            (
+                                and_(
+                                    nodes_t.c.status == "ONLINE",
+                                    func.coalesce(nodes_t.c.last_seen_at, nodes_t.c.created_at)
+                                    < func.now()
+                                    - func.make_interval(
+                                        0, 0, 0, 0, 0, 0, self.device_offline_threshold_seconds
+                                    ),
+                                ),
+                                "OFFLINE",
+                            ),
+                            else_=nodes_t.c.status,
+                        ).label("status"),
+                        nodes_t.c.firmware_version,
+                        nodes_t.c.last_seen_at,
+                    )
+                    .select_from(nodes_t.join(aircons_t, aircons_t.c.id == nodes_t.c.aircon_id))
+                    .where(aircons_t.c.store_id == store_id)
+                    .order_by(nodes_t.c.node_type, nodes_t.c.name.nulls_last(), nodes_t.c.id)
                 )
                 .mappings()
                 .all()
@@ -385,24 +403,21 @@ class PostgresStoreRepository(StoreRepository):
 
             policy = (
                 session.execute(
-                    text(
-                        """
-                    select
-                        id::text as id,
-                        mode,
-                        status,
-                        min_target_temp,
-                        max_target_temp,
-                        default_target_temp
-                    from control_policies
-                    where store_id = :store_id
-                      and aircon_id is null
-                      and status = 'ACTIVE'
-                    order by created_at desc
-                    limit 1
-                    """
-                    ),
-                    {"store_id": store_id},
+                    select(
+                        control_policies_t.c.id.cast(Text).label("id"),
+                        control_policies_t.c.mode,
+                        control_policies_t.c.status,
+                        control_policies_t.c.min_target_temp,
+                        control_policies_t.c.max_target_temp,
+                        control_policies_t.c.default_target_temp,
+                    )
+                    .where(
+                        control_policies_t.c.store_id == store_id,
+                        control_policies_t.c.aircon_id.is_(None),
+                        control_policies_t.c.status == "ACTIVE",
+                    )
+                    .order_by(control_policies_t.c.created_at.desc())
+                    .limit(1)
                 )
                 .mappings()
                 .first()
@@ -493,25 +508,28 @@ class PostgresStoreRepository(StoreRepository):
         # 남의 몫이 아니라 매장 설정 자체다.
         # ※ dev_seed.py 도 같은 슬라이스를 upsert 하지만 그 파일은 첫 줄부터
         #   「DEVELOPMENT TEST ONLY · 프로덕션 배포 전 제거 대상」이라 셈에서 뺀다.
+        stores = StoreRow.__table__
+        control_policies = ControlPolicyRow.__table__
         with self.session_factory() as session:
             row = (
                 session.execute(
-                    text(
-                        """
-                    select
-                        s.business_hours,
-                        cp.min_target_temp,
-                        cp.max_target_temp
-                    from stores s
-                    left join control_policies cp
-                      on cp.store_id = s.id
-                     and cp.aircon_id is null
-                     and cp.status = 'ACTIVE'
-                    where s.id = :store_id
-                    limit 1
-                    """
-                    ),
-                    {"store_id": store_id},
+                    select(
+                        stores.c.business_hours,
+                        control_policies.c.min_target_temp,
+                        control_policies.c.max_target_temp,
+                    )
+                    .select_from(
+                        stores.outerjoin(
+                            control_policies,
+                            and_(
+                                control_policies.c.store_id == stores.c.id,
+                                control_policies.c.aircon_id.is_(None),
+                                control_policies.c.status == "ACTIVE",
+                            ),
+                        )
+                    )
+                    .where(stores.c.id == store_id)
+                    .limit(1)
                 )
                 .mappings()
                 .first()
@@ -556,24 +574,25 @@ class PostgresStoreRepository(StoreRepository):
         # 관련 control 저장소는 작업 R·L에서 대부분 철거돼, 프로덕션에서 이 슬라이스를
         # 읽고 쓰는 것이 store뿐이다 — dev_seed.py 의 upsert 는 dev 전용이라 뺀다).
         # 그래서 옮기지 않았다.
+        control_policies = ControlPolicyRow.__table__
         with self.session_factory() as session:
             row = (
                 session.execute(
-                    text(
-                        """
-                    update control_policies
-                    set
-                        min_target_temp = :min_c,
-                        max_target_temp = :max_c,
-                        default_target_temp = greatest(:min_c, least(default_target_temp, :max_c)),
-                        updated_at = now()
-                    where store_id = :store_id
-                      and aircon_id is null
-                      and status = 'ACTIVE'
-                    returning min_target_temp, max_target_temp
-                    """
-                    ),
-                    {"store_id": store_id, "min_c": min_c, "max_c": max_c},
+                    update(control_policies)
+                    .where(
+                        control_policies.c.store_id == store_id,
+                        control_policies.c.aircon_id.is_(None),
+                        control_policies.c.status == "ACTIVE",
+                    )
+                    .values(
+                        min_target_temp=min_c,
+                        max_target_temp=max_c,
+                        default_target_temp=func.greatest(
+                            min_c, func.least(control_policies.c.default_target_temp, max_c)
+                        ),
+                        updated_at=func.now(),
+                    )
+                    .returning(control_policies.c.min_target_temp, control_policies.c.max_target_temp)
                 )
                 .mappings()
                 .first()
@@ -599,20 +618,14 @@ class PostgresStoreRepository(StoreRepository):
         business_hours: dict,
     ) -> Optional[dict]:
         """매장 영업시간(JSONB)을 교체하고 저장된 값을 반환한다(대상 없으면 None)."""
+        stores = StoreRow.__table__
         with self.session_factory() as session:
             row = (
                 session.execute(
-                    text(
-                        """
-                    update stores
-                    set
-                        business_hours = :business_hours,
-                        updated_at = now()
-                    where id = :store_id
-                    returning business_hours
-                    """
-                    ).bindparams(bindparam("business_hours", type_=postgresql.JSONB)),
-                    {"store_id": store_id, "business_hours": business_hours},
+                    update(stores)
+                    .where(stores.c.id == store_id)
+                    .values(business_hours=business_hours, updated_at=func.now())
+                    .returning(stores.c.business_hours)
                 )
                 .mappings()
                 .first()
@@ -625,117 +638,156 @@ class PostgresStoreRepository(StoreRepository):
 
     def get_store_status_snapshot(self, store_id: str) -> Optional[StoreStatusSnapshotView]:
         """모바일 홈용 매장 현황 스냅샷(정책·센서·제어 상태 집계)을 반환한다(없으면 None)."""
-        # 분류(M-2): 아래 LATERAL 4개(latest_sensor·latest_pause·latest_command·savings)와
-        # ac_stats는 전부 읽기 전용 — 모바일 홈 "매장 현황" 한 화면을 조립하는 집계다.
+        # 분류(M-2): 아래 LATERAL 5개(latest_sensor·latest_pause·latest_command·ac_stats·
+        # savings)는 전부 읽기 전용 — 모바일 홈 "매장 현황" 한 화면을 조립하는 집계다.
         # comfort_feedback(latest_pause)·device_commands(latest_command)·control_decisions
         # (savings)를 store 저장소가 직접 읽지만, 업무 판정(피드백 처리·명령 발행·제어
-        # 판단)은 하지 않고 이미 쌓인 값을 그대로 읽어 보여줄 뿐이다. LATERAL 자체는
-        # 건드리지 않는다(재작성은 작업 C-1 소관).
-        with self.session_factory() as session:
-            row = (
-                session.execute(
-                    text(
-                        """
-                    select
-                        s.id::text as store_id,
-                        s.name as store_name,
-                        s.status as store_status,
-                        cp.id is not null as active_policy_exists,
-                        cp.min_target_temp,
-                        cp.max_target_temp,
-                        latest_sensor.temperature as latest_temperature_c,
-                        latest_sensor.humidity as latest_humidity_percent,
-                        latest_sensor.measured_at as latest_sensor_seen_at,
-                        latest_pause.created_at as pause_reflected_at,
-                        latest_command.last_applied_at,
-                        coalesce(ac_stats.ac_count, s.aircon_count, 0) as ac_count,
-                        savings.rated_power_kw,
-                        savings.avoided_runtime_min
-                    from stores s
-                    left join control_policies cp
-                      on cp.store_id = s.id
-                     and cp.aircon_id is null
-                     and cp.status = 'ACTIVE'
-                    left join lateral (
-                        select
-                            sr.temperature,
-                            sr.humidity,
-                            sr.measured_at
-                        from sensor_readings sr
-                        join nodes n on n.id = sr.node_id
-                        -- B-a: 매장 귀속은 허브 소속 기준 (언페어 노드 리딩 유지)
-                        join hubs nh on nh.id = n.hub_id and nh.store_id = s.id
-                        where n.node_type = 'SENSOR_NODE'
-                        order by sr.measured_at desc, sr.id desc
-                        limit 1
-                    ) latest_sensor on true
-                    left join lateral (
-                        -- FIXME(store 규칙 회수): "자동제어 중지 요청이 30분간 유효하다"는 도메인
-                        --   규칙이 SQL 문자열 안에 있다. 이 값을 설명하는 문장이 코드·docs·spec
-                        --   어디에도 없어(전체 grep 0건) 리팩터가 임의로 정할 수 없다.
-                        --   지금 안 터지는 건 제어가 기동하지 않아(main.py:76) 중지 요청의
-                        --   만료가 실제 냉방 동작으로 이어지지 않기 때문이다 — 제어를 켜는 순간
-                        --   "사장님이 누른 중지가 언제 풀리는가"가 곧바로 체감된다.
-                        --   ⚠️ 착수 전 제품 확인 필요(왜 30분인가).
-                        select cf.created_at
-                        from comfort_feedback cf
-                        where cf.store_id = s.id
-                          and cf.feedback_type = 'PAUSE_AUTOMATION'
-                          and cf.created_at >= now() - interval '30 minutes'
-                        order by cf.created_at desc, cf.id desc
-                        limit 1
-                    ) latest_pause on true
-                    left join lateral (
-                        select coalesce(dc.acked_at, dc.created_at) as last_applied_at
-                        from device_commands dc
-                        left join aircons direct_aircon on direct_aircon.id = dc.aircon_id
-                        left join nodes target_node on target_node.id = dc.node_id
-                        left join aircons node_aircon on node_aircon.id = target_node.aircon_id
-                        left join control_decisions decision on decision.id = dc.decision_id
-                        where dc.status = 'ACKED'
-                          and (
-                            direct_aircon.store_id = s.id
-                            or node_aircon.store_id = s.id
-                            or decision.store_id = s.id
-                          )
-                        order by coalesce(dc.acked_at, dc.created_at) desc, dc.id desc
-                        limit 1
-                    ) latest_command on true
-	                    left join lateral (
-	                        select count(*)::integer as ac_count
-                        from aircons a
-                        where a.store_id = s.id
-                          and a.status = 'ACTIVE'
-	                    ) ac_stats on true
-	                    left join lateral (
-	                        select
-	                            sum(a.rated_kw)::numeric as rated_power_kw,
-	                            sum((cd.reasoning->>'avoided_runtime_min')::int)::integer as avoided_runtime_min
-	                        from control_decisions cd
-	                        join aircons a on a.id = cd.aircon_id
-	                        where cd.store_id = s.id
-	                          and cd.command_issued = true
-	                          and cd.decided_action in ('COOL_OFF', 'FAN_ONLY')
-	                          and cd.reasoning->>'avoided_runtime_min' ~ '^[0-9]+$'
-	                          and a.rated_kw is not null
-	                          and exists (
-	                              select 1
-	                              from device_commands dc
-	                              where dc.decision_id = cd.id
-	                                and dc.status = 'ACKED'
-	                          )
-	                          and cd.cycle_at >= date_trunc('day', now())
-	                          and cd.cycle_at < date_trunc('day', now()) + interval '1 day'
-	                    ) savings on true
-	                    where s.id = :store_id
-                    limit 1
-                    """
-                    ),
-                    {"store_id": store_id},
+        # 판단)은 하지 않고 이미 쌓인 값을 그대로 읽어 보여줄 뿐이다. LATERAL은 작업 C-1이
+        # 여기서 SQLAlchemy `.lateral()`로 재작성했다(아래 각 서브쿼리 주석 참조).
+        stores = StoreRow.__table__
+        control_policies = ControlPolicyRow.__table__
+        sensor_readings = SensorReadingRow.__table__
+        nodes = NodeRow.__table__
+        hubs = HubRow.__table__
+        comfort_feedback = ComfortFeedbackRow.__table__
+        device_commands = DeviceCommandRow.__table__
+        aircons = AirconRow.__table__
+        control_decisions = ControlDecisionRow.__table__
+
+        # B-a: 매장 귀속은 허브 소속 기준 (언페어 노드 리딩 유지)
+        latest_sensor = (
+            select(sensor_readings.c.temperature, sensor_readings.c.humidity, sensor_readings.c.measured_at)
+            .select_from(
+                sensor_readings.join(nodes, nodes.c.id == sensor_readings.c.node_id).join(
+                    hubs, and_(hubs.c.id == nodes.c.hub_id, hubs.c.store_id == stores.c.id)
                 )
-                .mappings()
-                .first()
             )
+            .where(nodes.c.node_type == "SENSOR_NODE")
+            .order_by(sensor_readings.c.measured_at.desc(), sensor_readings.c.id.desc())
+            .limit(1)
+            .lateral("latest_sensor")
+        )
+
+        # FIXME(store 규칙 회수): "자동제어 중지 요청이 30분간 유효하다"는 도메인
+        #   규칙이 SQL 문자열 안에 있다. 이 값을 설명하는 문장이 코드·docs·spec
+        #   어디에도 없어(전체 grep 0건) 리팩터가 임의로 정할 수 없다.
+        #   지금 안 터지는 건 제어가 기동하지 않아(main.py:76) 중지 요청의
+        #   만료가 실제 냉방 동작으로 이어지지 않기 때문이다 — 제어를 켜는 순간
+        #   "사장님이 누른 중지가 언제 풀리는가"가 곧바로 체감된다.
+        #   ⚠️ 착수 전 제품 확인 필요(왜 30분인가).
+        latest_pause = (
+            select(comfort_feedback.c.created_at)
+            .where(
+                comfort_feedback.c.store_id == stores.c.id,
+                comfort_feedback.c.feedback_type == "PAUSE_AUTOMATION",
+                comfort_feedback.c.created_at >= func.now() - func.make_interval(0, 0, 0, 0, 0, 30),
+            )
+            .order_by(comfort_feedback.c.created_at.desc(), comfort_feedback.c.id.desc())
+            .limit(1)
+            .lateral("latest_pause")
+        )
+
+        direct_aircon = aircons.alias("direct_aircon")
+        target_node = nodes.alias("target_node")
+        node_aircon = aircons.alias("node_aircon")
+        decision = control_decisions.alias("decision")
+        lc_dc = device_commands.alias("dc")
+        last_applied_at_expr = func.coalesce(lc_dc.c.acked_at, lc_dc.c.created_at)
+        latest_command = (
+            select(last_applied_at_expr.label("last_applied_at"))
+            .select_from(
+                lc_dc.outerjoin(direct_aircon, direct_aircon.c.id == lc_dc.c.aircon_id)
+                .outerjoin(target_node, target_node.c.id == lc_dc.c.node_id)
+                .outerjoin(node_aircon, node_aircon.c.id == target_node.c.aircon_id)
+                .outerjoin(decision, decision.c.id == lc_dc.c.decision_id)
+            )
+            .where(
+                lc_dc.c.status == "ACKED",
+                or_(
+                    direct_aircon.c.store_id == stores.c.id,
+                    node_aircon.c.store_id == stores.c.id,
+                    decision.c.store_id == stores.c.id,
+                ),
+            )
+            .order_by(last_applied_at_expr.desc(), lc_dc.c.id.desc())
+            .limit(1)
+            .lateral("latest_command")
+        )
+
+        ac_stats_aircons = aircons.alias("a")
+        ac_stats = (
+            select(func.count().cast(Integer).label("ac_count"))
+            .select_from(ac_stats_aircons)
+            .where(ac_stats_aircons.c.store_id == stores.c.id, ac_stats_aircons.c.status == "ACTIVE")
+            .lateral("ac_stats")
+        )
+
+        savings_aircons = aircons.alias("a")
+        savings_cd = control_decisions.alias("cd")
+        savings_dc = device_commands.alias("dc")
+        savings = (
+            select(
+                func.sum(savings_aircons.c.rated_kw).cast(Numeric).label("rated_power_kw"),
+                func.sum(savings_cd.c.reasoning["avoided_runtime_min"].astext.cast(Integer))
+                .cast(Integer)
+                .label("avoided_runtime_min"),
+            )
+            .select_from(savings_cd.join(savings_aircons, savings_aircons.c.id == savings_cd.c.aircon_id))
+            .where(
+                savings_cd.c.store_id == stores.c.id,
+                savings_cd.c.command_issued.is_(True),
+                savings_cd.c.decided_action.in_(["COOL_OFF", "FAN_ONLY"]),
+                savings_cd.c.reasoning["avoided_runtime_min"].astext.op("~")("^[0-9]+$"),
+                savings_aircons.c.rated_kw.is_not(None),
+                exists(
+                    select(literal(1))
+                    .select_from(savings_dc)
+                    .where(savings_dc.c.decision_id == savings_cd.c.id, savings_dc.c.status == "ACKED")
+                ),
+                savings_cd.c.cycle_at >= func.date_trunc("day", func.now()),
+                savings_cd.c.cycle_at < func.date_trunc("day", func.now()) + func.make_interval(0, 0, 0, 1),
+            )
+            .lateral("savings")
+        )
+
+        stmt = (
+            select(
+                stores.c.id.cast(Text).label("store_id"),
+                stores.c.name.label("store_name"),
+                stores.c.status.label("store_status"),
+                control_policies.c.id.is_not(None).label("active_policy_exists"),
+                control_policies.c.min_target_temp,
+                control_policies.c.max_target_temp,
+                latest_sensor.c.temperature.label("latest_temperature_c"),
+                latest_sensor.c.humidity.label("latest_humidity_percent"),
+                latest_sensor.c.measured_at.label("latest_sensor_seen_at"),
+                latest_pause.c.created_at.label("pause_reflected_at"),
+                latest_command.c.last_applied_at,
+                func.coalesce(ac_stats.c.ac_count, stores.c.aircon_count, 0).label("ac_count"),
+                savings.c.rated_power_kw,
+                savings.c.avoided_runtime_min,
+            )
+            .select_from(
+                stores.outerjoin(
+                    control_policies,
+                    and_(
+                        control_policies.c.store_id == stores.c.id,
+                        control_policies.c.aircon_id.is_(None),
+                        control_policies.c.status == "ACTIVE",
+                    ),
+                )
+                .outerjoin(latest_sensor, true())
+                .outerjoin(latest_pause, true())
+                .outerjoin(latest_command, true())
+                .outerjoin(ac_stats, true())
+                .outerjoin(savings, true())
+            )
+            .where(stores.c.id == store_id)
+            .limit(1)
+        )
+
+        with self.session_factory() as session:
+            row = session.execute(stmt).mappings().first()
 
         if row is None:
             return None
@@ -766,41 +818,36 @@ class PostgresStoreRepository(StoreRepository):
         리딩 없는 에어컨도 포함(latest_* None). 정렬은 이름 → 생성순으로 일관되게.
         """
         # 분류(M-2): aircons·sensor_readings·nodes 조회 — zone(에어컨)별 최신 센서
-        # 스냅샷을 만드는 읽기 투영이다(쓰기 0). LATERAL은 건드리지 않는다(C-1 소관).
-        with self.session_factory() as session:
-            rows = (
-                session.execute(
-                    text(
-                        """
-                    select
-                        a.id::text as aircon_id,
-                        a.name as aircon_name,
-                        latest.temperature as latest_temperature_c,
-                        latest.humidity as latest_humidity_percent,
-                        latest.measured_at as latest_sensor_seen_at
-                    from aircons a
-                    left join lateral (
-                        select
-                            sr.temperature,
-                            sr.humidity,
-                            sr.measured_at
-                        from sensor_readings sr
-                        join nodes n on n.id = sr.node_id
-                        where n.aircon_id = a.id
-                          and n.node_type = 'SENSOR_NODE'
-                        order by sr.measured_at desc, sr.id desc
-                        limit 1
-                    ) latest on true
-                    where a.store_id = cast(:store_id as uuid)
-                      and a.status = 'ACTIVE'
-                    order by a.name asc, a.created_at asc, a.id asc
-                    """
-                    ),
-                    {"store_id": store_id},
-                )
-                .mappings()
-                .all()
+        # 스냅샷을 만드는 읽기 투영이다(쓰기 0). LATERAL은 작업 C-1이 `.lateral()`로
+        # 재작성했다(아래 latest 서브쿼리).
+        aircons = AirconRow.__table__
+        sensor_readings = SensorReadingRow.__table__
+        nodes = NodeRow.__table__
+
+        latest = (
+            select(sensor_readings.c.temperature, sensor_readings.c.humidity, sensor_readings.c.measured_at)
+            .select_from(sensor_readings.join(nodes, nodes.c.id == sensor_readings.c.node_id))
+            .where(nodes.c.aircon_id == aircons.c.id, nodes.c.node_type == "SENSOR_NODE")
+            .order_by(sensor_readings.c.measured_at.desc(), sensor_readings.c.id.desc())
+            .limit(1)
+            .lateral("latest")
+        )
+
+        stmt = (
+            select(
+                aircons.c.id.cast(Text).label("aircon_id"),
+                aircons.c.name.label("aircon_name"),
+                latest.c.temperature.label("latest_temperature_c"),
+                latest.c.humidity.label("latest_humidity_percent"),
+                latest.c.measured_at.label("latest_sensor_seen_at"),
             )
+            .select_from(aircons.outerjoin(latest, true()))
+            .where(aircons.c.store_id == store_id, aircons.c.status == "ACTIVE")
+            .order_by(aircons.c.name.asc(), aircons.c.created_at.asc(), aircons.c.id.asc())
+        )
+
+        with self.session_factory() as session:
+            rows = session.execute(stmt).mappings().all()
 
         return [
             StoreZoneSnapshotView(
@@ -817,15 +864,9 @@ class PostgresStoreRepository(StoreRepository):
         """stores.schedule JSONB 조회 → StoreSchedule 반환.
         매장 없음 → None. 깨진 JSONB → ValidationError 잡아 StoreSchedule() 강하 + 에러 로그.
         """
+        stores = StoreRow.__table__
         with self.session_factory() as session:
-            row = (
-                session.execute(
-                    text("SELECT schedule FROM stores WHERE id = cast(:store_id as uuid)"),
-                    {"store_id": store_id},
-                )
-                .mappings()
-                .first()
-            )
+            row = session.execute(select(stores.c.schedule).where(stores.c.id == store_id)).mappings().first()
 
         if row is None:
             return None
@@ -883,18 +924,14 @@ class PostgresStoreRepository(StoreRepository):
         #   소비처 주석이 이름만 언급한다). 즉 이 컬럼은 지금 어떤 프로덕션 경로도
         #   읽지 않는다. 원문은 삭제 당시의 판단 근거로 남겨둔다(지우지 않는다).
         schedule_dict = json.loads(schedule.model_dump_json())
+        stores = StoreRow.__table__
         with self.session_factory() as session:
             row = (
                 session.execute(
-                    text(
-                        """
-                    UPDATE stores
-                    SET schedule = cast(:schedule as jsonb), updated_at = now()
-                    WHERE id = cast(:store_id as uuid)
-                    RETURNING schedule
-                    """
-                    ).bindparams(bindparam("schedule", type_=postgresql.JSONB)),
-                    {"store_id": store_id, "schedule": schedule_dict},
+                    update(stores)
+                    .where(stores.c.id == store_id)
+                    .values(schedule=schedule_dict, updated_at=func.now())
+                    .returning(stores.c.schedule)
                 )
                 .mappings()
                 .first()

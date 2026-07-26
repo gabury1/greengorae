@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import and_, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.adapters.outbound.persistence.orm.device import AirconRow, NodeRow
+from app.core.adapters.outbound.persistence.orm.telemetry import SensorReadingRow
 from app.core.adapters.outbound.persistence.row_converters import _float_or_none
 from app.core.ports.repositories.control_zone_repository import ControlZoneRepository
 
@@ -22,26 +24,36 @@ class PostgresControlZoneRepository(ControlZoneRepository):
 
     def get_store_zone_temperatures(self, store_id: str) -> list[dict[str, Any]]:
         """매장 에어컨별 최신 센서 온도 반환. [{"name": str, "temp": float}, ...]."""
-        with self.session_factory() as session:
-            rows = (
-                session.execute(
-                    text(
-                        """
-                    SELECT DISTINCT ON (a.id)
-                        a.name AS aircon_name,
-                        sr.temperature AS temp
-                    FROM sensor_readings sr
-                    JOIN nodes n ON n.id = sr.node_id AND n.node_type = 'SENSOR_NODE'
-                    JOIN aircons a ON a.id = n.aircon_id
-                        AND a.store_id = cast(:store_id as uuid)
-                    ORDER BY a.id, sr.measured_at DESC, sr.id DESC
-                    """
-                    ),
-                    {"store_id": store_id},
-                )
-                .mappings()
-                .all()
+        sensor_readings = SensorReadingRow.__table__
+        nodes = NodeRow.__table__
+        aircons = AirconRow.__table__
+
+        stmt = (
+            select(
+                aircons.c.name.label("aircon_name"),
+                sensor_readings.c.temperature.label("temp"),
             )
+            .select_from(
+                sensor_readings.join(
+                    nodes,
+                    and_(nodes.c.id == sensor_readings.c.node_id, nodes.c.node_type == "SENSOR_NODE"),
+                ).join(
+                    aircons,
+                    and_(aircons.c.id == nodes.c.aircon_id, aircons.c.store_id == store_id),
+                )
+            )
+            # 에어컨(존)당 최신 측정 한 행만 — DISTINCT ON으로 대표 행을 고르고,
+            # 그 대표는 최근 측정시각(동률이면 id) 내림차순의 1위로 정한다.
+            .distinct(aircons.c.id)
+            .order_by(
+                aircons.c.id,
+                sensor_readings.c.measured_at.desc(),
+                sensor_readings.c.id.desc(),
+            )
+        )
+
+        with self.session_factory() as session:
+            rows = session.execute(stmt).mappings().all()
 
         result = []
         for row in rows:

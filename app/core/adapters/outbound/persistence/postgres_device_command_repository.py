@@ -1,13 +1,32 @@
+"""PostgresDeviceCommandRepository — DeviceCommandRepository 포트의 Postgres 구현.
+
+device_commands 갱신·조회와 대시보드 수동 제어(대상 조회→레코드 생성→ACK/실패
+마킹) 흐름만 진다. 업무 판정은 하지 않는다 — 규칙은 usecase가 이미 적용한 뒤
+이 저장소를 부르므로, 여기서는 변환과 왕복만 한다.
+
+- 질의는 SQLAlchemy Core `select()`/`insert()`/`update()` 표현식(ORM 엔티티
+  `__table__`)으로 짠다 — 손으로 쓴 질의문 없음.
+- Row 매핑은 postgres_telemetry_repository.py와 이 파일이 함께 쓰는 row_converters를 그대로 import한다
+  (사본 금지 — 저장소마다 타임존 처리가 갈리는 것을 막기 위함, row_converters.py 상단 경고 참조).
+"""
+
 from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import bindparam, text
-from sqlalchemy.dialects import postgresql
+from sqlalchemy import Integer, Text, case, cast, exists, func, insert, or_, select, update
+from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.engine import Engine
 from uuid6 import uuid7
 
 from app.common.error import AppException, DashboardErrorCode
+from app.core.adapters.outbound.persistence.orm.control import (
+    ControlDecisionRow,
+    DashboardAcControlRequestRow,
+    DeviceCommandRow,
+)
+from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow, NodeRow
+from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.row_converters import _iso_or_none
 from app.core.ports.contracts.dashboard import (
     CommandLogView,
@@ -30,25 +49,29 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
     def update_device_command_ack(self, hub_id: str, cmd_id: int, success: bool) -> None:
         status = "ACKED" if success else "FAILED"
         error_message = None if success else "MQTT ACK reported failure"
+        device_commands = DeviceCommandRow.__table__
+        hubs = HubRow.__table__
+        # 원 SQL의 `acked_at = case when :status = 'ACKED' then now() else acked_at end`·
+        # `error_message = coalesce(:error_message, error_message)`는 :status/:error_message가
+        # 호출마다 고정된 파이썬 값(둘 다 위에서 이미 확정)이라, DB CASE/COALESCE 없이
+        # 여기서 분기해 SET 절 자체를 구성해도 결과가 같다 — status!='ACKED'면 acked_at을
+        # SET에서 아예 빼 원래 값을 보존하고(=CASE의 else 분기), error_message가 None이면
+        # 마찬가지로 빼서 기존 값을 보존한다(=COALESCE(NULL, 기존값)).
+        values: dict = {"status": status}
+        if status == "ACKED":
+            values["acked_at"] = func.now()
+        if error_message is not None:
+            values["error_message"] = error_message
         with self.engine.begin() as conn:
             conn.execute(
-                text(
-                    """
-                    update device_commands
-                    set status = :status,
-                        acked_at = case when :status = 'ACKED' then now() else acked_at end,
-                        error_message = coalesce(:error_message, error_message)
-                    where hub_id = (select id from hubs where mac_address = :hub_id)
-                      and payload->>'mqtt_cmd_id' = :cmd_id
-                      and status in ('PENDING', 'SENT')
-                    """
-                ),
-                {
-                    "status": status,
-                    "error_message": error_message,
-                    "hub_id": hub_id,
-                    "cmd_id": str(cmd_id),
-                },
+                update(device_commands)
+                .where(
+                    device_commands.c.hub_id
+                    == select(hubs.c.id).where(hubs.c.mac_address == hub_id).scalar_subquery(),
+                    device_commands.c.payload["mqtt_cmd_id"].astext == str(cmd_id),
+                    device_commands.c.status.in_(("PENDING", "SENT")),
+                )
+                .values(**values)
             )
 
     def list_dashboard_command_logs(
@@ -57,56 +80,73 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         limit: int = 50,
         cursor: str | None = None,
     ) -> Optional[list[CommandLogView]]:
+        stores = StoreRow.__table__
+        device_commands = DeviceCommandRow.__table__
+        aircons = AirconRow.__table__
+        nodes = NodeRow.__table__
+        hubs = HubRow.__table__
+        control_decisions = ControlDecisionRow.__table__
+
+        direct_aircon = aircons.alias("direct_aircon")
+        target_node = nodes.alias("target_node")
+        node_aircon = aircons.alias("node_aircon")
+        target_hub = hubs.alias("target_hub")
+        decision = control_decisions.alias("decision")
+
         with self.engine.connect() as conn:
-            store_exists = conn.execute(
-                text("select exists(select 1 from stores where id = :store_id)"),
-                {"store_id": store_id},
-            ).scalar_one()
+            store_exists = conn.execute(select(exists().where(stores.c.id == store_id))).scalar_one()
 
             if not store_exists:
                 # '매장 없음'을 반환값(None)에 실으면 호출자마다 디코딩 가드가 필요해지고,
                 # 소비처가 그 신호를 서로 다르게(에러/무시) 다뤄 계약이 흐려진다. 여기서 확정한다.
                 raise AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND)
 
+            # lazy EXPIRED 표시 — DB UPDATE 없음, 늦은 ACK 도착 시 ACKED로 자연 복귀
+            status_expr = case(
+                (
+                    device_commands.c.status.in_(("PENDING", "SENT"))
+                    & device_commands.c.expires_at.isnot(None)
+                    & (device_commands.c.expires_at < func.now()),
+                    "EXPIRED",
+                ),
+                else_=device_commands.c.status,
+            ).label("status")
+
             rows = (
                 conn.execute(
-                    text(
-                        """
-                    select
-                        dc.id::text as id,
-                        dc.command_type,
-                        dc.source,
-                        -- lazy EXPIRED 표시 — DB UPDATE 없음, 늦은 ACK 도착 시 ACKED로 자연 복귀
-                        case
-                            when dc.status in ('PENDING', 'SENT')
-                                 and dc.expires_at is not null
-                                 and dc.expires_at < now()
-                                then 'EXPIRED'
-                            else dc.status
-                        end as status,
-                        dc.aircon_id::text as aircon_id,
-                        dc.node_id::text as node_id,
-                        dc.hub_id::text as hub_id,
-                        dc.payload,
-                        dc.sent_at,
-                        dc.acked_at,
-                        dc.error_message as failure_reason,
-                        dc.created_at
-                    from device_commands dc
-                    left join aircons direct_aircon on direct_aircon.id = dc.aircon_id
-                    left join nodes target_node on target_node.id = dc.node_id
-                    left join aircons node_aircon on node_aircon.id = target_node.aircon_id
-                    left join hubs target_hub on target_hub.id = dc.hub_id
-                    left join control_decisions decision on decision.id = dc.decision_id
-                    where direct_aircon.store_id = :store_id
-                       or node_aircon.store_id = :store_id
-                       or target_hub.store_id = :store_id
-                       or decision.store_id = :store_id
-                    order by dc.created_at desc, dc.id desc
-                    limit :limit
-                    """
-                    ),
-                    {"store_id": store_id, "limit": limit},
+                    select(
+                        cast(device_commands.c.id, Text).label("id"),
+                        device_commands.c.command_type,
+                        device_commands.c.source,
+                        status_expr,
+                        cast(device_commands.c.aircon_id, Text).label("aircon_id"),
+                        cast(device_commands.c.node_id, Text).label("node_id"),
+                        cast(device_commands.c.hub_id, Text).label("hub_id"),
+                        device_commands.c.payload,
+                        device_commands.c.sent_at,
+                        device_commands.c.acked_at,
+                        device_commands.c.error_message.label("failure_reason"),
+                        device_commands.c.created_at,
+                    )
+                    .select_from(
+                        device_commands.outerjoin(
+                            direct_aircon, direct_aircon.c.id == device_commands.c.aircon_id
+                        )
+                        .outerjoin(target_node, target_node.c.id == device_commands.c.node_id)
+                        .outerjoin(node_aircon, node_aircon.c.id == target_node.c.aircon_id)
+                        .outerjoin(target_hub, target_hub.c.id == device_commands.c.hub_id)
+                        .outerjoin(decision, decision.c.id == device_commands.c.decision_id)
+                    )
+                    .where(
+                        or_(
+                            direct_aircon.c.store_id == store_id,
+                            node_aircon.c.store_id == store_id,
+                            target_hub.c.store_id == store_id,
+                            decision.c.store_id == store_id,
+                        )
+                    )
+                    .order_by(device_commands.c.created_at.desc(), device_commands.c.id.desc())
+                    .limit(limit)
                 )
                 .mappings()
                 .all()
@@ -135,34 +175,38 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         store_id: str,
         aircon_id: str,
     ) -> Optional[ManualControlTargetView]:
+        aircons = AirconRow.__table__
+        nodes = NodeRow.__table__
+        hubs = HubRow.__table__
         with self.engine.connect() as conn:
             row = (
                 conn.execute(
-                    text(
-                        """
-                    select
-                        a.id::text as aircon_id,
-                        h.id::text as hub_id,
-                        n.id::text as ir_node_id,
-                        h.mac_address as hub_mac,
-                        n.mac_address as ir_node_mac
-                    from aircons a
-                    join nodes n on n.aircon_id = a.id
-                    join hubs h on h.id = n.hub_id
-                    where a.id = :aircon_id
-                      and a.store_id = :store_id
-                      and a.status = 'ACTIVE'
-                      and n.node_type = 'IR_NODE'
-                      and n.status in ('ONLINE', 'PROVISIONING')
-                      and h.status in ('ONLINE', 'PROVISIONING')
-                    order by
-                        case n.status when 'ONLINE' then 0 else 1 end,
-                        case h.status when 'ONLINE' then 0 else 1 end,
-                        n.created_at asc
-                    limit 1
-                    """
-                    ),
-                    {"store_id": store_id, "aircon_id": aircon_id},
+                    select(
+                        cast(aircons.c.id, Text).label("aircon_id"),
+                        cast(hubs.c.id, Text).label("hub_id"),
+                        cast(nodes.c.id, Text).label("ir_node_id"),
+                        hubs.c.mac_address.label("hub_mac"),
+                        nodes.c.mac_address.label("ir_node_mac"),
+                    )
+                    .select_from(
+                        aircons.join(nodes, nodes.c.aircon_id == aircons.c.id).join(
+                            hubs, hubs.c.id == nodes.c.hub_id
+                        )
+                    )
+                    .where(
+                        aircons.c.id == aircon_id,
+                        aircons.c.store_id == store_id,
+                        aircons.c.status == "ACTIVE",
+                        nodes.c.node_type == "IR_NODE",
+                        nodes.c.status.in_(("ONLINE", "PROVISIONING")),
+                        hubs.c.status.in_(("ONLINE", "PROVISIONING")),
+                    )
+                    .order_by(
+                        case((nodes.c.status == "ONLINE", 0), else_=1),
+                        case((hubs.c.status == "ONLINE", 0), else_=1),
+                        nodes.c.created_at.asc(),
+                    )
+                    .limit(1)
                 )
                 .mappings()
                 .first()
@@ -192,51 +236,36 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
 
             raise AppException(DashboardErrorCode.DASHBOARD_AIRCON_NOT_FOUND)
 
+        dashboard_ac_control_requests = DashboardAcControlRequestRow.__table__
+        device_commands = DeviceCommandRow.__table__
         control_request_id = uuid7()
         command_id = uuid7()
         with self.engine.begin() as conn:
             conn.execute(
-                text(
-                    """
-                    insert into dashboard_ac_control_requests (
-                        id, store_id, aircon_id, member_id, payload
-                    )
-                    values (
-                        :id, :store_id, :aircon_id, :member_id, :payload
-                    )
-                    """
-                ).bindparams(bindparam("payload", type_=postgresql.JSONB)),
-                {
-                    "id": control_request_id,
-                    "store_id": store_id,
-                    "aircon_id": aircon_id,
-                    "member_id": member_id,
-                    "payload": payload,
-                },
+                insert(dashboard_ac_control_requests).values(
+                    id=control_request_id,
+                    store_id=store_id,
+                    aircon_id=aircon_id,
+                    member_id=member_id,
+                    payload=payload,
+                )
             )
             conn.execute(
-                text(
-                    """
-                    insert into device_commands (
-                        id, aircon_id, node_id, hub_id, member_id,
-                        command_type, payload, source, status, expires_at
-                    )
-                    values (
-                        :id, :aircon_id, :node_id, :hub_id, :member_id,
-                        'IR_SEND', :payload, 'MANUAL', 'PENDING',
-                        now() + make_interval(secs => :ack_ttl_seconds)
-                    )
-                    """
-                ).bindparams(bindparam("payload", type_=postgresql.JSONB)),
-                {
-                    "id": command_id,
-                    "aircon_id": aircon_id,
-                    "node_id": target.ir_node_id,
-                    "hub_id": target.hub_id,
-                    "member_id": member_id,
-                    "payload": payload,
-                    "ack_ttl_seconds": self.command_ack_ttl_seconds,
-                },
+                insert(device_commands).values(
+                    id=command_id,
+                    aircon_id=aircon_id,
+                    node_id=target.ir_node_id,
+                    hub_id=target.hub_id,
+                    member_id=member_id,
+                    command_type="IR_SEND",
+                    payload=payload,
+                    source="MANUAL",
+                    status="PENDING",
+                    # make_interval(secs => N)과 동일 — 7-인자 전부를 명시해 named
+                    # notation(secs =>)을 위치인자 호출로 재현한다(둘 다 초 단위 interval).
+                    expires_at=func.now()
+                    + func.make_interval(0, 0, 0, 0, 0, 0, self.command_ack_ttl_seconds),
+                )
             )
 
         return ManualControlRecordsView(
@@ -249,20 +278,12 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         command_id: str,
         error_message: str,
     ) -> None:
+        device_commands = DeviceCommandRow.__table__
         with self.engine.begin() as conn:
             conn.execute(
-                text(
-                    """
-                    update device_commands
-                    set status = 'FAILED',
-                        error_message = :error_message
-                    where id = :command_id
-                    """
-                ),
-                {
-                    "command_id": command_id,
-                    "error_message": error_message,
-                },
+                update(device_commands)
+                .where(device_commands.c.id == command_id)
+                .values(status="FAILED", error_message=error_message)
             )
 
     def mark_dashboard_device_command_sent(
@@ -270,19 +291,21 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         command_id: str,
         mqtt_cmd_id: int,
     ) -> None:
+        device_commands = DeviceCommandRow.__table__
         with self.engine.begin() as conn:
             conn.execute(
-                text(
-                    """
-                    update device_commands
-                    set status = 'SENT',
-                        sent_at = now(),
-                        payload = jsonb_set(payload, '{mqtt_cmd_id}', to_jsonb(cast(:mqtt_cmd_id as integer)), true)
-                    where id = :command_id
-                    """
-                ),
-                {
-                    "command_id": command_id,
-                    "mqtt_cmd_id": mqtt_cmd_id,
-                },
+                update(device_commands)
+                .where(device_commands.c.id == command_id)
+                .values(
+                    status="SENT",
+                    sent_at=func.now(),
+                    # jsonb_set(payload, '{mqtt_cmd_id}', to_jsonb(cast(:mqtt_cmd_id as integer)), true)와
+                    # 동일 — ARRAY['mqtt_cmd_id']는 '{mqtt_cmd_id}'::text[] 리터럴과 값이 같다(경로 배열).
+                    payload=func.jsonb_set(
+                        device_commands.c.payload,
+                        array(["mqtt_cmd_id"]),
+                        func.to_jsonb(cast(mqtt_cmd_id, Integer)),
+                        True,
+                    ),
+                )
             )
