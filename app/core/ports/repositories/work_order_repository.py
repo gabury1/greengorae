@@ -40,6 +40,12 @@ class WorkOrderRepository(Protocol):
 
         작업서와 대상 장치(허브/노드) 조인을 단일 트랜잭션으로 묶어,
         설치 대상 스냅샷이 부분 저장되어 반쪽 작업서가 생기는 걸 막는다.
+
+        Raises:
+            AppException(DeviceErrorCode.HUB_NOT_FOUND): hub_ids 중 하나가 매장 검증 이후
+                (동시 삭제 등으로) 더 이상 존재하지 않을 때 — 전체가 롤백된다.
+            AppException(DeviceErrorCode.NODE_NOT_FOUND): node_ids 중 하나가 같은 이유로
+                존재하지 않을 때 — 전체가 롤백된다.
         """
         ...
 
@@ -62,6 +68,9 @@ class WorkOrderRepository(Protocol):
 
         작업서 완료와 매장 승격을 한 트랜잭션에 묶어, 매장이 ONBOARDING일 때만
         ACTIVE로 올리고 그 외 상태는 건드리지 않아 재호출해도 결과가 같다.
+
+        작업서가 없거나 이미 종료 상태여도 예외를 던지지 않는다 — outcome
+        (NOT_FOUND/ALREADY_CLOSED)으로 반환해 호출측이 그 값으로 판정한다.
         """
         ...
 
@@ -69,5 +78,8 @@ class WorkOrderRepository(Protocol):
         """단일 트랜잭션: SCHEDULED → CANCELED + canceled_at 기록. 매장 상태 불변.
 
         완료와 대칭이되 매장 상태는 절대 바꾸지 않는다 — 취소는 온보딩 승격의 트리거가 아니다.
+
+        작업서가 없거나 이미 종료 상태여도 예외를 던지지 않는다 — outcome
+        (NOT_FOUND/ALREADY_CLOSED)으로 반환해 호출측이 그 값으로 판정한다.
         """
         ...

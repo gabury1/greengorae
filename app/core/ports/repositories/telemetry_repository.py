@@ -51,4 +51,11 @@ class TelemetryRepository(Protocol):
         store_id: str,
         limit: int = 100,
         cursor: str | None = None,  # 커서 기반 페이지네이션 — None이면 최신부터
-    ) -> list[SensorReadingLogView]: ...
+    ) -> list[SensorReadingLogView]:
+        """매장의 센서 측정 로그를 최신순으로 반환한다.
+
+        Raises:
+            AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND): store_id의
+                매장이 존재하지 않을 때.
+        """
+        ...

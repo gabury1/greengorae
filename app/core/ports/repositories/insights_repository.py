@@ -23,6 +23,8 @@ class InsightsRepository(Protocol):
     ) -> SavingsEstimateInputsView:
         """매장의 절감 추정 입력을 모아 반환한다.
 
-        매장이 없으면 반환값에 싣지 않고 AppException(DASHBOARD_STORE_NOT_FOUND)을 던진다.
+        Raises:
+            AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND): store_id의
+                매장이 존재하지 않을 때.
         """
         ...

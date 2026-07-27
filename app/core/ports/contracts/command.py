@@ -71,6 +71,10 @@ class Command(BaseModel):
 
         None으로 준 필드는 payload에서 생략한다(펌웨어에 기본값이 있음: doc["x"]|default).
         power만 필수 — 끄기는 power=False 하나로 표현된다.
+
+        Raises:
+            KeyError: mode가 _IR_MODE_MAP(AUTO/COOL/HEAT/DRY/FAN)에 없거나, fan이
+                _IR_FAN_MAP(AUTO/LOW/MEDIUM/HIGH)에 없는 문자열이면.
         """
         # power는 펌웨어가 JSON bool로 읽는다(doc["power"]|false) → 문자열/불리언 뭐가 와도 bool.
         payload: dict = {"power": cls._coerce_bool(power)}

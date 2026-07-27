@@ -28,7 +28,17 @@ class DashboardAdminSession:
 
 
 class AdminTokenVerifier(Protocol):
-    def verify(self, access_token: str) -> DashboardTokenClaims: ...
+    def verify(self, access_token: str) -> DashboardTokenClaims:
+        """Raises:
+        AppException: 검증 수단(Supabase 프로젝트 설정 등)이 갖춰지지 않았으면
+            — 아직 정식 검증기가 배선되지 않은 자리표시 구현도 이 경우로
+            수렴한다 — DashboardErrorCode.DASHBOARD_AUTH_NOT_CONFIGURED. 토큰
+            디코딩·발급자(iss)·audience(aud)·만료(exp) 검증 중 하나라도
+            실패하면 DashboardErrorCode.DASHBOARD_UNAUTHORIZED. 그 모두를
+            통과해도 신원 3요소(subject·email·email 인증 여부) 중 하나라도
+            확인되지 않으면 DashboardErrorCode.DASHBOARD_FORBIDDEN.
+        """
+        ...
 
 
 class AdminAuthRepository(Protocol):
@@ -37,7 +47,12 @@ class AdminAuthRepository(Protocol):
         self,
         oauth_provider: str,
         oauth_subject: str,
-    ) -> DashboardAdminSession | None: ...
+    ) -> DashboardAdminSession | None:
+        """Returns:
+        (oauth_provider, oauth_subject)로 platform admin·active·미탈퇴 조건을 모두
+        만족하는 관리자를 못 찾으면 None(예외를 던지지 않는다).
+        """
+        ...
 
     # email로 초대된 pending 관리자를 처음 로그인 시 subject에 묶는다 — 최초 가입 경로.
     def bind_pending_dashboard_admin_by_email(
@@ -45,9 +60,18 @@ class AdminAuthRepository(Protocol):
         oauth_provider: str,
         email: str,
         oauth_subject: str,
-    ) -> DashboardAdminSession | None: ...
+    ) -> DashboardAdminSession | None:
+        """Returns:
+        `pending:<email>` 자리표시 subject로 대기 중인 platform admin·active·미탈퇴
+        행을 못 찾으면(이미 바인딩됐거나 애초에 없으면) None.
+        """
+        ...
 
     def find_any_active_dashboard_admin(self) -> DashboardAdminSession | None:
-        """dev 모드용 — 아무 활성 platform admin 1명 (seed된 admin)."""
+        """dev 모드용 — 아무 활성 platform admin 1명 (seed된 admin).
+
+        Returns:
+            platform admin·active·미탈퇴 조건을 만족하는 행이 하나도 없으면 None.
+        """
         # 실제 OAuth 없이 개발할 때 인증을 우회하기 위한 계약 (구현이 dev에서만 쓰도록).
         ...

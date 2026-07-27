@@ -24,8 +24,27 @@ class TokenIssuer(Protocol):
 @runtime_checkable
 class TokenVerifier(Protocol):
     # 검증 전용 포트 — 문자열 토큰을 다시 클레임 값객체로 복원(위조/만료 판정은 구현체 책임).
-    def verify_access_token(self, token: str) -> AccessTokenClaims: ...
+    def verify_access_token(self, token: str) -> AccessTokenClaims:
+        """Raises:
+        AppException: 토큰 구조·서명·타입이 기대와 다르거나(변조 의심) 복원한
+            필드가 클레임 형태(UUID 등)에 안 맞으면 AuthErrorCode.AUTH_TOKEN_INVALID.
+            구조·서명·타입은 정상인데 만료 시각이 지났으면
+            AuthErrorCode.AUTH_TOKEN_EXPIRED.
+        """
+        ...
 
-    def verify_refresh_token(self, token: str) -> RefreshTokenClaims: ...
+    def verify_refresh_token(self, token: str) -> RefreshTokenClaims:
+        """Raises:
+        AppException: verify_access_token과 동일한 조건 — 위조 의심이면
+            AuthErrorCode.AUTH_TOKEN_INVALID, 만료됐으면
+            AuthErrorCode.AUTH_TOKEN_EXPIRED.
+        """
+        ...
 
-    def verify_join_store_token(self, token: str) -> JoinStoreTokenClaims: ...
+    def verify_join_store_token(self, token: str) -> JoinStoreTokenClaims:
+        """Raises:
+        AppException: verify_access_token과 동일한 조건 — 위조 의심이면
+            AuthErrorCode.AUTH_TOKEN_INVALID, 만료됐으면
+            AuthErrorCode.AUTH_TOKEN_EXPIRED.
+        """
+        ...

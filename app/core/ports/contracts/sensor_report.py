@@ -47,6 +47,13 @@ class SensorReport(BaseModel):
 
     @classmethod
     def from_mqtt_payload(cls, hub_id: str, data: dict) -> "SensorReport":
+        """MQTT로 들어온 원시 payload를 SensorReport로 흡수한다.
+
+        Raises:
+            pydantic.ValidationError: data에 node_id 또는 node_type이 없으면(둘 다
+                필수 필드) 발생한다. 인바운드 어댑터(mqtt_subscriber)는 이 예외를
+                메시지 단위로 흡수해 ERROR 로그로 남기고 구독 루프를 죽이지 않는다.
+        """
         # 신뢰경계 방어: 모델에 정의된 필드만 통과시키고 hub_id/timestamp는 서버가 주입 →
         # 펌웨어가 임의 키/스푸핑한 hub_id·timestamp를 payload로 밀어넣어도 무시된다.
         filtered = {

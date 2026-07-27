@@ -41,4 +41,16 @@ class SocialCredential:
 @runtime_checkable
 class SocialProviderVerifier(Protocol):
     # 계약만 선언 — 서명검증/네트워크 등 구현은 outbound 어댑터로. 실패는 구현이 예외로 표현.
-    def verify(self, credential: SocialCredential) -> SocialAccount: ...
+    def verify(self, credential: SocialCredential) -> SocialAccount:
+        """Raises:
+        AppException: credential.provider가 google/apple/kakao가 아니면
+            AuthErrorCode.AUTH_PROVIDER_UNSUPPORTED. 그 provider에 필요한 서버
+            설정(client_id·secret·private key 등)이 비어 있으면
+            AuthErrorCode.AUTH_CONFIG_NOT_READY. credential의 형태가 provider
+            기대(예: google=id_token, apple=authorization_code+nonce,
+            kakao=access_token)와 다르거나, 실제 검증(서명·발급자·audience·토큰
+            교환·프로바이더 응답 간 신원 일치 등)이 어느 단계에서든 실패하면 —
+            원인을 밖으로 노출하지 않고 단일화해 —
+            AuthErrorCode.PROVIDER_CREDENTIAL_INVALID.
+        """
+        ...

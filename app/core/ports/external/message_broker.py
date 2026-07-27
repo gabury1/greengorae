@@ -22,10 +22,34 @@ class CommandPublisher(ABC):
     # 순수 계약: 몸통은 `...`로 비워 두고 구현은 outbound 어댑터에 위임한다.
     # 브로커 종류(MQTT/AMQP 등)를 갈아끼워도 도메인/유스케이스는 이 인터페이스만 알면 된다.
     @abstractmethod
-    async def connect(self) -> None: ...
+    async def connect(self) -> None:
+        """브로커 세션을 연다.
+
+        Raises:
+            브로커 연결에 실패하면(주소 불가, 인증 거부, 타임아웃 등) 하부 클라이언트
+            라이브러리가 던지는 예외가 번역 없이 그대로 전파된다.
+        """
+        ...
 
     @abstractmethod
-    async def disconnect(self) -> None: ...
+    async def disconnect(self) -> None:
+        """브로커 세션을 닫는다. 이미 연결이 없으면 아무 것도 하지 않는다(예외 없음).
+
+        Raises:
+            연결이 있는 상태에서 종료 처리 자체가 실패하면(예: 소켓 정리 실패) 하부
+            클라이언트 라이브러리가 던지는 예외가 번역 없이 그대로 전파될 수 있다.
+        """
+        ...
 
     @abstractmethod
-    async def publish_commands(self, envelope: CommandEnvelope) -> None: ...
+    async def publish_commands(self, envelope: CommandEnvelope) -> None:
+        """envelope 한 건(허브 하나 + 명령 목록)을 발행한다.
+
+        Raises:
+            AppException(InfraErrorCode.MQTT_NOT_CONNECTED): 연결이 끊긴 상태에서
+                자가 재연결까지 실패하면.
+            이미 연결된 상태에서 발행이 실패하면 재연결 후 1회만 재시도한다. 그 재시도까지
+            실패하면 AppException으로 번역되지 않고, 하부 클라이언트가 던진 원래 예외
+            (예: 타임아웃, 프로토콜 오류)가 그대로 전파된다.
+        """
+        ...
