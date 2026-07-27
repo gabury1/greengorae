@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.common.dependencies import (
-    get_current_session_usecase,
+    resolve_mobile_session_usecase,
     get_dev_auth_token_usecase,
     get_join_store_usecase,
     get_logout_usecase,
@@ -117,7 +117,7 @@ class FakeCurrentSessionUsecase:
 
     def execute(self, access_token):
         self.calls.append(access_token)
-        # 실제 GetCurrentSessionUsecase 와 동일하게 MobileSession 을 반환한다 —
+        # 실제 ResolveMobileSessionUsecase 와 동일하게 MobileSession 을 반환한다 —
         # /me 라우터가 .auth_me_data 로 화면 페이로드를 꺼내 쓴다.
         return MobileSession(
             member_id="member-1",
@@ -179,7 +179,7 @@ def build_client(
     if logout_usecase is not None:
         app.dependency_overrides[get_logout_usecase] = lambda: logout_usecase
     if current_session_usecase is not None:
-        app.dependency_overrides[get_current_session_usecase] = lambda: current_session_usecase
+        app.dependency_overrides[resolve_mobile_session_usecase] = lambda: current_session_usecase
     if dev_auth_token_usecase is not None:
         app.dependency_overrides[get_dev_auth_token_usecase] = lambda: dev_auth_token_usecase
         app.dependency_overrides[get_required_api_key_verifier] = lambda: None

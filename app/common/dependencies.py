@@ -41,7 +41,7 @@ from app.core.application import (
     GetAirconDetailUsecase,
     GetCommandsLogsUsecase,
     GetControlStatusUsecase,
-    GetCurrentSessionUsecase,
+    ResolveMobileSessionUsecase,
     GetMemberUsecase,
     GetHubDetailUsecase,
     GetSensorReadingLogsUsecase,
@@ -131,8 +131,8 @@ def get_logout_usecase(request: Request) -> LogoutUsecase:
     return get_container(request).logout_usecase
 
 
-def get_current_session_usecase(request: Request) -> GetCurrentSessionUsecase:
-    return get_container(request).get_current_session_usecase
+def resolve_mobile_session_usecase(request: Request) -> ResolveMobileSessionUsecase:
+    return get_container(request).resolve_mobile_session_usecase
 
 
 def get_bearer_token(
@@ -155,7 +155,7 @@ def get_current_session(
     request: Request,
     access_token: str = Depends(get_bearer_token),
 ) -> MobileSession:
-    return get_container(request).get_current_session_usecase.execute(access_token)
+    return get_container(request).resolve_mobile_session_usecase.execute(access_token)
 
 
 def get_current_settings_session(
@@ -164,7 +164,7 @@ def get_current_settings_session(
 ) -> MobileSession:
     # 설정 화면 전용: 매장이 비활성(inactive)이어도 세션을 허용한다.
     # 일반 세션과 달리 여기서만 allow_inactive_store=True 로 게이트를 완화.
-    return get_container(request).get_current_session_usecase.execute(
+    return get_container(request).resolve_mobile_session_usecase.execute(
         access_token,
         allow_inactive_store=True,
     )
@@ -276,7 +276,7 @@ def get_dashboard_admin_session(
     # 자격 없으면(헤더 부재·비-Bearer·빈 토큰) None을 넘겨 인증 판단(401)은
     # dev_mode 분기 뒤의 유스케이스에 위임한다 — 여기서 raise하면 dev_mode 우회가 죽는다.
     access_token = credentials.credentials if credentials else None
-    return get_container(request).verify_admin_usecase.execute(access_token)
+    return get_container(request).resolve_dashboard_session_usecase.execute(access_token)
 
 
 def get_test_usecase(request: Request) -> TestUsecase:

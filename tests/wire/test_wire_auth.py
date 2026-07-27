@@ -9,7 +9,7 @@ usecase dict의 삽입 순서다. 여기서 박제하는 게 정확히 그 순�
 from __future__ import annotations
 
 from app.common.dependencies import (
-    get_current_session_usecase,
+    resolve_mobile_session_usecase,
     get_dev_auth_token_usecase,
     get_join_store_usecase,
     get_logout_usecase,
@@ -133,7 +133,7 @@ def test_wire_auth_logout(wire_app, client):
 
 def test_wire_auth_me(wire_app, client):
     # /me는 MobileSession 자체가 아니라 그 안의 auth_me_data(dict)를 응답으로 쓴다.
-    stub(wire_app, get_current_session_usecase, MOBILE_SESSION)
+    stub(wire_app, resolve_mobile_session_usecase, MOBILE_SESSION)
 
     response = client.get("/api/v1/auth/me")
 
@@ -147,7 +147,7 @@ def test_wire_auth_me_token_invalid_error(wire_app, client):
     # AppException 경로의 에러 envelope 모양(status/code/error/timestamp/message/path).
     stub(
         wire_app,
-        get_current_session_usecase,
+        resolve_mobile_session_usecase,
         raises=AppException(AuthErrorCode.AUTH_TOKEN_INVALID),
     )
 

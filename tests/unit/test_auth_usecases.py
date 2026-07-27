@@ -17,7 +17,7 @@ from app.common.error import AppException, AuthErrorCode
 from app.core.application.auth import (
     MobileSession,
     DevAuthTokenUsecase,
-    GetCurrentSessionUsecase,
+    ResolveMobileSessionUsecase,
     LogoutUsecase,
     RefreshTokenUsecase,
     SocialLoginUsecase,
@@ -705,7 +705,7 @@ def test_logout_rejects_unknown_or_expired_refresh_token_rows():
 
 def test_get_current_session_verifies_access_token_revalidates_db_and_returns_session_with_auth_me_data():
     repo = FakeAuthRepository(context=membership_context())
-    usecase = GetCurrentSessionUsecase(repo, FakeTokenService())
+    usecase = ResolveMobileSessionUsecase(repo, FakeTokenService())
 
     result = usecase.execute("access-token")
 
@@ -749,7 +749,7 @@ def test_get_current_session_verifies_access_token_revalidates_db_and_returns_se
 def test_get_current_session_rejects_access_token_context_mismatch(claims):
     tokens = FakeTokenService()
     tokens.access_to_verify = claims
-    usecase = GetCurrentSessionUsecase(FakeAuthRepository(context=membership_context()), tokens)
+    usecase = ResolveMobileSessionUsecase(FakeAuthRepository(context=membership_context()), tokens)
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute("access-token")
@@ -758,7 +758,7 @@ def test_get_current_session_rejects_access_token_context_mismatch(claims):
 
 
 def test_get_current_session_rejects_invalid_token_and_non_active_store():
-    usecase = GetCurrentSessionUsecase(
+    usecase = ResolveMobileSessionUsecase(
         FakeAuthRepository(context=membership_context(store_status="INACTIVE")),
         FakeTokenService(),
     )
@@ -774,7 +774,7 @@ def test_get_current_session_rejects_invalid_token_and_non_active_store():
 
 def test_get_current_session_allows_onboarding_store():
     # 온보딩 중 매장에 연결된 세션도 /auth/me·모바일 요청이 계속 동작해야 한다.
-    usecase = GetCurrentSessionUsecase(
+    usecase = ResolveMobileSessionUsecase(
         FakeAuthRepository(context=membership_context(store_status="ONBOARDING")),
         FakeTokenService(),
     )
@@ -787,7 +787,7 @@ def test_get_current_session_allows_onboarding_store():
 
 @pytest.mark.parametrize("store_status", ["INACTIVE", "ARCHIVED"])
 def test_get_current_session_can_skip_store_status_gate_for_settings(store_status):
-    usecase = GetCurrentSessionUsecase(
+    usecase = ResolveMobileSessionUsecase(
         FakeAuthRepository(context=membership_context(store_status=store_status)),
         FakeTokenService(),
     )
@@ -804,7 +804,7 @@ def test_get_current_session_rejects_when_member_has_no_membership_for_store():
     다른 매장을 가리키는 토큰(=그 매장 멤버가 아님)은 여기서 막힌다. 실 SQL 격리는
     tests/integration/test_mobile_store_isolation_db.py 에서 2매장으로 검증.
     """
-    usecase = GetCurrentSessionUsecase(FakeAuthRepository(context=None), FakeTokenService())
+    usecase = ResolveMobileSessionUsecase(FakeAuthRepository(context=None), FakeTokenService())
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute("access-token")
@@ -813,7 +813,7 @@ def test_get_current_session_rejects_when_member_has_no_membership_for_store():
 
 
 def test_get_current_session_rejects_archived_membership_context():
-    usecase = GetCurrentSessionUsecase(
+    usecase = ResolveMobileSessionUsecase(
         FakeAuthRepository(context=membership_context(membership_status="archived")),
         FakeTokenService(),
     )

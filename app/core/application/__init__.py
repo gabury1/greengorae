@@ -10,12 +10,12 @@
 from app.core.application.auth import (
     MobileSession,
     DevAuthTokenUsecase,
-    GetCurrentSessionUsecase,
+    ResolveMobileSessionUsecase,
     JoinStoreUsecase,
     LogoutUsecase,
     RefreshTokenUsecase,
     SocialLoginUsecase,
-    VerifyDashboardAdminUsecase,
+    ResolveDashboardSessionUsecase,
 )
 from app.core.application.control import (
     GetControlStatusUsecase,
@@ -100,7 +100,7 @@ __all__ = [
     "GetAirconDetailUsecase",
     "GetCommandsLogsUsecase",
     "GetControlStatusUsecase",
-    "GetCurrentSessionUsecase",
+    "ResolveMobileSessionUsecase",
     "GetMemberUsecase",
     "GetHubDetailUsecase",
     "GetSensorReadingLogsUsecase",
@@ -138,5 +138,5 @@ __all__ = [
     "UpdateMemberUsecase",
     "UpdateStoreBusinessHoursUsecase",
     "UpdateStoreTemperatureRangeUsecase",
-    "VerifyDashboardAdminUsecase",
+    "ResolveDashboardSessionUsecase",
 ]

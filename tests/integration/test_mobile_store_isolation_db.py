@@ -20,12 +20,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
-from app.common.dependencies import get_current_session_usecase
+from app.common.dependencies import resolve_mobile_session_usecase
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.adapters.outbound.auth.jwt_auth_token_service import JwtAuthTokenService
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
-from app.core.application.auth import GetCurrentSessionUsecase
+from app.core.application.auth import ResolveMobileSessionUsecase
 from app.core.ports.external.auth_token import AccessTokenClaims
 
 from tests.integration.conftest import make_integration_engine
@@ -102,14 +102,14 @@ def client():
         _seed(conn, MEMBER_A, STORE_A, MEMBERSHIP_A, "사장A")
         _seed(conn, MEMBER_B, STORE_B, MEMBERSHIP_B, "사장B")
 
-    usecase = GetCurrentSessionUsecase(
+    usecase = ResolveMobileSessionUsecase(
         PostgresAuthRepository(sessionmaker(create_engine(DB_URL))),
         _tokens,
     )
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(api_v1_router)
-    app.dependency_overrides[get_current_session_usecase] = lambda: usecase
+    app.dependency_overrides[resolve_mobile_session_usecase] = lambda: usecase
     yield TestClient(app)
 
     _cleanup(engine)

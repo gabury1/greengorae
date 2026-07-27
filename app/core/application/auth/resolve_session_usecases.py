@@ -1,29 +1,67 @@
-"""대시보드 관리자 인증 유스케이스.
+"""토큰을 세션으로 환원하는 유스케이스 — 채널마다 한 벌씩.
 
-목적: 어댑터가 추출한 액세스 토큰을 받아 유효한 platform admin 세션(DashboardSession)으로 환원한다.
-핵심 책임:
-  - 액세스 토큰을 검증하고, 이메일 검증 여부를 확인한다.
-  - oauth subject로 기존 admin을 찾거나, 이메일로 pending admin을 바인딩(최초 로그인 승격)한다.
-  - 개발 편의용 dev_mode 우회를 안전 게이트(allow_dev_mode) 뒤에서만 허용한다.
-주요 협력자:
-  - AdminTokenVerifier(포트): 액세스 토큰 → claims 검증.
-  - AdminAuthRepository(포트): admin 조회/바인딩.
-  - AppException/DashboardErrorCode(공통): 401/403 신호 전달.
+같은 일의 두 채널판이라 나란히 둔다. 인증 체계가 갈려 있어(모바일은 우리가 토큰을
+발급·회전하고, 대시보드는 외부 토큰을 검증만 한다) 구현은 다르지만, 하는 일은 하나다 —
+**액세스 토큰을 받아 그 요청자가 누구인지(세션)로 바꾼다.**
+
+짝이 한 파일에 있어야 대칭이 보인다. 세션 값객체(`MobileSession`·`DashboardSession`)도
+같은 이유로 `domain/models/auth/values/session.py` 한 파일에 나란히 산다.
+
+    ResolveMobileSessionUsecase      우리 토큰 → 매장 스코프 세션(member·store·role)
+    ResolveDashboardSessionUsecase   외부 토큰 → 플랫폼 관리자 세션(member·email·권한)
+
+이름의 축을 맞췄다. 전에는 `GetCurrentSession`(Get + 시점 표현)과
+`VerifyDashboardAdmin`(Verify + 역할 표현)이라 같은 일인 줄 몰랐다.
 """
 
 from app.common.error import AppException, DashboardErrorCode
+from app.core.application.auth.helpers.session_builder import build_current_session
+from app.core.domain.services.auth_service import (
+    ensure_access_claim_matches_context,
+    ensure_session_context_allowed,
+)
+from app.core.ports.external.auth_token import TokenVerifier
 from app.core.ports.external.dashboard_auth import (
     AdminAuthRepository,
-    DashboardSession,
     AdminTokenVerifier,
+    DashboardSession,
 )
+from app.core.ports.repositories.auth_repository import AuthRepository
+
+
+class ResolveMobileSessionUsecase:
+    def __init__(
+        self,
+        auth_repository: AuthRepository,
+        token_verifier: TokenVerifier,
+    ):
+        """세션 조회에 필요한 저장소·토큰 검증기 포트를 주입받아 보관한다."""
+        # 포트는 선택적으로 주입(테스트/부분배선 편의). 실제 사용 전 execute에서 존재를 강제한다.
+        self.auth_repository = auth_repository
+        self.token_verifier = token_verifier
+
+    def execute(self, access_token: str, *, allow_inactive_store: bool = False):
+        """액세스 토큰을 검증해 현재 로그인 세션(MobileSession)을 복원한다."""
+        claims = self.token_verifier.verify_access_token(access_token)
+        context = ensure_session_context_allowed(
+            self.auth_repository.find_active_membership_context_by_member_id_and_store_id(
+                claims.member_id,
+                claims.store_id,
+            ),
+            # allow_inactive_store=True면 비활성 매장도 통과(관리/특수 흐름). 기본은 활성 매장만 허용.
+            require_active_store=not allow_inactive_store,
+        )
+        # 토큰이 지목한 주체와 조회된 컨텍스트가 어긋나면(토큰 재사용·불일치) 차단.
+        ensure_access_claim_matches_context(claims, context)
+        return build_current_session(context)
+
 
 """
     HACK : 현재는 유저 로그인을 진행하지 않고 대시보드에 진입한 모든 유저를 '관리자' 취급하고 있음. 
     현재는 충분하나 추후 수정 요함.
     FIXME : google 등 하드코딩 제거
 """
-class VerifyDashboardAdminUsecase:
+class ResolveDashboardSessionUsecase:
     def __init__(
         self,
         token_verifier: AdminTokenVerifier,

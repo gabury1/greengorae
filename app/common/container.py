@@ -82,7 +82,7 @@ from app.core.application import (
     GetAirconDetailUsecase,
     GetCommandsLogsUsecase,
     GetControlStatusUsecase,
-    GetCurrentSessionUsecase,
+    ResolveMobileSessionUsecase,
     GetMemberUsecase,
     GetHubDetailUsecase,
     GetSensorReadingLogsUsecase,
@@ -112,7 +112,7 @@ from app.core.application import (
     UpdateAirconUsecase,
     UpdateMembershipUsecase,
     UpdateMemberUsecase,
-    VerifyDashboardAdminUsecase,
+    ResolveDashboardSessionUsecase,
 )
 from app.core.application.store import (
     CreateStoreUsecase,
@@ -165,7 +165,7 @@ class AppContainer:
     join_store_usecase: JoinStoreUsecase
     refresh_token_usecase: RefreshTokenUsecase
     logout_usecase: LogoutUsecase
-    get_current_session_usecase: GetCurrentSessionUsecase
+    resolve_mobile_session_usecase: ResolveMobileSessionUsecase
     get_mobile_home_usecase: GetStoreStatusSnapshotUsecase
     create_mobile_feedback_usecase: CreateMobileFeedbackUsecase
     get_mobile_recent_events_usecase: GetMobileRecentEventsUsecase
@@ -177,7 +177,7 @@ class AppContainer:
     get_dashboard_sensor_reading_logs_usecase: GetSensorReadingLogsUsecase
     get_dashboard_commands_logs_usecase: GetCommandsLogsUsecase
     dashboard_manual_control_usecase: ManualControlUsecase
-    verify_admin_usecase: VerifyDashboardAdminUsecase
+    resolve_dashboard_session_usecase: ResolveDashboardSessionUsecase
     list_dashboard_users_usecase: ListMembersUsecase
     get_dashboard_user_usecase: GetMemberUsecase
     create_dashboard_user_usecase: CreateMemberUsecase
@@ -382,7 +382,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             refresh_token_ttl=refresh_token_ttl,
         ),
         logout_usecase=LogoutUsecase(auth_repository, auth_token_service),
-        get_current_session_usecase=GetCurrentSessionUsecase(auth_repository, auth_token_service),
+        resolve_mobile_session_usecase=ResolveMobileSessionUsecase(auth_repository, auth_token_service),
         get_mobile_home_usecase=GetStoreStatusSnapshotUsecase(
             store_repo,
             insights_repository,
@@ -398,7 +398,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(telemetry_repo),
         get_dashboard_commands_logs_usecase=GetCommandsLogsUsecase(device_command_repo),
         dashboard_manual_control_usecase=ManualControlUsecase(device_command_repo, command_service),
-        verify_admin_usecase=VerifyDashboardAdminUsecase(
+        resolve_dashboard_session_usecase=ResolveDashboardSessionUsecase(
             dashboard_token_verifier,
             dashboard_admin_repository,
             dev_mode=settings.enable_dev_dashboard_auth,

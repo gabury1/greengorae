@@ -74,7 +74,7 @@ def test_domain_and_persistence_do_not_import_channel_error_codes() -> None:
     아는 것 자체가 그 책임의 일부다 — 실측으로 11개 파일이 이미 `DashboardErrorCode`를
     합법적으로 쓰고 있어(`cancel_work_order_usecase.py`·`create_work_order_usecase.py`·
     `get_work_order_detail_usecase.py`·`complete_work_order_usecase.py`·
-    `verify_admin_usecase.py` 등) 범위에 넣으면 오탐이 쏟아진다. 이 래칫은 "채널 어휘를
+    `resolve_dashboard_session_usecase.py` 등) 범위에 넣으면 오탐이 쏟아진다. 이 래칫은 "채널 어휘를
     몰라야 하는 안쪽"(도메인·저장소)만 지킨다.
 
     잡는 것(실측 14형태 중 8):

@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from app.common.dependencies import get_dashboard_admin_session
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.application.auth import VerifyDashboardAdminUsecase
+from app.core.application.auth import ResolveDashboardSessionUsecase
 from app.core.ports.external.dashboard_auth import DashboardSession
 
 
@@ -23,7 +23,7 @@ def build_client() -> TestClient:
     register_error_handlers(app)
     # 헤더 추출 → 401 경로 검증에 필요한 최소 컨테이너
     app.state.container = SimpleNamespace(
-        verify_admin_usecase=VerifyDashboardAdminUsecase(token_verifier=None, admin_repository=None)
+        resolve_dashboard_session_usecase=ResolveDashboardSessionUsecase(token_verifier=None, admin_repository=None)
     )
     return TestClient(app, raise_server_exceptions=False)
 
@@ -80,7 +80,7 @@ def test_dev_mode_grants_access_without_authorization_header():
         return {"email": session.email}
 
     app.state.container = SimpleNamespace(
-        verify_admin_usecase=VerifyDashboardAdminUsecase(
+        resolve_dashboard_session_usecase=ResolveDashboardSessionUsecase(
             token_verifier=None,
             admin_repository=DevAdminRepository(),
             dev_mode=True,

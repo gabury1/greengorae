@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends
 from app.common.response import success
 from app.common.dependencies import (
     get_bearer_token,
-    get_current_session_usecase,
+    resolve_mobile_session_usecase,
     get_dev_auth_token_usecase,
     get_join_store_usecase,
     get_logout_usecase,
@@ -30,7 +30,7 @@ from app.core.adapters.inbound.dto.auth_response import (
 )
 from app.core.application import (
     DevAuthTokenUsecase,
-    GetCurrentSessionUsecase,
+    ResolveMobileSessionUsecase,
     JoinStoreUsecase,
     LogoutUsecase,
     RefreshTokenUsecase,
@@ -111,7 +111,7 @@ def get_me(
     # WHY: 다른 엔드포인트와 달리 body DTO가 아니라 Authorization 헤더의 bearer
     #      토큰을 입력으로 받는다. 세션 조회는 이미 발급된 access_token 기준이라서.
     access_token: str = Depends(get_bearer_token),
-    usecase: GetCurrentSessionUsecase = Depends(get_current_session_usecase),
+    usecase: ResolveMobileSessionUsecase = Depends(resolve_mobile_session_usecase),
 ):
     # MobileSession(도메인 값객체) 자체가 아니라 그 표현용 auth/me 페이로드를 응답으로.
     return success(usecase.execute(access_token).auth_me_data)

@@ -60,7 +60,7 @@ def test_build_app_container_shares_single_engine_across_repositories(monkeypatc
     # (컨테이너가 sessionmaker를 하나만 만들어 공유 — 저장소마다 새로 만들면 그 자체가
     # 이 계약의 위반이다).
     assert (
-        container.verify_admin_usecase.admin_repository.session_factory is session_factory
+        container.resolve_dashboard_session_usecase.admin_repository.session_factory is session_factory
     )  # PostgresAdminAuthRepository
     admin_user_repo = container.list_dashboard_users_usecase.admin_member_repository
     assert admin_user_repo.session_factory is session_factory  # PostgresAdminMemberRepository

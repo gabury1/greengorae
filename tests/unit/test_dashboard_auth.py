@@ -1,7 +1,7 @@
 import pytest
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.application.auth import VerifyDashboardAdminUsecase
+from app.core.application.auth import ResolveDashboardSessionUsecase
 from app.core.ports.external.dashboard_auth import DashboardSession, DashboardTokenClaims
 
 
@@ -59,7 +59,7 @@ def test_verify_admin_returns_existing_platform_admin():
     )
     verifier = FakeAdminTokenVerifier(claims)
     repo = FakeAdminAuthRepository(existing_admin=admin)
-    usecase = VerifyDashboardAdminUsecase(verifier, repo)
+    usecase = ResolveDashboardSessionUsecase(verifier, repo)
 
     # 계약: 어댑터가 스킴을 벗겨 낸 access_token(순수 토큰)을 넘긴다.
     result = usecase.execute("dashboard-token")
@@ -83,7 +83,7 @@ def test_verify_admin_binds_pending_email_row_on_first_login():
     )
     verifier = FakeAdminTokenVerifier(claims)
     repo = FakeAdminAuthRepository(pending_admin=admin)
-    usecase = VerifyDashboardAdminUsecase(verifier, repo)
+    usecase = ResolveDashboardSessionUsecase(verifier, repo)
 
     result = usecase.execute("dashboard-token")
 
@@ -98,7 +98,7 @@ def test_verify_admin_rejects_when_no_platform_admin_row_exists():
         email="not-admin@example.com",
         email_verified=True,
     )
-    usecase = VerifyDashboardAdminUsecase(
+    usecase = ResolveDashboardSessionUsecase(
         FakeAdminTokenVerifier(claims),
         FakeAdminAuthRepository(),
     )
@@ -124,7 +124,7 @@ def test_verify_admin_rejects_unverified_email():
         is_platform_admin=True,
     )
     repo = FakeAdminAuthRepository(pending_admin=pending)
-    usecase = VerifyDashboardAdminUsecase(FakeAdminTokenVerifier(claims), repo)
+    usecase = ResolveDashboardSessionUsecase(FakeAdminTokenVerifier(claims), repo)
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute("dashboard-token")
@@ -136,7 +136,7 @@ def test_verify_admin_rejects_unverified_email():
 
 
 def test_verify_admin_requires_bearer_token():
-    usecase = VerifyDashboardAdminUsecase(
+    usecase = ResolveDashboardSessionUsecase(
         FakeAdminTokenVerifier(None),
         FakeAdminAuthRepository(),
     )
@@ -167,7 +167,7 @@ def test_dev_mode_bypasses_bearer_and_returns_seeded_admin():
     admin = DashboardSession(member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67", email="dev@local", is_platform_admin=True)
     verifier = FakeAdminTokenVerifier(None)
     repo = FakeDevAdminRepository(any_admin=admin)
-    usecase = VerifyDashboardAdminUsecase(
+    usecase = ResolveDashboardSessionUsecase(
         verifier,
         repo,
         dev_mode=True,
@@ -181,7 +181,7 @@ def test_dev_mode_bypasses_bearer_and_returns_seeded_admin():
 
 
 def test_dev_mode_without_seeded_admin_raises_forbidden():
-    usecase = VerifyDashboardAdminUsecase(
+    usecase = ResolveDashboardSessionUsecase(
         FakeAdminTokenVerifier(None),
         FakeDevAdminRepository(any_admin=None),
         dev_mode=True,
@@ -196,7 +196,7 @@ def test_dev_mode_without_seeded_admin_raises_forbidden():
 
 def test_dev_mode_requires_explicit_local_dev_or_test_allowance():
     with pytest.raises(RuntimeError, match="TEMPIO_ENABLE_DEV_DASHBOARD_AUTH"):
-        VerifyDashboardAdminUsecase(
+        ResolveDashboardSessionUsecase(
             FakeAdminTokenVerifier(None),
             FakeDevAdminRepository(any_admin=None),
             dev_mode=True,
@@ -204,7 +204,7 @@ def test_dev_mode_requires_explicit_local_dev_or_test_allowance():
 
 
 def test_dev_mode_off_by_default_keeps_bearer_required():
-    usecase = VerifyDashboardAdminUsecase(
+    usecase = ResolveDashboardSessionUsecase(
         FakeAdminTokenVerifier(None), FakeDevAdminRepository(any_admin=None)
     )
 
