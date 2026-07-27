@@ -72,15 +72,6 @@ class AdminMemberRepository(Protocol):
         """
         ...
 
-    def suspend_member(self, member_id: UUID) -> DashboardMember | None:
-        """Raises:
-            AppException: 이 회원을 정지하면 그 회원이 속한 매장에 활성 owner가 하나도
-                남지 않으면 MemberErrorCode.DASHBOARD_LAST_OWNER_FORBIDDEN.
-        Returns:
-            대상 회원을 찾지 못하면 None.
-        """
-        ...
-
 
 class AdminMembershipRepository(Protocol):
     def list_memberships(self, member_id: UUID) -> list[DashboardMembership] | None:

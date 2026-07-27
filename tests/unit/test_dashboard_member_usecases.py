@@ -111,10 +111,6 @@ class FakeRepo:
         self.calls.append(("update_member", member_id, fields))
         return self.users.get(member_id)
 
-    def suspend_member(self, member_id):
-        self.calls.append(("suspend_member", member_id))
-        return self.users.get(member_id)
-
     def list_memberships(self, member_id):
         self.calls.append(("list_memberships", member_id))
         if member_id not in self.users:
@@ -312,7 +308,7 @@ def test_membership_mutations_delegate_to_repository():
 # 저장소가 None(미존재)을 돌려줄 때 유스케이스가 NOT_FOUND로 승격하는 세 경로.
 # 유스케이스의 `if x is None: raise` 가드가 없으면, 라우터가 None을 응답 매퍼에 넘겨
 # AttributeError → 404여야 할 것이 500이 된다. 단 어느 매퍼인지는 경로마다 다르다:
-#   update_member·suspend_member  → dashboard_router._user_response(None)     (:232·:262)
+#   update_member                 → dashboard_router._user_response(None)     (:232·:262)
 #   archive_membership        → dashboard_router._membership_response(None) (:326)  ← 에러코드도 MEMBERSHIP_NOT_FOUND
 MISSING_MEMBER_ID = UUID("55555555-5555-7555-8555-555555555555")
 
