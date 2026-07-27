@@ -80,7 +80,7 @@ DT_ISO = "2026-07-01T12:00:00+00:00"
 DT2 = datetime(2026, 7, 2, 3, 4, 5, tzinfo=timezone.utc)
 DT2_ISO = "2026-07-02T03:04:05+00:00"
 
-ADMIN_SESSION = DashboardSession(member_id=MEMBER_ID, email="admin@example.com")
+ADMIN_SESSION = DashboardSession(member_id=MEMBER_ID, email="admin@example.com", is_platform_admin=True)
 MOBILE_SESSION = MobileSession(
     member_id=MEMBER_ID,
     store_id=STORE_ID,

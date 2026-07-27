@@ -347,6 +347,7 @@ def _client_with(store_id, aircon):
     app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
         member_id="member-1",
         email="admin@example.com",
+        is_platform_admin=True,
     )
     return TestClient(app), repo
 
@@ -480,6 +481,7 @@ def _client_with_stub(aircon):
     app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
         member_id="member-1",
         email="admin@example.com",
+        is_platform_admin=True,
     )
     return TestClient(app)
 

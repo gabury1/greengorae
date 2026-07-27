@@ -141,6 +141,7 @@ def _build_client(engine) -> TestClient:
     app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
         member_id=str(ADMIN_ID),
         email="admin.tg194@example.com",
+        is_platform_admin=True,
     )
     app.dependency_overrides[get_list_dashboard_members_usecase] = lambda: ListMembersUsecase(user_repo)
     app.dependency_overrides[get_dashboard_user_usecase] = lambda: GetMemberUsecase(user_repo)

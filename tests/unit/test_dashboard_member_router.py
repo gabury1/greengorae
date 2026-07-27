@@ -151,6 +151,7 @@ def build_client(**overrides):
     app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
         member_id=str(MEMBER_ID),
         email="admin@example.com",
+        is_platform_admin=True,
     )
     app.dependency_overrides[get_list_dashboard_members_usecase] = lambda: overrides.get(
         "list_members", FakeListUsers()

@@ -163,6 +163,7 @@ def test_create_aircon_twice_with_same_name_returns_409_envelope():
     app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
         member_id="member-1",
         email="admin@example.com",
+        is_platform_admin=True,
     )
     app.dependency_overrides[get_create_aircon_usecase] = lambda: usecase
     client = TestClient(app, raise_server_exceptions=False)

@@ -60,6 +60,7 @@ def build_client(usecase, revoke_usecase=None, create_store_usecase=None) -> Tes
     app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
         member_id="11111111-1111-7111-8111-111111111111",
         email="admin@example.com",
+        is_platform_admin=True,
     )
     app.dependency_overrides[get_create_store_invitation_usecase] = lambda: usecase
     if create_store_usecase is not None:

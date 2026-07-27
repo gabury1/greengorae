@@ -134,6 +134,7 @@ def build_client(
     app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
         member_id="member-1",
         email="admin@example.com",
+        is_platform_admin=True,
     )
     app.dependency_overrides[get_create_work_order_usecase] = lambda: create or FakeCreateUsecase()
     app.dependency_overrides[get_list_work_orders_usecase] = lambda: lister or FakeListUsecase()

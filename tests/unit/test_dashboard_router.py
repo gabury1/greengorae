@@ -29,6 +29,7 @@ def build_test_client(manual_usecase) -> TestClient:
     app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
         member_id="member-1",
         email="admin@example.com",
+        is_platform_admin=True,
     )
     app.dependency_overrides[get_dashboard_manual_control_usecase] = lambda: manual_usecase
     return TestClient(app)

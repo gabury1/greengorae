@@ -81,7 +81,7 @@ async def test_manual_control_records_request_and_publishes_existing_ir_send_com
     )
     command_service = FakeCommandService()
     usecase = ManualControlUsecase(repo, command_service)
-    admin = DashboardSession(member_id="member-1", email="admin@example.com")
+    admin = DashboardSession(member_id="member-1", email="admin@example.com", is_platform_admin=True)
     request = ManualControlRequest(
         aircon_id="aircon-1",
         power="ON",
@@ -139,7 +139,7 @@ async def test_manual_control_publishes_mac_not_uuid():
     )
     command_service = FakeCommandService()
     usecase = ManualControlUsecase(repo, command_service)
-    admin = DashboardSession(member_id="member-1", email="admin@example.com")
+    admin = DashboardSession(member_id="member-1", email="admin@example.com", is_platform_admin=True)
     request = ManualControlRequest(aircon_id="aircon-1", power="ON", mode="COOL")
 
     await usecase.execute("store-1", request, admin)
@@ -161,7 +161,7 @@ async def test_manual_control_keeps_db_records_and_returns_failed_when_publish_f
         )
     )
     usecase = ManualControlUsecase(repo, FakeCommandService(should_fail=True))
-    admin = DashboardSession(member_id="member-1", email="admin@example.com")
+    admin = DashboardSession(member_id="member-1", email="admin@example.com", is_platform_admin=True)
     request = ManualControlRequest(aircon_id="aircon-1", power="OFF")
 
     result = await usecase.execute("store-1", request, admin)
@@ -192,7 +192,7 @@ async def test_manual_control_failure_reason_hides_raw_exception_but_logs_it(cap
         )
     )
     usecase = ManualControlUsecase(repo, SqlLeakCommandService())
-    admin = DashboardSession(member_id="member-1", email="admin@example.com")
+    admin = DashboardSession(member_id="member-1", email="admin@example.com", is_platform_admin=True)
     request = ManualControlRequest(aircon_id="aircon-1", power="OFF")
 
     import logging
@@ -220,7 +220,7 @@ async def test_manual_control_rejects_invalid_payload_with_dashboard_400_error()
         )
     )
     usecase = ManualControlUsecase(repo, FakeCommandService())
-    admin = DashboardSession(member_id="member-1", email="admin@example.com")
+    admin = DashboardSession(member_id="member-1", email="admin@example.com", is_platform_admin=True)
     request = ManualControlRequest(aircon_id="aircon-1", power="INVALID")
 
     from app.common.error import AppException, DeviceErrorCode
@@ -250,7 +250,7 @@ async def test_manual_control_rejects_invalid_fan_or_swing_values(control_reques
         )
     )
     usecase = ManualControlUsecase(repo, FakeCommandService())
-    admin = DashboardSession(member_id="member-1", email="admin@example.com")
+    admin = DashboardSession(member_id="member-1", email="admin@example.com", is_platform_admin=True)
 
     from app.common.error import AppException, DeviceErrorCode
 

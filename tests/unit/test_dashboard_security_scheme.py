@@ -70,7 +70,7 @@ def test_dev_mode_grants_access_without_authorization_header():
 
     class DevAdminRepository:
         def find_any_active_dashboard_admin(self) -> DashboardSession:
-            return DashboardSession(member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67", email="dev@local")
+            return DashboardSession(member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67", email="dev@local", is_platform_admin=True)
 
     app = FastAPI()
     register_error_handlers(app)

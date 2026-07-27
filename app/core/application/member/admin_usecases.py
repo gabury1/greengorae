@@ -109,11 +109,13 @@ class SuspendMemberUsecase:
         self.admin_member_repository = admin_member_repository
 
     def execute(self, member_id: UUID, admin: DashboardSession):
-        # 자기 자신 정지 = 즉시 자기잠금. suspend는 fields={"status":"suspended"}의 특수화라
-        # UpdateUserUsecase와 같은 판정 헬퍼로 합류한다(규칙 분기 방지).
-        if _would_self_lockout(member_id, {"status": "suspended"}, admin):
-            raise AppException(MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN)
-        user = self.admin_member_repository.suspend_member(member_id)
+        # 자기잠금 판정은 엔티티가 전이와 함께 진다(빼먹을 수 없게). 여기서는 세션이 아는
+        # 사실을 내려보내기만 한다 — 권한을 세션이 실어 나르므로 회원을 다시 읽지 않는다.
+        user = self.admin_member_repository.suspend_member(
+            member_id,
+            by_member_id=UUID(admin.member_id),
+            by_is_platform_admin=admin.is_platform_admin,
+        )
         if user is None:
             raise AppException(MemberErrorCode.DASHBOARD_USER_NOT_FOUND)
         return user

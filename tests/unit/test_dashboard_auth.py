@@ -55,6 +55,7 @@ def test_verify_admin_returns_existing_platform_admin():
     admin = DashboardSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         email="admin@example.com",
+        is_platform_admin=True,
     )
     verifier = FakeAdminTokenVerifier(claims)
     repo = FakeAdminAuthRepository(existing_admin=admin)
@@ -78,6 +79,7 @@ def test_verify_admin_binds_pending_email_row_on_first_login():
     admin = DashboardSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
         email="admin@example.com",
+        is_platform_admin=True,
     )
     verifier = FakeAdminTokenVerifier(claims)
     repo = FakeAdminAuthRepository(pending_admin=admin)
@@ -119,6 +121,7 @@ def test_verify_admin_rejects_unverified_email():
     pending = DashboardSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a69",
         email="admin@example.com",
+        is_platform_admin=True,
     )
     repo = FakeAdminAuthRepository(pending_admin=pending)
     usecase = VerifyDashboardAdminUsecase(FakeAdminTokenVerifier(claims), repo)
@@ -161,7 +164,7 @@ class FakeDevAdminRepository(FakeAdminAuthRepository):
 
 
 def test_dev_mode_bypasses_bearer_and_returns_seeded_admin():
-    admin = DashboardSession(member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67", email="dev@local")
+    admin = DashboardSession(member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67", email="dev@local", is_platform_admin=True)
     verifier = FakeAdminTokenVerifier(None)
     repo = FakeDevAdminRepository(any_admin=admin)
     usecase = VerifyDashboardAdminUsecase(

@@ -97,7 +97,11 @@ class Member(BaseModel):
             setattr(self, field, value)
         self.updated_at = now
 
-    def suspend(self, *, now: datetime) -> None:
+    def suspend(self, *, now: datetime, by_member_id: UUID, by_is_platform_admin: bool) -> None:
+        # 행위자를 받는 이유: 자기 자신을 잠그면 아무도 풀어줄 수 없다. 검사를 호출자에게
+        # 맡기면 언젠가 빠지므로 전이와 한 메서드 안에 둔다.
+        if by_member_id == self.id and by_is_platform_admin:
+            raise AppException(MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN)
         self._transition_to(MemberStatus.SUSPENDED, now=now)
 
     def reinstate(self, *, now: datetime) -> None:
@@ -166,7 +170,7 @@ class Phone(BaseModel):
 
 
 class MemberStatus(StrEnum):
-    ACTIVE = "active"  # 기본값. 회원이 정상적으로 이용 가능한 상태.
+    ACTIVE = "active"        # 기본값. 회원이 정상적으로 이용 가능한 상태.
     SUSPENDED = "suspended"  # 운영자가 정지시킨 상태. 로그인은 되지만 서비스 이용이 제한된다.
     WITHDRAWN = "withdrawn"  # 회원이 스스로 탈퇴한 상태. 로그인·서비스 이용 모두 불가. 탈퇴 후 재가입 시 새 회원으로 취급한다.
 

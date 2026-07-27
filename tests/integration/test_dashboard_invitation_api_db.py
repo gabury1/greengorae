@@ -119,7 +119,8 @@ def _build_client(member_id):
     register_error_handlers(app)
     app.include_router(dashboard_router, prefix="/api/v1")
     app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
-        member_id=str(member_id), email="ops@example.com"
+        member_id=str(member_id), email="ops@example.com",
+        is_platform_admin=True,
     )
     app.dependency_overrides[get_create_store_invitation_usecase] = lambda: usecase
     app.dependency_overrides[get_revoke_store_invitation_usecase] = lambda: revoke_usecase

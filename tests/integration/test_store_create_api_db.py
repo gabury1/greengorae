@@ -44,7 +44,8 @@ INVITE_SECRET = "integration-invite-secret"
 FAKE_SESSION = DashboardSession(
     member_id="11111111-1111-7111-8111-111111111111",
     email="test@test.com",
-)
+        is_platform_admin=True,
+    )
 
 # 테스트에서 생성한 매장 이름 (정리용)
 _TEST_STORE_NAME = "TG151 통합테스트 매장"

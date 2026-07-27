@@ -32,7 +32,8 @@ OTHER_MEMBER_ID = UUID("22222222-2222-7222-8222-222222222222")
 STORE_ID = UUID("33333333-3333-7333-8333-333333333333")
 MEMBERSHIP_ID = UUID("44444444-4444-7444-8444-444444444444")
 NOW = datetime(2026, 7, 9, tzinfo=timezone.utc)
-ADMIN = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com")
+# 세션은 활성 platform admin 에게만 발급된다(저장소 조회 셋 전부 is_platform_admin is True 조건).
+ADMIN = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
 
 
 def membership(
@@ -110,7 +111,10 @@ class FakeRepo:
         self.calls.append(("update_member", member_id, fields))
         return self.users.get(member_id)
 
-    def suspend_member(self, member_id):
+    def suspend_member(self, member_id, *, by_member_id, by_is_platform_admin):
+        # 자기잠금 판정은 엔티티가 진다 — 대역은 그 판정에 필요한 사실이 실제로 내려오는지만 기록한다.
+        if by_member_id == member_id and by_is_platform_admin:
+            raise AppException(MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN)
         self.calls.append(("suspend_member", member_id))
         return self.users.get(member_id)
 

@@ -152,5 +152,3 @@ def ensure_invitation_member_allowed(member_status: str, member_withdrawn_at: da
     """
     if member_status != "active" or member_withdrawn_at is not None:
         raise AppException(AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)
-
-

@@ -54,6 +54,7 @@ def _build_smoke_client() -> TestClient:
     app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         email="smoke@local",
+        is_platform_admin=True,
     )
     return TestClient(app, raise_server_exceptions=False)
 

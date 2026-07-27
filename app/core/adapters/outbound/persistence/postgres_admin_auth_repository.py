@@ -38,6 +38,7 @@ class PostgresAdminAuthRepository:
                     select(
                         cast(MemberRow.id, Text).label("member_id"),
                         MemberRow.email,
+                        MemberRow.is_platform_admin,
                     )
                     .where(
                         MemberRow.oauth_provider == oauth_provider,
@@ -95,6 +96,7 @@ class PostgresAdminAuthRepository:
                     .returning(
                         cast(MemberRow.id, Text).label("member_id"),
                         MemberRow.email,
+                        MemberRow.is_platform_admin,
                     )
                 )
                 .mappings()
@@ -112,6 +114,9 @@ class PostgresAdminAuthRepository:
         return DashboardSession(
             member_id=row["member_id"],
             email=row["email"],
+            # 조회 조건이 이미 is_platform_admin is True 라 항상 참이지만, 값을 버리지 않고
+            # 실어 보낸다 — 쓰는 쪽이 "내가 관리자인가"를 묻겠다고 회원을 다시 읽지 않게.
+            is_platform_admin=bool(row["is_platform_admin"]),
         )
 
     def find_any_active_dashboard_admin(self) -> DashboardSession | None:
@@ -132,6 +137,7 @@ class PostgresAdminAuthRepository:
                     select(
                         cast(MemberRow.id, Text).label("member_id"),
                         MemberRow.email,
+                        MemberRow.is_platform_admin,
                     )
                     .where(
                         MemberRow.is_platform_admin.is_(True),

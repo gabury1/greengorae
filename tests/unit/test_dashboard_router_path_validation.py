@@ -44,6 +44,7 @@ def build_test_client(list_aircons_usecase=None, pair_usecase=None) -> TestClien
     app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
         member_id="member-1",
         email="admin@example.com",
+        is_platform_admin=True,
     )
     if list_aircons_usecase is not None:
         app.dependency_overrides[get_list_aircons_with_nodes_usecase] = lambda: list_aircons_usecase
