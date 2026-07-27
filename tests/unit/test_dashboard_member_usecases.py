@@ -111,10 +111,7 @@ class FakeRepo:
         self.calls.append(("update_member", member_id, fields))
         return self.users.get(member_id)
 
-    def suspend_member(self, member_id, *, by_member_id, by_is_platform_admin):
-        # 자기잠금 판정은 엔티티가 진다 — 대역은 그 판정에 필요한 사실이 실제로 내려오는지만 기록한다.
-        if by_member_id == member_id and by_is_platform_admin:
-            raise AppException(MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN)
+    def suspend_member(self, member_id):
         self.calls.append(("suspend_member", member_id))
         return self.users.get(member_id)
 
@@ -262,14 +259,6 @@ def test_update_user_blocks_self_suspend():
     assert exc.value.error_code == MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN
     assert repo.calls == []
 
-
-def test_suspend_user_blocks_self_lockout():
-    repo = FakeRepo()
-    with pytest.raises(AppException) as exc:
-        SuspendMemberUsecase(repo).execute(MEMBER_ID, ADMIN)
-
-    assert exc.value.error_code == MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN
-    assert repo.calls == []
 
 
 def test_membership_usecases_map_not_found_errors():

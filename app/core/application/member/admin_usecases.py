@@ -109,13 +109,9 @@ class SuspendMemberUsecase:
         self.admin_member_repository = admin_member_repository
 
     def execute(self, member_id: UUID, admin: DashboardSession):
-        # 자기잠금 판정은 엔티티가 전이와 함께 진다(빼먹을 수 없게). 여기서는 세션이 아는
-        # 사실을 내려보내기만 한다 — 권한을 세션이 실어 나르므로 회원을 다시 읽지 않는다.
-        user = self.admin_member_repository.suspend_member(
-            member_id,
-            by_member_id=UUID(admin.member_id),
-            by_is_platform_admin=admin.is_platform_admin,
-        )
+        # 자기잠금(인가)은 라우트의 forbid_self_target 이 막는다 — 여기까지 왔다는 건
+        # 이미 통과했다는 뜻이다. 이 유스케이스는 전이만 요청한다.
+        user = self.admin_member_repository.suspend_member(member_id)
         if user is None:
             raise AppException(MemberErrorCode.DASHBOARD_USER_NOT_FOUND)
         return user

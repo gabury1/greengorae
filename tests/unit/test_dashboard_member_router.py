@@ -226,7 +226,8 @@ def test_user_detail_patch_and_delete_routes():
 
     detail = client.get(f"/api/v1/dashboard/users/{MEMBER_ID}")
     patch = client.patch(f"/api/v1/dashboard/users/{MEMBER_ID}", json={"name": "새 이름"})
-    delete = client.delete(f"/api/v1/dashboard/users/{MEMBER_ID}")
+    # 자기 자신 삭제는 forbid_self_target 이 403 으로 막는다 — 여기선 남을 지우는 경로를 본다.
+    delete = client.delete(f"/api/v1/dashboard/users/{OTHER_MEMBER_ID}")
 
     assert detail.status_code == 200
     assert patch.status_code == 200
@@ -307,3 +308,22 @@ def test_create_dashboard_user_rejects_trailing_control_chars_in_email():
     # 정상값(공백·대소문자 포함)은 그대로 통과 — 정규화는 유스케이스 몫이라 DTO는 원문 반환.
     ok = CreateDashboardMemberRequest(email="  User@Example.com  ", name="x", is_platform_admin=False)
     assert ok.email == "  User@Example.com  "
+
+
+def test_self_suspend_is_blocked_by_authorization_layer():
+    """자기 자신 정지는 라우트의 인가 의존성이 막는다 — 유스케이스까지 가지 않는다.
+
+    이건 도메인 규칙이 아니다. 어겨도 데이터가 모순되지 않고, 관리자가 자기 접근을 잃어
+    아무도 풀어줄 수 없게 될 뿐이다. 그래서 엔티티가 아니라 인가 층이 진다
+    (엔티티는 "이 상태가 유효한가"만, 인가 층은 "누가 해도 되나"를 진다).
+
+    라우트 선언에 `dependencies=[Depends(forbid_self_target)]` 한 줄로 걸려 있어,
+    검사를 유스케이스가 손으로 부르지 않는다 — 경로가 늘어도 빠질 자리가 없다.
+    """
+    client = build_client()
+
+    # 세션의 member_id 와 같은 대상 = 자기 자신
+    response = client.delete(f"/api/v1/dashboard/users/{MEMBER_ID}")
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "DASHBOARD_SELF_LOCKOUT_FORBIDDEN"

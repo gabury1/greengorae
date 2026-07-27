@@ -194,26 +194,15 @@ class PostgresAdminMemberRepository:
         except IntegrityError as exc:
             raise AppException(MemberErrorCode.DASHBOARD_USER_EMAIL_TAKEN) from exc
 
-    def suspend_member(
-        self,
-        member_id: UUID,
-        *,
-        by_member_id: UUID,
-        by_is_platform_admin: bool,
-    ) -> DashboardMember | None:
+    def suspend_member(self, member_id: UUID) -> DashboardMember | None:
         with write_tx(self.session_factory) as session:
             member = self._lock_member_entity(session, member_id)
             if member is None:
                 return None
             # 매장에 owner가 없어지는 걸 막는다 — 다른 소속 전체를 세야 아는 규칙이라 도메인 서비스 몫.
             membership_helpers.ensure_member_not_last_owner(session, member_id)
-            # 전이 가능성과 자기잠금 판정을 엔티티가 한 번에 진다 — 검사를 여기서 따로
-            # 부르지 않으므로 빼먹을 수 없다.
-            member.suspend(
-                now=utc_now(),
-                by_member_id=by_member_id,
-                by_is_platform_admin=by_is_platform_admin,
-            )
+            # "갈 수 있는 전이인가"는 엔티티가 판정한다. 이미 정지·탈퇴된 회원은 여기서 거부된다.
+            member.suspend(now=utc_now())
             self._persist(session, member)
             suspended = self._fetch_member(session, member_id)
         return suspended

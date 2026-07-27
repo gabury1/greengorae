@@ -28,8 +28,6 @@ from app.core.domain.models.member.member import Member, MemberStatus, OauthProv
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 MEMBER_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a67")
 LATER = NOW + timedelta(days=1)
-OTHER_ADMIN_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a99")
-SUSPEND_ARGS = {"by_member_id": OTHER_ADMIN_ID, "by_is_platform_admin": True}
 
 
 def _member(
@@ -144,31 +142,11 @@ class TestStatusTransitions:
 
     def test_active_can_be_suspended(self):
         member = _member()
-        member.suspend(now=LATER, by_member_id=OTHER_ADMIN_ID, by_is_platform_admin=True)
+        member.suspend(now=LATER)
 
         assert member.status is MemberStatus.SUSPENDED
         assert member.is_usable() is False
         assert member.updated_at == LATER
-
-    def test_admin_cannot_suspend_self(self):
-        """자기 자신을 잠그면 아무도 풀어줄 수 없다 — 전이와 한 메서드 안에서 막는다.
-
-        검사를 호출자에게 맡기면 언젠가 빠진다. `suspend()`를 부르려면 행위자를 반드시
-        넘겨야 하고, 넘기는 순간 판정이 돈다.
-        """
-        member = _member()
-        with pytest.raises(AppException) as exc_info:
-            member.suspend(now=LATER, by_member_id=MEMBER_ID, by_is_platform_admin=True)
-
-        assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN
-        assert member.status is MemberStatus.ACTIVE  # 전이가 일어나지 않았다
-
-    def test_non_admin_suspending_self_is_not_a_lockout(self):
-        # 애초에 관리 접근이 없으면 잠글 것이 없다. 막는 건 "관리자를 잠그는 것"이다.
-        member = _member()
-        member.suspend(now=LATER, by_member_id=MEMBER_ID, by_is_platform_admin=False)
-
-        assert member.status is MemberStatus.SUSPENDED
 
     def test_suspended_can_be_reinstated(self):
         member = _member(status="suspended")
@@ -197,14 +175,14 @@ class TestStatusTransitions:
         for action in ("suspend", "reinstate", "withdraw"):
             member = _member(status="withdrawn", withdrawn_at=NOW)
             with pytest.raises(AppException) as exc_info:
-                getattr(member, action)(now=LATER, **(SUSPEND_ARGS if action == "suspend" else {}))
+                getattr(member, action)(now=LATER)
             assert exc_info.value.error_code == MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN
 
     def test_repeating_the_same_transition_is_rejected(self):
         # 이미 그 상태면 전이가 아니다. 조용히 통과시키면 updated_at만 바뀌어 이력이 더러워진다.
         member = _member(status="suspended")
         with pytest.raises(AppException):
-            member.suspend(now=LATER, **SUSPEND_ARGS)
+            member.suspend(now=LATER)
 
     def test_reinstating_an_active_member_is_rejected(self):
         member = _member()

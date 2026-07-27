@@ -97,11 +97,7 @@ class Member(BaseModel):
             setattr(self, field, value)
         self.updated_at = now
 
-    def suspend(self, *, now: datetime, by_member_id: UUID, by_is_platform_admin: bool) -> None:
-        # 행위자를 받는 이유: 자기 자신을 잠그면 아무도 풀어줄 수 없다. 검사를 호출자에게
-        # 맡기면 언젠가 빠지므로 전이와 한 메서드 안에 둔다.
-        if by_member_id == self.id and by_is_platform_admin:
-            raise AppException(MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN)
+    def suspend(self, *, now: datetime) -> None:
         self._transition_to(MemberStatus.SUSPENDED, now=now)
 
     def reinstate(self, *, now: datetime) -> None:

@@ -314,7 +314,10 @@ def test_wire_dashboard_suspend_user(wire_app, client):
     )
     stub(wire_app, get_suspend_dashboard_member_usecase, suspended)
 
-    assert_wire("dashboard_suspend_user", client.delete(f"{BASE}/users/{MEMBER_ID}"))
+    # 자기 자신 정지는 forbid_self_target 이 403 으로 막는다(인가 층). 여기서 보는 건
+    # 정지 성공 응답의 형태라, 세션과 다른 회원을 대상으로 부른다.
+    other_member_id = "019700aa-0000-7000-8000-0000000000ff"
+    assert_wire("dashboard_suspend_user", client.delete(f"{BASE}/users/{other_member_id}"))
 
 
 def test_wire_dashboard_list_memberships(wire_app, client):

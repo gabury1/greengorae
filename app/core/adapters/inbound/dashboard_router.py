@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Security
 
+from app.common.authorization import forbid_self_target
 from app.common.dependencies import (
     get_archive_dashboard_membership_usecase,
     get_aircon_detail_usecase,
@@ -245,7 +246,12 @@ def update_dashboard_user(
     return SuccessResponse(data=_user_response(user))
 
 
-@dashboard_router.delete("/users/{member_id}", response_model=SuccessResponse[DashboardMemberResponse])
+@dashboard_router.delete(
+    "/users/{member_id}",
+    response_model=SuccessResponse[DashboardMemberResponse],
+    # 자기 자신 정지 = 즉시 자기잠금. 인가 규칙이라 도메인이 아니라 여기서 막는다.
+    dependencies=[Depends(forbid_self_target)],
+)
 def suspend_dashboard_user(
     member_id: UUID,
     admin: DashboardSession = Security(get_dashboard_admin_session),
