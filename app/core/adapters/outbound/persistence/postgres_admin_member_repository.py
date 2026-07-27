@@ -30,7 +30,12 @@ from app.common.error import AppException, MemberErrorCode
 from app.core.adapters.outbound.persistence import membership_helpers
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.write_tx import write_tx
-from app.core.domain.models.member.member import Email, Member, MemberStatus
+from app.core.domain.models.member.member import (
+    PENDING_SUBJECT_PREFIX,
+    Email,
+    Member,
+    MemberStatus,
+)
 from app.core.ports.contracts.member import (
     DashboardInitialMembership,
     DashboardMemberStatus,
@@ -103,31 +108,28 @@ class PostgresAdminMemberRepository:
         is_platform_admin: bool,
         membership: DashboardInitialMembership | None = None,
     ) -> DashboardMember:
-        member_id = uuid7()
         with write_tx(self.session_factory) as session:
-            # 이메일 유일성은 DB가 전혀 강제하지 않는다 — members에 email UNIQUE 인덱스가 없다
-            # (`\d members`: pk_members·uq_members_oauth_identity 둘뿐). advisory lock +
-            # _ensure_email_available가 유일한 방벽이라, 같은 이메일 경합을 lock으로 직렬화한 뒤
-            # 검사해 경쟁 조건(두 요청 동시 통과)을 막는다. 아래 except IntegrityError → EMAIL_TAKEN가
-            # 잡는 건 email이 아니라 파생 subject 'pending:<email>'의 uq_members_oauth_identity다.
+            # 이메일 유일성은 DB가 강제하지 않는다 — members에 email UNIQUE 인덱스가 없다.
+            # advisory lock + _ensure_email_available가 유일한 방벽이라, 같은 이메일 경합을
+            # lock으로 직렬화한 뒤 검사해 두 요청이 함께 통과하는 것을 막는다. 아래
+            # IntegrityError → EMAIL_TAKEN 이 잡는 건 email이 아니라 파생 subject의
+            # uq_members_oauth_identity 다.
             self._lock_email_key(session, email)
             self._ensure_email_available(session, email)
+            # 아직 소셜 로그인 전인 계정이다. `pending:<이메일>` 규약과 정규화는 엔티티가 진다.
+            member = Member.register_pending(
+                id=uuid7(),
+                name=name,
+                email=email,
+                phone=phone,
+                now=utc_now(),
+            )
+            if is_platform_admin:
+                # 승격은 가입이 아니라 별도 행위라 register 가 인자로 받지 않는다.
+                member.grant_platform_admin(now=member.created_at)
+            member_id = member.id
             try:
-                session.execute(
-                    insert(MemberRow).values(
-                        id=member_id,
-                        email=email,
-                        name=name,
-                        phone=phone,
-                        oauth_provider="google",
-                        # 아직 OAuth 로그인 전인 관리자 생성 계정: subject를 'pending:<email>'로 표시해
-                        # 실제 인증 완료 전임을 나타냄(공개 응답에선 provider를 숨김 처리, _public_oauth_provider 참고).
-                        oauth_subject=f"pending:{email}",
-                        is_platform_admin=is_platform_admin,
-                        status="active",
-                        withdrawn_at=None,
-                    )
-                )
+                self._insert(session, member)
             except IntegrityError as exc:
                 raise AppException(MemberErrorCode.DASHBOARD_USER_EMAIL_TAKEN) from exc
             if membership is not None:
@@ -185,23 +187,20 @@ class PostgresAdminMemberRepository:
 
                 # 프로필 — 이메일이 바뀔 때만 유일성을 확인한다(다른 회원을 봐야 아는 규칙).
                 profile = {key: fields[key] for key in ("name", "email", "phone") if key in fields}
-                pending_subject = None
                 if profile:
                     new_email = profile.get("email")
                     if new_email is not None and Email.model_validate(new_email) != member.email:
+                        # 유일성은 다른 회원을 봐야 아는 규칙이라 여기서 확인한다.
                         self._lock_email_key(session, new_email)
                         self._ensure_email_available(session, new_email, exclude_member_id=member_id)
-                        # 아직 OAuth 미완료(pending)면 subject 도 새 이메일로 맞춘다(저장 사정).
-                        current_email = member.email.value if member.email else ""
-                        if member.oauth_subject == f"pending:{current_email}":
-                            pending_subject = f"pending:{Email.model_validate(new_email).value}"
+                    # pending 계정이면 subject 도 엔티티가 함께 옮긴다(규약의 소유자가 도메인이다).
                     member.change_profile(now=now, **profile)
                     touched = True
 
                 if not touched:
                     raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
 
-                self._persist(session, member, oauth_subject=pending_subject)
+                self._persist(session, member)
                 updated = self._fetch_member(session, member_id)
             return updated
         except IntegrityError as exc:
@@ -273,7 +272,7 @@ class PostgresAdminMemberRepository:
     def _public_oauth_provider(row) -> str | None:
         # pending: 계정은 아직 실제 OAuth 연결 전이므로 provider를 노출하지 않음(외부에 '연결됨'으로 오인 방지).
         oauth_subject = row["oauth_subject"]
-        if isinstance(oauth_subject, str) and oauth_subject.startswith("pending:"):
+        if isinstance(oauth_subject, str) and oauth_subject.startswith(PENDING_SUBJECT_PREFIX):
             return None
         return row["oauth_provider"]
 
@@ -293,7 +292,26 @@ class PostgresAdminMemberRepository:
         return Member.model_validate(row, from_attributes=True)
 
     @staticmethod
-    def _persist(session, member: Member, *, oauth_subject: str | None = None) -> None:
+    def _insert(session, member: Member) -> None:
+        """엔티티를 새 행으로 넣는다. `_persist`(갱신)의 짝."""
+        session.execute(
+            insert(MemberRow).values(
+                id=member.id,
+                email=member.email.value if member.email else None,
+                name=member.name,
+                phone=member.phone.value if member.phone else None,
+                oauth_provider=member.oauth_provider.value,
+                oauth_subject=member.oauth_subject,
+                is_platform_admin=member.is_platform_admin,
+                status=member.status.value,
+                withdrawn_at=member.withdrawn_at,
+                created_at=member.created_at,
+                updated_at=member.updated_at,
+            )
+        )
+
+    @staticmethod
+    def _persist(session, member: Member) -> None:
         """엔티티가 정한 상태를 그대로 행에 반영한다.
 
         어댑터는 무엇이 옳은지 판정하지 않는다 — 엔티티가 이미 판정을 마쳤고, 여기서는
@@ -308,10 +326,10 @@ class PostgresAdminMemberRepository:
                 phone=member.phone.value if member.phone else None,
                 is_platform_admin=member.is_platform_admin,
                 status=member.status.value,
+                # pending 계정은 이메일이 바뀌면 subject 도 따라간다 — 엔티티가 정한 값을 그대로 쓴다.
+                oauth_subject=member.oauth_subject,
                 withdrawn_at=member.withdrawn_at,
                 updated_at=member.updated_at,
-                # 엔티티가 다루지 않는 저장 사정 — pending 계정의 subject 동기화.
-                **({"oauth_subject": oauth_subject} if oauth_subject is not None else {}),
             )
         )
 

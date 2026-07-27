@@ -192,6 +192,54 @@ class TestStatusTransitions:
             member.reinstate(now=LATER)
 
 
+class TestRegisterPending:
+    """관리자가 미리 만드는 계정 — 아직 소셜 로그인을 안 한 상태.
+
+    `oauth_subject` 를 `pending:<정규화된 이메일>` 로 표시해 "인증 전"임을 나타낸다. 그 규약이
+    지금 어댑터 4파일 6곳에 f-string 으로 흩어져 있고, 정규화 시점이 셋으로 갈려 있다
+    (원문 그대로 · strip().lower() · 이미 정규화된 값). 한 곳만 바꾸면 조용히 어긋난다.
+
+    엔티티가 규약을 쥐면 이메일이 바뀔 때 subject 를 어떻게 맞출지도 한 자리에서 답한다.
+    """
+
+    def test_marks_subject_as_pending_with_normalized_email(self):
+        member = Member.register_pending(
+            id=MEMBER_ID, name="새 회원", email="  Owner@Example.COM ", now=NOW
+        )
+
+        assert member.oauth_subject == "pending:owner@example.com"
+        assert member.email.value == "owner@example.com"
+        assert member.oauth_provider is OauthProvider.GOOGLE
+
+    def test_starts_active_and_not_admin(self):
+        member = Member.register_pending(id=MEMBER_ID, name="새 회원", email="a@b.com", now=NOW)
+
+        assert member.status is MemberStatus.ACTIVE
+        assert member.is_platform_admin is False
+
+    def test_recognizes_itself_as_pending(self):
+        member = Member.register_pending(id=MEMBER_ID, name="새 회원", email="a@b.com", now=NOW)
+        assert member.is_oauth_pending() is True
+
+    def test_completed_oauth_member_is_not_pending(self):
+        # 실제 소셜 로그인을 마친 계정은 provider 가 준 subject 를 갖는다.
+        assert _member().is_oauth_pending() is False
+
+    def test_pending_subject_follows_email_change(self):
+        """이메일을 고치면 subject 도 따라가야 한다 — 안 그러면 규약이 깨진다."""
+        member = Member.register_pending(id=MEMBER_ID, name="새 회원", email="a@b.com", now=NOW)
+        member.change_profile(now=LATER, email="  New@Example.COM ")
+
+        assert member.oauth_subject == "pending:new@example.com"
+
+    def test_completed_member_keeps_subject_on_email_change(self):
+        # 인증을 마친 계정의 subject 는 provider 가 정한 고유 id 라 이메일과 무관하다.
+        member = _member()
+        member.change_profile(now=LATER, email="new@example.com")
+
+        assert member.oauth_subject == "google-subject-1"
+
+
 class TestPlatformAdminRights:
     """관리자 권한 부여·회수 — 프로필 수정과 다른 행위다.
 

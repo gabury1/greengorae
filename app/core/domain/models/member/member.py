@@ -13,6 +13,10 @@ from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from app.common.error import AppException, MemberErrorCode
 
 
+# pending 계정의 oauth_subject 접두어 — 규약이 흩어지지 않게 한곳에 둔다.
+PENDING_SUBJECT_PREFIX = "pending:"
+
+
 class Member(BaseModel):
     # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
     model_config = ConfigDict(validate_default=True, validate_assignment=True)
@@ -69,6 +73,43 @@ class Member(BaseModel):
             updated_at=now,
         )
 
+    @classmethod
+    def register_pending(
+        cls,
+        *,
+        id: UUID,
+        name: str,
+        email: Email | str,
+        now: datetime,
+        phone: Phone | str | None = None,
+    ) -> Member:
+        """아직 소셜 로그인을 안 한 계정을 관리자가 미리 세운다.
+
+        `oauth_subject` 를 `pending:<정규화된 이메일>` 로 표시해 인증 전임을 나타낸다. 그 규약을
+        엔티티가 쥐는 이유는, 흩어지면 정규화 시점이 갈리기 때문이다 — 실제로 어댑터 6곳이
+        각자 f-string 을 만들면서 원문·strip().lower()·이미 정규화된 값을 섞어 쓰고 있었다.
+        """
+        normalized = Email.model_validate(email)
+        return cls(
+            id=id,
+            name=name,
+            oauth_provider=OauthProvider.GOOGLE,
+            oauth_subject=cls.pending_subject_for(normalized),
+            email=normalized,
+            phone=phone,
+            created_at=now,
+            updated_at=now,
+        )
+
+    @staticmethod
+    def pending_subject_for(email: Email | str) -> str:
+        """이메일로부터 pending 계정의 oauth_subject 를 만든다(규약의 단일 소유자)."""
+        return f"{PENDING_SUBJECT_PREFIX}{Email.model_validate(email).value}"
+
+    def is_oauth_pending(self) -> bool:
+        """아직 소셜 로그인을 마치지 않은 계정인가."""
+        return self.oauth_subject.startswith(PENDING_SUBJECT_PREFIX)
+
     def change_profile(
         self,
         *,
@@ -95,6 +136,10 @@ class Member(BaseModel):
 
         for field, value in changed.items():
             setattr(self, field, value)
+        # pending 계정의 subject 는 이메일에서 파생된 값이라 함께 움직여야 한다.
+        # 인증을 마친 계정의 subject 는 provider 가 정한 고유 id 라 건드리지 않는다.
+        if "email" in changed and self.is_oauth_pending() and self.email is not None:
+            self.oauth_subject = self.pending_subject_for(self.email)
         self.updated_at = now
 
     def grant_platform_admin(self, *, now: datetime) -> None:
