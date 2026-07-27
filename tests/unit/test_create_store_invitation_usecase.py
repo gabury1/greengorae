@@ -1,11 +1,11 @@
 from datetime import datetime, timezone
 from uuid import UUID
 
-from app.core.application.member.create_store_invitation_usecase import (
+from app.core.application.membership.create_store_invitation_usecase import (
     _CONNECTION_KEY_ALPHABET,
     CreateStoreInvitationUsecase,
 )
-from app.core.application.member.revoke_store_invitation_usecase import (
+from app.core.application.membership.revoke_store_invitation_usecase import (
     RevokeStoreInvitationUsecase,
 )
 

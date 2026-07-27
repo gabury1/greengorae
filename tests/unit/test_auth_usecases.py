@@ -22,7 +22,7 @@ from app.core.application.auth import (
     RefreshTokenUsecase,
     SocialLoginUsecase,
 )
-from app.core.application.member import JoinStoreUsecase
+from app.core.application.auth import JoinStoreUsecase
 from app.core.ports.repositories.auth_repository import (
     AuthMember,
     AuthMembership,

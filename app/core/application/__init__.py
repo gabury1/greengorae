@@ -1,6 +1,6 @@
 """application 레이어의 유스케이스 집약 배럴(public API).
 
-목적: auth·control·device·feedback·insights·member·ops·store 서브모듈에 흩어진
+목적: auth·control·device·feedback·insights·member·membership·ops·store 서브모듈에 흩어진
       모든 *Usecase 클래스를 이 패키지 최상단 이름공간으로 끌어올려, driving 어댑터
       (HTTP 라우터 등)가 `from app.core.application import XUsecase` 한 줄로 조율자를 얻게 한다.
 핵심책임: 재수출(re-export)과 __all__ 관리뿐. 비즈니스 규칙·I/O 없음.
@@ -11,9 +11,11 @@ from app.core.application.auth import (
     CurrentSession,
     DevAuthTokenUsecase,
     GetCurrentSessionUsecase,
+    JoinStoreUsecase,
     LogoutUsecase,
     RefreshTokenUsecase,
     SocialLoginUsecase,
+    VerifyDashboardAdminUsecase,
 )
 from app.core.application.control import (
     GetControlStatusUsecase,
@@ -46,20 +48,20 @@ from app.core.application.insights import (
     GetSavingsEstimateUsecase,
 )
 from app.core.application.member import (
+    CreateUserUsecase,
+    GetUserUsecase,
+    ListUsersUsecase,
+    SuspendUserUsecase,
+    UpdateUserUsecase,
+)
+from app.core.application.membership import (
     ArchiveMembershipUsecase,
     CreateMembershipUsecase,
-    CreateUserUsecase,
     CreateStoreInvitationUsecase,
-    GetUserUsecase,
-    JoinStoreUsecase,
     ListMembershipsUsecase,
-    ListUsersUsecase,
     RevokeStoreInvitationUsecase,
-    SuspendUserUsecase,
     TransferStoreOwnerUsecase,
     UpdateMembershipUsecase,
-    UpdateUserUsecase,
-    VerifyDashboardAdminUsecase,
 )
 from app.core.application.ops import (
     CancelWorkOrderUsecase,

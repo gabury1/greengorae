@@ -1,16 +1,18 @@
-"""대시보드 회원/멤버십 관리 유스케이스 모음.
+"""대시보드 회원(계정) 관리 유스케이스 모음.
 
-목적: 플랫폼 관리자 대시보드에서 사용자·매장 멤버십을 조회/생성/수정/정지/이관하는
+목적: 플랫폼 관리자 대시보드에서 회원 계정을 조회/생성/수정/정지하는
       개별 유스케이스를 클래스 단위로 제공한다.
 핵심 책임: 입력을 저장소 포트 호출로 조율하고, 결과 부재(None)를 도메인 에러코드로 승격,
            관리자가 스스로를 잠가버리는(self-lockout) 위험 동작을 차단한다. 이 승격·차단이
-           나르는 실패(회원/멤버십 부재, self-lockout)는 member 도메인이 소유하므로
+           나르는 실패(회원 부재, self-lockout)는 member 도메인이 소유하므로
            `AppException(MemberErrorCode.*)`를 이 계층이 직접 던진다(전용 도메인 예외 타입을
            거치지 않는다) — 저장소가 던지는 것과 같은 카탈로그라 번역 지점이 흩어지지 않는다.
            HTTP로의 실제 번역은 여전히 어댑터 경계(`app.common.error.error_handler`) 한 곳의
            몫이다(Exception 부품 §7).
+경계: 사람(`members` 행) 자체만 다룬다. 사람↔매장 **관계**와 그 관계를 여는 티켓(초대)은
+      `application/membership/` 소관이다.
 주요 협력자:
-  - port  : AdminUserRepository / AdminMembershipRepository (영속화 위임 대상, 관심사별로 분리)
+  - port  : AdminUserRepository (영속화 위임 대상)
   - port  : DashboardAdminSession, DashboardMember* 값들 (인증 주체·역할·상태 계약)
   - common: AppException / MemberErrorCode (레이어 횡단 에러 표현)
 """
@@ -22,13 +24,9 @@ from app.core.domain.services.auth_service import normalize_email
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
 from app.core.ports.contracts.member import (
     DashboardInitialMembership,
-    DashboardMembershipRole,
     DashboardMemberStatus,
 )
-from app.core.ports.repositories.admin_repository import (
-    AdminMembershipRepository,
-    AdminUserRepository,
-)
+from app.core.ports.repositories.admin_repository import AdminUserRepository
 
 
 class ListUsersUsecase:
@@ -119,74 +117,6 @@ class SuspendUserUsecase:
         if user is None:
             raise AppException(MemberErrorCode.DASHBOARD_USER_NOT_FOUND)
         return user
-
-
-class ListMembershipsUsecase:
-    def __init__(self, admin_membership_repository: AdminMembershipRepository):
-        self.admin_membership_repository = admin_membership_repository
-
-    def execute(self, member_id: UUID):
-        memberships = self.admin_membership_repository.list_memberships(member_id)
-        # None = 회원 자체가 없음(빈 리스트와 구분). 빈 멤버십은 []로 정상 반환됨.
-        if memberships is None:
-            raise AppException(MemberErrorCode.DASHBOARD_USER_NOT_FOUND)
-        return memberships
-
-
-class CreateMembershipUsecase:
-    def __init__(self, admin_membership_repository: AdminMembershipRepository):
-        self.admin_membership_repository = admin_membership_repository
-
-    def execute(
-        self,
-        *,
-        member_id: UUID,
-        store_id: UUID,
-        store_role: DashboardMembershipRole,
-    ):
-        # create_or_reactivate: 과거 아카이브된 멤버십이면 재활성, 없으면 신규 — 중복생성 방지는 포트 구현 몫.
-        return self.admin_membership_repository.create_or_reactivate_membership(
-            member_id=member_id,
-            store_id=store_id,
-            store_role=store_role,
-        )
-
-
-class UpdateMembershipUsecase:
-    def __init__(self, admin_membership_repository: AdminMembershipRepository):
-        self.admin_membership_repository = admin_membership_repository
-
-    def execute(self, *, member_id: UUID, membership_id: UUID, fields: dict):
-        membership = self.admin_membership_repository.update_membership(
-            member_id=member_id,
-            membership_id=membership_id,
-            fields=fields,
-        )
-        if membership is None:
-            raise AppException(MemberErrorCode.DASHBOARD_MEMBERSHIP_NOT_FOUND)
-        return membership
-
-
-class ArchiveMembershipUsecase:
-    def __init__(self, admin_membership_repository: AdminMembershipRepository):
-        self.admin_membership_repository = admin_membership_repository
-
-    def execute(self, *, member_id: UUID, membership_id: UUID):
-        membership = self.admin_membership_repository.archive_membership(
-            member_id=member_id,
-            membership_id=membership_id,
-        )
-        if membership is None:
-            raise AppException(MemberErrorCode.DASHBOARD_MEMBERSHIP_NOT_FOUND)
-        return membership
-
-
-class TransferStoreOwnerUsecase:
-    def __init__(self, admin_membership_repository: AdminMembershipRepository):
-        self.admin_membership_repository = admin_membership_repository
-
-    def execute(self, *, store_id: UUID, member_id: UUID):
-        return self.admin_membership_repository.transfer_store_owner(store_id=store_id, member_id=member_id)
 
 
 # 순수 판정 헬퍼: 관리자가 '자기 자신'에게 self-lockout이 될 변경을 시도하는지 결정.

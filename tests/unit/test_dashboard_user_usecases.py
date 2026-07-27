@@ -5,16 +5,18 @@ import pytest
 
 from app.common.error import AppException, MemberErrorCode
 from app.core.application.member.admin_usecases import (
-    ArchiveMembershipUsecase,
-    CreateMembershipUsecase,
     CreateUserUsecase,
     GetUserUsecase,
-    ListMembershipsUsecase,
     ListUsersUsecase,
     SuspendUserUsecase,
+    UpdateUserUsecase,
+)
+from app.core.application.membership.admin_membership_usecases import (
+    ArchiveMembershipUsecase,
+    CreateMembershipUsecase,
+    ListMembershipsUsecase,
     TransferStoreOwnerUsecase,
     UpdateMembershipUsecase,
-    UpdateUserUsecase,
 )
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
 from app.core.ports.contracts.member import (

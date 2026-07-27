@@ -35,16 +35,18 @@ from app.core.domain.services.auth_service import (
     resolve_member_name,
 )
 from app.core.application.member.admin_usecases import (
-    ArchiveMembershipUsecase,
-    CreateMembershipUsecase,
     CreateUserUsecase,
     GetUserUsecase,
-    ListMembershipsUsecase,
     ListUsersUsecase,
     SuspendUserUsecase,
+    UpdateUserUsecase,
+)
+from app.core.application.membership.admin_membership_usecases import (
+    ArchiveMembershipUsecase,
+    CreateMembershipUsecase,
+    ListMembershipsUsecase,
     TransferStoreOwnerUsecase,
     UpdateMembershipUsecase,
-    UpdateUserUsecase,
 )
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
 

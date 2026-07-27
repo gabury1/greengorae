@@ -1,7 +1,9 @@
 """TG-151 통합 테스트 — POST /dashboard/stores 매장 생성 API.
 
-로컬 Postgres(compose)가 떠 있고 `control_overrides` 테이블이 있을 때만 실행 — 아니면 skip.
-(마이그레이션 `20260703_0001` 미적용이면 접속돼도 못 돈다.)
+로컬 Postgres(compose)가 떠 있고 `control_policies` 테이블이 있을 때만 실행 — 아니면 skip.
+(매장 생성이 기본 제어정책을 같은 트랜잭션에서 함께 넣으므로 이 테이블이 실제 의존 대상이다.
+ 원래는 `control_overrides` 존재를 `20260703_0001` 적용 여부의 대리 신호로 썼는데,
+ 그 테이블이 `20260727_0001`에서 사라져 이 가드가 조용한 skip이 될 뻔했다.)
 가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 
 시나리오:
@@ -22,7 +24,7 @@ from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
 from app.core.adapters.inbound.dashboard_router import dashboard_router
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
-from app.core.application.member.create_store_invitation_usecase import (
+from app.core.application.membership.create_store_invitation_usecase import (
     CreateStoreInvitationUsecase,
 )
 from app.core.application.store import CreateStoreUsecase, ListStoresUsecase
@@ -50,7 +52,7 @@ _TEST_STORE_NAME = "TG151 통합테스트 매장"
 
 def _make_engine():
     return make_integration_engine(
-        DB_URL, required_tables={"control_overrides": "migration 20260703_0001 not applied yet"}
+        DB_URL, required_tables={"control_policies": "migration 20260606_0001 not applied yet"}
     )
 
 

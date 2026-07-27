@@ -18,7 +18,11 @@ from app.core.ports.external.dashboard_auth import (
     AdminTokenVerifier,
 )
 
-
+"""
+    HACK : 현재는 유저 로그인을 진행하지 않고 대시보드에 진입한 모든 유저를 '관리자' 취급하고 있음. 
+    현재는 충분하나 추후 수정 요함.
+    FIXME : google 등 하드코딩 제거
+"""
 class VerifyDashboardAdminUsecase:
     def __init__(
         self,

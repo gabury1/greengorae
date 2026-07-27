@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from app.common.dependencies import get_dashboard_admin_session
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.application.member import VerifyDashboardAdminUsecase
+from app.core.application.auth import VerifyDashboardAdminUsecase
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
 
 
