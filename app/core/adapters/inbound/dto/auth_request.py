@@ -12,11 +12,14 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.core.domain.models.member.member import OauthProvider
+
 
 # 허용 공급자/크리덴셜 종류를 Literal로 고정 — 잘못된 문자열은 검증 단계에서 조기 차단.
 # credential_type이 provider에 따라 의미가 달라(예: apple=id_token, kakao=access_token 등)
 # 라우터/유스케이스가 분기 판단할 근거를 입력에서부터 명시한다.
-OAuthProvider = Literal["kakao", "google", "apple"]
+# 값 목록은 도메인 enum 이 소유한다 — 손으로 베끼면 갈린다(실제로 naver 가 도메인·DB 에만 있고 여기엔 없었다).
+OAuthProvider = OauthProvider
 OAuthCredentialType = Literal["authorization_code", "access_token", "id_token"]
 
 

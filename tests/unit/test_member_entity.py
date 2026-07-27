@@ -363,10 +363,17 @@ class TestChangeProfile:
 
 
 class TestOauthProvider:
-    """로그인 수단도 값 목록이 흩어져 있었다 — ORM CHECK·응답 DTO가 각자 알던 것을 모은다."""
+    """로그인 수단 목록의 단일 소유자.
 
-    def test_covers_supported_providers(self):
-        assert {p.value for p in OauthProvider} == {"kakao", "naver", "google", "apple"}
+    전에는 같은 목록이 네 곳에 손으로 적혀 있었고(도메인·ORM CHECK·포트 계약·요청/응답 DTO)
+    실제로 갈렸다 — 도메인과 DB 는 naver 를 알고 포트·DTO 는 몰랐다. 이제 셋이 이 enum 을
+    참조하고 ORM CHECK 도 여기서 파생된다.
+    """
+
+    def test_covers_only_providers_with_a_verifier(self):
+        # 검증기가 구현된 것만 둔다. 목록에만 있고 검증 경로가 없으면 DB 는 받아주는데
+        # 앱이 AUTH_PROVIDER_UNSUPPORTED 로 거부하는 값이 생긴다(naver 가 그랬다).
+        assert {p.value for p in OauthProvider} == {"kakao", "google", "apple"}
 
     def test_is_str_enum_so_existing_string_comparisons_survive(self):
         assert OauthProvider.GOOGLE == "google"

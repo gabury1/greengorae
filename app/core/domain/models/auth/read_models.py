@@ -5,8 +5,11 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
+from app.core.domain.models.member.member import OauthProvider
 
-OAuthProvider = Literal["kakao", "google", "apple"]
+
+# 값 목록은 도메인 enum 이 소유한다 — 손으로 베끼면 갈린다(실제로 naver 가 도메인·DB 에만 있고 여기엔 없었다).
+OAuthProvider = OauthProvider
 StoreRole = Literal["owner", "manager", "staff", "viewer"]
 MemberStatus = Literal["active", "suspended"]
 MembershipStatus = Literal["active", "archived"]

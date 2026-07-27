@@ -232,8 +232,9 @@ class MemberStatus(StrEnum):
 
 
 class OauthProvider(StrEnum):
+    # 검증기가 구현된 것만 둔다(`oauth_social_provider_verifier`). 목록에만 있고 검증 경로가
+    # 없으면 DB 는 받아주는데 앱이 AUTH_PROVIDER_UNSUPPORTED 로 거부하는 값이 생긴다.
     KAKAO = "kakao"
-    NAVER = "naver"
     GOOGLE = "google"
     APPLE = "apple"
 

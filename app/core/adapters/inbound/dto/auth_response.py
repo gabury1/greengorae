@@ -13,11 +13,14 @@ from typing import Generic, Literal, Optional, TypeVar
 
 from pydantic import BaseModel
 
+from app.core.domain.models.member.member import OauthProvider
+
 
 # Literal 유니온으로 허용 값을 스키마 레벨에서 고정 — 잘못된 role/provider/status는 직렬화 계약에서 배제.
 StoreRole = Literal["owner", "manager", "staff", "viewer"]
 MembershipStatus = Literal["active", "none"]
-OAuthProvider = Literal["kakao", "google", "apple"]
+# 값 목록은 도메인 enum 이 소유한다 — 손으로 베끼면 갈린다(실제로 naver 가 도메인·DB 에만 있고 여기엔 없었다).
+OAuthProvider = OauthProvider
 T = TypeVar("T")
 
 
