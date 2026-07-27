@@ -4,7 +4,7 @@ from uuid import UUID
 import pytest
 
 from app.common.error import AppException, MemberErrorCode
-from app.core.application.member.admin_usecases import (
+from app.core.application.member import (
     CreateMemberUsecase,
     GetMemberUsecase,
     ListMembersUsecase,

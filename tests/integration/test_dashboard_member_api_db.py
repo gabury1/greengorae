@@ -34,7 +34,7 @@ from app.core.domain.services.auth_service import (
     normalize_email,
     resolve_member_name,
 )
-from app.core.application.member.admin_usecases import (
+from app.core.application.member import (
     CreateMemberUsecase,
     GetMemberUsecase,
     ListMembersUsecase,
