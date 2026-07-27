@@ -320,7 +320,13 @@ def test_suspending_an_already_suspended_member_is_rejected(db_client):
     assert second.json()["code"] == "MEMBER_STATUS_TRANSITION_FORBIDDEN"
 
 
-def test_patch_status_suspended_sets_withdrawn_at(db_client):
+def test_patch_status_suspended_does_not_touch_withdrawn_at(db_client):
+    """PATCH 로 정지시켜도 `withdrawn_at` 은 그대로다 — 정지와 탈퇴는 다른 것이다.
+
+    전에는 이 경로가 `withdrawn_at` 을 함께 찍어 정지와 탈퇴가 같은 값으로 저장됐다. 그러면
+    "탈퇴자 이메일은 재사용 허용"이 정지 회원에게도 걸린다. 이제 상태 전이는 엔티티가 지고,
+    `withdrawn_at` 은 `withdraw()` 만 찍는다.
+    """
     client, engine = db_client
 
     response = client.patch(
@@ -340,7 +346,7 @@ def test_patch_status_suspended_sets_withdrawn_at(db_client):
             .first()
         )
     assert row["status"] == "suspended"
-    assert row["withdrawn_at"] is not None
+    assert row["withdrawn_at"] is None
 
 
 def test_suspend_then_reactivate_clears_withdrawn_at_and_restores_auth_context(db_client):
@@ -982,3 +988,41 @@ def test_list_users_store_id_filter_ignores_non_active_memberships(db_client):
 
     filtered_ids = _response_member_ids(client.get(f"/api/v1/dashboard/users?store_id={STORE_ID}&limit=200"))
     assert str(OWNER_ID) not in filtered_ids
+
+
+def test_patch_status_active_cannot_resurrect_a_withdrawn_member(db_client):
+    """탈퇴한 회원을 `status="active"` 로 되살릴 수 없다.
+
+    전에는 화이트리스트가 status 를 통과시키고 `withdrawn_at=None` 을 함께 써서, 편도라고
+    정해둔 전이가 이 경로로 우회됐다. 이제 `reinstate()` 가 "탈퇴는 종착역"을 판정한다.
+    """
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text("update members set status = 'withdrawn', withdrawn_at = now() where id = :id"),
+            {"id": EXTRA_ID},
+        )
+
+    response = client.patch(f"/api/v1/dashboard/users/{EXTRA_ID}", json={"status": "active"})
+
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "MEMBER_STATUS_TRANSITION_FORBIDDEN"
+    with engine.connect() as conn:
+        row = (
+            conn.execute(text("select status from members where id = :id"), {"id": EXTRA_ID})
+            .mappings()
+            .first()
+        )
+    assert row["status"] == "withdrawn"
+
+
+def test_patch_cannot_grant_platform_admin_twice(db_client):
+    """이미 관리자인 회원을 또 승격할 수 없다 — 변경이 아닌 요청은 거부된다."""
+    client, _engine = db_client
+
+    first = client.patch(f"/api/v1/dashboard/users/{EXTRA_ID}", json={"is_platform_admin": True})
+    assert first.status_code == 200, first.text
+
+    second = client.patch(f"/api/v1/dashboard/users/{EXTRA_ID}", json={"is_platform_admin": True})
+    assert second.status_code == 422, second.text
+    assert second.json()["code"] == "DASHBOARD_INVALID_USER_PAYLOAD"

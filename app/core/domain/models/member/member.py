@@ -97,6 +97,21 @@ class Member(BaseModel):
             setattr(self, field, value)
         self.updated_at = now
 
+    def grant_platform_admin(self, *, now: datetime) -> None:
+        self._set_platform_admin(True, now=now)
+
+    def revoke_platform_admin(self, *, now: datetime) -> None:
+        self._set_platform_admin(False, now=now)
+
+    def _set_platform_admin(self, granted: bool, *, now: datetime) -> None:
+        # 승격·회수는 프로필 수정이 아니라 별도 행위다(change_profile 에 자리를 두지 않은 이유).
+        if self.status is MemberStatus.WITHDRAWN:
+            raise AppException(MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN)
+        if self.is_platform_admin is granted:
+            raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
+        self.is_platform_admin = granted
+        self.updated_at = now
+
     def suspend(self, *, now: datetime) -> None:
         self._transition_to(MemberStatus.SUSPENDED, now=now)
 

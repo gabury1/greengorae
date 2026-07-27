@@ -33,6 +33,7 @@ LATER = NOW + timedelta(days=1)
 def _member(
     *,
     status: str = "active",
+    is_platform_admin: bool = False,
     withdrawn_at: datetime | None = None,
     email: str | None = None,
     phone: str | None = None,
@@ -44,6 +45,7 @@ def _member(
         oauth_provider="google",
         oauth_subject="google-subject-1",
         status=status,
+        is_platform_admin=is_platform_admin,
         withdrawn_at=withdrawn_at,
         email=email,
         phone=phone,
@@ -188,6 +190,46 @@ class TestStatusTransitions:
         member = _member()
         with pytest.raises(AppException):
             member.reinstate(now=LATER)
+
+
+class TestPlatformAdminRights:
+    """관리자 권한 부여·회수 — 프로필 수정과 다른 행위다.
+
+    `change_profile` 시그니처에 `is_platform_admin` 자리가 없는 것이 그 선언이었다.
+    승격은 "회원 정보를 고치는 일"이 아니라 별도 결정이라 자기 메서드를 갖는다.
+    """
+
+    def test_grant_marks_platform_admin(self):
+        member = _member()
+        member.grant_platform_admin(now=LATER)
+
+        assert member.is_platform_admin is True
+        assert member.updated_at == LATER
+
+    def test_revoke_clears_platform_admin(self):
+        member = _member(is_platform_admin=True)
+        member.revoke_platform_admin(now=LATER)
+
+        assert member.is_platform_admin is False
+        assert member.updated_at == LATER
+
+    def test_granting_twice_is_rejected(self):
+        # 이미 그 상태면 변경이 아니다 — updated_at 만 갱신돼 이력이 흐려진다.
+        member = _member(is_platform_admin=True)
+        with pytest.raises(AppException) as exc_info:
+            member.grant_platform_admin(now=LATER)
+        assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD
+
+    def test_revoking_when_not_admin_is_rejected(self):
+        member = _member()
+        with pytest.raises(AppException):
+            member.revoke_platform_admin(now=LATER)
+
+    def test_withdrawn_member_cannot_be_granted(self):
+        member = _member(status="withdrawn", withdrawn_at=NOW)
+        with pytest.raises(AppException) as exc_info:
+            member.grant_platform_admin(now=LATER)
+        assert exc_info.value.error_code == MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN
 
 
 class TestChangeProfile:

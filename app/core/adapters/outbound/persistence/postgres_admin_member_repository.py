@@ -30,7 +30,7 @@ from app.common.error import AppException, MemberErrorCode
 from app.core.adapters.outbound.persistence import membership_helpers
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.write_tx import write_tx
-from app.core.domain.models.member.member import Member
+from app.core.domain.models.member.member import Email, Member, MemberStatus
 from app.core.ports.contracts.member import (
     DashboardInitialMembership,
     DashboardMemberStatus,
@@ -145,52 +145,65 @@ class PostgresAdminMemberRepository:
         return user
 
     def update_member(self, member_id: UUID, fields: dict) -> DashboardMember | None:
-        if not fields:
-            raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
+        """받은 필드를 엔티티 행위로 옮긴다. 무엇이 옳은지는 엔티티가 판정한다.
 
-        # 화이트리스트로 갱신 가능 컬럼을 제한 → 임의 필드 주입 차단. 필터 후 빈 payload면 무의미한 UPDATE 방지.
-        allowed = {"email", "name", "phone", "is_platform_admin", "status"}
-        update_fields = {k: v for k, v in fields.items() if k in allowed}
-        if not update_fields:
+        전에는 화이트리스트로 컬럼을 걸러 그대로 UPDATE 했다. 그 탓에 `status="active"` 를
+        넣으면 `withdrawn_at` 이 지워져 **탈퇴가 되돌려졌고**, "무엇을 바꿀 수 있나"가 도메인이
+        아니라 이 파일의 집합 리터럴에 적혀 있었다. 이제 각 필드는 대응하는 엔티티 메서드로
+        가고, 갈 수 없는 전이는 거기서 거부된다.
+        """
+        if not fields:
             raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
 
         try:
             with write_tx(self.session_factory) as session:
-                current = self._lock_member(session, member_id)
-                if current is None:
+                member = self._lock_member_entity(session, member_id)
+                if member is None:
                     return None
-                pending_subject = None
-                if "email" in update_fields and update_fields["email"] != current["email"]:
-                    new_email = update_fields["email"]
-                    self._lock_email_key(session, new_email)
-                    self._ensure_email_available(
-                        session,
-                        new_email,
-                        exclude_member_id=member_id,
-                    )
-                    # 아직 OAuth 미완료(pending) 계정이면 이메일 변경 시 pending subject도 새 이메일로 동기화.
-                    current_email = (current["email"] or "").strip().lower()
-                    if current["oauth_subject"] == f"pending:{current_email}":
-                        pending_subject = f"pending:{new_email.strip().lower()}"
-                requested_status = update_fields.get("status")
-                # active→suspended 전이 시에만 마지막 owner 정지 여부 검증(불필요한 검사 스킵).
-                if requested_status == "suspended" and current["status"] != "suspended":
-                    membership_helpers.ensure_member_not_last_owner(session, member_id)
+                now = utc_now()
+                touched = False
 
-                # 화이트리스트 컬럼은 문자열 키 그대로 .values()에 넘긴다(엔티티 미매핑 컬럼이면
-                # 로드 시점에 막힌다 — 옛 f-string SET처럼 런타임 UPDATE 실패로 새지 않는다).
-                values = dict(update_fields)
-                # 상태전이에 따라 withdrawn_at 동기화: active면 해제, suspended면 최초 정지시각 보존(coalesce).
-                if requested_status == "active":
-                    values["withdrawn_at"] = None
-                elif requested_status == "suspended":
-                    values["withdrawn_at"] = func.coalesce(MemberRow.withdrawn_at, func.now())
-                if pending_subject is not None:
-                    values["oauth_subject"] = pending_subject
-                values["updated_at"] = func.now()
-                session.execute(update(MemberRow).where(MemberRow.id == member_id).values(**values))
-                user = self._fetch_member(session, member_id)
-            return user
+                # 상태 — 전이 가능성은 엔티티가 판정한다(탈퇴는 편도, 같은 상태 재전이 금지).
+                requested_status = fields.get("status")
+                if requested_status is not None:
+                    if requested_status == MemberStatus.SUSPENDED:
+                        # 매장에 owner 가 없어지는 걸 막는다 — 다른 소속 전체를 세야 아는 규칙.
+                        membership_helpers.ensure_member_not_last_owner(session, member_id)
+                        member.suspend(now=now)
+                    elif requested_status == MemberStatus.ACTIVE:
+                        member.reinstate(now=now)
+                    touched = True
+
+                # 권한 — 승격·회수는 프로필 수정이 아니라 별도 행위다.
+                requested_admin = fields.get("is_platform_admin")
+                if requested_admin is not None:
+                    if requested_admin:
+                        member.grant_platform_admin(now=now)
+                    else:
+                        member.revoke_platform_admin(now=now)
+                    touched = True
+
+                # 프로필 — 이메일이 바뀔 때만 유일성을 확인한다(다른 회원을 봐야 아는 규칙).
+                profile = {key: fields[key] for key in ("name", "email", "phone") if key in fields}
+                pending_subject = None
+                if profile:
+                    new_email = profile.get("email")
+                    if new_email is not None and Email.model_validate(new_email) != member.email:
+                        self._lock_email_key(session, new_email)
+                        self._ensure_email_available(session, new_email, exclude_member_id=member_id)
+                        # 아직 OAuth 미완료(pending)면 subject 도 새 이메일로 맞춘다(저장 사정).
+                        current_email = member.email.value if member.email else ""
+                        if member.oauth_subject == f"pending:{current_email}":
+                            pending_subject = f"pending:{Email.model_validate(new_email).value}"
+                    member.change_profile(now=now, **profile)
+                    touched = True
+
+                if not touched:
+                    raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
+
+                self._persist(session, member, oauth_subject=pending_subject)
+                updated = self._fetch_member(session, member_id)
+            return updated
         except IntegrityError as exc:
             raise AppException(MemberErrorCode.DASHBOARD_USER_EMAIL_TAKEN) from exc
 
@@ -306,7 +319,7 @@ class PostgresAdminMemberRepository:
         return Member.model_validate(row, from_attributes=True)
 
     @staticmethod
-    def _persist(session, member: Member) -> None:
+    def _persist(session, member: Member, *, oauth_subject: str | None = None) -> None:
         """엔티티가 정한 상태를 그대로 행에 반영한다.
 
         어댑터는 무엇이 옳은지 판정하지 않는다 — 엔티티가 이미 판정을 마쳤고, 여기서는
@@ -323,6 +336,8 @@ class PostgresAdminMemberRepository:
                 status=member.status.value,
                 withdrawn_at=member.withdrawn_at,
                 updated_at=member.updated_at,
+                # 엔티티가 다루지 않는 저장 사정 — pending 계정의 subject 동기화.
+                **({"oauth_subject": oauth_subject} if oauth_subject is not None else {}),
             )
         )
 
