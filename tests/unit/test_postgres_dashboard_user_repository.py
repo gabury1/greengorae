@@ -10,7 +10,7 @@ from app.common.error import AppException, MemberErrorCode
 from app.core.adapters.outbound.persistence.postgres_admin_user_repository import (
     PostgresAdminUserRepository,
 )
-from app.core.ports.repositories.admin_repository import DashboardInitialMembership
+from app.core.ports.contracts.member import DashboardInitialMembership
 
 
 STORE_ID = UUID("33333333-3333-7333-8333-333333333333")

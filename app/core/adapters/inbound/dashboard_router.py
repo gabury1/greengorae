@@ -141,7 +141,7 @@ from app.core.application import (
     UpdateMembershipUsecase,
     UpdateUserUsecase,
 )
-from app.core.ports.repositories.admin_repository import (
+from app.core.ports.contracts.member import (
     DashboardInitialMembership,
     DashboardUser,
     DashboardUserMembership,

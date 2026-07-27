@@ -20,10 +20,12 @@ from uuid import UUID
 from app.common.error import AppException, MemberErrorCode
 from app.core.domain.services.auth_service import normalize_email
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
-from app.core.ports.repositories.admin_repository import (
+from app.core.ports.contracts.member import (
     DashboardInitialMembership,
     DashboardMembershipRole,
     DashboardMemberStatus,
+)
+from app.core.ports.repositories.admin_repository import (
     AdminMembershipRepository,
     AdminUserRepository,
 )

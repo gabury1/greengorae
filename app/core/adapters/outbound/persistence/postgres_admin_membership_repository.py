@@ -32,7 +32,7 @@ from app.core.adapters.outbound.persistence import membership_helpers
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.services.member import membership_rules_service
-from app.core.ports.repositories.admin_repository import (
+from app.core.ports.contracts.member import (
     DashboardMembershipRole,
     DashboardOwnerTransfer,
     DashboardUserMembership,

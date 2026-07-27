@@ -29,7 +29,7 @@ from app.common.error import AppException, MemberErrorCode
 from app.core.adapters.outbound.persistence import membership_helpers
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.write_tx import write_tx
-from app.core.ports.repositories.admin_repository import (
+from app.core.ports.contracts.member import (
     DashboardInitialMembership,
     DashboardMemberStatus,
     DashboardUser,

@@ -95,7 +95,7 @@ from app.core.ports.contracts.work_order import (
     WorkOrderDeviceView,
     WorkOrderSummaryView,
 )
-from app.core.ports.repositories.admin_repository import (
+from app.core.ports.contracts.member import (
     DashboardOwnerTransfer,
     DashboardUser,
     DashboardUserList,

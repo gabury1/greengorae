@@ -17,7 +17,7 @@ from app.core.application.member.admin_usecases import (
     UpdateUserUsecase,
 )
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
-from app.core.ports.repositories.admin_repository import (
+from app.core.ports.contracts.member import (
     DashboardInitialMembership,
     DashboardOwnerTransfer,
     DashboardUser,
