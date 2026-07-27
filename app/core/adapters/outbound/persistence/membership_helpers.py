@@ -29,8 +29,10 @@ from sqlalchemy import func, insert, literal, select, update
 from sqlalchemy.orm import aliased
 from uuid6 import uuid7
 
+from app.core.adapters.outbound.persistence.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
+from app.core.domain.models.member.member import is_usable_state
 from app.core.domain.services.member import membership_rules_service
 from app.core.ports.contracts.member import (
     DashboardMembershipRole,
@@ -144,8 +146,7 @@ def _fetch_has_last_owner_conflict(session, member_id: UUID) -> bool:
             remaining_owner.member_id != member_id,
             remaining_owner.store_role == "owner",
             remaining_owner.status == "active",
-            remaining_member.status == "active",
-            remaining_member.withdrawn_at.is_(None),
+            usable_member(remaining_member),
         )
     )
     row = session.execute(
@@ -190,7 +191,7 @@ def _fetch_member_connectable(session, member_id: UUID) -> bool:
         .mappings()
         .first()
     )
-    return member is not None and member["status"] == "active" and member["withdrawn_at"] is None
+    return member is not None and is_usable_state(member["status"], member["withdrawn_at"])
 
 
 def _fetch_store_status_for_connect(session, store_id: UUID) -> str | None:

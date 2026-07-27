@@ -1,5 +1,6 @@
 """로그인·세션 발급·토큰 검증이 공유하는 인증 허용 판정 규칙을 담은 도메인 서비스."""
 
+from app.core.domain.models.member.member import is_usable_state
 from app.common.error import AppException, AuthErrorCode
 from app.core.domain.models.auth.read_models import AuthMember, AuthMembershipContext
 from app.core.ports.contracts.token import AccessTokenClaims
@@ -32,7 +33,7 @@ def resolve_member_name(name: str | None) -> str:
 # 계정이 active 가 아니거나 탈퇴 흔적(withdrawn_at)이 있으면 세션 발급 자체를 막는다.
 # (멤버십·매장 수준 검사는 아래 ensure_session_context_allowed 가 담당 — 책임 분리)
 def ensure_member_allowed(member: AuthMember) -> None:
-    if member.status != "active" or member.withdrawn_at is not None:
+    if not is_usable_state(member.status, member.withdrawn_at):
         raise AppException(AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)
 
 

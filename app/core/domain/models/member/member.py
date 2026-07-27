@@ -179,7 +179,21 @@ class Member(BaseModel):
 
     def is_usable(self) -> bool:
         # TODO: 상태 이관 마이그레이션 후 `status is MemberStatus.ACTIVE` 한 줄로 축소.
-        return self.status == MemberStatus.ACTIVE and not self.is_withdrawn()
+        return is_usable_state(self.status, self.withdrawn_at)
+
+
+def is_usable_state(status: MemberStatus | str, withdrawn_at: datetime | None) -> bool:
+    """상태 두 값만으로 "이 회원을 쓸 수 있나"를 판정한다.
+
+    엔티티가 있으면 `Member.is_usable()` 을 쓴다. 이 함수는 **엔티티를 못 세우는 자리**를 위한
+    것이다 — 읽기 투영(`AuthMember`)만 손에 쥔 곳, 원시값 두 개만 받는 도메인 서비스, 두 컬럼만
+    조회한 어댑터. 그 자리들이 같은 조건을 각자 적고 있으면 정책이 바뀔 때 한쪽만 고치는 사고가 난다.
+
+    SQL 단계에서 거르는 자리는 또 다르다 — 아직 읽지 않은 행이라 파이썬 판정을 못 쓴다.
+    그쪽 소유자는 `persistence/member_clauses.usable_member()` 이고, 이 함수와 같은 뜻이다.
+    한쪽을 고치면 다른 쪽도 따라가야 한다.
+    """
+    return status == MemberStatus.ACTIVE and withdrawn_at is None
 
 
 class Email(BaseModel):

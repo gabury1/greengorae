@@ -12,6 +12,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.common.error import AppException, AuthErrorCode
+from app.core.adapters.outbound.persistence.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.auth import (
     RefreshTokenRow,
 )
@@ -92,8 +93,7 @@ def _membership_context_select(member_id: UUID, store_id: UUID | None = None):
         .where(
             MembershipRow.member_id == member_id,
             MembershipRow.status == "active",
-            MemberRow.status == "active",
-            MemberRow.withdrawn_at.is_(None),
+            usable_member(MemberRow),
         )
         .limit(1)
     )

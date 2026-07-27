@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
 from app.common.error import AppException, AuthErrorCode, MemberErrorCode
+from app.core.adapters.outbound.persistence.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.invitation import (
     StoreInvitationRow,
 )
@@ -220,8 +221,7 @@ class PostgresMemberRepository:
                         StoreInvitationRow.used_at.is_(None),
                         StoreInvitationRow.expires_at >= func.now(),
                         StoreRow.status.in_(("ACTIVE", "ONBOARDING")),
-                        MemberRow.status == "active",
-                        MemberRow.withdrawn_at.is_(None),
+                        usable_member(MemberRow),
                         # 여기 있던 `~exists(active membership)` 게이트는 20260728_0001에서
                         # 규칙째 철거했다 — 한 회원은 여러 매장에 동시에 소속될 수 있다
                         # (다점포 점주·겸직). 같은 매장 중복 가입만 남은 제약

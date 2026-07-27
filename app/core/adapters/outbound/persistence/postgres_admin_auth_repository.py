@@ -13,6 +13,7 @@
 from sqlalchemy import Text, cast, func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.adapters.outbound.persistence.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.member import MemberRow
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.external.dashboard_auth import DashboardSession
@@ -44,8 +45,7 @@ class PostgresAdminAuthRepository:
                         MemberRow.oauth_provider == oauth_provider,
                         MemberRow.oauth_subject == oauth_subject,
                         MemberRow.is_platform_admin.is_(True),
-                        MemberRow.status == "active",
-                        MemberRow.withdrawn_at.is_(None),
+                        usable_member(MemberRow),
                     )
                     .limit(1)
                 )
@@ -80,8 +80,7 @@ class PostgresAdminAuthRepository:
                 MemberRow.oauth_subject == pending_subject,
                 MemberRow.email == email,
                 MemberRow.is_platform_admin.is_(True),
-                MemberRow.status == "active",
-                MemberRow.withdrawn_at.is_(None),
+                usable_member(MemberRow),
             )
             .order_by(MemberRow.created_at.asc())
             .limit(1)
@@ -141,8 +140,7 @@ class PostgresAdminAuthRepository:
                     )
                     .where(
                         MemberRow.is_platform_admin.is_(True),
-                        MemberRow.status == "active",
-                        MemberRow.withdrawn_at.is_(None),
+                        usable_member(MemberRow),
                     )
                     .order_by(MemberRow.created_at.asc())
                     .limit(1)

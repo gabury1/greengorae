@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session, aliased, sessionmaker
 from uuid6 import uuid7
 
 from app.common.error import AppException, MemberErrorCode
+from app.core.adapters.outbound.persistence.member_clauses import usable_member
 from app.core.adapters.outbound.persistence import membership_helpers
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.write_tx import write_tx
@@ -200,8 +201,7 @@ class PostgresAdminMembershipRepository:
                 remaining_owner.id != target.id,
                 remaining_owner.store_role == "owner",
                 remaining_owner.status == "active",
-                remaining_member.status == "active",
-                remaining_member.withdrawn_at.is_(None),
+                usable_member(remaining_member),
             )
         )
         row = (

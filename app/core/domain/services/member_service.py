@@ -32,6 +32,7 @@
 
 from datetime import datetime
 
+from app.core.domain.models.member.member import is_usable_state
 from app.common.error import AppException, AuthErrorCode, MemberErrorCode, StoreErrorCode
 
 # 연결 키 발급/소비가 허용되는 매장 상태 — 매장이 폐업(ARCHIVED)·중단(INACTIVE)이면
@@ -150,5 +151,5 @@ def ensure_invitation_member_allowed(member_status: str, member_withdrawn_at: da
         AppException: active가 아니거나 탈퇴 흔적이 있으면
             AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED.
     """
-    if member_status != "active" or member_withdrawn_at is not None:
+    if not is_usable_state(member_status, member_withdrawn_at):
         raise AppException(AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)

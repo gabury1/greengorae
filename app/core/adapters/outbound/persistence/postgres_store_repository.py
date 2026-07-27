@@ -26,6 +26,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
+from app.core.adapters.outbound.persistence.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.control import (
     ControlDecisionRow,
     ControlPolicyRow,
@@ -346,6 +347,11 @@ class PostgresStoreRepository(StoreRepository):
                         members_t.c.status == "active",
                         members_t.c.withdrawn_at.is_(None),
                         memberships_t.c.status == "active",
+                        # 회원 자신도 살아 있어야 owner 로 친다. 이 조건이 없으면 정지·탈퇴한
+                        # 회원이 화면에는 owner 로 뜨는데, "마지막 owner 를 지울 수 없다" 방어
+                        # (`membership_helpers._fetch_has_last_owner_conflict`)는 같은 사람을
+                        # owner 로 세지 않는다 — 화면엔 있는데 시스템은 없다고 보는 상태가 된다.
+                        usable_member(members_t.c),
                     )
                     .order_by(memberships_t.c.created_at.asc(), memberships_t.c.id.asc())
                 )
