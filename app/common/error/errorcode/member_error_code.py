@@ -45,10 +45,6 @@ class MemberErrorCode(BaseErrorCode):
         HTTPStatus.CONFLICT,
         "이미 활성 멤버십이 있습니다. 역할 변경은 멤버십 수정 또는 owner 이전을 사용하세요",
     )
-    DASHBOARD_MEMBER_ALREADY_ACTIVE_IN_STORE = (
-        HTTPStatus.CONFLICT,
-        "회원은 이미 다른 매장에 활성 멤버십이 있습니다",
-    )
     # 매장에 owner가 0명이 되는 상황 방지 — 마지막 owner 제거/강등 차단(불변식 보호).
     DASHBOARD_LAST_OWNER_FORBIDDEN = (
         HTTPStatus.CONFLICT,

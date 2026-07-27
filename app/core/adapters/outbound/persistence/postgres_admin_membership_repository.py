@@ -90,17 +90,12 @@ class PostgresAdminMembershipRepository:
                     if new_role != "owner" or new_status != "active":
                         self._ensure_membership_not_last_owner(session, membership_id)
 
-                # 비활성→active 재활성화 시에만 연결 가능성/타 매장 중복 active 불변식 검증.
+                # 비활성→active 재활성화 시에만 연결 가능성 검증.
                 if new_status == "active" and row["status"] != "active":
                     membership_helpers.ensure_member_and_store_connectable(
                         session,
                         member_id=member_id,
                         store_id=row["store_id"],
-                    )
-                    membership_helpers.ensure_no_active_membership_in_other_store(
-                        session,
-                        member_id,
-                        row["store_id"],
                     )
                 # store_role·status만 화이트리스트로 갱신(임의 필드 주입 차단). 값이 하나라도 있으면
                 # updated_at=now()와 함께 UPDATE, 없으면 무의미한 UPDATE 방지(빈 SET 스킵).
@@ -143,11 +138,6 @@ class PostgresAdminMembershipRepository:
                     session,
                     member_id=member_id,
                     store_id=store_id,
-                )
-                membership_helpers.ensure_no_active_membership_in_other_store(
-                    session,
-                    member_id,
-                    store_id,
                 )
 
                 # 대상 회원의 해당 매장 소속이 이미 있으면 owner로 승격, 없으면 새로 삽입(upsert 성격).

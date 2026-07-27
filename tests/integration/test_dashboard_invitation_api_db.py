@@ -636,11 +636,11 @@ def test_i12_suspended_member_maps_to_member_not_allowed(engine):
     assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED
 
 
-def test_i13_member_with_active_store_maps_to_already_has_store(engine):
-    # 이미 다른 매장에 active 멤버십이 있는 member — 메인 SELECT의 ~exists 게이트가 막아
-    # _raise_invitation_error로 넘어가고, 두 번째 SELECT(MembershipRow active 조회)가
-    # 실 DB에서 컴파일·실행되며 ALREADY_HAS_STORE를 낸다. _OWNER_MEMBER_ID는 fixture가
-    # _OWNER_STORE_ID에 active owner 멤버십을 심어 둔 계정이다.
+def test_i13_member_with_active_store_can_join_another_store(engine):
+    # 이미 다른 매장에 active 멤버십이 있는 member 가 또 다른 매장 초대를 소비한다 —
+    # 20260728_0001 이후 이건 **정상 동작**이다(다점포 점주·겸직). 예전엔 메인 SELECT의
+    # ~exists 게이트가 막았다. _OWNER_MEMBER_ID는 fixture가 _OWNER_STORE_ID에 active owner
+    # 멤버십을 심어 둔 계정이라, 성공하면 이 회원은 두 매장에 동시에 active 가 된다.
     key = "HASSTORE23456789"
     with engine.begin() as conn:
         conn.execute(
@@ -655,10 +655,23 @@ def test_i13_member_with_active_store_maps_to_already_has_store(engine):
             {"id": uuid4(), "s": _STORE_ID, "h": _hash_key(key)},
         )
 
-    with pytest.raises(AppException) as exc_info:
-        _make_repo().use_invitation_to_create_membership(_OWNER_MEMBER_ID, key)
+    context = _make_repo().use_invitation_to_create_membership(_OWNER_MEMBER_ID, key)
 
-    assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE
+    assert context.membership.store_id == _STORE_ID
+    assert context.membership.status == "active"
+    # 기존 매장 소속이 밀려나지 않고 둘 다 active 로 남는지까지 확인한다.
+    with engine.begin() as conn:
+        active_store_ids = {
+            str(row[0])
+            for row in conn.execute(
+                text(
+                    "select store_id from memberships "
+                    "where member_id = :m and status = 'active'"
+                ),
+                {"m": _OWNER_MEMBER_ID},
+            )
+        }
+    assert active_store_ids == {str(_OWNER_STORE_ID), str(_STORE_ID)}
 
 
 # ── I-7: 멤버십 유일성 IntegrityError → AUTH_MEMBER_ALREADY_HAS_STORE 번역 ──────

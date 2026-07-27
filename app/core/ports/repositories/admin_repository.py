@@ -102,9 +102,7 @@ class AdminMembershipRepository(Protocol):
             MemberErrorCode.DASHBOARD_USER_NOT_FOUND. 매장이 없으면
             StoreErrorCode.STORE_NOT_FOUND. 매장이 있어도 연결 가능한 운영 상태
             (ACTIVE/ONBOARDING)가 아니거나 DB 제약 충돌이 나면
-            MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT. 회원이 이미 다른
-            매장에 활성 소속을 가졌으면
-            MemberErrorCode.DASHBOARD_MEMBER_ALREADY_ACTIVE_IN_STORE. 이
+            MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT. 이
             매장에 이미 활성 소속이 있는데 요청 역할이 그것과 다르면
             MemberErrorCode.DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT.
         """
@@ -124,9 +122,7 @@ class AdminMembershipRepository(Protocol):
                 비활성 상태에서 active로 재활성화하는 경우, 회원이 active·미탈퇴가 아니면
                 MemberErrorCode.DASHBOARD_USER_NOT_FOUND, 소속의 매장이 없으면
                 StoreErrorCode.STORE_NOT_FOUND, 매장이 연결 가능한 운영 상태가 아니거나
-                DB 제약 충돌이면 MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT, 회원이
-                이미 다른 매장에 활성 소속이 있으면
-                MemberErrorCode.DASHBOARD_MEMBER_ALREADY_ACTIVE_IN_STORE.
+                DB 제약 충돌이면 MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT.
         Returns:
             대상 소속(membership_id·member_id로 특정)을 찾지 못하면 None.
         """
@@ -159,9 +155,7 @@ class AdminMembershipRepository(Protocol):
         AppException: 새 owner가 될 회원이 active·미탈퇴가 아니면
             MemberErrorCode.DASHBOARD_USER_NOT_FOUND. 매장이 없으면
             StoreErrorCode.STORE_NOT_FOUND. 매장이 연결 가능한 운영 상태가
-            아니면 MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT. 그 회원이
-            이미 다른 매장에 활성 소속이 있으면
-            MemberErrorCode.DASHBOARD_MEMBER_ALREADY_ACTIVE_IN_STORE. DB 제약
+            아니면 MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT. DB 제약
             충돌이 나면 MemberErrorCode.DASHBOARD_OWNER_TRANSFER_CONFLICT.
         """
         ...

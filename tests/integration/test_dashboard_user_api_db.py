@@ -477,7 +477,12 @@ def test_suspend_owner_is_allowed_when_store_has_another_active_owner(db_client)
     assert active_owner_ids == [MANAGER_ID]
 
 
-def test_active_member_cannot_be_added_to_second_store(db_client):
+def test_active_member_can_be_added_to_second_store(db_client):
+    """한 회원이 여러 매장에 동시에 active 일 수 있다.
+
+    다점포 점주·겸직이 정상 운영이라 소속 개수를 막지 않는다. 매장별 중복 행만
+    DB의 `uq_memberships_member_id_store_id`가 막는다.
+    """
     client, engine = db_client
     with engine.begin() as conn:
         conn.execute(
@@ -495,8 +500,20 @@ def test_active_member_cannot_be_added_to_second_store(db_client):
         json={"store_id": str(STORE_2_ID), "store_role": "staff"},
     )
 
-    assert response.status_code == 409
-    assert response.json()["code"] == "DASHBOARD_MEMBER_ALREADY_ACTIVE_IN_STORE"
+    assert response.status_code == 200, response.text
+    # 기존 매장 소속이 밀려나지 않고 둘 다 active 로 남는지까지 확인한다.
+    with engine.begin() as conn:
+        active_store_ids = {
+            str(row[0])
+            for row in conn.execute(
+                text(
+                    "select store_id from memberships "
+                    "where member_id = :member_id and status = 'active'"
+                ),
+                {"member_id": MANAGER_ID},
+            )
+        }
+    assert active_store_ids == {str(STORE_ID), str(STORE_2_ID)}
 
 
 def test_dashboard_created_pending_member_is_claimed_by_verified_mobile_oauth(db_client):

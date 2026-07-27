@@ -53,12 +53,14 @@ def _membership_context_select(member_id: UUID, store_id: UUID | None = None):
     #
     # ① membership.status == "active" — 잔류(질의조건, 행 폭증 실제로 성립).
     # 이 WHERE는 이미 `MembershipRow.member_id == member_id`로 특정 회원 한 명에
-    # 묶여 있지만, `uq_memberships_active_member_one_store`(orm/member.py의 부분
-    # UNIQUE 인덱스, status='active'인 행에 한해 member_id unique)는 "활성 멤버십은
-    # 최대 1개"만 보장할 뿐 archived(과거) 멤버십 row 개수는 제한하지 않는다.
-    # 회원이 매장을 여러 번 거치면 archived row가 여러 개 쌓이므로, 이 필터를 빼고
-    # order_by 없는 limit(1)에 맡기면 어느 row(활성인지 archived인지)가 뽑힐지
-    # 결정 불능이다 — 도메인에서 다시 고르려면 그 이력 전체를 끌어와야 한다.
+    # 묶여 있지만, 한 회원의 멤버십 row 개수는 아무것도 제한하지 않는다 — archived(과거)
+    # 이력이 쌓이는 데다, 20260728_0001에서 `uq_memberships_active_member_one_store`를
+    # 철거해 **활성 멤버십도 여러 개일 수 있다**(다점포 점주·겸직).
+    # 그래서 이 필터를 빼고 order_by 없는 limit(1)에 맡기면 어느 row(활성인지 archived인지)가
+    # 뽑힐지 결정 불능이다 — 도메인에서 다시 고르려면 그 이력 전체를 끌어와야 한다.
+    # ⚠️ 필터를 남겨도 활성이 둘 이상이면 "어느 매장 세션인가"가 여전히 비결정적이다.
+    # 이 경로(모바일 단일 매장 세션)는 아직 그 선택 규칙이 없다 — 다점포 회원이 실제로
+    # 생기기 전에 정해야 한다(활성 중 최근 것? 명시 선택?).
     #
     # ② member.status == "active" + withdrawn_at IS NULL — 잔류(응답 계약),
     # "행 폭증" 근거는 틀렸다. 이 select는 `MemberRow.id == MembershipRow.member_id`로

@@ -531,7 +531,7 @@ class TestUseInvitationToCreateMembership:
                 IntegrityError(
                     "insert memberships",
                     {},
-                    Exception("uq_memberships_active_member_one_store"),
+                    Exception("uq_memberships_member_id_store_id"),
                 )
             ],
         )
@@ -569,27 +569,6 @@ class TestUseInvitationToCreateMembership:
         assert len(session.calls) == 1
         assert session.committed is False
 
-    def test_rejects_member_with_existing_active_membership(self):
-        session = FakeSession(
-            [
-                FakeResult(value=None),  # lock+validity SELECT — no match
-                FakeResult(
-                    value=invitation_state_row(
-                        expires_at=datetime.now(timezone.utc) + timedelta(days=1),
-                    )
-                ),
-                # 활성 멤버십 존재 확인 SELECT — select(MembershipRow.id).first() 이
-                # non-None Row 를 반환하는 상황을 흉내낸다(id 1-튜플).
-                FakeResult(value=(MEMBERSHIP_ID,)),
-            ]
-        )
-        repo = _repo(session, invite_secret="invite-secret")
-
-        with pytest.raises(AppException) as exc_info:
-            repo.use_invitation_to_create_membership(MEMBER_ID, "invite-code")
-
-        assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE
-        assert session.added == []
 
     def test_rejects_invalid_invite_without_context(self):
         session = FakeSession([FakeResult(value=None), FakeResult(value=None)])

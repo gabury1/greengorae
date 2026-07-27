@@ -1,8 +1,11 @@
-"""domain · Service — 회원↔매장 소속의 "연결 가능·중복 금지·마지막 owner" 판정.
+"""domain · Service — 회원↔매장 소속의 "연결 가능·마지막 owner" 판정.
 
-어떤 판정을 소유하는가: 세 규칙 모두 멤버십 한 행(엔티티)에 담기지 않는다 — 매장의 다른 소속
-전체를 함께 봐야 하거나(마지막 owner·타 매장 중복), 회원·매장 두 엔티티에 걸쳐 있다(연결
+어떤 판정을 소유하는가: 규칙들이 멤버십 한 행(엔티티)에 담기지 않는다 — 매장의 다른 소속
+전체를 함께 봐야 하거나(마지막 owner), 회원·매장 두 엔티티에 걸쳐 있다(연결
 가능). 그래서 이 판정은 Membership/Member 엔티티가 아니라 여기(도메인 서비스)가 진다.
+
+한 회원은 여러 매장에 동시에 active 일 수 있다 — 다점포 점주·겸직이 정상 운영이라 소속 개수를
+막는 규칙은 두지 않는다. 매장별 중복 행은 DB의 `uq_memberships_member_id_store_id`가 막는다.
 
 - 판정에 필요한 사실은 이미 조회된 값(bool·str|None)으로 인자를 받는다 — DB 조회(session)는
   이 파일에 없다. "마지막 owner인가"를 세려면 실제로는 DB를 봐야 하지만, 그 조회 자체는
@@ -49,20 +52,6 @@ def ensure_not_last_owner(*, has_no_remaining_active_owner: bool) -> None:
     """
     if has_no_remaining_active_owner:
         raise AppException(MemberErrorCode.DASHBOARD_LAST_OWNER_FORBIDDEN)
-
-
-def ensure_no_other_active_membership(*, has_active_membership_elsewhere: bool) -> None:
-    """ "한 회원은 동시에 한 매장에만 active" 불변식을 판정한다.
-
-    Args:
-        has_active_membership_elsewhere: 대상 매장이 아닌 다른 매장에 이미 active 멤버십이
-            있는지(조회 결과).
-    Raises:
-        AppException: 참이면 MemberErrorCode.DASHBOARD_MEMBER_ALREADY_ACTIVE_IN_STORE(409)로
-            던진다.
-    """
-    if has_active_membership_elsewhere:
-        raise AppException(MemberErrorCode.DASHBOARD_MEMBER_ALREADY_ACTIVE_IN_STORE)
 
 
 def ensure_member_connectable(*, member_connectable: bool) -> None:

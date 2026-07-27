@@ -43,7 +43,6 @@ from app.core.domain.services.member_service import (
     ensure_invitation_not_revoked,
     ensure_invitation_not_used,
     ensure_invitation_store_active,
-    ensure_no_active_membership,
     ensure_store_exists,
     ensure_store_invitable,
 )
@@ -53,7 +52,8 @@ from app.core.domain.services.member_service import (
 _OWNER_INVITATION_COOLDOWN = timedelta(seconds=30)
 _MEMBERSHIP_UNIQUENESS_CONSTRAINTS = frozenset(
     {
-        "uq_memberships_active_member_one_store",
+        # 같은 (회원, 매장) 쌍의 중복 행만 남았다. "회원당 활성 매장 1곳"을 강제하던
+        # uq_memberships_active_member_one_store 는 20260728_0001에서 철거됐다.
         "uq_memberships_member_id_store_id",
     }
 )
@@ -222,14 +222,10 @@ class PostgresMemberRepository:
                         StoreRow.status.in_(("ACTIVE", "ONBOARDING")),
                         MemberRow.status == "active",
                         MemberRow.withdrawn_at.is_(None),
-                        ~exists(
-                            select(literal(1))
-                            .select_from(MembershipRow)
-                            .where(
-                                MembershipRow.member_id == member_id,
-                                MembershipRow.status == "active",
-                            )
-                        ),
+                        # 여기 있던 `~exists(active membership)` 게이트는 20260728_0001에서
+                        # 규칙째 철거했다 — 한 회원은 여러 매장에 동시에 소속될 수 있다
+                        # (다점포 점주·겸직). 같은 매장 중복 가입만 남은 제약
+                        # `uq_memberships_member_id_store_id`가 INSERT 시점에 막는다.
                     )
                     # `FOR UPDATE OF store_invitations` — 초대행만 잠근다.
                     # stores/members 조인행은 잠그지 않는다.
@@ -431,16 +427,6 @@ class PostgresMemberRepository:
         ensure_invitation_not_expired(inv_orm.expires_at, datetime.now(tz=inv_orm.expires_at.tzinfo))
         ensure_invitation_store_active(store_orm.status)
         ensure_invitation_member_allowed(member_orm.status, member_orm.withdrawn_at)
-        active_membership = session.execute(
-            select(MembershipRow.id)
-            .select_from(MembershipRow)
-            .where(
-                MembershipRow.member_id == member_id,
-                MembershipRow.status == "active",
-            )
-            .limit(1)
-        ).first()
-        ensure_no_active_membership(active_membership is not None)
         raise AppException(AuthErrorCode.AUTH_INVITE_INVALID)
 
     @staticmethod

@@ -49,7 +49,13 @@ EXPECTED_INDEXES = {
 }
 
 FORBIDDEN_INDEXES = {
-    "memberships": {"uq_memberships_active_owner_per_store"},
+    # 둘 다 "한 줄만 허용"으로 운영 현실을 막던 제약이라 철거됐다. 다시 생기면 실패시킨다.
+    #   uq_memberships_active_owner_per_store   — 매장당 활성 owner 1명 (20260709_0002)
+    #   uq_memberships_active_member_one_store  — 회원당 활성 매장 1곳 (20260728_0001)
+    "memberships": {
+        "uq_memberships_active_owner_per_store",
+        "uq_memberships_active_member_one_store",
+    },
 }
 
 EXPECTED_RUNTIME_INDEXES = {

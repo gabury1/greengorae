@@ -228,35 +228,6 @@ def ensure_member_and_store_connectable(
     membership_rules_service.ensure_store_connectable(store_status=store_status)
 
 
-def ensure_no_active_membership_in_other_store(
-    session,
-    member_id: UUID,
-    store_id: UUID,
-) -> None:
-    """ "한 회원은 동시에 한 매장에만 active" 불변식을 조회하고 판정한다.
-
-    Args:
-        session: write_tx()가 연 트랜잭션 내 SQLAlchemy Session.
-        member_id: 대상 회원.
-        store_id: 지금 연결하려는(예외로 둘) 매장.
-    Raises:
-        AppException: 대상 매장 외에 이미 active 소속이 있으면
-            MemberErrorCode.DASHBOARD_MEMBER_ALREADY_ACTIVE_IN_STORE(409).
-    """
-    row = session.execute(
-        select(literal(1))
-        .where(
-            MembershipRow.member_id == member_id,
-            MembershipRow.store_id != store_id,
-            MembershipRow.status == "active",
-        )
-        .limit(1)
-    ).first()
-    membership_rules_service.ensure_no_other_active_membership(
-        has_active_membership_elsewhere=row is not None
-    )
-
-
 def lock_member_store_membership(session, member_id: UUID, store_id: UUID):
     return (
         session.execute(
@@ -300,7 +271,6 @@ def create_or_reactivate_membership_in_tx(
         assert membership is not None
         return membership
 
-    ensure_no_active_membership_in_other_store(session, member_id, store_id)
     if existing is not None:
         # 비활성 소속 행이 있으면 새로 만들지 않고 재활성화(같은 매장 중복 행 누적 방지).
         membership_id = existing["id"]

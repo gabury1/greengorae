@@ -13,7 +13,6 @@ import pytest
 from app.common.error import AppException, MemberErrorCode, StoreErrorCode
 from app.core.domain.services.member.membership_rules_service import (
     ensure_member_connectable,
-    ensure_no_other_active_membership,
     ensure_not_last_owner,
     ensure_store_connectable,
 )
@@ -27,16 +26,6 @@ class TestEnsureNotLastOwner:
         with pytest.raises(AppException) as exc_info:
             ensure_not_last_owner(has_no_remaining_active_owner=True)
         assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_LAST_OWNER_FORBIDDEN
-
-
-class TestEnsureNoOtherActiveMembership:
-    def test_no_other_membership_passes(self):
-        ensure_no_other_active_membership(has_active_membership_elsewhere=False)
-
-    def test_other_active_membership_raises_dashboard_member_already_active_in_store(self):
-        with pytest.raises(AppException) as exc_info:
-            ensure_no_other_active_membership(has_active_membership_elsewhere=True)
-        assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_MEMBER_ALREADY_ACTIVE_IN_STORE
 
 
 class TestEnsureMemberConnectable:

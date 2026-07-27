@@ -8,12 +8,13 @@
 핵심 책임:
 - ensure_store_invitable: 연결 키 발급 대상 매장의 존재·상태 판정.
 - ensure_store_exists: 연결 키 폐기 대상 매장의 존재 판정.
-- ensure_invitation_not_revoked/not_used/not_expired/store_active/member_allowed,
-  ensure_no_active_membership: 초대코드 사용 실패 원인 진단을 이루는 개별 판정.
-  하나로 합치지 않고 조건별로 쪼갠 이유는, 저장소가 각 판정 사이에서 "다음 판정에
-  필요한 조회를 할지 말지"를 원래대로 지연 평가해야 하기 때문이다(아래 마지막
-  조건인 활성 멤버십 조회는 그 앞 조건이 전부 통과했을 때만 실행된다 — 항상 다
-  조회한 뒤 판정하면 불필요한 조회가 추가돼 원래 동작보다 느려진다).
+- ensure_invitation_not_revoked/not_used/not_expired/store_active/member_allowed:
+  초대코드 사용 실패 원인 진단을 이루는 개별 판정. 하나로 합치지 않고 조건별로 쪼갠
+  이유는, 저장소가 각 판정 사이에서 "다음 판정에 필요한 조회를 할지 말지"를 원래대로
+  지연 평가해야 하기 때문이다(뒤쪽 조건은 그 앞 조건이 전부 통과했을 때만 조회한다 —
+  항상 다 조회한 뒤 판정하면 불필요한 조회가 추가돼 원래 동작보다 느려진다).
+  "회원이 이미 다른 매장에 소속됐는지"를 보던 판정은 20260728_0001에서 규칙째 철거했다
+  — 한 회원은 여러 매장에 동시에 소속될 수 있다(다점포 점주·겸직).
 부작용: 없음 — 전부 판정 결과로 AppException을 던지거나 조용히 반환할 뿐, 아무것도
       바꾸지 않는다.
 주요 협력자: 포트 없음. 원자성(행 잠금)은 호출측인 저장소가 자신의 트랜잭션으로 이미
@@ -153,13 +154,3 @@ def ensure_invitation_member_allowed(member_status: str, member_withdrawn_at: da
         raise AppException(AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)
 
 
-def ensure_no_active_membership(member_has_active_membership: bool) -> None:
-    """회원이 이미 다른 매장에 활성 멤버십을 가지지 않았는지 판정한다.
-
-    Args:
-        member_has_active_membership: 회원이 이미 활성 멤버십을 가졌는지 여부.
-    Raises:
-        AppException: 이미 가졌으면 AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE.
-    """
-    if member_has_active_membership:
-        raise AppException(AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE)

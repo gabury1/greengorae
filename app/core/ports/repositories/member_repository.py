@@ -36,11 +36,12 @@ class MemberRepository(Protocol):
             던진다 — 폐기됐으면 AUTH_INVITE_REVOKED, 이미 사용됐으면
             AUTH_INVITE_ALREADY_USED, 만료됐으면 AUTH_INVITE_EXPIRED, 초대가 속한
             매장이 운영 상태(ACTIVE/ONBOARDING)가 아니면 AUTH_STORE_NOT_ACTIVE,
-            회원이 active·미탈퇴가 아니면 AUTH_MEMBER_NOT_ALLOWED, 회원이 이미 다른
-            매장에 활성 멤버십을 가졌으면 AUTH_MEMBER_ALREADY_HAS_STORE. 위 조건을
+            회원이 active·미탈퇴가 아니면 AUTH_MEMBER_NOT_ALLOWED. 위 조건을
             모두 통과했는데도 처음 조회가 실패했던 경우엔 AUTH_INVITE_INVALID로
-            떨어진다. 동시 요청 경합으로 멤버십 유일성 제약이 DB에서 뒤늦게
-            깨지면(TOCTOU) 동일하게 AUTH_MEMBER_ALREADY_HAS_STORE.
+            떨어진다. 회원이 **이 매장에** 이미 소속돼 있어 멤버십 유일성 제약
+            (`uq_memberships_member_id_store_id`)이 INSERT 시점에 깨지면
+            AUTH_MEMBER_ALREADY_HAS_STORE. 다른 매장 소속은 막지 않는다 —
+            한 회원은 여러 매장에 동시에 active 일 수 있다(20260728_0001).
         """
         ...
 

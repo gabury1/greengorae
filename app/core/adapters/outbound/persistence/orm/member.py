@@ -68,13 +68,10 @@ class MembershipRow(Base):
 
     __tablename__ = "memberships"
     __table_args__ = (
+        # 같은 (회원, 매장) 쌍의 중복 행만 막는다. 한 회원이 **여러 매장**에 동시에 active
+        # 인 것은 허용된다(다점포 점주·겸직) — 이를 막던 부분 UNIQUE
+        # `uq_memberships_active_member_one_store`는 20260728_0001에서 철거했다.
         UniqueConstraint("member_id", "store_id", name="uq_memberships_member_id_store_id"),
-        Index(
-            "uq_memberships_active_member_one_store",
-            "member_id",
-            unique=True,
-            postgresql_where=text("status = 'active'"),
-        ),
         CheckConstraint(
             "store_role IN ('owner', 'manager', 'staff', 'viewer')",
             name="ck_memberships_store_role",

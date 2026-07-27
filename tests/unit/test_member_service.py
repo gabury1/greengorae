@@ -19,7 +19,6 @@ from app.core.domain.services.member_service import (
     ensure_invitation_not_revoked,
     ensure_invitation_not_used,
     ensure_invitation_store_active,
-    ensure_no_active_membership,
     ensure_store_exists,
     ensure_store_invitable,
     is_connectable_store_status,
@@ -122,11 +121,3 @@ class TestEnsureInvitationMemberAllowed:
         assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED
 
 
-class TestEnsureNoActiveMembership:
-    def test_no_existing_membership_passes(self):
-        ensure_no_active_membership(False)
-
-    def test_existing_membership_raises_auth_member_already_has_store(self):
-        with pytest.raises(AppException) as exc_info:
-            ensure_no_active_membership(True)
-        assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE
