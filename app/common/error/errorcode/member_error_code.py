@@ -35,6 +35,12 @@ class MemberErrorCode(BaseErrorCode):
     STORE_NOT_CONNECTABLE = (HTTPStatus.CONFLICT, "연결 키를 발급할 수 없는 매장 상태입니다")
     # 같은 매장 owner 연결 키를 쿨다운 안에 재발급 시도.
     INVITATION_RATE_LIMITED = (HTTPStatus.TOO_MANY_REQUESTS, "잠시 후 다시 연결 키를 발급해주세요")
+    # 갈 수 없는 상태 전이(예: 이미 탈퇴한 회원을 정지, 활동 중인 회원을 정지해제).
+    # 판정은 Member 엔티티가 진다 — 상태가 어디로 갈 수 있는지는 회원 자신만 보면 안다.
+    MEMBER_STATUS_TRANSITION_FORBIDDEN = (
+        HTTPStatus.CONFLICT,
+        "지금 상태에서 할 수 없는 변경입니다",
+    )
     DASHBOARD_USER_NOT_FOUND = (HTTPStatus.NOT_FOUND, "회원을 찾을 수 없습니다")
     DASHBOARD_USER_EMAIL_TAKEN = (HTTPStatus.CONFLICT, "이미 사용 중인 회원 이메일입니다")
     DASHBOARD_INVALID_USER_PAYLOAD = (HTTPStatus.UNPROCESSABLE_ENTITY, "유효하지 않은 회원 요청입니다")

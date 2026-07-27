@@ -36,6 +36,28 @@ from app.common.error import AppException, MemberErrorCode, StoreErrorCode
 from app.core.domain.services.member_service import is_connectable_store_status
 
 
+def ensure_active_membership_role_matches(*, current_role: str, requested_role: str) -> None:
+    """이미 활성인 소속에 대한 재요청이 멱등인지, 역할을 바꾸려는 시도인지 판정한다.
+
+    소속 부여는 멱등이어야 한다 — 같은 역할로 다시 요청하면 기존 소속을 그대로 돌려준다.
+    반면 다른 역할을 요청하는 건 "부여"가 아니라 "변경"이고, 그건 이 경로가 아니라 멤버십
+    수정(update_membership)이나 owner 이전(transfer_store_owner)이 맡는다. 승격·강등 방향은
+    가리지 않는다 — 방향에 따라 허용을 갈랐다면 두 경로의 권한 검사가 갈라졌을 것이다.
+
+    현재 역할은 이미 조회된 사실이라 인자로 받는다(조회는 `membership_helpers`의 SQL 몫).
+    그래야 이 판정을 DB 없이 단위 테스트할 수 있고, 같은 규칙이 어댑터마다 복제되지 않는다.
+
+    Args:
+        current_role: 지금 활성인 소속의 역할(이미 조회된 값).
+        requested_role: 이번 요청이 부여하려는 역할.
+    Raises:
+        AppException: 둘이 다르면
+            MemberErrorCode.DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT(409)로 던진다.
+    """
+    if current_role != requested_role:
+        raise AppException(MemberErrorCode.DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT)
+
+
 def ensure_not_last_owner(*, has_no_remaining_active_owner: bool) -> None:
     """이 전이가 매장에 owner를 0명으로 만드는지 판정한다.
 

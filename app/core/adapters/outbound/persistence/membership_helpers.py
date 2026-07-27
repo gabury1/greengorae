@@ -1,24 +1,26 @@
 """Postgres 어댑터 공유 헬퍼 — 멤버십 조회·생성·"마지막 owner" 보증.
 
-회원 CRUD 어댑터(`PostgresAdminUserRepository`)와 멤버십 어댑터
+회원 CRUD 어댑터(`PostgresAdminMemberRepository`)와 멤버십 어댑터
 (`PostgresAdminMembershipRepository`) 양쪽이 **같은 트랜잭션(session) 안에서** 쓰는 멤버십
 조회/생성/방어 로직을 한곳에 둔다. 과거엔 회원 저장소가 멤버십 저장소의 private 메서드를
 `self._memberships._fetch_memberships(...)`처럼 직접 호출해 두 저장소가 서로를 알았다 —
 그 결합을 끊기 위해 `row_converters.py`와 같은 선례를 따라 이 모듈로 끌어올렸다.
 
 - 클래스 상태에 기대지 않는다 — 전부 `session`(SQLAlchemy `Session`)을 인자로 받는 모듈 함수다.
-  호출자(`PostgresAdminUserRepository`·`PostgresAdminMembershipRepository`)가 `write_tx()`로
+  호출자(`PostgresAdminMemberRepository`·`PostgresAdminMembershipRepository`)가 `write_tx()`로
   연 `Session`을 그대로 넘긴다 — Connection이 아니라 Session이 실제 계약이다. Core
   `select()`/`insert()`/`update()` 표현식은 `Session.execute()`에서도 `Connection.execute()`와
   동일하게 동작해 이 함수들을 그대로 재사용할 수 있다.
 - SQL·트랜잭션 사용 방식은 바뀌지 않았다(같은 쿼리, 같은 순서, 같은 락).
-- 불변식 위반을 감지하면 `AppException(MemberErrorCode.*)`를 직접 던진다(전용 도메인
-  예외 타입을 거치지 않는다) — member/membership 도메인이 소유하는 실패라 저장소가 도메인
-  코드를 바로 실어도 무방하다(Exception 부품 §7). HTTP로의 실제 번역은 여전히 어댑터
-  경계(`app.common.error.error_handler`) 한 곳의 몫이다. "마지막 owner"·"연결 가능"
-  판정처럼 DB 조회 결과가 있어야 결정되는 규칙은 `membership_rules_service`의 순수 함수(조회
-  결과를 bool/str 인자로만 받고, 실패 시 AppException을 직접 던짐)에 위임하고, 이 파일은
-  조회(및 `FOR UPDATE` 락)만 진다.
+- **이 파일은 판정하지 않는다.** 조회(및 `FOR UPDATE` 락)와 저장만 지고, "마지막
+  owner"·"연결 가능"·"역할 멱등"처럼 조회 결과로 결정되는 규칙은 전부
+  `membership_rules_service`의 순수 함수에 위임한다 — 그 함수들이 조회 결과를 bool/str
+  인자로만 받고 실패 시 `AppException`을 던진다. HTTP로의 번역은 어댑터
+  경계(`app.common.error.error_handler`) 한 곳의 몫이다(Exception 부품 §7).
+
+  이 파일에 `raise AppException`이 하나도 없다는 사실 자체가 계약이다. 판정이 여기 남으면
+  도메인 파일만 읽어선 규칙을 알 수 없게 되고, 같은 규칙이 어댑터마다 복제된다 — 실제로
+  "한 회원 = 활성 매장 1곳"이 그렇게 11곳까지 번졌다(20260728_0001).
 """
 
 from uuid import UUID
@@ -27,13 +29,12 @@ from sqlalchemy import func, insert, literal, select, update
 from sqlalchemy.orm import aliased
 from uuid6 import uuid7
 
-from app.common.error import AppException, MemberErrorCode
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.domain.services.member import membership_rules_service
 from app.core.ports.contracts.member import (
     DashboardMembershipRole,
-    DashboardUserMembership,
+    DashboardMembership,
 )
 
 # 멤버십 조회 경로(fetch_memberships·fetch_memberships_for_members·fetch_membership)가
@@ -52,8 +53,8 @@ _MEMBERSHIP_COLUMNS = (
 )
 
 
-def _membership_from_row(row) -> DashboardUserMembership:
-    return DashboardUserMembership(
+def _membership_from_row(row) -> DashboardMembership:
+    return DashboardMembership(
         id=row["id"],
         member_id=row["member_id"],
         store_id=row["store_id"],
@@ -66,7 +67,7 @@ def _membership_from_row(row) -> DashboardUserMembership:
     )
 
 
-def fetch_memberships(session, member_id: UUID) -> list[DashboardUserMembership]:
+def fetch_memberships(session, member_id: UUID) -> list[DashboardMembership]:
     rows = (
         session.execute(
             select(*_MEMBERSHIP_COLUMNS)
@@ -87,7 +88,7 @@ def fetch_memberships(session, member_id: UUID) -> list[DashboardUserMembership]
 def fetch_memberships_for_members(
     session,
     member_ids: list[UUID],
-) -> dict[UUID, list[DashboardUserMembership]]:
+) -> dict[UUID, list[DashboardMembership]]:
     if not member_ids:
         return {}
     # 목록 조회의 N+1 방지용 배치 로더: in_(member_ids)로 한 방에 긁어 member_id별로 그룹핑.
@@ -106,13 +107,13 @@ def fetch_memberships_for_members(
         .mappings()
         .all()
     )
-    grouped: dict[UUID, list[DashboardUserMembership]] = {member_id: [] for member_id in member_ids}
+    grouped: dict[UUID, list[DashboardMembership]] = {member_id: [] for member_id in member_ids}
     for row in rows:
         grouped.setdefault(row["member_id"], []).append(_membership_from_row(row))
     return grouped
 
 
-def fetch_membership(session, membership_id: UUID) -> DashboardUserMembership | None:
+def fetch_membership(session, membership_id: UUID) -> DashboardMembership | None:
     row = (
         session.execute(
             select(*_MEMBERSHIP_COLUMNS)
@@ -255,8 +256,8 @@ def create_or_reactivate_membership_in_tx(
     member_id: UUID,
     store_id: UUID,
     store_role: DashboardMembershipRole,
-) -> DashboardUserMembership:
-    # 트랜잭션을 여는 게 아니라 '이미 열린 session'을 받는 헬퍼 → create_user/transfer 등과 원자적으로 합성 가능.
+) -> DashboardMembership:
+    # 트랜잭션을 여는 게 아니라 '이미 열린 session'을 받는 헬퍼 → create_member/transfer 등과 원자적으로 합성 가능.
     ensure_member_and_store_connectable(
         session,
         member_id=member_id,
@@ -264,9 +265,13 @@ def create_or_reactivate_membership_in_tx(
     )
     existing = lock_member_store_membership(session, member_id, store_id)
     # 이미 active인 소속이 있으면 멱등 처리하되, 요청 role이 기존과 다르면 충돌로 거부.
+    # 조회(위 lock)와 판정(아래 도메인 서비스)을 가른다 — 이 파일의 다른 ensure_* 들과 같은
+    # 규율이다. 판정이 어댑터에 남으면 도메인 파일만 읽어선 규칙을 알 수 없게 된다.
     if existing is not None and existing["status"] == "active":
-        if existing["store_role"] != store_role:
-            raise AppException(MemberErrorCode.DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT)
+        membership_rules_service.ensure_active_membership_role_matches(
+            current_role=existing["store_role"],
+            requested_role=store_role,
+        )
         membership = fetch_membership(session, existing["id"])
         assert membership is not None
         return membership

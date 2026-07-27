@@ -1,36 +1,183 @@
-"""회원 도메인 모델 — Member.
+"""회원 도메인 모델 — Member."""
 
-목적: 그린고래 매장 제어 서버의 인증/조직 축을 이루는 핵심 엔티티를 값 스키마로 고정한다.
-핵심 책임:
-  - Member: 플랫폼 회원 신원(OAuth 주체, 약관/개인정보 동의 시각, 탈퇴 상태 등)을 담는 엔티티.
-주요 협력자: 자체적으론 순수 모델이라 협력자가 없다. 바깥에서 인증 유스케이스(application)와
-  회원/토큰 저장 포트의 구현(outbound adapter)이 이 타입들을 입력·출력으로 주고받는다.
-"""
+from __future__ import annotations
 
-from pydantic import BaseModel
+import re
 from datetime import date, datetime
+from enum import StrEnum
 from typing import Optional
 from uuid import UUID
 
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+
+from app.common.error import AppException, MemberErrorCode
+
 
 class Member(BaseModel):
+    # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
+    model_config = ConfigDict(validate_default=True, validate_assignment=True)
+
+    # 멤버 정보
     id: UUID
-    email: Optional[str] = None
+    email: Optional[Email] = None
     name: str
-    phone: Optional[str] = None
+    phone: Optional[Phone] = None
     birthdate: Optional[date] = None
     gender: Optional[str] = None
     region: Optional[str] = None
-    # OAuth 신원의 축: provider(카카오/구글 등)+subject(공급자 내 고유 id) 쌍이 실질 로그인 키.
-    oauth_provider: str
+
+    # 인증 정보
+    oauth_provider: OauthProvider
     oauth_subject: str
+
     is_platform_admin: bool = False
-    # status/withdrawn_at: 하드 삭제 대신 소프트 상태 관리 — 탈퇴해도 이력·감사 목적상 레코드는 남긴다.
-    status: str = "active"
+
+    # 상태 정보
+    status: MemberStatus = "active"  # 기본값은 enum 멤버가 아닌 문자열 — 아래 정의를 아직 못 본다
     withdrawn_at: Optional[datetime] = None
-    # 동의 시각을 bool이 아닌 timestamp로 보관 — 법적 증빙(언제 동의했나)이 필요하기 때문.
+
+    # 동의 정보
+    # TODO : 동의정보는 필수적으로 입력받아야 함. 현재 nullable
     terms_agreed_at: Optional[datetime] = None
     privacy_agreed_at: Optional[datetime] = None
     marketing_opt_in: bool = False
+
+    # 메타 정보
     created_at: datetime
     updated_at: datetime
+
+    @classmethod
+    def register(
+        cls,
+        *,
+        id: UUID,
+        name: str,
+        oauth_provider: OauthProvider | str,
+        oauth_subject: str,
+        now: datetime,
+        email: Email | str | None = None,
+        phone: Phone | str | None = None,
+    ) -> Member:
+        return cls(
+            id=id,
+            name=name,
+            oauth_provider=oauth_provider,
+            oauth_subject=oauth_subject,
+            email=email,
+            phone=phone,
+            created_at=now,
+            updated_at=now,
+        )
+
+    def change_profile(
+        self,
+        *,
+        now: datetime,
+        name: str | None = None,
+        email: Email | str | None = None,
+        phone: Phone | str | None = None,
+    ) -> None:
+        if self.status is MemberStatus.WITHDRAWN:
+            raise AppException(MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN)
+
+        requested = {
+            "name": name,
+            "email": Email.model_validate(email) if email is not None else None,
+            "phone": Phone.model_validate(phone) if phone is not None else None,
+        }
+        changed = {
+            field: value
+            for field, value in requested.items()
+            if value is not None and value != getattr(self, field)
+        }
+        if not changed:
+            raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
+
+        for field, value in changed.items():
+            setattr(self, field, value)
+        self.updated_at = now
+
+    def suspend(self, *, now: datetime) -> None:
+        self._transition_to(MemberStatus.SUSPENDED, now=now)
+
+    def reinstate(self, *, now: datetime) -> None:
+        self._transition_to(MemberStatus.ACTIVE, now=now)
+
+    def withdraw(self, *, now: datetime) -> None:
+        self._transition_to(MemberStatus.WITHDRAWN, now=now)
+        self.withdrawn_at = now
+
+    def _transition_to(self, target: MemberStatus, *, now: datetime) -> None:
+        # 탈퇴는 종착역이고, 같은 상태로 다시 가는 것은 전이가 아니다.
+        if self.status is MemberStatus.WITHDRAWN or target is self.status:
+            raise AppException(MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN)
+        self.status = target
+        self.updated_at = now
+
+    def is_withdrawn(self) -> bool:
+        return self.withdrawn_at is not None
+
+    def is_usable(self) -> bool:
+        # TODO: 상태 이관 마이그레이션 후 `status is MemberStatus.ACTIVE` 한 줄로 축소.
+        return self.status == MemberStatus.ACTIVE and not self.is_withdrawn()
+
+
+class Email(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    value: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_plain_string(cls, data):
+        return {"value": data} if isinstance(data, str) else data
+
+    @field_validator("value")
+    @classmethod
+    def _normalize(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        local, sep, domain = normalized.partition("@")
+        if not sep or not local or not domain:
+            raise ValueError("이메일은 '@' 앞뒤에 값이 있어야 한다")
+        return normalized
+
+
+class Phone(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    value: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_plain_string(cls, data):
+        return {"value": data} if isinstance(data, str) else data
+
+    @field_validator("value")
+    @classmethod
+    def _normalize(cls, value: str) -> str:
+        # 매장 유선(지역번호 포함 9~10)과 휴대폰(10~11)이 함께 들어온다.
+        digits = re.sub(r"[\s\-()]", "", value.strip())
+        digits = re.sub(r"^\+82", "0", digits)
+        if not digits.isdigit():
+            raise ValueError("전화번호는 숫자와 구분자(-, 공백, 괄호)만 담을 수 있다")
+        if not 9 <= len(digits) <= 11:
+            raise ValueError("전화번호는 숫자 9~11자리여야 한다")
+        return digits
+
+
+class MemberStatus(StrEnum):
+    ACTIVE = "active"  # 기본값. 회원이 정상적으로 이용 가능한 상태.
+    SUSPENDED = "suspended"  # 운영자가 정지시킨 상태. 로그인은 되지만 서비스 이용이 제한된다.
+    WITHDRAWN = "withdrawn"  # 회원이 스스로 탈퇴한 상태. 로그인·서비스 이용 모두 불가. 탈퇴 후 재가입 시 새 회원으로 취급한다.
+
+
+class OauthProvider(StrEnum):
+    KAKAO = "kakao"
+    NAVER = "naver"
+    GOOGLE = "google"
+    APPLE = "apple"
+
+
+# 인스턴스 생성만 보면 없어도 되지만(pydantic이 자동 재조립), `model_fields`를 직접 읽는
+# 대조 테스트에서는 ForwardRef가 그대로 남아 email·phone을 잘못 읽는다.
+Member.model_rebuild()
