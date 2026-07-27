@@ -31,7 +31,6 @@ from app.core.adapters.outbound.persistence import membership_helpers
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.models.member.member import (
-    PENDING_SUBJECT_PREFIX,
     Email,
     Member,
     MemberStatus,
@@ -244,37 +243,41 @@ class PostgresAdminMemberRepository:
         row = session.execute(select(*_USER_COLUMNS).where(MemberRow.id == member_id)).mappings().first()
         if row is None:
             return None
-        return self._user_from_row_with_session(session, row)
+        return self._member_from_row_with_session(session, row)
 
     def _member_from_row(
         self,
         row,
         memberships: list[DashboardMembership],
     ) -> DashboardMember:
+        """행을 엔티티로 세운 뒤 응답 투영으로 옮겨 담는다.
+
+        읽기도 도메인을 거치는 이유는 값 규칙이 응답에 걸리게 하기 위해서다. 전에는 행 값을
+        그대로 실어, 저장된 전화번호가 `010-1234-5678` 과 `01012345678` 로 갈린 채 나가고
+        목록 검색이 그걸 못 찾았다. 이제 `Phone`·`Email` 값객체가 표기를 한 벌로 모으고,
+        "pending 계정인가" 같은 판정도 엔티티 메서드가 답한다(문자열 접두어 비교를 재구현하지 않는다).
+
+        엔티티를 그대로 응답에 싣지는 않는다 — 필요한 것만 골라 옮긴다(Entity 부품 §6).
+        """
+        member = Member.model_validate(row, from_attributes=True)
         return DashboardMember(
-            id=row["id"],
-            email=row["email"],
-            name=row["name"],
-            phone=row["phone"],
-            oauth_provider=self._public_oauth_provider(row),
-            is_platform_admin=bool(row["is_platform_admin"]),
-            status=row["status"],
-            withdrawn_at=row["withdrawn_at"],
-            created_at=row["created_at"],
-            updated_at=row["updated_at"],
+            id=member.id,
+            email=member.email.value if member.email else None,
+            name=member.name,
+            phone=member.phone.value if member.phone else None,
+            # pending 계정은 아직 실제 OAuth 연결 전이라 provider 를 노출하지 않는다
+            # (외부에 '연결됨'으로 오인되지 않게).
+            oauth_provider=None if member.is_oauth_pending() else member.oauth_provider.value,
+            is_platform_admin=member.is_platform_admin,
+            status=member.status.value,
+            withdrawn_at=member.withdrawn_at,
+            created_at=member.created_at,
+            updated_at=member.updated_at,
             memberships=memberships,
         )
 
-    def _user_from_row_with_session(self, session, row) -> DashboardMember:
+    def _member_from_row_with_session(self, session, row) -> DashboardMember:
         return self._member_from_row(row, membership_helpers.fetch_memberships(session, row["id"]))
-
-    @staticmethod
-    def _public_oauth_provider(row) -> str | None:
-        # pending: 계정은 아직 실제 OAuth 연결 전이므로 provider를 노출하지 않음(외부에 '연결됨'으로 오인 방지).
-        oauth_subject = row["oauth_subject"]
-        if isinstance(oauth_subject, str) and oauth_subject.startswith(PENDING_SUBJECT_PREFIX):
-            return None
-        return row["oauth_provider"]
 
     def _lock_member_entity(self, session, member_id: UUID) -> Member | None:
         """행을 잠그고 도메인 엔티티로 되살린다.

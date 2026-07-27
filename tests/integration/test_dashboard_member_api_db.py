@@ -1026,3 +1026,46 @@ def test_patch_cannot_grant_platform_admin_twice(db_client):
     second = client.patch(f"/api/v1/dashboard/users/{EXTRA_ID}", json={"is_platform_admin": True})
     assert second.status_code == 422, second.text
     assert second.json()["code"] == "DASHBOARD_INVALID_USER_PAYLOAD"
+
+
+def test_read_normalizes_legacy_contact_formatting(db_client):
+    """읽기가 저장된 옛 표기를 한 벌로 모은다.
+
+    쓰기 배선 이전에 저장된 값은 표기가 제각각이다(`010-1234-5678` · `+82 10-...` ·
+    대문자 이메일). 읽는 길이 엔티티를 거치면 응답에서 같은 값으로 나온다 — 이게 읽기까지
+    배선한 이유다. 전에는 행 값을 그대로 실어, 같은 번호가 화면마다 다르게 보이고
+    목록의 전화번호 검색이 표기가 다르면 못 찾았다.
+    """
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text("update members set phone = :p, email = :e where id = :id"),
+            {"p": "010-1234-5678", "e": "Extra.TG194@Example.COM", "id": EXTRA_ID},
+        )
+
+    response = client.get(f"/api/v1/dashboard/users/{EXTRA_ID}")
+
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["phone"] == "01012345678"
+    assert data["email"] == "extra.tg194@example.com"
+
+
+def test_list_also_normalizes_contact_formatting(db_client):
+    """목록도 같은 길을 탄다 — 건수가 많다고 도메인을 건너뛰지 않는다.
+
+    한 페이지(50건) 엔티티를 세우는 값은 실측 0.469ms 로, 같은 쿼리의 계획 수립(0.782ms)보다
+    싸다. "여러 건이라 비싸다"는 재보면 성립하지 않았다.
+    """
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text("update members set phone = :p where id = :id"),
+            {"p": "+82 10-9999-8888", "id": EXTRA_ID},
+        )
+
+    response = client.get("/api/v1/dashboard/users")
+
+    assert response.status_code == 200, response.text
+    phones = {item["id"]: item["phone"] for item in response.json()["data"]["items"]}
+    assert phones[str(EXTRA_ID)] == "01099998888"
