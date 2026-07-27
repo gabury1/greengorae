@@ -290,24 +290,11 @@ class PostgresAdminMemberRepository:
             return None
         return row["oauth_provider"]
 
-    def _lock_member(self, session, member_id: UUID):
-        # for update: 회원 수정/정지 트랜잭션 동안 동일 행에 대한 경합을 직렬화.
-        return (
-            session.execute(
-                select(MemberRow.id, MemberRow.email, MemberRow.status, MemberRow.oauth_subject)
-                .where(MemberRow.id == member_id)
-                .with_for_update()
-            )
-            .mappings()
-            .first()
-        )
-
     def _lock_member_entity(self, session, member_id: UUID) -> Member | None:
         """행을 잠그고 도메인 엔티티로 되살린다.
 
-        `_lock_member`가 4컬럼만 읽는 것과 달리 행 전체를 가져온다 — 엔티티를 세우려면
-        전 필드가 필요하기 때문이다. 같은 행·같은 락이라 페이지를 한 번 더 읽지 않으므로
-        추가 비용은 사실상 없다.
+        행 전체를 가져온다 — 엔티티를 세우려면 전 필드가 필요하기 때문이다. 같은 행·같은
+        락이라 페이지를 한 번 더 읽지 않으므로, 컬럼 몇 개를 더 읽는 값은 사실상 없다.
         """
         row = (
             session.execute(select(MemberRow).where(MemberRow.id == member_id).with_for_update())
