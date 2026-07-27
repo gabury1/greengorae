@@ -7,8 +7,15 @@
 그 결합을 끊기 위해 `row_converters.py`와 같은 선례를 따라 이 모듈로 끌어올렸다.
 
 - 클래스 상태에 기대지 않는다 — 전부 `conn`(SQLAlchemy Connection)을 인자로 받는 모듈 함수다.
-- 순수 추출이다: SQL·에러 처리·트랜잭션 사용 방식은 옮기기 전(각 저장소의 private 메서드)과
-  동일하게 유지했다. 동작을 바꾸지 않았다.
+- SQL·트랜잭션 사용 방식은 바뀌지 않았다(같은 쿼리, 같은 순서, 같은 락).
+- 불변식 위반을 감지하면 `AppException(DashboardErrorCode.*)`를 직접 던진다(전용 도메인
+  예외 타입을 거치지 않는다) — 이 회원/멤버십 포트의 유일한 소비자가 대시보드이므로, 여기서
+  채널 코드를 바로 실어도 번역 지점이 흩어지지 않는다. HTTP로의 실제 번역은 여전히 어댑터
+  경계(`app.common.error.error_handler`) 한 곳의 몫이다(Exception 부품 §7) — 이 파일의 코드는
+  그 번역판(코드) 자체를 실패 지점에서 미리 실어 던지는 것뿐이다. "마지막 owner"·"연결 가능"
+  판정처럼 DB 조회 결과가 있어야 결정되는 규칙은 `membership_rules_service`의 순수 함수(조회
+  결과를 bool/str 인자로만 받고, 실패 시 AppException을 직접 던짐)에 위임하고, 이 파일은
+  조회(및 `FOR UPDATE` 락)만 진다.
 """
 
 from uuid import UUID
@@ -20,6 +27,7 @@ from uuid6 import uuid7
 from app.common.error import AppException, DashboardErrorCode
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
+from app.core.domain.services.member import membership_rules_service
 from app.core.ports.repositories.admin_repository import (
     DashboardMembershipRole,
     DashboardUserMembership,
@@ -116,8 +124,8 @@ def fetch_membership(conn, membership_id: UUID) -> DashboardUserMembership | Non
     return _membership_from_row(row)
 
 
-def ensure_member_not_last_owner(conn, member_id: UUID) -> None:
-    # 이 회원이 어느 매장에서든 '마지막 남은 활성 owner'라면 정지/강등 불가.
+def _fetch_has_last_owner_conflict(conn, member_id: UUID) -> bool:
+    # 이 회원이 어느 매장에서든 '마지막 남은 활성 owner'인지 조회(정지/강등 판정용 사실만 반환).
     # not exists 서브쿼리로 '이 회원 외에 살아있는 active owner가 하나도 없는' 매장이 있는지 탐지.
     # aliased()로 memberships를 owner_membership(바깥)·remaining_owner(안)로 두 번 참조한다.
     owner_membership = aliased(MembershipRow, name="owner_membership")
@@ -146,18 +154,29 @@ def ensure_member_not_last_owner(conn, member_id: UUID) -> None:
         )
         .limit(1)
     ).first()
-    if row is not None:
-        raise AppException(DashboardErrorCode.DASHBOARD_LAST_OWNER_FORBIDDEN)
+    return row is not None
 
 
-def ensure_member_and_store_connectable(
-    conn,
-    *,
-    member_id: UUID,
-    store_id: UUID,
-) -> None:
-    # 소속 부여/재활성화의 선행조건: 회원은 active&미탈퇴여야, 매장은 존재하며 ACTIVE/ONBOARDING이어야.
-    # 두 행 모두 for update로 잠가 검사~쓰기 사이의 상태 변화를 방지.
+def ensure_member_not_last_owner(conn, member_id: UUID) -> None:
+    """이 회원을 정지/강등해도 매장에 owner가 남는지 조회하고, 마지막 owner면 판정을 위임한다.
+
+    조회(이 함수)와 판정(`membership_rules_service.ensure_not_last_owner`)을 가른다 — 판정
+    자체("남은 owner가 0명이면 금지")는 DB 기술과 무관한 사실이라 도메인 서비스가 지고, 이
+    함수는 그 사실을 세는 SQL만 진다.
+
+    Args:
+        conn: 트랜잭션이 열린 SQLAlchemy Connection.
+        member_id: 정지/강등 대상 회원.
+    Raises:
+        AppException: 이 회원이 어느 매장에서든 마지막 남은 active owner면
+            DashboardErrorCode.DASHBOARD_LAST_OWNER_FORBIDDEN(409).
+    """
+    conflict = _fetch_has_last_owner_conflict(conn, member_id)
+    membership_rules_service.ensure_not_last_owner(has_no_remaining_active_owner=conflict)
+
+
+def _fetch_member_connectable(conn, member_id: UUID) -> bool:
+    # for update로 잠가 검사~쓰기 사이의 상태 변화를 방지. 판정에 필요한 사실(연결 가능한지)만 반환.
     member = (
         conn.execute(
             select(MemberRow.status, MemberRow.withdrawn_at)
@@ -167,18 +186,43 @@ def ensure_member_and_store_connectable(
         .mappings()
         .first()
     )
-    if member is None or member["status"] != "active" or member["withdrawn_at"] is not None:
-        raise AppException(DashboardErrorCode.DASHBOARD_USER_NOT_FOUND)
+    return member is not None and member["status"] == "active" and member["withdrawn_at"] is None
+
+
+def _fetch_store_status_for_connect(conn, store_id: UUID) -> str | None:
     store = (
         conn.execute(select(StoreRow.status).where(StoreRow.id == store_id).with_for_update())
         .mappings()
         .first()
     )
-    if store is None:
-        raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
-    # 폐점/휴면 등 비운영 상태 매장에는 신규 소속 연결 금지.
-    if store["status"] not in ("ACTIVE", "ONBOARDING"):
-        raise AppException(DashboardErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT)
+    return store["status"] if store is not None else None
+
+
+def ensure_member_and_store_connectable(
+    conn,
+    *,
+    member_id: UUID,
+    store_id: UUID,
+) -> None:
+    """소속 부여/재활성화의 선행조건(회원 active&미탈퇴, 매장 존재&운영 상태)을 조회하고 판정한다.
+
+    회원 쪽을 먼저 조회·판정해 실패하면 매장 행을 조회(및 `FOR UPDATE` 잠금)하지 않고 바로
+    끝낸다 — 원래 SQL 헬퍼의 짧은 회로를 그대로 보존한다.
+
+    Args:
+        conn: 트랜잭션이 열린 SQLAlchemy Connection.
+        member_id: 연결하려는 회원.
+        store_id: 연결하려는 매장.
+    Raises:
+        AppException: 회원이 없거나 active·미탈퇴 상태가 아니면
+            DashboardErrorCode.DASHBOARD_USER_NOT_FOUND(404). 매장이 없으면
+            StoreErrorCode.STORE_NOT_FOUND(404). 매장이 있어도 ACTIVE/ONBOARDING이 아닌
+            비운영 상태면 DashboardErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT(409).
+    """
+    member_connectable = _fetch_member_connectable(conn, member_id)
+    membership_rules_service.ensure_member_connectable(member_connectable=member_connectable)
+    store_status = _fetch_store_status_for_connect(conn, store_id)
+    membership_rules_service.ensure_store_connectable(store_status=store_status)
 
 
 def ensure_no_active_membership_in_other_store(
@@ -186,7 +230,16 @@ def ensure_no_active_membership_in_other_store(
     member_id: UUID,
     store_id: UUID,
 ) -> None:
-    # 불변식: 한 회원은 동시에 한 매장에만 active. 대상 매장 외에 active 소속이 있으면 거부.
+    """ "한 회원은 동시에 한 매장에만 active" 불변식을 조회하고 판정한다.
+
+    Args:
+        conn: 트랜잭션이 열린 SQLAlchemy Connection.
+        member_id: 대상 회원.
+        store_id: 지금 연결하려는(예외로 둘) 매장.
+    Raises:
+        AppException: 대상 매장 외에 이미 active 소속이 있으면
+            DashboardErrorCode.DASHBOARD_MEMBER_ALREADY_ACTIVE_IN_STORE(409).
+    """
     row = conn.execute(
         select(literal(1))
         .where(
@@ -196,8 +249,9 @@ def ensure_no_active_membership_in_other_store(
         )
         .limit(1)
     ).first()
-    if row is not None:
-        raise AppException(DashboardErrorCode.DASHBOARD_MEMBER_ALREADY_ACTIVE_IN_STORE)
+    membership_rules_service.ensure_no_other_active_membership(
+        has_active_membership_elsewhere=row is not None
+    )
 
 
 def lock_member_store_membership(conn, member_id: UUID, store_id: UUID):

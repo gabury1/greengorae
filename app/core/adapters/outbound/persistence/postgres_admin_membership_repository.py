@@ -11,6 +11,12 @@
 membership_id 기준)는 상관 `not exists` + 자기조인이라 `aliased()`로 같은 테이블을 두 번
 참조하고, 서브쿼리를 `select_from(alias).join(other_alias, on)`으로 짠다(`aliased.__table__.join()`은
 missing FROM-clause로 죽는다).
+
+DB 제약 위반(IntegrityError)·"마지막 owner" 불변식 위반·빈 payload는
+`AppException(DashboardErrorCode.*)`를 이 저장소가 직접 던진다(전용 도메인 예외 타입을 거치지
+않는다) — 이 멤버십 포트의 유일한 소비자가 대시보드라 여기서 채널 코드를 바로 실어도 번역
+지점이 흩어지지 않는다. HTTP로의 실제 번역은 여전히 어댑터 경계
+(`app.common.error.error_handler`) 한 곳의 몫이다(Exception 부품 §7).
 """
 
 from uuid import UUID
@@ -24,6 +30,7 @@ from uuid6 import uuid7
 from app.common.error import AppException, DashboardErrorCode
 from app.core.adapters.outbound.persistence import membership_helpers
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
+from app.core.domain.services.member import membership_rules_service
 from app.core.ports.repositories.admin_repository import (
     DashboardMembershipRole,
     DashboardOwnerTransfer,
@@ -182,12 +189,14 @@ class PostgresAdminMembershipRepository:
         return conn.execute(select(literal(1)).where(MemberRow.id == member_id)).first() is not None
 
     def _ensure_membership_not_last_owner(self, conn, membership_id: UUID) -> None:
-        # membership_helpers.ensure_member_not_last_owner와 같은 불변식을 '특정 소속 행' 기준으로
-        # 검사한다(회원 단위가 아닌 membership 단위 변경 경로용). 두 곳이 다르다:
+        # membership_helpers._fetch_has_last_owner_conflict와 같은 불변식을 '특정 소속 행' 기준으로
+        # 조회한다(회원 단위가 아닌 membership 단위 변경 경로용). 두 곳이 다르다:
         #   ① 바깥 대상 — 저쪽은 member_id로 그 회원이 owner인 매장 전부를 스캔, 이쪽은 target.id로
         #      특정 membership 한 행만 본다(무엇을 검사하는가의 구조적 차이).
         #   ② 잔여 exclusion — 저쪽 `remaining_owner.member_id != member_id`, 이쪽 `!= target.id`.
         # (부수: 저쪽엔 .limit(1)이 있고 이쪽엔 없으나 동작 무해.)
+        # 판정(남은 owner 0명이면 금지)은 membership_rules_service로 위임 — 두 조회 경로가 같은
+        # 순수 함수를 공유해, "찾았으면 던진다"를 두 곳에 따로 두지 않는다.
         target = aliased(MembershipRow, name="target")
         remaining_owner = aliased(MembershipRow, name="remaining_owner")
         remaining_member = aliased(MemberRow, name="remaining_member")
@@ -216,8 +225,7 @@ class PostgresAdminMembershipRepository:
             .mappings()
             .first()
         )
-        if row is not None:
-            raise AppException(DashboardErrorCode.DASHBOARD_LAST_OWNER_FORBIDDEN)
+        membership_rules_service.ensure_not_last_owner(has_no_remaining_active_owner=row is not None)
 
     def _lock_membership(self, conn, member_id: UUID, membership_id: UUID):
         # membership_id와 member_id를 함께 조건에 넣어, 남의 소속을 오조작하는 것을 원천 차단하면서 잠금.

@@ -8,7 +8,7 @@ import pytest
 from uuid import uuid4
 from decimal import Decimal
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, DeviceErrorCode
 from tests.conftest import make_hub, make_node, make_aircon
 
 
@@ -196,7 +196,7 @@ class TestPairNodesWithAirconUsecase:
                 [{"node_type": "SENSOR_NODE", "node_id": already_paired.id}],
             )
 
-        assert exc_info.value.error_code == DashboardErrorCode.NODE_ALREADY_PAIRED
+        assert exc_info.value.error_code == DeviceErrorCode.NODE_ALREADY_PAIRED
 
 
 class TestUnpairNodeFromAirconUsecase:

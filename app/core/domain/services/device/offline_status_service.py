@@ -43,6 +43,10 @@ class OfflineStatusService:
         ONLINE인데 기준 시각(last_seen_at, 없으면 created_at)이 임계보다 오래되면
         OFFLINE으로 본다. ONLINE이 아니거나 기준 시각을 모르면 그대로 반환한다.
         naive datetime은 UTC로 간주 — DB에서 tz 정보 없이 온 값을 aware와 비교 가능하게.
+
+        now는 호출부가 넘기는 앱 서버 시각(datetime.now(timezone.utc)) — 판정을 도메인으로
+        회수하며 DB 시각(func.now())을 대체했다. DB/앱 clock skew가 판정에 노출되지만
+        표시용(display-only) 상태라 수용한다.
         """
         if status != DeviceStatus.ONLINE:
             return status

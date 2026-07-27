@@ -3,7 +3,12 @@
 목적: 플랫폼 관리자 대시보드에서 사용자·매장 멤버십을 조회/생성/수정/정지/이관하는
       개별 유스케이스를 클래스 단위로 제공한다.
 핵심 책임: 입력을 저장소 포트 호출로 조율하고, 결과 부재(None)를 도메인 에러코드로 승격,
-           관리자가 스스로를 잠가버리는(self-lockout) 위험 동작을 차단한다.
+           관리자가 스스로를 잠가버리는(self-lockout) 위험 동작을 차단한다. 저장소
+           (postgres_admin_user/membership_repository·membership_helpers)가 불변식 위반을
+           감지하면 `AppException(DashboardErrorCode.*)`를 이미 직접 던지므로, 이 계층은
+           그걸 다시 번역하지 않는다 — 실패 지점(저장소·도메인 서비스)에서 채널 코드까지
+           실어 던졌으니 여기서 잡아 다시 던질 이유가 없다(Exception 부품 §7: 번역은 어댑터
+           경계 한 곳에 모은다 — 그 경계는 `app.common.error.error_handler`다).
 주요 협력자:
   - port  : AdminUserRepository / AdminMembershipRepository (영속화 위임 대상, 관심사별로 분리)
   - port  : DashboardAdminSession, DashboardMember* 값들 (인증 주체·역할·상태 계약)

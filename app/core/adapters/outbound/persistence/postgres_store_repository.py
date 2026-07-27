@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import math
-from decimal import Decimal
+from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID
 
@@ -15,7 +15,6 @@ from sqlalchemy import (
     Numeric,
     Text,
     and_,
-    case,
     exists,
     func,
     literal,
@@ -42,7 +41,19 @@ from app.core.adapters.outbound.persistence.row_converters import (
     _iso_or_none,
 )
 from app.core.domain.models import TemperatureRange
+from app.core.domain.models.control.values.default_control_policy import (
+    DEFAULT_BUSINESS_HOURS_ONLY,
+    DEFAULT_MAX_TARGET_TEMP_C,
+    DEFAULT_MIN_COMMAND_INTERVAL_SECONDS,
+    DEFAULT_MIN_TARGET_TEMP_C,
+    DEFAULT_POLICY_MODE,
+    DEFAULT_POLICY_NAME,
+    DEFAULT_POLICY_STATUS,
+    DEFAULT_TARGET_TEMP_C,
+    DEFAULT_TEMPERATURE_DEADBAND_C,
+)
 from app.core.domain.models.store.values.schedule import StoreSchedule
+from app.core.domain.services.device.offline_status_service import OfflineStatusService
 from app.core.ports.contracts.dashboard import (
     AirconView,
     DeviceSummaryView,
@@ -75,14 +86,21 @@ class PostgresStoreRepository(StoreRepository):
     def __init__(
         self,
         session_factory: sessionmaker[Session],
-        device_offline_threshold_seconds: int = 90,
-        hub_offline_threshold_seconds: int = 900,
+        device_offline_threshold_seconds: int = OfflineStatusService.NODE_OFFLINE_THRESHOLD_SECONDS,
+        hub_offline_threshold_seconds: int = OfflineStatusService.HUB_OFFLINE_THRESHOLD_SECONDS,
+        pause_automation_window_minutes: int = 30,
     ):
         self.session_factory = session_factory
-        # 노드 오프라인 판정 임계 — 센서 리포트 주기 기준, 조회 시 표시만 (DB status 불변)
+        # 오프라인 판정 임계 — 운영 튜닝용 주입값(기본값·판정 규칙은 도메인
+        # OfflineStatusService 소유, device 저장소와 동형). 노드=센서 리포트 주기,
+        # 허브=heartbeat 주기.
         self.device_offline_threshold_seconds = device_offline_threshold_seconds
-        # 허브 오프라인 판정 임계 — heartbeat(hub_status) 주기 5분×3 기준
         self.hub_offline_threshold_seconds = hub_offline_threshold_seconds
+        # 자동제어 중지 요청(PAUSE_AUTOMATION)이 "최근 중지"로 반영되는 유효 창(분).
+        # TEMPIO_STORE_PAUSE_AUTOMATION_WINDOW_MINUTES로 운영 조정 가능 — 기본값 30은
+        # 근거 문서가 없는 채로 굳어 있던 매직넘버였다(FIXME 참조). 값 자체의 타당성은
+        # 미해결이고, 여기서는 "환경변수로 뺀다"는 이미 결정된 조치만 반영한다.
+        self.pause_automation_window_minutes = pause_automation_window_minutes
 
     def store_exists(self, store_id: UUID) -> bool:
         # 엔티티 컬럼 대신 literal(1)을 select — 존재 판정에 행 내용이 필요 없다.
@@ -113,20 +131,23 @@ class PostgresStoreRepository(StoreRepository):
             # docstring의 계약이다. 별도 저장소로 쪼개면 두 커밋이 갈려 원자성이 깨진다.
             # M-3(delete_aircon의 control_policies FK 정리, git 4cf8284)과 같은 판단 기준 —
             # 받을 저장소가 있어도 트랜잭션 경계가 우선한다.
+            # 회수(D-store): "무엇을 기본값으로 삼는가"는 업무 규칙이라 값의 정본은
+            # domain/models/control/values/default_control_policy.py가 쥔다. 이 쓰기가
+            # 원자적이어야 한다는 이유만으로 리포지토리가 남아 값을 참조·삽입한다.
             session.execute(
                 control_policies.insert().values(
                     id=str(uuid7()),
                     store_id=store_id,
                     aircon_id=None,
-                    name="Dashboard Default Policy",
-                    mode="AUTO_CONTROL",
-                    status="ACTIVE",
-                    min_target_temp=Decimal("24.00"),
-                    max_target_temp=Decimal("26.00"),
-                    default_target_temp=Decimal("25.00"),
-                    temperature_deadband_c=Decimal("0.50"),
-                    min_command_interval_seconds=300,
-                    business_hours_only=True,
+                    name=DEFAULT_POLICY_NAME,
+                    mode=DEFAULT_POLICY_MODE,
+                    status=DEFAULT_POLICY_STATUS,
+                    min_target_temp=DEFAULT_MIN_TARGET_TEMP_C,
+                    max_target_temp=DEFAULT_MAX_TARGET_TEMP_C,
+                    default_target_temp=DEFAULT_TARGET_TEMP_C,
+                    temperature_deadband_c=DEFAULT_TEMPERATURE_DEADBAND_C,
+                    min_command_interval_seconds=DEFAULT_MIN_COMMAND_INTERVAL_SECONDS,
+                    business_hours_only=DEFAULT_BUSINESS_HOURS_ONLY,
                     parameters={"source": "dashboard_store_create"},
                 )
             )
@@ -173,6 +194,12 @@ class PostgresStoreRepository(StoreRepository):
                 stores.c.status,
                 # BE7: ONLINE이라도 last_seen이 임계보다 오래되면 online에서 제외 (표시만)
                 # 허브는 heartbeat(5분 주기) 기준 임계, 노드는 센서 리포트 기준 임계
+                #
+                # 잔류(질의 조건, D-store): 판정 자체(threshold 비교)는 get_store_detail처럼
+                # OfflineStatusService로 옮기지 않는다 — 이건 매장 "목록" 전체에 대한
+                # COUNT...FILTER 집계라, 판정을 Python으로 빼려면 전 매장의 허브·노드
+                # 행을 전부 읽어와 앱에서 세야 한다(지금은 매장당 집계 두 숫자만 온다).
+                # 가져오는 행 수가 매장 수 × 평균 허브/노드 수만큼 폭증한다.
                 func.count(hubs.c.id.distinct())
                 .filter(
                     hubs.c.status == "ONLINE",
@@ -337,28 +364,22 @@ class PostgresStoreRepository(StoreRepository):
                 .all()
             )
 
-            # BE7: lazy 오프라인 표시 (DB status 불변) — 허브는 heartbeat(5분 주기) 기준 임계로 판정
+            # 회수(D-store): 오프라인 lazy 판정(BE7)은 원래 여기 CASE로 SQL에 있었다.
+            # get_store_detail은 이미 매장 하나의 허브·노드만(행 수가 SQL 조건과 무관하게
+            # 고정) 개별 행으로 가져오므로 — list_store_summaries의 집계 COUNT...FILTER와
+            # 달리 — 판정을 밖으로 빼도 가져오는 행 수가 그대로다. 그래서 raw status·
+            # created_at만 select하고, 표시용 상태는 아래에서 OfflineStatusService(선례:
+            # postgres_device_repository.py의 _hub/_node)로 판정한다. DB status는 여전히
+            # 불변 — 이 값은 응답 조립용 파생값일 뿐 UPDATE하지 않는다.
             hubs = (
                 session.execute(
                     select(
                         hubs_t.c.id.cast(Text).label("id"),
                         hubs_t.c.name,
-                        case(
-                            (
-                                and_(
-                                    hubs_t.c.status == "ONLINE",
-                                    func.coalesce(hubs_t.c.last_seen_at, hubs_t.c.created_at)
-                                    < func.now()
-                                    - func.make_interval(
-                                        0, 0, 0, 0, 0, 0, self.hub_offline_threshold_seconds
-                                    ),
-                                ),
-                                "OFFLINE",
-                            ),
-                            else_=hubs_t.c.status,
-                        ).label("status"),
+                        hubs_t.c.status,
                         hubs_t.c.firmware_version,
                         hubs_t.c.last_seen_at,
+                        hubs_t.c.created_at,
                     )
                     .where(hubs_t.c.store_id == store_id)
                     .order_by(hubs_t.c.name)
@@ -367,7 +388,6 @@ class PostgresStoreRepository(StoreRepository):
                 .all()
             )
 
-            # BE7: lazy 오프라인 표시 (DB status 불변)
             nodes = (
                 session.execute(
                     select(
@@ -376,22 +396,10 @@ class PostgresStoreRepository(StoreRepository):
                         nodes_t.c.hub_id.cast(Text).label("hub_id"),
                         nodes_t.c.name,
                         nodes_t.c.node_type,
-                        case(
-                            (
-                                and_(
-                                    nodes_t.c.status == "ONLINE",
-                                    func.coalesce(nodes_t.c.last_seen_at, nodes_t.c.created_at)
-                                    < func.now()
-                                    - func.make_interval(
-                                        0, 0, 0, 0, 0, 0, self.device_offline_threshold_seconds
-                                    ),
-                                ),
-                                "OFFLINE",
-                            ),
-                            else_=nodes_t.c.status,
-                        ).label("status"),
+                        nodes_t.c.status,
                         nodes_t.c.firmware_version,
                         nodes_t.c.last_seen_at,
+                        nodes_t.c.created_at,
                     )
                     .select_from(nodes_t.join(aircons_t, aircons_t.c.id == nodes_t.c.aircon_id))
                     .where(aircons_t.c.store_id == store_id)
@@ -433,6 +441,9 @@ class PostgresStoreRepository(StoreRepository):
             for owner in owner_rows
         ]
 
+        # 오프라인 lazy 판정 기준 시각 — 앱 서버 시각(device 저장소 precedent와 동일).
+        now = datetime.now(timezone.utc)
+
         return StoreDetailView(
             id=store["id"],
             name=store["name"],
@@ -467,7 +478,13 @@ class PostgresStoreRepository(StoreRepository):
                 HubView(
                     id=row["id"],
                     name=row["name"],
-                    status=row["status"],
+                    status=OfflineStatusService.effective_status(
+                        row["status"],
+                        row["last_seen_at"],
+                        row["created_at"],
+                        now,
+                        self.hub_offline_threshold_seconds,
+                    ),
                     firmware_version=row["firmware_version"],
                     last_seen_at=_iso_or_none(row["last_seen_at"]),
                 )
@@ -480,7 +497,13 @@ class PostgresStoreRepository(StoreRepository):
                     hub_id=row["hub_id"],
                     name=row["name"],
                     node_type=row["node_type"],
-                    status=row["status"],
+                    status=OfflineStatusService.effective_status(
+                        row["status"],
+                        row["last_seen_at"],
+                        row["created_at"],
+                        now,
+                        self.device_offline_threshold_seconds,
+                    ),
                     firmware_version=row["firmware_version"],
                     last_seen_at=_iso_or_none(row["last_seen_at"]),
                 )
@@ -574,6 +597,13 @@ class PostgresStoreRepository(StoreRepository):
         # 관련 control 저장소는 작업 R·L에서 대부분 철거돼, 프로덕션에서 이 슬라이스를
         # 읽고 쓰는 것이 store뿐이다 — dev_seed.py 의 upsert 는 dev 전용이라 뺀다).
         # 그래서 옮기지 않았다.
+        #
+        # 잔류(원자성, D-store): default_target_temp의 greatest(min, least(default, max))
+        # 클램프는 업무 규칙("목표 온도는 항상 새 범위 안에 있어야 한다")이지만 SQL 밖으로
+        # 빼지 않는다 — 클램프가 현재 저장된 default_target_temp를 입력으로 쓰는데, 그
+        # 값을 먼저 SELECT한 뒤 Python에서 계산해 다시 UPDATE하면 두 스텝 사이에 동시
+        # 갱신이 끼어들 수 있다(행 잠금 없이 read-then-write). 한 UPDATE 문 안에서
+        # DB가 현재 값을 읽고 계산하고 쓰는 걸 한 번에 하면 그 경쟁이 없다.
         control_policies = ControlPolicyRow.__table__
         with self.session_factory() as session:
             row = (
@@ -668,19 +698,23 @@ class PostgresStoreRepository(StoreRepository):
             .lateral("latest_sensor")
         )
 
-        # FIXME(store 규칙 회수): "자동제어 중지 요청이 30분간 유효하다"는 도메인
-        #   규칙이 SQL 문자열 안에 있다. 이 값을 설명하는 문장이 코드·docs·spec
-        #   어디에도 없어(전체 grep 0건) 리팩터가 임의로 정할 수 없다.
+        # FIXME(store 규칙 회수, 부분 처리): "자동제어 중지 요청이 N분간 유효하다"는
+        #   도메인 규칙이 SQL 문자열 안에 있(었)다. 이 값을 설명하는 문장이 코드·docs·spec
+        #   어디에도 없어(전체 grep 0건) "30분"이라는 숫자 자체의 타당성은 여전히 미해결
+        #   이다 — 리팩터가 임의로 정할 수 없다. 결정된 것은 "환경변수로 뺀다"는 조치뿐
+        #   이라(TEMPIO_STORE_PAUSE_AUTOMATION_WINDOW_MINUTES) 하드코딩 30을
+        #   self.pause_automation_window_minutes(생성자 주입, 기본값 30 유지)로 바꿨다.
         #   지금 안 터지는 건 제어가 기동하지 않아(main.py:76) 중지 요청의
         #   만료가 실제 냉방 동작으로 이어지지 않기 때문이다 — 제어를 켜는 순간
         #   "사장님이 누른 중지가 언제 풀리는가"가 곧바로 체감된다.
-        #   ⚠️ 착수 전 제품 확인 필요(왜 30분인가).
+        #   ⚠️ 착수 전 제품 확인 필요(왜 N분인가) — 미해결로 남긴다.
         latest_pause = (
             select(comfort_feedback.c.created_at)
             .where(
                 comfort_feedback.c.store_id == stores.c.id,
                 comfort_feedback.c.feedback_type == "PAUSE_AUTOMATION",
-                comfort_feedback.c.created_at >= func.now() - func.make_interval(0, 0, 0, 0, 0, 30),
+                comfort_feedback.c.created_at
+                >= func.now() - func.make_interval(0, 0, 0, 0, 0, self.pause_automation_window_minutes),
             )
             .order_by(comfort_feedback.c.created_at.desc(), comfort_feedback.c.id.desc())
             .limit(1)
@@ -722,6 +756,19 @@ class PostgresStoreRepository(StoreRepository):
             .lateral("ac_stats")
         )
 
+        # 보고(D-store ③, 병합 보류): 이 SUM은 postgres_insights_repository.py의
+        # get_dashboard_savings_estimate_inputs + SavingsEstimateService(정본, SAVING_ACTIONS
+        # = {"COOL_OFF","FAN_ONLY"})와 절감 산정 규칙이 갈라져 있다 — 여기만
+        # rated_kw IS NOT NULL 을 SQL에서 걸러 부분합을 내는데, SavingsEstimateService는
+        # 후보 중 하나라도 avoided_runtime_min·rated_kw가 없으면 전체를
+        # confidence="insufficient_data"(수치 전부 None)로 반환한다(all-or-nothing).
+        # rated_kw는 nullable이라(orm/device.py) 두 경로가 실제로 다른 숫자를 낼 수 있다.
+        # 다만 아래 SELECT가 채우는 StoreStatusSnapshotView.rated_power_kw·
+        # avoided_runtime_min은 현재 어떤 usecase/router도 읽지 않는다(실측: get_store_
+        # status_snapshot_usecase.py의 savings_estimate 응답 조각은 insights_repository +
+        # SavingsEstimateService 경로만 쓴다) — 죽은 계산이라 사용자에게 보이는 숫자가
+        # 갈리는 중은 아니다. 그래도 "어느 쪽이 정답이냐"는 제품 판단이 필요해 합치지
+        # 않고 보고만 한다(그르게 합치면 dead였던 값이 조용히 살아날 수 있다).
         savings_aircons = aircons.alias("a")
         savings_cd = control_decisions.alias("cd")
         savings_dc = device_commands.alias("dc")
@@ -864,6 +911,12 @@ class PostgresStoreRepository(StoreRepository):
         """stores.schedule JSONB 조회 → StoreSchedule 반환.
         매장 없음 → None. 깨진 JSONB → ValidationError 잡아 StoreSchedule() 강하 + 에러 로그.
         """
+        # 판정(D-store, 파싱 실패 삼킴): 의도된 관용(strict write / lenient read, 파일 내
+        # get_store_settings·_mobile_temperature_range_or_none과 같은 원칙)이다 — 사고가
+        # 아니다. 쓰기(save_store_schedule)는 이미 검증된 StoreSchedule 도메인 객체만
+        # 받으므로 정상 경로에서 깨진 JSONB가 새로 생기지 않는다. null·비dict·검증 실패는
+        # 전부 레거시/외부 변조 방어용이라, 조회를 500으로 죽이는 대신 에러 로그를 남기고
+        # 빈 StoreSchedule()로 내려간다 — 그대로 두고 이유만 밝힌다.
         stores = StoreRow.__table__
         with self.session_factory() as session:
             row = session.execute(select(stores.c.schedule).where(stores.c.id == store_id)).mappings().first()
@@ -946,6 +999,12 @@ class PostgresStoreRepository(StoreRepository):
         try:
             return StoreSchedule.model_validate(data)
         except ValidationError as exc:
+            # 판정(D-store, 파싱 실패 삼킴): 쓰기 자체는 이미 성공했다(위 UPDATE·commit).
+            # 이 실패는 "RETURNING으로 되읽은 값을 재검증"하는 방어적 이중 확인 단계일
+            # 뿐이라, 실패해도 쓰기를 롤백하거나 예외를 전파하지 않는다 — 이미 검증을
+            # 통과해 들어온 입력 schedule(파라미터) 객체를 그대로 돌려주는 게 안전하고
+            # 정확하다(그 값이 곧 방금 직렬화해 저장한 값이다). get_store_schedule과 같은
+            # strict write / lenient read 원칙의 쓰기측 대응 — 사고가 아니라 의도다.
             _logger.error(
                 "save_store_schedule: post-write validate failed for store %s: %s",
                 store_id,

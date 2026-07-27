@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
 from app.common.dependencies import get_dashboard_admin_session, get_update_aircon_usecase
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, DashboardErrorCode, DeviceErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.adapters.inbound.dto.dashboard_request import UpdateAirconRequest
@@ -285,7 +285,7 @@ class TestPostgresUpdateAirconDynamicSet:
 
         with pytest.raises(AppException) as exc:
             repo.update_aircon(store_id, aircon_id, {"name": "이름"})
-        assert exc.value.error_code == DashboardErrorCode.AIRCON_NOT_FOUND
+        assert exc.value.error_code == DeviceErrorCode.AIRCON_NOT_FOUND
 
     def test_unrelated_integrity_error_is_reraised_not_409(self):
         """FK 등 다른 제약 위반은 AppException으로 변환하지 않고 그대로 전파한다."""

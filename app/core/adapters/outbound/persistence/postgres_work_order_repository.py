@@ -9,7 +9,7 @@ raw SQL로 수행하며, 다중 row 삽입과 터미널 전이+매장 승격 같
 - 완료/취소의 터미널 전이를 FOR UPDATE로 직렬화하고, 완료 시 매장을 조건 승격
 
 주요 협력자: read model(WorkOrderDetailView/SummaryView/DeviceView/CloseResultView),
-공통 에러(AppException·DashboardErrorCode), 외부 인프라(SQLAlchemy sessionmaker, uuid7).
+공통 에러(AppException·DeviceErrorCode), 외부 인프라(SQLAlchemy sessionmaker, uuid7).
 """
 
 from datetime import date
@@ -20,7 +20,7 @@ from sqlalchemy import case, func, insert, literal, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, DeviceErrorCode
 from app.core.adapters.outbound.persistence.orm.device import HubRow, NodeRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.orm.work_order import (
@@ -124,7 +124,7 @@ class PostgresWorkOrderRepository:
                 )
                 # SELECT가 0행이면 INSERT도 0행 → RETURNING도 0행 — 검증-후-삭제된 허브. 커밋 대신 예외로 롤백.
                 if result.first() is None:
-                    raise AppException(DashboardErrorCode.HUB_NOT_FOUND)
+                    raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
             for node_id in node_ids:
                 result = session.execute(
                     insert(WorkOrderDeviceRow)
@@ -142,7 +142,7 @@ class PostgresWorkOrderRepository:
                     .returning(WorkOrderDeviceRow.id)
                 )
                 if result.first() is None:
-                    raise AppException(DashboardErrorCode.NODE_NOT_FOUND)
+                    raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
             # engine.begin()의 자동 커밋과 달리 Session은 명시 커밋해야 쓰기가 살아남는다
             # (예외 발생 시엔 커밋 전에 with 종료 → Session.close()의 rollback으로 전체 롤백).
             session.commit()

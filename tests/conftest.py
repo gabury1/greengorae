@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.domain.models.device.hub import Hub
@@ -191,7 +191,7 @@ class FakeDeviceRepository(DeviceRepository):
     def update_aircon(self, store_id: UUID, aircon_id: UUID, fields: dict) -> Aircon:
         aircon = self.aircons.get(aircon_id)
         if aircon is None or aircon.store_id != store_id:
-            raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
+            raise AppException(DeviceErrorCode.AIRCON_NOT_FOUND)
         data = aircon.model_dump()
         for key in ("name", "brand", "model", "install_location"):
             if key in fields:

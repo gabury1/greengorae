@@ -79,6 +79,11 @@ class PostgresSchemaReadiness:
                         }
                     },
                 )
+                # D-device(D29) 대상 검토: 이 예외는 업무 판정이 아니라 인프라 상태(스키마
+                # 부재)의 fail-fast다. InfraErrorCode도 채널 어휘가 아니고, 호출자는 HTTP
+                # 요청이 아니라 container.build_app_container()(기동 시퀀스)다 — 여기서 던지면
+                # main.py의 lifespan이 앱 기동 자체를 실패시킬 뿐, error_handler.py의 HTTP
+                # 응답 경로에는 닿지 않는다. 그래서 이 자리는 대상에서 제외한다.
                 from app.common.error import AppException, InfraErrorCode
 
                 raise AppException(InfraErrorCode.DB_NOT_READY)

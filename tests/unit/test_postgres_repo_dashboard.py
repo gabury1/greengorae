@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy.dialects import postgresql
@@ -230,13 +231,22 @@ def test_store_summaries_use_hub_threshold_for_hub_and_node_threshold_for_node()
     assert "make_interval(0, 0, 0, 0, 0, 0, 900)" not in node_clause
 
 
-def test_store_detail_uses_hub_threshold_for_hub_case_and_node_threshold_for_node():
-    """매장 상세도 목록과 동일 — 허브 status CASE는 heartbeat 기준 허브 임계,
-    노드 status CASE는 센서 리포트 기준 노드 임계를 각자 바인딩해야 한다.
+def test_store_detail_uses_hub_threshold_for_hub_and_node_threshold_for_node():
+    """매장 상세도 목록과 동일 — 허브 status는 heartbeat 기준 허브 임계로, 노드
+    status는 센서 리포트 기준 노드 임계로 각각 판정해야 한다.
 
-    허브 CASE가 노드 임계(90초)를 쓰면 heartbeat-only 허브(5분 주기)가
-    상세 화면에서 상시 OFFLINE으로 표시된다.
+    D-store 회수: 판정이 SQL CASE에서 OfflineStatusService(선례: postgres_
+    device_repository.py의 _hub/_node)로 옮겨갔다 — get_store_detail은 매장
+    하나의 허브·노드 개별 행만 가져오므로(목록의 COUNT...FILTER 집계와 달리)
+    판정을 밖으로 빼도 가져오는 행 수가 그대로다. 그래서 이 테스트도 SQL 문자열
+    검증 대신 실제 반환 status 값으로 검증한다(test_device_offline_display.py와
+    같은 계열).
+
+    허브가 노드 임계(90초)를 쓰면 heartbeat-only 허브(5분 주기)가 상세 화면에서
+    상시 OFFLINE으로 표시된다 — 반대로 노드가 허브 임계(900초)를 쓰면 죽은 센서
+    노드가 15분 가까이 ONLINE으로 잘못 표시된다.
     """
+    now = datetime.now(timezone.utc)
     store_row = {
         "id": "store-1",
         "name": "매장",
@@ -245,8 +255,43 @@ def test_store_detail_uses_hub_threshold_for_hub_case_and_node_threshold_for_nod
         "store_type": "CAFE",
         "status": "ACTIVE",
     }
-    # 첫 execute(매장 조회)만 row 반환 — 이후 쿼리는 빈 결과로 충분
-    db = FakeDb(results=[FakeResult([store_row])])
+    # 노드 임계(90초) 기준으로는 이미 OFFLINE, 허브 임계(900초) 기준으로는 아직 ONLINE.
+    stale_for_node_but_fresh_for_hub = now - timedelta(seconds=600)
+    hub_row = {
+        "id": "hub-1",
+        "name": "허브",
+        "status": "ONLINE",
+        "firmware_version": "1.0.0",
+        "last_seen_at": stale_for_node_but_fresh_for_hub,
+        "created_at": now - timedelta(days=1),
+    }
+    # 허브 임계(900초) 기준으로는 아직 ONLINE, 노드 임계(90초) 기준으로는 이미 OFFLINE.
+    stale_for_node = now - timedelta(seconds=120)
+    node_row = {
+        "id": "node-1",
+        "aircon_id": "aircon-1",
+        "hub_id": "hub-1",
+        "name": "센서",
+        "node_type": "SENSOR_NODE",
+        "status": "ONLINE",
+        "firmware_version": "1.0.0",
+        "last_seen_at": stale_for_node,
+        "created_at": now - timedelta(days=1),
+    }
+
+    # get_store_detail의 execute() 순서: store → latest_sensor → owner_rows →
+    # aircons → hubs → nodes → policy. 결과 큐를 그 순서에 맞춰 채운다.
+    db = FakeDb(
+        results=[
+            FakeResult([store_row]),
+            FakeResult([]),
+            FakeResult([]),
+            FakeResult([]),
+            FakeResult([hub_row]),
+            FakeResult([node_row]),
+            FakeResult([]),
+        ]
+    )
     repo = PostgresStoreRepository(
         db,
         device_offline_threshold_seconds=90,
@@ -256,18 +301,7 @@ def test_store_detail_uses_hub_threshold_for_hub_case_and_node_threshold_for_nod
     detail = repo.get_store_detail("store-1")
 
     assert detail is not None
-    # ORM 전환 후 threshold는 CASE WHEN 안의 func.make_interval(...) 리터럴이라
-    # (구 raw text()의 :hub_offline_threshold/:offline_threshold 이름이 없다),
-    # postgresql 리터럴 컴파일로 각 statement의 실제 값을 확인한다.
-    hub_idx = next(i for i, (sql, _params) in enumerate(db.calls) if "from hubs" in sql.lower())
-    node_idx = next(i for i, (sql, _params) in enumerate(db.calls) if "from nodes" in sql.lower())
-    hub_sql = _pg_literal_sql(db.statements[hub_idx])
-    node_sql = _pg_literal_sql(db.statements[node_idx])
-
-    # 허브 CASE는 허브 임계(900)만 사용 (노드 임계 혼입 금지)
-    assert "make_interval(0, 0, 0, 0, 0, 0, 900)" in hub_sql
-    assert "make_interval(0, 0, 0, 0, 0, 0, 90)" not in hub_sql
-
-    # 노드 CASE는 노드 임계(90)만 사용
-    assert "make_interval(0, 0, 0, 0, 0, 0, 90)" in node_sql
-    assert "make_interval(0, 0, 0, 0, 0, 0, 900)" not in node_sql
+    # 허브는 허브 임계(900)로 판정 — 노드 임계(90)를 썼다면 OFFLINE이 됐을 경과 시간인데도 ONLINE.
+    assert detail.hubs[0].status == "ONLINE"
+    # 노드는 노드 임계(90)로 판정 — 허브 임계(900)를 썼다면 ONLINE으로 남았을 경과 시간인데도 OFFLINE.
+    assert detail.nodes[0].status == "OFFLINE"

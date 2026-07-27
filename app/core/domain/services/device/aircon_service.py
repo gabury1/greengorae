@@ -6,13 +6,13 @@
   - ports.DeviceRepository : 에어컨 영속화·조회 통로(구현은 outbound 어댑터가 주입).
   - ports.StoreRepository : 매장 존재 확인 전용 통로.
   - domain.models.device.aircon.Aircon / composite.AirconWithNodesView : 반환 도메인 타입.
-  - common.error.AppException/DashboardErrorCode : 검증 실패를 도메인 무관 에러코드로 표현.
+  - common.error.AppException/DeviceErrorCode/StoreErrorCode : 검증 실패를 도메인 에러코드로 표현.
 """
 
 from decimal import Decimal
 from uuid import UUID
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.domain.models.device.aircon import Aircon
 from app.core.ports.contracts.composite import AirconWithNodesView
 from app.core.ports.repositories.device_repository import DeviceRepository
@@ -38,7 +38,7 @@ class AirconService:
         # 무결성은 DB FK(fk_aircons_store_id_stores)가 지킨다 — 여기서 선검증하는 건
         # IntegrityError(500) 대신 STORE_NOT_FOUND(404)를 주기 위해서다.
         if not self.store_repository.store_exists(store_id):
-            raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
+            raise AppException(StoreErrorCode.STORE_NOT_FOUND)
         return self.device_repository.insert_aircon(
             store_id,
             name,
@@ -52,13 +52,13 @@ class AirconService:
     def update(self, store_id: UUID, aircon_id: UUID, fields: dict) -> Aircon:
         # store_id로 스코프한 조회 — 다른 매장의 에어컨을 수정하지 못하도록 소유권 경계 검증.
         if self.device_repository.find_aircon(store_id, aircon_id) is None:
-            raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
+            raise AppException(DeviceErrorCode.AIRCON_NOT_FOUND)
         return self.device_repository.update_aircon(store_id, aircon_id, fields)
 
     def delete(self, store_id: UUID, aircon_id: UUID) -> None:
         # 삭제도 매장 스코프로 존재확인 후 진행(타 매장 리소스 삭제 차단).
         if self.device_repository.find_aircon(store_id, aircon_id) is None:
-            raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
+            raise AppException(DeviceErrorCode.AIRCON_NOT_FOUND)
         self.device_repository.delete_aircon(aircon_id)
 
     def get_detail(self, store_id: UUID, aircon_id: UUID) -> AirconWithNodesView | None:

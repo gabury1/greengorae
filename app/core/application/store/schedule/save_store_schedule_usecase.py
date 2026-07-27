@@ -6,7 +6,7 @@
 import logging
 from datetime import datetime, timezone
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, StoreErrorCode
 from app.core.domain.models.store.values.schedule import StoreSchedule
 from app.core.domain.services.store_schedule_service import strip_past_special_days
 from app.core.ports.repositories.store_repository import StoreRepository
@@ -27,7 +27,7 @@ class SaveStoreScheduleUsecase:
         removed_past_special_days = len(schedule.operating.special_days) - len(cleaned.operating.special_days)
         saved = self.store_repository.save_store_schedule(store_id, cleaned)
         if saved is None:
-            raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
+            raise AppException(StoreErrorCode.STORE_NOT_FOUND)
         logger.info(
             "매장 스케줄 저장",
             extra={

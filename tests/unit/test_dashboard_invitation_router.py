@@ -9,7 +9,7 @@ from app.common.dependencies import (
     get_dashboard_admin_session,
     get_revoke_store_invitation_usecase,
 )
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, MemberErrorCode, StoreErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.ports.repositories.auth_repository import StoreInvitationIssued, StoreInvitationRevoked
@@ -168,7 +168,7 @@ def test_issue_invitation_non_uuid_store_id_returns_422():
 
 
 def test_issue_invitation_not_connectable_store_returns_409():
-    usecase = FakeCreateStoreInvitationUsecase(error=AppException(DashboardErrorCode.STORE_NOT_CONNECTABLE))
+    usecase = FakeCreateStoreInvitationUsecase(error=AppException(MemberErrorCode.STORE_NOT_CONNECTABLE))
     client = build_client(usecase)
 
     response = client.post(f"/api/v1/dashboard/stores/{STORE_ID}/invitations")
@@ -178,7 +178,7 @@ def test_issue_invitation_not_connectable_store_returns_409():
 
 
 def test_issue_invitation_rate_limited_returns_429():
-    usecase = FakeCreateStoreInvitationUsecase(error=AppException(DashboardErrorCode.INVITATION_RATE_LIMITED))
+    usecase = FakeCreateStoreInvitationUsecase(error=AppException(MemberErrorCode.INVITATION_RATE_LIMITED))
     client = build_client(usecase)
 
     response = client.post(f"/api/v1/dashboard/stores/{STORE_ID}/invitations")
@@ -215,7 +215,7 @@ def test_delete_invitation_revokes_active_owner_key():
 
 def test_delete_invitation_unknown_store_returns_404():
     issue_usecase = FakeCreateStoreInvitationUsecase()
-    revoke_usecase = FakeRevokeStoreInvitationUsecase(error=AppException(DashboardErrorCode.STORE_NOT_FOUND))
+    revoke_usecase = FakeRevokeStoreInvitationUsecase(error=AppException(StoreErrorCode.STORE_NOT_FOUND))
     client = build_client(issue_usecase, revoke_usecase)
 
     response = client.delete(f"/api/v1/dashboard/stores/{STORE_ID}/invitations")

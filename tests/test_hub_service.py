@@ -1,7 +1,7 @@
 import pytest
 from uuid import uuid4
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.domain.services.device.hub_service import HubService
 from tests.conftest import make_hub, make_node, make_aircon
 
@@ -29,7 +29,7 @@ class TestHubService:
         with pytest.raises(AppException) as exc_info:
             hub_service.register("FF:FF:FF:FF:FF:FF", store_id, "없는 허브")
 
-        assert exc_info.value.error_code == DashboardErrorCode.HUB_NOT_UNREGISTERED
+        assert exc_info.value.error_code == DeviceErrorCode.HUB_NOT_UNREGISTERED
 
     def test_register_hub_already_registered(self, hub_service: HubService, fake_repo, fake_store_repo):
         """이미 다른 매장에 등록된 허브를 등록하면 HUB_ALREADY_REGISTERED 에러 (409)."""
@@ -44,7 +44,7 @@ class TestHubService:
         with pytest.raises(AppException) as exc_info:
             hub_service.register("AA:BB:CC:DD:EE:00", store_id, "허브 재등록 시도")
 
-        assert exc_info.value.error_code == DashboardErrorCode.HUB_ALREADY_REGISTERED
+        assert exc_info.value.error_code == DeviceErrorCode.HUB_ALREADY_REGISTERED
 
     def test_register_hub_store_not_found(self, hub_service: HubService, fake_repo, fake_store_repo):
         """존재하지 않는 매장에 허브를 등록하면 STORE_NOT_FOUND.
@@ -62,7 +62,7 @@ class TestHubService:
         with pytest.raises(AppException) as exc_info:
             hub_service.register("AA:BB:CC:DD:EE:00", store_id, "고아 허브")
 
-        assert exc_info.value.error_code == DashboardErrorCode.STORE_NOT_FOUND
+        assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
         # 검증 실패 시 store_id가 박히지 않아야(고아 미생성)
         assert fake_repo.hubs[hub.id].store_id is None
 
@@ -114,7 +114,7 @@ class TestHubService:
         with pytest.raises(AppException) as exc_info:
             hub_service.unregister(uuid4(), store_id)
 
-        assert exc_info.value.error_code == DashboardErrorCode.HUB_NOT_FOUND
+        assert exc_info.value.error_code == DeviceErrorCode.HUB_NOT_FOUND
 
     def test_unregister_hub_no_nodes(self, hub_service: HubService, fake_repo, fake_store_repo):
         """소속 노드가 없는 허브를 해제하면 store_id가 None이 되고 반환값은 0."""

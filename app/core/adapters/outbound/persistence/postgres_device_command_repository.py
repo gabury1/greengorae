@@ -232,8 +232,9 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
     ) -> ManualControlRecordsView:
         target = self.get_dashboard_manual_control_target(store_id, aircon_id)
         if target is None:
-            from app.common.error import AppException, DashboardErrorCode
-
+            # usecase(ManualControlUsecase.execute)가 같은 조회로 이미 존재를 확인했으므로,
+            # 여기서 다시 None이면 그 확인과 이 트랜잭션 사이의 TOCTOU(대상이 방금
+            # 오프라인/삭제)다 — usecase가 던지는 것과 동일 코드로 맞춘다.
             raise AppException(DashboardErrorCode.DASHBOARD_AIRCON_NOT_FOUND)
 
         dashboard_ac_control_requests = DashboardAcControlRequestRow.__table__

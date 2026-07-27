@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     # heartbeat는 QoS0라 1회 유실이 정상 범주 — 최소 2주기+여유를 둬야
     # OFFLINE 깜빡임이 없다. (조회 시 표시만, DB 불변)
     hub_offline_threshold_seconds: int = 900
+    # 자동제어 중지 요청(PAUSE_AUTOMATION)이 매장 현황 조회에서 "최근 중지"로 반영되는
+    # 유효 창(분). 이 30이라는 값 자체의 근거는 코드·docs 어디에도 없다(D-store 실측) —
+    # 환경변수로 뺀 것은 운영 조정을 가능하게 하려는 조치일 뿐, 숫자의 타당성 문제는
+    # 그대로 미해결이다.
+    store_pause_automation_window_minutes: int = 30
     # --- qp/자동제어 킬스위치 잔재 (TG-222 qp 삭제 이후에도 회귀가드 목적 유지) ---
     # 자동제어 자체가 삭제됐으므로 더 이상 아무것도 게이팅하지 않지만,
     # compose.prod.yaml + test_production_auto_control_disabled.py가 "자동제어가

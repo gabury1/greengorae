@@ -8,13 +8,13 @@
 주요 협력자:
   - 포트: DeviceRepository (노드/에어컨/허브 조회 및 노드-에어컨 매핑 갱신).
   - 도메인: Node 모델.
-  - 크로스커팅: AppException/DashboardErrorCode(에러 규약), 감사 로깅(_obs audit).
+  - 크로스커팅: AppException/DeviceErrorCode(에러 규약), 감사 로깅(_obs audit).
 """
 
 import logging
 from uuid import UUID
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.node import Node
 from app.core.domain.services.device.pairing_service import PairingService
 from app.core.ports.repositories.device_repository import DeviceRepository
@@ -66,11 +66,11 @@ class NodeService:
     def unpair(self, node_id: UUID, aircon_id: UUID) -> None:
         node = self.device_repository.find_node(node_id)
         if node is None:
-            raise AppException(DashboardErrorCode.NODE_NOT_FOUND)
+            raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
         # '이 에어컨에 물려있지 않은' 노드를 떼려는 요청도 NOT_FOUND로 통일 처리.
         # (관계가 없으면 "떼어낼 대상 자체가 없다"고 보아 별도 에러코드를 두지 않음)
         if node.aircon_id != aircon_id:
-            raise AppException(DashboardErrorCode.NODE_NOT_FOUND)
+            raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
         self.device_repository.update_node_aircon(node_id, None)
 
     def unpair_slot(self, aircon_id: UUID, node_type: str) -> None:

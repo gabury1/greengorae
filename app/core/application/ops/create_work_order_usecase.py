@@ -8,14 +8,14 @@
   - StoreRepository (포트): 매장 존재 확인
   - WorkOrderRepository (포트): 작업서+장치 스냅샷을 단일 트랜잭션으로 생성
   - WorkOrderDetailView (도메인 모델): 생성 결과 반환 타입
-  - AppException/DashboardErrorCode (공통): 검증 실패를 계약된 에러로 표현
+  - AppException/DashboardErrorCode/DeviceErrorCode/StoreErrorCode (공통): 검증 실패를 계약된 에러로 표현
 """
 
 from datetime import date
 from typing import Optional
 from uuid import UUID
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, DashboardErrorCode, DeviceErrorCode, StoreErrorCode
 from app.core.ports.contracts.work_order import WorkOrderDetailView
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.store_repository import StoreRepository
@@ -56,7 +56,7 @@ class CreateWorkOrderUsecase:
     ) -> WorkOrderDetailView:
         # 매장 먼저 확인 — 뒤 장치 검증이 '해당 매장 소속' 기준이므로 매장이 선결 조건.
         if not self._stores.store_exists(store_id):
-            raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
+            raise AppException(StoreErrorCode.STORE_NOT_FOUND)
 
         # dict.fromkeys: 입력 순서를 보존하면서 중복 id 제거(같은 장치 두 번 매핑 방지).
         hub_ids = list(dict.fromkeys(hub_ids))
@@ -68,7 +68,7 @@ class CreateWorkOrderUsecase:
         for hub_id in hub_ids:
             hub = self._devices.find_hub_by_id(hub_id)
             if hub is None:
-                raise AppException(DashboardErrorCode.HUB_NOT_FOUND)
+                raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
             # 타 매장 허브를 이 매장 작업서에 끌어오는 것 차단(소속 경계 강제).
             if hub.store_id != store_id:
                 raise AppException(DashboardErrorCode.WORK_ORDER_DEVICE_NOT_IN_STORE)
@@ -76,7 +76,7 @@ class CreateWorkOrderUsecase:
         for node_id in node_ids:
             node = self._devices.find_node(node_id)
             if node is None:
-                raise AppException(DashboardErrorCode.NODE_NOT_FOUND)
+                raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
             # 노드는 자체 store_id가 없어 소속 허브를 통해 매장 소속을 역추적한다.
             hub = self._devices.find_hub_by_id(node.hub_id)
             if hub is None or hub.store_id != store_id:

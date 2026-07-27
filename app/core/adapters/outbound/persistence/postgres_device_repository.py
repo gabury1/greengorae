@@ -13,7 +13,7 @@ from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, DashboardErrorCode, DeviceErrorCode
 from app.core.adapters.outbound.persistence.orm.device import (
     AirconRow,
     HubRow,
@@ -290,7 +290,7 @@ class PostgresDeviceRepository(DeviceRepository):
             #   바꾸면 이 분기 자체가 불필요해진다(UpdateAirconUsecase docstring 참조).
             existing = self.find_aircon(store_id, aircon_id)
             if existing is None:
-                raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
+                raise AppException(DeviceErrorCode.AIRCON_NOT_FOUND)
             return existing
         try:
             with self.session_factory() as session:
@@ -317,7 +317,7 @@ class PostgresDeviceRepository(DeviceRepository):
         if row is None:
             # 사전검증과 UPDATE 사이에 삭제/타 매장 이관된 경우(TOCTOU) — 500 대신 404.
             # WHERE에 store_id까지 걸려있어 소유권 경계가 원자적으로 보장된다.
-            raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
+            raise AppException(DeviceErrorCode.AIRCON_NOT_FOUND)
         return self._aircon(row)
 
     def delete_aircon(self, aircon_id: UUID) -> bool:

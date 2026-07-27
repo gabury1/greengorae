@@ -33,6 +33,23 @@ class PostgresAdminAuthRepository:
                     # 탈퇴/비활성 계정이 로그인 세션을 얻지 못하도록 SQL에서 걸러낸다.
                     # id는 원본 raw SQL의 `id::text`와 동일하게 CAST(... AS TEXT)로
                     # 포트 계약(`DashboardAdminSession.member_id: str`)을 맞춘다.
+                    #
+                    # D-auth 판정(잔류 — 인가 게이트, 이전 근거 정정):
+                    # (oauth_provider, oauth_subject)에는 orm/member.py:39의
+                    # `uq_members_oauth_identity` UNIQUE 제약이 있어 이 두 컬럼만으로
+                    # 걸러도 매칭 row는 애초에 최대 1개다 — "order_by 없는 limit(1)이
+                    # 다른 row를 대신 뽑는다"는 예전 근거는 틀렸다(실측: 동일 subject로
+                    # status=suspended row 하나를 넣고 위 필터를 뺀 조회를 해봐도
+                    # count=1, 다른 row가 섞여 들어올 여지 자체가 없다).
+                    # 그래도 이 필터를 SQL에 남기는 진짜 이유: 그 유일한 1행 자체가
+                    # 비활성·탈퇴·비관리자일 수 있고, 반환 타입
+                    # `DashboardAdminSession`(member_id, email만 보유 —
+                    # app/core/ports/external/dashboard_auth.py의 정의)이 status나
+                    # is_platform_admin을 실어 나르지 않는다. 필터를 빼서 도메인으로
+                    # 옮기면 도메인은 재검증에 필요한 필드 자체를 받지 못한다 — 이
+                    # SQL 필터가 이 인가 판정의 유일한 게이트이므로, 빼면 정지·탈퇴·
+                    # 비관리자 계정이 무조건 유효 admin 세션으로 통과한다(보안 회귀,
+                    # 응답 code가 바뀌는 수준이 아니라 인가 자체가 사라진다).
                     select(
                         cast(MemberRow.id, Text).label("member_id"),
                         MemberRow.email,
@@ -64,6 +81,12 @@ class PostgresAdminAuthRepository:
         pending_subject = f"pending:{email}"
         # 서브쿼리로 대상 1행을 확정(order by created_at, limit 1)한 뒤
         # 그 id만 update — 동명 pending 다수 시 가장 먼저 만든 하나만 바인딩.
+        #
+        # D-auth 판정(잔류·원자성): "가장 먼저 만든 pending 하나를 골라 그 자리에서
+        # 승격"이 SELECT와 UPDATE 두 문장이 아니라 서브쿼리 하나로 된 UPDATE 한
+        # 문장이다. 이걸 "먼저 조회 → 그 id로 별도 UPDATE" 두 왕복으로 도메인에
+        # 옮기면 조회와 갱신 사이에 그 row가 다른 요청에 의해 바뀌거나 없어질 수
+        # 있는 창이 열린다(TOCTOU) — 지금 형태는 그 창이 없다.
         target_id = (
             select(MemberRow.id)
             .where(
@@ -111,6 +134,14 @@ class PostgresAdminAuthRepository:
         """dev 모드용 — seed된 활성 platform admin 1명."""
         # OAuth 검증을 건너뛰는 개발 편의용. subject 조건 없이 활성 admin 중
         # 가장 먼저 만든 1명을 그냥 반환하므로 프로덕션 인증 경로와 혼용 금지.
+        #
+        # D-auth 판정(잔류·질의조건): 여기는 oauth_subject 필터가 아예 없으므로
+        # find_active_dashboard_admin_by_subject의 uq_members_oauth_identity 같은
+        # UNIQUE 스코핑이 걸리지 않는다 — 활성 필터를 빼면 order_by(created_at)만으로
+        # seed 데이터 중 탈퇴·비활성·비관리자 row가 실제로 여러 개 후보에 걸릴 수
+        # 있다(이 함수 자체의 근거이지, 위 함수의 근거를 그대로 가져온 것이 아니다).
+        # 반환 타입 DashboardAdminSession이 status/is_platform_admin을 안 실어 나른다는
+        # 점(위 함수와 공유하는 이유)도 함께 적용된다 — 도메인으로 옮기면 재검증 불가.
         with self.engine.connect() as conn:
             row = (
                 conn.execute(

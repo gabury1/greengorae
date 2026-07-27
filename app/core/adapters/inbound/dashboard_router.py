@@ -695,9 +695,9 @@ def get_aircon_detail(
 ):
     result = usecase.execute(store_id, aircon_id)
     if result is None:
-        from app.common.error import AppException, DashboardErrorCode
+        from app.common.error import AppException, DeviceErrorCode
 
-        raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
+        raise AppException(DeviceErrorCode.AIRCON_NOT_FOUND)
     return success(result)
 
 
@@ -785,9 +785,9 @@ def get_hub_detail(
 ):
     result = usecase.execute(store_id, hub_id)
     if result is None:
-        from app.common.error import AppException, DashboardErrorCode
+        from app.common.error import AppException, DeviceErrorCode
 
-        raise AppException(DashboardErrorCode.HUB_NOT_FOUND)
+        raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
     return success(result)
 
 

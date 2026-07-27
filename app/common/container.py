@@ -268,6 +268,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         session_factory,
         device_offline_threshold_seconds=settings.device_offline_threshold_seconds,
         hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
+        pause_automation_window_minutes=settings.store_pause_automation_window_minutes,
     )
     control_zone_repository = PostgresControlZoneRepository(session_factory)
     insights_repository = PostgresInsightsRepository(session_factory)

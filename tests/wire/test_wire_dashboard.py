@@ -59,7 +59,7 @@ from app.common.dependencies import (
     get_update_dashboard_user_usecase,
     get_work_order_detail_usecase,
 )
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, DashboardErrorCode, StoreErrorCode
 from app.core.application.control.get_control_status_usecase import ControlStatusResult
 from app.core.domain.models.auth.read_models import StoreInvitationIssued, StoreInvitationRevoked
 from app.core.domain.models.dashboard import DashboardManualControlResult, DashboardSavingsEstimate
@@ -952,7 +952,7 @@ def test_wire_dashboard_store_not_found_error(wire_app, client):
     stub(
         wire_app,
         get_dashboard_store_detail_usecase,
-        raises=AppException(DashboardErrorCode.STORE_NOT_FOUND),
+        raises=AppException(StoreErrorCode.STORE_NOT_FOUND),
     )
 
     response = client.get(f"{BASE}/stores/{STORE_ID}")
@@ -967,6 +967,117 @@ def test_wire_dashboard_aircon_not_found_error(wire_app, client):
     response = client.get(f"{BASE}/stores/{STORE_ID}/aircons/{AIRCON_ID}")
 
     assert_wire("dashboard_aircon_not_found", response, status_code=404)
+
+
+def test_wire_dashboard_create_aircon_name_taken_error(wire_app, client):
+    # halt 회귀 안전망: postgres_device_repository.insert_aircon이 uq_aircons_store_id_name
+    # 위반을 DASHBOARD_AIRCON_NAME_TAKEN(409)으로 승격하는 경로 — 코드 이름 자체가 응답 계약.
+    stub(
+        wire_app,
+        get_create_aircon_usecase,
+        raises=AppException(
+            DashboardErrorCode.DASHBOARD_AIRCON_NAME_TAKEN,
+            detail="이미 매장에서 사용 중인 에어컨 이름입니다: 홀 에어컨",
+        ),
+    )
+
+    response = client.post(
+        f"{BASE}/stores/{STORE_ID}/aircons",
+        json={
+            "name": "홀 에어컨",
+            "brand": "WINIA",
+            "protocol": "TCL112AC",
+            "rated_kw": 2.5,
+            "model": None,
+            "install_location": "1층 홀",
+        },
+    )
+
+    assert_wire("dashboard_create_aircon_name_taken", response, status_code=409)
+
+
+def test_wire_dashboard_update_aircon_name_taken_error(wire_app, client):
+    # halt 회귀 안전망: postgres_device_repository.update_aircon도 같은 위반을 같은
+    # 코드(DASHBOARD_AIRCON_NAME_TAKEN)로 승격해야 한다 — rename 경로 전용 스냅샷.
+    stub(
+        wire_app,
+        get_update_aircon_usecase,
+        raises=AppException(
+            DashboardErrorCode.DASHBOARD_AIRCON_NAME_TAKEN,
+            detail="이미 매장에서 사용 중인 에어컨 이름입니다: 홀 에어컨",
+        ),
+    )
+
+    response = client.patch(
+        f"{BASE}/stores/{STORE_ID}/aircons/{AIRCON_ID}",
+        json={"name": "홀 에어컨"},
+    )
+
+    assert_wire("dashboard_update_aircon_name_taken", response, status_code=409)
+
+
+def test_wire_dashboard_manual_control_aircon_not_found_error(wire_app, client):
+    # halt 회귀 안전망: 존재하지 않는 제어 대상은 DASHBOARD_AIRCON_NOT_FOUND(404)여야 한다 —
+    # 미커밋 변경이 이 이름을 AIRCON_CONTROL_TARGET_NOT_FOUND로 바꿔 계약을 깼던 자리.
+    astub(
+        wire_app,
+        get_dashboard_manual_control_usecase,
+        raises=AppException(DashboardErrorCode.DASHBOARD_AIRCON_NOT_FOUND),
+    )
+
+    response = client.post(
+        f"{BASE}/stores/{STORE_ID}/commands",
+        json={
+            "aircon_id": AIRCON_ID,
+            "power": "ON",
+            "target_temp_c": 24.0,
+            "mode": "COOL",
+            "fan": "AUTO",
+            "swing": None,
+        },
+    )
+
+    assert_wire("dashboard_manual_control_aircon_not_found", response, status_code=404)
+
+
+def test_wire_dashboard_sensor_reading_logs_store_not_found_error(wire_app, client):
+    # halt 회귀 안전망: 매장 부재는 DASHBOARD_STORE_NOT_FOUND(404)로 응답해야 한다 —
+    # 미커밋 변경이 이 이름을 (채널 어휘 없는) STORE_NOT_FOUND로 바꿔 계약을 깼던 자리.
+    stub(
+        wire_app,
+        get_dashboard_sensor_reading_logs_usecase,
+        raises=AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND),
+    )
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/readings")
+
+    assert_wire("dashboard_sensor_reading_logs_store_not_found", response, status_code=404)
+
+
+def test_wire_dashboard_commands_logs_store_not_found_error(wire_app, client):
+    # halt 회귀 안전망: GET .../commands도 같은 매장부재 코드(DASHBOARD_STORE_NOT_FOUND)를 낸다.
+    stub(
+        wire_app,
+        get_dashboard_commands_logs_usecase,
+        raises=AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND),
+    )
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/commands")
+
+    assert_wire("dashboard_commands_logs_store_not_found", response, status_code=404)
+
+
+def test_wire_dashboard_savings_estimate_store_not_found_error(wire_app, client):
+    # halt 회귀 안전망: 절감 추정 조회도 같은 매장부재 코드(DASHBOARD_STORE_NOT_FOUND)를 낸다.
+    stub(
+        wire_app,
+        get_dashboard_savings_estimate_usecase,
+        raises=AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND),
+    )
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/savings-estimate")
+
+    assert_wire("dashboard_savings_estimate_store_not_found", response, status_code=404)
 
 
 def test_wire_dashboard_path_uuid_validation_error(wire_app, client):

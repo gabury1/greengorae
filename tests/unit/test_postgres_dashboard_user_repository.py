@@ -68,6 +68,9 @@ class FakeEngine:
 def test_create_user_membership_integrity_error_is_not_misclassified_as_email_taken():
     # create_user는 user 어댑터가 열어둔 conn을 membership_helpers 공유 모듈의 함수에 넘겨
     # 원자적으로 합성한다 — membership INSERT의 IntegrityError는 그 경로에서 발생한다.
+    # 저장소는 채널 코드(DashboardErrorCode)를 실은 AppException을 직접 던진다 — 이 회원/
+    # 멤버십 포트의 유일한 소비자가 대시보드라 여기서 채널 코드를 실어도 번역 지점이 흩어지지
+    # 않는다(HTTP로의 실제 번역은 여전히 error_handler 몫).
     repo = PostgresAdminUserRepository(FakeEngine())
 
     with pytest.raises(AppException) as exc_info:

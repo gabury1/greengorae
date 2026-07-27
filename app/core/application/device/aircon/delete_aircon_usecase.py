@@ -30,9 +30,9 @@ class DeleteAirconUsecase:
         detail = self._aircon_service.get_detail(store_id, aircon_id)
         if detail is None:
             # 에러 심볼을 함수 지역에서 import — 핵심 협력자가 아닌 예외 경로라 상단 오염 회피
-            from app.common.error import AppException, DashboardErrorCode
+            from app.common.error import AppException, DeviceErrorCode
 
-            raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
+            raise AppException(DeviceErrorCode.AIRCON_NOT_FOUND)
         # 삭제보다 노드 해제를 먼저 — nodes.aircon_id FK가 ondelete=NO ACTION이라
         # (migrations/20260606_0001_mvp_schema.py) 노드가 붙어 있으면 삭제가 거부된다.
         # 고아가 남는 게 아니라 IntegrityError로 막히는 것 — 순서가 곧 성공 조건이다.

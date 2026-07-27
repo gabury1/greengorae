@@ -32,7 +32,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import text
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, DeviceErrorCode
 from tests.integration.conftest import make_integration_engine
 
 
@@ -310,7 +310,7 @@ def test_w13_missing_hub_raises_and_rolls_back(engine, store_fixture):
     with pytest.raises(AppException) as exc:
         _create(repo, store_fixture, hub_ids=[uuid4()], node_ids=[])
 
-    assert exc.value.error_code == DashboardErrorCode.HUB_NOT_FOUND
+    assert exc.value.error_code == DeviceErrorCode.HUB_NOT_FOUND
     # 롤백 단언 — 예외 후 이 매장의 work_orders 행이 남지 않아야 한다.
     assert _work_order_count(engine, store_fixture["store_id"]) == 0
 
@@ -325,7 +325,7 @@ def test_w14_missing_node_raises_and_rolls_back(engine, store_fixture):
     with pytest.raises(AppException) as exc:
         _create(repo, store_fixture, hub_ids=[store_fixture["hub_id"]], node_ids=[uuid4()])
 
-    assert exc.value.error_code == DashboardErrorCode.NODE_NOT_FOUND
+    assert exc.value.error_code == DeviceErrorCode.NODE_NOT_FOUND
     assert _work_order_count(engine, store_fixture["store_id"]) == 0
 
 

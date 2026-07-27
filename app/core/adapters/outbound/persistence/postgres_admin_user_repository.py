@@ -10,6 +10,11 @@
 `engine.connect()`/`engine.begin()` 커넥션 경계는 그대로 두고 쿼리 본문만 ORM 구문으로 옮겼다
 (session 이관은 별도 항목). ORM Core 구문은 `conn.execute(select(...))`로 실행하며, 행은
 기존과 동일하게 `.mappings()`로 컬럼명 dict로 받아 `_user_from_row` 매퍼를 그대로 재사용한다.
+
+이메일 중복·빈 payload·멤버십 저장 충돌은 `AppException(DashboardErrorCode.*)`를 이 저장소가
+직접 던진다(전용 도메인 예외 타입을 거치지 않는다) — 이 회원 포트의 유일한 소비자가
+대시보드라 여기서 채널 코드를 바로 실어도 번역 지점이 흩어지지 않는다. HTTP로의 실제 번역은
+여전히 어댑터 경계(`app.common.error.error_handler`) 한 곳의 몫이다(Exception 부품 §7).
 """
 
 from uuid import UUID

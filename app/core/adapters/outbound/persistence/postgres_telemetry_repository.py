@@ -65,6 +65,10 @@ class PostgresTelemetryRepository(TelemetryRepository):
                     # extra는 JSONB 컬럼(orm/telemetry.py) — dict를 그대로 넘기면 드라이버가
                     # json 직렬화를 진다(구 코드의 수동 json.dumps + cast(jsonb)와 동일 결과).
                     extra=extra,
+                    # D-telemetry 발견(사소, 판정 아님): `_to_utc(measured_at)`가 이미
+                    # `None`이면 `datetime.now(timezone.utc)`를 반환하고(row_converters.py
+                    # 참조) 항상 truthy한 datetime을 내므로, 뒤의 `or datetime.now(...)`는
+                    # 절대 타지 않는 죽은 분기다. 동작은 같아 고치지 않고 사실만 남긴다.
                     measured_at=_to_utc(measured_at) or datetime.now(timezone.utc),
                 )
             )
@@ -112,6 +116,13 @@ class PostgresTelemetryRepository(TelemetryRepository):
         # ack를 영영 못 받은 옛 pending이 부분 UNIQUE (hub_id, cmd_id)를 점유하면
         # 재사용 번호 INSERT가 충돌해 발행이 전멸 → 죽은 pending(ack TTL 한참 경과)을
         # timeout으로 밀어내고 새 명령을 기록한다. (2026-07-04 라이브: 6/10부터 155건 잔존 실증)
+        #
+        # D-telemetry 판정(잔류·원자성): "죽은 pending을 timeout으로 밀어내고 같은
+        # (hub_id, cmd_id)로 새 명령을 넣는다"는 UPDATE 다음 INSERT 두 문장이
+        # `engine.begin()` 트랜잭션 하나로 묶여 있다. 도메인으로 "먼저 죽은 pending
+        # 조회 → 판정 → timeout 처리 → INSERT" 왕복으로 쪼개면, 그 사이에 같은
+        # (hub_id, cmd_id) 재사용 INSERT가 동시에 들어와 부분 UNIQUE 충돌이 다시
+        # 발행 전멸로 이어질 수 있다(위 155건 잔존 실측이 그 사고 재현 조건).
         command_logs = CommandLogRow.__table__
         with self.engine.begin() as conn:
             conn.execute(
@@ -183,6 +194,13 @@ class PostgresTelemetryRepository(TelemetryRepository):
         limit: int = 100,
         cursor: str | None = None,
     ) -> list[SensorReadingLogView]:
+        # D-telemetry 발견(버그, 은수 판단 대기 — 판정 아님): `cursor` 인자가 시그니처엔
+        # 있지만 아래 쿼리 어디에서도 쓰이지 않는다. 호출부
+        # `get_sensor_reading_logs_usecase.py`는 자기 docstring에서 "커서 페이지네이션으로
+        # 조회"라 밝히고 실제로 `cursor`를 그대로 이 메서드에 전달하는데, 여기서 조용히
+        # 버려진다 — 매 호출이 항상 최신 `limit`건만 반환해 두 번째 페이지 요청도 첫
+        # 페이지와 같은 결과를 받는다. 동작 변경(실제 커서 필터 추가)은 응답 계약에
+        # 영향을 줄 수 있어 이번 작업 범위에서 고치지 않는다 — 사실만 남긴다.
         stores = StoreRow.__table__
         sensor_readings = SensorReadingRow.__table__
         nodes = NodeRow.__table__
@@ -193,6 +211,9 @@ class PostgresTelemetryRepository(TelemetryRepository):
             if not store_exists:
                 # '매장 없음'을 반환값(None)에 실으면 호출자마다 디코딩 가드가 필요해지고,
                 # 소비처가 그 신호를 서로 다르게(에러/무시) 다뤄 계약이 흐려진다. 여기서 확정한다.
+                #
+                # D-telemetry 판정(해당없음 — 이미 포트 계약대로): usecase docstring
+                # ("매장이 없으면 도메인 에러를 던진다")을 그대로 이행한다. 옮길 곳이 없다.
                 raise AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND)
 
             rows = (
@@ -209,6 +230,12 @@ class PostgresTelemetryRepository(TelemetryRepository):
                         sensor_readings.join(nodes, nodes.c.id == sensor_readings.c.node_id).join(
                             # B-a: 매장 귀속은 허브 소속 기준 — aircon 페어링 경로면
                             # 언페어된(aircon_id null) 노드의 로그가 사라진다 (제품 결정: 유지)
+                            #
+                            # D-telemetry 판정(잔류·질의조건): 이 join 조건(hub_id 경유
+                            # 매장 귀속) + 아래 node_type 필터를 빼고 도메인에서 매장 것만
+                            # 고르려면 sensor_readings 전체(시계열 대량 축적, orm/telemetry.py
+                            # 의 PK가 (measured_at, id) 복합인 hypertable)를 끌어와 매장별로
+                            # 앱에서 걸러야 한다 — 행 폭증.
                             hubs,
                             (hubs.c.id == nodes.c.hub_id) & (hubs.c.store_id == store_id),
                         )

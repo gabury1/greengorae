@@ -7,13 +7,13 @@
   - DeviceRepository(포트): 모든 허브/노드 영속성 I/O의 유일한 출구.
   - StoreRepository(포트): 등록 대상 매장의 존재 확인.
   - Hub / HubWithNodesView(도메인 모델): 반환 타입.
-  - AppException/DashboardErrorCode(크로스커팅): 동작 실패를 표준 에러로 표현.
+  - AppException/DeviceErrorCode/StoreErrorCode(크로스커팅): 동작 실패를 표준 에러로 표현.
 """
 
 import logging
 from uuid import UUID
 
-from app.common.error import AppException, DashboardErrorCode, DeviceErrorCode
+from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.domain.models.device.hub import Hub
 from app.core.ports.contracts.composite import HubWithNodesView
 from app.core.ports.repositories.device_repository import DeviceRepository
@@ -33,14 +33,14 @@ class HubService:
         # MAC로 못 찾음 = 애초에 공장/부트스트랩 등록 자체가 안 된 허브.
         # (이미 등록됨이 아니라 '미등록 허브가 없다'는 의미의 에러코드)
         if hub is None:
-            raise AppException(DashboardErrorCode.HUB_NOT_UNREGISTERED)
+            raise AppException(DeviceErrorCode.HUB_NOT_UNREGISTERED)
         # store_id가 이미 박혀 있으면 다른 매장이 선점한 상태 → 중복 등록 차단.
         if hub.store_id is not None:
-            raise AppException(DashboardErrorCode.HUB_ALREADY_REGISTERED)
+            raise AppException(DeviceErrorCode.HUB_ALREADY_REGISTERED)
         # 무결성은 DB FK(fk_hubs_store_id_stores)가 지킨다 — 여기서 선검증하는 건
         # IntegrityError(500) 대신 STORE_NOT_FOUND(404)를 주기 위해서다(aircon_service.create와 동일).
         if not self.store_repository.store_exists(store_id):
-            raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
+            raise AppException(StoreErrorCode.STORE_NOT_FOUND)
         self.device_repository.update_hub_store(hub.id, store_id)
         self.device_repository.update_hub_name(hub.id, name)
         logger.info(
@@ -64,7 +64,7 @@ class HubService:
         # store_id까지 매칭해 조회 = 남의 매장 허브를 해제하지 못하게 하는 소유권 가드.
         hub = self.device_repository.find_hub(store_id, hub_id)
         if hub is None:
-            raise AppException(DashboardErrorCode.HUB_NOT_FOUND)
+            raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
         # store 분리 전에 하위 노드↔에어컨 매핑을 먼저 끊어 고아 매핑을 방지.
         count = self.device_repository.clear_nodes_aircon_by_hub(hub_id)
         self.device_repository.update_hub_store(hub_id, None)

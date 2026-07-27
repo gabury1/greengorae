@@ -45,6 +45,40 @@ def _membership_context_select(member_id: UUID, store_id: UUID | None = None):
     # 세 엔티티를 통째로 select 한다(컬럼 label 대신). 각 엔티티가 자기 네임스페이스를
     # 가지므로 id/store_id 이름 충돌이 없고, _context() 매퍼가 orm 객체 속성(member.id 등)으로
     # 읽어 문자열 키(row["member_id"]) 정합성 리스크를 제거한다.
+    #
+    # D-auth 판정 — 두 필터를 분리해서 근거를 따로 적는다(이전엔 뭉뚱그려
+    # "행 폭증"이라 썼는데, 그건 membership 쪽에만 성립하고 member 쪽엔 성립하지
+    # 않는다 — 아래에서 정정).
+    #
+    # ① membership.status == "active" — 잔류(질의조건, 행 폭증 실제로 성립).
+    # 이 WHERE는 이미 `MembershipRow.member_id == member_id`로 특정 회원 한 명에
+    # 묶여 있지만, `uq_memberships_active_member_one_store`(orm/member.py의 부분
+    # UNIQUE 인덱스, status='active'인 행에 한해 member_id unique)는 "활성 멤버십은
+    # 최대 1개"만 보장할 뿐 archived(과거) 멤버십 row 개수는 제한하지 않는다.
+    # 회원이 매장을 여러 번 거치면 archived row가 여러 개 쌓이므로, 이 필터를 빼고
+    # order_by 없는 limit(1)에 맡기면 어느 row(활성인지 archived인지)가 뽑힐지
+    # 결정 불능이다 — 도메인에서 다시 고르려면 그 이력 전체를 끌어와야 한다.
+    #
+    # ② member.status == "active" + withdrawn_at IS NULL — 잔류(응답 계약),
+    # "행 폭증" 근거는 틀렸다. 이 select는 `MemberRow.id == MembershipRow.member_id`로
+    # 조인되고 그 member_id는 함수 인자로 고정된 값이며 MemberRow.id는 PK다 —
+    # 그래서 이 필터를 빼도 매칭되는 member row는 정확히 1개다(실측:
+    # status='suspended' member 하나를 넣고 필터 없이 조회해도 count=1, 행 폭증
+    # 없음). 이 필터의 진짜 효과는 "그 1행이 non-active/withdrawn이면 컨텍스트를
+    # None으로 만드는 것"이고, 그 판정은 이미
+    # `app/core/domain/services/auth_service.py`의 `ensure_member_allowed`
+    # (`ensure_session_context_allowed`가 호출, `auth_service.py:50`)에 동일하게
+    # 있다 — 즉 이 SQL 필터는 도메인 판정과 완전히 중복이고, 지금 도메인 쪽
+    # 분기는 SQL이 먼저 걸러버려서 죽은 코드다. 그런데도 SQL에서 못 빼는 이유는
+    # 행 폭증이 아니라 **응답 code가 바뀌기 때문**이다: 이 필터가 있으면
+    # `_membership_context_select`가 None을 내고 `ensure_session_context_allowed`가
+    # `AUTH_MEMBERSHIP_NOT_FOUND`를 던진다. 필터를 빼서 도메인 쪽
+    # `ensure_member_allowed`가 대신 걸리게 하면 같은 케이스가
+    # `AUTH_MEMBER_NOT_ALLOWED`(403)로 바뀐다(실측:
+    # 스크립트로 두 경로를 직접 실행해 두 error_code.name을 확인함) —
+    # `error_handler.py`가 `error_code.name`을 응답 code 문자열로 그대로 실어
+    # API 계약이 된다. 이 중복을 걷어내려면 응답 변경을 감수해야 하므로 이 작업
+    # 범위에서는 필터를 남긴다(은수 판단 대기 — 아래 보고 참고).
     stmt = (
         select(MemberRow, StoreRow, MembershipRow)
         .select_from(
@@ -146,6 +180,12 @@ class PostgresAuthRepository:
         expires_at: datetime,
     ) -> AuthRefreshToken:
         with self.session_factory() as session:
+            # D-auth 판정(잔류·원자성): "회원당 활성 refresh token은 1개" 불변식을
+            # 지키려면 기존 활성 토큰 폐기와 새 토큰 INSERT가 한 트랜잭션 안에서
+            # 함께 일어나야 한다. 이 결정을 도메인으로 올려 "폐기 호출 → 생성 호출"
+            # 두 번의 저장소 왕복으로 쪼개면, 그 사이 창(window)에 동시 로그인 요청이
+            # 끼어들어 활성 토큰이 2개가 될 수 있다(TOCTOU). 세션 하나 = 트랜잭션
+            # 하나인 이 메서드 경계 안에서만 원자적으로 보장된다.
             session.execute(
                 update(RefreshTokenRow)
                 .where(
@@ -192,6 +232,16 @@ class PostgresAuthRepository:
                 ),
             )
             if result.rowcount != 1:
+                # D-device(D29) 대상 검토: AuthErrorCode는 채널 이름이 아니라 auth 바운디드
+                # 컨텍스트 소유 코드다(domain.services.auth_service·application.auth.*가 이미
+                # 같은 카탈로그를 도메인/애플리케이션 레이어에서 직접 쓴다) — DashboardErrorCode·
+                # MobileErrorCode 같은 채널 어휘가 아니므로 이 자리는 대상에서 제외한다.
+                #
+                # D-auth 판정(잔류·원자성): `WHERE id = current_token_id AND revoked_at IS NULL`
+                # 조건부 UPDATE + rowcount 검사는 토큰 재사용(탈취된 토큰의 재-rotate 시도)을
+                # 잡는 원자적 CAS(compare-and-swap)다. "먼저 조회해서 폐기 여부를 판정한 뒤
+                # UPDATE"로 도메인에 옮기면 조회와 갱신 사이에 경쟁 조건이 생겨, 정확히 이
+                # 코드가 막으려는 재사용 공격 창이 다시 열린다.
                 raise AppException(AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED)
             entity = RefreshTokenRow(
                 id=next_token_id,
@@ -205,6 +255,11 @@ class PostgresAuthRepository:
         return token
 
     def revoke_refresh_token(self, token_id: UUID) -> None:
+        # D-auth 판정(잔류·원자성): revoke는 멱등이어야 하고, "최초 폐기 시각"을
+        # 보존해야 한다(감사 로그가 그 시각을 근거로 삼는다). coalesce로 이미 값이
+        # 있으면 덮지 않는 것을 DB가 한 문장으로 보장한다. "먼저 읽어서 None이면
+        # 쓴다"로 도메인에 옮기면 동시에 들어온 두 폐기 요청이 각자 None을 읽고
+        # 둘 다 쓰면서 나중에 쓴 시각이 이겨버리는(최초 시각 유실) 경쟁이 생긴다.
         with self.session_factory() as session:
             session.execute(
                 update(RefreshTokenRow)

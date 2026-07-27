@@ -276,8 +276,8 @@ def test_update_aircon_real_db_roundtrip(engine):
 
 def test_update_aircon_wrong_store_scope_raises_404(engine):
     """TG-197 하드닝: UPDATE WHERE에 store_id까지 걸려 있어 타 매장 store_id로는
-    실 DB에서도 한 행도 갱신되지 않고 404(AIRCON_NOT_FOUND)가 난다."""
-    from app.common.error import AppException, DashboardErrorCode
+    실 DB에서도 한 행도 갱신되지 않고 404(DeviceErrorCode.AIRCON_NOT_FOUND)가 난다."""
+    from app.common.error import AppException, DeviceErrorCode
 
     repo = PostgresDeviceRepository(sessionmaker(engine))
     aircon_id = _create_aircon(repo)
@@ -285,7 +285,7 @@ def test_update_aircon_wrong_store_scope_raises_404(engine):
     with pytest.raises(AppException) as exc_info:
         repo.update_aircon(uuid4(), aircon_id, {"name": "탈취 시도"})
 
-    assert exc_info.value.error_code == DashboardErrorCode.AIRCON_NOT_FOUND
+    assert exc_info.value.error_code == DeviceErrorCode.AIRCON_NOT_FOUND
     persisted = repo.find_aircon(STORE_ID, aircon_id)
     assert persisted.name != "탈취 시도"  # 원본 무변경
 

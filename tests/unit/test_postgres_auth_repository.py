@@ -35,7 +35,7 @@ import pytest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 
-from app.common.error import AppException, AuthErrorCode, DashboardErrorCode
+from app.common.error import AppException, AuthErrorCode, MemberErrorCode, StoreErrorCode
 from app.core.adapters.outbound.persistence.orm.auth import (
     RefreshTokenRow,
 )
@@ -724,7 +724,7 @@ class TestCreateStoreInvitation:
                 expires_at=datetime.now(timezone.utc) + timedelta(days=1),
                 created_by_member_id=None,
             )
-        assert exc_info.value.error_code == DashboardErrorCode.STORE_NOT_FOUND
+        assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
         assert session.added == []
 
     def test_store_not_connectable_raises(self):
@@ -739,7 +739,7 @@ class TestCreateStoreInvitation:
                 expires_at=datetime.now(timezone.utc) + timedelta(days=1),
                 created_by_member_id=None,
             )
-        assert exc_info.value.error_code == DashboardErrorCode.STORE_NOT_CONNECTABLE
+        assert exc_info.value.error_code == MemberErrorCode.STORE_NOT_CONNECTABLE
 
     def test_rate_limited_raises(self):
         session = FakeSession(
@@ -758,7 +758,7 @@ class TestCreateStoreInvitation:
                 expires_at=datetime.now(timezone.utc) + timedelta(days=1),
                 created_by_member_id=None,
             )
-        assert exc_info.value.error_code == DashboardErrorCode.INVITATION_RATE_LIMITED
+        assert exc_info.value.error_code == MemberErrorCode.INVITATION_RATE_LIMITED
         assert session.added == []
 
 
@@ -785,7 +785,7 @@ class TestRevokeActiveStoreInvitation:
 
         with pytest.raises(AppException) as exc_info:
             repo.revoke_active_store_invitation(STORE_ID, "owner")
-        assert exc_info.value.error_code == DashboardErrorCode.STORE_NOT_FOUND
+        assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
 
 
 class TestRefreshTokenLifecycle:

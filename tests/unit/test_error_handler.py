@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from app.common.error.app_exception import AppException
 from app.common.error.error_handler import register_error_handlers
-from app.common.error.errorcode.dashboard_error_code import DashboardErrorCode
+from app.common.error.errorcode.device_error_code import DeviceErrorCode
 
 
 def build_test_client() -> TestClient:
@@ -19,7 +19,7 @@ def build_test_client() -> TestClient:
 
     @app.get("/raise-app-exception")
     async def raise_app_exception():
-        raise AppException(DashboardErrorCode.HUB_ALREADY_REGISTERED)
+        raise AppException(DeviceErrorCode.HUB_ALREADY_REGISTERED)
 
     @app.get("/raise-http-exception")
     async def raise_http_exception():

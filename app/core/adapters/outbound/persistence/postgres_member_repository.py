@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
-from app.common.error import AppException, AuthErrorCode, DashboardErrorCode
+from app.common.error import AppException, AuthErrorCode, MemberErrorCode
 from app.core.adapters.outbound.persistence.orm.invitation import (
     StoreInvitationRow,
 )
@@ -35,6 +35,16 @@ from app.core.domain.models.auth.read_models import (
     AuthMembership,
     AuthMembershipContext,
     AuthStore,
+)
+from app.core.domain.services.member_service import (
+    ensure_invitation_member_allowed,
+    ensure_invitation_not_expired,
+    ensure_invitation_not_revoked,
+    ensure_invitation_not_used,
+    ensure_invitation_store_active,
+    ensure_no_active_membership,
+    ensure_store_exists,
+    ensure_store_invitable,
 )
 
 
@@ -66,6 +76,12 @@ class PostgresMemberRepository:
     매장 연결 키 발급/폐기(create/revoke_store_invitation)를 SQLAlchemy Core/ORM
     표현식으로 수행한다. 메서드 하나 = `Session` 하나(open→flush→commit/rollback
     →close). 초대코드 해싱 시크릿을 소유한다.
+
+    업무 판정(매장 존재·연결 가능 상태, 초대 실패 원인 진단)은 여기가 갖지 않고
+    `app.core.domain.services.member_service`에 위임한다 — 이 판정들은 행 잠금을
+    쥔 채 이 메서드의 트랜잭션 안에서 확정돼야 해(원자성) usecase로 미리 뺄 수
+    없는 예외적 경우라, 저장소가 그 무상태 domain 함수를 트랜잭션 내부에서
+    호출하는 형태로 둔다(D29/D-member, member_service.py 상단 주석 참조).
     """
 
     def __init__(
@@ -296,11 +312,9 @@ class PostgresMemberRepository:
                 .mappings()
                 .first()
             )
-            if store is None:
-                raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
-            # 소비 게이트(ACTIVE/ONBOARDING)에서 영원히 거부될 죽은 키는 발급 자체를 막는다.
-            if store["status"] not in ("ACTIVE", "ONBOARDING"):
-                raise AppException(DashboardErrorCode.STORE_NOT_CONNECTABLE)
+            # 매장 존재·연결 가능 상태 판정은 domain(member_service)이 진다 — 여기는
+            # 잠근 행에서 읽은 원시값(status 또는 None)을 그대로 넘길 뿐이다.
+            ensure_store_invitable(store["status"] if store is not None else None)
 
             # 쿨다운 비교는 created_at(server_default now() = DB 시계)과 같은 시계로 —
             # 앱 호스트 시계와 섞으면 clock skew로 rate limit이 죽거나 계속 걸린다.
@@ -318,7 +332,7 @@ class PostgresMemberRepository:
                 .limit(1)
             ).first()
             if recent is not None:
-                raise AppException(DashboardErrorCode.INVITATION_RATE_LIMITED)
+                raise AppException(MemberErrorCode.INVITATION_RATE_LIMITED)
 
             # attribution은 있으면 좋은 값 — 세션의 member가 members에 없으면(삭제/dev 엣지)
             # FK 위반으로 500 나는 대신 null로 낮춘다. 발급 자체는 막지 않는다.
@@ -363,8 +377,8 @@ class PostgresMemberRepository:
             store = session.execute(
                 select(literal(1)).select_from(StoreRow).where(StoreRow.id == store_id).with_for_update()
             ).first()
-            if store is None:
-                raise AppException(DashboardErrorCode.STORE_NOT_FOUND)
+            # 폐기는 매장 상태를 가리지 않는다 — 존재 여부만 domain(member_service)에 위임.
+            ensure_store_exists(store is not None)
 
             result = cast(
                 CursorResult,
@@ -409,18 +423,18 @@ class PostgresMemberRepository:
             .limit(1)
         ).first()
         if row is None:
+            # code_hash 자체가 안 맞거나 member_id가 없는 경우 — 아직 원인을 가를
+            # 근거(초대/매장/회원 행)가 없으므로 여기서 바로 갈린다.
             raise AppException(AuthErrorCode.AUTH_INVITE_INVALID)
         inv_orm, store_orm, member_orm = row
-        if inv_orm.revoked_at is not None:
-            raise AppException(AuthErrorCode.AUTH_INVITE_REVOKED)
-        if inv_orm.used_at is not None:
-            raise AppException(AuthErrorCode.AUTH_INVITE_ALREADY_USED)
-        if inv_orm.expires_at < datetime.now(tz=inv_orm.expires_at.tzinfo):
-            raise AppException(AuthErrorCode.AUTH_INVITE_EXPIRED)
-        if store_orm.status not in ("ACTIVE", "ONBOARDING"):
-            raise AppException(AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
-        if member_orm.status != "active" or member_orm.withdrawn_at is not None:
-            raise AppException(AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)
+        # 원인 판정(어느 조건에 걸렸는지) 자체는 domain(member_service)이 진다 — 여기는
+        # 이 트랜잭션에서 읽은 행의 원시값만 넘긴다. 순서를 원래대로 유지해, 마지막
+        # 조건(활성 멤버십 조회)은 그 앞이 전부 통과했을 때만 조회하도록 지연시킨다.
+        ensure_invitation_not_revoked(inv_orm.revoked_at)
+        ensure_invitation_not_used(inv_orm.used_at)
+        ensure_invitation_not_expired(inv_orm.expires_at, datetime.now(tz=inv_orm.expires_at.tzinfo))
+        ensure_invitation_store_active(store_orm.status)
+        ensure_invitation_member_allowed(member_orm.status, member_orm.withdrawn_at)
         active_membership = session.execute(
             select(MembershipRow.id)
             .select_from(MembershipRow)
@@ -430,8 +444,7 @@ class PostgresMemberRepository:
             )
             .limit(1)
         ).first()
-        if active_membership is not None:
-            raise AppException(AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE)
+        ensure_no_active_membership(active_membership is not None)
         raise AppException(AuthErrorCode.AUTH_INVITE_INVALID)
 
     @staticmethod

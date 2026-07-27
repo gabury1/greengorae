@@ -3,7 +3,7 @@
 import pytest
 from uuid import uuid4
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, DeviceErrorCode
 from tests.conftest import make_aircon, make_hub, make_node
 
 
@@ -33,7 +33,7 @@ class TestNodeServiceValidateForPairing:
 
         with pytest.raises(AppException) as exc_info:
             node_service.validate_for_pairing(uuid4(), aircon.id, "SENSOR_NODE")
-        assert exc_info.value.error_code == DashboardErrorCode.NODE_NOT_FOUND
+        assert exc_info.value.error_code == DeviceErrorCode.NODE_NOT_FOUND
 
     def test_validate_node_not_in_store(self, node_service, fake_repo, fake_store_repo):
         """노드의 허브가 다른 매장 소속이면 NODE_NOT_IN_STORE."""
@@ -56,7 +56,7 @@ class TestNodeServiceValidateForPairing:
 
         with pytest.raises(AppException) as exc_info:
             node_service.validate_for_pairing(node.id, aircon.id, "SENSOR_NODE")
-        assert exc_info.value.error_code == DashboardErrorCode.NODE_NOT_IN_STORE
+        assert exc_info.value.error_code == DeviceErrorCode.NODE_NOT_IN_STORE
 
     def test_validate_node_type_mismatch(self, node_service, fake_repo, fake_store_repo):
         """노드가 SENSOR_NODE인데 expected_type이 IR_NODE이면 NODE_TYPE_MISMATCH."""
@@ -71,7 +71,7 @@ class TestNodeServiceValidateForPairing:
 
         with pytest.raises(AppException) as exc_info:
             node_service.validate_for_pairing(node.id, aircon.id, "IR_NODE")
-        assert exc_info.value.error_code == DashboardErrorCode.NODE_TYPE_MISMATCH
+        assert exc_info.value.error_code == DeviceErrorCode.NODE_TYPE_MISMATCH
 
     def test_validate_node_already_paired(self, node_service, fake_repo, fake_store_repo):
         """이미 다른 에어컨에 배정된 노드 → NODE_ALREADY_PAIRED (409)."""
@@ -95,7 +95,7 @@ class TestNodeServiceValidateForPairing:
 
         with pytest.raises(AppException) as exc_info:
             node_service.validate_for_pairing(node.id, aircon_b.id, "SENSOR_NODE")
-        assert exc_info.value.error_code == DashboardErrorCode.NODE_ALREADY_PAIRED
+        assert exc_info.value.error_code == DeviceErrorCode.NODE_ALREADY_PAIRED
 
 
 class TestNodeServiceUnpair:
@@ -139,7 +139,7 @@ class TestNodeServiceUnpair:
 
         with pytest.raises(AppException) as exc_info:
             node_service.unpair(node.id, aircon_b.id)
-        assert exc_info.value.error_code == DashboardErrorCode.NODE_NOT_FOUND
+        assert exc_info.value.error_code == DeviceErrorCode.NODE_NOT_FOUND
 
     def test_unpair_all_returns_count(self, node_service, fake_repo, fake_store_repo):
         """에어컨에 2개 노드 배정 → unpair_all 시 2 반환, 모두 aircon_id=None."""

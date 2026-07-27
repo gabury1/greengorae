@@ -4,7 +4,7 @@ import pytest
 from decimal import Decimal
 from uuid import uuid4
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from tests.conftest import make_aircon, make_hub, make_node
 
 
@@ -35,7 +35,7 @@ class TestAirconServiceCreate:
         """존재하지 않는 매장에 에어컨 생성 시 STORE_NOT_FOUND 예외."""
         with pytest.raises(AppException) as exc_info:
             aircon_service.create(uuid4(), "홀 에어컨", "WINIA", "TCL112AC", Decimal("2.5"))
-        assert exc_info.value.error_code == DashboardErrorCode.STORE_NOT_FOUND
+        assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
 
 
 class TestAirconServiceDelete:
@@ -57,7 +57,7 @@ class TestAirconServiceDelete:
 
         with pytest.raises(AppException) as exc_info:
             aircon_service.delete(store_id, uuid4())
-        assert exc_info.value.error_code == DashboardErrorCode.AIRCON_NOT_FOUND
+        assert exc_info.value.error_code == DeviceErrorCode.AIRCON_NOT_FOUND
 
 
 class TestAirconServiceGetDetail:
@@ -150,4 +150,4 @@ class TestAirconServiceUpdate:
 
         with pytest.raises(AppException) as exc_info:
             aircon_service.update(other, aircon.id, {"name": "탈취"})
-        assert exc_info.value.error_code == DashboardErrorCode.AIRCON_NOT_FOUND
+        assert exc_info.value.error_code == DeviceErrorCode.AIRCON_NOT_FOUND
