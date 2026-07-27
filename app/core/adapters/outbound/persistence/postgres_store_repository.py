@@ -339,6 +339,12 @@ class PostgresStoreRepository(StoreRepository):
                     .where(
                         memberships_t.c.store_id == store_id,
                         memberships_t.c.store_role == "owner",
+                        # 회원 자신도 살아 있어야 owner 로 친다. 이 조건이 없으면 정지·탈퇴한
+                        # 회원이 화면에는 owner 로 뜨는데, "마지막 owner 를 지울 수 없다" 방어
+                        # (`membership_helpers._fetch_has_last_owner_conflict`)는 같은 사람을
+                        # owner 로 세지 않는다 — 화면엔 있는데 시스템은 없다고 보는 상태가 된다.
+                        members_t.c.status == "active",
+                        members_t.c.withdrawn_at.is_(None),
                         memberships_t.c.status == "active",
                     )
                     .order_by(memberships_t.c.created_at.asc(), memberships_t.c.id.asc())
