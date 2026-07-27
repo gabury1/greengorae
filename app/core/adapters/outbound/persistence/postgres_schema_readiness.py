@@ -7,7 +7,7 @@ from sqlalchemy.engine import Engine
 
 _logger = logging.getLogger(__name__)
 
-# 점검 대상 16개 테이블 — 여러 도메인에 걸친 스키마 준비 여부를 한 번에 훑는다
+# 점검 대상 테이블 — 여러 도메인에 걸친 스키마 준비 여부를 한 번에 훑는다
 # (스키마.테이블 표기: `to_regclass`가 search_path가 아니라 이 표기로 스키마를 구분한다).
 _REQUIRED_TABLES = (
     "public.alembic_version",
@@ -33,7 +33,7 @@ _REQUIRED_TABLES = (
 class PostgresSchemaReadiness:
     """앱 전역 DB 스키마 준비 상태를 점검하는 fail-fast 프로브.
 
-    어느 저장소 포트도 구현하지 않는다 — 여러 도메인에 걸친 16개 테이블을 한 번에 훑어
+    어느 저장소 포트도 구현하지 않는다 — 여러 도메인에 걸친 필요한 테이블들을 한 번에 훑어
     container가 다른 저장소를 만들기 전에 존재 여부만 확인하는 것이 유일한 책임이다
     (도메인별 저장소로 쪼개면 그 각각이 자기 테이블만 보게 되어 기동 순서가 꼬인다).
     """

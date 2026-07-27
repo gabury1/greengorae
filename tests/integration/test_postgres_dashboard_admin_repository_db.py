@@ -19,6 +19,7 @@ from uuid import UUID
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.orm import sessionmaker
 
 from app.core.adapters.outbound.persistence.postgres_admin_auth_repository import (
     PostgresAdminAuthRepository,
@@ -138,7 +139,7 @@ def test_find_active_dashboard_admin_by_subject_returns_bound_admin(engine):
         email=email,
         oauth_subject="n21-bound-subject",
     )
-    admin_repo = PostgresAdminAuthRepository(engine)
+    admin_repo = PostgresAdminAuthRepository(sessionmaker(engine))
 
     session = admin_repo.find_active_dashboard_admin_by_subject("google", "n21-bound-subject")
 
@@ -180,7 +181,7 @@ def test_find_active_dashboard_admin_by_subject_excludes_non_qualifying(engine):
         oauth_subject="n21-withdrawn-subject",
         withdrawn_at="2026-01-01T00:00:00+00",
     )
-    admin_repo = PostgresAdminAuthRepository(engine)
+    admin_repo = PostgresAdminAuthRepository(sessionmaker(engine))
 
     # 통제군: 조건을 다 만족하면 나온다.
     assert admin_repo.find_active_dashboard_admin_by_subject("google", "n21-control-subject") is not None
@@ -202,9 +203,10 @@ def test_find_active_dashboard_admin_by_subject_excludes_non_qualifying(engine):
 def test_bind_pending_dashboard_admin_by_email_commits_promotion(engine):
     """`pending:<email>` 자리표시가 실제 subject로 교체되고 그 UPDATE가 커밋된다.
 
-    S4-3 교훈: 같은 세션에서 되읽으면 커밋 안 해도 보인다. 그래서 쓰기는 자체 엔진으로
-    돌린 뒤 dispose하고, 검증은 **별개 커넥션(fixture 엔진)**으로 되읽는다. 어댑터의
-    `engine.begin()`이 `engine.connect()`로 바뀌면(커밋 소실) 이 되읽기가 옛 값을 봐 빨개진다.
+    S4-3 교훈: 같은 세션에서 되읽으면 커밋 안 해도 보인다. 그래서 쓰기는 자체 엔진(및 그 위
+    sessionmaker)으로 돌린 뒤 dispose하고, 검증은 **별개 커넥션(fixture 엔진)**으로 되읽는다.
+    어댑터의 `write_tx(session_factory)`가 `session.commit()`을 빠뜨리게 바뀌면(커밋 소실)
+    이 되읽기가 옛 값을 봐 빨개진다.
     """
     email = "pending.bind@n21.test"
     _seed_member(
@@ -216,7 +218,7 @@ def test_bind_pending_dashboard_admin_by_email_commits_promotion(engine):
 
     write_engine = _make_engine()
     try:
-        admin_repo = PostgresAdminAuthRepository(write_engine)
+        admin_repo = PostgresAdminAuthRepository(sessionmaker(write_engine))
         session = admin_repo.bind_pending_dashboard_admin_by_email("google", email, "n21-real-subject")
     finally:
         write_engine.dispose()
@@ -248,7 +250,7 @@ def test_bind_pending_dashboard_admin_by_email_no_match_returns_none_and_does_no
         email="untouched.admin@n21.test",
         oauth_subject="n21-untouched-subject",
     )
-    admin_repo = PostgresAdminAuthRepository(engine)
+    admin_repo = PostgresAdminAuthRepository(sessionmaker(engine))
 
     session = admin_repo.bind_pending_dashboard_admin_by_email(
         "google", "nobody.pending@n21.test", "n21-would-be-subject"
@@ -281,7 +283,7 @@ def test_bind_pending_dashboard_admin_by_email_skips_pending_non_admin(engine):
         oauth_subject=f"pending:{email}",
         is_platform_admin=False,
     )
-    admin_repo = PostgresAdminAuthRepository(engine)
+    admin_repo = PostgresAdminAuthRepository(sessionmaker(engine))
 
     session = admin_repo.bind_pending_dashboard_admin_by_email("google", email, "n21-real-subject-2")
 
@@ -337,7 +339,7 @@ def test_find_any_active_dashboard_admin_returns_earliest(engine):
         oauth_subject="n21-any-later-subject",
         created_at="2000-01-01T00:00:00+00",
     )
-    admin_repo = PostgresAdminAuthRepository(engine)
+    admin_repo = PostgresAdminAuthRepository(sessionmaker(engine))
 
     session = admin_repo.find_any_active_dashboard_admin()
 
@@ -384,7 +386,7 @@ def test_find_any_active_dashboard_admin_skips_disqualified_even_when_earliest(e
         oauth_subject="n21-any-qualified-subject",
         created_at="2000-01-01T00:00:00+00",
     )
-    admin_repo = PostgresAdminAuthRepository(engine)
+    admin_repo = PostgresAdminAuthRepository(sessionmaker(engine))
 
     session = admin_repo.find_any_active_dashboard_admin()
 

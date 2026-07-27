@@ -110,28 +110,28 @@ def test_dashboard_can_mark_manual_device_command_sent():
             self.statement = statement
             return FakeResult()
 
+        def commit(self):
+            pass
+
         def __enter__(self):
             return self
 
         def __exit__(self, exc_type, exc, traceback):
             return None
 
-    class _CapturingEngine:
+    class _CapturingSessionFactory:
         def __init__(self):
             self.conn = _CapturingConn()
 
-        def begin(self):
+        def __call__(self):
             return self.conn
 
-        def connect(self):
-            return self.conn
-
-    engine = _CapturingEngine()
-    repo = PostgresDeviceCommandRepository(engine)
+    session_factory = _CapturingSessionFactory()
+    repo = PostgresDeviceCommandRepository(session_factory)
 
     repo.mark_dashboard_device_command_sent("device-command-1", 41)
 
-    statement = engine.conn.statement
+    statement = session_factory.conn.statement
     lowered = str(statement).lower()
     assert "update device_commands" in lowered
     assert "jsonb_set" in lowered

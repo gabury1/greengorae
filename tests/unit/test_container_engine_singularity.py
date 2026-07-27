@@ -9,6 +9,12 @@ WHY 이 파일이 있는가: C-0(엔진 소유권 이전) 적대검수 지적 �
     걸림"이라는 컨테이너 소유·수명 계약으로 대체한다(부품 공통 규칙 §② 조립하기
     전에 — Container: "자원은 컨테이너가 소유한다").
 
+    C-2(자원 형태 수렴)가 admin_auth·admin_membership·admin_user·device_command 저장소를
+    engine에서 session_factory로 전환했다 — schema_readiness·telemetry만 여전히 engine을
+    직접 받는다(전자는 session_factory가 서지도 않은 기동 최초 시점의 fail-fast 프로브,
+    후자는 실측한 쓰기 빈도·오버헤드 근거로 잔류). 아래 검증은 "엔진 하나"를 그 engine
+    보유 2곳 + session_factory 하나(엔진에 bind)로 확인한다.
+
 DB 없이 돈다: build_app_container()가 fail-fast로 부르는 repo.verify_ready()만 실제
     DB 커넥션을 여는 지점이라 no-op으로 바꾼다. 그 외 엔진 생성(create_engine)·주입·
     재사용 경로는 전부 진짜 객체로 검증한다 — 격리 대상과 검증 대상이 겹치면 안 된다.
@@ -49,12 +55,17 @@ def test_build_app_container_shares_single_engine_across_repositories(monkeypatc
     assert isinstance(session_factory, sessionmaker)
     assert session_factory.kw["bind"] is engine
 
-    # admin 저장소 3종 — 각자 물고 있는 usecase를 통해 .engine을 꺼내 동일성 확인.
-    assert container.verify_admin_usecase.admin_repository.engine is engine  # PostgresAdminAuthRepository
+    # admin 저장소 3종 — session_factory로 전환됐다(C-2). 각자 물고 있는 usecase를 통해
+    # 꺼낸 session_factory가 store 저장소와 "같은" sessionmaker 인스턴스인지 확인한다
+    # (컨테이너가 sessionmaker를 하나만 만들어 공유 — 저장소마다 새로 만들면 그 자체가
+    # 이 계약의 위반이다).
+    assert (
+        container.verify_admin_usecase.admin_repository.session_factory is session_factory
+    )  # PostgresAdminAuthRepository
     admin_user_repo = container.list_dashboard_users_usecase.admin_user_repository
-    assert admin_user_repo.engine is engine  # PostgresAdminUserRepository
+    assert admin_user_repo.session_factory is session_factory  # PostgresAdminUserRepository
     admin_membership_repo = container.list_dashboard_memberships_usecase.admin_membership_repository
-    assert admin_membership_repo.engine is engine  # PostgresAdminMembershipRepository
+    assert admin_membership_repo.session_factory is session_factory  # PostgresAdminMembershipRepository
 
     # pool_pre_ping=True가 실제로 걸렸는지. Engine 공개 API에 노출된 값이 없어
     # QueuePool 내부 플래그(_pre_ping)로 확인한다 — create_engine(..., pool_pre_ping=True)

@@ -40,6 +40,7 @@ from app.core.adapters.outbound.persistence.row_converters import (
     _float_or_none,
     _iso_or_none,
 )
+from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.models import TemperatureRange
 from app.core.domain.models.control.values.default_control_policy import (
     DEFAULT_BUSINESS_HOURS_ONLY,
@@ -79,7 +80,8 @@ class PostgresStoreRepository(StoreRepository):
     """엔진 대신 container 소유의 단일 `sessionmaker`를 주입받는다(device 저장소와 동형).
 
     메서드 하나 = `Session` 하나(open → commit/rollback → close). 쓰기 메서드는
-    `session.commit()`으로 명시 커밋하고, 읽기 메서드는 커밋 없이 `with` 종료 시
+    `write_tx()`(persistence/write_tx.py)로 열어 정상 종료 시 커밋하고, 읽기
+    메서드는 `session_factory()`를 직접 열어 커밋 없이 `with` 종료 시
     Session.close()의 암묵적 rollback으로 닫힌다.
     """
 
@@ -116,7 +118,7 @@ class PostgresStoreRepository(StoreRepository):
         store_id = str(uuid7())
         stores = StoreRow.__table__
         control_policies = ControlPolicyRow.__table__
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             session.execute(
                 stores.insert().values(
                     id=store_id,
@@ -151,7 +153,6 @@ class PostgresStoreRepository(StoreRepository):
                     parameters={"source": "dashboard_store_create"},
                 )
             )
-            session.commit()
         return store_id
 
     def list_store_summaries(self) -> list[StoreSummaryView]:
@@ -605,7 +606,7 @@ class PostgresStoreRepository(StoreRepository):
         # 갱신이 끼어들 수 있다(행 잠금 없이 read-then-write). 한 UPDATE 문 안에서
         # DB가 현재 값을 읽고 계산하고 쓰는 걸 한 번에 하면 그 경쟁이 없다.
         control_policies = ControlPolicyRow.__table__
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             row = (
                 session.execute(
                     update(control_policies)
@@ -627,7 +628,6 @@ class PostgresStoreRepository(StoreRepository):
                 .mappings()
                 .first()
             )
-            session.commit()
 
         if row is None:
             return None
@@ -649,7 +649,7 @@ class PostgresStoreRepository(StoreRepository):
     ) -> Optional[dict]:
         """매장 영업시간(JSONB)을 교체하고 저장된 값을 반환한다(대상 없으면 None)."""
         stores = StoreRow.__table__
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             row = (
                 session.execute(
                     update(stores)
@@ -660,7 +660,6 @@ class PostgresStoreRepository(StoreRepository):
                 .mappings()
                 .first()
             )
-            session.commit()
 
         if row is None:
             return None
@@ -978,7 +977,7 @@ class PostgresStoreRepository(StoreRepository):
         #   읽지 않는다. 원문은 삭제 당시의 판단 근거로 남겨둔다(지우지 않는다).
         schedule_dict = json.loads(schedule.model_dump_json())
         stores = StoreRow.__table__
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             row = (
                 session.execute(
                     update(stores)
@@ -989,7 +988,6 @@ class PostgresStoreRepository(StoreRepository):
                 .mappings()
                 .first()
             )
-            session.commit()
 
         if row is None:
             return None

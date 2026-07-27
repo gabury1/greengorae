@@ -198,7 +198,7 @@ def test_dashboard_reads_raise_when_store_does_not_exist(engine):
     """
     from app.common.error import AppException, StoreErrorCode
 
-    repo = PostgresDeviceCommandRepository(engine)
+    repo = PostgresDeviceCommandRepository(sessionmaker(engine))
     telemetry_repo = PostgresTelemetryRepository(engine)
     insights_repo = PostgresInsightsRepository(sessionmaker(_make_engine()))
     missing_store = str(uuid4())
@@ -215,6 +215,6 @@ def test_dashboard_reads_raise_when_store_does_not_exist(engine):
 
 def test_dashboard_reads_return_empty_for_existing_store_without_rows(engine):
     """매장은 있는데 데이터가 없으면 빈 목록이다 — '없음'과 '매장 없음'은 다른 상황이다."""
-    repo = PostgresDeviceCommandRepository(engine)
+    repo = PostgresDeviceCommandRepository(sessionmaker(engine))
 
     assert repo.list_dashboard_command_logs(str(OTHER_STORE_ID)) == []

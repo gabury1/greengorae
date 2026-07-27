@@ -13,6 +13,7 @@ from app.core.adapters.outbound.persistence.orm.control import (
 )
 from app.core.adapters.outbound.persistence.orm.device import AirconRow, NodeRow
 from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedbackRow
+from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.models import ComfortFeedback
 from app.core.ports.contracts.store import RecentEventSourceView
 from app.core.ports.repositories.feedback_repository import FeedbackRepository
@@ -21,8 +22,9 @@ from app.core.ports.repositories.feedback_repository import FeedbackRepository
 class PostgresFeedbackRepository(FeedbackRepository):
     """엔진 대신 container 소유의 단일 `sessionmaker`를 주입받는다(store 저장소와 동형).
 
-    메서드 하나 = `Session` 하나. 쓰기 메서드는 `session.commit()`으로 명시 커밋하고,
-    읽기 메서드는 커밋 없이 `with` 종료 시 Session.close()의 암묵 rollback으로 닫힌다.
+    메서드 하나 = `Session` 하나. 쓰기 메서드는 `write_tx()`(persistence/write_tx.py)로
+    열어 정상 종료 시 커밋하고, 읽기 메서드는 `session_factory()`를 직접 열어 커밋 없이
+    `with` 종료 시 Session.close()의 암묵 rollback으로 닫힌다.
     """
 
     def __init__(self, session_factory: sessionmaker[Session]):
@@ -36,7 +38,7 @@ class PostgresFeedbackRepository(FeedbackRepository):
     ) -> ComfortFeedback:
         feedback_id = uuid7()
         feedback = ComfortFeedbackRow.__table__
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             row = (
                 session.execute(
                     insert(feedback)
@@ -57,7 +59,6 @@ class PostgresFeedbackRepository(FeedbackRepository):
                 .mappings()
                 .one()
             )
-            session.commit()
 
         return ComfortFeedback(
             id=row["id"],

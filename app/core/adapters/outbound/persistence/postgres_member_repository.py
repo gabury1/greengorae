@@ -30,6 +30,7 @@ from app.core.adapters.outbound.persistence.orm.member import (
 from app.core.adapters.outbound.persistence.orm.store import (
     StoreRow,
 )
+from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.models.auth.read_models import (
     AuthMember,
     AuthMembership,
@@ -115,7 +116,7 @@ class PostgresMemberRepository:
             members.c.withdrawn_at,
         )
 
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             # 이메일 단위 직렬화. 아래 claim→create 를 같은 트랜잭션·같은 락 아래 순차로
             # 실행해 한 문장처럼 원자적으로 만든다(락이 claim↔create 사이 TOCTOU 경합을 막는다).
             if email_normalized:
@@ -168,7 +169,6 @@ class PostgresMemberRepository:
                     .first()
                 )
                 if claimed is not None:
-                    session.commit()
                     return self._member(claimed)
 
             # ② create/upsert: claim 이 없으면 새 신원 INSERT, (oauth_provider, oauth_subject)
@@ -193,7 +193,6 @@ class PostgresMemberRepository:
                 .mappings()
                 .first()
             )
-            session.commit()
             return self._member(row)
 
     def use_invitation_to_create_membership(
@@ -204,7 +203,7 @@ class PostgresMemberRepository:
         code_hash = self._hash_invite_code(invite_code)
         membership_id = uuid7()
         try:
-            with self.session_factory() as session:
+            with write_tx(self.session_factory) as session:
                 invitation = session.execute(
                     # 세 엔티티를 통째로 select(컬럼 label 대신) — 각 엔티티가 자기
                     # 네임스페이스를 가져 id/store_id 이름 충돌이 없고, 아래 orm 속성
@@ -287,7 +286,6 @@ class PostgresMemberRepository:
                         status=membership_entity.status,
                     ),
                 )
-                session.commit()
             return context
         except IntegrityError as exc:
             if _is_membership_uniqueness_integrity_error(exc):
@@ -304,7 +302,7 @@ class PostgresMemberRepository:
     ) -> None:
         code_hash = self._hash_invite_code(connection_key)
         invitation_id = uuid7()
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             # stores 락 — `StoreRow` 엔티티(orm/store.py)에 대한 Core select +
             # FOR UPDATE로 행을 잠근다.
             store = (
@@ -366,14 +364,13 @@ class PostgresMemberRepository:
                 )
             )
             session.flush()
-            session.commit()
 
     def revoke_active_store_invitation(
         self,
         store_id: UUID,
         invite_role: str,
     ) -> int:
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             store = session.execute(
                 select(literal(1)).select_from(StoreRow).where(StoreRow.id == store_id).with_for_update()
             ).first()
@@ -394,7 +391,6 @@ class PostgresMemberRepository:
                     .values(revoked_at=func.now())
                 ),
             )
-            session.commit()
         return int(result.rowcount or 0)
 
     def _hash_invite_code(self, invite_code: str) -> str:

@@ -22,6 +22,7 @@ from app.core.adapters.outbound.persistence.orm.member import (
 from app.core.adapters.outbound.persistence.orm.store import (
     StoreRow,
 )
+from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.repositories.auth_repository import (
     AuthMember,
     AuthMembership,
@@ -179,7 +180,7 @@ class PostgresAuthRepository:
         member_id: UUID,
         expires_at: datetime,
     ) -> AuthRefreshToken:
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             # D-auth 판정(잔류·원자성): "회원당 활성 refresh token은 1개" 불변식을
             # 지키려면 기존 활성 토큰 폐기와 새 토큰 INSERT가 한 트랜잭션 안에서
             # 함께 일어나야 한다. 이 결정을 도메인으로 올려 "폐기 호출 → 생성 호출"
@@ -202,7 +203,6 @@ class PostgresAuthRepository:
             session.add(entity)
             session.flush()
             token = self._refresh_token_from_entity(entity)
-            session.commit()
         return token
 
     def find_refresh_token(self, token_id: UUID) -> AuthRefreshToken | None:
@@ -219,7 +219,7 @@ class PostgresAuthRepository:
         member_id: UUID,
         expires_at: datetime,
     ) -> AuthRefreshToken:
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             result = cast(
                 CursorResult,
                 session.execute(
@@ -251,7 +251,6 @@ class PostgresAuthRepository:
             session.add(entity)
             session.flush()
             token = self._refresh_token_from_entity(entity)
-            session.commit()
         return token
 
     def revoke_refresh_token(self, token_id: UUID) -> None:
@@ -260,13 +259,12 @@ class PostgresAuthRepository:
         # 있으면 덮지 않는 것을 DB가 한 문장으로 보장한다. "먼저 읽어서 None이면
         # 쓴다"로 도메인에 옮기면 동시에 들어온 두 폐기 요청이 각자 None을 읽고
         # 둘 다 쓰면서 나중에 쓴 시각이 이겨버리는(최초 시각 유실) 경쟁이 생긴다.
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             session.execute(
                 update(RefreshTokenRow)
                 .where(RefreshTokenRow.id == token_id)
                 .values(revoked_at=func.coalesce(RefreshTokenRow.revoked_at, func.now()))
             )
-            session.commit()
 
     @staticmethod
     def _context(row) -> AuthMembershipContext:

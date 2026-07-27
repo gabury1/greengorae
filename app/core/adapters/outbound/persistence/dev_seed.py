@@ -52,6 +52,7 @@ from app.core.adapters.outbound.persistence.postgres_auth_repository import (
     PostgresAuthRepository,
     _membership_context_select,
 )
+from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.repositories.auth_repository import AuthMembershipContext
 
 
@@ -77,7 +78,7 @@ def ensure_dev_membership_context(
     membership_id = uuid7()
     members_t = MemberRow.__table__
     memberships_t = MembershipRow.__table__
-    with session_factory() as session:
+    with write_tx(session_factory) as session:
         member_stmt = pg_insert(members_t).values(
             id=DEV_MEMBER_ID,
             oauth_provider="google",
@@ -172,7 +173,6 @@ def ensure_dev_membership_context(
 
         ensure_dev_mobile_test_data(session)
         row = session.execute(_membership_context_select(DEV_MEMBER_ID, DEV_STORE_ID)).first()
-        session.commit()
     return PostgresAuthRepository._context(row)
 
 

@@ -13,6 +13,7 @@ from app.core.domain.models.auth.values.session import CurrentSession
 from app.core.ports.repositories.store_repository import StoreRepository
 
 
+# TODO : 현재는 매장 하나를 가정하고 짜여진 코드
 class GetStoreSettingsUsecase:
     def __init__(self, store_repository: StoreRepository):
         # 구체 저장소가 아닌 포트 타입으로 주입받아 인프라 교체에 열려 있음.

@@ -7,28 +7,34 @@
 
 주요 협력자:
 - 포트: `app.core.ports.external.dashboard_auth.DashboardAdminSession` (반환 값객체 계약)
-- 외부: SQLAlchemy `Engine` (DI로 주입받는 Postgres 커넥션 소스)
+- 외부: container 소유의 단일 `sessionmaker`(DI로 주입받는 Postgres 세션 소스)
 """
 
 from sqlalchemy import Text, cast, func, select, update
-from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.adapters.outbound.persistence.orm.member import MemberRow
+from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
 
 
 class PostgresAdminAuthRepository:
-    def __init__(self, engine: Engine):
-        self.engine = engine
+    """메서드 하나 = `Session` 하나. 쓰기 메서드는 `write_tx()`로 열어 정상 종료 시
+    커밋하고, 읽기 메서드는 `session_factory()`를 직접 열어 커밋 없이 `with` 종료 시
+    Session.close()의 암묵적 rollback으로 닫힌다.
+    """
+
+    def __init__(self, session_factory: sessionmaker[Session]):
+        self.session_factory = session_factory
 
     def find_active_dashboard_admin_by_subject(
         self,
         oauth_provider: str,
         oauth_subject: str,
     ) -> DashboardAdminSession | None:
-        with self.engine.connect() as conn:
+        with self.session_factory() as session:
             row = (
-                conn.execute(
+                session.execute(
                     # 활성 조건 3중: platform admin + status active + 미탈퇴.
                     # 탈퇴/비활성 계정이 로그인 세션을 얻지 못하도록 SQL에서 걸러낸다.
                     # id는 원본 raw SQL의 `id::text`와 동일하게 CAST(... AS TEXT)로
@@ -101,10 +107,9 @@ class PostgresAdminAuthRepository:
             .limit(1)
             .scalar_subquery()
         )
-        # begin(): update가 트랜잭션으로 커밋되어야 하므로 connect가 아닌 begin 사용.
-        with self.engine.begin() as conn:
+        with write_tx(self.session_factory) as session:
             row = (
-                conn.execute(
+                session.execute(
                     update(MemberRow)
                     .where(MemberRow.id == target_id)
                     .values(oauth_subject=oauth_subject, updated_at=func.now())
@@ -142,9 +147,9 @@ class PostgresAdminAuthRepository:
         # 있다(이 함수 자체의 근거이지, 위 함수의 근거를 그대로 가져온 것이 아니다).
         # 반환 타입 DashboardAdminSession이 status/is_platform_admin을 안 실어 나른다는
         # 점(위 함수와 공유하는 이유)도 함께 적용된다 — 도메인으로 옮기면 재검증 불가.
-        with self.engine.connect() as conn:
+        with self.session_factory() as session:
             row = (
-                conn.execute(
+                session.execute(
                     select(
                         cast(MemberRow.id, Text).label("member_id"),
                         MemberRow.email,

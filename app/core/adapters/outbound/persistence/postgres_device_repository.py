@@ -25,6 +25,7 @@ from app.core.adapters.outbound.persistence.orm.control import (
     DashboardAcControlRequestRow,
     DeviceCommandRow,
 )
+from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.enums.device_status import DeviceStatus
@@ -39,8 +40,10 @@ class PostgresDeviceRepository(DeviceRepository):
 
     메서드 하나 = `Session` 하나(open → commit/rollback → close) — 구 "메서드=
     트랜잭션"(`engine.begin()`/`engine.connect()`) 경계를 그대로 보존한다. 쓰기
-    메서드는 `session.commit()`으로 명시 커밋하고, 읽기 메서드는 커밋 없이
-    `with` 종료 시 Session.close()의 암묵적 rollback으로 닫힌다.
+    메서드는 `write_tx()`(persistence/write_tx.py)로 열어 정상 종료 시 커밋하고,
+    읽기 메서드는 `session_factory()`를 직접 열어 커밋 없이 `with` 종료 시
+    Session.close()의 암묵적 rollback으로 닫힌다 — 메서드가 어느 헬퍼를 쓰는지가
+    곧 그 메서드의 읽기/쓰기 구분이다.
     순수 CRUD·단건 SELECT는 SQLAlchemy Core `select()`/`insert()`/`update()`
     표현식(ORM 엔티티 `__table__`)으로 수행한다. upsert는 Postgres dialect
     `pg_insert().on_conflict_do_update()` 표현식으로 수행한다. control FK 그래프
@@ -177,7 +180,7 @@ class PostgresDeviceRepository(DeviceRepository):
                 "updated_at": func.now(),
             },
         ).returning(*hubs.c)
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             row = session.execute(stmt).mappings().first()
             # node_count 상관 서브쿼리는 RETURNING에서 대상 행에 correlate되지 않으므로
             # (SQLAlchemy가 hubs를 서브쿼리 FROM에 끌어와 cartesian) 동일 트랜잭션에서
@@ -185,7 +188,6 @@ class PostgresDeviceRepository(DeviceRepository):
             node_count = session.execute(
                 select(func.count()).select_from(nodes).where(nodes.c.hub_id == row["id"])
             ).scalar_one()
-            session.commit()
         return self._hub({**row, "node_count": node_count})
 
     def upsert_node(
@@ -221,9 +223,8 @@ class PostgresDeviceRepository(DeviceRepository):
                 "updated_at": func.now(),
             },
         ).returning(*nodes.c)
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             row = session.execute(stmt).mappings().first()
-            session.commit()
         return self._node(row)
 
     # ------------------------------------------------------------------ #
@@ -242,7 +243,7 @@ class PostgresDeviceRepository(DeviceRepository):
     ) -> Aircon:
         aircons = AirconRow.__table__
         try:
-            with self.session_factory() as session:
+            with write_tx(self.session_factory) as session:
                 row = (
                     session.execute(
                         insert(aircons)
@@ -265,7 +266,6 @@ class PostgresDeviceRepository(DeviceRepository):
                     .mappings()
                     .first()
                 )
-                session.commit()
         except IntegrityError as exc:
             # SQLAlchemy 예외는 어댑터 경계에서 도메인 예외로 변환한다.
             # uq_aircons_store_id_name 위반만 409 — 다른 제약 위반은 그대로 전파.
@@ -293,7 +293,7 @@ class PostgresDeviceRepository(DeviceRepository):
                 raise AppException(DeviceErrorCode.AIRCON_NOT_FOUND)
             return existing
         try:
-            with self.session_factory() as session:
+            with write_tx(self.session_factory) as session:
                 # 동적 f-string SET → Core update().values(**dict). 컬럼은 도메인 화이트리스트에서만,
                 # 값은 바인딩 파라미터. WHERE는 id+store_id로 소유권 경계를 원자적으로 스코핑.
                 row = (
@@ -306,7 +306,6 @@ class PostgresDeviceRepository(DeviceRepository):
                     .mappings()
                     .first()
                 )
-                session.commit()
         except IntegrityError as exc:
             if "uq_aircons_store_id_name" in str(exc.orig):
                 raise AppException(
@@ -362,7 +361,7 @@ class PostgresDeviceRepository(DeviceRepository):
         decisions = ControlDecisionRow.__table__
         requests = DashboardAcControlRequestRow.__table__
         policies = ControlPolicyRow.__table__
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             # 삭제 순서가 곧 FK 의존 순서 — 자식(commands)→판단→요청→정책→부모(aircons).
             # device_commands는 aircon_id 직접 참조 + decision 경유 참조 둘 다 끊어야 한다.
             session.execute(
@@ -379,7 +378,6 @@ class PostgresDeviceRepository(DeviceRepository):
             session.execute(delete(requests).where(requests.c.aircon_id == aircon_id))
             session.execute(delete(policies).where(policies.c.aircon_id == aircon_id))
             result = session.execute(delete(aircons).where(aircons.c.id == aircon_id))
-            session.commit()
         return result.rowcount > 0
 
     def find_aircon(self, store_id: UUID, aircon_id: UUID) -> Optional[Aircon]:
@@ -512,24 +510,22 @@ class PostgresDeviceRepository(DeviceRepository):
 
     def update_node_aircon(self, node_id: UUID, aircon_id: Optional[UUID]) -> None:
         nodes = NodeRow.__table__
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             session.execute(
                 update(nodes)
                 .where(nodes.c.id == node_id)
                 # aircon_id=None이면 노드 매핑 해제(NULL) — 미할당 풀로 되돌림.
                 .values(aircon_id=aircon_id, updated_at=func.now())
             )
-            session.commit()
 
     def clear_nodes_by_aircon(self, aircon_id: UUID) -> int:
         nodes = NodeRow.__table__
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             result = session.execute(
                 update(nodes)
                 .where(nodes.c.aircon_id == aircon_id)
                 .values(aircon_id=None, updated_at=func.now())
             )
-            session.commit()
         return result.rowcount
 
     def find_unassigned_nodes(self, store_id: UUID) -> list[Node]:
@@ -634,20 +630,18 @@ class PostgresDeviceRepository(DeviceRepository):
 
     def update_hub_store(self, hub_id: UUID, store_id: Optional[UUID]) -> None:
         hubs = HubRow.__table__
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             session.execute(
                 update(hubs)
                 .where(hubs.c.id == hub_id)
                 # store_id=None이면 허브를 매장에서 떼어내 미등록 풀로 되돌림.
                 .values(store_id=store_id, updated_at=func.now())
             )
-            session.commit()
 
     def update_hub_name(self, hub_id: UUID, name: str) -> None:
         hubs = HubRow.__table__
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             session.execute(update(hubs).where(hubs.c.id == hub_id).values(name=name, updated_at=func.now()))
-            session.commit()
 
     def find_unregistered_hubs(self) -> list[Hub]:
         # store_id IS NULL = 아직 매장에 배정 안 된 허브(온보딩 대기 풀).
@@ -666,7 +660,7 @@ class PostgresDeviceRepository(DeviceRepository):
 
     def clear_nodes_aircon_by_hub(self, hub_id: UUID) -> int:
         nodes = NodeRow.__table__
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             result = session.execute(
                 update(nodes)
                 .where(
@@ -675,5 +669,4 @@ class PostgresDeviceRepository(DeviceRepository):
                 )
                 .values(aircon_id=None, updated_at=func.now())
             )
-            session.commit()
         return result.rowcount

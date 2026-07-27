@@ -6,8 +6,10 @@
 `membership_helpers` 공유 모듈의 함수로 뽑혀 있다 — 회원 CRUD 어댑터
 (PostgresAdminUserRepository)도 같은 모듈을 import해서 쓴다(저장소끼리는 서로 모른다).
 
-`engine.connect()`/`engine.begin()` 커넥션 경계는 그대로 두고 쿼리 본문만 ORM 구문으로 옮겼다
-(session 이관은 별도 항목). 마지막-owner 방어(이 파일에 남은 `_ensure_membership_not_last_owner`,
+container 소유의 단일 `sessionmaker`를 주입받는다(store/device 저장소와 동형) — `write_tx()`로
+연 `Session`을 `membership_helpers`의 `session` 매개변수에 그대로 넘긴다(그쪽 계약도 Session,
+Connection이 아니다 — Core `select()`/`insert()`/`update()` 표현식은 `Session.execute()`에서도
+동일하게 동작해 재사용이 가능할 뿐이다). 마지막-owner 방어(이 파일에 남은 `_ensure_membership_not_last_owner`,
 membership_id 기준)는 상관 `not exists` + 자기조인이라 `aliased()`로 같은 테이블을 두 번
 참조하고, 서브쿼리를 `select_from(alias).join(other_alias, on)`으로 짠다(`aliased.__table__.join()`은
 missing FROM-clause로 죽는다).
@@ -21,14 +23,14 @@ DB 제약 위반(IntegrityError)·"마지막 owner" 불변식 위반·빈 payloa
 from uuid import UUID
 
 from sqlalchemy import func, insert, literal, select, update
-from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import Session, aliased, sessionmaker
 from uuid6 import uuid7
 
 from app.common.error import AppException, MemberErrorCode
 from app.core.adapters.outbound.persistence import membership_helpers
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
+from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.services.member import membership_rules_service
 from app.core.ports.repositories.admin_repository import (
     DashboardMembershipRole,
@@ -38,15 +40,15 @@ from app.core.ports.repositories.admin_repository import (
 
 
 class PostgresAdminMembershipRepository:
-    def __init__(self, engine: Engine):
-        self.engine = engine
+    def __init__(self, session_factory: sessionmaker[Session]):
+        self.session_factory = session_factory
 
     def list_memberships(self, member_id: UUID) -> list[DashboardUserMembership] | None:
-        with self.engine.connect() as conn:
+        with self.session_factory() as session:
             # 회원 부재와 "소속 없음(빈 리스트)"을 구분하기 위해 존재 여부를 먼저 확인(None vs []).
-            if self._member_exists(conn, member_id) is False:
+            if self._member_exists(session, member_id) is False:
                 return None
-            return membership_helpers.fetch_memberships(conn, member_id)
+            return membership_helpers.fetch_memberships(session, member_id)
 
     def create_or_reactivate_membership(
         self,
@@ -56,9 +58,9 @@ class PostgresAdminMembershipRepository:
         store_role: DashboardMembershipRole,
     ) -> DashboardUserMembership:
         try:
-            with self.engine.begin() as conn:
+            with write_tx(self.session_factory) as session:
                 membership = membership_helpers.create_or_reactivate_membership_in_tx(
-                    conn,
+                    session,
                     member_id=member_id,
                     store_id=store_id,
                     store_role=store_role,
@@ -77,8 +79,8 @@ class PostgresAdminMembershipRepository:
         if not fields:
             raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
         try:
-            with self.engine.begin() as conn:
-                row = self._lock_membership(conn, member_id, membership_id)
+            with write_tx(self.session_factory) as session:
+                row = self._lock_membership(session, member_id, membership_id)
                 if row is None:
                     return None
                 new_role = fields.get("store_role", row["store_role"])
@@ -86,17 +88,17 @@ class PostgresAdminMembershipRepository:
                 # 활성 owner에서 벗어나는(강등 또는 비활성) 변경이면 마지막 owner 방어.
                 if row["store_role"] == "owner" and row["status"] == "active":
                     if new_role != "owner" or new_status != "active":
-                        self._ensure_membership_not_last_owner(conn, membership_id)
+                        self._ensure_membership_not_last_owner(session, membership_id)
 
                 # 비활성→active 재활성화 시에만 연결 가능성/타 매장 중복 active 불변식 검증.
                 if new_status == "active" and row["status"] != "active":
                     membership_helpers.ensure_member_and_store_connectable(
-                        conn,
+                        session,
                         member_id=member_id,
                         store_id=row["store_id"],
                     )
                     membership_helpers.ensure_no_active_membership_in_other_store(
-                        conn,
+                        session,
                         member_id,
                         row["store_id"],
                     )
@@ -108,10 +110,10 @@ class PostgresAdminMembershipRepository:
                         values[key] = fields[key]
                 if values:
                     values["updated_at"] = func.now()
-                    conn.execute(
+                    session.execute(
                         update(MembershipRow).where(MembershipRow.id == membership_id).values(**values)
                     )
-                membership = membership_helpers.fetch_membership(conn, membership_id)
+                membership = membership_helpers.fetch_membership(session, membership_id)
             return membership
         except IntegrityError as exc:
             raise AppException(MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT) from exc
@@ -136,23 +138,23 @@ class PostgresAdminMembershipRepository:
         member_id: UUID,
     ) -> DashboardOwnerTransfer:
         try:
-            with self.engine.begin() as conn:
+            with write_tx(self.session_factory) as session:
                 membership_helpers.ensure_member_and_store_connectable(
-                    conn,
+                    session,
                     member_id=member_id,
                     store_id=store_id,
                 )
                 membership_helpers.ensure_no_active_membership_in_other_store(
-                    conn,
+                    session,
                     member_id,
                     store_id,
                 )
 
                 # 대상 회원의 해당 매장 소속이 이미 있으면 owner로 승격, 없으면 새로 삽입(upsert 성격).
-                target_row = membership_helpers.lock_member_store_membership(conn, member_id, store_id)
+                target_row = membership_helpers.lock_member_store_membership(session, member_id, store_id)
                 if target_row is None:
                     target_id = uuid7()
-                    conn.execute(
+                    session.execute(
                         insert(MembershipRow).values(
                             id=target_id,
                             member_id=member_id,
@@ -163,7 +165,7 @@ class PostgresAdminMembershipRepository:
                     )
                 else:
                     target_id = target_row["id"]
-                    conn.execute(
+                    session.execute(
                         update(MembershipRow)
                         .where(MembershipRow.id == target_id)
                         .values(
@@ -173,7 +175,7 @@ class PostgresAdminMembershipRepository:
                         )
                     )
 
-                owner = membership_helpers.fetch_membership(conn, target_id)
+                owner = membership_helpers.fetch_membership(session, target_id)
             assert owner is not None
             return DashboardOwnerTransfer(
                 store_id=store_id,
@@ -184,10 +186,10 @@ class PostgresAdminMembershipRepository:
         except IntegrityError as exc:
             raise AppException(MemberErrorCode.DASHBOARD_OWNER_TRANSFER_CONFLICT) from exc
 
-    def _member_exists(self, conn, member_id: UUID) -> bool:
-        return conn.execute(select(literal(1)).where(MemberRow.id == member_id)).first() is not None
+    def _member_exists(self, session, member_id: UUID) -> bool:
+        return session.execute(select(literal(1)).where(MemberRow.id == member_id)).first() is not None
 
-    def _ensure_membership_not_last_owner(self, conn, membership_id: UUID) -> None:
+    def _ensure_membership_not_last_owner(self, session, membership_id: UUID) -> None:
         # membership_helpers._fetch_has_last_owner_conflict와 같은 불변식을 '특정 소속 행' 기준으로
         # 조회한다(회원 단위가 아닌 membership 단위 변경 경로용). 두 곳이 다르다:
         #   ① 바깥 대상 — 저쪽은 member_id로 그 회원이 owner인 매장 전부를 스캔, 이쪽은 target.id로
@@ -213,7 +215,7 @@ class PostgresAdminMembershipRepository:
             )
         )
         row = (
-            conn.execute(
+            session.execute(
                 select(target.store_id).where(
                     target.id == membership_id,
                     target.store_role == "owner",
@@ -226,10 +228,10 @@ class PostgresAdminMembershipRepository:
         )
         membership_rules_service.ensure_not_last_owner(has_no_remaining_active_owner=row is not None)
 
-    def _lock_membership(self, conn, member_id: UUID, membership_id: UUID):
+    def _lock_membership(self, session, member_id: UUID, membership_id: UUID):
         # membership_id와 member_id를 함께 조건에 넣어, 남의 소속을 오조작하는 것을 원천 차단하면서 잠금.
         return (
-            conn.execute(
+            session.execute(
                 select(
                     MembershipRow.id,
                     MembershipRow.member_id,

@@ -139,3 +139,213 @@ def test_no_raw_text_calls_in_persistence_repositories() -> None:
         "persistence/ 저장소에 raw text() 호출 재등장 금지(C-1e ORM Core 전환 완료 이후 래칫):\n"
         + "\n".join(offenders)
     )
+
+
+# ----------------------------------------------------------------------------
+# 저장소는 Engine 을 받지 못한다 (C-2 래칫)
+# ----------------------------------------------------------------------------
+
+# C-2 가 저장소의 자원 형태를 session_factory 로 수렴시켰다. 여기 남은 둘은
+# 개별 실측·구조적 근거로 잔류가 맞다고 판정된 저장소다 — 새 저장소가 이유 없이
+# 여기 들어오면 그 자체가 회귀다.
+_ENGINE_ALLOWED_REPOSITORIES: frozenset[str] = frozenset(
+    {
+        # 기동 시 도는 fail-fast 스키마 프로브다 — 저장소 포트를 구현하지 않고(도메인
+        # Row 매핑 대상이 아니다), 필요한 테이블 존재만 확인하는 메타 질의(여러 스키마에
+        # 걸쳐 to_regclass 로 묻는다, postgres_schema_readiness.py:55-62 참조)라 ORM
+        # 엔티티로 표현할 대상 자체가 없다 — session_factory 로 바꿔도 매핑할 Row가
+        # 없어 Core select()/insert() 대신 지금과 똑같은 to_regclass 원시 표현식을 그대로
+        # 써야 한다(전환 실익 없음). sessionmaker(engine) 자체는 I/O 없는 순수 생성자라
+        # (실측: 라우팅 불가 호스트로 생성해도 0.085ms, 커넥션 시도 없음) 기동 순서 문제는
+        # 애초에 아니다.
+        "postgres_schema_readiness",
+        # 단건 INSERT 를 MQTT 메시지(센서 리포트)마다 반복하는 저장소다. ABBA 교차
+        # 측정(engine/session 순서를 번갈아 arm당 12표본)한 결과 engine.begin
+        # 1.913ms/op vs session+commit 2.110ms/op — 세션 경유가 +10.3%(+197µs/op)
+        # 느리다(A/B를 교차하지 않은 원 벤치는 10~33% 범위를 구별하지 못했다 —
+        # 자세한 재현·자기모순 근거는 container.py의 telemetry_repo 조립부 주석 참조).
+        # 실측 트래픽(리포트 주기 30초 → 노드당 0.0333건/s) 환산 시 노드당 6.6µs/s
+        # (≈0.0007% CPU)로 부하 자체는 무시할 수준이지만, 배치·요청 스코프 없이
+        # 메시지마다 단건 INSERT 하는 유일한 경로라 세션 도입 실익이 없어 엔진을
+        # 유지한다.
+        "postgres_telemetry_repository",
+    }
+)
+
+
+def _import_aliases_for(tree: ast.Module, target_name: str) -> set[str]:
+    """이 모듈이 `from ... import target_name [as alias]` 로 들여온 로컬 이름(별칭 포함)을 모은다.
+
+    `from sqlalchemy.engine import Engine as PgEngine` 뒤 `PgEngine` 으로만 타입을
+    적어도(우회 ①) 이 매핑으로 원래 이름을 복원해 잡는다.
+    """
+    aliases: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name == target_name:
+                    aliases.add(alias.asname or alias.name)
+    return aliases
+
+
+def _annotation_mentions_engine(node: ast.expr | None, engine_aliases: set[str]) -> bool:
+    """타입 힌트 노드가 `Engine`(별칭 포함)을 가리키는지 판정한다.
+
+    잡는 형태:
+    - `Engine`(직접 이름) · 별칭 import(우회 ①, 위 `_import_aliases_for` 참조)
+    - `sqlalchemy.engine.Engine`·`engine.Engine`(속성 접근 — 속성 이름 자체가
+      리터럴 `Engine`이면 모듈을 어떻게 import했든 상관없이 잡힌다)
+    - `Optional[Engine]`·`Engine | None`(구독·이항연산 내부까지 재귀)
+    - 문자열 annotation(우회 ②, `engine: "Engine"`) — 문자열을 다시 `ast.parse`로
+      파싱해 같은 판정을 재귀 적용한다.
+
+    우회 ③ 확인 결과 — `from __future__ import annotations`: **잡는다, 별도 처리
+    불필요.** 이 future import는 컴파일 후반부(바이트코드 생성) 단계에서만
+    `__annotations__`을 문자열로 바꾸고, `ast.parse()`가 만드는 AST 노드 자체는
+    이 파일 유무와 무관하게 항상 `ast.Name`/`ast.Attribute` 그대로다(실측:
+    `from __future__ import annotations` 유무 두 버전을 각각 파싱해 동일한
+    `Name(id='Engine')` 노드가 나오는 것을 확인). "우회일 것"이라는 추측을
+    실제 파싱 결과로 반증했다.
+    """
+    if node is None:
+        return False
+    if isinstance(node, ast.Name):
+        return node.id == "Engine" or node.id in engine_aliases
+    if isinstance(node, ast.Attribute):
+        return node.attr == "Engine"
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        try:
+            parsed = ast.parse(node.value, mode="eval").body
+        except SyntaxError:
+            return "Engine" in node.value
+        return _annotation_mentions_engine(parsed, engine_aliases)
+    if isinstance(node, ast.Subscript):
+        return _annotation_mentions_engine(node.slice, engine_aliases)
+    if isinstance(node, ast.BinOp):
+        return _annotation_mentions_engine(node.left, engine_aliases) or _annotation_mentions_engine(
+            node.right, engine_aliases
+        )
+    if isinstance(node, ast.Tuple):
+        return any(_annotation_mentions_engine(elt, engine_aliases) for elt in node.elts)
+    return False
+
+
+_INIT_DEF_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def _init_args(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.arg]:
+    """`__init__`의 모든 파라미터 — 위치·키워드뿐 아니라 `*args`/`**kwargs`(우회 ②·③)까지."""
+    args = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
+    if node.args.vararg is not None:
+        args.append(node.args.vararg)
+    if node.args.kwarg is not None:
+        args.append(node.args.kwarg)
+    return args
+
+
+def _is_bare_engine_named_param(arg: ast.arg) -> bool:
+    """어노테이션을 아예 지우는 우회(①) — 이름이 `engine`인데 타입 힌트가 없으면 잡는다.
+
+    이 레포 관례상 실제로 Engine을 받는 파라미터는 예외 없이 `engine`이라 부른다(허용된
+    두 저장소 — `postgres_schema_readiness.py:43`·`postgres_telemetry_repository.py:44` —
+    도 마찬가지). 세션을 받는 파라미터는 전부 `session_factory`로 부르지 `engine`을 쓴
+    사례가 없다(실측: 레포 전체 grep 0건). 그래서 "어노테이션 없는 `engine`"은 사실상
+    이 레포에서 오탐 없이 우회만 잡아내는 신호다 — 기본값(우회 ⑨, `engine=_DEFAULT`)이
+    붙어도 파라미터 이름·어노테이션 부재만 보므로 그대로 잡힌다.
+
+    완전한 방어는 아니다: 파라미터 이름을 `eng`·`db_engine`처럼 바꾸면 이 이름 휴리스틱도
+    못 잡는다 — 아래 `test_postgres_repositories_do_not_accept_engine` docstring의
+    "못 잡는 것" 항목 참조.
+    """
+    return arg.annotation is None and arg.arg == "engine"
+
+
+def _engine_param_offenders(paths: list[Path]) -> list[str]:
+    offenders: list[str] = []
+    for path in paths:
+        if path.stem in _ENGINE_ALLOWED_REPOSITORIES:
+            continue
+        tree = ast.parse(path.read_text(), filename=str(path))
+        engine_aliases = _import_aliases_for(tree, "Engine")
+        for node in ast.walk(tree):
+            if isinstance(node, _INIT_DEF_TYPES) and node.name == "__init__":
+                for arg in _init_args(node):
+                    if _annotation_mentions_engine(arg.annotation, engine_aliases):
+                        offenders.append(f"{path}:{node.lineno}: __init__ param '{arg.arg}' typed as Engine")
+                    elif _is_bare_engine_named_param(arg):
+                        offenders.append(
+                            f"{path}:{node.lineno}: __init__ param '{arg.arg}' has no annotation "
+                            "(named 'engine' — annotation-strip bypass heuristic)"
+                        )
+    return offenders
+
+
+def test_postgres_repositories_do_not_accept_engine() -> None:
+    """`persistence/`(orm/ 제외) 어디서든 `__init__`이 `Engine`을 받으면 실패한다(C-2 래칫).
+
+    C-2가 저장소가 받는 자원 형태를 `session_factory`(`sessionmaker[Session]`)로
+    수렴시켰다 — 커밋 기본값이 반대인 두 형태(`engine.begin()`은 자동 커밋,
+    `session_factory()`는 반대로 자동 롤백)를 저장소마다 섞어 받던 것을 하나로
+    좁힌다. 새 저장소나 되돌린 저장소가 다시 `Engine`을 받으면 즉시 잡는다.
+    `_ENGINE_ALLOWED_REPOSITORIES`에 실측·구조적 근거로 잔류가 확정된 둘만 예외로
+    남긴다(각 이유는 그 목록의 주석 참조).
+
+    타입 힌트만으로는 "이 타입을 받지 마라"를 표현할 방법이 없고(정적 타입 시스템은
+    허용 목록만 표현한다), `lint-imports`의 `forbidden_modules`는 import 자체를
+    막을 뿐이라 `Engine`을 타입 힌트로만 쓰는 이 상황을 못 잡는다 — 그래서 AST로
+    직접 판정한다.
+
+    스캔 대상은 `postgres_*.py`가 아니라 `_persistence_files_excluding_orm()`(orm/ 제외
+    persistence/ 전체, 하위 디렉터리 포함 `rglob`)이다 — 파일명이 `postgres_*`가 아니거나
+    하위 디렉터리에 있으면 안 보이던 두 구멍(우회 ④·⑤)을 막는다. `_engine_param_offenders`는
+    `__init__`이 `FunctionDef`뿐 아니라 `AsyncFunctionDef`(우회 ⑥, `async def __init__`)여도
+    잡고, `*args`/`**kwargs` 어노테이션(우회 ②·③)과 어노테이션을 지운 `engine` 이름 파라미터
+    (우회 ①, `_is_bare_engine_named_param` 참조)도 잡는다.
+
+    이 래칫이 못 잡는 것(정직하게 남긴다 — 막으면 오탐이 큰 우회):
+    - 대체 생성자(우회 ⑦) — `@classmethod def from_engine(cls, engine: Engine): ...`처럼
+      `__init__`이 아닌 별도 클래스메서드로 Engine을 받아 인스턴스를 만드는 경우. 어떤
+      클래스메서드든 원칙적으로 허용되는 패턴이라, "Engine 타입 파라미터가 있는
+      classmethod는 전부 금지"는 오탐이 너무 크다.
+    - 생성 후 세터(우회 ⑧) — `repo = PostgresXRepository(session_factory); repo.bind_engine(e)`
+      처럼 `__init__` 밖에서 속성을 주입하는 경우. `self.<attr> = <Engine 표현식>` 대입을
+      전부 훑는 건 클래스 전체 데이터플로 분석이 필요해 이 파일의 AST 훑기 범위를 넘는다.
+    - 파라미터 이름을 `engine`이 아닌 다른 이름(`eng`·`db_engine` 등)으로 바꾸면서
+      어노테이션도 지우는 이중 우회 — 이름 휴리스틱(`_is_bare_engine_named_param`)의
+      태생적 한계.
+    """
+    offenders = _engine_param_offenders(_persistence_files_excluding_orm())
+    assert offenders == [], (
+        "persistence/ 의 __init__ 이 Engine 을 받는다 — 자원은 session_factory 로 수렴해야 "
+        "한다(C-2). 정말 잔류가 맞으면 _ENGINE_ALLOWED_REPOSITORIES 에 이유를 남기고 등록하라:\n"
+        + "\n".join(offenders)
+    )
+
+
+def test_engine_allowed_repositories_still_accept_engine() -> None:
+    """허용목록에 올린 저장소가 실제로 아직 Engine 을 받는지 확인한다.
+
+    이미 session_factory 로 전환됐는데 허용목록에 남아 있으면, 다음 사람이 "왜
+    이게 허용됐지"를 오해한다(`test_error_code_catalog.py`의 죽은-허용목록-방지
+    테스트와 같은 패턴).
+    """
+    if not _ENGINE_ALLOWED_REPOSITORIES:
+        return
+    all_files = {p.stem: p for p in PERSISTENCE_ROOT.glob("postgres_*.py")}
+    stale: list[str] = []
+    for name in sorted(_ENGINE_ALLOWED_REPOSITORIES):
+        path = all_files.get(name)
+        if path is None:
+            stale.append(f"{name} (파일이 없다)")
+            continue
+        tree = ast.parse(path.read_text(), filename=str(path))
+        engine_aliases = _import_aliases_for(tree, "Engine")
+        found = any(
+            _annotation_mentions_engine(arg.annotation, engine_aliases)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "__init__"
+            for arg in _init_args(node)
+        )
+        if not found:
+            stale.append(name)
+    assert stale == [], f"허용목록에 있지만 실제로는 Engine 을 안 받는(이미 전환된) 저장소: {stale}"

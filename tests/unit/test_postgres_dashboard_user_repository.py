@@ -27,30 +27,40 @@ class FakeResult:
         return self.row
 
 
-class FakeConnection:
-    def __init__(self, engine: FakeEngine):
-        self.engine = engine
+class FakeSession:
+    """`write_tx()`가 여는 `Session` 자리를 채우는 가짜 — `.execute()`/`.commit()`/
+    context manager 프로토콜만 흉내 낸다(실 세션 기능은 이 테스트에 필요 없다)."""
+
+    def __init__(self, session_factory: FakeSessionFactory):
+        self.session_factory = session_factory
 
     def execute(self, statement, params: dict[str, Any] | None = None) -> FakeResult:
         sql = str(statement)
-        self.engine.calls.append((sql, params or {}))
+        self.session_factory.calls.append((sql, params or {}))
         lowered = sql.lower()
         if "pg_advisory_xact_lock" in lowered:
             return FakeResult()
         if "insert into memberships" in lowered:
             raise IntegrityError("insert membership", params, Exception("race"))
         if lowered.lstrip().startswith("select"):
-            return FakeResult(self.engine.rows.pop(0) if self.engine.rows else None)
+            return FakeResult(self.session_factory.rows.pop(0) if self.session_factory.rows else None)
         return FakeResult()
 
-    def __enter__(self) -> FakeConnection:
+    def commit(self) -> None:
+        # write_tx()가 정상 종료 시 부르는 커밋 — 이 테스트는 예외 경로만 exercise하므로
+        # 호출되지 않지만, 성공 경로를 도는 다른 테스트가 생겨도 죽지 않게 인터페이스를 채운다.
+        pass
+
+    def __enter__(self) -> FakeSession:
         return self
 
     def __exit__(self, exc_type, exc, traceback) -> None:
         return None
 
 
-class FakeEngine:
+class FakeSessionFactory:
+    """`sessionmaker[Session]` 자리를 채우는 가짜 — 호출하면 `FakeSession`을 연다."""
+
     def __init__(self):
         self.rows = [
             None,
@@ -61,16 +71,16 @@ class FakeEngine:
         ]
         self.calls: list[tuple[str, dict[str, Any]]] = []
 
-    def begin(self) -> FakeConnection:
-        return FakeConnection(self)
+    def __call__(self) -> FakeSession:
+        return FakeSession(self)
 
 
 def test_create_user_membership_integrity_error_is_not_misclassified_as_email_taken():
-    # create_user는 user 어댑터가 열어둔 conn을 membership_helpers 공유 모듈의 함수에 넘겨
+    # create_user는 user 어댑터가 열어둔 session을 membership_helpers 공유 모듈의 함수에 넘겨
     # 원자적으로 합성한다 — membership INSERT의 IntegrityError는 그 경로에서 발생한다.
     # 저장소는 member 도메인 코드(MemberErrorCode)를 실은 AppException을 직접 던진다
     # (HTTP로의 실제 번역은 여전히 error_handler 몫).
-    repo = PostgresAdminUserRepository(FakeEngine())
+    repo = PostgresAdminUserRepository(FakeSessionFactory())
 
     with pytest.raises(AppException) as exc_info:
         repo.create_user(
@@ -82,4 +92,4 @@ def test_create_user_membership_integrity_error_is_not_misclassified_as_email_ta
         )
 
     assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT
-    assert "pg_advisory_xact_lock" in repo.engine.calls[0][0]
+    assert "pg_advisory_xact_lock" in repo.session_factory.calls[0][0]

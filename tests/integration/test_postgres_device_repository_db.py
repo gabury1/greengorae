@@ -160,7 +160,7 @@ def test_manual_control_target_carries_macs(engine):
             {"id": str(ir_node_id), "aircon_id": str(aircon_id), "hub_id": str(HUB_ID), "mac": ir_mac},
         )
 
-    target = PostgresDeviceCommandRepository(engine).get_dashboard_manual_control_target(
+    target = PostgresDeviceCommandRepository(sessionmaker(engine)).get_dashboard_manual_control_target(
         str(STORE_ID), str(aircon_id)
     )
 
@@ -200,7 +200,7 @@ def test_update_device_command_ack_matches_by_hub_mac(engine):
             },
         )
 
-    pg_repo = PostgresDeviceCommandRepository(engine)
+    pg_repo = PostgresDeviceCommandRepository(sessionmaker(engine))
     pg_repo.update_device_command_ack(hub_mac, 77, True)
 
     with engine.connect() as conn:

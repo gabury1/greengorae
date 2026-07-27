@@ -27,6 +27,7 @@ from app.core.adapters.outbound.persistence.orm.work_order import (
     WorkOrderRow,
     WorkOrderDeviceRow,
 )
+from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.contracts.work_order import (
     WorkOrderCloseResultView,
     WorkOrderDetailView,
@@ -70,7 +71,8 @@ class PostgresWorkOrderRepository:
 
     엔진 대신 container 소유의 단일 `sessionmaker`를 주입받는다(member/store 저장소와 동형).
     메서드 하나 = `Session` 하나(open → commit/rollback → close). 쓰기 메서드는
-    `session.commit()`으로 명시 커밋하고, 읽기 메서드는 커밋 없이 `with` 종료 시
+    `write_tx()`(persistence/write_tx.py)로 열어 정상 종료 시 커밋하고, 읽기
+    메서드는 `session_factory()`를 직접 열어 커밋 없이 `with` 종료 시
     Session.close()의 암묵적 rollback으로 닫힌다.
     """
 
@@ -88,7 +90,7 @@ class PostgresWorkOrderRepository:
         node_ids: list[UUID],
     ) -> WorkOrderDetailView:
         work_order_id = str(uuid7())
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             session.execute(
                 insert(WorkOrderRow).values(
                     id=UUID(work_order_id),
@@ -143,9 +145,6 @@ class PostgresWorkOrderRepository:
                 )
                 if result.first() is None:
                     raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
-            # engine.begin()의 자동 커밋과 달리 Session은 명시 커밋해야 쓰기가 살아남는다
-            # (예외 발생 시엔 커밋 전에 with 종료 → Session.close()의 rollback으로 전체 롤백).
-            session.commit()
 
         detail = self.get_work_order_detail(UUID(work_order_id))
         assert detail is not None  # 방금 커밋한 작업서
@@ -214,7 +213,7 @@ class PostgresWorkOrderRepository:
         결과 detail도 같은 트랜잭션에서 읽는다 — 커밋 후 조회가 실패하면
         "상태는 바뀌었는데 500" 경로가 생기기 때문(codex Phase B 지적).
         """
-        with self.session_factory() as session:
+        with write_tx(self.session_factory) as session:
             # 작업서 row를 FOR UPDATE로 잠가 동시 complete/cancel 경쟁을 직렬화.
             row = session.execute(
                 select(WorkOrderRow.id, WorkOrderRow.store_id, WorkOrderRow.status)
@@ -251,8 +250,6 @@ class PostgresWorkOrderRepository:
                     store_status = locked_status
 
             detail = self._fetch_detail(session, work_order_id)
-            # 커밋 전 같은 트랜잭션에서 결과를 읽고 나서 명시 커밋(engine.begin() 자동 커밋 대체).
-            session.commit()
         assert detail is not None  # 같은 트랜잭션에서 FOR UPDATE로 존재 확인한 작업서
         return WorkOrderCloseResultView(
             outcome="OK",

@@ -16,7 +16,7 @@ from typing import Optional
 
 from sqlalchemy import Integer, Text, case, cast, exists, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import array
-from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
@@ -28,6 +28,7 @@ from app.core.adapters.outbound.persistence.orm.control import (
 from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow, NodeRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.row_converters import _iso_or_none
+from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.contracts.dashboard import (
     CommandLogView,
     ManualControlRecordsView,
@@ -39,10 +40,10 @@ from app.core.ports.repositories.device_command_repository import DeviceCommandR
 class PostgresDeviceCommandRepository(DeviceCommandRepository):
     def __init__(
         self,
-        engine: Engine,
+        session_factory: sessionmaker[Session],
         command_ack_ttl_seconds: int = 30,
     ):
-        self.engine = engine
+        self.session_factory = session_factory
         # 수동 제어 명령 ACK 대기 TTL — INSERT 시 expires_at = now() + TTL 기록
         self.command_ack_ttl_seconds = command_ack_ttl_seconds
 
@@ -62,8 +63,8 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
             values["acked_at"] = func.now()
         if error_message is not None:
             values["error_message"] = error_message
-        with self.engine.begin() as conn:
-            conn.execute(
+        with write_tx(self.session_factory) as session:
+            session.execute(
                 update(device_commands)
                 .where(
                     device_commands.c.hub_id
@@ -93,8 +94,8 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         target_hub = hubs.alias("target_hub")
         decision = control_decisions.alias("decision")
 
-        with self.engine.connect() as conn:
-            store_exists = conn.execute(select(exists().where(stores.c.id == store_id))).scalar_one()
+        with self.session_factory() as session:
+            store_exists = session.execute(select(exists().where(stores.c.id == store_id))).scalar_one()
 
             if not store_exists:
                 # '매장 없음'을 반환값(None)에 실으면 호출자마다 디코딩 가드가 필요해지고,
@@ -113,7 +114,7 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
             ).label("status")
 
             rows = (
-                conn.execute(
+                session.execute(
                     select(
                         cast(device_commands.c.id, Text).label("id"),
                         device_commands.c.command_type,
@@ -178,9 +179,9 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         aircons = AirconRow.__table__
         nodes = NodeRow.__table__
         hubs = HubRow.__table__
-        with self.engine.connect() as conn:
+        with self.session_factory() as session:
             row = (
-                conn.execute(
+                session.execute(
                     select(
                         cast(aircons.c.id, Text).label("aircon_id"),
                         cast(hubs.c.id, Text).label("hub_id"),
@@ -241,8 +242,8 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         device_commands = DeviceCommandRow.__table__
         control_request_id = uuid7()
         command_id = uuid7()
-        with self.engine.begin() as conn:
-            conn.execute(
+        with write_tx(self.session_factory) as session:
+            session.execute(
                 insert(dashboard_ac_control_requests).values(
                     id=control_request_id,
                     store_id=store_id,
@@ -251,7 +252,7 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
                     payload=payload,
                 )
             )
-            conn.execute(
+            session.execute(
                 insert(device_commands).values(
                     id=command_id,
                     aircon_id=aircon_id,
@@ -280,8 +281,8 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         error_message: str,
     ) -> None:
         device_commands = DeviceCommandRow.__table__
-        with self.engine.begin() as conn:
-            conn.execute(
+        with write_tx(self.session_factory) as session:
+            session.execute(
                 update(device_commands)
                 .where(device_commands.c.id == command_id)
                 .values(status="FAILED", error_message=error_message)
@@ -293,8 +294,8 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         mqtt_cmd_id: int,
     ) -> None:
         device_commands = DeviceCommandRow.__table__
-        with self.engine.begin() as conn:
-            conn.execute(
+        with write_tx(self.session_factory) as session:
+            session.execute(
                 update(device_commands)
                 .where(device_commands.c.id == command_id)
                 .values(
