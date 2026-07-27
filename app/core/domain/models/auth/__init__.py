@@ -15,7 +15,7 @@ from app.core.domain.models.auth.read_models import (
     StoreRole,
     StoreStatus,
 )
-from app.core.domain.models.auth.values.session import CurrentSession
+from app.core.domain.models.auth.values.session import MobileSession
 
 __all__ = [
     "AuthInvitation",
@@ -24,7 +24,7 @@ __all__ = [
     "AuthMembershipContext",
     "AuthRefreshToken",
     "AuthStore",
-    "CurrentSession",
+    "MobileSession",
     "MemberStatus",
     "MembershipStatus",
     "OAuthProvider",

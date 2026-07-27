@@ -8,7 +8,7 @@
 주요 협력자:
 - 포트: app.core.ports.repositories.feedback_repository.FeedbackRepository (원천 조회 계약)
 - read model: app.core.ports.contracts.store.RecentEventSourceView (투영 대상 값)
-- application: auth.CurrentSession (요청자의 store_id 스코프)
+- application: auth.MobileSession (요청자의 store_id 스코프)
 - common: AppException / MobileErrorCode (커서 파싱 실패 표준 에러)
 """
 
@@ -18,7 +18,7 @@ from datetime import datetime
 from typing import Any
 
 from app.common.error import AppException, MobileErrorCode
-from app.core.domain.models.auth.values.session import CurrentSession
+from app.core.domain.models.auth.values.session import MobileSession
 from app.core.ports.contracts.store import RecentEventSourceView
 from app.core.ports.repositories.feedback_repository import FeedbackRepository
 
@@ -64,7 +64,7 @@ class GetMobileRecentEventsUsecase:
     def __init__(self, feedback_repository: FeedbackRepository):
         self.feedback_repository = feedback_repository
 
-    def execute(self, session: CurrentSession, limit: int, cursor: str | None):
+    def execute(self, session: MobileSession, limit: int, cursor: str | None):
         cursor_key = self._decode_cursor(cursor) if cursor else None
         # 스코프는 세션의 store_id로 한정 — 남의 매장 이벤트가 새지 않도록.
         sources = self.feedback_repository.list_mobile_recent_event_sources(session.store_id)

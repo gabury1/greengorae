@@ -119,7 +119,7 @@ type = "independence"
 # outbound.persistence 패키지 하나로 묶으면 그 안 저장소 14개 사이 교차가
 # 구조적으로 검출 불가하다(패키지 내부 임포트로 뭉개짐 → 0건으로 위장). 그래서
 # 저장소 "파일"(모듈)을 개별 노드로 나열한다 — 이래야 실제 교차(예:
-# postgres_admin_user_repository가 postgres_admin_membership_repository를 직접
+# postgres_admin_member_repository가 postgres_admin_membership_repository를 직접
 # import)가 잡힌다. dev_seed·membership_helpers·row_converters·orm/*은 저장소(포트 구현)
 # 자체가 아니라 공유 헬퍼라 노드에서 뺐다(다수 저장소가 함께 쓰는 것이 설계 의도).
 # 노드 수는 tests/unit/test_orm_conventions.py의 드리프트 래칫이 persistence/의
@@ -127,7 +127,7 @@ type = "independence"
 modules = [
     "app.core.adapters.outbound.persistence.postgres_admin_auth_repository",
     "app.core.adapters.outbound.persistence.postgres_admin_membership_repository",
-    "app.core.adapters.outbound.persistence.postgres_admin_user_repository",
+    "app.core.adapters.outbound.persistence.postgres_admin_member_repository",
     "app.core.adapters.outbound.persistence.postgres_auth_repository",
     "app.core.adapters.outbound.persistence.postgres_control_zone_repository",
     "app.core.adapters.outbound.persistence.postgres_device_command_repository",
@@ -145,7 +145,7 @@ modules = [
 ignore_imports = [
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_admin_auth_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_admin_membership_repository",
-    "app.common.container -> app.core.adapters.outbound.persistence.postgres_admin_user_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.postgres_admin_member_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_auth_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_control_zone_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_device_command_repository",

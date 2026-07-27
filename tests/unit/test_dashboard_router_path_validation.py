@@ -17,7 +17,7 @@ from app.common.dependencies import (
 )
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.ports.external.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardSession
 
 
 class FakeListAirconsUsecase:
@@ -41,7 +41,7 @@ def build_test_client(list_aircons_usecase=None, pair_usecase=None) -> TestClien
     app = FastAPI()
     app.include_router(api_v1_router)
     register_error_handlers(app)
-    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardAdminSession(
+    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
         member_id="member-1",
         email="admin@example.com",
     )

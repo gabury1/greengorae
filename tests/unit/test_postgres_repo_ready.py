@@ -60,8 +60,6 @@ def test_verify_ready_checks_all_tables_required_by_wired_api_surfaces():
         "public.sensor_readings",
         "public.control_policies",
         "public.comfort_feedback",
-        "public.dashboard_ac_control_requests",
-        "public.control_decisions",
         "public.device_commands",
         "runtime.sensor_reports",
         "runtime.command_logs",

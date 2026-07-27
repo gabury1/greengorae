@@ -24,14 +24,13 @@ from app.common.dependencies import (
     get_complete_work_order_usecase,
     get_create_aircon_usecase,
     get_create_dashboard_membership_usecase,
-    get_create_dashboard_user_usecase,
+    get_create_dashboard_member_usecase,
     get_create_store_invitation_usecase,
     get_create_store_usecase,
     get_create_work_order_usecase,
     get_dashboard_commands_logs_usecase,
     get_dashboard_list_stores_usecase,
     get_dashboard_manual_control_usecase,
-    get_dashboard_savings_estimate_usecase,
     get_dashboard_sensor_reading_logs_usecase,
     get_dashboard_store_detail_usecase,
     get_dashboard_user_usecase,
@@ -41,7 +40,7 @@ from app.common.dependencies import (
     get_hub_detail_usecase,
     get_list_aircons_with_nodes_usecase,
     get_list_dashboard_memberships_usecase,
-    get_list_dashboard_users_usecase,
+    get_list_dashboard_members_usecase,
     get_list_hubs_usecase,
     get_list_unassigned_nodes_usecase,
     get_list_unregistered_hubs_usecase,
@@ -50,19 +49,19 @@ from app.common.dependencies import (
     get_register_hub_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
-    get_suspend_dashboard_user_usecase,
+    get_suspend_dashboard_member_usecase,
     get_transfer_store_owner_usecase,
     get_unpair_node_from_aircon_usecase,
     get_unregister_hub_usecase,
     get_update_aircon_usecase,
     get_update_dashboard_membership_usecase,
-    get_update_dashboard_user_usecase,
+    get_update_dashboard_member_usecase,
     get_work_order_detail_usecase,
 )
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.application.control.get_control_status_usecase import ControlStatusResult
 from app.core.domain.models.auth.read_models import StoreInvitationIssued, StoreInvitationRevoked
-from app.core.domain.models.dashboard import DashboardManualControlResult, DashboardSavingsEstimate
+from app.core.domain.models.dashboard import DashboardManualControlResult
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.domain.models.device.hub import Hub
@@ -97,9 +96,9 @@ from app.core.ports.contracts.work_order import (
 )
 from app.core.ports.contracts.member import (
     DashboardOwnerTransfer,
-    DashboardUser,
-    DashboardUserList,
-    DashboardUserMembership,
+    DashboardMember,
+    DashboardMemberList,
+    DashboardMembership,
 )
 
 from tests.wire.conftest import (
@@ -133,7 +132,7 @@ BASE = "/api/v1/dashboard"
 # 공통 fixture 데이터 (전부 고정값 — 실행마다 같아야 스냅샷이 성립한다)
 # ---------------------------------------------------------------------------
 
-MEMBERSHIP = DashboardUserMembership(
+MEMBERSHIP = DashboardMembership(
     id=MEMBERSHIP_UUID,
     member_id=MEMBER_UUID,
     store_id=STORE_UUID,
@@ -145,7 +144,7 @@ MEMBERSHIP = DashboardUserMembership(
     updated_at=DT2,
 )
 
-USER = DashboardUser(
+USER = DashboardMember(
     id=MEMBER_UUID,
     email="owner@example.com",
     name="홍길동",
@@ -268,13 +267,13 @@ WORK_ORDER_DETAIL = WorkOrderDetailView(
 
 
 def test_wire_dashboard_list_users(wire_app, client):
-    stub(wire_app, get_list_dashboard_users_usecase, DashboardUserList(items=[USER], total=1))
+    stub(wire_app, get_list_dashboard_members_usecase, DashboardMemberList(items=[USER], total=1))
 
     assert_wire("dashboard_list_users", client.get(f"{BASE}/users"))
 
 
 def test_wire_dashboard_create_user(wire_app, client):
-    stub(wire_app, get_create_dashboard_user_usecase, USER)
+    stub(wire_app, get_create_dashboard_member_usecase, USER)
 
     response = client.post(
         f"{BASE}/users",
@@ -292,7 +291,7 @@ def test_wire_dashboard_get_user(wire_app, client):
 
 
 def test_wire_dashboard_update_user(wire_app, client):
-    stub(wire_app, get_update_dashboard_user_usecase, USER)
+    stub(wire_app, get_update_dashboard_member_usecase, USER)
 
     response = client.patch(f"{BASE}/users/{MEMBER_ID}", json={"name": "홍길동"})
 
@@ -300,7 +299,7 @@ def test_wire_dashboard_update_user(wire_app, client):
 
 
 def test_wire_dashboard_suspend_user(wire_app, client):
-    suspended = DashboardUser(
+    suspended = DashboardMember(
         id=USER.id,
         email=USER.email,
         name=USER.name,
@@ -313,7 +312,7 @@ def test_wire_dashboard_suspend_user(wire_app, client):
         updated_at=DT2,
         memberships=USER.memberships,
     )
-    stub(wire_app, get_suspend_dashboard_user_usecase, suspended)
+    stub(wire_app, get_suspend_dashboard_member_usecase, suspended)
 
     assert_wire("dashboard_suspend_user", client.delete(f"{BASE}/users/{MEMBER_ID}"))
 
@@ -347,7 +346,7 @@ def test_wire_dashboard_update_membership(wire_app, client):
 
 
 def test_wire_dashboard_archive_membership(wire_app, client):
-    archived = DashboardUserMembership(
+    archived = DashboardMembership(
         id=MEMBERSHIP.id,
         member_id=MEMBERSHIP.member_id,
         store_id=MEMBERSHIP.store_id,
@@ -613,29 +612,6 @@ def test_wire_dashboard_manual_control(wire_app, client):
     )
 
     assert_wire("dashboard_manual_control", response)
-
-
-def test_wire_dashboard_savings_estimate(wire_app, client):
-    stub(
-        wire_app,
-        get_dashboard_savings_estimate_usecase,
-        DashboardSavingsEstimate(
-            period="today",
-            estimated_kwh=1.0,
-            avoided_runtime_min=30,
-            assumed_power_kw=2.5,
-            ac_count=2,
-            confidence="low",
-            method="control_decision_reasoning_based",
-            basis="ACK 된 자동제어 판단 기준 추정",
-            is_metered=False,
-        ),
-    )
-
-    response = client.get(f"{BASE}/stores/{STORE_ID}/savings-estimate")
-
-    # estimated_kwh=1.0이 "1"로 줄어드는지 "1.0"으로 남는지 — 이 파일이 잡으려는 종류의 차이.
-    assert_wire("dashboard_savings_estimate", response)
 
 
 # ---------------------------------------------------------------------------
@@ -1065,19 +1041,6 @@ def test_wire_dashboard_commands_logs_store_not_found_error(wire_app, client):
     response = client.get(f"{BASE}/stores/{STORE_ID}/commands")
 
     assert_wire("dashboard_commands_logs_store_not_found", response, status_code=404)
-
-
-def test_wire_dashboard_savings_estimate_store_not_found_error(wire_app, client):
-    # halt 회귀 안전망: 절감 추정 조회도 같은 매장부재 코드(DASHBOARD_STORE_NOT_FOUND)를 낸다.
-    stub(
-        wire_app,
-        get_dashboard_savings_estimate_usecase,
-        raises=AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND),
-    )
-
-    response = client.get(f"{BASE}/stores/{STORE_ID}/savings-estimate")
-
-    assert_wire("dashboard_savings_estimate_store_not_found", response, status_code=404)
 
 
 def test_wire_dashboard_path_uuid_validation_error(wire_app, client):

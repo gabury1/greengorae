@@ -1,8 +1,8 @@
 """ports · Contract — 대시보드 사용자·멤버십 저장소 포트의 입출력 계약.
 
-`AdminUserRepository`·`AdminMembershipRepository`가 회원 계정과 매장 멤버십을
+`AdminMemberRepository`·`AdminMembershipRepository`가 회원 계정과 매장 멤버십을
 조회·생성·수정·정지·소유권 이전할 때 오가는 값객체를 규정한다. 조회 결과
-(`DashboardUser`·`DashboardUserMembership`·`DashboardUserList`)는 저장소→응용
+(`DashboardMember`·`DashboardMembership`·`DashboardMemberList`)는 저장소→응용
 방향이고, 생성 시 넘기는 `DashboardInitialMembership`은 응용→저장소, 소유권
 이전 결과 `DashboardOwnerTransfer`는 다시 저장소→응용 방향이다.
 
@@ -24,7 +24,7 @@ DashboardMembershipStatus = Literal["active", "archived"]
 
 
 @dataclass(frozen=True)
-class DashboardUserMembership:
+class DashboardMembership:
     id: UUID
     member_id: UUID
     store_id: UUID
@@ -37,7 +37,7 @@ class DashboardUserMembership:
 
 
 @dataclass(frozen=True)
-class DashboardUser:
+class DashboardMember:
     id: UUID
     email: str | None
     name: str
@@ -48,13 +48,13 @@ class DashboardUser:
     withdrawn_at: datetime | None
     created_at: datetime
     updated_at: datetime
-    memberships: list[DashboardUserMembership]
+    memberships: list[DashboardMembership]
 
 
 @dataclass(frozen=True)
-class DashboardUserList:
+class DashboardMemberList:
     # 페이지네이션용: 잘라낸 items와 전체 개수 total을 분리해 전달.
-    items: list[DashboardUser]
+    items: list[DashboardMember]
     total: int
 
 
@@ -70,5 +70,5 @@ class DashboardOwnerTransfer:
     # 소유권 이전 결과: 새 owner를 반환. previous_owner는 현재 항상 None이다
     # (기존 owner 강등은 이 연산 범위 밖 — 스키마상 다중 owner 허용). 필드는 API 계약상 유지.
     store_id: UUID
-    owner: DashboardUserMembership
-    previous_owner: DashboardUserMembership | None
+    owner: DashboardMembership
+    previous_owner: DashboardMembership | None

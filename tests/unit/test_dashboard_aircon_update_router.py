@@ -17,7 +17,7 @@ from app.core.adapters.outbound.persistence.postgres_device_repository import Po
 from app.core.application.device import UpdateAirconUsecase
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.services.device.aircon_service import AirconService
-from app.core.ports.external.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardSession
 from tests.conftest import FakeDeviceRepository, FakeStoreRepository
 
 
@@ -344,7 +344,7 @@ def _client_with(store_id, aircon):
     register_error_handlers(app)
     app.include_router(api_v1_router)
     app.dependency_overrides[get_update_aircon_usecase] = lambda: usecase
-    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardAdminSession(
+    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
         member_id="member-1",
         email="admin@example.com",
     )
@@ -477,7 +477,7 @@ def _client_with_stub(aircon):
     app.include_router(api_v1_router)
     app.dependency_overrides[get_update_aircon_usecase] = lambda: _StubUpdateUsecase(aircon)
     app.dependency_overrides[get_create_aircon_usecase] = lambda: _StubCreateUsecase(aircon)
-    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardAdminSession(
+    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
         member_id="member-1",
         email="admin@example.com",
     )

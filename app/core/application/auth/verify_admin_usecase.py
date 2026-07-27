@@ -1,6 +1,6 @@
 """대시보드 관리자 인증 유스케이스.
 
-목적: 어댑터가 추출한 액세스 토큰을 받아 유효한 platform admin 세션(DashboardAdminSession)으로 환원한다.
+목적: 어댑터가 추출한 액세스 토큰을 받아 유효한 platform admin 세션(DashboardSession)으로 환원한다.
 핵심 책임:
   - 액세스 토큰을 검증하고, 이메일 검증 여부를 확인한다.
   - oauth subject로 기존 admin을 찾거나, 이메일로 pending admin을 바인딩(최초 로그인 승격)한다.
@@ -14,7 +14,7 @@
 from app.common.error import AppException, DashboardErrorCode
 from app.core.ports.external.dashboard_auth import (
     AdminAuthRepository,
-    DashboardAdminSession,
+    DashboardSession,
     AdminTokenVerifier,
 )
 
@@ -41,7 +41,7 @@ class VerifyDashboardAdminUsecase:
             raise RuntimeError("TEMPIO_ENABLE_DEV_DASHBOARD_AUTH requires TEMPIO_ENVIRONMENT=local/dev/test.")
         self.dev_mode = dev_mode
 
-    def execute(self, access_token: str | None) -> DashboardAdminSession:
+    def execute(self, access_token: str | None) -> DashboardSession:
         # dev 우회: 토큰 검증을 통째로 건너뛰고 아무 활성 admin이나 세션으로 반환.
         # seed된 admin조차 없으면 우회여도 통과시키지 않는다(403).
         # 이 분기가 401 판정보다 앞에 있어야 한다 — 어댑터가 헤더 부재 시 access_token=None을

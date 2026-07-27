@@ -41,7 +41,7 @@ from app.core.adapters.outbound.persistence.postgres_store_repository import Pos
 from app.core.application.control.get_control_status_usecase import GetControlStatusUsecase
 from app.core.application.store import GetStoreScheduleUsecase
 from app.core.application.store import SaveStoreScheduleUsecase
-from app.core.ports.external.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardSession
 from app.common.dependencies import (
     get_dashboard_admin_session,
     get_get_control_status_usecase,
@@ -55,7 +55,7 @@ from tests.integration.conftest import make_integration_engine
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 
 STORE_ID = UUID("019700ff-0000-7000-8000-00000000014b")
-FAKE_SESSION = DashboardAdminSession(member_id="test", email="test@test.com")
+FAKE_SESSION = DashboardSession(member_id="test", email="test@test.com")
 
 
 # ────────────────────────────────────────────────────────────────────────────

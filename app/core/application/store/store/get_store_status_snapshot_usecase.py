@@ -4,7 +4,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 from app.common.error import AppException, MobileErrorCode
-from app.core.domain.models.auth.values.session import CurrentSession
+from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.services import SavingsEstimateService
 from app.core.ports.contracts.store import (
     StoreStatusSnapshotView,
@@ -40,7 +40,7 @@ class GetStoreStatusSnapshotUsecase:
         self.savings_estimate_service = savings_estimate_service
         self.clock = clock or (lambda: datetime.now(timezone.utc))
 
-    def execute(self, session: CurrentSession):
+    def execute(self, session: MobileSession):
         """매장 스냅샷·존별 리딩을 조회해 홈 화면 응답(자동제어·쾌적·freshness 등)을 조립한다."""
         snapshot = self.store_repository.get_store_status_snapshot(session.store_id)
         if snapshot is None:

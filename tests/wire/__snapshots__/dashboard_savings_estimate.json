@@ -1,1 +1,0 @@
-{"status":200,"data":{"period":"today","estimated_kwh":1.0,"avoided_runtime_min":30,"assumed_power_kw":2.5,"ac_count":2,"confidence":"low","method":"control_decision_reasoning_based","basis":"ACK 된 자동제어 판단 기준 추정","is_metered":false},"message":null}

@@ -113,5 +113,5 @@ def get_me(
     access_token: str = Depends(get_bearer_token),
     usecase: GetCurrentSessionUsecase = Depends(get_current_session_usecase),
 ):
-    # CurrentSession(도메인 값객체) 자체가 아니라 그 표현용 auth/me 페이로드를 응답으로.
+    # MobileSession(도메인 값객체) 자체가 아니라 그 표현용 auth/me 페이로드를 응답으로.
     return success(usecase.execute(access_token).auth_me_data)

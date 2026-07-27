@@ -62,8 +62,8 @@ def test_build_app_container_shares_single_engine_across_repositories(monkeypatc
     assert (
         container.verify_admin_usecase.admin_repository.session_factory is session_factory
     )  # PostgresAdminAuthRepository
-    admin_user_repo = container.list_dashboard_users_usecase.admin_user_repository
-    assert admin_user_repo.session_factory is session_factory  # PostgresAdminUserRepository
+    admin_user_repo = container.list_dashboard_users_usecase.admin_member_repository
+    assert admin_user_repo.session_factory is session_factory  # PostgresAdminMemberRepository
     admin_membership_repo = container.list_dashboard_memberships_usecase.admin_membership_repository
     assert admin_membership_repo.session_factory is session_factory  # PostgresAdminMembershipRepository
 

@@ -4,7 +4,7 @@
 구문으로 구현한다. "마지막 owner" 보호, "한 회원은 한 매장에만 active" 불변식을 트랜잭션
 내에서 강제한다. 회원 조회/생성/방어에 필요한 멤버십 헬퍼(조회·생성·마지막 owner 방어)는
 `membership_helpers` 공유 모듈의 함수로 뽑혀 있다 — 회원 CRUD 어댑터
-(PostgresAdminUserRepository)도 같은 모듈을 import해서 쓴다(저장소끼리는 서로 모른다).
+(PostgresAdminMemberRepository)도 같은 모듈을 import해서 쓴다(저장소끼리는 서로 모른다).
 
 container 소유의 단일 `sessionmaker`를 주입받는다(store/device 저장소와 동형) — `write_tx()`로
 연 `Session`을 `membership_helpers`의 `session` 매개변수에 그대로 넘긴다(그쪽 계약도 Session,
@@ -35,7 +35,7 @@ from app.core.domain.services.member import membership_rules_service
 from app.core.ports.contracts.member import (
     DashboardMembershipRole,
     DashboardOwnerTransfer,
-    DashboardUserMembership,
+    DashboardMembership,
 )
 
 
@@ -43,7 +43,7 @@ class PostgresAdminMembershipRepository:
     def __init__(self, session_factory: sessionmaker[Session]):
         self.session_factory = session_factory
 
-    def list_memberships(self, member_id: UUID) -> list[DashboardUserMembership] | None:
+    def list_memberships(self, member_id: UUID) -> list[DashboardMembership] | None:
         with self.session_factory() as session:
             # 회원 부재와 "소속 없음(빈 리스트)"을 구분하기 위해 존재 여부를 먼저 확인(None vs []).
             if self._member_exists(session, member_id) is False:
@@ -56,7 +56,7 @@ class PostgresAdminMembershipRepository:
         member_id: UUID,
         store_id: UUID,
         store_role: DashboardMembershipRole,
-    ) -> DashboardUserMembership:
+    ) -> DashboardMembership:
         try:
             with write_tx(self.session_factory) as session:
                 membership = membership_helpers.create_or_reactivate_membership_in_tx(
@@ -75,7 +75,7 @@ class PostgresAdminMembershipRepository:
         member_id: UUID,
         membership_id: UUID,
         fields: dict,
-    ) -> DashboardUserMembership | None:
+    ) -> DashboardMembership | None:
         if not fields:
             raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
         try:
@@ -118,7 +118,7 @@ class PostgresAdminMembershipRepository:
         *,
         member_id: UUID,
         membership_id: UUID,
-    ) -> DashboardUserMembership | None:
+    ) -> DashboardMembership | None:
         # 아카이브도 물리 삭제가 아닌 status='archived' 전이 → update_membership 규칙(마지막 owner 방어 등)을 재사용.
         return self.update_membership(
             member_id=member_id,

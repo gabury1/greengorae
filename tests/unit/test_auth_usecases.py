@@ -15,7 +15,7 @@ import pytest
 
 from app.common.error import AppException, AuthErrorCode
 from app.core.application.auth import (
-    CurrentSession,
+    MobileSession,
     DevAuthTokenUsecase,
     GetCurrentSessionUsecase,
     LogoutUsecase,
@@ -711,7 +711,7 @@ def test_get_current_session_verifies_access_token_revalidates_db_and_returns_se
 
     assert repo.context_calls == []
     assert repo.context_by_store_calls == [(MEMBER_ID, STORE_ID)]
-    assert isinstance(result, CurrentSession)
+    assert isinstance(result, MobileSession)
     assert result.member_id == str(MEMBER_ID)
     assert result.store_id == str(STORE_ID)
     assert result.store_role == "owner"
@@ -781,7 +781,7 @@ def test_get_current_session_allows_onboarding_store():
 
     result = usecase.execute("access-token")
 
-    assert isinstance(result, CurrentSession)
+    assert isinstance(result, MobileSession)
     assert result.store_id == str(STORE_ID)
 
 
@@ -794,7 +794,7 @@ def test_get_current_session_can_skip_store_status_gate_for_settings(store_statu
 
     result = usecase.execute("access-token", allow_inactive_store=True)
 
-    assert isinstance(result, CurrentSession)
+    assert isinstance(result, MobileSession)
     assert result.store_id == str(STORE_ID)
 
 

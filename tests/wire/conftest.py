@@ -44,8 +44,8 @@ from app.common.dependencies import (
 from app.common.error import error_handler as error_handler_module
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.domain.models.auth.values.session import CurrentSession
-from app.core.ports.external.dashboard_auth import DashboardAdminSession
+from app.core.domain.models.auth.values.session import MobileSession
+from app.core.ports.external.dashboard_auth import DashboardSession
 
 SNAPSHOT_DIR = Path(__file__).parent / "__snapshots__"
 UPDATE_ENV = "UPDATE_WIRE_SNAPSHOTS"
@@ -80,8 +80,8 @@ DT_ISO = "2026-07-01T12:00:00+00:00"
 DT2 = datetime(2026, 7, 2, 3, 4, 5, tzinfo=timezone.utc)
 DT2_ISO = "2026-07-02T03:04:05+00:00"
 
-ADMIN_SESSION = DashboardAdminSession(member_id=MEMBER_ID, email="admin@example.com")
-MOBILE_SESSION = CurrentSession(
+ADMIN_SESSION = DashboardSession(member_id=MEMBER_ID, email="admin@example.com")
+MOBILE_SESSION = MobileSession(
     member_id=MEMBER_ID,
     store_id=STORE_ID,
     store_role="owner",

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import pytest
 
 from app.common.error import AppException, MobileErrorCode
-from app.core.application.auth import CurrentSession
+from app.core.application.auth import MobileSession
 from app.core.application.store import GetStoreSettingsUsecase
 
 
@@ -39,7 +39,7 @@ def test_get_store_settings_reads_store_scoped_business_hours():
     )
     repo = FakeStoreSettingsRepository(settings)
     usecase = GetStoreSettingsUsecase(repo)
-    session = CurrentSession(
+    session = MobileSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
         store_role="owner",
@@ -53,7 +53,7 @@ def test_get_store_settings_reads_store_scoped_business_hours():
 
 def test_get_store_settings_raises_when_store_settings_do_not_exist():
     usecase = GetStoreSettingsUsecase(FakeStoreSettingsRepository(None))
-    session = CurrentSession(
+    session = MobileSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
         store_role="owner",

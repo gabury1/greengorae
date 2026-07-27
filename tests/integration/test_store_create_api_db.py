@@ -28,7 +28,7 @@ from app.core.application.membership.create_store_invitation_usecase import (
     CreateStoreInvitationUsecase,
 )
 from app.core.application.store import CreateStoreUsecase, ListStoresUsecase
-from app.core.ports.external.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardSession
 from app.common.dependencies import (
     get_create_store_usecase,
     get_create_store_invitation_usecase,
@@ -41,7 +41,7 @@ from tests.integration.conftest import make_integration_engine
 
 DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 INVITE_SECRET = "integration-invite-secret"
-FAKE_SESSION = DashboardAdminSession(
+FAKE_SESSION = DashboardSession(
     member_id="11111111-1111-7111-8111-111111111111",
     email="test@test.com",
 )

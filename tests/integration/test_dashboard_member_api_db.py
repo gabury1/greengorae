@@ -9,23 +9,23 @@ from sqlalchemy.orm import sessionmaker
 from app.common.dependencies import (
     get_archive_dashboard_membership_usecase,
     get_create_dashboard_membership_usecase,
-    get_create_dashboard_user_usecase,
+    get_create_dashboard_member_usecase,
     get_dashboard_admin_session,
     get_dashboard_user_usecase,
     get_list_dashboard_memberships_usecase,
-    get_list_dashboard_users_usecase,
-    get_suspend_dashboard_user_usecase,
+    get_list_dashboard_members_usecase,
+    get_suspend_dashboard_member_usecase,
     get_transfer_store_owner_usecase,
     get_update_dashboard_membership_usecase,
-    get_update_dashboard_user_usecase,
+    get_update_dashboard_member_usecase,
 )
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.dashboard_router import dashboard_router
 from app.core.adapters.outbound.persistence.postgres_admin_membership_repository import (
     PostgresAdminMembershipRepository,
 )
-from app.core.adapters.outbound.persistence.postgres_admin_user_repository import (
-    PostgresAdminUserRepository,
+from app.core.adapters.outbound.persistence.postgres_admin_member_repository import (
+    PostgresAdminMemberRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
@@ -35,11 +35,11 @@ from app.core.domain.services.auth_service import (
     resolve_member_name,
 )
 from app.core.application.member.admin_usecases import (
-    CreateUserUsecase,
-    GetUserUsecase,
-    ListUsersUsecase,
-    SuspendUserUsecase,
-    UpdateUserUsecase,
+    CreateMemberUsecase,
+    GetMemberUsecase,
+    ListMembersUsecase,
+    SuspendMemberUsecase,
+    UpdateMemberUsecase,
 )
 from app.core.application.membership.admin_membership_usecases import (
     ArchiveMembershipUsecase,
@@ -48,7 +48,7 @@ from app.core.application.membership.admin_membership_usecases import (
     TransferStoreOwnerUsecase,
     UpdateMembershipUsecase,
 )
-from app.core.ports.external.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardSession
 
 from tests.integration.conftest import make_integration_engine
 
@@ -134,19 +134,19 @@ def _seed_base(engine):
 def _build_client(engine) -> TestClient:
     session_factory = sessionmaker(engine)
     membership_repo = PostgresAdminMembershipRepository(session_factory)
-    user_repo = PostgresAdminUserRepository(session_factory)
+    user_repo = PostgresAdminMemberRepository(session_factory)
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(dashboard_router, prefix="/api/v1")
-    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardAdminSession(
+    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
         member_id=str(ADMIN_ID),
         email="admin.tg194@example.com",
     )
-    app.dependency_overrides[get_list_dashboard_users_usecase] = lambda: ListUsersUsecase(user_repo)
-    app.dependency_overrides[get_dashboard_user_usecase] = lambda: GetUserUsecase(user_repo)
-    app.dependency_overrides[get_create_dashboard_user_usecase] = lambda: CreateUserUsecase(user_repo)
-    app.dependency_overrides[get_update_dashboard_user_usecase] = lambda: UpdateUserUsecase(user_repo)
-    app.dependency_overrides[get_suspend_dashboard_user_usecase] = lambda: SuspendUserUsecase(user_repo)
+    app.dependency_overrides[get_list_dashboard_members_usecase] = lambda: ListMembersUsecase(user_repo)
+    app.dependency_overrides[get_dashboard_user_usecase] = lambda: GetMemberUsecase(user_repo)
+    app.dependency_overrides[get_create_dashboard_member_usecase] = lambda: CreateMemberUsecase(user_repo)
+    app.dependency_overrides[get_update_dashboard_member_usecase] = lambda: UpdateMemberUsecase(user_repo)
+    app.dependency_overrides[get_suspend_dashboard_member_usecase] = lambda: SuspendMemberUsecase(user_repo)
     app.dependency_overrides[get_list_dashboard_memberships_usecase] = lambda: ListMembershipsUsecase(
         membership_repo
     )
@@ -276,7 +276,14 @@ def test_last_owner_archive_is_blocked(db_client):
     assert response.json()["code"] == "DASHBOARD_LAST_OWNER_FORBIDDEN"
 
 
-def test_suspend_user_soft_deletes_without_physical_delete(db_client):
+def test_suspend_member_soft_deletes_without_physical_delete(db_client):
+    """정지는 행을 남기되 `withdrawn_at`을 건드리지 않는다.
+
+    전에는 정지가 `withdrawn_at`도 함께 찍어 **정지와 탈퇴가 같은 값으로 저장**됐다. 그 탓에
+    "탈퇴자 이메일은 재사용 허용"(`_ensure_email_available`)이 정지된 회원에게도 걸려,
+    정지 회원의 이메일을 남이 가져갈 수 있었다. 이제 전이는 `Member.suspend()`가 지고,
+    `withdrawn_at`은 `withdraw()`만 찍는다.
+    """
     client, engine = db_client
 
     response = client.delete(f"/api/v1/dashboard/users/{EXTRA_ID}")
@@ -294,7 +301,22 @@ def test_suspend_user_soft_deletes_without_physical_delete(db_client):
         )
     assert row is not None
     assert row["status"] == "suspended"
-    assert row["withdrawn_at"] is not None
+    assert row["withdrawn_at"] is None
+
+
+def test_suspending_an_already_suspended_member_is_rejected(db_client):
+    """같은 상태로 다시 가는 것은 전이가 아니다 — 엔티티가 거부한다.
+
+    전에는 판정이 아무 데도 없어서 두 번 눌러도 그냥 통과했고, `updated_at`만 갱신됐다.
+    """
+    client, _ = db_client
+
+    first = client.delete(f"/api/v1/dashboard/users/{EXTRA_ID}")
+    assert first.status_code == 200, first.text
+
+    second = client.delete(f"/api/v1/dashboard/users/{EXTRA_ID}")
+    assert second.status_code == 409, second.text
+    assert second.json()["code"] == "MEMBER_STATUS_TRANSITION_FORBIDDEN"
 
 
 def test_patch_status_suspended_sets_withdrawn_at(db_client):
@@ -800,7 +822,7 @@ def test_list_users_batches_membership_query(db_client):
                 "store_id": STORE_ID,
             },
         )
-    repo = PostgresAdminUserRepository(sessionmaker(engine))
+    repo = PostgresAdminMemberRepository(sessionmaker(engine))
     query_count = 0
 
     def count_query(*_args):
@@ -809,7 +831,7 @@ def test_list_users_batches_membership_query(db_client):
 
     event.listen(engine, "before_cursor_execute", count_query)
     try:
-        result = repo.list_users(limit=100)
+        result = repo.list_members(limit=100)
     finally:
         event.remove(engine, "before_cursor_execute", count_query)
 

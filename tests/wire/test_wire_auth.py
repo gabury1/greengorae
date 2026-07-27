@@ -132,7 +132,7 @@ def test_wire_auth_logout(wire_app, client):
 
 
 def test_wire_auth_me(wire_app, client):
-    # /me는 CurrentSession 자체가 아니라 그 안의 auth_me_data(dict)를 응답으로 쓴다.
+    # /me는 MobileSession 자체가 아니라 그 안의 auth_me_data(dict)를 응답으로 쓴다.
     stub(wire_app, get_current_session_usecase, MOBILE_SESSION)
 
     response = client.get("/api/v1/auth/me")

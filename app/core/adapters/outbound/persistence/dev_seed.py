@@ -37,7 +37,6 @@ from app.core.adapters.outbound.persistence.orm.member import (
     MembershipRow,
 )
 from app.core.adapters.outbound.persistence.orm.control import (
-    ControlDecisionRow,
     ControlPolicyRow,
     DeviceCommandRow,
 )
@@ -67,7 +66,6 @@ DEV_SENSOR_READING_ID = UUID("00000000-0000-7000-8000-000000000008")
 DEV_FEEDBACK_HOT_ID = UUID("00000000-0000-7000-8000-000000000009")
 DEV_FEEDBACK_COLD_ID = UUID("00000000-0000-7000-8000-000000000010")
 DEV_FEEDBACK_PAUSE_ID = UUID("00000000-0000-7000-8000-000000000011")
-DEV_CONTROL_DECISION_ID = UUID("00000000-0000-7000-8000-000000000012")
 DEV_DEVICE_COMMAND_ID = UUID("00000000-0000-7000-8000-000000000013")
 
 
@@ -351,47 +349,15 @@ def ensure_dev_mobile_test_data(session: Session) -> None:
         )
         session.execute(feedback_stmt)
 
-    decision_stmt = pg_insert(ControlDecisionRow).values(
-        id=DEV_CONTROL_DECISION_ID,
-        store_id=DEV_STORE_ID,
-        aircon_id=DEV_AIRCON_ID,
-        policy_id=DEV_POLICY_ID,
-        cycle_at=func.now() - literal(timedelta(minutes=6)),
-        input_indoor_temp=28.20,
-        input_outdoor_temp=30.10,
-        input_humidity=52.00,
-        target_temp=25.00,
-        decided_action="COOL_OFF",
-        decided_temp=None,
-        reasoning=func.jsonb_build_object("avoided_runtime_min", 12, "seed", "dev-token"),
-        command_issued=true(),
-    )
-    decision_stmt = decision_stmt.on_conflict_do_update(
-        index_elements=["id"],
-        set_={
-            "cycle_at": decision_stmt.excluded.cycle_at,
-            "input_indoor_temp": decision_stmt.excluded.input_indoor_temp,
-            "input_outdoor_temp": decision_stmt.excluded.input_outdoor_temp,
-            "input_humidity": decision_stmt.excluded.input_humidity,
-            "target_temp": decision_stmt.excluded.target_temp,
-            "decided_action": decision_stmt.excluded.decided_action,
-            "decided_temp": decision_stmt.excluded.decided_temp,
-            "reasoning": decision_stmt.excluded.reasoning,
-            "command_issued": decision_stmt.excluded.command_issued,
-        },
-    )
-    session.execute(decision_stmt)
-
     command_stmt = pg_insert(DeviceCommandRow).values(
         id=DEV_DEVICE_COMMAND_ID,
-        decision_id=DEV_CONTROL_DECISION_ID,
         aircon_id=DEV_AIRCON_ID,
         node_id=None,
         hub_id=DEV_HUB_ID,
         member_id=None,
         command_type="IR_SEND",
         payload=func.jsonb_build_object("mode", "cool", "temp", 25, "seed", "dev-token"),
-        source="AUTO",
+        source="SYSTEM",
         status="ACKED",
         sent_at=func.now() - literal(timedelta(minutes=5)),
         acked_at=func.now() - literal(timedelta(minutes=4)),
@@ -402,7 +368,6 @@ def ensure_dev_mobile_test_data(session: Session) -> None:
     command_stmt = command_stmt.on_conflict_do_update(
         index_elements=["id"],
         set_={
-            "decision_id": command_stmt.excluded.decision_id,
             "aircon_id": command_stmt.excluded.aircon_id,
             "hub_id": command_stmt.excluded.hub_id,
             "payload": command_stmt.excluded.payload,

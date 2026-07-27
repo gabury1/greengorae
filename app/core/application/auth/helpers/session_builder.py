@@ -1,6 +1,6 @@
-"""멤버십 컨텍스트로부터 CurrentSession 값객체와 auth/me 응답 페이로드를 조립하는 헬퍼."""
+"""멤버십 컨텍스트로부터 MobileSession 값객체와 auth/me 응답 페이로드를 조립하는 헬퍼."""
 
-from app.core.domain.models.auth.values.session import CurrentSession
+from app.core.domain.models.auth.values.session import MobileSession
 from app.core.ports.repositories.auth_repository import AuthMembershipContext
 
 
@@ -29,12 +29,12 @@ def auth_me_data(context: AuthMembershipContext) -> dict:
     }
 
 
-# 멤버십 컨텍스트로부터 CurrentSession 값객체를 조립하는 팩토리.
+# 멤버십 컨텍스트로부터 MobileSession 값객체를 조립하는 팩토리.
 # 신원 필드(member_id/store_id/store_role)와 화면용 auth_me_data 를 한데 묶어,
-# 이후 유스케이스·라우터가 CurrentSession 하나만 들고 다니면 되게 만든다.
-def build_current_session(context: AuthMembershipContext) -> CurrentSession:
-    """멤버십 컨텍스트에서 신원 필드 + auth/me 페이로드를 묶어 CurrentSession 을 만든다."""
-    return CurrentSession(
+# 이후 유스케이스·라우터가 MobileSession 하나만 들고 다니면 되게 만든다.
+def build_current_session(context: AuthMembershipContext) -> MobileSession:
+    """멤버십 컨텍스트에서 신원 필드 + auth/me 페이로드를 묶어 MobileSession 을 만든다."""
+    return MobileSession(
         member_id=str(context.member.id),
         store_id=str(context.store.id),
         store_role=context.membership.store_role,

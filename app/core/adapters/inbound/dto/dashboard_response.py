@@ -85,7 +85,7 @@ class DashboardMembershipResponse(BaseModel):
     updated_at: datetime
 
 
-class DashboardUserResponse(BaseModel):
+class DashboardMemberResponse(BaseModel):
     id: UUID
     email: Optional[str] = None
     name: str
@@ -99,8 +99,8 @@ class DashboardUserResponse(BaseModel):
     memberships: list[DashboardMembershipResponse] = []
 
 
-class DashboardUserListsResponse(BaseModel):
-    items: list[DashboardUserResponse]
+class DashboardMemberListsResponse(BaseModel):
+    items: list[DashboardMemberResponse]
     total: int
 
 
@@ -231,18 +231,6 @@ class ManualControlResponse(BaseModel):
     control_request_id: str
     command_id: str
     status: str
-
-
-class SavingsEstimateResponse(BaseModel):
-    period: str
-    estimated_kwh: Optional[float] = None
-    avoided_runtime_min: Optional[int] = None
-    assumed_power_kw: Optional[float] = None
-    ac_count: int
-    confidence: str  # 추정 신뢰도 — 실측(is_metered) 여부·표본에 따라 달라짐
-    method: str
-    basis: str
-    is_metered: bool  # True면 실측 기반, False면 가정치(assumed_*) 기반 추정
 
 
 # ── 스케줄 / 오버라이드 응답 DTO ──────────────────────────────────────────

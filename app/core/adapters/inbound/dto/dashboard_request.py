@@ -148,7 +148,7 @@ class CreateWorkOrderRequest(BaseModel):
         return stripped
 
 
-DashboardUserStatus = Literal["active", "suspended"]
+DashboardMemberStatusLiteral = Literal["active", "suspended"]
 DashboardMembershipRole = Literal["owner", "manager", "staff", "viewer"]
 DashboardMembershipStatus = Literal["active", "archived"]
 
@@ -184,7 +184,7 @@ class DashboardInitialMembershipRequest(BaseModel):
     store_role: DashboardMembershipRole = "staff"
 
 
-class CreateDashboardUserRequest(BaseModel):
+class CreateDashboardMemberRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     email: str = Field(max_length=320)
@@ -208,7 +208,7 @@ class CreateDashboardUserRequest(BaseModel):
         return stripped
 
     @model_validator(mode="after")
-    def validate_name(self) -> "CreateDashboardUserRequest":
+    def validate_name(self) -> "CreateDashboardMemberRequest":
         # strip 후 None이 된 name(공백만 입력)을 최종 방어 — min_length는 strip 전 값 기준이라
         # 여기서 한 번 더 걸러야 공백 이름을 확실히 막는다.
         if not self.name:
@@ -216,14 +216,14 @@ class CreateDashboardUserRequest(BaseModel):
         return self
 
 
-class UpdateDashboardUserRequest(BaseModel):
+class UpdateDashboardMemberRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     email: Optional[str] = Field(default=None, max_length=320)
     name: Optional[str] = Field(default=None, max_length=100)
     phone: Optional[str] = Field(default=None, max_length=32)
     is_platform_admin: Optional[bool] = None
-    status: Optional[DashboardUserStatus] = None
+    status: Optional[DashboardMemberStatusLiteral] = None
 
     @field_validator("email", mode="before")
     @classmethod
@@ -242,7 +242,7 @@ class UpdateDashboardUserRequest(BaseModel):
         return stripped
 
     @model_validator(mode="after")
-    def validate_partial(self) -> "UpdateDashboardUserRequest":
+    def validate_partial(self) -> "UpdateDashboardMemberRequest":
         # PATCH 세만틱 + non-nullable 필드 clear 금지 (phone은 목록에서 빠져 clear 허용).
         if not self.model_fields_set:
             raise ValueError("수정할 필드가 최소 하나 있어야 합니다")

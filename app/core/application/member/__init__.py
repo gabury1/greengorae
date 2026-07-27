@@ -11,19 +11,19 @@
 """
 
 from app.core.application.member.admin_usecases import (
-    CreateUserUsecase,
-    GetUserUsecase,
-    ListUsersUsecase,
-    SuspendUserUsecase,
-    UpdateUserUsecase,
+    CreateMemberUsecase,
+    GetMemberUsecase,
+    ListMembersUsecase,
+    SuspendMemberUsecase,
+    UpdateMemberUsecase,
 )
 
 # __all__: 이 패키지의 공개 계약. 여기 나열된 이름만 외부(주로 inbound 어댑터의
 # 라우터/DI 배선)가 안정적으로 참조하도록 고정한다 — 재수출 표면의 명시적 화이트리스트.
 __all__ = [
-    "CreateUserUsecase",
-    "GetUserUsecase",
-    "ListUsersUsecase",
-    "SuspendUserUsecase",
-    "UpdateUserUsecase",
+    "CreateMemberUsecase",
+    "GetMemberUsecase",
+    "ListMembersUsecase",
+    "SuspendMemberUsecase",
+    "UpdateMemberUsecase",
 ]

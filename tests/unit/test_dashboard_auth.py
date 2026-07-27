@@ -2,7 +2,7 @@ import pytest
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.application.auth import VerifyDashboardAdminUsecase
-from app.core.ports.external.dashboard_auth import DashboardAdminSession, DashboardTokenClaims
+from app.core.ports.external.dashboard_auth import DashboardSession, DashboardTokenClaims
 
 
 class FakeAdminTokenVerifier:
@@ -20,8 +20,8 @@ class FakeAdminTokenVerifier:
 class FakeAdminAuthRepository:
     def __init__(
         self,
-        existing_admin: DashboardAdminSession | None = None,
-        pending_admin: DashboardAdminSession | None = None,
+        existing_admin: DashboardSession | None = None,
+        pending_admin: DashboardSession | None = None,
     ):
         self.existing_admin = existing_admin
         self.pending_admin = pending_admin
@@ -32,7 +32,7 @@ class FakeAdminAuthRepository:
         self,
         oauth_provider: str,
         oauth_subject: str,
-    ) -> DashboardAdminSession | None:
+    ) -> DashboardSession | None:
         self.subject_calls.append((oauth_provider, oauth_subject))
         return self.existing_admin
 
@@ -41,7 +41,7 @@ class FakeAdminAuthRepository:
         oauth_provider: str,
         email: str,
         oauth_subject: str,
-    ) -> DashboardAdminSession | None:
+    ) -> DashboardSession | None:
         self.pending_calls.append((oauth_provider, email, oauth_subject))
         return self.pending_admin
 
@@ -52,7 +52,7 @@ def test_verify_admin_returns_existing_platform_admin():
         email="admin@example.com",
         email_verified=True,
     )
-    admin = DashboardAdminSession(
+    admin = DashboardSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         email="admin@example.com",
     )
@@ -75,7 +75,7 @@ def test_verify_admin_binds_pending_email_row_on_first_login():
         email="admin@example.com",
         email_verified=True,
     )
-    admin = DashboardAdminSession(
+    admin = DashboardSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
         email="admin@example.com",
     )
@@ -116,7 +116,7 @@ def test_verify_admin_rejects_unverified_email():
         email="admin@example.com",
         email_verified=False,
     )
-    pending = DashboardAdminSession(
+    pending = DashboardSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a69",
         email="admin@example.com",
     )
@@ -150,18 +150,18 @@ def test_verify_admin_requires_bearer_token():
 
 
 class FakeDevAdminRepository(FakeAdminAuthRepository):
-    def __init__(self, any_admin: DashboardAdminSession | None = None, **kwargs):
+    def __init__(self, any_admin: DashboardSession | None = None, **kwargs):
         super().__init__(**kwargs)
         self.any_admin = any_admin
         self.any_calls = 0
 
-    def find_any_active_dashboard_admin(self) -> DashboardAdminSession | None:
+    def find_any_active_dashboard_admin(self) -> DashboardSession | None:
         self.any_calls += 1
         return self.any_admin
 
 
 def test_dev_mode_bypasses_bearer_and_returns_seeded_admin():
-    admin = DashboardAdminSession(member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67", email="dev@local")
+    admin = DashboardSession(member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67", email="dev@local")
     verifier = FakeAdminTokenVerifier(None)
     repo = FakeDevAdminRepository(any_admin=admin)
     usecase = VerifyDashboardAdminUsecase(

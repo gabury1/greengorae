@@ -4,12 +4,12 @@
 핵심 책임: 조회 위임 + 부재 시 실패 신호(도메인 에러) 변환. 규칙 판정은 하지 않는다.
 주요 협력자:
   - StoreRepository (포트): get_store_settings 로 실제 저장소 조회를 위임.
-  - CurrentSession (application): 어느 매장 컨텍스트인지(store_id) 제공.
+  - MobileSession (application): 어느 매장 컨텍스트인지(store_id) 제공.
   - AppException / MobileErrorCode (common): 설정 부재를 상위로 전달할 에러 표현.
 """
 
 from app.common.error import AppException, MobileErrorCode
-from app.core.domain.models.auth.values.session import CurrentSession
+from app.core.domain.models.auth.values.session import MobileSession
 from app.core.ports.repositories.store_repository import StoreRepository
 
 
@@ -19,7 +19,7 @@ class GetStoreSettingsUsecase:
         # 구체 저장소가 아닌 포트 타입으로 주입받아 인프라 교체에 열려 있음.
         self.store_repository = store_repository
 
-    def execute(self, session: CurrentSession):
+    def execute(self, session: MobileSession):
         """세션의 store_id로 매장 설정을 조회하고, 없으면 도메인 에러로 승격한다."""
         settings = self.store_repository.get_store_settings(session.store_id)
         # None = 해당 매장 설정 미존재. 유스케이스 경계에서 도메인 에러로 승격해

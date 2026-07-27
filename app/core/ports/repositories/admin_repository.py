@@ -3,9 +3,9 @@
 목적: 플랫폼 관리 대시보드가 다루는 사용자 계정과 매장 멤버십의 조회·생성·수정·정지·
       소유권 이전을 하나의 인터페이스로 규정한다. 구현은 outbound DB 어댑터가 맡는다.
 핵심 책임:
-  - AdminUserRepository / AdminMembershipRepository Protocol로 회원 CRUD와
+  - AdminMemberRepository / AdminMembershipRepository Protocol로 회원 CRUD와
     멤버십·소유권 연산을 각각 별도 계약으로 선언
-  - 반환·입력 값객체(DashboardUser 등)의 형태는 ports/contracts/member.py가 정의
+  - 반환·입력 값객체(DashboardMember 등)의 형태는 ports/contracts/member.py가 정의
 주요 협력자: 이 포트를 '요구'하는 쪽은 application 유스케이스(사용자 관리),
       이 포트를 '구현'하는 쪽은 core/adapters의 DB(예: SQLAlchemy) 저장소 어댑터.
 """
@@ -18,29 +18,29 @@ from app.core.ports.contracts.member import (
     DashboardMemberStatus,
     DashboardMembershipRole,
     DashboardOwnerTransfer,
-    DashboardUser,
-    DashboardUserList,
-    DashboardUserMembership,
+    DashboardMember,
+    DashboardMemberList,
+    DashboardMembership,
 )
 
 
-class AdminUserRepository(Protocol):
-    def list_users(
+class AdminMemberRepository(Protocol):
+    def list_members(
         self,
         *,
         query: str | None = None,
         status: DashboardMemberStatus | None = None,
         store_id: UUID | None = None,
         limit: int = 50,
-    ) -> DashboardUserList: ...
+    ) -> DashboardMemberList: ...
 
-    def get_user(self, member_id: UUID) -> DashboardUser | None:
+    def get_member(self, member_id: UUID) -> DashboardMember | None:
         """Returns:
         대상 회원을 찾지 못하면 None(예외를 던지지 않는다).
         """
         ...
 
-    def create_user(
+    def create_member(
         self,
         *,
         email: str,
@@ -48,7 +48,7 @@ class AdminUserRepository(Protocol):
         phone: str | None,
         is_platform_admin: bool,
         membership: DashboardInitialMembership | None = None,
-    ) -> DashboardUser:
+    ) -> DashboardMember:
         """Raises:
         AppException: 이메일이 이미 사용 중이면 MemberErrorCode.DASHBOARD_USER_EMAIL_TAKEN.
             `membership`으로 초기 소속을 함께 만들 때, 대상 매장이 없으면
@@ -59,7 +59,7 @@ class AdminUserRepository(Protocol):
         ...
 
     # fields를 열린 dict로 받는 부분 수정 계약 — 무엇을 바꿀지는 호출측(유스케이스)이 결정.
-    def update_user(self, member_id: UUID, fields: dict) -> DashboardUser | None:
+    def update_member(self, member_id: UUID, fields: dict) -> DashboardMember | None:
         """Raises:
             AppException: `fields`가 비었거나 허용된 컬럼(email/name/phone/is_platform_admin/
                 status)이 하나도 없으면 MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD.
@@ -72,7 +72,7 @@ class AdminUserRepository(Protocol):
         """
         ...
 
-    def suspend_user(self, member_id: UUID) -> DashboardUser | None:
+    def suspend_member(self, member_id: UUID) -> DashboardMember | None:
         """Raises:
             AppException: 이 회원을 정지하면 그 회원이 속한 매장에 활성 owner가 하나도
                 남지 않으면 MemberErrorCode.DASHBOARD_LAST_OWNER_FORBIDDEN.
@@ -83,7 +83,7 @@ class AdminUserRepository(Protocol):
 
 
 class AdminMembershipRepository(Protocol):
-    def list_memberships(self, member_id: UUID) -> list[DashboardUserMembership] | None:
+    def list_memberships(self, member_id: UUID) -> list[DashboardMembership] | None:
         """Returns:
         회원 자체가 없으면 None. 회원은 있지만 소속이 없으면 빈 리스트(둘을 구분한다).
         """
@@ -96,7 +96,7 @@ class AdminMembershipRepository(Protocol):
         member_id: UUID,
         store_id: UUID,
         store_role: DashboardMembershipRole,
-    ) -> DashboardUserMembership:
+    ) -> DashboardMembership:
         """Raises:
         AppException: 회원이 active·미탈퇴 상태가 아니면
             MemberErrorCode.DASHBOARD_USER_NOT_FOUND. 매장이 없으면
@@ -114,7 +114,7 @@ class AdminMembershipRepository(Protocol):
         member_id: UUID,
         membership_id: UUID,
         fields: dict,
-    ) -> DashboardUserMembership | None:
+    ) -> DashboardMembership | None:
         """Raises:
             AppException: `fields`가 비었으면 MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD.
                 이 소속이 활성 owner인 상태에서 벗어나는(강등 또는 비활성화) 변경이 매장에
@@ -133,7 +133,7 @@ class AdminMembershipRepository(Protocol):
         *,
         member_id: UUID,
         membership_id: UUID,
-    ) -> DashboardUserMembership | None:
+    ) -> DashboardMembership | None:
         """`update_membership(fields={"status": "archived"})`로 위임하는 상태 전이라
         같은 규칙을 따른다.
 

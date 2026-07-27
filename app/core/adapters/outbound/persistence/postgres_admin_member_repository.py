@@ -10,7 +10,7 @@
 container 소유의 단일 `sessionmaker`를 주입받는다(store/device 저장소와 동형) — `write_tx()`로
 연 `Session`을 `membership_helpers`의 `session` 매개변수에 그대로 넘긴다(그쪽 계약도 Session,
 Connection이 아니다). ORM Core 구문은 `session.execute(select(...))`로 실행하며, 행은 기존과
-동일하게 `.mappings()`로 컬럼명 dict로 받아 `_user_from_row` 매퍼를 그대로 재사용한다.
+동일하게 `.mappings()`로 컬럼명 dict로 받아 `_member_from_row` 매퍼를 그대로 재사용한다.
 
 이메일 중복·빈 payload·멤버십 저장 충돌은 `AppException(MemberErrorCode.*)`를 이 저장소가
 직접 던진다(전용 도메인 예외 타입을 거치지 않는다) — member 도메인이 소유하는 실패라
@@ -25,19 +25,21 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
+from app.common.clock import utc_now
 from app.common.error import AppException, MemberErrorCode
 from app.core.adapters.outbound.persistence import membership_helpers
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.write_tx import write_tx
+from app.core.domain.models.member.member import Member
 from app.core.ports.contracts.member import (
     DashboardInitialMembership,
     DashboardMemberStatus,
-    DashboardUser,
-    DashboardUserList,
-    DashboardUserMembership,
+    DashboardMember,
+    DashboardMemberList,
+    DashboardMembership,
 )
 
-# _fetch_user·list_users가 공유하는 회원 projection 컬럼 목록(SELECT 목록과 매퍼가 갈리지
+# _fetch_member·list_users가 공유하는 회원 projection 컬럼 목록(SELECT 목록과 매퍼가 갈리지
 # 않도록 한곳에서 정의). 순서·키는 옛 raw SQL과 1:1, `.mappings()` 키는 컬럼명 그대로다.
 _USER_COLUMNS = (
     MemberRow.id,
@@ -54,18 +56,18 @@ _USER_COLUMNS = (
 )
 
 
-class PostgresAdminUserRepository:
+class PostgresAdminMemberRepository:
     def __init__(self, session_factory: sessionmaker[Session]):
         self.session_factory = session_factory
 
-    def list_users(
+    def list_members(
         self,
         *,
         query: str | None = None,
         status: DashboardMemberStatus | None = None,
         store_id: UUID | None = None,
         limit: int = 50,
-    ) -> DashboardUserList:
+    ) -> DashboardMemberList:
         conditions = self._list_filters(query=query, status=status, store_id=store_id)
         with self.session_factory() as session:
             total = session.execute(
@@ -85,14 +87,14 @@ class PostgresAdminUserRepository:
             memberships = membership_helpers.fetch_memberships_for_members(
                 session, [row["id"] for row in rows]
             )
-            items = [self._user_from_row(row, memberships.get(row["id"], [])) for row in rows]
-        return DashboardUserList(items=items, total=int(total))
+            items = [self._member_from_row(row, memberships.get(row["id"], [])) for row in rows]
+        return DashboardMemberList(items=items, total=int(total))
 
-    def get_user(self, member_id: UUID) -> DashboardUser | None:
+    def get_member(self, member_id: UUID) -> DashboardMember | None:
         with self.session_factory() as session:
-            return self._fetch_user(session, member_id)
+            return self._fetch_member(session, member_id)
 
-    def create_user(
+    def create_member(
         self,
         *,
         email: str,
@@ -100,7 +102,7 @@ class PostgresAdminUserRepository:
         phone: str | None,
         is_platform_admin: bool,
         membership: DashboardInitialMembership | None = None,
-    ) -> DashboardUser:
+    ) -> DashboardMember:
         member_id = uuid7()
         with write_tx(self.session_factory) as session:
             # 이메일 유일성은 DB가 전혀 강제하지 않는다 — members에 email UNIQUE 인덱스가 없다
@@ -138,11 +140,11 @@ class PostgresAdminUserRepository:
                     )
                 except IntegrityError as exc:
                     raise AppException(MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT) from exc
-            user = self._fetch_user(session, member_id)
+            user = self._fetch_member(session, member_id)
         assert user is not None
         return user
 
-    def update_user(self, member_id: UUID, fields: dict) -> DashboardUser | None:
+    def update_member(self, member_id: UUID, fields: dict) -> DashboardMember | None:
         if not fields:
             raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
 
@@ -187,29 +189,23 @@ class PostgresAdminUserRepository:
                     values["oauth_subject"] = pending_subject
                 values["updated_at"] = func.now()
                 session.execute(update(MemberRow).where(MemberRow.id == member_id).values(**values))
-                user = self._fetch_user(session, member_id)
+                user = self._fetch_member(session, member_id)
             return user
         except IntegrityError as exc:
             raise AppException(MemberErrorCode.DASHBOARD_USER_EMAIL_TAKEN) from exc
 
-    def suspend_user(self, member_id: UUID) -> DashboardUser | None:
+    def suspend_member(self, member_id: UUID) -> DashboardMember | None:
         with write_tx(self.session_factory) as session:
-            current = self._lock_member(session, member_id)
-            if current is None:
+            member = self._lock_member_entity(session, member_id)
+            if member is None:
                 return None
-            # 물리 삭제가 아닌 상태전이. 매장에 owner가 없어지는 걸 막기 위해 마지막 owner면 거부.
+            # 매장에 owner가 없어지는 걸 막는다 — 다른 소속 전체를 세야 아는 규칙이라 도메인 서비스 몫.
             membership_helpers.ensure_member_not_last_owner(session, member_id)
-            session.execute(
-                update(MemberRow)
-                .where(MemberRow.id == member_id)
-                .values(
-                    status="suspended",
-                    withdrawn_at=func.coalesce(MemberRow.withdrawn_at, func.now()),
-                    updated_at=func.now(),
-                )
-            )
-            user = self._fetch_user(session, member_id)
-        return user
+            # "갈 수 있는 전이인가"는 엔티티가 판정한다. 이미 정지·탈퇴된 회원은 여기서 거부된다.
+            member.suspend(now=utc_now())
+            self._persist(session, member)
+            suspended = self._fetch_member(session, member_id)
+        return suspended
 
     def _list_filters(
         self,
@@ -245,18 +241,18 @@ class PostgresAdminUserRepository:
             )
         return conditions
 
-    def _fetch_user(self, session, member_id: UUID) -> DashboardUser | None:
+    def _fetch_member(self, session, member_id: UUID) -> DashboardMember | None:
         row = session.execute(select(*_USER_COLUMNS).where(MemberRow.id == member_id)).mappings().first()
         if row is None:
             return None
         return self._user_from_row_with_session(session, row)
 
-    def _user_from_row(
+    def _member_from_row(
         self,
         row,
-        memberships: list[DashboardUserMembership],
-    ) -> DashboardUser:
-        return DashboardUser(
+        memberships: list[DashboardMembership],
+    ) -> DashboardMember:
+        return DashboardMember(
             id=row["id"],
             email=row["email"],
             name=row["name"],
@@ -270,8 +266,8 @@ class PostgresAdminUserRepository:
             memberships=memberships,
         )
 
-    def _user_from_row_with_session(self, session, row) -> DashboardUser:
-        return self._user_from_row(row, membership_helpers.fetch_memberships(session, row["id"]))
+    def _user_from_row_with_session(self, session, row) -> DashboardMember:
+        return self._member_from_row(row, membership_helpers.fetch_memberships(session, row["id"]))
 
     @staticmethod
     def _public_oauth_provider(row) -> str | None:
@@ -291,6 +287,43 @@ class PostgresAdminUserRepository:
             )
             .mappings()
             .first()
+        )
+
+    def _lock_member_entity(self, session, member_id: UUID) -> Member | None:
+        """행을 잠그고 도메인 엔티티로 되살린다.
+
+        `_lock_member`가 4컬럼만 읽는 것과 달리 행 전체를 가져온다 — 엔티티를 세우려면
+        전 필드가 필요하기 때문이다. 같은 행·같은 락이라 페이지를 한 번 더 읽지 않으므로
+        추가 비용은 사실상 없다.
+        """
+        row = (
+            session.execute(select(MemberRow).where(MemberRow.id == member_id).with_for_update())
+            .scalars()
+            .first()
+        )
+        if row is None:
+            return None
+        return Member.model_validate(row, from_attributes=True)
+
+    @staticmethod
+    def _persist(session, member: Member) -> None:
+        """엔티티가 정한 상태를 그대로 행에 반영한다.
+
+        어댑터는 무엇이 옳은지 판정하지 않는다 — 엔티티가 이미 판정을 마쳤고, 여기서는
+        결과를 옮겨 담기만 한다. 값객체는 저장 형태(문자열)로 풀어서 넣는다.
+        """
+        session.execute(
+            update(MemberRow)
+            .where(MemberRow.id == member.id)
+            .values(
+                email=member.email.value if member.email else None,
+                name=member.name,
+                phone=member.phone.value if member.phone else None,
+                is_platform_admin=member.is_platform_admin,
+                status=member.status.value,
+                withdrawn_at=member.withdrawn_at,
+                updated_at=member.updated_at,
+            )
         )
 
     def _ensure_email_available(

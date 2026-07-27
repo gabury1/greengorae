@@ -8,7 +8,7 @@ from app.core.adapters.inbound.dto.mobile_request import (
     BusinessHoursRequest,
     FeedbackRequest,
 )
-from app.core.application.auth import CurrentSession
+from app.core.application.auth import MobileSession
 from app.core.application.feedback import CreateMobileFeedbackUsecase
 from app.core.domain.models import ComfortFeedback
 
@@ -86,7 +86,7 @@ def test_business_hours_request_uses_independent_override_lists():
 def test_create_mobile_feedback_maps_request_type_and_persists_store_scoped_feedback():
     repo = FakeFeedbackRepository()
     usecase = CreateMobileFeedbackUsecase(repo)
-    session = CurrentSession(
+    session = MobileSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
         store_role="owner",

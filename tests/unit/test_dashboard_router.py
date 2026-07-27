@@ -4,37 +4,17 @@ from fastapi.testclient import TestClient
 from app.common.dependencies import (
     get_dashboard_admin_session,
     get_dashboard_manual_control_usecase,
-    get_dashboard_savings_estimate_usecase,
 )
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.domain.models import DashboardManualControlResult, DashboardSavingsEstimate
-from app.core.ports.external.dashboard_auth import DashboardAdminSession
-
-
-class FakeSavingsEstimateUsecase:
-    def __init__(self):
-        self.calls = []
-
-    def execute(self, store_id: str, period: str):
-        self.calls.append((store_id, period))
-        return DashboardSavingsEstimate(
-            period=period,
-            estimated_kwh=1.5,
-            avoided_runtime_min=45,
-            assumed_power_kw=3.6,
-            ac_count=3,
-            confidence="low",
-            method="control_decision_reasoning_based",
-            basis="ACK 된 자동제어 판단의 avoided_runtime_min과 에어컨 rated_kw 기준 추정",
-            is_metered=False,
-        )
+from app.core.domain.models import DashboardManualControlResult
+from app.core.ports.external.dashboard_auth import DashboardSession
 
 
 class FakeManualControlUsecase:
     def __init__(self):
         self.calls = []
 
-    async def execute(self, store_id: str, request, admin: DashboardAdminSession):
+    async def execute(self, store_id: str, request, admin: DashboardSession):
         self.calls.append((store_id, request, admin))
         return DashboardManualControlResult(
             control_request_id="control-request-1",
@@ -43,48 +23,20 @@ class FakeManualControlUsecase:
         )
 
 
-def build_test_client(savings_usecase, manual_usecase) -> TestClient:
+def build_test_client(manual_usecase) -> TestClient:
     app = FastAPI()
     app.include_router(api_v1_router)
-    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardAdminSession(
+    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
         member_id="member-1",
         email="admin@example.com",
     )
-    app.dependency_overrides[get_dashboard_savings_estimate_usecase] = lambda: savings_usecase
     app.dependency_overrides[get_dashboard_manual_control_usecase] = lambda: manual_usecase
     return TestClient(app)
 
 
-def test_dashboard_savings_estimate_endpoint_returns_success_envelope():
-    savings_usecase = FakeSavingsEstimateUsecase()
-    manual_usecase = FakeManualControlUsecase()
-    client = build_test_client(savings_usecase, manual_usecase)
-
-    response = client.get("/api/v1/dashboard/stores/store-1/savings-estimate?period=today")
-
-    assert response.status_code == 200
-    assert response.json() == {
-        "status": 200,
-        "data": {
-            "period": "today",
-            "estimated_kwh": 1.5,
-            "avoided_runtime_min": 45,
-            "assumed_power_kw": 3.6,
-            "ac_count": 3,
-            "confidence": "low",
-            "method": "control_decision_reasoning_based",
-            "basis": "ACK 된 자동제어 판단의 avoided_runtime_min과 에어컨 rated_kw 기준 추정",
-            "is_metered": False,
-        },
-        "message": None,
-    }
-    assert savings_usecase.calls == [("store-1", "today")]
-
-
 def test_dashboard_manual_control_endpoint_returns_failed_status_in_success_envelope():
-    savings_usecase = FakeSavingsEstimateUsecase()
     manual_usecase = FakeManualControlUsecase()
-    client = build_test_client(savings_usecase, manual_usecase)
+    client = build_test_client(manual_usecase)
 
     response = client.post(
         "/api/v1/dashboard/stores/store-1/commands",
@@ -140,7 +92,7 @@ def test_dashboard_store_list_passes_latest_metric_through():
                 )
             ]
 
-    client = build_test_client(FakeSavingsEstimateUsecase(), FakeManualControlUsecase())
+    client = build_test_client(FakeManualControlUsecase())
     client.app.dependency_overrides[get_dashboard_list_stores_usecase] = lambda: FakeListStoresUsecase()
 
     response = client.get("/api/v1/dashboard/stores")
@@ -175,7 +127,7 @@ def test_dashboard_store_detail_passes_latest_metric_through():
                 ),
             )
 
-    client = build_test_client(FakeSavingsEstimateUsecase(), FakeManualControlUsecase())
+    client = build_test_client(FakeManualControlUsecase())
     client.app.dependency_overrides[get_dashboard_store_detail_usecase] = lambda: FakeGetStoreDetailUsecase()
 
     response = client.get("/api/v1/dashboard/stores/store-1")
@@ -223,7 +175,7 @@ def test_dashboard_store_detail_includes_owner():
                 ],
             )
 
-    client = build_test_client(FakeSavingsEstimateUsecase(), FakeManualControlUsecase())
+    client = build_test_client(FakeManualControlUsecase())
     client.app.dependency_overrides[get_dashboard_store_detail_usecase] = lambda: FakeGetStoreDetailUsecase()
 
     response = client.get("/api/v1/dashboard/stores/store-1")
@@ -282,7 +234,7 @@ def test_dashboard_store_detail_includes_aircon_model():
                 ],
             )
 
-    client = build_test_client(FakeSavingsEstimateUsecase(), FakeManualControlUsecase())
+    client = build_test_client(FakeManualControlUsecase())
     client.app.dependency_overrides[get_dashboard_store_detail_usecase] = lambda: FakeGetStoreDetailUsecase()
 
     response = client.get("/api/v1/dashboard/stores/store-1")

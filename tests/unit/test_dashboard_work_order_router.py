@@ -22,7 +22,7 @@ from app.core.ports.contracts.work_order import (
     WorkOrderDetailView,
     WorkOrderSummaryView,
 )
-from app.core.ports.external.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardSession
 
 STORE_ID = uuid4()
 WO_ID = uuid4()
@@ -131,7 +131,7 @@ def build_client(
     app = FastAPI()
     app.include_router(api_v1_router)
     register_error_handlers(app)
-    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardAdminSession(
+    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
         member_id="member-1",
         email="admin@example.com",
     )

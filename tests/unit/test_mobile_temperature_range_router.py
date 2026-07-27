@@ -10,7 +10,7 @@ from app.common.dependencies import (
 )
 from app.common.error import AppException, AuthErrorCode
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.application.auth import CurrentSession
+from app.core.application.auth import MobileSession
 
 
 @dataclass
@@ -23,7 +23,7 @@ class FakeUpdateTemperatureRangeUsecase:
     def __init__(self):
         self.calls = []
 
-    def execute(self, session: CurrentSession, min_c: float, max_c: float):
+    def execute(self, session: MobileSession, min_c: float, max_c: float):
         self.calls.append((session, min_c, max_c))
         return FakeUpdatedRange(min_c=min_c, max_c=max_c)
 
@@ -34,7 +34,7 @@ def build_test_client(usecase: FakeUpdateTemperatureRangeUsecase) -> TestClient:
     app.dependency_overrides[get_current_session] = lambda: (_ for _ in ()).throw(
         AppException(AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
     )
-    app.dependency_overrides[get_current_settings_session] = lambda: CurrentSession(
+    app.dependency_overrides[get_current_settings_session] = lambda: MobileSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
         store_role="owner",

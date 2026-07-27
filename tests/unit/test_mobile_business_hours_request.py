@@ -16,7 +16,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.adapters.inbound.dto.mobile_request import BusinessHoursRequest
-from app.core.application.auth import CurrentSession
+from app.core.application.auth import MobileSession
 from app.core.application.store import UpdateStoreBusinessHoursUsecase
 
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -59,7 +59,7 @@ def test_business_hours_request_models_normalize_through_usecase():
     )
     repo = FakeBusinessHoursRepository({"weekly": {}, "overrides": []})
     usecase = UpdateStoreBusinessHoursUsecase(repo)
-    session = CurrentSession(
+    session = MobileSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
         store_role="owner",

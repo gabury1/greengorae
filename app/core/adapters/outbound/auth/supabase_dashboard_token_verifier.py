@@ -37,7 +37,7 @@ class SupabaseAdminTokenVerifier(AdminTokenVerifier):
             raise AppException(DashboardErrorCode.DASHBOARD_AUTH_NOT_CONFIGURED)
 
         claims = self._decode_and_validate_claims(access_token, project_url)
-        user = self._fetch_user(project_url, anon_key, access_token)
+        user = self._fetch_member(project_url, anon_key, access_token)
         # 신원은 Supabase가 돌려준 user를 1순위로, JWT 클레임을 폴백으로 삼아 교차 확정.
         subject = str(user.get("id") or claims.get("sub") or "")
         email = str(user.get("email") or claims.get("email") or "").strip().lower()
@@ -95,7 +95,7 @@ class SupabaseAdminTokenVerifier(AdminTokenVerifier):
             raise AppException(DashboardErrorCode.DASHBOARD_UNAUTHORIZED)
         return claims
 
-    def _fetch_user(
+    def _fetch_member(
         self,
         project_url: str,
         anon_key: str,

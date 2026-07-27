@@ -5,7 +5,7 @@
   실행 → 도메인 결과를 응답 DTO로 매핑 → 표준 success 봉투로 감싸 반환.
 주요 협력자: app.core.application의 유스케이스(GetMobileHome/CreateMobileFeedback/
   GetMobileRecentEvents/GetMobileSettings/UpdateMobileTemperatureRange/
-  UpdateMobileBusinessHours)와 CurrentSession, 그리고 inbound DTO(요청/응답).
+  UpdateMobileBusinessHours)와 MobileSession, 그리고 inbound DTO(요청/응답).
   실제 유스케이스·세션 인스턴스는 app.common.dependencies의 DI 팩토리가 주입.
 """
 
@@ -43,7 +43,7 @@ from app.core.adapters.inbound.dto.mobile_response import (
 )
 from app.core.application import (
     CreateMobileFeedbackUsecase,
-    CurrentSession,
+    MobileSession,
     GetStoreStatusSnapshotUsecase,
     GetMobileRecentEventsUsecase,
     GetStoreSettingsUsecase,
@@ -56,7 +56,7 @@ mobile_router = APIRouter(prefix="/mobile", tags=["mobile"])
 
 @mobile_router.get("/home", response_model=SuccessResponse[MobileHomeResponse])
 def get_mobile_home(
-    session: CurrentSession = Depends(get_current_session),
+    session: MobileSession = Depends(get_current_session),
     usecase: GetStoreStatusSnapshotUsecase = Depends(get_mobile_home_usecase),
 ):
     return success(usecase.execute(session))
@@ -65,7 +65,7 @@ def get_mobile_home(
 @mobile_router.post("/feedback", response_model=SuccessResponse[FeedbackResponse])
 def create_mobile_feedback(
     request: FeedbackRequest,
-    session: CurrentSession = Depends(get_current_session),
+    session: MobileSession = Depends(get_current_session),
     usecase: CreateMobileFeedbackUsecase = Depends(get_create_mobile_feedback_usecase),
 ):
     feedback = usecase.execute(session, request)
@@ -84,7 +84,7 @@ def get_mobile_recent_events(
     # 페이지 크기 방어: 1~50으로 제한해 과도한 조회를 입구에서 차단(커서 기반 페이징).
     limit: int = Query(default=20, ge=1, le=50),
     cursor: Optional[str] = None,
-    session: CurrentSession = Depends(get_current_session),
+    session: MobileSession = Depends(get_current_session),
     usecase: GetMobileRecentEventsUsecase = Depends(get_mobile_recent_events_usecase),
 ):
     return success(usecase.execute(session, limit, cursor))
@@ -93,7 +93,7 @@ def get_mobile_recent_events(
 @mobile_router.get("/settings", response_model=SuccessResponse[MobileSettingsResponse])
 def get_mobile_settings(
     # 설정 계열은 일반 세션과 다른 권한 범위(get_current_settings_session)를 요구한다.
-    session: CurrentSession = Depends(get_current_settings_session),
+    session: MobileSession = Depends(get_current_settings_session),
     usecase: GetStoreSettingsUsecase = Depends(get_mobile_settings_usecase),
 ):
     settings = usecase.execute(session)
@@ -122,7 +122,7 @@ def get_mobile_settings(
 )
 def update_mobile_temperature_range(
     request: TemperatureRangeRequest,
-    session: CurrentSession = Depends(get_current_settings_session),
+    session: MobileSession = Depends(get_current_settings_session),
     usecase: UpdateStoreTemperatureRangeUsecase = Depends(get_update_mobile_temperature_range_usecase),
 ):
     temperature_range = usecase.execute(session, min_c=request.min_c, max_c=request.max_c)
@@ -144,7 +144,7 @@ def update_mobile_temperature_range(
 )
 def update_mobile_business_hours(
     request: BusinessHoursRequest,
-    session: CurrentSession = Depends(get_current_settings_session),
+    session: MobileSession = Depends(get_current_settings_session),
     usecase: UpdateStoreBusinessHoursUsecase = Depends(get_update_mobile_business_hours_usecase),
 ):
     business_hours = usecase.execute(session, weekly=request.weekly, overrides=request.overrides)

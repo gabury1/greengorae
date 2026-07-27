@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import pytest
 
 from app.common.error import AppException, MobileErrorCode
-from app.core.application.auth import CurrentSession
+from app.core.application.auth import MobileSession
 from app.core.application.insights import GetMobileRecentEventsUsecase
 from app.core.ports.contracts.store import RecentEventSourceView
 
@@ -18,8 +18,8 @@ class FakeRecentEventsRepository:
         return self.sources
 
 
-def current_session() -> CurrentSession:
-    return CurrentSession(
+def current_session() -> MobileSession:
+    return MobileSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
         store_role="owner",
@@ -88,7 +88,6 @@ def test_recent_events_projects_acked_ir_command_with_temperature_as_applied_eve
                     command_type="IR_SEND",
                     command_status="ACKED",
                     command_source="AUTO",
-                    decision_id="decision-1",
                     payload={"mode": "cool", "temp": 25, "raw": "hidden"},
                     location="1번 에어컨",
                 )
@@ -131,7 +130,6 @@ def test_recent_events_presents_dashboard_ir_commands_as_automation_adjustments(
                     command_type="IR_SEND",
                     command_status="ACKED",
                     command_source="DASHBOARD",
-                    decision_id=None,
                     payload={"mode": "cool", "temp": 24},
                     location="홀 에어컨",
                 )
@@ -172,7 +170,6 @@ def test_recent_events_filters_internal_command_statuses():
                     command_type="IR_SEND",
                     command_status="ACKED",
                     command_source="AUTO",
-                    decision_id="decision-1",
                     payload={"mode": "cool", "temp": 25},
                 ),
             ]

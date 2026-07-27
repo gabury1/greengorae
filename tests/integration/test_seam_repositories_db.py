@@ -12,6 +12,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
+from app.common.error import AppException, StoreErrorCode
+
 from app.core.adapters.outbound.persistence.postgres_control_zone_repository import (
     PostgresControlZoneRepository,
 )
@@ -177,15 +179,8 @@ def _cleanup(engine) -> None:
                 where aircon_id in (
                         select id from aircons where store_id = any(cast(:ids as uuid[]))
                       )
-                   or decision_id in (
-                        select id from control_decisions where store_id = any(cast(:ids as uuid[]))
-                      )
                 """
             ),
-            {"ids": store_ids},
-        )
-        conn.execute(
-            text("delete from control_decisions where store_id = any(cast(:ids as uuid[]))"),
             {"ids": store_ids},
         )
         conn.execute(
@@ -240,51 +235,9 @@ def _insert_reading(engine, node_id: UUID, temperature: float, minutes_ago: int)
         )
 
 
-def _insert_decision(
-    engine,
-    *,
-    aircon_id: UUID,
-    reasoning: str,
-    cycle_offset_min: int,
-    command_issued: bool = True,
-) -> UUID:
-    """오늘 `date_trunc('day', now())`부터 `cycle_offset_min`분 뒤를 cycle_at으로 판단 1건 삽입.
-
-    음수 offset이면 어제(오늘 범위 밖)가 된다.
-    """
-    decision_id = uuid4()
-    with engine.begin() as conn:
-        conn.execute(
-            text(
-                """
-                insert into control_decisions (
-                    id, store_id, aircon_id, policy_id, cycle_at,
-                    input_indoor_temp, target_temp, decided_action, reasoning, command_issued
-                )
-                values (
-                    :id, :store_id, :aircon_id, :policy_id,
-                    date_trunc('day', now()) + make_interval(mins => :cycle_offset_min),
-                    26.0, 25.0, 'COOL_OFF', cast(:reasoning as jsonb), :command_issued
-                )
-                """
-            ),
-            {
-                "id": str(decision_id),
-                "store_id": str(STORE_ID),
-                "aircon_id": str(aircon_id),
-                "policy_id": str(POLICY_ID),
-                "cycle_offset_min": cycle_offset_min,
-                "reasoning": reasoning,
-                "command_issued": command_issued,
-            },
-        )
-    return decision_id
-
-
 def _insert_acked_command(
     engine,
     *,
-    decision_id: UUID | None,
     aircon_id: UUID,
     acked_min_ago: int,
     created_min_ago: int | None = None,
@@ -300,12 +253,12 @@ def _insert_acked_command(
             text(
                 """
                 insert into device_commands (
-                    id, decision_id, aircon_id, command_type, payload, source, status,
+                    id, aircon_id, command_type, payload, source, status,
                     sent_at, acked_at, created_at
                 )
                 values (
-                    :id, :decision_id, :aircon_id, 'IR_SEND', '{"power": "OFF"}'::jsonb,
-                    :source, 'ACKED',
+                    :id, :aircon_id, 'IR_SEND', '{"power": "OFF"}'::jsonb,
+                    'SYSTEM', 'ACKED',
                     now() - make_interval(mins => :created_min_ago),
                     now() - make_interval(mins => :acked_min_ago),
                     now() - make_interval(mins => :created_min_ago)
@@ -314,10 +267,7 @@ def _insert_acked_command(
             ),
             {
                 "id": str(command_id),
-                "decision_id": str(decision_id) if decision_id else None,
                 "aircon_id": str(aircon_id),
-                # ck_device_commands_auto_source: source='AUTO'는 decision_id를 요구한다.
-                "source": "AUTO" if decision_id else "SYSTEM",
                 "acked_min_ago": acked_min_ago,
                 "created_min_ago": acked_min_ago if created_min_ago is None else created_min_ago,
             },
@@ -406,14 +356,12 @@ def test_list_mobile_recent_event_sources_merges_both_origins_newest_first(engin
     repo = PostgresFeedbackRepository(sessionmaker(engine))
     later_ack = _insert_acked_command(
         engine,
-        decision_id=None,
         aircon_id=AIRCON_SENSED_ID,
         created_min_ago=60,
         acked_min_ago=5,
     )
     earlier_ack = _insert_acked_command(
         engine,
-        decision_id=None,
         aircon_id=AIRCON_SENSED_ID,
         created_min_ago=30,
         acked_min_ago=20,
@@ -441,7 +389,7 @@ def test_list_mobile_recent_event_sources_merges_both_origins_newest_first(engin
 def test_list_mobile_recent_event_sources_excludes_other_store(engine):
     """타 매장의 피드백·명령은 섞이지 않는다."""
     repo = PostgresFeedbackRepository(sessionmaker(engine))
-    _insert_acked_command(engine, decision_id=None, aircon_id=OTHER_AIRCON_ID, acked_min_ago=1)
+    _insert_acked_command(engine, aircon_id=OTHER_AIRCON_ID, acked_min_ago=1)
     with engine.begin() as conn:
         conn.execute(
             text(
@@ -502,110 +450,25 @@ def test_get_store_zone_temperatures_empty_without_readings(engine):
 # ────────────────────────────────────────────────────────────────────────────
 
 
-def test_savings_estimate_inputs_dedupes_decision_with_two_acked_commands(engine):
-    """같은 판단에 ACKED 명령이 2건이어도 후보는 1건 — 내부 DISTINCT ON (cd.id).
+def test_savings_estimate_inputs_counts_active_aircons_and_has_no_candidates(engine):
+    """활성 에어컨만 세고, 절감 후보는 항상 비어 있다.
 
-    중복이 새면 절감량이 명령 수만큼 부풀려진다.
-    active_ac_count는 이 매장의 ACTIVE 에어컨 3대(_seed_base: SENSED/QUIET/NO_KW).
-    """
-    repo = PostgresInsightsRepository(sessionmaker(engine))
-    decision_id = _insert_decision(engine, aircon_id=AIRCON_SENSED_ID, reasoning="{}", cycle_offset_min=60)
-    _insert_acked_command(engine, decision_id=decision_id, aircon_id=AIRCON_SENSED_ID, acked_min_ago=10)
-    _insert_acked_command(engine, decision_id=decision_id, aircon_id=AIRCON_SENSED_ID, acked_min_ago=5)
-
-    inputs = repo.get_dashboard_savings_estimate_inputs(str(STORE_ID), "today")
-
-    assert inputs is not None
-    assert inputs.active_ac_count == 3
-    assert len(inputs.candidates) == 1
-    assert inputs.candidates[0].aircon_id == str(AIRCON_SENSED_ID)
-    assert inputs.candidates[0].decided_action == "COOL_OFF"
-
-
-def test_savings_estimate_inputs_parses_avoided_runtime_min_only_when_integer(engine):
-    """`avoided_runtime_min`은 정수 문자열일 때만 값이 되고, 소수·키 없음은 None.
-
-    SQL의 `~ '^[0-9]+$'` 분기 — 이게 무너지면 '12.5'에서 캐스트 오류로 조회 전체가 죽는다.
-    후보 순서는 cycle_at asc(60/61/62분)로 고정했다.
-    """
-    repo = PostgresInsightsRepository(sessionmaker(engine))
-    for reasoning, offset in (
-        ('{"avoided_runtime_min": "12"}', 60),
-        ('{"avoided_runtime_min": "12.5"}', 61),
-        ('{"note": "no key"}', 62),
-    ):
-        decision_id = _insert_decision(
-            engine, aircon_id=AIRCON_SENSED_ID, reasoning=reasoning, cycle_offset_min=offset
-        )
-        _insert_acked_command(engine, decision_id=decision_id, aircon_id=AIRCON_SENSED_ID, acked_min_ago=1)
-
-    inputs = repo.get_dashboard_savings_estimate_inputs(str(STORE_ID), "today")
-
-    assert [c.avoided_runtime_min for c in inputs.candidates] == [12, None, None]
-
-
-def test_savings_estimate_inputs_keeps_aircon_without_rated_kw(engine):
-    """rated_kw가 NULL인 에어컨도 후보로 남고 rated_kw만 None — 조인이 INNER라 행 자체는 있어야 한다."""
-    repo = PostgresInsightsRepository(sessionmaker(engine))
-    for aircon_id, offset in ((AIRCON_SENSED_ID, 60), (AIRCON_NO_KW_ID, 61)):
-        decision_id = _insert_decision(
-            engine, aircon_id=aircon_id, reasoning='{"avoided_runtime_min": "7"}', cycle_offset_min=offset
-        )
-        _insert_acked_command(engine, decision_id=decision_id, aircon_id=aircon_id, acked_min_ago=1)
-
-    inputs = repo.get_dashboard_savings_estimate_inputs(str(STORE_ID), "today")
-
-    assert [(c.aircon_id, c.rated_kw) for c in inputs.candidates] == [
-        (str(AIRCON_SENSED_ID), 2.5),
-        (str(AIRCON_NO_KW_ID), None),
-    ]
-
-
-def test_savings_estimate_inputs_excludes_rows_outside_today_window(engine):
-    """오늘(cycle_at) + command_issued + ACKED 세 조건을 모두 만족한 판단만 후보다."""
-    repo = PostgresInsightsRepository(sessionmaker(engine))
-    today = _insert_decision(engine, aircon_id=AIRCON_SENSED_ID, reasoning="{}", cycle_offset_min=60)
-    _insert_acked_command(engine, decision_id=today, aircon_id=AIRCON_SENSED_ID, acked_min_ago=1)
-
-    yesterday = _insert_decision(  # 어제 23:00 — date_trunc('day', now()) 아래
-        engine, aircon_id=AIRCON_SENSED_ID, reasoning="{}", cycle_offset_min=-60
-    )
-    _insert_acked_command(engine, decision_id=yesterday, aircon_id=AIRCON_SENSED_ID, acked_min_ago=1)
-
-    not_issued = _insert_decision(
-        engine,
-        aircon_id=AIRCON_SENSED_ID,
-        reasoning="{}",
-        cycle_offset_min=61,
-        command_issued=False,
-    )
-    _insert_acked_command(engine, decision_id=not_issued, aircon_id=AIRCON_SENSED_ID, acked_min_ago=1)
-
-    pending = _insert_decision(engine, aircon_id=AIRCON_SENSED_ID, reasoning="{}", cycle_offset_min=62)
-    with engine.begin() as conn:
-        conn.execute(
-            text(
-                """
-                insert into device_commands (
-                    id, decision_id, aircon_id, command_type, payload, source, status
-                )
-                values (:id, :decision_id, :aircon_id, 'IR_SEND', '{}'::jsonb, 'AUTO', 'PENDING')
-                """
-            ),
-            {"id": str(uuid4()), "decision_id": str(pending), "aircon_id": str(AIRCON_SENSED_ID)},
-        )
-
-    inputs = repo.get_dashboard_savings_estimate_inputs(str(STORE_ID), "today")
-
-    assert len(inputs.candidates) == 1
-
-
-def test_savings_estimate_inputs_returns_none_for_non_today_period(engine):
-    """period가 'today'가 아니면 None — 없는 매장으로도 STORE_NOT_FOUND가 아니라 None이다.
-
-    period 분기가 매장 존재 확인보다 앞선다는 뜻. 순서가 뒤집히면 이 호출이 예외를 던진다.
+    후보를 만들던 자동제어 판단 이력이 사라졌다 — 그래서 이 저장소는 이제 "몇 대인가"
+    만 답한다. 후보가 다시 채워지려면 근거를 만드는 쪽(자동제어)이 먼저 붙어야 한다.
     """
     repo = PostgresInsightsRepository(sessionmaker(engine))
 
-    assert repo.get_dashboard_savings_estimate_inputs(str(STORE_ID), "week") is None
-    assert repo.get_dashboard_savings_estimate_inputs(str(uuid4()), "week") is None
+    inputs = repo.get_dashboard_savings_estimate_inputs(str(STORE_ID), "today")
+
+    assert inputs.candidates == []
+    assert inputs.active_ac_count >= 1
+
+
+def test_savings_estimate_inputs_raises_for_unknown_store(engine):
+    """매장 부재는 반환값이 아니라 도메인 예외로 확정한다(포트 계약)."""
+    repo = PostgresInsightsRepository(sessionmaker(engine))
+
+    with pytest.raises(AppException) as exc:
+        repo.get_dashboard_savings_estimate_inputs(str(uuid4()), "today")
+
+    assert exc.value.error_code is StoreErrorCode.DASHBOARD_STORE_NOT_FOUND

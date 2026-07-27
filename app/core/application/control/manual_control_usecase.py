@@ -11,14 +11,14 @@
 - repo(영속성 포트): 대상 조회 / 명령 레코드 생성 / SENT·FAILED 마킹.
 - command_service(발행 포트): 허브로 Command 리스트 전송.
 - 도메인: Command(IR 페이로드 계약·빌더), DashboardManualControlResult(결과 값객체).
-- 포트: DashboardAdminSession(인증된 관리자 신원).
+- 포트: DashboardSession(인증된 관리자 신원).
 """
 
 import logging
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models import DashboardManualControlResult
-from app.core.ports.external.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.ports.contracts.command import Command
 
 logger = logging.getLogger(__name__)
@@ -41,7 +41,7 @@ class ManualControlUsecase:
         self,
         store_id: str,
         request,
-        admin: DashboardAdminSession,
+        admin: DashboardSession,
     ) -> DashboardManualControlResult:
         # 존재 확인이 먼저 — 없는 에어컨이면 레코드도 발행도 시작하지 않고 즉시 404성 에러
         target = self.repo.get_dashboard_manual_control_target(store_id, request.aircon_id)

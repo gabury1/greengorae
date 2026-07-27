@@ -78,8 +78,6 @@ class FakeExecutor:
                     "pause_reflected_at": None,
                     "last_applied_at": None,
                     "ac_count": 2,
-                    "rated_power_kw": Decimal("3.2"),
-                    "avoided_runtime_min": 20,
                 }
             )
         return FakeResult(rows=[])
@@ -140,27 +138,24 @@ def test_recent_event_sources_query_uses_feedback_and_device_commands_only():
     assert "limit :limit" in joined_sql
 
 
-def test_mobile_home_snapshot_queries_recent_pause_and_savings_inputs():
+def test_mobile_home_snapshot_queries_recent_pause_without_decisions():
     repo, db = build_store_repo()
 
     snapshot = repo.get_store_status_snapshot("store-1")
 
     assert snapshot is not None
-    assert snapshot.rated_power_kw == 3.2
-    assert snapshot.avoided_runtime_min == 20
     joined_sql = "\n".join(sql.lower() for sql, _ in db.calls)
-    assert "control_decisions" in joined_sql
-    assert "null::numeric as rated_power_kw" not in joined_sql
-    assert "null::integer as avoided_runtime_min" not in joined_sql
+    # 절감 LATERAL 은 철거됐다 — 근거 테이블이 사라져 항상 빈 합계였고, 채우던 필드를
+    # 읽는 곳도 0건이었다. 홈 화면 절감 조각은 insights 경로가 낸다.
+    assert "control_decisions" not in joined_sql
 
     # ORM 전환 후 "30분 유효" interval과 jsonb `->>` 연산자는 func.make_interval(...)/
     # .astext로 표현돼 익명 리터럴 바인드 뒤에 숨는다 — postgresql 리터럴 컴파일로
     # 실제 값과 연산자가 SQL에 드러나는지 확인한다(구 raw text() 문자열 단언의 등가
-    # 대체 — 자동제어 중지 요청 30분 유효 규칙과 절약분 jsonb 경로 계약은 그대로).
+    # 대체 — 자동제어 중지 요청 30분 유효 규칙 계약은 그대로).
     stmt = db.statements[-1]
     pg_sql = _pg_literal_sql(stmt)
     assert "make_interval(0, 0, 0, 0, 0, 30)" in pg_sql  # 30분 = comfort_feedback 최근 pause 유효기간
-    assert "reasoning ->> 'avoided_runtime_min'" in pg_sql
 
 
 def test_get_store_settings_preserves_out_of_range_stored_temps():

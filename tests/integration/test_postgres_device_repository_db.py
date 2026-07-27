@@ -95,10 +95,6 @@ def _cleanup(engine) -> None:
             ),
             {"store_id": str(STORE_ID), "node_id": str(SENSOR_NODE_ID), "hub_id": str(HUB_ID)},
         )
-        conn.execute(text("delete from control_decisions where store_id = :id"), {"id": str(STORE_ID)})
-        conn.execute(
-            text("delete from dashboard_ac_control_requests where store_id = :id"), {"id": str(STORE_ID)}
-        )
         conn.execute(text("delete from control_policies where store_id = :id"), {"id": str(STORE_ID)})
         conn.execute(text("update nodes set aircon_id = null where id = :id"), {"id": str(SENSOR_NODE_ID)})
         conn.execute(text("delete from aircons where store_id = :id"), {"id": str(STORE_ID)})

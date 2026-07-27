@@ -7,7 +7,7 @@
 
 주요 협력자:
 - 포트: StoreRepository.update_store_business_hours (실제 저장은 outbound 어댑터가 구현)
-- 세션: CurrentSession (store_id·member_id 획득)
+- 세션: MobileSession (store_id·member_id 획득)
 - 공통: AppException / MobileErrorCode (도메인/모바일 오류 코드로 실패 표현)
 """
 
@@ -17,7 +17,7 @@ from datetime import date
 from typing import Any
 
 from app.common.error import AppException, MobileErrorCode
-from app.core.domain.models.auth.values.session import CurrentSession
+from app.core.domain.models.auth.values.session import MobileSession
 from app.core.ports.repositories.store_repository import StoreRepository
 
 logger = logging.getLogger(__name__)
@@ -45,7 +45,7 @@ class UpdateStoreBusinessHoursUsecase:
     def __init__(self, store_repository: StoreRepository):
         self.store_repository = store_repository
 
-    def execute(self, session: CurrentSession, weekly: Any, overrides: list[Any]) -> dict:
+    def execute(self, session: MobileSession, weekly: Any, overrides: list[Any]) -> dict:
         """영업시간을 정규화·검증해 매장에 저장하고, 대상 없으면 도메인 에러로 승격한다.
 
         weekly는 7요일 키를 가진 dict 또는 대응하는 pydantic 모델.

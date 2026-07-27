@@ -14,7 +14,7 @@ provider 함수로 노출한다. 실제 객체 생성은 하지 않고, 조합 �
 domain/application으로 새어나가지 않게 한다.
 
 주요 협력자: AppContainer(모든 usecase/service 보유), app.core.application 유스케이스들,
-app.core.ports.DashboardAdminSession(계약 타입), app.core.domain.services(Command/Report),
+app.core.ports.DashboardSession(계약 타입), app.core.domain.services(Command/Report),
 AppException+AuthErrorCode(인증 실패 시 우리 에러 envelope).
 """
 
@@ -29,8 +29,8 @@ from app.core.application import (
     ArchiveMembershipUsecase,
     CreateMobileFeedbackUsecase,
     CreateMembershipUsecase,
-    CreateUserUsecase,
-    CurrentSession,
+    CreateMemberUsecase,
+    MobileSession,
     DevAuthTokenUsecase,
     CancelWorkOrderUsecase,
     CompleteWorkOrderUsecase,
@@ -42,9 +42,8 @@ from app.core.application import (
     GetCommandsLogsUsecase,
     GetControlStatusUsecase,
     GetCurrentSessionUsecase,
-    GetUserUsecase,
+    GetMemberUsecase,
     GetHubDetailUsecase,
-    GetSavingsEstimateUsecase,
     GetSensorReadingLogsUsecase,
     GetWorkOrderDetailUsecase,
     GetMobileRecentEventsUsecase,
@@ -52,7 +51,7 @@ from app.core.application import (
     JoinStoreUsecase,
     ListAirconsWithNodesUsecase,
     ListMembershipsUsecase,
-    ListUsersUsecase,
+    ListMembersUsecase,
     ListHubsUsecase,
     ListUnassignedNodesUsecase,
     ListUnregisteredHubsUsecase,
@@ -64,14 +63,14 @@ from app.core.application import (
     RegisterHubUsecase,
     RevokeStoreInvitationUsecase,
     SocialLoginUsecase,
-    SuspendUserUsecase,
+    SuspendMemberUsecase,
     TestUsecase,
     TransferStoreOwnerUsecase,
     UnpairNodeFromAirconUsecase,
     UnregisterHubUsecase,
     UpdateAirconUsecase,
     UpdateMembershipUsecase,
-    UpdateUserUsecase,
+    UpdateMemberUsecase,
 )
 from app.core.application.store import (
     CreateStoreUsecase,
@@ -90,7 +89,7 @@ from app.core.application.device import (
     SetIntervalUsecase,
     SetProtocolUsecase,
 )
-from app.core.ports.external.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.domain.services import CommandService, ReportService
 
 
@@ -155,14 +154,14 @@ def get_bearer_token(
 def get_current_session(
     request: Request,
     access_token: str = Depends(get_bearer_token),
-) -> CurrentSession:
+) -> MobileSession:
     return get_container(request).get_current_session_usecase.execute(access_token)
 
 
 def get_current_settings_session(
     request: Request,
     access_token: str = Depends(get_bearer_token),
-) -> CurrentSession:
+) -> MobileSession:
     # 설정 화면 전용: 매장이 비활성(inactive)이어도 세션을 허용한다.
     # 일반 세션과 달리 여기서만 allow_inactive_store=True 로 게이트를 완화.
     return get_container(request).get_current_session_usecase.execute(
@@ -219,27 +218,23 @@ def get_dashboard_manual_control_usecase(request: Request) -> ManualControlUseca
     return get_container(request).dashboard_manual_control_usecase
 
 
-def get_dashboard_savings_estimate_usecase(request: Request) -> GetSavingsEstimateUsecase:
-    return get_container(request).get_dashboard_savings_estimate_usecase
-
-
-def get_list_dashboard_users_usecase(request: Request) -> ListUsersUsecase:
+def get_list_dashboard_members_usecase(request: Request) -> ListMembersUsecase:
     return get_container(request).list_dashboard_users_usecase
 
 
-def get_dashboard_user_usecase(request: Request) -> GetUserUsecase:
+def get_dashboard_user_usecase(request: Request) -> GetMemberUsecase:
     return get_container(request).get_dashboard_user_usecase
 
 
-def get_create_dashboard_user_usecase(request: Request) -> CreateUserUsecase:
+def get_create_dashboard_member_usecase(request: Request) -> CreateMemberUsecase:
     return get_container(request).create_dashboard_user_usecase
 
 
-def get_update_dashboard_user_usecase(request: Request) -> UpdateUserUsecase:
+def get_update_dashboard_member_usecase(request: Request) -> UpdateMemberUsecase:
     return get_container(request).update_dashboard_user_usecase
 
 
-def get_suspend_dashboard_user_usecase(request: Request) -> SuspendUserUsecase:
+def get_suspend_dashboard_member_usecase(request: Request) -> SuspendMemberUsecase:
     return get_container(request).suspend_dashboard_user_usecase
 
 
@@ -271,11 +266,12 @@ dashboard_bearer_scheme = HTTPBearer(
     description="대시보드 관리자 액세스 토큰",
 )
 
-
+# 관리자 권한 확인용 엔드포인트
+# 현재는 모두 데브모드로 통과시키고 있으나, 추후 실제 인증 로직으로 교체 필요.
 def get_dashboard_admin_session(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Security(dashboard_bearer_scheme),
-) -> DashboardAdminSession:
+) -> DashboardSession:
     # HTTPBearer가 이미 스킴을 파싱했다. 추출된 토큰 문자열만 유스케이스에 넘긴다.
     # 자격 없으면(헤더 부재·비-Bearer·빈 토큰) None을 넘겨 인증 판단(401)은
     # dev_mode 분기 뒤의 유스케이스에 위임한다 — 여기서 raise하면 dev_mode 우회가 죽는다.

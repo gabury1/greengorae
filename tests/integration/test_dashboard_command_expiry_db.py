@@ -110,9 +110,6 @@ def _cleanup(engine) -> None:
             text("delete from device_commands where aircon_id = :aircon_id or hub_id = :hub_id"),
             {"aircon_id": str(AIRCON_ID), "hub_id": str(HUB_ID)},
         )
-        conn.execute(
-            text("delete from dashboard_ac_control_requests where store_id = :id"), {"id": str(STORE_ID)}
-        )
         conn.execute(text("delete from nodes where id = :id"), {"id": str(IR_NODE_ID)})
         conn.execute(text("delete from aircons where id = :id"), {"id": str(AIRCON_ID)})
         conn.execute(text("delete from hubs where id = :id"), {"id": str(HUB_ID)})

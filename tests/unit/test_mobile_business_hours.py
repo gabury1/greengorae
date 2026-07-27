@@ -1,7 +1,7 @@
 import pytest
 
 from app.common.error import AppException, MobileErrorCode
-from app.core.application.auth import CurrentSession
+from app.core.application.auth import MobileSession
 from app.core.application.store import UpdateStoreBusinessHoursUsecase
 
 
@@ -15,8 +15,8 @@ class FakeBusinessHoursRepository:
         return self.updated_business_hours
 
 
-def current_session() -> CurrentSession:
-    return CurrentSession(
+def current_session() -> MobileSession:
+    return MobileSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
         store_role="owner",

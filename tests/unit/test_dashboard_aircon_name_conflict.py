@@ -25,7 +25,7 @@ from app.core.adapters.outbound.persistence.postgres_device_repository import Po
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 from app.core.application.device import CreateAirconUsecase
 from app.core.domain.services.device.aircon_service import AirconService
-from app.core.ports.external.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardSession
 
 
 def _duplicate_name_error(params) -> IntegrityError:
@@ -160,7 +160,7 @@ def test_create_aircon_twice_with_same_name_returns_409_envelope():
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(api_v1_router)
-    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardAdminSession(
+    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
         member_id="member-1",
         email="admin@example.com",
     )

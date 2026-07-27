@@ -6,7 +6,7 @@
 - dev 모드용으로 seed된 활성 admin 아무나 1명을 반환한다.
 
 주요 협력자:
-- 포트: `app.core.ports.external.dashboard_auth.DashboardAdminSession` (반환 값객체 계약)
+- 포트: `app.core.ports.external.dashboard_auth.DashboardSession` (반환 값객체 계약)
 - 외부: container 소유의 단일 `sessionmaker`(DI로 주입받는 Postgres 세션 소스)
 """
 
@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.adapters.outbound.persistence.orm.member import MemberRow
 from app.core.adapters.outbound.persistence.write_tx import write_tx
-from app.core.ports.external.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardSession
 
 
 class PostgresAdminAuthRepository:
@@ -31,31 +31,10 @@ class PostgresAdminAuthRepository:
         self,
         oauth_provider: str,
         oauth_subject: str,
-    ) -> DashboardAdminSession | None:
+    ) -> DashboardSession | None:
         with self.session_factory() as session:
             row = (
                 session.execute(
-                    # 활성 조건 3중: platform admin + status active + 미탈퇴.
-                    # 탈퇴/비활성 계정이 로그인 세션을 얻지 못하도록 SQL에서 걸러낸다.
-                    # id는 원본 raw SQL의 `id::text`와 동일하게 CAST(... AS TEXT)로
-                    # 포트 계약(`DashboardAdminSession.member_id: str`)을 맞춘다.
-                    #
-                    # D-auth 판정(잔류 — 인가 게이트, 이전 근거 정정):
-                    # (oauth_provider, oauth_subject)에는 orm/member.py:39의
-                    # `uq_members_oauth_identity` UNIQUE 제약이 있어 이 두 컬럼만으로
-                    # 걸러도 매칭 row는 애초에 최대 1개다 — "order_by 없는 limit(1)이
-                    # 다른 row를 대신 뽑는다"는 예전 근거는 틀렸다(실측: 동일 subject로
-                    # status=suspended row 하나를 넣고 위 필터를 뺀 조회를 해봐도
-                    # count=1, 다른 row가 섞여 들어올 여지 자체가 없다).
-                    # 그래도 이 필터를 SQL에 남기는 진짜 이유: 그 유일한 1행 자체가
-                    # 비활성·탈퇴·비관리자일 수 있고, 반환 타입
-                    # `DashboardAdminSession`(member_id, email만 보유 —
-                    # app/core/ports/external/dashboard_auth.py의 정의)이 status나
-                    # is_platform_admin을 실어 나르지 않는다. 필터를 빼서 도메인으로
-                    # 옮기면 도메인은 재검증에 필요한 필드 자체를 받지 못한다 — 이
-                    # SQL 필터가 이 인가 판정의 유일한 게이트이므로, 빼면 정지·탈퇴·
-                    # 비관리자 계정이 무조건 유효 admin 세션으로 통과한다(보안 회귀,
-                    # 응답 code가 바뀌는 수준이 아니라 인가 자체가 사라진다).
                     select(
                         cast(MemberRow.id, Text).label("member_id"),
                         MemberRow.email,
@@ -80,7 +59,7 @@ class PostgresAdminAuthRepository:
         oauth_provider: str,
         email: str,
         oauth_subject: str,
-    ) -> DashboardAdminSession | None:
+    ) -> DashboardSession | None:
         # 관리자를 미리 email로 seed할 때 oauth_subject는 아직 모르므로
         # `pending:<email>` 자리표시값을 넣어둔다. 최초 실제 로그인 시 이 값을
         # 진짜 subject로 교체(승격)하는 것이 이 메서드의 목적.
@@ -125,17 +104,17 @@ class PostgresAdminAuthRepository:
         return self._session_or_none(row)
 
     @staticmethod
-    def _session_or_none(row) -> DashboardAdminSession | None:
+    def _session_or_none(row) -> DashboardSession | None:
         # DB row → 도메인 값객체 매핑 단일 지점. 세 조회 메서드가 공유하는
         # None 처리 규약(매칭 없음 = None)을 여기 한 곳에 모아둔다.
         if row is None:
             return None
-        return DashboardAdminSession(
+        return DashboardSession(
             member_id=row["member_id"],
             email=row["email"],
         )
 
-    def find_any_active_dashboard_admin(self) -> DashboardAdminSession | None:
+    def find_any_active_dashboard_admin(self) -> DashboardSession | None:
         """dev 모드용 — seed된 활성 platform admin 1명."""
         # OAuth 검증을 건너뛰는 개발 편의용. subject 조건 없이 활성 admin 중
         # 가장 먼저 만든 1명을 그냥 반환하므로 프로덕션 인증 경로와 혼용 금지.

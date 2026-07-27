@@ -35,7 +35,7 @@ from app.core.application.membership.create_store_invitation_usecase import (
 from app.core.application.membership.revoke_store_invitation_usecase import (
     RevokeStoreInvitationUsecase,
 )
-from app.core.ports.external.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardSession
 
 from tests.integration.conftest import make_integration_engine
 
@@ -118,7 +118,7 @@ def _build_client(member_id):
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(dashboard_router, prefix="/api/v1")
-    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardAdminSession(
+    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
         member_id=str(member_id), email="ops@example.com"
     )
     app.dependency_overrides[get_create_store_invitation_usecase] = lambda: usecase

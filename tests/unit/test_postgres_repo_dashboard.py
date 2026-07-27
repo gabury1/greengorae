@@ -146,58 +146,6 @@ def test_dashboard_can_mark_manual_device_command_sent():
     assert True in bound_values  # jsonb_set create_missing 플래그
 
 
-def test_savings_estimate_query_deduplicates_decisions_before_summing():
-    """postgres_insights_repository.py가 raw text()에서 Core select()로 전환된 뒤의
-    검증 방식 — `DISTINCT ON`은 postgresql 방언에서만 렌더링되고 기본(제네릭) 방언에선
-    조용히 삭제된다(SADeprecationWarning). 이 파일의 다른 테스트가 쓰는 FakeExecutor/
-    FakeDb는 그대로 두고, 이 테스트만 로컬 캡처로 statement를 postgresql 방언
-    재컴파일해 확인한다(위 test_dashboard_can_mark_manual_device_command_sent와 같은 계열)."""
-    from sqlalchemy.dialects import postgresql
-
-    class _CapturingResult:
-        def __init__(self, value=None):
-            self._value = value
-
-        def scalar_one(self):
-            return self._value
-
-        def mappings(self):
-            return self
-
-        def all(self):
-            return []
-
-    class _CapturingSession:
-        def __init__(self, statements: list):
-            self._statements = statements
-            self._call_count = 0
-
-        def execute(self, statement, params=None):
-            self._statements.append(statement)
-            self._call_count += 1
-            # 호출 순서: ① store_exists(참이어야 이후 진행) ② active_ac_count ③ 후보 rows
-            if self._call_count == 1:
-                return _CapturingResult(True)
-            if self._call_count == 2:
-                return _CapturingResult(0)
-            return _CapturingResult()
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, exc_type, exc, traceback):
-            return None
-
-    statements: list = []
-    repo = PostgresInsightsRepository(lambda: _CapturingSession(statements))
-
-    repo.get_dashboard_savings_estimate_inputs("store-1", "today")
-
-    rows_stmt = statements[-1]
-    pg_sql = str(rows_stmt.compile(dialect=postgresql.dialect())).lower()
-    assert "distinct on (control_decisions.id)" in pg_sql
-
-
 def test_store_summaries_use_hub_threshold_for_hub_and_node_threshold_for_node():
     """허브 online 카운트는 heartbeat 기준 허브 임계, 노드는 센서 리포트 기준 임계를 쓴다.
 

@@ -24,7 +24,7 @@ from app.common.container import build_app_container
 from app.common.dependencies import get_dashboard_admin_session
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.ports.external.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardSession
 from tests.integration.conftest import make_integration_engine
 
 
@@ -51,7 +51,7 @@ def _build_smoke_client() -> TestClient:
     register_error_handlers(app)
     app.state.container = container
     # 인증만 우회 — work-order 컨테이너 배선(repo·유스케이스)은 실물 그대로 탄다.
-    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardAdminSession(
+    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         email="smoke@local",
     )

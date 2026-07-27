@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.common.dependencies import get_create_mobile_feedback_usecase, get_current_session
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.application.auth import CurrentSession
+from app.core.application.auth import MobileSession
 from app.core.domain.models import ComfortFeedback
 
 
@@ -14,7 +14,7 @@ class FakeCreateMobileFeedbackUsecase:
     def __init__(self):
         self.calls = []
 
-    def execute(self, session: CurrentSession, request):
+    def execute(self, session: MobileSession, request):
         self.calls.append({"session": session, "request": request})
         return ComfortFeedback(
             id=UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a66"),
@@ -28,7 +28,7 @@ class FakeCreateMobileFeedbackUsecase:
 def build_test_client(usecase: FakeCreateMobileFeedbackUsecase) -> TestClient:
     app = FastAPI()
     app.include_router(api_v1_router)
-    app.dependency_overrides[get_current_session] = lambda: CurrentSession(
+    app.dependency_overrides[get_current_session] = lambda: MobileSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
         store_role="owner",

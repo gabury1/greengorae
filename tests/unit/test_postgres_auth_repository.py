@@ -395,7 +395,7 @@ class TestFindActiveMembershipContext:
 
 
 def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context():
-    results = [FakeResult() for _ in range(14)] + [FakeResult(value=membership_context_row())]
+    results = [FakeResult() for _ in range(13)] + [FakeResult(value=membership_context_row())]
     session = FakeSession(results)
     # container와 동일하게 dev_seed_fn을 명시 주입 — 저장소는 dev_seed를 스스로 import하지 않는다.
     repo = PostgresAuthRepository(
@@ -419,7 +419,6 @@ def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context():
     assert "delete from sensor_readings" in sql
     assert "insert into sensor_readings" in sql
     assert "insert into comfort_feedback" in sql
-    assert "insert into control_decisions" in sql
     assert "insert into device_commands" in sql
     # 시드는 원자적 upsert(ON CONFLICT DO UPDATE)로 표현된다.
     assert "on conflict" in sql
@@ -428,7 +427,8 @@ def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context():
     assert any("PAUSE_AUTOMATION" in _pg_params(st).values() for st in session.statements)
     # 마지막은 memberships 조인 컨텍스트 SELECT.
     assert "from memberships" in sql
-    assert len(session.calls) == 15
+    # 15 → 14: control_decisions upsert 1건이 빠졌다(자동제어 철거로 시드 대상 아님).
+    assert len(session.calls) == 14
     assert session.committed is True
 
 

@@ -26,7 +26,7 @@ from app.core.adapters.outbound.persistence.postgres_insights_repository import 
     PostgresInsightsRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
-from app.core.application.auth import CurrentSession
+from app.core.application.auth import MobileSession
 from app.core.application.store import GetStoreStatusSnapshotUsecase
 from app.core.domain.services import SavingsEstimateService
 
@@ -172,7 +172,7 @@ def _build_client() -> TestClient:
     """실 Postgres repo + 실 usecase, 인증만 오버라이드 — 라우터/DTO 경로 그대로 검증."""
     app = FastAPI()
     app.include_router(api_v1_router)
-    app.dependency_overrides[get_current_session] = lambda: CurrentSession(
+    app.dependency_overrides[get_current_session] = lambda: MobileSession(
         member_id=str(uuid4()),
         store_id=str(STORE_ID),
         store_role="owner",

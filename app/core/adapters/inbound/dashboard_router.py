@@ -10,7 +10,7 @@ from app.common.dependencies import (
     get_complete_work_order_usecase,
     get_create_aircon_usecase,
     get_create_dashboard_membership_usecase,
-    get_create_dashboard_user_usecase,
+    get_create_dashboard_member_usecase,
     get_create_store_invitation_usecase,
     get_create_store_usecase,
     get_create_work_order_usecase,
@@ -18,7 +18,6 @@ from app.common.dependencies import (
     get_dashboard_commands_logs_usecase,
     get_dashboard_list_stores_usecase,
     get_dashboard_manual_control_usecase,
-    get_dashboard_savings_estimate_usecase,
     get_dashboard_sensor_reading_logs_usecase,
     get_dashboard_store_detail_usecase,
     get_dashboard_user_usecase,
@@ -28,7 +27,7 @@ from app.common.dependencies import (
     get_hub_detail_usecase,
     get_list_aircons_with_nodes_usecase,
     get_list_dashboard_memberships_usecase,
-    get_list_dashboard_users_usecase,
+    get_list_dashboard_members_usecase,
     get_list_hubs_usecase,
     get_list_unassigned_nodes_usecase,
     get_list_unregistered_hubs_usecase,
@@ -37,20 +36,20 @@ from app.common.dependencies import (
     get_register_hub_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
-    get_suspend_dashboard_user_usecase,
+    get_suspend_dashboard_member_usecase,
     get_transfer_store_owner_usecase,
     get_unpair_node_from_aircon_usecase,
     get_unregister_hub_usecase,
     get_update_aircon_usecase,
     get_update_dashboard_membership_usecase,
-    get_update_dashboard_user_usecase,
+    get_update_dashboard_member_usecase,
     get_work_order_detail_usecase,
 )
 from app.common.response import success
 from app.core.adapters.inbound.dto.dashboard_request import (
     CreateAirconRequest,
     CreateDashboardMembershipRequest,
-    CreateDashboardUserRequest,
+    CreateDashboardMemberRequest,
     CreateStoreRequest,
     CreateWorkOrderRequest,
     ManualControlRequest,
@@ -60,7 +59,7 @@ from app.core.adapters.inbound.dto.dashboard_request import (
     TransferStoreOwnerRequest,
     UpdateAirconRequest,
     UpdateDashboardMembershipRequest,
-    UpdateDashboardUserRequest,
+    UpdateDashboardMemberRequest,
 )
 from app.core.adapters.inbound.dto.dashboard_response import (
     AirconResponse,
@@ -79,13 +78,12 @@ from app.core.adapters.inbound.dto.dashboard_response import (
     DashboardStoreOwnerResponse,
     DashboardStoreSummaryResponse,
     DashboardOwnerTransferResponse,
-    DashboardUserListsResponse,
-    DashboardUserResponse,
+    DashboardMemberListsResponse,
+    DashboardMemberResponse,
     ManualControlResponse,
     OperatingHourGroupResponse,
     OperatingScheduleResponse,
     PeakPeriodResponse,
-    SavingsEstimateResponse,
     SensorReadingLogResponse,
     SensorReadingLogsResponse,
     SpecialDayResponse,
@@ -101,7 +99,6 @@ from app.core.application import (
     CreateStoreUsecase,
     GetCommandsLogsUsecase,
     GetControlStatusUsecase,
-    GetSavingsEstimateUsecase,
     GetSensorReadingLogsUsecase,
     GetStoreDetailUsecase,
     GetStoreScheduleUsecase,
@@ -115,44 +112,44 @@ from app.core.application import (
     CompleteWorkOrderUsecase,
     CreateAirconUsecase,
     CreateMembershipUsecase,
-    CreateUserUsecase,
+    CreateMemberUsecase,
     CreateStoreInvitationUsecase,
     CreateWorkOrderUsecase,
     GetWorkOrderDetailUsecase,
     ListWorkOrdersUsecase,
     DeleteAirconUsecase,
     GetAirconDetailUsecase,
-    GetUserUsecase,
+    GetMemberUsecase,
     GetHubDetailUsecase,
     ListAirconsWithNodesUsecase,
     ListMembershipsUsecase,
-    ListUsersUsecase,
+    ListMembersUsecase,
     ListHubsUsecase,
     ListUnassignedNodesUsecase,
     ListUnregisteredHubsUsecase,
     PairNodesWithAirconUsecase,
     RegisterHubUsecase,
     RevokeStoreInvitationUsecase,
-    SuspendUserUsecase,
+    SuspendMemberUsecase,
     TransferStoreOwnerUsecase,
     UnpairNodeFromAirconUsecase,
     UnregisterHubUsecase,
     UpdateAirconUsecase,
     UpdateMembershipUsecase,
-    UpdateUserUsecase,
+    UpdateMemberUsecase,
 )
 from app.core.ports.contracts.member import (
     DashboardInitialMembership,
-    DashboardUser,
-    DashboardUserMembership,
+    DashboardMember,
+    DashboardMembership,
 )
 from app.core.domain.models.store.values.schedule import StoreSchedule
-from app.core.ports.external.dashboard_auth import DashboardAdminSession
+from app.core.ports.external.dashboard_auth import DashboardSession
 
 dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 
-def _membership_response(membership: DashboardUserMembership) -> DashboardMembershipResponse:
+def _membership_response(membership: DashboardMembership) -> DashboardMembershipResponse:
     return DashboardMembershipResponse(
         id=membership.id,
         member_id=membership.member_id,
@@ -166,8 +163,8 @@ def _membership_response(membership: DashboardUserMembership) -> DashboardMember
     )
 
 
-def _user_response(user: DashboardUser) -> DashboardUserResponse:
-    return DashboardUserResponse(
+def _user_response(user: DashboardMember) -> DashboardMemberResponse:
+    return DashboardMemberResponse(
         id=user.id,
         email=user.email,
         name=user.name,
@@ -182,18 +179,18 @@ def _user_response(user: DashboardUser) -> DashboardUserResponse:
     )
 
 
-@dashboard_router.get("/users", response_model=SuccessResponse[DashboardUserListsResponse])
+@dashboard_router.get("/users", response_model=SuccessResponse[DashboardMemberListsResponse])
 def list_dashboard_users(
     q: Optional[str] = Query(default=None, max_length=200),
     status: Optional[Literal["active", "suspended"]] = Query(default=None),
     store_id: Optional[UUID] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: ListUsersUsecase = Depends(get_list_dashboard_users_usecase),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: ListMembersUsecase = Depends(get_list_dashboard_members_usecase),
 ):
     result = usecase.execute(query=q, status=status, store_id=store_id, limit=limit)
     return SuccessResponse(
-        data=DashboardUserListsResponse(
+        data=DashboardMemberListsResponse(
             items=[_user_response(user) for user in result.items],
             total=result.total,
         )
@@ -203,12 +200,12 @@ def list_dashboard_users(
 @dashboard_router.post(
     "/users",
     status_code=201,
-    response_model=SuccessResponse[DashboardUserResponse],
+    response_model=SuccessResponse[DashboardMemberResponse],
 )
 def create_dashboard_user(
-    req: CreateDashboardUserRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: CreateUserUsecase = Depends(get_create_dashboard_user_usecase),
+    req: CreateDashboardMemberRequest,
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: CreateMemberUsecase = Depends(get_create_dashboard_member_usecase),
 ):
     membership = (
         DashboardInitialMembership(
@@ -228,31 +225,31 @@ def create_dashboard_user(
     return SuccessResponse(data=_user_response(user))
 
 
-@dashboard_router.get("/users/{member_id}", response_model=SuccessResponse[DashboardUserResponse])
+@dashboard_router.get("/users/{member_id}", response_model=SuccessResponse[DashboardMemberResponse])
 def get_dashboard_user(
     member_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: GetUserUsecase = Depends(get_dashboard_user_usecase),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: GetMemberUsecase = Depends(get_dashboard_user_usecase),
 ):
     return SuccessResponse(data=_user_response(usecase.execute(member_id)))
 
 
-@dashboard_router.patch("/users/{member_id}", response_model=SuccessResponse[DashboardUserResponse])
+@dashboard_router.patch("/users/{member_id}", response_model=SuccessResponse[DashboardMemberResponse])
 def update_dashboard_user(
     member_id: UUID,
-    req: UpdateDashboardUserRequest,
-    admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: UpdateUserUsecase = Depends(get_update_dashboard_user_usecase),
+    req: UpdateDashboardMemberRequest,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: UpdateMemberUsecase = Depends(get_update_dashboard_member_usecase),
 ):
     user = usecase.execute(member_id, req.model_dump(exclude_unset=True), admin)
     return SuccessResponse(data=_user_response(user))
 
 
-@dashboard_router.delete("/users/{member_id}", response_model=SuccessResponse[DashboardUserResponse])
+@dashboard_router.delete("/users/{member_id}", response_model=SuccessResponse[DashboardMemberResponse])
 def suspend_dashboard_user(
     member_id: UUID,
-    admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: SuspendUserUsecase = Depends(get_suspend_dashboard_user_usecase),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: SuspendMemberUsecase = Depends(get_suspend_dashboard_member_usecase),
 ):
     user = usecase.execute(member_id, admin)
     return SuccessResponse(data=_user_response(user))
@@ -264,7 +261,7 @@ def suspend_dashboard_user(
 )
 def list_dashboard_memberships(
     member_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ListMembershipsUsecase = Depends(get_list_dashboard_memberships_usecase),
 ):
     memberships = usecase.execute(member_id)
@@ -278,7 +275,7 @@ def list_dashboard_memberships(
 def create_dashboard_membership(
     member_id: UUID,
     req: CreateDashboardMembershipRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CreateMembershipUsecase = Depends(get_create_dashboard_membership_usecase),
 ):
     membership = usecase.execute(
@@ -297,7 +294,7 @@ def update_dashboard_membership(
     member_id: UUID,
     membership_id: UUID,
     req: UpdateDashboardMembershipRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: UpdateMembershipUsecase = Depends(get_update_dashboard_membership_usecase),
 ):
     membership = usecase.execute(
@@ -315,7 +312,7 @@ def update_dashboard_membership(
 def archive_dashboard_membership(
     member_id: UUID,
     membership_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ArchiveMembershipUsecase = Depends(get_archive_dashboard_membership_usecase),
 ):
     membership = usecase.execute(member_id=member_id, membership_id=membership_id)
@@ -329,7 +326,7 @@ def archive_dashboard_membership(
 def transfer_store_owner(
     store_id: UUID,
     req: TransferStoreOwnerRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: TransferStoreOwnerUsecase = Depends(get_transfer_store_owner_usecase),
 ):
     result = usecase.execute(store_id=store_id, member_id=req.member_id)
@@ -352,7 +349,7 @@ def transfer_store_owner(
 )
 def create_store(
     req: CreateStoreRequest,
-    admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CreateStoreUsecase = Depends(get_create_store_usecase),
     invitation_usecase: CreateStoreInvitationUsecase = Depends(get_create_store_invitation_usecase),
 ):
@@ -381,7 +378,7 @@ def create_store(
 
 @dashboard_router.get("/stores", response_model=SuccessResponse[DashboardStoreListsResponse])
 def list_stores(
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ListStoresUsecase = Depends(get_dashboard_list_stores_usecase),
 ):
     stores = usecase.execute()
@@ -420,7 +417,7 @@ def list_stores(
 @dashboard_router.get("/stores/{store_id}", response_model=SuccessResponse[DashboardStoreDetailResponse])
 def get_store_detail(
     store_id: str,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetStoreDetailUsecase = Depends(get_dashboard_store_detail_usecase),
 ):
     detail = usecase.execute(store_id)
@@ -518,7 +515,7 @@ def get_sensor_reading_logs(
     store_id: str,
     limit: int = Query(default=100, ge=1, le=500),
     cursor: Optional[str] = None,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetSensorReadingLogsUsecase = Depends(get_dashboard_sensor_reading_logs_usecase),
 ):
     logs = usecase.execute(store_id, limit, cursor)
@@ -545,7 +542,7 @@ def get_commands_logs(
     store_id: str,
     limit: int = Query(default=50, ge=1, le=200),
     cursor: Optional[str] = None,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetCommandsLogsUsecase = Depends(get_dashboard_commands_logs_usecase),
 ):
     logs = usecase.execute(store_id, limit, cursor)
@@ -577,7 +574,7 @@ def get_commands_logs(
 async def manual_control(
     store_id: str,
     request: ManualControlRequest,
-    admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ManualControlUsecase = Depends(get_dashboard_manual_control_usecase),
 ):
     result = await usecase.execute(store_id, request, admin)
@@ -590,39 +587,13 @@ async def manual_control(
     )
 
 
-@dashboard_router.get(
-    "/stores/{store_id}/savings-estimate",
-    response_model=SuccessResponse[SavingsEstimateResponse],
-)
-def get_savings_estimate(
-    store_id: str,
-    period: str = Query(default="today"),
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: GetSavingsEstimateUsecase = Depends(get_dashboard_savings_estimate_usecase),
-):
-    estimate = usecase.execute(store_id, period)
-    return SuccessResponse(
-        data=SavingsEstimateResponse(
-            period=estimate.period,
-            estimated_kwh=estimate.estimated_kwh,
-            avoided_runtime_min=estimate.avoided_runtime_min,
-            assumed_power_kw=estimate.assumed_power_kw,
-            ac_count=estimate.ac_count,
-            confidence=estimate.confidence,
-            method=estimate.method,
-            basis=estimate.basis,
-            is_metered=estimate.is_metered,
-        )
-    )
-
-
 # --- 에어컨 CRUD ---
 
 
 @dashboard_router.get("/stores/{store_id}/aircons")
 def list_aircons(
     store_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ListAirconsWithNodesUsecase = Depends(get_list_aircons_with_nodes_usecase),
 ):
     return success(usecase.execute(store_id))
@@ -632,7 +603,7 @@ def list_aircons(
 def create_aircon(
     store_id: UUID,
     req: CreateAirconRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CreateAirconUsecase = Depends(get_create_aircon_usecase),
 ):
     result = usecase.execute(
@@ -653,7 +624,7 @@ def create_aircon(
 )
 def issue_store_invitation(
     store_id: UUID,
-    admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CreateStoreInvitationUsecase = Depends(get_create_store_invitation_usecase),
 ):
     result = usecase.execute(store_id, admin.member_id)
@@ -673,7 +644,7 @@ def issue_store_invitation(
 )
 def revoke_store_invitation(
     store_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: RevokeStoreInvitationUsecase = Depends(get_revoke_store_invitation_usecase),
 ):
     result = usecase.execute(store_id)
@@ -690,7 +661,7 @@ def revoke_store_invitation(
 def get_aircon_detail(
     store_id: UUID,
     aircon_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetAirconDetailUsecase = Depends(get_aircon_detail_usecase),
 ):
     result = usecase.execute(store_id, aircon_id)
@@ -705,7 +676,7 @@ def get_aircon_detail(
 def delete_aircon(
     store_id: UUID,
     aircon_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: DeleteAirconUsecase = Depends(get_delete_aircon_usecase),
 ):
     count = usecase.execute(store_id, aircon_id)
@@ -717,7 +688,7 @@ def update_aircon(
     store_id: UUID,
     aircon_id: UUID,
     req: UpdateAirconRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: UpdateAirconUsecase = Depends(get_update_aircon_usecase),
 ):
     fields = req.model_dump(exclude_unset=True)
@@ -733,7 +704,7 @@ def pair_nodes(
     store_id: UUID,
     aircon_id: UUID,
     req: PairNodesRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: PairNodesWithAirconUsecase = Depends(get_pair_nodes_with_aircon_usecase),
 ):
     nodes = [{"node_type": n.node_type, "node_id": n.node_id} for n in req.nodes]
@@ -746,7 +717,7 @@ def unpair_node(
     store_id: UUID,
     aircon_id: UUID,
     node_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: UnpairNodeFromAirconUsecase = Depends(get_unpair_node_from_aircon_usecase),
 ):
     usecase.execute(node_id, aircon_id)
@@ -759,7 +730,7 @@ def unpair_node(
 @dashboard_router.get("/stores/{store_id}/hubs")
 def list_hubs(
     store_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ListHubsUsecase = Depends(get_list_hubs_usecase),
 ):
     return success(usecase.execute(store_id))
@@ -769,7 +740,7 @@ def list_hubs(
 def register_hub(
     store_id: UUID,
     req: RegisterHubRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: RegisterHubUsecase = Depends(get_register_hub_usecase),
 ):
     result = usecase.execute(req.mac_address, store_id, req.name)
@@ -780,7 +751,7 @@ def register_hub(
 def get_hub_detail(
     store_id: UUID,
     hub_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetHubDetailUsecase = Depends(get_hub_detail_usecase),
 ):
     result = usecase.execute(store_id, hub_id)
@@ -795,7 +766,7 @@ def get_hub_detail(
 def unregister_hub(
     store_id: UUID,
     hub_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: UnregisterHubUsecase = Depends(get_unregister_hub_usecase),
 ):
     count = usecase.execute(hub_id, store_id)
@@ -808,7 +779,7 @@ def unregister_hub(
 @dashboard_router.get("/stores/{store_id}/nodes/unassigned")
 def list_unassigned_nodes(
     store_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ListUnassignedNodesUsecase = Depends(get_list_unassigned_nodes_usecase),
 ):
     return success(usecase.execute(store_id))
@@ -816,7 +787,7 @@ def list_unassigned_nodes(
 
 @dashboard_router.get("/hubs/unregistered")
 def list_unregistered_hubs(
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ListUnregisteredHubsUsecase = Depends(get_list_unregistered_hubs_usecase),
 ):
     return success(usecase.execute())
@@ -829,7 +800,7 @@ def list_unregistered_hubs(
 def create_work_order(
     store_id: UUID,
     req: CreateWorkOrderRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CreateWorkOrderUsecase = Depends(get_create_work_order_usecase),
 ):
     result = usecase.execute(
@@ -849,7 +820,7 @@ def list_work_orders(
     status: Optional[Literal["SCHEDULED", "COMPLETED", "CANCELED"]] = Query(default=None),
     store_id: Optional[UUID] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ListWorkOrdersUsecase = Depends(get_list_work_orders_usecase),
 ):
     return success(usecase.execute(status=status, store_id=store_id, limit=limit))
@@ -858,7 +829,7 @@ def list_work_orders(
 @dashboard_router.get("/work-orders/{work_order_id}")
 def get_work_order_detail(
     work_order_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetWorkOrderDetailUsecase = Depends(get_work_order_detail_usecase),
 ):
     return success(usecase.execute(work_order_id))
@@ -867,7 +838,7 @@ def get_work_order_detail(
 @dashboard_router.post("/work-orders/{work_order_id}/complete")
 def complete_work_order(
     work_order_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CompleteWorkOrderUsecase = Depends(get_complete_work_order_usecase),
 ):
     return success(usecase.execute(work_order_id))
@@ -876,7 +847,7 @@ def complete_work_order(
 @dashboard_router.post("/work-orders/{work_order_id}/cancel")
 def cancel_work_order(
     work_order_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CancelWorkOrderUsecase = Depends(get_cancel_work_order_usecase),
 ):
     return success(usecase.execute(work_order_id))
@@ -928,7 +899,7 @@ def _schedule_to_response(schedule: StoreSchedule) -> StoreScheduleResponse:
 )
 def get_store_schedule(
     store_id: str,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetStoreScheduleUsecase = Depends(get_get_store_schedule_usecase),
 ):
     schedule = usecase.execute(store_id)
@@ -942,7 +913,7 @@ def get_store_schedule(
 def save_store_schedule(
     store_id: str,
     req: StoreScheduleRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: SaveStoreScheduleUsecase = Depends(get_save_store_schedule_usecase),
 ):
     saved = usecase.execute(store_id, req)
@@ -955,7 +926,7 @@ def save_store_schedule(
 )
 def get_control_status(
     store_id: str,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetControlStatusUsecase = Depends(get_get_control_status_usecase),
 ):
     result = usecase.execute(store_id)

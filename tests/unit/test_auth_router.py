@@ -16,7 +16,7 @@ from app.common.error import AppException, AuthErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.auth_router import auth_router
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.application.auth import CurrentSession
+from app.core.application.auth import MobileSession
 
 
 class FakeSocialLoginUsecase:
@@ -117,9 +117,9 @@ class FakeCurrentSessionUsecase:
 
     def execute(self, access_token):
         self.calls.append(access_token)
-        # 실제 GetCurrentSessionUsecase 와 동일하게 CurrentSession 을 반환한다 —
+        # 실제 GetCurrentSessionUsecase 와 동일하게 MobileSession 을 반환한다 —
         # /me 라우터가 .auth_me_data 로 화면 페이로드를 꺼내 쓴다.
-        return CurrentSession(
+        return MobileSession(
             member_id="member-1",
             store_id="store-1",
             store_role="owner",

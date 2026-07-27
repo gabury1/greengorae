@@ -1,4 +1,4 @@
-"""액세스 토큰으로 현재 로그인 세션(CurrentSession)을 복원하는 유스케이스."""
+"""액세스 토큰으로 현재 로그인 세션(MobileSession)을 복원하는 유스케이스."""
 
 from app.core.application.auth.helpers.session_builder import build_current_session
 from app.core.domain.services.auth_service import (
@@ -21,7 +21,7 @@ class GetCurrentSessionUsecase:
         self.token_verifier = token_verifier
 
     def execute(self, access_token: str, *, allow_inactive_store: bool = False):
-        """액세스 토큰을 검증해 현재 로그인 세션(CurrentSession)을 복원한다."""
+        """액세스 토큰을 검증해 현재 로그인 세션(MobileSession)을 복원한다."""
         claims = self.token_verifier.verify_access_token(access_token)
         context = ensure_session_context_allowed(
             self.auth_repository.find_active_membership_context_by_member_id_and_store_id(

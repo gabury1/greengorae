@@ -40,8 +40,8 @@ from app.core.adapters.outbound.persistence.postgres_device_repository import Po
 from app.core.adapters.outbound.persistence.postgres_admin_membership_repository import (
     PostgresAdminMembershipRepository,
 )
-from app.core.adapters.outbound.persistence.postgres_admin_user_repository import (
-    PostgresAdminUserRepository,
+from app.core.adapters.outbound.persistence.postgres_admin_member_repository import (
+    PostgresAdminMemberRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_work_order_repository import PostgresWorkOrderRepository
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
@@ -70,7 +70,7 @@ from app.core.adapters.outbound.auth.supabase_dashboard_token_verifier import Su
 from app.core.application import (
     ArchiveMembershipUsecase,
     CreateMembershipUsecase,
-    CreateUserUsecase,
+    CreateMemberUsecase,
     CreateMobileFeedbackUsecase,
     CancelWorkOrderUsecase,
     CompleteWorkOrderUsecase,
@@ -83,16 +83,15 @@ from app.core.application import (
     GetCommandsLogsUsecase,
     GetControlStatusUsecase,
     GetCurrentSessionUsecase,
-    GetUserUsecase,
+    GetMemberUsecase,
     GetHubDetailUsecase,
-    GetSavingsEstimateUsecase,
     GetSensorReadingLogsUsecase,
     GetMobileRecentEventsUsecase,
     HubStatusUsecase,
     JoinStoreUsecase,
     ListAirconsWithNodesUsecase,
     ListMembershipsUsecase,
-    ListUsersUsecase,
+    ListMembersUsecase,
     ListHubsUsecase,
     ListUnassignedNodesUsecase,
     ListUnregisteredHubsUsecase,
@@ -105,14 +104,14 @@ from app.core.application import (
     RegisterHubUsecase,
     RevokeStoreInvitationUsecase,
     SocialLoginUsecase,
-    SuspendUserUsecase,
+    SuspendMemberUsecase,
     TestUsecase,
     TransferStoreOwnerUsecase,
     UnpairNodeFromAirconUsecase,
     UnregisterHubUsecase,
     UpdateAirconUsecase,
     UpdateMembershipUsecase,
-    UpdateUserUsecase,
+    UpdateMemberUsecase,
     VerifyDashboardAdminUsecase,
 )
 from app.core.application.store import (
@@ -178,13 +177,12 @@ class AppContainer:
     get_dashboard_sensor_reading_logs_usecase: GetSensorReadingLogsUsecase
     get_dashboard_commands_logs_usecase: GetCommandsLogsUsecase
     dashboard_manual_control_usecase: ManualControlUsecase
-    get_dashboard_savings_estimate_usecase: GetSavingsEstimateUsecase
     verify_admin_usecase: VerifyDashboardAdminUsecase
-    list_dashboard_users_usecase: ListUsersUsecase
-    get_dashboard_user_usecase: GetUserUsecase
-    create_dashboard_user_usecase: CreateUserUsecase
-    update_dashboard_user_usecase: UpdateUserUsecase
-    suspend_dashboard_user_usecase: SuspendUserUsecase
+    list_dashboard_users_usecase: ListMembersUsecase
+    get_dashboard_user_usecase: GetMemberUsecase
+    create_dashboard_user_usecase: CreateMemberUsecase
+    update_dashboard_user_usecase: UpdateMemberUsecase
+    suspend_dashboard_user_usecase: SuspendMemberUsecase
     list_dashboard_memberships_usecase: ListMembershipsUsecase
     create_dashboard_membership_usecase: CreateMembershipUsecase
     update_dashboard_membership_usecase: UpdateMembershipUsecase
@@ -334,7 +332,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     # `membership_helpers` 공유 모듈에서 가져다 쓴다(멤버십 SQL 단일 소유) — 서로를
     # 주입받을 필요가 없다. 유스케이스는 관심사별로 알맞은 어댑터를 받는다.
     admin_membership_repository = PostgresAdminMembershipRepository(session_factory)
-    admin_user_repository = PostgresAdminUserRepository(session_factory)
+    admin_member_repository = PostgresAdminMemberRepository(session_factory)
 
     subscriber.on_report(report_service.process_report)
     subscriber.on_ack(command_service.process_ack)
@@ -400,21 +398,17 @@ def build_app_container(settings: Settings) -> AppContainer:
         get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(telemetry_repo),
         get_dashboard_commands_logs_usecase=GetCommandsLogsUsecase(device_command_repo),
         dashboard_manual_control_usecase=ManualControlUsecase(device_command_repo, command_service),
-        get_dashboard_savings_estimate_usecase=GetSavingsEstimateUsecase(
-            insights_repository,
-            savings_estimate_service,
-        ),
         verify_admin_usecase=VerifyDashboardAdminUsecase(
             dashboard_token_verifier,
             dashboard_admin_repository,
             dev_mode=settings.enable_dev_dashboard_auth,
             allow_dev_mode=settings.allows_dev_dashboard_auth,
         ),
-        list_dashboard_users_usecase=ListUsersUsecase(admin_user_repository),
-        get_dashboard_user_usecase=GetUserUsecase(admin_user_repository),
-        create_dashboard_user_usecase=CreateUserUsecase(admin_user_repository),
-        update_dashboard_user_usecase=UpdateUserUsecase(admin_user_repository),
-        suspend_dashboard_user_usecase=SuspendUserUsecase(admin_user_repository),
+        list_dashboard_users_usecase=ListMembersUsecase(admin_member_repository),
+        get_dashboard_user_usecase=GetMemberUsecase(admin_member_repository),
+        create_dashboard_user_usecase=CreateMemberUsecase(admin_member_repository),
+        update_dashboard_user_usecase=UpdateMemberUsecase(admin_member_repository),
+        suspend_dashboard_user_usecase=SuspendMemberUsecase(admin_member_repository),
         list_dashboard_memberships_usecase=ListMembershipsUsecase(admin_membership_repository),
         create_dashboard_membership_usecase=CreateMembershipUsecase(admin_membership_repository),
         update_dashboard_membership_usecase=UpdateMembershipUsecase(admin_membership_repository),

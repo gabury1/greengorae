@@ -3,14 +3,14 @@ from fastapi.testclient import TestClient
 
 from app.common.dependencies import get_current_session, get_mobile_recent_events_usecase
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.application.auth import CurrentSession
+from app.core.application.auth import MobileSession
 
 
 class FakeGetMobileRecentEventsUsecase:
     def __init__(self):
         self.calls = []
 
-    def execute(self, session: CurrentSession, limit: int, cursor: str | None):
+    def execute(self, session: MobileSession, limit: int, cursor: str | None):
         self.calls.append({"session": session, "limit": limit, "cursor": cursor})
         return {
             "items": [
@@ -37,7 +37,7 @@ class FakeGetMobileRecentEventsUsecase:
 def build_test_client(usecase: FakeGetMobileRecentEventsUsecase) -> TestClient:
     app = FastAPI()
     app.include_router(api_v1_router)
-    app.dependency_overrides[get_current_session] = lambda: CurrentSession(
+    app.dependency_overrides[get_current_session] = lambda: MobileSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
         store_role="owner",
