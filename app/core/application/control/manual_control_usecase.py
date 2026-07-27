@@ -16,7 +16,7 @@
 
 import logging
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models import DashboardManualControlResult
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
 from app.core.ports.contracts.command import Command
@@ -46,7 +46,7 @@ class ManualControlUsecase:
         # 존재 확인이 먼저 — 없는 에어컨이면 레코드도 발행도 시작하지 않고 즉시 404성 에러
         target = self.repo.get_dashboard_manual_control_target(store_id, request.aircon_id)
         if target is None:
-            raise AppException(DashboardErrorCode.DASHBOARD_AIRCON_NOT_FOUND)
+            raise AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND)
 
         # 페이로드 확정 후 레코드 생성 — 발행 전에 먼저 기록해 "접수됨" 상태를 남긴다(발행 실패 추적 가능)
         payload = self._build_ir_send_payload(request)
@@ -112,16 +112,16 @@ class ManualControlUsecase:
     def _build_ir_send_payload(request) -> dict:
         # 화이트리스트 검증 — 허용 집합 밖 값/범위 이탈은 발행 전에 일괄 INVALID로 차단
         if request.power not in ManualControlUsecase.ALLOWED_POWER:
-            raise AppException(DashboardErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
+            raise AppException(DeviceErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
         if request.mode is not None and request.mode not in ManualControlUsecase.ALLOWED_MODES:
-            raise AppException(DashboardErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
+            raise AppException(DeviceErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
         # 0<temp<40: 섭씨 상식 범위 밖(0·40 포함)은 오입력으로 간주해 배제
         if request.target_temp_c is not None and not 0 < request.target_temp_c < 40:
-            raise AppException(DashboardErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
+            raise AppException(DeviceErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
         if request.fan is not None and request.fan not in ManualControlUsecase.ALLOWED_FAN:
-            raise AppException(DashboardErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
+            raise AppException(DeviceErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
         if request.swing is not None and request.swing not in ManualControlUsecase.ALLOWED_SWING:
-            raise AppException(DashboardErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
+            raise AppException(DeviceErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
 
         # 검증은 위에서 끝 — payload 직렬화만 팩토리 경유(TG-140: 문자열→bool/uint 계약 한 곳에서).
         # ALLOWED_MODES/ALLOWED_FAN 값이 곧 팩토리 매핑 키다("COOL","MEDIUM" 등 그대로 대응).

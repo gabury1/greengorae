@@ -20,7 +20,7 @@ from sqlalchemy import Text, cast, exists, func, insert, select, update
 from sqlalchemy.engine import Engine, RowMapping
 from uuid6 import uuid7
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, StoreErrorCode
 from app.core.adapters.outbound.persistence.orm.device import HubRow, NodeRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.orm.telemetry import (
@@ -214,7 +214,7 @@ class PostgresTelemetryRepository(TelemetryRepository):
                 #
                 # D-telemetry 판정(해당없음 — 이미 포트 계약대로): usecase docstring
                 # ("매장이 없으면 도메인 에러를 던진다")을 그대로 이행한다. 옮길 곳이 없다.
-                raise AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND)
+                raise AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND)
 
             rows = (
                 conn.execute(

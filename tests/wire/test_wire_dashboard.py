@@ -59,7 +59,7 @@ from app.common.dependencies import (
     get_update_dashboard_user_usecase,
     get_work_order_detail_usecase,
 )
-from app.common.error import AppException, DashboardErrorCode, StoreErrorCode
+from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.application.control.get_control_status_usecase import ControlStatusResult
 from app.core.domain.models.auth.read_models import StoreInvitationIssued, StoreInvitationRevoked
 from app.core.domain.models.dashboard import DashboardManualControlResult, DashboardSavingsEstimate
@@ -976,7 +976,7 @@ def test_wire_dashboard_create_aircon_name_taken_error(wire_app, client):
         wire_app,
         get_create_aircon_usecase,
         raises=AppException(
-            DashboardErrorCode.DASHBOARD_AIRCON_NAME_TAKEN,
+            DeviceErrorCode.DASHBOARD_AIRCON_NAME_TAKEN,
             detail="이미 매장에서 사용 중인 에어컨 이름입니다: 홀 에어컨",
         ),
     )
@@ -1003,7 +1003,7 @@ def test_wire_dashboard_update_aircon_name_taken_error(wire_app, client):
         wire_app,
         get_update_aircon_usecase,
         raises=AppException(
-            DashboardErrorCode.DASHBOARD_AIRCON_NAME_TAKEN,
+            DeviceErrorCode.DASHBOARD_AIRCON_NAME_TAKEN,
             detail="이미 매장에서 사용 중인 에어컨 이름입니다: 홀 에어컨",
         ),
     )
@@ -1022,7 +1022,7 @@ def test_wire_dashboard_manual_control_aircon_not_found_error(wire_app, client):
     astub(
         wire_app,
         get_dashboard_manual_control_usecase,
-        raises=AppException(DashboardErrorCode.DASHBOARD_AIRCON_NOT_FOUND),
+        raises=AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND),
     )
 
     response = client.post(
@@ -1046,7 +1046,7 @@ def test_wire_dashboard_sensor_reading_logs_store_not_found_error(wire_app, clie
     stub(
         wire_app,
         get_dashboard_sensor_reading_logs_usecase,
-        raises=AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND),
+        raises=AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND),
     )
 
     response = client.get(f"{BASE}/stores/{STORE_ID}/readings")
@@ -1059,7 +1059,7 @@ def test_wire_dashboard_commands_logs_store_not_found_error(wire_app, client):
     stub(
         wire_app,
         get_dashboard_commands_logs_usecase,
-        raises=AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND),
+        raises=AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND),
     )
 
     response = client.get(f"{BASE}/stores/{STORE_ID}/commands")
@@ -1072,7 +1072,7 @@ def test_wire_dashboard_savings_estimate_store_not_found_error(wire_app, client)
     stub(
         wire_app,
         get_dashboard_savings_estimate_usecase,
-        raises=AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND),
+        raises=AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND),
     )
 
     response = client.get(f"{BASE}/stores/{STORE_ID}/savings-estimate")

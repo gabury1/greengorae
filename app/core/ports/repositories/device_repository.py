@@ -57,7 +57,7 @@ class DeviceRepository(Protocol):
         """매장에 에어컨 한 대를 새로 만든다.
 
         Raises:
-            AppException(DashboardErrorCode.DASHBOARD_AIRCON_NAME_TAKEN): 같은
+            AppException(DeviceErrorCode.DASHBOARD_AIRCON_NAME_TAKEN): 같은
                 store_id 안에 동일한 name의 에어컨이 이미 있으면(uq_aircons_store_id_name).
             sqlalchemy.exc.IntegrityError: 이름 충돌이 아닌 다른 제약 위반
                 (rated_kw는 양수여야 함, store_id가 존재하지 않는 매장을 가리키는 경우 등)은
@@ -71,7 +71,7 @@ class DeviceRepository(Protocol):
         fields 중 도메인 화이트리스트(Aircon.MUTABLE_FIELDS)에 없는 키는 조용히 무시된다.
 
         Raises:
-            AppException(DashboardErrorCode.DASHBOARD_AIRCON_NAME_TAKEN): fields의
+            AppException(DeviceErrorCode.DASHBOARD_AIRCON_NAME_TAKEN): fields의
                 name이 같은 store_id 안 다른 에어컨과 충돌하면(uq_aircons_store_id_name).
             AppException(DeviceErrorCode.AIRCON_NOT_FOUND): fields가 화이트리스트와
                 교집합이 없어 실제 UPDATE 없이 존재만 확인했는데 대상이 없거나, UPDATE

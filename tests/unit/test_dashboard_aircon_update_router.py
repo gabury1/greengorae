@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
 from app.common.dependencies import get_dashboard_admin_session, get_update_aircon_usecase
-from app.common.error import AppException, DashboardErrorCode, DeviceErrorCode
+from app.common.error import AppException, DeviceErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.adapters.inbound.dto.dashboard_request import UpdateAirconRequest
@@ -166,7 +166,7 @@ class TestPostgresUpdateAirconConflict:
         repo = PostgresDeviceRepository(_FakeSessionFactory(behavior))
         with pytest.raises(AppException) as exc:
             repo.update_aircon(store_id, aircon_id, {"name": "중복이름"})
-        assert exc.value.error_code == DashboardErrorCode.DASHBOARD_AIRCON_NAME_TAKEN
+        assert exc.value.error_code == DeviceErrorCode.DASHBOARD_AIRCON_NAME_TAKEN
 
 
 class _FakeResult:

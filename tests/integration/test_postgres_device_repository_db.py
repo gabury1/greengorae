@@ -213,7 +213,7 @@ def test_update_device_command_ack_matches_by_hub_mac(engine):
 def test_insert_aircon_duplicate_name_raises_409_via_real_unique_violation(engine):
     """BE4: 실 uq_aircons_store_id_name 위반 경유 — 같은 매장 같은 이름 2회 등록 시
     IntegrityError가 도메인 예외(DASHBOARD_AIRCON_NAME_TAKEN, 409)로 변환된다."""
-    from app.common.error import AppException, DashboardErrorCode
+    from app.common.error import AppException, DeviceErrorCode
 
     repo = PostgresDeviceRepository(sessionmaker(engine))
     name = f"IT 중복이름 {uuid4().hex[:6]}"
@@ -222,7 +222,7 @@ def test_insert_aircon_duplicate_name_raises_409_via_real_unique_violation(engin
     with pytest.raises(AppException) as exc_info:
         repo.insert_aircon(STORE_ID, name, "WINIA", "TCL112AC", Decimal("2.5"))
 
-    assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_AIRCON_NAME_TAKEN
+    assert exc_info.value.error_code == DeviceErrorCode.DASHBOARD_AIRCON_NAME_TAKEN
     assert exc_info.value.status == 409
     assert name in exc_info.value.message
 
@@ -231,7 +231,7 @@ def test_update_aircon_duplicate_name_raises_409_via_real_unique_violation(engin
     """TG-197: update 경로도 실 uq_aircons_store_id_name 위반 경유 — 다른 에어컨의
     이름으로 rename 시 IntegrityError가 409(DASHBOARD_AIRCON_NAME_TAKEN)로 변환된다.
     (unit은 FakeEngine 문자열 매칭만 검증 — 실 DB constraint명 드리프트를 못 잡는다.)"""
-    from app.common.error import AppException, DashboardErrorCode
+    from app.common.error import AppException, DeviceErrorCode
 
     repo = PostgresDeviceRepository(sessionmaker(engine))
     taken_name = f"IT 선점이름 {uuid4().hex[:6]}"
@@ -247,7 +247,7 @@ def test_update_aircon_duplicate_name_raises_409_via_real_unique_violation(engin
     with pytest.raises(AppException) as exc_info:
         repo.update_aircon(STORE_ID, target.id, {"name": taken_name})
 
-    assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_AIRCON_NAME_TAKEN
+    assert exc_info.value.error_code == DeviceErrorCode.DASHBOARD_AIRCON_NAME_TAKEN
     assert exc_info.value.status == 409
 
 

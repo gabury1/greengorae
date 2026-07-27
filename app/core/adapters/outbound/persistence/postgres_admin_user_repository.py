@@ -11,10 +11,10 @@
 (session 이관은 별도 항목). ORM Core 구문은 `conn.execute(select(...))`로 실행하며, 행은
 기존과 동일하게 `.mappings()`로 컬럼명 dict로 받아 `_user_from_row` 매퍼를 그대로 재사용한다.
 
-이메일 중복·빈 payload·멤버십 저장 충돌은 `AppException(DashboardErrorCode.*)`를 이 저장소가
-직접 던진다(전용 도메인 예외 타입을 거치지 않는다) — 이 회원 포트의 유일한 소비자가
-대시보드라 여기서 채널 코드를 바로 실어도 번역 지점이 흩어지지 않는다. HTTP로의 실제 번역은
-여전히 어댑터 경계(`app.common.error.error_handler`) 한 곳의 몫이다(Exception 부품 §7).
+이메일 중복·빈 payload·멤버십 저장 충돌은 `AppException(MemberErrorCode.*)`를 이 저장소가
+직접 던진다(전용 도메인 예외 타입을 거치지 않는다) — member 도메인이 소유하는 실패라
+저장소가 직접 실어도 무방하다. HTTP로의 실제 번역은 여전히 어댑터 경계
+(`app.common.error.error_handler`) 한 곳의 몫이다(Exception 부품 §7).
 """
 
 from uuid import UUID
@@ -24,7 +24,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from uuid6 import uuid7
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, MemberErrorCode
 from app.core.adapters.outbound.persistence import membership_helpers
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.ports.repositories.admin_repository import (
@@ -121,7 +121,7 @@ class PostgresAdminUserRepository:
                     )
                 )
             except IntegrityError as exc:
-                raise AppException(DashboardErrorCode.DASHBOARD_USER_EMAIL_TAKEN) from exc
+                raise AppException(MemberErrorCode.DASHBOARD_USER_EMAIL_TAKEN) from exc
             if membership is not None:
                 try:
                     membership_helpers.create_or_reactivate_membership_in_tx(
@@ -131,20 +131,20 @@ class PostgresAdminUserRepository:
                         store_role=membership.store_role,
                     )
                 except IntegrityError as exc:
-                    raise AppException(DashboardErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT) from exc
+                    raise AppException(MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT) from exc
             user = self._fetch_user(conn, member_id)
         assert user is not None
         return user
 
     def update_user(self, member_id: UUID, fields: dict) -> DashboardUser | None:
         if not fields:
-            raise AppException(DashboardErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
+            raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
 
         # 화이트리스트로 갱신 가능 컬럼을 제한 → 임의 필드 주입 차단. 필터 후 빈 payload면 무의미한 UPDATE 방지.
         allowed = {"email", "name", "phone", "is_platform_admin", "status"}
         update_fields = {k: v for k, v in fields.items() if k in allowed}
         if not update_fields:
-            raise AppException(DashboardErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
+            raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
 
         try:
             with self.engine.begin() as conn:
@@ -184,7 +184,7 @@ class PostgresAdminUserRepository:
                 user = self._fetch_user(conn, member_id)
             return user
         except IntegrityError as exc:
-            raise AppException(DashboardErrorCode.DASHBOARD_USER_EMAIL_TAKEN) from exc
+            raise AppException(MemberErrorCode.DASHBOARD_USER_EMAIL_TAKEN) from exc
 
     def suspend_user(self, member_id: UUID) -> DashboardUser | None:
         with self.engine.begin() as conn:
@@ -303,7 +303,7 @@ class PostgresAdminUserRepository:
             conditions.append(MemberRow.id != exclude_member_id)
         exists = conn.execute(select(literal(1)).where(and_(*conditions)).limit(1)).first()
         if exists is not None:
-            raise AppException(DashboardErrorCode.DASHBOARD_USER_EMAIL_TAKEN)
+            raise AppException(MemberErrorCode.DASHBOARD_USER_EMAIL_TAKEN)
 
     def _lock_email_key(self, conn, email: str) -> None:
         # 트랜잭션 범위 advisory lock: 같은 이메일 문자열을 hashtext로 키화해, DB 유니크 제약이

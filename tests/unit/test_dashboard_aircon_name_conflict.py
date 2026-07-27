@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import IntegrityError
 
 from app.common.dependencies import get_create_aircon_usecase, get_dashboard_admin_session
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, DeviceErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
@@ -114,7 +114,7 @@ def test_insert_aircon_translates_unique_violation_to_409_app_exception():
     with pytest.raises(AppException) as exc_info:
         repo.insert_aircon(store_id, "홀 에어컨", "WINIA", "TCL112AC", Decimal("2.5"))
 
-    assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_AIRCON_NAME_TAKEN
+    assert exc_info.value.error_code == DeviceErrorCode.DASHBOARD_AIRCON_NAME_TAKEN
     assert exc_info.value.status == 409
     assert "홀 에어컨" in exc_info.value.message
 

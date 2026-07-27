@@ -4,31 +4,17 @@
 핵심책임: 각 실패를 (HTTPStatus, 한국어 메시지) 쌍으로 고정해, 던지는 쪽과
   HTTP로 변환하는 쪽이 같은 코드 이름을 공유하도록 한다.
 주요 협력자: 상위 클래스 BaseErrorCode(공통 에러코드 골격)와 stdlib http.HTTPStatus.
-  domain.services.device.*(hub_service 등)와 이를 실제로 던지는 outbound 저장소가 던지고,
-  응답으로 매핑하는 인바운드 어댑터가 소비한다 — 어느 저장소가 이 카탈로그 대신 여전히
-  DashboardErrorCode를 던지는지는 아래 주의 참고(모든 device 저장소가 이 카탈로그를
-  던지는 것은 아니다).
 
-주의: HUB_NOT_FOUND·AIRCON_NOT_FOUND·NODE_NOT_FOUND는 기존에 DashboardErrorCode가 동명으로
-  중복 소유하던 코드였다 — 채널 이름이 붙은 에러코드를 저장소·도메인서비스가 던지면 안쪽이
-  바깥 채널의 어휘를 아는 셈이 되므로, 중복을 걷어내고 이 카탈로그 하나로 모았다(D-통일).
-  (HTTPStatus, 메시지) 값은 바이트 단위로 유지해 클라이언트가 보는 응답(code/status/message)이
-  바뀌지 않는다(기존 wire 스냅샷 고정).
-  매장 존재 판정(STORE_NOT_FOUND)은 device 저장소·도메인서비스만의 것이 아니라 여러
-  application/domain 호출자가 공유하는 실패라 이 카탈로그에 두지 않는다 —
-  `errorcode.store_error_code.StoreErrorCode` 하나로만 모았다(D-통일, 어느 저장소가
-  여전히 DashboardErrorCode를 던지는지 등 자세한 경위는 store_error_code.py 참고).
+여기 소유하는 실패의 성질: 허브/노드/에어컨의 존재·페어링·이름 유일성·제어 대상 가용성처럼
+디바이스 도메인의 업무 규칙 — 다른 채널이 같은 디바이스 업무를 해도 같은 실패를 낸다.
+매장 존재 판정(STORE_NOT_FOUND)은 device 저장소·도메인서비스만의 것이 아니라 여러
+application/domain 호출자가 공유하는 실패라 이 카탈로그에 두지 않는다 —
+`errorcode.store_error_code.StoreErrorCode` 하나로만 모았다.
 
-  에어컨 이름 중복(DASHBOARD_AIRCON_NAME_TAKEN)과 수동제어 대상 부재
-  (DASHBOARD_AIRCON_NOT_FOUND)는 DashboardErrorCode 채널 이름이 붙은 응답 계약이라
-  이 카탈로그로 옮기지 않는다 — 이름이 바뀌면 클라이언트가 보는 code가 바뀐다.
-
-  HUB_ALREADY_REGISTERED·HUB_NOT_UNREGISTERED·NODE_ALREADY_PAIRED·NODE_TYPE_MISMATCH·
-  NODE_NOT_IN_STORE·PAIR_EMPTY_REQUEST·PAIR_DUPLICATE_NODE_TYPE는 DashboardErrorCode에서
-  옮겨왔다(D-auth) — hub_service·pairing_service(둘 다 도메인 서비스)가 던지던 것이라
-  도메인이 채널(Dashboard) 어휘를 몰라야 한다는 원칙에 맞춰 소유를 이관했다. 이름 자체에는
-  채널 접두가 없었으므로(HUB_*·NODE_*·PAIR_*) 이름은 그대로 두고 카탈로그만 옮겼다 — 이름을
-  바꾸면 error_handler.py가 응답 code로 싣는 값이 바뀌어 API 계약이 깨진다.
+주의: `DASHBOARD_` 접두가 붙은 이름들은 응답 `code` 값 그 자체다(error_handler.py가 enum
+멤버 이름을 그대로 싣는다) — 소유(어느 클래스가 이 멤버를 갖는가)는 여기로 옮겼지만
+이름은 바꾸지 않았다. 이름을 바꾸는 것은 API 계약 변경이라 별도 결정 사안이다(값은
+기존과 바이트 단위로 동일하게 유지했다 — 기존 wire 스냅샷 고정).
 """
 
 from http import HTTPStatus
@@ -62,3 +48,6 @@ class DeviceErrorCode(BaseErrorCode):
         HTTPStatus.BAD_REQUEST,
         "같은 타입의 노드를 한 요청에 중복으로 페어링할 수 없습니다",
     )
+    DASHBOARD_AIRCON_NAME_TAKEN = (HTTPStatus.CONFLICT, "이미 매장에서 사용 중인 에어컨 이름입니다")
+    DASHBOARD_AIRCON_NOT_FOUND = (HTTPStatus.NOT_FOUND, "Dashboard 에어컨 제어 대상을 찾을 수 없습니다")
+    DASHBOARD_INVALID_CONTROL_PAYLOAD = (HTTPStatus.BAD_REQUEST, "유효하지 않은 Dashboard 제어 payload입니다")

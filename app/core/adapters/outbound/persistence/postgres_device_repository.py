@@ -13,7 +13,7 @@ from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.common.error import AppException, DashboardErrorCode, DeviceErrorCode
+from app.common.error import AppException, DeviceErrorCode
 from app.core.adapters.outbound.persistence.orm.device import (
     AirconRow,
     HubRow,
@@ -271,7 +271,7 @@ class PostgresDeviceRepository(DeviceRepository):
             # uq_aircons_store_id_name 위반만 409 — 다른 제약 위반은 그대로 전파.
             if "uq_aircons_store_id_name" in str(exc.orig):
                 raise AppException(
-                    DashboardErrorCode.DASHBOARD_AIRCON_NAME_TAKEN,
+                    DeviceErrorCode.DASHBOARD_AIRCON_NAME_TAKEN,
                     detail=f"이미 매장에서 사용 중인 에어컨 이름입니다: {name}",
                 ) from exc
             raise
@@ -310,7 +310,7 @@ class PostgresDeviceRepository(DeviceRepository):
         except IntegrityError as exc:
             if "uq_aircons_store_id_name" in str(exc.orig):
                 raise AppException(
-                    DashboardErrorCode.DASHBOARD_AIRCON_NAME_TAKEN,
+                    DeviceErrorCode.DASHBOARD_AIRCON_NAME_TAKEN,
                     detail=f"이미 매장에서 사용 중인 에어컨 이름입니다: {fields.get('name')}",
                 ) from exc
             raise

@@ -1,6 +1,6 @@
 import pytest
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, StoreErrorCode
 from app.core.application.insights import GetSavingsEstimateUsecase
 from app.core.ports.contracts.dashboard import (
     SavingsCandidateView,
@@ -19,7 +19,7 @@ class FakeDashboardSavingsRepository:
         # 진짜 저장소 계약을 반영한다 — 매장이 없으면 반환값이 아니라 도메인 에러로 알린다.
         # inputs=None 은 이 스텁에서 "그 매장 없음"을 뜻한다.
         if self.inputs is None:
-            raise AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND)
+            raise AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND)
         return self.inputs
 
 
@@ -98,7 +98,7 @@ def test_savings_estimate_rejects_unsupported_period():
     with pytest.raises(AppException) as exc_info:
         usecase.execute("store-1", "week")
 
-    assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_INVALID_PERIOD
+    assert exc_info.value.error_code == StoreErrorCode.DASHBOARD_INVALID_PERIOD
 
 
 def test_savings_estimate_propagates_store_not_found_from_repository():
@@ -108,4 +108,4 @@ def test_savings_estimate_propagates_store_not_found_from_repository():
     with pytest.raises(AppException) as exc_info:
         usecase.execute("missing-store", "today")
 
-    assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND
+    assert exc_info.value.error_code == StoreErrorCode.DASHBOARD_STORE_NOT_FOUND

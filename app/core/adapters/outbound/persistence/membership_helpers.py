@@ -8,11 +8,10 @@
 
 - 클래스 상태에 기대지 않는다 — 전부 `conn`(SQLAlchemy Connection)을 인자로 받는 모듈 함수다.
 - SQL·트랜잭션 사용 방식은 바뀌지 않았다(같은 쿼리, 같은 순서, 같은 락).
-- 불변식 위반을 감지하면 `AppException(DashboardErrorCode.*)`를 직접 던진다(전용 도메인
-  예외 타입을 거치지 않는다) — 이 회원/멤버십 포트의 유일한 소비자가 대시보드이므로, 여기서
-  채널 코드를 바로 실어도 번역 지점이 흩어지지 않는다. HTTP로의 실제 번역은 여전히 어댑터
-  경계(`app.common.error.error_handler`) 한 곳의 몫이다(Exception 부품 §7) — 이 파일의 코드는
-  그 번역판(코드) 자체를 실패 지점에서 미리 실어 던지는 것뿐이다. "마지막 owner"·"연결 가능"
+- 불변식 위반을 감지하면 `AppException(MemberErrorCode.*)`를 직접 던진다(전용 도메인
+  예외 타입을 거치지 않는다) — member/membership 도메인이 소유하는 실패라 저장소가 도메인
+  코드를 바로 실어도 무방하다(Exception 부품 §7). HTTP로의 실제 번역은 여전히 어댑터
+  경계(`app.common.error.error_handler`) 한 곳의 몫이다. "마지막 owner"·"연결 가능"
   판정처럼 DB 조회 결과가 있어야 결정되는 규칙은 `membership_rules_service`의 순수 함수(조회
   결과를 bool/str 인자로만 받고, 실패 시 AppException을 직접 던짐)에 위임하고, 이 파일은
   조회(및 `FOR UPDATE` 락)만 진다.
@@ -24,7 +23,7 @@ from sqlalchemy import func, insert, literal, select, update
 from sqlalchemy.orm import aliased
 from uuid6 import uuid7
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, MemberErrorCode
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.domain.services.member import membership_rules_service
@@ -169,7 +168,7 @@ def ensure_member_not_last_owner(conn, member_id: UUID) -> None:
         member_id: 정지/강등 대상 회원.
     Raises:
         AppException: 이 회원이 어느 매장에서든 마지막 남은 active owner면
-            DashboardErrorCode.DASHBOARD_LAST_OWNER_FORBIDDEN(409).
+            MemberErrorCode.DASHBOARD_LAST_OWNER_FORBIDDEN(409).
     """
     conflict = _fetch_has_last_owner_conflict(conn, member_id)
     membership_rules_service.ensure_not_last_owner(has_no_remaining_active_owner=conflict)
@@ -215,9 +214,9 @@ def ensure_member_and_store_connectable(
         store_id: 연결하려는 매장.
     Raises:
         AppException: 회원이 없거나 active·미탈퇴 상태가 아니면
-            DashboardErrorCode.DASHBOARD_USER_NOT_FOUND(404). 매장이 없으면
+            MemberErrorCode.DASHBOARD_USER_NOT_FOUND(404). 매장이 없으면
             StoreErrorCode.STORE_NOT_FOUND(404). 매장이 있어도 ACTIVE/ONBOARDING이 아닌
-            비운영 상태면 DashboardErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT(409).
+            비운영 상태면 MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT(409).
     """
     member_connectable = _fetch_member_connectable(conn, member_id)
     membership_rules_service.ensure_member_connectable(member_connectable=member_connectable)
@@ -238,7 +237,7 @@ def ensure_no_active_membership_in_other_store(
         store_id: 지금 연결하려는(예외로 둘) 매장.
     Raises:
         AppException: 대상 매장 외에 이미 active 소속이 있으면
-            DashboardErrorCode.DASHBOARD_MEMBER_ALREADY_ACTIVE_IN_STORE(409).
+            MemberErrorCode.DASHBOARD_MEMBER_ALREADY_ACTIVE_IN_STORE(409).
     """
     row = conn.execute(
         select(literal(1))
@@ -292,7 +291,7 @@ def create_or_reactivate_membership_in_tx(
     # 이미 active인 소속이 있으면 멱등 처리하되, 요청 role이 기존과 다르면 충돌로 거부.
     if existing is not None and existing["status"] == "active":
         if existing["store_role"] != store_role:
-            raise AppException(DashboardErrorCode.DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT)
+            raise AppException(MemberErrorCode.DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT)
         membership = fetch_membership(conn, existing["id"])
         assert membership is not None
         return membership

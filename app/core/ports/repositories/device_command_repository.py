@@ -45,7 +45,7 @@ class DeviceCommandRepository(Protocol):
         """매장의 명령 로그를 최신순 커서 페이지네이션으로 조회한다.
 
         Raises:
-            AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND): store_id에
+            AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND): store_id에
                 해당하는 매장이 없으면.
         """
         ...
@@ -75,7 +75,7 @@ class DeviceCommandRepository(Protocol):
         """수동 제어 요청·명령 레코드를 한 트랜잭션으로 생성한다.
 
         Raises:
-            AppException(DashboardErrorCode.DASHBOARD_AIRCON_NOT_FOUND):
+            AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND):
                 get_dashboard_manual_control_target 기준으로 제어 가능 대상이 없으면.
                 호출측(ManualControlUsecase)이 이미 같은 조회로 존재를 확인한 뒤이므로,
                 여기서 다시 없다면 그 확인과 이 호출 사이의 TOCTOU(대상이 방금

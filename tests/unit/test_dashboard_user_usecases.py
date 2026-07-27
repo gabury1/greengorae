@@ -3,7 +3,7 @@ from uuid import UUID
 
 import pytest
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, MemberErrorCode
 from app.core.application.member.admin_usecases import (
     ArchiveMembershipUsecase,
     CreateMembershipUsecase,
@@ -171,7 +171,7 @@ def test_get_user_not_found_maps_to_dashboard_error():
     with pytest.raises(AppException) as exc:
         GetUserUsecase(FakeRepo()).execute(OTHER_MEMBER_ID)
 
-    assert exc.value.error_code == DashboardErrorCode.DASHBOARD_USER_NOT_FOUND
+    assert exc.value.error_code == MemberErrorCode.DASHBOARD_USER_NOT_FOUND
 
 
 def test_create_user_passes_pending_membership_contract():
@@ -240,7 +240,7 @@ def test_update_user_blocks_self_platform_admin_demotion():
             ADMIN,
         )
 
-    assert exc.value.error_code == DashboardErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN
+    assert exc.value.error_code == MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN
     assert repo.calls == []
 
 
@@ -253,7 +253,7 @@ def test_update_user_blocks_self_suspend():
             ADMIN,
         )
 
-    assert exc.value.error_code == DashboardErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN
+    assert exc.value.error_code == MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN
     assert repo.calls == []
 
 
@@ -262,7 +262,7 @@ def test_suspend_user_blocks_self_lockout():
     with pytest.raises(AppException) as exc:
         SuspendUserUsecase(repo).execute(MEMBER_ID, ADMIN)
 
-    assert exc.value.error_code == DashboardErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN
+    assert exc.value.error_code == MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN
     assert repo.calls == []
 
 
@@ -272,7 +272,7 @@ def test_membership_usecases_map_not_found_errors():
 
     with pytest.raises(AppException) as exc:
         ListMembershipsUsecase(repo).execute(missing)
-    assert exc.value.error_code == DashboardErrorCode.DASHBOARD_USER_NOT_FOUND
+    assert exc.value.error_code == MemberErrorCode.DASHBOARD_USER_NOT_FOUND
 
     with pytest.raises(AppException) as exc:
         UpdateMembershipUsecase(repo).execute(
@@ -280,7 +280,7 @@ def test_membership_usecases_map_not_found_errors():
             membership_id=missing,
             fields={"store_role": "viewer"},
         )
-    assert exc.value.error_code == DashboardErrorCode.DASHBOARD_MEMBERSHIP_NOT_FOUND
+    assert exc.value.error_code == MemberErrorCode.DASHBOARD_MEMBERSHIP_NOT_FOUND
 
 
 def test_membership_mutations_delegate_to_repository():
@@ -327,7 +327,7 @@ def test_update_user_missing_member_maps_to_not_found():
     with pytest.raises(AppException) as exc:
         UpdateUserUsecase(repo).execute(MISSING_MEMBER_ID, {"name": "새이름"}, ADMIN)
 
-    assert exc.value.error_code == DashboardErrorCode.DASHBOARD_USER_NOT_FOUND
+    assert exc.value.error_code == MemberErrorCode.DASHBOARD_USER_NOT_FOUND
 
 
 def test_suspend_user_missing_member_maps_to_not_found():
@@ -335,7 +335,7 @@ def test_suspend_user_missing_member_maps_to_not_found():
     with pytest.raises(AppException) as exc:
         SuspendUserUsecase(repo).execute(MISSING_MEMBER_ID, ADMIN)
 
-    assert exc.value.error_code == DashboardErrorCode.DASHBOARD_USER_NOT_FOUND
+    assert exc.value.error_code == MemberErrorCode.DASHBOARD_USER_NOT_FOUND
 
 
 def test_archive_membership_missing_maps_to_not_found():
@@ -346,4 +346,4 @@ def test_archive_membership_missing_maps_to_not_found():
             membership_id=MISSING_MEMBER_ID,
         )
 
-    assert exc.value.error_code == DashboardErrorCode.DASHBOARD_MEMBERSHIP_NOT_FOUND
+    assert exc.value.error_code == MemberErrorCode.DASHBOARD_MEMBERSHIP_NOT_FOUND

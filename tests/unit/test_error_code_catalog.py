@@ -42,11 +42,11 @@ AST 정적 스캔을 쓴다 — 폴더 밖 후보는 정의상 아직 이 배럴
   이름 텍스트만 봄), `app/` 트리 밖(scripts/·tests/ 등)에 만드는 경우, 가짜 BaseErrorCode를
   새로 정의해 상속하는 경우. **그리고 구멍 3: 이름·메시지에 채널 접두("Dashboard ")만
   붙어 실질적으로 같은 실패를 가리키는 근사 중복은 못 잡는다** — 값 비교가 메시지
-  완전일치라, 지금도 다음 4종이 두 코드·두 프로덕션 경로에서 동시에 살아 있다:
+  완전일치라, 지금도 다음 4종이 같은 카탈로그 안에서 두 이름으로 동시에 살아 있다:
   `StoreErrorCode.STORE_NOT_FOUND`(404 "매장을 찾을 수 없습니다") ↔
-  `DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND`(404 "Dashboard 매장을 찾을 수 없습니다"),
+  `StoreErrorCode.DASHBOARD_STORE_NOT_FOUND`(404 "Dashboard 매장을 찾을 수 없습니다"),
   `DeviceErrorCode.AIRCON_NOT_FOUND`(404 "에어컨을 찾을 수 없습니다") ↔
-  `DashboardErrorCode.DASHBOARD_AIRCON_NOT_FOUND`(404 "Dashboard 에어컨 제어 대상을
+  `DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND`(404 "Dashboard 에어컨 제어 대상을
   찾을 수 없습니다"). 응답 계약(코드 이름이 바뀌면 클라이언트가 보는 code가 바뀐다)
   때문에 이름을 못 바꾸니 값을 기계적으로 합칠 수도 없다 — **은수 판단 대기(접두 제거)
   목록**으로 여기 고정해둔다. 자세한 내용은 각 테스트 docstring 참고.

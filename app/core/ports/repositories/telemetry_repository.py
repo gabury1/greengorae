@@ -55,7 +55,7 @@ class TelemetryRepository(Protocol):
         """매장의 센서 측정 로그를 최신순으로 반환한다.
 
         Raises:
-            AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND): store_id의
+            AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND): store_id의
                 매장이 존재하지 않을 때.
         """
         ...

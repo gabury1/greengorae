@@ -24,7 +24,7 @@ class InsightsRepository(Protocol):
         """매장의 절감 추정 입력을 모아 반환한다.
 
         Raises:
-            AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND): store_id의
+            AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND): store_id의
                 매장이 존재하지 않을 때.
         """
         ...

@@ -1,6 +1,6 @@
 import pytest
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, StoreErrorCode
 from app.core.application.store import GetStoreDetailUsecase
 from app.core.ports.contracts.dashboard import MetricView, StoreDetailView
 
@@ -53,5 +53,5 @@ def test_get_store_detail_raises_when_store_does_not_exist():
     with pytest.raises(AppException) as exc_info:
         usecase.execute(STORE_ID)
 
-    assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND
+    assert exc_info.value.error_code == StoreErrorCode.DASHBOARD_STORE_NOT_FOUND
     assert store_detail_repository.calls == [STORE_ID]

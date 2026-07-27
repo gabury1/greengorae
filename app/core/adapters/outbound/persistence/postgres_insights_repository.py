@@ -8,7 +8,7 @@ from sqlalchemy import DateTime, Integer, Text, case, cast, exists, func, litera
 from sqlalchemy.dialects.postgresql import INTERVAL
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, StoreErrorCode
 from app.core.adapters.outbound.persistence.orm.control import (
     ControlDecisionRow,
     DeviceCommandRow,
@@ -69,7 +69,7 @@ class PostgresInsightsRepository(InsightsRepository):
                 # 만든 판정이 아니라 `insights_repository.py` 포트 docstring이 명시한
                 # 계약("매장이 없으면 ... AppException을 던진다")을 그대로 이행한 것이다.
                 # 옮길 곳이 없다 — 여기가 그 계약의 유일한 이행 지점이다.
-                raise AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND)
+                raise AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND)
 
             # D-insights 판정(판정 아님 — 단순 상태 필터): "활성 에어컨 수"를 세는
             # `status == "ACTIVE"` 필터는 매장당 에어컨 수가 소량이라 옮겨도 행 폭증이

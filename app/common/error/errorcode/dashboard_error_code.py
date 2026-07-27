@@ -1,4 +1,4 @@
-"""대시보드(greengorae-dashboard) 관련 실패의 에러코드 카탈로그.
+"""대시보드(greengorae-dashboard) 채널 전용 실패의 에러코드 카탈로그.
 
 핵심 책임:
 - 각 실패 상황을 (HTTPStatus, 한글 메시지) 쌍으로 한 곳에 열거해, 유스케이스나
@@ -9,20 +9,27 @@
 - app.common.error.error_code.BaseErrorCode — 에러코드 기반 클래스(값 구조·동작 계약).
 - http.HTTPStatus — 각 에러의 표준 HTTP 상태 매핑.
 
-주의: STORE_NOT_FOUND·AIRCON_NOT_FOUND·HUB_NOT_FOUND·NODE_NOT_FOUND·STORE_NOT_CONNECTABLE·
-      INVITATION_RATE_LIMITED는 여기 있던 것이 각각 store_error_code.StoreErrorCode ·
-      device_error_code.DeviceErrorCode · member_error_code.MemberErrorCode로 옮겨갔다(D-통일).
-      저장소·도메인서비스가 채널 이름이 붙은 이 카탈로그를 던지면 안쪽이 바깥 채널의 어휘를
-      아는 셈이 되므로, 도메인이 소유하는 실패는 도메인 카탈로그에만 두고 여기는 Dashboard
-      채널 전용 실패(DASHBOARD_ 접두 다수 + work_order 등 이 채널 고유 어휘)만 남긴다.
+여기 남은 코드는 잔류 기준이 둘이다(하나로 뭉뚱그리지 않는다):
 
-      HUB_ALREADY_REGISTERED·HUB_NOT_UNREGISTERED·NODE_ALREADY_PAIRED·NODE_TYPE_MISMATCH·
-      NODE_NOT_IN_STORE·PAIR_EMPTY_REQUEST·PAIR_DUPLICATE_NODE_TYPE는 hub_service·
-      pairing_service(도메인 서비스)가 던지던 것을 device_error_code.DeviceErrorCode로
-      옮겼다(D-auth) — 도메인 서비스가 채널 카탈로그를 던지면 안쪽이 바깥 채널 어휘를 아는
-      셈이 되기 때문. 이름은 그대로 유지했다 — error_handler.py가 응답 code로 enum 멤버
-      이름을 그대로 싣으므로, 이름을 바꾸면 그 순간 API 계약이 깨진다(카탈로그를 옮기는 것과
-      이름을 바꾸는 것은 다르다).
+1. 전송·인증·프로토콜 기준: `DASHBOARD_NOT_IMPLEMENTED`·`DASHBOARD_UNAUTHORIZED`·
+   `DASHBOARD_FORBIDDEN`·`DASHBOARD_AUTH_NOT_CONFIGURED`는 이 채널의 전송/인증 계층
+   문제라 다른 채널(mobile·device)이 같은 업무를 해도 같은 실패를 낼 일이 없다.
+2. 단일 소비자 기준: `WORK_ORDER_*`는 그렇지 않다 — `WORK_ORDER_ALREADY_CLOSED`(상태전이
+   불변식)·`WORK_ORDER_DEVICE_NOT_IN_STORE`(매장 소속 규칙)는 업무 규칙 실패이지 전송·
+   인증 문제가 아니다. 그런데도 여기 남은 이유는, 작업서(설치 오더)에 엔티티·서비스가
+   없어서가 아니라(`app/core/domain/models/ops/enums/work_order_status.py`의
+   `WorkOrderStatus` 도메인 enum, `ports/contracts/work_order.py`,
+   `ports/repositories/work_order_repository.py`, `orm/work_order.py`가 이미 있다) —
+   이 실패들을 던지는 소비자가 dashboard_router/dashboard usecase 하나뿐이라서다. 도메인
+   카탈로그(store_error_code.StoreErrorCode·device_error_code.DeviceErrorCode·
+   member_error_code.MemberErrorCode)는 여러 채널이 공유하는 업무 규칙 실패를 담는
+   곳이고, 소비자가 하나뿐인 실패까지 그리로 옮기면 "왜 여기 있지"를 되묻게 되는 분산이
+   생긴다 — 소비자가 둘 이상으로 늘어나는 순간(예: mobile도 work order를 다루게 되면)
+   재검토 대상이다.
+
+멤버 이름은 응답 `code` 값 그 자체다(error_handler.py가 enum 멤버 이름을 그대로 싣는다) —
+이름을 바꾸면 그 순간 API 계약이 깨진다. 소유(어느 클래스에 두는가)를 옮기는 것과 이름을
+바꾸는 것은 다르다.
 """
 
 from http import HTTPStatus
@@ -32,40 +39,10 @@ from app.common.error.error_code import BaseErrorCode
 
 class DashboardErrorCode(BaseErrorCode):
     DASHBOARD_NOT_IMPLEMENTED = (HTTPStatus.NOT_IMPLEMENTED, "Dashboard API 구현이 아직 연결되지 않았습니다")
-    DASHBOARD_STORE_NOT_FOUND = (HTTPStatus.NOT_FOUND, "Dashboard 매장을 찾을 수 없습니다")
-    DASHBOARD_AIRCON_NOT_FOUND = (HTTPStatus.NOT_FOUND, "Dashboard 에어컨 제어 대상을 찾을 수 없습니다")
-    DASHBOARD_INVALID_PERIOD = (HTTPStatus.BAD_REQUEST, "지원하지 않는 Dashboard 조회 기간입니다")
-    DASHBOARD_INVALID_CONTROL_PAYLOAD = (HTTPStatus.BAD_REQUEST, "유효하지 않은 Dashboard 제어 payload입니다")
     DASHBOARD_UNAUTHORIZED = (HTTPStatus.UNAUTHORIZED, "Dashboard 인증이 필요합니다")
     DASHBOARD_FORBIDDEN = (HTTPStatus.FORBIDDEN, "Dashboard 접근 권한이 없습니다")
     DASHBOARD_AUTH_NOT_CONFIGURED = (HTTPStatus.INTERNAL_SERVER_ERROR, "Dashboard 인증 설정이 없습니다")
-    DASHBOARD_AIRCON_NAME_TAKEN = (HTTPStatus.CONFLICT, "이미 매장에서 사용 중인 에어컨 이름입니다")
     WORK_ORDER_NOT_FOUND = (HTTPStatus.NOT_FOUND, "설치 작업을 찾을 수 없습니다")
     WORK_ORDER_ALREADY_CLOSED = (HTTPStatus.CONFLICT, "이미 완료 또는 취소된 설치 작업입니다")
     WORK_ORDER_EMPTY_DEVICES = (HTTPStatus.UNPROCESSABLE_ENTITY, "설치할 장치가 없습니다")
     WORK_ORDER_DEVICE_NOT_IN_STORE = (HTTPStatus.UNPROCESSABLE_ENTITY, "해당 매장 소속이 아닌 장치입니다")
-    DASHBOARD_USER_NOT_FOUND = (HTTPStatus.NOT_FOUND, "회원을 찾을 수 없습니다")
-    DASHBOARD_USER_EMAIL_TAKEN = (HTTPStatus.CONFLICT, "이미 사용 중인 회원 이메일입니다")
-    DASHBOARD_INVALID_USER_PAYLOAD = (HTTPStatus.UNPROCESSABLE_ENTITY, "유효하지 않은 회원 요청입니다")
-    DASHBOARD_MEMBERSHIP_NOT_FOUND = (HTTPStatus.NOT_FOUND, "멤버십을 찾을 수 없습니다")
-    DASHBOARD_MEMBERSHIP_CONFLICT = (HTTPStatus.CONFLICT, "멤버십 상태 전이를 완료할 수 없습니다")
-    # 활성 멤버십이 있는데 역할만 바꾸려 할 때: 중복 멤버십 생성 대신 수정/이전 경로로 유도.
-    DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT = (
-        HTTPStatus.CONFLICT,
-        "이미 활성 멤버십이 있습니다. 역할 변경은 멤버십 수정 또는 owner 이전을 사용하세요",
-    )
-    DASHBOARD_MEMBER_ALREADY_ACTIVE_IN_STORE = (
-        HTTPStatus.CONFLICT,
-        "회원은 이미 다른 매장에 활성 멤버십이 있습니다",
-    )
-    # 매장에 owner가 0명이 되는 상황 방지 — 마지막 owner 제거/강등 차단(불변식 보호).
-    DASHBOARD_LAST_OWNER_FORBIDDEN = (
-        HTTPStatus.CONFLICT,
-        "매장의 마지막 owner는 제거하거나 강등할 수 없습니다",
-    )
-    DASHBOARD_OWNER_TRANSFER_CONFLICT = (HTTPStatus.CONFLICT, "owner 이전을 완료할 수 없습니다")
-    # 관리자가 실수로 자신의 접근권을 끊어 잠기는(self-lockout) 것을 막는 안전장치.
-    DASHBOARD_SELF_LOCKOUT_FORBIDDEN = (
-        HTTPStatus.FORBIDDEN,
-        "자기 자신의 Dashboard 관리자 접근을 끊을 수 없습니다",
-    )

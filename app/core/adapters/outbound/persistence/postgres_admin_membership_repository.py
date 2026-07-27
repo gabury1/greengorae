@@ -13,10 +13,9 @@ membership_id 기준)는 상관 `not exists` + 자기조인이라 `aliased()`로
 missing FROM-clause로 죽는다).
 
 DB 제약 위반(IntegrityError)·"마지막 owner" 불변식 위반·빈 payload는
-`AppException(DashboardErrorCode.*)`를 이 저장소가 직접 던진다(전용 도메인 예외 타입을 거치지
-않는다) — 이 멤버십 포트의 유일한 소비자가 대시보드라 여기서 채널 코드를 바로 실어도 번역
-지점이 흩어지지 않는다. HTTP로의 실제 번역은 여전히 어댑터 경계
-(`app.common.error.error_handler`) 한 곳의 몫이다(Exception 부품 §7).
+`AppException(MemberErrorCode.*)`를 이 저장소가 직접 던진다(전용 도메인 예외 타입을 거치지
+않는다) — member/membership 도메인이 소유하는 실패라 저장소가 직접 실어도 무방하다. HTTP로의
+실제 번역은 여전히 어댑터 경계(`app.common.error.error_handler`) 한 곳의 몫이다(Exception 부품 §7).
 """
 
 from uuid import UUID
@@ -27,7 +26,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 from uuid6 import uuid7
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, MemberErrorCode
 from app.core.adapters.outbound.persistence import membership_helpers
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.domain.services.member import membership_rules_service
@@ -66,7 +65,7 @@ class PostgresAdminMembershipRepository:
                 )
             return membership
         except IntegrityError as exc:
-            raise AppException(DashboardErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT) from exc
+            raise AppException(MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT) from exc
 
     def update_membership(
         self,
@@ -76,7 +75,7 @@ class PostgresAdminMembershipRepository:
         fields: dict,
     ) -> DashboardUserMembership | None:
         if not fields:
-            raise AppException(DashboardErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
+            raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
         try:
             with self.engine.begin() as conn:
                 row = self._lock_membership(conn, member_id, membership_id)
@@ -115,7 +114,7 @@ class PostgresAdminMembershipRepository:
                 membership = membership_helpers.fetch_membership(conn, membership_id)
             return membership
         except IntegrityError as exc:
-            raise AppException(DashboardErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT) from exc
+            raise AppException(MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT) from exc
 
     def archive_membership(
         self,
@@ -183,7 +182,7 @@ class PostgresAdminMembershipRepository:
                 previous_owner=None,
             )
         except IntegrityError as exc:
-            raise AppException(DashboardErrorCode.DASHBOARD_OWNER_TRANSFER_CONFLICT) from exc
+            raise AppException(MemberErrorCode.DASHBOARD_OWNER_TRANSFER_CONFLICT) from exc
 
     def _member_exists(self, conn, member_id: UUID) -> bool:
         return conn.execute(select(literal(1)).where(MemberRow.id == member_id)).first() is not None

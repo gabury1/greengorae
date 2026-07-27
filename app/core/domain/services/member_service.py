@@ -47,7 +47,7 @@ def is_connectable_store_status(store_status: str) -> bool:
     (대시보드의 소속 생성/재활성 판정)도 이 함수를 그대로 가져다 쓴다. 같은 조건을 두 파일에
     따로 베껴두면 한쪽만 고치는 사고(정책 변경 시 드리프트)가 나므로 조건은 여기 하나로
     모으되, 실패 시 던지는 코드는 호출자별로 다르다(대시보드 소속 생성/재활성은
-    DashboardErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT, 초대 발급은
+    MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT, 초대 발급은
     MemberErrorCode.STORE_NOT_CONNECTABLE, 초대 소비는 AuthErrorCode.AUTH_STORE_NOT_ACTIVE
     — 세 코드는 서로 다른 API 계약이라 하나로 합치면 그 중 하나의 응답이 바뀐다). 그래서 이
     함수는 bool만 돌려주고, 코드를 실어 던지는 건 각 호출자 몫으로 남긴다.

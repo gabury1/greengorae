@@ -19,7 +19,7 @@ from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.engine import Engine
 from uuid6 import uuid7
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.adapters.outbound.persistence.orm.control import (
     ControlDecisionRow,
     DashboardAcControlRequestRow,
@@ -99,7 +99,7 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
             if not store_exists:
                 # '매장 없음'을 반환값(None)에 실으면 호출자마다 디코딩 가드가 필요해지고,
                 # 소비처가 그 신호를 서로 다르게(에러/무시) 다뤄 계약이 흐려진다. 여기서 확정한다.
-                raise AppException(DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND)
+                raise AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND)
 
             # lazy EXPIRED 표시 — DB UPDATE 없음, 늦은 ACK 도착 시 ACKED로 자연 복귀
             status_expr = case(
@@ -235,7 +235,7 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
             # usecase(ManualControlUsecase.execute)가 같은 조회로 이미 존재를 확인했으므로,
             # 여기서 다시 None이면 그 확인과 이 트랜잭션 사이의 TOCTOU(대상이 방금
             # 오프라인/삭제)다 — usecase가 던지는 것과 동일 코드로 맞춘다.
-            raise AppException(DashboardErrorCode.DASHBOARD_AIRCON_NOT_FOUND)
+            raise AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND)
 
         dashboard_ac_control_requests = DashboardAcControlRequestRow.__table__
         device_commands = DeviceCommandRow.__table__

@@ -196,7 +196,7 @@ def test_dashboard_reads_raise_when_store_does_not_exist(engine):
     이제 저장소가 확정하므로 세 조회 모두 같은 도메인 에러를 낸다.
     절감 입력 조회는 저장소가 갈렸어도(insights) 같은 에러를 내야 한다.
     """
-    from app.common.error import AppException, DashboardErrorCode
+    from app.common.error import AppException, StoreErrorCode
 
     repo = PostgresDeviceCommandRepository(engine)
     telemetry_repo = PostgresTelemetryRepository(engine)
@@ -210,7 +210,7 @@ def test_dashboard_reads_raise_when_store_does_not_exist(engine):
     ):
         with pytest.raises(AppException) as exc_info:
             call()
-        assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_STORE_NOT_FOUND
+        assert exc_info.value.error_code == StoreErrorCode.DASHBOARD_STORE_NOT_FOUND
 
 
 def test_dashboard_reads_return_empty_for_existing_store_without_rows(engine):

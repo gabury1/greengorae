@@ -3,21 +3,21 @@
 목적: 플랫폼 관리자 대시보드에서 사용자·매장 멤버십을 조회/생성/수정/정지/이관하는
       개별 유스케이스를 클래스 단위로 제공한다.
 핵심 책임: 입력을 저장소 포트 호출로 조율하고, 결과 부재(None)를 도메인 에러코드로 승격,
-           관리자가 스스로를 잠가버리는(self-lockout) 위험 동작을 차단한다. 저장소
-           (postgres_admin_user/membership_repository·membership_helpers)가 불변식 위반을
-           감지하면 `AppException(DashboardErrorCode.*)`를 이미 직접 던지므로, 이 계층은
-           그걸 다시 번역하지 않는다 — 실패 지점(저장소·도메인 서비스)에서 채널 코드까지
-           실어 던졌으니 여기서 잡아 다시 던질 이유가 없다(Exception 부품 §7: 번역은 어댑터
-           경계 한 곳에 모은다 — 그 경계는 `app.common.error.error_handler`다).
+           관리자가 스스로를 잠가버리는(self-lockout) 위험 동작을 차단한다. 이 승격·차단이
+           나르는 실패(회원/멤버십 부재, self-lockout)는 member 도메인이 소유하므로
+           `AppException(MemberErrorCode.*)`를 이 계층이 직접 던진다(전용 도메인 예외 타입을
+           거치지 않는다) — 저장소가 던지는 것과 같은 카탈로그라 번역 지점이 흩어지지 않는다.
+           HTTP로의 실제 번역은 여전히 어댑터 경계(`app.common.error.error_handler`) 한 곳의
+           몫이다(Exception 부품 §7).
 주요 협력자:
   - port  : AdminUserRepository / AdminMembershipRepository (영속화 위임 대상, 관심사별로 분리)
   - port  : DashboardAdminSession, DashboardMember* 값들 (인증 주체·역할·상태 계약)
-  - common: AppException / DashboardErrorCode (레이어 횡단 에러 표현)
+  - common: AppException / MemberErrorCode (레이어 횡단 에러 표현)
 """
 
 from uuid import UUID
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, MemberErrorCode
 from app.core.domain.services.auth_service import normalize_email
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
 from app.core.ports.repositories.admin_repository import (
@@ -57,7 +57,7 @@ class GetUserUsecase:
         user = self.admin_user_repository.get_user(member_id)
         # 포트가 None을 반환 = 미존재. 유스케이스가 도메인 에러코드로 승격해 상단 어댑터가 404로 번역.
         if user is None:
-            raise AppException(DashboardErrorCode.DASHBOARD_USER_NOT_FOUND)
+            raise AppException(MemberErrorCode.DASHBOARD_USER_NOT_FOUND)
         return user
 
 
@@ -93,14 +93,14 @@ class UpdateUserUsecase:
     def execute(self, member_id: UUID, fields: dict, admin: DashboardAdminSession):
         # 수정을 저장소에 넘기기 전에, 요청자가 자기 자신의 관리 권한/계정을 스스로 없애는지 선차단.
         if _would_self_lockout(member_id, fields, admin):
-            raise AppException(DashboardErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN)
+            raise AppException(MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN)
         # 이메일이 수정 대상이면 저장 전 정규화(strip+lower) — Create와 같은 소유자(B-2).
         # PATCH 세만틱 유지: fields에 email 키가 있을 때만 손대고 dict 경계는 그대로 둔다.
         if "email" in fields:
             fields["email"] = normalize_email(fields["email"])
         user = self.admin_user_repository.update_user(member_id, fields)
         if user is None:
-            raise AppException(DashboardErrorCode.DASHBOARD_USER_NOT_FOUND)
+            raise AppException(MemberErrorCode.DASHBOARD_USER_NOT_FOUND)
         return user
 
 
@@ -112,10 +112,10 @@ class SuspendUserUsecase:
         # 자기 자신 정지 = 즉시 자기잠금. suspend는 fields={"status":"suspended"}의 특수화라
         # UpdateUserUsecase와 같은 판정 헬퍼로 합류한다(규칙 분기 방지).
         if _would_self_lockout(member_id, {"status": "suspended"}, admin):
-            raise AppException(DashboardErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN)
+            raise AppException(MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN)
         user = self.admin_user_repository.suspend_user(member_id)
         if user is None:
-            raise AppException(DashboardErrorCode.DASHBOARD_USER_NOT_FOUND)
+            raise AppException(MemberErrorCode.DASHBOARD_USER_NOT_FOUND)
         return user
 
 
@@ -127,7 +127,7 @@ class ListMembershipsUsecase:
         memberships = self.admin_membership_repository.list_memberships(member_id)
         # None = 회원 자체가 없음(빈 리스트와 구분). 빈 멤버십은 []로 정상 반환됨.
         if memberships is None:
-            raise AppException(DashboardErrorCode.DASHBOARD_USER_NOT_FOUND)
+            raise AppException(MemberErrorCode.DASHBOARD_USER_NOT_FOUND)
         return memberships
 
 
@@ -161,7 +161,7 @@ class UpdateMembershipUsecase:
             fields=fields,
         )
         if membership is None:
-            raise AppException(DashboardErrorCode.DASHBOARD_MEMBERSHIP_NOT_FOUND)
+            raise AppException(MemberErrorCode.DASHBOARD_MEMBERSHIP_NOT_FOUND)
         return membership
 
 
@@ -175,7 +175,7 @@ class ArchiveMembershipUsecase:
             membership_id=membership_id,
         )
         if membership is None:
-            raise AppException(DashboardErrorCode.DASHBOARD_MEMBERSHIP_NOT_FOUND)
+            raise AppException(MemberErrorCode.DASHBOARD_MEMBERSHIP_NOT_FOUND)
         return membership
 
 

@@ -223,12 +223,12 @@ async def test_manual_control_rejects_invalid_payload_with_dashboard_400_error()
     admin = DashboardAdminSession(member_id="member-1", email="admin@example.com")
     request = ManualControlRequest(aircon_id="aircon-1", power="INVALID")
 
-    from app.common.error import AppException, DashboardErrorCode
+    from app.common.error import AppException, DeviceErrorCode
 
     with pytest.raises(AppException) as exc_info:
         await usecase.execute("store-1", request, admin)
 
-    assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD
+    assert exc_info.value.error_code == DeviceErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD
 
 
 @pytest.mark.asyncio
@@ -252,9 +252,9 @@ async def test_manual_control_rejects_invalid_fan_or_swing_values(control_reques
     usecase = ManualControlUsecase(repo, FakeCommandService())
     admin = DashboardAdminSession(member_id="member-1", email="admin@example.com")
 
-    from app.common.error import AppException, DashboardErrorCode
+    from app.common.error import AppException, DeviceErrorCode
 
     with pytest.raises(AppException) as exc_info:
         await usecase.execute("store-1", control_request, admin)
 
-    assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD
+    assert exc_info.value.error_code == DeviceErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD
