@@ -5,10 +5,8 @@ from app.common.error import AppException, AuthErrorCode
 from app.core.application.auth.helpers.token_issuing import (
     ACCESS_TOKEN_TTL,
     REFRESH_TOKEN_TTL,
-    issue_session_token_pair,
-)
-from app.core.domain.services.auth_service import (
-    ensure_session_context_allowed,
+    StoreJoinRequired,
+    issue_tokens,
 )
 from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.external.auth_token import TokenIssuer
@@ -58,21 +56,17 @@ class DevAuthTokenUsecase:
                 member_id,
                 store_id,
             )
-        context = ensure_session_context_allowed(context)
-        access_token, refresh_token = issue_session_token_pair(
+        result = issue_tokens(
             self.auth_repository,
             self.token_issuer,
-            context,
-            self.clock(),
-            self.token_id_factory,
-            self.access_token_ttl,
-            self.refresh_token_ttl,
+            member_id,
+            now=self.clock(),
+            context=context,
+            token_id_factory=self.token_id_factory,
+            access_token_ttl=self.access_token_ttl,
+            refresh_token_ttl=self.refresh_token_ttl,
         )
-        return {
-            "member_id": str(context.member.id),
-            "store_id": str(context.store.id),
-            "store_role": context.membership.store_role,
-            "membership_status": context.membership.status,
-            "access_token": access_token,
-            "refresh_token": refresh_token,
-        }
+        if isinstance(result, StoreJoinRequired):
+            # 개발용 발급은 seed 된 멤버십을 전제로 한다 — 없으면 발급이 아니라 오류다.
+            raise AppException(AuthErrorCode.AUTH_MEMBERSHIP_NOT_FOUND)
+        return result

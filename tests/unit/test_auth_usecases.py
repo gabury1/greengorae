@@ -35,7 +35,8 @@ from app.core.ports.external.auth_token import (
     JoinStoreTokenClaims,
     RefreshTokenClaims,
 )
-from app.core.domain.models.member.member import OauthProvider
+from app.core.application.auth.helpers.token_issuing import SessionIssued, StoreJoinRequired
+from app.core.domain.models.member.member import Member, OauthProvider
 from app.core.ports.external.social_auth import SocialAccount, SocialCredential
 
 
@@ -48,6 +49,7 @@ NEW_REFRESH_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a71")
 
 
 def member(*, status="active", withdrawn_at=None) -> AuthMember:
+    """멤버십 컨텍스트가 싣고 다니는 회원 — 조인 결과의 읽기 투영이다."""
     return AuthMember(
         id=MEMBER_ID,
         email="member@example.com",
@@ -55,6 +57,25 @@ def member(*, status="active", withdrawn_at=None) -> AuthMember:
         oauth_provider="kakao",
         status=status,
         withdrawn_at=withdrawn_at,
+    )
+
+
+def member_entity(*, status="active", withdrawn_at=None) -> Member:
+    """`find_or_create_member_by_oauth` 가 돌려주는 회원 — 투영이 아니라 엔티티다.
+
+    같은 회원인데 두 형태인 이유는 경로가 달라서다. 소셜 로그인은 회원 한 명을 통째로
+    다루므로 엔티티가 오가고, 세션 환원은 회원·멤버십·매장을 조인해 필요한 값만 싣는다.
+    """
+    return Member(
+        id=MEMBER_ID,
+        email="member@example.com",
+        name="Tempio Member",
+        oauth_provider="kakao",
+        oauth_subject="oauth-subject-1",
+        status=status,
+        withdrawn_at=withdrawn_at,
+        created_at=NOW,
+        updated_at=NOW,
     )
 
 
@@ -155,7 +176,7 @@ class FakeAuthRepository:
         refresh_row=None,
         rotate_id=NEW_REFRESH_ID,
     ):
-        self.member_record = member_record or member()
+        self.member_record = member_record or member_entity()
         self.context = context
         self.refresh_row = refresh_row
         self.rotate_id = rotate_id
@@ -260,16 +281,14 @@ def test_social_login_with_active_membership_issues_session_tokens_and_persists_
     assert registered.name == "Tempio Member"
     assert registered.created_at == NOW
     assert repo.context_calls == [MEMBER_ID]
-    assert result == {
-        "member_id": str(MEMBER_ID),
-        "store_id": str(STORE_ID),
-        "store_role": "owner",
-        "membership_status": "active",
-        "requires_store_invite": False,
-        "join_store_token": None,
-        "access_token": "access-1",
-        "refresh_token": "refresh-1",
-    }
+    assert result == SessionIssued(
+        member_id=MEMBER_ID,
+        store_id=STORE_ID,
+        store_role="owner",
+        membership_status="active",
+        access_token="access-1",
+        refresh_token="refresh-1",
+    )
     assert tokens.access_claims == [
         AccessTokenClaims(MEMBER_ID, STORE_ID, "owner", NOW + timedelta(minutes=15))
     ]
@@ -339,16 +358,9 @@ def test_social_login_without_membership_returns_join_store_token_only():
 
     result = usecase.execute(provider="kakao", credential_type="access_token", credential="provider-token")
 
-    assert result == {
-        "member_id": str(MEMBER_ID),
-        "store_id": None,
-        "store_role": None,
-        "membership_status": "none",
-        "requires_store_invite": True,
-        "join_store_token": "join-1",
-        "access_token": None,
-        "refresh_token": None,
-    }
+    # 매장 소속이 없으면 세션이 아니라 가입 토큰 — 타입이 그 사실을 담는다.
+    # 전에는 두 결과가 같은 dict 를 공유해 `membership_status="none"` 을 지어내야 했다.
+    assert result == StoreJoinRequired(member_id=MEMBER_ID, join_store_token="join-1")
     assert tokens.join_store_claims == [JoinStoreTokenClaims(MEMBER_ID, NOW + timedelta(minutes=10))]
     assert tokens.access_claims == []
     assert tokens.refresh_claims == []
@@ -375,8 +387,8 @@ def test_social_login_without_membership_uses_configured_join_store_token_ttl():
 @pytest.mark.parametrize(
     "member_record",
     [
-        member(status="suspended"),
-        member(withdrawn_at=NOW),
+        member_entity(status="suspended"),
+        member_entity(withdrawn_at=NOW),
     ],
 )
 def test_social_login_rejects_suspended_or_withdrawn_member(member_record):
@@ -425,9 +437,9 @@ def test_social_login_allows_existing_membership_on_onboarding_store():
 
     result = usecase.execute(provider="kakao", credential_type="access_token", credential="provider-token")
 
-    assert result["membership_status"] == "active"
-    assert result["access_token"] == "access-1"
-    assert result["refresh_token"] == "refresh-1"
+    assert result.membership_status == "active"
+    assert result.access_token == "access-1"
+    assert result.refresh_token == "refresh-1"
 
 
 def test_join_store_verifies_join_token_uses_invitation_transaction_and_issues_session():
@@ -438,14 +450,14 @@ def test_join_store_verifies_join_token_uses_invitation_transaction_and_issues_s
     result = usecase.execute("join-store-token", "ABCD-1234")
 
     assert repo.join_calls == [(MEMBER_ID, "ABCD-1234")]
-    assert result == {
-        "member_id": str(MEMBER_ID),
-        "store_id": str(STORE_ID),
-        "store_role": "owner",
-        "membership_status": "active",
-        "access_token": "access-1",
-        "refresh_token": "refresh-1",
-    }
+    assert result == SessionIssued(
+        member_id=MEMBER_ID,
+        store_id=STORE_ID,
+        store_role="owner",
+        membership_status="active",
+        access_token="access-1",
+        refresh_token="refresh-1",
+    )
     assert tokens.access_claims == [
         AccessTokenClaims(MEMBER_ID, STORE_ID, "owner", NOW + timedelta(minutes=15))
     ]
@@ -470,9 +482,9 @@ def test_join_store_allows_onboarding_store_and_issues_session():
 
     result = usecase.execute("join-store-token", "ABCD-1234")
 
-    assert result["membership_status"] == "active"
-    assert result["access_token"] == "access-1"
-    assert result["refresh_token"] == "refresh-1"
+    assert result.membership_status == "active"
+    assert result.access_token == "access-1"
+    assert result.refresh_token == "refresh-1"
 
 
 def test_join_store_staff_invite_on_onboarding_store_creates_active_staff_membership():
@@ -489,9 +501,9 @@ def test_join_store_staff_invite_on_onboarding_store_creates_active_staff_member
 
     result = usecase.execute("join-store-token", "ABCD-1234")
 
-    assert result["store_role"] == "staff"
-    assert result["membership_status"] == "active"
-    assert result["access_token"] == "access-1"
+    assert result.store_role == "staff"
+    assert result.membership_status == "active"
+    assert result.access_token == "access-1"
 
 
 def test_dev_auth_token_disabled_rejects_token_issuance():
@@ -524,14 +536,14 @@ def test_dev_auth_token_issues_session_for_existing_active_membership():
     result = usecase.execute(member_id=MEMBER_ID, store_id=STORE_ID)
 
     assert repo.context_by_store_calls == [(MEMBER_ID, STORE_ID)]
-    assert result == {
-        "member_id": str(MEMBER_ID),
-        "store_id": str(STORE_ID),
-        "store_role": "owner",
-        "membership_status": "active",
-        "access_token": "access-1",
-        "refresh_token": "refresh-1",
-    }
+    assert result == SessionIssued(
+        member_id=MEMBER_ID,
+        store_id=STORE_ID,
+        store_role="owner",
+        membership_status="active",
+        access_token="access-1",
+        refresh_token="refresh-1",
+    )
     assert tokens.access_claims == [
         AccessTokenClaims(MEMBER_ID, STORE_ID, "owner", NOW + timedelta(minutes=15))
     ]
@@ -554,8 +566,8 @@ def test_dev_auth_token_without_ids_creates_or_reuses_dev_membership_context():
 
     assert repo.ensure_dev_context_calls == 1
     assert repo.context_by_store_calls == []
-    assert result["access_token"] == "access-1"
-    assert result["refresh_token"] == "refresh-1"
+    assert result.access_token == "access-1"
+    assert result.refresh_token == "refresh-1"
 
 
 def test_refresh_revalidates_refresh_row_context_and_rotates_refresh_token():

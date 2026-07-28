@@ -14,13 +14,12 @@
 import logging
 
 from app.common.clock import utc_now
+from app.common.error import AppException, AuthErrorCode
 from app.core.application.auth.helpers.token_issuing import (
     ACCESS_TOKEN_TTL,
     REFRESH_TOKEN_TTL,
-    issue_session_token_pair,
-)
-from app.core.domain.services.auth_service import (
-    ensure_session_context_allowed,
+    StoreJoinRequired,
+    issue_tokens,
 )
 from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.repositories.member_repository import MemberRepository
@@ -29,6 +28,7 @@ from app.core.ports.external.auth_token import TokenIssuer, TokenVerifier
 logger = logging.getLogger(__name__)
 
 
+# TODO : 멤버쉽 도메인으로 이관
 class JoinStoreUsecase:
     def __init__(
         self,
@@ -61,18 +61,23 @@ class JoinStoreUsecase:
             claims.member_id,
             invite_code,
         )
-        # 3) 생성된 세션 컨텍스트가 로그인 허용 상태인지 정책 판정.
-        context = ensure_session_context_allowed(context)
-        # 4) 액세스+리프레시 토큰 발급(리프레시 저장까지 헬퍼가 포트로 처리).
-        access_token, refresh_token = issue_session_token_pair(
+        # 3) 검증·발급은 단일 진입점에 맡긴다. 방금 만든 컨텍스트를 그대로 넘겨 재조회를 아끼고,
+        #    무엇보다 **어느 매장인지 확정된 상태**를 유지한다 — 활성 멤버십이 여럿일 수 있어
+        #    member_id 만으로 다시 고르면 방금 가입한 매장이 아닐 수 있다(20260728_0001).
+        result = issue_tokens(
             self.auth_repository,
             self.token_service,
-            context,
-            self.clock(),
-            self.token_id_factory,
-            self.access_token_ttl,
-            self.refresh_token_ttl,
+            context.member.id,
+            now=self.clock(),
+            context=context,
+            token_id_factory=self.token_id_factory,
+            access_token_ttl=self.access_token_ttl,
+            refresh_token_ttl=self.refresh_token_ttl,
         )
+        if isinstance(result, StoreJoinRequired):
+            # 여기 올 수 없다 — 바로 위에서 멤버십을 확보했다. 오면 그건 버그다.
+            raise AppException(AuthErrorCode.AUTH_MEMBERSHIP_NOT_FOUND)
+
         logger.info(
             "초대코드로 매장 합류",
             extra={
@@ -80,18 +85,11 @@ class JoinStoreUsecase:
                     "event": "auth_store_joined",
                     "log_group": "audit",  # 합류는 보안 감사 대상 이벤트로 분류.
                     "payload": {
-                        "member_id": str(context.member.id),
-                        "store_id": str(context.store.id),
-                        "store_role": context.membership.store_role,
+                        "member_id": str(result.member_id),
+                        "store_id": str(result.store_id),
+                        "store_role": result.store_role,
                     },
                 }
             },
         )
-        return {
-            "member_id": str(context.member.id),
-            "store_id": str(context.store.id),
-            "store_role": context.membership.store_role,
-            "membership_status": context.membership.status,
-            "access_token": access_token,
-            "refresh_token": refresh_token,
-        }
+        return result

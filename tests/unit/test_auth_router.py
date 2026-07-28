@@ -1,8 +1,10 @@
 from types import SimpleNamespace
+from uuid import UUID
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.core.application.auth.helpers.token_issuing import SessionIssued, StoreJoinRequired
 from app.common.dependencies import (
     resolve_mobile_session_usecase,
     get_dev_auth_token_usecase,
@@ -18,6 +20,10 @@ from app.core.adapters.inbound.auth_router import auth_router
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.application.auth import MobileSession
 
+
+
+MEMBER_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a67")
+STORE_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a68")
 
 class FakeSocialLoginUsecase:
     def __init__(self):
@@ -40,16 +46,7 @@ class FakeSocialLoginUsecase:
                 provider_client_id=provider_client_id,
             )
         )
-        return {
-            "member_id": "member-1",
-            "store_id": None,
-            "store_role": None,
-            "membership_status": "none",
-            "requires_store_invite": True,
-            "join_store_token": "join-token",
-            "access_token": None,
-            "refresh_token": None,
-        }
+        return StoreJoinRequired(member_id=MEMBER_ID, join_store_token="join-token")
 
 
 class FailingSocialLoginUsecase:
@@ -83,14 +80,14 @@ class FakeJoinStoreUsecase:
 
     def execute(self, join_store_token, invite_code):
         self.calls.append(SimpleNamespace(join_store_token=join_store_token, invite_code=invite_code))
-        return {
-            "member_id": "member-1",
-            "store_id": "store-1",
-            "store_role": "owner",
-            "membership_status": "active",
-            "access_token": "access-token",
-            "refresh_token": "refresh-token",
-        }
+        return SessionIssued(
+            member_id=MEMBER_ID,
+            store_id=STORE_ID,
+            store_role="owner",
+            membership_status="active",
+            access_token="access-token",
+            refresh_token="refresh-token",
+        )
 
 
 class FakeRefreshTokenUsecase:
@@ -149,14 +146,14 @@ class FakeDevAuthTokenUsecase:
 
     def execute(self, member_id=None, store_id=None):
         self.calls.append(SimpleNamespace(member_id=member_id, store_id=store_id))
-        return {
-            "member_id": "member-1",
-            "store_id": "store-1",
-            "store_role": "owner",
-            "membership_status": "active",
-            "access_token": "dev-access-token",
-            "refresh_token": "dev-refresh-token",
-        }
+        return SessionIssued(
+            member_id=MEMBER_ID,
+            store_id=STORE_ID,
+            store_role="owner",
+            membership_status="active",
+            access_token="dev-access-token",
+            refresh_token="dev-refresh-token",
+        )
 
 
 def build_client(
@@ -204,7 +201,7 @@ def test_social_login_returns_success_envelope():
     assert response.json() == {
         "status": 200,
         "data": {
-            "member_id": "member-1",
+            "member_id": str(MEMBER_ID),
             "store_id": None,
             "store_role": None,
             "membership_status": "none",
@@ -335,8 +332,8 @@ def test_dev_auth_token_returns_success_envelope_and_requires_dependency_gate():
     assert response.json() == {
         "status": 200,
         "data": {
-            "member_id": "member-1",
-            "store_id": "store-1",
+            "member_id": str(MEMBER_ID),
+            "store_id": str(STORE_ID),
             "store_role": "owner",
             "membership_status": "active",
             "access_token": "dev-access-token",

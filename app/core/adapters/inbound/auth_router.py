@@ -20,6 +20,11 @@ from app.core.adapters.inbound.dto.auth_request import (
     RefreshTokenRequest,
     SocialLoginRequest,
 )
+from app.core.application.auth.helpers.token_issuing import (
+    SessionIssued,
+    StoreJoinRequired,
+    TokenIssueResult,
+)
 from app.core.adapters.inbound.dto.auth_response import (
     AuthMeEnvelope,
     DevAuthTokenEnvelope,
@@ -27,6 +32,7 @@ from app.core.adapters.inbound.dto.auth_response import (
     LogoutEnvelope,
     RefreshTokenEnvelope,
     SocialLoginEnvelope,
+    SocialLoginResponse,
 )
 from app.core.application import (
     DevAuthTokenUsecase,
@@ -40,18 +46,58 @@ from app.core.application import (
 auth_router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+# 유스케이스는 이제 타입으로 결과를 돌려준다(SessionIssued / StoreJoinRequired).
+# 응답 JSON 모양은 그대로 유지하되, 그 변환을 여기서 한다 — 안쪽은 "없는 매장"의 값을
+# 지어내지 않고, 바깥 계약이 요구하는 None 채움은 경계에서 처리한다.
+def _social_login_payload(result: TokenIssueResult) -> SocialLoginResponse:
+    if isinstance(result, StoreJoinRequired):
+        return SocialLoginResponse(
+            member_id=str(result.member_id),
+            store_id=None,
+            store_role=None,
+            membership_status="none",
+            requires_store_invite=True,
+            join_store_token=result.join_store_token,
+            access_token=None,
+            refresh_token=None,
+        )
+    return SocialLoginResponse(
+        member_id=str(result.member_id),
+        store_id=str(result.store_id),
+        store_role=result.store_role,
+        membership_status=result.membership_status,
+        requires_store_invite=False,
+        join_store_token=None,
+        access_token=result.access_token,
+        refresh_token=result.refresh_token,
+    )
+
+
+def _session_payload(result: SessionIssued) -> dict:
+    return {
+        "member_id": str(result.member_id),
+        "store_id": str(result.store_id),
+        "store_role": result.store_role,
+        "membership_status": result.membership_status,
+        "access_token": result.access_token,
+        "refresh_token": result.refresh_token,
+    }
+
+
 @auth_router.post("/social-login", response_model=SocialLoginEnvelope)
 def social_login(
     request: SocialLoginRequest,
     usecase: SocialLoginUsecase = Depends(get_social_login_usecase),
 ):
     return success(
-        usecase.execute(
-            provider=request.provider,
-            credential_type=request.credential_type,
-            credential=request.credential,
-            raw_nonce=request.raw_nonce,
-            provider_client_id=request.provider_client_id,
+        _social_login_payload(
+            usecase.execute(
+                provider=request.provider,
+                credential_type=request.credential_type,
+                credential=request.credential,
+                raw_nonce=request.raw_nonce,
+                provider_client_id=request.provider_client_id,
+            )
         )
     )
 
@@ -70,9 +116,11 @@ def dev_auth_token(
     """DEVELOPMENT TEST ONLY. Remove this endpoint before production deployment."""
     # req: HTTP DTO 를 원시값으로 풀어 넘긴다(usecase 는 HTTP 를 모른다).
     return success(
-        usecase.execute(
-            member_id=request.member_id,
-            store_id=request.store_id,
+        _session_payload(
+            usecase.execute(
+                member_id=request.member_id,
+                store_id=request.store_id,
+            )
         )
     )
 
@@ -83,9 +131,11 @@ def join_store(
     usecase: JoinStoreUsecase = Depends(get_join_store_usecase),
 ):
     return success(
-        usecase.execute(
+        _session_payload(
+            usecase.execute(
             join_store_token=request.join_store_token,
             invite_code=request.invite_code,
+            )
         )
     )
 

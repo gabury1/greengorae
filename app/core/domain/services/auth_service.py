@@ -3,6 +3,11 @@
 from app.core.domain.models.member.member import Member, is_usable_state
 from app.common.error import AppException, AuthErrorCode
 from app.core.domain.models.auth.read_models import AuthMember, AuthMembershipContext
+from app.core.domain.models.auth.values.session_access import (
+    NeedsStoreJoin,
+    SessionAccess,
+    SessionAllowed,
+)
 from app.core.ports.contracts.token import AccessTokenClaims
 
 
@@ -53,3 +58,23 @@ def ensure_access_claim_matches_context(
 ) -> None:
     if claims.store_id != context.store.id or claims.store_role != context.membership.store_role:
         raise AppException(AuthErrorCode.AUTH_TOKEN_INVALID)
+
+
+# 세션을 열 수 있는가에 대한 단일 판정 — "아직 소속이 없다"와 "소속이 잘못됐다"를 가른다.
+# `ensure_session_context_allowed` 는 둘 다 예외로 접기 때문에, 소속이 없는 회원을 가입
+# 플로우로 보내야 하는 경로가 도메인을 우회해 자기 분기를 만들고 있었다. 그 갈래를 여기로 모은다.
+def decide_session_access(
+    context: AuthMembershipContext | None,
+    *,
+    require_active_store: bool = True,
+) -> SessionAccess:
+    """세션을 열 수 있으면 SessionAllowed, 아직 매장 소속이 없으면 NeedsStoreJoin.
+
+    소속이 **있는데 쓸 수 없는** 경우(회원 정지·멤버십 보관·매장 비활성)는 그대로 예외다 —
+    가입해서 풀리는 문제가 아니라 거부해야 하는 상태이기 때문이다.
+    """
+    if context is None:
+        return NeedsStoreJoin()
+    return SessionAllowed(
+        ensure_session_context_allowed(context, require_active_store=require_active_store)
+    )

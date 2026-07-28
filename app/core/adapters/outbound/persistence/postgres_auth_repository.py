@@ -59,9 +59,11 @@ def _membership_context_select(member_id: UUID, store_id: UUID | None = None):
     # 철거해 **활성 멤버십도 여러 개일 수 있다**(다점포 점주·겸직).
     # 그래서 이 필터를 빼고 order_by 없는 limit(1)에 맡기면 어느 row(활성인지 archived인지)가
     # 뽑힐지 결정 불능이다 — 도메인에서 다시 고르려면 그 이력 전체를 끌어와야 한다.
-    # ⚠️ 필터를 남겨도 활성이 둘 이상이면 "어느 매장 세션인가"가 여전히 비결정적이다.
-    # 이 경로(모바일 단일 매장 세션)는 아직 그 선택 규칙이 없다 — 다점포 회원이 실제로
-    # 생기기 전에 정해야 한다(활성 중 최근 것? 명시 선택?).
+    # 활성이 둘 이상일 때 "어느 매장 세션인가"는 아래 order_by 가 정한다 — 가장 최근에 만든
+    # 멤버십이다. 제품 규칙이라기보다 **비결정성을 없애는 최소 조치**다(전에는 order_by 가 없어
+    # 같은 회원이 로그인할 때마다 다른 매장 세션을 받을 수 있었다).
+    # ⚠️ "여러 매장 중 무엇을 기본으로 할지"를 사용자가 고르게 할지는 아직 미결이다. 그때는
+    # store_id 를 명시해 부르는 쪽(`..._and_store_id`)이 이미 있으니 그쪽으로 흐르면 된다.
     #
     # ② member.status == "active" + withdrawn_at IS NULL — 잔류(응답 계약),
     # "행 폭증" 근거는 틀렸다. 이 select는 `MemberRow.id == MembershipRow.member_id`로
@@ -95,6 +97,7 @@ def _membership_context_select(member_id: UUID, store_id: UUID | None = None):
             MembershipRow.status == "active",
             usable_member(MemberRow),
         )
+        .order_by(MembershipRow.created_at.desc(), MembershipRow.id.desc())
         .limit(1)
     )
     if store_id is not None:
