@@ -75,7 +75,15 @@ class Member(BaseModel):
 
     @staticmethod
     def pending_subject_for(email: Email | str) -> str:
-        """이메일로부터 pending 계정의 oauth_subject 를 만든다(규약의 단일 소유자)."""
+        """이메일로부터 pending 계정의 oauth_subject 를 만든다(규약의 단일 소유자).
+
+        ⚠️ pending 계정을 **새로 만드는 경로는 없다**(2026-07-28, `POST /dashboard/users` 폐쇄).
+        그래도 남기는 이유는 프로덕션에 승격 대기 중인 pending 관리자 1행이 있고,
+        `postgres_admin_auth_repository.bind_pending_dashboard_admin_by_email` 이
+        `pending:<이메일>` 로 그 행을 찾기 때문이다. 대시보드에서 그 계정의 이메일을 고치면
+        subject 도 함께 움직여야 승격이 계속 성립한다(`change_profile` 이 이 함수를 부른다).
+        그 행이 승격되고 나면 이 규약도 함께 걷는다.
+        """
         return f"{PENDING_SUBJECT_PREFIX}{Email.model_validate(email).value}"
 
     def is_oauth_pending(self) -> bool:
@@ -135,19 +143,12 @@ class Member(BaseModel):
     def reinstate(self, *, now: datetime) -> None:
         self._transition_to(MemberStatus.ACTIVE, now=now)
 
-    def withdraw(self, *, now: datetime) -> None:
-        self._transition_to(MemberStatus.WITHDRAWN, now=now)
-        self.withdrawn_at = now
-
     def _transition_to(self, target: MemberStatus, *, now: datetime) -> None:
         # 탈퇴는 종착역이고, 같은 상태로 다시 가는 것은 전이가 아니다.
         if self.status is MemberStatus.WITHDRAWN or target is self.status:
             raise AppException(MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN)
         self.status = target
         self.updated_at = now
-
-    def is_withdrawn(self) -> bool:
-        return self.withdrawn_at is not None
 
     def is_usable(self) -> bool:
         # TODO: 상태 이관 마이그레이션 후 `status is MemberStatus.ACTIVE` 한 줄로 축소.
@@ -214,6 +215,14 @@ class Phone(BaseModel):
 class MemberStatus(StrEnum):
     ACTIVE = "active"        # 기본값. 회원이 정상적으로 이용 가능한 상태.
     SUSPENDED = "suspended"  # 운영자가 정지시킨 상태. 로그인은 되지만 서비스 이용이 제한된다.
+    # 도달 경로가 아직 없다 — 탈퇴 엔드포인트가 없어 `withdraw()` 전이 메서드를 걷었다
+    # (2026-07-28). 상태를 남기는 이유는 DB CHECK(20260728_0002)가 이 값을 허용하고,
+    # `is_usable_state` 가 "탈퇴한 회원은 못 쓴다"를 이 값으로 판정하기 때문이다.
+    # 탈퇴를 만들 때 전이 메서드부터 되살린다.
+    # ⚠️ 이 상태로 가는 길이 지금은 없다 — 탈퇴 엔드포인트가 없어 `withdraw()` 전이 메서드를
+    # 걷었다(2026-07-28). 값을 남기는 이유는 DB CHECK(20260728_0002)가 허용하고
+    # `is_usable_state` 가 "탈퇴한 회원은 못 쓴다"를 이 값으로 판정하기 때문이다.
+    # 탈퇴를 만들 때 전이 메서드부터 되살린다.
     WITHDRAWN = "withdrawn"  # 회원이 스스로 탈퇴한 상태. 로그인·서비스 이용 모두 불가. 탈퇴 후 재가입 시 새 회원으로 취급한다.
 
 

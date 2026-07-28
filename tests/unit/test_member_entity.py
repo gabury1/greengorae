@@ -158,23 +158,13 @@ class TestStatusTransitions:
         assert member.is_usable() is True
         assert member.updated_at == LATER
 
-    def test_active_can_withdraw_and_stamps_the_moment(self):
-        member = _member()
-        member.withdraw(now=LATER)
-
-        assert member.status is MemberStatus.WITHDRAWN
-        assert member.withdrawn_at == LATER
-        assert member.is_usable() is False
-
-    def test_suspended_can_withdraw(self):
-        # 정지된 채로도 관계를 끝낼 수 있어야 한다 — 풀어준 뒤에야 탈퇴되는 건 이상하다.
-        member = _member(status="suspended")
-        member.withdraw(now=LATER)
-
-        assert member.status is MemberStatus.WITHDRAWN
-
     def test_withdrawn_is_a_dead_end(self):
-        for action in ("suspend", "reinstate", "withdraw"):
+        """탈퇴 상태에서는 어떤 전이도 안 된다.
+
+        지금은 탈퇴로 *가는* 길이 없지만(`withdraw()` 를 걷었다, 2026-07-28) 이미 탈퇴한 행은
+        DB 에 남을 수 있다. 그 행을 정지하거나 되살리려는 시도는 계속 막아야 한다.
+        """
+        for action in ("suspend", "reinstate"):
             member = _member(status="withdrawn", withdrawn_at=NOW)
             with pytest.raises(AppException) as exc_info:
                 getattr(member, action)(now=LATER)
@@ -393,14 +383,6 @@ class TestOauthProvider:
 
     def test_member_coerces_raw_db_string_into_enum(self):
         assert _member().oauth_provider is OauthProvider.GOOGLE
-
-
-class TestIsWithdrawn:
-    def test_no_withdrawn_at_is_not_withdrawn(self):
-        assert _member().is_withdrawn() is False
-
-    def test_withdrawn_at_present_is_withdrawn(self):
-        assert _member(withdrawn_at=NOW).is_withdrawn() is True
 
 
 class TestIsUsable:
