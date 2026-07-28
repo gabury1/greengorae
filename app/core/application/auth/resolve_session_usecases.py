@@ -57,9 +57,30 @@ class ResolveMobileSessionUsecase:
 
 
 """
-    HACK : 현재는 유저 로그인을 진행하지 않고 대시보드에 진입한 모든 유저를 '관리자' 취급하고 있음. 
+    HACK : 현재는 유저 로그인을 진행하지 않고 대시보드에 진입한 모든 유저를 '관리자' 취급하고 있음.
     현재는 충분하나 추후 수정 요함.
     FIXME : google 등 하드코딩 제거
+
+    🔴 TODO(대시보드 API 무인증 노출) — 정식 오픈 전에 반드시 닫는다.
+      아래 `dev_mode` 분기는 **토큰 검증을 통째로 건너뛴다.** 그런데 운영 컨테이너
+      (EC2 15.164.32.197)에 `TEMPIO_ENABLE_DEV_DASHBOARD_AUTH=true` 와
+      `TEMPIO_ENVIRONMENT=local` 이 함께 들어가 있어, 아래 fail-fast 가드
+      (`dev_mode and not allow_dev_mode`)가 열려 버린다.
+      실측(2026-07-28): `GET https://api.greengorae.com/api/v1/dashboard/users` 를
+      Authorization 헤더 없이 호출해 HTTP 200 + 회원 7명 전체를 받았다.
+      노출 범위는 대시보드 라우트 39개 전부 — GET 17 / POST 10 / PATCH 4 / PUT 2 /
+      DELETE 6 이고, 그중 `POST /dashboard/stores/{id}/commands` 는 실매장 에어컨에
+      IR 명령을 쏜다.
+      ⚠️ 단순히 끄면 대시보드가 멈춘다 — 운영에 `SUPABASE_*` 환경변수가 0개라
+      `not_configured_dashboard_token_verifier` 가 물려 있고, 이 우회가 대시보드를
+      돌아가게 하는 유일한 장치다. `~/.claude/skills/ac-control` 도 "무인증(2026-07 현재)"
+      을 전제로 쓰고 있다.
+      가장 작은 조치(코드 3줄, 검토 완료): `dashboard_router` 에 라우터 레벨로
+      `dependencies=[Depends(get_required_api_key_verifier)]` 를 걸고(검증기·`TEMPIO_API_KEY`
+      는 운영에 이미 있고 device 라우트가 같은 방식을 쓴다), FE `client.ts` 와 ac-control
+      스킬에 `X-API-Key` 헤더를 추가한다. 정적 공유키라 "누가 눌렀나"는 여전히 모른다 —
+      그건 Supabase 연결 때 함께 푼다.
+      은수 판단(2026-07-28): 아직 정식 오픈 전이라 지금은 구조 개편에 집중하고 뒤로 미룸.
 """
 class ResolveDashboardSessionUsecase:
     def __init__(

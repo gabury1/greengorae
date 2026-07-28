@@ -47,7 +47,6 @@ from app.core.application.insights import (
     GetMobileRecentEventsUsecase,
 )
 from app.core.application.member import (
-    CreateMemberUsecase,
     GetMemberUsecase,
     ListMembersUsecase,
     SuspendMemberUsecase,
@@ -88,7 +87,6 @@ __all__ = [
     "ArchiveMembershipUsecase",
     "CreateAirconUsecase",
     "CreateMembershipUsecase",
-    "CreateMemberUsecase",
     "CreateStoreInvitationUsecase",
     "CancelWorkOrderUsecase",
     "CompleteWorkOrderUsecase",

@@ -7,8 +7,6 @@ from uuid import UUID
 
 from sqlalchemy import (
     CursorResult,
-    exists,
-    false,
     func,
     literal,
     select,
@@ -19,8 +17,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
+from app.common.clock import utc_now
 from app.common.error import AppException, AuthErrorCode, MemberErrorCode
 from app.core.adapters.outbound.persistence.member_clauses import usable_member
+from app.core.domain.models.member.member import Member
 from app.core.adapters.outbound.persistence.orm.invitation import (
     StoreInvitationRow,
 )
@@ -103,125 +103,99 @@ class PostgresMemberRepository:
         email_normalized: str | None,
         name: str | None,
         resolved_name: str,
-        can_claim: bool,
     ) -> AuthMember:
-        # 도메인 규칙(정규화·claim 판정·기본 이름)은 usecase 가 적용해 넘긴다 —
-        # 저장소는 계산된 값(email_normalized·resolved_name·can_claim)만 받아 SQL에 싣는다.
-        members = MemberRow.__table__
-        return_cols = (
-            members.c.id,
-            members.c.email,
-            members.c.name,
-            members.c.oauth_provider,
-            members.c.status,
-            members.c.withdrawn_at,
-        )
+        """소셜 신원으로 회원을 찾고, 없으면 등록한다.
 
+        **아는 신원이면 아무것도 쓰지 않는다.** 전에는 `ON CONFLICT DO UPDATE` 로 매 로그인마다
+        provider 가 준 이름·이메일을 `coalesce` 로 덮었는데, 그 갱신은 값보다 위험이 컸다 —
+        관리자가 대시보드에서 고친 이름이 그 사람의 다음 로그인에 되돌아갔고, 이 경로엔
+        대시보드 경로(`_ensure_email_available`)와 달리 이메일 중복 검사가 없어 남의 이메일과
+        같은 값을 조용히 써넣을 수 있었다(`members.email` 에 UNIQUE 인덱스가 없다).
+        회원 프로필은 우리 것이고, provider 는 신원 확인만 한다.
+
+        등록은 `Member` 엔티티가 세운다 — 단건 CRUD 는 엔티티를 거친다(부품문서 Entity.md §3).
+        """
         with write_tx(self.session_factory) as session:
-            # 이메일 단위 직렬화. 아래 claim→create 를 같은 트랜잭션·같은 락 아래 순차로
-            # 실행해 한 문장처럼 원자적으로 만든다(락이 claim↔create 사이 TOCTOU 경합을 막는다).
+            # 이메일 단위 직렬화. 같은 사람이 동시에 두 번 로그인할 때 회원이 둘 생기는 것을 막는다.
+            # 락 키에 lower() 를 유지하는 것은 호출측이 대소문자를 안 맞춰 넘겨도 같은 키로
+            # 직렬화되게 하기 위해서다.
             if email_normalized:
-                # 락 키에 lower() 방어적 유지 — 호출측이 대소문자 안 맞춘 이메일을 넘겨도
-                # 같은 이메일이 같은 키로 직렬화되게 해 claim 경합을 막는다.
                 session.execute(
                     select(func.pg_advisory_xact_lock(func.hashtext(func.lower(email_normalized))))
                 )
 
-            # ① claim: 검증된 이메일이 남이 만든 pending 계정을 이 oauth 신원으로 넘겨받기.
-            #    can_claim=False 이거나 이메일이 없으면 애초에 성립 불가 → 통째 건너뛴다.
-            #
-            # TODO(claim 철거): 이 블록은 **결정된 적 없는 동작**이다. 들어온 커밋(c26390d,
-            #   2026-07-09)의 자기 설계문서
-            #   (`docs/superpowers/plans/2026-07-09-tg-194-dashboard-users-crud.md`)가 네 곳에서
-            #   반대로 적고 있다 — §5.2 "does not automatically merge with a future mobile social
-            #   login", §9-3, §10-1 "mobile OAuth 자동 병합은 P0 제외로 둔다", §11-3 후속 과제
-            #   "merge/claim 정책 설계"(오늘까지 미결). 즉 "이번엔 안 한다"고 못박은 계획서와
-            #   함께 기능이 들어왔고, 정책은 없다.
-            #   실측(프로덕션, 2026-07-28): 회원 7명 중 claim 이 일어난 흔적 0건. 남은 pending
-            #   계정은 1개인데 그건 **플랫폼 관리자**라 아래 `is_platform_admin == false()` 가
-            #   막는 대상이다 — 즉 이 경로는 쓰인 적이 없고 유일한 후보는 오히려 금지 대상이다.
-            #   ⚠️ 아래 `is_platform_admin == false()` 는 도메인 규칙이 아니라 **이 claim 이
-            #   존재해서 생긴 방어**다("모바일 claim 이 대시보드 seed 관리자 계정을 훔쳐가지
-            #   못하게"). claim 을 걷으면 이 가드도 함께 사라진다 — 엔티티로 올릴 규칙이 아니다.
-            #   철거 시 같이 없어지는 것: `auth_service.can_claim_pending`,
-            #   `MemberRepository.find_or_create_member_by_oauth` 의 `can_claim` 인자,
-            #   advisory lock 의 claim↔create 경합 방어 명분, 그리고 이 동작을 못박고 있는
-            #   테스트 2개(`test_verified_email_can_claim_pending_member`,
-            #   `test_dashboard_created_pending_member_is_claimed_by_verified_mobile_oauth`).
-            #   대시보드 관리자 seed→승격(`postgres_admin_auth_repository`
-            #   `.bind_pending_dashboard_admin_by_email`)은 **의도된 별개 기능이라 건드리지 않는다.**
-            #
-            # TODO(엔티티 경유): 이 메서드는 회원을 생성·갱신하면서 `Member` 엔티티를 거치지
-            #   않는다 — "모든 member 단일 CRUD 는 엔티티를 거친다"(부품문서 Entity.md §3)의
-            #   최대 위반 지점이다. claim 을 걷어낸 뒤 "기존 신원 갱신 / 신규 register()" 두
-            #   갈래만 남으면 배선이 단순해진다. `pending:` 규약(아래 f-string)과
-            #   `status/withdrawn_at` 조건(`usable_member`)도 그때 소유자로 돌려보낸다.
-            if can_claim and email_normalized:
-                pending = members.alias("pending")
-                existing = members.alias("existing")
-                pending_id = (
-                    select(pending.c.id)
-                    .where(
-                        pending.c.oauth_subject == f"pending:{email_normalized}",
-                        func.lower(pending.c.email) == email_normalized,
-                        pending.c.is_platform_admin == false(),
-                        pending.c.status == "active",
-                        pending.c.withdrawn_at.is_(None),
-                        ~exists(
-                            select(literal(1))
-                            .select_from(existing)
-                            .where(
-                                existing.c.oauth_provider == oauth_provider,
-                                existing.c.oauth_subject == oauth_subject,
-                            )
-                        ),
-                    )
-                    .order_by(pending.c.created_at.asc(), pending.c.id.asc())
-                    .limit(1)
-                    .scalar_subquery()
-                )
-                claimed = (
-                    session.execute(
-                        update(members)
-                        .where(members.c.id == pending_id)
-                        .values(
-                            oauth_provider=oauth_provider,
-                            oauth_subject=oauth_subject,
-                            email=email_normalized,
-                            name=func.coalesce(name, members.c.name),
-                            updated_at=func.now(),
-                        )
-                        .returning(*return_cols)
-                    )
-                    .mappings()
-                    .first()
-                )
-                if claimed is not None:
-                    return self._member(claimed)
+            # ① 이미 아는 신원인가(재로그인). 있으면 그대로 돌려준다.
+            known = self._find_member_by_identity(session, oauth_provider, oauth_subject)
+            if known is not None:
+                return known
 
-            # ② create/upsert: claim 이 없으면 새 신원 INSERT, (oauth_provider, oauth_subject)
-            #    충돌 시 기존 행 UPDATE(재로그인 멱등). ON CONFLICT 가 동시 삽입 경합을 처리.
-            insert_stmt = pg_insert(members).values(
+            # ② 처음 보는 신원 — 엔티티가 새 회원을 세운다.
+            member = Member.register(
                 id=uuid7(),
+                name=resolved_name,
                 oauth_provider=oauth_provider,
                 oauth_subject=oauth_subject,
                 email=email_normalized,
-                name=resolved_name,
+                now=utc_now(),
             )
-            row = (
+            inserted = (
                 session.execute(
-                    insert_stmt.on_conflict_do_update(
-                        index_elements=["oauth_provider", "oauth_subject"],
-                        set_={
-                            "email": func.coalesce(insert_stmt.excluded.email, members.c.email),
-                            "name": func.coalesce(name, members.c.name),
-                        },
-                    ).returning(*return_cols)
+                    pg_insert(MemberRow.__table__)
+                    .values(
+                        id=member.id,
+                        oauth_provider=member.oauth_provider.value,
+                        oauth_subject=member.oauth_subject,
+                        email=member.email.value if member.email else None,
+                        name=member.name,
+                        status=member.status.value,
+                        created_at=member.created_at,
+                        updated_at=member.updated_at,
+                    )
+                    # 이메일이 없는 신원(애플 비공개 릴레이 등)은 위 advisory lock 이 안 걸려
+                    # 동시 삽입이 가능하다. 그 경합은 유니크 제약이 받아내고, 진 쪽은 ①로 되돌아가
+                    # 이미 만들어진 행을 읽는다.
+                    .on_conflict_do_nothing(index_elements=["oauth_provider", "oauth_subject"])
+                    .returning(MemberRow.id)
                 )
-                .mappings()
+                .scalars()
                 .first()
             )
-            return self._member(row)
+            if inserted is None:
+                return self._find_member_by_identity(session, oauth_provider, oauth_subject)
+            return self._auth_member(member)
+
+    @staticmethod
+    def _find_member_by_identity(session, oauth_provider: str, oauth_subject: str) -> AuthMember | None:
+        """(provider, subject) 로 회원을 찾아 엔티티를 거쳐 투영으로 돌려준다.
+
+        행 전체를 읽는다 — 엔티티를 세우려면 전 필드가 필요하기 때문이다. 같은 행이라 페이지를
+        더 읽지 않으므로 컬럼 몇 개를 더 가져오는 값은 사실상 없다.
+        """
+        row = (
+            session.execute(
+                select(MemberRow).where(
+                    MemberRow.oauth_provider == oauth_provider,
+                    MemberRow.oauth_subject == oauth_subject,
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if row is None:
+            return None
+        return PostgresMemberRepository._auth_member(Member.model_validate(row, from_attributes=True))
+
+    @staticmethod
+    def _auth_member(member: Member) -> AuthMember:
+        """엔티티에서 인증 경로가 쓰는 값만 골라 투영으로 옮긴다(Entity 부품 §6)."""
+        return AuthMember(
+            id=member.id,
+            email=member.email.value if member.email else None,
+            name=member.name,
+            oauth_provider=member.oauth_provider.value,
+            status=member.status.value,
+            withdrawn_at=member.withdrawn_at,
+        )
 
     def use_invitation_to_create_membership(
         self,

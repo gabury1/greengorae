@@ -73,34 +73,6 @@ class Member(BaseModel):
             updated_at=now,
         )
 
-    @classmethod
-    def register_pending(
-        cls,
-        *,
-        id: UUID,
-        name: str,
-        email: Email | str,
-        now: datetime,
-        phone: Phone | str | None = None,
-    ) -> Member:
-        """아직 소셜 로그인을 안 한 계정을 관리자가 미리 세운다.
-
-        `oauth_subject` 를 `pending:<정규화된 이메일>` 로 표시해 인증 전임을 나타낸다. 그 규약을
-        엔티티가 쥐는 이유는, 흩어지면 정규화 시점이 갈리기 때문이다 — 실제로 어댑터 6곳이
-        각자 f-string 을 만들면서 원문·strip().lower()·이미 정규화된 값을 섞어 쓰고 있었다.
-        """
-        normalized = Email.model_validate(email)
-        return cls(
-            id=id,
-            name=name,
-            oauth_provider=OauthProvider.GOOGLE,
-            oauth_subject=cls.pending_subject_for(normalized),
-            email=normalized,
-            phone=phone,
-            created_at=now,
-            updated_at=now,
-        )
-
     @staticmethod
     def pending_subject_for(email: Email | str) -> str:
         """이메일로부터 pending 계정의 oauth_subject 를 만든다(규약의 단일 소유자)."""

@@ -14,7 +14,6 @@ from typing import Protocol
 from uuid import UUID
 
 from app.core.ports.contracts.member import (
-    DashboardInitialMembership,
     DashboardMemberStatus,
     DashboardMembershipRole,
     DashboardOwnerTransfer,
@@ -40,25 +39,6 @@ class AdminMemberRepository(Protocol):
         """
         ...
 
-    def create_member(
-        self,
-        *,
-        email: str,
-        name: str,
-        phone: str | None,
-        is_platform_admin: bool,
-        membership: DashboardInitialMembership | None = None,
-    ) -> DashboardMember:
-        """Raises:
-        AppException: 이메일이 이미 사용 중이면 MemberErrorCode.DASHBOARD_USER_EMAIL_TAKEN.
-            `membership`으로 초기 소속을 함께 만들 때, 대상 매장이 없으면
-            StoreErrorCode.STORE_NOT_FOUND, 매장이 있어도 연결 가능한 운영 상태
-            (ACTIVE/ONBOARDING)가 아니거나 소속 저장이 충돌하면
-            MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT.
-        """
-        ...
-
-    # fields를 열린 dict로 받는 부분 수정 계약 — 무엇을 바꿀지는 호출측(유스케이스)이 결정.
     def update_member(self, member_id: UUID, fields: dict) -> DashboardMember | None:
         """Raises:
             AppException: `fields`가 비었거나 허용된 컬럼(email/name/phone/is_platform_admin/

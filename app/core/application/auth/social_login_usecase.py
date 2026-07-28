@@ -10,7 +10,6 @@ from app.core.application.auth.helpers.token_issuing import (
     issue_session_token_pair,
 )
 from app.core.domain.services.auth_service import (
-    can_claim_pending,
     ensure_member_allowed,
     ensure_session_context_allowed,
     normalize_email,
@@ -80,9 +79,6 @@ class SocialLoginUsecase:
             email_normalized=email_normalized,
             name=account.display_name,
             resolved_name=resolve_member_name(account.display_name),
-            can_claim=can_claim_pending(
-                email_verified=account.email_verified, email_normalized=email_normalized
-            ),
         )
         ensure_member_allowed(member)
 

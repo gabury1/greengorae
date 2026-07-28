@@ -46,7 +46,7 @@ from app.core.adapters.outbound.persistence.orm.member import MembershipRow
 from app.core.adapters.outbound.persistence import dev_seed
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
-from app.core.ports.repositories.auth_repository import AuthMember, AuthMembershipContext, AuthRefreshToken
+from app.core.ports.repositories.auth_repository import AuthMembershipContext, AuthRefreshToken
 
 
 def _pg_sql(statement) -> str:
@@ -70,11 +70,37 @@ def _pg_params(statement) -> dict[str, Any]:
 
 
 MEMBER_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a67")
+NOW = datetime(2026, 7, 28, tzinfo=timezone.utc)
 STORE_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a68")
 MEMBERSHIP_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a69")
 INVITATION_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a70")
 OLD_REFRESH_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a71")
 NEW_REFRESH_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a72")
+
+
+def _member_row(**overrides):
+    """`select(MemberRow)` 가 돌려주는 ORM 행 흉내 — 엔티티를 세우려면 전 필드가 필요하다."""
+    fields = dict(
+        id=MEMBER_ID,
+        email="member@example.com",
+        name="Tempio Member",
+        phone=None,
+        birthdate=None,
+        gender=None,
+        region=None,
+        oauth_provider="kakao",
+        oauth_subject="oauth-subject-1",
+        is_platform_admin=False,
+        status="active",
+        withdrawn_at=None,
+        terms_agreed_at=None,
+        privacy_agreed_at=None,
+        marketing_opt_in=False,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    fields.update(overrides)
+    return SimpleNamespace(**fields)
 
 
 class FakeResult:
@@ -88,6 +114,9 @@ class FakeResult:
         return self._value
 
     def mappings(self) -> "FakeResult":
+        return self
+
+    def scalars(self) -> "FakeResult":
         return self
 
     def first(self):
@@ -230,22 +259,37 @@ def test_constructor_rejects_empty_invite_hash_secret():
 
 
 class TestFindOrCreateMemberByOauth:
-    def test_with_email_takes_advisory_lock_then_upserts_by_oauth_identity(self):
-        session = FakeSession(
-            [
-                FakeResult(),  # (0) advisory lock
-                FakeResult(
-                    value={
-                        "id": MEMBER_ID,
-                        "email": "member@example.com",
-                        "name": "Tempio Member",
-                        "oauth_provider": "kakao",
-                        "status": "active",
-                        "withdrawn_at": None,
-                    }
-                ),  # (1) claim-or-upsert CTE
-            ]
+    """소셜 신원으로 회원을 찾고 없으면 등록하는 경로.
+
+    내부 SQL 문자열이 아니라 **호출 몇 번·어떤 순서·무엇을 반환**을 본다(리팩터 내성).
+    흐름은 ① advisory lock(이메일 있을 때만) ② 신원으로 조회 ③ 없으면 INSERT 다.
+    """
+
+    def test_known_identity_is_returned_without_writing(self):
+        """재로그인은 아무것도 쓰지 않는다.
+
+        전에는 `ON CONFLICT DO UPDATE` 로 매 로그인마다 provider 값을 덮었다. 그 갱신을
+        걷어낸 것이 이 테스트의 요점이라, INSERT 가 한 번도 나가지 않는지를 못박는다.
+        """
+        session = FakeSession([FakeResult(), FakeResult(value=_member_row())])
+        repo = _repo(session)
+
+        member = repo.find_or_create_member_by_oauth(
+            oauth_provider="kakao",
+            oauth_subject="oauth-subject-1",
+            email_normalized="member@example.com",
+            name="provider 가 준 새 이름",
+            resolved_name="provider 가 준 새 이름",
         )
+
+        assert member.name == "Tempio Member"  # 기존 값이 이긴다
+        assert len(session.calls) == 2
+        assert "pg_advisory_xact_lock" in session.calls[0][0]
+        assert all("insert into members" not in _pg_sql(s) for s in session.statements)
+        assert session.committed is True
+
+    def test_unknown_identity_is_registered(self):
+        session = FakeSession([FakeResult(), FakeResult(value=None), FakeResult(value=MEMBER_ID)])
         repo = _repo(session)
 
         member = repo.find_or_create_member_by_oauth(
@@ -254,42 +298,19 @@ class TestFindOrCreateMemberByOauth:
             email_normalized="member@example.com",
             name="Tempio Member",
             resolved_name="Tempio Member",
-            can_claim=False,
         )
 
-        assert member == AuthMember(
-            id=MEMBER_ID,
-            email="member@example.com",
-            name="Tempio Member",
-            oauth_provider="kakao",
-            status="active",
-            withdrawn_at=None,
-        )
-        # can_claim=False → claim UPDATE는 건너뛴다. 흐름 = advisory lock(call0) → upsert(call1).
-        # 내부 SQL 형태가 아니라 '호출 몇 번·어떤 경로·무엇을 반환' 계약을 검증한다(리팩터 내성).
-        assert len(session.calls) == 2
-        advisory_sql, _ = session.calls[0]
-        assert "pg_advisory_xact_lock" in advisory_sql
-        upsert_sql = _pg_sql(session.statements[1])
-        assert "insert into members" in upsert_sql
-        assert "on conflict (oauth_provider, oauth_subject)" in upsert_sql
-        assert session.committed is True
+        # id 는 엔티티가 새로 만든다(uuid7) — 미리 알 수 없으므로 실린 값으로 확인한다.
+        assert member.email == "member@example.com"
+        assert member.name == "Tempio Member"
+        insert_sql = _pg_sql(session.statements[2])
+        assert "insert into members" in insert_sql
+        # 경합에 진 쪽이 조용히 실패하고 ①로 되돌아갈 수 있어야 한다.
+        assert "on conflict (oauth_provider, oauth_subject) do nothing" in insert_sql
 
     def test_without_email_does_not_take_advisory_lock(self):
-        session = FakeSession(
-            [
-                FakeResult(
-                    value={
-                        "id": MEMBER_ID,
-                        "email": None,
-                        "name": "사용자",
-                        "oauth_provider": "apple",
-                        "status": "active",
-                        "withdrawn_at": None,
-                    }
-                ),
-            ]
-        )
+        """이메일 없는 신원(애플 비공개 릴레이 등)은 직렬화 키가 없어 락을 건너뛴다."""
+        session = FakeSession([FakeResult(value=None), FakeResult(value=MEMBER_ID)])
         repo = _repo(session)
 
         member = repo.find_or_create_member_by_oauth(
@@ -298,53 +319,11 @@ class TestFindOrCreateMemberByOauth:
             email_normalized=None,
             name=None,
             resolved_name="사용자",
-            can_claim=False,
         )
 
-        assert member.id == MEMBER_ID
-        # 이메일 없으면 advisory lock을 건너뛰고 upsert 한 문장만 execute한다.
-        assert len(session.calls) == 1
-        upsert_sql = _pg_sql(session.statements[0])
-        assert "pg_advisory_xact_lock" not in upsert_sql
-        assert "insert into members" in upsert_sql
-        assert "on conflict (oauth_provider, oauth_subject)" in upsert_sql
-
-    def test_verified_email_can_claim_pending_member(self):
-        session = FakeSession(
-            [
-                FakeResult(),  # advisory lock
-                FakeResult(
-                    value={
-                        "id": MEMBER_ID,
-                        "email": "member@example.com",
-                        "name": "Pending Member",
-                        "oauth_provider": "google",
-                        "status": "active",
-                        "withdrawn_at": None,
-                    }
-                ),
-            ]
-        )
-        repo = _repo(session)
-
-        member = repo.find_or_create_member_by_oauth(
-            oauth_provider="google",
-            oauth_subject="google-subject-1",
-            email_normalized="member@example.com",
-            name="Google Member",
-            resolved_name="Google Member",
-            can_claim=True,
-        )
-
-        assert member.id == MEMBER_ID
-        # can_claim=True + 이메일 → advisory lock 후 claim UPDATE 경로. FakeResult가 값을
-        # 돌려주면 거기서 조기 반환(upsert까지 안 감). 흐름 = lock(call0) → claim UPDATE(call1).
-        assert len(session.calls) == 2
-        advisory_sql, _ = session.calls[0]
-        assert "pg_advisory_xact_lock" in advisory_sql
-        claim_sql = _pg_sql(session.statements[1])
-        assert "update members" in claim_sql  # claim 경로 = UPDATE(create의 INSERT 아님)
-        assert "insert into members" not in claim_sql
+        assert member.email is None
+        assert member.name == "사용자"
+        assert all("pg_advisory_xact_lock" not in _pg_sql(s) for s in session.statements)
 
 
 class TestFindActiveMembershipContext:

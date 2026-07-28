@@ -9,7 +9,6 @@ from sqlalchemy.orm import sessionmaker
 from app.common.dependencies import (
     get_archive_dashboard_membership_usecase,
     get_create_dashboard_membership_usecase,
-    get_create_dashboard_member_usecase,
     get_dashboard_admin_session,
     get_dashboard_user_usecase,
     get_list_dashboard_memberships_usecase,
@@ -28,14 +27,7 @@ from app.core.adapters.outbound.persistence.postgres_admin_member_repository imp
     PostgresAdminMemberRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
-from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
-from app.core.domain.services.auth_service import (
-    can_claim_pending,
-    normalize_email,
-    resolve_member_name,
-)
 from app.core.application.member import (
-    CreateMemberUsecase,
     GetMemberUsecase,
     ListMembersUsecase,
     SuspendMemberUsecase,
@@ -145,7 +137,6 @@ def _build_client(engine) -> TestClient:
     )
     app.dependency_overrides[get_list_dashboard_members_usecase] = lambda: ListMembersUsecase(user_repo)
     app.dependency_overrides[get_dashboard_user_usecase] = lambda: GetMemberUsecase(user_repo)
-    app.dependency_overrides[get_create_dashboard_member_usecase] = lambda: CreateMemberUsecase(user_repo)
     app.dependency_overrides[get_update_dashboard_member_usecase] = lambda: UpdateMemberUsecase(user_repo)
     app.dependency_overrides[get_suspend_dashboard_member_usecase] = lambda: SuspendMemberUsecase(user_repo)
     app.dependency_overrides[get_list_dashboard_memberships_usecase] = lambda: ListMembershipsUsecase(
@@ -543,200 +534,6 @@ def test_active_member_can_be_added_to_second_store(db_client):
             )
         }
     assert active_store_ids == {str(STORE_ID), str(STORE_2_ID)}
-
-
-def test_dashboard_created_pending_member_is_claimed_by_verified_mobile_oauth(db_client):
-    client, engine = db_client
-    email = "pending.claim.tg194@example.com"
-
-    create_res = client.post(
-        "/api/v1/dashboard/users",
-        json={
-            "email": email,
-            "name": "Pending Claim",
-            "membership": {"store_id": str(STORE_ID), "store_role": "staff"},
-        },
-    )
-    assert create_res.status_code == 201, create_res.text
-    assert create_res.json()["data"]["oauth_provider"] is None
-    member_id = UUID(create_res.json()["data"]["id"])
-
-    _auth_engine = create_engine(DB_URL)
-    auth_repo = PostgresMemberRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
-    try:
-        email_normalized = normalize_email(email)
-        claimed = auth_repo.find_or_create_member_by_oauth(
-            "kakao",
-            "kakao-real-subject-tg194",
-            email_normalized,
-            "Kakao Name",
-            resolve_member_name("Kakao Name"),
-            can_claim_pending(email_verified=True, email_normalized=email_normalized),
-        )
-        context = PostgresAuthRepository(
-            sessionmaker(_auth_engine)
-        ).find_active_membership_context_by_member_id(claimed.id)
-    finally:
-        _auth_engine.dispose()
-
-    assert claimed.id == member_id
-    assert context is not None
-    assert context.member.id == member_id
-    assert context.member.oauth_provider == "kakao"
-    assert context.membership.store_id == STORE_ID
-    detail_res = client.get(f"/api/v1/dashboard/users/{member_id}")
-    assert detail_res.status_code == 200, detail_res.text
-    assert detail_res.json()["data"]["oauth_provider"] == "kakao"
-    with engine.connect() as conn:
-        count = conn.execute(
-            text("select count(*) from members where lower(email) = :email"),
-            {"email": email},
-        ).scalar_one()
-    assert count == 1
-
-
-def test_pending_member_email_edit_rewrites_pending_subject_for_mobile_claim(db_client):
-    client, engine = db_client
-    old_email = "pending.old.tg194@example.com"
-    new_email = "pending.new.tg194@example.com"
-
-    create_res = client.post(
-        "/api/v1/dashboard/users",
-        json={
-            "email": old_email,
-            "name": "Pending Rename",
-            "membership": {"store_id": str(STORE_ID), "store_role": "staff"},
-        },
-    )
-    assert create_res.status_code == 201, create_res.text
-    member_id = UUID(create_res.json()["data"]["id"])
-
-    patch_res = client.patch(
-        f"/api/v1/dashboard/users/{member_id}",
-        json={"email": new_email},
-    )
-    assert patch_res.status_code == 200, patch_res.text
-
-    _auth_engine = create_engine(DB_URL)
-    auth_repo = PostgresMemberRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
-    try:
-        email_normalized = normalize_email(new_email)
-        claimed = auth_repo.find_or_create_member_by_oauth(
-            "kakao",
-            "kakao-renamed-pending-subject-tg194",
-            email_normalized,
-            "Renamed Kakao",
-            resolve_member_name("Renamed Kakao"),
-            can_claim_pending(email_verified=True, email_normalized=email_normalized),
-        )
-        context = PostgresAuthRepository(
-            sessionmaker(_auth_engine)
-        ).find_active_membership_context_by_member_id(claimed.id)
-    finally:
-        _auth_engine.dispose()
-
-    assert claimed.id == member_id
-    assert context is not None
-    assert context.membership.store_id == STORE_ID
-    with engine.connect() as conn:
-        row = (
-            conn.execute(
-                text("select oauth_provider, oauth_subject from members where id = :id"),
-                {"id": member_id},
-            )
-            .mappings()
-            .first()
-        )
-        count = conn.execute(
-            text("select count(*) from members where lower(email) = :email"),
-            {"email": new_email},
-        ).scalar_one()
-    assert row["oauth_provider"] == "kakao"
-    assert row["oauth_subject"] == "kakao-renamed-pending-subject-tg194"
-    assert count == 1
-
-
-def test_unverified_oauth_does_not_claim_pending_member(db_client):
-    client, engine = db_client
-    email = "pending.unverified.tg194@example.com"
-    create_res = client.post(
-        "/api/v1/dashboard/users",
-        json={"email": email, "name": "Pending Unverified"},
-    )
-    assert create_res.status_code == 201, create_res.text
-    pending_id = UUID(create_res.json()["data"]["id"])
-
-    _auth_engine = create_engine(DB_URL)
-    auth_repo = PostgresMemberRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
-    try:
-        email_normalized = normalize_email(email)
-        member = auth_repo.find_or_create_member_by_oauth(
-            "google",
-            "google-unverified-subject-tg194",
-            email_normalized,
-            "Unverified Google",
-            resolve_member_name("Unverified Google"),
-            can_claim_pending(email_verified=False, email_normalized=email_normalized),
-        )
-    finally:
-        _auth_engine.dispose()
-
-    assert member.id != pending_id
-    with engine.connect() as conn:
-        count = conn.execute(
-            text("select count(*) from members where lower(email) = :email"),
-            {"email": email},
-        ).scalar_one()
-    assert count == 2
-
-
-def test_mobile_oauth_does_not_claim_platform_admin_pending_member(db_client):
-    client, engine = db_client
-    email = "pending.admin.tg194@example.com"
-
-    create_res = client.post(
-        "/api/v1/dashboard/users",
-        json={
-            "email": email,
-            "name": "Pending Admin",
-            "is_platform_admin": True,
-        },
-    )
-    assert create_res.status_code == 201, create_res.text
-    pending_id = UUID(create_res.json()["data"]["id"])
-
-    _auth_engine = create_engine(DB_URL)
-    auth_repo = PostgresMemberRepository(sessionmaker(_auth_engine), invite_code_hash_secret="secret")
-    try:
-        email_normalized = normalize_email(email)
-        member = auth_repo.find_or_create_member_by_oauth(
-            "kakao",
-            "kakao-platform-admin-should-not-claim-tg194",
-            email_normalized,
-            "Mobile Kakao",
-            resolve_member_name("Mobile Kakao"),
-            can_claim_pending(email_verified=True, email_normalized=email_normalized),
-        )
-    finally:
-        _auth_engine.dispose()
-
-    assert member.id != pending_id
-    with engine.connect() as conn:
-        pending = (
-            conn.execute(
-                text("select oauth_subject, is_platform_admin from members where id = :id"),
-                {"id": pending_id},
-            )
-            .mappings()
-            .first()
-        )
-        count = conn.execute(
-            text("select count(*) from members where lower(email) = :email"),
-            {"email": email},
-        ).scalar_one()
-    assert pending["oauth_subject"] == f"pending:{email}"
-    assert pending["is_platform_admin"] is True
-    assert count == 2
 
 
 def test_active_membership_post_conflicting_role_returns_409(db_client):

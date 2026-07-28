@@ -70,7 +70,6 @@ from app.core.adapters.outbound.auth.supabase_dashboard_token_verifier import Su
 from app.core.application import (
     ArchiveMembershipUsecase,
     CreateMembershipUsecase,
-    CreateMemberUsecase,
     CreateMobileFeedbackUsecase,
     CancelWorkOrderUsecase,
     CompleteWorkOrderUsecase,
@@ -180,7 +179,6 @@ class AppContainer:
     resolve_dashboard_session_usecase: ResolveDashboardSessionUsecase
     list_dashboard_users_usecase: ListMembersUsecase
     get_dashboard_user_usecase: GetMemberUsecase
-    create_dashboard_user_usecase: CreateMemberUsecase
     update_dashboard_user_usecase: UpdateMemberUsecase
     suspend_dashboard_user_usecase: SuspendMemberUsecase
     list_dashboard_memberships_usecase: ListMembershipsUsecase
@@ -406,7 +404,6 @@ def build_app_container(settings: Settings) -> AppContainer:
         ),
         list_dashboard_users_usecase=ListMembersUsecase(admin_member_repository),
         get_dashboard_user_usecase=GetMemberUsecase(admin_member_repository),
-        create_dashboard_user_usecase=CreateMemberUsecase(admin_member_repository),
         update_dashboard_user_usecase=UpdateMemberUsecase(admin_member_repository),
         suspend_dashboard_user_usecase=SuspendMemberUsecase(admin_member_repository),
         list_dashboard_memberships_usecase=ListMembershipsUsecase(admin_membership_repository),

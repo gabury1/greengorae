@@ -23,7 +23,6 @@ from uuid import UUID
 from sqlalchemy import and_, func, insert, literal, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
-from uuid6 import uuid7
 
 from app.common.clock import utc_now
 from app.common.error import AppException, MemberErrorCode
@@ -36,7 +35,6 @@ from app.core.domain.models.member.member import (
     MemberStatus,
 )
 from app.core.ports.contracts.member import (
-    DashboardInitialMembership,
     DashboardMemberStatus,
     DashboardMember,
     DashboardMemberList,
@@ -97,53 +95,6 @@ class PostgresAdminMemberRepository:
     def get_member(self, member_id: UUID) -> DashboardMember | None:
         with self.session_factory() as session:
             return self._fetch_member(session, member_id)
-
-    def create_member(
-        self,
-        *,
-        email: str,
-        name: str,
-        phone: str | None,
-        is_platform_admin: bool,
-        membership: DashboardInitialMembership | None = None,
-    ) -> DashboardMember:
-        with write_tx(self.session_factory) as session:
-            # 이메일 유일성은 DB가 강제하지 않는다 — members에 email UNIQUE 인덱스가 없다.
-            # advisory lock + _ensure_email_available가 유일한 방벽이라, 같은 이메일 경합을
-            # lock으로 직렬화한 뒤 검사해 두 요청이 함께 통과하는 것을 막는다. 아래
-            # IntegrityError → EMAIL_TAKEN 이 잡는 건 email이 아니라 파생 subject의
-            # uq_members_oauth_identity 다.
-            self._lock_email_key(session, email)
-            self._ensure_email_available(session, email)
-            # 아직 소셜 로그인 전인 계정이다. `pending:<이메일>` 규약과 정규화는 엔티티가 진다.
-            member = Member.register_pending(
-                id=uuid7(),
-                name=name,
-                email=email,
-                phone=phone,
-                now=utc_now(),
-            )
-            if is_platform_admin:
-                # 승격은 가입이 아니라 별도 행위라 register 가 인자로 받지 않는다.
-                member.grant_platform_admin(now=member.created_at)
-            member_id = member.id
-            try:
-                self._insert(session, member)
-            except IntegrityError as exc:
-                raise AppException(MemberErrorCode.DASHBOARD_USER_EMAIL_TAKEN) from exc
-            if membership is not None:
-                try:
-                    membership_helpers.create_or_reactivate_membership_in_tx(
-                        session,
-                        member_id=member_id,
-                        store_id=membership.store_id,
-                        store_role=membership.store_role,
-                    )
-                except IntegrityError as exc:
-                    raise AppException(MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT) from exc
-            user = self._fetch_member(session, member_id)
-        assert user is not None
-        return user
 
     def update_member(self, member_id: UUID, fields: dict) -> DashboardMember | None:
         """받은 필드를 엔티티 행위로 옮긴다. 무엇이 옳은지는 엔티티가 판정한다.

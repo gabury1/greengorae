@@ -41,6 +41,13 @@ class MemberErrorCode(BaseErrorCode):
         HTTPStatus.CONFLICT,
         "지금 상태에서 할 수 없는 변경입니다",
     )
+    # 대시보드 회원 생성 창구는 닫혀 있다(2026-07-28). 서비스는 회원을 만들어주지 않는다 —
+    # 모바일 소셜 로그인(자가 가입)과 초대 코드 합류가 정식 경로다. 이 창구는 관리자 계정
+    # seed 용으로만 쓰였는데, 그 설계가 정해지기 전까지 요청을 전부 거절한다.
+    DASHBOARD_USER_CREATE_NOT_IMPLEMENTED = (
+        HTTPStatus.NOT_IMPLEMENTED,
+        "회원 생성 기능은 아직 제공하지 않습니다",
+    )
     DASHBOARD_USER_NOT_FOUND = (HTTPStatus.NOT_FOUND, "회원을 찾을 수 없습니다")
     DASHBOARD_USER_EMAIL_TAKEN = (HTTPStatus.CONFLICT, "이미 사용 중인 회원 이메일입니다")
     DASHBOARD_INVALID_USER_PAYLOAD = (HTTPStatus.UNPROCESSABLE_ENTITY, "유효하지 않은 회원 요청입니다")

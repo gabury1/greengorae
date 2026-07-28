@@ -175,10 +175,9 @@ class FakeAuthRepository:
         email_normalized,
         name,
         resolved_name,
-        can_claim,
     ):
         self.find_or_create_calls.append(
-            (oauth_provider, oauth_subject, email_normalized, name, resolved_name, can_claim)
+            (oauth_provider, oauth_subject, email_normalized, name, resolved_name)
         )
         return self.member_record
 
@@ -262,7 +261,7 @@ def test_social_login_with_active_membership_issues_session_tokens_and_persists_
         )
     ]
     assert repo.find_or_create_calls == [
-        ("kakao", "oauth-subject-1", "member@example.com", "Tempio Member", "Tempio Member", False)
+        ("kakao", "oauth-subject-1", "member@example.com", "Tempio Member", "Tempio Member")
     ]
     assert repo.context_calls == [MEMBER_ID]
     assert result == {
@@ -309,23 +308,6 @@ def test_social_login_passes_provider_client_id_to_verifier_for_platform_specifi
             "raw-nonce",
             "com.greengorae.store",
         )
-    ]
-
-
-def test_social_login_passes_verified_email_signal_to_repository_for_pending_claim():
-    repo = FakeAuthRepository(context=membership_context())
-    usecase = SocialLoginUsecase(
-        repo,
-        repo,
-        FakeSocialVerifier(email_verified=True),
-        FakeTokenService(),
-        clock=lambda: NOW,
-    )
-
-    usecase.execute(provider="google", credential_type="id_token", credential="provider-token")
-
-    assert repo.find_or_create_calls == [
-        ("google", "oauth-subject-1", "member@example.com", "Tempio Member", "Tempio Member", True)
     ]
 
 

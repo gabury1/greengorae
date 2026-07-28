@@ -21,7 +21,6 @@ class MemberRepository(Protocol):
         email_normalized: str | None,
         name: str | None,
         resolved_name: str,
-        can_claim: bool,
     ) -> AuthMember: ...
 
     def use_invitation_to_create_membership(

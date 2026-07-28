@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 from app.common.dependencies import (
     get_archive_dashboard_membership_usecase,
     get_create_dashboard_membership_usecase,
-    get_create_dashboard_member_usecase,
     get_dashboard_admin_session,
     get_dashboard_user_usecase,
     get_list_dashboard_memberships_usecase,
@@ -157,9 +156,6 @@ def build_client(**overrides):
         "list_members", FakeListUsers()
     )
     app.dependency_overrides[get_dashboard_user_usecase] = lambda: overrides.get("get_member", FakeGetUser())
-    app.dependency_overrides[get_create_dashboard_member_usecase] = lambda: overrides.get(
-        "create_member", FakeCreateUser()
-    )
     app.dependency_overrides[get_update_dashboard_member_usecase] = lambda: overrides.get(
         "update_member", FakeUpdateUser()
     )
@@ -199,25 +195,20 @@ def test_list_users_returns_success_envelope_and_passes_filters():
     assert lister.calls == [{"query": "owner", "status": "active", "store_id": STORE_ID, "limit": 25}]
 
 
-def test_create_user_returns_201_and_pending_membership_payload():
-    creator = FakeCreateUser()
-    response = build_client(create_member=creator).post(
-        "/api/v1/dashboard/users",
-        json={
-            "email": " NEW@EXAMPLE.COM ",
-            "name": "신규",
-            "phone": " 010 ",
-            "membership": {"store_id": str(STORE_ID), "store_role": "staff"},
-        },
-    )
+def test_create_user_endpoint_is_closed_and_rejects_every_request():
+    """회원 생성 창구는 닫혀 있다 — 본문이 무엇이든 501 로 거절한다.
 
-    assert response.status_code == 201
-    assert response.json()["data"]["id"] == str(OTHER_MEMBER_ID)
-    # B-2: 이메일 정규화(strip+lower)는 유스케이스로 옮겨졌다. 라우터/DTO는 형식 검증만 하고
-    # 원문을 그대로 유스케이스에 넘긴다 — 여기 Fake는 유스케이스를 대신하므로 원문을 받는다.
-    # 실제 정규화는 test_dashboard_user_usecases.py가 유스케이스 레벨에서 못 박는다.
-    assert creator.calls[0]["email"] == " NEW@EXAMPLE.COM "
-    assert creator.calls[0]["membership"].store_id == STORE_ID
+    404 가 아니라 501 인 것이 요점이다. 404 는 "경로가 틀렸나"를 의심하게 하지만 501 은
+    "서버가 아직 이 기능을 안 만들었다"를 분명히 말한다. 본문을 받지 않으므로 잘못된
+    페이로드가 422 로 먼저 떨어져 닫힌 사실을 가리는 일도 없다.
+    """
+    client = build_client()
+
+    for payload in ({}, {"email": "a@b.com", "name": "신규"}, {"아무": "값"}):
+        response = client.post("/api/v1/dashboard/users", json=payload)
+
+        assert response.status_code == 501
+        assert response.json()["code"] == "DASHBOARD_USER_CREATE_NOT_IMPLEMENTED"
 
 
 def test_user_detail_patch_and_delete_routes():
@@ -290,7 +281,7 @@ def test_last_owner_archive_error_returns_409_envelope():
     assert response.json()["code"] == "DASHBOARD_LAST_OWNER_FORBIDDEN"
 
 
-def test_create_dashboard_user_rejects_trailing_control_chars_in_email():
+def test_dashboard_member_dto_rejects_trailing_control_chars_in_email():
     """B-2 회귀 방어: 양끝 제어문자(CRLF 등)를 단 email을 DTO가 422로 거부한다.
 
     _validate_email이 strip한 probe가 아니라 **원문**으로 제어문자를 검사해야 한다 —
@@ -299,14 +290,14 @@ def test_create_dashboard_user_rejects_trailing_control_chars_in_email():
     """
     from pydantic import ValidationError
 
-    from app.core.adapters.inbound.dto.dashboard_request import CreateDashboardMemberRequest
+    from app.core.adapters.inbound.dto.dashboard_request import UpdateDashboardMemberRequest
 
     for bad in ("user@example.com\r\n", "user@example.com\x1f", "\tuser@example.com"):
         with pytest.raises(ValidationError):
-            CreateDashboardMemberRequest(email=bad, name="x", is_platform_admin=False)
+            UpdateDashboardMemberRequest(email=bad, name="x")
 
     # 정상값(공백·대소문자 포함)은 그대로 통과 — 정규화는 유스케이스 몫이라 DTO는 원문 반환.
-    ok = CreateDashboardMemberRequest(email="  User@Example.com  ", name="x", is_platform_admin=False)
+    ok = UpdateDashboardMemberRequest(email="  User@Example.com  ", name="x")
     assert ok.email == "  User@Example.com  "
 
 

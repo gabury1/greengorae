@@ -10,14 +10,12 @@
 이 파일 자체는 도메인·포트를 직접 다루지 않고, 각 유스케이스가 내부에서 그것을 조율한다.
 """
 
-from app.core.application.member.create_member_usecase import CreateMemberUsecase
 from app.core.application.member.get_member_usecase import GetMemberUsecase
 from app.core.application.member.list_members_usecase import ListMembersUsecase
 from app.core.application.member.suspend_member_usecase import SuspendMemberUsecase
 from app.core.application.member.update_member_usecase import UpdateMemberUsecase
 
 __all__ = [
-    "CreateMemberUsecase",
     "GetMemberUsecase",
     "ListMembersUsecase",
     "SuspendMemberUsecase",

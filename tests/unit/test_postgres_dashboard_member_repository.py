@@ -3,14 +3,8 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-import pytest
 from sqlalchemy.exc import IntegrityError
 
-from app.common.error import AppException, MemberErrorCode
-from app.core.adapters.outbound.persistence.postgres_admin_member_repository import (
-    PostgresAdminMemberRepository,
-)
-from app.core.ports.contracts.member import DashboardInitialMembership
 
 
 STORE_ID = UUID("33333333-3333-7333-8333-333333333333")
@@ -75,21 +69,3 @@ class FakeSessionFactory:
         return FakeSession(self)
 
 
-def test_create_user_membership_integrity_error_is_not_misclassified_as_email_taken():
-    # create_user는 user 어댑터가 열어둔 session을 membership_helpers 공유 모듈의 함수에 넘겨
-    # 원자적으로 합성한다 — membership INSERT의 IntegrityError는 그 경로에서 발생한다.
-    # 저장소는 member 도메인 코드(MemberErrorCode)를 실은 AppException을 직접 던진다
-    # (HTTP로의 실제 번역은 여전히 error_handler 몫).
-    repo = PostgresAdminMemberRepository(FakeSessionFactory())
-
-    with pytest.raises(AppException) as exc_info:
-        repo.create_member(
-            email="new@example.com",
-            name="New User",
-            phone=None,
-            is_platform_admin=False,
-            membership=DashboardInitialMembership(store_id=STORE_ID, store_role="staff"),
-        )
-
-    assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT
-    assert "pg_advisory_xact_lock" in repo.session_factory.calls[0][0]

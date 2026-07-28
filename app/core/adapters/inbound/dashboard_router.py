@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Security
 
 from app.common.authorization import forbid_self_target
+from app.common.error import AppException, MemberErrorCode
 from app.common.dependencies import (
     get_archive_dashboard_membership_usecase,
     get_aircon_detail_usecase,
@@ -11,7 +12,6 @@ from app.common.dependencies import (
     get_complete_work_order_usecase,
     get_create_aircon_usecase,
     get_create_dashboard_membership_usecase,
-    get_create_dashboard_member_usecase,
     get_create_store_invitation_usecase,
     get_create_store_usecase,
     get_create_work_order_usecase,
@@ -50,7 +50,6 @@ from app.common.response import success
 from app.core.adapters.inbound.dto.dashboard_request import (
     CreateAirconRequest,
     CreateDashboardMembershipRequest,
-    CreateDashboardMemberRequest,
     CreateStoreRequest,
     CreateWorkOrderRequest,
     ManualControlRequest,
@@ -113,7 +112,6 @@ from app.core.application import (
     CompleteWorkOrderUsecase,
     CreateAirconUsecase,
     CreateMembershipUsecase,
-    CreateMemberUsecase,
     CreateStoreInvitationUsecase,
     CreateWorkOrderUsecase,
     GetWorkOrderDetailUsecase,
@@ -140,7 +138,6 @@ from app.core.application import (
     UpdateMemberUsecase,
 )
 from app.core.ports.contracts.member import (
-    DashboardInitialMembership,
     DashboardMember,
     DashboardMembership,
 )
@@ -198,32 +195,26 @@ def list_dashboard_users(
     )
 
 
-@dashboard_router.post(
-    "/users",
-    status_code=201,
-    response_model=SuccessResponse[DashboardMemberResponse],
-)
+@dashboard_router.post("/users", status_code=501, include_in_schema=False)
 def create_dashboard_user(
-    req: CreateDashboardMemberRequest,
     _admin: DashboardSession = Security(get_dashboard_admin_session),
-    usecase: CreateMemberUsecase = Depends(get_create_dashboard_member_usecase),
 ):
-    membership = (
-        DashboardInitialMembership(
-            store_id=req.membership.store_id,
-            store_role=req.membership.store_role,
-        )
-        if req.membership is not None
-        else None
-    )
-    user = usecase.execute(
-        email=req.email,
-        name=req.name,
-        phone=req.phone,
-        is_platform_admin=req.is_platform_admin,
-        membership=membership,
-    )
-    return SuccessResponse(data=_user_response(user))
+    """회원 생성 창구 — 닫혀 있다. 모든 요청을 501 로 거절한다.
+
+    **서비스는 회원을 만들어주지 않는다.** 정식 경로는 모바일 소셜 로그인(자가 가입)과
+    초대 코드 합류다. 이 창구는 사실상 관리자 계정 seed 용으로만 쓰였는데(프로덕션에서
+    이 경로로 만들어진 일반 회원 0명, 2026-07-28 실측), 그 설계가 정해지기 전까지 안 쓰는
+    기능에 힘을 쓰지 않기로 했다(은수 판단).
+
+    라우트를 지우지 않고 남겨 둔 이유는 **404 와 구별하기 위해서다.** 404 는 "경로가 틀렸나"를
+    의심하게 만들지만 501 은 "서버가 아직 이 기능을 안 만들었다"를 분명히 말한다. 요청 본문도
+    받지 않는다 — 받으면 잘못된 페이로드가 422 로 먼저 떨어져 닫혔다는 사실이 가려진다.
+
+    다시 열 때: 관리자 계정 등록 방식을 먼저 정한다. 지금처럼 회원 행을 미리 만들어 가짜
+    신원(`pending:<email>`)을 심는 대신, 관리자 이메일 allowlist 를 두고 첫 로그인 때 진짜
+    신원으로 세우는 쪽이 위조가 없다.
+    """
+    raise AppException(MemberErrorCode.DASHBOARD_USER_CREATE_NOT_IMPLEMENTED)
 
 
 @dashboard_router.get("/users/{member_id}", response_model=SuccessResponse[DashboardMemberResponse])

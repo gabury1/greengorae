@@ -29,7 +29,6 @@ from app.core.application import (
     ArchiveMembershipUsecase,
     CreateMobileFeedbackUsecase,
     CreateMembershipUsecase,
-    CreateMemberUsecase,
     MobileSession,
     DevAuthTokenUsecase,
     CancelWorkOrderUsecase,
@@ -224,10 +223,6 @@ def get_list_dashboard_members_usecase(request: Request) -> ListMembersUsecase:
 
 def get_dashboard_user_usecase(request: Request) -> GetMemberUsecase:
     return get_container(request).get_dashboard_user_usecase
-
-
-def get_create_dashboard_member_usecase(request: Request) -> CreateMemberUsecase:
-    return get_container(request).create_dashboard_user_usecase
 
 
 def get_update_dashboard_member_usecase(request: Request) -> UpdateMemberUsecase:

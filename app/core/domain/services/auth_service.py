@@ -16,17 +16,6 @@ def normalize_email(email: str | None) -> str | None:
     return email.strip().lower() if email else None
 
 
-# pending 계정 claim(흡수) 허용 판정.
-# 남이 미리 만들어 둔 pending 계정을 이 소셜 신원으로 넘겨받으려면, 이메일이
-# provider에서 '검증됨'이고 실제 이메일 값이 있어야 한다(미검증 이메일로 타인
-# pending 을 탈취하는 것을 막는 보안 게이트).
-def can_claim_pending(*, email_verified: bool, email_normalized: str | None) -> bool:
-    # TODO(claim 철거): 이 판정이 여는 동작("모바일 소셜 로그인이 대시보드가 만든 pending
-    #   계정을 자동으로 이어받는다")은 제품에서 결정된 적이 없다. 근거·실측·철거 범위는
-    #   `postgres_member_repository.find_or_create_member_by_oauth` 의 TODO 참조.
-    return bool(email_verified and email_normalized)
-
-
 # provider가 표시 이름을 안 준 경우 기본 이름으로 대체.
 def resolve_member_name(name: str | None) -> str:
     return name or DEFAULT_MEMBER_NAME

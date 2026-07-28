@@ -5,7 +5,6 @@ import pytest
 
 from app.common.error import AppException, MemberErrorCode
 from app.core.application.member import (
-    CreateMemberUsecase,
     GetMemberUsecase,
     ListMembersUsecase,
     SuspendMemberUsecase,
@@ -20,7 +19,6 @@ from app.core.application.membership.admin_membership_usecases import (
 )
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.ports.contracts.member import (
-    DashboardInitialMembership,
     DashboardOwnerTransfer,
     DashboardMember,
     DashboardMemberList,
@@ -90,23 +88,6 @@ class FakeRepo:
         self.calls.append(("get_member", member_id))
         return self.users.get(member_id)
 
-    def create_member(self, *, email, name, phone, is_platform_admin, membership=None):
-        self.calls.append(
-            (
-                "create_member",
-                {
-                    "email": email,
-                    "name": name,
-                    "phone": phone,
-                    "is_platform_admin": is_platform_admin,
-                    "membership": membership,
-                },
-            )
-        )
-        created = user(member_id=OTHER_MEMBER_ID, is_platform_admin=is_platform_admin)
-        self.users[OTHER_MEMBER_ID] = created
-        return created
-
     def update_member(self, member_id, fields):
         self.calls.append(("update_member", member_id, fields))
         return self.users.get(member_id)
@@ -171,39 +152,6 @@ def test_get_user_not_found_maps_to_dashboard_error():
         GetMemberUsecase(FakeRepo()).execute(OTHER_MEMBER_ID)
 
     assert exc.value.error_code == MemberErrorCode.DASHBOARD_USER_NOT_FOUND
-
-
-def test_create_user_passes_pending_membership_contract():
-    repo = FakeRepo()
-    initial = DashboardInitialMembership(store_id=STORE_ID, store_role="staff")
-
-    result = CreateMemberUsecase(repo).execute(
-        email="new@example.com",
-        name="신규",
-        phone=None,
-        is_platform_admin=False,
-        membership=initial,
-    )
-
-    assert result.id == OTHER_MEMBER_ID
-    assert repo.calls[0][0] == "create_member"
-    assert repo.calls[0][1]["membership"] == initial
-
-
-def test_create_user_normalizes_email_before_repository():
-    # B-2: 정규화의 단일 소유자는 유스케이스. non-HTTP 호출자가 원문을 넣어도
-    # strip+lower된 값이 저장소로 내려가야 대소문자 중복·pending 흡수 불일치를 막는다.
-    repo = FakeRepo()
-
-    CreateMemberUsecase(repo).execute(
-        email="  Foo@X.COM  ",
-        name="신규",
-        phone=None,
-        is_platform_admin=False,
-    )
-
-    assert repo.calls[0][0] == "create_member"
-    assert repo.calls[0][1]["email"] == "foo@x.com"
 
 
 def test_update_user_normalizes_email_in_fields():

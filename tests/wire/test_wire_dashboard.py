@@ -24,7 +24,6 @@ from app.common.dependencies import (
     get_complete_work_order_usecase,
     get_create_aircon_usecase,
     get_create_dashboard_membership_usecase,
-    get_create_dashboard_member_usecase,
     get_create_store_invitation_usecase,
     get_create_store_usecase,
     get_create_work_order_usecase,
@@ -272,16 +271,20 @@ def test_wire_dashboard_list_users(wire_app, client):
     assert_wire("dashboard_list_users", client.get(f"{BASE}/users"))
 
 
-def test_wire_dashboard_create_user(wire_app, client):
-    stub(wire_app, get_create_dashboard_member_usecase, USER)
+def test_wire_dashboard_create_user_is_closed(wire_app, client):
+    """회원 생성 창구는 닫혀 있다 — 어떤 본문이든 501 로 거절한다(2026-07-28).
 
+    전에는 대시보드에서 201 을 쓰는 두 엔드포인트 중 하나였다. 서비스가 회원을 만들어주지
+    않기로 하면서 라우트만 남기고 막았다 — 404 로 지우지 않은 것은 "경로가 틀렸나"가 아니라
+    "아직 안 만들었다"로 읽히게 하기 위해서다.
+    """
     response = client.post(
         f"{BASE}/users",
         json={"email": "owner@example.com", "name": "홍길동", "phone": "010-1234-5678"},
     )
 
-    # 201 — dashboard에서 유일하게 201을 쓰는 두 엔드포인트 중 하나.
-    assert_wire("dashboard_create_user", response, status_code=201)
+    assert response.status_code == 501
+    assert response.json()["code"] == "DASHBOARD_USER_CREATE_NOT_IMPLEMENTED"
 
 
 def test_wire_dashboard_get_user(wire_app, client):
