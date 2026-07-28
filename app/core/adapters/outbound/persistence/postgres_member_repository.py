@@ -129,6 +129,33 @@ class PostgresMemberRepository:
 
             # ① claim: 검증된 이메일이 남이 만든 pending 계정을 이 oauth 신원으로 넘겨받기.
             #    can_claim=False 이거나 이메일이 없으면 애초에 성립 불가 → 통째 건너뛴다.
+            #
+            # TODO(claim 철거): 이 블록은 **결정된 적 없는 동작**이다. 들어온 커밋(c26390d,
+            #   2026-07-09)의 자기 설계문서
+            #   (`docs/superpowers/plans/2026-07-09-tg-194-dashboard-users-crud.md`)가 네 곳에서
+            #   반대로 적고 있다 — §5.2 "does not automatically merge with a future mobile social
+            #   login", §9-3, §10-1 "mobile OAuth 자동 병합은 P0 제외로 둔다", §11-3 후속 과제
+            #   "merge/claim 정책 설계"(오늘까지 미결). 즉 "이번엔 안 한다"고 못박은 계획서와
+            #   함께 기능이 들어왔고, 정책은 없다.
+            #   실측(프로덕션, 2026-07-28): 회원 7명 중 claim 이 일어난 흔적 0건. 남은 pending
+            #   계정은 1개인데 그건 **플랫폼 관리자**라 아래 `is_platform_admin == false()` 가
+            #   막는 대상이다 — 즉 이 경로는 쓰인 적이 없고 유일한 후보는 오히려 금지 대상이다.
+            #   ⚠️ 아래 `is_platform_admin == false()` 는 도메인 규칙이 아니라 **이 claim 이
+            #   존재해서 생긴 방어**다("모바일 claim 이 대시보드 seed 관리자 계정을 훔쳐가지
+            #   못하게"). claim 을 걷으면 이 가드도 함께 사라진다 — 엔티티로 올릴 규칙이 아니다.
+            #   철거 시 같이 없어지는 것: `auth_service.can_claim_pending`,
+            #   `MemberRepository.find_or_create_member_by_oauth` 의 `can_claim` 인자,
+            #   advisory lock 의 claim↔create 경합 방어 명분, 그리고 이 동작을 못박고 있는
+            #   테스트 2개(`test_verified_email_can_claim_pending_member`,
+            #   `test_dashboard_created_pending_member_is_claimed_by_verified_mobile_oauth`).
+            #   대시보드 관리자 seed→승격(`postgres_admin_auth_repository`
+            #   `.bind_pending_dashboard_admin_by_email`)은 **의도된 별개 기능이라 건드리지 않는다.**
+            #
+            # TODO(엔티티 경유): 이 메서드는 회원을 생성·갱신하면서 `Member` 엔티티를 거치지
+            #   않는다 — "모든 member 단일 CRUD 는 엔티티를 거친다"(부품문서 Entity.md §3)의
+            #   최대 위반 지점이다. claim 을 걷어낸 뒤 "기존 신원 갱신 / 신규 register()" 두
+            #   갈래만 남으면 배선이 단순해진다. `pending:` 규약(아래 f-string)과
+            #   `status/withdrawn_at` 조건(`usable_member`)도 그때 소유자로 돌려보낸다.
             if can_claim and email_normalized:
                 pending = members.alias("pending")
                 existing = members.alias("existing")

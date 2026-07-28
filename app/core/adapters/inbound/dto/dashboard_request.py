@@ -185,13 +185,40 @@ class DashboardInitialMembershipRequest(BaseModel):
 
 
 class CreateDashboardMemberRequest(BaseModel):
+    """대시보드 회원 생성 요청.
+
+    TODO(관리자 전용 좁히기): 이 창구는 **플랫폼 관리자 계정 seed 전용**으로 좁힌다.
+      일반 회원은 서비스가 만들어주지 않는다 — 모바일 소셜 로그인(자가 가입)과 초대 코드
+      합류가 정식 경로다. 그런데 지금 `is_platform_admin` 기본값이 False 라, 이 창구의
+      기본 동작이 "일반 회원 만들기"로 서 있다.
+      좁힐 때: `is_platform_admin` 인자 제거(항상 True) + `membership` 재검토.
+      지금 안 하는 이유: 리팩터링 중이라 계약을 깨지 않는다. 대시보드 FE
+      (`greengorae-dashboard`, `src/components/users/user-form.tsx`)가 두 필드를 보낸다.
+      실측(2026-07-28): 프로덕션에 이 창구로 만들어진 일반 회원 0명, pending 1명이고
+      그 1명은 플랫폼 관리자다 — 좁혀도 잃을 데이터가 없다.
+    """
+
     model_config = ConfigDict(extra="forbid")
 
     email: str = Field(max_length=320)
     name: str = Field(min_length=1, max_length=100)
     phone: Optional[str] = Field(default=None, max_length=32)
-    is_platform_admin: bool = False
-    membership: Optional[DashboardInitialMembershipRequest] = None
+    is_platform_admin: bool = Field(
+        default=False,
+        description=(
+            "⚠️ 이 창구는 관리자 계정 seed 전용으로 좁힐 예정이다. 일반 회원은 서비스가 "
+            "만들어주지 않는다 — 모바일 소셜 로그인(자가 가입) + 초대 코드 합류가 정식 경로다. "
+            "false 로 만드는 용법은 새로 쓰지 말 것."
+        ),
+        json_schema_extra={"deprecated": True},
+    )
+    membership: Optional[DashboardInitialMembershipRequest] = Field(
+        default=None,
+        description=(
+            "⚠️ 관리자 전용 좁히기와 함께 재검토 대상. 매장 소속을 붙이는 정식 경로는 초대다."
+        ),
+        json_schema_extra={"deprecated": True},
+    )
 
     @field_validator("email", mode="before")
     @classmethod
