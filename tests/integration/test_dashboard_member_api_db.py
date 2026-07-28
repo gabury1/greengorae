@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
+from uuid6 import uuid7
 
 from app.common.dependencies import (
     get_archive_dashboard_membership_usecase,
@@ -866,3 +867,49 @@ def test_list_also_normalizes_contact_formatting(db_client):
     assert response.status_code == 200, response.text
     phones = {item["id"]: item["phone"] for item in response.json()["data"]["items"]}
     assert phones[str(EXTRA_ID)] == "01099998888"
+
+
+def test_multi_store_member_gets_the_first_joined_store(db_client):
+    """활성 멤버십이 여럿이면 **가장 먼저 소속된 매장**의 세션을 준다.
+
+    래칫이다. 20260728_0001 로 "한 회원 = 활성 매장 1곳" 제약을 걷어내면서 활성 멤버십이 여럿일
+    수 있게 됐는데, 그때까지 이 조회는 `order_by` 없는 `limit(1)` 이라 **로그인할 때마다 다른
+    매장이 뽑힐 수 있었다.** 정렬을 지우거나 최근순으로 뒤집으면 이 테스트가 실패한다.
+
+    최근순이 아니라 처음순인 이유(은수 결정): 처음 들어간 곳이 그 사람의 주 매장이고, 겸직으로
+    매장이 하나 늘었다고 기존 사용자의 로그인 기본 화면이 옮겨가면 안 된다.
+    """
+    _, engine = db_client
+    with engine.begin() as conn:
+        # 두 번째 매장을 **먼저** 넣어 삽입 순서와 created_at 순서를 어긋나게 둔다 —
+        # 정렬이 실제로 created_at 을 보는지 확인하기 위해서다.
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status, created_at)
+                values (:id, :member_id, :store_id, 'staff', 'active', now() - interval '1 day')
+                """
+            ),
+            {"id": uuid7(), "member_id": EXTRA_ID, "store_id": STORE_2_ID},
+        )
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status, created_at)
+                values (:id, :member_id, :store_id, 'owner', 'active', now() - interval '3 day')
+                """
+            ),
+            {"id": uuid7(), "member_id": EXTRA_ID, "store_id": STORE_ID},
+        )
+
+    auth_engine = create_engine(DB_URL)
+    try:
+        repo = PostgresAuthRepository(sessionmaker(auth_engine))
+        context = repo.find_active_membership_context_by_member_id(EXTRA_ID)
+    finally:
+        auth_engine.dispose()
+
+    assert context is not None
+    # STORE_ID 가 3일 전, STORE_2_ID 가 1일 전 — 먼저 소속된 STORE_ID 가 나와야 한다.
+    assert context.store.id == STORE_ID
+    assert context.membership.store_role == "owner"

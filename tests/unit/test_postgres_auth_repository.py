@@ -849,3 +849,27 @@ class TestRefreshTokenLifecycle:
         sql, _ = session.calls[0]
         assert "refresh_tokens" in sql.lower()
         assert session.committed is True
+
+
+def test_membership_context_select_orders_by_first_joined_membership():
+    """활성 멤버십이 여럿일 때 뽑을 순서를 SQL 이 못박고 있는지 확인한다.
+
+    래칫이다. 20260728_0001 로 "한 회원 = 활성 매장 1곳" 제약을 걷어내면서 활성 멤버십이 여럿일
+    수 있게 됐는데, 그때까지 이 조회는 `order_by` 없는 `limit(1)` 이라 같은 회원이 로그인할 때마다
+    다른 매장 세션을 받을 수 있었다.
+
+    통합 테스트(`test_multi_store_member_gets_the_first_joined_store`)는 정렬 **방향**이 뒤집히는
+    것은 잡지만, 정렬을 통째로 지우면 운에 따라 통과한다 — 비결정이라 그렇다. 그래서 SQL 문자열
+    자체를 여기서 못박는다. 둘이 짝이다.
+    """
+    from app.core.adapters.outbound.persistence.postgres_auth_repository import (
+        _membership_context_select,
+    )
+
+    sql = _pg_sql(_membership_context_select(MEMBER_ID))
+
+    assert "order by" in sql, "정렬이 없으면 어느 매장이 뽑힐지 결정 불능이다"
+    order_clause = sql.split("order by", 1)[1]
+    assert "memberships.created_at" in order_clause
+    # asc 는 기본값이라 컴파일된 SQL 에 안 실린다 — desc 가 없다는 것으로 오름차순을 확인한다.
+    assert "desc" not in order_clause, "가장 먼저 소속된 매장이어야 한다(최근순 아님)"
