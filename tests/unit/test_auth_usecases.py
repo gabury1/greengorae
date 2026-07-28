@@ -35,6 +35,7 @@ from app.core.ports.external.auth_token import (
     JoinStoreTokenClaims,
     RefreshTokenClaims,
 )
+from app.core.domain.models.member.member import OauthProvider
 from app.core.ports.external.social_auth import SocialAccount, SocialCredential
 
 
@@ -168,17 +169,8 @@ class FakeAuthRepository:
         self.revoke_calls = []
         self.ensure_dev_context_calls = 0
 
-    def find_or_create_member_by_oauth(
-        self,
-        oauth_provider,
-        oauth_subject,
-        email_normalized,
-        name,
-        resolved_name,
-    ):
-        self.find_or_create_calls.append(
-            (oauth_provider, oauth_subject, email_normalized, name, resolved_name)
-        )
+    def find_or_create_member_by_oauth(self, member):
+        self.find_or_create_calls.append(member)
         return self.member_record
 
     def find_active_membership_context_by_member_id(self, member_id):
@@ -260,9 +252,13 @@ def test_social_login_with_active_membership_issues_session_tokens_and_persists_
             None,
         )
     ]
-    assert repo.find_or_create_calls == [
-        ("kakao", "oauth-subject-1", "member@example.com", "Tempio Member", "Tempio Member")
-    ]
+    # 저장소에는 판정이 끝난 엔티티가 건너간다 — 원시값을 미리 계산해 넘기지 않는다.
+    (registered,) = repo.find_or_create_calls
+    assert registered.oauth_provider is OauthProvider.KAKAO
+    assert registered.oauth_subject == "oauth-subject-1"
+    assert registered.email.value == "member@example.com"
+    assert registered.name == "Tempio Member"
+    assert registered.created_at == NOW
     assert repo.context_calls == [MEMBER_ID]
     assert result == {
         "member_id": str(MEMBER_ID),

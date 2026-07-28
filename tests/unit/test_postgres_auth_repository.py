@@ -46,6 +46,7 @@ from app.core.adapters.outbound.persistence.orm.member import MembershipRow
 from app.core.adapters.outbound.persistence import dev_seed
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
+from app.core.domain.models.member.member import Member
 from app.core.ports.repositories.auth_repository import AuthMembershipContext, AuthRefreshToken
 
 
@@ -258,6 +259,18 @@ def test_constructor_rejects_empty_invite_hash_secret():
     assert exc_info.value.error_code == AuthErrorCode.AUTH_CONFIG_NOT_READY
 
 
+def _registering(name, *, email, provider="kakao", subject="oauth-subject-1") -> Member:
+    """유즈케이스가 세워 넘기는 엔티티 — 저장소는 판정이 끝난 이것만 받는다."""
+    return Member.register(
+        id=MEMBER_ID,
+        oauth_provider=provider,
+        oauth_subject=subject,
+        name=name,
+        email=email,
+        now=NOW,
+    )
+
+
 class TestFindOrCreateMemberByOauth:
     """소셜 신원으로 회원을 찾고 없으면 등록하는 경로.
 
@@ -275,11 +288,7 @@ class TestFindOrCreateMemberByOauth:
         repo = _repo(session)
 
         member = repo.find_or_create_member_by_oauth(
-            oauth_provider="kakao",
-            oauth_subject="oauth-subject-1",
-            email_normalized="member@example.com",
-            name="provider 가 준 새 이름",
-            resolved_name="provider 가 준 새 이름",
+            _registering("provider 가 준 새 이름", email="member@example.com")
         )
 
         assert member.name == "Tempio Member"  # 기존 값이 이긴다
@@ -293,15 +302,11 @@ class TestFindOrCreateMemberByOauth:
         repo = _repo(session)
 
         member = repo.find_or_create_member_by_oauth(
-            oauth_provider="kakao",
-            oauth_subject="oauth-subject-1",
-            email_normalized="member@example.com",
-            name="Tempio Member",
-            resolved_name="Tempio Member",
+            _registering("Tempio Member", email="member@example.com")
         )
 
-        # id 는 엔티티가 새로 만든다(uuid7) — 미리 알 수 없으므로 실린 값으로 확인한다.
-        assert member.email == "member@example.com"
+        # 넘긴 엔티티가 그대로 돌아온다(이메일은 값객체로 정규화된 상태).
+        assert member.email.value == "member@example.com"
         assert member.name == "Tempio Member"
         insert_sql = _pg_sql(session.statements[2])
         assert "insert into members" in insert_sql
@@ -314,11 +319,7 @@ class TestFindOrCreateMemberByOauth:
         repo = _repo(session)
 
         member = repo.find_or_create_member_by_oauth(
-            oauth_provider="apple",
-            oauth_subject="apple-subject-no-email",
-            email_normalized=None,
-            name=None,
-            resolved_name="사용자",
+            _registering(None, email=None, provider="apple", subject="apple-subject-no-email")
         )
 
         assert member.email is None

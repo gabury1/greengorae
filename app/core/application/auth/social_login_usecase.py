@@ -2,6 +2,8 @@
 
 import logging
 
+from uuid6 import uuid7
+
 from app.common.clock import utc_now
 from app.core.application.auth.helpers.token_issuing import (
     ACCESS_TOKEN_TTL,
@@ -9,11 +11,10 @@ from app.core.application.auth.helpers.token_issuing import (
     REFRESH_TOKEN_TTL,
     issue_session_token_pair,
 )
+from app.core.domain.models.member.member import Member
 from app.core.domain.services.auth_service import (
     ensure_member_allowed,
     ensure_session_context_allowed,
-    normalize_email,
-    resolve_member_name,
 )
 from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.repositories.member_repository import MemberRepository
@@ -70,15 +71,18 @@ class SocialLoginUsecase:
                 provider_client_id=provider_client_id,
             )
         )
-        # 회원 확정의 도메인 규칙(정규화·claim 판정·기본 이름)은 여기(application)에서 적용하고,
-        # 저장소에는 그 결과값만 넘긴다 — 저장소가 도메인 policy 를 몰라도 되게 한다.
-        email_normalized = normalize_email(account.email)
+        # 회원을 어떻게 세울지는 엔티티가 안다 — 이름이 없으면 기본 이름, 이메일은 값객체가
+        # 정규화. 저장소에는 판정이 끝난 엔티티를 넘기고, 저장소는 찾고 저장하는 일만 한다.
+        # 이미 아는 신원이면 여기서 만든 엔티티는 버려지고 저장된 회원이 돌아온다.
         member = self.member_repository.find_or_create_member_by_oauth(
-            oauth_provider=account.provider,
-            oauth_subject=account.oauth_subject,
-            email_normalized=email_normalized,
-            name=account.display_name,
-            resolved_name=resolve_member_name(account.display_name),
+            Member.register(
+                id=uuid7(),
+                oauth_provider=account.provider,
+                oauth_subject=account.oauth_subject,
+                name=account.display_name,
+                email=account.email,
+                now=self.clock(),
+            )
         )
         ensure_member_allowed(member)
 

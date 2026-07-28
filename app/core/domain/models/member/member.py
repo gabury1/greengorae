@@ -13,6 +13,12 @@ from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from app.common.error import AppException, MemberErrorCode
 
 
+# provider 가 표시 이름을 안 줄 때 쓰는 기본 이름. 회원에게 이름이 없는 상태를 만들지 않는
+# 것이 규칙이라(컬럼도 NOT NULL) 이 값은 엔티티가 쥔다 — 전에는 도메인 서비스가 미리 계산해
+# 넘겼고, 그래서 "이름이 어떻게 정해지는가"가 회원 밖에 있었다.
+DEFAULT_MEMBER_NAME = "사용자"
+
+
 class Member(BaseModel):
     # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
     model_config = ConfigDict(validate_default=True, validate_assignment=True)
@@ -51,16 +57,23 @@ class Member(BaseModel):
         cls,
         *,
         id: UUID,
-        name: str,
         oauth_provider: OauthProvider | str,
         oauth_subject: str,
         now: datetime,
+        name: str | None = None,
         email: Email | str | None = None,
         phone: Phone | str | None = None,
     ) -> Member:
+        """소셜 신원으로 회원을 세운다.
+
+        `name` 이 없으면 기본 이름으로 채운다 — provider 가 표시 이름을 안 주는 경우가 있고,
+        이름 없는 회원은 만들지 않는다. 이 판정이 엔티티에 있는 이유는 "회원이 어떻게 생기는가"의
+        일부이기 때문이다(전에는 도메인 서비스가 미리 계산해 넘겨서, 저장소를 부르는 쪽마다
+        같은 규칙을 기억해야 했다).
+        """
         return cls(
             id=id,
-            name=name,
+            name=name or DEFAULT_MEMBER_NAME,
             oauth_provider=oauth_provider,
             oauth_subject=oauth_subject,
             email=email,

@@ -17,7 +17,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
-from app.common.clock import utc_now
 from app.common.error import AppException, AuthErrorCode, MemberErrorCode
 from app.core.adapters.outbound.persistence.member_clauses import usable_member
 from app.core.domain.models.member.member import Member
@@ -96,15 +95,8 @@ class PostgresMemberRepository:
         self.session_factory = session_factory
         self._invite_code_hash_secret = invite_code_hash_secret
 
-    def find_or_create_member_by_oauth(
-        self,
-        oauth_provider: str,
-        oauth_subject: str,
-        email_normalized: str | None,
-        name: str | None,
-        resolved_name: str,
-    ) -> AuthMember:
-        """소셜 신원으로 회원을 찾고, 없으면 등록한다.
+    def find_or_create_member_by_oauth(self, member: Member) -> Member:
+        """소셜 신원으로 회원을 찾고, 없으면 넘겨받은 엔티티를 저장한다.
 
         **아는 신원이면 아무것도 쓰지 않는다.** 전에는 `ON CONFLICT DO UPDATE` 로 매 로그인마다
         provider 가 준 이름·이메일을 `coalesce` 로 덮었는데, 그 갱신은 값보다 위험이 컸다 —
@@ -112,42 +104,44 @@ class PostgresMemberRepository:
         대시보드 경로(`_ensure_email_available`)와 달리 이메일 중복 검사가 없어 남의 이메일과
         같은 값을 조용히 써넣을 수 있었다(`members.email` 에 UNIQUE 인덱스가 없다).
         회원 프로필은 우리 것이고, provider 는 신원 확인만 한다.
-
-        등록은 `Member` 엔티티가 세운다 — 단건 CRUD 는 엔티티를 거친다(부품문서 Entity.md §3).
         """
         with write_tx(self.session_factory) as session:
             # 이메일 단위 직렬화. 같은 사람이 동시에 두 번 로그인할 때 회원이 둘 생기는 것을 막는다.
-            # 락 키에 lower() 를 유지하는 것은 호출측이 대소문자를 안 맞춰 넘겨도 같은 키로
-            # 직렬화되게 하기 위해서다.
-            if email_normalized:
+            # 락 키에 lower() 를 유지하는 것은 값객체가 이미 정규화했더라도 키 계산을 한 가지
+            # 형태로 못박아 두기 위해서다.
+            if member.email is not None:
                 session.execute(
-                    select(func.pg_advisory_xact_lock(func.hashtext(func.lower(email_normalized))))
+                    select(func.pg_advisory_xact_lock(func.hashtext(func.lower(member.email.value))))
                 )
 
-            # ① 이미 아는 신원인가(재로그인). 있으면 그대로 돌려준다.
-            known = self._find_member_by_identity(session, oauth_provider, oauth_subject)
+            # ① 이미 아는 신원인가(재로그인). 있으면 넘겨받은 엔티티는 버리고 저장된 쪽을 쓴다.
+            known = self._find_member_by_identity(session, member.oauth_provider.value, member.oauth_subject)
             if known is not None:
                 return known
 
-            # ② 처음 보는 신원 — 엔티티가 새 회원을 세운다.
-            member = Member.register(
-                id=uuid7(),
-                name=resolved_name,
-                oauth_provider=oauth_provider,
-                oauth_subject=oauth_subject,
-                email=email_normalized,
-                now=utc_now(),
-            )
+            # ② 처음 보는 신원 — 엔티티가 정한 값을 그대로 행에 옮긴다.
+            #    NOTE: 이 매핑은 `postgres_admin_member_repository._insert` 와 같은 표다.
+            #          저장소끼리 import 는 계약("Postgres 저장소 어댑터는 서로 무관하다")이 막아
+            #          지금은 두 벌로 둔다 — 공용 자리를 만들지는 별도 판단.
             inserted = (
                 session.execute(
                     pg_insert(MemberRow.__table__)
                     .values(
                         id=member.id,
-                        oauth_provider=member.oauth_provider.value,
-                        oauth_subject=member.oauth_subject,
                         email=member.email.value if member.email else None,
                         name=member.name,
+                        phone=member.phone.value if member.phone else None,
+                        birthdate=member.birthdate,
+                        gender=member.gender,
+                        region=member.region,
+                        oauth_provider=member.oauth_provider.value,
+                        oauth_subject=member.oauth_subject,
+                        is_platform_admin=member.is_platform_admin,
                         status=member.status.value,
+                        withdrawn_at=member.withdrawn_at,
+                        terms_agreed_at=member.terms_agreed_at,
+                        privacy_agreed_at=member.privacy_agreed_at,
+                        marketing_opt_in=member.marketing_opt_in,
                         created_at=member.created_at,
                         updated_at=member.updated_at,
                     )
@@ -161,12 +155,12 @@ class PostgresMemberRepository:
                 .first()
             )
             if inserted is None:
-                return self._find_member_by_identity(session, oauth_provider, oauth_subject)
-            return self._auth_member(member)
+                return self._find_member_by_identity(session, member.oauth_provider.value, member.oauth_subject)
+            return member
 
     @staticmethod
-    def _find_member_by_identity(session, oauth_provider: str, oauth_subject: str) -> AuthMember | None:
-        """(provider, subject) 로 회원을 찾아 엔티티를 거쳐 투영으로 돌려준다.
+    def _find_member_by_identity(session, oauth_provider: str, oauth_subject: str) -> Member | None:
+        """(provider, subject) 로 저장된 회원을 엔티티로 되살린다.
 
         행 전체를 읽는다 — 엔티티를 세우려면 전 필드가 필요하기 때문이다. 같은 행이라 페이지를
         더 읽지 않으므로 컬럼 몇 개를 더 가져오는 값은 사실상 없다.
@@ -181,21 +175,7 @@ class PostgresMemberRepository:
             .scalars()
             .first()
         )
-        if row is None:
-            return None
-        return PostgresMemberRepository._auth_member(Member.model_validate(row, from_attributes=True))
-
-    @staticmethod
-    def _auth_member(member: Member) -> AuthMember:
-        """엔티티에서 인증 경로가 쓰는 값만 골라 투영으로 옮긴다(Entity 부품 §6)."""
-        return AuthMember(
-            id=member.id,
-            email=member.email.value if member.email else None,
-            name=member.name,
-            oauth_provider=member.oauth_provider.value,
-            status=member.status.value,
-            withdrawn_at=member.withdrawn_at,
-        )
+        return None if row is None else Member.model_validate(row, from_attributes=True)
 
     def use_invitation_to_create_membership(
         self,

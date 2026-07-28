@@ -5,23 +5,26 @@ from typing import Protocol, runtime_checkable
 from uuid import UUID
 
 from app.core.domain.models.auth.read_models import (
-    AuthMember,
     AuthMembershipContext,
-    OAuthProvider,
     StoreRole,
 )
+from app.core.domain.models.member.member import Member
 
 
 @runtime_checkable
 class MemberRepository(Protocol):
-    def find_or_create_member_by_oauth(
-        self,
-        oauth_provider: OAuthProvider,
-        oauth_subject: str,
-        email_normalized: str | None,
-        name: str | None,
-        resolved_name: str,
-    ) -> AuthMember: ...
+    def find_or_create_member_by_oauth(self, member: Member) -> Member:
+        """소셜 신원(provider, subject)으로 회원을 찾고, 없으면 넘겨받은 엔티티를 저장한다.
+
+        **엔티티를 받고 엔티티를 돌려준다.** 전에는 원시값 다섯 개를 받았는데, 그러려면 부르는
+        쪽이 "이름이 없으면 기본값", "이메일은 정규화해서" 같은 회원 생성 규칙을 미리 적용해야
+        했다 — 규칙이 응용 층과 저장소에 반씩 걸쳐 있었다. 이제 엔티티가 그 판정을 마친 상태로
+        건너오고, 저장소는 찾고 저장하는 일만 한다.
+
+        이미 아는 신원이면 **넘겨받은 엔티티는 버리고 저장된 회원을 돌려준다.** 그래서 호출측이
+        만든 id·생성시각은 신규일 때만 쓰인다.
+        """
+        ...
 
     def use_invitation_to_create_membership(
         self,
