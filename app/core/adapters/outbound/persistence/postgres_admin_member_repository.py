@@ -216,9 +216,7 @@ class PostgresAdminMemberRepository:
             email=member.email.value if member.email else None,
             name=member.name,
             phone=member.phone.value if member.phone else None,
-            # pending 계정은 아직 실제 OAuth 연결 전이라 provider 를 노출하지 않는다
-            # (외부에 '연결됨'으로 오인되지 않게).
-            oauth_provider=None if member.is_oauth_pending() else member.oauth_provider.value,
+            oauth_provider=member.oauth_provider.value,
             is_platform_admin=member.is_platform_admin,
             status=member.status.value,
             withdrawn_at=member.withdrawn_at,

@@ -21,12 +21,9 @@ class FakeAdminAuthRepository:
     def __init__(
         self,
         existing_admin: DashboardSession | None = None,
-        pending_admin: DashboardSession | None = None,
     ):
         self.existing_admin = existing_admin
-        self.pending_admin = pending_admin
         self.subject_calls = []
-        self.pending_calls = []
 
     def find_active_dashboard_admin_by_subject(
         self,
@@ -35,15 +32,6 @@ class FakeAdminAuthRepository:
     ) -> DashboardSession | None:
         self.subject_calls.append((oauth_provider, oauth_subject))
         return self.existing_admin
-
-    def bind_pending_dashboard_admin_by_email(
-        self,
-        oauth_provider: str,
-        email: str,
-        oauth_subject: str,
-    ) -> DashboardSession | None:
-        self.pending_calls.append((oauth_provider, email, oauth_subject))
-        return self.pending_admin
 
 
 def test_verify_admin_returns_existing_platform_admin():
@@ -67,29 +55,6 @@ def test_verify_admin_returns_existing_platform_admin():
     assert result == admin
     assert verifier.calls == ["dashboard-token"]
     assert repo.subject_calls == [("google", "supabase-sub-1")]
-    assert repo.pending_calls == []
-
-
-def test_verify_admin_binds_pending_email_row_on_first_login():
-    claims = DashboardTokenClaims(
-        oauth_subject="supabase-sub-2",
-        email="admin@example.com",
-        email_verified=True,
-    )
-    admin = DashboardSession(
-        member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
-        email="admin@example.com",
-        is_platform_admin=True,
-    )
-    verifier = FakeAdminTokenVerifier(claims)
-    repo = FakeAdminAuthRepository(pending_admin=admin)
-    usecase = ResolveDashboardSessionUsecase(verifier, repo)
-
-    result = usecase.execute("dashboard-token")
-
-    assert result == admin
-    assert repo.subject_calls == [("google", "supabase-sub-2")]
-    assert repo.pending_calls == [("google", "admin@example.com", "supabase-sub-2")]
 
 
 def test_verify_admin_rejects_when_no_platform_admin_row_exists():
@@ -118,12 +83,7 @@ def test_verify_admin_rejects_unverified_email():
         email="admin@example.com",
         email_verified=False,
     )
-    pending = DashboardSession(
-        member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a69",
-        email="admin@example.com",
-        is_platform_admin=True,
-    )
-    repo = FakeAdminAuthRepository(pending_admin=pending)
+    repo = FakeAdminAuthRepository()
     usecase = ResolveDashboardSessionUsecase(FakeAdminTokenVerifier(claims), repo)
 
     with pytest.raises(AppException) as exc_info:
@@ -132,7 +92,6 @@ def test_verify_admin_rejects_unverified_email():
     assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_FORBIDDEN
     # 조회/승격 경로에 아예 진입하지 않았음을 확인 — 미검증 이메일이 차단선을 넘지 못한다.
     assert repo.subject_calls == []
-    assert repo.pending_calls == []
 
 
 def test_verify_admin_requires_bearer_token():

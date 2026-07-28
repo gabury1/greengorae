@@ -13,10 +13,6 @@ from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from app.common.error import AppException, MemberErrorCode
 
 
-# pending 계정의 oauth_subject 접두어 — 규약이 흩어지지 않게 한곳에 둔다.
-PENDING_SUBJECT_PREFIX = "pending:"
-
-
 class Member(BaseModel):
     # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
     model_config = ConfigDict(validate_default=True, validate_assignment=True)
@@ -73,23 +69,6 @@ class Member(BaseModel):
             updated_at=now,
         )
 
-    @staticmethod
-    def pending_subject_for(email: Email | str) -> str:
-        """이메일로부터 pending 계정의 oauth_subject 를 만든다(규약의 단일 소유자).
-
-        ⚠️ pending 계정을 **새로 만드는 경로는 없다**(2026-07-28, `POST /dashboard/users` 폐쇄).
-        그래도 남기는 이유는 프로덕션에 승격 대기 중인 pending 관리자 1행이 있고,
-        `postgres_admin_auth_repository.bind_pending_dashboard_admin_by_email` 이
-        `pending:<이메일>` 로 그 행을 찾기 때문이다. 대시보드에서 그 계정의 이메일을 고치면
-        subject 도 함께 움직여야 승격이 계속 성립한다(`change_profile` 이 이 함수를 부른다).
-        그 행이 승격되고 나면 이 규약도 함께 걷는다.
-        """
-        return f"{PENDING_SUBJECT_PREFIX}{Email.model_validate(email).value}"
-
-    def is_oauth_pending(self) -> bool:
-        """아직 소셜 로그인을 마치지 않은 계정인가."""
-        return self.oauth_subject.startswith(PENDING_SUBJECT_PREFIX)
-
     def change_profile(
         self,
         *,
@@ -116,10 +95,7 @@ class Member(BaseModel):
 
         for field, value in changed.items():
             setattr(self, field, value)
-        # pending 계정의 subject 는 이메일에서 파생된 값이라 함께 움직여야 한다.
-        # 인증을 마친 계정의 subject 는 provider 가 정한 고유 id 라 건드리지 않는다.
-        if "email" in changed and self.is_oauth_pending() and self.email is not None:
-            self.oauth_subject = self.pending_subject_for(self.email)
+        # `oauth_subject` 는 provider 가 정한 고유 id 라 프로필 수정과 무관하다.
         self.updated_at = now
 
     def grant_platform_admin(self, *, now: datetime) -> None:

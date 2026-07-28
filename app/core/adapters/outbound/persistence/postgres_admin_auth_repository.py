@@ -2,7 +2,6 @@
 
 핵심 책임:
 - OAuth (provider, subject)로 활성 platform admin 세션을 조회한다.
-- 최초 로그인 시 `pending:<email>` 자리표시 계정을 실제 oauth_subject로 승격(바인딩)한다.
 - dev 모드용으로 seed된 활성 admin 아무나 1명을 반환한다.
 
 주요 협력자:
@@ -10,12 +9,11 @@
 - 외부: container 소유의 단일 `sessionmaker`(DI로 주입받는 Postgres 세션 소스)
 """
 
-from sqlalchemy import Text, cast, func, select, update
+from sqlalchemy import Text, cast, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.adapters.outbound.persistence.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.member import MemberRow
-from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.external.dashboard_auth import DashboardSession
 
 
@@ -55,58 +53,9 @@ class PostgresAdminAuthRepository:
 
         return self._session_or_none(row)
 
-    def bind_pending_dashboard_admin_by_email(
-        self,
-        oauth_provider: str,
-        email: str,
-        oauth_subject: str,
-    ) -> DashboardSession | None:
-        # 관리자를 미리 email로 seed할 때 oauth_subject는 아직 모르므로
-        # `pending:<email>` 자리표시값을 넣어둔다. 최초 실제 로그인 시 이 값을
-        # 진짜 subject로 교체(승격)하는 것이 이 메서드의 목적.
-        pending_subject = f"pending:{email}"
-        # 서브쿼리로 대상 1행을 확정(order by created_at, limit 1)한 뒤
-        # 그 id만 update — 동명 pending 다수 시 가장 먼저 만든 하나만 바인딩.
-        #
-        # D-auth 판정(잔류·원자성): "가장 먼저 만든 pending 하나를 골라 그 자리에서
-        # 승격"이 SELECT와 UPDATE 두 문장이 아니라 서브쿼리 하나로 된 UPDATE 한
-        # 문장이다. 이걸 "먼저 조회 → 그 id로 별도 UPDATE" 두 왕복으로 도메인에
-        # 옮기면 조회와 갱신 사이에 그 row가 다른 요청에 의해 바뀌거나 없어질 수
-        # 있는 창이 열린다(TOCTOU) — 지금 형태는 그 창이 없다.
-        target_id = (
-            select(MemberRow.id)
-            .where(
-                MemberRow.oauth_provider == oauth_provider,
-                MemberRow.oauth_subject == pending_subject,
-                MemberRow.email == email,
-                MemberRow.is_platform_admin.is_(True),
-                usable_member(MemberRow),
-            )
-            .order_by(MemberRow.created_at.asc())
-            .limit(1)
-            .scalar_subquery()
-        )
-        with write_tx(self.session_factory) as session:
-            row = (
-                session.execute(
-                    update(MemberRow)
-                    .where(MemberRow.id == target_id)
-                    .values(oauth_subject=oauth_subject, updated_at=func.now())
-                    .returning(
-                        cast(MemberRow.id, Text).label("member_id"),
-                        MemberRow.email,
-                        MemberRow.is_platform_admin,
-                    )
-                )
-                .mappings()
-                .first()
-            )
-
-        return self._session_or_none(row)
-
     @staticmethod
     def _session_or_none(row) -> DashboardSession | None:
-        # DB row → 도메인 값객체 매핑 단일 지점. 세 조회 메서드가 공유하는
+        # DB row → 도메인 값객체 매핑 단일 지점. 두 조회 메서드가 공유하는
         # None 처리 규약(매칭 없음 = None)을 여기 한 곳에 모아둔다.
         if row is None:
             return None

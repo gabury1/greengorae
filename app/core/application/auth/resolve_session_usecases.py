@@ -123,7 +123,14 @@ class ResolveDashboardSessionUsecase:
         if not claims.email or not claims.email_verified:
             raise AppException(DashboardErrorCode.DASHBOARD_FORBIDDEN)
 
-        # 1차: 이미 바인딩된 admin을 oauth subject(안정적 고유 id)로 조회. 있으면 즉시 통과.
+        # 등록된 admin 을 oauth subject(안정적 고유 id)로 조회. 화이트리스트 방식이라,
+        # 유효한 토큰이라도 등록돼 있지 않으면 인가 거부(403)다 — 인증됨 ≠ 인가됨.
+        #
+        # 전에는 여기 2차로 "pending admin 을 이메일로 찾아 이번 subject 에 바인딩(최초 로그인
+        # 승격)"이 있었다. 그 승격이 찾던 `pending:<email>` 행을 만드는 경로가 사라졌고
+        # (`POST /dashboard/users` 폐쇄, 2026-07-28), 위 dev 우회 때문에 프로덕션에서 이 줄까지
+        # 도달한 적도 없어 함께 걷었다. 관리자 등록 방식은 Supabase 를 붙일 때 새로 정한다 —
+        # 회원 행을 미리 만들어 가짜 신원을 심는 대신 이메일 allowlist 쪽이 위조가 없다.
         admin = self.admin_repository.find_active_dashboard_admin_by_subject(
             "google",
             claims.oauth_subject,
@@ -131,14 +138,4 @@ class ResolveDashboardSessionUsecase:
         if admin is not None:
             return admin
 
-        # 2차: subject 매칭 실패 시, 사전 등록된 pending admin을 이메일로 찾아 이번 subject에 바인딩(최초 로그인 승격).
-        admin = self.admin_repository.bind_pending_dashboard_admin_by_email(
-            "google",
-            claims.email,
-            claims.oauth_subject,
-        )
-        if admin is not None:
-            return admin
-
-        # 유효 토큰이라도 등록/승격 대상이 아니면 인가 거부(403). 화이트리스트 방식.
         raise AppException(DashboardErrorCode.DASHBOARD_FORBIDDEN)

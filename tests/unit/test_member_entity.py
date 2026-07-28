@@ -182,67 +182,6 @@ class TestStatusTransitions:
             member.reinstate(now=LATER)
 
 
-class TestRegisterPending:
-    """관리자가 미리 만드는 계정 — 아직 소셜 로그인을 안 한 상태.
-
-    `oauth_subject` 를 `pending:<정규화된 이메일>` 로 표시해 "인증 전"임을 나타낸다. 규약을
-    엔티티가 쥐면 이메일이 바뀔 때 subject 를 어떻게 맞출지도 한 자리에서 답한다.
-
-    ⚠️ 이 계정을 **만드는 경로는 이제 없다**(2026-07-28). `POST /dashboard/users` 를 닫으면서
-    `Member.register_pending()` 도 걷어냈다 — 서비스는 회원을 만들어주지 않는다. 규약과
-    판정만 남긴 이유는 프로덕션에 이미 만들어진 pending 관리자 1행이 남아 있고,
-    `postgres_admin_auth_repository.bind_pending_dashboard_admin_by_email` 이 그 행을 첫
-    로그인에 승격시키기 때문이다. 그 경로까지 정리되면 이 규약도 함께 사라진다.
-    """
-
-    @staticmethod
-    def _pending(email: str) -> Member:
-        # 만드는 팩토리가 사라졌으므로 규약을 직접 써서 세운다.
-        return Member.register(
-            id=MEMBER_ID,
-            name="새 회원",
-            oauth_provider=OauthProvider.GOOGLE,
-            oauth_subject=Member.pending_subject_for(email),
-            email=email,
-            now=NOW,
-        )
-
-    def test_marks_subject_as_pending_with_normalized_email(self):
-        member = self._pending("  Owner@Example.COM ")
-
-        assert member.oauth_subject == "pending:owner@example.com"
-        assert member.email.value == "owner@example.com"
-        assert member.oauth_provider is OauthProvider.GOOGLE
-
-    def test_starts_active_and_not_admin(self):
-        member = self._pending("a@b.com")
-
-        assert member.status is MemberStatus.ACTIVE
-        assert member.is_platform_admin is False
-
-    def test_recognizes_itself_as_pending(self):
-        member = self._pending("a@b.com")
-        assert member.is_oauth_pending() is True
-
-    def test_completed_oauth_member_is_not_pending(self):
-        # 실제 소셜 로그인을 마친 계정은 provider 가 준 subject 를 갖는다.
-        assert _member().is_oauth_pending() is False
-
-    def test_pending_subject_follows_email_change(self):
-        """이메일을 고치면 subject 도 따라가야 한다 — 안 그러면 규약이 깨진다."""
-        member = self._pending("a@b.com")
-        member.change_profile(now=LATER, email="  New@Example.COM ")
-
-        assert member.oauth_subject == "pending:new@example.com"
-
-    def test_completed_member_keeps_subject_on_email_change(self):
-        # 인증을 마친 계정의 subject 는 provider 가 정한 고유 id 라 이메일과 무관하다.
-        member = _member()
-        member.change_profile(now=LATER, email="new@example.com")
-
-        assert member.oauth_subject == "google-subject-1"
-
-
 class TestPlatformAdminRights:
     """관리자 권한 부여·회수 — 프로필 수정과 다른 행위다.
 

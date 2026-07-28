@@ -55,19 +55,6 @@ class AdminAuthRepository(Protocol):
         """
         ...
 
-    # email로 초대된 pending 관리자를 처음 로그인 시 subject에 묶는다 — 최초 가입 경로.
-    def bind_pending_dashboard_admin_by_email(
-        self,
-        oauth_provider: str,
-        email: str,
-        oauth_subject: str,
-    ) -> DashboardSession | None:
-        """Returns:
-        `pending:<email>` 자리표시 subject로 대기 중인 platform admin·active·미탈퇴
-        행을 못 찾으면(이미 바인딩됐거나 애초에 없으면) None.
-        """
-        ...
-
     def find_any_active_dashboard_admin(self) -> DashboardSession | None:
         """dev 모드용 — 아무 활성 platform admin 1명 (seed된 admin).
 

@@ -10,8 +10,11 @@ from app.core.ports.contracts.token import AccessTokenClaims
 DEFAULT_MEMBER_NAME = "사용자"
 
 
-# 이메일 정규화 규칙 — 같은 이메일 판정(pending 계정 매칭)의 기준.
-# 앞뒤 공백 제거 + 소문자화. None(이메일 미제공)은 그대로 None.
+# 이메일 정규화 규칙 — 앞뒤 공백 제거 + 소문자화. None(이메일 미제공)은 그대로 None.
+#
+# TODO(Email 값객체로 흡수): `Email` 값객체의 `_normalize` 가 같은 규칙을 갖고 있다(두 소유자).
+#   호출부 3곳 중 대시보드 생성·수정 경로는 엔티티가 뒤에서 다시 정규화해 **이중 정규화**다.
+#   None 을 그대로 흘리는 계약만 값객체 쪽에서 정하면 이 함수는 사라진다.
 def normalize_email(email: str | None) -> str | None:
     return email.strip().lower() if email else None
 
