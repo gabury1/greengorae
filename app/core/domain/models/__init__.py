@@ -22,7 +22,7 @@ from app.core.domain.models.control.control_override import ControlOverride
 from app.core.domain.models.record import SensorReportRecord, CommandLog
 from app.core.domain.models.member.member import Member
 from app.core.domain.models.member.membership import Membership
-from app.core.domain.models.member.refresh_token import RefreshToken
+from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
