@@ -22,7 +22,6 @@ LATER = NOW + timedelta(days=1)
 def _granted(**overrides) -> Membership:
     """기본 부여 상태의 소속. 개별 필드는 overrides 로 덮는다."""
     defaults = dict(
-        id=uuid4(),
         member_id=uuid4(),
         store_id=uuid4(),
         role=StoreRole.STAFF,

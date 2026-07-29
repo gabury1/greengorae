@@ -117,24 +117,23 @@ class TestWhitelistIsGone:
 
 class TestRegister:
     def test_준비중_상태로_태어난다(self):
-        s = Store.register(id=uuid4(), name="새 매장", address="서울시", store_type="한식", now=NOW)
+        s = Store.register(name="새 매장", address="서울시", store_type="한식", now=NOW)
         assert s.status is StoreStatus.ONBOARDING
         assert s.is_controllable() is False
         # 다만 연결 키는 받을 수 있다 — 첫 점주가 합류해야 하므로.
         assert s.is_connectable() is True
 
     def test_생성시각과_수정시각이_같다(self):
-        s = Store.register(id=uuid4(), name="새 매장", address="서울시", store_type="한식", now=NOW)
+        s = Store.register(name="새 매장", address="서울시", store_type="한식", now=NOW)
         assert s.created_at == NOW and s.updated_at == NOW
 
     def test_지역은_생략할_수_있다(self):
         # 대시보드 생성 폼이 지역을 안 받는다 — 아직 안 채운 상태로 태어난다.
-        s = Store.register(id=uuid4(), name="새 매장", address="서울시", store_type="한식", now=NOW)
+        s = Store.register(name="새 매장", address="서울시", store_type="한식", now=NOW)
         assert s.region == ""
 
     def test_지역을_주면_그대로_담는다(self):
         s = Store.register(
-            id=uuid4(),
             name="새 매장",
             address="서울시",
             store_type="한식",
@@ -145,7 +144,7 @@ class TestRegister:
 
     def test_한번_채운_지역은_되돌릴_수_없다(self):
         # 생성 시 비어 있는 것과 채운 뒤 비우는 것은 다르다 — 후자만 막는다.
-        s = Store.register(id=uuid4(), name="새 매장", address="서울시", store_type="한식", now=NOW)
+        s = Store.register(name="새 매장", address="서울시", store_type="한식", now=NOW)
         s.change_profile(region="강남", now=LATER)
         with pytest.raises(AppException) as exc:
             s.change_profile(region="  ", now=LATER)
@@ -153,19 +152,18 @@ class TestRegister:
 
     def test_상호_주소_업종은_비울_수_없다(self):
         for field in ("name", "address", "store_type"):
-            kwargs = dict(id=uuid4(), name="새 매장", address="서울시", store_type="한식", now=NOW)
+            kwargs = dict(name="새 매장", address="서울시", store_type="한식", now=NOW)
             kwargs[field] = "  "
             with pytest.raises(AppException) as exc:
                 Store.register(**kwargs)
             assert exc.value.error_code is StoreErrorCode.STORE_PROFILE_FIELD_EMPTY
 
     def test_앞뒤_공백은_다듬는다(self):
-        s = Store.register(id=uuid4(), name="  새 매장  ", address=" 서울시 ", store_type="한식", now=NOW)
+        s = Store.register(name="  새 매장  ", address=" 서울시 ", store_type="한식", now=NOW)
         assert s.name == "새 매장" and s.address == "서울시"
 
     def test_면적을_함께_받을_수_있다(self):
         s = Store.register(
-            id=uuid4(),
             name="새 매장",
             address="서울시",
             store_type="한식",
@@ -177,7 +175,6 @@ class TestRegister:
     def test_면적이_0이하면_거부한다(self):
         with pytest.raises(AppException) as exc:
             Store.register(
-                id=uuid4(),
                 name="새 매장",
                 address="서울시",
                 store_type="한식",
@@ -219,7 +216,7 @@ class TestLengthLimits:
     def test_생성에도_같은_상한이_걸린다(self):
         # 생성만 느슨하면 상한을 넘는 매장이 태어나고, 그 뒤 수정할 때마다 걸린다.
         with pytest.raises(AppException) as exc:
-            Store.register(id=uuid4(), name="가" * 41, address="서울시", store_type="한식", now=NOW)
+            Store.register(name="가" * 41, address="서울시", store_type="한식", now=NOW)
         assert exc.value.error_code is StoreErrorCode.STORE_PROFILE_FIELD_TOO_LONG
 
     def test_공백을_다듬은_뒤_길이를_잰다(self):
@@ -260,7 +257,7 @@ class TestMinLengths:
 
     def test_생성에도_같은_최소가_걸린다(self):
         with pytest.raises(AppException) as exc:
-            Store.register(id=uuid4(), name="본", address="서울시 강남구", store_type="한식", now=NOW)
+            Store.register(name="본", address="서울시 강남구", store_type="한식", now=NOW)
         assert exc.value.error_code is StoreErrorCode.STORE_PROFILE_FIELD_TOO_SHORT
 
     def test_공백을_다듬은_뒤_길이를_잰다(self):

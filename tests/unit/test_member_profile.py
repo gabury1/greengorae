@@ -23,7 +23,6 @@ LATER = NOW + timedelta(days=1)
 
 def _member(**overrides) -> Member:
     defaults = dict(
-        id=uuid4(),
         oauth_provider=OauthProvider.KAKAO,
         oauth_subject="kakao-1",
         name="홍길동",

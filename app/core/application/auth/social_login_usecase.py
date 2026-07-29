@@ -2,7 +2,6 @@
 
 import logging
 
-from uuid6 import uuid7
 
 from app.common.clock import utc_now
 from app.common.error.app_exception import AppException
@@ -79,7 +78,6 @@ class SocialLoginUsecase:
 
         member = self.member_repository.find_or_create_member_by_oauth(
             Member.register(
-                id=uuid7(),
                 oauth_provider=account.provider,
                 oauth_subject=account.oauth_subject,
                 name=account.display_name,

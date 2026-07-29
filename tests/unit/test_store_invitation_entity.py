@@ -22,7 +22,6 @@ TTL = timedelta(days=7)
 def _issued(**overrides) -> StoreInvitation:
     """기본 발급 상태의 초대. 개별 필드는 overrides 로 덮는다."""
     defaults = dict(
-        id=uuid4(),
         store_id=uuid4(),
         code_hash="hash-1",
         role=StoreRole.OWNER,

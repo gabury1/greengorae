@@ -29,6 +29,7 @@ from typing import Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
+from uuid6 import uuid7
 
 from app.common.error import AppException, AuthErrorCode
 from app.core.domain.models.member.enums.store_role import StoreRole
@@ -56,7 +57,6 @@ class StoreInvitation(BaseModel):
     def issue(
         cls,
         *,
-        id: UUID,
         store_id: UUID,
         code_hash: str,
         role: StoreRole,
@@ -70,8 +70,10 @@ class StoreInvitation(BaseModel):
         발급 대상 매장이 초대를 낼 수 있는 상태인지는 여기서 보지 않는다 — 매장 엔티티에 걸친
         판정이라 도메인 서비스가 앞에서 건다.
 
+        식별자는 여기서 만든다 — 내부 PK 다. `code_hash` 는 반대로 받는다: 원본 키를 만들어
+        한 번만 노출하는 일이 이 타입 밖(호출자)에서 일어나기 때문이다.
+
         Args:
-            id: 초대 식별자.
             store_id: 이 초대로 합류할 매장.
             code_hash: 연결 키의 해시. 원본은 호출자가 한 번만 노출하고 버린다.
             role: 이 초대로 부여될 역할.
@@ -82,7 +84,7 @@ class StoreInvitation(BaseModel):
             열린 상태의 새 초대.
         """
         return cls(
-            id=id,
+            id=uuid7(),
             store_id=store_id,
             code_hash=code_hash,
             invite_role=role,

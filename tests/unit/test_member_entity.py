@@ -85,7 +85,6 @@ class TestRegister:
 
     def test_new_member_starts_active_and_not_withdrawn(self):
         member = Member.register(
-            id=MEMBER_ID,
             name="새 회원",
             oauth_provider="google",
             oauth_subject="google-subject-1",
@@ -97,7 +96,6 @@ class TestRegister:
 
     def test_stamps_both_timestamps_with_the_same_moment(self):
         member = Member.register(
-            id=MEMBER_ID,
             name="새 회원",
             oauth_provider="google",
             oauth_subject="google-subject-1",
@@ -108,7 +106,6 @@ class TestRegister:
 
     def test_contact_is_optional_and_narrowed_when_given(self):
         member = Member.register(
-            id=MEMBER_ID,
             name="새 회원",
             oauth_provider="google",
             oauth_subject="google-subject-1",
@@ -122,7 +119,6 @@ class TestRegister:
     def test_new_member_is_not_platform_admin_by_default(self):
         # 관리자 승격은 가입이 아니라 별도 행위다 — 가입 경로가 권한을 줄 수 있으면 안 된다.
         member = Member.register(
-            id=MEMBER_ID,
             name="새 회원",
             oauth_provider="google",
             oauth_subject="google-subject-1",

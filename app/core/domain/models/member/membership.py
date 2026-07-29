@@ -26,6 +26,7 @@ from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
+from uuid6 import uuid7
 
 from app.common.error import AppException, MemberErrorCode
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
@@ -49,7 +50,6 @@ class Membership(BaseModel):
     def grant(
         cls,
         *,
-        id: UUID,
         member_id: UUID,
         store_id: UUID,
         role: StoreRole,
@@ -60,8 +60,10 @@ class Membership(BaseModel):
         부여 가능 여부(회원이 쓸 수 있는 상태인가, 매장이 연결 가능한가)는 여기서 판정하지
         않는다 — 두 엔티티에 걸친 판정이라 도메인 서비스가 이미 걸렀다는 전제다.
 
+        식별자는 여기서 만든다 — 내부 PK 라 밖에서 정해 줄 이유가 없고, 인자로 받으면
+        엉뚱한 id(예: `member_id`)를 넣는 사고를 타입이 막지 못한다.
+
         Args:
-            id: 소속 식별자.
             member_id: 소속될 회원.
             store_id: 소속될 매장.
             role: 부여할 역할.
@@ -70,7 +72,7 @@ class Membership(BaseModel):
             활성 상태의 새 소속.
         """
         return cls(
-            id=id,
+            id=uuid7(),
             member_id=member_id,
             store_id=store_id,
             store_role=role,

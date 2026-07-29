@@ -9,6 +9,7 @@ from typing import ClassVar, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from uuid6 import uuid7
 
 from app.common.error import AppException, MemberErrorCode
 
@@ -69,7 +70,6 @@ class Member(BaseModel):
     def register(
         cls,
         *,
-        id: UUID,
         oauth_provider: OauthProvider | str,
         oauth_subject: str,
         now: datetime,
@@ -83,9 +83,13 @@ class Member(BaseModel):
         이름 없는 회원은 만들지 않는다. 이 판정이 엔티티에 있는 이유는 "회원이 어떻게 생기는가"의
         일부이기 때문이다(전에는 도메인 서비스가 미리 계산해 넘겨서, 저장소를 부르는 쪽마다
         같은 규칙을 기억해야 했다).
+
+        식별자는 여기서 만든다 — 내부 PK 라 밖에서 정해 줄 이유가 없고, 인자로 받으면 엉뚱한
+        id 를 넣는 사고를 타입이 막지 못한다. `RefreshToken` 만 예외로 id 를 받는데, 그 값이
+        JWT 페이로드의 `jti` 로 나가 토큰과 같아야 하기 때문이다.
         """
         return cls(
-            id=id,
+            id=uuid7(),
             name=cls._clean_name(name),
             oauth_provider=oauth_provider,
             oauth_subject=oauth_subject,

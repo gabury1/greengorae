@@ -262,7 +262,6 @@ def test_constructor_rejects_empty_invite_hash_secret():
 def _registering(name, *, email, provider="kakao", subject="oauth-subject-1") -> Member:
     """유즈케이스가 세워 넘기는 엔티티 — 저장소는 판정이 끝난 이것만 받는다."""
     return Member.register(
-        id=MEMBER_ID,
         oauth_provider=provider,
         oauth_subject=subject,
         name=name,
@@ -548,7 +547,6 @@ class TestUseInvitationToCreateMembership:
         assert exc_info.value is integrity_error
         assert len(session.calls) == 1
         assert session.committed is False
-
 
     def test_rejects_invalid_invite_without_context(self):
         session = FakeSession([FakeResult(value=None), FakeResult(value=None)])

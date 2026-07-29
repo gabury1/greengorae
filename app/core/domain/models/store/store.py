@@ -12,6 +12,7 @@ from typing import Any, ClassVar, Optional
 from uuid import UUID
 
 from pydantic import BaseModel
+from uuid6 import uuid7
 
 from app.common.error import AppException, StoreErrorCode
 from app.core.domain.models.store.enums.store_status import StoreStatus
@@ -107,7 +108,6 @@ class Store(BaseModel):
     def register(
         cls,
         *,
-        id: UUID,
         name: str,
         address: str,
         store_type: str,
@@ -128,8 +128,9 @@ class Store(BaseModel):
         태어난다("아직 안 채움"). 다만 한 번 채우면 `change_profile` 이 비우기를 막으므로
         되돌릴 수 없는 방향이다.
 
+        식별자는 여기서 만든다 — 내부 PK 라 밖에서 정해 줄 이유가 없다.
+
         Args:
-            id: 매장 식별자. 호출자가 만들어 넘긴다.
             name: 상호.
             address: 주소.
             store_type: 업종.
@@ -153,7 +154,7 @@ class Store(BaseModel):
         cleaned_region = cls._clean("region", region) if region and region.strip() else ""
 
         return cls(
-            id=id,
+            id=uuid7(),
             **trimmed,
             region=cleaned_region,
             status=StoreStatus.ONBOARDING,
