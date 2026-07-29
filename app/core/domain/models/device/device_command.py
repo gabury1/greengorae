@@ -182,16 +182,24 @@ class DeviceCommand(BaseModel):
     def mark_acked(self, *, now: datetime) -> None:
         """장치가 수신을 확인했음을 기록한다. **성공 종착이다.**
 
-        보낸 적 없는 명령은 확인받을 수 없다 — 저장 제약(`ACKED` 면 `sent_at` 필수)이 같은
-        말을 하고 있고, 엔티티가 그것을 저장 전에 건다.
+        ⚠️ **대기 상태에서 확인이 와도 받는다.** 처음에는 "보낸 적 없는 명령은 확인받을 수
+        없다"로 막았는데 현실과 안 맞았다 — 발행 직후 전송 마킹이 끝나기 전에 확인이 먼저
+        도착할 수 있고(`postgres_device_command_repository` 가 `PENDING`·`SENT` 를 모두
+        받아 왔다), 거기서 거부하면 그 명령은 영원히 대기로 남는다.
+
+        **확인이 왔다는 것 자체가 나갔다는 증거**이므로, 전송 시각이 비어 있으면 이때 채운다.
+        저장 제약(`ACKED` 면 `sent_at` 필수)도 그렇게 해야 지켜진다 — 그 위반이 실제 500
+        경로였다(격자 G-1).
 
         Args:
-            now: 확인 시각.
+            now: 확인 시각. 전송 시각이 비어 있으면 같은 값으로 채운다.
         Raises:
-            AppException: 전송 상태가 아니면 DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN.
+            AppException: 이미 끝난 명령이면 DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN.
         """
-        if self.status is not CommandStatus.SENT:
+        if self.is_settled():
             raise AppException(DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN)
+        if self.sent_at is None:
+            self.sent_at = now
         self.status = CommandStatus.ACKED
         self.acked_at = now
 

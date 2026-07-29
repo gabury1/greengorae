@@ -73,6 +73,13 @@ class DeviceErrorCode(BaseErrorCode):
         HTTPStatus.BAD_REQUEST,
         "같은 타입의 노드를 한 요청에 중복으로 페어링할 수 없습니다",
     )
+    # 그 에어컨의 그 타입 슬롯이 이미 찼다. 위(PAIR_DUPLICATE_NODE_TYPE)는 "한 요청 안의
+    # 중복"이고 이쪽은 "이미 저장된 것과의 충돌"이라 다른 상황이다.
+    # 저장 제약 `uq_nodes_active_aircon_type`(에어컨당 살아있는 노드는 타입별 1개)과 짝.
+    AIRCON_NODE_SLOT_TAKEN = (
+        HTTPStatus.CONFLICT,
+        "그 에어컨의 해당 타입 노드 슬롯이 이미 찼습니다",
+    )
     DASHBOARD_AIRCON_NAME_TAKEN = (HTTPStatus.CONFLICT, "이미 매장에서 사용 중인 에어컨 이름입니다")
     DASHBOARD_AIRCON_NOT_FOUND = (HTTPStatus.NOT_FOUND, "Dashboard 에어컨 제어 대상을 찾을 수 없습니다")
     DASHBOARD_INVALID_CONTROL_PAYLOAD = (HTTPStatus.BAD_REQUEST, "유효하지 않은 Dashboard 제어 payload입니다")

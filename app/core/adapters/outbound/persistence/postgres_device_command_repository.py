@@ -21,8 +21,6 @@ from uuid6 import uuid7
 
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.adapters.outbound.persistence.orm.control import (
-    ControlDecisionRow,
-    DashboardAcControlRequestRow,
     DeviceCommandRow,
 )
 from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow, NodeRow
@@ -61,6 +59,13 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         values: dict = {"status": status}
         if status == "ACKED":
             values["acked_at"] = func.now()
+            # 🔴 전송 시각이 비어 있으면 함께 채운다(격자 G-1). 아래 WHERE 가 `PENDING` 도
+            # 받으므로, 전송 마킹 전에 ACK 가 먼저 도착하면 `sent_at` 이 NULL 인 채 ACKED 가
+            # 되어 `ck_device_commands_sent_at` 위반 → 500 이었다. 확인이 왔다는 것 자체가
+            # 나갔다는 증거이므로 그 시각을 전송 시각으로 삼는다.
+            # ⚠️ 같은 규칙을 `DeviceCommand.mark_acked` 가 이미 진다 — 배선 전환으로 이 경로가
+            # 엔티티를 거치게 되면 여기 분기는 사라진다.
+            values["sent_at"] = func.coalesce(device_commands.c.sent_at, func.now())
         if error_message is not None:
             values["error_message"] = error_message
         with write_tx(self.session_factory) as session:
@@ -86,13 +91,11 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         aircons = AirconRow.__table__
         nodes = NodeRow.__table__
         hubs = HubRow.__table__
-        control_decisions = ControlDecisionRow.__table__
 
         direct_aircon = aircons.alias("direct_aircon")
         target_node = nodes.alias("target_node")
         node_aircon = aircons.alias("node_aircon")
         target_hub = hubs.alias("target_hub")
-        decision = control_decisions.alias("decision")
 
         with self.session_factory() as session:
             store_exists = session.execute(select(exists().where(stores.c.id == store_id))).scalar_one()
@@ -136,14 +139,12 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
                         .outerjoin(target_node, target_node.c.id == device_commands.c.node_id)
                         .outerjoin(node_aircon, node_aircon.c.id == target_node.c.aircon_id)
                         .outerjoin(target_hub, target_hub.c.id == device_commands.c.hub_id)
-                        .outerjoin(decision, decision.c.id == device_commands.c.decision_id)
                     )
                     .where(
                         or_(
                             direct_aircon.c.store_id == store_id,
                             node_aircon.c.store_id == store_id,
                             target_hub.c.store_id == store_id,
-                            decision.c.store_id == store_id,
                         )
                     )
                     .order_by(device_commands.c.created_at.desc(), device_commands.c.id.desc())
@@ -238,20 +239,15 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
             # 오프라인/삭제)다 — usecase가 던지는 것과 동일 코드로 맞춘다.
             raise AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND)
 
-        dashboard_ac_control_requests = DashboardAcControlRequestRow.__table__
         device_commands = DeviceCommandRow.__table__
+        # control_request_id는 저장하지 않고 발급만 한다 — 응답 계약(dashboard_response의
+        # control_request_id)을 유지하되, 뒷받침하던 dashboard_ac_control_requests 테이블은
+        # 20260727_0002에서 걷었다. 그 테이블을 읽는 엔드포인트가 애초에 0개라 이 id로
+        # 조회할 수 있는 것이 처음부터 없었다 — 즉 저장을 멈춰도 관측 가능한 차이가 없다.
+        # 필드 자체를 응답에서 빼는 건 FE 동시 수정이 필요한 별건이다.
         control_request_id = uuid7()
         command_id = uuid7()
         with write_tx(self.session_factory) as session:
-            session.execute(
-                insert(dashboard_ac_control_requests).values(
-                    id=control_request_id,
-                    store_id=store_id,
-                    aircon_id=aircon_id,
-                    member_id=member_id,
-                    payload=payload,
-                )
-            )
             session.execute(
                 insert(device_commands).values(
                     id=command_id,

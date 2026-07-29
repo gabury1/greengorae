@@ -74,12 +74,21 @@ class TestMarkAcked:
         assert cmd.acked_at == LATER
         assert cmd.is_settled() is True
 
-    def test_보내지_않았으면_거부한다(self):
-        # DB CHECK 가 "ACKED 면 sent_at 필수"를 강제한다 — 엔티티가 같은 규칙을 먼저 건다.
+    def test_대기중에_확인이_와도_받고_전송시각을_채운다(self):
+        # 발행 직후 전송 마킹 전에 확인이 먼저 도착할 수 있다. 거부하면 그 명령이 영원히
+        # 대기로 남는다 — 확인이 왔다는 것 자체가 나갔다는 증거다(격자 G-1).
         cmd = _issued()
-        with pytest.raises(AppException) as exc:
-            cmd.mark_acked(now=LATER)
-        assert exc.value.error_code is DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN
+        cmd.mark_acked(now=LATER)
+        assert cmd.status is CommandStatus.ACKED
+        assert cmd.acked_at == LATER
+        # DB CHECK 가 "ACKED 면 sent_at 필수"를 요구한다 — 비어 있으면 이때 채운다.
+        assert cmd.sent_at == LATER
+
+    def test_이미_보낸_것은_전송시각을_덮지_않는다(self):
+        cmd = _issued()
+        cmd.mark_sent(now=NOW)
+        cmd.mark_acked(now=LATER)
+        assert cmd.sent_at == NOW and cmd.acked_at == LATER
 
     def test_이미_끝난_것은_거부한다(self):
         cmd = _issued()

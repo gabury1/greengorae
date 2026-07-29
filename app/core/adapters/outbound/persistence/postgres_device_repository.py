@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import delete, func, insert, or_, select, update
+from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
@@ -20,9 +20,7 @@ from app.core.adapters.outbound.persistence.orm.device import (
     NodeRow,
 )
 from app.core.adapters.outbound.persistence.orm.control import (
-    ControlDecisionRow,
     ControlPolicyRow,
-    DashboardAcControlRequestRow,
     DeviceCommandRow,
 )
 from app.core.adapters.outbound.persistence.write_tx import write_tx
@@ -323,11 +321,10 @@ class PostgresDeviceRepository(DeviceRepository):
         """에어컨 hard delete.
 
         합의된 의미론(docs/api/dashboard-api.md): 노드 해제 후 레코드 hard delete.
-        FK(NO ACTION)가 걸린 제어 흔적(명령/판단/제어요청/정책)을 같은 트랜잭션에서
+        FK(NO ACTION)가 걸린 제어 흔적(명령/판단/정책)을 같은 트랜잭션에서
         먼저 정리해야 한다 — 안 하면 명령 이력이 생긴 에어컨은 FK 위반으로 500.
 
-        control 테이블(device_commands/control_decisions/dashboard_ac_control_requests/
-        control_policies)은 다른 바운디드 컨텍스트 소유지만, "session=메서드" 경계
+        control 테이블(device_commands/control_policies)은 다른 바운디드 컨텍스트 소유지만, "session=메서드" 경계
         아래서 원자 삭제를 보장하려면 이 한 트랜잭션 안에서 함께 정리해야 한다(별도
         control 저장소로 분리하면 트랜잭션이 쪼개져 원자성이 깨진다). 표현 방식만
         raw SQL → orm/control.py에 이미 매핑된 control 엔티티 기반 Core `delete()`로
@@ -349,33 +346,19 @@ class PostgresDeviceRepository(DeviceRepository):
         #   DROP 됐다(qp 상태저장 테이블 3개 철거). 그래서 aircons.id 를 참조하는
         #   live FK 는 6개가 아니라 5개다. 실측(pg_constraint, head 적용 DB):
         #     nodes                          ← usecase 가 unpair_all 로 선해제
-        #     control_policies               ┐
-        #     control_decisions              │ 여기서 지우는 4개
-        #     device_commands                │
-        #     dashboard_ac_control_requests  ┘
+        #     control_policies               ┐ 여기서 지우는 2개
+        #     device_commands                ┘
+        #   (dashboard_ac_control_requests 는 20260727_0002 에서 테이블째 걷혔다 —
+        #    live FK 는 이제 4개다.)
         #   TG-159 존 영향도 기능이 되살아나면 그때 다시 세야 한다.
         #   원문은 지우지 않는다 — "왜 그때 불완전하다고 판단했는지"가 사라지면
         #   같은 질문을 또 하게 된다.
         aircons = AirconRow.__table__
         commands = DeviceCommandRow.__table__
-        decisions = ControlDecisionRow.__table__
-        requests = DashboardAcControlRequestRow.__table__
         policies = ControlPolicyRow.__table__
         with write_tx(self.session_factory) as session:
-            # 삭제 순서가 곧 FK 의존 순서 — 자식(commands)→판단→요청→정책→부모(aircons).
-            # device_commands는 aircon_id 직접 참조 + decision 경유 참조 둘 다 끊어야 한다.
-            session.execute(
-                delete(commands).where(
-                    or_(
-                        commands.c.aircon_id == aircon_id,
-                        commands.c.decision_id.in_(
-                            select(decisions.c.id).where(decisions.c.aircon_id == aircon_id)
-                        ),
-                    )
-                )
-            )
-            session.execute(delete(decisions).where(decisions.c.aircon_id == aircon_id))
-            session.execute(delete(requests).where(requests.c.aircon_id == aircon_id))
+            # 삭제 순서가 곧 FK 의존 순서 — 자식(commands)→정책→부모(aircons).
+            session.execute(delete(commands).where(commands.c.aircon_id == aircon_id))
             session.execute(delete(policies).where(policies.c.aircon_id == aircon_id))
             result = session.execute(delete(aircons).where(aircons.c.id == aircon_id))
         return result.rowcount > 0
@@ -510,13 +493,23 @@ class PostgresDeviceRepository(DeviceRepository):
 
     def update_node_aircon(self, node_id: UUID, aircon_id: Optional[UUID]) -> None:
         nodes = NodeRow.__table__
-        with write_tx(self.session_factory) as session:
-            session.execute(
-                update(nodes)
-                .where(nodes.c.id == node_id)
-                # aircon_id=None이면 노드 매핑 해제(NULL) — 미할당 풀로 되돌림.
-                .values(aircon_id=aircon_id, updated_at=func.now())
-            )
+        try:
+            with write_tx(self.session_factory) as session:
+                session.execute(
+                    update(nodes)
+                    .where(nodes.c.id == node_id)
+                    # aircon_id=None이면 노드 매핑 해제(NULL) — 미할당 풀로 되돌림.
+                    .values(aircon_id=aircon_id, updated_at=func.now())
+                )
+        except IntegrityError as exc:
+            # 🔴 격자 G-2: `uq_nodes_active_aircon_type`(에어컨당 살아있는 노드는 타입별 1개)
+            # 위반을 안 잡아 500 이 나가고 있었다. 정상 경로는 usecase 가 `unpair_slot` 으로
+            # 슬롯을 먼저 비우지만, 그 조회와 이 UPDATE 사이에 다른 요청이 끼면(TOCTOU)
+            # 둘 다 붙어 제약이 걸린다 — 경쟁을 막는 것은 DB 이고, 여기서는 그 사실을
+            # 도메인 실패로 번역만 한다.
+            if "uq_nodes_active_aircon_type" in str(exc.orig):
+                raise AppException(DeviceErrorCode.AIRCON_NODE_SLOT_TAKEN) from exc
+            raise
 
     def clear_nodes_by_aircon(self, aircon_id: UUID) -> int:
         nodes = NodeRow.__table__
