@@ -1,6 +1,12 @@
-"""멤버십 컨텍스트로부터 MobileSession 값객체와 auth/me 응답 페이로드를 조립하는 헬퍼."""
+"""application · Helper — 멤버십 컨텍스트로부터 세션 관련 값을 조립한다.
+
+발급 흐름 셋(소셜 로그인·매장 합류·개발용 발급)이 나눠 쓰는 조립만 담는다. 판정은 없다 —
+"이 세션을 열어도 되는가"는 도메인 서비스가 이미 걸렀고, 여기서는 통과한 컨텍스트를 모양으로
+옮겨 담기만 한다.
+"""
 
 from app.core.domain.models.auth.values.session import MobileSession
+from app.core.ports.contracts.session import SessionIssued, SessionTokens
 from app.core.ports.repositories.auth_repository import AuthMembershipContext
 
 
@@ -32,6 +38,28 @@ def auth_me_data(context: AuthMembershipContext) -> dict:
 # 멤버십 컨텍스트로부터 MobileSession 값객체를 조립하는 팩토리.
 # 신원 필드(member_id/store_id/store_role)와 화면용 auth_me_data 를 한데 묶어,
 # 이후 유스케이스·라우터가 MobileSession 하나만 들고 다니면 되게 만든다.
+def session_issued(context: AuthMembershipContext, tokens: SessionTokens) -> SessionIssued:
+    """발행된 토큰쌍에 컨텍스트의 신원·매장을 얹어 채널 밖으로 나갈 결과를 만든다.
+
+    도메인 발급기는 컨텍스트를 쥐지 않아 토큰 문자열만 돌려준다. 그 두 조각을 합치는 일이
+    발급 흐름 셋에 똑같이 필요해서 여기 모았다 — 각자 적으면 어느 필드를 싣는지가 갈린다.
+
+    Args:
+        context: 세션 허용 판정을 이미 통과한 멤버십 컨텍스트.
+        tokens: 도메인 발급기가 만든 access/refresh 토큰쌍.
+    Returns:
+        라우터가 응답 본문으로 옮길 결과.
+    """
+    return SessionIssued(
+        member_id=context.member.id,
+        store_id=context.store.id,
+        store_role=context.membership.store_role,
+        membership_status=context.membership.status,
+        access_token=tokens.access_token,
+        refresh_token=tokens.refresh_token,
+    )
+
+
 def build_current_session(context: AuthMembershipContext) -> MobileSession:
     """멤버십 컨텍스트에서 신원 필드 + auth/me 페이로드를 묶어 MobileSession 을 만든다."""
     return MobileSession(

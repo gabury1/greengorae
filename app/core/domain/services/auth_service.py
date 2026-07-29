@@ -31,9 +31,9 @@ from app.core.domain.models.member.member import Member, is_usable_state
 from app.common.error import AppException, AuthErrorCode
 from app.core.domain.models.auth.read_models import AuthMember, AuthMembershipContext
 from app.core.ports.contracts.session import (
-    SessionIssued,
-    StoreJoinRequired,
-    TokenIssueResult,
+    SessionTokens,
+    StoreJoinToken,
+    TokenGrant,
 )
 from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.external.auth_token import (
@@ -100,16 +100,11 @@ REFRESH_TOKEN_TTL = timedelta(days=60)
 JOIN_STORE_TOKEN_TTL = timedelta(minutes=10)
 
 
-# `issue_tokens` 의 내부 단계 — access·refresh 토큰쌍을 발급한다. 밖에서 부르지 않는다.
+# 세션 토큰쌍을 만들고 refresh id 를 남긴다 — `grant_session` 의 내부 단계.
 # 흐름: ①access/refresh 클레임 구성(now+TTL 로 만료 산정) ②TokenIssuer 포트로 각 토큰 서명
 #       ③refresh 토큰 id 를 AuthRepository 에 저장(이후 회전·폐기 검증의 근거) ④두 토큰 반환.
 # now·token_id_factory·TTL 을 전부 인자로 받아 부작용(시간·랜덤)을 바깥에서 통제 →
 # 테스트에서 결정적으로 재현 가능. 인프라는 두 포트를 통해서만 닿는다(어댑터/JWT 라이브러리 모름).
-#
-# TODO(재발급 경로의 중복): `refresh_token_usecase` 가 이 함수를 쓰지 않고 같은 클레임 조립을
-#   손으로 반복한다(`AccessTokenClaims`+`RefreshTokenClaims` 구성이 두 벌). 다른 점은 저장이
-#   `create_refresh_token` 이냐 `rotate_refresh_token` 이냐 하나뿐이다. TTL·만료 산정 규칙이
-#   바뀌면 두 곳을 다 고쳐야 한다.
 def _issue_session_token_pair(
     repository: AuthRepository,
     token_issuer: TokenIssuer,
@@ -118,8 +113,15 @@ def _issue_session_token_pair(
     token_id_factory: Callable[[], UUID] | None = uuid4,
     access_token_ttl: timedelta = ACCESS_TOKEN_TTL,
     refresh_token_ttl: timedelta = REFRESH_TOKEN_TTL,
-) -> tuple[str, str]:
-    """access·refresh 토큰쌍을 발급하고 refresh id 를 저장한 뒤 (access, refresh) 를 반환한다."""
+    rotate_from: UUID | None = None,
+) -> SessionTokens:
+    """access·refresh 토큰쌍을 발급하고 refresh id 를 저장한 뒤 돌려준다.
+
+    `rotate_from` 을 주면 그 refresh 토큰을 **폐기하며** 새 것으로 교체한다(재발급 경로).
+    새로 만드는 것과 교체하는 것을 가르는 이유는 재사용 탐지 때문이다 — 옛 토큰이 살아 있으면
+    탈취된 refresh 를 영원히 쓸 수 있다. 교체는 조건부 UPDATE 한 문장(원자적 CAS)이라
+    "조회 후 검사" 사이의 창이 없다.
+    """
     # 호출측이 token_id_factory=None 을 넘겨도 안전하도록 uuid4 로 복구(기본 인자 우회 방어).
     token_id_factory = token_id_factory or uuid4
     access_claims = AccessTokenClaims(
@@ -133,65 +135,45 @@ def _issue_session_token_pair(
         member_id=context.member.id,
         expires_at=now + refresh_token_ttl,
     )
-    access_token = token_issuer.issue_access_token(access_claims)
-    refresh_token = token_issuer.issue_refresh_token(refresh_claims)
-    # refresh 토큰 id 를 저장소에 남겨야 이후 재발급/폐기 검증이 가능(회전·무효화의 근거).
-    repository.create_refresh_token(
-        refresh_claims.token_id,
-        refresh_claims.member_id,
-        refresh_claims.expires_at,
+    if rotate_from is None:
+        repository.create_refresh_token(
+            refresh_claims.token_id, refresh_claims.member_id, refresh_claims.expires_at
+        )
+    else:
+        repository.rotate_refresh_token(
+            rotate_from, refresh_claims.token_id, refresh_claims.member_id, refresh_claims.expires_at
+        )
+    return SessionTokens(
+        access_token=token_issuer.issue_access_token(access_claims),
+        refresh_token=token_issuer.issue_refresh_token(refresh_claims),
     )
-    return access_token, refresh_token
 
 
 
-# 토큰 발급의 단일 진입점 — "회원 id 를 주면 지금 줄 수 있는 것을 준다".
+# 발급 진입점 둘 — 부르는 쪽이 "매장 소속이 없을 수 있는가"에 따라 고른다.
 #
-# 세 유스케이스(소셜 로그인·매장 가입·개발용 발급)가 각자 "검증 → 발급 → 응답 조립"을 반복하고
-# 있었고, 조립한 모양이 서로 달랐다(4키/8키). 같은 개념을 세 곳이 다르게 표현하던 것을 여기로 모은다.
+#   grant_session   소속을 전제한다. 없으면 예외 (매장 가입 직후·개발용 발급·재발급)
+#   grant_tokens    소속이 없을 수 있다. 그러면 가입 토큰 (소셜 로그인)
 #
-# store_id 를 받는 이유: 오늘(20260728_0001) "한 회원 = 활성 매장 1곳" 제약을 걷어내 활성 멤버십이
-# 여러 개일 수 있다. 어느 매장인지 아는 호출자(매장 가입 직후 등)는 반드시 지정해야 한다 —
-# 안 그러면 방금 가입한 매장이 아닌 다른 매장 세션이 나올 수 있다.
-def issue_tokens(
+# 둘로 가른 이유: 전에는 union 하나만 있어서, 소속이 확실한 호출부 셋이 "여기 올 수 없다"는
+# 죽은 분기를 각자 써야 했다. 갈래가 진짜로 필요한 곳은 소셜 로그인 하나뿐이다.
+#
+# 조회도 조립도 하지 않는다. context 는 부르는 쪽이 쥐어 주고, 결과를 어떤 모양에 담을지도
+# 부르는 쪽이 정한다 — 여기서는 **무엇을 줄지 정하고 그것을 만드는 일**만 한다.
+def grant_session(
     repository: AuthRepository,
     token_issuer: TokenIssuer,
-    member_id: UUID,
+    context: AuthMembershipContext | None,
     *,
     now: datetime,
-    store_id: UUID | None = None,
-    context: AuthMembershipContext | None = None,
+    rotate_from: UUID | None = None,
     token_id_factory: Callable[[], UUID] | None = uuid4,
     access_token_ttl: timedelta = ACCESS_TOKEN_TTL,
     refresh_token_ttl: timedelta = REFRESH_TOKEN_TTL,
-    join_store_token_ttl: timedelta = JOIN_STORE_TOKEN_TTL,
-) -> TokenIssueResult:
-    """회원에게 지금 줄 수 있는 토큰을 발급한다.
-
-    Args:
-        store_id: 지정하면 그 매장 세션. 생략하면 활성 멤버십 중에서 고른다.
-        context: 이미 손에 쥔 컨텍스트가 있으면 넘긴다(매장 가입 직후 등) — 재조회를 아낀다.
-    """
-    if context is None:
-        context = (
-            repository.find_active_membership_context_by_member_id_and_store_id(member_id, store_id)
-            if store_id is not None
-            else repository.find_active_membership_context_by_member_id(member_id)
-        )
-
-    # 매장 소속이 없으면 세션이 성립하지 않는다 — `AccessTokenClaims` 가 store_id·store_role 을
-    # 필수로 요구한다. 오류가 아니라 가입이 선행되어야 하는 단계라, 예외 대신 가입 토큰을 준다.
-    # (소속이 **있는데** 쓸 수 없는 경우는 아래 ensure_session_context_allowed 가 예외로 접는다.)
-    if context is None:
-        return StoreJoinRequired(
-            member_id=member_id,
-            join_store_token=token_issuer.issue_join_store_token(
-                JoinStoreTokenClaims(member_id=member_id, expires_at=now + join_store_token_ttl)
-            ),
-        )
-
+) -> SessionTokens:
+    """세션 토큰쌍을 발급한다. 매장 소속이 없으면 예외 — 이 경로는 소속을 전제한다."""
     allowed = ensure_session_context_allowed(context)
-    access_token, refresh_token = _issue_session_token_pair(
+    return _issue_session_token_pair(
         repository,
         token_issuer,
         allowed,
@@ -199,12 +181,40 @@ def issue_tokens(
         token_id_factory,
         access_token_ttl,
         refresh_token_ttl,
+        rotate_from=rotate_from,
     )
-    return SessionIssued(
-        member_id=allowed.member.id,
-        store_id=allowed.store.id,
-        store_role=allowed.membership.store_role,
-        membership_status=allowed.membership.status,
-        access_token=access_token,
-        refresh_token=refresh_token,
+
+
+def grant_tokens(
+    repository: AuthRepository,
+    token_issuer: TokenIssuer,
+    member_id: UUID,
+    context: AuthMembershipContext | None,
+    *,
+    now: datetime,
+    token_id_factory: Callable[[], UUID] | None = uuid4,
+    access_token_ttl: timedelta = ACCESS_TOKEN_TTL,
+    refresh_token_ttl: timedelta = REFRESH_TOKEN_TTL,
+    join_store_token_ttl: timedelta = JOIN_STORE_TOKEN_TTL,
+) -> TokenGrant:
+    """이 회원에게 무엇을 줄지 정하고 발행한다 — 세션이냐, 매장 가입 유도냐.
+
+    세션은 (회원, 매장, 역할) 삼중항이라 매장 소속 없이는 성립하지 않는다(`AccessTokenClaims`
+    가 `store_id`·`store_role` 을 필수로 요구한다). 다만 "아직 소속이 없다"와 "소속이 잘못됐다"는
+    다르다 — 전자는 가입하면 풀리므로 가입 토큰을 주고, 후자(정지·보관·비활성 매장)는 거부다.
+    """
+    if context is None:
+        return StoreJoinToken(
+            join_store_token=token_issuer.issue_join_store_token(
+                JoinStoreTokenClaims(member_id=member_id, expires_at=now + join_store_token_ttl)
+            )
+        )
+    return grant_session(
+        repository,
+        token_issuer,
+        context,
+        now=now,
+        token_id_factory=token_id_factory,
+        access_token_ttl=access_token_ttl,
+        refresh_token_ttl=refresh_token_ttl,
     )

@@ -7,15 +7,14 @@
   - 포트 MemberRepository: 초대코드로 멤버십 생성(use_invitation_to_create_membership).
   - 포트 AuthRepository: 리프레시 토큰 저장(발급 헬퍼 내부).
   - 포트 TokenIssuer/TokenVerifier: 조인 토큰 검증 및 세션 토큰 서명.
-  - domain/services/auth_service.issue_tokens: 세션 허용 판정·토큰 발급·리프레시 저장 위임.
+  - domain/services/auth_service.grant_session: 세션 허용 판정·토큰 발급·리프레시 저장 위임.
 """
 
 import logging
 
 from app.common.clock import utc_now
-from app.common.error import AppException, AuthErrorCode
-from app.core.domain.services.auth_service import ACCESS_TOKEN_TTL, REFRESH_TOKEN_TTL, issue_tokens
-from app.core.ports.contracts.session import StoreJoinRequired
+from app.core.application.auth.helpers.session_builder import session_issued
+from app.core.domain.services.auth_service import ACCESS_TOKEN_TTL, REFRESH_TOKEN_TTL, grant_session
 from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.repositories.member_repository import MemberRepository
 from app.core.ports.external.auth_token import TokenIssuer, TokenVerifier
@@ -59,19 +58,17 @@ class JoinStoreUsecase:
         # 3) 검증·발급은 단일 진입점에 맡긴다. 방금 만든 컨텍스트를 그대로 넘겨 재조회를 아끼고,
         #    무엇보다 **어느 매장인지 확정된 상태**를 유지한다 — 활성 멤버십이 여럿일 수 있어
         #    member_id 만으로 다시 고르면 방금 가입한 매장이 아닐 수 있다(20260728_0001).
-        result = issue_tokens(
+        #    바로 위에서 멤버십을 확보했으므로 소속 없는 갈래가 없다 — `grant_session` 을 쓴다.
+        tokens = grant_session(
             self.auth_repository,
             self.token_service,
-            context.member.id,
+            context,
             now=self.clock(),
-            context=context,
             token_id_factory=self.token_id_factory,
             access_token_ttl=self.access_token_ttl,
             refresh_token_ttl=self.refresh_token_ttl,
         )
-        if isinstance(result, StoreJoinRequired):
-            # 여기 올 수 없다 — 바로 위에서 멤버십을 확보했다. 오면 그건 버그다.
-            raise AppException(AuthErrorCode.AUTH_MEMBERSHIP_NOT_FOUND)
+        result = session_issued(context, tokens)
 
         logger.info(
             "초대코드로 매장 합류",

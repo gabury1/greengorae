@@ -7,8 +7,14 @@ from uuid6 import uuid7
 from app.common.clock import utc_now
 from app.common.error.app_exception import AppException
 from app.common.error.errorcode.auth_error_code import AuthErrorCode
-from app.core.domain.services.auth_service import ACCESS_TOKEN_TTL, JOIN_STORE_TOKEN_TTL, REFRESH_TOKEN_TTL, issue_tokens
-from app.core.ports.contracts.session import StoreJoinRequired
+from app.core.application.auth.helpers.session_builder import session_issued
+from app.core.domain.services.auth_service import (
+    ACCESS_TOKEN_TTL,
+    JOIN_STORE_TOKEN_TTL,
+    REFRESH_TOKEN_TTL,
+    grant_tokens,
+)
+from app.core.ports.contracts.session import StoreJoinRequired, StoreJoinToken
 from app.core.domain.models.member.member import Member
 from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.repositories.member_repository import MemberRepository
@@ -99,22 +105,31 @@ class SocialLoginUsecase:
             },
         )
 
-        # 어떤 토큰을 줄지는 한 곳이 정한다 — 매장 소속이 없으면 세션 대신 가입 토큰.
-        # 그 갈래의 근거는 도메인(`auth_service.issue_tokens`)에 있고, 여기서는 결과를 받아 로그만 남긴다.
-        # store_id 를 안 넘기는 이유: 로그인은 어느 매장으로 들어올지 지정하지 않는다.
+        # 로그인은 어느 매장으로 들어올지 지정하지 않으므로 store_id 없이 조회한다 —
         # 활성 멤버십이 여럿이면 저장소가 **가장 먼저 소속된 매장**을 고른다(1108990).
-        result = issue_tokens(
+        # 소속이 없으면 None 이고, 그 갈래를 어떻게 다룰지는 도메인이 정한다.
+        context = self.auth_repository.find_active_membership_context_by_member_id(member.id)
+
+        # 어떤 토큰을 줄지는 한 곳이 정한다 — 매장 소속이 없으면 세션 대신 가입 토큰.
+        # 그 갈래의 근거는 도메인(`auth_service.grant_tokens`)에 있고, 여기서는 결과를 받아
+        # 밖으로 나갈 모양으로 옮겨 담고 로그만 남긴다.
+        grant = grant_tokens(
             self.auth_repository,
             self.token_issuer,
             member.id,
+            context,
             now=self.clock(),
             token_id_factory=self.token_id_factory,
             access_token_ttl=self.access_token_ttl,
             refresh_token_ttl=self.refresh_token_ttl,
             join_store_token_ttl=self.join_store_token_ttl,
         )
-        if isinstance(result, StoreJoinRequired):
-            return result
+        if isinstance(grant, StoreJoinToken):
+            return StoreJoinRequired(
+                member_id=member.id,
+                join_store_token=grant.join_store_token,
+            )
+        result = session_issued(context, grant)
 
         logger.info(
             "로그인 성공",

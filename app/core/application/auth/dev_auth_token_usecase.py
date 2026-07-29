@@ -2,8 +2,8 @@
 
 from app.common.clock import utc_now
 from app.common.error import AppException, AuthErrorCode
-from app.core.domain.services.auth_service import ACCESS_TOKEN_TTL, REFRESH_TOKEN_TTL, issue_tokens
-from app.core.ports.contracts.session import StoreJoinRequired
+from app.core.application.auth.helpers.session_builder import session_issued
+from app.core.domain.services.auth_service import ACCESS_TOKEN_TTL, REFRESH_TOKEN_TTL, grant_session
 from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.external.auth_token import TokenIssuer
 
@@ -52,17 +52,15 @@ class DevAuthTokenUsecase:
                 member_id,
                 store_id,
             )
-        result = issue_tokens(
+        # 개발용 발급은 seed 된 멤버십을 전제하므로 소속 없는 갈래가 없다 — `grant_session` 은
+        # 컨텍스트가 없거나 쓸 수 없으면 그대로 예외를 던진다(AUTH_MEMBERSHIP_NOT_FOUND).
+        tokens = grant_session(
             self.auth_repository,
             self.token_issuer,
-            member_id,
+            context,
             now=self.clock(),
-            context=context,
             token_id_factory=self.token_id_factory,
             access_token_ttl=self.access_token_ttl,
             refresh_token_ttl=self.refresh_token_ttl,
         )
-        if isinstance(result, StoreJoinRequired):
-            # 개발용 발급은 seed 된 멤버십을 전제로 한다 — 없으면 발급이 아니라 오류다.
-            raise AppException(AuthErrorCode.AUTH_MEMBERSHIP_NOT_FOUND)
-        return result
+        return session_issued(context, tokens)
