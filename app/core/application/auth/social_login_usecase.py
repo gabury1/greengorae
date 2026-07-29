@@ -7,13 +7,8 @@ from uuid6 import uuid7
 from app.common.clock import utc_now
 from app.common.error.app_exception import AppException
 from app.common.error.errorcode.auth_error_code import AuthErrorCode
-from app.core.domain.services.auth_service import (
-    ACCESS_TOKEN_TTL,
-    JOIN_STORE_TOKEN_TTL,
-    REFRESH_TOKEN_TTL,
-    StoreJoinRequired,
-    issue_tokens,
-)
+from app.core.domain.services.auth_service import ACCESS_TOKEN_TTL, JOIN_STORE_TOKEN_TTL, REFRESH_TOKEN_TTL, issue_tokens
+from app.core.ports.contracts.session import StoreJoinRequired
 from app.core.domain.models.member.member import Member
 from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.repositories.member_repository import MemberRepository

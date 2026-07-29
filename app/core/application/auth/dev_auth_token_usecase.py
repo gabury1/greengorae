@@ -2,12 +2,8 @@
 
 from app.common.clock import utc_now
 from app.common.error import AppException, AuthErrorCode
-from app.core.domain.services.auth_service import (
-    ACCESS_TOKEN_TTL,
-    REFRESH_TOKEN_TTL,
-    StoreJoinRequired,
-    issue_tokens,
-)
+from app.core.domain.services.auth_service import ACCESS_TOKEN_TTL, REFRESH_TOKEN_TTL, issue_tokens
+from app.core.ports.contracts.session import StoreJoinRequired
 from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.external.auth_token import TokenIssuer
 

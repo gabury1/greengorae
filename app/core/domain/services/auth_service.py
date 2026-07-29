@@ -19,18 +19,22 @@
 **판정 타입을 두지 않는 이유.** 한때 `SessionAllowed`/`NeedsStoreJoin` 이라는 중간 타입으로
 판정 결과를 실어 날랐다. 판정은 도메인, 실행은 응용이라 경계를 넘길 운반체가 필요했기 때문이다.
 발급이 이 파일로 들어오면서 그 경계가 사라졌고, 만들자마자 풀어 버리는 배관만 남아 걷어냈다.
-밖으로 나가는 결과 타입(`SessionIssued`/`StoreJoinRequired`)은 남는다 — 그 둘이 갈려 있어야
-"매장 없는 결과"에 없는 값(`membership_status="none"`)을 지어내지 않는다.
+밖으로 나가는 결과 타입(`SessionIssued`/`StoreJoinRequired`)은 남되 자리가 다르다 —
+경계를 건너는 값이라 `ports/contracts/session.py` 에 산다(저장소 반환값·토큰 클레임과 같은 자리).
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
 from app.core.domain.models.member.member import Member, is_usable_state
 from app.common.error import AppException, AuthErrorCode
 from app.core.domain.models.auth.read_models import AuthMember, AuthMembershipContext
+from app.core.ports.contracts.session import (
+    SessionIssued,
+    StoreJoinRequired,
+    TokenIssueResult,
+)
 from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.external.auth_token import (
     AccessTokenClaims,
@@ -134,32 +138,6 @@ def issue_session_token_pair(
     )
     return access_token, refresh_token
 
-@dataclass(frozen=True)
-class SessionIssued:
-    """세션이 열렸다 — 매장이 정해진 상태의 결과."""
-
-    member_id: UUID
-    store_id: UUID
-    store_role: str
-    membership_status: str
-    access_token: str
-    refresh_token: str
-
-
-@dataclass(frozen=True)
-class StoreJoinRequired:
-    """아직 매장 소속이 없다 — 세션 대신 가입 토큰을 준다.
-
-    매장 관련 필드가 없는 것이 요점이다. 전에는 두 결과가 같은 dict 모양을 공유해서
-    `membership_status="none"` 이라는 **없는 상태값을 지어내야** 했다. 형태를 가르면
-    지어낼 자리 자체가 사라진다.
-    """
-
-    member_id: UUID
-    join_store_token: str
-
-
-TokenIssueResult = SessionIssued | StoreJoinRequired
 
 
 # 토큰 발급의 단일 진입점 — "회원 id 를 주면 지금 줄 수 있는 것을 준다".
