@@ -1,0 +1,253 @@
+"""domain/models/device — DeviceCommand 엔티티의 전이 테스트.
+
+전이에 딸린 시각 규칙(`SENT`/`ACKED` 면 `sent_at` 필수 등)이 DB CHECK 에만 있었다.
+엔티티가 같은 규칙을 지면 "갈 수 있나"를 저장 전에 묻게 된다.
+"""
+
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+import pytest
+
+from app.common.error import AppException, DeviceErrorCode
+from app.core.domain.models.device.device_command import DeviceCommand
+from app.core.domain.models.device.enums import CommandSource, CommandStatus, CommandType
+
+
+NOW = datetime(2026, 7, 30, 0, 0, tzinfo=timezone.utc)
+LATER = NOW + timedelta(minutes=1)
+
+
+def _issued(**overrides) -> DeviceCommand:
+    defaults = dict(
+        aircon_id=uuid4(),
+        command_type=CommandType.IR_SEND,
+        payload={"temp": 24},
+        source=CommandSource.MANUAL,
+        member_id=uuid4(),
+        now=NOW,
+    )
+    defaults.update(overrides)
+    return DeviceCommand.issue(**defaults)
+
+
+class TestIssue:
+    def test_대기_상태로_태어난다(self):
+        cmd = _issued()
+        assert cmd.status is CommandStatus.PENDING
+        assert cmd.is_pending() is True
+        assert cmd.is_settled() is False
+
+    def test_시각이_아직_안_찍혔다(self):
+        cmd = _issued()
+        assert cmd.sent_at is None and cmd.acked_at is None
+
+    def test_유효시간을_주면_만료시각이_산정된다(self):
+        cmd = _issued(ttl=timedelta(minutes=5))
+        assert cmd.expires_at == NOW + timedelta(minutes=5)
+
+    def test_유효시간을_안_주면_만료가_없다(self):
+        assert _issued().expires_at is None
+
+
+class TestMarkSent:
+    def test_보내면_시각이_찍힌다(self):
+        cmd = _issued()
+        cmd.mark_sent(now=LATER)
+        assert cmd.status is CommandStatus.SENT
+        assert cmd.sent_at == LATER
+
+    def test_대기가_아니면_거부한다(self):
+        cmd = _issued()
+        cmd.mark_sent(now=LATER)
+        with pytest.raises(AppException) as exc:
+            cmd.mark_sent(now=LATER)
+        assert exc.value.error_code is DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN
+
+
+class TestMarkAcked:
+    def test_보낸_뒤에만_확인할_수_있다(self):
+        cmd = _issued()
+        cmd.mark_sent(now=NOW)
+        cmd.mark_acked(now=LATER)
+        assert cmd.status is CommandStatus.ACKED
+        assert cmd.acked_at == LATER
+        assert cmd.is_settled() is True
+
+    def test_보내지_않았으면_거부한다(self):
+        # DB CHECK 가 "ACKED 면 sent_at 필수"를 강제한다 — 엔티티가 같은 규칙을 먼저 건다.
+        cmd = _issued()
+        with pytest.raises(AppException) as exc:
+            cmd.mark_acked(now=LATER)
+        assert exc.value.error_code is DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN
+
+    def test_이미_끝난_것은_거부한다(self):
+        cmd = _issued()
+        cmd.mark_sent(now=NOW)
+        cmd.fail("장치 무응답", now=LATER)
+        with pytest.raises(AppException):
+            cmd.mark_acked(now=LATER)
+
+
+class TestFail:
+    def test_어느_단계에서든_실패할_수_있다(self):
+        pending = _issued()
+        pending.fail("발행 실패", now=LATER)
+        assert pending.status is CommandStatus.FAILED
+        assert pending.error_message == "발행 실패"
+
+        sent = _issued()
+        sent.mark_sent(now=NOW)
+        sent.fail("장치 거부", now=LATER)
+        assert sent.status is CommandStatus.FAILED
+
+    def test_이미_끝난_것은_거부한다(self):
+        cmd = _issued()
+        cmd.mark_sent(now=NOW)
+        cmd.mark_acked(now=LATER)
+        with pytest.raises(AppException) as exc:
+            cmd.fail("뒤늦은 실패", now=LATER)
+        assert exc.value.error_code is DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN
+
+
+class TestExpire:
+    def test_만료시각이_지나면_만료할_수_있다(self):
+        cmd = _issued(ttl=timedelta(minutes=5))
+        cmd.mark_sent(now=NOW)
+        cmd.expire(now=NOW + timedelta(minutes=6))
+        assert cmd.status is CommandStatus.EXPIRED
+        assert cmd.is_settled() is True
+
+    def test_아직_안_지났으면_거부한다(self):
+        cmd = _issued(ttl=timedelta(minutes=5))
+        cmd.mark_sent(now=NOW)
+        with pytest.raises(AppException) as exc:
+            cmd.expire(now=NOW + timedelta(minutes=1))
+        assert exc.value.error_code is DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN
+
+    def test_만료시각이_없으면_만료하지_않는다(self):
+        # 유효 시간을 안 준 명령은 스스로 늙지 않는다 — 실패로 끝내야 한다.
+        cmd = _issued()
+        cmd.mark_sent(now=NOW)
+        with pytest.raises(AppException):
+            cmd.expire(now=NOW + timedelta(days=1))
+
+    def test_끝난_것은_만료하지_않는다(self):
+        cmd = _issued(ttl=timedelta(minutes=5))
+        cmd.mark_sent(now=NOW)
+        cmd.mark_acked(now=NOW)
+        with pytest.raises(AppException):
+            cmd.expire(now=NOW + timedelta(minutes=6))
+
+
+class TestIsExpired:
+    def test_만료시각을_지나면_참(self):
+        cmd = _issued(ttl=timedelta(minutes=5))
+        assert cmd.is_expired(NOW + timedelta(minutes=6)) is True
+
+    def test_정각은_만료다(self):
+        # RefreshToken·StoreInvitation 과 같은 경계(`<=`).
+        cmd = _issued(ttl=timedelta(minutes=5))
+        assert cmd.is_expired(NOW + timedelta(minutes=5)) is True
+
+    def test_만료시각이_없으면_거짓(self):
+        assert _issued().is_expired(NOW + timedelta(days=365)) is False
+
+
+class TestSettled:
+    def test_종착_상태를_구분한다(self):
+        assert _issued().is_settled() is False
+        for finish in ("ack", "fail", "expire"):
+            cmd = _issued(ttl=timedelta(minutes=5))
+            cmd.mark_sent(now=NOW)
+            if finish == "ack":
+                cmd.mark_acked(now=NOW)
+            elif finish == "fail":
+                cmd.fail("x", now=NOW)
+            else:
+                cmd.expire(now=NOW + timedelta(minutes=6))
+            assert cmd.is_settled() is True
+
+
+class TestTargetRules:
+    """명령 종류마다 필요한 타겟이 다르다 — DB CHECK 셋이 지고 있던 규칙."""
+
+    def test_IR_명령은_에어컨이_필요하다(self):
+        with pytest.raises(AppException) as exc:
+            DeviceCommand.issue(
+                command_type=CommandType.IR_SEND,
+                payload={},
+                source=CommandSource.SYSTEM,
+                now=NOW,
+                node_id=uuid4(),  # 엉뚱한 타겟
+            )
+        assert exc.value.error_code is DeviceErrorCode.COMMAND_TARGET_MISSING
+
+    def test_노드_명령은_노드가_필요하다(self):
+        for t in (CommandType.SET_INTERVAL, CommandType.RESET_NODE, CommandType.TEST):
+            with pytest.raises(AppException) as exc:
+                DeviceCommand.issue(
+                    command_type=t,
+                    payload={},
+                    source=CommandSource.SYSTEM,
+                    now=NOW,
+                    aircon_id=uuid4(),
+                )
+            assert exc.value.error_code is DeviceErrorCode.COMMAND_TARGET_MISSING
+
+    def test_허브_명령은_허브가_필요하다(self):
+        with pytest.raises(AppException) as exc:
+            DeviceCommand.issue(
+                command_type=CommandType.HUB_STATUS,
+                payload={},
+                source=CommandSource.SYSTEM,
+                now=NOW,
+            )
+        assert exc.value.error_code is DeviceErrorCode.COMMAND_TARGET_MISSING
+
+    def test_맞는_타겟이면_통과한다(self):
+        DeviceCommand.issue(
+            command_type=CommandType.IR_SEND,
+            payload={},
+            source=CommandSource.SYSTEM,
+            now=NOW,
+            aircon_id=uuid4(),
+        )
+        DeviceCommand.issue(
+            command_type=CommandType.TEST,
+            payload={},
+            source=CommandSource.SYSTEM,
+            now=NOW,
+            node_id=uuid4(),
+        )
+        DeviceCommand.issue(
+            command_type=CommandType.HUB_STATUS,
+            payload={},
+            source=CommandSource.SYSTEM,
+            now=NOW,
+            hub_id=uuid4(),
+        )
+
+
+class TestManualNeedsMember:
+    def test_수동_명령은_지시한_사람이_있어야_한다(self):
+        # 누가 눌렀는지 모르는 수동 명령은 감사할 수 없다.
+        with pytest.raises(AppException) as exc:
+            DeviceCommand.issue(
+                command_type=CommandType.IR_SEND,
+                payload={},
+                source=CommandSource.MANUAL,
+                now=NOW,
+                aircon_id=uuid4(),
+            )
+        assert exc.value.error_code is DeviceErrorCode.COMMAND_ACTOR_MISSING
+
+    def test_자동_시스템_명령은_사람이_없어도_된다(self):
+        for s in (CommandSource.AUTO, CommandSource.SYSTEM):
+            DeviceCommand.issue(
+                command_type=CommandType.IR_SEND,
+                payload={},
+                source=s,
+                now=NOW,
+                aircon_id=uuid4(),
+            )

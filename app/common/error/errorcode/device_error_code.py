@@ -39,6 +39,25 @@ class DeviceErrorCode(BaseErrorCode):
     HUB_ALREADY_REGISTERED = (HTTPStatus.CONFLICT, "이미 매장에 등록된 허브입니다")
     HUB_NOT_UNREGISTERED = (HTTPStatus.NOT_FOUND, "미등록 허브 목록에 없는 허브입니다")
     NODE_ALREADY_PAIRED = (HTTPStatus.CONFLICT, "다른 에어컨에 이미 배정된 노드입니다")
+    # 갈 수 없는 명령 상태 전이(예: 보내지 않은 명령을 ACKED 로, 이미 끝난 명령을 다시).
+    # 판정은 DeviceCommand 엔티티가 진다 — 어디로 갈 수 있는지는 명령 자신만 보면 안다.
+    # DB CHECK 두 개(`ck_device_commands_sent_at`·`…_acked_at`)와 짝이다.
+    COMMAND_TRANSITION_FORBIDDEN = (
+        HTTPStatus.CONFLICT,
+        "명령 상태를 그 상태로 바꿀 수 없습니다",
+    )
+    # 명령 종류에 맞는 타겟(에어컨/노드/허브)이 없음. 저장 제약 셋과 짝
+    # (`ck_device_commands_ir_target`·`…_node_target`·`…_hub_target`).
+    COMMAND_TARGET_MISSING = (
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+        "명령 종류에 맞는 대상 장치가 없습니다",
+    )
+    # 수동 명령인데 지시한 회원이 없음 — 누가 눌렀는지 모르면 감사할 수 없다.
+    # 저장 제약 `ck_device_commands_manual_source` 와 짝.
+    COMMAND_ACTOR_MISSING = (
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+        "수동 명령에는 지시한 회원이 필요합니다",
+    )
     NODE_TYPE_MISMATCH = (HTTPStatus.BAD_REQUEST, "노드 타입이 일치하지 않습니다")
     NODE_NOT_IN_STORE = (HTTPStatus.BAD_REQUEST, "해당 매장 소속 노드가 아닙니다")
     PAIR_EMPTY_REQUEST = (HTTPStatus.BAD_REQUEST, "페어링할 노드가 없습니다")

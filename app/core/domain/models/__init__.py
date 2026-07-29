@@ -28,7 +28,7 @@ from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
 from app.core.domain.models.telemetry.sensor_reading import SensorReading
 from app.core.domain.models.control.control_decision import ControlDecision
-from app.core.domain.models.control.device_command import DeviceCommand
+from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.feedback.comfort_feedback import ComfortFeedback
 from app.core.domain.models.dashboard import (
     DashboardManualControlResult,
