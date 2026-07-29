@@ -47,6 +47,21 @@ def normalize_log_group(value: object) -> str:
 #   logger.info("메시지", extra={"_obs": {"event":.., "log_group":.., "payload":..}})
 OBS_KEY = "_obs"
 
+# TODO(관측 로그 형태를 한 소유자로): 지금 이 계약은 **docstring 에만 있고 코드로는 안 지켜진다.**
+#   호출부 38곳(24파일)이 `{"_obs": {"event":.., "log_group":.., "payload":{..}}}` 를 손으로 짓는다.
+#   조용히 깨지는 자리들: `_obs`·`log_group` 키 오타(포맷터가 못 찾고 로그가 그냥 사라진다),
+#   log_group 값 오타(→ _DEFAULT_LOG_GROUP 으로 조용히 강등), payload 키 표기 갈림
+#   (`member_id` 를 11곳이 각자 적는다 — 하나가 어긋나면 대시보드 쿼리가 깨진다).
+#   실제로 log_group 값 뒤에 주석이 붙은 변형이 이미 둘 있다.
+#
+#   손볼 방향(검토 완료): `obs(event, group: LogGroup, **payload) -> dict` 헬퍼 + LogGroup StrEnum.
+#   호출부는 9줄 → 5줄이 되고 키 오타가 불가능해진다.
+#   ⚠️ **사건(event)은 발생 지점에 그대로 둔다.** 이벤트 이름이 거의 1:1 이라 복제가 아니고,
+#      한곳에 모으면 로그 모듈이 온 도메인을 알아야 한다. 모을 것은 형태뿐이다.
+#   ⚠️ payload 키까지 강제하지는 않는다 — 이벤트마다 실을 것이 다른데 공통 키를 강제하면
+#      안 쓰는 필드를 채우게 된다(없는 값을 지어내는 그 패턴이 또 생긴다).
+#   은수 판단(2026-07-28): 방향은 합의, 착수는 다음으로.
+
 
 class JsonFormatter(logging.Formatter):
     """LogRecord → envelope+payload 구조의 1줄 JSON.

@@ -60,7 +60,12 @@ class SocialLoginUsecase:
         raw_nonce=None,
         provider_client_id=None,
     ):
-        """소셜 자격증명을 검증해 회원을 확정하고, 활성 멤버십 유무에 따라 가입 토큰 또는 세션 토큰쌍을 발급해 응답 dict로 돌려준다."""
+        """소셜 자격증명을 검증해 회원을 확정하고, 매장 소속 유무에 따라 세션 또는 가입 토큰을 돌려준다.
+
+        반환은 `SessionIssued` 또는 `StoreJoinRequired` 다 — 둘은 담는 값이 달라서 한 형태로
+        합치지 않는다(전에는 같은 dict 8키를 공유하느라 `membership_status="none"` 이라는 없는
+        상태값을 지어내야 했다). HTTP 응답 모양으로 옮기는 것은 라우터 몫이다.
+        """
         account = self.social_verifier.verify(
             SocialCredential(
                 provider=provider,
@@ -100,8 +105,9 @@ class SocialLoginUsecase:
         )
 
         # 어떤 토큰을 줄지는 한 곳이 정한다 — 매장 소속이 없으면 세션 대신 가입 토큰.
-        # 그 갈래의 근거는 도메인(`decide_session_access`)에 있고, 여기서는 결과를 받아
-        # 로그만 남긴다. store_id 를 안 넘기는 이유는 이 경로가 어느 매장인지 모르기 때문이다.
+        # 그 갈래의 근거는 도메인(`decide_session_access`)에 있고, 여기서는 결과를 받아 로그만 남긴다.
+        # store_id 를 안 넘기는 이유: 로그인은 어느 매장으로 들어올지 지정하지 않는다.
+        # 활성 멤버십이 여럿이면 저장소가 **가장 먼저 소속된 매장**을 고른다(1108990).
         result = issue_tokens(
             self.auth_repository,
             self.token_issuer,
