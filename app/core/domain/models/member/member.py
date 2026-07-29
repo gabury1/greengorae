@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Optional
+from typing import ClassVar, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
@@ -22,6 +22,19 @@ DEFAULT_MEMBER_NAME = "사용자"
 class Member(BaseModel):
     # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
     model_config = ConfigDict(validate_default=True, validate_assignment=True)
+
+    # 스칼라 입력 필드의 길이 범위 (최소, 최대). 값객체를 가진 필드(`email`·`phone`)는 각자
+    # 자기 불변식으로 지므로 여기 없다 — 값 제약의 소유자는 그 값객체다.
+    #
+    # 최소를 1 로 두는 이유: 이름은 provider 가 주는 값이라 사용자 오타가 아니고, 한 글자
+    # 이름이 실제로 있을 수 있다. 막아서 얻는 것보다 정상 입력을 막아 잃는 것이 크다.
+    #
+    # ⚠️ **필드 제약이 아니라 쓰기 경로 검사다.** 필드에 `max_length` 를 걸면 저장소 복원
+    # 경로에도 걸려, 범위 밖 옛 행 하나가 그 회원 조회를 통째로 터뜨린다(저장 컬럼이 `Text` 라
+    # 지금까지 제한이 없었다). 새로 들어오는 값만 막고 옛 값은 읽힌다.
+    LENGTH_LIMITS: ClassVar[dict[str, tuple[int, int]]] = {
+        "name": (1, 40),  # 영문 풀네임까지 담을 여유
+    }
 
     # 멤버 정보
     id: UUID
@@ -73,7 +86,7 @@ class Member(BaseModel):
         """
         return cls(
             id=id,
-            name=name or DEFAULT_MEMBER_NAME,
+            name=cls._clean_name(name),
             oauth_provider=oauth_provider,
             oauth_subject=oauth_subject,
             email=email,
@@ -81,6 +94,31 @@ class Member(BaseModel):
             created_at=now,
             updated_at=now,
         )
+
+    @classmethod
+    def _clean_name(cls, value: str | None) -> str:
+        """이름을 다듬고 길이를 검사한다 — 생성·수정이 같은 규칙을 쓰게 하는 자리.
+
+        비어 있으면 기본 이름으로 채운다. provider 가 표시 이름을 안 주는 경우가 있고,
+        이름 없는 회원은 만들지 않는다(컬럼도 NOT NULL). 그래서 빈 값은 실패가 아니라 대체다.
+
+        공백을 먼저 다듬은 뒤 길이를 잰다 — 같은 이름이 표기만 달라 검색에서 갈리지 않게.
+
+        Args:
+            value: 사용자·provider 가 준 이름. 없거나 공백뿐이면 기본 이름을 쓴다.
+        Returns:
+            앞뒤 공백을 다듬은 이름.
+        Raises:
+            AppException: 길이 범위를 벗어나면
+                MemberErrorCode.MEMBER_PROFILE_FIELD_TOO_SHORT / …_TOO_LONG.
+        """
+        cleaned = (value or "").strip() or DEFAULT_MEMBER_NAME
+        minimum, maximum = cls.LENGTH_LIMITS["name"]
+        if len(cleaned) < minimum:
+            raise AppException(MemberErrorCode.MEMBER_PROFILE_FIELD_TOO_SHORT)
+        if len(cleaned) > maximum:
+            raise AppException(MemberErrorCode.MEMBER_PROFILE_FIELD_TOO_LONG)
+        return cleaned
 
     def change_profile(
         self,
@@ -94,7 +132,7 @@ class Member(BaseModel):
             raise AppException(MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN)
 
         requested = {
-            "name": name,
+            "name": self._clean_name(name) if name is not None else None,
             "email": Email.model_validate(email) if email is not None else None,
             "phone": Phone.model_validate(phone) if phone is not None else None,
         }
@@ -161,6 +199,10 @@ def is_usable_state(status: MemberStatus | str, withdrawn_at: datetime | None) -
 class Email(BaseModel):
     model_config = ConfigDict(frozen=True)
 
+    # RFC 5321 이 정한 주소 상한. 우리가 고른 값이 아니라 표준이라, 저장된 옛 값이 이걸
+    # 어길 가능성이 사실상 없다 — 그래서 값객체가 생성 시점에 걸어도 복원이 안 터진다.
+    MAX_LENGTH: ClassVar[int] = 254
+
     value: str
 
     @model_validator(mode="before")
@@ -175,6 +217,8 @@ class Email(BaseModel):
         local, sep, domain = normalized.partition("@")
         if not sep or not local or not domain:
             raise ValueError("이메일은 '@' 앞뒤에 값이 있어야 한다")
+        if len(normalized) > Email.MAX_LENGTH:
+            raise ValueError(f"이메일은 {Email.MAX_LENGTH}자를 넘을 수 없다")
         return normalized
 
 
@@ -202,7 +246,7 @@ class Phone(BaseModel):
 
 
 class MemberStatus(StrEnum):
-    ACTIVE = "active"        # 기본값. 회원이 정상적으로 이용 가능한 상태.
+    ACTIVE = "active"  # 기본값. 회원이 정상적으로 이용 가능한 상태.
     SUSPENDED = "suspended"  # 운영자가 정지시킨 상태. 로그인은 되지만 서비스 이용이 제한된다.
     # 도달 경로가 아직 없다 — 탈퇴 엔드포인트가 없어 `withdraw()` 전이 메서드를 걷었다
     # (2026-07-28). 상태를 남기는 이유는 DB CHECK(20260728_0002)가 이 값을 허용하고,

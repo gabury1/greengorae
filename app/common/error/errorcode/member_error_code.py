@@ -48,6 +48,10 @@ class MemberErrorCode(BaseErrorCode):
         HTTPStatus.NOT_IMPLEMENTED,
         "회원 생성 기능은 아직 제공하지 않습니다",
     )
+    # 회원 프로필 입력이 길이 범위를 벗어난 경우. 범위는 Member 엔티티가 단일 소유한다.
+    # 채널 접두를 붙이지 않는다 — 모바일·대시보드 어느 경로로 들어와도 같은 규칙이다.
+    MEMBER_PROFILE_FIELD_TOO_LONG = (HTTPStatus.UNPROCESSABLE_ENTITY, "회원 정보가 너무 깁니다")
+    MEMBER_PROFILE_FIELD_TOO_SHORT = (HTTPStatus.UNPROCESSABLE_ENTITY, "회원 정보가 너무 짧습니다")
     DASHBOARD_USER_NOT_FOUND = (HTTPStatus.NOT_FOUND, "회원을 찾을 수 없습니다")
     DASHBOARD_USER_EMAIL_TAKEN = (HTTPStatus.CONFLICT, "이미 사용 중인 회원 이메일입니다")
     DASHBOARD_INVALID_USER_PAYLOAD = (HTTPStatus.UNPROCESSABLE_ENTITY, "유효하지 않은 회원 요청입니다")
