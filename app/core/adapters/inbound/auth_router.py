@@ -20,7 +20,7 @@ from app.core.adapters.inbound.dto.auth_request import (
     RefreshTokenRequest,
     SocialLoginRequest,
 )
-from app.core.application.auth.helpers.token_issuing import (
+from app.core.domain.services.auth_service import (
     SessionIssued,
     StoreJoinRequired,
     TokenIssueResult,

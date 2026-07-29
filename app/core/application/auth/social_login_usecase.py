@@ -7,7 +7,7 @@ from uuid6 import uuid7
 from app.common.clock import utc_now
 from app.common.error.app_exception import AppException
 from app.common.error.errorcode.auth_error_code import AuthErrorCode
-from app.core.application.auth.helpers.token_issuing import (
+from app.core.domain.services.auth_service import (
     ACCESS_TOKEN_TTL,
     JOIN_STORE_TOKEN_TTL,
     REFRESH_TOKEN_TTL,
@@ -105,7 +105,7 @@ class SocialLoginUsecase:
         )
 
         # 어떤 토큰을 줄지는 한 곳이 정한다 — 매장 소속이 없으면 세션 대신 가입 토큰.
-        # 그 갈래의 근거는 도메인(`decide_session_access`)에 있고, 여기서는 결과를 받아 로그만 남긴다.
+        # 그 갈래의 근거는 도메인(`auth_service.issue_tokens`)에 있고, 여기서는 결과를 받아 로그만 남긴다.
         # store_id 를 안 넘기는 이유: 로그인은 어느 매장으로 들어올지 지정하지 않는다.
         # 활성 멤버십이 여럿이면 저장소가 **가장 먼저 소속된 매장**을 고른다(1108990).
         result = issue_tokens(

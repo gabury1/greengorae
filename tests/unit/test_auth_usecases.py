@@ -35,7 +35,7 @@ from app.core.ports.external.auth_token import (
     JoinStoreTokenClaims,
     RefreshTokenClaims,
 )
-from app.core.application.auth.helpers.token_issuing import SessionIssued, StoreJoinRequired
+from app.core.domain.services.auth_service import SessionIssued, StoreJoinRequired
 from app.core.domain.models.member.member import Member, OauthProvider
 from app.core.ports.external.social_auth import SocialAccount, SocialCredential
 
