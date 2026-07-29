@@ -32,6 +32,7 @@ from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.enums.command_source import CommandSource
 from app.core.domain.models.device.enums.command_status import CommandStatus
 from app.core.domain.models.device.enums.command_type import CommandType
+from app.core.ports.contracts.command import Command
 
 
 class DeviceCommand(BaseModel):
@@ -209,6 +210,40 @@ class DeviceCommand(BaseModel):
             raise AppException(DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN)
         self.status = CommandStatus.FAILED
         self.error_message = error_message
+
+    def to_command(self, *, target_mac: str, cmd_id: int) -> Command:
+        """이 명령을 장치가 알아듣는 발행 형태로 옮긴다. 🚧 **아직 비어 있다.**
+
+        자리를 먼저 잡아 두는 이유: 발행 형태를 조립할 값의 대부분(`command_type`·`payload`)을
+        이 타입이 이미 쥐고 있다. 지금은 그 조립이 도메인 서비스·유스케이스에 흩어져 있어,
+        같은 명령이 경로마다 다른 모양으로 나갈 수 있다.
+
+        모자란 값 둘은 인자로 받는다 — 이 타입이 스스로 구할 수 없기 때문이다.
+
+            target_mac  대상의 MAC. 여기는 `node_id`·`hub_id`(UUID) 만 알아 조회가 필요하다
+            cmd_id      허브별 1~65535 순환 채번. 재시작을 견디려 DB max 에서 이어간다
+
+        🚧 **왜 아직 구현하지 않았나.** 남은 조각이 `command_type` → 프로토콜 표기 매핑인데
+        (예: `RESET_NODE` → `"RESET"`), 프로토콜 개편이 예정돼 있어 지금 만들면 그때 통째로
+        버려진다. 개편에서 "프로토콜 어휘 = 저장 어휘"로 맞추면 매핑 자체가 사라지고, 그때
+        이 메서드는 두 인자를 받아 조립만 하는 얇은 것이 된다(백로그 F-13).
+
+        Args:
+            target_mac: 명령이 나갈 장치의 MAC 주소.
+            cmd_id: 허브 단위 순환 명령 번호.
+        ⚠️ **포트 계약을 반환한다.** 도메인이 포트를 아는 것은 헥사고날의 정의이지만
+        (포트는 도메인이 소유한 계약), `lint-imports` 의 층 목록은 `ports -> domain.models`
+        가 실재해서 models 를 맨 아래 둔 탓에 반대 방향이 형식상 위반으로 잡힌다. 그래서
+        `pyproject.toml` 의 `ignore_imports` 에 이 한 줄만 예외로 등록해 뒀다.
+        **필드로 품는 것은 여전히 안 된다** — 경계 데이터를 엔티티가 소유하면 Entity 규율
+        §2 위반이 맞다. 여기는 반환 타입일 뿐이다.
+
+        Returns:
+            발행 포트가 받는 명령 형태.
+        Raises:
+            AppException: 언제나 DeviceErrorCode.COMMAND_WIRE_NOT_IMPLEMENTED.
+        """
+        raise AppException(DeviceErrorCode.COMMAND_WIRE_NOT_IMPLEMENTED)
 
     def expire(self, *, now: datetime) -> None:
         """유효 시간이 지나 포기한다. **되돌릴 수 없다.**

@@ -58,6 +58,12 @@ class DeviceErrorCode(BaseErrorCode):
         HTTPStatus.UNPROCESSABLE_ENTITY,
         "수동 명령에는 지시한 회원이 필요합니다",
     )
+    # `DeviceCommand.to_command` 가 아직 비어 있다 — 프로토콜 개편 뒤에 채운다(백로그 F-13).
+    # 자리를 먼저 잡아 두는 이유는 §5 참조.
+    COMMAND_WIRE_NOT_IMPLEMENTED = (
+        HTTPStatus.NOT_IMPLEMENTED,
+        "장치 발행 형태 변환이 아직 연결되지 않았습니다",
+    )
     NODE_TYPE_MISMATCH = (HTTPStatus.BAD_REQUEST, "노드 타입이 일치하지 않습니다")
     NODE_NOT_IN_STORE = (HTTPStatus.BAD_REQUEST, "해당 매장 소속 노드가 아닙니다")
     PAIR_EMPTY_REQUEST = (HTTPStatus.BAD_REQUEST, "페어링할 노드가 없습니다")

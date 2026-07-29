@@ -251,3 +251,21 @@ class TestManualNeedsMember:
                 now=NOW,
                 aircon_id=uuid4(),
             )
+
+
+class TestToCommand:
+    """발행 형태 변환 — 자리만 잡아 둔 상태(백로그 F-13)."""
+
+    def test_아직_구현되지_않았음을_알린다(self):
+        # 조용히 None 을 돌려주거나 빈 형태를 만들지 않는다 — 부르는 쪽이 "된 줄 알고"
+        # 넘어가면 장치로 빈 명령이 나간다.
+        with pytest.raises(AppException) as exc:
+            _issued().to_command(target_mac="44:B1:76:17:0D:2A", cmd_id=1)
+        assert exc.value.error_code is DeviceErrorCode.COMMAND_WIRE_NOT_IMPLEMENTED
+
+    def test_시그니처가_모자란_값_둘을_받는다(self):
+        # 이 타입이 스스로 구할 수 없는 것 — MAC 은 조회가 필요하고 cmd_id 는 채번기 몫이다.
+        import inspect
+
+        params = inspect.signature(DeviceCommand.to_command).parameters
+        assert "target_mac" in params and "cmd_id" in params
