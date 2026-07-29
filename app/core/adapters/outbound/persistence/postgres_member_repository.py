@@ -200,7 +200,7 @@ class PostgresMemberRepository:
                         StoreInvitationRow.code_hash == code_hash,
                         StoreInvitationRow.revoked_at.is_(None),
                         StoreInvitationRow.used_at.is_(None),
-                        StoreInvitationRow.expires_at >= func.now(),
+                        StoreInvitationRow.expires_at > func.now(),
                         StoreRow.status.in_(("ACTIVE", "ONBOARDING")),
                         usable_member(MemberRow),
                         # 여기 있던 `~exists(active membership)` 게이트는 20260728_0001에서
@@ -363,7 +363,7 @@ class PostgresMemberRepository:
                         StoreInvitationRow.invite_role == invite_role,
                         StoreInvitationRow.used_at.is_(None),
                         StoreInvitationRow.revoked_at.is_(None),
-                        StoreInvitationRow.expires_at >= func.now(),
+                        StoreInvitationRow.expires_at > func.now(),
                     )
                     .values(revoked_at=func.now())
                 ),

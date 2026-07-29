@@ -86,9 +86,16 @@ class TestEnsureInvitationNotExpired:
     def test_not_yet_expired_passes(self):
         ensure_invitation_not_expired(NOW + timedelta(hours=1), NOW)
 
-    def test_boundary_exact_match_passes(self):
-        # expires_at < now 만 만료 — 같은 시각이면 아직 유효(경계값).
-        ensure_invitation_not_expired(NOW, NOW)
+    def test_boundary_exact_match_expires(self):
+        # 만료 시각 정각은 만료로 친다(`<=`) — 경계에서 유효하다고 보면 발급·검증의 시계가
+        # 조금만 어긋나도 죽은 키가 통과한다. RefreshToken·StoreInvitation 과 같은 기준
+        # (2026-07-30 통일. 이전에는 `<` 라 정각이 유효했다).
+        with pytest.raises(AppException) as exc_info:
+            ensure_invitation_not_expired(NOW, NOW)
+        assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_EXPIRED
+
+    def test_before_expiry_passes(self):
+        ensure_invitation_not_expired(NOW + timedelta(seconds=1), NOW)
 
     def test_expired_raises_auth_invite_expired(self):
         with pytest.raises(AppException) as exc_info:

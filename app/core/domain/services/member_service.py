@@ -119,13 +119,18 @@ def ensure_invitation_not_used(used_at: datetime | None) -> None:
 def ensure_invitation_not_expired(expires_at: datetime, now: datetime) -> None:
     """초대가 만료되지 않았는지 판정한다.
 
+    만료 시각 정각은 만료로 친다 — 경계에서 유효하다고 보면 발급·검증의 시계가 조금만
+    어긋나도 이미 죽은 키가 통과한다. `RefreshToken`·`StoreInvitation` 엔티티의
+    `is_expired` 와 같은 기준이다(2026-07-30 이전에는 `<` 라 정각이 유효했고, 레포 안에서
+    만료 경계가 갈려 있었다).
+
     Args:
         expires_at: 초대 만료 시각.
         now: 판정 기준 시각(호출측 시계를 그대로 받는다).
     Raises:
-        AppException: now가 만료 시각을 지났으면 AuthErrorCode.AUTH_INVITE_EXPIRED.
+        AppException: now가 만료 시각에 도달했거나 지났으면 AuthErrorCode.AUTH_INVITE_EXPIRED.
     """
-    if expires_at < now:
+    if expires_at <= now:
         raise AppException(AuthErrorCode.AUTH_INVITE_EXPIRED)
 
 
