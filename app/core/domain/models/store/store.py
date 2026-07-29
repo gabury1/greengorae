@@ -4,6 +4,8 @@
 값 제약은 품고 있는 값객체가 소유하고, 이 타입은 상태 전이만 진다.
 """
 
+from __future__ import annotations
+
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, ClassVar, Optional
@@ -11,21 +13,34 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from app.common.error import AppException, StoreErrorCode
 from app.core.domain.models.store.enums.store_status import StoreStatus
 from app.core.domain.models.store.values.schedule import StoreSchedule
 
 
 class Store(BaseModel):
-    # 대시보드 부분수정으로 바꿀 수 있는 필드 화이트리스트(단일 진실원).
-    MUTABLE_FIELDS: ClassVar[tuple[str, ...]] = (
-        "name",
-        "address",
-        "region",
-        "store_type",
-        "floor_area_m2",
-    )
-    # 그중 값 비우기를 금지하는 필드 — 매장을 식별하는 최소 정보라 비면 안 된다.
-    NON_CLEARABLE_FIELDS: ClassVar[tuple[str, ...]] = ("name", "address", "region")
+    # 사용자 입력 필드의 길이 범위 (최소, 최대) — 무엇이 얼마나 길 수 있는지의 단일 진실원.
+    #
+    # 최대는 넉넉하게, 최소는 느슨하게 잡는다. 조이면 정상 입력을 막는데, 그 손해가 헐거워서
+    # 생기는 손해보다 크다 — 빈 값은 어차피 `…FIELD_EMPTY` 가 따로 막는다.
+    #
+    # ⚠️ **필드 제약이 아니라 쓰기 경로 검사다.** 필드에 `max_length` 를 걸면 저장소 복원
+    # 경로에도 걸려, 범위를 벗어난 옛 행이 하나라도 있으면 그 매장 조회가 통째로 터진다
+    # (저장 컬럼이 `Text` 라 지금까지 제한이 없었고, 빈 주소로 만들어진 행도 있다).
+    # 새로 들어오는 값만 막고 옛 값은 읽힌다.
+    #
+    # ⚠️ 저장 제약과 아직 짝이 아니다 — DB 쪽에 대응하는 CHECK 가 없어 이 코드를 우회한
+    # 쓰기는 여전히 범위 밖 값을 넣을 수 있다. 배선 전환으로 쓰기가 이 타입을 거치게 된 뒤
+    # 마이그레이션으로 맞춘다.
+    LENGTH_LIMITS: ClassVar[dict[str, tuple[int, int]]] = {
+        "name": (2, 40),  # 한 글자 상호는 사실상 오타. 위로는 프랜차이즈 긴 상호를 위해 여유
+        # 최소 3 은 "서울시" 같은 대략적 주소를 통과시키는 선이다. 5 로 잡았다가 테스트가
+        # 잡았다 — 어디까지가 주소인지는 우리가 정할 일이 아니고, 막아서 얻는 것보다
+        # 정상 입력을 막아 잃는 것이 크다.
+        "address": (3, 200),
+        "region": (2, 30),  # 짧은 라벨
+        "store_type": (2, 30),  # 짧은 라벨
+    }
 
     id: UUID
     name: str
@@ -39,27 +54,267 @@ class Store(BaseModel):
     floor_area_m2: Optional[Decimal] = None  # 면적. 반올림 오차를 피하려 Decimal
     aircon_count: int = 0
 
-    # ⚠️ 영업시간이 두 벌로 존재한다 — 이 필드와 아래 schedule.operating.
-    #    쓰는 쪽이 갈려 있고(모바일 설정 ↔ 제어) 둘을 잇는 코드가 없다.
-    #    통합 전까지는 두 벌인 사실을 숨기지 않고 그대로 둔다.
+    # ⚠️ 영업시간이 두 벌로 존재한다 — 이 필드와 아래 `schedule.operating`.
+    #
+    #    🔴 **정본은 `schedule` 이다**(은수 결정 2026-07-30). 가르는 근거는 "무엇이 판정에
+    #    쓰이는가"다 — 영업 중인가·특별일·공휴일 판정은 `store_schedule_service` 가
+    #    `schedule.operating` 만 읽는다. 이 필드는 모바일 설정 화면이 저장·조회하는 값일 뿐
+    #    어떤 판정에도 들어가지 않는다.
+    #
+    #    그래서 **사장님이 모바일에서 바꾼 영업시간은 제어에 반영되지 않는다.** 둘을 잇는
+    #    코드가 없기 때문이다. 통합 전까지 두 벌인 사실을 숨기지 않는다.
+    #
+    #    ⚠️ 지우지 않는다 — 모바일 설정 경로(`GET/PUT /mobile/settings`)가 아직 이 값을
+    #    읽고 쓴다. 새 코드는 `schedule` 을 쓰고, 이 필드는 그 경로가 옮겨간 뒤에 걷는다.
     business_hours: Optional[dict[str, Any]] = None
 
+    # 영업·제어 일정의 **정본**. 위 `business_hours` 와 겹치지만 판정이 읽는 것은 이쪽이다.
     schedule: StoreSchedule = StoreSchedule()
 
     last_occupied: Optional[bool] = None  # 마지막 재실 판정 결과. 아직 판정 전이면 None
     created_at: datetime
     updated_at: datetime
 
-    # ── 상태 전이 — "이 상태로 갈 수 있나"는 엔티티가 진다 ──────────────────
+    @classmethod
+    def _clean(cls, field: str, value: str) -> str:
+        """사용자 입력 한 조각을 다듬고 검사한다 — 생성·수정이 같은 규칙을 쓰게 하는 자리.
+
+        공백을 먼저 다듬은 뒤 길이를 잰다. 앞뒤 공백 때문에 상한을 넘는 것은 사용자 잘못이
+        아니기 때문이다.
+
+        Args:
+            field: 필드 이름. 길이 범위를 고르는 데 쓴다.
+            value: 사용자가 준 값.
+        Returns:
+            앞뒤 공백을 다듬은 값.
+        Raises:
+            AppException: 공백뿐이면 StoreErrorCode.STORE_PROFILE_FIELD_EMPTY,
+                범위를 벗어나면 STORE_PROFILE_FIELD_TOO_SHORT / …_TOO_LONG.
+                빈 값과 짧은 값을 가르는 이유는 사용자에게 다른 말을 해줘야 하기 때문이다
+                ("입력하세요" ↔ "너무 짧습니다").
+        """
+        cleaned = (value or "").strip()
+        if not cleaned:
+            raise AppException(StoreErrorCode.STORE_PROFILE_FIELD_EMPTY)
+        minimum, maximum = cls.LENGTH_LIMITS[field]
+        if len(cleaned) < minimum:
+            raise AppException(StoreErrorCode.STORE_PROFILE_FIELD_TOO_SHORT)
+        if len(cleaned) > maximum:
+            raise AppException(StoreErrorCode.STORE_PROFILE_FIELD_TOO_LONG)
+        return cleaned
+
+    @classmethod
+    def register(
+        cls,
+        *,
+        id: UUID,
+        name: str,
+        address: str,
+        store_type: str,
+        now: datetime,
+        region: str | None = None,
+        floor_area_m2: Optional[Decimal] = None,
+    ) -> Store:
+        """매장을 등록한다. **준비 중 상태로 태어난다.**
+
+        운영 중이 아니라 준비 중으로 시작하는 이유는 제어 대상이 아직 아니기 때문이다
+        (`is_controllable()` 이 거짓). 다만 연결 키는 받을 수 있어야 첫 점주가 합류하므로
+        `is_connectable()` 은 참이다.
+
+        값 규칙은 `change_profile` 과 같다 — 공백을 다듬고, 빈 값을 거부한다. 생성 경로만
+        느슨하면 규칙을 어긴 매장이 태어나고, 그 뒤 수정하려 할 때마다 걸린다.
+
+        ⚠️ **지역만 예외로 생략할 수 있다.** 대시보드 생성 폼이 지역을 안 받아 실제로 빈 채로
+        태어난다("아직 안 채움"). 다만 한 번 채우면 `change_profile` 이 비우기를 막으므로
+        되돌릴 수 없는 방향이다.
+
+        Args:
+            id: 매장 식별자. 호출자가 만들어 넘긴다.
+            name: 상호.
+            address: 주소.
+            store_type: 업종.
+            now: 등록 시각.
+            region: 지역. 아직 모르면 생략한다.
+            floor_area_m2: 영업 면적. 실측 전이면 생략한다.
+        Returns:
+            준비 중 상태의 새 매장.
+        Raises:
+            AppException: 상호·주소·업종이 공백뿐이면
+                StoreErrorCode.STORE_PROFILE_FIELD_EMPTY. 면적이 0 이하일 때도 같다.
+        """
+        required = {"name": name, "address": address, "store_type": store_type}
+        trimmed = {field: cls._clean(field, value) for field, value in required.items()}
+
+        if floor_area_m2 is not None and floor_area_m2 <= 0:
+            raise AppException(StoreErrorCode.STORE_PROFILE_FIELD_EMPTY)
+
+        # 아직 안 채운 지역은 빈 문자열로 둔다 — 저장 컬럼이 NOT NULL 이고 옛 행들도 그렇다.
+        # 값을 주면 다른 필드와 같은 규칙을 건다.
+        cleaned_region = cls._clean("region", region) if region and region.strip() else ""
+
+        return cls(
+            id=id,
+            **trimmed,
+            region=cleaned_region,
+            status=StoreStatus.ONBOARDING,
+            floor_area_m2=floor_area_m2,
+            created_at=now,
+            updated_at=now,
+        )
+
+    # ── 기본정보 수정 — 무엇을 바꿀 수 있는지는 시그니처가 말한다 ──────────
+    #
+    # 전에는 `MUTABLE_FIELDS`·`NON_CLEARABLE_FIELDS` 라는 문자열 튜플이 그 목록을 들고 있었고,
+    # 저장소가 그것을 읽어 밖에서 온 dict 를 걸렀다 — 엔티티를 세우지 않은 채로. 목록을 따로
+    # 들면 그 목록만 읽고 이 타입을 우회할 수 있다. 파라미터로 두면 우회할 자리가 없다.
+    # (`Member.change_profile` 이 같은 모양이다)
+
+    def change_profile(
+        self,
+        *,
+        name: str | None = None,
+        address: str | None = None,
+        region: str | None = None,
+        store_type: str | None = None,
+        now: datetime,
+    ) -> None:
+        """매장 기본정보를 바꾼다. **여기 없는 필드는 이 경로로 못 바꾼다.**
+
+        상태(`status`)가 파라미터에 없는 것이 곧 규칙이다 — 생애주기 전이는 `activate` 등
+        전용 메서드가 지고, 부분수정과 섞이지 않는다.
+
+        네 필드 모두 비울 수 없다 — 매장을 식별하는 최소 정보이기 때문이다. `None` 은
+        "비우기"가 아니라 "이번에 안 바꿈"을 뜻한다. 비울 수 있는 필드(면적)는
+        `change_floor_area` 로 갈라 뒀다.
+
+        Args:
+            name: 새 상호. 생략하면 안 바꾼다.
+            address: 새 주소. 생략하면 안 바꾼다.
+            region: 새 지역. 생략하면 안 바꾼다.
+            store_type: 새 업종. 생략하면 안 바꾼다.
+            now: 수정 시각.
+        Raises:
+            AppException: 준 값이 공백뿐이면 StoreErrorCode.STORE_PROFILE_FIELD_EMPTY.
+                바뀌는 것이 하나도 없으면(빈 요청이거나 전부 같은 값)
+                STORE_PROFILE_NOT_CHANGED.
+        """
+        requested = {
+            "name": name,
+            "address": address,
+            "region": region,
+            "store_type": store_type,
+        }
+        changed: dict[str, str] = {}
+        for field, value in requested.items():
+            if value is None:
+                continue
+            # 다듬기·빈 값·길이 검사는 생성과 같은 자리를 쓴다 — 한쪽만 느슨하면 그 경로로
+            # 규칙을 어긴 값이 들어온다.
+            trimmed = self._clean(field, value)
+            if trimmed != getattr(self, field):
+                changed[field] = trimmed
+
+        if not changed:
+            raise AppException(StoreErrorCode.STORE_PROFILE_NOT_CHANGED)
+
+        for field, value in changed.items():
+            setattr(self, field, value)
+        self.updated_at = now
+
+    def change_floor_area(self, area: Decimal | None, *, now: datetime) -> None:
+        """영업 면적을 바꾼다. **비울 수 있다.**
+
+        `change_profile` 과 갈라 둔 이유는 `None` 의 뜻이 반대이기 때문이다 — 거기서는
+        "안 바꿈"이지만 여기서는 "모름으로 되돌림"이다. 면적은 아직 실측 전일 수 있어
+        비어 있는 것이 정상 상태다.
+
+        Args:
+            area: 새 면적. `None` 이면 "모름"으로 비운다.
+            now: 수정 시각.
+        Raises:
+            AppException: 0 이하면 StoreErrorCode.STORE_PROFILE_FIELD_EMPTY(면적은 양수다).
+                값이 지금과 같으면 STORE_PROFILE_NOT_CHANGED.
+        """
+        if area is not None and area <= 0:
+            raise AppException(StoreErrorCode.STORE_PROFILE_FIELD_EMPTY)
+        if area == self.floor_area_m2:
+            raise AppException(StoreErrorCode.STORE_PROFILE_NOT_CHANGED)
+        self.floor_area_m2 = area
+        self.updated_at = now
+
+    # ── 상태 판정 — "이 상태에서 무엇이 되나"는 엔티티가 진다 ──────────────
 
     def is_controllable(self) -> bool:
         """제어 대상인가. 운영 중인 매장만 제어한다."""
         return self.status is StoreStatus.ACTIVE
 
+    def is_connectable(self) -> bool:
+        """신규 소속·연결 키를 받아도 되는 상태인가.
+
+        준비 중(ONBOARDING)까지 허용한다 — 연결 키는 그 상태에서 발급·소비되고, 그래야 첫
+        점주가 합류할 수 있다. 중지·보관 종료된 매장에는 새 사람을 붙이지 않는다.
+
+        Returns:
+            운영 중이거나 준비 중이면 True.
+        """
+        return self.status in (StoreStatus.ACTIVE, StoreStatus.ONBOARDING)
+
     def can_activate(self) -> bool:
         """운영 시작으로 갈 수 있나. 보관 종료된 매장은 되살리지 않는다."""
         return self.status in (StoreStatus.ONBOARDING, StoreStatus.INACTIVE)
 
+    def can_deactivate(self) -> bool:
+        """일시 중지로 갈 수 있나. 운영 중인 매장만 중지한다 — 아직 열지 않았거나 이미
+        종료된 매장을 "중지"하는 것은 뜻이 없다."""
+        return self.status is StoreStatus.ACTIVE
+
     def can_archive(self) -> bool:
         """보관 종료로 갈 수 있나. 이미 종료된 것을 다시 종료하지 않는다."""
         return self.status is not StoreStatus.ARCHIVED
+
+    # ── 상태 전이 실행 — 판정과 같은 자리에 둔다 ──────────────────────────
+    #
+    # 전에는 `can_*` 판정만 있고 실행이 없어서, 저장소가 `values(status="ACTIVE")` 로 직접
+    # 상태를 바꿨다(work order 완료 시 ONBOARDING → ACTIVE 승격). 그러면 "갈 수 있나"를
+    # 아무도 묻지 않은 채 전이가 일어난다.
+
+    def activate(self, *, now: datetime) -> None:
+        """운영을 시작한다(준비 중·중지 → 운영 중).
+
+        Args:
+            now: 전이 시각.
+        Raises:
+            AppException: 보관 종료됐거나 이미 운영 중이면
+                StoreErrorCode.STORE_STATUS_TRANSITION_FORBIDDEN. 보관 종료는 종착역이고,
+                같은 상태로 다시 가는 것은 전이가 아니다.
+        """
+        if not self.can_activate():
+            raise AppException(StoreErrorCode.STORE_STATUS_TRANSITION_FORBIDDEN)
+        self.status = StoreStatus.ACTIVE
+        self.updated_at = now
+
+    def deactivate(self, *, now: datetime) -> None:
+        """운영을 일시 중지한다. 되돌릴 수 있다(`activate`).
+
+        Args:
+            now: 전이 시각.
+        Raises:
+            AppException: 운영 중이 아니면 StoreErrorCode.STORE_STATUS_TRANSITION_FORBIDDEN.
+        """
+        if not self.can_deactivate():
+            raise AppException(StoreErrorCode.STORE_STATUS_TRANSITION_FORBIDDEN)
+        self.status = StoreStatus.INACTIVE
+        self.updated_at = now
+
+    def archive(self, *, now: datetime) -> None:
+        """보관 종료한다. **되돌릴 수 없다** — `activate` 가 이 상태를 거부한다.
+
+        Args:
+            now: 전이 시각.
+        Raises:
+            AppException: 이미 보관 종료됐으면 StoreErrorCode.STORE_STATUS_TRANSITION_FORBIDDEN.
+        """
+        if not self.can_archive():
+            raise AppException(StoreErrorCode.STORE_STATUS_TRANSITION_FORBIDDEN)
+        self.status = StoreStatus.ARCHIVED
+        self.updated_at = now

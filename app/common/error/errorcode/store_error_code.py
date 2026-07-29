@@ -29,3 +29,30 @@ class StoreErrorCode(BaseErrorCode):
     STORE_NOT_FOUND = (HTTPStatus.NOT_FOUND, "매장을 찾을 수 없습니다")
     DASHBOARD_STORE_NOT_FOUND = (HTTPStatus.NOT_FOUND, "Dashboard 매장을 찾을 수 없습니다")
     DASHBOARD_INVALID_PERIOD = (HTTPStatus.BAD_REQUEST, "지원하지 않는 Dashboard 조회 기간입니다")
+    # 갈 수 없는 상태 전이(예: 보관 종료된 매장을 되살리기, 이미 그 상태로 다시 전이).
+    # 판정은 Store 엔티티가 진다 — 상태가 어디로 갈 수 있는지는 매장 자신만 보면 안다.
+    # (Member 의 MEMBER_STATUS_TRANSITION_FORBIDDEN 과 같은 자리·같은 이유의 코드다)
+    STORE_STATUS_TRANSITION_FORBIDDEN = (
+        HTTPStatus.CONFLICT,
+        "매장 상태를 그 상태로 바꿀 수 없습니다",
+    )
+    # 부분수정 요청이 아무것도 바꾸지 않는 경우(빈 payload·같은 값으로 덮기).
+    STORE_PROFILE_NOT_CHANGED = (
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+        "변경할 매장 정보가 없습니다",
+    )
+    # 비울 수 없는 필드를 빈 값으로 만들려는 시도, 또는 값 자체가 유효 범위를 벗어난 경우.
+    STORE_PROFILE_FIELD_EMPTY = (
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+        "매장 정보에 빈 값이나 잘못된 값을 넣을 수 없습니다",
+    )
+    # 사용자 입력 필드가 길이 상한을 넘은 경우. 상·하한은 Store 엔티티가 단일 소유한다.
+    STORE_PROFILE_FIELD_TOO_LONG = (
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+        "매장 정보가 너무 깁니다",
+    )
+    # 빈 값은 아닌데 실질이 없는 입력(한 글자 상호 등). 빈 값은 …FIELD_EMPTY 가 맡는다.
+    STORE_PROFILE_FIELD_TOO_SHORT = (
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+        "매장 정보가 너무 짧습니다",
+    )

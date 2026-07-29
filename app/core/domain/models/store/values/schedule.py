@@ -162,15 +162,19 @@ class TemperatureSchedule(BaseModel):
 
 
 # FIXME(정본 통일): 이 모델이 담는 게 곧 "매장 영업시간"인데, 같은 개념이 앱에 두 벌 있다.
+#   🔴 **정본은 ①(이 모델)로 확정됐다**(은수 결정 2026-07-30). 가르는 근거는 "무엇이 판정에
+#      쓰이는가"다 — 영업 중 판정·특별일·공휴일은 전부 이 구조만 읽는다. ②는 판정에 들어가지
+#      않으므로 통합 시 표현 계층(모바일 DTO)으로 내려간다. **다만 지우지 않는다** — 모바일
+#      설정 경로가 아직 그 값을 읽고 쓰므로, 그 경로가 옮겨간 뒤에 걷는다.
 #   ① OperatingSchedule (stores.schedule.operating) — 제어가 읽는 쪽. 여기 정의된
 #      hours/special_days/closed_on_holidays 구조에 요일은 ISO 정수 1~7, 불변식은 이 파일이 강제.
 #   ② stores.business_hours (스키마 없는 JSONB) — 모바일이 쓰는 쪽. weekly{mon..sun} +
 #      overrides[] 구조에 요일은 문자열 키, 검증은 UpdateStoreBusinessHoursUsecase가 손으로 한다.
 #   표현이 다르고(요일 정수 vs 문자열 키, special_days vs overrides) 둘을 변환·동기화하는
 #   코드는 0건이라, 같은 매장의 영업시간이 두 값으로 갈린 채 서로를 모른다.
-#   통합 시 이 모델이 정본이 되고 ②는 표현 계층(모바일 DTO)으로 내려가야 한다.
-#   지금 발현되지 않는 이유는 자동제어 루프가 코드에서 삭제된 상태라는 것뿐이다(TG-222,
-#   app/main.py) — 루프가 되살아나면 ②로 들어온 변경을 못 본 채 ①로 판정하게 된다.
+#   ⚠️ 지금 발현되지 않는 이유는 자동제어 루프가 코드에서 삭제된 상태라는 것뿐이다(TG-222,
+#   app/main.py) — **루프가 되살아나면 ②로 들어온 변경을 못 본 채 ①로 판정한다.** 사장님이
+#   모바일에서 영업시간을 바꿔도 제어는 옛 값으로 돈다는 뜻이다.
 #   상세: docs/superpowers/specs/2026-07-11-rule-based-auto-control-design.md (§14 비범위 — 별도 PR)
 class OperatingSchedule(BaseModel):
     hours: list[OperatingHourGroup] = Field(default_factory=list)
