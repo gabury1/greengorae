@@ -7,8 +7,7 @@
   - 포트 MemberRepository: 초대코드로 멤버십 생성(use_invitation_to_create_membership).
   - 포트 AuthRepository: 리프레시 토큰 저장(발급 헬퍼 내부).
   - 포트 TokenIssuer/TokenVerifier: 조인 토큰 검증 및 세션 토큰 서명.
-  - application/auth/helpers/token_issuing.issue_session_token_pair: 세션 토큰쌍 발급·리프레시 저장 위임.
-  - domain/services/auth_service.ensure_session_context_allowed: 세션 허용 정책 판정.
+  - domain/services/auth_service.issue_tokens: 세션 허용 판정·토큰 발급·리프레시 저장 위임.
 """
 
 import logging

@@ -100,12 +100,17 @@ REFRESH_TOKEN_TTL = timedelta(days=60)
 JOIN_STORE_TOKEN_TTL = timedelta(minutes=10)
 
 
-# 로그인/재발급 유스케이스의 핵심 조율 함수 — access·refresh 토큰쌍을 발급한다.
+# `issue_tokens` 의 내부 단계 — access·refresh 토큰쌍을 발급한다. 밖에서 부르지 않는다.
 # 흐름: ①access/refresh 클레임 구성(now+TTL 로 만료 산정) ②TokenIssuer 포트로 각 토큰 서명
 #       ③refresh 토큰 id 를 AuthRepository 에 저장(이후 회전·폐기 검증의 근거) ④두 토큰 반환.
 # now·token_id_factory·TTL 을 전부 인자로 받아 부작용(시간·랜덤)을 바깥에서 통제 →
 # 테스트에서 결정적으로 재현 가능. 인프라는 두 포트를 통해서만 닿는다(어댑터/JWT 라이브러리 모름).
-def issue_session_token_pair(
+#
+# TODO(재발급 경로의 중복): `refresh_token_usecase` 가 이 함수를 쓰지 않고 같은 클레임 조립을
+#   손으로 반복한다(`AccessTokenClaims`+`RefreshTokenClaims` 구성이 두 벌). 다른 점은 저장이
+#   `create_refresh_token` 이냐 `rotate_refresh_token` 이냐 하나뿐이다. TTL·만료 산정 규칙이
+#   바뀌면 두 곳을 다 고쳐야 한다.
+def _issue_session_token_pair(
     repository: AuthRepository,
     token_issuer: TokenIssuer,
     context: AuthMembershipContext,
@@ -186,7 +191,7 @@ def issue_tokens(
         )
 
     allowed = ensure_session_context_allowed(context)
-    access_token, refresh_token = issue_session_token_pair(
+    access_token, refresh_token = _issue_session_token_pair(
         repository,
         token_issuer,
         allowed,
