@@ -15,13 +15,10 @@ from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.node import Node
 from app.core.ports.contracts.command import Command
 
-# 프로토콜 목록·보고 주기 범위의 **정본은 엔티티다**(`Aircon.PROTOCOL_DECODE_TYPES` ·
-# `Node.REPORT_INTERVAL_LIMITS`). 전에는 이 파일이 목록을 직접 들고 있어, 같은 규칙이
-# DTO 와 두 벌로 갈려 있었다 — 한쪽만 고치면 같은 위반이 422 와 AppException 으로 갈린다.
-#
-# 여기에 `SUPPORTED_PROTOCOLS = Aircon.PROTOCOL_DECODE_TYPES` 라는 별칭을 잠깐 뒀다가
-# 걷었다. 읽는 곳이 하나도 없었고, 같은 dict 객체를 가리켜 누가 손대면 엔티티 정본이
-# 오염되는 자리였다.
+# 프로토콜 어휘의 정본은 `AirconProtocol` 이고(이름과 decode_type 을 멤버가 함께 든다),
+# 보고 주기 범위의 정본은 `Node.REPORT_INTERVAL_LIMITS` 다. 전에는 이 파일이 이름→숫자
+# dict 를 직접 들고 있어, 같은 규칙이 DTO 와 두 벌로 갈려 있었다 — 한쪽만 고치면 같은
+# 위반이 422 와 AppException 으로 갈린다.
 
 
 class NodeConfigService:

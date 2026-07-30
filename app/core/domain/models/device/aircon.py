@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict
 from uuid6 import uuid7
 
 from app.common.error import AppException, DeviceErrorCode
+from app.core.domain.models.device.enums.aircon_protocol import AirconProtocol
 from app.core.domain.models.device.enums.aircon_status import AirconStatus
 
 
@@ -76,31 +77,16 @@ class Aircon(BaseModel):
         Decimal("99999999.99"),
     )
 
-    # 프로토콜 이름 → IRremoteESP8266 `decode_type_t` 값.
-    # 허브 펌웨어 `handleSetProtocol` 이 payload 의 `decode_type` 숫자를 소비한다 —
-    # 이름은 사람이 읽는 것이고 숫자가 실제로 나가는 값이다.
+    # 프로토콜 어휘의 정본은 `AirconProtocol` 이다 — 이름과 허브가 소비하는 숫자를
+    # 멤버가 함께 든다. 전에는 이 자리에 `dict[str, int]` 가 있었다.
     #
     # 🔴 **저장 경로(생성·수정)에는 이 검사가 없었다.** 커맨드 경로(`node_config_service`)
     # 에는 있었고, 없던 것은 에어컨을 저장하는 쪽뿐이다 — 그래서 프로덕션에
     # `TCL112AC123231312123` 이 저장돼 있다(2026-07-30 실측, 1행). 허브가 모르는
     # decode_type 을 받으면 오작동한다.
     #
-    # ⚠️ **어휘를 `enums/` 로 뽑지 않은 이유**: 뽑으면 `protocol` 필드를 그 Enum 으로
-    # 조이고 싶어지는데, 위 실측 1행이 그 순간 조회 불가가 된다(Vo.md §7 — 규칙을 조이기
-    # 전에 저장된 값을 확인한다). 필드는 `str` 로 두고 어휘만 뽑는 선택지도 있으나,
-    # 이름↔숫자 매핑이 본체라 어휘만 떼면 두 곳을 함께 고쳐야 한다. 그 쓰레기 행을
-    # 정리한 뒤 `enums/aircon_protocol.py` 로 옮기는 것이 다음 자리다.
-    PROTOCOL_DECODE_TYPES: ClassVar[dict[str, int]] = {
-        "TCL112AC": 57,
-        "SAMSUNG_AC": 46,
-        "LG": 10,
-        "LG2": 51,
-        "DAIKIN": 16,
-        "COOLIX": 15,
-        "HAIER_AC": 38,
-        "MITSUBISHI_AC": 20,
-        "GREE": 24,
-    }
+    # ⚠️ 그래서 아래 `protocol` 필드 타입은 `AirconProtocol` 이 아니라 `str` 이다.
+    # 조이면 그 행 조회가 통째로 터진다 — 어휘는 못박되 검사는 쓰기 경로에서만 건다.
 
     id: UUID
     store_id: UUID
@@ -191,7 +177,7 @@ class Aircon(BaseModel):
         이미 저장된 목록 밖 값(실측 1행)을 읽을 때 쓴다 — 조회를 터뜨리지 않고
         "다룰 수 없다"고 답한다.
         """
-        return self.protocol in self.PROTOCOL_DECODE_TYPES
+        return AirconProtocol.supports(self.protocol)
 
     # ── 상태 변경 — 무엇을 바꿀 수 있는지는 시그니처가 말한다 ──────────────
     #
@@ -312,7 +298,7 @@ class Aircon(BaseModel):
         Raises:
             AppException: 목록 밖이면 DeviceErrorCode.UNSUPPORTED_PROTOCOL.
         """
-        if protocol not in cls.PROTOCOL_DECODE_TYPES:
+        if not AirconProtocol.supports(protocol):
             raise AppException(DeviceErrorCode.UNSUPPORTED_PROTOCOL)
         return protocol
 
@@ -328,7 +314,7 @@ class Aircon(BaseModel):
             AppException: 모르는 프로토콜이면 DeviceErrorCode.UNSUPPORTED_PROTOCOL —
                 모르는 값을 0 이나 기본값으로 흘려보내면 허브가 엉뚱한 신호를 쏜다.
         """
-        return cls.PROTOCOL_DECODE_TYPES[cls.ensure_protocol(protocol)]
+        return AirconProtocol(cls.ensure_protocol(protocol)).decode_type
 
     # ── 내부 — 생성과 수정이 같은 규칙을 쓰게 하는 자리 ────────────────────
 

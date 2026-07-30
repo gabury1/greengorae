@@ -144,6 +144,28 @@ class TestProtocol:
             Aircon.decode_type_for("NOPE")
         assert exc.value.error_code is DeviceErrorCode.UNSUPPORTED_PROTOCOL
 
+    def test_어휘가_이름과_숫자를_함께_든다(self):
+        # 목록을 따로 들면 이름만 늘리고 숫자를 빼먹는 사고가 난다.
+        from app.core.domain.models.device.enums import AirconProtocol
+
+        assert {p.value: p.decode_type for p in AirconProtocol} == {
+            "TCL112AC": 57,
+            "SAMSUNG_AC": 46,
+            "LG": 10,
+            "LG2": 51,
+            "DAIKIN": 16,
+            "COOLIX": 15,
+            "HAIER_AC": 38,
+            "MITSUBISHI_AC": 20,
+            "GREE": 24,
+        }
+
+    def test_어휘가_raw_문자열과_호환된다(self):
+        # 저장소·DTO 가 아직 raw str 을 넘긴다 — StrEnum 이라 그대로 성립한다.
+        from app.core.domain.models.device.enums import AirconProtocol
+
+        assert AirconProtocol.TCL112AC == "TCL112AC"
+
     def test_이미_저장된_쓰레기_값도_읽힌다(self):
         # 🔴 쓰기 경로 검사지 필드 제약이 아니다 — 걸었다고 옛 행 조회가 죽으면 안 된다.
         aircon = _aircon(protocol="TCL112AC123231312123")
