@@ -13,8 +13,10 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
+from app.core.domain.models.telemetry.sensor_reading import SensorReading
 from app.core.ports.contracts.sensor_report import SensorReport
 from app.core.ports.repositories.telemetry_repository import TelemetryRepository
 
@@ -93,12 +95,23 @@ class ReportService:
             if report.reset_anomaly is not None:
                 extra["reset_anomaly"] = report.reset_anomaly
             try:
-                self.repo.save_sensor_reading(
+                # 값 규칙(습도 범위·extra 정규화)은 엔티티가 진다 — 여기서는 조립만 한다.
+                # 원시값으로 되돌려 넘기는 이유는 저장소 포트 시그니처를 아직 안 바꿨기
+                # 때문이다(배선 전환에서 포트가 엔티티를 직접 받게 되면 이 변환은 걷는다).
+                reading = SensorReading.record(
                     node_id=node.id,
                     temperature=report.temperature,
                     humidity=report.humidity,
-                    extra=extra or None,  # 빈 dict면 None으로 — 부가필드 없음을 명시.
+                    extra=extra,
                     measured_at=report.timestamp,
+                    now=datetime.now(timezone.utc),
+                )
+                self.repo.save_sensor_reading(
+                    node_id=reading.node_id,
+                    temperature=float(reading.temperature),
+                    humidity=float(reading.humidity) if reading.humidity is not None else None,
+                    extra=reading.extra,
+                    measured_at=reading.measured_at,
                 )
             except Exception:
                 # public 쓰기 실패를 삼킨다: 원본(runtime)은 이미 저장됐고, 시계열 유실이

@@ -1,10 +1,11 @@
 """모바일 홈(매장 현황) 조회 유스케이스 — 스냅샷·존별 리딩을 모아 홈 화면 응답을 조립한다."""
 
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from app.common.error import AppException, MobileErrorCode
 from app.core.domain.models.auth.values.session import MobileSession
+from app.core.domain.models.telemetry.sensor_reading import SensorReading
 from app.core.domain.services import SavingsEstimateService
 from app.core.ports.contracts.store import (
     StoreStatusSnapshotView,
@@ -15,14 +16,14 @@ from app.core.ports.repositories.store_repository import StoreRepository
 
 
 # 마지막 수신이 이보다 오래된 zone 리딩은 끊긴 것으로 보고 온도/습도를 숨긴다(null).
-# freshness 배너(5분 delayed / 15분 stale)는 매장 대표 신호로 별도 유지.
-# FIXME(제어 재작업): "센서 리딩이 오래됐나" 판정이 레포에 3벌이고, 그 중 둘이 같은 10분인데
-#   따로 구현돼 있다 — 여기(ZONE_READING_STALE_AFTER=10분)와
-#   control/zone_rule_service.py:47(stale_seconds=600). 한쪽만 바뀌면 홈 화면이 "끊김"으로
-#   숨긴 존을 제어기는 fresh로 믿고 냉방을 돌리는(또는 그 반대) 어긋남이 생긴다.
-#   지금 안 터지는 건 제어 스케줄러가 기동하지 않아(main.py:76) 두 판정이 동시에 살아있지
-#   않아서일 뿐이다. 정답 형태는 device/offline_status_service.py — 이름·유도근거·소유자가 있다.
-ZONE_READING_STALE_AFTER = timedelta(minutes=10)
+# freshness 배너(5분 delayed / 15분 stale)는 매장 대표 신호로 별도 유지 — "지연 배너를
+# 언제 띄우나"는 화면 규칙이라 도메인으로 올리지 않는다(소비처가 이 파일 하나뿐).
+#
+# 이 10분 임계는 다르다 — 정본은 `SensorReading.STALE_AFTER` 다(2026-07-30 흡수).
+# 전에는 여기와 `zone_rule_service.py`(제어 스케줄러, `6305a23` 에서 철거됨)에 각자
+# 있었다 — 한쪽만 바뀌면 홈 화면이 "끊김"으로 숨긴 존을 제어기는 fresh로 믿는 어긋남이
+# 생길 뻔했다.
+ZONE_READING_STALE_AFTER = SensorReading.STALE_AFTER
 
 
 class GetStoreStatusSnapshotUsecase:
@@ -162,10 +163,12 @@ class GetStoreStatusSnapshotUsecase:
         return freshest.latest_temperature_c, freshest.latest_humidity_percent
 
     def _reading_is_stale(self, seen_at: datetime | None, server_time: datetime) -> bool:
-        """리딩 없음 또는 마지막 수신이 컷(10분) 이상 지난 경우 stale."""
-        if seen_at is None:
-            return True
-        return server_time - seen_at >= ZONE_READING_STALE_AFTER
+        """리딩 없음 또는 마지막 수신이 컷(10분) 이상 지난 경우 stale.
+
+        View 원시값(집계된 `latest_sensor_seen_at`)이라 엔티티를 못 세운다 —
+        `SensorReading.judge_stale` 이 그 자리를 위한 것이다.
+        """
+        return SensorReading.judge_stale(seen_at, server_time, stale_after=ZONE_READING_STALE_AFTER)
 
     def _comfort(self, temperature: float | None, snapshot: StoreStatusSnapshotView) -> dict:
         """comfort 상태와 사용자 안내 메시지를 조립한다."""

@@ -5,6 +5,7 @@ from app.common.error.errorcode.infra_error_code import InfraErrorCode
 from app.common.error.errorcode.member_error_code import MemberErrorCode
 from app.common.error.errorcode.mobile_error_code import MobileErrorCode
 from app.common.error.errorcode.store_error_code import StoreErrorCode
+from app.common.error.errorcode.telemetry_error_code import TelemetryErrorCode
 
 __all__ = [
     "AuthErrorCode",
@@ -14,4 +15,5 @@ __all__ = [
     "MemberErrorCode",
     "MobileErrorCode",
     "StoreErrorCode",
+    "TelemetryErrorCode",
 ]

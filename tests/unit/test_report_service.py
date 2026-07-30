@@ -114,6 +114,34 @@ def test_health_report_without_temperature_skips_public_reading():
     assert repo.readings == []
 
 
+def test_humidity_out_of_range_skips_public_reading_but_keeps_runtime():
+    """값 규칙(SensorReading.ensure_humidity)이 실제로 걸린다 — 저장소가 아니라 여기서.
+
+    범위 밖 습도는 public 기록 실패로 삼켜진다(회귀: 잘못된 센서값이 파이프라인 전체를
+    멈추면 안 된다는 기존 방침과 같다). runtime 기록은 그대로 보존된다.
+    """
+    repo = FakeRepo()
+    service = ReportService(repo=repo, device_registration=FakeRegistration(_node(uuid4())))
+
+    service.process_report(_report(humidity=150.0))
+
+    assert len(repo.reports) == 1
+    assert repo.readings == []
+
+
+def test_valid_reading_round_trips_through_entity_without_precision_loss():
+    """엔티티(Decimal)를 거쳐도 저장소로 나가는 값은 기존과 같은 float다."""
+    repo = FakeRepo()
+    service = ReportService(repo=repo, device_registration=FakeRegistration(_node(uuid4())))
+
+    service.process_report(_report(temperature=25.3, humidity=47.0))
+
+    reading = repo.readings[0]
+    assert reading["temperature"] == 25.3
+    assert reading["humidity"] == 47.0
+    assert isinstance(reading["temperature"], float)
+
+
 def test_registration_failure_still_saves_runtime_only():
     """자동등록 실패 시 node UUID를 모르므로 public은 스킵, runtime은 저장."""
     repo = FakeRepo()
