@@ -20,7 +20,7 @@ from datetime import datetime
 from typing import ClassVar, Optional
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from uuid6 import uuid7
 
 from app.common.error import AppException, DeviceErrorCode
@@ -30,6 +30,11 @@ from app.core.domain.models.device.values import offline_policy
 
 
 class Node(BaseModel):
+    # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
+    # 🔴 이 타입은 상태를 대입으로 바꾼다(`mark_seen`·`pair_with`·`unpair`) — 끄면 그 대입이
+    #    검증을 건너뛰어, UUID 자리에 문자열이 앉은 채 응답으로 나간다.
+    model_config = ConfigDict(validate_default=True, validate_assignment=True)
+
     # 이보다 오래 조용하면 끊긴 것으로 **본다**(저장값은 그대로).
     # 센서 리포트 주기 30초 × 3. 허브(900초)보다 훨씬 짧은 것은 보고가 그만큼 잦기 때문이다.
     OFFLINE_THRESHOLD_SECONDS: ClassVar[int] = 90

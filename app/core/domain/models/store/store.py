@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Any, ClassVar, Optional
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from uuid6 import uuid7
 
 from app.common.error import AppException, StoreErrorCode
@@ -20,6 +20,11 @@ from app.core.domain.models.store.values.schedule import StoreSchedule
 
 
 class Store(BaseModel):
+    # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
+    # 🔴 이 타입은 상태를 대입으로 바꾼다(`change_profile` 의 `setattr` · 전이 메서드 넷) —
+    #    끄면 그 대입이 검증을 건너뛰어, 타입이 어긋난 값이 그대로 앉는다.
+    model_config = ConfigDict(validate_default=True, validate_assignment=True)
+
     # 사용자 입력 필드의 길이 범위 (최소, 최대) — 무엇이 얼마나 길 수 있는지의 단일 진실원.
     #
     # 최대는 넉넉하게, 최소는 느슨하게 잡는다. 조이면 정상 입력을 막는데, 그 손해가 헐거워서

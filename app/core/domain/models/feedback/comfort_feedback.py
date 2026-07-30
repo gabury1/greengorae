@@ -6,12 +6,17 @@
     계약 데이터로 쓰인다 — 단, 이 파일 자신은 그들을 import하지 않는다(의존 역전).
 """
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from datetime import datetime
 from uuid import UUID
 
 
 class ComfortFeedback(BaseModel):
+    # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
+    # 남긴 반응은 안 바뀌는 이력이라 대입 경로가 없지만, 켜 두는 쪽이 다른 엔티티와
+    # 같은 계약이다.
+    model_config = ConfigDict(validate_default=True, validate_assignment=True)
+
     id: UUID
     store_id: UUID
     member_id: UUID

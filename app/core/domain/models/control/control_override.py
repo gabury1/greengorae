@@ -16,10 +16,15 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, ConfigDict, model_validator
 
 
 class ControlOverride(BaseModel):
+    # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다 — 위 불변식
+    # (타임존 필수)은 `model_validator(mode="after")` 라 **대입 때는 안 돈다**.
+    # 켜야 `status` 전이나 시각 교체가 같은 검사를 다시 탄다.
+    model_config = ConfigDict(validate_default=True, validate_assignment=True)
+
     id: str
     store_id: str
     kind: Literal["off", "on", "setpoint"]

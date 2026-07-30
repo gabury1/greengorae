@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Any, ClassVar, Final, Optional
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from uuid6 import uuid7
 
 from app.common.error import AppException, DeviceErrorCode
@@ -27,11 +27,24 @@ UNSET: Final[Any] = object()
 
 
 class Aircon(BaseModel):
-    # ── 대시보드 PATCH 가변필드 정책 ────────────────────────────────────────
-    # ⚠️ **정본은 아래 `change_profile` 의 시그니처다.** 이 두 튜플은 저장소
-    # (`postgres_device_repository.py:281-292`)가 아직 읽고 있어 남겨 둔 것 뿐이다 —
-    # 배선이 엔티티를 거치게 되면 걷는다. 목록을 따로 들면 그 목록만 읽고 이 타입을
-    # 우회할 수 있다(Store 가 같은 이유로 이미 걷었다).
+    # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
+    # 🔴 이 타입은 상태를 대입으로 바꾼다(`change_profile` 의 `setattr`) — 끄면 그 대입이
+    #    검증을 건너뛰어, UUID 자리에 문자열이 앉은 채 응답으로 나간다.
+    model_config = ConfigDict(validate_default=True, validate_assignment=True)
+
+    # ── 무엇을 바꿀 수 있는지 ──────────────────────────────────────────────
+    #
+    # 🔴 **정본은 아래 `change_profile` 의 시그니처다.** 목록을 따로 들면 그 목록만 읽고
+    # 이 타입을 우회할 수 있다 — `Store`·`Member` 는 그래서 같은 튜플을 이미 걷었다.
+    #
+    # ⚠️ 아직 못 걷는 이유는 **읽는 곳이 둘**이고 둘 다 엔티티를 안 거치기 때문이다.
+    # 걷는 시점도 서로 다르다:
+    #   MUTABLE_FIELDS       저장소가 UPDATE SET 컬럼을 고르는 데 쓴다
+    #                        → 저장소가 `change_profile` 을 거치게 되면 걷는다
+    #   NON_CLEARABLE_FIELDS **인바운드 DTO** 가 explicit-null 을 거르는 데 쓴다
+    #                        → 저장소 배선과 무관하다. 그 검사를 엔티티에 맡기면
+    #                          응답이 422 에서 400 으로 바뀌므로 계약 변경으로 따로 다룬다
+    # (좌표를 라인번호로 적지 않는다 — `Aircon.MUTABLE_FIELDS` 를 grep 하면 나온다.)
     MUTABLE_FIELDS: ClassVar[tuple[str, ...]] = ("name", "brand", "model", "install_location")
     NON_CLEARABLE_FIELDS: ClassVar[tuple[str, ...]] = ("name", "brand")
 
