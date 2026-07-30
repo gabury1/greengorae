@@ -80,7 +80,7 @@ class Hub(BaseModel):
             updated_at=now,
         )
 
-    # ── 연결 상태 — 저장된 것과 보이는 것은 다르다 ────────────────────────
+    # ── 질문 — 저장된 것과 보이는 것은 다르다 ────────────────────────────
 
     def effective_status(self, now: datetime) -> DeviceStatus | str:
         """**표시용** 상태를 낸다. 저장값은 건드리지 않는다.
@@ -106,6 +106,16 @@ class Hub(BaseModel):
         """지금 살아 있다고 볼 수 있나."""
         return self.effective_status(now) == DeviceStatus.ONLINE
 
+    def is_registered(self) -> bool:
+        """어느 매장에 등록된 상태인가."""
+        return self.store_id is not None
+
+    def belongs_to_store(self, store_id: UUID) -> bool:
+        """이 매장 것인가. 미등록 허브는 어디에도 속하지 않는다."""
+        return self.store_id is not None and self.store_id == store_id
+
+    # ── 상태 변경 ─────────────────────────────────────────────────────────
+
     def mark_seen(self, *, now: datetime) -> None:
         """보고를 받았다 — 수신 중으로 되돌리고 마지막 수신 시각을 갱신한다.
 
@@ -118,16 +128,6 @@ class Hub(BaseModel):
         self.status = DeviceStatus.ONLINE
         self.last_seen_at = now
         self.updated_at = now
-
-    # ── 매장 귀속 ─────────────────────────────────────────────────────────
-
-    def is_registered(self) -> bool:
-        """어느 매장에 등록된 상태인가."""
-        return self.store_id is not None
-
-    def belongs_to_store(self, store_id: UUID) -> bool:
-        """이 매장 것인가. 미등록 허브는 어디에도 속하지 않는다."""
-        return self.store_id is not None and self.store_id == store_id
 
     def assign_to_store(self, store_id: UUID, *, name: str, now: datetime) -> None:
         """매장에 귀속시키고 이름을 붙인다.

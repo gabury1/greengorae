@@ -100,28 +100,7 @@ class Node(BaseModel):
             updated_at=now,
         )
 
-    # ── 설정 값 규칙 ──────────────────────────────────────────────────────
-
-    @classmethod
-    def ensure_report_interval(cls, seconds: int) -> int:
-        """센서 보고 주기가 허용 범위인지 확인하고 그대로 돌려준다.
-
-        인스턴스가 없어도 물을 수 있게 클래스 메서드로 둔다 — 설정 명령을 만드는 쪽은
-        값만 들고 있고 노드를 조회하지 않는다.
-
-        Args:
-            seconds: 요청된 보고 주기(초).
-        Returns:
-            같은 값. 통과했다는 사실만 알린다.
-        Raises:
-            AppException: 범위 밖이면 DeviceErrorCode.INTERVAL_OUT_OF_RANGE.
-        """
-        minimum, maximum = cls.REPORT_INTERVAL_LIMITS
-        if not (minimum <= seconds <= maximum):
-            raise AppException(DeviceErrorCode.INTERVAL_OUT_OF_RANGE)
-        return seconds
-
-    # ── 연결 상태 — 저장된 것과 보이는 것은 다르다 ────────────────────────
+    # ── 질문 — 저장된 것과 보이는 것은 다르다 ────────────────────────────
 
     def effective_status(self, now: datetime) -> DeviceStatus | str:
         """**표시용** 상태를 낸다. 저장값은 건드리지 않는다.
@@ -147,22 +126,12 @@ class Node(BaseModel):
         """지금 살아 있다고 볼 수 있나."""
         return self.effective_status(now) == DeviceStatus.ONLINE
 
-    def mark_seen(self, *, now: datetime) -> None:
-        """보고를 받았다 — 수신 중으로 되돌리고 마지막 수신 시각을 갱신한다."""
-        self.status = DeviceStatus.ONLINE
-        self.last_seen_at = now
-        self.updated_at = now
-
-    # ── 종류 ──────────────────────────────────────────────────────────────
-
     def is_type(self, node_type: NodeType | str) -> bool:
         """제 타입인가. 온도센서 슬롯에 제어노드를 붙이는 오배선을 막는 판정이다.
 
         문자열로 물어도 같게 답한다 — 저장소·DTO 가 아직 raw 문자열을 넘긴다.
         """
         return self.node_type == node_type
-
-    # ── 에어컨 귀속 ───────────────────────────────────────────────────────
 
     def is_paired(self) -> bool:
         """어느 에어컨에든 물려 있나."""
@@ -174,6 +143,14 @@ class Node(BaseModel):
         같은 판정이 `pairing_service` 와 `node_service` 에 **2벌**로 있었다(격자 §4).
         """
         return self.aircon_id is not None and self.aircon_id == aircon_id
+
+    # ── 상태 변경 ─────────────────────────────────────────────────────────
+
+    def mark_seen(self, *, now: datetime) -> None:
+        """보고를 받았다 — 수신 중으로 되돌리고 마지막 수신 시각을 갱신한다."""
+        self.status = DeviceStatus.ONLINE
+        self.last_seen_at = now
+        self.updated_at = now
 
     def pair_with(self, aircon_id: UUID, *, now: datetime) -> None:
         """에어컨에 물린다.
@@ -205,3 +182,24 @@ class Node(BaseModel):
         """
         self.aircon_id = None
         self.updated_at = now
+
+    # ── 값 규칙 — 인스턴스가 없어도 물을 수 있다 ─────────────────────────
+
+    @classmethod
+    def ensure_report_interval(cls, seconds: int) -> int:
+        """센서 보고 주기가 허용 범위인지 확인하고 그대로 돌려준다.
+
+        인스턴스가 없어도 물을 수 있게 클래스 메서드로 둔다 — 설정 명령을 만드는 쪽은
+        값만 들고 있고 노드를 조회하지 않는다.
+
+        Args:
+            seconds: 요청된 보고 주기(초).
+        Returns:
+            같은 값. 통과했다는 사실만 알린다.
+        Raises:
+            AppException: 범위 밖이면 DeviceErrorCode.INTERVAL_OUT_OF_RANGE.
+        """
+        minimum, maximum = cls.REPORT_INTERVAL_LIMITS
+        if not (minimum <= seconds <= maximum):
+            raise AppException(DeviceErrorCode.INTERVAL_OUT_OF_RANGE)
+        return seconds

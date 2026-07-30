@@ -117,121 +117,7 @@ class Aircon(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    # ── 값 규칙 ───────────────────────────────────────────────────────────
-
-    @classmethod
-    def _clean(cls, field: str, value: str) -> str:
-        """필수 입력 한 조각을 다듬고 검사한다 — 생성·수정이 같은 규칙을 쓰게 하는 자리.
-
-        공백을 먼저 다듬은 뒤 길이를 잰다. 앞뒤 공백 때문에 상한을 넘는 것은 사용자
-        잘못이 아니기 때문이다.
-
-        Args:
-            field: 필드 이름. 길이 범위를 고르는 데 쓴다.
-            value: 사용자가 준 값. 문자열이 아니면 빈 값으로 본다.
-        Returns:
-            앞뒤 공백을 다듬은 값.
-        Raises:
-            AppException: 공백뿐이거나 문자열이 아니면
-                DeviceErrorCode.AIRCON_PROFILE_FIELD_EMPTY,
-                범위를 벗어나면 AIRCON_PROFILE_FIELD_TOO_SHORT / …_TOO_LONG.
-        """
-        # 문자열이 아닌 값을 받으면 `.strip()` 이 AttributeError(500) 를 낸다 — 업무 실패는
-        # 업무 에러로 나가야 하므로 빈 값과 같이 다룬다.
-        cleaned = value.strip() if isinstance(value, str) else ""
-        if not cleaned:
-            raise AppException(DeviceErrorCode.AIRCON_PROFILE_FIELD_EMPTY)
-        minimum, maximum = cls.LENGTH_LIMITS[field]
-        if len(cleaned) < minimum:
-            raise AppException(DeviceErrorCode.AIRCON_PROFILE_FIELD_TOO_SHORT)
-        if len(cleaned) > maximum:
-            raise AppException(DeviceErrorCode.AIRCON_PROFILE_FIELD_TOO_LONG)
-        return cleaned
-
-    @classmethod
-    def _clean_optional(cls, field: str, value: str | None) -> str | None:
-        """비울 수 있는 입력 한 조각을 다듬는다. **공백뿐이면 "모름"으로 읽는다.**
-
-        프론트가 `trim() || null` 로 보내는 것과 뜻을 맞춘다 — 사용자가 지우고 저장한
-        것과 애초에 안 채운 것이 같은 결과여야 한다.
-
-        Args:
-            field: 필드 이름. 길이 범위를 고르는 데 쓴다.
-            value: 사용자가 준 값. `None` 이거나 공백뿐이면 "모름"이다.
-        Returns:
-            다듬은 값, 또는 비었으면 `None`.
-        Raises:
-            AppException: 문자열이 아니면 DeviceErrorCode.AIRCON_PROFILE_FIELD_EMPTY,
-                상한을 넘으면 AIRCON_PROFILE_FIELD_TOO_LONG.
-        """
-        if value is None:
-            return None
-        if not isinstance(value, str):
-            raise AppException(DeviceErrorCode.AIRCON_PROFILE_FIELD_EMPTY)
-        cleaned = value.strip()
-        if not cleaned:
-            return None
-        if len(cleaned) > cls.LENGTH_LIMITS[field][1]:
-            raise AppException(DeviceErrorCode.AIRCON_PROFILE_FIELD_TOO_LONG)
-        return cleaned
-
-    @classmethod
-    def ensure_rated_kw(cls, rated_kw: Decimal) -> Decimal:
-        """정격 냉방출력이 저장 가능한 범위인지 확인하고 그대로 돌려준다.
-
-        `> 0` 이 아니라 범위로 재는 이유는 저장 컬럼이 `numeric(10, 2)` 이기 때문이다 —
-        `0.004` 는 파이썬에서 양수지만 저장되며 `0.00` 으로 반올림돼 CHECK 를 위반한다.
-
-        Args:
-            rated_kw: 정격 냉방출력(kW).
-        Returns:
-            같은 값. 통과했다는 사실만 알린다.
-        Raises:
-            AppException: 범위 밖이면 DeviceErrorCode.AIRCON_RATED_KW_INVALID.
-        """
-        minimum, maximum = cls.RATED_KW_LIMITS
-        if not (minimum <= rated_kw <= maximum):
-            raise AppException(DeviceErrorCode.AIRCON_RATED_KW_INVALID)
-        return rated_kw
-
-    @classmethod
-    def ensure_protocol(cls, protocol: str) -> str:
-        """지원하는 프로토콜인지 확인하고 그대로 돌려준다.
-
-        Args:
-            protocol: 프로토콜 이름.
-        Returns:
-            같은 값.
-        Raises:
-            AppException: 목록 밖이면 DeviceErrorCode.UNSUPPORTED_PROTOCOL.
-        """
-        if protocol not in cls.PROTOCOL_DECODE_TYPES:
-            raise AppException(DeviceErrorCode.UNSUPPORTED_PROTOCOL)
-        return protocol
-
-    @classmethod
-    def decode_type_for(cls, protocol: str) -> int:
-        """허브 펌웨어가 실제로 소비하는 숫자를 낸다.
-
-        Args:
-            protocol: 프로토콜 이름.
-        Returns:
-            IRremoteESP8266 `decode_type_t` 값.
-        Raises:
-            AppException: 모르는 프로토콜이면 DeviceErrorCode.UNSUPPORTED_PROTOCOL —
-                모르는 값을 0 이나 기본값으로 흘려보내면 허브가 엉뚱한 신호를 쏜다.
-        """
-        return cls.PROTOCOL_DECODE_TYPES[cls.ensure_protocol(protocol)]
-
-    def supports_protocol(self) -> bool:
-        """제 프로토콜을 우리가 다룰 수 있나.
-
-        이미 저장된 목록 밖 값(실측 1행)을 읽을 때 쓴다 — 조회를 터뜨리지 않고
-        "다룰 수 없다"고 답한다.
-        """
-        return self.protocol in self.PROTOCOL_DECODE_TYPES
-
-    # ── 생성 ──────────────────────────────────────────────────────────────
+    # ── 생성 ────────────────────────────────────────────────────────────────
 
     @classmethod
     def register(
@@ -287,7 +173,27 @@ class Aircon(BaseModel):
             updated_at=now,
         )
 
-    # ── 기본정보 수정 — 무엇을 바꿀 수 있는지는 시그니처가 말한다 ──────────
+    # ── 질문 — 이 에어컨에게 무엇을 물을 수 있나 ───────────────────────────
+
+    def is_operable(self) -> bool:
+        """가동 대상인가.
+
+        `.status == "ACTIVE"` 리터럴이 흩어져 있던 정의다(격자 §4). ⚠️ 그 자리들은
+        전부 SQL WHERE 절이라 **이 메서드로 대체할 수 없다** — 엔티티를 세우기 전에
+        거르는 조회들이다. 여기 두는 것은 "가동 대상"이 무엇인지를 에어컨이 말하게 하고,
+        파이썬 쪽 판정이 생길 때 갈 자리를 마련해 두는 것이다.
+        """
+        return self.status is AirconStatus.ACTIVE
+
+    def supports_protocol(self) -> bool:
+        """제 프로토콜을 우리가 다룰 수 있나.
+
+        이미 저장된 목록 밖 값(실측 1행)을 읽을 때 쓴다 — 조회를 터뜨리지 않고
+        "다룰 수 없다"고 답한다.
+        """
+        return self.protocol in self.PROTOCOL_DECODE_TYPES
+
+    # ── 상태 변경 — 무엇을 바꿀 수 있는지는 시그니처가 말한다 ──────────────
     #
     # 🔴 **`None` 의 뜻이 다른 필드는 메서드를 가른다.** `Store` 가 같은 이유로
     # `change_profile`(None = 안 바꿈)과 `change_floor_area`(None = 모름으로 되돌림)를
@@ -371,14 +277,113 @@ class Aircon(BaseModel):
         self.install_location = cleaned
         self.updated_at = now
 
-    # ── 상태 판정 ─────────────────────────────────────────────────────────
+    # ── 값 규칙 — 인스턴스가 없어도 물을 수 있다 ───────────────────────────
+    #
+    # 설정 명령을 만드는 쪽은 값만 들고 있고 에어컨을 조회하지 않는다 — 그래서
+    # 클래스 메서드다(`Store._clean`·`Member._clean_name` 이 같은 모양이다).
 
-    def is_operable(self) -> bool:
-        """가동 대상인가.
+    @classmethod
+    def ensure_rated_kw(cls, rated_kw: Decimal) -> Decimal:
+        """정격 냉방출력이 저장 가능한 범위인지 확인하고 그대로 돌려준다.
 
-        `.status == "ACTIVE"` 리터럴이 흩어져 있던 정의다(격자 §4). ⚠️ 그 자리들은
-        전부 SQL WHERE 절이라 **이 메서드로 대체할 수 없다** — 엔티티를 세우기 전에
-        거르는 조회들이다. 여기 두는 것은 "가동 대상"이 무엇인지를 에어컨이 말하게 하고,
-        파이썬 쪽 판정이 생길 때 갈 자리를 마련해 두는 것이다.
+        `> 0` 이 아니라 범위로 재는 이유는 저장 컬럼이 `numeric(10, 2)` 이기 때문이다 —
+        `0.004` 는 파이썬에서 양수지만 저장되며 `0.00` 으로 반올림돼 CHECK 를 위반한다.
+
+        Args:
+            rated_kw: 정격 냉방출력(kW).
+        Returns:
+            같은 값. 통과했다는 사실만 알린다.
+        Raises:
+            AppException: 범위 밖이면 DeviceErrorCode.AIRCON_RATED_KW_INVALID.
         """
-        return self.status is AirconStatus.ACTIVE
+        minimum, maximum = cls.RATED_KW_LIMITS
+        if not (minimum <= rated_kw <= maximum):
+            raise AppException(DeviceErrorCode.AIRCON_RATED_KW_INVALID)
+        return rated_kw
+
+    @classmethod
+    def ensure_protocol(cls, protocol: str) -> str:
+        """지원하는 프로토콜인지 확인하고 그대로 돌려준다.
+
+        Args:
+            protocol: 프로토콜 이름.
+        Returns:
+            같은 값.
+        Raises:
+            AppException: 목록 밖이면 DeviceErrorCode.UNSUPPORTED_PROTOCOL.
+        """
+        if protocol not in cls.PROTOCOL_DECODE_TYPES:
+            raise AppException(DeviceErrorCode.UNSUPPORTED_PROTOCOL)
+        return protocol
+
+    @classmethod
+    def decode_type_for(cls, protocol: str) -> int:
+        """허브 펌웨어가 실제로 소비하는 숫자를 낸다.
+
+        Args:
+            protocol: 프로토콜 이름.
+        Returns:
+            IRremoteESP8266 `decode_type_t` 값.
+        Raises:
+            AppException: 모르는 프로토콜이면 DeviceErrorCode.UNSUPPORTED_PROTOCOL —
+                모르는 값을 0 이나 기본값으로 흘려보내면 허브가 엉뚱한 신호를 쏜다.
+        """
+        return cls.PROTOCOL_DECODE_TYPES[cls.ensure_protocol(protocol)]
+
+    # ── 내부 — 생성과 수정이 같은 규칙을 쓰게 하는 자리 ────────────────────
+
+    @classmethod
+    def _clean(cls, field: str, value: str) -> str:
+        """필수 입력 한 조각을 다듬고 검사한다 — 생성·수정이 같은 규칙을 쓰게 하는 자리.
+
+        공백을 먼저 다듬은 뒤 길이를 잰다. 앞뒤 공백 때문에 상한을 넘는 것은 사용자
+        잘못이 아니기 때문이다.
+
+        Args:
+            field: 필드 이름. 길이 범위를 고르는 데 쓴다.
+            value: 사용자가 준 값. 문자열이 아니면 빈 값으로 본다.
+        Returns:
+            앞뒤 공백을 다듬은 값.
+        Raises:
+            AppException: 공백뿐이거나 문자열이 아니면
+                DeviceErrorCode.AIRCON_PROFILE_FIELD_EMPTY,
+                범위를 벗어나면 AIRCON_PROFILE_FIELD_TOO_SHORT / …_TOO_LONG.
+        """
+        # 문자열이 아닌 값을 받으면 `.strip()` 이 AttributeError(500) 를 낸다 — 업무 실패는
+        # 업무 에러로 나가야 하므로 빈 값과 같이 다룬다.
+        cleaned = value.strip() if isinstance(value, str) else ""
+        if not cleaned:
+            raise AppException(DeviceErrorCode.AIRCON_PROFILE_FIELD_EMPTY)
+        minimum, maximum = cls.LENGTH_LIMITS[field]
+        if len(cleaned) < minimum:
+            raise AppException(DeviceErrorCode.AIRCON_PROFILE_FIELD_TOO_SHORT)
+        if len(cleaned) > maximum:
+            raise AppException(DeviceErrorCode.AIRCON_PROFILE_FIELD_TOO_LONG)
+        return cleaned
+
+    @classmethod
+    def _clean_optional(cls, field: str, value: str | None) -> str | None:
+        """비울 수 있는 입력 한 조각을 다듬는다. **공백뿐이면 "모름"으로 읽는다.**
+
+        프론트가 `trim() || null` 로 보내는 것과 뜻을 맞춘다 — 사용자가 지우고 저장한
+        것과 애초에 안 채운 것이 같은 결과여야 한다.
+
+        Args:
+            field: 필드 이름. 길이 범위를 고르는 데 쓴다.
+            value: 사용자가 준 값. `None` 이거나 공백뿐이면 "모름"이다.
+        Returns:
+            다듬은 값, 또는 비었으면 `None`.
+        Raises:
+            AppException: 문자열이 아니면 DeviceErrorCode.AIRCON_PROFILE_FIELD_EMPTY,
+                상한을 넘으면 AIRCON_PROFILE_FIELD_TOO_LONG.
+        """
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise AppException(DeviceErrorCode.AIRCON_PROFILE_FIELD_EMPTY)
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if len(cleaned) > cls.LENGTH_LIMITS[field][1]:
+            raise AppException(DeviceErrorCode.AIRCON_PROFILE_FIELD_TOO_LONG)
+        return cleaned
