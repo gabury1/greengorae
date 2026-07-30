@@ -33,6 +33,28 @@ from app.core.domain.models.device.enums.device_status import DeviceStatus
 class ReportingDevice:
     """보고로 생사를 알리는 장비의 공통 판정·전이."""
 
+    # 이 타입이 **이름으로 읽는** 자식 필드. 부모에 선언하지 않는 이유는 위 ⚠️ 대로
+    # 필드 순서가 밀리기 때문인데, 그러면 계약이 코드 어디에도 없어진다 — 자식이 필드
+    # 이름을 바꿔도 클래스 정의는 통과하고 **그 메서드를 부를 때에야** AttributeError 가
+    # 난다. 아래 훅이 그것을 클래스 정의 시점으로 당긴다(import 만 해도 터진다).
+    REQUIRED_FIELDS: ClassVar[tuple[str, ...]] = (
+        "status",
+        "last_seen_at",
+        "created_at",
+        "updated_at",
+    )
+
+    @classmethod
+    def __pydantic_init_subclass__(cls, **kwargs: object) -> None:
+        """pydantic 이 자식 모델을 다 세운 뒤 부르는 훅 — 여기서 계약을 확인한다."""
+        super().__pydantic_init_subclass__(**kwargs)  # type: ignore[misc]
+        missing = [f for f in ReportingDevice.REQUIRED_FIELDS if f not in cls.model_fields]
+        if missing:
+            raise TypeError(
+                f"{cls.__name__} 이 ReportingDevice 를 상속했지만 {missing} 이 없다 — "
+                "그 이름으로 읽는 판정(effective_status·mark_seen)이 런타임에 터진다."
+            )
+
     # 이보다 오래 조용하면 끊긴 것으로 본다. 상속하는 쪽이 자기 보고 주기에 맞춰 덮는다.
     #
     # ⚠️ **이건 기본값이지 유일한 값이 아니다.** 운영 튜닝을 위해 임계가 설정으로 주입된다

@@ -132,3 +132,37 @@ class TestRegistration:
         hub = _hub()
         hub.release_from_store(now=NOW)
         assert hub.store_id is None
+
+
+class TestReportingDeviceContract:
+    """`ReportingDevice` 는 자식 필드를 **이름으로 읽는다** — 그 계약이 지켜지나."""
+
+    def test_상속하면서_필드를_빠뜨리면_정의_시점에_막힌다(self):
+        # 부모에 필드를 선언하면 응답 JSON 키 순서가 밀려서 못 한다. 그래서 계약이
+        # 코드에 없는데, 이 훅이 "호출해야 터지는 것"을 "import 만 해도 터지는 것"으로 당긴다.
+        from pydantic import BaseModel
+
+        from app.core.domain.models.device.reporting_device import ReportingDevice
+
+        with pytest.raises(TypeError) as exc:
+
+            class Broken(ReportingDevice, BaseModel):
+                id: int
+                device_status: str = "ONLINE"  # `status` 를 개명한 척
+
+        assert "status" in str(exc.value)
+
+    def test_허브와_노드가_같은_판정을_임계만_달리_쓴다(self):
+        from app.core.domain.models.device.node import Node
+
+        assert Hub.OFFLINE_THRESHOLD_SECONDS == 900
+        assert Node.OFFLINE_THRESHOLD_SECONDS == 90
+        # 판정 자체는 한 곳 — 상속으로 물려받은 같은 함수다.
+        assert Hub.effective_status is Node.effective_status
+
+    def test_주입받은_임계가_기본값을_이긴다(self):
+        # 운영 튜닝(`Settings.hub_offline_threshold_seconds`)이 조용히 무시되면 안 된다.
+        hub = _hub()
+        late = NOW + timedelta(seconds=200)
+        assert hub.effective_status(late) is DeviceStatus.ONLINE  # 기본 900 안쪽
+        assert hub.effective_status(late, threshold_seconds=100) is DeviceStatus.OFFLINE
