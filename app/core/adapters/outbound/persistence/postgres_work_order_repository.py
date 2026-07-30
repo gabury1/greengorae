@@ -16,7 +16,7 @@ from datetime import date
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import case, func, insert, literal, select, text, update
+from sqlalchemy import case, func, insert, literal, select, update
 from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 

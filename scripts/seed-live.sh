@@ -24,8 +24,6 @@ begin;
 delete from sensor_readings where node_id in ('${SENSOR_NODE_ID}', '${IR_NODE_ID}');
 delete from device_commands where aircon_id in (select id from aircons where store_id = '${STORE_ID}')
    or node_id in ('${SENSOR_NODE_ID}', '${IR_NODE_ID}') or hub_id = '${HUB_ID}';
-delete from dashboard_ac_control_requests where store_id = '${STORE_ID}';
-delete from control_decisions where store_id = '${STORE_ID}';
 delete from control_policies where store_id = '${STORE_ID}';
 update nodes set aircon_id = null where id in ('${SENSOR_NODE_ID}', '${IR_NODE_ID}');
 delete from aircons where store_id = '${STORE_ID}';

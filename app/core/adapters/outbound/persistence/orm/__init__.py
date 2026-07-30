@@ -9,8 +9,7 @@ outbound 어댑터 내부 구현 디테일이며, 포트/도메인/inbound 어�
 - `device.py` — `aircons`/`hubs`/`nodes`
 - `store.py` — `stores`
 - `work_order.py` — `work_orders`/`work_order_devices`
-- `control.py` — `control_policies`/`dashboard_ac_control_requests`/
-  `control_decisions`/`device_commands`
+- `control.py` — `control_policies`/`device_commands`
 - `telemetry.py` — `sensor_readings`/`runtime.sensor_reports`/`runtime.command_logs`
 - `feedback.py` — `comfort_feedback`
 
@@ -25,9 +24,7 @@ from app.core.adapters.outbound.persistence.orm.invitation import StoreInvitatio
 from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow, NodeRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.orm.control import (
-    ControlDecisionRow,
     ControlPolicyRow,
-    DashboardAcControlRequestRow,
     DeviceCommandRow,
 )
 from app.core.adapters.outbound.persistence.orm.telemetry import (
@@ -50,8 +47,6 @@ __all__ = [
     "StoreRow",
     "ControlPolicyRow",
     "ComfortFeedbackRow",
-    "DashboardAcControlRequestRow",
-    "ControlDecisionRow",
     "DeviceCommandRow",
     "SensorReadingRow",
     "SensorReportRow",

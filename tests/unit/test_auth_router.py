@@ -21,9 +21,9 @@ from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.application.auth import MobileSession
 
 
-
 MEMBER_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a67")
 STORE_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a68")
+
 
 class FakeSocialLoginUsecase:
     def __init__(self):

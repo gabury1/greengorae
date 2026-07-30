@@ -1,13 +1,10 @@
-"""`control_policies`/`dashboard_ac_control_requests`/`control_decisions`/`device_commands`
-declarative 모델.
+"""`control_policies`/`device_commands` declarative 모델.
 
-- ControlDecisionRow을 경량 `table()` 핸들이 아니라 정식 엔티티로 매핑하는 이유 = auth dev seed가
-  `control_decisions`에 upsert하기 때문(`dev_seed.py`의 `pg_insert(ControlDecisionRow)`).
 - FK: `*.store_id → stores.id`는 `orm/store.py`, `*.aircon_id → aircons.id`는 `orm/device.py`가
   매핑한다 — 크로스파일이지만 같은 `Base.metadata`를 공유해 해소된다(패키지 `__init__`이 전
   서브모듈을 import하므로 어느 모듈만 import해도 등록 순서가 보장된다).
-- 🚨 **JSONB 컬럼(`ControlPolicyRow.parameters`·`DashboardAcControlRequestRow.payload`·
-  `DeviceCommandRow.payload`·`ControlDecisionRow.reasoning`)에 `MutableDict.as_mutable(...)`을
+- 🚨 **JSONB 컬럼(`ControlPolicyRow.parameters`·`DeviceCommandRow.payload`)에
+  `MutableDict.as_mutable(...)`을
   쓰지 않는다 — 값 전체를 재할당하는 것을 전제한다.**
   즉 `obj.payload["k"] = v` 같은 **in-place 변경은 dirty로 잡히지 않아 UPDATE가 발행되지 않는다.**
   실제 위험: `mark_dashboard_device_command_sent`가 `payload.mqtt_cmd_id`만 부분갱신하는데,
@@ -92,71 +89,11 @@ class ControlPolicyRow(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class DashboardAcControlRequestRow(Base):
-    """`dashboard_ac_control_requests` 테이블 — 대시보드 수동 제어 요청 기록."""
-
-    __tablename__ = "dashboard_ac_control_requests"
-    __table_args__ = (
-        Index(
-            "ix_dashboard_ac_control_requests_store_created_at",
-            "store_id",
-            text("created_at desc"),
-        ),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
-    store_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("stores.id"))
-    aircon_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("aircons.id"))
-    member_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("members.id"))
-    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-
-
-class ControlDecisionRow(Base):
-    """`control_decisions` 테이블 — 제어 틱마다 남기는 판단 이력.
-
-    auth dev seed가 이 테이블에 쓰기 때문에 함께 매핑한다(위 모듈 docstring 참조).
-    """
-
-    __tablename__ = "control_decisions"
-    __table_args__ = (
-        Index("ix_control_decisions_aircon_cycle_at", "aircon_id", text("cycle_at desc")),
-        CheckConstraint(
-            "input_humidity is null or input_humidity between 0 and 100",
-            name="ck_control_decisions_input_humidity",
-        ),
-        CheckConstraint(
-            "decided_action IN ('MAINTAIN', 'COOL_ON', 'COOL_OFF', 'FAN_ONLY', 'HEAT_ON', 'ADJUST_TEMP')",
-            name="ck_control_decisions_action",
-        ),
-        CheckConstraint(
-            "decided_action != 'ADJUST_TEMP' or decided_temp is not null",
-            name="ck_control_decisions_decided_temp",
-        ),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
-    store_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("stores.id"))
-    aircon_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("aircons.id"))
-    policy_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("control_policies.id"))
-    cycle_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    input_indoor_temp: Mapped[Decimal] = mapped_column(Numeric(5, 2))
-    input_outdoor_temp: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2), default=None)
-    input_humidity: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2), default=None)
-    target_temp: Mapped[Decimal] = mapped_column(Numeric(5, 2))
-    decided_action: Mapped[str] = mapped_column(Text)
-    decided_temp: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2), default=None)
-    reasoning: Mapped[dict[str, Any]] = mapped_column(JSONB)
-    command_issued: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-
-
 class DeviceCommandRow(Base):
     """`device_commands` 테이블 — 장치로 발행되는 IR/제어 명령."""
 
     __tablename__ = "device_commands"
     __table_args__ = (
-        Index("ix_device_commands_decision_id", "decision_id"),
         Index("ix_device_commands_aircon_created_at", "aircon_id", text("created_at desc")),
         CheckConstraint(
             "command_type IN ('IR_SEND', 'IR_TIMING', 'SET_INTERVAL', 'RESET_NODE', 'TEST', 'HUB_STATUS')",
@@ -172,7 +109,6 @@ class DeviceCommandRow(Base):
             name="ck_device_commands_sent_at",
         ),
         CheckConstraint("status != 'ACKED' or acked_at is not null", name="ck_device_commands_acked_at"),
-        CheckConstraint("source != 'AUTO' or decision_id is not null", name="ck_device_commands_auto_source"),
         CheckConstraint(
             "source != 'MANUAL' or member_id is not null", name="ck_device_commands_manual_source"
         ),
@@ -191,7 +127,6 @@ class DeviceCommandRow(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
-    decision_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("control_decisions.id"), default=None)
     aircon_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("aircons.id"), default=None)
     node_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("nodes.id"), default=None)
     hub_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("hubs.id"), default=None)

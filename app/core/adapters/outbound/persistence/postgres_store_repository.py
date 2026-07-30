@@ -12,10 +12,8 @@ from uuid import UUID
 from pydantic import ValidationError
 from sqlalchemy import (
     Integer,
-    Numeric,
     Text,
     and_,
-    exists,
     func,
     literal,
     or_,
@@ -28,7 +26,6 @@ from uuid6 import uuid7
 
 from app.core.adapters.outbound.persistence.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.control import (
-    ControlDecisionRow,
     ControlPolicyRow,
     DeviceCommandRow,
 )
@@ -340,12 +337,6 @@ class PostgresStoreRepository(StoreRepository):
                     .where(
                         memberships_t.c.store_id == store_id,
                         memberships_t.c.store_role == "owner",
-                        # 회원 자신도 살아 있어야 owner 로 친다. 이 조건이 없으면 정지·탈퇴한
-                        # 회원이 화면에는 owner 로 뜨는데, "마지막 owner 를 지울 수 없다" 방어
-                        # (`membership_helpers._fetch_has_last_owner_conflict`)는 같은 사람을
-                        # owner 로 세지 않는다 — 화면엔 있는데 시스템은 없다고 보는 상태가 된다.
-                        members_t.c.status == "active",
-                        members_t.c.withdrawn_at.is_(None),
                         memberships_t.c.status == "active",
                         # 회원 자신도 살아 있어야 owner 로 친다. 이 조건이 없으면 정지·탈퇴한
                         # 회원이 화면에는 owner 로 뜨는데, "마지막 owner 를 지울 수 없다" 방어
@@ -679,12 +670,16 @@ class PostgresStoreRepository(StoreRepository):
 
     def get_store_status_snapshot(self, store_id: str) -> Optional[StoreStatusSnapshotView]:
         """모바일 홈용 매장 현황 스냅샷(정책·센서·제어 상태 집계)을 반환한다(없으면 None)."""
-        # 분류(M-2): 아래 LATERAL 5개(latest_sensor·latest_pause·latest_command·ac_stats·
-        # savings)는 전부 읽기 전용 — 모바일 홈 "매장 현황" 한 화면을 조립하는 집계다.
-        # comfort_feedback(latest_pause)·device_commands(latest_command)·control_decisions
-        # (savings)를 store 저장소가 직접 읽지만, 업무 판정(피드백 처리·명령 발행·제어
-        # 판단)은 하지 않고 이미 쌓인 값을 그대로 읽어 보여줄 뿐이다. LATERAL은 작업 C-1이
-        # 여기서 SQLAlchemy `.lateral()`로 재작성했다(아래 각 서브쿼리 주석 참조).
+        # 분류(M-2): 아래 LATERAL 4개(latest_sensor·latest_pause·latest_command·ac_stats)는
+        # 전부 읽기 전용 — 모바일 홈 "매장 현황" 한 화면을 조립하는 집계다.
+        # comfort_feedback(latest_pause)·device_commands(latest_command)를 store 저장소가
+        # 직접 읽지만, 업무 판정(피드백 처리·명령 발행)은 하지 않고 이미 쌓인 값을 그대로
+        # 읽어 보여줄 뿐이다. LATERAL은 작업 C-1이 여기서 SQLAlchemy `.lateral()`로
+        # 재작성했다(아래 각 서브쿼리 주석 참조).
+        #
+        # 절감 LATERAL 은 걷었다 — 근거였던 자동제어 판단 이력이 사라져 항상 빈 합계였고,
+        # 채우던 필드(rated_power_kw·avoided_runtime_min)를 읽는 곳도 0건이었다.
+        # 모바일 홈의 절감 조각은 insights_repository + SavingsEstimateService 경로가 낸다.
         stores = StoreRow.__table__
         control_policies = ControlPolicyRow.__table__
         sensor_readings = SensorReadingRow.__table__
@@ -693,7 +688,6 @@ class PostgresStoreRepository(StoreRepository):
         comfort_feedback = ComfortFeedbackRow.__table__
         device_commands = DeviceCommandRow.__table__
         aircons = AirconRow.__table__
-        control_decisions = ControlDecisionRow.__table__
 
         # B-a: 매장 귀속은 허브 소속 기준 (언페어 노드 리딩 유지)
         latest_sensor = (
@@ -735,7 +729,6 @@ class PostgresStoreRepository(StoreRepository):
         direct_aircon = aircons.alias("direct_aircon")
         target_node = nodes.alias("target_node")
         node_aircon = aircons.alias("node_aircon")
-        decision = control_decisions.alias("decision")
         lc_dc = device_commands.alias("dc")
         last_applied_at_expr = func.coalesce(lc_dc.c.acked_at, lc_dc.c.created_at)
         latest_command = (
@@ -744,14 +737,12 @@ class PostgresStoreRepository(StoreRepository):
                 lc_dc.outerjoin(direct_aircon, direct_aircon.c.id == lc_dc.c.aircon_id)
                 .outerjoin(target_node, target_node.c.id == lc_dc.c.node_id)
                 .outerjoin(node_aircon, node_aircon.c.id == target_node.c.aircon_id)
-                .outerjoin(decision, decision.c.id == lc_dc.c.decision_id)
             )
             .where(
                 lc_dc.c.status == "ACKED",
                 or_(
                     direct_aircon.c.store_id == stores.c.id,
                     node_aircon.c.store_id == stores.c.id,
-                    decision.c.store_id == stores.c.id,
                 ),
             )
             .order_by(last_applied_at_expr.desc(), lc_dc.c.id.desc())
@@ -765,47 +756,6 @@ class PostgresStoreRepository(StoreRepository):
             .select_from(ac_stats_aircons)
             .where(ac_stats_aircons.c.store_id == stores.c.id, ac_stats_aircons.c.status == "ACTIVE")
             .lateral("ac_stats")
-        )
-
-        # 보고(D-store ③, 병합 보류): 이 SUM은 postgres_insights_repository.py의
-        # get_dashboard_savings_estimate_inputs + SavingsEstimateService(정본, SAVING_ACTIONS
-        # = {"COOL_OFF","FAN_ONLY"})와 절감 산정 규칙이 갈라져 있다 — 여기만
-        # rated_kw IS NOT NULL 을 SQL에서 걸러 부분합을 내는데, SavingsEstimateService는
-        # 후보 중 하나라도 avoided_runtime_min·rated_kw가 없으면 전체를
-        # confidence="insufficient_data"(수치 전부 None)로 반환한다(all-or-nothing).
-        # rated_kw는 nullable이라(orm/device.py) 두 경로가 실제로 다른 숫자를 낼 수 있다.
-        # 다만 아래 SELECT가 채우는 StoreStatusSnapshotView.rated_power_kw·
-        # avoided_runtime_min은 현재 어떤 usecase/router도 읽지 않는다(실측: get_store_
-        # status_snapshot_usecase.py의 savings_estimate 응답 조각은 insights_repository +
-        # SavingsEstimateService 경로만 쓴다) — 죽은 계산이라 사용자에게 보이는 숫자가
-        # 갈리는 중은 아니다. 그래도 "어느 쪽이 정답이냐"는 제품 판단이 필요해 합치지
-        # 않고 보고만 한다(그르게 합치면 dead였던 값이 조용히 살아날 수 있다).
-        savings_aircons = aircons.alias("a")
-        savings_cd = control_decisions.alias("cd")
-        savings_dc = device_commands.alias("dc")
-        savings = (
-            select(
-                func.sum(savings_aircons.c.rated_kw).cast(Numeric).label("rated_power_kw"),
-                func.sum(savings_cd.c.reasoning["avoided_runtime_min"].astext.cast(Integer))
-                .cast(Integer)
-                .label("avoided_runtime_min"),
-            )
-            .select_from(savings_cd.join(savings_aircons, savings_aircons.c.id == savings_cd.c.aircon_id))
-            .where(
-                savings_cd.c.store_id == stores.c.id,
-                savings_cd.c.command_issued.is_(True),
-                savings_cd.c.decided_action.in_(["COOL_OFF", "FAN_ONLY"]),
-                savings_cd.c.reasoning["avoided_runtime_min"].astext.op("~")("^[0-9]+$"),
-                savings_aircons.c.rated_kw.is_not(None),
-                exists(
-                    select(literal(1))
-                    .select_from(savings_dc)
-                    .where(savings_dc.c.decision_id == savings_cd.c.id, savings_dc.c.status == "ACKED")
-                ),
-                savings_cd.c.cycle_at >= func.date_trunc("day", func.now()),
-                savings_cd.c.cycle_at < func.date_trunc("day", func.now()) + func.make_interval(0, 0, 0, 1),
-            )
-            .lateral("savings")
         )
 
         stmt = (
@@ -822,8 +772,6 @@ class PostgresStoreRepository(StoreRepository):
                 latest_pause.c.created_at.label("pause_reflected_at"),
                 latest_command.c.last_applied_at,
                 func.coalesce(ac_stats.c.ac_count, stores.c.aircon_count, 0).label("ac_count"),
-                savings.c.rated_power_kw,
-                savings.c.avoided_runtime_min,
             )
             .select_from(
                 stores.outerjoin(
@@ -838,7 +786,6 @@ class PostgresStoreRepository(StoreRepository):
                 .outerjoin(latest_pause, true())
                 .outerjoin(latest_command, true())
                 .outerjoin(ac_stats, true())
-                .outerjoin(savings, true())
             )
             .where(stores.c.id == store_id)
             .limit(1)
@@ -863,8 +810,6 @@ class PostgresStoreRepository(StoreRepository):
             pause_reflected_at=row["pause_reflected_at"],
             last_applied_at=row["last_applied_at"],
             ac_count=int(row["ac_count"] or 0),
-            rated_power_kw=_float_or_none(row["rated_power_kw"]),
-            avoided_runtime_min=row["avoided_runtime_min"],
         )
 
     def list_store_zone_snapshots(self, store_id: str) -> list[StoreZoneSnapshotView]:

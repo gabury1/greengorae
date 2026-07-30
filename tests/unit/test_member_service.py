@@ -126,5 +126,3 @@ class TestEnsureInvitationMemberAllowed:
         with pytest.raises(AppException) as exc_info:
             ensure_invitation_member_allowed("active", NOW)
         assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED
-
-

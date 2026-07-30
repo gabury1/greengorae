@@ -39,8 +39,6 @@ class StoreStatusSnapshotView(BaseModel):
     pause_reflected_at: Optional[datetime] = None
     last_applied_at: Optional[datetime] = None
     ac_count: int = 0
-    rated_power_kw: Optional[float] = None
-    avoided_runtime_min: Optional[int] = None
 
 
 class StoreZoneSnapshotView(BaseModel):
@@ -61,6 +59,5 @@ class RecentEventSourceView(BaseModel):
     command_type: Optional[str] = None
     command_status: Optional[str] = None
     command_source: Optional[str] = None
-    decision_id: Optional[str] = None
     payload: dict = Field(default_factory=dict)
     location: Optional[str] = None

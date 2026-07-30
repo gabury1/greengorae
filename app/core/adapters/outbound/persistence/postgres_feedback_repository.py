@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
 from app.core.adapters.outbound.persistence.orm.control import (
-    ControlDecisionRow,
     DeviceCommandRow,
 )
 from app.core.adapters.outbound.persistence.orm.device import AirconRow, NodeRow
@@ -73,14 +72,12 @@ class PostgresFeedbackRepository(FeedbackRepository):
         commands = DeviceCommandRow.__table__
         aircons = AirconRow.__table__
         nodes = NodeRow.__table__
-        decisions = ControlDecisionRow.__table__
 
         # 노드는 에어컨에 직접 붙거나(direct_aircon) 노드 경유로 붙는다(target_node →
         # node_aircon) — 두 경로 모두 왼쪽조인해 둘 중 있는 쪽의 위치 이름을 쓴다.
         direct_aircon = aircons.alias("direct_aircon")
         target_node = nodes.alias("target_node")
         node_aircon = aircons.alias("node_aircon")
-        decision = decisions.alias("decision")
 
         # comfort_feedback 쪽: 명령 계열 컬럼은 없으니 NULL을 원래 타입(text/jsonb)으로
         # 캐스팅해 채운다 — UNION ALL 양쪽의 컬럼 타입이 안 맞으면 postgres가 거부한다.
@@ -92,7 +89,6 @@ class PostgresFeedbackRepository(FeedbackRepository):
             cast(literal(None), Text).label("command_type"),
             cast(literal(None), Text).label("command_status"),
             cast(literal(None), Text).label("command_source"),
-            cast(literal(None), Text).label("decision_id"),
             cast(literal("{}"), JSONB).label("payload"),
             cast(literal(None), Text).label("location"),
         ).where(feedback.c.store_id == store_id)
@@ -114,7 +110,6 @@ class PostgresFeedbackRepository(FeedbackRepository):
                 commands.c.command_type.label("command_type"),
                 commands.c.status.label("command_status"),
                 commands.c.source.label("command_source"),
-                cast(commands.c.decision_id, Text).label("decision_id"),
                 commands.c.payload.label("payload"),
                 # D-feedback 판정(잔류 — 행 필터 아님, 표시용 매핑): install_location
                 # 우선 → name 대체라는 순서는 행 선택/개수에 영향이 없는 표시 조립값이라
@@ -133,19 +128,17 @@ class PostgresFeedbackRepository(FeedbackRepository):
                 commands.outerjoin(direct_aircon, direct_aircon.c.id == commands.c.aircon_id)
                 .outerjoin(target_node, target_node.c.id == commands.c.node_id)
                 .outerjoin(node_aircon, node_aircon.c.id == target_node.c.aircon_id)
-                .outerjoin(decision, decision.c.id == commands.c.decision_id)
             )
             # D-feedback 판정(잔류·질의조건): device_commands는 매장 소속을 직접 갖지
-            # 않고 aircon/node/decision 3경로 중 하나를 거쳐야 매장에 닿는다(위 outerjoin
-            # 3개가 그 경로). 이 OR 필터를 빼고 도메인에서 매장 것만 고르려면 전체
-            # 매장의 device_commands를 다 끌어와야 한다(이 테이블은 매장 무관 전역 테이블) —
-            # 행 폭증. `postgres_store_repository.py:740-744`의 latest_command와 같은
-            # 3경로 OR을 반복하지만 두 자리 다 이 필터가 빠지면 안 되는 이유가 같다.
+            # 않고 aircon/node 2경로 중 하나를 거쳐야 매장에 닿는다(위 outerjoin이 그 경로).
+            # 이 OR 필터를 빼고 도메인에서 매장 것만 고르려면 전체 매장의 device_commands를
+            # 다 끌어와야 한다(이 테이블은 매장 무관 전역 테이블) — 행 폭증.
+            # 판단(decision) 경유 경로는 자동제어 철거로 사라졌다 — 그 경로로만 매장에
+            # 닿는 명령은 source='AUTO'뿐인데, 그걸 만드는 코드가 이제 없다.
             .where(
                 or_(
                     direct_aircon.c.store_id == store_id,
                     node_aircon.c.store_id == store_id,
-                    decision.c.store_id == store_id,
                 )
             )
         )
@@ -178,7 +171,6 @@ class PostgresFeedbackRepository(FeedbackRepository):
                 command_type=row["command_type"],
                 command_status=row["command_status"],
                 command_source=row["command_source"],
-                decision_id=row["decision_id"],
                 payload=row["payload"] or {},
                 location=row["location"],
             )

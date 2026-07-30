@@ -21,12 +21,8 @@ EXPECTED_TABLES = {
     "store_invitations",
     "refresh_tokens",
     "sensor_readings",
-    "device_status_logs",
-    "weather_readings",
     "control_policies",
     "comfort_feedback",
-    "dashboard_ac_control_requests",
-    "control_decisions",
     "device_commands",
 }
 
@@ -69,8 +65,6 @@ EXPECTED_RUNTIME_INDEXES = {
 
 EXPECTED_PRIMARY_KEYS = {
     "sensor_readings": ["measured_at", "id"],
-    "device_status_logs": ["recorded_at", "id"],
-    "weather_readings": ["measured_at", "id"],
 }
 
 EXPECTED_NULLABILITY = {
@@ -78,8 +72,6 @@ EXPECTED_NULLABILITY = {
     ("store_invitations", "created_by_member_id"): True,
     ("members", "withdrawn_at"): True,
     ("members", "email"): True,
-    ("dashboard_ac_control_requests", "payload"): False,
-    ("control_decisions", "reasoning"): False,
 }
 
 ALLOWED_NON_NO_ACTION_FKS = {
@@ -94,14 +86,6 @@ EXPECTED_EXACT_COLUMNS = {
         "store_id",
         "member_id",
         "feedback_type",
-        "created_at",
-    },
-    "dashboard_ac_control_requests": {
-        "id",
-        "store_id",
-        "aircon_id",
-        "member_id",
-        "payload",
         "created_at",
     },
 }

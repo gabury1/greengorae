@@ -22,8 +22,6 @@ _REQUIRED_TABLES = (
     "public.sensor_readings",
     "public.control_policies",
     "public.comfort_feedback",
-    "public.dashboard_ac_control_requests",
-    "public.control_decisions",
     "public.device_commands",
     "runtime.sensor_reports",
     "runtime.command_logs",

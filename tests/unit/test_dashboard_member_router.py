@@ -228,7 +228,9 @@ def test_user_detail_patch_and_delete_routes():
 
 
 def test_self_lockout_error_returns_403_envelope():
-    client = build_client(update_member=FakeUpdateUser(error=MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN))
+    client = build_client(
+        update_member=FakeUpdateUser(error=MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN)
+    )
 
     response = client.patch(f"/api/v1/dashboard/users/{MEMBER_ID}", json={"is_platform_admin": False})
 

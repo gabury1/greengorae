@@ -123,7 +123,9 @@ class FakeDevAdminRepository(FakeAdminAuthRepository):
 
 
 def test_dev_mode_bypasses_bearer_and_returns_seeded_admin():
-    admin = DashboardSession(member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67", email="dev@local", is_platform_admin=True)
+    admin = DashboardSession(
+        member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67", email="dev@local", is_platform_admin=True
+    )
     verifier = FakeAdminTokenVerifier(None)
     repo = FakeDevAdminRepository(any_admin=admin)
     usecase = ResolveDashboardSessionUsecase(

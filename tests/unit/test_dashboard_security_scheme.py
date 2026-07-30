@@ -23,7 +23,9 @@ def build_client() -> TestClient:
     register_error_handlers(app)
     # 헤더 추출 → 401 경로 검증에 필요한 최소 컨테이너
     app.state.container = SimpleNamespace(
-        resolve_dashboard_session_usecase=ResolveDashboardSessionUsecase(token_verifier=None, admin_repository=None)
+        resolve_dashboard_session_usecase=ResolveDashboardSessionUsecase(
+            token_verifier=None, admin_repository=None
+        )
     )
     return TestClient(app, raise_server_exceptions=False)
 
@@ -70,7 +72,9 @@ def test_dev_mode_grants_access_without_authorization_header():
 
     class DevAdminRepository:
         def find_any_active_dashboard_admin(self) -> DashboardSession:
-            return DashboardSession(member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67", email="dev@local", is_platform_admin=True)
+            return DashboardSession(
+                member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67", email="dev@local", is_platform_admin=True
+            )
 
     app = FastAPI()
     register_error_handlers(app)

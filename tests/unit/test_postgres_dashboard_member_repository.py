@@ -6,7 +6,6 @@ from uuid import UUID
 from sqlalchemy.exc import IntegrityError
 
 
-
 STORE_ID = UUID("33333333-3333-7333-8333-333333333333")
 
 
@@ -67,5 +66,3 @@ class FakeSessionFactory:
 
     def __call__(self) -> FakeSession:
         return FakeSession(self)
-
-

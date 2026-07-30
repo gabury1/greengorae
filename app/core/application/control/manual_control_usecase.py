@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 # DB error_message는 FE 노출 경로다 — raw 예외(SQL 조각 등) 대신 고정 사유만 저장
 PUBLISH_FAILED_REASON = "허브로 명령을 전송하지 못했습니다"
 
-
+# TODO : device 도메인으로 이관 예정
 class ManualControlUsecase:
     ALLOWED_POWER = {"ON", "OFF"}
     ALLOWED_MODES = {"COOL", "HEAT", "DRY", "FAN", "AUTO"}

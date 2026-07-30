@@ -204,7 +204,6 @@ def test_update_user_blocks_self_suspend():
     assert repo.calls == []
 
 
-
 def test_membership_usecases_map_not_found_errors():
     repo = FakeRepo()
     missing = UUID("55555555-5555-7555-8555-555555555555")
