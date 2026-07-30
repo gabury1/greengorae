@@ -19,14 +19,13 @@ from uuid6 import uuid7
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.enums.device_status import DeviceStatus
-from app.core.domain.models.device import offline_policy
+from app.core.domain.models.device.reporting_device import ReportingDevice
 
 
-class Hub(BaseModel):
+class Hub(ReportingDevice, BaseModel):
     # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
     model_config = ConfigDict(validate_default=True, validate_assignment=True)
 
-    # 이보다 오래 조용하면 끊긴 것으로 **본다**(저장값은 그대로).
     # heartbeat(hub_status) 주기 5분 × 3 — QoS0 heartbeat 한 번 유실에 깜빡이지 않도록
     # 최소 2주기 + 여유. 노드(90초)보다 훨씬 긴 이유는 보고가 그만큼 뜸하기 때문이다.
     OFFLINE_THRESHOLD_SECONDS: ClassVar[int] = 900
@@ -67,24 +66,8 @@ class Hub(BaseModel):
         )
 
     # ── 질문 — 저장된 것과 보이는 것은 다르다 ────────────────────────────
-
-    def effective_status(self, now: datetime) -> DeviceStatus | str:
-        """**표시용** 상태를 낸다. 저장값은 건드리지 않는다.
-
-        🔴 이 결과를 `status` 에 담으면 안 된다 — 그 엔티티를 쓰기에 재사용하는 순간
-        `OFFLINE` 이 DB 로 되돌아 써진다(격자 G-4). **물어보되 담지 않는다.**
-        """
-        return offline_policy.effective_status(
-            status=self.status,
-            last_seen_at=self.last_seen_at,
-            created_at=self.created_at,
-            now=now,
-            threshold_seconds=self.OFFLINE_THRESHOLD_SECONDS,
-        )
-
-    def is_online(self, now: datetime) -> bool:
-        """지금 살아 있다고 볼 수 있나."""
-        return self.effective_status(now) == DeviceStatus.ONLINE
+    #
+    # `effective_status`·`is_online` 은 `ReportingDevice` 가 진다(노드와 같은 판정).
 
     def is_registered(self) -> bool:
         """어느 매장에 등록된 상태인가."""
@@ -95,15 +78,8 @@ class Hub(BaseModel):
         return self.store_id is not None and self.store_id == store_id
 
     # ── 상태 변경 ─────────────────────────────────────────────────────────
-
-    def mark_seen(self, *, now: datetime) -> None:
-        """보고를 받았다 — 수신 중으로 되돌리고 마지막 수신 시각을 갱신한다.
-
-        전이에 조건을 걸지 않는 이유는 보고가 도착한 이상 살아 있는 것이 사실이기 때문이다.
-        """
-        self.status = DeviceStatus.ONLINE
-        self.last_seen_at = now
-        self.updated_at = now
+    #
+    # `mark_seen` 은 `ReportingDevice` 가 진다.
 
     def assign_to_store(self, store_id: UUID, *, name: str, now: datetime) -> None:
         """매장에 귀속시키고 이름을 붙인다.
