@@ -5,12 +5,12 @@
 주요 협력자:
 - WorkOrderRepository(포트): 실제 취소 수행 및 outcome 산출을 위임받는 driven 계약.
 - WorkOrderCloseResultView(도메인): 취소 결과를 담아 호출자에게 돌려주는 값.
-- AppException / DashboardErrorCode(common): 실패를 프레젠테이션 계층으로 올리는 크로스커팅 에러 통로.
+- AppException / OpsErrorCode(common): 실패를 프레젠테이션 계층으로 올리는 크로스커팅 에러 통로.
 """
 
 from uuid import UUID
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, OpsErrorCode
 from app.core.ports.contracts.work_order import WorkOrderCloseResultView
 from app.core.ports.repositories.work_order_repository import WorkOrderRepository
 
@@ -29,8 +29,8 @@ class CancelWorkOrderUsecase:
         result = self._work_orders.cancel_work_order(work_order_id)
         # NOT_FOUND → 404: 없는 작업서.
         if result.outcome == "NOT_FOUND":
-            raise AppException(DashboardErrorCode.WORK_ORDER_NOT_FOUND)
+            raise AppException(OpsErrorCode.WORK_ORDER_NOT_FOUND)
         # ALREADY_CLOSED → 409: SCHEDULED가 아니라 이미 종료/취소된 상태라 취소 불가.
         if result.outcome == "ALREADY_CLOSED":
-            raise AppException(DashboardErrorCode.WORK_ORDER_ALREADY_CLOSED)
+            raise AppException(OpsErrorCode.WORK_ORDER_ALREADY_CLOSED)
         return result

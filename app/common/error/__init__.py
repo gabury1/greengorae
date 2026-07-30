@@ -20,6 +20,7 @@ from app.common.error.errorcode import (
     InfraErrorCode,
     MemberErrorCode,
     MobileErrorCode,
+    OpsErrorCode,
     StoreErrorCode,
     TelemetryErrorCode,
 )
@@ -35,6 +36,7 @@ __all__ = [
     "InfraErrorCode",
     "MemberErrorCode",
     "MobileErrorCode",
+    "OpsErrorCode",
     "StoreErrorCode",
     "TelemetryErrorCode",
 ]

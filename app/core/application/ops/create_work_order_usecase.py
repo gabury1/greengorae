@@ -8,14 +8,14 @@
   - StoreRepository (포트): 매장 존재 확인
   - WorkOrderRepository (포트): 작업서+장치 스냅샷을 단일 트랜잭션으로 생성
   - WorkOrderDetailView (도메인 모델): 생성 결과 반환 타입
-  - AppException/DashboardErrorCode/DeviceErrorCode/StoreErrorCode (공통): 검증 실패를 계약된 에러로 표현
+  - AppException/OpsErrorCode/DeviceErrorCode/StoreErrorCode (공통): 검증 실패를 계약된 에러로 표현
 """
 
 from datetime import date
 from typing import Optional
 from uuid import UUID
 
-from app.common.error import AppException, DashboardErrorCode, DeviceErrorCode, StoreErrorCode
+from app.common.error import AppException, DeviceErrorCode, OpsErrorCode, StoreErrorCode
 from app.core.ports.contracts.work_order import WorkOrderDetailView
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.store_repository import StoreRepository
@@ -63,7 +63,7 @@ class CreateWorkOrderUsecase:
         node_ids = list(dict.fromkeys(node_ids))
         # 허브·노드 둘 다 비면 매핑할 장치가 없는 빈 작업서 — 무의미하므로 거부.
         if not hub_ids and not node_ids:
-            raise AppException(DashboardErrorCode.WORK_ORDER_EMPTY_DEVICES)
+            raise AppException(OpsErrorCode.WORK_ORDER_EMPTY_DEVICES)
 
         for hub_id in hub_ids:
             hub = self._devices.find_hub_by_id(hub_id)
@@ -71,7 +71,7 @@ class CreateWorkOrderUsecase:
                 raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
             # 타 매장 허브를 이 매장 작업서에 끌어오는 것 차단(소속 경계 강제).
             if hub.store_id != store_id:
-                raise AppException(DashboardErrorCode.WORK_ORDER_DEVICE_NOT_IN_STORE)
+                raise AppException(OpsErrorCode.WORK_ORDER_DEVICE_NOT_IN_STORE)
 
         for node_id in node_ids:
             node = self._devices.find_node(node_id)
@@ -80,7 +80,7 @@ class CreateWorkOrderUsecase:
             # 노드는 자체 store_id가 없어 소속 허브를 통해 매장 소속을 역추적한다.
             hub = self._devices.find_hub_by_id(node.hub_id)
             if hub is None or hub.store_id != store_id:
-                raise AppException(DashboardErrorCode.WORK_ORDER_DEVICE_NOT_IN_STORE)
+                raise AppException(OpsErrorCode.WORK_ORDER_DEVICE_NOT_IN_STORE)
 
         # 검증 통과분만 넘겨 repo가 작업서+장치 조인을 단일 트랜잭션으로 커밋.
         return self._work_orders.create_work_order(

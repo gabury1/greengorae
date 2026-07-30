@@ -1,14 +1,18 @@
-"""피드백 도메인 엔티티 — ComfortFeedback.
+"""domain · Entity — 손님 쾌적도 피드백.
 
-목적: 손님이 남긴 쾌적도 반응을 표현하는 순수 엔티티를 정의한다.
-핵심 책임: 손님 쾌적도 피드백(ComfortFeedback)의 데이터 형태와 기본값을 고정한다.
-협력자: 이 모델들은 application 유스케이스와 outbound 어댑터(DB/MQTT)가 주고받는
-    계약 데이터로 쓰인다 — 단, 이 파일 자신은 그들을 import하지 않는다(의존 역전).
+손님이 남긴 반응 한 건. 식별자로 추적되지만 낸 뒤로는 안 바뀌는 불변 이력이라
+전이 메서드는 없다.
 """
 
-from pydantic import BaseModel, ConfigDict
+from __future__ import annotations
+
 from datetime import datetime
 from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+from uuid6 import uuid7
+
+from app.core.domain.models.feedback.enums import FeedbackType
 
 
 class ComfortFeedback(BaseModel):
@@ -20,5 +24,23 @@ class ComfortFeedback(BaseModel):
     id: UUID
     store_id: UUID
     member_id: UUID
-    feedback_type: str  # 손님 반응("추워요"/"더워요" 등)의 종류.
+    feedback_type: FeedbackType
     created_at: datetime
+
+    @classmethod
+    def record(
+        cls,
+        *,
+        store_id: UUID,
+        member_id: UUID,
+        feedback_type: FeedbackType | str,
+        now: datetime,
+    ) -> ComfortFeedback:
+        """손님 반응 한 건을 기록한다. 식별자는 여기서 만든다."""
+        return cls(
+            id=uuid7(),
+            store_id=store_id,
+            member_id=member_id,
+            feedback_type=FeedbackType(feedback_type),
+            created_at=now,
+        )

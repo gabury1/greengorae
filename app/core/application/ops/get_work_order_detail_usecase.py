@@ -5,12 +5,12 @@
 주요 협력자:
   - WorkOrderRepository (포트): 상세 조회 계약, 구현은 outbound 어댑터가 주입.
   - WorkOrderDetailView (도메인 모델): 반환 값객체.
-  - AppException/DashboardErrorCode (common): not-found를 표준 에러로 번역.
+  - AppException/OpsErrorCode (common): not-found를 표준 에러로 번역.
 """
 
 from uuid import UUID
 
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, OpsErrorCode
 from app.core.ports.contracts.work_order import WorkOrderDetailView
 from app.core.ports.repositories.work_order_repository import WorkOrderRepository
 
@@ -27,5 +27,5 @@ class GetWorkOrderDetailUsecase:
         # 저장소가 None을 돌려주는 건 정상 흐름(미존재)이므로,
         # 여기서 도메인 에러로 승격해 상위(어댑터)가 404 등으로 번역하게 한다.
         if detail is None:
-            raise AppException(DashboardErrorCode.WORK_ORDER_NOT_FOUND)
+            raise AppException(OpsErrorCode.WORK_ORDER_NOT_FOUND)
         return detail

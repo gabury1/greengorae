@@ -1,5 +1,3 @@
-import logging
-
 """모바일 앱에서 올라온 손님 쾌적도 피드백(더워요/추워요/자동화 일시정지)을 접수하는 유스케이스.
 
 핵심 책임:
@@ -11,20 +9,24 @@ import logging
 ComfortFeedback(도메인 모델, 반환), AppException/MobileErrorCode(크로스커팅 에러).
 """
 
+import logging
+
 from app.common.error import AppException, MobileErrorCode
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models import ComfortFeedback
+from app.core.domain.models.feedback.enums import FeedbackType
 from app.core.ports.repositories.feedback_repository import FeedbackRepository
 
 logger = logging.getLogger(__name__)
 
 
-# 외부 API의 완만한 요청 문자열 ↔ 도메인 내부 종류 코드의 안티커럽션 매핑.
-# 여기 없는 type은 곧 미지원 → 유효성 실패로 이어진다.
+# 외부 API의 완만한 요청 문자열 ↔ 도메인 어휘(FeedbackType)의 안티커럽션 매핑.
+# 여기 없는 type은 곧 미지원 → 유효성 실패로 이어진다. 값이 엔티티 어휘를 직접
+# 가리켜서, 전에 있던 "dict 값(raw str)과 DB CHECK가 각자"인 두 벌이 사라졌다.
 FEEDBACK_TYPE_BY_REQUEST_TYPE = {
-    "hot": "TOO_HOT",
-    "cold": "TOO_COLD",
-    "pause": "PAUSE_AUTOMATION",
+    "hot": FeedbackType.TOO_HOT,
+    "cold": FeedbackType.TOO_COLD,
+    "pause": FeedbackType.PAUSE_AUTOMATION,
 }
 
 

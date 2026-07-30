@@ -14,7 +14,7 @@ from app.common.dependencies import (
     get_list_work_orders_usecase,
     get_work_order_detail_usecase,
 )
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import AppException, OpsErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.ports.contracts.work_order import (
@@ -237,7 +237,7 @@ def test_complete_work_order_returns_store_status():
 
 
 def test_complete_work_order_already_closed_409():
-    complete = FakeCloseUsecase(error_code=DashboardErrorCode.WORK_ORDER_ALREADY_CLOSED)
+    complete = FakeCloseUsecase(error_code=OpsErrorCode.WORK_ORDER_ALREADY_CLOSED)
     resp = build_client(complete=complete).post(f"/api/v1/dashboard/work-orders/{WO_ID}/complete")
     assert resp.status_code == 409
 
@@ -249,6 +249,6 @@ def test_cancel_work_order_returns_canceled():
 
 
 def test_cancel_work_order_not_found_404():
-    cancel = FakeCloseUsecase(error_code=DashboardErrorCode.WORK_ORDER_NOT_FOUND)
+    cancel = FakeCloseUsecase(error_code=OpsErrorCode.WORK_ORDER_NOT_FOUND)
     resp = build_client(cancel=cancel).post(f"/api/v1/dashboard/work-orders/{WO_ID}/cancel")
     assert resp.status_code == 404
