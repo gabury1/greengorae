@@ -54,10 +54,14 @@ class UpdateAirconRequest(BaseModel):
     # 거부한다 — 스펠링 실수나 다른 리소스의 필드를 조용히 무시하지 않고 드러낸다. (codex Medium)
     model_config = ConfigDict(extra="forbid")
 
-    name: Optional[str] = Field(default=None, max_length=100)
-    brand: Optional[str] = Field(default=None, max_length=100)
-    model: Optional[str] = Field(default=None, max_length=200)
-    install_location: Optional[str] = Field(default=None, max_length=200)
+    # 상한의 정본은 엔티티다(`Aircon.MAX_LENGTHS`) — 여기 리터럴로 다시 적으면 같은
+    # 위반이 채널에서는 422, 도메인에서는 AppException 으로 갈린다.
+    name: Optional[str] = Field(default=None, max_length=Aircon.MAX_LENGTHS["name"])
+    brand: Optional[str] = Field(default=None, max_length=Aircon.MAX_LENGTHS["brand"])
+    model: Optional[str] = Field(default=None, max_length=Aircon.MAX_LENGTHS["model"])
+    install_location: Optional[str] = Field(
+        default=None, max_length=Aircon.MAX_LENGTHS["install_location"]
+    )
 
     @field_validator("name", mode="before")
     @classmethod

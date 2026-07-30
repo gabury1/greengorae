@@ -69,7 +69,7 @@ class NodeService:
             raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
         # '이 에어컨에 물려있지 않은' 노드를 떼려는 요청도 NOT_FOUND로 통일 처리.
         # (관계가 없으면 "떼어낼 대상 자체가 없다"고 보아 별도 에러코드를 두지 않음)
-        if node.aircon_id != aircon_id:
+        if not node.is_paired_with(aircon_id):
             raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
         self.device_repository.update_node_aircon(node_id, None)
 

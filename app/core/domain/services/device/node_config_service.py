@@ -8,48 +8,38 @@
   - build_reset / build_hub_reset: 초기화 커맨드 조립
 주요 협력자:
   - app.core.ports.contracts.command.Command (반환 값객체)
-  - app.common.error.AppException / DeviceErrorCode (규칙 위반 시그널)
+  - Aircon / Node (엔티티) — 값 규칙의 정본. 이 서비스는 판정하지 않고 물어본다.
 """
 
-from app.common.error import AppException, DeviceErrorCode
+from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.device.node import Node
 from app.core.ports.contracts.command import Command
 
-# 프로토콜 이름 → IRremoteESP8266 decode_type_t 값.
-# 허브 펌웨어 handleSetProtocol은 payload의 "decode_type" 숫자를 소비한다.
-SUPPORTED_PROTOCOLS: dict[str, int] = {
-    "TCL112AC": 57,
-    "SAMSUNG_AC": 46,
-    "LG": 10,
-    "LG2": 51,
-    "DAIKIN": 16,
-    "COOLIX": 15,
-    "HAIER_AC": 38,
-    "MITSUBISHI_AC": 20,
-    "GREE": 24,
-}
+# 프로토콜 목록·보고 주기 범위의 **정본은 엔티티다**(`Aircon.PROTOCOL_DECODE_TYPES` ·
+# `Node.REPORT_INTERVAL_LIMITS`). 전에는 이 파일이 목록을 직접 들고 있어, 같은 규칙이
+# DTO 와 두 벌로 갈려 있었다 — 한쪽만 고치면 같은 위반이 422 와 AppException 으로 갈린다.
+SUPPORTED_PROTOCOLS: dict[str, int] = Aircon.PROTOCOL_DECODE_TYPES
 
 
 class NodeConfigService:
     def build_set_protocol(self, mac_address: str, protocol: str) -> Command:
         # 지원 목록 밖이면 커맨드를 만들지 않고 거부 — 허브가 모르는 decode_type을
-        # 받아 오작동하는 걸 도메인 경계에서 차단.
-        if protocol not in SUPPORTED_PROTOCOLS:
-            raise AppException(DeviceErrorCode.UNSUPPORTED_PROTOCOL)
+        # 받아 오작동하는 걸 도메인 경계에서 차단. 판정은 에어컨이 진다.
+        decode_type = Aircon.decode_type_for(protocol)
         return Command(
             target=mac_address,
             type="SET_PROTOCOL",
             payload={
                 # 이름은 로깅/추적용, decode_type이 허브가 실제 소비하는 값
                 "protocol": protocol,
-                "decode_type": SUPPORTED_PROTOCOLS[protocol],
+                "decode_type": decode_type,
             },
         )
 
     def build_set_interval(self, mac_address: str, interval_sec: int) -> Command:
-        # 5초 미만이면 노드/네트워크 과부하, 3600초(1시간) 초과면 제어가 무의미할 만큼
-        # 센서 신선도가 떨어짐 — 둘 다 하드 범위로 막는다.
-        if not (5 <= interval_sec <= 3600):
-            raise AppException(DeviceErrorCode.INTERVAL_OUT_OF_RANGE)
+        # 범위 판정은 노드가 진다 — 아래는 노드/네트워크 과부하, 위는 제어에 쓸 만큼
+        # 신선하지 않은 선이다.
+        Node.ensure_report_interval(interval_sec)
         return Command(
             target=mac_address,
             type="SET_INTERVAL",

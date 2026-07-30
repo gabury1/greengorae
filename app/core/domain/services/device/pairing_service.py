@@ -41,8 +41,8 @@ class PairingService:
         """단건 규칙 앞단: 노드 존재 → 타입 일치. 위반 시 해당 에러코드로 중단."""
         if node is None:
             raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
-        # 예: 온도센서 슬롯에 제어노드를 붙이는 오배선을 막는다.
-        if node.node_type != expected_type:
+        # 예: 온도센서 슬롯에 제어노드를 붙이는 오배선을 막는다. 판정은 노드가 진다.
+        if not node.is_type(expected_type):
             raise AppException(DeviceErrorCode.NODE_TYPE_MISMATCH)
 
     @staticmethod
@@ -58,5 +58,6 @@ class PairingService:
         if hub is None:
             raise AppException(DeviceErrorCode.NODE_NOT_IN_STORE)
         # 이미 '다른' 에어컨에 물린 노드만 거절. 같은 에어컨으로의 재페어링은 멱등 허용(에러 아님).
-        if node.aircon_id is not None and node.aircon_id != aircon_id:
+        # 판정은 노드가 진다 — 전에는 이 판정이 `node_service.unpair` 와 두 벌이었다(격자 §4).
+        if node.is_paired() and not node.is_paired_with(aircon_id):
             raise AppException(DeviceErrorCode.NODE_ALREADY_PAIRED)
