@@ -339,7 +339,7 @@ def _client_with(store_id, aircon):
     store_repo = FakeStoreRepository()
     store_repo.stores.add(store_id)
     repo.aircons[aircon.id] = aircon
-    usecase = UpdateAirconUsecase(AirconService(repo, store_repo))
+    usecase = UpdateAirconUsecase(AirconService(repo, repo, store_repo))
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(api_v1_router)

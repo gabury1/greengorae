@@ -32,10 +32,11 @@ from app.core.ports.contracts.dashboard import (
     ManualControlRecordsView,
     ManualControlTargetView,
 )
+from app.core.ports.queries.device_command_queries import DeviceCommandQueries
 from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
 
 
-class PostgresDeviceCommandRepository(DeviceCommandRepository):
+class PostgresDeviceCommandRepository(DeviceCommandRepository, DeviceCommandQueries):
     def __init__(
         self,
         session_factory: sessionmaker[Session],

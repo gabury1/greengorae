@@ -26,25 +26,25 @@ from app.core.ports.external.dashboard_auth import (
     AdminTokenVerifier,
     DashboardSession,
 )
-from app.core.ports.repositories.auth_repository import AuthRepository
+from app.core.ports.queries.auth_queries import AuthQueries
 
 
 class ResolveMobileSessionUsecase:
     def __init__(
         self,
-        auth_repository: AuthRepository,
+        auth_queries: AuthQueries,
         token_verifier: TokenVerifier,
     ):
-        """세션 조회에 필요한 저장소·토큰 검증기 포트를 주입받아 보관한다."""
+        """세션 조회에 필요한 조회 포트·토큰 검증기 포트를 주입받아 보관한다."""
         # 포트는 선택적으로 주입(테스트/부분배선 편의). 실제 사용 전 execute에서 존재를 강제한다.
-        self.auth_repository = auth_repository
+        self.auth_queries = auth_queries
         self.token_verifier = token_verifier
 
     def execute(self, access_token: str, *, allow_inactive_store: bool = False):
         """액세스 토큰을 검증해 현재 로그인 세션(MobileSession)을 복원한다."""
         claims = self.token_verifier.verify_access_token(access_token)
         context = ensure_session_context_allowed(
-            self.auth_repository.find_active_membership_context_by_member_id_and_store_id(
+            self.auth_queries.find_active_membership_context_by_member_id_and_store_id(
                 claims.member_id,
                 claims.store_id,
             ),
@@ -82,6 +82,8 @@ class ResolveMobileSessionUsecase:
       그건 Supabase 연결 때 함께 푼다.
       은수 판단(2026-07-28): 아직 정식 오픈 전이라 지금은 구조 개편에 집중하고 뒤로 미룸.
 """
+
+
 class ResolveDashboardSessionUsecase:
     def __init__(
         self,

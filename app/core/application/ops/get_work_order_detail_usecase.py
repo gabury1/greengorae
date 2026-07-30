@@ -3,7 +3,7 @@
 목적: work_order_id로 작업서 상세(배정 장치 스냅샷 + 라이브 상태)를 조회한다.
 핵심책임: 저장소 포트 호출 → 결과 없음(None)이면 도메인 에러로 승격, 있으면 그대로 전달.
 주요 협력자:
-  - WorkOrderRepository (포트): 상세 조회 계약, 구현은 outbound 어댑터가 주입.
+  - WorkOrderQueries (조회 포트): 상세 조회 계약, 구현은 outbound 어댑터가 주입.
   - WorkOrderDetailView (도메인 모델): 반환 값객체.
   - AppException/OpsErrorCode (common): not-found를 표준 에러로 번역.
 """
@@ -12,15 +12,15 @@ from uuid import UUID
 
 from app.common.error import AppException, OpsErrorCode
 from app.core.ports.contracts.work_order import WorkOrderDetailView
-from app.core.ports.repositories.work_order_repository import WorkOrderRepository
+from app.core.ports.queries.work_order_queries import WorkOrderQueries
 
 
 class GetWorkOrderDetailUsecase:
     """설치 작업서 상세 — 장치 목록(배정 스냅샷 + 라이브 상태) 포함."""
 
-    def __init__(self, work_order_repository: WorkOrderRepository):
+    def __init__(self, work_order_queries: WorkOrderQueries):
         # 구체 저장소가 아닌 포트 타입으로 주입받아 의존성 역전 유지.
-        self._work_orders = work_order_repository
+        self._work_orders = work_order_queries
 
     def execute(self, work_order_id: UUID) -> WorkOrderDetailView:
         detail = self._work_orders.get_work_order_detail(work_order_id)

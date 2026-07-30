@@ -1,4 +1,4 @@
-"""InsightsRepository 포트의 Postgres 구현 어댑터."""
+"""InsightsQueries 포트의 Postgres 구현 어댑터."""
 
 from __future__ import annotations
 
@@ -9,10 +9,10 @@ from app.common.error import AppException, StoreErrorCode
 from app.core.adapters.outbound.persistence.orm.device import AirconRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.ports.contracts.dashboard import SavingsEstimateInputsView
-from app.core.ports.repositories.insights_repository import InsightsRepository
+from app.core.ports.queries.insights_queries import InsightsQueries
 
 
-class PostgresInsightsRepository(InsightsRepository):
+class PostgresInsightsRepository(InsightsQueries):
     """엔진 대신 container 소유의 단일 `sessionmaker`를 주입받는다(store 저장소와 동형).
 
     읽기 전용이라 커밋하지 않는다 — `with` 종료 시 Session.close()의 암묵 rollback으로 닫힌다.

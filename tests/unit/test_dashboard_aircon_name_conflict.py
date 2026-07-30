@@ -155,7 +155,7 @@ def test_create_aircon_twice_with_same_name_returns_409_envelope():
     session_factory = FakeUniqueAirconSessionFactory()
     repo = PostgresDeviceRepository(session_factory)
     store_repo = PostgresStoreRepository(session_factory)
-    usecase = CreateAirconUsecase(AirconService(repo, store_repo))
+    usecase = CreateAirconUsecase(AirconService(repo, repo, store_repo))
 
     app = FastAPI()
     register_error_handlers(app)

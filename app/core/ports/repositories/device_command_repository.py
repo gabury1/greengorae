@@ -1,22 +1,25 @@
-"""DeviceCommandRepository 포트 — 기기 명령(device_commands) 발행·조회·수동 제어 계약.
+"""DeviceCommandRepository 포트 — 기기 명령(device_commands) 발행·조회·수동 제어 계약. 정본.
 
-목적: 대시보드 수동 제어(대상 조회→명령 레코드 생성→SENT/FAILED 마킹)와 ACK 상태 갱신·
+목적: 대시보드 수동 제어(명령 레코드 생성→SENT/FAILED 마킹)와 ACK 상태 갱신·
       명령 로그 조회를 God 저장소(SensorRepository)에서 떼어내, device_commands가 자기
-      계약으로 소유하는 독립 driven 포트로 둔다.
+      계약으로 소유하는 독립 driven 포트로 둔다. 여러 엔티티를 조인한 투영(수동 제어
+      대상 조회)은 여기 두지 않는다 —
+      ports.queries.device_command_queries.DeviceCommandQueries 소관.
 주요 협력자:
   · 구현체 PostgresDeviceCommandRepository (outbound 어댑터).
+  · ports.queries.device_command_queries (DeviceCommandQueries) — 같은 어댑터가 함께
+    만족하는 조회 계약.
   · CommandService — MQTT ACK 수신 시 device_commands 상태 갱신(save_command_log 등
     나머지는 TelemetryRepository 소관 — 별도 계약, 다른 테이블).
-  · ManualControlUsecase — 대상 조회 → 레코드 생성 → 발행 → SENT/FAILED 마킹의 흐름.
+  · ManualControlUsecase — 레코드 생성 → 발행 → SENT/FAILED 마킹의 흐름.
   · GetCommandsLogsUsecase — 대시보드 명령 로그 커서 페이지네이션 조회.
 """
 
-from typing import Optional, Protocol
+from typing import Protocol
 
 from app.core.ports.contracts.dashboard import (
     CommandLogView,
     ManualControlRecordsView,
-    ManualControlTargetView,
 )
 
 
@@ -47,21 +50,6 @@ class DeviceCommandRepository(Protocol):
         Raises:
             AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND): store_id에
                 해당하는 매장이 없으면.
-        """
-        ...
-
-    def get_dashboard_manual_control_target(
-        self,
-        store_id: str,
-        aircon_id: str,
-    ) -> Optional[ManualControlTargetView]:
-        """수동 제어 명령을 보낼 수 있는 대상(허브·IR 노드 MAC)을 조회한다.
-
-        Returns:
-            aircon_id가 store_id 소속의 ACTIVE 에어컨이고, ONLINE/PROVISIONING
-            상태의 IR 노드·허브가 매핑돼 있으면 그 대상. 조건을 만족하는 대상이
-            없으면(에어컨 부재, 비활성, IR 노드 미배정, 허브·노드 오프라인 등)
-            예외 없이 None.
         """
         ...
 

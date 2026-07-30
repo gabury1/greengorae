@@ -129,8 +129,8 @@ def join_store(
     return success(
         _session_payload(
             usecase.execute(
-            join_store_token=request.join_store_token,
-            invite_code=request.invite_code,
+                join_store_token=request.join_store_token,
+                invite_code=request.invite_code,
             )
         )
     )

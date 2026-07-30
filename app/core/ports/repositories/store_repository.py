@@ -7,7 +7,11 @@
   · AirconService.create / HubService.register / CreateWorkOrderUsecase —
     매장 선행 존재 검증에 store_exists 를 쓴다.
   · app.core.application.store.* — 매장 등록·조회·설정·스케줄 능력을 쓴다.
-  · app.core.ports.contracts.* (매장/대시보드 read model), domain.models StoreSchedule·TemperatureRange.
+  · app.core.ports.contracts.store.StoreSettingsView (read model), domain.models StoreSchedule·TemperatureRange.
+
+여기는 **정본 계약**이다 — 상태를 바꾸는 것, 한 엔티티를 되찾는 것, 엔티티 목록만 둔다.
+여러 엔티티를 조인한 투영·집계·화면 전용 조립은 조회 포트
+`app.core.ports.queries.store_queries.StoreQueries` 로 갈라져 있다.
 
 WHY get_store_schedule 협력자가 하나 줄었나: ManageOverrideUsecase(오버라이드 생성 가드가
 매장 스케줄을 읽던 유일한 프로덕션 호출자)는 「사용처 0 경로 정리」(작업 R, 2026-07-27)로
@@ -19,15 +23,7 @@ from uuid import UUID
 
 from app.core.domain.models import TemperatureRange
 from app.core.domain.models.store.values.schedule import StoreSchedule
-from app.core.ports.contracts.dashboard import (
-    StoreDetailView,
-    StoreSummaryView,
-)
-from app.core.ports.contracts.store import (
-    StoreSettingsView,
-    StoreStatusSnapshotView,
-    StoreZoneSnapshotView,
-)
+from app.core.ports.contracts.store import StoreSettingsView
 
 
 class StoreRepository(Protocol):
@@ -46,20 +42,6 @@ class StoreRepository(Protocol):
 
         매장 행과 그 매장의 기본 제어정책 행을 **단일 트랜잭션**으로 함께 쓴다 —
         둘 중 하나만 남는 상태가 되지 않는다. 실패는 예외로 전파한다.
-        """
-        ...
-
-    def list_store_summaries(self) -> list[StoreSummaryView]:
-        """전체 매장의 요약(상태·장비 온라인 집계·최신 리딩) 목록.
-
-        매장이 하나도 없으면 빈 리스트다(None이 아니다).
-        """
-        ...
-
-    def get_store_detail(self, store_id: str) -> Optional[StoreDetailView]:
-        """매장 상세(소유자·에어컨·허브·노드·대표 제어정책) projection.
-
-        매장이 없으면 None. 매장이 있고 하위 목록이 비면 빈 리스트를 담아 반환한다.
         """
         ...
 
@@ -98,28 +80,6 @@ class StoreRepository(Protocol):
         (`weekly` 7요일 키가 전부 `None` + `overrides: []`). 소비처가 요일 키 존재를
         전제하고 읽기 때문이다 — 구현체는 이 형태를 지켜라. 즉 반환값은 "DB에 있는 것"이
         아니라 "**항상 같은 모양으로 정규화된 것**"이다.
-        """
-        ...
-
-    def get_store_status_snapshot(self, store_id: str) -> Optional[StoreStatusSnapshotView]:
-        """매장 현황 스냅샷(정책·최신 리딩·중지 요청·최근 반영 시각 집계).
-
-        매장이 없으면 None.
-
-        **"집계 대상 없음"의 표현은 필드마다 다르다** — `StoreStatusSnapshotView` 이 그렇게 생겼다:
-          - `active_policy_exists: bool` — 활성 정책이 없으면 **`False`**(None 아님)
-          - `ac_count: int` — 에어컨이 없으면 **`0`**(None 아님)
-          - 그 밖의 `Optional[...]` 필드(리딩·시각·절감) — 없으면 `None`
-        구현체는 앞의 둘을 **반드시 non-null 로 채워라.** None 을 넣으면 pydantic
-        ValidationError 로 모바일 홈이 500 이 된다.
-        """
-        ...
-
-    def list_store_zone_snapshots(self, store_id: str) -> list[StoreZoneSnapshotView]:
-        """TG-193: 매장 ACTIVE 에어컨별(zone) 최신 센서 스냅샷.
-
-        페어링된 SENSOR_NODE(nodes.aircon_id) 기준 — 리딩 없는 에어컨도 포함(latest_* None).
-        매장이 없거나 ACTIVE 에어컨이 없으면 빈 리스트다.
         """
         ...
 

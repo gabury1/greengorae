@@ -1,12 +1,12 @@
 """모바일 앱 '최근 이벤트' 피드 유스케이스.
 
 핵심 책임:
-- FeedbackRepository 포트에서 매장(store_id)의 원천 이벤트 소스를 조회한다.
+- FeedbackQueries 조회 포트에서 매장(store_id)의 원천 이벤트 소스를 조회한다.
 - 최신순 정렬 + 불투명 커서(base64 JSON) 기반 페이지네이션을 수행한다.
 - 원천 소스(comfort_feedback / device_commands)를 사용자 표시용 dict로 투영한다.
 
 주요 협력자:
-- 포트: app.core.ports.repositories.feedback_repository.FeedbackRepository (원천 조회 계약)
+- 포트: app.core.ports.queries.feedback_queries.FeedbackQueries (원천 조회 계약)
 - read model: app.core.ports.contracts.store.RecentEventSourceView (투영 대상 값)
 - application: auth.MobileSession (요청자의 store_id 스코프)
 - common: AppException / MobileErrorCode (커서 파싱 실패 표준 에러)
@@ -20,7 +20,7 @@ from typing import Any
 from app.common.error import AppException, MobileErrorCode
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.ports.contracts.store import RecentEventSourceView
-from app.core.ports.repositories.feedback_repository import FeedbackRepository
+from app.core.ports.queries.feedback_queries import FeedbackQueries
 
 
 STATUS_LABELS = {
@@ -61,7 +61,7 @@ FEEDBACK_PROJECTIONS = {
 
 
 class GetMobileRecentEventsUsecase:
-    def __init__(self, feedback_repository: FeedbackRepository):
+    def __init__(self, feedback_repository: FeedbackQueries):
         self.feedback_repository = feedback_repository
 
     def execute(self, session: MobileSession, limit: int, cursor: str | None):

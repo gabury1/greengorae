@@ -13,6 +13,7 @@ from app.core.ports.repositories.auth_repository import (
     AuthRepository,
     AuthStore,
 )
+from app.core.ports.queries.auth_queries import AuthQueries
 from app.core.ports.repositories.member_repository import MemberRepository
 from app.core.ports.external.auth_token import (
     AccessTokenClaims,
@@ -323,6 +324,9 @@ class FakeTokenService:
 def test_auth_protocols_accept_structural_implementations():
     assert isinstance(FakeMemberRepository(), MemberRepository)
     assert isinstance(FakeAuthRepository(), AuthRepository)
+    # 정본(repositories)과 조회(queries)가 갈렸어도 같은 객체가 두 Protocol 을 모두 만족한다 —
+    # 배선에서 같은 인스턴스를 두 번 넘길 수 있다는 사실을 여기서 고정한다.
+    assert isinstance(FakeAuthRepository(), AuthQueries)
     assert isinstance(FakeSocialProviderVerifier(), SocialProviderVerifier)
     assert isinstance(FakeTokenService(), TokenIssuer)
     assert isinstance(FakeTokenService(), TokenVerifier)

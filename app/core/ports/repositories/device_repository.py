@@ -8,7 +8,6 @@ from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
-from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
 
 
 # runtime_checkable: 구조적 타이핑(덕 타이핑)이라 어댑터가 명시적 상속 없이도
@@ -96,14 +95,6 @@ class DeviceRepository(Protocol):
     # find_aircon_by_id: 매장 경계 없이 전역 조회 — 내부 시스템 경로(노드→에어컨 역참조 등)용.
     def find_aircon_by_id(self, aircon_id: UUID) -> Optional[Aircon]: ...
 
-    def find_aircons_with_nodes(self, store_id: UUID) -> list[AirconWithNodesView]: ...
-
-    def find_aircon_with_nodes(
-        self,
-        store_id: UUID,
-        aircon_id: UUID,
-    ) -> Optional[AirconWithNodesView]: ...
-
     def find_node(self, node_id: UUID) -> Optional[Node]: ...
 
     def find_node_by_aircon_and_type(
@@ -139,12 +130,6 @@ class DeviceRepository(Protocol):
     def find_hub_by_id(self, hub_id: UUID) -> Optional[Hub]: ...
 
     def find_hubs_by_store(self, store_id: UUID) -> list[Hub]: ...
-
-    def find_hub_with_nodes(
-        self,
-        store_id: UUID,
-        hub_id: UUID,
-    ) -> Optional[HubWithNodesView]: ...
 
     # store_id=None 허용: 허브를 매장에서 떼어내는 '등록 해제' 케이스 포함.
     def update_hub_store(self, hub_id: UUID, store_id: Optional[UUID]) -> None:

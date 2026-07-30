@@ -10,6 +10,9 @@ from app.core.ports.contracts.dashboard import (
 
 
 class FakeDashboardManualControlRepository:
+    """같은 가짜가 정본 포트(레코드 생성·상태 갱신)와 조회 포트(대상 조회)를 함께 만족한다 —
+    유스케이스에 같은 객체를 repo·queries 두 자리에 넣는다."""
+
     def __init__(self, target: ManualControlTargetView | None):
         self.target = target
         self.created_records = []
@@ -80,7 +83,7 @@ async def test_manual_control_records_request_and_publishes_existing_ir_send_com
         )
     )
     command_service = FakeCommandService()
-    usecase = ManualControlUsecase(repo, command_service)
+    usecase = ManualControlUsecase(repo, repo, command_service)
     admin = DashboardSession(member_id="member-1", email="admin@example.com", is_platform_admin=True)
     request = ManualControlRequest(
         aircon_id="aircon-1",
@@ -138,7 +141,7 @@ async def test_manual_control_publishes_mac_not_uuid():
         )
     )
     command_service = FakeCommandService()
-    usecase = ManualControlUsecase(repo, command_service)
+    usecase = ManualControlUsecase(repo, repo, command_service)
     admin = DashboardSession(member_id="member-1", email="admin@example.com", is_platform_admin=True)
     request = ManualControlRequest(aircon_id="aircon-1", power="ON", mode="COOL")
 
@@ -160,7 +163,7 @@ async def test_manual_control_keeps_db_records_and_returns_failed_when_publish_f
             ir_node_mac="node-mac-1",
         )
     )
-    usecase = ManualControlUsecase(repo, FakeCommandService(should_fail=True))
+    usecase = ManualControlUsecase(repo, repo, FakeCommandService(should_fail=True))
     admin = DashboardSession(member_id="member-1", email="admin@example.com", is_platform_admin=True)
     request = ManualControlRequest(aircon_id="aircon-1", power="OFF")
 
@@ -191,7 +194,7 @@ async def test_manual_control_failure_reason_hides_raw_exception_but_logs_it(cap
             ir_node_mac="node-mac-1",
         )
     )
-    usecase = ManualControlUsecase(repo, SqlLeakCommandService())
+    usecase = ManualControlUsecase(repo, repo, SqlLeakCommandService())
     admin = DashboardSession(member_id="member-1", email="admin@example.com", is_platform_admin=True)
     request = ManualControlRequest(aircon_id="aircon-1", power="OFF")
 
@@ -219,7 +222,7 @@ async def test_manual_control_rejects_invalid_payload_with_dashboard_400_error()
             ir_node_mac="node-mac-1",
         )
     )
-    usecase = ManualControlUsecase(repo, FakeCommandService())
+    usecase = ManualControlUsecase(repo, repo, FakeCommandService())
     admin = DashboardSession(member_id="member-1", email="admin@example.com", is_platform_admin=True)
     request = ManualControlRequest(aircon_id="aircon-1", power="INVALID")
 
@@ -249,7 +252,7 @@ async def test_manual_control_rejects_invalid_fan_or_swing_values(control_reques
             ir_node_mac="node-mac-1",
         )
     )
-    usecase = ManualControlUsecase(repo, FakeCommandService())
+    usecase = ManualControlUsecase(repo, repo, FakeCommandService())
     admin = DashboardSession(member_id="member-1", email="admin@example.com", is_platform_admin=True)
 
     from app.common.error import AppException, DeviceErrorCode

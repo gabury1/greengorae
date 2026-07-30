@@ -155,7 +155,9 @@ class PostgresMemberRepository:
                 .first()
             )
             if inserted is None:
-                return self._find_member_by_identity(session, member.oauth_provider.value, member.oauth_subject)
+                return self._find_member_by_identity(
+                    session, member.oauth_provider.value, member.oauth_subject
+                )
             return member
 
     @staticmethod

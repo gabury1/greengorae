@@ -285,10 +285,10 @@ def build_app_container(settings: Settings) -> AppContainer:
     feedback_repository = PostgresFeedbackRepository(session_factory)
     device_registration = DeviceRegistrationService(device_repo)
     report_service = ReportService(repo=telemetry_repo, device_registration=device_registration)
-    aircon_service = AirconService(device_repo, store_repo)
+    aircon_service = AirconService(device_repo, device_repo, store_repo)
     node_service = NodeService(device_repo)
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
-    hub_service = HubService(device_repo, store_repo)
+    hub_service = HubService(device_repo, device_repo, store_repo)
     command_service = CommandService(
         repo=device_command_repo,
         telemetry_repo=telemetry_repo,
@@ -353,6 +353,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         social_login_usecase=SocialLoginUsecase(
             member_repository,
             auth_repository,
+            auth_repository,
             social_provider_verifier,
             auth_token_service,
             access_token_ttl=access_token_ttl,
@@ -360,6 +361,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             join_store_token_ttl=join_store_token_ttl,
         ),
         dev_auth_token_usecase=DevAuthTokenUsecase(
+            auth_repository,
             auth_repository,
             auth_token_service,
             enabled=settings.enable_dev_auth_token,
@@ -374,6 +376,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             refresh_token_ttl=refresh_token_ttl,
         ),
         refresh_token_usecase=RefreshTokenUsecase(
+            auth_repository,
             auth_repository,
             auth_token_service,
             access_token_ttl=access_token_ttl,
@@ -395,7 +398,9 @@ def build_app_container(settings: Settings) -> AppContainer:
         get_dashboard_store_detail_usecase=GetStoreDetailUsecase(store_repo),
         get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(telemetry_repo),
         get_dashboard_commands_logs_usecase=GetCommandsLogsUsecase(device_command_repo),
-        dashboard_manual_control_usecase=ManualControlUsecase(device_command_repo, command_service),
+        dashboard_manual_control_usecase=ManualControlUsecase(
+            device_command_repo, device_command_repo, command_service
+        ),
         resolve_dashboard_session_usecase=ResolveDashboardSessionUsecase(
             dashboard_token_verifier,
             dashboard_admin_repository,
@@ -448,7 +453,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         get_store_schedule_usecase=GetStoreScheduleUsecase(store_repo),
         save_store_schedule_usecase=SaveStoreScheduleUsecase(store_repo),
         get_control_status_usecase=GetControlStatusUsecase(
-            zone_repository=control_zone_repository,
+            zone_queries=control_zone_repository,
         ),
         create_store_usecase=CreateStoreUsecase(store_repo),
         create_work_order_usecase=CreateWorkOrderUsecase(work_order_repo, device_repo, store_repo),

@@ -330,7 +330,7 @@ def test_mobile_home_propagates_savings_inputs_domain_error():
 
     assert exc_info.value.error_code == StoreErrorCode.DASHBOARD_STORE_NOT_FOUND
     # raise 경로를 실제로 밟았는지 — 저장소가 호출됐다는 기록으로 확인한다.
-    assert usecase.insights_repository.savings_calls == [(current_session().store_id, "today")]
+    assert usecase.insights_queries.savings_calls == [(current_session().store_id, "today")]
 
 
 def zone(**overrides) -> StoreZoneSnapshotView:

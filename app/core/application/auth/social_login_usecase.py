@@ -15,6 +15,7 @@ from app.core.domain.services.auth_service import (
 )
 from app.core.ports.contracts.session import StoreJoinRequired, StoreJoinToken
 from app.core.domain.models.member.member import Member
+from app.core.ports.queries.auth_queries import AuthQueries
 from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.repositories.member_repository import MemberRepository
 from app.core.ports.external.auth_token import TokenIssuer
@@ -28,6 +29,7 @@ class SocialLoginUsecase:
         self,
         member_repository: MemberRepository,
         auth_repository: AuthRepository,
+        auth_queries: AuthQueries,
         social_verifier: SocialProviderVerifier,
         token_issuer: TokenIssuer,
         *,
@@ -39,9 +41,10 @@ class SocialLoginUsecase:
         refresh_token_ttl=REFRESH_TOKEN_TTL,
         join_store_token_ttl=JOIN_STORE_TOKEN_TTL,
     ):
-        """소셜 로그인에 필요한 포트(회원저장소·인증저장소·소셜 검증기·토큰 발급기)와 시간·TTL 정책값을 주입받아 보관한다."""
+        """소셜 로그인에 필요한 포트(회원저장소·인증저장소·인증조회·소셜 검증기·토큰 발급기)와 시간·TTL 정책값을 주입받아 보관한다."""
         self.member_repository = member_repository
         self.auth_repository = auth_repository
+        self.auth_queries = auth_queries
         self.social_verifier = social_verifier
         self.token_issuer = token_issuer
         self.clock = clock
@@ -106,7 +109,7 @@ class SocialLoginUsecase:
         # 로그인은 어느 매장으로 들어올지 지정하지 않으므로 store_id 없이 조회한다 —
         # 활성 멤버십이 여럿이면 저장소가 **가장 먼저 소속된 매장**을 고른다(1108990).
         # 소속이 없으면 None 이고, 그 갈래를 어떻게 다룰지는 도메인이 정한다.
-        context = self.auth_repository.find_active_membership_context_by_member_id(member.id)
+        context = self.auth_queries.find_active_membership_context_by_member_id(member.id)
 
         # 어떤 토큰을 줄지는 한 곳이 정한다 — 매장 소속이 없으면 세션 대신 가입 토큰.
         # 그 갈래의 근거는 도메인(`auth_service.grant_tokens`)에 있고, 여기서는 결과를 받아

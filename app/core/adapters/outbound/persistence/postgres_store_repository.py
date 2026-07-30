@@ -69,12 +69,13 @@ from app.core.ports.contracts.store import (
     StoreStatusSnapshotView,
     StoreZoneSnapshotView,
 )
+from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.repositories.store_repository import StoreRepository
 
 _logger = logging.getLogger(__name__)
 
 
-class PostgresStoreRepository(StoreRepository):
+class PostgresStoreRepository(StoreRepository, StoreQueries):
     """엔진 대신 container 소유의 단일 `sessionmaker`를 주입받는다(device 저장소와 동형).
 
     메서드 하나 = `Session` 하나(open → commit/rollback → close). 쓰기 메서드는

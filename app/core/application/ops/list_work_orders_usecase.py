@@ -3,7 +3,7 @@
 목적: 상태(status)·매장(store_id) 필터와 limit을 받아 작업서 요약 목록을 돌려준다.
 핵심책임: 입력 필터를 포트에 위임하는 얇은 조정자 — 판정/가공 로직 없음.
 주요 협력자:
-  - WorkOrderRepository (포트): 실제 조회는 이 계약 뒤의 아웃바운드 어댑터가 수행.
+  - WorkOrderQueries (조회 포트): 실제 조회는 이 계약 뒤의 아웃바운드 어댑터가 수행.
   - WorkOrderSummaryView (도메인 모델): 반환 요약 값객체.
 """
 
@@ -12,15 +12,15 @@ from uuid import UUID
 
 from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
 from app.core.ports.contracts.work_order import WorkOrderSummaryView
-from app.core.ports.repositories.work_order_repository import WorkOrderRepository
+from app.core.ports.queries.work_order_queries import WorkOrderQueries
 
 
 class ListWorkOrdersUsecase:
     """설치 작업서 전역 목록 — 상태/매장 필터 + limit."""
 
-    def __init__(self, work_order_repository: WorkOrderRepository):
+    def __init__(self, work_order_queries: WorkOrderQueries):
         # 구체 구현이 아닌 포트를 주입받아 보관 — 어느 어댑터가 오든 이 유스케이스는 불변.
-        self._work_orders = work_order_repository
+        self._work_orders = work_order_queries
 
     def execute(
         self,

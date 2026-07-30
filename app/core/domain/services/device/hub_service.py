@@ -16,6 +16,7 @@ from uuid import UUID
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.domain.models.device.hub import Hub
 from app.core.ports.contracts.composite import HubWithNodesView
+from app.core.ports.queries.device_queries import DeviceQueries
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.store_repository import StoreRepository
 
@@ -24,8 +25,14 @@ logger = logging.getLogger(__name__)
 
 
 class HubService:
-    def __init__(self, device_repository: DeviceRepository, store_repository: StoreRepository):
+    def __init__(
+        self,
+        device_repository: DeviceRepository,
+        device_queries: DeviceQueries,
+        store_repository: StoreRepository,
+    ):
         self.device_repository = device_repository
+        self.device_queries = device_queries
         self.store_repository = store_repository
 
     def register(self, mac_address: str, store_id: UUID, name: str) -> Hub:
@@ -85,7 +92,7 @@ class HubService:
         return count  # 정리된 노드-에어컨 매핑 수
 
     def get_detail(self, store_id: UUID, hub_id: UUID) -> HubWithNodesView | None:
-        return self.device_repository.find_hub_with_nodes(store_id, hub_id)
+        return self.device_queries.find_hub_with_nodes(store_id, hub_id)
 
     def list_by_store(self, store_id: UUID) -> list[Hub]:
         return self.device_repository.find_hubs_by_store(store_id)

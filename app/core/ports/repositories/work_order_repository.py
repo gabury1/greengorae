@@ -1,12 +1,13 @@
-"""작업서(work order) 저장소 포트.
+"""작업서(work order) 저장소 포트 — 정본.
 
-목적: 매장 온보딩 설치 작업서의 생성·조회·완료·취소를 위한 영속성 계약 정의.
+목적: 매장 온보딩 설치 작업서의 생성·완료·취소를 위한 영속성 계약 정의.
 핵심책임: DB 구현을 모른 채, 유스케이스가 필요로 하는 저장소 연산의 시그니처와
           트랜잭션/상태전이 불변식(단일 트랜잭션, ONBOARDING→ACTIVE 멱등 승격 등)을
-          문서로 고정한다.
+          문서로 고정한다. 조인·집계 투영(목록·상세)은 여기 두지 않는다 —
+          ports.queries.work_order_queries.WorkOrderQueries 소관.
 주요 협력자:
-  - ports.read_models.work_order (WorkOrderDetailView/SummaryView/CloseResultView) — 반환 read model.
-  - domain.models.ops.enums.work_order_status (WorkOrderStatus) — 상태 필터 입력 값.
+  - ports.read_models.work_order (WorkOrderDetailView/CloseResultView) — 반환 read model.
+  - ports.queries.work_order_queries (WorkOrderQueries) — 같은 어댑터가 함께 만족하는 조회 계약.
   - 이 포트의 구현체는 outbound 어댑터(예: SQLAlchemy 저장소)가 담당.
   - 이 포트의 소비자는 application 유스케이스가 담당.
 """
@@ -15,11 +16,9 @@ from datetime import date
 from typing import Optional, Protocol
 from uuid import UUID
 
-from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
 from app.core.ports.contracts.work_order import (
     WorkOrderCloseResultView,
     WorkOrderDetailView,
-    WorkOrderSummaryView,
 )
 
 
@@ -47,19 +46,6 @@ class WorkOrderRepository(Protocol):
             AppException(DeviceErrorCode.NODE_NOT_FOUND): node_ids 중 하나가 같은 이유로
                 존재하지 않을 때 — 전체가 롤백된다.
         """
-        ...
-
-    def list_work_orders(
-        self,
-        status: Optional[WorkOrderStatus] = None,
-        store_id: Optional[UUID] = None,
-        limit: int = 50,
-    ) -> list[WorkOrderSummaryView]:
-        """작업서 목록을 status·store_id로 선택 필터링해 요약(Summary)으로 반환."""
-        ...
-
-    def get_work_order_detail(self, work_order_id: UUID) -> Optional[WorkOrderDetailView]:
-        """작업서 상세(장치 스냅샷 + 라이브 상태)를 조회. 미존재면 None 반환."""
         ...
 
     def complete_work_order(self, work_order_id: UUID) -> WorkOrderCloseResultView:

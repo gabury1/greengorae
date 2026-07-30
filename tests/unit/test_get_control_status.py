@@ -2,7 +2,7 @@
 
 WHY 이 파일이 있는가: 「사용처 0 경로 정리」(작업 R, 2026-07-27)가 control_override
 계열(도메인·포트·저장소·ManageOverrideUsecase)을 철거하며 GetControlStatusUsecase의
-시그니처도 override_repo 없이 zone_repository만 받도록 줄었다. 원래 이 계약을 지키던
+시그니처도 override_repo 없이 zone 조회 포트만 받도록 줄었다. 원래 이 계약을 지키던
 `tests/unit/test_control_overrides_contract.py`는 옛 시그니처(override_repo 포함)로
 컴파일이 안 돼 파일째 삭제됐는데, 그 안에 있던 유일한 GetControlStatusUsecase.execute()
 호출 테스트도 함께 사라졌다 — 남은 것은 wire 테스트(유스케이스를 스텁으로 완전히
@@ -18,8 +18,8 @@ from typing import Any
 from app.core.application.control.get_control_status_usecase import GetControlStatusUsecase
 
 
-class FakeControlZoneRepository:
-    """ControlZoneRepository 포트의 인메모리 fake — 고정된 zone 목록만 돌려준다."""
+class FakeControlZoneQueries:
+    """ControlZoneQueries 포트의 인메모리 fake — 고정된 zone 목록만 돌려준다."""
 
     def __init__(self, zones: list[dict[str, Any]] | None = None) -> None:
         self._zones = zones or []
@@ -30,7 +30,7 @@ class FakeControlZoneRepository:
 
 def test_get_control_status_returns_controlling_phase_when_no_state_saved():
     usecase = GetControlStatusUsecase(
-        zone_repository=FakeControlZoneRepository(zones=[{"name": "zone-1", "temp": 24.0}]),
+        zone_queries=FakeControlZoneQueries(zones=[{"name": "zone-1", "temp": 24.0}]),
     )
 
     result = usecase.execute("store-1")

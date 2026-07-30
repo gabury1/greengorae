@@ -8,31 +8,24 @@
   - 반환·입력 값객체(DashboardMember 등)의 형태는 ports/contracts/member.py가 정의
 주요 협력자: 이 포트를 '요구'하는 쪽은 application 유스케이스(사용자 관리),
       이 포트를 '구현'하는 쪽은 core/adapters의 DB(예: SQLAlchemy) 저장소 어댑터.
+
+여기는 **정본 계약**이다 — 상태를 바꾸는 것, 한 엔티티를 되찾는 것, 엔티티 목록만 둔다.
+여러 엔티티를 조인한 투영·집계·화면 전용 조립은 조회 포트
+`app.core.ports.queries.admin_queries.AdminQueries` 로 갈라져 있다(회원 목록 `list_members`).
 """
 
 from typing import Protocol
 from uuid import UUID
 
 from app.core.ports.contracts.member import (
-    DashboardMemberStatus,
     DashboardMembershipRole,
     DashboardOwnerTransfer,
     DashboardMember,
-    DashboardMemberList,
     DashboardMembership,
 )
 
 
 class AdminMemberRepository(Protocol):
-    def list_members(
-        self,
-        *,
-        query: str | None = None,
-        status: DashboardMemberStatus | None = None,
-        store_id: UUID | None = None,
-        limit: int = 50,
-    ) -> DashboardMemberList: ...
-
     def get_member(self, member_id: UUID) -> DashboardMember | None:
         """Returns:
         대상 회원을 찾지 못하면 None(예외를 던지지 않는다).

@@ -10,7 +10,7 @@ WHY overrides가 없나: control_override 계열(도메인·포트·저장소·M
 필드가 응답에서 사라진다).
 """
 
-from app.core.ports.repositories.control_zone_repository import ControlZoneRepository
+from app.core.ports.queries.control_zone_queries import ControlZoneQueries
 
 
 class ControlStatusResult:
@@ -28,13 +28,13 @@ class ControlStatusResult:
 class GetControlStatusUsecase:
     def __init__(
         self,
-        zone_repository: ControlZoneRepository,
+        zone_queries: ControlZoneQueries,
     ) -> None:
-        self.zone_repository = zone_repository
+        self.zone_queries = zone_queries
 
     def execute(self, store_id: str) -> ControlStatusResult:
         phase = "controlling"
-        zones = self.zone_repository.get_store_zone_temperatures(store_id)
+        zones = self.zone_queries.get_store_zone_temperatures(store_id)
 
         return ControlStatusResult(
             phase=phase,

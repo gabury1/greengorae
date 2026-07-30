@@ -124,9 +124,7 @@ class ReportingDevice:
 
     def is_online(self, now: datetime, *, threshold_seconds: int | None = None) -> bool:
         """지금 살아 있다고 볼 수 있나."""
-        return (
-            self.effective_status(now, threshold_seconds=threshold_seconds) == DeviceStatus.ONLINE
-        )
+        return self.effective_status(now, threshold_seconds=threshold_seconds) == DeviceStatus.ONLINE
 
     def mark_seen(self, *, now: datetime) -> None:
         """보고를 받았다 — 수신 중으로 되돌리고 마지막 수신 시각을 갱신한다.

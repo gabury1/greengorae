@@ -11,6 +11,7 @@ from app.core.domain.services.auth_service import (
 from app.core.domain.services.auth_service import (
     ensure_session_context_allowed,
 )
+from app.core.ports.queries.auth_queries import AuthQueries
 from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.external.auth_token import (
     AccessTokenClaims,
@@ -35,7 +36,8 @@ class RefreshTokenUsecase:
     통과 시 기존 토큰을 폐기·신규 토큰으로 교체(rotation)한 뒤 새 토큰 쌍을 돌려준다.
     주요 협력자:
       - TokenVerifier/TokenIssuer 포트: refresh 검증 및 access/refresh 서명 발급.
-      - AuthRepository 포트: refresh 토큰 조회·회전, 멤버 활성 멤버십 컨텍스트 조회.
+      - AuthRepository 포트: refresh 토큰 조회·회전.
+      - AuthQueries 포트: 멤버 활성 멤버십 컨텍스트 조회.
       - current_session 헬퍼: 의존성 검사·시각·TTL·세션 컨텍스트 허용 판정 공유.
     시간/토큰ID/TTL은 생성자로 주입돼 테스트에서 결정적으로 고정 가능하다.
     """
@@ -43,6 +45,7 @@ class RefreshTokenUsecase:
     def __init__(
         self,
         auth_repository: AuthRepository,
+        auth_queries: AuthQueries,
         token_service: TokenIssuer | TokenVerifier,
         *,
         clock=utc_now,
@@ -50,8 +53,9 @@ class RefreshTokenUsecase:
         access_token_ttl=ACCESS_TOKEN_TTL,
         refresh_token_ttl=REFRESH_TOKEN_TTL,
     ):
-        """refresh 회전에 필요한 저장소·토큰 서비스 포트와 시간·토큰ID·TTL 값을 주입받아 보관한다."""
+        """refresh 회전에 필요한 저장소·조회·토큰 서비스 포트와 시간·토큰ID·TTL 값을 주입받아 보관한다."""
         self.auth_repository = auth_repository
+        self.auth_queries = auth_queries
         self.token_service = token_service
         self.clock = clock
         self.token_id_factory = token_id_factory
@@ -88,7 +92,7 @@ class RefreshTokenUsecase:
 
         # 토큰이 유효해도 멤버십이 비활성이면 세션 재발급 불가 — 컨텍스트 허용 판정에 위임.
         context = ensure_session_context_allowed(
-            self.auth_repository.find_active_membership_context_by_member_id(claims.member_id)
+            self.auth_queries.find_active_membership_context_by_member_id(claims.member_id)
         )
         next_token_id = self.token_id_factory()
         access_claims = AccessTokenClaims(

@@ -15,10 +15,11 @@ from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedbackR
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.models import ComfortFeedback
 from app.core.ports.contracts.store import RecentEventSourceView
+from app.core.ports.queries.feedback_queries import FeedbackQueries
 from app.core.ports.repositories.feedback_repository import FeedbackRepository
 
 
-class PostgresFeedbackRepository(FeedbackRepository):
+class PostgresFeedbackRepository(FeedbackRepository, FeedbackQueries):
     """엔진 대신 container 소유의 단일 `sessionmaker`를 주입받는다(store 저장소와 동형).
 
     메서드 하나 = `Session` 하나. 쓰기 메서드는 `write_tx()`(persistence/write_tx.py)로

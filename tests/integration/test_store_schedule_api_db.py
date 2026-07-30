@@ -95,7 +95,7 @@ def _build_client(engine) -> TestClient:
 
     get_schedule_uc = GetStoreScheduleUsecase(store_repo)
     save_schedule_uc = SaveStoreScheduleUsecase(store_repo)
-    get_status_uc = GetControlStatusUsecase(zone_repository=zone_repo)
+    get_status_uc = GetControlStatusUsecase(zone_queries=zone_repo)
 
     app = FastAPI()
     register_error_handlers(app)

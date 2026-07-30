@@ -8,7 +8,8 @@
 - 발행 실패를 삼켜 FE에 안전한 사유(PUBLISH_FAILED_REASON)로 남기고 FAILED로 응답.
 
 주요 협력자:
-- repo(영속성 포트): 대상 조회 / 명령 레코드 생성 / SENT·FAILED 마킹.
+- repo(정본 포트): 명령 레코드 생성 / SENT·FAILED 마킹.
+- queries(조회 포트): 에어컨+IR 노드+허브를 조인한 수동 제어 대상 조회.
 - command_service(발행 포트): 허브로 Command 리스트 전송.
 - 도메인: Command(IR 페이로드 계약·빌더), DashboardManualControlResult(결과 값객체).
 - 포트: DashboardSession(인증된 관리자 신원).
@@ -20,11 +21,14 @@ from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models import DashboardManualControlResult
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.ports.contracts.command import Command
+from app.core.ports.queries.device_command_queries import DeviceCommandQueries
+from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
 
 logger = logging.getLogger(__name__)
 
 # DB error_message는 FE 노출 경로다 — raw 예외(SQL 조각 등) 대신 고정 사유만 저장
 PUBLISH_FAILED_REASON = "허브로 명령을 전송하지 못했습니다"
+
 
 # TODO : device 도메인으로 이관 예정
 class ManualControlUsecase:
@@ -33,8 +37,16 @@ class ManualControlUsecase:
     ALLOWED_FAN = {"AUTO", "LOW", "MEDIUM", "HIGH"}
     ALLOWED_SWING = {"ON", "OFF"}
 
-    def __init__(self, repo, command_service):
+    def __init__(
+        self,
+        repo: DeviceCommandRepository,
+        queries: DeviceCommandQueries,
+        command_service,
+    ):
+        # 정본(상태를 바꾸는 것)과 조회(조인 투영)를 서로 다른 포트로 받는다 —
+        # 한 어댑터가 둘을 함께 만족해도 계약은 갈라둔다.
         self.repo = repo
+        self.queries = queries
         self.command_service = command_service
 
     async def execute(
@@ -44,7 +56,7 @@ class ManualControlUsecase:
         admin: DashboardSession,
     ) -> DashboardManualControlResult:
         # 존재 확인이 먼저 — 없는 에어컨이면 레코드도 발행도 시작하지 않고 즉시 404성 에러
-        target = self.repo.get_dashboard_manual_control_target(store_id, request.aircon_id)
+        target = self.queries.get_dashboard_manual_control_target(store_id, request.aircon_id)
         if target is None:
             raise AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND)
 

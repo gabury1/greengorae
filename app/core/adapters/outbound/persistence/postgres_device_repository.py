@@ -24,6 +24,7 @@ from app.core.adapters.outbound.persistence.orm.control import (
     DeviceCommandRow,
 )
 from app.core.adapters.outbound.persistence.write_tx import write_tx
+from app.core.ports.queries.device_queries import DeviceQueries
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.enums.device_status import DeviceStatus
@@ -33,7 +34,7 @@ from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodes
 from app.core.domain.services.device.offline_status_service import OfflineStatusService
 
 
-class PostgresDeviceRepository(DeviceRepository):
+class PostgresDeviceRepository(DeviceRepository, DeviceQueries):
     """엔진 대신 container 소유의 단일 `sessionmaker`를 주입받는다(auth 저장소와 동형).
 
     메서드 하나 = `Session` 하나(open → commit/rollback → close) — 구 "메서드=

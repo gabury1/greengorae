@@ -15,14 +15,23 @@ from uuid import UUID
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.domain.models.device.aircon import Aircon
 from app.core.ports.contracts.composite import AirconWithNodesView
+from app.core.ports.queries.device_queries import DeviceQueries
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.store_repository import StoreRepository
 
 
 class AirconService:
-    def __init__(self, device_repository: DeviceRepository, store_repository: StoreRepository):
+    def __init__(
+        self,
+        device_repository: DeviceRepository,
+        device_queries: DeviceQueries,
+        store_repository: StoreRepository,
+    ):
         # 구체 DB 클래스가 아닌 포트 추상만 주입받아 의존성 역전을 유지.
+        # 정본(엔티티 계약)과 조회(조인 투영)를 따로 받는다 — 같은 어댑터가 둘 다 만족하지만
+        # 시그니처가 "이 서비스가 어느 계약을 쓰는가"를 말하게 둔다.
         self.device_repository = device_repository
+        self.device_queries = device_queries
         self.store_repository = store_repository
 
     def create(
@@ -63,7 +72,7 @@ class AirconService:
 
     def get_detail(self, store_id: UUID, aircon_id: UUID) -> AirconWithNodesView | None:
         # 조회는 예외 없이 None 패스스루 — 존재판정을 호출측(어댑터)에 위임.
-        return self.device_repository.find_aircon_with_nodes(store_id, aircon_id)
+        return self.device_queries.find_aircon_with_nodes(store_id, aircon_id)
 
     def list_by_store(self, store_id: UUID) -> list[AirconWithNodesView]:
-        return self.device_repository.find_aircons_with_nodes(store_id)
+        return self.device_queries.find_aircons_with_nodes(store_id)

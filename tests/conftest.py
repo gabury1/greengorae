@@ -379,7 +379,11 @@ def fake_store_repo() -> FakeStoreRepository:
 
 @pytest.fixture
 def aircon_service(fake_repo, fake_store_repo) -> AirconService:
-    return AirconService(device_repository=fake_repo, store_repository=fake_store_repo)
+    return AirconService(
+        device_repository=fake_repo,
+        device_queries=fake_repo,
+        store_repository=fake_store_repo,
+    )
 
 
 @pytest.fixture
@@ -389,7 +393,11 @@ def node_service(fake_repo) -> NodeService:
 
 @pytest.fixture
 def hub_service(fake_repo, fake_store_repo) -> HubService:
-    return HubService(device_repository=fake_repo, store_repository=fake_store_repo)
+    return HubService(
+        device_repository=fake_repo,
+        device_queries=fake_repo,
+        store_repository=fake_store_repo,
+    )
 
 
 @pytest.fixture

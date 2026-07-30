@@ -4,6 +4,7 @@ from app.common.clock import utc_now
 from app.common.error import AppException, AuthErrorCode
 from app.core.application.auth.helpers.session_builder import session_issued
 from app.core.domain.services.auth_service import ACCESS_TOKEN_TTL, REFRESH_TOKEN_TTL, grant_session
+from app.core.ports.queries.auth_queries import AuthQueries
 from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.external.auth_token import TokenIssuer
 
@@ -12,6 +13,7 @@ class DevAuthTokenUsecase:
     def __init__(
         self,
         auth_repository: AuthRepository,
+        auth_queries: AuthQueries,
         token_issuer: TokenIssuer,
         *,
         enabled: bool = False,
@@ -22,8 +24,9 @@ class DevAuthTokenUsecase:
         access_token_ttl=ACCESS_TOKEN_TTL,
         refresh_token_ttl=REFRESH_TOKEN_TTL,
     ):
-        """개발 토큰 발급에 필요한 포트(저장소·토큰 발급기)와 enabled 게이트·시간·TTL 값을 주입받아 보관한다."""
+        """개발 토큰 발급에 필요한 포트(저장소·조회·토큰 발급기)와 enabled 게이트·시간·TTL 값을 주입받아 보관한다."""
         self.auth_repository = auth_repository
+        self.auth_queries = auth_queries
         self.token_issuer = token_issuer
         self.enabled = enabled
         self.clock = clock
@@ -48,7 +51,7 @@ class DevAuthTokenUsecase:
         elif member_id is None or store_id is None:
             raise AppException(AuthErrorCode.AUTH_TOKEN_INVALID)
         else:
-            context = self.auth_repository.find_active_membership_context_by_member_id_and_store_id(
+            context = self.auth_queries.find_active_membership_context_by_member_id_and_store_id(
                 member_id,
                 store_id,
             )

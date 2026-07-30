@@ -261,6 +261,7 @@ dashboard_bearer_scheme = HTTPBearer(
     description="대시보드 관리자 액세스 토큰",
 )
 
+
 # 관리자 권한 확인용 엔드포인트
 # 현재는 모두 데브모드로 통과시키고 있으나, 추후 실제 인증 로직으로 교체 필요.
 def get_dashboard_admin_session(

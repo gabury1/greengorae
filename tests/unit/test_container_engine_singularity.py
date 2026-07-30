@@ -51,7 +51,7 @@ def test_build_app_container_shares_single_engine_across_repositories(monkeypatc
     assert container.schema_readiness.engine is engine
 
     # ORM(Session) 기반 저장소들의 sessionmaker — 별도 엔진을 만들지 않고 같은 엔진에 bind.
-    session_factory = container.list_dashboard_stores_usecase.store_repository.session_factory
+    session_factory = container.list_dashboard_stores_usecase.store_queries.session_factory
     assert isinstance(session_factory, sessionmaker)
     assert session_factory.kw["bind"] is engine
 
@@ -62,7 +62,7 @@ def test_build_app_container_shares_single_engine_across_repositories(monkeypatc
     assert (
         container.resolve_dashboard_session_usecase.admin_repository.session_factory is session_factory
     )  # PostgresAdminAuthRepository
-    admin_user_repo = container.list_dashboard_users_usecase.admin_member_repository
+    admin_user_repo = container.list_dashboard_users_usecase.admin_queries
     assert admin_user_repo.session_factory is session_factory  # PostgresAdminMemberRepository
     admin_membership_repo = container.list_dashboard_memberships_usecase.admin_membership_repository
     assert admin_membership_repo.session_factory is session_factory  # PostgresAdminMembershipRepository

@@ -46,9 +46,7 @@ class CreateAirconRequest(BaseModel):
     protocol: str
     # `gt=0` 이 아니라 하한을 쓰는 이유: 저장 컬럼이 `numeric(10, 2)` 라 `0.004` 는
     # 파이썬에서 양수여도 저장되며 `0.00` 으로 반올림돼 CHECK 를 위반한다.
-    rated_kw: Decimal = Field(
-        ge=Aircon.RATED_KW_LIMITS[0], le=Aircon.RATED_KW_LIMITS[1]
-    )
+    rated_kw: Decimal = Field(ge=Aircon.RATED_KW_LIMITS[0], le=Aircon.RATED_KW_LIMITS[1])
     model: Optional[str] = Field(default=None, max_length=Aircon.LENGTH_LIMITS["model"][1])
     install_location: Optional[str] = Field(
         default=None, max_length=Aircon.LENGTH_LIMITS["install_location"][1]

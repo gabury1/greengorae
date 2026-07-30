@@ -24,27 +24,6 @@ from app.core.ports.dto.auth import (
 
 @runtime_checkable
 class AuthRepository(Protocol):
-    def find_active_membership_context_by_member_id(
-        self,
-        member_id: UUID,
-    ) -> AuthMembershipContext | None:
-        """Returns:
-        활성 멤버십 컨텍스트(회원+매장+멤버십)를 못 찾으면 None. 회원이 없거나,
-        회원이 active·미탈퇴가 아니거나, 멤버십이 active가 아니어도 모두 None으로
-        수렴한다(원인을 가리지 않는 단순 조회 — 인가 판정은 호출자 몫).
-        """
-        ...
-
-    def find_active_membership_context_by_member_id_and_store_id(
-        self,
-        member_id: UUID,
-        store_id: UUID,
-    ) -> AuthMembershipContext | None:
-        """Returns:
-        위와 같되 store_id로도 좁힌다. 그 매장에 대한 활성 멤버십이 없으면 None.
-        """
-        ...
-
     def ensure_dev_membership_context(self) -> AuthMembershipContext:
         """DEVELOPMENT TEST ONLY. Remove this dev seed path before production deployment.
 
