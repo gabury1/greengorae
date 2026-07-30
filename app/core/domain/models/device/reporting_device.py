@@ -34,6 +34,15 @@ class ReportingDevice:
     """보고로 생사를 알리는 장비의 공통 판정·전이."""
 
     # 이보다 오래 조용하면 끊긴 것으로 본다. 상속하는 쪽이 자기 보고 주기에 맞춰 덮는다.
+    #
+    # ⚠️ **이건 기본값이지 유일한 값이 아니다.** 운영 튜닝을 위해 임계가 설정으로 주입된다
+    # (`Settings.device_offline_threshold_seconds`·`hub_…` → 저장소 생성자). 그래서 판정
+    # 메서드가 `threshold_seconds` 를 선택 인자로 받는다 — 주입받은 쪽은 그것을 넘기고,
+    # 안 넘기면 이 기본값을 쓴다. 넘길 자리를 안 두면 환경변수 튜닝이 조용히 무시된다.
+    #
+    # ⚠️ **짝** — `common/config.py` 의 기본값과 두 벌이다(둘 다 90 / 900). `common` 은
+    # `core` 보다 아래 층이라 도메인을 참조할 수 없어 합칠 수 없다. 한쪽을 고치면 다른
+    # 쪽도 따라가야 한다.
     OFFLINE_THRESHOLD_SECONDS: ClassVar[int]
 
     @staticmethod
@@ -65,23 +74,37 @@ class ReportingDevice:
             return DeviceStatus.OFFLINE
         return status
 
-    def effective_status(self, now: datetime) -> DeviceStatus | str:
+    def effective_status(
+        self,
+        now: datetime,
+        *,
+        threshold_seconds: int | None = None,
+    ) -> DeviceStatus | str:
         """**표시용** 상태를 낸다. 저장값은 건드리지 않는다.
 
         🔴 이 결과를 `status` 에 담으면 안 된다 — 그 엔티티를 쓰기에 재사용하는 순간
         `OFFLINE` 이 DB 로 되돌아 써진다(격자 G-4). **물어보되 담지 않는다.**
+
+        Args:
+            now: 판정 시각.
+            threshold_seconds: 설정으로 주입받은 임계. 생략하면 기본값을 쓴다 — 주입받은
+                쪽(저장소)은 반드시 넘겨야 환경변수 튜닝이 반영된다.
         """
         return self.judge_status(
             status=self.status,
             last_seen_at=self.last_seen_at,
             created_at=self.created_at,
             now=now,
-            threshold_seconds=self.OFFLINE_THRESHOLD_SECONDS,
+            threshold_seconds=(
+                self.OFFLINE_THRESHOLD_SECONDS if threshold_seconds is None else threshold_seconds
+            ),
         )
 
-    def is_online(self, now: datetime) -> bool:
+    def is_online(self, now: datetime, *, threshold_seconds: int | None = None) -> bool:
         """지금 살아 있다고 볼 수 있나."""
-        return self.effective_status(now) == DeviceStatus.ONLINE
+        return (
+            self.effective_status(now, threshold_seconds=threshold_seconds) == DeviceStatus.ONLINE
+        )
 
     def mark_seen(self, *, now: datetime) -> None:
         """보고를 받았다 — 수신 중으로 되돌리고 마지막 수신 시각을 갱신한다.
