@@ -1,11 +1,13 @@
-"""domain/models — device 도메인의 엔티티: Hub.
+"""domain · Entity — 허브.
 
 현장 게이트웨이. 소속 노드들을 물고 서버와 통신하는 물리 허브다. 식별자로 추적되고
 연결 상태·매장 귀속이 전이하므로 엔티티다.
 
-⚠️ **이 타입은 지금 DTO 없이 응답으로 나간다**(`dashboard_router.py:733·744·790`).
-필드를 **더하는 것**은 안전하지만 이름 변경·삭제는 그대로 API 파괴다 — 프론트와 함께
-해야 한다(격자 §2).
+주의사항:
+  ⚠️ **이 타입은 지금 DTO 없이 응답으로 나간다** — `dashboard_router` 에서 `Hub` ·
+     `list[Hub]` · `HubWithNodesView` 를 그대로 싣는 핸들러들이 그 자리다(허브 목록·
+     상세·미등록 목록). 필드를 **더하는 것**은 안전하지만 이름 변경·삭제는 그대로 API
+     파괴다 — 프론트와 함께 해야 한다(격자 §2).
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ from uuid6 import uuid7
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.enums.device_status import DeviceStatus
-from app.core.domain.models.device.values import offline_policy
+from app.core.domain.models.device import offline_policy
 
 
 class Hub(BaseModel):

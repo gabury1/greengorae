@@ -18,7 +18,10 @@ from app.core.ports.contracts.command import Command
 # 프로토콜 목록·보고 주기 범위의 **정본은 엔티티다**(`Aircon.PROTOCOL_DECODE_TYPES` ·
 # `Node.REPORT_INTERVAL_LIMITS`). 전에는 이 파일이 목록을 직접 들고 있어, 같은 규칙이
 # DTO 와 두 벌로 갈려 있었다 — 한쪽만 고치면 같은 위반이 422 와 AppException 으로 갈린다.
-SUPPORTED_PROTOCOLS: dict[str, int] = Aircon.PROTOCOL_DECODE_TYPES
+#
+# 여기에 `SUPPORTED_PROTOCOLS = Aircon.PROTOCOL_DECODE_TYPES` 라는 별칭을 잠깐 뒀다가
+# 걷었다. 읽는 곳이 하나도 없었고, 같은 dict 객체를 가리켜 누가 손대면 엔티티 정본이
+# 오염되는 자리였다.
 
 
 class NodeConfigService:

@@ -38,12 +38,21 @@ class ManualControlRequest(BaseModel):
 
 
 class CreateAirconRequest(BaseModel):
-    name: str
-    brand: str
+    # 상한·범위의 정본은 엔티티다(`Aircon.LENGTH_LIMITS`·`RATED_KW_LIMITS`).
+    # 전에는 생성 쪽에만 길이 제한이 없어, POST 로 만든 긴 이름이 PATCH 에서는 422 로
+    # 막히는 비대칭이 있었다(저장 컬럼이 `text` 라 DB 도 안 막는다).
+    name: str = Field(max_length=Aircon.LENGTH_LIMITS["name"][1])
+    brand: str = Field(max_length=Aircon.LENGTH_LIMITS["brand"][1])
     protocol: str
-    rated_kw: Decimal = Field(gt=0)
-    model: Optional[str] = None
-    install_location: Optional[str] = None
+    # `gt=0` 이 아니라 하한을 쓰는 이유: 저장 컬럼이 `numeric(10, 2)` 라 `0.004` 는
+    # 파이썬에서 양수여도 저장되며 `0.00` 으로 반올림돼 CHECK 를 위반한다.
+    rated_kw: Decimal = Field(
+        ge=Aircon.RATED_KW_LIMITS[0], le=Aircon.RATED_KW_LIMITS[1]
+    )
+    model: Optional[str] = Field(default=None, max_length=Aircon.LENGTH_LIMITS["model"][1])
+    install_location: Optional[str] = Field(
+        default=None, max_length=Aircon.LENGTH_LIMITS["install_location"][1]
+    )
 
 
 class UpdateAirconRequest(BaseModel):
@@ -54,13 +63,13 @@ class UpdateAirconRequest(BaseModel):
     # 거부한다 — 스펠링 실수나 다른 리소스의 필드를 조용히 무시하지 않고 드러낸다. (codex Medium)
     model_config = ConfigDict(extra="forbid")
 
-    # 상한의 정본은 엔티티다(`Aircon.MAX_LENGTHS`) — 여기 리터럴로 다시 적으면 같은
+    # 상한의 정본은 엔티티다(`Aircon.LENGTH_LIMITS`) — 여기 리터럴로 다시 적으면 같은
     # 위반이 채널에서는 422, 도메인에서는 AppException 으로 갈린다.
-    name: Optional[str] = Field(default=None, max_length=Aircon.MAX_LENGTHS["name"])
-    brand: Optional[str] = Field(default=None, max_length=Aircon.MAX_LENGTHS["brand"])
-    model: Optional[str] = Field(default=None, max_length=Aircon.MAX_LENGTHS["model"])
+    name: Optional[str] = Field(default=None, max_length=Aircon.LENGTH_LIMITS["name"][1])
+    brand: Optional[str] = Field(default=None, max_length=Aircon.LENGTH_LIMITS["brand"][1])
+    model: Optional[str] = Field(default=None, max_length=Aircon.LENGTH_LIMITS["model"][1])
     install_location: Optional[str] = Field(
-        default=None, max_length=Aircon.MAX_LENGTHS["install_location"]
+        default=None, max_length=Aircon.LENGTH_LIMITS["install_location"][1]
     )
 
     @field_validator("name", mode="before")

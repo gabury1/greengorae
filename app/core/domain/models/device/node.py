@@ -1,4 +1,4 @@
-"""domain/models — device 도메인의 엔티티: Node.
+"""domain · Entity — 노드.
 
 센서/액추에이터 단위. 특정 에어컨·허브에 매여 존별 온도 제어의 말단이 된다.
 식별자로 추적되고 연결 상태·에어컨 귀속이 전이하므로 엔티티다.
@@ -10,8 +10,10 @@
 다만 **앱 어디에도 이 규칙이 서술돼 있지 않아** 위반이 그대로 500 으로 나가고 있었다
 (격자 G-2) — 지금은 저장소가 `AIRCON_NODE_SLOT_TAKEN` 으로 번역한다.
 
-⚠️ **이 타입은 지금 DTO 없이 응답으로 나간다**(`dashboard_router.py:782` — `setpoint_offset`·
-`install_note` 까지 나간다). 필드를 더하는 것은 안전하지만 이름 변경·삭제는 API 파괴다(격자 §2).
+⚠️ **이 타입은 지금 DTO 없이 응답으로 나간다** — `dashboard_router` 에서 `list[Node]` 를
+그대로 싣는 핸들러(에어컨 미배정 노드 목록)와 `HubWithNodesView`·`AirconWithNodesView` 가
+그 자리다. `setpoint_offset`·`install_note` 같은 내부 필드까지 함께 나간다. 필드를 더하는
+것은 안전하지만 이름 변경·삭제는 API 파괴다(격자 §2).
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from uuid6 import uuid7
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.domain.models.device.enums.node_type import NodeType
-from app.core.domain.models.device.values import offline_policy
+from app.core.domain.models.device import offline_policy
 
 
 class Node(BaseModel):
@@ -122,7 +124,17 @@ class Node(BaseModel):
     # ── 연결 상태 — 저장된 것과 보이는 것은 다르다 ────────────────────────
 
     def effective_status(self, now: datetime) -> DeviceStatus | str:
-        """**표시용** 상태를 낸다. 저장값은 건드리지 않는다(근거는 `Hub.effective_status`)."""
+        """**표시용** 상태를 낸다. 저장값은 건드리지 않는다.
+
+        🔴 이 결과를 `status` 에 담으면 안 된다. 저장소가 그렇게 하고 있었고(격자 G-4),
+        그 엔티티를 받아 쓰기에 재사용하는 순간 `OFFLINE` 이 DB 로 되돌아 써진다.
+        **물어보되 담지 않는다.**
+
+        Args:
+            now: 판정 시각.
+        Returns:
+            수신 중이라 적혀 있어도 임계를 넘게 조용했으면 `OFFLINE`, 아니면 저장값.
+        """
         return offline_policy.effective_status(
             status=self.status,
             last_seen_at=self.last_seen_at,

@@ -68,15 +68,12 @@ class DeviceErrorCode(BaseErrorCode):
     # 빈 값과 짧은 값을 가르는 이유는 사용자에게 다른 말을 해줘야 하기 때문이다
     # ("입력하세요" ↔ "너무 짧습니다"). Store 쪽 `STORE_PROFILE_FIELD_*` 과 같은 계보.
     AIRCON_PROFILE_FIELD_EMPTY = (HTTPStatus.BAD_REQUEST, "에어컨 정보에 빈 값을 넣을 수 없습니다")
+    AIRCON_PROFILE_FIELD_TOO_SHORT = (HTTPStatus.BAD_REQUEST, "에어컨 정보가 너무 짧습니다")
     AIRCON_PROFILE_FIELD_TOO_LONG = (HTTPStatus.BAD_REQUEST, "에어컨 정보가 너무 깁니다")
     AIRCON_PROFILE_NOT_CHANGED = (HTTPStatus.BAD_REQUEST, "바뀌는 에어컨 정보가 없습니다")
-    # 정격 냉방출력은 양수다. 저장 제약 `ck_aircons_rated_kw` 와 짝.
-    AIRCON_RATED_KW_INVALID = (HTTPStatus.BAD_REQUEST, "정격 냉방출력은 0보다 커야 합니다")
-    # 갈 수 없는 장비 상태 전이(예: 이미 매장에 등록된 허브를 다시 등록).
-    DEVICE_TRANSITION_FORBIDDEN = (
-        HTTPStatus.CONFLICT,
-        "장비 상태를 그 상태로 바꿀 수 없습니다",
-    )
+    # 정격 냉방출력이 저장 가능한 범위 밖. 저장 제약 `ck_aircons_rated_kw`(> 0) 와 짝이되
+    # 컬럼이 `numeric(10, 2)` 라 반올림 뒤 0 이 되는 값도 여기서 막는다.
+    AIRCON_RATED_KW_INVALID = (HTTPStatus.BAD_REQUEST, "정격 냉방출력이 허용 범위를 벗어났습니다")
     NODE_TYPE_MISMATCH = (HTTPStatus.BAD_REQUEST, "노드 타입이 일치하지 않습니다")
     NODE_NOT_IN_STORE = (HTTPStatus.BAD_REQUEST, "해당 매장 소속 노드가 아닙니다")
     PAIR_EMPTY_REQUEST = (HTTPStatus.BAD_REQUEST, "페어링할 노드가 없습니다")

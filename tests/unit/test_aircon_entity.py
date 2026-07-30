@@ -12,7 +12,7 @@ from uuid import uuid4
 import pytest
 
 from app.common.error import AppException, DeviceErrorCode
-from app.core.domain.models.device.aircon import UNSET, Aircon
+from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.enums.aircon_status import AirconStatus
 
 
@@ -84,6 +84,33 @@ class TestRegister:
                 )
             assert exc.value.error_code is DeviceErrorCode.AIRCON_RATED_KW_INVALID
 
+    def test_반올림하면_0이_되는_값도_거부한다(self):
+        # 🔴 저장 컬럼이 numeric(10,2) 라 0.004 는 저장되며 0.00 이 되고,
+        #    ck_aircons_rated_kw(> 0) 를 위반해 500 이 난다. 파이썬에서 양수인 것만으로는
+        #    부족하다 — DB 가 보는 값으로 재야 한다.
+        with pytest.raises(AppException) as exc:
+            Aircon.register(
+                store_id=STORE_ID, name="홀", brand="TCL",
+                protocol="TCL112AC", rated_kw=Decimal("0.004"), now=NOW,
+            )
+        assert exc.value.error_code is DeviceErrorCode.AIRCON_RATED_KW_INVALID
+
+    def test_컬럼이_담을_수_없는_큰_값도_거부한다(self):
+        # numeric(10,2) 는 10^8 이상을 담지 못한다(numeric field overflow).
+        with pytest.raises(AppException) as exc:
+            Aircon.register(
+                store_id=STORE_ID, name="홀", brand="TCL",
+                protocol="TCL112AC", rated_kw=Decimal("100000000"), now=NOW,
+            )
+        assert exc.value.error_code is DeviceErrorCode.AIRCON_RATED_KW_INVALID
+
+    def test_저장_가능한_경계는_통과한다(self):
+        for ok in (Decimal("0.01"), Decimal("99999999.99")):
+            Aircon.register(
+                store_id=STORE_ID, name="홀", brand="TCL",
+                protocol="TCL112AC", rated_kw=ok, now=NOW,
+            )
+
     def test_선택_항목은_생략할_수_있다(self):
         aircon = _aircon()
         assert aircon.model is None and aircon.install_location is None
@@ -125,6 +152,8 @@ class TestProtocol:
 
 
 class TestChangeProfile:
+    """이름·제조사 — 비울 수 없는 필드. `None` 은 "이번에 안 바꿈"이다."""
+
     def test_준_것만_바꾼다(self):
         aircon = _aircon()
         aircon.change_profile(name="주방", now=LATER)
@@ -132,22 +161,12 @@ class TestChangeProfile:
         assert aircon.brand == "TCL"  # 안 준 것은 그대로
         assert aircon.updated_at == LATER
 
-    def test_생략과_비우기는_다르다(self):
-        # 🔴 PATCH 세만틱 — 안 준 것(UNSET)과 명시적 null 을 가른다.
-        aircon = _aircon(model="TAC-2020")
-        aircon.change_profile(name="주방", now=LATER)
-        assert aircon.model == "TAC-2020"  # 생략 = 안 바꿈
-
-        aircon.change_profile(model=None, now=LATER)
-        assert aircon.model is None  # 명시적 null = 비우기
-
-    def test_이름과_브랜드는_비울_수_없다(self):
-        # 에어컨을 식별하는 최소 정보다.
-        for field in ("name", "brand"):
-            aircon = _aircon()
-            with pytest.raises(AppException) as exc:
-                aircon.change_profile(now=LATER, **{field: None})
-            assert exc.value.error_code is DeviceErrorCode.AIRCON_PROFILE_FIELD_EMPTY
+    def test_None_은_비우기가_아니라_안_바꿈이다(self):
+        # 🔴 Store 판례 — 뜻이 다른 필드는 메서드를 가른다. 여기서 None 은 생략이고,
+        #    비우기는 change_model·change_install_location 이 진다.
+        aircon = _aircon()
+        aircon.change_profile(name="주방", brand=None, now=LATER)
+        assert aircon.brand == "TCL"
 
     def test_공백뿐인_값을_거부한다(self):
         aircon = _aircon()
@@ -155,33 +174,79 @@ class TestChangeProfile:
             aircon.change_profile(name="  ", now=LATER)
         assert exc.value.error_code is DeviceErrorCode.AIRCON_PROFILE_FIELD_EMPTY
 
-    def test_선택_항목의_공백은_비우기로_읽는다(self):
-        aircon = _aircon(model="TAC-2020")
-        aircon.change_profile(model="   ", now=LATER)
-        assert aircon.model is None
+    def test_문자열이_아니면_업무_에러로_거부한다(self):
+        # `.strip()` 이 AttributeError(500) 를 내면 업무 실패가 장애로 보인다.
+        aircon = _aircon()
+        with pytest.raises(AppException) as exc:
+            aircon.change_profile(name=12345, now=LATER)
+        assert exc.value.error_code is DeviceErrorCode.AIRCON_PROFILE_FIELD_EMPTY
 
     def test_바뀌는_것이_없으면_거부한다(self):
-        # 아무것도 안 준 요청과 같은 값을 준 요청 둘 다 no-op 다.
         aircon = _aircon()
         with pytest.raises(AppException) as exc:
             aircon.change_profile(now=LATER)
         assert exc.value.error_code is DeviceErrorCode.AIRCON_PROFILE_NOT_CHANGED
 
         with pytest.raises(AppException):
-            aircon.change_profile(name="홀", now=LATER)
+            aircon.change_profile(name="홀", now=LATER)  # 같은 값
 
-    def test_상태는_이_경로로_못_바꾼다(self):
-        # 시그니처에 없는 것이 곧 규칙이다 — 생애주기 전이와 부분수정을 섞지 않는다.
+    def test_비울_수_있는_필드는_이_경로에_없다(self):
+        # 시그니처에 없는 것이 곧 규칙이다 — 상태 전이도, 비우기도 섞지 않는다.
         import inspect
 
         params = inspect.signature(Aircon.change_profile).parameters
-        assert "status" not in params
-        assert set(params) == {"self", "name", "brand", "model", "install_location", "now"}
+        assert set(params) == {"self", "name", "brand", "now"}
 
     def test_길이_상한을_생성과_같은_자리에서_잰다(self):
         aircon = _aircon()
         with pytest.raises(AppException) as exc:
-            aircon.change_profile(install_location="가" * 201, now=LATER)
+            aircon.change_profile(name="가" * 101, now=LATER)
+        assert exc.value.error_code is DeviceErrorCode.AIRCON_PROFILE_FIELD_TOO_LONG
+
+
+class TestChangeClearableFields:
+    """모델명·설치위치 — 비울 수 있는 필드. `None` 은 "모름으로 되돌림"이다."""
+
+    def test_모델명을_바꾼다(self):
+        aircon = _aircon()
+        aircon.change_model("TAC-2020", now=LATER)
+        assert aircon.model == "TAC-2020"
+        assert aircon.updated_at == LATER
+
+    def test_모델명을_비운다(self):
+        aircon = _aircon(model="TAC-2020")
+        aircon.change_model(None, now=LATER)
+        assert aircon.model is None
+
+    def test_공백뿐이면_비우기로_읽는다(self):
+        # FE 가 trim() || null 로 보내는 것과 뜻을 맞춘다.
+        aircon = _aircon(model="TAC-2020")
+        aircon.change_model("   ", now=LATER)
+        assert aircon.model is None
+
+    def test_같은_값이면_거부한다(self):
+        aircon = _aircon(model="TAC-2020")
+        with pytest.raises(AppException) as exc:
+            aircon.change_model("TAC-2020", now=LATER)
+        assert exc.value.error_code is DeviceErrorCode.AIRCON_PROFILE_NOT_CHANGED
+
+    def test_이미_비어_있는데_또_비우면_거부한다(self):
+        aircon = _aircon()
+        with pytest.raises(AppException):
+            aircon.change_model(None, now=LATER)
+
+    def test_설치위치도_같은_계약이다(self):
+        aircon = _aircon(install_location="천장")
+        aircon.change_install_location(None, now=LATER)
+        assert aircon.install_location is None
+
+        aircon.change_install_location(" 벽면 ", now=LATER)
+        assert aircon.install_location == "벽면"
+
+    def test_상한을_넘으면_거부한다(self):
+        aircon = _aircon()
+        with pytest.raises(AppException) as exc:
+            aircon.change_install_location("가" * 201, now=LATER)
         assert exc.value.error_code is DeviceErrorCode.AIRCON_PROFILE_FIELD_TOO_LONG
 
 
@@ -193,7 +258,12 @@ class TestOperable:
         assert _aircon(status=AirconStatus.MAINTENANCE).is_operable() is False
 
 
-class TestUnsetSentinel:
-    def test_비우기와_구분되는_생략_표식이_공개돼_있다(self):
-        # 호출부(저장소·유스케이스)가 "안 바꿈"을 표현하려면 이 값을 쓸 수 있어야 한다.
-        assert UNSET is not None
+class TestAssignmentIsValidated:
+    def test_대입도_검증을_탄다(self):
+        # 🔴 pydantic 기본은 off 다. 끄면 `setattr` 이 검증을 건너뛰어 타입이 어긋난 값이
+        #    그대로 앉고, 이 엔티티는 DTO 없이 응답으로 나가므로 그대로 밖에 실린다.
+        import pydantic
+
+        aircon = _aircon()
+        with pytest.raises(pydantic.ValidationError):
+            aircon.store_id = "not-a-uuid"

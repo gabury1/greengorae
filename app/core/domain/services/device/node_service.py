@@ -69,6 +69,11 @@ class NodeService:
             raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
         # '이 에어컨에 물려있지 않은' 노드를 떼려는 요청도 NOT_FOUND로 통일 처리.
         # (관계가 없으면 "떼어낼 대상 자체가 없다"고 보아 별도 에러코드를 두지 않음)
+        # 판정은 노드가 진다 — 전에는 `pairing_service` 와 두 벌이었다(격자 §4).
+        # ⚠️ `aircon_id=None` 이면 이전 코드(`node.aircon_id != aircon_id`)와 갈린다:
+        #    미배정 노드를 None 으로 떼려는 호출이 전에는 통과했고 지금은 거부한다.
+        #    지금 도달 불가다(유일 호출부인 라우터가 `aircon_id: UUID` 경로 파라미터를
+        #    넘긴다). 거부하는 쪽이 옳다 — "아무 데도 안 물린 노드를 뗀다"는 뜻이 없다.
         if not node.is_paired_with(aircon_id):
             raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
         self.device_repository.update_node_aircon(node_id, None)

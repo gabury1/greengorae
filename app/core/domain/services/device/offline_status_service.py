@@ -1,6 +1,6 @@
 """장비 오프라인 lazy 판정 — **얇은 위임 껍데기**.
 
-🔴 **정본은 여기가 아니다.** 판정은 `models.device.values.offline_policy` 가, 임계는
+🔴 **정본은 여기가 아니다.** 판정은 `models.device.offline_policy` 가, 임계는
 `Hub`·`Node` 엔티티가 소유한다. 엔티티가 `effective_status(now)` 로 스스로 답할 수 있어야
 하는데, 판정이 도메인 서비스에 있으면 엔티티가 그것을 부를 수 없다(models → services 는
 역방향). 그래서 판정을 엔티티 아래로 내리고 이 타입은 껍데기만 남겼다.
@@ -8,6 +8,13 @@
 ⚠️ 지우지 않는 이유: 저장소 두 곳(`postgres_device_repository`·`postgres_store_repository`)이
 아직 엔티티 없이 raw 값으로 이것을 부른다. 배선이 엔티티를 거치게 되면 그 호출부와 함께
 걷는다(격자 G-3).
+
+⚠️ **이것은 이제 Service 가 아니다.** Service.md 의 판정("이 코드가 사라지면 업무 규칙이
+사라지나?")에 아니라고 답한다 — 주입받는 포트 0, 인스턴스 상태 0, 소유한 규칙 0이다.
+같은 문서 §1·§7 이 *"상태가 없으면 클래스가 아니라 모듈 함수로 둔다"* 고 못박으므로,
+남기더라도 클래스일 이유는 없다. 지금 함수로 내리지 않는 것은 그러면 호출부 4곳이 바뀌어
+"호출부 무변경"이라는 이 껍데기의 존재 이유와 어긋나기 때문이다. 호출부를 엔티티로 돌릴 때
+클래스째 걷는다.
 """
 
 from __future__ import annotations
@@ -17,7 +24,7 @@ from typing import Optional
 
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
-from app.core.domain.models.device.values import offline_policy
+from app.core.domain.models.device import offline_policy
 
 
 class OfflineStatusService:
