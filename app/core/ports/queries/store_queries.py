@@ -4,7 +4,8 @@
       정본 포트(StoreRepository)에서 떼어내, 조회 전용 계약으로 따로 세운다.
       정본이 엔티티를 주고받는 자리이므로, 저장소가 View 조립소가 되지 않도록 자리를 가른다.
 주요 협력자:
-  · 구현체 PostgresStoreRepository (outbound 어댑터) — 정본·조회 두 계약을 함께 만족한다.
+  · 구현체 PostgresStoreQueries (outbound 어댑터) — 정본 구현(PostgresStoreRepository)과
+    파일이 갈려 있다(import-linter 독립성 계약이 파일 단위라 서로 import 하지 않는다).
   · ListStoresUsecase / GetStoreDetailUsecase (대시보드 매장 목록·상세).
   · GetStoreStatusSnapshotUsecase (모바일 홈 현황·존별 스냅샷).
   · app.core.ports.contracts.* (매장/대시보드 read model).

@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
+from app.core.adapters.outbound.persistence.postgres_device_queries import PostgresDeviceQueries
 from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
 from app.core.domain.models.device.enums.device_status import DeviceStatus
 
@@ -96,9 +97,24 @@ def _cleanup(engine) -> None:
             {"store_id": str(STORE_ID), "node_id": str(SENSOR_NODE_ID), "hub_id": str(HUB_ID)},
         )
         conn.execute(text("delete from control_policies where store_id = :id"), {"id": str(STORE_ID)})
-        conn.execute(text("update nodes set aircon_id = null where id = :id"), {"id": str(SENSOR_NODE_ID)})
+        # 이 파일은 SENSOR_NODE 말고 IR_NODE도 페어링한다 — 매장 에어컨에 물린 노드를
+        # 전부 unpair 해야 aircons 삭제가 fk_nodes_aircon_id_aircons에 걸리지 않는다.
+        conn.execute(
+            text(
+                """
+                update nodes set aircon_id = null
+                where aircon_id in (select id from aircons where store_id = :id)
+                """
+            ),
+            {"id": str(STORE_ID)},
+        )
         conn.execute(text("delete from aircons where store_id = :id"), {"id": str(STORE_ID)})
-        conn.execute(text("delete from nodes where id = :id"), {"id": str(SENSOR_NODE_ID)})
+        # 허브 소속 노드도 전부 제거 — 앞선 실패가 남긴 잔재 노드가 있으면
+        # hubs 삭제가 fk_nodes_hub_id_hubs에 걸린다.
+        conn.execute(
+            text("delete from nodes where hub_id = :hub_id or id = :node_id"),
+            {"hub_id": str(HUB_ID), "node_id": str(SENSOR_NODE_ID)},
+        )
         conn.execute(text("delete from hubs where id = :id"), {"id": str(HUB_ID)})
         conn.execute(text("delete from members where id = :id"), {"id": str(MEMBER_ID)})
         conn.execute(text("delete from stores where id = :id"), {"id": str(STORE_ID)})
@@ -127,7 +143,7 @@ def test_find_aircons_with_nodes_returns_paired_nodes(engine):
             {"aircon_id": str(aircon_id), "id": str(SENSOR_NODE_ID)},
         )
 
-    result = repo.find_aircons_with_nodes(STORE_ID)
+    result = PostgresDeviceQueries(sessionmaker(engine)).find_aircons_with_nodes(STORE_ID)
 
     assert len(result) == 1
     assert result[0].aircon.id == aircon_id
@@ -137,8 +153,8 @@ def test_find_aircons_with_nodes_returns_paired_nodes(engine):
 
 def test_manual_control_target_carries_macs(engine):
     """타깃은 FK용 UUID와 MQTT용 MAC을 모두 가진다 — MAC 누락 시 발행 불가."""
-    from app.core.adapters.outbound.persistence.postgres_device_command_repository import (
-        PostgresDeviceCommandRepository,
+    from app.core.adapters.outbound.persistence.postgres_device_command_queries import (
+        PostgresDeviceCommandQueries,
     )
 
     repo = PostgresDeviceRepository(sessionmaker(engine))
@@ -156,7 +172,7 @@ def test_manual_control_target_carries_macs(engine):
             {"id": str(ir_node_id), "aircon_id": str(aircon_id), "hub_id": str(HUB_ID), "mac": ir_mac},
         )
 
-    target = PostgresDeviceCommandRepository(sessionmaker(engine)).get_dashboard_manual_control_target(
+    target = PostgresDeviceCommandQueries(sessionmaker(engine)).get_dashboard_manual_control_target(
         str(STORE_ID), str(aircon_id)
     )
 
@@ -313,14 +329,14 @@ def test_find_hubs_by_store_counts_owned_nodes(engine):
 
 def test_stale_node_displays_offline_without_db_mutation(engine):
     """BE7: last_seen 2분 전 ONLINE 노드 → 조회 시 OFFLINE 표시, DB status는 불변."""
-    repo = PostgresDeviceRepository(sessionmaker(engine))
+    queries = PostgresDeviceQueries(sessionmaker(engine))
     with engine.begin() as conn:
         conn.execute(
             text("update nodes set last_seen_at = now() - interval '2 minutes' where id = :id"),
             {"id": str(SENSOR_NODE_ID)},
         )
 
-    detail = repo.find_hub_with_nodes(STORE_ID, HUB_ID)
+    detail = queries.find_hub_with_nodes(STORE_ID, HUB_ID)
 
     node = next(n for n in detail.nodes if n.id == SENSOR_NODE_ID)
     assert node.status == "OFFLINE"
@@ -332,14 +348,14 @@ def test_stale_node_displays_offline_without_db_mutation(engine):
 
 
 def test_recently_seen_node_displays_online(engine):
-    repo = PostgresDeviceRepository(sessionmaker(engine))
+    queries = PostgresDeviceQueries(sessionmaker(engine))
     with engine.begin() as conn:
         conn.execute(
             text("update nodes set last_seen_at = now() where id = :id"),
             {"id": str(SENSOR_NODE_ID)},
         )
 
-    detail = repo.find_hub_with_nodes(STORE_ID, HUB_ID)
+    detail = queries.find_hub_with_nodes(STORE_ID, HUB_ID)
 
     node = next(n for n in detail.nodes if n.id == SENSOR_NODE_ID)
     assert node.status == "ONLINE"

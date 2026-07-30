@@ -63,9 +63,40 @@ def test_build_app_container_shares_single_engine_across_repositories(monkeypatc
         container.resolve_dashboard_session_usecase.admin_repository.session_factory is session_factory
     )  # PostgresAdminAuthRepository
     admin_user_repo = container.list_dashboard_users_usecase.admin_queries
-    assert admin_user_repo.session_factory is session_factory  # PostgresAdminMemberRepository
+    assert admin_user_repo.session_factory is session_factory  # PostgresAdminQueries
     admin_membership_repo = container.list_dashboard_memberships_usecase.admin_membership_repository
     assert admin_membership_repo.session_factory is session_factory  # PostgresAdminMembershipRepository
+
+    # 조회 구현체 9종(정본과 파일 단위로 갈라진 read 어댑터)도 같은 계약 아래 있다 —
+    # 컨테이너가 이들을 **새로** 만들면서 sessionmaker를 따로 세우면 엔진 단일성이
+    # 깨진다. 컨테이너가 조회 구현을 필드로 노출하지 않으므로 각자 물고 있는
+    # 유스케이스/도메인 서비스를 통해 꺼내 위 `session_factory`와 동일 인스턴스인지 본다.
+    query_impls = {
+        # PostgresStoreQueries — 위에서 session_factory를 뽑은 출처라 항등이지만,
+        # 아래 목록에 함께 둬 "조회 9종 전원"이라는 검사 범위를 문서화한다.
+        "store_queries": container.list_dashboard_stores_usecase.store_queries,
+        # PostgresDeviceQueries — 도메인 서비스(AirconService) 경유.
+        "device_queries": container.list_aircons_with_nodes_usecase._aircon_service.device_queries,
+        # PostgresAuthQueries
+        "auth_queries": container.resolve_mobile_session_usecase.auth_queries,
+        # PostgresAdminQueries
+        "admin_queries": container.list_dashboard_users_usecase.admin_queries,
+        # PostgresWorkOrderQueries
+        "work_order_queries": container.list_work_orders_usecase._work_orders,
+        # PostgresDeviceCommandQueries
+        "device_command_queries": container.dashboard_manual_control_usecase.queries,
+        # PostgresFeedbackQueries
+        "feedback_queries": container.get_mobile_recent_events_usecase.feedback_repository,
+        # PostgresInsightsQueries
+        "insights_queries": container.get_mobile_home_usecase.insights_queries,
+        # PostgresControlZoneQueries
+        "control_zone_queries": container.get_control_status_usecase.zone_queries,
+    }
+    for name, impl in query_impls.items():
+        assert impl.session_factory is session_factory, (
+            f"{name}가 컨테이너 공유 sessionmaker를 안 쓴다 — 엔진 단일성 위반"
+        )
+        assert impl.session_factory.kw["bind"] is engine, f"{name}가 다른 엔진에 bind됐다"
 
     # pool_pre_ping=True가 실제로 걸렸는지. Engine 공개 API에 노출된 값이 없어
     # QueuePool 내부 플래그(_pre_ping)로 확인한다 — create_engine(..., pool_pre_ping=True)

@@ -5,7 +5,8 @@ from typing import Any
 
 from sqlalchemy.dialects import postgresql
 
-from app.core.adapters.outbound.persistence.postgres_feedback_repository import PostgresFeedbackRepository
+from app.core.adapters.outbound.persistence.postgres_feedback_queries import PostgresFeedbackQueries
+from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 
 
@@ -120,15 +121,20 @@ def build_store_repo():
     return PostgresStoreRepository(db), db
 
 
-def build_feedback_repo():
+def build_store_queries():
     db = FakeDb()
-    return PostgresFeedbackRepository(db), db
+    return PostgresStoreQueries(db), db
+
+
+def build_feedback_queries():
+    db = FakeDb()
+    return PostgresFeedbackQueries(db), db
 
 
 def test_recent_event_sources_query_uses_feedback_and_device_commands_only():
-    repo, db = build_feedback_repo()
+    queries, db = build_feedback_queries()
 
-    repo.list_mobile_recent_event_sources("store-1")
+    queries.list_mobile_recent_event_sources("store-1")
 
     joined_sql = "\n".join(sql.lower() for sql, _ in db.calls)
     assert "from comfort_feedback" in joined_sql
@@ -139,9 +145,9 @@ def test_recent_event_sources_query_uses_feedback_and_device_commands_only():
 
 
 def test_mobile_home_snapshot_queries_recent_pause_without_decisions():
-    repo, db = build_store_repo()
+    queries, db = build_store_queries()
 
-    snapshot = repo.get_store_status_snapshot("store-1")
+    snapshot = queries.get_store_status_snapshot("store-1")
 
     assert snapshot is not None
     joined_sql = "\n".join(sql.lower() for sql, _ in db.calls)

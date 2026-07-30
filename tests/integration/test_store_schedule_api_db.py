@@ -34,8 +34,8 @@ from sqlalchemy.orm import sessionmaker
 
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.dashboard_router import dashboard_router
-from app.core.adapters.outbound.persistence.postgres_control_zone_repository import (
-    PostgresControlZoneRepository,
+from app.core.adapters.outbound.persistence.postgres_control_zone_queries import (
+    PostgresControlZoneQueries,
 )
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 from app.core.application.control.get_control_status_usecase import GetControlStatusUsecase
@@ -91,7 +91,7 @@ def _cleanup(engine) -> None:
 
 def _build_client(engine) -> TestClient:
     store_repo = PostgresStoreRepository(sessionmaker(engine))
-    zone_repo = PostgresControlZoneRepository(sessionmaker(engine))
+    zone_repo = PostgresControlZoneQueries(sessionmaker(engine))
 
     get_schedule_uc = GetStoreScheduleUsecase(store_repo)
     save_schedule_uc = SaveStoreScheduleUsecase(store_repo)

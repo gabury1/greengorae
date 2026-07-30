@@ -3,7 +3,7 @@
 절감 추정 입력은 매장의 활성 에어컨 **수**(`count(*)`)와 판단 후보 목록을 한 덩이로
 내는 집계라, Aircon 엔티티 리스트로는 답할 수 없다 — 그래서 정본 포트가 아니라 여기 온다.
 
-- 구현체는 PostgresInsightsRepository (outbound 어댑터).
+- 구현체는 PostgresInsightsQueries (outbound 어댑터).
 - GetStoreStatusSnapshotUsecase(홈 화면 절감 조각) — 유일한 소비자.
 - app.core.ports.contracts.dashboard.SavingsEstimateInputsView (반환 read model).
 

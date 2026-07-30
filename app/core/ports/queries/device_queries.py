@@ -4,8 +4,8 @@
 주고받는 자리라면, 여기는 부모+자식을 한 덩이로 내는 조인 투영이 온다
 (에어컨+노드, 허브+노드).
 
-- 구현체는 PostgresDeviceRepository(outbound 어댑터) — 정본 포트와 같은 클래스가
-  두 Protocol을 함께 만족한다.
+- 구현체는 PostgresDeviceQueries(outbound 어댑터) — 정본 구현(PostgresDeviceRepository)과
+  파일이 갈려 있다(import-linter 독립성 계약이 파일 단위라 서로 import 하지 않는다).
 - 반환 read model은 app.core.ports.contracts.composite에 있다.
 """
 

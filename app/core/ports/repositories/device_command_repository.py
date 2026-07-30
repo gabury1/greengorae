@@ -7,8 +7,9 @@
       ports.queries.device_command_queries.DeviceCommandQueries 소관.
 주요 협력자:
   · 구현체 PostgresDeviceCommandRepository (outbound 어댑터).
-  · ports.queries.device_command_queries (DeviceCommandQueries) — 같은 어댑터가 함께
-    만족하는 조회 계약.
+  · ports.queries.device_command_queries (DeviceCommandQueries) — 조회 계약. 구현이
+    PostgresDeviceCommandQueries 로 파일이 갈려 있다(독립성 계약이 파일 단위라 두 구현은
+    서로 import 하지 않는다).
   · CommandService — MQTT ACK 수신 시 device_commands 상태 갱신(save_command_log 등
     나머지는 TelemetryRepository 소관 — 별도 계약, 다른 테이블).
   · ManualControlUsecase — 레코드 생성 → 발행 → SENT/FAILED 마킹의 흐름.

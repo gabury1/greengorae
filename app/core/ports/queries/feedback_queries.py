@@ -5,8 +5,8 @@
 UNION으로 합치고 표시용 위치 이름(에어컨/노드의 install_location)까지 붙여 내는 조인
 투영이 온다 — ComfortFeedback 엔티티 리스트로는 답할 수 없다.
 
-- 구현체는 PostgresFeedbackRepository(outbound 어댑터) — 정본 포트와 같은 클래스가
-  두 Protocol을 함께 만족한다.
+- 구현체는 PostgresFeedbackQueries(outbound 어댑터) — 정본 구현(PostgresFeedbackRepository)과
+  파일이 갈려 있다(import-linter 독립성 계약이 파일 단위라 서로 import 하지 않는다).
 - 소비자는 GetMobileRecentEventsUsecase(모바일 '최근 이벤트' 피드).
 - 반환 read model은 app.core.ports.contracts.store에 있다.
 """

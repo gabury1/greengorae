@@ -8,8 +8,8 @@ from sqlalchemy.dialects import postgresql
 from app.core.adapters.outbound.persistence.postgres_device_command_repository import (
     PostgresDeviceCommandRepository,
 )
-from app.core.adapters.outbound.persistence.postgres_insights_repository import PostgresInsightsRepository
-from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
+from app.core.adapters.outbound.persistence.postgres_insights_queries import PostgresInsightsQueries
+from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
 
 
 def _pg_literal_sql(statement) -> str:
@@ -91,7 +91,7 @@ def build_repo():
 
 def build_insights_repo():
     db = FakeDb()
-    return PostgresInsightsRepository(db), db
+    return PostgresInsightsQueries(db), db
 
 
 def test_dashboard_can_mark_manual_device_command_sent():
@@ -153,7 +153,7 @@ def test_store_summaries_use_hub_threshold_for_hub_and_node_threshold_for_node()
     heartbeat-only 허브가 대시보드 요약에서 상시 offline으로 집계된다.
     """
     db = FakeDb()
-    repo = PostgresStoreRepository(
+    repo = PostgresStoreQueries(
         db,
         device_offline_threshold_seconds=90,
         hub_offline_threshold_seconds=900,
@@ -240,7 +240,7 @@ def test_store_detail_uses_hub_threshold_for_hub_and_node_threshold_for_node():
             FakeResult([]),
         ]
     )
-    repo = PostgresStoreRepository(
+    repo = PostgresStoreQueries(
         db,
         device_offline_threshold_seconds=90,
         hub_offline_threshold_seconds=900,

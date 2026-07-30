@@ -50,16 +50,25 @@ from app.core.adapters.outbound.persistence.postgres_member_repository import Po
 from app.core.adapters.outbound.persistence.postgres_admin_auth_repository import (
     PostgresAdminAuthRepository,
 )
-from app.core.adapters.outbound.persistence.postgres_control_zone_repository import (
-    PostgresControlZoneRepository,
+from app.core.adapters.outbound.persistence.postgres_control_zone_queries import (
+    PostgresControlZoneQueries,
 )
 from app.core.adapters.outbound.persistence.postgres_feedback_repository import PostgresFeedbackRepository
-from app.core.adapters.outbound.persistence.postgres_insights_repository import PostgresInsightsRepository
+from app.core.adapters.outbound.persistence.postgres_insights_queries import PostgresInsightsQueries
 from app.core.adapters.outbound.persistence.postgres_device_command_repository import (
     PostgresDeviceCommandRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_schema_readiness import PostgresSchemaReadiness
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
+from app.core.adapters.outbound.persistence.postgres_admin_queries import PostgresAdminQueries
+from app.core.adapters.outbound.persistence.postgres_auth_queries import PostgresAuthQueries
+from app.core.adapters.outbound.persistence.postgres_device_command_queries import (
+    PostgresDeviceCommandQueries,
+)
+from app.core.adapters.outbound.persistence.postgres_device_queries import PostgresDeviceQueries
+from app.core.adapters.outbound.persistence.postgres_feedback_queries import PostgresFeedbackQueries
+from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
+from app.core.adapters.outbound.persistence.postgres_work_order_queries import PostgresWorkOrderQueries
 from app.core.adapters.outbound.persistence.postgres_telemetry_repository import (
     PostgresTelemetryRepository,
 )
@@ -274,21 +283,34 @@ def build_app_container(settings: Settings) -> AppContainer:
         offline_threshold_seconds=settings.device_offline_threshold_seconds,
         hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
     )
-    store_repo = PostgresStoreRepository(
+    # 정본은 session_factory 하나만 받는다 — 오프라인 임계·중지 창은 전부 조회 쪽
+    # 판정에만 쓰여서 PostgresStoreQueries 로 함께 갔다(아래 store_queries 참조).
+    store_repo = PostgresStoreRepository(session_factory)
+    device_queries = PostgresDeviceQueries(
+        session_factory,
+        offline_threshold_seconds=settings.device_offline_threshold_seconds,
+        hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
+    )
+    store_queries = PostgresStoreQueries(
         session_factory,
         device_offline_threshold_seconds=settings.device_offline_threshold_seconds,
         hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
         pause_automation_window_minutes=settings.store_pause_automation_window_minutes,
     )
-    control_zone_repository = PostgresControlZoneRepository(session_factory)
-    insights_repository = PostgresInsightsRepository(session_factory)
+    device_command_queries = PostgresDeviceCommandQueries(session_factory)
+    work_order_queries = PostgresWorkOrderQueries(session_factory)
+    admin_queries = PostgresAdminQueries(session_factory)
+    auth_queries = PostgresAuthQueries(session_factory)
+    feedback_queries = PostgresFeedbackQueries(session_factory)
+    control_zone_queries = PostgresControlZoneQueries(session_factory)
+    insights_queries = PostgresInsightsQueries(session_factory)
     feedback_repository = PostgresFeedbackRepository(session_factory)
     device_registration = DeviceRegistrationService(device_repo)
     report_service = ReportService(repo=telemetry_repo, device_registration=device_registration)
-    aircon_service = AirconService(device_repo, device_repo, store_repo)
+    aircon_service = AirconService(device_repo, device_queries, store_repo)
     node_service = NodeService(device_repo)
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
-    hub_service = HubService(device_repo, device_repo, store_repo)
+    hub_service = HubService(device_repo, device_queries, store_repo)
     command_service = CommandService(
         repo=device_command_repo,
         telemetry_repo=telemetry_repo,
@@ -339,7 +361,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 기존 name·firmware를 덮지 않고, 미등록 허브는 자동 등록되어 안 터진다.
     subscriber.on_hub_status(device_registration.upsert_hub)
 
-    list_dashboard_stores_usecase = ListStoresUsecase(store_repo)
+    list_dashboard_stores_usecase = ListStoresUsecase(store_queries)
 
     return AppContainer(
         settings=settings,
@@ -353,7 +375,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         social_login_usecase=SocialLoginUsecase(
             member_repository,
             auth_repository,
-            auth_repository,
+            auth_queries,
             social_provider_verifier,
             auth_token_service,
             access_token_ttl=access_token_ttl,
@@ -362,7 +384,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         ),
         dev_auth_token_usecase=DevAuthTokenUsecase(
             auth_repository,
-            auth_repository,
+            auth_queries,
             auth_token_service,
             enabled=settings.enable_dev_auth_token,
             access_token_ttl=access_token_ttl,
@@ -377,29 +399,29 @@ def build_app_container(settings: Settings) -> AppContainer:
         ),
         refresh_token_usecase=RefreshTokenUsecase(
             auth_repository,
-            auth_repository,
+            auth_queries,
             auth_token_service,
             access_token_ttl=access_token_ttl,
             refresh_token_ttl=refresh_token_ttl,
         ),
         logout_usecase=LogoutUsecase(auth_repository, auth_token_service),
-        resolve_mobile_session_usecase=ResolveMobileSessionUsecase(auth_repository, auth_token_service),
+        resolve_mobile_session_usecase=ResolveMobileSessionUsecase(auth_queries, auth_token_service),
         get_mobile_home_usecase=GetStoreStatusSnapshotUsecase(
-            store_repo,
-            insights_repository,
+            store_queries,
+            insights_queries,
             savings_estimate_service,
         ),
         create_mobile_feedback_usecase=CreateMobileFeedbackUsecase(feedback_repository),
-        get_mobile_recent_events_usecase=GetMobileRecentEventsUsecase(feedback_repository),
+        get_mobile_recent_events_usecase=GetMobileRecentEventsUsecase(feedback_queries),
         get_mobile_settings_usecase=GetStoreSettingsUsecase(store_repo),
         update_mobile_business_hours_usecase=UpdateStoreBusinessHoursUsecase(store_repo),
         update_mobile_temperature_range_usecase=UpdateStoreTemperatureRangeUsecase(store_repo),
         list_dashboard_stores_usecase=list_dashboard_stores_usecase,
-        get_dashboard_store_detail_usecase=GetStoreDetailUsecase(store_repo),
+        get_dashboard_store_detail_usecase=GetStoreDetailUsecase(store_queries),
         get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(telemetry_repo),
         get_dashboard_commands_logs_usecase=GetCommandsLogsUsecase(device_command_repo),
         dashboard_manual_control_usecase=ManualControlUsecase(
-            device_command_repo, device_command_repo, command_service
+            device_command_repo, device_command_queries, command_service
         ),
         resolve_dashboard_session_usecase=ResolveDashboardSessionUsecase(
             dashboard_token_verifier,
@@ -407,7 +429,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             dev_mode=settings.enable_dev_dashboard_auth,
             allow_dev_mode=settings.allows_dev_dashboard_auth,
         ),
-        list_dashboard_users_usecase=ListMembersUsecase(admin_member_repository),
+        list_dashboard_users_usecase=ListMembersUsecase(admin_queries),
         get_dashboard_user_usecase=GetMemberUsecase(admin_member_repository),
         update_dashboard_user_usecase=UpdateMemberUsecase(admin_member_repository),
         suspend_dashboard_user_usecase=SuspendMemberUsecase(admin_member_repository),
@@ -453,12 +475,12 @@ def build_app_container(settings: Settings) -> AppContainer:
         get_store_schedule_usecase=GetStoreScheduleUsecase(store_repo),
         save_store_schedule_usecase=SaveStoreScheduleUsecase(store_repo),
         get_control_status_usecase=GetControlStatusUsecase(
-            zone_queries=control_zone_repository,
+            zone_queries=control_zone_queries,
         ),
         create_store_usecase=CreateStoreUsecase(store_repo),
         create_work_order_usecase=CreateWorkOrderUsecase(work_order_repo, device_repo, store_repo),
-        list_work_orders_usecase=ListWorkOrdersUsecase(work_order_repo),
-        get_work_order_detail_usecase=GetWorkOrderDetailUsecase(work_order_repo),
+        list_work_orders_usecase=ListWorkOrdersUsecase(work_order_queries),
+        get_work_order_detail_usecase=GetWorkOrderDetailUsecase(work_order_queries),
         complete_work_order_usecase=CompleteWorkOrderUsecase(work_order_repo),
         cancel_work_order_usecase=CancelWorkOrderUsecase(work_order_repo),
     )

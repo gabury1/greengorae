@@ -27,7 +27,8 @@ from app.core.adapters.outbound.persistence.postgres_admin_membership_repository
 from app.core.adapters.outbound.persistence.postgres_admin_member_repository import (
     PostgresAdminMemberRepository,
 )
-from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
+from app.core.adapters.outbound.persistence.postgres_admin_queries import PostgresAdminQueries
+from app.core.adapters.outbound.persistence.postgres_auth_queries import PostgresAuthQueries
 from app.core.application.member import (
     GetMemberUsecase,
     ListMembersUsecase,
@@ -128,6 +129,8 @@ def _build_client(engine) -> TestClient:
     session_factory = sessionmaker(engine)
     membership_repo = PostgresAdminMembershipRepository(session_factory)
     user_repo = PostgresAdminMemberRepository(session_factory)
+    # 목록 투영(list_members)만 조회 구현이 가진다 — 정본과 같은 session_factory를 공유한다.
+    admin_queries = PostgresAdminQueries(session_factory)
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(dashboard_router, prefix="/api/v1")
@@ -136,7 +139,7 @@ def _build_client(engine) -> TestClient:
         email="admin.tg194@example.com",
         is_platform_admin=True,
     )
-    app.dependency_overrides[get_list_dashboard_members_usecase] = lambda: ListMembersUsecase(user_repo)
+    app.dependency_overrides[get_list_dashboard_members_usecase] = lambda: ListMembersUsecase(admin_queries)
     app.dependency_overrides[get_dashboard_user_usecase] = lambda: GetMemberUsecase(user_repo)
     app.dependency_overrides[get_update_dashboard_member_usecase] = lambda: UpdateMemberUsecase(user_repo)
     app.dependency_overrides[get_suspend_dashboard_member_usecase] = lambda: SuspendMemberUsecase(user_repo)
@@ -357,7 +360,7 @@ def test_suspend_then_reactivate_clears_withdrawn_at_and_restores_auth_context(d
     suspend_res = client.delete(f"/api/v1/dashboard/users/{MANAGER_ID}")
     assert suspend_res.status_code == 200, suspend_res.text
     _auth_engine = create_engine(DB_URL)
-    auth_repo = PostgresAuthRepository(sessionmaker(_auth_engine))
+    auth_repo = PostgresAuthQueries(sessionmaker(_auth_engine))
     try:
         assert auth_repo.find_active_membership_context_by_member_id(MANAGER_ID) is None
 
@@ -624,7 +627,7 @@ def test_list_users_batches_membership_query(db_client):
                 "store_id": STORE_ID,
             },
         )
-    repo = PostgresAdminMemberRepository(sessionmaker(engine))
+    repo = PostgresAdminQueries(sessionmaker(engine))
     query_count = 0
 
     def count_query(*_args):
@@ -901,7 +904,7 @@ def test_multi_store_member_gets_the_first_joined_store(db_client):
 
     auth_engine = create_engine(DB_URL)
     try:
-        repo = PostgresAuthRepository(sessionmaker(auth_engine))
+        repo = PostgresAuthQueries(sessionmaker(auth_engine))
         context = repo.find_active_membership_context_by_member_id(EXTRA_ID)
     finally:
         auth_engine.dispose()

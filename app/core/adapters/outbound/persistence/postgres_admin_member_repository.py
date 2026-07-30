@@ -10,7 +10,10 @@
 container 소유의 단일 `sessionmaker`를 주입받는다(store/device 저장소와 동형) — `write_tx()`로
 연 `Session`을 `membership_helpers`의 `session` 매개변수에 그대로 넘긴다(그쪽 계약도 Session,
 Connection이 아니다). ORM Core 구문은 `session.execute(select(...))`로 실행하며, 행은 기존과
-동일하게 `.mappings()`로 컬럼명 dict로 받아 `_member_from_row` 매퍼를 그대로 재사용한다.
+동일하게 `.mappings()`로 컬럼명 dict로 받아 `_member_from_row` 매퍼를 그대로 재사용한다 —
+그 매퍼와 projection 컬럼 목록(`_USER_COLUMNS`)은 이제 `member_row_converters` 공유 모듈에
+있다. 회원 목록 투영(`list_members`)은 조회 구현 `postgres_admin_queries.py`로 갈라져 나갔고,
+독립성 계약이 파일 단위라 두 파일은 서로를 import 하지 않는다(공유분은 접두사 없는 모듈로만 만난다).
 
 이메일 중복·빈 payload·멤버십 저장 충돌은 `AppException(MemberErrorCode.*)`를 이 저장소가
 직접 던진다(전용 도메인 예외 타입을 거치지 않는다) — member 도메인이 소유하는 실패라
@@ -20,14 +23,18 @@ Connection이 아니다). ORM Core 구문은 `session.execute(select(...))`로 �
 
 from uuid import UUID
 
-from sqlalchemy import and_, func, insert, literal, or_, select, update
+from sqlalchemy import and_, func, insert, literal, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.common.clock import utc_now
 from app.common.error import AppException, MemberErrorCode
 from app.core.adapters.outbound.persistence import membership_helpers
-from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
+from app.core.adapters.outbound.persistence.member_row_converters import (
+    _USER_COLUMNS,
+    _member_from_row,
+)
+from app.core.adapters.outbound.persistence.orm.member import MemberRow
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.models.member.member import (
     Email,
@@ -35,62 +42,13 @@ from app.core.domain.models.member.member import (
     MemberStatus,
 )
 from app.core.ports.contracts.member import (
-    DashboardMemberStatus,
     DashboardMember,
-    DashboardMemberList,
-    DashboardMembership,
-)
-
-# _fetch_member·list_users가 공유하는 회원 projection 컬럼 목록(SELECT 목록과 매퍼가 갈리지
-# 않도록 한곳에서 정의). 순서·키는 옛 raw SQL과 1:1, `.mappings()` 키는 컬럼명 그대로다.
-_USER_COLUMNS = (
-    MemberRow.id,
-    MemberRow.email,
-    MemberRow.name,
-    MemberRow.phone,
-    MemberRow.oauth_provider,
-    MemberRow.oauth_subject,
-    MemberRow.is_platform_admin,
-    MemberRow.status,
-    MemberRow.withdrawn_at,
-    MemberRow.created_at,
-    MemberRow.updated_at,
 )
 
 
 class PostgresAdminMemberRepository:
     def __init__(self, session_factory: sessionmaker[Session]):
         self.session_factory = session_factory
-
-    def list_members(
-        self,
-        *,
-        query: str | None = None,
-        status: DashboardMemberStatus | None = None,
-        store_id: UUID | None = None,
-        limit: int = 50,
-    ) -> DashboardMemberList:
-        conditions = self._list_filters(query=query, status=status, store_id=store_id)
-        with self.session_factory() as session:
-            total = session.execute(
-                select(func.count()).select_from(MemberRow).where(*conditions)
-            ).scalar_one()
-            rows = (
-                session.execute(
-                    select(*_USER_COLUMNS)
-                    .where(*conditions)
-                    .order_by(MemberRow.created_at.desc(), MemberRow.id.desc())
-                    .limit(limit)
-                )
-                .mappings()
-                .all()
-            )
-            # N+1 회피: 페이지의 회원 id를 한 번에 모아 소속을 배치 조회한 뒤 매핑.
-            memberships = membership_helpers.fetch_memberships_for_members(
-                session, [row["id"] for row in rows]
-            )
-            items = [self._member_from_row(row, memberships.get(row["id"], [])) for row in rows]
-        return DashboardMemberList(items=items, total=int(total))
 
     def get_member(self, member_id: UUID) -> DashboardMember | None:
         with self.session_factory() as session:
@@ -156,77 +114,14 @@ class PostgresAdminMemberRepository:
         except IntegrityError as exc:
             raise AppException(MemberErrorCode.DASHBOARD_USER_EMAIL_TAKEN) from exc
 
-    def _list_filters(
-        self,
-        *,
-        query: str | None,
-        status: DashboardMemberStatus | None,
-        store_id: UUID | None,
-    ) -> list:
-        # 동적 WHERE 조립: 조건 리스트를 select().where(*conditions)로 넘긴다(빈 리스트면 WHERE 없음).
-        # 값은 전부 바인딩 파라미터로 들어가므로 인젝션은 아니다.
-        conditions: list = []
-        if query:
-            pattern = f"%{query.strip().lower()}%"
-            conditions.append(
-                or_(
-                    func.lower(func.coalesce(MemberRow.email, "")).like(pattern),
-                    func.lower(MemberRow.name).like(pattern),
-                    func.lower(func.coalesce(MemberRow.phone, "")).like(pattern),
-                )
-            )
-        if status:
-            conditions.append(MemberRow.status == status)
-        if store_id:
-            # 매장 필터는 '그 매장에 active 소속이 존재'로 해석(EXISTS, m.id로 상관).
-            conditions.append(
-                select(literal(1))
-                .where(
-                    MembershipRow.member_id == MemberRow.id,
-                    MembershipRow.store_id == store_id,
-                    MembershipRow.status == "active",
-                )
-                .exists()
-            )
-        return conditions
-
     def _fetch_member(self, session, member_id: UUID) -> DashboardMember | None:
         row = session.execute(select(*_USER_COLUMNS).where(MemberRow.id == member_id)).mappings().first()
         if row is None:
             return None
         return self._member_from_row_with_session(session, row)
 
-    def _member_from_row(
-        self,
-        row,
-        memberships: list[DashboardMembership],
-    ) -> DashboardMember:
-        """행을 엔티티로 세운 뒤 응답 투영으로 옮겨 담는다.
-
-        읽기도 도메인을 거치는 이유는 값 규칙이 응답에 걸리게 하기 위해서다. 전에는 행 값을
-        그대로 실어, 저장된 전화번호가 `010-1234-5678` 과 `01012345678` 로 갈린 채 나가고
-        목록 검색이 그걸 못 찾았다. 이제 `Phone`·`Email` 값객체가 표기를 한 벌로 모으고,
-        "pending 계정인가" 같은 판정도 엔티티 메서드가 답한다(문자열 접두어 비교를 재구현하지 않는다).
-
-        엔티티를 그대로 응답에 싣지는 않는다 — 필요한 것만 골라 옮긴다(Entity 부품 §6).
-        """
-        member = Member.model_validate(row, from_attributes=True)
-        return DashboardMember(
-            id=member.id,
-            email=member.email.value if member.email else None,
-            name=member.name,
-            phone=member.phone.value if member.phone else None,
-            oauth_provider=member.oauth_provider.value,
-            is_platform_admin=member.is_platform_admin,
-            status=member.status.value,
-            withdrawn_at=member.withdrawn_at,
-            created_at=member.created_at,
-            updated_at=member.updated_at,
-            memberships=memberships,
-        )
-
     def _member_from_row_with_session(self, session, row) -> DashboardMember:
-        return self._member_from_row(row, membership_helpers.fetch_memberships(session, row["id"]))
+        return _member_from_row(row, membership_helpers.fetch_memberships(session, row["id"]))
 
     def _lock_member_entity(self, session, member_id: UUID) -> Member | None:
         """행을 잠그고 도메인 엔티티로 되살린다.

@@ -112,6 +112,20 @@ def _repo(engine):
     return PostgresWorkOrderRepository(sessionmaker(engine))
 
 
+def _queries(engine):
+    """조회 구현(`PostgresWorkOrderQueries`) — 정본과 같은 session_factory 하나만 받는다.
+
+    목록·상세 투영은 정본 저장소에서 이쪽으로 옮겨갔다(파일 단위 독립성 계약).
+    """
+    from sqlalchemy.orm import sessionmaker
+
+    from app.core.adapters.outbound.persistence.postgres_work_order_queries import (
+        PostgresWorkOrderQueries,
+    )
+
+    return PostgresWorkOrderQueries(sessionmaker(engine))
+
+
 def _create(repo, fx, **overrides):
     kwargs = dict(
         store_id=fx["store_id"],
@@ -130,7 +144,7 @@ def test_w1_create_then_detail_roundtrip(engine, store_fixture):
     repo = _repo(engine)
     created = _create(repo, store_fixture)
 
-    detail = repo.get_work_order_detail(created.id)
+    detail = _queries(engine).get_work_order_detail(created.id)
     assert detail is not None
     assert detail.store_name == store_fixture["name"]
     assert detail.status == "SCHEDULED"
@@ -146,18 +160,19 @@ def test_w1_create_then_detail_roundtrip(engine, store_fixture):
 
 def test_w2_list_filters(engine, store_fixture):
     repo = _repo(engine)
+    queries = _queries(engine)
     created = _create(repo, store_fixture)
 
-    listed = repo.list_work_orders(status="SCHEDULED", store_id=store_fixture["store_id"])
+    listed = queries.list_work_orders(status="SCHEDULED", store_id=store_fixture["store_id"])
     assert [w.id for w in listed] == [created.id]
     assert listed[0].device_count == 2
     assert listed[0].store_name == store_fixture["name"]
 
-    assert repo.list_work_orders(status="COMPLETED", store_id=store_fixture["store_id"]) == []
+    assert queries.list_work_orders(status="COMPLETED", store_id=store_fixture["store_id"]) == []
 
 
 def test_w3_missing_id_returns_none(engine):
-    assert _repo(engine).get_work_order_detail(uuid4()) is None
+    assert _queries(engine).get_work_order_detail(uuid4()) is None
 
 
 def _store_status(engine, store_id: UUID) -> str:
@@ -208,7 +223,7 @@ def test_w7_complete_twice_returns_already_closed(engine, store_fixture):
     second = repo.complete_work_order(created.id)
 
     assert second.outcome == "ALREADY_CLOSED"
-    detail = repo.get_work_order_detail(created.id)
+    detail = _queries(engine).get_work_order_detail(created.id)
     assert detail.completed_at == first.work_order.completed_at
     # cancel도 터미널 상태에서 거부
     assert repo.cancel_work_order(created.id).outcome == "ALREADY_CLOSED"
@@ -271,7 +286,7 @@ def test_w11_concurrent_complete_vs_cancel_exactly_one_wins(engine, store_fixtur
 
     outcomes = sorted(r.outcome for r in results.values())
     assert outcomes == ["ALREADY_CLOSED", "OK"]
-    final = repo.get_work_order_detail(created.id)
+    final = _queries(engine).get_work_order_detail(created.id)
     assert final.status in ("COMPLETED", "CANCELED")
     # 승자가 complete였으면 매장 ACTIVE, cancel이었으면 ONBOARDING 유지
     expected_store = "ACTIVE" if final.status == "COMPLETED" else "ONBOARDING"
@@ -285,7 +300,7 @@ def test_w4_device_delete_keeps_snapshot(engine, store_fixture):
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM nodes WHERE id = :nid"), {"nid": str(store_fixture["node_id"])})
 
-    detail = repo.get_work_order_detail(created.id)
+    detail = _queries(engine).get_work_order_detail(created.id)
     node_device = next(d for d in detail.devices if d.device_kind == "NODE")
     assert node_device.node_id is None  # FK SET NULL
     assert node_device.mac_address.startswith("BB:")  # 스냅샷 유지

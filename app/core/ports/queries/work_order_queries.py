@@ -7,8 +7,8 @@
 주요 협력자:
   - ports.read_models.work_order (WorkOrderDetailView/SummaryView) — 반환 read model.
   - domain.models.ops.enums.work_order_status (WorkOrderStatus) — 상태 필터 입력 값.
-  - 구현체는 PostgresWorkOrderRepository(outbound 어댑터) — 정본 포트와 같은 클래스가
-    두 Protocol을 함께 만족한다.
+  - 구현체는 PostgresWorkOrderQueries(outbound 어댑터) — 정본 구현(PostgresWorkOrderRepository)과
+    파일이 갈려 있다(import-linter 독립성 계약이 파일 단위라 서로 import 하지 않는다).
   - 이 포트의 소비자는 application 유스케이스가 담당.
 """
 

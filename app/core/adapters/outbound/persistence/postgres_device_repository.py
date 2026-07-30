@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 from uuid import UUID
@@ -14,6 +13,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.common.error import AppException, DeviceErrorCode
+from app.core.adapters.outbound.persistence.device_row_converters import (
+    to_aircon,
+    to_hub,
+    to_node,
+)
 from app.core.adapters.outbound.persistence.orm.device import (
     AirconRow,
     HubRow,
@@ -24,17 +28,15 @@ from app.core.adapters.outbound.persistence.orm.control import (
     DeviceCommandRow,
 )
 from app.core.adapters.outbound.persistence.write_tx import write_tx
-from app.core.ports.queries.device_queries import DeviceQueries
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
-from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
 from app.core.domain.services.device.offline_status_service import OfflineStatusService
 
 
-class PostgresDeviceRepository(DeviceRepository, DeviceQueries):
+class PostgresDeviceRepository(DeviceRepository):
     """엔진 대신 container 소유의 단일 `sessionmaker`를 주입받는다(auth 저장소와 동형).
 
     메서드 하나 = `Session` 하나(open → commit/rollback → close) — 구 "메서드=
@@ -68,50 +70,10 @@ class PostgresDeviceRepository(DeviceRepository, DeviceQueries):
     # ------------------------------------------------------------------ #
 
     def _hub(self, row: RowMapping) -> Hub:
-        return Hub(
-            id=row["id"],
-            store_id=row["store_id"],
-            name=row["name"],
-            mac_address=row["mac_address"],
-            firmware_version=row["firmware_version"],
-            ip_address=row["ip_address"],
-            status=OfflineStatusService.effective_status(
-                row["status"],
-                row["last_seen_at"],
-                row["created_at"],
-                datetime.now(timezone.utc),
-                self.hub_offline_threshold_seconds,
-            ),
-            node_count=row.get("node_count", 0) or 0,  # 목록·단건·미등록·upsert에서 채워진다
-            last_seen_at=row["last_seen_at"],
-            created_at=row["created_at"],
-            updated_at=row["updated_at"],
-        )
+        return to_hub(row, self.hub_offline_threshold_seconds)
 
     def _node(self, row: RowMapping) -> Node:
-        return Node(
-            id=row["id"],
-            aircon_id=row["aircon_id"],
-            hub_id=row["hub_id"],
-            name=row["name"],
-            mac_address=row["mac_address"],
-            node_type=row["node_type"],
-            firmware_version=row["firmware_version"],
-            install_location=row["install_location"],
-            install_note=row["install_note"],
-            # TG-159: 마이그 전 코드 경로(컬럼 부재)·NULL 방어 → 0.0 폴백
-            setpoint_offset=float(row.get("setpoint_offset", 0.0) or 0.0),
-            status=OfflineStatusService.effective_status(
-                row["status"],
-                row["last_seen_at"],
-                row["created_at"],
-                datetime.now(timezone.utc),
-                self.offline_threshold_seconds,
-            ),
-            last_seen_at=row["last_seen_at"],
-            created_at=row["created_at"],
-            updated_at=row["updated_at"],
-        )
+        return to_node(row, self.offline_threshold_seconds)
 
     @staticmethod
     def _node_count() -> object:
@@ -130,19 +92,7 @@ class PostgresDeviceRepository(DeviceRepository, DeviceQueries):
 
     @staticmethod
     def _aircon(row: RowMapping) -> Aircon:
-        return Aircon(
-            id=row["id"],
-            store_id=row["store_id"],
-            name=row["name"],
-            brand=row["brand"],
-            protocol=row["protocol"],
-            model=row["model"],
-            rated_kw=row["rated_kw"],
-            install_location=row["install_location"],
-            status=row["status"],
-            created_at=row["created_at"],
-            updated_at=row["updated_at"],
-        )
+        return to_aircon(row)
 
     # ------------------------------------------------------------------ #
     # Upsert                                                               #
@@ -389,76 +339,6 @@ class PostgresDeviceRepository(DeviceRepository, DeviceQueries):
             return None
         return self._aircon(row)
 
-    def find_aircons_with_nodes(self, store_id: UUID) -> list[AirconWithNodesView]:
-        # N+1 회피: 에어컨 목록 1쿼리 + 소속 노드 전량 1쿼리로 당겨 파이썬에서 조립.
-        aircons = AirconRow.__table__
-        nodes = NodeRow.__table__
-        hubs = HubRow.__table__
-        with self.session_factory() as session:
-            aircon_rows = (
-                session.execute(
-                    select(aircons).where(aircons.c.store_id == store_id).order_by(aircons.c.created_at)
-                )
-                .mappings()
-                .all()
-            )
-
-            if not aircon_rows:
-                return []
-
-            # uuid[] 캐스팅 raw SQL 제거 — Core `.in_()`이 UUID 목록을 바인딩 파라미터로
-            # 펼쳐 준다(구 `= ANY(CAST(:ids AS uuid[]))`와 동일 결과, 문자열 캐스팅 불필요).
-            aircon_ids = [row["id"] for row in aircon_rows]
-            # 노드는 hub 경유로 store에 묶이므로 JOIN hubs로 매장 경계를 이중 확인.
-            node_rows = (
-                session.execute(
-                    select(nodes)
-                    .select_from(nodes.join(hubs, hubs.c.id == nodes.c.hub_id))
-                    .where(
-                        hubs.c.store_id == store_id,
-                        nodes.c.aircon_id.in_(aircon_ids),
-                    )
-                )
-                .mappings()
-                .all()
-            )
-
-        # aircon_id → 노드 목록. 슬롯(센서/IR) 조립은 도메인(from_nodes)에 위임.
-        nodes_by_aircon: dict[str, list[Node]] = {}
-        for nr in node_rows:
-            nodes_by_aircon.setdefault(str(nr["aircon_id"]), []).append(self._node(nr))
-
-        return [
-            AirconWithNodesView.from_nodes(self._aircon(ar), nodes_by_aircon.get(str(ar["id"]), []))
-            for ar in aircon_rows
-        ]
-
-    def find_aircon_with_nodes(
-        self,
-        store_id: UUID,
-        aircon_id: UUID,
-    ) -> Optional[AirconWithNodesView]:
-        aircons = AirconRow.__table__
-        nodes = NodeRow.__table__
-        with self.session_factory() as session:
-            aircon_row = (
-                session.execute(
-                    select(aircons).where(
-                        aircons.c.id == aircon_id,
-                        aircons.c.store_id == store_id,
-                    )
-                )
-                .mappings()
-                .first()
-            )
-
-            if aircon_row is None:
-                return None
-
-            node_rows = session.execute(select(nodes).where(nodes.c.aircon_id == aircon_id)).mappings().all()
-
-        return AirconWithNodesView.from_nodes(self._aircon(aircon_row), [self._node(nr) for nr in node_rows])
-
     # ------------------------------------------------------------------ #
     # Node                                                                 #
     # ------------------------------------------------------------------ #
@@ -592,35 +472,6 @@ class PostgresDeviceRepository(DeviceRepository, DeviceQueries):
                 .all()
             )
         return [self._hub(r) for r in rows]
-
-    def find_hub_with_nodes(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodesView]:
-        hubs = HubRow.__table__
-        nodes = NodeRow.__table__
-        with self.session_factory() as session:
-            hub_row = (
-                session.execute(
-                    select(hubs).where(
-                        hubs.c.id == hub_id,
-                        hubs.c.store_id == store_id,
-                    )
-                )
-                .mappings()
-                .first()
-            )
-
-            if hub_row is None:
-                return None
-
-            node_rows = (
-                session.execute(select(nodes).where(nodes.c.hub_id == hub_id).order_by(nodes.c.created_at))
-                .mappings()
-                .all()
-            )
-
-        return HubWithNodesView(
-            hub=self._hub(hub_row),
-            nodes=[self._node(r) for r in node_rows],
-        )
 
     def update_hub_store(self, hub_id: UUID, store_id: Optional[UUID]) -> None:
         hubs = HubRow.__table__

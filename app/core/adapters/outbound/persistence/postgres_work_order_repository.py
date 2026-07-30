@@ -1,22 +1,24 @@
 """설치 작업서(work order) 영속화 어댑터 (driven).
 
-작업서 저장소 포트의 Postgres 구현체. 작업서 생성·목록·완료/취소·상세조회를
-raw SQL로 수행하며, 다중 row 삽입과 터미널 전이+매장 승격 같은 원자성 요구를
-단일 트랜잭션으로 보장한다.
+작업서 저장소 포트의 Postgres 구현체. 작업서 생성·완료/취소를 raw SQL로 수행하며,
+다중 row 삽입과 터미널 전이+매장 승격 같은 원자성 요구를 단일 트랜잭션으로 보장한다.
+목록·상세 조회 투영은 여기 없다 — postgres_work_order_queries.py 소관이며 그쪽과는
+파일 단위로 남남이다(import-linter 독립성 계약).
 
 핵심 책임:
 - 생성 시 대상 장치(hub/node)의 mac·name 스냅샷을 같은 트랜잭션으로 복사
 - 완료/취소의 터미널 전이를 FOR UPDATE로 직렬화하고, 완료 시 매장을 조건 승격
 
-주요 협력자: read model(WorkOrderDetailView/SummaryView/DeviceView/CloseResultView),
-공통 에러(AppException·DeviceErrorCode), 외부 인프라(SQLAlchemy sessionmaker, uuid7).
+주요 협력자: read model(WorkOrderDetailView/CloseResultView), 공유 투영 조립
+(work_order_projections.py), 공통 에러(AppException·DeviceErrorCode),
+외부 인프라(SQLAlchemy sessionmaker, uuid7).
 """
 
 from datetime import date
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import case, func, insert, literal, select, update
+from sqlalchemy import func, insert, literal, select, update
 from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
@@ -27,43 +29,12 @@ from app.core.adapters.outbound.persistence.orm.work_order import (
     WorkOrderRow,
     WorkOrderDeviceRow,
 )
+from app.core.adapters.outbound.persistence.work_order_projections import _fetch_detail
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.contracts.work_order import (
     WorkOrderCloseResultView,
     WorkOrderDetailView,
-    WorkOrderDeviceView,
-    WorkOrderSummaryView,
 )
-
-# 목록/상세가 공유하는 work_orders 컬럼 — 엔티티 속성을 그대로 select해 WorkOrder(Summary/Detail)View로 매핑한다.
-_WORK_ORDER_SELECT_COLUMNS = (
-    WorkOrderRow.id,
-    WorkOrderRow.store_id,
-    WorkOrderRow.installer_name,
-    WorkOrderRow.installer_phone,
-    WorkOrderRow.scheduled_date,
-    WorkOrderRow.status,
-    WorkOrderRow.note,
-    WorkOrderRow.completed_at,
-    WorkOrderRow.canceled_at,
-    WorkOrderRow.created_at,
-)
-
-
-def _work_order_fields(row) -> dict:
-    """SELECT한 work_orders 컬럼 row를 WorkOrder(Summary/Detail)View 공통 필드 dict로."""
-    return {
-        "id": row.id,
-        "store_id": row.store_id,
-        "installer_name": row.installer_name,
-        "installer_phone": row.installer_phone,
-        "scheduled_date": row.scheduled_date,
-        "status": row.status,
-        "note": row.note,
-        "completed_at": row.completed_at,
-        "canceled_at": row.canceled_at,
-        "created_at": row.created_at,
-    }
 
 
 class PostgresWorkOrderRepository:
@@ -71,8 +42,8 @@ class PostgresWorkOrderRepository:
 
     엔진 대신 container 소유의 단일 `sessionmaker`를 주입받는다(member/store 저장소와 동형).
     메서드 하나 = `Session` 하나(open → commit/rollback → close). 쓰기 메서드는
-    `write_tx()`(persistence/write_tx.py)로 열어 정상 종료 시 커밋하고, 읽기
-    메서드는 `session_factory()`를 직접 열어 커밋 없이 `with` 종료 시
+    `write_tx()`(persistence/write_tx.py)로 열어 정상 종료 시 커밋하고, 반환용 상세
+    조회는 `session_factory()`를 직접 열어 커밋 없이 `with` 종료 시
     Session.close()의 암묵적 rollback으로 닫힌다.
     """
 
@@ -146,49 +117,11 @@ class PostgresWorkOrderRepository:
                 if result.first() is None:
                     raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
 
-        detail = self.get_work_order_detail(UUID(work_order_id))
-        assert detail is not None  # 방금 커밋한 작업서
-        return detail
-
-    def list_work_orders(
-        self,
-        status: Optional[str] = None,
-        store_id: Optional[UUID] = None,
-        limit: int = 50,
-    ) -> list[WorkOrderSummaryView]:
-        # 상관 서브쿼리로 작업서별 장치 수를 센다(WorkOrderRow를 자동 상관).
-        device_count = (
-            select(func.count())
-            .select_from(WorkOrderDeviceRow)
-            .where(WorkOrderDeviceRow.work_order_id == WorkOrderRow.id)
-            .scalar_subquery()
-        )
-        stmt = (
-            select(
-                *_WORK_ORDER_SELECT_COLUMNS,
-                StoreRow.name.label("store_name"),
-                device_count.label("device_count"),
-            )
-            .join(StoreRow, StoreRow.id == WorkOrderRow.store_id)
-            .order_by(WorkOrderRow.scheduled_date.asc(), WorkOrderRow.created_at.asc())
-            .limit(limit)
-        )
-        # 선택적 필터 — 값은 바인드 파라미터로만 넘겨 인젝션 차단(Core 파라미터화).
-        if status:
-            stmt = stmt.where(WorkOrderRow.status == status)
-        if store_id:
-            stmt = stmt.where(WorkOrderRow.store_id == store_id)
         # 읽기 전용 — 커밋 없이 with 종료 시 Session.close()로 닫는다.
         with self.session_factory() as session:
-            rows = session.execute(stmt).all()
-        return [
-            WorkOrderSummaryView(
-                **_work_order_fields(row),
-                store_name=row.store_name,
-                device_count=row.device_count,
-            )
-            for row in rows
-        ]
+            detail = _fetch_detail(session, UUID(work_order_id))
+        assert detail is not None  # 방금 커밋한 작업서
+        return detail
 
     def complete_work_order(self, work_order_id: UUID) -> WorkOrderCloseResultView:
         # 완료 = 터미널 전이 + 매장 승격(ONBOARDING→ACTIVE).
@@ -249,64 +182,10 @@ class PostgresWorkOrderRepository:
                     # 이미 ACTIVE거나 그 외 상태는 그대로 반영(승격 없음).
                     store_status = locked_status
 
-            detail = self._fetch_detail(session, work_order_id)
+            detail = _fetch_detail(session, work_order_id)
         assert detail is not None  # 같은 트랜잭션에서 FOR UPDATE로 존재 확인한 작업서
         return WorkOrderCloseResultView(
             outcome="OK",
             work_order=detail,
             store_status=store_status,
         )
-
-    def get_work_order_detail(self, work_order_id: UUID) -> Optional[WorkOrderDetailView]:
-        # 읽기 전용 — 커밋 없이 with 종료 시 Session.close()로 닫는다.
-        with self.session_factory() as session:
-            return self._fetch_detail(session, work_order_id)
-
-    def _fetch_detail(self, session: Session, work_order_id: UUID) -> Optional[WorkOrderDetailView]:
-        # session을 인자로 받아 재사용 — 커밋 전 트랜잭션 안(_close)에서도, 독립 조회에서도 같은 경로.
-        row = session.execute(
-            select(*_WORK_ORDER_SELECT_COLUMNS, StoreRow.name.label("store_name"))
-            .join(StoreRow, StoreRow.id == WorkOrderRow.store_id)
-            .where(WorkOrderRow.id == work_order_id)
-        ).first()
-        if row is None:
-            return None
-        # 장치는 스냅샷(mac/name)과 함께, 현재 라이브 상태(live_status/node_type)를 조인으로 덧붙인다.
-        # device_kind로 hubs/nodes 중 어느 쪽 status를 볼지 case()로 분기, 조인은 outerjoin.
-        device_rows = session.execute(
-            select(
-                WorkOrderDeviceRow.id,
-                WorkOrderDeviceRow.device_kind,
-                WorkOrderDeviceRow.hub_id,
-                WorkOrderDeviceRow.node_id,
-                WorkOrderDeviceRow.mac_address,
-                WorkOrderDeviceRow.name,
-                NodeRow.node_type.label("live_node_type"),
-                case(
-                    (WorkOrderDeviceRow.device_kind == "HUB", HubRow.status),
-                    else_=NodeRow.status,
-                ).label("live_status"),
-            )
-            .outerjoin(HubRow, HubRow.id == WorkOrderDeviceRow.hub_id)
-            .outerjoin(NodeRow, NodeRow.id == WorkOrderDeviceRow.node_id)
-            .where(WorkOrderDeviceRow.work_order_id == work_order_id)
-            .order_by(
-                WorkOrderDeviceRow.device_kind,
-                WorkOrderDeviceRow.created_at,
-                WorkOrderDeviceRow.id,
-            )
-        ).all()
-        devices = [
-            WorkOrderDeviceView(
-                id=d.id,
-                hub_id=d.hub_id,
-                node_id=d.node_id,
-                device_kind=d.device_kind,
-                mac_address=d.mac_address,
-                name=d.name,
-                node_type=d.live_node_type,
-                device_status=d.live_status,
-            )
-            for d in device_rows
-        ]
-        return WorkOrderDetailView(**_work_order_fields(row), store_name=row.store_name, devices=devices)

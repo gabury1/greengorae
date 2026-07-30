@@ -4,7 +4,9 @@
       정본 포트(AdminMemberRepository)에서 떼어내, 조회 전용 계약으로 따로 세운다.
       정본이 엔티티를 주고받는 자리이므로, 저장소가 View 조립소가 되지 않도록 자리를 가른다.
 주요 협력자:
-  · 구현체 PostgresAdminMemberRepository (outbound 어댑터) — 정본·조회 두 계약을 함께 만족한다.
+  · 구현체 PostgresAdminQueries (outbound 어댑터) — 정본 저장소
+    (PostgresAdminMemberRepository)와 파일 단위로 갈라져 있다(독립성 계약이 파일 단위라,
+    한 파일에 두 갈래가 있으면 교차를 구조적으로 검출할 수 없다).
   · ListMembersUsecase (대시보드 회원 목록).
   · app.core.ports.contracts.member (회원/멤버십 read model).
 

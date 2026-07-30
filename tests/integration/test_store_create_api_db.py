@@ -23,6 +23,7 @@ from sqlalchemy.orm import sessionmaker
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
 from app.core.adapters.inbound.dashboard_router import dashboard_router
+from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 from app.core.application.membership.create_store_invitation_usecase import (
     CreateStoreInvitationUsecase,
@@ -94,7 +95,7 @@ def _build_client(engine) -> TestClient:
     )
     create_uc = CreateStoreUsecase(store_repo)
     invitation_uc = CreateStoreInvitationUsecase(auth_repo)
-    list_uc = ListStoresUsecase(store_repo)
+    list_uc = ListStoresUsecase(PostgresStoreQueries(sessionmaker(create_engine(DB_URL))))
 
     app = FastAPI()
     register_error_handlers(app)

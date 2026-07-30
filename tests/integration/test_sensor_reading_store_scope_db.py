@@ -21,10 +21,10 @@ from sqlalchemy.orm import sessionmaker
 from app.core.adapters.outbound.persistence.postgres_device_command_repository import (
     PostgresDeviceCommandRepository,
 )
-from app.core.adapters.outbound.persistence.postgres_insights_repository import (
-    PostgresInsightsRepository,
+from app.core.adapters.outbound.persistence.postgres_insights_queries import (
+    PostgresInsightsQueries,
 )
-from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
+from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
 from app.core.adapters.outbound.persistence.postgres_telemetry_repository import (
     PostgresTelemetryRepository,
 )
@@ -178,11 +178,11 @@ def test_readings_exclude_other_store_hub_nodes(engine):
 
 def test_mobile_home_snapshot_latest_sensor_survives_unpair(engine):
     """모바일 홈 스냅샷의 최신 리딩도 허브 귀속 기준 — 언페어 노드 리딩 유지."""
-    repo = PostgresStoreRepository(sessionmaker(_make_engine()))
+    queries = PostgresStoreQueries(sessionmaker(_make_engine()))
     _insert_reading(engine, SENSOR_NODE_ID, temperature=26.0)
     _pair_then_unpair(engine)
 
-    snapshot = repo.get_store_status_snapshot(str(STORE_ID))
+    snapshot = queries.get_store_status_snapshot(str(STORE_ID))
 
     assert snapshot is not None
     assert snapshot.latest_temperature_c == 26.0
@@ -200,7 +200,7 @@ def test_dashboard_reads_raise_when_store_does_not_exist(engine):
 
     repo = PostgresDeviceCommandRepository(sessionmaker(engine))
     telemetry_repo = PostgresTelemetryRepository(engine)
-    insights_repo = PostgresInsightsRepository(sessionmaker(_make_engine()))
+    insights_repo = PostgresInsightsQueries(sessionmaker(_make_engine()))
     missing_store = str(uuid4())
 
     for call in (

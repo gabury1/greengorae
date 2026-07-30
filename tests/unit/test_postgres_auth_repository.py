@@ -44,6 +44,7 @@ from app.core.adapters.outbound.persistence.orm.invitation import (
 )
 from app.core.adapters.outbound.persistence.orm.member import MembershipRow
 from app.core.adapters.outbound.persistence import dev_seed
+from app.core.adapters.outbound.persistence.postgres_auth_queries import PostgresAuthQueries
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
 from app.core.domain.models.member.member import Member
@@ -252,6 +253,11 @@ def _auth_repo(session: FakeSession) -> PostgresAuthRepository:
     return PostgresAuthRepository(FakeSessionFactory(session))
 
 
+def _auth_queries(session: FakeSession) -> PostgresAuthQueries:
+    """조회 구현(`PostgresAuthQueries`) — 정본과 같은 session_factory 하나만 받는다."""
+    return PostgresAuthQueries(FakeSessionFactory(session))
+
+
 def test_constructor_rejects_empty_invite_hash_secret():
     session = FakeSession([])
     with pytest.raises(AppException) as exc_info:
@@ -329,7 +335,7 @@ class TestFindOrCreateMemberByOauth:
 class TestFindActiveMembershipContext:
     def test_by_member_id_maps_row_to_context(self):
         session = FakeSession([FakeResult(value=membership_context_row(store_status="ONBOARDING"))])
-        repo = _auth_repo(session)
+        repo = _auth_queries(session)
 
         context = repo.find_active_membership_context_by_member_id(MEMBER_ID)
 
@@ -352,7 +358,7 @@ class TestFindActiveMembershipContext:
 
     def test_by_member_and_store_id_filters_store(self):
         session = FakeSession([FakeResult(value=membership_context_row(store_status="ACTIVE"))])
-        repo = _auth_repo(session)
+        repo = _auth_queries(session)
 
         context = repo.find_active_membership_context_by_member_id_and_store_id(MEMBER_ID, STORE_ID)
 
@@ -368,7 +374,7 @@ class TestFindActiveMembershipContext:
 
     def test_returns_none_when_no_active_membership(self):
         session = FakeSession([FakeResult(value=None)])
-        repo = _auth_repo(session)
+        repo = _auth_queries(session)
 
         assert repo.find_active_membership_context_by_member_id(MEMBER_ID) is None
 
@@ -860,7 +866,7 @@ def test_membership_context_select_orders_by_first_joined_membership():
     것은 잡지만, 정렬을 통째로 지우면 운에 따라 통과한다 — 비결정이라 그렇다. 그래서 SQL 문자열
     자체를 여기서 못박는다. 둘이 짝이다.
     """
-    from app.core.adapters.outbound.persistence.postgres_auth_repository import (
+    from app.core.adapters.outbound.persistence.auth_membership_context import (
         _membership_context_select,
     )
 

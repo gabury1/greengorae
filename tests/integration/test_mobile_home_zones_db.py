@@ -22,10 +22,10 @@ from sqlalchemy.orm import sessionmaker
 
 from app.common.dependencies import get_current_session, get_mobile_home_usecase
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.adapters.outbound.persistence.postgres_insights_repository import (
-    PostgresInsightsRepository,
+from app.core.adapters.outbound.persistence.postgres_insights_queries import (
+    PostgresInsightsQueries,
 )
-from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
+from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
 from app.core.application.auth import MobileSession
 from app.core.application.store import GetStoreStatusSnapshotUsecase
 from app.core.domain.services import SavingsEstimateService
@@ -169,7 +169,7 @@ def _insert_reading(
 
 
 def _build_client() -> TestClient:
-    """실 Postgres repo + 실 usecase, 인증만 오버라이드 — 라우터/DTO 경로 그대로 검증."""
+    """실 Postgres 조회 구현 + 실 usecase, 인증만 오버라이드 — 라우터/DTO 경로 그대로 검증."""
     app = FastAPI()
     app.include_router(api_v1_router)
     app.dependency_overrides[get_current_session] = lambda: MobileSession(
@@ -178,8 +178,8 @@ def _build_client() -> TestClient:
         store_role="owner",
     )
     app.dependency_overrides[get_mobile_home_usecase] = lambda: GetStoreStatusSnapshotUsecase(
-        PostgresStoreRepository(sessionmaker(_make_engine())),
-        PostgresInsightsRepository(sessionmaker(_make_engine())),
+        PostgresStoreQueries(sessionmaker(_make_engine())),
+        PostgresInsightsQueries(sessionmaker(_make_engine())),
         SavingsEstimateService(),
     )
     return TestClient(app)

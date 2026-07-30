@@ -4,7 +4,7 @@
 한 행만 고른 화면·제어용 투영이다 — 두 엔티티에서 한 필드씩 뽑아 붙이므로 Aircon
 엔티티 리스트로도, SensorReading 엔티티 리스트로도 답할 수 없다.
 
-- 구현체는 PostgresControlZoneRepository (outbound 어댑터).
+- 구현체는 PostgresControlZoneQueries (outbound 어댑터).
 - GetControlStatusUsecase — 제어 상태 응답의 zones 항목을 이 계약으로 채운다.
 
 주의: 반환 타입이 `list[dict[str, Any]]`라 **계약이 사실상 없다**(키 이름·타입이 타입

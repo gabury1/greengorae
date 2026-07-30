@@ -43,7 +43,7 @@ class FakeMobileHomeRepository:
     def get_dashboard_savings_estimate_inputs(self, store_id: str, period: str):
         self.savings_calls.append((store_id, period))
         # 진짜 저장소 계약을 반영한다 — 매장이 없으면 반환값이 아니라 도메인 에러로 알린다
-        # (`postgres_insights_repository.get_dashboard_savings_estimate_inputs`). savings_error 를 준
+        # (`postgres_insights_queries.get_dashboard_savings_estimate_inputs`). savings_error 를 준
         # 테스트만 이 경로를 탄다.
         if self.savings_error is not None:
             raise self.savings_error

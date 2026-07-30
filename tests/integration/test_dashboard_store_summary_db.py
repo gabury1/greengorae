@@ -20,7 +20,7 @@ from sqlalchemy import text
 
 from sqlalchemy.orm import sessionmaker
 
-from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
+from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
 
 from tests.integration.conftest import make_integration_engine
 
@@ -37,8 +37,8 @@ def _make_engine():
     return make_integration_engine(DB_URL)
 
 
-def _store_repo() -> PostgresStoreRepository:
-    return PostgresStoreRepository(sessionmaker(_make_engine()))
+def _store_queries() -> PostgresStoreQueries:
+    return PostgresStoreQueries(sessionmaker(_make_engine()))
 
 
 @pytest.fixture()
@@ -125,11 +125,11 @@ def _summary_by_id(summaries, store_id: UUID):
 
 
 def test_store_summaries_fill_latest_metric_from_latest_reading(engine):
-    repo = _store_repo()
+    queries = _store_queries()
     _insert_reading(engine, temperature=27.0, humidity=70.0, minutes_ago=10)
     _insert_reading(engine, temperature=24.5, humidity=51.0, minutes_ago=1)
 
-    summaries = repo.list_store_summaries()
+    summaries = queries.list_store_summaries()
 
     with_readings = _summary_by_id(summaries, STORE_WITH_READINGS_ID)
     assert with_readings.latest_metric is not None
@@ -139,9 +139,9 @@ def test_store_summaries_fill_latest_metric_from_latest_reading(engine):
 
 
 def test_store_summaries_latest_metric_is_null_without_readings(engine):
-    repo = _store_repo()
+    queries = _store_queries()
 
-    summaries = repo.list_store_summaries()
+    summaries = queries.list_store_summaries()
 
     without_readings = _summary_by_id(summaries, STORE_WITHOUT_READINGS_ID)
     assert without_readings.latest_metric is None
@@ -149,11 +149,11 @@ def test_store_summaries_latest_metric_is_null_without_readings(engine):
 
 def test_store_detail_fills_latest_metric_from_latest_reading(engine):
     """B-b: 매장 상세도 목록과 동일하게 최신 리딩을 latest_metric으로 채운다."""
-    repo = _store_repo()
+    queries = _store_queries()
     _insert_reading(engine, temperature=27.0, humidity=70.0, minutes_ago=10)
     _insert_reading(engine, temperature=24.5, humidity=51.0, minutes_ago=1)
 
-    detail = repo.get_store_detail(str(STORE_WITH_READINGS_ID))
+    detail = queries.get_store_detail(str(STORE_WITH_READINGS_ID))
 
     assert detail is not None
     assert detail.latest_metric is not None
@@ -163,9 +163,9 @@ def test_store_detail_fills_latest_metric_from_latest_reading(engine):
 
 
 def test_store_detail_latest_metric_is_null_without_readings(engine):
-    repo = _store_repo()
+    queries = _store_queries()
 
-    detail = repo.get_store_detail(str(STORE_WITHOUT_READINGS_ID))
+    detail = queries.get_store_detail(str(STORE_WITHOUT_READINGS_ID))
 
     assert detail is not None
     assert detail.latest_metric is None
@@ -173,14 +173,14 @@ def test_store_detail_latest_metric_is_null_without_readings(engine):
 
 def test_store_summaries_exclude_stale_hub_from_online_count(engine):
     """BE7: ONLINE 상태라도 last_seen이 허브 임계(heartbeat 기준 900초)보다 오래되면 online 카운트 제외."""
-    repo = _store_repo()
+    queries = _store_queries()
     with engine.begin() as conn:
         conn.execute(
             text("update hubs set last_seen_at = now() - interval '20 minutes' where id = :id"),
             {"id": str(HUB_ID)},
         )
 
-    summaries = repo.list_store_summaries()
+    summaries = queries.list_store_summaries()
 
     summary = _summary_by_id(summaries, STORE_WITH_READINGS_ID)
     assert summary.devices.total_hub_count == 1
@@ -188,9 +188,9 @@ def test_store_summaries_exclude_stale_hub_from_online_count(engine):
 
 
 def test_store_summaries_count_recently_seen_hub_as_online(engine):
-    repo = _store_repo()
+    queries = _store_queries()
 
-    summaries = repo.list_store_summaries()
+    summaries = queries.list_store_summaries()
 
     summary = _summary_by_id(summaries, STORE_WITH_READINGS_ID)
     assert summary.devices.online_hub_count == 1
@@ -198,14 +198,14 @@ def test_store_summaries_count_recently_seen_hub_as_online(engine):
 
 def test_store_summaries_keep_hub_online_within_heartbeat_threshold(engine):
     """heartbeat 1회 유실(마지막 수신 2분 전) 정도로는 허브 online 카운트에서 빠지지 않는다."""
-    repo = _store_repo()
+    queries = _store_queries()
     with engine.begin() as conn:
         conn.execute(
             text("update hubs set last_seen_at = now() - interval '2 minutes' where id = :id"),
             {"id": str(HUB_ID)},
         )
 
-    summaries = repo.list_store_summaries()
+    summaries = queries.list_store_summaries()
 
     summary = _summary_by_id(summaries, STORE_WITH_READINGS_ID)
     assert summary.devices.online_hub_count == 1

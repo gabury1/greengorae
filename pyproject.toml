@@ -72,6 +72,7 @@ ignore_imports = [
     "app.core.domain.models.device.device_command -> app.core.ports.contracts.command",
 ]
 
+
 [[tool.importlinter.contracts]]
 name = "공용 순수 유틸은 core 전체보다 아래다"
 type = "layers"
@@ -139,18 +140,25 @@ type = "independence"
 # postgres_*_repository.py 파일 수와 항상 맞는지 검사한다.
 modules = [
     "app.core.adapters.outbound.persistence.postgres_admin_auth_repository",
-    "app.core.adapters.outbound.persistence.postgres_admin_membership_repository",
     "app.core.adapters.outbound.persistence.postgres_admin_member_repository",
+    "app.core.adapters.outbound.persistence.postgres_admin_membership_repository",
+    "app.core.adapters.outbound.persistence.postgres_admin_queries",
+    "app.core.adapters.outbound.persistence.postgres_auth_queries",
     "app.core.adapters.outbound.persistence.postgres_auth_repository",
-    "app.core.adapters.outbound.persistence.postgres_control_zone_repository",
+    "app.core.adapters.outbound.persistence.postgres_control_zone_queries",
+    "app.core.adapters.outbound.persistence.postgres_device_command_queries",
     "app.core.adapters.outbound.persistence.postgres_device_command_repository",
+    "app.core.adapters.outbound.persistence.postgres_device_queries",
     "app.core.adapters.outbound.persistence.postgres_device_repository",
+    "app.core.adapters.outbound.persistence.postgres_feedback_queries",
     "app.core.adapters.outbound.persistence.postgres_feedback_repository",
-    "app.core.adapters.outbound.persistence.postgres_insights_repository",
+    "app.core.adapters.outbound.persistence.postgres_insights_queries",
     "app.core.adapters.outbound.persistence.postgres_member_repository",
     "app.core.adapters.outbound.persistence.postgres_schema_readiness",
+    "app.core.adapters.outbound.persistence.postgres_store_queries",
     "app.core.adapters.outbound.persistence.postgres_store_repository",
     "app.core.adapters.outbound.persistence.postgres_telemetry_repository",
+    "app.core.adapters.outbound.persistence.postgres_work_order_queries",
     "app.core.adapters.outbound.persistence.postgres_work_order_repository",
 ]
 # 조립기 경로는 설계상 정상 배선(라우터→dependencies→container→모든 어댑터) — 조립기가
@@ -160,11 +168,11 @@ ignore_imports = [
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_admin_membership_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_admin_member_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_auth_repository",
-    "app.common.container -> app.core.adapters.outbound.persistence.postgres_control_zone_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.postgres_control_zone_queries",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_device_command_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_device_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_feedback_repository",
-    "app.common.container -> app.core.adapters.outbound.persistence.postgres_insights_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.postgres_insights_queries",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_member_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_schema_readiness",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_store_repository",

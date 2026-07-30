@@ -1,13 +1,17 @@
 """PostgresDeviceCommandRepository — DeviceCommandRepository 포트의 Postgres 구현.
 
-device_commands 갱신·조회와 대시보드 수동 제어(대상 조회→레코드 생성→ACK/실패
-마킹) 흐름만 진다. 업무 판정은 하지 않는다 — 규칙은 usecase가 이미 적용한 뒤
-이 저장소를 부르므로, 여기서는 변환과 왕복만 한다.
+device_commands 갱신·조회와 대시보드 수동 제어(레코드 생성→ACK/실패 마킹) 흐름만
+진다. 업무 판정은 하지 않는다 — 규칙은 usecase가 이미 적용한 뒤 이 저장소를
+부르므로, 여기서는 변환과 왕복만 한다. 수동 제어 대상 조회 투영은 여기 없다 —
+postgres_device_command_queries.py 소관이며 그쪽과는 파일 단위로 남남이다
+(import-linter 독립성 계약).
 
 - 질의는 SQLAlchemy Core `select()`/`insert()`/`update()` 표현식(ORM 엔티티
   `__table__`)으로 짠다 — 손으로 쓴 질의문 없음.
 - Row 매핑은 postgres_telemetry_repository.py와 이 파일이 함께 쓰는 row_converters를 그대로 import한다
   (사본 금지 — 저장소마다 타임존 처리가 갈리는 것을 막기 위함, row_converters.py 상단 경고 참조).
+- 명령 INSERT 전에 필요한 대상 조회는 조회 구현과 함께 쓰는 device_command_projections를
+  그대로 import한다(접두사 없는 공유 모듈 — 사본 금지).
 """
 
 from __future__ import annotations
@@ -20,6 +24,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
+from app.core.adapters.outbound.persistence.device_command_projections import (
+    _fetch_manual_control_target,
+)
 from app.core.adapters.outbound.persistence.orm.control import (
     DeviceCommandRow,
 )
@@ -30,13 +37,11 @@ from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.contracts.dashboard import (
     CommandLogView,
     ManualControlRecordsView,
-    ManualControlTargetView,
 )
-from app.core.ports.queries.device_command_queries import DeviceCommandQueries
 from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
 
 
-class PostgresDeviceCommandRepository(DeviceCommandRepository, DeviceCommandQueries):
+class PostgresDeviceCommandRepository(DeviceCommandRepository):
     def __init__(
         self,
         session_factory: sessionmaker[Session],
@@ -173,59 +178,6 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository, DeviceCommandQuer
             for row in rows
         ]
 
-    def get_dashboard_manual_control_target(
-        self,
-        store_id: str,
-        aircon_id: str,
-    ) -> Optional[ManualControlTargetView]:
-        aircons = AirconRow.__table__
-        nodes = NodeRow.__table__
-        hubs = HubRow.__table__
-        with self.session_factory() as session:
-            row = (
-                session.execute(
-                    select(
-                        cast(aircons.c.id, Text).label("aircon_id"),
-                        cast(hubs.c.id, Text).label("hub_id"),
-                        cast(nodes.c.id, Text).label("ir_node_id"),
-                        hubs.c.mac_address.label("hub_mac"),
-                        nodes.c.mac_address.label("ir_node_mac"),
-                    )
-                    .select_from(
-                        aircons.join(nodes, nodes.c.aircon_id == aircons.c.id).join(
-                            hubs, hubs.c.id == nodes.c.hub_id
-                        )
-                    )
-                    .where(
-                        aircons.c.id == aircon_id,
-                        aircons.c.store_id == store_id,
-                        aircons.c.status == "ACTIVE",
-                        nodes.c.node_type == "IR_NODE",
-                        nodes.c.status.in_(("ONLINE", "PROVISIONING")),
-                        hubs.c.status.in_(("ONLINE", "PROVISIONING")),
-                    )
-                    .order_by(
-                        case((nodes.c.status == "ONLINE", 0), else_=1),
-                        case((hubs.c.status == "ONLINE", 0), else_=1),
-                        nodes.c.created_at.asc(),
-                    )
-                    .limit(1)
-                )
-                .mappings()
-                .first()
-            )
-
-        if row is None:
-            return None
-
-        return ManualControlTargetView(
-            aircon_id=row["aircon_id"],
-            hub_id=row["hub_id"],
-            ir_node_id=row["ir_node_id"],
-            hub_mac=row["hub_mac"],
-            ir_node_mac=row["ir_node_mac"],
-        )
-
     def create_dashboard_manual_control_records(
         self,
         store_id: str,
@@ -233,7 +185,10 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository, DeviceCommandQuer
         member_id: str,
         payload: dict,
     ) -> ManualControlRecordsView:
-        target = self.get_dashboard_manual_control_target(store_id, aircon_id)
+        # 조회 구현(PostgresDeviceCommandQueries)을 부를 수 없어(파일 단위 독립성 계약)
+        # 같은 조회 본문을 공유 모듈에서 직접 부른다 — 세션만 여기서 연다.
+        with self.session_factory() as session:
+            target = _fetch_manual_control_target(session, store_id, aircon_id)
         if target is None:
             # usecase(ManualControlUsecase.execute)가 같은 조회로 이미 존재를 확인했으므로,
             # 여기서 다시 None이면 그 확인과 이 트랜잭션 사이의 TOCTOU(대상이 방금

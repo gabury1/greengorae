@@ -13,7 +13,7 @@ from app.core.adapters.outbound.persistence.row_converters import _float_or_none
 from app.core.ports.queries.control_zone_queries import ControlZoneQueries
 
 
-class PostgresControlZoneRepository(ControlZoneQueries):
+class PostgresControlZoneQueries(ControlZoneQueries):
     """엔진 대신 container 소유의 단일 `sessionmaker`를 주입받는다(store 저장소와 동형).
 
     읽기 전용이라 커밋하지 않는다 — `with` 종료 시 Session.close()의 암묵 rollback으로 닫힌다.

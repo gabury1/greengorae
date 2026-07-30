@@ -9,11 +9,12 @@
 `pg_insert(...).on_conflict_do_update(...)`(부분 유니크 인덱스 타깃은
 `index_where=`로) upsert + `func.jsonb_build_object/array` jsonb 시드 +
 `now() - literal(timedelta)` interval로 표현한다. 컨텍스트 확인 SELECT는
-저장소의 모듈 레벨 `_membership_context_select()`를, row→값객체 매핑은
-`PostgresAuthRepository._context()`를 재사용한다.
+`auth_membership_context`의 `_membership_context_select()`를, row→값객체 매핑은
+같은 모듈의 `_context()`를 재사용한다(둘 다 원래 `postgres_auth_repository`에 있었고,
+조회 구현이 파일 단위로 갈라지면서 접두사 없는 공유 모듈로 올라갔다 — 쓰는 내용은 그대로다).
 
-방향은 한쪽뿐이다: 이 모듈이 `postgres_auth_repository`를 top-level import해 그 SELECT/매퍼를
-재사용한다. 저장소는 이 모듈을 (심지어 지연으로도) import하지 않는다 — dev 시드 실행 함수는
+방향은 한쪽뿐이다: 이 모듈이 공유 모듈을 top-level import해 그 SELECT/매퍼를 재사용한다.
+저장소는 이 모듈을 (심지어 지연으로도) import하지 않는다 — dev 시드 실행 함수는
 container가 `PostgresAuthRepository` 생성자에 `dev_seed_fn`으로 주입하고, 저장소는 그 콜러블을
 호출만 한다. dev 전용 모듈이 프로덕션 코드를 아는 방향은 맞지만 그 반대는 아니므로, 두 모듈은
 서로를 부르는 고리 없이 한 방향으로만 의존한다.
@@ -27,6 +28,10 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
+from app.core.adapters.outbound.persistence.auth_membership_context import (
+    _context,
+    _membership_context_select,
+)
 from app.core.adapters.outbound.persistence.orm.device import (
     AirconRow,
     HubRow,
@@ -46,10 +51,6 @@ from app.core.adapters.outbound.persistence.orm.feedback import (
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.orm.telemetry import (
     SensorReadingRow,
-)
-from app.core.adapters.outbound.persistence.postgres_auth_repository import (
-    PostgresAuthRepository,
-    _membership_context_select,
 )
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.repositories.auth_repository import AuthMembershipContext
@@ -171,7 +172,7 @@ def ensure_dev_membership_context(
 
         ensure_dev_mobile_test_data(session)
         row = session.execute(_membership_context_select(DEV_MEMBER_ID, DEV_STORE_ID)).first()
-    return PostgresAuthRepository._context(row)
+    return _context(row)
 
 
 def ensure_dev_mobile_test_data(session: Session) -> None:

@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
+from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 
 from tests.integration.conftest import make_integration_engine
@@ -90,8 +91,8 @@ def test_owner_list_excludes_members_who_are_not_usable(engine):
         _seed_owner(conn, LIVE_OWNER_ID, member_status="active")
         _seed_owner(conn, SUSPENDED_OWNER_ID, member_status="suspended")
 
-    repo = PostgresStoreRepository(sessionmaker(engine))
-    detail = repo.get_store_detail(str(STORE_ID))
+    queries = PostgresStoreQueries(sessionmaker(engine))
+    detail = queries.get_store_detail(str(STORE_ID))
 
     assert detail is not None
     owner_ids = {owner.member_id for owner in detail.owners}

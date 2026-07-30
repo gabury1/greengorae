@@ -14,14 +14,17 @@ from sqlalchemy.orm import sessionmaker
 
 from app.common.error import AppException, StoreErrorCode
 
-from app.core.adapters.outbound.persistence.postgres_control_zone_repository import (
-    PostgresControlZoneRepository,
+from app.core.adapters.outbound.persistence.postgres_control_zone_queries import (
+    PostgresControlZoneQueries,
+)
+from app.core.adapters.outbound.persistence.postgres_feedback_queries import (
+    PostgresFeedbackQueries,
 )
 from app.core.adapters.outbound.persistence.postgres_feedback_repository import (
     PostgresFeedbackRepository,
 )
-from app.core.adapters.outbound.persistence.postgres_insights_repository import (
-    PostgresInsightsRepository,
+from app.core.adapters.outbound.persistence.postgres_insights_queries import (
+    PostgresInsightsQueries,
 )
 
 from tests.integration.conftest import make_integration_engine
@@ -343,7 +346,7 @@ def test_create_comfort_feedback_rejects_unknown_feedback_type(engine):
 
 
 # ────────────────────────────────────────────────────────────────────────────
-# PostgresFeedbackRepository.list_mobile_recent_event_sources
+# PostgresFeedbackQueries.list_mobile_recent_event_sources
 # ────────────────────────────────────────────────────────────────────────────
 
 
@@ -353,7 +356,9 @@ def test_list_mobile_recent_event_sources_merges_both_origins_newest_first(engin
     두 명령의 발행 순서(60분 전 → 30분 전)와 ACK 순서(20분 전 → 5분 전)를 서로
     어긋나게 뒀다. 정렬이 created_at으로 바뀌면 두 명령의 앞뒤가 뒤집힌다.
     """
-    repo = PostgresFeedbackRepository(sessionmaker(engine))
+    session_factory = sessionmaker(engine)
+    repo = PostgresFeedbackRepository(session_factory)
+    queries = PostgresFeedbackQueries(session_factory)
     later_ack = _insert_acked_command(
         engine,
         aircon_id=AIRCON_SENSED_ID,
@@ -368,7 +373,7 @@ def test_list_mobile_recent_event_sources_merges_both_origins_newest_first(engin
     )
     feedback = repo.create_comfort_feedback(str(STORE_ID), str(MEMBER_ID), "TOO_COLD")
 
-    events = repo.list_mobile_recent_event_sources(str(STORE_ID))
+    events = queries.list_mobile_recent_event_sources(str(STORE_ID))
 
     assert [e.source_type for e in events] == [
         "comfort_feedback",
@@ -388,7 +393,7 @@ def test_list_mobile_recent_event_sources_merges_both_origins_newest_first(engin
 
 def test_list_mobile_recent_event_sources_excludes_other_store(engine):
     """타 매장의 피드백·명령은 섞이지 않는다."""
-    repo = PostgresFeedbackRepository(sessionmaker(engine))
+    queries = PostgresFeedbackQueries(sessionmaker(engine))
     _insert_acked_command(engine, aircon_id=OTHER_AIRCON_ID, acked_min_ago=1)
     with engine.begin() as conn:
         conn.execute(
@@ -401,12 +406,12 @@ def test_list_mobile_recent_event_sources_excludes_other_store(engine):
             {"id": str(uuid4()), "store_id": str(OTHER_STORE_ID), "member_id": str(MEMBER_ID)},
         )
 
-    assert repo.list_mobile_recent_event_sources(str(STORE_ID)) == []
-    assert len(repo.list_mobile_recent_event_sources(str(OTHER_STORE_ID))) == 2
+    assert queries.list_mobile_recent_event_sources(str(STORE_ID)) == []
+    assert len(queries.list_mobile_recent_event_sources(str(OTHER_STORE_ID))) == 2
 
 
 # ────────────────────────────────────────────────────────────────────────────
-# PostgresControlZoneRepository.get_store_zone_temperatures
+# PostgresControlZoneQueries.get_store_zone_temperatures
 # ────────────────────────────────────────────────────────────────────────────
 
 
@@ -417,7 +422,7 @@ def test_get_store_zone_temperatures_returns_latest_reading_per_aircon(engine):
     - AIRCON_SENSED: 30분 전 21.0과 1분 전 26.5 중 ORDER BY measured_at DESC로 26.5.
     - 타 매장 에어컨의 리딩은 a.store_id 조건으로 제외된다.
     """
-    repo = PostgresControlZoneRepository(sessionmaker(engine))
+    repo = PostgresControlZoneQueries(sessionmaker(engine))
     _insert_reading(engine, NODE_SENSED_ID, temperature=21.0, minutes_ago=30)
     _insert_reading(engine, NODE_SENSED_ID, temperature=26.5, minutes_ago=1)
     _insert_reading(engine, OTHER_NODE_ID, temperature=99.9, minutes_ago=1)
@@ -429,7 +434,7 @@ def test_get_store_zone_temperatures_returns_latest_reading_per_aircon(engine):
 
 def test_get_store_zone_temperatures_returns_one_row_per_aircon(engine):
     """같은 에어컨에 SENSOR_NODE가 둘이어도 DISTINCT ON (a.id)로 1건 — 최신 리딩 쪽."""
-    repo = PostgresControlZoneRepository(sessionmaker(engine))
+    repo = PostgresControlZoneQueries(sessionmaker(engine))
     _insert_reading(engine, NODE_SENSED_ID, temperature=22.0, minutes_ago=10)
     _insert_reading(engine, NODE_SPARE_ID, temperature=27.5, minutes_ago=2)
 
@@ -440,13 +445,13 @@ def test_get_store_zone_temperatures_returns_one_row_per_aircon(engine):
 
 def test_get_store_zone_temperatures_empty_without_readings(engine):
     """리딩이 하나도 없으면 빈 목록 — 시드된 에어컨 3대만으로는 항목이 생기지 않는다."""
-    repo = PostgresControlZoneRepository(sessionmaker(engine))
+    repo = PostgresControlZoneQueries(sessionmaker(engine))
 
     assert repo.get_store_zone_temperatures(str(STORE_ID)) == []
 
 
 # ────────────────────────────────────────────────────────────────────────────
-# PostgresInsightsRepository.get_dashboard_savings_estimate_inputs
+# PostgresInsightsQueries.get_dashboard_savings_estimate_inputs
 # ────────────────────────────────────────────────────────────────────────────
 
 
@@ -456,7 +461,7 @@ def test_savings_estimate_inputs_counts_active_aircons_and_has_no_candidates(eng
     후보를 만들던 자동제어 판단 이력이 사라졌다 — 그래서 이 저장소는 이제 "몇 대인가"
     만 답한다. 후보가 다시 채워지려면 근거를 만드는 쪽(자동제어)이 먼저 붙어야 한다.
     """
-    repo = PostgresInsightsRepository(sessionmaker(engine))
+    repo = PostgresInsightsQueries(sessionmaker(engine))
 
     inputs = repo.get_dashboard_savings_estimate_inputs(str(STORE_ID), "today")
 
@@ -466,7 +471,7 @@ def test_savings_estimate_inputs_counts_active_aircons_and_has_no_candidates(eng
 
 def test_savings_estimate_inputs_raises_for_unknown_store(engine):
     """매장 부재는 반환값이 아니라 도메인 예외로 확정한다(포트 계약)."""
-    repo = PostgresInsightsRepository(sessionmaker(engine))
+    repo = PostgresInsightsQueries(sessionmaker(engine))
 
     with pytest.raises(AppException) as exc:
         repo.get_dashboard_savings_estimate_inputs(str(uuid4()), "today")
