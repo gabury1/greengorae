@@ -31,13 +31,13 @@ class Settings(BaseSettings):
     # 수동 제어 명령 ACK 대기 TTL — 초과 시 조회에서 EXPIRED로 표시 (DB 불변)
     dashboard_command_ack_ttl_seconds: int = 30
     # 노드 오프라인 판정 임계 — 실펌웨어 센서 리포트 주기 30s×3 (조회 시 표시만, DB 불변)
-    # ⚠️ 짝 — `Node.OFFLINE_THRESHOLD_SECONDS` 와 두 벌이다(정본은 도메인).
-    #    `common` 은 `core` 보다 아래 층이라 참조할 수 없어 합칠 수 없다.
+    # 짝 — `Node.OFFLINE_THRESHOLD_SECONDS` 와 두 벌이다(정본은 도메인).
+    # `common` 은 `core` 보다 아래 층이라 참조할 수 없어 합칠 수 없다.
     device_offline_threshold_seconds: int = 90
     # 허브 오프라인 판정 임계 — 허브 heartbeat(hub_status) 주기 5분×3 = 900s.
     # heartbeat는 QoS0라 1회 유실이 정상 범주 — 최소 2주기+여유를 둬야
     # OFFLINE 깜빡임이 없다. (조회 시 표시만, DB 불변)
-    # ⚠️ 짝 — `Hub.OFFLINE_THRESHOLD_SECONDS` 와 두 벌이다(위와 같은 이유).
+    # 짝 — `Hub.OFFLINE_THRESHOLD_SECONDS` 와 두 벌이다(위와 같은 이유).
     hub_offline_threshold_seconds: int = 900
     # 자동제어 중지 요청(PAUSE_AUTOMATION)이 매장 현황 조회에서 "최근 중지"로 반영되는
     # 유효 창(분). 이 30이라는 값 자체의 근거는 코드·docs 어디에도 없다(D-store 실측) —

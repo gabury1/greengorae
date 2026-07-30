@@ -4,7 +4,7 @@
   스키마를 빼먹으면 "없는 테이블"로 판정된다.
 - FK: `*.node_id → nodes.id` 등은 `orm/device.py`가 매핑한다 — 크로스파일이지만 같은
   `Base.metadata` 공유로 해소된다.
-- 🚨 **JSONB 컬럼(`SensorReadingRow.extra`)에 `MutableDict.as_mutable(...)`을 쓰지 않는다** —
+- **JSONB 컬럼(`SensorReadingRow.extra`)에 `MutableDict.as_mutable(...)`을 쓰지 않는다** —
   값 전체 재할당 전제다. `obj.extra["k"] = v` 같은 **in-place 변경은 dirty로 안 잡혀 UPDATE가
   발행되지 않는다.** 부분갱신이 필요하면 DB 표현식(`func.jsonb_set`)으로 하라.
 - DB CHECK/부분 UNIQUE 제약·인덱스를 `__table_args__`에 미러링한다(D25 — ORM이 스키마

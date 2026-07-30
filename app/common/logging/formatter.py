@@ -26,8 +26,8 @@ _DEFAULT_LOG_GROUP = "system"
 # log_group whitelist(6종). Loki 스트림 라벨 카디널리티를 막으려면 log_group 값이
 # 유한 집합이어야 한다 — 임의 문자열(오타 포함)이 새 스트림을 만드는 폭발을 원천 차단.
 # 미지값·누락은 거부하지 않고 system으로 "접는다"(로그 유실 금지).
-# ★ formatter(envelope)와 emitter(스트림 라벨 승격)가 반드시 이 함수 하나를 공유해야
-#   envelope의 log_group과 Loki 라벨의 log_group이 항상 일치한다.
+# formatter(envelope)와 emitter(스트림 라벨 승격)가 반드시 이 함수 하나를 공유해야
+# envelope의 log_group과 Loki 라벨의 log_group이 항상 일치한다.
 _ALLOWED_LOG_GROUPS = frozenset({"control", "telemetry", "audit", "access", "system", "security"})
 
 
@@ -56,10 +56,10 @@ OBS_KEY = "_obs"
 #
 #   손볼 방향(검토 완료): `obs(event, group: LogGroup, **payload) -> dict` 헬퍼 + LogGroup StrEnum.
 #   호출부는 9줄 → 5줄이 되고 키 오타가 불가능해진다.
-#   ⚠️ **사건(event)은 발생 지점에 그대로 둔다.** 이벤트 이름이 거의 1:1 이라 복제가 아니고,
-#      한곳에 모으면 로그 모듈이 온 도메인을 알아야 한다. 모을 것은 형태뿐이다.
-#   ⚠️ payload 키까지 강제하지는 않는다 — 이벤트마다 실을 것이 다른데 공통 키를 강제하면
-#      안 쓰는 필드를 채우게 된다(없는 값을 지어내는 그 패턴이 또 생긴다).
+#   **사건(event)은 발생 지점에 그대로 둔다.** 이벤트 이름이 거의 1:1 이라 복제가 아니고,
+#   한곳에 모으면 로그 모듈이 온 도메인을 알아야 한다. 모을 것은 형태뿐이다.
+#   payload 키까지 강제하지는 않는다 — 이벤트마다 실을 것이 다른데 공통 키를 강제하면
+#   안 쓰는 필드를 채우게 된다(없는 값을 지어내는 그 패턴이 또 생긴다).
 #   은수 판단(2026-07-28): 방향은 합의, 착수는 다음으로.
 
 
@@ -76,9 +76,9 @@ class JsonFormatter(logging.Formatter):
             "payload": {"member_id": "u-3"}, # 도메인 값 (없으면 {})
         }})
 
-    ⚠ 라우터 핸들러 안에서 asyncio.create_task로 백그라운드 작업을 띄우면 현재
-      request_id contextvar가 그 task로 복사돼 요청 종료 후에도 로그에 남을 수 있다.
-      요청 수명과 분리된 task는 lifespan에서 띄우거나 request_id를 명시적으로 끊어라.
+    라우터 핸들러 안에서 asyncio.create_task로 백그라운드 작업을 띄우면 현재
+    request_id contextvar가 그 task로 복사돼 요청 종료 후에도 로그에 남을 수 있다.
+    요청 수명과 분리된 task는 lifespan에서 띄우거나 request_id를 명시적으로 끊어라.
     """
 
     def __init__(self, service: str = "tempio-server", env: str = "local") -> None:
@@ -212,11 +212,11 @@ class JsonFormatter(logging.Formatter):
 # Loki 스트림 라벨은 정확히 5종으로 고정한다(스펙 §11): service/level/logger/env/log_group.
 # 이 중 base(정적) 라벨은 service/env 2종 — parse_loki_labels가 만든다.
 # 나머지 3종(level/logger/log_group)은 record별로 emitter가 동적으로 붙인다.
-# ⚠ TEMPIO_LOKI_LABELS가 임의 라벨(region 등)이나 예약 라벨(level/logger/log_group/
-#   severity)을 덮어쓰지/추가하지 못하게 여기서 전부 무시한다. 이유: 라벨 스키마를
-#   5종으로 고정해야 카디널리티가 예측 가능하고, severity 같은 라이브러리 예약키가
-#   섞여 스트림이 갈라지는 걸 막는다. 부가 라벨(region 등)은 값 카디널리티를 키우고
-#   대시보드 쿼리 계약을 흔들기 때문에 정책상 버린다.
+# TEMPIO_LOKI_LABELS가 임의 라벨(region 등)이나 예약 라벨(level/logger/log_group/
+# severity)을 덮어쓰지/추가하지 못하게 여기서 전부 무시한다. 이유: 라벨 스키마를
+# 5종으로 고정해야 카디널리티가 예측 가능하고, severity 같은 라이브러리 예약키가
+# 섞여 스트림이 갈라지는 걸 막는다. 부가 라벨(region 등)은 값 카디널리티를 키우고
+# 대시보드 쿼리 계약을 흔들기 때문에 정책상 버린다.
 _BASE_LABEL_KEYS = frozenset({"service", "env"})
 
 

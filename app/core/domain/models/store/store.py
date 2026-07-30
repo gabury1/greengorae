@@ -40,7 +40,7 @@ class Store(BaseModel):
     #  전부 빈 값이다. 필드 제약으로 걸었다면 매장 셋 중 둘이 조회 불가였다.
     #  다시 재려면: `SELECT min(length(address)), max(length(address)) FROM stores;`)
     #
-    # ⚠️ 저장 제약과 아직 짝이 아니다 — DB 쪽에 대응하는 CHECK 가 없어 이 코드를 우회한
+    # 저장 제약과 아직 짝이 아니다 — DB 쪽에 대응하는 CHECK 가 없어 이 코드를 우회한
     # 쓰기는 여전히 범위 밖 값을 넣을 수 있다. 배선 전환으로 쓰기가 이 타입을 거치게 된 뒤
     # 마이그레이션으로 맞춘다.
     LENGTH_LIMITS: ClassVar[dict[str, tuple[int, int]]] = {
@@ -65,7 +65,7 @@ class Store(BaseModel):
     floor_area_m2: Optional[Decimal] = None  # 면적. 반올림 오차를 피하려 Decimal
     aircon_count: int = 0
 
-    # ⚠️ 영업시간이 두 벌로 존재한다 — 이 필드와 아래 `schedule.operating`.
+    # 영업시간이 두 벌로 존재한다 — 이 필드와 아래 `schedule.operating`.
     #
     #    **정본은 `schedule` 이다**(은수 결정 2026-07-30). 가르는 근거는 "무엇이 판정에
     #    쓰이는가"다 — 영업 중인가·특별일·공휴일 판정은 `store_schedule_service` 가
@@ -75,7 +75,7 @@ class Store(BaseModel):
     #    그래서 **사장님이 모바일에서 바꾼 영업시간은 제어에 반영되지 않는다.** 둘을 잇는
     #    코드가 없기 때문이다. 통합 전까지 두 벌인 사실을 숨기지 않는다.
     #
-    #    ⚠️ 지우지 않는다 — 모바일 설정 경로(`GET/PUT /mobile/settings`)가 아직 이 값을
+    #    지우지 않는다 — 모바일 설정 경로(`GET/PUT /mobile/settings`)가 아직 이 값을
     #    읽고 쓴다. 새 코드는 `schedule` 을 쓰고, 이 필드는 그 경로가 옮겨간 뒤에 걷는다.
     business_hours: Optional[dict[str, Any]] = None
 
@@ -134,7 +134,7 @@ class Store(BaseModel):
         값 규칙은 `change_profile` 과 같다 — 공백을 다듬고, 빈 값을 거부한다. 생성 경로만
         느슨하면 규칙을 어긴 매장이 태어나고, 그 뒤 수정하려 할 때마다 걸린다.
 
-        ⚠️ **지역만 예외로 생략할 수 있다.** 대시보드 생성 폼이 지역을 안 받아 실제로 빈 채로
+        **지역만 예외로 생략할 수 있다.** 대시보드 생성 폼이 지역을 안 받아 실제로 빈 채로
         태어난다("아직 안 채움"). 다만 한 번 채우면 `change_profile` 이 비우기를 막으므로
         되돌릴 수 없는 방향이다.
 

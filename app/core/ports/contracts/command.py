@@ -6,7 +6,7 @@ CommandEnvelope는 허브 단위 전송 묶음이다. build_ir_command 팩토리
 문자열 dict를 손으로 조립하지 못하게 막는다. 실제 전송·재시도·ACK 추적은 어댑터 몫이다.
 
 - payload 타입은 펌웨어와의 약속이다: power/swing은 JSON bool, mode/fan은 uint,
-  temp는 16~30 정수. ★값이 바뀌면 여기와 펌웨어(protocol.h)를 동시에 고쳐야 한다.
+  temp는 16~30 정수. 값이 바뀌면 여기와 펌웨어(protocol.h)를 동시에 고쳐야 한다.
 - IR 명령을 만들 땐 반드시 build_ir_command를 경유한다 — 직접 payload를 짜면
   문자열 "ON"이 펌웨어에서 falsy로 읽혀 명령이 통째로 씹힌다(TG-140).
 """
@@ -28,7 +28,7 @@ class Command(BaseModel):
     # 취급돼 실펌웨어에서 모든 명령이 OFF로 씹혔다. 매핑을 이 팩토리 한 곳에만 모아
     # 계약(bool/uint)을 고정하고, 자동·수동 두 호출부가 반드시 이걸 경유하게 한다.
 
-    # mode 문자열 → 펌웨어 uint 계약 (protocol.h:96). ★값 바뀌면 여기 + 펌웨어 동시 수정.
+    # mode 문자열 → 펌웨어 uint 계약 (protocol.h:96). 값 바뀌면 여기 + 펌웨어 동시 수정.
     _IR_MODE_MAP: ClassVar[dict[str, int]] = {
         "AUTO": 0,  # 자동
         "COOL": 1,  # 냉방
@@ -36,7 +36,7 @@ class Command(BaseModel):
         "DRY": 3,  # 제습
         "FAN": 4,  # 송풍
     }
-    # fan 문자열 → 펌웨어 uint 계약 (protocol.h:97). ★값 바뀌면 여기 + 펌웨어 동시 수정.
+    # fan 문자열 → 펌웨어 uint 계약 (protocol.h:97). 값 바뀌면 여기 + 펌웨어 동시 수정.
     # 키는 수동 usecase ALLOWED_FAN의 실제 값("MEDIUM")과 일치시킨다(오타/불일치 방지).
     _IR_FAN_MAP: ClassVar[dict[str, int]] = {
         "AUTO": 0,  # 자동

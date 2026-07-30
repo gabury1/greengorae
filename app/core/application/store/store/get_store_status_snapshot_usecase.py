@@ -119,7 +119,7 @@ class GetStoreStatusSnapshotUsecase:
         # FIXME(이름 붙이기): 5분·15분이 이름 없는 매직넘버로 박혀 있다.
         #   ZONE_READING_STALE_AFTER(10분)와 뜻이 다른 임계인데 이름은 하나뿐이라,
         #   읽는 사람이 셋을 같은 값으로 착각하고 한 곳만 고칠 수 있다.
-        #   ⚠️ 도메인으로 올리지 마라 — 이건 "지연 배너를 언제 띄우나"라는 화면 규칙이고
+        #   도메인으로 올리지 마라 — 이건 "지연 배너를 언제 띄우나"라는 화면 규칙이고
         #   소비처가 mobile_response.py(DTO) 하나뿐이다. 여기 남기되 이름만 준다.
         if age_seconds <= 5 * 60:
             status = "fresh"

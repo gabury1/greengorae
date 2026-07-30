@@ -712,7 +712,7 @@ class PostgresStoreRepository(StoreRepository):
         #   지금 안 터지는 건 제어가 기동하지 않아(main.py:76) 중지 요청의
         #   만료가 실제 냉방 동작으로 이어지지 않기 때문이다 — 제어를 켜는 순간
         #   "사장님이 누른 중지가 언제 풀리는가"가 곧바로 체감된다.
-        #   ⚠️ 착수 전 제품 확인 필요(왜 N분인가) — 미해결로 남긴다.
+        #   착수 전 제품 확인 필요(왜 N분인가) — 미해결로 남긴다.
         latest_pause = (
             select(comfort_feedback.c.created_at)
             .where(

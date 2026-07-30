@@ -76,8 +76,8 @@ async def lifespan(app: FastAPI):
             raise RuntimeError("Failed to connect to MQTT broker after 10 attempts")
 
         # 백그라운드 task 기동: MQTT 구독(센서/ACK 수신)
-        #   ★ 이 task는 lifespan 컨텍스트에서 생성되므로 request_id contextvar가 None이다
-        #     (라우터 핸들러 안에서 create_task하면 request_id가 누출될 수 있음 — 그건 피할 것).
+        #   이 task는 lifespan 컨텍스트에서 생성되므로 request_id contextvar가 None이다
+        #   (라우터 핸들러 안에서 create_task하면 request_id가 누출될 수 있음 — 그건 피할 것).
         sub_task = asyncio.create_task(container.subscriber.run())
         # 자동제어는 운영 안전 조치로 코드 레벨에서 기동하지 않는다.
         # 환경변수 오설정만으로 다시 켜지지 않도록 scheduler task 생성 경로를 제거했다.

@@ -3,7 +3,7 @@
 - FK: `*.store_id → stores.id`는 `orm/store.py`, `*.aircon_id → aircons.id`는 `orm/device.py`가
   매핑한다 — 크로스파일이지만 같은 `Base.metadata`를 공유해 해소된다(패키지 `__init__`이 전
   서브모듈을 import하므로 어느 모듈만 import해도 등록 순서가 보장된다).
-- 🚨 **JSONB 컬럼(`ControlPolicyRow.parameters`·`DeviceCommandRow.payload`)에
+- **JSONB 컬럼(`ControlPolicyRow.parameters`·`DeviceCommandRow.payload`)에
   `MutableDict.as_mutable(...)`을
   쓰지 않는다 — 값 전체를 재할당하는 것을 전제한다.**
   즉 `obj.payload["k"] = v` 같은 **in-place 변경은 dirty로 잡히지 않아 UPDATE가 발행되지 않는다.**

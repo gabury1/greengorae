@@ -44,9 +44,9 @@ class PostgresSchemaReadiness:
         # 컨테이너가 소유한다(부품 공통 규칙 §② 조립하기 전에 — Container).
         # 여기서 엔진을 새로 만들면 test_orm_conventions.py의
         # test_create_engine_only_in_container 래칫이 잡는다.
-        # ⚠️ 이 주석에 그 함수명을 여는괄호까지 붙여 쓰지 마라 — 래칫이 adapters/
-        #    안에서 그 문자열을 줄 단위로 스캔하므로 주석도 위반으로 센다.
-        #    (이 경고를 처음 쓸 때 예시를 그대로 적었다가 실제로 걸렸다.)
+        # 이 주석에 그 함수명을 여는괄호까지 붙여 쓰지 마라 — 래칫이 adapters/
+        # 안에서 그 문자열을 줄 단위로 스캔하므로 주석도 위반으로 센다.
+        # (이 경고를 처음 쓸 때 예시를 그대로 적었다가 실제로 걸렸다.)
         self.engine = engine
 
     def verify_ready(self) -> None:

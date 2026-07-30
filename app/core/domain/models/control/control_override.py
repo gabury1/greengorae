@@ -8,7 +8,7 @@
 
 - 지키는 불변식은 둘이다: effective_from/effective_until 타임존 필수, setpoint 종류의
   payload.target_temp_c 필수.
-- ⚠️ 방벽 겹 수가 규칙마다 다르다. `kind`·`status`는 DB CHECK가 따로 있어 2겹이지만
+- 방벽 겹 수가 규칙마다 다르다. `kind`·`status`는 DB CHECK가 따로 있어 2겹이지만
   (`ck_control_overrides_kind`·`_status`), **타임존 필수는 DB가 안 막는다** — 그
   규칙만은 여기가 유일한 겹이다. naive datetime을 흘리면 제어가 오발동한다.
 """

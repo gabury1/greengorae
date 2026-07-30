@@ -18,7 +18,7 @@
   `SensorReadingRow`의 `PrimaryKeyConstraint`)은 이 규약보다 우선한다 — `pk`/`fk`/`uq`/`ix`
   템플릿에 `%(constraint_name)s` 토큰이 없어야 그렇다. alembic autogenerate가 PK/FK
   이름을 존재하지 않는 이름으로 잘못 알고 `op.drop_constraint`를 뱉는 사고를 막는다.
-- 🚨 **`ck` 키를 넣지 않는다.** `%(constraint_name)s` 토큰이 들어간 템플릿은 SQLAlchemy가
+- **`ck` 키를 넣지 않는다.** `%(constraint_name)s` 토큰이 들어간 템플릿은 SQLAlchemy가
   이미 있는 `name=`을 "덮어쓰기 방지 대상"이 아니라 "조합 재료"로 취급해
   `ck_aircons_rated_kw` 같은 기존 완성 이름을 `ck_aircons_ck_aircons_rated_kw`로
   이중 접두해버린다(shadow DB 대조로 실측 확인). 이 레포의 `CheckConstraint`는 전부

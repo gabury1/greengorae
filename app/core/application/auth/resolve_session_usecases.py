@@ -71,7 +71,7 @@ class ResolveMobileSessionUsecase:
       노출 범위는 대시보드 라우트 39개 전부 — GET 17 / POST 10 / PATCH 4 / PUT 2 /
       DELETE 6 이고, 그중 `POST /dashboard/stores/{id}/commands` 는 실매장 에어컨에
       IR 명령을 쏜다.
-      ⚠️ 단순히 끄면 대시보드가 멈춘다 — 운영에 `SUPABASE_*` 환경변수가 0개라
+      단순히 끄면 대시보드가 멈춘다 — 운영에 `SUPABASE_*` 환경변수가 0개라
       `not_configured_dashboard_token_verifier` 가 물려 있고, 이 우회가 대시보드를
       돌아가게 하는 유일한 장치다. `~/.claude/skills/ac-control` 도 "무인증(2026-07 현재)"
       을 전제로 쓰고 있다.

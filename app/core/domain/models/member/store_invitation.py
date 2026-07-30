@@ -11,14 +11,14 @@
 - **만료 시각 정각은 만료로 친다**(`<=`). `RefreshToken` 과 같은 경계다 — 경계에서 유효하다고
   보면 발급·검증의 시계가 조금만 어긋나도 이미 죽은 키가 통과한다. (2026-07-30 이전에는 `<` 라
   정각이 유효했고, 그 기준은 `member_service.ensure_invitation_not_expired` 와 함께 옮겼다.)
-- ⚠️ **"매장×역할당 열린 초대는 하나"는 여기서 지지 않는다.** 여러 행에 걸친 제약이라 한
+- **"매장×역할당 열린 초대는 하나"는 여기서 지지 않는다.** 여러 행에 걸친 제약이라 한
   인스턴스로 판정할 수 없고, 저장소의 부분 UNIQUE(`uq_store_invitations_open_per_store_role`,
   `WHERE used_at is null and revoked_at is null`)가 지킨다.
-- ⚠️ **"이 매장이 초대를 낼 수 있는가"·"이 회원이 초대를 쓸 수 있는가"도 여기가 아니다.**
+- **"이 매장이 초대를 낼 수 있는가"·"이 회원이 초대를 쓸 수 있는가"도 여기가 아니다.**
   매장·회원 엔티티에 걸친 판정이라 `domain/services/member_service.py` 가 진다. 소비 경로는
   이 셋을 순서대로 건다 — 여기 셋(한 행) → 매장 상태 → 회원 상태.
 - `code_hash` 는 들고만 있고 판정하지 않는다. 키 대조는 저장소가 유니크 인덱스로 한다.
-- ⚠️ 저장 매핑(`StoreInvitationRow`)과 짝이다. `invite_role` 어휘는
+- 저장 매핑(`StoreInvitationRow`)과 짝이다. `invite_role` 어휘는
   `ck_store_invitations_invite_role` CheckConstraint 와 같은 목록을 들고 있다.
 """
 

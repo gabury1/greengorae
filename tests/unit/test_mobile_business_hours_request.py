@@ -5,7 +5,7 @@
    라우터는 `request.weekly`/`request.overrides`(= pydantic 모델)를 그대로 넘기므로
    프로덕션 요청 하나가 `_model_to_dict`의 **두 분기를 다 탄다** — 실측 `model 3 / dict 7`.
    `model_dump()`가 재귀 덤프라 최상위만 모델이고 그 아래 요일·override 값은 이미 plain
-   dict이기 때문이다. ⚠️ **`return dict(value)` 분기를 "테스트 전용"으로 오해해 지우지 마라.**
+   dict이기 때문이다. **`return dict(value)` 분기를 "테스트 전용"으로 오해해 지우지 마라.**
    유스케이스 단위 테스트(test_mobile_business_hours.py)는 dict로만 부르니 `model_dump`
    분기를 못 덮는다 — **그 분기를 덮는 건 이 파일의 seam 테스트가 유일하다.**
 

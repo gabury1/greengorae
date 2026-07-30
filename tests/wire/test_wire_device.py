@@ -88,7 +88,7 @@ def test_wire_device_reports(wire_app, client):
 
 
 def test_wire_device_send_command_json_is_rejected(wire_app, client):
-    """⚠️ 이 엔드포인트는 **성공 응답에 도달할 수 없다** — 스냅샷할 수 있는 건 실패뿐이다.
+    """이 엔드포인트는 **성공 응답에 도달할 수 없다** — 스냅샷할 수 있는 건 실패뿐이다.
 
     라우터 시그니처가 `commands: list`(bare list, BaseModel 아님)라서 FastAPI가 이걸
     JSON body가 아니라 **multipart/form-data 필드**로 해석한다(openapi.json의

@@ -338,21 +338,21 @@ class PostgresDeviceRepository(DeviceRepository):
         #   지금 안 터지는 이유: aircon_zone_influence를 읽거나 쓰는 앱 코드가 0건이라
         #   (ORM 엔티티도 없다) 행이 생기지 않는다. TG-159 존 영향도 기능이 착지해
         #   행이 쌓이는 순간, 그 에어컨 삭제가 IntegrityError → 500이 된다.
-        #   ⚠️ 위 docstring이 "왜 이 4개를 여기서 지워야 하는지"를 성실히 논증하는 바람에
+        #   위 docstring이 "왜 이 4개를 여기서 지워야 하는지"를 성실히 논증하는 바람에
         #   "이 목록이 완전한가"라는 질문이 가려졌다. 개별 서술은 전부 참인데 집합이 불완전했다.
         #
-        # ✅ 해소(작업 M-3, 2026-07-27): 위 FIXME 자체가 이제 낡았다 — 목록은 완전하다.
-        #   aircon_zone_influence 테이블이 20260714_0001_drop_qp_state_tables.py 로
-        #   DROP 됐다(qp 상태저장 테이블 3개 철거). 그래서 aircons.id 를 참조하는
-        #   live FK 는 6개가 아니라 5개다. 실측(pg_constraint, head 적용 DB):
-        #     nodes                          ← usecase 가 unpair_all 로 선해제
-        #     control_policies               ┐ 여기서 지우는 2개
-        #     device_commands                ┘
-        #   (dashboard_ac_control_requests 는 20260727_0002 에서 테이블째 걷혔다 —
-        #    live FK 는 이제 4개다.)
-        #   TG-159 존 영향도 기능이 되살아나면 그때 다시 세야 한다.
-        #   원문은 지우지 않는다 — "왜 그때 불완전하다고 판단했는지"가 사라지면
-        #   같은 질문을 또 하게 된다.
+        # 해소(작업 M-3, 2026-07-27): 위 FIXME 자체가 이제 낡았다 — 목록은 완전하다.
+        # aircon_zone_influence 테이블이 20260714_0001_drop_qp_state_tables.py 로
+        # DROP 됐다(qp 상태저장 테이블 3개 철거). 그래서 aircons.id 를 참조하는
+        # live FK 는 6개가 아니라 5개다. 실측(pg_constraint, head 적용 DB):
+        # nodes                          ← usecase 가 unpair_all 로 선해제
+        # control_policies               ┐ 여기서 지우는 2개
+        # device_commands                ┘
+        # (dashboard_ac_control_requests 는 20260727_0002 에서 테이블째 걷혔다 —
+        # live FK 는 이제 4개다.)
+        # TG-159 존 영향도 기능이 되살아나면 그때 다시 세야 한다.
+        # 원문은 지우지 않는다 — "왜 그때 불완전하다고 판단했는지"가 사라지면
+        # 같은 질문을 또 하게 된다.
         aircons = AirconRow.__table__
         commands = DeviceCommandRow.__table__
         policies = ControlPolicyRow.__table__

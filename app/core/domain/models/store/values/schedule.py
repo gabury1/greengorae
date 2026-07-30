@@ -59,12 +59,12 @@ def _parse_iso_date(s: str) -> date_type:
     #                            · strip_past_special_days(>=)
     #   ~~control_phase_service — _today_intervals(==)~~
     #     → 2026-07-27 삭제됨(작업 L, 죽은 control 규칙엔진 11파일 철거). 소비처에서 빠진다.
-    #     ⚠️ 위 store_schedule_service 세 함수도 지금은 프로덕션 호출자가 0이다
-    #        (유일 호출자 ManageOverrideUsecase가 작업 R로 철거 — 상세는
-    #         postgres_store_repository.py의 save_store_schedule 주석).
-    #        그래도 이 검증을 완화하지 마라 — 아래 ⚠️가 말하는 오판이 바로 그것이다.
-    # ⚠️ compute_setpoint_until이 렌즈 J 「증상 A」의 도달 가능한 500을 만든 함수다.
-    #    목록에서 빠뜨리면 "소비처 사라졌으니 이 검증 완화해도 된다"는 오판을 부른다.
+    #     위 store_schedule_service 세 함수도 지금은 프로덕션 호출자가 0이다
+    #     (유일 호출자 ManageOverrideUsecase가 작업 R로 철거 — 상세는
+    #     postgres_store_repository.py의 save_store_schedule 주석).
+    #        그래도 이 검증을 완화하지 마라 — 아래 가 말하는 오판이 바로 그것이다.
+    # compute_setpoint_until이 렌즈 J 「증상 A」의 도달 가능한 500을 만든 함수다.
+    # 목록에서 빠뜨리면 "소비처 사라졌으니 이 검증 완화해도 된다"는 오판을 부른다.
     if parsed.isoformat() != s:
         raise ValueError(f"날짜 포맷 오류: {s!r} (YYYY-MM-DD 이어야 함)")
     return parsed
@@ -172,7 +172,7 @@ class TemperatureSchedule(BaseModel):
 #      overrides[] 구조에 요일은 문자열 키, 검증은 UpdateStoreBusinessHoursUsecase가 손으로 한다.
 #   표현이 다르고(요일 정수 vs 문자열 키, special_days vs overrides) 둘을 변환·동기화하는
 #   코드는 0건이라, 같은 매장의 영업시간이 두 값으로 갈린 채 서로를 모른다.
-#   ⚠️ 지금 발현되지 않는 이유는 자동제어 루프가 코드에서 삭제된 상태라는 것뿐이다(TG-222,
+#   지금 발현되지 않는 이유는 자동제어 루프가 코드에서 삭제된 상태라는 것뿐이다(TG-222,
 #   app/main.py) — **루프가 되살아나면 ②로 들어온 변경을 못 본 채 ①로 판정한다.** 사장님이
 #   모바일에서 영업시간을 바꿔도 제어는 옛 값으로 돈다는 뜻이다.
 #   상세: docs/superpowers/specs/2026-07-11-rule-based-auto-control-design.md (§14 비범위 — 별도 PR)

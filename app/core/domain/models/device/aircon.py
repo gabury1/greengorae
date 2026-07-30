@@ -2,7 +2,7 @@
 
 매장에 설치된 에어컨 유닛. 식별자로 추적되고 가동 상태가 전이하므로 엔티티다.
 
-⚠️ **DTO 없이 응답으로 나간다** — `dashboard_router` 가 `AirconWithNodesView` 로 그대로
+**DTO 없이 응답으로 나간다** — `dashboard_router` 가 `AirconWithNodesView` 로 그대로
 싣는다. 필드를 더하는 것은 안전하지만 이름 변경·삭제는 API 파괴다(격자 §2).
 """
 
@@ -25,7 +25,7 @@ class Aircon(BaseModel):
     # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
     model_config = ConfigDict(validate_default=True, validate_assignment=True)
 
-    # ⚠️ 정본은 `change_*` 시그니처다. 이 둘은 아직 엔티티를 안 거치는 두 곳이 읽어서
+    # 정본은 `change_*` 시그니처다. 이 둘은 아직 엔티티를 안 거치는 두 곳이 읽어서
     # 남아 있고, 걷는 시점도 서로 다르다 — 저장소(SET 컬럼)는 배선하면 끝나지만,
     # 인바운드 DTO(explicit-null 거르기)는 응답이 422→400 으로 바뀌는 계약 변경이다.
     MUTABLE_FIELDS: ClassVar[tuple[str, ...]] = ("name", "brand", "model", "install_location")
@@ -91,7 +91,7 @@ class Aircon(BaseModel):
         값 규칙은 `change_*` 와 같은 자리를 쓴다 — 생성만 느슨하면 규칙을 어긴 에어컨이
         태어나고 그 뒤 수정할 때마다 걸린다. 식별자는 여기서 만든다.
 
-        ⚠️ 매장 실재·이름 중복은 묻지 않는다 — 조회가 필요하거나 여러 행에 걸친다.
+        매장 실재·이름 중복은 묻지 않는다 — 조회가 필요하거나 여러 행에 걸친다.
 
         Raises:
             AppException: 이름·브랜드가 공백뿐이면 AIRCON_PROFILE_FIELD_EMPTY,
@@ -118,7 +118,7 @@ class Aircon(BaseModel):
     def is_operable(self) -> bool:
         """가동 대상인가.
 
-        ⚠️ 흩어진 `.status == "ACTIVE"` 리터럴(격자 §4)은 전부 SQL WHERE 라 이것으로
+        흩어진 `.status == "ACTIVE"` 리터럴(격자 §4)은 전부 SQL WHERE 라 이것으로
         대체할 수 없다. 파이썬 쪽 판정이 생길 때 갈 자리를 미리 둔 것이다.
         """
         return self.status is AirconStatus.ACTIVE

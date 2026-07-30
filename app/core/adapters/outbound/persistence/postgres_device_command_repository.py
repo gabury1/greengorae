@@ -63,7 +63,7 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
             # 받으므로, 전송 마킹 전에 ACK 가 먼저 도착하면 `sent_at` 이 NULL 인 채 ACKED 가
             # 되어 `ck_device_commands_sent_at` 위반 → 500 이었다. 확인이 왔다는 것 자체가
             # 나갔다는 증거이므로 그 시각을 전송 시각으로 삼는다.
-            # ⚠️ 같은 규칙을 `DeviceCommand.mark_acked` 가 이미 진다 — 배선 전환으로 이 경로가
+            # 같은 규칙을 `DeviceCommand.mark_acked` 가 이미 진다 — 배선 전환으로 이 경로가
             # 엔티티를 거치게 되면 여기 분기는 사라진다.
             values["sent_at"] = func.coalesce(device_commands.c.sent_at, func.now())
         if error_message is not None:

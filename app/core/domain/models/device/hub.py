@@ -3,7 +3,7 @@
 현장 게이트웨이. 소속 노드들을 물고 서버와 통신하는 물리 허브다. 식별자로 추적되고
 연결 상태·매장 귀속이 전이하므로 엔티티다.
 
-⚠️ **DTO 없이 응답으로 나간다** — `dashboard_router` 가 `Hub`·`list[Hub]`·
+**DTO 없이 응답으로 나간다** — `dashboard_router` 가 `Hub`·`list[Hub]`·
 `HubWithNodesView` 를 그대로 싣는다. 필드를 더하는 것은 안전하지만 이름 변경·삭제는
 API 파괴다(격자 §2).
 """
@@ -101,7 +101,7 @@ class Hub(ReportingDevice, BaseModel):
 
         남의 매장 허브인지는 조회가 이미 걸렀고, 여기서 다시 거부하면 재시도가 500 이 된다.
 
-        ⚠️ 하위 노드↔에어컨 매핑을 먼저 끊는 것은 여러 엔티티에 걸쳐 서비스 몫이다.
+        하위 노드↔에어컨 매핑을 먼저 끊는 것은 여러 엔티티에 걸쳐 서비스 몫이다.
         """
         self.store_id = None
         self.updated_at = now

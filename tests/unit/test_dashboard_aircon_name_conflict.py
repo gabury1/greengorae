@@ -151,7 +151,7 @@ def test_create_aircon_twice_with_same_name_returns_409_envelope():
     # 두 저장소에 같은 팩토리를 넘기지만, 공유되는 상태는 INSERT dedup(factory.inserted)뿐이다.
     # 매장 조회는 fake가 "from stores"를 보고 무조건 존재(row=(1,))로 답하므로 팩토리 상태와 무관하다
     # — 이 테스트가 재려는 건 이름 중복 409지 매장 존재 검증이 아니라서 그렇게 뒀다.
-    # ⚠️ STORE_NOT_FOUND 404를 재려면 이 fake로는 안 된다. 매장 부재를 표현할 수 있는 fake가 따로 필요하다.
+    # STORE_NOT_FOUND 404를 재려면 이 fake로는 안 된다. 매장 부재를 표현할 수 있는 fake가 따로 필요하다.
     session_factory = FakeUniqueAirconSessionFactory()
     repo = PostgresDeviceRepository(session_factory)
     store_repo = PostgresStoreRepository(session_factory)

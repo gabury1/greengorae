@@ -144,7 +144,7 @@ class _LokiQueueHandler(QueueHandler):
         self.dropped = 0
 
     def prepare(self, record: logging.LogRecord) -> logging.LogRecord:
-        # ★ 앱 스레드에서 실행됨 — contextvar/exc_info가 아직 살아있는 유일한 시점.
+        # 앱 스레드에서 실행됨 — contextvar/exc_info가 아직 살아있는 유일한 시점.
         # request_id를 record에 고정(리스너 스레드는 get_request_id()가 None).
         # 이미 박혀있으면(상위 handler가 세팅) 덮지 않는다.
         if getattr(record, "request_id", None) is None:
