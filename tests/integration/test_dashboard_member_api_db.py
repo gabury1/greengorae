@@ -527,10 +527,7 @@ def test_active_member_can_be_added_to_second_store(db_client):
         active_store_ids = {
             str(row[0])
             for row in conn.execute(
-                text(
-                    "select store_id from memberships "
-                    "where member_id = :member_id and status = 'active'"
-                ),
+                text("select store_id from memberships where member_id = :member_id and status = 'active'"),
                 {"member_id": MANAGER_ID},
             )
         }

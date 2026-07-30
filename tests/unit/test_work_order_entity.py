@@ -49,16 +49,24 @@ class TestSchedule:
     def test_설치자_이름이_공백뿐이면_거부한다(self):
         with pytest.raises(AppException) as exc:
             WorkOrder.schedule(
-                store_id=STORE_ID, installer_name="   ", installer_phone=None,
-                scheduled_date=date(2026, 8, 1), note=None, now=NOW,
+                store_id=STORE_ID,
+                installer_name="   ",
+                installer_phone=None,
+                scheduled_date=date(2026, 8, 1),
+                note=None,
+                now=NOW,
             )
         assert exc.value.error_code is OpsErrorCode.WORK_ORDER_FIELD_INVALID
 
     def test_설치자_이름_상한을_넘으면_거부한다(self):
         with pytest.raises(AppException) as exc:
             WorkOrder.schedule(
-                store_id=STORE_ID, installer_name="가" * 101, installer_phone=None,
-                scheduled_date=date(2026, 8, 1), note=None, now=NOW,
+                store_id=STORE_ID,
+                installer_name="가" * 101,
+                installer_phone=None,
+                scheduled_date=date(2026, 8, 1),
+                note=None,
+                now=NOW,
             )
         assert exc.value.error_code is OpsErrorCode.WORK_ORDER_FIELD_INVALID
 
@@ -69,15 +77,23 @@ class TestSchedule:
     def test_전화번호_상한을_넘으면_거부한다(self):
         with pytest.raises(AppException):
             WorkOrder.schedule(
-                store_id=STORE_ID, installer_name="김설치", installer_phone="0" * 33,
-                scheduled_date=date(2026, 8, 1), note=None, now=NOW,
+                store_id=STORE_ID,
+                installer_name="김설치",
+                installer_phone="0" * 33,
+                scheduled_date=date(2026, 8, 1),
+                note=None,
+                now=NOW,
             )
 
     def test_메모_상한을_넘으면_거부한다(self):
         with pytest.raises(AppException):
             WorkOrder.schedule(
-                store_id=STORE_ID, installer_name="김설치", installer_phone=None,
-                scheduled_date=date(2026, 8, 1), note="가" * 501, now=NOW,
+                store_id=STORE_ID,
+                installer_name="김설치",
+                installer_phone=None,
+                scheduled_date=date(2026, 8, 1),
+                note="가" * 501,
+                now=NOW,
             )
 
 

@@ -62,16 +62,24 @@ class TestRegister:
     def test_공백뿐인_이름을_거부한다(self):
         with pytest.raises(AppException) as exc:
             Aircon.register(
-                store_id=STORE_ID, name="   ", brand="TCL",
-                protocol="TCL112AC", rated_kw=Decimal("2.5"), now=NOW,
+                store_id=STORE_ID,
+                name="   ",
+                brand="TCL",
+                protocol="TCL112AC",
+                rated_kw=Decimal("2.5"),
+                now=NOW,
             )
         assert exc.value.error_code is DeviceErrorCode.AIRCON_PROFILE_FIELD_EMPTY
 
     def test_너무_긴_이름을_거부한다(self):
         with pytest.raises(AppException) as exc:
             Aircon.register(
-                store_id=STORE_ID, name="가" * 101, brand="TCL",
-                protocol="TCL112AC", rated_kw=Decimal("2.5"), now=NOW,
+                store_id=STORE_ID,
+                name="가" * 101,
+                brand="TCL",
+                protocol="TCL112AC",
+                rated_kw=Decimal("2.5"),
+                now=NOW,
             )
         assert exc.value.error_code is DeviceErrorCode.AIRCON_PROFILE_FIELD_TOO_LONG
 
@@ -79,8 +87,12 @@ class TestRegister:
         for bad in (Decimal("0"), Decimal("-1")):
             with pytest.raises(AppException) as exc:
                 Aircon.register(
-                    store_id=STORE_ID, name="홀", brand="TCL",
-                    protocol="TCL112AC", rated_kw=bad, now=NOW,
+                    store_id=STORE_ID,
+                    name="홀",
+                    brand="TCL",
+                    protocol="TCL112AC",
+                    rated_kw=bad,
+                    now=NOW,
                 )
             assert exc.value.error_code is DeviceErrorCode.AIRCON_RATED_KW_INVALID
 
@@ -90,8 +102,12 @@ class TestRegister:
         # 부족하다 — DB 가 보는 값으로 재야 한다.
         with pytest.raises(AppException) as exc:
             Aircon.register(
-                store_id=STORE_ID, name="홀", brand="TCL",
-                protocol="TCL112AC", rated_kw=Decimal("0.004"), now=NOW,
+                store_id=STORE_ID,
+                name="홀",
+                brand="TCL",
+                protocol="TCL112AC",
+                rated_kw=Decimal("0.004"),
+                now=NOW,
             )
         assert exc.value.error_code is DeviceErrorCode.AIRCON_RATED_KW_INVALID
 
@@ -99,16 +115,24 @@ class TestRegister:
         # numeric(10,2) 는 10^8 이상을 담지 못한다(numeric field overflow).
         with pytest.raises(AppException) as exc:
             Aircon.register(
-                store_id=STORE_ID, name="홀", brand="TCL",
-                protocol="TCL112AC", rated_kw=Decimal("100000000"), now=NOW,
+                store_id=STORE_ID,
+                name="홀",
+                brand="TCL",
+                protocol="TCL112AC",
+                rated_kw=Decimal("100000000"),
+                now=NOW,
             )
         assert exc.value.error_code is DeviceErrorCode.AIRCON_RATED_KW_INVALID
 
     def test_저장_가능한_경계는_통과한다(self):
         for ok in (Decimal("0.01"), Decimal("99999999.99")):
             Aircon.register(
-                store_id=STORE_ID, name="홀", brand="TCL",
-                protocol="TCL112AC", rated_kw=ok, now=NOW,
+                store_id=STORE_ID,
+                name="홀",
+                brand="TCL",
+                protocol="TCL112AC",
+                rated_kw=ok,
+                now=NOW,
             )
 
     def test_선택_항목은_생략할_수_있다(self):
@@ -118,8 +142,13 @@ class TestRegister:
     def test_선택_항목이_공백뿐이면_모름으로_둔다(self):
         # FE 가 trim() || null 로 보내는 것과 뜻을 맞춘다.
         aircon = Aircon.register(
-            store_id=STORE_ID, name="홀", brand="TCL", protocol="TCL112AC",
-            rated_kw=Decimal("2.5"), now=NOW, model="   ",
+            store_id=STORE_ID,
+            name="홀",
+            brand="TCL",
+            protocol="TCL112AC",
+            rated_kw=Decimal("2.5"),
+            now=NOW,
+            model="   ",
         )
         assert aircon.model is None
 
@@ -129,8 +158,12 @@ class TestProtocol:
         # 지금까지 아무도 안 걸어서 프로덕션에 쓰레기가 들어갔다.
         with pytest.raises(AppException) as exc:
             Aircon.register(
-                store_id=STORE_ID, name="홀", brand="TCL",
-                protocol="TCL112AC123231312123", rated_kw=Decimal("2.5"), now=NOW,
+                store_id=STORE_ID,
+                name="홀",
+                brand="TCL",
+                protocol="TCL112AC123231312123",
+                rated_kw=Decimal("2.5"),
+                now=NOW,
             )
         assert exc.value.error_code is DeviceErrorCode.UNSUPPORTED_PROTOCOL
 

@@ -119,7 +119,8 @@ def _build_client(member_id):
     register_error_handlers(app)
     app.include_router(dashboard_router, prefix="/api/v1")
     app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
-        member_id=str(member_id), email="ops@example.com",
+        member_id=str(member_id),
+        email="ops@example.com",
         is_platform_admin=True,
     )
     app.dependency_overrides[get_create_store_invitation_usecase] = lambda: usecase
@@ -665,10 +666,7 @@ def test_i13_member_with_active_store_can_join_another_store(engine):
         active_store_ids = {
             str(row[0])
             for row in conn.execute(
-                text(
-                    "select store_id from memberships "
-                    "where member_id = :m and status = 'active'"
-                ),
+                text("select store_id from memberships where member_id = :m and status = 'active'"),
                 {"m": _OWNER_MEMBER_ID},
             )
         }
