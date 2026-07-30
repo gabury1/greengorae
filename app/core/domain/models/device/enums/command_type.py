@@ -2,7 +2,7 @@
 
 `device_commands.command_type` 컬럼이 담는 값의 정본.
 
-🔴 **MQTT 로 나가는 `Command.type` 과 다른 어휘다.** 겹쳐 보이지만 변경 이유가 다르다 —
+**MQTT 로 나가는 `Command.type` 과 다른 어휘다.** 겹쳐 보이지만 변경 이유가 다르다 —
 저쪽은 펌웨어와의 약속이라 펌웨어가 바뀌면 바뀌고(`ports/contracts/command.py`), 이쪽은
 "무엇을 기록할지"라 우리가 정한다. 실제로 값이 어긋나 있다: MQTT 쪽에는 `SET_PROTOCOL` 이
 있는데 여기엔 없고, MQTT 의 `RESET` 은 여기서 `RESET_NODE` 다. 합치면 한쪽이 바뀔 때 다른

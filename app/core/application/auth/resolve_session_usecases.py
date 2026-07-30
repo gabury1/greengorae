@@ -61,7 +61,7 @@ class ResolveMobileSessionUsecase:
     현재는 충분하나 추후 수정 요함.
     FIXME : google 등 하드코딩 제거
 
-    🔴 TODO(대시보드 API 무인증 노출) — 정식 오픈 전에 반드시 닫는다.
+    TODO(대시보드 API 무인증 노출) — 정식 오픈 전에 반드시 닫는다.
       아래 `dev_mode` 분기는 **토큰 검증을 통째로 건너뛴다.** 그런데 운영 컨테이너
       (EC2 15.164.32.197)에 `TEMPIO_ENABLE_DEV_DASHBOARD_AUTH=true` 와
       `TEMPIO_ENVIRONMENT=local` 이 함께 들어가 있어, 아래 fail-fast 가드

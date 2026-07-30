@@ -14,7 +14,7 @@
 ⚠️ **짝 — 한쪽을 고치면 다른 쪽도 따라가야 한다.**
 
     파이썬  Hub/Node.effective_status(now)   이미 세운 엔티티에게 묻는다
-    SQL     소유자 없음 🔴                    `postgres_store_repository` 의 매장 목록
+    SQL     소유자 없음                    `postgres_store_repository` 의 매장 목록
                                              집계가 같은 판정을 CASE 로 직접 적는다.
                                              임계·기준시각·coalesce 폴백까지 대응하는데
                                              **그쪽은 DB 시계를 쓴다.**
@@ -104,7 +104,7 @@ class ReportingDevice:
     ) -> DeviceStatus | str:
         """**표시용** 상태를 낸다. 저장값은 건드리지 않는다.
 
-        🔴 이 결과를 `status` 에 담으면 안 된다 — 그 엔티티를 쓰기에 재사용하는 순간
+        이 결과를 `status` 에 담으면 안 된다 — 그 엔티티를 쓰기에 재사용하는 순간
         `OFFLINE` 이 DB 로 되돌아 써진다(격자 G-4). **물어보되 담지 않는다.**
 
         Args:

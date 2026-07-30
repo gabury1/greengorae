@@ -33,7 +33,7 @@ class Aircon(BaseModel):
 
     # 사용자 입력 필드의 길이 범위 (최소, 최대).
     #
-    # 🔴 **필드 제약이 아니라 쓰기 경로 검사다.** 필드에 걸면 저장소 복원 경로에도 걸려
+    # **필드 제약이 아니라 쓰기 경로 검사다.** 필드에 걸면 저장소 복원 경로에도 걸려
     # 상한 밖 옛 행 하나가 그 에어컨 조회를 통째로 터뜨린다. 저장 컬럼이 `text` 라 DB 쪽
     # 짝도 없다 — 배선 전환 뒤 마이그레이션으로 맞춘다.
     #
@@ -46,7 +46,7 @@ class Aircon(BaseModel):
         "install_location": (1, 200),
     }
 
-    # 🔴 `> 0` 이 아니라 범위인 이유: 저장 컬럼이 `numeric(10, 2)` 라 CHECK 가 **반올림 뒤**
+    # `> 0` 이 아니라 범위인 이유: 저장 컬럼이 `numeric(10, 2)` 라 CHECK 가 **반올림 뒤**
     # 값에 걸린다. `0.004` 는 파이썬에서 양수지만 `0.00` 으로 저장돼 위반이고, `10^8` 이상은
     # overflow 다. (실측: 저장된 값 2.50~14.50)
     RATED_KW_LIMITS: ClassVar[tuple[Decimal, Decimal]] = (
@@ -58,7 +58,7 @@ class Aircon(BaseModel):
     store_id: UUID
     name: str
     brand: str
-    # 🔴 `AirconProtocol` 이 아니라 `str` 이다 — 목록 밖 값(`TCL112AC123231312123`)이 실제로
+    # `AirconProtocol` 이 아니라 `str` 이다 — 목록 밖 값(`TCL112AC123231312123`)이 실제로
     # 저장돼 있어 조이면 그 행 조회가 터진다. 어휘는 못박되 검사는 쓰기 경로에서만 건다.
     protocol: str
     model: Optional[str] = None
@@ -129,7 +129,7 @@ class Aircon(BaseModel):
 
     # ── 상태 변경 — 무엇을 바꿀 수 있는지는 시그니처가 말한다 ──────────────
     #
-    # 🔴 **`None` 의 뜻이 다른 필드는 메서드를 가른다**(`Store.change_floor_area` 와 같은
+    # **`None` 의 뜻이 다른 필드는 메서드를 가른다**(`Store.change_floor_area` 와 같은
     # 근거). 센티널로 한 메서드에 몰면 인자 타입이 전부 `Any` 가 되어 시그니처가 계약을
     # 말하지 못한다. 대신 한 PATCH 가 여러 호출로 갈리므로, 부르는 쪽이 "하나라도
     # 바뀌었나"를 센다(`postgres_admin_member_repository` 의 `touched`).

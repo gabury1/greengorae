@@ -63,8 +63,8 @@ class TestEffectiveStatus:
         assert Hub.OFFLINE_THRESHOLD_SECONDS == 900
 
     def test_저장된_상태를_바꾸지_않는다(self):
-        # 🔴 G-4 가 고치려는 것 — 이 판정 결과를 status 에 담으면 쓰기 경로에서
-        #    OFFLINE 이 DB 로 되돌아 써진다. 물어보되 담지 않는다.
+        # G-4 가 고치려는 것 — 이 판정 결과를 status 에 담으면 쓰기 경로에서
+        # OFFLINE 이 DB 로 되돌아 써진다. 물어보되 담지 않는다.
         hub = _hub()
         hub.effective_status(NOW + timedelta(days=1))
         assert hub.status is DeviceStatus.ONLINE

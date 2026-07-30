@@ -29,8 +29,8 @@ from app.core.domain.models.device.reporting_device import ReportingDevice
 
 class Node(ReportingDevice, BaseModel):
     # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
-    # 🔴 이 타입은 상태를 대입으로 바꾼다(`mark_seen`·`pair_with`·`unpair`) — 끄면 그 대입이
-    #    검증을 건너뛰어, UUID 자리에 문자열이 앉은 채 응답으로 나간다.
+    # 이 타입은 상태를 대입으로 바꾼다(`mark_seen`·`pair_with`·`unpair`) — 끄면 그 대입이
+    # 검증을 건너뛰어, UUID 자리에 문자열이 앉은 채 응답으로 나간다.
     model_config = ConfigDict(validate_default=True, validate_assignment=True)
 
     # 센서 리포트 주기 30초 × 3. 허브(900초)보다 훨씬 짧은 것은 보고가 그만큼 잦기 때문이다.

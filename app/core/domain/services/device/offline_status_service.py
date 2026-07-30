@@ -1,6 +1,6 @@
 """장비 오프라인 lazy 판정 — **얇은 위임 껍데기**.
 
-🔴 **정본은 여기가 아니다.** 판정은 `models.device.ReportingDevice` 가, 임계는
+**정본은 여기가 아니다.** 판정은 `models.device.ReportingDevice` 가, 임계는
 `Hub`·`Node` 엔티티가 소유한다. 엔티티가 `effective_status(now)` 로 스스로 답할 수 있어야
 하는데, 판정이 도메인 서비스에 있으면 엔티티가 그것을 부를 수 없다(models → services 는
 역방향). 그래서 판정을 엔티티 아래로 내리고 이 타입은 껍데기만 남겼다.

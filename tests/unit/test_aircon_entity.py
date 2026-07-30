@@ -85,9 +85,9 @@ class TestRegister:
             assert exc.value.error_code is DeviceErrorCode.AIRCON_RATED_KW_INVALID
 
     def test_반올림하면_0이_되는_값도_거부한다(self):
-        # 🔴 저장 컬럼이 numeric(10,2) 라 0.004 는 저장되며 0.00 이 되고,
-        #    ck_aircons_rated_kw(> 0) 를 위반해 500 이 난다. 파이썬에서 양수인 것만으로는
-        #    부족하다 — DB 가 보는 값으로 재야 한다.
+        # 저장 컬럼이 numeric(10,2) 라 0.004 는 저장되며 0.00 이 되고,
+        # ck_aircons_rated_kw(> 0) 를 위반해 500 이 난다. 파이썬에서 양수인 것만으로는
+        # 부족하다 — DB 가 보는 값으로 재야 한다.
         with pytest.raises(AppException) as exc:
             Aircon.register(
                 store_id=STORE_ID, name="홀", brand="TCL",
@@ -126,7 +126,7 @@ class TestRegister:
 
 class TestProtocol:
     def test_지원_목록_밖은_거부한다(self):
-        # 🔴 지금까지 아무도 안 걸어서 프로덕션에 쓰레기가 들어갔다.
+        # 지금까지 아무도 안 걸어서 프로덕션에 쓰레기가 들어갔다.
         with pytest.raises(AppException) as exc:
             Aircon.register(
                 store_id=STORE_ID, name="홀", brand="TCL",
@@ -167,7 +167,7 @@ class TestProtocol:
         assert AirconProtocol.TCL112AC == "TCL112AC"
 
     def test_이미_저장된_쓰레기_값도_읽힌다(self):
-        # 🔴 쓰기 경로 검사지 필드 제약이 아니다 — 걸었다고 옛 행 조회가 죽으면 안 된다.
+        # 쓰기 경로 검사지 필드 제약이 아니다 — 걸었다고 옛 행 조회가 죽으면 안 된다.
         aircon = _aircon(protocol="TCL112AC123231312123")
         assert aircon.supports_protocol() is False
         assert aircon.protocol == "TCL112AC123231312123"
@@ -184,8 +184,8 @@ class TestChangeProfile:
         assert aircon.updated_at == LATER
 
     def test_None_은_비우기가_아니라_안_바꿈이다(self):
-        # 🔴 Store 판례 — 뜻이 다른 필드는 메서드를 가른다. 여기서 None 은 생략이고,
-        #    비우기는 change_model·change_install_location 이 진다.
+        # Store 판례 — 뜻이 다른 필드는 메서드를 가른다. 여기서 None 은 생략이고,
+        # 비우기는 change_model·change_install_location 이 진다.
         aircon = _aircon()
         aircon.change_profile(name="주방", brand=None, now=LATER)
         assert aircon.brand == "TCL"
@@ -282,8 +282,8 @@ class TestOperable:
 
 class TestAssignmentIsValidated:
     def test_대입도_검증을_탄다(self):
-        # 🔴 pydantic 기본은 off 다. 끄면 `setattr` 이 검증을 건너뛰어 타입이 어긋난 값이
-        #    그대로 앉고, 이 엔티티는 DTO 없이 응답으로 나가므로 그대로 밖에 실린다.
+        # pydantic 기본은 off 다. 끄면 `setattr` 이 검증을 건너뛰어 타입이 어긋난 값이
+        # 그대로 앉고, 이 엔티티는 DTO 없이 응답으로 나가므로 그대로 밖에 실린다.
         import pydantic
 
         aircon = _aircon()

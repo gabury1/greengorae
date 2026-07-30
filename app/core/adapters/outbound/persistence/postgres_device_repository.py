@@ -502,7 +502,7 @@ class PostgresDeviceRepository(DeviceRepository):
                     .values(aircon_id=aircon_id, updated_at=func.now())
                 )
         except IntegrityError as exc:
-            # 🔴 격자 G-2: `uq_nodes_active_aircon_type`(에어컨당 살아있는 노드는 타입별 1개)
+            # 격자 G-2: `uq_nodes_active_aircon_type`(에어컨당 살아있는 노드는 타입별 1개)
             # 위반을 안 잡아 500 이 나가고 있었다. 정상 경로는 usecase 가 `unpair_slot` 으로
             # 슬롯을 먼저 비우지만, 그 조회와 이 UPDATE 사이에 다른 요청이 끼면(TOCTOU)
             # 둘 다 붙어 제약이 걸린다 — 경쟁을 막는 것은 DB 이고, 여기서는 그 사실을
