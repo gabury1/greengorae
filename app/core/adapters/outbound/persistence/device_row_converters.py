@@ -8,11 +8,19 @@
 끌어올린다 — `row_converters.py`·`membership_helpers.py`와 같은 선례다.
 `postgres_` 접두사가 없는 파일이라 래칫·독립성 계약 어디에도 걸리지 않는다.
 
-**오프라인 임계는 인자로 받는다.** 원래는 저장소 인스턴스 속성(`self.offline_threshold_seconds`
-·`self.hub_offline_threshold_seconds`)이었는데, 모듈 함수는 그 상태를 못 보므로 호출자가
-넘긴다. 어댑터들이 같은 주입값을 받으므로 결과는 같다(정본은 갈린 뒤 각자 자기 엔티티
-임계 하나만 쥔다 — 허브 갈래는 hub 임계, 노드 갈래는 node 임계, 에어컨은 임계가 없다). 판정 규칙 자체는 여전히 도메인
-`OfflineStatusService` 소유다 — 여기서는 부르기만 한다.
+**복원(`to_*`)과 표시(`to_displayed_*`)는 갈라져 있다.** 복원은 저장값 그대로다 —
+`status` 에 표시 판정을 구우면 그 엔티티를 쓰기에 재사용하는 순간 판정값이 DB 에 굳는다
+(`ReportingDevice.effective_status` docstring 의 "물어보되 담지 않는다", 격자 G-4).
+U 슬롯은 통짜 UPDATE 라 한 필드만 강하해도 그 값이 그대로 저장되고, 굳은 `OFFLINE` 은
+`uq_nodes_active_aircon_type`(술어 `status in ('ONLINE','PROVISIONING')`)에서 빠져
+같은 슬롯에 노드 둘이 앉는다. 그래서 이 파일에서 `to_hub`/`to_node` 는 저장값만 세운다.
+
+**오프라인 임계는 표시 변환기만 인자로 받는다.** 원래는 저장소 인스턴스 속성
+(`self.offline_threshold_seconds`·`self.hub_offline_threshold_seconds`)이었는데, 모듈
+함수는 그 상태를 못 보므로 호출자가 넘긴다. 어댑터들이 같은 주입값을 받으므로 결과는
+같다(정본은 갈린 뒤 각자 자기 엔티티 임계 하나만 쥔다 — 허브 갈래는 hub 임계, 노드
+갈래는 node 임계, 에어컨은 임계가 없다). 판정 규칙 자체는 엔티티(`ReportingDevice`)
+소유다 — 여기서는 부르기만 한다.
 """
 
 from __future__ import annotations
@@ -24,10 +32,10 @@ from sqlalchemy.engine import RowMapping
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
-from app.core.domain.services.device.offline_status_service import OfflineStatusService
 
 
-def to_hub(row: RowMapping, hub_offline_threshold_seconds: int) -> Hub:
+def to_hub(row: RowMapping) -> Hub:
+    """행 → `Hub` **정본 복원**. `status` 는 DB 저장값 그대로다(표시 판정 없음)."""
     return Hub(
         id=row["id"],
         store_id=row["store_id"],
@@ -35,13 +43,7 @@ def to_hub(row: RowMapping, hub_offline_threshold_seconds: int) -> Hub:
         mac_address=row["mac_address"],
         firmware_version=row["firmware_version"],
         ip_address=row["ip_address"],
-        status=OfflineStatusService.effective_status(
-            row["status"],
-            row["last_seen_at"],
-            row["created_at"],
-            datetime.now(timezone.utc),
-            hub_offline_threshold_seconds,
-        ),
+        status=row["status"],
         node_count=row.get("node_count", 0) or 0,  # 목록·단건·미등록·upsert에서 채워진다
         last_seen_at=row["last_seen_at"],
         created_at=row["created_at"],
@@ -49,7 +51,8 @@ def to_hub(row: RowMapping, hub_offline_threshold_seconds: int) -> Hub:
     )
 
 
-def to_node(row: RowMapping, offline_threshold_seconds: int) -> Node:
+def to_node(row: RowMapping) -> Node:
+    """행 → `Node` **정본 복원**. `status` 는 DB 저장값 그대로다(표시 판정 없음)."""
     return Node(
         id=row["id"],
         aircon_id=row["aircon_id"],
@@ -62,17 +65,36 @@ def to_node(row: RowMapping, offline_threshold_seconds: int) -> Node:
         install_note=row["install_note"],
         # TG-159: 마이그 전 코드 경로(컬럼 부재)·NULL 방어 → 0.0 폴백
         setpoint_offset=float(row.get("setpoint_offset", 0.0) or 0.0),
-        status=OfflineStatusService.effective_status(
-            row["status"],
-            row["last_seen_at"],
-            row["created_at"],
-            datetime.now(timezone.utc),
-            offline_threshold_seconds,
-        ),
+        status=row["status"],
         last_seen_at=row["last_seen_at"],
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )
+
+
+def to_displayed_hub(row: RowMapping, hub_offline_threshold_seconds: int) -> Hub:
+    """행 → `Hub` **표시용 사본**. `status` 자리에 lazy 오프라인 판정이 들어간다.
+
+    **읽기 전용이다.** 이 결과를 쓰기(통짜 UPDATE)에 재사용하면 판정값이 DB 에 굳는다.
+    복원이 필요하면 `to_hub` 를 쓴다.
+    """
+    hub = to_hub(row)
+    # 판정은 엔티티가 진다 — 저장값을 세운 뒤 물어보고, 그 답을 표시용 사본에만 담는다.
+    hub.status = hub.effective_status(
+        datetime.now(timezone.utc),
+        threshold_seconds=hub_offline_threshold_seconds,
+    )
+    return hub
+
+
+def to_displayed_node(row: RowMapping, offline_threshold_seconds: int) -> Node:
+    """행 → `Node` **표시용 사본**. `to_displayed_hub` 와 같은 규칙(읽기 전용)."""
+    node = to_node(row)
+    node.status = node.effective_status(
+        datetime.now(timezone.utc),
+        threshold_seconds=offline_threshold_seconds,
+    )
+    return node
 
 
 def to_aircon(row: RowMapping) -> Aircon:

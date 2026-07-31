@@ -12,7 +12,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.common.error import AppException, DeviceErrorCode
-from app.core.adapters.outbound.persistence.device_row_converters import to_node
+from app.core.adapters.outbound.persistence.device_row_converters import (
+    to_displayed_node,
+    to_node,
+)
 from app.core.adapters.outbound.persistence.orm.device import (
     HubRow,
     NodeRow,
@@ -61,7 +64,22 @@ class PostgresNodeRepository(NodeRepository):
     # ------------------------------------------------------------------ #
 
     def _node(self, row: RowMapping) -> Node:
-        return to_node(row, self.offline_threshold_seconds)
+        """정본 복원 — `status` 는 저장값 그대로. U 슬롯이 쓸 자리다.
+
+        표시 판정을 여기에 담으면 `uq_nodes_active_aircon_type`(술어
+        `status in ('ONLINE','PROVISIONING')`)이 무력해진다 — 통짜 UPDATE 로 굳은
+        `OFFLINE` 은 부분 유니크에서 빠져 같은 슬롯에 노드 둘이 앉는다.
+        """
+        return to_node(row)
+
+    def _displayed_node(self, row: RowMapping) -> Node:
+        """표시용 사본 — lazy 오프라인 판정을 `status` 에 담는다. **읽기 전용.**
+
+        `find_unassigned_nodes` 의 결과가 DTO 없이 그대로 응답 본문이 된다
+        (`GET /stores/{id}/nodes/unassigned`). 표시 갈래를 조회 포트로 옮기는 것은
+        작업표 #4 Node 카드(`find_all`) 몫이다.
+        """
+        return to_displayed_node(row, self.offline_threshold_seconds)
 
     # ------------------------------------------------------------------ #
     # Upsert                                                               #
@@ -102,6 +120,8 @@ class PostgresNodeRepository(NodeRepository):
         ).returning(*nodes.c)
         with write_tx(self.session_factory) as session:
             row = session.execute(stmt).mappings().first()
+        # 저장값 그대로 복원한다. 표시 판정을 태워도 결과가 같다 — 방금 `last_seen_at`을
+        # `now()`로 썼으므로 임계 안이다. 같은 값이면 담지 않는 쪽을 고른다.
         return self._node(row)
 
     # ------------------------------------------------------------------ #
@@ -175,7 +195,8 @@ class PostgresNodeRepository(NodeRepository):
                 .mappings()
                 .all()
             )
-        return [self._node(r) for r in rows]
+        # 표시 변환 — 이 목록이 DTO 없이 그대로 응답 본문이 된다.
+        return [self._displayed_node(r) for r in rows]
 
     def clear_nodes_aircon_by_hub(self, hub_id: UUID) -> int:
         nodes = NodeRow.__table__

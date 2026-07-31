@@ -5,8 +5,10 @@
 하는데, 판정이 도메인 서비스에 있으면 엔티티가 그것을 부를 수 없다(models → services 는
 역방향). 그래서 판정을 엔티티 아래로 내리고 이 타입은 껍데기만 남겼다.
 
-지우지 않는 이유: 행→엔티티 변환기 두 곳이 아직 엔티티 없이 raw 값으로 이것을 부른다 —
-`device_row_converters`(to_hub·to_node)와 `postgres_store_queries`(존 스냅샷 조립).
+지우지 않는 이유: `postgres_store_queries`(존 스냅샷 조립)가 아직 엔티티 없이 raw 값으로
+이것을 부른다 — 그쪽은 엔티티가 아니라 `HubView`/`NodeView` 를 세우므로 물어볼 엔티티가
+없다. `device_row_converters` 는 2026-07-31(P1-c) 에 걷혔다: 저장값으로 엔티티를 먼저
+세우고 `ReportingDevice.effective_status` 에 물어보는 형태가 됐다.
 저장소 구현들은 이 타입에서 **임계 상수만** 생성자 기본값으로 읽는다(판정은 안 부른다).
 배선이 엔티티를 거치게 되면 그 호출부와 함께 걷는다(격자 G-3).
 

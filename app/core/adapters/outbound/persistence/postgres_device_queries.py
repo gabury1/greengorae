@@ -11,8 +11,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.adapters.outbound.persistence.device_row_converters import (
     to_aircon,
-    to_hub,
-    to_node,
+    to_displayed_hub,
+    to_displayed_node,
 )
 from app.core.adapters.outbound.persistence.orm.device import (
     AirconRow,
@@ -57,11 +57,14 @@ class PostgresDeviceQueries(DeviceQueries):
     # Helpers                                                              #
     # ------------------------------------------------------------------ #
 
+    # 표시 판정(lazy 오프라인)은 여기 몫이다 — 조회는 화면에만 나가고 쓰기로 되돌아가지
+    # 않으므로 `status` 자리에 판정값을 담아도 DB 로 굳지 않는다. 정본 저장소 쪽은
+    # 저장값 그대로 복원한다(`to_hub`/`to_node`).
     def _hub(self, row: RowMapping) -> Hub:
-        return to_hub(row, self.hub_offline_threshold_seconds)
+        return to_displayed_hub(row, self.hub_offline_threshold_seconds)
 
     def _node(self, row: RowMapping) -> Node:
-        return to_node(row, self.offline_threshold_seconds)
+        return to_displayed_node(row, self.offline_threshold_seconds)
 
     @staticmethod
     def _aircon(row: RowMapping) -> Aircon:

@@ -10,7 +10,10 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.adapters.outbound.persistence.device_row_converters import to_hub
+from app.core.adapters.outbound.persistence.device_row_converters import (
+    to_displayed_hub,
+    to_hub,
+)
 from app.core.adapters.outbound.persistence.orm.device import (
     HubRow,
     NodeRow,
@@ -58,7 +61,20 @@ class PostgresHubRepository(HubRepository):
     # ------------------------------------------------------------------ #
 
     def _hub(self, row: RowMapping) -> Hub:
-        return to_hub(row, self.hub_offline_threshold_seconds)
+        """정본 복원 — `status` 는 저장값 그대로. U 슬롯이 쓸 자리다."""
+        return to_hub(row)
+
+    def _displayed_hub(self, row: RowMapping) -> Hub:
+        """표시용 사본 — lazy 오프라인 판정을 `status` 에 담는다. **읽기 전용.**
+
+        이 어댑터에 표시 변환이 남아 있는 이유: 아래 세 메서드의 결과가 DTO 없이
+        그대로 응답 본문이 된다(`GET /stores/{id}/hubs` · `GET /hubs/unregistered` ·
+        `POST /stores/{id}/hubs` 의 `hub_service.register`). 여기서 표시 판정을 걷으면
+        화면의 오프라인 표시가 사라진다 — 그건 이 항목의 범위가 아니다(작업표 #3 Hub 카드가
+        `find_all` 로 슬롯화할 때 표시 갈래를 조회 포트로 옮긴다).
+        쓰기로 되돌아가는 경로(U 의 복원)는 `_hub` 를 쓴다.
+        """
+        return to_displayed_hub(row, self.hub_offline_threshold_seconds)
 
     @staticmethod
     def _node_count() -> object:
@@ -118,6 +134,8 @@ class PostgresHubRepository(HubRepository):
             node_count = session.execute(
                 select(func.count()).select_from(nodes).where(nodes.c.hub_id == row["id"])
             ).scalar_one()
+        # 저장값 그대로 복원한다. 표시 판정을 태워도 결과가 같다 — 방금 `last_seen_at`을
+        # `now()`로 썼으므로 임계 안이다. 같은 값이면 담지 않는 쪽을 고른다.
         return self._hub({**row, "node_count": node_count})
 
     # ------------------------------------------------------------------ #
@@ -147,7 +165,8 @@ class PostgresHubRepository(HubRepository):
             row = session.execute(select(hubs).where(hubs.c.mac_address == mac_address)).mappings().first()
         if row is None:
             return None
-        return self._hub(row)
+        # 표시 변환 — `hub_service.register` 가 이 엔티티의 사본을 그대로 응답으로 싣는다.
+        return self._displayed_hub(row)
 
     def find_hub_by_id(self, hub_id: UUID) -> Optional[Hub]:
         hubs = HubRow.__table__
@@ -169,7 +188,8 @@ class PostgresHubRepository(HubRepository):
                 .mappings()
                 .all()
             )
-        return [self._hub(r) for r in rows]
+        # 표시 변환 — 이 목록이 DTO 없이 그대로 응답 본문이 된다.
+        return [self._displayed_hub(r) for r in rows]
 
     def update_hub_store(self, hub_id: UUID, store_id: Optional[UUID]) -> None:
         hubs = HubRow.__table__
@@ -199,4 +219,5 @@ class PostgresHubRepository(HubRepository):
                 .mappings()
                 .all()
             )
-        return [self._hub(r) for r in rows]
+        # 표시 변환 — 이 목록이 DTO 없이 그대로 응답 본문이 된다.
+        return [self._displayed_hub(r) for r in rows]

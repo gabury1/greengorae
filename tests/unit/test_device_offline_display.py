@@ -215,3 +215,70 @@ def test_online_hub_without_last_seen_falls_back_to_created_at():
     hubs = repo.find_hubs_by_store(uuid4())
 
     assert hubs[0].status == "OFFLINE"
+
+
+# ---------------------------------------------------------------------------
+# P1-c — 복원 갈래는 표시 판정을 담지 않는다
+# ---------------------------------------------------------------------------
+#
+# 위 케이스들은 **화면으로 나가는** 읽기(목록·미등록·미배정)라 표시 판정을 담는다.
+# 아래는 그 반대편이다: 엔티티를 쓰기로 되돌리는 읽기는 저장값 그대로여야 한다.
+# U 슬롯은 통짜 UPDATE 라 복원이 한 필드라도 강하하면 그 값이 DB 에 굳는다 —
+# 굳은 `OFFLINE` 은 `uq_nodes_active_aircon_type`(술어 `status in
+# ('ONLINE','PROVISIONING')`)에서 빠져 같은 슬롯에 노드 둘이 앉는다.
+# 두 갈래가 **같은 행·같은 경과 시간**에서 갈리는 것이 이 테스트의 전부다.
+
+
+def test_find_hub_restores_stored_status_verbatim():
+    """`find_hub` 는 표시 판정을 안 태운다 — 임계를 넘겨도 저장값 그대로."""
+    stale = datetime.now(timezone.utc) - timedelta(seconds=1000)
+    repo = PostgresHubRepository(FakeSessionFactory([_hub_row(last_seen_at=stale)]))
+
+    hub = repo.find_hub(uuid4(), uuid4())
+
+    assert hub.status == "ONLINE"
+
+
+def test_find_hub_by_id_restores_stored_status_verbatim():
+    stale = datetime.now(timezone.utc) - timedelta(seconds=1000)
+    repo = PostgresHubRepository(FakeSessionFactory([_hub_row(last_seen_at=stale)]))
+
+    hub = repo.find_hub_by_id(uuid4())
+
+    assert hub.status == "ONLINE"
+
+
+def test_find_node_restores_stored_status_verbatim():
+    """`find_node` 는 페어링 판정·작업서 검증이 쓰는 복원 경로다 — 저장값 그대로."""
+    stale = datetime.now(timezone.utc) - timedelta(seconds=120)
+    repo = PostgresNodeRepository(
+        FakeSessionFactory([_node_row(last_seen_at=stale)]), offline_threshold_seconds=90
+    )
+
+    node = repo.find_node(uuid4())
+
+    assert node.status == "ONLINE"
+
+
+def test_find_node_by_aircon_and_type_restores_stored_status_verbatim():
+    stale = datetime.now(timezone.utc) - timedelta(seconds=120)
+    repo = PostgresNodeRepository(
+        FakeSessionFactory([_node_row(last_seen_at=stale)]), offline_threshold_seconds=90
+    )
+
+    node = repo.find_node_by_aircon_and_type(uuid4(), "SENSOR_NODE")
+
+    assert node.status == "ONLINE"
+
+
+def test_display_and_restore_split_on_the_same_row():
+    """같은 행·같은 임계에서 두 갈래가 갈린다 — 표시는 OFFLINE, 복원은 ONLINE."""
+    stale = datetime.now(timezone.utc) - timedelta(seconds=120)
+    row = _node_row(last_seen_at=stale)
+    repo = PostgresNodeRepository(FakeSessionFactory([row]), offline_threshold_seconds=90)
+
+    displayed = repo.find_unassigned_nodes(uuid4())[0]
+    restored = repo.find_node(uuid4())
+
+    assert displayed.status == "OFFLINE"
+    assert restored.status == "ONLINE"
