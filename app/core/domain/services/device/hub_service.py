@@ -97,10 +97,10 @@ class HubService:
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
         # 하위 노드↔에어컨 매핑 해제와 소속 해제가 한 트랜잭션이다 — 갈려 있으면
         # 그 사이에 낀 페어링이 "매장 밖 허브의 노드가 옛 매장 에어컨을 가리키는" 행을 남긴다.
-        # ⚠️ 그 행이 생기는 경로가 없어진 게 아니라 **창이 좁아졌다**(해제 내부의 분할만
-        # 제거). 반대편 쓰기 `update_node_aircon` 에 허브·매장 술어도 hubs 행 락도 없어서,
-        # 페어링 검증 통과 직후 이 해제가 커밋되면 뒤이은 그 UPDATE 가 같은 행을 만든다.
-        # 닫는 것은 Node 포트 몫이다(포트 `release` docstring 에 재현 순서).
+        # ✅ 반대편 쓰기도 닫혔다(2026-07-31) — 원자 `NodeRepository.claim_slot` 이
+        # 페어링 UPDATE 의 WHERE 에 hubs 조인 + 매장 술어를 넣고 hubs 행을 먼저 잠근다.
+        # 전에는 페어링 검증 통과 직후 이 해제가 커밋되면 뒤이은 그 UPDATE 가 같은 행을
+        # 만들었다(포트 `release` docstring 에 두 방향의 결말).
         count = self.hub_repository.release(hub_id, store_id=store_id)
         logger.info(
             "허브 해제",

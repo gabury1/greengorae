@@ -1,6 +1,7 @@
 """NodeService 단위 테스트 — 서비스 미구현(NotImplementedError) 상태에서 실패해야 함."""
 
 import pytest
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from app.common.error import AppException, DeviceErrorCode
@@ -115,7 +116,7 @@ class TestNodeServiceUnpair:
         )
         fake_repo.nodes[node.id] = node
 
-        node_service.unpair(node.id, aircon.id)
+        node_service.unpair(node.id, aircon.id, now=datetime.now(timezone.utc))
 
         assert fake_repo.nodes[node.id].aircon_id is None
 
@@ -138,7 +139,7 @@ class TestNodeServiceUnpair:
         fake_repo.nodes[node.id] = node
 
         with pytest.raises(AppException) as exc_info:
-            node_service.unpair(node.id, aircon_b.id)
+            node_service.unpair(node.id, aircon_b.id, now=datetime.now(timezone.utc))
         assert exc_info.value.error_code == DeviceErrorCode.NODE_NOT_FOUND
 
     # `unpair_all`(에어컨에 물린 노드 일괄 해제)은 원자 `AirconRepository.decommission`

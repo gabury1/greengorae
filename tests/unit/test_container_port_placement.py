@@ -6,7 +6,7 @@ WHY 이 파일이 있는가: `DeviceRepository` 를 `Aircon`/`Hub`/`Node` 셋으
 
       A. `container.py` 에서 세 저장소를 자리만 뒤섞음
          (`AirconService(hub_repo, …)` · `NodeService(aircon_repo, hub_repo, node_repo)`)
-      B. `node_service` 가 `self.hub_repository.find_node(...)` 를 부르도록 바꿈
+      B. `node_service` 가 `self.hub_repository.find(...)` 로 노드를 찾도록 바꿈
 
     둘 다 프로덕션에서는 첫 호출에 AttributeError 다. 못 잡은 이유가 둘이다 —
     (1) 레포·CI 어디에도 타입체커가 없다(게이트: lint-imports · ruff format · alembic · pytest),

@@ -95,14 +95,52 @@ class TestNodeServicePair:
         node = make_node(hub.id, aircon_id=None, node_type="SENSOR_NODE")
         fake_repo.nodes[node.id] = node
 
-        node_service.pair(node.id, aircon.id)
+        node_service.pair(node.id, aircon.id, now=datetime.now(timezone.utc))
 
         assert fake_repo.nodes[node.id].aircon_id == aircon.id
 
 
-class TestNodeServiceUnpairSlot:
-    def test_unpair_slot_existing(self, node_service, fake_repo, setup_store):
-        """SENSOR_NODE 슬롯에 노드가 있을 때 unpair_slot() 호출 시 aircon_id가 None이 된다."""
+class TestNodeServiceSlotReplacement:
+    """구 `TestNodeServiceUnpairSlot` 이 재던 것 — 슬롯 비우기는 이제 `pair` 안에 있다.
+
+    `unpair_slot`(조회 → 해제)은 원자 `NodeRepository.claim_slot` 으로 흡수됐다. 그 둘이
+    갈려 있으면 사이에 낀 요청이 같은 슬롯을 채워 부분 유니크가 걸린다. 재는 것은
+    그대로다: **선점자가 있으면 풀리고, 없으면 조용히 no-op** 이다.
+    """
+
+    def test_pair_evicts_the_existing_occupant(self, node_service, fake_repo, setup_store):
+        """SENSOR_NODE 슬롯에 노드가 있으면 새 노드를 물릴 때 그 노드가 풀린다."""
+        store_id = setup_store
+        hub = make_hub(store_id=store_id)
+        fake_repo.hubs[hub.id] = hub
+        aircon = make_aircon(store_id)
+        fake_repo.aircons[aircon.id] = aircon
+        sensor = make_node(hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE")
+        fake_repo.nodes[sensor.id] = sensor
+        newcomer = make_node(hub.id, aircon_id=None, node_type="SENSOR_NODE", mac_address="AA:BB:CC:DD:EE:09")
+        fake_repo.nodes[newcomer.id] = newcomer
+
+        node_service.pair(newcomer.id, aircon.id, now=datetime.now(timezone.utc))
+
+        assert fake_repo.nodes[sensor.id].aircon_id is None
+        assert fake_repo.nodes[newcomer.id].aircon_id == aircon.id
+
+    def test_pair_into_an_empty_slot_evicts_nothing(self, node_service, fake_repo, setup_store):
+        """SENSOR_NODE 슬롯이 비어 있으면 축출 대상이 없어도 예외 없이 배정된다."""
+        store_id = setup_store
+        hub = make_hub(store_id=store_id)
+        fake_repo.hubs[hub.id] = hub
+        aircon = make_aircon(store_id)
+        fake_repo.aircons[aircon.id] = aircon
+        node = make_node(hub.id, aircon_id=None, node_type="SENSOR_NODE")
+        fake_repo.nodes[node.id] = node
+
+        node_service.pair(node.id, aircon.id, now=datetime.now(timezone.utc))
+
+        assert fake_repo.nodes[node.id].aircon_id == aircon.id
+
+    def test_pair_is_idempotent_and_does_not_evict_itself(self, node_service, fake_repo, setup_store):
+        """같은 에어컨으로의 재페어링은 자기 자신을 풀었다 다시 물지 않는다."""
         store_id = setup_store
         hub = make_hub(store_id=store_id)
         fake_repo.hubs[hub.id] = hub
@@ -111,18 +149,9 @@ class TestNodeServiceUnpairSlot:
         sensor = make_node(hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE")
         fake_repo.nodes[sensor.id] = sensor
 
-        node_service.unpair_slot(aircon.id, "SENSOR_NODE")
+        node_service.pair(sensor.id, aircon.id, now=datetime.now(timezone.utc))
 
-        assert fake_repo.nodes[sensor.id].aircon_id is None
-
-    def test_unpair_slot_no_existing(self, node_service, fake_repo, setup_store):
-        """SENSOR_NODE 슬롯에 노드가 없을 때 unpair_slot() 호출 시 예외 없이 no-op 처리된다."""
-        store_id = setup_store
-        aircon = make_aircon(store_id)
-        fake_repo.aircons[aircon.id] = aircon
-
-        # 예외 없이 정상 종료되어야 함
-        node_service.unpair_slot(aircon.id, "SENSOR_NODE")
+        assert fake_repo.nodes[sensor.id].aircon_id == aircon.id
 
 
 class TestNodeServiceListUnassigned:

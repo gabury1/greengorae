@@ -83,7 +83,7 @@ class CreateWorkOrderUsecase:
                 raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
 
         for node_id in node_ids:
-            node = self._nodes.find_node(node_id)
+            node = self._nodes.find(node_id)
             if node is None:
                 raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
             # 노드는 자체 store_id가 없어 소속 허브를 통해 매장 소속을 역추적한다.

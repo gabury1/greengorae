@@ -69,15 +69,17 @@ class HubRepository(Protocol):
         남고, 조회는 hubs 를 조인하므로 화면에 안 보인다(설계문서 원자 목록 `Hub.release`).
         여기 흡수하면서 **해제 내부의 그 분할이 사라졌다.**
 
-        ⚠️ **그 행이 남는 경로가 없어진 것은 아니다 — 창이 좁아졌을 뿐이다.** 반대편
-        쓰기인 `PostgresNodeRepository.update_node_aircon` 이
+        ✅ **반대편 쓰기도 2026-07-31 에 닫혔다.** 전에는 `update_node_aircon` 이
         `UPDATE nodes SET aircon_id=:a WHERE nodes.id=:n` 뿐이라 허브·매장 술어도 hubs
-        행 락도 없다. 그래서 아직 안 물린 노드 N 의 페어링 검증이 통과한 **직후** 이
+        행 락도 없었다. 그래서 아직 안 물린 노드 N 의 페어링 검증이 통과한 **직후** 이
         해제가 커밋되면(N 은 아래 `aircon_id IS NOT NULL` 술어에 안 걸려 반환 수에도 안
-        들어간다), 이어서 커밋되는 `update_node_aircon(N, A)` 가 정확히 그 행을 만든다.
-        닫으려면 그 UPDATE 가 허브 소속을 술어로 걸거나 hubs 행을 먼저 잠가야 하고,
-        그것은 Node 포트 전환의 몫이다. **읽기만 술어로 좁히고 쓰기를 안 센 채 "닫혔다"고
-        적는 것이 2026-07-31 WorkOrder 전환의 사고였다**(설계문서 "🔧 함정").
+        들어간다), 이어서 커밋되는 `update_node_aircon(N, A)` 가 정확히 그 행을 만들었다.
+        지금 그 자리는 원자 `NodeRepository.claim_slot` 이고, 그 UPDATE 의 WHERE 에
+        hubs 조인 + 매장 술어가 들어갔으며 같은 트랜잭션이 hubs 행을 `FOR SHARE` 로
+        먼저 잡는다 — 아래 (1)의 `FOR UPDATE` 와 그것이 서로를 막아 두 방향 모두 닫는다.
+        **읽기만 술어로 좁히고 쓰기를 안 센 채 "닫혔다"고 적는 것이 2026-07-31 WorkOrder
+        전환의 사고였다**(설계문서 "🔧 함정") — 그래서 이 문장이 참인지를 재는 실 DB
+        테스트가 함께 있다(`test_postgres_device_repositories_db.py` 의 claim_slot 절).
 
         경계 술어는 **잠그는 SELECT 와 hubs UPDATE 양쪽**에 함께 건다. 읽기만 술어로
         바꾸고 쓰기를 놓치는 것이 2026-07-31 WorkOrder 전환에서 실제로 난 사고다

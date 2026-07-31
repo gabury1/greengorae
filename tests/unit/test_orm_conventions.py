@@ -26,10 +26,11 @@ import pytest
 from sqlalchemy import Index, MetaData, Table, UniqueConstraint
 
 from app.core.adapters.outbound.persistence.orm.base import Base
-from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow
+from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow, NodeRow
 from app.core.adapters.outbound.persistence.orm.work_order import WorkOrderRow
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.hub import Hub
+from app.core.domain.models.device.node import Node
 from app.core.domain.models.ops.work_order import WorkOrder
 
 APP_ROOT = Path(__file__).resolve().parents[2] / "app"
@@ -377,9 +378,11 @@ def test_engine_allowed_repositories_still_accept_engine() -> None:
 #   (persistence/ 파일 stem, 저장 테이블, 복원 대상 엔티티, **연 `.values()` 슬롯**,
 #    **저장 컬럼이 아닌 파생 필드**).
 #
-# 엔티티가 저장 행에서 복원되는 어댑터는 전부 여기 한 줄씩 들어온다. 나머지 7개는 각자
-# 그 자리가 생길 때 추가된다(설계문서 §H 가 Node 를 아직 막아두고 있다). 새 줄을
-# 더하는 것 말고 이 아래 테스트를 고칠 일은 없어야 한다 — 그러라고 등록부로 뺐다.
+# 엔티티가 저장 행에서 복원되는 어댑터는 전부 여기 한 줄씩 들어온다. 나머지 6개는 각자
+# 그 자리가 생길 때 추가된다. 새 줄을 더하는 것 말고 이 아래 테스트를 고칠 일은
+# 없어야 한다 — 그러라고 등록부로 뺐다.
+# (설계문서 §H 가 Node 의 U 를 막고 있었는데, P1-c 로 복원(`to_node`)과 표시
+#  (`to_displayed_node`)가 갈리면서 그 전제가 사라졌다 — 2026-07-31 Node 전환.)
 #
 # 네 번째 칸은 **그 어댑터가 연 C/U 슬롯**이다. 등록의 값은 두 갈래고 조건이 다르다:
 #   · 컬럼↔필드 1:1 (test_stored_columns_and_entity_fields_are_one_to_one)
@@ -404,6 +407,7 @@ def test_engine_allowed_repositories_still_accept_engine() -> None:
 _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str]]] = [
     ("postgres_aircon_repository", AirconRow.__table__, Aircon, frozenset({"create", "update"}), frozenset()),
     ("postgres_hub_repository", HubRow.__table__, Hub, frozenset({"update"}), frozenset({"node_count"})),
+    ("postgres_node_repository", NodeRow.__table__, Node, frozenset({"update"}), frozenset()),
     ("postgres_work_order_repository", WorkOrderRow.__table__, WorkOrder, frozenset(), frozenset()),
 ]
 
@@ -803,23 +807,31 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
     return violations, seen
 
 
-# 오늘 이 레포의 `find_by` 슬롯 재고 — **정의 1개 · 호출부 2개**.
+# 오늘 이 레포의 `find_by` 슬롯 재고 — **정의 2개 · 호출부 2개**.
 #
 #   정의  postgres_hub_repository.find_by(*, mac_address)
+#         postgres_node_repository.find_by(*, mac_address)   ← 2026-07-31 Node 전환
 #   호출  hub_service.register / device_registration_service.upsert_node
 #
 # **이 수를 올리는 행위가 "유니크 근거를 확인했다"는 서명이다.** 근거:
-# `uq_hubs_mac_address` 는 `postgresql_where` 가 없는 **전면 유니크**이고
-# `hubs.mac_address` 는 NOT NULL 이라(orm/device.py) `where mac_address = :mac` 이
-# 최대 1행을 보장한다. 조건부 유니크 8개(아래 `_CONDITIONAL_UNIQUE_INDEXES`)는 애초에
-# 후보에서 빠져 있어 이 자리에 못 온다.
+# `uq_hubs_mac_address` · `uq_nodes_mac_address` 는 둘 다 `postgresql_where` 가 없는
+# **전면 유니크**이고 `mac_address` 컬럼도 둘 다 NOT NULL 이라(orm/device.py)
+# `where mac_address = :mac` 이 최대 1행을 보장한다. 조건부 유니크 8개(아래
+# `_CONDITIONAL_UNIQUE_INDEXES`)는 애초에 후보에서 빠져 있어 이 자리에 못 온다 —
+# 특히 노드의 `(aircon_id, node_type)`(`uq_nodes_active_aircon_type`)은 술어
+# `status in ('ONLINE','PROVISIONING')` 밖 행이 여럿이라 후보가 아니고, 그래서 구
+# `find_node_by_aircon_and_type` 은 슬롯이 아니라 원자 `claim_slot` 안으로 들어갔다.
+#
+# ⚠️ 노드 쪽 정의는 **호출부가 아직 0이다**(그래서 호출 수는 2 그대로다). mac 이 이
+# 테이블의 유일한 자연키이고 `announce` 의 충돌 대상(`index_elements=[mac_address]`)이
+# 바로 그 키라 슬롯을 열었다 — 근거는 위 문단이 그 서명이다.
 #
 # 파일럿(Aircon)은 `find_by` 를 열지 않았다 — `uq_aircons_store_id_name` 이 진짜
 # 자연키지만 호출자가 0이라서다(`ports/repositories/aircon_repository.py` docstring).
 #
 # 이 상수가 없으면 스캐너가 깨져 아무것도 못 찾게 된 날에도 위반 0으로 초록이 나온다
 # (검사 대상 0을 통과로 위장하지 않기 위한 장치).
-_EXPECTED_FIND_BY_DEFS = 1
+_EXPECTED_FIND_BY_DEFS = 2
 _EXPECTED_FIND_BY_CALLS = 2
 
 

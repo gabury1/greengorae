@@ -29,17 +29,18 @@ from app.core.domain.services.device.node_config_service import NodeConfigServic
 # ---------------------------------------------------------------------------
 
 
-class FakeDeviceRepository(AirconRepository, NodeRepository):
-    """Aircon·Node 정본 포트(+ DeviceQueries)를 한 클래스가 겸하고, 세 엔티티의 **상태**를 든다.
+class FakeDeviceRepository(AirconRepository):
+    """Aircon 정본 포트(+ DeviceQueries)를 겸하고, 세 엔티티의 **상태**를 든다.
 
-    Hub 갈래만 `FakeHubRepository` 로 갈렸다(아래). 다른 이유가 아니라 **슬롯 이름이
-    부딪히기 때문**이다 — Aircon 도 Hub 도 `find`/`update` 를 열어서, 한 클래스가 둘
-    다 지려면 한쪽 슬롯이 이름을 잃는다. 그게 바로 정본 포트를 엔티티별로 가른 이유고
-    (설계문서: "세 엔티티가 한 클래스에 있으면 슬롯화 자체가 성립하지 않는다") fake 도
-    같은 벽을 만난다. Node 는 아직 슬롯 이름을 안 써서(`find_node` 등) 여기 남아 있다.
+    Hub·Node 갈래는 `FakeHubRepository`·`FakeNodeRepository` 로 갈렸다(아래). 다른
+    이유가 아니라 **슬롯 이름이 부딪히기 때문**이다 — 셋 다 `find`/`update` 를 열어서,
+    한 클래스가 둘 이상을 지려면 어느 한쪽 슬롯이 이름을 잃는다. 그게 바로 정본 포트를
+    엔티티별로 가른 이유고(설계문서: "세 엔티티가 한 클래스에 있으면 슬롯화 자체가
+    성립하지 않는다") fake 도 같은 벽을 만난다. Node 는 2026-07-31 슬롯 전환에서
+    `find_node`→`find` 로 이름을 얻으며 갈라져 나갔다.
 
-    **상태는 여전히 이 클래스 하나가 든다.** `FakeHubRepository` 는 같은 dict 를
-    참조만 하므로 `fake_repo.hubs[...] = hub` 로 심고 hub 포트로 읽는 기존 테스트
+    **상태는 여전히 이 클래스 하나가 든다.** 갈라져 나간 두 fake 는 같은 dict 를
+    참조만 하므로 `fake_repo.nodes[...] = node` 로 심고 node 포트로 읽는 기존 테스트
     본문이 그대로 돈다 — 픽스처 배선만 바뀐다.
     """
 
@@ -48,48 +49,6 @@ class FakeDeviceRepository(AirconRepository, NodeRepository):
         self.nodes: dict[UUID, Node] = {}
         self.aircons: dict[UUID, Aircon] = {}
         self._hub_mac_index: dict[str, UUID] = {}
-
-    # -- Node --
-
-    def upsert_node(
-        self,
-        hub_id: UUID,
-        mac_address: str,
-        node_type: str,
-        firmware_version: str,
-        status=DeviceStatus.ONLINE,
-    ) -> Node:
-        now = datetime.now(timezone.utc)
-        # Check if node with this mac already exists
-        for node in self.nodes.values():
-            if node.mac_address == mac_address:
-                updated = node.model_copy(
-                    update={
-                        "hub_id": hub_id,
-                        "node_type": node_type,
-                        "firmware_version": firmware_version,
-                        "status": status,
-                        "last_seen_at": now,
-                        "updated_at": now,
-                    }
-                )
-                self.nodes[node.id] = updated
-                return updated
-        node_id = uuid4()
-        node = Node(
-            id=node_id,
-            aircon_id=None,
-            hub_id=hub_id,
-            mac_address=mac_address,
-            node_type=node_type,
-            firmware_version=firmware_version,
-            status=status,
-            last_seen_at=now,
-            created_at=now,
-            updated_at=now,
-        )
-        self.nodes[node_id] = node
-        return node
 
     def find_hub_with_nodes(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodesView]:
         hub = self.hubs.get(hub_id)
@@ -188,31 +147,122 @@ class FakeDeviceRepository(AirconRepository, NodeRepository):
                     ir_node = node
         return AirconWithNodesView(aircon=aircon, sensor_node=sensor_node, ir_node=ir_node)
 
-    # -- Node --
 
-    def find_node(self, node_id: UUID) -> Optional[Node]:
+# ---------------------------------------------------------------------------
+# FakeNodeRepository
+# ---------------------------------------------------------------------------
+
+
+class FakeNodeRepository(NodeRepository):
+    """Node 정본 슬롯 + 원자 둘. **상태는 FakeDeviceRepository 와 같은 dict 를 공유한다.**
+
+    `FakeHubRepository` 와 같은 규칙이다 — `.nodes`/`.hubs`/`.aircons` 를 복사하지 않고
+    참조만 한다. 사본을 쥐면 "하나에 심고 다른 쪽으로 읽는" 기존 테스트가 조용히
+    통과하거나 조용히 깨진다.
+
+    실 어댑터와 **같은 시점에** 실패를 낸다: U 는 부재를 404 로 만들고(구
+    `update_node_aircon` 의 0행 무음이 여기서 끝났다), `claim_slot` 은 매장 경계를
+    **쓰기 직전에** 다시 묻는다.
+    """
+
+    def __init__(self, state: FakeDeviceRepository):
+        self._state = state
+
+    @property
+    def nodes(self) -> dict[UUID, Node]:
+        return self._state.nodes
+
+    # -- 원자 --
+
+    def announce(
+        self,
+        *,
+        hub_id: UUID,
+        mac_address: str,
+        node_type: str,
+        firmware_version: str,
+        status: DeviceStatus = DeviceStatus.ONLINE,
+    ) -> Node:
+        now = datetime.now(timezone.utc)
+        # mac 자연키로 get-or-create — 실 어댑터의 `ON CONFLICT (mac_address)` 자리다.
+        for node in self.nodes.values():
+            if node.mac_address == mac_address:
+                updated = node.model_copy(
+                    update={
+                        "hub_id": hub_id,
+                        "node_type": node_type,
+                        "firmware_version": firmware_version,
+                        "status": status,
+                        "last_seen_at": now,
+                        "updated_at": now,
+                    }
+                )
+                self.nodes[node.id] = updated
+                return updated
+        node_id = uuid4()
+        node = Node(
+            id=node_id,
+            aircon_id=None,
+            hub_id=hub_id,
+            mac_address=mac_address,
+            node_type=node_type,
+            firmware_version=firmware_version,
+            status=status,
+            last_seen_at=now,
+            created_at=now,
+            updated_at=now,
+        )
+        self.nodes[node_id] = node
+        return node
+
+    def claim_slot(self, node_id: UUID, *, aircon_id: UUID, now: datetime) -> Node:
+        node = self.nodes.get(node_id)
+        # 경계 판정이 "잠그는 SELECT" 자리다 — 실 어댑터는 이 질문을 쓰는 문장의 WHERE 로
+        # 던진다("이 노드의 허브가 그 에어컨의 매장에 있나"). 못 찾는 것이 곧 거절이다.
+        aircon = self._state.aircons.get(aircon_id) if node is not None else None
+        hub = self._state.hubs.get(node.hub_id) if node is not None else None
+        if aircon is None or hub is None or hub.store_id is None or hub.store_id != aircon.store_id:
+            raise AppException(DeviceErrorCode.NODE_NOT_IN_STORE)
+        # 선점자 축출 — 같은 (aircon_id, node_type) 슬롯을 비운다. 자기 자신은 제외한다
+        # (같은 에어컨으로의 재페어링은 멱등).
+        for other_id, other in list(self.nodes.items()):
+            if other_id != node_id and other.aircon_id == aircon_id and other.node_type == node.node_type:
+                self.nodes[other_id] = other.model_copy(update={"aircon_id": None, "updated_at": now})
+        claimed = node.model_copy(update={"aircon_id": aircon_id, "updated_at": now})
+        self.nodes[node_id] = claimed
+        return claimed
+
+    # -- R --
+
+    def find(self, node_id: UUID) -> Optional[Node]:
         return self.nodes.get(node_id)
 
-    def find_node_by_aircon_and_type(
-        self,
-        aircon_id: UUID,
-        node_type: str,
-    ) -> Optional[Node]:
+    def find_by(self, *, mac_address: str) -> Optional[Node]:
         for node in self.nodes.values():
-            if node.aircon_id == aircon_id and node.node_type == node_type:
+            if node.mac_address == mac_address:
                 return node
         return None
 
-    def update_node_aircon(self, node_id: UUID, aircon_id: Optional[UUID]) -> None:
-        node = self.nodes.get(node_id)
-        if node:
-            self.nodes[node_id] = node.model_copy(
-                update={"aircon_id": aircon_id, "updated_at": datetime.now(timezone.utc)}
-            )
+    def find_all(self, *, store_id: UUID, aircon_id: Optional[UUID] = None) -> list[Node]:
+        store_hub_ids = {h.id for h in self._state.hubs.values() if h.store_id == store_id}
+        # `None` 은 필터 없음이 아니라 aircon_id IS NULL(= 미배정 풀)이다.
+        return [n for n in self.nodes.values() if n.aircon_id == aircon_id and n.hub_id in store_hub_ids]
 
-    def find_unassigned_nodes(self, store_id: UUID) -> list[Node]:
-        store_hub_ids = {h.id for h in self.hubs.values() if h.store_id == store_id}
-        return [n for n in self.nodes.values() if n.aircon_id is None and n.hub_id in store_hub_ids]
+    # -- U --
+
+    def update(self, node_id: UUID, mutate: Callable[[Node], None]) -> Node:
+        node = self.nodes.get(node_id)
+        if node is None:
+            raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
+        # 사본에 콜백을 먹이고 성공했을 때만 저장한다 — 콜백이 예외를 내면 실 어댑터는
+        # 트랜잭션이 롤백돼 저장소가 안 더러워진다.
+        draft = node.model_copy(deep=True)
+        mutate(draft)
+        # `nodes.updated_at` 은 실 어댑터가 DB 시계(`now()`)로 덮어쓴다 — 콜백이 엔티티
+        # 메서드에 준 `now` 는 그 컬럼에 안 닿는다(리포트 경로와 같은 시계를 쓰기 위해서다).
+        draft.updated_at = datetime.now(timezone.utc)
+        self.nodes[node_id] = draft
+        return draft
 
 
 # ---------------------------------------------------------------------------
@@ -429,6 +479,12 @@ def fake_hub_repo(fake_repo) -> FakeHubRepository:
 
 
 @pytest.fixture
+def fake_node_repo(fake_repo) -> FakeNodeRepository:
+    """Node 정본 포트 fake — `fake_repo` 와 **같은 dict 를 공유**한다(사본 아님)."""
+    return FakeNodeRepository(fake_repo)
+
+
+@pytest.fixture
 def fake_store_repo() -> FakeStoreRepository:
     return FakeStoreRepository()
 
@@ -443,11 +499,11 @@ def aircon_service(fake_repo, fake_store_repo) -> AirconService:
 
 
 @pytest.fixture
-def node_service(fake_repo, fake_hub_repo) -> NodeService:
-    # Aircon·Node 는 한 fake 가 겸하고 Hub 만 갈렸다(슬롯 이름 충돌). 두 fake 가 같은
-    # 내부 dict 를 공유하므로 "하나를 심으면 다른 쪽이 본다"는 지금 동작이 유지된다.
+def node_service(fake_repo, fake_hub_repo, fake_node_repo) -> NodeService:
+    # 세 fake 가 같은 내부 dict 를 공유하므로 "하나를 심으면 다른 쪽이 본다"는 지금
+    # 동작이 유지된다 — 갈린 것은 슬롯 이름이 부딪히는 포트 면뿐이다.
     return NodeService(
-        node_repository=fake_repo,
+        node_repository=fake_node_repo,
         aircon_repository=fake_repo,
         hub_repository=fake_hub_repo,
     )
@@ -463,8 +519,8 @@ def hub_service(fake_repo, fake_hub_repo, fake_store_repo) -> HubService:
 
 
 @pytest.fixture
-def device_registration_service(fake_repo, fake_hub_repo) -> DeviceRegistrationService:
-    return DeviceRegistrationService(hub_repository=fake_hub_repo, node_repository=fake_repo)
+def device_registration_service(fake_node_repo, fake_hub_repo) -> DeviceRegistrationService:
+    return DeviceRegistrationService(hub_repository=fake_hub_repo, node_repository=fake_node_repo)
 
 
 @pytest.fixture

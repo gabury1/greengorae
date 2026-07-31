@@ -1,4 +1,4 @@
-"""정본 device 저장소(aircon·hub) 실 DB 통합 테스트.
+"""정본 device 저장소(aircon·hub·node) 실 DB 통합 테스트.
 
 FakeEngine 단위 테스트는 SQL 문자열을 기록만 하므로 실제 SQL 문법/FK 오류를
 잡지 못한다 (스모크에서 500 두 건이 그렇게 새어나갔다). 이 테스트는 로컬
@@ -22,6 +22,7 @@ from app.common.error import AppException, DeviceErrorCode
 from app.core.adapters.outbound.persistence.postgres_device_queries import PostgresDeviceQueries
 from app.core.adapters.outbound.persistence.postgres_aircon_repository import PostgresAirconRepository
 from app.core.adapters.outbound.persistence.postgres_hub_repository import PostgresHubRepository
+from app.core.adapters.outbound.persistence.postgres_node_repository import PostgresNodeRepository
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.enums.aircon_status import AirconStatus
 from app.core.domain.models.device.enums.device_status import DeviceStatus
@@ -1122,3 +1123,366 @@ def test_release_of_another_store_is_not_found_and_touches_nothing(engine):
     assert exc.value.error_code is DeviceErrorCode.HUB_NOT_FOUND
     assert _paired_node_ids(engine) == before_paired
     assert _stored_hub_row(engine, HUB_ID)["store_id"] == STORE_ID
+
+
+# ---------------------------------------------------------------------------
+# Node — U 슬롯과 원자 `claim_slot` (그물 3종 중 복원 충실도·락 행동)
+# ---------------------------------------------------------------------------
+
+
+def _stored_node_row(engine, node_id: UUID) -> dict:
+    """`nodes` 한 행을 어댑터를 안 거치고 통째로 읽는다.
+
+    `select *` 라 컬럼을 손으로 나열하지 않는다 — 마이그레이션이 컬럼을 더하면 그 컬럼도
+    자동으로 비교 대상에 들어온다(손으로 적은 목록은 새 컬럼을 영원히 못 본다).
+    """
+    with engine.connect() as conn:
+        row = conn.execute(text("select * from nodes where id = :id"), {"id": str(node_id)}).mappings().one()
+    return dict(row)
+
+
+def _node_repo(engine) -> "PostgresNodeRepository":
+    return PostgresNodeRepository(sessionmaker(engine))
+
+
+def test_node_update_restores_the_locked_row_verbatim(engine):
+    """U 슬롯 (2)단계 — 복원이 **DB 저장값 그대로**인지 행동으로 잰다.
+
+    노드는 이 함정이 가장 비싼 자리다. 어댑터의 행→엔티티 변환이 표시용
+    `effective_status` 를 `status` 자리에 구우면 U 의 통짜 UPDATE 가 그 표시값을 DB 에
+    굳히고, 굳은 `OFFLINE` 은 `uq_nodes_active_aircon_type`(술어 `status in
+    ('ONLINE','PROVISIONING')`)에서 **빠져** 같은 슬롯에 노드 둘이 앉는다. 설계문서 §H 가
+    Node 의 U 를 오늘까지 막아둔 이유가 그것이고, P1-c 가 복원(`to_node`)과 표시
+    (`to_displayed_node`)를 가르면서 풀렸다.
+
+    잡는 방식: `status='ONLINE'` 인데 마지막 수신이 임계(90초)를 한참 넘긴 행을 심는다.
+    이 조합에서 표시 판정은 `OFFLINE` 이라 두 갈래의 답이 **갈린다**. 아무것도 안 바꾸는
+    mutate 로 U 를 한 바퀴 돌렸을 때 행이 한 컬럼도 안 움직이면 복원이 저장값 그대로였다는
+    뜻이다.
+
+    `updated_at` 만 비교에서 뺀다 — 그 컬럼은 엔티티 값이 아니라 어댑터가 찍는 DB 시계라
+    (리포트 경로 `announce` 와 같은 시계여야 한다) 무변경 mutate 로도 앞으로 간다. 빼는
+    대신 **실제로 앞으로 갔는지**를 아래에서 따로 단언한다.
+    """
+    repo = _node_repo(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                update nodes
+                   set status = 'ONLINE',
+                       install_note = 'DB-NOTE',
+                       setpoint_offset = -1.5,
+                       last_seen_at = now() - interval '600 seconds'
+                 where id = :id
+                """
+            ),
+            {"id": str(SENSOR_NODE_ID)},
+        )
+    before = _stored_node_row(engine, SENSOR_NODE_ID)
+    # 전제 확인 — 표시 갈래라면 여기서 OFFLINE 이 나온다(두 갈래의 답이 갈리는 행이다).
+    assert before["status"] == "ONLINE"
+
+    updated = repo.update(SENSOR_NODE_ID, lambda node: None)
+
+    after = _stored_node_row(engine, SENSOR_NODE_ID)
+    assert {k: v for k, v in after.items() if k != "updated_at"} == {
+        k: v for k, v in before.items() if k != "updated_at"
+    }
+    assert after["updated_at"] > before["updated_at"]
+    assert updated.updated_at == after["updated_at"]
+    # 반환 엔티티도 저장값을 들고 나온다(표시 강하가 응답에서만 일어나는 경우 차단).
+    assert updated.status is DeviceStatus.ONLINE
+    assert updated.install_note == "DB-NOTE"
+    assert updated.setpoint_offset == -1.5
+
+
+def test_node_update_of_a_missing_row_raises_404(engine):
+    """구 `update_node_aircon` 의 **0행 무음**이 여기서 끝났다 — 부재는 이제 404 다.
+
+    전에는 rowcount 를 안 봐서 없는 노드를 해제해도 조용히 200 이었다. 그 계약을 지키던
+    것은 호출자의 선조회(`find_node`)였고, 그 선조회와 UPDATE 사이가 창이었다.
+    """
+    repo = _node_repo(engine)
+
+    with pytest.raises(AppException) as exc:
+        repo.update(uuid4(), lambda node: node.unpair(now=datetime.now(timezone.utc)))
+
+    assert exc.value.error_code is DeviceErrorCode.NODE_NOT_FOUND
+
+
+def test_node_update_rolls_back_when_the_callback_raises(engine):
+    """콜백이 도메인 예외를 내면 UPDATE 가 발행되지 않는다 — 해제의 소속 판정이 이 자리다."""
+    repo = _node_repo(engine)
+    before = _stored_node_row(engine, SENSOR_NODE_ID)
+
+    def _boom(node):
+        node.unpair(now=datetime.now(timezone.utc))
+        raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
+
+    with pytest.raises(AppException):
+        repo.update(SENSOR_NODE_ID, _boom)
+
+    assert _stored_node_row(engine, SENSOR_NODE_ID) == before
+
+
+def test_concurrent_node_updates_do_not_lose_each_others_writes(engine):
+    """U 슬롯의 존재 이유 — read-modify-write 를 원자로 만든다(lost update 재현 방지).
+
+    (1)의 `SELECT … FOR UPDATE` 를 SQL 문자열로 어서션하면 "왜 락을 거는지"가 기록되지
+    않는다 — 구현을 다른 형태로 재구성하면 지켰는데 빨개지거나, 안 지켰는데 통과한다.
+    그래서 락의 **결과**를 잰다.
+
+    두 스레드가 서로 다른 필드 집합을 만진다(짝 해제 / 수신 표시). FOR UPDATE 가 있으면
+    뒤 스레드가 앞 스레드의 커밋 결과를 읽고 그 위에 자기 것을 얹으므로 둘 다 남는다.
+    없으면 둘 다 옛 행을 읽고 각자 통짜로 되쓰므로 나중 커밋이 상대 필드를 되돌린다.
+
+    배리어는 콜백 안이 아니라 `update()` **호출 직전**에 있다 — 콜백 안에 두면 락에 막힌
+    스레드가 배리어에 영영 도달하지 못해 교착한다.
+    """
+    _HOLD = 0.5
+
+    repo = _node_repo(engine)
+    aircon_repo = PostgresAirconRepository(sessionmaker(engine))
+    aircon_id = _create_aircon(aircon_repo)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                update nodes set aircon_id = :aircon_id, status = 'OFFLINE', last_seen_at = null
+                 where id = :id
+                """
+            ),
+            {"aircon_id": str(aircon_id), "id": str(SENSOR_NODE_ID)},
+        )
+    start = threading.Barrier(2)
+    failures: list[BaseException] = []
+
+    def _worker(apply):
+        def _mutate(node):
+            time.sleep(_HOLD)  # (2) 복원 ~ (4) UPDATE 사이를 벌려 경합 창을 연다
+            apply(node)
+
+        def _run():
+            try:
+                start.wait(timeout=10)
+                repo.update(SENSOR_NODE_ID, _mutate)
+            except BaseException as exc:  # noqa: BLE001 — 스레드에서 삼키면 초록으로 위장된다
+                failures.append(exc)
+
+        return threading.Thread(target=_run)
+
+    threads = [
+        _worker(lambda n: n.unpair(now=datetime.now(timezone.utc))),
+        _worker(lambda n: n.mark_seen(now=datetime.now(timezone.utc))),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+        assert not thread.is_alive(), "PATCH 스레드가 안 끝났다 — 락 대기가 풀리지 않았을 수 있다"
+
+    assert failures == []
+    persisted = repo.find(SENSOR_NODE_ID)
+    assert persisted.aircon_id is None, "동시 갱신이 짝 해제를 유실했다(lost update)"
+    assert persisted.status is DeviceStatus.ONLINE, "동시 갱신이 수신 표시를 유실했다(lost update)"
+    assert persisted.last_seen_at is not None
+
+
+def test_find_all_arms_and_find_by_mac(engine):
+    """R 슬롯 셋 — 미배정 풀(`aircon_id=None`), 에어컨별(`aircon_id=UUID`), MAC 자연키."""
+    repo = _node_repo(engine)
+    aircon_repo = PostgresAirconRepository(sessionmaker(engine))
+    aircon_id = _create_aircon(aircon_repo)
+    mac = f"IT:{str(SENSOR_NODE_ID)[-8:]}"
+
+    # 미배정 상태
+    assert [n.id for n in repo.find_all(store_id=STORE_ID)] == [SENSOR_NODE_ID]
+    assert repo.find_all(store_id=STORE_ID, aircon_id=aircon_id) == []
+    # 타 매장 경계로는 안 보인다(hubs 조인 한 번이 그 경계다).
+    assert repo.find_all(store_id=uuid4()) == []
+
+    repo.claim_slot(SENSOR_NODE_ID, aircon_id=aircon_id, now=datetime.now(timezone.utc))
+
+    assert repo.find_all(store_id=STORE_ID) == []
+    assert [n.id for n in repo.find_all(store_id=STORE_ID, aircon_id=aircon_id)] == [SENSOR_NODE_ID]
+    found = repo.find_by(mac_address=mac)
+    assert found is not None and found.id == SENSOR_NODE_ID
+    assert repo.find_by(mac_address="없는:맥:주소") is None
+
+
+def test_claim_slot_evicts_the_previous_occupant(engine):
+    """원자 `claim_slot` — 구 `unpair_slot`(조회 → 해제)과 점유가 한 트랜잭션이다.
+
+    갈려 있으면 그 사이에 낀 요청이 같은 슬롯을 채워 `uq_nodes_active_aircon_type` 이
+    걸린다(구 어댑터 주석이 인정한 TOCTOU). 재는 것은 결과다: 선점자는 풀리고 새 노드가
+    앉는다. 슬롯 타입은 요청이 아니라 **잠근 노드 자신**이 정한다.
+    """
+    repo = _node_repo(engine)
+    aircon_repo = PostgresAirconRepository(sessionmaker(engine))
+    aircon_id = _create_aircon(aircon_repo)
+    newcomer_id = uuid4()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into nodes (id, aircon_id, hub_id, mac_address, node_type, firmware_version, status)
+                values (:id, null, :hub_id, :mac, 'SENSOR_NODE', '1.0.0', 'ONLINE')
+                """
+            ),
+            {"id": str(newcomer_id), "hub_id": str(HUB_ID), "mac": f"IT:CS:{str(newcomer_id)[-6:]}"},
+        )
+
+    repo.claim_slot(SENSOR_NODE_ID, aircon_id=aircon_id, now=datetime.now(timezone.utc))
+    claimed = repo.claim_slot(newcomer_id, aircon_id=aircon_id, now=datetime.now(timezone.utc))
+
+    assert claimed.id == newcomer_id
+    assert claimed.aircon_id == aircon_id
+    # 반환은 저장값 그대로다(표시 판정 없음).
+    assert claimed.status is DeviceStatus.ONLINE
+    assert _stored_node_row(engine, SENSOR_NODE_ID)["aircon_id"] is None
+    assert _stored_node_row(engine, newcomer_id)["aircon_id"] == aircon_id
+    # 같은 에어컨으로의 재페어링은 멱등이다 — 자기 자신을 풀었다 다시 물지 않는다.
+    again = repo.claim_slot(newcomer_id, aircon_id=aircon_id, now=datetime.now(timezone.utc))
+    assert again.aircon_id == aircon_id
+
+
+def test_claim_slot_refuses_when_the_aircon_is_gone(engine):
+    """없는 에어컨은 경계 술어의 스칼라 서브쿼리가 NULL 이 되어 아무 행에도 안 맞는다."""
+    repo = _node_repo(engine)
+
+    with pytest.raises(AppException) as exc:
+        repo.claim_slot(SENSOR_NODE_ID, aircon_id=uuid4(), now=datetime.now(timezone.utc))
+
+    assert exc.value.error_code is DeviceErrorCode.NODE_NOT_IN_STORE
+    assert _stored_node_row(engine, SENSOR_NODE_ID)["aircon_id"] is None
+
+
+def test_claim_slot_refuses_a_node_whose_hub_already_left_the_store(engine):
+    """⭐ S4 적대검수가 넘긴 숙제 — 페어링 쓰기에 경계 술어가 없던 자리.
+
+    설계문서·포트 docstring 이 적어 둔 사고 순서를 그대로 재현한다:
+
+        ① 페어링 검증 통과 (노드 N · 허브 H · 에어컨 A, 모두 매장 S)
+        ② `HubRepository.release(H)` 커밋 → `hubs.store_id = NULL`
+           (N 은 아직 안 물렸으니 release 의 `aircon_id IS NOT NULL` 술어에 안 걸려
+            반환 수 0 이다 — 그 0 이 "아무 일도 안 일어났다"처럼 보이던 부분이다)
+        ③ 뒤늦게 도착한 페어링 쓰기
+
+    전에는 ③ 이 `UPDATE nodes SET aircon_id=:a WHERE nodes.id=:n` 뿐이라 **성공했고**,
+    매장 없는 허브의 노드가 옛 매장 에어컨을 가리키는 행이 남았다(조회는 전부 hubs 를
+    조인하므로 화면에는 안 보인다). 지금은 그 UPDATE 의 WHERE 에 hubs 조인 + 매장
+    술어가 들어가 못 찾는 것이 곧 거절이다.
+    """
+    node_repo = _node_repo(engine)
+    hub_repo = PostgresHubRepository(sessionmaker(engine))
+    aircon_repo = PostgresAirconRepository(sessionmaker(engine))
+    aircon_id = _create_aircon(aircon_repo)
+
+    # ① 검증 시점에는 통과하는 배치다(허브가 그 에어컨의 매장 소속).
+    assert hub_repo.find(HUB_ID, store_id=STORE_ID) is not None
+    # ② 해제가 먼저 커밋된다. 아직 안 물린 노드라 해제 수에 안 들어간다.
+    assert hub_repo.release(HUB_ID, store_id=STORE_ID) == 0
+
+    # ③ 뒤늦은 페어링 쓰기.
+    with pytest.raises(AppException) as exc:
+        node_repo.claim_slot(SENSOR_NODE_ID, aircon_id=aircon_id, now=datetime.now(timezone.utc))
+
+    assert exc.value.error_code is DeviceErrorCode.NODE_NOT_IN_STORE
+    assert _stored_node_row(engine, SENSOR_NODE_ID)["aircon_id"] is None, (
+        "매장에서 떨어진 허브의 노드가 옛 매장 에어컨을 가리키는 행이 생겼다"
+    )
+
+
+def test_claim_slot_that_wins_the_race_is_seen_by_the_following_release(engine):
+    """반대 방향 — 페어링이 먼저 커밋되면 뒤이은 해제가 그 행까지 보고 푼다.
+
+    술어만 있고 락이 없으면 이 방향은 맞는데 위 동시 실행 테스트가 깨진다. 두 방향을 다
+    적어두는 이유는 "한 방향만 맞는 구현"이 조용히 통과하지 않게 하기 위해서다.
+    """
+    node_repo = _node_repo(engine)
+    hub_repo = PostgresHubRepository(sessionmaker(engine))
+    aircon_repo = PostgresAirconRepository(sessionmaker(engine))
+    aircon_id = _create_aircon(aircon_repo)
+
+    node_repo.claim_slot(SENSOR_NODE_ID, aircon_id=aircon_id, now=datetime.now(timezone.utc))
+
+    assert hub_repo.release(HUB_ID, store_id=STORE_ID) == 1
+    assert _stored_node_row(engine, SENSOR_NODE_ID)["aircon_id"] is None
+
+
+def test_claim_slot_waits_for_a_concurrent_release_and_then_refuses(engine):
+    """⭐ 술어만으로는 안 닫힌다 — hubs 행 락이 있어야 겹친 트랜잭션이 막힌다.
+
+    위 순차 테스트는 **해제가 이미 커밋된 뒤**를 잰다. 진짜 창은 두 트랜잭션이 겹칠
+    때다: 술어는 문장 시작 시점의 커밋된 값만 보므로, 락이 없으면 페어링이 옛 소속을
+    읽고 통과한 뒤 해제 다음에 커밋된다 — 정확히 그 dangling 행이다.
+
+    재현 방식(락의 SQL 문자열이 아니라 **결과**를 잰다):
+      스레드 A  다른 세션에서 `HubRepository.release` 의 (1)+(3)을 손으로 편다 —
+               hubs 행을 `FOR UPDATE` 로 잡고 `store_id=NULL` 로 바꾼 뒤 `_HOLD` 만큼
+               커밋을 늦춘다. (release 자체는 콜백 훅이 없어 안에서 멈출 수 없다.)
+      스레드 B  A 가 락을 쥔 것을 확인한 뒤 `claim_slot` 을 부른다.
+
+        락 있음 → B 가 `FOR SHARE` 에서 막혔다가 **갱신된 행**으로 술어를 재평가한다
+                  (READ COMMITTED) → 0행 → NODE_NOT_IN_STORE
+        락 없음 → B 가 옛 소속을 읽고 통과 → A 다음에 커밋 → dangling 행
+
+    ⚠️ 배리어는 **락을 잡는 문장 바로 앞**에 둔다 — 트랜잭션 안에 두면 상대가 배리어에
+       도달하지 못해 교착한다. A 가 실제로 락을 쥔 시점은 배리어가 아니라 `held`
+       이벤트가 말한다.
+    """
+    _HOLD = 0.5
+
+    node_repo = _node_repo(engine)
+    aircon_repo = PostgresAirconRepository(sessionmaker(engine))
+    aircon_id = _create_aircon(aircon_repo)
+    start = threading.Barrier(2)
+    held = threading.Event()
+    failures: list[BaseException] = []
+    outcome: dict[str, object] = {}
+
+    def _release_and_hold():
+        try:
+            with engine.connect() as conn:
+                with conn.begin():
+                    start.wait(timeout=10)  # 락을 잡는 문장 바로 앞
+                    conn.execute(
+                        text("select id from hubs where id = :id and store_id = :store_id for update"),
+                        {"id": str(HUB_ID), "store_id": str(STORE_ID)},
+                    )
+                    conn.execute(
+                        text("update hubs set store_id = null, updated_at = now() where id = :id"),
+                        {"id": str(HUB_ID)},
+                    )
+                    held.set()  # hubs 행을 쥐었다
+                    time.sleep(_HOLD)  # 커밋을 늦춰 경합 창을 연다
+        except BaseException as exc:  # noqa: BLE001 — 스레드에서 삼키면 초록으로 위장된다
+            failures.append(exc)
+            held.set()
+
+    def _claim():
+        try:
+            start.wait(timeout=10)
+            assert held.wait(timeout=10), "해제 스레드가 락을 못 잡았다"
+            node_repo.claim_slot(SENSOR_NODE_ID, aircon_id=aircon_id, now=datetime.now(timezone.utc))
+            outcome["error"] = None
+        except AppException as exc:
+            outcome["error"] = exc.error_code
+        except BaseException as exc:  # noqa: BLE001
+            failures.append(exc)
+
+    threads = [threading.Thread(target=_release_and_hold), threading.Thread(target=_claim)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+        assert not thread.is_alive(), "스레드가 안 끝났다 — 락 대기가 풀리지 않았을 수 있다"
+
+    assert failures == [], f"경쟁이 예외로 샜다: {failures}"
+    assert outcome["error"] is DeviceErrorCode.NODE_NOT_IN_STORE, (
+        "겹친 해제를 못 보고 페어링이 통과했다 — hubs 행 락이 없으면 술어만으로는 안 닫힌다"
+    )
+    assert _stored_node_row(engine, SENSOR_NODE_ID)["aircon_id"] is None, (
+        "매장에서 떨어진 허브의 노드가 옛 매장 에어컨을 가리키는 행이 생겼다"
+    )

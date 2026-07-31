@@ -1,0 +1,285 @@
+"""Node 정본 CRUD 슬롯의 **시그니처·발행 SQL 자체**를 계약으로 재는 래칫.
+
+거울: tests/unit/test_hub_repository_contract.py · tests/unit/test_aircon_repository_contract.py.
+
+Node 에만 있는 항목이 하나 있고 그게 이 파일의 존재 이유다 — **경계 술어가 읽는 문장이
+아니라 쓰는 문장에 있는지**. 실 DB 통합 테스트는 그 둘을 구별하지 못한다: 잠그는
+SELECT 와 쓰는 UPDATE 가 같은 트랜잭션·같은 술어라 한쪽만 지워도 다른 쪽이 대신 잡아
+초록이 나온다. 2026-07-31 WorkOrder 전환의 사고가 정확히 그 형태였다(usecase 의 읽기만
+술어로 고치고 저장소의 쓰기는 안 고친 채 주석에 "닫혔다"고 적었다). 그래서 여기서는
+발행되는 문장을 **구조로** 본다 — 설계문서가 "주석에 '닫혔다'를 적기 전에 실제 쓰기
+문장의 WHERE 를 눈으로 확인한다"고 적어 둔 것을 자동화한 것이다.
+"""
+
+from __future__ import annotations
+
+import inspect
+from datetime import datetime, timezone
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import IntegrityError
+
+from app.common.error import AppException, DeviceErrorCode
+from app.core.adapters.outbound.persistence.postgres_node_repository import PostgresNodeRepository
+from app.core.ports.repositories.node_repository import NodeRepository
+from tests.conftest import FakeDeviceRepository, FakeNodeRepository, make_node
+
+
+# ---------------------------------------------------------------------------
+# 발행 SQL 을 기록하는 대역
+# ---------------------------------------------------------------------------
+
+
+def _node_row() -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    return {
+        "id": uuid4(),
+        "aircon_id": uuid4(),
+        "hub_id": uuid4(),
+        "name": None,
+        "mac_address": "AA:BB:CC:DD:EE:01",
+        "node_type": "SENSOR_NODE",
+        "firmware_version": "1.0.0",
+        "install_location": None,
+        "install_note": None,
+        "setpoint_offset": 0.0,
+        "status": "ONLINE",
+        "last_seen_at": now,
+        "created_at": now,
+        "updated_at": now,
+    }
+
+
+class _Result:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def mappings(self):
+        return self
+
+    def all(self):
+        return self.rows
+
+    def first(self):
+        return self.rows[0] if self.rows else None
+
+    def one_or_none(self):
+        return self.rows[0] if self.rows else None
+
+
+class _RecordingSession:
+    """발행된 statement 를 순서대로 모으고, 미리 정한 행을 돌려주는 Session 대역."""
+
+    def __init__(self, script, raise_on: int | None = None):
+        self.script = list(script)
+        self.statements: list[Any] = []
+        self._raise_on = raise_on
+
+    def execute(self, statement, params=None):
+        self.statements.append(statement)
+        index = len(self.statements) - 1
+        if self._raise_on is not None and index == self._raise_on:
+            raise IntegrityError(
+                "stmt",
+                {},
+                Exception('duplicate key value violates unique constraint "uq_nodes_active_aircon_type"'),
+            )
+        return _Result(self.script[index] if index < len(self.script) else [])
+
+    def commit(self):
+        return None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        return None
+
+
+class _SessionFactory:
+    def __init__(self, session):
+        self._session = session
+
+    def __call__(self):
+        return self._session
+
+
+def _sql(statement) -> str:
+    return str(statement.compile(dialect=postgresql.dialect()))
+
+
+def _claim_slot_statements(*, raise_on: int | None = None) -> list[Any]:
+    session = _RecordingSession(
+        [[{"node_type": "SENSOR_NODE"}], [], [_node_row()]],
+        raise_on=raise_on,
+    )
+    repo = PostgresNodeRepository(_SessionFactory(session))
+    try:
+        repo.claim_slot(uuid4(), aircon_id=uuid4(), now=datetime.now(timezone.utc))
+    except AppException:
+        pass
+    return session.statements
+
+
+class TestTheBoundaryIsInTheWritingStatement:
+    """⭐ S4 적대검수가 넘긴 숙제 — 페어링 쓰기의 WHERE 를 구조로 확인한다."""
+
+    def test_the_claiming_update_carries_the_store_predicate(self):
+        """신규 점유 UPDATE 의 WHERE 에 hubs 조인 + 그 에어컨의 매장 술어가 있다.
+
+        이게 없으면 `UPDATE nodes SET aircon_id=:a WHERE nodes.id=:n` 로 되돌아가고,
+        "매장에서 떨어진 허브의 노드가 옛 매장 에어컨을 가리키는" 행이 다시 생긴다
+        (조회는 전부 hubs 를 조인하므로 화면에는 안 보인다).
+        """
+        statements = _claim_slot_statements()
+        claiming = _sql(statements[-1])
+
+        assert claiming.startswith("UPDATE nodes"), f"마지막 문장이 점유 UPDATE 가 아니다: {claiming}"
+        assert "EXISTS" in claiming, "쓰는 문장에 경계 술어(EXISTS … hubs)가 없다"
+        assert "hubs.store_id" in claiming, "쓰는 문장이 허브 소속을 안 본다"
+        assert "aircons.store_id" in claiming, "경계의 기준이 '그 에어컨의 매장'이 아니다"
+        assert "hubs.id = nodes.hub_id" in claiming, "hubs 조인이 이 노드의 허브에 상관되지 않는다"
+
+    def test_the_locking_select_takes_a_share_lock_on_the_hub_row(self):
+        """술어만으로는 안 닫힌다 — 겹친 트랜잭션을 막는 것은 hubs 행 락이다.
+
+        `FOR SHARE` 인 이유: 이 원자는 hubs 를 안 바꾸므로 "소속이 내 밑에서 안 바뀐다"만
+        필요하다. `release` 의 `FOR UPDATE` 와 서로 막으므로 두 방향 다 닫힌다.
+        """
+        statements = _claim_slot_statements()
+        locking = _sql(statements[0])
+
+        assert "FOR SHARE OF hubs" in locking, "hubs 행 락이 없다 — 술어는 커밋된 옛 값만 본다"
+        assert "JOIN nodes" in locking, "노드→허브 조인이 없다"
+
+    def test_the_eviction_excludes_the_node_being_claimed(self):
+        """선점자 축출이 자기 자신을 풀지 않는다 — 같은 에어컨 재페어링은 멱등이다."""
+        statements = _claim_slot_statements()
+        eviction = _sql(statements[1])
+
+        assert eviction.startswith("UPDATE nodes"), f"두 번째 문장이 축출 UPDATE 가 아니다: {eviction}"
+        assert "SET aircon_id=" in eviction
+        assert "nodes.id !=" in eviction, "자기 자신을 축출 대상에서 빼지 않는다"
+
+    def test_the_slot_unique_violation_is_still_translated(self):
+        """`uq_nodes_active_aircon_type` → `AIRCON_NODE_SLOT_TAKEN` 번역이 살아 있다.
+
+        원자 흡수로 도달 경로가 "다른 세션과 겹칠 때"로 좁아졌을 뿐 사라지지 않았다.
+        번역이 빠지면 그 경쟁이 무번역 500 으로 나간다(격자 G-2 가 고쳤던 그 상태).
+        """
+        session = _RecordingSession([[{"node_type": "SENSOR_NODE"}], [], [_node_row()]], raise_on=2)
+        repo = PostgresNodeRepository(_SessionFactory(session))
+
+        with pytest.raises(AppException) as exc:
+            repo.claim_slot(uuid4(), aircon_id=uuid4(), now=datetime.now(timezone.utc))
+
+        assert exc.value.error_code is DeviceErrorCode.AIRCON_NODE_SLOT_TAKEN
+
+    def test_a_missing_boundary_row_is_a_refusal_not_a_silent_pass(self):
+        """(1)이 0행이면 아래 문장이 **하나도** 발행되지 않는다."""
+        session = _RecordingSession([[]])
+        repo = PostgresNodeRepository(_SessionFactory(session))
+
+        with pytest.raises(AppException) as exc:
+            repo.claim_slot(uuid4(), aircon_id=uuid4(), now=datetime.now(timezone.utc))
+
+        assert exc.value.error_code is DeviceErrorCode.NODE_NOT_IN_STORE
+        assert len(session.statements) == 1, "경계 판정 전에 쓰기가 발행됐다"
+
+
+class TestSlotsWithNoOccupantAreNotDeclared:
+    """점유자 0인 슬롯은 다음 사람이 집어드는 함정이다 — 선언하지 않는다."""
+
+    @pytest.mark.parametrize("slot", ["create", "delete"])
+    def test_empty_slot_is_absent(self, slot):
+        assert not hasattr(NodeRepository, slot), (
+            f"`{slot}` 은 이번 판에서 점유자가 0이다. 완결성을 이유로 만들지 말 것(설계문서 배치표 3). "
+            "노드 행의 유일한 생성 경로는 원자 `announce` 이고, 삭제 경로는 아예 없다."
+        )
+
+
+class TestAdapterActuallyImplementsEverySlot:
+    """Protocol 명시 상속(`class PostgresNodeRepository(NodeRepository)`)의 함정.
+
+    포트에서 이름을 바꾸고 어댑터에서 안 바꾸면 **상속된 `...` 본문이 None 을 조용히
+    반환**하며 isinstance 검사도 통과한다. 그래서 "자기 클래스가 직접 정의했나"를 잰다.
+    """
+
+    @pytest.mark.parametrize("slot", ["announce", "claim_slot", "find", "find_by", "find_all", "update"])
+    def test_slot_is_defined_by_the_adapter_itself(self, slot):
+        assert slot in PostgresNodeRepository.__dict__, (
+            f"`{slot}` 이 포트에서 상속만 되고 있다 — 호출하면 None 이 조용히 돌아온다"
+        )
+
+    def test_old_names_are_gone_everywhere(self):
+        for stale in (
+            "upsert_node",
+            "find_node",
+            "find_unassigned_nodes",
+            # 부분 유니크라 `find_by` 후보가 아니었다 — 원자 `claim_slot` 안으로 들어갔다.
+            "find_node_by_aircon_and_type",
+            # 경계 술어 없는 페어링 쓰기. 남겨두면 이 판이 닫은 창이 그대로 다시 열린다.
+            "update_node_aircon",
+            # 부모 쪽 원자(`decommission`/`release`)가 흡수한 자식 정리 문장 둘.
+            "clear_nodes_by_aircon",
+            "clear_nodes_aircon_by_hub",
+        ):
+            assert not hasattr(NodeRepository, stale)
+            assert not hasattr(PostgresNodeRepository, stale)
+            assert not hasattr(FakeNodeRepository, stale)
+
+    def test_fake_satisfies_the_port(self):
+        assert isinstance(FakeNodeRepository(FakeDeviceRepository()), NodeRepository)
+
+
+class TestSignaturesEncodeTheContract:
+    """CI 에 정적 타입체커가 없다 — 계약을 지키는 것은 런타임 TypeError 다."""
+
+    @pytest.mark.parametrize("owner", [NodeRepository, PostgresNodeRepository])
+    def test_find_all_scope_is_keyword_only_and_has_no_default(self, owner):
+        param = inspect.signature(getattr(owner, "find_all")).parameters["store_id"]
+        assert param.default is inspect.Parameter.empty, (
+            "find_all: store_id 에 기본값을 주면 fail-closed 가 fail-open 으로 뒤집힌다"
+        )
+        assert param.kind is inspect.Parameter.KEYWORD_ONLY
+
+    def test_calling_find_all_without_a_scope_is_a_runtime_error(self):
+        with pytest.raises(TypeError):
+            FakeNodeRepository(FakeDeviceRepository()).find_all()
+
+    @pytest.mark.parametrize("owner", [NodeRepository, PostgresNodeRepository])
+    def test_claim_slot_takes_its_pair_and_clock_by_keyword(self, owner):
+        params = inspect.signature(getattr(owner, "claim_slot")).parameters
+        for name in ("aircon_id", "now"):
+            assert params[name].kind is inspect.Parameter.KEYWORD_ONLY, (
+                f"claim_slot: {name} 을 위치인자로 두면 node_id 자리와 헷갈린다"
+            )
+            assert params[name].default is inspect.Parameter.empty
+
+    @pytest.mark.parametrize("owner", [NodeRepository, PostgresNodeRepository])
+    def test_find_all_pairing_filter_defaults_to_is_null(self, owner):
+        """`aircon_id=None` 기본값은 "필터 없음"이 아니라 미배정 풀(IS NULL)이다."""
+        param = inspect.signature(getattr(owner, "find_all")).parameters["aircon_id"]
+        assert param.default is None
+
+
+class TestFakeUpdateRollsBackOnCallbackFailure:
+    """콜백이 예외를 내면 저장소가 안 더러워진다 — 실 어댑터의 롤백을 fake 도 흉내낸다."""
+
+    def test_failed_mutate_leaves_the_stored_entity_untouched(self):
+        state = FakeDeviceRepository()
+        repo = FakeNodeRepository(state)
+        node = make_node(uuid4(), aircon_id=uuid4(), node_type="SENSOR_NODE")
+        state.nodes[node.id] = node
+
+        def _boom(n):
+            n.unpair(now=n.updated_at)
+            raise RuntimeError("콜백 중간 실패")
+
+        with pytest.raises(RuntimeError):
+            repo.update(node.id, _boom)
+
+        assert state.nodes[node.id].aircon_id == node.aircon_id

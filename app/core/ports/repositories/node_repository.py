@@ -3,7 +3,30 @@
 구 `DeviceRepository`(허브·노드·에어컨 20개 메서드)를 엔티티 단위로 가른 셋 중 하나다.
 가른 이유: 표준 CRUD 슬롯(find/find_by/find_all/create/update/delete)은 엔티티당 한
 세트라, 세 엔티티가 한 클래스에 있으면 이름이 충돌해 슬롯화 자체가 성립하지 않는다.
-이 판은 **가르기만** 한다 — 이름·시그니처·SQL 은 그대로다.
+
+이 판에서 여는 슬롯은 R 셋(`find`·`find_by`·`find_all`)과 U 하나다. 나머지는 비운다:
+
+- **C 비움** — 노드 행은 사람이 만들지 않는다. 현장 장비가 스스로 리포트할 때
+  `announce`(upsert)가 유일 생성 경로다. `create` 를 열면 그 두 번째 생성 경로가
+  `uq_nodes_mac_address` 를 두고 경쟁한다(허브와 같은 근거).
+- **D 비움** — 노드를 지우는 코드가 0건이다. 에어컨에서 떼는 것은 삭제가 아니라 U 이고,
+  부모가 사라질 때의 일괄 해제는 원자 `HubRepository.release` ·
+  `AirconRepository.decommission` 안에 있다.
+
+**점유자 0인 슬롯을 선언하지 않는다** — 다음 사람이 집어드는 함정이다.
+
+**`nodes` 에 `store_id` 컬럼이 없다.** 그래서 매장 경계는 hubs 조인 한 번이고, 이 포트
+안에서 자리가 셋으로 갈린다:
+
+    find_all(*, store_id=…)   hubs 조인 — 구 `find_unassigned_nodes` 의 형태 그대로다
+    claim_slot(...)           **쓰는 문장의 WHERE 에** hubs 조인 + 매장 술어를 넣는다
+    find(id) · update(id, …)  경계 인자가 없다 — 미해결 ③ 이 아직 안 닫혔다
+
+마지막 줄은 오늘 상태의 정직한 기록이지 승인이 아니다. 그 둘의 호출자는 페어링 검증
+(`node_service.validate_for_pairing`)과 해제(`node_service.unpair`)이고, 라우터가 경로에
+받는 `store_id` 는 오늘 어느 쪽에도 전달되지 않는다(`dashboard_router` 의 페어링/해제
+두 엔드포인트 — 실측 2026-07-31). 포트에 경계 arm 을 다는 것은 미해결 ③ 의 결정
+(`nodes` 에 컬럼을 두느냐, 조인을 포트가 지느냐)이 난 뒤의 별건이다.
 
 **`nodes.aircon_id` 를 지우는 문장 둘이 여기서 사라졌다(2026-07-31).** 한때는 이 포트가
 `clear_nodes_by_aircon`·`clear_nodes_aircon_by_hub` 를 함께 들었다 — SQL 이 nodes 단독
@@ -22,16 +45,18 @@
 부수 효과로 `HubService` 가 `NodeRepository` 를 안 받는다 — unregister 가 nodes 를
 쓰던 유일한 이유가 `clear_nodes_aircon_by_hub` 였다.
 
-⚠️ **그 흡수는 해제 쪽 분할만 없앴다.** 반대편 쓰기인 `update_node_aircon` 은 아직
-`UPDATE nodes SET aircon_id=:a WHERE nodes.id=:n` 뿐이라 허브·매장 술어도 hubs 행 락도
-없다. 그래서 위 "옛 매장 에어컨을 가리키는 행"은 페어링 검증 통과 직후 해제가 커밋되는
-순서로 여전히 생길 수 있다(`HubRepository.release` docstring 에 재현 순서). 닫는 것은
-이 포트의 몫이다 — 이 포트를 슬롯화할 때 함께 본다.
+✅ **그 흡수가 못 닫았던 반대편 쓰기를 `claim_slot` 이 닫는다(2026-07-31).** 구
+`update_node_aircon` 은 `UPDATE nodes SET aircon_id=:a WHERE nodes.id=:n` 뿐이라 허브·매장
+술어도 hubs 행 락도 없었다. 그래서 위 "옛 매장 에어컨을 가리키는 행"은 페어링 검증 통과
+직후 해제가 커밋되는 순서로 계속 생길 수 있었다. `claim_slot` 은 그 UPDATE 의 WHERE 에
+hubs 조인 + 매장 술어를 넣고, 같은 트랜잭션에서 hubs 행을 먼저 잠근다 — 아래 docstring 에
+두 방향(해제가 먼저 / 페어링이 먼저) 모두의 결말을 적었다.
 
 구현체는 PostgresNodeRepository(outbound 어댑터).
 """
 
-from typing import Optional, Protocol, runtime_checkable
+from datetime import datetime
+from typing import Callable, Optional, Protocol, runtime_checkable
 from uuid import UUID
 
 from app.core.domain.models.device.enums.device_status import DeviceStatus
@@ -42,15 +67,33 @@ from app.core.domain.models.device.node import Node
 # 이 계약을 만족하는지 isinstance로 런타임 검증 가능 — DI 배선 시 계약 위반 조기 발견용.
 @runtime_checkable
 class NodeRepository(Protocol):
-    def upsert_node(
+    # ------------------------------------------------------------------ #
+    # 원자                                                                 #
+    # ------------------------------------------------------------------ #
+
+    # status: 도메인이 결정한 상태 전이(리포트 수신 = ONLINE)를 저장소가 반영만 하도록 넘겨받는다.
+    def announce(
         self,
+        *,
         hub_id: UUID,
         mac_address: str,
         node_type: str,
         firmware_version: str,
         status: DeviceStatus,
     ) -> Node:
-        """hub_id 아래 노드를 mac_address 기준으로 멱등 생성/갱신한다.
+        """노드가 자기를 알린다 — hub_id 아래 노드를 mac_address 기준으로 멱등 생성/갱신한다.
+
+        **왜 C 슬롯이 아니라 원자인가.** 한 문장(`INSERT … ON CONFLICT DO UPDATE`)이
+        아니면 두 리포트가 동시에 INSERT 해 `uq_nodes_mac_address` 를 위반한다. 조회 →
+        없으면 생성으로 쪼개는 순간 그 창이 열린다. 그리고 그 예외는 조용히 사라진다 —
+        유일 호출부인 `report_service.process_report` 가 자동등록 실패를 `warning` 으로
+        삼키므로(치명적이지 않다는 판단) **위반이 곧 센서 리딩 유실**이다. 그 성질은
+        여기서 바꾸지 않는다.
+
+        시각(`last_seen_at`·`created_at`·`updated_at`)은 **DB 시계**(`now()`)다. 앱
+        시계로 옮기는 것은 clock 주입 방식이 정해진 뒤의 별건이다(설계문서 §B, P1-b) —
+        여기서 먼저 바꾸면 `nodes.updated_at` 이 DTO 없이 그대로 나가는 wire 값이
+        두 시계에서 섞인다. 그래서 이 계약에는 `now` 인자가 없다(허브 `announce` 와 동형).
 
         Raises:
             sqlalchemy.exc.IntegrityError: hub_id가 실제로 존재하는 허브를 가리키지
@@ -62,26 +105,172 @@ class NodeRepository(Protocol):
         """
         ...
 
-    def find_node(self, node_id: UUID) -> Optional[Node]: ...
+    def claim_slot(self, node_id: UUID, *, aircon_id: UUID, now: datetime) -> Node:
+        """에어컨의 (그 노드 타입) 슬롯을 점유한다 — 선점자 축출 + 신규 점유를 **한 트랜잭션**으로.
 
-    def find_node_by_aircon_and_type(
-        self,
-        aircon_id: UUID,
-        node_type: str,
-    ) -> Optional[Node]: ...
+        **왜 원자인가.** 전에는 usecase 가 `find_node_by_aircon_and_type`(조회) →
+        `update_node_aircon(선점자, None)` → `update_node_aircon(신규, aircon)` 을 **세
+        트랜잭션**으로 불렀다. 조회와 해제 사이가 TOCTOU 창이고(구 어댑터 주석이 이미
+        인정하고 있었다), 그 창에서 둘 다 붙으면 부분 유니크
+        `uq_nodes_active_aircon_type` 이 걸린다.
 
-    # aircon_id=None 허용: 노드를 에어컨에서 '해제'(매핑 끊기)하는 의미까지 한 시그니처에 포함.
-    def update_node_aircon(self, node_id: UUID, aircon_id: Optional[UUID]) -> None:
-        """node_id의 aircon_id 매핑을 갱신(또는 None으로 해제)한다.
+        ⭐ **경계 술어가 쓰는 문장 안에 있다.** 이 자리가 2026-07-31 S4 적대검수가 넘긴
+        숙제였다. 읽기(`node_service.validate_for_pairing`)는 락 없는 **별도 트랜잭션
+        셋**으로 검증하고, 쓰기는 `UPDATE nodes SET aircon_id=:a WHERE nodes.id=:n` 뿐이라
+        허브·매장 술어도 hubs 행 락도 없었다. 그래서 이 순서가 성립했다:
+
+            ① 페어링 검증 통과 (노드 N · 허브 H · 에어컨 A, 모두 매장 S)
+            ② `HubRepository.release(H)` 커밋 → `hubs.store_id = NULL`
+               (N 은 아직 안 물렸으니 release 의 `aircon_id IS NOT NULL` 술어에 안 걸린다)
+            ③ 페어링 커밋 → **매장 없는 허브의 노드가 옛 매장 에어컨을 가리키는 행**
+               (조회는 전부 hubs 를 조인하므로 화면에는 안 보인다)
+
+        닫는 방식은 "읽고 비교"가 아니라 **질문을 좁히는 것**이다(설계문서 "경계는
+        술어로 친다"). 이 원자는 검증과 **같은 질문**을 쓰는 문장의 WHERE 로 다시 던진다:
+
+            "이 노드의 허브가 **그 에어컨의 매장**에 소속돼 있나"
+            = nodes ⋈ hubs, `hubs.store_id = (select store_id from aircons where id = :a)`
+
+        못 찾는 것이 곧 거절이다(`NODE_NOT_IN_STORE`) — 검증이 같은 조건에서 내는 코드와
+        같다. 술어만으로는 부족해서 **hubs 행을 함께 잠근다**(`FOR SHARE`). 술어는 문장
+        시작 시점의 커밋된 값만 보므로, 락이 없으면 release 와 겹친 트랜잭션이 옛 소속을
+        읽고 통과한다. 락이 있으면 두 방향 다 닫힌다:
+
+            해제가 먼저 락을 쥠 → 이 원자가 기다렸다가 **갱신된 행**으로 술어를 다시
+                                  평가한다(READ COMMITTED 의 재평가) → 0행 → 거절
+            이 원자가 먼저 쥠   → 해제가 기다렸다가 방금 물린 노드까지 보고 푼다
+                                  (그 노드가 `unpaired_nodes` 반환 수에도 들어간다)
+
+        `FOR UPDATE` 가 아니라 `FOR SHARE` 인 이유: 이 원자는 hubs 를 **안 바꾼다**.
+        필요한 것은 "소속이 내 밑에서 안 바뀐다"뿐이라 동시 페어링끼리는 막지 않는다.
+        잠그는 순서(hubs → nodes)는 `release` 와 같다 — 반대로 두면 둘이 데드락한다.
+
+        **슬롯 타입은 노드 자신이 정한다.** 구 `unpair_slot(aircon_id, node_type)` 은
+        요청이 준 `node_type` 으로 슬롯을 비웠고, 그 값이 노드의 실제 타입과 같다는 것은
+        앞선 검증(`PairingService.check_node` → NODE_TYPE_MISMATCH)이 보장했다. 여기서는
+        잠근 노드 행의 `node_type` 을 그대로 쓰므로 그 보장이 필요 없다.
+
+        Args:
+            now: 엔티티 시계. 오늘 `nodes.updated_at` 에는 **닿지 않는다** — 그 컬럼은
+                하트비트(`announce`)와 같은 DB 시계여야 해서 저장소가 `now()` 를 찍는다
+                (허브 U 와 같은 근거). 앱 시계 통일은 P1-b 뒤의 별건이다.
+
+        Returns:
+            갱신된 행으로 재구성한 노드. 저장값 그대로다(표시 판정 없음).
 
         Raises:
-            sqlalchemy.exc.IntegrityError: aircon_id를 지정했는데 그 에어컨에 이미
-                같은 node_type의 ONLINE/PROVISIONING 노드가 매핑돼 있으면 부분 유니크
-                인덱스(uq_nodes_active_aircon_type) 위반으로 번역 없이 그대로 전파된다.
-                존재하지 않는 aircon_id를 주는 경우도 FK 위반으로 동일하게 전파된다.
-                정상 페어링 흐름은 같은 자리를 먼저 비우고 나서 매핑하므로 이 경로에
-                닿지 않는다 — 그 순서를 지키지 않는 호출자에게만 일어난다.
+            AppException(DeviceErrorCode.NODE_NOT_IN_STORE): 노드가 없거나, 그 허브가
+                이 에어컨의 매장 소속이 아닐 때(허브가 미등록 상태로 돌아간 경우 포함).
+                에어컨이 없을 때도 같다 — 술어의 스칼라 서브쿼리가 NULL 이 되어 아무 행도
+                안 맞는다. 셋을 코드로 가르려면 경계를 읽고 비교해야 하는데, 그러면 이
+                원자가 없애려는 창이 다시 열린다.
+            AppException(DeviceErrorCode.AIRCON_NODE_SLOT_TAKEN): `uq_nodes_active_aircon_type`
+                위반. 선점자 축출이 같은 트랜잭션 안으로 들어와 오늘은 **다른 세션과
+                겹칠 때만** 도달한다.
         """
         ...
 
-    def find_unassigned_nodes(self, store_id: UUID) -> list[Node]: ...
+    # ------------------------------------------------------------------ #
+    # R                                                                    #
+    # ------------------------------------------------------------------ #
+
+    def find(self, node_id: UUID) -> Optional[Node]:
+        """노드 하나를 찾는다. **매장 경계 인자가 없다** — 위 모듈 docstring(미해결 ③) 참조.
+
+        복원은 **저장값 그대로**다(표시 판정 없음) — 이 결과가 페어링 검증·작업서 생성의
+        입력이라, 표시용 `OFFLINE` 이 섞이면 그 판정이 오염된다. 오염이 실제로 무엇을
+        깨뜨리는지는 `uq_nodes_active_aircon_type` 의 술어(`status in
+        ('ONLINE','PROVISIONING')`)에 적혀 있다.
+        """
+        ...
+
+    def find_by(self, *, mac_address: str) -> Optional[Node]:
+        """MAC 자연키로 찾는다.
+
+        **이 슬롯은 "이 키엔 UNIQUE 제약이 있다"는 주장이다.** 근거는
+        `uq_nodes_mac_address` — 조건(`postgresql_where`) 없는 전면 유니크이고
+        `mac_address` 는 NOT NULL 이라 `= :mac` 이 최대 1행을 보장한다. 그래서 구현은
+        `.first()` 가 아니라 `.one_or_none()` 을 쓴다.
+
+        ⚠️ **`(aircon_id, node_type)` 은 이 슬롯의 후보가 아니다.** 부분 유니크
+        (`WHERE aircon_id is not null and status in ('ONLINE','PROVISIONING')`)라 술어
+        **밖** 행은 같은 키로 여러 개 존재할 수 있다 — `find_by` 는 그 술어를 키에 담지
+        못하므로 단건 보장이 깨진다. 구 `find_node_by_aircon_and_type` 이 그 모양이었고,
+        그래서 슬롯이 아니라 원자 `claim_slot` 안으로 들어갔다.
+
+        ⚠️ **오늘 `app/` 안에 호출자가 0이다.** 그래도 여는 근거는 mac 이 이 테이블의
+        유일한 자연키이고 이 포트가 **이미 그것을 신원으로 쓰고 있다**는 것이다 —
+        `announce` 의 충돌 대상(`index_elements=[mac_address]`)이 정확히 이 키다.
+        (`tests/unit/test_orm_conventions.py` 의 `_EXPECTED_FIND_BY_DEFS` 재고 수를
+        올리는 행위가 "유니크 근거를 확인했다"는 서명이다.)
+        """
+        ...
+
+    def find_all(self, *, store_id: UUID, aircon_id: Optional[UUID] = None) -> list[Node]:
+        """매장 안의 노드 목록. 구 `find_unassigned_nodes` 가 이 슬롯이다.
+
+            store_id=UUID              그 매장에 소속된 허브의 노드만 (hubs 조인)
+            aircon_id=None (기본값)     `aircon_id IS NULL` — 미배정 풀
+            aircon_id=UUID             그 에어컨에 물린 노드
+
+        **`nodes` 에 `store_id` 컬럼이 없어 경계는 hubs 조인 한 번이다.** 구
+        `find_unassigned_nodes` 가 그렇게 했고 그 형태를 그대로 보존한다 — 조인을 없애려면
+        컬럼을 늘리는 마이그레이션이 필요하고, 그건 미해결 ③ 의 결정 사항이다.
+
+        **`None` 은 "필터 없음"이 아니라 SQL NULL 이다**(설계문서 규칙 3). 같은 포트 안에서
+        `None` 의 뜻이 갈리면 조용히 틀린 결과가 나온다. `aircon_id=UUID` arm 은 오늘
+        호출자가 0이지만, 어휘를 반쪽으로 두면 다음 사람이 `None` 을 "전체"로 오해한다
+        (허브 `find_all` 의 `ANY_STORE` arm 과 같은 근거).
+
+        결과는 **표시용**이다 — 이 목록이 DTO 없이 그대로 응답 본문이 된다
+        (`GET /dashboard/stores/{id}/nodes/unassigned`). 표시 갈래를 조회 포트로 옮기는
+        것은 별건이다.
+        """
+        ...
+
+    # ------------------------------------------------------------------ #
+    # U                                                                    #
+    # ------------------------------------------------------------------ #
+
+    def update(self, node_id: UUID, mutate: Callable[[Node], None]) -> Node:
+        """대상을 잠그고 → 엔티티로 복원해 → `mutate` 를 먹이고 → 통짜로 되쓴다.
+
+        5단계:
+          1. `SELECT … WHERE id = :id FOR UPDATE` — 0행이면 즉시 NODE_NOT_FOUND.
+          2. 잠근 행 → 엔티티 복원. **저장값 그대로** — 표시 판정 금지.
+          3. `mutate(entity)`.
+          4. 통짜 UPDATE + `RETURNING *`.
+          5. 그 행으로 엔티티를 재구성해 반환.
+
+        **잠정 원자였던 `unpair` 가 여기로 내려왔다.** 설계 배치표는 `unpair(id, *, now)`
+        를 "잠정 원자"로 두고 그 이유를 하나만 적었다 — 어댑터의 행→엔티티 변환이 표시용
+        `effective_status` 를 `status` 자리에 구워서, 통짜 UPDATE 가 그 표시값을 DB 에
+        굳히면 `uq_nodes_active_aircon_type`(술어 `status in ('ONLINE','PROVISIONING')`)
+        에서 빠져 같은 슬롯에 노드 둘이 앉는다는 것. **그 전제가 P1-c 로 사라졌다**
+        (`b05df23` — `to_node`(복원)와 `to_displayed_node`(표시)가 갈렸고, 정본 복원은
+        저장값 그대로다). 남은 것은 단일 행 read-modify-write 뿐이고 그건 U 의 정의다.
+        경쟁이 없는데 원자로 두면 "이건 왜 원자지"라는 질문이 영원히 남는다.
+
+        ⚠️ **`updated_at` 만 엔티티 값이 아니라 DB 시계다.** 4단계가 그 컬럼에 `now()` 를
+        찍으므로, `mutate` 가 엔티티 메서드에 준 `now` 는 `nodes.updated_at` 에 도달하지
+        않는다(반환 엔티티도 `RETURNING` 행이라 DB 시계 값을 든다). 같은 컬럼을
+        하트비트(`announce`)가 이미 `now()` 로 찍고 있고 그 값이 DTO 없이 wire 로 나가기
+        때문이다 — 한 컬럼이 두 시계로 갈리는 것을 막는다(허브 U 와 같은 결정).
+
+        **매장 경계 인자가 없다** — 위 모듈 docstring(미해결 ③) 참조. 구
+        `update_node_aircon(node_id, None)` 도 경계가 없었으므로 이 슬롯화는 그 자리를
+        넓히지도 좁히지도 않는다.
+
+        **`mutate` 계약 — 엔티티 메서드만 부른다.** 콜백이 도는 동안 1단계의 행 락이
+        유지된다. 콜백 안에서 저장소를 조회하거나 MQTT 를 발행하면 그 왕복·네트워크
+        시간만큼 락이 잡힌다. 다만 **콜백이 도메인 예외를 내는 것은 계약 안이다** —
+        해제(`node_service.unpair`)가 "이 에어컨에 물려 있나"를 그 자리에서 판정한다.
+        그 판정이 락 안으로 들어오면서 구 흐름의 find→update TOCTOU 창이 사라졌다.
+
+        반환형은 `-> Node` 고정이다(`Optional` 금지) — 부재는 None 이 아니라 예외로 말한다.
+
+        Raises:
+            AppException(DeviceErrorCode.NODE_NOT_FOUND): 대상 행이 없을 때.
+            그 밖: `mutate` 가 던진 도메인 예외는 그대로 올라가고, UPDATE 는 발행되지 않는다.
+        """
+        ...

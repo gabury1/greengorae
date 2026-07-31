@@ -78,7 +78,7 @@ class FakeHubRepo:
 class FakeNodeRepo:
     """매장 1개(STORE_ID) 소속 노드, 다른 매장 소속 노드 각 1개."""
 
-    def find_node(self, node_id):
+    def find(self, node_id):
         if node_id == NODE_ID:
             return _node(NODE_ID, HUB_ID)
         if node_id == FOREIGN_NODE_ID:

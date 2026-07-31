@@ -259,7 +259,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     # sensor_readings가 늘며 커진 인덱스 유지비가 전부 session 쪽에 귀속됐다 — 같은
     # 데이터를 원 방식으로 잘라도 -0.7%~+15.3%가 나와 "10%냐 33%냐"를 구별할 능력이
     # 없는 방법론이었다. 이 MQTT 리포트는 이미 upsert_hub·upsert_node(device/report_service.py의
-    # process_report → PostgresHubRepository.announce/PostgresNodeRepository.upsert_node)에서 write_tx를
+    # process_report → PostgresHubRepository.announce/PostgresNodeRepository.announce)에서 write_tx를
     # 2회 태운다 — 리포트 1건당 쓰기 4개 중 2개가 이미 세션 비용을 내고 있어 "빈도가
     # 가장 높아서"는 이 저장소만의 근거가 아니다. 실제 부하 비중: 리포트 주기 30초
     # (device_offline_threshold_seconds=90=30×3, Settings 참조) 기준 노드당 0.0333건/s

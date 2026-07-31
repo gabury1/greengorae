@@ -169,7 +169,7 @@ def test_stale_online_node_displays_offline():
         FakeSessionFactory([_node_row(last_seen_at=stale)]), offline_threshold_seconds=90
     )
 
-    nodes = repo.find_unassigned_nodes(uuid4())
+    nodes = repo.find_all(store_id=uuid4())
 
     assert nodes[0].status == "OFFLINE"
 
@@ -201,7 +201,7 @@ def test_node_maps_setpoint_offset_from_row():
     row["setpoint_offset"] = -1.5
     repo = PostgresNodeRepository(FakeSessionFactory([row]), offline_threshold_seconds=90)
 
-    nodes = repo.find_unassigned_nodes(uuid4())
+    nodes = repo.find_all(store_id=uuid4())
 
     assert nodes[0].setpoint_offset == -1.5
 
@@ -212,7 +212,7 @@ def test_node_defaults_setpoint_offset_when_column_absent():
     row = _node_row(last_seen_at=fresh)  # setpoint_offset 키 없음
     repo = PostgresNodeRepository(FakeSessionFactory([row]), offline_threshold_seconds=90)
 
-    nodes = repo.find_unassigned_nodes(uuid4())
+    nodes = repo.find_all(store_id=uuid4())
 
     assert nodes[0].setpoint_offset == 0.0
 
@@ -290,24 +290,32 @@ def test_find_all_any_store_arm_displays_offline():
 
 
 def test_find_node_restores_stored_status_verbatim():
-    """`find_node` 는 페어링 판정·작업서 검증이 쓰는 복원 경로다 — 저장값 그대로."""
+    """`find`(구 `find_node`)는 페어링 판정·작업서 검증이 쓰는 복원 경로다 — 저장값 그대로."""
     stale = datetime.now(timezone.utc) - timedelta(seconds=120)
     repo = PostgresNodeRepository(
         FakeSessionFactory([_node_row(last_seen_at=stale)]), offline_threshold_seconds=90
     )
 
-    node = repo.find_node(uuid4())
+    node = repo.find(uuid4())
 
     assert node.status == "ONLINE"
 
 
-def test_find_node_by_aircon_and_type_restores_stored_status_verbatim():
+def test_node_find_by_mac_restores_stored_status_verbatim():
+    """노드 `find_by` 도 복원 갈래다.
+
+    구 `find_node_by_aircon_and_type` 이 재던 자리다. 그 메서드는 부분 유니크
+    `(aircon_id, node_type)` 이라 `find_by` 후보가 아니었고, 원자 `claim_slot` 안으로
+    통째로 들어갔다(거기서는 엔티티를 안 세운다 — 슬롯을 비우는 UPDATE 한 문장이다).
+    노드의 유일한 전면 유니크 자연키는 `uq_nodes_mac_address` 이고, 허브 `find_by` 와
+    달리 표시 소비자가 없어 **저장값 그대로** 복원한다.
+    """
     stale = datetime.now(timezone.utc) - timedelta(seconds=120)
     repo = PostgresNodeRepository(
         FakeSessionFactory([_node_row(last_seen_at=stale)]), offline_threshold_seconds=90
     )
 
-    node = repo.find_node_by_aircon_and_type(uuid4(), "SENSOR_NODE")
+    node = repo.find_by(mac_address="AA:BB:CC:DD:EE:01")
 
     assert node.status == "ONLINE"
 
@@ -318,8 +326,8 @@ def test_display_and_restore_split_on_the_same_row():
     row = _node_row(last_seen_at=stale)
     repo = PostgresNodeRepository(FakeSessionFactory([row]), offline_threshold_seconds=90)
 
-    displayed = repo.find_unassigned_nodes(uuid4())[0]
-    restored = repo.find_node(uuid4())
+    displayed = repo.find_all(store_id=uuid4())[0]
+    restored = repo.find(uuid4())
 
     assert displayed.status == "OFFLINE"
     assert restored.status == "ONLINE"

@@ -163,13 +163,12 @@ class PostgresHubRepository(HubRepository):
         (2) 두 UPDATE 가 한 트랜잭션에서 커밋된다. 갈려 있으면 그 사이에 낀 페어링이
             "매장에서 떨어진 허브의 노드가 옛 매장 에어컨을 가리키는" 행을 남기고,
             조회는 hubs 를 조인하므로 화면에 안 보인다. **여기서 없앤 것은 해제 내부의
-            그 분할이다 — 그 행이 생기는 경로 전체가 아니다.** 반대편 쓰기인
-            `PostgresNodeRepository.update_node_aircon` 은
-            `UPDATE nodes SET aircon_id=:a WHERE nodes.id=:n` 뿐이라 허브·매장 술어도
-            hubs 행 락도 없다. 아직 안 물린 노드의 페어링 검증이 통과한 직후 이 해제가
-            커밋되면(그 노드는 아래 `aircon_id IS NOT NULL` 술어에 안 걸려 반환 수에도
-            안 들어간다) 뒤이은 그 UPDATE 가 같은 행을 만든다. 창을 좁혔을 뿐 닫지
-            못했고, 닫는 것은 Node 포트 전환의 몫이다.
+            그 분할이었고, 반대편 쓰기는 Node 포트 전환이 닫았다**(2026-07-31):
+            원자 `NodeRepository.claim_slot` 의 UPDATE 는 WHERE 에 hubs 조인 + 매장
+            술어를 들고, 같은 트랜잭션이 hubs 행을 `FOR SHARE` 로 먼저 잡는다.
+            그 락과 아래 (1)의 `FOR UPDATE` 가 서로를 막으므로 어느 쪽이 먼저 잡든
+            결말이 하나다 — 해제가 먼저면 페어링이 거절되고, 페어링이 먼저면 아래
+            노드 해제가 그 행까지 보고 푼다(반환 수에도 들어간다).
         (3) 반환은 해제된 노드 수 — 라우터가 `{"unpaired_nodes": n}` 으로 그대로
             내보내는 wire 계약이라 `-> bool` 이 아니라 `-> int` 다.
 

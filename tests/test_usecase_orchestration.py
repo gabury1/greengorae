@@ -5,6 +5,7 @@ FakeDeviceRepository를 공유하는 real service 인스턴스를 사용한다.
 """
 
 import pytest
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from app.core.domain.services.device.aircon_service import AirconService
@@ -15,6 +16,7 @@ from tests.conftest import (
     make_node,
     FakeDeviceRepository,
     FakeHubRepository,
+    FakeNodeRepository,
     FakeStoreRepository,
 )
 
@@ -33,7 +35,11 @@ def store_repo() -> FakeStoreRepository:
 def services(repo, store_repo):
     return (
         AirconService(aircon_repository=repo, device_queries=repo, store_repository=store_repo),
-        NodeService(node_repository=repo, aircon_repository=repo, hub_repository=FakeHubRepository(repo)),
+        NodeService(
+            node_repository=FakeNodeRepository(repo),
+            aircon_repository=repo,
+            hub_repository=FakeHubRepository(repo),
+        ),
         repo,
         store_repo,
     )
@@ -123,10 +129,10 @@ class TestPairNodesOrchestration:
 
         # Execute: validate then pair each
         node_svc.validate_for_pairing(sensor_node.id, aircon.id, "SENSOR_NODE")
-        node_svc.pair(sensor_node.id, aircon.id)
+        node_svc.pair(sensor_node.id, aircon.id, now=datetime.now(timezone.utc))
 
         node_svc.validate_for_pairing(ir_node.id, aircon.id, "IR_NODE")
-        node_svc.pair(ir_node.id, aircon.id)
+        node_svc.pair(ir_node.id, aircon.id, now=datetime.now(timezone.utc))
 
         # Assert
         assert repo.nodes[sensor_node.id].aircon_id == aircon.id
@@ -160,10 +166,10 @@ class TestPairNodesOrchestration:
         )
         repo.nodes[new_sensor.id] = new_sensor
 
-        # Execute: unpair_slot → validate → pair
-        node_svc.unpair_slot(aircon.id, "SENSOR_NODE")
+        # Execute: validate → pair. 슬롯 비우기(구 `unpair_slot`)는 별도 호출이 아니라
+        # 원자 `claim_slot` 안에서 같은 트랜잭션으로 일어난다 — 어서션은 그대로다.
         node_svc.validate_for_pairing(new_sensor.id, aircon.id, "SENSOR_NODE")
-        node_svc.pair(new_sensor.id, aircon.id)
+        node_svc.pair(new_sensor.id, aircon.id, now=datetime.now(timezone.utc))
 
         # Assert
         assert repo.nodes[old_sensor.id].aircon_id is None
