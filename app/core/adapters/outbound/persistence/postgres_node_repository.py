@@ -115,29 +115,27 @@ class PostgresNodeRepository(NodeRepository):
     # 원자                                                                 #
     # ------------------------------------------------------------------ #
 
-    def announce(
-        self,
-        *,
-        hub_id: UUID,
-        mac_address: str,
-        node_type: str,
-        firmware_version: str,
-        status: DeviceStatus,
-    ) -> Node:
+    def announce(self, node: Node) -> Node:
         # 허브 announce와 동일 — 상태 전이(리포트 수신 = ONLINE)는 도메인이 결정하고,
-        # 저장소는 넘겨받은 status를 반영만 한다(리터럴 'ONLINE' 매장 제거).
+        # 저장소는 엔티티가 들고 온 status를 반영만 한다(리터럴 'ONLINE' 매장 제거).
+        # `id` 는 엔티티 값(`uuid7()`) — 전에는 여기만 DB `gen_random_uuid()`(uuid4)였다.
+        # `node_type` 도 이제 `NodeType` 이다 — 전에는 펌웨어 원시 `str` 이 그대로 왔다.
+        # 시각 셋은 엔티티 값이 아니라 `now()` 다 — 포트 docstring 의 ⚠️ 참조(§6 판정).
         nodes = NodeRow.__table__
         stmt = pg_insert(nodes).values(
-            id=func.gen_random_uuid(),
-            hub_id=hub_id,
-            mac_address=mac_address,
-            node_type=node_type,
-            firmware_version=firmware_version,
-            status=status,
+            id=node.id,
+            hub_id=node.hub_id,
+            mac_address=node.mac_address,
+            node_type=node.node_type,
+            firmware_version=node.firmware_version,
+            status=node.status,
             last_seen_at=func.now(),
             created_at=func.now(),
             updated_at=func.now(),
         )
+        # ⚠️ 여기에 엔티티 필드를 더 넣지 마라. `aircon_id`(페어링)·`install_location`·
+        #    `setpoint_offset`·`name`·`created_at` 은 운영자가 정한 값이라
+        #    하트비트가 덮으면 **페어링이 풀리고 설치 정보가 지워진다.**
         stmt = stmt.on_conflict_do_update(
             index_elements=[nodes.c.mac_address],
             set_={

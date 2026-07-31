@@ -109,30 +109,30 @@ class PostgresHubRepository(HubRepository):
     # 원자                                                                 #
     # ------------------------------------------------------------------ #
 
-    def announce(
-        self,
-        *,
-        mac_address: str,
-        name: str,
-        firmware_version: str,
-        status: DeviceStatus,
-    ) -> Hub:
-        # 상태 전이는 도메인이 결정한다(heartbeat 수신 = ONLINE). 저장소는 넘겨받은
+    def announce(self, hub: Hub) -> Hub:
+        # 상태 전이는 도메인이 결정한다(heartbeat 수신 = ONLINE). 저장소는 엔티티가 들고 온
         # status를 INSERT엔 그대로, ON CONFLICT엔 excluded(들어온 값)로 '반영만' 한다 —
-        # 예전처럼 'ONLINE' 리터럴을 SQL에 못박지 않으므로, 도메인이 DISABLED 등
-        # 비복구 전이를 도입해도 저장소는 손대지 않는다.
+        # 'ONLINE' 리터럴을 SQL에 못박지 않으므로, 도메인이 DISABLED 등 비복구 전이를
+        # 도입해도 저장소는 손대지 않는다.
         hubs = HubRow.__table__
         nodes = NodeRow.__table__
+        # `id` 는 엔티티 값(`uuid7()`)이다 — 전에는 여기만 DB `gen_random_uuid()`(uuid4)라
+        # 다른 11개 엔티티와 PK 생성 규칙이 갈려 있었다.
+        # 시각 셋은 엔티티 값이 아니라 `now()` 다 — 포트 docstring 의 ⚠️ 참조(§6 판정).
         stmt = pg_insert(hubs).values(
-            id=func.gen_random_uuid(),
-            name=name,
-            mac_address=mac_address,
-            firmware_version=firmware_version,
-            status=status,
+            id=hub.id,
+            name=hub.name,
+            mac_address=hub.mac_address,
+            firmware_version=hub.firmware_version,
+            status=hub.status,
             last_seen_at=func.now(),
             created_at=func.now(),
             updated_at=func.now(),
         )
+        # ⚠️ 여기에 엔티티 필드를 더 넣지 마라. 이미 등록된 허브가 하트비트를 보냈을 때
+        #    `store_id`(엔티티는 없다)·`name`(운영자가 바꾼 것)·`created_at` 을 되쓰면
+        #    **매장에서 떨어지거나 이름이 MAC 으로 되돌아간다.** 갱신하는 것은
+        #    "살아 있음이 바꾸는 것"뿐이다.
         stmt = stmt.on_conflict_do_update(
             index_elements=[hubs.c.mac_address],
             set_={

@@ -174,45 +174,28 @@ class FakeNodeRepository(NodeRepository):
 
     # -- 원자 --
 
-    def announce(
-        self,
-        *,
-        hub_id: UUID,
-        mac_address: str,
-        node_type: str,
-        firmware_version: str,
-        status: DeviceStatus = DeviceStatus.ONLINE,
-    ) -> Node:
+    def announce(self, node: Node) -> Node:
+        # 시각 셋은 엔티티 값이 아니라 저장소 시계다(실 어댑터의 `now()` 자리).
         now = datetime.now(timezone.utc)
         # mac 자연키로 get-or-create — 실 어댑터의 `ON CONFLICT (mac_address)` 자리다.
-        for node in self.nodes.values():
-            if node.mac_address == mac_address:
-                updated = node.model_copy(
+        # ⚠️ 갱신 집합을 늘리지 마라 — `aircon_id`·`install_location` 등은 운영자 값이라
+        #    하트비트가 덮으면 안 된다(실 어댑터 `set_` 과 같은 키만 둔다).
+        for existing in self.nodes.values():
+            if existing.mac_address == node.mac_address:
+                updated = existing.model_copy(
                     update={
-                        "hub_id": hub_id,
-                        "node_type": node_type,
-                        "firmware_version": firmware_version,
-                        "status": status,
+                        "hub_id": node.hub_id,
+                        "node_type": node.node_type,
+                        "firmware_version": node.firmware_version,
+                        "status": node.status,
                         "last_seen_at": now,
                         "updated_at": now,
                     }
                 )
-                self.nodes[node.id] = updated
+                self.nodes[existing.id] = updated
                 return updated
-        node_id = uuid4()
-        node = Node(
-            id=node_id,
-            aircon_id=None,
-            hub_id=hub_id,
-            mac_address=mac_address,
-            node_type=node_type,
-            firmware_version=firmware_version,
-            status=status,
-            last_seen_at=now,
-            created_at=now,
-            updated_at=now,
-        )
-        self.nodes[node_id] = node
+        node = node.model_copy(update={"last_seen_at": now, "created_at": now, "updated_at": now})
+        self.nodes[node.id] = node
         return node
 
     def claim_slot(self, node_id: UUID, *, aircon_id: UUID, now: datetime) -> Node:
@@ -294,37 +277,24 @@ class FakeHubRepository(HubRepository):
 
     # -- 원자 --
 
-    def announce(
-        self,
-        *,
-        mac_address: str,
-        name: str,
-        firmware_version: str,
-        status: DeviceStatus,
-    ) -> Hub:
+    def announce(self, hub: Hub) -> Hub:
+        # 시각 셋은 엔티티 값이 아니라 저장소 시계다(실 어댑터의 `now()` 자리).
         now = datetime.now(timezone.utc)
         index = self._state._hub_mac_index
-        if mac_address in index:
-            hub_id = index[mac_address]
-            hub = self.hubs[hub_id]
+        if hub.mac_address in index:
+            hub_id = index[hub.mac_address]
+            existing = self.hubs[hub_id]
             # 저장소는 도메인이 결정한 status를 반영만 한다(실 repo와 동형).
-            hub = hub.model_copy(update={"status": status, "last_seen_at": now, "updated_at": now})
-            self.hubs[hub_id] = hub
-            return hub
-        hub_id = uuid4()
-        hub = Hub(
-            id=hub_id,
-            store_id=None,
-            name=name,
-            mac_address=mac_address,
-            firmware_version=firmware_version,
-            status=status,
-            last_seen_at=now,
-            created_at=now,
-            updated_at=now,
-        )
-        self.hubs[hub_id] = hub
-        index[mac_address] = hub_id
+            # ⚠️ `store_id`·`name`·`created_at` 을 되쓰지 마라 — 등록된 허브가 하트비트
+            #    한 번에 매장에서 떨어지거나 이름이 MAC 으로 되돌아간다.
+            existing = existing.model_copy(
+                update={"status": hub.status, "last_seen_at": now, "updated_at": now}
+            )
+            self.hubs[hub_id] = existing
+            return existing
+        hub = hub.model_copy(update={"last_seen_at": now, "created_at": now, "updated_at": now})
+        self.hubs[hub.id] = hub
+        index[hub.mac_address] = hub.id
         return hub
 
     def release(self, hub_id: UUID, *, store_id: UUID) -> int:

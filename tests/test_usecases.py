@@ -5,11 +5,13 @@ FakeDeviceRepository / FakeCommandService를 conftest 픽스처로 주입한다.
 """
 
 import pytest
+from datetime import datetime, timezone
 from uuid import uuid4
 from decimal import Decimal
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.enums.device_status import DeviceStatus
+from app.core.domain.models.device.hub import Hub
 from tests.conftest import make_hub, make_node, make_aircon
 
 
@@ -441,10 +443,7 @@ class TestHubStatusUsecase:
         UUID를 넘겨도 발행 대상 hub_id는 반드시 MAC으로 해석돼야 한다.
         """
         hub = fake_hub_repo.announce(
-            mac_address="AA:BB:CC:DD:EE:00",
-            name="테스트 허브",
-            firmware_version="1.0.0",
-            status=DeviceStatus.ONLINE,
+            Hub.provision(mac_address="AA:BB:CC:DD:EE:00", now=datetime.now(timezone.utc))
         )
 
         await hub_status_usecase.execute(str(hub.id))
@@ -481,10 +480,7 @@ class TestTestUsecase:
         UUID를 넘겨도 발행 대상 hub_id는 반드시 MAC으로 해석돼야 한다.
         """
         hub = fake_hub_repo.announce(
-            mac_address="AA:BB:CC:DD:EE:00",
-            name="테스트 허브",
-            firmware_version="1.0.0",
-            status=DeviceStatus.ONLINE,
+            Hub.provision(mac_address="AA:BB:CC:DD:EE:00", now=datetime.now(timezone.utc))
         )
 
         await test_usecase.execute(str(hub.id), "AA:BB:CC:DD:EE:01")

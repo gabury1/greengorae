@@ -71,16 +71,7 @@ class NodeRepository(Protocol):
     # 원자                                                                 #
     # ------------------------------------------------------------------ #
 
-    # status: 도메인이 결정한 상태 전이(리포트 수신 = ONLINE)를 저장소가 반영만 하도록 넘겨받는다.
-    def announce(
-        self,
-        *,
-        hub_id: UUID,
-        mac_address: str,
-        node_type: str,
-        firmware_version: str,
-        status: DeviceStatus,
-    ) -> Node:
+    def announce(self, node: Node) -> Node:
         """노드가 자기를 알린다 — hub_id 아래 노드를 mac_address 기준으로 멱등 생성/갱신한다.
 
         **왜 C 슬롯이 아니라 원자인가.** 한 문장(`INSERT … ON CONFLICT DO UPDATE`)이
@@ -90,18 +81,30 @@ class NodeRepository(Protocol):
         삼키므로(치명적이지 않다는 판단) **위반이 곧 센서 리딩 유실**이다. 그 성질은
         여기서 바꾸지 않는다.
 
-        시각(`last_seen_at`·`created_at`·`updated_at`)은 **DB 시계**(`now()`)다. 앱
-        시계로 옮기는 것은 clock 주입 방식이 정해진 뒤의 별건이다(설계문서 §B, P1-b) —
-        여기서 먼저 바꾸면 `nodes.updated_at` 이 DTO 없이 그대로 나가는 wire 값이
-        두 시계에서 섞인다. 그래서 이 계약에는 `now` 인자가 없다(허브 `announce` 와 동형).
+        **왜 엔티티를 받는가.** 허브 `announce` 와 같은 근거다 — 전에는 스칼라 다섯을 받아
+        `Node.provision` 의 프로덕션 호출부가 0이었다. 여기엔 대가가 하나 더 있었다:
+        구 계약의 `node_type` 은 **`str`** 이라 펌웨어 원시값이 어휘 검증 없이 SQL 까지 갔다.
+        `Node.provision` 은 `NodeType(node_type)` 으로 거른다.
+
+        **INSERT 와 ON CONFLICT 는 비대칭이다** — 엔티티를 통째로 되쓰지 마라.
+        갱신하는 것은 "살아 있음이 바꾸는 것"과 "재보고가 정정하는 것"이다:
+        `hub_id`·`node_type`·`firmware_version`·`status`·`last_seen_at`·`updated_at`.
+        `aircon_id`(페어링)·`install_location`·`setpoint_offset`·`name`·`created_at` 은
+        운영자가 정한 값이라 하트비트가 덮으면 안 된다.
+
+        ⚠️ **엔티티가 들고 온 시각 세 개는 무시된다** — 그 자리는 DB 시계(`now()`)이고
+        `app/common/clock.py` §6 판정이 `nodes.updated_at` 을 DB 시계 유지로 못박았다.
+        허브 `announce` 와 동형이며, 근거는 그쪽 docstring 에 자세하다.
 
         Raises:
-            sqlalchemy.exc.IntegrityError: hub_id가 실제로 존재하는 허브를 가리키지
-                않거나(FK), node_type이 'SENSOR_NODE'/'IR_NODE' 외의 값이면(CHECK)
-                번역되지 않고 그대로 전파된다. 정상 경로에서는 호출측(도메인 서비스)이
-                hub 존재를 먼저 확인하므로 hub_id 위반은 실질적으로 발생하지 않지만,
-                node_type은 펌웨어 원시값을 그대로 흘려보낼 수 있어(SensorReport 참고)
-                실제로 도달 가능하다.
+            ValueError: `node_type` 이 `SENSOR_NODE`/`IR_NODE` 밖이면 **엔티티 생성 시점**에
+                터진다(`Node.provision` 의 `NodeType(...)`). 전에는 같은 값이 SQL 까지 가서
+                CHECK 위반 `IntegrityError` 가 됐다 — **터지는 자리가 앞당겨졌을 뿐 결과는
+                같다**(유일 호출부 `report_service.process_report` 가 둘 다 `warning` 으로
+                삼키므로 센서 리딩 유실). 펌웨어 원시값이 그대로 흘러오므로 도달 가능하다.
+            sqlalchemy.exc.IntegrityError: `hub_id` 가 실재하지 않는 허브를 가리키면(FK)
+                번역되지 않고 전파된다. 정상 경로에서는 호출측(도메인 서비스)이 허브 존재를
+                먼저 확인하므로 실질적으로 발생하지 않는다.
         """
         ...
 

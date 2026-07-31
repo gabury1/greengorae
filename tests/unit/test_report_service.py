@@ -55,14 +55,18 @@ class FakeRegistration:
     def __init__(self, node, fail=False):
         self.node = node
         self.fail = fail
+        # 한 execute 안에서 시각을 몇 번 읽었는지 재기 위해 받은 값을 모은다(clock 규약 §2).
+        self.seen_now: list = []
 
-    def upsert_hub(self, mac):
+    def upsert_hub(self, mac, *, now):
         if self.fail:
             raise RuntimeError("registration failed")
+        self.seen_now.append(now)
 
-    def upsert_node(self, hub_mac, node_mac, node_type):
+    def upsert_node(self, hub_mac, node_mac, node_type, *, now):
         if self.fail:
             raise RuntimeError("registration failed")
+        self.seen_now.append(now)
         return self.node
 
 

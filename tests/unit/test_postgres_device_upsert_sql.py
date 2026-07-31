@@ -17,6 +17,12 @@ from uuid import uuid4
 from app.core.adapters.outbound.persistence.postgres_hub_repository import PostgresHubRepository
 from app.core.adapters.outbound.persistence.postgres_node_repository import PostgresNodeRepository
 from app.core.domain.models.device.enums.device_status import DeviceStatus
+from app.core.domain.models.device.enums.node_type import NodeType
+from app.core.domain.models.device.hub import Hub
+from app.core.domain.models.device.node import Node
+
+
+_NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
 def _hub_row() -> dict[str, Any]:
@@ -151,12 +157,7 @@ def test_announce_insert_sets_last_seen_at():
     engine = FakeSessionFactory([_hub_row()])
     repo = PostgresHubRepository(engine)
 
-    repo.announce(
-        mac_address="AA:BB:CC:DD:EE:00",
-        name="허브",
-        firmware_version="1.0.0",
-        status=DeviceStatus.ONLINE,
-    )
+    repo.announce(Hub.provision(mac_address="AA:BB:CC:DD:EE:00", now=_NOW))
 
     sql, _params = engine.calls[0]
     columns, values = _insert_columns_and_values(sql, "hubs")
@@ -171,11 +172,12 @@ def test_upsert_node_insert_sets_last_seen_at():
     repo = PostgresNodeRepository(engine)
 
     repo.announce(
-        hub_id=uuid4(),
-        mac_address="AA:BB:CC:DD:EE:01",
-        node_type="SENSOR_NODE",
-        firmware_version="1.0.0",
-        status=DeviceStatus.ONLINE,
+        Node.provision(
+            hub_id=uuid4(),
+            mac_address="AA:BB:CC:DD:EE:01",
+            node_type=NodeType.SENSOR_NODE,
+            now=_NOW,
+        )
     )
 
     sql, _params = engine.calls[0]

@@ -27,6 +27,8 @@ import logging
 from dataclasses import dataclass
 from datetime import timedelta
 
+from app.common.clock import utc_now
+
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
@@ -369,7 +371,9 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 허브 heartbeat(hub_status) → 허브 last_seen_at 갱신.
     # upsert 재사용: ON CONFLICT는 last_seen/status/updated_at만 갱신하므로
     # 기존 name·firmware를 덮지 않고, 미등록 허브는 자동 등록되어 안 터진다.
-    subscriber.on_hub_status(device_registration.upsert_hub)
+    # 시각은 조립부에서 주입한다 — 도메인 서비스는 벽시계를 직접 읽지 않는다(clock 규약 §3).
+    # 이 경로는 usecase 를 거치지 않는 유일한 자동등록 진입점이라 여기가 주입 지점이다.
+    subscriber.on_hub_status(lambda mac: device_registration.upsert_hub(mac, now=utc_now()))
 
     list_dashboard_stores_usecase = ListStoresUsecase(store_queries)
 

@@ -23,6 +23,8 @@ from app.core.adapters.outbound.persistence.postgres_device_queries import Postg
 from app.core.adapters.outbound.persistence.postgres_aircon_repository import PostgresAirconRepository
 from app.core.adapters.outbound.persistence.postgres_hub_repository import PostgresHubRepository
 from app.core.adapters.outbound.persistence.postgres_node_repository import PostgresNodeRepository
+from app.core.domain.models.device.hub import Hub
+from app.core.domain.models.device.node import Node
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.enums.aircon_status import AirconStatus
 from app.core.domain.models.device.enums.device_status import DeviceStatus
@@ -798,15 +800,93 @@ def test_announce_returns_node_count(engine):
     repo = PostgresHubRepository(sessionmaker(engine))
     hub_mac = f"IT:{str(HUB_ID)[-8:]}"
 
-    hub = repo.announce(
-        mac_address=hub_mac,
-        name="IT 허브",
-        firmware_version="1.0.0",
-        status=DeviceStatus.ONLINE,
-    )
+    hub = repo.announce(Hub.provision(mac_address=hub_mac, now=datetime.now(timezone.utc)))
 
+    # 엔티티가 새 `uuid7()` 을 들고 왔지만 ON CONFLICT 라 **기존 행의 id 가 살아남는다** —
+    # 하트비트가 허브를 새 행으로 만들지 않는다는 뜻이다.
     assert hub.id == HUB_ID
     assert hub.node_count == 1
+
+
+def test_heartbeat_does_not_detach_a_registered_hub(engine):
+    """⭐ `announce` 가 엔티티를 받게 되면서 생긴 **유일한 치명 위험**을 못박는다.
+
+    `Hub.provision` 이 만든 엔티티는 갓 태어난 허브라 `store_id` 가 없다(`None`).
+    그 엔티티를 `ON CONFLICT DO UPDATE` 의 `set_` 에 통째로 넣으면 **이미 매장에 등록된
+    허브가 하트비트 한 번에 매장에서 떨어지고**, 이름도 운영자가 지은 것에서 MAC 으로
+    되돌아간다. 조회는 전부 `hubs.store_id` 로 좁히므로 그 허브와 자식 노드가 화면에서
+    통째로 사라진다 — 그런데 행은 살아 있어서 아무 에러도 안 난다.
+
+    갱신하는 것은 "살아 있음이 바꾸는 것"뿐이어야 한다.
+    """
+    hubs_repo = PostgresHubRepository(sessionmaker(engine))
+    hub_mac = f"IT:{str(HUB_ID)[-8:]}"
+
+    before = _stored_hub_row(engine, HUB_ID)
+    assert before["store_id"] is not None, "전제: 이 허브는 매장에 등록돼 있다"
+
+    hubs_repo.announce(Hub.provision(mac_address=hub_mac, now=datetime.now(timezone.utc)))
+
+    after = _stored_hub_row(engine, HUB_ID)
+    assert after["store_id"] == before["store_id"], "하트비트가 매장 소속을 지웠다"
+    assert after["name"] == before["name"], "하트비트가 운영자가 지은 이름을 MAC 으로 되돌렸다"
+    assert after["created_at"] == before["created_at"], "하트비트가 생성 시각을 덮었다"
+    assert after["id"] == before["id"], "하트비트가 허브를 새 행으로 만들었다"
+
+
+def test_heartbeat_does_not_unpair_a_node_or_erase_its_install_info(engine):
+    """노드 쪽의 같은 위험 — 페어링과 설치 정보는 운영자가 정한 값이다.
+
+    `Node.provision` 엔티티는 `aircon_id=None` 이고 `install_location`·`setpoint_offset`·
+    `name` 도 안 들고 온다. 이것을 되쓰면 **리포트가 올 때마다 페어링이 풀린다** —
+    자동제어가 조용히 멈추는데 로그에는 아무것도 안 남는다.
+    """
+    node_repo = _node_repo(engine)
+    aircon_repo = PostgresAirconRepository(sessionmaker(engine))
+    aircon_id = _create_aircon(aircon_repo)
+    node_repo.claim_slot(SENSOR_NODE_ID, aircon_id=aircon_id, now=datetime.now(timezone.utc))
+
+    before = _stored_node_row(engine, SENSOR_NODE_ID)
+    assert before["aircon_id"] is not None, "전제: 이 노드는 에어컨에 물려 있다"
+
+    node_repo.announce(
+        Node.provision(
+            hub_id=HUB_ID,
+            mac_address=before["mac_address"],
+            node_type=before["node_type"],
+            now=datetime.now(timezone.utc),
+        )
+    )
+
+    after = _stored_node_row(engine, SENSOR_NODE_ID)
+    assert after["aircon_id"] == before["aircon_id"], "리포트가 페어링을 풀었다"
+    assert after["install_location"] == before["install_location"], "리포트가 설치 위치를 지웠다"
+    assert after["setpoint_offset"] == before["setpoint_offset"], "리포트가 오프셋을 지웠다"
+    assert after["created_at"] == before["created_at"], "리포트가 생성 시각을 덮었다"
+
+
+def test_announce_of_a_new_hub_carries_the_entitys_uuid7(engine):
+    """새 허브는 **엔티티가 만든 id** 로 태어난다 — 전에는 DB `gen_random_uuid()`(uuid4)였다.
+
+    다른 11개 엔티티가 `uuid7()` 을 쓰는데 이 INSERT 만 uuid4 라 PK 생성 규칙이 갈려 있었다.
+    uuid7 은 시간 순서가 담겨 있어 인덱스 지역성과 정렬에 의미가 있다.
+    """
+    hubs_repo = PostgresHubRepository(sessionmaker(engine))
+    mac = f"IT:NEW:{str(HUB_ID)[-4:]}"
+    fresh = Hub.provision(mac_address=mac, now=datetime.now(timezone.utc))
+
+    # 이 MAC 은 `_seed_base` 가 심지 않아 `_cleanup` 의 id 목록에도 없다. 스스로 치운다 —
+    # 안 치우면 다음 실행이 ON CONFLICT 를 타 "DB 가 id 를 만들었다"는 **거짓 빨간불**이 난다
+    # (2026-07-31 에 device 통합 픽스처가 같은 이유로 14건을 통째로 error 로 만들었다).
+    try:
+        created = hubs_repo.announce(fresh)
+
+        assert created.id == fresh.id, "엔티티가 만든 id 가 아니라 DB 가 만든 id 로 태어났다"
+        assert _stored_hub_row(engine, fresh.id)["id"] == fresh.id
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("delete from nodes where hub_id = :id"), {"id": str(fresh.id)})
+            conn.execute(text("delete from hubs where mac_address = :mac"), {"mac": mac})
 
 
 def test_find_all_unregistered_counts_owned_nodes(engine):

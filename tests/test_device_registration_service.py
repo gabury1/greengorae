@@ -3,6 +3,10 @@ from uuid import uuid4
 from app.core.domain.services.device.device_registration_service import DeviceRegistrationService
 from tests.conftest import make_hub
 
+from datetime import datetime, timezone
+
+_NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
 
 class TestDeviceRegistrationService:
     def test_upsert_hub_new(
@@ -11,7 +15,7 @@ class TestDeviceRegistrationService:
         fake_repo,
     ):
         """새 MAC 주소의 허브는 생성되며 name=MAC, firmware='unknown', store_id=None."""
-        result = device_registration_service.upsert_hub("AA:BB:CC:DD:EE:00")
+        result = device_registration_service.upsert_hub("AA:BB:CC:DD:EE:00", now=_NOW)
 
         assert result.mac_address == "AA:BB:CC:DD:EE:00"
         assert result.name == "AA:BB:CC:DD:EE:00"
@@ -32,7 +36,7 @@ class TestDeviceRegistrationService:
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
         original_last_seen = hub.last_seen_at
 
-        result = device_registration_service.upsert_hub("AA:BB:CC:DD:EE:00")
+        result = device_registration_service.upsert_hub("AA:BB:CC:DD:EE:00", now=_NOW)
 
         assert result.store_id == store_id
         assert result.name == "커스텀 이름"
@@ -53,6 +57,7 @@ class TestDeviceRegistrationService:
             "HH:HH:HH:HH:HH:HH",
             "NN:NN:NN:NN:NN:NN",
             "SENSOR_NODE",
+            now=_NOW,
         )
 
         assert result.hub_id == hub.id
@@ -89,6 +94,7 @@ class TestDeviceRegistrationService:
             "HH:HH:HH:HH:HH:HH",
             "NN:NN:NN:NN:NN:NN",
             "SENSOR_NODE",
+            now=_NOW,
         )
 
         assert result.aircon_id == aircon_id

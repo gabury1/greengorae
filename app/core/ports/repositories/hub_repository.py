@@ -38,25 +38,33 @@ class HubRepository(Protocol):
     # 원자                                                                 #
     # ------------------------------------------------------------------ #
 
-    # status: 도메인이 결정한 상태 전이(수신 = ONLINE)를 저장소가 반영만 하도록 넘겨받는다.
-    def announce(
-        self,
-        *,
-        mac_address: str,
-        name: str,
-        firmware_version: str,
-        status: DeviceStatus,
-    ) -> Hub:
+    def announce(self, hub: Hub) -> Hub:
         """허브가 자기를 알린다 — MAC 자연키 기준 get-or-create(upsert).
 
         **왜 C 슬롯이 아니라 원자인가.** 한 문장(`INSERT … ON CONFLICT DO UPDATE`)이
         아니면 두 리포트가 동시에 INSERT 해 `uq_hubs_mac_address` 를 위반한다. 조회 →
         없으면 생성으로 쪼개는 순간 그 창이 열린다.
 
-        시각(`last_seen_at`·`created_at`·`updated_at`)은 **DB 시계**(`now()`)다. 앱
-        시계로 옮기는 것은 clock 주입 방식이 정해진 뒤의 별건이다(설계문서 §B, P1-b) —
-        여기서 먼저 바꾸면 `hubs.updated_at` 이 DTO 없이 그대로 나가는 wire 값이
-        두 시계에서 섞인다. 그래서 이 계약에는 `now` 인자가 없다.
+        **왜 엔티티를 받는가.** 전에는 `mac_address`·`name`·`firmware_version`·`status`
+        네 스칼라를 받았고, 그래서 **`Hub.provision` 의 프로덕션 호출부가 0이었다.**
+        "이름은 MAC 을 자리표시자로, 펌웨어는 `unknown` 이라고 **적는다**"는 판단이
+        엔티티 docstring · 도메인 서비스 주석 · 이 SQL 세 곳에 복제돼 있었고 정본만 안 불렸다
+        (2026-07-31 `Aircon.register` 와 같은 병이다 — 그때도 호출부가 0이었다).
+        `id` 도 갈려 있었다: 다른 엔티티는 `uuid7()` 인데 이 INSERT 만 DB `gen_random_uuid()`
+        (uuid4)를 썼다. 엔티티를 받으면 그 셋이 한 자리에서 결정된다.
+
+        **INSERT 와 ON CONFLICT 는 비대칭이다 — 엔티티를 통째로 되쓰지 마라.**
+        엔티티는 "새로 태어난 허브"이므로 `store_id` 가 없다. 이미 등록된 허브가
+        하트비트를 보냈을 때 그 값을 되쓰면 **매장에서 떨어진다.** 갱신하는 것은
+        "살아 있음이 바꾸는 것"뿐이다 — `status`·`last_seen_at`·`updated_at`.
+        `store_id`·`name`·`created_at` 은 손대지 않는다.
+
+        ⚠️ **엔티티가 들고 온 시각 세 개(`last_seen_at`·`created_at`·`updated_at`)는 무시된다.**
+        그 자리는 **DB 시계**(`now()`)다 — clock 주입 방식은 P1-b 에서 정해졌고
+        (`app/common/clock.py`) 그 §6 판정이 `hubs.updated_at` 을 DB 시계 유지로 못박았다
+        ((c) 위반: 같은 컬럼을 U 슬롯도 `now()` 로 찍고, 그 값이 DTO 없이 wire 로 나간다).
+        엔티티가 시각을 들고 오는 이유는 그것이 엔티티의 불변식이기 때문이지
+        저장을 지시하기 위해서가 아니다. **나중에 붙일 자리가 아니다.**
         """
         ...
 

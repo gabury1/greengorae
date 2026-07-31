@@ -71,13 +71,17 @@ class ReportService:
             },
         )
         # 1. 디바이스 자동등록 (MQTT 최초 수신 시 DB에 허브/노드 레코드 생성)
+        #    시각은 이 execute 에서 **한 번만** 읽어 아래까지 내린다(clock 규약 §2).
+        #    전에는 자동등록이 시각을 안 받고 센서리딩만 따로 벽시계를 읽었다.
+        now = datetime.now(timezone.utc)
         node = None
         try:
-            self._device_registration.upsert_hub(report.hub_id)
+            self._device_registration.upsert_hub(report.hub_id, now=now)
             node = self._device_registration.upsert_node(
                 report.hub_id,
                 report.node_id,
                 report.node_type,
+                now=now,
             )
         except Exception as e:
             # 자동등록 실패는 치명적이지 않음 — 원본은 아래 runtime 저장으로 보존, node만 미상 처리.
@@ -104,7 +108,7 @@ class ReportService:
                     humidity=report.humidity,
                     extra=extra,
                     measured_at=report.timestamp,
-                    now=datetime.now(timezone.utc),
+                    now=now,
                 )
                 self.repo.save_sensor_reading(
                     node_id=reading.node_id,
