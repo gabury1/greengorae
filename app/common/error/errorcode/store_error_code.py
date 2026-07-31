@@ -36,23 +36,28 @@ class StoreErrorCode(BaseErrorCode):
         HTTPStatus.CONFLICT,
         "매장 상태를 그 상태로 바꿀 수 없습니다",
     )
+    # PROFILE_* 넷은 400 이다 — 은수 결정 2026-07-31: 같은 종류의 실패(사용자 입력이 값 규칙을
+    # 어김)가 도메인마다 다른 상태코드로 나가던 것(AIRCON 400 / MEMBER·STORE 422)을 400 으로
+    # 통일했다. FE 가 상태코드로 분기하면 도메인마다 갈리기 때문이다. 코드 이름(응답 `code`
+    # 값)은 그대로다 — 바뀐 것은 HTTP 상태코드뿐이다.
+    #
     # 부분수정 요청이 아무것도 바꾸지 않는 경우(빈 payload·같은 값으로 덮기).
     STORE_PROFILE_NOT_CHANGED = (
-        HTTPStatus.UNPROCESSABLE_ENTITY,
+        HTTPStatus.BAD_REQUEST,
         "변경할 매장 정보가 없습니다",
     )
     # 비울 수 없는 필드를 빈 값으로 만들려는 시도, 또는 값 자체가 유효 범위를 벗어난 경우.
     STORE_PROFILE_FIELD_EMPTY = (
-        HTTPStatus.UNPROCESSABLE_ENTITY,
+        HTTPStatus.BAD_REQUEST,
         "매장 정보에 빈 값이나 잘못된 값을 넣을 수 없습니다",
     )
     # 사용자 입력 필드가 길이 상한을 넘은 경우. 상·하한은 Store 엔티티가 단일 소유한다.
     STORE_PROFILE_FIELD_TOO_LONG = (
-        HTTPStatus.UNPROCESSABLE_ENTITY,
+        HTTPStatus.BAD_REQUEST,
         "매장 정보가 너무 깁니다",
     )
     # 빈 값은 아닌데 실질이 없는 입력(한 글자 상호 등). 빈 값은 …FIELD_EMPTY 가 맡는다.
     STORE_PROFILE_FIELD_TOO_SHORT = (
-        HTTPStatus.UNPROCESSABLE_ENTITY,
+        HTTPStatus.BAD_REQUEST,
         "매장 정보가 너무 짧습니다",
     )

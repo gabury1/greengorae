@@ -50,8 +50,11 @@ class MemberErrorCode(BaseErrorCode):
     )
     # 회원 프로필 입력이 길이 범위를 벗어난 경우. 범위는 Member 엔티티가 단일 소유한다.
     # 채널 접두를 붙이지 않는다 — 모바일·대시보드 어느 경로로 들어와도 같은 규칙이다.
-    MEMBER_PROFILE_FIELD_TOO_LONG = (HTTPStatus.UNPROCESSABLE_ENTITY, "회원 정보가 너무 깁니다")
-    MEMBER_PROFILE_FIELD_TOO_SHORT = (HTTPStatus.UNPROCESSABLE_ENTITY, "회원 정보가 너무 짧습니다")
+    # 400 인 이유 — 은수 결정 2026-07-31: 같은 종류의 실패(사용자 입력이 값 규칙을 어김)가
+    # 도메인마다 다른 상태코드로 나가던 것(AIRCON 400 / MEMBER·STORE 422)을 400 으로 통일했다.
+    # 코드 이름(응답 `code` 값)은 그대로다 — 바뀐 것은 HTTP 상태코드뿐이다.
+    MEMBER_PROFILE_FIELD_TOO_LONG = (HTTPStatus.BAD_REQUEST, "회원 정보가 너무 깁니다")
+    MEMBER_PROFILE_FIELD_TOO_SHORT = (HTTPStatus.BAD_REQUEST, "회원 정보가 너무 짧습니다")
     DASHBOARD_USER_NOT_FOUND = (HTTPStatus.NOT_FOUND, "회원을 찾을 수 없습니다")
     DASHBOARD_USER_EMAIL_TAKEN = (HTTPStatus.CONFLICT, "이미 사용 중인 회원 이메일입니다")
     DASHBOARD_INVALID_USER_PAYLOAD = (HTTPStatus.UNPROCESSABLE_ENTITY, "유효하지 않은 회원 요청입니다")
