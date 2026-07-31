@@ -240,7 +240,13 @@ class PostgresAirconRepository(AirconRepository):
         if store_id is not ANY_STORE:
             criteria.append(aircons.c.store_id == store_id)
         with self.session_factory() as session:
-            row = session.execute(select(aircons).where(*criteria)).mappings().first()
+            # `.first()` 가 아니라 `.one_or_none()` — 이 슬롯은 "단건"을 반환형(`| None`)으로
+            # 주장하고, 그 주장을 지지하는 것은 PK 유일성뿐이다. `.first()` 는 2행이 나와도
+            # 첫 번째를 조용히 돌려주므로 주장이 깨져도 아무도 모른다. PK 조회라 실제로는
+            # 절대 발동하지 않지만(비용 0), 발동하는 날은 그 주장이 무너진 날이다.
+            # ⚠️ 여럿 중 하나를 고르는 조회(`limit(1)` + `order_by`)에는 쓰면 안 된다 —
+            #    거긴 2행이 정상이라 `.one_or_none()` 이 500 을 만든다.
+            row = session.execute(select(aircons).where(*criteria)).mappings().one_or_none()
         if row is None:
             return None
         return self._aircon(row)

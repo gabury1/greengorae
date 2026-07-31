@@ -139,6 +139,16 @@ class _FakeResult:
     def first(self):
         return self.row
 
+    def one_or_none(self):
+        """단건 슬롯(`find`)이 쓰는 관용구.
+
+        이 double 은 행을 한 개(또는 None)만 들 수 있어 `.first()` 와 결과가 같다.
+        진짜 `.one_or_none()` 은 2행 이상이면 `MultipleResultsFound` 를 던지는데,
+        그 성질을 재는 것은 여기가 아니라 실 DB 통합 테스트의 몫이다 —
+        여기서 흉내 내면 double 이 DB 를 재현하는 척하게 된다.
+        """
+        return self.row
+
 
 class _SequencedSession:
     """실행된 (sql, params)를 기록하고 **호출 순서대로** 지정된 결과를 돌려주는 세션.
