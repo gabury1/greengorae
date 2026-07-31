@@ -27,7 +27,9 @@ from sqlalchemy import Index, MetaData, Table, UniqueConstraint
 
 from app.core.adapters.outbound.persistence.orm.base import Base
 from app.core.adapters.outbound.persistence.orm.device import AirconRow
+from app.core.adapters.outbound.persistence.orm.work_order import WorkOrderRow
 from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.ops.work_order import WorkOrder
 
 APP_ROOT = Path(__file__).resolve().parents[2] / "app"
 PYPROJECT_PATH = Path(__file__).resolve().parents[2] / "pyproject.toml"
@@ -370,16 +372,42 @@ def test_engine_allowed_repositories_still_accept_engine() -> None:
 # 정본 CRUD 슬롯의 컬럼 1:1 드리프트 래칫
 # ----------------------------------------------------------------------------
 
-# 정본 CRUD 어댑터 등록부: (persistence/ 파일 stem, 저장 테이블, 복원 대상 엔티티).
+# 정본 CRUD 어댑터 등록부:
+#   (persistence/ 파일 stem, 저장 테이블, 복원 대상 엔티티, **연 `.values()` 슬롯**).
 #
-# 오늘은 Aircon 하나다 — U 슬롯을 연 엔티티가 그것뿐이라서다. 나머지 9개는 각자 U 를
-# 열 때 여기 한 줄씩 들어온다(설계문서 §H 가 Hub/Node 를 아직 막아두고 있다). 새 줄을
+# 엔티티가 저장 행에서 복원되는 어댑터는 전부 여기 한 줄씩 들어온다. 나머지 8개는 각자
+# 그 자리가 생길 때 추가된다(설계문서 §H 가 Hub/Node 를 아직 막아두고 있다). 새 줄을
 # 더하는 것 말고 이 아래 테스트를 고칠 일은 없어야 한다 — 그러라고 등록부로 뺐다.
-_CANON_CRUD_ADAPTERS: list[tuple[str, Table, type]] = [
-    ("postgres_aircon_repository", AirconRow.__table__, Aircon),
+#
+# 네 번째 칸은 **그 어댑터가 연 C/U 슬롯**이다. 등록의 값은 두 갈래고 조건이 다르다:
+#   · 컬럼↔필드 1:1 (test_stored_columns_and_entity_fields_are_one_to_one)
+#     → 행에서 엔티티를 세우는 모든 어댑터에 걸린다. 슬롯과 무관하다.
+#   · `.values()` 대조 (create/update 두 테스트)
+#     → 그 슬롯이 실제로 있어야 잴 수 있다.
+# WorkOrder 는 정본 C/U 슬롯을 안 연다 — 생성·종료가 전부 원자(`create_work_order`,
+# `close`)이고, `close` 의 UPDATE 는 통짜가 아니라 전이 3컬럼만 찍는다(그래서 통짜 래칫의
+# 대상이 아니다). 그래도 `close` 가 잠근 행을 `WorkOrder(**row)` 로 복원하므로 1:1 은
+# 필요하다: pydantic 기본이 `extra='ignore'` 라 컬럼이 하나 늘면 **예외 없이** 조용히
+# 버려진다. 빈 집합은 "빠뜨렸다"가 아니라 "안 열었다"는 선언이며,
+# test_canon_crud_slot_declarations_match_the_adapter 가 그 선언을 실물과 맞댄다.
+_CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str]]] = [
+    ("postgres_aircon_repository", AirconRow.__table__, Aircon, frozenset({"create", "update"})),
+    ("postgres_work_order_repository", WorkOrderRow.__table__, WorkOrder, frozenset()),
 ]
 
-_CANON_CRUD_IDS = [module for module, _table, _entity in _CANON_CRUD_ADAPTERS]
+_CANON_CRUD_IDS = [module for module, _table, _entity, _slots in _CANON_CRUD_ADAPTERS]
+
+
+def _adapters_with_slot(slot: str) -> list[tuple[str, Table, type]]:
+    """그 `.values()` 슬롯을 연 어댑터만. 안 연 어댑터는 잴 문장 자체가 없다."""
+    return [(module, table, entity) for module, table, entity, slots in _CANON_CRUD_ADAPTERS if slot in slots]
+
+
+_CANON_CREATE_ADAPTERS = _adapters_with_slot("create")
+_CANON_CREATE_IDS = [module for module, _table, _entity in _CANON_CREATE_ADAPTERS]
+_CANON_UPDATE_ADAPTERS = _adapters_with_slot("update")
+_CANON_UPDATE_IDS = [module for module, _table, _entity in _CANON_UPDATE_ADAPTERS]
+_CANON_1TO1_ADAPTERS = [(module, table, entity) for module, table, entity, _slots in _CANON_CRUD_ADAPTERS]
 
 
 def _sole_values_call_keys(module_stem: str, method: str) -> set[str]:
@@ -420,7 +448,7 @@ def _sole_values_call_keys(module_stem: str, method: str) -> set[str]:
     return {kw.arg for kw in call.keywords if kw.arg is not None}
 
 
-@pytest.mark.parametrize(("module_stem", "table", "entity"), _CANON_CRUD_ADAPTERS, ids=_CANON_CRUD_IDS)
+@pytest.mark.parametrize(("module_stem", "table", "entity"), _CANON_1TO1_ADAPTERS, ids=_CANON_CRUD_IDS)
 def test_stored_columns_and_entity_fields_are_one_to_one(module_stem, table, entity) -> None:
     """저장 테이블 컬럼 집합 == 엔티티 필드 집합.
 
@@ -441,7 +469,7 @@ def test_stored_columns_and_entity_fields_are_one_to_one(module_stem, table, ent
     )
 
 
-@pytest.mark.parametrize(("module_stem", "table", "entity"), _CANON_CRUD_ADAPTERS, ids=_CANON_CRUD_IDS)
+@pytest.mark.parametrize(("module_stem", "table", "entity"), _CANON_UPDATE_ADAPTERS, ids=_CANON_UPDATE_IDS)
 def test_whole_row_update_names_every_column_but_the_identifier(module_stem, table, entity) -> None:
     """U 슬롯 `.values(...)` 키 집합 == 저장 컬럼 집합 − {id}.
 
@@ -472,7 +500,7 @@ def test_whole_row_update_names_every_column_but_the_identifier(module_stem, tab
     )
 
 
-@pytest.mark.parametrize(("module_stem", "table", "entity"), _CANON_CRUD_ADAPTERS, ids=_CANON_CRUD_IDS)
+@pytest.mark.parametrize(("module_stem", "table", "entity"), _CANON_CREATE_ADAPTERS, ids=_CANON_CREATE_IDS)
 def test_insert_names_every_column(module_stem, table, entity) -> None:
     """C 슬롯 `.values(...)` 키 집합 == 저장 컬럼 집합(`id` 포함).
 
@@ -486,6 +514,35 @@ def test_insert_names_every_column(module_stem, table, entity) -> None:
         f"{module_stem}.create 의 `.values(...)` 가 저장 컬럼과 어긋난다\n"
         f"컬럼인데 `.values()` 에 없음(엔티티 값이 버려진다): {sorted(expected - actual)}\n"
         f"`.values()` 에만 있음(그런 컬럼이 없다): {sorted(actual - expected)}"
+    )
+
+
+def test_canon_crud_slot_declarations_match_the_adapter() -> None:
+    """등록부 네 번째 칸(연 슬롯)이 어댑터 실물과 같은지.
+
+    **왜 이 검사가 있나.** 슬롯 선언은 위 두 `.values()` 래칫의 **검사 범위**다. 선언이
+    실물과 어긋나는 두 방향 모두 조용하다:
+    - 선언에 없는데 어댑터엔 `create`/`update` 가 있다 → 그 슬롯이 검사에서 통째로 빠진다.
+      빈 집합이 "안 열었다"가 아니라 "래칫 끄기"로 쓰이는 순간이 이것이다.
+    - 선언에 있는데 어댑터엔 없다 → `_sole_values_call_keys` 가 정의 0개로 터지므로
+      이쪽은 이미 빨개진다. 그래도 메시지가 여기서 더 정확하다.
+
+    즉 "그 어댑터가 무슨 슬롯을 여는가"를 사람 기억이 아니라 AST 에서 읽어 맞댄다.
+    """
+    mismatches: list[str] = []
+    for module_stem, _table, _entity, slots in _CANON_CRUD_ADAPTERS:
+        path = PERSISTENCE_ROOT / f"{module_stem}.py"
+        tree = ast.parse(path.read_text(), filename=str(path))
+        defined = {
+            node.name
+            for node in ast.walk(tree)
+            if isinstance(node, _INIT_DEF_TYPES) and node.name in {"create", "update"}
+        }
+        if defined != set(slots):
+            mismatches.append(f"{module_stem}: 등록 {sorted(slots)} ≠ 실제 정의 {sorted(defined)}")
+    assert mismatches == [], (
+        "_CANON_CRUD_ADAPTERS 의 슬롯 선언이 어댑터 실물과 어긋난다 — 선언은 `.values()` "
+        "래칫의 검사 범위라, 어긋나면 그 슬롯이 조용히 안 재진다:\n" + "\n".join(mismatches)
     )
 
 
@@ -632,7 +689,9 @@ def _find_by_def_violations(paths: list[Path]) -> tuple[list[str], int]:
             where = f"{path}:{node.lineno}"
             module_stem = path.stem
 
-            table = next((t for stem, t, _entity in _CANON_CRUD_ADAPTERS if stem == module_stem), None)
+            table = next(
+                (t for stem, t, _entity, _slots in _CANON_CRUD_ADAPTERS if stem == module_stem), None
+            )
             if table is None:
                 violations.append(
                     f"{where}: {module_stem} 이 find_by 를 구현하는데 _CANON_CRUD_ADAPTERS 에 없다 "

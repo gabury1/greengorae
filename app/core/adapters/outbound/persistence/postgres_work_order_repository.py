@@ -7,11 +7,11 @@
 
 핵심 책임:
 - 생성 시 대상 장치(hub/node)의 mac·name 스냅샷을 같은 트랜잭션으로 복사
-- 완료/취소의 터미널 전이를 FOR UPDATE로 직렬화하고, 완료 시 매장을 조건 승격
+- 종료 전이(`close`)를 FOR UPDATE로 직렬화하고, 완료 시 매장을 조건 승격
 
-주요 협력자: read model(WorkOrderDetailView/CloseResultView), 공유 투영 조립
-(work_order_projections.py), 공통 에러(AppException·DeviceErrorCode),
-외부 인프라(SQLAlchemy sessionmaker, uuid7).
+주요 협력자: 도메인 엔티티(WorkOrder — 닫을 수 있는지 판정), read model
+(WorkOrderDetailView/CloseResultView), 공유 투영 조립(work_order_projections.py),
+공통 에러(AppException·DeviceErrorCode), 외부 인프라(SQLAlchemy sessionmaker, uuid7).
 """
 
 from datetime import date
@@ -19,6 +19,7 @@ from typing import Optional
 from uuid import UUID
 
 from sqlalchemy import func, insert, literal, select, update
+from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
@@ -31,10 +32,13 @@ from app.core.adapters.outbound.persistence.orm.work_order import (
 )
 from app.core.adapters.outbound.persistence.work_order_projections import _fetch_detail
 from app.core.adapters.outbound.persistence.write_tx import write_tx
+from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
+from app.core.domain.models.ops.work_order import WorkOrder
 from app.core.ports.contracts.work_order import (
     WorkOrderCloseResultView,
     WorkOrderDetailView,
 )
+from app.core.ports.repositories.work_order_repository import WorkOrderCloseOutcome
 
 
 class PostgresWorkOrderRepository:
@@ -73,6 +77,13 @@ class PostgresWorkOrderRepository:
                 )
             )
             # 스냅샷(mac/name)은 장치 row에서 같은 트랜잭션으로 복사한다.
+            # 스냅샷 SELECT 에 **매장 경계를 함께 건다.** usecase 가 이미 경계를 확인했지만
+            # 그건 다른 트랜잭션이라, 그 사이에 허브가 다른 매장으로 옮겨가면 남의 매장 장치의
+            # MAC·이름이 이 작업서에 영구히 박힌다(FK 는 hubs.id 만 보므로 DB 가 못 막는다 —
+            # work_order_devices.hub_id ↔ work_orders.store_id 를 묶는 제약이 없다).
+            # 노드는 자체 store_id 가 없어 hubs 조인으로 경계를 친다.
+            # 정본 U 슬롯이 "경계 술어를 락 술어에 함께 건다"로 닫은 것과 같은 자리다.
+            #
             # usecase 검증 후 장치가 삭제됐다면(삽입 0행) 전체 롤백.
             # returning(id): Core INSERT…FROM SELECT는 psycopg3에서 rowcount를
             # 안 채우고, Session.execute의 ORM 결과엔 rowcount 자체가 없으므로,
@@ -91,7 +102,7 @@ class PostgresWorkOrderRepository:
                             HubRow.id,
                             HubRow.mac_address,
                             HubRow.name,
-                        ).where(HubRow.id == hub_id),
+                        ).where(HubRow.id == hub_id, HubRow.store_id == store_id),
                     )
                     .returning(WorkOrderDeviceRow.id)
                 )
@@ -110,7 +121,10 @@ class PostgresWorkOrderRepository:
                             NodeRow.id,
                             NodeRow.mac_address,
                             NodeRow.name,
-                        ).where(NodeRow.id == node_id),
+                        )
+                        .select_from(NodeRow)
+                        .join(HubRow, HubRow.id == NodeRow.hub_id)
+                        .where(NodeRow.id == node_id, HubRow.store_id == store_id),
                     )
                     .returning(WorkOrderDeviceRow.id)
                 )
@@ -123,19 +137,23 @@ class PostgresWorkOrderRepository:
         assert detail is not None  # 방금 커밋한 작업서
         return detail
 
-    def complete_work_order(self, work_order_id: UUID) -> WorkOrderCloseResultView:
-        # 완료 = 터미널 전이 + 매장 승격(ONBOARDING→ACTIVE).
-        return self._close(work_order_id, "COMPLETED", promote_store=True)
+    @staticmethod
+    def _work_order(row: RowMapping) -> WorkOrder:
+        """잠근 행 → 엔티티 복원. 저장값 그대로 — 표시 판정도 관용 강하도 없다.
 
-    def cancel_work_order(self, work_order_id: UUID) -> WorkOrderCloseResultView:
-        # 취소 = 터미널 전이만, 매장 상태는 건드리지 않음.
-        return self._close(work_order_id, "CANCELED", promote_store=False)
+        `work_orders` 컬럼 집합과 `WorkOrder` 필드 집합이 정확히 1:1 이라 `**row` 로 선다.
+        그 1:1 은 산문이 아니라 드리프트 래칫이 지킨다
+        (`tests/unit/test_orm_conventions.py` 의 `_CANON_CRUD_ADAPTERS` 등록부).
+        pydantic 기본이 `extra='ignore'` 라, 컬럼이 하나 늘고 엔티티가 안 따라오면
+        여기서는 예외 없이 조용히 버려진다 — 그래서 래칫이 유일한 그물이다.
+        """
+        return WorkOrder(**row)
 
-    def _close(
+    def close(
         self,
         work_order_id: UUID,
-        new_status: str,
-        promote_store: bool,
+        *,
+        outcome: WorkOrderCloseOutcome,
     ) -> WorkOrderCloseResultView:
         """터미널 전이 + (완료 시) 매장 승격 + 결과 조회를 단일 트랜잭션으로 처리.
 
@@ -145,37 +163,72 @@ class PostgresWorkOrderRepository:
         INACTIVE/ARCHIVED는 건드리지 않고 완료만 기록한다(스펙 결정).
         결과 detail도 같은 트랜잭션에서 읽는다 — 커밋 후 조회가 실패하면
         "상태는 바뀌었는데 500" 경로가 생기기 때문(codex Phase B 지적).
+
+        구 `complete_work_order`/`cancel_work_order` 는 이 한 문장의 두 인자였다.
+        아래 잠금·전이·승격·재조회 문장과 주석은 구 `_close` 에서 **그대로 옮긴 것**이다
+        (경쟁 조건과 사고 이력의 기록이라 원문을 보존한다). 바뀐 것은 둘이다:
+        ① 잠그는 SELECT 의 컬럼 집합이 넓어졌다(세 컬럼 → 전 컬럼) — 그 행으로 엔티티를
+           세워 "닫을 수 있나"를 엔티티가 답하게 하려고. **전이 실행(UPDATE)은 그대로 여기 있다.**
+        ② `.first()` → `.one_or_none()`. PK 조회라 오늘 발동하지 않지만, 이 슬롯이
+           단건을 주장하는 근거는 PK 유일성뿐이고 `.first()` 는 그 주장이 깨져도 침묵한다.
         """
+        # outcome 이 곧 목표 상태다 — 어느 시각 컬럼에 찍고 매장을 승격할지가 여기서 갈린다.
+        # 포트가 Literal 로 좁혀 두었지만 런타임 호출자까지 막지는 못하므로 여기서 닫는다.
+        # 먼저 정본 enum 으로 좁힌다: StrEnum 이라 값이 같은 맨 str 도 `==` 는 통과하는데
+        # `is` 는 안 통과해, 안 좁히면 "COMPLETED" 문자열이 취소로 떨어지는 조용한 오답이 된다.
+        # SCHEDULED 는 종료 상태가 아니라 여기 들어올 수 없다.
+        target = WorkOrderStatus(outcome)
+        if target not in (WorkOrderStatus.COMPLETED, WorkOrderStatus.CANCELED):
+            raise ValueError(f"close 의 outcome 은 COMPLETED|CANCELED 뿐이다: {outcome!r}")
+        # 완료 = 터미널 전이 + 매장 승격(ONBOARDING→ACTIVE).
+        # 취소 = 터미널 전이만, 매장 상태는 건드리지 않음.
+        promote_store = target is WorkOrderStatus.COMPLETED
+
+        work_orders = WorkOrderRow.__table__
         with write_tx(self.session_factory) as session:
             # 작업서 row를 FOR UPDATE로 잠가 동시 complete/cancel 경쟁을 직렬화.
-            row = session.execute(
-                select(WorkOrderRow.id, WorkOrderRow.store_id, WorkOrderRow.status)
-                .where(WorkOrderRow.id == work_order_id)
-                .with_for_update()
-            ).first()
+            # 컬럼 전량을 잠근 채로 읽는다 — 상태 판정을 엔티티가 지려면 엔티티를 세울 수
+            # 있어야 하고, 그 SELECT 는 락 술어와 **같은 문장**이어야 판정이 낡지 않는다.
+            # (Core `select(테이블)` 이라 `work_orders.status` 로 렌더된다 — 통합테스트
+            #  test_w12 의 지연 훅이 이 SELECT 를 그 문자열로 특정한다.)
+            row = (
+                session.execute(
+                    select(work_orders).where(work_orders.c.id == work_order_id).with_for_update()
+                )
+                .mappings()
+                .one_or_none()
+            )
             if row is None:
                 return WorkOrderCloseResultView(outcome="NOT_FOUND")
             # SCHEDULED만 닫을 수 있음 — 이미 닫힌 작업서는 멱등하게 ALREADY_CLOSED로 반환.
-            if row.status != "SCHEDULED":
+            # 그 판정은 엔티티가 진다(`can_complete`/`can_cancel`). 전에는 여기서
+            # `row.status != "SCHEDULED"` 로 직접 했고, 엔티티 docstring 이 그때부터
+            # "저장소가 그 판정을 부르게 되면 걷는다"고 자리를 잡아 두고 있었다.
+            order = self._work_order(row)
+            if target is WorkOrderStatus.COMPLETED:
+                can_close = order.can_complete()
+            else:
+                can_close = order.can_cancel()
+            if not can_close:
                 return WorkOrderCloseResultView(outcome="ALREADY_CLOSED")
 
             # 완료/취소에 따라 찍는 타임스탬프 컬럼이 갈린다.
-            ts_column = "completed_at" if new_status == "COMPLETED" else "canceled_at"
+            ts_column = "completed_at" if target is WorkOrderStatus.COMPLETED else "canceled_at"
             session.execute(
                 update(WorkOrderRow)
                 .where(WorkOrderRow.id == work_order_id)
-                .values({"status": new_status, ts_column: func.now(), "updated_at": func.now()})
+                .values({"status": target.value, ts_column: func.now(), "updated_at": func.now()})
             )
             store_status = None
             if promote_store:
                 # 매장 row 잠금 → 조건 승격. 동시 매장 상태 변경과 섞여도
                 # store_status가 이 트랜잭션이 관측·확정한 값이 되도록.
                 locked_status = session.execute(
-                    select(StoreRow.status).where(StoreRow.id == row.store_id).with_for_update()
+                    select(StoreRow.status).where(StoreRow.id == order.store_id).with_for_update()
                 ).scalar()
                 if locked_status == "ONBOARDING":
                     session.execute(
-                        update(StoreRow).where(StoreRow.id == row.store_id).values(status="ACTIVE")
+                        update(StoreRow).where(StoreRow.id == order.store_id).values(status="ACTIVE")
                     )
                     store_status = "ACTIVE"
                 else:

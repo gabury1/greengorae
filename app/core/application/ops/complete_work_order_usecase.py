@@ -5,7 +5,8 @@
 repo가 돌려준 outcome을 대시보드용 AppException으로 번역한다.
 
 협력자:
-- 포트: WorkOrderRepository.complete_work_order (실제 트랜잭션·상태 전이 수행)
+- 포트: WorkOrderRepository.close (실제 트랜잭션·상태 전이 수행)
+- 도메인: WorkOrderStatus (어디로 닫는지 = 원자 close 의 outcome 인자)
 - 도메인: WorkOrderCloseResultView (완료 결과 값객체, outcome 필드 판독)
 - 크로스커팅: AppException / OpsErrorCode (실패 outcome → HTTP 계층 에러 매핑)
 """
@@ -13,6 +14,7 @@ repo가 돌려준 outcome을 대시보드용 AppException으로 번역한다.
 from uuid import UUID
 
 from app.common.error import AppException, OpsErrorCode
+from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
 from app.core.ports.contracts.work_order import WorkOrderCloseResultView
 from app.core.ports.repositories.work_order_repository import WorkOrderRepository
 
@@ -28,7 +30,9 @@ class CompleteWorkOrderUsecase:
         self._work_orders = work_order_repository
 
     def execute(self, work_order_id: UUID) -> WorkOrderCloseResultView:
-        result = self._work_orders.complete_work_order(work_order_id)
+        # 완료·취소는 한 원자(`close`)의 두 outcome 이다 — 이 유스케이스가 고르는 것은
+        # "어디로 닫나" 하나뿐이고, 잠금·판정·매장 승격·재조회는 포트 뒤 한 트랜잭션이다.
+        result = self._work_orders.close(work_order_id, outcome=WorkOrderStatus.COMPLETED)
         # repo는 예외 대신 outcome 문자열로 실패를 알린다(판정은 repo/도메인이 소유).
         # 유스케이스는 그 결과를 웹 계층이 이해하는 도메인 에러코드로만 번역한다.
         if result.outcome == "NOT_FOUND":

@@ -8,6 +8,7 @@ import pytest
 from app.common.error import AppException
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
+from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
 from app.core.ports.contracts.work_order import (
     WorkOrderCloseResultView,
     WorkOrderDetailView,
@@ -54,14 +55,20 @@ class FakeStoreRepo:
 
 
 class FakeHubRepo:
-    """매장 1개(STORE_ID) 소속 허브, 다른 매장 소속 허브 각 1개."""
+    """매장 1개(STORE_ID) 소속 허브, 다른 매장 소속 허브 각 1개.
 
-    def find_hub_by_id(self, hub_id):
-        if hub_id == HUB_ID:
-            return _hub(HUB_ID, STORE_ID)
-        if hub_id == FOREIGN_HUB_ID:
-            return _hub(FOREIGN_HUB_ID, OTHER_STORE_ID)
-        return None
+    ⚠️ `find_hub_by_id`(무경계 조회)를 **일부러 안 둔다.** 매장 경계는 술어로 치는 것이
+    계약이라, 유스케이스가 무경계로 읽고 파이썬에서 비교하는 형태로 되돌아가면 여기서
+    AttributeError 로 터진다 — "빠뜨리면 호출 자체가 안 된다"를 fake 가 강제한다.
+    """
+
+    _HUBS = {HUB_ID: STORE_ID, FOREIGN_HUB_ID: OTHER_STORE_ID}
+
+    def find_hub(self, store_id, hub_id):
+        owner = self._HUBS.get(hub_id)
+        if owner is None or owner != store_id:
+            return None
+        return _hub(hub_id, owner)
 
 
 class FakeNodeRepo:
@@ -78,6 +85,7 @@ class FakeNodeRepo:
 class FakeWorkOrderRepo:
     def __init__(self):
         self.created = []
+        self.close_calls = []
         self.close_result = WorkOrderCloseResultView(outcome="NOT_FOUND")
 
     def create_work_order(
@@ -117,10 +125,10 @@ class FakeWorkOrderRepo:
     def get_work_order_detail(self, work_order_id):
         return None
 
-    def complete_work_order(self, work_order_id):
-        return self.close_result
-
-    def cancel_work_order(self, work_order_id):
+    def close(self, work_order_id, *, outcome):
+        # 완료·취소가 한 원자로 합쳐졌다 — 유스케이스가 어느 outcome 을 넘겼는지 기록해
+        # 두 유스케이스가 같은 값을 넘기는 회귀(취소가 매장을 승격시키는 형태)를 잡는다.
+        self.close_calls.append((work_order_id, outcome))
         return self.close_result
 
 
@@ -178,10 +186,17 @@ def test_create_work_order_missing_node_raises_node_not_found():
     assert exc.value.error_code.name == "NODE_NOT_FOUND"
 
 
-def test_create_work_order_foreign_hub_raises_not_in_store():
+def test_create_work_order_foreign_hub_raises_hub_not_found():
+    """타 매장 허브는 **이 매장에서 안 보인다** — cross-tenant 404.
+
+    계약 변경(2026-07-31, 정본 전환 #2): 전에는 무경계로 읽고 `hub.store_id != store_id`
+    를 비교해 422(WORK_ORDER_DEVICE_NOT_IN_STORE)를 줬다. 경계를 조회 술어로 옮기면
+    "없는 허브"와 "타 매장 허브"가 한 답으로 접힌다 — 접히는 것이 목적이다(타 매장 자원의
+    존재 여부가 응답으로 새지 않는다). 거절이 사라진 게 아니라 코드가 404 로 바뀐 것이다.
+    """
     with pytest.raises(AppException) as exc:
         _create(hub_ids=[FOREIGN_HUB_ID], node_ids=[])
-    assert exc.value.error_code.name == "WORK_ORDER_DEVICE_NOT_IN_STORE"
+    assert exc.value.error_code.name == "HUB_NOT_FOUND"
 
 
 def test_create_work_order_foreign_node_raises_not_in_store():
@@ -252,6 +267,29 @@ def test_close_usecase_ok_returns_result(usecase_module, usecase_name):
     repo.close_result = _ok_result()
     result = getattr(mod, usecase_name)(repo).execute(uuid4())
     assert result.outcome == "OK"
+
+
+@pytest.mark.parametrize(
+    "usecase_module,usecase_name,expected_outcome",
+    [
+        ("complete_work_order_usecase", "CompleteWorkOrderUsecase", WorkOrderStatus.COMPLETED),
+        ("cancel_work_order_usecase", "CancelWorkOrderUsecase", WorkOrderStatus.CANCELED),
+    ],
+)
+def test_close_usecase_passes_its_own_outcome(usecase_module, usecase_name, expected_outcome):
+    """완료·취소가 한 원자(`close`)로 합쳐진 뒤, 두 유스케이스를 가르는 것은 outcome 하나다.
+
+    이 인자가 뒤집히면 취소가 매장을 ONBOARDING→ACTIVE 로 승격시킨다 — 결과 뷰만 보는
+    다른 테스트는 stub 이 같은 값을 돌려주므로 그 뒤집힘을 전부 통과시킨다.
+    """
+    mod = __import__(f"app.core.application.ops.{usecase_module}", fromlist=[usecase_name])
+    repo = FakeWorkOrderRepo()
+    repo.close_result = _ok_result()
+    work_order_id = uuid4()
+
+    getattr(mod, usecase_name)(repo).execute(work_order_id)
+
+    assert repo.close_calls == [(work_order_id, expected_outcome)]
 
 
 @pytest.mark.parametrize(

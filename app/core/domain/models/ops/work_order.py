@@ -5,9 +5,15 @@
 
 ⚠️ 완료·취소 **실행**은 지금 저장소가 `FOR UPDATE` 로 작업서 행을 잠근 채 매장 승격
 (ONBOARDING→ACTIVE)까지 한 트랜잭션에서 처리한다 — 잠금을 쥔 채 전이시켜야 하고
-usecase 로 빼면 TOCTOU 가 되살아난다(`Store` 의 F-3 과 같은 제약). 이 엔티티는
-"갈 수 있나"를 답하는 정본 자리를 먼저 잡아 둔다 — 저장소가 그 판정을 부르게 되면
-지금 `row.status != "SCHEDULED"` 로 직접 하던 것을 걷는다.
+usecase 로 빼면 TOCTOU 가 되살아난다(`Store` 의 F-3 과 같은 제약).
+
+**판정은 회수됐다(2026-07-31).** 저장소가 잠근 행으로 이 엔티티를 세워
+`can_complete()`/`can_cancel()` 을 부른다 — 전에 `row.status != "SCHEDULED"` 로 직접
+하던 것을 걷었다. 실행(UPDATE)은 위 이유로 저장소에 남는다.
+
+⚠️ 닫는 시각은 아직 DB 시계(`func.now()`)다. `complete()`/`cancel()` 의 `now` 인자가
+프로덕션에서 도달 불가인 이유다 — 시각 주입 규약(P1-b)이 서기 전에 앱 시계로 옮기면
+`created_at`/`updated_at` 과 출처가 갈린다.
 """
 
 from __future__ import annotations

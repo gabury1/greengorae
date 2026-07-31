@@ -13,13 +13,19 @@
 """
 
 from datetime import date
-from typing import Optional, Protocol
+from typing import Literal, Optional, Protocol
 from uuid import UUID
 
+from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
 from app.core.ports.contracts.work_order import (
     WorkOrderCloseResultView,
     WorkOrderDetailView,
 )
+
+
+# `close` 가 갈 수 있는 종료 상태. SCHEDULED 는 종료가 아니므로 여기 없다 —
+# 타입으로 막아 두면 어댑터가 "그 외" 를 런타임에 해석할 일이 안 생긴다.
+WorkOrderCloseOutcome = Literal[WorkOrderStatus.COMPLETED, WorkOrderStatus.CANCELED]
 
 
 class WorkOrderRepository(Protocol):
@@ -48,24 +54,33 @@ class WorkOrderRepository(Protocol):
         """
         ...
 
-    def complete_work_order(self, work_order_id: UUID) -> WorkOrderCloseResultView:
-        """단일 트랜잭션: SCHEDULED → COMPLETED + completed_at 기록,
-        매장이 ONBOARDING이면 ACTIVE로 전환(그 외 상태는 그대로 두는 멱등 승격).
+    def close(
+        self,
+        work_order_id: UUID,
+        *,
+        outcome: WorkOrderCloseOutcome,
+    ) -> WorkOrderCloseResultView:
+        """운영 측 종료 전이 — 단일 트랜잭션: SCHEDULED → outcome + 그 시각 기록.
 
-        작업서 완료와 매장 승격을 한 트랜잭션에 묶어, 매장이 ONBOARDING일 때만
-        ACTIVE로 올리고 그 외 상태는 건드리지 않아 재호출해도 결과가 같다.
+        구 `complete_work_order`/`cancel_work_order` 를 합친 자리다. 둘은 "어느 컬럼에
+        시각을 찍는가"와 "매장을 승격하는가"만 달랐고 잠금·판정·재조회는 같은 문장이었다 —
+        갈라 두면 그 공통 부분이 두 벌이 되어 한쪽만 고쳐지는 자리가 된다.
+
+        outcome=COMPLETED:
+            completed_at 기록 + 매장이 ONBOARDING이면 ACTIVE로 전환(그 외 상태는 그대로
+            두는 멱등 승격). 작업서 완료와 매장 승격을 한 트랜잭션에 묶어, 매장이
+            ONBOARDING일 때만 ACTIVE로 올리고 그 외 상태는 건드리지 않아 재호출해도
+            결과가 같다.
+        outcome=CANCELED:
+            canceled_at 기록. **매장 상태 불변** — 취소는 온보딩 승격의 트리거가 아니다.
 
         작업서가 없거나 이미 종료 상태여도 예외를 던지지 않는다 — outcome
         (NOT_FOUND/ALREADY_CLOSED)으로 반환해 호출측이 그 값으로 판정한다.
-        """
-        ...
+        (반환값의 `outcome` 필드는 이 인자와 다른 축이다: 인자는 "어디로 닫나",
+        반환은 "닫혔나".)
 
-    def cancel_work_order(self, work_order_id: UUID) -> WorkOrderCloseResultView:
-        """단일 트랜잭션: SCHEDULED → CANCELED + canceled_at 기록. 매장 상태 불변.
-
-        완료와 대칭이되 매장 상태는 절대 바꾸지 않는다 — 취소는 온보딩 승격의 트리거가 아니다.
-
-        작업서가 없거나 이미 종료 상태여도 예외를 던지지 않는다 — outcome
-        (NOT_FOUND/ALREADY_CLOSED)으로 반환해 호출측이 그 값으로 판정한다.
+        ⚠️ 반환형이 조회 투영(`WorkOrderCloseResultView`)인 것은 **정본 포트의 명시적
+        예외 2건 중 하나**다(설계문서 미해결⑥). 상세를 커밋 후 조회로 밀면 "상태는
+        바뀌었는데 500" 경로가 되열리기 때문에, 같은 트랜잭션 안에서 읽어 돌려준다.
         """
         ...

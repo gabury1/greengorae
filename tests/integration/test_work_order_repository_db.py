@@ -27,12 +27,14 @@ from __future__ import annotations
 
 import threading
 from datetime import date
+from functools import partial
 from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import text
 
 from app.common.error import AppException, DeviceErrorCode
+from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
 from tests.integration.conftest import make_integration_engine
 
 
@@ -126,6 +128,19 @@ def _queries(engine):
     return PostgresWorkOrderQueries(sessionmaker(engine))
 
 
+def _complete(repo, work_order_id):
+    """구 `complete_work_order(id)` — 이제 원자 `close` 의 한 outcome 이다.
+
+    호출부를 헬퍼로 감싸는 이유는 이 파일의 시나리오 이름(W5~W12)이 완료/취소를 축으로
+    쓰여 있어서다. 검증 내용은 그대로 두고 부르는 문장만 새 계약에 맞춘다.
+    """
+    return repo.close(work_order_id, outcome=WorkOrderStatus.COMPLETED)
+
+
+def _cancel(repo, work_order_id):
+    return repo.close(work_order_id, outcome=WorkOrderStatus.CANCELED)
+
+
 def _create(repo, fx, **overrides):
     kwargs = dict(
         store_id=fx["store_id"],
@@ -195,7 +210,7 @@ def test_w5_complete_promotes_onboarding_store(engine, store_fixture):
     created = _create(repo, store_fixture)
     assert _store_status(engine, store_fixture["store_id"]) == "ONBOARDING"
 
-    result = repo.complete_work_order(created.id)
+    result = _complete(repo, created.id)
 
     assert result.outcome == "OK"
     assert result.work_order.status == "COMPLETED"
@@ -209,7 +224,7 @@ def test_w6_complete_idempotent_promotion_when_already_active(engine, store_fixt
     created = _create(repo, store_fixture)
     _set_store_status(engine, store_fixture["store_id"], "ACTIVE")
 
-    result = repo.complete_work_order(created.id)
+    result = _complete(repo, created.id)
 
     assert result.outcome == "OK"
     assert result.store_status == "ACTIVE"
@@ -218,28 +233,28 @@ def test_w6_complete_idempotent_promotion_when_already_active(engine, store_fixt
 def test_w7_complete_twice_returns_already_closed(engine, store_fixture):
     repo = _repo(engine)
     created = _create(repo, store_fixture)
-    first = repo.complete_work_order(created.id)
+    first = _complete(repo, created.id)
 
-    second = repo.complete_work_order(created.id)
+    second = _complete(repo, created.id)
 
     assert second.outcome == "ALREADY_CLOSED"
     detail = _queries(engine).get_work_order_detail(created.id)
     assert detail.completed_at == first.work_order.completed_at
     # cancel도 터미널 상태에서 거부
-    assert repo.cancel_work_order(created.id).outcome == "ALREADY_CLOSED"
+    assert _cancel(repo, created.id).outcome == "ALREADY_CLOSED"
 
 
 def test_w8_close_missing_id_returns_not_found(engine):
     repo = _repo(engine)
-    assert repo.complete_work_order(uuid4()).outcome == "NOT_FOUND"
-    assert repo.cancel_work_order(uuid4()).outcome == "NOT_FOUND"
+    assert _complete(repo, uuid4()).outcome == "NOT_FOUND"
+    assert _cancel(repo, uuid4()).outcome == "NOT_FOUND"
 
 
 def test_w9_cancel_records_canceled_at_and_keeps_store(engine, store_fixture):
     repo = _repo(engine)
     created = _create(repo, store_fixture)
 
-    result = repo.cancel_work_order(created.id)
+    result = _cancel(repo, created.id)
 
     assert result.outcome == "OK"
     assert result.work_order.status == "CANCELED"
@@ -254,7 +269,7 @@ def test_w10_complete_does_not_promote_inactive_store(engine, store_fixture):
     created = _create(repo, store_fixture)
     _set_store_status(engine, store_fixture["store_id"], "INACTIVE")
 
-    result = repo.complete_work_order(created.id)
+    result = _complete(repo, created.id)
 
     assert result.outcome == "OK"
     assert result.work_order.status == "COMPLETED"
@@ -276,8 +291,8 @@ def test_w11_concurrent_complete_vs_cancel_exactly_one_wins(engine, store_fixtur
         results[name] = fn(created.id)
 
     threads = [
-        threading.Thread(target=close, args=("complete", repo.complete_work_order)),
-        threading.Thread(target=close, args=("cancel", repo.cancel_work_order)),
+        threading.Thread(target=close, args=("complete", partial(_complete, repo))),
+        threading.Thread(target=close, args=("cancel", partial(_cancel, repo))),
     ]
     for t in threads:
         t.start()
@@ -330,6 +345,72 @@ def test_w13_missing_hub_raises_and_rolls_back(engine, store_fixture):
     assert _work_order_count(engine, store_fixture["store_id"]) == 0
 
 
+def test_w15_cross_store_device_is_refused_by_the_write_predicate(engine, store_fixture):
+    """쓰기 술어에 매장 경계가 걸려 있는지 — usecase 검증을 우회해 어댑터를 직접 친다.
+
+    WHY 이 테스트가 있는가(2026-07-31 적대검수 반증): usecase 는 `find_hub(store_id, hub_id)`
+    로 경계를 확인하지만 **그건 다른 트랜잭션**이다. 그 사이에 허브가 다른 매장으로 옮겨가면
+    스냅샷 SELECT 가 여전히 1행을 찾아 커밋해, 남의 매장 장치의 MAC·이름이 이 작업서에
+    영구히 박힌다. FK 는 `hubs.id` 만 보므로 DB 가 못 막는다 —
+    `work_order_devices.hub_id` ↔ `work_orders.store_id` 를 묶는 제약이 없다.
+
+    그 창을 재현하는 대신 **결과를 직접 잰다**: 타 매장 장치를 어댑터에 바로 넘겨
+    0행 → 예외 → 전체 롤백이 되는지. 술어가 빠지면 이 테스트가 빨개진다.
+    """
+    other_store, other_hub, other_node = uuid4(), uuid4(), uuid4()
+    suffix = str(uuid4())[:8]
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO stores (id, name, address, region, store_type)"
+                " VALUES (:sid, :name, '', '', 'cafe')"
+            ),
+            {"sid": str(other_store), "name": f"TG192 타매장 {suffix}"},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO hubs (id, store_id, name, mac_address, firmware_version)"
+                " VALUES (:hid, :sid, 'other-hub', :mac, '1.0.0')"
+            ),
+            {
+                "hid": str(other_hub),
+                "sid": str(other_store),
+                "mac": f"BB:19:20:{suffix[:2]}:{suffix[2:4]}:{suffix[4:6]}".upper(),
+            },
+        )
+        conn.execute(
+            text(
+                "INSERT INTO nodes (id, hub_id, name, mac_address, node_type, firmware_version)"
+                " VALUES (:nid, :hid, 'other-node', :mac, 'SENSOR_NODE', '1.0.0')"
+            ),
+            {
+                "nid": str(other_node),
+                "hid": str(other_hub),
+                "mac": f"CC:19:20:{suffix[:2]}:{suffix[2:4]}:{suffix[4:6]}".upper(),
+            },
+        )
+    try:
+        repo = _repo(engine)
+        assert _work_order_count(engine, store_fixture["store_id"]) == 0
+
+        # 타 매장 허브 — 존재하지만 이 매장 것이 아니다.
+        with pytest.raises(AppException) as exc:
+            _create(repo, store_fixture, hub_ids=[other_hub], node_ids=[])
+        assert exc.value.error_code == DeviceErrorCode.HUB_NOT_FOUND
+        assert _work_order_count(engine, store_fixture["store_id"]) == 0
+
+        # 타 매장 노드 — nodes 에 store_id 가 없어 hubs 조인으로 경계를 친다.
+        with pytest.raises(AppException) as exc:
+            _create(repo, store_fixture, hub_ids=[], node_ids=[other_node])
+        assert exc.value.error_code == DeviceErrorCode.NODE_NOT_FOUND
+        assert _work_order_count(engine, store_fixture["store_id"]) == 0
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM nodes WHERE id = :i"), {"i": str(other_node)})
+            conn.execute(text("DELETE FROM hubs WHERE id = :i"), {"i": str(other_hub)})
+            conn.execute(text("DELETE FROM stores WHERE id = :i"), {"i": str(other_store)})
+
+
 def test_w14_missing_node_raises_and_rolls_back(engine, store_fixture):
     """O0-2 / I-2 — 없는 node_id를 어댑터에 직접 넘기면 INSERT…SELECT FROM nodes가
     0행 → rowcount==0 → adapter:106 raise NODE_NOT_FOUND + work_orders 롤백.
@@ -361,10 +442,12 @@ def test_w12_for_update_serializes_concurrent_close_deterministic(engine, store_
 
     @event.listens_for(lag_engine, "after_cursor_execute")
     def _lag_after_status_read(conn, cursor, statement, params, context, executemany):
-        # _close의 상태 SELECT 직후에만 지연(FOR UPDATE 유무 무관하게 매칭 — 뮤턴트도 잡히게).
-        # Core select(WorkOrder.id, .store_id, .status)는 컬럼을 테이블 접두로 렌더하므로
-        # "work_orders.status"가 이 SELECT만 특정한다: _fetch_detail은 별칭 w.status,
-        # stores 잠금은 stores.status, work_orders UPDATE는 bare status라 전부 제외.
+        # close의 상태 SELECT 직후에 지연(FOR UPDATE 유무 무관하게 매칭 — 뮤턴트도 잡히게).
+        # Core select(work_orders)는 컬럼을 테이블 접두로 렌더하므로 "work_orders.status"가
+        # 작업서 행을 **읽는** 문장을 특정한다(잠그는 SELECT + _fetch_detail 투영 둘 다).
+        # 쓰기 쪽은 안 걸린다: stores 잠금은 stores.status, work_orders UPDATE는 bare status.
+        # 두 read 문장에 다 붙어도 이 테스트가 필요한 방향(두 트랜잭션의 read 창을 겹치게)
+        # 으로만 작용한다 — 지연이 늘수록 뮤턴트(FOR UPDATE 제거)가 더 확실히 드러난다.
         if "work_orders.status" in statement:
             time.sleep(0.5)
 
@@ -379,8 +462,8 @@ def test_w12_for_update_serializes_concurrent_close_deterministic(engine, store_
         results[name] = fn(created.id)
 
     threads = [
-        threading.Thread(target=close, args=("complete", lag_repo.complete_work_order)),
-        threading.Thread(target=close, args=("cancel", lag_repo.cancel_work_order)),
+        threading.Thread(target=close, args=("complete", partial(_complete, lag_repo))),
+        threading.Thread(target=close, args=("cancel", partial(_cancel, lag_repo))),
     ]
     for t in threads:
         t.start()
