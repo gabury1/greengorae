@@ -9,13 +9,11 @@
 - 생성 시 대상 장치(hub/node)의 mac·name 스냅샷을 같은 트랜잭션으로 복사
 - 종료 전이(`close`)를 FOR UPDATE로 직렬화하고, 완료 시 매장을 조건 승격
 
-주요 협력자: 도메인 엔티티(WorkOrder — 닫을 수 있는지 판정), read model
+주요 협력자: 도메인 엔티티(WorkOrder — 생성 입력이자, 닫을 수 있는지 판정), read model
 (WorkOrderDetailView/CloseResultView), 공유 투영 조립(work_order_projections.py),
 공통 에러(AppException·DeviceErrorCode), 외부 인프라(SQLAlchemy sessionmaker, uuid7).
 """
 
-from datetime import date
-from typing import Optional
 from uuid import UUID
 
 from sqlalchemy import func, insert, literal, select, update
@@ -56,31 +54,45 @@ class PostgresWorkOrderRepository:
 
     def create_work_order(
         self,
-        store_id: UUID,
-        installer_name: str,
-        installer_phone: Optional[str],
-        scheduled_date: date,
-        note: Optional[str],
+        order: WorkOrder,
         hub_ids: list[UUID],
         node_ids: list[UUID],
     ) -> WorkOrderDetailView:
-        work_order_id = str(uuid7())
+        # 저장할 값은 전부 엔티티가 들고 온다 — `id` 도 여기서 `uuid7()` 을 따로 부르지
+        # 않는다(`WorkOrder.schedule` 이 만든 것을 그대로 쓴다). 매장 경계 술어의 근거도
+        # `order.store_id` 하나다.
+        store_id = order.store_id
         with write_tx(self.session_factory) as session:
             session.execute(
-                # ⚠️ `created_at`/`updated_at` 을 안 넣는다 — `server_default now()`
-                # (DB 시계)를 받는다. `schedule` 원자가 엔티티를 받게 돼도 여기는 앱
-                # 시계로 옮기지 않는다(clock 규약 §4 의 (b)): 목록이
+                # ⚠️ **엔티티가 `created_at`/`updated_at` 을 들고 오지만 여기서 안 쓴다.**
+                # `.values()` 에 안 넣어 `server_default now()`(DB 시계)를 받는다 —
+                # 엔티티가 시각을 들고 오는 것은 그것이 엔티티의 불변식이기 때문이지
+                # 저장을 지시하기 위해서가 아니다. 이 비대칭은 clock 규약 §6 판정이고
+                # 종착지다("규약이 서면 앱 시계로 옮긴다"가 아니다): 목록이
                 # `order_by(scheduled_date asc, created_at asc)` 로 정렬하는데
                 # (`postgres_work_order_queries`), 전환 경계에서 DB 시계로 찍힌 옛
                 # 행과 앱 시계로 찍힌 새 행이 같은 날짜 안에 섞이면 skew 만큼 순서가
-                # 뒤집힌다. 규약 정본: app/common/clock.py
+                # 뒤집힌다(판정 (b)). 규약 정본: app/common/clock.py
+                #
+                # `status` 는 반대로 엔티티 값을 쓴다 — "예약 상태로 태어난다"는 판단은
+                # `WorkOrder.schedule` 것이다. 전에는 이 키가 없어 DB `server_default
+                # 'SCHEDULED'` 가 그 판단의 실제 주인이었다. `server_default` 는 그대로
+                # 둔다 — 앱을 안 거치는 쓰기(마이그레이션·psql)의 백스톱이다.
+                #
+                # 아래 `.values()` 키 집합은 산문이 아니라 래칫이 스키마와 맞댄다 —
+                # `tests/unit/test_orm_conventions.py` 의 `_ATOMIC_CREATE_SLOTS` +
+                # `test_atomic_create_names_every_column_but_the_db_owned_ones`
+                # (등식: 키 == `work_orders` 컬럼 − {created_at, updated_at, completed_at,
+                # canceled_at}). 이 슬롯은 정본 C 가 아니라 원자라 `_CANON_CRUD_ADAPTERS` 의
+                # C 래칫 대상이 아니고, 그래서 그쪽 슬롯 칸이 `frozenset()` 이다.
                 insert(WorkOrderRow).values(
-                    id=UUID(work_order_id),
+                    id=order.id,
                     store_id=store_id,
-                    installer_name=installer_name,
-                    installer_phone=installer_phone,
-                    scheduled_date=scheduled_date,
-                    note=note,
+                    installer_name=order.installer_name,
+                    installer_phone=order.installer_phone,
+                    scheduled_date=order.scheduled_date,
+                    status=order.status.value,
+                    note=order.note,
                 )
             )
             # 스냅샷(mac/name)은 장치 row에서 같은 트랜잭션으로 복사한다.
@@ -96,7 +108,7 @@ class PostgresWorkOrderRepository:
             # 안 채우고, Session.execute의 ORM 결과엔 rowcount 자체가 없으므로,
             # RETURNING한 행이 있는지(first() is None)로 '검증-후-삭제'를 결정적으로
             # 감지한다(단일 statement 유지 — SELECT-먼저 분할 아님).
-            wo_uuid = UUID(work_order_id)
+            wo_uuid = order.id
             for hub_id in hub_ids:
                 result = session.execute(
                     insert(WorkOrderDeviceRow)
@@ -140,7 +152,7 @@ class PostgresWorkOrderRepository:
 
         # 읽기 전용 — 커밋 없이 with 종료 시 Session.close()로 닫는다.
         with self.session_factory() as session:
-            detail = _fetch_detail(session, UUID(work_order_id))
+            detail = _fetch_detail(session, order.id)
         assert detail is not None  # 방금 커밋한 작업서
         return detail
 

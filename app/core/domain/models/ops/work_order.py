@@ -21,6 +21,24 @@ DB 시계 유지**다 — "규약이 서면 앱 시계로 옮긴다"가 아니�
 를 `.values()` 로 이으면 같은 UPDATE 안의 `updated_at` 과 같은 행의 `created_at`
 (둘 다 DB 시계)이 닫는 시각 하나와 갈린다(판정 (c)). `created_at` 은 목록 정렬 키라
 그쪽도 DB 시계로 못박혀 있다(판정 (b), 저장소 `create_work_order` 주석).
+
+⚠️ **여는 시각도 같다(2026-08-01).** `schedule()` 은 `created_at`/`updated_at` 을
+채워 엔티티를 세우지만, 저장소는 그 둘을 `.values()` 에 **안 넣고**
+`server_default now()`(DB 시계)를 받는다. 즉 이 엔티티는 **시각을 들고 오되 저장을
+지시하지 않는다** — 시각이 필드인 이유는 그것이 엔티티의 불변식이기 때문이다.
+`schedule` 의 `now` 는 프로덕션에서 usecase 의 주입 시계(`CreateWorkOrderUsecase.
+clock`)에서 오고, 저장된 행의 `created_at` 과는 **다른 값일 수 있다.**
+그래서 이 엔티티가 저장을 지시하는 것은 `id`(uuid7) · `store_id` · `installer_name`(trim) ·
+`installer_phone` · `scheduled_date` · `status`(SCHEDULED) · `note` 다.
+`store_id` 가 이 목록에 있는 것이 중요하다 — 포트가 그것을 별도 인자로 두지 않는 근거이고
+(두 개면 갈려서 작업서 행과 장치 스냅샷 경계 술어가 서로 다른 매장을 가리킬 수 있다),
+어댑터 `.values()` 의 키가 정확히 이 집합이다. **개수를 세지 말고 `.values()` 와 대조하라.**
+
+그 `.values()` 쪽은 이제 산문이 아니라 래칫이 스키마와 맞댄다 —
+`tests/unit/test_orm_conventions.py` 의 `_ATOMIC_CREATE_SLOTS` 등록부와
+`test_atomic_create_names_every_column_but_the_db_owned_ones`. ⚠️ **남은 창**: 그 래칫이
+재는 것은 `.values()` 키 집합이지 **위 산문 목록이 아니다.** 둘이 갈리면 래칫은 초록이고
+이 문단만 낡는다 — 컬럼을 더하거나 뺄 때 여기도 같이 고쳐라.
 """
 
 from __future__ import annotations
@@ -40,8 +58,11 @@ class WorkOrder(BaseModel):
     model_config = ConfigDict(validate_default=True, validate_assignment=True)
 
     # 저장 제약과 짝 — `ck_work_orders_installer_name`(공백 금지·100자) ·
-    # `_installer_phone_len`(32자) · `_note_len`(500자). 지금은 채널(DTO)만 지키고
-    # 있어 이 코드를 우회한 쓰기는 여전히 범위 밖 값을 넣을 수 있다.
+    # `_installer_phone_len`(32자) · `_note_len`(500자).
+    # 2026-08-01: 생성 경로가 `schedule` 을 타면서 **앱을 거치는 쓰기는 여기를 지난다.**
+    # 다만 채널 DTO(`CreateWorkOrderRequest`)가 같은 세 상한을 먼저 걸고 있어, wire
+    # 경로에서 이 세 상수가 실제로 거절을 내는 일은 오늘 없다 — 정본은 여기고 DTO 가
+    # 사본이다. 앱 밖 쓰기(마이그레이션·psql)는 여전히 DB CHECK 만이 막는다.
     INSTALLER_NAME_MAX_LENGTH: ClassVar[int] = 100
     INSTALLER_PHONE_MAX_LENGTH: ClassVar[int] = 32
     NOTE_MAX_LENGTH: ClassVar[int] = 500

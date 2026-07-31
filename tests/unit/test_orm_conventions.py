@@ -399,6 +399,11 @@ def test_engine_allowed_repositories_still_accept_engine() -> None:
 # 버려진다. Hub 는 C 를 안 연다 — 생성 경로가 원자 `announce`(upsert) 하나뿐이다.
 # 빈 집합은 "빠뜨렸다"가 아니라 "안 열었다"는 선언이며,
 # test_canon_crud_slot_declarations_match_the_adapter 가 그 선언을 실물과 맞댄다.
+# ⚠️ **빈 집합은 곧 `.values()` 대조의 검사 범위 밖**이라는 뜻이기도 하다. WorkOrder 의
+# 원자 `create_work_order` 가 2026-08-01 에 엔티티를 받게 되면서 그 `.values()` 도 계약을
+# 지게 됐는데, 이 등록부로는 못 잰다(정본 C 는 컬럼 전부를 요구하고 저 자리는 시각 넷을
+# 일부러 뺀다). 그래서 파일 맨 끝에 `_ATOMIC_CREATE_SLOTS` 등록부를 따로 두고 잰다 —
+# 여기서 `frozenset()` 인 것을 "아무도 안 본다"로 읽지 마라.
 #
 # 다섯 번째 칸은 **저장 컬럼이 아닌 파생 필드**다. 오늘 유일한 점유자는 `Hub.node_count`
 # — `hubs` 에 그런 컬럼은 없고, 조회가 상관 서브쿼리(`select count(*) from nodes …`)로
@@ -1157,4 +1162,82 @@ def test_entity_insert_names_every_column_but_the_declared_omissions(
         f"{sorted(expected - actual)}\n"
         f"`.values()` 에만 있음(그런 컬럼이 없거나, 제외로 선언해 둔 것을 다시 넣었다): "
         f"{sorted(actual - expected)}"
+    )
+
+
+# ----------------------------------------------------------------------------
+# 원자 생성 슬롯의 `.values(...)` 대조 (정본 C 슬롯이 **아닌** 자리)
+# ----------------------------------------------------------------------------
+#
+# **왜 등록부를 하나 더 두나.** 위 `_CANON_CRUD_ADAPTERS` 에서
+# `postgres_work_order_repository` 의 슬롯 칸은 `frozenset()` 이다 — 정본 `create`/`update`
+# 를 안 열었다는 **선언**이고, 그래서 `.values()` 대조 두 테스트의 **검사 범위 밖**이다.
+# 2026-08-01 에 원자 `create_work_order` 가 엔티티를 받게 되면서 그 안의
+# `insert(WorkOrderRow).values(...)` 가 "엔티티의 어느 필드가 실제로 저장되는가"라는 계약을
+# 지게 됐는데, 그 계약을 재는 것이 아무것도 없었다. 그러면 초록의 뜻이 둘로 갈린다 —
+# **"위반 0"과 "검사기가 안 봄"은 다르다.** 여기가 후자를 전자로 바꾸는 자리다.
+#
+# 정본 C 래칫(`test_insert_names_every_column`)을 그대로 재사용할 수 없다. 그쪽 등식은
+# `.values()` 키 == **컬럼 전부**인데(엔티티가 `id`·시각까지 들고 오는 어댑터 기준),
+# 이 자리는 네 컬럼을 **일부러** 안 넣는다:
+#   · `created_at`/`updated_at` — `server_default now()`(DB 시계). clock 규약 §6 판정 (b):
+#     목록이 `order_by(scheduled_date asc, created_at asc)` 로 정렬한다. 엔티티가 값을
+#     들고 오지만 **저장을 지시하지 않는** 자리다(어댑터 주석 · `WorkOrder` docstring).
+#   · `completed_at`/`canceled_at` — 닫는 시각. 태어날 때 NULL 이고 `close` 가 `func.now()`
+#     로 찍는다(§6 판정 (c)).
+# 그래서 "일부러 뺀 컬럼"을 이름으로 선언하게 하고, 선언 자체도 스키마에 맞대 검사한다
+# (등록부 다섯 번째 칸의 파생 필드 검사와 같은 형태).
+#
+# 이 래칫이 잡는 것: 마이그레이션이 컬럼을 더했는데 `.values()` 가 안 따라와 **엔티티가
+# 들고 온 값이 조용히 버려지는** 드리프트. 그리고 반대 방향 — 시각 컬럼을 `.values()` 에
+# 이어 앱 시계와 DB 시계가 한 정렬 키에 섞이는 것(그쪽은 실 DB 쪽
+# `test_w16_entity_supplies_the_row_but_not_the_timestamps` 도 함께 잡는다).
+#
+#   (모듈 stem, 메서드 이름, 저장 테이블, **일부러 안 넣어 DB 가 정하는 컬럼**)
+_ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
+    (
+        "postgres_work_order_repository",
+        "create_work_order",
+        WorkOrderRow.__table__,
+        frozenset({"created_at", "updated_at", "completed_at", "canceled_at"}),
+    ),
+]
+
+_ATOMIC_CREATE_IDS = [f"{stem}.{method}" for stem, method, _table, _db_owned in _ATOMIC_CREATE_SLOTS]
+
+
+@pytest.mark.parametrize(
+    ("module_stem", "method", "table", "db_owned"), _ATOMIC_CREATE_SLOTS, ids=_ATOMIC_CREATE_IDS
+)
+def test_atomic_create_names_every_column_but_the_db_owned_ones(module_stem, method, table, db_owned) -> None:
+    """원자 생성 슬롯 `.values(...)` 키 집합 == 저장 컬럼 집합 − 선언된 DB 소유 컬럼.
+
+    `db_owned` 칸은 두 방향으로 함께 검사한다 — 아무 이름이나 적어 진짜 드리프트를
+    "일부러 뺐다"로 위장할 수 없어야 한다:
+    ① 그 테이블에 없는 컬럼 이름이면(낡은 선언) 빨개진다.
+    ② **DB 가 실제로 정할 수 있는 컬럼이 아니면**(NOT NULL 인데 `server_default` 도 없다)
+       빨개진다. 그런 컬럼을 빼면 INSERT 자체가 터지므로 "일부러 뺐다"가 성립하지 않는다.
+    """
+    columns = set(table.columns.keys())
+
+    stale = sorted(db_owned - columns)
+    assert stale == [], f"{module_stem}.{method}: DB 소유로 선언됐는데 그런 컬럼이 없다(낡은 선언): {stale}"
+
+    ungrounded = sorted(
+        name
+        for name in db_owned
+        if not (table.columns[name].nullable or table.columns[name].server_default is not None)
+    )
+    assert ungrounded == [], (
+        f"{module_stem}.{method}: DB 소유로 선언됐지만 NOT NULL 이고 `server_default` 도 없다 — "
+        f"빼면 INSERT 가 터진다. 일부러 뺀 것이 아니라 진짜 드리프트다: {ungrounded}"
+    )
+
+    expected = columns - db_owned
+    actual = _sole_values_call_keys(module_stem, method)
+    assert actual == expected, (
+        f"{module_stem}.{method} 의 `.values(...)` 가 저장 컬럼과 어긋난다\n"
+        f"컬럼인데 `.values()` 에 없음(엔티티 값이 조용히 버려진다 — DB 소유 선언도 없다): "
+        f"{sorted(expected - actual)}\n"
+        f"`.values()` 에만 있음(그런 컬럼이 없다): {sorted(actual - expected)}"
     )

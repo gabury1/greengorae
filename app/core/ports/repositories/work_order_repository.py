@@ -12,11 +12,11 @@
   - 이 포트의 소비자는 application 유스케이스가 담당.
 """
 
-from datetime import date
-from typing import Literal, Optional, Protocol
+from typing import Literal, Protocol
 from uuid import UUID
 
 from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
+from app.core.domain.models.ops.work_order import WorkOrder
 from app.core.ports.contracts.work_order import (
     WorkOrderCloseResultView,
     WorkOrderDetailView,
@@ -33,11 +33,7 @@ class WorkOrderRepository(Protocol):
 
     def create_work_order(
         self,
-        store_id: UUID,
-        installer_name: str,
-        installer_phone: Optional[str],
-        scheduled_date: date,
-        note: Optional[str],
+        order: WorkOrder,
         hub_ids: list[UUID],
         node_ids: list[UUID],
     ) -> WorkOrderDetailView:
@@ -46,11 +42,42 @@ class WorkOrderRepository(Protocol):
         작업서와 대상 장치(허브/노드) 조인을 단일 트랜잭션으로 묶어,
         설치 대상 스냅샷이 부분 저장되어 반쪽 작업서가 생기는 걸 막는다.
 
+        **왜 엔티티를 받는가.** 전에는 `store_id`·`installer_name`·`installer_phone`·
+        `scheduled_date`·`note` 다섯 스칼라를 받았고, 그래서 **`WorkOrder.schedule` 의
+        프로덕션 호출부가 0이었다.** 이름 trim 과 세 길이 상한(`installer_name` 100 ·
+        `installer_phone` 32 · `note` 500), 그리고 "예약 상태로 태어난다"는 판단이
+        엔티티 · 채널 DTO(`CreateWorkOrderRequest`) · DB CHECK 세 곳에 복제돼 있었고
+        정본만 안 불렸다(2026-08-01 `Hub.provision`/`Node.provision` · 2026-07-31
+        `Aircon.register` 와 같은 병이다 — 그때도 호출부가 0이었다).
+        `id` 도 마찬가지다: 엔티티가 `uuid7()` 로 만들고, 어댑터도 따로 `uuid7()` 을
+        불러 그 둘이 같다는 보장이 계약에 없었다. 이제 저장되는 것은 엔티티의 `id` 다.
+
+        ⚠️ **엔티티가 들고 온 `created_at`/`updated_at` 은 무시된다.** 그 자리는 **DB
+        시계**(`server_default now()`)다 — clock 규약(`app/common/clock.py`) §6 판정이
+        `work_orders.created_at` 을 DB 시계 유지로 못박았다((b) 위반: 목록이
+        `order_by(scheduled_date asc, created_at asc)` 로 정렬하는데, 전환 경계에서 DB
+        시계로 찍힌 옛 행과 앱 시계로 찍힌 새 행이 같은 날짜 안에 섞이면 skew 만큼
+        순서가 뒤집힌다). 엔티티가 시각을 들고 오는 이유는 그것이 엔티티의 불변식이기
+        때문이지 저장을 지시하기 위해서가 아니다. **나중에 붙일 자리가 아니다** —
+        닫는 시각(`close`)과 같은 판정이다.
+
+        **`hub_ids`/`node_ids` 는 엔티티 밖이다 — 일부러다.** `WorkOrder` 에는 장치
+        목록 필드가 없고 앞으로도 두지 않는다. 저장되는 자식 행(`work_order_devices`)은
+        id 목록이 아니라 **장치 행에서 복사한 스냅샷**(`mac_address`·`name`)이고, 그
+        복사는 `INSERT … FROM SELECT` 한 문장 안에서 일어나야 한다. 그리고 그 SELECT 의
+        WHERE 에 **매장 경계 술어**가 걸려 있다(2026-07-31 S2 halt: usecase 의 검증은
+        다른 트랜잭션이라, 그 사이 허브가 다른 매장으로 옮겨가면 남의 매장 장치의
+        MAC·이름이 영구히 박힌다. FK 는 `hubs.id` 만 보므로 DB 가 못 막는다). 엔티티가
+        장치 목록을 들고 오게 만들면 그 스냅샷과 경계 검사가 파이썬으로 올라온다 —
+        **경계는 술어로 친다**는 계약이 깨지는 자리다. 경계의 근거가 되는 `store_id` 는
+        `order.store_id` 하나이며, 별도 인자로 두지 않는다(두 개면 갈릴 수 있다).
+
         Raises:
             AppException(DeviceErrorCode.HUB_NOT_FOUND): hub_ids 중 하나가 매장 검증 이후
-                (동시 삭제 등으로) 더 이상 존재하지 않을 때 — 전체가 롤백된다.
+                (동시 삭제 등으로) 더 이상 존재하지 않거나 `order.store_id` 소속이
+                아닐 때 — 전체가 롤백된다.
             AppException(DeviceErrorCode.NODE_NOT_FOUND): node_ids 중 하나가 같은 이유로
-                존재하지 않을 때 — 전체가 롤백된다.
+                존재하지 않거나 소속 허브가 그 매장 것이 아닐 때 — 전체가 롤백된다.
         """
         ...
 

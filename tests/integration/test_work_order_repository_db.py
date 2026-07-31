@@ -21,12 +21,17 @@
 시나리오 (O0-2 / I-2 — INSERT…SELECT 롤백 분기, adapter :91·:106):
   W13 없는 hub_id 직접 전달 → SELECT 0행 → rowcount==0 → HUB_NOT_FOUND + work_orders 롤백
   W14 없는 node_id 직접 전달 → SELECT 0행 → rowcount==0 → NODE_NOT_FOUND + work_orders 롤백
+  W15 타 매장 장치 직접 전달 → 쓰기 SELECT 의 매장 술어가 0행으로 거절 + 롤백
+
+시나리오 (2026-08-01 — 생성 슬롯이 엔티티를 받는다):
+  W16 엔티티가 정하는 것(id·trim 이름·status)은 저장되고, 들고 온 시각 둘은 무시된다
+      (`created_at`/`updated_at` 은 DB 시계 — clock 규약 §6 판정 (b), 목록 정렬 키)
 """
 
 from __future__ import annotations
 
 import threading
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from functools import partial
 from uuid import UUID, uuid4
 
@@ -35,10 +40,15 @@ from sqlalchemy import text
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
+from app.core.domain.models.ops.work_order import WorkOrder
 from tests.integration.conftest import make_integration_engine
 
 
 from tests.integration.conftest import DB_URL
+
+# 엔티티가 들고 오는 시각 — **일부러 먼 과거**로 둔다. 저장소가 이 값을 `.values()` 에
+# 이으면 `work_orders.created_at` 이 2020년으로 찍혀 W16 이 빨개진다.
+_ENTITY_NOW = datetime(2020, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
 
 
 def _make_engine():
@@ -141,18 +151,28 @@ def _cancel(repo, work_order_id):
     return repo.close(work_order_id, outcome=WorkOrderStatus.CANCELED)
 
 
-def _create(repo, fx, **overrides):
+def _order(fx, **overrides):
+    """저장소에 넘길 엔티티 한 벌 — 생성 슬롯이 엔티티를 받는다(2026-08-01).
+
+    `now` 는 엔티티 불변식을 채울 뿐 저장되지 않는다(포트 docstring 의 ⚠️).
+    그 사실 자체를 재는 것이 `test_w16_entity_supplies_the_row_but_not_the_timestamps` 다.
+    """
     kwargs = dict(
         store_id=fx["store_id"],
         installer_name="김기사",
         installer_phone="010-0000-0000",
         scheduled_date=date(2026, 7, 10),
         note="정문 옆 배전반",
-        hub_ids=[fx["hub_id"]],
-        node_ids=[fx["node_id"]],
+        now=_ENTITY_NOW,
     )
     kwargs.update(overrides)
-    return repo.create_work_order(**kwargs)
+    return WorkOrder.schedule(**kwargs)
+
+
+def _create(repo, fx, **overrides):
+    hub_ids = overrides.pop("hub_ids", [fx["hub_id"]])
+    node_ids = overrides.pop("node_ids", [fx["node_id"]])
+    return repo.create_work_order(_order(fx, **overrides), hub_ids=hub_ids, node_ids=node_ids)
 
 
 def test_w1_create_then_detail_roundtrip(engine, store_fixture):
@@ -476,3 +496,61 @@ def test_w12_for_update_serializes_concurrent_close_deterministic(engine, store_
     assert outcomes == ["ALREADY_CLOSED", "OK"], (
         f"FOR UPDATE 직렬화 실패 — 두 트랜잭션이 같은 SCHEDULED를 읽어 이중 close: {outcomes}"
     )
+
+
+def _work_order_row(engine, work_order_id: UUID):
+    with engine.connect() as conn:
+        return (
+            conn.execute(
+                text(
+                    "SELECT id, status, installer_name, installer_phone, note,"
+                    " created_at, updated_at"
+                    " FROM work_orders WHERE id = cast(:wid as uuid)"
+                ),
+                {"wid": str(work_order_id)},
+            )
+            .mappings()
+            .one()
+        )
+
+
+def test_w16_entity_supplies_the_row_but_not_the_timestamps(engine, store_fixture):
+    """생성 슬롯이 엔티티를 받은 뒤 **무엇이 저장되고 무엇이 무시되는가**를 실 DB 로 잰다.
+
+    WHY 이 테스트가 있는가(2026-08-01): 생성 경로가 스칼라 다섯을 받는 동안
+    `WorkOrder.schedule` 의 프로덕션 호출부가 0이었다. 팩토리를 태우면 `id`(uuid7) ·
+    trim 한 이름 · 초기 상태가 엔티티 것이 되지만, **시각 둘은 그렇지 않다** —
+    clock 규약 §6 판정 (b)가 `work_orders.created_at` 을 DB 시계로 못박았다
+    (목록이 `order_by(scheduled_date asc, created_at asc)` 로 정렬한다).
+
+    그래서 `_ENTITY_NOW` 를 2020년으로 둔다. 어댑터 `.values()` 에 `created_at` 이나
+    `updated_at` 을 한 줄 더하면 그 순간 아래 두 단언이 빨개진다(뮤테이션 확인 완료).
+    """
+    order = _order(store_fixture, installer_name="  박기사  ")
+    detail = _repo(engine).create_work_order(
+        order, hub_ids=[store_fixture["hub_id"]], node_ids=[store_fixture["node_id"]]
+    )
+
+    # ① 엔티티가 정하는 것 — 반환 투영과 저장 행이 같은 답이어야 한다.
+    assert detail.id == order.id
+    row = _work_order_row(engine, order.id)
+    assert row["id"] == order.id
+    # ⚠️ `work_orders.id` 엔 DB 기본값이 **없다**(마이그레이션 20260706_0001 · 실측
+    # `information_schema.columns.column_default IS NULL`). 즉 Hub/Node 와 달리
+    # `gen_random_uuid()` 와 겨루던 자리가 아니다 — 전에는 **어댑터가 따로 `uuid7()` 을
+    # 불렀고**, 엔티티 id 와 저장 id 가 같다는 보장이 계약에 없었다. 위 `row["id"] ==
+    # order.id` 가 그 보장을 세우고, 아래 한 줄은 그 id 를 만든 것이 팩토리임을 잰다.
+    assert order.id.version == 7
+    assert row["installer_name"] == "박기사"  # 팩토리가 trim 한 값이 그대로 저장됐다
+    assert row["status"] == WorkOrderStatus.SCHEDULED.value
+    assert row["installer_phone"] == "010-0000-0000"
+    assert row["note"] == "정문 옆 배전반"
+
+    # ② 엔티티가 들고 왔지만 저장소가 **안 쓰는 것** — DB 시계가 이긴다.
+    assert row["created_at"] != _ENTITY_NOW, (
+        "엔티티의 created_at 이 저장됐다 — `.values()` 에 앱 시계가 이어졌다(규약 §6 (b))"
+    )
+    assert row["updated_at"] != _ENTITY_NOW
+    fresh = datetime.now(timezone.utc) - timedelta(minutes=5)
+    assert row["created_at"] > fresh
+    assert row["updated_at"] > fresh
