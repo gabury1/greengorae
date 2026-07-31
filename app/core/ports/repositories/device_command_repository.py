@@ -64,19 +64,33 @@ class DeviceCommandRepository(Protocol):
 
         **입력은 엔티티다.** 전에는 `(store_id, aircon_id, member_id, payload)` 스칼라
         넷을 받아 어댑터가 `id`·`command_type`·`source`·`status` 를 직접 박았고,
-        `DeviceCommand.issue` 의 프로덕션 호출부가 0이었다 — 저장 제약 셋(타겟 필수 ·
-        `MANUAL` 의 지시자 필수)을 엔티티가 저장 전에 거는 판정이 아무도 안 부르는 코드에
-        들어 있었다는 뜻이다. 지금은 그 팩토리가 유일한 생성 경로다.
+        `DeviceCommand.issue` 의 프로덕션 호출부가 0이었다 — 저장 제약
+        (`ck_device_commands_ir_target`·`…_node_target`·`…_hub_target` 의 타겟 필수와
+        `ck_device_commands_manual_source` 의 `MANUAL` 지시자 필수)을 엔티티가 저장 전에
+        거는 판정이 아무도 안 부르는 코드에 들어 있었다는 뜻이다. 지금은 **운영 경로**가
+        그 팩토리를 탄다.
+
+        ⚠️ **"유일한 생성 경로"는 아니다.** `dev_seed.py` 가 `DeviceCommandRow` 를 엔티티
+        없이 직접 INSERT 하며 `command_type`·`source`·`status` 를 raw 문자열로 박는다
+        (dev 전용 · `container` 가 `ensure_dev_membership_context` 를 무조건 배선하고 그
+        함수가 `ensure_dev_mobile_test_data` 를 부르므로, `enable_dev_auth_token` 을 켠
+        환경에서는 도달한다). 어휘를 개명하면 그쪽도 함께 고쳐야 한다.
+        생성 경로를 셀 때는 `grep -rn "DeviceCommandRow" app/` 로 재라 — 이 문장이 아니라
+        그 명령이 정본이다.
 
         **이름의 "records"(복수)는 오늘 한 행이다.** 요청·명령 두 테이블을 함께 쓰던 때의
         이름인데 `dashboard_ac_control_requests` 는 20260727_0002 에서 걷혔다. 이름을
         고치는 것은 슬롯 개명이라 이 항목의 범위 밖이다.
 
-        ⚠️ **엔티티가 들고 와도 저장소가 쓰지 않는 필드가 셋 있다** — 이유는 어댑터의
+        ⚠️ **엔티티가 들고 와도 저장소가 그 값을 쓰지 않는 필드가 있다** — 이유는 어댑터의
         `.values()` 옆에 각각 적혀 있다:
           · `expires_at` — DB 시계 기준 TTL(clock 규약 §6). 어댑터가 `now() + TTL` 로 찍는다.
+          · `created_at` — `server_default now()`(DB 시계)를 받는다.
           · `node_id`·`hub_id` — INSERT 직전 재조회한 대상이 정본이다(아래 Raises).
-        `created_at` 도 마찬가지로 `server_default now()`(DB 시계)를 받는다.
+        나머지 Optional(`decision_id`·`sent_at`·`acked_at`·`error_message`)도 `.values()`
+        에 없다. `issue` 가 방금 세운 명령에서는 그 넷이 `None` 이라 지금은 차이가 없지만,
+        **이미 전이된 명령을 이 슬롯에 넘기면 그 값들이 조용히 버려진다** — 전이를 저장하는
+        것은 `mark_*` 슬롯의 몫이다. 어느 컬럼이 실리는지는 어댑터의 `.values()` 가 정본이다.
 
         Returns:
             발급된 `control_request_id` 와 저장된 명령 id. **엔티티가 아니다** —

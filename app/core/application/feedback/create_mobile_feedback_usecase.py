@@ -3,7 +3,7 @@
 핵심 책임:
 - 외부 request.type 문자열을 도메인 feedback_type으로 매핑하고, 미지원 값이면 거부.
 - 인증 세션(store_id·member_id)으로 `ComfortFeedback.record` 를 세워 영속화 포트에 위임
-  — 생성 정본은 엔티티 팩토리 하나다(식별자 발급·어휘 검증이 거기 있다).
+  — 생성 정본은 엔티티 팩토리다(식별자 발급·어휘 검증이 거기 있다).
 - 접수 사실을 audit 로그 그룹으로 남겨 이력 추적 가능하게 함.
 
 주요 협력자: FeedbackRepository(포트, 저장), MobileSession(인증 컨텍스트),
@@ -55,7 +55,8 @@ class CreateMobileFeedbackUsecase:
         # 매핑에 없는 type은 신뢰할 수 없는 외부 입력 → 저장 전에 400성 에러로 차단.
         if feedback_type is None:
             raise AppException(MobileErrorCode.INVALID_MOBILE_FEEDBACK_TYPE)
-        # 생성 정본은 엔티티 팩토리다 — 식별자(uuid7)와 어휘 검증이 여기 한 곳에 있다.
+        # 생성 정본은 엔티티 팩토리다 — 식별자(uuid7) 발급과 `FeedbackType` 어휘 검증이
+        # 거기 있다. DB CHECK(`ck_comfort_feedback_feedback_type`)는 같은 목록을 든 백스톱.
         # 세션의 식별자는 문자열(MobileSession 이 str 로 싣는다)이라 여기서 UUID 로 세운다.
         feedback = self.feedback_repository.create_comfort_feedback(
             ComfortFeedback.record(

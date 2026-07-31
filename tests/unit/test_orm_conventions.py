@@ -1088,7 +1088,10 @@ def test_find_all_slot_inventory_is_registered() -> None:
         f"find_all 슬롯 재고가 달라졌다 — 정의 {def_count}개(등록 {_EXPECTED_FIND_ALL_DEFS}).\n"
         "새로 열었다면 test_find_all_filters_default_to_unset_and_the_scope_does_not 가 "
         "초록인지 확인한 뒤 _EXPECTED_FIND_ALL_DEFS 를 올려라."
+    )
 
+
+# ----------------------------------------------------------------------------
 # 엔티티를 받는 생성 슬롯의 `.values()` 키 집합 (래칫)
 # ----------------------------------------------------------------------------
 #

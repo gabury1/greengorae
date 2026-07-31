@@ -77,14 +77,19 @@ class ManualControlUsecase:
 
         # 페이로드 확정 후 레코드 생성 — 발행 전에 먼저 기록해 "접수됨" 상태를 남긴다(발행 실패 추적 가능)
         payload = self._build_ir_send_payload(request)
-        # 생성 정본은 엔티티 팩토리다 — 식별자(uuid7)와 저장 제약 셋(IR 은 에어컨 타겟 필수,
-        # MANUAL 은 지시자 필수)의 사전 검증이 여기 한 곳에 있다. 식별자는 방금 조회한
-        # 대상(DB 값)에서 가져온다 — 요청 문자열이 아니라 DB 가 준 값이 정본이다.
+        # 생성 정본은 엔티티 팩토리다 — 식별자(uuid7) 발급과, 저장 제약
+        # (`ck_device_commands_ir_target` 의 에어컨 타겟 필수 ·
+        # `ck_device_commands_manual_source` 의 MANUAL 지시자 필수)을 저장 전에 거는
+        # 사전 검증이 거기 있다. 타겟 식별자는 방금 조회한 대상(DB 값)에서 가져온다 —
+        # 요청 문자열이 아니라 DB 가 준 값이 정본이다.
         # ⚠️ `ttl` 을 **일부러 주지 않는다**: `expires_at` 은 DB 시계 기준 TTL 이라
         # 저장소가 `now() + command_ack_ttl_seconds` 로 찍고 엔티티 값을 안 쓴다
         # (clock 규약 §6 · 어댑터 INSERT 주석). 설정 소유자를 usecase 로 올리는 것은
         # 그 컬럼을 앱 시계로 옮길 때의 일이고, 오늘 그 판정은 "옮기지 않는다"이다.
-        command = DeviceCommand.issue(
+        # 이름을 `command` 로 두지 않는다 — 아래 발행 단계의 `Command`(와이어 계약)와
+        # 이름이 겹치면 한 함수 안에서 같은 이름이 두 타입을 가리키고, 둘 다 `payload` 를
+        # 갖고 있어 잘못 쓴 쪽이 조용히 통과한다.
+        issued = DeviceCommand.issue(
             command_type=CommandType.IR_SEND,
             payload=payload,
             source=CommandSource.MANUAL,
@@ -94,7 +99,7 @@ class ManualControlUsecase:
             hub_id=UUID(target.hub_id),
             member_id=UUID(admin.member_id),
         )
-        records = self.repo.create_dashboard_manual_control_records(store_id, command)
+        records = self.repo.create_dashboard_manual_control_records(store_id, issued)
 
         logger.info(
             "수동 제어 접수",
