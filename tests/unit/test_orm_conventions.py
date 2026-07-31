@@ -7,23 +7,32 @@
 C-1e가 저장소 4갈래의 raw SQL을 전부 SQLAlchemy Core/ORM 표현으로 전환한 뒤,
 `text()`가 persistence/ 저장소에 되돌아오지 못하게 네 번째 래칫을 추가한다
 (`test_no_raw_text_calls_in_persistence_repositories`).
+
+파일 아래쪽은 정본 CRUD 슬롯이 스키마와 어긋나지 않게 잡는 래칫들이다 — 컬럼 드리프트
+(`_CANON_CRUD_ADAPTERS` 등록부 + C/U 슬롯의 `.values(...)` 대조)와, `find_by` 슬롯이
+실제 UNIQUE 제약에 뒷받침되는지(`test_find_by_slot_keys_match_a_full_unique_constraint`).
+후자는 오늘 검사 대상이 0개인 **빈 래칫**이다 — 첫 `find_by` 가 생기는 순간 자동으로
+검사되며, 0이라는 사실 자체도 `test_find_by_slot_inventory_is_registered` 가 단언한다.
 """
 
 from __future__ import annotations
 
 import ast
+import importlib
 import tomllib
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Table
+from sqlalchemy import Index, MetaData, Table, UniqueConstraint
 
+from app.core.adapters.outbound.persistence.orm.base import Base
 from app.core.adapters.outbound.persistence.orm.device import AirconRow
 from app.core.domain.models.device.aircon import Aircon
 
 APP_ROOT = Path(__file__).resolve().parents[2] / "app"
 PYPROJECT_PATH = Path(__file__).resolve().parents[2] / "pyproject.toml"
 PERSISTENCE_ROOT = APP_ROOT / "core" / "adapters" / "outbound" / "persistence"
+ORM_ROOT = PERSISTENCE_ROOT / "orm"
 
 
 def _iter_py_files(root: Path) -> list[Path]:
@@ -477,4 +486,362 @@ def test_insert_names_every_column(module_stem, table, entity) -> None:
         f"{module_stem}.create 의 `.values(...)` 가 저장 컬럼과 어긋난다\n"
         f"컬럼인데 `.values()` 에 없음(엔티티 값이 버려진다): {sorted(expected - actual)}\n"
         f"`.values()` 에만 있음(그런 컬럼이 없다): {sorted(actual - expected)}"
+    )
+
+
+# ----------------------------------------------------------------------------
+# `find_by` 슬롯은 실제 UNIQUE 제약에 뒷받침돼야 한다 (래칫)
+# ----------------------------------------------------------------------------
+#
+# **왜 이 래칫이 있나.** 정본 CRUD 6슬롯 중 `find_by(**unique_key) -> E | None` 은
+# 조회 편의 메서드가 아니라 **"이 키 조합엔 DB UNIQUE 제약이 있다"는 주장 자체**다.
+# 유니크가 아닌 키로 부르면 실패가 아니라 **아무 일도 안 일어난 것처럼 보인다** —
+# `LIMIT 1` 이든 `.first()` 든 두 행 중 하나가 조용히 돌아오고, 반환형의 `| None` 이
+# "0개 아니면 1개"라는 거짓말이 된다.
+#
+#     find_by(store_id=s)  # uq 는 (store_id, name) 인데 store_id 만 걸었다
+#     → 그 매장 에어컨이 한 대뿐인 테스트 데이터에서는 **통과한다**
+#     → 프로덕션에서 두 번째 에어컨이 등록되는 날부터 둘 중 아무거나 돌아온다
+#     → 예외 0, 로그 0. 응답은 200 이고 값만 틀리다
+#
+# 테스트는 "한 일"을 재고 래칫은 "빠뜨린 것"을 잰다 — 이 실패 모드는 한 건짜리
+# 테스트 데이터로는 원리상 절대 안 걸리고 리뷰가 놓치면 그대로 나간다. 그래서
+# 사람 눈이 아니라 여기서 스키마와 맞대게 한다.
+
+_FIND_BY = "find_by"
+
+
+def _orm_metadata() -> MetaData:
+    """`orm/` 의 모든 모듈을 실제로 import 해 채운 `Base.metadata`.
+
+    Row 클래스를 손으로 나열해 import 하면 새 `orm/` 파일이 생겼을 때 이 래칫만
+    그 테이블을 못 본다 — 검사 범위에서 조용히 빠지는 것이 이 파일이 막으려는
+    바로 그 실패 모드다. 디렉터리를 훑어 import 하면 파일이 생기는 즉시 대상이 된다.
+    """
+    for path in sorted(ORM_ROOT.glob("*.py")):
+        if path.stem == "__init__":
+            continue
+        importlib.import_module(f"app.core.adapters.outbound.persistence.orm.{path.stem}")
+    return Base.metadata
+
+
+def _is_conditional(obj: Index | UniqueConstraint) -> bool:
+    """부분(조건부) 유니크인가 — `postgresql_where` 가 붙었는가.
+
+    `bool(TextClause)` 는 SQLAlchemy 가 TypeError 를 던지므로 `is not None` 으로만 본다.
+    """
+    return obj.dialect_kwargs.get("postgresql_where") is not None
+
+
+def _conditional_unique_names(metadata: MetaData) -> set[str]:
+    """`postgresql_where` 가 붙은 유니크 제약/인덱스의 이름들(= 후보에서 빠지는 것들)."""
+    names: set[str] = set()
+    for table in metadata.tables.values():
+        for constraint in table.constraints:
+            if isinstance(constraint, UniqueConstraint) and _is_conditional(constraint):
+                names.add(constraint.name or f"<unnamed on {table.fullname}>")
+        for index in table.indexes:
+            if index.unique and _is_conditional(index):
+                names.add(index.name or f"<unnamed on {table.fullname}>")
+    return names
+
+
+def _unique_key_sets(table: Table) -> set[frozenset[str]]:
+    """이 테이블에서 **단건을 보장하는** 키 컬럼 집합들.
+
+    후보에 넣는 것:
+    - PK(판정규칙 ③ — PK 도 유니크다. `find(id, ...)` 슬롯은 이 래칫 대상이 아니지만
+      `find_by(id=...)` 처럼 PK 를 자연키로 쓰는 호출이 있으면 그건 정당하다).
+    - 조건 없는 `UniqueConstraint`.
+    - 조건 없는 `unique=True` 인덱스.
+
+    후보에서 빼는 것:
+    - **조건부(부분) 유니크**(판정규칙 ② — `_is_conditional`). `WHERE status='ACTIVE'`
+      같은 술어가 붙으면 그 조건 **밖** 행은 몇 개든 있을 수 있다. `find_by` 는 그 술어를
+      키에 담지 못하므로(담으면 그건 이미 자연키가 아니다) 단건 보장이 깨진다 —
+      예: `uq_control_policies_active_aircon` 이 있어도 같은 aircon_id 의 ARCHIVED
+      정책은 여러 건이라 `find_by(aircon_id=...)` 는 그중 아무거나 돌려준다.
+    - 표현식(expression)을 포함한 인덱스. `lower(name)` 같은 식은 컬럼 이름 집합으로
+      환원되지 않으므로 "키 집합이 정확히 일치"를 판정할 수 없다 — 못 읽는 것을
+      후보로 접으면 그 순간 래칫이 거짓 초록을 낸다.
+
+    이 래칫이 **못 잡는 것**(정직하게 남긴다):
+    - NULL 허용 컬럼 위의 유니크. PG 는 기본(NULLS DISTINCT)에서 NULL 을 서로 다르게
+      보므로 키 값이 NULL 이면 행이 여럿일 수 있다. 다만 `= NULL` 은 애초에 아무 행도
+      매치하지 않아 "조용한 오답"이 되지 않고, 오늘 이 레포의 무조건 유니크 6개는 전부
+      NOT NULL 컬럼 위에 있다(실측) — 그래서 규칙으로 넣지 않고 여기 적어만 둔다.
+    - `store_id: UUID | AnyStore` 처럼 경계 술어를 지울 수 있는 파라미터. 키 집합은
+      맞는데 호출자가 `ANY_STORE` 를 넣으면 WHERE 에서 그 컬럼이 사라진다 — 아래
+      `_find_by_def_violations` 가 어노테이션으로 잡는다(정적으로 볼 수 있는 범위까지만).
+    """
+    key_sets: set[frozenset[str]] = set()
+    if table.primary_key.columns:
+        key_sets.add(frozenset(column.name for column in table.primary_key.columns))
+    for constraint in table.constraints:
+        if isinstance(constraint, UniqueConstraint) and not _is_conditional(constraint):
+            key_sets.add(frozenset(column.name for column in constraint.columns))
+    for index in table.indexes:
+        if not index.unique or _is_conditional(index):
+            continue
+        if len(index.expressions) != len(index.columns):
+            continue  # 표현식 인덱스 — 컬럼 이름 집합으로 환원 불가(위 docstring 참조)
+        key_sets.add(frozenset(column.name for column in index.columns))
+    return key_sets
+
+
+def _all_unique_key_sets(metadata: MetaData) -> set[frozenset[str]]:
+    """레포 전체 테이블의 단건 보장 키 집합 합집합(호출부 검사용 — 아래 참조)."""
+    return {keys for table in metadata.tables.values() for keys in _unique_key_sets(table)}
+
+
+def _annotation_names(node: ast.expr | None) -> set[str]:
+    """타입 힌트에 등장하는 식별자 이름 전부(`Optional[UUID] | AnyStore` → {Optional, UUID, AnyStore})."""
+    if node is None:
+        return set()
+    names: set[str] = set()
+    for child in ast.walk(node):
+        if isinstance(child, ast.Name):
+            names.add(child.id)
+        elif isinstance(child, ast.Attribute):
+            names.add(child.attr)
+        elif isinstance(child, ast.Constant) and isinstance(child.value, str):
+            try:
+                names |= _annotation_names(ast.parse(child.value, mode="eval").body)
+            except SyntaxError:  # pragma: no cover - 문자열 annotation 이 파싱 불가한 경우
+                names.add(child.value)
+    return names
+
+
+def _find_by_defs(path: Path) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+    tree = ast.parse(path.read_text(), filename=str(path))
+    return [node for node in ast.walk(tree) if isinstance(node, _INIT_DEF_TYPES) and node.name == _FIND_BY]
+
+
+def _find_by_def_violations(paths: list[Path]) -> tuple[list[str], int]:
+    """`find_by` 정의를 훑어 위반 목록과 **발견한 정의 수**를 함께 돌려준다.
+
+    수를 같이 돌려주는 이유: 위반 0 은 "다 맞다"와 "볼 게 없다" 두 가지 뜻이고,
+    이 래칫이 사는 동안 대부분은 후자다(오늘 `find_by` 구현은 0개다). 그 둘을 구별하지
+    못하면 스캐너가 깨져 아무것도 못 찾게 된 날에도 초록이 나온다.
+    """
+    violations: list[str] = []
+    seen = 0
+    for path in paths:
+        for node in _find_by_defs(path):
+            seen += 1
+            where = f"{path}:{node.lineno}"
+            module_stem = path.stem
+
+            table = next((t for stem, t, _entity in _CANON_CRUD_ADAPTERS if stem == module_stem), None)
+            if table is None:
+                violations.append(
+                    f"{where}: {module_stem} 이 find_by 를 구현하는데 _CANON_CRUD_ADAPTERS 에 없다 "
+                    "— 어느 테이블의 UNIQUE 제약과 맞댈지 알 수 없다. 등록부에 한 줄 추가하라"
+                )
+                continue
+
+            if node.args.vararg is not None or node.args.kwarg is not None:
+                violations.append(
+                    f"{where}: find_by 가 *args/**kwargs 를 받는다 — 키 집합이 AST 에 안 남아 "
+                    "이 래칫이 무력해진다. 유니크 키를 이름으로 나열하라"
+                )
+                continue
+
+            params = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
+            keys = frozenset(arg.arg for arg in params if arg.arg not in {"self", "cls"})
+
+            scope_escapes = sorted(
+                arg.arg for arg in params if "AnyStore" in _annotation_names(arg.annotation)
+            )
+            if scope_escapes:
+                violations.append(
+                    f"{where}: find_by 파라미터 {scope_escapes} 가 AnyStore 를 허용한다 — "
+                    "ANY_STORE 를 넣으면 그 컬럼이 WHERE 에서 사라져 키 집합이 줄어든다"
+                )
+
+            candidates = _unique_key_sets(table)
+            if keys not in candidates:
+                violations.append(
+                    f"{where}: find_by 키 집합 {sorted(keys)} 에 대응하는 UNIQUE 제약이 "
+                    f"{table.fullname} 에 없다 — 단건 보장이 없으니 두 행 중 아무거나 조용히 "
+                    f"돌아온다. 이 테이블의 단건 보장 키 집합: "
+                    f"{sorted(sorted(c) for c in candidates)}"
+                )
+    return violations, seen
+
+
+def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[list[str], int]:
+    """`*.find_by(...)` **호출부**의 키 집합을 훑는다(정의 검사의 보조 그물).
+
+    정의(시그니처) 검사가 본체다 — 호출부 키는 어차피 시그니처에 바인딩되므로
+    보통 같은 것을 본다. 이 검사가 따로 있는 이유는 구현이 `persistence/` 밖
+    (포트 stub·인메모리 어댑터·쿼리 모듈)에 생겨 정의 스캔에 안 잡히는 경우다.
+    그때는 어느 테이블인지 알 수 없으므로 **레포 전체 유니크 키 집합의 합집합**과
+    맞댄다 — 느슨하지만 "어떤 테이블에서도 단건이 아닌 키 조합"은 확실히 잡는다.
+    """
+    all_keys = _all_unique_key_sets(metadata)
+    violations: list[str] = []
+    seen = 0
+    for path in paths:
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            is_find_by = (isinstance(func, ast.Attribute) and func.attr == _FIND_BY) or (
+                isinstance(func, ast.Name) and func.id == _FIND_BY
+            )
+            if not is_find_by:
+                continue
+            seen += 1
+            where = f"{path}:{node.lineno}"
+            if node.args or any(kw.arg is None for kw in node.keywords):
+                violations.append(
+                    f"{where}: find_by 호출이 위치인자 또는 `**` 언패킹을 쓴다 — 키 집합이 "
+                    "AST 에 안 남아 유니크 검사가 무력해진다. 키워드로 나열하라"
+                )
+                continue
+            keys = frozenset(kw.arg for kw in node.keywords if kw.arg is not None)
+            if keys not in all_keys:
+                violations.append(
+                    f"{where}: find_by({', '.join(sorted(keys))}) 의 키 집합과 정확히 같은 "
+                    "UNIQUE 제약이 레포 어느 테이블에도 없다 — 단건이 아니면 `| None` 이 거짓말이 된다"
+                )
+    return violations, seen
+
+
+# 오늘 이 레포의 `find_by` 슬롯 구현 수 = 0. 파일럿(Aircon)에서 열지 않았다 —
+# `uq_aircons_store_id_name` 이 진짜 자연키지만 호출자가 0이라서다
+# (`ports/repositories/aircon_repository.py` 모듈 docstring 참조).
+#
+# **빈 래칫이지만 무장해 둔다.** 첫 `find_by` 가 생기는 순간 아래 두 테스트가 자동으로
+# 그 키 집합을 스키마와 맞댄다 — 그때 이 수를 올리는 것이 "유니크 근거를 확인했다"는
+# 서명이다. 이 상수가 없으면 스캐너가 깨져 아무것도 못 찾게 된 날에도 위반 0으로 초록이
+# 나온다(검사 대상 0을 통과로 위장하지 않기 위한 장치).
+_EXPECTED_FIND_BY_DEFS = 0
+_EXPECTED_FIND_BY_CALLS = 0
+
+
+def test_find_by_slot_keys_match_a_full_unique_constraint() -> None:
+    """`find_by` 정의의 키 집합 == 그 테이블의 어떤 UNIQUE 제약 컬럼 집합(정확히 일치).
+
+    **왜 이 래칫이 있나.** `find_by` 는 조회 헬퍼가 아니라 "이 키 조합엔 UNIQUE 제약이
+    있다"는 주장이다. 유니크가 아닌 키로 부르면 예외도 로그도 없이 두 행 중 아무거나
+    돌아오고 반환형 `| None` 이 거짓말이 된다 — 한 건짜리 테스트 데이터로는 원리상 절대
+    안 걸리고, 프로덕션에서 두 번째 행이 생기는 날 조용한 오답이 된다(섹션 머리 주석 참조).
+
+    판정 규칙:
+    ① **컬럼 전부 일치.** 부분 조합은 단건이 아니다 —
+       `uq_aircons_store_id_name` 이 (store_id, name) 이면 `find_by(store_id=...)` 만으로는
+       그 매장 에어컨이 여러 대라 실패해야 한다.
+    ② **조건부(부분) 유니크는 후보에서 뺀다.** `postgresql_where` 가 붙은 제약/인덱스는
+       그 조건 밖 행이 여럿이라 단건 보장이 깨진다(`_unique_key_sets` 참조).
+    ③ **PK 도 유니크다.** `find(id, ...)` 슬롯은 이 래칫 대상이 아니지만 `find_by(id=...)`
+       처럼 PK 를 자연키로 쓰는 호출은 정당하다.
+
+    스캔 대상은 `_persistence_files_excluding_orm()`(orm/ 제외 persistence/ 전체) 의 정의와
+    `app/` 전체의 호출부다. 어느 테이블과 맞댈지는 `_CANON_CRUD_ADAPTERS` 등록부가 정한다 —
+    등록되지 않은 모듈이 `find_by` 를 구현하면 그 자체가 위반이다(맞댈 대상이 없으니
+    조용히 통과시킬 수 없다).
+    """
+    metadata = _orm_metadata()
+    def_violations, _ = _find_by_def_violations(_persistence_files_excluding_orm())
+    call_violations, _ = _find_by_call_violations(_iter_py_files(APP_ROOT), metadata)
+    violations = def_violations + call_violations
+    assert violations == [], (
+        "find_by 슬롯이 UNIQUE 제약에 뒷받침되지 않는다 — 단건 보장이 없으면 `| None` 이 "
+        "거짓말이 되고, 두 번째 행이 생기는 날 조용한 오답이 된다:\n" + "\n".join(violations)
+    )
+
+
+def test_find_by_slot_inventory_is_registered() -> None:
+    """지금 검사 대상이 몇 개인지를 **명시적으로** 못박는다(0 을 통과로 위장하지 않기).
+
+    오늘은 정의 0개·호출부 0개다. 위 테스트만 있으면 그 초록이 "전부 유니크 근거가 있다"인지
+    "볼 게 아예 없다"인지 구별되지 않고, 스캐너가 깨져 아무것도 못 찾게 된 날에도 똑같이
+    초록이 나온다. 그래서 skip 이 아니라 **수를 단언**한다 — 첫 `find_by` 가 생기면 여기서
+    빨개지고, 그 수를 올리는 행위가 "유니크 근거를 확인했다"는 서명이 된다.
+    """
+    metadata = _orm_metadata()
+    _, def_count = _find_by_def_violations(_persistence_files_excluding_orm())
+    _, call_count = _find_by_call_violations(_iter_py_files(APP_ROOT), metadata)
+    assert (def_count, call_count) == (_EXPECTED_FIND_BY_DEFS, _EXPECTED_FIND_BY_CALLS), (
+        f"find_by 슬롯 재고가 달라졌다 — 정의 {def_count}개(등록 {_EXPECTED_FIND_BY_DEFS}), "
+        f"호출부 {call_count}개(등록 {_EXPECTED_FIND_BY_CALLS}).\n"
+        "새로 열었다면 test_find_by_slot_keys_match_a_full_unique_constraint 가 초록인지 "
+        "확인한 뒤 _EXPECTED_FIND_BY_* 를 올려라. 줄었다면 슬롯을 지운 것이 맞는지 확인하라."
+    )
+
+
+# 조건부(부분) 유니크 — `find_by` 후보에서 **빠지는** 것들. ORM 정의(`postgresql_where`)에서
+# 실제로 읽어낸 것이며, 이름으로 넘겨짚은 목록이 아니다. 여기 있는 키 조합으로 `find_by` 를
+# 열면 그 술어 밖 행이 여럿이라 단건 보장이 깨진다.
+_CONDITIONAL_UNIQUE_INDEXES: frozenset[str] = frozenset(
+    {
+        # WHERE aircon_id is not null and status in ('ONLINE','PROVISIONING')
+        # → OFFLINE 노드는 같은 (aircon_id, node_type) 로 여러 개일 수 있다.
+        "uq_nodes_active_aircon_type",
+        # WHERE revoked_at is null → 폐기된 토큰은 member 당 여러 개다.
+        "uq_refresh_tokens_active_member",
+        # WHERE aircon_id is null and status = 'ACTIVE' → INACTIVE/ARCHIVED 정책이 여럿.
+        "uq_control_policies_active_store_default",
+        # WHERE aircon_id is not null and status = 'ACTIVE' → 같은 위.
+        "uq_control_policies_active_aircon",
+        # WHERE used_at is null and revoked_at is null → 이미 쓴/철회한 초대가 여럿.
+        "uq_store_invitations_open_per_store_role",
+        # WHERE status = 'pending' → success/fail/timeout 로그가 여럿.
+        "uq_runtime_command_logs_pending_ack_key",
+        # WHERE hub_id IS NOT NULL / node_id IS NOT NULL → 반대편 종류의 행이 여럿.
+        "uq_work_order_devices_hub",
+        "uq_work_order_devices_node",
+    }
+)
+
+
+def test_conditional_unique_constraints_are_not_find_by_candidates() -> None:
+    """조건부 유니크가 후보에서 실제로 빠지는지 — 검사 대상 0인 동안 판정기가 살아있음을 증명한다.
+
+    `find_by` 구현이 0개인 지금, 위 두 테스트는 "판정 규칙이 옳게 도는지"를 보여주지 못한다.
+    이 테스트가 그 자리를 메운다 — 판정기(`_unique_key_sets`)를 실제 스키마에 직접 먹여
+    ① 진짜 자연키는 후보에 있고 ② 조건부 유니크는 후보에 없다는 것을 확인한다. 판정기가
+    조건부를 걸러내지 못하게 되면 (예: `postgresql_where` 검사를 빼면) 여기서 즉시 빨개진다.
+
+    `_CONDITIONAL_UNIQUE_INDEXES` 목록 자체도 래칫이다 — 부분 인덱스에서 `WHERE` 를 떼거나
+    새 부분 유니크를 더하면 목록이 어긋나 빨개지고, 그때 "이 키로 `find_by` 를 열어도 되나"를
+    다시 판단하게 만든다.
+    """
+    metadata = _orm_metadata()
+
+    observed = _conditional_unique_names(metadata)
+    assert observed == _CONDITIONAL_UNIQUE_INDEXES, (
+        "조건부(부분) 유니크 목록이 ORM 정의와 어긋난다 — find_by 후보 판정이 바뀌었다는 뜻이다\n"
+        f"ORM 에만 있음(등록 필요): {sorted(observed - _CONDITIONAL_UNIQUE_INDEXES)}\n"
+        f"등록부에만 있음(WHERE 가 사라졌거나 제약이 없어졌다): "
+        f"{sorted(_CONDITIONAL_UNIQUE_INDEXES - observed)}"
+    )
+
+    # ① 진짜 자연키·PK 는 후보다(판정규칙 ①·③).
+    aircons = _unique_key_sets(AirconRow.__table__)
+    assert frozenset({"store_id", "name"}) in aircons, (
+        f"uq_aircons_store_id_name 이 find_by 후보에서 사라졌다 — 판정기가 깨졌다: {aircons}"
+    )
+    assert frozenset({"id"}) in aircons, f"PK 가 find_by 후보에서 빠졌다(판정규칙 ③): {aircons}"
+    # 부분 조합은 후보가 아니다(판정규칙 ① — 그 매장 에어컨은 여러 대다).
+    assert frozenset({"store_id"}) not in aircons, (
+        f"(store_id) 만으로 단건이라고 판정했다 — 컬럼 전부 일치 규칙이 깨졌다: {aircons}"
+    )
+
+    # ② 조건부 유니크의 컬럼 조합은 어느 것도 후보에 없다(판정규칙 ②).
+    leaked: list[str] = []
+    for table in metadata.tables.values():
+        candidates = _unique_key_sets(table)
+        for index in table.indexes:
+            if not (index.unique and _is_conditional(index)):
+                continue
+            columns = frozenset(column.name for column in index.columns)
+            if columns in candidates:
+                leaked.append(f"{table.fullname}.{index.name} {sorted(columns)}")
+    assert leaked == [], (
+        "조건부 유니크의 컬럼 조합이 find_by 후보로 새어 들어갔다 — 그 술어 밖 행은 "
+        "여럿이라 단건 보장이 없다:\n" + "\n".join(leaked)
     )
