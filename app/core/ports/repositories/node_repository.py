@@ -156,7 +156,12 @@ class NodeRepository(Protocol):
         Args:
             now: 엔티티 시계. 오늘 `nodes.updated_at` 에는 **닿지 않는다** — 그 컬럼은
                 하트비트(`announce`)와 같은 DB 시계여야 해서 저장소가 `now()` 를 찍는다
-                (허브 U 와 같은 근거). 앱 시계 통일은 P1-b 뒤의 별건이다.
+                (허브 U 와 같은 근거). P1-b 의 clock 규약(`app/common/clock.py` §6)이
+                이 컬럼을 **DB 시계 유지**로 판정했다 — 앱 시계로의 "통일"은 예정된
+                후속이 아니라 여기가 종착지다. 이 `now` 를 `nodes.updated_at` 까지
+                잇지 마라: `announce` 는 계속 `func.now()` 라 한 컬럼이 두 시계로
+                갈리고, 그 값은 DTO 없이 wire 로 직행한다(`dashboard_list_hubs.json`).
+                (같은 판정이 위 `announce` docstring 에도 있다 — 둘은 같은 문장이다.)
 
         Returns:
             갱신된 행으로 재구성한 노드. 저장값 그대로다(표시 판정 없음).

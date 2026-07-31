@@ -39,6 +39,18 @@ class PostgresFeedbackRepository(FeedbackRepository):
             row = (
                 session.execute(
                     insert(feedback)
+                    # ⚠️ `created_at` 을 **일부러 안 넣는다** — `server_default now()`
+                    # (DB 시계)를 받는다. C 슬롯이 엔티티를 받게 돼도 여기는 앱 시계로
+                    # 옮기지 않는다(clock 규약 §4 의 (a)·(b) 를 둘 다 어긴다):
+                    #   (a) `postgres_store_queries` 의 `latest_pause` 가 이 컬럼을
+                    #       `>= now() - make_interval(…분)` 으로 DB 시계와 **직접 비교**
+                    #       한다 — 앱 시계를 섞으면 skew 만큼 "자동제어 중지 창"이
+                    #       늘거나 준다.
+                    #   (b) `postgres_feedback_queries` 가 이 컬럼과
+                    #       `device_commands.created_at` 을 `union_all` 한 뒤
+                    #       `order_by(created_at desc)` + 커서로 자른다 — 한쪽만 앱
+                    #       시계가 되면 커서가 항목을 건너뛰거나 중복시킨다.
+                    # 규약 정본: app/common/clock.py
                     .values(
                         id=feedback_id,
                         store_id=store_id,

@@ -67,6 +67,13 @@ class PostgresWorkOrderRepository:
         work_order_id = str(uuid7())
         with write_tx(self.session_factory) as session:
             session.execute(
+                # ⚠️ `created_at`/`updated_at` 을 안 넣는다 — `server_default now()`
+                # (DB 시계)를 받는다. `schedule` 원자가 엔티티를 받게 돼도 여기는 앱
+                # 시계로 옮기지 않는다(clock 규약 §4 의 (b)): 목록이
+                # `order_by(scheduled_date asc, created_at asc)` 로 정렬하는데
+                # (`postgres_work_order_queries`), 전환 경계에서 DB 시계로 찍힌 옛
+                # 행과 앱 시계로 찍힌 새 행이 같은 날짜 안에 섞이면 skew 만큼 순서가
+                # 뒤집힌다. 규약 정본: app/common/clock.py
                 insert(WorkOrderRow).values(
                     id=UUID(work_order_id),
                     store_id=store_id,
@@ -213,6 +220,14 @@ class PostgresWorkOrderRepository:
                 return WorkOrderCloseResultView(outcome="ALREADY_CLOSED")
 
             # 완료/취소에 따라 찍는 타임스탬프 컬럼이 갈린다.
+            #
+            # ⚠️ 닫는 시각도 `updated_at` 도 **DB 시계**다 — 앱 시계로 옮기지 않는다
+            # (clock 규약 §4 의 (c)). `WorkOrder.complete()`/`cancel()` 이 `now` 인자를
+            # 받으므로 "그 값을 여기 `.values()` 에 이으면 되겠다"로 읽히기 쉬운데,
+            # 그러면 같은 UPDATE 의 `updated_at` 과 같은 행의 `created_at`(둘 다 DB
+            # 시계, 후자는 목록 정렬 키라 판정 (b) 로도 묶여 있다 — `create_work_order`
+            # 주석)이 닫는 시각 하나와 갈린다. 위 `order` 는 **판정용**이고 저장용이
+            # 아니다. 규약 정본: app/common/clock.py
             ts_column = "completed_at" if target is WorkOrderStatus.COMPLETED else "canceled_at"
             session.execute(
                 update(WorkOrderRow)

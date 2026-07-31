@@ -217,6 +217,18 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
                     status="PENDING",
                     # make_interval(secs => N)과 동일 — 7-인자 전부를 명시해 named
                     # notation(secs =>)을 위치인자 호출로 재현한다(둘 다 초 단위 interval).
+                    #
+                    # ⚠️ 이 `now()` 는 **DB 시계**다. C 슬롯이 엔티티를 받게 돼도 여기는
+                    # 앱 시계로 옮기지 않는다(clock 규약 §4 의 (a)·(c)):
+                    #   (a) 만료 표시가 조회 시점에 `expires_at < now()`(DB 시계)로
+                    #       판정된다 — 발행을 앱 시계로 찍으면 skew 만큼 TTL 이 늘거나
+                    #       준다.
+                    #   (c) 같은 행의 `created_at` 은 `server_default now()`(DB 시계)라,
+                    #       expires_at 만 옮기면 한 행 안에서 두 시계가 갈린다.
+                    #       `tests/integration/test_dashboard_command_expiry_db.py` 가
+                    #       |expires_at - (created_at + TTL)| < 2s 로 그 관계를 재고
+                    #       있어, 옮기는 순간 그 테스트가 앱-DB 시계 편차 측정기로 변한다.
+                    # 규약 정본: app/common/clock.py
                     expires_at=func.now()
                     + func.make_interval(0, 0, 0, 0, 0, 0, self.command_ack_ttl_seconds),
                 )

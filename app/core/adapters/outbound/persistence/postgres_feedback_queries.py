@@ -115,7 +115,8 @@ class PostgresFeedbackQueries(FeedbackQueries):
         # 여기 하드코딩돼 있다.
         #
         # D-feedback 발견(버그, 은수 판단 대기 — 판정 아님): 이 500을 호출자가 조정할 수
-        # 없다는 점이 포트 계약(`feedback_repository.py:34` "페이지네이션은 호출측이 한다")과
+        # 없다는 점이 포트 계약(`FeedbackQueries.list_mobile_recent_event_sources`
+        # docstring 의 "표시 대상 선별·페이지네이션은 호출측이 한다")과
         # 어긋난다. 유일한 호출자 `get_mobile_recent_events_usecase.py`는 커서 기반으로
         # 이 500개보다 더 과거 이벤트를 계속 요청할 수 있는 구조(`_sort_key`/`_decode_cursor`)
         # 인데, 이 SQL이 이미 최신 500개로 잘라 넘기므로 500개를 넘는 이력은 usecase

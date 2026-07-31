@@ -74,7 +74,12 @@ class PostgresAirconRepository(AirconRepository):
                         .values(
                             # 식별자와 시각은 엔티티가 들고 온다 — 전에는 여기서
                             # gen_random_uuid()/now() 로 만들었다(DB 시계 → 앱 시계).
-                            # aircons.created_at/updated_at 을 시간창 비교에 쓰는 코드는 0건이다.
+                            # 근거는 clock 규약 §4 판정 (a) — aircons.created_at/updated_at 은
+                            # SQL 안에서 func.now() 와 직접 비교되지 않는다.
+                            # 이 컬럼에 닿는 쓰기 경로와 그 범주의 정본은 산문이 아니라
+                            # tests/unit/test_clock_injection_convention.py 의
+                            # `_TIMESTAMP_WRITERS` 다(달라지면 CI 가 빨개진다).
+                            # 규약 정본: app/common/clock.py §5-1
                             id=aircon.id,
                             store_id=aircon.store_id,
                             name=aircon.name,

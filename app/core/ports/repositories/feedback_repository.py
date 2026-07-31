@@ -25,5 +25,12 @@ class FeedbackRepository(Protocol):
         member_id: str,
         feedback_type: str,
     ) -> ComfortFeedback:
-        """쾌적도 피드백 1건을 저장하고 저장된 값을 반환한다."""
+        """쾌적도 피드백 1건을 저장하고 저장된 값을 반환한다.
+
+        `created_at` 은 **DB 시계**(`server_default now()`)다. 호출자가 시각을 주지
+        않고, 앞으로 C 슬롯(`create(feedback) -> ComfortFeedback`)이 엔티티를 받게
+        돼도 이 컬럼은 앱 시계로 옮기지 않는다 — 30분 중지 창 비교와 커서 정렬이
+        DB 시계에 매여 있다. 이유는 어댑터 INSERT 옆과
+        `app/common/clock.py` 의 clock 주입 규약(§4·§6)에 있다.
+        """
         ...

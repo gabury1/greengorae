@@ -1,0 +1,536 @@
+"""clock 주입 규약 래칫 (P1-b).
+
+`app/common/clock.py` 의 규약 §2·§3 을 AST 로 지킨다. 규약이 산문으로만 있으면
+다음 엔티티 전환(#5 RefreshToken · #6 Member/Membership · #7 Store)이 각자 다른
+철자를 들여올 수 있다 — 파일럿에서 실제로 그랬다(`get_store_status_snapshot_usecase`
+혼자 인라인 lambda 였다).
+
+**사정거리를 먼저 읽어라 — 세 구별을 함께 적는다(규약 §3 의 세 줄):**
+  · "위반 0" 과 "검사기가 안 봄" 은 다르다.
+  · "운영 경로" 와 "코드는 있으나 안 불린다(dead)" 는 다르다.
+  · "검사기가 못 보는 형식"(셸 · SQL 파일 · 마이그레이션)은 별도 범주다.
+
+재는 것:
+  1. `app/core/application/` 아래 `__init__` 의 `clock` 기본값 == `utc_now`.
+  2. `clock` 파라미터가 domain · ports · adapters 에 생기지 않는다
+     (supabase verifier 1파일 제외 — JWT `exp` 용 unix epoch 초라 타입부터 다르다).
+  3. `app/core/ports/` 아래 `clock` 이름을 단 포트 파일이 생기지 않는다.
+  4. 속성 철자 — 새 파일은 `self.clock`. `self._clock` 은 device 파일 동결
+     인벤토리 안에서만 허용하고, 한 파일이 두 철자를 섞는 것은 금지.
+  5. domain · ports · application 의 **벽시계 직접 읽기 동결 인벤토리**.
+     늘어나면 실패한다(주입을 안 쓰고 `datetime.now()` 를 부르는 자리).
+  6. **`members`·`aircons` 타임스탬프 쓰기 경로 인벤토리 + 범주**
+     (`_TIMESTAMP_WRITERS`). 규약 §5·§6 이 "무엇이 어디서 쓰이나"를 산문으로 세지
+     않고 여기를 가리킨다 — 산문에 쓴 개수는 조용히 썩고, CI 에 있는 목록은 못 썩는다.
+     검출은 AST(`app/`) **와** 텍스트(`scripts/**` · `migrations/**`) 둘 다다.
+     셸 SQL 은 AST 로 원리적으로 안 보이고, 실제로 그 범주에서 반증이 나왔다
+     (`scripts/seed-live.sh` — 라이브 DB 에 `created_at` 없이 members 를 넣는다).
+     AST 쪽이 보는 idiom 은 `_scan_python_timestamp_writers` 의 docstring 에 있다.
+  7. `dead` 로 분류한 쓰기가 **여전히 dead 인지**(호출자 0건). 범주가 산문이면
+     그것도 썩는다 — 누가 배선하면 여기가 빨개져 재분류를 강제한다.
+
+**못 보는 파이썬 idiom** — 비-Python 범주와 같은 급으로 적는다. 이것들은 `app/` 안에
+있고 문법도 Python 인데 6번 검출기가 원리적으로 못 본다:
+  · `update(orm.MemberRow)` 처럼 **Attribute 로 한정한 row 클래스**. 검출기는 Name
+    (`MemberRow`) · `MemberRow.__table__` · 지역 별칭만 푼다.
+  · `row.updated_at = now` — 잠근 엔티티를 고쳐 flush 로 나가는 dirty UPDATE.
+    쓰기 구문 자체가 없어 AST 에 걸릴 노드가 없다.
+  · `session.add(entity)` 처럼 **변수를 거친** ORM 삽입(생성자를 그 자리에 인라인한
+    `session.add(MemberRow(...))` 는 본다). 변수를 따라가려면 dataflow 가 필요하다.
+이 idiom 들로 members·aircons 의 타임스탬프를 쓰면 6번은 **조용히 통과한다.** 그런
+코드를 넣는 사람이 `_TIMESTAMP_WRITERS` 를 손으로 갱신해야 한다 — 여기서 "위반이
+없다"고 읽지 마라(규약 §3 의 첫 번째 구별: "위반 0" 과 "검사기가 안 봄" 은 다르다).
+
+안 재는 것: adapters · common 의 벽시계 직접 읽기(경로가 넓고 정당한 자리가 섞여
+있다 — 규약 §3 의 사정거리 문단), "execute 당 한 번만 읽는다"(가장 큰 기존 소비자
+`social_login_usecase` 가 이미 두 번 읽는다), 그리고 "어느 컬럼을 DB 시계로
+남기나"(규약 §4·§6 의 **판정**) — 그건 각 쓰기 문장 옆 주석과 포트 docstring 이
+진다. 6번이 굳히는 것은 판정이 아니라 **판정의 입력**(쓰기 경로 목록과 범주)이다.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+APP_ROOT = REPO_ROOT / "app"
+APPLICATION_ROOT = APP_ROOT / "core" / "application"
+DOMAIN_ROOT = APP_ROOT / "core" / "domain"
+PORTS_ROOT = APP_ROOT / "core" / "ports"
+ADAPTERS_ROOT = APP_ROOT / "core" / "adapters"
+
+# JWT `exp`(unix epoch 초) 검증용이라 앱 도메인 시각이 아니다 — 규약 §3 의 유일한
+# 생성자 주입 예외. 파일 단위로 뺀다.
+_CLOCK_PARAM_EXEMPT_FILES = frozenset({"supabase_dashboard_token_verifier.py"})
+
+# `self._clock` 을 쓰는 파일 동결 인벤토리 (실측 2026-08-01). 정본 철자는
+# `self.clock`(규약 §2)이지만, 이 5개 파일은 주입 의존 전부를 `_` 접두사로 써서
+# 여기서만 `clock` 을 벗기면 그 파일 안의 철자가 오히려 갈린다. 그래서 현상 유지 —
+# **늘리지 마라.** 새 usecase 는 `self.clock` 이다.
+_UNDERSCORE_CLOCK_FILES = frozenset(
+    {
+        "app/core/application/device/aircon/create_aircon_usecase.py",
+        "app/core/application/device/aircon/update_aircon_usecase.py",
+        "app/core/application/device/hub/register_hub_usecase.py",
+        "app/core/application/device/node/pair_nodes_with_aircon_usecase.py",
+        "app/core/application/device/node/unpair_node_from_aircon_usecase.py",
+    }
+)
+
+# core 안에서 주입받은 clock 이 아니라 **벽시계를 직접** 읽는 자리 (실측 2026-08-01).
+# 규약 §3 이 금지하는 모양이지만 이미 있는 잔여다 — 줄이는 건 각 엔티티 항목의 몫이고,
+# 이 래칫은 **늘지 않는 것**만 보장한다. 값은 한 파일 안의 읽기 횟수.
+_WALL_CLOCK_READS = {
+    # 노드 자동등록 실패 로그의 시각 — 리포트 처리 경로가 usecase 를 안 거친다.
+    "app/core/domain/services/device/report_service.py": 1,
+    # 명령 payload 에 박히는 발행 시각.
+    "app/core/domain/services/device/command_service.py": 1,
+    # 수신 시각을 서버 UTC 로 확정한다(노드 시계 불신) — 포트 계약 안의 기본값.
+    "app/core/ports/contracts/sensor_report.py": 1,
+    # 아래 셋은 application 인데 주입을 안 쓴다. 각 도메인 전환 때 주입으로 올린다.
+    "app/core/application/store/schedule/get_store_schedule_usecase.py": 1,
+    "app/core/application/store/schedule/save_store_schedule_usecase.py": 1,
+    "app/core/application/membership/create_store_invitation_usecase.py": 1,
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 쓰기 경로 인벤토리 — 규약 §5·§6 의 "정본 목록"
+# ─────────────────────────────────────────────────────────────────────────────
+# `members`/`aircons` 의 `created_at`/`updated_at` 에 닿는 쓰기와 그 범주다.
+#
+# ⚠️ **"모든 쓰기" 라고 읽지 마라 — 이 파일 안에 검사되지 않는 전칭 주장을 두지 않는다.**
+# 아래 테스트가 강제하는 것은 한 방향뿐이다: *여기 적힌 줄은 검출기가 실제로 다시 잰다,
+# 그리고 검출기가 잰 것 중 여기 없는 줄은 없다.* 검출기 **사정거리 밖**의 쓰기는
+# 원리적으로 이 등식에 안 들어온다(모듈 docstring 의 "못 보는 파이썬 idiom" 세 가지).
+# 그런 줄이 이 목록에 들어와 있다면 근거는 검사기가 아니라 **그때 사람이 돌린 grep 한
+# 번**이고, 그 보증은 다음 커밋에 만료된다. 사정거리 밖을 세려면 grep 을 다시 돌려라.
+#
+# 두 테이블만 여기 있는 이유: 규약 §5 가 "이미 앱 시계"로 판정한 자리가 이 둘이라,
+# (c)("같은 컬럼을 다른 쓰기 경로가 계속 DB 시계로 찍지 않는다")를 재려면 쓰기 목록이
+# 정확해야 하는 유일한 두 테이블이다. 나머지 컬럼은 §6 이 "DB 시계 유지"로 판정했으므로
+# 쓰기가 몇이든 판정이 안 바뀐다.
+#
+# **이 목록이 정본이다 — 규약 산문은 개수를 세지 않고 여기를 가리킨다.**
+# 목록이 달라지면 이 테스트가 빨개지고, 여기 한 줄을 고치는 행위가 "확인했다"는
+# 서명이 된다(`tests/unit/test_orm_conventions.py` 의 `_EXPECTED_FIND_BY_DEFS` 와 같은 모양).
+#
+# 범주가 값의 절반이다. 세 라운드가 전부 "몇 경로냐"에서 깨졌는데, 매번 원인은 개수가
+# 아니라 **범주를 안 적은 것**이었다:
+#   운영        호출자가 실재하고 프로덕션에서 도달한다
+#   dev 전용    dev 시드. 규약의 제외 대상이지만 죽은 코드는 아니다(§5)
+#   비-Python   AST 로 원리적으로 안 보인다. 이 범주가 3차 반증을 냈다
+#   dead        코드는 있으나 호출자 0건. `test_dead_timestamp_writers_are_still_dead`
+#               가 그 사실 자체를 잰다 — 배선되면 빨개진다
+_TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
+    "members": {
+        "app/core/adapters/outbound/persistence/postgres_member_repository.py"
+        "::PostgresMemberRepository.find_or_create_member_by_oauth": "운영",
+        "app/core/adapters/outbound/persistence/postgres_admin_member_repository.py"
+        "::PostgresAdminMemberRepository._persist": "운영",
+        # 호출자 0건(아래 `test_dead_timestamp_writers_are_still_dead` 가 잰다).
+        # 포트 `aircon_repository.py` 모듈 docstring 이 "점유자 0인 슬롯을 만들지
+        # 마라"의 **실물 사례**로 이 심볼을 들고 있다 — 운영 경로로 세면 그 근거가
+        # 사라진다.
+        "app/core/adapters/outbound/persistence/postgres_admin_member_repository.py"
+        "::PostgresAdminMemberRepository._insert": "dead",
+        "app/core/adapters/outbound/persistence/dev_seed.py::ensure_dev_membership_context": "dev 전용",
+        # ⚠️ dev 시드가 아니다. 헤더가 "대시보드 live 테스트용 seed" 이고
+        # `sudo docker exec -i tempio-postgres psql` 로 **라이브 DB** 에 붙어 플랫폼
+        # admin 행을 `created_at` 없이 INSERT 한다 → `server_default now()`(DB 시계).
+        # 즉 운영 DB 에 DB 시계로 찍힌 members 행이 실재하고,
+        # `postgres_admin_queries.list_members` 의 정렬이 거기서 두 시계를 섞는다.
+        "scripts/seed-live.sh": "비-Python",
+    },
+    "aircons": {
+        "app/core/adapters/outbound/persistence/postgres_aircon_repository.py"
+        "::PostgresAirconRepository.create": "운영",
+        "app/core/adapters/outbound/persistence/postgres_aircon_repository.py"
+        "::PostgresAirconRepository.update": "운영",
+        "app/core/adapters/outbound/persistence/dev_seed.py::ensure_dev_mobile_test_data": "dev 전용",
+    },
+}
+
+# ORM 클래스 → 테이블. 어댑터는 `AirconRow`/`AirconRow.__table__`/지역 별칭
+# (`aircons = AirconRow.__table__`) 세 형태를 섞어 쓴다 — 셋 다 잡는다.
+_ROW_CLASS_TO_TABLE = {"MemberRow": "members", "AirconRow": "aircons"}
+# SQLAlchemy Core 쓰기 진입 함수. **Name 호출만** 본다 — `select(...).with_for_update()`
+# 같은 Attribute 호출은 여기 안 걸린다. DELETE 는 타임스탬프에 안 닿으므로 뺀다.
+# (ORM 쪽 `session.add(Row(...))` 는 `_session_add_table` 이 따로 본다.)
+_WRITE_VERBS = frozenset({"insert", "pg_insert", "update"})
+# AST 가 못 보는 **형식**. 셸 히어독 SQL · Alembic 의 `op.execute("...")` 원문.
+# (`app/` 안에 인라인된 `text("...")` 원문 SQL 은 `_raw_sql_tables` 가 AST 로 본다.)
+_NON_PYTHON_ROOTS = ("scripts", "migrations")
+_RAW_SQL_WRITE = re.compile(r"(?:insert\s+into|update)\s+(members|aircons)\b", re.IGNORECASE)
+
+
+def _iter_py_files(root: Path) -> list[Path]:
+    return sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts)
+
+
+def _rel(path: Path) -> str:
+    return str(path.relative_to(APP_ROOT.parent))
+
+
+def _clock_params(tree: ast.Module) -> list[tuple[str, ast.arg, ast.expr | None]]:
+    """`__init__` 의 `clock` 파라미터를 (클래스명, arg, 기본값) 으로 모은다."""
+    found: list[tuple[str, ast.arg, ast.expr | None]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ClassDef):
+            continue
+        for item in node.body:
+            if not isinstance(item, ast.FunctionDef) or item.name != "__init__":
+                continue
+            args = item.args
+            positional = args.posonlyargs + args.args
+            # 기본값은 뒤에서부터 붙는다 — 길이를 맞춰 앞을 None 으로 채운다.
+            positional_defaults: list[ast.expr | None] = [
+                *([None] * (len(positional) - len(args.defaults))),
+                *args.defaults,
+            ]
+            for arg, default in zip(positional, positional_defaults, strict=True):
+                if arg.arg == "clock":
+                    found.append((node.name, arg, default))
+            for arg, default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
+                if arg.arg == "clock":
+                    found.append((node.name, arg, default))
+    return found
+
+
+def _self_clock_spellings(tree: ast.Module) -> set[str]:
+    """그 파일이 쓰는 `self.clock` / `self._clock` 철자 집합."""
+    spellings: set[str] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "self"
+            and node.attr in ("clock", "_clock")
+        ):
+            spellings.add(node.attr)
+    return spellings
+
+
+def _is_wall_clock_call(node: ast.AST) -> bool:
+    """`datetime.now(...)` · `utc_now()` · `time.time()` 호출인가."""
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    if isinstance(func, ast.Name):
+        return func.id == "utc_now"
+    if isinstance(func, ast.Attribute):
+        if func.attr == "now" and isinstance(func.value, ast.Name) and func.value.id == "datetime":
+            return True
+        if func.attr == "time" and isinstance(func.value, ast.Name) and func.value.id == "time":
+            return True
+    return False
+
+
+def _table_of(node: ast.expr, aliases: dict[str, str]) -> str | None:
+    """`insert(...)` 의 첫 인자가 가리키는 테이블 이름(모르면 None)."""
+    if isinstance(node, ast.Name):
+        return _ROW_CLASS_TO_TABLE.get(node.id) or aliases.get(node.id)
+    if isinstance(node, ast.Attribute) and node.attr == "__table__" and isinstance(node.value, ast.Name):
+        return _ROW_CLASS_TO_TABLE.get(node.value.id)
+    return None
+
+
+def _table_aliases(tree: ast.Module) -> dict[str, str]:
+    """`aircons = AirconRow.__table__` 같은 지역 별칭을 모은다(모듈 전체 스캔)."""
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Assign) and len(node.targets) == 1):
+            continue
+        target, value = node.targets[0], node.value
+        if not isinstance(target, ast.Name):
+            continue
+        if (
+            isinstance(value, ast.Attribute)
+            and value.attr == "__table__"
+            and isinstance(value.value, ast.Name)
+        ):
+            table = _ROW_CLASS_TO_TABLE.get(value.value.id)
+            if table is not None:
+                aliases[target.id] = table
+    return aliases
+
+
+def _session_add_table(node: ast.Call) -> str | None:
+    """`session.add(MemberRow(...))` 의 테이블 이름(아니면 None).
+
+    생성자를 그 자리에 인라인한 형태만 본다. `entity = MemberRow(...)` 후
+    `session.add(entity)` 는 dataflow 가 필요해 못 본다(모듈 docstring 의
+    "못 보는 파이썬 idiom").
+    """
+    if not (isinstance(node.func, ast.Attribute) and node.func.attr == "add" and node.args):
+        return None
+    inner = node.args[0]
+    if not (isinstance(inner, ast.Call) and isinstance(inner.func, ast.Name)):
+        return None
+    return _ROW_CLASS_TO_TABLE.get(inner.func.id)
+
+
+def _raw_sql_tables(node: ast.Call) -> set[str]:
+    """`text("update members set ...")` 안의 원문 SQL 이 건드리는 테이블.
+
+    `app/` 은 텍스트 스캔 대상이 아니라서(스캔은 `scripts/**`·`migrations/**` 뿐)
+    코드 안에 인라인된 원문 SQL 은 여기서 본다. 문자열 리터럴만 본다 — f-string ·
+    변수로 조립한 SQL 은 못 본다.
+    """
+    func = node.func
+    is_text_call = (isinstance(func, ast.Name) and func.id == "text") or (
+        isinstance(func, ast.Attribute) and func.attr == "text"
+    )
+    if not (is_text_call and node.args):
+        return set()
+    arg = node.args[0]
+    if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
+        return set()
+    return {match.group(1).lower() for match in _RAW_SQL_WRITE.finditer(arg.value)}
+
+
+def _scan_python_timestamp_writers() -> dict[str, dict[str, None]]:
+    """`app/` 에서 members·aircons 로 가는 쓰기를 `파일::심볼` 로 모은다.
+
+    보는 idiom 은 셋이다:
+      · `insert`/`pg_insert`/`update` **Name 호출** + 첫 인자가 Row 클래스 ·
+        `Row.__table__` · 지역 별칭.
+      · `session.add(Row(...))` — 생성자 인라인 형태.
+      · `text("insert into members …")` — 코드 안에 인라인된 원문 SQL 문자열 리터럴.
+    못 보는 idiom 은 모듈 docstring 에 따로 적었다(Attribute 한정 row 클래스 ·
+    dirty flush · 변수를 거친 `session.add`).
+    """
+    found: dict[str, dict[str, None]] = {table: {} for table in _TIMESTAMP_WRITERS}
+    for path in _iter_py_files(APP_ROOT):
+        tree = ast.parse(path.read_text())
+        aliases = _table_aliases(tree)
+
+        def visit(
+            node: ast.AST, scope: tuple[str, ...], *, aliases: dict[str, str] = aliases, path: Path = path
+        ) -> None:
+            for child in ast.iter_child_nodes(node):
+                child_scope = scope
+                if isinstance(child, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
+                    child_scope = (*scope, child.name)
+                if isinstance(child, ast.Call):
+                    tables: set[str] = set()
+                    if isinstance(child.func, ast.Name) and child.func.id in _WRITE_VERBS:
+                        table = _table_of(child.args[0], aliases) if child.args else None
+                        if table is not None:
+                            tables.add(table)
+                    added = _session_add_table(child)
+                    if added is not None:
+                        tables.add(added)
+                    tables |= _raw_sql_tables(child)
+                    for table in tables:
+                        if table in found:
+                            found[table][f"{_rel(path)}::{'.'.join(scope)}"] = None
+                visit(child, child_scope)
+
+        visit(tree, ())
+    return found
+
+
+def _scan_non_python_timestamp_writers() -> dict[str, dict[str, None]]:
+    """셸·마이그레이션의 **원문 SQL** 에서 같은 쓰기를 찾는다 (AST 가 못 보는 형식)."""
+    found: dict[str, dict[str, None]] = {table: {} for table in _TIMESTAMP_WRITERS}
+    for root_name in _NON_PYTHON_ROOTS:
+        root = REPO_ROOT / root_name
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*")):
+            if not path.is_file() or "__pycache__" in path.parts:
+                continue
+            try:
+                text = path.read_text()
+            except (UnicodeDecodeError, OSError):
+                continue
+            for match in _RAW_SQL_WRITE.finditer(text):
+                table = match.group(1).lower()
+                if table in found:
+                    found[table][str(path.relative_to(REPO_ROOT))] = None
+    return found
+
+
+def test_timestamp_write_paths_inventory_is_frozen() -> None:
+    """members·aircons 타임스탬프 쓰기 경로와 그 **범주**가 동결돼 있다 (규약 §5·§6).
+
+    규약 산문은 "몇 경로다" 를 말하지 않고 이 인벤토리를 가리킨다. 세 라운드가 전부
+    산문의 개수·전칭 주장에서 깨졌기 때문이다 — 산문의 개수는 조용히 썩고, 여기 것은
+    못 썩는다. 새 쓰기가 생기면 여기가 빨개지고, 한 줄을 추가하며 **범주를 고르는
+    행위**가 "이게 운영인지 dev 인지 dead 인지 봤다"는 서명이 된다.
+
+    ⚠️ 검출을 AST 로만 하지 않는다. `scripts/**`·`migrations/**` 의 원문 SQL 도 센다 —
+    `scripts/seed-live.sh` 가 라이브 DB 에 members 를 넣는데 AST 로는 원리적으로 안
+    보였고, 그게 3차 반증이었다.
+
+    ⚠️ 사정거리를 먼저 읽어라. AST 가 보는 idiom 은 `_scan_python_timestamp_writers`
+    의 docstring 에, **못 보는** idiom 은 모듈 docstring 에 있다. 사정거리 밖에서
+    타임스탬프를 쓰면 이 테스트는 조용히 통과한다 — 그때는 사람이 여기 한 줄을 넣어야
+    한다.
+    """
+    measured = _scan_python_timestamp_writers()
+    for table, locations in _scan_non_python_timestamp_writers().items():
+        measured[table].update(locations)
+
+    expected = {table: sorted(writers) for table, writers in _TIMESTAMP_WRITERS.items()}
+    actual = {table: sorted(locations) for table, locations in measured.items()}
+    assert actual == expected, (
+        "members/aircons 타임스탬프 쓰기 경로 인벤토리가 달라졌다"
+        "(app/common/clock.py §5·§6 이 이 목록을 정본으로 가리킨다).\n"
+        f"  기대: {expected}\n"
+        f"  실측: {actual}\n"
+        "새 쓰기를 넣었다면 `_TIMESTAMP_WRITERS` 에 **범주와 함께** 추가하라"
+        "(운영 / dev 전용 / 비-Python / dead). 지웠다면 여기서도 지워라."
+    )
+
+
+def test_dead_timestamp_writers_are_still_dead() -> None:
+    """`dead` 로 분류한 쓰기는 호출자가 정말 0건이다 (규약 §3 의 세 번째 구별).
+
+    범주를 산문으로만 적으면 그것도 썩는다. `PostgresAdminMemberRepository._insert`
+    는 오늘 호출자 0건이고, 포트 `aircon_repository.py` 의 모듈 docstring 이
+    "점유자 0인 슬롯을 만들지 마라" 의 **유일한 실물 사례**로 그 심볼을 든다. 누가
+    배선하면 여기가 빨개져서, 규약 문서와 그 포트 docstring 을 함께 고치게 만든다.
+
+    ⚠️ **이름 일치로 잰다.** `location` 에서 메서드 이름만 뽑아 `app/` 전체에서 같은
+    이름의 호출을 찾는다 — 수신자 타입을 안 본다. 그래서 동명의 다른 메서드를 부르는
+    코드가 생기면 오탐이 나고, 이름 대신 별칭(`getattr` · 딕셔너리 디스패치)으로 부르면
+    미탐이 난다. dead 심볼을 새로 넣을 때 그 이름이 흔한 이름이면 이 방식부터 보라.
+    """
+    dead_symbols = {
+        location.split("::")[1].split(".")[-1]
+        for writers in _TIMESTAMP_WRITERS.values()
+        for location, category in writers.items()
+        if category == "dead" and "::" in location
+    }
+    callers: list[str] = []
+    for path in _iter_py_files(APP_ROOT):
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            name = (
+                func.attr
+                if isinstance(func, ast.Attribute)
+                else (func.id if isinstance(func, ast.Name) else None)
+            )
+            if name in dead_symbols:
+                callers.append(f"{_rel(path)}: {name}(...) 호출")
+    assert callers == [], (
+        "`dead` 로 분류한 타임스탬프 쓰기에 호출자가 생겼다 — 범주가 틀렸다"
+        "(app/common/clock.py §5·§6, tests/unit/test_clock_injection_convention.py "
+        "`_TIMESTAMP_WRITERS`).\n" + "\n".join(callers) + "\n"
+        "범주를 `운영` 으로 고치고, 규약 §5·§6 과 포트 "
+        "`app/core/ports/repositories/aircon_repository.py` 의 dead code 예시를 함께 갱신하라."
+    )
+
+
+def test_application_clock_params_default_to_utc_now() -> None:
+    """usecase 의 `clock` 기본값은 `utc_now` 하나뿐 — 인라인 lambda 금지 (규약 §2).
+
+    `datetime.now(...)` 를 기본값 자리에 인라인하면 앱 시계의 진입점이 갈려,
+    "시각을 어디서 읽나"를 grep 한 사람이 일부만 본다.
+    """
+    offenders: list[str] = []
+    for path in _iter_py_files(APPLICATION_ROOT):
+        tree = ast.parse(path.read_text())
+        for class_name, _arg, default in _clock_params(tree):
+            where = f"{_rel(path)}: {class_name}.__init__"
+            if default is None:
+                offenders.append(f"{where}: clock 에 기본값이 없다 — `= utc_now` 로 둔다")
+            elif not (isinstance(default, ast.Name) and default.id == "utc_now"):
+                offenders.append(f"{where}: clock 기본값이 `{ast.unparse(default)}` — `utc_now` 여야 한다")
+    assert offenders == [], (
+        "clock 주입 규약 위반(app/common/clock.py §2 — `clock: Callable[[], datetime] = utc_now`):\n"
+        + "\n".join(offenders)
+    )
+
+
+def test_clock_injection_lives_only_in_application_layer() -> None:
+    """시계는 usecase 한 레이어에만 산다 — domain·ports·adapters 는 `now` 를 인자로 받는다 (규약 §3).
+
+    clock 이 두 레이어에 생기면 다음 엔티티가 어느 쪽을 베낄지 모른다
+    (`register_hub_usecase`·`update_aircon_usecase` 생성자 주석이 그 근거다).
+
+    ⚠️ 이건 **생성자 주입 형태**만 잰다. 어댑터가 `datetime.now()` 를 직접 부르는
+    자리는 여기 안 걸린다(규약 §3 의 사정거리 문단 참조) — 그쪽은 사람이 봐야 한다.
+    """
+    offenders: list[str] = []
+    for root in (DOMAIN_ROOT, PORTS_ROOT, ADAPTERS_ROOT):
+        for path in _iter_py_files(root):
+            if path.name in _CLOCK_PARAM_EXEMPT_FILES:
+                continue
+            tree = ast.parse(path.read_text())
+            for class_name, _arg, _default in _clock_params(tree):
+                offenders.append(f"{_rel(path)}: {class_name}.__init__")
+    assert offenders == [], (
+        "domain/ports/adapters 가 clock 을 주입받는다 — `now: datetime` 를 인자로 받아야 한다"
+        "(app/common/clock.py §3):\n" + "\n".join(offenders)
+    )
+
+
+def test_clock_attribute_spelling_does_not_spread() -> None:
+    """속성 철자는 `self.clock` — `self._clock` 은 동결 인벤토리 안에서만 (규약 §2).
+
+    철자가 둘이면 다음 사람이 어느 쪽을 베낄지 모른다. `self.clock` 쪽이 다수였고
+    #5·#6 이 만질 파일들이 그쪽이라 정본으로 세웠다. `_clock` 쪽은 그 파일 자체가 주입
+    의존 전부에 `_` 를 붙이는 스타일이라 현상 유지한다 — 늘리지는 않는다.
+
+    ⚠️ **어느 쪽이 몇 개인지는 여기 안 적는다.** 이 테스트가 재는 것은 개수가 아니라
+    두 규칙(`_clock` 이 인벤토리 밖으로 안 번진다 · 한 파일에 두 철자를 안 섞는다)이라,
+    산문에 적은 숫자는 아무도 안 재는 채로 썩는다. `_clock` 쪽 목록의 정본은 아래
+    `_UNDERSCORE_CLOCK_FILES` 다(동결 인벤토리 — 달라지면 이 테스트가 빨개진다).
+    """
+    spread: list[str] = []
+    mixed: list[str] = []
+    for path in _iter_py_files(APPLICATION_ROOT):
+        spellings = _self_clock_spellings(ast.parse(path.read_text()))
+        if len(spellings) > 1:
+            mixed.append(f"{_rel(path)}: `self.clock` 과 `self._clock` 이 한 파일에 섞였다")
+        if "_clock" in spellings and _rel(path) not in _UNDERSCORE_CLOCK_FILES:
+            spread.append(f"{_rel(path)}: 새 `self._clock` — 정본 철자는 `self.clock` 이다")
+    assert mixed == [], "한 파일이 두 철자를 쓴다(app/common/clock.py §2):\n" + "\n".join(mixed)
+    assert spread == [], (
+        "`self._clock` 이 동결 인벤토리 밖으로 번졌다(app/common/clock.py §2):\n" + "\n".join(spread)
+    )
+
+
+def test_wall_clock_reads_outside_injection_do_not_grow() -> None:
+    """domain·ports·application 의 벽시계 직접 읽기는 늘지 않는다 (규약 §3).
+
+    주입된 clock 대신 `datetime.now()`/`utc_now()` 를 그 자리에서 부르면, 테스트가
+    시각을 고정할 수 없고 "시각을 어디서 읽나"의 답이 또 갈린다. 아래 인벤토리에 든
+    자리는 각 엔티티 항목이 정리한다 — 이 래칫은 **새로 생기는 것**을 막는다.
+
+    ⚠️ adapters·common 은 이 인벤토리 밖이다. 여기 개수를 적어 두면 그 숫자는 아무도
+    안 재는 채로 썩는다 — 세려면 규약 §3 의 사정거리 문단에 있는 grep 을 그때그때
+    돌려라.
+    """
+    measured: dict[str, int] = {}
+    for root in (DOMAIN_ROOT, PORTS_ROOT, APPLICATION_ROOT):
+        for path in _iter_py_files(root):
+            count = sum(1 for node in ast.walk(ast.parse(path.read_text())) if _is_wall_clock_call(node))
+            if count:
+                measured[_rel(path)] = count
+    assert measured == _WALL_CLOCK_READS, (
+        "core(domain·ports·application) 의 벽시계 직접 읽기 인벤토리가 달라졌다"
+        "(app/common/clock.py §3).\n"
+        f"  기대: {dict(sorted(_WALL_CLOCK_READS.items()))}\n"
+        f"  실측: {dict(sorted(measured.items()))}\n"
+        "늘었다면 주입된 clock 을 쓰도록 고쳐라. 줄였다면 이 인벤토리에서 지워라."
+    )
+
+
+def test_no_clock_port_exists() -> None:
+    """`app/core/ports/` 아래 공용 clock 포트를 세우지 않는다 (규약 §1).
+
+    시각은 외부 시스템이 아니라 프로세스 능력이다. 포트로 올리면 포트·어댑터·
+    container 배선·테스트 더블이 한 벌씩 늘 뿐이다.
+    """
+    port_files = [p.name for p in _iter_py_files(PORTS_ROOT) if "clock" in p.stem]
+    assert port_files == [], "clock 포트를 새로 만들지 않는다(app/common/clock.py §1):\n" + "\n".join(
+        port_files
+    )

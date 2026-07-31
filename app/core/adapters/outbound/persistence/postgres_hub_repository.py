@@ -318,7 +318,10 @@ class PostgresHubRepository(HubRepository):
             #     쓰면 **한 컬럼이 두 시계로 갈린다**(포트 `announce` docstring 이 그것을
             #     금지한다). 구 `update_hub_store`/`update_hub_name` 도 둘 다
             #     `updated_at=func.now()` 였다 — 이 슬롯화는 그 값을 안 건드린다.
-            #     앱 시계로의 통일은 clock 주입 방식이 정해진 뒤의 별건이다.
+            #     clock 주입 방식은 P1-b 에서 정해졌고(`app/common/clock.py`), 그 §6 의
+            #     판정은 **`hubs.updated_at` 은 DB 시계 유지**다((c) 위반). 즉 "나중에 앱
+            #     시계로 통일한다"가 아니라 여기가 종착지다 — 옮기려면 announce 경로와
+            #     wire 노출을 먼저 없애야 한다.
             #     대가: mutate 가 아무것도 안 바꿔도 `updated_at` 이 움직인다(파일럿이
             #     Aircon 에서 정지시킨 "무변경 PATCH" 성질이 Hub 엔 아직 없다). 오늘 U 의
             #     호출자는 등록 하나뿐이고 등록은 언제나 두 컬럼을 바꾸므로 도달 경로가 없다.

@@ -332,6 +332,20 @@ class PostgresMemberRepository:
                 .values(revoked_at=func.now())
             )
 
+            # ⚠️ `created_at` 을 **일부러 안 넣는다** — `server_default now()`(DB 시계)를
+            # 받는다. C 슬롯이 엔티티를 받게 돼도(`create_store_invitation(invitation:
+            # StoreInvitation)`) 이 컬럼만은 엔티티 값으로 옮기지 마라(clock 규약 §4 (a)).
+            #
+            # 함정: `StoreInvitation.issue()` 는 **이미 `created_at=now`(앱 시계)를 채워
+            # 놓는다.** 엔티티가 들고 온 필드를 그대로 `.values()` 에 옮겨 적는 게
+            # 자연스러운데, 그 순간 이 메서드 위쪽의 쿨다운 술어
+            # (`StoreInvitationRow.created_at > func.now() - literal(_OWNER_INVITATION_COOLDOWN)`,
+            # DB 시계)가 앱-DB skew 만큼 어긋난다 —
+            # 앱 시계가 **뒤처지면** 행이 창에서 Δ만큼 일찍 빠져나가 owner 초대 스팸
+            # 스로틀이 30초를 못 채우고 샌다. **앞서면** 반대로 30+Δ초 동안 잡혀 있다.
+            # (2026-08-01 라이브 Postgres 실측: 앱 −5s → 26초에 통과, 앱 +5s → 32초에도 거절.)
+            # 비교 대상과 같은 시계로 찍혀야 한다.
+            # 규약 정본: app/common/clock.py
             session.add(
                 StoreInvitationRow(
                     id=invitation_id,

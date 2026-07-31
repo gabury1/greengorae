@@ -11,9 +11,16 @@ usecase 로 빼면 TOCTOU 가 되살아난다(`Store` 의 F-3 과 같은 제약)
 `can_complete()`/`can_cancel()` 을 부른다 — 전에 `row.status != "SCHEDULED"` 로 직접
 하던 것을 걷었다. 실행(UPDATE)은 위 이유로 저장소에 남는다.
 
-⚠️ 닫는 시각은 아직 DB 시계(`func.now()`)다. `complete()`/`cancel()` 의 `now` 인자가
-프로덕션에서 도달 불가인 이유다 — 시각 주입 규약(P1-b)이 서기 전에 앱 시계로 옮기면
-`created_at`/`updated_at` 과 출처가 갈린다.
+⚠️ 닫는 시각(`completed_at`/`canceled_at`)은 DB 시계(`func.now()`)이고 **그대로 둔다.**
+`complete()`/`cancel()` 의 `now` 인자가 프로덕션에서 도달 불가인 이유다 — 저장소
+(`PostgresWorkOrderRepository.close`)는 이 엔티티에게 판정(`can_complete`/`can_cancel`)만
+묻고 UPDATE 는 `func.now()` 로 직접 찍는다.
+
+시각 주입 규약은 P1-b 에서 확정됐고(`app/common/clock.py`), 그 §6 판정은 **이 자리도
+DB 시계 유지**다 — "규약이 서면 앱 시계로 옮긴다"가 아니라 여기가 종착지다. 이 `now`
+를 `.values()` 로 이으면 같은 UPDATE 안의 `updated_at` 과 같은 행의 `created_at`
+(둘 다 DB 시계)이 닫는 시각 하나와 갈린다(판정 (c)). `created_at` 은 목록 정렬 키라
+그쪽도 DB 시계로 못박혀 있다(판정 (b), 저장소 `create_work_order` 주석).
 """
 
 from __future__ import annotations

@@ -32,7 +32,9 @@ class RegisterHubUsecase:
         # 찍는다 — 같은 컬럼을 하트비트(`announce`)가 DB 시계로 찍고 그 값이 DTO 없이
         # wire 로 나가서, 한 컬럼이 두 시계로 갈리는 것을 막기 위해서다
         # (`ports/repositories/hub_repository.py` 의 `announce`·`update` docstring).
-        # 앱 시계로 통일하는 판에서 이 주입이 실제로 저장까지 이어진다.
+        # P1-b 의 clock 규약(`app/common/clock.py` §6)이 그 컬럼을 **DB 시계 유지**로
+        # 판정했다 — 이 주입이 저장까지 이어지는 "앱 시계로 통일하는 판"은 오지 않는다.
+        # 그래도 읽는 이유는 `Hub.assign_to_store` 가 요구하는 인자이기 때문이다.
         self._hub_service = hub_service
         self._clock = clock
 

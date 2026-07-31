@@ -188,7 +188,8 @@ class HubRepository(Protocol):
         에 도달하지 않는다(반환 엔티티도 `RETURNING` 행이라 DB 시계 값을 든다).
         같은 컬럼을 하트비트(`announce`)가 이미 `now()` 로 찍고 있고 그 값이 DTO 없이
         wire 로 나가기 때문이다 — 한 컬럼이 두 시계로 갈리는 것을 막는다(위 `announce`
-        docstring). 앱 시계로의 통일은 clock 주입 방식이 정해진 뒤의 별건이다.
+        docstring). P1-b 의 clock 규약(`app/common/clock.py` §6)이 이 컬럼을 **DB 시계
+        유지**로 판정했다 — 앱 시계로의 "통일"은 예정된 후속이 아니다.
 
         **`store_id` 의 두 arm.** 키워드 전용·기본값 없음이다(fail-open 금지).
           · `UUID` — 그 매장 소속 허브만. 이름 변경 등 등록 후 갱신이 여기 온다.

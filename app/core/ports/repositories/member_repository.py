@@ -53,7 +53,16 @@ class MemberRepository(Protocol):
         expires_at: datetime,
         created_by_member_id: UUID | None,
     ) -> None:
-        """Raises:
+        """`created_at` 은 **DB 시계**(`server_default now()`)다 — 어댑터가 일부러 안 넣는다.
+
+        이 계약이 `create_store_invitation(invitation: StoreInvitation)` 로 바뀌어도
+        그 컬럼만은 엔티티 값으로 옮기지 마라. `StoreInvitation.issue()` 가 이미
+        `created_at=now`(앱 시계)를 채워 두므로 엔티티 필드를 그대로 옮겨 적기 쉬운데,
+        아래 쿨다운이 `created_at > func.now() - 30s`(DB 시계)로 비교해서 앱-DB skew
+        만큼 스로틀이 새거나 30초보다 오래 걸린다. 이유는 어댑터 INSERT 옆과
+        `app/common/clock.py` 의 clock 주입 규약(§4·§6)에 있다.
+
+        Raises:
         AppException: 대상 매장이 없으면 StoreErrorCode.STORE_NOT_FOUND. 매장이
             있어도 연결 가능한 운영 상태(ACTIVE/ONBOARDING)가 아니면
             MemberErrorCode.STORE_NOT_CONNECTABLE. 같은 매장의 owner용 연결 키를

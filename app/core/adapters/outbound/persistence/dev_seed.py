@@ -78,6 +78,17 @@ def ensure_dev_membership_context(
     members_t = MemberRow.__table__
     memberships_t = MembershipRow.__table__
     with write_tx(session_factory) as session:
+        # ⚠️ `created_at`/`updated_at` 을 안 준다 — `orm/member.py` 의
+        # `server_default now()`(DB 시계)를 받는다. **`server_default` 를 잉여로 보고
+        # 지우지 마라**: 지우면 이 INSERT 가 NotNullViolation 이 되어
+        # `POST /auth/dev-token` 이 500 이 된다(dev 로그인 전 경로 사망).
+        # 운영 쓰기만 보면 members 타임스탬프는 엔티티 값(앱 시계)이라 이 컬럼 기본값이
+        # 안 쓰이는 것처럼 보인다 — members 쓰기 경로와 그 범주(운영 / dev 전용 /
+        # 비-Python / dead)의 정본은 `tests/unit/test_clock_injection_convention.py` 의
+        # `_TIMESTAMP_WRITERS` 다. 여기서 세지 말고 거기를 봐라.
+        # 여기를 앱 시계로 맞추지도 마라 — dev 시드는 규약의 판정 제외 대상이고
+        # (`app/common/clock.py` §5-2), 맞추면 dev 전용 코드가 규약을 흉내 내는 만큼
+        # "운영에서 어느 경로가 진짜인가"가 흐려진다.
         member_stmt = pg_insert(members_t).values(
             id=DEV_MEMBER_ID,
             oauth_provider="google",
@@ -185,6 +196,13 @@ def ensure_dev_mobile_test_data(session: Session) -> None:
     원본과 등가. 런타임 테이블은 declarative 엔티티(`orm/` 패키지)로 매핑돼
     각 엔티티에 `pg_insert`한다.
     """
+    # ⚠️ `created_at`/`updated_at` 을 안 준다 — `orm/device.py` 의
+    # `server_default now()`(DB 시계)를 받는다. 운영 쓰기
+    # (`postgres_aircon_repository.create`·`.update`)는 엔티티 값(앱 시계)이라 그쪽만
+    # 보고 `server_default` 를 지우면 이 INSERT 가 NotNullViolation 이 된다.
+    # aircons 쓰기 경로와 범주의 정본은 `tests/unit/test_clock_injection_convention.py`
+    # 의 `_TIMESTAMP_WRITERS` 다. 근거·제외 사유는 위 `ensure_dev_membership_context`
+    # 와 같다(`app/common/clock.py` §5-1).
     aircon_stmt = pg_insert(AirconRow).values(
         id=DEV_AIRCON_ID,
         store_id=DEV_STORE_ID,

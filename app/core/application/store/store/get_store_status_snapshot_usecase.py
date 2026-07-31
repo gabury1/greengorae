@@ -1,8 +1,9 @@
 """모바일 홈(매장 현황) 조회 유스케이스 — 스냅샷·존별 리딩을 모아 홈 화면 응답을 조립한다."""
 
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import datetime
 
+from app.common.clock import utc_now
 from app.common.error import AppException, MobileErrorCode
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models.telemetry.sensor_reading import SensorReading
@@ -32,14 +33,22 @@ class GetStoreStatusSnapshotUsecase:
         store_queries: StoreQueries,
         insights_queries: InsightsQueries,
         savings_estimate_service: SavingsEstimateService,
-        clock: Callable[[], datetime] | None = None,
+        clock: Callable[[], datetime] = utc_now,
     ):
         self.store_queries = store_queries
         # 홈 화면의 절감 조각(`get_dashboard_savings_estimate_inputs`)만 이 포트로 읽는다.
         # 그 데이터 소유가 insights 도메인이라 매장 포트에 넣지 않았다.
         self.insights_queries = insights_queries
         self.savings_estimate_service = savings_estimate_service
-        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        # 전에는 이 자리만 `clock or (lambda: datetime.now(timezone.utc))` 였다. 값은
+        # 다른 usecase 의 `= utc_now` 와 같지만 철자가 둘이면 다음 사람이 어느 쪽을
+        # 베낄지 모르므로 P1-b 에서 정본 철자로 맞췄다(`app/common/clock.py` 의 규약 §2).
+        # 몇 곳이 그 철자인지는 여기 안 적는다 — 산문의 개수는 아무도 안 재고 썩는다.
+        # 규칙 자체는 래칫이 잰다: `tests/unit/test_clock_injection_convention.py` 의
+        # `test_application_clock_params_default_to_utc_now`.
+        # 이 usecase 는 시각을 **읽기만** 한다 — 저장 컬럼에 닿지 않으므로 이 정리는
+        # DB 시계 → 앱 시계 이동이 아니다.
+        self.clock = clock
 
     def execute(self, session: MobileSession):
         """매장 스냅샷·존별 리딩을 조회해 홈 화면 응답(자동제어·쾌적·freshness 등)을 조립한다."""
