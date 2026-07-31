@@ -50,16 +50,14 @@ class AirconService:
     ) -> Aircon:
         # 무결성은 DB FK(fk_aircons_store_id_stores)가 지킨다 — 여기서 선검증하는 건
         # IntegrityError(500) 대신 STORE_NOT_FOUND(404)를 주기 위해서다.
-        # 매장 확인이 `register` 보다 먼저다 — 순서를 바꾸면 "없는 매장 + 잘못된 값"이
-        # 404 대신 400 이 된다.
         if not self.store_repository.store_exists(store_id):
             raise AppException(StoreErrorCode.STORE_NOT_FOUND)
-        # 엔티티가 자기를 만든다 — 식별자·시각·값 규칙이 전부 여기서 선다.
-        # ⚠️ 이 배선으로 생성 경로에 값 검사가 처음 걸린다(전에는 어댑터가 원값을 그대로
-        #    INSERT 했다): 목록 밖 protocol → UNSUPPORTED_PROTOCOL(400), name/brand 는
-        #    trim 되고 공백뿐이면 AIRCON_PROFILE_FIELD_EMPTY(400).
-        #    전에는 그 에어컨이 만들어진 뒤 IR 설정 시점에 터졌다(`decode_type_for`).
-        aircon = Aircon.register(
+        # 엔티티가 자기를 만든다 — 식별자·시각·초기 상태가 여기서 선다.
+        # **값 규칙은 안 건다**(`register` 가 아니라 `register_as_submitted`). 목록 밖
+        # protocol·공백 이름이 통과하고 앞뒤 공백도 안 다듬어진다. 그게 이 API 의 오늘
+        # 계약이고, 조이는 판단은 별건으로 미뤄져 있다 — 근거와 켜는 법은 그 팩토리의
+        # docstring 과 백로그 F-15 에 있다(은수 결정 2026-07-31).
+        aircon = Aircon.register_as_submitted(
             store_id=store_id,
             name=name,
             brand=brand,

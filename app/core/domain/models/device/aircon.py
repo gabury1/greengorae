@@ -82,12 +82,21 @@ class Aircon(BaseModel):
         model: str | None = None,
         install_location: str | None = None,
     ) -> Aircon:
-        """에어컨을 등록한다. **바로 가동 대상으로 태어난다.**
+        """에어컨을 **값 규칙을 걸어** 등록한다. 바로 가동 대상으로 태어난다.
 
         값 규칙은 `change_*` 와 같은 자리를 쓴다 — 생성만 느슨하면 규칙을 어긴 에어컨이
         태어나고 그 뒤 수정할 때마다 걸린다. 식별자는 여기서 만든다.
 
         매장 실재·이름 중복은 묻지 않는다 — 조회가 필요하거나 여러 행에 걸친다.
+
+        ⚠️ **`app/` 에서 이 팩토리를 부르는 곳은 지금 0이다. 그래도 지우지 마라.**
+        죽은 코드가 아니라 **아직 안 켠 엄격한 팩토리**다. 오늘의 생성 경로는 옆의
+        `register_as_submitted` 를 탄다 — 2026-07-30 검수가 "생성이 아무것도 안 막는다"를
+        치명으로 올렸고 그것을 닫은 것이 이 팩토리인데, 프로덕션에 목록 밖 값이 실재해
+        (`aircons.protocol = 'TCL112AC123231312123'`, 2026-07-30 실측) **은수가 2026-07-31 에
+        "켤지 말지는 별건으로 판단한다"로 미뤘다**. 켜는 방법은 `AirconService.create` 가
+        `register_as_submitted` 대신 이것을 다시 타게 하는 것 하나다(백로그 F-15).
+        호출부를 세는 법: `rg -n 'Aircon\\.register\\(' app/`
 
         Raises:
             AppException: 이름·브랜드가 공백뿐이면 AIRCON_PROFILE_FIELD_EMPTY,
@@ -104,6 +113,64 @@ class Aircon(BaseModel):
             rated_kw=cls.ensure_rated_kw(rated_kw),
             model=cls._clean_optional("model", model),
             install_location=cls._clean_optional("install_location", install_location),
+            status=AirconStatus.ACTIVE,
+            created_at=now,
+            updated_at=now,
+        )
+
+    @classmethod
+    def register_as_submitted(
+        cls,
+        *,
+        store_id: UUID,
+        name: str,
+        brand: str,
+        protocol: str,
+        rated_kw: Decimal,
+        now: datetime,
+        model: str | None = None,
+        install_location: str | None = None,
+    ) -> Aircon:
+        """에어컨을 **받은 값 그대로** 등록한다. 오늘의 생성 경로가 쓰는 팩토리다.
+
+        `register` 와 같은 에어컨을 만들되 값 규칙을 하나도 걸지 않는다 — 목록 밖
+        `protocol`, 공백뿐인 `name`·`brand`, 앞뒤 공백, 공백뿐인 `model`·
+        `install_location` 이 전부 손대지 않은 채로 저장된다. 식별자·초기 상태·시각은
+        `register` 와 같다(여기서 만들고, 저장소는 엔티티가 든 값을 그대로 쓴다).
+
+        **왜 관대한가**: 생성 경로 검증은 이 레포에 원래 없었고, 2026-07-31 리팩터가
+        C 슬롯을 `create(aircon)` 으로 바꾸면서 의도치 않게 생겼다. 실 DB·실 라우터로
+        재 보니 `POST /dashboard/stores/{id}/aircons` 가 목록 밖 protocol 을 200 → 400 으로,
+        공백 이름을 200 → 400 으로 좁혔고 name/brand 를 trim 하기 시작했다. 그런데
+        프로덕션에 목록 밖 protocol 이 실재한다(`TCL112AC123231312123`, 2026-07-30 실측)
+        — FE 가 그 값으로 재등록하면 막힌다. 은수는 2026-07-31 에 **"리팩터가 계약을
+        조용히 바꾸면 안 된다, 검증을 켤지는 별건으로 판단한다"** 로 되돌리기를 결정했다.
+        **이건 바람직한 상태가 아니라 현행 계약이다** — 조일 때는 `register` 를 다시
+        태우고 FE 영향과 기존 값을 함께 판단한다(백로그 F-15).
+
+        엔티티를 건너뛰지 않는 이유: 관대한 것은 값 규칙뿐이고, 식별자·시각·초기 상태의
+        단일 진실원은 여전히 엔티티여야 하기 때문이다. C 슬롯 계약(`create(aircon)`)도
+        그대로 선다.
+
+        Args:
+            protocol: `AirconProtocol` 목록 밖 값도 그대로 받는다.
+            name, brand: 공백뿐이어도, 앞뒤에 공백이 붙어 있어도 그대로 받는다.
+            rated_kw: 저장 가능 범위를 여기서 묻지 않는다 — 범위 밖이면 DB CHECK 가
+                `IntegrityError` 로 터진다(채널 DTO 가 앞에서 422 로 막고 있다).
+        Returns:
+            ACTIVE 상태로 태어난 에어컨. 아직 저장되지 않았다.
+        Raises:
+            없음. 값 때문에 여기서 실패하는 경우는 만들지 않는다.
+        """
+        return cls(
+            id=uuid7(),
+            store_id=store_id,
+            name=name,
+            brand=brand,
+            protocol=protocol,
+            rated_kw=rated_kw,
+            model=model,
+            install_location=install_location,
             status=AirconStatus.ACTIVE,
             created_at=now,
             updated_at=now,

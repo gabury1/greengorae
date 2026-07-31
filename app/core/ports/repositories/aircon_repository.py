@@ -30,8 +30,12 @@ class AirconRepository(Protocol):
     def create(self, aircon: Aircon) -> Aircon:
         """이미 만들어진 에어컨 엔티티를 저장한다.
 
-        식별자·시각은 엔티티가 들고 온다(`Aircon.register`) — 어댑터가
-        `gen_random_uuid()`/`now()` 로 만들지 않는다.
+        식별자·시각은 엔티티가 들고 온다(오늘의 생성 경로는
+        `Aircon.register_as_submitted`) — 어댑터가 `gen_random_uuid()`/`now()` 로
+        만들지 않는다.
+
+        **값 검사는 이 계약에 없다.** 어떤 팩토리로 세워진 엔티티가 오든 그대로 저장한다
+        — 목록 밖 `protocol` 도 공백뿐인 `name` 도 온 그대로 들어간다.
 
         **반환은 입력 엔티티가 아니라 `RETURNING` 행으로 재구성한 것이다.**
         `rated_kw` 가 `numeric(10,2)` 라 저장 시 반올림된 값이 응답 계약이다 —

@@ -39,15 +39,14 @@ class TestAirconServiceCreateOptional:
         """model, install_location 선택 필드가 있을 때 정상 저장되어야 한다."""
         store_id = setup_store
 
-        # protocol 이 "PBV-18GHH"(모델명) 였다가 지원 목록 안 값으로 바뀌었다.
-        # C 가 `Aircon.register` 를 타면서 생성 경로에 protocol 검사가 처음 걸린다 —
-        # 전에는 목록 밖 값이 그대로 저장되고 IR 설정 시점에 터졌다. 이 테스트가 재는
-        # 것은 선택 필드(model/install_location) 저장이라 protocol 값과 무관하다.
+        # protocol 이 "PBV-18GHH"(모델명) 다 — 목록 밖 값인데 생성 경로가 안 막는다.
+        # 그게 오늘의 계약이고 그 자체를 재는 곳은 따로 있다
+        # (`tests/integration/test_dashboard_aircon_api_db.py`).
         result = aircon_service.create(
             store_id,
             "매장 에어컨",
             "WINIA",
-            "TCL112AC",
+            "PBV-18GHH",
             Decimal("2.5"),
             model="PBV-18GHH",
             install_location="1층 홀",
