@@ -42,26 +42,91 @@ class TestAirconServiceCreate:
         assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
 
 
-class TestAirconServiceDelete:
-    def test_delete_aircon_success(self, aircon_service, fake_repo, fake_store_repo):
-        """존재하는 에어컨 삭제 시 repo에서 제거되어야 한다."""
+class TestAirconServiceDecommission:
+    def test_decommission_aircon_success(self, aircon_service, fake_repo, fake_store_repo):
+        """존재하는 에어컨 폐기 시 repo에서 제거되어야 한다."""
         store_id = uuid4()
         fake_store_repo.stores.add(store_id)
         aircon = make_aircon(store_id)
         fake_repo.aircons[aircon.id] = aircon
 
-        aircon_service.delete(store_id, aircon.id)
+        unpaired = aircon_service.decommission(store_id, aircon.id)
 
         assert aircon.id not in fake_repo.aircons
+        assert unpaired == 0
 
-    def test_delete_aircon_not_found(self, aircon_service, fake_repo, fake_store_repo):
-        """존재하지 않는 에어컨 삭제 시 AIRCON_NOT_FOUND 예외."""
+    def test_decommission_aircon_not_found(self, aircon_service, fake_repo, fake_store_repo):
+        """존재하지 않는 에어컨 폐기 시 AIRCON_NOT_FOUND 예외."""
         store_id = uuid4()
         fake_store_repo.stores.add(store_id)
 
         with pytest.raises(AppException) as exc_info:
-            aircon_service.delete(store_id, uuid4())
+            aircon_service.decommission(store_id, uuid4())
         assert exc_info.value.error_code == DeviceErrorCode.AIRCON_NOT_FOUND
+
+    def test_decommission_unpairs_every_node_and_returns_the_count(
+        self, aircon_service, fake_repo, fake_store_repo
+    ):
+        """구 `NodeService.unpair_all` 이 재던 것 — 물린 노드 2개가 풀리고 2가 반환된다.
+
+        해제 자체는 이제 원자 안에서 일어나므로 세는 자리도 여기로 옮겨왔다.
+        노드 행 자체는 남는다(해제이지 삭제가 아니다).
+        """
+        store_id = uuid4()
+        fake_store_repo.stores.add(store_id)
+        hub = make_hub(store_id=store_id)
+        fake_repo.hubs[hub.id] = hub
+        aircon = make_aircon(store_id)
+        fake_repo.aircons[aircon.id] = aircon
+        node1 = make_node(
+            hub.id,
+            aircon_id=aircon.id,
+            node_type="SENSOR_NODE",
+            mac_address="11:22:33:44:55:01",
+        )
+        node2 = make_node(
+            hub.id,
+            aircon_id=aircon.id,
+            node_type="IR_NODE",
+            mac_address="11:22:33:44:55:02",
+        )
+        fake_repo.nodes[node1.id] = node1
+        fake_repo.nodes[node2.id] = node2
+
+        unpaired = aircon_service.decommission(store_id, aircon.id)
+
+        assert unpaired == 2
+        assert fake_repo.nodes[node1.id].aircon_id is None
+        assert fake_repo.nodes[node2.id].aircon_id is None
+        assert aircon.id not in fake_repo.aircons
+
+    def test_decommission_of_another_store_keeps_the_rows(self, aircon_service, fake_repo, fake_store_repo):
+        """타 매장 술어로 부르면 404 — **에어컨도 페어링도 안 건드린다.**
+
+        경계 판정이 삭제 문장 앞이 아니라 그 안(잠그는 SELECT)에 있으므로, 거절된
+        호출은 노드 해제조차 못 한다. 순서가 뒤집히면 남의 매장 페어링이 먼저 끊긴다.
+        """
+        owner_store = uuid4()
+        other_store = uuid4()
+        fake_store_repo.stores.update({owner_store, other_store})
+        hub = make_hub(store_id=owner_store)
+        fake_repo.hubs[hub.id] = hub
+        aircon = make_aircon(owner_store)
+        fake_repo.aircons[aircon.id] = aircon
+        node = make_node(
+            hub.id,
+            aircon_id=aircon.id,
+            node_type="SENSOR_NODE",
+            mac_address="11:22:33:44:55:03",
+        )
+        fake_repo.nodes[node.id] = node
+
+        with pytest.raises(AppException) as exc_info:
+            aircon_service.decommission(other_store, aircon.id)
+
+        assert exc_info.value.error_code == DeviceErrorCode.AIRCON_NOT_FOUND
+        assert aircon.id in fake_repo.aircons
+        assert fake_repo.nodes[node.id].aircon_id == aircon.id
 
 
 class TestAirconServiceGetDetail:

@@ -33,8 +33,15 @@ def services(repo, store_repo):
 
 
 class TestDeleteAirconOrchestration:
+    """조율이 아니라 원자 한 번 — 노드 해제와 에어컨 삭제가 한 호출 안에서 끝난다.
+
+    전에는 이 클래스가 `node_svc.unpair_all()` → `aircon_svc.delete()` 두 호출의
+    **순서**를 재고 있었다. 그 순서가 곧 두 트랜잭션이었고 그 사이가 FK 사고 창이라
+    호출 자체가 하나로 합쳐졌다 — 어서션(해제 수·에어컨 소멸·노드 잔존)은 그대로다.
+    """
+
     def test_delete_aircon_unpairs_then_deletes(self, services):
-        """에어컨 삭제 시 노드 unpair → 에어컨 삭제 순서로 동작."""
+        """에어컨 삭제 시 물린 노드가 함께 해제되고 그 수가 반환된다."""
         aircon_svc, node_svc, repo, store_repo = services
 
         store_id = uuid4()
@@ -59,9 +66,8 @@ class TestDeleteAirconOrchestration:
         repo.nodes[node1.id] = node1
         repo.nodes[node2.id] = node2
 
-        # Execute: unpair all → delete aircon
-        count = node_svc.unpair_all(aircon.id)
-        aircon_svc.delete(store_id, aircon.id)
+        # Execute: 원자 한 번(해제 + 삭제)
+        count = aircon_svc.decommission(store_id, aircon.id)
 
         # Assert
         assert count == 2
@@ -73,7 +79,7 @@ class TestDeleteAirconOrchestration:
         assert node2.id in repo.nodes
 
     def test_delete_aircon_no_nodes(self, services):
-        """노드 없는 에어컨도 정상 삭제, unpair_all은 0 반환."""
+        """노드 없는 에어컨도 정상 삭제, 해제 수는 0 반환."""
         aircon_svc, node_svc, repo, store_repo = services
 
         store_id = uuid4()
@@ -81,8 +87,7 @@ class TestDeleteAirconOrchestration:
         aircon = make_aircon(store_id)
         repo.aircons[aircon.id] = aircon
 
-        count = node_svc.unpair_all(aircon.id)
-        aircon_svc.delete(store_id, aircon.id)
+        count = aircon_svc.decommission(store_id, aircon.id)
 
         assert count == 0
         assert aircon.id not in repo.aircons

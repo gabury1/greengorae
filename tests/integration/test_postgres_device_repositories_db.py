@@ -18,6 +18,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
+from app.common.error import AppException, DeviceErrorCode
 from app.core.adapters.outbound.persistence.postgres_device_queries import PostgresDeviceQueries
 from app.core.adapters.outbound.persistence.postgres_aircon_repository import PostgresAirconRepository
 from app.core.adapters.outbound.persistence.postgres_hub_repository import PostgresHubRepository
@@ -597,6 +598,8 @@ def test_delete_aircon_with_command_history(engine):
 
     합의된 의미론(dashboard-api.md): 노드 해제 후 에어컨 레코드 hard delete.
     제어 흔적(명령/판단/정책/요청)도 함께 삭제되어야 한다.
+    (구 `delete_aircon` 이 원자 `decommission` 으로 흡수되면서 호출부만 바뀌었다 —
+     재는 것은 그대로 "자식 있는 에어컨이 FK 에 안 걸리고 지워지는가" 다.)
     """
     repo = PostgresAirconRepository(sessionmaker(engine))
     aircon_id = _create_aircon(repo)
@@ -611,9 +614,9 @@ def test_delete_aircon_with_command_history(engine):
             {"id": str(uuid4()), "aircon_id": str(aircon_id), "member_id": str(MEMBER_ID)},
         )
 
-    deleted = repo.delete_aircon(aircon_id)
+    unpaired = repo.decommission(aircon_id, store_id=STORE_ID)
 
-    assert deleted is True
+    assert unpaired == 0  # 물린 노드가 없었다
     with engine.connect() as conn:
         remaining_aircon = conn.execute(
             text("select count(*) from aircons where id = :id"), {"id": str(aircon_id)}
@@ -623,6 +626,160 @@ def test_delete_aircon_with_command_history(engine):
         ).scalar_one()
     assert remaining_aircon == 0
     assert remaining_commands == 0
+
+
+def test_decommission_returns_the_number_of_unpaired_nodes(engine):
+    """반환값은 해제된 노드 수 — 라우터가 `{"unpaired_nodes": n}` 으로 그대로 내보낸다.
+
+    노드는 **해제**되는 것이지 삭제되는 게 아니다(미배정 풀로 돌아간다). 두 노드가
+    실제로 살아 있는지까지 확인해야 "해제"와 "삭제"가 안 뒤바뀐다.
+    """
+    repo = PostgresAirconRepository(sessionmaker(engine))
+    aircon_id = _create_aircon(repo)
+    ir_node_id = uuid4()
+    with engine.begin() as conn:
+        conn.execute(
+            text("update nodes set aircon_id = :aircon_id where id = :id"),
+            {"aircon_id": str(aircon_id), "id": str(SENSOR_NODE_ID)},
+        )
+        conn.execute(
+            text(
+                """
+                insert into nodes (id, aircon_id, hub_id, mac_address, node_type, firmware_version, status)
+                values (:id, :aircon_id, :hub_id, :mac, 'IR_NODE', '1.0.0', 'ONLINE')
+                """
+            ),
+            {
+                "id": str(ir_node_id),
+                "aircon_id": str(aircon_id),
+                "hub_id": str(HUB_ID),
+                "mac": f"IT:IR:{str(ir_node_id)[-6:]}",
+            },
+        )
+
+    unpaired = repo.decommission(aircon_id, store_id=STORE_ID)
+
+    assert unpaired == 2
+    with engine.connect() as conn:
+        still_paired = conn.execute(
+            text("select count(*) from nodes where aircon_id = :id"), {"id": str(aircon_id)}
+        ).scalar_one()
+        surviving_nodes = conn.execute(
+            text("select count(*) from nodes where id in (:a, :b)"),
+            {"a": str(SENSOR_NODE_ID), "b": str(ir_node_id)},
+        ).scalar_one()
+        remaining_aircon = conn.execute(
+            text("select count(*) from aircons where id = :id"), {"id": str(aircon_id)}
+        ).scalar_one()
+    assert still_paired == 0
+    assert surviving_nodes == 2, "노드는 해제되는 것이지 삭제되는 게 아니다"
+    assert remaining_aircon == 0
+
+
+def test_decommission_of_another_store_is_not_found_and_touches_nothing(engine):
+    """cross-tenant 404 — 그리고 **행이 하나도 안 움직인다**.
+
+    남의 매장 에어컨을 지목하면 잠그는 SELECT 가 0행이라 거기서 끝난다. 에어컨도
+    페어링도 그대로다.
+    ⚠️ 뒤 두 어서션은 술어를 지운 구현에서 빨개진다(그때는 실제로 지워진다). 반대로
+    "판정보다 노드 해제를 먼저 발행" 하는 구현에서는 write_tx 롤백이 대신 막아주므로
+    안 빨개진다 — 그 순서를 재는 것은 Fake 쪽 짝 테스트다
+    (tests/test_aircon_service.py::…::test_decommission_of_another_store_keeps_the_rows).
+    """
+    repo = PostgresAirconRepository(sessionmaker(engine))
+    aircon_id = _create_aircon(repo)
+    with engine.begin() as conn:
+        conn.execute(
+            text("update nodes set aircon_id = :aircon_id where id = :id"),
+            {"aircon_id": str(aircon_id), "id": str(SENSOR_NODE_ID)},
+        )
+
+    with pytest.raises(AppException) as exc_info:
+        repo.decommission(aircon_id, store_id=uuid4())
+
+    assert exc_info.value.error_code == DeviceErrorCode.AIRCON_NOT_FOUND
+    with engine.connect() as conn:
+        surviving_aircon = conn.execute(
+            text("select count(*) from aircons where id = :id"), {"id": str(aircon_id)}
+        ).scalar_one()
+        still_paired = conn.execute(
+            text("select aircon_id from nodes where id = :id"), {"id": str(SENSOR_NODE_ID)}
+        ).scalar_one()
+    assert surviving_aircon == 1, "매장 술어 없는 삭제가 남의 매장 에어컨을 지웠다"
+    assert still_paired == aircon_id
+
+
+def test_decommission_wins_the_race_against_a_concurrent_pairing(engine):
+    """원자 `decommission` 의 존재 이유 — 두 트랜잭션 사이에 페어링이 끼는 경쟁.
+
+    옛 흐름은 `unpair_all`(트랜잭션 1) → `delete_aircon`(트랜잭션 2)이었다. 그 사이에
+    페어링이 커밋되면 `nodes.aircon_id` FK(`ondelete=NO ACTION`)가 DELETE 를 막아
+    **번역 없는 IntegrityError → 500** 이 된다. 노드는 붙은 채로 남고 에어컨은 안 지워진다.
+
+    재현 방식(락의 SQL 문자열이 아니라 **결과**를 잰다):
+      스레드 A  다른 세션을 열어 노드를 이 에어컨에 붙이고 커밋하지 않은 채 `_HOLD` 만큼
+               머문다. 이 UPDATE 는 FK 때문에 부모 aircons 행에 `FOR KEY SHARE` 를 잡는다.
+      스레드 B  A 가 락을 잡은 것을 확인한 뒤 `decommission` 을 부른다.
+               `SELECT … FOR UPDATE` 가 `FOR KEY SHARE` 와 충돌해 A 의 커밋까지 막힌다.
+               풀린 다음 발행되는 노드 해제 UPDATE 는 **A 가 방금 붙인 행까지** 본다.
+
+        락 있음 → 해제 1건 + 에어컨 삭제 성공(경쟁이 흡수됐다)
+        락 없음 → 해제 UPDATE 가 페어링 전에 지나가고 DELETE 가 FK 로 터진다(IntegrityError)
+
+    ⚠️ 배리어는 **락을 잡는 호출 직전**에 둔다 — 락 안(트랜잭션 안)에 두면 상대가 배리어에
+       도달하지 못해 교착한다. A 가 실제로 락을 쥔 시점은 배리어가 아니라 `paired` 이벤트가
+       말한다(배리어만으로는 B 가 먼저 지나갈 수 있어 판정이 비결정적이 된다).
+    """
+    _HOLD = 0.5
+
+    repo = PostgresAirconRepository(sessionmaker(engine))
+    aircon_id = _create_aircon(repo)
+    start = threading.Barrier(2)
+    paired = threading.Event()
+    failures: list[BaseException] = []
+    result: dict[str, int] = {}
+
+    def _pair_and_hold():
+        try:
+            with engine.connect() as conn:
+                with conn.begin():
+                    start.wait(timeout=10)  # 락을 잡는 문장 바로 앞
+                    conn.execute(
+                        text("update nodes set aircon_id = :aircon_id where id = :id"),
+                        {"aircon_id": str(aircon_id), "id": str(SENSOR_NODE_ID)},
+                    )
+                    paired.set()  # 부모 행에 FOR KEY SHARE 를 쥐었다
+                    time.sleep(_HOLD)  # 커밋을 늦춰 경합 창을 연다
+        except BaseException as exc:  # noqa: BLE001 — 스레드에서 삼키면 초록으로 위장된다
+            failures.append(exc)
+            paired.set()
+
+    def _decommission():
+        try:
+            start.wait(timeout=10)
+            assert paired.wait(timeout=10), "페어링 스레드가 락을 못 잡았다"
+            result["unpaired"] = repo.decommission(aircon_id, store_id=STORE_ID)
+        except BaseException as exc:  # noqa: BLE001
+            failures.append(exc)
+
+    threads = [threading.Thread(target=_pair_and_hold), threading.Thread(target=_decommission)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+        assert not thread.is_alive(), "스레드가 안 끝났다 — 락 대기가 풀리지 않았을 수 있다"
+
+    assert failures == [], f"경쟁이 예외로 샜다(옛 흐름의 FK 500 이 이것이다): {failures}"
+    assert result["unpaired"] == 1, "락을 기다린 뒤 발행된 해제가 방금 낀 페어링을 못 봤다"
+    with engine.connect() as conn:
+        remaining_aircon = conn.execute(
+            text("select count(*) from aircons where id = :id"), {"id": str(aircon_id)}
+        ).scalar_one()
+        dangling = conn.execute(
+            text("select count(*) from nodes where aircon_id = :id"), {"id": str(aircon_id)}
+        ).scalar_one()
+    assert remaining_aircon == 0
+    assert dangling == 0
 
 
 def test_find_hub_counts_owned_nodes(engine):

@@ -2,40 +2,35 @@
 
 from uuid import UUID
 from app.core.domain.services.device.aircon_service import AirconService
-from app.core.domain.services.device.node_service import NodeService
 
 
 class DeleteAirconUsecase:
     """에어컨 삭제 유즈케이스.
 
     실행 흐름:
-        1. 해당 store에 에어컨이 실제로 존재하는지 검증 (크로스 테넌트 방지)
-        2. 에어컨에 배정된 모든 노드의 aircon_id를 NULL로 해제
-        3. 에어컨 레코드를 hard delete
-        4. 해제된 노드 수를 반환
+        1. 원자 `decommission` 한 번 — 매장 경계 확인·노드 해제·에어컨 삭제가
+           저장소의 한 트랜잭션 안에서 일어난다
+        2. 함께 해제된 노드 수를 반환
+
+    전에는 여기가 조율자였다: 존재 확인(get_detail) → `NodeService.unpair_all`
+    (nodes 해제) → `AirconService.delete`(aircons 삭제). 세 호출이 각각 다른
+    트랜잭션이라 그 사이가 열려 있었고, `nodes.aircon_id` FK 가 `ondelete=NO ACTION`
+    이라 틈에 페어링이 끼면 DELETE 가 막혀 **번역 없는 500** 이 됐다. 조율로는 못 닫는
+    창이라 순서를 저장소 한 문장 묶음으로 내렸다 — usecase 가 얇아진 것이 그 결과다.
     """
 
-    def __init__(self, node_service: NodeService, aircon_service: AirconService):
-        self._node_service = node_service
+    def __init__(self, aircon_service: AirconService):
         self._aircon_service = aircon_service
 
     def execute(self, store_id: UUID, aircon_id: UUID) -> int:
-        """에어컨에 배정된 노드를 전부 해제한 뒤 에어컨을 삭제한다.
+        """에어컨에 배정된 노드를 전부 해제하면서 에어컨을 삭제한다.
 
         Returns:
-            해제된 노드 수.
-        """
-        # store_id를 조회 조건에 함께 넘겨, 남의 매장 에어컨 삭제 시도를 여기서 차단
-        # (get_detail이 None이면 이 매장 소유가 아니거나 존재하지 않음 → 삭제 진행 안 함)
-        detail = self._aircon_service.get_detail(store_id, aircon_id)
-        if detail is None:
-            # 에러 심볼을 함수 지역에서 import — 핵심 협력자가 아닌 예외 경로라 상단 오염 회피
-            from app.common.error import AppException, DeviceErrorCode
+            해제된 노드 수. 라우터가 `{"unpaired_nodes": n}` 으로 내보낸다.
 
-            raise AppException(DeviceErrorCode.AIRCON_NOT_FOUND)
-        # 삭제보다 노드 해제를 먼저 — nodes.aircon_id FK가 ondelete=NO ACTION이라
-        # (migrations/20260606_0001_mvp_schema.py) 노드가 붙어 있으면 삭제가 거부된다.
-        # 고아가 남는 게 아니라 IntegrityError로 막히는 것 — 순서가 곧 성공 조건이다.
-        count = self._node_service.unpair_all(aircon_id)
-        self._aircon_service.delete(store_id, aircon_id)
-        return count
+        Raises:
+            AppException(DeviceErrorCode.AIRCON_NOT_FOUND): 대상이 없거나 타 매장 소유일 때.
+                판정은 저장소의 잠그는 SELECT(매장 술어 포함)가 진다 — 남의 매장 에어컨
+                삭제 시도는 그 0행에서 멈춘다.
+        """
+        return self._aircon_service.decommission(store_id, aircon_id)

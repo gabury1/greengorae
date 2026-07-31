@@ -4,7 +4,9 @@
 핵심 책임:
   - validate_for_pairing: 노드 존재·타입 일치·에어컨 존재·같은 매장 소속·중복 페어링 여부를
     순서대로 판정해 잘못된 페어링을 원천 차단.
-  - pair/unpair/unpair_slot/unpair_all: 저장소 상태(node.aircon_id) 변경을 포트 경유로 수행.
+  - pair/unpair/unpair_slot: 저장소 상태(node.aircon_id) 변경을 포트 경유로 수행.
+    (에어컨 폐기 시의 일괄 해제였던 `unpair_all` 은 원자 `AirconRepository.decommission`
+     안으로 흡수됐다 — 노드 해제와 aircons DELETE 가 갈리면 그 틈이 FK 사고 창이다.)
 주요 협력자:
   - 포트: NodeRepository (노드 조회 및 노드-에어컨 매핑 갱신) ·
     AirconRepository (페어링 대상 에어컨 존재 확인) · HubRepository (같은 매장 소속 확인).
@@ -96,9 +98,6 @@ class NodeService:
         existing = self.node_repository.find_node_by_aircon_and_type(aircon_id, node_type)
         if existing is not None:
             self.node_repository.update_node_aircon(existing.id, None)
-
-    def unpair_all(self, aircon_id: UUID) -> int:
-        return self.node_repository.clear_nodes_by_aircon(aircon_id)
 
     def list_unassigned(self, store_id: UUID) -> list[Node]:
         return self.node_repository.find_unassigned_nodes(store_id)

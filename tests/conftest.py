@@ -197,8 +197,21 @@ class FakeDeviceRepository(AirconRepository, HubRepository, NodeRepository):
         self.aircons[aircon_id] = draft
         return draft
 
-    def delete_aircon(self, aircon_id: UUID) -> bool:
-        return self.aircons.pop(aircon_id, None) is not None
+    def decommission(self, aircon_id: UUID, *, store_id: UUID) -> int:
+        # 경계 판정이 "잠그는 SELECT" 자리다 — 실 어댑터와 같은 시점에 404 를 낸다.
+        # 판정을 통과한 뒤에야 노드가 풀린다(타 매장 호출은 노드를 건드리지 않는다).
+        aircon = self.aircons.get(aircon_id)
+        if aircon is None or aircon.store_id != store_id:
+            raise AppException(DeviceErrorCode.AIRCON_NOT_FOUND)
+        unpaired = 0
+        for node_id, node in self.nodes.items():
+            if node.aircon_id == aircon_id:
+                self.nodes[node_id] = node.model_copy(
+                    update={"aircon_id": None, "updated_at": datetime.now(timezone.utc)}
+                )
+                unpaired += 1
+        del self.aircons[aircon_id]
+        return unpaired
 
     def find(self, aircon_id: UUID, *, store_id: UUID | AnyStore) -> Optional[Aircon]:
         aircon = self.aircons.get(aircon_id)
@@ -269,16 +282,6 @@ class FakeDeviceRepository(AirconRepository, HubRepository, NodeRepository):
             self.nodes[node_id] = node.model_copy(
                 update={"aircon_id": aircon_id, "updated_at": datetime.now(timezone.utc)}
             )
-
-    def clear_nodes_by_aircon(self, aircon_id: UUID) -> int:
-        count = 0
-        for node_id, node in self.nodes.items():
-            if node.aircon_id == aircon_id:
-                self.nodes[node_id] = node.model_copy(
-                    update={"aircon_id": None, "updated_at": datetime.now(timezone.utc)}
-                )
-                count += 1
-        return count
 
     def find_unassigned_nodes(self, store_id: UUID) -> list[Node]:
         store_hub_ids = {h.id for h in self.hubs.values() if h.store_id == store_id}
@@ -452,10 +455,10 @@ def fake_command_service(hub_service):
 
 
 @pytest.fixture
-def delete_aircon_usecase(node_service, aircon_service):
+def delete_aircon_usecase(aircon_service):
     from app.core.application.device import DeleteAirconUsecase
 
-    return DeleteAirconUsecase(node_service, aircon_service)
+    return DeleteAirconUsecase(aircon_service)
 
 
 @pytest.fixture

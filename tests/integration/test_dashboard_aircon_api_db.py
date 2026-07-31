@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -22,8 +22,10 @@ from sqlalchemy.orm import sessionmaker
 from app.common.dependencies import (
     get_create_aircon_usecase,
     get_dashboard_admin_session,
+    get_delete_aircon_usecase,
     get_update_aircon_usecase,
 )
+from app.common.error import DeviceErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.dashboard_router import dashboard_router
 from app.core.adapters.outbound.persistence.postgres_aircon_repository import (
@@ -34,6 +36,7 @@ from app.core.adapters.outbound.persistence.postgres_store_repository import (
     PostgresStoreRepository,
 )
 from app.core.application.device.aircon.create_aircon_usecase import CreateAirconUsecase
+from app.core.application.device.aircon.delete_aircon_usecase import DeleteAirconUsecase
 from app.core.application.device.aircon.update_aircon_usecase import UpdateAirconUsecase
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.ports.external.dashboard_auth import DashboardSession
@@ -45,6 +48,10 @@ DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
 
 STORE_ID = UUID("019700ff-0000-7000-8000-0000000000e1")
 MEMBER_ID = UUID("019700ff-0000-7000-8000-0000000000e2")
+# DELETE 응답의 `unpaired_nodes` 를 실값으로 재려면 매장에 허브·노드가 있어야 한다.
+HUB_ID = UUID("019700ff-0000-7000-8000-0000000000e3")
+SENSOR_NODE_ID = UUID("019700ff-0000-7000-8000-0000000000e4")
+IR_NODE_ID = UUID("019700ff-0000-7000-8000-0000000000e5")
 
 # 프로덕션 `aircons.protocol` 에 실제로 저장돼 있는 목록 밖 값(2026-07-30 실측).
 # 지어낸 문자열이 아니라 실물이라는 것이 이 테스트의 무게다 — FE 가 이 값으로 재등록하면
@@ -68,6 +75,9 @@ def _cleanup(engine) -> None:
             {"s": str(STORE_ID)},
         )
         conn.execute(text("delete from aircons where store_id = :s"), {"s": str(STORE_ID)})
+        # 노드는 허브보다 먼저 — fk_nodes_hub_id_hubs.
+        conn.execute(text("delete from nodes where hub_id = :h"), {"h": str(HUB_ID)})
+        conn.execute(text("delete from hubs where id = :h"), {"h": str(HUB_ID)})
         conn.execute(text("delete from control_policies where store_id = :s"), {"s": str(STORE_ID)})
         conn.execute(text("delete from memberships where store_id = :s"), {"s": str(STORE_ID)})
         conn.execute(text("delete from stores where id = :s"), {"s": str(STORE_ID)})
@@ -82,6 +92,27 @@ def _seed(engine) -> None:
             ),
             {"id": str(STORE_ID)},
         )
+        conn.execute(
+            text(
+                "insert into hubs (id, store_id, name, mac_address, firmware_version, status) "
+                "values (:id, :store_id, '에어컨 API 허브', :mac, '1.0.0', 'ONLINE')"
+            ),
+            {"id": str(HUB_ID), "store_id": str(STORE_ID), "mac": f"AC:{str(HUB_ID)[-8:]}"},
+        )
+        for node_id, node_type in ((SENSOR_NODE_ID, "SENSOR_NODE"), (IR_NODE_ID, "IR_NODE")):
+            conn.execute(
+                text(
+                    "insert into nodes (id, aircon_id, hub_id, mac_address, node_type, "
+                    "firmware_version, status) "
+                    "values (:id, null, :hub_id, :mac, :node_type, '1.0.0', 'ONLINE')"
+                ),
+                {
+                    "id": str(node_id),
+                    "hub_id": str(HUB_ID),
+                    "mac": f"AC:N:{str(node_id)[-6:]}",
+                    "node_type": node_type,
+                },
+            )
 
 
 @pytest.fixture()
@@ -103,6 +134,7 @@ def db_client():
     app.dependency_overrides[get_dashboard_admin_session] = lambda: SESSION
     app.dependency_overrides[get_create_aircon_usecase] = lambda: CreateAirconUsecase(service)
     app.dependency_overrides[get_update_aircon_usecase] = lambda: UpdateAirconUsecase(service)
+    app.dependency_overrides[get_delete_aircon_usecase] = lambda: DeleteAirconUsecase(service)
 
     with TestClient(app) as client:
         yield client, engine
@@ -231,3 +263,60 @@ def test_no_op_patch_leaves_updated_at_untouched(db_client):
     assert after["updated_at"] == before["updated_at"]
     # 행 전체가 안 움직였는지까지 본다 — `updated_at` 만 재면 다른 컬럼이 도는 것을 놓친다.
     assert after == before
+
+
+# ---------------------------------------------------------------------------
+# DELETE — 해제된 노드 수가 응답 본문까지 온전히 간다
+# ---------------------------------------------------------------------------
+
+
+def test_delete_returns_the_unpaired_node_count_in_the_body(db_client):
+    """`decommission` 의 `-> int` 가 `{"unpaired_nodes": n}` 으로 그대로 나간다.
+
+    저장소 층 짝(`test_postgres_device_repositories_db` 의
+    `test_decommission_returns_the_number_of_unpaired_nodes`)은 반환값까지만 본다.
+    여기는 **HTTP DELETE 로 들어와** 라우터·usecase·서비스를 다 거친 뒤에도 그 수가
+    살아 있는지를 본다 — 중간 층 하나가 `-> None` 으로 바뀌면 저기는 통과하고 여기만
+    빨개진다. wire 스냅샷(`dashboard_delete_aircon.json`)은 usecase 를 스텁으로 박아
+    두므로 이 구간을 못 잰다.
+    """
+    client, engine = db_client
+
+    created = _post(client, name="폐기대상", brand="TCL", protocol="TCL112AC", rated_kw="2.5")
+    assert created.status_code == 200, created.json()
+    aircon_id = created.json()["data"]["id"]
+    with engine.begin() as conn:
+        conn.execute(
+            text("update nodes set aircon_id = :a where id in (:s, :i)"),
+            {"a": aircon_id, "s": str(SENSOR_NODE_ID), "i": str(IR_NODE_ID)},
+        )
+
+    res = client.delete(f"/api/v1/dashboard/stores/{STORE_ID}/aircons/{aircon_id}")
+
+    assert res.status_code == 200, res.json()
+    assert res.json()["data"] == {"unpaired_nodes": 2}
+    with engine.connect() as conn:
+        remaining = conn.execute(
+            text("select count(*) from aircons where id = :i"), {"i": aircon_id}
+        ).scalar_one()
+        surviving_nodes = conn.execute(
+            text("select count(*) from nodes where id in (:s, :i) and aircon_id is null"),
+            {"s": str(SENSOR_NODE_ID), "i": str(IR_NODE_ID)},
+        ).scalar_one()
+    assert remaining == 0
+    assert surviving_nodes == 2
+
+
+def test_delete_of_another_stores_aircon_is_404_and_keeps_the_row(db_client):
+    """cross-tenant DELETE 는 404 고 행이 남는다 — 경계가 삭제 문장 안에 있다."""
+    client, engine = db_client
+
+    created = _post(client, name="남의매장꺼", brand="TCL", protocol="TCL112AC", rated_kw="2.5")
+    assert created.status_code == 200, created.json()
+    aircon_id = created.json()["data"]["id"]
+
+    res = client.delete(f"/api/v1/dashboard/stores/{uuid4()}/aircons/{aircon_id}")
+
+    assert res.status_code == 404, res.json()
+    assert res.json()["code"] == DeviceErrorCode.AIRCON_NOT_FOUND.name
+    assert _stored(engine, aircon_id)["id"] == UUID(aircon_id)

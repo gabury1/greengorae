@@ -4,9 +4,8 @@
 가른 이유: 표준 CRUD 슬롯(find/find_by/find_all/create/update/delete)은 엔티티당 한
 세트라, 세 엔티티가 한 클래스에 있으면 이름이 충돌해 슬롯화 자체가 성립하지 않는다.
 
-**이 포트는 지금 표준 슬롯(create/find/update)과 구 이름(delete_aircon)이 섞여 있다.**
-`delete_aircon` 을 원자 `decommission`(자식 노드 해제까지 흡수, 반환은 해제된 노드 수)
-으로 올리는 것이 2단계라 그렇다. 그때까지 구 이름을 그대로 둔다 —
+표준 슬롯은 create/find/update 셋이고, 삭제는 원자 `decommission` 이 유일 경로다
+(구 이름 `delete_aircon` 은 그 안으로 흡수돼 사라졌다).
 **`delete` 슬롯을 새로 만들지 말 것.** 점유자 0인 슬롯은 다음 사람이 집어드는
 함정이다(이 레포에 `_insert` 가 dead code 로 남아 있는 것이 그 실물 사례다).
 
@@ -90,12 +89,57 @@ class AirconRepository(Protocol):
         """
         ...
 
-    def delete_aircon(self, aircon_id: UUID) -> bool:
-        """에어컨을 관련 제어 흔적(명령/판단/제어요청/정책)과 함께 hard delete한다.
+    def decommission(self, aircon_id: UUID, *, store_id: UUID) -> int:
+        """설비 폐기 — 물린 노드 해제 + 제어 흔적 정리 + 행 삭제를 **한 트랜잭션**으로.
+
+        전에는 usecase 가 `NodeService.unpair_all`(nodes 해제) → `AirconService.delete`
+        (aircons 삭제)를 **두 트랜잭션**으로 불렀다. 그 사이는 열려 있어서 양방향 모두
+        위험했다 — `nodes.aircon_id` FK 가 `ondelete=NO ACTION` 이라,
+          · 해제 커밋 후 DELETE 전에 페어링이 끼면 → DELETE 가 FK 로 막혀 **번역 없는 500**
+          · DELETE 가 먼저 들어가면 → 페어링 쪽이 사라진 부모를 가리켜 FK 위반
+        (migrations/…mvp_schema.py:33-34,135 · 설계문서 원자 목록 `Aircon.decommission`)
+
+        닫는 방법은 U 슬롯과 같다 — **경계 술어를 락 술어에 함께 건다.**
+          1. `SELECT … WHERE id = :id AND store_id = :store_id FOR UPDATE`
+             0행이면 즉시 AIRCON_NOT_FOUND. 경계 판정과 삭제 사이에 TOCTOU 창이 없다.
+             이 락은 부수적으로 경쟁도 닫는다: 페어링(`UPDATE nodes SET aircon_id=…`)은
+             FK 때문에 부모 행에 `FOR KEY SHARE` 를 잡아야 하고, 그것이 `FOR UPDATE` 와
+             충돌한다. 그래서 두 순서 중 어느 쪽이 이겨도 결과가 정해진다 —
+             페어링이 먼저면 폐기가 그 노드까지 보고 해제하고, 폐기가 먼저면 페어링이
+             사라진 부모에 걸려 거절된다.
+          2. 잠근 뒤 nodes 해제 → 제어 흔적 정리 → aircons 삭제(FK 의존 순서).
+             삭제 문장에도 `store_id` 술어가 함께 걸린다.
+
+        `store_id` 는 **키워드 전용·기본값 없음**이다(fail-open 금지, store_scope.py 참조).
+        쓰기라서 `ANY_STORE` arm 이 없다.
+
+        **포트 배치 — 왜 nodes 를 쓰면서 Aircon 포트인가.**
+        `nodes.aircon_id` 쓰기 소유권을 한 포트에 모으는 규칙(P0-1 에서
+        `clear_nodes_aircon_by_hub` 를 Node 로 귀속시킨 근거)과 여기서 어긋난다.
+        어긋나는 이유는 하나다 — **원자성이 소유권보다 위**다. 이 어댑터들은
+        "메서드 하나 = Session 하나" 라 두 포트로 가르면 트랜잭션이 갈리고, 그 갈린
+        틈이 정확히 이 원자가 없애려는 창이다. P0-1 의 그 규칙은 **자리를 고를 수 있는**
+        단독 CRUD 문장에 대한 것이었고, 여기는 고를 자리가 없다.
+        대신 `clear_nodes_by_aircon` 은 NodeRepository 에서 사라진다(호출자 0) —
+        쓰기가 두 벌로 갈린 게 아니라 통째로 이 원자 안으로 들어왔다.
+        Hub 카드의 `release` 가 착지하면 `clear_nodes_aircon_by_hub` 도 같은 식으로
+        옮겨가고, 그때 소유권은 "컬럼"이 아니라 "그 컬럼을 움직이는 생애주기 사건"
+        기준으로 다시 모인다.
+        import-linter 독립성 계약(파일 단위)에는 안 걸린다 — 노드로 나열된 것은
+        `postgres_*_repository` 모듈들이고 `orm/*` 은 공유 헬퍼라 명시적으로 빠져 있다.
+        선례도 있다: `postgres_node_repository` 가 매장 경계 조인에 `HubRow` 를 읽는다.
 
         Returns:
-            실제로 삭제된 행이 있으면 True, aircon_id에 해당하는 행이 애초에
-            없었으면 False.
+            해제된 노드 수. **wire 계약이다** — 라우터가 `{"unpaired_nodes": n}` 으로
+            그대로 내보낸다(dashboard_router.py 의 DELETE 응답, 스냅샷
+            `dashboard_delete_aircon.json`). 그래서 `-> bool` 이 아니라 `-> int` 다.
+
+        Raises:
+            AppException(DeviceErrorCode.AIRCON_NOT_FOUND): 대상이 없거나 타 매장 소유일 때.
+                잠그는 SELECT 가 0행인 시점에 즉시 난다.
+            sqlalchemy.exc.IntegrityError: 여기서 정리하지 않는 FK 가 에어컨을 참조하고
+                있으면 번역 없이 그대로 전파된다(어댑터 M-3 기록 참조 — 오늘 live FK 는
+                nodes·control_policies·device_commands 셋이고 전부 이 안에서 정리된다).
         """
         ...
 

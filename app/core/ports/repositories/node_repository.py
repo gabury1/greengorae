@@ -8,13 +8,19 @@
 `clear_nodes_aircon_by_hub` 가 여기 있는 이유(이름은 hub 인데 Node 포트다):
   ① SQL 이 nodes 단독이다 — `UPDATE nodes SET aircon_id=NULL WHERE nodes.hub_id=:id`.
      hub_id 는 nodes 의 평범한 컬럼이고 hubs 테이블은 문장에 등장하지 않는다(조인 아님).
-  ② `clear_nodes_by_aircon` 과 같은 문장이고 WHERE 키만 다르다. 이걸 Hub 로 보내면
-     nodes.aircon_id 컬럼 쓰기 소유권이 두 포트로 갈라져, 원자 연산 묶음이 어느 포트
-     것인지 판단할 수 없게 된다.
+  ② 짝이던 `clear_nodes_by_aircon` 과 같은 문장이고 WHERE 키만 달랐다. 자리를 고를 수
+     있는 단독 문장이라면 nodes.aircon_id 쓰기를 한 포트에 모으는 쪽이 맞다.
   ③ 선례: DeleteAirconUsecase 도 "에어컨 삭제" 가 목적이지만 노드 해제는 NodeService
-     경유로 돌린다. 목적이 아니라 실제로 무엇을 쓰는지가 포트 귀속 기준이다.
+     경유로 돌렸다. 목적이 아니라 실제로 무엇을 쓰는지가 포트 귀속 기준이다.
 그 대가로 HubService 가 HubRepository + NodeRepository 둘을 받는다 — unregister 가
 실제로 nodes 를 쓰므로 정직한 비용이다.
+
+**단, 자리를 고를 수 없는 문장은 예외다(2026-07-31).** 짝이던 `clear_nodes_by_aircon`
+은 원자 `AirconRepository.decommission` 안으로 흡수돼 여기서 사라졌다 — 노드 해제와
+aircons DELETE 가 다른 세션이면 그 틈에 페어링이 껴 FK(NO ACTION)가 DELETE 를 막는다.
+"메서드 하나 = Session 하나" 라 원자성을 지키려면 한 포트 안에서 두 테이블을 써야 하고,
+원자성이 컬럼 소유권보다 위다. ③의 선례도 그때 뒤집혔다. `clear_nodes_aircon_by_hub`
+도 Hub 카드의 원자 `release` 가 착지하면 같은 이유로 옮겨간다.
 
 구현체는 PostgresNodeRepository(outbound 어댑터).
 """
@@ -72,9 +78,7 @@ class NodeRepository(Protocol):
         """
         ...
 
-    # 반환 int = 영향받은 노드 수. 삭제·해제된 행 개수를 호출측이 감사/로그에 쓸 수 있게.
-    def clear_nodes_by_aircon(self, aircon_id: UUID) -> int: ...
-
     def find_unassigned_nodes(self, store_id: UUID) -> list[Node]: ...
 
+    # 반환 int = 영향받은 노드 수. 삭제·해제된 행 개수를 호출측이 감사/로그에 쓸 수 있게.
     def clear_nodes_aircon_by_hub(self, hub_id: UUID) -> int: ...

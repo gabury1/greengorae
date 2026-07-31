@@ -157,16 +157,6 @@ class PostgresNodeRepository(NodeRepository):
                 raise AppException(DeviceErrorCode.AIRCON_NODE_SLOT_TAKEN) from exc
             raise
 
-    def clear_nodes_by_aircon(self, aircon_id: UUID) -> int:
-        nodes = NodeRow.__table__
-        with write_tx(self.session_factory) as session:
-            result = session.execute(
-                update(nodes)
-                .where(nodes.c.aircon_id == aircon_id)
-                .values(aircon_id=None, updated_at=func.now())
-            )
-        return result.rowcount
-
     def find_unassigned_nodes(self, store_id: UUID) -> list[Node]:
         # 노드는 hub 경유로 store에 묶이므로 JOIN hubs로 매장 경계를 확인.
         nodes = NodeRow.__table__

@@ -141,32 +141,7 @@ class TestNodeServiceUnpair:
             node_service.unpair(node.id, aircon_b.id)
         assert exc_info.value.error_code == DeviceErrorCode.NODE_NOT_FOUND
 
-    def test_unpair_all_returns_count(self, node_service, fake_repo, fake_store_repo):
-        """에어컨에 2개 노드 배정 → unpair_all 시 2 반환, 모두 aircon_id=None."""
-        store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
-        hub = make_hub(store_id=store_id)
-        fake_repo.hubs[hub.id] = hub
-        aircon = make_aircon(store_id)
-        fake_repo.aircons[aircon.id] = aircon
-
-        node1 = make_node(
-            hub.id,
-            aircon_id=aircon.id,
-            node_type="SENSOR_NODE",
-            mac_address="11:22:33:44:55:01",
-        )
-        node2 = make_node(
-            hub.id,
-            aircon_id=aircon.id,
-            node_type="IR_NODE",
-            mac_address="11:22:33:44:55:02",
-        )
-        fake_repo.nodes[node1.id] = node1
-        fake_repo.nodes[node2.id] = node2
-
-        count = node_service.unpair_all(aircon.id)
-
-        assert count == 2
-        assert fake_repo.nodes[node1.id].aircon_id is None
-        assert fake_repo.nodes[node2.id].aircon_id is None
+    # `unpair_all`(에어컨에 물린 노드 일괄 해제)은 원자 `AirconRepository.decommission`
+    # 으로 흡수됐다. 같은 것을 재는 테스트는
+    # tests/test_aircon_service.py::TestAirconServiceDecommission
+    # ::test_decommission_unpairs_every_node_and_returns_the_count 에 있다.

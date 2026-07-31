@@ -5,14 +5,14 @@ from __future__ import annotations
 from typing import Callable, Optional
 from uuid import UUID
 
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.adapters.outbound.persistence.device_row_converters import to_aircon
-from app.core.adapters.outbound.persistence.orm.device import AirconRow
+from app.core.adapters.outbound.persistence.orm.device import AirconRow, NodeRow
 from app.core.adapters.outbound.persistence.orm.control import (
     ControlPolicyRow,
     DeviceCommandRow,
@@ -37,9 +37,12 @@ class PostgresAirconRepository(AirconRepository):
     갱신 전에 `SELECT … FOR UPDATE` 로 대상 행을 잠그고 그 행을 엔티티로 복원한다 —
     그래서 U 는 한 `write_tx` 안에서 두 문장(락 SELECT → 통짜 UPDATE)을 발행한다.
     control FK 그래프
-    삭제(delete_aircon)도 orm/control.py에 매핑된 control 테이블 엔티티로 Core
+    삭제(decommission)도 orm/control.py에 매핑된 control 테이블 엔티티로 Core
     `delete()`를 조합해 raw SQL 없이 같은 세션(=트랜잭션)에서 원자 삭제하며,
     삭제 순서(자식→부모)는 FK 의존 순서 그대로 보존한다 — raw `text()`는 없다.
+    `decommission` 은 `NodeRow.__table__` 로 자식 노드 해제까지 그 한 트랜잭션 안에서
+    한다(포트 docstring 에 자리 근거). ORM 테이블은 독립성 계약 노드가 아니므로 저장소
+    교차가 아니다 — 선례는 `postgres_node_repository` 의 `HubRow` 읽기다.
 
     오프라인 임계는 받지 않는다 — 에어컨 행→엔티티 변환(`to_aircon`)에 임계 인자가
     없다(허브·노드와 달리 last_seen_at 기반 판정 대상이 아니다). 안 쓰는 인자를 계속
@@ -185,8 +188,25 @@ class PostgresAirconRepository(AirconRepository):
         # (5) 갱신된 행으로 재구성해 반환. 락을 쥔 채로 갱신했으니 0행일 수 없다.
         return self._aircon(row)
 
-    def delete_aircon(self, aircon_id: UUID) -> bool:
-        """에어컨 hard delete.
+    def decommission(self, aircon_id: UUID, *, store_id: UUID) -> int:
+        """에어컨 폐기 — 노드 해제 + 제어 흔적 정리 + hard delete 를 한 트랜잭션으로.
+
+        (1) 잠그는 SELECT 에 **경계 술어를 함께 건다**(U 슬롯과 같은 등급). 전에는
+            `AirconService.delete` 가 `find(…, store_id=…)` 로 경계를 확인한 뒤
+            매장 술어 없는 `delete_aircon(aircon_id)` 를 **다른 세션**으로 불렀다 —
+            그 사이가 TOCTOU 창이었다.
+        (2) 그 락은 페어링 경쟁도 닫는다. `UPDATE nodes SET aircon_id=:id` 는 FK 때문에
+            부모 aircons 행에 `FOR KEY SHARE` 를 잡아야 하고, 그것이 여기 `FOR UPDATE` 와
+            충돌한다. 페어링이 먼저 잡았으면 이 트랜잭션이 기다렸다가 **그 노드까지 보고**
+            해제하고(아래 UPDATE 가 락 획득 후 발행되므로 커밋된 새 행을 읽는다),
+            여기가 먼저 잡았으면 페어링이 사라진 부모에 걸려 거절된다.
+            어느 쪽이든 "노드가 붙은 채로 DELETE 가 발행되는" 상태가 안 만들어진다.
+        (3) 반환은 해제된 노드 수 — 라우터가 `{"unpaired_nodes": n}` 으로 그대로 내보내는
+            wire 계약이라 `-> bool` 이 아니라 `-> int` 다.
+
+        아래 삭제 문장·순서·주석은 구 `delete_aircon` 에서 **그대로 옮긴 것**이다
+        (경쟁 조건과 사고 이력의 기록이라 원문을 보존한다). 바뀐 것은 aircons DELETE 의
+        WHERE 에 `store_id` 가 함께 걸린 것 하나다.
 
         합의된 의미론(docs/api/dashboard-api.md): 노드 해제 후 레코드 hard delete.
         FK(NO ACTION)가 걸린 제어 흔적(명령/판단/정책)을 같은 트랜잭션에서
@@ -221,15 +241,47 @@ class PostgresAirconRepository(AirconRepository):
         # TG-159 존 영향도 기능이 되살아나면 그때 다시 세야 한다.
         # 원문은 지우지 않는다 — "왜 그때 불완전하다고 판단했는지"가 사라지면
         # 같은 질문을 또 하게 된다.
+        #
+        # 덧붙임(원자 흡수, 2026-07-31): 위 목록의 첫 줄("nodes ← usecase 가 unpair_all 로
+        # 선해제")이 이제 이 트랜잭션 안으로 들어왔다. 다른 세션의 선해제는 커밋과 DELETE
+        # 사이를 벌려 그 틈에 페어링이 끼면 FK 로 막혔다 — 아래 (2)가 그 자리다.
+        # 정리 대상 목록 자체는 그대로다(nodes · control_policies · device_commands).
         aircons = AirconRow.__table__
         commands = DeviceCommandRow.__table__
         policies = ControlPolicyRow.__table__
+        nodes = NodeRow.__table__
         with write_tx(self.session_factory) as session:
+            # (1) 경계 술어를 락 술어에 함께 건다 — 0행이면 여기서 끝난다(타 매장 404).
+            #     이 락이 잡히기 전에는 아래 어떤 문장도 발행되지 않는다.
+            locked = (
+                session.execute(
+                    select(aircons.c.id)
+                    .where(aircons.c.id == aircon_id, aircons.c.store_id == store_id)
+                    .with_for_update()
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if locked is None:
+                raise AppException(DeviceErrorCode.AIRCON_NOT_FOUND)
+
+            # (2) 자식 노드 해제. 락을 쥔 뒤에 발행되므로, 락을 기다리는 동안 커밋된
+            #     페어링도 이 문장이 본다(READ COMMITTED — 문장 시작 시점에 다시 읽는다).
+            #     rowcount 가 곧 응답 본문의 `unpaired_nodes` 다.
+            unpaired = session.execute(
+                update(nodes)
+                .where(nodes.c.aircon_id == aircon_id)
+                .values(aircon_id=None, updated_at=func.now())
+            ).rowcount
+
             # 삭제 순서가 곧 FK 의존 순서 — 자식(commands)→정책→부모(aircons).
             session.execute(delete(commands).where(commands.c.aircon_id == aircon_id))
             session.execute(delete(policies).where(policies.c.aircon_id == aircon_id))
-            result = session.execute(delete(aircons).where(aircons.c.id == aircon_id))
-        return result.rowcount > 0
+            # 삭제 문장에도 매장 술어를 함께 건다. (1)의 락 술어와 같아서 오늘은 결과가
+            # 달라질 수 없지만(잠긴 그 행이 곧 이 행이다), 두 술어 중 한쪽만 손대는 것이
+            # 실제로 일어나는 변경이다 — U 의 (4-1) 방어와 같은 이유로 남긴다.
+            session.execute(delete(aircons).where(aircons.c.id == aircon_id, aircons.c.store_id == store_id))
+        return unpaired
 
     def find(self, aircon_id: UUID, *, store_id: UUID | AnyStore) -> Optional[Aircon]:
         # store_id=UUID  : 테넌트(매장) 경계 안에서만 조회 → 타 매장 자원 접근 차단.

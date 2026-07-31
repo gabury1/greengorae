@@ -6,7 +6,8 @@
   - ports.AirconRepository : 에어컨 영속화·조회 통로(구현은 outbound 어댑터가 주입).
   - ports.StoreRepository : 매장 존재 확인 전용 통로.
   - domain.models.device.aircon.Aircon / composite.AirconWithNodesView : 반환 도메인 타입.
-  - common.error.AppException/DeviceErrorCode/StoreErrorCode : 검증 실패를 도메인 에러코드로 표현.
+  - common.error.AppException/StoreErrorCode : 검증 실패를 도메인 에러코드로 표현
+    (AIRCON_NOT_FOUND 는 이제 저장소가 술어 0행 시점에 직접 던진다).
 """
 
 from datetime import datetime
@@ -14,7 +15,7 @@ from decimal import Decimal
 from typing import Callable
 from uuid import UUID
 
-from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
+from app.common.error import AppException, StoreErrorCode
 from app.core.domain.models.device.aircon import Aircon
 from app.core.ports.contracts.composite import AirconWithNodesView
 from app.core.ports.queries.device_queries import DeviceQueries
@@ -80,11 +81,14 @@ class AirconService:
         # 대상이 없거나 타 매장 것이면 저장소가 AIRCON_NOT_FOUND 를 던진다.
         return self.aircon_repository.update(aircon_id, mutate, store_id=store_id)
 
-    def delete(self, store_id: UUID, aircon_id: UUID) -> None:
-        # 삭제도 매장 스코프로 존재확인 후 진행(타 매장 리소스 삭제 차단).
-        if self.aircon_repository.find(aircon_id, store_id=store_id) is None:
-            raise AppException(DeviceErrorCode.AIRCON_NOT_FOUND)
-        self.aircon_repository.delete_aircon(aircon_id)
+    def decommission(self, store_id: UUID, aircon_id: UUID) -> int:
+        # update 와 같은 이유로 사전 존재확인이 없어졌다 — 매장 경계 술어가 저장소의
+        # 잠그는 SELECT 와 삭제 문장 안으로 들어가, 경계 판정과 삭제가 한 트랜잭션에서
+        # 원자적으로 일어난다. 전에는 여기서 find 로 확인하고 매장 술어 없는
+        # delete_aircon 을 다른 세션으로 불러 TOCTOU 창이 있었다.
+        # 대상이 없거나 타 매장 것이면 저장소가 AIRCON_NOT_FOUND 를 던진다.
+        # 반환은 함께 해제된 노드 수 — 라우터가 {"unpaired_nodes": n} 으로 내보낸다.
+        return self.aircon_repository.decommission(aircon_id, store_id=store_id)
 
     def get_detail(self, store_id: UUID, aircon_id: UUID) -> AirconWithNodesView | None:
         # 조회는 예외 없이 None 패스스루 — 존재판정을 호출측(어댑터)에 위임.

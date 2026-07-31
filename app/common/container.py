@@ -454,7 +454,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         revoke_store_invitation_usecase=RevokeStoreInvitationUsecase(member_repository),
         list_aircons_with_nodes_usecase=ListAirconsWithNodesUsecase(aircon_service),
         get_aircon_detail_usecase=GetAirconDetailUsecase(aircon_service),
-        delete_aircon_usecase=DeleteAirconUsecase(node_service, aircon_service),
+        delete_aircon_usecase=DeleteAirconUsecase(aircon_service),
         pair_nodes_with_aircon_usecase=PairNodesWithAirconUsecase(node_service),
         unpair_node_from_aircon_usecase=UnpairNodeFromAirconUsecase(node_service),
         list_hubs_usecase=ListHubsUsecase(hub_service),
