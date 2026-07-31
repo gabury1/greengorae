@@ -9,7 +9,14 @@ from uuid import uuid4
 
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.domain.services.device.node_service import NodeService
-from tests.conftest import make_aircon, make_hub, make_node, FakeDeviceRepository, FakeStoreRepository
+from tests.conftest import (
+    make_aircon,
+    make_hub,
+    make_node,
+    FakeDeviceRepository,
+    FakeHubRepository,
+    FakeStoreRepository,
+)
 
 
 @pytest.fixture
@@ -26,7 +33,7 @@ def store_repo() -> FakeStoreRepository:
 def services(repo, store_repo):
     return (
         AirconService(aircon_repository=repo, device_queries=repo, store_repository=store_repo),
-        NodeService(node_repository=repo, aircon_repository=repo, hub_repository=repo),
+        NodeService(node_repository=repo, aircon_repository=repo, hub_repository=FakeHubRepository(repo)),
         repo,
         store_repo,
     )

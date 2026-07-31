@@ -56,7 +56,7 @@ class NodeService:
         aircon = self.aircon_repository.find(aircon_id, store_id=ANY_STORE)
         # aircon이 없으면 hub 조회가 불가하므로 None을 넘긴다(정책이 AIRCON_NOT_FOUND 먼저 발동).
         # 타 매장 노드를 남의 에어컨에 붙이는 것을 hub 존재로 차단한다.
-        hub = self.hub_repository.find_hub(aircon.store_id, node.hub_id) if aircon is not None else None
+        hub = self.hub_repository.find(node.hub_id, store_id=aircon.store_id) if aircon is not None else None
         PairingService.check_placement(node, aircon, hub, aircon_id)
 
         return node

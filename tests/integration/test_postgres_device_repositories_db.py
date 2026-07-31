@@ -534,7 +534,7 @@ def test_concurrent_updates_do_not_lose_each_others_writes(engine):
     assert persisted.install_location == "LOC-Y", "동시 PATCH 가 install_location 을 유실했다"
 
 
-def test_find_hubs_by_store_counts_owned_nodes(engine):
+def test_find_all_by_store_counts_owned_nodes(engine):
     """BE6: 허브 목록의 node_count가 항상 0이던 문제 — 노드 2개 소유 허브는 2."""
     repo = PostgresHubRepository(sessionmaker(engine))
     second_node_id = uuid4()
@@ -550,7 +550,7 @@ def test_find_hubs_by_store_counts_owned_nodes(engine):
         )
 
     try:
-        hubs = repo.find_hubs_by_store(STORE_ID)
+        hubs = repo.find_all(store_id=STORE_ID)
     finally:
         with engine.begin() as conn:
             conn.execute(text("delete from nodes where id = :id"), {"id": str(second_node_id)})
@@ -786,19 +786,19 @@ def test_find_hub_counts_owned_nodes(engine):
     """B-c: 허브 단건 조회도 목록과 동일하게 node_count 실값 — '단건=0' 불일치 제거."""
     repo = PostgresHubRepository(sessionmaker(engine))
 
-    hub = repo.find_hub(STORE_ID, HUB_ID)
+    hub = repo.find(HUB_ID, store_id=STORE_ID)
 
     assert hub is not None
     assert hub.node_count == 1  # seed: SENSOR_NODE 1개 소유
 
 
-def test_upsert_hub_returns_node_count(engine):
+def test_announce_returns_node_count(engine):
     """B-c: 리포트 경유 upsert 응답에도 소속 노드 수가 채워진다."""
     repo = PostgresHubRepository(sessionmaker(engine))
     hub_mac = f"IT:{str(HUB_ID)[-8:]}"
 
-    hub = repo.upsert_hub(
-        hub_mac,
+    hub = repo.announce(
+        mac_address=hub_mac,
         name="IT 허브",
         firmware_version="1.0.0",
         status=DeviceStatus.ONLINE,
@@ -808,7 +808,7 @@ def test_upsert_hub_returns_node_count(engine):
     assert hub.node_count == 1
 
 
-def test_find_unregistered_hubs_counts_owned_nodes(engine):
+def test_find_all_unregistered_counts_owned_nodes(engine):
     """B-c: 미등록 허브 목록에도 node_count 실값 (노드는 등록 전에도 리포트한다)."""
     from uuid import uuid4 as _uuid4
 
@@ -840,7 +840,7 @@ def test_find_unregistered_hubs_counts_owned_nodes(engine):
         )
 
     try:
-        hubs = repo.find_unregistered_hubs()
+        hubs = repo.find_all(store_id=None)
     finally:
         with engine.begin() as conn:
             conn.execute(text("delete from nodes where id = :id"), {"id": str(unreg_node_id)})
@@ -848,3 +848,277 @@ def test_find_unregistered_hubs_counts_owned_nodes(engine):
 
     hub = next(h for h in hubs if h.id == unreg_hub_id)
     assert hub.node_count == 1
+
+
+# ---------------------------------------------------------------------------
+# Hub — U 슬롯과 원자 `release` (그물 3종 중 복원 충실도·락 행동)
+# ---------------------------------------------------------------------------
+
+
+def _stored_hub_row(engine, hub_id: UUID) -> dict:
+    """`hubs` 한 행을 어댑터를 안 거치고 통째로 읽는다.
+
+    `select *` 라 컬럼을 손으로 나열하지 않는다 — 마이그레이션이 컬럼을 더하면 그 컬럼도
+    자동으로 비교 대상에 들어온다(손으로 적은 목록은 새 컬럼을 영원히 못 본다).
+    """
+    with engine.connect() as conn:
+        row = conn.execute(text("select * from hubs where id = :id"), {"id": str(hub_id)}).mappings().one()
+    return dict(row)
+
+
+def test_hub_update_restores_the_locked_row_verbatim(engine):
+    """U 슬롯 (2)단계 — 복원이 **DB 저장값 그대로**인지 행동으로 잰다.
+
+    허브는 이 함정의 원본이다. 어댑터의 행→엔티티 변환이 표시용 `effective_status` 를
+    `status` 자리에 구우면, U 의 통짜 UPDATE 가 그 표시값을 **DB 에 굳힌다**. 설계문서
+    §H 가 Hub/Node 의 U 를 오늘까지 막아둔 이유가 그것이고, P1-c 가 복원(`to_hub`)과
+    표시(`to_displayed_hub`)를 가르면서 풀렸다.
+
+    잡는 방식: `status='ONLINE'` 인데 마지막 수신이 임계(900초)를 한참 넘긴 행을 심는다.
+    이 조합에서 표시 판정은 `OFFLINE` 이라 두 갈래의 답이 **갈린다**. 아무것도 안 바꾸는
+    mutate 로 U 를 한 바퀴 돌렸을 때 행이 한 컬럼도 안 움직이면 복원이 저장값 그대로였다는
+    뜻이다. 복원이 표시 갈래로 되돌아가면 `status` 가 `OFFLINE` 로 굳으며 즉시 빨개진다.
+
+    `updated_at` 만 비교에서 뺀다 — 그 컬럼은 엔티티 값이 아니라 어댑터가 찍는 DB 시계라
+    (`hubs.updated_at` 이 하트비트와 같은 시계여야 한다, 어댑터 (4) 주석) 무변경 mutate
+    로도 앞으로 간다. 빼는 대신 **실제로 앞으로 갔는지**를 아래에서 따로 단언한다 —
+    그냥 빼기만 하면 그 컬럼이 어느 시계인지가 다시 검사 밖으로 나간다.
+    """
+    repo = PostgresHubRepository(sessionmaker(engine))
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                update hubs
+                   set status = 'ONLINE',
+                       ip_address = '10.0.0.9',
+                       last_seen_at = now() - interval '2000 seconds'
+                 where id = :id
+                """
+            ),
+            {"id": str(HUB_ID)},
+        )
+    before = _stored_hub_row(engine, HUB_ID)
+    # 전제 확인 — 표시 갈래라면 여기서 OFFLINE 이 나온다(두 갈래의 답이 갈리는 행이다).
+    assert before["status"] == "ONLINE"
+
+    updated = repo.update(HUB_ID, lambda hub: None, store_id=STORE_ID)
+
+    after = _stored_hub_row(engine, HUB_ID)
+    assert {k: v for k, v in after.items() if k != "updated_at"} == {
+        k: v for k, v in before.items() if k != "updated_at"
+    }
+    # `updated_at` 은 DB 시계다 — 엔티티가 들고 온 값이 아니라 이 트랜잭션의 now() 다.
+    assert after["updated_at"] > before["updated_at"]
+    assert updated.updated_at == after["updated_at"]
+    # 반환 엔티티도 저장값을 들고 나온다(표시 강하가 응답에서만 일어나는 경우 차단).
+    assert updated.status is DeviceStatus.ONLINE
+    assert updated.ip_address == "10.0.0.9"
+
+
+def test_hub_update_wrong_store_scope_raises_404_and_touches_nothing(engine):
+    """경계 술어가 잠그는 SELECT 안에 있다 — 타 매장 갱신은 404 이고 행은 안 움직인다."""
+    repo = PostgresHubRepository(sessionmaker(engine))
+    before = _stored_hub_row(engine, HUB_ID)
+
+    with pytest.raises(AppException) as exc:
+        repo.update(
+            HUB_ID,
+            lambda hub: hub.rename("남의 매장이 바꾼 이름", now=datetime.now(timezone.utc)),
+            store_id=uuid4(),
+        )
+
+    assert exc.value.error_code is DeviceErrorCode.HUB_NOT_FOUND
+    assert _stored_hub_row(engine, HUB_ID) == before
+
+
+def test_hub_update_registration_arm_locks_the_unregistered_row(engine):
+    """U 의 `store_id=None` arm — "미등록인 것만 등록한다"가 락 술어로 들어갔다.
+
+    등록 뒤 같은 호출을 반복하면 그 술어가 0행이 되어 404 다. 전에는 매장 술어가 없는
+    `update_hub_store` 라 이미 등록된 허브도 조용히 덮어썼다(rowcount 미검사).
+    """
+    repo = PostgresHubRepository(sessionmaker(engine))
+    unreg_hub_id = uuid4()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into hubs (id, store_id, name, mac_address, firmware_version, status)
+                values (:id, null, :mac, :mac, '1.0.0', 'ONLINE')
+                """
+            ),
+            {"id": str(unreg_hub_id), "mac": f"IT:R:{str(unreg_hub_id)[-6:]}"},
+        )
+
+    try:
+        now = datetime.now(timezone.utc)
+        registered = repo.update(
+            unreg_hub_id,
+            lambda hub: hub.assign_to_store(STORE_ID, name="등록된 허브", now=now),
+            store_id=None,
+        )
+        assert registered.store_id == STORE_ID
+        assert registered.name == "등록된 허브"
+        # 소속과 이름이 **한 트랜잭션**으로 갔다 — 전에는 두 문장·두 트랜잭션이었다.
+        stored = _stored_hub_row(engine, unreg_hub_id)
+        assert stored["store_id"] == STORE_ID
+        assert stored["name"] == "등록된 허브"
+
+        with pytest.raises(AppException) as exc:
+            repo.update(
+                unreg_hub_id,
+                lambda hub: hub.assign_to_store(uuid4(), name="두 번째 매장", now=now),
+                store_id=None,
+            )
+        assert exc.value.error_code is DeviceErrorCode.HUB_NOT_FOUND
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("delete from hubs where id = :id"), {"id": str(unreg_hub_id)})
+
+
+def test_find_by_mac_address_returns_the_hub(engine):
+    """`find_by` — `uq_hubs_mac_address` 가 단건을 보장하는 자연키 조회."""
+    repo = PostgresHubRepository(sessionmaker(engine))
+
+    hub = repo.find_by(mac_address=f"IT:{str(HUB_ID)[-8:]}")
+
+    assert hub is not None
+    assert hub.id == HUB_ID
+    assert repo.find_by(mac_address="없는:맥:주소") is None
+
+
+def test_concurrent_hub_updates_do_not_lose_each_others_writes(engine):
+    """U 슬롯의 존재 이유 — read-modify-write 를 원자로 만든다(lost update 재현 방지).
+
+    (1)의 `SELECT … FOR UPDATE` 를 SQL 문자열로 어서션하면 "왜 락을 거는지"가 기록되지
+    않는다 — 구현을 다른 형태로 재구성하면 지켰는데 빨개지거나, 안 지켰는데 통과한다.
+    그래서 락의 **결과**를 잰다.
+
+    두 스레드가 서로 **다른 필드 집합**을 만진다(이름 / 수신 표시). FOR UPDATE 가 있으면
+    뒤 스레드가 앞 스레드의 커밋 결과를 읽고 그 위에 자기 것을 얹으므로 둘 다 남는다.
+    없으면 둘 다 옛 행을 읽고 각자 통짜로 되쓰므로 나중 커밋이 상대 필드를 되돌린다.
+
+    배리어는 콜백 안이 아니라 `update()` **호출 직전**에 있다 — 콜백 안에 두면 락에 막힌
+    스레드가 배리어에 영영 도달하지 못해 교착한다.
+    """
+    _HOLD = 0.5
+
+    repo = PostgresHubRepository(sessionmaker(engine))
+    with engine.begin() as conn:
+        conn.execute(
+            text("update hubs set status = 'OFFLINE', last_seen_at = null where id = :id"),
+            {"id": str(HUB_ID)},
+        )
+    start = threading.Barrier(2)
+    failures: list[BaseException] = []
+
+    def _worker(apply):
+        def _mutate(hub):
+            time.sleep(_HOLD)  # (2) 복원 ~ (4) UPDATE 사이를 벌려 경합 창을 연다
+            apply(hub)
+
+        def _run():
+            try:
+                start.wait(timeout=10)
+                repo.update(HUB_ID, _mutate, store_id=STORE_ID)
+            except BaseException as exc:  # noqa: BLE001 — 스레드에서 삼키면 초록으로 위장된다
+                failures.append(exc)
+
+        return threading.Thread(target=_run)
+
+    threads = [
+        _worker(lambda h: h.rename("HUB-X", now=datetime.now(timezone.utc))),
+        _worker(lambda h: h.mark_seen(now=datetime.now(timezone.utc))),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+        assert not thread.is_alive(), "PATCH 스레드가 안 끝났다 — 락 대기가 풀리지 않았을 수 있다"
+
+    assert failures == []
+    persisted = repo.find(HUB_ID, store_id=STORE_ID)
+    assert persisted.name == "HUB-X", "동시 갱신이 이름을 유실했다(lost update)"
+    assert persisted.status is DeviceStatus.ONLINE, "동시 갱신이 수신 표시를 유실했다(lost update)"
+    assert persisted.last_seen_at is not None
+
+
+def _pair_nodes_to_a_new_aircon(engine, aircon_repo) -> tuple[UUID, UUID, UUID]:
+    """허브 아래 노드 둘을 새 에어컨에 물리고, 안 물린 노드 하나를 더 만든다.
+
+    Returns: (aircon_id, ir_node_id, unpaired_node_id)
+    """
+    aircon_id = _create_aircon(aircon_repo)
+    ir_node_id, unpaired_node_id = uuid4(), uuid4()
+    with engine.begin() as conn:
+        for node_id, node_type in ((ir_node_id, "IR_NODE"), (unpaired_node_id, "SENSOR_NODE")):
+            conn.execute(
+                text(
+                    """
+                    insert into nodes (id, aircon_id, hub_id, mac_address, node_type, firmware_version, status)
+                    values (:id, null, :hub_id, :mac, :node_type, '1.0.0', 'ONLINE')
+                    """
+                ),
+                {
+                    "id": str(node_id),
+                    "hub_id": str(HUB_ID),
+                    "mac": f"IT:RL:{str(node_id)[-6:]}",
+                    "node_type": node_type,
+                },
+            )
+        # 시드 SENSOR_NODE 와 새 IR_NODE 둘만 페어링한다 — 셋째는 안 물린 채로 둔다.
+        conn.execute(
+            text("update nodes set aircon_id = :aircon_id where id in (:a, :b)"),
+            {"aircon_id": str(aircon_id), "a": str(SENSOR_NODE_ID), "b": str(ir_node_id)},
+        )
+    return aircon_id, ir_node_id, unpaired_node_id
+
+
+def _paired_node_ids(engine) -> set[UUID]:
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("select id from nodes where hub_id = :hub_id and aircon_id is not null"),
+            {"hub_id": str(HUB_ID)},
+        ).scalars()
+        return {UUID(str(r)) for r in rows}
+
+
+def test_release_returns_only_the_nodes_it_actually_unpaired(engine):
+    """원자 `release` — 반환 rowcount 가 그대로 HTTP 본문의 `unpaired_nodes` 다.
+
+    `aircon_id IS NOT NULL` 술어가 빠지면 이미 풀려 있던 노드까지 세어 응답 숫자가
+    조용히 틀려진다(허브에 노드 3개, 물린 것은 2개인 배치가 그 차이를 낸다).
+    """
+    hub_repo = PostgresHubRepository(sessionmaker(engine))
+    aircon_repo = PostgresAirconRepository(sessionmaker(engine))
+    _pair_nodes_to_a_new_aircon(engine, aircon_repo)
+    assert len(_paired_node_ids(engine)) == 2
+
+    unpaired = hub_repo.release(HUB_ID, store_id=STORE_ID)
+
+    assert unpaired == 2, "허브의 전체 노드 수(3)가 아니라 실제로 푼 수(2)여야 한다"
+    assert _paired_node_ids(engine) == set()
+    # 같은 트랜잭션에서 허브도 미등록 풀로 돌아갔다.
+    assert _stored_hub_row(engine, HUB_ID)["store_id"] is None
+    assert hub_repo.find(HUB_ID, store_id=STORE_ID) is None
+    assert [h.id for h in hub_repo.find_all(store_id=None) if h.id == HUB_ID] == [HUB_ID]
+
+
+def test_release_of_another_store_is_not_found_and_touches_nothing(engine):
+    """경계 술어가 잠그는 SELECT 안에 있다 — 타 매장 해제는 노드를 **한 개도** 안 푼다.
+
+    전에는 서비스가 `find_hub(store_id, hub_id)` 로 확인한 뒤 매장 술어 없는 두 문장을
+    다른 세션으로 불렀다. 그 창에서 소속이 바뀌면 남의 매장 노드가 풀렸다.
+    """
+    hub_repo = PostgresHubRepository(sessionmaker(engine))
+    aircon_repo = PostgresAirconRepository(sessionmaker(engine))
+    _pair_nodes_to_a_new_aircon(engine, aircon_repo)
+    before_paired = _paired_node_ids(engine)
+
+    with pytest.raises(AppException) as exc:
+        hub_repo.release(HUB_ID, store_id=uuid4())
+
+    assert exc.value.error_code is DeviceErrorCode.HUB_NOT_FOUND
+    assert _paired_node_ids(engine) == before_paired
+    assert _stored_hub_row(engine, HUB_ID)["store_id"] == STORE_ID

@@ -134,6 +134,33 @@ class TestRegistration:
         assert hub.store_id is None
 
 
+class TestRename:
+    """등록이 끝난 뒤 이름을 바꾸는 능력 — `assign_to_store` 가 못 지는 자리."""
+
+    def test_등록된_허브도_이름을_바꾼다(self):
+        # `assign_to_store` 는 등록된 허브를 거부하므로(위 테스트), 등록 후 이름 변경은
+        # 그 메서드로 못 한다. 저장소의 `update_hub_name` 이 U 슬롯으로 흡수되면서
+        # 그 능력이 여기로 옮겨왔다.
+        later = NOW + timedelta(minutes=1)
+        hub = _hub(store_id=uuid4(), name="옛 이름")
+        hub.rename("새 이름", now=later)
+        assert hub.name == "새 이름"
+        assert hub.updated_at == later
+
+    def test_소속을_건드리지_않는다(self):
+        store_id = uuid4()
+        hub = _hub(store_id=store_id)
+        hub.rename("새 이름", now=NOW + timedelta(minutes=1))
+        assert hub.store_id == store_id
+
+    def test_미등록_허브도_이름을_바꾼다(self):
+        # 등록 여부와 무관하다 — 구 `update_hub_name` 도 그랬다(능력 축소 금지).
+        hub = _hub()
+        hub.rename("새 이름", now=NOW)
+        assert hub.name == "새 이름"
+        assert hub.is_registered() is False
+
+
 class TestReportingDeviceContract:
     """`ReportingDevice` 는 자식 필드를 **이름으로 읽는다** — 그 계약이 지켜지나."""
 

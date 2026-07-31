@@ -1,6 +1,10 @@
 """허브 등록 유스케이스 모듈."""
 
+from datetime import datetime
+from typing import Callable
 from uuid import UUID
+
+from app.common.clock import utc_now
 from app.core.domain.services.device.hub_service import HubService
 from app.core.domain.models.device.hub import Hub
 
@@ -14,11 +18,26 @@ class RegisterHubUsecase:
         3. 허브의 store_id + name 업데이트 후 반환
     """
 
-    def __init__(self, hub_service: HubService):
+    def __init__(
+        self,
+        hub_service: HubService,
+        clock: Callable[[], datetime] = utc_now,
+    ):
+        # 시각은 usecase 가 읽어 도메인으로 내려보낸다(선례: CreateAirconUsecase ·
+        # UpdateAirconUsecase). 도메인 서비스·엔티티는 시계를 모르고 `now` 를 받기만
+        # 한다 — clock 이 두 레이어에 생기면 다음 엔티티가 어느 쪽을 베낄지 모른다.
+        #
+        # ⚠️ 이 값은 아직 `hubs.updated_at` 에 **닿지 않는다.** `Hub.assign_to_store` 가
+        # 요구하는 인자라 여기서 읽지만, 저장소 U 슬롯은 그 컬럼에 `now()`(DB 시계)를
+        # 찍는다 — 같은 컬럼을 하트비트(`announce`)가 DB 시계로 찍고 그 값이 DTO 없이
+        # wire 로 나가서, 한 컬럼이 두 시계로 갈리는 것을 막기 위해서다
+        # (`ports/repositories/hub_repository.py` 의 `announce`·`update` docstring).
+        # 앱 시계로 통일하는 판에서 이 주입이 실제로 저장까지 이어진다.
         self._hub_service = hub_service
+        self._clock = clock
 
     def execute(self, mac_address: str, store_id: UUID, name: str) -> Hub:
         # 검증(존재·미등록)과 배정을 한 도메인 호출로 위임 — 유스케이스는 규칙을 재현하지 않고
         # 도메인 서비스가 원자적으로 결정/반영하게 둔다(트랜잭션 경계·규칙이 한 곳에 모이도록).
         # 1~3. 허브 존재/미등록 검증 → 매장 배정
-        return self._hub_service.register(mac_address, store_id, name)
+        return self._hub_service.register(mac_address, store_id, name, now=self._clock())

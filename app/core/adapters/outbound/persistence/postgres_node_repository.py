@@ -93,7 +93,7 @@ class PostgresNodeRepository(NodeRepository):
         firmware_version: str,
         status: DeviceStatus,
     ) -> Node:
-        # upsert_hub와 동일 — 상태 전이(리포트 수신 = ONLINE)는 도메인이 결정하고,
+        # 허브 announce와 동일 — 상태 전이(리포트 수신 = ONLINE)는 도메인이 결정하고,
         # 저장소는 넘겨받은 status를 반영만 한다(리터럴 'ONLINE' 매장 제거).
         nodes = NodeRow.__table__
         stmt = pg_insert(nodes).values(
@@ -197,16 +197,3 @@ class PostgresNodeRepository(NodeRepository):
             )
         # 표시 변환 — 이 목록이 DTO 없이 그대로 응답 본문이 된다.
         return [self._displayed_node(r) for r in rows]
-
-    def clear_nodes_aircon_by_hub(self, hub_id: UUID) -> int:
-        nodes = NodeRow.__table__
-        with write_tx(self.session_factory) as session:
-            result = session.execute(
-                update(nodes)
-                .where(
-                    nodes.c.hub_id == hub_id,
-                    nodes.c.aircon_id.isnot(None),
-                )
-                .values(aircon_id=None, updated_at=func.now())
-            )
-        return result.rowcount

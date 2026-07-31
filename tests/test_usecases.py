@@ -9,6 +9,7 @@ from uuid import uuid4
 from decimal import Decimal
 
 from app.common.error import AppException, DeviceErrorCode
+from app.core.domain.models.device.enums.device_status import DeviceStatus
 from tests.conftest import make_hub, make_node, make_aircon
 
 
@@ -432,14 +433,19 @@ class TestHubStatusUsecase:
         self,
         hub_status_usecase,
         fake_command_service,
-        fake_repo,
+        fake_hub_repo,
     ):
         """회귀: UUID(hub_id)를 raw로 넘기던 버그 방지.
 
         허브는 자기 MAC 토픽만 구독하므로 UUID로 발행하면 명령이 유실된다.
         UUID를 넘겨도 발행 대상 hub_id는 반드시 MAC으로 해석돼야 한다.
         """
-        hub = fake_repo.upsert_hub("AA:BB:CC:DD:EE:00", "테스트 허브", "1.0.0")
+        hub = fake_hub_repo.announce(
+            mac_address="AA:BB:CC:DD:EE:00",
+            name="테스트 허브",
+            firmware_version="1.0.0",
+            status=DeviceStatus.ONLINE,
+        )
 
         await hub_status_usecase.execute(str(hub.id))
 
@@ -467,14 +473,19 @@ class TestTestUsecase:
         self,
         test_usecase,
         fake_command_service,
-        fake_repo,
+        fake_hub_repo,
     ):
         """회귀: UUID(hub_id)를 raw로 넘기던 버그 방지.
 
         허브는 자기 MAC 토픽만 구독하므로 UUID로 발행하면 명령이 유실된다.
         UUID를 넘겨도 발행 대상 hub_id는 반드시 MAC으로 해석돼야 한다.
         """
-        hub = fake_repo.upsert_hub("AA:BB:CC:DD:EE:00", "테스트 허브", "1.0.0")
+        hub = fake_hub_repo.announce(
+            mac_address="AA:BB:CC:DD:EE:00",
+            name="테스트 허브",
+            firmware_version="1.0.0",
+            status=DeviceStatus.ONLINE,
+        )
 
         await test_usecase.execute(str(hub.id), "AA:BB:CC:DD:EE:01")
 

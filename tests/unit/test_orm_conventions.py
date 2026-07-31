@@ -11,8 +11,8 @@ C-1e가 저장소 4갈래의 raw SQL을 전부 SQLAlchemy Core/ORM 표현으로 
 파일 아래쪽은 정본 CRUD 슬롯이 스키마와 어긋나지 않게 잡는 래칫들이다 — 컬럼 드리프트
 (`_CANON_CRUD_ADAPTERS` 등록부 + C/U 슬롯의 `.values(...)` 대조)와, `find_by` 슬롯이
 실제 UNIQUE 제약에 뒷받침되는지(`test_find_by_slot_keys_match_a_full_unique_constraint`).
-후자는 오늘 검사 대상이 0개인 **빈 래칫**이다 — 첫 `find_by` 가 생기는 순간 자동으로
-검사되며, 0이라는 사실 자체도 `test_find_by_slot_inventory_is_registered` 가 단언한다.
+후자는 2026-07-31 Hub 전환에서 **처음 발동했다** — `find_by(mac_address=)` 가 첫 점유자다.
+재고 수(`_EXPECTED_FIND_BY_*`)는 `test_find_by_slot_inventory_is_registered` 가 단언한다.
 """
 
 from __future__ import annotations
@@ -26,9 +26,10 @@ import pytest
 from sqlalchemy import Index, MetaData, Table, UniqueConstraint
 
 from app.core.adapters.outbound.persistence.orm.base import Base
-from app.core.adapters.outbound.persistence.orm.device import AirconRow
+from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow
 from app.core.adapters.outbound.persistence.orm.work_order import WorkOrderRow
 from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.ops.work_order import WorkOrder
 
 APP_ROOT = Path(__file__).resolve().parents[2] / "app"
@@ -373,10 +374,11 @@ def test_engine_allowed_repositories_still_accept_engine() -> None:
 # ----------------------------------------------------------------------------
 
 # 정본 CRUD 어댑터 등록부:
-#   (persistence/ 파일 stem, 저장 테이블, 복원 대상 엔티티, **연 `.values()` 슬롯**).
+#   (persistence/ 파일 stem, 저장 테이블, 복원 대상 엔티티, **연 `.values()` 슬롯**,
+#    **저장 컬럼이 아닌 파생 필드**).
 #
-# 엔티티가 저장 행에서 복원되는 어댑터는 전부 여기 한 줄씩 들어온다. 나머지 8개는 각자
-# 그 자리가 생길 때 추가된다(설계문서 §H 가 Hub/Node 를 아직 막아두고 있다). 새 줄을
+# 엔티티가 저장 행에서 복원되는 어댑터는 전부 여기 한 줄씩 들어온다. 나머지 7개는 각자
+# 그 자리가 생길 때 추가된다(설계문서 §H 가 Node 를 아직 막아두고 있다). 새 줄을
 # 더하는 것 말고 이 아래 테스트를 고칠 일은 없어야 한다 — 그러라고 등록부로 뺐다.
 #
 # 네 번째 칸은 **그 어댑터가 연 C/U 슬롯**이다. 등록의 값은 두 갈래고 조건이 다르다:
@@ -388,26 +390,42 @@ def test_engine_allowed_repositories_still_accept_engine() -> None:
 # `close`)이고, `close` 의 UPDATE 는 통짜가 아니라 전이 3컬럼만 찍는다(그래서 통짜 래칫의
 # 대상이 아니다). 그래도 `close` 가 잠근 행을 `WorkOrder(**row)` 로 복원하므로 1:1 은
 # 필요하다: pydantic 기본이 `extra='ignore'` 라 컬럼이 하나 늘면 **예외 없이** 조용히
-# 버려진다. 빈 집합은 "빠뜨렸다"가 아니라 "안 열었다"는 선언이며,
+# 버려진다. Hub 는 C 를 안 연다 — 생성 경로가 원자 `announce`(upsert) 하나뿐이다.
+# 빈 집합은 "빠뜨렸다"가 아니라 "안 열었다"는 선언이며,
 # test_canon_crud_slot_declarations_match_the_adapter 가 그 선언을 실물과 맞댄다.
-_CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str]]] = [
-    ("postgres_aircon_repository", AirconRow.__table__, Aircon, frozenset({"create", "update"})),
-    ("postgres_work_order_repository", WorkOrderRow.__table__, WorkOrder, frozenset()),
+#
+# 다섯 번째 칸은 **저장 컬럼이 아닌 파생 필드**다. 오늘 유일한 점유자는 `Hub.node_count`
+# — `hubs` 에 그런 컬럼은 없고, 조회가 상관 서브쿼리(`select count(*) from nodes …`)로
+# 채워 응답에 싣는 계산값이다. 이걸 선언 없이 두면 1:1 이 영영 안 맞아 Hub 를 등록부에서
+# 빼게 되고(= 래칫 밖으로 도망), 반대로 아무 이름이나 여기 적으면 진짜 드리프트를 숨길 수
+# 있다. 그래서 아래 1:1 테스트가 이 칸 자체도 검사한다 — 엔티티에 없는 이름이거나
+# **실제로 컬럼이 있는 이름**이면 그 자리에서 빨개진다. 파생 필드는 `.values()` 에 절대
+# 오면 안 되는데, `.values()` 대조가 "컬럼 집합과 정확히 일치"라 자동으로 막힌다.
+_CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str]]] = [
+    ("postgres_aircon_repository", AirconRow.__table__, Aircon, frozenset({"create", "update"}), frozenset()),
+    ("postgres_hub_repository", HubRow.__table__, Hub, frozenset({"update"}), frozenset({"node_count"})),
+    ("postgres_work_order_repository", WorkOrderRow.__table__, WorkOrder, frozenset(), frozenset()),
 ]
 
-_CANON_CRUD_IDS = [module for module, _table, _entity, _slots in _CANON_CRUD_ADAPTERS]
+_CANON_CRUD_IDS = [module for module, _table, _entity, _slots, _derived in _CANON_CRUD_ADAPTERS]
 
 
 def _adapters_with_slot(slot: str) -> list[tuple[str, Table, type]]:
     """그 `.values()` 슬롯을 연 어댑터만. 안 연 어댑터는 잴 문장 자체가 없다."""
-    return [(module, table, entity) for module, table, entity, slots in _CANON_CRUD_ADAPTERS if slot in slots]
+    return [
+        (module, table, entity)
+        for module, table, entity, slots, _derived in _CANON_CRUD_ADAPTERS
+        if slot in slots
+    ]
 
 
 _CANON_CREATE_ADAPTERS = _adapters_with_slot("create")
 _CANON_CREATE_IDS = [module for module, _table, _entity in _CANON_CREATE_ADAPTERS]
 _CANON_UPDATE_ADAPTERS = _adapters_with_slot("update")
 _CANON_UPDATE_IDS = [module for module, _table, _entity in _CANON_UPDATE_ADAPTERS]
-_CANON_1TO1_ADAPTERS = [(module, table, entity) for module, table, entity, _slots in _CANON_CRUD_ADAPTERS]
+_CANON_1TO1_ADAPTERS = [
+    (module, table, entity, derived) for module, table, entity, _slots, derived in _CANON_CRUD_ADAPTERS
+]
 
 
 def _sole_values_call_keys(module_stem: str, method: str) -> set[str]:
@@ -448,9 +466,11 @@ def _sole_values_call_keys(module_stem: str, method: str) -> set[str]:
     return {kw.arg for kw in call.keywords if kw.arg is not None}
 
 
-@pytest.mark.parametrize(("module_stem", "table", "entity"), _CANON_1TO1_ADAPTERS, ids=_CANON_CRUD_IDS)
-def test_stored_columns_and_entity_fields_are_one_to_one(module_stem, table, entity) -> None:
-    """저장 테이블 컬럼 집합 == 엔티티 필드 집합.
+@pytest.mark.parametrize(
+    ("module_stem", "table", "entity", "derived"), _CANON_1TO1_ADAPTERS, ids=_CANON_CRUD_IDS
+)
+def test_stored_columns_and_entity_fields_are_one_to_one(module_stem, table, entity, derived) -> None:
+    """저장 테이블 컬럼 집합 == (엔티티 필드 집합 − 선언된 파생 필드).
 
     U 슬롯이 "잠근 행 → 엔티티 복원 → mutate → 통짜 UPDATE" 라서, 이 1:1 이 U 의 안전
     조건이다. 엔티티에 없는 컬럼이 생기면 그 컬럼은 복원에도 저장에도 못 들어간다 —
@@ -459,13 +479,26 @@ def test_stored_columns_and_entity_fields_are_one_to_one(module_stem, table, ent
 
     이 등식은 U 를 열기 전에 사람이 세어보고 산문으로 적어둔 것이었다(어댑터 (4) 주석).
     산문은 마이그레이션이 컬럼을 더할 때 같이 안 바뀐다 — 그래서 여기로 옮긴다.
+
+    **파생 필드는 등록부 다섯 번째 칸에 이름으로 적어야 뺀다**(`Hub.node_count`). 그 칸
+    자체도 두 방향으로 검사한다: 엔티티에 없는 이름을 적으면(낡은 선언) 빨개지고,
+    **실제로 컬럼이 있는 이름**을 적으면(진짜 드리프트를 파생으로 위장) 빨개진다.
     """
     columns = set(table.columns.keys())
     fields = set(entity.model_fields)
-    assert columns == fields, (
+
+    stale = sorted(derived - fields)
+    assert stale == [], f"{module_stem}: 파생 필드로 선언됐는데 엔티티에 없는 이름이다(낡은 선언): {stale}"
+    disguised = sorted(derived & columns)
+    assert disguised == [], (
+        f"{module_stem}: 파생이라고 선언된 이름이 실제 저장 컬럼이다 — 그 이름은 통짜 "
+        f"UPDATE 대상이라 여기서 빼면 드리프트가 숨는다: {disguised}"
+    )
+
+    assert columns == fields - derived, (
         f"{module_stem}: 저장 컬럼과 엔티티 필드가 어긋난다 — U 슬롯의 통짜 UPDATE 전제가 깨졌다\n"
         f"컬럼에만 있음(엔티티에 없음): {sorted(columns - fields)}\n"
-        f"엔티티에만 있음(컬럼 없음): {sorted(fields - columns)}"
+        f"엔티티에만 있음(컬럼 없음, 파생 선언도 없음): {sorted(fields - derived - columns)}"
     )
 
 
@@ -530,7 +563,7 @@ def test_canon_crud_slot_declarations_match_the_adapter() -> None:
     즉 "그 어댑터가 무슨 슬롯을 여는가"를 사람 기억이 아니라 AST 에서 읽어 맞댄다.
     """
     mismatches: list[str] = []
-    for module_stem, _table, _entity, slots in _CANON_CRUD_ADAPTERS:
+    for module_stem, _table, _entity, slots, _derived in _CANON_CRUD_ADAPTERS:
         path = PERSISTENCE_ROOT / f"{module_stem}.py"
         tree = ast.parse(path.read_text(), filename=str(path))
         defined = {
@@ -690,7 +723,8 @@ def _find_by_def_violations(paths: list[Path]) -> tuple[list[str], int]:
             module_stem = path.stem
 
             table = next(
-                (t for stem, t, _entity, _slots in _CANON_CRUD_ADAPTERS if stem == module_stem), None
+                (t for stem, t, _entity, _slots, _derived in _CANON_CRUD_ADAPTERS if stem == module_stem),
+                None,
             )
             if table is None:
                 violations.append(
@@ -769,16 +803,24 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
     return violations, seen
 
 
-# 오늘 이 레포의 `find_by` 슬롯 구현 수 = 0. 파일럿(Aircon)에서 열지 않았다 —
-# `uq_aircons_store_id_name` 이 진짜 자연키지만 호출자가 0이라서다
-# (`ports/repositories/aircon_repository.py` 모듈 docstring 참조).
+# 오늘 이 레포의 `find_by` 슬롯 재고 — **정의 1개 · 호출부 2개**.
 #
-# **빈 래칫이지만 무장해 둔다.** 첫 `find_by` 가 생기는 순간 아래 두 테스트가 자동으로
-# 그 키 집합을 스키마와 맞댄다 — 그때 이 수를 올리는 것이 "유니크 근거를 확인했다"는
-# 서명이다. 이 상수가 없으면 스캐너가 깨져 아무것도 못 찾게 된 날에도 위반 0으로 초록이
-# 나온다(검사 대상 0을 통과로 위장하지 않기 위한 장치).
-_EXPECTED_FIND_BY_DEFS = 0
-_EXPECTED_FIND_BY_CALLS = 0
+#   정의  postgres_hub_repository.find_by(*, mac_address)
+#   호출  hub_service.register / device_registration_service.upsert_node
+#
+# **이 수를 올리는 행위가 "유니크 근거를 확인했다"는 서명이다.** 근거:
+# `uq_hubs_mac_address` 는 `postgresql_where` 가 없는 **전면 유니크**이고
+# `hubs.mac_address` 는 NOT NULL 이라(orm/device.py) `where mac_address = :mac` 이
+# 최대 1행을 보장한다. 조건부 유니크 8개(아래 `_CONDITIONAL_UNIQUE_INDEXES`)는 애초에
+# 후보에서 빠져 있어 이 자리에 못 온다.
+#
+# 파일럿(Aircon)은 `find_by` 를 열지 않았다 — `uq_aircons_store_id_name` 이 진짜
+# 자연키지만 호출자가 0이라서다(`ports/repositories/aircon_repository.py` docstring).
+#
+# 이 상수가 없으면 스캐너가 깨져 아무것도 못 찾게 된 날에도 위반 0으로 초록이 나온다
+# (검사 대상 0을 통과로 위장하지 않기 위한 장치).
+_EXPECTED_FIND_BY_DEFS = 1
+_EXPECTED_FIND_BY_CALLS = 2
 
 
 def test_find_by_slot_keys_match_a_full_unique_constraint() -> None:
@@ -816,10 +858,11 @@ def test_find_by_slot_keys_match_a_full_unique_constraint() -> None:
 def test_find_by_slot_inventory_is_registered() -> None:
     """지금 검사 대상이 몇 개인지를 **명시적으로** 못박는다(0 을 통과로 위장하지 않기).
 
-    오늘은 정의 0개·호출부 0개다. 위 테스트만 있으면 그 초록이 "전부 유니크 근거가 있다"인지
-    "볼 게 아예 없다"인지 구별되지 않고, 스캐너가 깨져 아무것도 못 찾게 된 날에도 똑같이
-    초록이 나온다. 그래서 skip 이 아니라 **수를 단언**한다 — 첫 `find_by` 가 생기면 여기서
-    빨개지고, 그 수를 올리는 행위가 "유니크 근거를 확인했다"는 서명이 된다.
+    오늘은 정의 1개·호출부 2개다(Hub 의 `find_by(mac_address=)`). 위 테스트만 있으면 그
+    초록이 "전부 유니크 근거가 있다"인지 "볼 게 아예 없다"인지 구별되지 않고, 스캐너가
+    깨져 아무것도 못 찾게 된 날에도 똑같이 초록이 나온다. 그래서 skip 이 아니라 **수를
+    단언**한다 — 새 `find_by` 가 생기면 여기서 빨개지고, 그 수를 올리는 행위가 "유니크
+    근거를 확인했다"는 서명이 된다.
     """
     metadata = _orm_metadata()
     _, def_count = _find_by_def_violations(_persistence_files_excluding_orm())
@@ -858,10 +901,11 @@ _CONDITIONAL_UNIQUE_INDEXES: frozenset[str] = frozenset(
 
 
 def test_conditional_unique_constraints_are_not_find_by_candidates() -> None:
-    """조건부 유니크가 후보에서 실제로 빠지는지 — 검사 대상 0인 동안 판정기가 살아있음을 증명한다.
+    """조건부 유니크가 후보에서 실제로 빠지는지 — 판정기 자체를 스키마에 직접 먹여 증명한다.
 
-    `find_by` 구현이 0개인 지금, 위 두 테스트는 "판정 규칙이 옳게 도는지"를 보여주지 못한다.
-    이 테스트가 그 자리를 메운다 — 판정기(`_unique_key_sets`)를 실제 스키마에 직접 먹여
+    오늘 `find_by` 점유자는 무조건 유니크 하나(`uq_hubs_mac_address`)뿐이라, 위 두 테스트는
+    "조건부를 걸러내는가"를 보여주지 못한다. 이 테스트가 그 자리를 메운다 —
+    판정기(`_unique_key_sets`)를 실제 스키마에 직접 먹여
     ① 진짜 자연키는 후보에 있고 ② 조건부 유니크는 후보에 없다는 것을 확인한다. 판정기가
     조건부를 걸러내지 못하게 되면 (예: `postgresql_where` 검사를 빼면) 여기서 즉시 빨개진다.
 

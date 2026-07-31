@@ -1,0 +1,158 @@
+"""Hub 정본 CRUD 슬롯의 **시그니처 자체**를 계약으로 재는 래칫.
+
+CI 에 정적 타입체커가 없다(dev 의존성 = pytest·pytest-asyncio·import-linter·ruff).
+그래서 `store_id: UUID | AnyStore` 는 문서일 뿐이고, fail-open 을 실제로 막는 것은
+**키워드 전용 + 기본값 부재 → 런타임 TypeError** 다.
+
+거울: tests/unit/test_aircon_repository_contract.py (파일럿이 만든 자리).
+Hub 에만 있는 항목이 둘 — `find_by` 슬롯의 첫 등장과, `find_all`/`update` 가 지는
+`None`(= `store_id IS NULL`) arm 이다.
+"""
+
+import inspect
+from uuid import uuid4
+
+import pytest
+
+from app.core.adapters.outbound.persistence.postgres_hub_repository import PostgresHubRepository
+from app.core.ports.repositories.hub_repository import HubRepository
+from app.core.ports.repositories.store_scope import ANY_STORE
+from tests.conftest import FakeDeviceRepository, FakeHubRepository, make_hub
+
+
+def _fake() -> FakeHubRepository:
+    return FakeHubRepository(FakeDeviceRepository())
+
+
+class TestStoreScopeIsNotFailOpen:
+    """`store_id` 에 기본값을 주면 `find(id)` 가 조용히 전역 조회가 된다."""
+
+    @pytest.mark.parametrize("owner", [HubRepository, PostgresHubRepository])
+    @pytest.mark.parametrize("slot", ["find", "find_all", "update", "release"])
+    def test_scope_is_keyword_only_and_has_no_default(self, owner, slot):
+        param = inspect.signature(getattr(owner, slot)).parameters["store_id"]
+        assert param.default is inspect.Parameter.empty, (
+            f"{slot}: store_id 에 기본값을 주면 fail-closed 가 fail-open 으로 뒤집힌다"
+        )
+        assert param.kind is inspect.Parameter.KEYWORD_ONLY, (
+            f"{slot}: 위치인자로 두면 순서를 헷갈려 hub_id 자리에 store_id 가 들어간다"
+        )
+
+    @pytest.mark.parametrize("slot", ["update", "release"])
+    def test_writes_do_not_accept_any_store(self, slot):
+        """쓰기에는 `AnyStore` arm 이 없다 — 경계 없는 갱신·해제를 필요로 하는 호출자가 0건이다."""
+        annotation = inspect.signature(getattr(HubRepository, slot)).parameters["store_id"].annotation
+        assert "AnyStore" not in str(annotation)
+
+    def test_update_keeps_the_unregistered_arm(self):
+        """U 의 `None` arm 은 살아 있어야 한다 — 등록이 그 arm 을 탄다.
+
+        `store_id IS NULL` 을 락 술어로 잡는 것이 "미등록인 것만 등록한다"의 구현이다.
+        이 arm 이 사라지면 등록이 무경계 갱신으로 되돌아간다.
+        """
+        annotation = str(inspect.signature(HubRepository.update).parameters["store_id"].annotation)
+        assert "None" in annotation
+
+    def test_calling_find_without_a_scope_is_a_runtime_error(self):
+        """전역 조회를 하려면 `ANY_STORE` 를 **말해야** 한다 — 생략은 못 한다."""
+        with pytest.raises(TypeError):
+            _fake().find(uuid4())
+
+    def test_calling_find_all_without_a_scope_is_a_runtime_error(self):
+        with pytest.raises(TypeError):
+            _fake().find_all()
+
+    def test_calling_release_without_a_scope_is_a_runtime_error(self):
+        with pytest.raises(TypeError):
+            _fake().release(uuid4())
+
+
+class TestFindAllArmsHaveDistinctMeanings:
+    """`None` 은 `IS NULL`(미등록)이고 `ANY_STORE` 는 전역이다 — 뜻이 갈리면 조용히 틀린다."""
+
+    def test_none_means_is_null_not_everything(self):
+        repo = _fake()
+        registered = make_hub(store_id=uuid4(), mac_address="AA:BB:CC:DD:EE:01")
+        unregistered = make_hub(store_id=None, mac_address="AA:BB:CC:DD:EE:02")
+        repo.hubs[registered.id] = registered
+        repo.hubs[unregistered.id] = unregistered
+
+        assert [h.id for h in repo.find_all(store_id=None)] == [unregistered.id]
+        assert {h.id for h in repo.find_all(store_id=ANY_STORE)} == {registered.id, unregistered.id}
+
+
+class TestSlotsWithNoOccupantAreNotDeclared:
+    """점유자 0인 슬롯은 다음 사람이 집어드는 함정이다 — 선언하지 않는다."""
+
+    @pytest.mark.parametrize("slot", ["create", "delete"])
+    def test_empty_slot_is_absent(self, slot):
+        assert not hasattr(HubRepository, slot), (
+            f"`{slot}` 은 이번 판에서 점유자가 0이다. 완결성을 이유로 만들지 말 것(설계문서 배치표 2). "
+            "허브 행의 유일한 생성 경로는 원자 `announce` 이고, 삭제 경로는 아예 없다."
+        )
+
+
+class TestAdapterActuallyImplementsEverySlot:
+    """Protocol 명시 상속(`class PostgresHubRepository(HubRepository)`)의 함정.
+
+    포트에서 이름을 바꾸고 어댑터에서 안 바꾸면 **상속된 `...` 본문이 None 을 조용히
+    반환**하며 isinstance 검사도 통과한다. 그래서 "자기 클래스가 직접 정의했나"를 잰다.
+    """
+
+    @pytest.mark.parametrize("slot", ["announce", "release", "find", "find_by", "find_all", "update"])
+    def test_slot_is_defined_by_the_adapter_itself(self, slot):
+        assert slot in PostgresHubRepository.__dict__, (
+            f"`{slot}` 이 포트에서 상속만 되고 있다 — 호출하면 None 이 조용히 돌아온다"
+        )
+
+    def test_old_names_are_gone_everywhere(self):
+        for stale in (
+            "upsert_hub",
+            "find_hub",
+            "find_hub_by_mac",
+            "find_hub_by_id",
+            "find_hubs_by_store",
+            "find_unregistered_hubs",
+            # 원자 `release` 가 흡수했다. 남겨두면 매장 술어 없는 해제 경로가 산다.
+            "update_hub_store",
+            "update_hub_name",
+        ):
+            assert not hasattr(HubRepository, stale)
+            assert not hasattr(PostgresHubRepository, stale)
+            assert not hasattr(FakeHubRepository, stale)
+
+    def test_child_unpair_statement_left_the_node_port(self):
+        """`clear_nodes_aircon_by_hub` 는 `release` 안으로 통째로 들어갔다.
+
+        남겨두면 "허브 노드 해제"가 두 벌이 되고, 그중 하나는 hubs 소속 해제와 다른
+        트랜잭션이라 이 판이 없애려던 창을 그대로 다시 연다.
+        """
+        from app.core.adapters.outbound.persistence.postgres_node_repository import (
+            PostgresNodeRepository,
+        )
+        from app.core.ports.repositories.node_repository import NodeRepository
+
+        assert not hasattr(NodeRepository, "clear_nodes_aircon_by_hub")
+        assert not hasattr(PostgresNodeRepository, "clear_nodes_aircon_by_hub")
+
+    def test_fake_satisfies_the_port(self):
+        assert isinstance(_fake(), HubRepository)
+
+
+class TestFakeUpdateRollsBackOnCallbackFailure:
+    """콜백이 예외를 내면 저장소가 안 더러워진다 — 실 어댑터의 롤백을 fake 도 흉내낸다."""
+
+    def test_failed_mutate_leaves_the_stored_entity_untouched(self):
+        repo = _fake()
+        store_id = uuid4()
+        hub = make_hub(store_id=store_id, name="옛 이름")
+        repo.hubs[hub.id] = hub
+
+        def _boom(h):
+            h.rename("바뀐이름", now=h.updated_at)
+            raise RuntimeError("콜백 중간 실패")
+
+        with pytest.raises(RuntimeError):
+            repo.update(hub.id, _boom, store_id=store_id)
+
+        assert repo.hubs[hub.id].name == "옛 이름"

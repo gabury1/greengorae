@@ -29,15 +29,18 @@ from app.core.domain.services.device.node_config_service import NodeConfigServic
 # ---------------------------------------------------------------------------
 
 
-class FakeDeviceRepository(AirconRepository, HubRepository, NodeRepository):
-    """정본 포트 셋(+ DeviceQueries)을 한 클래스가 겸한다.
+class FakeDeviceRepository(AirconRepository, NodeRepository):
+    """Aircon·Node 정본 포트(+ DeviceQueries)를 한 클래스가 겸하고, 세 엔티티의 **상태**를 든다.
 
-    정본 포트가 엔티티별로 갈렸지만 fake 는 쪼개지 않는다 — 7개 테스트 파일이
-    `.hubs`/`.nodes`/`.aircons`/`._hub_mac_index` 내부 dict 를 직접 조작하고 있어,
-    셋으로 나누면 검증 내용과 무관한 본문 수정이 대량 발생한다. 한 인스턴스를 여러
-    생성자 인자에 꽂으면 픽스처 배선만 바뀌고 테스트 본문은 그대로다. 이 fake 는
-    이미 DeviceQueries 3메서드까지 겸하고 있어 "한 fake 가 여러 포트를 만족한다"는
-    선례가 서 있다(오리타이핑, isinstance 검사 없음).
+    Hub 갈래만 `FakeHubRepository` 로 갈렸다(아래). 다른 이유가 아니라 **슬롯 이름이
+    부딪히기 때문**이다 — Aircon 도 Hub 도 `find`/`update` 를 열어서, 한 클래스가 둘
+    다 지려면 한쪽 슬롯이 이름을 잃는다. 그게 바로 정본 포트를 엔티티별로 가른 이유고
+    (설계문서: "세 엔티티가 한 클래스에 있으면 슬롯화 자체가 성립하지 않는다") fake 도
+    같은 벽을 만난다. Node 는 아직 슬롯 이름을 안 써서(`find_node` 등) 여기 남아 있다.
+
+    **상태는 여전히 이 클래스 하나가 든다.** `FakeHubRepository` 는 같은 dict 를
+    참조만 하므로 `fake_repo.hubs[...] = hub` 로 심고 hub 포트로 읽는 기존 테스트
+    본문이 그대로 돈다 — 픽스처 배선만 바뀐다.
     """
 
     def __init__(self):
@@ -46,38 +49,7 @@ class FakeDeviceRepository(AirconRepository, HubRepository, NodeRepository):
         self.aircons: dict[UUID, Aircon] = {}
         self._hub_mac_index: dict[str, UUID] = {}
 
-    # -- Hub --
-
-    def upsert_hub(
-        self,
-        mac_address: str,
-        name: str,
-        firmware_version: str,
-        status=DeviceStatus.ONLINE,
-    ) -> Hub:
-        now = datetime.now(timezone.utc)
-        if mac_address in self._hub_mac_index:
-            hub_id = self._hub_mac_index[mac_address]
-            hub = self.hubs[hub_id]
-            # 저장소는 도메인이 결정한 status를 반영만 한다(실 repo와 동형).
-            hub = hub.model_copy(update={"status": status, "last_seen_at": now, "updated_at": now})
-            self.hubs[hub_id] = hub
-            return hub
-        hub_id = uuid4()
-        hub = Hub(
-            id=hub_id,
-            store_id=None,
-            name=name,
-            mac_address=mac_address,
-            firmware_version=firmware_version,
-            status=status,
-            last_seen_at=now,
-            created_at=now,
-            updated_at=now,
-        )
-        self.hubs[hub_id] = hub
-        self._hub_mac_index[mac_address] = hub_id
-        return hub
+    # -- Node --
 
     def upsert_node(
         self,
@@ -119,57 +91,12 @@ class FakeDeviceRepository(AirconRepository, HubRepository, NodeRepository):
         self.nodes[node_id] = node
         return node
 
-    def find_hub(self, store_id: UUID, hub_id: UUID) -> Optional[Hub]:
-        hub = self.hubs.get(hub_id)
-        if hub and hub.store_id == store_id:
-            return hub
-        return None
-
-    def find_hub_by_mac(self, mac_address: str) -> Optional[Hub]:
-        hub_id = self._hub_mac_index.get(mac_address)
-        if hub_id is None:
-            return None
-        return self.hubs.get(hub_id)
-
-    def find_hub_by_id(self, hub_id: UUID) -> Optional[Hub]:
-        return self.hubs.get(hub_id)
-
-    def find_hubs_by_store(self, store_id: UUID) -> list[Hub]:
-        return [h for h in self.hubs.values() if h.store_id == store_id]
-
     def find_hub_with_nodes(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodesView]:
-        hub = self.find_hub(store_id, hub_id)
-        if hub is None:
+        hub = self.hubs.get(hub_id)
+        if hub is None or hub.store_id != store_id:
             return None
         nodes = [n for n in self.nodes.values() if n.hub_id == hub_id]
         return HubWithNodesView(hub=hub, nodes=nodes)
-
-    def update_hub_store(self, hub_id: UUID, store_id: Optional[UUID]) -> None:
-        hub = self.hubs.get(hub_id)
-        if hub:
-            self.hubs[hub_id] = hub.model_copy(
-                update={"store_id": store_id, "updated_at": datetime.now(timezone.utc)}
-            )
-
-    def update_hub_name(self, hub_id: UUID, name: str) -> None:
-        hub = self.hubs.get(hub_id)
-        if hub:
-            self.hubs[hub_id] = hub.model_copy(
-                update={"name": name, "updated_at": datetime.now(timezone.utc)}
-            )
-
-    def find_unregistered_hubs(self) -> list[Hub]:
-        return [h for h in self.hubs.values() if h.store_id is None]
-
-    def clear_nodes_aircon_by_hub(self, hub_id: UUID) -> int:
-        count = 0
-        for node_id, node in self.nodes.items():
-            if node.hub_id == hub_id and node.aircon_id is not None:
-                self.nodes[node_id] = node.model_copy(
-                    update={"aircon_id": None, "updated_at": datetime.now(timezone.utc)}
-                )
-                count += 1
-        return count
 
     # -- Aircon --
 
@@ -289,6 +216,131 @@ class FakeDeviceRepository(AirconRepository, HubRepository, NodeRepository):
 
 
 # ---------------------------------------------------------------------------
+# FakeHubRepository
+# ---------------------------------------------------------------------------
+
+
+class FakeHubRepository(HubRepository):
+    """Hub 정본 슬롯 + 원자 둘. **상태는 FakeDeviceRepository 와 같은 dict 를 공유한다.**
+
+    `.hubs`/`.nodes`/`._hub_mac_index` 를 복사하지 않고 참조만 한다 — 기존 테스트가
+    `fake_repo.hubs[hub.id] = hub` 로 심고 서비스는 이 포트로 읽으므로, 사본을 쥐면
+    그 둘이 갈려 테스트가 조용히 통과하거나 조용히 깨진다.
+
+    실 어댑터와 **같은 시점에** 404 를 낸다(경계 판정 = 잠그는 SELECT 자리). 그래야
+    "부재를 조용히 넘긴다"는 옛 계약이 fake 밑에서만 살아남는 일이 없다.
+    """
+
+    def __init__(self, state: FakeDeviceRepository):
+        self._state = state
+
+    @property
+    def hubs(self) -> dict[UUID, Hub]:
+        return self._state.hubs
+
+    @property
+    def nodes(self) -> dict[UUID, Node]:
+        return self._state.nodes
+
+    # -- 원자 --
+
+    def announce(
+        self,
+        *,
+        mac_address: str,
+        name: str,
+        firmware_version: str,
+        status: DeviceStatus,
+    ) -> Hub:
+        now = datetime.now(timezone.utc)
+        index = self._state._hub_mac_index
+        if mac_address in index:
+            hub_id = index[mac_address]
+            hub = self.hubs[hub_id]
+            # 저장소는 도메인이 결정한 status를 반영만 한다(실 repo와 동형).
+            hub = hub.model_copy(update={"status": status, "last_seen_at": now, "updated_at": now})
+            self.hubs[hub_id] = hub
+            return hub
+        hub_id = uuid4()
+        hub = Hub(
+            id=hub_id,
+            store_id=None,
+            name=name,
+            mac_address=mac_address,
+            firmware_version=firmware_version,
+            status=status,
+            last_seen_at=now,
+            created_at=now,
+            updated_at=now,
+        )
+        self.hubs[hub_id] = hub
+        index[mac_address] = hub_id
+        return hub
+
+    def release(self, hub_id: UUID, *, store_id: UUID) -> int:
+        # 경계 판정이 "잠그는 SELECT" 자리다 — 판정을 통과한 뒤에야 노드가 풀린다
+        # (타 매장 호출은 노드를 건드리지 않는다).
+        hub = self.hubs.get(hub_id)
+        if hub is None or hub.store_id != store_id:
+            raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
+        now = datetime.now(timezone.utc)
+        count = 0
+        for node_id, node in self.nodes.items():
+            # `aircon_id is not None` 술어 — rowcount 가 곧 응답 본문의 unpaired_nodes 다.
+            if node.hub_id == hub_id and node.aircon_id is not None:
+                self.nodes[node_id] = node.model_copy(update={"aircon_id": None, "updated_at": now})
+                count += 1
+        self.hubs[hub_id] = hub.model_copy(update={"store_id": None, "updated_at": now})
+        return count
+
+    # -- R --
+
+    def find(self, hub_id: UUID, *, store_id: UUID | AnyStore) -> Optional[Hub]:
+        hub = self.hubs.get(hub_id)
+        if hub is None:
+            return None
+        if store_id is ANY_STORE or hub.store_id == store_id:
+            return hub
+        return None
+
+    def find_by(self, *, mac_address: str) -> Optional[Hub]:
+        hub_id = self._state._hub_mac_index.get(mac_address)
+        if hub_id is None:
+            return None
+        return self.hubs.get(hub_id)
+
+    def find_all(self, *, store_id: UUID | None | AnyStore) -> list[Hub]:
+        if store_id is ANY_STORE:
+            return list(self.hubs.values())
+        # `None` 은 필터 없음이 아니라 store_id IS NULL 이다.
+        return [h for h in self.hubs.values() if h.store_id == store_id]
+
+    # -- U --
+
+    def update(
+        self,
+        hub_id: UUID,
+        mutate: Callable[[Hub], None],
+        *,
+        store_id: UUID | None,
+    ) -> Hub:
+        hub = self.hubs.get(hub_id)
+        # `store_id=None` arm 은 "아직 미등록인 허브만" 이다(IS NULL).
+        if hub is None or hub.store_id != store_id:
+            raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
+        # 사본에 콜백을 먹이고 성공했을 때만 저장한다 — 콜백이 예외를 내면 실 어댑터는
+        # 트랜잭션이 롤백돼 저장소가 안 더러워진다.
+        draft = hub.model_copy(deep=True)
+        mutate(draft)
+        # `hubs.updated_at` 은 실 어댑터가 DB 시계(`now()`)로 덮어쓴다 — 콜백이 엔티티
+        # 메서드에 준 `now` 는 그 컬럼에 안 닿는다(하트비트와 같은 시계를 쓰기 위해서다).
+        # fake 도 같은 자리에서 자기 시계로 덮어써 그 성질을 감추지 않는다.
+        draft.updated_at = datetime.now(timezone.utc)
+        self.hubs[hub_id] = draft
+        return draft
+
+
+# ---------------------------------------------------------------------------
 # FakeStoreRepository
 # ---------------------------------------------------------------------------
 
@@ -371,6 +423,12 @@ def fake_repo() -> FakeDeviceRepository:
 
 
 @pytest.fixture
+def fake_hub_repo(fake_repo) -> FakeHubRepository:
+    """Hub 정본 포트 fake — `fake_repo` 와 **같은 dict 를 공유**한다(사본 아님)."""
+    return FakeHubRepository(fake_repo)
+
+
+@pytest.fixture
 def fake_store_repo() -> FakeStoreRepository:
     return FakeStoreRepository()
 
@@ -385,29 +443,28 @@ def aircon_service(fake_repo, fake_store_repo) -> AirconService:
 
 
 @pytest.fixture
-def node_service(fake_repo) -> NodeService:
-    # 같은 fake 인스턴스를 세 자리에 꽂는다 — 세 포트를 한 클래스가 겸하므로
-    # 내부 dict 하나를 공유하는 지금 동작이 그대로 유지된다.
+def node_service(fake_repo, fake_hub_repo) -> NodeService:
+    # Aircon·Node 는 한 fake 가 겸하고 Hub 만 갈렸다(슬롯 이름 충돌). 두 fake 가 같은
+    # 내부 dict 를 공유하므로 "하나를 심으면 다른 쪽이 본다"는 지금 동작이 유지된다.
     return NodeService(
         node_repository=fake_repo,
         aircon_repository=fake_repo,
-        hub_repository=fake_repo,
+        hub_repository=fake_hub_repo,
     )
 
 
 @pytest.fixture
-def hub_service(fake_repo, fake_store_repo) -> HubService:
+def hub_service(fake_repo, fake_hub_repo, fake_store_repo) -> HubService:
     return HubService(
-        hub_repository=fake_repo,
-        node_repository=fake_repo,
+        hub_repository=fake_hub_repo,
         device_queries=fake_repo,
         store_repository=fake_store_repo,
     )
 
 
 @pytest.fixture
-def device_registration_service(fake_repo) -> DeviceRegistrationService:
-    return DeviceRegistrationService(hub_repository=fake_repo, node_repository=fake_repo)
+def device_registration_service(fake_repo, fake_hub_repo) -> DeviceRegistrationService:
+    return DeviceRegistrationService(hub_repository=fake_hub_repo, node_repository=fake_repo)
 
 
 @pytest.fixture

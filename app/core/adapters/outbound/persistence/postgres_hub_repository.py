@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Callable, Optional
 from uuid import UUID
 
 from sqlalchemy import func, select, update
@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.common.error import AppException, DeviceErrorCode
 from app.core.adapters.outbound.persistence.device_row_converters import (
     to_displayed_hub,
     to_hub,
@@ -20,6 +21,7 @@ from app.core.adapters.outbound.persistence.orm.device import (
 )
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.repositories.hub_repository import HubRepository
+from app.core.ports.repositories.store_scope import ANY_STORE, AnyStore
 from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.services.device.offline_status_service import OfflineStatusService
@@ -37,9 +39,17 @@ class PostgresHubRepository(HubRepository):
     순수 CRUD·단건 SELECT는 SQLAlchemy Core `select()`/`insert()`/`update()`
     표현식(ORM 엔티티 `__table__`)으로 수행한다. upsert는 Postgres dialect
     `pg_insert().on_conflict_do_update()` 표현식으로 수행한다 — raw `text()`는 없다.
+    예외는 `update`(U 슬롯)와 `release`(원자) 둘로, 둘 다 대상 행을 먼저
+    `SELECT … FOR UPDATE` 로 잠근 뒤 같은 `write_tx` 안에서 후속 문장을 발행한다.
 
-    `NodeRow.__table__`을 읽기용으로만 쓴다(node_count 상관 서브쿼리). ORM 테이블은
-    독립성 계약 노드가 아니므로 교차가 아니다 — 저장소끼리는 여전히 서로 모른다.
+    `NodeRow.__table__`을 읽기용(node_count 상관 서브쿼리)과 **쓰기용**(`release` 의
+    자식 노드 해제) 둘 다에 쓴다. 쓰기까지 여기서 하는 이유는 원자성이 컬럼 소유권보다
+    위이기 때문이다 — "메서드 하나 = Session 하나"라 두 포트로 가르면 트랜잭션이
+    갈리고, 그 갈린 틈이 정확히 `release` 가 없애려는 창이다(`AirconRepository.
+    decommission` 이 `clear_nodes_by_aircon` 을 흡수한 것과 같은 근거). ORM 테이블은
+    독립성 계약 노드가 아니므로 저장소 교차가 아니다 — 나열된 것은 `postgres_*` 모듈이고
+    `orm/*` 은 공유 헬퍼라 명시적으로 빠져 있다. 선례는 `postgres_node_repository` 의
+    `HubRow` 읽기다.
 
     노드 임계(`offline_threshold_seconds`)는 받지 않는다 — 여기서 세우는 엔티티는 Hub
     뿐이라 `hub_offline_threshold_seconds` 하나만 쓴다. 안 쓰는 인자를 계속 받으면
@@ -61,18 +71,22 @@ class PostgresHubRepository(HubRepository):
     # ------------------------------------------------------------------ #
 
     def _hub(self, row: RowMapping) -> Hub:
-        """정본 복원 — `status` 는 저장값 그대로. U 슬롯이 쓸 자리다."""
+        """정본 복원 — `status` 는 저장값 그대로. U 슬롯이 쓰는 자리다."""
         return to_hub(row)
 
     def _displayed_hub(self, row: RowMapping) -> Hub:
         """표시용 사본 — lazy 오프라인 판정을 `status` 에 담는다. **읽기 전용.**
 
-        이 어댑터에 표시 변환이 남아 있는 이유: 아래 세 메서드의 결과가 DTO 없이
-        그대로 응답 본문이 된다(`GET /stores/{id}/hubs` · `GET /hubs/unregistered` ·
-        `POST /stores/{id}/hubs` 의 `hub_service.register`). 여기서 표시 판정을 걷으면
-        화면의 오프라인 표시가 사라진다 — 그건 이 항목의 범위가 아니다(작업표 #3 Hub 카드가
-        `find_all` 로 슬롯화할 때 표시 갈래를 조회 포트로 옮긴다).
-        쓰기로 되돌아가는 경로(U 의 복원)는 `_hub` 를 쓴다.
+        이 어댑터에 표시 변환이 남아 있는 이유: 아래 두 슬롯의 결과가 DTO 없이
+        그대로 응답 본문이 된다(`find_all` → `GET /stores/{id}/hubs` ·
+        `GET /hubs/unregistered`, `find_by` → `POST /stores/{id}/hubs` — `hub_service.
+        register` 가 이 엔티티의 사본을 그대로 싣는다). 여기서 표시 판정을 걷으면 화면의
+        오프라인 표시가 사라진다 — 그건 이 항목의 범위가 아니다(표시 갈래를 조회 포트로
+        옮기는 것은 별건이다).
+        쓰기로 되돌아가는 경로(U 의 복원)와 판정 입력이 되는 `find` 는 `_hub` 를 쓴다.
+        `find_by` 는 소비자가 둘이라 갈래가 섞인다 — `register`(표시, 위)와
+        `DeviceRegistrationService.upsert_node`(판정: 허브 존재 확인 후 `hub.id` 만 쓴다).
+        후자는 `status` 를 안 보므로 오늘은 표시 갈래를 유지해도 판정이 오염되지 않는다.
         """
         return to_displayed_hub(row, self.hub_offline_threshold_seconds)
 
@@ -92,11 +106,12 @@ class PostgresHubRepository(HubRepository):
         )
 
     # ------------------------------------------------------------------ #
-    # Upsert                                                               #
+    # 원자                                                                 #
     # ------------------------------------------------------------------ #
 
-    def upsert_hub(
+    def announce(
         self,
+        *,
         mac_address: str,
         name: str,
         firmware_version: str,
@@ -138,86 +153,206 @@ class PostgresHubRepository(HubRepository):
         # `now()`로 썼으므로 임계 안이다. 같은 값이면 담지 않는 쪽을 고른다.
         return self._hub({**row, "node_count": node_count})
 
+    def release(self, hub_id: UUID, *, store_id: UUID) -> int:
+        """매장 소속 해제 — 자식 노드 해제 + hubs 소속 해제를 한 트랜잭션으로.
+
+        (1) 잠그는 SELECT 에 **경계 술어를 함께 건다**(U 슬롯과 같은 등급). 전에는
+            `HubService.unregister` 가 `find_hub(store_id, hub_id)` 로 경계를 확인한 뒤
+            매장 술어 없는 `clear_nodes_aircon_by_hub`/`update_hub_store` 를 **각각
+            다른 세션**으로 불렀다 — 그 사이가 TOCTOU 창이었다.
+        (2) 두 UPDATE 가 한 트랜잭션에서 커밋된다. 갈려 있으면 그 사이에 낀 페어링이
+            "매장에서 떨어진 허브의 노드가 옛 매장 에어컨을 가리키는" 행을 남기고,
+            조회는 hubs 를 조인하므로 화면에 안 보인다. **여기서 없앤 것은 해제 내부의
+            그 분할이다 — 그 행이 생기는 경로 전체가 아니다.** 반대편 쓰기인
+            `PostgresNodeRepository.update_node_aircon` 은
+            `UPDATE nodes SET aircon_id=:a WHERE nodes.id=:n` 뿐이라 허브·매장 술어도
+            hubs 행 락도 없다. 아직 안 물린 노드의 페어링 검증이 통과한 직후 이 해제가
+            커밋되면(그 노드는 아래 `aircon_id IS NOT NULL` 술어에 안 걸려 반환 수에도
+            안 들어간다) 뒤이은 그 UPDATE 가 같은 행을 만든다. 창을 좁혔을 뿐 닫지
+            못했고, 닫는 것은 Node 포트 전환의 몫이다.
+        (3) 반환은 해제된 노드 수 — 라우터가 `{"unpaired_nodes": n}` 으로 그대로
+            내보내는 wire 계약이라 `-> bool` 이 아니라 `-> int` 다.
+
+        아래 두 UPDATE 는 구 `NodeRepository.clear_nodes_aircon_by_hub` 와
+        `update_hub_store(hub_id, None)` 에서 **그대로 옮긴 것**이다. 바뀐 것은 hubs
+        UPDATE 의 WHERE 에 `store_id` 가 함께 걸린 것 하나다 — 읽기만 술어로 좁히고
+        쓰기를 놓치는 것이 2026-07-31 WorkOrder 전환의 실제 사고였다.
+        """
+        hubs = HubRow.__table__
+        nodes = NodeRow.__table__
+        scope = hubs.c.store_id == store_id
+        with write_tx(self.session_factory) as session:
+            # (1) 경계 술어를 락 술어에 함께 건다 — 0행이면 여기서 끝난다(타 매장 404).
+            #     이 락이 잡히기 전에는 아래 어떤 문장도 발행되지 않는다.
+            locked = (
+                session.execute(select(hubs.c.id).where(hubs.c.id == hub_id, scope).with_for_update())
+                .mappings()
+                .one_or_none()
+            )
+            if locked is None:
+                raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
+
+            # (2) 자식 노드 해제. `aircon_id IS NOT NULL` 술어가 **필수**다 — rowcount 가
+            #     그대로 HTTP 본문의 `unpaired_nodes` 라, 술어가 없으면 이미 풀려 있던
+            #     노드까지 세어 응답 숫자가 조용히 틀려진다.
+            unpaired = session.execute(
+                update(nodes)
+                .where(
+                    nodes.c.hub_id == hub_id,
+                    nodes.c.aircon_id.isnot(None),
+                )
+                .values(aircon_id=None, updated_at=func.now())
+            ).rowcount
+
+            # (3) 허브를 미등록 풀로 되돌린다. 술어는 (1)의 락 술어와 같다.
+            session.execute(
+                update(hubs).where(hubs.c.id == hub_id, scope).values(store_id=None, updated_at=func.now())
+            )
+        return unpaired
+
     # ------------------------------------------------------------------ #
-    # Hub                                                                  #
+    # R                                                                    #
     # ------------------------------------------------------------------ #
 
-    def find_hub(self, store_id: UUID, hub_id: UUID) -> Optional[Hub]:
+    def find(self, hub_id: UUID, *, store_id: UUID | AnyStore) -> Optional[Hub]:
+        # store_id=UUID  : 테넌트(매장) 경계 안에서만 조회 → 타 매장 자원 접근 차단.
+        # store_id=ANY_STORE: 매장 경계 없이 전역 조회 — MQTT 발행 토픽을 위한
+        #   hub_id→MAC 해석(HubService.resolve_mac)용. 기본값이 없어서 "경계 없음"을
+        #   부르는 쪽이 말해야 한다.
+        hubs = HubRow.__table__
+        criteria = [hubs.c.id == hub_id]
+        if store_id is not ANY_STORE:
+            criteria.append(hubs.c.store_id == store_id)
+        with self.session_factory() as session:
+            # `.first()` 가 아니라 `.one_or_none()` — 이 슬롯은 "단건"을 반환형(`| None`)으로
+            # 주장하고, 그 주장을 지지하는 것은 PK 유일성뿐이다. `.first()` 는 2행이 나와도
+            # 첫 번째를 조용히 돌려주므로 주장이 깨져도 아무도 모른다.
+            row = session.execute(select(hubs, self._node_count()).where(*criteria)).mappings().one_or_none()
+        if row is None:
+            return None
+        # 저장값 그대로 — 이 결과가 페어링·작업서 검증의 판정 입력이다.
+        return self._hub(row)
+
+    def find_by(self, *, mac_address: str) -> Optional[Hub]:
         hubs = HubRow.__table__
         with self.session_factory() as session:
+            # `.one_or_none()` — `uq_hubs_mac_address`(조건 없는 전면 유니크, NOT NULL
+            # 컬럼)가 단건을 보장한다. 그 보장이 무너지는 날 `.first()` 는 두 행 중
+            # 아무거나 조용히 돌려주고, 반환형의 `| None` 이 거짓말이 된다.
+            row = (
+                session.execute(select(hubs).where(hubs.c.mac_address == mac_address))
+                .mappings()
+                .one_or_none()
+            )
+        if row is None:
+            return None
+        # 표시 변환 — `hub_service.register` 가 이 엔티티를 읽어 화면에 보이던 상태를
+        # 그대로 판정에 쓴다(node_count 는 채우지 않는다 — 구 `find_hub_by_mac` 과 동일).
+        return self._displayed_hub(row)
+
+    def find_all(self, *, store_id: UUID | None | AnyStore) -> list[Hub]:
+        # store_id=UUID      : 그 매장 소속.
+        # store_id=None      : store_id IS NULL = 아직 매장에 배정 안 된 허브(온보딩 대기 풀).
+        # store_id=ANY_STORE : 매장 경계 없이 전체.
+        hubs = HubRow.__table__
+        criteria = []
+        if store_id is None:
+            criteria.append(hubs.c.store_id.is_(None))
+        elif store_id is not ANY_STORE:
+            criteria.append(hubs.c.store_id == store_id)
+        with self.session_factory() as session:
+            rows = (
+                session.execute(select(hubs, self._node_count()).where(*criteria).order_by(hubs.c.created_at))
+                .mappings()
+                .all()
+            )
+        # 표시 변환 — 이 목록이 DTO 없이 그대로 응답 본문이 된다.
+        return [self._displayed_hub(r) for r in rows]
+
+    # ------------------------------------------------------------------ #
+    # U                                                                    #
+    # ------------------------------------------------------------------ #
+
+    def update(
+        self,
+        hub_id: UUID,
+        mutate: Callable[[Hub], None],
+        *,
+        store_id: UUID | None,
+    ) -> Hub:
+        hubs = HubRow.__table__
+        # 경계 술어. `None` 은 "필터 없음"이 아니라 `IS NULL`(= 아직 미등록)이다 —
+        # 쓰기에는 `ANY_STORE` arm 이 없으므로 여기 세 번째 갈래는 오지 않는다.
+        scope = hubs.c.store_id.is_(None) if store_id is None else hubs.c.store_id == store_id
+        with write_tx(self.session_factory) as session:
+            # (1) 경계 술어를 락 술어에 함께 건다. `store_id=None` arm 은 "아직 미등록"을
+            #     잠그므로, 등록 경로에서 "이미 등록됐나"라는 판정이 곧 락 술어가 된다 —
+            #     판정과 갱신 사이에 TOCTOU 창이 없다.
+            locked = (
+                session.execute(select(hubs).where(hubs.c.id == hub_id, scope).with_for_update())
+                .mappings()
+                .one_or_none()
+            )
+            if locked is None:
+                raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
+
+            # (2) 잠근 행 → 엔티티 복원. 저장값 그대로 — 표시 판정을 태우면 굳은
+            #     `OFFLINE` 이 (4)의 통짜 UPDATE 로 `hubs.status` 에 저장된다.
+            #     node_count 는 이 SELECT 에 없다(엔티티 기본값 0). 저장 컬럼이 아니라
+            #     계산 투영이므로 (4)에서도 쓰지 않는다.
+            entity = self._hub(locked)
+            # (3) 호출자가 준 콜백(= 엔티티 메서드). 예외를 내면 아래 UPDATE는
+            #     발행되지 않고 write_tx가 커밋 없이 끝나 롤백된다.
+            mutate(entity)
+
+            # (4) 통짜 UPDATE. hubs 컬럼 10개 중 식별자를 뺀 9개를 전부 적는다.
+            #     여기서 빠진 컬럼은 지워지는 게 아니라 **갱신이 조용히 유실**된다
+            #     (복원은 하고 mutate 도 먹었는데 되쓰지 않으므로). 세 집합(테이블 컬럼 ·
+            #     엔티티 필드 · 아래 `.values()` 키)이 어긋나는 순간은
+            #     tests/unit/test_orm_conventions.py 의 드리프트 래칫이 잡는다(그 래칫은
+            #     **키만** 읽는다 — 값 표현식은 안 본다. 아래 `updated_at` 의 예외가
+            #     래칫에 안 걸리는 이유다).
+            #
+            #     ⚠️ `updated_at` 만 엔티티 값이 아니라 **DB 시계**(`func.now()`)다.
+            #     같은 컬럼을 하트비트 경로(`announce`)가 `now()` 로 찍고 있고,
+            #     `hubs.updated_at` 은 DTO 없이 그대로 나가는 wire 값이라 여기서 앱 시계를
+            #     쓰면 **한 컬럼이 두 시계로 갈린다**(포트 `announce` docstring 이 그것을
+            #     금지한다). 구 `update_hub_store`/`update_hub_name` 도 둘 다
+            #     `updated_at=func.now()` 였다 — 이 슬롯화는 그 값을 안 건드린다.
+            #     앱 시계로의 통일은 clock 주입 방식이 정해진 뒤의 별건이다.
+            #     대가: mutate 가 아무것도 안 바꿔도 `updated_at` 이 움직인다(파일럿이
+            #     Aircon 에서 정지시킨 "무변경 PATCH" 성질이 Hub 엔 아직 없다). 오늘 U 의
+            #     호출자는 등록 하나뿐이고 등록은 언제나 두 컬럼을 바꾸므로 도달 경로가 없다.
             row = (
                 session.execute(
-                    select(hubs, self._node_count()).where(
-                        hubs.c.id == hub_id,
-                        hubs.c.store_id == store_id,
+                    update(hubs)
+                    .where(hubs.c.id == hub_id, scope)
+                    .values(
+                        store_id=entity.store_id,
+                        name=entity.name,
+                        mac_address=entity.mac_address,
+                        firmware_version=entity.firmware_version,
+                        ip_address=entity.ip_address,
+                        status=entity.status.value,
+                        last_seen_at=entity.last_seen_at,
+                        created_at=entity.created_at,
+                        updated_at=func.now(),
                     )
+                    .returning(*hubs.c)
                 )
                 .mappings()
                 .first()
             )
-        if row is None:
-            return None
+            # (4-1) 오늘은 도달 불가다 — (1)의 락 술어와 (4)의 UPDATE 술어가 같아서
+            #     락이 잡힌 행은 반드시 갱신된다. **단 하나의 예외가 있다**: 콜백이
+            #     경계 컬럼(`store_id`)을 바꾸는 등록 arm 이다. 그때도 UPDATE 의 WHERE 는
+            #     문장 시작 시점의 저장값(아직 NULL)으로 평가되므로 1행이 맞는다.
+            #     그래도 막는 이유는 두 술어 중 한쪽만 손대는 것이 실제로 일어나는
+            #     변경이기 때문이다 — 그 순간 여기가 0행이 되고, 방어가 없으면 (5)의
+            #     `to_hub(None)` 이 TypeError 로 터져 타입 있는 404 가 무번역 500 으로
+            #     열화한다. 실패 모드를 열화시키지 않는 한 줄이다.
+            if row is None:
+                raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
+        # (5) 갱신된 행으로 재구성해 반환. 저장값 그대로다 — 쓰기 응답에 표시 판정을
+        #     담으면 "방금 저장한 것"과 "화면에 보이는 것"이 갈린다.
         return self._hub(row)
-
-    def find_hub_by_mac(self, mac_address: str) -> Optional[Hub]:
-        hubs = HubRow.__table__
-        with self.session_factory() as session:
-            row = session.execute(select(hubs).where(hubs.c.mac_address == mac_address)).mappings().first()
-        if row is None:
-            return None
-        # 표시 변환 — `hub_service.register` 가 이 엔티티의 사본을 그대로 응답으로 싣는다.
-        return self._displayed_hub(row)
-
-    def find_hub_by_id(self, hub_id: UUID) -> Optional[Hub]:
-        hubs = HubRow.__table__
-        with self.session_factory() as session:
-            row = session.execute(select(hubs).where(hubs.c.id == hub_id)).mappings().first()
-        if row is None:
-            return None
-        return self._hub(row)
-
-    def find_hubs_by_store(self, store_id: UUID) -> list[Hub]:
-        hubs = HubRow.__table__
-        with self.session_factory() as session:
-            rows = (
-                session.execute(
-                    select(hubs, self._node_count())
-                    .where(hubs.c.store_id == store_id)
-                    .order_by(hubs.c.created_at)
-                )
-                .mappings()
-                .all()
-            )
-        # 표시 변환 — 이 목록이 DTO 없이 그대로 응답 본문이 된다.
-        return [self._displayed_hub(r) for r in rows]
-
-    def update_hub_store(self, hub_id: UUID, store_id: Optional[UUID]) -> None:
-        hubs = HubRow.__table__
-        with write_tx(self.session_factory) as session:
-            session.execute(
-                update(hubs)
-                .where(hubs.c.id == hub_id)
-                # store_id=None이면 허브를 매장에서 떼어내 미등록 풀로 되돌림.
-                .values(store_id=store_id, updated_at=func.now())
-            )
-
-    def update_hub_name(self, hub_id: UUID, name: str) -> None:
-        hubs = HubRow.__table__
-        with write_tx(self.session_factory) as session:
-            session.execute(update(hubs).where(hubs.c.id == hub_id).values(name=name, updated_at=func.now()))
-
-    def find_unregistered_hubs(self) -> list[Hub]:
-        # store_id IS NULL = 아직 매장에 배정 안 된 허브(온보딩 대기 풀).
-        hubs = HubRow.__table__
-        with self.session_factory() as session:
-            rows = (
-                session.execute(
-                    select(hubs, self._node_count())
-                    .where(hubs.c.store_id.is_(None))
-                    .order_by(hubs.c.created_at)
-                )
-                .mappings()
-                .all()
-            )
-        # 표시 변환 — 이 목록이 DTO 없이 그대로 응답 본문이 된다.
-        return [self._displayed_hub(r) for r in rows]

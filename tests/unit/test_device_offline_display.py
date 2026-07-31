@@ -20,8 +20,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
+from sqlalchemy.exc import MultipleResultsFound
+
 from app.core.adapters.outbound.persistence.postgres_hub_repository import PostgresHubRepository
 from app.core.adapters.outbound.persistence.postgres_node_repository import PostgresNodeRepository
+from app.core.ports.repositories.store_scope import ANY_STORE
 
 
 class FakeResult:
@@ -35,6 +38,13 @@ class FakeResult:
         return self.rows
 
     def first(self):
+        return self.rows[0] if self.rows else None
+
+    def one_or_none(self):
+        # 단건 슬롯(find·find_by)이 쓰는 갈래 — 2행이면 실 드라이버처럼 터뜨린다.
+        # 조용히 첫 행을 돌려주면 `| None` 이 거짓말이 된 것을 fake 가 감춘다.
+        if len(self.rows) > 1:
+            raise MultipleResultsFound("fake: 단건 슬롯인데 2행이 나왔다")
         return self.rows[0] if self.rows else None
 
 
@@ -106,7 +116,7 @@ def test_stale_online_hub_displays_offline():
     stale = datetime.now(timezone.utc) - timedelta(seconds=1000)
     repo = PostgresHubRepository(FakeSessionFactory([_hub_row(last_seen_at=stale)]))
 
-    hubs = repo.find_hubs_by_store(uuid4())
+    hubs = repo.find_all(store_id=uuid4())
 
     assert hubs[0].status == "OFFLINE"
 
@@ -115,7 +125,7 @@ def test_fresh_online_hub_stays_online():
     fresh = datetime.now(timezone.utc) - timedelta(seconds=10)
     repo = PostgresHubRepository(FakeSessionFactory([_hub_row(last_seen_at=fresh)]))
 
-    hubs = repo.find_hubs_by_store(uuid4())
+    hubs = repo.find_all(store_id=uuid4())
 
     assert hubs[0].status == "ONLINE"
 
@@ -131,7 +141,7 @@ def test_hub_within_heartbeat_threshold_stays_online():
         FakeSessionFactory([_hub_row(last_seen_at=stale_for_node_but_fresh_for_hub)])
     )
 
-    hubs = repo.find_hubs_by_store(uuid4())
+    hubs = repo.find_all(store_id=uuid4())
 
     assert hubs[0].status == "ONLINE"
 
@@ -144,7 +154,7 @@ def test_hub_threshold_is_overridable():
         hub_offline_threshold_seconds=300,
     )
 
-    hubs = repo.find_hubs_by_store(uuid4())
+    hubs = repo.find_all(store_id=uuid4())
 
     assert hubs[0].status == "OFFLINE"
 
@@ -179,7 +189,7 @@ def test_provisioning_device_is_not_marked_offline():
     stale = datetime.now(timezone.utc) - timedelta(seconds=600)
     repo = PostgresHubRepository(FakeSessionFactory([_hub_row(last_seen_at=stale, status="PROVISIONING")]))
 
-    hubs = repo.find_hubs_by_store(uuid4())
+    hubs = repo.find_all(store_id=uuid4())
 
     assert hubs[0].status == "PROVISIONING"
 
@@ -212,7 +222,7 @@ def test_online_hub_without_last_seen_falls_back_to_created_at():
     old_created = datetime.now(timezone.utc) - timedelta(minutes=30)
     repo = PostgresHubRepository(FakeSessionFactory([_hub_row(last_seen_at=None, created_at=old_created)]))
 
-    hubs = repo.find_hubs_by_store(uuid4())
+    hubs = repo.find_all(store_id=uuid4())
 
     assert hubs[0].status == "OFFLINE"
 
@@ -229,23 +239,54 @@ def test_online_hub_without_last_seen_falls_back_to_created_at():
 # 두 갈래가 **같은 행·같은 경과 시간**에서 갈리는 것이 이 테스트의 전부다.
 
 
-def test_find_hub_restores_stored_status_verbatim():
-    """`find_hub` 는 표시 판정을 안 태운다 — 임계를 넘겨도 저장값 그대로."""
+def test_find_restores_stored_status_verbatim():
+    """`find` 는 표시 판정을 안 태운다 — 임계를 넘겨도 저장값 그대로."""
     stale = datetime.now(timezone.utc) - timedelta(seconds=1000)
     repo = PostgresHubRepository(FakeSessionFactory([_hub_row(last_seen_at=stale)]))
 
-    hub = repo.find_hub(uuid4(), uuid4())
+    hub = repo.find(uuid4(), store_id=uuid4())
 
     assert hub.status == "ONLINE"
 
 
-def test_find_hub_by_id_restores_stored_status_verbatim():
+def test_find_with_any_store_restores_stored_status_verbatim():
+    """경계 없는 arm(구 `find_hub_by_id`)도 같은 복원 갈래다."""
     stale = datetime.now(timezone.utc) - timedelta(seconds=1000)
     repo = PostgresHubRepository(FakeSessionFactory([_hub_row(last_seen_at=stale)]))
 
-    hub = repo.find_hub_by_id(uuid4())
+    hub = repo.find(uuid4(), store_id=ANY_STORE)
 
     assert hub.status == "ONLINE"
+
+
+def test_find_by_mac_keeps_the_display_verdict():
+    """`find_by` 는 표시 갈래다 — 등록 전에 화면에 보이던 상태를 그대로 읽는다."""
+    stale = datetime.now(timezone.utc) - timedelta(seconds=1000)
+    repo = PostgresHubRepository(FakeSessionFactory([_hub_row(last_seen_at=stale)]))
+
+    hub = repo.find_by(mac_address="AA:BB:CC:DD:EE:00")
+
+    assert hub.status == "OFFLINE"
+
+
+def test_find_all_unregistered_arm_displays_offline():
+    """미등록 풀(`store_id=None`)도 목록이라 표시 판정을 탄다."""
+    stale = datetime.now(timezone.utc) - timedelta(seconds=1000)
+    repo = PostgresHubRepository(FakeSessionFactory([_hub_row(last_seen_at=stale)]))
+
+    hubs = repo.find_all(store_id=None)
+
+    assert hubs[0].status == "OFFLINE"
+
+
+def test_find_all_any_store_arm_displays_offline():
+    """전역 arm 도 같은 표시 갈래다 — `None`(IS NULL)과 뜻이 다르다는 것을 여기서 잰다."""
+    stale = datetime.now(timezone.utc) - timedelta(seconds=1000)
+    repo = PostgresHubRepository(FakeSessionFactory([_hub_row(last_seen_at=stale)]))
+
+    hubs = repo.find_all(store_id=ANY_STORE)
+
+    assert hubs[0].status == "OFFLINE"
 
 
 def test_find_node_restores_stored_status_verbatim():

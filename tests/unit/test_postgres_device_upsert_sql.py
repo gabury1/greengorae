@@ -1,4 +1,4 @@
-"""upsert_hub / upsert_node INSERT 분기의 last_seen_at 세팅 SQL 텍스트 검증.
+"""허브 announce / upsert_node INSERT 분기의 last_seen_at 세팅 SQL 텍스트 검증.
 
 ON CONFLICT(UPDATE) 분기는 last_seen_at = now()로 갱신하지만, INSERT 컬럼
 목록에 last_seen_at이 빠지면 미등록 장비의 **첫** heartbeat/리포트가
@@ -67,7 +67,7 @@ class FakeResult:
         return self.rows[0] if self.rows else None
 
     def scalar_one(self):
-        # upsert_hub의 node_count 별도 count 조회 대역 — 텍스트 검증엔 불필요해 0.
+        # announce의 node_count 별도 count 조회 대역 — 텍스트 검증엔 불필요해 0.
         return 0
 
 
@@ -142,7 +142,7 @@ def _insert_columns_and_values(sql: str, table: str) -> tuple[list[str], list[st
     return columns, values
 
 
-def test_upsert_hub_insert_sets_last_seen_at():
+def test_announce_insert_sets_last_seen_at():
     """미등록 허브의 첫 heartbeat도 last_seen_at=now()로 INSERT돼야 한다.
 
     빠지면 첫 행이 last_seen_at=NULL인 ONLINE으로 생성되고, created_at
@@ -151,7 +151,12 @@ def test_upsert_hub_insert_sets_last_seen_at():
     engine = FakeSessionFactory([_hub_row()])
     repo = PostgresHubRepository(engine)
 
-    repo.upsert_hub("AA:BB:CC:DD:EE:00", "허브", "1.0.0", DeviceStatus.ONLINE)
+    repo.announce(
+        mac_address="AA:BB:CC:DD:EE:00",
+        name="허브",
+        firmware_version="1.0.0",
+        status=DeviceStatus.ONLINE,
+    )
 
     sql, _params = engine.calls[0]
     columns, values = _insert_columns_and_values(sql, "hubs")
@@ -161,7 +166,7 @@ def test_upsert_hub_insert_sets_last_seen_at():
 
 
 def test_upsert_node_insert_sets_last_seen_at():
-    """upsert_hub와 같은 구조 — 노드 첫 리포트도 last_seen_at=now() INSERT."""
+    """허브 announce와 같은 구조 — 노드 첫 리포트도 last_seen_at=now() INSERT."""
     engine = FakeSessionFactory([_node_row()])
     repo = PostgresNodeRepository(engine)
 

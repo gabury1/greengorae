@@ -101,8 +101,9 @@ def test_domain_services_receive_the_right_device_ports(container):
 
     checks = [
         (aircon_service.aircon_repository, AirconRepository, "AirconService.aircon_repository"),
+        # HubService 는 NodeRepository 를 더 이상 받지 않는다 — 해제 시 자식 노드를 푸는
+        # 문장이 원자 `HubRepository.release` 안으로 들어갔다.
         (hub_service.hub_repository, HubRepository, "HubService.hub_repository"),
-        (hub_service.node_repository, NodeRepository, "HubService.node_repository"),
         (node_service.node_repository, NodeRepository, "NodeService.node_repository"),
         (node_service.aircon_repository, AirconRepository, "NodeService.aircon_repository"),
         (node_service.hub_repository, HubRepository, "NodeService.hub_repository"),

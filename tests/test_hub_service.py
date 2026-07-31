@@ -1,9 +1,14 @@
+from datetime import datetime, timezone
+
 import pytest
 from uuid import uuid4
 
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.domain.services.device.hub_service import HubService
 from tests.conftest import make_hub, make_node, make_aircon
+
+# 시각은 usecase 가 읽어 내려보낸다(RegisterHubUsecase 의 clock) — 서비스는 받기만 한다.
+NOW = datetime(2026, 7, 31, 12, 0, tzinfo=timezone.utc)
 
 
 class TestHubService:
@@ -15,7 +20,7 @@ class TestHubService:
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
 
-        result = hub_service.register("AA:BB:CC:DD:EE:00", store_id, "매장 허브 1")
+        result = hub_service.register("AA:BB:CC:DD:EE:00", store_id, "매장 허브 1", now=NOW)
 
         assert result.store_id == store_id
         assert result.name == "매장 허브 1"
@@ -27,7 +32,7 @@ class TestHubService:
         fake_store_repo.stores.add(store_id)
 
         with pytest.raises(AppException) as exc_info:
-            hub_service.register("FF:FF:FF:FF:FF:FF", store_id, "없는 허브")
+            hub_service.register("FF:FF:FF:FF:FF:FF", store_id, "없는 허브", now=NOW)
 
         assert exc_info.value.error_code == DeviceErrorCode.HUB_NOT_UNREGISTERED
 
@@ -42,7 +47,7 @@ class TestHubService:
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
 
         with pytest.raises(AppException) as exc_info:
-            hub_service.register("AA:BB:CC:DD:EE:00", store_id, "허브 재등록 시도")
+            hub_service.register("AA:BB:CC:DD:EE:00", store_id, "허브 재등록 시도", now=NOW)
 
         assert exc_info.value.error_code == DeviceErrorCode.HUB_ALREADY_REGISTERED
 
@@ -60,7 +65,7 @@ class TestHubService:
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
 
         with pytest.raises(AppException) as exc_info:
-            hub_service.register("AA:BB:CC:DD:EE:00", store_id, "고아 허브")
+            hub_service.register("AA:BB:CC:DD:EE:00", store_id, "고아 허브", now=NOW)
 
         assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
         # 검증 실패 시 store_id가 박히지 않아야(고아 미생성)

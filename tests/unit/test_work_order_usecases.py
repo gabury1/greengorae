@@ -9,6 +9,7 @@ from app.common.error import AppException
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
 from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
+from app.core.ports.repositories.store_scope import ANY_STORE
 from app.core.ports.contracts.work_order import (
     WorkOrderCloseResultView,
     WorkOrderDetailView,
@@ -57,14 +58,17 @@ class FakeStoreRepo:
 class FakeHubRepo:
     """매장 1개(STORE_ID) 소속 허브, 다른 매장 소속 허브 각 1개.
 
-    ⚠️ `find_hub_by_id`(무경계 조회)를 **일부러 안 둔다.** 매장 경계는 술어로 치는 것이
-    계약이라, 유스케이스가 무경계로 읽고 파이썬에서 비교하는 형태로 되돌아가면 여기서
-    AttributeError 로 터진다 — "빠뜨리면 호출 자체가 안 된다"를 fake 가 강제한다.
+    ⚠️ 무경계 조회(`store_id=ANY_STORE`)를 **일부러 거부한다.** 매장 경계는 술어로 치는
+    것이 계약이라, 유스케이스가 무경계로 읽고 파이썬에서 비교하는 형태로 되돌아가면
+    여기서 터진다 — "빠뜨리면 호출 자체가 안 된다"를 fake 가 강제한다. 슬롯이 하나로
+    합쳐지면서(`find_hub`/`find_hub_by_id` → `find`) 그 강제가 "메서드가 없다"에서
+    "센티널을 거부한다"로 옮겨왔다.
     """
 
     _HUBS = {HUB_ID: STORE_ID, FOREIGN_HUB_ID: OTHER_STORE_ID}
 
-    def find_hub(self, store_id, hub_id):
+    def find(self, hub_id, *, store_id):
+        assert store_id is not ANY_STORE, "작업서 생성은 경계 안에서만 읽는다"
         owner = self._HUBS.get(hub_id)
         if owner is None or owner != store_id:
             return None
