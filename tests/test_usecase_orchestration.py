@@ -25,8 +25,8 @@ def store_repo() -> FakeStoreRepository:
 @pytest.fixture
 def services(repo, store_repo):
     return (
-        AirconService(device_repository=repo, device_queries=repo, store_repository=store_repo),
-        NodeService(device_repository=repo),
+        AirconService(aircon_repository=repo, device_queries=repo, store_repository=store_repo),
+        NodeService(node_repository=repo, aircon_repository=repo, hub_repository=repo),
         repo,
         store_repo,
     )

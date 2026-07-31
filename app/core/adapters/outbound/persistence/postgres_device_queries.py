@@ -28,7 +28,10 @@ from app.core.domain.services.device.offline_status_service import OfflineStatus
 
 
 class PostgresDeviceQueries(DeviceQueries):
-    """정본 저장소(`PostgresDeviceRepository`)와 같은 `sessionmaker`·같은 주입 임계를 받는다.
+    """정본 저장소 셋(`PostgresAirconRepository`·`PostgresHubRepository`·
+    `PostgresNodeRepository`)과 같은 `sessionmaker`를 받는다. 임계는 여기만 둘 다 받는다 —
+    이 구현은 허브+노드를 한 투영에 함께 세우기 때문이고, 정본 쪽은 갈린 뒤 각자 자기
+    엔티티 임계 하나씩만 받는다(에어컨은 아예 안 받는다).
 
     전부 읽기 메서드라 `write_tx()`를 쓰지 않는다 — `session_factory()`를 직접 열어
     커밋 없이 `with` 종료 시 Session.close()의 암묵적 rollback으로 닫힌다(정본 쪽

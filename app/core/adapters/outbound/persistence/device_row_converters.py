@@ -1,6 +1,7 @@
 """device 어댑터 두 갈래가 함께 쓰는 행→엔티티 변환기.
 
-정본 저장소(`postgres_device_repository.py`)와 조회 구현(`postgres_device_queries.py`)이
+정본 저장소(`postgres_aircon_repository.py`·`postgres_hub_repository.py`·
+`postgres_node_repository.py`)와 조회 구현(`postgres_device_queries.py`)이
 파일 단위로 갈라지면서 서로를 import 할 수 없게 됐다 — import-linter 독립성 계약이
 파일 단위라, 한쪽이 다른 쪽의 private 헬퍼를 부르면 그 계약이 무의미해진다. 두 파일이
 같은 행 모양(`hubs`/`nodes`/`aircons`)을 같은 엔티티로 세우므로 그 변환만 여기로
@@ -9,7 +10,8 @@
 
 **오프라인 임계는 인자로 받는다.** 원래는 저장소 인스턴스 속성(`self.offline_threshold_seconds`
 ·`self.hub_offline_threshold_seconds`)이었는데, 모듈 함수는 그 상태를 못 보므로 호출자가
-넘긴다. 두 어댑터가 같은 주입값을 받으므로 결과는 같다. 판정 규칙 자체는 여전히 도메인
+넘긴다. 어댑터들이 같은 주입값을 받으므로 결과는 같다(정본은 갈린 뒤 각자 자기 엔티티
+임계 하나만 쥔다 — 허브 갈래는 hub 임계, 노드 갈래는 node 임계, 에어컨은 임계가 없다). 판정 규칙 자체는 여전히 도메인
 `OfflineStatusService` 소유다 — 여기서는 부르기만 한다.
 """
 

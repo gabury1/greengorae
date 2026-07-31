@@ -1,11 +1,12 @@
 """장치 조회 포트(질의 계약) — 엔티티 하나로 답할 수 없는 투영만 진다.
 
-정본 포트(`ports.repositories.device_repository.DeviceRepository`)가 엔티티를
+정본 포트(`ports.repositories.{aircon,hub,node}_repository`)가 엔티티를
 주고받는 자리라면, 여기는 부모+자식을 한 덩이로 내는 조인 투영이 온다
 (에어컨+노드, 허브+노드).
 
-- 구현체는 PostgresDeviceQueries(outbound 어댑터) — 정본 구현(PostgresDeviceRepository)과
-  파일이 갈려 있다(import-linter 독립성 계약이 파일 단위라 서로 import 하지 않는다).
+- 구현체는 PostgresDeviceQueries(outbound 어댑터) — 정본 구현(PostgresAirconRepository·
+  PostgresHubRepository·PostgresNodeRepository)과 파일이 갈려 있다(import-linter
+  독립성 계약이 파일 단위라 서로 import 하지 않는다).
 - 반환 read model은 app.core.ports.contracts.composite에 있다.
 """
 

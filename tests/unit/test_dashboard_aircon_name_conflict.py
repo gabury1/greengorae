@@ -21,7 +21,7 @@ from app.common.dependencies import get_create_aircon_usecase, get_dashboard_adm
 from app.common.error import AppException, DeviceErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
+from app.core.adapters.outbound.persistence.postgres_aircon_repository import PostgresAirconRepository
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 from app.core.application.device import CreateAirconUsecase
 from app.core.domain.services.device.aircon_service import AirconService
@@ -106,7 +106,7 @@ class FakeUniqueAirconSessionFactory:
 
 
 def test_insert_aircon_translates_unique_violation_to_409_app_exception():
-    repo = PostgresDeviceRepository(FakeUniqueAirconSessionFactory())
+    repo = PostgresAirconRepository(FakeUniqueAirconSessionFactory())
     store_id = uuid4()
 
     repo.insert_aircon(store_id, "홀 에어컨", "WINIA", "TCL112AC", Decimal("2.5"))
@@ -140,7 +140,7 @@ def test_insert_aircon_reraises_unrelated_integrity_error():
             session.execute = execute
             return session
 
-    repo = PostgresDeviceRepository(OtherViolationSessionFactory())
+    repo = PostgresAirconRepository(OtherViolationSessionFactory())
 
     with pytest.raises(IntegrityError):
         repo.insert_aircon(uuid4(), "홀 에어컨", "WINIA", "TCL112AC", Decimal("2.5"))
@@ -153,7 +153,7 @@ def test_create_aircon_twice_with_same_name_returns_409_envelope():
     # — 이 테스트가 재려는 건 이름 중복 409지 매장 존재 검증이 아니라서 그렇게 뒀다.
     # STORE_NOT_FOUND 404를 재려면 이 fake로는 안 된다. 매장 부재를 표현할 수 있는 fake가 따로 필요하다.
     session_factory = FakeUniqueAirconSessionFactory()
-    repo = PostgresDeviceRepository(session_factory)
+    repo = PostgresAirconRepository(session_factory)
     store_repo = PostgresStoreRepository(session_factory)
     usecase = CreateAirconUsecase(AirconService(repo, repo, store_repo))
 

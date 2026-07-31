@@ -14,7 +14,8 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
-from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
+from app.core.adapters.outbound.persistence.postgres_hub_repository import PostgresHubRepository
+from app.core.adapters.outbound.persistence.postgres_node_repository import PostgresNodeRepository
 from app.core.domain.models.device.enums.device_status import DeviceStatus
 
 
@@ -148,7 +149,7 @@ def test_upsert_hub_insert_sets_last_seen_at():
     폴백이 없는 소비처에서는 즉시 오프라인 오판정 여지가 생긴다.
     """
     engine = FakeSessionFactory([_hub_row()])
-    repo = PostgresDeviceRepository(engine)
+    repo = PostgresHubRepository(engine)
 
     repo.upsert_hub("AA:BB:CC:DD:EE:00", "허브", "1.0.0", DeviceStatus.ONLINE)
 
@@ -162,7 +163,7 @@ def test_upsert_hub_insert_sets_last_seen_at():
 def test_upsert_node_insert_sets_last_seen_at():
     """upsert_hub와 같은 구조 — 노드 첫 리포트도 last_seen_at=now() INSERT."""
     engine = FakeSessionFactory([_node_row()])
-    repo = PostgresDeviceRepository(engine)
+    repo = PostgresNodeRepository(engine)
 
     repo.upsert_node(
         uuid4(),

@@ -13,7 +13,7 @@ from app.common.error import AppException, DeviceErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.adapters.inbound.dto.dashboard_request import UpdateAirconRequest
-from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
+from app.core.adapters.outbound.persistence.postgres_aircon_repository import PostgresAirconRepository
 from app.core.application.device import UpdateAirconUsecase
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.services.device.aircon_service import AirconService
@@ -163,7 +163,7 @@ class TestPostgresUpdateAirconConflict:
                 raise _dup_name_error(params)
             raise AssertionError(f"unexpected sql: {sql}")
 
-        repo = PostgresDeviceRepository(_FakeSessionFactory(behavior))
+        repo = PostgresAirconRepository(_FakeSessionFactory(behavior))
         with pytest.raises(AppException) as exc:
             repo.update_aircon(store_id, aircon_id, {"name": "중복이름"})
         assert exc.value.error_code == DeviceErrorCode.DASHBOARD_AIRCON_NAME_TAKEN
@@ -236,7 +236,7 @@ class TestPostgresUpdateAirconDynamicSet:
             "updated_at": now,
         }
         engine = _CapturingSessionFactory(row=row)
-        repo = PostgresDeviceRepository(engine)
+        repo = PostgresAirconRepository(engine)
 
         result = repo.update_aircon(store_id, aircon_id, {"name": "새이름", "model": None})
 
@@ -281,7 +281,7 @@ class TestPostgresUpdateAirconDynamicSet:
         store_id = uuid4()
         aircon_id = uuid4()
         engine = _CapturingSessionFactory(row=None)
-        repo = PostgresDeviceRepository(engine)
+        repo = PostgresAirconRepository(engine)
 
         with pytest.raises(AppException) as exc:
             repo.update_aircon(store_id, aircon_id, {"name": "이름"})
@@ -301,7 +301,7 @@ class TestPostgresUpdateAirconDynamicSet:
                 )
             raise AssertionError(f"unexpected sql: {sql}")
 
-        repo = PostgresDeviceRepository(_FakeSessionFactory(behavior))
+        repo = PostgresAirconRepository(_FakeSessionFactory(behavior))
         with pytest.raises(IntegrityError):
             repo.update_aircon(store_id, aircon_id, {"name": "이름"})
 
@@ -325,7 +325,7 @@ class TestPostgresUpdateAirconDynamicSet:
             "updated_at": now,
         }
         engine = _CapturingSessionFactory(row=row)
-        repo = PostgresDeviceRepository(engine)
+        repo = PostgresAirconRepository(engine)
 
         repo.update_aircon(store_id, aircon_id, {"name": "이름"})
 

@@ -102,7 +102,7 @@ def _text_call_offenders(paths: list[Path]) -> list[str]:
     `_context(`·`hashtext(`·`ensure_dev_membership_context(`·`AuthMembershipContext(`
     같은 무관한 식별자까지 위반으로 부풀린다(착수 시 실측 — `grep -c "text("`가
     이런 오탐으로 부풀려진 수치를 냈다). AST는 실제 호출 노드만 보므로 식별자 접미사
-    일치·주석·docstring 안의 `text()` 언급(예: dev_seed.py, postgres_device_repository.py의
+    일치·주석·docstring 안의 `text()` 언급(예: dev_seed.py, postgres_aircon_repository.py의
     역사적 서술)에 반응하지 않는다.
     """
     offenders: list[str] = []

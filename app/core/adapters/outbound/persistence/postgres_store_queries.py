@@ -300,7 +300,8 @@ class PostgresStoreQueries(StoreQueries):
             # 고정) 개별 행으로 가져오므로 — list_store_summaries의 집계 COUNT...FILTER와
             # 달리 — 판정을 밖으로 빼도 가져오는 행 수가 그대로다. 그래서 raw status·
             # created_at만 select하고, 표시용 상태는 아래에서 OfflineStatusService(선례:
-            # postgres_device_repository.py의 _hub/_node)로 판정한다. DB status는 여전히
+            # postgres_hub_repository.py의 _hub, postgres_node_repository.py의 _node)로
+            # 판정한다. DB status는 여전히
             # 불변 — 이 값은 응답 조립용 파생값일 뿐 UPDATE하지 않는다.
             hubs = (
                 session.execute(

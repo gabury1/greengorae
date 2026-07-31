@@ -4,7 +4,7 @@
 핵심 책임: 매장 존재 → 장치 dedup → 허브·노드가 해당 매장 소속인지 검증 →
   작업서+장치 조인 INSERT까지의 순서를 조율(검증 실패 시 도메인 에러코드로 중단).
 주요 협력자:
-  - DeviceRepository (포트): 허브·노드 조회로 유효성 검증
+  - HubRepository/NodeRepository (포트): 허브·노드 조회로 유효성 검증
   - StoreRepository (포트): 매장 존재 확인
   - WorkOrderRepository (포트): 작업서+장치 스냅샷을 단일 트랜잭션으로 생성
   - WorkOrderDetailView (도메인 모델): 생성 결과 반환 타입
@@ -17,7 +17,8 @@ from uuid import UUID
 
 from app.common.error import AppException, DeviceErrorCode, OpsErrorCode, StoreErrorCode
 from app.core.ports.contracts.work_order import WorkOrderDetailView
-from app.core.ports.repositories.device_repository import DeviceRepository
+from app.core.ports.repositories.hub_repository import HubRepository
+from app.core.ports.repositories.node_repository import NodeRepository
 from app.core.ports.repositories.store_repository import StoreRepository
 from app.core.ports.repositories.work_order_repository import WorkOrderRepository
 
@@ -37,11 +38,13 @@ class CreateWorkOrderUsecase:
     def __init__(
         self,
         work_order_repository: WorkOrderRepository,
-        device_repository: DeviceRepository,
+        hub_repository: HubRepository,
+        node_repository: NodeRepository,
         store_repository: StoreRepository,
     ):
         self._work_orders = work_order_repository
-        self._devices = device_repository
+        self._hubs = hub_repository
+        self._nodes = node_repository
         self._stores = store_repository
 
     def execute(
@@ -66,7 +69,7 @@ class CreateWorkOrderUsecase:
             raise AppException(OpsErrorCode.WORK_ORDER_EMPTY_DEVICES)
 
         for hub_id in hub_ids:
-            hub = self._devices.find_hub_by_id(hub_id)
+            hub = self._hubs.find_hub_by_id(hub_id)
             if hub is None:
                 raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
             # 타 매장 허브를 이 매장 작업서에 끌어오는 것 차단(소속 경계 강제).
@@ -74,11 +77,11 @@ class CreateWorkOrderUsecase:
                 raise AppException(OpsErrorCode.WORK_ORDER_DEVICE_NOT_IN_STORE)
 
         for node_id in node_ids:
-            node = self._devices.find_node(node_id)
+            node = self._nodes.find_node(node_id)
             if node is None:
                 raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
             # 노드는 자체 store_id가 없어 소속 허브를 통해 매장 소속을 역추적한다.
-            hub = self._devices.find_hub_by_id(node.hub_id)
+            hub = self._hubs.find_hub_by_id(node.hub_id)
             if hub is None or hub.store_id != store_id:
                 raise AppException(OpsErrorCode.WORK_ORDER_DEVICE_NOT_IN_STORE)
 

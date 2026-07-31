@@ -6,7 +6,8 @@
     순서대로 판정해 잘못된 페어링을 원천 차단.
   - pair/unpair/unpair_slot/unpair_all: 저장소 상태(node.aircon_id) 변경을 포트 경유로 수행.
 주요 협력자:
-  - 포트: DeviceRepository (노드/에어컨/허브 조회 및 노드-에어컨 매핑 갱신).
+  - 포트: NodeRepository (노드 조회 및 노드-에어컨 매핑 갱신) ·
+    AirconRepository (페어링 대상 에어컨 존재 확인) · HubRepository (같은 매장 소속 확인).
   - 도메인: Node 모델.
   - 크로스커팅: AppException/DeviceErrorCode(에러 규약), 감사 로깅(_obs audit).
 """
@@ -17,14 +18,23 @@ from uuid import UUID
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.node import Node
 from app.core.domain.services.device.pairing_service import PairingService
-from app.core.ports.repositories.device_repository import DeviceRepository
+from app.core.ports.repositories.aircon_repository import AirconRepository
+from app.core.ports.repositories.hub_repository import HubRepository
+from app.core.ports.repositories.node_repository import NodeRepository
 
 logger = logging.getLogger(__name__)
 
 
 class NodeService:
-    def __init__(self, device_repository: DeviceRepository):
-        self.device_repository = device_repository
+    def __init__(
+        self,
+        node_repository: NodeRepository,
+        aircon_repository: AirconRepository,
+        hub_repository: HubRepository,
+    ):
+        self.node_repository = node_repository
+        self.aircon_repository = aircon_repository
+        self.hub_repository = hub_repository
 
     def validate_for_pairing(
         self,
@@ -35,19 +45,19 @@ class NodeService:
         # 페어링 사전검증. 판정 규칙 자체는 PairingService(순수 도메인)가 소유하고,
         # 여기서는 저장소 조회(I/O)만 하며 조회 결과를 정책에 넘겨 판정시킨다.
         # 조회↔판정 인터리브 순서가 계약: 노드 존재/타입 확인 뒤라야 hub 조회가 안전하다.
-        node = self.device_repository.find_node(node_id)
+        node = self.node_repository.find_node(node_id)
         PairingService.check_node(node, expected_type)
 
-        aircon = self.device_repository.find_aircon_by_id(aircon_id)
+        aircon = self.aircon_repository.find_aircon_by_id(aircon_id)
         # aircon이 없으면 hub 조회가 불가하므로 None을 넘긴다(정책이 AIRCON_NOT_FOUND 먼저 발동).
         # 타 매장 노드를 남의 에어컨에 붙이는 것을 hub 존재로 차단한다.
-        hub = self.device_repository.find_hub(aircon.store_id, node.hub_id) if aircon is not None else None
+        hub = self.hub_repository.find_hub(aircon.store_id, node.hub_id) if aircon is not None else None
         PairingService.check_placement(node, aircon, hub, aircon_id)
 
         return node
 
     def pair(self, node_id: UUID, aircon_id: UUID) -> None:
-        self.device_repository.update_node_aircon(node_id, aircon_id)
+        self.node_repository.update_node_aircon(node_id, aircon_id)
         # 페어링은 되돌리기 어려운 매핑 변경이라 audit 로그그룹에 남긴다(누가 언제 어떤 매핑을 걸었나 추적용).
         logger.info(
             "노드 페어링",
@@ -64,7 +74,7 @@ class NodeService:
         )
 
     def unpair(self, node_id: UUID, aircon_id: UUID) -> None:
-        node = self.device_repository.find_node(node_id)
+        node = self.node_repository.find_node(node_id)
         if node is None:
             raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
         # '이 에어컨에 물려있지 않은' 노드를 떼려는 요청도 NOT_FOUND로 통일 처리.
@@ -76,16 +86,16 @@ class NodeService:
         # 넘긴다). 거부하는 쪽이 옳다 — "아무 데도 안 물린 노드를 뗀다"는 뜻이 없다.
         if not node.is_paired_with(aircon_id):
             raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
-        self.device_repository.update_node_aircon(node_id, None)
+        self.node_repository.update_node_aircon(node_id, None)
 
     def unpair_slot(self, aircon_id: UUID, node_type: str) -> None:
         # 새 노드를 슬롯에 붙이기 전 기존 점유 노드를 비우는 용도. 슬롯이 이미 비어있으면 조용히 no-op.
-        existing = self.device_repository.find_node_by_aircon_and_type(aircon_id, node_type)
+        existing = self.node_repository.find_node_by_aircon_and_type(aircon_id, node_type)
         if existing is not None:
-            self.device_repository.update_node_aircon(existing.id, None)
+            self.node_repository.update_node_aircon(existing.id, None)
 
     def unpair_all(self, aircon_id: UUID) -> int:
-        return self.device_repository.clear_nodes_by_aircon(aircon_id)
+        return self.node_repository.clear_nodes_by_aircon(aircon_id)
 
     def list_unassigned(self, store_id: UUID) -> list[Node]:
-        return self.device_repository.find_unassigned_nodes(store_id)
+        return self.node_repository.find_unassigned_nodes(store_id)

@@ -11,7 +11,9 @@ from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
 from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
-from app.core.ports.repositories.device_repository import DeviceRepository
+from app.core.ports.repositories.aircon_repository import AirconRepository
+from app.core.ports.repositories.hub_repository import HubRepository
+from app.core.ports.repositories.node_repository import NodeRepository
 from app.core.ports.repositories.store_repository import StoreRepository
 from app.core.ports.contracts.command import Command, CommandEnvelope
 from app.core.domain.services.device.aircon_service import AirconService
@@ -26,7 +28,17 @@ from app.core.domain.services.device.node_config_service import NodeConfigServic
 # ---------------------------------------------------------------------------
 
 
-class FakeDeviceRepository(DeviceRepository):
+class FakeDeviceRepository(AirconRepository, HubRepository, NodeRepository):
+    """정본 포트 셋(+ DeviceQueries)을 한 클래스가 겸한다.
+
+    정본 포트가 엔티티별로 갈렸지만 fake 는 쪼개지 않는다 — 7개 테스트 파일이
+    `.hubs`/`.nodes`/`.aircons`/`._hub_mac_index` 내부 dict 를 직접 조작하고 있어,
+    셋으로 나누면 검증 내용과 무관한 본문 수정이 대량 발생한다. 한 인스턴스를 여러
+    생성자 인자에 꽂으면 픽스처 배선만 바뀌고 테스트 본문은 그대로다. 이 fake 는
+    이미 DeviceQueries 3메서드까지 겸하고 있어 "한 fake 가 여러 포트를 만족한다"는
+    선례가 서 있다(오리타이핑, isinstance 검사 없음).
+    """
+
     def __init__(self):
         self.hubs: dict[UUID, Hub] = {}
         self.nodes: dict[UUID, Node] = {}
@@ -380,7 +392,7 @@ def fake_store_repo() -> FakeStoreRepository:
 @pytest.fixture
 def aircon_service(fake_repo, fake_store_repo) -> AirconService:
     return AirconService(
-        device_repository=fake_repo,
+        aircon_repository=fake_repo,
         device_queries=fake_repo,
         store_repository=fake_store_repo,
     )
@@ -388,13 +400,20 @@ def aircon_service(fake_repo, fake_store_repo) -> AirconService:
 
 @pytest.fixture
 def node_service(fake_repo) -> NodeService:
-    return NodeService(device_repository=fake_repo)
+    # 같은 fake 인스턴스를 세 자리에 꽂는다 — 세 포트를 한 클래스가 겸하므로
+    # 내부 dict 하나를 공유하는 지금 동작이 그대로 유지된다.
+    return NodeService(
+        node_repository=fake_repo,
+        aircon_repository=fake_repo,
+        hub_repository=fake_repo,
+    )
 
 
 @pytest.fixture
 def hub_service(fake_repo, fake_store_repo) -> HubService:
     return HubService(
-        device_repository=fake_repo,
+        hub_repository=fake_repo,
+        node_repository=fake_repo,
         device_queries=fake_repo,
         store_repository=fake_store_repo,
     )
@@ -402,7 +421,7 @@ def hub_service(fake_repo, fake_store_repo) -> HubService:
 
 @pytest.fixture
 def device_registration_service(fake_repo) -> DeviceRegistrationService:
-    return DeviceRegistrationService(device_repository=fake_repo)
+    return DeviceRegistrationService(hub_repository=fake_repo, node_repository=fake_repo)
 
 
 @pytest.fixture

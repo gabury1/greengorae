@@ -14,7 +14,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
-from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
+from app.core.adapters.outbound.persistence.postgres_hub_repository import PostgresHubRepository
+from app.core.adapters.outbound.persistence.postgres_node_repository import PostgresNodeRepository
 from app.core.adapters.outbound.persistence.postgres_telemetry_repository import (
     PostgresTelemetryRepository,
 )
@@ -58,7 +59,10 @@ def _cleanup(engine) -> None:
 
 def test_report_flows_into_runtime_and_public(engine):
     repo = PostgresTelemetryRepository(engine)
-    registration = DeviceRegistrationService(PostgresDeviceRepository(sessionmaker(engine)))
+    session_factory = sessionmaker(engine)
+    registration = DeviceRegistrationService(
+        PostgresHubRepository(session_factory), PostgresNodeRepository(session_factory)
+    )
     service = ReportService(repo=repo, device_registration=registration)
 
     report = SensorReport(

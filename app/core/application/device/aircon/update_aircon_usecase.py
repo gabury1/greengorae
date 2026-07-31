@@ -22,7 +22,7 @@ class UpdateAirconUsecase:
           호출하는 순간 검증이 0이 된다. "usecase는 HTTP 밖에서도 호출 가능해야 한다"는
           원칙대로 쓰는 순간 방어가 사라지는 구조.
       (3) 뚫렸을 때 실패가 침묵이다 — 모르는 키만 오면 저장소가 에러 대신 현재 상태를
-          성공으로 반환한다(postgres_device_repository.update_aircon 참조).
+          성공으로 반환한다(postgres_aircon_repository.update_aircon 참조).
       방향 — domain/models/device.py에 부분수정 값객체(예: AirconUpdate, 필드별
       UNSET 센티널로 "안 보냄"과 "명시적 null"을 구분)를 두고 usecase·service·port
       시그니처를 그 타입으로 교체. 그러면 Aircon.MUTABLE_FIELDS 문자열 튜플이

@@ -4,7 +4,9 @@
   - register/unregister: 허브를 매장에 귀속/해제하고, 그 사실을 audit 로그로 남긴다.
   - get_detail/list_by_store/get_by_id/list_unregistered: 조회 위임(read-through).
 주요 협력자:
-  - DeviceRepository(포트): 모든 허브/노드 영속성 I/O의 유일한 출구.
+  - HubRepository(포트): 허브 영속성 I/O의 유일한 출구.
+  - NodeRepository(포트): unregister 가 하위 노드↔에어컨 매핑을 끊을 때만 쓴다 —
+    목적은 허브 해제지만 실제로 쓰는 테이블이 nodes 라 Node 포트를 경유한다.
   - StoreRepository(포트): 등록 대상 매장의 존재 확인.
   - Hub / HubWithNodesView(도메인 모델): 반환 타입.
   - AppException/DeviceErrorCode/StoreErrorCode(크로스커팅): 동작 실패를 표준 에러로 표현.
@@ -17,7 +19,8 @@ from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.domain.models.device.hub import Hub
 from app.core.ports.contracts.composite import HubWithNodesView
 from app.core.ports.queries.device_queries import DeviceQueries
-from app.core.ports.repositories.device_repository import DeviceRepository
+from app.core.ports.repositories.hub_repository import HubRepository
+from app.core.ports.repositories.node_repository import NodeRepository
 from app.core.ports.repositories.store_repository import StoreRepository
 
 
@@ -27,16 +30,18 @@ logger = logging.getLogger(__name__)
 class HubService:
     def __init__(
         self,
-        device_repository: DeviceRepository,
+        hub_repository: HubRepository,
+        node_repository: NodeRepository,
         device_queries: DeviceQueries,
         store_repository: StoreRepository,
     ):
-        self.device_repository = device_repository
+        self.hub_repository = hub_repository
+        self.node_repository = node_repository
         self.device_queries = device_queries
         self.store_repository = store_repository
 
     def register(self, mac_address: str, store_id: UUID, name: str) -> Hub:
-        hub = self.device_repository.find_hub_by_mac(mac_address)
+        hub = self.hub_repository.find_hub_by_mac(mac_address)
         # MAC로 못 찾음 = 애초에 공장/부트스트랩 등록 자체가 안 된 허브.
         # (이미 등록됨이 아니라 '미등록 허브가 없다'는 의미의 에러코드)
         if hub is None:
@@ -48,8 +53,8 @@ class HubService:
         # IntegrityError(500) 대신 STORE_NOT_FOUND(404)를 주기 위해서다(aircon_service.create와 동일).
         if not self.store_repository.store_exists(store_id):
             raise AppException(StoreErrorCode.STORE_NOT_FOUND)
-        self.device_repository.update_hub_store(hub.id, store_id)
-        self.device_repository.update_hub_name(hub.id, name)
+        self.hub_repository.update_hub_store(hub.id, store_id)
+        self.hub_repository.update_hub_name(hub.id, name)
         logger.info(
             "허브 등록",
             extra={
@@ -69,12 +74,12 @@ class HubService:
 
     def unregister(self, hub_id: UUID, store_id: UUID) -> int:
         # store_id까지 매칭해 조회 = 남의 매장 허브를 해제하지 못하게 하는 소유권 가드.
-        hub = self.device_repository.find_hub(store_id, hub_id)
+        hub = self.hub_repository.find_hub(store_id, hub_id)
         if hub is None:
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
         # store 분리 전에 하위 노드↔에어컨 매핑을 먼저 끊어 고아 매핑을 방지.
-        count = self.device_repository.clear_nodes_aircon_by_hub(hub_id)
-        self.device_repository.update_hub_store(hub_id, None)
+        count = self.node_repository.clear_nodes_aircon_by_hub(hub_id)
+        self.hub_repository.update_hub_store(hub_id, None)
         logger.info(
             "허브 해제",
             extra={
@@ -95,10 +100,10 @@ class HubService:
         return self.device_queries.find_hub_with_nodes(store_id, hub_id)
 
     def list_by_store(self, store_id: UUID) -> list[Hub]:
-        return self.device_repository.find_hubs_by_store(store_id)
+        return self.hub_repository.find_hubs_by_store(store_id)
 
     def get_by_id(self, hub_id: UUID) -> Hub | None:
-        return self.device_repository.find_hub_by_id(hub_id)
+        return self.hub_repository.find_hub_by_id(hub_id)
 
     def resolve_mac(self, hub_id: str) -> str:
         """허브 식별자를 MAC으로 해석한다 — UUID면 매핑을 조회하고, 아니면 이미 MAC으로 본다.
@@ -121,4 +126,4 @@ class HubService:
         return hub.mac_address
 
     def list_unregistered(self) -> list[Hub]:
-        return self.device_repository.find_unregistered_hubs()
+        return self.hub_repository.find_unregistered_hubs()

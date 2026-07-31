@@ -36,7 +36,9 @@ from app.core.adapters.inbound.mqtt_subscriber import MqttSubscriber
 from app.core.adapters.outbound.auth.jwt_auth_token_service import JwtAuthTokenService
 from app.core.adapters.outbound.messaging.mqtt_publisher import MqttPublisher
 from app.core.adapters.outbound.auth.oauth_social_provider_verifier import OAuthSocialProviderVerifier
-from app.core.adapters.outbound.persistence.postgres_device_repository import PostgresDeviceRepository
+from app.core.adapters.outbound.persistence.postgres_aircon_repository import PostgresAirconRepository
+from app.core.adapters.outbound.persistence.postgres_hub_repository import PostgresHubRepository
+from app.core.adapters.outbound.persistence.postgres_node_repository import PostgresNodeRepository
 from app.core.adapters.outbound.persistence.postgres_admin_membership_repository import (
     PostgresAdminMembershipRepository,
 )
@@ -257,7 +259,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     # sensor_readings가 늘며 커진 인덱스 유지비가 전부 session 쪽에 귀속됐다 — 같은
     # 데이터를 원 방식으로 잘라도 -0.7%~+15.3%가 나와 "10%냐 33%냐"를 구별할 능력이
     # 없는 방법론이었다. 이 MQTT 리포트는 이미 upsert_hub·upsert_node(device/report_service.py의
-    # process_report → PostgresDeviceRepository.upsert_hub/upsert_node)에서 write_tx를
+    # process_report → PostgresHubRepository.upsert_hub/PostgresNodeRepository.upsert_node)에서 write_tx를
     # 2회 태운다 — 리포트 1건당 쓰기 4개 중 2개가 이미 세션 비용을 내고 있어 "빈도가
     # 가장 높아서"는 이 저장소만의 근거가 아니다. 실제 부하 비중: 리포트 주기 30초
     # (device_offline_threshold_seconds=90=30×3, Settings 참조) 기준 노드당 0.0333건/s
@@ -278,10 +280,18 @@ def build_app_container(settings: Settings) -> AppContainer:
     )
     publisher = MqttPublisher(settings.mqtt_broker_host, settings.mqtt_broker_port)
     subscriber = MqttSubscriber(settings.mqtt_broker_host, settings.mqtt_broker_port)
-    device_repo = PostgresDeviceRepository(
+    # 구 PostgresDeviceRepository 를 엔티티 단위로 가른 셋. 오프라인 임계는 실제로
+    # 그 엔티티를 세우는 저장소에만 넘긴다 — 허브는 허브 임계, 노드는 노드 임계,
+    # 에어컨은 둘 다 안 쓴다(to_aircon 에 임계 인자가 없다). 안 쓰는 인자를 넘기면
+    # 여기서 TypeError 로 터진다(PostgresStoreRepository 때 실제로 겪은 사고).
+    aircon_repo = PostgresAirconRepository(session_factory)
+    hub_repo = PostgresHubRepository(
+        session_factory,
+        hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
+    )
+    node_repo = PostgresNodeRepository(
         session_factory,
         offline_threshold_seconds=settings.device_offline_threshold_seconds,
-        hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
     )
     # 정본은 session_factory 하나만 받는다 — 오프라인 임계·중지 창은 전부 조회 쪽
     # 판정에만 쓰여서 PostgresStoreQueries 로 함께 갔다(아래 store_queries 참조).
@@ -305,12 +315,12 @@ def build_app_container(settings: Settings) -> AppContainer:
     control_zone_queries = PostgresControlZoneQueries(session_factory)
     insights_queries = PostgresInsightsQueries(session_factory)
     feedback_repository = PostgresFeedbackRepository(session_factory)
-    device_registration = DeviceRegistrationService(device_repo)
+    device_registration = DeviceRegistrationService(hub_repo, node_repo)
     report_service = ReportService(repo=telemetry_repo, device_registration=device_registration)
-    aircon_service = AirconService(device_repo, device_queries, store_repo)
-    node_service = NodeService(device_repo)
+    aircon_service = AirconService(aircon_repo, device_queries, store_repo)
+    node_service = NodeService(node_repo, aircon_repo, hub_repo)
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
-    hub_service = HubService(device_repo, device_queries, store_repo)
+    hub_service = HubService(hub_repo, node_repo, device_queries, store_repo)
     command_service = CommandService(
         repo=device_command_repo,
         telemetry_repo=telemetry_repo,
@@ -478,7 +488,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             zone_queries=control_zone_queries,
         ),
         create_store_usecase=CreateStoreUsecase(store_repo),
-        create_work_order_usecase=CreateWorkOrderUsecase(work_order_repo, device_repo, store_repo),
+        create_work_order_usecase=CreateWorkOrderUsecase(work_order_repo, hub_repo, node_repo, store_repo),
         list_work_orders_usecase=ListWorkOrdersUsecase(work_order_queries),
         get_work_order_detail_usecase=GetWorkOrderDetailUsecase(work_order_queries),
         complete_work_order_usecase=CompleteWorkOrderUsecase(work_order_repo),

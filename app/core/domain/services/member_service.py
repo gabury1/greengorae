@@ -27,7 +27,7 @@
       (미리 빼면 잠금 밖에서 검사하는 셈이 돼 TOCTOU 경합이 되살아난다). D15의
       "원자성이 필요한 작업이면 무상태여도 도메인 서비스" 예외에 해당해, 저장소가
       이 무상태 함수를 트랜잭션 내부에서 호출하는 형태로 둔다(같은 패턴이
-      postgres_device_repository.py → OfflineStatusService에도 이미 있다).
+      postgres_hub_repository.py → OfflineStatusService에도 이미 있다).
 """
 
 from datetime import datetime

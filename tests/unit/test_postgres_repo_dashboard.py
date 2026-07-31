@@ -99,7 +99,7 @@ def test_dashboard_can_mark_manual_device_command_sent():
     검증 방식 — `.values(status=..., payload=func.jsonb_set(...))`는 값이 이미 statement에
     바인딩돼 있어(구 raw text()처럼 execute() 2번째 인자 params dict로 넘어오지 않는다),
     FakeDb의 `params` 캡처 대신 statement 자체를 잡아 `.compile().params`로 실제 바인딩된
-    값을 확인한다(test_postgres_device_repository_upsert_sql.py와 같은 계열의 SQL 텍스트
+    값을 확인한다(test_postgres_device_upsert_sql.py와 같은 계열의 SQL 텍스트
     검증 — 이 파일의 다른 테스트가 쓰는 FakeExecutor는 그대로 둔다)."""
 
     class _CapturingConn:
@@ -183,8 +183,8 @@ def test_store_detail_uses_hub_threshold_for_hub_and_node_threshold_for_node():
     """매장 상세도 목록과 동일 — 허브 status는 heartbeat 기준 허브 임계로, 노드
     status는 센서 리포트 기준 노드 임계로 각각 판정해야 한다.
 
-    D-store 회수: 판정이 SQL CASE에서 OfflineStatusService(선례: postgres_
-    device_repository.py의 _hub/_node)로 옮겨갔다 — get_store_detail은 매장
+    D-store 회수: 판정이 SQL CASE에서 OfflineStatusService(선례: postgres_hub_
+    repository.py의 _hub, postgres_node_repository.py의 _node)로 옮겨갔다 — get_store_detail은 매장
     하나의 허브·노드 개별 행만 가져오므로(목록의 COUNT...FILTER 집계와 달리)
     판정을 밖으로 빼도 가져오는 행 수가 그대로다. 그래서 이 테스트도 SQL 문자열
     검증 대신 실제 반환 status 값으로 검증한다(test_device_offline_display.py와
