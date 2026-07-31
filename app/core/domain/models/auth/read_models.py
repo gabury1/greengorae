@@ -2,18 +2,19 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
 from uuid import UUID
 
-from app.core.domain.models.member.member import OauthProvider
+from app.core.domain.models.member.enums.membership_status import MembershipStatus
+from app.core.domain.models.member.enums.store_role import StoreRole
+from app.core.domain.models.member.member import MemberStatus, OauthProvider
+from app.core.domain.models.store.enums.store_status import StoreStatus
 
 
 # 값 목록은 도메인 enum 이 소유한다 — 손으로 베끼면 갈린다(실제로 naver 가 도메인·DB 에만 있고 여기엔 없었다).
+# StoreRole·MemberStatus·MembershipStatus·StoreStatus 도 같은 이유로 정본 StrEnum 을 그대로 쓴다.
+# 전에는 넷 다 여기 Literal 로 다시 적혀 있었고, 그중 MemberStatus 가 실제로 갈려 있었다
+# (정본 3값 vs 여기 2값 — withdrawn 누락).
 OAuthProvider = OauthProvider
-StoreRole = Literal["owner", "manager", "staff", "viewer"]
-MemberStatus = Literal["active", "suspended"]
-MembershipStatus = Literal["active", "archived"]
-StoreStatus = Literal["ACTIVE", "INACTIVE", "ONBOARDING", "ARCHIVED"]
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,8 @@ class AuthMember:
     email: str | None
     name: str | None
     oauth_provider: OAuthProvider
+    # `withdrawn` 을 포함한다 — 은수 결정 2026-07-31. 조회 경로는 관대해야 한다(옛 값이 새 규칙을
+    # 어기면 조회가 통째로 터진다). 여기를 다시 좁히면 탈퇴 회원 행에서 500 이 난다.
     status: MemberStatus
     withdrawn_at: datetime | None
 

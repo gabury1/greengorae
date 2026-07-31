@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from app.core.domain.models.auth.read_models import StoreRole
+from app.core.domain.models.member.enums.store_role import StoreRole
 
 
 @dataclass(frozen=True)

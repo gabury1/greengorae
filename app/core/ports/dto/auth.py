@@ -8,11 +8,15 @@ from app.core.domain.models.auth.read_models import (
     AuthMembershipContext as AuthMembershipContext,
     AuthRefreshToken as AuthRefreshToken,
     AuthStore as AuthStore,
-    MemberStatus as MemberStatus,
-    MembershipStatus as MembershipStatus,
     OAuthProvider as OAuthProvider,
     StoreInvitationIssued as StoreInvitationIssued,
     StoreInvitationRevoked as StoreInvitationRevoked,
-    StoreRole as StoreRole,
-    StoreStatus as StoreStatus,
 )
+
+# 닫힌 어휘(역할·상태)는 DTO 가 아니라 도메인 enum 이다. 정본에서 그대로 재수출한다.
+from app.core.domain.models.member.enums.membership_status import (
+    MembershipStatus as MembershipStatus,
+)
+from app.core.domain.models.member.enums.store_role import StoreRole as StoreRole
+from app.core.domain.models.member.member import MemberStatus as MemberStatus
+from app.core.domain.models.store.enums.store_status import StoreStatus as StoreStatus

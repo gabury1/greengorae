@@ -4,10 +4,8 @@ from datetime import datetime
 from typing import Protocol, runtime_checkable
 from uuid import UUID
 
-from app.core.domain.models.auth.read_models import (
-    AuthMembershipContext,
-    StoreRole,
-)
+from app.core.domain.models.auth.read_models import AuthMembershipContext
+from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.member import Member
 
 
