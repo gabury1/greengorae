@@ -19,6 +19,8 @@
 안에서 자리가 셋으로 갈린다:
 
     find_all(*, store_id=…)   hubs 조인 — 구 `find_unassigned_nodes` 의 형태 그대로다
+                              (선택 필터 셋은 2026-08-01 에 열렸다. 기본값은 `UNSET` 이고
+                               `None` 은 여전히 SQL NULL 이다 — 그 슬롯 docstring 참조)
     claim_slot(...)           **쓰는 문장의 WHERE 에** hubs 조인 + 매장 술어를 넣는다
     find(id) · update(id, …)  경계 인자가 없다 — 미해결 ③ 이 아직 안 닫혔다
 
@@ -60,7 +62,9 @@ from typing import Callable, Optional, Protocol, runtime_checkable
 from uuid import UUID
 
 from app.core.domain.models.device.enums.device_status import DeviceStatus
+from app.core.domain.models.device.enums.node_type import NodeType
 from app.core.domain.models.device.node import Node
+from app.core.ports.repositories.store_scope import UNSET, Unset
 
 
 # runtime_checkable: 구조적 타이핑(덕 타이핑)이라 어댑터가 명시적 상속 없이도
@@ -214,25 +218,68 @@ class NodeRepository(Protocol):
         """
         ...
 
-    def find_all(self, *, store_id: UUID, aircon_id: Optional[UUID] = None) -> list[Node]:
+    def find_all(
+        self,
+        *,
+        store_id: UUID,
+        hub_id: UUID | Unset = UNSET,
+        aircon_id: UUID | None | Unset = UNSET,
+        node_type: NodeType | Unset = UNSET,
+    ) -> list[Node]:
         """매장 안의 노드 목록. 구 `find_unassigned_nodes` 가 이 슬롯이다.
 
             store_id=UUID              그 매장에 소속된 허브의 노드만 (hubs 조인)
-            aircon_id=None (기본값)     `aircon_id IS NULL` — 미배정 풀
+            aircon_id=UNSET (기본값)    aircon 술어 없음 — 매장의 노드 전부
+            aircon_id=None             `aircon_id IS NULL` — 미배정 풀
             aircon_id=UUID             그 에어컨에 물린 노드
+            hub_id=UUID                그 허브 아래 노드
+            node_type=NodeType         그 종류만 (SENSOR_NODE / IR_NODE)
+
+        **어휘 셋이 다 다르다** — `UNSET`(술어 없음) · `None`(SQL NULL) ·
+        `ANY_STORE`(경계 없음). 근거는 `store_scope.py` 와 설계문서 R 슬롯 절의 3어휘 표.
+
+        ⚠️ **`aircon_id` 의 기본값이 2026-08-01 에 `None` → `UNSET` 으로 바뀌었다.**
+        전에는 기본값이 곧 `IS NULL`(미배정 풀)이라 `find_all(store_id=s)` 가 "미배정만"
+        이었다. 지금은 "매장 전체"다. 미배정 풀을 원하는 자리는 `aircon_id=None` 을
+        **명시**한다(`node_service.list_unassigned`). 이 판에서 유일한 의미 변경이다.
 
         **`nodes` 에 `store_id` 컬럼이 없어 경계는 hubs 조인 한 번이다.** 구
         `find_unassigned_nodes` 가 그렇게 했고 그 형태를 그대로 보존한다 — 조인을 없애려면
         컬럼을 늘리는 마이그레이션이 필요하고, 그건 미해결 ③ 의 결정 사항이다.
 
-        **`None` 은 "필터 없음"이 아니라 SQL NULL 이다**(설계문서 규칙 3). 같은 포트 안에서
-        `None` 의 뜻이 갈리면 조용히 틀린 결과가 나온다. `aircon_id=UUID` arm 은 오늘
-        호출자가 0이지만, 어휘를 반쪽으로 두면 다음 사람이 `None` 을 "전체"로 오해한다
-        (허브 `find_all` 의 `ANY_STORE` arm 과 같은 근거).
+        **`**filters` 가 아니라 명시 키워드 인자다.** 설계문서 29행의 `**filters` 는
+        *모양* 의 표기지 리터럴 `**kwargs` 지시가 아니다. kwargs 로 받으면
+        `find_all(store_id=s, hub=x)` 오타가 **조용히 매장 전체를 반환**한다 — 경계 걸린
+        조회에서 그건 사고다. 명시 인자면 같은 오타가 TypeError 로 즉사한다.
+
+        **연 필터마다 근거(= 이미 그 축으로 거르는 조회 어댑터)**:
+          · `aircon_id` — `postgres_device_queries.py:143`(`nodes.c.aircon_id == aircon_id`)
+            · `:104`(`nodes.c.aircon_id.in_(aircon_ids)`)
+          · `hub_id`   — `postgres_device_queries.py:170`
+            (`select(nodes).where(nodes.c.hub_id == hub_id)`)
+          · `node_type` — `postgres_control_zone_queries.py:44` ·
+            `postgres_store_queries.py:487,620` · `postgres_telemetry_repository.py:243` ·
+            `device_command_projections.py:54` (전부 `nodes.c.node_type == '…'`)
+
+        **`None` arm 이 있는 것은 `aircon_id` 뿐이다.** 그 컬럼만 nullable 이고
+        (`orm/device.py:101`), `hub_id`(`:102`)·`node_type`(`:105`)은 NOT NULL 이라
+        `IS NULL` arm 이 **어떤 행에도 안 맞는다** — 항상 빈 목록인 arm 은 점유자 0인
+        슬롯과 같은 함정이라 타입에서 뺀다.
+
+        **`status` 축은 열지 않았다** — 수요는 있다(`device_command_projections.py:55` ·
+        `postgres_store_queries.py:139`). 막는 것은 아래 표시 변환이다: 이 슬롯이 돌려주는
+        `status` 는 lazy 오프라인 판정을 태운 **표시값**인데 술어는 **저장값** 에 걸린다.
+        `status=ONLINE` 으로 걸러 놓고 `OFFLINE` 이 섞여 나오는 목록이 된다. 표시 갈래를
+        조회 포트로 옮긴 뒤에나 열 수 있다.
 
         결과는 **표시용**이다 — 이 목록이 DTO 없이 그대로 응답 본문이 된다
         (`GET /dashboard/stores/{id}/nodes/unassigned`). 표시 갈래를 조회 포트로 옮기는
         것은 별건이다.
+
+        **`store_id` 는 여전히 `UUID` 한 arm 뿐이다.** 필터를 여는 이 판에서 경계 arm
+        (`None`/`ANY_STORE`)은 건드리지 않았다 — 그건 미해결 ③ 의 결정이고, 슬롯 개명과
+        경계 변경을 같은 판에 섞지 않는다. 남은 창: 오늘 이 포트로는 "미등록 허브 아래
+        노드"(`hubs.store_id IS NULL`)를 볼 수 없다.
         """
         ...
 

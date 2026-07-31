@@ -24,7 +24,9 @@ from app.core.adapters.outbound.persistence.orm.device import (
 )
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.repositories.node_repository import NodeRepository
+from app.core.ports.repositories.store_scope import UNSET, Unset
 from app.core.domain.models.device.enums.device_status import DeviceStatus
+from app.core.domain.models.device.enums.node_type import NodeType
 from app.core.domain.models.device.node import Node
 from app.core.domain.services.device.offline_status_service import OfflineStatusService
 
@@ -274,21 +276,35 @@ class PostgresNodeRepository(NodeRepository):
         # 저장값 그대로 — 허브 `find_by` 와 달리 이 슬롯에는 표시 소비자가 없다.
         return self._node(row)
 
-    def find_all(self, *, store_id: UUID, aircon_id: Optional[UUID] = None) -> list[Node]:
+    def find_all(
+        self,
+        *,
+        store_id: UUID,
+        hub_id: UUID | Unset = UNSET,
+        aircon_id: UUID | None | Unset = UNSET,
+        node_type: NodeType | Unset = UNSET,
+    ) -> list[Node]:
         # 노드는 hub 경유로 store에 묶이므로 JOIN hubs로 매장 경계를 확인.
         nodes = NodeRow.__table__
         hubs = HubRow.__table__
-        # `None` 은 "필터 없음"이 아니라 SQL NULL(= 미배정 풀)이다.
-        pairing = nodes.c.aircon_id.is_(None) if aircon_id is None else nodes.c.aircon_id == aircon_id
+        # 경계는 술어 하나로 항상 걸린다 — 선택 필터와 달리 `UNSET` arm 이 없다.
+        criteria = [hubs.c.store_id == store_id]
+        # `UNSET` 은 "술어를 안 건다", `None` 은 SQL NULL(= 미배정 풀)이다. 둘을 한 값으로
+        # 합치면 이 세 줄 중 하나가 반드시 틀린다(store_scope.py).
+        if aircon_id is not UNSET:
+            criteria.append(
+                nodes.c.aircon_id.is_(None) if aircon_id is None else nodes.c.aircon_id == aircon_id
+            )
+        if hub_id is not UNSET:
+            criteria.append(nodes.c.hub_id == hub_id)
+        if node_type is not UNSET:
+            criteria.append(nodes.c.node_type == node_type)
         with self.session_factory() as session:
             rows = (
                 session.execute(
                     select(nodes)
                     .select_from(nodes.join(hubs, hubs.c.id == nodes.c.hub_id))
-                    .where(
-                        hubs.c.store_id == store_id,
-                        pairing,
-                    )
+                    .where(*criteria)
                     .order_by(nodes.c.created_at)
                 )
                 .mappings()

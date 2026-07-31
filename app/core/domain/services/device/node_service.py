@@ -105,5 +105,7 @@ class NodeService:
         self.node_repository.update(node_id, _release)
 
     def list_unassigned(self, store_id: UUID) -> list[Node]:
-        # `aircon_id` 기본값(None)이 곧 `aircon_id IS NULL` = 미배정 풀이다.
-        return self.node_repository.find_all(store_id=store_id)
+        # `aircon_id=None` 은 SQL NULL(= 미배정 풀)이다. **명시가 필수다** — 2026-08-01
+        # 에 기본값이 `None`(IS NULL) 에서 `UNSET`(술어 없음)으로 바뀌었고, 생략하면
+        # 이 자리가 조용히 "매장의 노드 전부"가 된다(그대로 응답 본문이 되는 목록이다).
+        return self.node_repository.find_all(store_id=store_id, aircon_id=None)

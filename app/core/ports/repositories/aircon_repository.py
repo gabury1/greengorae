@@ -11,6 +11,9 @@
 
 같은 이유로 `find_by`/`find_all` 도 선언하지 않는다. `uq_aircons_store_id_name` 은
 진짜 자연키지만 호출자가 0이고, 목록 조회는 이미 `DeviceQueries` 로 갈렸다.
+(2026-08-01 `find_all` 필터를 여는 판에서 이 자리를 다시 쟀다 — 여전히 점유자 0이라
+슬롯을 열지 않았다. 언젠가 열 때 선택 필터의 기본값은 `UNSET` 이다:
+`ports/repositories/store_scope.py` · `node_repository.find_all`.)
 
 구현체는 PostgresAirconRepository(outbound 어댑터).
 """

@@ -960,3 +960,119 @@ def test_conditional_unique_constraints_are_not_find_by_candidates() -> None:
         "조건부 유니크의 컬럼 조합이 find_by 후보로 새어 들어갔다 — 그 술어 밖 행은 "
         "여럿이라 단건 보장이 없다:\n" + "\n".join(leaked)
     )
+
+
+# ----------------------------------------------------------------------------
+# find_all 슬롯 — 선택 필터의 기본값은 UNSET, 경계는 기본값 없음 (2026-08-01)
+# ----------------------------------------------------------------------------
+#
+# 이 래칫이 재는 것은 셋이고 전부 **조용히 틀리는** 실패다:
+#
+#   ① `**kwargs` 를 받지 않는다.  `find_all(store_id=s, hub=x)` 오타가 kwargs 에서는
+#      술어 없이 통과해 **경계 안 전체**를 돌려준다. 명시 인자면 TypeError 로 즉사한다.
+#      (설계문서 R 슬롯의 `**filters` 는 *모양* 의 표기지 리터럴 kwargs 지시가 아니다.)
+#   ② `store_id` 에 기본값이 없다. 경계라 생략이 곧 fail-open 이다(설계문서 규칙 1).
+#   ③ 선택 필터의 기본값은 `UNSET` 이다. `None` 을 기본값으로 쓰면 그 자리가 SQL NULL
+#      (`IS NULL`)과 "술어 없음" 두 뜻을 겸하게 된다 — 2026-08-01 이전 Node 의
+#      `aircon_id=None` 기본값이 정확히 그 상태였고, 필터를 하나 더 여는 순간
+#      `hub_id=None` 이 "허브 없는 노드"인지 "허브로 안 거름"인지 갈렸다.
+#
+# 정적 타입체커가 없으므로(dev 의존성은 pytest·import-linter·ruff 뿐) 이 셋을 지키는
+# 것은 시그니처를 AST 로 읽는 이 래칫뿐이다.
+_FIND_ALL = "find_all"
+_SCOPE_PARAM = "store_id"
+
+# 오늘 `app/` 안의 `find_all` 정의 재고 — **4개**.
+#
+#   포트    ports/repositories/hub_repository.py   (store_id: UUID | None | AnyStore)
+#           ports/repositories/node_repository.py  (+ hub_id · aircon_id · node_type)
+#   어댑터  persistence/postgres_hub_repository.py
+#           persistence/postgres_node_repository.py
+#
+# Aircon 은 `find_all` 을 열지 않았다 — 목록 조회가 `DeviceQueries` 로 갈려 점유자가
+# 0이다(`ports/repositories/aircon_repository.py` docstring). 이 수가 늘면 새 슬롯이
+# 열린 것이고, **그때 위 ①②③ 을 확인했다는 서명이 이 수를 올리는 행위다.**
+# 상수가 없으면 스캐너가 깨져 아무것도 못 찾게 된 날에도 위반 0으로 초록이 나온다.
+_EXPECTED_FIND_ALL_DEFS = 4
+
+
+def _find_all_def_violations(paths: list[Path]) -> tuple[list[str], int]:
+    """`find_all` 정의를 훑어 위반 목록과 **발견한 정의 수**를 함께 돌려준다.
+
+    수를 같이 돌려주는 이유는 `find_by` 래칫과 같다 — 위반 0 은 "다 맞다"와 "볼 게
+    없다" 두 가지 뜻이고, 그 둘을 구별하지 못하면 스캐너가 깨진 날에도 초록이 나온다.
+    """
+    violations: list[str] = []
+    seen = 0
+    for path in paths:
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for node in ast.walk(tree):
+            if not (isinstance(node, _INIT_DEF_TYPES) and node.name == _FIND_ALL):
+                continue
+            seen += 1
+            where = f"{path.relative_to(APP_ROOT.parent)}:{node.lineno}"
+            args = node.args
+
+            # ① `**kwargs` 금지. 오타가 조용히 "전체 반환"이 된다.
+            if args.kwarg is not None:
+                violations.append(
+                    f"{where}: find_all 이 `**{args.kwarg.arg}` 를 받는다 — 필터 이름 오타가 "
+                    "TypeError 없이 통과해 경계 안 전체를 돌려준다. 명시 키워드 인자로 나열하라"
+                )
+            if args.vararg is not None:
+                violations.append(f"{where}: find_all 이 `*{args.vararg.arg}` 를 받는다")
+
+            # `self` 를 뺀 나머지는 전부 키워드 전용이어야 한다 — 위치로 받으면 호출부에서
+            # 어느 축인지 안 보이고, 필터를 하나 더 열 때 인자 순서가 뒤집힌다.
+            positional = [a.arg for a in args.posonlyargs + args.args if a.arg != "self"]
+            if positional:
+                violations.append(f"{where}: find_all 의 위치인자 {positional} — 키워드 전용이어야 한다")
+
+            defaults = dict(zip((a.arg for a in args.kwonlyargs), args.kw_defaults or [], strict=True))
+            if _SCOPE_PARAM not in defaults:
+                violations.append(f"{where}: find_all 에 `{_SCOPE_PARAM}` 이 없다 — 경계 인자다")
+                continue
+
+            # ② 경계는 생략 불가. 기본값을 주면 fail-closed 가 fail-open 으로 뒤집힌다.
+            if defaults[_SCOPE_PARAM] is not None:
+                violations.append(
+                    f"{where}: find_all 의 `{_SCOPE_PARAM}` 에 기본값이 있다 — 경계라서 생략이 "
+                    "곧 fail-open 이다(설계문서 규칙 1). 전역은 ANY_STORE 로 **말해야** 한다"
+                )
+
+            # ③ 선택 필터의 기본값은 UNSET 하나뿐이다.
+            for name, default in defaults.items():
+                if name == _SCOPE_PARAM:
+                    continue
+                if default is None:
+                    violations.append(
+                        f"{where}: find_all 의 선택 필터 `{name}` 에 기본값이 없다 — "
+                        "생략이 정상인 필터는 `UNSET` 을 기본값으로 둔다"
+                    )
+                elif not (isinstance(default, ast.Name) and default.id == "UNSET"):
+                    rendered = ast.unparse(default)
+                    violations.append(
+                        f"{where}: find_all 의 선택 필터 `{name}` 기본값이 `{rendered}` 다 — "
+                        "`UNSET`(술어 없음)이어야 한다. 특히 `None` 은 SQL NULL(`IS NULL`)이라 "
+                        "뜻이 다르고, 둘을 겸하면 조용히 틀린 결과가 나온다(store_scope.py)"
+                    )
+    return violations, seen
+
+
+def test_find_all_filters_default_to_unset_and_the_scope_does_not() -> None:
+    """`find_all` 시그니처가 UNSET/None/ANY_STORE 3어휘 규약을 지키는지 (섹션 머리 ①②③)."""
+    violations, _ = _find_all_def_violations(_iter_py_files(APP_ROOT))
+    assert violations == [], (
+        "find_all 슬롯이 필터 어휘 규약을 어긴다 — 셋 다 예외 없이 조용히 틀린 결과를 낸다:\n"
+        + "\n".join(violations)
+    )
+
+
+def test_find_all_slot_inventory_is_registered() -> None:
+    """검사 대상이 몇 개인지 못박는다 — 0 을 통과로 위장하지 않기 위한 장치."""
+    _, def_count = _find_all_def_violations(_iter_py_files(APP_ROOT))
+    assert def_count == _EXPECTED_FIND_ALL_DEFS, (
+        f"find_all 슬롯 재고가 달라졌다 — 정의 {def_count}개(등록 {_EXPECTED_FIND_ALL_DEFS}).\n"
+        "새로 열었다면 test_find_all_filters_default_to_unset_and_the_scope_does_not 가 "
+        "초록인지 확인한 뒤 _EXPECTED_FIND_ALL_DEFS 를 올려라."
+    )

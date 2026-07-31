@@ -157,6 +157,17 @@ class HubRepository(Protocol):
         갈리면 조용히 틀린 결과가 나온다 — "전역"은 `ANY_STORE` 로만 말한다
         (설계문서 규칙 3, store_scope.py). `ANY_STORE` arm 은 오늘 호출자가 0이지만
         어휘를 반쪽으로 두면 다음 사람이 `None` 을 전역으로 오해한다.
+
+        **선택 필터(`UNSET`)는 여기 없다 — 재 보고 안 연 것이다(2026-08-01).** 노드 쪽은
+        조회 어댑터가 이미 `hub_id`·`aircon_id`·`node_type` 축으로 거르고 있어 그 셋을
+        열었는데(`node_repository.find_all` docstring 의 근거 좌표), 허브를 `store_id`
+        밖의 축으로 거르는 문장은 `app/` 어디에도 없다. 후보는 둘이었고 둘 다 뺐다:
+          · `mac_address` — 전면 유니크라 목록이 아니라 `find_by` 자리다.
+          · `status` — 거르는 문장은 있지만(`postgres_store_queries.py:131` ·
+            `device_command_projections.py:56`) 이 슬롯이 돌려주는 `status` 는 lazy
+            오프라인 판정을 태운 **표시값**이라 저장값에 거는 술어와 어긋난다
+            (노드 쪽과 같은 이유로 보류).
+        점유자 0인 필터를 미리 열지 않는다 — 빈 슬롯과 같은 함정이다.
         """
         ...
 

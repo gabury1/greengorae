@@ -24,8 +24,10 @@ from sqlalchemy.exc import IntegrityError
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.adapters.outbound.persistence.postgres_node_repository import PostgresNodeRepository
+from app.core.domain.models.device.enums.node_type import NodeType
 from app.core.ports.repositories.node_repository import NodeRepository
-from tests.conftest import FakeDeviceRepository, FakeNodeRepository, make_node
+from app.core.ports.repositories.store_scope import UNSET
+from tests.conftest import FakeDeviceRepository, FakeNodeRepository, make_hub, make_node
 
 
 # ---------------------------------------------------------------------------
@@ -259,11 +261,68 @@ class TestSignaturesEncodeTheContract:
             )
             assert params[name].default is inspect.Parameter.empty
 
-    @pytest.mark.parametrize("owner", [NodeRepository, PostgresNodeRepository])
-    def test_find_all_pairing_filter_defaults_to_is_null(self, owner):
-        """`aircon_id=None` 기본값은 "필터 없음"이 아니라 미배정 풀(IS NULL)이다."""
-        param = inspect.signature(getattr(owner, "find_all")).parameters["aircon_id"]
-        assert param.default is None
+    @pytest.mark.parametrize("owner", [NodeRepository, PostgresNodeRepository, FakeNodeRepository])
+    @pytest.mark.parametrize("filter_name", ["hub_id", "aircon_id", "node_type"])
+    def test_optional_filters_default_to_unset_not_none(self, owner, filter_name):
+        """선택 필터의 기본값은 `UNSET`(술어 없음)이다 — `None` 은 SQL NULL 이라 뜻이 다르다.
+
+        2026-08-01 이전에는 `aircon_id` 의 기본값이 `None` 이었고 그게 곧 `IS NULL`
+        (미배정 풀)이었다. 필터를 셋으로 늘리면서 그 이중 의미가 갈렸다 — 되돌아가면
+        `find_all(store_id=s)` 가 조용히 "미배정만"으로 좁아진다.
+        """
+        param = inspect.signature(getattr(owner, "find_all")).parameters[filter_name]
+        assert param.default is UNSET, f"find_all: {filter_name} 기본값은 UNSET 이어야 한다"
+        assert param.kind is inspect.Parameter.KEYWORD_ONLY
+
+    @pytest.mark.parametrize("owner", [NodeRepository, PostgresNodeRepository, FakeNodeRepository])
+    def test_find_all_takes_no_kwargs(self, owner):
+        """`**filters` 는 *모양* 의 표기지 리터럴 kwargs 지시가 아니다.
+
+        kwargs 로 받으면 `find_all(store_id=s, hub=x)` 오타가 **조용히 매장 전체**를
+        돌려준다 — 경계 걸린 조회에서 그건 사고다. 명시 인자면 TypeError 로 즉사한다.
+        """
+        assert inspect.signature(getattr(owner, "find_all")).parameters.get("kwargs") is None
+        assert not any(
+            p.kind is inspect.Parameter.VAR_KEYWORD
+            for p in inspect.signature(getattr(owner, "find_all")).parameters.values()
+        )
+
+    def test_a_misspelled_filter_dies_instead_of_returning_everything(self):
+        with pytest.raises(TypeError):
+            FakeNodeRepository(FakeDeviceRepository()).find_all(store_id=uuid4(), hub=uuid4())
+
+
+class TestUnsetAndNoneAreDifferentPredicates:
+    """`UNSET`(술어 없음) ≠ `None`(SQL NULL). fake 로 두 뜻을 함께 못박는다.
+
+    실 DB 쪽 짝은 `tests/integration/test_postgres_device_repositories_db.py` 의
+    `test_find_all_arms_and_find_by_mac` 이다 — 둘 다 있어야 "SQL 로도 그렇다"가 된다.
+    """
+
+    def _repo_with_one_paired_and_one_free(self):
+        state = FakeDeviceRepository()
+        store_id, aircon_id = uuid4(), uuid4()
+        hub = make_hub(store_id=store_id)
+        state.hubs[hub.id] = hub
+        free = make_node(hub.id, aircon_id=None, node_type="SENSOR_NODE")
+        paired = make_node(hub.id, aircon_id=aircon_id, node_type="IR_NODE", mac_address="AA:BB:CC:DD:EE:02")
+        for node in (free, paired):
+            state.nodes[node.id] = node
+        return FakeNodeRepository(state), store_id, hub.id, aircon_id, free, paired
+
+    def test_unset_keeps_every_node_and_none_keeps_only_the_unassigned(self):
+        repo, store_id, _hub_id, _aircon_id, free, paired = self._repo_with_one_paired_and_one_free()
+
+        assert {n.id for n in repo.find_all(store_id=store_id)} == {free.id, paired.id}
+        assert [n.id for n in repo.find_all(store_id=store_id, aircon_id=None)] == [free.id]
+
+    def test_each_opened_axis_narrows(self):
+        repo, store_id, hub_id, aircon_id, free, paired = self._repo_with_one_paired_and_one_free()
+
+        assert [n.id for n in repo.find_all(store_id=store_id, aircon_id=aircon_id)] == [paired.id]
+        assert {n.id for n in repo.find_all(store_id=store_id, hub_id=hub_id)} == {free.id, paired.id}
+        assert repo.find_all(store_id=store_id, hub_id=uuid4()) == []
+        assert [n.id for n in repo.find_all(store_id=store_id, node_type=NodeType.IR_NODE)] == [paired.id]
 
 
 class TestFakeUpdateRollsBackOnCallbackFailure:

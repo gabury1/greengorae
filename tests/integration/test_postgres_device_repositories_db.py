@@ -28,6 +28,7 @@ from app.core.domain.models.device.node import Node
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.enums.aircon_status import AirconStatus
 from app.core.domain.models.device.enums.device_status import DeviceStatus
+from app.core.domain.models.device.enums.node_type import NodeType
 
 from tests.integration.conftest import make_integration_engine
 
@@ -1370,25 +1371,95 @@ def test_concurrent_node_updates_do_not_lose_each_others_writes(engine):
 
 
 def test_find_all_arms_and_find_by_mac(engine):
-    """R 슬롯 셋 — 미배정 풀(`aircon_id=None`), 에어컨별(`aircon_id=UUID`), MAC 자연키."""
+    """R 슬롯 셋 — 미배정 풀(`aircon_id=None`), 에어컨별(`aircon_id=UUID`), MAC 자연키.
+
+    ⚠️ `aircon_id` 를 **생략하면 매장 전체**다(2026-08-01). 전에는 생략이 곧 `IS NULL`
+    (미배정 풀)이었다 — 그래서 아래 미배정 단언은 `aircon_id=None` 을 명시한다.
+    """
     repo = _node_repo(engine)
     aircon_repo = PostgresAirconRepository(sessionmaker(engine))
     aircon_id = _create_aircon(aircon_repo)
     mac = f"IT:{str(SENSOR_NODE_ID)[-8:]}"
 
     # 미배정 상태
-    assert [n.id for n in repo.find_all(store_id=STORE_ID)] == [SENSOR_NODE_ID]
+    assert [n.id for n in repo.find_all(store_id=STORE_ID, aircon_id=None)] == [SENSOR_NODE_ID]
     assert repo.find_all(store_id=STORE_ID, aircon_id=aircon_id) == []
     # 타 매장 경계로는 안 보인다(hubs 조인 한 번이 그 경계다).
     assert repo.find_all(store_id=uuid4()) == []
 
     repo.claim_slot(SENSOR_NODE_ID, aircon_id=aircon_id, now=datetime.now(timezone.utc))
 
-    assert repo.find_all(store_id=STORE_ID) == []
+    assert repo.find_all(store_id=STORE_ID, aircon_id=None) == []
     assert [n.id for n in repo.find_all(store_id=STORE_ID, aircon_id=aircon_id)] == [SENSOR_NODE_ID]
     found = repo.find_by(mac_address=mac)
     assert found is not None and found.id == SENSOR_NODE_ID
     assert repo.find_by(mac_address="없는:맥:주소") is None
+
+
+def test_find_all_unset_is_no_predicate_and_none_is_sql_null(engine):
+    """실 SQL 로 두 어휘를 고정한다 — `UNSET`(생략) = 전체, `None` = `aircon_id IS NULL`.
+
+    이 판(2026-08-01)의 **유일한 의미 변경**이 여기다. 파이썬 시그니처만 재는 래칫은
+    "기본값이 UNSET 이다"까지만 말하고 그 UNSET 이 실제로 술어를 안 거는지는 못 본다 —
+    어댑터가 `if aircon_id is not UNSET` 을 빠뜨려도 시그니처는 그대로다.
+    """
+    repo = _node_repo(engine)
+    aircon_id = _create_aircon(PostgresAirconRepository(sessionmaker(engine)))
+    paired_id = uuid4()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into nodes (id, aircon_id, hub_id, mac_address, node_type, firmware_version, status)
+                values (:id, :aircon_id, :hub_id, :mac, 'IR_NODE', '1.0.0', 'ONLINE')
+                """
+            ),
+            {
+                "id": str(paired_id),
+                "aircon_id": str(aircon_id),
+                "hub_id": str(HUB_ID),
+                "mac": f"IT:IR:{str(paired_id)[-6:]}",
+            },
+        )
+
+    # 생략(UNSET) — 술어가 없다. 미배정 노드와 물린 노드가 **둘 다** 나온다.
+    assert {n.id for n in repo.find_all(store_id=STORE_ID)} == {SENSOR_NODE_ID, paired_id}
+    # None — `aircon_id IS NULL`. 미배정만.
+    assert [n.id for n in repo.find_all(store_id=STORE_ID, aircon_id=None)] == [SENSOR_NODE_ID]
+    # UUID — 그 에어컨에 물린 것만.
+    assert [n.id for n in repo.find_all(store_id=STORE_ID, aircon_id=aircon_id)] == [paired_id]
+
+
+def test_find_all_opens_hub_and_node_type_axes(engine):
+    """새로 연 두 축이 실제로 WHERE 에 들어가는지 — 근거 좌표는 포트 docstring 에 있다.
+
+    경계(`store_id`)는 어느 축을 걸어도 함께 걸린다 — 필터는 경계를 넓히지 않는다.
+    """
+    repo = _node_repo(engine)
+    ir_node_id = uuid4()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into nodes (id, aircon_id, hub_id, mac_address, node_type, firmware_version, status)
+                values (:id, null, :hub_id, :mac, 'IR_NODE', '1.0.0', 'ONLINE')
+                """
+            ),
+            {"id": str(ir_node_id), "hub_id": str(HUB_ID), "mac": f"IT:IR:{str(ir_node_id)[-6:]}"},
+        )
+
+    assert {n.id for n in repo.find_all(store_id=STORE_ID, hub_id=HUB_ID)} == {SENSOR_NODE_ID, ir_node_id}
+    assert repo.find_all(store_id=STORE_ID, hub_id=uuid4()) == []
+    assert [n.id for n in repo.find_all(store_id=STORE_ID, node_type=NodeType.IR_NODE)] == [ir_node_id]
+    assert [n.id for n in repo.find_all(store_id=STORE_ID, node_type=NodeType.SENSOR_NODE)] == [
+        SENSOR_NODE_ID
+    ]
+    # 축을 겹쳐도 AND 다.
+    assert repo.find_all(store_id=STORE_ID, hub_id=HUB_ID, node_type=NodeType.IR_NODE, aircon_id=None) == [
+        n for n in repo.find_all(store_id=STORE_ID, node_type=NodeType.IR_NODE)
+    ]
+    # 경계는 필터가 못 넓힌다 — 타 매장 store_id 면 어떤 필터 조합도 0행이다.
+    assert repo.find_all(store_id=uuid4(), hub_id=HUB_ID) == []
 
 
 def test_claim_slot_evicts_the_previous_occupant(engine):

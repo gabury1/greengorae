@@ -8,6 +8,7 @@ import pytest
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.enums.device_status import DeviceStatus
+from app.core.domain.models.device.enums.node_type import NodeType
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
 from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
@@ -15,7 +16,7 @@ from app.core.ports.repositories.aircon_repository import AirconRepository
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.node_repository import NodeRepository
 from app.core.ports.repositories.store_repository import StoreRepository
-from app.core.ports.repositories.store_scope import ANY_STORE, AnyStore
+from app.core.ports.repositories.store_scope import ANY_STORE, UNSET, AnyStore, Unset
 from app.core.ports.contracts.command import Command, CommandEnvelope
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.domain.services.device.node_service import NodeService
@@ -226,10 +227,24 @@ class FakeNodeRepository(NodeRepository):
                 return node
         return None
 
-    def find_all(self, *, store_id: UUID, aircon_id: Optional[UUID] = None) -> list[Node]:
+    def find_all(
+        self,
+        *,
+        store_id: UUID,
+        hub_id: UUID | Unset = UNSET,
+        aircon_id: UUID | None | Unset = UNSET,
+        node_type: NodeType | Unset = UNSET,
+    ) -> list[Node]:
         store_hub_ids = {h.id for h in self._state.hubs.values() if h.store_id == store_id}
-        # `None` 은 필터 없음이 아니라 aircon_id IS NULL(= 미배정 풀)이다.
-        return [n for n in self.nodes.values() if n.aircon_id == aircon_id and n.hub_id in store_hub_ids]
+        found = [n for n in self.nodes.values() if n.hub_id in store_hub_ids]
+        # `UNSET` 은 술어 없음, `None` 은 aircon_id IS NULL(= 미배정 풀)이다.
+        if aircon_id is not UNSET:
+            found = [n for n in found if n.aircon_id == aircon_id]
+        if hub_id is not UNSET:
+            found = [n for n in found if n.hub_id == hub_id]
+        if node_type is not UNSET:
+            found = [n for n in found if n.node_type == node_type]
+        return found
 
     # -- U --
 
