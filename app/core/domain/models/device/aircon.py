@@ -25,12 +25,6 @@ class Aircon(BaseModel):
     # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
     model_config = ConfigDict(validate_default=True, validate_assignment=True)
 
-    # 정본은 `change_*` 시그니처다. 이 둘은 아직 엔티티를 안 거치는 두 곳이 읽어서
-    # 남아 있고, 걷는 시점도 서로 다르다 — 저장소(SET 컬럼)는 배선하면 끝나지만,
-    # 인바운드 DTO(explicit-null 거르기)는 응답이 422→400 으로 바뀌는 계약 변경이다.
-    MUTABLE_FIELDS: ClassVar[tuple[str, ...]] = ("name", "brand", "model", "install_location")
-    NON_CLEARABLE_FIELDS: ClassVar[tuple[str, ...]] = ("name", "brand")
-
     # 사용자 입력 필드의 길이 범위 (최소, 최대).
     #
     # **필드 제약이 아니라 쓰기 경로 검사다.** 필드에 걸면 저장소 복원 경로에도 걸려
@@ -66,7 +60,9 @@ class Aircon(BaseModel):
         None  # 정격 냉방출력(kW). 금전 정밀도가 아니라도 반올림 오차 회피 위해 Decimal
     )
     install_location: Optional[str] = None
-    # 신규 에어컨 초기 상태의 단일 진실원 — insert_aircon(어댑터)이 이 default를 참조한다.
+    # 신규 에어컨 초기 상태의 단일 진실원 — `register` 가 이 값으로 태어나게 하고,
+    # 어댑터는 엔티티가 든 status 를 그대로 저장한다(전에는 어댑터가 이 default 를
+    # 직접 읽었다).
     status: AirconStatus = AirconStatus.ACTIVE
     created_at: datetime
     updated_at: datetime
@@ -133,6 +129,19 @@ class Aircon(BaseModel):
     # 근거). 센티널로 한 메서드에 몰면 인자 타입이 전부 `Any` 가 되어 시그니처가 계약을
     # 말하지 못한다. 대신 한 PATCH 가 여러 호출로 갈리므로, 부르는 쪽이 "하나라도
     # 바뀌었나"를 센다(`postgres_admin_member_repository` 의 `touched`).
+    #
+    # 전에는 `MUTABLE_FIELDS`·`NON_CLEARABLE_FIELDS` 라는 문자열 튜플이 그 목록을 들고
+    # 있었고, 저장소가 그것을 읽어 밖에서 온 dict 를 걸렀다 — 엔티티를 세우지 않은 채로.
+    # 목록을 따로 들면 그 목록만 읽고 이 타입을 우회할 수 있다. 파라미터로 두면 우회할
+    # 자리가 없다. (`Store.change_profile` 이 같은 전환을 먼저 했다)
+    # `NON_CLEARABLE_FIELDS` 는 인바운드 DTO(`UpdateAirconRequest`)가 자기 계약으로
+    # 가져갔다 — 거기서 걸러야 `{"name": null}` 이 조용한 no-op 대신 422 로 남는다.
+    #
+    # **값이 그대로면 조용한 no-op 이다** — 예외가 아니다(은수 결정, 2026-07-31).
+    # `{"name": 기존값, "model": "새값"}` 같은 부분 PATCH 가 오늘처럼 200 이어야 하고,
+    # 이 레포의 정본 PATCH 예제(wire 스냅샷 `dashboard_update_aircon`)가 무변경
+    # rename 이다. "보냈는데 값이 같다"는 오류가 아니라 정상 사용이다.
+    # 빈 PATCH 거부는 DTO(`extra="forbid"` + `model_fields_set`, 이미 422)가 진다.
 
     def change_profile(
         self,
@@ -143,9 +152,12 @@ class Aircon(BaseModel):
     ) -> None:
         """이름·제조사를 바꾼다. **비울 수 없다** — `None` 은 "이번에 안 바꿈"이다.
 
+        값이 지금과 같으면 조용히 아무것도 하지 않는다(`updated_at` 도 안 움직인다 —
+        안 바뀐 행의 수정 시각이 흐려지면 "언제 바뀐 에어컨인가"를 못 읽는다).
+
         Raises:
             AppException: 공백뿐이면 AIRCON_PROFILE_FIELD_EMPTY, 상한을 넘으면
-                …_TOO_LONG, 바뀌는 것이 없으면 AIRCON_PROFILE_NOT_CHANGED.
+                …_TOO_LONG.
         """
         changed: dict[str, str] = {}
         for field, value in (("name", name), ("brand", brand)):
@@ -155,8 +167,9 @@ class Aircon(BaseModel):
             if cleaned != getattr(self, field):
                 changed[field] = cleaned
 
+        # 값 검사는 위에서 이미 다 돌았다 — 상한을 넘긴 같은 값은 여전히 거부된다.
         if not changed:
-            raise AppException(DeviceErrorCode.AIRCON_PROFILE_NOT_CHANGED)
+            return
 
         for field, value in changed.items():
             setattr(self, field, value)
@@ -165,13 +178,15 @@ class Aircon(BaseModel):
     def change_model(self, model: str | None, *, now: datetime) -> None:
         """모델명을 바꾼다. **비울 수 있다** — `None`·공백은 "모름으로 되돌림"이다.
 
+        값이 지금과 같으면 조용한 no-op(`change_profile` 과 같은 계약). 이미 비어 있는데
+        또 비우는 `{"model": null}` 도 오늘 200 이라 그 계약을 그대로 잇는다.
+
         Raises:
-            AppException: 상한을 넘으면 AIRCON_PROFILE_FIELD_TOO_LONG,
-                값이 지금과 같으면 AIRCON_PROFILE_NOT_CHANGED.
+            AppException: 상한을 넘으면 AIRCON_PROFILE_FIELD_TOO_LONG.
         """
         cleaned = self._clean_optional("model", model)
         if cleaned == self.model:
-            raise AppException(DeviceErrorCode.AIRCON_PROFILE_NOT_CHANGED)
+            return
         self.model = cleaned
         self.updated_at = now
 
@@ -179,12 +194,11 @@ class Aircon(BaseModel):
         """설치 위치를 바꾼다. **비울 수 있다**(`change_model` 과 같은 계약).
 
         Raises:
-            AppException: 상한을 넘으면 AIRCON_PROFILE_FIELD_TOO_LONG,
-                값이 지금과 같으면 AIRCON_PROFILE_NOT_CHANGED.
+            AppException: 상한을 넘으면 AIRCON_PROFILE_FIELD_TOO_LONG.
         """
         cleaned = self._clean_optional("install_location", location)
         if cleaned == self.install_location:
-            raise AppException(DeviceErrorCode.AIRCON_PROFILE_NOT_CHANGED)
+            return
         self.install_location = cleaned
         self.updated_at = now
 

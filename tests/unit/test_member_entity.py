@@ -239,43 +239,67 @@ class TestChangeProfile:
 
     def test_narrows_contact_values(self):
         member = _member()
-        member.change_profile(now=LATER, email="  Owner@Example.COM ", phone="010-1234-5678")
+        member.change_profile(now=LATER, email="  Owner@Example.COM ")
+        member.change_phone("010-1234-5678", now=LATER)
 
         assert member.email.value == "owner@example.com"
         assert member.phone.value == "01012345678"
 
-    def test_rejects_when_nothing_changes(self):
-        # 값이 그대로면 전이가 아니다 — 통과시키면 updated_at만 바뀌어 "언제 바뀐 회원인가"가 흐려진다.
-        member = _member()
-        with pytest.raises(AppException) as exc_info:
-            member.change_profile(now=LATER, name=member.name)
-        assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD
+    def test_clearable_field_is_not_on_this_path(self):
+        # 시그니처에 없는 것이 곧 규칙이다 — `Aircon.change_profile` 과 같은 형태.
+        # `phone` 이 여기 있으면 `None` 이 "안 바꿈"과 "비우기" 두 뜻을 겸하게 되고,
+        # 그 순간 `{"phone": null}` 은 거부도 반영도 아닌 **조용한 no-op** 이 된다.
+        import inspect
 
-    def test_rejects_empty_request(self):
+        params = inspect.signature(Member.change_profile).parameters
+        assert set(params) == {"self", "now", "name", "email"}
+
+    def test_no_op_when_nothing_changes(self):
+        """값이 그대로면 조용한 no-op 이다 — 예외가 아니다(은수 결정, 2026-07-31).
+
+        "보냈는데 값이 같다"는 오류가 아니라 정상 사용이고, 부분 PATCH 가 200 이어야
+        한다. 다만 전이가 아니므로 `updated_at` 은 움직이지 않는다 — 움직이면
+        "언제 바뀐 회원인가"가 흐려진다.
+        """
         member = _member()
-        with pytest.raises(AppException):
-            member.change_profile(now=LATER)
+        before = member.updated_at
+
+        member.change_profile(now=LATER, name=member.name)
+
+        assert member.updated_at == before
+
+    def test_empty_request_is_a_no_op_not_a_rejection(self):
+        # 빈 요청 거부는 저장소가 진다(`postgres_admin_member_repository` 의 `touched`).
+        # 엔티티가 막던 것은 "보냈는데 값이 같다" 였고 그건 오류가 아니다.
+        member = _member()
+        before = member.updated_at
+
+        member.change_profile(now=LATER)
+
+        assert member.updated_at == before
 
     def test_same_value_in_different_formatting_is_not_a_change(self):
         """표기만 다른 같은 값은 변경이 아니다.
 
         들어온 문자열을 값객체로 감싸기 전에 비교하면 `str != Phone`이라 항상 "바뀌었다"가 된다.
         실제로는 아무것도 안 바뀌는데 updated_at만 갱신되므로, 엔티티 문턱에서 먼저 좁힌다.
+        무변경이 no-op 이 된 뒤에도 판정 자체는 그대로다 — `updated_at` 이 안 움직이는
+        것으로 "변경으로 세지 않았다"를 잰다.
         """
         member = _member(phone="010-1234-5678", email="owner@example.com")
+        before = member.updated_at
 
-        with pytest.raises(AppException):
-            member.change_profile(now=LATER, phone="010-1234-5678")
-        with pytest.raises(AppException):
-            member.change_profile(now=LATER, phone="+82 10-1234-5678")
-        with pytest.raises(AppException):
-            member.change_profile(now=LATER, email="  Owner@Example.COM ")
+        member.change_phone("010-1234-5678", now=LATER)
+        member.change_phone("+82 10-1234-5678", now=LATER)
+        member.change_profile(now=LATER, email="  Owner@Example.COM ")
+
+        assert member.updated_at == before
 
     def test_rejects_invalid_value_before_comparing(self):
         # 값이 유효한지는 값객체가 판정한다 — 엔티티가 형식을 따로 알 필요가 없다.
         member = _member()
         with pytest.raises(ValidationError):
-            member.change_profile(now=LATER, phone="010-ABCD-5678")
+            member.change_phone("010-ABCD-5678", now=LATER)
 
     def test_withdrawn_member_cannot_be_edited(self):
         member = _member(status="withdrawn", withdrawn_at=NOW)
@@ -286,7 +310,7 @@ class TestChangeProfile:
     def test_suspended_member_can_still_be_edited(self):
         # 정지는 관계가 유지된 채 문만 잠긴 것이다 — 연락처 정정까지 막을 이유는 없다.
         member = _member(status="suspended")
-        member.change_profile(now=LATER, phone="010-9999-8888")
+        member.change_phone("010-9999-8888", now=LATER)
 
         assert member.phone.value == "01099998888"
         assert member.status is MemberStatus.SUSPENDED
@@ -298,6 +322,74 @@ class TestChangeProfile:
             member.change_profile(now=LATER, status="withdrawn")
         with pytest.raises(TypeError):
             member.change_profile(now=LATER, is_platform_admin=True)
+
+
+class TestChangePhone:
+    """전화번호 — **비울 수 있는** 유일한 프로필 필드. `None` 은 "지움"이다.
+
+    `change_profile` 과 갈라 둔 이유는 `None` 의 뜻이 반대이기 때문이다(`Store.change_floor_area`·
+    `Aircon.change_model` 과 같은 판례). 채널도 같은 계약을 말한다 —
+    `UpdateDashboardMemberRequest.validate_partial` 의 비우기 금지 목록에 `phone` 만 없고,
+    저장 컬럼 `members.phone` 도 nullable 이다.
+
+    한 메서드에 몰면 `{"phone": null}` 이 거부도 반영도 아닌 조용한 no-op 이 된다 —
+    전화번호가 안 지워지는데 200 이 나가고, 화면은 지운 줄 안다.
+    """
+
+    def test_sets_phone(self):
+        member = _member()
+        member.change_phone("010-1234-5678", now=LATER)
+
+        assert member.phone.value == "01012345678"
+        assert member.updated_at == LATER
+
+    def test_clears_phone(self):
+        member = _member(phone="010-1234-5678")
+        member.change_phone(None, now=LATER)
+
+        assert member.phone is None
+        assert member.updated_at == LATER
+
+    def test_blank_string_reads_as_clear(self):
+        # FE 가 `trim() || null` 로 보내는 것과 뜻을 맞춘다 — 채널 DTO 도 ""를 None 으로 좁힌다.
+        member = _member(phone="010-1234-5678")
+        member.change_phone("   ", now=LATER)
+
+        assert member.phone is None
+        assert member.updated_at == LATER
+
+    def test_same_value_is_a_silent_no_op(self):
+        member = _member(phone="010-1234-5678")
+        before = member.updated_at
+
+        member.change_phone("010-1234-5678", now=LATER)
+
+        assert member.phone.value == "01012345678"
+        assert member.updated_at == before
+
+    def test_clearing_an_already_empty_phone_is_a_no_op(self):
+        # 이미 비어 있는데 또 비우는 `{"phone": null}` 도 200 이다(`Aircon.change_model` 과 같은 계약).
+        member = _member()
+        before = member.updated_at
+
+        member.change_phone(None, now=LATER)
+
+        assert member.phone is None
+        assert member.updated_at == before
+
+    def test_rejects_invalid_value(self):
+        member = _member()
+        with pytest.raises(ValidationError):
+            member.change_phone("010-ABCD-5678", now=LATER)
+
+    def test_withdrawn_member_cannot_be_edited(self):
+        # 탈퇴 회원 보호는 `change_profile` 과 같은 문턱을 쓴다 — 갈라진 메서드가 규칙만
+        # 흘리면 그쪽이 뒷문이 된다.
+        member = _member(status="withdrawn", withdrawn_at=NOW, phone="010-1234-5678")
+        with pytest.raises(AppException) as exc_info:
+            member.change_phone(None, now=LATER)
+        assert exc_info.value.error_code == MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN
+        assert member.phone.value == "01012345678"
 
 
 class TestOauthProvider:

@@ -24,6 +24,7 @@ from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.adapters.outbound.persistence.postgres_aircon_repository import PostgresAirconRepository
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 from app.core.application.device import CreateAirconUsecase
+from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.ports.external.dashboard_auth import DashboardSession
 
@@ -57,7 +58,7 @@ class FakeUniqueAirconSession:
         sql = " ".join(str(statement).lower().split())
         if not params:
             # SQLAlchemy Core 표현식은 값을 statement에 바인딩한다 — 별도 params
-            # dict 대신 컴파일된 파라미터에서 꺼낸다(insert_aircon/store_exists 전환).
+            # dict 대신 컴파일된 파라미터에서 꺼낸다(create/store_exists 전환).
             try:
                 params = dict(statement.compile().params)
             except Exception:
@@ -105,21 +106,33 @@ class FakeUniqueAirconSessionFactory:
         return FakeUniqueAirconSession(self)
 
 
-def test_insert_aircon_translates_unique_violation_to_409_app_exception():
+def _aircon(store_id, name: str) -> Aircon:
+    """C 슬롯은 이제 만들어진 엔티티를 받는다 — 식별자·시각은 엔티티가 들고 온다."""
+    return Aircon.register(
+        store_id=store_id,
+        name=name,
+        brand="WINIA",
+        protocol="TCL112AC",
+        rated_kw=Decimal("2.5"),
+        now=datetime.now(timezone.utc),
+    )
+
+
+def test_create_translates_unique_violation_to_409_app_exception():
     repo = PostgresAirconRepository(FakeUniqueAirconSessionFactory())
     store_id = uuid4()
 
-    repo.insert_aircon(store_id, "홀 에어컨", "WINIA", "TCL112AC", Decimal("2.5"))
+    repo.create(_aircon(store_id, "홀 에어컨"))
 
     with pytest.raises(AppException) as exc_info:
-        repo.insert_aircon(store_id, "홀 에어컨", "WINIA", "TCL112AC", Decimal("2.5"))
+        repo.create(_aircon(store_id, "홀 에어컨"))
 
     assert exc_info.value.error_code == DeviceErrorCode.DASHBOARD_AIRCON_NAME_TAKEN
     assert exc_info.value.status == 409
     assert "홀 에어컨" in exc_info.value.message
 
 
-def test_insert_aircon_reraises_unrelated_integrity_error():
+def test_create_reraises_unrelated_integrity_error():
     """다른 제약 위반(FK 등)은 그대로 전파 — 무차별 409 변환 금지."""
 
     class OtherViolationSessionFactory(FakeUniqueAirconSessionFactory):
@@ -143,7 +156,7 @@ def test_insert_aircon_reraises_unrelated_integrity_error():
     repo = PostgresAirconRepository(OtherViolationSessionFactory())
 
     with pytest.raises(IntegrityError):
-        repo.insert_aircon(uuid4(), "홀 에어컨", "WINIA", "TCL112AC", Decimal("2.5"))
+        repo.create(_aircon(uuid4(), "홀 에어컨"))
 
 
 def test_create_aircon_twice_with_same_name_returns_409_envelope():

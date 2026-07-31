@@ -94,7 +94,7 @@ class PostgresAdminMemberRepository:
                     touched = True
 
                 # 프로필 — 이메일이 바뀔 때만 유일성을 확인한다(다른 회원을 봐야 아는 규칙).
-                profile = {key: fields[key] for key in ("name", "email", "phone") if key in fields}
+                profile = {key: fields[key] for key in ("name", "email") if key in fields}
                 if profile:
                     new_email = profile.get("email")
                     if new_email is not None and Email.model_validate(new_email) != member.email:
@@ -103,6 +103,15 @@ class PostgresAdminMemberRepository:
                         self._ensure_email_available(session, new_email, exclude_member_id=member_id)
                     # pending 계정이면 subject 도 엔티티가 함께 옮긴다(규약의 소유자가 도메인이다).
                     member.change_profile(now=now, **profile)
+                    touched = True
+
+                # 전화번호 — 비울 수 있어 엔티티가 메서드를 갈라 뒀다. 키가 왔는지로 판정하고
+                # 값이 `None` 인지로는 판정하지 않는다: 여기서 `is not None` 으로 거르면
+                # `{"phone": null}`(명시적 비우기)이 "안 보냈다"와 구별되지 않아, 지우기가
+                # 거부도 반영도 아닌 조용한 no-op 이 된다. `exclude_unset` 으로 만든 dict 라
+                # 키의 존재 자체가 "보냈다"의 증거다.
+                if "phone" in fields:
+                    member.change_phone(fields["phone"], now=now)
                     touched = True
 
                 if not touched:

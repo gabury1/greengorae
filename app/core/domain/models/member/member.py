@@ -128,21 +128,48 @@ class Member(BaseModel):
             raise AppException(MemberErrorCode.MEMBER_PROFILE_FIELD_TOO_LONG)
         return cleaned
 
+    # ── 프로필 수정 — `None` 의 뜻이 다른 필드는 메서드를 가른다 ────────────
+    #
+    # `change_profile`(name·email)에서 `None` 은 "이번에 안 바꿈"이고, `change_phone` 에서는
+    # "지움"이다. 한 메서드에 몰면 두 뜻이 한 인자에 겹쳐, `{"phone": null}` 이 거부도 반영도
+    # 아닌 **조용한 no-op** 이 된다 — 전화번호가 안 지워지는데 200 이 나간다.
+    # (`Store.change_floor_area` · `Aircon.change_model` 이 같은 판례다)
+    #
+    # 비울 수 있는 것이 phone 뿐인 근거: 채널의 비우기 금지 목록
+    # (`UpdateDashboardMemberRequest.validate_partial`)에 phone 만 빠져 있고, 저장 컬럼
+    # `members.phone` 도 nullable 이다. `name` 은 NOT NULL 이고 `email` 은 로그인 신원이다.
+    #
+    # **값이 그대로면 조용한 no-op 이다** — 예외가 아니다(은수 결정, 2026-07-31.
+    # `Aircon.change_profile` 과 같은 근거: "보냈는데 값이 같다"는 정상 사용이고, 부분 PATCH 가
+    # 200 이어야 한다). `updated_at` 도 안 움직인다. 빈 요청 거부는 저장소가 진다 —
+    # `postgres_admin_member_repository` 가 `touched` 로 세어 아무 갈래도 안 서면
+    # DASHBOARD_INVALID_USER_PAYLOAD 를 낸다.
+
     def change_profile(
         self,
         *,
         now: datetime,
         name: str | None = None,
         email: Email | str | None = None,
-        phone: Phone | str | None = None,
     ) -> None:
-        if self.status is MemberStatus.WITHDRAWN:
-            raise AppException(MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN)
+        """이름·이메일을 바꾼다. **비울 수 없다** — `None` 은 "이번에 안 바꿈"이다.
+
+        비울 수 있는 필드(전화번호)는 `change_phone` 으로 갈라 뒀다.
+
+        Args:
+            now: 수정 시각.
+            name: 새 이름. 생략하면 안 바꾼다. 공백뿐이면 기본 이름으로 대체된다.
+            email: 새 이메일. 생략하면 안 바꾼다.
+        Raises:
+            AppException: 탈퇴한 회원이면 MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN.
+                이름 길이가 범위 밖이면 MEMBER_PROFILE_FIELD_TOO_SHORT / …_TOO_LONG.
+            ValidationError: 이메일 형식이 아니면 — 판정 소유자는 `Email` 값객체다.
+        """
+        self._ensure_profile_editable()
 
         requested = {
             "name": self._clean_name(name) if name is not None else None,
             "email": Email.model_validate(email) if email is not None else None,
-            "phone": Phone.model_validate(phone) if phone is not None else None,
         }
         changed = {
             field: value
@@ -150,12 +177,47 @@ class Member(BaseModel):
             if value is not None and value != getattr(self, field)
         }
         if not changed:
-            raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
+            return
 
         for field, value in changed.items():
             setattr(self, field, value)
         # `oauth_subject` 는 provider 가 정한 고유 id 라 프로필 수정과 무관하다.
         self.updated_at = now
+
+    def change_phone(self, phone: Phone | str | None, *, now: datetime) -> None:
+        """전화번호를 바꾼다. **비울 수 있다** — `None`·공백뿐인 값은 "지움"이다.
+
+        공백을 지움으로 읽는 것은 프론트가 `trim() || null` 로 보내는 것과 뜻을 맞추기
+        위해서다(`Aircon._clean_optional` 과 같은 근거). 값이 지금과 같으면 조용한 no-op 이고
+        `updated_at` 도 안 움직인다 — 이미 비어 있는데 또 비우는 `{"phone": null}` 이 그 경우다.
+
+        Args:
+            phone: 새 전화번호. `None` 이거나 공백뿐이면 지운다.
+            now: 수정 시각.
+        Raises:
+            AppException: 탈퇴한 회원이면 MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN.
+            ValidationError: 전화번호 형식이 아니면 — 판정 소유자는 `Phone` 값객체다.
+        """
+        self._ensure_profile_editable()
+
+        blank = phone is None or (isinstance(phone, str) and not phone.strip())
+        narrowed = None if blank else Phone.model_validate(phone)
+        if narrowed == self.phone:
+            return
+        self.phone = narrowed
+        self.updated_at = now
+
+    def _ensure_profile_editable(self) -> None:
+        """프로필을 고칠 수 있는 상태인지 본다 — 갈라진 수정 메서드들이 공유하는 문턱.
+
+        탈퇴는 종착역이라 그 뒤의 수정은 되살리기의 뒷문이 된다. 메서드를 가른 뒤 이 검사를
+        한쪽만 갖고 있으면 다른 쪽이 그 뒷문이 되므로 자리를 하나로 모은다.
+
+        Raises:
+            AppException: 탈퇴한 회원이면 MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN.
+        """
+        if self.status is MemberStatus.WITHDRAWN:
+            raise AppException(MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN)
 
     def grant_platform_admin(self, *, now: datetime) -> None:
         self._set_platform_admin(True, now=now)

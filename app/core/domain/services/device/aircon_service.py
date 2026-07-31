@@ -9,7 +9,9 @@
   - common.error.AppException/DeviceErrorCode/StoreErrorCode : 검증 실패를 도메인 에러코드로 표현.
 """
 
+from datetime import datetime
 from decimal import Decimal
+from typing import Callable
 from uuid import UUID
 
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
@@ -43,30 +45,46 @@ class AirconService:
         rated_kw: Decimal,
         model: str | None = None,
         install_location: str | None = None,
+        *,
+        now: datetime,
     ) -> Aircon:
         # 무결성은 DB FK(fk_aircons_store_id_stores)가 지킨다 — 여기서 선검증하는 건
         # IntegrityError(500) 대신 STORE_NOT_FOUND(404)를 주기 위해서다.
+        # 매장 확인이 `register` 보다 먼저다 — 순서를 바꾸면 "없는 매장 + 잘못된 값"이
+        # 404 대신 400 이 된다.
         if not self.store_repository.store_exists(store_id):
             raise AppException(StoreErrorCode.STORE_NOT_FOUND)
-        return self.aircon_repository.insert_aircon(
-            store_id,
-            name,
-            brand,
-            protocol,
-            rated_kw,
-            model,
-            install_location,
+        # 엔티티가 자기를 만든다 — 식별자·시각·값 규칙이 전부 여기서 선다.
+        # ⚠️ 이 배선으로 생성 경로에 값 검사가 처음 걸린다(전에는 어댑터가 원값을 그대로
+        #    INSERT 했다): 목록 밖 protocol → UNSUPPORTED_PROTOCOL(400), name/brand 는
+        #    trim 되고 공백뿐이면 AIRCON_PROFILE_FIELD_EMPTY(400).
+        #    전에는 그 에어컨이 만들어진 뒤 IR 설정 시점에 터졌다(`decode_type_for`).
+        aircon = Aircon.register(
+            store_id=store_id,
+            name=name,
+            brand=brand,
+            protocol=protocol,
+            rated_kw=rated_kw,
+            model=model,
+            install_location=install_location,
+            now=now,
         )
+        return self.aircon_repository.create(aircon)
 
-    def update(self, store_id: UUID, aircon_id: UUID, fields: dict) -> Aircon:
-        # store_id로 스코프한 조회 — 다른 매장의 에어컨을 수정하지 못하도록 소유권 경계 검증.
-        if self.aircon_repository.find_aircon(store_id, aircon_id) is None:
-            raise AppException(DeviceErrorCode.AIRCON_NOT_FOUND)
-        return self.aircon_repository.update_aircon(store_id, aircon_id, fields)
+    def update(
+        self,
+        store_id: UUID,
+        aircon_id: UUID,
+        mutate: Callable[[Aircon], None],
+    ) -> Aircon:
+        # 사전 존재확인이 없어졌다 — 매장 경계 술어가 저장소의 잠그는 SELECT 로 들어가
+        # 판정과 갱신이 한 트랜잭션에서 원자적으로 일어난다(TOCTOU 창 소멸).
+        # 대상이 없거나 타 매장 것이면 저장소가 AIRCON_NOT_FOUND 를 던진다.
+        return self.aircon_repository.update(aircon_id, mutate, store_id=store_id)
 
     def delete(self, store_id: UUID, aircon_id: UUID) -> None:
         # 삭제도 매장 스코프로 존재확인 후 진행(타 매장 리소스 삭제 차단).
-        if self.aircon_repository.find_aircon(store_id, aircon_id) is None:
+        if self.aircon_repository.find(aircon_id, store_id=store_id) is None:
             raise AppException(DeviceErrorCode.AIRCON_NOT_FOUND)
         self.aircon_repository.delete_aircon(aircon_id)
 

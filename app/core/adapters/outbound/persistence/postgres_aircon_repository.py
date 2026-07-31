@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
-from typing import Optional
+from typing import Callable, Optional
 from uuid import UUID
 
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
@@ -20,6 +19,7 @@ from app.core.adapters.outbound.persistence.orm.control import (
 )
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.repositories.aircon_repository import AirconRepository
+from app.core.ports.repositories.store_scope import ANY_STORE, AnyStore
 from app.core.domain.models.device.aircon import Aircon
 
 
@@ -33,7 +33,10 @@ class PostgresAirconRepository(AirconRepository):
     Session.close()의 암묵적 rollback으로 닫힌다 — 메서드가 어느 헬퍼를 쓰는지가
     곧 그 메서드의 읽기/쓰기 구분이다.
     순수 CRUD·단건 SELECT는 SQLAlchemy Core `select()`/`insert()`/`update()`
-    표현식(ORM 엔티티 `__table__`)으로 수행한다. control FK 그래프
+    표현식(ORM 엔티티 `__table__`)으로 수행한다. 예외는 `update`(U 슬롯) 하나로,
+    갱신 전에 `SELECT … FOR UPDATE` 로 대상 행을 잠그고 그 행을 엔티티로 복원한다 —
+    그래서 U 는 한 `write_tx` 안에서 두 문장(락 SELECT → 통짜 UPDATE)을 발행한다.
+    control FK 그래프
     삭제(delete_aircon)도 orm/control.py에 매핑된 control 테이블 엔티티로 Core
     `delete()`를 조합해 raw SQL 없이 같은 세션(=트랜잭션)에서 원자 삭제하며,
     삭제 순서(자식→부모)는 FK 의존 순서 그대로 보존한다 — raw `text()`는 없다.
@@ -58,16 +61,7 @@ class PostgresAirconRepository(AirconRepository):
     # Aircon CRUD                                                          #
     # ------------------------------------------------------------------ #
 
-    def insert_aircon(
-        self,
-        store_id: UUID,
-        name: str,
-        brand: str,
-        protocol: str,
-        rated_kw: Decimal,
-        model: Optional[str] = None,
-        install_location: Optional[str] = None,
-    ) -> Aircon:
+    def create(self, aircon: Aircon) -> Aircon:
         aircons = AirconRow.__table__
         try:
             with write_tx(self.session_factory) as session:
@@ -75,18 +69,20 @@ class PostgresAirconRepository(AirconRepository):
                     session.execute(
                         insert(aircons)
                         .values(
-                            id=func.gen_random_uuid(),
-                            store_id=store_id,
-                            name=name,
-                            brand=brand,
-                            protocol=protocol,
-                            rated_kw=rated_kw,
-                            model=model,
-                            install_location=install_location,
-                            # 초기 status는 도메인 모델 default를 단일 진실원으로 참조(리터럴 'ACTIVE' 이중정의 제거).
-                            status=Aircon.model_fields["status"].default.value,
-                            created_at=func.now(),
-                            updated_at=func.now(),
+                            # 식별자와 시각은 엔티티가 들고 온다 — 전에는 여기서
+                            # gen_random_uuid()/now() 로 만들었다(DB 시계 → 앱 시계).
+                            # aircons.created_at/updated_at 을 시간창 비교에 쓰는 코드는 0건이다.
+                            id=aircon.id,
+                            store_id=aircon.store_id,
+                            name=aircon.name,
+                            brand=aircon.brand,
+                            protocol=aircon.protocol,
+                            rated_kw=aircon.rated_kw,
+                            model=aircon.model,
+                            install_location=aircon.install_location,
+                            status=aircon.status.value,
+                            created_at=aircon.created_at,
+                            updated_at=aircon.updated_at,
                         )
                         .returning(*aircons.c)
                     )
@@ -99,51 +95,94 @@ class PostgresAirconRepository(AirconRepository):
             if "uq_aircons_store_id_name" in str(exc.orig):
                 raise AppException(
                     DeviceErrorCode.DASHBOARD_AIRCON_NAME_TAKEN,
-                    detail=f"이미 매장에서 사용 중인 에어컨 이름입니다: {name}",
+                    detail=f"이미 매장에서 사용 중인 에어컨 이름입니다: {aircon.name}",
                 ) from exc
             raise
+        # 입력 엔티티가 아니라 RETURNING 행으로 재구성해 돌려준다 — rated_kw 가
+        # numeric(10,2) 라 저장 시 반올림된 값이 응답 계약이다(2.505 → 2.51).
         return self._aircon(row)
 
-    def update_aircon(self, store_id: UUID, aircon_id: UUID, fields: dict) -> Aircon:
+    def update(
+        self,
+        aircon_id: UUID,
+        mutate: Callable[[Aircon], None],
+        *,
+        store_id: UUID,
+    ) -> Aircon:
         aircons = AirconRow.__table__
-        # 가변필드 화이트리스트는 도메인(Aircon.MUTABLE_FIELDS)이 단일 소유 — 그 컬럼만 SET에 담는다.
-        set_values = {col: fields[col] for col in Aircon.MUTABLE_FIELDS if col in fields}
-        if not set_values:
-            # 막는 곳은 라우터 DTO(UpdateAirconRequest, extra="forbid")뿐이다 — AirconService는
-            # 에어컨 존재만 확인하고 필드는 검증하지 않는다(원래 "DTO/service에서 이미 막지만"이라
-            # 적혀 있었으나 service는 막지 않는다. 2026-07-22 정정).
-            # FIXME(계약 강화): 그래서 이 분기가 침묵 실패 지점이다 — 모르는 키만 담겨 오면
-            #   에러가 아니라 현재 상태를 성공으로 반환한다. fields를 타입 있는 값객체로
-            #   바꾸면 이 분기 자체가 불필요해진다(UpdateAirconUsecase docstring 참조).
-            existing = self.find_aircon(store_id, aircon_id)
-            if existing is None:
-                raise AppException(DeviceErrorCode.AIRCON_NOT_FOUND)
-            return existing
         try:
             with write_tx(self.session_factory) as session:
-                # 동적 f-string SET → Core update().values(**dict). 컬럼은 도메인 화이트리스트에서만,
-                # 값은 바인딩 파라미터. WHERE는 id+store_id로 소유권 경계를 원자적으로 스코핑.
+                # (1) 경계 술어를 락 술어에 함께 건다. WHERE에 store_id까지 걸려 있어
+                #     소유권 경계가 원자적으로 보장된다 — 판정과 갱신 사이에 TOCTOU 창이
+                #     없다(전에는 UPDATE 문의 WHERE가 그 역할을 했다).
+                locked = (
+                    session.execute(
+                        select(aircons)
+                        .where(aircons.c.id == aircon_id, aircons.c.store_id == store_id)
+                        .with_for_update()
+                    )
+                    .mappings()
+                    .first()
+                )
+                if locked is None:
+                    raise AppException(DeviceErrorCode.AIRCON_NOT_FOUND)
+
+                # (2) 잠근 행 → 엔티티 복원. 저장값 그대로 — 표시 판정도 관용 강하도 없다.
+                entity = self._aircon(locked)
+                # (3) 호출자가 준 콜백(= 엔티티 메서드). 예외를 내면 아래 UPDATE는
+                #     발행되지 않고 write_tx가 커밋 없이 끝나 롤백된다.
+                mutate(entity)
+
+                # (4) 통짜 UPDATE. aircons 컬럼 11개가 엔티티 필드 11개와 정확히 맞아
+                #     떨어져서(엔티티에 없는 컬럼 0) 안전하다. Hub/Node는 아직 이 조건을
+                #     확인하지 않았다.
+                #     **실패 모드 정정(2026-07-31)**: 전에 여기 "한 컬럼만 빠져도 그 컬럼이
+                #     조용히 지워진다"고 적혀 있었는데 그건 틀렸다. `.values()` 에서 빠진
+                #     컬럼은 UPDATE 가 아예 건드리지 않으므로 저장값이 그대로 남는다.
+                #     진짜 드리프트 실패는 반대 방향이다 — 마이그레이션이 컬럼을 더하고
+                #     엔티티에 (기본값 있는) 필드가 생기면, (2)의 복원이 그 기본값을
+                #     집어들고 mutate 가 그 값을 바꿔도 아래 `.values()` 에 없어서
+                #     **저장이 조용히 유실**된다. 콜백은 성공하고 예외도 없다(응답은 (5)에서
+                #     RETURNING 행으로 재구성되니 안 바뀐 옛 값이 200 으로 나간다).
+                #     세 집합(테이블 컬럼 · 엔티티 필드 · 아래 `.values()` 키)이 어긋나는
+                #     순간은 tests/unit/test_orm_conventions.py 의 드리프트 래칫이 잡는다.
                 row = (
                     session.execute(
                         update(aircons)
                         .where(aircons.c.id == aircon_id, aircons.c.store_id == store_id)
-                        .values(**set_values, updated_at=func.now())
+                        .values(
+                            store_id=entity.store_id,
+                            name=entity.name,
+                            brand=entity.brand,
+                            protocol=entity.protocol,
+                            rated_kw=entity.rated_kw,
+                            model=entity.model,
+                            install_location=entity.install_location,
+                            status=entity.status.value,
+                            created_at=entity.created_at,
+                            updated_at=entity.updated_at,
+                        )
                         .returning(*aircons.c)
                     )
                     .mappings()
                     .first()
                 )
+                # (4-1) 오늘은 도달 불가다 — (1)의 락 술어와 (4)의 UPDATE 술어가 같은
+                #     `id AND store_id` 라 락이 잡힌 행은 반드시 갱신된다. 그래도 막는
+                #     이유는 **두 술어 중 한쪽만 손대는 것이 실제로 일어나는 변경**이기
+                #     때문이다. 그 순간 여기가 0행이 되고, 방어가 없으면 (5)의
+                #     `to_aircon(None)` 이 TypeError 로 터져 타입 있는 404 가 무번역
+                #     500 으로 열화한다. 실패 모드를 열화시키지 않는 한 줄이다.
+                if row is None:
+                    raise AppException(DeviceErrorCode.AIRCON_NOT_FOUND)
         except IntegrityError as exc:
             if "uq_aircons_store_id_name" in str(exc.orig):
                 raise AppException(
                     DeviceErrorCode.DASHBOARD_AIRCON_NAME_TAKEN,
-                    detail=f"이미 매장에서 사용 중인 에어컨 이름입니다: {fields.get('name')}",
+                    detail=f"이미 매장에서 사용 중인 에어컨 이름입니다: {entity.name}",
                 ) from exc
             raise
-        if row is None:
-            # 사전검증과 UPDATE 사이에 삭제/타 매장 이관된 경우(TOCTOU) — 500 대신 404.
-            # WHERE에 store_id까지 걸려있어 소유권 경계가 원자적으로 보장된다.
-            raise AppException(DeviceErrorCode.AIRCON_NOT_FOUND)
+        # (5) 갱신된 행으로 재구성해 반환. 락을 쥔 채로 갱신했으니 0행일 수 없다.
         return self._aircon(row)
 
     def delete_aircon(self, aircon_id: UUID) -> bool:
@@ -192,27 +231,16 @@ class PostgresAirconRepository(AirconRepository):
             result = session.execute(delete(aircons).where(aircons.c.id == aircon_id))
         return result.rowcount > 0
 
-    def find_aircon(self, store_id: UUID, aircon_id: UUID) -> Optional[Aircon]:
+    def find(self, aircon_id: UUID, *, store_id: UUID | AnyStore) -> Optional[Aircon]:
+        # store_id=UUID  : 테넌트(매장) 경계 안에서만 조회 → 타 매장 자원 접근 차단.
+        # store_id=ANY_STORE: 매장 경계 없이 전역 조회 — 내부 시스템 경로(노드→에어컨
+        #   역참조 등)용. 기본값이 없어서 "경계 없음"을 부르는 쪽이 말해야 한다.
         aircons = AirconRow.__table__
+        criteria = [aircons.c.id == aircon_id]
+        if store_id is not ANY_STORE:
+            criteria.append(aircons.c.store_id == store_id)
         with self.session_factory() as session:
-            row = (
-                session.execute(
-                    select(aircons).where(
-                        aircons.c.id == aircon_id,
-                        aircons.c.store_id == store_id,
-                    )
-                )
-                .mappings()
-                .first()
-            )
-        if row is None:
-            return None
-        return self._aircon(row)
-
-    def find_aircon_by_id(self, aircon_id: UUID) -> Optional[Aircon]:
-        aircons = AirconRow.__table__
-        with self.session_factory() as session:
-            row = session.execute(select(aircons).where(aircons.c.id == aircon_id)).mappings().first()
+            row = session.execute(select(aircons).where(*criteria)).mappings().first()
         if row is None:
             return None
         return self._aircon(row)

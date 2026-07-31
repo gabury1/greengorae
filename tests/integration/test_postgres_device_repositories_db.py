@@ -8,6 +8,9 @@ Postgres(compose)가 떠 있을 때만 실행 — 없으면 skip.
 
 from __future__ import annotations
 
+import threading
+import time
+from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -18,6 +21,8 @@ from sqlalchemy.orm import sessionmaker
 from app.core.adapters.outbound.persistence.postgres_device_queries import PostgresDeviceQueries
 from app.core.adapters.outbound.persistence.postgres_aircon_repository import PostgresAirconRepository
 from app.core.adapters.outbound.persistence.postgres_hub_repository import PostgresHubRepository
+from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.device.enums.aircon_status import AirconStatus
 from app.core.domain.models.device.enums.device_status import DeviceStatus
 
 from tests.integration.conftest import make_integration_engine
@@ -121,17 +126,37 @@ def _cleanup(engine) -> None:
         conn.execute(text("delete from stores where id = :id"), {"id": str(STORE_ID)})
 
 
-def _create_aircon(repo) -> UUID:
-    aircon = repo.insert_aircon(
-        store_id=STORE_ID,
-        name=f"IT 에어컨 {uuid4().hex[:6]}",
+def _aircon(store_id=STORE_ID, name=None, rated_kw=Decimal("2.5")) -> Aircon:
+    """C 슬롯은 만들어진 엔티티를 받는다 — 식별자·시각을 엔티티가 들고 온다."""
+    return Aircon.register(
+        store_id=store_id,
+        name=name or f"IT 에어컨 {uuid4().hex[:6]}",
         brand="WINIA",
         protocol="TCL112AC",
-        rated_kw=Decimal("2.5"),
+        rated_kw=rated_kw,
         model=None,
         install_location=None,
+        now=datetime.now(timezone.utc),
     )
-    return aircon.id
+
+
+def _create_aircon(repo) -> UUID:
+    return repo.create(_aircon()).id
+
+
+def _stored_row(engine, aircon_id: UUID) -> dict:
+    """`aircons` 한 행을 어댑터를 안 거치고 통째로 읽는다.
+
+    `select *` 라 컬럼을 손으로 나열하지 않는다 — 마이그레이션이 컬럼을 더하면 그 컬럼도
+    자동으로 비교 대상에 들어온다(손으로 적은 목록은 새 컬럼을 영원히 못 본다).
+    """
+    with engine.connect() as conn:
+        row = (
+            conn.execute(text("select * from aircons where id = :id"), {"id": str(aircon_id)})
+            .mappings()
+            .one()
+        )
+    return dict(row)
 
 
 def test_find_aircons_with_nodes_returns_paired_nodes(engine):
@@ -223,17 +248,17 @@ def test_update_device_command_ack_matches_by_hub_mac(engine):
     assert status == "ACKED"
 
 
-def test_insert_aircon_duplicate_name_raises_409_via_real_unique_violation(engine):
+def test_create_aircon_duplicate_name_raises_409_via_real_unique_violation(engine):
     """BE4: 실 uq_aircons_store_id_name 위반 경유 — 같은 매장 같은 이름 2회 등록 시
     IntegrityError가 도메인 예외(DASHBOARD_AIRCON_NAME_TAKEN, 409)로 변환된다."""
     from app.common.error import AppException, DeviceErrorCode
 
     repo = PostgresAirconRepository(sessionmaker(engine))
     name = f"IT 중복이름 {uuid4().hex[:6]}"
-    repo.insert_aircon(STORE_ID, name, "WINIA", "TCL112AC", Decimal("2.5"))
+    repo.create(_aircon(name=name))
 
     with pytest.raises(AppException) as exc_info:
-        repo.insert_aircon(STORE_ID, name, "WINIA", "TCL112AC", Decimal("2.5"))
+        repo.create(_aircon(name=name))
 
     assert exc_info.value.error_code == DeviceErrorCode.DASHBOARD_AIRCON_NAME_TAKEN
     assert exc_info.value.status == 409
@@ -248,17 +273,15 @@ def test_update_aircon_duplicate_name_raises_409_via_real_unique_violation(engin
 
     repo = PostgresAirconRepository(sessionmaker(engine))
     taken_name = f"IT 선점이름 {uuid4().hex[:6]}"
-    repo.insert_aircon(STORE_ID, taken_name, "WINIA", "TCL112AC", Decimal("2.5"))
-    target = repo.insert_aircon(
-        STORE_ID,
-        f"IT 대상 {uuid4().hex[:6]}",
-        "WINIA",
-        "TCL112AC",
-        Decimal("2.5"),
-    )
+    repo.create(_aircon(name=taken_name))
+    target = repo.create(_aircon(name=f"IT 대상 {uuid4().hex[:6]}"))
 
     with pytest.raises(AppException) as exc_info:
-        repo.update_aircon(STORE_ID, target.id, {"name": taken_name})
+        repo.update(
+            target.id,
+            lambda a: a.change_profile(name=taken_name, now=datetime.now(timezone.utc)),
+            store_id=STORE_ID,
+        )
 
     assert exc_info.value.error_code == DeviceErrorCode.DASHBOARD_AIRCON_NAME_TAKEN
     assert exc_info.value.status == 409
@@ -269,20 +292,22 @@ def test_update_aircon_real_db_roundtrip(engine):
     updated_at 갱신, 미제공 필드(brand) 보존."""
     repo = PostgresAirconRepository(sessionmaker(engine))
     aircon_id = _create_aircon(repo)
-    before = repo.find_aircon(STORE_ID, aircon_id)
+    before = repo.find(aircon_id, store_id=STORE_ID)
 
-    updated = repo.update_aircon(
-        STORE_ID,
-        aircon_id,
-        {"name": "IT 수정됨", "model": "AP-2024", "install_location": None},
-    )
+    def _edit(a):
+        now = datetime.now(timezone.utc)
+        a.change_profile(name="IT 수정됨", now=now)
+        a.change_model("AP-2024", now=now)
+        a.change_install_location(None, now=now)
+
+    updated = repo.update(aircon_id, _edit, store_id=STORE_ID)
 
     assert updated.name == "IT 수정됨"
     assert updated.model == "AP-2024"
     assert updated.install_location is None
     assert updated.brand == before.brand  # 미제공 필드 보존
     assert updated.updated_at >= before.updated_at
-    persisted = repo.find_aircon(STORE_ID, aircon_id)
+    persisted = repo.find(aircon_id, store_id=STORE_ID)
     assert persisted.name == "IT 수정됨"
     assert persisted.model == "AP-2024"
 
@@ -296,11 +321,216 @@ def test_update_aircon_wrong_store_scope_raises_404(engine):
     aircon_id = _create_aircon(repo)
 
     with pytest.raises(AppException) as exc_info:
-        repo.update_aircon(uuid4(), aircon_id, {"name": "탈취 시도"})
+        repo.update(
+            aircon_id,
+            lambda a: a.change_profile(name="탈취 시도", now=datetime.now(timezone.utc)),
+            store_id=uuid4(),
+        )
 
     assert exc_info.value.error_code == DeviceErrorCode.AIRCON_NOT_FOUND
-    persisted = repo.find_aircon(STORE_ID, aircon_id)
+    persisted = repo.find(aircon_id, store_id=STORE_ID)
     assert persisted.name != "탈취 시도"  # 원본 무변경
+
+
+def test_create_returns_the_stored_row_not_the_input_entity(engine):
+    """C 는 입력 엔티티가 아니라 RETURNING 행으로 재구성해 돌려준다.
+
+    `rated_kw` 가 numeric(10,2) 라 저장 시 반올림된 값이 **응답 계약**이다. 입력을
+    그대로 돌려주면 `2.505` 가 `2.51` 이 아니라 `2.505` 로 나가 계약이 바뀐다.
+    (Postgres 는 half-away-from-zero: 2.505 → 2.51, 2.504 → 2.50 — 실측 2026-07-31)
+
+    오늘 이걸 재는 테스트가 0건이었다. 어댑터가 우연히 옳았을 뿐이라, 다음 사람이
+    `return aircon` 으로 바꿔도 아무도 안 빨개졌다.
+    """
+    repo = PostgresAirconRepository(sessionmaker(engine))
+    entity = _aircon(rated_kw=Decimal("2.505"))
+
+    created = repo.create(entity)
+
+    assert entity.rated_kw == Decimal("2.505")  # 입력은 그대로
+    assert created.rated_kw == Decimal("2.51")  # 응답은 저장된 값
+    assert repo.find(created.id, store_id=STORE_ID).rated_kw == Decimal("2.51")
+
+
+def test_create_carries_the_entity_identifier_and_clock(engine):
+    """식별자·시각을 엔티티가 들고 온다 — 어댑터가 gen_random_uuid()/now() 로 만들지 않는다."""
+    repo = PostgresAirconRepository(sessionmaker(engine))
+    entity = _aircon()
+
+    created = repo.create(entity)
+
+    assert created.id == entity.id
+    assert created.created_at == entity.created_at
+    assert created.updated_at == entity.updated_at
+
+
+def test_find_two_arms_store_scoped_and_any_store(engine):
+    """R 슬롯의 두 arm — 경계 있는 조회는 타 매장 것을 못 보고, ANY_STORE 는 본다."""
+    from app.core.ports.repositories.store_scope import ANY_STORE
+
+    repo = PostgresAirconRepository(sessionmaker(engine))
+    aircon_id = _create_aircon(repo)
+
+    assert repo.find(aircon_id, store_id=STORE_ID) is not None
+    # 타 매장 경계로는 안 보인다.
+    assert repo.find(aircon_id, store_id=uuid4()) is None
+    # 전역 조회는 본다 — node_service 의 노드→에어컨 역참조가 유일한 정당 호출자다.
+    found = repo.find(aircon_id, store_id=ANY_STORE)
+    assert found is not None and found.id == aircon_id
+
+
+def test_update_with_no_actual_change_is_a_successful_no_op(engine):
+    """무변경 PATCH 는 200 이고 행이 안 움직인다(은수 결정, 2026-07-31).
+
+    라우터+Fake 가 재는 것을 실 DB 로 한 번 더 — `updated_at` 까지 그대로여야 한다.
+    """
+    repo = PostgresAirconRepository(sessionmaker(engine))
+    aircon_id = _create_aircon(repo)
+    before = repo.find(aircon_id, store_id=STORE_ID)
+
+    updated = repo.update(
+        aircon_id,
+        lambda a: a.change_profile(name=before.name, now=datetime.now(timezone.utc)),
+        store_id=STORE_ID,
+    )
+
+    assert updated.name == before.name
+    assert updated.updated_at == before.updated_at
+    persisted = repo.find(aircon_id, store_id=STORE_ID)
+    assert persisted.updated_at == before.updated_at
+
+
+def test_update_preserves_columns_the_callback_did_not_touch(engine):
+    """통짜 UPDATE 의 안전성 — 락 SELECT 로 복원한 값을 그대로 되쓴다.
+
+    aircons 컬럼 11개가 엔티티 필드 11개와 정확히 맞아떨어져서 성립한다.
+
+    실패 모드 정정(2026-07-31): 전에 여기 "엔티티에 없는 컬럼이 하나라도 생기면 그 컬럼이
+    조용히 지워진다"고 적혀 있었는데 틀렸다 — `.values()` 에서 빠진 컬럼은 UPDATE 가 아예
+    건드리지 않으므로 저장값이 그대로 남는다. 진짜 드리프트 실패는 반대 방향(컬럼이 늘고
+    엔티티 필드가 늘었는데 `.values()` 만 안 늘어 **저장이 조용히 유실**)이고, 그 집합
+    비교는 손으로 나열하는 이 테스트가 아니라
+    tests/unit/test_orm_conventions.py 의 드리프트 래칫이 진다.
+    """
+    repo = PostgresAirconRepository(sessionmaker(engine))
+    created = repo.create(_aircon(rated_kw=Decimal("3.5")))
+
+    updated = repo.update(
+        created.id,
+        lambda a: a.change_model("AP-9999", now=datetime.now(timezone.utc)),
+        store_id=STORE_ID,
+    )
+
+    assert updated.model == "AP-9999"
+    # 콜백이 안 건드린 컬럼 전부 보존
+    assert updated.name == created.name
+    assert updated.brand == created.brand
+    assert updated.protocol == created.protocol
+    assert updated.rated_kw == created.rated_kw
+    assert updated.status == created.status
+    assert updated.store_id == created.store_id
+    assert updated.created_at == created.created_at
+
+
+def test_update_restores_the_locked_row_verbatim(engine):
+    """U 슬롯 (2)단계 — 복원이 **DB 저장값 그대로**인지 행동으로 잰다.
+
+    U 는 통짜 UPDATE 라 **복원이 한 필드라도 강하하면 그 값이 그대로 DB 에 굳는다.**
+    읽기 전용이라면 관용(표시 판정·깨진 값 → 기본값)이지만 U 밑에서는 쓰기 파괴다.
+    설계문서 §H 가 Hub/Node 의 U 를 오늘까지 막아둔 이유가 정확히 이것이다 —
+    `_node()`/`_hub()` 가 표시용 `effective_status` 를 status 자리에 굽고, 그게 굳으면
+    `uq_nodes_active_aircon_type` 부분 유니크가 무력해져 한 슬롯에 노드 둘이 앉는다.
+    Aircon 이 나머지 9개의 템플릿이므로 이 자리를 재는 테스트가 없으면 복사본이 그 사고를
+    그대로 재현한다.
+
+    잡는 방식: 기본값이 아닌 상태(`MAINTENANCE`)와 비어 있지 않은 선택 컬럼을 **어댑터를
+    안 거치고** DB 에 직접 심어둔 뒤, 아무것도 바꾸지 않는 `mutate` 로 U 를 한 바퀴 돌린다.
+    복원이 저장값 그대로면 통짜 UPDATE 는 같은 값을 되쓰므로 행이 한 컬럼도 안 움직인다.
+    `_aircon()` 이 status 를 'ACTIVE' 로 강하시키는 식의 변경은 여기서 즉시 빨개진다.
+    """
+    repo = PostgresAirconRepository(sessionmaker(engine))
+    aircon_id = _create_aircon(repo)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                update aircons
+                   set status = 'MAINTENANCE', model = 'DB-MODEL', install_location = 'DB-LOC'
+                 where id = :id
+                """
+            ),
+            {"id": str(aircon_id)},
+        )
+    before = _stored_row(engine, aircon_id)
+    assert before["status"] == "MAINTENANCE"  # 전제 확인 — 기본값이 아니어야 의미가 있다
+
+    updated = repo.update(aircon_id, lambda aircon: None, store_id=STORE_ID)
+
+    # 저장된 행이 한 컬럼도 안 움직였다 = 복원이 저장값 그대로였다.
+    assert _stored_row(engine, aircon_id) == before
+    # 반환 엔티티도 같은 값을 들고 나온다(관용 강하가 응답에서만 일어나는 경우 차단).
+    assert updated.status is AirconStatus.MAINTENANCE
+    assert updated.model == "DB-MODEL"
+    assert updated.install_location == "DB-LOC"
+
+
+def test_concurrent_updates_do_not_lose_each_others_writes(engine):
+    """U 슬롯의 존재 이유 — read-modify-write 를 원자로 만든다(lost update 재현 방지).
+
+    (1)의 `SELECT … FOR UPDATE` 를 SQL 문자열로 어서션하면 "왜 락을 거는지"가 기록되지
+    않는다 — 구현을 다른 형태로 재구성하면 지켰는데 빨개지거나, 안 지켰는데 통과한다.
+    그래서 락의 **결과**를 잰다.
+
+    시나리오(실측으로 결정적임을 확인): 스레드 2개가 시작 배리어에서 동시에 출발해 같은
+    에어컨에 서로 다른 필드를 PATCH 한다. 콜백 안에서 `_HOLD` 만큼 머물러 (1) 락 SELECT 와
+    (4) 통짜 UPDATE 사이를 벌린다.
+        FOR UPDATE 있음 → 뒤 스레드가 SELECT 에서 막혔다가 앞 스레드의 커밋 결과를 읽는다
+                          → model·install_location 둘 다 보존
+        FOR UPDATE 제거 → 둘 다 옛 행을 읽고 각자 통짜로 되쓴다
+                          → 나중에 커밋한 쪽이 상대 필드를 옛 값(None)으로 덮는다 = LOST UPDATE
+    어느 스레드가 먼저 커밋하든 락이 없으면 둘 중 하나는 반드시 유실되므로 판정은 결정적이다.
+
+    배리어는 콜백 안이 아니라 `update()` **호출 직전**에 있다 — 콜백 안에 두면 락에 막힌
+    스레드가 배리어에 영영 도달하지 못해 교착한다.
+
+    소요 약 2*_HOLD(≈1초). 마커를 붙여 기본 실행에서 빼지 않는다 — CI 가 실 DB 를 쓰고,
+    이 테스트가 빠지면 나머지 9개가 베낄 원본에 락의 근거가 남지 않는다.
+    """
+    _HOLD = 0.5
+
+    repo = PostgresAirconRepository(sessionmaker(engine))
+    aircon_id = _create_aircon(repo)
+    start = threading.Barrier(2)
+    failures: list[BaseException] = []
+
+    def _worker(apply):
+        def _mutate(aircon):
+            time.sleep(_HOLD)  # (2) 복원 ~ (4) UPDATE 사이를 벌려 경합 창을 연다
+            apply(aircon)
+
+        def _run():
+            try:
+                start.wait(timeout=10)
+                repo.update(aircon_id, _mutate, store_id=STORE_ID)
+            except BaseException as exc:  # noqa: BLE001 — 스레드에서 삼키면 초록으로 위장된다
+                failures.append(exc)
+
+        return threading.Thread(target=_run)
+
+    threads = [
+        _worker(lambda a: a.change_model("MODEL-X", now=datetime.now(timezone.utc))),
+        _worker(lambda a: a.change_install_location("LOC-Y", now=datetime.now(timezone.utc))),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+        assert not thread.is_alive(), "PATCH 스레드가 안 끝났다 — 락 대기가 풀리지 않았을 수 있다"
+
+    assert failures == []
+    persisted = repo.find(aircon_id, store_id=STORE_ID)
+    assert persisted.model == "MODEL-X", "동시 PATCH 가 model 을 유실했다(lost update)"
+    assert persisted.install_location == "LOC-Y", "동시 PATCH 가 install_location 을 유실했다"
 
 
 def test_find_hubs_by_store_counts_owned_nodes(engine):

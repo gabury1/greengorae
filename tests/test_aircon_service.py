@@ -1,11 +1,14 @@
 """AirconService 단위 테스트 — 서비스 미구현(NotImplementedError) 상태에서 실패해야 함."""
 
 import pytest
+from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
 
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from tests.conftest import make_aircon, make_hub, make_node
+
+NOW = datetime(2026, 7, 31, 12, 0, tzinfo=timezone.utc)
 
 
 class TestAirconServiceCreate:
@@ -22,6 +25,7 @@ class TestAirconServiceCreate:
             "WINIA",
             "TCL112AC",
             Decimal("2.5"),
+            now=NOW,
         )
 
         assert result.store_id == store_id
@@ -34,7 +38,7 @@ class TestAirconServiceCreate:
     def test_create_aircon_store_not_found(self, aircon_service, fake_repo):
         """존재하지 않는 매장에 에어컨 생성 시 STORE_NOT_FOUND 예외."""
         with pytest.raises(AppException) as exc_info:
-            aircon_service.create(uuid4(), "홀 에어컨", "WINIA", "TCL112AC", Decimal("2.5"))
+            aircon_service.create(uuid4(), "홀 에어컨", "WINIA", "TCL112AC", Decimal("2.5"), now=NOW)
         assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
 
 
@@ -114,7 +118,11 @@ class TestAirconServiceUpdate:
         aircon.install_location = "홀 남측"
         fake_repo.aircons[aircon.id] = aircon
 
-        result = aircon_service.update(store_id, aircon.id, {"name": "홀 A"})
+        result = aircon_service.update(
+            store_id,
+            aircon.id,
+            lambda a: a.change_profile(name="홀 A", now=NOW),
+        )
 
         assert result.name == "홀 A"
         assert result.brand == "WINIA"
@@ -130,17 +138,21 @@ class TestAirconServiceUpdate:
         aircon.install_location = "홀 남측"
         fake_repo.aircons[aircon.id] = aircon
 
-        result = aircon_service.update(
-            store_id,
-            aircon.id,
-            {"model": None, "install_location": None},
-        )
+        def _clear(a):
+            a.change_model(None, now=NOW)
+            a.change_install_location(None, now=NOW)
+
+        result = aircon_service.update(store_id, aircon.id, _clear)
 
         assert result.model is None
         assert result.install_location is None
 
     def test_update_cross_tenant_not_found(self, aircon_service, fake_repo, fake_store_repo):
-        """다른 store_id로 수정 시 AIRCON_NOT_FOUND."""
+        """다른 store_id로 수정 시 AIRCON_NOT_FOUND.
+
+        서비스의 사전 존재확인이 사라졌으므로 판정은 저장소가 진다 — 실 어댑터에서는
+        잠그는 SELECT 의 술어(`id AND store_id`)가 0행을 내는 시점이다.
+        """
         owner = uuid4()
         other = uuid4()
         fake_store_repo.stores.add(owner)
@@ -149,5 +161,6 @@ class TestAirconServiceUpdate:
         fake_repo.aircons[aircon.id] = aircon
 
         with pytest.raises(AppException) as exc_info:
-            aircon_service.update(other, aircon.id, {"name": "탈취"})
+            aircon_service.update(other, aircon.id, lambda a: a.change_profile(name="탈취", now=NOW))
         assert exc_info.value.error_code == DeviceErrorCode.AIRCON_NOT_FOUND
+        assert fake_repo.aircons[aircon.id].name != "탈취"

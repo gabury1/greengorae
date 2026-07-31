@@ -826,6 +826,55 @@ def test_patch_cannot_grant_platform_admin_twice(db_client):
     assert second.json()["code"] == "DASHBOARD_INVALID_USER_PAYLOAD"
 
 
+def test_patch_phone_null_actually_clears_the_column(db_client):
+    """`{"phone": null}` 은 전화번호를 **실제로 지운다** — 200 만 내고 마는 게 아니다.
+
+    채널이 phone 만 비우기 금지 목록에서 뺐고(`UpdateDashboardMemberRequest.validate_partial`)
+    `members.phone` 도 nullable 이다. 그런데 엔티티가 `None` 을 "이번에 안 바꿈"으로 읽으면,
+    비우기가 거부도 반영도 아닌 **조용한 no-op** 이 된다 — 화면은 지운 줄 알고 DB 엔 남는다.
+    응답만 보면 200 이라 안 잡히므로 컬럼을 직접 다시 읽는다.
+    """
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text("update members set phone = :p where id = :id"),
+            {"p": "01012345678", "id": EXTRA_ID},
+        )
+
+    response = client.patch(f"/api/v1/dashboard/users/{EXTRA_ID}", json={"phone": None})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["phone"] is None
+    with engine.begin() as conn:
+        stored = conn.execute(text("select phone from members where id = :id"), {"id": EXTRA_ID}).scalar_one()
+    assert stored is None
+
+
+def test_patch_phone_empty_string_clears_the_column_too(db_client):
+    """빈 문자열도 비우기다 — FE 가 `trim() || null` 로 안 좁히고 그대로 보내는 경로."""
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text("update members set phone = :p where id = :id"),
+            {"p": "01012345678", "id": EXTRA_ID},
+        )
+
+    response = client.patch(f"/api/v1/dashboard/users/{EXTRA_ID}", json={"phone": ""})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["phone"] is None
+
+
+def test_patch_phone_value_still_updates(db_client):
+    """비우기를 갈라 놓아도 값 세팅 경로는 그대로다(표기 정규화 포함)."""
+    client, _engine = db_client
+
+    response = client.patch(f"/api/v1/dashboard/users/{EXTRA_ID}", json={"phone": "010-9999-8888"})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["phone"] == "01099998888"
+
+
 def test_read_normalizes_legacy_contact_formatting(db_client):
     """읽기가 저장된 옛 표기를 한 벌로 모은다.
 

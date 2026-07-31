@@ -236,14 +236,21 @@ class TestChangeProfile:
             aircon.change_profile(name=12345, now=LATER)
         assert exc.value.error_code is DeviceErrorCode.AIRCON_PROFILE_FIELD_EMPTY
 
-    def test_바뀌는_것이_없으면_거부한다(self):
-        aircon = _aircon()
-        with pytest.raises(AppException) as exc:
-            aircon.change_profile(now=LATER)
-        assert exc.value.error_code is DeviceErrorCode.AIRCON_PROFILE_NOT_CHANGED
+    def test_바뀌는_것이_없으면_조용한_no_op_이다(self):
+        """무변경 PATCH 는 200 이다(은수 결정, 2026-07-31).
 
-        with pytest.raises(AppException):
-            aircon.change_profile(name="홀", now=LATER)  # 같은 값
+        이 레포의 정본 PATCH 예제(wire 스냅샷 `dashboard_update_aircon`)가 무변경
+        rename 이고, `{"name": 기존값, "model": "새값"}` 같은 부분 PATCH 도 오늘 200 이다.
+        `updated_at` 은 움직이지 않는다 — 안 바뀐 행의 수정 시각이 흐려지면 안 된다.
+        """
+        aircon = _aircon()
+        before = aircon.updated_at
+
+        aircon.change_profile(now=LATER)
+        aircon.change_profile(name="홀", now=LATER)  # 같은 값
+
+        assert aircon.name == "홀"
+        assert aircon.updated_at == before
 
     def test_비울_수_있는_필드는_이_경로에_없다(self):
         # 시그니처에 없는 것이 곧 규칙이다 — 상태 전이도, 비우기도 섞지 않는다.
@@ -279,24 +286,46 @@ class TestChangeClearableFields:
         aircon.change_model("   ", now=LATER)
         assert aircon.model is None
 
-    def test_같은_값이면_거부한다(self):
+    def test_같은_값이면_조용한_no_op_이다(self):
         aircon = _aircon(model="TAC-2020")
-        with pytest.raises(AppException) as exc:
-            aircon.change_model("TAC-2020", now=LATER)
-        assert exc.value.error_code is DeviceErrorCode.AIRCON_PROFILE_NOT_CHANGED
+        before = aircon.updated_at
 
-    def test_이미_비어_있는데_또_비우면_거부한다(self):
+        aircon.change_model("TAC-2020", now=LATER)
+
+        assert aircon.model == "TAC-2020"
+        assert aircon.updated_at == before
+
+    def test_이미_비어_있는데_또_비워도_no_op_이다(self):
+        # `{"model": null}` 은 model 이 이미 null 이어도 오늘 200 이다 — 그 계약을 잇는다.
         aircon = _aircon()
-        with pytest.raises(AppException):
-            aircon.change_model(None, now=LATER)
+        before = aircon.updated_at
+
+        aircon.change_model(None, now=LATER)
+
+        assert aircon.model is None
+        assert aircon.updated_at == before
 
     def test_설치위치도_같은_계약이다(self):
+        # `updated_at` 은 PATCH 응답의 wire 필드다 — 형제 둘과 같은 자리에서 잰다.
+        # 여기만 어서션이 빠져 있어서 "값은 바꾸고 수정 시각은 안 올린다"가 초록으로 살았다.
         aircon = _aircon(install_location="천장")
         aircon.change_install_location(None, now=LATER)
         assert aircon.install_location is None
+        assert aircon.updated_at == LATER
 
-        aircon.change_install_location(" 벽면 ", now=LATER)
+        later2 = LATER + timedelta(minutes=1)
+        aircon.change_install_location(" 벽면 ", now=later2)
         assert aircon.install_location == "벽면"
+        assert aircon.updated_at == later2
+
+    def test_설치위치도_같은_값이면_no_op_이다(self):
+        aircon = _aircon(install_location="천장")
+        before = aircon.updated_at
+
+        aircon.change_install_location("천장", now=LATER)
+
+        assert aircon.install_location == "천장"
+        assert aircon.updated_at == before
 
     def test_상한을_넘으면_거부한다(self):
         aircon = _aircon()

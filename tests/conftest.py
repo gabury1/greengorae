@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Optional
+from typing import Callable, Optional
 from uuid import UUID, uuid4
 
 import pytest
@@ -15,6 +15,7 @@ from app.core.ports.repositories.aircon_repository import AirconRepository
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.node_repository import NodeRepository
 from app.core.ports.repositories.store_repository import StoreRepository
+from app.core.ports.repositories.store_scope import ANY_STORE, AnyStore
 from app.core.ports.contracts.command import Command, CommandEnvelope
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.domain.services.device.node_service import NodeService
@@ -172,58 +173,40 @@ class FakeDeviceRepository(AirconRepository, HubRepository, NodeRepository):
 
     # -- Aircon --
 
-    def insert_aircon(
-        self,
-        store_id: UUID,
-        name: str,
-        brand: str,
-        protocol: str,
-        rated_kw: Decimal,
-        model: Optional[str] = None,
-        install_location: Optional[str] = None,
-    ) -> Aircon:
-        now = datetime.now(timezone.utc)
-        aircon_id = uuid4()
-        aircon = Aircon(
-            id=aircon_id,
-            store_id=store_id,
-            name=name,
-            brand=brand,
-            protocol=protocol,
-            rated_kw=rated_kw,
-            model=model,
-            install_location=install_location,
-            status="ACTIVE",
-            created_at=now,
-            updated_at=now,
-        )
-        self.aircons[aircon_id] = aircon
+    def create(self, aircon: Aircon) -> Aircon:
+        # 식별자·시각은 엔티티가 들고 온다 — fake 가 만들지 않는다.
+        self.aircons[aircon.id] = aircon
         return aircon
 
-    def update_aircon(self, store_id: UUID, aircon_id: UUID, fields: dict) -> Aircon:
+    def update(
+        self,
+        aircon_id: UUID,
+        mutate: Callable[[Aircon], None],
+        *,
+        store_id: UUID,
+    ) -> Aircon:
+        # 경계 판정이 "잠그는 SELECT" 자리다 — 실 어댑터와 같은 시점에 404 를 낸다.
         aircon = self.aircons.get(aircon_id)
         if aircon is None or aircon.store_id != store_id:
             raise AppException(DeviceErrorCode.AIRCON_NOT_FOUND)
-        data = aircon.model_dump()
-        for key in ("name", "brand", "model", "install_location"):
-            if key in fields:
-                data[key] = fields[key]
-        data["updated_at"] = datetime.now(timezone.utc)
-        updated = Aircon(**data)
-        self.aircons[aircon_id] = updated
-        return updated
+        # 사본에 콜백을 먹이고 성공했을 때만 저장한다 — 콜백이 예외를 내면 실 어댑터는
+        # 트랜잭션이 롤백돼 저장소가 안 더러워진다. 원본을 직접 바꾸면 그 롤백이 사라져
+        # fake 밑에서만 통과하는 테스트가 생긴다.
+        draft = aircon.model_copy(deep=True)
+        mutate(draft)
+        self.aircons[aircon_id] = draft
+        return draft
 
     def delete_aircon(self, aircon_id: UUID) -> bool:
         return self.aircons.pop(aircon_id, None) is not None
 
-    def find_aircon(self, store_id: UUID, aircon_id: UUID) -> Optional[Aircon]:
+    def find(self, aircon_id: UUID, *, store_id: UUID | AnyStore) -> Optional[Aircon]:
         aircon = self.aircons.get(aircon_id)
-        if aircon and aircon.store_id == store_id:
+        if aircon is None:
+            return None
+        if store_id is ANY_STORE or aircon.store_id == store_id:
             return aircon
         return None
-
-    def find_aircon_by_id(self, aircon_id: UUID) -> Optional[Aircon]:
-        return self.aircons.get(aircon_id)
 
     def find_aircons_with_nodes(self, store_id: UUID) -> list[AirconWithNodesView]:
         result = []
@@ -252,7 +235,7 @@ class FakeDeviceRepository(AirconRepository, HubRepository, NodeRepository):
         store_id: UUID,
         aircon_id: UUID,
     ) -> Optional[AirconWithNodesView]:
-        aircon = self.find_aircon(store_id, aircon_id)
+        aircon = self.find(aircon_id, store_id=store_id)
         if aircon is None:
             return None
         sensor_node = None

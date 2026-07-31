@@ -70,6 +70,8 @@ class DeviceErrorCode(BaseErrorCode):
     AIRCON_PROFILE_FIELD_EMPTY = (HTTPStatus.BAD_REQUEST, "에어컨 정보에 빈 값을 넣을 수 없습니다")
     AIRCON_PROFILE_FIELD_TOO_SHORT = (HTTPStatus.BAD_REQUEST, "에어컨 정보가 너무 짧습니다")
     AIRCON_PROFILE_FIELD_TOO_LONG = (HTTPStatus.BAD_REQUEST, "에어컨 정보가 너무 깁니다")
+    # 발동처 0 — 은수 결정(2026-07-31)으로 무변경 PATCH 가 200 이 되면서 `Aircon.change_*`
+    # 의 거부 분기가 걷혔다. 에러코드 삭제는 카탈로그 계약 변경이라 별건으로 둔다.
     AIRCON_PROFILE_NOT_CHANGED = (HTTPStatus.BAD_REQUEST, "바뀌는 에어컨 정보가 없습니다")
     # 정격 냉방출력이 저장 가능한 범위 밖. 저장 제약 `ck_aircons_rated_kw`(> 0) 와 짝이되
     # 컬럼이 `numeric(10, 2)` 라 반올림 뒤 0 이 되는 값도 여기서 막는다.

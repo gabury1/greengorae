@@ -952,7 +952,7 @@ def test_wire_dashboard_aircon_not_found_error(wire_app, client):
 
 
 def test_wire_dashboard_create_aircon_name_taken_error(wire_app, client):
-    # halt 회귀 안전망: postgres_aircon_repository.insert_aircon이 uq_aircons_store_id_name
+    # halt 회귀 안전망: postgres_aircon_repository.create가 uq_aircons_store_id_name
     # 위반을 DASHBOARD_AIRCON_NAME_TAKEN(409)으로 승격하는 경로 — 코드 이름 자체가 응답 계약.
     stub(
         wire_app,
@@ -979,7 +979,7 @@ def test_wire_dashboard_create_aircon_name_taken_error(wire_app, client):
 
 
 def test_wire_dashboard_update_aircon_name_taken_error(wire_app, client):
-    # halt 회귀 안전망: postgres_aircon_repository.update_aircon도 같은 위반을 같은
+    # halt 회귀 안전망: postgres_aircon_repository.update도 같은 위반을 같은
     # 코드(DASHBOARD_AIRCON_NAME_TAKEN)로 승격해야 한다 — rename 경로 전용 스냅샷.
     stub(
         wire_app,

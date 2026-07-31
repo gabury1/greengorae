@@ -67,10 +67,14 @@ class TestNameLength:
 
     def test_공백만_다른_같은_이름은_변경이_아니다(self):
         # 다듬은 뒤 비교하므로 "  홍길동  " 는 "홍길동" 와 같은 값이다.
+        # 무변경은 조용한 no-op 이라(은수 결정 2026-07-31) `updated_at` 으로 판정한다.
         m = _member(name="홍길동")
-        with pytest.raises(AppException) as exc:
-            m.change_profile(name="  홍길동  ", now=LATER)
-        assert exc.value.error_code is MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD
+        before = m.updated_at
+
+        m.change_profile(name="  홍길동  ", now=LATER)
+
+        assert m.name == "홍길동"
+        assert m.updated_at == before
 
     def test_다듬은_뒤_길이를_잰다(self):
         m = _member()

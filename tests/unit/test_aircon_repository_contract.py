@@ -1,0 +1,126 @@
+"""정본 CRUD 슬롯의 **시그니처 자체**를 계약으로 재는 래칫.
+
+CI 에 정적 타입체커가 없다(dev 의존성 = pytest·pytest-asyncio·import-linter·ruff).
+그래서 `store_id: UUID | AnyStore` 는 문서일 뿐이고, fail-open 을 실제로 막는 것은
+**키워드 전용 + 기본값 부재 → 런타임 TypeError** 다. 이 파일이 그 강제를 잰다.
+
+선례: tests/unit/test_aircon_entity.py 의 "비울 수 있는 필드는 이 경로에 없다"
+(시그니처를 계약으로 재는 테스트).
+"""
+
+import inspect
+from uuid import uuid4
+
+import pytest
+
+from app.core.domain.models.device.aircon import Aircon
+from app.core.adapters.outbound.persistence.postgres_aircon_repository import (
+    PostgresAirconRepository,
+)
+from app.core.ports.repositories.aircon_repository import AirconRepository
+from tests.conftest import FakeDeviceRepository, make_aircon
+
+
+class TestStoreScopeIsNotFailOpen:
+    """`store_id` 에 기본값을 주면 `find(id)` 가 조용히 전역 조회가 된다."""
+
+    @pytest.mark.parametrize("owner", [AirconRepository, PostgresAirconRepository])
+    def test_find_requires_store_id_explicitly(self, owner):
+        param = inspect.signature(owner.find).parameters["store_id"]
+        assert param.default is inspect.Parameter.empty, (
+            "store_id 에 기본값을 주면 fail-closed 가 fail-open 으로 뒤집힌다"
+        )
+        assert param.kind is inspect.Parameter.KEYWORD_ONLY, (
+            "위치인자로 두면 순서를 헷갈려 aircon_id 자리에 store_id 가 들어간다"
+        )
+
+    @pytest.mark.parametrize("owner", [AirconRepository, PostgresAirconRepository])
+    def test_update_requires_store_id_explicitly(self, owner):
+        param = inspect.signature(owner.update).parameters["store_id"]
+        assert param.default is inspect.Parameter.empty
+        assert param.kind is inspect.Parameter.KEYWORD_ONLY
+
+    def test_calling_find_without_a_scope_is_a_runtime_error(self):
+        """전역 조회를 하려면 `ANY_STORE` 를 **말해야** 한다 — 생략은 못 한다."""
+        repo = FakeDeviceRepository()
+        with pytest.raises(TypeError):
+            repo.find(uuid4())
+
+    def test_update_does_not_accept_any_store(self):
+        """쓰기에는 `AnyStore` arm 이 없다 — 경계 없는 갱신을 필요로 하는 호출자가 0건이다."""
+        annotation = inspect.signature(AirconRepository.update).parameters["store_id"].annotation
+        assert "AnyStore" not in str(annotation)
+
+
+class TestSlotsWithNoOccupantAreNotDeclared:
+    """점유자 0인 슬롯은 다음 사람이 집어드는 함정이다 — 선언하지 않는다."""
+
+    @pytest.mark.parametrize("slot", ["find_by", "find_all", "delete"])
+    def test_empty_slot_is_absent(self, slot):
+        assert not hasattr(AirconRepository, slot), (
+            f"`{slot}` 은 이번 판에서 점유자가 0이다. 완결성을 이유로 만들지 말 것(설계문서 배치표 1)."
+        )
+
+    def test_delete_aircon_keeps_its_old_name_until_decommission_lands(self):
+        # 2단계에서 원자 `decommission`(자식 노드 해제 흡수)으로 올라간다.
+        assert hasattr(AirconRepository, "delete_aircon")
+
+
+class TestAdapterActuallyImplementsEverySlot:
+    """Protocol 명시 상속(`class PostgresAirconRepository(AirconRepository)`)의 함정.
+
+    포트에서 이름을 바꾸고 어댑터에서 안 바꾸면 **상속된 `...` 본문이 None 을 조용히
+    반환**하며 isinstance 검사도 통과한다. 그래서 "자기 클래스가 직접 정의했나"를 잰다.
+    """
+
+    @pytest.mark.parametrize("slot", ["create", "find", "update", "delete_aircon"])
+    def test_slot_is_defined_by_the_adapter_itself(self, slot):
+        assert slot in PostgresAirconRepository.__dict__, (
+            f"`{slot}` 이 포트에서 상속만 되고 있다 — 호출하면 None 이 조용히 돌아온다"
+        )
+
+    def test_old_names_are_gone_everywhere(self):
+        for stale in ("insert_aircon", "update_aircon", "find_aircon", "find_aircon_by_id"):
+            assert not hasattr(AirconRepository, stale)
+            assert not hasattr(PostgresAirconRepository, stale)
+            assert not hasattr(FakeDeviceRepository, stale)
+
+    def test_fake_satisfies_the_port(self):
+        assert isinstance(FakeDeviceRepository(), AirconRepository)
+
+
+class TestEntityNoLongerCarriesFieldLists:
+    """`fields: dict` 경로가 사라지면서 딸린 문자열 튜플도 사라진다.
+
+    거울: tests/unit/test_store_profile.py — 같은 전환을 `Store` 가 먼저 했다.
+    """
+
+    @pytest.mark.parametrize("attr", ["MUTABLE_FIELDS", "NON_CLEARABLE_FIELDS"])
+    def test_field_list_is_gone(self, attr):
+        assert not hasattr(Aircon, attr), (
+            "목록을 따로 들면 그 목록만 읽고 이 타입을 우회할 수 있다 — 파라미터로 두면 우회할 자리가 없다"
+        )
+
+    def test_value_limits_stay_on_the_entity(self):
+        # 길이·범위의 정본은 계속 엔티티다 — 인바운드 DTO 가 이 둘을 읽는다.
+        assert Aircon.LENGTH_LIMITS["name"] == (1, 100)
+        assert Aircon.RATED_KW_LIMITS[0] > 0
+
+
+class TestFakeUpdateRollsBackOnCallbackFailure:
+    """콜백이 예외를 내면 저장소가 안 더러워진다 — 실 어댑터의 롤백을 fake 도 흉내낸다."""
+
+    def test_failed_mutate_leaves_the_stored_entity_untouched(self):
+        repo = FakeDeviceRepository()
+        store_id = uuid4()
+        aircon = make_aircon(store_id, name="홀")
+        repo.aircons[aircon.id] = aircon
+
+        def _boom(a):
+            a.change_profile(name="바뀐이름", now=a.updated_at)
+            raise RuntimeError("콜백 중간 실패")
+
+        with pytest.raises(RuntimeError):
+            repo.update(aircon.id, _boom, store_id=store_id)
+
+        assert repo.aircons[aircon.id].name == "홀"

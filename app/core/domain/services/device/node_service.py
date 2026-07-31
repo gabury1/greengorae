@@ -21,6 +21,7 @@ from app.core.domain.services.device.pairing_service import PairingService
 from app.core.ports.repositories.aircon_repository import AirconRepository
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.node_repository import NodeRepository
+from app.core.ports.repositories.store_scope import ANY_STORE
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,9 @@ class NodeService:
         node = self.node_repository.find_node(node_id)
         PairingService.check_node(node, expected_type)
 
-        aircon = self.aircon_repository.find_aircon_by_id(aircon_id)
+        # 레포 전체에서 유일한 정당 전역 조회다 — 노드→에어컨 역참조라 매장을 아직 모른다.
+        # 경계는 바로 아래에서 친다: 찾은 aircon.store_id 로 hub 를 다시 조회한다.
+        aircon = self.aircon_repository.find(aircon_id, store_id=ANY_STORE)
         # aircon이 없으면 hub 조회가 불가하므로 None을 넘긴다(정책이 AIRCON_NOT_FOUND 먼저 발동).
         # 타 매장 노드를 남의 에어컨에 붙이는 것을 hub 존재로 차단한다.
         hub = self.hub_repository.find_hub(aircon.store_id, node.hub_id) if aircon is not None else None

@@ -1,6 +1,10 @@
 """에어컨 필드 수정 유스케이스."""
 
+from datetime import datetime
+from typing import Callable
 from uuid import UUID
+
+from app.common.clock import utc_now
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.domain.models.device.aircon import Aircon
 
@@ -9,31 +13,53 @@ class UpdateAirconUsecase:
     """에어컨 필드 수정 유즈케이스.
 
     실행 흐름:
-        1. 매장 소속 검증 (AirconService.update 내부의 find_aircon)
-        2. 제공된 필드만 부분 수정 후 반환
+        1. 들어온 `fields` 를 엔티티 메서드 호출로 번역한다(아래 `_mutate`).
+        2. 저장소 U 가 대상을 잠그고 → 엔티티로 복원해 → 그 콜백을 먹이고 → 통짜로 되쓴다.
+
+    **dict → 콜백 번역이 일어나는 자리가 여기 하나다.** 라우터가 엔티티 메서드를
+    직접 부르기 시작하면 wire 계약 테스트의 스텁 지점(`get_update_aircon_usecase`)이
+    무의미해지고, 도메인 서비스가 dict 를 들면 화이트리스트가 되살아난다.
+
+    `in fields` 가 곧 `exclude_unset` 의 "보냈나"다 — `.get()` 만 쓰면 명시적 null 과
+    생략이 뭉개진다(`{"model": null}` = 비우기 vs `{}` = 안 보냄).
 
     FIXME(계약 강화): `fields: dict`를 타입 있는 값객체로 바꾸기.
-      현재 문제 — 오늘 터지는 버그는 아니다(실사용 호출처가 라우터 하나뿐이고
-      UpdateAirconRequest가 extra="forbid"로 오타 키를 422로 막는다). 다만:
-      (1) 시그니처가 계약을 말하지 않는다. 허용 키를 알려면 라우터 DTO와
-          Aircon.MUTABLE_FIELDS 두 곳을 찾아야 하고, usecase·service·port 세 레이어가
-          전부 맨 dict를 들고 다닌다.
+      (1) 시그니처가 계약을 말하지 않는다 — **해소.** 허용 키는 이제 이 파일의 번역
+          한 곳에서 읽히고, `Aircon.MUTABLE_FIELDS` 문자열 튜플은 사라졌다.
+      (3) 뚫렸을 때 실패가 침묵이다 — **해소.** 저장소의 "빈 SET → 현재 상태 200"
+          분기가 사라졌다. 다만 아는 키가 하나도 없으면 값이 안 바뀐 채 UPDATE 가
+          한 번 도는 것은 그대로다(관측상 200으로 같고, 쓰기 1회가 는다).
       (2) 방어가 HTTP 경계 한 겹뿐이라, 다른 채널(MQTT·배치·CLI)이 usecase를 직접
-          호출하는 순간 검증이 0이 된다. "usecase는 HTTP 밖에서도 호출 가능해야 한다"는
-          원칙대로 쓰는 순간 방어가 사라지는 구조.
-      (3) 뚫렸을 때 실패가 침묵이다 — 모르는 키만 오면 저장소가 에러 대신 현재 상태를
-          성공으로 반환한다(postgres_aircon_repository.update_aircon 참조).
-      방향 — domain/models/device.py에 부분수정 값객체(예: AirconUpdate, 필드별
-      UNSET 센티널로 "안 보냄"과 "명시적 null"을 구분)를 두고 usecase·service·port
-      시그니처를 그 타입으로 교체. 그러면 Aircon.MUTABLE_FIELDS 문자열 튜플이
-      필요 없어진다 — 타입 자체가 allowlist가 되므로.
-      (2026-07-22 은수와 확인, device 도메인 재방문 때 처리)
+          호출하는 순간 검증이 0이 된다 — **남는다.** `UpdateAirconRequest`
+          (extra="forbid")가 그 한 겹이다.
+      방향 — 부분수정 값객체(필드별 UNSET 센티널로 "안 보냄"과 "명시적 null"을 구분)를
+      두고 라우터~usecase 시그니처를 그 타입으로 교체.
+      (2026-07-22 은수와 확인, 2026-07-31 정본 CRUD 전환에서 (1)(3) 해소)
     """
 
-    def __init__(self, aircon_service: AirconService):
+    def __init__(
+        self,
+        aircon_service: AirconService,
+        clock: Callable[[], datetime] = utc_now,
+    ):
         # 도메인 서비스를 생성자 주입 — 유스케이스는 구현 세부를 모르고 계약에만 의존.
+        # 시각은 여기서 읽는다(선례: logout_usecase). 도메인 서비스·엔티티는 시계를
+        # 모르고 `now` 를 받기만 한다 — clock 이 두 레이어에 생기면 다음 엔티티가
+        # 어느 쪽을 베낄지 모른다.
         self._aircon_service = aircon_service
+        self._clock = clock
 
     def execute(self, store_id: UUID, aircon_id: UUID, fields: dict) -> Aircon:
-        # 조율 지점: 소속 검증·부분병합 규칙 전부 도메인 서비스로 위임(여기선 판단 없음).
-        return self._aircon_service.update(store_id, aircon_id, fields)
+        now = self._clock()
+
+        def _mutate(aircon: Aircon) -> None:
+            # 엔티티 메서드만 부른다 — 이 콜백이 도는 동안 대상 행의 락이 유지된다.
+            # 저장소 조회나 MQTT 발행을 여기 넣으면 그 왕복만큼 락이 잡힌다.
+            if "name" in fields or "brand" in fields:
+                aircon.change_profile(name=fields.get("name"), brand=fields.get("brand"), now=now)
+            if "model" in fields:
+                aircon.change_model(fields["model"], now=now)
+            if "install_location" in fields:
+                aircon.change_install_location(fields["install_location"], now=now)
+
+        return self._aircon_service.update(store_id, aircon_id, _mutate)

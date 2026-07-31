@@ -15,6 +15,12 @@ import ast
 import tomllib
 from pathlib import Path
 
+import pytest
+from sqlalchemy import Table
+
+from app.core.adapters.outbound.persistence.orm.device import AirconRow
+from app.core.domain.models.device.aircon import Aircon
+
 APP_ROOT = Path(__file__).resolve().parents[2] / "app"
 PYPROJECT_PATH = Path(__file__).resolve().parents[2] / "pyproject.toml"
 PERSISTENCE_ROOT = APP_ROOT / "core" / "adapters" / "outbound" / "persistence"
@@ -349,3 +355,126 @@ def test_engine_allowed_repositories_still_accept_engine() -> None:
         if not found:
             stale.append(name)
     assert stale == [], f"허용목록에 있지만 실제로는 Engine 을 안 받는(이미 전환된) 저장소: {stale}"
+
+
+# ----------------------------------------------------------------------------
+# 정본 CRUD 슬롯의 컬럼 1:1 드리프트 래칫
+# ----------------------------------------------------------------------------
+
+# 정본 CRUD 어댑터 등록부: (persistence/ 파일 stem, 저장 테이블, 복원 대상 엔티티).
+#
+# 오늘은 Aircon 하나다 — U 슬롯을 연 엔티티가 그것뿐이라서다. 나머지 9개는 각자 U 를
+# 열 때 여기 한 줄씩 들어온다(설계문서 §H 가 Hub/Node 를 아직 막아두고 있다). 새 줄을
+# 더하는 것 말고 이 아래 테스트를 고칠 일은 없어야 한다 — 그러라고 등록부로 뺐다.
+_CANON_CRUD_ADAPTERS: list[tuple[str, Table, type]] = [
+    ("postgres_aircon_repository", AirconRow.__table__, Aircon),
+]
+
+_CANON_CRUD_IDS = [module for module, _table, _entity in _CANON_CRUD_ADAPTERS]
+
+
+def _sole_values_call_keys(module_stem: str, method: str) -> set[str]:
+    """`persistence/<module_stem>.py` 의 `method` 안에 있는 **유일한** `.values(...)` 키 집합.
+
+    손으로 나열한 목록(어댑터의 `.values(...)`, 짝 테스트의 assert 줄)은 "지금 있는 것"만
+    말하고 "빠진 것"은 말하지 못한다 — 그래서 컬럼이 하나 더 생겨도 아무도 안 빨개진다.
+    이 헬퍼는 그 목록을 사람이 아니라 AST 에서 읽어와 테이블 컬럼 집합과 맞대게 한다.
+
+    래칫을 무력화하는 두 형태는 여기서 **먼저** 실패시킨다(조용히 통과시키면 안 된다):
+    - `.values({...})`(positional dict) · `.values(**payload)` — 키가 AST 에 안 남아
+      집합을 못 만든다. 못 읽는 것을 "0개"로 접으면 그 순간 래칫이 죽는다.
+    - `.values(...)` 가 0개거나 2개 이상 — 어느 것을 계약으로 볼지 이 파일이 정할 수
+      없다. 슬롯이 두 문장으로 갈렸다는 뜻이므로 그 자체가 검토 대상이다.
+    """
+    path = PERSISTENCE_ROOT / f"{module_stem}.py"
+    tree = ast.parse(path.read_text(), filename=str(path))
+    defs = [node for node in ast.walk(tree) if isinstance(node, _INIT_DEF_TYPES) and node.name == method]
+    assert len(defs) == 1, f"{module_stem}.{method} 정의가 {len(defs)}개다 — 래칫이 어느 것을 볼지 모른다"
+
+    calls = [
+        node
+        for node in ast.walk(defs[0])
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "values"
+    ]
+    assert len(calls) == 1, (
+        f"{module_stem}.{method} 안의 `.values(...)` 호출이 {len(calls)}개다(기대 1개) — "
+        "슬롯이 한 문장이라는 전제가 깨졌다"
+    )
+    call = calls[0]
+    assert not call.args, (
+        f"{module_stem}.{method} 의 `.values(...)` 가 위치인자(dict)를 받는다 — "
+        "키가 AST 에 안 남아 이 래칫이 무력해진다. 키워드로 나열하라"
+    )
+    assert all(kw.arg is not None for kw in call.keywords), (
+        f"{module_stem}.{method} 의 `.values(**...)` 언패킹 — 같은 이유로 키를 읽을 수 없다"
+    )
+    return {kw.arg for kw in call.keywords if kw.arg is not None}
+
+
+@pytest.mark.parametrize(("module_stem", "table", "entity"), _CANON_CRUD_ADAPTERS, ids=_CANON_CRUD_IDS)
+def test_stored_columns_and_entity_fields_are_one_to_one(module_stem, table, entity) -> None:
+    """저장 테이블 컬럼 집합 == 엔티티 필드 집합.
+
+    U 슬롯이 "잠근 행 → 엔티티 복원 → mutate → 통짜 UPDATE" 라서, 이 1:1 이 U 의 안전
+    조건이다. 엔티티에 없는 컬럼이 생기면 그 컬럼은 복원에도 저장에도 못 들어간다 —
+    (`.values()` 에서 빠진 컬럼은 지워지진 않지만) 그 컬럼을 아는 코드가 도메인 쪽에 0이
+    되어, 갱신이 필요해지는 순간 어디서 해야 할지가 사라진다.
+
+    이 등식은 U 를 열기 전에 사람이 세어보고 산문으로 적어둔 것이었다(어댑터 (4) 주석).
+    산문은 마이그레이션이 컬럼을 더할 때 같이 안 바뀐다 — 그래서 여기로 옮긴다.
+    """
+    columns = set(table.columns.keys())
+    fields = set(entity.model_fields)
+    assert columns == fields, (
+        f"{module_stem}: 저장 컬럼과 엔티티 필드가 어긋난다 — U 슬롯의 통짜 UPDATE 전제가 깨졌다\n"
+        f"컬럼에만 있음(엔티티에 없음): {sorted(columns - fields)}\n"
+        f"엔티티에만 있음(컬럼 없음): {sorted(fields - columns)}"
+    )
+
+
+@pytest.mark.parametrize(("module_stem", "table", "entity"), _CANON_CRUD_ADAPTERS, ids=_CANON_CRUD_IDS)
+def test_whole_row_update_names_every_column_but_the_identifier(module_stem, table, entity) -> None:
+    """U 슬롯 `.values(...)` 키 집합 == 저장 컬럼 집합 − {id}.
+
+    **왜 이 래칫이 있나.** 실패 모드가 직관과 반대라서다. `.values()` 에서 빠진 컬럼은
+    UPDATE 가 아예 건드리지 않으므로 **지워지지 않는다** — 그래서 사람이 목록을 훑어도
+    "빠져도 별일 없네"로 읽힌다. 진짜 사고는 반대 방향이다:
+
+        마이그레이션이 컬럼을 더한다
+        → 엔티티에 (기본값 있는) 필드가 생긴다
+        → U 의 (2) 복원이 그 컬럼을 읽어 엔티티에 담는다
+        → mutate 가 그 값을 바꾼다
+        → 그런데 `.values()` 에 그 키가 없다
+        → **저장이 조용히 유실된다.** 예외 0, 로그 0. 응답은 RETURNING 행으로
+          재구성되니 안 바뀐 옛 값이 200 으로 나간다.
+
+    손으로 나열한 짝 테스트는 이걸 못 잡는다 — 11개를 손으로 적어두면 12번째 컬럼이
+    생겨도 그 11개는 여전히 다 통과한다. 집합끼리 맞대야만 "새로 생긴 것"이 보인다.
+
+    `id` 만 빼는 이유: 식별자는 WHERE 술어라 SET 대상이 아니다. `id` 를 `.values()` 에
+    넣는 순간 그건 갱신이 아니라 재식별이다.
+    """
+    expected = set(table.columns.keys()) - {"id"}
+    actual = _sole_values_call_keys(module_stem, "update")
+    assert actual == expected, (
+        f"{module_stem}.update 의 `.values(...)` 가 저장 컬럼과 어긋난다\n"
+        f"저장은 하는데 `.values()` 에 없음(갱신이 조용히 유실된다): {sorted(expected - actual)}\n"
+        f"`.values()` 에만 있음(그런 컬럼이 없다): {sorted(actual - expected)}"
+    )
+
+
+@pytest.mark.parametrize(("module_stem", "table", "entity"), _CANON_CRUD_ADAPTERS, ids=_CANON_CRUD_IDS)
+def test_insert_names_every_column(module_stem, table, entity) -> None:
+    """C 슬롯 `.values(...)` 키 집합 == 저장 컬럼 집합(`id` 포함).
+
+    같은 드리프트의 C 쪽 얼굴이다. 여기서 빠진 컬럼은 DB 기본값(또는 NULL)으로 태어나
+    엔티티가 들고 온 값이 버려진다 — U 와 달리 `id`·시각까지 엔티티가 들고 오므로
+    (어댑터 `create` 주석 참조) 빼는 자리가 하나도 없다.
+    """
+    expected = set(table.columns.keys())
+    actual = _sole_values_call_keys(module_stem, "create")
+    assert actual == expected, (
+        f"{module_stem}.create 의 `.values(...)` 가 저장 컬럼과 어긋난다\n"
+        f"컬럼인데 `.values()` 에 없음(엔티티 값이 버려진다): {sorted(expected - actual)}\n"
+        f"`.values()` 에만 있음(그런 컬럼이 없다): {sorted(actual - expected)}"
+    )

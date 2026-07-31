@@ -53,6 +53,11 @@ class CreateAirconRequest(BaseModel):
     )
 
 
+# 비울 수 없는 에어컨 필드 — `UpdateAirconRequest._validate_partial` 이 읽는다.
+# 클래스 본문의 밑줄 이름은 pydantic v2 가 private attribute 로 잡으므로 모듈 상수로 둔다.
+_NON_CLEARABLE_AIRCON_FIELDS: tuple[str, ...] = ("name", "brand")
+
+
 class UpdateAirconRequest(BaseModel):
     # 4개 필드 모두 default=None + model_fields_set으로 omitted vs explicit-null을 구분한다.
     # (pydantic v2 표준: explicit None을 보내면 해당 키가 model_fields_set에 포함됨.)
@@ -110,9 +115,12 @@ class UpdateAirconRequest(BaseModel):
         if not provided:
             raise ValueError("수정할 필드가 최소 하나 있어야 합니다.")
         # name/brand는 값을 비울 수 없음 (null 금지). model/install_location만 clear 허용.
-        # 비우기 금지 필드 목록은 도메인(Aircon.NON_CLEARABLE_FIELDS)이 단일 소유.
+        # **비우기 금지 목록의 정본이 여기다.** 전에는 도메인이
+        # `Aircon.NON_CLEARABLE_FIELDS` 로 들고 있었지만, 엔티티의 `change_profile(name=None)`
+        # 에서 `None` 은 "이번에 안 바꿈"이라 뜻이 정면충돌한다 — 여기서 422 로 안 거르면
+        # 명시적 null 이 거부 대신 **조용한 no-op** 이 된다. 채널이 자기 계약으로 진다.
         # → explicit-null로 왔는지(provided에 포함 + 값 None)를 체크해 구분.
-        for non_nullable in Aircon.NON_CLEARABLE_FIELDS:
+        for non_nullable in _NON_CLEARABLE_AIRCON_FIELDS:
             if non_nullable in provided and getattr(self, non_nullable) is None:
                 raise ValueError(f"{non_nullable}은(는) 비울 수 없습니다.")
         return self

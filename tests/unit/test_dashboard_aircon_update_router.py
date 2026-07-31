@@ -18,6 +18,7 @@ from app.core.application.device import UpdateAirconUsecase
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.ports.external.dashboard_auth import DashboardSession
+from app.core.ports.repositories.store_scope import ANY_STORE
 from tests.conftest import FakeDeviceRepository, FakeStoreRepository
 
 
@@ -128,47 +129,6 @@ def _dup_name_error(params) -> IntegrityError:
     )
 
 
-class _FakeSession:
-    def __init__(self, behavior):
-        self.behavior = behavior
-
-    def execute(self, statement, params=None):
-        return self.behavior(str(statement).lower(), params or {})
-
-    def commit(self):
-        return None
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-
-class _FakeSessionFactory:
-    def __init__(self, behavior):
-        self.behavior = behavior
-
-    def __call__(self):
-        return _FakeSession(self.behavior)
-
-
-class TestPostgresUpdateAirconConflict:
-    def test_duplicate_name_update_raises_409(self):
-        store_id = uuid4()
-        aircon_id = uuid4()
-
-        def behavior(sql, params):
-            if "update aircons" in sql:
-                raise _dup_name_error(params)
-            raise AssertionError(f"unexpected sql: {sql}")
-
-        repo = PostgresAirconRepository(_FakeSessionFactory(behavior))
-        with pytest.raises(AppException) as exc:
-            repo.update_aircon(store_id, aircon_id, {"name": "중복이름"})
-        assert exc.value.error_code == DeviceErrorCode.DASHBOARD_AIRCON_NAME_TAKEN
-
-
 class _FakeResult:
     def __init__(self, row=None):
         self.row = row
@@ -180,23 +140,36 @@ class _FakeResult:
         return self.row
 
 
-class _CapturingSession:
-    """실행된 (sql, params)를 기록하고 지정된 row를 돌려주는 세션."""
+class _SequencedSession:
+    """실행된 (sql, params)를 기록하고 **호출 순서대로** 지정된 결과를 돌려주는 세션.
 
-    def __init__(self, factory: "_CapturingSessionFactory"):
+    U 는 한 트랜잭션에서 두 문장을 발행한다(락 SELECT → 통짜 UPDATE). 매 execute 마다
+    같은 row 를 돌려주는 double 을 쓰면 락 SELECT 에도 최종 행을 답해서, 잘못 구현해도
+    초록으로 통과한다 — 그래서 순서 있는 double 이어야 한다.
+
+    `results` 원소가 예외면 그 문장에서 그 예외를 던진다.
+    """
+
+    def __init__(self, factory: "_SequencedSessionFactory"):
         self.factory = factory
 
     def execute(self, statement, params=None):
         sql = " ".join(str(statement).split())
         if params is None:
-            # Core update() 표현식은 값을 statement에 바인딩한다 — 별도 params
-            # dict 대신 컴파일된 파라미터에서 꺼낸다(동적 f-string → Core 전환).
+            # Core 표현식은 값을 statement에 바인딩한다 — 별도 params dict 대신
+            # 컴파일된 파라미터에서 꺼낸다.
             try:
                 params = dict(statement.compile().params)
             except Exception:
                 params = {}
+        index = len(self.factory.executed)
         self.factory.executed.append((sql, params))
-        return _FakeResult(row=self.factory.row)
+        if index >= len(self.factory.results):
+            raise AssertionError(f"예상보다 많은 문장이 실행됐다: {sql}")
+        result = self.factory.results[index]
+        if isinstance(result, Exception):
+            raise result
+        return _FakeResult(row=result)
 
     def commit(self):
         return None
@@ -208,130 +181,212 @@ class _CapturingSession:
         return False
 
 
-class _CapturingSessionFactory:
-    def __init__(self, row=None):
-        self.row = row
+class _SequencedSessionFactory:
+    def __init__(self, *results):
+        self.results = list(results)
         self.executed: list[tuple[str, dict]] = []
 
     def __call__(self):
-        return _CapturingSession(self)
+        return _SequencedSession(self)
 
 
-class TestPostgresUpdateAirconDynamicSet:
-    def test_partial_update_builds_dynamic_set_and_maps_returning_row(self):
-        aircon_id = uuid4()
-        store_id = uuid4()
-        now = datetime.now(timezone.utc)
-        row = {
-            "id": aircon_id,
-            "store_id": store_id,
-            "name": "새이름",
-            "brand": "WINIA",
-            "protocol": "TCL112AC",
-            "model": None,
-            "rated_kw": Decimal("2.5"),
-            "install_location": "홀 안쪽",
-            "status": "ACTIVE",
-            "created_at": now,
-            "updated_at": now,
-        }
-        engine = _CapturingSessionFactory(row=row)
-        repo = PostgresAirconRepository(engine)
+def _row(aircon_id, store_id, **overrides):
+    now = datetime.now(timezone.utc)
+    row = {
+        "id": aircon_id,
+        "store_id": store_id,
+        "name": "홀",
+        "brand": "WINIA",
+        "protocol": "TCL112AC",
+        "model": None,
+        "rated_kw": Decimal("2.5"),
+        "install_location": "홀 안쪽",
+        "status": "ACTIVE",
+        "created_at": now,
+        "updated_at": now,
+    }
+    row.update(overrides)
+    return row
 
-        result = repo.update_aircon(store_id, aircon_id, {"name": "새이름", "model": None})
 
-        # 실행된 UPDATE는 정확히 1개
-        assert len(engine.executed) == 1
-        sql, params = engine.executed[0]
+def _rename(name):
+    return lambda aircon: aircon.change_profile(name=name, now=datetime.now(timezone.utc))
 
-        # SET 절: 전달한 컬럼 + updated_at만 assign된다 (Core update().values())
-        assert "UPDATE aircons SET" in sql
-        assert "name=:name" in sql
-        assert "model=:model" in sql
-        assert "updated_at=now()" in sql
-        # 생략된 키는 SET에 assign되지 않는다 (RETURNING 컬럼 목록엔 등장하므로 assign 형태로 확인)
-        assert "brand=:brand" not in sql
-        assert "install_location=:install_location" not in sql
-        assert "RETURNING" in sql
 
-        # WHERE 절: id와 store_id 둘 다로 스코핑 (원자적 소유권 경계 — TOCTOU 방지)
-        assert "aircons.id" in sql
-        assert "aircons.store_id" in sql
-
-        # 파라미터: 전달값(None 클리어 포함)과 스코핑 UUID가 바인딩된다
-        assert params["name"] == "새이름"
-        assert params["model"] is None
-        assert aircon_id in params.values()
-        assert store_id in params.values()
-
-        # RETURNING row → _aircon 매핑 검증
-        assert isinstance(result, Aircon)
-        assert result.id == aircon_id
-        assert result.store_id == store_id
-        assert result.name == "새이름"
-        assert result.brand == "WINIA"
-        assert result.model is None
-        assert result.rated_kw == Decimal("2.5")
-        assert result.install_location == "홀 안쪽"
-        assert result.status == "ACTIVE"
-
-    def test_no_row_returned_raises_404_not_500(self):
-        """codex P2 회귀: 사전검증과 UPDATE 사이에 행이 삭제되면(TOCTOU)
-        RETURNING이 빈 결과 → _aircon(None) TypeError 500 대신 AIRCON_NOT_FOUND 404."""
+class TestPostgresUpdateAirconConflict:
+    def test_duplicate_name_update_raises_409(self):
         store_id = uuid4()
         aircon_id = uuid4()
-        engine = _CapturingSessionFactory(row=None)
-        repo = PostgresAirconRepository(engine)
+        # 1문장: 락 SELECT(성공) → 2문장: UPDATE 가 유니크 위반.
+        factory = _SequencedSessionFactory(
+            _row(aircon_id, store_id),
+            _dup_name_error({"name": "중복이름"}),
+        )
+        repo = PostgresAirconRepository(factory)
 
         with pytest.raises(AppException) as exc:
-            repo.update_aircon(store_id, aircon_id, {"name": "이름"})
+            repo.update(aircon_id, _rename("중복이름"), store_id=store_id)
+        assert exc.value.error_code == DeviceErrorCode.DASHBOARD_AIRCON_NAME_TAKEN
+        # detail 은 엔티티가 실제로 갖게 된 이름을 싣는다.
+        assert "중복이름" in exc.value.message
+
+
+class TestPostgresUpdateAirconLocking:
+    """U 의 계약 — 잠그는 SELECT 에 경계 술어가 함께 걸리고, 되쓰기는 통짜다."""
+
+    def test_locks_target_row_with_both_predicates_before_updating(self):
+        aircon_id = uuid4()
+        store_id = uuid4()
+        factory = _SequencedSessionFactory(
+            _row(aircon_id, store_id),
+            _row(aircon_id, store_id, name="새이름"),
+        )
+        repo = PostgresAirconRepository(factory)
+
+        repo.update(aircon_id, _rename("새이름"), store_id=store_id)
+
+        assert len(factory.executed) == 2
+        lock_sql, lock_params = factory.executed[0]
+
+        # 첫 문장이 곧 잠그는 SELECT 다 — 경계 술어(store_id)가 락 술어에 함께 걸린다.
+        # 이것이 cross-tenant 404 를 원자적으로 보장하는 기전이다.
+        assert lock_sql.startswith("SELECT")
+        assert "FOR UPDATE" in lock_sql
+        # SELECT 컬럼 목록에도 두 이름이 나오므로 WHERE 절만 본다 — 여기서 느슨하게
+        # 재면 경계 술어를 빼먹어도 초록이 된다.
+        lock_where = lock_sql.split(" WHERE ", 1)[1]
+        assert "aircons.id" in lock_where
+        assert "aircons.store_id" in lock_where
+        assert aircon_id in lock_params.values()
+        assert store_id in lock_params.values()
+
+    def test_update_is_whole_row_not_dynamic_set(self):
+        """통짜 UPDATE — 화이트리스트 기반 부분 SET 이 사라졌다.
+
+        전에는 `brand=:brand not in sql` 이 계약이었다(안 보낸 컬럼은 SET 에서 빠진다).
+        지금은 정반대다: 락 SELECT 로 복원한 값을 전 컬럼 되쓰는 것이 "미제공 필드 보존"
+        의 기전이다. 엔티티에 없는 컬럼이 하나라도 있으면 그 컬럼이 조용히 지워진다.
+        """
+        aircon_id = uuid4()
+        store_id = uuid4()
+        factory = _SequencedSessionFactory(
+            _row(aircon_id, store_id, brand="WINIA", install_location="홀 안쪽"),
+            _row(aircon_id, store_id, name="새이름", brand="WINIA", install_location="홀 안쪽"),
+        )
+        repo = PostgresAirconRepository(factory)
+
+        result = repo.update(aircon_id, _rename("새이름"), store_id=store_id)
+
+        update_sql, update_params = factory.executed[1]
+        assert "UPDATE aircons SET" in update_sql
+        for column in (
+            "name",
+            "brand",
+            "protocol",
+            "rated_kw",
+            "model",
+            "install_location",
+            "status",
+            "created_at",
+            "updated_at",
+        ):
+            assert f"{column}=:{column}" in update_sql, f"{column} 이 SET 에 없다"
+        assert "RETURNING" in update_sql
+        # WHERE 는 갱신에도 그대로 걸린다.
+        update_where = update_sql.split(" WHERE ", 1)[1]
+        assert "aircons.id" in update_where and "aircons.store_id" in update_where
+
+        # 미제공 필드는 락 SELECT 로 복원한 값이 그대로 되쓰인다.
+        assert update_params["brand"] == "WINIA"
+        assert update_params["install_location"] == "홀 안쪽"
+        assert update_params["name"] == "새이름"
+
+        # RETURNING row → 엔티티 재구성
+        assert isinstance(result, Aircon)
+        assert result.name == "새이름"
+        assert result.brand == "WINIA"
+
+    def test_no_locked_row_raises_404_not_500(self):
+        """대상이 없거나 타 매장 것이면 **잠그는 SELECT** 가 0행 → 즉시 404.
+
+        전에는 UPDATE 의 RETURNING 이 비는 것으로 판정했다(사전조회와 쓰기 사이의
+        TOCTOU 창). 지금은 판정이 락 술어로 올라가 그 창 자체가 없다.
+        """
+        store_id = uuid4()
+        aircon_id = uuid4()
+        factory = _SequencedSessionFactory(None)
+        repo = PostgresAirconRepository(factory)
+
+        with pytest.raises(AppException) as exc:
+            repo.update(aircon_id, _rename("이름"), store_id=store_id)
         assert exc.value.error_code == DeviceErrorCode.AIRCON_NOT_FOUND
+        # UPDATE 는 발행되지 않는다 — 락 SELECT 하나로 끝난다.
+        assert len(factory.executed) == 1
+
+    def test_mutate_exception_prevents_the_update_statement(self):
+        """콜백이 거부하면 UPDATE 문이 아예 발행되지 않는다(write_tx 가 커밋 없이 끝난다)."""
+        store_id = uuid4()
+        aircon_id = uuid4()
+        factory = _SequencedSessionFactory(_row(aircon_id, store_id))
+        repo = PostgresAirconRepository(factory)
+
+        def _too_long(aircon):
+            aircon.change_profile(name="가" * 101, now=datetime.now(timezone.utc))
+
+        with pytest.raises(AppException) as exc:
+            repo.update(aircon_id, _too_long, store_id=store_id)
+        assert exc.value.error_code == DeviceErrorCode.AIRCON_PROFILE_FIELD_TOO_LONG
+        assert len(factory.executed) == 1
 
     def test_unrelated_integrity_error_is_reraised_not_409(self):
         """FK 등 다른 제약 위반은 AppException으로 변환하지 않고 그대로 전파한다."""
         store_id = uuid4()
         aircon_id = uuid4()
+        factory = _SequencedSessionFactory(
+            _row(aircon_id, store_id),
+            IntegrityError(
+                "UPDATE aircons ...",
+                {},
+                Exception('violates foreign key constraint "fk_aircons_store_id_stores"'),
+            ),
+        )
+        repo = PostgresAirconRepository(factory)
 
-        def behavior(sql, params):
-            if "update aircons" in sql:
-                raise IntegrityError(
-                    "UPDATE aircons ...",
-                    params,
-                    Exception('violates foreign key constraint "fk_aircons_store_id_stores"'),
-                )
-            raise AssertionError(f"unexpected sql: {sql}")
-
-        repo = PostgresAirconRepository(_FakeSessionFactory(behavior))
         with pytest.raises(IntegrityError):
-            repo.update_aircon(store_id, aircon_id, {"name": "이름"})
+            repo.update(aircon_id, _rename("이름"), store_id=store_id)
 
-    def test_where_clause_scopes_by_both_id_and_store_id(self):
-        """codex High: id만으로 WHERE하면 서비스의 사전검증과 UPDATE 사이 TOCTOU 창에서
-        다른 매장 소유 에어컨을 덮어쓸 수 있다 — WHERE에 store_id도 반드시 포함해야 한다."""
-        store_id = uuid4()
+
+class TestPostgresFindAircon:
+    """R 슬롯 두 arm — 경계 있는 조회와 `ANY_STORE` 전역 조회."""
+
+    def test_store_scoped_find_carries_the_boundary_predicate(self):
         aircon_id = uuid4()
-        now = datetime.now(timezone.utc)
-        row = {
-            "id": aircon_id,
-            "store_id": store_id,
-            "name": "이름",
-            "brand": "WINIA",
-            "protocol": "TCL112AC",
-            "model": None,
-            "rated_kw": Decimal("2.5"),
-            "install_location": None,
-            "status": "ACTIVE",
-            "created_at": now,
-            "updated_at": now,
-        }
-        engine = _CapturingSessionFactory(row=row)
-        repo = PostgresAirconRepository(engine)
+        store_id = uuid4()
+        factory = _SequencedSessionFactory(_row(aircon_id, store_id))
+        repo = PostgresAirconRepository(factory)
 
-        repo.update_aircon(store_id, aircon_id, {"name": "이름"})
+        repo.find(aircon_id, store_id=store_id)
 
-        sql, params = engine.executed[0]
-        assert "aircons.id" in sql and "aircons.store_id" in sql
+        sql, params = factory.executed[0]
+        # SELECT 컬럼 목록에도 store_id 가 나오므로 WHERE 절만 본다.
+        where = sql.split(" WHERE ", 1)[1]
+        assert "aircons.id" in where
+        assert "aircons.store_id" in where
         assert store_id in params.values()
+        # 읽기라 잠그지 않는다.
+        assert "FOR UPDATE" not in sql
+
+    def test_any_store_find_drops_the_boundary_predicate(self):
+        aircon_id = uuid4()
+        factory = _SequencedSessionFactory(_row(aircon_id, uuid4()))
+        repo = PostgresAirconRepository(factory)
+
+        repo.find(aircon_id, store_id=ANY_STORE)
+
+        sql, _ = factory.executed[0]
+        where = sql.split(" WHERE ", 1)[1]
+        assert "aircons.id" in where
+        assert "aircons.store_id" not in where
 
 
 def _client_with(store_id, aircon):
@@ -408,6 +463,75 @@ class TestUpdateAirconRouter:
         other = uuid4()
         res = client.patch(f"/api/v1/dashboard/stores/{other}/aircons/{aircon.id}", json={"name": "탈취"})
         assert res.status_code == 404
+
+    def test_unchanged_name_is_200_not_4xx(self):
+        """무변경 PATCH 는 200 이다(은수 결정, 2026-07-31).
+
+        이 레포의 정본 PATCH 예제(wire 스냅샷 `dashboard_update_aircon`)가 무변경
+        rename 이다. 전에는 저장소의 "빈 SET → 현재 상태 200" 분기가 이걸 떠받쳤고,
+        엔티티는 `AIRCON_PROFILE_NOT_CHANGED` 로 거부했다(호출부 0이라 안 터졌다).
+        U 밑에서는 엔티티가 실제로 불리므로, 걷지 않으면 오늘 200 이 400 이 된다.
+        """
+        store_id = uuid4()
+        aircon = _make_aircon(store_id)
+        client, repo = _client_with(store_id, aircon)
+        before = repo.aircons[aircon.id].updated_at
+
+        res = client.patch(
+            f"/api/v1/dashboard/stores/{store_id}/aircons/{aircon.id}",
+            json={"name": aircon.name},
+        )
+
+        assert res.status_code == 200
+        assert res.json()["data"]["name"] == aircon.name
+        # 전이가 아니므로 수정 시각도 안 움직인다.
+        assert repo.aircons[aircon.id].updated_at == before
+
+    def test_clearing_an_already_empty_model_is_200(self):
+        """`{"model": null}` 인데 이미 null — 오늘 200 이다(SET 이 비지 않아 UPDATE 가 돈다)."""
+        store_id = uuid4()
+        aircon = _make_aircon(store_id)
+        aircon.model = None
+        client, repo = _client_with(store_id, aircon)
+        before = repo.aircons[aircon.id].updated_at
+
+        res = client.patch(
+            f"/api/v1/dashboard/stores/{store_id}/aircons/{aircon.id}",
+            json={"model": None},
+        )
+
+        assert res.status_code == 200
+        assert res.json()["data"]["model"] is None
+        assert repo.aircons[aircon.id].updated_at == before
+
+    def test_same_install_location_is_200(self):
+        store_id = uuid4()
+        aircon = _make_aircon(store_id)
+        client, repo = _client_with(store_id, aircon)
+        before = repo.aircons[aircon.id].updated_at
+
+        res = client.patch(
+            f"/api/v1/dashboard/stores/{store_id}/aircons/{aircon.id}",
+            json={"install_location": aircon.install_location},
+        )
+
+        assert res.status_code == 200
+        assert repo.aircons[aircon.id].updated_at == before
+
+    def test_partial_patch_with_one_unchanged_field_still_applies_the_other(self):
+        """`{"name": 기존값, "model": "새값"}` — 설계문서가 F 로 못박은 바로 그 조합."""
+        store_id = uuid4()
+        aircon = _make_aircon(store_id)
+        client, repo = _client_with(store_id, aircon)
+
+        res = client.patch(
+            f"/api/v1/dashboard/stores/{store_id}/aircons/{aircon.id}",
+            json={"name": aircon.name, "model": "새모델"},
+        )
+
+        assert res.status_code == 200
+        assert res.json()["data"]["model"] == "새모델"
+        assert repo.aircons[aircon.id].name == aircon.name
 
     def test_unknown_field_422(self):
         """codex Medium: extra=forbid — 스키마에 없는 필드(예: rated_kw)가 섞이면 422."""

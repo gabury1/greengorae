@@ -1,9 +1,11 @@
 """에어컨 등록 유스케이스."""
 
 import logging
+from datetime import datetime
 from uuid import UUID
 from decimal import Decimal
-from typing import Optional
+from typing import Callable, Optional
+from app.common.clock import utc_now
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.domain.models.device.aircon import Aircon
 
@@ -18,9 +20,15 @@ class CreateAirconUsecase:
         2. 에어컨 레코드 생성 후 반환
     """
 
-    def __init__(self, aircon_service: AirconService):
+    def __init__(
+        self,
+        aircon_service: AirconService,
+        clock: Callable[[], datetime] = utc_now,
+    ):
         # 도메인 서비스를 주입받음(구체 리포지토리가 아니라 서비스 추상에 의존) → 조율만.
+        # 시각은 usecase 가 읽어 도메인으로 내려보낸다(UpdateAirconUsecase 와 같은 자리).
         self._aircon_service = aircon_service
+        self._clock = clock
 
     def execute(
         self,
@@ -40,6 +48,7 @@ class CreateAirconUsecase:
             rated_kw,
             model,
             install_location,
+            now=self._clock(),
         )
         # 생성 성공 후에만 감사 로그 발행 — 실패 시 예외로 여기 도달 못하므로 "등록됨"의 진실성 보장.
         # _obs/log_group=audit 구조로 남겨 누가 어떤 장비를 등록했는지 추적 가능하게 한다.

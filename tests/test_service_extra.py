@@ -5,6 +5,7 @@
 """
 
 import pytest
+from datetime import datetime, timezone
 from uuid import uuid4
 from decimal import Decimal
 
@@ -38,14 +39,19 @@ class TestAirconServiceCreateOptional:
         """model, install_location 선택 필드가 있을 때 정상 저장되어야 한다."""
         store_id = setup_store
 
+        # protocol 이 "PBV-18GHH"(모델명) 였다가 지원 목록 안 값으로 바뀌었다.
+        # C 가 `Aircon.register` 를 타면서 생성 경로에 protocol 검사가 처음 걸린다 —
+        # 전에는 목록 밖 값이 그대로 저장되고 IR 설정 시점에 터졌다. 이 테스트가 재는
+        # 것은 선택 필드(model/install_location) 저장이라 protocol 값과 무관하다.
         result = aircon_service.create(
             store_id,
             "매장 에어컨",
             "WINIA",
-            "PBV-18GHH",
+            "TCL112AC",
             Decimal("2.5"),
             model="PBV-18GHH",
             install_location="1층 홀",
+            now=datetime(2026, 7, 31, 12, 0, tzinfo=timezone.utc),
         )
 
         assert result.model == "PBV-18GHH"
