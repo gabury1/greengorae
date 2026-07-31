@@ -47,7 +47,7 @@ from app.core.ports.external.dashboard_auth import DashboardSession
 from tests.integration.conftest import make_integration_engine
 
 
-DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
+from tests.integration.conftest import DB_URL
 
 ADMIN_ID = UUID("10000000-0000-7000-8000-000000000001")
 OWNER_ID = UUID("10000000-0000-7000-8000-000000000002")

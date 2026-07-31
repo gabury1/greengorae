@@ -24,7 +24,7 @@ from app.core.adapters.outbound.persistence.postgres_store_repository import Pos
 from tests.integration.conftest import make_integration_engine
 
 
-DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
+from tests.integration.conftest import DB_URL
 
 STORE_ID = "019700ff-0000-7000-8000-0000000000f1"
 POLICY_ID = "019700ff-0000-7000-8000-0000000000f2"

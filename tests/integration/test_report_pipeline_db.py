@@ -26,7 +26,7 @@ from app.core.ports.contracts.sensor_report import SensorReport
 from tests.integration.conftest import make_integration_engine
 
 
-DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
+from tests.integration.conftest import DB_URL
 
 HUB_MAC = "IT:PIPE:HUB:01"
 SENSOR_MAC = "IT:PIPE:SENS:01"

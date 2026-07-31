@@ -31,7 +31,8 @@ from app.core.ports.external.auth_token import AccessTokenClaims
 from tests.integration.conftest import make_integration_engine
 
 
-DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
+from tests.integration.conftest import DB_URL
+
 JWT_SECRET = "isolation-test-jwt-secret"
 
 STORE_A, MEMBER_A, MEMBERSHIP_A = uuid4(), uuid4(), uuid4()

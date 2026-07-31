@@ -40,7 +40,8 @@ from app.common.dependencies import (
 from tests.integration.conftest import make_integration_engine
 
 
-DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
+from tests.integration.conftest import DB_URL
+
 INVITE_SECRET = "integration-invite-secret"
 FAKE_SESSION = DashboardSession(
     member_id="11111111-1111-7111-8111-111111111111",

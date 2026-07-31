@@ -38,7 +38,7 @@ from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
 from tests.integration.conftest import make_integration_engine
 
 
-DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
+from tests.integration.conftest import DB_URL
 
 
 def _make_engine():

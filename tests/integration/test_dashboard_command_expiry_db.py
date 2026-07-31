@@ -25,7 +25,7 @@ from app.core.adapters.outbound.persistence.postgres_device_command_repository i
 from tests.integration.conftest import make_integration_engine
 
 
-DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
+from tests.integration.conftest import DB_URL
 
 STORE_ID = UUID("019700ff-0000-7000-8000-0000000000a3")
 HUB_ID = UUID("019700ff-0000-7000-8000-0000000000b3")

@@ -52,7 +52,7 @@ from app.common.dependencies import (
 from tests.integration.conftest import make_integration_engine
 
 
-DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
+from tests.integration.conftest import DB_URL
 
 STORE_ID = UUID("019700ff-0000-7000-8000-00000000014b")
 FAKE_SESSION = DashboardSession(member_id="test", email="test@test.com", is_platform_admin=True)

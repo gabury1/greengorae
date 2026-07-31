@@ -28,7 +28,7 @@ from app.core.adapters.outbound.persistence.postgres_admin_auth_repository impor
 from tests.integration.conftest import make_integration_engine
 
 
-DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
+from tests.integration.conftest import DB_URL
 
 # 이 파일 전용 member 네임스페이스(019702c2-…). 다른 통합테스트 시드와 안 겹치게 분리.
 BOUND_ADMIN_ID = UUID("019702c2-0000-7000-8000-000000000001")

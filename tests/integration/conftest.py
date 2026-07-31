@@ -15,6 +15,17 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 
+# 통합 테스트가 붙을 DB. 기본은 로컬 `tempio` 지만 **환경변수로 갈아끼울 수 있다.**
+#
+# WHY: 픽스처가 `_cleanup()` 으로 DELETE 를 친다. 여러 작업 갈래(워크트리)가 동시에
+#      통합 테스트를 돌리면 서로의 행을 지워 **둘 다 거짓 빨간불**이 난다. 파일을
+#      갈라도 DB 가 하나면 소용없다 — 병렬의 실제 경계는 여기다.
+#      갈래마다 `TEMPIO_TEST_DATABASE_URL=...tempio_pN` 을 주면 격리된다.
+DB_URL = os.environ.get(
+    "TEMPIO_TEST_DATABASE_URL", "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
+)
+
+
 REQUIRE_DB_ENV = "TEMPIO_REQUIRE_DB"
 
 

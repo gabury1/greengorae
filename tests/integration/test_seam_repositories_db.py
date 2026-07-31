@@ -30,7 +30,7 @@ from app.core.adapters.outbound.persistence.postgres_insights_queries import (
 from tests.integration.conftest import make_integration_engine
 
 
-DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
+from tests.integration.conftest import DB_URL
 
 STORE_ID = UUID("019702bb-0000-7000-8000-0000000000a1")
 OTHER_STORE_ID = UUID("019702bb-0000-7000-8000-0000000000a2")

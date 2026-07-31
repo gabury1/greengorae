@@ -28,7 +28,7 @@ from app.core.ports.external.dashboard_auth import DashboardSession
 from tests.integration.conftest import make_integration_engine
 
 
-DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
+from tests.integration.conftest import DB_URL
 
 
 def _build_smoke_client() -> TestClient:
