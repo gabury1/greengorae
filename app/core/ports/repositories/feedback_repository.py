@@ -19,18 +19,21 @@ from app.core.domain.models import ComfortFeedback
 class FeedbackRepository(Protocol):
     """쾌적도 피드백 저장 계약."""
 
-    def create_comfort_feedback(
-        self,
-        store_id: str,
-        member_id: str,
-        feedback_type: str,
-    ) -> ComfortFeedback:
-        """쾌적도 피드백 1건을 저장하고 저장된 값을 반환한다.
+    def create_comfort_feedback(self, feedback: ComfortFeedback) -> ComfortFeedback:
+        """쾌적도 피드백 1건을 저장하고 **저장된 값**을 반환한다.
 
-        `created_at` 은 **DB 시계**(`server_default now()`)다. 호출자가 시각을 주지
-        않고, 앞으로 C 슬롯(`create(feedback) -> ComfortFeedback`)이 엔티티를 받게
-        돼도 이 컬럼은 앱 시계로 옮기지 않는다 — 30분 중지 창 비교와 커서 정렬이
-        DB 시계에 매여 있다. 이유는 어댑터 INSERT 옆과
-        `app/common/clock.py` 의 clock 주입 규약(§4·§6)에 있다.
+        **입력은 엔티티다.** 전에는 `(store_id: str, member_id: str, feedback_type: str)`
+        셋을 받아, 식별자 발급(uuid7)이 어댑터에 있고 어휘 검증은 DB CHECK
+        (`ck_comfort_feedback_feedback_type`)의 IntegrityError 뿐이었다 — 그래서
+        `ComfortFeedback.record` 의 프로덕션 호출부가 0이었다. 지금은 그 팩토리가 유일한
+        생성 경로라 식별자 규칙과 `FeedbackType` 어휘가 한 곳에만 있다. DB CHECK 는
+        같은 목록을 들고 있는 **백스톱**이지 두 번째 정본이 아니다.
+
+        ⚠️ **`created_at` 은 엔티티가 들고 온 값을 쓰지 않는다.** `record(now=…)` 가 앱
+        시계로 채워 오지만 저장소는 그 컬럼을 `.values()` 에 넣지 않아
+        `server_default now()`(DB 시계)를 받는다 — 30분 중지 창 비교와 커서 정렬이 DB
+        시계에 매여 있기 때문이다(clock 규약 §4 (a)(b) · §6). 즉 **입력 엔티티의
+        `created_at` 과 반환 엔티티의 `created_at` 은 다를 수 있고, 정본은 반환값(=DB가
+        찍은 값)이다.** 이유는 어댑터 INSERT 옆과 `app/common/clock.py` 에 있다.
         """
         ...

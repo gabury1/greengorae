@@ -26,11 +26,14 @@ import pytest
 from sqlalchemy import Index, MetaData, Table, UniqueConstraint
 
 from app.core.adapters.outbound.persistence.orm.base import Base
+from app.core.adapters.outbound.persistence.orm.control import DeviceCommandRow
 from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow, NodeRow
+from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedbackRow
 from app.core.adapters.outbound.persistence.orm.work_order import WorkOrderRow
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
+from app.core.domain.models.feedback.comfort_feedback import ComfortFeedback
 from app.core.domain.models.ops.work_order import WorkOrder
 
 APP_ROOT = Path(__file__).resolve().parents[2] / "app"
@@ -409,6 +412,16 @@ _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str
     ("postgres_hub_repository", HubRow.__table__, Hub, frozenset({"update"}), frozenset({"node_count"})),
     ("postgres_node_repository", NodeRow.__table__, Node, frozenset({"update"}), frozenset()),
     ("postgres_work_order_repository", WorkOrderRow.__table__, WorkOrder, frozenset(), frozenset()),
+    # 슬롯 이름은 아직 `create_comfort_feedback` 이라(개명은 별건) `.values()` 래칫의
+    # 이름 규약(create/update)에 안 걸린다 — 대신 아래 `_ENTITY_INSERT_SLOTS` 가 같은
+    # 집합 대조를 이름을 받아서 한다. 여기 등록하는 이유는 컬럼↔필드 1:1 래칫이다.
+    (
+        "postgres_feedback_repository",
+        ComfortFeedbackRow.__table__,
+        ComfortFeedback,
+        frozenset(),
+        frozenset(),
+    ),
 ]
 
 _CANON_CRUD_IDS = [module for module, _table, _entity, _slots, _derived in _CANON_CRUD_ADAPTERS]
@@ -1075,4 +1088,70 @@ def test_find_all_slot_inventory_is_registered() -> None:
         f"find_all 슬롯 재고가 달라졌다 — 정의 {def_count}개(등록 {_EXPECTED_FIND_ALL_DEFS}).\n"
         "새로 열었다면 test_find_all_filters_default_to_unset_and_the_scope_does_not 가 "
         "초록인지 확인한 뒤 _EXPECTED_FIND_ALL_DEFS 를 올려라."
+
+# 엔티티를 받는 생성 슬롯의 `.values()` 키 집합 (래칫)
+# ----------------------------------------------------------------------------
+#
+# 위 `test_insert_names_every_column` 은 슬롯 **이름**이 `create` 인 어댑터만 본다.
+# 아직 개명 전이라 이름이 다른 생성 슬롯(`create_comfort_feedback` ·
+# `create_dashboard_manual_control_records`)은 그 사정거리 밖이고, 개명은 로직 변경과
+# 섞지 않는다는 규율 때문에 이번 판에서 이름을 바꾸지 않았다. 그래서 같은 대조를
+# **이름을 받아서** 한 번 더 한다 — 사정거리 밖을 "위반 0" 으로 접지 않기 위해서다.
+#
+# `create` 와 달리 빼는 컬럼이 있다. 그래서 등록부가 "무엇을 왜 뺐는지"를 이름으로 적게
+# 한다 — 빼는 이유가 사라지면(예: 그 컬럼을 앱 시계로 옮기면) 이 목록이 먼저 어긋난다.
+
+_ENTITY_INSERT_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
+    (
+        "postgres_feedback_repository",
+        "create_comfort_feedback",
+        ComfortFeedbackRow.__table__,
+        # `created_at` — DB 시계 유지(clock 규약 §6). 엔티티가 값을 들고 와도 안 쓴다:
+        # 30분 중지 창이 `>= now() - make_interval(…)` 로 DB 시계와 직접 비교되고,
+        # `device_commands` 와의 union_all 커서에 섞인다.
+        frozenset({"created_at"}),
+    ),
+    (
+        "postgres_device_command_repository",
+        "create_dashboard_manual_control_records",
+        DeviceCommandRow.__table__,
+        # `created_at` — DB 시계 유지(위와 같은 커서에 섞인다).
+        # `sent_at`·`acked_at`·`error_message` — 갓 태어난 PENDING 명령엔 없는 값이다.
+        #   저장 제약(`ck_device_commands_sent_at`·`…_acked_at`)이 요구하지도 않는다.
+        #   엔티티의 전이 메서드(`mark_sent`/`mark_acked`/`fail`)가 채우는 자리라,
+        #   여기서 INSERT 에 넣으면 "발행과 동시에 나갔다"는 거짓 이력이 된다.
+        frozenset({"created_at", "sent_at", "acked_at", "error_message"}),
+    ),
+]
+
+_ENTITY_INSERT_IDS = [f"{module}.{method}" for module, method, _table, _omitted in _ENTITY_INSERT_SLOTS]
+
+
+@pytest.mark.parametrize(
+    ("module_stem", "method", "table", "omitted"), _ENTITY_INSERT_SLOTS, ids=_ENTITY_INSERT_IDS
+)
+def test_entity_insert_names_every_column_but_the_declared_omissions(
+    module_stem, method, table, omitted
+) -> None:
+    """생성 슬롯 `.values(...)` 키 집합 == 저장 컬럼 집합 − 선언된 제외 목록.
+
+    세 방향으로 빨개진다:
+    - 마이그레이션이 컬럼을 더했는데 `.values()` 가 안 늘었다 → 엔티티 값이 조용히 버려진다.
+    - `.values()` 에 제외 선언된 키를 더했다 → DB 시계 자리를 앱 시계로 덮는 변경이다.
+      (그 두 컬럼은 실 DB 테스트도 함께 잰다 — `test_seam_repositories_db` ·
+      `test_dashboard_command_expiry_db` 의 clock 그물.)
+    - 제외 선언에 실제 컬럼이 아닌 이름을 적었다 → 낡은 선언.
+    """
+    columns = set(table.columns.keys())
+    stale = sorted(omitted - columns)
+    assert stale == [], f"{module_stem}.{method}: 제외 선언에 그런 컬럼이 없다(낡은 선언): {stale}"
+
+    expected = columns - omitted
+    actual = _sole_values_call_keys(module_stem, method)
+    assert actual == expected, (
+        f"{module_stem}.{method} 의 `.values(...)` 가 저장 컬럼과 어긋난다\n"
+        f"컬럼인데 `.values()` 에 없음(엔티티 값이 버려진다 — 제외라면 등록부에 이유와 함께 적어라): "
+        f"{sorted(expected - actual)}\n"
+        f"`.values()` 에만 있음(그런 컬럼이 없거나, 제외로 선언해 둔 것을 다시 넣었다): "
+        f"{sorted(actual - expected)}"
     )

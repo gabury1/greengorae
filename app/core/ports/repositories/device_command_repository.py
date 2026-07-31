@@ -18,6 +18,7 @@
 
 from typing import Protocol
 
+from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.ports.contracts.dashboard import (
     CommandLogView,
     ManualControlRecordsView,
@@ -57,12 +58,33 @@ class DeviceCommandRepository(Protocol):
     def create_dashboard_manual_control_records(
         self,
         store_id: str,
-        aircon_id: str,
-        member_id: str,
-        payload: dict,
+        command: DeviceCommand,
     ) -> ManualControlRecordsView:
-        """수동 제어 요청·명령 레코드를 한 트랜잭션으로 생성한다.
+        """수동 제어 명령 레코드를 한 트랜잭션으로 생성한다.
 
+        **입력은 엔티티다.** 전에는 `(store_id, aircon_id, member_id, payload)` 스칼라
+        넷을 받아 어댑터가 `id`·`command_type`·`source`·`status` 를 직접 박았고,
+        `DeviceCommand.issue` 의 프로덕션 호출부가 0이었다 — 저장 제약 셋(타겟 필수 ·
+        `MANUAL` 의 지시자 필수)을 엔티티가 저장 전에 거는 판정이 아무도 안 부르는 코드에
+        들어 있었다는 뜻이다. 지금은 그 팩토리가 유일한 생성 경로다.
+
+        **이름의 "records"(복수)는 오늘 한 행이다.** 요청·명령 두 테이블을 함께 쓰던 때의
+        이름인데 `dashboard_ac_control_requests` 는 20260727_0002 에서 걷혔다. 이름을
+        고치는 것은 슬롯 개명이라 이 항목의 범위 밖이다.
+
+        ⚠️ **엔티티가 들고 와도 저장소가 쓰지 않는 필드가 셋 있다** — 이유는 어댑터의
+        `.values()` 옆에 각각 적혀 있다:
+          · `expires_at` — DB 시계 기준 TTL(clock 규약 §6). 어댑터가 `now() + TTL` 로 찍는다.
+          · `node_id`·`hub_id` — INSERT 직전 재조회한 대상이 정본이다(아래 Raises).
+        `created_at` 도 마찬가지로 `server_default now()`(DB 시계)를 받는다.
+
+        Returns:
+            발급된 `control_request_id` 와 저장된 명령 id. **엔티티가 아니다** —
+            `control_request_id` 는 어느 테이블에도 없이 발급만 되므로(어댑터 주석 참조)
+            `DeviceCommand` 가 실어 나를 수 없고, 두 값 모두 그대로 응답 본문
+            (`dto.dashboard_response.ManualControlResponse`)으로 나간다. 쓰기 슬롯이
+            엔티티를 반환한다는 규칙의 예외로, 반환형 교체는 응답 계약 변경(FE 동시 수정)이
+            딸려 있어 별건이다.
         Raises:
             AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND):
                 get_dashboard_manual_control_target 기준으로 제어 가능 대상이 없으면.

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import pytest
@@ -13,6 +14,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
 from app.common.error import AppException, StoreErrorCode
+from app.core.domain.models import ComfortFeedback
+from app.core.domain.models.feedback.enums import FeedbackType
 
 from app.core.adapters.outbound.persistence.postgres_control_zone_queries import (
     PostgresControlZoneQueries,
@@ -283,6 +286,20 @@ def _insert_acked_command(
 # ────────────────────────────────────────────────────────────────────────────
 
 
+def _record_feedback(
+    feedback_type: FeedbackType = FeedbackType.TOO_HOT,
+    *,
+    now: datetime | None = None,
+) -> ComfortFeedback:
+    """포트 입력 엔티티 — 생성 정본은 이 팩토리 하나다(식별자·어휘가 여기서 온다)."""
+    return ComfortFeedback.record(
+        store_id=STORE_ID,
+        member_id=MEMBER_ID,
+        feedback_type=feedback_type,
+        now=now or datetime.now(timezone.utc),
+    )
+
+
 def test_create_comfort_feedback_row_survives_session_close(engine):
     """저장된 피드백이 **다른 엔진**에서 보인다 — 명시 커밋이 실제로 일어났다는 뜻.
 
@@ -291,13 +308,15 @@ def test_create_comfort_feedback_row_survives_session_close(engine):
     Session.close()의 암묵 rollback으로 INSERT가 사라지는데, 반환값은 그대로라
     호출부(POST /api/v1/mobile/feedback)는 201을 낸다. 되읽기만이 그 차이를 본다.
     """
+    recorded = _record_feedback()
     write_engine = _make_engine()
     try:
         repo = PostgresFeedbackRepository(sessionmaker(write_engine))
-        feedback = repo.create_comfort_feedback(str(STORE_ID), str(MEMBER_ID), "TOO_HOT")
+        feedback = repo.create_comfort_feedback(recorded)
     finally:
         write_engine.dispose()
 
+    assert feedback.id == recorded.id  # 식별자는 엔티티가 들고 온다(어댑터가 안 만든다)
     assert feedback.store_id == STORE_ID
     assert feedback.member_id == MEMBER_ID
     assert feedback.feedback_type == "TOO_HOT"
@@ -325,15 +344,37 @@ def test_create_comfort_feedback_row_survives_session_close(engine):
     assert persisted["created_at"] == feedback.created_at
 
 
+def test_comfort_feedback_entity_rejects_unknown_type_before_the_db_sees_it():
+    """어휘 정본은 엔티티다 — 목록 밖 값은 `record` 에서 끝나고 DB 까지 못 간다.
+
+    전에는 세 인자가 전부 `str` 이라 이 값이 그대로 INSERT 됐고, 거절은 DB CHECK 의
+    IntegrityError 뿐이었다(아래 테스트가 그 백스톱이 아직 살아 있는지 잰다).
+    """
+    with pytest.raises(ValueError):
+        _record_feedback("TOO_LOUD")  # type: ignore[arg-type]
+
+
 def test_create_comfort_feedback_rejects_unknown_feedback_type(engine):
-    """ck_comfort_feedback_feedback_type 밖의 값은 실 DB가 거부한다 — 단위 FakeDb는 못 잡는 경계."""
+    """ck_comfort_feedback_feedback_type 밖의 값은 실 DB가 거부한다 — 단위 FakeDb는 못 잡는 경계.
+
+    엔티티가 앞에서 막게 됐어도 **DB CHECK 는 백스톱으로 남아 있어야 한다.** 그래서
+    `model_construct` 로 pydantic 검증을 일부러 우회해 목록 밖 값을 어댑터에 흘린다 —
+    CHECK 가 걷히면(마이그레이션 사고 등) 이 테스트만 그것을 본다.
+    """
     from sqlalchemy.exc import IntegrityError
 
+    smuggled = ComfortFeedback.model_construct(
+        id=uuid4(),
+        store_id=STORE_ID,
+        member_id=MEMBER_ID,
+        feedback_type="TOO_LOUD",
+        created_at=datetime.now(timezone.utc),
+    )
     write_engine = _make_engine()
     try:
         repo = PostgresFeedbackRepository(sessionmaker(write_engine))
         with pytest.raises(IntegrityError):
-            repo.create_comfort_feedback(str(STORE_ID), str(MEMBER_ID), "TOO_LOUD")
+            repo.create_comfort_feedback(smuggled)
     finally:
         write_engine.dispose()
 
@@ -343,6 +384,30 @@ def test_create_comfort_feedback_rejects_unknown_feedback_type(engine):
             {"id": str(STORE_ID)},
         ).scalar_one()
     assert count == 0
+
+
+def test_create_comfort_feedback_stamps_created_at_with_the_db_clock(engine):
+    """**엔티티가 들고 온 `created_at` 을 저장소가 쓰지 않는다**(clock 규약 §6).
+
+    회귀 그물이다. `.values()` 에 `created_at=feedback.created_at` 을 한 줄 더하면 —
+    즉 "통일 누락"으로 보고 옮기면 — 여기가 빨개진다. 그 컬럼은 30분 중지 창 비교
+    (`latest_pause` 가 `>= now() - make_interval(…)`)와 `device_commands` 와의
+    union_all 커서에 매여 있어 DB 시계여야 한다.
+    """
+    stale = datetime(2020, 1, 1, tzinfo=timezone.utc)  # 앱 시계라고 우기는 값
+    recorded = _record_feedback(FeedbackType.TOO_COLD, now=stale)
+
+    feedback = PostgresFeedbackRepository(sessionmaker(engine)).create_comfort_feedback(recorded)
+
+    assert recorded.created_at == stale  # 입력 엔티티는 그대로다(저장소가 안 건드린다)
+    assert feedback.created_at != stale  # 반환은 DB 가 찍은 값이다
+    with engine.connect() as conn:
+        persisted, db_now = conn.execute(
+            text("select created_at, now() from comfort_feedback where id = :id"),
+            {"id": str(feedback.id)},
+        ).one()
+    assert persisted == feedback.created_at
+    assert abs((db_now - persisted).total_seconds()) < 60
 
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -371,7 +436,7 @@ def test_list_mobile_recent_event_sources_merges_both_origins_newest_first(engin
         created_min_ago=30,
         acked_min_ago=20,
     )
-    feedback = repo.create_comfort_feedback(str(STORE_ID), str(MEMBER_ID), "TOO_COLD")
+    feedback = repo.create_comfort_feedback(_record_feedback(FeedbackType.TOO_COLD))
 
     events = queries.list_mobile_recent_event_sources(str(STORE_ID))
 

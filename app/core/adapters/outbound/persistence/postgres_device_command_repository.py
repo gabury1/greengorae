@@ -34,6 +34,7 @@ from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow,
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.row_converters import _iso_or_none
 from app.core.adapters.outbound.persistence.write_tx import write_tx
+from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.ports.contracts.dashboard import (
     CommandLogView,
     ManualControlRecordsView,
@@ -181,14 +182,12 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
     def create_dashboard_manual_control_records(
         self,
         store_id: str,
-        aircon_id: str,
-        member_id: str,
-        payload: dict,
+        command: DeviceCommand,
     ) -> ManualControlRecordsView:
         # 조회 구현(PostgresDeviceCommandQueries)을 부를 수 없어(파일 단위 독립성 계약)
         # 같은 조회 본문을 공유 모듈에서 직접 부른다 — 세션만 여기서 연다.
         with self.session_factory() as session:
-            target = _fetch_manual_control_target(session, store_id, aircon_id)
+            target = _fetch_manual_control_target(session, store_id, str(command.aircon_id))
         if target is None:
             # usecase(ManualControlUsecase.execute)가 같은 조회로 이미 존재를 확인했으므로,
             # 여기서 다시 None이면 그 확인과 이 트랜잭션 사이의 TOCTOU(대상이 방금
@@ -202,23 +201,34 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         # 조회할 수 있는 것이 처음부터 없었다 — 즉 저장을 멈춰도 관측 가능한 차이가 없다.
         # 필드 자체를 응답에서 빼는 건 FE 동시 수정이 필요한 별건이다.
         control_request_id = uuid7()
-        command_id = uuid7()
         with write_tx(self.session_factory) as session:
             session.execute(
                 insert(device_commands).values(
-                    id=command_id,
-                    aircon_id=aircon_id,
+                    # `id`·`command_type`·`source`·`status` 는 엔티티가 들고 온다
+                    # (`DeviceCommand.issue` — uuid7 발급 + 저장 제약 셋의 사전 검증).
+                    # 전에는 여기서 uuid7 을 만들고 세 어휘를 리터럴로 박았다.
+                    id=command.id,
+                    aircon_id=command.aircon_id,
+                    # ⚠️ 라우팅 두 컬럼은 **엔티티 값이 아니라 위에서 재조회한 대상**이다.
+                    # 재조회는 usecase 의 앞선 확인과 이 INSERT 사이의 TOCTOU 를 잡으려고
+                    # 있는데(없으면 FK 위반 500), 엔티티가 들고 온 값(usecase 가 그 앞선
+                    # 조회에서 세운 것)을 쓰면 그 가드가 무력해진다 — 노드가 방금 지워졌으면
+                    # 낡은 id 로 INSERT 해 FK 500 이 난다. 짧아졌을 뿐 창은 남아 있다:
+                    # 재조회는 위의 **다른 세션**이라 이 트랜잭션과 원자적이지 않다.
                     node_id=target.ir_node_id,
                     hub_id=target.hub_id,
-                    member_id=member_id,
-                    command_type="IR_SEND",
-                    payload=payload,
-                    source="MANUAL",
-                    status="PENDING",
+                    member_id=command.member_id,
+                    command_type=command.command_type,
+                    payload=command.payload,
+                    source=command.source,
+                    status=command.status,
                     # make_interval(secs => N)과 동일 — 7-인자 전부를 명시해 named
                     # notation(secs =>)을 위치인자 호출로 재현한다(둘 다 초 단위 interval).
                     #
-                    # ⚠️ 이 `now()` 는 **DB 시계**다. C 슬롯이 엔티티를 받게 돼도 여기는
+                    # ⚠️ 이 `now()` 는 **DB 시계**다. **엔티티가 `expires_at` 을 들고 와도
+                    # 그 값을 쓰지 않는다** — 그래서 `issue(ttl=…)` 를 주지 않는 것이
+                    # 호출부(ManualControlUsecase)의 계약이고, TTL 설정
+                    # (`command_ack_ttl_seconds`)의 소유자도 아직 이 어댑터다.
                     # 앱 시계로 옮기지 않는다(clock 규약 §4 의 (a)·(c)):
                     #   (a) 만료 표시가 조회 시점에 `expires_at < now()`(DB 시계)로
                     #       판정된다 — 발행을 앱 시계로 찍으면 skew 만큼 TTL 이 늘거나
@@ -236,7 +246,7 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
 
         return ManualControlRecordsView(
             control_request_id=str(control_request_id),
-            command_id=str(command_id),
+            command_id=str(command.id),
         )
 
     def mark_dashboard_device_command_failed(

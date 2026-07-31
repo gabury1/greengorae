@@ -11,14 +11,22 @@
 - repo(정본 포트): 명령 레코드 생성 / SENT·FAILED 마킹.
 - queries(조회 포트): 에어컨+IR 노드+허브를 조인한 수동 제어 대상 조회.
 - command_service(발행 포트): 허브로 Command 리스트 전송.
-- 도메인: Command(IR 페이로드 계약·빌더), DashboardManualControlResult(결과 값객체).
+- 도메인: DeviceCommand(발행 정본 — 여기서 `issue` 로 세워 정본 포트에 넘긴다),
+  Command(IR 페이로드 계약·빌더), DashboardManualControlResult(결과 값객체).
 - 포트: DashboardSession(인증된 관리자 신원).
 """
 
 import logging
+from datetime import datetime
+from typing import Callable
+from uuid import UUID
 
+from app.common.clock import utc_now
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models import DashboardManualControlResult
+from app.core.domain.models.device.device_command import DeviceCommand
+from app.core.domain.models.device.enums.command_source import CommandSource
+from app.core.domain.models.device.enums.command_type import CommandType
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.ports.contracts.command import Command
 from app.core.ports.queries.device_command_queries import DeviceCommandQueries
@@ -42,12 +50,19 @@ class ManualControlUsecase:
         repo: DeviceCommandRepository,
         queries: DeviceCommandQueries,
         command_service,
+        clock: Callable[[], datetime] = utc_now,
     ):
         # 정본(상태를 바꾸는 것)과 조회(조인 투영)를 서로 다른 포트로 받는다 —
         # 한 어댑터가 둘을 함께 만족해도 계약은 갈라둔다.
         self.repo = repo
         self.queries = queries
         self.command_service = command_service
+        # 시각은 usecase 가 읽어 도메인으로 내려보낸다(clock 규약 §2·§3).
+        # ⚠️ 이 값은 `device_commands` 의 어느 컬럼에도 저장되지 않는다 — `created_at` 은
+        # `server_default now()`, `expires_at` 은 어댑터의 `now() + TTL` 로 둘 다 DB
+        # 시계다(§6). `DeviceCommand.issue` 가 `now` 를 요구하므로 엔티티를 세우려면
+        # 읽어야 할 뿐이다.
+        self.clock = clock
 
     async def execute(
         self,
@@ -62,12 +77,24 @@ class ManualControlUsecase:
 
         # 페이로드 확정 후 레코드 생성 — 발행 전에 먼저 기록해 "접수됨" 상태를 남긴다(발행 실패 추적 가능)
         payload = self._build_ir_send_payload(request)
-        records = self.repo.create_dashboard_manual_control_records(
-            store_id,
-            request.aircon_id,
-            admin.member_id,
-            payload,
+        # 생성 정본은 엔티티 팩토리다 — 식별자(uuid7)와 저장 제약 셋(IR 은 에어컨 타겟 필수,
+        # MANUAL 은 지시자 필수)의 사전 검증이 여기 한 곳에 있다. 식별자는 방금 조회한
+        # 대상(DB 값)에서 가져온다 — 요청 문자열이 아니라 DB 가 준 값이 정본이다.
+        # ⚠️ `ttl` 을 **일부러 주지 않는다**: `expires_at` 은 DB 시계 기준 TTL 이라
+        # 저장소가 `now() + command_ack_ttl_seconds` 로 찍고 엔티티 값을 안 쓴다
+        # (clock 규약 §6 · 어댑터 INSERT 주석). 설정 소유자를 usecase 로 올리는 것은
+        # 그 컬럼을 앱 시계로 옮길 때의 일이고, 오늘 그 판정은 "옮기지 않는다"이다.
+        command = DeviceCommand.issue(
+            command_type=CommandType.IR_SEND,
+            payload=payload,
+            source=CommandSource.MANUAL,
+            now=self.clock(),
+            aircon_id=UUID(target.aircon_id),
+            node_id=UUID(target.ir_node_id),
+            hub_id=UUID(target.hub_id),
+            member_id=UUID(admin.member_id),
         )
+        records = self.repo.create_dashboard_manual_control_records(store_id, command)
 
         logger.info(
             "수동 제어 접수",

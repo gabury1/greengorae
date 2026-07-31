@@ -1,12 +1,28 @@
+from datetime import datetime, timezone
+from uuid import UUID
+
 import pytest
 
 from app.core.adapters.inbound.dto.dashboard_request import ManualControlRequest
 from app.core.application.control import ManualControlUsecase
+from app.core.domain.models.device.device_command import DeviceCommand
+from app.core.domain.models.device.enums.command_source import CommandSource
+from app.core.domain.models.device.enums.command_status import CommandStatus
+from app.core.domain.models.device.enums.command_type import CommandType
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.ports.contracts.dashboard import (
     ManualControlRecordsView,
     ManualControlTargetView,
 )
+
+# 식별자는 진짜 UUID 다 — 정본 포트가 엔티티(`DeviceCommand`, UUID 필드)를 받으므로
+# "aircon-1" 같은 임의 문자열은 애초에 엔티티가 안 받는다. 그게 이번 전환이 산 타입 안전이다.
+STORE_ID = UUID("019700ff-0000-7000-8000-0000000000a9")
+AIRCON_ID = UUID("019700ff-0000-7000-8000-0000000000e9")
+HUB_ID = UUID("019700ff-0000-7000-8000-0000000000b9")
+IR_NODE_ID = UUID("019700ff-0000-7000-8000-0000000000c9")
+MEMBER_ID = UUID("019700ff-0000-7000-8000-0000000000d9")
+ISSUED_AT = datetime(2026, 8, 1, 3, 0, tzinfo=timezone.utc)
 
 
 class FakeDashboardManualControlRepository:
@@ -29,14 +45,14 @@ class FakeDashboardManualControlRepository:
     def create_dashboard_manual_control_records(
         self,
         store_id: str,
-        aircon_id: str,
-        member_id: str,
-        payload: dict,
+        command: DeviceCommand,
     ) -> ManualControlRecordsView:
-        self.created_records.append((store_id, aircon_id, member_id, payload))
+        self.created_records.append((store_id, command))
+        # 실 저장소는 명령 id 를 만들지 않고 엔티티 것을 그대로 쓴다 — 가짜도 그렇게 한다.
+        # control_request_id 만 저장 없이 발급된다(어느 테이블에도 없다).
         return ManualControlRecordsView(
             control_request_id="control-request-1",
-            command_id="device-command-1",
+            command_id=str(command.id),
         )
 
     def mark_dashboard_device_command_failed(
@@ -75,18 +91,18 @@ class FakeCommandService:
 async def test_manual_control_records_request_and_publishes_existing_ir_send_command():
     repo = FakeDashboardManualControlRepository(
         ManualControlTargetView(
-            aircon_id="aircon-1",
-            hub_id="hub-1",
-            ir_node_id="node-1",
+            aircon_id=str(AIRCON_ID),
+            hub_id=str(HUB_ID),
+            ir_node_id=str(IR_NODE_ID),
             hub_mac="hub-mac-1",
             ir_node_mac="node-mac-1",
         )
     )
     command_service = FakeCommandService()
-    usecase = ManualControlUsecase(repo, repo, command_service)
-    admin = DashboardSession(member_id="member-1", email="admin@example.com", is_platform_admin=True)
+    usecase = ManualControlUsecase(repo, repo, command_service, clock=lambda: ISSUED_AT)
+    admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
     request = ManualControlRequest(
-        aircon_id="aircon-1",
+        aircon_id=str(AIRCON_ID),
         power="ON",
         mode="COOL",
         target_temp_c=24,
@@ -94,21 +110,30 @@ async def test_manual_control_records_request_and_publishes_existing_ir_send_com
         swing="OFF",
     )
 
-    result = await usecase.execute("store-1", request, admin)
+    result = await usecase.execute(str(STORE_ID), request, admin)
 
     assert result.control_request_id == "control-request-1"
-    assert result.command_id == "device-command-1"
     assert result.status == "PENDING"
+    # 포트에 넘어간 것은 스칼라 넷이 아니라 엔티티 하나다.
+    (recorded_store_id, command) = repo.created_records[0]
+    assert len(repo.created_records) == 1
+    assert recorded_store_id == str(STORE_ID)
+    assert command.aircon_id == AIRCON_ID
+    assert command.node_id == IR_NODE_ID
+    assert command.hub_id == HUB_ID
+    assert command.member_id == MEMBER_ID
+    assert command.command_type is CommandType.IR_SEND
+    assert command.source is CommandSource.MANUAL
+    assert command.status is CommandStatus.PENDING
+    assert command.sent_at is None  # 아직 안 나갔다 — 저장 제약 ck_device_commands_sent_at
+    # `expires_at` 은 저장소가 DB 시계로 찍는다(clock 규약 §6) — 그래서 `ttl` 을 안 준다.
+    assert command.expires_at is None
+    assert command.created_at == ISSUED_AT
     # TG-140: payload는 펌웨어 계약대로 bool/uint (문자열 아님).
     # power ON→True, mode COOL→1, fan AUTO→0, swing OFF→False.
-    assert repo.created_records == [
-        (
-            "store-1",
-            "aircon-1",
-            "member-1",
-            {"power": True, "mode": 1, "temp": 24, "fan": 0, "swing": False},
-        )
-    ]
+    assert command.payload == {"power": True, "mode": 1, "temp": 24, "fan": 0, "swing": False}
+    # 응답의 command_id 는 엔티티가 발급한 식별자다 — 저장소가 따로 만들지 않는다.
+    assert result.command_id == str(command.id)
     assert len(command_service.envelopes) == 1
     envelope = command_service.envelopes[0]
     assert envelope.hub_id == "hub-mac-1"
@@ -124,7 +149,7 @@ async def test_manual_control_records_request_and_publishes_existing_ir_send_com
         "fan": 0,
         "swing": False,
     }
-    assert repo.sent_commands == [("device-command-1", 41)]
+    assert repo.sent_commands == [(str(command.id), 41)]
 
 
 @pytest.mark.asyncio
@@ -133,19 +158,19 @@ async def test_manual_control_publishes_mac_not_uuid():
     UUID로 발행하면 실허브/모커가 명령을 영원히 받지 못한다."""
     repo = FakeDashboardManualControlRepository(
         ManualControlTargetView(
-            aircon_id="aircon-1",
-            hub_id="hub-uuid-1",
-            ir_node_id="node-uuid-1",
+            aircon_id=str(AIRCON_ID),
+            hub_id=str(HUB_ID),
+            ir_node_id=str(IR_NODE_ID),
             hub_mac="AA:BB:CC:DD:EE:01",
             ir_node_mac="AA:BB:CC:DD:EE:12",
         )
     )
     command_service = FakeCommandService()
     usecase = ManualControlUsecase(repo, repo, command_service)
-    admin = DashboardSession(member_id="member-1", email="admin@example.com", is_platform_admin=True)
-    request = ManualControlRequest(aircon_id="aircon-1", power="ON", mode="COOL")
+    admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
+    request = ManualControlRequest(aircon_id=str(AIRCON_ID), power="ON", mode="COOL")
 
-    await usecase.execute("store-1", request, admin)
+    await usecase.execute(str(STORE_ID), request, admin)
 
     envelope = command_service.envelopes[0]
     assert envelope.hub_id == "AA:BB:CC:DD:EE:01"  # MQTT topic = MAC
@@ -156,24 +181,25 @@ async def test_manual_control_publishes_mac_not_uuid():
 async def test_manual_control_keeps_db_records_and_returns_failed_when_publish_fails():
     repo = FakeDashboardManualControlRepository(
         ManualControlTargetView(
-            aircon_id="aircon-1",
-            hub_id="hub-1",
-            ir_node_id="node-1",
+            aircon_id=str(AIRCON_ID),
+            hub_id=str(HUB_ID),
+            ir_node_id=str(IR_NODE_ID),
             hub_mac="hub-mac-1",
             ir_node_mac="node-mac-1",
         )
     )
     usecase = ManualControlUsecase(repo, repo, FakeCommandService(should_fail=True))
-    admin = DashboardSession(member_id="member-1", email="admin@example.com", is_platform_admin=True)
-    request = ManualControlRequest(aircon_id="aircon-1", power="OFF")
+    admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
+    request = ManualControlRequest(aircon_id=str(AIRCON_ID), power="OFF")
 
-    result = await usecase.execute("store-1", request, admin)
+    result = await usecase.execute(str(STORE_ID), request, admin)
 
+    (_, command) = repo.created_records[0]
     assert result.control_request_id == "control-request-1"
-    assert result.command_id == "device-command-1"
+    assert result.command_id == str(command.id)
     assert result.status == "FAILED"
     # raw 예외 메시지(str(exc))가 아니라 고정 사용자 사유만 저장한다
-    assert repo.failed_commands == [("device-command-1", "허브로 명령을 전송하지 못했습니다")]
+    assert repo.failed_commands == [(str(command.id), "허브로 명령을 전송하지 못했습니다")]
 
 
 @pytest.mark.asyncio
@@ -187,21 +213,21 @@ async def test_manual_control_failure_reason_hides_raw_exception_but_logs_it(cap
 
     repo = FakeDashboardManualControlRepository(
         ManualControlTargetView(
-            aircon_id="aircon-1",
-            hub_id="hub-1",
-            ir_node_id="node-1",
+            aircon_id=str(AIRCON_ID),
+            hub_id=str(HUB_ID),
+            ir_node_id=str(IR_NODE_ID),
             hub_mac="hub-mac-1",
             ir_node_mac="node-mac-1",
         )
     )
     usecase = ManualControlUsecase(repo, repo, SqlLeakCommandService())
-    admin = DashboardSession(member_id="member-1", email="admin@example.com", is_platform_admin=True)
-    request = ManualControlRequest(aircon_id="aircon-1", power="OFF")
+    admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
+    request = ManualControlRequest(aircon_id=str(AIRCON_ID), power="OFF")
 
     import logging
 
     with caplog.at_level(logging.ERROR):
-        result = await usecase.execute("store-1", request, admin)
+        result = await usecase.execute(str(STORE_ID), request, admin)
 
     assert result.status == "FAILED"
     _, stored_reason = repo.failed_commands[0]
@@ -215,21 +241,21 @@ async def test_manual_control_failure_reason_hides_raw_exception_but_logs_it(cap
 async def test_manual_control_rejects_invalid_payload_with_dashboard_400_error():
     repo = FakeDashboardManualControlRepository(
         ManualControlTargetView(
-            aircon_id="aircon-1",
-            hub_id="hub-1",
-            ir_node_id="node-1",
+            aircon_id=str(AIRCON_ID),
+            hub_id=str(HUB_ID),
+            ir_node_id=str(IR_NODE_ID),
             hub_mac="hub-mac-1",
             ir_node_mac="node-mac-1",
         )
     )
     usecase = ManualControlUsecase(repo, repo, FakeCommandService())
-    admin = DashboardSession(member_id="member-1", email="admin@example.com", is_platform_admin=True)
-    request = ManualControlRequest(aircon_id="aircon-1", power="INVALID")
+    admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
+    request = ManualControlRequest(aircon_id=str(AIRCON_ID), power="INVALID")
 
     from app.common.error import AppException, DeviceErrorCode
 
     with pytest.raises(AppException) as exc_info:
-        await usecase.execute("store-1", request, admin)
+        await usecase.execute(str(STORE_ID), request, admin)
 
     assert exc_info.value.error_code == DeviceErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD
 
@@ -238,26 +264,26 @@ async def test_manual_control_rejects_invalid_payload_with_dashboard_400_error()
 @pytest.mark.parametrize(
     "control_request",
     [
-        ManualControlRequest(aircon_id="aircon-1", power="ON", fan="TURBO"),
-        ManualControlRequest(aircon_id="aircon-1", power="ON", swing="DIAGONAL"),
+        ManualControlRequest(aircon_id=str(AIRCON_ID), power="ON", fan="TURBO"),
+        ManualControlRequest(aircon_id=str(AIRCON_ID), power="ON", swing="DIAGONAL"),
     ],
 )
 async def test_manual_control_rejects_invalid_fan_or_swing_values(control_request):
     repo = FakeDashboardManualControlRepository(
         ManualControlTargetView(
-            aircon_id="aircon-1",
-            hub_id="hub-1",
-            ir_node_id="node-1",
+            aircon_id=str(AIRCON_ID),
+            hub_id=str(HUB_ID),
+            ir_node_id=str(IR_NODE_ID),
             hub_mac="hub-mac-1",
             ir_node_mac="node-mac-1",
         )
     )
     usecase = ManualControlUsecase(repo, repo, FakeCommandService())
-    admin = DashboardSession(member_id="member-1", email="admin@example.com", is_platform_admin=True)
+    admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
 
     from app.common.error import AppException, DeviceErrorCode
 
     with pytest.raises(AppException) as exc_info:
-        await usecase.execute("store-1", control_request, admin)
+        await usecase.execute(str(STORE_ID), control_request, admin)
 
     assert exc_info.value.error_code == DeviceErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD
