@@ -49,9 +49,13 @@ class PostgresNodeRepository(NodeRepository):
     (`Node.unpair` 에 판정이 없다 · 부르는 쪽이 허브 행을 이미 잠갔다).
 
     `HubRow.__table__`·`AirconRow.__table__`을 **읽기용으로만** 쓴다 — `find_all` 의 매장
-    경계 조인과 `claim_slot` 의 경계 술어(hubs 조인 + 그 에어컨의 매장)다. 두 테이블에
-    쓰는 문장은 여기 없다. ORM 테이블은 독립성 계약 노드가 아니므로 교차가 아니다 —
-    저장소끼리는 여전히 서로 모른다.
+    경계 조인과 `claim_slot` 의 경계 술어(hubs 조인 + 그 에어컨의 매장), 그리고 그
+    원자의 (0)·(1) 락 SELECT 다. 두 테이블에 쓰는 문장은 여기 없다(락은 쓰기가 아니다).
+    ORM 테이블은 독립성 계약 노드가 아니므로 교차가 아니다 — 저장소끼리는 여전히 서로
+    모른다.
+
+    ⚠️ **락 순서 `aircons → hubs → nodes` 의 정본은 `claim_slot` docstring 이다.**
+    셋을 다 잡는 자리가 거기 하나뿐이다.
 
     허브 임계(`hub_offline_threshold_seconds`)는 받지 않는다 — 여기서 세우는 엔티티는
     Node 뿐이라 `offline_threshold_seconds` 하나만 쓴다. 안 쓰는 인자를 계속 받으면
@@ -160,14 +164,25 @@ class PostgresNodeRepository(NodeRepository):
     def claim_slot(self, node_id: UUID, *, aircon_id: UUID, now: datetime) -> Node:
         """슬롯 점유 — 선점자 축출 + 신규 점유를 한 트랜잭션으로, 경계 술어를 쓰는 문장 안에.
 
-        (1) **hubs 행을 먼저 `FOR SHARE` 로 잡고 경계를 같은 술어로 확인한다.** 이 원자는
+        ⚠️ **이 레포의 락 순서는 `aircons → hubs → nodes` 다.** 이 원자가 셋을 다 만지는
+        유일한 자리라 순서의 정본이 여기다. 나머지 경로는 이 순서의 부분열이다:
+        `AirconRepository.delete` 가 aircons → nodes, `HubService.unregister` 가
+        hubs → nodes. 뒤집는 경로를 하나라도 만들면 그 즉시 데드락이 열린다.
+
+        (0) **aircons 행을 `FOR KEY SHARE` 로 먼저 잡는다.** (3-2)의
+            `UPDATE nodes SET aircon_id=:a` 가 FK 때문에 어차피 그 락을 잡는데, 그때는
+            이미 nodes 를 쥔 뒤라 `delete`(aircons → nodes)와 정확히 AB-BA 였다 —
+            2026-08-02 실측에서 Postgres 가 한쪽을 죽였다(`deadlock detected` → 500).
+            같은 모드를 앞으로 당기면 순서가 맞고, 동시 페어링끼리는 여전히 안 막힌다
+            (KEY SHARE × KEY SHARE 는 양립).
+        (1) **hubs 행을 `FOR SHARE` 로 잡고 경계를 같은 술어로 확인한다.** 이 원자는
             hubs 를 안 바꾸므로 필요한 것은 "소속이 내 밑에서 안 바뀐다"뿐이다 —
-            `FOR UPDATE` 로 잡으면 같은 허브의 동시 페어링끼리도 줄을 선다. 잠그는
-            순서(hubs → nodes)는 허브 해제(`HubService.unregister`)와 같다 — 그쪽은
+            `FOR UPDATE` 로 잡으면 같은 허브의 동시 페어링끼리도 줄을 선다. hubs 가
+            nodes 보다 앞인 것은 허브 해제(`HubService.unregister`)와 같다 — 그쪽은
             U 슬롯이 hubs 를 `FOR UPDATE` 로 잡은 뒤 `NodeRepository.unpair_all` 이
             nodes 를 쓴다. 반대로 두면 데드락이다.
-            여기서 0행이면 그대로 끝난다(NODE_NOT_IN_STORE) — 잠그기 전에는 아래 어떤
-            문장도 발행되지 않는다.
+            여기서 0행이면 그대로 끝난다(NODE_NOT_IN_STORE) — (0) 뒤로는 잠그기 전에
+            아무 쓰기 문장도 발행되지 않는다.
         (2) 선점자 축출. 구 `unpair_slot`(조회 → `update_node_aircon(existing, None)`)이
             **한 문장**이 됐다. 그 둘 사이가 TOCTOU 창이었다.
         (3) 신규 점유. **판정은 `Node.pair_with` 가 진다**(2026-08-02) — 대상 노드 행을
@@ -214,8 +229,37 @@ class PostgresNodeRepository(NodeRepository):
         """
         nodes = NodeRow.__table__
         hubs = HubRow.__table__
+        aircons = AirconRow.__table__
         try:
             with write_tx(self.session_factory) as session:
+                # (0) **락 순서를 맞추는 문장이다: aircons → hubs → nodes.**
+                #     이 트랜잭션은 (3-2)에서 `nodes.aircon_id = :a` 를 쓰고, 그 UPDATE 는
+                #     FK 때문에 부모 aircons 행에 `FOR KEY SHARE` 를 잡아야 한다 — 즉
+                #     **nodes 를 잡은 뒤에 aircons 를 잡는다.** 반대편 `AirconRepository.delete`
+                #     는 aircons(`FOR UPDATE`) → nodes 순이라 정확히 AB-BA 였고, 매장 하나에서
+                #     에어컨 삭제와 페어링이 겹치면 Postgres 가 한쪽을 죽였다
+                #     (`OperationalError: deadlock detected` → 번역 없는 500).
+                #     그 락을 여기로 끌어올려 순서를 맞춘다.
+                #
+                #     `FOR KEY SHARE` 인 이유: (3-2)가 어차피 그것을 잡는다. 같은 모드를
+                #     미리 잡으면 `delete` 의 `FOR UPDATE` 와는 충돌해 줄을 서고(원하는 것),
+                #     동시 페어링끼리는 충돌하지 않는다(KEY SHARE × KEY SHARE 는 양립).
+                #     `delete` 쪽을 뒤집는 선택지는 없다 — 그쪽은 락이 노드 해제보다
+                #     **먼저**여야 FK 500 이 안 나고, 그 사실을 재는 그물이 이미 있다
+                #     (`tests/integration/test_postgres_device_repositories_db.py`
+                #      `::test_delete_wins_the_race_against_a_concurrent_pairing`).
+                #
+                #     0행이면 그대로 거절이다. 아래 경계 술어(`_store_of_aircon`)가
+                #     에어컨이 없을 때 NULL 이 되어 어차피 아무 행에도 안 맞았고, 결과
+                #     코드가 같다 — 여기서 앞당겨 끝낼 뿐이다.
+                locked_aircon = session.execute(
+                    select(aircons.c.id)
+                    .where(aircons.c.id == aircon_id)
+                    .with_for_update(key_share=True, read=True)
+                ).first()
+                if locked_aircon is None:
+                    raise AppException(DeviceErrorCode.NODE_NOT_IN_STORE)
+
                 # (1) 경계 술어를 락 술어에 함께 건다. 슬롯 타입은 잠근 노드 자신이 정한다 —
                 #     요청이 준 node_type 을 믿지 않는다.
                 locked = (

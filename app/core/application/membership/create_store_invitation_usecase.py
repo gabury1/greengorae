@@ -111,6 +111,11 @@ class CreateStoreInvitationUsecase:
             #     ⚠️ **만료를 거르지 않는다** — 만료된 열린 행도 그 자리를 차지하고 있어서,
             #     안 걷으면 아래 INSERT 가 부분 UNIQUE 에 걸린다. 폐기(delete 엔드포인트)와
             #     술어가 다른 자리이고, 그 차이가 SQL 두 문장이 아니라 여기 한 줄로 산다.
+            #     ⚠️ 이 읽기는 **잠그지 않는다.** 여기와 `update` 의 `FOR UPDATE` 사이에
+            #     그 키로 합류가 커밋되면 잠긴 행은 이미 쓰인 행인데, 그때 폐기를 찍으면
+            #     안 된다 — 판정은 엔티티가 진다(`StoreInvitation.revoke` 의 `is_open`
+            #     가드). 소비된 행은 이미 부분 UNIQUE 슬롯을 비웠으므로 아래 INSERT 는
+            #     그대로 지나간다.
             for open_one in self._store_invitation_repository.find_all(
                 store_id=store_id,
                 invite_role=_INVITE_ROLE,

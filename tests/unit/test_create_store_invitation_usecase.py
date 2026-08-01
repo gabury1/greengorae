@@ -122,6 +122,10 @@ class FakeStoreInvitationRepository:
         # 슬롯이 UoW 블록 안에서 불렸는지 — 조율이 트랜잭션 밖으로 새면 여기가 False 가 된다.
         self.calls_inside_uow: list[str] = []
         self.create_error: Exception | None = None
+        # 읽기(`find_all`)와 이 슬롯의 `FOR UPDATE` 사이에 그 키로 합류가 커밋된 상태를
+        # 흉내 낸다 — 잠긴 행을 복원하면 **이미 쓰인 행**이다. 실 DB 그물은
+        # `tests/integration/test_dashboard_invitation_api_db.py` 의 i16·i17.
+        self.consumed_between_the_read_and_the_lock = False
 
     def find_all(self, *, store_id, invite_role=UNSET, used_at=UNSET, revoked_at=UNSET):
         self.calls_inside_uow.append(f"find_all(open={used_at is None and revoked_at is None})")
@@ -139,6 +143,10 @@ class FakeStoreInvitationRepository:
     def update(self, invitation_id, mutate):
         self.calls_inside_uow.append("update")
         target = next(one for one in self._open_ones if one.id == invitation_id)
+        if self.consumed_between_the_read_and_the_lock:
+            # 잠근 행은 저장값 그대로 복원된다 — 그 사이 소비됐으면 `used_at` 이 채워진
+            # 채로 온다. 이 한 줄이 있어야 콜백이 그 상태를 실제로 보게 된다.
+            target.used_at = NOW - timedelta(seconds=1)
         # 대역이 콜백을 **실제로** 먹인다 — 엔티티의 전이 가드가 여기서 돌아야 한다.
         mutate(target)
         self.updated.append(target)
@@ -334,6 +342,44 @@ def test_revoke_execute_does_not_count_an_expired_open_invitation():
     assert result.revoked_count == 0
     assert expired_open.revoked_at is None
     assert repo.updated == []
+
+
+def test_revoke_execute_does_not_stamp_an_invitation_consumed_before_the_lock():
+    """읽기와 락 사이에 소비되면 폐기를 **안 찍고 세지도 않는다.**
+
+    구 원자 `revoke` 는 한 문장 조건부 UPDATE 였고 `WHERE` 에 `used_at IS NULL` 이 있어
+    이 경쟁이 0행으로 끝났다. 정본 U 로 접히면서 그 질문이 엔티티(`StoreInvitation.revoke`
+    의 `is_open` 가드)로 올라왔다. 가드를 `revoked_at is None` 으로 되돌리면 여기가
+    빨개진다 — used+revoked 라는 없는 상태가 남고, 그때부터 그 키의 소비 실패 코드가
+    `AUTH_INVITE_ALREADY_USED` 대신 `AUTH_INVITE_REVOKED` 가 된다.
+
+    `revoked_count` 도 함께 잰다: 후보 수를 세면 살아 있는 키를 껐다고 거짓 보고한다.
+    """
+    open_one = _open_invitation(expires_at=NOW + timedelta(days=1))
+    usecase, repo, _queries, _uow = _revoke_usecase(open_ones=[open_one])
+    repo.consumed_between_the_read_and_the_lock = True
+
+    result = usecase.execute(STORE_ID)
+
+    assert open_one.used_at is not None, "대역이 경쟁을 안 만들었다 — 이 그물이 비었다"
+    assert open_one.revoked_at is None, "이미 쓰인 초대에 폐기가 찍혔다"
+    assert result.revoked_count == 0, "안 끈 것을 껐다고 셌다"
+
+
+def test_execute_does_not_stamp_an_open_invitation_consumed_before_the_lock():
+    """재발급 경로에도 같은 창이 있다 — 소비된 행은 이미 부분 UNIQUE 슬롯을 비웠다.
+
+    그래서 폐기를 건너뛰고도 새 키 발급은 그대로 진행된다.
+    """
+    open_one = _open_invitation(expires_at=NOW + timedelta(days=1))
+    usecase, repo, _store_repo, _uow = _issue_usecase(open_ones=[open_one])
+    repo.consumed_between_the_read_and_the_lock = True
+
+    usecase.execute(STORE_ID, MEMBER_ID)
+
+    assert open_one.used_at is not None, "대역이 경쟁을 안 만들었다 — 이 그물이 비었다"
+    assert open_one.revoked_at is None, "이미 쓰인 초대에 폐기가 찍혔다"
+    assert repo.created, "슬롯이 비어 있는데 새 키를 안 만들었다"
 
 
 def test_revoke_execute_counts_zero_when_nothing_is_open():

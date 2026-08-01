@@ -126,6 +126,12 @@ class AirconRepository(Protocol):
              충돌한다. 그래서 두 순서 중 어느 쪽이 이겨도 결과가 정해진다 —
              페어링이 먼저면 폐기가 그 노드까지 보고 해제하고, 폐기가 먼저면 페어링이
              사라진 부모에 걸려 거절된다.
+             ⚠️ **그것이 성립하려면 두 경로의 락 순서가 같아야 한다.** 2026-08-02 까지는
+             아니었다 — `NodeRepository.claim_slot` 이 nodes 를 먼저 잡고 aircons 를
+             나중에 잡아 AB-BA 였고, 겹치면 위 두 결말이 아니라 `deadlock detected` 로
+             한쪽이 죽었다. 지금은 순서가 `aircons → hubs → nodes` 로 통일돼 있고
+             그 정본은 `claim_slot` 어댑터 docstring 이다. **이 슬롯의 순서를 뒤집지
+             마라** — 락이 노드 해제보다 먼저여야 아래 FK 500 이 안 난다.
           2. 잠근 뒤 nodes 해제 → 제어 흔적 정리 → aircons 삭제(FK 의존 순서).
              삭제 문장에도 `store_id` 술어가 함께 걸린다.
 

@@ -12,13 +12,15 @@
 from __future__ import annotations
 
 import hmac
+import threading
+import time
 from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 
 from app.common.error import AppException, AuthErrorCode
@@ -788,3 +790,335 @@ def test_i14_rejoin_same_store_reactivates_the_archived_membership(engine):
     assert rows[0]["id"] == context.membership.id
     # 소진 표시와 소속 부여가 같은 트랜잭션이다.
     assert used_at is not None
+
+
+# ---------------------------------------------------------------------------
+# 동시성 회귀 — 원자가 UnitOfWork 로 갈리면서 한 문장/한 락이 주던 보장을 잃은 자리들
+# ---------------------------------------------------------------------------
+
+
+def _blocked_backends(eng) -> int:
+    """이 데이터베이스에서 락을 기다리는 백엔드 수.
+
+    `time.sleep` 대신 이걸 쓴다 — "상대가 정말 막혔나"를 재지 않고 자면 느린 기계에서
+    순서가 뒤바뀌어 **아무것도 안 재는 초록**이 된다(아래 발급 경합은 순서가 바뀌면
+    고치기 전에도 429 가 나온다). `datname` 으로 좁히는 이유는 갈래마다 테스트 DB 를
+    가르기 때문이다 — 형제 워크트리의 대기가 섞이면 안 된다.
+    """
+    with eng.connect() as conn:
+        return conn.execute(
+            text(
+                """
+                select count(*) from pg_locks l
+                join pg_stat_activity a on a.pid = l.pid
+                where not l.granted and a.datname = current_database()
+                """
+            )
+        ).scalar_one()
+
+
+def test_i15_concurrent_issue_on_the_same_store_is_rate_limited_not_500(engine):
+    """같은 매장 동시 발급 — 부분 UNIQUE 위반이 500 이 아니라 **429** 로 나가야 한다.
+
+    구 원자 `issue` 는 메서드 첫 문장이 `select stores.status … FOR UPDATE` 였고, 그 매장
+    행 뮤텍스가 쿨다운 검사 → 선행 폐기 → INSERT 전체를 매장 단위로 직렬화했다. 그래서
+    뒤엣것은 락에서 기다렸다가 30초 쿨다운에 걸려 **429** 를 받았지 유니크 위반에 닿을 수
+    없었다. 조율이 usecase 로 올라가면서 그 락이 `StoreRepository.find`(잠그지 않는 R 슬롯)
+    가 됐고, 둘이 나란히 쿨다운을 통과해 뒤엣것이
+    `uq_store_invitations_open_per_store_role` 에서 죽는 경로가 열렸다 — `IntegrityError`
+    는 앱 어디서도 번역되지 않아 포괄 핸들러가 **500** 으로 낸다.
+
+    재현: 다른 커넥션이 열린 owner 초대를 INSERT 하고 **커밋하지 않은 채** 쥔다.
+      · 쿨다운 SELECT 는 그 행을 못 본다(READ COMMITTED) → 통과
+      · 이어지는 INSERT 는 유니크 인덱스에서 그 트랜잭션을 기다린다
+      · 홀더가 커밋하는 순간 UniqueViolation
+    이것이 두 요청이 나란히 달렸을 때의 상태다. 홀더가 **정말 막았는지**를
+    `_blocked_backends` 로 확인한 뒤에 커밋한다 — 안 그러면 쿨다운이 먼저 걸려 이 그물이
+    다른 것을 재게 된다.
+    """
+    holding = threading.Event()
+    release = threading.Event()
+    failures: list[BaseException] = []
+    result: dict[str, object] = {}
+
+    def _hold_an_open_invitation():
+        try:
+            with engine.connect() as conn:
+                with conn.begin():
+                    conn.execute(
+                        text(
+                            """
+                            insert into store_invitations
+                                (id, store_id, code_hash, invite_role, expires_at, created_at)
+                            values
+                                (:id, :s, :h, 'owner', now() + interval '7 days', now())
+                            """
+                        ),
+                        {"id": uuid4(), "s": _STORE_ID, "h": _hash_key("RACEHOLD")},
+                    )
+                    holding.set()
+                    assert release.wait(timeout=20), "상대가 유니크 인덱스에서 안 막혔다"
+        except BaseException as exc:  # noqa: BLE001 — 스레드에서 삼키면 초록으로 위장된다
+            failures.append(exc)
+            holding.set()
+
+    def _issue():
+        try:
+            assert holding.wait(timeout=20), "홀더가 행을 못 잡았다"
+            res = _build_client(_MEMBER_ID).post(f"/api/v1/dashboard/stores/{_STORE_ID}/invitations")
+            result["status"] = res.status_code
+            result["body"] = res.json()
+        except BaseException as exc:  # noqa: BLE001
+            failures.append(exc)
+
+    threads = [threading.Thread(target=_hold_an_open_invitation), threading.Thread(target=_issue)]
+    for thread in threads:
+        thread.start()
+
+    assert holding.wait(timeout=20), "홀더가 행을 못 잡았다"
+    deadline = time.monotonic() + 20
+    while _blocked_backends(engine) == 0 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert _blocked_backends(engine) > 0, "발급이 유니크 인덱스에서 안 막혔다 — 창이 안 열렸다"
+    release.set()
+
+    for thread in threads:
+        thread.join(timeout=30)
+        assert not thread.is_alive(), "스레드가 안 끝났다"
+
+    assert failures == [], f"경합이 번역 없는 예외로 샜다(프로덕션에서는 포괄 핸들러의 500 이다): {failures}"
+    assert result["status"] == 429, f"동시 발급이 429 가 아니다: {result}"
+    assert result["body"]["code"] == "INVITATION_RATE_LIMITED"
+
+
+class _ConsumingInvitationRepository(PostgresStoreInvitationRepository):
+    """`find_all` 이 돌아온 **직후**, 다른 트랜잭션이 그 초대를 소비하고 커밋한다.
+
+    읽기(잠그지 않는다)와 `update` 의 `FOR UPDATE` 사이가 이 판이 새로 연 창이다. 스레드로
+    재면 그 창에 정확히 들어갈 보장이 없어서 seam 을 쓴다 — 별도 커넥션이라 실제로 다른
+    트랜잭션이고, 커밋까지 마친 뒤 돌아오므로 이어지는 락 SELECT 는 소비된 행을 본다.
+    """
+
+    def __init__(self, session_factory, *, eng):
+        super().__init__(session_factory)
+        self._engine = eng
+        self._fired = False
+
+    def find_all(self, **kwargs):
+        found = super().find_all(**kwargs)
+        if not self._fired and found:
+            self._fired = True
+            with self._engine.begin() as conn:
+                conn.execute(
+                    text("update store_invitations set used_at = now() where id = :id"),
+                    {"id": found[0].id},
+                )
+        return found
+
+
+def _consuming_wiring(eng):
+    session_factory = sessionmaker(create_engine(DB_URL))
+    return (
+        _ConsumingInvitationRepository(session_factory, eng=eng),
+        PostgresStoreRepository(session_factory),
+        PostgresStoreQueries(session_factory),
+        SqlAlchemyUnitOfWork(session_factory),
+    )
+
+
+def test_i16_revoke_does_not_stamp_an_invitation_consumed_in_the_meantime(engine):
+    """폐기가 그 사이 소비된 초대에 `revoked_at` 을 찍으면 안 된다 — 그리고 세지도 않는다.
+
+    구 원자 `revoke` 는 한 문장 조건부 UPDATE 였고 `WHERE` 에 `used_at IS NULL` 이 있어서
+    이 경쟁이 0행(= `revoked_count` 0)으로 끝났다. 정본 U 로 접히면서 그 질문이 엔티티로
+    올라왔고, `revoke()` 가 `revoked_at is None` 만 보던 동안은 **이미 쓰인 행에 폐기가
+    찍혔다.** 그러면 다음 소비 시도의 에러 코드가 `AUTH_INVITE_ALREADY_USED` 가 아니라
+    `AUTH_INVITE_REVOKED` 로 바뀐다(`ensure_usable` 이 폐기를 먼저 본다) — 소비 유스케이스가
+    "판정 순서가 곧 에러 코드 계약" 이라고 못박은 그 계약이 경쟁에서만 어긋난다.
+
+    `revoked_count` 도 함께 잰다. 후보 수(`len(live)`)를 세면 살아 있는 키를 껐다고
+    거짓 보고한다 — 세는 값은 **잠근 뒤의 판정 결과**여야 한다.
+    """
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into store_invitations
+                    (id, store_id, code_hash, invite_role, expires_at, created_at)
+                values
+                    (:id, :s, :h, 'owner', now() + interval '7 days', now() - interval '2 minutes')
+                """
+            ),
+            {"id": uuid4(), "s": _STORE_ID, "h": _hash_key("RACEREVK")},
+        )
+    invitation_repo, _store_repo, queries, uow = _consuming_wiring(engine)
+
+    revoked = RevokeStoreInvitationUsecase(invitation_repo, queries, uow).execute(_STORE_ID)
+
+    with engine.connect() as conn:
+        row = (
+            conn.execute(
+                text("select used_at, revoked_at from store_invitations where store_id = :s"),
+                {"s": _STORE_ID},
+            )
+            .mappings()
+            .one()
+        )
+    assert row["used_at"] is not None, "seam 이 소비를 커밋하지 못했다 — 창이 안 열렸다"
+    assert row["revoked_at"] is None, "이미 쓰인 초대에 폐기가 찍혔다"
+    assert revoked.revoked_count == 0, "안 끈 것을 껐다고 셌다"
+
+
+def test_i17_reissue_does_not_stamp_an_invitation_consumed_in_the_meantime(engine):
+    """재발급 경로에도 같은 창이 있다 — 선행 폐기가 그 사이 소비된 행을 건드리면 안 된다.
+
+    소비된 행은 이미 부분 UNIQUE 슬롯을 비웠으므로 새 INSERT 는 그대로 지나간다.
+    `revoke()` 가 그 행을 건드리면 used+revoked 라는 없는 상태가 남는다.
+    """
+    consumed_hash = _hash_key("RACEISSU")
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into store_invitations
+                    (id, store_id, code_hash, invite_role, expires_at, created_at)
+                values
+                    (:id, :s, :h, 'owner', now() + interval '7 days', now() - interval '1 hour')
+                """
+            ),
+            {"id": uuid4(), "s": _STORE_ID, "h": consumed_hash},
+        )
+    invitation_repo, store_repo, _queries, uow = _consuming_wiring(engine)
+
+    issued = CreateStoreInvitationUsecase(
+        invitation_repo,
+        store_repo,
+        uow,
+        invite_code_hash_secret=INVITE_SECRET,
+    ).execute(_STORE_ID, str(_MEMBER_ID))
+
+    assert issued.connection_key
+    with engine.connect() as conn:
+        old = (
+            conn.execute(
+                text("select used_at, revoked_at from store_invitations where code_hash = :h"),
+                {"h": consumed_hash},
+            )
+            .mappings()
+            .one()
+        )
+        fresh = conn.execute(
+            text(
+                """
+                select count(*) from store_invitations
+                where store_id = :s and used_at is null and revoked_at is null
+                """
+            ),
+            {"s": _STORE_ID},
+        ).scalar_one()
+    assert old["used_at"] is not None, "seam 이 소비를 커밋하지 못했다 — 창이 안 열렸다"
+    assert old["revoked_at"] is None, "이미 쓰인 초대에 폐기가 찍혔다"
+    assert fresh == 1, "새 연결 키가 안 생겼거나 둘이 됐다"
+
+
+class _PeakCheckouts:
+    """블록이 도는 동안 이 엔진 풀에서 **동시에** 나가 있던 커넥션의 최대치.
+
+    `pool.checkedout()` 을 나중에 한 번 재면 안 된다 — 최대치는 순간값이고, 유스케이스가
+    끝난 뒤에는 이미 전부 돌아와 있다. 그래서 풀 이벤트로 오르내림을 그대로 센다.
+    """
+
+    def __init__(self, eng):
+        self._engine = eng
+        self.current = 0
+        self.peak = 0
+
+    def _out(self, *_args):
+        self.current += 1
+        self.peak = max(self.peak, self.current)
+
+    def _in(self, *_args):
+        self.current -= 1
+
+    def __enter__(self):
+        event.listen(self._engine, "checkout", self._out)
+        event.listen(self._engine, "checkin", self._in)
+        return self
+
+    def __exit__(self, *_exc):
+        event.remove(self._engine, "checkout", self._out)
+        event.remove(self._engine, "checkin", self._in)
+        return False
+
+
+def _wiring_on(eng):
+    """`_wiring` 과 같은 배선을 **주어진 엔진 위에** 세운다 — 풀을 재려면 그 엔진을 쥐어야 한다."""
+    session_factory = sessionmaker(eng)
+    return (
+        PostgresStoreInvitationRepository(session_factory),
+        PostgresStoreRepository(session_factory),
+        PostgresStoreQueries(session_factory),
+        PostgresMemberRepository(session_factory),
+        PostgresMembershipRepository(session_factory),
+        SqlAlchemyUnitOfWork(session_factory),
+    )
+
+
+def test_i18_issue_holds_one_connection_at_a_time(engine):
+    """발급 한 번이 커넥션을 **동시에 둘** 쥐면 안 된다.
+
+    UoW 가 세션 하나를 쥔 채로 그 안의 읽기 슬롯이 `session_factory()` 를 직접 열면 요청
+    하나가 커넥션을 둘 잡는다. 엔진 풀은 size 5 + overflow 10 = 15 이고 `pool_timeout` 은
+    기본 30초라 — 동시 15요청이 각자 UoW 커넥션을 쥐면 두 번째를 아무도 못 얻어 전부
+    30초 뒤 `TimeoutError: QueuePool limit … reached` → 500 이 된다. 부하가 사라져도 대기가
+    서로를 먹여 회복이 늦다.
+
+    ⚠️ **읽기가 UoW 커넥션보다 앞서면 이 그물에 안 걸린다.** 빌렸다 돌려준 뒤에 UoW 가
+    잡으면 동시 보유는 1이다. 발급이 걸리는 이유는 **첫 문장이 이미 합류하는 읽기**
+    (`StoreRepository.find` — `read_tx`)여서, 그 순간 UoW 세션이 커넥션을 쥐고 그 뒤의
+    `find_all` 이 두 번째를 잡기 때문이다. 그래서 이 그물은 "합류 안 하는 읽기가 하나라도
+    남으면" 이 아니라 "합류하는 읽기 **뒤에** 안 하는 읽기가 오면" 을 잰다 — 오늘 그 모양인
+    운영 경로가 발급과 소비 둘이다(소비는 `RedeemStoreInvitationUsecase`, 아래 i19).
+
+    풀을 실제로 말리는 재현(15스레드 × 30초)은 안 한다 — 느리고, 원인은 "동시에 둘을 쥔다"
+    한 줄이다. 그 한 줄을 직접 잰다.
+    """
+    invitation_repo, store_repo, _queries, _members, _memberships, uow = _wiring_on(engine)
+    usecase = CreateStoreInvitationUsecase(
+        invitation_repo,
+        store_repo,
+        uow,
+        invite_code_hash_secret=INVITE_SECRET,
+    )
+
+    with _PeakCheckouts(engine) as peak:
+        usecase.execute(_STORE_ID, str(_MEMBER_ID))
+
+    assert peak.peak == 1, f"발급 하나가 커넥션을 {peak.peak}개 동시에 쥐었다"
+
+
+def test_i19_redeem_holds_one_connection_at_a_time(engine):
+    """소비 한 번도 커넥션을 동시에 둘 쥐면 안 된다 — 근거는 i18 과 같다.
+
+    이쪽은 `find_by` → `StoreRepository.find`(합류) → `MemberRepository.find` 순이라,
+    합류하는 읽기 **뒤에** 오는 회원 조회가 두 번째 커넥션을 잡던 자리다.
+    """
+    client = _build_client(_MEMBER_ID)
+    issue_res = client.post(f"/api/v1/dashboard/stores/{_STORE_ID}/invitations")
+    assert issue_res.status_code == 200, issue_res.text
+    key = issue_res.json()["data"]["connection_key"]
+
+    invitation_repo, store_repo, _queries, member_repo, membership_repo, uow = _wiring_on(engine)
+    usecase = RedeemStoreInvitationUsecase(
+        invitation_repo,
+        store_repo,
+        member_repo,
+        membership_repo,
+        uow,
+        invite_code_hash_secret=INVITE_SECRET,
+    )
+
+    with _PeakCheckouts(engine) as peak:
+        usecase.execute(code=key, member_id=_MEMBER_ID, now=datetime.now(timezone.utc))
+
+    assert peak.peak == 1, f"소비 하나가 커넥션을 {peak.peak}개 동시에 쥐었다"

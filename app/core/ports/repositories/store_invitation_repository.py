@@ -37,6 +37,9 @@
             # 폐기는 만료된 것을 세지 않는다 — 그 판정은 엔티티에게 묻는다
             live = [i for i in open_ones if not i.is_expired(now)]
             for one in live:
+                # 세는 값은 **잠근 뒤의 판정 결과**다(`StoreInvitation.is_open`).
+                # `find_all` 은 잠그지 않으므로 여기까지 오는 사이에 소비될 수 있고,
+                # 그때 `revoke` 는 no-op 이다 — `len(live)` 를 세면 거짓 보고가 된다.
                 repo.update(one.id, lambda i: i.revoke(now=now))
 
     소비 — `application/auth/redeem_store_invitation_usecase.py`
@@ -93,18 +96,27 @@ class StoreInvitationRepository(Protocol):
         어댑터가 일부러 안 쓰는 자리다. 판정을 부르는 쪽으로 올리면 앱 시계로 비교하게 되어
         skew 만큼 새거나 더 잡힌다. 층이 아니라 시계가 그 자리를 정한다.
 
+        ⚠️ **동시 발급 경합도 같은 429 다**(2026-08-02 정정). 전 판본은 여기에 *"부분
+        UNIQUE 위반은 IntegrityError 로 그대로 올라간다 — 구 `issue` 도 그 경합에서 같은
+        예외를 냈다"* 고 적었는데 **뒷문장이 거짓이었다.** 구 `issue` 는 첫 문장이
+        `select stores.status … FOR UPDATE` 라 매장 단위로 직렬화됐고, 뒤엣것은 락에서
+        기다렸다 쿨다운에 걸려 429 를 받았다 — 유니크 위반에 닿을 수 없었다. 조율이
+        usecase 로 올라가며 그 락이 잠그지 않는 R 슬롯이 되어 열린 경로다. 그래서 구현이
+        그 제약 위반만 `INVITATION_RATE_LIMITED` 로 번역해 계약을 되돌린다. 되살리는 다른
+        길(매장 행 락)은 R 슬롯에 락 인자를 다는 포트 계약 변경이라 열지 않았다
+        (`AirconRepository.delete` 의 같은 판단 · 은수 판단 대기).
+
         Returns:
             INSERT 의 `RETURNING` 행으로 **재구성한** 초대(정본 C 규칙). 입력 엔티티가
             아니다 — 위 `created_at` 이 DB 값이라 그 차이가 실재하고, 발급자 귀속은
             구현이 FK 를 피해 `None` 으로 낮췄을 수 있다.
         Raises:
-            AppException: 쿨다운 안이면 MemberErrorCode.INVITATION_RATE_LIMITED.
-            IntegrityError: 같은 (매장, 역할)에 열린 초대가 이미 있어
-                `uq_store_invitations_open_per_store_role` 이 걸리면 **그대로 올라간다.**
-                부르는 쪽이 같은 트랜잭션에서 `find_all`(열림 필터) → `update(revoke)` 를
-                먼저 하면 도달하지 않는다 — 남는 경로는 동시 발급 경합뿐이고, 구 `issue`
-                도 그 경합에서 같은 예외를 냈다. 번역하지 않는 이유가 그것이다(계약을
-                조용히 바꾸지 않는다). 이 예외는 그 순서를 빠뜨렸다는 신호다.
+            AppException: 쿨다운 안이면 MemberErrorCode.INVITATION_RATE_LIMITED. 같은
+                (매장, 역할)에 열린 초대가 남아 `uq_store_invitations_open_per_store_role`
+                이 걸릴 때도 **같은 코드**다(위 ⚠️). 부르는 쪽이 같은 트랜잭션에서
+                `find_all`(열림 필터) → `update(revoke)` 를 먼저 하면 도달하지 않고, 남는
+                경로는 동시 발급 경합뿐이다.
+            IntegrityError: 그 밖의 제약 위반은 번역 없이 그대로 올라간다.
         """
         ...
 
@@ -184,6 +196,12 @@ class StoreInvitationRepository(Protocol):
         3. `mutate(entity)` — `revoke(now)` 또는 `use(now)`.
         4. 저장 시점 불변식 없음(한 행으로 판정된다).
         5. 통짜 UPDATE + RETURNING → 그 행으로 재구성.
+
+        ⚠️ **(1)이 잠근 행은 부르는 쪽이 읽었던 행과 다를 수 있다.** `find_all`/`find_by`
+        는 잠그지 않으므로 그 사이에 소비·폐기가 커밋될 수 있고, (2)는 **그 바뀐 값을**
+        복원한다. 그래서 콜백이 보는 것이 최신 상태이고, 전이 가드도 거기서 돈다 —
+        `revoke` 는 이미 쓰인 행에 아무것도 안 하고(`StoreInvitation.is_open`), `use` 는
+        `ensure_usable` 로 거절한다. 부르는 쪽이 "읽은 대로 됐다"고 가정하면 안 된다.
 
         구 `revoke` 와 `redeem` 의 소진 마킹이 이 슬롯으로 합쳐진다. 그 둘은 각각
         `.values(revoked_at=func.now())` · `.values(used_at=func.now())` 를 직접 발행하면서

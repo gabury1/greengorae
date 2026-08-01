@@ -166,7 +166,22 @@ class NodeRepository(Protocol):
 
         `FOR UPDATE` 가 아니라 `FOR SHARE` 인 이유: 이 원자는 hubs 를 **안 바꾼다**.
         필요한 것은 "소속이 내 밑에서 안 바뀐다"뿐이라 동시 페어링끼리는 막지 않는다.
-        잠그는 순서(hubs → nodes)는 허브 해제와 같다 — 반대로 두면 둘이 데드락한다.
+
+        ⚠️ **락 순서는 `aircons → hubs → nodes` 다. 이 슬롯이 그 순서의 정본이다** — 셋을
+        다 잡는 자리가 여기 하나뿐이고, 나머지 경로는 부분열이다(`AirconRepository.delete`
+        = aircons → nodes, 허브 해제 = hubs → nodes). 2026-08-02 전에는 이 원자가 nodes 를
+        먼저 잡고 aircons 를 나중에(페어링 UPDATE 의 FK `FOR KEY SHARE`) 잡아
+        `AirconRepository.delete` 와 **AB-BA** 였고, 매장 하나에서 에어컨 삭제와 페어링이
+        겹치면 Postgres 가 한쪽을 죽였다(`deadlock detected` → 번역 없는 500). 지금은
+        구현이 aircons 행을 `FOR KEY SHARE` 로 **먼저** 잡아 순서를 맞춘다.
+
+        ⚠️ **그 순서는 결과로 재는 그물이 없다.** 데드락은 두 트랜잭션이 서로의 락을
+        기다리는 **찰나**에만 성립해서, 순서를 되돌려도 대부분의 실행에서는 그냥 한쪽이
+        기다렸다 성공한다 — 즉 초록으로 지나간다. 재려면 한쪽을 락 사이에서 멈춰 세워야
+        하고, 그 자리는 슬롯 안이라 포트로는 못 잡는다. 그래서 그물은 구현 옆
+        (`tests/integration/test_postgres_device_repositories_db.py`)에 두고, 여기에는
+        **순서 자체를 계약으로 적는다.** 이 슬롯이나 `AirconRepository.delete` 의 문장
+        순서를 바꾸는 사람은 이 문단을 먼저 읽어야 한다.
 
         ⭐ **페어링 축의 TOCTOU 는 2026-08-02 에 닫혔다.** 위 락은 `of=hubs` 라 **노드
         행을 안 잡는다.** 그래서 매장 축을 닫은 뒤에도 같은 모양의 창이 하나 남아 있었다:

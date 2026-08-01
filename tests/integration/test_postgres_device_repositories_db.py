@@ -836,6 +836,149 @@ def test_delete_wins_the_race_against_a_concurrent_pairing(engine):
     assert dangling == 0
 
 
+_SECOND_NODE_ID = UUID("019700ff-0000-7000-8000-0000000000c2")
+
+
+class _PausingNodeRepository(PostgresNodeRepository):
+    """`claim_slot` 의 (3-1) 엔티티 복원 자리에서 **한 번만** 멈춘다.
+
+    그 시점의 트랜잭션 상태가 이 테스트의 전부다: 노드 행 락은 이미 쥐었고
+    (`(2)` 축출 UPDATE · `(3)` `FOR UPDATE`), aircons 를 만지는 `(3-2)` 는 아직이다.
+    락 순서를 재려면 정확히 그 사이에서 상대를 들여보내야 하는데, 그 자리는 슬롯
+    **안**이라 포트로는 못 잡는다 — 그래서 어댑터를 상속해 seam 을 연다.
+    """
+
+    def __init__(self, session_factory, *, pause):
+        super().__init__(session_factory)
+        self._pause = pause
+        self._restores = 0
+
+    def _node(self, row):
+        node = super()._node(row)
+        self._restores += 1
+        if self._restores == 1:
+            self._pause()
+        return node
+
+
+def _blocked_backends(engine) -> int:
+    """이 데이터베이스에서 락을 기다리는 백엔드 수.
+
+    `time.sleep` 대신 이걸 쓴다 — "상대가 정말 막혔나"를 재지 않고 자면 느린 기계에서
+    순서가 뒤바뀌어 아무것도 안 재는 초록이 된다. `datname` 으로 좁히는 이유는 갈래마다
+    테스트 DB 를 가르기 때문이다(형제 워크트리의 대기가 섞이면 안 된다).
+    """
+    with engine.connect() as conn:
+        return conn.execute(
+            text(
+                """
+                select count(*) from pg_locks l
+                join pg_stat_activity a on a.pid = l.pid
+                where not l.granted and a.datname = current_database()
+                """
+            )
+        ).scalar_one()
+
+
+def test_pairing_and_delete_do_not_deadlock_on_aircons_and_nodes(engine):
+    """AB-BA 교착 — 두 경로의 aircons↔nodes 락 순서가 반대면 Postgres 가 한쪽을 죽인다.
+
+    `AirconRepository.delete`   aircons(`FOR UPDATE`) → nodes(해제 UPDATE 행락)
+    `NodeRepository.claim_slot` nodes(축출 UPDATE·`FOR UPDATE`) → aircons(페어링 UPDATE 의
+                               FK `FOR KEY SHARE`)
+
+    이 둘이 겹치면 `deadlock detected` 로 한쪽이 **번역 없는 500** 을 받았다(매장 하나에서
+    에어컨 삭제와 노드 페어링은 설치 SOP 에서 흔히 겹친다). 지금은 `claim_slot` 이 (0)에서
+    aircons 를 `FOR KEY SHARE` 로 먼저 잡아 순서가 `aircons → hubs → nodes` 로 통일돼 있다.
+
+    ⚠️ **이 그물은 seam 이 있어야만 재진다.** 교착은 두 트랜잭션이 서로를 기다리는 찰나에만
+    성립해서, 순서를 되돌려도 그냥 실행하면 대개 한쪽이 먼저 끝나고 초록이 된다. 그래서
+    `_PausingNodeRepository` 로 (3-1)에서 멈춰 세우고, 상대가 **실제로 막힌 것을 확인한 뒤**
+    (`_blocked_backends`) 풀어 준다. 두 판본에서 막히는 자리는 다르다(고치기 전에는 `delete`
+    의 nodes UPDATE, 고친 뒤에는 `delete` 의 aircons `FOR UPDATE`) — 어느 쪽이든 "막혔다"는
+    같은 신호라 이 그물이 둘 다에서 결정적으로 돈다.
+
+    배치: 노드 M(선점자)이 에어컨 A 에 물려 있고, 같은 타입의 노드 N 을 A 에 새로 문다.
+      · (2) 축출이 M 행을 잡는다  → `delete` 의 nodes 해제 UPDATE 가 그 행에서 막힌다
+      · (3-2) 페어링이 aircons 를 잡는다 → `delete` 의 `FOR UPDATE` 와 맞선다
+    둘이 서로를 기다리는 것이 곧 AB-BA 다.
+    """
+    aircon_repo = PostgresAirconRepository(sessionmaker(engine))
+    aircon_id = _create_aircon(aircon_repo)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into nodes (id, aircon_id, hub_id, mac_address, node_type,
+                                   firmware_version, status)
+                values (:id, :aircon_id, :hub_id, :mac, 'SENSOR_NODE', '1.0.0', 'ONLINE')
+                """
+            ),
+            {
+                "id": str(_SECOND_NODE_ID),
+                "aircon_id": str(aircon_id),
+                "hub_id": str(HUB_ID),
+                "mac": f"IT:{str(_SECOND_NODE_ID)[-8:]}",
+            },
+        )
+
+    node_locked = threading.Event()
+    release = threading.Event()
+    failures: list[BaseException] = []
+    outcome: dict[str, object] = {}
+
+    def _pause():
+        node_locked.set()
+        assert release.wait(timeout=20), "상대가 막힌 것을 확인하지 못했다"
+
+    node_repo = _PausingNodeRepository(sessionmaker(engine), pause=_pause)
+
+    def _claim():
+        try:
+            outcome["claimed"] = node_repo.claim_slot(
+                SENSOR_NODE_ID, aircon_id=aircon_id, now=datetime.now(timezone.utc)
+            ).aircon_id
+        except BaseException as exc:  # noqa: BLE001 — 스레드에서 삼키면 초록으로 위장된다
+            failures.append(exc)
+            release.set()
+
+    def _delete():
+        try:
+            assert node_locked.wait(timeout=20), "페어링이 노드 행을 못 잡았다"
+            outcome["unpaired"] = aircon_repo.delete(aircon_id, store_id=STORE_ID)
+        except BaseException as exc:  # noqa: BLE001
+            failures.append(exc)
+
+    threads = [threading.Thread(target=_claim), threading.Thread(target=_delete)]
+    for thread in threads:
+        thread.start()
+
+    assert node_locked.wait(timeout=20), "페어링이 (3-1)까지 못 왔다"
+    deadline = time.monotonic() + 20
+    while _blocked_backends(engine) == 0 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert _blocked_backends(engine) > 0, "삭제가 락에서 막히지 않았다 — 창이 안 열렸다"
+    release.set()
+
+    for thread in threads:
+        thread.join(timeout=30)
+        assert not thread.is_alive(), "스레드가 안 끝났다 — 락 대기가 풀리지 않았을 수 있다"
+
+    assert failures == [], f"락 순서가 어긋나 교착이 났다(고치기 전의 500 이 이것이다): {failures}"
+    # 페어링이 먼저 커밋되고 삭제가 그것까지 보고 푼다 — `delete` 의 (2) 주석이 적은 결말.
+    assert outcome["claimed"] == aircon_id
+    assert outcome["unpaired"] == 1
+    with engine.connect() as conn:
+        remaining = conn.execute(
+            text("select count(*) from aircons where id = :id"), {"id": str(aircon_id)}
+        ).scalar_one()
+        dangling = conn.execute(
+            text("select count(*) from nodes where aircon_id = :id"), {"id": str(aircon_id)}
+        ).scalar_one()
+    assert remaining == 0
+    assert dangling == 0
+
+
 def test_find_hub_counts_owned_nodes(engine):
     """B-c: 허브 단건 조회도 목록과 동일하게 node_count 실값 — '단건=0' 불일치 제거."""
     repo = PostgresHubRepository(sessionmaker(engine))

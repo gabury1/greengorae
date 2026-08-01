@@ -124,11 +124,18 @@ def _sql(statement) -> str:
     return str(statement.compile(dialect=postgresql.dialect()))
 
 
-# `claim_slot` 이 발행하는 네 문장의 대본. 순서가 계약이다:
-#   0 경계 + hubs 락(SELECT node_type)  1 선점자 축출(UPDATE)
-#   2 대상 노드 락(SELECT … FOR UPDATE) 3 점유(UPDATE … RETURNING)
-# 2번이 2026-08-02 에 생겼다 — (3)이 엔티티에 판정을 묻게 되면서다.
+# `claim_slot` 이 발행하는 다섯 문장의 대본. **순서가 계약이다** — 이 목록이 곧
+# 락 순서(`aircons → hubs → nodes`)의 기계 판독 가능한 사본이다:
+#   0 aircons 행 락(SELECT aircons.id … FOR KEY SHARE)
+#   1 경계 + hubs 락(SELECT node_type … FOR SHARE OF hubs)
+#   2 선점자 축출(UPDATE nodes)
+#   3 대상 노드 락(SELECT … FOR UPDATE)
+#   4 점유(UPDATE nodes … RETURNING)
+# 3번이 2026-08-02 에 생겼다 — (3)이 엔티티에 판정을 묻게 되면서다.
+# 0번은 같은 날 늦게 생겼다 — 그게 없으면 이 원자가 nodes 를 먼저 잡고 aircons 를
+# 나중에(점유 UPDATE 의 FK) 잡아 `AirconRepository.delete` 와 AB-BA 였다.
 _CLAIM_SLOT_SCRIPT: list[list[Any]] = [
+    [{"id": uuid4()}],
     [{"node_type": "SENSOR_NODE"}],
     [],
     [_node_row()],
@@ -172,7 +179,7 @@ class TestTheBoundaryIsInTheWritingStatement:
         필요하다. `release` 의 `FOR UPDATE` 와 서로 막으므로 두 방향 다 닫힌다.
         """
         statements = _claim_slot_statements()
-        locking = _sql(statements[0])
+        locking = _sql(statements[1])
 
         assert "FOR SHARE OF hubs" in locking, "hubs 행 락이 없다 — 술어는 커밋된 옛 값만 본다"
         assert "JOIN nodes" in locking, "노드→허브 조인이 없다"
@@ -185,10 +192,10 @@ class TestTheBoundaryIsInTheWritingStatement:
         TOCTOU 가 페어링 축에 그대로 남는다.
         """
         statements = _claim_slot_statements()
-        locking_the_node = _sql(statements[2])
+        locking_the_node = _sql(statements[3])
 
         assert locking_the_node.startswith("SELECT"), (
-            f"세 번째 문장이 노드 락 SELECT 가 아니다: {locking_the_node}"
+            f"네 번째 문장이 노드 락 SELECT 가 아니다: {locking_the_node}"
         )
         assert "FOR UPDATE" in locking_the_node, "노드 행을 안 잠근다 — 판정이 잠기지 않은 값을 본다"
         assert "FOR SHARE" not in locking_the_node, "노드 행은 바꿀 것이라 공유 락으로는 부족하다"
@@ -204,7 +211,7 @@ class TestTheBoundaryIsInTheWritingStatement:
         """
         script = list(_CLAIM_SLOT_SCRIPT)
         # 잠근 노드가 **다른** 에어컨에 이미 물려 있다.
-        script[2] = [_node_row(aircon_id=uuid4())]
+        script[3] = [_node_row(aircon_id=uuid4())]
         session = _RecordingSession(script)
         repo = PostgresNodeRepository(_SessionFactory(session))
 
@@ -212,7 +219,7 @@ class TestTheBoundaryIsInTheWritingStatement:
             repo.claim_slot(uuid4(), aircon_id=uuid4(), now=datetime.now(timezone.utc))
 
         assert exc.value.error_code is DeviceErrorCode.NODE_ALREADY_PAIRED
-        assert len(session.statements) == 3, "판정이 거절했는데 점유 UPDATE 가 발행됐다"
+        assert len(session.statements) == 4, "판정이 거절했는데 점유 UPDATE 가 발행됐다"
 
     def test_the_claiming_update_writes_only_what_the_entity_changed(self):
         """되쓰기가 통짜가 아니다 — `Node.pair_with` 가 건드리는 두 컬럼만 적는다.
@@ -230,9 +237,9 @@ class TestTheBoundaryIsInTheWritingStatement:
     def test_the_eviction_excludes_the_node_being_claimed(self):
         """선점자 축출이 자기 자신을 풀지 않는다 — 같은 에어컨 재페어링은 멱등이다."""
         statements = _claim_slot_statements()
-        eviction = _sql(statements[1])
+        eviction = _sql(statements[2])
 
-        assert eviction.startswith("UPDATE nodes"), f"두 번째 문장이 축출 UPDATE 가 아니다: {eviction}"
+        assert eviction.startswith("UPDATE nodes"), f"세 번째 문장이 축출 UPDATE 가 아니다: {eviction}"
         assert "SET aircon_id=" in eviction
         assert "nodes.id !=" in eviction, "자기 자신을 축출 대상에서 빼지 않는다"
 
@@ -242,8 +249,8 @@ class TestTheBoundaryIsInTheWritingStatement:
         원자 흡수로 도달 경로가 "다른 세션과 겹칠 때"로 좁아졌을 뿐 사라지지 않았다.
         번역이 빠지면 그 경쟁이 무번역 500 으로 나간다(격자 G-2 가 고쳤던 그 상태).
         """
-        # 터지는 자리는 **점유 UPDATE**(대본 3번)다 — 부분 유니크가 걸리는 문장이다.
-        session = _RecordingSession(_CLAIM_SLOT_SCRIPT, raise_on=3)
+        # 터지는 자리는 **점유 UPDATE**(대본 4번)다 — 부분 유니크가 걸리는 문장이다.
+        session = _RecordingSession(_CLAIM_SLOT_SCRIPT, raise_on=4)
         repo = PostgresNodeRepository(_SessionFactory(session))
 
         with pytest.raises(AppException) as exc:
@@ -253,6 +260,20 @@ class TestTheBoundaryIsInTheWritingStatement:
 
     def test_a_missing_boundary_row_is_a_refusal_not_a_silent_pass(self):
         """(1)이 0행이면 아래 문장이 **하나도** 발행되지 않는다."""
+        session = _RecordingSession([[{"id": uuid4()}], []])
+        repo = PostgresNodeRepository(_SessionFactory(session))
+
+        with pytest.raises(AppException) as exc:
+            repo.claim_slot(uuid4(), aircon_id=uuid4(), now=datetime.now(timezone.utc))
+
+        assert exc.value.error_code is DeviceErrorCode.NODE_NOT_IN_STORE
+        assert len(session.statements) == 2, "경계 판정 전에 쓰기가 발행됐다"
+
+    def test_a_missing_aircon_row_is_a_refusal_before_anything_is_locked(self):
+        """(0)이 0행이면 그대로 거절 — 에어컨이 없으면 어차피 경계 술어가 아무 행에도 안 맞았다.
+
+        결과 코드는 전과 같다(`NODE_NOT_IN_STORE`). 바뀐 것은 그것이 나는 **시점**이다.
+        """
         session = _RecordingSession([[]])
         repo = PostgresNodeRepository(_SessionFactory(session))
 
@@ -260,7 +281,45 @@ class TestTheBoundaryIsInTheWritingStatement:
             repo.claim_slot(uuid4(), aircon_id=uuid4(), now=datetime.now(timezone.utc))
 
         assert exc.value.error_code is DeviceErrorCode.NODE_NOT_IN_STORE
-        assert len(session.statements) == 1, "경계 판정 전에 쓰기가 발행됐다"
+        assert len(session.statements) == 1, "에어컨 락이 0행인데 아래 문장이 발행됐다"
+
+
+class TestTheLockOrderIsAircronsThenHubsThenNodes:
+    """⚠️ AB-BA 교착 방지 — `aircons → hubs → nodes` 순서를 **구조로** 못박는다.
+
+    실 DB 그물(`tests/integration/test_postgres_device_repositories_db.py` 의
+    `::test_pairing_and_delete_do_not_deadlock_on_aircons_and_nodes`)은 결과를 재지만,
+    거기 재려면 슬롯 **안**에서 상대를 깨우는 seam 이 필요하다 — 교착은 두 트랜잭션이
+    서로를 기다리는 찰나에만 성립해서 그냥 돌리면 대개 초록이다. 여기서는 발행 순서를
+    직접 본다: 두 그물이 같은 계약의 두 면이다.
+
+    반대편(`AirconRepository.delete` = aircons → nodes)의 순서는
+    `tests/unit/test_aircon_repository_contract.py` 와 위 통합 그물이 붙든다.
+    """
+
+    def test_the_aircon_row_is_locked_before_any_node_statement(self):
+        """첫 문장이 aircons 행 락이고, 그 앞에 nodes 를 만지는 문장이 없다.
+
+        이 순서가 뒤집히면(= 점유 UPDATE 의 FK 가 aircons 락을 처음 잡으면)
+        `AirconRepository.delete`(aircons → nodes)와 정확히 AB-BA 가 된다.
+        """
+        statements = _claim_slot_statements()
+        first = _sql(statements[0])
+
+        assert first.startswith("SELECT"), f"첫 문장이 락 SELECT 가 아니다: {first}"
+        assert "FROM aircons" in first, "첫 문장이 aircons 를 잡지 않는다"
+        assert "FOR KEY SHARE" in first, (
+            "aircons 행을 안 잠근다 — 점유 UPDATE 의 FK 가 나중에 잡으면 순서가 뒤집힌다"
+        )
+        assert "nodes" not in first, "첫 문장이 nodes 를 함께 만진다 — 순서 판정이 흐려진다"
+
+    def test_no_node_statement_precedes_the_aircon_lock(self):
+        """nodes 를 만지는 첫 문장의 위치가 aircons 락보다 뒤다."""
+        sqls = [_sql(statement) for statement in _claim_slot_statements()]
+        first_aircon_lock = next(i for i, sql in enumerate(sqls) if "FOR KEY SHARE" in sql)
+        first_node_touch = next(i for i, sql in enumerate(sqls) if "nodes" in sql)
+
+        assert first_aircon_lock < first_node_touch, f"nodes 를 먼저 만진다 — AB-BA 다. 발행 순서: {sqls}"
 
 
 class TestUnpairAllOnlyCountsWhatItUnpaired:

@@ -207,6 +207,17 @@ class PostgresAirconRepository(AirconRepository):
             해제하고(아래 UPDATE 가 락 획득 후 발행되므로 커밋된 새 행을 읽는다),
             여기가 먼저 잡았으면 페어링이 사라진 부모에 걸려 거절된다.
             어느 쪽이든 "노드가 붙은 채로 DELETE 가 발행되는" 상태가 안 만들어진다.
+
+            ⚠️ **결말이 두 개라고 적혀 있었는데 셋이었다**(2026-08-02 정정). 세 번째는
+            "Postgres 가 한쪽을 죽인다" 였다. 이 슬롯은 aircons → nodes 순으로 잡는데
+            `NodeRepository.claim_slot` 이 nodes(축출 UPDATE·`FOR UPDATE`) → aircons
+            (페어링 UPDATE 의 FK `FOR KEY SHARE`) 순이라 정확히 AB-BA 였고, 매장 하나에서
+            에어컨 삭제와 노드 페어링이 겹치면(설치 SOP 에서 흔하다) `deadlock detected` 로
+            한쪽이 **번역 없는 500** 을 받았다. 순서를 `aircons → hubs → nodes` 로 통일해
+            닫았다 — 여기가 아니라 `claim_slot` 이 (0)에 aircons 락을 앞으로 당겼다.
+            **이 슬롯의 순서는 못 바꾼다**: 락이 노드 해제보다 먼저여야 FK 500 이 안 난다
+            (아래 "왜 UnitOfWork 로 안 접었나"). 그래서 맞추는 쪽이 저기다.
+            락 순서의 정본은 `postgres_node_repository.claim_slot` docstring 이다.
         (3) 반환은 해제된 노드 수 — 라우터가 `{"unpaired_nodes": n}` 으로 그대로 내보내는
             wire 계약이라 `-> bool` 이 아니라 `-> int` 다.
 

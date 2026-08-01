@@ -110,6 +110,21 @@ class StoreInvitation(BaseModel):
         """
         return self.used_at is not None
 
+    def is_open(self) -> bool:
+        """아직 그 (매장, 역할) 자리를 차지하고 있는가 — 폐기도 사용도 안 됐다.
+
+        저장소의 부분 UNIQUE `uq_store_invitations_open_per_store_role` 의 `WHERE`
+        절(`used_at is null and revoked_at is null`)과 **같은 질문**이다. 만료는 보지
+        않는다 — 만료된 열린 행도 그 인덱스 슬롯을 차지한다.
+
+        `revoke` 의 가드가 이 술어이고, 폐기 유스케이스가 "실제로 몇 건을 닫았나"를 세는
+        기준도 이것이다. 한 벌로 두는 이유가 그것이다 — 갈리면 세는 수가 조용히 거짓말한다.
+
+        Returns:
+            폐기도 사용도 안 됐으면 True.
+        """
+        return not self.is_revoked() and not self.is_used()
+
     def is_expired(self, now: datetime) -> bool:
         """유효 기간이 지났는가.
 
@@ -159,13 +174,30 @@ class StoreInvitation(BaseModel):
     def revoke(self, *, now: datetime) -> None:
         """이 초대를 폐기한다. **되돌릴 수 없다.**
 
-        이미 폐기됐으면 아무것도 하지 않는다 — 멱등이라 중복 폐기 요청이 안전하고, 최초 폐기
-        시각이 나중 호출로 덮이지 않는다.
+        열려 있을 때만 찍는다(`is_open`). 갈래가 둘이고 둘 다 조용히 아무것도 안 한다:
+
+          · 이미 폐기됐다 — 멱등. 중복 폐기 요청이 안전하고 최초 폐기 시각이 안 덮인다.
+          · **이미 소비됐다** — 종단 상태는 하나다. 이 타입의 첫 문장이 "발급 → 폐기
+            **또는** 사용" 이라고 적는데, `revoked_at is None` 만 보면 used+revoked 인 행이
+            만들어져 그 문장이 깨진다. 실제 경로가 있다: 폐기 유스케이스가 열린 초대를
+            읽고(잠그지 않는다) `update` 의 `FOR UPDATE` 를 잡기까지의 사이에 그 키로
+            합류가 커밋되면, 복원되는 엔티티는 **이미 쓰인 행**이다. 구 판본에서는 이
+            질문이 조건부 UPDATE 의 `WHERE used_at is null` 이었고, 정본 U 로 접히면서
+            판정이 엔티티로 올라온 자리다.
+            그 행에 폐기가 찍히면 다음 소비 시도의 에러 코드가
+            `AUTH_INVITE_ALREADY_USED` 에서 `AUTH_INVITE_REVOKED` 로 바뀐다
+            (`ensure_usable` 이 폐기를 먼저 본다) — 소비 유스케이스가 "판정 순서가 곧 에러
+            코드 계약" 이라고 못박은 그 계약이 경쟁에서만 어긋난다.
+
+        **거절이 아니라 no-op 인 이유.** 부르는 자리 둘 다 이것을 실패로 볼 근거가 없다.
+        폐기 엔드포인트는 구 조건부 UPDATE 가 0행(=200, `revoked_count=0`)이었고,
+        재발급은 그 행이 이미 부분 UNIQUE 슬롯을 비운 뒤라 그대로 진행하면 된다. 예외로
+        바꾸면 둘 다 경쟁에서만 4xx/5xx 가 된다.
 
         Args:
-            now: 폐기 시각. 이미 폐기된 초대에는 반영되지 않는다.
+            now: 폐기 시각. 열려 있지 않은 초대에는 반영되지 않는다.
         """
-        if self.revoked_at is None:
+        if self.is_open():
             self.revoked_at = now
 
     def use(self, *, now: datetime) -> None:

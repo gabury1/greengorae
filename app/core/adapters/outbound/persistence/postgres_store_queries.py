@@ -35,6 +35,7 @@ from app.core.adapters.outbound.persistence.row_converters import (
     _float_or_none,
     _iso_or_none,
 )
+from app.core.adapters.outbound.persistence.write_tx import read_tx
 from app.core.domain.models import TemperatureRange
 from app.core.domain.models.store.values.schedule import StoreSchedule
 from app.core.domain.services.device.offline_status_service import OfflineStatusService
@@ -66,6 +67,13 @@ class PostgresStoreQueries(StoreQueries):
     `session_factory()`를 직접 열어 커밋 없이 `with` 종료 시 Session.close()의
     암묵적 rollback으로 닫힌다.
 
+    ⚠️ **예외가 하나다: `exists` 는 `read_tx()` 로 연다.** 그 슬롯만 `UnitOfWork` 블록
+    안에서 불리기 때문이다(초대 폐기 유스케이스의 404 판정). 조회 포트라고 면제되지
+    않는다 — UoW 가 커넥션 하나를 쥔 채 그 안에서 자기 세션을 새로 열면 요청 하나가
+    커넥션을 둘 잡고, 그것이 풀 소진의 원인이다. 나머지 조회는 UoW 밖에서만 불리므로
+    그대로 둔다 — 자리마다 재서 고르는 것이 이 레포의 방식이다
+    (`postgres_work_order_queries` 의 상세/목록 갈림과 같다).
+
     정본(postgres_store_repository.py)과는 **파일 단위로 남남**이다 — import-linter
     독립성 계약이 파일 단위라 서로 import 하지 않는다. 두 쪽이 함께 쓰는 헬퍼는
     접두사 없는 공유 모듈에 있다(row_converters.py · member_clauses.py).
@@ -91,13 +99,26 @@ class PostgresStoreQueries(StoreQueries):
         self.pause_automation_window_minutes = pause_automation_window_minutes
 
     def exists(self, store_id: UUID) -> bool:
-        """매장 존재 여부만 판정한다(행 내용을 안 읽는다)."""
+        """매장 존재 여부만 판정한다(행 내용을 안 읽는다).
+
+        ⚠️ **`read_tx()` 다** — 이 클래스에서 유일하다. 초대 폐기 유스케이스가
+        `UnitOfWork` 블록 **안에서** 이 슬롯을 부르기 때문이다. 합류하면 커넥션을 새로
+        안 잡는다. 커밋은 어차피 없다.
+
+        정직하게 재둔다: **오늘 이 슬롯이 커넥션을 둘로 만들지는 않는다.** 그 블록의 첫
+        문장이라 UoW 세션이 아직 커넥션을 안 쥐었고, 2026-08-02 실측에서 폐기 경로의 peak
+        checkout 은 바꾸기 전후 모두 1이었다. 그래도 합류시키는 이유는 그 성질이 **문장
+        순서에 매달리기** 때문이다 — 앞에 합류하는 읽기(예: 매장 엔티티 조회)를 하나
+        끼우는 변경이 조용히 둘로 만든다. 실제로 그 모양인 자리가 발급·소비 둘이다
+        (`postgres_store_invitation_repository` 클래스 docstring 의 실측표).
+        같은 트랜잭션의 미커밋 값을 보게 되지만 이 자리에는 앞선 쓰기가 없다.
+        """
         # 엔티티 컬럼 대신 literal(1)을 select — 존재 판정에 행 내용이 필요 없다.
         # 이 슬롯이 `find(id) -> Store | None` 이 되면 안 되는 이유는 포트
         # (`store_queries.exists` docstring)에 있다: 호출자 셋의 목적이 "FK 500 대신 404"
         # 라, 엔티티 재구성이 끼는 순간 그 셋이 재구성 실패라는 새 실패 모드를 얻는다.
         stores = StoreRow.__table__
-        with self.session_factory() as session:
+        with read_tx(self.session_factory) as session:
             row = session.execute(
                 select(literal(1)).select_from(stores).where(stores.c.id == store_id).limit(1)
             ).first()

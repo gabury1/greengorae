@@ -6,8 +6,10 @@
 한쪽은 `DashboardMember` 투영을 돌려줘 "회원을 되살리는 방법"이 두 벌이었다.
 
 container 소유의 단일 `sessionmaker` 를 주입받는다. 메서드 하나 = `Session` 하나
-(open → commit/rollback → close). 쓰기는 `write_tx()`, 읽기는 `session_factory()` 를 직접
-연다 — 어느 헬퍼를 쓰는지가 곧 그 메서드의 읽기/쓰기 구분이다.
+(open → commit/rollback → close). 쓰기는 `write_tx()`, 읽기는 `read_tx()`/`session_factory()`
+를 연다 — 어느 헬퍼를 쓰는지가 곧 그 메서드의 읽기/쓰기 구분이다(`read_tx` 는 커밋하지
+않는다). R 슬롯 `find` 만 `read_tx()` 인 이유는 그 슬롯 docstring 에 있다 — `UnitOfWork`
+블록 안에서 불리는 유일한 읽기라 커넥션을 두 번째로 잡지 않아야 한다.
 
 이메일 중복은 `AppException(MemberErrorCode.*)` 를 이 저장소가 직접 던진다(전용 도메인
 예외 타입을 거치지 않는다) — member 도메인이 소유하는 실패라 저장소가 직접 실어도 무방하다.
@@ -29,7 +31,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.common.error import AppException, MemberErrorCode
 from app.core.adapters.outbound.persistence import membership_helpers
 from app.core.adapters.outbound.persistence.orm.member import MemberRow
-from app.core.adapters.outbound.persistence.write_tx import write_tx
+from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.member.member import Member, MemberStatus
 from app.core.ports.repositories.member_repository import MemberRepository
 
@@ -147,8 +149,17 @@ class PostgresMemberRepository(MemberRepository):
     # ------------------------------------------------------------------ #
 
     def find(self, member_id: UUID) -> Optional[Member]:
+        """⚠️ **`read_tx()` 다** — 초대 소비 유스케이스가 `UnitOfWork` 블록 **안에서**
+        이 슬롯을 부른다. 그 블록에서는 앞선 `StoreRepository.find` 가 이미 합류해 UoW
+        세션이 커넥션을 쥔 뒤라, 여기서 자기 세션을 열면 요청 하나가 커넥션을 **둘 동시에**
+        쥔다(2026-08-02 실측: 소비 한 번의 peak checkout 2 → 1). 동시 15요청이 각자
+        그러면 두 번째를 아무도 못 얻는다(풀 size 5 + overflow 10 · `pool_timeout` 30초).
+        재는 자리는 `tests/integration/test_dashboard_invitation_api_db.py` 의 i19 다.
+        커밋은 어차피 없다. 같은 트랜잭션의 미커밋 값을 보게 되지만 그 자리에는 앞선
+        쓰기가 없다(소비 유스케이스는 읽기 셋을 전부 쓰기 앞에 둔다).
+        """
         members = MemberRow.__table__
-        with self.session_factory() as session:
+        with read_tx(self.session_factory) as session:
             row = (
                 session.execute(select(members).where(members.c.id == member_id))
                 .mappings()

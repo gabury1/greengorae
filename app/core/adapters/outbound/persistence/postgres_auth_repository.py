@@ -14,7 +14,7 @@ from app.common.error import AppException, AuthErrorCode
 from app.core.adapters.outbound.persistence.orm.auth import (
     RefreshTokenRow,
 )
-from app.core.adapters.outbound.persistence.write_tx import write_tx
+from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.ports.repositories.auth_repository import (
     AuthMembershipContext,
@@ -49,8 +49,11 @@ class PostgresAuthRepository:
 
     메서드 하나 = `Session` 하나(open→flush→commit/rollback→close) — 메서드=트랜잭션
     경계를 유지한다. 생성자로 주입받은 `sessionmaker`를 사용한다. 쓰기 메서드는
-    `write_tx()`로 열고 읽기 메서드는 `session_factory()`를 직접 연다 — 어느 헬퍼를
-    쓰는지가 곧 그 메서드의 읽기/쓰기 구분이다.
+    `write_tx()`로 열고 읽기 메서드는 `read_tx()`/`session_factory()`로 연다 — 어느 헬퍼를
+    쓰는지가 곧 그 메서드의 읽기/쓰기 구분이다(`read_tx`는 커밋하지 않는다).
+    R 슬롯 중 `find_all`만 `read_tx()`인 이유는 그 슬롯 docstring에 있다 — 세션 발급
+    (`auth_service._issue_session_token_pair`)이 `UnitOfWork` 블록 **안에서** 부르는
+    유일한 읽기라, 자기 세션을 새로 열면 그 요청이 커넥션을 둘 동시에 쥔다.
 
     ⚠️ **`refresh_tokens` 의 시각 두 컬럼은 앱 시계다**(clock 규약 §4 판정 (a)(b)(c)
     전부 통과). `created_at` 은 C 가 엔티티의 발급 시각을 그대로 넣고, `revoked_at` 은
@@ -172,6 +175,20 @@ class PostgresAuthRepository:
         member_id: UUID,
         revoked_at: None | Unset = UNSET,
     ) -> list[RefreshToken]:
+        """⚠️ **`read_tx()` 다** — 세션 발급이 `UnitOfWork` 블록 안에서 이 슬롯을 부른다.
+
+        UoW 세션이 커넥션을 쥔 뒤에 이 슬롯이 자기 세션을 열면 요청 하나가 커넥션을 둘
+        동시에 쥐고, 동시 15요청이 각자 그러면 두 번째를 아무도 못 얻는다
+        (풀 size 5 + overflow 10 · `pool_timeout` 30초). 합류하면 안 잡는다.
+
+        정직하게 재둔다: **오늘 이 슬롯이 둘로 만들지는 않는다.** 그 블록의 첫 문장이라
+        UoW 세션이 아직 커넥션을 안 쥐었고, 2026-08-02 실측에서 세션 발급의 peak checkout
+        은 바꾸기 전후 모두 1이었다. 합류시키는 이유는 그 성질이 **문장 순서에 매달리기**
+        때문이다 — 앞에 합류하는 읽기를 하나 끼우면 조용히 둘이 된다. 실제로 그 모양인
+        자리가 초대 발급·소비 둘이고, 재는 자리는
+        `tests/integration/test_dashboard_invitation_api_db.py` 의 i18·i19 다.
+        형제 슬롯 `find` 는 그대로다 — 재발급 유스케이스가 UoW 밖에서 부른다.
+        """
         # 3어휘 규약(`store_scope.py`): `UNSET` = 술어 없음, `None` = `IS NULL`.
         # 경계는 `member_id` 다 — 이 테이블에 매장 컬럼이 없다(포트 docstring).
         tokens = RefreshTokenRow.__table__
@@ -185,7 +202,7 @@ class PostgresAuthRepository:
         # 정렬은 발급 순서다. 부분 유니크 조합에서는 행이 최대 하나라 무의미하지만,
         # 필터를 안 건 호출(`revoked_at=UNSET`)에서 순서가 DB 임의값이 되지 않게 못박는다.
         statement = statement.order_by(tokens.c.created_at, tokens.c.id)
-        with self.session_factory() as session:
+        with read_tx(self.session_factory) as session:
             rows = session.execute(statement).mappings().all()
         return [self._refresh_token(row) for row in rows]
 

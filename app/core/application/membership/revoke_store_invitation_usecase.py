@@ -3,7 +3,7 @@
 목적: 특정 매장의 **살아 있는** owner 초대를 무효화한다.
 핵심 책임:
   - 매장 존재 판정(없으면 404) → 열린 초대 조회 → 만료 제외 → 폐기를 한 트랜잭션으로 조율.
-  - 폐기 건수를 담은 결과 DTO 구성.
+  - **실제로 폐기된 건수**를 담은 결과 DTO 구성 — 후보 수가 아니라 잠근 뒤의 판정 결과다.
 
 **조율이 왜 여기로 왔나**(2026-08-02). 구 원자 `StoreInvitationRepository.revoke` 는
 "매장 행 잠금 + 존재 판정 + 조건부 UPDATE" 를 한 메서드에 묶고 그 조건 안에
@@ -38,6 +38,7 @@ from app.common.clock import utc_now
 from app.common.error import AppException, StoreErrorCode
 from app.core.domain.models.auth.read_models import StoreInvitationRevoked
 from app.core.domain.models.member.enums.store_role import StoreRole
+from app.core.domain.models.member.store_invitation import StoreInvitation
 from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository
 from app.core.ports.unit_of_work import UnitOfWork
@@ -82,14 +83,29 @@ class RevokeStoreInvitationUsecase:
             #     걷는다(그래야 부분 UNIQUE 슬롯이 빈다). 전 판본은 그 비대칭이 **SQL 두
             #     문장에 흩어져** 있었고 어댑터 주석이 "원래부터 있었다"로 넘겼다.
             live = [invitation for invitation in open_ones if not invitation.is_expired(now)]
-            for invitation in live:
-                self._store_invitation_repository.update(invitation.id, lambda entity: entity.revoke(now=now))
 
-        # 몇 건이 무효화됐는지 회신 — 0이면 이미 없거나 폐기·만료된 상태다.
+            # (4) **세는 값은 잠근 뒤의 판정 결과다.** (2)의 `find_all` 은 잠그지 않는
+            #     읽기라, 그 결과와 아래 `update` 의 `FOR UPDATE` 사이는 열려 있다 — 그
+            #     사이 그 키로 합류가 커밋되면 복원되는 엔티티는 **이미 쓰인 행**이고
+            #     `revoke` 는 no-op 이다(엔티티 docstring). `len(live)` 를 세면 그때
+            #     "살아 있는 키를 껐다"고 거짓 보고한다. 구 판본은 조건부 UPDATE 의
+            #     rowcount 라 그 자리가 저절로 맞았다.
+            #     판정은 **엔티티에게 다시 묻는다**(`is_open`) — `revoke` 의 가드와 같은
+            #     술어여야 세는 수와 실제 쓰기가 갈리지 않는다.
+            closed_here: list[bool] = []
+
+            def _revoke(entity: StoreInvitation) -> None:
+                closed_here.append(entity.is_open())
+                entity.revoke(now=now)
+
+            for invitation in live:
+                self._store_invitation_repository.update(invitation.id, _revoke)
+
+        # 몇 건이 무효화됐는지 회신 — 0이면 이미 없거나 폐기·소비·만료된 상태다.
         # 부분 UNIQUE 상 항상 0 또는 1이지만 **세어서** 낸다: "찾았으면 1" 로 고정하면
         # 그 수가 무엇을 세는지가 코드에서 사라진다.
         return StoreInvitationRevoked(
             store_id=store_id,
             invite_role=_INVITE_ROLE,
-            revoked_count=len(live),
+            revoked_count=sum(closed_here),
         )
