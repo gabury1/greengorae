@@ -1177,7 +1177,11 @@ def test_find_by_slot_keys_match_a_full_unique_constraint() -> None:
 def test_find_by_slot_inventory_is_registered() -> None:
     """지금 검사 대상이 몇 개인지를 **명시적으로** 못박는다(0 을 통과로 위장하지 않기).
 
-    오늘은 정의 1개·호출부 2개다(Hub 의 `find_by(mac_address=)`). 위 테스트만 있으면 그
+    점유자 명부를 여기 산문으로 적지 않는다 — 낡는다(2026-08-02 합류 전까지 "정의 1개·
+    호출부 2개(Hub)" 라고 적혀 있었고, 그 사이 Node·Membership·StoreInvitation 이 들어와
+    거짓이 됐다). 지금 몇인지는 아래 `_EXPECTED_FIND_BY_*` 가 말하고, 어디인지는 세는
+    명령이 말한다(레포 루트에서 `grep -rn "def find_by" app/ --include=*.py`).
+    위 테스트만 있으면 그
     초록이 "전부 유니크 근거가 있다"인지 "볼 게 아예 없다"인지 구별되지 않고, 스캐너가
     깨져 아무것도 못 찾게 된 날에도 똑같이 초록이 나온다. 그래서 skip 이 아니라 **수를
     단언**한다 — 새 `find_by` 가 생기면 여기서 빨개지고, 그 수를 올리는 행위가 "유니크
@@ -1222,8 +1226,9 @@ _CONDITIONAL_UNIQUE_INDEXES: frozenset[str] = frozenset(
 def test_conditional_unique_constraints_are_not_find_by_candidates() -> None:
     """조건부 유니크가 후보에서 실제로 빠지는지 — 판정기 자체를 스키마에 직접 먹여 증명한다.
 
-    오늘 `find_by` 점유자는 무조건 유니크 하나(`uq_hubs_mac_address`)뿐이라, 위 두 테스트는
-    "조건부를 걸러내는가"를 보여주지 못한다. 이 테스트가 그 자리를 메운다 —
+    위 두 테스트는 "조건부를 걸러내는가"를 **보여주지 못한다** — 실재하는 `find_by` 점유자가
+    전부 무조건 유니크에 걸려 있어 걸러낼 대상이 애초에 그 표본에 없다(그러니 판정기에서
+    `postgresql_where` 검사를 빼도 저 둘은 초록이다). 이 테스트가 그 자리를 메운다 —
     판정기(`_unique_key_sets`)를 실제 스키마에 직접 먹여
     ① 진짜 자연키는 후보에 있고 ② 조건부 유니크는 후보에 없다는 것을 확인한다. 판정기가
     조건부를 걸러내지 못하게 되면 (예: `postgresql_where` 검사를 빼면) 여기서 즉시 빨개진다.

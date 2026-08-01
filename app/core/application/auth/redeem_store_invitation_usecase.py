@@ -27,7 +27,10 @@
   - ports.repositories.store_invitation_repository.StoreInvitationRepository (find_by·update)
   - ports.repositories.store_repository.StoreRepository / member_repository.MemberRepository
     (매장·회원을 엔티티로 읽어 상태 판정에 넘긴다)
-  - ports.repositories.membership_repository.MembershipRepository.grant (소속 부여·재활성)
+  - application.membership.membership_grants.grant_in_transaction (소속 부여·재활성 조립)
+    — 저장소 원자 `MembershipRepository.grant` 가 같은 판에 걷혔다. 그 조립은 `find_by` →
+    `create`/`update` 세 슬롯이라 트랜잭션이 필요한데, 여기는 이미 열려 있으므로
+    경계를 안 여는 쪽(`_in_transaction`)을 부른다 — `grant` 를 부르면 중첩 거절이다.
   - domain.services.member_service (매장·회원 상태 판정)
   - domain.services.member.invite_code.hash_invite_code (원본 키 → 대조 형태)
 """
@@ -36,6 +39,7 @@ from datetime import datetime
 from uuid import UUID
 
 from app.common.error import AppException, AuthErrorCode
+from app.core.application.membership.membership_grants import grant_in_transaction
 from app.core.domain.models.auth.read_models import (
     AuthMember,
     AuthMembership,
@@ -121,9 +125,11 @@ class RedeemStoreInvitationUsecase:
             #     키로 두 소속이 생기지 않는다.
             self._store_invitation_repository.update(invitation.id, lambda entity: entity.use(now=now))
 
-            # (5) 소속 부여. **엔티티 팩토리도 재활성 분기도 그 원자가 쥔다** — 여기서
-            #     `Membership.grant` 를 직접 세우면 `grant`·`transfer_owner` 와 규칙이 갈린다.
-            membership = self._membership_repository.grant(
+            # (5) 소속 부여. **엔티티 팩토리도 재활성 분기도 그 조립이 쥔다** — 여기서
+            #     `Membership.grant` 를 직접 세우면 `membership_grants` 와 규칙이 갈린다.
+            #     경계를 안 여는 쪽을 부른다: 이 블록이 이미 그 경계다(모듈 docstring).
+            membership = grant_in_transaction(
+                self._membership_repository,
                 member_id=member_id,
                 store_id=invitation.store_id,
                 role=invitation.invite_role,

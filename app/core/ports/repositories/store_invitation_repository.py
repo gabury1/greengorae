@@ -46,9 +46,10 @@
             ensure_invitation_store_active(…) / ensure_invitation_member_allowed(…)
             repo.update(invitation.id, lambda i: i.use(now=now))
             # 2026-08-02: `MembershipRepository.grant` 원자는 걷혔다. 같은 세 갈래
-            # (신규·멱등·재활성)를 조립한 자리가 아래로 옮겨졌고, 이미 `with uow:` 를
-            # 자기 안에서 열므로 여기에 중첩해 부르면 RuntimeError 다.
-            membership_grants.grant(uow, membership_repository, member_id=…, …)
+            # (신규·멱등·재활성)를 조립한 자리가 아래로 옮겨졌다. `grant` 는 자기가
+            # `with uow:` 를 열므로 여기서 부르면 중첩 거절(RuntimeError)이다 —
+            # 경계를 안 여는 짝을 부른다.
+            membership_grants.grant_in_transaction(membership_repository, member_id=…, …)
 
 ⚠️ **폐기 경로가 하나로 합쳐지는 것이 이 판의 핵심 이득이다.** 전에는 `revoke` 와
 `issue` 안의 `_revoke_open_for_reissue` 가 각각 `.values(revoked_at=func.now())` 를 발행했다.

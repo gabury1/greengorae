@@ -125,18 +125,37 @@ class FakeMemberRepository:
 
 
 class FakeMembershipRepository:
-    """`grant` 대역 — **재활성 분기까지 원자가 진다**는 계약을 흉내 낸다.
+    """정본 3슬롯 대역 — `membership_grants.grant_in_transaction` 을 **실제로 태운다**.
 
-    여기서 `Membership.grant` 팩토리를 직접 부르는 대신 원자에 맡기는 것이 규율이다
-    (식별자·초기 상태를 정하는 자리가 하나여야 `grant`·`transfer_owner` 와 안 갈린다).
+    2026-08-02 전에는 이 자리가 저장소 원자 `grant` 하나였고, 대역도 인자를 받아쓰기만
+    했다. 그 원자가 걷히면서 조립(`find_by` → `create`/`update`)이 응용 층으로 올라갔으므로
+    대역도 세 슬롯을 갖는다 — **행을 실제로 들고 있어야** 신규·멱등·재활성 갈래가 갈린다.
+    인자만 담아 두면 이 파일의 테스트가 조립을 하나도 안 재게 된다(이 레포에서 두 번 난 사고).
     """
 
-    def __init__(self):
-        self.calls: list[dict] = []
+    def __init__(self, existing: Membership | None = None):
+        self.rows: dict = {existing.id: existing} if existing is not None else {}
+        self.find_by_calls: list[tuple] = []
+        self.created: list[Membership] = []
+        self.updated: list[Membership] = []
 
-    def grant(self, *, member_id, store_id, role, now):
-        self.calls.append({"member_id": member_id, "store_id": store_id, "role": role, "now": now})
-        return Membership.grant(member_id=member_id, store_id=store_id, role=role, now=now)
+    def find_by(self, *, member_id, store_id):
+        self.find_by_calls.append((member_id, store_id))
+        for row in self.rows.values():
+            if row.member_id == member_id and row.store_id == store_id:
+                return row
+        return None
+
+    def create(self, membership):
+        self.created.append(membership)
+        self.rows[membership.id] = membership
+        return membership
+
+    def update(self, membership_id, mutate, *, member_id):
+        entity = self.rows[membership_id]
+        mutate(entity)
+        self.updated.append(entity)
+        return entity
 
 
 def _usecase(*, invitation=None, store=None, member=None):
@@ -172,9 +191,13 @@ def test_happy_path_marks_used_grants_membership_and_returns_the_joined_store():
     # 소진 시각은 엔티티가 정한 앱 시계 값이다(구 SQL 은 `func.now()` 였다).
     assert invitation.used_at == NOW
     assert invitation_repo.updated == [invitation]
-    # 소속 부여는 원자에 맡긴다 — 역할은 **초대가** 정한다.
-    assert membership_repo.calls == [
-        {"member_id": MEMBER_ID, "store_id": STORE_ID, "role": StoreRole.OWNER, "now": NOW}
+    # 소속 부여는 조립(`membership_grants.grant_in_transaction`)에 맡긴다 — 역할은
+    # **초대가** 정한다. 여기 대역은 행을 실제로 들고 있으므로 "없어서 새로 만들었다"
+    # 갈래를 탄 것이 `created` 로 보인다.
+    assert membership_repo.find_by_calls == [(MEMBER_ID, STORE_ID)]
+    assert membership_repo.updated == []
+    assert [(m.member_id, m.store_id, m.store_role) for m in membership_repo.created] == [
+        (MEMBER_ID, STORE_ID, StoreRole.OWNER)
     ]
     # 반환은 방금 읽은 매장·회원 + 방금 만든 소속으로 조립한다 — 재조회로 미루면 회원이
     # 여러 매장에 활성일 때 "어느 매장에 합류했나"가 흔들린다.
@@ -197,7 +220,7 @@ def test_staff_invitation_grants_the_role_the_invitation_carries():
 
     context = _run(usecase)
 
-    assert membership_repo.calls[0]["role"] == StoreRole.STAFF
+    assert membership_repo.created[0].store_role == StoreRole.STAFF
     assert context.membership.store_role == StoreRole.STAFF
 
 
@@ -208,7 +231,7 @@ def test_unknown_code_is_invalid():
         _run(usecase)
 
     assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_INVALID
-    assert membership_repo.calls == []
+    assert (membership_repo.find_by_calls, membership_repo.created) == ([], [])
 
 
 @pytest.mark.parametrize(
@@ -232,7 +255,7 @@ def test_invitation_state_decides_the_error_code(overrides, expected):
         _run(usecase)
 
     assert exc_info.value.error_code == expected
-    assert membership_repo.calls == []
+    assert (membership_repo.find_by_calls, membership_repo.created) == ([], [])
     assert uow.exited_with_exception is AppException
 
 
@@ -267,7 +290,7 @@ def test_store_must_be_connectable(status):
     assert exc_info.value.error_code == AuthErrorCode.AUTH_STORE_NOT_ACTIVE
     # 매장 게이트가 소진 표시보다 **앞**이다 — 뒤면 못 쓰는 매장에서 키가 타 버린다.
     assert repo.updated == []
-    assert membership_repo.calls == []
+    assert (membership_repo.find_by_calls, membership_repo.created) == ([], [])
 
 
 @pytest.mark.parametrize(
@@ -283,7 +306,7 @@ def test_member_must_be_usable(member):
 
     assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED
     assert repo.updated == []
-    assert membership_repo.calls == []
+    assert (membership_repo.find_by_calls, membership_repo.created) == ([], [])
 
 
 def test_missing_store_or_member_row_is_invalid_not_500():
