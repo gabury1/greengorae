@@ -18,6 +18,7 @@ from app.core.domain.models.member.member import Member
 from app.core.ports.queries.auth_queries import AuthQueries
 from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.repositories.member_repository import MemberRepository
+from app.core.ports.unit_of_work import UnitOfWork
 from app.core.ports.external.auth_token import TokenIssuer
 from app.core.ports.external.social_auth import SocialCredential, SocialProviderVerifier
 
@@ -32,6 +33,7 @@ class SocialLoginUsecase:
         auth_queries: AuthQueries,
         social_verifier: SocialProviderVerifier,
         token_issuer: TokenIssuer,
+        unit_of_work: UnitOfWork,
         *,
         # clock/token_id_factory/ttl을 주입 가능하게 열어둠 — 부작용(현재시각·랜덤 ID)을
         # 인자로 밀어내 테스트에서 시간·토큰 발급을 고정할 수 있게 하기 위함.
@@ -41,12 +43,13 @@ class SocialLoginUsecase:
         refresh_token_ttl=REFRESH_TOKEN_TTL,
         join_store_token_ttl=JOIN_STORE_TOKEN_TTL,
     ):
-        """소셜 로그인에 필요한 포트(회원저장소·인증저장소·인증조회·소셜 검증기·토큰 발급기)와 시간·TTL 정책값을 주입받아 보관한다."""
+        """소셜 로그인에 필요한 포트(회원저장소·인증저장소·인증조회·소셜 검증기·토큰 발급기·트랜잭션 경계)와 시간·TTL 정책값을 주입받아 보관한다."""
         self.member_repository = member_repository
         self.auth_repository = auth_repository
         self.auth_queries = auth_queries
         self.social_verifier = social_verifier
         self.token_issuer = token_issuer
+        self.unit_of_work = unit_of_work
         self.clock = clock
         self.token_id_factory = token_id_factory
         self.access_token_ttl = access_token_ttl
@@ -117,6 +120,7 @@ class SocialLoginUsecase:
         grant = grant_tokens(
             self.auth_repository,
             self.token_issuer,
+            self.unit_of_work,
             member.id,
             context,
             now=self.clock(),

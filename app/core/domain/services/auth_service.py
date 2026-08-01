@@ -12,9 +12,15 @@
 둘 다 사업 규칙이고 후자는 절차다. 그럼에도 도메인에 두는 이유는 **찾는 자리를 하나로 만들기
 위해서다**(은수 결정, 2026-07-29) — "가입 토큰 규칙 어디 있어?"에 도메인만 열면 답이 나오게.
 
-이 모듈은 포트(`AuthRepository`·`TokenIssuer`)를 부른다. 계약이 허용하는 방향이고
-(`domain.services → ports`, 의존성 역전), `savings_estimate_service` 에 전례가 있다.
+이 모듈은 포트(`AuthRepository`·`TokenIssuer`·`UnitOfWork`)를 부른다. 계약이 허용하는
+방향이고(`domain.services → ports`, 의존성 역전), `savings_estimate_service` 에 전례가 있다.
 인프라는 포트 뒤에 있으므로 여기서는 JWT 도 DB 도 모른다.
+
+**트랜잭션 경계를 아는 것도 층 위반이 아니다.** `UnitOfWork` 는 포트 하나이고, 이 모듈이
+아는 것은 "여기부터 여기까지가 한 덩어리"라는 의도뿐이다 — 그것이 SQL 트랜잭션인지는
+어댑터가 안다(`ports/unit_of_work.py`). 2026-08-02 전에는 그 경계가 어댑터에만 있어서
+"선행 토큰 폐기 + 새 행 INSERT" 라는 요구가 곧 "그 둘을 한 저장소 메서드(`issue`)에
+넣어라"가 됐고, **조율이 트랜잭션을 따라 어댑터로 내려가 있었다.**
 
 **판정 타입을 두지 않는 이유.** 한때 `SessionAllowed`/`NeedsStoreJoin` 이라는 중간 타입으로
 판정 결과를 실어 날랐다. 판정은 도메인, 실행은 응용이라 경계를 넘길 운반체가 필요했기 때문이다.
@@ -37,6 +43,7 @@ from app.core.ports.contracts.session import (
     TokenGrant,
 )
 from app.core.ports.repositories.auth_repository import AuthRepository
+from app.core.ports.unit_of_work import UnitOfWork
 from app.core.ports.external.auth_token import (
     AccessTokenClaims,
     JoinStoreTokenClaims,
@@ -101,27 +108,45 @@ REFRESH_TOKEN_TTL = timedelta(days=60)
 JOIN_STORE_TOKEN_TTL = timedelta(minutes=10)
 
 
-# 세션 토큰쌍을 만들고 refresh id 를 남긴다 — `grant_session` 의 내부 단계.
+# 세션 토큰쌍을 만들고 refresh 행을 남긴다 — `grant_session` 의 내부 단계.
 # 흐름: ①access/refresh 클레임 구성(now+TTL 로 만료 산정) ②TokenIssuer 포트로 각 토큰 서명
-#       ③refresh 토큰 id 를 AuthRepository 에 저장(이후 회전·폐기 검증의 근거) ④두 토큰 반환.
+#       ③선행 활성 토큰을 걷고 새 행을 남긴다(이후 회전·폐기 검증의 근거) ④두 토큰 반환.
 # now·token_id_factory·TTL 을 전부 인자로 받아 부작용(시간·랜덤)을 바깥에서 통제 →
-# 테스트에서 결정적으로 재현 가능. 인프라는 두 포트를 통해서만 닿는다(어댑터/JWT 라이브러리 모름).
+# 테스트에서 결정적으로 재현 가능. 인프라는 포트를 통해서만 닿는다(어댑터/JWT 라이브러리 모름).
 def _issue_session_token_pair(
     repository: AuthRepository,
     token_issuer: TokenIssuer,
+    unit_of_work: UnitOfWork,
     context: AuthMembershipContext,
     now: datetime,
     token_id_factory: Callable[[], UUID] | None = uuid4,
     access_token_ttl: timedelta = ACCESS_TOKEN_TTL,
     refresh_token_ttl: timedelta = REFRESH_TOKEN_TTL,
-    rotate_from: UUID | None = None,
 ) -> SessionTokens:
-    """access·refresh 토큰쌍을 발급하고 refresh id 를 저장한 뒤 돌려준다.
+    """access·refresh 토큰쌍을 발급하고 refresh 행을 남긴 뒤 돌려준다.
 
-    `rotate_from` 을 주면 그 refresh 토큰을 **폐기하며** 새 것으로 교체한다(재발급 경로).
-    새로 만드는 것과 교체하는 것을 가르는 이유는 재사용 탐지 때문이다 — 옛 토큰이 살아 있으면
-    탈취된 refresh 를 영원히 쓸 수 있다. 교체는 조건부 UPDATE 한 문장(원자적 CAS)이라
-    "조회 후 검사" 사이의 창이 없다.
+    **왜 여기서 트랜잭션을 여나.** "회원당 활성 토큰 1개"는 부분 유니크
+    `uq_refresh_tokens_active_member`(`WHERE revoked_at is null`)가 지는 DB 불변식이다.
+    그래서 선행 활성 토큰 폐기와 새 행 INSERT 가 같은 트랜잭션에 있어야 한다 — 갈리면
+    "폐기만 되고 새 토큰은 없는" 로그아웃이 남는다. 전에는 그 묶음이 원자
+    `AuthRepository.issue` 한 메서드였고, 트랜잭션 경계가 어댑터에만 있었기 때문에 조율까지
+    거기로 내려가 있었다. `UnitOfWork` 가 경계를 포트로 올리면서 조율이 제자리로 왔다.
+
+    발급 흐름(소셜 로그인·매장 합류·개발용 발급)이 이 함수를 나눠 쓴다. 각 usecase 가
+    자기 자리에서 `with uow:` 를 열면 그중 어느 하나만 빠뜨려도 두 문장이 조용히 다른
+    트랜잭션이 되므로, 여는 자리를 여기 하나로 둔다.
+
+    선행 토큰을 **걷는 술어가 `find_all(revoked_at=None)` 이다** — 그 필터 조합이 위 부분
+    유니크의 `WHERE` 절과 글자 그대로 같아 결과는 0 아니면 1이다(포트 docstring). 만료
+    여부는 안 본다: 만료된 활성 행도 그 인덱스 슬롯을 차지한다.
+
+    ⚠️ **읽기는 이 트랜잭션에 합류하지 않는다.** 저장소의 읽기 슬롯은 `write_tx` 가 아니라
+    `session_factory()` 를 직접 열고, 그것이 이 레포의 규약이다(`write_tx` docstring —
+    어느 헬퍼를 쓰는지가 곧 읽기/쓰기 구분이다). 그래서 `find_all` 과 아래 두 쓰기 사이에
+    창이 남는다: 그 사이 남이 활성 토큰을 만들면 `create` 가 부분 유니크에서 터진다.
+    **그 창은 이 판이 새로 연 것이 아니다** — 구 원자 `issue` 의 스윕 UPDATE 도 같은
+    경쟁에서 유니크 위반으로 끝났다. 지켜 주는 것은 그때나 지금이나 DB 제약이고, 이 블록이
+    새로 지키는 것은 "폐기만 커밋되고 새 행은 없는" 반쪽 상태가 없다는 것이다.
 
     만료 시각은 여기서 `now + ttl` 로 계산하지 않는다 — `RefreshToken.issue` 가 산정하고
     아래 클레임이 그 값을 **받아 쓴다**. 두 자리에서 각자 더하면 저장된 행과 서명된 토큰의
@@ -136,7 +161,7 @@ def _issue_session_token_pair(
         expires_at=now + access_token_ttl,
     )
     # 저장소는 스칼라가 아니라 엔티티를 받는다. `id` 를 밖에서 넣는 것은 이 레포에서
-    # 유일한 예외인데(다른 팩토리는 안에서 uuid7 을 만든다), 그 값이 아래 클레임의
+    # 예외인 자리인데(다른 팩토리는 안에서 uuid7 을 만든다), 그 값이 아래 클레임의
     # `jti` 로 나가 저장된 행과 같아야 하기 때문이다 — 엔티티 docstring 이 근거다.
     token = RefreshToken.issue(
         id=token_id_factory(),
@@ -149,10 +174,13 @@ def _issue_session_token_pair(
         member_id=token.member_id,
         expires_at=token.expires_at,
     )
-    if rotate_from is None:
-        repository.issue(token)
-    else:
-        repository.rotate(rotate_from, token)
+    with unit_of_work:
+        for prior in repository.find_all(member_id=context.member.id, revoked_at=None):
+            # 폐기 판정은 엔티티가 진다 — 여기서 `revoked_at` 을 대입하면 U 의 통짜
+            # UPDATE 가 그 값을 그대로 굳힌다. `revoke` 는 조용히 멱등이라, 필터와 이 락
+            # 사이에서 남이 먼저 폐기했어도 새 로그인을 막지 않는다.
+            repository.update(prior.id, lambda entity: entity.revoke(now=now))
+        repository.create(token)
     return SessionTokens(
         access_token=token_issuer.issue_access_token(access_claims),
         refresh_token=token_issuer.issue_refresh_token(refresh_claims),
@@ -172,31 +200,38 @@ def _issue_session_token_pair(
 def grant_session(
     repository: AuthRepository,
     token_issuer: TokenIssuer,
+    unit_of_work: UnitOfWork,
     context: AuthMembershipContext | None,
     *,
     now: datetime,
-    rotate_from: UUID | None = None,
     token_id_factory: Callable[[], UUID] | None = uuid4,
     access_token_ttl: timedelta = ACCESS_TOKEN_TTL,
     refresh_token_ttl: timedelta = REFRESH_TOKEN_TTL,
 ) -> SessionTokens:
-    """세션 토큰쌍을 발급한다. 매장 소속이 없으면 예외 — 이 경로는 소속을 전제한다."""
+    """세션 토큰쌍을 발급한다. 매장 소속이 없으면 예외 — 이 경로는 소속을 전제한다.
+
+    ⚠️ **트랜잭션을 이미 연 채로 부르지 마라.** 안에서 `UnitOfWork` 를 열고, 그 포트는
+    중첩을 `RuntimeError` 로 거절한다(`ports/unit_of_work.py`). 호출부를 세는 명령:
+    `grep -rn "grant_session(" app --include=*.py`
+    — 그 출력의 호출부가 `with …unit_of_work:` 안에 있으면 그 자리가 즉시 터진다.
+    """
     allowed = ensure_session_context_allowed(context)
     return _issue_session_token_pair(
         repository,
         token_issuer,
+        unit_of_work,
         allowed,
         now,
         token_id_factory,
         access_token_ttl,
         refresh_token_ttl,
-        rotate_from=rotate_from,
     )
 
 
 def grant_tokens(
     repository: AuthRepository,
     token_issuer: TokenIssuer,
+    unit_of_work: UnitOfWork,
     member_id: UUID,
     context: AuthMembershipContext | None,
     *,
@@ -221,6 +256,7 @@ def grant_tokens(
     return grant_session(
         repository,
         token_issuer,
+        unit_of_work,
         context,
         now=now,
         token_id_factory=token_id_factory,

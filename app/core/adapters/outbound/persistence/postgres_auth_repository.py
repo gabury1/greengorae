@@ -1,9 +1,8 @@
 from collections.abc import Callable
-from typing import Optional, cast
+from typing import Optional
 from uuid import UUID
 
 from sqlalchemy import (
-    CursorResult,
     insert,
     select,
     update,
@@ -20,6 +19,7 @@ from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.ports.repositories.auth_repository import (
     AuthMembershipContext,
 )
+from app.core.ports.repositories.store_scope import UNSET, Unset
 
 
 class PostgresAuthRepository:
@@ -34,10 +34,12 @@ class PostgresAuthRepository:
     `auth_membership_context`로 올라갔다.
 
     슬롯:
-    - 원자 `issue` / `rotate` — 발급·회전. 둘 다 "선행 행 폐기 UPDATE + 새 행 INSERT"
-      가 한 트랜잭션이다(포트 docstring 의 근거).
-    - R `find` · U `update` — 조회·폐기. 폐기는 `revoke_refresh_token` 이 U 로 내려온
-      것이다.
+    - C `create` — 새 토큰 행 INSERT. 구 원자 `issue`/`rotate` 가 공유하던
+      `_insert_refresh_token` 이 슬롯 이름을 얻은 것이다.
+    - R `find` · `find_all` — 단건 조회 · 회원 축 목록. 후자의 `revoked_at=None` 필터가
+      구 `issue` 의 선행 폐기 술어를 대신한다.
+    - U `update` — 폐기 전이. `revoke_refresh_token` 이 U 로 내려온 자리이고, 이제
+      회전의 CAS 도 여기 락에 얹혀 있다(포트 docstring).
     - `ensure_dev_membership_context` — dev 전용 시드 경로. 실제 구현(`dev_seed`
       모듈의 함수)은 이 저장소가 import하지 않는다 — container가 생성자로
       주입한 `dev_seed_fn` 콜러블을 호출만 한다. 이 저장소는 `dev_seed`가 무엇인지
@@ -51,10 +53,11 @@ class PostgresAuthRepository:
     쓰는지가 곧 그 메서드의 읽기/쓰기 구분이다.
 
     ⚠️ **`refresh_tokens` 의 시각 두 컬럼은 앱 시계다**(clock 규약 §4 판정 (a)(b)(c)
-    전부 통과). `created_at` 은 엔티티가 들고 온 발급 시각을 그대로 넣고, `revoked_at`
-    은 세 쓰기 경로가 전부 앱 시계 값을 쓴다(`issue`/`rotate` 의 선행 폐기 =
-    새 토큰의 `created_at`, U = `mutate` 가 엔티티에 박은 값). 하나라도 `func.now()`
-    로 되돌리면 한 컬럼이 두 시계로 갈린다((c) 위반). 쓰기 경로 목록의 정본은
+    전부 통과). `created_at` 은 C 가 엔티티의 발급 시각을 그대로 넣고, `revoked_at` 은
+    U 가 `mutate` 로 엔티티에 박힌 값을 되쓴다. 2026-08-02 전환으로 그 쓰기 자리가
+    **둘로 줄었다** — 구 `issue`/`rotate` 의 선행 폐기 `.values(revoked_at=…)` 가 사라지고
+    엔티티 전이가 그 자리를 받았다. `func.now()` 로 되돌리면 한 컬럼이 두 시계로 갈린다
+    ((c) 위반). 쓰기 경로 목록의 정본은
     `tests/unit/test_clock_injection_convention.py` 의 `_TIMESTAMP_WRITERS` 다.
     """
 
@@ -84,36 +87,6 @@ class PostgresAuthRepository:
         """
         return RefreshToken(**row)
 
-    @staticmethod
-    def _insert_refresh_token(session: Session, token: RefreshToken) -> None:
-        """새 토큰 행 INSERT — `issue` 와 `rotate` 가 공유하는 **한 문장**.
-
-        두 원자가 각자 INSERT 를 적으면 계약이 두 벌이 되고, 무엇보다 컬럼 드리프트
-        래칫이 그것을 못 잰다: `_sole_values_call_keys` 는 "슬롯 하나 = `.values()`
-        하나"를 전제하는데 `issue`/`rotate` 는 각각 폐기 UPDATE 의 `.values()` 를 이미
-        하나씩 갖고 있다. INSERT 를 여기 한 자리로 모아야 그 등록부
-        (`_ATOMIC_CREATE_SLOTS`)에 올릴 수 있다. **"위반 0"과 "검사기가 안 봄"은 다르다.**
-
-        `.values()` 는 `refresh_tokens` 의 다섯 컬럼을 **전부** 적는다 — DB 가 정하는
-        컬럼이 없다는 뜻이다. `created_at` 은 `server_default now()` 가 붙어 있지만
-        여기서 앱 시계 값을 명시하므로 그 기본값에 닿지 않는다(clock 규약 §4: 이 컬럼은
-        (a) `now()` 와 직접 비교되지 않고 (b) 정렬·커서에 안 얹히며 (c) 다른 쓰기 경로도
-        전부 앱 시계다 — 읽는 소비자를 찾지 못했다. 세는 명령:
-        `grep -rn "refresh_tokens" --include=*.py app | grep -i created_at`).
-        ⚠️ `server_default` 자체는 지우지 마라 — 그 컬럼은 NOT NULL 이고, 이 문장 밖에서
-        행을 넣는 경로(psql·수동 시드)가 생기면 그때 필요하다.
-        """
-        tokens = RefreshTokenRow.__table__
-        session.execute(
-            insert(tokens).values(
-                id=token.id,
-                member_id=token.member_id,
-                expires_at=token.expires_at,
-                revoked_at=token.revoked_at,
-                created_at=token.created_at,
-            )
-        )
-
     def ensure_dev_membership_context(self) -> AuthMembershipContext:
         """DEVELOPMENT TEST ONLY. Remove this dev seed path before production deployment.
 
@@ -136,63 +109,44 @@ class PostgresAuthRepository:
         return self._dev_seed_fn(self.session_factory)
 
     # ------------------------------------------------------------------ #
-    # 원자                                                                 #
+    # C                                                                    #
     # ------------------------------------------------------------------ #
 
-    def issue(self, token: RefreshToken) -> None:
-        with write_tx(self.session_factory) as session:
-            # D-auth 판정(잔류·원자성): "회원당 활성 refresh token은 1개" 불변식을
-            # 지키려면 기존 활성 토큰 폐기와 새 토큰 INSERT가 한 트랜잭션 안에서
-            # 함께 일어나야 한다. 이 결정을 도메인으로 올려 "폐기 호출 → 생성 호출"
-            # 두 번의 저장소 왕복으로 쪼개면, 그 사이 창(window)에 동시 로그인 요청이
-            # 끼어들어 활성 토큰이 2개가 될 수 있다(TOCTOU). 세션 하나 = 트랜잭션
-            # 하나인 이 메서드 경계 안에서만 원자적으로 보장된다.
-            #
-            # 폐기 시각은 **새 토큰의 발급 시각**이다(앱 시계). 전에는 `func.now()`
-            # 였는데, U 슬롯이 `revoked_at` 에 엔티티 값(= usecase 의 `self.clock()`)을
-            # 쓰게 되면서 한 컬럼이 두 시계로 갈리게 됐다 — clock 규약 §4 판정 (c) 가
-            # 막는 그 상태다. 그래서 세 쓰기 경로를 앱 시계로 모았다.
-            tokens = RefreshTokenRow.__table__
-            session.execute(
-                update(tokens)
-                .where(
-                    tokens.c.member_id == token.member_id,
-                    tokens.c.revoked_at.is_(None),
-                )
-                .values(revoked_at=token.created_at)
-            )
-            self._insert_refresh_token(session, token)
+    def create(self, token: RefreshToken) -> RefreshToken:
+        """새 토큰 행 INSERT + RETURNING → 그 행으로 재구성.
 
-    def rotate(self, old_id: UUID, new_token: RefreshToken) -> None:
+        구 원자 `issue`/`rotate` 가 공유하던 `_insert_refresh_token` 이 슬롯 이름을 얻은
+        자리다. **선행 폐기 UPDATE 가 여기 없다** — 그 판정은 엔티티 전이가 지고
+        (`RefreshToken.revoke` / `.revoke_for_rotation`), 폐기와 이 INSERT 를 한 트랜잭션에
+        두는 것은 `UnitOfWork` 가 진다(포트 docstring 의 조립 그림).
+
+        `.values()` 는 `refresh_tokens` 의 컬럼을 **전부** 적는다 — DB 가 정하는 컬럼이
+        없다는 뜻이다. `created_at` 은 `server_default now()` 가 붙어 있지만 여기서 앱 시계
+        값을 명시하므로 그 기본값에 닿지 않는다(clock 규약 §4: 이 컬럼은 (a) `now()` 와 직접
+        비교되지 않고 (b) 정렬·커서에 안 얹히며 (c) 다른 쓰기 경로도 앱 시계다 — 읽는
+        소비자를 찾지 못했다. 세는 명령:
+        `grep -rn "refresh_tokens" --include=*.py app | grep -i created_at`).
+        ⚠️ `server_default` 자체는 지우지 마라 — 그 컬럼은 NOT NULL 이고, 이 문장 밖에서
+        행을 넣는 경로(psql·수동 시드)가 생기면 그때 필요하다.
+        """
         tokens = RefreshTokenRow.__table__
         with write_tx(self.session_factory) as session:
-            result = cast(
-                CursorResult,
+            row = (
                 session.execute(
-                    update(tokens)
-                    .where(
-                        tokens.c.id == old_id,
-                        tokens.c.revoked_at.is_(None),
+                    insert(tokens)
+                    .values(
+                        id=token.id,
+                        member_id=token.member_id,
+                        expires_at=token.expires_at,
+                        revoked_at=token.revoked_at,
+                        created_at=token.created_at,
                     )
-                    .values(revoked_at=new_token.created_at)
-                ),
+                    .returning(*tokens.c)
+                )
+                .mappings()
+                .one()
             )
-            if result.rowcount != 1:
-                # D-device(D29) 대상 검토: AuthErrorCode는 채널 이름이 아니라 auth 바운디드
-                # 컨텍스트 소유 코드다(domain.services.auth_service·application.auth.*가 이미
-                # 같은 카탈로그를 도메인/애플리케이션 레이어에서 직접 쓴다) — DashboardErrorCode·
-                # MobileErrorCode 같은 채널 어휘가 아니므로 이 자리는 대상에서 제외한다.
-                #
-                # D-auth 판정(잔류·원자성): `WHERE id = old_id AND revoked_at IS NULL`
-                # 조건부 UPDATE + rowcount 검사는 토큰 재사용(탈취된 토큰의 재-rotate 시도)을
-                # 잡는 원자적 CAS(compare-and-swap)다. "먼저 조회해서 폐기 여부를 판정한 뒤
-                # UPDATE"로 도메인에 옮기면 조회와 갱신 사이에 경쟁 조건이 생겨, 정확히 이
-                # 코드가 막으려는 재사용 공격 창이 다시 열린다.
-                #
-                # 여기서 예외를 내면 아래 INSERT 는 발행되지 않고 `write_tx` 가 커밋 없이
-                # 끝나 롤백된다 — 실패한 회전의 새 행이 남으면 안 된다.
-                raise AppException(AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED)
-            self._insert_refresh_token(session, new_token)
+        return self._refresh_token(row)
 
     # ------------------------------------------------------------------ #
     # R                                                                    #
@@ -211,6 +165,29 @@ class PostgresAuthRepository:
         if row is None:
             return None
         return self._refresh_token(row)
+
+    def find_all(
+        self,
+        *,
+        member_id: UUID,
+        revoked_at: None | Unset = UNSET,
+    ) -> list[RefreshToken]:
+        # 3어휘 규약(`store_scope.py`): `UNSET` = 술어 없음, `None` = `IS NULL`.
+        # 경계는 `member_id` 다 — 이 테이블에 매장 컬럼이 없다(포트 docstring).
+        tokens = RefreshTokenRow.__table__
+        statement = select(tokens).where(tokens.c.member_id == member_id)
+        if revoked_at is None:
+            # `uq_refresh_tokens_active_member` 의 `WHERE` 절과 **글자 그대로 같은** 술어다.
+            # 그래서 이 조합의 결과는 0 아니면 1이고, 그 사실은 이 코드가 아니라 그 인덱스가
+            # 진다. 만료 술어는 일부러 안 건다 — 만료된 활성 행도 그 부분 유니크 슬롯을
+            # 차지하므로 발급 경로가 걷어야 한다(포트 docstring).
+            statement = statement.where(tokens.c.revoked_at.is_(None))
+        # 정렬은 발급 순서다. 부분 유니크 조합에서는 행이 최대 하나라 무의미하지만,
+        # 필터를 안 건 호출(`revoked_at=UNSET`)에서 순서가 DB 임의값이 되지 않게 못박는다.
+        statement = statement.order_by(tokens.c.created_at, tokens.c.id)
+        with self.session_factory() as session:
+            rows = session.execute(statement).mappings().all()
+        return [self._refresh_token(row) for row in rows]
 
     # ------------------------------------------------------------------ #
     # U                                                                    #
@@ -234,6 +211,12 @@ class PostgresAuthRepository:
             #     동시 폐기 두 요청이 직렬화되고, 뒤에 온 쪽은 여기서 `revoked_at` 이
             #     이미 채워진 엔티티를 복원하므로 `RefreshToken.revoke()` 의
             #     `if self.revoked_at is None` 이 no-op 이 된다 → 최초 시각이 보존된다.
+            #     같은 락이 회전의 CAS 도 대신 진다: 구 `rotate` 의
+            #     `WHERE id AND revoked_at IS NULL` + rowcount 검사가 주던 "판정과 폐기
+            #     사이에 창이 없다"를, 잠근 **뒤** 최신 커밋본으로 복원하는 이 순서가 준다
+            #     (READ COMMITTED 에서 `FOR UPDATE` 는 락을 얻은 뒤 다시 읽는다). 그래서
+            #     경쟁하는 회전 둘 중 나중 것은 폐기된 엔티티를 보고 `revoke_for_rotation`
+            #     이 거절한다.
             #     ⚠️ 남은 창은 콜백이다(포트 docstring "좁혔다" 절). DB 에 CHECK 도
             #     트리거도 없다 — 확인하고 감수한 사실이다.
             entity = self._refresh_token(locked)

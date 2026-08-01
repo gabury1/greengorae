@@ -18,6 +18,7 @@ from app.core.ports.repositories.auth_repository import (
 from app.core.ports.queries.auth_queries import AuthQueries
 from app.core.ports.repositories.member_repository import MemberRepository
 from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository
+from app.core.ports.repositories.store_scope import UNSET, Unset
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.member import Member
 from app.core.domain.models.member.store_invitation import StoreInvitation
@@ -218,15 +219,29 @@ class FakeMemberRepository:
 
 
 class FakeStoreInvitationRepository:
-    """`StoreInvitationRepository` 의 구조적 구현 — CRUD 슬롯 없이 원자 셋뿐이다."""
+    """`StoreInvitationRepository` 의 구조적 구현 — 2026-08-02 정본 슬롯(C·R 둘·U).
 
-    def issue(self, invitation: StoreInvitation) -> None:
+    구 원자(`issue`·`revoke`·`redeem`)가 걷힌 자리다(fc67b84 포트 커밋). 이 더블은 포트가
+    무엇을 요구하는지만 고정한다 — 조립(열린 초대 폐기 후 발급 등)은 서비스가 진다.
+    """
+
+    def create(self, invitation: StoreInvitation) -> StoreInvitation:
+        return invitation
+
+    def find_by(self, *, code_hash: str) -> StoreInvitation | None:
         return None
 
-    def revoke(self, *, store_id: UUID, invite_role: StoreRole) -> int:
-        return 0
+    def find_all(
+        self,
+        *,
+        store_id: UUID,
+        invite_role: StoreRole | Unset = UNSET,
+        used_at: None | Unset = UNSET,
+        revoked_at: None | Unset = UNSET,
+    ) -> list[StoreInvitation]:
+        return []
 
-    def redeem(self, *, code: str, member_id: UUID, now: datetime) -> AuthMembershipContext:
+    def update(self, invitation_id: UUID, mutate) -> StoreInvitation:
         raise NotImplementedError
 
 
@@ -249,14 +264,20 @@ class FakeAuthRepository:
 
     # 정본 슬롯은 엔티티(`RefreshToken`)를 주고받는다 — 읽기 모델 `AuthRefreshToken`
     # 이 아니다(포트 docstring "정본은 `RefreshToken` 엔티티다").
-    def issue(self, token: RefreshToken) -> None:
-        return None
-
-    def rotate(self, old_id: UUID, new_token: RefreshToken) -> None:
-        return None
+    # 2026-08-02: 원자 `issue`/`rotate` 가 C(`create`) + R(`find_all`) + U(`update`) 로 접혔다.
+    def create(self, token: RefreshToken) -> RefreshToken:
+        return token
 
     def find(self, token_id: UUID) -> RefreshToken | None:
         return None
+
+    def find_all(
+        self,
+        *,
+        member_id: UUID,
+        revoked_at: None | Unset = UNSET,
+    ) -> list[RefreshToken]:
+        return []
 
     def update(self, token_id: UUID, mutate: Callable[[RefreshToken], None]) -> RefreshToken:
         raise NotImplementedError

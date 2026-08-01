@@ -143,11 +143,13 @@ _SUMMARY_VOCAB = re.compile(
 _MEASURED_SUMMARIES: dict[tuple[str, str], str] = {
     (
         "app/core/ports/repositories/store_repository.py",
-        "`get_store_schedule`(관용 파싱). 둘 다 `StoreQueries` 에 있다 — 후자는 **관용 파싱이",
+        "**`find_by` 는 안 연다 — 걸 자연키가 없다.** 실 DB 인덱스가 `pk_stores (id)` 하나뿐이다",
     ): (
-        "위 `store_exists` 명령의 출력 요약이 아니다 — 바로 위에서 끝난 문단과 별개로 "
-        "'조회 갈래로 함께 간 슬롯이 왜 거기 있나'를 적는 새 문단이고, 그 둘은 이 포트 "
-        "docstring 이 바로 앞에서 이름으로 열거한다. 2026-08-01 재측정."
+        "위 `store_exists` 명령의 출력 요약이 아니다 — 그 grep 은 존재 판정 **호출부**를 "
+        "세고, 이 줄은 `stores` 의 **인덱스**를 말한다. 근거도 grep 이 아니라 그 다음 줄이 "
+        "밝히는 `pg_indexes` 실측이다(psql 은 `_COUNTING_PROGRAMS` 밖이라 이 래칫이 "
+        "그 명령을 돌려 주지 않는다 — 그래서 사람이 서명한다). 2026-08-02 재측정: "
+        "`select indexname from pg_indexes where tablename = 'stores'` → pk_stores 한 줄."
     ),
 }
 
@@ -385,13 +387,14 @@ _COMMAND_CENSUS: dict[str, int] = {
     "app/core/adapters/outbound/persistence/sqlalchemy_unit_of_work.py": 1,
     "app/core/adapters/outbound/persistence/write_tx.py": 1,
     "app/core/domain/models/auth/read_models.py": 1,
+    "app/core/domain/services/auth_service.py": 1,
     "app/core/domain/models/device/aircon.py": 1,
     "app/core/domain/models/store/store.py": 2,
     "app/core/ports/queries/store_queries.py": 1,
     # 2026-08-02 원자 `decommission` → 정본 D `delete` 전환이 들여왔다. 이 레포에서
     # D 슬롯의 첫 점유자라 "어디가 D 를 열었나" 를 소스에서 다시 재는 명령이다.
     "app/core/ports/repositories/aircon_repository.py": 1,
-    "app/core/ports/repositories/auth_repository.py": 2,
+    "app/core/ports/repositories/auth_repository.py": 3,
     "app/core/ports/repositories/control_policy_repository.py": 1,
     "app/core/ports/repositories/device_command_repository.py": 1,
     "app/core/ports/repositories/feedback_repository.py": 1,

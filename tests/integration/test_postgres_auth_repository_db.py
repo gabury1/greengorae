@@ -10,8 +10,18 @@
   · 락 행동      스레드 2 + 배리어 + 콜백 체류로 lost update 재현
   · 컬럼 드리프트 `tests/unit/test_orm_conventions.py` 의 AST 래칫이 진다(여기 아님)
   · 폐기 토큰 반환 계약 — 재사용 탐지가 매달려 있다
-  · `issue`/`rotate` 의 원자성과 CAS — 실패한 회전의 새 행이 남으면 안 된다
+  · 발급·회전 **조립**의 원자성 — 실패한 회전의 새 행이 남으면 안 된다
   · `revoked_at`/`created_at` 이 **앱 시계**(엔티티 값)로 저장되는지 (clock 규약 §4)
+
+**2026-08-02: 원자 `issue`·`rotate` 가 걷혔다.** 그 둘이 하던 일은 이제 조립이다 —
+`UnitOfWork` 블록 안에서 `find_all`(활성 필터) → `update`(엔티티 폐기 전이) → `create`.
+그래서 이 파일의 "원자" 절도 **조립을 그대로 돌리는** 헬퍼(`_issue` · `_rotate`)로 바뀌었다.
+그 헬퍼는 프로덕션 호출부(`domain/services/auth_service._issue_session_token_pair` ·
+`application/auth/refresh_token_usecase`)와 같은 순서를 적는다 — 실 DB 가 필요한 것은
+**락과 술어와 제약**이고, 그 위의 배선은 usecase 단위 테스트가 잰다.
+
+⚠️ 조립을 여기서 다시 적는 대가가 있다: 프로덕션 순서가 바뀌어도 이 파일은 안 빨개진다.
+그 어긋남을 잡는 것은 `tests/unit/test_auth_usecases.py` 의 `*_in_transaction` 어서션이다.
 
 로컬 Postgres(compose)가 떠 있을 때만 실행 — 없으면 skip.
 가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
@@ -30,6 +40,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.common.error import AppException, AuthErrorCode
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
+from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
 from app.core.domain.models.auth.refresh_token import RefreshToken
 
 from tests.integration.conftest import DB_URL, make_integration_engine
@@ -67,6 +78,40 @@ def engine():
 @pytest.fixture()
 def repo(engine) -> PostgresAuthRepository:
     return PostgresAuthRepository(sessionmaker(engine))
+
+
+@pytest.fixture()
+def uow(engine) -> SqlAlchemyUnitOfWork:
+    # 실물 경계다 — 가짜를 쓰면 "합류한다"(`write_tx` 의 `ContextVar`)가 안 재진다.
+    # 저장소와 **같은 엔진**이어야 같은 트랜잭션이 된다.
+    return SqlAlchemyUnitOfWork(sessionmaker(engine))
+
+
+def _issue(repo: PostgresAuthRepository, uow: SqlAlchemyUnitOfWork, token: RefreshToken) -> None:
+    """구 원자 `issue` 와 같은 결과를 내는 **조립** — 프로덕션(`auth_service`)과 같은 순서.
+
+    선행 활성 토큰을 걷을 때 만료 여부를 안 본다: 만료된 활성 행도 부분 유니크
+    `uq_refresh_tokens_active_member` 의 슬롯을 차지하므로 걷지 않으면 INSERT 가 터진다.
+    """
+    with uow:
+        for prior in repo.find_all(member_id=token.member_id, revoked_at=None):
+            repo.update(prior.id, lambda entity: entity.revoke(now=token.created_at))
+        repo.create(token)
+
+
+def _rotate(
+    repo: PostgresAuthRepository,
+    uow: SqlAlchemyUnitOfWork,
+    old_id: UUID,
+    new_token: RefreshToken,
+) -> None:
+    """구 원자 `rotate` 와 같은 결과를 내는 **조립** — 프로덕션(`refresh_token_usecase`)과 같은 순서.
+
+    CAS 는 U 슬롯의 `FOR UPDATE` + `RefreshToken.revoke_for_rotation` 이 진다.
+    """
+    with uow:
+        repo.update(old_id, lambda entity: entity.revoke_for_rotation(now=new_token.created_at))
+        repo.create(new_token)
 
 
 def _seed_members(engine) -> None:
@@ -121,12 +166,12 @@ def _token(token_id: UUID, *, member_id: UUID = MEMBER_ID, now: datetime | None 
 
 
 # ---------------------------------------------------------------------------
-# 원자 issue
+# C create + 발급 조립
 # ---------------------------------------------------------------------------
 
 
-def test_issue_stores_every_entity_field_including_the_app_clock_timestamps(engine, repo):
-    """엔티티가 들고 온 다섯 값이 그대로 행이 된다 — 시각 둘도 **앱 시계**다.
+def test_create_stores_every_entity_field_including_the_app_clock_timestamps(engine, repo):
+    """엔티티가 들고 온 값이 그대로 행이 된다 — 시각 둘도 **앱 시계**다.
 
     `created_at` 에 `server_default now()` 가 붙어 있어 "안 넣어도 채워진다"가 성립하는
     자리라, 값을 안 재면 어댑터가 그 컬럼을 `.values()` 에서 빼도 초록이 된다
@@ -135,7 +180,7 @@ def test_issue_stores_every_entity_field_including_the_app_clock_timestamps(engi
     now = _now() - timedelta(hours=3)
     token = _token(TOKEN_A, now=now)
 
-    assert repo.issue(token) is None
+    created = repo.create(token)
 
     row = _row(engine, TOKEN_A)
     assert row is not None
@@ -143,15 +188,31 @@ def test_issue_stores_every_entity_field_including_the_app_clock_timestamps(engi
     assert row["expires_at"] == now + TTL
     assert row["revoked_at"] is None
     assert row["created_at"] == now, "created_at 이 DB 시계로 찍혔다 — 엔티티 값이 버려졌다"
+    # 반환은 RETURNING 행으로 재구성한 엔티티다(정본 C 규칙).
+    assert created == RefreshToken(**row)
 
 
-def test_issue_revokes_the_members_active_token_in_the_same_transaction(engine, repo):
+def test_create_rejects_a_second_active_token_for_the_same_member(engine, repo):
+    """부분 유니크가 **실재한다** — 그래서 발급 조립이 선행 토큰을 먼저 걷어야 한다.
+
+    이 제약이 없으면 "걷기를 빠뜨렸다"가 조용한 데이터 상태(활성 토큰 둘)로 남는다.
+    포트 `create` docstring 의 Raises 절이 가리키는 자리이기도 하다.
+    """
+    repo.create(_token(TOKEN_A))
+
+    with pytest.raises(Exception):
+        repo.create(_token(TOKEN_B))
+
+    assert len(_rows_of(engine, MEMBER_ID)) == 1
+
+
+def test_issue_assembly_revokes_the_members_active_token_in_the_same_transaction(engine, repo, uow):
     """ "회원당 활성 토큰 1개" — 부분 유니크가 실재하므로 두 문장이 갈리면 터진다."""
     first_now = _now() - timedelta(days=1)
     second_now = _now()
-    repo.issue(_token(TOKEN_A, now=first_now))
+    _issue(repo, uow, _token(TOKEN_A, now=first_now))
 
-    repo.issue(_token(TOKEN_B, now=second_now))
+    _issue(repo, uow, _token(TOKEN_B, now=second_now))
 
     rows = {row["id"]: row for row in _rows_of(engine, MEMBER_ID)}
     assert set(rows) == {TOKEN_A, TOKEN_B}
@@ -162,29 +223,67 @@ def test_issue_revokes_the_members_active_token_in_the_same_transaction(engine, 
     assert rows[TOKEN_B]["revoked_at"] is None
 
 
-def test_issue_does_not_touch_another_members_active_token(engine, repo):
-    """폐기 술어는 `member_id` 로 좁혀져 있다 — 남의 세션을 끊으면 안 된다."""
-    repo.issue(_token(TOKEN_A, member_id=OTHER_MEMBER_ID))
+def test_issue_assembly_does_not_touch_another_members_active_token(engine, repo, uow):
+    """걷는 축은 `member_id` 다 — 남의 세션을 끊으면 안 된다."""
+    _issue(repo, uow, _token(TOKEN_A, member_id=OTHER_MEMBER_ID))
 
-    repo.issue(_token(TOKEN_B, member_id=MEMBER_ID))
+    _issue(repo, uow, _token(TOKEN_B, member_id=MEMBER_ID))
 
     assert _row(engine, TOKEN_A)["revoked_at"] is None
 
 
-def test_issue_is_a_single_transaction_so_a_failed_insert_leaves_no_revocation(engine, repo):
+def test_issue_assembly_is_one_transaction_so_a_failed_insert_leaves_no_revocation(engine, repo, uow):
     """INSERT 가 터지면 선행 폐기도 롤백된다 — 갈리면 "폐기만 되고 새 토큰은 없는" 로그아웃이다.
 
-    같은 id 를 두 번 넣어 PK 위반을 만든다. 두 문장이 다른 트랜잭션이었다면 첫 토큰은
-    폐기된 채로 남고 회원은 세션을 잃는다.
+    같은 id 를 두 번 발급해 PK 위반을 만든다. `UnitOfWork` 가 없었다면(저장소마다 자기
+    트랜잭션) 첫 토큰은 폐기된 채로 남고 회원은 세션을 잃는다 — 이 테스트가 재는 것은
+    `write_tx` 가 주변 세션에 **합류**해서 커밋을 안 한다는 그 계약이다.
     """
-    repo.issue(_token(TOKEN_A))
+    _issue(repo, uow, _token(TOKEN_A))
     before = _row(engine, TOKEN_A)
 
     with pytest.raises(Exception):
         # TOKEN_A 를 다시 발급 → 선행 폐기 UPDATE 는 성공하지만 INSERT 가 PK 위반.
-        repo.issue(_token(TOKEN_A))
+        _issue(repo, uow, _token(TOKEN_A))
 
     assert _row(engine, TOKEN_A) == before, "INSERT 실패인데 선행 폐기가 커밋됐다"
+
+
+def test_issue_assembly_leaves_revoked_rows_alone(engine, repo, uow):
+    """폐기는 삭제가 아니라 상태 전이다 — 걷기 필터가 `revoked_at IS NULL` 이어야 한다.
+
+    필터가 빠지면 최초 폐기 시각이 새 로그인마다 덮여 감사 로그의 근거가 무너진다.
+    """
+    first_now = _now() - timedelta(days=2)
+    second_now = _now() - timedelta(days=1)
+    _issue(repo, uow, _token(TOKEN_A, now=first_now))
+    _issue(repo, uow, _token(TOKEN_B, now=second_now))
+
+    _issue(repo, uow, _token(TOKEN_C, now=_now()))
+
+    assert _row(engine, TOKEN_A)["revoked_at"] == second_now, "이미 폐기된 행의 최초 시각이 덮였다"
+
+
+# ---------------------------------------------------------------------------
+# R find_all — 3어휘 필터
+# ---------------------------------------------------------------------------
+
+
+def test_find_all_without_the_filter_returns_revoked_rows_too(engine, repo, uow):
+    """`UNSET` 은 술어를 안 건다 — `None`(IS NULL)과 뜻이 다르다."""
+    _issue(repo, uow, _token(TOKEN_A, now=_now() - timedelta(days=1)))
+    _issue(repo, uow, _token(TOKEN_B))
+
+    assert [token.id for token in repo.find_all(member_id=MEMBER_ID)] == [TOKEN_A, TOKEN_B]
+    assert [token.id for token in repo.find_all(member_id=MEMBER_ID, revoked_at=None)] == [TOKEN_B]
+
+
+def test_find_all_is_bounded_by_the_member(engine, repo, uow):
+    """경계가 `member_id` 다 — 빠지면 남의 토큰이 섞여 걷힌다."""
+    _issue(repo, uow, _token(TOKEN_A, member_id=OTHER_MEMBER_ID))
+    _issue(repo, uow, _token(TOKEN_B, member_id=MEMBER_ID))
+
+    assert [token.id for token in repo.find_all(member_id=MEMBER_ID)] == [TOKEN_B]
 
 
 # ---------------------------------------------------------------------------
@@ -194,7 +293,7 @@ def test_issue_is_a_single_transaction_so_a_failed_insert_leaves_no_revocation(e
 
 def test_find_returns_the_stored_row_as_an_entity(engine, repo):
     now = _now()
-    repo.issue(_token(TOKEN_A, now=now))
+    repo.create(_token(TOKEN_A, now=now))
 
     found = repo.find(TOKEN_A)
 
@@ -207,7 +306,7 @@ def test_find_returns_the_stored_row_as_an_entity(engine, repo):
     )
 
 
-def test_find_returns_revoked_tokens_too_because_reuse_detection_depends_on_it(engine, repo):
+def test_find_returns_revoked_tokens_too_because_reuse_detection_depends_on_it(engine, repo, uow):
     """⚠️ 계약이다. 여기에 `revoked_at IS NULL` 술어가 붙으면 재사용 탐지가 죽는다.
 
     `RefreshTokenUsecase` 는 폐기된 행을 **읽어야** `auth_token_reuse` security 로그를
@@ -216,8 +315,8 @@ def test_find_returns_revoked_tokens_too_because_reuse_detection_depends_on_it(e
     테스트는 401 둘을 구별하지 못하므로 여기서 저장소 계약으로 못박는다.
     """
     now = _now()
-    repo.issue(_token(TOKEN_A, now=now))
-    repo.issue(_token(TOKEN_B))  # TOKEN_A 가 폐기된다
+    _issue(repo, uow, _token(TOKEN_A, now=now))
+    _issue(repo, uow, _token(TOKEN_B))  # TOKEN_A 가 폐기된다
 
     found = repo.find(TOKEN_A)
 
@@ -231,55 +330,74 @@ def test_find_returns_none_only_when_the_row_is_absent(repo):
 
 
 # ---------------------------------------------------------------------------
-# 원자 rotate (CAS)
+# 회전 조립 — 구 원자 `rotate` 의 CAS 가 U 의 락 + 엔티티 전이로 갈린 자리
 # ---------------------------------------------------------------------------
 
 
-def test_rotate_revokes_the_named_row_and_inserts_the_next(engine, repo):
-    repo.issue(_token(TOKEN_A))
+def test_rotate_assembly_revokes_the_named_row_and_inserts_the_next(engine, repo, uow):
+    _issue(repo, uow, _token(TOKEN_A))
     rotate_now = _now()
 
-    assert repo.rotate(TOKEN_A, _token(TOKEN_B, now=rotate_now)) is None
+    _rotate(repo, uow, TOKEN_A, _token(TOKEN_B, now=rotate_now))
 
     assert _row(engine, TOKEN_A)["revoked_at"] == rotate_now
     assert _row(engine, TOKEN_B)["revoked_at"] is None
 
 
-def test_rotate_of_an_already_revoked_token_raises_and_commits_nothing(engine, repo):
-    """CAS 다. rowcount≠1 이면 새 행이 **커밋되면 안 된다** — 그게 재사용 탐지의 전부다."""
-    repo.issue(_token(TOKEN_A))
-    repo.rotate(TOKEN_A, _token(TOKEN_B))
+def test_rotate_assembly_of_an_already_revoked_token_raises_and_commits_nothing(engine, repo, uow):
+    """재사용 거절. 실패하면 새 행이 **커밋되면 안 된다** — 그게 재사용 탐지의 값이다.
+
+    구 슬롯은 `rowcount != 1` 로 판정했고 지금은 `RefreshToken.revoke_for_rotation` 이
+    한다. 밖에서 보이는 계약(에러 코드 · 새 행 없음)은 같아야 한다.
+    """
+    _issue(repo, uow, _token(TOKEN_A))
+    _rotate(repo, uow, TOKEN_A, _token(TOKEN_B))
 
     with pytest.raises(AppException) as exc_info:
-        repo.rotate(TOKEN_A, _token(TOKEN_C))
+        _rotate(repo, uow, TOKEN_A, _token(TOKEN_C))
 
     assert exc_info.value.error_code == AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED
     assert _row(engine, TOKEN_C) is None, "실패한 회전의 새 행이 커밋됐다"
 
 
-def test_rotate_of_an_unknown_token_raises(repo):
-    with pytest.raises(AppException) as exc_info:
-        repo.rotate(TOKEN_C, _token(TOKEN_B))
+def test_rotate_assembly_of_an_unknown_token_raises_token_invalid(repo, uow):
+    """부재 코드가 갈렸다 — 구 `rotate` 는 `AUTH_REFRESH_TOKEN_REVOKED` 였다.
 
-    assert exc_info.value.error_code == AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED
-
-
-def test_concurrent_rotate_of_the_same_token_lets_exactly_one_win(engine, repo):
-    """탈취 토큰의 동시 재사용 — 조건부 UPDATE 의 rowcount 가 승자를 하나로 만든다.
-
-    부분 유니크(`uq_refresh_tokens_active_member`)도 함께 걸린다: 둘 다 성공하면
-    회원에게 활성 토큰이 2개가 되어 인덱스가 터진다. 즉 이 판정은 결정적이다.
+    U 슬롯은 부재를 `AUTH_TOKEN_INVALID` 로 말한다(0행이면 이유를 구별할 수 없던 구
+    조건부 UPDATE 와 달리, 여기서는 "행이 없다"가 그대로 보인다). wire 는 안 바뀐다 —
+    `RefreshTokenUsecase` 가 바로 앞의 `find` 에서 같은 코드로 이미 걸러낸다.
     """
-    repo.issue(_token(TOKEN_A))
+    with pytest.raises(AppException) as exc_info:
+        _rotate(repo, uow, TOKEN_C, _token(TOKEN_B))
+
+    assert exc_info.value.error_code == AuthErrorCode.AUTH_TOKEN_INVALID
+
+
+def test_concurrent_rotate_of_the_same_token_lets_exactly_one_win(engine, repo, uow):
+    """탈취 토큰의 동시 재사용 — **CAS 등가성을 여기서 잰다.**
+
+    구 슬롯의 보장은 조건부 UPDATE 의 rowcount 였다. 그것을 U 의 `SELECT … FOR UPDATE`
+    + `revoke_for_rotation` 이 대신 준다는 주장은 믿음이 아니라 측정 대상이다:
+    락을 얻은 뒤 최신 커밋본으로 복원하지 않으면(예: 잠그기 전에 읽은 행을 쓰면) 둘 다
+    "폐기 안 됨"을 보고 승자가 둘이 된다.
+
+    부분 유니크(`uq_refresh_tokens_active_member`)도 함께 걸린다: 둘 다 성공하면 회원에게
+    활성 토큰이 2개가 되어 인덱스가 터진다. 즉 이 판정은 결정적이다.
+
+    ⚠️ 스레드마다 **자기 `UnitOfWork`** 를 쓴다. 경계 상태는 `ContextVar` 라 스레드마다
+    갈리지만, 같은 인스턴스를 공유하면 `__exit__` 의 `self._session` 이 서로를 덮는다.
+    """
+    _issue(repo, uow, _token(TOKEN_A))
     start = threading.Barrier(2)
     outcomes: list[BaseException | None] = []
     lock = threading.Lock()
 
     def _worker(new_id: UUID):
         def _run():
+            worker_uow = SqlAlchemyUnitOfWork(sessionmaker(engine))
             try:
                 start.wait(timeout=10)
-                repo.rotate(TOKEN_A, _token(new_id))
+                _rotate(repo, worker_uow, TOKEN_A, _token(new_id))
                 result: BaseException | None = None
             except BaseException as exc:  # noqa: BLE001 — 삼키면 초록으로 위장된다
                 result = exc
@@ -297,6 +415,12 @@ def test_concurrent_rotate_of_the_same_token_lets_exactly_one_win(engine, repo):
 
     winners = [outcome for outcome in outcomes if outcome is None]
     assert len(winners) == 1, f"동시 회전에서 승자가 하나가 아니다: {outcomes}"
+    losers = [outcome for outcome in outcomes if outcome is not None]
+    assert isinstance(losers[0], AppException)
+    assert losers[0].error_code == AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED, (
+        "진 쪽이 재사용 거절이 아닌 다른 이유로 실패했다 — 락이 아니라 유니크 위반에 "
+        "기대고 있다는 뜻이고, 그러면 회전 실패가 무번역 500 이 된다"
+    )
     active = [row for row in _rows_of(engine, MEMBER_ID) if row["revoked_at"] is None]
     assert len(active) == 1
 
@@ -313,7 +437,7 @@ def test_update_with_a_noop_mutate_leaves_the_whole_row_unchanged(engine, repo):
     하나씩 세는 대신 행을 통째로 비교한다 — 컬럼이 늘어도 이 어서션은 안 썩는다.
     """
     issued = _now() - timedelta(days=7)
-    repo.issue(_token(TOKEN_A, now=issued))
+    repo.create(_token(TOKEN_A, now=issued))
     revoked_at = issued + timedelta(days=1)
     repo.update(TOKEN_A, lambda token: token.revoke(now=revoked_at))
     before = _row(engine, TOKEN_A)
@@ -327,7 +451,7 @@ def test_update_with_a_noop_mutate_leaves_the_whole_row_unchanged(engine, repo):
 
 def test_update_revoke_is_idempotent_and_preserves_the_first_revoked_at(engine, repo):
     """구 `coalesce(revoked_at, now())` 백스톱이 사라진 자리 — 대신 락 + 엔티티가 진다."""
-    repo.issue(_token(TOKEN_A))
+    repo.create(_token(TOKEN_A))
     first = _now()
     repo.update(TOKEN_A, lambda token: token.revoke(now=first))
 
@@ -345,7 +469,7 @@ def test_update_raises_token_invalid_when_the_row_is_absent(repo):
 
 
 def test_update_propagates_the_callback_exception_without_writing(engine, repo):
-    repo.issue(_token(TOKEN_A))
+    repo.create(_token(TOKEN_A))
     before = _row(engine, TOKEN_A)
 
     class _Boom(RuntimeError):
@@ -369,7 +493,7 @@ def test_concurrent_update_serializes_on_the_row_lock(engine, repo):
     """
     _HOLD = 0.5
     issued = _now() - timedelta(days=1)
-    repo.issue(_token(TOKEN_A, now=issued))
+    repo.create(_token(TOKEN_A, now=issued))
     revoked_at = issued + timedelta(hours=1)
     extended = issued + TTL + timedelta(days=30)
     start = threading.Barrier(2)
@@ -421,7 +545,7 @@ def test_the_repository_round_trip_goes_through_the_entity_factory(engine, repo)
     """
     now = _now()
     token = RefreshToken.issue(id=TOKEN_A, member_id=MEMBER_ID, now=now, ttl=TTL)
-    repo.issue(token)
+    repo.create(token)
 
     restored = repo.find(TOKEN_A)
 

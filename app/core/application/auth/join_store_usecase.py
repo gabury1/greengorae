@@ -19,6 +19,7 @@ from app.core.application.auth.helpers.session_builder import session_issued
 from app.core.domain.services.auth_service import ACCESS_TOKEN_TTL, REFRESH_TOKEN_TTL, grant_session
 from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository
+from app.core.ports.unit_of_work import UnitOfWork
 from app.core.ports.external.auth_token import TokenIssuer, TokenVerifier
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,7 @@ class JoinStoreUsecase:
         store_invitation_repository: StoreInvitationRepository,
         auth_repository: AuthRepository,
         token_service: TokenIssuer | TokenVerifier,
+        unit_of_work: UnitOfWork,
         *,
         # clock/token_id_factory/ttl은 부작용원(시간·랜덤·정책)을 인자로 주입 —
         # 유스케이스를 결정론적으로 테스트 가능하게 하려는 의도.
@@ -43,6 +45,7 @@ class JoinStoreUsecase:
         self.store_invitation_repository = store_invitation_repository
         self.auth_repository = auth_repository
         self.token_service = token_service
+        self.unit_of_work = unit_of_work
         self.clock = clock
         self.token_id_factory = token_id_factory
         self.access_token_ttl = access_token_ttl
@@ -68,6 +71,7 @@ class JoinStoreUsecase:
         tokens = grant_session(
             self.auth_repository,
             self.token_service,
+            self.unit_of_work,
             context,
             now=now,
             token_id_factory=self.token_id_factory,

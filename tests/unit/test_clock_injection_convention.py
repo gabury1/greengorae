@@ -188,17 +188,19 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
     # `mutate` 가 엔티티에 박은 값(= usecase 의 `self.clock()`)을 쓸 수밖에 없는데,
     # 구 코드의 선행 폐기 두 문장은 `func.now()` 였다 — 그대로 뒀으면 한 컬럼이 두
     # 시계로 갈렸을 자리다.
+    #
+    # ⚠️ **2026-08-02 로 목록이 줄었다 — 쓰기가 사라진 것이지 검사가 빠진 게 아니다.**
+    # 원자 `issue`/`rotate` 와 그 둘이 공유하던 `_insert_refresh_token` 이 정본 슬롯
+    # (`create` · `update`)으로 접혔다. 두 원자가 갖고 있던 `.values(revoked_at=…)` 는
+    # 엔티티 전이(`RefreshToken.revoke` / `.revoke_for_rotation`)로 올라가 U 슬롯의
+    # 통짜 UPDATE 를 타므로, `revoked_at` 을 SQL 로 직접 찍는 자리는 이제 없다.
     "refresh_tokens": {
+        # `created_at`·`revoked_at` 을 엔티티 값(앱 시계)으로 넣는 INSERT.
+        # 컬럼 드리프트는 `test_orm_conventions.py` 의 `_CANON_CRUD_ADAPTERS` 가 잰다.
         "app/core/adapters/outbound/persistence/postgres_auth_repository.py"
-        "::PostgresAuthRepository.issue": "운영",
-        "app/core/adapters/outbound/persistence/postgres_auth_repository.py"
-        "::PostgresAuthRepository.rotate": "운영",
+        "::PostgresAuthRepository.create": "운영",
         "app/core/adapters/outbound/persistence/postgres_auth_repository.py"
         "::PostgresAuthRepository.update": "운영",
-        # `issue`/`rotate` 가 공유하는 INSERT 한 문장(컬럼 드리프트 래칫이
-        # `_ATOMIC_CREATE_SLOTS` 로 잰다). 여기가 `created_at` 을 앱 시계로 넣는 자리다.
-        "app/core/adapters/outbound/persistence/postgres_auth_repository.py"
-        "::PostgresAuthRepository._insert_refresh_token": "운영",
     },
     # 2026-08-01 항목 7(Store 정본화)이 들여왔다. 구
     # `postgres_store_repository.update_store_temperature_range` 는 `updated_at=func.now()`

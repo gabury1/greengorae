@@ -5,9 +5,9 @@
 `redeem` 의 소속 생성·초대 소진 표시, `issue`/`revoke` 의 초대 발급·폐기
 (2026-08-01 전에는 `use_invitation_to_create_membership`/`create_store_invitation`/
 `revoke_active_store_invitation` 이었고 `MemberRepository` 에 있었다), 그리고
-refresh token 정본 슬롯(원자 `issue`·`rotate` · R `find` · U `update` — 전에는
-`create_refresh_token`/`find_refresh_token`/`rotate_refresh_token`/
-`revoke_refresh_token` 넷이었다)이 `insert()`/`select()`/`update()` Core 구문으로
+refresh token 정본 슬롯(C `create` · R `find`/`find_all` · U `update` — 2026-08-01 에는
+원자 `issue`/`rotate` 였고 그 전에는 `create_refresh_token`/`find_refresh_token`/
+`rotate_refresh_token`/`revoke_refresh_token` 이었다)이 `insert()`/`select()`/`update()` Core 구문으로
 바뀌면서, O1/O3(`test_postgres_work_order_repository.py`,
 `test_postgres_dashboard_user_repository.py`)와 같은 FakeSession 스타일로
 "Session에 뭐가 add/commit되는지" · "SQL/락이 원하는 모양으로 나가는지"를
@@ -141,6 +141,13 @@ class FakeResult:
         #    `.one_or_none()` 인가"를 재는 어서션이 못 재게 됐다. 중복 정의는 파이썬이
         #    경고하지 않는다 — 합칠 때 대역 클래스를 눈으로 세라.
         self.terminals.append("one_or_none")
+        return self._value
+
+    def one(self):
+        # 실물은 0행·2행이면 예외다. 대역은 준 값을 그대로 돌려주되 **어느 접근자를 썼는지**
+        # 는 남긴다 — C 슬롯이 `.first()`(0행을 `None` 으로 삼킨다)로 바뀌면 그 순간
+        # `RefreshToken(**None)` 이 무번역 500 이 되므로 그 갈아치우기를 잡아야 한다.
+        self.terminals.append("one")
         return self._value
 
     def mappings(self) -> "FakeResult":
@@ -825,7 +832,12 @@ class TestRevoke:
 
 
 class TestRefreshTokenLifecycle:
-    """정본 슬롯 4개(원자 `issue`·`rotate` · R `find` · U `update`)의 Session 상호작용.
+    """정본 슬롯(C `create` · R `find`/`find_all` · U `update`)의 Session 상호작용.
+
+    2026-08-02 로 원자 `issue`·`rotate` 가 걷혔다. 그 둘이 갖고 있던 폐기 UPDATE 는
+    엔티티 전이(`RefreshToken.revoke` / `.revoke_for_rotation`)가 U 슬롯을 타는 형태로
+    올라갔고, 두 문장을 한 트랜잭션에 두는 일은 `UnitOfWork` 가 진다 — 그 조립은 이
+    파일이 아니라 `tests/unit/test_auth_usecases.py`(usecase 레벨)와 실 DB 그물이 잰다.
 
     ⚠️ **여기는 그물의 절반이다.** FakeSession 은 SQL 을 발행하지 않으므로 술어가
     실제로 행을 고르는지·락이 걸리는지·부분 유니크가 지켜지는지를 재지 못한다. 그쪽은
@@ -845,30 +857,74 @@ class TestRefreshTokenLifecycle:
         fields.update(overrides)
         return RefreshToken(**fields)
 
-    def test_issue_revokes_member_active_tokens_then_inserts_the_entity(self):
-        session = FakeSession([FakeResult(), FakeResult()])
-        repo = _auth_repo(session)
-
-        assert repo.issue(self._token()) is None
-
-        revoke_sql = _pg_sql(session.statements[0])
-        assert revoke_sql.startswith("update refresh_tokens set revoked_at=")
-        assert "member_id = %(member_id_1)s" in revoke_sql
-        assert "revoked_at is null" in revoke_sql
-        # 폐기 시각은 DB 시계(`now()`)가 아니라 **새 토큰의 발급 시각**이다 —
-        # 같은 컬럼을 U 슬롯이 엔티티 값으로 쓰기 때문(clock 규약 §4 (c)).
-        assert _pg_params(session.statements[0])["revoked_at"] == NOW
-
-        insert_sql = _pg_sql(session.statements[1])
-        assert insert_sql.startswith("insert into refresh_tokens")
-        assert _pg_params(session.statements[1]) == {
+    def test_create_inserts_the_entity_and_returns_the_returning_row(self):
+        stored = {
             "id": OLD_REFRESH_ID,
             "member_id": MEMBER_ID,
             "expires_at": NOW + timedelta(days=60),
             "revoked_at": None,
             "created_at": NOW,
         }
+        session = FakeSession([FakeResult(value=stored)])
+        repo = _auth_repo(session)
+
+        created = repo.create(self._token())
+
+        insert_sql = _pg_sql(session.statements[0])
+        assert insert_sql.startswith("insert into refresh_tokens")
+        # ⚠️ **선행 폐기 UPDATE 가 여기 있으면 안 된다.** 그 판정은 엔티티 전이가 지고
+        #    (U 슬롯), 이 슬롯은 INSERT 한 문장이다. 문장 수를 재는 이유가 그것이다 —
+        #    되돌아오면 `revoked_at` 을 SQL 로 찍는 두 번째 쓰기 경로가 다시 생긴다.
+        assert len(session.statements) == 1
+        assert "update refresh_tokens" not in insert_sql
+        # 시각 둘 다 엔티티 값(앱 시계)이다. `created_at` 은 `server_default now()` 가
+        # 있어 안 넣어도 채워지므로, 값을 안 재면 컬럼이 빠져도 초록이 된다.
+        assert _pg_params(session.statements[0]) == {
+            "id": OLD_REFRESH_ID,
+            "member_id": MEMBER_ID,
+            "expires_at": NOW + timedelta(days=60),
+            "revoked_at": None,
+            "created_at": NOW,
+        }
+        # 반환은 입력 엔티티가 아니라 RETURNING 행으로 재구성한 것이다(정본 C 규칙).
+        assert created == RefreshToken(**stored)
+        assert session.mapping_terminals == ["one"]
         assert session.committed is True
+
+    def test_find_all_filters_by_member_and_only_adds_the_null_predicate_when_asked(self):
+        """3어휘 규약 — `UNSET` 은 술어를 안 걸고 `None` 은 `IS NULL` 을 건다.
+
+        FakeSession 은 술어를 실행하지 않으므로 **컴파일된 SQL** 을 본다. 반환값만 재면
+        `revoked_at=UNSET` 인데도 술어가 붙는(또는 그 반대) 변경을 못 잡는다.
+        """
+        session = FakeSession([FakeResult(value=[]), FakeResult(value=[])])
+        repo = _auth_repo(session)
+
+        assert repo.find_all(member_id=MEMBER_ID) == []
+        unfiltered = _pg_sql(session.statements[0])
+        assert "member_id = %(member_id_1)s" in unfiltered
+        assert "revoked_at is null" not in unfiltered
+        assert "for update" not in unfiltered  # R 은 잠그지 않는다
+
+        assert repo.find_all(member_id=MEMBER_ID, revoked_at=None) == []
+        filtered = _pg_sql(session.statements[1])
+        assert "revoked_at is null" in filtered
+
+    def test_find_all_restores_every_row_as_an_entity(self):
+        rows = [
+            {
+                "id": OLD_REFRESH_ID,
+                "member_id": MEMBER_ID,
+                "expires_at": NOW + timedelta(days=60),
+                "revoked_at": None,
+                "created_at": NOW,
+            }
+        ]
+        session = FakeSession([FakeResult(value=rows)])
+        repo = _auth_repo(session)
+
+        assert repo.find_all(member_id=MEMBER_ID, revoked_at=None) == [self._token()]
+        assert session.mapping_terminals == ["all"]
 
     def test_find_returns_the_entity_when_present(self):
         row = {
@@ -915,31 +971,30 @@ class TestRefreshTokenLifecycle:
 
         assert repo.find(OLD_REFRESH_ID) is None
 
-    def test_rotate_cas_revokes_current_then_inserts_next(self):
-        session = FakeSession([FakeResult(rowcount=1), FakeResult()])
-        repo = _auth_repo(session)
+    def test_update_rejects_an_already_revoked_row_when_the_callback_is_the_rotation_transition(self):
+        """구 원자 `rotate` 의 CAS 가 옮겨간 자리 — 콜백이 던지면 UPDATE 가 안 나간다.
 
-        assert repo.rotate(OLD_REFRESH_ID, self._token(id=NEW_REFRESH_ID)) is None
-
-        cas_sql = _pg_sql(session.statements[0])
-        assert cas_sql.startswith("update refresh_tokens set revoked_at=")
-        assert "id = %(id_1)s" in cas_sql
-        assert "revoked_at is null" in cas_sql
-        assert _pg_params(session.statements[0])["revoked_at"] == NOW
-
-        assert _pg_params(session.statements[1])["id"] == NEW_REFRESH_ID
-        assert session.committed is True
-
-    def test_rotate_fails_and_inserts_nothing_when_current_token_was_not_revoked(self):
-        session = FakeSession([FakeResult(rowcount=0)])
+        `rowcount != 1` 판정을 엔티티가 지게 되면서, 어댑터 쪽에서 재는 것은 "잠근 행을
+        저장값 그대로 복원해 콜백에 먹였는가"와 "콜백이 던지면 되쓰지 않는가" 둘이다.
+        경쟁이 실제로 직렬화되는지는 실 DB 그물이 잰다.
+        """
+        stored = {
+            "id": OLD_REFRESH_ID,
+            "member_id": MEMBER_ID,
+            "expires_at": NOW + timedelta(days=60),
+            "revoked_at": NOW,
+            "created_at": NOW,
+        }
+        session = FakeSession([FakeResult(value=stored)])
         repo = _auth_repo(session)
 
         with pytest.raises(AppException) as exc_info:
-            repo.rotate(OLD_REFRESH_ID, self._token(id=NEW_REFRESH_ID))
+            repo.update(OLD_REFRESH_ID, lambda token: token.revoke_for_rotation(now=NOW))
 
         assert exc_info.value.error_code == AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED
-        # 실패한 회전의 새 행이 커밋되면 안 된다 — 문장 하나만 나갔고 커밋도 없다.
+        # 잠그는 SELECT 하나만 나갔다 — 되쓰기가 발행되지 않았고 커밋도 없다.
         assert len(session.statements) == 1
+        assert "for update" in _pg_sql(session.statements[0])
         assert session.committed is False
 
     def test_update_locks_restores_mutates_then_writes_every_column_but_the_id(self):

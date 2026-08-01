@@ -1,7 +1,14 @@
 """domain/models/auth — RefreshToken 엔티티의 판정·전이 테스트.
 
-이 엔티티가 소유하는 것은 **한 행으로 판정되는 것**뿐이다. "회원당 활성 토큰 1개"와
-폐기의 원자적 CAS 는 여러 행·경쟁 조건이라 저장소가 지키며, 여기서는 다루지 않는다.
+이 엔티티가 소유하는 것은 **한 행으로 판정되는 것**뿐이다. "회원당 활성 토큰 1개"는
+여러 행에 걸친 주장이라 부분 유니크 `uq_refresh_tokens_active_member` 가 지고,
+동시 요청의 직렬화는 U 슬롯의 `SELECT … FOR UPDATE` 가 진다 — 여기서는 다루지 않는다.
+
+⚠️ **여기가 초록인 것으로 충분하지 않다.** `revoke_for_rotation` 의 거절 가드는 운영
+경로에서 재져야 의미가 있고, 그 그물은 `tests/unit/test_auth_usecases.py` 의
+`test_refresh_of_a_row_revoked_after_the_precheck_is_rejected_and_commits_nothing` 과
+`tests/integration/test_postgres_auth_repository_db.py` 의 동시 회전 테스트다. 가드를
+지웠을 때 그 둘이 빨개지는 것을 2026-08-02 에 뮤테이션으로 확인했다.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -9,6 +16,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.common.error import AppException, AuthErrorCode
 from app.core.domain.models.auth.refresh_token import RefreshToken
 
 
@@ -69,6 +77,43 @@ class TestRevoke:
         # 폐기는 되돌릴 수 없다 — 그 사실을 "메서드가 없다"로 표현한다.
         assert not hasattr(RefreshToken, "unrevoke")
         assert not hasattr(RefreshToken, "reinstate")
+
+
+class TestRevokeForRotation:
+    """구 원자 `AuthRepository.rotate` 의 CAS 판정이 내려온 자리.
+
+    `revoke` 와 갈리는 것은 멱등성 하나다 — 로그아웃은 중복 호출을 흡수해야 하고,
+    회전은 흡수하면 훔친 토큰이 영원히 새 세션을 얻는다.
+    """
+
+    def test_살아있으면_폐기하고_시각을_기록한다(self):
+        token = _issued()
+        token.revoke_for_rotation(now=NOW + timedelta(days=1))
+        assert token.revoked_at == NOW + timedelta(days=1)
+
+    def test_이미_폐기됐으면_거절한다(self):
+        token = _issued()
+        first = NOW + timedelta(days=1)
+        token.revoke(now=first)
+
+        with pytest.raises(AppException) as exc_info:
+            token.revoke_for_rotation(now=NOW + timedelta(days=2))
+
+        assert exc_info.value.error_code == AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED
+        # 거절이 상태를 건드리지 않는다 — 최초 폐기 시각이 감사 로그의 근거다.
+        assert token.revoked_at == first
+
+    def test_revoke_와_달리_멱등이_아니다(self):
+        """두 전이의 차이를 한자리에서 못박는다 — 회전 경로가 `revoke` 로 바뀌는 것이
+        실제 위험이고, 그때 이 대비가 무엇이 달라지는지를 말해 준다."""
+        idempotent = _issued()
+        idempotent.revoke(now=NOW + timedelta(days=1))
+        idempotent.revoke(now=NOW + timedelta(days=2))  # 조용히 통과
+
+        rejecting = _issued()
+        rejecting.revoke(now=NOW + timedelta(days=1))
+        with pytest.raises(AppException):
+            rejecting.revoke_for_rotation(now=NOW + timedelta(days=2))
 
 
 class TestIsUsable:

@@ -7,7 +7,10 @@
 
 - 상태는 한 방향으로만 흐른다: 발급 → 폐기. **되살리는 전이는 없다**(그 사실을 메서드가
   없는 것으로 표현한다).
-- 폐기는 멱등이고 **최초 시각을 보존한다** — 감사 로그가 그 시각을 근거로 삼는다.
+- 폐기 전이가 둘인 것은 멱등성이 갈리기 때문이다. `revoke` 는 조용히 멱등이고 최초 시각을
+  보존한다(로그아웃 중복 호출을 흡수해야 하고, 감사 로그가 그 시각을 근거로 삼는다).
+  `revoke_for_rotation` 은 반대로 이미 폐기된 토큰을 **거절한다** — 회전 경로에서 그 상황은
+  탈취 정황이라 조용히 흡수하면 훔친 토큰이 영원히 새 세션을 얻는다.
 - 만료 시각 산정(`now + ttl`)과 만료 판정을 한자리에 둔다. 둘이 갈리면 "언제까지 유효한가"의
   기준이 두 벌이 된다. TTL 값 자체는 정책이라 밖에서 받는다.
 - 세 필드가 토큰 페이로드와 **두 벌로 존재한다**(`id`↔`jti` · `member_id`↔`sub` ·
@@ -16,9 +19,13 @@
   식별자를 안에서 만든다(Entity 부품 §4-2). 여기서 받는 이유는 이 값이 **JWT 페이로드의 `jti`
   로 나가** 발급된 토큰과 같아야 하기 때문이다. 안에서 만들면 토큰에 실린 값과 저장된 값이
   갈리고, 그러면 `matches` 대조가 항상 실패한다.
-- **"회원당 활성 토큰 1개"와 폐기의 원자성은 여기서 지지 않는다.** 여러 행에 걸치거나
-  동시 요청 사이의 경쟁을 막는 일이라 한 인스턴스로는 판정할 수 없고, 저장소가 조건부
-  UPDATE 로 지킨다. 이 타입의 판정은 "이 한 장이 지금 쓸 수 있는가"까지다.
+- **"회원당 활성 토큰 1개"는 여기서 지지 않는다.** 여러 행에 걸친 주장이라 한 인스턴스로는
+  판정할 수 없고, 부분 유니크 `uq_refresh_tokens_active_member`(`WHERE revoked_at is null`)가
+  DB 에서 진다. 이 타입의 판정은 "이 한 장이 지금 쓸 수 있는가"까지다.
+- **동시 요청 사이의 경쟁도 여기서 안 진다.** 회전·로그아웃의 폐기 전이는 U 슬롯의
+  `SELECT … FOR UPDATE` 안에서 도는데(잠근 뒤 저장값으로 복원 → 콜백 → 통짜 UPDATE),
+  그 락이 경쟁을 직렬화하고 **여기 판정은 잠긴 뒤의 상태를 본다.** 그래서 위 두 전이의
+  멱등/거절이 조회-후-검사가 아니라 실제 보장이 된다.
 - 저장 매핑(`RefreshTokenRow`)과 짝이다. 한쪽에 필드를 더하고 다른 쪽을 두면 저장·복원 중
   한 방향이 조용히 빠진다.
 """
@@ -30,6 +37,8 @@ from typing import Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
+
+from app.common.error import AppException, AuthErrorCode
 
 
 class RefreshToken(BaseModel):
@@ -127,8 +136,35 @@ class RefreshToken(BaseModel):
         이미 폐기됐으면 아무것도 하지 않는다 — 멱등이라 로그아웃을 중복 호출해도 안전하고,
         최초 폐기 시각이 나중 호출로 덮이지 않는다(감사 로그가 그 시각을 근거로 삼는다).
 
+        발급 경로의 "선행 활성 토큰 걷기"도 이 전이를 쓴다. 그쪽은 거절할 이유가 없다 —
+        걷을 대상을 `revoked_at IS NULL` 필터로 이미 골라 왔고, 그 사이에 남이 먼저
+        폐기했다면 새 로그인을 막을 게 아니라 그냥 넘어가는 것이 맞다.
+
         Args:
             now: 폐기 시각. 이미 폐기된 토큰에는 반영되지 않는다.
         """
         if self.revoked_at is None:
             self.revoked_at = now
+
+    def revoke_for_rotation(self, *, now: datetime) -> None:
+        """회전에 밀려 폐기한다. **이미 폐기됐으면 거절한다** — `revoke` 와 갈리는 곳이 여기다.
+
+        회전은 로그아웃과 멱등성 요구가 정반대다. 이미 폐기된 refresh 로 새 세션을 얻으려는
+        시도는 **탈취 정황**이고, 조용히 흡수하면 훔친 토큰이 영원히 살아난다.
+
+        전에는 이 판정이 SQL 에 있었다 — 구 `AuthRepository.rotate` 의
+        `WHERE id = :old AND revoked_at IS NULL` 조건부 UPDATE 와 `rowcount != 1` 검사.
+        그 CAS 가 준 보장은 둘로 쪼개진다:
+          ① **이미 폐기됐으면 실패한다** — 그 판정이 여기로 왔다.
+          ② **판정과 폐기 사이에 창이 없다** — U 슬롯의 `SELECT … FOR UPDATE` 가 진다.
+             경쟁하는 회전 둘은 그 락에서 직렬화되고, 뒤에 온 쪽은 락을 얻은 뒤 갱신된
+             행으로 복원되므로 여기서 폐기된 상태를 본다. 조회-후-검사가 아니다.
+
+        Args:
+            now: 폐기 시각.
+        Raises:
+            AppException(AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED): 이미 폐기된 토큰이면.
+        """
+        if self.revoked_at is not None:
+            raise AppException(AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED)
+        self.revoked_at = now
