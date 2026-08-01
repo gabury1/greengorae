@@ -4,9 +4,13 @@
 회원 CRUD·소속 CRUD·목록 조회를 다 흉내 냈는데, 그건 포트가 채널(대시보드) 기준으로
 묶여 있어서 가능했던 모양이다. 지금은 포트가 엔티티 기준이라 더블도 엔티티별이다:
 
-    FakeMemberRepository       find / update            (정본 R·U)
-    FakeMembershipRepository   grant / update / transfer_owner
+    FakeMemberRepository       find / update                    (정본 R·U)
+    FakeMembershipRepository   create / find_by / update        (정본 C·R·U)
     FakeAdminQueries           list_members / list_memberships / find_membership  (조회)
+    FakeUnitOfWork             부여·owner 이전 조립의 트랜잭션 경계
+
+2026-08-02 에 소속 저장소의 원자 둘(`grant`·`transfer_owner`)이 걷혔다. 그 조립은
+`application/membership/membership_grants.py` 로 올라갔고, 더블도 정본 슬롯 셋으로 바뀌었다.
 
 **더블 시그니처를 포트와 1:1로 맞춘다** — 포트 파라미터를 이름만 바꿔도 여기가 TypeError
 로 빨개져, keyword 계약 드리프트를 유스케이스 테스트가 잡는다(구 파일의 규율 그대로).
@@ -146,28 +150,79 @@ class FakeMemberRepository:
         return entity
 
 
+class FakeUnitOfWork:
+    """`UnitOfWork` 의 더블 — **중첩 거절**과 열림/커밋 흔적을 잰다.
+
+    커밋·롤백의 실제 효과는 DB 가 있어야 재므로 흉내 내지 않는다. 대신 중첩 거절은 그대로
+    재현한다: 실물은 `with` 두 겹에서 RuntimeError 로 죽는데, 대역이 그것을 허용하면
+    "조립이 이미 연 UoW 를 유스케이스가 한 번 더 연다" 는 사고가 단위에서 초록이 된다
+    (대역이 검사기의 사정거리를 줄이는 자리).
+    """
+
+    def __init__(self, calls: list):
+        self.calls = calls
+        self.depth = 0
+        self.commits = 0
+
+    def __enter__(self):
+        if self.depth:
+            raise RuntimeError("UnitOfWork 가 이미 열려 있다 — 중첩은 허용하지 않는다")
+        self.depth += 1
+        self.calls.append(("uow_enter", None))
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.depth -= 1
+        if exc_type is None:
+            self.commits += 1
+            self.calls.append(("uow_commit", None))
+        else:
+            self.calls.append(("uow_rollback", None))
+        return None
+
+
 class FakeMembershipRepository:
-    """`MembershipRepository` 의 더블 — 원자 둘 + 정본 U.
+    """`MembershipRepository` 의 더블 — 정본 C·R·U.
 
     쓰기는 `rows` 에 실제로 반영한다. 조회 더블이 같은 dict 를 보므로, "쓰기 뒤에 투영을
     다시 읽는다"는 실제 흐름이 그대로 재현된다 — 쓴 것과 다른 값을 응답에 실으면 빨개진다.
+
+    `find_by` 는 `(member_id, store_id)` 로 **실제로 훑고**, `create` 는 그 쌍의
+    `uq_memberships_member_id_store_id` 위반을 어댑터와 같은 코드로 옮긴다. 대역이 그냥
+    받아 주면 "보관된 행이 있는데 두 번째 행을 만든다" 는 조립 사고가 여기서 안 걸린다.
     """
 
     def __init__(self, calls: list, rows: dict):
         self.calls = calls
         self.rows = rows
 
-    def grant(self, *, member_id, store_id, role, now):
-        self.calls.append(("grant", {"member_id": member_id, "store_id": store_id, "role": role, "now": now}))
-        entity = Membership.grant(member_id=member_id, store_id=store_id, role=role, now=now)
-        self.rows[entity.id] = entity
-        return entity
+    def _locate(self, member_id, store_id):
+        for entity in self.rows.values():
+            if entity.member_id == member_id and entity.store_id == store_id:
+                return entity
+        return None
 
-    def transfer_owner(self, *, store_id, member_id, now):
-        self.calls.append(("transfer_owner", {"store_id": store_id, "member_id": member_id, "now": now}))
-        entity = Membership.grant(member_id=member_id, store_id=store_id, role=StoreRole.OWNER, now=now)
-        self.rows[entity.id] = entity
-        return entity
+    def create(self, membership):
+        self.calls.append(
+            (
+                "create",
+                {
+                    "membership_id": membership.id,
+                    "member_id": membership.member_id,
+                    "store_id": membership.store_id,
+                    "role": membership.store_role,
+                    "status": membership.status,
+                },
+            )
+        )
+        if self._locate(membership.member_id, membership.store_id) is not None:
+            raise AppException(MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT)
+        self.rows[membership.id] = membership
+        return membership
+
+    def find_by(self, *, member_id, store_id):
+        self.calls.append(("find_by", {"member_id": member_id, "store_id": store_id}))
+        return self._locate(member_id, store_id)
 
     def update(self, membership_id, mutate, *, member_id):
         self.calls.append(("update", {"membership_id": membership_id, "member_id": member_id}))
@@ -223,6 +278,7 @@ class Fakes:
         self.members = FakeMemberRepository(self.calls)
         self.memberships = FakeMembershipRepository(self.calls, self.rows)
         self.queries = FakeAdminQueries(self.calls, self.rows)
+        self.uow = FakeUnitOfWork(self.calls)
 
 
 def test_list_users_passes_filters_to_repository():
@@ -479,9 +535,17 @@ def test_idempotent_patch_is_not_rejected():
 
 
 def test_membership_mutations_delegate_to_repository():
+    """네 유스케이스가 각각 어느 슬롯을 타는지 — 호출 순서 자체가 계약이다.
+
+    부여·owner 이전은 `with uow:` 안에서 `find_by` 뒤에 C 나 U 를 붙이고, 수정·보관은 U
+    한 번이라 UoW 를 안 연다(중첩 거절이 그 배선을 강제한다). 투영 읽기는 **커밋 뒤**다 —
+    조회 포트가 자기 세션을 열므로 블록 안에서 읽으면 방금 쓴 행이 안 보인다.
+    """
     fakes = Fakes()
 
-    created = CreateMembershipUsecase(fakes.memberships, fakes.queries, clock=clock).execute(
+    created = CreateMembershipUsecase(
+        fakes.memberships, fakes.queries, unit_of_work=fakes.uow, clock=clock
+    ).execute(
         member_id=MEMBER_ID,
         store_id=STORE_ID,
         store_role="manager",
@@ -495,10 +559,11 @@ def test_membership_mutations_delegate_to_repository():
         member_id=MEMBER_ID,
         membership_id=MEMBERSHIP_ID,
     )
-    transferred = TransferStoreOwnerUsecase(fakes.memberships, fakes.queries, clock=clock).execute(
-        store_id=STORE_ID, member_id=OTHER_MEMBER_ID
-    )
+    transferred = TransferStoreOwnerUsecase(
+        fakes.memberships, fakes.queries, unit_of_work=fakes.uow, clock=clock
+    ).execute(store_id=STORE_ID, member_id=OTHER_MEMBER_ID)
 
+    # 첫 부여는 같은 (회원, 매장) 에 이미 활성 소속이 있어 **멱등 반환**이다(쓰기 없음).
     assert created.store_role == "manager"
     # 콜백이 실제로 엔티티를 전이시켰는지로 잰다 — no-op 이면 여기가 빨개진다.
     stored = fakes.rows[MEMBERSHIP_ID]
@@ -507,15 +572,113 @@ def test_membership_mutations_delegate_to_repository():
     assert transferred.owner.store_role == "owner"
     assert transferred.previous_owner is None
     assert [call[0] for call in fakes.calls] == [
-        "grant",
+        "uow_enter",
+        "find_by",
+        "uow_commit",
         "find_membership",
         "update",
         "find_membership",
         "update",
         "find_membership",
-        "transfer_owner",
+        "uow_enter",
+        "find_by",
+        "create",
+        "uow_commit",
         "find_membership",
     ]
+
+
+def test_grant_builds_the_entity_and_hands_it_to_create():
+    """신규 갈래 — **유스케이스가 엔티티를 세워 C 에 넘긴다.**
+
+    2026-08-02 전에는 어댑터가 `Membership.grant` 팩토리를 직접 불렀다. 그 자리를 되돌리면
+    (`create` 가 스칼라를 받게 하면) 여기가 빨개진다 — 대역이 받은 것이 엔티티인지, 그
+    엔티티의 상태·역할이 팩토리가 정한 값인지를 함께 잰다.
+    """
+    fakes = Fakes()
+    other_store = UUID("77777777-7777-7777-8777-777777777777")
+
+    result = CreateMembershipUsecase(
+        fakes.memberships, fakes.queries, unit_of_work=fakes.uow, clock=clock
+    ).execute(member_id=MEMBER_ID, store_id=other_store, store_role="viewer")
+
+    created = next(payload for name, payload in fakes.calls if name == "create")
+    assert created["role"] is StoreRole.VIEWER
+    assert created["status"].value == "active"
+    assert created["store_id"] == other_store
+    assert result.store_role == "viewer"
+    # 한 덩어리로 묶였다 — 열림 한 번, 커밋 한 번.
+    assert fakes.uow.commits == 1
+
+
+def test_grant_with_a_different_role_on_an_active_membership_is_a_conflict():
+    """멱등 갈래의 반대편 — 활성 소속에 다른 역할을 부여하면 거절이다(변경은 PATCH 다).
+
+    판정은 `membership_rules_service` 의 순수 함수가 지고 조립이 그것을 부른다. 그 호출을
+    지우면 여기가 빨개진다 — 그리고 쓰기가 하나도 안 일어난 것도 함께 잰다.
+    """
+    fakes = Fakes()
+
+    with pytest.raises(AppException) as exc:
+        CreateMembershipUsecase(
+            fakes.memberships, fakes.queries, unit_of_work=fakes.uow, clock=clock
+        ).execute(member_id=MEMBER_ID, store_id=STORE_ID, store_role="owner")
+
+    assert exc.value.error_code == MemberErrorCode.DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT
+    assert [name for name, _ in fakes.calls if name in {"create", "update"}] == []
+    # 예외로 빠져나가도 블록은 닫힌다(롤백). 열어 둔 채 새면 다음 요청이 중첩으로 죽는다.
+    assert fakes.uow.depth == 0
+
+
+def test_grant_reactivates_an_archived_membership_and_moves_the_role():
+    """재활성 갈래 — 보관된 행을 되살리고 역할까지 옮긴다. **행은 그대로다.**
+
+    전이 순서가 계약이다: `change_role` 은 보관된 소속을 거부하므로 되살리기가 먼저다.
+    순서를 뒤집으면 여기가 `DASHBOARD_MEMBERSHIP_CONFLICT` 로 빨개진다.
+    """
+    fakes = Fakes()
+    fakes.rows[MEMBERSHIP_ID].archive(now=EARLIER)
+
+    result = CreateMembershipUsecase(
+        fakes.memberships, fakes.queries, unit_of_work=fakes.uow, clock=clock
+    ).execute(member_id=MEMBER_ID, store_id=STORE_ID, store_role="viewer")
+
+    stored = fakes.rows[MEMBERSHIP_ID]
+    assert stored.status.value == "active"
+    assert stored.store_role is StoreRole.VIEWER
+    assert result.id == MEMBERSHIP_ID
+    # 새 행을 만들지 않았다 — 만들었으면 실 DB 에서 유니크에 부딪힌다.
+    assert [name for name, _ in fakes.calls if name == "create"] == []
+
+
+def test_transfer_owner_promotes_without_touching_the_other_owner():
+    """승격 갈래 — 지금 무슨 역할이든 owner 로 올린다(멱등 거절이 아니다)."""
+    fakes = Fakes()
+
+    result = TransferStoreOwnerUsecase(
+        fakes.memberships, fakes.queries, unit_of_work=fakes.uow, clock=clock
+    ).execute(store_id=STORE_ID, member_id=MEMBER_ID)
+
+    assert fakes.rows[MEMBERSHIP_ID].store_role is StoreRole.OWNER
+    assert result.owner.store_role == "owner"
+    assert result.previous_owner is None
+
+
+def test_transfer_owner_still_writes_when_the_target_is_already_the_owner():
+    """구 계약 보존 — 이미 owner·active 여도 U 슬롯을 탄다.
+
+    구 `transfer_store_owner` 는 전이가 하나도 안 일어나도 UPDATE 를 발행해 `updated_at` 을
+    올렸다. 조립이 "바뀔 게 없으면 건너뛴다"로 바뀌면 그 계약이 조용히 사라지므로 여기서
+    U 호출 자체를 잰다(값이 아니라 호출이 계약인 자리다).
+    """
+    fakes = Fakes()
+    fakes.rows[MEMBERSHIP_ID].change_role(StoreRole.OWNER, now=EARLIER)
+
+    TransferStoreOwnerUsecase(fakes.memberships, fakes.queries, unit_of_work=fakes.uow, clock=clock).execute(
+        store_id=STORE_ID, member_id=MEMBER_ID
+    )
+
+    assert [name for name, _ in fakes.calls if name == "update"] == ["update"]
 
 
 def test_update_user_missing_member_maps_to_not_found():

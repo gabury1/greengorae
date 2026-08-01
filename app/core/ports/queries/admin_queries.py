@@ -63,7 +63,7 @@ class AdminQueries(Protocol):
         ...
 
     def find_membership(self, membership_id: UUID) -> DashboardMembership | None:
-        """소속 한 건의 같은 투영. 쓰기(`grant`·`update`·`transfer_owner`)의 결과를 화면 모양으로 옮긴다.
+        """소속 한 건의 같은 투영. 쓰기(정본 `create`·`update`)의 결과를 화면 모양으로 옮긴다.
 
         Returns:
             없으면 None.

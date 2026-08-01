@@ -7,9 +7,10 @@
 처럼 직접 호출해 두 저장소가 서로를 알았다 — 그 결합을 끊기 위해 `row_converters.py` 와
 같은 선례를 따라 이 모듈로 끌어올렸다.
 
-`memberships` 로 가는 **운영 INSERT** 는 이 파일의 `insert_membership` 하나이고, 원자 셋
-(`grant`·`transfer_owner`·`redeem`)이 전부 그것을 부른다 — 사본을 두면 컬럼이 하나 늘 때 한
-곳만 고치는 사고가 나고, 드리프트 래칫(`_ATOMIC_CREATE_SLOTS`)도 그 사본까지는 못 본다.
+이 파일의 `insert_membership` 은 **초대 소비(`StoreInvitationRepository.redeem`)가 부르는
+`memberships` INSERT** 다. 2026-08-02 전에는 저장소 원자 둘(`grant`·`transfer_owner`)도 이
+함수를 불렀는데, 그 둘이 정본 슬롯으로 접히면서 대시보드 부여 경로는
+`PostgresMembershipRepository.create` 의 INSERT 를 탄다.
 ⚠️ **"유일한 INSERT" 가 아니다.** 범주별 목록과 세는 명령은 `insert_membership` 의
 docstring 에 있다 — 여기서 개수를 세지 않는다. (2026-08-01: 전 판본이 이 자리에 "INSERT
 하는 문장은 하나다" 라고 적었고, 같은 파일 258줄 아래가 그것을 반박하고 있었다. 먼저 읽히는
@@ -269,7 +270,7 @@ def restore_membership(row) -> Membership:
 
 
 def insert_membership(session, membership: Membership) -> None:
-    """소속 엔티티를 새 행으로 넣는다 — `memberships` 로 가는 **운영 INSERT**.
+    """소속 엔티티를 새 행으로 넣는다 — 초대 소비 경로의 `memberships` INSERT.
 
     ⚠️ "유일한 INSERT"는 아니다. `memberships` 에 INSERT 하는 자리는 세는 명령으로 본다:
 
@@ -277,15 +278,18 @@ def insert_membership(session, membership: Membership) -> None:
              app/ scripts/ --include=*.py --include=*.sh
 
     그 출력의 줄마다 범주가 다르고, 범주별로 뜻이 다르다:
-        운영       이 함수 (`membership_helpers.insert_membership`). 원자 슬롯
-                   `MembershipRepository.grant`·`transfer_owner` 와
-                   `StoreInvitationRepository.redeem` 이 이것을 부른다.
+        운영       이 함수 (`membership_helpers.insert_membership`) — 원자
+                   `StoreInvitationRepository.redeem` 이 부른다. 그리고 정본 C
+                   `PostgresMembershipRepository.create` — 대시보드 부여 경로가 탄다
+                   (2026-08-02 에 갈렸다. 그 전에는 걷힌 원자 `grant`·`transfer_owner` 도
+                   이 함수를 불러 운영 범주가 이 자리 뿐이었다).
         dev 전용   `dev_seed.ensure_dev_membership_context` — 엔티티를 안 거치고
                    `pg_insert(memberships_t)` 로 raw upsert 한다. container 가 무조건
                    배선하므로(`container.py` 의 `dev_seed_fn=`) "안 쓰는 코드"가 아니다.
         비-Python  없다 — `scripts/seed-live.sh` 는 `members` 만 넣는다(위 명령이 센다).
-    이 함수가 지는 것은 **운영 경로의 단일성**이다. 어휘·컬럼 규율(엔티티를 받는다,
-    시각은 DB 시계)도 그 범주 안에서만 참이다.
+    이 함수가 지는 것은 **어휘·컬럼 규율**이다(엔티티를 받는다, 시각은 DB 시계). 운영
+    범주가 갈린 뒤에도 그 규율은 양쪽이 같고, 각각 다른 래칫이 잰다 — 이쪽은
+    `_ATOMIC_CREATE_SLOTS`, `create` 쪽은 `_CANON_CRUD_ADAPTERS` 의 C 칸이다.
 
     `created_at`/`updated_at` 을 **일부러 안 넣는다** → `server_default now()`(DB 시계).
     엔티티는 두 값을 들고 오지만 저장을 지시하지 않는다(`WorkOrder.schedule` 과 같은 자리).

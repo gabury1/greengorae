@@ -28,6 +28,7 @@ from app.core.adapters.outbound.persistence.postgres_member_repository import (
 from app.core.adapters.outbound.persistence.postgres_membership_repository import (
     PostgresMembershipRepository,
 )
+from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
 from app.core.adapters.outbound.persistence.postgres_admin_queries import PostgresAdminQueries
 from app.core.adapters.outbound.persistence.postgres_auth_queries import PostgresAuthQueries
 from app.core.application.member import (
@@ -129,6 +130,9 @@ def _seed_base(engine):
 def _build_client(engine) -> TestClient:
     session_factory = sessionmaker(engine)
     membership_repo = PostgresMembershipRepository(session_factory)
+    # 부여·owner 이전 조립의 트랜잭션 경계. **진짜 UoW 를 쓴다** — 대역으로 바꾸면
+    # "find_by 와 뒤따르는 create/update 가 한 트랜잭션인가" 를 이 파일이 못 잰다.
+    unit_of_work = SqlAlchemyUnitOfWork(session_factory)
     user_repo = PostgresMemberRepository(session_factory)
     # 매장을 조인한 투영(목록·소속)은 조회 구현이 가진다 — 정본과 같은 session_factory를 공유한다.
     admin_queries = PostgresAdminQueries(session_factory)
@@ -152,7 +156,7 @@ def _build_client(engine) -> TestClient:
         admin_queries
     )
     app.dependency_overrides[get_create_dashboard_membership_usecase] = lambda: CreateMembershipUsecase(
-        membership_repo, admin_queries
+        membership_repo, admin_queries, unit_of_work=unit_of_work
     )
     app.dependency_overrides[get_update_dashboard_membership_usecase] = lambda: UpdateMembershipUsecase(
         membership_repo, admin_queries
@@ -161,7 +165,7 @@ def _build_client(engine) -> TestClient:
         membership_repo, admin_queries
     )
     app.dependency_overrides[get_transfer_store_owner_usecase] = lambda: TransferStoreOwnerUsecase(
-        membership_repo, admin_queries
+        membership_repo, admin_queries, unit_of_work=unit_of_work
     )
     return TestClient(app)
 
@@ -1320,3 +1324,140 @@ def test_multi_store_member_gets_the_first_joined_store(db_client):
     # STORE_ID 가 3일 전, STORE_2_ID 가 1일 전 — 먼저 소속된 STORE_ID 가 나와야 한다.
     assert context.store.id == STORE_ID
     assert context.membership.store_role == "owner"
+
+
+# ---------------------------------------------------------------------------
+# 2026-08-02 — 선행 게이트가 "쓰는 갈래" 로 좁혀졌다 (구 동작과 갈리는 자리 둘)
+# ---------------------------------------------------------------------------
+#
+# 구 원자 둘(`MembershipRepository.grant`·`transfer_owner`)은 **무조건 맨 앞에서**
+# `ensure_member_and_store_connectable`(회원 active·미탈퇴, 매장 존재·운영 상태)을 걸었다.
+# 조립이 `application/membership/membership_grants.py` 로 올라가면서 그 게이트는 저장 시점
+# 불변식으로 남았고(정본 C 와 U 의 재활성 갈래), **쓰지 않는 갈래에는 안 걸린다.**
+#
+# 아래 둘이 그 차이를 고정한다. 실패하면 "회귀" 가 아니라 "그 판단을 다시 하라" 는 뜻이다 —
+# 게이트를 다시 무조건으로 되돌리려면 매장 상태를 조립 층에서 읽을 방법이 필요하고, 그
+# 방향은 `StoreQueries.exists` docstring 이 이름으로 거절했다(엔티티 재구성이 새 실패 모드).
+
+
+def test_granting_an_already_active_membership_is_idempotent_even_for_a_suspended_member(db_client):
+    """멱등 반환은 **쓰기가 없어서** 회원 상태 게이트를 안 탄다 — 구 동작은 404 였다.
+
+    같은 요청이 신규 삽입이었다면 정본 C 의 저장 시점 불변식이 그대로 404 를 낸다(아래
+    `test_granting_a_new_membership_to_a_suspended_member_is_still_404` 가 그 짝이다).
+    """
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values (:id, :member_id, :store_id, 'staff', 'active')
+                """
+            ),
+            {"id": MANAGER_MEMBERSHIP_ID, "member_id": MANAGER_ID, "store_id": STORE_ID},
+        )
+        conn.execute(
+            text("update members set status = 'suspended' where id = :id"),
+            {"id": MANAGER_ID},
+        )
+
+    res = client.post(
+        f"/api/v1/dashboard/users/{MANAGER_ID}/memberships",
+        json={"store_id": str(STORE_ID), "store_role": "staff"},
+    )
+
+    assert res.status_code == 200, res.text
+    assert res.json()["data"]["id"] == str(MANAGER_MEMBERSHIP_ID)
+
+
+def test_granting_a_new_membership_to_a_suspended_member_is_still_404(db_client):
+    """신규 삽입 갈래는 게이트를 그대로 탄다 — 정본 C 의 저장 시점 불변식이다."""
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text("update members set status = 'suspended' where id = :id"),
+            {"id": MANAGER_ID},
+        )
+
+    res = client.post(
+        f"/api/v1/dashboard/users/{MANAGER_ID}/memberships",
+        json={"store_id": str(STORE_2_ID), "store_role": "staff"},
+    )
+
+    assert res.status_code == 404, res.text
+    assert res.json()["code"] == "DASHBOARD_USER_NOT_FOUND"
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("select count(*) from memberships where member_id = :id and store_id = :store"),
+            {"id": MANAGER_ID, "store": STORE_2_ID},
+        ).scalar_one()
+    assert rows == 0
+
+
+def test_reactivating_a_membership_of_a_non_operating_store_is_still_409(db_client):
+    """재활성 갈래도 게이트를 탄다 — U 의 저장 시점 불변식 ②다."""
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values (:id, :member_id, :store_id, 'staff', 'archived')
+                """
+            ),
+            {"id": MANAGER_MEMBERSHIP_ID, "member_id": MANAGER_ID, "store_id": STORE_ID},
+        )
+        conn.execute(text("update stores set status = 'ARCHIVED' where id = :id"), {"id": STORE_ID})
+
+    res = client.post(
+        f"/api/v1/dashboard/users/{MANAGER_ID}/memberships",
+        json={"store_id": str(STORE_ID), "store_role": "staff"},
+    )
+
+    assert res.status_code == 409, res.text
+    assert res.json()["code"] == "DASHBOARD_MEMBERSHIP_CONFLICT"
+    with engine.connect() as conn:
+        status = conn.execute(
+            text("select status from memberships where id = :id"),
+            {"id": MANAGER_MEMBERSHIP_ID},
+        ).scalar_one()
+    assert status == "archived"
+
+
+def test_owner_put_on_an_existing_owner_of_a_non_operating_store_still_writes(db_client):
+    """전이가 하나도 없는 승격은 U 를 타지만 게이트는 안 탄다 — 구 동작은 409 였다.
+
+    U 의 저장 시점 불변식 ②는 "비활성 → 활성" 에만 걸린다. 그래서 이미 owner·active 면
+    `updated_at` 만 오르고 200 이다. 그 무조건 UPDATE 자체가 구 `transfer_store_owner` 의
+    계약이라(포트 docstring), 여기서 재는 것은 **행이 실제로 다시 쓰였는가**다.
+    """
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values (:id, :member_id, :store_id, 'owner', 'active')
+                """
+            ),
+            {"id": OWNER_MEMBERSHIP_ID, "member_id": OWNER_ID, "store_id": STORE_ID},
+        )
+        conn.execute(text("update stores set status = 'ARCHIVED' where id = :id"), {"id": STORE_ID})
+        before = conn.execute(
+            text("select updated_at from memberships where id = :id"),
+            {"id": OWNER_MEMBERSHIP_ID},
+        ).scalar_one()
+
+    res = client.put(
+        f"/api/v1/dashboard/stores/{STORE_ID}/owner",
+        json={"member_id": str(OWNER_ID)},
+    )
+
+    assert res.status_code == 200, res.text
+    with engine.connect() as conn:
+        after = conn.execute(
+            text("select updated_at from memberships where id = :id"),
+            {"id": OWNER_MEMBERSHIP_ID},
+        ).scalar_one()
+    assert after > before

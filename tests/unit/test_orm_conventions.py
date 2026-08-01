@@ -562,18 +562,22 @@ _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str
         frozenset(),
         frozenset(),
     ),
-    # Membership 도 C 를 안 연다 — 운영 생성이 전부 원자(`grant`·`transfer_owner`·`redeem`)고,
-    # 그 셋이 공유하는 INSERT 가 `membership_helpers.insert_membership` 이다
-    # (그쪽도 `_ATOMIC_CREATE_SLOTS` 에 등록돼 있다). 여기도 dev 전용 `dev_seed` 의
-    # `pg_insert(memberships_t)` 는 안 본다 — 같은 이유다.
-    # 여섯째 칸은 C 를 안 여니 비어 있다.
+    # 2026-08-02: Membership 이 C 를 열었다. 구 원자 둘(`grant`·`transfer_owner`)이
+    # `Membership.grant` 팩토리를 어댑터에서 부르고 있었고, 그 조립이 `UnitOfWork` 를 타고
+    # `application/membership/membership_grants.py` 로 올라가면서 저장만 남았다.
+    # ⚠️ **`memberships` INSERT 를 이 등록부가 다 보지는 않는다.** 초대 소비(`redeem`)가
+    # 부르는 `membership_helpers.insert_membership` 은 아래 `_ATOMIC_CREATE_SLOTS` 가 잰다 —
+    # 두 자리의 기대 키 집합이 같아서 컬럼이 늘면 둘 다 빨개진다. dev 전용 `dev_seed` 의
+    # `pg_insert(memberships_t)` 는 여전히 아무도 안 본다(Member·Store 행과 같은 유보).
+    # 여섯째 칸 — 시각 둘은 `server_default now()`(DB 시계) 유지. `fetch_memberships` 의
+    # 정렬이 `created_at` 을 쓰고 같은 컬럼을 U 가 `func.now()` 로 찍는다(clock 규약 §6 (c)).
     (
         "postgres_membership_repository",
         MembershipRow.__table__,
         Membership,
-        frozenset({"update"}),
+        frozenset({"create", "update"}),
         frozenset(),
-        frozenset(),
+        frozenset({"created_at", "updated_at"}),
     ),
 ]
 
@@ -1071,7 +1075,7 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
     return violations, seen
 
 
-# 오늘 이 레포의 `find_by` 슬롯 재고 — **정의 2개 · 호출부 2개**.
+# `find_by` 슬롯 재고 — 아래 두 상수가 그 수를 못박는다.
 #
 #   정의  postgres_hub_repository.find_by(*, mac_address)
 #         postgres_node_repository.find_by(*, mac_address)   ← 2026-07-31 Node 전환
@@ -1095,8 +1099,19 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
 #
 # 이 상수가 없으면 스캐너가 깨져 아무것도 못 찾게 된 날에도 위반 0으로 초록이 나온다
 # (검사 대상 0을 통과로 위장하지 않기 위한 장치).
-_EXPECTED_FIND_BY_DEFS = 2
-_EXPECTED_FIND_BY_CALLS = 2
+# 2026-08-02 Membership 합류로 정의 1 · 호출부 2 가 늘었다.
+#
+#   정의  postgres_membership_repository.find_by(*, member_id, store_id)
+#   호출  membership_grants.grant / membership_grants.promote_to_owner
+#
+# 근거(그 수를 올리는 행위가 이 서명이다): `uq_memberships_member_id_store_id` 는
+# `postgresql_where` 가 없는 **전면 UNIQUE CONSTRAINT** 이고 `member_id`·`store_id` 둘 다
+# NOT NULL 이다(orm/member.py `MembershipRow.__table_args__`, 실 DB `\d memberships` 로도
+# 재확인). 그래서 `where member_id = :m and store_id = :s` 가 최대 1행을 보장하고
+# `| None` 이 참이 된다. 조건부 유니크였다면 아래 `_CONDITIONAL_UNIQUE_INDEXES` 에 올라
+# 후보에서 빠졌을 것이다 — `memberships` 에는 조건부 유니크가 없다(그 목록이 증명한다).
+_EXPECTED_FIND_BY_DEFS = 3
+_EXPECTED_FIND_BY_CALLS = 4
 
 
 def test_find_by_slot_keys_match_a_full_unique_constraint() -> None:
@@ -1591,9 +1606,10 @@ _ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
         # `memberships` 로 가는 **운영 INSERT**("유일한"이 아니다 — dev 전용 `dev_seed` 가
         # `pg_insert(memberships_t)` 로 따로 넣는다. 세는 명령은 `insert_membership`
         # docstring). 저장소가 아니라 공유 헬퍼에 있어 파일 stem 이 `postgres_` 로
-        # 시작하지 않지만, 래칫은 persistence/ 안의 파일이면 읽는다. 원자 셋
-        # (`grant`·`transfer_owner`·`redeem`)이 전부 이 한 문장을 부르므로 여기 한 줄이
-        # 셋을 함께 잰다.
+        # 시작하지 않지만, 래칫은 persistence/ 안의 파일이면 읽는다.
+        # 2026-08-02: 이 문장을 부르는 원자가 `StoreInvitationRepository.redeem` 만
+        # 남았다 — 대시보드 부여 경로는 정본 C 로 갈렸고 그쪽은 위
+        # `_CANON_CRUD_ADAPTERS` 의 C 칸이 잰다(기대 키 집합은 이 줄과 같다).
         "membership_helpers",
         "insert_membership",
         MembershipRow.__table__,

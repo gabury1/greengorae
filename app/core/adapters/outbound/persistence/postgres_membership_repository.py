@@ -6,9 +6,25 @@ r"""MembershipRepository 포트의 Postgres 어댑터 — 회원↔매장 소속
 
 container 소유의 단일 `sessionmaker` 를 주입받는다 — `write_tx()` 로 연 `Session` 을
 `membership_helpers` 의 `session` 매개변수에 그대로 넘긴다(그쪽 계약도 Session, Connection 이
-아니다). `memberships` INSERT 는 이 파일에 없다 — 이 파일의 원자 둘은 공유 헬퍼
-`membership_helpers.insert_membership` 을 부른다(그 docstring 이 운영/dev/비-Python 범주와
-세는 명령을 들고 있다 — "유일한 INSERT"가 아니다).
+아니다).
+
+## 2026-08-02 — 원자 둘이 사라지고 C·R 이 열렸다
+
+`grant`·`transfer_owner` 가 이 파일에서 걷혔다. 둘은 `Membership.grant` **팩토리를 직접
+불렀고**(도메인 지식이 저장소 안에 있었다는 뜻), 그렇게 묶여 있던 이유는 원자성이 아니라
+트랜잭션 경계가 어댑터에만 있어서였다. 그 경계를 `UnitOfWork` 가 조율 층으로 올리면서
+조립은 `application/membership/membership_grants.py` 로, 저장은 이 파일의 정본 슬롯
+셋(`create`·`find_by`·`update`)으로 갈렸다.
+
+⚠️ **`memberships` 로 가는 INSERT 문장이 이 파일과 공유 헬퍼 두 곳에 있다.** 이 파일의
+`create` 와 `membership_helpers.insert_membership`(초대 소비 `redeem` 이 부른다)이다.
+사본이 아니라 **각각 래칫에 등록된 두 자리**다 — `create` 는
+`tests/unit/test_orm_conventions.py` 의 `_CANON_CRUD_ADAPTERS` C 칸이,
+`insert_membership` 은 같은 파일의 `_ATOMIC_CREATE_SLOTS` 가 잰다. 두 등록이 요구하는
+`.values()` 키 집합이 같으므로 컬럼이 하나 늘면 **둘 다 빨개진다.** 하나로 합치지 못하는
+이유는 C 래칫이 `create` 정의 **안**의 `.values()` 를 읽기 때문이다(헬퍼로 위임하면
+그 자리가 0개가 되어 래칫이 죽는다). 지금 `memberships` 에 INSERT 하는 자리를 세는 명령은
+`insert_membership` docstring 에 있다.
 
 마지막-owner 방어(이 파일에 남은 `_ensure_membership_not_last_owner`, membership_id 기준)는
 상관 `not exists` + 자기조인이라 `aliased()` 로 같은 테이블을 두 번 참조하고, 서브쿼리를
@@ -20,43 +36,40 @@ DB 제약 위반(IntegrityError)·"마지막 owner" 불변식 위반은 `AppExce
 소유하는 실패라 저장소가 직접 실어도 무방하다. HTTP 로의 실제 번역은 여전히 어댑터 경계
 (`app.common.error.error_handler`) 한 곳의 몫이다(Exception 부품 §7).
 
-⚠️ **그물이 안 걸린 자리 둘을 적어 둔다**(2026-08-01 커버리지 실측. 나머지 갈래
- — `grant` 신규·재활성·멱등, `transfer_owner` 신규·재활성·승격, `update` 의 결합 PATCH·
-마지막 owner·경계 404 — 는 `tests/integration/test_dashboard_member_api_db.py` 가 잰다):
-  · **세 `except IntegrityError` 절**(`grant` · `transfer_owner` · `update`). 오늘 도달하려면
-    두 트랜잭션이 같은 `(member_id, store_id)` 로 동시에 커밋해
-    `uq_memberships_member_id_store_id` 를 깨야 한다. 셋의 도달 불가 이유는 **같지 않다**:
-      – `grant` · `transfer_owner`(원자 둘)는 `lock_member_store_membership` 으로 그 쌍을
-        `FOR UPDATE` 로 먼저 잠근다 — 경쟁자가 있으면 대기했다가 그쪽 결과를 읽는다.
-      – `update` 는 **원자가 아니고 그 쌍을 잠그지도 않는다**(락 술어가 `id` + `member_id`
-        다). 여기서 못 깨지는 이유는 락이 아니라 **쓰는 값**이다 — 아래 (5)의 `.values()` 가
-        `member_id`/`store_id` 를 잠근 행에서 복원한 값 그대로 되쓴다. 자기 행의 쌍을 자기가
-        다시 쓰는 것은 유니크를 깨지 않는다. 그 쌍을 옮기는 mutate 가 오면 살아난다 —
-        U 슬롯에 mutate 를 넣는 자리를 세는 명령:
-            grep -rnE "membership_repository\.update\(" app/ --include=*.py
-        그 쌍(`member_id`·`store_id`)을 만지는 자리를 세는 명령:
-            grep -rnE "member_id|store_id" \
-                 app/core/domain/models/member/membership.py \
-                 app/core/application/membership/ --include=*.py
-        읽는 법: 뒤 명령의 출력에서 **대입(`=`)이 있는 줄**을 찾아, `Membership.grant`
-        팩토리 밖에서 `member_id`·`store_id` 를 다시 정하는 자리가 생겼는지 본다.
-        ⚠️ 한쪽 키를 재대입하는 mutate(소속 매장 이전 류)도 유니크를 깨므로 **두 이름을
-        같은 명령이 함께 훑어야 한다** — 좁히면 `store_id` 를 옮기는 줄이 출력에 아예
-        안 나온다. 부재를 직접 grep 하지 않는 이유는 빈 출력이 "대입이 없다" 인지
-        "경로·필드 이름이 바뀌었다" 인지 구별해 주지 않기 때문이다.
-    어휘 위반(`ck_memberships_*`)으로 대신 때리는 것도 안 된다 — DTO 와
-    `StoreRole`/`MembershipStatus` enum 이 그 앞에서 422 로 막는다.
-    **이 절들을 지우면 초록인 채로 500 이 된다** — 지울 때는 커버리지가 아니라 이
-    문단을 근거로 봐라.
-  · **`update` 의 (5-1) 0행 방어.** 그 자리 주석이 왜 오늘 도달 불가인지를 적고 있다
-    (락 술어가 UPDATE 술어를 포함한다). 술어 한쪽만 손대면 그때 살아난다.
+⚠️ **`except IntegrityError` 절 둘의 도달 가능성이 서로 다르다**(2026-08-02 재측정):
+  · **`create` — 도달한다.** 같은 `(member_id, store_id)` 로 두 요청이 동시에 신규 삽입하면
+    `uq_memberships_member_id_store_id` 가 깨진다. 전 판본의 `grant` 는 그 쌍을
+    `lock_member_store_membership` 으로 먼저 잠가 직렬화했지만, 조립이 위로 올라가면서
+    그 락이 없어졌다(포트 docstring 의 ⚠️ 가 그 판단을 적고 있다). 대신 이 슬롯의 선행
+    게이트가 `members` 행을 `FOR UPDATE` 로 잡으므로 **경쟁 창은 그 락 이후 구간**이다.
+    자동 테스트로는 여전히 안 재고 있다(동시 커밋 두 개가 필요하다).
+  · **`update` — 오늘 도달 불가다.** 락이 아니라 **쓰는 값** 때문이다 — 아래 (5)의
+    `.values()` 가 `member_id`/`store_id` 를 잠근 행에서 복원한 값 그대로 되쓴다. 자기
+    행의 쌍을 자기가 다시 쓰는 것은 유니크를 깨지 않는다. 그 쌍을 옮기는 mutate 가 오면
+    살아난다 — U 슬롯에 mutate 를 넣는 자리를 세는 명령:
+        grep -rnE "membership_repository\.update\(" app/ --include=*.py
+    그 쌍(`member_id`·`store_id`)을 만지는 자리를 세는 명령:
+        grep -rnE "member_id|store_id" \
+             app/core/domain/models/member/membership.py \
+             app/core/application/membership/ --include=*.py
+    읽는 법: 뒤 명령의 출력에서 **대입(`=`)이 있는 줄**을 찾아, `Membership.grant`
+    팩토리 밖에서 `member_id`·`store_id` 를 다시 정하는 자리가 생겼는지 본다.
+    ⚠️ 한쪽 키를 재대입하는 mutate(소속 매장 이전 류)도 유니크를 깨므로 **두 이름을
+    같은 명령이 함께 훑어야 한다** — 좁히면 `store_id` 를 옮기는 줄이 출력에 아예
+    안 나온다. 부재를 직접 grep 하지 않는 이유는 빈 출력이 "대입이 없다" 인지
+    "경로·필드 이름이 바뀌었다" 인지 구별해 주지 않기 때문이다.
+  어휘 위반(`ck_memberships_*`)으로 대신 때리는 것도 안 된다 — DTO 와
+  `StoreRole`/`MembershipStatus` enum 이 그 앞에서 422 로 막는다.
+  **이 절들을 지우면 초록인 채로 500 이 된다** — 지울 때는 커버리지가 아니라 이
+  문단을 근거로 봐라.
+⚠️ **`update` 의 (5-1) 0행 방어**도 그 자리 주석이 왜 오늘 도달 불가인지를 적고 있다
+  (락 술어가 UPDATE 술어를 포함한다). 술어 한쪽만 손대면 그때 살아난다.
 """
 
-from datetime import datetime
-from typing import Callable
+from typing import Callable, Optional
 from uuid import UUID
 
-from sqlalchemy import func, literal, select, update
+from sqlalchemy import func, insert, literal, select, update
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased, sessionmaker
@@ -65,7 +78,7 @@ from app.common.error import AppException, MemberErrorCode
 from app.core.adapters.outbound.persistence import membership_helpers
 from app.core.adapters.outbound.persistence.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
-from app.core.adapters.outbound.persistence.write_tx import write_tx
+from app.core.adapters.outbound.persistence.write_tx import current_session, write_tx
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.membership import Membership
 from app.core.domain.services.member import membership_rules_service
@@ -86,12 +99,11 @@ class PostgresMembershipRepository(MembershipRepository):
         return Membership.model_validate(dict(row))
 
     def _reread(self, session, membership_id: UUID) -> Membership:
-        """방금 쓴 행을 같은 트랜잭션에서 다시 세운다 — 원자 두 개의 반환 경로.
+        """방금 쓴 행을 같은 트랜잭션에서 다시 세운다 — C 의 반환 경로.
 
         INSERT 쪽은 시각 두 컬럼을 DB 가 정하므로(`server_default now()`) 엔티티를 그대로
-        돌려주면 앱이 만든 값과 저장된 값이 갈린다. UPDATE 쪽도 `updated_at` 이 `func.now()` 라
-        같은 이유다. **저장된 것을 돌려준다**가 규칙이다(정본 C 의 "RETURNING 행으로 재구성"과
-        같은 근거).
+        돌려주면 앱이 만든 값과 저장된 값이 갈린다. **저장된 것을 돌려준다**가 규칙이다
+        (정본 C 의 "RETURNING 행으로 재구성"과 같은 근거 — U 는 실제로 RETURNING 을 쓴다).
         """
         rows = MembershipRow.__table__
         row = session.execute(select(rows).where(rows.c.id == membership_id)).mappings().one_or_none()
@@ -99,128 +111,71 @@ class PostgresMembershipRepository(MembershipRepository):
         return self._membership(row)
 
     # ------------------------------------------------------------------ #
-    # 원자                                                                 #
+    # C                                                                    #
     # ------------------------------------------------------------------ #
 
-    def grant(
-        self,
-        *,
-        member_id: UUID,
-        store_id: UUID,
-        role: StoreRole,
-        now: datetime,
-    ) -> Membership:
-        """부여 — 보관된 행이 있으면 되살리고, 없으면 새로 만든다. **재활성 분기가 자기 안에 있다.**
+    def create(self, membership: Membership) -> Membership:
+        """세워진 엔티티를 새 행으로 넣고 되읽어 돌려준다.
 
-        별도 `reactivate` 원자를 두면 선행 게이트(`ensure_member_and_store_connectable`)가 두
-        벌로 갈리고, "있으면 재활성 없으면 생성"의 판정과 실행 사이가 창이 된다.
+        엔티티는 호출자(조립)가 `Membership.grant` 로 세운다 — 이 파일이 팩토리를 부르지
+        않는 것이 2026-08-02 전환의 요지다.
+
+        `created_at`/`updated_at` 을 **일부러 안 넣는다** → `server_default now()`(DB 시계).
+        엔티티는 두 값을 들고 오지만 저장을 지시하지 않는다. 이 컬럼들이 소비되는 곳이
+        `fetch_memberships` 의 정렬(`status asc, created_at desc, id desc`)과 wire 응답이고,
+        같은 컬럼을 U 슬롯이 `func.now()` 로 찍고 있어 여기만 앱 시계로 옮기면 **한 컬럼이
+        두 시계로 갈린다**(clock 규약 §6 판정 (c)).
+        드리프트 래칫: `tests/unit/test_orm_conventions.py` 의 `_CANON_CRUD_ADAPTERS` 여섯째 칸.
         """
         rows = MembershipRow.__table__
         try:
             with write_tx(self.session_factory) as session:
+                # 저장 시점 불변식 — 회원 active·미탈퇴, 매장 존재·연결 가능 운영 상태.
+                # 조회(헬퍼의 SQL, `FOR UPDATE`)와 판정(`membership_rules_service` 순수 함수)을
+                # 가르는 분업은 아래 U 의 `_ensure_save_invariants` 와 같다.
                 membership_helpers.ensure_member_and_store_connectable(
                     session,
-                    member_id=member_id,
-                    store_id=store_id,
+                    member_id=membership.member_id,
+                    store_id=membership.store_id,
                 )
-                existing = membership_helpers.lock_member_store_membership(session, member_id, store_id)
-
-                if existing is None:
-                    # 신규 — 엔티티 팩토리가 식별자·상태를 정한다.
-                    entity = Membership.grant(
-                        member_id=member_id,
-                        store_id=store_id,
-                        role=role,
-                        now=now,
-                    )
-                    membership_helpers.insert_membership(session, entity)
-                    return self._reread(session, entity.id)
-
-                entity = membership_helpers.restore_membership(existing)
-                if entity.is_active():
-                    # 이미 활성이면 멱등 — 요청 역할이 기존과 다르면 충돌로 거부한다.
-                    # 조회(위 lock)와 판정(아래 도메인 서비스)을 가른다.
-                    membership_rules_service.ensure_active_membership_role_matches(
-                        current_role=entity.store_role.value,
-                        requested_role=role.value,
-                    )
-                    return entity
-
-                # 비활성 소속 행이 있으면 새로 만들지 않고 재활성화(같은 매장 중복 행 누적 방지).
-                # 순서가 중요하다 — `change_role` 은 살아 있지 않은 소속을 거부하므로 되살리기가 먼저다.
-                entity.reactivate(now=now)
-                if not entity.has_role(role):
-                    entity.change_role(role, now=now)
-                # 부분 UPDATE 다(통짜가 아니다) — 재활성이 건드리는 것은 이 둘뿐이고, 구
-                # `create_or_reactivate_membership_in_tx`(2026-08-01 에 걷혔다) 의 문장과
-                # 같다. `updated_at` 은
-                # DB 시계 유지(`insert_membership` 주석의 §6 판정 (c)와 같은 근거).
                 session.execute(
-                    update(rows)
-                    .where(rows.c.id == entity.id)
-                    .values(
-                        store_role=entity.store_role.value,
-                        status=entity.status.value,
-                        updated_at=func.now(),
+                    insert(rows).values(
+                        id=membership.id,
+                        member_id=membership.member_id,
+                        store_id=membership.store_id,
+                        store_role=membership.store_role.value,
+                        status=membership.status.value,
                     )
                 )
-                return self._reread(session, entity.id)
+                return self._reread(session, membership.id)
         except IntegrityError as exc:
             raise AppException(MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT) from exc
 
-    def transfer_owner(
-        self,
-        *,
-        store_id: UUID,
-        member_id: UUID,
-        now: datetime,
-    ) -> Membership:
-        """그 매장의 owner 자리를 이 회원에게 준다 — 없으면 만들고, 있으면 승격한다.
+    # ------------------------------------------------------------------ #
+    # R                                                                    #
+    # ------------------------------------------------------------------ #
 
-        기존 owner 는 강등하지 않는다(스키마상 다중 owner 허용) — 그래서 `from_member_id`
-        인자가 없다. 포트 docstring 참조.
+    def find_by(self, *, member_id: UUID, store_id: UUID) -> Optional[Membership]:
+        """자연키 `(member_id, store_id)` 로 한 건. 없으면 None. **상태로 거르지 않는다.**
+
+        단건을 `| None` 으로 주장하는 근거는 `uq_memberships_member_id_store_id`(조건 없는
+        UNIQUE)뿐이다 — 그래서 `.first()` 가 아니라 `.one_or_none()` 이다. 그 보장이 무너지는
+        날 `.first()` 는 둘 중 하나를 조용히 고르지만 `.one_or_none()` 은 터진다.
+
+        **주변 `UnitOfWork` 세션에 합류한다.** 합류하지 않으면 이 읽기가 조립의 뒤따르는
+        쓰기와 다른 스냅샷을 보고, `with uow:` 로 묶은 뜻이 없어진다. 읽기 슬롯이라
+        `write_tx()` 를 쓰지 않는 규율(그 파일 docstring)은 지키되, 합류만 직접 본다 —
+        `current_session()` 이 그 여부를 재는 자리다.
         """
         rows = MembershipRow.__table__
-        try:
-            with write_tx(self.session_factory) as session:
-                membership_helpers.ensure_member_and_store_connectable(
-                    session,
-                    member_id=member_id,
-                    store_id=store_id,
-                )
-
-                # 대상 회원의 해당 매장 소속이 이미 있으면 owner로 승격, 없으면 새로 삽입(upsert 성격).
-                target = membership_helpers.lock_member_store_membership(session, member_id, store_id)
-                if target is None:
-                    entity = Membership.grant(
-                        member_id=member_id,
-                        store_id=store_id,
-                        role=StoreRole.OWNER,
-                        now=now,
-                    )
-                    membership_helpers.insert_membership(session, entity)
-                    return self._reread(session, entity.id)
-
-                entity = membership_helpers.restore_membership(target)
-                # 되살리기가 먼저다 — `change_role` 은 보관된 소속을 거부한다.
-                if not entity.is_active():
-                    entity.reactivate(now=now)
-                if not entity.has_role(StoreRole.OWNER):
-                    entity.change_role(StoreRole.OWNER, now=now)
-                # 이미 owner·active 여도 문장은 그대로 발행한다 — 구 `transfer_store_owner` 가
-                # 조건 없이 UPDATE 해 `updated_at` 을 올렸다. 계약을 조용히 바꾸지 않는다.
-                session.execute(
-                    update(rows)
-                    .where(rows.c.id == entity.id)
-                    .values(
-                        store_role=entity.store_role.value,
-                        status=entity.status.value,
-                        updated_at=func.now(),
-                    )
-                )
-                return self._reread(session, entity.id)
-        except IntegrityError as exc:
-            raise AppException(MemberErrorCode.DASHBOARD_OWNER_TRANSFER_CONFLICT) from exc
+        statement = select(rows).where(rows.c.member_id == member_id, rows.c.store_id == store_id)
+        ambient = current_session()
+        if ambient is not None:
+            row = ambient.execute(statement).mappings().one_or_none()
+        else:
+            with self.session_factory() as session:
+                row = session.execute(statement).mappings().one_or_none()
+        return None if row is None else self._membership(row)
 
     # ------------------------------------------------------------------ #
     # U                                                                    #
@@ -252,7 +207,10 @@ class PostgresMembershipRepository(MembershipRepository):
                 if locked is None:
                     raise AppException(MemberErrorCode.DASHBOARD_MEMBERSHIP_NOT_FOUND)
 
-                # (2) 잠근 행 → 엔티티 복원. 저장값 그대로.
+                # (2) 잠근 행 → 엔티티 복원. 저장값 그대로. **조립이 `find_by` 로 읽은 값을
+                #     되쓰지 않는다** — 그래서 그 읽기가 낡아도 통짜 UPDATE 가 남의 갱신을
+                #     되감지 않는다(잃는 것은 판정의 신선도뿐이고, 그때는 아래 (3)의 엔티티
+                #     전이가 거절한다).
                 entity = self._membership(locked)
                 before = entity.model_copy(deep=True)
 
@@ -267,9 +225,9 @@ class PostgresMembershipRepository(MembershipRepository):
                 #     드리프트 래칫: tests/unit/test_orm_conventions.py 의 `_CANON_CRUD_ADAPTERS`.
                 #
                 #     ⚠️ `updated_at` 만 엔티티 값이 아니라 **DB 시계**(`func.now()`)다. 같은
-                #     컬럼을 `grant`·`transfer_owner`·`insert_membership` 이 전부 DB 시계로
-                #     찍고 있고 `fetch_memberships` 의 정렬이 `created_at` 을 쓴다 — 여기서만
-                #     앱 시계를 쓰면 한 컬럼이 두 시계로 갈린다. 구 `update_membership` 도
+                #     컬럼을 `create`·`insert_membership` 이 전부 DB 시계로 찍고 있고
+                #     `fetch_memberships` 의 정렬이 `created_at` 을 쓴다 — 여기서만 앱 시계를
+                #     쓰면 한 컬럼이 두 시계로 갈린다. 구 `update_membership` 도
                 #     `updated_at=func.now()` 였다(이 슬롯화는 그 값을 안 건드린다).
                 row = (
                     session.execute(

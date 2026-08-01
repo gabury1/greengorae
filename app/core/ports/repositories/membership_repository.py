@@ -1,85 +1,111 @@
-"""Membership 정본 포트 — 회원↔매장 소속 한 행의 부여·전이.
+"""Membership 정본 포트 — 회원↔매장 소속 한 행의 생성·되찾기·전이.
 
 `AdminMembershipRepository`(대시보드 채널 이름)에서 갈라져 나왔다. 같은 `memberships`
 테이블을 초대 소비 경로(`StoreInvitationRepository.redeem`)도 쓰는데, 채널로 포트를 가르면
 같은 엔티티에 포트가 둘이 된다.
 
-**열린 슬롯은 U 하나와 원자 둘이다. 나머지는 비운다:**
-  · C   — 소속이 생기는 길은 `grant`(부여, 재활성 포함)와 `redeem`(초대 소비) 둘 다 원자다.
-          둘 다 선행 게이트(회원·매장 연결 가능)를 같은 트랜잭션에서 걸어야 한다.
-  · R   — 단건 되찾기의 점유자가 0이다. 화면이 쓰는 것은 매장을 조인한 투영
-          (`store_name`·`store_status`)이라 `Membership` 엔티티로는 답이 안 된다 →
-          조회 포트(`AdminQueries.find_membership`·`.list_memberships`).
-  · find_by — `uq_memberships_member_id_store_id` 는 진짜 자연키지만, 그 키로 읽는 자리는
-          전부 뒤에 쓰기가 붙어(`grant`·`transfer_owner`) 원자 안의 `FOR UPDATE` 로 산다.
-          슬롯으로 빼면 읽기와 쓰기 사이가 창이 된다.
-  · find_all·D — 목록은 조회 포트. 소속은 지우지 않는다(보관이 전이다).
+## 2026-08-02 — 원자 둘(`grant`·`transfer_owner`)이 정본 슬롯으로 접혔다
+
+전 판본은 **C 도 R 도 없이** `update` 하나에 원자 둘이었다. 그 배치가 실어 나른 사고가
+전수 감사 유형 1 의 대표 자리다 — **어댑터가 `Membership.grant` 팩토리를 직접 불렀다.**
+`create(feedback)`·`claim(member)` 은 usecase 가 엔티티를 세워 넘기는데 여기만 반대였고,
+그래서 "새 소속은 무슨 상태로 태어나는가"를 도메인이 아니라 저장소가 알고 있었다.
+
+원자로 묶여 있던 이유는 원자성이 아니라 **트랜잭션 경계가 어댑터에만 있어서**였다.
+`UnitOfWork`(`ports/unit_of_work.py`)가 그 경계를 조율 층으로 올리면서 셋으로 갈린다:
+
+    부여(신규 / 멱등 / 재활성)   `application/membership/membership_grants.grant`
+    owner 이전(신규 / 승격)      `application/membership/membership_grants.promote_to_owner`
+    조립에 쓰는 되찾기           이 포트의 `find_by`
+
+조립 모양은 그 모듈이 들고 있다. 이 포트가 지는 것은 슬롯 셋의 계약뿐이다.
+
+## 열린 슬롯은 C · find_by · U 셋이다. 나머지는 비운다
+
+  · **find(id) — 점유자 0.** 화면이 쓰는 것은 매장을 조인한 투영(`store_name`·
+    `store_status`)이라 `Membership` 엔티티로는 답이 안 된다 → 조회 포트
+    (`AdminQueries.find_membership`). 쓰기 뒤 재조회도 그 포트를 탄다
+    (`application/membership/membership_projection.py`). 식별자로 엔티티를 되찾아야 하는
+    자리가 생기면 그때 연다.
+  · **find_all — 점유자 0.** 소속 목록은 위와 같은 조인 투영이고 정렬까지 얹혀 있다
+    (`AdminQueries.list_memberships`). 그리고 이 포트가 실제로 쓰는 축
+    `(member_id, store_id)` 는 **단건**이라 애초에 목록 슬롯이 아니다 — 아래 참조.
+  · **D — 없다.** 소속은 지우지 않는다(보관이 전이고 되돌릴 수 있다).
+
+## `find_by` 를 여는 근거는 실 DB 로 쟀다
+
+`(member_id, store_id)` 위의 `uq_memberships_member_id_store_id` 는 **조건 없는 UNIQUE
+CONSTRAINT** 다(부분 UNIQUE 가 아니다). 두 컬럼 다 NOT NULL 이다. 다시 재는 명령:
+
+    psql "$TEMPIO_TEST_DATABASE_URL" -c "\\d memberships"
+
+부분 UNIQUE 였다면 그 술어 밖 행이 여럿이라 `| None` 이 거짓말이 되고, 래칫
+(`tests/unit/test_orm_conventions.py::test_find_by_slot_keys_match_a_full_unique_constraint`)
+이 그 자리에서 막는다. 전 판본이 이 슬롯을 안 연 근거는 유니크 부재가 아니라 "읽기와 쓰기
+사이가 창이 된다" 였는데, **그 창을 닫는 것이 UoW 다** — 조립이 `with uow:` 안에서 돌면
+`find_by` 와 뒤따르는 `create`/`update` 가 한 트랜잭션·한 스냅샷이다.
+
+⚠️ **잠그지는 않는다.** `FOR UPDATE` 는 뒤따르는 `update` 가 자기 락 술어로 다시 건다
+(그쪽이 잠근 행을 **다시 읽어** mutate 를 먹인다 — 이 슬롯이 읽은 값을 되쓰지 않는다).
+그래서 이 읽기가 낡아도 결과는 데이터 파손이 아니라 엔티티 전이 거절(409)이다.
+동시 실행에서 갈리는 자리는 하나뿐이다 — 같은 `(member_id, store_id)` 로 두 요청이
+**동시에 신규 삽입**하면 진 쪽이 유니크 위반을 만나 `DASHBOARD_MEMBERSHIP_CONFLICT` 를
+받는다(전 판본은 그 쌍을 `FOR UPDATE` 로 직렬화해 멱등 200 을 냈다). 그 갈래는 이제 실제로
+열려 있고, 어댑터의 `except IntegrityError` 가 그것을 받는다.
 """
 
-from datetime import datetime
-from typing import Callable, Protocol, runtime_checkable
+from typing import Callable, Optional, Protocol, runtime_checkable
 from uuid import UUID
 
-from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.membership import Membership
 
 
 @runtime_checkable
 class MembershipRepository(Protocol):
     # ------------------------------------------------------------------ #
-    # 원자                                                                 #
+    # C                                                                    #
     # ------------------------------------------------------------------ #
 
-    def grant(
-        self,
-        *,
-        member_id: UUID,
-        store_id: UUID,
-        role: StoreRole,
-        now: datetime,
-    ) -> Membership:
-        """소속을 부여한다 — 보관된 행이 있으면 **되살리고**, 없으면 새로 만든다.
+    def create(self, membership: Membership) -> Membership:
+        """세워진 소속 엔티티를 새 행으로 넣고, **저장된 행으로 다시 세워** 돌려준다.
 
-        **재활성 분기를 자기 안에 유지한다.** 별도 `reactivate` 원자를 두면 선행 게이트
-        (회원 active·미탈퇴, 매장 연결 가능)가 두 벌로 갈리고, "있으면 재활성 없으면 생성"의
-        판정과 실행 사이가 창이 된다. 그래서 `(member_id, store_id)` 행을 `FOR UPDATE` 로
-        잡은 뒤 같은 트랜잭션에서 갈린다.
+        식별자·상태는 엔티티 팩토리(`Membership.grant`)가 정한다 — 저장소가 아니다.
+        시각 두 컬럼은 반대로 **DB 가 정한다**(`server_default now()`): 엔티티가 값을 들고
+        오지만 이 슬롯은 저장을 지시하지 않는다. `fetch_memberships` 의 정렬이
+        `created_at` 을 쓰고 같은 컬럼을 U 가 `func.now()` 로 찍으므로, 여기만 앱 시계로
+        옮기면 한 컬럼이 두 시계로 갈린다(clock 규약 §6 판정 (c)). 그래서 반환은 엔티티
+        그대로가 아니라 **되읽은 행**이다.
 
-        이미 **활성**인 소속이면 멱등이다 — 같은 역할이면 그대로 돌려주고, 다른 역할이면
-        거부한다(역할 변경은 이 경로가 아니라 `update` 다).
+        **저장 시점 불변식 하나**를 같은 트랜잭션에서 건다 — 회원이 active·미탈퇴이고
+        매장이 연결 가능한 운영 상태인가. 한 행으로는 판정할 수 없는 규칙이라 엔티티가 못
+        지고(두 엔티티에 걸친다), 조회는 어댑터가 판정은 `membership_rules_service` 의 순수
+        함수가 진다 — U 의 저장 시점 불변식과 같은 분업이다.
 
         Raises:
             AppException: 회원이 active·미탈퇴가 아니면
                 MemberErrorCode.DASHBOARD_USER_NOT_FOUND. 매장이 없으면
                 StoreErrorCode.STORE_NOT_FOUND. 매장이 연결 가능한 운영 상태
                 (ACTIVE/ONBOARDING)가 아니거나 DB 제약 충돌이면
-                MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT. 이 매장에 이미 활성 소속이
-                있는데 요청 역할이 그것과 다르면
-                MemberErrorCode.DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT.
+                MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT.
         """
         ...
 
-    def transfer_owner(
-        self,
-        *,
-        store_id: UUID,
-        member_id: UUID,
-        now: datetime,
-    ) -> Membership:
-        """그 매장의 owner 자리를 이 회원에게 준다 — 소속이 없으면 만들고, 있으면 승격한다.
+    # ------------------------------------------------------------------ #
+    # R                                                                    #
+    # ------------------------------------------------------------------ #
 
-        **`from_member_id` 인자를 두지 않는다.** 이 연산은 기존 owner 를 강등하지 않는다
-        (스키마가 매장당 다중 owner 를 허용하고, 응답 계약의 `previous_owner` 도 항상
-        `null` 이다 — `ports/contracts/member.DashboardOwnerTransfer` 주석). 강등하는 쪽을
-        원하면 그건 계약 변경이지 리팩터가 아니다. 점유자 0인 파라미터를 미리 두면 다음
-        사람이 그것을 채우려다 계약을 조용히 바꾼다.
+    def find_by(self, *, member_id: UUID, store_id: UUID) -> Optional[Membership]:
+        """자연키 `(member_id, store_id)` 로 소속 한 건을 되찾는다. 없으면 None.
 
-        Raises:
-            AppException: 새 owner 가 될 회원이 active·미탈퇴가 아니면
-                MemberErrorCode.DASHBOARD_USER_NOT_FOUND. 매장이 없으면
-                StoreErrorCode.STORE_NOT_FOUND. 매장이 연결 가능한 운영 상태가 아니면
-                MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT. DB 제약 충돌이면
-                MemberErrorCode.DASHBOARD_OWNER_TRANSFER_CONFLICT.
+        단건 보장의 근거는 `uq_memberships_member_id_store_id`(조건 없는 UNIQUE, 두 컬럼
+        NOT NULL)다 — 모듈 docstring 에 다시 재는 명령이 있다.
+
+        **보관된 소속도 돌려준다.** 상태로 거르지 않는 것이 계약이다: 이 슬롯의 점유자는
+        "없으면 만들고, 보관돼 있으면 되살린다"를 가르는 자리라, 여기서 활성만 돌려주면
+        조립이 보관된 행 위에 두 번째 행을 만들려다 유니크에 부딪힌다.
+
+        ⚠️ 주변 `UnitOfWork` 가 열려 있으면 **그 세션에 합류한다**(같은 스냅샷). 없으면
+        자기 읽기 세션을 연다. 잠그지 않는다 — 근거는 모듈 docstring.
         """
         ...
 
@@ -99,6 +125,7 @@ class MembershipRepository(Protocol):
         구 `update_membership(fields)` · `change_role` · `archive` · `reactivate` 네 자리가
         하나로 모인다. **결합 PATCH(role+status)가 한 트랜잭션으로 남는 것**이 이 슬롯을
         여는 이유다 — 둘을 갈라 두면 역할만 바뀌고 상태는 안 바뀐 중간 상태가 커밋된다.
+        2026-08-02 부터 부여·owner 이전의 **기존 행 갈래**(재활성·승격)도 이 슬롯을 탄다.
 
         `member_id` 는 경계다. **락 술어에 함께 건다** — 잠그고 나서 파이썬으로 비교하면
         그 사이가 TOCTOU 창이고, 남의 소속을 오조작하는 요청이 프로세스 안까지 들어온다.
@@ -107,6 +134,11 @@ class MembershipRepository(Protocol):
         **저장 시점 불변식 둘**을 mutate 전/후 스냅샷 비교로 같은 트랜잭션에서 건다:
           ① 활성 owner 에서 벗어나면(강등 또는 보관) — 그 매장에 활성 owner 가 남는지 센다.
           ② 비활성 → 활성으로 되살리면 — 회원·매장이 지금도 연결 가능한지 본다.
+
+        ⚠️ **mutate 가 아무것도 안 바꿔도 UPDATE 는 발행된다**(따라서 `updated_at` 이
+        오른다). 구 `update_membership` 이 화이트리스트 UPDATE 를 무조건 얹던 동작이고,
+        구 `transfer_store_owner` 의 "이미 owner·active 여도 조건 없이 UPDATE" 계약도
+        그것으로 보존된다 — 이 판이 그 계약을 바꾸지 않았다.
 
         Raises:
             AppException: 대상 소속을(`membership_id` + `member_id` 로 특정) 못 찾으면
