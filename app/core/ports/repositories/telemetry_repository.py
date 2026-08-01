@@ -114,8 +114,13 @@ class TelemetryRepository(Protocol):
         `SensorReading.record` 를 새로 불러 새 uuid7 을 받으므로 **재시도 루프가 없는 한
         같은 엔티티를 두 번 넘기지 않는다.** 즉 오늘은 도달 불가로 보이지만, 그것은
         호출부의 성질이지 이 계약이 막아 주는 것이 아니다 — 재시도를 붙이는 사람이
-        읽어야 할 줄이라 여기 적는다. 세는 명령:
-        `grep -rn "\\.create(" app | grep -i telemetry`.
+        읽어야 할 줄이라 여기 적는다. 세는 명령: `grep -rn "repo\\.create(" app`.
+        ⚠️ 전 판은 여기에 `grep -rn "\\.create(" app | grep -i telemetry` 를 적었는데,
+        그 명령이 돌려주는 **유일한 줄은 이 주석 자신**이었다 — 실 호출부
+        (`report_service.py:116`)는 경로에도 내용에도 `telemetry` 가 없어 필터에 걸러진다.
+        재시도를 붙이려는 사람이 시킨 대로 돌리면 "부르는 프로덕션 경로가 0" 이라고
+        읽는다. **개수 대신 세는 명령을 적는 이유가 "다음 사람이 다시 잴 수 있게" 인데,
+        틀린 답을 자신 있게 내는 명령은 개수보다 나쁘다.**
 
         Raises:
             그대로 올린다 — 호출부가 삼킨다(모듈 docstring 참조). 위 PK 위반
