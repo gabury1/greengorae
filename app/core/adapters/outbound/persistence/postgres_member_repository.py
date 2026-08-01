@@ -319,7 +319,7 @@ class PostgresMemberRepository(MemberRepository):
         #    `before.status is not SUSPENDED` 가 그 뜻이다 — 정지→정지는 활성 owner 수를
         #    바꾸지 않으므로 셀 것이 없다. 그 교차를 고정하는 그물을 세는 명령:
         #        grep -rn "suspended_last_owner" tests/
-        #    (PATCH·DELETE 두 경로를 각각 잰다 — 한쪽만 재면 다른 쪽이 조용히 갈린다.)
+        #    (PATCH·DELETE 두 경로를 각각 잰다 — 한쪽을 빼면 다른 쪽이 조용히 갈린다.)
         if after.status is MemberStatus.SUSPENDED and before.status is not MemberStatus.SUSPENDED:
             membership_helpers.ensure_member_not_last_owner(session, after.id)
 

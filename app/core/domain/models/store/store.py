@@ -155,7 +155,10 @@ class Store(BaseModel):
         여기를 태우면 그 요청이 201 에서 400 으로 좁아진다).
         켜는 방법은 `CreateStoreUsecase.execute` 가 `register_as_submitted` 대신 이것을
         타게 하는 것 하나다 — `Aircon.register` 와 같은 자리, 같은 판단(백로그 F-15).
-        호출부를 세는 법: `rg -n 'Store\\.register\\(' app/`
+        세는 법: `grep -rn "Store\\.register" app --include=*.py` — `Aircon.register` 와 같은
+        이유로 부재를 직접 grep 하지 않는다(빈 출력은 "안 불린다"와 "명령이 썩었다"를
+        구별해 주지 않는다). 출력에서 오늘의 생산 호출이 `register_as_submitted` 쪽뿐임을
+        읽는다.
 
         Returns:
             준비 중 상태의 새 매장.
@@ -220,7 +223,8 @@ class Store(BaseModel):
         (`'서울 강남구'`). 전자는 dev 전용이고 후자는 셸이라 파이썬 검사기 사정거리
         밖이다. 여기서 말하는 "정본" 은 **제품 생성 경로(`POST /dashboard/stores`)의
         정본**이라는 뜻이다. 세는 법(개수를 여기 적지 않는 이유가 이것이다):
-            rg -n 'insert into stores|pg_insert\\(StoreRow\\)|insert\\(stores\\)' app scripts migrations
+            grep -rnE 'insert into stores|pg_insert\\(StoreRow\\)|insert\\(stores\\)' \\
+                 app scripts migrations --include=*.py --include=*.sh
 
         Args:
             name: 상호. 공백뿐이어도 그대로 받는다.

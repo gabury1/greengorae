@@ -13,7 +13,7 @@
               grep -rnE "insert into members|(pg_)?insert\\((members_t|members|MemberRow)\\)" \\
                    app/ scripts/ --include=*.py --include=*.sh
 
-          2026-08-01 기준 셋이고, 범주가 다르다:
+          그 출력의 줄마다 범주가 다르고, 범주별로 뜻이 다르다:
               운영       `postgres_member_repository.claim` (이 슬롯의 구현)
               dev 전용   `dev_seed.ensure_dev_membership_context` — 엔티티를 안 거치고
                          raw upsert 한다. container 가 무조건 배선한다(`dev_seed_fn=`).
@@ -28,7 +28,7 @@
 
               grep -rn "oauth_subject ==" app/ --include=*.py
 
-          2026-08-01 기준 둘이고, 둘 다 이 슬롯의 점유자가 아니다:
+          그 출력에 나오는 자리는 이 슬롯의 점유자가 아니다 — 왜 아닌지가 각각 다르다:
               `postgres_member_repository.claim` 안 — 읽고 나서 쓰기가 붙는다. 슬롯으로
                   빼면 조회와 삽입 사이가 창이 되므로 원자 안에 남아야 한다.
               `postgres_admin_auth_repository.find_active_dashboard_admin_by_subject` —

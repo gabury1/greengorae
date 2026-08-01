@@ -43,7 +43,10 @@ class WorkOrderRepository(Protocol):
         하나만 걸고 매장을 아예 안 받는다. 목록은 `store_id` 를 **선택 쿼리 필터**로
         받고, 생성만 경로 파라미터로 받는데 그것은 "어느 매장에 만드나"다.
         죽은 파라미터를 두면 *이 엔티티에 매장 경계가 있다*는 거짓 신호가 된다.
-        (다시 재는 명령: `grep -n "work-orders" app/core/adapters/inbound/dashboard_router.py`)
+        (다시 재는 명령:
+        `grep -Hn "work-orders" app/core/adapters/inbound/dashboard_router.py`
+        — `-H` 가 없으면 단일 파일 grep 이 파일명을 안 붙여
+        `tests/unit/test_counting_commands_are_alive.py` 의 자기참조 판정이 죽는다.)
 
         ⚠️ **`updated_at` 이 select 집합에 있어야 한다.** 옆집인 조회 어댑터의
         `work_order_projections._WORK_ORDER_SELECT_COLUMNS` 는 `updated_at` 을 **안**
@@ -59,7 +62,11 @@ class WorkOrderRepository(Protocol):
         집어 든다(View 는 `updated_at`·`status` 를 문자열로 싣고 엔티티 판정
         `can_complete()` 를 못 부른다). `postgres_node_repository.find_by` 가 같은 모양의
         선례다(호출부 0으로 열었고 그 사실을 여기 적었다).
-        호출부를 세는 명령: `grep -rn "_work_orders\\.find(\\|work_order_repository\\.find(" app tests`.
+        호출부를 세는 명령:
+        `grep -rnE "work_order_repository|_work_orders\\." app tests --include=*.py`
+        — 그 출력에 `.find(` 가 있는지 본다. 부재를 직접
+        grep 하면(`\\.find\\(` 로 좁히면) 빈 출력이 "호출자가 0" 인지 "포트나 속성 철자가
+        바뀌었다" 인지 구별해 주지 않는다.
 
         Returns:
             없으면 `None`. 부재는 예외가 아니다 — 404 번역은 호출자 몫이다.

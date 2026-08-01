@@ -209,3 +209,44 @@ def test_update_raises_store_not_found_for_an_unknown_id(engine):
     with pytest.raises(AppException) as exc:
         repo.update(uuid4(), lambda store: store.change_business_hours({}, now=_NOW))
     assert exc.value.error_code is StoreErrorCode.STORE_NOT_FOUND
+
+
+def _business_hours_shape(engine, store_id: UUID) -> tuple[bool, str | None]:
+    """`(SQL NULL 인가, JSONB 타입 이름)` — 파이썬으로 읽으면 둘이 구별되지 않는다.
+
+    psycopg 는 JSONB `null` 리터럴도 파이썬 `None` 으로 돌려준다. 그래서 응답 계약도
+    조회 테스트도 두 표현을 구별하지 못한다 — 갈림이 드러나는 곳은 SQL 쪽이다.
+    """
+    with engine.connect() as conn:
+        return tuple(
+            conn.execute(
+                text(
+                    "select business_hours is null, jsonb_typeof(business_hours) from stores where id = :id"
+                ),
+                {"id": str(store_id)},
+            ).one()
+        )
+
+
+def test_update_keeps_unset_business_hours_as_sql_null(engine):
+    """영업시간을 안 건드린 U 가 `business_hours` 를 **SQL NULL 그대로** 둔다.
+
+    정본 U 는 통짜 UPDATE 라 손대지 않은 칸도 `.values()` 에 적는다(컬럼 드리프트 래칫이
+    그것을 요구한다). 그래서 스케줄만 바꾼 요청 하나가 **이미 있던 행**의
+    `business_hours` 표현을 바꿀 수 있는 자리가 됐다 — 파이썬 `None` 이 JSONB `null`
+    리터럴로 나가면 `where business_hours is null` 이 그 매장을 더는 세지 않는다.
+    포트 계약(`ports/contracts/store.py`)이 "None 은 영업시간 미설정" 을 값으로 못박고
+    있고, 로드맵의 `business_hours ↔ stores.schedule.operating` 통일 마이그레이션이 바로
+    그 술어로 대상을 고른다.
+
+    ⚠️ 응답으로는 안 보인다 — psycopg 가 JSON null 을 `None` 으로 돌려줘 wire 스냅샷도
+    조회 테스트도 그대로다. 그래서 여기서 SQL 로 잰다. 선언 쪽 정본은
+    `tests/unit/test_orm_conventions.py` 의 `_NULLABLE_JSONB_NULL_SPELLING` 이다.
+    """
+    assert _business_hours_shape(engine, STORE_ID) == (True, None), "픽스처 행이 이미 NULL 이 아니다"
+    repo = PostgresStoreRepository(sessionmaker(engine))
+
+    updated = repo.update(STORE_ID, lambda store: store.change_schedule(StoreSchedule(), now=_NOW))
+
+    assert updated.business_hours is None
+    assert _business_hours_shape(engine, STORE_ID) == (True, None)

@@ -20,9 +20,9 @@ WHY R 슬롯(`find`)을 안 여나 — 여기가 이 카드의 핵심 판단이�
   그 셋의 목적이 애초에 **"FK 위반 500 대신 404 주기"** 다(각 호출부 주석). 존재 판정에
   행 내용이 필요 없는데 엔티티를 세우면, 예컨대 깨진 `schedule` JSONB 를 가진 매장에
   에어컨을 등록하려는 요청이 404 도 201 도 아닌 500 이 된다. 세는 법:
-      rg -n 'store_exists|StoreQueries.*exists|\\.exists\\(' app/
+      grep -rnE 'store_exists|StoreQueries.*exists|\\.exists\\(' app/ --include=*.py
 
-WHY 조회 갈래로 함께 간 둘: `get_store_settings`(stores ⨝ control_policies 투영) ·
+WHY 조회 갈래로 함께 간 슬롯: `get_store_settings`(stores ⨝ control_policies 투영) ·
 `get_store_schedule`(관용 파싱). 둘 다 `StoreQueries` 에 있다 — 후자는 **관용 파싱이
 읽기 전용이어야 하기 때문**이다(아래 `update` 의 ⚠️ 참조).
 

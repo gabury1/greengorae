@@ -92,11 +92,21 @@ class TelemetryRepository(Protocol):
           (a) 이 컬럼을 `func.now()` 와 비교하는 SQL 이 없다.
           (b) 정렬·커서 키가 아니다 — `sensor_readings` 를 읽는 질의는 전부
               `order_by(measured_at desc, id desc)` 다.
-          (c) 앱 밖 쓰기는 `dev_seed`(dev 전용)와 `scripts/seed-live.sh`(비-Python)
-              둘이고 둘 다 `created_at` 을 안 줘 `server_default now()` 를 받는다.
+          (c) **운영 범주 안에서만 통과한다 — 밖에 둘이 있다.** `dev_seed`(dev 전용)와
+              `scripts/seed-live.sh`(비-Python)가 `created_at` 을 안 줘
+              `server_default now()`(DB 시계)를 받는다. 후자는 dev 시드가 아니라
+              `docker exec … psql` 로 **라이브 DB** 에 붙는 스크립트라, 운영 DB 에도 DB
+              시계로 찍힌 `sensor_readings` 행이 실재한다. 즉 이 컬럼은 한 컬럼에 두
+              시계를 담는다 — `members.created_at` 과 같은 모양이고, 감수한 근거도
+              같다: (b) 가 통과라 섞여도 비교할 곳이 없다.
+              ⚠️ 소비자가 하나라도 생기면(이 컬럼을 정렬 키·커서로 쓰거나 wire 로
+              내보내면) 그 순간 (c) 가 실해가 된다. 그 전에 위 쓰기들을 한 시계로 모아라.
         ⚠️ (a)(b) 의 근거는 **검사기가 아니라 grep 한 번**이다(`stores.updated_at` 과
         같은 등급 — clock 규약 §3 의 첫 번째 구별). 세는 명령:
         `grep -rn "sensor_readings\\|SensorReadingRow" app scripts migrations tests`.
+        (c) 의 입력인 **쓰기 경로 목록과 범주**는 grep 이 아니라 래칫이 진다 —
+        `tests/unit/test_clock_injection_convention.py` 의
+        `_TIMESTAMP_WRITERS["sensor_readings"]`. 새 쓰기가 생기면 거기가 빨개진다.
         `server_default now()` 는 그대로 둔다 — 앱을 안 거치는 쓰기의 백스톱이다.
 
         ⚠️ **고빈도 경로다.** 반환값을 쓰는 호출자는 오늘 0이고(`process_report` 는
@@ -115,12 +125,16 @@ class TelemetryRepository(Protocol):
         같은 엔티티를 두 번 넘기지 않는다.** 즉 오늘은 도달 불가로 보이지만, 그것은
         호출부의 성질이지 이 계약이 막아 주는 것이 아니다 — 재시도를 붙이는 사람이
         읽어야 할 줄이라 여기 적는다. 세는 명령: `grep -rn "repo\\.create(" app`.
-        ⚠️ 전 판은 여기에 `grep -rn "\\.create(" app | grep -i telemetry` 를 적었는데,
-        그 명령이 돌려주는 **유일한 줄은 이 주석 자신**이었다 — 실 호출부
-        (`report_service.py:116`)는 경로에도 내용에도 `telemetry` 가 없어 필터에 걸러진다.
-        재시도를 붙이려는 사람이 시킨 대로 돌리면 "부르는 프로덕션 경로가 0" 이라고
-        읽는다. **개수 대신 세는 명령을 적는 이유가 "다음 사람이 다시 잴 수 있게" 인데,
-        틀린 답을 자신 있게 내는 명령은 개수보다 나쁘다.**
+        ⚠️ 전 판은 여기에 `.create(` 를 훑고 그 결과를 `telemetry` 로 다시 거르는 명령을
+        적었는데, 그 명령이 돌려주는 줄은 이 주석 자신뿐이었다 — 실 호출부
+        (`report_service.py` 의 `ReportService.process_report`)는 경로에도 내용에도
+        `telemetry` 가 없어 필터에 걸러진다. 재시도를 붙이려는 사람이 시킨 대로 돌리면
+        "부르는 프로덕션 경로가 0" 이라고 읽는다. **개수 대신 세는 명령을 적는 이유가
+        "다음 사람이 다시 잴 수 있게" 인데, 틀린 답을 자신 있게 내는 명령은 개수보다
+        나쁘다.** 그래서 그 명령 문자열을 여기 그대로 남기지 않는다 —
+        `tests/unit/test_counting_commands_are_alive.py` 가 `app/` 안의 세는 명령을
+        실제로 돌려 0건·자기참조를 그 자리에서 빨갛게 만드는데, 반례로 인용한 명령도
+        똑같이 돌아가 버린다(인용과 지시를 텍스트만 보고 가를 수 없다).
 
         Raises:
             그대로 올린다 — 호출부가 삼킨다(모듈 docstring 참조). 위 PK 위반

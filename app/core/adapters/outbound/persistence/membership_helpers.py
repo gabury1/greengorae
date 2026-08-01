@@ -276,10 +276,10 @@ def insert_membership(session, membership: Membership) -> None:
         grep -rnE "insert into memberships|(pg_)?insert\\((memberships_t|memberships|MembershipRow)\\)" \\
              app/ scripts/ --include=*.py --include=*.sh
 
-    2026-08-01 기준 그 결과는 둘이고, 범주가 다르다:
-        운영       이 함수 (`membership_helpers.insert_membership`). 원자 셋
-                   (`MembershipRepository.grant`·`transfer_owner`,
-                   `StoreInvitationRepository.redeem`)이 전부 이것을 부른다.
+    그 출력의 줄마다 범주가 다르고, 범주별로 뜻이 다르다:
+        운영       이 함수 (`membership_helpers.insert_membership`). 원자 슬롯
+                   `MembershipRepository.grant`·`transfer_owner` 와
+                   `StoreInvitationRepository.redeem` 이 이것을 부른다.
         dev 전용   `dev_seed.ensure_dev_membership_context` — 엔티티를 안 거치고
                    `pg_insert(memberships_t)` 로 raw upsert 한다. container 가 무조건
                    배선하므로(`container.py` 의 `dev_seed_fn=`) "안 쓰는 코드"가 아니다.

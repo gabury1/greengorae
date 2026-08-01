@@ -23,7 +23,7 @@ clock 주입 규약 — P1-b. #5 · #6 · #7 이 이 규약을 따른다.
 
 **좌표 표기는 `파일:심볼명`이다 — line 번호를 쓰지 않는다.** line 번호를 근거로
 적었더니 그 번호가 리팩터(파일 분할)와 **자기 diff**(같은 파일에 주석을 넣으면 그
-아래가 밀린다)로 두 번 드리프트했다. 심볼명은 `grep -n "def 심볼명"` 으로 검증
+아래가 밀린다)로 두 번 드리프트했다. 심볼명은 `def` 선언을 grep 해 검증
 가능하고 리팩터에도 살아남는다. 심볼이 특정 못 하는 자리(스냅샷 JSON, 테스트 어서션
 블록)에만 line 번호를 남기고, 그 자리엔 "line 번호는 드리프트한다 — 심볼로 다시
 찾을 것"을 붙였다.
@@ -223,12 +223,18 @@ comfort_feedback)와는 등급이 다르다 — 정렬 단독은 "화면 순서�
 #6 이 한 일은 **옮기기가 아니라 안 깨뜨리기**였다(아래 소비자 두 갈래를 그대로 뒀다).
 채널로 갈렸던 두 어댑터가 합쳐지면서 운영 쓰기가 `claim`·`update` 둘로 줄었고,
 호출자 0건이던 `PostgresAdminMemberRepository._insert`(`dead` 범주)는 그 파일과 함께
-사라졌다 — **오늘 `dead` 범주의 점유자가 0이다.** 개수를 믿지 말고 세라:
+사라졌다. **범주별 개수는 여기 안 적는다** — 전 판본은 세는 명령과 그 답(`운영 4 · dev 전용 2 ·
+비-Python 1 · dead 0`)을 함께 적었는데, **그 답은 쓰인 그 순간 이미 거짓이었다.** 그 줄이
+들어간 커밋에서 같은 명령을 돌리면 `운영 10 · dev 전용 3 · 비-Python 2` 다(2026-08-01 실측:
+`git show cf1d207:tests/unit/test_clock_injection_convention.py | grep -oE ': "(운영|dev 전용|비-Python|dead)",' | sort | uniq -c`).
+합류가 깨뜨린 것이 아니다 — **명령을 한 번도 안 돌리고 손으로 셌다.** 세려면 등록부를 직접 읽어라(파일 텍스트를 grep 하면 주석 안의 같은 문자열까지
+세어 또 갈린다):
 
-    grep -oE ': "(운영|dev 전용|비-Python|dead)",' \
-         tests/unit/test_clock_injection_convention.py | sort | uniq -c
+    uv run python -c "import collections, importlib; \
+                      m = importlib.import_module('tests.unit.test_clock_injection_convention'); \
+                      print(collections.Counter(c for w in m._TIMESTAMP_WRITERS.values() for c in w.values()))"
 
-2026-08-01 기준 운영 4 · dev 전용 2 · 비-Python 1 · dead 0 이다.
+`dead` 범주가 비어 있으면
 `test_dead_timestamp_writers_are_still_dead` 는 여전히 돌지만 재는 대상이 없다("위반
 0" 이 아니라 "대상 0" — §3 의 첫 번째 구별). 포트
 `app/core/ports/repositories/aircon_repository.py` 의 "점유자 0인 슬롯을 만들지 마라"
@@ -310,18 +316,18 @@ Store 를 전환할 때 앱 시계로 옮겨도 된다(#7). ⚠️ 이건 검사
 | `members.created_at` / `updated_at` | wire `dto/dashboard_response.DashboardMemberResponse` → 스냅샷 `dashboard_get_user.json`·`dashboard_list_users.json` · 정렬 `postgres_admin_queries.list_members` `created_at.desc(), id.desc()` + `limit` | (a)(b) 통과 · (c) 는 **운영 범주 안에서만** 통과 — dev 전용(`dev_seed`)과 비-Python(`scripts/seed-live.sh`, **라이브 DB**)이 DB 시계로 찍는다(§5-2). #6 은 "옮기기"가 아니라 "안 깨뜨리기" 작업이었고, 그렇게 끝났다(2026-08-01) |
 | `refresh_tokens.created_at` / `revoked_at` (#5 에서 옮김, 2026-08-01) | **읽는 코드를 찾지 못했다.** `revoked_at` 은 값이 아니라 **존재만** 소비된다 — `RefreshToken.is_revoked()`(→ `logout_usecase`·`refresh_token_usecase`)와 부분 유니크 `uq_refresh_tokens_active_member` 의 `WHERE revoked_at is null`. `created_at` 은 wire 에도 정렬에도 안 실린다 | (a)(b)(c) 통과. ⚠️ (c) 는 **셋을 함께 옮겼기 때문에** 성립한다 — U 슬롯의 통짜 UPDATE 가 `revoked_at` 에 엔티티 값을 쓸 수밖에 없어서, 선행 폐기 두 문장(`issue`·`rotate`)의 `func.now()` 를 같이 앱 시계로 옮기지 않으면 한 컬럼이 두 시계로 갈린다. 쓰기 목록은 래칫 `_TIMESTAMP_WRITERS["refresh_tokens"]` |
 | `control_policies.updated_at` (#7 이 옮겼다) | **읽는 소비자를 찾지 못했다** — 아래 문단이 세는 명령과 근거다 | (a)(b) 통과(소비자 0) · (c) 는 **운영 범주 안에서도 안 통과** — 아래 문단 |
+| `sensor_readings.created_at` (배치표 §8 이 옮겼다, 2026-08-01) | **읽는 소비자를 찾지 못했다** — `sensor_readings` 를 읽는 질의는 `measured_at desc, id desc` 로 정렬하고 wire 에도 이 컬럼이 안 실린다. 판정 근거와 세는 명령은 포트 `telemetry_repository.create` docstring | (a)(b) 통과(소비자 0) · (c) 는 **운영 범주 안에서만** 통과 — dev 전용(`dev_seed`)과 비-Python(`scripts/seed-live.sh`, **라이브 DB**)이 `created_at` 을 안 줘 DB 시계로 찍는다. `members` 와 같은 모양이고, 감수 근거는 (b) 다. 쓰기 목록은 래칫 `_TIMESTAMP_WRITERS["sensor_readings"]` |
 
 **`control_policies.updated_at` 판정을 실제로 잰 근거 (2026-08-01, #7).** 위 두 줄과
 달리 이 컬럼은 소비자가 없어서 통과한 자리다. "없다"는 검사기가 지키는 사실이 아니라
 그때 돌린 grep 한 번이므로, 세는 명령을 적는다:
 
-    rg -n 'control_policies\\.c\\.updated_at|ControlPolicyRow\\.updated_at' app tests
-    rg -n 'updated_at' app/core/adapters/outbound/persistence/postgres_store_queries.py
+    grep -rn 'control_policies' app --include=*.py
 
-  (b) **정렬 키·커서·시간창 비교 어디에도 안 쓰인다.** `control_policies` 를 읽는
-      조회는 `postgres_store_queries` 셋(`get_settings` 의 온도범위 조인 ·
-      `get_store_detail` 의 상세 조립 · 존 스냅샷)뿐이고, 그 어느 `select()` 도
-      `updated_at` 을 **뽑지 않는다**(두 번째 명령이 그 파일에서 0줄이다). 정렬은
+  (b) **정렬 키·커서·시간창 비교 어디에도 안 쓰인다.** 위 명령이 뱉는 줄에서
+      `control_policies` 를 읽는 조회는 `postgres_store_queries` 안에 모여 있고
+      (`get_settings` 의 온도범위 조인 · `get_store_detail` 의 상세 조립 · 존 스냅샷),
+      그 `select()` 는 `updated_at` 을 **뽑지 않는다**. 정렬은
       `sensor_readings.measured_at` 등 다른 테이블 컬럼으로 한다. wire DTO 에도 없다 —
       `hubs`/`nodes` 가 (c) 로 막힌 이유(DTO 없이 wire 직행)가 여기엔 없다.
   (a) `func.now()` 와 **직접 비교하는 SQL 이 없다.** 이 컬럼에 닿는 문장은

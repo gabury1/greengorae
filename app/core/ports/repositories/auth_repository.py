@@ -195,8 +195,12 @@ class AuthRepository(Protocol):
         대상이 없어도 조용히 성공했다. U 는 대상을 잠그므로 부재가 곧 실패다. 유일
         호출자인 로그아웃은 바로 앞에서 `find` 로 존재를 확인하고 이미 폐기된 토큰이면
         아예 부르지 않으므로, 부재가 도달하는 것은 그 사이에 행이 사라지는 창뿐이다 —
-        **`refresh_tokens` 에서 행을 지우는 코드는 오늘 없다**(세는 명령:
-        `grep -rn "delete(RefreshTokenRow\\|delete from refresh_tokens" -ri app scripts migrations`).
+        **`refresh_tokens` 에서 행을 지우는 코드는 오늘 없다.** 세는 명령:
+        `grep -rnE "RefreshTokenRow|refresh_tokens" app scripts migrations --include=*.py --include=*.sh`
+        — 그 출력에 DELETE 가 있는지 본다. **부재를 직접
+        grep 하지 않는다**: `delete(RefreshTokenRow` 로 좁히면 빈 출력이 돌아오는데, 그것이
+        "지우는 코드가 없다" 인지 "행 클래스 이름이 바뀌어 명령이 썩었다" 인지 구별해 주지
+        않는다(같은 병으로 실제 사고가 났다 — `telemetry_repository.create` docstring).
         그래서 이 예외는 도달 불가로 보되, 도달했을 때의 코드는 `find` 가 `None` 일 때와
         같은 `AUTH_TOKEN_INVALID` 로 맞춰 로그아웃의 wire 계약(401)을 보존한다.
 

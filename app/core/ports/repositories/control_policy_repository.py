@@ -92,7 +92,11 @@ class ControlPolicyRepository(Protocol):
                 감수 근거는 clock 규약 §4 판정 (b): `control_policies.updated_at` 을
                 **읽는 코드를 찾지 못했다** — 정렬 키도 커서도 아니고 wire DTO 에도 없어
                 두 시계가 섞여도 비교할 곳이 없다. 세는 법:
-                `rg -n 'control_policies\\.c\\.updated_at|ControlPolicyRow\\.updated_at' app tests`
+                `grep -rn "control_policies" app --include=*.py` 를 돌리고, 그 출력에
+                `updated_at` 을 select·정렬·wire 로 옮기는 줄이 있는지
+                본다. **부재를 직접 grep 하지 않는다** — `ControlPolicyRow.updated_at` 로
+                좁히면 빈 출력이 돌아오는데, 그것이 "소비자가 없다" 인지 "심볼 철자가
+                바뀌어 명령이 썩었다" 인지 구별해 주지 않는다.
                 "없다" 가 아니라 "그때 돌린 grep 한 번" 이 근거다. 쓰기 목록의 정본은
                 `tests/unit/test_clock_injection_convention.py` 의 `_TIMESTAMP_WRITERS`
                 이고, 판정 전문은 `app/common/clock.py` §6 에 있다.

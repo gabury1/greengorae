@@ -132,9 +132,12 @@ _WALL_CLOCK_READS = {
 # 앱 시계로 옮겼다면 그 테이블 키를 지우지 마라.
 #
 # ⚠️ **개수를 세지 마라 — 목록은 늘어난다.** 2026-08-01 항목 7(Store 정본화)이
-# `control_policies` 를 세 번째로 들여왔다. 그 전 판본의 이 주석은 "쓰기 목록이 정확해야
-# 하는 **유일한 두 테이블**" 이라고 적었고, 그 전칭이 한 판 만에 거짓이 됐다. 지금 몇
-# 테이블인지 알고 싶으면 `_TIMESTAMP_WRITERS` 의 키를 읽어라 — 여기 숫자를 쓰지 않는다.
+# `control_policies` 를, 같은 날 배치표 §8(Telemetry)이 `sensor_readings` 를 들여왔다.
+# 그 전 판본의 이 주석은 "쓰기 목록이 정확해야 하는 **유일한 두 테이블**" 이라고 적었고,
+# 그 전칭이 한 판 만에 거짓이 됐다. 그 뒤 판본은 "세 번째" 라는 서수를 적었는데,
+# 그 서수를 쓴 커밋에서 이미 키가 넷이었다 — 역시 **합류 전에, 쓰인 순간 거짓**이었다. 지금 몇
+# 테이블인지 알고 싶으면 `_TIMESTAMP_WRITERS` 의 키를 읽어라 — 여기 숫자도 서수도 쓰지
+# 않는다.
 #
 # **이 목록이 정본이다 — 규약 산문은 개수를 세지 않고 여기를 가리킨다.**
 # 목록이 달라지면 이 테스트가 빨개지고, 여기 한 줄을 고치는 행위가 "확인했다"는
@@ -218,6 +221,23 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
         # 안 줘서 역시 DB 시계이며, 기존 매장 전부에 한 번 찍혔다.
         "migrations/versions/20260710_0001_backfill_store_default_control_policies.py": "비-Python",
     },
+    # 2026-08-01 배치표 §8(TelemetryRepository 정본 C)이 들여왔다. 구
+    # `save_sensor_reading` 은 `.values()` 에 `created_at` 을 안 넣어 `server_default now()`
+    # (DB 시계)를 받았는데, 정본 `create(reading)` 이 엔티티의 `created_at`(앱 시계)을
+    # 명시로 쓴다 — 즉 이 컬럼도 "이미 앱 시계" 칸으로 옮겨졌고, 그러면 §4 (c) 를 재기 위해
+    # 쓰기 목록이 필요해진다. 합류 검수 전까지 이 키가 없어서, `sensor_readings` 로 가는
+    # 새 쓰기는 이 래칫에 조용히 안 걸렸다(같은 편집이 `members` 에서는 빨개졌다).
+    #
+    # ⚠️ (c) 는 **운영 범주 안에서만 통과**한다 — `members` 와 같은 모양이다. dev 시드와
+    # `scripts/seed-live.sh`(라이브 DB 에 psql 로 붙는다)가 `created_at` 을 안 줘 DB 시계로
+    # 찍는다. 감수 근거는 판정 (b) 다 — `created_at` 이 정렬 키도 커서도 아니라는 것.
+    # 그 판정의 근거와 세는 명령은 포트 `telemetry_repository.create` docstring 에 있다.
+    "sensor_readings": {
+        "app/core/adapters/outbound/persistence/postgres_telemetry_repository.py"
+        "::PostgresTelemetryRepository.create": "운영",
+        "app/core/adapters/outbound/persistence/dev_seed.py::ensure_dev_mobile_test_data": "dev 전용",
+        "scripts/seed-live.sh": "비-Python",
+    },
 }
 
 # ORM 클래스 → 테이블. 어댑터는 `AirconRow`/`AirconRow.__table__`/지역 별칭
@@ -227,6 +247,7 @@ _ROW_CLASS_TO_TABLE = {
     "AirconRow": "aircons",
     "RefreshTokenRow": "refresh_tokens",
     "ControlPolicyRow": "control_policies",
+    "SensorReadingRow": "sensor_readings",
 }
 # SQLAlchemy Core 쓰기 진입 **함수**(Name 호출) — `insert(t)` · `update(t)` 형태.
 # DELETE 는 타임스탬프에 안 닿으므로 뺀다.
@@ -242,7 +263,8 @@ _WRITE_METHODS = frozenset({"insert", "update"})
 # (`app/` 안에 인라인된 `text("...")` 원문 SQL 은 `_raw_sql_tables` 가 AST 로 본다.)
 _NON_PYTHON_ROOTS = ("scripts", "migrations")
 _RAW_SQL_WRITE = re.compile(
-    r"(?:insert\s+into|update)\s+(members|aircons|refresh_tokens|control_policies)\b", re.IGNORECASE
+    r"(?:insert\s+into|update)\s+(members|aircons|refresh_tokens|control_policies|sensor_readings)\b",
+    re.IGNORECASE,
 )
 
 
@@ -481,14 +503,18 @@ def test_dead_timestamp_writers_are_still_dead() -> None:
     범주를 산문으로만 적으면 그것도 썩는다. 누가 dead 심볼을 배선하면 여기가 빨개져서,
     규약 문서와 그 포트 docstring 을 함께 고치게 만든다.
 
-    ⚠️ **오늘 `dead` 범주의 점유자가 0이다.** 개수를 믿지 말고 세라:
+    ⚠️ **범주별 인벤토리를 알고 싶으면 여기서 읽지 말고 등록부에서 세라.** 이 자리에는
+    답을 적지 않는다 — 전 판본은 세는 명령과 **그 답까지** 적었고, 그 답은 **쓰인 그 순간
+    이미 거짓이었다**(적힌 값 4·2·1·0, 그 커밋에서 같은 명령을 돌린 실제 값 10·3·2·0).
+    합류가 깨뜨린 것이 아니라 **명령을 안 돌리고 손으로 센 것**이다. 세려면
+    등록부를 직접 읽어라(파일 텍스트를 grep 하면 주석 안의 같은 문자열까지 세어 또 갈린다):
 
-        grep -oE ': "(운영|dev 전용|비-Python|dead)",' \
-             tests/unit/test_clock_injection_convention.py | sort | uniq -c
+        uv run python -c "import collections, importlib; \
+                   m = importlib.import_module('tests.unit.test_clock_injection_convention'); \
+                   print(collections.Counter(c for w in m._TIMESTAMP_WRITERS.values() for c in w.values()))"
 
-    2026-08-01 기준 운영 4 · dev 전용 2 · 비-Python 1 · dead 0.
-    마지막 `dead` 였던 `PostgresAdminMemberRepository._insert` 가 그날 Member 전환에서
-    그 파일과 함께 사라졌다. 그래서 이 테스트는 지금 **재는 대상이 없다** — 초록의 뜻이 "위반 0" 이
+    마지막 `dead` 였던 `PostgresAdminMemberRepository._insert` 는 2026-08-01 Member 전환에서
+    그 파일과 함께 사라졌다. 그 뒤로 이 테스트가 **재는 대상이 없으면** 초록의 뜻은 "위반 0" 이
     아니라 "대상 0" 이다(규약 §3 의 첫 번째 구별). 지우지 않고 두는 이유는 다음에 dead
     쓰기를 등록하는 사람이 검사기를 새로 짜지 않게 하기 위해서다.
 

@@ -60,8 +60,8 @@ def _parse_iso_date(s: str) -> date_type:
     #   ~~control_phase_service — _today_intervals(==)~~
     #     → 2026-07-27 삭제됨(작업 L, 죽은 control 규칙엔진 11파일 철거). 소비처에서 빠진다.
     #     위 store_schedule_service 세 함수도 지금은 프로덕션 호출자가 0이다
-    #     (유일 호출자 ManageOverrideUsecase가 작업 R로 철거 — 상세는
-    #     postgres_store_repository.py의 save_store_schedule 주석).
+    #     (호출자였던 ManageOverrideUsecase가 작업 R로 철거됐다 — 그 철거의 상세는
+    #     app/core/application/control/__init__.py 모듈 docstring).
     #        그래도 이 검증을 완화하지 마라 — 아래 가 말하는 오판이 바로 그것이다.
     # compute_setpoint_until이 렌즈 J 「증상 A」의 도달 가능한 500을 만든 함수다.
     # 목록에서 빠뜨리면 "소비처 사라졌으니 이 검증 완화해도 된다"는 오판을 부른다.

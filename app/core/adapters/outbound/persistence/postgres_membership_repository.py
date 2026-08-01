@@ -32,13 +32,18 @@ DB 제약 위반(IntegrityError)·"마지막 owner" 불변식 위반은 `AppExce
         다). 여기서 못 깨지는 이유는 락이 아니라 **쓰는 값**이다 — 아래 (5)의 `.values()` 가
         `member_id`/`store_id` 를 잠근 행에서 복원한 값 그대로 되쓴다. 자기 행의 쌍을 자기가
         다시 쓰는 것은 유니크를 깨지 않는다. 그 쌍을 옮기는 mutate 가 오면 살아난다 —
-        U 슬롯에 mutate 를 넣는 자리와, 그 쌍에 대입하는 자리를 세는 명령:
+        U 슬롯에 mutate 를 넣는 자리를 세는 명령:
             grep -rnE "membership_repository\.update\(" app/ --include=*.py
-            grep -rnE "\.(member_id|store_id) *=[^=]" \
+        그 쌍(`member_id`·`store_id`)을 만지는 자리를 세는 명령:
+            grep -rnE "member_id|store_id" \
                  app/core/domain/models/member/membership.py \
                  app/core/application/membership/ --include=*.py
-        (2026-08-01 기준 앞은 `update_membership_usecase`·`archive_membership_usecase`
-         둘이고 뒤는 빈 출력이다 — `Membership` 은 `grant` 팩토리에서만 그 둘을 정한다.)
+        읽는 법: 뒤 명령의 출력에서 **대입(`=`)이 있는 줄**을 찾아, `Membership.grant`
+        팩토리 밖에서 `member_id`·`store_id` 를 다시 정하는 자리가 생겼는지 본다.
+        ⚠️ 한쪽 키를 재대입하는 mutate(소속 매장 이전 류)도 유니크를 깨므로 **두 이름을
+        같은 명령이 함께 훑어야 한다** — 좁히면 `store_id` 를 옮기는 줄이 출력에 아예
+        안 나온다. 부재를 직접 grep 하지 않는 이유는 빈 출력이 "대입이 없다" 인지
+        "경로·필드 이름이 바뀌었다" 인지 구별해 주지 않기 때문이다.
     어휘 위반(`ck_memberships_*`)으로 대신 때리는 것도 안 된다 — DTO 와
     `StoreRole`/`MembershipStatus` enum 이 그 앞에서 422 로 막는다.
     **이 절들을 지우면 초록인 채로 500 이 된다** — 지울 때는 커버리지가 아니라 이

@@ -25,11 +25,14 @@
                     관용이 여기에 있다.
 
 ⚠️ **`store_id` 타입이 이 포트 안에서 갈려 있다 — 닫지 않았다.** `exists` 만 `UUID` 이고
-나머지는 `str` 이다. 세는 법: `rg -n 'def .*store_id' app/core/ports/queries/store_queries.py`
+나머지는 `str` 이다. 세는 법:
+`grep -HnE 'def .*store_id' app/core/ports/queries/store_queries.py`
+(`-H` 는 장식이 아니다 — 단일 파일을 훑는 grep 은 파일명을 안 붙이고, 그러면
+`tests/unit/test_counting_commands_are_alive.py` 가 이 명령의 자기참조를 못 잰다.)
 
-  · `exists` 가 `UUID` 인 이유: 호출자 셋이 **이미 `UUID` 를 들고 있다**
+  · `exists` 가 `UUID` 인 이유: 호출자가 **이미 `UUID` 를 들고 있다**
     (`AirconService.create` · `HubService.register` · `CreateWorkOrderUsecase.execute` 의
-    `store_id: UUID`). `str` 로 맞추면 세 자리에 `str(...)` 이 생기고 타입 정보만 잃는다.
+    `store_id: UUID`). `str` 로 맞추면 그 자리마다 `str(...)` 이 생기고 타입 정보를 잃는다.
   · 나머지가 `str` 인 이유: 호출자가 **문자열을 들고 있다**. 대시보드 조회 라우트가
     `store_id: str` 로 받고(`GET /dashboard/stores/{store_id}/schedule`), 모바일은
     `MobileSession.store_id` 가 `str` 이다. 여기를 `UUID` 로 바꾸면 그 경계마다

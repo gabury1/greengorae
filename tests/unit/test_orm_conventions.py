@@ -19,19 +19,21 @@ from __future__ import annotations
 
 import ast
 import importlib
+import json
 import tomllib
 from pathlib import Path
 
 import pytest
 from sqlalchemy import Index, MetaData, Table, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 
 from app.core.adapters.outbound.persistence.orm.base import Base
 from app.core.adapters.outbound.persistence.orm.auth import RefreshTokenRow
-from app.core.adapters.outbound.persistence.orm.control import DeviceCommandRow
+from app.core.adapters.outbound.persistence.orm.control import ControlPolicyRow, DeviceCommandRow
 from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow, NodeRow
 from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedbackRow
 from app.core.adapters.outbound.persistence.orm.telemetry import CommandLogRow, SensorReadingRow
-from app.core.adapters.outbound.persistence.orm.store import StoreRow
+from app.core.adapters.outbound.persistence.orm.store import _STORE_SCHEDULE_SERVER_DEFAULT, StoreRow
 from app.core.adapters.outbound.persistence.orm.invitation import StoreInvitationRow
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.orm.work_order import WorkOrderRow
@@ -45,9 +47,11 @@ from app.core.domain.models.member.membership import Membership
 from app.core.domain.models.ops.work_order import WorkOrder
 from app.core.domain.models.telemetry.sensor_reading import SensorReading
 from app.core.domain.models.store.store import Store
+from app.core.domain.models.store.values.schedule import StoreSchedule
 
-APP_ROOT = Path(__file__).resolve().parents[2] / "app"
-PYPROJECT_PATH = Path(__file__).resolve().parents[2] / "pyproject.toml"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+APP_ROOT = REPO_ROOT / "app"
+PYPROJECT_PATH = REPO_ROOT / "pyproject.toml"
 PERSISTENCE_ROOT = APP_ROOT / "core" / "adapters" / "outbound" / "persistence"
 ORM_ROOT = PERSISTENCE_ROOT / "orm"
 
@@ -462,10 +466,20 @@ _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str
         frozenset(),
     ),
     ("postgres_node_repository", NodeRow.__table__, Node, frozenset({"update"}), frozenset(), frozenset()),
-    # Store 는 C 를 안 연다 — 생성 경로가 원자 `provision` 하나뿐이다(stores INSERT 와
-    # 기본 control_policies INSERT 가 한 트랜잭션이라 정본 C 로 접히지 않는다). 그
-    # `.values()` 는 아래 `_ATOMIC_CREATE_SLOTS` 가 잰다 — 여기 `frozenset({"update"})`
-    # 는 "C 는 아무도 안 본다"가 아니다. 여섯째 칸은 C 를 안 여니 비어 있다.
+    # Store 는 C 를 안 연다 — 매장이 생기는 **운영** 경로가 원자 `provision` 이고
+    # (stores INSERT 와 기본 control_policies INSERT 가 한 트랜잭션이라 정본 C 로 접히지
+    # 않는다), 그 `.values()` 는 아래 `_ATOMIC_CREATE_SLOTS` 가 잰다 — 여기
+    # `frozenset({"update"})` 는 "C 는 아무도 안 본다"가 아니다.
+    # ⚠️ 운영 밖의 `stores` INSERT 는 이 래칫이 **안 본다**(범주와 세는 명령은
+    # `domain/models/store/store.py` 의 `register_as_submitted` docstring):
+    #   dev 전용 `dev_seed.ensure_dev_membership_context` 의 `pg_insert(StoreRow)` ·
+    #   비-Python `scripts/seed-live.sh`. 둘 다 엔티티를 안 거치므로 컬럼↔필드 1:1 대조
+    #   대상도 아니다. `stores` 에 `server_default` 없는 NOT NULL 컬럼을 더하면
+    #   `provision` 만 고쳐서는 그 두 경로가 실 DB 에서 터진다 — 그 자리를 건드리는
+    #   `test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context` 는
+    #   `FakeSession` 이라 DB 에 안 닿아 초록이다. 같은 유보를 아래 Member·Membership
+    #   행도 적는다(합류 때 Store 행만 안 적고 있었다).
+    # 여섯째 칸은 C 를 안 여니 비어 있다.
     (
         "postgres_store_repository",
         StoreRow.__table__,
@@ -582,18 +596,35 @@ def _db_can_decide(table: Table, name: str) -> bool:
     )
 
 
-def _statement_head(call: ast.Call) -> str | None:
-    """`insert(t).values(...)` · `update(t).where(...).values(...)` 의 맨 앞 함수 이름.
+# 같은 문장을 부르는 **메서드 철자** — `t.insert().values(...)` · `t.update().where(...)`.
+# `insert(t)` 처럼 함수로 부르면 체인 맨 앞이 `ast.Name` 이라 이름이 그대로 남지만,
+# 메서드로 부르면 맨 앞은 **테이블 이름**(`control_policies`)이라 문장 종류가 사라진다.
+# 2026-08-01 합류 전까지 `_statement_head` 가 Name 만 봐서, 그 철자를 쓰는
+# `postgres_store_repository._insert_default_control_policy` 는 `statement="insert"` 필터에
+# 걸리지도 않았다 — "위반 0" 이 아니라 **검사기가 안 봄**이었다. 같은 사각지대를 같은 판이
+# `test_clock_injection_convention.py` 의 `_WRITE_METHODS` 로 이미 한 번 닫았는데 이쪽만
+# 남아 있었다.
+_STATEMENT_METHODS = frozenset({"insert", "update", "delete"})
 
-    체인을 거꾸로 타 내려가 `ast.Name` 을 찾는다. 못 찾으면 `None` — 호출자가 그 경우를
-    "못 읽었다"로 다뤄야 한다(조용히 접으면 래칫이 죽는다).
+
+def _statement_head(call: ast.Call) -> str | None:
+    """`insert(t).values(...)` · `t.insert().values(...)` 의 **문장 종류** 이름.
+
+    체인을 거꾸로 타 내려가며 두 철자를 함께 본다:
+      · 함수 호출 — 맨 앞 `ast.Name` 의 이름(`insert` · `pg_insert` · `update`).
+      · 메서드 호출 — 호출된 `ast.Attribute` 의 attr 이 문장 동사면 그것(`t.insert()`).
+    못 찾으면 `None` — 호출자가 그 경우를 "못 읽었다"로 다뤄야 한다(조용히 접으면 래칫이
+    죽는다).
     """
     node: ast.expr = call.func
     while True:
         if isinstance(node, ast.Attribute):
             node = node.value
         elif isinstance(node, ast.Call):
-            node = node.func
+            func = node.func
+            if isinstance(func, ast.Attribute) and func.attr in _STATEMENT_METHODS:
+                return func.attr
+            node = func
         elif isinstance(node, ast.Name):
             return node.id
         else:
@@ -1339,16 +1370,27 @@ def test_entity_insert_names_every_column_but_the_declared_omissions(
 ) -> None:
     """생성 슬롯 `.values(...)` 키 집합 == 저장 컬럼 집합 − 선언된 제외 목록.
 
-    세 방향으로 빨개진다:
+    네 방향으로 빨개진다:
     - 마이그레이션이 컬럼을 더했는데 `.values()` 가 안 늘었다 → 엔티티 값이 조용히 버려진다.
     - `.values()` 에 제외 선언된 키를 더했다 → DB 시계 자리를 앱 시계로 덮는 변경이다.
       (그 두 컬럼은 실 DB 테스트도 함께 잰다 — `test_seam_repositories_db` ·
       `test_dashboard_command_expiry_db` 의 clock 그물.)
     - 제외 선언에 실제 컬럼이 아닌 이름을 적었다 → 낡은 선언.
+    - **DB 가 정할 수 없는 컬럼을 제외로 선언했다** → 빼면 INSERT 가 NOT NULL 로 터진다.
+      2026-08-01 합류 검수까지 이 방향만 없었다. 그래서 `server_default` 를 걷는
+      마이그레이션 드리프트를 "일부러 뺐다"로 위장하는 편집이 전건 초록으로 통과했고,
+      같은 판이 `_ATOMIC_CREATE_SLOTS`·`_CANON_CRUD_ADAPTERS` 여섯째 칸에는 넣어 둔
+      가드가 여기만 빠져 있었다. `_db_can_decide` 로 같은 검사를 건다.
     """
     columns = set(table.columns.keys())
     stale = sorted(omitted - columns)
     assert stale == [], f"{module_stem}.{method}: 제외 선언에 그런 컬럼이 없다(낡은 선언): {stale}"
+
+    ungrounded = sorted(name for name in omitted if not _db_can_decide(table, name))
+    assert ungrounded == [], (
+        f"{module_stem}.{method}: 제외로 선언됐지만 NOT NULL 이고 `server_default`·IDENTITY 도 "
+        f"없다 — 빼면 INSERT 가 터진다. 일부러 뺀 것이 아니라 진짜 드리프트다: {ungrounded}"
+    )
 
     expected = columns - omitted
     actual = _sole_values_call_keys(module_stem, method)
@@ -1453,6 +1495,22 @@ _ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
         frozenset({"created_at", "updated_at"}),
     ),
     (
+        # `provision` 의 **두 번째** INSERT — 신규 매장의 기본 제어정책.
+        # 위 `provision` 줄과 같은 트랜잭션이고, 잴 수 있게 메서드로 떼어 놓은 자리다.
+        # 이 줄이 2026-08-01 합류 뒤에야 생긴 이유: 이 문장이 `control_policies.insert()`
+        # (**메서드 철자**)라 `_statement_head` 가 문장 종류를 못 읽어 `statement="insert"`
+        # 필터에서 통째로 떨어졌다. `_STATEMENT_METHODS` 가 그 철자를 보게 되면서
+        # 등록 가능해졌다.
+        "postgres_store_repository",
+        "_insert_default_control_policy",
+        ControlPolicyRow.__table__,
+        # `created_at`/`updated_at` — `server_default now()`(DB 시계). 이 자리가 DB 시계로
+        # 남은 근거와 그 대가(`control_policies.updated_at` 이 한 컬럼에 두 시계를 담는다)는
+        # clock 규약 §6 의 `control_policies.updated_at` 문단에 있다. 쓰기 목록은
+        # `test_clock_injection_convention.py` 의 `_TIMESTAMP_WRITERS["control_policies"]`.
+        frozenset({"created_at", "updated_at"}),
+    ),
+    (
         # 회원이 생기는 **운영** 경로("유일한"이 아니다 — dev_seed·seed-live.sh 가 반증한다,
         # 세는 명령은 `member_repository.py` C 항목). `id`·시각 둘까지 엔티티가 들고 오므로
         # 빼는 컬럼이 없다 — `members.created_at/updated_at` 은 이미 앱 시계다(clock 규약 §5).
@@ -1515,6 +1573,13 @@ _ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
 # ⚠️ 이건 래칫이 아니다. 컬럼을 하나 **빼도** 위 테스트가 그 컬럼을 보고 있지 않으면
 # 초록이다(래칫만이 "안 한 것"을 잡는다). `control_policies` 에 마이그레이션이 컬럼을
 # 더할 때 `retune` 이 그것을 SET 해야 하는지는 **사람이 판단**해야 한다.
+#
+# ⚠️ **이 절이 비어 보이는 것을 "밖에 아무것도 없다"로 읽지 마라.** 이 절은 사람이 손으로
+# 적는 목록이고, 여기 안 적힌 채 등록부에도 없는 슬롯이 실제로 있었다 —
+# `postgres_store_repository._insert_default_control_policy` 는 `retune` 과 같은 판이
+# 만들었는데 이 절도 등록부도 언급하지 않았고, 원인은 판단이 아니라 **검출기 사각지대**
+# (메서드 철자)였다. 지금은 `_ATOMIC_CREATE_SLOTS` 에 있다. 등록부 밖의 `.values()` 를
+# 기계로 훑는 검사기는 이 파일에 없다.
 
 _ATOMIC_CREATE_IDS = [f"{stem}.{method}" for stem, method, _table, _db_owned in _ATOMIC_CREATE_SLOTS]
 
@@ -1555,4 +1620,153 @@ def test_atomic_create_names_every_column_but_the_db_owned_ones(module_stem, met
         f"컬럼인데 `.values()` 에 없음(엔티티 값이 조용히 버려진다 — DB 소유 선언도 없다): "
         f"{sorted(expected - actual)}\n"
         f"`.values()` 에만 있음(그런 컬럼이 없다): {sorted(actual - expected)}"
+    )
+
+
+# ----------------------------------------------------------------------------
+# 컬럼 **값**의 정본 — 키 집합 래칫이 원리적으로 못 보는 자리
+# ----------------------------------------------------------------------------
+#
+# 위 래칫 셋은 전부 `.values()` 의 **키 집합**을 스키마와 맞댄다. 그래서 "어떤 값을 쓰나"는
+# 어느 것도 안 본다. 2026-08-01 합류가 그 사각지대에 두 자리를 새로 만들었다:
+#
+#   ① `stores.schedule` 의 기본값 — 구 `create_store` 는 이 칸을 `.values()` 에 안 넣어
+#      DB `server_default` 를 받았는데, 원자 `provision` 은 `StoreSchedule()` 을 직접 쓴다.
+#      신규 매장 schedule 의 정본이 DB 리터럴에서 도메인 모델로 옮겨졌고, 앱을 안 거치는
+#      생성 경로(dev 시드 · 라이브 시드 셸 · 백필)는 여전히 DB 리터럴을 받는다.
+#      두 값이 갈리면 같은 테이블에 기본값이 둘 산다.
+#   ② `stores.business_hours` 의 **NULL 표현** — 위와 같은 이유로 `provision` 과 정본 U 가
+#      이 칸을 `.values()` 에 적게 되면서, 파이썬 `None` 이 SQL NULL 이 아니라 JSONB
+#      `null` 리터럴로 나가기 시작했다. 응답 계약은 그대로라(psycopg 가 JSON null 을
+#      `None` 으로 돌려준다) wire 스냅샷도 조회 테스트도 안 움직인다 —
+#      `where business_hours is null` 로 세는 사람만 틀린 답을 받는다.
+#
+# 둘 다 **값을 직접 맞대야** 잡힌다. 아래 둘이 그 자리다.
+
+
+def _sql_string_literal_body(text_literal: str) -> str:
+    """`'{...}'::jsonb` 형태의 SQL 리터럴에서 문자열 본문만 꺼낸다.
+
+    캐스트 접미사와 바깥 홑따옴표만 벗긴다. 모양이 다르면 조용히 원문을 돌려주지 않고
+    그 자리에서 터진다 — 못 읽은 것을 "값이 다르다"로도 "같다"로도 접으면 안 된다.
+    """
+    body = text_literal.strip()
+    suffix = "::jsonb"
+    assert body.endswith(suffix), f"`::jsonb` 캐스트로 끝나지 않는다: {body[:60]!r}"
+    body = body[: -len(suffix)].strip()
+    assert len(body) >= 2 and body[0] == "'" and body[-1] == "'", (
+        f"홑따옴표로 감싼 SQL 문자열 리터럴이 아니다: {body[:60]!r}"
+    )
+    return body[1:-1]
+
+
+def _migration_schedule_default() -> str:
+    """손작성 마이그레이션 20260703_0001 의 `_SCHEDULE_DEFAULT` 문자열.
+
+    import 하지 않고 AST 로 읽는다(alembic 런타임에 안 기댄다). 파일이나 심볼 이름이
+    바뀌면 여기서 터진다 — 조용히 건너뛰지 않는다.
+    """
+    path = REPO_ROOT / "migrations" / "versions" / "20260703_0001_add_store_schedule_control_overrides.py"
+    assert path.is_file(), f"마이그레이션 파일을 못 찾았다: {path}"
+    tree = ast.parse(path.read_text(), filename=str(path))
+    values = [
+        node.value.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and len(node.targets) == 1
+        and isinstance(node.targets[0], ast.Name)
+        and node.targets[0].id == "_SCHEDULE_DEFAULT"
+        and isinstance(node.value, ast.Constant)
+        and isinstance(node.value.value, str)
+    ]
+    assert len(values) == 1, f"{path.name} 의 `_SCHEDULE_DEFAULT` 선언이 {len(values)}개다"
+    return values[0]
+
+
+def test_store_schedule_default_is_one_value_in_three_places() -> None:
+    """신규 매장 `stores.schedule` 기본값이 도메인 · ORM · 마이그레이션에서 **같은 값**이다.
+
+    **정본은 도메인(`StoreSchedule()`)이다.** 원자 `provision` 이 그 값을 `.values()` 로
+    직접 쓰므로, 대시보드로 태어나는 매장의 schedule 을 정하는 것은 도메인 모델의 필드
+    기본값이다(`TemperatureSchedule.default_c` 등). ORM `_STORE_SCHEDULE_SERVER_DEFAULT`
+    와 마이그레이션 DDL 리터럴은 그 값을 **미러링**하는 백스톱이고, 앱을 안 거치는
+    쓰기(dev 시드 · `scripts/seed-live.sh` · 백필)가 그쪽을 받는다.
+
+    **왜 값을 맞대는가.** 컬럼 드리프트 래칫 셋은 `.values()` 의 키 집합만 잰다 — 도메인
+    기본값을 24.0 → 25.0 으로 바꾸면 키는 그대로라 전건이 초록이다. 그러면 대시보드로
+    태어난 매장만 새 값을 받고 다른 생성 경로는 옛 값을 받아, 같은 컬럼에 기본값이 둘
+    산다. 이 등식이 그 갈림을 그 자리에서 빨갛게 만든다(2026-08-01 뮤테이션으로 실증).
+
+    ⚠️ 재는 것은 **세 리터럴의 값이 같은가**이지, 그 값이 옳은가가 아니다. 셋을 함께
+    바꾸면 초록이고, 그때 바꿔도 되는지는 사람이 판단한다.
+    """
+    domain_default = json.loads(StoreSchedule().model_dump_json())
+    orm_default = json.loads(_sql_string_literal_body(_STORE_SCHEDULE_SERVER_DEFAULT))
+    migration_default = json.loads(_migration_schedule_default())
+
+    assert orm_default == domain_default, (
+        "ORM `_STORE_SCHEDULE_SERVER_DEFAULT` 가 도메인 기본값과 다르다 — 앱을 거친 생성"
+        "(`provision`)과 안 거친 생성(dev 시드·seed-live.sh·백필)이 서로 다른 schedule 을"
+        f" 받는다.\n  도메인: {domain_default}\n  ORM   : {orm_default}"
+    )
+    assert migration_default == domain_default, (
+        "마이그레이션 20260703_0001 의 DDL 기본값이 도메인 기본값과 다르다 — 실 DB 의 "
+        "`server_default` 는 이 리터럴로 만들어졌으므로, ORM 만 고치면 스키마는 안 따라온다."
+        f"\n  도메인      : {domain_default}\n  마이그레이션: {migration_default}"
+    )
+
+
+# JSONB 컬럼의 파이썬 `None` 표현 선언. `True` = SQL NULL, `False` = JSONB `null` 리터럴.
+# `.values()` 에 그 칸을 적는 슬롯이 하나라도 있으면 이 선택이 곧 저장되는 표현이 되고,
+# `where <col> is null` 로 세는 SQL 이 그 행을 보는지가 여기서 갈린다.
+# NOT NULL 컬럼에는 `None` 이 안 들어오므로 선택이 동작에 안 닿는다 — 그래도 적는다.
+# 등록을 강제하는 것이 목적이라(새 JSONB 컬럼이 선언 없이 들어오면 아래 테스트가
+# 빨개진다) 빈칸을 남기지 않는다.
+_NULLABLE_JSONB_NULL_SPELLING: dict[str, bool] = {
+    # 2026-08-01: `provision`(원자)과 `update`(정본 U)가 이 칸을 `.values()` 에 적기
+    # 시작하면서 필요해졌다. 포트 계약(`ports/contracts/store.py`)이 "None 은 영업시간
+    # 미설정" 을 값으로 못박고, 로드맵의 `business_hours ↔ stores.schedule.operating`
+    # 통일 마이그레이션이 그 술어(`is null`)로 대상을 고른다.
+    "stores.business_hours": True,
+    # NOT NULL — `Store.schedule` 이 항상 값을 들고 온다.
+    "stores.schedule": False,
+    # NOT NULL — 명령 payload 는 항상 dict 다.
+    "device_commands.payload": False,
+    # nullable 이지만 `None` 을 쓰는 슬롯이 오늘 없다 —
+    # `_insert_default_control_policy` 는 dict 리터럴을 넣고 `retune` 은 이 칸을 안 SET 한다.
+    "control_policies.parameters": False,
+    # ⚠️ nullable 이고 `None` 이 실제로 들어온다(`SensorReading.record` 가 빈 dict → None).
+    # 즉 이 컬럼에는 JSONB `null` 리터럴 행이 실재한다 — `where extra is null` 은 그 행을
+    # 안 센다. **2026-08-01 합류가 만든 자리가 아니라 그 전부터 양쪽 트리에 있던 표현이라
+    # 그대로 둔다**(바꾸면 기존 행과 새 행의 표현이 갈린다). 바꾸려면 백필이 함께 간다.
+    "sensor_readings.extra": False,
+}
+
+
+def test_jsonb_null_spelling_is_declared_for_every_jsonb_column() -> None:
+    """JSONB 컬럼마다 파이썬 `None` 의 저장 표현이 **선언돼 있고 실물과 같다**.
+
+    **왜 래칫이 필요한가.** 이 선택은 `.values()` 키 집합에도, wire 응답에도, 조회
+    테스트에도 안 나타난다 — psycopg 가 JSONB `null` 을 파이썬 `None` 으로 돌려주므로
+    라우터 가드도 스냅샷도 그대로다. 갈림이 드러나는 곳은 SQL 술어(`is null`) 쪽이고,
+    그래서 `none_as_null` 을 양방향으로 뒤집어도 전건이 초록이었다(2026-08-01 실측).
+
+    두 방향으로 빨개진다:
+    - JSONB 컬럼이 새로 생겼는데 선언이 없다 → 표현을 **고르는 행위**를 강제한다.
+    - 선언과 실물 `none_as_null` 이 다르다 → 한쪽만 고친 편집.
+
+    ⚠️ 재는 것은 선언과 ORM 실물의 일치뿐이다. **이미 저장된 행의 표현은 안 본다** —
+    선언을 뒤집으면 그 뒤에 쓰인 행만 바뀌고 옛 행은 남는다(백필은 사람 몫이다).
+    """
+    actual = {
+        f"{table.name}.{column.name}": bool(column.type.none_as_null)
+        for table in _orm_metadata().sorted_tables
+        for column in table.columns
+        if isinstance(column.type, JSONB)
+    }
+    assert actual == _NULLABLE_JSONB_NULL_SPELLING, (
+        "JSONB 컬럼의 NULL 표현 선언이 실물과 어긋난다 — `None` 이 SQL NULL 로 나가는지 "
+        "JSONB `null` 리터럴로 나가는지가 `is null` 술어의 답을 가른다.\n"
+        f"  선언: {dict(sorted(_NULLABLE_JSONB_NULL_SPELLING.items()))}\n"
+        f"  실물: {dict(sorted(actual.items()))}"
     )

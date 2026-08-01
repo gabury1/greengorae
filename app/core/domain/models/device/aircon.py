@@ -96,7 +96,11 @@ class Aircon(BaseModel):
         (`aircons.protocol = 'TCL112AC123231312123'`, 2026-07-30 실측) **은수가 2026-07-31 에
         "켤지 말지는 별건으로 판단한다"로 미뤘다**. 켜는 방법은 `AirconService.create` 가
         `register_as_submitted` 대신 이것을 다시 타게 하는 것 하나다(백로그 F-15).
-        호출부를 세는 법: `rg -n 'Aircon\\.register\\(' app/`
+        세는 법: `grep -rn "Aircon\\.register" app --include=*.py`. **부재를 직접 grep 하지
+        않는다** — `Aircon\\.register\\(` 로 좁히면 빈 출력이 돌아오는데, 그것이 "안 불린다"
+        인지 "팩토리 이름이 바뀌어 명령이 썩었다"인지 구별할 수 없다. 위 명령은 이 이름에
+        닿는 자리를 뱉으므로, 오늘의 생산 호출이 `aircon_service.AirconService.create` 의
+        `register_as_submitted` 쪽이라는 것을 그 출력에서 읽는다.
 
         Raises:
             AppException: 이름·브랜드가 공백뿐이면 AIRCON_PROFILE_FIELD_EMPTY,

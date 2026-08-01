@@ -915,11 +915,14 @@ def save_store_schedule(
     # **계약 변경이다(실측)**: 전에는 `not-a-uuid` 가 그대로 SQL 에 실려
     # `psycopg.errors.InvalidTextRepresentation` → 번역 없는 500 이었다. 이제 422 다.
     #
-    # **이 라우트 하나만 닫았다.** 이 파일에 `store_id: str` 로 남은 자리는 아직 여럿이고,
+    # **이 라우트를 닫았다.** 이 파일에 `store_id: str` 로 남은 자리는 아직 여럿이고,
     # 개수는 여기 적지 않는다(적는 순간 낡는다) — 세려면:
-    #     rg -n '^\s+store_id: str,' app/core/adapters/inbound/dashboard_router.py
-    # (앞 공백 + 끝 쉼표로 앵커한다 — 안 그러면 이 주석 자신이 함께 잡힌다)
-    # 그중 최소 둘은 같은 번역 없는 500 이 **그대로 열려 있다**(실측):
+    #     grep -HnE '^ +store_id: str,' app/core/adapters/inbound/dashboard_router.py
+    # (앞 공백 + 끝 쉼표로 앵커한다 — 안 그러면 이 주석 자신이 함께 잡힌다.
+    #  `-H` 는 단일 파일 grep 이 파일명을 안 붙이는 것을 막는다 —
+    #  `tests/unit/test_counting_commands_are_alive.py` 가 그 접두사로 자기참조를 잰다.)
+    #
+    # 그 출력의 라우트 중 아래는 같은 번역 없는 500 이 **그대로 열려 있다**(실측):
     #   · GET `/stores/{store_id}`          → `PostgresStoreQueries.get_store_detail` 이
     #                                          `stores.id`(uuid) 와 직접 비교한다
     #   · GET `/stores/{store_id}/schedule` → 조회 갈래가 `str` 계열이라 그대로 뒀다
