@@ -301,8 +301,14 @@ class PostgresTelemetryRepository(TelemetryRepository):
                             # D-telemetry 판정(잔류·질의조건): 이 join 조건(hub_id 경유
                             # 매장 귀속) + 아래 node_type 필터를 빼고 도메인에서 매장 것만
                             # 고르려면 sensor_readings 전체(시계열 대량 축적, orm/telemetry.py
-                            # 의 PK가 (measured_at, id) 복합인 hypertable)를 끌어와 매장별로
+                            # 의 PK가 (measured_at, id) 복합)를 끌어와 매장별로
                             # 앱에서 걸러야 한다 — 행 폭증.
+                            # ⚠️ 이 줄은 전에 그 테이블을 "hypertable" 이라 적었다. **아니다** —
+                            # `migrations/versions/20260606_0001_mvp_schema.py:281` 이
+                            # TimescaleDB hypertable 제거를 명시하고(Supabase PG17 미지원),
+                            # 실측으로도 `timescaledb` 확장이 안 깔려 있다. 결론(행 폭증이라
+                            # 술어를 SQL 에 둔다)은 그대로고 근거만 정정했다. 재는 명령:
+                            # `psql -c "select count(*) from pg_extension where extname='timescaledb'"`
                             hubs,
                             (hubs.c.id == nodes.c.hub_id) & (hubs.c.store_id == store_id),
                         )

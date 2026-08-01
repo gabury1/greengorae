@@ -103,8 +103,23 @@ class TelemetryRepository(Protocol):
         버린다), `RETURNING` 은 그 자체로 비용이다 — 실측치와 그 값을 산 근거는
         어댑터 `create` 주석에 있다.
 
+        ⚠️ **엔티티가 `id` 를 들고 오면서 새 실패 경로가 하나 생겼다 — 닫지 않았다.**
+        전에는 어댑터가 매 호출 `uuid7()` 을 새로 만들어 PK 가 **절대** 충돌하지 않았다.
+        지금은 같은 엔티티를 두 번 넘기면 `pk_sensor_readings` 를 위반한다 — 그 PK 는
+        `(measured_at, id)` 복합 UNIQUE 이고 실재한다(재는 명령:
+        `psql -c "\\d public.sensor_readings"` · 선언은
+        `migrations/versions/20260606_0001_mvp_schema.py`). 유일 호출부가 예외를 삼키므로
+        500 은 안 나지만 **그 리딩이 조용히 유실**된다.
+        오늘 그 경로가 도달 가능한지: `ReportService.process_report` 는 리포트 1건마다
+        `SensorReading.record` 를 새로 불러 새 uuid7 을 받으므로 **재시도 루프가 없는 한
+        같은 엔티티를 두 번 넘기지 않는다.** 즉 오늘은 도달 불가로 보이지만, 그것은
+        호출부의 성질이지 이 계약이 막아 주는 것이 아니다 — 재시도를 붙이는 사람이
+        읽어야 할 줄이라 여기 적는다. 세는 명령:
+        `grep -rn "\\.create(" app | grep -i telemetry`.
+
         Raises:
-            그대로 올린다 — 호출부가 삼킨다(모듈 docstring 참조).
+            그대로 올린다 — 호출부가 삼킨다(모듈 docstring 참조). 위 PK 위반
+            (`IntegrityError`)도 그 삼킴에 걸린다.
         """
         ...
 
