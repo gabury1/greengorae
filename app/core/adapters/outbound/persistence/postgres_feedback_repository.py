@@ -26,7 +26,9 @@ class PostgresFeedbackRepository(FeedbackRepository):
     def __init__(self, session_factory: sessionmaker[Session]):
         self.session_factory = session_factory
 
-    def create_comfort_feedback(self, feedback: ComfortFeedback) -> ComfortFeedback:
+    def create(self, feedback: ComfortFeedback) -> ComfortFeedback:
+        # 배치표 §8 의 C 슬롯 — 구 이름 `create_comfort_feedback` 의 **개명이고 로직은
+        # 그대로다**(아래 INSERT 는 한 글자도 안 바뀌었다).
         # 식별자는 엔티티가 들고 온다(`ComfortFeedback.record` 의 uuid7) — 전에는 여기서
         # 만들었다. 어휘(`FeedbackType`)도 엔티티가 이미 걸렀다. 여기서는 옮기기만 한다.
         comfort_feedback = ComfortFeedbackRow.__table__

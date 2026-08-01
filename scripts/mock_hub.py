@@ -47,17 +47,17 @@
          → upsert_hub()   → hubs 테이블 (last_seen_at, status='ONLINE')
          → upsert_node()  → nodes 테이블 (node_type='SENSOR_NODE'로 정규화)
          → save_report()  → runtime.sensor_reports     (원시 수신 로그)
-         → save_sensor_reading() → public.sensor_readings (대시보드·제어 알고리즘이 읽는 곳)
+         → telemetry create()    → public.sensor_readings (대시보드·제어 알고리즘이 읽는 곳)
    ※ 제어 루프(decide)가 보는 온도는 public.sensor_readings에서 온다.
 
  [② IR 헬스 리포트]  node_type="ir", temperature 없음
-   ①과 같은 경로지만 temperature가 없어 save_sensor_reading() 건너뜀.
+   ①과 같은 경로지만 temperature가 없어 telemetry create() 건너뜀.
    → nodes 등록(node_type='IR_NODE') + runtime.sensor_reports 헬스 한 줄만. (온도 우물 X)
 
  [③ cmd_ack]  type="cmd_ack", cmd_id, success
    mqtt_subscriber.py:56-64  ("type"=="cmd_ack" 분기 → 센서처리 스킵)
      → command_service.process_ack()
-         → update_command_ack()        → runtime.command_logs  (pending → success/fail)
+         → telemetry settle()          → runtime.command_logs  (pending → success/fail)
          → update_device_command_ack() → public.device_commands (PENDING/SENT → ACKED/FAILED)
    ※ cmd_id로 매칭한다. 서버가 명령 보낼 때 채번해둔 그 번호를 그대로 되돌려야 함.
 

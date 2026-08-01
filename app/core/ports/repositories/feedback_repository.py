@@ -19,8 +19,12 @@ from app.core.domain.models import ComfortFeedback
 class FeedbackRepository(Protocol):
     """쾌적도 피드백 저장 계약."""
 
-    def create_comfort_feedback(self, feedback: ComfortFeedback) -> ComfortFeedback:
-        """쾌적도 피드백 1건을 저장하고 **저장된 값**을 반환한다.
+    def create(self, feedback: ComfortFeedback) -> ComfortFeedback:
+        """쾌적도 피드백 1건을 저장하고 **저장된 값**을 반환한다 — 정본 C 슬롯.
+
+        구 이름은 `create_comfort_feedback`. **개명이고 계약·로직은 그대로다**(배치표 §8).
+        엔티티 이름을 메서드에 반복하지 않는 것이 정본 6슬롯의 모양이다 —
+        이 포트가 다루는 엔티티는 `ComfortFeedback` 하나뿐이라 접미사가 정보를 안 준다.
 
         **입력은 엔티티다.** 전에는 `(store_id: str, member_id: str, feedback_type: str)`
         셋을 받아, 식별자 발급(uuid7)이 어댑터에 있었고 이 계약에는 어휘 제약이 없었다

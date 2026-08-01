@@ -31,13 +31,61 @@ WorkOrderCloseOutcome = Literal[WorkOrderStatus.COMPLETED, WorkOrderStatus.CANCE
 class WorkOrderRepository(Protocol):
     """작업서 저장소 계약. 각 변경 연산은 단일 트랜잭션으로 원자적으로 수행된다."""
 
-    def create_work_order(
+    def find(self, work_order_id: UUID) -> WorkOrder | None:
+        """작업서 하나를 저장값 그대로 복원한다 — 정본 R 슬롯(배치표 §8, 신규).
+
+        **`store_id` 인자가 없다.** 설계 규칙 4 — 매장에 안 매달린 엔티티는 경계 인자를
+        아예 안 둔다(Member · Membership · RefreshToken · **WorkOrder** · Store 자신).
+        `work_orders.store_id` 는 컬럼으로 있지만 그것은 "어느 매장의 설치 작업인가"라는
+        속성이지 이 엔티티를 **읽을 권한**의 경계가 아니다. 실물로도 그렇다 —
+        `dashboard_router` 의 단건 라우트 셋(`GET /work-orders/{id}` ·
+        `POST …/complete` · `POST …/cancel`)은 `Security(get_dashboard_admin_session)`
+        하나만 걸고 매장을 아예 안 받는다. 목록은 `store_id` 를 **선택 쿼리 필터**로
+        받고, 생성만 경로 파라미터로 받는데 그것은 "어느 매장에 만드나"다.
+        죽은 파라미터를 두면 *이 엔티티에 매장 경계가 있다*는 거짓 신호가 된다.
+        (다시 재는 명령: `grep -n "work-orders" app/core/adapters/inbound/dashboard_router.py`)
+
+        ⚠️ **`updated_at` 이 select 집합에 있어야 한다.** 옆집인 조회 어댑터의
+        `work_order_projections._WORK_ORDER_SELECT_COLUMNS` 는 `updated_at` 을 **안**
+        고른다(View 가 그 필드를 안 실어서다). 그 목록을 재사용하면 `WorkOrder` 가
+        `updated_at` 필수 필드라 복원이 ValidationError 로 터진다 — 그래서 이 슬롯은
+        컬럼 전량(`select(work_orders)`)을 고른다. 원자 `close` 가 잠글 때 쓰는 SELECT 와
+        같은 집합이다.
+
+        ⚠️ **오늘 `app/` 안에 호출자가 0이다.** 그래도 여는 근거는 이 포트가 이미
+        `close` 안에서 **같은 복원**(`WorkOrder(**row)`)을 하고 있고 그 1:1 이
+        `_CANON_CRUD_ADAPTERS` 래칫에 걸려 있다는 것이다 — 슬롯이 없으면 그 복원 경로가
+        원자 안에만 숨어, 작업서 엔티티를 읽어야 하는 다음 호출자가 조회 포트의 View 를
+        집어 든다(View 는 `updated_at`·`status` 를 문자열로 싣고 엔티티 판정
+        `can_complete()` 를 못 부른다). `postgres_node_repository.find_by` 가 같은 모양의
+        선례다(호출부 0으로 열었고 그 사실을 여기 적었다).
+        호출부를 세는 명령: `grep -rn "_work_orders\\.find(\\|work_order_repository\\.find(" app tests`.
+
+        Returns:
+            없으면 `None`. 부재는 예외가 아니다 — 404 번역은 호출자 몫이다.
+        """
+        ...
+
+    def schedule(
         self,
         order: WorkOrder,
         hub_ids: list[UUID],
         node_ids: list[UUID],
     ) -> WorkOrderDetailView:
-        """작업서 + 장치 조인(스냅샷 포함)을 단일 트랜잭션으로 INSERT.
+        """작업서 + 장치 조인(스냅샷 포함)을 단일 트랜잭션으로 INSERT — 원자 `schedule`.
+
+        구 이름은 `create_work_order`. **개명이고 로직·계약은 그대로다**(배치표 §8:
+        "예약 생성(부모 + 스냅샷 자식)"). 배치표의 축약 표기와 두 군데가 다르고, 둘 다
+        일부러다:
+          · `schedule(order, devices)` 가 아니라 `hub_ids`·`node_ids` **둘**이다.
+            자식 행은 종류마다 다른 컬럼(`hub_id` vs `node_id`)과 **다른 경계 술어**
+            (허브는 `hubs.store_id`, 노드는 hubs 조인)로 들어가고 실패 코드도 갈린다
+            (HUB_NOT_FOUND / NODE_NOT_FOUND). 한 목록으로 합치면 그 분기가 파이썬으로
+            올라온다.
+          · 반환이 `WorkOrder` 가 아니라 `WorkOrderDetailView` 다. `close` 와 **같은
+            예외**(설계문서 미해결⑥)이며 이유도 같다 — 응답이 wire 스냅샷
+            (`dashboard_create_work_order.json`)에 바이트로 얼어 있고, 커밋 후 조회로
+            밀면 "행은 만들어졌는데 500" 경로가 열린다.
 
         작업서와 대상 장치(허브/노드) 조인을 단일 트랜잭션으로 묶어,
         설치 대상 스냅샷이 부분 저장되어 반쪽 작업서가 생기는 걸 막는다.

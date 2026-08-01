@@ -93,7 +93,7 @@ class FakeWorkOrderRepo:
         self.close_calls = []
         self.close_result = WorkOrderCloseResultView(outcome="NOT_FOUND")
 
-    def create_work_order(self, order, hub_ids, node_ids):
+    def schedule(self, order, hub_ids, node_ids):
         # 포트가 엔티티를 받는다 — 스칼라를 받으면 `WorkOrder.schedule` 의 호출부가
         # 다시 0이 되고, 이름 trim·길이 상한·초기 상태·id 의 정본이 usecase 로 흩어진다.
         # 엔티티 자체를 담아 두어 아래 테스트들이 무엇이 왔는지 직접 잰다.

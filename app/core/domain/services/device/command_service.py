@@ -1,12 +1,12 @@
 """디바이스 명령 전송 서비스.
 
 핵심 책임:
-- send_command: cmd_id 채번 → CommandLog 저장 → MQTT 발행을 한 흐름으로 조율.
+- send_command: cmd_id 채번 → CommandLog 발급(원자 `issue`) → MQTT 발행을 한 흐름으로 조율.
 - _next_cmd_id: 1~65535 순환 채번을 thread-safe하게 수행(재시작 후 DB max에서 이어감).
-- process_ack / get_command_logs: ACK 반영·이력 조회를 포트로 위임.
+- process_ack / get_command_logs: ACK 정착(원자 `settle`)·이력 조회를 포트로 위임.
 
 주요 협력자:
-- TelemetryRepository(포트): cmd_id seed, CommandLog 저장/조회, ACK 상태 갱신.
+- TelemetryRepository(포트): cmd_id seed, CommandLog 발급(`issue`)/조회, ACK 정착(`settle`).
 - DeviceCommandRepository(포트): device_commands ACK 상태 갱신(별도 계약, 다른 테이블).
 - CommandPublisher(포트): CommandEnvelope를 MQTT로 발행.
 - HubService(도메인 서비스): 허브 식별자(UUID|MAC)를 발행용 MAC으로 해석.
@@ -54,7 +54,7 @@ class CommandService:
         메모리 전용 카운터는 재시작 시 1부터 다시 시작해 runtime.command_logs의
         pending 부분 UNIQUE (hub_id, cmd_id)와 충돌한다 → DB max에서 이어간다.
         """
-        # WHY lock: to_thread(_save_command_logs)로 워커 스레드가 섞여 돌 수 있어
+        # WHY lock: to_thread(_issue_command_logs)로 워커 스레드가 섞여 돌 수 있어
         #   counter 증가가 원자적이어야 cmd_id 중복 채번을 막는다.
         with self._cmd_id_lock:
             if self._cmd_id_counter is None:
@@ -108,18 +108,37 @@ class CommandService:
         ]
         # 순서 보장: 발행 전에 로그를 먼저 남겨야 ACK가 참조할 pending 행이 존재한다.
         #   동기 DB 호출을 to_thread로 밀어 async 이벤트 루프를 막지 않는다.
-        await asyncio.to_thread(self._save_command_logs, logs)
+        await asyncio.to_thread(self._issue_command_logs, logs)
         envelope = CommandEnvelope(hub_id=hub_mac, commands=commands)
         await self.publisher.publish_commands(envelope)
 
-    def _save_command_logs(self, logs: list[CommandLog]) -> None:
+    def _issue_command_logs(self, logs: list[CommandLog]) -> None:
         for log in logs:
-            self.telemetry_repo.save_command_log(log)
+            # 원자 `issue` — 죽은 pending 스윕 + INSERT 가 저 뒤에서 한 트랜잭션이다.
+            self.telemetry_repo.issue(log)
 
     def process_ack(self, hub_id: str, cmd_id: int, success: bool):
-        """MQTT ACK 수신 시 명령 상태를 업데이트한다 (pending → success/fail)."""
+        """MQTT ACK 수신 시 명령 상태를 업데이트한다 (pending → success/fail).
+
+        `success: bool` 은 **이 서비스의 경계에서 끝난다.** MQTT 구독자가 넘기는 와이어
+        모양이라 여기 계약은 그대로 두고(`container` 가 `subscriber.on_ack` 로 배선한다),
+        저장소 포트에는 어휘(`CommandLogOutcome`)로 번역해 내린다 — bool 플래그가 두 업무
+        전이를 가르던 것을 없애는 것이 원자 `settle` 의 취지다.
+        `device_commands` 쪽(`DeviceCommandRepository`)은 **이 판의 범위 밖**이라 bool
+        그대로다. 두 포트의 모양이 지금 갈려 있다는 뜻이고, 그쪽은 항목 8(미해결①)이 맞춘다.
+        """
+        # 시각은 여기서 한 번 읽어 포트로 내린다 — 어댑터·포트는 시계를 주입받지 않는다
+        # (clock 규약 §3). 이 경로는 MQTT 구독 콜백이라 usecase 를 안 거치므로 §2 의
+        # "usecase 생성자 주입"을 쓸 자리가 없다 — 같은 파일의 `send_command` 가 이미
+        # 같은 이유로 벽시계를 직접 읽는다(래칫 `_WALL_CLOCK_READS` 가 그 수를 동결한다).
+        now = datetime.now(timezone.utc)
         # 두 테이블(command_logs / device 상태) 모두 반영 — 이력과 현재상태를 함께 맞춘다.
-        self.telemetry_repo.update_command_ack(hub_id, cmd_id, success)
+        self.telemetry_repo.settle(
+            hub_id=hub_id,
+            cmd_id=cmd_id,
+            outcome="success" if success else "fail",
+            now=now,
+        )
         self.repo.update_device_command_ack(hub_id, cmd_id, success)
 
     def get_command_logs(self, hub_id: str, limit: int = 50):

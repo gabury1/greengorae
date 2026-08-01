@@ -20,7 +20,7 @@ usecase 로 빼면 TOCTOU 가 되살아난다(`Store` 의 F-3 과 같은 제약)
 DB 시계 유지**다 — "규약이 서면 앱 시계로 옮긴다"가 아니라 여기가 종착지다. 이 `now`
 를 `.values()` 로 이으면 같은 UPDATE 안의 `updated_at` 과 같은 행의 `created_at`
 (둘 다 DB 시계)이 닫는 시각 하나와 갈린다(판정 (c)). `created_at` 은 목록 정렬 키라
-그쪽도 DB 시계로 못박혀 있다(판정 (b), 저장소 `create_work_order` 주석).
+그쪽도 DB 시계로 못박혀 있다(판정 (b), 저장소 원자 `schedule` 주석).
 
 ⚠️ **여는 시각도 같다(2026-08-01).** `schedule()` 은 `created_at`/`updated_at` 을
 채워 엔티티를 세우지만, 저장소는 그 둘을 `.values()` 에 **안 넣고**

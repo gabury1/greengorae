@@ -100,8 +100,9 @@ class ReportService:
                 extra["reset_anomaly"] = report.reset_anomaly
             try:
                 # 값 규칙(습도 범위·extra 정규화)은 엔티티가 진다 — 여기서는 조립만 한다.
-                # 원시값으로 되돌려 넘기는 이유는 저장소 포트 시그니처를 아직 안 바꿨기
-                # 때문이다(배선 전환에서 포트가 엔티티를 직접 받게 되면 이 변환은 걷는다).
+                # 포트가 엔티티를 그대로 받으므로(C 슬롯 `create`) 원시값으로 되돌리는
+                # 변환은 없다. 전에는 다섯 스칼라로 풀어 넘겨 엔티티가 만든 `id`·
+                # `created_at` 이 버려졌다.
                 reading = SensorReading.record(
                     node_id=node.id,
                     temperature=report.temperature,
@@ -110,13 +111,9 @@ class ReportService:
                     measured_at=report.timestamp,
                     now=now,
                 )
-                self.repo.save_sensor_reading(
-                    node_id=reading.node_id,
-                    temperature=float(reading.temperature),
-                    humidity=float(reading.humidity) if reading.humidity is not None else None,
-                    extra=reading.extra,
-                    measured_at=reading.measured_at,
-                )
+                # 반환되는 "저장된 엔티티"를 쓰는 자리는 오늘 없다 — 이 경로는 적재만
+                # 하고 끝난다. 계약이 반환하는 이유는 정본 C 슬롯이라서다(포트 참조).
+                self.repo.create(reading)
             except Exception:
                 # public 쓰기 실패를 삼킨다: 원본(runtime)은 이미 저장됐고, 시계열 유실이
                 # 리포트 수신 파이프라인 전체를 멈추게 하면 안 된다. 감사 로그만 남긴다.

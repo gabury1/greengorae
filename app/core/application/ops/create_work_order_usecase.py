@@ -70,7 +70,7 @@ class CreateWorkOrderUsecase:
         # ⚠️ 이 시각은 **저장되지 않는다.** `WorkOrder.schedule` 이 요구하는
         # `created_at`/`updated_at` 을 채우지만 저장소는 그 값을 `.values()` 에 안 넣고
         # `server_default now()`(DB 시계)를 받는다 — 규약 §6 판정 (b), 목록 정렬 키라
-        # 두 시계가 섞이면 안 된다. 포트 `create_work_order` docstring 의 ⚠️ 참조.
+        # 두 시계가 섞이면 안 된다. 포트 `schedule` docstring 의 ⚠️ 참조.
         self.clock = clock
 
     def execute(
@@ -132,7 +132,7 @@ class CreateWorkOrderUsecase:
         # 장치 id 목록은 엔티티 밖으로 남는다 — 저장되는 자식 행은 id 가 아니라 장치
         # 행에서 복사한 스냅샷이고, 그 복사 SELECT 의 WHERE 에 매장 경계 술어가
         # 걸려 있다(포트 docstring). 엔티티가 들고 오면 그 술어가 파이썬으로 올라온다.
-        return self._work_orders.create_work_order(
+        return self._work_orders.schedule(
             order,
             hub_ids=hub_ids,
             node_ids=node_ids,

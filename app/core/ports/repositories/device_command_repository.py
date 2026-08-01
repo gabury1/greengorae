@@ -10,8 +10,8 @@
   · ports.queries.device_command_queries (DeviceCommandQueries) — 조회 계약. 구현이
     PostgresDeviceCommandQueries 로 파일이 갈려 있다(독립성 계약이 파일 단위라 두 구현은
     서로 import 하지 않는다).
-  · CommandService — MQTT ACK 수신 시 device_commands 상태 갱신(save_command_log 등
-    나머지는 TelemetryRepository 소관 — 별도 계약, 다른 테이블).
+  · CommandService — MQTT ACK 수신 시 device_commands 상태 갱신(runtime.command_logs 쪽
+    발급·정착(`issue`/`settle`)은 TelemetryRepository 소관 — 별도 계약, 다른 테이블).
   · ManualControlUsecase — 레코드 생성 → 발행 → SENT/FAILED 마킹의 흐름.
   · GetCommandsLogsUsecase — 대시보드 명령 로그 커서 페이지네이션 조회.
 """

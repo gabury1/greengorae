@@ -282,7 +282,7 @@ def _insert_acked_command(
 
 
 # ────────────────────────────────────────────────────────────────────────────
-# PostgresFeedbackRepository.create_comfort_feedback
+# PostgresFeedbackRepository.create (배치표 §8 C 슬롯 · 구 `create_comfort_feedback`)
 # ────────────────────────────────────────────────────────────────────────────
 
 
@@ -300,7 +300,7 @@ def _record_feedback(
     )
 
 
-def test_create_comfort_feedback_row_survives_session_close(engine):
+def test_create_feedback_row_survives_session_close(engine):
     """저장된 피드백이 **다른 엔진**에서 보인다 — 명시 커밋이 실제로 일어났다는 뜻.
 
     S4-3에서 이 메서드의 실행 의미가 `engine.begin()`(블록 종료 시 자동 커밋)에서
@@ -312,7 +312,7 @@ def test_create_comfort_feedback_row_survives_session_close(engine):
     write_engine = _make_engine()
     try:
         repo = PostgresFeedbackRepository(sessionmaker(write_engine))
-        feedback = repo.create_comfort_feedback(recorded)
+        feedback = repo.create(recorded)
     finally:
         write_engine.dispose()
 
@@ -354,7 +354,7 @@ def test_comfort_feedback_entity_rejects_unknown_type_before_the_db_sees_it():
         _record_feedback("TOO_LOUD")  # type: ignore[arg-type]
 
 
-def test_create_comfort_feedback_rejects_unknown_feedback_type(engine):
+def test_create_feedback_rejects_unknown_feedback_type(engine):
     """ck_comfort_feedback_feedback_type 밖의 값은 실 DB가 거부한다 — 단위 FakeDb는 못 잡는 경계.
 
     엔티티가 앞에서 막게 됐어도 **DB CHECK 는 백스톱으로 남아 있어야 한다.** 그래서
@@ -374,7 +374,7 @@ def test_create_comfort_feedback_rejects_unknown_feedback_type(engine):
     try:
         repo = PostgresFeedbackRepository(sessionmaker(write_engine))
         with pytest.raises(IntegrityError):
-            repo.create_comfort_feedback(smuggled)
+            repo.create(smuggled)
     finally:
         write_engine.dispose()
 
@@ -386,7 +386,7 @@ def test_create_comfort_feedback_rejects_unknown_feedback_type(engine):
     assert count == 0
 
 
-def test_create_comfort_feedback_stamps_created_at_with_the_db_clock(engine):
+def test_create_feedback_stamps_created_at_with_the_db_clock(engine):
     """**엔티티가 들고 온 `created_at` 을 저장소가 쓰지 않는다**(clock 규약 §6).
 
     회귀 그물이다. `.values()` 에 `created_at=feedback.created_at` 을 한 줄 더하면 —
@@ -397,7 +397,7 @@ def test_create_comfort_feedback_stamps_created_at_with_the_db_clock(engine):
     stale = datetime(2020, 1, 1, tzinfo=timezone.utc)  # 앱 시계라고 우기는 값
     recorded = _record_feedback(FeedbackType.TOO_COLD, now=stale)
 
-    feedback = PostgresFeedbackRepository(sessionmaker(engine)).create_comfort_feedback(recorded)
+    feedback = PostgresFeedbackRepository(sessionmaker(engine)).create(recorded)
 
     assert recorded.created_at == stale  # 입력 엔티티는 그대로다(저장소가 안 건드린다)
     assert feedback.created_at != stale  # 반환은 DB 가 찍은 값이다
@@ -436,7 +436,7 @@ def test_list_mobile_recent_event_sources_merges_both_origins_newest_first(engin
         created_min_ago=30,
         acked_min_ago=20,
     )
-    feedback = repo.create_comfort_feedback(_record_feedback(FeedbackType.TOO_COLD))
+    feedback = repo.create(_record_feedback(FeedbackType.TOO_COLD))
 
     events = queries.list_mobile_recent_event_sources(str(STORE_ID))
 

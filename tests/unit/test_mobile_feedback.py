@@ -30,7 +30,7 @@ class FakeFeedbackRepository:
     def __init__(self):
         self.calls = []
 
-    def create_comfort_feedback(self, feedback: ComfortFeedback) -> ComfortFeedback:
+    def create(self, feedback: ComfortFeedback) -> ComfortFeedback:
         self.calls.append(feedback)
         return feedback.model_copy(update={"created_at": self.STORED_CREATED_AT})
 

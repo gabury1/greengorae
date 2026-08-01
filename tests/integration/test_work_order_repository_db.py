@@ -172,7 +172,7 @@ def _order(fx, **overrides):
 def _create(repo, fx, **overrides):
     hub_ids = overrides.pop("hub_ids", [fx["hub_id"]])
     node_ids = overrides.pop("node_ids", [fx["node_id"]])
-    return repo.create_work_order(_order(fx, **overrides), hub_ids=hub_ids, node_ids=node_ids)
+    return repo.schedule(_order(fx, **overrides), hub_ids=hub_ids, node_ids=node_ids)
 
 
 def test_w1_create_then_detail_roundtrip(engine, store_fixture):
@@ -527,7 +527,7 @@ def test_w16_entity_supplies_the_row_but_not_the_timestamps(engine, store_fixtur
     `updated_at` 을 한 줄 더하면 그 순간 아래 두 단언이 빨개진다(뮤테이션 확인 완료).
     """
     order = _order(store_fixture, installer_name="  박기사  ")
-    detail = _repo(engine).create_work_order(
+    detail = _repo(engine).schedule(
         order, hub_ids=[store_fixture["hub_id"]], node_ids=[store_fixture["node_id"]]
     )
 
@@ -554,3 +554,54 @@ def test_w16_entity_supplies_the_row_but_not_the_timestamps(engine, store_fixtur
     fresh = datetime.now(timezone.utc) - timedelta(minutes=5)
     assert row["created_at"] > fresh
     assert row["updated_at"] > fresh
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# W17/W18 — 정본 R 슬롯 `find` (배치표 §8 신규)
+# ────────────────────────────────────────────────────────────────────────────
+
+
+def test_w17_find_restores_the_whole_entity_including_updated_at(engine, store_fixture):
+    """R 슬롯이 **컬럼 전량**을 고른다 — 옆집 조회 투영의 컬럼 목록으로는 못 세운다.
+
+    WHY 이 그물이 있는가. 같은 파일 옆의 조회 어댑터가 쓰는
+    `work_order_projections._WORK_ORDER_SELECT_COLUMNS` 에는 `updated_at` 이 **없다**
+    (View 가 그 필드를 안 실어서다). `WorkOrder` 는 `updated_at` 이 필수 필드라, 그
+    목록을 재사용하면 복원이 ValidationError 로 터진다 — 그래서 이 슬롯은
+    `select(work_orders)` 로 전량을 고른다. 아래 첫 단언이 그 전제를 실물로 못박는다.
+
+    ⚠️ 뮤테이션으로 확인했다: `find` 의 SELECT 를 `_WORK_ORDER_SELECT_COLUMNS` 로 바꾸면
+    `updated_at` 이 빠져 `WorkOrder(**row)` 가 ValidationError 로 터진다.
+
+    그리고 View 가 아니라 **엔티티**라야 판정 메서드를 부를 수 있다 — 마지막 두 줄이
+    그것을 잰다(View 는 `status` 를 문자열로 실어 `can_complete()` 가 없다).
+    """
+    from app.core.adapters.outbound.persistence.work_order_projections import (
+        _WORK_ORDER_SELECT_COLUMNS,
+    )
+
+    # 전제 고정: 조회 투영에는 `updated_at` 이 없다(이 슬롯이 그 목록을 못 쓰는 이유).
+    assert "updated_at" not in {column.key for column in _WORK_ORDER_SELECT_COLUMNS}
+
+    created = _create(_repo(engine), store_fixture, installer_name="  한기사  ")
+    row = _work_order_row(engine, created.id)
+
+    found = _repo(engine).find(created.id)
+
+    assert found is not None
+    # 저장값 그대로 — 표시 판정이 섞이면 안 된다.
+    assert found.id == created.id
+    assert found.store_id == store_fixture["store_id"]
+    assert found.installer_name == "한기사"
+    assert found.status is WorkOrderStatus.SCHEDULED
+    assert found.created_at == row["created_at"]
+    assert found.updated_at == row["updated_at"]
+    assert found.completed_at is None
+    assert found.canceled_at is None
+    # 엔티티라서 부를 수 있는 것 — 조회 View 로는 여기까지 못 온다.
+    assert found.can_complete() is True
+
+
+def test_w18_find_returns_none_for_a_missing_id(engine):
+    """부재는 예외가 아니라 `None` 이다 — 404 번역은 호출자 몫이다."""
+    assert _repo(engine).find(uuid4()) is None

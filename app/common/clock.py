@@ -249,9 +249,9 @@ docstring 이 "점유자 0인 슬롯을 만들지 마라" 의 **실물 사례**�
 
 | 컬럼 | 쓰는 곳 | 읽는 소비자 | 어긴 기준 |
 |---|---|---|---|
-| `comfort_feedback.created_at` | `postgres_feedback_repository.create_comfort_feedback` (안 넣는다 → `server_default`) | `postgres_store_queries` 의 `latest_pause` 가 `created_at >= now() - make_interval(…)` · `postgres_feedback_queries` 가 `device_commands` 와 `union_all` 후 `order_by(created_at desc).limit(500)` + 커서 | (a)(b) |
+| `comfort_feedback.created_at` | `postgres_feedback_repository.create` (안 넣는다 → `server_default`) | `postgres_store_queries` 의 `latest_pause` 가 `created_at >= now() - make_interval(…)` · `postgres_feedback_queries` 가 `device_commands` 와 `union_all` 후 `order_by(created_at desc).limit(500)` + 커서 | (a)(b) |
 | `store_invitations.created_at` | `postgres_member_repository.create_store_invitation` (**일부러** 안 넣는다) | 30초 쿨다운이 `created_at > now() - 30s` | (a) |
-| `work_orders.created_at` / `updated_at` | `postgres_work_order_repository.create_work_order` (안 넣는다) | `postgres_work_order_queries` 의 `order_by(scheduled_date asc, created_at asc)` | (b) |
+| `work_orders.created_at` / `updated_at` | `postgres_work_order_repository.schedule` (안 넣는다) | `postgres_work_order_queries` 의 `order_by(scheduled_date asc, created_at asc)` | (b) |
 | `work_orders.completed_at` / `canceled_at` (**닫는 시각**) | `postgres_work_order_repository.close` 가 `func.now()` 를 찍는다 | 같은 UPDATE 가 `updated_at` 도 `func.now()` 로 찍는다 | (c) |
 | `device_commands.expires_at` | `postgres_device_command_repository` 가 `now() + make_interval(…, ttl)` | `tests/integration/test_dashboard_command_expiry_db.py` 가 `abs(expires_at - (created_at + TTL)) < 2s` 를 잰다 | (a)(c) |
 | `hubs.updated_at` / `nodes.updated_at` | `announce`(upsert)와 U 슬롯이 둘 다 `now()` | DTO 없이 wire JSON 으로 직행 (`dashboard_list_hubs.json` 등) | (c) |

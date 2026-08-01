@@ -30,6 +30,7 @@ from app.core.adapters.outbound.persistence.orm.auth import RefreshTokenRow
 from app.core.adapters.outbound.persistence.orm.control import DeviceCommandRow
 from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow, NodeRow
 from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedbackRow
+from app.core.adapters.outbound.persistence.orm.telemetry import CommandLogRow, SensorReadingRow
 from app.core.adapters.outbound.persistence.orm.work_order import WorkOrderRow
 from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.domain.models.device.aircon import Aircon
@@ -37,6 +38,7 @@ from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
 from app.core.domain.models.feedback.comfort_feedback import ComfortFeedback
 from app.core.domain.models.ops.work_order import WorkOrder
+from app.core.domain.models.telemetry.sensor_reading import SensorReading
 
 APP_ROOT = Path(__file__).resolve().parents[2] / "app"
 PYPROJECT_PATH = Path(__file__).resolve().parents[2] / "pyproject.toml"
@@ -381,7 +383,7 @@ def test_engine_allowed_repositories_still_accept_engine() -> None:
 
 # 정본 CRUD 어댑터 등록부:
 #   (persistence/ 파일 stem, 저장 테이블, 복원 대상 엔티티, **연 `.values()` 슬롯**,
-#    **저장 컬럼이 아닌 파생 필드**).
+#    **저장 컬럼이 아닌 파생 필드**, **C 가 일부러 안 넣어 DB 가 정하는 컬럼**).
 #
 # 엔티티가 저장 행에서 복원되는 어댑터는 전부 여기 한 줄씩 들어온다. 나머지 6개는 각자
 # 그 자리가 생길 때 추가된다. 새 줄을 더하는 것 말고 이 아래 테스트를 고칠 일은
@@ -394,15 +396,15 @@ def test_engine_allowed_repositories_still_accept_engine() -> None:
 #     → 행에서 엔티티를 세우는 모든 어댑터에 걸린다. 슬롯과 무관하다.
 #   · `.values()` 대조 (create/update 두 테스트)
 #     → 그 슬롯이 실제로 있어야 잴 수 있다.
-# WorkOrder 는 정본 C/U 슬롯을 안 연다 — 생성·종료가 전부 원자(`create_work_order`,
+# WorkOrder 는 정본 C/U 슬롯을 안 연다 — 생성·종료가 전부 원자(`schedule`,
 # `close`)이고, `close` 의 UPDATE 는 통짜가 아니라 전이 3컬럼만 찍는다(그래서 통짜 래칫의
-# 대상이 아니다). 그래도 `close` 가 잠근 행을 `WorkOrder(**row)` 로 복원하므로 1:1 은
-# 필요하다: pydantic 기본이 `extra='ignore'` 라 컬럼이 하나 늘면 **예외 없이** 조용히
+# 대상이 아니다). 그래도 `close` 와 R 슬롯 `find` 가 행을 `WorkOrder(**row)` 로 복원하므로
+# 1:1 은 필요하다: pydantic 기본이 `extra='ignore'` 라 컬럼이 하나 늘면 **예외 없이** 조용히
 # 버려진다. Hub 는 C 를 안 연다 — 생성 경로가 원자 `announce`(upsert) 하나뿐이다.
 # 빈 집합은 "빠뜨렸다"가 아니라 "안 열었다"는 선언이며,
 # test_canon_crud_slot_declarations_match_the_adapter 가 그 선언을 실물과 맞댄다.
 # ⚠️ **빈 집합은 곧 `.values()` 대조의 검사 범위 밖**이라는 뜻이기도 하다. WorkOrder 의
-# 원자 `create_work_order` 가 2026-08-01 에 엔티티를 받게 되면서 그 `.values()` 도 계약을
+# 원자 `schedule` 이 2026-08-01 에 엔티티를 받게 되면서 그 `.values()` 도 계약을
 # 지게 됐는데, 이 등록부로는 못 잰다(정본 C 는 컬럼 전부를 요구하고 저 자리는 시각 넷을
 # 일부러 뺀다). 그래서 파일 맨 끝에 `_ATOMIC_CREATE_SLOTS` 등록부를 따로 두고 잰다 —
 # 여기서 `frozenset()` 인 것을 "아무도 안 본다"로 읽지 마라.
@@ -413,57 +415,146 @@ def test_engine_allowed_repositories_still_accept_engine() -> None:
 # 빼게 되고(= 래칫 밖으로 도망), 반대로 아무 이름이나 여기 적으면 진짜 드리프트를 숨길 수
 # 있다. 그래서 아래 1:1 테스트가 이 칸 자체도 검사한다 — 엔티티에 없는 이름이거나
 # **실제로 컬럼이 있는 이름**이면 그 자리에서 빨개진다. 파생 필드는 `.values()` 에 절대
-# 오면 안 되는데, `.values()` 대조가 "컬럼 집합과 정확히 일치"라 자동으로 막힌다.
-_CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str]]] = [
-    ("postgres_aircon_repository", AirconRow.__table__, Aircon, frozenset({"create", "update"}), frozenset()),
+# 오면 안 된다 — 아래 C 대조가 "컬럼 − db_owned" 와 정확히 맞대므로 자동으로 막힌다.
+#
+# 여섯 번째 칸은 **C 슬롯이 일부러 안 넣어 DB 가 정하는 컬럼**이다(2026-08-01 신설).
+# 전에는 C 대조가 "`.values()` 키 == 컬럼 **전부**" 라 뺄 자리가 없었고, 그래서 시각
+# 하나를 일부러 빼는 생성 슬롯(`ComfortFeedback`)은 이름이 `create` 가 아닌 동안만
+# 별도 등록부(`_ENTITY_INSERT_SLOTS`)에 얹혀 있었다. 배치표 §8 이 그 슬롯을 `create` 로
+# 개명하면서 두 규칙이 정면으로 부딪혔다 — 개명하면 C 대조에 걸리고, C 대조는 컬럼
+# 전부를 요구하는데 `created_at` 은 DB 시계(clock 규약 §6)라 넣으면 안 된다.
+# 그래서 "무엇을 왜 뺐는지"를 이름으로 선언하게 하고 **그 선언 자체도 스키마에 맞댄다**
+# (`_ATOMIC_CREATE_SLOTS` 의 db_owned 칸과 같은 두 방향 검사).
+# ⚠️ `frozenset()` 이 기본이다 — 빼는 자리가 없으면 C 는 여전히 컬럼 전부를 요구한다.
+_CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str], frozenset[str]]] = [
+    (
+        "postgres_aircon_repository",
+        AirconRow.__table__,
+        Aircon,
+        frozenset({"create", "update"}),
+        frozenset(),
+        frozenset(),
+    ),
     # RefreshToken 은 C 를 안 연다 — 생성 경로가 원자 `issue`/`rotate` 뿐이고, 둘 다
     # "선행 행 폐기 UPDATE + 새 행 INSERT" 라 그 INSERT 는 아래 `_ATOMIC_CREATE_SLOTS`
     # 가 잰다(`_insert_refresh_token`). 여기 등록하는 이유는 U 의 `.values()` 대조와
-    # 컬럼↔필드 1:1 이다.
+    # 컬럼↔필드 1:1 이다. 여섯째 칸은 C 를 안 여니 비어 있다.
     (
         "postgres_auth_repository",
         RefreshTokenRow.__table__,
         RefreshToken,
         frozenset({"update"}),
         frozenset(),
+        frozenset(),
     ),
-    ("postgres_hub_repository", HubRow.__table__, Hub, frozenset({"update"}), frozenset({"node_count"})),
-    ("postgres_node_repository", NodeRow.__table__, Node, frozenset({"update"}), frozenset()),
-    ("postgres_work_order_repository", WorkOrderRow.__table__, WorkOrder, frozenset(), frozenset()),
-    # 슬롯 이름은 아직 `create_comfort_feedback` 이라(개명은 별건) `.values()` 래칫의
-    # 이름 규약(create/update)에 안 걸린다 — 대신 아래 `_ENTITY_INSERT_SLOTS` 가 같은
-    # 집합 대조를 이름을 받아서 한다. 여기 등록하는 이유는 컬럼↔필드 1:1 래칫이다.
+    (
+        "postgres_hub_repository",
+        HubRow.__table__,
+        Hub,
+        frozenset({"update"}),
+        frozenset({"node_count"}),
+        frozenset(),
+    ),
+    ("postgres_node_repository", NodeRow.__table__, Node, frozenset({"update"}), frozenset(), frozenset()),
+    (
+        "postgres_work_order_repository",
+        WorkOrderRow.__table__,
+        WorkOrder,
+        frozenset(),
+        frozenset(),
+        frozenset(),
+    ),
     (
         "postgres_feedback_repository",
         ComfortFeedbackRow.__table__,
         ComfortFeedback,
+        # 2026-08-01 배치표 §8 개명(`create_comfort_feedback` → `create`)으로 C 대조의
+        # 사정거리 **안**으로 들어왔다. 전에는 이름이 달라 `_ENTITY_INSERT_SLOTS` 가
+        # 대신 쟀다 — 그 줄은 이제 여기로 흡수됐다(같은 대조를 두 곳에서 하지 않는다).
+        frozenset({"create"}),
         frozenset(),
+        # `created_at` — DB 시계 유지(clock 규약 §6). 엔티티가 값을 들고 와도 안 쓴다:
+        # 30분 중지 창이 `>= now() - make_interval(…)` 로 DB 시계와 직접 비교되고,
+        # `device_commands` 와의 union_all 커서에 섞인다.
+        frozenset({"created_at"}),
+    ),
+    (
+        "postgres_telemetry_repository",
+        SensorReadingRow.__table__,
+        SensorReading,
+        # 2026-08-01 배치표 §8 — `save_sensor_reading`(스칼라 5개, `-> None`)이 C 슬롯
+        # `create(reading) -> SensorReading` 이 됐다.
+        frozenset({"create"}),
+        frozenset(),
+        # 빼는 컬럼이 **없다.** `sensor_readings.created_at` 은 위 feedback 과 반대로
+        # 앱 시계다 — 이 컬럼을 읽는 코드가 없고(질의는 전부 `measured_at` 로 정렬),
+        # `func.now()` 와 비교하는 SQL 도 없다(clock 규약 §4 (a)(b)(c) 전부 통과).
+        # 판정 근거는 포트 `create` docstring 에 있다.
         frozenset(),
     ),
 ]
 
-_CANON_CRUD_IDS = [module for module, _table, _entity, _slots, _derived in _CANON_CRUD_ADAPTERS]
+_CANON_CRUD_IDS = [module for module, _t, _e, _slots, _derived, _db in _CANON_CRUD_ADAPTERS]
 
 
-def _adapters_with_slot(slot: str) -> list[tuple[str, Table, type]]:
+def _adapters_with_slot(slot: str) -> list[tuple[str, Table, type, frozenset[str]]]:
     """그 `.values()` 슬롯을 연 어댑터만. 안 연 어댑터는 잴 문장 자체가 없다."""
     return [
-        (module, table, entity)
-        for module, table, entity, slots, _derived in _CANON_CRUD_ADAPTERS
+        (module, table, entity, db_owned)
+        for module, table, entity, slots, _derived, db_owned in _CANON_CRUD_ADAPTERS
         if slot in slots
     ]
 
 
 _CANON_CREATE_ADAPTERS = _adapters_with_slot("create")
-_CANON_CREATE_IDS = [module for module, _table, _entity in _CANON_CREATE_ADAPTERS]
-_CANON_UPDATE_ADAPTERS = _adapters_with_slot("update")
+_CANON_CREATE_IDS = [module for module, _t, _e, _db in _CANON_CREATE_ADAPTERS]
+_CANON_UPDATE_ADAPTERS = [(m, t, e) for m, t, e, _db in _adapters_with_slot("update")]
 _CANON_UPDATE_IDS = [module for module, _table, _entity in _CANON_UPDATE_ADAPTERS]
 _CANON_1TO1_ADAPTERS = [
-    (module, table, entity, derived) for module, table, entity, _slots, derived in _CANON_CRUD_ADAPTERS
+    (module, table, entity, derived) for module, table, entity, _slots, derived, _db in _CANON_CRUD_ADAPTERS
 ]
 
 
-def _sole_values_call_keys(module_stem: str, method: str) -> set[str]:
+def _db_can_decide(table: Table, name: str) -> bool:
+    """그 컬럼을 `.values()` 에서 빼도 DB 가 값을 정해 주는가.
+
+    "일부러 뺐다"는 선언이 성립하려면 뺀 자리를 DB 가 메울 수 있어야 한다. 셋 중 하나다:
+      · NULL 을 받는다(태어날 때 없는 값 — `acked_at`·`completed_at` 류)
+      · `server_default` 가 있다(`now()`·`'pending'` 류)
+      · IDENTITY/serial 이다 — SQLAlchemy 가 그 테이블에서 autoincrement 로 해석한 컬럼.
+        (`runtime.command_logs.id` 가 이 경우다. ORM 은 `Identity()` 를 명시하지 않고
+        정수 단일 PK 로 두는데, DDL 을 만드는 그 해석을 여기서 그대로 읽는다.)
+    셋 다 아니면 그 컬럼을 빼는 순간 INSERT 가 NOT NULL 위반으로 터진다 — 즉 선언이
+    거짓이고, 진짜 드리프트를 "일부러"로 위장한 것이다.
+    """
+    column = table.columns[name]
+    return (
+        column.nullable
+        or column.server_default is not None
+        or column.identity is not None
+        or table.autoincrement_column is column
+    )
+
+
+def _statement_head(call: ast.Call) -> str | None:
+    """`insert(t).values(...)` · `update(t).where(...).values(...)` 의 맨 앞 함수 이름.
+
+    체인을 거꾸로 타 내려가 `ast.Name` 을 찾는다. 못 찾으면 `None` — 호출자가 그 경우를
+    "못 읽었다"로 다뤄야 한다(조용히 접으면 래칫이 죽는다).
+    """
+    node: ast.expr = call.func
+    while True:
+        if isinstance(node, ast.Attribute):
+            node = node.value
+        elif isinstance(node, ast.Call):
+            node = node.func
+        elif isinstance(node, ast.Name):
+            return node.id
+        else:
+            return None
+
+
+def _sole_values_call_keys(module_stem: str, method: str, *, statement: str | None = None) -> set[str]:
     """`persistence/<module_stem>.py` 의 `method` 안에 있는 **유일한** `.values(...)` 키 집합.
 
     손으로 나열한 목록(어댑터의 `.values(...)`, 짝 테스트의 assert 줄)은 "지금 있는 것"만
@@ -475,6 +566,12 @@ def _sole_values_call_keys(module_stem: str, method: str) -> set[str]:
       집합을 못 만든다. 못 읽는 것을 "0개"로 접으면 그 순간 래칫이 죽는다.
     - `.values(...)` 가 0개거나 2개 이상 — 어느 것을 계약으로 볼지 이 파일이 정할 수
       없다. 슬롯이 두 문장으로 갈렸다는 뜻이므로 그 자체가 검토 대상이다.
+
+    `statement=` 를 주면 그 문장 종류(`"insert"` 등)로 **먼저 좁힌 뒤** 위 "유일" 규칙을
+    적용한다. 원자 슬롯은 태생적으로 문장이 여럿이라(`issue` 는 스윕 UPDATE + INSERT 가
+    한 트랜잭션이고, 그 원자성이 2026-07-04 발행 전멸을 막는 것 자체다) 좁히지 않으면
+    잴 수 없다. 좁힌 뒤에도 그 종류가 2개 이상이면 여전히 빨개진다 —
+    "어느 INSERT 가 계약인가"를 이 파일이 정하지 않는다는 규칙은 그대로다.
     """
     path = PERSISTENCE_ROOT / f"{module_stem}.py"
     tree = ast.parse(path.read_text(), filename=str(path))
@@ -486,8 +583,16 @@ def _sole_values_call_keys(module_stem: str, method: str) -> set[str]:
         for node in ast.walk(defs[0])
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "values"
     ]
+    if statement is not None:
+        heads = [_statement_head(call) for call in calls]
+        assert all(head is not None for head in heads), (
+            f"{module_stem}.{method} 의 `.values(...)` 체인 앞머리를 AST 로 못 읽었다 — "
+            "못 읽는 것을 '아님'으로 접으면 래칫이 죽는다"
+        )
+        calls = [call for call, head in zip(calls, heads) if head == statement]
+    expected_kind = f"`{statement}(...)...values(...)`" if statement else "`.values(...)`"
     assert len(calls) == 1, (
-        f"{module_stem}.{method} 안의 `.values(...)` 호출이 {len(calls)}개다(기대 1개) — "
+        f"{module_stem}.{method} 안의 {expected_kind} 호출이 {len(calls)}개다(기대 1개) — "
         "슬롯이 한 문장이라는 전제가 깨졌다"
     )
     call = calls[0]
@@ -568,20 +673,43 @@ def test_whole_row_update_names_every_column_but_the_identifier(module_stem, tab
     )
 
 
-@pytest.mark.parametrize(("module_stem", "table", "entity"), _CANON_CREATE_ADAPTERS, ids=_CANON_CREATE_IDS)
-def test_insert_names_every_column(module_stem, table, entity) -> None:
-    """C 슬롯 `.values(...)` 키 집합 == 저장 컬럼 집합(`id` 포함).
+@pytest.mark.parametrize(
+    ("module_stem", "table", "entity", "db_owned"), _CANON_CREATE_ADAPTERS, ids=_CANON_CREATE_IDS
+)
+def test_insert_names_every_column(module_stem, table, entity, db_owned) -> None:
+    """C 슬롯 `.values(...)` 키 집합 == 저장 컬럼 집합(`id` 포함) − 선언된 DB 소유 컬럼.
 
     같은 드리프트의 C 쪽 얼굴이다. 여기서 빠진 컬럼은 DB 기본값(또는 NULL)으로 태어나
-    엔티티가 들고 온 값이 버려진다 — U 와 달리 `id`·시각까지 엔티티가 들고 오므로
-    (어댑터 `create` 주석 참조) 빼는 자리가 하나도 없다.
+    엔티티가 들고 온 값이 버려진다 — 기본은 `id`·시각까지 엔티티가 들고 오므로
+    (어댑터 `create` 주석 참조) **빼는 자리가 하나도 없다**(`db_owned` 가 빈 집합).
+
+    빼는 자리가 있는 슬롯은 그 이유를 등록부 여섯 번째 칸에 이름으로 적는다
+    (`comfort_feedback.created_at` — DB 시계, clock 규약 §6). 그 선언 자체도 두 방향으로
+    검사한다 — 아무 이름이나 적어 진짜 드리프트를 "일부러 뺐다"로 위장할 수 없어야 한다:
+    ① 그 테이블에 없는 컬럼 이름이면(낡은 선언) 빨개진다.
+    ② **DB 가 실제로 정할 수 있는 컬럼이 아니면**(NULL 도 못 되고 `server_default` 도
+       IDENTITY 도 아니다) 빨개진다. 그런 컬럼을 빼면 INSERT 자체가 터지므로
+       "일부러 뺐다"가 성립하지 않는다.
     """
-    expected = set(table.columns.keys())
+    columns = set(table.columns.keys())
+
+    stale = sorted(db_owned - columns)
+    assert stale == [], f"{module_stem}.create: DB 소유로 선언됐는데 그런 컬럼이 없다(낡은 선언): {stale}"
+
+    ungrounded = sorted(name for name in db_owned if not _db_can_decide(table, name))
+    assert ungrounded == [], (
+        f"{module_stem}.create: DB 소유로 선언됐지만 NOT NULL 이고 `server_default`·IDENTITY 도 "
+        f"없다 — 빼면 INSERT 가 터진다. 일부러 뺀 것이 아니라 진짜 드리프트다: {ungrounded}"
+    )
+
+    expected = columns - db_owned
     actual = _sole_values_call_keys(module_stem, "create")
     assert actual == expected, (
         f"{module_stem}.create 의 `.values(...)` 가 저장 컬럼과 어긋난다\n"
-        f"컬럼인데 `.values()` 에 없음(엔티티 값이 버려진다): {sorted(expected - actual)}\n"
-        f"`.values()` 에만 있음(그런 컬럼이 없다): {sorted(actual - expected)}"
+        f"컬럼인데 `.values()` 에 없음(엔티티 값이 버려진다 — 제외라면 등록부에 이유와 함께 적어라): "
+        f"{sorted(expected - actual)}\n"
+        f"`.values()` 에만 있음(그런 컬럼이 없거나, 제외로 선언해 둔 것을 다시 넣었다): "
+        f"{sorted(actual - expected)}"
     )
 
 
@@ -598,7 +726,7 @@ def test_canon_crud_slot_declarations_match_the_adapter() -> None:
     즉 "그 어댑터가 무슨 슬롯을 여는가"를 사람 기억이 아니라 AST 에서 읽어 맞댄다.
     """
     mismatches: list[str] = []
-    for module_stem, _table, _entity, slots, _derived in _CANON_CRUD_ADAPTERS:
+    for module_stem, _table, _entity, slots, _derived, _db in _CANON_CRUD_ADAPTERS:
         path = PERSISTENCE_ROOT / f"{module_stem}.py"
         tree = ast.parse(path.read_text(), filename=str(path))
         defined = {
@@ -758,7 +886,7 @@ def _find_by_def_violations(paths: list[Path]) -> tuple[list[str], int]:
             module_stem = path.stem
 
             table = next(
-                (t for stem, t, _entity, _slots, _derived in _CANON_CRUD_ADAPTERS if stem == module_stem),
+                (t for stem, t, _e, _slots, _derived, _db in _CANON_CRUD_ADAPTERS if stem == module_stem),
                 None,
             )
             if table is None:
@@ -1114,29 +1242,28 @@ def test_find_all_slot_inventory_is_registered() -> None:
 # ----------------------------------------------------------------------------
 #
 # 위 `test_insert_names_every_column` 은 슬롯 **이름**이 `create` 인 어댑터만 본다.
-# 이름이 `create` 가 아닌 생성 슬롯(`create_comfort_feedback` · `issue_manual_control`)은
-# 그 사정거리 밖이다 — 전자는 아직 개명 전이고, 후자는 정본 C 가 아니라 **원자**라
-# 앞으로도 `create` 가 되지 않는다(2026-08-01 에 `create_dashboard_manual_control_records`
-# 에서 개명). 그래서 같은 대조를 **이름을 받아서** 한 번 더 한다 — 사정거리 밖을
-# "위반 0" 으로 접지 않기 위해서다.
+# 이름이 `create` 가 아닌 생성 슬롯은 그 사정거리 밖이라, 같은 대조를 **이름을 받아서**
+# 한 번 더 한다 — 사정거리 밖을 "위반 0" 으로 접지 않기 위해서다.
+#
+# ⚠️ **2026-08-01 로 점유자가 하나 줄었다.** `postgres_feedback_repository` 의 생성 슬롯이
+# 배치표 §8 개명으로 `create` 가 되면서 위 C 대조의 사정거리 **안**으로 들어갔고, 그쪽
+# 등록부에 `db_owned` 칸이 생겨 같은 "빼는 컬럼" 선언을 그 자리에서 한다. 같은 대조를 두
+# 곳에서 하면 한쪽만 고쳐지는 자리가 되므로 여기서 뺐다 — 검사 범위가 준 것이 아니다.
+#
+# 남은 한 줄은 `issue_manual_control` 이다. 이건 개명 대기가 아니라 **영구 거주자**다 —
+# 정본 C 가 아니라 **원자**라 앞으로도 `create` 가 되지 않는다(2026-08-01 에
+# `create_dashboard_manual_control_records` 에서 개명했고, 그때 `dashboard` 채널 이름과
+# 이미 걷힌 테이블을 가리키던 `records` 를 함께 걷었다).
+#
 # ⚠️ 아래 등록부의 슬롯 이름은 **문자열**이라 개명이 자동으로 따라오지 않는다. 개명할 때
-# 여기부터 고쳐라. (이름이 어긋나면 `_sole_values_call_keys` 의 `len(defs) == 1` 이
-# 그 자리에서 빨개진다 — 조용히 0건이 되지는 않는다. 그 assert 가 이 등록부를 낡은 채로
-# 두지 못하게 하는 장치다.)
+# 여기부터 고쳐라. (이름이 어긋나면 `_sole_values_call_keys` 의 `len(defs) == 1` 이 그
+# 자리에서 빨개진다 — 조용히 0건이 되지는 않는다. 그 assert 가 이 등록부를 낡은 채로 두지
+# 못하게 하는 장치다. 2026-08-01 뮤테이션으로 실증.)
 #
 # `create` 와 달리 빼는 컬럼이 있다. 그래서 등록부가 "무엇을 왜 뺐는지"를 이름으로 적게
 # 한다 — 빼는 이유가 사라지면(예: 그 컬럼을 앱 시계로 옮기면) 이 목록이 먼저 어긋난다.
 
 _ENTITY_INSERT_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
-    (
-        "postgres_feedback_repository",
-        "create_comfort_feedback",
-        ComfortFeedbackRow.__table__,
-        # `created_at` — DB 시계 유지(clock 규약 §6). 엔티티가 값을 들고 와도 안 쓴다:
-        # 30분 중지 창이 `>= now() - make_interval(…)` 로 DB 시계와 직접 비교되고,
-        # `device_commands` 와의 union_all 커서에 섞인다.
-        frozenset({"created_at"}),
-    ),
     (
         "postgres_device_command_repository",
         "issue_manual_control",
@@ -1190,7 +1317,7 @@ def test_entity_insert_names_every_column_but_the_declared_omissions(
 # **왜 등록부를 하나 더 두나.** 위 `_CANON_CRUD_ADAPTERS` 에서
 # `postgres_work_order_repository` 의 슬롯 칸은 `frozenset()` 이다 — 정본 `create`/`update`
 # 를 안 열었다는 **선언**이고, 그래서 `.values()` 대조 두 테스트의 **검사 범위 밖**이다.
-# 2026-08-01 에 원자 `create_work_order` 가 엔티티를 받게 되면서 그 안의
+# 2026-08-01 에 원자 `schedule`(구 `create_work_order`)이 엔티티를 받게 되면서 그 안의
 # `insert(WorkOrderRow).values(...)` 가 "엔티티의 어느 필드가 실제로 저장되는가"라는 계약을
 # 지게 됐는데, 그 계약을 재는 것이 아무것도 없었다. 그러면 초록의 뜻이 둘로 갈린다 —
 # **"위반 0"과 "검사기가 안 봄"은 다르다.** 여기가 후자를 전자로 바꾸는 자리다.
@@ -1211,11 +1338,24 @@ def test_entity_insert_names_every_column_but_the_declared_omissions(
 # 이어 앱 시계와 DB 시계가 한 정렬 키에 섞이는 것(그쪽은 실 DB 쪽
 # `test_w16_entity_supplies_the_row_but_not_the_timestamps` 도 함께 잡는다).
 #
+# **2026-08-01 로 `postgres_telemetry_repository.issue` 가 들어왔다**(배치표 §8 원자,
+# 구 `save_command_log`). 그 슬롯은 스윕 UPDATE + INSERT **두 문장**이라 위
+# `_sole_values_call_keys` 의 "유일한 `.values()`" 전제를 그대로 못 쓴다 — 그래서
+# `statement="insert"` 로 좁혀 읽는다. 문장을 나누는 것이 금지된 자리라(2026-07-04 발행
+# 전멸) 슬롯을 한 문장으로 만들어 맞추는 것은 답이 아니고, 읽는 쪽이 좁히는 것이 맞다.
+#
+# ⚠️ **같은 판의 원자 `settle` 은 여기 없다 — 올릴 등록부가 없어서다.** 그 슬롯은
+# 조건부 UPDATE 로 두 컬럼(`status`·`acked_at`)만 찍는 CAS 라, "전 컬럼을 쓴다"는 주장을
+# 애초에 하지 않는다(정본 U 의 통짜 UPDATE 와 다르다). 컬럼이 하나 늘어도 `settle` 이
+# 값을 버리는 일이 없으므로 이 래칫이 잴 대상이 아니다. 그 슬롯의 계약(0행 무음 ·
+# `acked_at` 앱 시계)은 실 DB 쪽 `test_report_pipeline_db` 가 잰다 —
+# **"검사기가 안 봄"이 아니라 "다른 검사기가 본다"** 이고, 둘을 구별해 적는다.
+#
 #   (모듈 stem, 메서드 이름, 저장 테이블, **일부러 안 넣어 DB 가 정하는 컬럼**)
 _ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
     (
         "postgres_work_order_repository",
-        "create_work_order",
+        "schedule",
         WorkOrderRow.__table__,
         frozenset({"created_at", "updated_at", "completed_at", "canceled_at"}),
     ),
@@ -1235,6 +1375,17 @@ _ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
         RefreshTokenRow.__table__,
         frozenset(),
     ),
+    (
+        "postgres_telemetry_repository",
+        "issue",
+        CommandLogRow.__table__,
+        # `id` — `runtime.command_logs.id` 는 **IDENTITY** 다(마이그레이션
+        #   20260606_0002 의 `sa.Identity()`, 실측 `information_schema.columns
+        #   .is_identity = 'YES'`). 엔티티(`CommandLog.id`)가 `Optional[int] = None`
+        #   인 것도 같은 이유다 — 채번 전에도 같은 타입으로 명령을 표현한다.
+        # `acked_at` — 갓 발급된 pending 엔 없는 값이다. `settle` 이 ACK 를 받아 찍는다.
+        frozenset({"id", "acked_at"}),
+    ),
 ]
 
 _ATOMIC_CREATE_IDS = [f"{stem}.{method}" for stem, method, _table, _db_owned in _ATOMIC_CREATE_SLOTS]
@@ -1244,31 +1395,33 @@ _ATOMIC_CREATE_IDS = [f"{stem}.{method}" for stem, method, _table, _db_owned in 
     ("module_stem", "method", "table", "db_owned"), _ATOMIC_CREATE_SLOTS, ids=_ATOMIC_CREATE_IDS
 )
 def test_atomic_create_names_every_column_but_the_db_owned_ones(module_stem, method, table, db_owned) -> None:
-    """원자 생성 슬롯 `.values(...)` 키 집합 == 저장 컬럼 집합 − 선언된 DB 소유 컬럼.
+    """원자 생성 슬롯 `insert(...).values(...)` 키 집합 == 저장 컬럼 집합 − 선언된 DB 소유 컬럼.
 
     `db_owned` 칸은 두 방향으로 함께 검사한다 — 아무 이름이나 적어 진짜 드리프트를
     "일부러 뺐다"로 위장할 수 없어야 한다:
     ① 그 테이블에 없는 컬럼 이름이면(낡은 선언) 빨개진다.
-    ② **DB 가 실제로 정할 수 있는 컬럼이 아니면**(NOT NULL 인데 `server_default` 도 없다)
-       빨개진다. 그런 컬럼을 빼면 INSERT 자체가 터지므로 "일부러 뺐다"가 성립하지 않는다.
+    ② **DB 가 실제로 정할 수 있는 컬럼이 아니면**(NULL 도 못 되고 `server_default` 도
+       IDENTITY 도 아니다) 빨개진다. 그런 컬럼을 빼면 INSERT 자체가 터지므로
+       "일부러 뺐다"가 성립하지 않는다.
+
+    ⚠️ `statement="insert"` 로 좁혀 읽는다. 원자 슬롯은 태생적으로 문장이 여럿이라
+    (`issue` 의 스윕 UPDATE + INSERT — 나누면 2026-07-04 발행 전멸이 재현된다)
+    "유일한 `.values()`" 전제를 그대로 쓸 수 없다. 좁힌 뒤에도 INSERT 가 둘 이상이면
+    여전히 빨개진다.
     """
     columns = set(table.columns.keys())
 
     stale = sorted(db_owned - columns)
     assert stale == [], f"{module_stem}.{method}: DB 소유로 선언됐는데 그런 컬럼이 없다(낡은 선언): {stale}"
 
-    ungrounded = sorted(
-        name
-        for name in db_owned
-        if not (table.columns[name].nullable or table.columns[name].server_default is not None)
-    )
+    ungrounded = sorted(name for name in db_owned if not _db_can_decide(table, name))
     assert ungrounded == [], (
-        f"{module_stem}.{method}: DB 소유로 선언됐지만 NOT NULL 이고 `server_default` 도 없다 — "
-        f"빼면 INSERT 가 터진다. 일부러 뺀 것이 아니라 진짜 드리프트다: {ungrounded}"
+        f"{module_stem}.{method}: DB 소유로 선언됐지만 NOT NULL 이고 `server_default`·IDENTITY 도 "
+        f"없다 — 빼면 INSERT 가 터진다. 일부러 뺀 것이 아니라 진짜 드리프트다: {ungrounded}"
     )
 
     expected = columns - db_owned
-    actual = _sole_values_call_keys(module_stem, method)
+    actual = _sole_values_call_keys(module_stem, method, statement="insert")
     assert actual == expected, (
         f"{module_stem}.{method} 의 `.values(...)` 가 저장 컬럼과 어긋난다\n"
         f"컬럼인데 `.values()` 에 없음(엔티티 값이 조용히 버려진다 — DB 소유 선언도 없다): "

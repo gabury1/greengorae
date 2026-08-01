@@ -58,7 +58,7 @@ class CreateMobileFeedbackUsecase:
         # 생성 정본은 엔티티 팩토리다 — 식별자(uuid7) 발급과 `FeedbackType` 어휘 검증이
         # 거기 있다. DB CHECK(`ck_comfort_feedback_feedback_type`)는 같은 목록을 든 백스톱.
         # 세션의 식별자는 문자열(MobileSession 이 str 로 싣는다)이라 여기서 UUID 로 세운다.
-        feedback = self.feedback_repository.create_comfort_feedback(
+        feedback = self.feedback_repository.create(
             ComfortFeedback.record(
                 store_id=UUID(session.store_id),
                 member_id=UUID(session.member_id),

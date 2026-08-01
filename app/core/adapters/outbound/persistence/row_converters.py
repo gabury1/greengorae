@@ -3,7 +3,8 @@
 도메인 모델을 모르는 것만 담는다. 방향이 섞여 있으니 착각하지 마라:
 - `_float`·`_float_or_none`·`_iso_or_none` — **읽기**. DB 행(`Decimal`·`datetime`)을 파이썬/JSON 값으로.
 - `_to_utc` — **쓰기**. INSERT 파라미터의 타임스탬프를 aware UTC로 정규화한다.
-  호출부 3곳 전부 저장 경로다(`save_sensor_reading`·`save_report`·`save_command_log`).
+  호출부는 전부 저장 경로다(telemetry 저장소의 `create`·`save_report`·`issue`·`settle`).
+  세는 명령: `grep -rn "_to_utc(" app`.
 
 **`_to_utc`는 순수 변환이 아니라 정책을 갖는다** — `None`이면 `now(UTC)`로 채우고,
 `str`이면 `fromisoformat`으로 파싱하고, naive면 UTC로 간주하고, 그 외 타입은 `TypeError`다.
@@ -47,7 +48,7 @@ def _iso_or_none(value: object) -> Optional[str]:
 def _to_utc(value: object) -> datetime:
     # D-row_converters 판정(잔류 — 회수 대상 없음, 방어적 중복): `None`이면 지금
     # 시각으로 채우는 이 기본값은 이미 도메인이 쥔 규칙과 같다 — grep으로 확인한
-    # 실제 3개 호출부(`row_converters.py` 모듈 docstring이 명시) 모두 호출 전에
+    # 실제 호출부(`row_converters.py` 모듈 docstring이 명시) 모두 호출 전에
     # 이미 확정된 타임스탬프를 넘긴다: `SensorReport.from_mqtt_payload`
     # (`app/core/ports/contracts/sensor_report.py:60`)가
     # `timestamp=datetime.now(timezone.utc)`로 "노드 시계 불신, 수신 시각을 서버가

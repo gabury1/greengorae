@@ -6,7 +6,8 @@ MQTT 리포트는 runtime.sensor_reports(수신 원본)와 public.sensor_reading
 """
 
 from datetime import datetime, timezone
-from uuid import uuid4
+from decimal import Decimal
+from uuid import UUID, uuid4
 
 from app.core.domain.models.device.node import Node
 from app.core.domain.services.device.report_service import ReportService
@@ -39,16 +40,13 @@ class FakeRepo:
     def save_report(self, report):
         self.reports.append(report)
 
-    def save_sensor_reading(self, node_id, temperature, humidity, extra, measured_at):
-        self.readings.append(
-            {
-                "node_id": node_id,
-                "temperature": temperature,
-                "humidity": humidity,
-                "extra": extra,
-                "measured_at": measured_at,
-            }
-        )
+    def create(self, reading):
+        # 배치표 §8 C 슬롯 — 포트가 **엔티티 자체**를 받는다. 전에는 스칼라 다섯
+        # (`node_id, temperature, humidity, extra, measured_at`)이라 엔티티가 만든
+        # `id`(uuid7)와 `created_at` 이 이 경계에서 버려졌다. 엔티티를 그대로 담아
+        # 아래 테스트들이 무엇이 왔는지 직접 잰다.
+        self.readings.append(reading)
+        return reading
 
 
 class FakeRegistration:
@@ -94,10 +92,31 @@ def test_sensor_report_writes_public_reading():
     assert len(repo.reports) == 1  # runtime 기록 유지
     assert len(repo.readings) == 1  # public 기록 추가
     reading = repo.readings[0]
-    assert reading["node_id"] == node_id
-    assert reading["temperature"] == 25.3
-    assert reading["humidity"] == 47.0
-    assert reading["extra"] == {"illuminance_lux": 310.0}
+    assert reading.node_id == node_id
+    assert reading.temperature == Decimal("25.3")
+    assert reading.humidity == Decimal("47.0")
+    assert reading.extra == {"illuminance_lux": 310.0}
+
+
+def test_public_reading_carries_the_entitys_own_identity_and_created_at():
+    """포트로 나가는 것은 **엔티티가 만든 식별자·기록시각**이다 — 스칼라 왕복이 아니다.
+
+    전 계약(`save_sensor_reading(node_id, temperature, humidity, extra, measured_at)`)
+    에서는 이 둘이 경계에서 사라져 어댑터가 `uuid7()` 을 한 번 더 불렀다. 저장된 id 가
+    엔티티의 id 와 같다는 보장이 계약 어디에도 없었다.
+    ⚠️ 여기서 재는 것은 "경계를 넘어온다"까지다 — 그 값이 실제로 INSERT 되는지는
+    래칫(`_CANON_CRUD_ADAPTERS` 의 C 대조)과 실 DB 쪽이 잰다.
+    """
+    repo = FakeRepo()
+    service = ReportService(repo=repo, device_registration=FakeRegistration(_node(uuid4())))
+
+    service.process_report(_report())
+
+    reading = repo.readings[0]
+    assert isinstance(reading.id, UUID)
+    assert reading.created_at.tzinfo is not None
+    # `measured_at` 은 노드 시계가 아니라 서버 수신 시각이다(SensorReport 계약).
+    assert reading.measured_at.tzinfo is not None
 
 
 def test_health_report_without_temperature_skips_public_reading():
@@ -134,16 +153,22 @@ def test_humidity_out_of_range_skips_public_reading_but_keeps_runtime():
 
 
 def test_valid_reading_round_trips_through_entity_without_precision_loss():
-    """엔티티(Decimal)를 거쳐도 저장소로 나가는 값은 기존과 같은 float다."""
+    """wire 의 float 이 엔티티의 `Decimal` 로 정확히 온다 — 이진부동소수 오차가 안 낀다.
+
+    전에는 저장소가 스칼라를 받아 서비스가 `float(reading.temperature)` 로 되돌렸고,
+    이 테스트도 그 float 을 쟀다. 이제 포트가 엔티티를 받으므로 저장소로 나가는 것은
+    `Decimal` 이다 — `Decimal(str(25.3))` 이라 `25.3` 이 그대로 남는다
+    (`Decimal(25.3)` 이었다면 `25.30000000000000071...` 이 된다).
+    """
     repo = FakeRepo()
     service = ReportService(repo=repo, device_registration=FakeRegistration(_node(uuid4())))
 
     service.process_report(_report(temperature=25.3, humidity=47.0))
 
     reading = repo.readings[0]
-    assert reading["temperature"] == 25.3
-    assert reading["humidity"] == 47.0
-    assert isinstance(reading["temperature"], float)
+    assert isinstance(reading.temperature, Decimal)
+    assert str(reading.temperature) == "25.3"
+    assert str(reading.humidity) == "47.0"
 
 
 def test_registration_failure_still_saves_runtime_only():
@@ -165,7 +190,7 @@ def test_seq_and_reset_anomaly_stored_in_extra():
 
     service.process_report(_report(seq=42, reset_anomaly=True))
 
-    extra = repo.readings[0]["extra"]
+    extra = repo.readings[0].extra
     assert extra["seq"] == 42
     assert extra["reset_anomaly"] is True
     assert extra["illuminance_lux"] == 310.0  # 기존 필드 공존
@@ -178,7 +203,7 @@ def test_seq_anomaly_absent_when_not_reported():
 
     service.process_report(_report())
 
-    assert repo.readings[0]["extra"] == {"illuminance_lux": 310.0}
+    assert repo.readings[0].extra == {"illuminance_lux": 310.0}
 
 
 def _obs_events(caplog):

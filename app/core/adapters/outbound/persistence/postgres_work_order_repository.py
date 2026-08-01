@@ -6,8 +6,9 @@
 파일 단위로 남남이다(import-linter 독립성 계약).
 
 핵심 책임:
-- 생성 시 대상 장치(hub/node)의 mac·name 스냅샷을 같은 트랜잭션으로 복사
+- 예약 생성(`schedule`) 시 대상 장치(hub/node)의 mac·name 스냅샷을 같은 트랜잭션으로 복사
 - 종료 전이(`close`)를 FOR UPDATE로 직렬화하고, 완료 시 매장을 조건 승격
+- 단건 복원(`find`) — 정본 R 슬롯. 저장값 그대로, 컬럼 전량 SELECT
 
 주요 협력자: 도메인 엔티티(WorkOrder — 생성 입력이자, 닫을 수 있는지 판정), read model
 (WorkOrderDetailView/CloseResultView), 공유 투영 조립(work_order_projections.py),
@@ -52,12 +53,37 @@ class PostgresWorkOrderRepository:
     def __init__(self, session_factory: sessionmaker[Session]):
         self.session_factory = session_factory
 
-    def create_work_order(
+    def find(self, work_order_id: UUID) -> WorkOrder | None:
+        """R 슬롯 — 저장값 그대로 복원. 경계 인자가 없는 이유는 포트 docstring 에 있다.
+
+        `select(work_orders)` 로 **컬럼 전량**을 고른다. 옆집 조회 어댑터가 쓰는
+        `_WORK_ORDER_SELECT_COLUMNS` 에는 `updated_at` 이 없어 그대로는 엔티티를 못
+        세운다 — 그 목록은 View 용이다. 아래 `close` 의 잠그는 SELECT 와 같은 집합이다.
+
+        `.first()` 가 아니라 `.one_or_none()` — 이 슬롯은 "단건"을 반환형(`| None`)으로
+        주장하고 그 주장을 지지하는 것은 PK 유일성뿐이다.
+        """
+        work_orders = WorkOrderRow.__table__
+        # 읽기 전용 — 커밋 없이 with 종료 시 Session.close()로 닫는다.
+        with self.session_factory() as session:
+            row = (
+                session.execute(select(work_orders).where(work_orders.c.id == work_order_id))
+                .mappings()
+                .one_or_none()
+            )
+        if row is None:
+            return None
+        return self._work_order(row)
+
+    def schedule(
         self,
         order: WorkOrder,
         hub_ids: list[UUID],
         node_ids: list[UUID],
     ) -> WorkOrderDetailView:
+        # 원자 `schedule` — 구 이름 `create_work_order` 의 개명이고 아래 문장들은
+        # **한 글자도 안 바뀌었다**(경쟁 조건·사고 이력의 기록이라 원문을 보존한다).
+        #
         # 저장할 값은 전부 엔티티가 들고 온다 — `id` 도 여기서 `uuid7()` 을 따로 부르지
         # 않는다(`WorkOrder.schedule` 이 만든 것을 그대로 쓴다). 매장 경계 술어의 근거도
         # `order.store_id` 하나다.
@@ -237,7 +263,7 @@ class PostgresWorkOrderRepository:
             # (clock 규약 §4 의 (c)). `WorkOrder.complete()`/`cancel()` 이 `now` 인자를
             # 받으므로 "그 값을 여기 `.values()` 에 이으면 되겠다"로 읽히기 쉬운데,
             # 그러면 같은 UPDATE 의 `updated_at` 과 같은 행의 `created_at`(둘 다 DB
-            # 시계, 후자는 목록 정렬 키라 판정 (b) 로도 묶여 있다 — `create_work_order`
+            # 시계, 후자는 목록 정렬 키라 판정 (b) 로도 묶여 있다 — `schedule`
             # 주석)이 닫는 시각 하나와 갈린다. 위 `order` 는 **판정용**이고 저장용이
             # 아니다. 규약 정본: app/common/clock.py
             ts_column = "completed_at" if target is WorkOrderStatus.COMPLETED else "canceled_at"

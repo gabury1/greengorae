@@ -10,6 +10,8 @@ runtime.command_logs의 pending 부분 UNIQUE (hub_id, cmd_id)와 충돌한다
 그래서 send_command가 해석을 직접 소유한다.
 """
 
+from datetime import datetime, timezone
+
 import pytest
 
 from app.core.domain.services.device.command_service import CommandService
@@ -23,12 +25,24 @@ class FakeRepo:
     def __init__(self, max_cmd_id: int = 0):
         self.max_cmd_id = max_cmd_id
         self.saved = []
+        self.settled = []
+        self.device_acks = []
 
     def get_max_cmd_id(self) -> int:
         return self.max_cmd_id
 
-    def save_command_log(self, log):
+    def issue(self, log):
         self.saved.append(log)
+
+    def settle(self, *, hub_id, cmd_id, outcome, now):
+        # 원자 `settle` — 서비스가 bool 을 어휘로 번역해 내리는지, 시각을 함께
+        # 내리는지가 여기서 보인다. 0행 무음이라 반환은 rowcount 다.
+        self.settled.append({"hub_id": hub_id, "cmd_id": cmd_id, "outcome": outcome, "now": now})
+        return 1
+
+    # device_commands 쪽은 이 판의 범위 밖이라 bool 계약 그대로다.
+    def update_device_command_ack(self, hub_id, cmd_id, success):
+        self.device_acks.append((hub_id, cmd_id, success))
 
 
 class FakePublisher:
@@ -111,3 +125,45 @@ async def test_send_command_passes_mac_through_unchanged():
     await service.send_command(_HUB_MAC, [cmd])
 
     assert publisher.envelopes[0].hub_id == _HUB_MAC
+
+
+@pytest.mark.parametrize(("success", "outcome"), [(True, "success"), (False, "fail")])
+def test_process_ack_translates_the_bool_into_the_settle_vocabulary(success, outcome):
+    """bool 플래그는 서비스 경계에서 끝난다 — 저장소 포트에는 `outcome=` 어휘로 내린다.
+
+    MQTT 구독자가 넘기는 와이어 모양(`on_ack(hub_id, cmd_id, success)`)은 그대로 두되,
+    두 업무 전이를 bool 로 가르던 것을 원자 `settle` 의 어휘로 바꾼 것이 배치표 §8 이다.
+    `device_commands` 쪽(항목 8, 미해결①)은 아직 bool 이라 그 비대칭도 함께 잰다 —
+    "둘 다 옮겼다"로 읽히면 안 된다.
+    """
+    repo = FakeRepo()
+    service = CommandService(
+        repo=repo, telemetry_repo=repo, publisher=FakePublisher(), hub_service=FakeHubService()
+    )
+
+    service.process_ack(_HUB_MAC, 42, success)
+
+    assert [(s["hub_id"], s["cmd_id"], s["outcome"]) for s in repo.settled] == [(_HUB_MAC, 42, outcome)]
+    assert repo.device_acks == [(_HUB_MAC, 42, success)]
+
+
+def test_process_ack_supplies_the_ack_time_from_the_app_clock():
+    """`acked_at` 은 DB 시계가 아니라 서비스가 읽어 내리는 앱 시계다(clock 규약 §3).
+
+    전에는 어댑터가 `func.now()` 로 직접 찍었다. 어댑터·포트는 시계를 주입받지 않으므로
+    그 값이 문장 밖에서 와야 하고, 이 경로는 MQTT 콜백이라 usecase 주입점이 없다.
+    ⚠️ 이 테스트는 "시각이 실려 온다"까지만 잰다 — 그 값이 DB 에 그대로 찍히는지는
+    실 DB 쪽(`test_seam_repositories_db` 의 command_logs 그물)이 잰다.
+    """
+    repo = FakeRepo()
+    service = CommandService(
+        repo=repo, telemetry_repo=repo, publisher=FakePublisher(), hub_service=FakeHubService()
+    )
+    before = datetime.now(timezone.utc)
+
+    service.process_ack(_HUB_MAC, 7, True)
+
+    after = datetime.now(timezone.utc)
+    now = repo.settled[0]["now"]
+    assert now.tzinfo is not None, "naive datetime 을 내리면 저장 시각이 서버 로컬시간 가정에 흔들린다"
+    assert before <= now <= after
