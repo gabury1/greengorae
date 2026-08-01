@@ -8,8 +8,10 @@
 # auth 포트 모듈(`ports/repositories/auth_repository.py`)은 여기서 재수출(re-export)하므로
 # 기존 `from app.core.ports.repositories.auth_repository import AuthMember`
 # 같은 소비자 임포트는 변경 없이 그대로 동작한다.
-# (dashboard_user 포트는 여기서 재수출하지 않고 `ports/repositories/admin_repository.py`에
-#  자기 DTO를 직접 정의한다.)
+# 대시보드 회원·소속 계약(`DashboardMember`·`DashboardMembership` 등)은 여기 없다 —
+# `ports/contracts/member.py` 가 소유한다. (2026-08-01 이전에는
+# `ports/repositories/admin_repository.py` 가 자기 DTO를 인라인으로 들고 있었고, 그 파일은
+# 채널 이름을 단 포트 둘과 함께 걷혔다.)
 
 from app.core.ports.dto.auth import (
     AuthInvitation,

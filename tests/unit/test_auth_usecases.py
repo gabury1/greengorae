@@ -61,7 +61,7 @@ def member(*, status="active", withdrawn_at=None) -> AuthMember:
 
 
 def member_entity(*, status="active", withdrawn_at=None) -> Member:
-    """`find_or_create_member_by_oauth` 가 돌려주는 회원 — 투영이 아니라 엔티티다.
+    """원자 `claim` 이 돌려주는 회원 — 투영이 아니라 엔티티다.
 
     같은 회원인데 두 형태인 이유는 경로가 달라서다. 소셜 로그인은 회원 한 명을 통째로
     다루므로 엔티티가 오가고, 세션 환원은 회원·멤버십·매장을 조인해 필요한 값만 싣는다.
@@ -180,18 +180,20 @@ class FakeAuthRepository:
         self.context = context
         self.refresh_row = refresh_row
         self.rotate_id = rotate_id
-        self.find_or_create_calls = []
+        self.claim_calls = []
         self.context_calls = []
         self.context_by_store_calls = []
         self.created_refresh_tokens = []
-        self.join_calls = []
+        self.redeem_calls = []
         self.find_refresh_calls = []
         self.rotate_calls = []
         self.revoke_calls = []
         self.ensure_dev_context_calls = 0
 
-    def find_or_create_member_by_oauth(self, member):
-        self.find_or_create_calls.append(member)
+    # `MemberRepository` 의 원자 슬롯. 2026-08-01 에 `find_or_create_member_by_oauth`
+    # 에서 개명됐다(원자 이름 사전: 자연키 get-or-create = `claim`).
+    def claim(self, member):
+        self.claim_calls.append(member)
         return self.member_record
 
     def find_active_membership_context_by_member_id(self, member_id):
@@ -210,8 +212,11 @@ class FakeAuthRepository:
         self.ensure_dev_context_calls += 1
         return self.context
 
-    def use_invitation_to_create_membership(self, member_id, invite_code):
-        self.join_calls.append((member_id, invite_code))
+    # `StoreInvitationRepository` 의 원자 슬롯. 구
+    # `use_invitation_to_create_membership(member_id, invite_code)` 에서 개명·키워드화됐고,
+    # 소속 엔티티를 세우는 데 쓸 `now` 를 함께 받는다(저장되지는 않는다 — DB 시계 유지).
+    def redeem(self, *, code, member_id, now):
+        self.redeem_calls.append((member_id, code, now))
         return self.context
 
     # 정본 슬롯은 엔티티(`RefreshToken`)를 주고받는다 — 읽기 모델 `AuthRefreshToken`
@@ -274,7 +279,7 @@ def test_social_login_with_active_membership_issues_session_tokens_and_persists_
         )
     ]
     # 저장소에는 판정이 끝난 엔티티가 건너간다 — 원시값을 미리 계산해 넘기지 않는다.
-    (registered,) = repo.find_or_create_calls
+    (registered,) = repo.claim_calls
     assert registered.oauth_provider is OauthProvider.KAKAO
     assert registered.oauth_subject == "oauth-subject-1"
     assert registered.email.value == "member@example.com"
@@ -457,7 +462,7 @@ def test_join_store_verifies_join_token_uses_invitation_transaction_and_issues_s
 
     result = usecase.execute("join-store-token", "ABCD-1234")
 
-    assert repo.join_calls == [(MEMBER_ID, "ABCD-1234")]
+    assert repo.redeem_calls == [(MEMBER_ID, "ABCD-1234", NOW)]
     assert result == SessionIssued(
         member_id=MEMBER_ID,
         store_id=STORE_ID,

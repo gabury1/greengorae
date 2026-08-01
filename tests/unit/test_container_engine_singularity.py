@@ -64,8 +64,16 @@ def test_build_app_container_shares_single_engine_across_repositories(monkeypatc
     )  # PostgresAdminAuthRepository
     admin_user_repo = container.list_dashboard_users_usecase.admin_queries
     assert admin_user_repo.session_factory is session_factory  # PostgresAdminQueries
-    admin_membership_repo = container.list_dashboard_memberships_usecase.admin_membership_repository
-    assert admin_membership_repo.session_factory is session_factory  # PostgresAdminMembershipRepository
+    # 2026-08-01 Member/Membership 전환: 채널 기준 어댑터 둘(admin member·admin membership)이
+    # 엔티티 기준 셋(member·membership·store_invitation)으로 갈렸다. 소속 목록은 조회 포트로
+    # 옮겨가 `ListMembershipsUsecase` 가 더 이상 저장소를 안 물고 있으므로, 새 저장소 셋은
+    # 각자 쓰는 유스케이스를 통해 꺼낸다.
+    member_repo = container.get_dashboard_user_usecase.member_repository
+    assert member_repo.session_factory is session_factory  # PostgresMemberRepository
+    membership_repo = container.create_dashboard_membership_usecase.membership_repository
+    assert membership_repo.session_factory is session_factory  # PostgresMembershipRepository
+    invitation_repo = container.join_store_usecase.store_invitation_repository
+    assert invitation_repo.session_factory is session_factory  # PostgresStoreInvitationRepository
 
     # 조회 구현체 9종(정본과 파일 단위로 갈라진 read 어댑터)도 같은 계약 아래 있다 —
     # 컨테이너가 이들을 **새로** 만들면서 sessionmaker를 따로 세우면 엔진 단일성이

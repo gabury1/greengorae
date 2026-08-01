@@ -4,7 +4,9 @@
       로그인 상태를 여는 세션 토큰 쌍을 발급한다.
 핵심 책임: 토큰 검증 → 멤버십 생성 → 세션 허용 확인 → 토큰 발급 → 감사 로깅의 조율.
 주요 협력자:
-  - 포트 MemberRepository: 초대코드로 멤버십 생성(use_invitation_to_create_membership).
+  - 포트 StoreInvitationRepository: 초대코드 소진 + 소속 생성(원자 `redeem`).
+    전에는 `MemberRepository.use_invitation_to_create_membership` 이었는데, 그 포트는
+    `members` 한 행의 정본이라 초대(`store_invitations`)까지 지면 엔티티가 둘 섞인다.
   - 포트 AuthRepository: 리프레시 토큰 저장(발급 헬퍼 내부).
   - 포트 TokenIssuer/TokenVerifier: 조인 토큰 검증 및 세션 토큰 서명.
   - domain/services/auth_service.grant_session: 세션 허용 판정·토큰 발급·리프레시 저장 위임.
@@ -16,7 +18,7 @@ from app.common.clock import utc_now
 from app.core.application.auth.helpers.session_builder import session_issued
 from app.core.domain.services.auth_service import ACCESS_TOKEN_TTL, REFRESH_TOKEN_TTL, grant_session
 from app.core.ports.repositories.auth_repository import AuthRepository
-from app.core.ports.repositories.member_repository import MemberRepository
+from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository
 from app.core.ports.external.auth_token import TokenIssuer, TokenVerifier
 
 logger = logging.getLogger(__name__)
@@ -26,7 +28,7 @@ logger = logging.getLogger(__name__)
 class JoinStoreUsecase:
     def __init__(
         self,
-        member_repository: MemberRepository,
+        store_invitation_repository: StoreInvitationRepository,
         auth_repository: AuthRepository,
         token_service: TokenIssuer | TokenVerifier,
         *,
@@ -37,8 +39,8 @@ class JoinStoreUsecase:
         access_token_ttl=ACCESS_TOKEN_TTL,
         refresh_token_ttl=REFRESH_TOKEN_TTL,
     ):
-        # 초대코드 소진·멤버십 생성은 member 저장소, 리프레시 토큰 저장은 auth 저장소가 담당.
-        self.member_repository = member_repository
+        # 초대코드 소진·소속 생성은 초대 저장소, 리프레시 토큰 저장은 auth 저장소가 담당.
+        self.store_invitation_repository = store_invitation_repository
         self.auth_repository = auth_repository
         self.token_service = token_service
         self.clock = clock
@@ -50,10 +52,14 @@ class JoinStoreUsecase:
     def execute(self, join_store_token, invite_code):
         # 1) 조인 토큰을 신뢰 가능한 member_id로 환원(위조/만료 검증은 토큰 서비스 책임).
         claims = self.token_service.verify_join_store_token(join_store_token)
-        # 2) 초대코드 소진과 멤버십 생성은 한 번의 포트 호출로 위임 — 원자성은 어댑터 몫.
-        context = self.member_repository.use_invitation_to_create_membership(
-            claims.member_id,
-            invite_code,
+        now = self.clock()
+        # 2) 초대코드 소진과 소속 생성은 한 번의 포트 호출로 위임 — 원자성은 어댑터 몫.
+        #    `now` 는 소속 엔티티를 세우는 데만 쓰이고 `memberships` 의 시각 두 컬럼은 DB 시계를
+        #    받는다(포트 docstring). 여기서 한 번 읽어 아래 토큰 발급과 같은 시각을 쓴다.
+        context = self.store_invitation_repository.redeem(
+            code=invite_code,
+            member_id=claims.member_id,
+            now=now,
         )
         # 3) 검증·발급은 단일 진입점에 맡긴다. 방금 만든 컨텍스트를 그대로 넘겨 재조회를 아끼고,
         #    무엇보다 **어느 매장인지 확정된 상태**를 유지한다 — 활성 멤버십이 여럿일 수 있어
@@ -63,7 +69,7 @@ class JoinStoreUsecase:
             self.auth_repository,
             self.token_service,
             context,
-            now=self.clock(),
+            now=now,
             token_id_factory=self.token_id_factory,
             access_token_ttl=self.access_token_ttl,
             refresh_token_ttl=self.refresh_token_ttl,

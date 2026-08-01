@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import pytest
@@ -21,11 +22,11 @@ from app.common.dependencies import (
 )
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.dashboard_router import dashboard_router
-from app.core.adapters.outbound.persistence.postgres_admin_membership_repository import (
-    PostgresAdminMembershipRepository,
+from app.core.adapters.outbound.persistence.postgres_member_repository import (
+    PostgresMemberRepository,
 )
-from app.core.adapters.outbound.persistence.postgres_admin_member_repository import (
-    PostgresAdminMemberRepository,
+from app.core.adapters.outbound.persistence.postgres_membership_repository import (
+    PostgresMembershipRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_admin_queries import PostgresAdminQueries
 from app.core.adapters.outbound.persistence.postgres_auth_queries import PostgresAuthQueries
@@ -35,7 +36,7 @@ from app.core.application.member import (
     SuspendMemberUsecase,
     UpdateMemberUsecase,
 )
-from app.core.application.membership.admin_membership_usecases import (
+from app.core.application.membership import (
     ArchiveMembershipUsecase,
     CreateMembershipUsecase,
     ListMembershipsUsecase,
@@ -127,9 +128,9 @@ def _seed_base(engine):
 
 def _build_client(engine) -> TestClient:
     session_factory = sessionmaker(engine)
-    membership_repo = PostgresAdminMembershipRepository(session_factory)
-    user_repo = PostgresAdminMemberRepository(session_factory)
-    # 목록 투영(list_members)만 조회 구현이 가진다 — 정본과 같은 session_factory를 공유한다.
+    membership_repo = PostgresMembershipRepository(session_factory)
+    user_repo = PostgresMemberRepository(session_factory)
+    # 매장을 조인한 투영(목록·소속)은 조회 구현이 가진다 — 정본과 같은 session_factory를 공유한다.
     admin_queries = PostgresAdminQueries(session_factory)
     app = FastAPI()
     register_error_handlers(app)
@@ -140,23 +141,27 @@ def _build_client(engine) -> TestClient:
         is_platform_admin=True,
     )
     app.dependency_overrides[get_list_dashboard_members_usecase] = lambda: ListMembersUsecase(admin_queries)
-    app.dependency_overrides[get_dashboard_user_usecase] = lambda: GetMemberUsecase(user_repo)
-    app.dependency_overrides[get_update_dashboard_member_usecase] = lambda: UpdateMemberUsecase(user_repo)
-    app.dependency_overrides[get_suspend_dashboard_member_usecase] = lambda: SuspendMemberUsecase(user_repo)
+    app.dependency_overrides[get_dashboard_user_usecase] = lambda: GetMemberUsecase(user_repo, admin_queries)
+    app.dependency_overrides[get_update_dashboard_member_usecase] = lambda: UpdateMemberUsecase(
+        user_repo, admin_queries
+    )
+    app.dependency_overrides[get_suspend_dashboard_member_usecase] = lambda: SuspendMemberUsecase(
+        user_repo, admin_queries
+    )
     app.dependency_overrides[get_list_dashboard_memberships_usecase] = lambda: ListMembershipsUsecase(
-        membership_repo
+        admin_queries
     )
     app.dependency_overrides[get_create_dashboard_membership_usecase] = lambda: CreateMembershipUsecase(
-        membership_repo
+        membership_repo, admin_queries
     )
     app.dependency_overrides[get_update_dashboard_membership_usecase] = lambda: UpdateMembershipUsecase(
-        membership_repo
+        membership_repo, admin_queries
     )
     app.dependency_overrides[get_archive_dashboard_membership_usecase] = lambda: ArchiveMembershipUsecase(
-        membership_repo
+        membership_repo, admin_queries
     )
     app.dependency_overrides[get_transfer_store_owner_usecase] = lambda: TransferStoreOwnerUsecase(
-        membership_repo
+        membership_repo, admin_queries
     )
     return TestClient(app)
 
@@ -251,6 +256,140 @@ def test_store_owner_put_adds_owner_without_demoting_existing_owner(db_client):
         ).scalar_one()
     assert owner_count == 2
     assert previous_role == "owner"
+
+
+def test_store_owner_put_creates_the_membership_when_the_target_has_none(db_client):
+    """`transfer_owner` 의 **신규 삽입** 갈래 — 대상에게 그 매장 소속이 없으면 만든다.
+
+    2026-08-01 커버리지 실측에서 이 갈래(`Membership.grant` + `insert_membership`)에
+    그물이 없었다. 위 `..._without_demoting_existing_owner` 는 대상이 이미 활성 소속을
+    들고 있는 갈래만 밟는다. 엔티티 팩토리가 여기서 안 불리면 식별자·초기 상태 규칙이
+    `grant`·`redeem` 과 갈리므로, 팩토리 호출 자체가 계약이다.
+    """
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values (:id, :member_id, :store_id, 'owner', 'active')
+                """
+            ),
+            {"id": OWNER_MEMBERSHIP_ID, "member_id": OWNER_ID, "store_id": STORE_ID},
+        )
+
+    response = client.put(
+        f"/api/v1/dashboard/stores/{STORE_ID}/owner",
+        json={"member_id": str(EXTRA_ID)},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["owner"]["member_id"] == str(EXTRA_ID)
+    with engine.connect() as conn:
+        row = (
+            conn.execute(
+                text(
+                    """
+                    select id, store_role, status, created_at, updated_at
+                    from memberships
+                    where member_id = :member_id and store_id = :store_id
+                    """
+                ),
+                {"member_id": EXTRA_ID, "store_id": STORE_ID},
+            )
+            .mappings()
+            .one()
+        )
+    assert (row["store_role"], row["status"]) == ("owner", "active")
+    # 새 행이지 기존 행 재사용이 아니다.
+    assert row["id"] not in (OWNER_MEMBERSHIP_ID, MANAGER_MEMBERSHIP_ID)
+    # `insert_membership` 이 시각 둘을 안 적어 `server_default now()` 가 채운다 —
+    # 컬럼을 엔티티 값으로 옮기면 여기가 아니라 `_ATOMIC_CREATE_SLOTS` 래칫이 먼저 빨개진다.
+    assert row["created_at"] is not None
+    assert row["updated_at"] is not None
+
+
+def test_store_owner_put_reactivates_an_archived_membership(db_client):
+    """`transfer_owner` 의 **재활성** 갈래 — 보관된 소속이 있으면 되살려 owner 로 올린다.
+
+    새 행을 만들면 `uq_memberships_member_id_store_id` 로 죽으므로 이 분기가 있어야 한다.
+    순서도 계약이다 — `change_role` 이 보관된 소속을 거부하니 되살리기가 먼저다.
+    2026-08-01 커버리지 실측에서 이 갈래에도 그물이 없었다.
+    """
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values
+                    (:owner_membership, :owner_id, :store_id, 'owner', 'active'),
+                    (:manager_membership, :manager_id, :store_id, 'staff', 'archived')
+                """
+            ),
+            {
+                "owner_membership": OWNER_MEMBERSHIP_ID,
+                "owner_id": OWNER_ID,
+                "manager_membership": MANAGER_MEMBERSHIP_ID,
+                "manager_id": MANAGER_ID,
+                "store_id": STORE_ID,
+            },
+        )
+
+    response = client.put(
+        f"/api/v1/dashboard/stores/{STORE_ID}/owner",
+        json={"member_id": str(MANAGER_ID)},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["owner"]["id"] == str(MANAGER_MEMBERSHIP_ID)
+    with engine.connect() as conn:
+        rows = (
+            conn.execute(
+                text("select id, store_role, status from memberships where store_id = :store_id"),
+                {"store_id": STORE_ID},
+            )
+            .mappings()
+            .all()
+        )
+    by_id = {row["id"]: (row["store_role"], row["status"]) for row in rows}
+    # 행이 늘지 않았다 — 되살렸지 새로 만들지 않았다.
+    assert len(rows) == 2
+    assert by_id[MANAGER_MEMBERSHIP_ID] == ("owner", "active")
+
+
+def test_patch_membership_of_another_member_is_404_and_writes_nothing(db_client):
+    """`member_id` 경계는 **락 술어**에 함께 걸린다 — 남의 소속은 잠기지도 않는다.
+
+    저장소가 행을 읽고 파이썬으로 `member_id` 를 비교하면 그 사이가 TOCTOU 창이다.
+    2026-08-01 커버리지 실측에서 이 404 갈래(정본 U 의 `locked is None`)에 그물이 없었다.
+    """
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values (:id, :member_id, :store_id, 'staff', 'active')
+                """
+            ),
+            {"id": MANAGER_MEMBERSHIP_ID, "member_id": MANAGER_ID, "store_id": STORE_ID},
+        )
+
+    # 소속은 MANAGER 의 것인데 경로의 회원은 OWNER 다.
+    response = client.patch(
+        f"/api/v1/dashboard/users/{OWNER_ID}/memberships/{MANAGER_MEMBERSHIP_ID}",
+        json={"store_role": "owner"},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "DASHBOARD_MEMBERSHIP_NOT_FOUND"
+    with engine.connect() as conn:
+        role = conn.execute(
+            text("select store_role from memberships where id = :id"),
+            {"id": MANAGER_MEMBERSHIP_ID},
+        ).scalar_one()
+    assert role == "staff"
 
 
 def test_last_owner_archive_is_blocked(db_client):
@@ -452,6 +591,123 @@ def test_last_owner_suspend_is_blocked(db_client):
     assert response.json()["code"] == "DASHBOARD_LAST_OWNER_FORBIDDEN"
 
 
+def _seed_suspended_sole_owner(engine) -> None:
+    """OWNER 를 **이미 정지된** 회원으로 만들고, 그 매장의 유일한 owner 소속을 준다.
+
+    도달 가능한 상태다 — `dev_seed` / `scripts/seed-live.sh` 가 raw INSERT 로 바로 만들고,
+    운영에서도 다른 owner 가 탈퇴(`withdrawn_at`)해 `usable_member` 에서 빠지면 남는다.
+    """
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values (:id, :member_id, :store_id, 'owner', 'active')
+                """
+            ),
+            {"id": OWNER_MEMBERSHIP_ID, "member_id": OWNER_ID, "store_id": STORE_ID},
+        )
+        conn.execute(
+            text("update members set status = 'suspended' where id = :id"),
+            {"id": OWNER_ID},
+        )
+
+
+def test_suspended_last_owner_patch_is_transition_forbidden_not_last_owner(db_client):
+    """**정지 전이 가드가 마지막-owner 가드보다 먼저다.** wire `code` 가 그 순서를 드러낸다.
+
+    구 `postgres_admin_member_repository.update_member` 는
+    `ensure_member_not_last_owner` 를 `member.suspend()` **앞에서** 불러 이 입력에
+    `DASHBOARD_LAST_OWNER_FORBIDDEN` 을 냈다. 정본 U 는 (3) mutate → (4) 저장 시점 불변식
+    순서고, ④는 before/after 스냅샷을 비교해야 하므로 mutate 앞으로 끌 수 없다.
+    근거 셋은 `postgres_member_repository._ensure_save_invariants` ②에 적혀 있다 —
+    요지는 이 회원이 **이미 정지 상태**라 다시 정지해도 활성 owner 수가 줄지 않는다는 것.
+
+    전건 초록인 채로 계약이 바뀌는 것을 막는 그물이다(블로커① 과 같은 구멍이었다).
+    """
+    client, engine = db_client
+    _seed_suspended_sole_owner(engine)
+
+    response = client.patch(
+        f"/api/v1/dashboard/users/{OWNER_ID}",
+        json={"status": "suspended"},
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "MEMBER_STATUS_TRANSITION_FORBIDDEN"
+    with engine.connect() as conn:
+        row = (
+            conn.execute(
+                text("select status, withdrawn_at from members where id = :id"),
+                {"id": OWNER_ID},
+            )
+            .mappings()
+            .first()
+        )
+    assert row["status"] == "suspended"
+    assert row["withdrawn_at"] is None
+
+
+def test_suspended_last_owner_delete_is_transition_forbidden_not_last_owner(db_client):
+    """DELETE(=정지)도 같은 교차를 같은 code 로 지난다 — 두 엔드포인트가 갈리지 않는다.
+
+    PATCH 는 `member_mutations.member_mutation` 을 거치고 DELETE 는
+    `SuspendMemberUsecase` 의 `entity.suspend(now=…)` 한 줄을 거치는데, 둘 다 정본 U 의
+    같은 (3)→(4) 순서를 탄다. 한쪽만 재면 다른 쪽이 조용히 갈릴 수 있다.
+    """
+    client, engine = db_client
+    _seed_suspended_sole_owner(engine)
+
+    response = client.delete(f"/api/v1/dashboard/users/{OWNER_ID}")
+
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "MEMBER_STATUS_TRANSITION_FORBIDDEN"
+    with engine.connect() as conn:
+        status = conn.execute(
+            text("select status from members where id = :id"),
+            {"id": OWNER_ID},
+        ).scalar_one()
+    assert status == "suspended"
+
+
+def test_member_patch_keeps_created_at_of_the_stored_row(db_client):
+    """PATCH 는 `created_at` 을 **저장된 값 그대로** 되쓴다 — DB 시계로 리셋하지 않는다.
+
+    정본 U 의 통짜 UPDATE 는 식별자를 뺀 전 컬럼을 적으므로 `created_at` 도 `.values()` 에
+    들어간다. 값의 출처가 엔티티가 아니라 `func.now()` 로 바뀌면 **회원을 고칠 때마다
+    가입 시각이 리셋**되고, `postgres_admin_queries.list_members` 의
+    `created_at desc, id desc` 정렬이 뒤집힌다.
+
+    드리프트 래칫(`tests/unit/test_orm_conventions.py`)은 **컬럼 유무만** 본다 —
+    `created_at=func.now()` 로 바꿔도 키가 그대로라 초록이다. *어느 시계에서 왔는가*를
+    재는 것은 이 테스트뿐이다(2026-08-01 뮤테이션 실측).
+    """
+    client, engine = db_client
+    seeded_created_at = datetime(2020, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    with engine.begin() as conn:
+        conn.execute(
+            text("update members set created_at = :ts, updated_at = :ts where id = :id"),
+            {"ts": seeded_created_at, "id": MANAGER_ID},
+        )
+
+    response = client.patch(f"/api/v1/dashboard/users/{MANAGER_ID}", json={"name": "이름 바꿈"})
+
+    assert response.status_code == 200, response.text
+    with engine.connect() as conn:
+        row = (
+            conn.execute(
+                text("select name, created_at, updated_at from members where id = :id"),
+                {"id": MANAGER_ID},
+            )
+            .mappings()
+            .first()
+        )
+    # 쓰기가 실제로 일어났다는 증거 — 없으면 아래 created_at 단언이 공회전한다.
+    assert row["name"] == "이름 바꿈"
+    assert row["updated_at"] > seeded_created_at
+    assert row["created_at"] == seeded_created_at
+
+
 def test_suspend_owner_is_allowed_when_store_has_another_active_owner(db_client):
     client, engine = db_client
     with engine.begin() as conn:
@@ -569,6 +825,108 @@ def test_active_membership_post_conflicting_role_returns_409(db_client):
             {"id": MANAGER_MEMBERSHIP_ID},
         ).scalar_one()
     assert role == "staff"
+
+
+@pytest.mark.parametrize(
+    ("seed_role", "seed_status", "body", "expected_role", "expected_status"),
+    [
+        ("staff", "archived", {"store_role": "manager"}, "manager", "archived"),
+        ("owner", "archived", {"store_role": "manager"}, "manager", "archived"),
+        ("owner", "archived", {"store_role": "staff"}, "staff", "archived"),
+        (
+            "staff",
+            "archived",
+            {"store_role": "manager", "status": "archived"},
+            "manager",
+            "archived",
+        ),
+    ],
+)
+def test_patch_archived_membership_still_changes_the_role(
+    db_client, seed_role, seed_status, body, expected_role, expected_status
+):
+    """보관된 소속의 **역할 변경은 200 이고 행이 실제로 바뀐다.**
+
+    구현은 `store_role`·`status` 화이트리스트 UPDATE 라 상태를 보지 않고 역할을 찍었다.
+    엔티티 `Membership.change_role` 은 보관된 소속을 거부하므로, 응용 층 매핑
+    (`membership_mutations`)이 "살아 있는 동안 옮긴다"를 **최종 상태가 보관인 요청에도**
+    적용해야 그 계약이 남는다. 2026-08-01 라이브 Postgres 차분 스윕에서 이 네 조합만
+    200 → 409 로 갈렸고, 그때 PATCH .../memberships/{id} 를 거는 통합 그물이 하나도
+    없었다(이 파일에 DELETE·POST 만 있었다).
+    """
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values (:id, :member_id, :store_id, :role, :status)
+                """
+            ),
+            {
+                "id": MANAGER_MEMBERSHIP_ID,
+                "member_id": MANAGER_ID,
+                "store_id": STORE_ID,
+                "role": seed_role,
+                "status": seed_status,
+            },
+        )
+
+    response = client.patch(
+        f"/api/v1/dashboard/users/{MANAGER_ID}/memberships/{MANAGER_MEMBERSHIP_ID}",
+        json=body,
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["store_role"] == expected_role
+    assert response.json()["data"]["status"] == expected_status
+    # 응답만 보면 투영이 거짓말해도 통과한다 — 행을 직접 센다.
+    with engine.connect() as conn:
+        row = (
+            conn.execute(
+                text("select store_role, status from memberships where id = :id"),
+                {"id": MANAGER_MEMBERSHIP_ID},
+            )
+            .mappings()
+            .one()
+        )
+    assert (row["store_role"], row["status"]) == (expected_role, expected_status)
+
+
+def test_patch_archived_membership_to_active_reactivates_and_moves_the_role(db_client):
+    """같은 자리의 반대 방향 — 되살리기 요청은 여전히 활성으로 남는다.
+
+    위 네 조합의 임시 되살리기(③이 되돌린다)와 진짜 되살리기(되돌리지 않는다)가 갈리는
+    지점이라, 고침이 반대쪽을 덮지 않았음을 함께 잰다.
+    """
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values (:id, :member_id, :store_id, 'staff', 'archived')
+                """
+            ),
+            {"id": MANAGER_MEMBERSHIP_ID, "member_id": MANAGER_ID, "store_id": STORE_ID},
+        )
+
+    response = client.patch(
+        f"/api/v1/dashboard/users/{MANAGER_ID}/memberships/{MANAGER_MEMBERSHIP_ID}",
+        json={"store_role": "manager", "status": "active"},
+    )
+
+    assert response.status_code == 200, response.text
+    with engine.connect() as conn:
+        row = (
+            conn.execute(
+                text("select store_role, status from memberships where id = :id"),
+                {"id": MANAGER_MEMBERSHIP_ID},
+            )
+            .mappings()
+            .one()
+        )
+    assert (row["store_role"], row["status"]) == ("manager", "active")
 
 
 def test_create_owner_membership_allows_multiple_active_owners(db_client):

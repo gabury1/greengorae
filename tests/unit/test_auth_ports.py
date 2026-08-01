@@ -17,6 +17,10 @@ from app.core.ports.repositories.auth_repository import (
 )
 from app.core.ports.queries.auth_queries import AuthQueries
 from app.core.ports.repositories.member_repository import MemberRepository
+from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository
+from app.core.domain.models.member.enums.store_role import StoreRole
+from app.core.domain.models.member.member import Member
+from app.core.domain.models.member.store_invitation import StoreInvitation
 from app.core.ports.external.auth_token import (
     AccessTokenClaims,
     JoinStoreTokenClaims,
@@ -196,47 +200,34 @@ def test_auth_token_and_social_port_models_are_frozen_and_use_internal_claim_nam
 
 
 class FakeMemberRepository:
-    def find_or_create_member_by_oauth(
-        self,
-        oauth_provider: str,
-        oauth_subject: str,
-        email_normalized: str | None,
-        name: str | None,
-        resolved_name: str,
-        can_claim: bool,
-    ) -> AuthMember:
-        return AuthMember(
-            id=UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a67"),
-            email=email_normalized,
-            name=name,
-            oauth_provider="kakao",
-            status="active",
-            withdrawn_at=None,
-        )
+    """정본 `MemberRepository` 의 구조적 구현 — 슬롯 셋(원자 `claim` + R + U)뿐이다.
 
-    def use_invitation_to_create_membership(
-        self,
-        member_id: UUID,
-        invite_code: str,
-    ) -> AuthMembershipContext:
-        raise NotImplementedError
+    2026-08-01 전환 전에는 이 더블에 초대 발급·폐기·소비까지 넷이 더 있었다. 그 넷은
+    `store_invitations` 엔티티의 연산이라 `StoreInvitationRepository` 로 갈라졌다(아래
+    `FakeStoreInvitationRepository`).
+    """
 
-    def create_store_invitation(
-        self,
-        store_id: UUID,
-        connection_key: str,
-        invite_role: str,
-        expires_at: datetime,
-        created_by_member_id: UUID | None,
-    ) -> None:
+    def claim(self, member: Member) -> Member:
+        return member
+
+    def find(self, member_id: UUID) -> Member | None:
         return None
 
-    def revoke_active_store_invitation(
-        self,
-        store_id: UUID,
-        invite_role: str,
-    ) -> int:
+    def update(self, member_id: UUID, mutate) -> Member:
+        raise NotImplementedError
+
+
+class FakeStoreInvitationRepository:
+    """`StoreInvitationRepository` 의 구조적 구현 — CRUD 슬롯 없이 원자 셋뿐이다."""
+
+    def issue(self, invitation: StoreInvitation) -> None:
+        return None
+
+    def revoke(self, *, store_id: UUID, invite_role: StoreRole) -> int:
         return 0
+
+    def redeem(self, *, code: str, member_id: UUID, now: datetime) -> AuthMembershipContext:
+        raise NotImplementedError
 
 
 class FakeAuthRepository:
@@ -316,6 +307,7 @@ class FakeTokenService:
 
 def test_auth_protocols_accept_structural_implementations():
     assert isinstance(FakeMemberRepository(), MemberRepository)
+    assert isinstance(FakeStoreInvitationRepository(), StoreInvitationRepository)
     assert isinstance(FakeAuthRepository(), AuthRepository)
     # 정본(repositories)과 조회(queries)가 갈렸어도 같은 객체가 두 Protocol 을 모두 만족한다 —
     # 배선에서 같은 인스턴스를 두 번 넘길 수 있다는 사실을 여기서 고정한다.

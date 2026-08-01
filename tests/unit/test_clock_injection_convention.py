@@ -96,10 +96,12 @@ _WALL_CLOCK_READS = {
     "app/core/domain/services/device/command_service.py": 2,
     # 수신 시각을 서버 UTC 로 확정한다(노드 시계 불신) — 포트 계약 안의 기본값.
     "app/core/ports/contracts/sensor_report.py": 1,
-    # 아래 하나는 application 인데 주입을 안 쓴다. 그 도메인 전환 때 주입으로 올린다.
-    # (2026-08-01 Store 전환에서 스케줄 조회·저장 두 줄이 여기서 빠졌다 — 둘 다
-    #  생성자 `clock` 키워드 기본값으로 올라갔다.)
-    "app/core/application/membership/create_store_invitation_usecase.py": 1,
+    # 여기 있던 셋(`create_store_invitation_usecase` ·
+    # `get_store_schedule_usecase` · `save_store_schedule_usecase`)은 2026-08-01 에
+    # 전부 걷혔다 — Store 전환이 스케줄 둘을, Member/Membership 전환이 초대 하나를
+    # 각각 생성자 `clock` 키워드 기본값으로 올렸다. 두 갈래가 병렬로 걷어서 합칠 때
+    # 양쪽 목록이 서로를 남기고 있었다(둘 다 자기가 안 걷은 쪽만 적었다).
+    # ⚠️ 이 dict 가 비어도 테스트는 산다 — 새로 생기는 자리를 잡는 것이 목적이다.
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -147,16 +149,17 @@ _WALL_CLOCK_READS = {
 #               가 그 사실 자체를 잰다 — 배선되면 빨개진다
 _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
     "members": {
+        # 2026-08-01 Member/Membership 전환: 채널로 갈렸던 두 어댑터
+        # (`PostgresMemberRepository` = 모바일 · `PostgresAdminMemberRepository` = 대시보드)가
+        # 엔티티 기준 하나로 합쳐졌다. 쓰기 자리도 원자 `claim`(신규 INSERT)과 정본
+        # `update`(통짜 UPDATE) 둘로 줄었다. `_persist` 는 `update` 에 흡수됐고,
+        # 호출자 0건이던 `_insert`(`dead`)는 파일과 함께 사라졌다 — 그래서 오늘
+        # `dead` 범주의 점유자가 0이다(`test_dead_timestamp_writers_are_still_dead` 는
+        # 그 상태에서도 돌지만 재는 대상이 없다는 뜻이다. "위반 0"이 아니라 "대상 0").
         "app/core/adapters/outbound/persistence/postgres_member_repository.py"
-        "::PostgresMemberRepository.find_or_create_member_by_oauth": "운영",
-        "app/core/adapters/outbound/persistence/postgres_admin_member_repository.py"
-        "::PostgresAdminMemberRepository._persist": "운영",
-        # 호출자 0건(아래 `test_dead_timestamp_writers_are_still_dead` 가 잰다).
-        # 포트 `aircon_repository.py` 모듈 docstring 이 "점유자 0인 슬롯을 만들지
-        # 마라"의 **실물 사례**로 이 심볼을 들고 있다 — 운영 경로로 세면 그 근거가
-        # 사라진다.
-        "app/core/adapters/outbound/persistence/postgres_admin_member_repository.py"
-        "::PostgresAdminMemberRepository._insert": "dead",
+        "::PostgresMemberRepository.claim": "운영",
+        "app/core/adapters/outbound/persistence/postgres_member_repository.py"
+        "::PostgresMemberRepository.update": "운영",
         "app/core/adapters/outbound/persistence/dev_seed.py::ensure_dev_membership_context": "dev 전용",
         # ⚠️ dev 시드가 아니다. 헤더가 "대시보드 live 테스트용 seed" 이고
         # `sudo docker exec -i tempio-postgres psql` 로 **라이브 DB** 에 붙어 플랫폼
@@ -475,10 +478,19 @@ def test_timestamp_write_paths_inventory_is_frozen() -> None:
 def test_dead_timestamp_writers_are_still_dead() -> None:
     """`dead` 로 분류한 쓰기는 호출자가 정말 0건이다 (규약 §3 의 세 번째 구별).
 
-    범주를 산문으로만 적으면 그것도 썩는다. `PostgresAdminMemberRepository._insert`
-    는 오늘 호출자 0건이고, 포트 `aircon_repository.py` 의 모듈 docstring 이
-    "점유자 0인 슬롯을 만들지 마라" 의 **유일한 실물 사례**로 그 심볼을 든다. 누가
-    배선하면 여기가 빨개져서, 규약 문서와 그 포트 docstring 을 함께 고치게 만든다.
+    범주를 산문으로만 적으면 그것도 썩는다. 누가 dead 심볼을 배선하면 여기가 빨개져서,
+    규약 문서와 그 포트 docstring 을 함께 고치게 만든다.
+
+    ⚠️ **오늘 `dead` 범주의 점유자가 0이다.** 개수를 믿지 말고 세라:
+
+        grep -oE ': "(운영|dev 전용|비-Python|dead)",' \
+             tests/unit/test_clock_injection_convention.py | sort | uniq -c
+
+    2026-08-01 기준 운영 4 · dev 전용 2 · 비-Python 1 · dead 0.
+    마지막 `dead` 였던 `PostgresAdminMemberRepository._insert` 가 그날 Member 전환에서
+    그 파일과 함께 사라졌다. 그래서 이 테스트는 지금 **재는 대상이 없다** — 초록의 뜻이 "위반 0" 이
+    아니라 "대상 0" 이다(규약 §3 의 첫 번째 구별). 지우지 않고 두는 이유는 다음에 dead
+    쓰기를 등록하는 사람이 검사기를 새로 짜지 않게 하기 위해서다.
 
     ⚠️ **이름 일치로 잰다.** `location` 에서 메서드 이름만 뽑아 `app/` 전체에서 같은
     이름의 호출을 찾는다 — 수신자 타입을 안 본다. 그래서 동명의 다른 메서드를 부르는

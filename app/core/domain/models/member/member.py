@@ -141,9 +141,9 @@ class Member(BaseModel):
     #
     # **값이 그대로면 조용한 no-op 이다** — 예외가 아니다(은수 결정, 2026-07-31.
     # `Aircon.change_profile` 과 같은 근거: "보냈는데 값이 같다"는 정상 사용이고, 부분 PATCH 가
-    # 200 이어야 한다). `updated_at` 도 안 움직인다. 빈 요청 거부는 저장소가 진다 —
-    # `postgres_admin_member_repository` 가 `touched` 로 세어 아무 갈래도 안 서면
-    # DASHBOARD_INVALID_USER_PAYLOAD 를 낸다.
+    # 200 이어야 한다). `updated_at` 도 안 움직인다. 빈 요청 거부는 응용 층이 진다 —
+    # `application/member/member_mutations.member_mutation` 이 `touched` 로 세어 아무 갈래도
+    # 안 서면 DASHBOARD_INVALID_USER_PAYLOAD 를 낸다(2026-08-01 전에는 저장소 안이었다).
 
     def change_profile(
         self,

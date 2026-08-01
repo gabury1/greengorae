@@ -2,18 +2,18 @@
 
 전환 전 이 파일은 raw `engine.begin()`/`FakeEngine`+`FakeConnection` 기반으로
 전 메서드를 SQL 문자열 단언으로 커버했다. ORM 전환(§5-1 확장, §8 O5)으로
-`use_invitation_to_create_membership`의 멤버십 생성·초대 소진 표시,
-`create_store_invitation`/`revoke_active_store_invitation`의 초대 revoke·
-발급, 그리고 refresh token 정본 슬롯(원자 `issue`·`rotate` · R `find` · U `update` —
-2026-08-01 전환 전에는 `create_refresh_token`/`find_refresh_token`/
-`rotate_refresh_token`/`revoke_refresh_token` 넷이었다)이
-`insert()`/`select()`/`update()` Core 구문으로
+`redeem` 의 소속 생성·초대 소진 표시, `issue`/`revoke` 의 초대 발급·폐기
+(2026-08-01 전에는 `use_invitation_to_create_membership`/`create_store_invitation`/
+`revoke_active_store_invitation` 이었고 `MemberRepository` 에 있었다), 그리고
+refresh token 정본 슬롯(원자 `issue`·`rotate` · R `find` · U `update` — 전에는
+`create_refresh_token`/`find_refresh_token`/`rotate_refresh_token`/
+`revoke_refresh_token` 넷이었다)이 `insert()`/`select()`/`update()` Core 구문으로
 바뀌면서, O1/O3(`test_postgres_work_order_repository.py`,
 `test_postgres_dashboard_user_repository.py`)와 같은 FakeSession 스타일로
 "Session에 뭐가 add/commit되는지" · "SQL/락이 원하는 모양으로 나가는지"를
 다시 검증한다(체크리스트 "SQL단언 유닛테스트 재작성").
 
-claim-or-upsert CTE(`find_or_create_member_by_oauth`), 조인 합성 read
+claim-or-upsert(원자 `claim`, 구 `find_or_create_member_by_oauth`), 조인 합성 read
 (`find_active_membership_context_by_member_id*`), dev seed
 (`ensure_dev_membership_context`), 초대 lock+검증 read는 §6 raw
 by necessity/policy로 그대로 raw `text()`라 SQL 문자열 단언이 여전히
@@ -42,13 +42,22 @@ from app.core.adapters.outbound.persistence.orm.invitation import (
     StoreInvitationRow,
 )
 from app.core.adapters.outbound.persistence.orm.member import MembershipRow
+from app.core.adapters.outbound.persistence.orm.auth import (
+    RefreshTokenRow,
+)
 from app.core.adapters.outbound.persistence import dev_seed
 from app.core.adapters.outbound.persistence.postgres_auth_queries import PostgresAuthQueries
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
+from app.core.adapters.outbound.persistence.postgres_store_invitation_repository import (
+    PostgresStoreInvitationRepository,
+)
+from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.member import Member
 from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.ports.repositories.auth_repository import AuthMembershipContext
+from app.core.domain.models.member.store_invitation import StoreInvitation
+from app.core.ports.repositories.auth_repository import AuthMembershipContext, AuthRefreshToken
 
 
 def _pg_sql(statement) -> str:
@@ -80,8 +89,13 @@ OLD_REFRESH_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a71")
 NEW_REFRESH_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a72")
 
 
-def _member_row(**overrides):
-    """`select(MemberRow)` 가 돌려주는 ORM 행 흉내 — 엔티티를 세우려면 전 필드가 필요하다."""
+def _member_row(**overrides) -> dict[str, Any]:
+    """`select(members).mappings()` 가 돌려주는 행 흉내 — 엔티티를 세우려면 전 필드가 필요하다.
+
+    2026-08-01 전환에서 복원이 `Member.model_validate(row, from_attributes=True)` 에서
+    `Member.model_validate(dict(row))` 로 바뀌었다(`select(MemberRow)` ORM 객체가 아니라
+    `select(members)` Core 행을 `.mappings()` 로 받는다). 그래서 대역도 dict 다.
+    """
     fields = dict(
         id=MEMBER_ID,
         email="member@example.com",
@@ -102,7 +116,7 @@ def _member_row(**overrides):
         updated_at=NOW,
     )
     fields.update(overrides)
-    return SimpleNamespace(**fields)
+    return fields
 
 
 class FakeResult:
@@ -120,6 +134,12 @@ class FakeResult:
         return self._value
 
     def one_or_none(self):
+        # 실물은 2행 이상이면 예외지만, 대역은 준 값을 그대로 돌려준다 — 이 파일이 재는 것은
+        # "어느 접근자를 쓰는가"(`.first()` 가 아니라 `.one_or_none()`)이지 다중행 방어가 아니다.
+        # ⚠️ 이 메서드가 한때 **두 번 정의**돼 있었다(2026-08-01 Member 합류). 뒤엣것이
+        #    `terminals` 에 안 적어서 `mapping_terminals` 가 조용히 비었고, "단건 슬롯이
+        #    `.one_or_none()` 인가"를 재는 어서션이 못 재게 됐다. 중복 정의는 파이썬이
+        #    경고하지 않는다 — 합칠 때 대역 클래스를 눈으로 세라.
         self.terminals.append("one_or_none")
         return self._value
 
@@ -263,8 +283,34 @@ def invitation_state_row(
     return (invitation, store, member)
 
 
-def _repo(session: FakeSession, *, invite_secret: str = "secret") -> PostgresMemberRepository:
-    return PostgresMemberRepository(FakeSessionFactory(session), invite_code_hash_secret=invite_secret)
+def _repo(session: FakeSession) -> PostgresMemberRepository:
+    """회원 한 사람의 정본 어댑터. 2026-08-01 전환에서 초대 시크릿을 안 받게 됐다 —
+    초대는 다른 엔티티라 다른 저장소(`PostgresStoreInvitationRepository`)로 갈렸다."""
+    return PostgresMemberRepository(FakeSessionFactory(session))
+
+
+def _invitation_repo(
+    session: FakeSession, *, invite_secret: str = "secret"
+) -> PostgresStoreInvitationRepository:
+    return PostgresStoreInvitationRepository(
+        FakeSessionFactory(session), invite_code_hash_secret=invite_secret
+    )
+
+
+def _issued(*, store_id=STORE_ID, role=StoreRole.OWNER, created_by=None) -> StoreInvitation:
+    """유스케이스가 세워 넘기는 초대 엔티티 — 저장소는 판정이 끝난 이것만 받는다.
+
+    `created_at` 은 여기서 앱 시계로 채워지지만 **어댑터가 그 값을 안 쓴다**(DB 시계 유지).
+    그 사실의 래칫은 `tests/unit/test_orm_conventions.py` 의 `_ATOMIC_CREATE_SLOTS` 다.
+    """
+    return StoreInvitation.issue(
+        store_id=store_id,
+        code_hash="hash-of-connect-key",
+        role=role,
+        now=NOW,
+        ttl=timedelta(days=7),
+        created_by_member_id=created_by,
+    )
 
 
 def _auth_repo(session: FakeSession) -> PostgresAuthRepository:
@@ -277,9 +323,10 @@ def _auth_queries(session: FakeSession) -> PostgresAuthQueries:
 
 
 def test_constructor_rejects_empty_invite_hash_secret():
+    """시크릿을 쥐는 쪽이 초대 저장소로 옮겨졌다 — 설정 게이트도 함께 옮겨왔다."""
     session = FakeSession([])
     with pytest.raises(AppException) as exc_info:
-        PostgresMemberRepository(FakeSessionFactory(session), invite_code_hash_secret="")
+        PostgresStoreInvitationRepository(FakeSessionFactory(session), invite_code_hash_secret="")
     assert exc_info.value.error_code == AuthErrorCode.AUTH_CONFIG_NOT_READY
 
 
@@ -294,7 +341,7 @@ def _registering(name, *, email, provider="kakao", subject="oauth-subject-1") ->
     )
 
 
-class TestFindOrCreateMemberByOauth:
+class TestClaim:
     """소셜 신원으로 회원을 찾고 없으면 등록하는 경로.
 
     내부 SQL 문자열이 아니라 **호출 몇 번·어떤 순서·무엇을 반환**을 본다(리팩터 내성).
@@ -310,9 +357,7 @@ class TestFindOrCreateMemberByOauth:
         session = FakeSession([FakeResult(), FakeResult(value=_member_row())])
         repo = _repo(session)
 
-        member = repo.find_or_create_member_by_oauth(
-            _registering("provider 가 준 새 이름", email="member@example.com")
-        )
+        member = repo.claim(_registering("provider 가 준 새 이름", email="member@example.com"))
 
         assert member.name == "Tempio Member"  # 기존 값이 이긴다
         assert len(session.calls) == 2
@@ -324,9 +369,7 @@ class TestFindOrCreateMemberByOauth:
         session = FakeSession([FakeResult(), FakeResult(value=None), FakeResult(value=MEMBER_ID)])
         repo = _repo(session)
 
-        member = repo.find_or_create_member_by_oauth(
-            _registering("Tempio Member", email="member@example.com")
-        )
+        member = repo.claim(_registering("Tempio Member", email="member@example.com"))
 
         # 넘긴 엔티티가 그대로 돌아온다(이메일은 값객체로 정규화된 상태).
         assert member.email.value == "member@example.com"
@@ -341,7 +384,7 @@ class TestFindOrCreateMemberByOauth:
         session = FakeSession([FakeResult(value=None), FakeResult(value=MEMBER_ID)])
         repo = _repo(session)
 
-        member = repo.find_or_create_member_by_oauth(
+        member = repo.claim(
             _registering(None, email=None, provider="apple", subject="apple-subject-no-email")
         )
 
@@ -445,7 +488,16 @@ def test_ensure_dev_membership_context_without_injected_fn_raises():
         repo.ensure_dev_membership_context()
 
 
-class TestUseInvitationToCreateMembership:
+class TestRedeem:
+    """연결 키 소비 — 초대 소진 표시 + 소속 생성, 두 테이블 한 트랜잭션.
+
+    2026-08-01 전환으로 소속 INSERT 가 `session.add(MembershipRow(...))` 에서 공유 헬퍼
+    `membership_helpers.insert_membership` 의 Core `insert()` 로 바뀌었다 — `memberships`
+    로 가는 INSERT 를 한 문장으로 모으고 드리프트 래칫(`_ATOMIC_CREATE_SLOTS`)의 사정거리
+    안에 두기 위해서다. 그래서 아래 단언이 `session.added` 가 아니라 **발행된 statement**
+    를 본다.
+    """
+
     def _invitation_row(self, *, invite_role: str = "manager"):
         """lock+validity SELECT 는 (StoreInvitationRow, MemberRow, StoreRow) 세 엔티티를 통째로
         select 한다 — .first() 가 그 3-튜플을 흉내내고, 코드가 orm 속성
@@ -472,64 +524,73 @@ class TestUseInvitationToCreateMembership:
         )
         return (invitation, member, store)
 
-    def test_happy_path_adds_membership_entity_and_marks_invitation_used(self, monkeypatch):
+    @staticmethod
+    def _fix_membership_id(monkeypatch):
+        """소속 식별자는 이제 **엔티티 팩토리**(`Membership.grant`)가 만든다 — 저장소가 아니라.
+
+        monkeypatch 대상이 어댑터에서 도메인 모듈로 옮겨간 것 자체가 "식별자를 정하는 자리가
+        하나"라는 판정의 증거다.
+        """
         monkeypatch.setattr(
-            "app.core.adapters.outbound.persistence.postgres_member_repository.uuid7",
+            "app.core.domain.models.member.membership.uuid7",
             lambda: MEMBERSHIP_ID,
         )
+
+    def test_happy_path_inserts_membership_entity_and_marks_invitation_used(self, monkeypatch):
+        self._fix_membership_id(monkeypatch)
         session = FakeSession(
             [
                 FakeResult(value=self._invitation_row(invite_role="manager")),  # lock+validity SELECT
+                FakeResult(),  # insert memberships
                 FakeResult(),  # UPDATE store_invitations set used_at
             ]
         )
-        repo = _repo(session, invite_secret="invite-secret")
+        repo = _invitation_repo(session, invite_secret="invite-secret")
 
-        context = repo.use_invitation_to_create_membership(MEMBER_ID, "  AbC-123  ")
+        context = repo.redeem(code="  AbC-123  ", member_id=MEMBER_ID, now=NOW)
 
         assert context.store.id == STORE_ID
         assert context.membership.store_role == "manager"
-        # entity CRUD(§5-1 확장): session.add()로 들어간다 — 순수 텍스트 INSERT 아님.
-        assert len(session.added) == 1
-        added = session.added[0]
-        assert isinstance(added, MembershipRow)
-        assert added.id == MEMBERSHIP_ID
-        assert added.member_id == MEMBER_ID
-        assert added.store_id == STORE_ID
-        assert added.store_role == "manager"
-        assert added.status == "active"
+        insert_sql = _pg_sql(session.statements[1])
+        assert "insert into memberships" in insert_sql
+        params = _pg_params(session.statements[1])
+        assert params["id"] == MEMBERSHIP_ID
+        assert params["member_id"] == MEMBER_ID
+        assert params["store_id"] == STORE_ID
+        assert params["store_role"] == "manager"
+        assert params["status"] == "active"
+        # 시각 둘은 **일부러** 안 실린다 — `server_default now()`(DB 시계)를 받는다.
+        assert "created_at" not in params and "updated_at" not in params
         # 초대 소진 표시는 StoreInvitationRow 엔티티 대상 Core update()로 나간다.
-        update_sql, _ = session.calls[1]
+        update_sql, _ = session.calls[2]
         assert "store_invitations" in update_sql.lower()
         assert "used_at" in update_sql.lower()
         assert session.flush_count == 1
         assert session.committed is True
 
     def test_owner_invitation_creates_owner_membership(self, monkeypatch):
-        monkeypatch.setattr(
-            "app.core.adapters.outbound.persistence.postgres_member_repository.uuid7",
-            lambda: MEMBERSHIP_ID,
-        )
+        self._fix_membership_id(monkeypatch)
         session = FakeSession(
             [
                 FakeResult(value=self._invitation_row(invite_role="owner")),
                 FakeResult(),
+                FakeResult(),
             ]
         )
-        repo = _repo(session, invite_secret="invite-secret")
+        repo = _invitation_repo(session, invite_secret="invite-secret")
 
-        context = repo.use_invitation_to_create_membership(MEMBER_ID, "owner-code")
+        context = repo.redeem(code="owner-code", member_id=MEMBER_ID, now=NOW)
 
         assert context.membership.store_role == "owner"
-        assert session.added[0].store_role == "owner"
+        assert _pg_params(session.statements[1])["store_role"] == "owner"
 
     def test_maps_membership_unique_race_to_member_already_has_store(self, monkeypatch):
-        monkeypatch.setattr(
-            "app.core.adapters.outbound.persistence.postgres_member_repository.uuid7",
-            lambda: MEMBERSHIP_ID,
-        )
+        self._fix_membership_id(monkeypatch)
         session = FakeSession(
-            [FakeResult(value=self._invitation_row())],
+            [
+                FakeResult(value=self._invitation_row()),
+                FakeResult(),  # insert memberships
+            ],
             flush_exceptions=[
                 IntegrityError(
                     "insert memberships",
@@ -538,46 +599,46 @@ class TestUseInvitationToCreateMembership:
                 )
             ],
         )
-        repo = _repo(session)
+        repo = _invitation_repo(session)
 
         with pytest.raises(AppException) as exc_info:
-            repo.use_invitation_to_create_membership(MEMBER_ID, "INVITE-CODE")
+            repo.redeem(code="INVITE-CODE", member_id=MEMBER_ID, now=NOW)
 
         assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE
         assert isinstance(exc_info.value.__cause__, IntegrityError)
         # 소진 표시 UPDATE는 flush 실패 이후 도달하지 않는다.
-        assert len(session.calls) == 1
+        assert len(session.calls) == 2
         assert session.committed is False
 
     def test_reraises_unexpected_membership_insert_integrity_error(self, monkeypatch):
-        monkeypatch.setattr(
-            "app.core.adapters.outbound.persistence.postgres_member_repository.uuid7",
-            lambda: MEMBERSHIP_ID,
-        )
+        self._fix_membership_id(monkeypatch)
         integrity_error = IntegrityError(
             "insert memberships",
             {},
             FakeOrigWithDiag("fk_memberships_store_id_stores"),
         )
         session = FakeSession(
-            [FakeResult(value=self._invitation_row())],
+            [
+                FakeResult(value=self._invitation_row()),
+                FakeResult(),
+            ],
             flush_exceptions=[integrity_error],
         )
-        repo = _repo(session)
+        repo = _invitation_repo(session)
 
         with pytest.raises(IntegrityError) as exc_info:
-            repo.use_invitation_to_create_membership(MEMBER_ID, "INVITE-CODE")
+            repo.redeem(code="INVITE-CODE", member_id=MEMBER_ID, now=NOW)
 
         assert exc_info.value is integrity_error
-        assert len(session.calls) == 1
+        assert len(session.calls) == 2
         assert session.committed is False
 
     def test_rejects_invalid_invite_without_context(self):
         session = FakeSession([FakeResult(value=None), FakeResult(value=None)])
-        repo = _repo(session, invite_secret="invite-secret")
+        repo = _invitation_repo(session, invite_secret="invite-secret")
 
         with pytest.raises(AppException) as exc_info:
-            repo.use_invitation_to_create_membership(MEMBER_ID, "missing")
+            repo.redeem(code="missing", member_id=MEMBER_ID, now=NOW)
 
         assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_INVALID
 
@@ -621,105 +682,104 @@ class TestUseInvitationToCreateMembership:
 
         for state_row, expected_error in cases:
             session = FakeSession([FakeResult(value=None), FakeResult(value=state_row)])
-            repo = _repo(session, invite_secret="invite-secret")
+            repo = _invitation_repo(session, invite_secret="invite-secret")
 
             with pytest.raises(AppException) as exc_info:
-                repo.use_invitation_to_create_membership(MEMBER_ID, "known")
+                repo.redeem(code="known", member_id=MEMBER_ID, now=NOW)
 
             assert exc_info.value.error_code == expected_error
 
 
-class TestCreateStoreInvitation:
-    def test_happy_path_revokes_prior_owner_invite_then_adds_entity(self, monkeypatch):
-        invitation_id = uuid4()
-        monkeypatch.setattr(
-            "app.core.adapters.outbound.persistence.postgres_member_repository.uuid7",
-            lambda: invitation_id,
-        )
-        expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+class TestIssue:
+    """연결 키 발급 — 열린 초대 일괄 폐기 + INSERT + 30초 쿨다운.
+
+    슬롯이 **엔티티를 받게** 됐다(구 `create_store_invitation(store_id, connection_key, …)`).
+    그래서 해싱·만료 산정이 호출자(usecase)로 갔고, 여기 남은 것은 게이트 셋과 저장이다.
+    """
+
+    def test_happy_path_revokes_prior_owner_invite_then_inserts_entity(self):
+        invitation = _issued()
         session = FakeSession(
             [
                 FakeResult(value={"status": "ONBOARDING"}),  # stores FOR UPDATE
                 FakeResult(value=None),  # rate-limit 최근 발급 없음
                 FakeResult(),  # revoke prior owner invitations (Core update)
+                FakeResult(),  # insert store_invitations
             ]
         )
-        repo = _repo(session)
+        repo = _invitation_repo(session)
 
-        repo.create_store_invitation(
-            store_id=STORE_ID,
-            connection_key="connect-key",
-            invite_role="owner",
-            expires_at=expires_at,
-            created_by_member_id=None,
-        )
+        repo.issue(invitation)
 
         revoke_sql, _ = session.calls[2]
         assert "store_invitations" in revoke_sql.lower()
         assert "revoked_at" in revoke_sql.lower()
-        assert len(session.added) == 1
-        added = session.added[0]
-        assert isinstance(added, StoreInvitationRow)
-        assert added.id == invitation_id
-        assert added.store_id == STORE_ID
-        assert added.invite_role == "owner"
-        assert added.created_by_member_id is None
+        insert_sql = _pg_sql(session.statements[3])
+        assert "insert into store_invitations" in insert_sql
+        params = _pg_params(session.statements[3])
+        assert params["id"] == invitation.id
+        assert params["store_id"] == STORE_ID
+        assert params["invite_role"] == "owner"
+        assert params["code_hash"] == invitation.code_hash
+        assert params["created_by_member_id"] is None
+        # ⚠️ 엔티티는 `created_at`(앱 시계)을 들고 왔지만 저장 지시는 안 한다 — 30초 쿨다운이
+        # `created_at > now() - 30s` 로 **DB 시계끼리** 비교하기 때문이다.
+        assert "created_at" not in params
         assert session.committed is True
 
-    def test_drops_attribution_when_member_not_found(self, monkeypatch):
-        monkeypatch.setattr(
-            "app.core.adapters.outbound.persistence.postgres_member_repository.uuid7",
-            lambda: uuid4(),
-        )
+    def test_drops_attribution_when_member_not_found(self):
         creator_id = uuid4()
-        expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+        invitation = _issued(created_by=creator_id)
         session = FakeSession(
             [
                 FakeResult(value={"status": "ACTIVE"}),
                 FakeResult(value=None),
                 FakeResult(value=None),  # member_exists — 없음
                 FakeResult(),  # revoke
+                FakeResult(),  # insert
             ]
         )
-        repo = _repo(session)
+        repo = _invitation_repo(session)
 
-        repo.create_store_invitation(
-            store_id=STORE_ID,
-            connection_key="connect-key",
-            invite_role="owner",
-            expires_at=expires_at,
-            created_by_member_id=creator_id,
+        repo.issue(invitation)
+
+        # FK 500 대신 null attribution 으로 낮춘다 — 엔티티 필드를 그대로 옮기면 사라지는 완충.
+        assert _pg_params(session.statements[4])["created_by_member_id"] is None
+        assert invitation.created_by_member_id == creator_id  # 엔티티는 안 건드린다
+
+    def test_keeps_attribution_when_member_exists(self):
+        creator_id = uuid4()
+        invitation = _issued(created_by=creator_id)
+        session = FakeSession(
+            [
+                FakeResult(value={"status": "ACTIVE"}),
+                FakeResult(value=None),
+                FakeResult(value=(1,)),  # member_exists — 있음
+                FakeResult(),  # revoke
+                FakeResult(),  # insert
+            ]
         )
+        repo = _invitation_repo(session)
 
-        assert session.added[0].created_by_member_id is None
+        repo.issue(invitation)
+
+        assert _pg_params(session.statements[4])["created_by_member_id"] == creator_id
 
     def test_store_not_found_raises(self):
         session = FakeSession([FakeResult(value=None)])
-        repo = _repo(session)
+        repo = _invitation_repo(session)
 
         with pytest.raises(AppException) as exc_info:
-            repo.create_store_invitation(
-                store_id=STORE_ID,
-                connection_key="k",
-                invite_role="owner",
-                expires_at=datetime.now(timezone.utc) + timedelta(days=1),
-                created_by_member_id=None,
-            )
+            repo.issue(_issued())
         assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
-        assert session.added == []
+        assert len(session.calls) == 1
 
     def test_store_not_connectable_raises(self):
         session = FakeSession([FakeResult(value={"status": "ARCHIVED"})])
-        repo = _repo(session)
+        repo = _invitation_repo(session)
 
         with pytest.raises(AppException) as exc_info:
-            repo.create_store_invitation(
-                store_id=STORE_ID,
-                connection_key="k",
-                invite_role="owner",
-                expires_at=datetime.now(timezone.utc) + timedelta(days=1),
-                created_by_member_id=None,
-            )
+            repo.issue(_issued())
         assert exc_info.value.error_code == MemberErrorCode.STORE_NOT_CONNECTABLE
 
     def test_rate_limited_raises(self):
@@ -729,21 +789,16 @@ class TestCreateStoreInvitation:
                 FakeResult(value=(1,)),  # 최근 발급 있음
             ]
         )
-        repo = _repo(session)
+        repo = _invitation_repo(session)
 
         with pytest.raises(AppException) as exc_info:
-            repo.create_store_invitation(
-                store_id=STORE_ID,
-                connection_key="k",
-                invite_role="owner",
-                expires_at=datetime.now(timezone.utc) + timedelta(days=1),
-                created_by_member_id=None,
-            )
+            repo.issue(_issued())
         assert exc_info.value.error_code == MemberErrorCode.INVITATION_RATE_LIMITED
-        assert session.added == []
+        # 폐기도 INSERT 도 안 나간다 — 게이트가 그 앞이다.
+        assert len(session.calls) == 2
 
 
-class TestRevokeActiveStoreInvitation:
+class TestRevoke:
     def test_happy_path_returns_rowcount(self):
         session = FakeSession(
             [
@@ -751,9 +806,9 @@ class TestRevokeActiveStoreInvitation:
                 FakeResult(rowcount=1),  # Core update revoke
             ]
         )
-        repo = _repo(session)
+        repo = _invitation_repo(session)
 
-        revoked = repo.revoke_active_store_invitation(STORE_ID, "owner")
+        revoked = repo.revoke(store_id=STORE_ID, invite_role=StoreRole.OWNER)
 
         assert revoked == 1
         update_sql, _ = session.calls[1]
@@ -762,10 +817,10 @@ class TestRevokeActiveStoreInvitation:
 
     def test_store_not_found_raises(self):
         session = FakeSession([FakeResult(value=None)])
-        repo = _repo(session)
+        repo = _invitation_repo(session)
 
         with pytest.raises(AppException) as exc_info:
-            repo.revoke_active_store_invitation(STORE_ID, "owner")
+            repo.revoke(store_id=STORE_ID, invite_role=StoreRole.OWNER)
         assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
 
 

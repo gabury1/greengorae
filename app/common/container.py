@@ -41,11 +41,11 @@ from app.core.adapters.outbound.auth.oauth_social_provider_verifier import OAuth
 from app.core.adapters.outbound.persistence.postgres_aircon_repository import PostgresAirconRepository
 from app.core.adapters.outbound.persistence.postgres_hub_repository import PostgresHubRepository
 from app.core.adapters.outbound.persistence.postgres_node_repository import PostgresNodeRepository
-from app.core.adapters.outbound.persistence.postgres_admin_membership_repository import (
-    PostgresAdminMembershipRepository,
+from app.core.adapters.outbound.persistence.postgres_membership_repository import (
+    PostgresMembershipRepository,
 )
-from app.core.adapters.outbound.persistence.postgres_admin_member_repository import (
-    PostgresAdminMemberRepository,
+from app.core.adapters.outbound.persistence.postgres_store_invitation_repository import (
+    PostgresStoreInvitationRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_work_order_repository import PostgresWorkOrderRepository
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
@@ -339,12 +339,11 @@ def build_app_container(settings: Settings) -> AppContainer:
     node_config_service = NodeConfigService()
     # 무상태 도메인 서비스 — 인스턴스 하나를 홈 화면·대시보드 절감 유스케이스가 공유한다.
     savings_estimate_service = SavingsEstimateService()
-    # 바운디드 컨텍스트 분리: 회원/초대/멤버십생성은 member 저장소(초대코드 해싱 시크릿 소유),
-    # 세션검증·컨텍스트조회·리프레시토큰은 auth 저장소가 담당한다.
-    member_repository = PostgresMemberRepository(
-        session_factory,
-        invite_code_hash_secret=settings.invite_code_hash_secret,
-    )
+    # 엔티티 기준 분리: 회원 한 사람은 member 저장소, 회원↔매장 소속은 membership 저장소,
+    # 매장 연결 키는 초대 저장소(초대코드 해싱 시크릿 소유), 세션검증·컨텍스트조회·
+    # 리프레시토큰은 auth 저장소가 담당한다. 전에는 앞 셋이 채널(모바일/대시보드) 기준으로
+    # 넷으로 갈려 같은 `members`·`memberships` 행을 서로 다른 어휘로 읽고 썼다.
+    member_repository = PostgresMemberRepository(session_factory)
     # dev_seed_fn 주입: PostgresAuthRepository는 dev_seed 모듈을 모른다(어댑터가 다른
     # 어댑터를 직접 부르지 않는다) — dev 전용 시드 실행 함수를 여기(조립기)에서만 배선한다.
     auth_repository = PostgresAuthRepository(
@@ -367,11 +366,14 @@ def build_app_container(settings: Settings) -> AppContainer:
     )
     work_order_repo = PostgresWorkOrderRepository(session_factory)
     dashboard_admin_repository = PostgresAdminAuthRepository(session_factory)
-    # 회원 CRUD 어댑터·멤버십 어댑터 둘 다 소속 조회/생성·마지막 owner 방어 로직을
+    # 세 어댑터(회원·소속·초대) 전부 소속 조회/생성·마지막 owner 방어 로직을
     # `membership_helpers` 공유 모듈에서 가져다 쓴다(멤버십 SQL 단일 소유) — 서로를
-    # 주입받을 필요가 없다. 유스케이스는 관심사별로 알맞은 어댑터를 받는다.
-    admin_membership_repository = PostgresAdminMembershipRepository(session_factory)
-    admin_member_repository = PostgresAdminMemberRepository(session_factory)
+    # 주입받을 필요가 없다(저장소 독립성 계약). 유스케이스는 엔티티별로 알맞은 어댑터를 받는다.
+    membership_repository = PostgresMembershipRepository(session_factory)
+    store_invitation_repository = PostgresStoreInvitationRepository(
+        session_factory,
+        invite_code_hash_secret=settings.invite_code_hash_secret,
+    )
 
     subscriber.on_report(report_service.process_report)
     subscriber.on_ack(command_service.process_ack)
@@ -412,7 +414,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             refresh_token_ttl=refresh_token_ttl,
         ),
         join_store_usecase=JoinStoreUsecase(
-            member_repository,
+            store_invitation_repository,
             auth_repository,
             auth_token_service,
             access_token_ttl=access_token_ttl,
@@ -451,18 +453,23 @@ def build_app_container(settings: Settings) -> AppContainer:
             allow_dev_mode=settings.allows_dev_dashboard_auth,
         ),
         list_dashboard_users_usecase=ListMembersUsecase(admin_queries),
-        get_dashboard_user_usecase=GetMemberUsecase(admin_member_repository),
-        update_dashboard_user_usecase=UpdateMemberUsecase(admin_member_repository),
-        suspend_dashboard_user_usecase=SuspendMemberUsecase(admin_member_repository),
-        list_dashboard_memberships_usecase=ListMembershipsUsecase(admin_membership_repository),
-        create_dashboard_membership_usecase=CreateMembershipUsecase(admin_membership_repository),
-        update_dashboard_membership_usecase=UpdateMembershipUsecase(admin_membership_repository),
-        archive_dashboard_membership_usecase=ArchiveMembershipUsecase(admin_membership_repository),
-        transfer_store_owner_usecase=TransferStoreOwnerUsecase(admin_membership_repository),
+        get_dashboard_user_usecase=GetMemberUsecase(member_repository, admin_queries),
+        update_dashboard_user_usecase=UpdateMemberUsecase(member_repository, admin_queries),
+        suspend_dashboard_user_usecase=SuspendMemberUsecase(member_repository, admin_queries),
+        list_dashboard_memberships_usecase=ListMembershipsUsecase(admin_queries),
+        create_dashboard_membership_usecase=CreateMembershipUsecase(membership_repository, admin_queries),
+        update_dashboard_membership_usecase=UpdateMembershipUsecase(membership_repository, admin_queries),
+        archive_dashboard_membership_usecase=ArchiveMembershipUsecase(membership_repository, admin_queries),
+        transfer_store_owner_usecase=TransferStoreOwnerUsecase(membership_repository, admin_queries),
         create_aircon_usecase=CreateAirconUsecase(aircon_service),
         update_aircon_usecase=UpdateAirconUsecase(aircon_service),
-        create_store_invitation_usecase=CreateStoreInvitationUsecase(member_repository),
-        revoke_store_invitation_usecase=RevokeStoreInvitationUsecase(member_repository),
+        create_store_invitation_usecase=CreateStoreInvitationUsecase(
+            store_invitation_repository,
+            # 시크릿 소유자는 설정이고, 발급(usecase)과 소비(어댑터)가 **같은 값**을 받아야
+            # 한다 — 갈리면 발급한 키로 합류가 안 된다(무증상). 배선이 한 곳인 이유다.
+            invite_code_hash_secret=settings.invite_code_hash_secret,
+        ),
+        revoke_store_invitation_usecase=RevokeStoreInvitationUsecase(store_invitation_repository),
         list_aircons_with_nodes_usecase=ListAirconsWithNodesUsecase(aircon_service),
         get_aircon_detail_usecase=GetAirconDetailUsecase(aircon_service),
         delete_aircon_usecase=DeleteAirconUsecase(aircon_service),

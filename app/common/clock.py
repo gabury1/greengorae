@@ -101,11 +101,13 @@ clock 이 아니라 벽시계를 직접 읽는 자리가 domain · ports · adap
     을 그때그때 돌려라. ⚠️ **이 grep 은 주석 라인과 이 파일(`clock.py`) 자신의 정의 ·
     본문까지 잡는다** — 나온 줄 수가 곧 읽기 횟수가 아니다. 사람이 걸러서 읽어라.
 
-판정으로 남길 것은 하나다 — **`postgres_admin_member_repository`
-어댑터의 `PostgresAdminMemberRepository.update_member` 은 §3 이 금지하는 모양 그대로다.**
-어댑터가 `now = utc_now()` 로 시계를 읽어 엔티티 메서드(`member.suspend(now=…)` 등)에
-먹인다. 정리는 #6(Member/Membership) 의 몫이다. 나머지 자리는 각자 이유가 있거나
-(JWT `exp` 검증, 수신 시각 확정, 에러 응답 타임스탬프) 아직 아무도 안 만진 잔여다.
+✅ 여기 있던 판정 하나가 2026-08-01 에 닫혔다 — `PostgresAdminMemberRepository.update_member`
+가 `now = utc_now()` 로 시계를 읽어 엔티티 메서드(`member.suspend(now=…)` 등)에 먹이던
+자리다. #6(Member/Membership) 전환에서 그 매핑이 응용 층(`member_mutations.member_mutation`)
+으로 올라가면서 시계도 usecase 주입(`UpdateMemberUsecase.clock`)이 됐다. 같은 판에서
+`create_store_invitation_usecase` 의 직접 읽기도 주입으로 올라갔다.
+나머지 자리는 각자 이유가 있거나 (JWT `exp` 검증, 수신 시각 확정, 에러 응답 타임스탬프)
+아직 아무도 안 만진 잔여다.
 
 생성자 주입 형태의 예외는 `adapters/outbound/auth/supabase_dashboard_token_verifier`
 의 `clock: Any = time.time` 이다. 앱 도메인 시각이 아니라 JWT `exp` 검증용 unix epoch
@@ -208,21 +210,29 @@ comfort_feedback)와는 등급이 다르다 — 정렬 단독은 "화면 순서�
 되돌릴지는 사람이 정해야 한다. 지금은 **현상 유지**(되돌리지 않음)로 두고 사실만
 남긴다 — 다음 항목들은 이 문단을 근거로 "정렬 단독은 자동 통과"라고 읽지 마라.
 
-### 5-2. Member — 이미 앱 시계다 (#6 이 재확인할 것)
+### 5-2. Member — 이미 앱 시계다 (#6 이 재확인했다, 2026-08-01)
 
 `Member.register(now=…)` 가 `created_at=now, updated_at=now` 를 박고, 그 `now` 는
 `social_login_usecase.SocialLoginUsecase.execute` 의 `self.clock()` — 즉 **앱 시계**다.
 운영 범주의 쓰기(래칫 `_TIMESTAMP_WRITERS["members"]` 참조)는 엔티티 값을 그대로
-옮긴다 — `postgres_member_repository.find_or_create_member_by_oauth` 의
+옮긴다 — 원자 `postgres_member_repository.claim` 의
 `pg_insert(...).values(created_at=member.created_at, …)` + `on_conflict_do_nothing`,
-그리고 `postgres_admin_member_repository._persist` 의
-`update(MemberRow).values(…, updated_at=member.updated_at)`.
+그리고 정본 U `postgres_member_repository.update` 의 통짜
+`update(MemberRow).values(…, created_at=…, updated_at=entity.updated_at)`.
 
-⚠️ **`postgres_admin_member_repository._insert` 를 운영으로 세지 마라.** 호출자가
-없다 — 래칫이 `dead` 로 분류하고 `test_dead_timestamp_writers_are_still_dead` 가 그
-사실 자체를 잰다. 포트 `app/core/ports/repositories/aircon_repository.py` 의 모듈
-docstring 이 "점유자 0인 슬롯을 만들지 마라" 의 **실물 사례**로 바로 이 심볼을 든다.
-#6 담당자가 이걸 운영으로 읽고 포트 슬롯으로 승격시키면 그 근거가 사라진다.
+#6 이 한 일은 **옮기기가 아니라 안 깨뜨리기**였다(아래 소비자 두 갈래를 그대로 뒀다).
+채널로 갈렸던 두 어댑터가 합쳐지면서 운영 쓰기가 `claim`·`update` 둘로 줄었고,
+호출자 0건이던 `PostgresAdminMemberRepository._insert`(`dead` 범주)는 그 파일과 함께
+사라졌다 — **오늘 `dead` 범주의 점유자가 0이다.** 개수를 믿지 말고 세라:
+
+    grep -oE ': "(운영|dev 전용|비-Python|dead)",' \
+         tests/unit/test_clock_injection_convention.py | sort | uniq -c
+
+2026-08-01 기준 운영 4 · dev 전용 2 · 비-Python 1 · dead 0 이다.
+`test_dead_timestamp_writers_are_still_dead` 는 여전히 돌지만 재는 대상이 없다("위반
+0" 이 아니라 "대상 0" — §3 의 첫 번째 구별). 포트
+`app/core/ports/repositories/aircon_repository.py` 의 "점유자 0인 슬롯을 만들지 마라"
+는 이제 그 심볼을 **과거 사례**로 든다.
 
 ⚠️ (c) 는 **운영 범주 안에서만 통과**한다. 밖에 둘이 있다:
   · `dev_seed.ensure_dev_membership_context` — `members` upsert 가 타임스탬프를 안
@@ -248,16 +258,18 @@ docstring 이 "점유자 0인 슬롯을 만들지 마라" 의 **실물 사례**�
 
 **#6(Member/Membership) 담당자가 "Member 는 아직 DB 시계"를 전제로 출발하면 안 된다**
 — 이미 옮겨져 있고, 할 일은 옮기는 게 아니라 위 두 소비자를 깨지 않는지 재는 것이다.
-특히 `PostgresAdminMemberRepository.update_member` 의 `now = utc_now()`(어댑터가
-시계를 읽는 자리, §3)를 usecase 주입으로 끌어올릴 때 그 값이 위 정렬 키에 그대로
-들어간다.
+✅ 그렇게 했다(2026-08-01). `PostgresAdminMemberRepository.update_member` 의
+`now = utc_now()`(어댑터가 시계를 읽는 자리, §3)가 `UpdateMemberUsecase.clock` 주입으로
+올라갔고, 그 값이 위 정렬 키(`created_at`)가 아니라 `updated_at` 에만 들어간다 —
+`created_at` 은 U 의 통짜 UPDATE 에서도 **복원한 저장값 그대로** 되쓰인다.
 
 ## 6. DB 시계를 유지하는 자리
 
 | 컬럼 | 쓰는 곳 | 읽는 소비자 | 어긴 기준 |
 |---|---|---|---|
 | `comfort_feedback.created_at` | `postgres_feedback_repository.create` (안 넣는다 → `server_default`) | `postgres_store_queries` 의 `latest_pause` 가 `created_at >= now() - make_interval(…)` · `postgres_feedback_queries` 가 `device_commands` 와 `union_all` 후 `order_by(created_at desc).limit(500)` + 커서 | (a)(b) |
-| `store_invitations.created_at` | `postgres_member_repository.create_store_invitation` (**일부러** 안 넣는다) | 30초 쿨다운이 `created_at > now() - 30s` | (a) |
+| `store_invitations.created_at` | `postgres_store_invitation_repository.issue` (**일부러** 안 넣는다 — `StoreInvitation.issue()` 가 앱 시계 값을 채워 오는데도 `.values()` 로 안 옮긴다) | 30초 쿨다운이 `created_at > now() - 30s` | (a) |
+| `memberships.created_at` / `updated_at` | `membership_helpers.insert_membership`(안 넣는다 → `server_default`) · 정본 U 와 `grant`·`transfer_owner` 의 UPDATE 가 `updated_at=func.now()` | `membership_helpers.fetch_memberships` 의 `order_by(status asc, created_at desc, id desc)` · wire `DashboardMembershipResponse` | (b)(c) |
 | `work_orders.created_at` / `updated_at` | `postgres_work_order_repository.schedule` (안 넣는다) | `postgres_work_order_queries` 의 `order_by(scheduled_date asc, created_at asc)` | (b) |
 | `work_orders.completed_at` / `canceled_at` (**닫는 시각**) | `postgres_work_order_repository.close` 가 `func.now()` 를 찍는다 | 같은 UPDATE 가 `updated_at` 도 `func.now()` 로 찍는다 | (c) |
 | `device_commands.expires_at` | `postgres_device_command_repository` 가 `now() + make_interval(…, ttl)` | `tests/integration/test_dashboard_command_expiry_db.py` 가 `abs(expires_at - (created_at + TTL)) < 2s` 를 잰다 | (a)(c) |
@@ -295,7 +307,7 @@ Store 를 전환할 때 앱 시계로 옮겨도 된다(#7). ⚠️ 이건 검사
 | 컬럼 | 읽는 소비자 | 판정 |
 |---|---|---|
 | `aircons.created_at` / `updated_at` | `postgres_device_queries.find_aircons_with_nodes` 단독 정렬 키 · `postgres_store_queries.list_store_zone_snapshots` 3단 정렬(2번째 키) | (a) 통과 · (b) **정렬 단독**으로 감수 — 🔶 은수 판단 대기(§5-1) · (c) 는 **운영 범주 안에서만** 통과하고 dev 전용 쓰기가 DB 시계다(§5-1) |
-| `members.created_at` / `updated_at` | wire `dto/dashboard_response.DashboardMemberResponse` → 스냅샷 `dashboard_get_user.json`·`dashboard_list_users.json` · 정렬 `postgres_admin_queries.list_members` `created_at.desc(), id.desc()` + `limit` | (a)(b) 통과 · (c) 는 **운영 범주 안에서만** 통과 — dev 전용(`dev_seed`)과 비-Python(`scripts/seed-live.sh`, **라이브 DB**)이 DB 시계로 찍는다(§5-2). #6 은 "옮기기"가 아니라 "안 깨뜨리기" 작업 |
+| `members.created_at` / `updated_at` | wire `dto/dashboard_response.DashboardMemberResponse` → 스냅샷 `dashboard_get_user.json`·`dashboard_list_users.json` · 정렬 `postgres_admin_queries.list_members` `created_at.desc(), id.desc()` + `limit` | (a)(b) 통과 · (c) 는 **운영 범주 안에서만** 통과 — dev 전용(`dev_seed`)과 비-Python(`scripts/seed-live.sh`, **라이브 DB**)이 DB 시계로 찍는다(§5-2). #6 은 "옮기기"가 아니라 "안 깨뜨리기" 작업이었고, 그렇게 끝났다(2026-08-01) |
 | `refresh_tokens.created_at` / `revoked_at` (#5 에서 옮김, 2026-08-01) | **읽는 코드를 찾지 못했다.** `revoked_at` 은 값이 아니라 **존재만** 소비된다 — `RefreshToken.is_revoked()`(→ `logout_usecase`·`refresh_token_usecase`)와 부분 유니크 `uq_refresh_tokens_active_member` 의 `WHERE revoked_at is null`. `created_at` 은 wire 에도 정렬에도 안 실린다 | (a)(b)(c) 통과. ⚠️ (c) 는 **셋을 함께 옮겼기 때문에** 성립한다 — U 슬롯의 통짜 UPDATE 가 `revoked_at` 에 엔티티 값을 쓸 수밖에 없어서, 선행 폐기 두 문장(`issue`·`rotate`)의 `func.now()` 를 같이 앱 시계로 옮기지 않으면 한 컬럼이 두 시계로 갈린다. 쓰기 목록은 래칫 `_TIMESTAMP_WRITERS["refresh_tokens"]` |
 | `control_policies.updated_at` (#7 이 옮겼다) | **읽는 소비자를 찾지 못했다** — 아래 문단이 세는 명령과 근거다 | (a)(b) 통과(소비자 0) · (c) 는 **운영 범주 안에서도 안 통과** — 아래 문단 |
 

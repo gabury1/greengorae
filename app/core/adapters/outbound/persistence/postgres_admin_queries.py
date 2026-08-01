@@ -1,11 +1,13 @@
 """Postgres 구현 — 회원(member) 목록 조회 어댑터.
 
-AdminQueries 포트(`app.core.ports.queries.admin_queries`)의 구현체. 정본 저장소
-(`PostgresAdminMemberRepository`)에서 파일 단위로 갈라져 나왔다 — 조인 + 집계 +
-페이지네이션 투영인 `list_members` 하나만 여기 산다.
+AdminQueries 포트(`app.core.ports.queries.admin_queries`)의 구현체. 정본 저장소에서
+파일 단위로 갈라져 나왔다 — 매장을 조인한 투영만 여기 산다: 조인 + 집계 + 페이지네이션인
+`list_members`, 그리고 2026-08-01 Member/Membership 전환에서 넘어온 소속 투영 둘
+(`list_memberships`·`find_membership`). 소속 투영이 여기로 온 이유는 반환 타입이 아니라
+성격이다 — `Membership` 엔티티에 `store_name`·`store_status` 가 **없다**.
 
-정본 저장소와 같은 container 소유 `sessionmaker`를 받는다(그쪽이 받는 인자가 그것
-하나뿐이라 넘길 다른 주입 설정도 없다). 읽기 메서드뿐이라 `write_tx()`를 쓰지 않는다 —
+정본 저장소와 같은 container 소유 `sessionmaker`를 받는다. 읽기 메서드뿐이라
+`write_tx()`를 쓰지 않는다 —
 `session_factory()`를 직접 열어 커밋 없이 `with` 종료 시 Session.close()의 암묵적
 rollback으로 닫힌다(정본 쪽 "메서드 하나 = Session 하나" 경계 그대로).
 
@@ -29,6 +31,7 @@ from app.core.adapters.outbound.persistence.orm.member import MemberRow, Members
 from app.core.ports.contracts.member import (
     DashboardMemberStatus,
     DashboardMemberList,
+    DashboardMembership,
 )
 from app.core.ports.queries.admin_queries import AdminQueries
 
@@ -66,6 +69,21 @@ class PostgresAdminQueries(AdminQueries):
             )
             items = [_member_from_row(row, memberships.get(row["id"], [])) for row in rows]
         return DashboardMemberList(items=items, total=int(total))
+
+    def list_memberships(self, member_id: UUID) -> list[DashboardMembership] | None:
+        with self.session_factory() as session:
+            # 회원 부재와 "소속 없음(빈 리스트)"을 구분하기 위해 존재 여부를 먼저 확인(None vs []).
+            if self._member_exists(session, member_id) is False:
+                return None
+            return membership_helpers.fetch_memberships(session, member_id)
+
+    def find_membership(self, membership_id: UUID) -> DashboardMembership | None:
+        with self.session_factory() as session:
+            return membership_helpers.fetch_membership(session, membership_id)
+
+    @staticmethod
+    def _member_exists(session, member_id: UUID) -> bool:
+        return session.execute(select(literal(1)).where(MemberRow.id == member_id)).first() is not None
 
     def _list_filters(
         self,

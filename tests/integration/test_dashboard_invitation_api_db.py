@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import hmac
+from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
@@ -28,7 +29,9 @@ from app.common.dependencies import (
     get_revoke_store_invitation_usecase,
 )
 from app.core.adapters.inbound.dashboard_router import dashboard_router
-from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
+from app.core.adapters.outbound.persistence.postgres_store_invitation_repository import (
+    PostgresStoreInvitationRepository,
+)
 from app.core.application.membership.create_store_invitation_usecase import (
     CreateStoreInvitationUsecase,
 )
@@ -111,10 +114,10 @@ def _cleanup(engine):
 
 
 def _build_client(member_id):
-    repo = PostgresMemberRepository(
+    repo = PostgresStoreInvitationRepository(
         sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET
     )
-    usecase = CreateStoreInvitationUsecase(repo)
+    usecase = CreateStoreInvitationUsecase(repo, invite_code_hash_secret=INVITE_SECRET)
     revoke_usecase = RevokeStoreInvitationUsecase(repo)
     app = FastAPI()
     register_error_handlers(app)
@@ -213,10 +216,10 @@ def test_i3_existing_owner_can_issue_and_add_another_owner(engine):
     with engine.begin() as conn:
         _seed_member(conn, _CONSUMER_MEMBER_ID)
 
-    repo = PostgresMemberRepository(
+    repo = PostgresStoreInvitationRepository(
         sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET
     )
-    context = repo.use_invitation_to_create_membership(_CONSUMER_MEMBER_ID, key)
+    context = repo.redeem(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
 
     assert context.store.id == _OWNER_STORE_ID
     assert context.membership.member_id == _CONSUMER_MEMBER_ID
@@ -417,11 +420,11 @@ def test_i4e_deleted_invite_cannot_create_membership(engine):
     with engine.begin() as conn:
         _seed_member(conn, _CONSUMER_MEMBER_ID)
 
-    repo = PostgresMemberRepository(
+    repo = PostgresStoreInvitationRepository(
         sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET
     )
     with pytest.raises(AppException) as exc_info:
-        repo.use_invitation_to_create_membership(_CONSUMER_MEMBER_ID, key)
+        repo.redeem(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
 
     assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_REVOKED
     with engine.connect() as conn:
@@ -456,15 +459,19 @@ def test_i4g_delete_unknown_store_returns_404(engine):
 
 def test_i5_onboarding_store_consumption_creates_membership(engine):
     # 소비 완화(ACTIVE→ACTIVE/ONBOARDING)를 실DB로: ONBOARDING 매장에서 사장 연결이 된다.
-    repo = PostgresMemberRepository(
+    repo = PostgresStoreInvitationRepository(
         sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET
     )
-    issued = CreateStoreInvitationUsecase(repo).execute(_STORE_ID, None)
+    issued = CreateStoreInvitationUsecase(repo, invite_code_hash_secret=INVITE_SECRET).execute(
+        _STORE_ID, None
+    )
 
     with engine.begin() as conn:
         _seed_member(conn, _CONSUMER_MEMBER_ID)
 
-    context = repo.use_invitation_to_create_membership(_CONSUMER_MEMBER_ID, issued.connection_key)
+    context = repo.redeem(
+        code=issued.connection_key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc)
+    )
 
     assert context.store.id == _STORE_ID
     assert context.store.status == "ONBOARDING"
@@ -489,10 +496,10 @@ def test_i7_staff_invite_on_onboarding_store_is_consumable(engine):
             {"id": uuid4(), "s": _STORE_ID, "h": _hash_key(staff_key)},
         )
 
-    repo = PostgresMemberRepository(
+    repo = PostgresStoreInvitationRepository(
         sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET
     )
-    context = repo.use_invitation_to_create_membership(_STAFF_MEMBER_ID, staff_key)
+    context = repo.redeem(code=staff_key, member_id=_STAFF_MEMBER_ID, now=datetime.now(timezone.utc))
 
     assert context.store.id == _STORE_ID
     assert context.store.status == "ONBOARDING"
@@ -535,7 +542,7 @@ def test_i6_unknown_admin_member_is_nulled_not_500(engine):
 
 
 def _make_repo():
-    return PostgresMemberRepository(
+    return PostgresStoreInvitationRepository(
         sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET
     )
 
@@ -563,7 +570,7 @@ def test_i9_used_invitation_maps_to_already_used(engine):
         )
 
     with pytest.raises(AppException) as exc_info:
-        _make_repo().use_invitation_to_create_membership(_CONSUMER_MEMBER_ID, key)
+        _make_repo().redeem(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
 
     assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_ALREADY_USED
 
@@ -585,7 +592,7 @@ def test_i10_expired_invitation_maps_to_expired(engine):
         )
 
     with pytest.raises(AppException) as exc_info:
-        _make_repo().use_invitation_to_create_membership(_CONSUMER_MEMBER_ID, key)
+        _make_repo().redeem(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
 
     assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_EXPIRED
 
@@ -608,7 +615,7 @@ def test_i11_invitation_on_archived_store_maps_to_store_not_active(engine):
         )
 
     with pytest.raises(AppException) as exc_info:
-        _make_repo().use_invitation_to_create_membership(_CONSUMER_MEMBER_ID, key)
+        _make_repo().redeem(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
 
     assert exc_info.value.error_code == AuthErrorCode.AUTH_STORE_NOT_ACTIVE
 
@@ -634,7 +641,7 @@ def test_i12_suspended_member_maps_to_member_not_allowed(engine):
         )
 
     with pytest.raises(AppException) as exc_info:
-        _make_repo().use_invitation_to_create_membership(_SUSPENDED_MEMBER_ID, key)
+        _make_repo().redeem(code=key, member_id=_SUSPENDED_MEMBER_ID, now=datetime.now(timezone.utc))
 
     assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED
 
@@ -658,7 +665,7 @@ def test_i13_member_with_active_store_can_join_another_store(engine):
             {"id": uuid4(), "s": _STORE_ID, "h": _hash_key(key)},
         )
 
-    context = _make_repo().use_invitation_to_create_membership(_OWNER_MEMBER_ID, key)
+    context = _make_repo().redeem(code=key, member_id=_OWNER_MEMBER_ID, now=datetime.now(timezone.utc))
 
     assert context.membership.store_id == _STORE_ID
     assert context.membership.status == "active"
@@ -711,7 +718,7 @@ def test_i14_rejoin_same_store_translates_unique_violation(engine):
         )
 
     with pytest.raises(AppException) as exc_info:
-        _make_repo().use_invitation_to_create_membership(_REJOIN_MEMBER_ID, key)
+        _make_repo().redeem(code=key, member_id=_REJOIN_MEMBER_ID, now=datetime.now(timezone.utc))
 
     assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE
     # 위반으로 롤백돼 새 active 멤버십은 생기지 않았다.

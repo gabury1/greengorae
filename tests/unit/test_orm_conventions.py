@@ -32,12 +32,16 @@ from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow,
 from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedbackRow
 from app.core.adapters.outbound.persistence.orm.telemetry import CommandLogRow, SensorReadingRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
+from app.core.adapters.outbound.persistence.orm.invitation import StoreInvitationRow
+from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.orm.work_order import WorkOrderRow
 from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
 from app.core.domain.models.feedback.comfort_feedback import ComfortFeedback
+from app.core.domain.models.member.member import Member
+from app.core.domain.models.member.membership import Membership
 from app.core.domain.models.ops.work_order import WorkOrder
 from app.core.domain.models.telemetry.sensor_reading import SensorReading
 from app.core.domain.models.store.store import Store
@@ -506,6 +510,34 @@ _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str
         # 판정 근거는 포트 `create` docstring 에 있다.
         frozenset(),
     ),
+    # Member 는 C 를 안 연다 — 회원이 생기는 **운영** 경로가 원자 `claim`(oauth 자연키
+    # get-or-create) 뿐이고, 그 `.values()` 는 아래 `_ATOMIC_CREATE_SLOTS` 가 잰다.
+    # ⚠️ 운영 밖의 `members` INSERT 는 이 래칫이 **안 본다**(범주와 세는 명령은
+    # `ports/repositories/member_repository.py` 모듈 docstring 의 C 항목):
+    #   dev 전용 `dev_seed.ensure_dev_membership_context` · 비-Python `scripts/seed-live.sh`.
+    #   둘 다 엔티티를 안 거치므로 컬럼↔필드 1:1 대조 대상이 아니다.
+    # 여섯째 칸은 C 를 안 여니 비어 있다.
+    (
+        "postgres_member_repository",
+        MemberRow.__table__,
+        Member,
+        frozenset({"update"}),
+        frozenset(),
+        frozenset(),
+    ),
+    # Membership 도 C 를 안 연다 — 운영 생성이 전부 원자(`grant`·`transfer_owner`·`redeem`)고,
+    # 그 셋이 공유하는 INSERT 가 `membership_helpers.insert_membership` 이다
+    # (그쪽도 `_ATOMIC_CREATE_SLOTS` 에 등록돼 있다). 여기도 dev 전용 `dev_seed` 의
+    # `pg_insert(memberships_t)` 는 안 본다 — 같은 이유다.
+    # 여섯째 칸은 C 를 안 여니 비어 있다.
+    (
+        "postgres_membership_repository",
+        MembershipRow.__table__,
+        Membership,
+        frozenset({"update"}),
+        frozenset(),
+        frozenset(),
+    ),
 ]
 
 _CANON_CRUD_IDS = [module for module, _t, _e, _slots, _derived, _db in _CANON_CRUD_ADAPTERS]
@@ -603,7 +635,12 @@ def _sole_values_call_keys(module_stem: str, method: str, *, statement: str | No
             f"{module_stem}.{method} 의 `.values(...)` 체인 앞머리를 AST 로 못 읽었다 — "
             "못 읽는 것을 '아님'으로 접으면 래칫이 죽는다"
         )
-        calls = [call for call, head in zip(calls, heads) if head == statement]
+        # `pg_insert` 는 postgres 방언 INSERT 다 — `on_conflict_do_*` 를 쓰는 원자
+        # (`claim` · `announce` 등)가 그 철자를 쓴다. 같은 문장 종류를 다른 이름으로
+        # 부른다는 이유로 필터에서 떨어뜨리면 그 슬롯은 "위반 0" 이 아니라 **검사기가
+        # 안 봄**이 된다(2026-08-01 Member 합류 때 `claim` 이 실제로 그렇게 떨어졌다).
+        aliases = {"insert": {"insert", "pg_insert"}}.get(statement, {statement})
+        calls = [call for call, head in zip(calls, heads) if head in aliases]
     expected_kind = f"`{statement}(...)...values(...)`" if statement else "`.values(...)`"
     assert len(calls) == 1, (
         f"{module_stem}.{method} 안의 {expected_kind} 호출이 {len(calls)}개다(기대 1개) — "
@@ -1414,6 +1451,40 @@ _ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
         #   그것이다(같은 `session` 이라 트랜잭션은 그대로다). 트랜잭션 경계를 이 등록이
         #   재지는 않는다 — 그쪽은 실 DB 그물이 잰다.
         frozenset({"created_at", "updated_at"}),
+    ),
+    (
+        # 회원이 생기는 **운영** 경로("유일한"이 아니다 — dev_seed·seed-live.sh 가 반증한다,
+        # 세는 명령은 `member_repository.py` C 항목). `id`·시각 둘까지 엔티티가 들고 오므로
+        # 빼는 컬럼이 없다 — `members.created_at/updated_at` 은 이미 앱 시계다(clock 규약 §5).
+        "postgres_member_repository",
+        "claim",
+        MemberRow.__table__,
+        frozenset(),
+    ),
+    (
+        # `memberships` 로 가는 **운영 INSERT**("유일한"이 아니다 — dev 전용 `dev_seed` 가
+        # `pg_insert(memberships_t)` 로 따로 넣는다. 세는 명령은 `insert_membership`
+        # docstring). 저장소가 아니라 공유 헬퍼에 있어 파일 stem 이 `postgres_` 로
+        # 시작하지 않지만, 래칫은 persistence/ 안의 파일이면 읽는다. 원자 셋
+        # (`grant`·`transfer_owner`·`redeem`)이 전부 이 한 문장을 부르므로 여기 한 줄이
+        # 셋을 함께 잰다.
+        "membership_helpers",
+        "insert_membership",
+        MembershipRow.__table__,
+        # 시각 둘 — `server_default now()`(DB 시계) 유지. 엔티티가 값을 들고 오지만 저장을
+        # 지시하지 않는다(clock 규약 §6 판정 (c)): `fetch_memberships` 의 정렬이
+        # `created_at` 을 쓰고, 같은 컬럼을 U 슬롯이 `func.now()` 로 찍는다.
+        frozenset({"created_at", "updated_at"}),
+    ),
+    (
+        # 연결 키 발급. `created_at` 만 DB 시계다 — 30초 쿨다운 술어가
+        # `created_at > now() - 30s` 로 **DB 시계끼리** 비교하기 때문이다. 엔티티
+        # (`StoreInvitation.issue`)가 앱 시계 값을 이미 채워 오므로, 이 자리는 "엔티티
+        # 필드를 그대로 옮기면 깨지는" 대표 사례다(어댑터 `.values()` 옆 주석).
+        "postgres_store_invitation_repository",
+        "issue",
+        StoreInvitationRow.__table__,
+        frozenset({"created_at"}),
     ),
 ]
 

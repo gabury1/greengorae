@@ -132,16 +132,14 @@ name = "Postgres 저장소 어댑터는 서로 무관하다 (파일 단위)"
 type = "independence"
 # outbound.persistence 패키지 하나로 묶으면 그 안 저장소 14개 사이 교차가
 # 구조적으로 검출 불가하다(패키지 내부 임포트로 뭉개짐 → 0건으로 위장). 그래서
-# 저장소 "파일"(모듈)을 개별 노드로 나열한다 — 이래야 실제 교차(예:
-# postgres_admin_member_repository가 postgres_admin_membership_repository를 직접
-# import)가 잡힌다. dev_seed·membership_helpers·row_converters·orm/*은 저장소(포트 구현)
-# 자체가 아니라 공유 헬퍼라 노드에서 뺐다(다수 저장소가 함께 쓰는 것이 설계 의도).
+# 저장소 "파일"(모듈)을 개별 노드로 나열한다 — 이래야 실제 교차(예: 회원 어댑터가
+# 소속 어댑터를 직접 import)가 잡힌다. dev_seed·membership_helpers·row_converters·orm/*은
+# 저장소(포트 구현) 자체가 아니라 공유 헬퍼라 노드에서 뺐다(다수 저장소가 함께 쓰는 것이
+# 설계 의도).
 # 노드 수는 tests/unit/test_orm_conventions.py의 드리프트 래칫이 persistence/의
 # postgres_*_repository.py 파일 수와 항상 맞는지 검사한다.
 modules = [
     "app.core.adapters.outbound.persistence.postgres_admin_auth_repository",
-    "app.core.adapters.outbound.persistence.postgres_admin_member_repository",
-    "app.core.adapters.outbound.persistence.postgres_admin_membership_repository",
     "app.core.adapters.outbound.persistence.postgres_admin_queries",
     "app.core.adapters.outbound.persistence.postgres_aircon_repository",
     "app.core.adapters.outbound.persistence.postgres_auth_queries",
@@ -156,8 +154,10 @@ modules = [
     "app.core.adapters.outbound.persistence.postgres_hub_repository",
     "app.core.adapters.outbound.persistence.postgres_insights_queries",
     "app.core.adapters.outbound.persistence.postgres_member_repository",
+    "app.core.adapters.outbound.persistence.postgres_membership_repository",
     "app.core.adapters.outbound.persistence.postgres_node_repository",
     "app.core.adapters.outbound.persistence.postgres_schema_readiness",
+    "app.core.adapters.outbound.persistence.postgres_store_invitation_repository",
     "app.core.adapters.outbound.persistence.postgres_store_queries",
     "app.core.adapters.outbound.persistence.postgres_store_repository",
     "app.core.adapters.outbound.persistence.postgres_telemetry_repository",
@@ -168,8 +168,6 @@ modules = [
 # 여러 저장소를 동시에 아는 것은 교차가 아니라 배선이므로 예외 처리한다.
 ignore_imports = [
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_admin_auth_repository",
-    "app.common.container -> app.core.adapters.outbound.persistence.postgres_admin_membership_repository",
-    "app.common.container -> app.core.adapters.outbound.persistence.postgres_admin_member_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_aircon_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_auth_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_control_policy_repository",
@@ -179,8 +177,10 @@ ignore_imports = [
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_hub_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_insights_queries",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_member_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.postgres_membership_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_node_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_schema_readiness",
+    "app.common.container -> app.core.adapters.outbound.persistence.postgres_store_invitation_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_store_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_telemetry_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_work_order_repository",

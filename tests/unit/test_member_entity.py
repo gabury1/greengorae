@@ -269,7 +269,7 @@ class TestChangeProfile:
         assert member.updated_at == before
 
     def test_empty_request_is_a_no_op_not_a_rejection(self):
-        # 빈 요청 거부는 저장소가 진다(`postgres_admin_member_repository` 의 `touched`).
+        # 빈 요청 거부는 응용 층이 진다(`application/member/member_mutations` 의 `touched`).
         # 엔티티가 막던 것은 "보냈는데 값이 같다" 였고 그건 오류가 아니다.
         member = _member()
         before = member.updated_at

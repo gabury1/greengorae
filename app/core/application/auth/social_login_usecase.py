@@ -79,7 +79,7 @@ class SocialLoginUsecase:
             )
         )
 
-        member = self.member_repository.find_or_create_member_by_oauth(
+        member = self.member_repository.claim(
             Member.register(
                 oauth_provider=account.provider,
                 oauth_subject=account.oauth_subject,

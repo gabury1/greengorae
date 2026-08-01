@@ -1,25 +1,30 @@
 """회원 단건 조회 유스케이스.
 
 목적: 대시보드가 회원 한 명의 상세(소속 목록 포함)를 얻는다.
-핵심 책임: 결과 부재(None)를 도메인 에러코드로 승격해 상단 어댑터가 404로 번역하게 한다.
-주의: 반환 타입은 회원+소속을 합친 조회 투영이지 Member 엔티티가 아니다. 쓰기가 걸리지 않는
-      읽기라 엔티티를 거치지 않는다(Entity 부품 §3 — 가르는 축은 "쓰기가 걸리느냐").
-주요 협력자: AdminMemberRepository(조회 위임 대상).
+핵심 책임: 회원 부재(None)를 도메인 에러코드로 승격하고, 엔티티와 소속 투영을 화면 계약으로
+      합친다.
+주의: 응답의 `memberships` 는 매장을 조인한 투영이라 `Membership` 엔티티로는 답이 안 된다
+      (엔티티에 `store_name`·`store_status` 가 없다) — 그래서 정본 R 과 조회 포트를 함께 쓴다.
+주요 협력자: MemberRepository(정본 R), AdminQueries(소속 투영).
 """
 
 from uuid import UUID
 
 from app.common.error import AppException, MemberErrorCode
-from app.core.ports.repositories.admin_repository import AdminMemberRepository
+from app.core.ports.contracts.member import DashboardMember, dashboard_member_of
+from app.core.ports.queries.admin_queries import AdminQueries
+from app.core.ports.repositories.member_repository import MemberRepository
 
 
 class GetMemberUsecase:
-    def __init__(self, admin_member_repository: AdminMemberRepository):
-        self.admin_member_repository = admin_member_repository
+    def __init__(self, member_repository: MemberRepository, admin_queries: AdminQueries):
+        self.member_repository = member_repository
+        self.admin_queries = admin_queries
 
-    def execute(self, member_id: UUID):
-        member = self.admin_member_repository.get_member(member_id)
+    def execute(self, member_id: UUID) -> DashboardMember:
+        member = self.member_repository.find(member_id)
         # 포트가 None을 반환 = 미존재. 유스케이스가 도메인 에러코드로 승격한다.
         if member is None:
             raise AppException(MemberErrorCode.DASHBOARD_USER_NOT_FOUND)
-        return member
+        memberships = self.admin_queries.list_memberships(member_id) or []
+        return dashboard_member_of(member, memberships)

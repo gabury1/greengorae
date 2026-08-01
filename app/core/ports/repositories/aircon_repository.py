@@ -6,8 +6,10 @@
 
 표준 슬롯은 create/find/update 셋이고, 삭제는 원자 `decommission` 이 유일 경로다
 (구 이름 `delete_aircon` 은 그 안으로 흡수돼 사라졌다).
-**`delete` 슬롯을 새로 만들지 말 것.** 점유자 0인 슬롯은 다음 사람이 집어드는
-함정이다(이 레포에 `_insert` 가 dead code 로 남아 있는 것이 그 실물 사례다).
+**`delete` 슬롯을 새로 만들지 말 것.** 점유자 0인 슬롯은 다음 사람이 집어드는 함정이다.
+실물 사례가 있었다 — `PostgresAdminMemberRepository._insert` 가 호출자 0건인 채로 남아
+있었고, 2026-08-01 Member 전환에서 그 파일과 함께 사라졌다(그 자리를 재던 래칫은
+`tests/unit/test_clock_injection_convention.py` 의 `_TIMESTAMP_WRITERS` 다).
 
 같은 이유로 `find_by`/`find_all` 도 선언하지 않는다. `uq_aircons_store_id_name` 은
 진짜 자연키지만 호출자가 0이고, 목록 조회는 이미 `DeviceQueries` 로 갈렸다.
