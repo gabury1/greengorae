@@ -4,8 +4,10 @@
 전 메서드를 SQL 문자열 단언으로 커버했다. ORM 전환(§5-1 확장, §8 O5)으로
 `use_invitation_to_create_membership`의 멤버십 생성·초대 소진 표시,
 `create_store_invitation`/`revoke_active_store_invitation`의 초대 revoke·
-발급, `create_refresh_token`/`find_refresh_token`/`rotate_refresh_token`/
-`revoke_refresh_token`이 `session.add()`/`select()`/`update()` Core 구문으로
+발급, 그리고 refresh token 정본 슬롯(원자 `issue`·`rotate` · R `find` · U `update` —
+2026-08-01 전환 전에는 `create_refresh_token`/`find_refresh_token`/
+`rotate_refresh_token`/`revoke_refresh_token` 넷이었다)이
+`insert()`/`select()`/`update()` Core 구문으로
 바뀌면서, O1/O3(`test_postgres_work_order_repository.py`,
 `test_postgres_dashboard_user_repository.py`)와 같은 FakeSession 스타일로
 "Session에 뭐가 add/commit되는지" · "SQL/락이 원하는 모양으로 나가는지"를
@@ -36,9 +38,6 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 
 from app.common.error import AppException, AuthErrorCode, MemberErrorCode, StoreErrorCode
-from app.core.adapters.outbound.persistence.orm.auth import (
-    RefreshTokenRow,
-)
 from app.core.adapters.outbound.persistence.orm.invitation import (
     StoreInvitationRow,
 )
@@ -48,7 +47,8 @@ from app.core.adapters.outbound.persistence.postgres_auth_queries import Postgre
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
 from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
 from app.core.domain.models.member.member import Member
-from app.core.ports.repositories.auth_repository import AuthMembershipContext, AuthRefreshToken
+from app.core.domain.models.auth.refresh_token import RefreshToken
+from app.core.ports.repositories.auth_repository import AuthMembershipContext
 
 
 def _pg_sql(statement) -> str:
@@ -111,8 +111,16 @@ class FakeResult:
     def __init__(self, value: Any = None, rowcount: int | None = None):
         self._value = value
         self.rowcount = rowcount
+        # 어느 종결자로 읽었는지 — 단건 슬롯이 `.one_or_none()` 인지 `.first()` 인지를
+        # 재기 위해서다. `.first()` 는 2행을 조용히 삼키므로 둘은 같은 값이 아니다.
+        self.terminals: list[str] = []
 
     def scalar_one_or_none(self):
+        self.terminals.append("scalar_one_or_none")
+        return self._value
+
+    def one_or_none(self):
+        self.terminals.append("one_or_none")
         return self._value
 
     def mappings(self) -> "FakeResult":
@@ -122,9 +130,11 @@ class FakeResult:
         return self
 
     def first(self):
+        self.terminals.append("first")
         return self._value
 
     def all(self):
+        self.terminals.append("all")
         return self._value
 
 
@@ -139,6 +149,7 @@ class FakeSession:
         # execute된 실제 statement 객체도 보관 — Core 표현식(select/pg_insert/…)의
         # 구조·바인드 값을 postgresql 방언으로 컴파일해 검증하기 위함.
         self.statements: list[Any] = []
+        self.issued: list[FakeResult] = []
         self.added: list[Any] = []
         self.committed = False
         self.flush_count = 0
@@ -147,7 +158,14 @@ class FakeSession:
     def execute(self, statement, params: dict[str, Any] | None = None) -> FakeResult:
         self.calls.append((str(statement), params))
         self.statements.append(statement)
-        return self._results.pop(0)
+        result = self._results.pop(0)
+        self.issued.append(result)
+        return result
+
+    @property
+    def mapping_terminals(self) -> list[str]:
+        """발행된 결과들이 실제로 불린 종결자 목록(발행 순서)."""
+        return [terminal for result in self.issued for terminal in result.terminals]
 
     def add(self, obj: Any) -> None:
         self.added.append(obj)
@@ -752,107 +770,189 @@ class TestRevokeActiveStoreInvitation:
 
 
 class TestRefreshTokenLifecycle:
-    def test_create_revokes_existing_then_adds_new_token(self):
-        expires_at = datetime.now(timezone.utc) + timedelta(days=60)
-        session = FakeSession(
-            [
-                FakeResult(),  # revoke existing active tokens for member
-            ]
-        )
-        repo = _auth_repo(session)
+    """정본 슬롯 4개(원자 `issue`·`rotate` · R `find` · U `update`)의 Session 상호작용.
 
-        created = repo.create_refresh_token(OLD_REFRESH_ID, MEMBER_ID, expires_at)
+    ⚠️ **여기는 그물의 절반이다.** FakeSession 은 SQL 을 발행하지 않으므로 술어가
+    실제로 행을 고르는지·락이 걸리는지·부분 유니크가 지켜지는지를 재지 못한다. 그쪽은
+    `tests/integration/test_postgres_auth_repository_db.py`(실 DB)가 진다 — 전환 전에
+    그것부터 짠 이유가 이 구별이다("깨져도 초록"을 막는다).
+    """
 
-        assert created == AuthRefreshToken(
+    @staticmethod
+    def _token(**overrides) -> RefreshToken:
+        fields = dict(
             id=OLD_REFRESH_ID,
             member_id=MEMBER_ID,
-            expires_at=expires_at,
+            expires_at=NOW + timedelta(days=60),
             revoked_at=None,
+            created_at=NOW,
         )
-        revoke_sql, _ = session.calls[0]
-        assert "refresh_tokens" in revoke_sql.lower()
-        assert len(session.added) == 1
-        added = session.added[0]
-        assert isinstance(added, RefreshTokenRow)
-        assert added.id == OLD_REFRESH_ID
-        assert added.member_id == MEMBER_ID
+        fields.update(overrides)
+        return RefreshToken(**fields)
+
+    def test_issue_revokes_member_active_tokens_then_inserts_the_entity(self):
+        session = FakeSession([FakeResult(), FakeResult()])
+        repo = _auth_repo(session)
+
+        assert repo.issue(self._token()) is None
+
+        revoke_sql = _pg_sql(session.statements[0])
+        assert revoke_sql.startswith("update refresh_tokens set revoked_at=")
+        assert "member_id = %(member_id_1)s" in revoke_sql
+        assert "revoked_at is null" in revoke_sql
+        # 폐기 시각은 DB 시계(`now()`)가 아니라 **새 토큰의 발급 시각**이다 —
+        # 같은 컬럼을 U 슬롯이 엔티티 값으로 쓰기 때문(clock 규약 §4 (c)).
+        assert _pg_params(session.statements[0])["revoked_at"] == NOW
+
+        insert_sql = _pg_sql(session.statements[1])
+        assert insert_sql.startswith("insert into refresh_tokens")
+        assert _pg_params(session.statements[1]) == {
+            "id": OLD_REFRESH_ID,
+            "member_id": MEMBER_ID,
+            "expires_at": NOW + timedelta(days=60),
+            "revoked_at": None,
+            "created_at": NOW,
+        }
         assert session.committed is True
 
-    def test_find_returns_token_when_present(self):
-        expires_at = datetime.now(timezone.utc) + timedelta(days=60)
-        entity = RefreshTokenRow(
-            id=OLD_REFRESH_ID,
-            member_id=MEMBER_ID,
-            expires_at=expires_at,
-        )
-        session = FakeSession([FakeResult(value=entity)])
+    def test_find_returns_the_entity_when_present(self):
+        row = {
+            "id": OLD_REFRESH_ID,
+            "member_id": MEMBER_ID,
+            "expires_at": NOW + timedelta(days=60),
+            "revoked_at": None,
+            "created_at": NOW,
+        }
+        session = FakeSession([FakeResult(value=row)])
         repo = _auth_repo(session)
 
-        found = repo.find_refresh_token(OLD_REFRESH_ID)
+        assert repo.find(OLD_REFRESH_ID) == self._token()
+        # 단건 슬롯은 `.one_or_none()` — `.first()` 는 2행을 조용히 삼킨다.
+        assert session.mapping_terminals == ["one_or_none"]
 
-        assert found == AuthRefreshToken(
-            id=OLD_REFRESH_ID,
-            member_id=MEMBER_ID,
-            expires_at=expires_at,
-            revoked_at=None,
-        )
+    def test_find_returns_the_revoked_row_as_is(self):
+        """폐기된 토큰도 그대로 돌려주는 것이 계약이다 — 재사용 탐지가 여기 매달려 있다.
+
+        어댑터가 `revoked_at IS NULL` 술어를 더하면 이 어서션이 아니라 **SQL 검사**가
+        먼저 빨개진다(아래). 반환값만 재면 술어 추가를 못 잡는다 — FakeSession 은
+        술어를 실행하지 않기 때문이다.
+        """
+        row = {
+            "id": OLD_REFRESH_ID,
+            "member_id": MEMBER_ID,
+            "expires_at": NOW + timedelta(days=60),
+            "revoked_at": NOW,
+            "created_at": NOW,
+        }
+        session = FakeSession([FakeResult(value=row)])
+        repo = _auth_repo(session)
+
+        found = repo.find(OLD_REFRESH_ID)
+
+        assert found is not None and found.is_revoked()
+        select_sql = _pg_sql(session.statements[0])
+        assert "revoked_at is null" not in select_sql
+        assert "for update" not in select_sql  # R 은 잠그지 않는다
 
     def test_find_returns_none_when_absent(self):
         session = FakeSession([FakeResult(value=None)])
         repo = _auth_repo(session)
 
-        assert repo.find_refresh_token(OLD_REFRESH_ID) is None
+        assert repo.find(OLD_REFRESH_ID) is None
 
-    def test_rotate_revokes_current_then_adds_next(self):
-        expires_at = datetime.now(timezone.utc) + timedelta(days=60)
-        session = FakeSession([FakeResult(rowcount=1)])
+    def test_rotate_cas_revokes_current_then_inserts_next(self):
+        session = FakeSession([FakeResult(rowcount=1), FakeResult()])
         repo = _auth_repo(session)
 
-        rotated = repo.rotate_refresh_token(
-            OLD_REFRESH_ID,
-            NEW_REFRESH_ID,
-            MEMBER_ID,
-            expires_at,
-        )
+        assert repo.rotate(OLD_REFRESH_ID, self._token(id=NEW_REFRESH_ID)) is None
 
-        assert rotated == AuthRefreshToken(
-            id=NEW_REFRESH_ID,
-            member_id=MEMBER_ID,
-            expires_at=expires_at,
-            revoked_at=None,
-        )
-        sql, _ = session.calls[0]
-        assert "refresh_tokens" in sql.lower()
-        assert len(session.added) == 1
-        assert session.added[0].id == NEW_REFRESH_ID
+        cas_sql = _pg_sql(session.statements[0])
+        assert cas_sql.startswith("update refresh_tokens set revoked_at=")
+        assert "id = %(id_1)s" in cas_sql
+        assert "revoked_at is null" in cas_sql
+        assert _pg_params(session.statements[0])["revoked_at"] == NOW
+
+        assert _pg_params(session.statements[1])["id"] == NEW_REFRESH_ID
         assert session.committed is True
 
-    def test_rotate_fails_when_current_token_was_not_revoked(self):
-        expires_at = datetime.now(timezone.utc) + timedelta(days=60)
+    def test_rotate_fails_and_inserts_nothing_when_current_token_was_not_revoked(self):
         session = FakeSession([FakeResult(rowcount=0)])
         repo = _auth_repo(session)
 
         with pytest.raises(AppException) as exc_info:
-            repo.rotate_refresh_token(
-                OLD_REFRESH_ID,
-                NEW_REFRESH_ID,
-                MEMBER_ID,
-                expires_at,
-            )
+            repo.rotate(OLD_REFRESH_ID, self._token(id=NEW_REFRESH_ID))
 
         assert exc_info.value.error_code == AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED
-        assert session.added == []
+        # 실패한 회전의 새 행이 커밋되면 안 된다 — 문장 하나만 나갔고 커밋도 없다.
+        assert len(session.statements) == 1
         assert session.committed is False
 
-    def test_revoke_issues_coalesce_update(self):
-        session = FakeSession([FakeResult()])
+    def test_update_locks_restores_mutates_then_writes_every_column_but_the_id(self):
+        stored = {
+            "id": OLD_REFRESH_ID,
+            "member_id": MEMBER_ID,
+            "expires_at": NOW + timedelta(days=60),
+            "revoked_at": None,
+            "created_at": NOW,
+        }
+        returned = {**stored, "revoked_at": NOW + timedelta(days=1)}
+        session = FakeSession([FakeResult(value=stored), FakeResult(value=returned)])
+        repo = _auth_repo(session)
+        seen: list[RefreshToken] = []
+
+        def mutate(token: RefreshToken) -> None:
+            seen.append(token.model_copy(deep=True))
+            token.revoke(now=NOW + timedelta(days=1))
+
+        result = repo.update(OLD_REFRESH_ID, mutate)
+
+        # (1) 잠그는 SELECT.
+        lock_sql = _pg_sql(session.statements[0])
+        assert "for update" in lock_sql
+        # (2) 복원은 저장값 그대로 — 콜백이 본 것이 곧 저장된 행이다.
+        assert seen == [RefreshToken(**stored)]
+        # (4) 통짜 UPDATE 는 식별자를 뺀 네 컬럼을 전부 적는다(키 집합 자체는
+        #     tests/unit/test_orm_conventions.py 의 드리프트 래칫이 스키마와 맞댄다).
+        update_params = _pg_params(session.statements[1])
+        assert update_params["revoked_at"] == NOW + timedelta(days=1)
+        assert update_params["created_at"] == NOW
+        assert update_params["member_id"] == MEMBER_ID
+        # (5) 반환은 RETURNING 행으로 재구성한 엔티티.
+        assert result == RefreshToken(**returned)
+        assert session.committed is True
+
+    def test_update_is_idempotent_because_the_restored_entity_keeps_the_first_revoked_at(self):
+        """구 `coalesce(revoked_at, now())` 의 자리를 락 + 엔티티가 대신한다.
+
+        두 번째 폐기가 와도 (2)의 복원이 이미 채워진 `revoked_at` 을 들고 오므로
+        `RefreshToken.revoke()` 가 no-op 이 되고, 통짜 UPDATE 는 최초 시각을 되쓴다.
+        """
+        first_revoked = NOW + timedelta(days=1)
+        stored = {
+            "id": OLD_REFRESH_ID,
+            "member_id": MEMBER_ID,
+            "expires_at": NOW + timedelta(days=60),
+            "revoked_at": first_revoked,
+            "created_at": NOW,
+        }
+        session = FakeSession([FakeResult(value=stored), FakeResult(value=stored)])
         repo = _auth_repo(session)
 
-        repo.revoke_refresh_token(NEW_REFRESH_ID)
+        repo.update(OLD_REFRESH_ID, lambda token: token.revoke(now=NOW + timedelta(days=5)))
 
-        sql, _ = session.calls[0]
-        assert "refresh_tokens" in sql.lower()
-        assert session.committed is True
+        assert _pg_params(session.statements[1])["revoked_at"] == first_revoked
+
+    def test_update_raises_token_invalid_when_the_row_is_gone(self):
+        session = FakeSession([FakeResult(value=None)])
+        repo = _auth_repo(session)
+
+        with pytest.raises(AppException) as exc_info:
+            repo.update(OLD_REFRESH_ID, lambda token: token.revoke(now=NOW))
+
+        # 구 `revoke_refresh_token` 의 0행 무음이 사라진 자리. 코드를 `find` 가 None 일
+        # 때와 같게 맞춰 로그아웃의 wire 계약(401)을 보존한다.
+        assert exc_info.value.error_code == AuthErrorCode.AUTH_TOKEN_INVALID
+        assert session.committed is False
 
 
 def test_membership_context_select_orders_by_first_joined_membership():

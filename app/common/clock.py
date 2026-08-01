@@ -280,6 +280,7 @@ Store 를 전환할 때 앱 시계로 옮겨도 된다(#7). ⚠️ 이건 검사
 |---|---|---|
 | `aircons.created_at` / `updated_at` | `postgres_device_queries.find_aircons_with_nodes` 단독 정렬 키 · `postgres_store_queries.list_store_zone_snapshots` 3단 정렬(2번째 키) | (a) 통과 · (b) **정렬 단독**으로 감수 — 🔶 은수 판단 대기(§5-1) · (c) 는 **운영 범주 안에서만** 통과하고 dev 전용 쓰기가 DB 시계다(§5-1) |
 | `members.created_at` / `updated_at` | wire `dto/dashboard_response.DashboardMemberResponse` → 스냅샷 `dashboard_get_user.json`·`dashboard_list_users.json` · 정렬 `postgres_admin_queries.list_members` `created_at.desc(), id.desc()` + `limit` | (a)(b) 통과 · (c) 는 **운영 범주 안에서만** 통과 — dev 전용(`dev_seed`)과 비-Python(`scripts/seed-live.sh`, **라이브 DB**)이 DB 시계로 찍는다(§5-2). #6 은 "옮기기"가 아니라 "안 깨뜨리기" 작업 |
+| `refresh_tokens.created_at` / `revoked_at` (#5 에서 옮김, 2026-08-01) | **읽는 코드를 찾지 못했다.** `revoked_at` 은 값이 아니라 **존재만** 소비된다 — `RefreshToken.is_revoked()`(→ `logout_usecase`·`refresh_token_usecase`)와 부분 유니크 `uq_refresh_tokens_active_member` 의 `WHERE revoked_at is null`. `created_at` 은 wire 에도 정렬에도 안 실린다 | (a)(b)(c) 통과. ⚠️ (c) 는 **셋을 함께 옮겼기 때문에** 성립한다 — U 슬롯의 통짜 UPDATE 가 `revoked_at` 에 엔티티 값을 쓸 수밖에 없어서, 선행 폐기 두 문장(`issue`·`rotate`)의 `func.now()` 를 같이 앱 시계로 옮기지 않으면 한 컬럼이 두 시계로 갈린다. 쓰기 목록은 래칫 `_TIMESTAMP_WRITERS["refresh_tokens"]` |
 
 ## 7. 테스트에서 시각 고정
 

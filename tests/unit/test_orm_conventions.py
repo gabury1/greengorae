@@ -26,10 +26,12 @@ import pytest
 from sqlalchemy import Index, MetaData, Table, UniqueConstraint
 
 from app.core.adapters.outbound.persistence.orm.base import Base
+from app.core.adapters.outbound.persistence.orm.auth import RefreshTokenRow
 from app.core.adapters.outbound.persistence.orm.control import DeviceCommandRow
 from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow, NodeRow
 from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedbackRow
 from app.core.adapters.outbound.persistence.orm.work_order import WorkOrderRow
+from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
@@ -414,6 +416,17 @@ def test_engine_allowed_repositories_still_accept_engine() -> None:
 # 오면 안 되는데, `.values()` 대조가 "컬럼 집합과 정확히 일치"라 자동으로 막힌다.
 _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str]]] = [
     ("postgres_aircon_repository", AirconRow.__table__, Aircon, frozenset({"create", "update"}), frozenset()),
+    # RefreshToken 은 C 를 안 연다 — 생성 경로가 원자 `issue`/`rotate` 뿐이고, 둘 다
+    # "선행 행 폐기 UPDATE + 새 행 INSERT" 라 그 INSERT 는 아래 `_ATOMIC_CREATE_SLOTS`
+    # 가 잰다(`_insert_refresh_token`). 여기 등록하는 이유는 U 의 `.values()` 대조와
+    # 컬럼↔필드 1:1 이다.
+    (
+        "postgres_auth_repository",
+        RefreshTokenRow.__table__,
+        RefreshToken,
+        frozenset({"update"}),
+        frozenset(),
+    ),
     ("postgres_hub_repository", HubRow.__table__, Hub, frozenset({"update"}), frozenset({"node_count"})),
     ("postgres_node_repository", NodeRow.__table__, Node, frozenset({"update"}), frozenset()),
     ("postgres_work_order_repository", WorkOrderRow.__table__, WorkOrder, frozenset(), frozenset()),
@@ -1205,6 +1218,22 @@ _ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
         "create_work_order",
         WorkOrderRow.__table__,
         frozenset({"created_at", "updated_at", "completed_at", "canceled_at"}),
+    ),
+    # RefreshToken 의 두 원자(`issue`·`rotate`)가 공유하는 INSERT 한 문장이다.
+    # **왜 메서드가 `issue`/`rotate` 가 아니라 헬퍼 이름인가.** 두 원자는 각각
+    # "선행 행 폐기 UPDATE" 의 `.values()` 를 이미 하나씩 갖고 있어서,
+    # `_sole_values_call_keys` 의 전제("슬롯 하나 = `.values()` 하나")가 성립하지
+    # 않는다. INSERT 를 헬퍼 한 자리로 모아야 잴 수 있다 — 안 모으면 이 자리는
+    # "위반 0" 이 아니라 **"검사기가 안 봄"** 이 된다.
+    # 빼는 컬럼이 없다: `created_at` 은 `server_default now()` 가 있지만 여기서
+    # 엔티티의 발급 시각(앱 시계)을 명시한다(clock 규약 §4 (a)(b)(c) 통과 — 판정 근거는
+    # 어댑터 `_insert_refresh_token` docstring, 쓰기 목록은
+    # `test_clock_injection_convention.py` 의 `_TIMESTAMP_WRITERS["refresh_tokens"]`).
+    (
+        "postgres_auth_repository",
+        "_insert_refresh_token",
+        RefreshTokenRow.__table__,
+        frozenset(),
     ),
 ]
 

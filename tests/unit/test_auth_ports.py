@@ -1,9 +1,11 @@
+from collections.abc import Callable
 from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
 
+from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.ports.repositories.auth_repository import (
     AuthInvitation,
     AuthMember,
@@ -254,28 +256,19 @@ class FakeAuthRepository:
     def ensure_dev_membership_context(self) -> AuthMembershipContext:
         raise NotImplementedError
 
-    def create_refresh_token(
-        self,
-        token_id: UUID,
-        member_id: UUID,
-        expires_at: datetime,
-    ) -> AuthRefreshToken:
-        return AuthRefreshToken(token_id, member_id, expires_at, None)
-
-    def find_refresh_token(self, token_id: UUID) -> AuthRefreshToken | None:
+    # 정본 슬롯은 엔티티(`RefreshToken`)를 주고받는다 — 읽기 모델 `AuthRefreshToken`
+    # 이 아니다(포트 docstring "정본은 `RefreshToken` 엔티티다").
+    def issue(self, token: RefreshToken) -> None:
         return None
 
-    def rotate_refresh_token(
-        self,
-        current_token_id: UUID,
-        next_token_id: UUID,
-        member_id: UUID,
-        expires_at: datetime,
-    ) -> AuthRefreshToken:
-        return AuthRefreshToken(next_token_id, member_id, expires_at, None)
-
-    def revoke_refresh_token(self, token_id: UUID) -> None:
+    def rotate(self, old_id: UUID, new_token: RefreshToken) -> None:
         return None
+
+    def find(self, token_id: UUID) -> RefreshToken | None:
+        return None
+
+    def update(self, token_id: UUID, mutate: Callable[[RefreshToken], None]) -> RefreshToken:
+        raise NotImplementedError
 
 
 class FakeSocialProviderVerifier:

@@ -23,11 +23,11 @@ from app.core.application.auth import (
     SocialLoginUsecase,
 )
 from app.core.application.auth import JoinStoreUsecase
+from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.ports.repositories.auth_repository import (
     AuthMember,
     AuthMembership,
     AuthMembershipContext,
-    AuthRefreshToken,
     AuthStore,
 )
 from app.core.ports.external.auth_token import (
@@ -214,27 +214,26 @@ class FakeAuthRepository:
         self.join_calls.append((member_id, invite_code))
         return self.context
 
-    def create_refresh_token(self, token_id, member_id, expires_at):
-        row = AuthRefreshToken(token_id, member_id, expires_at, None)
-        self.created_refresh_tokens.append(row)
-        return row
+    # 정본 슬롯은 엔티티(`RefreshToken`)를 주고받는다 — 읽기 모델 `AuthRefreshToken`
+    # 이 아니다. 그래서 발급·회전 기록도 엔티티 그대로 담는다.
+    def issue(self, token):
+        self.created_refresh_tokens.append(token)
 
-    def find_refresh_token(self, token_id):
+    def find(self, token_id):
         self.find_refresh_calls.append(token_id)
         return self.refresh_row
 
-    def rotate_refresh_token(
-        self,
-        current_token_id,
-        next_token_id,
-        member_id,
-        expires_at,
-    ):
-        self.rotate_calls.append((current_token_id, next_token_id, member_id, expires_at))
-        return AuthRefreshToken(next_token_id, member_id, expires_at, None)
+    def rotate(self, old_id, new_token):
+        self.rotate_calls.append((old_id, new_token))
 
-    def revoke_refresh_token(self, token_id):
-        self.revoke_calls.append(token_id)
+    def update(self, token_id, mutate):
+        # U 는 잠근 행을 엔티티로 복원해 콜백을 먹인다 — 가짜도 같은 모양을 흉내 낸다.
+        # 콜백이 실제로 엔티티를 바꾸는지(로그아웃의 `revoke`)를 여기서 볼 수 있어야
+        # "불렀다"가 아니라 "무엇을 했다"를 잴 수 있다.
+        entity = self.refresh_row.model_copy(deep=True)
+        mutate(entity)
+        self.revoke_calls.append((token_id, entity.revoked_at))
+        return entity
 
 
 def refresh_row(
@@ -244,11 +243,12 @@ def refresh_row(
     expires_at=None,
     revoked_at=None,
 ):
-    return AuthRefreshToken(
+    return RefreshToken(
         id=token_id,
         member_id=member_id,
         expires_at=expires_at or NOW + timedelta(days=60),
         revoked_at=revoked_at,
+        created_at=NOW - timedelta(days=1),
     )
 
 
@@ -595,7 +595,17 @@ def test_refresh_revalidates_refresh_row_context_and_rotates_refresh_token():
 
     assert repo.find_refresh_calls == [OLD_REFRESH_ID]
     assert repo.context_calls == [MEMBER_ID]
-    assert repo.rotate_calls == [(OLD_REFRESH_ID, NEW_REFRESH_ID, MEMBER_ID, NOW + timedelta(days=60))]
+    ((rotated_from, rotated_to),) = repo.rotate_calls
+    assert rotated_from == OLD_REFRESH_ID
+    # 저장소로 건너간 것은 스칼라 셋이 아니라 엔티티 하나다. 만료 시각은 엔티티가
+    # `now + ttl` 로 산정했고 아래 클레임이 그 값을 받아 썼다 — 두 벌이 아니다.
+    assert rotated_to == RefreshToken(
+        id=NEW_REFRESH_ID,
+        member_id=MEMBER_ID,
+        expires_at=NOW + timedelta(days=60),
+        revoked_at=None,
+        created_at=NOW,
+    )
     assert result == {"access_token": "access-1", "refresh_token": "refresh-1"}
     assert tokens.access_claims == [
         AccessTokenClaims(MEMBER_ID, STORE_ID, "owner", NOW + timedelta(minutes=15))
@@ -691,7 +701,9 @@ def test_logout_revokes_refresh_token_and_treats_already_revoked_row_as_success(
     revoked_result = revoked_usecase.execute(refresh_token="refresh-token")
 
     assert active_result == {"logged_out": True}
-    assert active_repo.revoke_calls == [OLD_REFRESH_ID]
+    # U 의 콜백이 실제로 `revoke(now=…)` 를 먹였는지까지 본다 — "update 를 불렀다"만
+    # 재면 콜백이 no-op 으로 바뀌어도 초록이다.
+    assert active_repo.revoke_calls == [(OLD_REFRESH_ID, NOW)]
     assert revoked_result == {"logged_out": True}
     assert revoked_repo.revoke_calls == []
 

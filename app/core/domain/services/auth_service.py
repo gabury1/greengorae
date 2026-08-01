@@ -30,6 +30,7 @@ from uuid import UUID, uuid4
 from app.core.domain.models.member.member import Member, is_usable_state
 from app.common.error import AppException, AuthErrorCode
 from app.core.domain.models.auth.read_models import AuthMember, AuthMembershipContext
+from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.ports.contracts.session import (
     SessionTokens,
     StoreJoinToken,
@@ -121,6 +122,10 @@ def _issue_session_token_pair(
     새로 만드는 것과 교체하는 것을 가르는 이유는 재사용 탐지 때문이다 — 옛 토큰이 살아 있으면
     탈취된 refresh 를 영원히 쓸 수 있다. 교체는 조건부 UPDATE 한 문장(원자적 CAS)이라
     "조회 후 검사" 사이의 창이 없다.
+
+    만료 시각은 여기서 `now + ttl` 로 계산하지 않는다 — `RefreshToken.issue` 가 산정하고
+    아래 클레임이 그 값을 **받아 쓴다**. 두 자리에서 각자 더하면 저장된 행과 서명된 토큰의
+    `exp` 가 갈릴 수 있고, 그 순간 "언제까지 유효한가"의 기준이 두 벌이 된다.
     """
     # 호출측이 token_id_factory=None 을 넘겨도 안전하도록 uuid4 로 복구(기본 인자 우회 방어).
     token_id_factory = token_id_factory or uuid4
@@ -130,19 +135,24 @@ def _issue_session_token_pair(
         store_role=context.membership.store_role,
         expires_at=now + access_token_ttl,
     )
-    refresh_claims = RefreshTokenClaims(
-        token_id=token_id_factory(),
+    # 저장소는 스칼라가 아니라 엔티티를 받는다. `id` 를 밖에서 넣는 것은 이 레포에서
+    # 유일한 예외인데(다른 팩토리는 안에서 uuid7 을 만든다), 그 값이 아래 클레임의
+    # `jti` 로 나가 저장된 행과 같아야 하기 때문이다 — 엔티티 docstring 이 근거다.
+    token = RefreshToken.issue(
+        id=token_id_factory(),
         member_id=context.member.id,
-        expires_at=now + refresh_token_ttl,
+        now=now,
+        ttl=refresh_token_ttl,
+    )
+    refresh_claims = RefreshTokenClaims(
+        token_id=token.id,
+        member_id=token.member_id,
+        expires_at=token.expires_at,
     )
     if rotate_from is None:
-        repository.create_refresh_token(
-            refresh_claims.token_id, refresh_claims.member_id, refresh_claims.expires_at
-        )
+        repository.issue(token)
     else:
-        repository.rotate_refresh_token(
-            rotate_from, refresh_claims.token_id, refresh_claims.member_id, refresh_claims.expires_at
-        )
+        repository.rotate(rotate_from, token)
     return SessionTokens(
         access_token=token_issuer.issue_access_token(access_claims),
         refresh_token=token_issuer.issue_refresh_token(refresh_claims),

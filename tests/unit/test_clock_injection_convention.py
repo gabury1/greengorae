@@ -19,7 +19,7 @@
      인벤토리 안에서만 허용하고, 한 파일이 두 철자를 섞는 것은 금지.
   5. domain · ports · application 의 **벽시계 직접 읽기 동결 인벤토리**.
      늘어나면 실패한다(주입을 안 쓰고 `datetime.now()` 를 부르는 자리).
-  6. **`members`·`aircons` 타임스탬프 쓰기 경로 인벤토리 + 범주**
+  6. **`members`·`aircons`·`refresh_tokens` 타임스탬프 쓰기 경로 인벤토리 + 범주**
      (`_TIMESTAMP_WRITERS`). 규약 §5·§6 이 "무엇이 어디서 쓰이나"를 산문으로 세지
      않고 여기를 가리킨다 — 산문에 쓴 개수는 조용히 썩고, CI 에 있는 목록은 못 썩는다.
      검출은 AST(`app/`) **와** 텍스트(`scripts/**` · `migrations/**`) 둘 다다.
@@ -37,7 +37,7 @@
     쓰기 구문 자체가 없어 AST 에 걸릴 노드가 없다.
   · `session.add(entity)` 처럼 **변수를 거친** ORM 삽입(생성자를 그 자리에 인라인한
     `session.add(MemberRow(...))` 는 본다). 변수를 따라가려면 dataflow 가 필요하다.
-이 idiom 들로 members·aircons 의 타임스탬프를 쓰면 6번은 **조용히 통과한다.** 그런
+이 idiom 들로 인벤토리에 든 테이블의 타임스탬프를 쓰면 6번은 **조용히 통과한다.** 그런
 코드를 넣는 사람이 `_TIMESTAMP_WRITERS` 를 손으로 갱신해야 한다 — 여기서 "위반이
 없다"고 읽지 마라(규약 §3 의 첫 번째 구별: "위반 0" 과 "검사기가 안 봄" 은 다르다).
 
@@ -98,7 +98,7 @@ _WALL_CLOCK_READS = {
 # ─────────────────────────────────────────────────────────────────────────────
 # 쓰기 경로 인벤토리 — 규약 §5·§6 의 "정본 목록"
 # ─────────────────────────────────────────────────────────────────────────────
-# `members`/`aircons` 의 `created_at`/`updated_at` 에 닿는 쓰기와 그 범주다.
+# `_TIMESTAMP_WRITERS` 에 든 테이블의 타임스탬프 컬럼에 닿는 쓰기와 그 범주다.
 #
 # ⚠️ **"모든 쓰기" 라고 읽지 마라 — 이 파일 안에 검사되지 않는 전칭 주장을 두지 않는다.**
 # 아래 테스트가 강제하는 것은 한 방향뿐이다: *여기 적힌 줄은 검출기가 실제로 다시 잰다,
@@ -107,10 +107,10 @@ _WALL_CLOCK_READS = {
 # 그런 줄이 이 목록에 들어와 있다면 근거는 검사기가 아니라 **그때 사람이 돌린 grep 한
 # 번**이고, 그 보증은 다음 커밋에 만료된다. 사정거리 밖을 세려면 grep 을 다시 돌려라.
 #
-# 두 테이블만 여기 있는 이유: 규약 §5 가 "이미 앱 시계"로 판정한 자리가 이 둘이라,
+# 이 테이블들만 여기 있는 이유: 규약 §5 가 "이미 앱 시계"로 판정한 자리라,
 # (c)("같은 컬럼을 다른 쓰기 경로가 계속 DB 시계로 찍지 않는다")를 재려면 쓰기 목록이
-# 정확해야 하는 유일한 두 테이블이다. 나머지 컬럼은 §6 이 "DB 시계 유지"로 판정했으므로
-# 쓰기가 몇이든 판정이 안 바뀐다.
+# 정확해야 한다. 나머지 컬럼은 §6 이 "DB 시계 유지"로 판정했으므로 쓰기가 몇이든
+# 판정이 안 바뀐다. **여기 없는 테이블을 "위반 0" 으로 읽지 마라 — 안 보는 것이다.**
 #
 # **이 목록이 정본이다 — 규약 산문은 개수를 세지 않고 여기를 가리킨다.**
 # 목록이 달라지면 이 테스트가 빨개지고, 여기 한 줄을 고치는 행위가 "확인했다"는
@@ -150,11 +150,37 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
         "::PostgresAirconRepository.update": "운영",
         "app/core/adapters/outbound/persistence/dev_seed.py::ensure_dev_mobile_test_data": "dev 전용",
     },
+    # 2026-08-01 #5(RefreshToken) 전환에서 세 번째 테이블이 앱 시계로 넘어왔다.
+    # 여기 들어온 이유는 위 두 테이블과 같다 — 규약 §4 (c)("같은 컬럼을 다른 쓰기
+    # 경로가 계속 DB 시계로 찍지 않는다")를 재려면 쓰기 목록이 정확해야 하는 테이블만
+    # 여기 있다. `refresh_tokens` 의 `created_at`·`revoked_at` 은 아래 넷이 전부
+    # 앱 시계로 쓴다. 하나라도 `func.now()` 로 되돌리면 한 컬럼이 두 시계로 갈린다.
+    #
+    # ⚠️ `revoked_at` 이 (c) 를 강제하는 실물 사례다. U 슬롯(`update`)은 통짜 UPDATE 라
+    # `mutate` 가 엔티티에 박은 값(= usecase 의 `self.clock()`)을 쓸 수밖에 없는데,
+    # 구 코드의 선행 폐기 두 문장은 `func.now()` 였다 — 그대로 뒀으면 한 컬럼이 두
+    # 시계로 갈렸을 자리다.
+    "refresh_tokens": {
+        "app/core/adapters/outbound/persistence/postgres_auth_repository.py"
+        "::PostgresAuthRepository.issue": "운영",
+        "app/core/adapters/outbound/persistence/postgres_auth_repository.py"
+        "::PostgresAuthRepository.rotate": "운영",
+        "app/core/adapters/outbound/persistence/postgres_auth_repository.py"
+        "::PostgresAuthRepository.update": "운영",
+        # `issue`/`rotate` 가 공유하는 INSERT 한 문장(컬럼 드리프트 래칫이
+        # `_ATOMIC_CREATE_SLOTS` 로 잰다). 여기가 `created_at` 을 앱 시계로 넣는 자리다.
+        "app/core/adapters/outbound/persistence/postgres_auth_repository.py"
+        "::PostgresAuthRepository._insert_refresh_token": "운영",
+    },
 }
 
 # ORM 클래스 → 테이블. 어댑터는 `AirconRow`/`AirconRow.__table__`/지역 별칭
 # (`aircons = AirconRow.__table__`) 세 형태를 섞어 쓴다 — 셋 다 잡는다.
-_ROW_CLASS_TO_TABLE = {"MemberRow": "members", "AirconRow": "aircons"}
+_ROW_CLASS_TO_TABLE = {
+    "MemberRow": "members",
+    "AirconRow": "aircons",
+    "RefreshTokenRow": "refresh_tokens",
+}
 # SQLAlchemy Core 쓰기 진입 함수. **Name 호출만** 본다 — `select(...).with_for_update()`
 # 같은 Attribute 호출은 여기 안 걸린다. DELETE 는 타임스탬프에 안 닿으므로 뺀다.
 # (ORM 쪽 `session.add(Row(...))` 는 `_session_add_table` 이 따로 본다.)
@@ -162,7 +188,7 @@ _WRITE_VERBS = frozenset({"insert", "pg_insert", "update"})
 # AST 가 못 보는 **형식**. 셸 히어독 SQL · Alembic 의 `op.execute("...")` 원문.
 # (`app/` 안에 인라인된 `text("...")` 원문 SQL 은 `_raw_sql_tables` 가 AST 로 본다.)
 _NON_PYTHON_ROOTS = ("scripts", "migrations")
-_RAW_SQL_WRITE = re.compile(r"(?:insert\s+into|update)\s+(members|aircons)\b", re.IGNORECASE)
+_RAW_SQL_WRITE = re.compile(r"(?:insert\s+into|update)\s+(members|aircons|refresh_tokens)\b", re.IGNORECASE)
 
 
 def _iter_py_files(root: Path) -> list[Path]:
@@ -291,7 +317,7 @@ def _raw_sql_tables(node: ast.Call) -> set[str]:
 
 
 def _scan_python_timestamp_writers() -> dict[str, dict[str, None]]:
-    """`app/` 에서 members·aircons 로 가는 쓰기를 `파일::심볼` 로 모은다.
+    """`app/` 에서 `_TIMESTAMP_WRITERS` 의 테이블로 가는 쓰기를 `파일::심볼` 로 모은다.
 
     보는 idiom 은 셋이다:
       · `insert`/`pg_insert`/`update` **Name 호출** + 첫 인자가 Row 클래스 ·
@@ -354,7 +380,7 @@ def _scan_non_python_timestamp_writers() -> dict[str, dict[str, None]]:
 
 
 def test_timestamp_write_paths_inventory_is_frozen() -> None:
-    """members·aircons 타임스탬프 쓰기 경로와 그 **범주**가 동결돼 있다 (규약 §5·§6).
+    """`_TIMESTAMP_WRITERS` 테이블의 타임스탬프 쓰기 경로와 그 **범주**가 동결돼 있다 (규약 §5·§6).
 
     규약 산문은 "몇 경로다" 를 말하지 않고 이 인벤토리를 가리킨다. 세 라운드가 전부
     산문의 개수·전칭 주장에서 깨졌기 때문이다 — 산문의 개수는 조용히 썩고, 여기 것은
@@ -377,7 +403,7 @@ def test_timestamp_write_paths_inventory_is_frozen() -> None:
     expected = {table: sorted(writers) for table, writers in _TIMESTAMP_WRITERS.items()}
     actual = {table: sorted(locations) for table, locations in measured.items()}
     assert actual == expected, (
-        "members/aircons 타임스탬프 쓰기 경로 인벤토리가 달라졌다"
+        "타임스탬프 쓰기 경로 인벤토리가 달라졌다"
         "(app/common/clock.py §5·§6 이 이 목록을 정본으로 가리킨다).\n"
         f"  기대: {expected}\n"
         f"  실측: {actual}\n"

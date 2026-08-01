@@ -11,6 +11,7 @@ from app.core.domain.services.auth_service import (
 from app.core.domain.services.auth_service import (
     ensure_session_context_allowed,
 )
+from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.ports.queries.auth_queries import AuthQueries
 from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.external.auth_token import (
@@ -67,11 +68,15 @@ class RefreshTokenUsecase:
         """제출된 refresh 토큰을 검증·회전해 새 access/refresh 쌍을 발급한다."""
         now = self.clock()
         claims = self.token_service.verify_refresh_token(refresh_token)
-        row = self.auth_repository.find_refresh_token(claims.token_id)
+        row = self.auth_repository.find(claims.token_id)
         # 저장소에 없거나 id·소유주가 클레임과 어긋나면 위조/불일치로 간주해 무효.
-        if row is None or row.id != claims.token_id or row.member_id != claims.member_id:
+        # 대조는 엔티티가 진다(`RefreshToken.matches`) — 로그아웃 경로와 같은 판정이다.
+        if row is None or not row.matches(token_id=claims.token_id, member_id=claims.member_id):
             raise AppException(AuthErrorCode.AUTH_TOKEN_INVALID)
-        if row.revoked_at is not None:
+        # ⚠️ 폐기·만료를 `is_usable(now)` 하나로 접지 마라 — 두 갈래의 결과가 다르다.
+        # 폐기는 탈취 정황이라 security 로그를 남기고 REVOKED 를, 만료는 그냥 EXPIRED 를
+        # 준다. 접으면 재사용 탐지 로그가 사라진다.
+        if row.is_revoked():
             # 이미 폐기된 토큰의 재사용 = 탈취 정황. security 로그로 남기되 token_id는 해시로만.
             logger.warning(
                 "폐기된 refresh 토큰 재사용 감지",
@@ -87,32 +92,34 @@ class RefreshTokenUsecase:
                 },
             )
             raise AppException(AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED)
-        if row.expires_at <= now:
+        if row.is_expired(now):
             raise AppException(AuthErrorCode.AUTH_TOKEN_EXPIRED)
 
         # 토큰이 유효해도 멤버십이 비활성이면 세션 재발급 불가 — 컨텍스트 허용 판정에 위임.
         context = ensure_session_context_allowed(
             self.auth_queries.find_active_membership_context_by_member_id(claims.member_id)
         )
-        next_token_id = self.token_id_factory()
         access_claims = AccessTokenClaims(
             member_id=context.member.id,
             store_id=context.store.id,
             store_role=context.membership.store_role,
             expires_at=now + self.access_token_ttl,
         )
-        refresh_claims = RefreshTokenClaims(
-            token_id=next_token_id,
+        # 만료 시각은 엔티티가 산정한다(`now + ttl`) — 클레임이 그 값을 받아 쓴다.
+        # 두 자리에서 각자 더하면 서명된 `exp` 와 저장된 행이 갈릴 수 있다.
+        next_token = RefreshToken.issue(
+            id=self.token_id_factory(),
             member_id=context.member.id,
-            expires_at=now + self.refresh_token_ttl,
+            now=now,
+            ttl=self.refresh_token_ttl,
+        )
+        refresh_claims = RefreshTokenClaims(
+            token_id=next_token.id,
+            member_id=next_token.member_id,
+            expires_at=next_token.expires_at,
         )
         # rotation: 옛 token_id를 새 token_id로 원자적 교체(재사용 탐지가 성립하도록 옛 것 폐기).
-        self.auth_repository.rotate_refresh_token(
-            claims.token_id,
-            refresh_claims.token_id,
-            refresh_claims.member_id,
-            refresh_claims.expires_at,
-        )
+        self.auth_repository.rotate(claims.token_id, next_token)
         return {
             "access_token": self.token_service.issue_access_token(access_claims),
             "refresh_token": self.token_service.issue_refresh_token(refresh_claims),
