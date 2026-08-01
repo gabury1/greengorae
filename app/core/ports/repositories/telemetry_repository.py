@@ -147,14 +147,33 @@ class TelemetryRepository(Protocol):
     def issue(self, log: CommandLog) -> None:
         """명령 로그 1건을 발급한다 — 죽은 pending 스윕 + INSERT 를 **한 트랜잭션**으로.
 
-        원자 이름 사전의 `issue`("새 행 발급 + 같은 슬롯의 선행 행 무효화")다.
-        구 이름은 `save_command_log`. **개명이고 로직은 그대로다.**
+        ⚠️ **2026-08-02 판정: 접지 않는다. `CommandLog` 는 엔티티가 아니라 로그다.**
+        한때 "전이 메서드가 없어서 못 접는다"로 분류했는데, 그건 원인이 아니라 결과였다.
+        이 테이블의 모양이 도메인이 아니라 **선(MQTT)** 쪽이다:
+          · `hub_id` 가 `hubs.id`(UUID)가 아니라 **MAC 문자열**이고 FK 가 없다
+          · `payload` 가 JSONB 가 아니라 **직렬화된 문자열**이다
+          · 스키마가 `public` 이 아니라 `runtime` 이다
+        즉 "우리가 선에 뭘 실었나"의 append-only 원장이다. 로그에 도메인 판정을 붙일
+        이유가 없고, 동시성을 CAS 로 지는 것이 로그에는 맞는 모양이다.
 
-        ⚠️ 두 문장을 나누면 안 된다. `cmd_id` 는 1~65535 순환 채번이라 한 바퀴 돌면
-        같은 번호가 재사용되는데, ack 를 영영 못 받은 옛 pending 이 부분 UNIQUE
+        ⚠️ **`device_commands` 와 중복이 아니다 — 층이 다르고 범위도 다르다.**
+        `device_commands` 는 대시보드 수동 제어 **한 경로**만 담고(`manual_control_usecase`),
+        이 테이블은 MQTT 로 나간 **전부**를 담는다(test·set_interval·set_protocol·
+        reset_node·reset_hub·hub_status·device_router·수동제어). 그 증거가 엔티티 쪽에도
+        있다 — `DeviceCommand.decision_id` 는 필드가 있는데 `device_commands` 에 **컬럼이
+        없다**. 자동 제어가 그 테이블을 안 타서다.
+
+        ⚠️ **백로그에 두 테이블 일원화 계획이 있다**(은수 2026-08-02). 그래서 여기에
+        엔티티를 세우지 않는다 — 합쳐질 물건에 도메인 모델을 붙이면 합치기가 더 어려워진다
+        (`ControlPolicy` 를 안 세운 것과 같은 판단). 일원화가 정해지면 이 문단부터 읽어라.
+
+        ⚠️ 두 문장을 나누면 안 되는 근거는 여전히 유효하다(트랜잭션이 하나여야 한다).
+        `cmd_id` 는 1~65535 순환 채번이라 한 바퀴 돌면 같은 번호가 재사용되는데,
+        ack 를 영영 못 받은 옛 pending 이 부분 UNIQUE
         (`uq_runtime_command_logs_pending_ack_key`)를 점유하고 있으면 재사용 번호
-        INSERT 가 충돌해 **발행이 전멸한다**(2026-07-04 라이브: 6/10부터 155건 잔존
-        실증). 스윕과 INSERT 사이가 벌어지면 그 사고가 재현된다.
+        INSERT 가 충돌해 **발행이 전멸한다**(2026-07-04 라이브: 6/10부터 155건 잔존 실증).
+        `UnitOfWork` 가 그 묶음을 지므로 **트랜잭션이 이유가 되지는 않는다** — 위 TTL 판정만
+        정해지면 접힌다.
 
         `created_at` 은 **엔티티가 들고 온 앱 시계 값**을 쓴다(호출부
         `CommandService.send_command` 가 채운다) — 이 자리는 원래부터 그랬다.

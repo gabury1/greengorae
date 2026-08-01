@@ -78,12 +78,21 @@ class NodeRepository(Protocol):
     def announce(self, node: Node) -> Node:
         """노드가 자기를 알린다 — hub_id 아래 노드를 mac_address 기준으로 멱등 생성/갱신한다.
 
-        **왜 C 슬롯이 아니라 원자인가.** 한 문장(`INSERT … ON CONFLICT DO UPDATE`)이
-        아니면 두 리포트가 동시에 INSERT 해 `uq_nodes_mac_address` 를 위반한다. 조회 →
-        없으면 생성으로 쪼개는 순간 그 창이 열린다. 그리고 그 예외는 조용히 사라진다 —
-        유일 호출부인 `report_service.process_report` 가 자동등록 실패를 `warning` 으로
-        삼키므로(치명적이지 않다는 판단) **위반이 곧 센서 리딩 유실**이다. 그 성질은
-        여기서 바꾸지 않는다.
+        **왜 C 슬롯이 아니라 원자인가 — 못 쪼개서가 아니라 왕복 때문이다.**
+        노드도 자기가 처음인지 모른다. 처음 보는 MAC 이면 최초 등록, 아는 MAC 이면
+        살아있음 기록 + 재보고 정정을 한 문장이 함께 진다.
+
+        ⚠️ **쪼갤 수는 있다.** `find_by(mac_address)` → 없으면 `create`, 있으면
+        `update` 로 갈리고 동시 리포트 경쟁은 `uq_nodes_mac_address` 가 잡는다.
+        그렇게 하면 `ReportingDevice.mark_seen` 이 운영 경로에 서고 아래 INSERT/ON CONFLICT
+        비대칭도 코드로 갈린다. **안 쪼개는 이유는 왕복 수다** — MQTT 리포트마다 두드리는
+        고빈도 경로라 1회가 2회가 된다. 은수 판단(2026-08-02): 유지.
+        `UnitOfWork` 가 생겨도 안 접힌다 — 트랜잭션 경계 문제가 아니다.
+
+        ⚠️ 쪼개든 안 쪼개든 **위반은 조용히 사라진다.** 유일 호출부인
+        `report_service.process_report` 가 자동등록 실패를 `warning` 으로 삼키므로
+        (치명적이지 않다는 판단) **위반이 곧 센서 리딩 유실**이다. 그 성질은 여기서
+        바꾸지 않는다.
 
         **왜 엔티티를 받는가.** 허브 `announce` 와 같은 근거다 — 전에는 스칼라 다섯을 받아
         `Node.provision` 의 프로덕션 호출부가 0이었다. 여기엔 대가가 하나 더 있었다:
@@ -179,6 +188,39 @@ class NodeRepository(Protocol):
             AppException(DeviceErrorCode.AIRCON_NODE_SLOT_TAKEN): `uq_nodes_active_aircon_type`
                 위반. 선점자 축출이 같은 트랜잭션 안으로 들어와 오늘은 **다른 세션과
                 겹칠 때만** 도달한다.
+        """
+        ...
+
+    def unpair_all(self, *, hub_id: UUID) -> int:
+        """그 허브 밑 노드의 에어컨 연결을 **한 문장으로** 끊는다. 푼 수를 돌려준다.
+
+        구 `HubRepository.release` 안에 있던 문장이다. 그 슬롯은 허브 한 행의 소속 해제와
+        이 다건 해제를 한 메서드에 묶고 있었는데, 트랜잭션 경계가 어댑터에만 있어서 그랬다
+        ("두 테이블을 한 트랜잭션" 이 "두 테이블을 한 메서드" 가 됐다). 이제 `UnitOfWork`
+        가 그 묶음을 지므로 각자 제자리로 간다 —
+        허브 쪽은 `HubRepository.update` + `Hub.release_from_store`, 노드 쪽이 여기다.
+
+        **왜 `Node.unpair` 를 행마다 태우지 않나.** 그 메서드에 **판정이 없어서**다 —
+        멱등이고 `aircon_id`·`updated_at` 을 대입할 뿐이라, 한 문장으로 해도 잃는 것이 없다.
+        판정이 있는 전이라면 다건이어도 한 행씩 엔티티에 물어야 한다. 실물 반례가 형제
+        슬롯에 있다: `claim_slot` 이 `Node.pair_with` 를 안 태우면서 그 판정
+        (`NODE_ALREADY_PAIRED` — 이미 다른 에어컨에 물린 노드는 거절)을 **아무 데서도 안
+        걸게** 됐다. 다건이냐가 아니라 **판정이 있느냐**가 기준이다.
+
+        ⚠️ **반환값이 wire 계약이다.** 라우터가 `{"unpaired_nodes": n}` 으로 그대로
+        내보낸다. 그래서 `-> bool` 이 아니라 `-> int` 이고, 술어에
+        `aircon_id IS NOT NULL` 이 **필수**다 — 없으면 이미 풀려 있던 노드까지 세어
+        "몇 개를 풀었나" 가 거짓이 된다.
+
+        ⚠️ **잠그는 순서는 hubs → nodes 다.** 이 슬롯을 부르는 자리(허브 해제)는 그 앞에서
+        허브 행을 이미 잠근 뒤여야 한다. 반대로 두면 `NodeRepository.claim_slot` 이
+        (hubs 를 `FOR SHARE` 로 먼저 잡는다) 과 맞물려 데드락이 난다.
+
+        Args:
+            hub_id: 이 허브 밑의 노드가 대상이다. **매장 경계는 여기서 안 진다** —
+                부르는 쪽이 허브를 경계와 함께 이미 잠갔다는 전제다.
+        Returns:
+            실제로 푼 노드 수(이미 풀려 있던 노드는 안 센다).
         """
         ...
 

@@ -41,9 +41,21 @@ class HubRepository(Protocol):
     def announce(self, hub: Hub) -> Hub:
         """허브가 자기를 알린다 — MAC 자연키 기준 get-or-create(upsert).
 
-        **왜 C 슬롯이 아니라 원자인가.** 한 문장(`INSERT … ON CONFLICT DO UPDATE`)이
-        아니면 두 리포트가 동시에 INSERT 해 `uq_hubs_mac_address` 를 위반한다. 조회 →
-        없으면 생성으로 쪼개는 순간 그 창이 열린다.
+        **왜 C 슬롯이 아니라 원자인가 — 못 쪼개서가 아니라 왕복 때문이다.**
+        허브는 자기가 처음인지 모른다. "나 여기 있다"만 보내므로 이 슬롯이 두 도메인 사건을
+        하나로 받는다: 처음 보는 MAC 이면 **최초 등록**(`Hub.provision` — 이름은 MAC 자리표시자,
+        펌웨어 `unknown`), 아는 MAC 이면 **살아있음 기록**(`status`·`last_seen_at` 만).
+        전원만 꽂으면 "미등록 허브 목록"(`store_id IS NULL`)에 뜨는 온보딩이 그 자동 생성에
+        기대고 있다(`HUB_NOT_UNREGISTERED` 가 그 흐름의 증거).
+
+        ⚠️ **쪼갤 수는 있다.** `find_by(mac_address)` → 없으면 `create`, 있으면
+        `update(mark_seen)` 로 갈리고, 동시 하트비트 경쟁은 `uq_hubs_mac_address` 가 잡는다 —
+        하트비트 한 번 떨어지는 것은 무해하다(다음 주기에 또 온다). 그렇게 하면
+        `ReportingDevice.mark_seen` 이 운영 경로에 서고, 아래 "INSERT/ON CONFLICT 비대칭"
+        함정도 코드로 갈려 사라진다.
+        **안 쪼개는 이유는 왕복 수다** — 이 경로는 허브·노드 전부가 주기적으로 두드리는
+        고빈도 자리라 1회가 2회가 된다. 은수 판단(2026-08-02): 유지.
+        따라서 이 슬롯은 `UnitOfWork` 가 생겨도 안 접힌다 — 트랜잭션 경계 문제가 아니다.
 
         **왜 엔티티를 받는가.** 전에는 `mac_address`·`name`·`firmware_version`·`status`
         네 스칼라를 받았고, 그래서 **`Hub.provision` 의 프로덕션 호출부가 0이었다.**
@@ -68,49 +80,17 @@ class HubRepository(Protocol):
         """
         ...
 
-    def release(self, hub_id: UUID, *, store_id: UUID) -> int:
-        """매장에서 떼어낸다 — 하위 노드↔에어컨 매핑 해제 + 허브 소속 해제를 **한 트랜잭션**으로.
-
-        **왜 원자인가.** 전에는 usecase→서비스가 `clear_nodes_aircon_by_hub`(nodes 다중행)
-        와 `update_hub_store(None)`(hubs 1행)을 **두 트랜잭션**으로 불렀다. 그 사이에
-        페어링이 끼면 "매장에서 떨어진 허브의 노드가 옛 매장 에어컨을 가리키는" 행이
-        남고, 조회는 hubs 를 조인하므로 화면에 안 보인다(설계문서 원자 목록 `Hub.release`).
-        여기 흡수하면서 **해제 내부의 그 분할이 사라졌다.**
-
-        ✅ **반대편 쓰기도 2026-07-31 에 닫혔다.** 전에는 `update_node_aircon` 이
-        `UPDATE nodes SET aircon_id=:a WHERE nodes.id=:n` 뿐이라 허브·매장 술어도 hubs
-        행 락도 없었다. 그래서 아직 안 물린 노드 N 의 페어링 검증이 통과한 **직후** 이
-        해제가 커밋되면(N 은 아래 `aircon_id IS NOT NULL` 술어에 안 걸려 반환 수에도 안
-        들어간다), 이어서 커밋되는 `update_node_aircon(N, A)` 가 정확히 그 행을 만들었다.
-        지금 그 자리는 원자 `NodeRepository.claim_slot` 이고, 그 UPDATE 의 WHERE 에
-        hubs 조인 + 매장 술어가 들어갔으며 같은 트랜잭션이 hubs 행을 `FOR SHARE` 로
-        먼저 잡는다 — 아래 (1)의 `FOR UPDATE` 와 그것이 서로를 막아 두 방향 모두 닫는다.
-        **읽기만 술어로 좁히고 쓰기를 안 센 채 "닫혔다"고 적는 것이 2026-07-31 WorkOrder
-        전환의 사고였다**(설계문서 "🔧 함정") — 그래서 이 문장이 참인지를 재는 실 DB
-        테스트가 함께 있다(`test_postgres_device_repositories_db.py` 의 claim_slot 절).
-
-        경계 술어는 **잠그는 SELECT 와 hubs UPDATE 양쪽**에 함께 건다. 읽기만 술어로
-        바꾸고 쓰기를 놓치는 것이 2026-07-31 WorkOrder 전환에서 실제로 난 사고다
-        (설계문서 "🔧 함정"). `store_id` 는 키워드 전용·기본값 없음이고 쓰기라서
-        `ANY_STORE` arm 이 없다.
-
-        Returns:
-            해제된 노드 수. **wire 계약이다** — 라우터가 `{"unpaired_nodes": n}` 으로
-            그대로 내보낸다(dashboard_router 의 허브 DELETE 응답). 그래서 `-> bool` 이
-            아니라 `-> int` 이고, nodes UPDATE 에 `aircon_id IS NOT NULL` 술어가
-            **필수**다 — 그게 빠지면 rowcount 가 "해제된 수"가 아니라 "허브의 전체
-            노드 수"가 되어 응답 숫자가 조용히 틀려진다.
-
-        Raises:
-            AppException(DeviceErrorCode.HUB_NOT_FOUND): 대상이 없거나 타 매장 소유일 때.
-                잠그는 SELECT 가 0행인 시점에 즉시 나므로 경계 판정과 해제 사이에
-                TOCTOU 창이 없다.
-        """
-        ...
-
-    # ------------------------------------------------------------------ #
-    # R                                                                    #
-    # ------------------------------------------------------------------ #
+    # `release` 는 걷혔다(2026-08-02). 하는 일이 둘이었고 성격이 달랐다 —
+    #   · hubs 1행 소속 해제  → 단건이고 판정이 없다. 정본 U 가 받는다:
+    #       `update(hub_id, lambda h: h.release_from_store(now=…), store_id=…)`
+    #     그 엔티티 메서드는 있는데 아무도 안 부르고 있었고, 같은 규칙이 어댑터 SQL 에
+    #     따로 살았다(2026-08-01 전수 감사, 유형 2).
+    #   · nodes N행 에어컨 해제 → 다건이고 rowcount 가 wire 계약이다.
+    #       `NodeRepository.unpair_all(hub_id=…)` 이 받는다.
+    # 둘을 한 메서드에 묶고 있던 이유는 "한 트랜잭션"이었는데, 트랜잭션 경계가 어댑터에만
+    # 있어서 그것이 곧 "한 메서드"가 됐다. `UnitOfWork`(`ports/unit_of_work.py`)가 그
+    # 묶음을 지므로 조율은 `HubService` 로 올라간다.
+    # ⚠️ 잠그는 순서는 hubs → nodes 를 유지해야 한다(`claim_slot` 과 맞물린다).
 
     def find(self, hub_id: UUID, *, store_id: UUID | AnyStore) -> Optional[Hub]:
         """허브 하나를 찾는다.

@@ -1,96 +1,188 @@
-"""StoreInvitation 정본 포트 — 매장 연결 키의 발급·폐기·소비.
+"""StoreInvitation 정본 포트 — 매장 연결 키 한 행.
 
-**CRUD 슬롯을 전부 비운다.** 연결 키를 만지는 세 동작이 전부 여러 행·여러 테이블에 걸쳐
-있어 C/R/U/D 로 쪼개면 그 사이가 창이 된다:
-  · `issue`  — 열린 초대 일괄 폐기 + 새 행 INSERT (부분 UNIQUE 슬롯을 두 문장이 다툰다)
-  · `revoke` — 조건부 다중행 UPDATE. rowcount 가 곧 HTTP 본문이다
-  · `redeem` — 초대 소진 마킹 + 소속 INSERT, 두 테이블
+**2026-08-02: 원자 셋(`issue`·`revoke`·`redeem`)을 걷고 정본 4슬롯으로 접었다.**
 
-읽기 슬롯도 없다. 초대는 **읽고 나서 반드시 쓴다**(소비·폐기) — 조회로 답하면 그 사이에
-다른 요청이 같은 키를 소비한다. 원본 키는 저장되지 않으므로(해시만) "초대 목록" 화면도 없다.
+전 판본은 "CRUD 를 전부 비운다"고 적었고 근거는 *"세 동작이 전부 여러 행·여러 테이블에
+걸쳐 있어 C/R/U/D 로 쪼개면 그 사이가 창이 된다"* 였다. **실 DB 로 재보니 대부분 거짓이다:**
+
+    UNIQUE  pk_store_invitations                     (id)
+    UNIQUE  uq_store_invitations_code_hash           (code_hash)
+    UNIQUE  uq_store_invitations_open_per_store_role (store_id, invite_role)
+                                                     WHERE used_at IS NULL AND revoked_at IS NULL
+
+  · `issue` 의 "열린 초대 **일괄** 폐기" — 부분 UNIQUE 상 열린 초대는 (매장, 역할)당
+    **최대 1행**이다. 일괄이 아니다.
+  · `revoke` 의 "**조건부 다중행** UPDATE" — 같은 이유로 대상은 0 아니면 1이다.
+  · "읽기 슬롯도 없다" — `code_hash` 에 **진짜 UNIQUE** 가 있다. `find_by` 가 성립하고,
+    "열린 초대 찾기"는 새 슬롯이 아니라 `find_all` 의 필터 조합(`used_at=None, revoked_at=None`)이다.
+
+남은 참은 하나뿐이었다: `redeem` 이 `memberships` 를 함께 쓴다는 것. 그건 **테이블이 둘이라
+못 쪼갠 게 아니라 트랜잭션 경계가 어댑터에만 있어서** 한 메서드에 묶여 있던 것이고,
+`UnitOfWork`(`ports/unit_of_work.py`)가 그 묶음을 진다.
+
+**그래서 조율은 서비스로 올라간다.** 세 동작이 각각 이렇게 조립된다:
+
+    발급(재발급 포함)
+        with uow:
+            open_ones = repo.find_all(store_id=…, invite_role=…, used_at=None, revoked_at=None)
+            for open_one in open_ones:            # 부분 UNIQUE 상 0 또는 1
+                repo.update(open_one.id, lambda i: i.revoke(now=now))
+            repo.create(StoreInvitation.issue(…))
+
+    폐기
+        with uow:
+            open_ones = repo.find_all(store_id=…, invite_role=…, used_at=None, revoked_at=None)
+            # 폐기는 만료된 것을 세지 않는다 — 그 판정은 엔티티에게 묻는다
+            live = [i for i in open_ones if not i.is_expired(now)]
+            for one in live:
+                repo.update(one.id, lambda i: i.revoke(now=now))
+
+    소비
+        with uow:
+            invitation = repo.find_by(code_hash=…)
+            invitation.ensure_usable(now=now)          # 판정은 엔티티
+            repo.update(invitation.id, lambda i: i.use(now=now))
+            membership_repository.grant(member_id=…, store_id=invitation.store_id, …)
+
+⚠️ **폐기 경로가 하나로 합쳐지는 것이 이 판의 핵심 이득이다.** 전에는 `revoke` 와
+`issue` 안의 `_revoke_open_for_reissue` 가 각각 `.values(revoked_at=func.now())` 를 발행했다.
+그래서 `revoked_at` 을 앱 시계로 옮기려는 시도가 clock 규약 §6 판정 (c)("같은 컬럼을 다른
+쓰기 경로가 계속 DB 시계로 찍지 않는다")에서 막혔다. 경로가 하나면 그 판정이 성립한다.
+
+⚠️ **판정을 슬롯 술어로 옮기지 마라.** `ensure_usable`(폐기·사용·만료 거절)은 엔티티 것이다.
+전 판본은 그 규칙이 **세 벌**이었다 — 엔티티 · `redeem` 의 SELECT WHERE · 실패 진단 헬퍼.
+게다가 그중 둘이 시계가 갈려 있었다(WHERE 는 `func.now()`, 진단은 `datetime.now`).
 """
 
-from datetime import datetime
-from typing import Protocol, runtime_checkable
+from typing import Callable, Optional, Protocol, runtime_checkable
 from uuid import UUID
 
-from app.core.domain.models.auth.read_models import AuthMembershipContext
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.store_invitation import StoreInvitation
+from app.core.ports.repositories.store_scope import UNSET, Unset
 
 
 @runtime_checkable
 class StoreInvitationRepository(Protocol):
-    def issue(self, invitation: StoreInvitation) -> None:
-        """연결 키 한 장을 발급한다 — 같은 매장·역할의 열린 초대를 먼저 전부 폐기한다.
+    # ------------------------------------------------------------------ #
+    # C                                                                    #
+    # ------------------------------------------------------------------ #
 
-        ⚠️ **`created_at` 만은 엔티티 값을 쓰지 않는다.** `StoreInvitation.issue()` 가 이미
-        `created_at=now`(앱 시계)를 채워 오지만, 이 어댑터는 `server_default now()`(DB 시계)를
-        받는다. 아래 쿨다운이 `created_at > now() - 30s` 로 **DB 시계끼리** 비교하기
-        때문이다 — 앱 시계로 찍으면 skew 만큼 스로틀이 어긋난다(앱이 뒤처지면 30초를 못
-        채우고 새고, 앞서면 30+Δ초 잡힌다. 2026-08-01 라이브 Postgres 실측). 규약 정본은
-        `app/common/clock.py` §4·§6.
+    def create(self, invitation: StoreInvitation) -> StoreInvitation:
+        """연결 키 한 행을 만든다.
 
-        `created_by_member_id` 는 **있으면 좋은 값**이다. 그 회원이 `members` 에 없으면
-        (삭제·dev 엣지) FK 위반 500 대신 `null` 로 낮춘다 — 발급 자체는 막지 않는다.
+        구 `issue` 의 INSERT 부분이다. 그 슬롯은 "열린 초대 폐기 + INSERT" 를 한 메서드에
+        묶고 있었는데, 폐기는 이제 `find_all`(열림 필터) + `update` 가 지고 두 문장을 한 트랜잭션에
+        두는 것은 `UnitOfWork` 가 진다.
 
-        Raises:
-            AppException: 대상 매장이 없으면 StoreErrorCode.STORE_NOT_FOUND. 매장이 있어도
-                연결 가능한 운영 상태(ACTIVE/ONBOARDING)가 아니면
-                MemberErrorCode.STORE_NOT_CONNECTABLE. 같은 매장의 owner 연결 키를
-                쿨다운(30초) 안에 다시 발급하려 하면 MemberErrorCode.INVITATION_RATE_LIMITED.
-        """
-        ...
+        ⚠️ **`created_at` 은 엔티티 값을 안 쓴다.** `server_default now()`(DB 시계)를 받는다 —
+        30초 재발급 쿨다운 술어가 `created_at > now() - 30s` 로 **DB 시계끼리** 비교하기
+        때문이다. `StoreInvitation.issue()` 가 앱 시계 값을 이미 채워 오므로, 엔티티 필드를
+        그대로 옮기면 스팸 스로틀이 깨진다. 방향까지 실측돼 있다(2026-08-01 라이브 Postgres):
+        앱 시계가 **뒤처지면** 30초를 못 채우고 새고, **앞서면** 30+Δ초 잡힌다.
 
-    def revoke(self, *, store_id: UUID, invite_role: StoreRole) -> int:
-        """조건에 맞는 **열린** 초대를 일괄 무효화한다. 조건이 이름에 있던 `revoke_open` 의 개명.
-
-        `now` 인자를 두지 않는다 — 이 문장은 `expires_at > now()` 로 거르고
-        `revoked_at = now()` 로 찍는데 **둘 다 DB 시계**이고, `store_invitations` 의 시각을
-        앱 시계로 옮기지 않기로 한 판정(clock 규약 §6)이 여기에도 그대로 걸린다. 안 쓸 인자를
-        받으면 다음 사람이 그 값을 `.values()` 로 잇는다.
-
-        ⚠️ **`issue` 의 일괄 폐기와 조건이 다르다.** 이쪽만 `expires_at > now()` 를 건다 —
-        만료된 열린 행은 이 경로로 절대 정리되지 않고 부분 UNIQUE 슬롯을 계속 점유한다.
-        비대칭이 그대로 옮겨왔다(있는 그대로 적는다. 고치는 것은 별건이다).
-
-        Raises:
-            AppException: 대상 매장이 없으면 StoreErrorCode.STORE_NOT_FOUND. 매장 **상태는
-                가리지 않는다** — 비활성 매장에 남은 초대도 폐기는 허용한다.
         Returns:
-            실제로 폐기된 행 수. 이 값이 그대로 HTTP 본문(`revoked_count`)이 된다.
+            INSERT 의 `RETURNING` 행으로 **재구성한** 초대(정본 C 규칙). 입력 엔티티가
+            아니다 — 위 `created_at` 이 DB 값이라 그 차이가 실재한다.
+        Raises:
+            AppException: 같은 (매장, 역할)에 열린 초대가 이미 있어
+                `uq_store_invitations_open_per_store_role` 이 걸리면. 부르는 쪽이 같은
+                트랜잭션에서 `find_all`(열림 필터) → `update(revoke)` 를 먼저 하면 도달하지
+                않는다 —
+                이 예외는 그 순서를 빠뜨렸다는 신호다.
         """
         ...
 
-    def redeem(self, *, code: str, member_id: UUID, now: datetime) -> AuthMembershipContext:
-        """연결 키를 소비해 그 매장의 소속을 만든다.
+    # ------------------------------------------------------------------ #
+    # R                                                                    #
+    # ------------------------------------------------------------------ #
 
-        `code` 는 **원본 키**다(해시가 아니다). 대조 형태로 옮기는 것은 시크릿을 쥔 이
-        어댑터의 몫이다.
+    def find_by(self, *, code_hash: str) -> Optional[StoreInvitation]:
+        """해시로 초대를 찾는다. 없으면 `None`.
 
-        `now` 는 저장되지 않는다 — `Membership.grant()` 가 요구하는 값이라 엔티티를 세우는
-        데만 쓰고, `memberships` 의 시각 두 컬럼은 `server_default now()`(DB 시계)를 받는다.
-        `WorkOrder.schedule` 과 같은 자리다("엔티티가 값을 들고 오지만 저장을 지시하지 않는다").
+        `uq_store_invitations_code_hash` 가 단건을 보장한다 — 그래서 `find_by` 다.
 
-        ⚠️ **반환이 조회 투영이다 — 명시적 예외 3번째다**(앞의 둘: `WorkOrder.close`,
-        `Auth.seed_dev_context`). `Membership` 만 돌려주면 호출자(`JoinStoreUsecase`)가
-        세션을 열기 위해 회원·매장을 다시 읽어야 하는데, 한 회원이 여러 매장에 동시에 활성일
-        수 있어(20260728_0001) **member_id 만으로 다시 고르면 방금 합류한 매장이 아닐 수
-        있다.** 커밋 뒤 재조회로 미루면 그 창이 열린다. 그래서 잠금을 쥔 채 읽은 세 행을
-        그대로 싣는다.
+        ⚠️ **원본 키가 아니라 해시를 받는다.** 원본 → 해시 변환은 시크릿을 쥔 어댑터 몫이라
+        포트가 원본을 받으면 그 지식이 계약에 샌다. 부르는 쪽은 해시를 넘긴다.
+
+        ⚠️ **폐기·사용·만료된 초대도 그대로 돌려준다.** 술어로 거르지 않는다 —
+        "쓸 수 있나"는 `StoreInvitation.ensure_usable(now)` 가 지는 도메인 판정이고,
+        여기서 걸러 버리면 그 규칙이 SQL 에 두 벌째로 생긴다. 게다가 못 쓰는 이유마다
+        에러 코드가 다른데(`AUTH_INVITE_REVOKED`·`…_ALREADY_USED`·`…_EXPIRED`) 술어로
+        거르면 그 구별이 사라져 전부 "없는 초대"가 된다.
+        """
+        ...
+
+    def find_all(
+        self,
+        *,
+        store_id: UUID,
+        invite_role: StoreRole | Unset = UNSET,
+        used_at: None | Unset = UNSET,
+        revoked_at: None | Unset = UNSET,
+    ) -> list[StoreInvitation]:
+        """그 매장의 초대를 준다. 선택 필터로 좁힌다.
+
+        **3어휘 규약**(`ports/repositories/store_scope.py`)이 이 자리를 그대로 표현한다:
+          · `UNSET` — 술어를 안 건다(생략이 정상인 필터의 기본값)
+          · `None`  — SQL NULL(`IS NULL`). `used_at`·`revoked_at` 이 nullable 이라 성립한다
+          · 경계(`store_id`)는 기본값이 없다 — 생략이 곧 fail-open 이다
+
+        그래서 "지금 그 매장·역할 자리를 차지한 초대"는 **새 슬롯이 아니라 필터 조합**이다:
+
+            find_all(store_id=s, invite_role=r, used_at=None, revoked_at=None)
+
+        그 술어는 부분 UNIQUE `uq_store_invitations_open_per_store_role` 의 `WHERE` 절과
+        **글자 그대로 같다.** 그래서 결과는 0 아니면 1이다 — 타입은 `list` 지만 그 사실은
+        DB 제약이 지고, 부르는 쪽이 그것에 기대도 된다.
+
+        ⚠️ **만료를 거르는 축은 일부러 안 연다.** `expires_at` 필터를 두면 "쓸 수 있나"의
+        일부가 SQL 로 내려간다. 만료 판정은 `StoreInvitation.is_expired(now)` 것이고
+        경계(`<=`)도 거기 있다 — 필요한 쪽이 엔티티에게 묻는다.
+        이 비대칭이 실제 사고 자리였다: 구 `revoke` 는 `expires_at > now()` 를 걸고
+        구 `_revoke_open_for_reissue` 는 안 걸었는데(만료된 열린 행도 걷어야 부분 UNIQUE
+        슬롯이 비므로), 그 차이가 **SQL 두 문장에 흩어져** 있었고 어댑터 주석이
+        "원래부터 있었고 그대로 옮긴다"로 넘겼다. 필터를 안 여는 대신 그 차이는
+        호출부의 `is_expired` 한 줄이 된다.
+
+        ⚠️ **`used_at`/`revoked_at` 축은 `IS NULL` 만 말할 수 있다.** `UNSET`(안 봄)과
+        `None`(비었음) 둘뿐이라 "값이 있는 것만"은 표현 못 한다. 오늘 그걸 원하는 호출자가
+        없어서 안 열었다 — 생기면 그때 어휘를 정해라(`store_scope.py` 의 3어휘가 정본이다).
+        """
+        ...
+
+    # ------------------------------------------------------------------ #
+    # U                                                                    #
+    # ------------------------------------------------------------------ #
+
+    def update(
+        self,
+        invitation_id: UUID,
+        mutate: Callable[[StoreInvitation], None],
+    ) -> StoreInvitation:
+        """비관적 락 5단계. 무엇이 옳은지는 엔티티가 판정한다.
+
+        1. `SELECT … WHERE id FOR UPDATE` — 0행이면 도메인 예외.
+           **매장 경계 arm 은 없다** — 초대는 매장에 매달렸지만 이 슬롯이 받는 id 는
+           `find_all`/`find_by` 가 이미 경계를 확정하고 준 값이다.
+        2. 잠근 행 → 엔티티 복원. **저장값 그대로.**
+        3. `mutate(entity)` — `revoke(now)` 또는 `use(now)`.
+        4. 저장 시점 불변식 없음(한 행으로 판정된다).
+        5. 통짜 UPDATE + RETURNING → 그 행으로 재구성.
+
+        구 `revoke` 와 `redeem` 의 소진 마킹이 이 슬롯으로 합쳐진다. 그 둘은 각각
+        `.values(revoked_at=func.now())` · `.values(used_at=func.now())` 를 직접 발행하면서
+        엔티티의 멱등 가드(`revoke` 의 `if self.revoked_at is None`)와 재사용 거절
+        (`use` 의 `ensure_usable`)을 **SQL WHERE 로 복제**하고 있었다.
+
+        ⚠️ **`revoked_at`·`used_at` 이 앱 시계로 바뀐다.** 통짜 UPDATE 라 엔티티가 정한 값을
+        쓸 수밖에 없다. 그 이동이 성립하는 근거는 **폐기 쓰기 경로가 하나로 합쳐진다**는
+        것이다(모듈 docstring). 옮기기 전에 clock 규약 §6 (a)(b)(c) 를 다시 재고
+        `_TIMESTAMP_WRITERS` 와 §6 표를 함께 갱신하라 — 2026-08-01 실측으로 (a)(b)는
+        통과였고 (c)만 두 경로 때문에 막혀 있었다.
 
         Raises:
-            AppException: 초대코드가 어느 초대와도 매칭되지 않으면(잘못된 코드거나
-                member_id 자체가 없으면) AuthErrorCode.AUTH_INVITE_INVALID. 매칭되는
-                초대가 있어도 그 다음 조건을 순서대로 확인해 최초로 걸리는 것 하나만
-                던진다 — 폐기됐으면 AUTH_INVITE_REVOKED, 이미 사용됐으면
-                AUTH_INVITE_ALREADY_USED, 만료됐으면 AUTH_INVITE_EXPIRED, 초대가 속한
-                매장이 운영 상태(ACTIVE/ONBOARDING)가 아니면 AUTH_STORE_NOT_ACTIVE,
-                회원이 active·미탈퇴가 아니면 AUTH_MEMBER_NOT_ALLOWED. 위 조건을
-                모두 통과했는데도 처음 조회가 실패했던 경우엔 AUTH_INVITE_INVALID로
-                떨어진다. 회원이 **이 매장에** 이미 소속돼 있어 멤버십 유일성 제약
-                (`uq_memberships_member_id_store_id`)이 INSERT 시점에 깨지면
-                AUTH_MEMBER_ALREADY_HAS_STORE. 다른 매장 소속은 막지 않는다 —
-                한 회원은 여러 매장에 동시에 active 일 수 있다(20260728_0001).
+            AppException: 대상이 없으면 도메인 예외. 갈 수 없는 전이면 콜백이 던진 것을
+                그대로 올린다(`AUTH_INVITE_REVOKED`·`…_ALREADY_USED`·`…_EXPIRED`).
         """
         ...

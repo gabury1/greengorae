@@ -1,30 +1,35 @@
-"""StoreRepository 포트 — 매장(stores) 도메인의 **정본** 영속화 계약.
+r"""StoreRepository 포트 — 매장(stores) 도메인의 **정본** 영속화 계약.
 
-정본 6슬롯 중 여기 점유자가 있는 것은 **U 하나**다(04 §7 배치표). C/R/find_by/find_all/D
-는 비운다 — 점유자 0인 슬롯은 다음 사람이 집어드는 함정이다.
+정본 6슬롯 중 넷을 연다. `find_by`·`delete` 는 비운다 — 이유는 아래.
 
-    U     update(store_id, mutate) -> Store      ← update_store_business_hours · save_store_schedule
-    원자  provision(store) -> Store              ← create_store (stores + 기본 control_policies)
+    C     create(store) -> Store
+    R     find(store_id) -> Store | None
+    R     find_all(*, status=UNSET) -> list[Store]
+    U     update(store_id, mutate) -> Store
 
 **`store_id` 인자가 없다.** 매장 자신은 매장 경계에 매달리지 않는다(03 규칙 4). 죽은
 파라미터를 "계약 통일"로 두면 *이 엔티티에 매장 경계가 있다*는 거짓 신호가 된다.
 
-WHY R 슬롯(`find`)을 안 여나 — 여기가 이 카드의 핵심 판단이다.
-  구 `store_exists(store_id) -> bool` 은 **조회 갈래**로 갔다
-  (`app.core.ports.queries.store_queries.StoreQueries.exists`). `find(id) -> Store | None`
-  로 대체하면 `Store` 재구성이 끼어들어, 오늘 매장 데이터로 500 이 날 수 없는 세 경로가
-  새 실패 모드를 물려받는다:
-      domain/services/device/aircon_service.py  · AirconService.create
-      domain/services/device/hub_service.py     · HubService.register
-      application/ops/create_work_order_usecase.py · CreateWorkOrderUsecase.execute
-  그 셋의 목적이 애초에 **"FK 위반 500 대신 404 주기"** 다(각 호출부 주석). 존재 판정에
-  행 내용이 필요 없는데 엔티티를 세우면, 예컨대 깨진 `schedule` JSONB 를 가진 매장에
-  에어컨을 등록하려는 요청이 404 도 201 도 아닌 500 이 된다. 세는 법:
-      grep -rnE 'store_exists|StoreQueries.*exists|\\.exists\\(' app/ --include=*.py
+**R 을 연다(2026-08-02).** 전 판본은 `find` 를 안 열었고 근거는 *"존재 판정에 엔티티가
+필요 없는데 재구성이 끼면 새 실패 모드가 생긴다"* 였다. 그 근거는 **존재 판정 자리에
+한해서** 여전히 참이다 — `AirconService.create`·`HubService.register`·
+`CreateWorkOrderUsecase.execute` 셋은 목적이 "FK 위반 500 대신 404" 라 행 내용이 필요 없고,
+깨진 `schedule` JSONB 를 가진 매장에서 엔티티를 세우면 404 도 201 도 아닌 500 이 된다.
+**그 셋은 계속 `StoreQueries.exists` 를 쓴다.**
 
-WHY 조회 갈래로 함께 간 슬롯: `get_store_settings`(stores ⨝ control_policies 투영) ·
-`get_store_schedule`(관용 파싱). 둘 다 `StoreQueries` 에 있다 — 후자는 **관용 파싱이
-읽기 전용이어야 하기 때문**이다(아래 `update` 의 ⚠️ 참조).
+그러나 그것이 *R 슬롯을 안 여는* 근거는 못 된다 — 매장을 **엔티티로 읽어야 하는** 자리가
+따로 있고(쓰기 전 복원, 전이 판정), 그때마다 조회 포트가 투영을 돌려주면 도메인 규칙이
+그 투영 위에서 다시 짜인다. 존재 판정과 엔티티 읽기는 다른 요구다.
+세는 법: `grep -rnE 'store_exists|StoreQueries.*exists|\.exists\(' app/ --include=*.py`
+
+**`find_by` 는 안 연다 — 걸 자연키가 없다.** 실 DB 인덱스가 `pk_stores (id)` 하나뿐이다
+(2026-08-02 `pg_indexes` 실측). `id` 조회는 `find` 가 진다.
+
+**`delete` 도 안 연다.** 매장은 지우지 않는다 — 보관(`Store.archive`)이 그 전이다.
+
+투영이 필요한 자리는 계속 `StoreQueries` 다(`get_settings` 의 stores ⨝ control_policies,
+`get_schedule` 의 **관용 파싱**, 목록·상세·스냅샷). 관용 파싱이 조회 쪽에 있어야 하는
+이유는 아래 `update` 의 ⚠️ 와 짝이다 — 정본은 저장값 그대로 복원한다.
 
 주요 협력자:
   · 구현체 PostgresStoreRepository (outbound 어댑터).
@@ -32,27 +37,48 @@ WHY 조회 갈래로 함께 간 슬롯: `get_store_settings`(stores ⨝ control_
   · domain.models.store.Store — 주고받는 엔티티.
 """
 
-from typing import Callable, Protocol
+from typing import Callable, Optional, Protocol
 from uuid import UUID
 
+from app.core.domain.models.store.enums.store_status import StoreStatus
 from app.core.domain.models.store.store import Store
+from app.core.ports.repositories.store_scope import UNSET, Unset
 
 
 class StoreRepository(Protocol):
-    """매장 생성(원자)·수정(U) 계약."""
+    """매장 생성·조회·수정 계약."""
 
     # ------------------------------------------------------------------ #
     # 원자                                                                 #
     # ------------------------------------------------------------------ #
 
-    def provision(self, store: Store) -> Store:
-        """매장 행과 그 매장의 **기본 제어정책 행을 한 트랜잭션**으로 쓴다.
+    def create(self, store: Store) -> Store:
+        """매장 한 행을 만든다. **정본 C 다.**
+
+        ⚠️ **오늘은 곁다리 쓰기가 하나 붙어 있다** — 같은 트랜잭션에서 그 매장의 기본
+        제어정책(`control_policies`) 한 행도 넣는다. 이름이 `create` 인데 두 테이블을
+        쓰는 셈이라, 그 사실을 여기 적어 둔다(아래 근거 문단).
 
         쪼개지 않는 이유: 둘 중 하나만 남는 상태를 DB 가 막지 않는다 — 결손 상태를
         되메우는 백필 마이그레이션이 실재하는 것이 그 증거다
         (`migrations/versions/20260710_0001_backfill_store_default_control_policies.py`).
-        `control_policies` 는 남의 테이블이지만 **원자성이 컬럼 소유권보다 위**다
-        (`AirconRepository.decommission` · `HubRepository.release` 와 같은 근거).
+
+        ⚠️ **전 판본이 든 근거 하나는 이제 거짓이다.** 그때는 `HubRepository.release` 를
+        "원자성이 컬럼 소유권보다 위"의 선례로 인용했는데, `release` 는 원자성 때문이
+        아니라 **트랜잭션 경계가 어댑터에만 있어서** 두 테이블을 한 메서드에 묶고 있었다.
+        `UnitOfWork`(`ports/unit_of_work.py`)가 생기면서 그 슬롯은 갈렸다(2026-08-02) —
+        허브 쪽은 정본 U, 노드 쪽은 `NodeRepository.unpair_all`.
+
+        **그런데도 여기가 안 갈리는 이유는 다르다: `control_policies` 를 폐기할 예정이다**
+        (은수 2026-08-02). 갈라내려면 `ControlPolicy` 엔티티를 세워야 하는데, 없앨 테이블에
+        엔티티를 세우면 그 자체가 폐기를 어렵게 한다. 게다가 세워도 **반쪽**이 된다 —
+        생성은 도메인 상수를 넣기만 해서 태울 수 있지만, U(`ControlPolicyRepository.retune`)
+        의 clamp(`greatest(min, least(default, max))`)는 **저장값을 입력으로 쓰는
+        read-modify-write** 라 SQL 밖으로 못 나온다(그쪽 포트 docstring 의 근거 ①).
+        생성만 엔티티를 타고 U 는 SQL 인 상태는 다음 사람이 매번 다시 물을 자리다.
+
+        ⚠️ 즉 이 슬롯이 원자로 남는 근거는 **"쪼갤 수 없어서"가 아니라 "쪼갤 값이 없어서"**
+        다. 폐기 계획이 바뀌면 이 문단부터 다시 읽어라.
 
         기본값의 정본은 저장소가 아니라 도메인이다 —
         `domain/models/control/values/default_control_policy.py`. 여기서는 그 값을
@@ -66,6 +92,11 @@ class StoreRepository(Protocol):
         비대칭을 재는 것은 산문이 아니라 `tests/unit/test_orm_conventions.py` 의
         `_ATOMIC_CREATE_SLOTS` 다.
 
+        **이름이 `provision` 이었다**(2026-08-02 개명). 원자 동사를 붙였던 이유가 위
+        곁다리 쓰기였는데, 그것이 "쪼갤 수 없어서"가 아니라 "쪼갤 값이 없어서" 남는
+        것이라면 슬롯 이름이 그렇게 말하면 안 된다 — 다음 사람이 "이건 원자라 못 건드린다"
+        로 읽는다. 곁다리가 사라지는 날 이 슬롯은 이름을 안 바꾸고 그냥 한 행만 쓰게 된다.
+
         Args:
             store: `Store.register_as_submitted` 가 세운 새 매장(식별자 포함).
         Returns:
@@ -73,6 +104,48 @@ class StoreRepository(Protocol):
             `floor_area_m2` 가 `numeric(10,2)` 라 저장 시 반올림된 값이 응답 계약이다.
         Raises:
             예외는 그대로 전파한다(번역하는 제약이 오늘 없다).
+        """
+        ...
+
+    # ------------------------------------------------------------------ #
+    # R                                                                    #
+    # ------------------------------------------------------------------ #
+
+    def find(self, store_id: UUID) -> Optional[Store]:
+        """매장 하나를 엔티티로 되찾는다. 없으면 `None`.
+
+        **매장 경계 인자가 없다** — 매장 자신은 매장에 매달리지 않는다(03 규칙 4).
+
+        복원은 **저장값 그대로, 엄격하게**다. 관용(깨진 `schedule` JSONB → 빈 값 강하)을
+        여기 두면 안 된다 — U 가 통짜 UPDATE 라 그 빈 값이 되쓰여 **제어 스케줄이 영구
+        소실**된다. 관용 파싱이 필요한 자리는 조회 포트(`StoreQueries.get_schedule`)다.
+
+        ⚠️ **존재 판정에는 이 슬롯을 쓰지 마라.** `StoreQueries.exists` 가 그 자리다.
+        "이 매장이 있나"만 묻는 세 경로(`AirconService.create`·`HubService.register`·
+        `CreateWorkOrderUsecase.execute`)는 목적이 **FK 위반 500 대신 404** 인데, 여기로
+        바꾸면 깨진 행을 가진 매장에서 엔티티 재구성이 터져 **404 도 201 도 아닌 500** 이
+        된다. 행 내용이 필요 없으면 세우지 마라.
+        """
+        ...
+
+    def find_all(self, *, status: StoreStatus | Unset = UNSET) -> list[Store]:
+        """매장 목록을 엔티티로 준다.
+
+        ⚠️ **경계 인자가 없다.** 다른 `find_all` 은 `store_id` 를 **경계**로 받지만 매장
+        자신은 그 경계에 안 매달린다(03 규칙 4 — Store·Member·Membership·RefreshToken·
+        WorkOrder 가 그 부류다). 죽은 파라미터를 "계약 통일"로 두면 *이 엔티티에 매장
+        경계가 있다*는 거짓 신호가 된다.
+        ⚠️ 그래서 래칫(`test_find_all_filters_default_to_unset_and_the_scope_does_not`)이
+        이 슬롯을 "경계 인자가 없다"로 잡는다. 그 검사는 **모든 `find_all` 이 매장에
+        매달린다**고 전제하는데 그 전제가 여기서 깨진다 — 매장에 안 매달린 엔티티를
+        예외로 알게 고쳐야 한다(구현 전환 때).
+
+        선택 필터는 `status` 하나만 연다 — **수요의 증거가 있는 축만 연다**는 규율이다
+        (`Node.find_all` 이 세 축을 연 근거와 같다). 목록 화면이 보관 종료 매장을 거르는
+        자리가 그 수요다.
+
+        ⚠️ **투영이 필요하면 여기가 아니다.** 매장 요약·상세·스냅샷은 조인과 표시 판정이
+        섞인 View 라 `StoreQueries` 가 진다. 이 슬롯은 **저장값 그대로의 엔티티**만 준다.
         """
         ...
 
