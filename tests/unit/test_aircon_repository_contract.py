@@ -41,23 +41,23 @@ class TestStoreScopeIsNotFailOpen:
         assert param.kind is inspect.Parameter.KEYWORD_ONLY
 
     @pytest.mark.parametrize("owner", [AirconRepository, PostgresAirconRepository])
-    def test_decommission_requires_store_id_explicitly(self, owner):
+    def test_delete_requires_store_id_explicitly(self, owner):
         """삭제도 U 와 같은 등급 — 경계가 술어로 들어가려면 먼저 인자로 있어야 한다."""
-        param = inspect.signature(owner.decommission).parameters["store_id"]
+        param = inspect.signature(owner.delete).parameters["store_id"]
         assert param.default is inspect.Parameter.empty, (
             "기본값을 주면 매장 술어 없는 삭제가 타입체크를 통과하며 조용히 전역이 된다"
         )
         assert param.kind is inspect.Parameter.KEYWORD_ONLY
 
-    def test_decommission_does_not_accept_any_store(self):
+    def test_delete_does_not_accept_any_store(self):
         """쓰기에는 `AnyStore` arm 이 없다 — 경계 없는 삭제를 필요로 하는 호출자가 0건이다."""
-        annotation = inspect.signature(AirconRepository.decommission).parameters["store_id"].annotation
+        annotation = inspect.signature(AirconRepository.delete).parameters["store_id"].annotation
         assert "AnyStore" not in str(annotation)
 
-    def test_calling_decommission_without_a_scope_is_a_runtime_error(self):
+    def test_calling_delete_without_a_scope_is_a_runtime_error(self):
         repo = FakeDeviceRepository()
         with pytest.raises(TypeError):
-            repo.decommission(uuid4())
+            repo.delete(uuid4())
 
     def test_calling_find_without_a_scope_is_a_runtime_error(self):
         """전역 조회를 하려면 `ANY_STORE` 를 **말해야** 한다 — 생략은 못 한다."""
@@ -74,16 +74,23 @@ class TestStoreScopeIsNotFailOpen:
 class TestSlotsWithNoOccupantAreNotDeclared:
     """점유자 0인 슬롯은 다음 사람이 집어드는 함정이다 — 선언하지 않는다."""
 
-    @pytest.mark.parametrize("slot", ["find_by", "find_all", "delete"])
+    @pytest.mark.parametrize("slot", ["find_by", "find_all"])
     def test_empty_slot_is_absent(self, slot):
         assert not hasattr(AirconRepository, slot), (
             f"`{slot}` 은 이번 판에서 점유자가 0이다. 완결성을 이유로 만들지 말 것(설계문서 배치표 1)."
         )
 
-    def test_decommission_is_the_only_delete_path(self):
-        # 2단계 착지: `delete_aircon` 이 원자 `decommission`(자식 노드 해제 흡수)으로
-        # 올라갔다. 삭제 경로가 둘이 되면 매장 술어 없는 쪽이 다시 불린다.
-        assert hasattr(AirconRepository, "decommission")
+    def test_delete_is_the_single_delete_path(self):
+        # 3단계 착지: `delete_aircon` → 원자 `decommission`(자식 노드 해제 흡수) →
+        # 정본 D `delete`(2026-08-02). 삭제 경로가 둘이 되면 매장 술어 없는 쪽이 다시
+        # 불리므로, 이 슬롯 말고 다른 삭제 이름이 자라지 않는지도 함께 잰다.
+        assert hasattr(AirconRepository, "delete")
+        grown = [
+            name
+            for name in dir(AirconRepository)
+            if not name.startswith("_") and name != "delete" and ("delete" in name or "remove" in name)
+        ]
+        assert grown == [], f"삭제 경로가 늘었다: {grown}"
 
 
 class TestAdapterActuallyImplementsEverySlot:
@@ -93,7 +100,7 @@ class TestAdapterActuallyImplementsEverySlot:
     반환**하며 isinstance 검사도 통과한다. 그래서 "자기 클래스가 직접 정의했나"를 잰다.
     """
 
-    @pytest.mark.parametrize("slot", ["create", "find", "update", "decommission"])
+    @pytest.mark.parametrize("slot", ["create", "find", "update", "delete"])
     def test_slot_is_defined_by_the_adapter_itself(self, slot):
         assert slot in PostgresAirconRepository.__dict__, (
             f"`{slot}` 이 포트에서 상속만 되고 있다 — 호출하면 None 이 조용히 돌아온다"
@@ -105,8 +112,11 @@ class TestAdapterActuallyImplementsEverySlot:
             "update_aircon",
             "find_aircon",
             "find_aircon_by_id",
-            # 원자 `decommission` 이 흡수했다. 남겨두면 매장 술어 없는 삭제 경로가 산다.
+            # 정본 D `delete` 가 흡수했다. 남겨두면 매장 술어 없는 삭제 경로가 산다.
             "delete_aircon",
+            # 그 D 의 직전 이름(원자). 어댑터·대역에 남으면 포트가 안 부르는 삭제
+            # 경로가 하나 더 사는 셈이고, 이름만 바꾼 판에서 그게 실제로 일어난다.
+            "decommission",
         ):
             assert not hasattr(AirconRepository, stale)
             assert not hasattr(PostgresAirconRepository, stale)

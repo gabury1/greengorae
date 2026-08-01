@@ -273,10 +273,10 @@ def test_no_op_patch_leaves_updated_at_untouched(db_client):
 
 
 def test_delete_returns_the_unpaired_node_count_in_the_body(db_client):
-    """`decommission` 의 `-> int` 가 `{"unpaired_nodes": n}` 으로 그대로 나간다.
+    """`AirconRepository.delete` 의 `-> int` 가 `{"unpaired_nodes": n}` 으로 그대로 나간다.
 
     저장소 층 짝(`test_postgres_device_repositories_db` 의
-    `test_decommission_returns_the_number_of_unpaired_nodes`)은 반환값까지만 본다.
+    `test_delete_returns_the_number_of_unpaired_nodes`)은 반환값까지만 본다.
     여기는 **HTTP DELETE 로 들어와** 라우터·usecase·서비스를 다 거친 뒤에도 그 수가
     살아 있는지를 본다 — 중간 층 하나가 `-> None` 으로 바뀌면 저기는 통과하고 여기만
     빨개진다. wire 스냅샷(`dashboard_delete_aircon.json`)은 usecase 를 스텁으로 박아

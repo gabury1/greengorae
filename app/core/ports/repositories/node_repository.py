@@ -10,8 +10,8 @@
   `announce`(upsert)가 유일 생성 경로다. `create` 를 열면 그 두 번째 생성 경로가
   `uq_nodes_mac_address` 를 두고 경쟁한다(허브와 같은 근거).
 - **D 비움** — 노드를 지우는 코드가 0건이다. 에어컨에서 떼는 것은 삭제가 아니라 U 이고,
-  부모가 사라질 때의 일괄 해제는 허브 쪽은 `unpair_all`(아래), 에어컨 쪽은 원자
-  `AirconRepository.decommission` 안이다.
+  부모가 사라질 때의 일괄 해제는 `AirconRepository.delete`(정본 D) 안과 이 포트의
+  `unpair_all` 에 있다(후자가 허브 해제 쪽 몫이다 — 아래 그 슬롯 docstring).
 
 **점유자 0인 슬롯을 선언하지 않는다** — 다음 사람이 집어드는 함정이다.
 
@@ -35,9 +35,11 @@
 (`UPDATE nodes SET aircon_id=NULL WHERE …`)이고 hubs/aircons 는 문장에 등장하지 않으니,
 컬럼 쓰기 소유권 기준으로 자리를 고르면 여기가 맞았다.
 
-그 규칙은 **자리를 고를 수 있는 단독 문장**에 대한 것이었다. 그때는 둘 다 자리를 고를 수
-없었다 — 각각 원자 `AirconRepository.decommission` 과 `HubRepository.release` 안으로
-흡수됐다. 노드 해제와 부모 쪽 쓰기(aircons DELETE · hubs 소속 해제)가 다른 세션이면
+그 규칙은 **자리를 고를 수 있는 단독 문장**에 대한 것이었다. 그 시점에 둘 다 자리를 고를
+수 없었다 — 각각 `AirconRepository.delete`(그때 이름은 원자 `decommission`)와 원자
+`HubRepository.release` 안으로 흡수됐다. 둘 중 뒤엣것은 2026-08-02 에 다시 갈려
+`unpair_all` 로 돌아왔고(아래 그 슬롯), 앞엣것은 그대로다 — 왜 한쪽만 갈렸는지는
+`AirconRepository.delete` docstring 의 락 순서 문단에 있다. 노드 해제와 부모 쪽 쓰기(aircons DELETE · hubs 소속 해제)가 다른 세션이면
 그 틈에 페어링이 껴서, 전자는 FK(NO ACTION)가 DELETE 를 막고 후자는 "매장에서 떨어진
 허브의 노드가 옛 매장 에어컨을 가리키는" 행을 남긴다. "메서드 하나 = Session 하나" 라
 원자성을 지키려면 한 포트 안에서 두 테이블을 써야 했다.

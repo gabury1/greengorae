@@ -48,9 +48,11 @@ class PostgresHubRepository(HubRepository):
     포트로 가르면 트랜잭션이 갈렸다). **그 전제가 2026-08-02 에 사라졌다** —
     `UnitOfWork`(`ports/unit_of_work.py`)가 트랜잭션 경계를 지므로 두 포트로 갈라도
     한 트랜잭션이다. 그래서 nodes 쓰기는 `NodeRepository.unpair_all` 로 돌아갔고
-    조율은 `HubService.unregister` 가 진다. ORM 테이블은 독립성 계약 노드가 아니므로
-    남은 읽기는 저장소 교차가 아니다 — 나열된 것은 `postgres_*` 모듈이고 `orm/*` 은
-    공유 헬퍼라 명시적으로 빠져 있다. 선례는 `postgres_node_repository` 의
+    조율은 `HubService.unregister` 가 진다. (`AirconRepository.delete` 는 같은 재측정을
+    받고도 안 갈렸다 — 그쪽은 락 순서 때문이다. 그 docstring 참조.)
+    ORM 테이블은 독립성 계약 노드가 아니므로 남은 읽기는 저장소 교차가 아니다 —
+    나열된 것은 `postgres_*` 모듈이고 `orm/*` 은 공유 헬퍼라 명시적으로 빠져 있다.
+    선례는 `postgres_node_repository` 의
     `HubRow` 읽기다.
 
     노드 임계(`offline_threshold_seconds`)는 받지 않는다 — 여기서 세우는 엔티티는 Hub

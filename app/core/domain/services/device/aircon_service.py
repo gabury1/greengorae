@@ -90,7 +90,13 @@ class AirconService:
         # delete_aircon 을 다른 세션으로 불러 TOCTOU 창이 있었다.
         # 대상이 없거나 타 매장 것이면 저장소가 AIRCON_NOT_FOUND 를 던진다.
         # 반환은 함께 해제된 노드 수 — 라우터가 {"unpaired_nodes": n} 으로 내보낸다.
-        return self.aircon_repository.decommission(aircon_id, store_id=store_id)
+        #
+        # 이름이 여기(폐기)와 포트(`delete`)에서 다른 것은 의도다 — 서비스는 도메인 사건을,
+        # 저장소 포트는 저장 어휘를 말한다(`HubService.unregister` → 허브 포트, `NodeService.pair`
+        # → `claim_slot` 과 같은 모양). 이 메서드가 조율을 안 하는 것도 의도다: nodes 해제·
+        # 제어 흔적 정리·행 삭제의 순서는 락 순서에 매여 있어서 `UnitOfWork` 로 올릴 수 없다
+        # (근거와 그 순서를 재는 테스트 이름은 포트 `delete` docstring 에 있다).
+        return self.aircon_repository.delete(aircon_id, store_id=store_id)
 
     def get_detail(self, store_id: UUID, aircon_id: UUID) -> AirconWithNodesView | None:
         # 조회는 예외 없이 None 패스스루 — 존재판정을 호출측(어댑터)에 위임.

@@ -37,12 +37,13 @@ class PostgresAirconRepository(AirconRepository):
     갱신 전에 `SELECT … FOR UPDATE` 로 대상 행을 잠그고 그 행을 엔티티로 복원한다 —
     그래서 U 는 한 `write_tx` 안에서 두 문장(락 SELECT → 통짜 UPDATE)을 발행한다.
     control FK 그래프
-    삭제(decommission)도 orm/control.py에 매핑된 control 테이블 엔티티로 Core
+    삭제(D 슬롯 `delete`)도 orm/control.py에 매핑된 control 테이블 엔티티로 Core
     `delete()`를 조합해 raw SQL 없이 같은 세션(=트랜잭션)에서 원자 삭제하며,
     삭제 순서(자식→부모)는 FK 의존 순서 그대로 보존한다 — raw `text()`는 없다.
-    `decommission` 은 `NodeRow.__table__` 로 자식 노드 해제까지 그 한 트랜잭션 안에서
-    한다(포트 docstring 에 자리 근거). ORM 테이블은 독립성 계약 노드가 아니므로 저장소
-    교차가 아니다 — 선례는 `postgres_node_repository` 의 `HubRow` 읽기다.
+    `delete` 는 `NodeRow.__table__` 로 자식 노드 해제까지 그 한 트랜잭션 안에서
+    한다(포트 docstring 에 자리 근거 — 락이 해제보다 먼저여야 해서 UoW 로 못 갈랐다).
+    ORM 테이블은 독립성 계약 노드가 아니므로 저장소 교차가 아니다 — 선례는
+    `postgres_node_repository` 의 `HubRow` 읽기다.
 
     오프라인 임계는 받지 않는다 — 에어컨 행→엔티티 변환(`to_aircon`)에 임계 인자가
     없다(허브·노드와 달리 last_seen_at 기반 판정 대상이 아니다). 안 쓰는 인자를 계속
@@ -193,11 +194,11 @@ class PostgresAirconRepository(AirconRepository):
         # (5) 갱신된 행으로 재구성해 반환. 락을 쥔 채로 갱신했으니 0행일 수 없다.
         return self._aircon(row)
 
-    def decommission(self, aircon_id: UUID, *, store_id: UUID) -> int:
+    def delete(self, aircon_id: UUID, *, store_id: UUID) -> int:
         """에어컨 폐기 — 노드 해제 + 제어 흔적 정리 + hard delete 를 한 트랜잭션으로.
 
         (1) 잠그는 SELECT 에 **경계 술어를 함께 건다**(U 슬롯과 같은 등급). 전에는
-            `AirconService.delete` 가 `find(…, store_id=…)` 로 경계를 확인한 뒤
+            구 `AirconService.delete` 가 `find(…, store_id=…)` 로 경계를 확인한 뒤
             매장 술어 없는 `delete_aircon(aircon_id)` 를 **다른 세션**으로 불렀다 —
             그 사이가 TOCTOU 창이었다.
         (2) 그 락은 페어링 경쟁도 닫는다. `UPDATE nodes SET aircon_id=:id` 는 FK 때문에
@@ -234,23 +235,24 @@ class PostgresAirconRepository(AirconRepository):
         #   위 docstring이 "왜 이 4개를 여기서 지워야 하는지"를 성실히 논증하는 바람에
         #   "이 목록이 완전한가"라는 질문이 가려졌다. 개별 서술은 전부 참인데 집합이 불완전했다.
         #
-        # 해소(작업 M-3, 2026-07-27): 위 FIXME 자체가 이제 낡았다 — 목록은 완전하다.
-        # aircon_zone_influence 테이블이 20260714_0001_drop_qp_state_tables.py 로
-        # DROP 됐다(qp 상태저장 테이블 3개 철거). 그래서 aircons.id 를 참조하는
-        # live FK 는 6개가 아니라 5개다. 실측(pg_constraint, head 적용 DB):
-        # nodes                          ← usecase 가 unpair_all 로 선해제
-        # control_policies               ┐ 여기서 지우는 2개
-        # device_commands                ┘
-        # (dashboard_ac_control_requests 는 20260727_0002 에서 테이블째 걷혔다 —
-        # live FK 는 이제 4개다.)
-        # TG-159 존 영향도 기능이 되살아나면 그때 다시 세야 한다.
+        # 해소(작업 M-3, 2026-07-27): 위 FIXME 자체가 낡았다 — 빠졌다던 테이블이 사라졌다.
+        # aircon_zone_influence 는 20260714_0001_drop_qp_state_tables.py 가,
+        # dashboard_ac_control_requests 는 20260727_0002 가 테이블째 걷었다.
+        #
+        # 정정(2026-08-02): 위 두 기록이 그때그때 "live FK 는 N개다" 를 산문으로 갱신했고,
+        # 그 수들이 서로 안 맞은 채 남아 있었다(6 → 5 → 4). 개수는 여기 안 적는다.
+        # 재는 명령은 포트 docstring 에 있고(`\d aircons` 의 'Referenced by' 절), 이
+        # 주석이 지키려던 것은 그 출력과 아래 발행되는 문장들이 짝을 이루느냐다.
+        # TG-159 존 영향도 기능이 되살아나면 그때 다시 재라.
         # 원문은 지우지 않는다 — "왜 그때 불완전하다고 판단했는지"가 사라지면
         # 같은 질문을 또 하게 된다.
         #
         # 덧붙임(원자 흡수, 2026-07-31): 위 목록의 첫 줄("nodes ← usecase 가 unpair_all 로
         # 선해제")이 이제 이 트랜잭션 안으로 들어왔다. 다른 세션의 선해제는 커밋과 DELETE
         # 사이를 벌려 그 틈에 페어링이 끼면 FK 로 막혔다 — 아래 (2)가 그 자리다.
-        # 정리 대상 목록 자체는 그대로다(nodes · control_policies · device_commands).
+        # 2026-08-02 에 이름이 `decommission` → `delete`(정본 D)로 내려왔지만 발행되는
+        # 문장도 그 순서도 그대로다 — 락이 노드 해제보다 먼저여야 해서 UoW 로 갈라도
+        # 이 순서를 지킬 방법이 없다(근거는 포트 docstring).
         aircons = AirconRow.__table__
         commands = DeviceCommandRow.__table__
         policies = ControlPolicyRow.__table__

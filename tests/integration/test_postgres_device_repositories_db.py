@@ -613,7 +613,7 @@ def test_delete_aircon_with_command_history(engine):
 
     합의된 의미론(dashboard-api.md): 노드 해제 후 에어컨 레코드 hard delete.
     제어 흔적(명령/판단/정책/요청)도 함께 삭제되어야 한다.
-    (구 `delete_aircon` 이 원자 `decommission` 으로 흡수되면서 호출부만 바뀌었다 —
+    (구 `delete_aircon` → 원자 `decommission` → 정본 D `delete` 로 이름이 두 번 바뀌는 동안
      재는 것은 그대로 "자식 있는 에어컨이 FK 에 안 걸리고 지워지는가" 다.)
     """
     repo = PostgresAirconRepository(sessionmaker(engine))
@@ -629,7 +629,7 @@ def test_delete_aircon_with_command_history(engine):
             {"id": str(uuid4()), "aircon_id": str(aircon_id), "member_id": str(MEMBER_ID)},
         )
 
-    unpaired = repo.decommission(aircon_id, store_id=STORE_ID)
+    unpaired = repo.delete(aircon_id, store_id=STORE_ID)
 
     assert unpaired == 0  # 물린 노드가 없었다
     with engine.connect() as conn:
@@ -643,7 +643,46 @@ def test_delete_aircon_with_command_history(engine):
     assert remaining_commands == 0
 
 
-def test_decommission_returns_the_number_of_unpaired_nodes(engine):
+def test_delete_aircon_with_a_control_policy(engine):
+    """에어컨에 붙은 `control_policies` 행도 같은 트랜잭션에서 걷힌다.
+
+    형제 테스트(`…with_command_history`)가 `device_commands` 를 재는 동안 이 자식은
+    **아무도 안 재고 있었다** — 그 DELETE 를 지워도 전건이 초록이었다(2026-08-02 실측).
+    `control_policies` 는 폐기 예정이지만, 그 테이블이 살아 있는 동안 이 문장이 사라지면
+    정책 붙은 에어컨 삭제가 `fk_control_policies_aircon_id_aircons` 로 500 이 된다.
+    """
+    repo = PostgresAirconRepository(sessionmaker(engine))
+    aircon_id = _create_aircon(repo)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into control_policies (
+                    id, store_id, aircon_id, name,
+                    min_target_temp, max_target_temp, default_target_temp,
+                    temperature_deadband_c, min_command_interval_seconds
+                )
+                values (:id, :store_id, :aircon_id, 'IT 정책', 18, 30, 24, 1.0, 60)
+                """
+            ),
+            {"id": str(uuid4()), "store_id": str(STORE_ID), "aircon_id": str(aircon_id)},
+        )
+
+    unpaired = repo.delete(aircon_id, store_id=STORE_ID)
+
+    assert unpaired == 0
+    with engine.connect() as conn:
+        remaining_aircon = conn.execute(
+            text("select count(*) from aircons where id = :id"), {"id": str(aircon_id)}
+        ).scalar_one()
+        remaining_policies = conn.execute(
+            text("select count(*) from control_policies where aircon_id = :id"), {"id": str(aircon_id)}
+        ).scalar_one()
+    assert remaining_aircon == 0
+    assert remaining_policies == 0
+
+
+def test_delete_returns_the_number_of_unpaired_nodes(engine):
     """반환값은 해제된 노드 수 — 라우터가 `{"unpaired_nodes": n}` 으로 그대로 내보낸다.
 
     노드는 **해제**되는 것이지 삭제되는 게 아니다(미배정 풀로 돌아간다). 두 노드가
@@ -672,7 +711,7 @@ def test_decommission_returns_the_number_of_unpaired_nodes(engine):
             },
         )
 
-    unpaired = repo.decommission(aircon_id, store_id=STORE_ID)
+    unpaired = repo.delete(aircon_id, store_id=STORE_ID)
 
     assert unpaired == 2
     with engine.connect() as conn:
@@ -691,7 +730,7 @@ def test_decommission_returns_the_number_of_unpaired_nodes(engine):
     assert remaining_aircon == 0
 
 
-def test_decommission_of_another_store_is_not_found_and_touches_nothing(engine):
+def test_delete_of_another_store_is_not_found_and_touches_nothing(engine):
     """cross-tenant 404 — 그리고 **행이 하나도 안 움직인다**.
 
     남의 매장 에어컨을 지목하면 잠그는 SELECT 가 0행이라 거기서 끝난다. 에어컨도
@@ -710,7 +749,7 @@ def test_decommission_of_another_store_is_not_found_and_touches_nothing(engine):
         )
 
     with pytest.raises(AppException) as exc_info:
-        repo.decommission(aircon_id, store_id=uuid4())
+        repo.delete(aircon_id, store_id=uuid4())
 
     assert exc_info.value.error_code == DeviceErrorCode.AIRCON_NOT_FOUND
     with engine.connect() as conn:
@@ -724,8 +763,8 @@ def test_decommission_of_another_store_is_not_found_and_touches_nothing(engine):
     assert still_paired == aircon_id
 
 
-def test_decommission_wins_the_race_against_a_concurrent_pairing(engine):
-    """원자 `decommission` 의 존재 이유 — 두 트랜잭션 사이에 페어링이 끼는 경쟁.
+def test_delete_wins_the_race_against_a_concurrent_pairing(engine):
+    """이 슬롯이 한 덩어리인 이유 — 두 트랜잭션 사이에 페어링이 끼는 경쟁.
 
     옛 흐름은 `unpair_all`(트랜잭션 1) → `delete_aircon`(트랜잭션 2)이었다. 그 사이에
     페어링이 커밋되면 `nodes.aircon_id` FK(`ondelete=NO ACTION`)가 DELETE 를 막아
@@ -734,7 +773,7 @@ def test_decommission_wins_the_race_against_a_concurrent_pairing(engine):
     재현 방식(락의 SQL 문자열이 아니라 **결과**를 잰다):
       스레드 A  다른 세션을 열어 노드를 이 에어컨에 붙이고 커밋하지 않은 채 `_HOLD` 만큼
                머문다. 이 UPDATE 는 FK 때문에 부모 aircons 행에 `FOR KEY SHARE` 를 잡는다.
-      스레드 B  A 가 락을 잡은 것을 확인한 뒤 `decommission` 을 부른다.
+      스레드 B  A 가 락을 잡은 것을 확인한 뒤 `delete` 를 부른다.
                `SELECT … FOR UPDATE` 가 `FOR KEY SHARE` 와 충돌해 A 의 커밋까지 막힌다.
                풀린 다음 발행되는 노드 해제 UPDATE 는 **A 가 방금 붙인 행까지** 본다.
 
@@ -769,15 +808,15 @@ def test_decommission_wins_the_race_against_a_concurrent_pairing(engine):
             failures.append(exc)
             paired.set()
 
-    def _decommission():
+    def _delete():
         try:
             start.wait(timeout=10)
             assert paired.wait(timeout=10), "페어링 스레드가 락을 못 잡았다"
-            result["unpaired"] = repo.decommission(aircon_id, store_id=STORE_ID)
+            result["unpaired"] = repo.delete(aircon_id, store_id=STORE_ID)
         except BaseException as exc:  # noqa: BLE001
             failures.append(exc)
 
-    threads = [threading.Thread(target=_pair_and_hold), threading.Thread(target=_decommission)]
+    threads = [threading.Thread(target=_pair_and_hold), threading.Thread(target=_delete)]
     for thread in threads:
         thread.start()
     for thread in threads:

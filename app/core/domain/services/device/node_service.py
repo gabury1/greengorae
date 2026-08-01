@@ -5,7 +5,7 @@
   - validate_for_pairing: 노드 존재·타입 일치·에어컨 존재·같은 매장 소속·중복 페어링 여부를
     순서대로 판정해 잘못된 페어링을 원천 차단.
   - pair/unpair: 저장소 상태(node.aircon_id) 변경을 포트 경유로 수행.
-    (에어컨 폐기 시의 일괄 해제였던 `unpair_all` 은 원자 `AirconRepository.decommission`
+    (에어컨 폐기 시의 일괄 해제였던 `unpair_all` 은 `AirconRepository.delete`(정본 D)
      안으로, 슬롯 비우기였던 `unpair_slot` 은 원자 `NodeRepository.claim_slot` 안으로
      흡수됐다 — 조회·해제·점유가 갈리면 그 틈이 각각 FK 사고 창과 TOCTOU 창이다.)
 주요 협력자:

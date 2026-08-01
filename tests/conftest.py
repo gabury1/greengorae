@@ -84,7 +84,7 @@ class FakeDeviceRepository(AirconRepository):
         self.aircons[aircon_id] = draft
         return draft
 
-    def decommission(self, aircon_id: UUID, *, store_id: UUID) -> int:
+    def delete(self, aircon_id: UUID, *, store_id: UUID) -> int:
         # 경계 판정이 "잠그는 SELECT" 자리다 — 실 어댑터와 같은 시점에 404 를 낸다.
         # 판정을 통과한 뒤에야 노드가 풀린다(타 매장 호출은 노드를 건드리지 않는다).
         aircon = self.aircons.get(aircon_id)
@@ -93,9 +93,13 @@ class FakeDeviceRepository(AirconRepository):
         unpaired = 0
         for node_id, node in self.nodes.items():
             if node.aircon_id == aircon_id:
-                self.nodes[node_id] = node.model_copy(
-                    update={"aircon_id": None, "updated_at": datetime.now(timezone.utc)}
-                )
+                # 엔티티 메서드를 실제로 먹인다. `Node.unpair` 에는 판정이 없어서 실
+                # 어댑터는 SQL 한 문장으로 하지만(포트 `unpair_all` 의 기준: 다건이냐가
+                # 아니라 판정이 있느냐), 대역이 대입을 손으로 흉내내면 그 메서드가
+                # 사라지거나 뜻이 바뀌어도 여기가 안 빨개진다.
+                released = node.model_copy(deep=True)
+                released.unpair(now=datetime.now(timezone.utc))
+                self.nodes[node_id] = released
                 unpaired += 1
         del self.aircons[aircon_id]
         return unpaired

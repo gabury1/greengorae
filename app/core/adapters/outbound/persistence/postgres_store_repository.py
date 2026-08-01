@@ -47,7 +47,7 @@ class PostgresStoreRepository(StoreRepository):
     남의 테이블이지만 원자성이 컬럼 소유권보다 위다 — 별도 저장소로 쪼개면 두 커밋이
     갈려 "정책 없는 매장"이 커밋된 채 남는다(백필 마이그레이션
     `20260710_0001` 의 존재 자체가 그 상태가 실재했다는 증거다). 같은 근거로
-    `AirconRepository.decommission`이 노드 해제를 자기 안에 두고 있다(Hub 쪽의 같은
+    `AirconRepository.delete`(정본 D)가 노드 해제를 자기 안에 두고 있다(Hub 쪽의 같은
     자리였던 `release` 는 2026-08-02 에 `UnitOfWork` 로 갈렸다). ORM 테이블은 독립성
     계약 노드가 아니므로 저장소 교차가 아니다.
     **온도범위 갱신(`retune`)은 여기 없다** — `postgres_control_policy_repository.py`

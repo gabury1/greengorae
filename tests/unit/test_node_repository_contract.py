@@ -340,7 +340,8 @@ class TestAdapterActuallyImplementsEverySlot:
             "find_node_by_aircon_and_type",
             # 경계 술어 없는 페어링 쓰기. 남겨두면 이 판이 닫은 창이 그대로 다시 열린다.
             "update_node_aircon",
-            # 부모 쪽 원자(`decommission`/`release`)가 흡수한 자식 정리 문장 둘.
+            # 부모 쪽(`AirconRepository.delete` · 구 `HubRepository.release`)이 흡수한
+            # 자식 정리 문장 둘.
             "clear_nodes_by_aircon",
             "clear_nodes_aircon_by_hub",
         ):

@@ -197,7 +197,7 @@ class TestNodeServiceUnpair:
             node_service.unpair(node.id, aircon_b.id, now=datetime.now(timezone.utc))
         assert exc_info.value.error_code == DeviceErrorCode.NODE_NOT_FOUND
 
-    # `unpair_all`(에어컨에 물린 노드 일괄 해제)은 원자 `AirconRepository.decommission`
-    # 으로 흡수됐다. 같은 것을 재는 테스트는
+    # `unpair_all`(에어컨에 물린 노드 일괄 해제)은 `AirconRepository.delete`(정본 D)
+    # 로 흡수됐다. 같은 것을 재는 테스트는
     # tests/test_aircon_service.py::TestAirconServiceDecommission
     # ::test_decommission_unpairs_every_node_and_returns_the_count 에 있다.

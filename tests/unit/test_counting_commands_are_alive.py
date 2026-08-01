@@ -388,6 +388,9 @@ _COMMAND_CENSUS: dict[str, int] = {
     "app/core/domain/models/device/aircon.py": 1,
     "app/core/domain/models/store/store.py": 2,
     "app/core/ports/queries/store_queries.py": 1,
+    # 2026-08-02 원자 `decommission` → 정본 D `delete` 전환이 들여왔다. 이 레포에서
+    # D 슬롯의 첫 점유자라 "어디가 D 를 열었나" 를 소스에서 다시 재는 명령이다.
+    "app/core/ports/repositories/aircon_repository.py": 1,
     "app/core/ports/repositories/auth_repository.py": 2,
     "app/core/ports/repositories/control_policy_repository.py": 1,
     "app/core/ports/repositories/device_command_repository.py": 1,
