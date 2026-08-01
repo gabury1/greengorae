@@ -1,6 +1,7 @@
-"""원자 `PostgresStoreRepository.provision` — stores + 기본 control_policies 한 트랜잭션.
+"""정본 C `PostgresStoreRepository.create` — stores + 기본 control_policies 한 트랜잭션.
 
 2026-08-01 항목 7 전까지 이 슬롯은 `create_store(name, store_type, address) -> str` 이었고
+(2026-08-02 에 `provision` → `create` 로 개명됐다)
 **엔티티를 아예 안 거쳤다** — `id=str(uuid7())` 발급과 `region=""` 이 어댑터의 SQL
 리터럴이었다. 이제 그 셋의 정본은 `Store.register_as_submitted` 다. 그래서 이 파일이
 재는 것도 둘로 갈린다:
@@ -84,7 +85,7 @@ def _new_store() -> Store:
     )
 
 
-def test_provision_writes_the_store_and_its_default_control_policy_in_one_commit(monkeypatch):
+def test_create_writes_the_store_and_its_default_control_policy_in_one_commit(monkeypatch):
     store = _new_store()
     session_factory = FakeSessionFactory(_row_for(store))
     policy_id = "019700ff-0000-7000-8000-00000000c002"
@@ -97,7 +98,7 @@ def test_provision_writes_the_store_and_its_default_control_policy_in_one_commit
         lambda: next(ids),
     )
 
-    result = PostgresStoreRepository(session_factory).provision(store)
+    result = PostgresStoreRepository(session_factory).create(store)
 
     # 반환은 입력 엔티티가 아니라 RETURNING 행으로 **재구성한** 매장이다
     # (`floor_area_m2` 가 numeric(10,2) 라 저장 시 반올림된 값이 응답 계약이다).
@@ -133,20 +134,20 @@ def test_provision_writes_the_store_and_its_default_control_policy_in_one_commit
     assert session_factory.commits == 1
 
 
-def test_provision_does_not_write_the_entity_timestamps():
+def test_create_does_not_write_the_entity_timestamps():
     """`created_at`/`updated_at` 은 `.values()` 에 없다 — DB 시계(`server_default now()`)다.
 
     엔티티가 두 값을 들고 오지만 **저장을 지시하지 않는다**. 매장 목록이
     `order_by(stores.created_at desc)` 로 정렬하므로 앱 시계와 DB 시계가 섞이면
     이행 경계에서 순서가 흔들린다(clock 규약 §6 판정 (b)).
 
-    같은 계약을 `tests/unit/test_orm_conventions.py` 의 `_ATOMIC_CREATE_SLOTS` 가
-    **컬럼 집합으로** 잰다 — 여기는 실제 발행된 INSERT 로 한 번 더 잰다.
+    같은 계약을 `tests/unit/test_orm_conventions.py` 의 `_CANON_CRUD_ADAPTERS` 여섯째
+    칸(C 슬롯의 db_owned)이 **컬럼 집합으로** 잰다 — 여기는 실제 발행된 INSERT 로 한 번 더 잰다.
     """
     store = _new_store()
     session_factory = FakeSessionFactory(_row_for(store))
 
-    PostgresStoreRepository(session_factory).provision(store)
+    PostgresStoreRepository(session_factory).create(store)
 
     store_params = session_factory.statements[0].compile().params
     assert "created_at" not in store_params

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Callable
+from typing import Callable, Optional
 from uuid import UUID
 
 from sqlalchemy import func, insert, select, update
@@ -26,24 +26,30 @@ from app.core.domain.models.control.values.default_control_policy import (
     DEFAULT_TARGET_TEMP_C,
     DEFAULT_TEMPERATURE_DEADBAND_C,
 )
+from app.core.domain.models.store.enums.store_status import StoreStatus
 from app.core.domain.models.store.store import Store
 from app.core.ports.repositories.store_repository import StoreRepository
+from app.core.ports.repositories.store_scope import UNSET, Unset
 
 
 class PostgresStoreRepository(StoreRepository):
     """엔진 대신 container 소유의 단일 `sessionmaker`를 주입받는다(device 저장소와 동형).
 
     메서드 하나 = `Session` 하나(open → commit/rollback → close). 쓰기 메서드는
-    `write_tx()`(persistence/write_tx.py)로 열어 정상 종료 시 커밋한다 — 이 파일은
-    정본 U 와 원자 하나뿐이라 **모든 메서드가 쓰기**다.
-    `update`(U 슬롯)와 `provision`(원자)은 둘 다 한 `write_tx` 안에서 두 문장을 발행한다:
-    전자는 락 SELECT → 통짜 UPDATE, 후자는 stores INSERT → control_policies INSERT.
+    `write_tx()`(persistence/write_tx.py)로 열어 정상 종료 시 커밋하고, 읽기 메서드
+    (R 슬롯 `find`·`find_all`)는 `session_factory()`를 직접 열어 커밋 없이 닫는다 —
+    메서드가 어느 헬퍼를 쓰는지가 곧 그 메서드의 읽기/쓰기 구분이다(hub 저장소와 동형).
+    `update`(U 슬롯)와 `create`(C, 곁다리 정책 INSERT 포함)는 둘 다 한 `write_tx` 안에서
+    두 문장을 발행한다: 전자는 락 SELECT → 통짜 UPDATE, 후자는 stores INSERT →
+    control_policies INSERT.
 
     조회(투영·집계·존재 판정·관용 파싱) 계약은 여기 없다 —
     `postgres_store_queries.PostgresStoreQueries`가 가진다. import-linter 독립성 계약이
-    파일 단위라 두 구현은 서로 import 하지 않는다.
+    파일 단위라 두 구현은 서로 import 하지 않는다. R 슬롯이 열렸다고 그쪽이 줄지 않는다:
+    여기가 주는 것은 **저장값 그대로의 엔티티**뿐이고, 존재 판정은 계속 `StoreQueries.exists`
+    가 진다(포트 `find` docstring 의 ⚠️).
 
-    `ControlPolicyRow.__table__`을 **쓰기**에 쓴다(`provision`의 기본 정책 INSERT).
+    `ControlPolicyRow.__table__`을 **쓰기**에 쓴다(`create`의 기본 정책 INSERT).
     남의 테이블이지만 원자성이 컬럼 소유권보다 위다 — 별도 저장소로 쪼개면 두 커밋이
     갈려 "정책 없는 매장"이 커밋된 채 남는다(백필 마이그레이션
     `20260710_0001` 의 존재 자체가 그 상태가 실재했다는 증거다). 같은 근거로
@@ -87,11 +93,17 @@ class PostgresStoreRepository(StoreRepository):
         return json.loads(store.schedule.model_dump_json())
 
     # ------------------------------------------------------------------ #
-    # 원자                                                                 #
+    # C                                                                    #
     # ------------------------------------------------------------------ #
 
-    def provision(self, store: Store) -> Store:
-        """매장 행 + 그 매장의 기본 제어정책 행을 한 트랜잭션으로 쓴다."""
+    def create(self, store: Store) -> Store:
+        """매장 행 + 그 매장의 기본 제어정책 행을 한 트랜잭션으로 쓴다.
+
+        **이름이 `provision` 이었다**(2026-08-02 개명 — 포트 docstring 이 근거를 든다).
+        곁다리 쓰기(기본 `control_policies` 한 행)는 그대로다. 원자 동사를 뗀 것은
+        "쪼갤 수 없어서"가 아니라 **"쪼갤 값이 없어서"** 남는 곁다리이기 때문이고,
+        이름이 원자라고 말하면 다음 사람이 "못 건드린다"로 읽는다.
+        """
         stores = StoreRow.__table__
         with write_tx(self.session_factory) as session:
             # 식별자는 엔티티가 들고 온다 — 전에는 여기서 `str(uuid7())` 로 발급했다.
@@ -103,7 +115,7 @@ class PostgresStoreRepository(StoreRepository):
             #    `order_by(created_at desc)` 로 정렬하므로 두 시계가 섞이면 안 된다
             #    (clock 규약 §6 판정 (b)). 엔티티가 값을 들고 오지만 저장을 지시하지
             #    않는다. 그 비대칭의 정본은 이 주석이 아니라
-            #    tests/unit/test_orm_conventions.py 의 `_ATOMIC_CREATE_SLOTS` 다.
+            #    tests/unit/test_orm_conventions.py 의 `_CANON_CRUD_ADAPTERS` 여섯째 칸이다.
             #    나머지 컬럼은 전부 적는다 — 전에는 DB/파이썬 기본값에 맡겼는데
             #    (`status`·`schedule`·`aircon_count` 는 server_default,
             #     `floor_area_m2`·`business_hours`·`last_occupied` 는 NULL),
@@ -137,13 +149,13 @@ class PostgresStoreRepository(StoreRepository):
 
     @staticmethod
     def _insert_default_control_policy(session: Session, store_id: UUID) -> None:
-        """`provision` 의 두 번째 문장 — 매장 대표 제어정책 기본값 INSERT.
+        """`create` 의 두 번째 문장 — 매장 대표 제어정책 기본값 INSERT.
 
-        `provision` 안에 인라인하지 않고 뗀 이유는 두 가지다:
+        `create` 안에 인라인하지 않고 뗀 이유는 두 가지다:
         ① 트랜잭션은 그대로다(같은 `session` 을 받는다) — 원자성은 안 깨진다.
-        ② `.values()` 래칫(`_ATOMIC_CREATE_SLOTS`)이 "한 메서드 안의 **유일한**
+        ② `.values()` 래칫(`_CANON_CRUD_ADAPTERS` 의 C 대조)이 "한 메서드 안의 **유일한**
            `.values()`" 를 전제한다. 두 INSERT 가 한 메서드에 있으면 그 래칫이
-           `provision` 을 아예 못 잰다 — "위반 0"이 아니라 "검사기가 안 봄"이 된다.
+           `create` 를 아예 못 잰다 — "위반 0"이 아니라 "검사기가 안 봄"이 된다.
 
         회수(D-store): "무엇을 기본값으로 삼는가"는 업무 규칙이라 값의 정본은
         domain/models/control/values/default_control_policy.py 가 쥔다. 이 쓰기가
@@ -168,6 +180,53 @@ class PostgresStoreRepository(StoreRepository):
                 parameters={"source": "dashboard_store_create"},
             )
         )
+
+    # ------------------------------------------------------------------ #
+    # R                                                                    #
+    # ------------------------------------------------------------------ #
+
+    def find(self, store_id: UUID) -> Optional[Store]:
+        """매장 하나를 엔티티로 되찾는다. **경계 인자가 없다**(03 규칙 4).
+
+        복원은 `_store` 가 한다 — **저장값 그대로, 엄격하게**. 깨진 `schedule` JSONB 는
+        여기서 예외로 올라간다(관용은 `PostgresStoreQueries.get_schedule` 에만 있다).
+        그래서 이 슬롯을 **존재 판정에 쓰면 안 된다** — 행 내용이 필요 없는데 재구성이
+        끼면 404 여야 할 요청이 500 이 된다(포트 docstring 의 ⚠️).
+        """
+        stores = StoreRow.__table__
+        with self.session_factory() as session:
+            # `.first()` 가 아니라 `.one_or_none()` — 이 슬롯은 "단건"을 반환형(`| None`)으로
+            # 주장하고, 그 주장을 지지하는 것은 PK 유일성뿐이다. `.first()` 는 2행이 나와도
+            # 첫 번째를 조용히 돌려주므로 주장이 깨져도 아무도 모른다.
+            row = session.execute(select(stores).where(stores.c.id == store_id)).mappings().one_or_none()
+        if row is None:
+            return None
+        return self._store(row)
+
+    def find_all(self, *, status: StoreStatus | Unset = UNSET) -> list[Store]:
+        """매장 목록을 엔티티로 준다. **경계 인자가 없다** — 매장은 매장에 안 매달린다.
+
+        선택 필터는 `status` 하나다. 기본값이 `UNSET`("술어를 안 건다")인 것이 3어휘
+        규약이고, `None` 을 기본값으로 쓰면 그 자리가 SQL NULL 과 겸해져 조용히 틀린다
+        (`ports/repositories/store_scope.py`).
+
+        정렬은 `created_at` 하나다 — 화면 순서(요약 목록의 `created_at desc`)는 조회 쪽
+        (`PostgresStoreQueries.list_store_summaries`)이 정한다. 이 슬롯이 주는 것은
+        **저장값 그대로의 엔티티 목록**이고 표시 판정이 없다.
+        """
+        stores = StoreRow.__table__
+        criteria = []
+        if status is not UNSET:
+            # 저장 컬럼은 문자열이다 — enum 을 그대로 바인딩하면 `StoreStatus` 가 str
+            # 파생이라 통과하지만, 값이 아니라 멤버를 넣는 자리를 남기지 않는다.
+            criteria.append(stores.c.status == status.value)
+        with self.session_factory() as session:
+            rows = (
+                session.execute(select(stores).where(*criteria).order_by(stores.c.created_at))
+                .mappings()
+                .all()
+            )
+        return [self._store(row) for row in rows]
 
     # ------------------------------------------------------------------ #
     # U                                                                    #

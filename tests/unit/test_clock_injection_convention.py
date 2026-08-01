@@ -240,6 +240,34 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
         "app/core/adapters/outbound/persistence/dev_seed.py::ensure_dev_mobile_test_data": "dev 전용",
         "scripts/seed-live.sh": "비-Python",
     },
+    # 2026-08-02 StoreInvitation 정본화가 들여왔다. 구 `revoke` 와 구 `issue` 안의
+    # `_revoke_open_for_reissue` 는 각각 `.values(revoked_at=func.now())` 를 발행했고,
+    # 구 `redeem` 은 `.values(used_at=func.now())` 였다 — **한 컬럼에 쓰기 경로가 둘**이라
+    # 규약 §6 판정 (c) 가 앱 시계로의 이동을 막고 있던 자리다.
+    #
+    # 그 셋이 정본 U(`update`) 하나로 합쳐지면서 (c) 가 성립한다: 통짜 UPDATE 라
+    # `revoked_at`·`used_at` 에 **엔티티가 정한 값**(= usecase 의 `self.clock()`)을 쓸 수밖에
+    # 없고, 같은 컬럼을 DB 시계로 찍는 다른 경로가 이제 없다. 그래서 이 테이블 키가 여기
+    # 들어왔다 — (c) 를 재려면 쓰기 목록이 정확해야 한다.
+    #
+    # ⚠️ **`created_at` 은 여전히 DB 시계다**(§6 표에 그대로 남는다). 30초 재발급 쿨다운이
+    # `created_at > now() - 30s` 로 DB 시계끼리 비교하기 때문이고, 아래 두 쓰기는 그 컬럼을
+    # `.values()` 에 **안 적는다** — 한 테이블 안에서 컬럼마다 시계가 갈리는 자리다.
+    # 그 비대칭을 재는 것은 이 등록부가 아니라 `test_orm_conventions.py` 의
+    # `_CANON_CRUD_ADAPTERS` 여섯째 칸(`create` 의 db_owned = {"created_at"})이다.
+    "store_invitations": {
+        "app/core/adapters/outbound/persistence/postgres_store_invitation_repository.py"
+        "::PostgresStoreInvitationRepository.create": "운영",
+        "app/core/adapters/outbound/persistence/postgres_store_invitation_repository.py"
+        "::PostgresStoreInvitationRepository.update": "운영",
+        # Alembic `op.execute("… update store_invitations set revoked_at = now() …")` 원문 SQL.
+        # 부분 UNIQUE 를 걸기 전에 (매장, 역할)당 열린 초대를 하나만 남기고 나머지를 폐기한
+        # **일회성 백필**이다 — 그때 DB 시계로 찍힌 `revoked_at` 이 실 DB 에 남아 있다.
+        # (c) 판정을 이것 때문에 뒤집지 않는 이유: 이 경로는 다시 실행되지 않는다(마이그레이션
+        # 은 한 번 적용되고 그 뒤로 이 컬럼에 쓰지 않는다). 그래도 **"없다"고 적지 않는다** —
+        # 옛 행의 `revoked_at` 이 앱 시계가 아니라는 사실은 남는다.
+        "migrations/versions/20260708_0001_store_invitation_open_unique.py": "비-Python",
+    },
 }
 
 # ORM 클래스 → 테이블. 어댑터는 `AirconRow`/`AirconRow.__table__`/지역 별칭
@@ -250,6 +278,7 @@ _ROW_CLASS_TO_TABLE = {
     "RefreshTokenRow": "refresh_tokens",
     "ControlPolicyRow": "control_policies",
     "SensorReadingRow": "sensor_readings",
+    "StoreInvitationRow": "store_invitations",
 }
 # SQLAlchemy Core 쓰기 진입 **함수**(Name 호출) — `insert(t)` · `update(t)` 형태.
 # DELETE 는 타임스탬프에 안 닿으므로 뺀다.
@@ -265,7 +294,8 @@ _WRITE_METHODS = frozenset({"insert", "update"})
 # (`app/` 안에 인라인된 `text("...")` 원문 SQL 은 `_raw_sql_tables` 가 AST 로 본다.)
 _NON_PYTHON_ROOTS = ("scripts", "migrations")
 _RAW_SQL_WRITE = re.compile(
-    r"(?:insert\s+into|update)\s+(members|aircons|refresh_tokens|control_policies|sensor_readings)\b",
+    r"(?:insert\s+into|update)\s+"
+    r"(members|aircons|refresh_tokens|control_policies|sensor_readings|store_invitations)\b",
     re.IGNORECASE,
 )
 

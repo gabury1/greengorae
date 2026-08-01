@@ -118,6 +118,7 @@ from app.core.application import (
     LogoutUsecase,
     ManualControlUsecase,
     PairNodesWithAirconUsecase,
+    RedeemStoreInvitationUsecase,
     RefreshTokenUsecase,
     RegisterHubUsecase,
     RevokeStoreInvitationUsecase,
@@ -313,7 +314,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     store_repo = PostgresStoreRepository(session_factory)
     # 매장 대표 제어정책(control_policies)의 쓰기는 별도 포트다 — 한 저장소가 엔티티
     # 둘을 이고 있으면 CRUD 슬롯이 두 벌 충돌한다(포트 docstring 참조). 그 정책 행의
-    # **생성**만 원자성 때문에 store_repo.provision 에 남아 있다.
+    # **생성**만 곁다리 쓰기로 store_repo.create 에 남아 있다.
     control_policy_repo = PostgresControlPolicyRepository(session_factory)
     device_queries = PostgresDeviceQueries(
         session_factory,
@@ -390,8 +391,16 @@ def build_app_container(settings: Settings) -> AppContainer:
     # `membership_helpers` 공유 모듈에서 가져다 쓴다(멤버십 SQL 단일 소유) — 서로를
     # 주입받을 필요가 없다(저장소 독립성 계약). 유스케이스는 엔티티별로 알맞은 어댑터를 받는다.
     membership_repository = PostgresMembershipRepository(session_factory)
-    store_invitation_repository = PostgresStoreInvitationRepository(
-        session_factory,
+    # 초대코드 해싱 시크릿은 더 이상 어댑터가 쥐지 않는다 — 포트가 `code_hash` 를 받으므로
+    # 원본 → 해시 변환은 발급·소비 두 usecase 몫이고, 둘이 같은 값을 받게 하는 것이 여기다.
+    store_invitation_repository = PostgresStoreInvitationRepository(session_factory)
+    # 소비 트랜잭션(초대 소진 + 소속 부여). `JoinStoreUsecase` 가 이것을 감싸 세션을 낸다.
+    redeem_store_invitation_usecase = RedeemStoreInvitationUsecase(
+        store_invitation_repository,
+        store_repo,
+        member_repository,
+        membership_repository,
+        unit_of_work,
         invite_code_hash_secret=settings.invite_code_hash_secret,
     )
 
@@ -437,7 +446,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             refresh_token_ttl=refresh_token_ttl,
         ),
         join_store_usecase=JoinStoreUsecase(
-            store_invitation_repository,
+            redeem_store_invitation_usecase,
             auth_repository,
             auth_token_service,
             unit_of_work,
@@ -497,11 +506,17 @@ def build_app_container(settings: Settings) -> AppContainer:
         update_aircon_usecase=UpdateAirconUsecase(aircon_service),
         create_store_invitation_usecase=CreateStoreInvitationUsecase(
             store_invitation_repository,
-            # 시크릿 소유자는 설정이고, 발급(usecase)과 소비(어댑터)가 **같은 값**을 받아야
+            store_repo,
+            unit_of_work,
+            # 시크릿 소유자는 설정이고, 발급(usecase)과 소비(usecase)가 **같은 값**을 받아야
             # 한다 — 갈리면 발급한 키로 합류가 안 된다(무증상). 배선이 한 곳인 이유다.
             invite_code_hash_secret=settings.invite_code_hash_secret,
         ),
-        revoke_store_invitation_usecase=RevokeStoreInvitationUsecase(store_invitation_repository),
+        revoke_store_invitation_usecase=RevokeStoreInvitationUsecase(
+            store_invitation_repository,
+            store_queries,
+            unit_of_work,
+        ),
         list_aircons_with_nodes_usecase=ListAirconsWithNodesUsecase(aircon_service),
         get_aircon_detail_usecase=GetAirconDetailUsecase(aircon_service),
         delete_aircon_usecase=DeleteAirconUsecase(aircon_service),

@@ -107,7 +107,7 @@ class PostgresStoreQueries(StoreQueries):
         """매장의 모바일 설정(온도범위·영업시간)을 조회한다(없으면 None)."""
         # 분류(M-2): control_policies 읽기 — store_id·aircon_id IS NULL(매장 대표 정책)
         # 슬라이스만 본다. 프로덕션 경로에서 이 슬라이스를 쓰는 것은 store뿐이다
-        # (postgres_store_repository.provision이 생성하고
+        # (postgres_store_repository.create가 생성하고
         #  postgres_control_policy_repository.retune이 갱신한다) —
         # 남의 몫이 아니라 매장 설정 자체다.
         # ※ dev_seed.py 도 같은 슬라이스를 upsert 하지만 그 파일은 첫 줄부터

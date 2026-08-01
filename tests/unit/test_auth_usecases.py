@@ -221,7 +221,9 @@ class FakeAuthRepository:
         self.context_by_store_calls = []
         self.created_refresh_tokens = []
         self.create_in_transaction = []
-        self.redeem_calls = []
+        # 2026-08-02: `redeem_calls` 는 걷혔다. 초대 소비는 더 이상 이 저장소의 원자가
+        # 아니라 `RedeemStoreInvitationUsecase` 의 트랜잭션이라, 그 기록은 아래
+        # `FakeRedeemStoreInvitationUsecase.calls` 로 옮겨졌다.
         self.find_refresh_calls = []
         self.find_all_calls = []
         self.revoke_calls = []
@@ -248,13 +250,6 @@ class FakeAuthRepository:
 
     def ensure_dev_membership_context(self):
         self.ensure_dev_context_calls += 1
-        return self.context
-
-    # `StoreInvitationRepository` 의 원자 슬롯. 구
-    # `use_invitation_to_create_membership(member_id, invite_code)` 에서 개명·키워드화됐고,
-    # 소속 엔티티를 세우는 데 쓸 `now` 를 함께 받는다(저장되지는 않는다 — DB 시계 유지).
-    def redeem(self, *, code, member_id, now):
-        self.redeem_calls.append((member_id, code, now))
         return self.context
 
     # 정본 슬롯은 엔티티(`RefreshToken`)를 주고받는다 — 읽기 모델 `AuthRefreshToken`
@@ -609,14 +604,41 @@ def test_social_login_does_not_revoke_another_members_token():
     assert repo.rows[OLD_REFRESH_ID].revoked_at is None
 
 
+class FakeRedeemStoreInvitationUsecase:
+    """`RedeemStoreInvitationUsecase` 대역 — 소비 **트랜잭션**의 결과만 흉내 낸다.
+
+    2026-08-02 전에는 `FakeAuthRepository.redeem` 이 이 자리였다(원자 슬롯이 저장소에
+    있었다). 소비 조율이 usecase 로 올라가면서 대역도 그 경계로 옮긴다 — `JoinStoreUsecase`
+    가 보는 것은 "컨텍스트를 주는 협력자" 하나다.
+
+    ⚠️ 이 대역은 소비 **안쪽** 규칙(초대 폐기·사용·만료, 매장·회원 상태)을 하나도 안 잰다.
+    그것을 재는 자리는 `tests/unit/test_redeem_store_invitation_usecase.py`(엔티티 콜백을
+    실제로 먹이는 대역)와 실 DB 그물 `tests/integration/test_dashboard_invitation_api_db.py` 다.
+    """
+
+    def __init__(self, context):
+        self.context = context
+        self.calls = []
+
+    def execute(self, *, code, member_id, now):
+        self.calls.append((member_id, code, now))
+        return self.context
+
+
 def test_join_store_verifies_join_token_uses_invitation_transaction_and_issues_session():
     tokens = FakeTokenService()
-    repo = FakeAuthRepository(context=membership_context())
-    usecase = JoinStoreUsecase(repo, repo, tokens, repo.uow, clock=lambda: NOW)
+    repo = FakeAuthRepository()
+    redeem = FakeRedeemStoreInvitationUsecase(membership_context())
+    # 소비 트랜잭션은 `redeem` 이 자기 안에서 지고, `uow` 는 세션 발급(선행 토큰 걷기 +
+    # 새 refresh 행)이 쓴다 — 두 블록은 겹치지 않는다(겹치면 FakeUnitOfWork 가 터진다).
+    usecase = JoinStoreUsecase(redeem, repo, tokens, repo.uow, clock=lambda: NOW)
 
     result = usecase.execute("join-store-token", "ABCD-1234")
 
-    assert repo.redeem_calls == [(MEMBER_ID, "ABCD-1234", NOW)]
+    assert redeem.calls == [(MEMBER_ID, "ABCD-1234", NOW)]
+    # 합류 직후 발급도 같은 조립을 탄다 — 새 행이 트랜잭션 안에서 만들어졌는가.
+    assert repo.create_in_transaction == [True]
+    assert (repo.uow.commits, repo.uow.rollbacks) == (1, 0)
     assert result == SessionIssued(
         member_id=MEMBER_ID,
         store_id=STORE_ID,
@@ -633,8 +655,9 @@ def test_join_store_verifies_join_token_uses_invitation_transaction_and_issues_s
 
 @pytest.mark.parametrize("store_status", ["INACTIVE", "ARCHIVED"])
 def test_join_store_rejects_non_active_store_after_transaction_result(store_status):
-    repo = FakeAuthRepository(context=membership_context(store_status=store_status))
-    usecase = JoinStoreUsecase(repo, repo, FakeTokenService(), repo.uow, clock=lambda: NOW)
+    repo = FakeAuthRepository()
+    redeem = FakeRedeemStoreInvitationUsecase(membership_context(store_status=store_status))
+    usecase = JoinStoreUsecase(redeem, repo, FakeTokenService(), repo.uow, clock=lambda: NOW)
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute("join-store-token", "ABCD-1234")
@@ -644,8 +667,9 @@ def test_join_store_rejects_non_active_store_after_transaction_result(store_stat
 
 def test_join_store_allows_onboarding_store_and_issues_session():
     # 연결 키는 ONBOARDING 매장에서 발급되므로, 소비 직후 세션 발급까지 통과해야 한다.
-    repo = FakeAuthRepository(context=membership_context(store_status="ONBOARDING"))
-    usecase = JoinStoreUsecase(repo, repo, FakeTokenService(), repo.uow, clock=lambda: NOW)
+    repo = FakeAuthRepository()
+    redeem = FakeRedeemStoreInvitationUsecase(membership_context(store_status="ONBOARDING"))
+    usecase = JoinStoreUsecase(redeem, repo, FakeTokenService(), repo.uow, clock=lambda: NOW)
 
     result = usecase.execute("join-store-token", "ABCD-1234")
 
@@ -663,8 +687,11 @@ def test_join_store_staff_invite_on_onboarding_store_creates_active_staff_member
         "staff",
         NOW + timedelta(minutes=15),
     )
-    repo = FakeAuthRepository(context=membership_context(store_status="ONBOARDING", store_role="staff"))
-    usecase = JoinStoreUsecase(repo, repo, tokens, repo.uow, clock=lambda: NOW)
+    repo = FakeAuthRepository()
+    redeem = FakeRedeemStoreInvitationUsecase(
+        membership_context(store_status="ONBOARDING", store_role="staff")
+    )
+    usecase = JoinStoreUsecase(redeem, repo, tokens, repo.uow, clock=lambda: NOW)
 
     result = usecase.execute("join-store-token", "ABCD-1234")
 

@@ -21,6 +21,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from app.common.error.error_handler import register_error_handlers
+from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
 from app.core.adapters.outbound.persistence.postgres_store_invitation_repository import (
     PostgresStoreInvitationRepository,
 )
@@ -93,11 +94,14 @@ def _cleanup(engine) -> None:
 
 def _build_client(engine) -> TestClient:
     store_repo = PostgresStoreRepository(sessionmaker(create_engine(DB_URL)))
-    auth_repo = PostgresStoreInvitationRepository(
-        sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET
-    )
+    invitation_repo = PostgresStoreInvitationRepository(sessionmaker(create_engine(DB_URL)))
     create_uc = CreateStoreUsecase(store_repo)
-    invitation_uc = CreateStoreInvitationUsecase(auth_repo, invite_code_hash_secret=INVITE_SECRET)
+    invitation_uc = CreateStoreInvitationUsecase(
+        invitation_repo,
+        store_repo,
+        SqlAlchemyUnitOfWork(sessionmaker(create_engine(DB_URL))),
+        invite_code_hash_secret=INVITE_SECRET,
+    )
     list_uc = ListStoresUsecase(PostgresStoreQueries(sessionmaker(create_engine(DB_URL))))
 
     app = FastAPI()

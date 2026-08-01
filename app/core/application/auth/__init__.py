@@ -5,6 +5,9 @@ from app.core.application.auth.dev_auth_token_usecase import DevAuthTokenUsecase
 from app.core.application.auth.resolve_session_usecases import ResolveMobileSessionUsecase
 from app.core.application.auth.join_store_usecase import JoinStoreUsecase
 from app.core.application.auth.logout_usecase import LogoutUsecase
+from app.core.application.auth.redeem_store_invitation_usecase import (
+    RedeemStoreInvitationUsecase,
+)
 from app.core.application.auth.refresh_token_usecase import RefreshTokenUsecase
 from app.core.application.auth.social_login_usecase import SocialLoginUsecase
 from app.core.application.auth.resolve_session_usecases import ResolveDashboardSessionUsecase
@@ -16,6 +19,7 @@ __all__ = [
     "ResolveMobileSessionUsecase",
     "JoinStoreUsecase",
     "LogoutUsecase",
+    "RedeemStoreInvitationUsecase",
     "RefreshTokenUsecase",
     "SocialLoginUsecase",
     "ResolveDashboardSessionUsecase",

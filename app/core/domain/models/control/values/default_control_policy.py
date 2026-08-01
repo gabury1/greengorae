@@ -1,6 +1,6 @@
 """제어(control) 도메인 값객체 — 신규 매장의 기본 제어정책 상수.
 
-원자 `StoreRepository.provision`(매장 생성 — 구 `create_store`)이 매장 행과 같은
+정본 C `StoreRepository.create`(매장 생성 — 구 `provision`·`create_store`)가 매장 행과 같은
 트랜잭션으로 써야 하는 최초
 제어정책 값이다. 그 원자적 쓰기 자체는 저장소(postgres_store_repository.py)가
 계속 진다 — 매장 행과 정책 행이 한 커밋으로 함께 존재해야 한다는 요구가 있어

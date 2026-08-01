@@ -27,7 +27,7 @@ class PostgresControlPolicyRepository(ControlPolicyRepository):
     `write_tx()`로 연다.
 
     **매장 대표 정책 슬라이스(`store_id` + `aircon_id IS NULL` + `status='ACTIVE'`)만
-    만진다.** 같은 슬라이스의 생성은 `postgres_store_repository.provision`(원자성 때문에
+    만진다.** 같은 슬라이스의 생성은 `postgres_store_repository.create`(곁다리 쓰기라
     거기 남는다), 조회는 `postgres_store_queries.get_settings` 다. 이 셋이 갈린 근거는
     각 포트 docstring 에 있다 — 여기서 다시 세지 않는다.
     """

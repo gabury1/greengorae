@@ -22,25 +22,28 @@
 
 **그래서 조율은 서비스로 올라간다.** 세 동작이 각각 이렇게 조립된다:
 
-    발급(재발급 포함)
+    발급(재발급 포함) — `application/membership/create_store_invitation_usecase.py`
         with uow:
+            ensure_store_invitable(store_repository.find(store_id) 의 status)
             open_ones = repo.find_all(store_id=…, invite_role=…, used_at=None, revoked_at=None)
             for open_one in open_ones:            # 부분 UNIQUE 상 0 또는 1
                 repo.update(open_one.id, lambda i: i.revoke(now=now))
-            repo.create(StoreInvitation.issue(…))
+            repo.create(StoreInvitation.issue(…))   # 쿨다운 429 는 여기서 나온다
 
-    폐기
+    폐기 — `application/membership/revoke_store_invitation_usecase.py`
         with uow:
+            if not store_queries.exists(store_id): raise STORE_NOT_FOUND   # 404 계약
             open_ones = repo.find_all(store_id=…, invite_role=…, used_at=None, revoked_at=None)
             # 폐기는 만료된 것을 세지 않는다 — 그 판정은 엔티티에게 묻는다
             live = [i for i in open_ones if not i.is_expired(now)]
             for one in live:
                 repo.update(one.id, lambda i: i.revoke(now=now))
 
-    소비
+    소비 — `application/auth/redeem_store_invitation_usecase.py`
         with uow:
             invitation = repo.find_by(code_hash=…)
             invitation.ensure_usable(now=now)          # 판정은 엔티티
+            ensure_invitation_store_active(…) / ensure_invitation_member_allowed(…)
             repo.update(invitation.id, lambda i: i.use(now=now))
             # 2026-08-02: `MembershipRepository.grant` 원자는 걷혔다. 같은 세 갈래
             # (신규·멱등·재활성)를 조립한 자리가 아래로 옮겨졌고, 이미 `with uow:` 를
@@ -84,15 +87,23 @@ class StoreInvitationRepository(Protocol):
         그대로 옮기면 스팸 스로틀이 깨진다. 방향까지 실측돼 있다(2026-08-01 라이브 Postgres):
         앱 시계가 **뒤처지면** 30초를 못 채우고 새고, **앞서면** 30+Δ초 잡힌다.
 
+        ⚠️ **쿨다운(30초)만은 구현이 진다.** 같은 매장 owner 키 연타 발급을 막는 술어가
+        `created_at > now() - 30s` 로 **DB 시계끼리** 비교하는데, 그 컬럼은 방금 말한 대로
+        어댑터가 일부러 안 쓰는 자리다. 판정을 부르는 쪽으로 올리면 앱 시계로 비교하게 되어
+        skew 만큼 새거나 더 잡힌다. 층이 아니라 시계가 그 자리를 정한다.
+
         Returns:
             INSERT 의 `RETURNING` 행으로 **재구성한** 초대(정본 C 규칙). 입력 엔티티가
-            아니다 — 위 `created_at` 이 DB 값이라 그 차이가 실재한다.
+            아니다 — 위 `created_at` 이 DB 값이라 그 차이가 실재하고, 발급자 귀속은
+            구현이 FK 를 피해 `None` 으로 낮췄을 수 있다.
         Raises:
-            AppException: 같은 (매장, 역할)에 열린 초대가 이미 있어
-                `uq_store_invitations_open_per_store_role` 이 걸리면. 부르는 쪽이 같은
-                트랜잭션에서 `find_all`(열림 필터) → `update(revoke)` 를 먼저 하면 도달하지
-                않는다 —
-                이 예외는 그 순서를 빠뜨렸다는 신호다.
+            AppException: 쿨다운 안이면 MemberErrorCode.INVITATION_RATE_LIMITED.
+            IntegrityError: 같은 (매장, 역할)에 열린 초대가 이미 있어
+                `uq_store_invitations_open_per_store_role` 이 걸리면 **그대로 올라간다.**
+                부르는 쪽이 같은 트랜잭션에서 `find_all`(열림 필터) → `update(revoke)` 를
+                먼저 하면 도달하지 않는다 — 남는 경로는 동시 발급 경합뿐이고, 구 `issue`
+                도 그 경합에서 같은 예외를 냈다. 번역하지 않는 이유가 그것이다(계약을
+                조용히 바꾸지 않는다). 이 예외는 그 순서를 빠뜨렸다는 신호다.
         """
         ...
 
@@ -185,7 +196,9 @@ class StoreInvitationRepository(Protocol):
         통과였고 (c)만 두 경로 때문에 막혀 있었다.
 
         Raises:
-            AppException: 대상이 없으면 도메인 예외. 갈 수 없는 전이면 콜백이 던진 것을
-                그대로 올린다(`AUTH_INVITE_REVOKED`·`…_ALREADY_USED`·`…_EXPIRED`).
+            AppException: 대상이 없으면 `AUTH_INVITE_INVALID`(오늘은 도달 불가 — 이 슬롯이
+                받는 id 는 `find_by`/`find_all` 이 방금 준 값이다). 갈 수 없는 전이면
+                콜백이 던진 것을 그대로 올린다
+                (`AUTH_INVITE_REVOKED`·`…_ALREADY_USED`·`…_EXPIRED`).
         """
         ...

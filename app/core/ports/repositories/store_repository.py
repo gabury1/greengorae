@@ -13,13 +13,15 @@ r"""StoreRepository 포트 — 매장(stores) 도메인의 **정본** 영속화 
 **R 을 연다(2026-08-02).** 전 판본은 `find` 를 안 열었고 근거는 *"존재 판정에 엔티티가
 필요 없는데 재구성이 끼면 새 실패 모드가 생긴다"* 였다. 그 근거는 **존재 판정 자리에
 한해서** 여전히 참이다 — `AirconService.create`·`HubService.register`·
-`CreateWorkOrderUsecase.execute` 셋은 목적이 "FK 위반 500 대신 404" 라 행 내용이 필요 없고,
+`CreateWorkOrderUsecase.execute` 는 목적이 "FK 위반 500 대신 404" 라 행 내용이 필요 없고,
 깨진 `schedule` JSONB 를 가진 매장에서 엔티티를 세우면 404 도 201 도 아닌 500 이 된다.
-**그 셋은 계속 `StoreQueries.exists` 를 쓴다.**
+**그 자리들은 계속 `StoreQueries.exists` 를 쓴다.** 2026-08-02 에 `RevokeStoreInvitationUsecase`
+가 같은 이유로 합류했다 — 연결 키 폐기는 매장 **상태**를 안 보므로 존재만 물으면 된다.
 
 그러나 그것이 *R 슬롯을 안 여는* 근거는 못 된다 — 매장을 **엔티티로 읽어야 하는** 자리가
-따로 있고(쓰기 전 복원, 전이 판정), 그때마다 조회 포트가 투영을 돌려주면 도메인 규칙이
-그 투영 위에서 다시 짜인다. 존재 판정과 엔티티 읽기는 다른 요구다.
+따로 있고(쓰기 전 복원, 전이 판정, 연결 키 발급의 상태 게이트 — 그쪽은 `status` 가 필요해
+존재 판정으로 답이 안 된다), 그때마다 조회 포트가 투영을 돌려주면 도메인 규칙이 그 투영
+위에서 다시 짜인다. 존재 판정과 엔티티 읽기는 다른 요구다.
 세는 법: `grep -rnE 'store_exists|StoreQueries.*exists|\.exists\(' app/ --include=*.py`
 
 **`find_by` 는 안 연다 — 걸 자연키가 없다.** 실 DB 인덱스가 `pk_stores (id)` 하나뿐이다
@@ -49,7 +51,7 @@ class StoreRepository(Protocol):
     """매장 생성·조회·수정 계약."""
 
     # ------------------------------------------------------------------ #
-    # 원자                                                                 #
+    # C                                                                    #
     # ------------------------------------------------------------------ #
 
     def create(self, store: Store) -> Store:
@@ -90,7 +92,9 @@ class StoreRepository(Protocol):
         목록 순서가 이행 경계에서 흔들린다(clock 규약 §6 판정 (b), `WorkOrder.schedule`
         과 같은 자리). 엔티티가 값을 들고 오지만 **저장을 지시하지 않는다** — 그
         비대칭을 재는 것은 산문이 아니라 `tests/unit/test_orm_conventions.py` 의
-        `_ATOMIC_CREATE_SLOTS` 다.
+        `_CANON_CRUD_ADAPTERS` 여섯째 칸(C 슬롯이 일부러 안 넣어 DB 가 정하는 컬럼)이다.
+        개명 전에는 `_ATOMIC_CREATE_SLOTS` 에 있었다 — 이름이 `create` 가 되면서 C 대조의
+        사정거리 **안**으로 들어왔고, 같은 대조를 두 곳에서 하지 않는다.
 
         **이름이 `provision` 이었다**(2026-08-02 개명). 원자 동사를 붙였던 이유가 위
         곁다리 쓰기였는데, 그것이 "쪼갤 수 없어서"가 아니라 "쪼갤 값이 없어서" 남는
@@ -121,10 +125,12 @@ class StoreRepository(Protocol):
         소실**된다. 관용 파싱이 필요한 자리는 조회 포트(`StoreQueries.get_schedule`)다.
 
         ⚠️ **존재 판정에는 이 슬롯을 쓰지 마라.** `StoreQueries.exists` 가 그 자리다.
-        "이 매장이 있나"만 묻는 세 경로(`AirconService.create`·`HubService.register`·
-        `CreateWorkOrderUsecase.execute`)는 목적이 **FK 위반 500 대신 404** 인데, 여기로
-        바꾸면 깨진 행을 가진 매장에서 엔티티 재구성이 터져 **404 도 201 도 아닌 500** 이
-        된다. 행 내용이 필요 없으면 세우지 마라.
+        "이 매장이 있나"만 묻는 자리(`AirconService.create`·`HubService.register`·
+        `CreateWorkOrderUsecase.execute`·`RevokeStoreInvitationUsecase.execute`)는 목적이
+        **FK 위반 500 대신 404** 인데, 여기로 바꾸면 깨진 행을 가진 매장에서 엔티티
+        재구성이 터져 **404 도 201 도 아닌 500** 이 된다. 행 내용이 필요 없으면 세우지 마라.
+        반대쪽 사례는 `CreateStoreInvitationUsecase.execute` 다 — 발급 가능 여부를
+        `status` 로 판정해야 해서 존재 판정으로는 답이 안 되고, 그래서 이 슬롯을 쓴다.
         """
         ...
 
@@ -135,10 +141,11 @@ class StoreRepository(Protocol):
         자신은 그 경계에 안 매달린다(03 규칙 4 — Store·Member·Membership·RefreshToken·
         WorkOrder 가 그 부류다). 죽은 파라미터를 "계약 통일"로 두면 *이 엔티티에 매장
         경계가 있다*는 거짓 신호가 된다.
-        ⚠️ 그래서 래칫(`test_find_all_filters_default_to_unset_and_the_scope_does_not`)이
-        이 슬롯을 "경계 인자가 없다"로 잡는다. 그 검사는 **모든 `find_all` 이 매장에
-        매달린다**고 전제하는데 그 전제가 여기서 깨진다 — 매장에 안 매달린 엔티티를
-        예외로 알게 고쳐야 한다(구현 전환 때).
+        ⚠️ 그 래칫(`test_find_all_filters_default_to_unset_and_the_scope_does_not`)은
+        전에 **모든 `find_all` 이 매장에 매달린다**고 전제해 이 슬롯을 "경계 인자가 없다"로
+        잡았다. 2026-08-02 구현 전환이 그 전제를 고쳤다 — 매장에 안 매달린 엔티티의 슬롯은
+        등록부(`_STORE_UNBOUND_FIND_ALL`)에 적고, 그 자리는 반대로 `store_id` 가 **있으면**
+        빨개진다(죽은 경계 인자가 거짓 신호를 낸다).
 
         선택 필터는 `status` 하나만 연다 — **수요의 증거가 있는 축만 연다**는 규율이다
         (`Node.find_all` 이 세 축을 연 근거와 같다). 목록 화면이 보관 종료 매장을 거르는

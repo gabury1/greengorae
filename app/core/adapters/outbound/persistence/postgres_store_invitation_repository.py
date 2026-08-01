@@ -1,174 +1,176 @@
-"""StoreInvitationRepository 포트의 Postgres 어댑터 — 매장 연결 키.
+"""StoreInvitationRepository 포트의 Postgres 어댑터 — 매장 연결 키 한 행.
 
-`PostgresMemberRepository` 에서 초대 세 연산(`create_store_invitation` ·
-`revoke_active_store_invitation` · `use_invitation_to_create_membership`)을 떼어냈다.
-엔티티가 다르면 포트가 다르다 — 회원 한 사람과 연결 키 한 장은 같은 슬롯표를 못 쓴다.
+**2026-08-02: 원자 셋(`issue`·`revoke`·`redeem`)이 정본 4슬롯(C/R/R/U)이 됐다.**
+조율(선행 폐기 → 발급 · 폐기 · 소비)은 여기 없다 — `UnitOfWork` 로 usecase 가 진다
+(`application/membership/create_store_invitation_usecase.py` ·
+`.../revoke_store_invitation_usecase.py` · `application/auth/redeem_store_invitation_usecase.py`).
 
-초대코드 해싱 시크릿을 소유한다. 원본 키는 발급 시 한 번만 노출되고 저장되지 않으므로,
-소비 경로(`redeem`)가 원본 키를 대조 형태로 옮기는 자리가 여기다. 옮기는 규칙 자체
-(`strip().lower()` + HMAC)는 도메인이 소유한다 —
-`app.core.domain.services.member.invite_code.hash_invite_code`. 발급 쪽(usecase)이 같은
-함수를 쓰지 않으면 발급한 키로 합류가 안 된다.
+**초대코드 해싱 시크릿을 더 이상 소유하지 않는다.** 포트 `find_by` 가 원본 키가 아니라
+`code_hash` 를 받으므로 원본 → 해시 변환은 부르는 쪽 몫이고, 규칙 자체는 도메인이 쥔다
+(`domain.services.member.invite_code.hash_invite_code`). 발급 쪽(usecase)과 소비 쪽
+(usecase)이 **같은 함수·같은 시크릿**을 쓰지 않으면 발급한 키로 합류가 안 된다 — 예외도
+로그도 없이 `AUTH_INVITE_INVALID` 만 나온다. 배선이 container 한 곳인 이유가 그것이다.
 
-업무 판정(매장 존재·연결 가능 상태, 초대 실패 원인 진단)은 여기가 갖지 않고
-`app.core.domain.services.member_service` 에 위임한다 — 이 판정들은 행 잠금을 쥔 채 이
-메서드의 트랜잭션 안에서 확정돼야 해(원자성) usecase 로 미리 뺄 수 없는 예외적 경우라,
-저장소가 그 무상태 domain 함수를 트랜잭션 내부에서 호출하는 형태로 둔다(D29/D-member,
-member_service.py 상단 주석 참조).
+**업무 판정이 여기 없다.** 매장 존재·연결 가능(`ensure_store_invitable`), 초대의
+폐기·사용·만료(`StoreInvitation.ensure_usable`), 회원 상태(`ensure_invitation_member_allowed`)는
+전부 엔티티·도메인 서비스가 지고 usecase 가 트랜잭션 안에서 태운다. 전 판본은 그 규칙이
+**세 벌**이었다(엔티티 · SELECT WHERE · 실패 진단 헬퍼) — 그중 둘은 시계까지 갈려 있었다.
+
+⚠️ **딱 하나 남았다: 30초 재발급 쿨다운**(`_ensure_not_rate_limited`). 이 판정만 여기
+남는 이유는 층이 아니라 **시계**다 — 술어가 `created_at > now() - 30s` 로 **DB 시계끼리**
+비교하고, `created_at` 은 이 어댑터가 일부러 `.values()` 에서 뺀 컬럼이다(clock 규약 §6).
+usecase 로 올리면 앱 시계로 비교하게 되어 skew 만큼 새거나 더 잡힌다 —
+방향까지 실측돼 있다(아래 `create` 의 ⚠️).
 """
 
-from datetime import datetime, timedelta
-from typing import cast
+from datetime import timedelta
+from typing import Callable, Optional
 from uuid import UUID
 
 from sqlalchemy import (
-    CursorResult,
     func,
     insert,
     literal,
     select,
     update,
 )
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.common.error import AppException, AuthErrorCode, MemberErrorCode
-from app.core.adapters.outbound.persistence import membership_helpers
-from app.core.adapters.outbound.persistence.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.invitation import (
     StoreInvitationRow,
 )
 from app.core.adapters.outbound.persistence.orm.member import (
     MemberRow,
 )
-from app.core.adapters.outbound.persistence.orm.store import (
-    StoreRow,
-)
 from app.core.adapters.outbound.persistence.write_tx import write_tx
-from app.core.domain.models.auth.read_models import (
-    AuthMember,
-    AuthMembership,
-    AuthMembershipContext,
-    AuthStore,
-)
 from app.core.domain.models.member.enums.store_role import StoreRole
-from app.core.domain.models.member.membership import Membership
 from app.core.domain.models.member.store_invitation import StoreInvitation
-from app.core.domain.services.member.invite_code import hash_invite_code
-from app.core.domain.services.member_service import (
-    ensure_invitation_member_allowed,
-    ensure_invitation_not_expired,
-    ensure_invitation_not_revoked,
-    ensure_invitation_not_used,
-    ensure_invitation_store_active,
-    ensure_store_exists,
-    ensure_store_invitable,
-)
 from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository
-
+from app.core.ports.repositories.store_scope import UNSET, Unset
 
 # 같은 매장 owner 연결 키를 연타 발급하지 못하게 하는 최소 간격.
 _OWNER_INVITATION_COOLDOWN = timedelta(seconds=30)
-_MEMBERSHIP_UNIQUENESS_CONSTRAINTS = frozenset(
-    {
-        # 같은 (회원, 매장) 쌍의 중복 행만 남았다. "회원당 활성 매장 1곳"을 강제하던
-        # uq_memberships_active_member_one_store 는 20260728_0001에서 철거됐다.
-        "uq_memberships_member_id_store_id",
-    }
-)
-
-
-def _is_membership_uniqueness_integrity_error(exc: IntegrityError) -> bool:
-    orig = getattr(exc, "orig", None)
-    diag = getattr(orig, "diag", None)
-    constraint_name = getattr(diag, "constraint_name", None)
-    if constraint_name is not None:
-        return constraint_name in _MEMBERSHIP_UNIQUENESS_CONSTRAINTS
-
-    error_text = f"{exc} {orig}"
-    return any(constraint in error_text for constraint in _MEMBERSHIP_UNIQUENESS_CONSTRAINTS)
 
 
 class PostgresStoreInvitationRepository(StoreInvitationRepository):
-    def __init__(
-        self,
-        session_factory: sessionmaker[Session],
-        invite_code_hash_secret: str,
-    ):
-        if not invite_code_hash_secret:
-            raise AppException(AuthErrorCode.AUTH_CONFIG_NOT_READY)
+    """container 소유의 단일 `sessionmaker` 를 주입받는다(다른 세션 저장소와 동형).
+
+    쓰기 슬롯(`create`·`update`)은 `write_tx()` 로 열고, 읽기 슬롯(`find_by`·`find_all`)은
+    `session_factory()` 를 직접 연다 — 어느 헬퍼를 쓰는지가 곧 읽기/쓰기 구분이다.
+
+    ⚠️ **`write_tx` 는 주변 `UnitOfWork` 세션에 합류한다**(persistence/write_tx.py).
+    세 usecase 는 그 성질에 기대어 "열린 초대 폐기 + 발급", "소진 표시 + 소속 부여" 를 한
+    트랜잭션에 둔다. 반대로 읽기 슬롯은 **자기 세션을 새로 연다** — 그래서 같은 UoW 안에서
+    쓰기 뒤에 읽으면 아직 커밋 안 된 값을 못 본다. 세 usecase 는 전부 **읽기가 쓰기보다
+    앞**이라 그 자리에 안 걸린다.
+
+    `MemberRow` 를 **읽기**에 쓴다(`_attributable` 의 발급자 존재 확인). 남의 테이블이지만
+    쓰지 않고, ORM 테이블은 독립성 계약 노드가 아니라 저장소 교차가 아니다.
+    """
+
+    def __init__(self, session_factory: sessionmaker[Session]):
         self.session_factory = session_factory
-        self._invite_code_hash_secret = invite_code_hash_secret
 
     # ------------------------------------------------------------------ #
-    # 원자 — issue                                                         #
+    # Helpers                                                              #
     # ------------------------------------------------------------------ #
 
-    def issue(self, invitation: StoreInvitation) -> None:
+    @staticmethod
+    def _invitation(row: RowMapping) -> StoreInvitation:
+        """행 → 엔티티. **저장값 그대로, 엄격하게.**
+
+        술어로 거르지 않고 세운다 — 폐기·사용·만료된 초대도 그대로 엔티티가 된다.
+        "쓸 수 있나"는 `StoreInvitation.ensure_usable(now)` 가 지는 판정이고, 여기서
+        걸러 버리면 그 규칙이 SQL 에 두 벌째로 생긴다(포트 `find_by` 의 ⚠️).
+        """
+        return StoreInvitation(**dict(row))
+
+    # ------------------------------------------------------------------ #
+    # C                                                                    #
+    # ------------------------------------------------------------------ #
+
+    def create(self, invitation: StoreInvitation) -> StoreInvitation:
+        """연결 키 한 행을 만든다. 구 `issue` 의 INSERT 부분이다.
+
+        구 슬롯이 함께 지고 있던 "열린 초대 폐기"는 이제 usecase 가
+        `find_all`(열림 필터) → `update(revoke)` 로 하고, 두 문장을 한 트랜잭션에 두는
+        것은 `UnitOfWork` 가 한다.
+
+        Raises:
+            AppException: 30초 쿨다운 안이면 MemberErrorCode.INVITATION_RATE_LIMITED.
+            IntegrityError: 같은 (매장, 역할)에 열린 초대가 남아 있어 부분 UNIQUE
+                `uq_store_invitations_open_per_store_role` 이 걸리면 **그대로 올라간다**
+                (번역하지 않는다 — 부르는 쪽이 같은 트랜잭션에서 선행 폐기를 먼저 하면
+                도달하지 않고, 남은 경로는 동시 발급 경합뿐이다. 구 `issue` 도 그
+                경합에서 IntegrityError 를 그대로 냈다 — 계약을 조용히 바꾸지 않는다).
+        """
+        rows = StoreInvitationRow.__table__
         with write_tx(self.session_factory) as session:
-            # stores 락 — `StoreRow` 엔티티(orm/store.py)에 대한 Core select +
-            # FOR UPDATE로 행을 잠근다.
-            store = (
-                session.execute(
-                    select(StoreRow.status).where(StoreRow.id == invitation.store_id).with_for_update()
-                )
-                .mappings()
-                .first()
-            )
-            # 매장 존재·연결 가능 상태 판정은 domain(member_service)이 진다 — 여기는
-            # 잠근 행에서 읽은 원시값(status 또는 None)을 그대로 넘길 뿐이다.
-            ensure_store_invitable(store["status"] if store is not None else None)
-
             self._ensure_not_rate_limited(session, invitation.store_id)
             created_by_member_id = self._attributable(session, invitation.created_by_member_id)
-            self._revoke_open_for_reissue(session, invitation.store_id)
 
             # ⚠️ `created_at` 을 **일부러 안 넣는다** — `server_default now()`(DB 시계)를
-            # 받는다. C 슬롯이 엔티티를 받게 된 지금도 이 컬럼만은 엔티티 값으로 옮기지
-            # 마라(clock 규약 §4 (a)).
+            # 받는다. C 슬롯이 엔티티를 받는 지금도 이 컬럼만은 엔티티 값으로 옮기지
+            # 마라(clock 규약 §6).
             #
             # 함정: `StoreInvitation.issue()` 는 **이미 `created_at=now`(앱 시계)를 채워
             # 놓는다.** 엔티티가 들고 온 필드를 그대로 `.values()` 에 옮겨 적는 게
             # 자연스러운데, 그 순간 위 `_ensure_not_rate_limited` 의 쿨다운 술어
-            # (`StoreInvitationRow.created_at > func.now() - literal(_OWNER_INVITATION_COOLDOWN)`,
-            # DB 시계)가 앱-DB skew 만큼 어긋난다 —
-            # 앱 시계가 **뒤처지면** 행이 창에서 Δ만큼 일찍 빠져나가 owner 초대 스팸
-            # 스로틀이 30초를 못 채우고 샌다. **앞서면** 반대로 30+Δ초 동안 잡혀 있다.
+            # (DB 시계)가 앱-DB skew 만큼 어긋난다 — 앱 시계가 **뒤처지면** 행이 창에서
+            # Δ만큼 일찍 빠져나가 owner 초대 스팸 스로틀이 30초를 못 채우고 샌다.
+            # **앞서면** 반대로 30+Δ초 동안 잡혀 있다.
             # (2026-08-01 라이브 Postgres 실측: 앱 −5s → 26초에 통과, 앱 +5s → 32초에도 거절.)
-            # 비교 대상과 같은 시계로 찍혀야 한다.
-            # 규약 정본: app/common/clock.py
+            # 비교 대상과 같은 시계로 찍혀야 한다. 규약 정본: app/common/clock.py
             #
             # 나머지 8컬럼은 전부 엔티티 값이다 — 드리프트 래칫
-            # (`tests/unit/test_orm_conventions.py` 의 `_ATOMIC_CREATE_SLOTS`)이 이 키
+            # (`tests/unit/test_orm_conventions.py` 의 `_CANON_CRUD_ADAPTERS` C 대조)이 이 키
             # 집합을 테이블 컬럼과 맞댄다. `revoked_at`·`used_at` 은 갓 발급된 초대에선
             # `None` 이지만 **이름을 적어 둔다** — 안 적으면 그 두 컬럼이 검사 범위 밖이 된다.
-            session.execute(
-                insert(StoreInvitationRow).values(
-                    id=invitation.id,
-                    store_id=invitation.store_id,
-                    code_hash=invitation.code_hash,
-                    invite_role=invitation.invite_role.value,
-                    expires_at=invitation.expires_at,
-                    revoked_at=invitation.revoked_at,
-                    used_at=invitation.used_at,
-                    created_by_member_id=created_by_member_id,
+            row = (
+                session.execute(
+                    insert(rows)
+                    .values(
+                        id=invitation.id,
+                        store_id=invitation.store_id,
+                        code_hash=invitation.code_hash,
+                        invite_role=invitation.invite_role.value,
+                        expires_at=invitation.expires_at,
+                        revoked_at=invitation.revoked_at,
+                        used_at=invitation.used_at,
+                        created_by_member_id=created_by_member_id,
+                    )
+                    .returning(*rows.c)
                 )
+                .mappings()
+                .first()
             )
+        # 입력 엔티티가 아니라 RETURNING 행으로 재구성해 돌려준다 — `created_at` 이 DB 값이라
+        # 그 차이가 실재하고, `created_by_member_id` 는 `_attributable` 이 낮췄을 수 있다.
+        return self._invitation(row)
 
     @staticmethod
-    def _ensure_not_rate_limited(session, store_id: UUID) -> None:
-        # 쿨다운 비교는 created_at(server_default now() = DB 시계)과 같은 시계로 —
-        # 앱 호스트 시계와 섞으면 clock skew로 rate limit이 죽거나 계속 걸린다.
-        # revoked/used 행도 윈도우 안이면 카운트한다(폐기-재발급 스팸도 스로틀).
+    def _ensure_not_rate_limited(session: Session, store_id: UUID) -> None:
+        """같은 매장 owner 연결 키의 연타 발급을 막는다 — **DB 시계끼리** 비교한다.
+
+        쿨다운 비교는 `created_at`(server_default now() = DB 시계)과 같은 시계로 —
+        앱 호스트 시계와 섞으면 clock skew 로 rate limit 이 죽거나 계속 걸린다.
+        revoked/used 행도 윈도우 안이면 카운트한다(폐기-재발급 스팸도 스로틀).
+
+        이 판정이 usecase 로 안 올라간 이유가 그것이다 — 층이 아니라 시계다. 올리려면
+        `created_at` 을 앱 시계로 옮겨야 하는데 그건 `create` 의 ⚠️ 가 막는 자리다.
+        """
+        rows = StoreInvitationRow.__table__
         recent = session.execute(
             select(literal(1))
-            .select_from(StoreInvitationRow)
+            .select_from(rows)
             .where(
-                StoreInvitationRow.store_id == store_id,
-                StoreInvitationRow.invite_role == "owner",
-                # `now() - make_interval(secs => 30)`과 등가 — DB now()에서 쿨다운
-                # 만큼 뺀 임계시각. bind되는 timedelta를 psycopg가 interval로 보낸다.
-                StoreInvitationRow.created_at > func.now() - literal(_OWNER_INVITATION_COOLDOWN),
+                rows.c.store_id == store_id,
+                rows.c.invite_role == StoreRole.OWNER.value,
+                # `now() - make_interval(secs => 30)` 과 등가 — DB now() 에서 쿨다운만큼
+                # 뺀 임계시각. bind 되는 timedelta 를 psycopg 가 interval 로 보낸다.
+                rows.c.created_at > func.now() - literal(_OWNER_INVITATION_COOLDOWN),
             )
             .limit(1)
         ).first()
@@ -176,195 +178,152 @@ class PostgresStoreInvitationRepository(StoreInvitationRepository):
             raise AppException(MemberErrorCode.INVITATION_RATE_LIMITED)
 
     @staticmethod
-    def _attributable(session, created_by_member_id: UUID | None) -> UUID | None:
+    def _attributable(session: Session, created_by_member_id: UUID | None) -> UUID | None:
         """발급자 귀속을 저장 가능한 값으로 낮춘다.
 
-        attribution은 있으면 좋은 값 — 세션의 member가 members에 없으면(삭제/dev 엣지)
-        FK 위반으로 500 나는 대신 null로 낮춘다. 발급 자체는 막지 않는다.
+        attribution 은 있으면 좋은 값 — 세션의 member 가 members 에 없으면(삭제/dev 엣지)
+        FK 위반으로 500 나는 대신 null 로 낮춘다. 발급 자체는 막지 않는다.
 
         **엔티티 필드를 그대로 INSERT 하면 이 완충이 사라진다** — 그래서 `.values()` 로
-        가기 전에 여기를 한 번 거친다.
+        가기 전에 여기를 한 번 거친다. 이것이 저장 관심사인 이유: 판정이 아니라 **FK 라는
+        저장 제약을 피하는 낮춤**이고, 어기면 도메인 실패가 아니라 500 이 나온다.
         """
         if created_by_member_id is None:
             return None
+        members = MemberRow.__table__
         member_exists = session.execute(
-            select(literal(1)).where(MemberRow.id == created_by_member_id).limit(1)
+            select(literal(1)).select_from(members).where(members.c.id == created_by_member_id).limit(1)
         ).first()
         return created_by_member_id if member_exists is not None else None
 
-    @staticmethod
-    def _revoke_open_for_reissue(session, store_id: UUID) -> None:
-        """아직 안 쓴 미만료 owner 초대는 폐기 — owner 초대코드는 최신 키 하나만 유효.
-
-        ⚠️ 공개 `revoke` 와 조건이 다르다. 이쪽은 `expires_at > now()` 를 **안 건다** —
-        만료된 열린 행까지 함께 닫아야 부분 UNIQUE(`uq_store_invitations_open_per_store_role`)
-        슬롯이 비고 새 행이 들어갈 수 있기 때문이다. 그 비대칭이 원래부터 있었고 그대로 옮긴다.
-        """
-        session.execute(
-            update(StoreInvitationRow)
-            .where(
-                StoreInvitationRow.store_id == store_id,
-                StoreInvitationRow.invite_role == "owner",
-                StoreInvitationRow.used_at.is_(None),
-                StoreInvitationRow.revoked_at.is_(None),
-            )
-            .values(revoked_at=func.now())
-        )
-
     # ------------------------------------------------------------------ #
-    # 원자 — revoke                                                        #
+    # R                                                                    #
     # ------------------------------------------------------------------ #
 
-    def revoke(self, *, store_id: UUID, invite_role: StoreRole) -> int:
-        with write_tx(self.session_factory) as session:
-            store = session.execute(
-                select(literal(1)).select_from(StoreRow).where(StoreRow.id == store_id).with_for_update()
-            ).first()
-            # 폐기는 매장 상태를 가리지 않는다 — 존재 여부만 domain(member_service)에 위임.
-            ensure_store_exists(store is not None)
-
-            result = cast(
-                CursorResult,
-                session.execute(
-                    update(StoreInvitationRow)
-                    .where(
-                        StoreInvitationRow.store_id == store_id,
-                        StoreInvitationRow.invite_role == invite_role,
-                        StoreInvitationRow.used_at.is_(None),
-                        StoreInvitationRow.revoked_at.is_(None),
-                        StoreInvitationRow.expires_at > func.now(),
-                    )
-                    .values(revoked_at=func.now())
-                ),
-            )
-        return int(result.rowcount or 0)
-
-    # ------------------------------------------------------------------ #
-    # 원자 — redeem                                                        #
-    # ------------------------------------------------------------------ #
-
-    def redeem(self, *, code: str, member_id: UUID, now: datetime) -> AuthMembershipContext:
-        code_hash = self._hash_invite_code(code)
-        try:
-            with write_tx(self.session_factory) as session:
-                invitation = session.execute(
-                    # 세 엔티티를 통째로 select(컬럼 label 대신) — 각 엔티티가 자기
-                    # 네임스페이스를 가져 id/store_id 이름 충돌이 없고, 아래 orm 속성
-                    # 접근(invitation_orm.store_id 등)이 문자열 키 정합성 리스크를 없앤다.
-                    select(StoreInvitationRow, MemberRow, StoreRow)
-                    .select_from(
-                        StoreInvitationRow.__table__.join(
-                            StoreRow, StoreRow.id == StoreInvitationRow.store_id
-                        ).join(MemberRow.__table__, MemberRow.id == member_id)
-                    )
-                    .where(
-                        StoreInvitationRow.code_hash == code_hash,
-                        StoreInvitationRow.revoked_at.is_(None),
-                        StoreInvitationRow.used_at.is_(None),
-                        StoreInvitationRow.expires_at > func.now(),
-                        StoreRow.status.in_(("ACTIVE", "ONBOARDING")),
-                        usable_member(MemberRow),
-                        # 여기 있던 `~exists(active membership)` 게이트는 20260728_0001에서
-                        # 규칙째 철거했다 — 한 회원은 여러 매장에 동시에 소속될 수 있다
-                        # (다점포 점주·겸직). 같은 매장 중복 가입만 남은 제약
-                        # `uq_memberships_member_id_store_id`가 INSERT 시점에 막는다.
-                    )
-                    # `FOR UPDATE OF store_invitations` — 초대행만 잠근다.
-                    # stores/members 조인행은 잠그지 않는다.
-                    .with_for_update(of=StoreInvitationRow)
-                ).first()
-                if invitation is None:
-                    self._raise_invitation_error(session, code_hash, member_id)
-
-                # (StoreInvitationRow, MemberRow, StoreRow) 3-튜플 언팩 — orm 속성으로 읽어
-                # 오타를 타입체커/런타임이 즉시 잡는다.
-                invitation_orm, member_orm, store_orm = invitation
-
-                # 잠금·유효성 판정은 위 조인 read가 끝냈다. 실제 쓰기(멤버십 생성, 초대 소진
-                # 표시)만 남는다. 소속은 **엔티티 팩토리**가 만든다 — 식별자·초기 상태를 정하는
-                # 자리가 하나여야 `grant`·`transfer_owner` 와 규칙이 안 갈린다.
-                membership = Membership.grant(
-                    member_id=member_id,
-                    store_id=invitation_orm.store_id,
-                    role=StoreRole(invitation_orm.invite_role),
-                    now=now,
-                )
-                membership_helpers.insert_membership(session, membership)
-                session.flush()
-
-                session.execute(
-                    update(StoreInvitationRow)
-                    .where(StoreInvitationRow.id == invitation_orm.id)
-                    .values(used_at=func.now())
-                )
-
-                # 방금 만든 소속 + 위 read의 member/store 행으로 컨텍스트를 직접 조립한다.
-                # 커밋 뒤 재조회로 미루면 "어느 매장에 합류했나"가 흔들린다 — 한 회원이
-                # 여러 매장에 동시에 활성일 수 있다(포트 docstring 의 ⚠️ 참조).
-                context = AuthMembershipContext(
-                    member=AuthMember(
-                        id=member_orm.id,
-                        email=member_orm.email,
-                        name=member_orm.name,
-                        oauth_provider=member_orm.oauth_provider,
-                        status=member_orm.status,
-                        withdrawn_at=member_orm.withdrawn_at,
-                    ),
-                    store=AuthStore(
-                        id=store_orm.id,
-                        name=store_orm.name,
-                        address=store_orm.address,
-                        status=store_orm.status,
-                    ),
-                    membership=AuthMembership(
-                        id=membership.id,
-                        member_id=membership.member_id,
-                        store_id=membership.store_id,
-                        store_role=membership.store_role,
-                        status=membership.status,
-                    ),
-                )
-            return context
-        except IntegrityError as exc:
-            if _is_membership_uniqueness_integrity_error(exc):
-                raise AppException(AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE) from exc
-            raise
-
-    # ------------------------------------------------------------------ #
-    # Helpers                                                              #
-    # ------------------------------------------------------------------ #
-
-    def _hash_invite_code(self, invite_code: str) -> str:
-        return hash_invite_code(invite_code, secret=self._invite_code_hash_secret)
-
-    def _raise_invitation_error(
-        self,
-        session: Session,
-        code_hash: str,
-        member_id: UUID,
-    ) -> None:
-        row = session.execute(
-            # 진단용도 세 엔티티 통째 select — orm 속성 접근으로 문자열 label 제거.
-            select(StoreInvitationRow, StoreRow, MemberRow)
-            .select_from(
-                StoreInvitationRow.__table__.join(StoreRow, StoreRow.id == StoreInvitationRow.store_id).join(
-                    MemberRow.__table__, MemberRow.id == member_id
-                )
-            )
-            .where(StoreInvitationRow.code_hash == code_hash)
-            .limit(1)
-        ).first()
+    def find_by(self, *, code_hash: str) -> Optional[StoreInvitation]:
+        """해시로 초대를 찾는다. 없으면 `None`. **원본 키가 아니라 해시를 받는다.**"""
+        rows = StoreInvitationRow.__table__
+        with self.session_factory() as session:
+            # `.one_or_none()` — `uq_store_invitations_code_hash`(조건 없는 전면 유니크,
+            # NOT NULL 컬럼)가 단건을 보장한다. `.first()` 는 그 보장이 무너진 날 두 행 중
+            # 아무거나 조용히 돌려주고 반환형의 `| None` 이 거짓말이 된다.
+            row = session.execute(select(rows).where(rows.c.code_hash == code_hash)).mappings().one_or_none()
         if row is None:
-            # code_hash 자체가 안 맞거나 member_id가 없는 경우 — 아직 원인을 가를
-            # 근거(초대/매장/회원 행)가 없으므로 여기서 바로 갈린다.
-            raise AppException(AuthErrorCode.AUTH_INVITE_INVALID)
-        inv_orm, store_orm, member_orm = row
-        # 원인 판정(어느 조건에 걸렸는지) 자체는 domain(member_service)이 진다 — 여기는
-        # 이 트랜잭션에서 읽은 행의 원시값만 넘긴다. 순서를 원래대로 유지해, 마지막
-        # 조건(활성 멤버십 조회)은 그 앞이 전부 통과했을 때만 조회하도록 지연시킨다.
-        ensure_invitation_not_revoked(inv_orm.revoked_at)
-        ensure_invitation_not_used(inv_orm.used_at)
-        ensure_invitation_not_expired(inv_orm.expires_at, datetime.now(tz=inv_orm.expires_at.tzinfo))
-        ensure_invitation_store_active(store_orm.status)
-        ensure_invitation_member_allowed(member_orm.status, member_orm.withdrawn_at)
-        raise AppException(AuthErrorCode.AUTH_INVITE_INVALID)
+            return None
+        return self._invitation(row)
+
+    def find_all(
+        self,
+        *,
+        store_id: UUID,
+        invite_role: StoreRole | Unset = UNSET,
+        used_at: None | Unset = UNSET,
+        revoked_at: None | Unset = UNSET,
+    ) -> list[StoreInvitation]:
+        """그 매장의 초대. 선택 필터 셋은 3어휘 규약(`store_scope.py`)을 그대로 쓴다.
+
+        `used_at=None, revoked_at=None` 조합이 부분 UNIQUE
+        `uq_store_invitations_open_per_store_role` 의 `WHERE` 절과 **글자 그대로 같다** —
+        그래서 `invite_role` 까지 주면 결과는 0 아니면 1이다(타입은 `list` 지만 그 사실은
+        DB 제약이 진다).
+
+        ⚠️ **만료 축은 없다.** `expires_at` 필터를 두면 "쓸 수 있나"의 일부가 SQL 로
+        내려간다 — 그 판정과 경계(`<=`)는 `StoreInvitation.is_expired(now)` 것이고,
+        재발급(만료된 열린 행도 걷는다)과 폐기(만료된 것은 안 센다)의 차이는 SQL 두
+        문장이 아니라 **호출부의 `is_expired` 한 줄**로 표현된다.
+        """
+        rows = StoreInvitationRow.__table__
+        # 경계는 기본값이 없다 — 생략이 곧 fail-open 이라 부르는 쪽이 **말해야** 한다.
+        criteria = [rows.c.store_id == store_id]
+        if invite_role is not UNSET:
+            criteria.append(rows.c.invite_role == invite_role.value)
+        # `UNSET`(술어 없음)과 `None`(SQL NULL)은 다른 뜻이다. 이 두 축은 `IS NULL` 만
+        # 말할 수 있고(포트 docstring), 그래서 `is not UNSET` 이면 곧 `None` 이다.
+        if used_at is not UNSET:
+            criteria.append(rows.c.used_at.is_(None))
+        if revoked_at is not UNSET:
+            criteria.append(rows.c.revoked_at.is_(None))
+        with self.session_factory() as session:
+            found = (
+                session.execute(select(rows).where(*criteria).order_by(rows.c.created_at)).mappings().all()
+            )
+        return [self._invitation(row) for row in found]
+
+    # ------------------------------------------------------------------ #
+    # U                                                                    #
+    # ------------------------------------------------------------------ #
+
+    def update(
+        self,
+        invitation_id: UUID,
+        mutate: Callable[[StoreInvitation], None],
+    ) -> StoreInvitation:
+        """비관적 락 5단계. 무엇이 옳은지는 엔티티가 판정한다."""
+        rows = StoreInvitationRow.__table__
+        with write_tx(self.session_factory) as session:
+            # (1) 대상 행을 잠근다. **매장 경계 arm 이 없다** — 이 슬롯이 받는 id 는
+            #     `find_all`/`find_by` 가 이미 경계를 확정하고 준 값이다.
+            locked = (
+                session.execute(select(rows).where(rows.c.id == invitation_id).with_for_update())
+                .mappings()
+                .one_or_none()
+            )
+            if locked is None:
+                raise AppException(AuthErrorCode.AUTH_INVITE_INVALID)
+
+            # (2) 잠근 행 → 엔티티 복원. **저장값 그대로.**
+            entity = self._invitation(locked)
+            # (3) 호출자가 준 콜백(= 엔티티 메서드). `revoke(now)` 는 멱등 가드를,
+            #     `use(now)` 는 `ensure_usable` 을 **잠긴 행 위에서** 다시 건다 — 그래서
+            #     "읽고 나서 쓰기까지" 사이에 다른 소비가 끼어들 창이 없다. 예외가 나면
+            #     아래 UPDATE 는 발행되지 않는다.
+            mutate(entity)
+
+            # (4) 통짜 UPDATE. **식별자를 뺀 저장 컬럼 전부**를 적는다(개수를 여기 적지
+            #     않는다 — 마이그레이션이 컬럼을 더하면 산문이 먼저 낡는다). 여기서 빠진
+            #     컬럼은 지워지는 게 아니라 **갱신이 조용히 유실**된다. 드리프트 래칫은
+            #     tests/unit/test_orm_conventions.py 의
+            #     `test_whole_row_update_names_every_column_but_the_identifier`.
+            #
+            #     ⚠️ **부분 UPDATE 를 통짜로 바꾸는 자리라 되감기를 확인했다.** 구
+            #     `revoke`/`redeem` 은 각각 `revoked_at`·`used_at` 한 칸만 SET 했다.
+            #     통짜로 바꾸면 그 사이 남이 쓴 값을 되감을 수 있는데, (1)에서 그 행을
+            #     `FOR UPDATE` 로 잡으므로 잡힌 동안 다른 트랜잭션의 UPDATE 는 대기한다 —
+            #     되감을 값 자체가 생기지 않는다. `store_invitations` 로 가는 쓰기가 어디
+            #     있는지 세는 명령(출력에서 `insert`/`update` 를 내는 줄을 찾아라):
+            #         grep -rnE "StoreInvitationRow|store_invitations" app scripts migrations \
+            #              --include=*.py --include=*.sh
+            #
+            #     ⚠️ `revoked_at`·`used_at` 이 **앱 시계**가 된다(엔티티가 정한 값). 구
+            #     문장들은 `func.now()`(DB 시계)였다. 성립 근거는 폐기 쓰기 경로가 하나로
+            #     합쳐졌다는 것 — clock 규약 §6 의 `store_invitations` 문단과 래칫
+            #     `_TIMESTAMP_WRITERS["store_invitations"]` 가 그 목록의 정본이다.
+            #     `created_at` 은 (2)에서 복원한 저장값을 그대로 되쓴다 — 값이 안 바뀌고,
+            #     그래서 30초 쿨다운이 비교하는 DB 시계 값이 앱 시계로 갈리지 않는다.
+            row = (
+                session.execute(
+                    update(rows)
+                    .where(rows.c.id == invitation_id)
+                    .values(
+                        store_id=entity.store_id,
+                        code_hash=entity.code_hash,
+                        invite_role=entity.invite_role.value,
+                        expires_at=entity.expires_at,
+                        revoked_at=entity.revoked_at,
+                        used_at=entity.used_at,
+                        created_by_member_id=entity.created_by_member_id,
+                        created_at=entity.created_at,
+                    )
+                    .returning(*rows.c)
+                )
+                .mappings()
+                .first()
+            )
+            # (4-1) 오늘은 도달 불가다 — (1)의 락 술어와 (4)의 UPDATE 술어가 `id` 로 같아
+            #     잠근 행은 반드시 갱신된다. 그래도 막는 이유는 (5)의 `_invitation(None)`
+            #     이 TypeError 로 터져 타입 있는 실패가 무번역 500 으로 열화하는 것을
+            #     원치 않기 때문이다(Hub·Membership 선례).
+            if row is None:
+                raise AppException(AuthErrorCode.AUTH_INVITE_INVALID)
+        # (5) 갱신된 행으로 재구성해 반환. 저장값 그대로다.
+        return self._invitation(row)

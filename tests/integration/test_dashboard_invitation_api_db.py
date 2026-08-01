@@ -29,8 +29,20 @@ from app.common.dependencies import (
     get_revoke_store_invitation_usecase,
 )
 from app.core.adapters.inbound.dashboard_router import dashboard_router
+from app.core.adapters.outbound.persistence.postgres_member_repository import (
+    PostgresMemberRepository,
+)
+from app.core.adapters.outbound.persistence.postgres_membership_repository import (
+    PostgresMembershipRepository,
+)
 from app.core.adapters.outbound.persistence.postgres_store_invitation_repository import (
     PostgresStoreInvitationRepository,
+)
+from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
+from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
+from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
+from app.core.application.auth.redeem_store_invitation_usecase import (
+    RedeemStoreInvitationUsecase,
 )
 from app.core.application.membership.create_store_invitation_usecase import (
     CreateStoreInvitationUsecase,
@@ -113,12 +125,50 @@ def _cleanup(engine):
             conn.execute(text("delete from members where id = :m"), {"m": mid})
 
 
-def _build_client(member_id):
-    repo = PostgresStoreInvitationRepository(
-        sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET
+def _wiring():
+    """실 DB 배선 한 벌 — 저장소들과 그것을 묶는 `UnitOfWork` 가 **같은 sessionmaker** 를 쓴다.
+
+    같은 팩토리여야 `write_tx` 가 주변 트랜잭션에 합류한다(persistence/write_tx.py). 여기서
+    저장소마다 다른 sessionmaker 를 세우면 합류가 조용히 깨져 "폐기와 발급이 한 트랜잭션"이
+    아니게 되고, 그래도 대부분의 단언은 통과한다 — 그래서 배선을 한 함수에 모은다.
+    """
+    session_factory = sessionmaker(create_engine(DB_URL))
+    return (
+        PostgresStoreInvitationRepository(session_factory),
+        PostgresStoreRepository(session_factory),
+        PostgresStoreQueries(session_factory),
+        PostgresMemberRepository(session_factory),
+        PostgresMembershipRepository(session_factory),
+        SqlAlchemyUnitOfWork(session_factory),
     )
-    usecase = CreateStoreInvitationUsecase(repo, invite_code_hash_secret=INVITE_SECRET)
-    revoke_usecase = RevokeStoreInvitationUsecase(repo)
+
+
+def _make_redeem() -> RedeemStoreInvitationUsecase:
+    """연결 키 **소비** 트랜잭션. 구 `PostgresStoreInvitationRepository.redeem` 의 자리다.
+
+    조인 토큰·토큰 서비스는 `JoinStoreUsecase` 의 일이고 여기서는 안 쓴다 — 그래서 소비만
+    직접 태울 수 있다(그 분리가 이 usecase 를 따로 둔 이유이기도 하다).
+    """
+    invitation_repo, store_repo, _queries, member_repo, membership_repo, uow = _wiring()
+    return RedeemStoreInvitationUsecase(
+        invitation_repo,
+        store_repo,
+        member_repo,
+        membership_repo,
+        uow,
+        invite_code_hash_secret=INVITE_SECRET,
+    )
+
+
+def _build_client(member_id):
+    invitation_repo, store_repo, queries, _member_repo, _membership_repo, uow = _wiring()
+    usecase = CreateStoreInvitationUsecase(
+        invitation_repo,
+        store_repo,
+        uow,
+        invite_code_hash_secret=INVITE_SECRET,
+    )
+    revoke_usecase = RevokeStoreInvitationUsecase(invitation_repo, queries, uow)
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(dashboard_router, prefix="/api/v1")
@@ -216,10 +266,7 @@ def test_i3_existing_owner_can_issue_and_add_another_owner(engine):
     with engine.begin() as conn:
         _seed_member(conn, _CONSUMER_MEMBER_ID)
 
-    repo = PostgresStoreInvitationRepository(
-        sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET
-    )
-    context = repo.redeem(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
+    context = _make_redeem().execute(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
 
     assert context.store.id == _OWNER_STORE_ID
     assert context.membership.member_id == _CONSUMER_MEMBER_ID
@@ -420,11 +467,8 @@ def test_i4e_deleted_invite_cannot_create_membership(engine):
     with engine.begin() as conn:
         _seed_member(conn, _CONSUMER_MEMBER_ID)
 
-    repo = PostgresStoreInvitationRepository(
-        sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET
-    )
     with pytest.raises(AppException) as exc_info:
-        repo.redeem(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
+        _make_redeem().execute(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
 
     assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_REVOKED
     with engine.connect() as conn:
@@ -459,17 +503,18 @@ def test_i4g_delete_unknown_store_returns_404(engine):
 
 def test_i5_onboarding_store_consumption_creates_membership(engine):
     # 소비 완화(ACTIVE→ACTIVE/ONBOARDING)를 실DB로: ONBOARDING 매장에서 사장 연결이 된다.
-    repo = PostgresStoreInvitationRepository(
-        sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET
-    )
-    issued = CreateStoreInvitationUsecase(repo, invite_code_hash_secret=INVITE_SECRET).execute(
-        _STORE_ID, None
-    )
+    invitation_repo, store_repo, _queries, _member_repo, _membership_repo, uow = _wiring()
+    issued = CreateStoreInvitationUsecase(
+        invitation_repo,
+        store_repo,
+        uow,
+        invite_code_hash_secret=INVITE_SECRET,
+    ).execute(_STORE_ID, None)
 
     with engine.begin() as conn:
         _seed_member(conn, _CONSUMER_MEMBER_ID)
 
-    context = repo.redeem(
+    context = _make_redeem().execute(
         code=issued.connection_key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc)
     )
 
@@ -496,10 +541,9 @@ def test_i7_staff_invite_on_onboarding_store_is_consumable(engine):
             {"id": uuid4(), "s": _STORE_ID, "h": _hash_key(staff_key)},
         )
 
-    repo = PostgresStoreInvitationRepository(
-        sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET
+    context = _make_redeem().execute(
+        code=staff_key, member_id=_STAFF_MEMBER_ID, now=datetime.now(timezone.utc)
     )
-    context = repo.redeem(code=staff_key, member_id=_STAFF_MEMBER_ID, now=datetime.now(timezone.utc))
 
     assert context.store.id == _STORE_ID
     assert context.store.status == "ONBOARDING"
@@ -541,12 +585,6 @@ def test_i6_unknown_admin_member_is_nulled_not_500(engine):
     assert row["created_by_member_id"] is None
 
 
-def _make_repo():
-    return PostgresStoreInvitationRepository(
-        sessionmaker(create_engine(DB_URL)), invite_code_hash_secret=INVITE_SECRET
-    )
-
-
 # ── I-8: use_invitation 실패 사유별 실 DB 케이스 ────────────────────────────────
 # 정상 소비가 아닌 초대는 메인 SELECT가 None을 돌려 _raise_invitation_error로 넘어가고,
 # 거기서 사유별 분기가 갈린다. 아래는 그 분기들(ALREADY_USED·EXPIRED·STORE_NOT_ACTIVE·
@@ -570,7 +608,7 @@ def test_i9_used_invitation_maps_to_already_used(engine):
         )
 
     with pytest.raises(AppException) as exc_info:
-        _make_repo().redeem(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
+        _make_redeem().execute(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
 
     assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_ALREADY_USED
 
@@ -592,7 +630,7 @@ def test_i10_expired_invitation_maps_to_expired(engine):
         )
 
     with pytest.raises(AppException) as exc_info:
-        _make_repo().redeem(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
+        _make_redeem().execute(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
 
     assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_EXPIRED
 
@@ -615,7 +653,7 @@ def test_i11_invitation_on_archived_store_maps_to_store_not_active(engine):
         )
 
     with pytest.raises(AppException) as exc_info:
-        _make_repo().redeem(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
+        _make_redeem().execute(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
 
     assert exc_info.value.error_code == AuthErrorCode.AUTH_STORE_NOT_ACTIVE
 
@@ -641,7 +679,7 @@ def test_i12_suspended_member_maps_to_member_not_allowed(engine):
         )
 
     with pytest.raises(AppException) as exc_info:
-        _make_repo().redeem(code=key, member_id=_SUSPENDED_MEMBER_ID, now=datetime.now(timezone.utc))
+        _make_redeem().execute(code=key, member_id=_SUSPENDED_MEMBER_ID, now=datetime.now(timezone.utc))
 
     assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED
 
@@ -665,7 +703,7 @@ def test_i13_member_with_active_store_can_join_another_store(engine):
             {"id": uuid4(), "s": _STORE_ID, "h": _hash_key(key)},
         )
 
-    context = _make_repo().redeem(code=key, member_id=_OWNER_MEMBER_ID, now=datetime.now(timezone.utc))
+    context = _make_redeem().execute(code=key, member_id=_OWNER_MEMBER_ID, now=datetime.now(timezone.utc))
 
     assert context.membership.store_id == _STORE_ID
     assert context.membership.status == "active"
@@ -681,18 +719,24 @@ def test_i13_member_with_active_store_can_join_another_store(engine):
     assert active_store_ids == {str(_OWNER_STORE_ID), str(_STORE_ID)}
 
 
-# ── I-7: 멤버십 유일성 IntegrityError → AUTH_MEMBER_ALREADY_HAS_STORE 번역 ──────
+# ── I-7: 같은 매장 재합류 — 보관된 소속을 **되살린다** ────────────────────────
+#
+# ⚠️ **2026-08-02 에 이 자리의 계약이 바뀌었다.** 전에는 원자 `redeem` 이 `memberships` 로
+# 새 행을 **무조건 INSERT** 했고, 같은 매장에 보관(archived)된 소속이 이미 있으면
+# `uq_memberships_member_id_store_id` 를 위반해 `AUTH_MEMBER_ALREADY_HAS_STORE`(409)가 나갔다.
+# 즉 **한 번 나간 매장에는 초대로 다시 못 들어왔다.**
+#
+# 소비 조율이 usecase 로 올라오면서 소속 부여는 원자 `MembershipRepository.grant` 가 진다.
+# 그 원자는 "보관된 행이 있으면 되살리고 없으면 만든다" 는 재활성 분기를 자기 안에 들고
+# 있고(그쪽 포트 docstring), 그래서 같은 요청이 이제 **200 + active 소속**이 된다.
+# 소속을 만드는 규칙이 경로마다 갈리지 않는다는 것이 이 전환의 이득이고, 그 대가가 이
+# 응답 변화다. 되돌리려면 여기가 아니라 `grant` 의 재활성 분기를 봐야 한다.
+#
+# 남은 `AUTH_MEMBER_ALREADY_HAS_STORE` 는 이제 소비 경로에서 안 난다 — 그 코드를 내던
+# `_is_membership_uniqueness_integrity_error` 는 어댑터와 함께 걷혔다.
 
 
-def test_i14_rejoin_same_store_translates_unique_violation(engine):
-    # member가 같은 매장에 archived 멤버십을 이미 갖고 있으면, 초대 소비 시 새 active
-    # 멤버십 INSERT가 uq_memberships_member_id_store_id((member_id, store_id) 전체 유일)를
-    # 위반한다. 앱 선검증(~exists active)은 archived라 통과하므로 이 위반은 DB에서만 드러나고,
-    # _is_membership_uniqueness_integrity_error가 psycopg diag.constraint_name으로 이를 잡아
-    # AUTH_MEMBER_ALREADY_HAS_STORE로 번역한다(postgres_member_repository.py:277-278).
-    # 참고: 문서가 지목한 uq_memberships_active_member_one_store(status='active' 부분 유일)는
-    # 앱 선검증이 같은 조건을 먼저 막아, 단일 트랜잭션 테스트로는 결정적으로 위반시킬 수 없다
-    # (동시성 레이스에서만 발생). 둘 다 같은 번역 집합에 있어 함수의 실 DB 경로는 이 케이스로 검증된다.
+def test_i14_rejoin_same_store_reactivates_the_archived_membership(engine):
     key = "REJOIN0123456789"
     with engine.begin() as conn:
         _seed_member(conn, _REJOIN_MEMBER_ID)
@@ -717,14 +761,26 @@ def test_i14_rejoin_same_store_translates_unique_violation(engine):
             {"id": uuid4(), "s": _STORE_ID, "h": _hash_key(key)},
         )
 
-    with pytest.raises(AppException) as exc_info:
-        _make_repo().redeem(code=key, member_id=_REJOIN_MEMBER_ID, now=datetime.now(timezone.utc))
+    context = _make_redeem().execute(code=key, member_id=_REJOIN_MEMBER_ID, now=datetime.now(timezone.utc))
 
-    assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_ALREADY_HAS_STORE
-    # 위반으로 롤백돼 새 active 멤버십은 생기지 않았다.
+    assert context.membership.status == "active"
+    assert context.membership.store_role == "staff"
     with engine.connect() as conn:
-        active_count = conn.execute(
-            text("select count(*) from memberships where member_id = :m and status = 'active'"),
-            {"m": _REJOIN_MEMBER_ID},
+        rows = (
+            conn.execute(
+                text("select id, status from memberships where member_id = :m"),
+                {"m": _REJOIN_MEMBER_ID},
+            )
+            .mappings()
+            .all()
+        )
+        used_at = conn.execute(
+            text("select used_at from store_invitations where code_hash = :h"),
+            {"h": _hash_key(key)},
         ).scalar()
-    assert active_count == 0
+    # 새 행을 만들지 않고 **그 행을** 되살린다 — 같은 매장 중복 행이 쌓이지 않는다.
+    assert len(rows) == 1
+    assert rows[0]["status"] == "active"
+    assert rows[0]["id"] == context.membership.id
+    # 소진 표시와 소속 부여가 같은 트랜잭션이다.
+    assert used_at is not None

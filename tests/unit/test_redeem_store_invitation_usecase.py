@@ -1,0 +1,299 @@
+"""연결 키 **소비** 유스케이스 단위 테스트.
+
+**왜 이 파일이 생겼나**(2026-08-02). 소비 규칙이 전에는 원자 `StoreInvitationRepository.redeem`
+의 SELECT `WHERE` 절에 있었고, 그래서 그것을 재는 그물이 어댑터 단위 테스트와 실 DB 통합
+테스트뿐이었다. 규칙이 usecase 로 올라온 지금 **그 층에 그물이 없으면**, 엔티티 가드
+(`ensure_usable`)를 지웠을 때 엔티티 테스트만 빨개지고 운영 경로는 조용히 통과한다.
+
+그래서 이 파일이 재는 것은 "어느 SQL 이 나갔나" 가 아니라 **판정의 순서와 코드**다:
+초대(폐기 → 사용 → 만료) → 매장 상태 → 회원 상태. 그 순서가 곧 에러 코드 계약이다.
+
+⚠️ 대역 `FakeStoreInvitationRepository.update` 는 **엔티티에 콜백을 실제로 먹인다.** 인자만
+담아 두면 `StoreInvitation.use` 안의 `ensure_usable` 재확인이 한 번도 안 돌아, 그 가드를
+지워도 이 파일이 초록이 된다(이 레포에서 실제로 두 번 난 사고의 모양).
+"""
+
+from datetime import datetime, timedelta, timezone
+from uuid import UUID, uuid4
+
+import pytest
+
+from app.common.error import AppException, AuthErrorCode
+from app.core.application.auth.redeem_store_invitation_usecase import (
+    RedeemStoreInvitationUsecase,
+)
+from app.core.domain.models.member.enums.membership_status import MembershipStatus
+from app.core.domain.models.member.enums.store_role import StoreRole
+from app.core.domain.models.member.member import Member
+from app.core.domain.models.member.membership import Membership
+from app.core.domain.models.member.store_invitation import StoreInvitation
+from app.core.domain.models.store.enums.store_status import StoreStatus
+from app.core.domain.models.store.store import Store
+from app.core.domain.services.member.invite_code import hash_invite_code
+
+SECRET = "test-invite-secret"
+NOW = datetime(2026, 7, 9, tzinfo=timezone.utc)
+CODE = "ABCD1234"
+MEMBER_ID = UUID("33333333-3333-7333-8333-333333333333")
+STORE_ID = UUID("22222222-2222-7222-8222-222222222222")
+
+
+def _invitation(**overrides) -> StoreInvitation:
+    fields = {
+        "id": uuid4(),
+        "store_id": STORE_ID,
+        "code_hash": hash_invite_code(CODE, secret=SECRET),
+        "invite_role": StoreRole.OWNER,
+        "expires_at": NOW + timedelta(days=1),
+        "created_at": NOW - timedelta(days=1),
+    }
+    fields.update(overrides)
+    return StoreInvitation(**fields)
+
+
+def _store(status: StoreStatus = StoreStatus.ACTIVE) -> Store:
+    store = Store.register_as_submitted(name="카페 서늘", store_type="CAFE", address="서울시 강남구", now=NOW)
+    store.id = STORE_ID
+    store.status = status
+    return store
+
+
+def _member(status: str = "active", withdrawn_at=None) -> Member:
+    member = Member.register(
+        oauth_provider="kakao",
+        oauth_subject="subject-1",
+        name="회원",
+        email="member@example.com",
+        now=NOW,
+    )
+    member.id = MEMBER_ID
+    member.status = status
+    member.withdrawn_at = withdrawn_at
+    return member
+
+
+class FakeUnitOfWork:
+    def __init__(self):
+        self.entered = 0
+        self.exited_with_exception = None
+        self.open = False
+
+    def __enter__(self):
+        assert not self.open, "UnitOfWork 중첩 — 구현체는 RuntimeError 를 던진다"
+        self.open = True
+        self.entered += 1
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.open = False
+        self.exited_with_exception = exc_type
+        return None
+
+
+class FakeStoreInvitationRepository:
+    def __init__(self, invitation: StoreInvitation | None):
+        self._invitation = invitation
+        self.find_by_calls: list[str] = []
+        self.updated: list[StoreInvitation] = []
+
+    def find_by(self, *, code_hash):
+        self.find_by_calls.append(code_hash)
+        return self._invitation
+
+    def update(self, invitation_id, mutate):
+        assert self._invitation is not None and invitation_id == self._invitation.id
+        # 대역이 콜백을 **실제로** 먹인다 — `use` 안의 `ensure_usable` 이 여기서 돈다.
+        mutate(self._invitation)
+        self.updated.append(self._invitation)
+        return self._invitation
+
+
+class FakeStoreRepository:
+    def __init__(self, store):
+        self._store = store
+
+    def find(self, store_id):
+        return self._store
+
+
+class FakeMemberRepository:
+    def __init__(self, member):
+        self._member = member
+
+    def find(self, member_id):
+        return self._member
+
+
+class FakeMembershipRepository:
+    """`grant` 대역 — **재활성 분기까지 원자가 진다**는 계약을 흉내 낸다.
+
+    여기서 `Membership.grant` 팩토리를 직접 부르는 대신 원자에 맡기는 것이 규율이다
+    (식별자·초기 상태를 정하는 자리가 하나여야 `grant`·`transfer_owner` 와 안 갈린다).
+    """
+
+    def __init__(self):
+        self.calls: list[dict] = []
+
+    def grant(self, *, member_id, store_id, role, now):
+        self.calls.append({"member_id": member_id, "store_id": store_id, "role": role, "now": now})
+        return Membership.grant(member_id=member_id, store_id=store_id, role=role, now=now)
+
+
+def _usecase(*, invitation=None, store=None, member=None):
+    uow = FakeUnitOfWork()
+    invitation_repo = FakeStoreInvitationRepository(invitation)
+    membership_repo = FakeMembershipRepository()
+    usecase = RedeemStoreInvitationUsecase(
+        invitation_repo,
+        FakeStoreRepository(store),
+        FakeMemberRepository(member),
+        membership_repo,
+        uow,
+        invite_code_hash_secret=SECRET,
+    )
+    return usecase, invitation_repo, membership_repo, uow
+
+
+def _run(usecase):
+    return usecase.execute(code=CODE, member_id=MEMBER_ID, now=NOW)
+
+
+def test_happy_path_marks_used_grants_membership_and_returns_the_joined_store():
+    invitation = _invitation()
+    usecase, invitation_repo, membership_repo, uow = _usecase(
+        invitation=invitation, store=_store(), member=_member()
+    )
+
+    context = _run(usecase)
+
+    # 원본 키가 아니라 **해시**로 찾는다 — 시크릿 지식이 포트 계약에 안 샌다.
+    assert invitation_repo.find_by_calls == [hash_invite_code(CODE, secret=SECRET)]
+    assert CODE not in invitation_repo.find_by_calls[0]
+    # 소진 시각은 엔티티가 정한 앱 시계 값이다(구 SQL 은 `func.now()` 였다).
+    assert invitation.used_at == NOW
+    assert invitation_repo.updated == [invitation]
+    # 소속 부여는 원자에 맡긴다 — 역할은 **초대가** 정한다.
+    assert membership_repo.calls == [
+        {"member_id": MEMBER_ID, "store_id": STORE_ID, "role": StoreRole.OWNER, "now": NOW}
+    ]
+    # 반환은 방금 읽은 매장·회원 + 방금 만든 소속으로 조립한다 — 재조회로 미루면 회원이
+    # 여러 매장에 활성일 때 "어느 매장에 합류했나"가 흔들린다.
+    assert context.store.id == STORE_ID
+    assert context.member.id == MEMBER_ID
+    assert context.member.email == "member@example.com"
+    assert context.membership.store_id == STORE_ID
+    assert context.membership.store_role == StoreRole.OWNER
+    assert context.membership.status == MembershipStatus.ACTIVE
+    # 소진 표시와 소속 부여가 한 트랜잭션이다.
+    assert uow.entered == 1
+    assert uow.exited_with_exception is None
+
+
+def test_staff_invitation_grants_the_role_the_invitation_carries():
+    invitation = _invitation(invite_role=StoreRole.STAFF)
+    usecase, _repo, membership_repo, _uow = _usecase(
+        invitation=invitation, store=_store(StoreStatus.ONBOARDING), member=_member()
+    )
+
+    context = _run(usecase)
+
+    assert membership_repo.calls[0]["role"] == StoreRole.STAFF
+    assert context.membership.store_role == StoreRole.STAFF
+
+
+def test_unknown_code_is_invalid():
+    usecase, _repo, membership_repo, _uow = _usecase(invitation=None, store=_store(), member=_member())
+
+    with pytest.raises(AppException) as exc_info:
+        _run(usecase)
+
+    assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_INVALID
+    assert membership_repo.calls == []
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({"revoked_at": NOW - timedelta(hours=1)}, AuthErrorCode.AUTH_INVITE_REVOKED),
+        ({"used_at": NOW - timedelta(hours=1)}, AuthErrorCode.AUTH_INVITE_ALREADY_USED),
+        ({"expires_at": NOW}, AuthErrorCode.AUTH_INVITE_EXPIRED),
+    ],
+)
+def test_invitation_state_decides_the_error_code(overrides, expected):
+    """못 쓰는 이유마다 코드가 다르다 — 술어로 걸러 버리면 그 구별이 전부 "없는 초대"가 된다.
+
+    만료 경계(`expires_at == now` 는 만료)도 여기서 함께 재진다 — 그 기준의 정본은
+    `StoreInvitation.is_expired` 다.
+    """
+    invitation = _invitation(**overrides)
+    usecase, _repo, membership_repo, uow = _usecase(invitation=invitation, store=_store(), member=_member())
+
+    with pytest.raises(AppException) as exc_info:
+        _run(usecase)
+
+    assert exc_info.value.error_code == expected
+    assert membership_repo.calls == []
+    assert uow.exited_with_exception is AppException
+
+
+def test_invitation_state_is_decided_before_the_store_and_member_state():
+    """판정 **순서**가 곧 에러 코드 계약이다 — 초대 → 매장 → 회원.
+
+    이 어서션이 usecase 의 `invitation.ensure_usable(now=now)` 한 줄을 잰다. 그 줄을 지워도
+    `update` 안의 `use` 가 같은 코드를 던지므로 대부분의 케이스는 안 바뀌지만, **못 쓰는
+    초대 + 못 쓰는 매장**이 겹치면 답이 바뀐다(폐기된 키인데 "활성 매장이 아닙니다"가 나간다).
+    """
+    usecase, _repo, _membership, _uow = _usecase(
+        invitation=_invitation(revoked_at=NOW - timedelta(hours=1)),
+        store=_store(StoreStatus.ARCHIVED),
+        member=_member(status="suspended"),
+    )
+
+    with pytest.raises(AppException) as exc_info:
+        _run(usecase)
+
+    assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_REVOKED
+
+
+@pytest.mark.parametrize("status", [StoreStatus.INACTIVE, StoreStatus.ARCHIVED])
+def test_store_must_be_connectable(status):
+    usecase, repo, membership_repo, _uow = _usecase(
+        invitation=_invitation(), store=_store(status), member=_member()
+    )
+
+    with pytest.raises(AppException) as exc_info:
+        _run(usecase)
+
+    assert exc_info.value.error_code == AuthErrorCode.AUTH_STORE_NOT_ACTIVE
+    # 매장 게이트가 소진 표시보다 **앞**이다 — 뒤면 못 쓰는 매장에서 키가 타 버린다.
+    assert repo.updated == []
+    assert membership_repo.calls == []
+
+
+@pytest.mark.parametrize(
+    "member",
+    [_member(status="suspended"), _member(withdrawn_at=NOW - timedelta(days=1))],
+    ids=["suspended", "withdrawn"],
+)
+def test_member_must_be_usable(member):
+    usecase, repo, membership_repo, _uow = _usecase(invitation=_invitation(), store=_store(), member=member)
+
+    with pytest.raises(AppException) as exc_info:
+        _run(usecase)
+
+    assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED
+    assert repo.updated == []
+    assert membership_repo.calls == []
+
+
+def test_missing_store_or_member_row_is_invalid_not_500():
+    """FK 가 있어 도달은 사실상 없지만, 구 조인이 한쪽만 비어도 냈던 코드를 유지한다."""
+    usecase, _repo, _membership, _uow = _usecase(invitation=_invitation(), store=None, member=_member())
+    with pytest.raises(AppException) as exc_info:
+        _run(usecase)
+    assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_INVALID
+
+    usecase, _repo, _membership, _uow = _usecase(invitation=_invitation(), store=_store(), member=None)
+    with pytest.raises(AppException) as exc_info:
+        _run(usecase)
+    assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_INVALID

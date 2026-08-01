@@ -3,11 +3,11 @@
 목적: 대시보드에서 들어온 매장 생성 요청을 받아 신규 매장을 등록한다.
 핵심책임:
   - 원시 입력(name·store_type·address)을 `Store` 엔티티로 세우고(팩토리가 식별자·초기
-    상태·지역 규칙을 정한다) 원자 `provision` 으로 저장.
+    상태·지역 규칙을 정한다) 정본 C `create` 로 저장.
   - 생성 사실을 감사(audit) 로그 그룹에 구조화 로그로 남김.
   - 생성된 store_id를 반환.
 주요 협력자:
-  - 포트: StoreRepository.provision (저장 위임 — 구체 DB 어댑터를 모름).
+  - 포트: StoreRepository.create (저장 위임 — 구체 DB 어댑터를 모름).
   - 도메인: Store.register_as_submitted (식별자·`region=""`·초기 상태의 단일 진실원).
 
 전에는 이 경로가 **엔티티를 아예 안 거쳤다** — `create_store(name, store_type, address)`
@@ -38,7 +38,7 @@ class CreateStoreUsecase:
         # ⚠️ 이 시각은 **저장되지 않는다.** `Store.register_as_submitted` 가 요구하는
         # `created_at`/`updated_at` 을 채우지만 저장소는 그 값을 `.values()` 에 안 넣고
         # `server_default now()`(DB 시계)를 받는다 — 규약 §6 판정 (b), 매장 목록 정렬
-        # 키라 두 시계가 섞이면 안 된다. 포트 `provision` docstring 의 ⚠️ 참조.
+        # 키라 두 시계가 섞이면 안 된다. 포트 `create` docstring 의 ⚠️ 참조.
         self.clock = clock
 
     def execute(self, name: str, store_type: str, address: str = "") -> str:
@@ -47,7 +47,7 @@ class CreateStoreUsecase:
         # 건다 — 채널 DTO `CreateStoreRequest.address` 의 기본값이 `""` 라 주소 없는
         # 생성이 오늘의 계약이고, 엄격 팩토리를 태우면 그 요청이 201 → 400 으로
         # 좁아진다. 근거와 켜는 법은 그 팩토리의 docstring(백로그 F-15).
-        store = self.store_repository.provision(
+        store = self.store_repository.create(
             Store.register_as_submitted(
                 name=name,
                 store_type=store_type,

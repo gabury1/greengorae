@@ -7,7 +7,7 @@ WHY `StoreRepository` 에서 떼어냈나: 한 클래스에 엔티티가 둘이�
 충돌해 슬롯화가 성립하지 않는다(03 §선행 조건이 이 분리를 명시한다). 구
 `postgres_store_repository.update_store_temperature_range` 가 매장 저장소에 얹혀
 있었던 근거는 "같은 한 행의 CRUD 가 두 저장소로 갈리면 안 된다" 였는데, 그 근거의
-나머지 두 다리(생성·조회)는 이 판에서 각각 `StoreRepository.provision`(원자성 때문에
+나머지 두 다리(생성·조회)는 이 판에서 각각 `StoreRepository.create`(곁다리 쓰기라
 잔류)과 `StoreQueries.get_settings`(조회 갈래)로 이미 갈렸다.
 
 ──────────────────────────────────────────────────────────────────────────────

@@ -26,7 +26,7 @@ from app.core.adapters.outbound.persistence.orm.base import Base
 # (`TemperatureSchedule.default_c` 등)이 정하고, 이 리터럴과 마이그레이션 DDL 은 그것을
 # **미러링**한다. 방향이 그렇게 정해진 이유는 신규 매장 schedule 을 쓰는 자리가 둘로
 # 갈려 있어서다:
-#   · `postgres_store_repository.provision` — `Store.register_as_submitted()` 가 세운
+#   · `postgres_store_repository.create` — `Store.register_as_submitted()` 가 세운
 #     `StoreSchedule()` 을 `.values(schedule=…)` 로 **직접 쓴다.** 대시보드로 태어나는
 #     매장은 이 값을 받는다(구 `create_store` 는 `.values()` 에 안 넣어 아래
 #     server_default 를 받았다 — 2026-08-01 에 바뀌었다).
@@ -66,7 +66,7 @@ class StoreRow(Base):
     # `none_as_null=True` — 파이썬 `None` 을 JSONB `null` 리터럴이 아니라 **SQL NULL** 로
     # 내보낸다. 이 칸을 `.values()` 에 적는 슬롯이 생기면서 필요해졌다: 구 `create_store` 는
     # 이 컬럼을 아예 안 적었고 구 `save_store_schedule` 은 `schedule` 만 SET 했는데,
-    # 정본 U(`update`)와 원자 `provision` 은 통짜/전 컬럼 래칫에 걸려 **반드시** 적는다.
+    # 정본 U(`update`)와 정본 C(`create`)는 통짜/전 컬럼 래칫에 걸려 **반드시** 적는다.
     # 기본값 그대로 두면 `None` 이 `'null'::jsonb` 로 나가 `where business_hours is null`
     # 이 그 행을 못 세고, 포트 계약(`ports/contracts/store.py` — "None 은 영업시간 미설정")
     # 이 SQL 층에서만 조용히 깨진다. NULL 표현 선언의 정본은

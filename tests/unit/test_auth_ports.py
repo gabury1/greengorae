@@ -219,10 +219,18 @@ class FakeMemberRepository:
 
 
 class FakeStoreInvitationRepository:
-    """`StoreInvitationRepository` 의 구조적 구현 — 2026-08-02 정본 슬롯(C·R 둘·U).
+    """`StoreInvitationRepository` 의 구조적 구현 — 정본 4슬롯(C/R/R/U)이다.
 
-    구 원자(`issue`·`revoke`·`redeem`)가 걷힌 자리다(fc67b84 포트 커밋). 이 더블은 포트가
-    무엇을 요구하는지만 고정한다 — 조립(열린 초대 폐기 후 발급 등)은 서비스가 진다.
+    2026-08-02 전환 전에는 원자 셋(`issue`·`revoke`·`redeem`)이었다. 그 셋이 하던 조율은
+    usecase 로 올라갔고(그쪽이 `UnitOfWork` 로 묶는다), 여기 남은 것은 저장 계약뿐이다.
+    이 더블은 포트가 무엇을 요구하는지(시그니처)만 고정한다 — 조립(열린 초대 폐기 후
+    발급 등)은 서비스·usecase 가 진다.
+
+    ⚠️ **행동을 재는 대역은 여기가 아니다.** `update` 가 여기서 `NotImplementedError` 인
+    것은 이 테스트가 Protocol 만족만 재기 때문이고, 콜백을 **실제로 먹이는** 대역은
+    `tests/unit/test_redeem_store_invitation_usecase.py` 에 있다. 그쪽에서 인자만 리스트에
+    담아 두면 엔티티의 전이 가드(`revoke` 의 멱등, `use` 의 `ensure_usable`)가 한 번도 안
+    돌아 "대역이 검사기의 사정거리를 줄이는" 자리가 된다(이 레포에서 실제로 두 번 났다).
     """
 
     def create(self, invitation: StoreInvitation) -> StoreInvitation:
@@ -241,7 +249,11 @@ class FakeStoreInvitationRepository:
     ) -> list[StoreInvitation]:
         return []
 
-    def update(self, invitation_id: UUID, mutate) -> StoreInvitation:
+    def update(
+        self,
+        invitation_id: UUID,
+        mutate: Callable[[StoreInvitation], None],
+    ) -> StoreInvitation:
         raise NotImplementedError
 
 

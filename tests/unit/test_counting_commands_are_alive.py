@@ -145,11 +145,11 @@ _MEASURED_SUMMARIES: dict[tuple[str, str], str] = {
         "app/core/ports/repositories/store_repository.py",
         "**`find_by` 는 안 연다 — 걸 자연키가 없다.** 실 DB 인덱스가 `pk_stores (id)` 하나뿐이다",
     ): (
-        "위 `store_exists` 명령의 출력 요약이 아니다 — 그 grep 은 존재 판정 **호출부**를 "
-        "세고, 이 줄은 `stores` 의 **인덱스**를 말한다. 근거도 grep 이 아니라 그 다음 줄이 "
-        "밝히는 `pg_indexes` 실측이다(psql 은 `_COUNTING_PROGRAMS` 밖이라 이 래칫이 "
-        "그 명령을 돌려 주지 않는다 — 그래서 사람이 서명한다). 2026-08-02 재측정: "
-        "`select indexname from pg_indexes where tablename = 'stores'` → pk_stores 한 줄."
+        "위 `store_exists` 명령의 출력 요약이 아니다 — 그 명령은 '존재 판정을 어디서 하나'를 "
+        "뽑고, 이 줄은 **다른 것을 잰 결과**다: `stores` 위의 인덱스. 그래서 명령도 다르고 "
+        "(`psql -c \"select indexname from pg_indexes where tablename='stores'\"`) 이 래칫이 "
+        "돌리는 프로그램 목록(`_COUNTING_PROGRAMS`) 밖이라 인용 명령으로 적을 수도 없다. "
+        "2026-08-02 재측정: tempio_p2 에서 `pk_stores` 한 줄만 나온다."
     ),
 }
 
@@ -381,6 +381,9 @@ _COMMAND_CENSUS: dict[str, int] = {
     # 2026-08-02 `claim_slot` 이 UoW 로 안 접히는 근거 — 허브 저장소의 어느 슬롯이
     # `write_tx`(합류)이고 어느 슬롯이 `session_factory()`(비합류)인지 다시 잰다.
     "app/core/adapters/outbound/persistence/postgres_node_repository.py": 1,
+    # 2026-08-02 StoreInvitation 정본화가 들여왔다. 정본 U 가 부분 UPDATE 를 통짜로 바꾸는
+    # 자리라 "그 사이 남이 되감을 값이 있나" 를 다시 잴 수 있게 적었다.
+    "app/core/adapters/outbound/persistence/postgres_store_invitation_repository.py": 1,
     "app/core/adapters/outbound/persistence/row_converters.py": 1,
     # 2026-08-01 UnitOfWork 포트 신설로 들어온 셋. 셋 다 `_ambient_session` 을 세는
     # 같은 명령이다 — 그 변수를 세우고 지우는 자리가 하나임을 다시 잴 수 있게 적었다.

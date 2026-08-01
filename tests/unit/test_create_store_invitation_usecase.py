@@ -1,15 +1,25 @@
 """연결 키 발급·폐기 유스케이스 단위 테스트.
 
-2026-08-01 전환으로 **해싱이 유스케이스로 왔다.** 원자 `issue(invitation: StoreInvitation)`
-가 엔티티를 받게 되면서 `code_hash` 는 엔티티가 들고 오는 값이 됐고, 원본 키를 만드는 자리가
-여기라 대조 형태로 옮기는 자리도 여기다. 그래서 이 테스트는 "평문 키를 그대로 넘겼나" 대신
-**"반환한 평문 키가 저장된 해시와 실제로 짝인가"** 를 잰다 — 그 짝이 깨지면 발급한 키로
-합류가 안 되는데, 예외도 로그도 없이 AUTH_INVITE_INVALID 만 나온다.
+**2026-08-02 전환으로 조율이 여기로 왔다.** 전에는 원자 `StoreInvitationRepository.issue`
+가 "매장 상태 판정 + 쿨다운 + 선행 폐기 + INSERT" 를, `revoke` 가 "매장 존재 판정 + 조건부
+UPDATE" 를 어댑터 SQL 로 지고 있었다. 이제 usecase 가 `UnitOfWork` 로 묶고, 판정은 도메인이
+진다. 그래서 이 파일이 재는 것이 늘었다:
+
+  · 발급 — 해시 짝 · 매장 상태 게이트 · **선행 열린 초대 폐기가 create 보다 먼저** ·
+    만료 여부와 무관하게 걷는다는 것(부분 UNIQUE 슬롯을 비워야 하므로) · UoW 로 묶인다는 것.
+  · 폐기 — 매장 부재 404 · **만료된 열린 초대는 안 센다** · `revoked_count` 가 무엇을 세는가.
+
+⚠️ 대역 `FakeStoreInvitationRepository.update` 는 **콜백을 엔티티에 실제로 먹인다.** 인자만
+담아 두면 `StoreInvitation.revoke` 의 멱등 가드가 여기서 한 번도 안 돌아, 그 가드를 지워도
+이 파일이 초록이 된다(이 레포에서 실제로 두 번 난 사고의 모양).
 """
 
 from datetime import datetime, timedelta, timezone
-from uuid import UUID
+from uuid import UUID, uuid4
 
+import pytest
+
+from app.common.error import AppException, MemberErrorCode, StoreErrorCode
 from app.core.application.membership.create_store_invitation_usecase import (
     _CONNECTION_KEY_ALPHABET,
     CreateStoreInvitationUsecase,
@@ -17,7 +27,12 @@ from app.core.application.membership.create_store_invitation_usecase import (
 from app.core.application.membership.revoke_store_invitation_usecase import (
     RevokeStoreInvitationUsecase,
 )
+from app.core.domain.models.member.enums.store_role import StoreRole
+from app.core.domain.models.member.store_invitation import StoreInvitation
+from app.core.domain.models.store.enums.store_status import StoreStatus
+from app.core.domain.models.store.store import Store
 from app.core.domain.services.member.invite_code import hash_invite_code
+from app.core.ports.repositories.store_scope import UNSET
 
 STORE_ID = UUID("22222222-2222-7222-8222-222222222222")
 MEMBER_ID = "33333333-3333-7333-8333-333333333333"
@@ -29,27 +44,143 @@ def clock() -> datetime:
     return NOW
 
 
-class FakeStoreInvitationRepository:
+def _store(status: StoreStatus = StoreStatus.ONBOARDING) -> Store:
+    store = Store.register_as_submitted(
+        name="카페 서늘",
+        store_type="CAFE",
+        address="서울시 강남구",
+        now=NOW,
+    )
+    store.status = status
+    return store
+
+
+def _open_invitation(*, expires_at: datetime, role: StoreRole = StoreRole.OWNER) -> StoreInvitation:
+    return StoreInvitation(
+        id=uuid4(),
+        store_id=STORE_ID,
+        code_hash="old-hash",
+        invite_role=role,
+        expires_at=expires_at,
+        created_at=NOW - timedelta(days=1),
+    )
+
+
+class FakeUnitOfWork:
+    """`UnitOfWork` 대역 — 블록이 실제로 열렸다 닫혔는지, 예외로 나갔는지를 기록한다.
+
+    포트가 커밋을 노출하지 않으므로(정상 종료 = 커밋) 여기서도 안 만든다. 대신 **블록 안에서
+    무엇이 일어났는지**를 잴 수 있게 진입/종료 시점의 호출 로그 길이를 남긴다.
+    """
+
     def __init__(self):
-        self.issued = []
-        self.revoked = []
+        self.entered = 0
+        self.exited_with_exception = None
+        self.open = False
 
-    def issue(self, invitation):
-        self.issued.append(invitation)
+    def __enter__(self):
+        assert not self.open, "UnitOfWork 중첩 — 구현체는 RuntimeError 를 던진다"
+        self.open = True
+        self.entered += 1
+        return self
 
-    def revoke(self, *, store_id, invite_role):
-        self.revoked.append({"store_id": store_id, "invite_role": invite_role})
-        return 1
+    def __exit__(self, exc_type, exc, tb):
+        self.open = False
+        self.exited_with_exception = exc_type
+        return None
 
 
-def _usecase(repo):
-    return CreateStoreInvitationUsecase(repo, invite_code_hash_secret=SECRET, clock=clock)
+class FakeStoreRepository:
+    def __init__(self, store: Store | None):
+        self._store = store
+        self.find_calls: list[UUID] = []
+
+    def find(self, store_id):
+        self.find_calls.append(store_id)
+        return self._store
+
+
+class FakeStoreQueries:
+    def __init__(self, *, store_exists: bool = True):
+        self._exists = store_exists
+        self.exists_calls: list[UUID] = []
+
+    def exists(self, store_id) -> bool:
+        self.exists_calls.append(store_id)
+        return self._exists
+
+
+class FakeStoreInvitationRepository:
+    """정본 4슬롯 대역. `update` 는 **엔티티에 콜백을 실제로 먹인다.**"""
+
+    def __init__(self, uow: FakeUnitOfWork, open_ones: list[StoreInvitation] | None = None):
+        self._uow = uow
+        self._open_ones = open_ones or []
+        self.created: list[StoreInvitation] = []
+        self.find_all_calls: list[dict] = []
+        self.updated: list[StoreInvitation] = []
+        # 슬롯이 UoW 블록 안에서 불렸는지 — 조율이 트랜잭션 밖으로 새면 여기가 False 가 된다.
+        self.calls_inside_uow: list[str] = []
+        self.create_error: Exception | None = None
+
+    def find_all(self, *, store_id, invite_role=UNSET, used_at=UNSET, revoked_at=UNSET):
+        self.calls_inside_uow.append(f"find_all(open={used_at is None and revoked_at is None})")
+        self.find_all_calls.append(
+            {
+                "store_id": store_id,
+                "invite_role": invite_role,
+                "used_at": used_at,
+                "revoked_at": revoked_at,
+                "inside_uow": self._uow.open,
+            }
+        )
+        return list(self._open_ones)
+
+    def update(self, invitation_id, mutate):
+        self.calls_inside_uow.append("update")
+        target = next(one for one in self._open_ones if one.id == invitation_id)
+        # 대역이 콜백을 **실제로** 먹인다 — 엔티티의 전이 가드가 여기서 돌아야 한다.
+        mutate(target)
+        self.updated.append(target)
+        return target
+
+    def create(self, invitation):
+        self.calls_inside_uow.append("create")
+        if self.create_error is not None:
+            raise self.create_error
+        self.created.append(invitation)
+        return invitation
+
+
+def _usecase(repo, store_repo, uow):
+    return CreateStoreInvitationUsecase(
+        repo,
+        store_repo,
+        uow,
+        invite_code_hash_secret=SECRET,
+        clock=clock,
+    )
+
+
+# "인자를 안 줬다" 와 "매장이 없다(None)" 를 구별하는 센티널 — `None` 을 기본값으로 쓰면
+# 매장 부재 케이스를 아예 못 쓴다(3어휘 규약이 포트에서 막는 것과 같은 혼동이다).
+_DEFAULT_STORE = object()
+
+
+def _issue_usecase(*, store=_DEFAULT_STORE, open_ones=None):
+    uow = FakeUnitOfWork()
+    repo = FakeStoreInvitationRepository(uow, open_ones)
+    store_repo = FakeStoreRepository(_store() if store is _DEFAULT_STORE else store)
+    return _usecase(repo, store_repo, uow), repo, store_repo, uow
+
+
+# ── 발급 ─────────────────────────────────────────────────────────────────────
 
 
 def test_execute_generates_typeable_key_and_stores_its_hash():
-    repo = FakeStoreInvitationRepository()
+    usecase, repo, _store_repo, uow = _issue_usecase()
 
-    result = _usecase(repo).execute(STORE_ID, MEMBER_ID)
+    result = usecase.execute(STORE_ID, MEMBER_ID)
 
     # 반환 키: 8자, 헷갈리는 문자 없는 대문자/숫자만
     assert len(result.connection_key) == 8
@@ -60,7 +191,7 @@ def test_execute_generates_typeable_key_and_stores_its_hash():
     assert result.expires_at == NOW + timedelta(days=7)
 
     # 저장소에는 **엔티티**가 간다. 평문 키는 어디에도 안 실리고 해시만 남는다.
-    invitation = repo.issued[0]
+    invitation = repo.created[0]
     assert invitation.store_id == STORE_ID
     assert invitation.created_by_member_id == UUID(MEMBER_ID)
     assert invitation.invite_role == "owner"
@@ -69,39 +200,155 @@ def test_execute_generates_typeable_key_and_stores_its_hash():
     assert invitation.code_hash == hash_invite_code(result.connection_key, secret=SECRET)
     assert result.connection_key not in invitation.code_hash
     # 엔티티는 앱 시계로 `created_at` 을 채워 온다. **어댑터가 그 값을 안 쓴다**는 것이 계약이고
-    # (30초 쿨다운이 DB 시계와 비교한다), 그 사실은 `_ATOMIC_CREATE_SLOTS` 래칫이 잰다.
+    # (30초 쿨다운이 DB 시계와 비교한다), 그 사실은 `_CANON_CRUD_ADAPTERS` 여섯째 칸이 잰다.
     assert invitation.created_at == NOW
+    # 조율이 한 트랜잭션 안이다 — 블록 밖에서 저장소를 부르면 선행 폐기와 발급이 갈린다.
+    assert uow.entered == 1
+    assert uow.exited_with_exception is None
 
 
 def test_execute_allows_null_created_by_member():
-    repo = FakeStoreInvitationRepository()
+    usecase, repo, _store_repo, _uow = _issue_usecase()
 
-    _usecase(repo).execute(STORE_ID, None)
+    usecase.execute(STORE_ID, None)
 
-    assert repo.issued[0].created_by_member_id is None
+    assert repo.created[0].created_by_member_id is None
 
 
 def test_execute_generates_unique_keys_per_call():
-    repo = FakeStoreInvitationRepository()
-    usecase = _usecase(repo)
+    usecase, repo, _store_repo, _uow = _issue_usecase()
 
     keys = {usecase.execute(STORE_ID, MEMBER_ID).connection_key for _ in range(20)}
 
     assert len(keys) == 20
     # 키가 다르면 해시도 달라야 한다 — 같은 시크릿으로 같은 값이 나오면 대조가 무의미해진다.
-    assert len({invitation.code_hash for invitation in repo.issued}) == 20
+    assert len({invitation.code_hash for invitation in repo.created}) == 20
+
+
+def test_execute_revokes_the_open_invitation_before_creating_the_new_one():
+    """재발급은 **자리를 먼저 비운다** — 부분 UNIQUE 가 (매장, 역할)당 열린 초대를 하나로 막는다."""
+    open_one = _open_invitation(expires_at=NOW + timedelta(days=1))
+    usecase, repo, _store_repo, _uow = _issue_usecase(open_ones=[open_one])
+
+    usecase.execute(STORE_ID, MEMBER_ID)
+
+    # 순서가 계약이다 — create 가 먼저면 INSERT 가 부분 UNIQUE 에 걸린다.
+    assert repo.calls_inside_uow == ["find_all(open=True)", "update", "create"]
+    # 폐기 시각은 **엔티티가** 정한 앱 시계 값이다(구 SQL 은 `func.now()` 였다).
+    assert open_one.revoked_at == NOW
+    # 열림 필터가 부분 UNIQUE 의 WHERE 절과 같은 술어여야 한다.
+    assert repo.find_all_calls[0]["used_at"] is None
+    assert repo.find_all_calls[0]["revoked_at"] is None
+    assert repo.find_all_calls[0]["invite_role"] == StoreRole.OWNER
+    assert repo.find_all_calls[0]["inside_uow"] is True
+
+
+def test_execute_also_revokes_an_expired_open_invitation():
+    """만료된 열린 행도 걷는다 — 그 행이 부분 UNIQUE 슬롯을 계속 차지하기 때문이다.
+
+    폐기 경로(`RevokeStoreInvitationUsecase`)는 반대로 만료된 것을 안 센다. 그 비대칭이
+    전 판본에서는 SQL 두 문장에 흩어져 있었고, 지금은 호출부의 `is_expired` 한 줄이다.
+    """
+    expired_open = _open_invitation(expires_at=NOW - timedelta(seconds=1))
+    usecase, repo, _store_repo, _uow = _issue_usecase(open_ones=[expired_open])
+
+    usecase.execute(STORE_ID, MEMBER_ID)
+
+    assert expired_open.revoked_at == NOW
+    assert repo.created
+
+
+@pytest.mark.parametrize("status", [StoreStatus.INACTIVE, StoreStatus.ARCHIVED])
+def test_execute_rejects_a_store_that_cannot_be_connected(status):
+    """소비 게이트에서 영원히 거부될 죽은 키를 발급하지 않는다."""
+    usecase, repo, _store_repo, uow = _issue_usecase(store=_store(status))
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute(STORE_ID, MEMBER_ID)
+
+    assert exc_info.value.error_code == MemberErrorCode.STORE_NOT_CONNECTABLE
+    assert repo.created == []
+    # 게이트가 **제일 앞**이다 — 통과 못 하면 폐기 UPDATE 조차 발행되지 않는다.
+    assert repo.calls_inside_uow == []
+    assert uow.exited_with_exception is AppException
+
+
+def test_execute_rejects_a_missing_store_with_404():
+    usecase, repo, _store_repo, _uow = _issue_usecase(store=None)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute(STORE_ID, MEMBER_ID)
+
+    assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
+    assert repo.created == []
+
+
+def test_execute_lets_the_rate_limit_out_of_the_unit_of_work():
+    """쿨다운 429 는 `create` 안(어댑터·DB 시계)에서 나온다 — 그때 선행 폐기는 롤백된다."""
+    open_one = _open_invitation(expires_at=NOW + timedelta(days=1))
+    usecase, repo, _store_repo, uow = _issue_usecase(open_ones=[open_one])
+    repo.create_error = AppException(MemberErrorCode.INVITATION_RATE_LIMITED)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute(STORE_ID, MEMBER_ID)
+
+    assert exc_info.value.error_code == MemberErrorCode.INVITATION_RATE_LIMITED
+    # 예외가 블록을 빠져나간다 = 구현체가 롤백한다. 폐기가 커밋된 채 남지 않는다.
+    assert uow.exited_with_exception is AppException
+
+
+# ── 폐기 ─────────────────────────────────────────────────────────────────────
+
+
+def _revoke_usecase(*, open_ones=None, store_exists: bool = True):
+    uow = FakeUnitOfWork()
+    repo = FakeStoreInvitationRepository(uow, open_ones)
+    queries = FakeStoreQueries(store_exists=store_exists)
+    usecase = RevokeStoreInvitationUsecase(repo, queries, uow, clock=clock)
+    return usecase, repo, queries, uow
 
 
 def test_revoke_execute_revokes_owner_key():
-    repo = FakeStoreInvitationRepository()
-    usecase = RevokeStoreInvitationUsecase(repo)
+    open_one = _open_invitation(expires_at=NOW + timedelta(days=1))
+    usecase, repo, queries, uow = _revoke_usecase(open_ones=[open_one])
 
     result = usecase.execute(STORE_ID)
 
     assert result.store_id == STORE_ID
     assert result.invite_role == "owner"
     assert result.revoked_count == 1
-    assert repo.revoked[0] == {
-        "store_id": STORE_ID,
-        "invite_role": "owner",
-    }
+    # 폐기 시각은 엔티티가 정한 앱 시계 값이다.
+    assert open_one.revoked_at == NOW
+    assert queries.exists_calls == [STORE_ID]
+    assert repo.find_all_calls[0]["invite_role"] == StoreRole.OWNER
+    assert uow.entered == 1
+
+
+def test_revoke_execute_does_not_count_an_expired_open_invitation():
+    """폐기는 만료된 것을 세지 않는다 — 그 판정은 `StoreInvitation.is_expired` 것이다."""
+    expired_open = _open_invitation(expires_at=NOW - timedelta(seconds=1))
+    usecase, repo, _queries, _uow = _revoke_usecase(open_ones=[expired_open])
+
+    result = usecase.execute(STORE_ID)
+
+    assert result.revoked_count == 0
+    assert expired_open.revoked_at is None
+    assert repo.updated == []
+
+
+def test_revoke_execute_counts_zero_when_nothing_is_open():
+    usecase, _repo, _queries, _uow = _revoke_usecase(open_ones=[])
+
+    assert usecase.execute(STORE_ID).revoked_count == 0
+
+
+def test_revoke_execute_raises_404_for_an_unknown_store():
+    """구 원자가 매장 행을 잠그고 내던 404 — 빼면 없는 매장에 대한 DELETE 가 200 이 된다."""
+    usecase, repo, _queries, uow = _revoke_usecase(store_exists=False)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute(STORE_ID)
+
+    assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
+    assert repo.calls_inside_uow == []
+    assert uow.exited_with_exception is AppException

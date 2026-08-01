@@ -45,6 +45,7 @@ from app.core.domain.models.device.node import Node
 from app.core.domain.models.feedback.comfort_feedback import ComfortFeedback
 from app.core.domain.models.member.member import Member
 from app.core.domain.models.member.membership import Membership
+from app.core.domain.models.member.store_invitation import StoreInvitation
 from app.core.domain.models.ops.work_order import WorkOrder
 from app.core.domain.models.telemetry.sensor_reading import SensorReading
 from app.core.domain.models.store.store import Store
@@ -470,27 +471,47 @@ _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str
         frozenset(),
     ),
     ("postgres_node_repository", NodeRow.__table__, Node, frozenset({"update"}), frozenset(), frozenset()),
-    # Store 는 C 를 안 연다 — 매장이 생기는 **운영** 경로가 원자 `provision` 이고
-    # (stores INSERT 와 기본 control_policies INSERT 가 한 트랜잭션이라 정본 C 로 접히지
-    # 않는다), 그 `.values()` 는 아래 `_ATOMIC_CREATE_SLOTS` 가 잰다 — 여기
-    # `frozenset({"update"})` 는 "C 는 아무도 안 본다"가 아니다.
+    # 2026-08-02: 구 원자 `provision` 이 `create` 로 개명되면서 C 대조의 사정거리 **안**으로
+    # 들어왔다(전에는 이름이 달라 `_ATOMIC_CREATE_SLOTS` 가 대신 쟀다 — 그 줄은 여기로
+    # 흡수됐다. 같은 대조를 두 곳에서 하지 않는다). 슬롯이 두 테이블을 쓰는 것은 그대로고,
+    # 두 번째 INSERT(기본 control_policies)는 여전히 `_insert_default_control_policy` 로
+    # 떼어져 `_ATOMIC_CREATE_SLOTS` 가 잰다 — `.values()` 대조가 "한 메서드 안의 유일한
+    # `.values()`" 를 전제하기 때문이다.
     # ⚠️ 운영 밖의 `stores` INSERT 는 이 래칫이 **안 본다**(범주와 세는 명령은
     # `domain/models/store/store.py` 의 `register_as_submitted` docstring):
     #   dev 전용 `dev_seed.ensure_dev_membership_context` 의 `pg_insert(StoreRow)` ·
     #   비-Python `scripts/seed-live.sh`. 둘 다 엔티티를 안 거치므로 컬럼↔필드 1:1 대조
     #   대상도 아니다. `stores` 에 `server_default` 없는 NOT NULL 컬럼을 더하면
-    #   `provision` 만 고쳐서는 그 두 경로가 실 DB 에서 터진다 — 그 자리를 건드리는
+    #   `create` 만 고쳐서는 그 두 경로가 실 DB 에서 터진다 — 그 자리를 건드리는
     #   `test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context` 는
     #   `FakeSession` 이라 DB 에 안 닿아 초록이다. 같은 유보를 아래 Member·Membership
     #   행도 적는다(합류 때 Store 행만 안 적고 있었다).
-    # 여섯째 칸은 C 를 안 여니 비어 있다.
     (
         "postgres_store_repository",
         StoreRow.__table__,
         Store,
-        frozenset({"update"}),
+        frozenset({"create", "update"}),
         frozenset(),
+        # `created_at`/`updated_at` — `server_default now()`(DB 시계). clock 규약 §6
+        # 판정 (b): `postgres_store_queries.list_store_summaries` 가
+        # `order_by(stores.created_at desc)` 로 정렬한다. `Store.register_as_submitted`
+        # 가 두 값을 세우지만 이 슬롯은 **저장을 지시하지 않는다** — 그 비대칭을 재는
+        # 것이 이 칸이다.
+        frozenset({"created_at", "updated_at"}),
+    ),
+    # 2026-08-02: 초대 저장소가 정본 C/U 를 열면서 들어왔다(구 원자 `issue`·`revoke`·`redeem`).
+    # U 의 통짜 UPDATE 가 컬럼↔필드 1:1 을 전제하므로 그 대조가 여기서 처음 걸린다.
+    # `find_by(code_hash=)` 도 이 등록부를 통해 `uq_store_invitations_code_hash` 와 맞대진다.
+    (
+        "postgres_store_invitation_repository",
+        StoreInvitationRow.__table__,
+        StoreInvitation,
+        frozenset({"create", "update"}),
         frozenset(),
+        # `created_at` — DB 시계 유지. 30초 재발급 쿨다운이 `created_at > now() - 30s` 로
+        # **DB 시계끼리** 비교한다(clock 규약 §6). `StoreInvitation.issue()` 가 앱 시계 값을
+        # 채워 오지만 이 슬롯은 저장을 지시하지 않는다.
+        frozenset({"created_at"}),
     ),
     (
         "postgres_work_order_repository",
@@ -1075,11 +1096,10 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
     return violations, seen
 
 
-# `find_by` 슬롯 재고 — 아래 두 상수가 그 수를 못박는다.
-#
-#   정의  postgres_hub_repository.find_by(*, mac_address)
-#         postgres_node_repository.find_by(*, mac_address)   ← 2026-07-31 Node 전환
-#   호출  hub_service.register / device_registration_service.upsert_node
+# 이 레포의 `find_by` 슬롯 재고 — 아래 두 상수가 그 수를 못박는다. 어느 파일이 점유자인지는
+# 이 주석이 아니라 스캐너가 안다(주석 명부는 낡아도 아무도 안 잡는다). 세는 명령(레포 루트에서):
+#     grep -rn "def find_by" app/ --include=*.py     # 정의 — 스캐너는 persistence/(orm 제외)만 본다
+#     grep -rn "find_by(" app/ --include=*.py        # 호출 — 스캐너는 AST 라 docstring 언급을 안 센다
 #
 # **이 수를 올리는 행위가 "유니크 근거를 확인했다"는 서명이다.** 근거:
 # `uq_hubs_mac_address` · `uq_nodes_mac_address` 는 둘 다 `postgresql_where` 가 없는
@@ -1090,6 +1110,13 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
 # `status in ('ONLINE','PROVISIONING')` 밖 행이 여럿이라 후보가 아니고, 그래서 구
 # `find_node_by_aircon_and_type` 은 슬롯이 아니라 원자 `claim_slot` 안으로 들어갔다.
 #
+# **2026-08-02 로 초대가 들어왔다** — `postgres_store_invitation_repository.find_by(*, code_hash)`
+# 와 그 호출부(`RedeemStoreInvitationUsecase.execute`). 근거: `uq_store_invitations_code_hash`
+# 는 `postgresql_where` 가 없는 **전면 유니크**이고 `code_hash` 컬럼도 NOT NULL 이다
+# (orm/invitation.py). 같은 테이블의 `uq_store_invitations_open_per_store_role` 은 부분
+# 유니크라 아래 `_CONDITIONAL_UNIQUE_INDEXES` 에 있고 후보가 아니다 — 그래서 "열린 초대
+# 찾기" 는 `find_by` 가 아니라 `find_all` 의 필터 조합이 진다.
+#
 # ⚠️ 노드 쪽 정의는 **호출부가 아직 0이다**(그래서 호출 수는 2 그대로다). mac 이 이
 # 테이블의 유일한 자연키이고 `announce` 의 충돌 대상(`index_elements=[mac_address]`)이
 # 바로 그 키라 슬롯을 열었다 — 근거는 위 문단이 그 서명이다.
@@ -1099,19 +1126,17 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
 #
 # 이 상수가 없으면 스캐너가 깨져 아무것도 못 찾게 된 날에도 위반 0으로 초록이 나온다
 # (검사 대상 0을 통과로 위장하지 않기 위한 장치).
-# 2026-08-02 Membership 합류로 정의 1 · 호출부 2 가 늘었다.
-#
-#   정의  postgres_membership_repository.find_by(*, member_id, store_id)
-#   호출  membership_grants.grant / membership_grants.promote_to_owner
-#
+# **2026-08-02 로 Membership 도 들어왔다** — 정의 1 · 호출부 2 가 늘었다
+# (`postgres_membership_repository.find_by(*, member_id, store_id)` 와 그 호출부
+# `membership_grants.grant` · `membership_grants.promote_to_owner`).
 # 근거(그 수를 올리는 행위가 이 서명이다): `uq_memberships_member_id_store_id` 는
 # `postgresql_where` 가 없는 **전면 UNIQUE CONSTRAINT** 이고 `member_id`·`store_id` 둘 다
 # NOT NULL 이다(orm/member.py `MembershipRow.__table_args__`, 실 DB `\d memberships` 로도
 # 재확인). 그래서 `where member_id = :m and store_id = :s` 가 최대 1행을 보장하고
 # `| None` 이 참이 된다. 조건부 유니크였다면 아래 `_CONDITIONAL_UNIQUE_INDEXES` 에 올라
 # 후보에서 빠졌을 것이다 — `memberships` 에는 조건부 유니크가 없다(그 목록이 증명한다).
-_EXPECTED_FIND_BY_DEFS = 3
-_EXPECTED_FIND_BY_CALLS = 4
+_EXPECTED_FIND_BY_DEFS = 4
+_EXPECTED_FIND_BY_CALLS = 5
 
 
 def test_find_by_slot_keys_match_a_full_unique_constraint() -> None:
@@ -1261,35 +1286,44 @@ def test_conditional_unique_constraints_are_not_find_by_candidates() -> None:
 _FIND_ALL = "find_all"
 _SCOPE_PARAM = "store_id"
 
-# 매장에 **안 매달린** 엔티티의 `find_all` — 경계 인자가 `store_id` 가 아니다.
+# ⚠️ 매장에 **안 매달린** 엔티티의 `find_all` — 여기서는 위 ② 가 **뒤집힌다.**
 #
-# 위 ② 는 "모든 `find_all` 이 매장 경계를 받는다"를 전제하는데, 설계문서 규칙 4 가 그
-# 전제를 깨는 부류를 이미 이름으로 열거해 뒀다(Store·Member·Membership·RefreshToken·
-# WorkOrder — 매장 자신이거나 매장에 안 매달린다). 그 자리에 죽은 `store_id` 를 두면
-# *이 엔티티에 매장 경계가 있다*는 거짓 신호가 되므로, **검사기가 예외를 알아야 한다.**
+# 위 ②("경계 `store_id` 는 반드시 있고 기본값은 없다")는 *모든* `find_all` 이 매장에
+# 매달린다는 전제 위에 서 있는데, 03 설계문서 규칙 4 가 그 전제를 깨는 부류를 이미 이름으로
+# 열거해 뒀다(Store·Member·Membership·RefreshToken·WorkOrder — 매장 자신이거나 매장에 안
+# 매달린다). 그중 `find_all` 을 연 것이 여기 있다.
 # (`store_repository.py` 의 `find_all` docstring 이 "구현 전환 때 고쳐야 한다"고 적어 둔
-#  자리이고, 2026-08-02 RefreshToken 전환이 두 번째 점유자를 만들면서 그때가 왔다.)
+#  자리이고, 2026-08-02 Store·RefreshToken 전환이 점유자를 만들면서 그때가 왔다.)
 #
-# **끄는 스위치가 아니다.** 값이 그 슬롯의 **진짜 경계 인자 이름**이고, ② 검사(경계는
-# 기본값 없음)는 그 이름에 그대로 걸린다. 경계가 아예 없는 전역 목록만 `None` 이다 —
-# 그 등록은 "이 목록은 fail-open 이 아니라 원래 전역이다"라는 서명이다.
+# 그래서 이 파일들에서는 검사가 두 방향으로 간다:
+#   · `store_id` 가 **있으면** 빨개진다. 죽은 경계 인자를 "계약 통일" 로 두면 *이 엔티티에
+#     매장 경계가 있다* 는 거짓 신호가 되고, 다음 사람이 그 인자에 값을 채워 넣으려다 없는
+#     컬럼을 찾는다.
+#   · **끄는 스위치가 아니다.** 값이 그 슬롯의 **진짜 경계 인자 이름**이고, ② 검사(경계는
+#     반드시 있고 기본값이 없다)는 그 이름에 그대로 걸린다. 경계가 아예 없는 전역 목록만
+#     `None` 이다 — 그 등록은 "이 목록은 fail-open 이 아니라 원래 전역이다"라는 서명이다.
+#
+# 키는 **모듈의 레포 상대경로**다(파일 하나 = 저장소 하나 · 포트 하나). 여기 한 줄을 더하는
+# 행위가 "이 엔티티가 매장에 안 매달린다는 것을 03 규칙 4 로 확인했다"는 서명이다.
 # ⚠️ 좁게 유지하라. 여기 파일을 더하는 것은 "이 테이블에 매장 컬럼이 없다"는 주장이고,
 #    틀리면 매장 경계 없는 목록 조회가 조용히 열린다.
+# ⚠️ 아무 파일이나 적어 ② 를 끄는 것을 막기 위해, 아래 `test_find_all_slot_inventory_is_registered`
+#    가 **등록된 파일이 실제로 `find_all` 을 정의하는지**까지 함께 잰다 — 낡은 등록은 그
+#    자리에서 빨개진다.
 _STORE_UNBOUND_FIND_ALL: dict[str, str | None] = {
-    # 매장 자신 — 목록이 전역이다(관리자 매장 목록). 경계 인자가 없다.
+    # 매장 자신은 매장 경계에 안 매달린다(포트 docstring 의 ⚠️) — 목록이 전역이다
+    # (관리자 매장 목록). 경계 인자가 없다.
     "app/core/ports/repositories/store_repository.py": None,
+    "app/core/adapters/outbound/persistence/postgres_store_repository.py": None,
     # `refresh_tokens` 에 매장 컬럼이 없다(실측 2026-08-02: `\d refresh_tokens` 의 컬럼은
     # id·member_id·expires_at·revoked_at·created_at). 경계는 회원이다.
     "app/core/ports/repositories/auth_repository.py": "member_id",
     "app/core/adapters/outbound/persistence/postgres_auth_repository.py": "member_id",
 }
 
-# 오늘 `app/` 안의 `find_all` 정의 재고 — **4개**.
-#
-#   포트    ports/repositories/hub_repository.py   (store_id: UUID | None | AnyStore)
-#           ports/repositories/node_repository.py  (+ hub_id · aircon_id · node_type)
-#   어댑터  persistence/postgres_hub_repository.py
-#           persistence/postgres_node_repository.py
+# `app/` 안의 `find_all` 정의 재고. 지금 어느 파일이 점유자인지는 이 주석이 아니라
+# 스캐너가 안다 — 세는 명령(레포 루트에서):
+#     grep -rn "def find_all" app/ --include=*.py
 #
 # Aircon 은 `find_all` 을 열지 않았다 — 목록 조회가 `DeviceQueries` 로 갈려 점유자가
 # 0이다(`ports/repositories/aircon_repository.py` docstring). 이 수가 늘면 새 슬롯이
@@ -1298,6 +1332,8 @@ _STORE_UNBOUND_FIND_ALL: dict[str, str | None] = {
 # 2026-08-02: `DeviceCommandRepository.list_command_logs` 가 `find_all` 로 접히면서
 # 포트·어댑터 두 정의가 늘었다. 그 슬롯의 `store_id` 는 한 컬럼 술어가 아니라 **조인 경계**다
 # — `device_commands` 에 `store_id` 컬럼이 없어 에어컨·(노드→에어컨)·허브 셋 중 하나로 닿는다.
+# 같은 날 Store·StoreInvitation 구현 전환이 어댑터 두 정의를 더 들여왔다(포트 쪽 둘은
+# 그 전 커밋이 이미 열어 뒀다).
 # 페이지네이션 인자 — **필터가 아니다.** 아래 ③ 규약(선택 필터 기본값은 `UNSET`)에서 뺀다.
 # `UNSET` 이 뜻하는 것은 "술어를 안 건다"인데 `limit` 은 애초에 술어가 아니라 `LIMIT` 절이고,
 # 생략하면 술어가 없어지는 게 아니라 **행 수 상한이 없어진다** — 뜻이 정반대다.
@@ -1306,10 +1342,10 @@ _STORE_UNBOUND_FIND_ALL: dict[str, str | None] = {
 #    하나이고, 그중 `cursor` 는 본문이 아직 안 쓴다(포트 docstring 에 적혀 있다).
 _PAGINATION_PARAMS = frozenset({"limit", "cursor"})
 
-# 2026-08-02: `StoreRepository`·`StoreInvitationRepository` 포트(fc67b84)와 RefreshToken
-# 전환의 포트·어댑터가 들어와 재고가 늘었다. 그중 둘은 매장에 안 매달린 슬롯이라
-# `_STORE_UNBOUND_FIND_ALL` 에 경계 이름과 함께 등록돼 있다.
-_EXPECTED_FIND_ALL_DEFS = 10
+# 2026-08-02: `StoreRepository`·`StoreInvitationRepository` 포트(fc67b84)와 그 구현 전환의
+# 어댑터, 그리고 RefreshToken 전환의 포트·어댑터가 함께 들어와 재고가 늘었다. 그중 넷은
+# 매장에 안 매달린 슬롯이라 위 `_STORE_UNBOUND_FIND_ALL` 에 경계 이름과 함께 등록돼 있다.
+_EXPECTED_FIND_ALL_DEFS = 12
 
 
 def _find_all_def_violations(paths: list[Path]) -> tuple[list[str], int]:
@@ -1326,7 +1362,9 @@ def _find_all_def_violations(paths: list[Path]) -> tuple[list[str], int]:
             if not (isinstance(node, _INIT_DEF_TYPES) and node.name == _FIND_ALL):
                 continue
             seen += 1
-            where = f"{path.relative_to(APP_ROOT.parent)}:{node.lineno}"
+            rel = str(path.relative_to(APP_ROOT.parent))
+            where = f"{rel}:{node.lineno}"
+            store_unbound = rel in _STORE_UNBOUND_FIND_ALL
             args = node.args
 
             # ① `**kwargs` 금지. 오타가 조용히 "전체 반환"이 된다.
@@ -1345,16 +1383,34 @@ def _find_all_def_violations(paths: list[Path]) -> tuple[list[str], int]:
                 violations.append(f"{where}: find_all 의 위치인자 {positional} — 키워드 전용이어야 한다")
 
             defaults = dict(zip((a.arg for a in args.kwonlyargs), args.kw_defaults or [], strict=True))
-            # 매장에 안 매달린 엔티티는 경계 이름이 다르다(`_STORE_UNBOUND_FIND_ALL`).
-            # 등록이 없으면 `store_id` 가 경계다 — 등록부에 없는 파일이 `store_id` 를 빼면
-            # 아래 ②가 그대로 잡는다.
-            rel = str(path.relative_to(APP_ROOT.parent))
+            # ② 경계 인자. **어느 이름이 경계인지는 등록부가 정한다** —
+            #    `_STORE_UNBOUND_FIND_ALL` 에 없으면 `store_id`, 있으면 거기 적힌 이름
+            #    (전역 목록은 `None` = 경계 인자 없음)이다.
             scope_param = _STORE_UNBOUND_FIND_ALL.get(rel, _SCOPE_PARAM)
+
+            # ②-a 등록된 파일에서는 판정이 **뒤집힌다** — `store_id` 가 있으면 빨감.
+            #      죽은 경계 인자는 "이 엔티티에 매장 경계가 있다"는 거짓 신호다.
+            #      (등록값이 `store_id` 라면 애초에 등록할 이유가 없는 자기모순이라,
+            #       그 파일은 여기서든 ②-b 에서든 반드시 빨개진다.)
+            if store_unbound and _SCOPE_PARAM in defaults:
+                violations.append(
+                    f"{where}: find_all 에 `{_SCOPE_PARAM}` 이 있다 — 이 엔티티는 매장 경계에 "
+                    "안 매달린다(03 규칙 4). 죽은 경계 인자는 거짓 신호이고, 다음 사람이 그 "
+                    "인자에 값을 채우려다 없는 컬럼을 찾는다. 매달리게 됐다면 "
+                    "`_STORE_UNBOUND_FIND_ALL` 에서 이 파일을 빼라"
+                )
+
+            # ②-b 경계 인자는 반드시 있다(전역 목록만 예외). 등록부에 없는 파일이
+            #      `store_id` 를 빼면 여기서 잡힌다.
             if scope_param is not None and scope_param not in defaults:
-                violations.append(f"{where}: find_all 에 `{scope_param}` 이 없다 — 경계 인자다")
+                violations.append(
+                    f"{where}: find_all 에 `{scope_param}` 이 없다 — 경계 인자다. 이 엔티티가 "
+                    "정말 매장에 안 매달리면 `_STORE_UNBOUND_FIND_ALL` 에 **진짜 경계 이름**과 "
+                    "함께 등록하고 서명하라(전역 목록이면 `None`)"
+                )
                 continue
 
-            # ② 경계는 생략 불가. 기본값을 주면 fail-closed 가 fail-open 으로 뒤집힌다.
+            # ②-c 경계는 생략 불가. 기본값을 주면 fail-closed 가 fail-open 으로 뒤집힌다.
             if scope_param is not None and defaults[scope_param] is not None:
                 violations.append(
                     f"{where}: find_all 의 `{scope_param}` 에 기본값이 있다 — 경계라서 생략이 "
@@ -1392,9 +1448,11 @@ def test_find_all_filters_default_to_unset_and_the_scope_does_not() -> None:
 def test_find_all_slot_inventory_is_registered() -> None:
     """검사 대상이 몇 개인지 못박는다 — 0 을 통과로 위장하지 않기 위한 장치.
 
-    `_STORE_UNBOUND_FIND_ALL` 의 등록이 살아 있는지도 함께 본다. 그 등록은 ② 검사(경계는
-    생략 불가)를 **다른 이름으로 돌리는** 선언이라, 슬롯이 사라졌는데 등록만 남으면 다음
-    사람이 그 파일에 `find_all` 을 다시 열 때 경계 검사가 조용히 빗나간 채로 통과한다.
+    ②(경계 인자) 의 판정을 **뒤집고 다른 이름으로 돌리는** 등록부
+    (`_STORE_UNBOUND_FIND_ALL`)가 살아 있는지도 여기서 함께 잰다. 그 등록부는 검사 방향과
+    검사 대상 이름을 바꾸는 장치라, 실물과 어긋나면 그만큼 ② 가 조용히 꺼진다: 등록된
+    파일이 `find_all` 을 안 갖고 있으면(옮겼거나 지웠다) 그 줄은 **다음에 그 파일에 생길
+    슬롯의 ② 를 미리 꺼 두는 함정**이 된다.
     """
     paths = _iter_py_files(APP_ROOT)
     _, def_count = _find_all_def_violations(paths)
@@ -1407,13 +1465,15 @@ def test_find_all_slot_inventory_is_registered() -> None:
     defining = {
         str(path.relative_to(APP_ROOT.parent))
         for path in paths
-        for node in ast.walk(ast.parse(path.read_text(), filename=str(path)))
-        if isinstance(node, _INIT_DEF_TYPES) and node.name == _FIND_ALL
+        if any(
+            isinstance(node, _INIT_DEF_TYPES) and node.name == _FIND_ALL
+            for node in ast.walk(ast.parse(path.read_text(), filename=str(path)))
+        )
     }
-    stale = sorted(set(_STORE_UNBOUND_FIND_ALL) - defining)
+    stale = sorted(_STORE_UNBOUND_FIND_ALL.keys() - defining)
     assert stale == [], (
-        "_STORE_UNBOUND_FIND_ALL 에 죽은 등록이 있다 — 그 파일에 `find_all` 이 없다. "
-        f"등록을 지워라(남겨 두면 나중에 그 파일의 경계 검사가 빗나간다): {stale}"
+        "`_STORE_UNBOUND_FIND_ALL` 에 죽은 등록이 있다 — 그 파일엔 find_all 정의가 없다. "
+        f"등록을 지워라(안 지우면 그 파일에 생길 다음 슬롯의 경계 검사가 미리 꺼진다): {stale}"
     )
 
 
@@ -1563,23 +1623,9 @@ _ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
         frozenset({"id", "acked_at"}),
     ),
     (
-        "postgres_store_repository",
-        "provision",
-        StoreRow.__table__,
-        # `created_at`/`updated_at` — `server_default now()`(DB 시계). clock 규약 §6
-        # 판정 (b): `postgres_store_queries.list_store_summaries` 가
-        # `order_by(stores.created_at desc)` 로 정렬한다. `Store.register_as_submitted`
-        # 가 두 값을 세우지만 이 슬롯은 **저장을 지시하지 않는다** — 그 비대칭을 재는
-        # 것이 여기다.
-        # ※ 이 메서드 안의 `.values()` 가 **하나**여야 잴 수 있다. 두 번째 INSERT
-        #   (기본 control_policies)를 `_insert_default_control_policy` 로 뗀 이유가
-        #   그것이다(같은 `session` 이라 트랜잭션은 그대로다). 트랜잭션 경계를 이 등록이
-        #   재지는 않는다 — 그쪽은 실 DB 그물이 잰다.
-        frozenset({"created_at", "updated_at"}),
-    ),
-    (
-        # `provision` 의 **두 번째** INSERT — 신규 매장의 기본 제어정책.
-        # 위 `provision` 줄과 같은 트랜잭션이고, 잴 수 있게 메서드로 떼어 놓은 자리다.
+        # 정본 C `create` 의 **두 번째** INSERT — 신규 매장의 기본 제어정책.
+        # 같은 메서드·같은 트랜잭션이고, 잴 수 있게 메서드로 떼어 놓은 자리다
+        # (`.values()` 대조가 "한 메서드 안의 유일한 `.values()`" 를 전제한다).
         # 이 줄이 2026-08-01 합류 뒤에야 생긴 이유: 이 문장이 `control_policies.insert()`
         # (**메서드 철자**)라 `_statement_head` 가 문장 종류를 못 읽어 `statement="insert"`
         # 필터에서 통째로 떨어졌다. `_STATEMENT_METHODS` 가 그 철자를 보게 되면서
@@ -1617,16 +1663,6 @@ _ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
         # 지시하지 않는다(clock 규약 §6 판정 (c)): `fetch_memberships` 의 정렬이
         # `created_at` 을 쓰고, 같은 컬럼을 U 슬롯이 `func.now()` 로 찍는다.
         frozenset({"created_at", "updated_at"}),
-    ),
-    (
-        # 연결 키 발급. `created_at` 만 DB 시계다 — 30초 쿨다운 술어가
-        # `created_at > now() - 30s` 로 **DB 시계끼리** 비교하기 때문이다. 엔티티
-        # (`StoreInvitation.issue`)가 앱 시계 값을 이미 채워 오므로, 이 자리는 "엔티티
-        # 필드를 그대로 옮기면 깨지는" 대표 사례다(어댑터 `.values()` 옆 주석).
-        "postgres_store_invitation_repository",
-        "issue",
-        StoreInvitationRow.__table__,
-        frozenset({"created_at"}),
     ),
 ]
 
@@ -1715,11 +1751,11 @@ def test_atomic_create_names_every_column_but_the_db_owned_ones(module_stem, met
 # 어느 것도 안 본다. 2026-08-01 합류가 그 사각지대에 두 자리를 새로 만들었다:
 #
 #   ① `stores.schedule` 의 기본값 — 구 `create_store` 는 이 칸을 `.values()` 에 안 넣어
-#      DB `server_default` 를 받았는데, 원자 `provision` 은 `StoreSchedule()` 을 직접 쓴다.
+#      DB `server_default` 를 받았는데, 정본 C `create`(구 `provision`)는 `StoreSchedule()` 을 직접 쓴다.
 #      신규 매장 schedule 의 정본이 DB 리터럴에서 도메인 모델로 옮겨졌고, 앱을 안 거치는
 #      생성 경로(dev 시드 · 라이브 시드 셸 · 백필)는 여전히 DB 리터럴을 받는다.
 #      두 값이 갈리면 같은 테이블에 기본값이 둘 산다.
-#   ② `stores.business_hours` 의 **NULL 표현** — 위와 같은 이유로 `provision` 과 정본 U 가
+#   ② `stores.business_hours` 의 **NULL 표현** — 위와 같은 이유로 `create` 와 정본 U 가
 #      이 칸을 `.values()` 에 적게 되면서, 파이썬 `None` 이 SQL NULL 이 아니라 JSONB
 #      `null` 리터럴로 나가기 시작했다. 응답 계약은 그대로라(psycopg 가 JSON null 을
 #      `None` 으로 돌려준다) wire 스냅샷도 조회 테스트도 안 움직인다 —
@@ -1770,7 +1806,7 @@ def _migration_schedule_default() -> str:
 def test_store_schedule_default_is_one_value_in_three_places() -> None:
     """신규 매장 `stores.schedule` 기본값이 도메인 · ORM · 마이그레이션에서 **같은 값**이다.
 
-    **정본은 도메인(`StoreSchedule()`)이다.** 원자 `provision` 이 그 값을 `.values()` 로
+    **정본은 도메인(`StoreSchedule()`)이다.** 정본 C `create` 가 그 값을 `.values()` 로
     직접 쓰므로, 대시보드로 태어나는 매장의 schedule 을 정하는 것은 도메인 모델의 필드
     기본값이다(`TemperatureSchedule.default_c` 등). ORM `_STORE_SCHEDULE_SERVER_DEFAULT`
     와 마이그레이션 DDL 리터럴은 그 값을 **미러링**하는 백스톱이고, 앱을 안 거치는
@@ -1790,7 +1826,7 @@ def test_store_schedule_default_is_one_value_in_three_places() -> None:
 
     assert orm_default == domain_default, (
         "ORM `_STORE_SCHEDULE_SERVER_DEFAULT` 가 도메인 기본값과 다르다 — 앱을 거친 생성"
-        "(`provision`)과 안 거친 생성(dev 시드·seed-live.sh·백필)이 서로 다른 schedule 을"
+        "(`create`)과 안 거친 생성(dev 시드·seed-live.sh·백필)이 서로 다른 schedule 을"
         f" 받는다.\n  도메인: {domain_default}\n  ORM   : {orm_default}"
     )
     assert migration_default == domain_default, (
@@ -1807,7 +1843,7 @@ def test_store_schedule_default_is_one_value_in_three_places() -> None:
 # 등록을 강제하는 것이 목적이라(새 JSONB 컬럼이 선언 없이 들어오면 아래 테스트가
 # 빨개진다) 빈칸을 남기지 않는다.
 _NULLABLE_JSONB_NULL_SPELLING: dict[str, bool] = {
-    # 2026-08-01: `provision`(원자)과 `update`(정본 U)가 이 칸을 `.values()` 에 적기
+    # 2026-08-01: `create`(구 `provision`)와 `update`(정본 U)가 이 칸을 `.values()` 에 적기
     # 시작하면서 필요해졌다. 포트 계약(`ports/contracts/store.py`)이 "None 은 영업시간
     # 미설정" 을 값으로 못박고, 로드맵의 `business_hours ↔ stores.schedule.operating`
     # 통일 마이그레이션이 그 술어(`is null`)로 대상을 고른다.
