@@ -7,6 +7,20 @@
   I1  ONBOARDING 매장에 발급 → 200 + connection_key(8자)/expires_at, DB에 code_hash 저장
   I2  즉시 재발급 → 429 (owner 초대 쿨다운)
   I3  활성 owner 멤버십 존재 매장 → 발급 가능, 소비 시 owner 추가
+
+⚠️ **이 파일에서 트랜잭션 경계를 재는 것은 둘뿐이다**(2026-08-02, 검수 #12): `I2b`(발급이
+실패했을 때 선행 폐기가 안 남는가) · `I20`(부여가 실패했을 때 소진 표시가 안 남는가).
+나머지는 전부 성공 경로라 경계가 있든 없든 결과가 같다 — 원자성은 실패 경로에서만 보인다.
+
+**대역으로는 못 재는 축이다.** fake 저장소는 dict 를 즉시 바꿔 되돌릴 트랜잭션이 없고,
+`tests/unit/test_unit_of_work.py` 는 `write_tx`/`UnitOfWork` 를 손으로 배선해 **헬퍼 자체**만
+잰다("이 usecase 가 그 헬퍼를 옳게 쓰나"는 안 잰다). 대역이 잡는 것은 usecase 가 블록을
+아예 안 여는 갈래 하나뿐이고(`tests/unit/test_create_store_invitation_usecase.py` ·
+`.../test_redeem_store_invitation_usecase.py` 의 `uow.entered`), 합류·롤백이 실제로 사는지는
+커밋 경계가 실재하는 여기서만 관측된다.
+
+⚠️ 동시성 회귀 그물(`I15`~`I19`)은 그 아래 별도 구획에 있다 — 원자를 `UnitOfWork` 로
+가르며 잃은 락·경계 보장을 재는 자리다.
 """
 
 from __future__ import annotations
@@ -23,7 +37,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 
-from app.common.error import AppException, AuthErrorCode
+from app.common.error import AppException, AuthErrorCode, MemberErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.common.dependencies import (
     get_create_store_invitation_usecase,
@@ -255,6 +269,52 @@ def test_i2_immediate_reissue_is_rate_limited(engine):
     second = client.post(f"/api/v1/dashboard/stores/{_STORE_ID}/invitations")
     assert second.status_code == 429, second.text
     assert second.json()["code"] == "INVITATION_RATE_LIMITED"
+
+
+def test_i2b_rate_limited_reissue_leaves_the_previous_key_alive(engine):
+    """**429 + 아무것도 안 바뀜.** 발급 usecase 가 docstring 으로 못박은 계약이다.
+
+    재발급은 `find_all`(열린 것) → `update(revoke)` → `create` 순서고, 429 는 마지막
+    `create` **안**(어댑터의 DB 시계 쿨다운 술어)에서 난다. 그 시점엔 선행 폐기 UPDATE 가
+    이미 발행돼 있다 — 트랜잭션 경계가 실재해야만 그것이 되돌아간다.
+
+    경계가 없으면 사용자는 **429 를 받고 가지고 있던 연결 키가 폐기된다.** 응답만 보면
+    아무 일도 안 일어난 것처럼 보이므로 위 `test_i2` 는 그 상태에서도 초록이다.
+
+    **뮤테이션 실측(2026-08-02):** 셋 다 여기서 빨개진다 —
+      ① `write_tx` 의 합류 분기 제거(늘 새 세션) → 폐기가 자기 세션에서 즉시 커밋
+      ② `SqlAlchemyUnitOfWork.__exit__` 의 롤백 → 커밋 → 폐기가 커밋
+      ③ usecase 의 `with self._unit_of_work:` 벗기기 → ①과 같은 모양
+    ①·②는 초대·작업서·소속 그물 어디에서도 안 잡히던 것들이다(③만 단위 그물이 잡았다).
+    """
+    client = _build_client(_MEMBER_ID)
+    first = client.post(f"/api/v1/dashboard/stores/{_STORE_ID}/invitations")
+    assert first.status_code == 200, first.text
+    key = first.json()["data"]["connection_key"]
+
+    second = client.post(f"/api/v1/dashboard/stores/{_STORE_ID}/invitations")
+    assert second.status_code == 429, second.text
+
+    # (1) 저장 상태 — 행이 하나 그대로고, 폐기 표시가 안 붙었다.
+    with engine.connect() as conn:
+        rows = (
+            conn.execute(
+                text("select code_hash, revoked_at, used_at from store_invitations where store_id = :s"),
+                {"s": _STORE_ID},
+            )
+            .mappings()
+            .all()
+        )
+    assert len(rows) == 1, "429 인데 새 행이 남았다 — INSERT 가 롤백되지 않았다"
+    assert rows[0]["code_hash"] == _hash_key(key)
+    assert rows[0]["revoked_at"] is None, "429 인데 선행 폐기가 커밋됐다 — 사용자의 연결 키가 죽었다"
+    assert rows[0]["used_at"] is None
+
+    # (2) 사용자가 보는 것 — 그 키로 아직 합류할 수 있다. 저장 상태보다 이쪽이 계약이다.
+    with engine.begin() as conn:
+        _seed_member(conn, _CONSUMER_MEMBER_ID)
+    context = _make_redeem().execute(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
+    assert context.store.id == _STORE_ID
 
 
 def test_i3_existing_owner_can_issue_and_add_another_owner(engine):
@@ -1122,3 +1182,64 @@ def test_i19_redeem_holds_one_connection_at_a_time(engine):
         usecase.execute(code=key, member_id=_MEMBER_ID, now=datetime.now(timezone.utc))
 
     assert peak.peak == 1, f"소비 하나가 커넥션을 {peak.peak}개 동시에 쥐었다"
+
+
+def test_i20_a_failed_grant_does_not_burn_the_invitation(engine):
+    """**소진만 커밋되고 소속이 안 생기는 창**을 닫았는지 잰다(소비 usecase docstring).
+
+    소비는 `update(use)`(소진 표시) → `grant_in_transaction`(소속 부여) 순서다. 그 둘이
+    갈리면 초대는 탔는데 소속이 없는 회원이 남고, 그 키는 두 번 다시 못 쓴다.
+
+    부여를 **자연스럽게** 실패시킨다: `_OWNER_MEMBER_ID` 는 `_OWNER_STORE_ID` 의 활성
+    owner 다. 거기에 staff 초대를 들이밀면 조립이
+    `DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT`(409)로 거절한다 — 파이썬 예외라 DB
+    트랜잭션이 오염되지 않으므로, 경계가 커밋으로 바뀌면 소진 표시가 **실제로 커밋된다**
+    (PK 위반 같은 DB 오류로 실패시키면 그 갈래가 안 재진다 — 세션이 이미 죽어 커밋도
+    실패하므로 롤백을 지워도 결과가 같다).
+
+    **뮤테이션 실측(2026-08-02):** ① `write_tx` 합류 분기 제거 · ②
+    `SqlAlchemyUnitOfWork.__exit__` 롤백→커밋 · ③ usecase 의 `with` 벗기기 —
+    셋 다 `used_at` 이 남아 여기서 빨개진다.
+    """
+    conflicting_key = "CONFLICT23456789"
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into store_invitations
+                    (id, store_id, code_hash, invite_role, expires_at)
+                values
+                    (:id, :s, :h, 'staff', now() + interval '7 days')
+                """
+            ),
+            {"id": uuid4(), "s": _OWNER_STORE_ID, "h": _hash_key(conflicting_key)},
+        )
+
+    with pytest.raises(AppException) as exc_info:
+        _make_redeem().execute(
+            code=conflicting_key, member_id=_OWNER_MEMBER_ID, now=datetime.now(timezone.utc)
+        )
+
+    assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT
+    with engine.connect() as conn:
+        used_at = conn.execute(
+            text("select used_at from store_invitations where code_hash = :h"),
+            {"h": _hash_key(conflicting_key)},
+        ).scalar()
+        roles = dict(
+            conn.execute(
+                text("select member_id, store_role from memberships where store_id = :s"),
+                {"s": _OWNER_STORE_ID},
+            ).all()
+        )
+    assert used_at is None, "부여가 실패했는데 소진 표시가 커밋됐다 — 키가 탔고 소속은 없다"
+    # 기존 소속도 그대로다(조립이 쓰기 갈래에 아예 안 들어갔다는 확인).
+    assert roles == {_OWNER_MEMBER_ID: "owner"}
+
+    # 키가 안 탔다는 것의 의미: 역할 충돌이 없는 회원은 그 키로 지금도 합류할 수 있다.
+    with engine.begin() as conn:
+        _seed_member(conn, _STAFF_MEMBER_ID)
+    context = _make_redeem().execute(
+        code=conflicting_key, member_id=_STAFF_MEMBER_ID, now=datetime.now(timezone.utc)
+    )
+    assert context.membership.store_role == "staff"

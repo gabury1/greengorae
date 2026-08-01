@@ -35,6 +35,10 @@
   W19 승격이 일어나면 `stores.updated_at` 도 움직인다 — 승격이 없으면 안 움직인다
       (구 `values(status="ACTIVE")` 한 컬럼 쓰기의 결함)
   W20 종료 시각은 여전히 DB 시계 — 유스케이스에 먼 과거 시계를 주입해도 안 저장된다
+
+시나리오 (2026-08-02 검수 #12 — 트랜잭션 경계를 실제로 재는 자리):
+  W22 승격이 터지면 작업서 전이도 롤백된다. **W5~W21 은 이걸 못 잡는다** — 그쪽은 전부
+      성공 경로라 커밋 경계가 있든 없든 결과가 같다. 원자성은 실패 경로에서만 보인다.
 """
 
 from __future__ import annotations
@@ -45,6 +49,7 @@ from functools import partial
 from uuid import UUID, uuid4
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import text
 
 from app.common.error import AppException, DeviceErrorCode, OpsErrorCode
@@ -795,3 +800,53 @@ def test_w21_cancel_stamps_only_the_canceled_at_column(engine, store_fixture):
     assert row["status"] == "CANCELED"
     assert row["completed_at"] is None
     assert row["canceled_at"] is not None
+
+
+def test_w22_a_failed_promotion_rolls_back_the_work_order_transition(engine, store_fixture):
+    """**작업서 전이와 매장 승격이 한 트랜잭션**인지 잰다(완료 usecase docstring).
+
+    갈리면 작업서는 COMPLETED 인데 매장은 ONBOARDING 에 남는다 — 설치 SOP 3단계가
+    "완료됐는데 매장이 안 열림" 으로 굳고, 재시도는 ALREADY_CLOSED 라 손으로 DB 를
+    고치는 것 말고 길이 없다.
+
+    승격을 **자연스럽게** 실패시킨다: `PostgresStoreRepository.find` 는 저장값 그대로
+    엄격하게 재구성하므로 `schedule` JSONB 가 깨진 매장에서 그대로 터진다. 그 창은
+    그쪽 슬롯 docstring 이 "남은 창(닫았다고 쓰지 않는다)" 으로 이미 적어 둔 것이고,
+    여기서는 그것을 **주입 없는 실패원**으로 쓴다. 파이썬 예외라 DB 트랜잭션이
+    오염되지 않는다 — 세션이 죽는 실패(PK 위반 등)로 재면 롤백을 지워도 커밋이 함께
+    실패해 그 갈래가 안 재진다.
+
+    잠그는 순서가 work_orders → stores 라 실패 시점에 작업서 UPDATE 는 이미 발행돼
+    있다. 되돌리는 것은 `UnitOfWork` 뿐이다.
+
+    **뮤테이션 실측(2026-08-02):** ① `write_tx` 합류 분기 제거 · ②
+    `SqlAlchemyUnitOfWork.__exit__` 롤백→커밋 · ③ usecase 의 `with self._uow:` 벗기기 —
+    셋 다 작업서가 COMPLETED 로 남아 여기서 빨개진다. ①·②는 이 파일의 W5~W21 이
+    하나도 못 잡던 것이다.
+    """
+    repo = _repo(engine)
+    created = _create(repo, store_fixture)
+    assert _store_status(engine, store_fixture["store_id"]) == "ONBOARDING"
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE stores SET schedule = cast(:s as jsonb) WHERE id = cast(:sid as uuid)"),
+            {"s": '{"operating": "부서진 값"}', "sid": str(store_fixture["store_id"])},
+        )
+
+    with pytest.raises(ValidationError):
+        _Closers(engine).complete.execute(created.id)
+
+    with engine.connect() as conn:
+        row = (
+            conn.execute(
+                text("SELECT status, completed_at FROM work_orders WHERE id = cast(:wid as uuid)"),
+                {"wid": str(created.id)},
+            )
+            .mappings()
+            .one()
+        )
+    assert row["status"] == WorkOrderStatus.SCHEDULED.value, (
+        "승격이 터졌는데 작업서 전이가 커밋됐다 — 작업서는 COMPLETED, 매장은 ONBOARDING"
+    )
+    assert row["completed_at"] is None
+    assert _store_status(engine, store_fixture["store_id"]) == "ONBOARDING"

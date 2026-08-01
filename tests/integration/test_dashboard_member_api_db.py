@@ -44,6 +44,8 @@ from app.core.application.membership import (
     TransferStoreOwnerUsecase,
     UpdateMembershipUsecase,
 )
+from app.core.application.membership.membership_grants import grant_in_transaction
+from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.ports.external.dashboard_auth import DashboardSession
 
 from tests.integration.conftest import make_integration_engine
@@ -130,8 +132,13 @@ def _seed_base(engine):
 def _build_client(engine) -> TestClient:
     session_factory = sessionmaker(engine)
     membership_repo = PostgresMembershipRepository(session_factory)
-    # 부여·owner 이전 조립의 트랜잭션 경계. **진짜 UoW 를 쓴다** — 대역으로 바꾸면
-    # "find_by 와 뒤따르는 create/update 가 한 트랜잭션인가" 를 이 파일이 못 잰다.
+    # 부여·owner 이전 조립의 트랜잭션 경계. 진짜 UoW 를 쓴다.
+    # ⚠️ **여기를 대역으로 바꿔도 아래 HTTP 갈래들은 전부 초록이다**(2026-08-02 실측 —
+    #    `membership_grants` 의 `with unit_of_work:` 를 벗겨도 이 파일은 안 빨개졌다).
+    #    전부 성공 경로이고 `grant`/`promote_to_owner` 는 호출당 쓰기가 하나뿐이라,
+    #    경계가 있든 없든 결과가 같기 때문이다. "find_by 와 뒤따르는 create/update 가
+    #    한 트랜잭션인가" 를 실제로 재는 것은 파일 맨 아래
+    #    `test_grant_assembly_is_one_lump_…` 하나이고, 그쪽은 조립을 직접 태운다.
     unit_of_work = SqlAlchemyUnitOfWork(session_factory)
     user_repo = PostgresMemberRepository(session_factory)
     # 매장을 조인한 투영(목록·소속)은 조회 구현이 가진다 — 정본과 같은 session_factory를 공유한다.
@@ -1464,3 +1471,66 @@ def test_owner_put_on_an_existing_owner_of_a_non_operating_store_still_writes(db
             {"id": OWNER_MEMBERSHIP_ID},
         ).scalar_one()
     assert after > before
+
+
+class _Boom(RuntimeError):
+    """부여 조립 뒤에서 터지는 남의 실패 — 실 DB 트랜잭션을 오염시키지 않는 파이썬 예외."""
+
+
+def test_grant_assembly_is_one_lump_r_sees_it_and_a_failure_leaves_nothing(db_client):
+    """**세 슬롯이 한 덩어리**인지 잰다(`membership_grants` 모듈 docstring).
+
+    ⚠️ **위의 HTTP 갈래들은 이걸 못 잰다.** 전부 성공 경로인데다, `grant_in_transaction`
+    도 `promote_to_owner` 도 한 번 불릴 때 쓰기 슬롯을 **최대 하나만** 태운다(`create`
+    아니면 `update`, 멱등이면 아무것도) — 쓰기가 하나면 그것이 자기 트랜잭션에서 커밋되든
+    남의 것에 합류하든 밖에서 본 결과가 같다. 경계가 드러나는 자리는 둘뿐이고,
+    ① 같은 블록에서 R 이 방금 쓴 것을 보는가 ② 블록이 터지면 C 가 안 남는가 —
+    둘 다 조립을 직접 태워야 관측된다.
+
+    (1) `grant_in_transaction` 을 한 블록에서 두 번 부른다. 두 번째의 `find_by` 가
+        첫 번째의 **미커밋 INSERT** 를 봐야 멱등이 된다. `find_by` 가 자기 세션을 열면
+        (지금 코드의 `current_session()` 분기를 지우면) 못 보고 `create` 를 또 불러
+        `uq_memberships_member_id_store_id` 에 걸린다. 그 분기를 지워도 2026-08-02 시점의
+        전건이 초록이었다 — 즉 이 어서션이 생기기 전까지 그 분기는 **점유자가 없었다.**
+    (2) 블록 안에서 남이 터지면 방금 만든 소속이 안 남는다. 초대 소비가
+        `grant_in_transaction` 을 쓰는 이유가 그것이다 — 그쪽 실 경로는
+        `tests/integration/test_dashboard_invitation_api_db.py::test_i15_…` 가 잰다.
+
+    **뮤테이션 실측(2026-08-02):** (1)은 `find_by` 의 합류 분기 제거에서, (2)는
+    `write_tx` 의 합류 분기 제거와 `SqlAlchemyUnitOfWork.__exit__` 의 롤백→커밋에서
+    빨개진다.
+    """
+    _client, engine = db_client
+    session_factory = sessionmaker(engine)
+    repo = PostgresMembershipRepository(session_factory)
+    uow = SqlAlchemyUnitOfWork(session_factory)
+    now = datetime.now(timezone.utc)
+
+    # (1) R 이 덩어리 안을 본다.
+    with uow:
+        first = grant_in_transaction(
+            repo, member_id=EXTRA_ID, store_id=STORE_2_ID, role=StoreRole.STAFF, now=now
+        )
+        second = grant_in_transaction(
+            repo, member_id=EXTRA_ID, store_id=STORE_2_ID, role=StoreRole.STAFF, now=now
+        )
+    assert second.id == first.id, "같은 블록의 두 번째 부여가 첫 번째를 못 봤다"
+
+    # (2) 블록이 터지면 아무것도 안 남는다.
+    with pytest.raises(_Boom):
+        with uow:
+            grant_in_transaction(
+                repo, member_id=MANAGER_ID, store_id=STORE_2_ID, role=StoreRole.STAFF, now=now
+            )
+            raise _Boom
+
+    with engine.connect() as conn:
+        rows = (
+            conn.execute(
+                text("select member_id from memberships where store_id = :s"),
+                {"s": STORE_2_ID},
+            )
+            .scalars()
+            .all()
+        )
+    assert rows == [EXTRA_ID], "블록이 터졌는데 부여가 커밋됐다"
