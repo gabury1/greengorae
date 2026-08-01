@@ -12,12 +12,18 @@ class FakeStoreSettings:
     business_hours: dict
 
 
-class FakeStoreSettingsRepository:
+class FakeStoreSettingsQueries:
+    """조회 포트 `StoreQueries.get_settings` 만 채운 fake.
+
+    이 유스케이스는 정본이 아니라 조회 갈래를 쓴다 — stores ⨝ control_policies 투영이라
+    엔티티 하나로 답할 수 없다.
+    """
+
     def __init__(self, settings):
         self.settings = settings
         self.calls = []
 
-    def get_store_settings(self, store_id: str):
+    def get_settings(self, store_id: str):
         self.calls.append(store_id)
         return self.settings
 
@@ -37,8 +43,8 @@ def test_get_store_settings_reads_store_scoped_business_hours():
             "overrides": [],
         },
     )
-    repo = FakeStoreSettingsRepository(settings)
-    usecase = GetStoreSettingsUsecase(repo)
+    queries = FakeStoreSettingsQueries(settings)
+    usecase = GetStoreSettingsUsecase(queries)
     session = MobileSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
@@ -47,12 +53,12 @@ def test_get_store_settings_reads_store_scoped_business_hours():
 
     result = usecase.execute(session)
 
-    assert repo.calls == [session.store_id]
+    assert queries.calls == [session.store_id]
     assert result.business_hours["weekly"]["mon"] == {"open": "09:00", "close": "22:00"}
 
 
 def test_get_store_settings_raises_when_store_settings_do_not_exist():
-    usecase = GetStoreSettingsUsecase(FakeStoreSettingsRepository(None))
+    usecase = GetStoreSettingsUsecase(FakeStoreSettingsQueries(None))
     session = MobileSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",

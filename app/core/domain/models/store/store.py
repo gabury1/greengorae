@@ -147,6 +147,16 @@ class Store(BaseModel):
             now: 등록 시각.
             region: 지역. 아직 모르면 생략한다.
             floor_area_m2: 영업 면적. 실측 전이면 생략한다.
+        ⚠️ **`app/` 에서 이 팩토리를 부르는 곳은 지금 0이다. 그래도 지우지 마라.**
+        죽은 코드가 아니라 **아직 안 켠 엄격한 팩토리**다. 오늘의 생성 경로
+        (`POST /dashboard/stores` → `CreateStoreUsecase`)는 옆의 `register_as_submitted`
+        를 탄다 — 이유는 그 팩토리의 docstring 에 실측과 함께 적혀 있다(요지: 채널 DTO
+        `CreateStoreRequest.address` 의 기본값이 `""` 라 주소 없는 생성이 오늘의 계약이고,
+        여기를 태우면 그 요청이 201 에서 400 으로 좁아진다).
+        켜는 방법은 `CreateStoreUsecase.execute` 가 `register_as_submitted` 대신 이것을
+        타게 하는 것 하나다 — `Aircon.register` 와 같은 자리, 같은 판단(백로그 F-15).
+        호출부를 세는 법: `rg -n 'Store\\.register\\(' app/`
+
         Returns:
             준비 중 상태의 새 매장.
         Raises:
@@ -169,6 +179,69 @@ class Store(BaseModel):
             region=cleaned_region,
             status=StoreStatus.ONBOARDING,
             floor_area_m2=floor_area_m2,
+            created_at=now,
+            updated_at=now,
+        )
+
+    @classmethod
+    def register_as_submitted(
+        cls,
+        *,
+        name: str,
+        address: str,
+        store_type: str,
+        now: datetime,
+    ) -> Store:
+        """매장을 **받은 값 그대로** 등록한다. 오늘의 생성 경로가 쓰는 팩토리다.
+
+        `register` 와 같은 매장을 만들되 값 규칙을 하나도 걸지 않는다 — 빈 주소, 공백뿐인
+        상호·업종, 앞뒤 공백이 손대지 않은 채로 저장된다. 식별자·초기 상태·시각·지역은
+        `register` 와 같은 규칙으로 여기서 정한다.
+
+        **왜 관대한가 (실측 근거).** 이 전환 전까지 매장 생성은 엔티티를 아예 안 거쳤고
+        (`store_repository.create_store(name, store_type, address)` 가 row 를 바로 INSERT),
+        채널 DTO `CreateStoreRequest.address` 의 기본값이 `""` 다
+        (`adapters/inbound/dto/dashboard_request.py`). 즉 **주소 없는 생성이 오늘의 계약**
+        이고 그 경로로 태어난 행이 프로덕션에 실재한다(위 `LENGTH_LIMITS` 주석의
+        2026-07-30 실측: 매장 3개 중 주소가 빈 값인 것이 2개). `register` 를 태우면
+        `_clean("address", "")` 가 `STORE_PROFILE_FIELD_EMPTY` 를 던져 그 요청이
+        201 → 400 으로 좁아진다. **리팩터가 계약을 조용히 바꾸면 안 된다** — 파일럿의
+        같은 사고(03 §파일럿 ⓐ, `Aircon.register_as_submitted`)와 같은 판단이다.
+        조일 때는 `register` 를 다시 태우고 DTO·FE·기존 행을 함께 판단한다(백로그 F-15).
+
+        엔티티를 건너뛰지 않는 이유: 관대한 것은 **값 규칙뿐**이고, 식별자·시각·초기
+        상태·"신규 매장의 지역은 빈 문자열"의 정본은 엔티티여야 하기 때문이다. 그 넷은
+        전까지 어댑터 SQL 안에 있었다(`id=str(uuid7())` 리터럴 발급 · `region=""` 리터럴 ·
+        `status`/시각은 컬럼 `server_default`).
+
+        ⚠️ **"유일한 생성 경로"가 아니다.** `stores` 행을 쓰는 자리가 이 팩토리 말고도
+        있고, 둘 다 엔티티를 안 거쳐 지역을 직접 박는다 — `dev_seed.py` 의
+        `pg_insert(StoreRow)`(`region="local"`)와 `scripts/seed-live.sh` 의 raw SQL
+        (`'서울 강남구'`). 전자는 dev 전용이고 후자는 셸이라 파이썬 검사기 사정거리
+        밖이다. 여기서 말하는 "정본" 은 **제품 생성 경로(`POST /dashboard/stores`)의
+        정본**이라는 뜻이다. 세는 법(개수를 여기 적지 않는 이유가 이것이다):
+            rg -n 'insert into stores|pg_insert\\(StoreRow\\)|insert\\(stores\\)' app scripts migrations
+
+        Args:
+            name: 상호. 공백뿐이어도 그대로 받는다.
+            address: 주소. 빈 문자열이 정상 입력이다(위 참조).
+            store_type: 업종. 공백뿐이어도 그대로 받는다.
+            now: 등록 시각.
+        Returns:
+            준비 중(ONBOARDING) 상태로 태어난 매장. 아직 저장되지 않았다.
+        Raises:
+            없음. 값 때문에 여기서 실패하는 경우는 만들지 않는다.
+        """
+        return cls(
+            id=uuid7(),
+            name=name,
+            address=address,
+            store_type=store_type,
+            # 신규 매장의 지역은 빈 문자열로 시작한다 — 대시보드 생성 폼이 지역을 안 받고
+            # 저장 컬럼이 NOT NULL 이다. 전에는 이 업무 규칙이 어댑터의 `region=""`
+            # SQL 리터럴에 있었다. `register` 의 "값을 안 주면 빈 문자열" 과 같은 규칙이다.
+            region="",
+            status=StoreStatus.ONBOARDING,
             created_at=now,
             updated_at=now,
         )
@@ -251,6 +324,49 @@ class Store(BaseModel):
         if area == self.floor_area_m2:
             raise AppException(StoreErrorCode.STORE_PROFILE_NOT_CHANGED)
         self.floor_area_m2 = area
+        self.updated_at = now
+
+    # ── 영업시간·스케줄 교체 — U 슬롯의 mutate 자리 ────────────────────────
+    #
+    # 둘 다 **전체 교체(PUT semantics)** 다. 부분 병합이 아니다 — 전에는 저장소가
+    # `values(business_hours=…)` / `values(schedule=…)` 로 통째로 덮었고, 그 계약을
+    # 그대로 옮긴다.
+    #
+    # ⚠️ 두 필드는 **같은 개념의 두 벌**이다(위 `business_hours` 필드 주석 참조).
+    # 정본은 `schedule` 이고, 둘을 잇는 코드는 없다. 그래서 메서드도 둘로 갈라 둔다 —
+    # 한쪽을 바꿔도 다른 쪽은 안 움직인다는 사실이 시그니처에 드러나야 한다.
+    # 합치려면 그건 이 전환이 아니라 정본 통일 작업이다.
+
+    def change_business_hours(self, business_hours: dict[str, Any], *, now: datetime) -> None:
+        """모바일 설정의 영업시간(`business_hours` JSONB)을 통째로 교체한다.
+
+        **`schedule` 은 건드리지 않는다.** 제어가 읽는 정본은 그쪽이고 둘을 잇는 코드가
+        없다는 것이 오늘의 상태다(필드 주석의 FIXME).
+
+        "아무것도 안 바뀜"을 거부하지 않는다 — 오늘 이 경로는 같은 값을 다시 저장해도
+        200 이고, 리팩터가 그 계약을 조이면 안 된다(04 §F).
+
+        Args:
+            business_hours: 검증·정규화를 마친 영업시간 dict. 형식 검증은 호출자
+                (`UpdateStoreBusinessHoursUsecase`)가 이미 했다 — 여기서 다시 안 판다.
+            now: 수정 시각.
+        """
+        self.business_hours = business_hours
+        self.updated_at = now
+
+    def change_schedule(self, schedule: StoreSchedule, *, now: datetime) -> None:
+        """영업·제어 일정(`schedule` JSONB)을 통째로 교체한다(PUT semantics).
+
+        **`business_hours` 는 건드리지 않는다** — 위와 대칭이다.
+
+        불변식은 `StoreSchedule` 자신이 진다(구간 겹침·날짜 중복·온도 범위). 여기 오는
+        값은 이미 그 검증을 통과한 인스턴스다.
+
+        Args:
+            schedule: 새 스케줄. 부분 병합이 아니라 통째 교체다.
+            now: 수정 시각.
+        """
+        self.schedule = schedule
         self.updated_at = now
 
     # ── 상태 판정 — "이 상태에서 무엇이 되나"는 엔티티가 진다 ──────────────

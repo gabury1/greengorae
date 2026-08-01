@@ -1,18 +1,58 @@
+from datetime import datetime, timezone
+from typing import Callable
+from uuid import UUID
+
 import pytest
 
-from app.common.error import AppException, MobileErrorCode
+from app.common.error import AppException, MobileErrorCode, StoreErrorCode
 from app.core.application.auth import MobileSession
 from app.core.application.store import UpdateStoreBusinessHoursUsecase
+from app.core.domain.models.store.store import Store
+from app.core.domain.models.store.values.schedule import StoreSchedule
 
 
-class FakeBusinessHoursRepository:
-    def __init__(self, updated_business_hours):
-        self.updated_business_hours = updated_business_hours
-        self.calls = []
+class FakeStoreRepository:
+    """정본 U 슬롯(`StoreRepository.update`)만 채운 fake.
 
-    def update_store_business_hours(self, store_id: str, business_hours: dict):
-        self.calls.append({"store_id": store_id, "business_hours": business_hours})
-        return self.updated_business_hours
+    실물과 같은 모양으로 움직인다 — **엔티티에 콜백을 먹이고 그 엔티티를 돌려준다.**
+    dict 를 그대로 되돌려주던 구 `update_store_business_hours` fake 는 콜백이 실제로
+    엔티티를 바꾸는지를 재지 못했다.
+
+    `store=None` 이면 실물처럼 `StoreErrorCode.STORE_NOT_FOUND` 를 올린다(구 계약은
+    `None` 반환이었고, 이제 부재는 예외다).
+    """
+
+    def __init__(self, store: Store | None):
+        self.store = store
+        self.calls: list[UUID] = []
+
+    def update(self, store_id: UUID, mutate: Callable[[Store], None]) -> Store:
+        self.calls.append(store_id)
+        if self.store is None:
+            raise AppException(StoreErrorCode.STORE_NOT_FOUND)
+        mutate(self.store)
+        return self.store
+
+
+def make_store() -> Store:
+    """영업시간이 아직 없는 매장. **제어 스케줄은 이미 들어 있다.**
+
+    ⚠️ `schedule` 을 기본값(`StoreSchedule()`)으로 두면 아래 "schedule 은 안 건드린다"
+    검사가 공허해진다 — 덮어써도 같은 값이라 통과한다. 뮤테이션으로 확인한 구멍이다.
+    """
+    store = Store.register_as_submitted(
+        name="테스트 매장",
+        address="",
+        store_type="한식",
+        now=datetime(2026, 8, 1, 0, 0, tzinfo=timezone.utc),
+    )
+    store.schedule = StoreSchedule.model_validate(
+        {
+            "operating": {"hours": [{"days": [1, 2, 3, 4, 5], "open": "09:00", "close": "22:00"}]},
+            "temperature": {"default_c": 23.0},
+        }
+    )
+    return store
 
 
 def current_session() -> MobileSession:
@@ -50,15 +90,16 @@ def make_request(weekly: dict | None = None, overrides: list[dict] | None = None
 
 
 def test_update_store_business_hours_normalizes_and_persists_store_scoped_hours():
-    updated = {
+    expected = {
         "weekly": valid_weekly(),
         "overrides": [
             {"date": "2026-09-24", "closed": True, "reason": "holiday"},
             {"date": "2026-09-25", "open": "12:00", "close": "18:00"},
         ],
     }
-    repo = FakeBusinessHoursRepository(updated)
-    usecase = UpdateStoreBusinessHoursUsecase(repo)
+    now = datetime(2026, 8, 1, 3, 0, tzinfo=timezone.utc)
+    repo = FakeStoreRepository(make_store())
+    usecase = UpdateStoreBusinessHoursUsecase(repo, clock=lambda: now)
 
     result = usecase.execute(
         current_session(),
@@ -71,13 +112,17 @@ def test_update_store_business_hours_normalizes_and_persists_store_scoped_hours(
         ),
     )
 
-    assert repo.calls == [
-        {
-            "store_id": current_session().store_id,
-            "business_hours": updated,
-        }
-    ]
-    assert result == updated
+    # 경계는 **UUID 로 넘어간다** — 세션이 든 `str` 을 유스케이스가 한 번 변환한다.
+    assert repo.calls == [UUID(current_session().store_id)]
+    # 정규화 결과가 **엔티티에** 실렸는지를 잰다(콜백이 실제로 도는지). 구 fake 는
+    # 자기가 들고 있던 dict 를 그대로 돌려줬을 뿐이라 이걸 못 쟀다.
+    assert repo.store.business_hours == expected
+    # `schedule` 은 안 건드린다 — 두 필드가 같은 개념의 두 벌이고 잇는 코드가 없다.
+    # (`make_store` 가 기본값 아닌 스케줄을 심어 두므로 이 비교가 공허하지 않다.)
+    assert repo.store.schedule == make_store().schedule
+    assert repo.store.schedule != StoreSchedule()
+    assert repo.store.updated_at == now
+    assert result == expected
 
 
 @pytest.mark.parametrize(
@@ -91,7 +136,7 @@ def test_update_store_business_hours_normalizes_and_persists_store_scoped_hours(
     ],
 )
 def test_update_store_business_hours_rejects_invalid_weekly_rules(weekly, reason):
-    usecase = UpdateStoreBusinessHoursUsecase(FakeBusinessHoursRepository(None))
+    usecase = UpdateStoreBusinessHoursUsecase(FakeStoreRepository(None))
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(current_session(), **make_request(weekly=weekly))
@@ -107,7 +152,7 @@ def test_update_store_business_hours_rejects_invalid_weekly_rules(weekly, reason
     ],
 )
 def test_update_store_business_hours_rejects_missing_or_extra_weekday_keys(weekly):
-    usecase = UpdateStoreBusinessHoursUsecase(FakeBusinessHoursRepository(None))
+    usecase = UpdateStoreBusinessHoursUsecase(FakeStoreRepository(None))
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(current_session(), **make_request(weekly=weekly))
@@ -116,8 +161,7 @@ def test_update_store_business_hours_rejects_missing_or_extra_weekday_keys(weekl
 
 
 def test_update_store_business_hours_allows_close_24_00_for_24_hour_operation():
-    updated = {"weekly": valid_weekly(), "overrides": []}
-    repo = FakeBusinessHoursRepository(updated)
+    repo = FakeStoreRepository(make_store())
     usecase = UpdateStoreBusinessHoursUsecase(repo)
 
     result = usecase.execute(current_session(), **make_request())
@@ -126,7 +170,7 @@ def test_update_store_business_hours_allows_close_24_00_for_24_hour_operation():
 
 
 def test_update_store_business_hours_rejects_duplicate_override_dates():
-    usecase = UpdateStoreBusinessHoursUsecase(FakeBusinessHoursRepository(None))
+    usecase = UpdateStoreBusinessHoursUsecase(FakeStoreRepository(None))
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(
@@ -151,7 +195,7 @@ def test_update_store_business_hours_rejects_duplicate_override_dates():
     ],
 )
 def test_update_store_business_hours_rejects_invalid_overrides(override):
-    usecase = UpdateStoreBusinessHoursUsecase(FakeBusinessHoursRepository(None))
+    usecase = UpdateStoreBusinessHoursUsecase(FakeStoreRepository(None))
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(current_session(), **make_request(overrides=[override]))
@@ -160,9 +204,33 @@ def test_update_store_business_hours_rejects_invalid_overrides(override):
 
 
 def test_update_store_business_hours_raises_when_store_settings_do_not_exist():
-    usecase = UpdateStoreBusinessHoursUsecase(FakeBusinessHoursRepository(None))
+    """U 슬롯이 올린 `STORE_NOT_FOUND` 를 이 채널 코드로 **되번역**하는지.
+
+    wire 계약이 `MOBILE_SETTINGS_NOT_FOUND` 라 리팩터가 그 코드를 바꾸면 안 된다
+    (스냅샷 `tests/wire/__snapshots__/mobile_settings_not_found.json`).
+    """
+    usecase = UpdateStoreBusinessHoursUsecase(FakeStoreRepository(None))
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(current_session(), **make_request())
 
     assert exc_info.value.error_code == MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND
+
+
+def test_update_store_business_hours_lets_other_domain_errors_through_untranslated():
+    """`STORE_NOT_FOUND` 만 되번역한다 — 다른 도메인 에러를 삼키면 원인이 사라진다.
+
+    `except AppException` 으로 넓게 잡는 자리라, 되번역 조건이 사라지는 순간
+    (예: `if` 를 지우는 변경) 여기가 먼저 빨개진다.
+    """
+
+    class _Exploding(FakeStoreRepository):
+        def update(self, store_id, mutate):
+            raise AppException(StoreErrorCode.STORE_STATUS_TRANSITION_FORBIDDEN)
+
+    usecase = UpdateStoreBusinessHoursUsecase(_Exploding(make_store()))
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute(current_session(), **make_request())
+
+    assert exc_info.value.error_code == StoreErrorCode.STORE_STATUS_TRANSITION_FORBIDDEN

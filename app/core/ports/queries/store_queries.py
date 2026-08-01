@@ -12,15 +12,46 @@
 
 여기 오는 기준은 반환 타입이 아니라 **메서드의 성격**이다 — 단일 엔티티(목록 포함)로
 답할 수 있으면 정본(`ports/repositories/store_repository.py`)에 남는다.
+
+2026-08-01(항목 7 Store/ControlPolicy 전환)에 정본에서 셋이 넘어왔다. 셋 다 "엔티티를
+세우면 손해가 나는 읽기" 다:
+  · `exists`      — 존재 판정에 행 내용이 필요 없다. 엔티티로 답하면 `Store` 재구성이
+                    끼어들어, 오늘 500 이 날 수 없는 세 선행검증 경로가 새 실패 모드를
+                    물려받는다(정본 포트 모듈 docstring 에 좌표).
+  · `get_settings`— stores ⨝ control_policies 투영이라 엔티티 하나로 못 답한다.
+  · `get_schedule`— **관용 파싱이 여기서만 정당하다.** 깨진 JSONB 를 빈 값으로 강하하는
+                    것은 읽기 전용이고, 같은 관용이 쓰기(U)에 있으면 통짜 UPDATE 가
+                    그 빈 값을 영구 저장한다(04 §I). 그래서 엄격한 짝이 정본 U 에,
+                    관용이 여기에 있다.
+
+⚠️ **`store_id` 타입이 이 포트 안에서 갈려 있다 — 닫지 않았다.** `exists` 만 `UUID` 이고
+나머지는 `str` 이다. 세는 법: `rg -n 'def .*store_id' app/core/ports/queries/store_queries.py`
+
+  · `exists` 가 `UUID` 인 이유: 호출자 셋이 **이미 `UUID` 를 들고 있다**
+    (`AirconService.create` · `HubService.register` · `CreateWorkOrderUsecase.execute` 의
+    `store_id: UUID`). `str` 로 맞추면 세 자리에 `str(...)` 이 생기고 타입 정보만 잃는다.
+  · 나머지가 `str` 인 이유: 호출자가 **문자열을 들고 있다**. 대시보드 조회 라우트가
+    `store_id: str` 로 받고(`GET /dashboard/stores/{store_id}/schedule`), 모바일은
+    `MobileSession.store_id` 가 `str` 이다. 여기를 `UUID` 로 바꾸면 그 경계마다
+    `UUID(...)` 가 생기는데, **라우터 쪽은 사용자 입력이라 도달 가능한 `ValueError`**
+    가 된다. 오늘 그 라우트의 비-UUID 입력은 번역 없는 500 이고, 그 창은 **안 닫혔다**
+    (라우트 선언을 `UUID` 로 바꿔 422 로 거르는 것이 닫는 방법이고, 쓰기 쪽
+    `PUT /schedule` 은 이 판에서 그렇게 닫았다).
+
+정본 쪽(`StoreRepository`·`ControlPolicyRepository`)은 `UUID` 로 통일돼 있다 — 갈린 것은
+이 조회 포트 안이다.
 """
 
 from typing import Optional, Protocol, runtime_checkable
+from uuid import UUID
 
+from app.core.domain.models.store.values.schedule import StoreSchedule
 from app.core.ports.contracts.dashboard import (
     StoreDetailView,
     StoreSummaryView,
 )
 from app.core.ports.contracts.store import (
+    StoreSettingsView,
     StoreStatusSnapshotView,
     StoreZoneSnapshotView,
 )
@@ -30,7 +61,47 @@ from app.core.ports.contracts.store import (
 # 이 계약을 만족하는지 isinstance로 런타임 검증 가능 — DI 배선 시 계약 위반 조기 발견용.
 @runtime_checkable
 class StoreQueries(Protocol):
-    """매장 조회(요약 목록·상세·현황 스냅샷) 계약."""
+    """매장 조회(존재 판정·설정·스케줄·요약 목록·상세·현황 스냅샷) 계약."""
+
+    def exists(self, store_id: UUID) -> bool:
+        """store_id 의 매장이 존재하면 True, 없으면 False.
+
+        **매장 엔티티를 로드하지 않는다.** 없는 매장은 예외가 아니라 False 로
+        표현하므로, 호출측이 자신의 도메인 에러로 번역한다(전부
+        `StoreErrorCode.STORE_NOT_FOUND`).
+
+        호출자 셋(`AirconService.create` · `HubService.register` ·
+        `CreateWorkOrderUsecase.execute`)의 목적은 하나다 — **FK 위반 500 대신 404 주기.**
+        그래서 이 슬롯은 `find(id) -> Store | None` 으로 대체되면 안 된다: 엔티티
+        재구성이 끼는 순간 그 셋이 재구성 실패(깨진 `schedule` JSONB 등)라는 새 실패
+        모드를 물려받는다. 자세한 근거는 `ports/repositories/store_repository.py` 모듈
+        docstring.
+        """
+        ...
+
+    def get_settings(self, store_id: str) -> Optional[StoreSettingsView]:
+        """매장 설정(목표 온도범위·영업시간) 조회. 매장이 없으면 None.
+
+        stores ⨝ control_policies(매장 대표 정책 = `aircon_id IS NULL AND status='ACTIVE'`)
+        투영이라 엔티티 하나로 답할 수 없다.
+
+        읽기 경로는 저장된 값을 보존한다(strict write / lenient read) — 범위 밖 legacy
+        온도라도 예외로 만들지 않고 그대로 반환한다. 활성 정책이 없거나 저장값이
+        비유한(NaN/inf)이면 `temperature_range` 만 None 이다.
+        """
+        ...
+
+    def get_schedule(self, store_id: str) -> Optional[StoreSchedule]:
+        """`stores.schedule` JSONB 를 StoreSchedule 로 파싱해 반환. 매장이 없으면 None.
+
+        **깨진 JSONB(null·비dict·ValidationError)는 빈 `StoreSchedule()` 로 강하하고
+        에러 로그를 남긴다.** 그 관용은 **여기서만** 정당하다 — 조회를 500 으로 죽이는
+        대신 화면을 띄우는 쪽을 고른 것이고, 되쓰지 않으므로 저장값이 안 다친다.
+
+        ⚠️ 같은 관용을 쓰기 경로에 복사하지 마라. 정본 U(`StoreRepository.update`)의
+        복원은 **엄격**하다 — 통짜 UPDATE 라 관용이 곧 데이터 파괴가 된다(04 §I).
+        """
+        ...
 
     def list_store_summaries(self) -> list[StoreSummaryView]:
         """전체 매장의 요약(상태·장비 온라인 집계·최신 리딩) 목록.

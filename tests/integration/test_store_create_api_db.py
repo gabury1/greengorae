@@ -165,6 +165,44 @@ def test_c1_create_store_returns_201(client: TestClient):
     assert float(row["default_target_temp"]) == 25.0
 
 
+def test_c1b_new_store_starts_with_an_empty_region_and_onboarding_status(client: TestClient):
+    """ "신규 매장의 지역은 빈 문자열" 업무 규칙이 **실 DB 행까지** 도달하는지.
+
+    2026-08-01 전까지 이 규칙은 어댑터 SQL 의 `region=""` 리터럴이었고 **아무도 안 쟀다**
+    — 지워도 전건 초록이었다. 이제 정본은 `Store.register_as_submitted` 이고,
+    엔티티 쪽 그물(`tests/unit/test_store_entity.py`)과 여기가 양끝을 잡는다:
+    엔티티가 정한 값이 정말 그 컬럼에 실리는지는 실 DB 만 안다(컬럼이 NOT NULL 이다).
+    """
+    res = client.post(
+        "/api/v1/dashboard/stores",
+        json={"name": _TEST_STORE_NAME, "store_type": "카페"},
+    )
+    assert res.status_code == 201
+    store_id = res.json()["data"]["id"]
+
+    engine = _make_engine()
+    try:
+        with engine.connect() as conn:
+            row = (
+                conn.execute(
+                    text("select region, status, created_at, updated_at from stores where id = :id"),
+                    {"id": store_id},
+                )
+                .mappings()
+                .first()
+            )
+    finally:
+        engine.dispose()
+
+    assert row is not None
+    assert row["region"] == ""
+    assert row["status"] == "ONBOARDING"
+    # 시각은 **DB 시계**다(`server_default now()`). 엔티티가 값을 들고 오지만 저장을
+    # 지시하지 않는다 — 매장 목록 정렬 키라 앱 시계와 섞이면 안 된다(clock 규약 §6 (b)).
+    assert row["created_at"] is not None
+    assert row["updated_at"] is not None
+
+
 # ────────────────────────────────────────────────────────────────────────────
 # C2: name 누락 → 422
 # ────────────────────────────────────────────────────────────────────────────

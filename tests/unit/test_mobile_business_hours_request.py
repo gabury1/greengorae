@@ -12,12 +12,17 @@
 이 파일이 application 계층 밖의 DTO를 import하는 것은 위 두 대상이 모두 DTO이기 때문이다.
 """
 
+from datetime import datetime, timezone
+from typing import Callable
+from uuid import UUID
+
 import pytest
 from pydantic import ValidationError
 
 from app.core.adapters.inbound.dto.mobile_request import BusinessHoursRequest
 from app.core.application.auth import MobileSession
 from app.core.application.store import UpdateStoreBusinessHoursUsecase
+from app.core.domain.models.store.store import Store
 
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
@@ -38,14 +43,17 @@ def test_mobile_business_hours_request_rejects_missing_or_extra_weekday_keys(wee
         BusinessHoursRequest(weekly=weekly, overrides=[])
 
 
-class FakeBusinessHoursRepository:
-    def __init__(self, updated_business_hours):
-        self.updated_business_hours = updated_business_hours
-        self.calls = []
+class FakeStoreRepository:
+    """정본 U 슬롯만 채운 fake — 콜백을 엔티티에 먹이고 그 엔티티를 돌려준다."""
 
-    def update_store_business_hours(self, store_id: str, business_hours: dict):
-        self.calls.append({"store_id": store_id, "business_hours": business_hours})
-        return self.updated_business_hours
+    def __init__(self, store: Store):
+        self.store = store
+        self.calls: list[UUID] = []
+
+    def update(self, store_id: UUID, mutate: Callable[[Store], None]) -> Store:
+        self.calls.append(store_id)
+        mutate(self.store)
+        return self.store
 
 
 def test_business_hours_request_models_normalize_through_usecase():
@@ -57,7 +65,14 @@ def test_business_hours_request_models_normalize_through_usecase():
             {"date": "2026-09-24", "closed": True, "reason": "holiday"},
         ],
     )
-    repo = FakeBusinessHoursRepository({"weekly": {}, "overrides": []})
+    repo = FakeStoreRepository(
+        Store.register_as_submitted(
+            name="테스트 매장",
+            address="",
+            store_type="한식",
+            now=datetime(2026, 8, 1, 0, 0, tzinfo=timezone.utc),
+        )
+    )
     usecase = UpdateStoreBusinessHoursUsecase(repo)
     session = MobileSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
@@ -67,23 +82,19 @@ def test_business_hours_request_models_normalize_through_usecase():
 
     usecase.execute(session, weekly=request.weekly, overrides=request.overrides)
 
-    assert repo.calls == [
-        {
-            "store_id": session.store_id,
-            "business_hours": {
-                "weekly": {
-                    "mon": {"open": "09:00", "close": "22:00"},
-                    "tue": {"open": "09:00", "close": "22:00"},
-                    "wed": {"open": "09:00", "close": "22:00"},
-                    "thu": {"open": "09:00", "close": "22:00"},
-                    "fri": {"open": "09:00", "close": "22:00"},
-                    "sat": {"open": "09:00", "close": "22:00"},
-                    "sun": None,
-                },
-                "overrides": [
-                    {"date": "2026-09-24", "closed": True, "reason": "holiday"},
-                    {"date": "2026-09-25", "open": "12:00", "close": "18:00"},
-                ],
-            },
-        }
-    ]
+    assert repo.calls == [UUID(session.store_id)]
+    assert repo.store.business_hours == {
+        "weekly": {
+            "mon": {"open": "09:00", "close": "22:00"},
+            "tue": {"open": "09:00", "close": "22:00"},
+            "wed": {"open": "09:00", "close": "22:00"},
+            "thu": {"open": "09:00", "close": "22:00"},
+            "fri": {"open": "09:00", "close": "22:00"},
+            "sat": {"open": "09:00", "close": "22:00"},
+            "sun": None,
+        },
+        "overrides": [
+            {"date": "2026-09-24", "closed": True, "reason": "holiday"},
+            {"date": "2026-09-25", "open": "12:00", "close": "18:00"},
+        ],
+    }

@@ -1,4 +1,4 @@
-"""postgres_store_repository 실 DB 통합 테스트.
+"""매장 저장소·조회 어댑터 실 DB 통합 테스트.
 
 가짜 세션 단위 테스트는 SQL 문자열만 보므로 실제 컬럼/타입 불일치를 잡지 못한다.
 로컬 Postgres(compose)가 떠 있을 때만 실행 — 없으면 skip.
@@ -7,14 +7,18 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
+from app.common.error import AppException, StoreErrorCode
 from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
+from app.core.domain.models.store.values.schedule import StoreSchedule
 
 from tests.integration.conftest import make_integration_engine
 
@@ -24,6 +28,7 @@ from tests.integration.conftest import DB_URL
 STORE_ID = UUID("019700ff-0000-7000-8000-0000000000e1")
 LIVE_OWNER_ID = UUID("019700ff-0000-7000-8000-0000000000e2")
 SUSPENDED_OWNER_ID = UUID("019700ff-0000-7000-8000-0000000000e3")
+_NOW = datetime(2026, 8, 1, 3, 0, tzinfo=timezone.utc)
 
 
 @pytest.fixture()
@@ -100,13 +105,107 @@ def test_owner_list_excludes_members_who_are_not_usable(engine):
     assert str(SUSPENDED_OWNER_ID) not in owner_ids
 
 
-def test_store_exists_true_for_seeded_store(engine):
+def test_exists_true_for_seeded_store(engine):
+    """존재 판정은 **조회 갈래**다(구 `StoreRepository.store_exists`).
+
+    `find(id) -> Store | None` 로 대체되면 안 된다 — 호출자 셋(에어컨 등록·허브 등록·
+    작업서 생성)의 목적이 "FK 위반 500 대신 404" 하나뿐이라, 엔티티 재구성이 끼는 순간
+    그 셋이 재구성 실패라는 새 실패 모드를 물려받는다. 실 DB 로 재는 이유는 `id` 가
+    uuid 컬럼이라 파이썬 `UUID` 가 그대로 실리는지가 여기서만 드러나기 때문이다.
+    """
+    queries = PostgresStoreQueries(sessionmaker(engine))
+
+    assert queries.exists(STORE_ID) is True
+
+
+def test_exists_false_for_unknown_id(engine):
+    queries = PostgresStoreQueries(sessionmaker(engine))
+
+    assert queries.exists(uuid4()) is False
+
+
+# ---------------------------------------------------------------------------
+# U 슬롯의 **엄격한 복원** — 04 §I 의 핵심 판정
+# ---------------------------------------------------------------------------
+
+
+def _poison_schedule(engine, raw: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text("update stores set schedule = cast(:raw as jsonb) where id = :id"),
+            {"raw": raw, "id": str(STORE_ID)},
+        )
+
+
+def _stored_schedule(engine):
+    with engine.connect() as conn:
+        return conn.execute(
+            text("select schedule from stores where id = :id"), {"id": str(STORE_ID)}
+        ).scalar_one()
+
+
+def test_update_raises_on_a_broken_schedule_instead_of_overwriting_it(engine):
+    """깨진 `schedule` JSONB 는 **예외로 올라간다** — 조용히 빈 값으로 덮지 않는다.
+
+    조회 경로(`StoreQueries.get_schedule`)는 같은 입력을 빈 `StoreSchedule()` 로 강하한다.
+    그 관용이 U 에 있으면 **읽기 전용 관용이 쓰기 파괴가 된다**: 통짜 UPDATE 라, 사장님이
+    영업시간을 한 번 저장하는 순간 관리자가 넣은 제어 스케줄이 빈 값으로 영구 저장된다.
+
+    여기서 재는 것은 두 가지다 — (1) 올라가는가, (2) **저장값이 안 다쳤는가.**
+    (2)가 없으면 "예외는 나는데 그 전에 이미 덮었다"를 못 잡는다.
+    """
+    repo = PostgresStoreRepository(sessionmaker(engine))
+    poison = '{"operating": "이건 dict 가 아니다"}'
+    _poison_schedule(engine, poison)
+
+    with pytest.raises(ValidationError):
+        repo.update(STORE_ID, lambda store: store.change_business_hours({"weekly": {}}, now=_NOW))
+
+    # 깨진 값이 그대로 남아 있어야 한다 — 빈 스켈레톤으로 바뀌었으면 파괴가 일어난 것이다.
+    assert _stored_schedule(engine) == {"operating": "이건 dict 가 아니다"}
+
+
+def test_get_schedule_is_lenient_on_the_same_broken_row(engine):
+    """같은 깨진 행을 **조회**는 빈 값으로 강하한다 — 두 갈래가 정말 갈렸는지의 짝 검증.
+
+    위 테스트의 docstring 이 "조회는 관용" 이라고 주장하는데, 주장만 두면 다음 사람이
+    관용을 U 쪽으로 옮겨도 아무도 안 빨개진다. 같은 입력에 대해 두 갈래가 **다르게**
+    행동한다는 사실을 여기서 잰다. 저장값은 여전히 안 다친다(읽기라서).
+    """
+    queries = PostgresStoreQueries(sessionmaker(engine))
+    _poison_schedule(engine, '{"operating": "이건 dict 가 아니다"}')
+
+    schedule = queries.get_schedule(str(STORE_ID))
+
+    assert schedule is not None
+    assert schedule == StoreSchedule()
+    assert _stored_schedule(engine) == {"operating": "이건 dict 가 아니다"}
+
+
+def test_update_writes_when_the_schedule_is_intact(engine):
+    """엄격한 복원이 **정상 경로를 막지 않는다**는 짝 검증.
+
+    위 테스트만 있으면 "항상 터진다"도 통과한다. 성공하는 자리를 함께 재야
+    엄격함이 기능이지 고장이 아니라는 것이 성립한다.
+    """
+    repo = PostgresStoreRepository(sessionmaker(engine))
+    business_hours = {"weekly": {"mon": None}, "overrides": []}
+
+    updated = repo.update(STORE_ID, lambda store: store.change_business_hours(business_hours, now=_NOW))
+
+    assert updated.business_hours == business_hours
+    # RETURNING 만 보면 커밋 누락을 못 잡는다 — 별도 연결로 되읽는다.
+    with engine.connect() as conn:
+        stored = conn.execute(
+            text("select business_hours from stores where id = :id"), {"id": str(STORE_ID)}
+        ).scalar_one()
+    assert stored == business_hours
+
+
+def test_update_raises_store_not_found_for_an_unknown_id(engine):
+    """부재는 `None` 반환이 아니라 **타입 있는 도메인 예외**다(정본 U 계약: `-> Store` 고정)."""
     repo = PostgresStoreRepository(sessionmaker(engine))
 
-    assert repo.store_exists(STORE_ID) is True
-
-
-def test_store_exists_false_for_unknown_id(engine):
-    repo = PostgresStoreRepository(sessionmaker(engine))
-
-    assert repo.store_exists(uuid4()) is False
+    with pytest.raises(AppException) as exc:
+        repo.update(uuid4(), lambda store: store.change_business_hours({}, now=_NOW))
+    assert exc.value.error_code is StoreErrorCode.STORE_NOT_FOUND

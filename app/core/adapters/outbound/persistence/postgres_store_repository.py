@@ -3,27 +3,18 @@
 from __future__ import annotations
 
 import json
-import logging
-import math
-from typing import Optional
+from typing import Callable
 from uuid import UUID
 
-from pydantic import ValidationError
-from sqlalchemy import (
-    and_,
-    func,
-    literal,
-    select,
-    update,
-)
+from sqlalchemy import func, insert, select, update
+from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
+from app.common.error import AppException, StoreErrorCode
 from app.core.adapters.outbound.persistence.orm.control import ControlPolicyRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
-from app.core.adapters.outbound.persistence.row_converters import _float_or_none
 from app.core.adapters.outbound.persistence.write_tx import write_tx
-from app.core.domain.models import TemperatureRange
 from app.core.domain.models.control.values.default_control_policy import (
     DEFAULT_BUSINESS_HOURS_ONLY,
     DEFAULT_MAX_TARGET_TEMP_C,
@@ -35,367 +26,224 @@ from app.core.domain.models.control.values.default_control_policy import (
     DEFAULT_TARGET_TEMP_C,
     DEFAULT_TEMPERATURE_DEADBAND_C,
 )
-from app.core.domain.models.store.values.schedule import StoreSchedule
-from app.core.ports.contracts.store import StoreSettingsView
+from app.core.domain.models.store.store import Store
 from app.core.ports.repositories.store_repository import StoreRepository
-
-_logger = logging.getLogger(__name__)
 
 
 class PostgresStoreRepository(StoreRepository):
     """엔진 대신 container 소유의 단일 `sessionmaker`를 주입받는다(device 저장소와 동형).
 
     메서드 하나 = `Session` 하나(open → commit/rollback → close). 쓰기 메서드는
-    `write_tx()`(persistence/write_tx.py)로 열어 정상 종료 시 커밋하고, 읽기
-    메서드는 `session_factory()`를 직접 열어 커밋 없이 `with` 종료 시
-    Session.close()의 암묵적 rollback으로 닫힌다.
+    `write_tx()`(persistence/write_tx.py)로 열어 정상 종료 시 커밋한다 — 이 파일은
+    정본 U 와 원자 하나뿐이라 **모든 메서드가 쓰기**다.
+    `update`(U 슬롯)와 `provision`(원자)은 둘 다 한 `write_tx` 안에서 두 문장을 발행한다:
+    전자는 락 SELECT → 통짜 UPDATE, 후자는 stores INSERT → control_policies INSERT.
 
-    조회(투영·집계) 계약은 여기 없다 — `postgres_store_queries.PostgresStoreQueries`가
-    가진다. import-linter 독립성 계약이 파일 단위라 두 구현은 서로 import 하지 않는다.
-    오프라인 임계·중지 창 같은 주입 설정도 그쪽으로 함께 갔다(여기선 쓰는 곳이 0이다).
+    조회(투영·집계·존재 판정·관용 파싱) 계약은 여기 없다 —
+    `postgres_store_queries.PostgresStoreQueries`가 가진다. import-linter 독립성 계약이
+    파일 단위라 두 구현은 서로 import 하지 않는다.
+
+    `ControlPolicyRow.__table__`을 **쓰기**에 쓴다(`provision`의 기본 정책 INSERT).
+    남의 테이블이지만 원자성이 컬럼 소유권보다 위다 — 별도 저장소로 쪼개면 두 커밋이
+    갈려 "정책 없는 매장"이 커밋된 채 남는다(백필 마이그레이션
+    `20260710_0001` 의 존재 자체가 그 상태가 실재했다는 증거다). 같은 근거로
+    `AirconRepository.decommission`이 노드 해제를, `HubRepository.release`가 노드
+    해제를 자기 안에 두고 있다. ORM 테이블은 독립성 계약 노드가 아니므로 저장소
+    교차가 아니다.
+    **온도범위 갱신(`retune`)은 여기 없다** — `postgres_control_policy_repository.py`
+    로 갈렸다(포트 docstring 에 근거).
     """
 
     def __init__(self, session_factory: sessionmaker[Session]):
         self.session_factory = session_factory
 
-    def store_exists(self, store_id: UUID) -> bool:
-        # 엔티티 컬럼 대신 literal(1)을 select — 존재 판정에 행 내용이 필요 없다.
-        stores = StoreRow.__table__
-        with self.session_factory() as session:
-            row = session.execute(
-                select(literal(1)).select_from(stores).where(stores.c.id == store_id).limit(1)
-            ).first()
-        return row is not None
+    # ------------------------------------------------------------------ #
+    # Helpers                                                              #
+    # ------------------------------------------------------------------ #
 
-    def create_store(self, name: str, store_type: str, address: str) -> str:
-        """매장 행과 기본 제어정책을 한 트랜잭션으로 생성하고 새 store_id를 반환한다."""
-        store_id = str(uuid7())
+    @staticmethod
+    def _store(row: RowMapping) -> Store:
+        """정본 복원 — **저장값 그대로, 엄격하게.**
+
+        관용(깨진 `schedule` JSONB → 빈 값 강하)을 여기 두면 안 된다. U 가 통짜 UPDATE
+        라 그 빈 값이 (4)에서 되쓰여 **제어 스케줄이 영구 소실**된다(04 §I). 파싱
+        실패는 `StoreSchedule` 의 validator 가 그대로 올린다 — 관용은
+        `PostgresStoreQueries.get_schedule` 에만 있다.
+
+        `status`(문자열 → `StoreStatus`)와 `schedule`(dict → `StoreSchedule`) 변환은
+        pydantic 이 한다. 표시 판정을 태우는 자리는 없다 — 매장에는 lazy 오프라인
+        판정 같은 것이 없다.
+        """
+        return Store(**dict(row))
+
+    @staticmethod
+    def _schedule_json(store: Store) -> dict:
+        """`StoreSchedule` → JSONB 로 넣을 순수 dict.
+
+        `model_dump()` 가 아니라 `model_dump_json()` 을 거치는 이유는 구
+        `save_store_schedule` 과 **한 글자도 다르지 않게** 두기 위해서다(중첩 값의
+        JSON 표현을 pydantic 이 정한다).
+        """
+        return json.loads(store.schedule.model_dump_json())
+
+    # ------------------------------------------------------------------ #
+    # 원자                                                                 #
+    # ------------------------------------------------------------------ #
+
+    def provision(self, store: Store) -> Store:
+        """매장 행 + 그 매장의 기본 제어정책 행을 한 트랜잭션으로 쓴다."""
         stores = StoreRow.__table__
-        control_policies = ControlPolicyRow.__table__
         with write_tx(self.session_factory) as session:
-            session.execute(
-                stores.insert().values(
-                    id=store_id,
-                    name=name,
-                    address=address,
-                    region="",
-                    store_type=store_type,
-                )
-            )
-            # 분류(M-2, store 저장소 잔여 정리): 아래는 control_policies write지만 이관하지
-            # 않는다 — 매장 행과 기본 정책 행을 단일 트랜잭션으로 함께 써야 한다는 게 위
-            # docstring의 계약이다. 별도 저장소로 쪼개면 두 커밋이 갈려 원자성이 깨진다.
-            # M-3(delete_aircon의 control_policies FK 정리, git 4cf8284)과 같은 판단 기준 —
-            # 받을 저장소가 있어도 트랜잭션 경계가 우선한다.
-            # 회수(D-store): "무엇을 기본값으로 삼는가"는 업무 규칙이라 값의 정본은
-            # domain/models/control/values/default_control_policy.py가 쥔다. 이 쓰기가
-            # 원자적이어야 한다는 이유만으로 리포지토리가 남아 값을 참조·삽입한다.
-            session.execute(
-                control_policies.insert().values(
-                    id=str(uuid7()),
-                    store_id=store_id,
-                    aircon_id=None,
-                    name=DEFAULT_POLICY_NAME,
-                    mode=DEFAULT_POLICY_MODE,
-                    status=DEFAULT_POLICY_STATUS,
-                    min_target_temp=DEFAULT_MIN_TARGET_TEMP_C,
-                    max_target_temp=DEFAULT_MAX_TARGET_TEMP_C,
-                    default_target_temp=DEFAULT_TARGET_TEMP_C,
-                    temperature_deadband_c=DEFAULT_TEMPERATURE_DEADBAND_C,
-                    min_command_interval_seconds=DEFAULT_MIN_COMMAND_INTERVAL_SECONDS,
-                    business_hours_only=DEFAULT_BUSINESS_HOURS_ONLY,
-                    parameters={"source": "dashboard_store_create"},
-                )
-            )
-        return store_id
-
-    def get_store_settings(self, store_id: str) -> Optional[StoreSettingsView]:
-        """매장의 모바일 설정(온도범위·영업시간)을 조회한다(없으면 None)."""
-        # 분류(M-2): control_policies 읽기 — store_id·aircon_id IS NULL(매장 대표 정책)
-        # 슬라이스만 본다. 프로덕션 경로에서 이 슬라이스를 쓰는 것은 store뿐이다
-        # (create_store가 생성하고 update_store_temperature_range가 갱신한다) —
-        # 남의 몫이 아니라 매장 설정 자체다.
-        # ※ dev_seed.py 도 같은 슬라이스를 upsert 하지만 그 파일은 첫 줄부터
-        #   「DEVELOPMENT TEST ONLY · 프로덕션 배포 전 제거 대상」이라 셈에서 뺀다.
-        stores = StoreRow.__table__
-        control_policies = ControlPolicyRow.__table__
-        with self.session_factory() as session:
+            # 식별자는 엔티티가 들고 온다 — 전에는 여기서 `str(uuid7())` 로 발급했다.
+            # `region=""`(신규 매장의 지역) 도 여기 SQL 리터럴이었다. 둘 다 업무 규칙이라
+            # `Store.register_as_submitted` 로 갔다.
+            #
+            # ⚠️ `created_at`/`updated_at` 은 `.values()` 에 **없다.** 컬럼
+            #    `server_default now()`(DB 시계)를 받는다 — `list_store_summaries` 가
+            #    `order_by(created_at desc)` 로 정렬하므로 두 시계가 섞이면 안 된다
+            #    (clock 규약 §6 판정 (b)). 엔티티가 값을 들고 오지만 저장을 지시하지
+            #    않는다. 그 비대칭의 정본은 이 주석이 아니라
+            #    tests/unit/test_orm_conventions.py 의 `_ATOMIC_CREATE_SLOTS` 다.
+            #    나머지 컬럼은 전부 적는다 — 전에는 DB/파이썬 기본값에 맡겼는데
+            #    (`status`·`schedule`·`aircon_count` 는 server_default,
+            #     `floor_area_m2`·`business_hours`·`last_occupied` 는 NULL),
+            #    엔티티가 같은 값을 들고 오므로 저장되는 행은 같다. 명시해야
+            #    래칫이 "컬럼이 늘었는데 안 따라왔다"를 잡는다.
             row = (
                 session.execute(
-                    select(
-                        stores.c.business_hours,
-                        control_policies.c.min_target_temp,
-                        control_policies.c.max_target_temp,
+                    insert(stores)
+                    .values(
+                        id=store.id,
+                        name=store.name,
+                        address=store.address,
+                        region=store.region,
+                        store_type=store.store_type,
+                        status=store.status.value,
+                        floor_area_m2=store.floor_area_m2,
+                        aircon_count=store.aircon_count,
+                        business_hours=store.business_hours,
+                        schedule=self._schedule_json(store),
+                        last_occupied=store.last_occupied,
                     )
-                    .select_from(
-                        stores.outerjoin(
-                            control_policies,
-                            and_(
-                                control_policies.c.store_id == stores.c.id,
-                                control_policies.c.aircon_id.is_(None),
-                                control_policies.c.status == "ACTIVE",
-                            ),
-                        )
-                    )
-                    .where(stores.c.id == store_id)
-                    .limit(1)
+                    .returning(*stores.c)
                 )
                 .mappings()
                 .first()
             )
+            self._insert_default_control_policy(session, store.id)
+        # 입력 엔티티가 아니라 RETURNING 행으로 재구성해 돌려준다 —
+        # `floor_area_m2` 가 numeric(10,2) 라 저장 시 반올림된 값이 응답 계약이다.
+        return self._store(row)
 
-        if row is None:
-            return None
+    @staticmethod
+    def _insert_default_control_policy(session: Session, store_id: UUID) -> None:
+        """`provision` 의 두 번째 문장 — 매장 대표 제어정책 기본값 INSERT.
 
-        # 읽기 경로는 저장된 값을 그대로 보존한다(strict write / lenient read).
-        # control_policies엔 16~30 CHECK가 없어 범위 밖 legacy 값이 있을 수 있고,
-        # TemperatureRange() 검증으로 감싸면 조회가 500난다. 헬퍼가 finite 값은
-        # model_construct로 validator를 우회해 보존하고, 비유한(NaN/inf) 쓰레기만
-        # None으로 차단한다. 입력 검증은 write 경로가 계속 강제한다.
-        temperature_range = self._mobile_temperature_range_or_none(
-            row["min_target_temp"],
-            row["max_target_temp"],
-            context="get_store_settings",
-        )
+        `provision` 안에 인라인하지 않고 뗀 이유는 두 가지다:
+        ① 트랜잭션은 그대로다(같은 `session` 을 받는다) — 원자성은 안 깨진다.
+        ② `.values()` 래칫(`_ATOMIC_CREATE_SLOTS`)이 "한 메서드 안의 **유일한**
+           `.values()`" 를 전제한다. 두 INSERT 가 한 메서드에 있으면 그 래칫이
+           `provision` 을 아예 못 잰다 — "위반 0"이 아니라 "검사기가 안 봄"이 된다.
 
-        # StoreSettingsView()는 중첩된 temperature_range를 재검증하므로(model_construct로 만든
-        # 인스턴스도 부모 생성 시 다시 validator를 탄다) 부모도 model_construct로 조립해
-        # 저장값을 보존한다.
-        return StoreSettingsView.model_construct(
-            temperature_range=temperature_range,
-            business_hours=row["business_hours"],
-        )
-
-    def update_store_temperature_range(
-        self,
-        store_id: str,
-        min_c: float,
-        max_c: float,
-    ) -> Optional[TemperatureRange]:
-        """매장 대표 제어정책의 목표 온도범위를 갱신하고 반영된 값을 반환한다(대상 없으면 None)."""
-        # 분류(M-2, 판단 갈림): control_policies UPDATE다. TemperatureRange 값객체 자체는
-        # app/core/domain/models/control/values/temperature_range.py에 "control 도메인"
-        # 값객체로 선언돼 있어 표면만 보면 (가) 남의 몫으로 보인다. 그런데 여기서 갱신하는
-        # 행은 store_id·aircon_id IS NULL인 "매장 대표 정책" 하나뿐이고(제약
-        # uq_control_policies_active_store_default), 그 행의 생성(create_store)·조회
-        # (get_store_settings)를 이미 이 파일이 쥐고 있다 — 쓰기만 떼어 새 저장소로
-        # 옮기면 같은 한 행의 CRUD가 두 저장소로 갈린다. 받을 저장소도 없다(자동제어
-        # 관련 control 저장소는 작업 R·L에서 대부분 철거돼, 프로덕션에서 이 슬라이스를
-        # 읽고 쓰는 것이 store뿐이다 — dev_seed.py 의 upsert 는 dev 전용이라 뺀다).
-        # 그래서 옮기지 않았다.
-        #
-        # 잔류(원자성, D-store): default_target_temp의 greatest(min, least(default, max))
-        # 클램프는 업무 규칙("목표 온도는 항상 새 범위 안에 있어야 한다")이지만 SQL 밖으로
-        # 빼지 않는다 — 클램프가 현재 저장된 default_target_temp를 입력으로 쓰는데, 그
-        # 값을 먼저 SELECT한 뒤 Python에서 계산해 다시 UPDATE하면 두 스텝 사이에 동시
-        # 갱신이 끼어들 수 있다(행 잠금 없이 read-then-write). 한 UPDATE 문 안에서
-        # DB가 현재 값을 읽고 계산하고 쓰는 걸 한 번에 하면 그 경쟁이 없다.
+        회수(D-store): "무엇을 기본값으로 삼는가"는 업무 규칙이라 값의 정본은
+        domain/models/control/values/default_control_policy.py 가 쥔다. 이 쓰기가
+        원자적이어야 한다는 이유만으로 저장소가 남아 값을 참조·삽입한다.
+        (분류 M-2 / M-3 과 같은 판단 기준 — 받을 저장소가 있어도 트랜잭션 경계가 우선한다.)
+        """
         control_policies = ControlPolicyRow.__table__
+        session.execute(
+            control_policies.insert().values(
+                id=str(uuid7()),
+                store_id=store_id,
+                aircon_id=None,
+                name=DEFAULT_POLICY_NAME,
+                mode=DEFAULT_POLICY_MODE,
+                status=DEFAULT_POLICY_STATUS,
+                min_target_temp=DEFAULT_MIN_TARGET_TEMP_C,
+                max_target_temp=DEFAULT_MAX_TARGET_TEMP_C,
+                default_target_temp=DEFAULT_TARGET_TEMP_C,
+                temperature_deadband_c=DEFAULT_TEMPERATURE_DEADBAND_C,
+                min_command_interval_seconds=DEFAULT_MIN_COMMAND_INTERVAL_SECONDS,
+                business_hours_only=DEFAULT_BUSINESS_HOURS_ONLY,
+                parameters={"source": "dashboard_store_create"},
+            )
+        )
+
+    # ------------------------------------------------------------------ #
+    # U                                                                    #
+    # ------------------------------------------------------------------ #
+
+    def update(self, store_id: UUID, mutate: Callable[[Store], None]) -> Store:
+        stores = StoreRow.__table__
         with write_tx(self.session_factory) as session:
+            # (1) 대상 행을 잠근다. **경계 술어가 없다** — 매장 자신은 매장 경계에
+            #     매달리지 않는다(03 규칙 4). 다른 도메인의 U 에서 `store_id` 가 락
+            #     술어에 함께 걸리는 자리가 여기서는 `id` 하나로 접힌다.
+            #     이 락이 stores 행에 대한 동시 쓰기(work order 완료 시
+            #     `postgres_work_order_repository` 의 `status='ACTIVE'` 승격,
+            #     dev 시드 upsert)와 직렬화된다 — 아래 (4)가 통짜 UPDATE 라 락 없이는
+            #     그 승격이 조용히 되감긴다.
+            locked = (
+                session.execute(select(stores).where(stores.c.id == store_id).with_for_update())
+                .mappings()
+                .one_or_none()
+            )
+            if locked is None:
+                raise AppException(StoreErrorCode.STORE_NOT_FOUND)
+
+            # (2) 잠근 행 → 엔티티 복원. **저장값 그대로, 엄격하게**(`_store` 참조).
+            #     깨진 `schedule` JSONB 는 여기서 예외로 올라간다 — 빈 값으로 강하하면
+            #     아래 (4)가 그 빈 값을 저장해 제어 스케줄이 사라진다.
+            entity = self._store(locked)
+            # (3) 호출자가 준 콜백(= 엔티티 메서드). 예외를 내면 아래 UPDATE 는
+            #     발행되지 않고 write_tx 가 커밋 없이 끝나 롤백된다.
+            mutate(entity)
+
+            # (4) 통짜 UPDATE. **식별자를 뺀 저장 컬럼 전부**를 적는다(개수를 여기 적지
+            #     않는다 — 마이그레이션이 컬럼을 더하면 산문이 먼저 낡는다).
+            #     여기서 빠진 컬럼은 지워지는 게 아니라 **갱신이 조용히 유실**된다.
+            #     세 집합(테이블 컬럼 · 엔티티 필드 · 아래 `.values()` 키)이 어긋나는
+            #     순간은 tests/unit/test_orm_conventions.py 의 드리프트 래칫이 잡는다
+            #     (`test_whole_row_update_names_every_column_but_the_identifier`).
+            #
+            #     ⚠️ `updated_at` 만 엔티티 값이 아니라 **DB 시계**(`func.now()`)다.
+            #     구 `update_store_business_hours`·`save_store_schedule` 이 둘 다
+            #     `updated_at=func.now()` 였고, 이 슬롯화는 그 값을 안 건드린다
+            #     (커밋 규율: SQL 을 옮길 때 한 글자도 바꾸지 않는다). 엔티티의
+            #     `change_*` 가 세운 `updated_at` 은 그래서 저장되지 않는다 —
+            #     `PostgresHubRepository.update` 와 같은 모양이다.
+            #     대가: mutate 가 아무것도 안 바꿔도 `updated_at` 이 움직인다. 오늘
+            #     이 슬롯의 두 호출자(영업시간 저장·스케줄 저장)는 둘 다 PUT
+            #     semantics 라 "무변경 PATCH" 라는 상태 자체가 없다.
+            #     `created_at` 은 (2)에서 복원한 저장값을 그대로 되쓴다 — 값이 안 바뀐다.
             row = (
                 session.execute(
-                    update(control_policies)
-                    .where(
-                        control_policies.c.store_id == store_id,
-                        control_policies.c.aircon_id.is_(None),
-                        control_policies.c.status == "ACTIVE",
-                    )
+                    update(stores)
+                    .where(stores.c.id == store_id)
                     .values(
-                        min_target_temp=min_c,
-                        max_target_temp=max_c,
-                        default_target_temp=func.greatest(
-                            min_c, func.least(control_policies.c.default_target_temp, max_c)
-                        ),
+                        name=entity.name,
+                        address=entity.address,
+                        region=entity.region,
+                        store_type=entity.store_type,
+                        status=entity.status.value,
+                        floor_area_m2=entity.floor_area_m2,
+                        aircon_count=entity.aircon_count,
+                        business_hours=entity.business_hours,
+                        schedule=self._schedule_json(entity),
+                        last_occupied=entity.last_occupied,
+                        created_at=entity.created_at,
                         updated_at=func.now(),
                     )
-                    .returning(control_policies.c.min_target_temp, control_policies.c.max_target_temp)
+                    .returning(*stores.c)
                 )
                 .mappings()
                 .first()
             )
-
-        if row is None:
-            return None
-
-        # RETURNING으로 되읽은 DB 값 반환도 읽기 경로다. 입력값은 usecase(:19)에서
-        # 이미 TemperatureRange()로 검증됐으므로 여기선 저장값을 validator로
-        # 다시 안 터뜨리고 그대로 보존한다. finite 값은 model_construct로 보존하고,
-        # 비유한 값(방어)만 None으로 차단한다.
-        return self._mobile_temperature_range_or_none(
-            row["min_target_temp"],
-            row["max_target_temp"],
-            context="update_store_temperature_range",
-        )
-
-    def update_store_business_hours(
-        self,
-        store_id: str,
-        business_hours: dict,
-    ) -> Optional[dict]:
-        """매장 영업시간(JSONB)을 교체하고 저장된 값을 반환한다(대상 없으면 None)."""
-        stores = StoreRow.__table__
-        with write_tx(self.session_factory) as session:
-            row = (
-                session.execute(
-                    update(stores)
-                    .where(stores.c.id == store_id)
-                    .values(business_hours=business_hours, updated_at=func.now())
-                    .returning(stores.c.business_hours)
-                )
-                .mappings()
-                .first()
-            )
-
-        if row is None:
-            return None
-        return row["business_hours"] or self._empty_business_hours()
-
-    def get_store_schedule(self, store_id: str) -> Optional[StoreSchedule]:
-        """stores.schedule JSONB 조회 → StoreSchedule 반환.
-        매장 없음 → None. 깨진 JSONB → ValidationError 잡아 StoreSchedule() 강하 + 에러 로그.
-        """
-        # 판정(D-store, 파싱 실패 삼킴): 의도된 관용(strict write / lenient read, 파일 내
-        # get_store_settings·_mobile_temperature_range_or_none과 같은 원칙)이다 — 사고가
-        # 아니다. 쓰기(save_store_schedule)는 이미 검증된 StoreSchedule 도메인 객체만
-        # 받으므로 정상 경로에서 깨진 JSONB가 새로 생기지 않는다. null·비dict·검증 실패는
-        # 전부 레거시/외부 변조 방어용이라, 조회를 500으로 죽이는 대신 에러 로그를 남기고
-        # 빈 StoreSchedule()로 내려간다 — 그대로 두고 이유만 밝힌다.
-        stores = StoreRow.__table__
-        with self.session_factory() as session:
-            row = session.execute(select(stores.c.schedule).where(stores.c.id == store_id)).mappings().first()
-
-        if row is None:
-            return None
-
-        raw = row["schedule"]
-        if raw is None:
-            _logger.error(
-                "get_store_schedule: store %s schedule is null — safe fallback StoreSchedule()",
-                store_id,
-            )
-            return StoreSchedule()
-
-        try:
-            data = raw if isinstance(raw, dict) else json.loads(raw)
-            if not isinstance(data, dict):
-                raise ValueError(
-                    f"get_store_schedule: schedule JSONB가 dict가 아님 (type={type(data).__name__})"
-                )
-            return StoreSchedule.model_validate(data)
-        except Exception as exc:
-            _logger.error(
-                "get_store_schedule: store %s — 파싱 실패, safe fallback StoreSchedule(). err=%s",
-                store_id,
-                exc,
-            )
-            return StoreSchedule()
-
-    def save_store_schedule(
-        self,
-        store_id: str,
-        schedule: StoreSchedule,
-    ) -> Optional[StoreSchedule]:
-        """stores.schedule 전체 교체. 매장 없으면 None 반환."""
-        # FIXME(정본 통일): 제어가 읽는 영업시간 정본이 이 컬럼인데, 여기로 쓰는 경로가
-        #   PUT /dashboard/stores/{id}/schedule 하나뿐이고 그건 플랫폼 관리자 전용이다
-        #   (dashboard_router.save_store_schedule — Security(get_dashboard_admin_session)).
-        #   사장님이 모바일에서 바꾼 영업시간은 stores.business_hours에 따로 쌓이고
-        #   (UpdateStoreBusinessHoursUsecase), 그걸 이 컬럼으로 옮겨오는 코드는 0건이다.
-        #   그래서 (1) 사장님은 제어용 영업시간을 바꿀 수단이 없고, (2) create_store가
-        #   schedule을 안 넣어 대부분의 매장이 server_default(operating.hours: [] =
-        #   영업 구간 0개)로 만들어진 뒤 아무도 이 함수를 부르지 않아 그대로 남는다.
-        #   지금 조용한 이유 — 자동제어 루프가 코드에서 삭제돼(TG-222, app/main.py) 이 값을
-        #   주기적으로 읽는 쪽이 없다. 남은 유일한 독자는 관리자 전용 setpoint 오버라이드
-        #   생성 가드뿐이다(ManageOverrideUsecase.create → resolve_schedule_state, hours가
-        #   비면 occupied=False라 422 OVERRIDE_OUTSIDE_BUSINESS_HOURS로 막힌다).
-        #   상세: docs/superpowers/specs/2026-07-11-rule-based-auto-control-design.md
-        #   (§14 비범위 — 별도 PR)
-        #
-        #   UPDATE(작업 R, 2026-07-27): 위 문단이 말하던 "남은 유일한 독자"도 없어졌다.
-        #   ManageOverrideUsecase가 「사용처 0 경로 정리」로 철거되며 OVERRIDE_OUTSIDE_
-        #   BUSINESS_HOURS 에러코드도 raiser 0건이라 함께 삭제했다(dashboard_error_code.py).
-        #   실측: resolve_schedule_state·compute_setpoint_until의 프로덕션 호출자는 이제
-        #   0건 — 호출하는 코드가 남은 곳은 domain/services/__init__.py의 re-export와
-        #   tests/unit/test_store_schedule.py다(그 밖엔 store/values/schedule.py의
-        #   소비처 주석이 이름만 언급한다). 즉 이 컬럼은 지금 어떤 프로덕션 경로도
-        #   읽지 않는다. 원문은 삭제 당시의 판단 근거로 남겨둔다(지우지 않는다).
-        schedule_dict = json.loads(schedule.model_dump_json())
-        stores = StoreRow.__table__
-        with write_tx(self.session_factory) as session:
-            row = (
-                session.execute(
-                    update(stores)
-                    .where(stores.c.id == store_id)
-                    .values(schedule=schedule_dict, updated_at=func.now())
-                    .returning(stores.c.schedule)
-                )
-                .mappings()
-                .first()
-            )
-
-        if row is None:
-            return None
-
-        raw = row["schedule"]
-        data = raw if isinstance(raw, dict) else json.loads(raw)
-        try:
-            return StoreSchedule.model_validate(data)
-        except ValidationError as exc:
-            # 판정(D-store, 파싱 실패 삼킴): 쓰기 자체는 이미 성공했다(위 UPDATE·commit).
-            # 이 실패는 "RETURNING으로 되읽은 값을 재검증"하는 방어적 이중 확인 단계일
-            # 뿐이라, 실패해도 쓰기를 롤백하거나 예외를 전파하지 않는다 — 이미 검증을
-            # 통과해 들어온 입력 schedule(파라미터) 객체를 그대로 돌려주는 게 안전하고
-            # 정확하다(그 값이 곧 방금 직렬화해 저장한 값이다). get_store_schedule과 같은
-            # strict write / lenient read 원칙의 쓰기측 대응 — 사고가 아니라 의도다.
-            _logger.error(
-                "save_store_schedule: post-write validate failed for store %s: %s",
-                store_id,
-                exc,
-            )
-            return schedule
-
-    @staticmethod
-    def _empty_business_hours() -> dict:
-        return {
-            "weekly": {
-                "mon": None,
-                "tue": None,
-                "wed": None,
-                "thu": None,
-                "fri": None,
-                "sat": None,
-                "sun": None,
-            },
-            "overrides": [],
-        }
-
-    @staticmethod
-    def _mobile_temperature_range_or_none(
-        min_raw: object,
-        max_raw: object,
-        *,
-        context: str,
-    ) -> Optional[TemperatureRange]:
-        """DB 저장 온도값을 읽기 경로용 TemperatureRange로 변환.
-
-        strict write / lenient read 원칙: finite 값은 범위 밖(legacy 10·40 등)이라도
-        model_construct로 validator를 우회해 저장값을 왜곡 없이 그대로 보존한다.
-
-        단, 비유한(NaN·inf·-inf) 값은 DB CHECK(min ≤ default ≤ max 순서만 검사)를
-        통과해 저장될 수 있는데, 보존해봤자 JSONResponse 직렬화에서
-        `Out of range float values are not JSON compliant`로 500을 유발하는 쓰레기다.
-        보존 의미가 없으므로 repo 경계에서 정책 없음(None)으로 차단하고 에러 로그를 남긴다.
-        """
-        min_c = _float_or_none(min_raw)
-        max_c = _float_or_none(max_raw)
-        if min_c is None or max_c is None:
-            return None
-        if not (math.isfinite(min_c) and math.isfinite(max_c)):
-            _logger.error(
-                "%s: 비유한 온도값 감지 (min_c=%r, max_c=%r) → 정책 없음(None) 취급",
-                context,
-                min_c,
-                max_c,
-            )
-            return None
-        return TemperatureRange.model_construct(min_c=min_c, max_c=max_c)
+            # (4-1) 오늘은 도달 불가다 — (1)의 락 술어와 (4)의 UPDATE 술어가 `id` 로
+            #     같아서 잠긴 행은 반드시 갱신된다. 그래도 막는 이유는 (5)의
+            #     `_store(None)` 이 TypeError 로 터져 타입 있는 404 가 무번역 500 으로
+            #     열화하는 것을 원치 않기 때문이다(Hub 선례).
+            if row is None:
+                raise AppException(StoreErrorCode.STORE_NOT_FOUND)
+        # (5) 갱신된 행으로 재구성해 반환. 저장값 그대로다.
+        return self._store(row)

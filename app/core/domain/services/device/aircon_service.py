@@ -4,7 +4,9 @@
 핵심책임: 상위 존재조건(매장·에어컨 존재) 검증 후 영속화를 저장소 포트에 위임.
 협력자:
   - ports.AirconRepository : 에어컨 영속화·조회 통로(구현은 outbound 어댑터가 주입).
-  - ports.StoreRepository : 매장 존재 확인 전용 통로.
+  - queries.StoreQueries : 매장 존재 확인 전용 통로(`exists`). 정본이 아니라 조회 갈래다 —
+    존재 판정에 행 내용이 필요 없고, 엔티티를 세우면 아래 create 가 재구성 실패라는
+    새 실패 모드를 얻는다(`ports/queries/store_queries.py` 의 `exists` docstring).
   - domain.models.device.aircon.Aircon / composite.AirconWithNodesView : 반환 도메인 타입.
   - common.error.AppException/StoreErrorCode : 검증 실패를 도메인 에러코드로 표현
     (AIRCON_NOT_FOUND 는 이제 저장소가 술어 0행 시점에 직접 던진다).
@@ -19,8 +21,8 @@ from app.common.error import AppException, StoreErrorCode
 from app.core.domain.models.device.aircon import Aircon
 from app.core.ports.contracts.composite import AirconWithNodesView
 from app.core.ports.queries.device_queries import DeviceQueries
+from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.repositories.aircon_repository import AirconRepository
-from app.core.ports.repositories.store_repository import StoreRepository
 
 
 class AirconService:
@@ -28,14 +30,14 @@ class AirconService:
         self,
         aircon_repository: AirconRepository,
         device_queries: DeviceQueries,
-        store_repository: StoreRepository,
+        store_queries: StoreQueries,
     ):
         # 구체 DB 클래스가 아닌 포트 추상만 주입받아 의존성 역전을 유지.
         # 정본(엔티티 계약)과 조회(조인 투영)를 따로 받는다 — 같은 어댑터가 둘 다 만족하지만
         # 시그니처가 "이 서비스가 어느 계약을 쓰는가"를 말하게 둔다.
         self.aircon_repository = aircon_repository
         self.device_queries = device_queries
-        self.store_repository = store_repository
+        self.store_queries = store_queries
 
     def create(
         self,
@@ -51,7 +53,7 @@ class AirconService:
     ) -> Aircon:
         # 무결성은 DB FK(fk_aircons_store_id_stores)가 지킨다 — 여기서 선검증하는 건
         # IntegrityError(500) 대신 STORE_NOT_FOUND(404)를 주기 위해서다.
-        if not self.store_repository.store_exists(store_id):
+        if not self.store_queries.exists(store_id):
             raise AppException(StoreErrorCode.STORE_NOT_FOUND)
         # 엔티티가 자기를 만든다 — 식별자·시각·초기 상태가 여기서 선다.
         # **값 규칙은 안 건다**(`register` 가 아니라 `register_as_submitted`). 목록 밖

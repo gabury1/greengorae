@@ -1,11 +1,37 @@
+"""매장 설정(온도범위·영업시간) 어댑터 — 세 갈래로 갈린 뒤의 SQL 계약.
+
+2026-08-01 항목 7 전까지 아래 셋이 전부 `PostgresStoreRepository` 한 클래스에 있었다.
+어디로 갔는지와 **그 근거**는 각 포트 docstring 에 있고, 여기서는 갈린 뒤에도 발행되는
+SQL 이 그대로인지를 잰다(커밋 규율: 옮길 때 SQL 을 한 글자도 바꾸지 않는다):
+
+    get_store_settings            → PostgresStoreQueries.get_settings              (조회)
+    update_store_temperature_range→ PostgresControlPolicyRepository.retune         (원자)
+    update_store_business_hours   → PostgresStoreRepository.update + change_business_hours (U)
+
+세 번째만 모양이 바뀌었다 — U 슬롯이라 **락 SELECT → 복원 → mutate → 통짜 UPDATE** 다.
+그래서 이 파일의 마지막 테스트는 "UPDATE 에 status 술어가 없다"에 더해 락 술어와
+통짜 UPDATE 라는 새 성질도 함께 잰다.
+"""
+
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy.dialects import postgresql
 
+from app.core.adapters.outbound.persistence.orm.store import StoreRow
+from app.core.adapters.outbound.persistence.postgres_control_policy_repository import (
+    PostgresControlPolicyRepository,
+)
+from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
+from app.core.domain.models.store.store import Store
+
+_STORE_ID = UUID("019700ff-0000-7000-8000-00000000c001")
+_NOW = datetime(2026, 8, 1, 3, 0, tzinfo=timezone.utc)
 
 
 class FakeResult:
@@ -16,6 +42,9 @@ class FakeResult:
         return self
 
     def first(self) -> dict[str, Any] | None:
+        return self._row
+
+    def one_or_none(self) -> dict[str, Any] | None:
         return self._row
 
 
@@ -54,7 +83,25 @@ class FakeSessionFactory:
         return FakeSession(self)
 
 
-def build_repo(row: dict[str, Any] | None):
+def build_queries(row: dict[str, Any] | None):
+    session_factory = FakeSessionFactory(row)
+    return (
+        PostgresStoreQueries(
+            session_factory,
+            device_offline_threshold_seconds=90,
+            hub_offline_threshold_seconds=90,
+            pause_automation_window_minutes=30,
+        ),
+        session_factory,
+    )
+
+
+def build_policy_repo(row: dict[str, Any] | None):
+    session_factory = FakeSessionFactory(row)
+    return PostgresControlPolicyRepository(session_factory), session_factory
+
+
+def build_store_repo(row: dict[str, Any] | None):
     session_factory = FakeSessionFactory(row)
     return PostgresStoreRepository(session_factory), session_factory
 
@@ -82,8 +129,23 @@ def _pg_params(statement) -> dict[str, Any]:
     return dict(statement.compile(dialect=postgresql.dialect()).params)
 
 
-def test_get_store_settings_returns_temperature_range_from_active_policy():
-    repo, session_factory = build_repo(
+def _store_row(**overrides: Any) -> dict[str, Any]:
+    """잠긴 stores 행 대역 — 저장 컬럼 전부를 채운다(복원이 엄격하다)."""
+    store = Store.register_as_submitted(name="카페 서늘", address="", store_type="CAFE", now=_NOW)
+    row = {name: getattr(store, name) for name in StoreRow.__table__.columns.keys()}
+    row["id"] = _STORE_ID
+    row["schedule"] = {}
+    row.update(overrides)
+    return row
+
+
+# ---------------------------------------------------------------------------
+# 조회 갈래 — StoreQueries.get_settings
+# ---------------------------------------------------------------------------
+
+
+def test_get_settings_returns_temperature_range_from_active_policy():
+    queries, session_factory = build_queries(
         {
             "business_hours": {"weekly": {}, "overrides": []},
             "min_target_temp": Decimal("24.0"),
@@ -91,7 +153,7 @@ def test_get_store_settings_returns_temperature_range_from_active_policy():
         },
     )
 
-    settings = repo.get_store_settings("store-1")
+    settings = queries.get_settings("store-1")
 
     assert settings is not None
     assert settings.temperature_range.min_c == 24.0
@@ -109,9 +171,9 @@ def test_get_store_settings_returns_temperature_range_from_active_policy():
     assert "ACTIVE" in _pg_params(stmt).values()
 
 
-def test_get_store_settings_falls_back_to_business_hours_without_policy():
+def test_get_settings_falls_back_to_business_hours_without_policy():
     # Store exists (row present) but no active control policy -> temp cols null.
-    repo, _session_factory = build_repo(
+    queries, _session_factory = build_queries(
         {
             "business_hours": {"weekly": {}, "overrides": []},
             "min_target_temp": None,
@@ -119,25 +181,30 @@ def test_get_store_settings_falls_back_to_business_hours_without_policy():
         },
     )
 
-    settings = repo.get_store_settings("store-1")
+    settings = queries.get_settings("store-1")
 
     assert settings is not None
     assert settings.temperature_range is None
     assert settings.business_hours == {"weekly": {}, "overrides": []}
 
 
-def test_get_store_settings_returns_none_when_store_missing():
-    repo, _session_factory = build_repo(None)
+def test_get_settings_returns_none_when_store_missing():
+    queries, _session_factory = build_queries(None)
 
-    assert repo.get_store_settings("store-1") is None
+    assert queries.get_settings("store-1") is None
 
 
-def test_update_store_temperature_range_updates_policy_with_default_clamp():
-    repo, session_factory = build_repo(
+# ---------------------------------------------------------------------------
+# 원자 — ControlPolicyRepository.retune
+# ---------------------------------------------------------------------------
+
+
+def test_retune_updates_policy_with_default_clamp():
+    repo, session_factory = build_policy_repo(
         {"min_target_temp": Decimal("24.0"), "max_target_temp": Decimal("27.0")},
     )
 
-    result = repo.update_store_temperature_range("store-1", 24.0, 27.0)
+    result = repo.retune(store_id=_STORE_ID, min_temp=24.0, max_temp=27.0, now=_NOW)
 
     assert result is not None
     assert result.min_c == 24.0
@@ -154,6 +221,9 @@ def test_update_store_temperature_range_updates_policy_with_default_clamp():
     assert "max_target_temp=" in low
     assert "default_target_temp=greatest(" in low.replace(" ", "")
     assert "least(control_policies.default_target_temp," in low
+    # 대상 술어 셋이 **UPDATE 의 WHERE 안**에 있다는 것이 이 원자의 축이다 — 술어가
+    # 문장 밖으로 나가면(먼저 SELECT 해서 id 를 찾고 그 id 로 UPDATE) 그 사이에 정책이
+    # 비활성화돼도 죽은 행에 쓰고 200 을 준다.
     assert "aircon_id is null" in low
     assert "control_policies.status = " in low
     # settings_update_events table was removed; must not be referenced anymore.
@@ -162,35 +232,100 @@ def test_update_store_temperature_range_updates_policy_with_default_clamp():
     params = _pg_params(update_stmt)
     assert 24.0 in params.values()
     assert 27.0 in params.values()
-    assert "store-1" in params.values()
+    assert _STORE_ID in params.values()
     assert "ACTIVE" in params.values()
+    # `updated_at` 은 **앱 시계**다(주입받은 `now`). DB 시계로 되돌아가면 여기가 빨개진다.
+    assert _NOW in params.values()
     # 쓰기 경로는 명시 커밋으로 닫힌다 — 커밋이 빠지면 UPDATE가 롤백된다.
     assert session_factory.commits == 1
 
 
-def test_update_store_temperature_range_returns_none_when_policy_missing():
-    repo, session_factory = build_repo(None)
+def test_retune_returns_none_when_policy_missing():
+    repo, session_factory = build_policy_repo(None)
 
-    assert repo.update_store_temperature_range("store-1", 24.0, 27.0) is None
+    assert repo.retune(store_id=_STORE_ID, min_temp=24.0, max_temp=27.0, now=_NOW) is None
     joined = _joined(session_factory)
     assert "update control_policies" in joined
     assert "insert into control_policies" not in joined
 
 
-def test_update_store_business_hours_does_not_filter_by_store_status():
+def test_retune_helper_blocks_nonfinite_preserves_finite():
+    """쓰기 경로의 RETURNING 되읽기도 읽기다 — finite 는 보존, 비유한은 None.
+
+    ⚠️ 이 헬퍼는 `PostgresStoreQueries._mobile_temperature_range_or_none` 의 **쌍둥이**다
+    (독립성 계약이 파일 단위라 서로 import 할 수 없다). 조회 쪽 짝은
+    tests/unit/test_postgres_repo_mobile.py 가 잰다 — 한쪽만 고치면 읽기와 쓰기의
+    방어가 갈린다. 두 파일이 같은 성질을 각자 재는 이유가 그것이다.
+    """
+    helper = PostgresControlPolicyRepository._temperature_range_or_none
+    assert helper(Decimal("10.0"), Decimal("40.0"), context="test").min_c == 10.0
+    assert helper(Decimal("Infinity"), Decimal("27.0"), context="test") is None
+    assert helper(Decimal("24.0"), Decimal("-Infinity"), context="test") is None
+    assert helper(None, Decimal("27.0"), context="test") is None
+
+
+# ---------------------------------------------------------------------------
+# U — StoreRepository.update (영업시간 저장이 타는 자리)
+# ---------------------------------------------------------------------------
+
+
+def test_update_business_hours_does_not_filter_by_store_status():
     business_hours = {"weekly": {}, "overrides": []}
-    repo, session_factory = build_repo({"business_hours": business_hours})
+    repo, session_factory = build_store_repo(_store_row(business_hours=business_hours))
 
-    result = repo.update_store_business_hours("store-1", business_hours)
+    updated = repo.update(
+        _STORE_ID,
+        lambda store: store.change_business_hours(business_hours, now=_NOW),
+    )
 
-    assert result == business_hours
+    assert updated.business_hours == business_hours
+
     update_stmt = next(stmt for stmt in session_factory.statements if "update stores" in str(stmt).lower())
     low = _pg_sql(update_stmt)
-    assert "status" not in low
+    # 매장 status 로 대상을 거르지 않는다 — 구 `update_store_business_hours` 의 계약이다.
+    # (`status` 는 SET 절과 RETURNING 절에도 나온다. **WHERE 절만** 잘라서 본다.)
+    where_clause = low.split(" where ", 1)[1].split(" returning ", 1)[0]
+    assert "status" not in where_clause
 
-    # ORM 전환 후 바인드파라미터 이름은 자동 생성(id_1 등)이라 구 raw text()의
-    # :store_id와 다르다 — 값으로 존재를 확인한다.
     params = _pg_params(update_stmt)
-    assert "store-1" in params.values()
+    assert _STORE_ID in params.values()
     assert business_hours in params.values()
     assert session_factory.commits == 1
+
+
+def test_update_locks_the_row_before_reading_it():
+    """(1) 락 SELECT 가 `FOR UPDATE` 인지.
+
+    통짜 UPDATE 라 락이 없으면 그 사이에 끼어든 다른 쓰기(work order 완료 시 stores
+    상태 승격 등)가 **조용히 되감긴다**. 락은 이 슬롯의 성질이지 장식이 아니다.
+    """
+    repo, session_factory = build_store_repo(_store_row())
+
+    repo.update(_STORE_ID, lambda store: store.change_business_hours({}, now=_NOW))
+
+    lock_stmt = session_factory.statements[0]
+    low = _pg_sql(lock_stmt)
+    assert "for update" in low
+    assert "from stores" in low
+    assert _STORE_ID in _pg_params(lock_stmt).values()
+
+
+def test_update_writes_every_stored_column_but_the_identifier():
+    """(4) 통짜 UPDATE — SET 대상이 `id` 를 뺀 저장 컬럼 전부인지.
+
+    여기서 빠진 컬럼은 지워지는 게 아니라 **갱신이 조용히 유실**된다. 같은 등식을
+    `tests/unit/test_orm_conventions.py` 가 AST 로 잰다 — 여기는 실제 컴파일된 UPDATE 로
+    한 번 더 잰다(그쪽은 `.values()` 키를 읽고, 여기는 발행 SQL 을 읽는다).
+    """
+    repo, session_factory = build_store_repo(_store_row())
+
+    repo.update(_STORE_ID, lambda store: store.change_business_hours({}, now=_NOW))
+
+    update_stmt = next(stmt for stmt in session_factory.statements if "update stores" in str(stmt).lower())
+    set_clause = _pg_sql(update_stmt).split(" set ", 1)[1].split(" where ", 1)[0]
+    expected = set(StoreRow.__table__.columns.keys()) - {"id"}
+    missing = sorted(name for name in expected if f"{name}=" not in set_clause.replace(" ", ""))
+    assert missing == [], f"통짜 UPDATE 에서 빠진 컬럼(갱신이 조용히 유실된다): {missing}"
+    assert "id=" not in set_clause.replace(" ", "").replace("aircon_count=", "").replace("store_id=", ""), (
+        "식별자는 WHERE 술어지 SET 대상이 아니다"
+    )

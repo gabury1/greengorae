@@ -22,7 +22,7 @@ from app.common.error import AppException, DeviceErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.adapters.outbound.persistence.postgres_aircon_repository import PostgresAirconRepository
-from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
+from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
 from app.core.application.device import CreateAirconUsecase
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.services.device.aircon_service import AirconService
@@ -167,8 +167,8 @@ def test_create_aircon_twice_with_same_name_returns_409_envelope():
     # STORE_NOT_FOUND 404를 재려면 이 fake로는 안 된다. 매장 부재를 표현할 수 있는 fake가 따로 필요하다.
     session_factory = FakeUniqueAirconSessionFactory()
     repo = PostgresAirconRepository(session_factory)
-    store_repo = PostgresStoreRepository(session_factory)
-    usecase = CreateAirconUsecase(AirconService(repo, repo, store_repo))
+    store_queries = PostgresStoreQueries(session_factory)
+    usecase = CreateAirconUsecase(AirconService(repo, repo, store_queries))
 
     app = FastAPI()
     register_error_handlers(app)

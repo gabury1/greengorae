@@ -19,7 +19,7 @@ from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.ports.repositories.store_scope import ANY_STORE
-from tests.conftest import FakeDeviceRepository, FakeStoreRepository
+from tests.conftest import FakeDeviceRepository, FakeStoreQueries
 
 
 class TestUpdateAirconRequestValidation:
@@ -401,7 +401,7 @@ class TestPostgresFindAircon:
 
 def _client_with(store_id, aircon):
     repo = FakeDeviceRepository()
-    store_repo = FakeStoreRepository()
+    store_repo = FakeStoreQueries()
     store_repo.stores.add(store_id)
     repo.aircons[aircon.id] = aircon
     usecase = UpdateAirconUsecase(AirconService(repo, repo, store_repo))

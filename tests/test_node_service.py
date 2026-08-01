@@ -9,10 +9,10 @@ from tests.conftest import make_aircon, make_hub, make_node
 
 
 class TestNodeServiceValidateForPairing:
-    def test_validate_for_pairing_success(self, node_service, fake_repo, fake_store_repo):
+    def test_validate_for_pairing_success(self, node_service, fake_repo, fake_store_queries):
         """노드가 존재하고, 미배정이며, 타입 일치, 같은 매장 소속이면 Node 반환."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         hub = make_hub(store_id=store_id)
         fake_repo.hubs[hub.id] = hub
         aircon = make_aircon(store_id)
@@ -25,10 +25,10 @@ class TestNodeServiceValidateForPairing:
         assert result.id == node.id
         assert result.node_type == "SENSOR_NODE"
 
-    def test_validate_node_not_found(self, node_service, fake_repo, fake_store_repo):
+    def test_validate_node_not_found(self, node_service, fake_repo, fake_store_queries):
         """존재하지 않는 node_id → NODE_NOT_FOUND."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         aircon = make_aircon(store_id)
         fake_repo.aircons[aircon.id] = aircon
 
@@ -36,12 +36,12 @@ class TestNodeServiceValidateForPairing:
             node_service.validate_for_pairing(uuid4(), aircon.id, "SENSOR_NODE")
         assert exc_info.value.error_code == DeviceErrorCode.NODE_NOT_FOUND
 
-    def test_validate_node_not_in_store(self, node_service, fake_repo, fake_store_repo):
+    def test_validate_node_not_in_store(self, node_service, fake_repo, fake_store_queries):
         """노드의 허브가 다른 매장 소속이면 NODE_NOT_IN_STORE."""
         store_a = uuid4()
         store_b = uuid4()
-        fake_store_repo.stores.add(store_a)
-        fake_store_repo.stores.add(store_b)
+        fake_store_queries.stores.add(store_a)
+        fake_store_queries.stores.add(store_b)
 
         # 허브는 store_a에 소속
         hub = make_hub(store_id=store_a)
@@ -59,10 +59,10 @@ class TestNodeServiceValidateForPairing:
             node_service.validate_for_pairing(node.id, aircon.id, "SENSOR_NODE")
         assert exc_info.value.error_code == DeviceErrorCode.NODE_NOT_IN_STORE
 
-    def test_validate_node_type_mismatch(self, node_service, fake_repo, fake_store_repo):
+    def test_validate_node_type_mismatch(self, node_service, fake_repo, fake_store_queries):
         """노드가 SENSOR_NODE인데 expected_type이 IR_NODE이면 NODE_TYPE_MISMATCH."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         hub = make_hub(store_id=store_id)
         fake_repo.hubs[hub.id] = hub
         aircon = make_aircon(store_id)
@@ -74,10 +74,10 @@ class TestNodeServiceValidateForPairing:
             node_service.validate_for_pairing(node.id, aircon.id, "IR_NODE")
         assert exc_info.value.error_code == DeviceErrorCode.NODE_TYPE_MISMATCH
 
-    def test_validate_node_already_paired(self, node_service, fake_repo, fake_store_repo):
+    def test_validate_node_already_paired(self, node_service, fake_repo, fake_store_queries):
         """이미 다른 에어컨에 배정된 노드 → NODE_ALREADY_PAIRED (409)."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         hub = make_hub(store_id=store_id)
         fake_repo.hubs[hub.id] = hub
         aircon_a = make_aircon(store_id)
@@ -100,10 +100,10 @@ class TestNodeServiceValidateForPairing:
 
 
 class TestNodeServiceUnpair:
-    def test_unpair_success(self, node_service, fake_repo, fake_store_repo):
+    def test_unpair_success(self, node_service, fake_repo, fake_store_queries):
         """배정된 노드를 해제하면 aircon_id가 None이 된다."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         hub = make_hub(store_id=store_id)
         fake_repo.hubs[hub.id] = hub
         aircon = make_aircon(store_id)
@@ -120,10 +120,10 @@ class TestNodeServiceUnpair:
 
         assert fake_repo.nodes[node.id].aircon_id is None
 
-    def test_unpair_wrong_aircon(self, node_service, fake_repo, fake_store_repo):
+    def test_unpair_wrong_aircon(self, node_service, fake_repo, fake_store_queries):
         """노드가 aircon_a에 속해있는데 aircon_b로 unpair 시 NODE_NOT_FOUND."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         hub = make_hub(store_id=store_id)
         fake_repo.hubs[hub.id] = hub
         aircon_a = make_aircon(store_id)

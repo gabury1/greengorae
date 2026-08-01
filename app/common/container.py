@@ -62,6 +62,9 @@ from app.core.adapters.outbound.persistence.postgres_insights_queries import Pos
 from app.core.adapters.outbound.persistence.postgres_device_command_repository import (
     PostgresDeviceCommandRepository,
 )
+from app.core.adapters.outbound.persistence.postgres_control_policy_repository import (
+    PostgresControlPolicyRepository,
+)
 from app.core.adapters.outbound.persistence.postgres_schema_readiness import PostgresSchemaReadiness
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 from app.core.adapters.outbound.persistence.postgres_admin_queries import PostgresAdminQueries
@@ -298,6 +301,10 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 정본은 session_factory 하나만 받는다 — 오프라인 임계·중지 창은 전부 조회 쪽
     # 판정에만 쓰여서 PostgresStoreQueries 로 함께 갔다(아래 store_queries 참조).
     store_repo = PostgresStoreRepository(session_factory)
+    # 매장 대표 제어정책(control_policies)의 쓰기는 별도 포트다 — 한 저장소가 엔티티
+    # 둘을 이고 있으면 CRUD 슬롯이 두 벌 충돌한다(포트 docstring 참조). 그 정책 행의
+    # **생성**만 원자성 때문에 store_repo.provision 에 남아 있다.
+    control_policy_repo = PostgresControlPolicyRepository(session_factory)
     device_queries = PostgresDeviceQueries(
         session_factory,
         offline_threshold_seconds=settings.device_offline_threshold_seconds,
@@ -319,10 +326,10 @@ def build_app_container(settings: Settings) -> AppContainer:
     feedback_repository = PostgresFeedbackRepository(session_factory)
     device_registration = DeviceRegistrationService(hub_repo, node_repo)
     report_service = ReportService(repo=telemetry_repo, device_registration=device_registration)
-    aircon_service = AirconService(aircon_repo, device_queries, store_repo)
+    aircon_service = AirconService(aircon_repo, device_queries, store_queries)
     node_service = NodeService(node_repo, aircon_repo, hub_repo)
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
-    hub_service = HubService(hub_repo, device_queries, store_repo)
+    hub_service = HubService(hub_repo, device_queries, store_queries)
     command_service = CommandService(
         repo=device_command_repo,
         telemetry_repo=telemetry_repo,
@@ -427,9 +434,9 @@ def build_app_container(settings: Settings) -> AppContainer:
         ),
         create_mobile_feedback_usecase=CreateMobileFeedbackUsecase(feedback_repository),
         get_mobile_recent_events_usecase=GetMobileRecentEventsUsecase(feedback_queries),
-        get_mobile_settings_usecase=GetStoreSettingsUsecase(store_repo),
+        get_mobile_settings_usecase=GetStoreSettingsUsecase(store_queries),
         update_mobile_business_hours_usecase=UpdateStoreBusinessHoursUsecase(store_repo),
-        update_mobile_temperature_range_usecase=UpdateStoreTemperatureRangeUsecase(store_repo),
+        update_mobile_temperature_range_usecase=UpdateStoreTemperatureRangeUsecase(control_policy_repo),
         list_dashboard_stores_usecase=list_dashboard_stores_usecase,
         get_dashboard_store_detail_usecase=GetStoreDetailUsecase(store_queries),
         get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(telemetry_repo),
@@ -486,13 +493,13 @@ def build_app_container(settings: Settings) -> AppContainer:
         ),
         test_usecase=TestUsecase(command_service),
         api_key=settings.api_key or None,
-        get_store_schedule_usecase=GetStoreScheduleUsecase(store_repo),
+        get_store_schedule_usecase=GetStoreScheduleUsecase(store_queries),
         save_store_schedule_usecase=SaveStoreScheduleUsecase(store_repo),
         get_control_status_usecase=GetControlStatusUsecase(
             zone_queries=control_zone_queries,
         ),
         create_store_usecase=CreateStoreUsecase(store_repo),
-        create_work_order_usecase=CreateWorkOrderUsecase(work_order_repo, hub_repo, node_repo, store_repo),
+        create_work_order_usecase=CreateWorkOrderUsecase(work_order_repo, hub_repo, node_repo, store_queries),
         list_work_orders_usecase=ListWorkOrdersUsecase(work_order_queries),
         get_work_order_detail_usecase=GetWorkOrderDetailUsecase(work_order_queries),
         complete_work_order_usecase=CompleteWorkOrderUsecase(work_order_repo),

@@ -31,6 +31,7 @@ from app.core.adapters.outbound.persistence.orm.control import DeviceCommandRow
 from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow, NodeRow
 from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedbackRow
 from app.core.adapters.outbound.persistence.orm.telemetry import CommandLogRow, SensorReadingRow
+from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.orm.work_order import WorkOrderRow
 from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.domain.models.device.aircon import Aircon
@@ -39,6 +40,7 @@ from app.core.domain.models.device.node import Node
 from app.core.domain.models.feedback.comfort_feedback import ComfortFeedback
 from app.core.domain.models.ops.work_order import WorkOrder
 from app.core.domain.models.telemetry.sensor_reading import SensorReading
+from app.core.domain.models.store.store import Store
 
 APP_ROOT = Path(__file__).resolve().parents[2] / "app"
 PYPROJECT_PATH = Path(__file__).resolve().parents[2] / "pyproject.toml"
@@ -456,6 +458,18 @@ _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str
         frozenset(),
     ),
     ("postgres_node_repository", NodeRow.__table__, Node, frozenset({"update"}), frozenset(), frozenset()),
+    # Store 는 C 를 안 연다 — 생성 경로가 원자 `provision` 하나뿐이다(stores INSERT 와
+    # 기본 control_policies INSERT 가 한 트랜잭션이라 정본 C 로 접히지 않는다). 그
+    # `.values()` 는 아래 `_ATOMIC_CREATE_SLOTS` 가 잰다 — 여기 `frozenset({"update"})`
+    # 는 "C 는 아무도 안 본다"가 아니다. 여섯째 칸은 C 를 안 여니 비어 있다.
+    (
+        "postgres_store_repository",
+        StoreRow.__table__,
+        Store,
+        frozenset({"update"}),
+        frozenset(),
+        frozenset(),
+    ),
     (
         "postgres_work_order_repository",
         WorkOrderRow.__table__,
@@ -1386,7 +1400,50 @@ _ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
         # `acked_at` — 갓 발급된 pending 엔 없는 값이다. `settle` 이 ACK 를 받아 찍는다.
         frozenset({"id", "acked_at"}),
     ),
+    (
+        "postgres_store_repository",
+        "provision",
+        StoreRow.__table__,
+        # `created_at`/`updated_at` — `server_default now()`(DB 시계). clock 규약 §6
+        # 판정 (b): `postgres_store_queries.list_store_summaries` 가
+        # `order_by(stores.created_at desc)` 로 정렬한다. `Store.register_as_submitted`
+        # 가 두 값을 세우지만 이 슬롯은 **저장을 지시하지 않는다** — 그 비대칭을 재는
+        # 것이 여기다.
+        # ※ 이 메서드 안의 `.values()` 가 **하나**여야 잴 수 있다. 두 번째 INSERT
+        #   (기본 control_policies)를 `_insert_default_control_policy` 로 뗀 이유가
+        #   그것이다(같은 `session` 이라 트랜잭션은 그대로다). 트랜잭션 경계를 이 등록이
+        #   재지는 않는다 — 그쪽은 실 DB 그물이 잰다.
+        frozenset({"created_at", "updated_at"}),
+    ),
 ]
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 등록 못 한 슬롯과 그 이유 — "위반 0" 과 "검사기가 안 봄" 은 다르다
+# ─────────────────────────────────────────────────────────────────────────────
+# 이 파일의 등록부 셋(`_CANON_CRUD_ADAPTERS` · `_ENTITY_INSERT_SLOTS` ·
+# `_ATOMIC_CREATE_SLOTS`)은 전부 같은 등식을 잰다: **`.values()` 키 집합 == 컬럼 전부
+# − 선언한 예외.** 그래서 "전 컬럼을 쓰는 문장"만 들어올 수 있다.
+#
+# **`postgres_control_policy_repository.retune` 은 셋 어디에도 없다.** 못 올린다:
+#   · `_CANON_CRUD_ADAPTERS` — 정본 6슬롯(create/update)이 아니라 **원자**다. 이름도
+#     `retune` 이고, 무엇보다 그 등록부의 `.values()` 대조가 전 컬럼을 요구한다.
+#   · `_ENTITY_INSERT_SLOTS` / `_ATOMIC_CREATE_SLOTS` — 둘 다 **INSERT** 용이다.
+#     `retune` 은 UPDATE 다.
+#   · 근본 이유: `retune` 은 **일부러 부분 UPDATE** 다. 온도 셋
+#     (`min_target_temp`·`max_target_temp`·`default_target_temp`)과 `updated_at` 만 SET 하고
+#     `mode`·`status`·`business_hours_only`·`parameters` 등은 **건드리면 안 된다.** U 의
+#     통짜 UPDATE 는 "잠근 행을 저장값 그대로 복원했다"가 전제인데, 이 자리는 복원을
+#     안 한다(락 없는 조건부 CAS — 그 이유는 포트 docstring 의 근거 ①). 전 컬럼 등식을
+#     들이대면 **없는 위반을 만들어내는** 검사가 된다.
+#
+# 그래서 `retune` 의 `.values()` 는 등록부가 아니라 **행동 테스트가** 잰다:
+#   · `tests/unit/test_postgres_repo_temperature_range.py::test_retune_updates_policy_with_default_clamp`
+#     — SET 대상 컬럼 · 클램프 수식 · WHERE 안의 술어 셋 · `updated_at` 이 앱 시계라는 것.
+#   · `tests/integration/test_postgres_repo_temperature_range_db.py` 의 클램프 3건 —
+#     실 DB 에서 같은 등식.
+# ⚠️ 이건 래칫이 아니다. 컬럼을 하나 **빼도** 위 테스트가 그 컬럼을 보고 있지 않으면
+# 초록이다(래칫만이 "안 한 것"을 잡는다). `control_policies` 에 마이그레이션이 컬럼을
+# 더할 때 `retune` 이 그것을 SET 해야 하는지는 **사람이 판단**해야 한다.
 
 _ATOMIC_CREATE_IDS = [f"{stem}.{method}" for stem, method, _table, _db_owned in _ATOMIC_CREATE_SLOTS]
 

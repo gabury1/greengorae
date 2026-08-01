@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import json
+import logging
+import math
 from datetime import datetime, timezone
 from typing import Optional
+from uuid import UUID
 
 from sqlalchemy import (
     Integer,
     Text,
     and_,
     func,
+    literal,
     or_,
     select,
     true,
@@ -30,6 +35,8 @@ from app.core.adapters.outbound.persistence.row_converters import (
     _float_or_none,
     _iso_or_none,
 )
+from app.core.domain.models import TemperatureRange
+from app.core.domain.models.store.values.schedule import StoreSchedule
 from app.core.domain.services.device.offline_status_service import OfflineStatusService
 from app.core.ports.contracts.dashboard import (
     AirconView,
@@ -43,10 +50,13 @@ from app.core.ports.contracts.dashboard import (
     StoreSummaryView,
 )
 from app.core.ports.contracts.store import (
+    StoreSettingsView,
     StoreStatusSnapshotView,
     StoreZoneSnapshotView,
 )
 from app.core.ports.queries.store_queries import StoreQueries
+
+_logger = logging.getLogger(__name__)
 
 
 class PostgresStoreQueries(StoreQueries):
@@ -79,6 +89,154 @@ class PostgresStoreQueries(StoreQueries):
         # 근거 문서가 없는 채로 굳어 있던 매직넘버였다(FIXME 참조). 값 자체의 타당성은
         # 미해결이고, 여기서는 "환경변수로 뺀다"는 이미 결정된 조치만 반영한다.
         self.pause_automation_window_minutes = pause_automation_window_minutes
+
+    def exists(self, store_id: UUID) -> bool:
+        """매장 존재 여부만 판정한다(행 내용을 안 읽는다)."""
+        # 엔티티 컬럼 대신 literal(1)을 select — 존재 판정에 행 내용이 필요 없다.
+        # 이 슬롯이 `find(id) -> Store | None` 이 되면 안 되는 이유는 포트
+        # (`store_queries.exists` docstring)에 있다: 호출자 셋의 목적이 "FK 500 대신 404"
+        # 라, 엔티티 재구성이 끼는 순간 그 셋이 재구성 실패라는 새 실패 모드를 얻는다.
+        stores = StoreRow.__table__
+        with self.session_factory() as session:
+            row = session.execute(
+                select(literal(1)).select_from(stores).where(stores.c.id == store_id).limit(1)
+            ).first()
+        return row is not None
+
+    def get_settings(self, store_id: str) -> Optional[StoreSettingsView]:
+        """매장의 모바일 설정(온도범위·영업시간)을 조회한다(없으면 None)."""
+        # 분류(M-2): control_policies 읽기 — store_id·aircon_id IS NULL(매장 대표 정책)
+        # 슬라이스만 본다. 프로덕션 경로에서 이 슬라이스를 쓰는 것은 store뿐이다
+        # (postgres_store_repository.provision이 생성하고
+        #  postgres_control_policy_repository.retune이 갱신한다) —
+        # 남의 몫이 아니라 매장 설정 자체다.
+        # ※ dev_seed.py 도 같은 슬라이스를 upsert 하지만 그 파일은 첫 줄부터
+        #   「DEVELOPMENT TEST ONLY · 프로덕션 배포 전 제거 대상」이라 셈에서 뺀다.
+        stores = StoreRow.__table__
+        control_policies = ControlPolicyRow.__table__
+        with self.session_factory() as session:
+            row = (
+                session.execute(
+                    select(
+                        stores.c.business_hours,
+                        control_policies.c.min_target_temp,
+                        control_policies.c.max_target_temp,
+                    )
+                    .select_from(
+                        stores.outerjoin(
+                            control_policies,
+                            and_(
+                                control_policies.c.store_id == stores.c.id,
+                                control_policies.c.aircon_id.is_(None),
+                                control_policies.c.status == "ACTIVE",
+                            ),
+                        )
+                    )
+                    .where(stores.c.id == store_id)
+                    .limit(1)
+                )
+                .mappings()
+                .first()
+            )
+
+        if row is None:
+            return None
+
+        # 읽기 경로는 저장된 값을 그대로 보존한다(strict write / lenient read).
+        # control_policies엔 16~30 CHECK가 없어 범위 밖 legacy 값이 있을 수 있고,
+        # TemperatureRange() 검증으로 감싸면 조회가 500난다. 헬퍼가 finite 값은
+        # model_construct로 validator를 우회해 보존하고, 비유한(NaN/inf) 쓰레기만
+        # None으로 차단한다. 입력 검증은 write 경로가 계속 강제한다.
+        temperature_range = self._mobile_temperature_range_or_none(
+            row["min_target_temp"],
+            row["max_target_temp"],
+            context="get_settings",
+        )
+
+        # StoreSettingsView()는 중첩된 temperature_range를 재검증하므로(model_construct로 만든
+        # 인스턴스도 부모 생성 시 다시 validator를 탄다) 부모도 model_construct로 조립해
+        # 저장값을 보존한다.
+        return StoreSettingsView.model_construct(
+            temperature_range=temperature_range,
+            business_hours=row["business_hours"],
+        )
+
+    def get_schedule(self, store_id: str) -> Optional[StoreSchedule]:
+        """stores.schedule JSONB 조회 → StoreSchedule 반환.
+        매장 없음 → None. 깨진 JSONB → ValidationError 잡아 StoreSchedule() 강하 + 에러 로그.
+        """
+        # 판정(D-store, 파싱 실패 삼킴): 의도된 관용(strict write / lenient read, 파일 내
+        # get_settings·_mobile_temperature_range_or_none과 같은 원칙)이다 — 사고가
+        # 아니다. null·비dict·검증 실패는 전부 레거시/외부 변조 방어용이라, 조회를
+        # 500으로 죽이는 대신 에러 로그를 남기고 빈 StoreSchedule()로 내려간다.
+        #
+        # ⚠️ **이 관용은 여기(조회)에만 있어야 한다.** 정본 U 의 복원
+        # (`postgres_store_repository._store`)은 엄격하다 — 거기 같은 관용을 두면 통짜
+        # UPDATE 가 빈 값을 저장해 제어 스케줄이 영구 소실된다(04 §I). 정상 경로에서
+        # 깨진 JSONB 가 새로 생기지 않는 이유도 그 엄격함이다: 쓰기는 검증된
+        # `StoreSchedule` 만 통과시킨다.
+        stores = StoreRow.__table__
+        with self.session_factory() as session:
+            row = session.execute(select(stores.c.schedule).where(stores.c.id == store_id)).mappings().first()
+
+        if row is None:
+            return None
+
+        raw = row["schedule"]
+        if raw is None:
+            _logger.error(
+                "get_schedule: store %s schedule is null — safe fallback StoreSchedule()",
+                store_id,
+            )
+            return StoreSchedule()
+
+        try:
+            data = raw if isinstance(raw, dict) else json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError(f"get_schedule: schedule JSONB가 dict가 아님 (type={type(data).__name__})")
+            return StoreSchedule.model_validate(data)
+        except Exception as exc:
+            _logger.error(
+                "get_schedule: store %s — 파싱 실패, safe fallback StoreSchedule(). err=%s",
+                store_id,
+                exc,
+            )
+            return StoreSchedule()
+
+    @staticmethod
+    def _mobile_temperature_range_or_none(
+        min_raw: object,
+        max_raw: object,
+        *,
+        context: str,
+    ) -> Optional[TemperatureRange]:
+        """DB 저장 온도값을 읽기 경로용 TemperatureRange로 변환.
+
+        strict write / lenient read 원칙: finite 값은 범위 밖(legacy 10·40 등)이라도
+        model_construct로 validator를 우회해 저장값을 왜곡 없이 그대로 보존한다.
+
+        단, 비유한(NaN·inf·-inf) 값은 DB CHECK(min ≤ default ≤ max 순서만 검사)를
+        통과해 저장될 수 있는데, 보존해봤자 JSONResponse 직렬화에서
+        `Out of range float values are not JSON compliant`로 500을 유발하는 쓰레기다.
+        보존 의미가 없으므로 repo 경계에서 정책 없음(None)으로 차단하고 에러 로그를 남긴다.
+
+        ⚠️ 쌍둥이가 `postgres_control_policy_repository._temperature_range_or_none` 에
+        있다(쓰기 경로의 RETURNING 되읽기용). 독립성 계약이 파일 단위라 서로 import 할
+        수 없어 두 벌이다 — 한쪽만 고치면 읽기와 쓰기의 방어가 갈린다.
+        """
+        min_c = _float_or_none(min_raw)
+        max_c = _float_or_none(max_raw)
+        if min_c is None or max_c is None:
+            return None
+        if not (math.isfinite(min_c) and math.isfinite(max_c)):
+            _logger.error(
+                "%s: 비유한 온도값 감지 (min_c=%r, max_c=%r) → 정책 없음(None) 취급",
+                context,
+                min_c,
+                max_c,
+            )
+            return None
+        return TemperatureRange.model_construct(min_c=min_c, max_c=max_c)
 
     def list_store_summaries(self) -> list[StoreSummaryView]:
         """대시보드 매장 목록용 요약(상태·온라인 집계 포함) 리스트를 반환한다."""

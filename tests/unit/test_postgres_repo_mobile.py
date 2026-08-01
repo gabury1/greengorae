@@ -7,7 +7,6 @@ from sqlalchemy.dialects import postgresql
 
 from app.core.adapters.outbound.persistence.postgres_feedback_queries import PostgresFeedbackQueries
 from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
-from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 
 
 def _pg_literal_sql(statement) -> str:
@@ -60,7 +59,7 @@ class FakeExecutor:
         # ORM 전환(raw text() → Core select()) 후 stores 테이블에 "s" 별칭이 더는
         # 붙지 않고, control_policies도 "cp"가 아니라 원래 이름으로 참조된다.
         if "control_policies.min_target_temp" in lowered and "latest_sensor" not in lowered:
-            # get_store_settings 조회 — home_snapshot 쿼리(latest_sensor 포함)와 구분한다.
+            # get_settings 조회 — home_snapshot 쿼리(latest_sensor 포함)와 구분한다.
             # 범위 밖 legacy 온도(min=10, max=40)를 주입해 읽기 경로가 검증으로 500나지
             # 않고 저장값을 보존하는지 검증한다.
             return FakeResult(self.db.settings_row)
@@ -116,11 +115,6 @@ class FakeDb:
         return FakeExecutor(self)
 
 
-def build_store_repo():
-    db = FakeDb()
-    return PostgresStoreRepository(db), db
-
-
 def build_store_queries():
     db = FakeDb()
     return PostgresStoreQueries(db), db
@@ -164,18 +158,18 @@ def test_mobile_home_snapshot_queries_recent_pause_without_decisions():
     assert "make_interval(0, 0, 0, 0, 0, 30)" in pg_sql  # 30분 = comfort_feedback 최근 pause 유효기간
 
 
-def test_get_store_settings_preserves_out_of_range_stored_temps():
+def test_get_settings_preserves_out_of_range_stored_temps():
     # 회귀: control_policies엔 16~30 CHECK가 없어 범위 밖 legacy 온도가 저장돼 있을 수
     # 있다. 읽기 경로가 TemperatureRange validator로 500나지 않고 저장값을 그대로
     # 반환해야 한다(strict write / lenient read).
-    repo, db = build_store_repo()
+    queries, db = build_store_queries()
     db.settings_row = {
         "business_hours": None,
         "min_target_temp": Decimal("10.0"),  # 16 미만
         "max_target_temp": Decimal("40.0"),  # 30 초과
     }
 
-    settings = repo.get_store_settings("store-1")
+    settings = queries.get_settings("store-1")
 
     assert settings is not None
     assert settings.temperature_range is not None
@@ -184,19 +178,19 @@ def test_get_store_settings_preserves_out_of_range_stored_temps():
     assert settings.temperature_range.max_c == 40.0
 
 
-def test_get_store_settings_treats_infinite_stored_temps_as_no_policy():
+def test_get_settings_treats_infinite_stored_temps_as_no_policy():
     # 회귀: DB CHECK(min ≤ default ≤ max 순서만 검사)는 min=-inf/max=+inf를 통과시켜
     # 비유한 값이 저장될 수 있다. 이 값이 응답까지 새면 JSONResponse 직렬화에서
     # `Out of range float values are not JSON compliant`로 500이 난다.
     # repo 경계에서 정책 없음(None)으로 차단해 500이 나지 않아야 한다.
-    repo, db = build_store_repo()
+    queries, db = build_store_queries()
     db.settings_row = {
         "business_hours": None,
         "min_target_temp": Decimal("-Infinity"),
         "max_target_temp": Decimal("Infinity"),
     }
 
-    settings = repo.get_store_settings("store-1")
+    settings = queries.get_settings("store-1")
 
     assert settings is not None
     # 비유한 값은 보존 의미가 없으므로 정책 없음으로 방어
@@ -207,16 +201,16 @@ def test_get_store_settings_treats_infinite_stored_temps_as_no_policy():
     _json.dumps(settings.model_dump())
 
 
-def test_get_store_settings_treats_nan_stored_temps_as_no_policy():
+def test_get_settings_treats_nan_stored_temps_as_no_policy():
     # 회귀: NaN은 CHECK(비교 false)가 막지만 방어 일관성을 위해 repo에서도 차단한다.
-    repo, db = build_store_repo()
+    queries, db = build_store_queries()
     db.settings_row = {
         "business_hours": None,
         "min_target_temp": Decimal("NaN"),
         "max_target_temp": Decimal("NaN"),
     }
 
-    settings = repo.get_store_settings("store-1")
+    settings = queries.get_settings("store-1")
 
     assert settings is not None
     assert settings.temperature_range is None
@@ -226,10 +220,14 @@ def test_get_store_settings_treats_nan_stored_temps_as_no_policy():
 
 
 def test_mobile_temperature_range_helper_blocks_nonfinite_preserves_finite():
-    # 헬퍼는 두 read 경로(get_store_settings·update RETURNING)가 공유한다.
     # finite 범위 밖 값은 보존, 비유한 값은 None.
+    # ⚠️ 이 헬퍼는 이제 **조회 쪽 한 벌**이다. 쓰기 경로(retune 의 RETURNING 되읽기)는
+    # 독립성 계약이 파일 단위라 자기 사본
+    # (`PostgresControlPolicyRepository._temperature_range_or_none`)을 쓴다 — 그쪽 짝은
+    # tests/unit/test_postgres_repo_temperature_range.py 가 잰다. 한쪽만 고치면
+    # 읽기와 쓰기의 방어가 갈린다.
     assert (
-        PostgresStoreRepository._mobile_temperature_range_or_none(
+        PostgresStoreQueries._mobile_temperature_range_or_none(
             Decimal("10.0"),
             Decimal("40.0"),
             context="test",
@@ -237,7 +235,7 @@ def test_mobile_temperature_range_helper_blocks_nonfinite_preserves_finite():
         == 10.0
     )
     assert (
-        PostgresStoreRepository._mobile_temperature_range_or_none(
+        PostgresStoreQueries._mobile_temperature_range_or_none(
             Decimal("Infinity"),
             Decimal("27.0"),
             context="test",
@@ -245,7 +243,7 @@ def test_mobile_temperature_range_helper_blocks_nonfinite_preserves_finite():
         is None
     )
     assert (
-        PostgresStoreRepository._mobile_temperature_range_or_none(
+        PostgresStoreQueries._mobile_temperature_range_or_none(
             Decimal("24.0"),
             Decimal("-Infinity"),
             context="test",
@@ -253,7 +251,7 @@ def test_mobile_temperature_range_helper_blocks_nonfinite_preserves_finite():
         is None
     )
     assert (
-        PostgresStoreRepository._mobile_temperature_range_or_none(
+        PostgresStoreQueries._mobile_temperature_range_or_none(
             None,
             Decimal("27.0"),
             context="test",

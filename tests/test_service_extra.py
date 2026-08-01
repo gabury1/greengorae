@@ -18,9 +18,9 @@ from tests.conftest import make_hub, make_node, make_aircon
 
 
 @pytest.fixture
-def setup_store(fake_store_repo):
+def setup_store(fake_store_queries):
     store_id = uuid4()
-    fake_store_repo.stores.add(store_id)
+    fake_store_queries.stores.add(store_id)
     return store_id
 
 

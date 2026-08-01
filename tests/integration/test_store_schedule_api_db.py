@@ -37,6 +37,7 @@ from app.core.adapters.inbound.dashboard_router import dashboard_router
 from app.core.adapters.outbound.persistence.postgres_control_zone_queries import (
     PostgresControlZoneQueries,
 )
+from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 from app.core.application.control.get_control_status_usecase import GetControlStatusUsecase
 from app.core.application.store import GetStoreScheduleUsecase
@@ -91,9 +92,17 @@ def _cleanup(engine) -> None:
 
 def _build_client(engine) -> TestClient:
     store_repo = PostgresStoreRepository(sessionmaker(engine))
+    # 조회는 정본이 아니라 조회 포트다 — 깨진 `schedule` JSONB 를 빈 값으로 강하하는
+    # 관용이 **읽기 전용**이어야 하기 때문이다(정본 U 의 복원은 엄격하다).
+    store_queries = PostgresStoreQueries(
+        sessionmaker(engine),
+        device_offline_threshold_seconds=90,
+        hub_offline_threshold_seconds=90,
+        pause_automation_window_minutes=30,
+    )
     zone_repo = PostgresControlZoneQueries(sessionmaker(engine))
 
-    get_schedule_uc = GetStoreScheduleUsecase(store_repo)
+    get_schedule_uc = GetStoreScheduleUsecase(store_queries)
     save_schedule_uc = SaveStoreScheduleUsecase(store_repo)
     get_status_uc = GetControlStatusUsecase(zone_queries=zone_repo)
 

@@ -49,10 +49,15 @@ def _node(node_id, hub_id):
     )
 
 
-class FakeStoreRepo:
-    """STORE_ID·OTHER_STORE_ID 두 매장만 존재한다."""
+class FakeStoreQueries:
+    """STORE_ID·OTHER_STORE_ID 두 매장만 존재한다.
 
-    def store_exists(self, store_id):
+    존재 판정은 정본이 아니라 조회 포트(`StoreQueries.exists`)다 — 이 유스케이스가
+    매장을 부르는 목적이 "FK 위반 500 대신 404" 하나뿐이라, 엔티티를 세우면 재구성
+    실패라는 새 실패 모드가 붙는다.
+    """
+
+    def exists(self, store_id):
         return store_id in (STORE_ID, OTHER_STORE_ID)
 
 
@@ -138,7 +143,7 @@ def _create(repo=None, clock=None, **overrides):
     # clock 은 생성자 주입이다(규약 §7 — `utc_now` 를 monkeypatch 하지 않는다).
     kw = {} if clock is None else {"clock": clock}
     usecase = CreateWorkOrderUsecase(
-        repo or FakeWorkOrderRepo(), FakeHubRepo(), FakeNodeRepo(), FakeStoreRepo(), **kw
+        repo or FakeWorkOrderRepo(), FakeHubRepo(), FakeNodeRepo(), FakeStoreQueries(), **kw
     )
     kwargs = dict(
         store_id=STORE_ID,

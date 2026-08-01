@@ -12,10 +12,10 @@ NOW = datetime(2026, 7, 31, 12, 0, tzinfo=timezone.utc)
 
 
 class TestAirconServiceCreate:
-    def test_create_aircon_success(self, aircon_service, fake_repo, fake_store_repo):
+    def test_create_aircon_success(self, aircon_service, fake_repo, fake_store_queries):
         """매장이 존재하면 에어컨이 정상 생성되어야 한다."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         hub = make_hub(store_id=store_id)
         fake_repo.hubs[hub.id] = hub
 
@@ -43,10 +43,10 @@ class TestAirconServiceCreate:
 
 
 class TestAirconServiceDecommission:
-    def test_decommission_aircon_success(self, aircon_service, fake_repo, fake_store_repo):
+    def test_decommission_aircon_success(self, aircon_service, fake_repo, fake_store_queries):
         """존재하는 에어컨 폐기 시 repo에서 제거되어야 한다."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         aircon = make_aircon(store_id)
         fake_repo.aircons[aircon.id] = aircon
 
@@ -55,17 +55,17 @@ class TestAirconServiceDecommission:
         assert aircon.id not in fake_repo.aircons
         assert unpaired == 0
 
-    def test_decommission_aircon_not_found(self, aircon_service, fake_repo, fake_store_repo):
+    def test_decommission_aircon_not_found(self, aircon_service, fake_repo, fake_store_queries):
         """존재하지 않는 에어컨 폐기 시 AIRCON_NOT_FOUND 예외."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
 
         with pytest.raises(AppException) as exc_info:
             aircon_service.decommission(store_id, uuid4())
         assert exc_info.value.error_code == DeviceErrorCode.AIRCON_NOT_FOUND
 
     def test_decommission_unpairs_every_node_and_returns_the_count(
-        self, aircon_service, fake_repo, fake_store_repo
+        self, aircon_service, fake_repo, fake_store_queries
     ):
         """구 `NodeService.unpair_all` 이 재던 것 — 물린 노드 2개가 풀리고 2가 반환된다.
 
@@ -73,7 +73,7 @@ class TestAirconServiceDecommission:
         노드 행 자체는 남는다(해제이지 삭제가 아니다).
         """
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         hub = make_hub(store_id=store_id)
         fake_repo.hubs[hub.id] = hub
         aircon = make_aircon(store_id)
@@ -100,7 +100,9 @@ class TestAirconServiceDecommission:
         assert fake_repo.nodes[node2.id].aircon_id is None
         assert aircon.id not in fake_repo.aircons
 
-    def test_decommission_of_another_store_keeps_the_rows(self, aircon_service, fake_repo, fake_store_repo):
+    def test_decommission_of_another_store_keeps_the_rows(
+        self, aircon_service, fake_repo, fake_store_queries
+    ):
         """타 매장 술어로 부르면 404 — **에어컨도 페어링도 안 건드린다.**
 
         경계 판정이 삭제 문장 앞이 아니라 그 안(잠그는 SELECT)에 있으므로, 거절된
@@ -108,7 +110,7 @@ class TestAirconServiceDecommission:
         """
         owner_store = uuid4()
         other_store = uuid4()
-        fake_store_repo.stores.update({owner_store, other_store})
+        fake_store_queries.stores.update({owner_store, other_store})
         hub = make_hub(store_id=owner_store)
         fake_repo.hubs[hub.id] = hub
         aircon = make_aircon(owner_store)
@@ -130,10 +132,10 @@ class TestAirconServiceDecommission:
 
 
 class TestAirconServiceGetDetail:
-    def test_get_detail_with_nodes(self, aircon_service, fake_repo, fake_store_repo):
+    def test_get_detail_with_nodes(self, aircon_service, fake_repo, fake_store_queries):
         """에어컨 + 센서/IR 노드가 있을 때 AirconWithNodesView로 반환."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         hub = make_hub(store_id=store_id)
         fake_repo.hubs[hub.id] = hub
         aircon = make_aircon(store_id)
@@ -163,10 +165,10 @@ class TestAirconServiceGetDetail:
         assert result.ir_node is not None
         assert result.ir_node.id == ir_node.id
 
-    def test_get_detail_not_found(self, aircon_service, fake_repo, fake_store_repo):
+    def test_get_detail_not_found(self, aircon_service, fake_repo, fake_store_queries):
         """존재하지 않는 에어컨 조회 시 None 반환."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
 
         result = aircon_service.get_detail(store_id, uuid4())
 
@@ -174,10 +176,10 @@ class TestAirconServiceGetDetail:
 
 
 class TestAirconServiceUpdate:
-    def test_update_name_only_preserves_rest(self, aircon_service, fake_repo, fake_store_repo):
+    def test_update_name_only_preserves_rest(self, aircon_service, fake_repo, fake_store_queries):
         """name만 바꾸면 나머지 필드는 그대로 보존."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         aircon = make_aircon(store_id, name="홀", brand="WINIA")
         aircon.model = "AP-2024"
         aircon.install_location = "홀 남측"
@@ -194,10 +196,10 @@ class TestAirconServiceUpdate:
         assert result.model == "AP-2024"
         assert result.install_location == "홀 남측"
 
-    def test_update_clear_model_and_location(self, aircon_service, fake_repo, fake_store_repo):
+    def test_update_clear_model_and_location(self, aircon_service, fake_repo, fake_store_queries):
         """explicit None으로 model/install_location을 비울 수 있다."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         aircon = make_aircon(store_id)
         aircon.model = "AP-2024"
         aircon.install_location = "홀 남측"
@@ -212,7 +214,7 @@ class TestAirconServiceUpdate:
         assert result.model is None
         assert result.install_location is None
 
-    def test_update_cross_tenant_not_found(self, aircon_service, fake_repo, fake_store_repo):
+    def test_update_cross_tenant_not_found(self, aircon_service, fake_repo, fake_store_queries):
         """다른 store_id로 수정 시 AIRCON_NOT_FOUND.
 
         서비스의 사전 존재확인이 사라졌으므로 판정은 저장소가 진다 — 실 어댑터에서는
@@ -220,8 +222,8 @@ class TestAirconServiceUpdate:
         """
         owner = uuid4()
         other = uuid4()
-        fake_store_repo.stores.add(owner)
-        fake_store_repo.stores.add(other)
+        fake_store_queries.stores.add(owner)
+        fake_store_queries.stores.add(other)
         aircon = make_aircon(owner)
         fake_repo.aircons[aircon.id] = aircon
 

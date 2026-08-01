@@ -15,7 +15,7 @@ from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodes
 from app.core.ports.repositories.aircon_repository import AirconRepository
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.node_repository import NodeRepository
-from app.core.ports.repositories.store_repository import StoreRepository
+from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.repositories.store_scope import ANY_STORE, UNSET, AnyStore, Unset
 from app.core.ports.contracts.command import Command, CommandEnvelope
 from app.core.domain.services.device.aircon_service import AirconService
@@ -376,15 +376,26 @@ class FakeHubRepository(HubRepository):
 
 
 # ---------------------------------------------------------------------------
-# FakeStoreRepository
+# FakeStoreQueries
 # ---------------------------------------------------------------------------
 
 
-class FakeStoreRepository(StoreRepository):
+class FakeStoreQueries(StoreQueries):
+    """매장 **존재 판정** 전용 fake — 조회 포트 `StoreQueries` 의 `exists` 만 채운다.
+
+    2026-08-01 항목 7 전까지 이 자리는 `FakeStoreRepository(StoreRepository)` 였다.
+    `store_exists` 가 정본에서 조회 갈래로 갔으므로 fake 도 따라간다 — 실물이 조회
+    포트를 받는데 fake 가 정본 포트를 흉내내면, "이 서비스가 어느 계약을 쓰는가"를
+    시그니처가 말한다는 전제가 테스트에서만 깨진다.
+
+    행 내용을 안 들고 `set[UUID]` 만 든다 — 그게 이 슬롯의 계약이다(엔티티를 세우면
+    재구성 실패가 새 실패 모드로 붙는다는 것이 `find` 를 안 연 이유다).
+    """
+
     def __init__(self):
         self.stores: set[UUID] = set()
 
-    def store_exists(self, store_id: UUID) -> bool:
+    def exists(self, store_id: UUID) -> bool:
         return store_id in self.stores
 
 
@@ -470,16 +481,16 @@ def fake_node_repo(fake_repo) -> FakeNodeRepository:
 
 
 @pytest.fixture
-def fake_store_repo() -> FakeStoreRepository:
-    return FakeStoreRepository()
+def fake_store_queries() -> FakeStoreQueries:
+    return FakeStoreQueries()
 
 
 @pytest.fixture
-def aircon_service(fake_repo, fake_store_repo) -> AirconService:
+def aircon_service(fake_repo, fake_store_queries) -> AirconService:
     return AirconService(
         aircon_repository=fake_repo,
         device_queries=fake_repo,
-        store_repository=fake_store_repo,
+        store_queries=fake_store_queries,
     )
 
 
@@ -495,11 +506,11 @@ def node_service(fake_repo, fake_hub_repo, fake_node_repo) -> NodeService:
 
 
 @pytest.fixture
-def hub_service(fake_repo, fake_hub_repo, fake_store_repo) -> HubService:
+def hub_service(fake_repo, fake_hub_repo, fake_store_queries) -> HubService:
     return HubService(
         hub_repository=fake_hub_repo,
         device_queries=fake_repo,
-        store_repository=fake_store_repo,
+        store_queries=fake_store_queries,
     )
 
 

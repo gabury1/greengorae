@@ -1,20 +1,33 @@
 """모바일 목표 온도범위 변경 유스케이스 — 요청값을 검증해 매장 설정에 반영한다."""
 
 import logging
+from datetime import datetime
+from typing import Callable
+from uuid import UUID
 
 from pydantic import ValidationError
 
+from app.common.clock import utc_now
 from app.common.error import AppException, MobileErrorCode
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models import TemperatureRange
-from app.core.ports.repositories.store_repository import StoreRepository
+from app.core.ports.repositories.control_policy_repository import ControlPolicyRepository
 
 logger = logging.getLogger(__name__)
 
 
 class UpdateStoreTemperatureRangeUsecase:
-    def __init__(self, store_repository: StoreRepository):
-        self.store_repository = store_repository
+    def __init__(
+        self,
+        control_policy_repository: ControlPolicyRepository,
+        clock: Callable[[], datetime] = utc_now,
+    ):
+        # 온도범위는 `stores` 가 아니라 `control_policies`(매장 대표 정책)에 산다.
+        # 전에는 그 UPDATE 가 StoreRepository 에 얹혀 있었다 — 포트 분리 근거는
+        # `ports/repositories/control_policy_repository.py` 모듈 docstring.
+        self.control_policy_repository = control_policy_repository
+        # clock 규약 §2 — `control_policies.updated_at` 에 찍히는 앱 시계.
+        self.clock = clock
 
     def execute(self, session: MobileSession, min_c: float, max_c: float) -> TemperatureRange:
         """온도범위를 검증해 매장에 저장하고, 대상 없으면 도메인 에러로 승격한다."""
@@ -23,10 +36,15 @@ class UpdateStoreTemperatureRangeUsecase:
         except ValidationError as exc:
             raise AppException(MobileErrorCode.INVALID_MOBILE_TEMPERATURE_RANGE) from exc
 
-        updated_range = self.store_repository.update_store_temperature_range(
-            store_id=session.store_id,
-            min_c=requested_range.min_c,
-            max_c=requested_range.max_c,
+        updated_range = self.control_policy_repository.retune(
+            # 세션의 `store_id` 는 `str` 이다(`MobileSession` 의 TODO 참조). 포트는 UUID 로
+            # 통일했으므로 여기서 한 번 변환한다. **새 실패 경로가 아니다** — 이 값은
+            # 사용자 입력이 아니라 `build_current_session` 이 `str(context.store.id)` 로
+            # 만든 것이고, 그 원본은 DB 의 uuid 컬럼이다.
+            store_id=UUID(session.store_id),
+            min_temp=requested_range.min_c,
+            max_temp=requested_range.max_c,
+            now=self.clock(),
         )
         if updated_range is None:
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND)

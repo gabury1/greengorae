@@ -6,7 +6,7 @@
   (검증 실패 시 도메인 에러코드로 중단).
 주요 협력자:
   - HubRepository/NodeRepository (포트): 허브·노드 조회로 유효성 검증
-  - StoreRepository (포트): 매장 존재 확인
+  - StoreQueries (조회 포트): 매장 존재 확인(`exists`)
   - WorkOrder (도메인 엔티티): 이름 trim·세 길이 상한·초기 상태·`id` 를 정하는 정본 팩토리
   - WorkOrderRepository (포트): 작업서+장치 스냅샷을 단일 트랜잭션으로 생성
   - WorkOrderDetailView (도메인 모델): 생성 결과 반환 타입
@@ -22,8 +22,8 @@ from app.common.error import AppException, DeviceErrorCode, OpsErrorCode, StoreE
 from app.core.domain.models.ops.work_order import WorkOrder
 from app.core.ports.contracts.work_order import WorkOrderDetailView
 from app.core.ports.repositories.hub_repository import HubRepository
+from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.repositories.node_repository import NodeRepository
-from app.core.ports.repositories.store_repository import StoreRepository
 from app.core.ports.repositories.work_order_repository import WorkOrderRepository
 
 
@@ -59,13 +59,15 @@ class CreateWorkOrderUsecase:
         work_order_repository: WorkOrderRepository,
         hub_repository: HubRepository,
         node_repository: NodeRepository,
-        store_repository: StoreRepository,
+        store_queries: StoreQueries,
         clock: Callable[[], datetime] = utc_now,
     ):
         self._work_orders = work_order_repository
         self._hubs = hub_repository
         self._nodes = node_repository
-        self._stores = store_repository
+        # 존재 판정만 쓴다 — 엔티티를 세우면 재구성 실패가 새 실패 모드로 붙는다
+        # (`ports/queries/store_queries.py` 의 `exists` docstring).
+        self._stores = store_queries
         # clock 규약 §2 — usecase 생성자의 키워드 기본값 하나가 앱 시계의 주입점이다.
         # ⚠️ 이 시각은 **저장되지 않는다.** `WorkOrder.schedule` 이 요구하는
         # `created_at`/`updated_at` 을 채우지만 저장소는 그 값을 `.values()` 에 안 넣고
@@ -84,7 +86,7 @@ class CreateWorkOrderUsecase:
         node_ids: list[UUID],
     ) -> WorkOrderDetailView:
         # 매장 먼저 확인 — 뒤 장치 검증이 '해당 매장 소속' 기준이므로 매장이 선결 조건.
-        if not self._stores.store_exists(store_id):
+        if not self._stores.exists(store_id):
             raise AppException(StoreErrorCode.STORE_NOT_FOUND)
 
         # dict.fromkeys: 입력 순서를 보존하면서 중복 id 제거(같은 장치 두 번 매핑 방지).

@@ -1,4 +1,6 @@
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from uuid import UUID
 
 import pytest
 
@@ -13,18 +15,26 @@ class FakeTemperatureRange:
     max_c: float
 
 
-class FakeTemperatureRangeRepository:
+class FakeControlPolicyRepository:
+    """원자 `ControlPolicyRepository.retune` 만 채운 fake.
+
+    온도범위는 `stores` 가 아니라 `control_policies`(매장 대표 정책)에 산다 — 전에는 그
+    UPDATE 가 `StoreRepository` 에 얹혀 있었다.
+    """
+
     def __init__(self, updated_range):
         self.updated_range = updated_range
         self.calls = []
 
-    def update_store_temperature_range(
+    def retune(
         self,
-        store_id: str,
-        min_c: float,
-        max_c: float,
+        *,
+        store_id: UUID,
+        min_temp: float,
+        max_temp: float,
+        now: datetime,
     ):
-        self.calls.append({"store_id": store_id, "min_c": min_c, "max_c": max_c})
+        self.calls.append({"store_id": store_id, "min_temp": min_temp, "max_temp": max_temp, "now": now})
         return self.updated_range
 
 
@@ -37,19 +47,30 @@ def current_session() -> MobileSession:
 
 
 def test_update_store_temperature_range_updates_store_scoped_active_policy():
-    repo = FakeTemperatureRangeRepository(FakeTemperatureRange(min_c=24.0, max_c=27.0))
-    usecase = UpdateStoreTemperatureRangeUsecase(repo)
+    repo = FakeControlPolicyRepository(FakeTemperatureRange(min_c=24.0, max_c=27.0))
+    now = datetime(2026, 8, 1, 3, 0, tzinfo=timezone.utc)
+    usecase = UpdateStoreTemperatureRangeUsecase(repo, clock=lambda: now)
     session = current_session()
 
     result = usecase.execute(session, min_c=24.0, max_c=27.0)
 
-    assert repo.calls == [{"store_id": session.store_id, "min_c": 24.0, "max_c": 27.0}]
+    # `store_id` 는 **UUID 로 넘어간다** — 세션이 든 `str` 을 유스케이스가 한 번 변환한다.
+    # 그 변환이 실제로 일어나는지를 여기서 잰다(포트가 `str` 을 받던 시절로 되돌아가면
+    # 이 assert 가 먼저 빨개진다).
+    assert repo.calls == [
+        {
+            "store_id": UUID(session.store_id),
+            "min_temp": 24.0,
+            "max_temp": 27.0,
+            "now": now,
+        }
+    ]
     assert result.min_c == 24.0
     assert result.max_c == 27.0
 
 
 def test_update_store_temperature_range_rejects_reversed_range():
-    usecase = UpdateStoreTemperatureRangeUsecase(FakeTemperatureRangeRepository(None))
+    usecase = UpdateStoreTemperatureRangeUsecase(FakeControlPolicyRepository(None))
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(current_session(), min_c=28.0, max_c=24.0)
@@ -58,7 +79,7 @@ def test_update_store_temperature_range_rejects_reversed_range():
 
 
 def test_update_store_temperature_range_rejects_values_outside_safe_hvac_range():
-    usecase = UpdateStoreTemperatureRangeUsecase(FakeTemperatureRangeRepository(None))
+    usecase = UpdateStoreTemperatureRangeUsecase(FakeControlPolicyRepository(None))
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(current_session(), min_c=10.0, max_c=27.0)
@@ -67,7 +88,7 @@ def test_update_store_temperature_range_rejects_values_outside_safe_hvac_range()
 
 
 def test_update_store_temperature_range_rejects_max_above_safe_ceiling():
-    usecase = UpdateStoreTemperatureRangeUsecase(FakeTemperatureRangeRepository(None))
+    usecase = UpdateStoreTemperatureRangeUsecase(FakeControlPolicyRepository(None))
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(current_session(), min_c=24.0, max_c=31.0)
@@ -77,7 +98,7 @@ def test_update_store_temperature_range_rejects_max_above_safe_ceiling():
 
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
 def test_update_store_temperature_range_rejects_non_finite_values(bad):
-    usecase = UpdateStoreTemperatureRangeUsecase(FakeTemperatureRangeRepository(None))
+    usecase = UpdateStoreTemperatureRangeUsecase(FakeControlPolicyRepository(None))
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(current_session(), min_c=bad, max_c=27.0)
@@ -86,7 +107,7 @@ def test_update_store_temperature_range_rejects_non_finite_values(bad):
 
 
 def test_update_store_temperature_range_raises_when_active_policy_does_not_exist():
-    usecase = UpdateStoreTemperatureRangeUsecase(FakeTemperatureRangeRepository(None))
+    usecase = UpdateStoreTemperatureRangeUsecase(FakeControlPolicyRepository(None))
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(current_session(), min_c=24.0, max_c=27.0)

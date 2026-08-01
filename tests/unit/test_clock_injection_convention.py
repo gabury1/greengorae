@@ -19,8 +19,9 @@
      인벤토리 안에서만 허용하고, 한 파일이 두 철자를 섞는 것은 금지.
   5. domain · ports · application 의 **벽시계 직접 읽기 동결 인벤토리**.
      늘어나면 실패한다(주입을 안 쓰고 `datetime.now()` 를 부르는 자리).
-  6. **`members`·`aircons`·`refresh_tokens` 타임스탬프 쓰기 경로 인벤토리 + 범주**
-     (`_TIMESTAMP_WRITERS`). 규약 §5·§6 이 "무엇이 어디서 쓰이나"를 산문으로 세지
+  6. **타임스탬프 쓰기 경로 인벤토리 + 범주** (`_TIMESTAMP_WRITERS`). 대상 테이블은
+     그 dict 의 **키**다 — 여기 이름도 개수도 적지 않는다(늘어난다. 2026-08-01 에
+     `control_policies` 가 들어왔다). 규약 §5·§6 이 "무엇이 어디서 쓰이나"를 산문으로 세지
      않고 여기를 가리킨다 — 산문에 쓴 개수는 조용히 썩고, CI 에 있는 목록은 못 썩는다.
      검출은 AST(`app/`) **와** 텍스트(`scripts/**` · `migrations/**`) 둘 다다.
      셸 SQL 은 AST 로 원리적으로 안 보이고, 실제로 그 범주에서 반증이 나왔다
@@ -37,7 +38,8 @@
     쓰기 구문 자체가 없어 AST 에 걸릴 노드가 없다.
   · `session.add(entity)` 처럼 **변수를 거친** ORM 삽입(생성자를 그 자리에 인라인한
     `session.add(MemberRow(...))` 는 본다). 변수를 따라가려면 dataflow 가 필요하다.
-이 idiom 들로 인벤토리에 든 테이블의 타임스탬프를 쓰면 6번은 **조용히 통과한다.** 그런
+이 idiom 들로 `_TIMESTAMP_WRITERS` 대상 테이블의 타임스탬프를 쓰면 6번은 **조용히
+통과한다.** 그런
 코드를 넣는 사람이 `_TIMESTAMP_WRITERS` 를 손으로 갱신해야 한다 — 여기서 "위반이
 없다"고 읽지 마라(규약 §3 의 첫 번째 구별: "위반 0" 과 "검사기가 안 봄" 은 다르다).
 
@@ -94,16 +96,18 @@ _WALL_CLOCK_READS = {
     "app/core/domain/services/device/command_service.py": 2,
     # 수신 시각을 서버 UTC 로 확정한다(노드 시계 불신) — 포트 계약 안의 기본값.
     "app/core/ports/contracts/sensor_report.py": 1,
-    # 아래 셋은 application 인데 주입을 안 쓴다. 각 도메인 전환 때 주입으로 올린다.
-    "app/core/application/store/schedule/get_store_schedule_usecase.py": 1,
-    "app/core/application/store/schedule/save_store_schedule_usecase.py": 1,
+    # 아래 하나는 application 인데 주입을 안 쓴다. 그 도메인 전환 때 주입으로 올린다.
+    # (2026-08-01 Store 전환에서 스케줄 조회·저장 두 줄이 여기서 빠졌다 — 둘 다
+    #  생성자 `clock` 키워드 기본값으로 올라갔다.)
     "app/core/application/membership/create_store_invitation_usecase.py": 1,
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 쓰기 경로 인벤토리 — 규약 §5·§6 의 "정본 목록"
 # ─────────────────────────────────────────────────────────────────────────────
-# `_TIMESTAMP_WRITERS` 에 든 테이블의 타임스탬프 컬럼에 닿는 쓰기와 그 범주다.
+# 대상 테이블(= 아래 dict 의 키)의 `created_at`/`updated_at` 에 닿는 쓰기와 그 범주다.
+# 값을 명시로 주든 `server_default now()` 에 맡기든 둘 다 "닿는" 것으로 센다 —
+# 두 시계가 섞이는지를 재는 목록이라 후자가 오히려 핵심이다.
 #
 # ⚠️ **"모든 쓰기" 라고 읽지 마라 — 이 파일 안에 검사되지 않는 전칭 주장을 두지 않는다.**
 # 아래 테스트가 강제하는 것은 한 방향뿐이다: *여기 적힌 줄은 검출기가 실제로 다시 잰다,
@@ -112,10 +116,23 @@ _WALL_CLOCK_READS = {
 # 그런 줄이 이 목록에 들어와 있다면 근거는 검사기가 아니라 **그때 사람이 돌린 grep 한
 # 번**이고, 그 보증은 다음 커밋에 만료된다. 사정거리 밖을 세려면 grep 을 다시 돌려라.
 #
-# 이 테이블들만 여기 있는 이유: 규약 §5 가 "이미 앱 시계"로 판정한 자리라,
-# (c)("같은 컬럼을 다른 쓰기 경로가 계속 DB 시계로 찍지 않는다")를 재려면 쓰기 목록이
-# 정확해야 한다. 나머지 컬럼은 §6 이 "DB 시계 유지"로 판정했으므로 쓰기가 몇이든
-# 판정이 안 바뀐다. **여기 없는 테이블을 "위반 0" 으로 읽지 마라 — 안 보는 것이다.**
+# 어떤 테이블이 여기 있나: 규약 §6 이 "이미 앱 시계"로 판정한 자리다. 그 판정의 (c)
+# ("같은 컬럼을 다른 쓰기 경로가 계속 DB 시계로 찍지 않는다")를 재려면 그 테이블의 쓰기
+# 목록이 정확해야 한다. §6 이 "DB 시계 유지"로 판정한 컬럼은 쓰기가 몇이든 판정이 안
+# 바뀌므로 여기 없다.
+#
+# ⚠️ **테이블 칸을 통째로 지우면 이 래칫은 조용히 통과한다.** 검출기는 이 dict 의 키만
+# 훑기 때문에(`_scan_*` 의 `found = {table: {} for table in _TIMESTAMP_WRITERS}`), 키가
+# 사라지면 그 테이블의 쓰기도 함께 안 보이게 된다. 2026-08-01 에 뮤테이션으로 실측했다 —
+# 줄 하나를 빼면 넷 다 빨개지는데(운영 둘 · dev 하나 · 비-Python 하나), **키를 빼면
+# 초록**이다. 즉 이 등록부는 "목록이 조용히 줄어드는 것"은 잡지만 "판정 대상에서
+# 통째로 빠지는 것"은 못 잡는다. 후자를 막는 것은 §6 표와 이 주석뿐이다 — 어느 컬럼을
+# 앱 시계로 옮겼다면 그 테이블 키를 지우지 마라.
+#
+# ⚠️ **개수를 세지 마라 — 목록은 늘어난다.** 2026-08-01 항목 7(Store 정본화)이
+# `control_policies` 를 세 번째로 들여왔다. 그 전 판본의 이 주석은 "쓰기 목록이 정확해야
+# 하는 **유일한 두 테이블**" 이라고 적었고, 그 전칭이 한 판 만에 거짓이 됐다. 지금 몇
+# 테이블인지 알고 싶으면 `_TIMESTAMP_WRITERS` 의 키를 읽어라 — 여기 숫자를 쓰지 않는다.
 #
 # **이 목록이 정본이다 — 규약 산문은 개수를 세지 않고 여기를 가리킨다.**
 # 목록이 달라지면 이 테스트가 빨개지고, 여기 한 줄을 고치는 행위가 "확인했다"는
@@ -155,7 +172,7 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
         "::PostgresAirconRepository.update": "운영",
         "app/core/adapters/outbound/persistence/dev_seed.py::ensure_dev_mobile_test_data": "dev 전용",
     },
-    # 2026-08-01 #5(RefreshToken) 전환에서 세 번째 테이블이 앱 시계로 넘어왔다.
+    # 2026-08-01 #5(RefreshToken) 전환이 들여왔다.
     # 여기 들어온 이유는 위 두 테이블과 같다 — 규약 §4 (c)("같은 컬럼을 다른 쓰기
     # 경로가 계속 DB 시계로 찍지 않는다")를 재려면 쓰기 목록이 정확해야 하는 테이블만
     # 여기 있다. `refresh_tokens` 의 `created_at`·`revoked_at` 은 아래 넷이 전부
@@ -177,6 +194,27 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
         "app/core/adapters/outbound/persistence/postgres_auth_repository.py"
         "::PostgresAuthRepository._insert_refresh_token": "운영",
     },
+    # 2026-08-01 항목 7(Store 정본화)이 들여왔다. 구
+    # `postgres_store_repository.update_store_temperature_range` 는 `updated_at=func.now()`
+    # (DB 시계)였는데, 04 §7 배치표가 `retune(..., now)` 를 요구해 **운영 쓰기가 앱
+    # 시계로 옮겨졌다.** 그래서 `control_policies.updated_at` 이 §6 의 "이미 앱 시계"
+    # 칸으로 들어왔고, (c)를 재려면 이 목록이 필요해졌다.
+    "control_policies": {
+        "app/core/adapters/outbound/persistence/postgres_control_policy_repository.py"
+        "::PostgresControlPolicyRepository.retune": "운영",
+        # `updated_at` 을 안 준다 → `server_default now()`(DB 시계). 신규 매장의 기본
+        # 정책이라 `retune` 이 덮어쓰기 전까지는 DB 시계 값이 산다 — 두 시계가 한 컬럼에
+        # 섞이는 지점이 여기다. 감수 근거는 §6 판정 (b)·(c)(읽는 코드 0건)에 있다.
+        "app/core/adapters/outbound/persistence/postgres_store_repository.py"
+        "::PostgresStoreRepository._insert_default_control_policy": "운영",
+        # upsert 의 `set_` 이 `"updated_at": func.now()` 다 — dev 시드라 판정에서 뺀다.
+        "app/core/adapters/outbound/persistence/dev_seed.py::ensure_dev_mobile_test_data": "dev 전용",
+        # Alembic `op.execute("insert into control_policies …")` 원문 SQL. AST 가 보는
+        # 것은 `text(...)` 리터럴뿐이라 이 형식은 원리적으로 안 보인다 —
+        # `_scan_non_python_timestamp_writers` 의 텍스트 스캔이 잡는다. `updated_at` 을
+        # 안 줘서 역시 DB 시계이며, 기존 매장 전부에 한 번 찍혔다.
+        "migrations/versions/20260710_0001_backfill_store_default_control_policies.py": "비-Python",
+    },
 }
 
 # ORM 클래스 → 테이블. 어댑터는 `AirconRow`/`AirconRow.__table__`/지역 별칭
@@ -185,15 +223,24 @@ _ROW_CLASS_TO_TABLE = {
     "MemberRow": "members",
     "AirconRow": "aircons",
     "RefreshTokenRow": "refresh_tokens",
+    "ControlPolicyRow": "control_policies",
 }
-# SQLAlchemy Core 쓰기 진입 함수. **Name 호출만** 본다 — `select(...).with_for_update()`
-# 같은 Attribute 호출은 여기 안 걸린다. DELETE 는 타임스탬프에 안 닿으므로 뺀다.
+# SQLAlchemy Core 쓰기 진입 **함수**(Name 호출) — `insert(t)` · `update(t)` 형태.
+# DELETE 는 타임스탬프에 안 닿으므로 뺀다.
 # (ORM 쪽 `session.add(Row(...))` 는 `_session_add_table` 이 따로 본다.)
 _WRITE_VERBS = frozenset({"insert", "pg_insert", "update"})
+# 같은 쓰기의 **메서드 철자** — `t.insert().values(...)` · `t.update().where(...)`.
+# 2026-08-01 항목 7 전까지는 Name 호출만 봤는데, 그 판이 넣은
+# `postgres_store_repository._insert_default_control_policy` 가 이 철자라
+# 검출기 사정거리 **밖**이었다. 수신자가 테이블로 풀릴 때만 센다 —
+# `select(...)`/`stmt.` 같은 다른 수신자는 `_table_of` 가 None 을 줘서 안 걸린다.
+_WRITE_METHODS = frozenset({"insert", "update"})
 # AST 가 못 보는 **형식**. 셸 히어독 SQL · Alembic 의 `op.execute("...")` 원문.
 # (`app/` 안에 인라인된 `text("...")` 원문 SQL 은 `_raw_sql_tables` 가 AST 로 본다.)
 _NON_PYTHON_ROOTS = ("scripts", "migrations")
-_RAW_SQL_WRITE = re.compile(r"(?:insert\s+into|update)\s+(members|aircons|refresh_tokens)\b", re.IGNORECASE)
+_RAW_SQL_WRITE = re.compile(
+    r"(?:insert\s+into|update)\s+(members|aircons|refresh_tokens|control_policies)\b", re.IGNORECASE
+)
 
 
 def _iter_py_files(root: Path) -> list[Path]:
@@ -322,11 +369,12 @@ def _raw_sql_tables(node: ast.Call) -> set[str]:
 
 
 def _scan_python_timestamp_writers() -> dict[str, dict[str, None]]:
-    """`app/` 에서 `_TIMESTAMP_WRITERS` 의 테이블로 가는 쓰기를 `파일::심볼` 로 모은다.
+    """`app/` 에서 `_TIMESTAMP_WRITERS` 대상 테이블로 가는 쓰기를 `파일::심볼` 로 모은다.
 
-    보는 idiom 은 셋이다:
+    보는 idiom 은 넷이다:
       · `insert`/`pg_insert`/`update` **Name 호출** + 첫 인자가 Row 클래스 ·
         `Row.__table__` · 지역 별칭.
+      · `t.insert()`/`t.update()` — **메서드 철자**. 수신자가 같은 세 형태로 풀릴 때만.
       · `session.add(Row(...))` — 생성자 인라인 형태.
       · `text("insert into members …")` — 코드 안에 인라인된 원문 SQL 문자열 리터럴.
     못 보는 idiom 은 모듈 docstring 에 따로 적었다(Attribute 한정 row 클래스 ·
@@ -348,6 +396,11 @@ def _scan_python_timestamp_writers() -> dict[str, dict[str, None]]:
                     tables: set[str] = set()
                     if isinstance(child.func, ast.Name) and child.func.id in _WRITE_VERBS:
                         table = _table_of(child.args[0], aliases) if child.args else None
+                        if table is not None:
+                            tables.add(table)
+                    if isinstance(child.func, ast.Attribute) and child.func.attr in _WRITE_METHODS:
+                        # `t.insert()` / `t.update()` — 수신자가 테이블로 풀릴 때만.
+                        table = _table_of(child.func.value, aliases)
                         if table is not None:
                             tables.add(table)
                     added = _session_add_table(child)
@@ -385,7 +438,9 @@ def _scan_non_python_timestamp_writers() -> dict[str, dict[str, None]]:
 
 
 def test_timestamp_write_paths_inventory_is_frozen() -> None:
-    """`_TIMESTAMP_WRITERS` 테이블의 타임스탬프 쓰기 경로와 그 **범주**가 동결돼 있다 (규약 §5·§6).
+    """타임스탬프 쓰기 경로와 그 **범주**가 동결돼 있다 (규약 §5·§6).
+
+    대상 테이블은 `_TIMESTAMP_WRITERS` 의 키다(§6 이 "이미 앱 시계"로 판정한 자리).
 
     규약 산문은 "몇 경로다" 를 말하지 않고 이 인벤토리를 가리킨다. 세 라운드가 전부
     산문의 개수·전칭 주장에서 깨졌기 때문이다 — 산문의 개수는 조용히 썩고, 여기 것은

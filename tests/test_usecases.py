@@ -21,10 +21,10 @@ from tests.conftest import make_hub, make_node, make_aircon
 
 
 class TestCreateAirconUsecase:
-    def test_create_aircon_usecase_success(self, create_aircon_usecase, fake_repo, fake_store_repo):
+    def test_create_aircon_usecase_success(self, create_aircon_usecase, fake_repo, fake_store_queries):
         """매장이 존재하면 유스케이스가 Aircon을 생성해서 반환해야 한다."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
 
         result = create_aircon_usecase.execute(
             store_id,
@@ -46,11 +46,11 @@ class TestListAirconsWithNodesUsecase:
         self,
         list_aircons_with_nodes_usecase,
         fake_repo,
-        fake_store_repo,
+        fake_store_queries,
     ):
         """매장에 에어컨 2개가 있으면 2개의 항목을 반환해야 한다."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         aircon1 = make_aircon(store_id, name="에어컨 A")
         aircon2 = make_aircon(store_id, name="에어컨 B")
         fake_repo.aircons[aircon1.id] = aircon1
@@ -62,10 +62,10 @@ class TestListAirconsWithNodesUsecase:
 
 
 class TestGetAirconDetailUsecase:
-    def test_get_aircon_detail_usecase_found(self, get_aircon_detail_usecase, fake_repo, fake_store_repo):
+    def test_get_aircon_detail_usecase_found(self, get_aircon_detail_usecase, fake_repo, fake_store_queries):
         """에어컨과 노드가 있을 때 AirconWithNodesView를 반환해야 한다."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         hub = make_hub(store_id=store_id)
         fake_repo.hubs[hub.id] = hub
         aircon = make_aircon(store_id)
@@ -87,11 +87,11 @@ class TestGetAirconDetailUsecase:
         self,
         get_aircon_detail_usecase,
         fake_repo,
-        fake_store_repo,
+        fake_store_queries,
     ):
         """존재하지 않는 aircon_id로 조회하면 None을 반환해야 한다."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
 
         result = get_aircon_detail_usecase.execute(store_id, uuid4())
 
@@ -99,10 +99,10 @@ class TestGetAirconDetailUsecase:
 
 
 class TestDeleteAirconUsecase:
-    def test_delete_aircon_usecase_success(self, delete_aircon_usecase, fake_repo, fake_store_repo):
+    def test_delete_aircon_usecase_success(self, delete_aircon_usecase, fake_repo, fake_store_queries):
         """에어컨에 노드 2개가 페어링된 경우: 삭제 시 unpair + 에어컨 제거, 2 반환."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         hub = make_hub(store_id=store_id)
         fake_repo.hubs[hub.id] = hub
         aircon = make_aircon(store_id)
@@ -135,11 +135,11 @@ class TestPairNodesWithAirconUsecase:
         self,
         pair_nodes_with_aircon_usecase,
         fake_repo,
-        fake_store_repo,
+        fake_store_queries,
     ):
         """미배정 센서/IR 노드 2개를 에어컨에 페어링하면 aircon_id가 설정되어야 한다."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         hub = make_hub(store_id=store_id)
         fake_repo.hubs[hub.id] = hub
         aircon = make_aircon(store_id)
@@ -174,11 +174,11 @@ class TestPairNodesWithAirconUsecase:
         self,
         pair_nodes_with_aircon_usecase,
         fake_repo,
-        fake_store_repo,
+        fake_store_queries,
     ):
         """이미 다른 에어컨에 페어링된 노드를 페어링 시도하면 NODE_ALREADY_PAIRED 예외."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         hub = make_hub(store_id=store_id)
         fake_repo.hubs[hub.id] = hub
         other_aircon = make_aircon(store_id, name="다른 에어컨")
@@ -207,11 +207,11 @@ class TestUnpairNodeFromAirconUsecase:
         self,
         unpair_node_from_aircon_usecase,
         fake_repo,
-        fake_store_repo,
+        fake_store_queries,
     ):
         """에어컨에 페어링된 노드를 unpair하면 node.aircon_id가 None이 되어야 한다."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         hub = make_hub(store_id=store_id)
         fake_repo.hubs[hub.id] = hub
         aircon = make_aircon(store_id)
@@ -225,10 +225,10 @@ class TestUnpairNodeFromAirconUsecase:
 
 
 class TestListHubsUsecase:
-    def test_list_hubs_usecase_success(self, list_hubs_usecase, fake_repo, fake_store_repo):
+    def test_list_hubs_usecase_success(self, list_hubs_usecase, fake_repo, fake_store_queries):
         """매장에 허브 2개가 있으면 2개를 반환해야 한다."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         hub1 = make_hub(store_id=store_id, mac_address="AA:BB:CC:DD:EE:01")
         hub2 = make_hub(store_id=store_id, mac_address="AA:BB:CC:DD:EE:02")
         fake_repo.hubs[hub1.id] = hub1
@@ -240,10 +240,10 @@ class TestListHubsUsecase:
 
 
 class TestRegisterHubUsecase:
-    def test_register_hub_usecase_success(self, register_hub_usecase, fake_repo, fake_store_repo):
+    def test_register_hub_usecase_success(self, register_hub_usecase, fake_repo, fake_store_queries):
         """미등록 허브에 store_id와 name을 등록하면 hub.store_id가 설정되어야 한다."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         hub = make_hub(store_id=None, mac_address="AA:BB:CC:DD:EE:00")
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index["AA:BB:CC:DD:EE:00"] = hub.id
@@ -254,10 +254,10 @@ class TestRegisterHubUsecase:
 
 
 class TestGetHubDetailUsecase:
-    def test_get_hub_detail_usecase_success(self, get_hub_detail_usecase, fake_repo, fake_store_repo):
+    def test_get_hub_detail_usecase_success(self, get_hub_detail_usecase, fake_repo, fake_store_queries):
         """허브와 노드가 있으면 HubWithNodesView를 반환해야 한다."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         hub = make_hub(store_id=store_id)
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
@@ -278,10 +278,10 @@ class TestGetHubDetailUsecase:
 
 
 class TestUnregisterHubUsecase:
-    def test_unregister_hub_usecase_success(self, unregister_hub_usecase, fake_repo, fake_store_repo):
+    def test_unregister_hub_usecase_success(self, unregister_hub_usecase, fake_repo, fake_store_queries):
         """허브 등록 해제 시 hub.store_id가 None이 되고, 노드 unpair 수를 반환해야 한다."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         hub = make_hub(store_id=store_id)
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
@@ -315,11 +315,11 @@ class TestListUnassignedNodesUsecase:
         self,
         list_unassigned_nodes_usecase,
         fake_repo,
-        fake_store_repo,
+        fake_store_queries,
     ):
         """매장 허브에 미배정 노드 1개가 있으면 그 노드를 반환해야 한다."""
         store_id = uuid4()
-        fake_store_repo.stores.add(store_id)
+        fake_store_queries.stores.add(store_id)
         hub = make_hub(store_id=store_id)
         fake_repo.hubs[hub.id] = hub
         node = make_node(hub.id, aircon_id=None, node_type="SENSOR_NODE")

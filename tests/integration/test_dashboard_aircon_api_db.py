@@ -32,8 +32,8 @@ from app.core.adapters.outbound.persistence.postgres_aircon_repository import (
     PostgresAirconRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_device_queries import PostgresDeviceQueries
-from app.core.adapters.outbound.persistence.postgres_store_repository import (
-    PostgresStoreRepository,
+from app.core.adapters.outbound.persistence.postgres_store_queries import (
+    PostgresStoreQueries,
 )
 from app.core.application.device.aircon.create_aircon_usecase import CreateAirconUsecase
 from app.core.application.device.aircon.delete_aircon_usecase import DeleteAirconUsecase
@@ -125,7 +125,9 @@ def db_client():
     service = AirconService(
         PostgresAirconRepository(factory),
         PostgresDeviceQueries(factory),
-        PostgresStoreRepository(factory),
+        # 매장 선행 검증은 정본이 아니라 **조회 포트**를 탄다(`StoreQueries.exists`) —
+        # 목적이 "FK 위반 500 대신 404" 뿐이라 엔티티를 세우면 손해다.
+        PostgresStoreQueries(factory),
     )
 
     app = FastAPI()

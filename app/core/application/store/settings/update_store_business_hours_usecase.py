@@ -6,17 +6,19 @@
 - 갱신 대상이 없으면 MOBILE_SETTINGS_NOT_FOUND로 번역, 성공 시 audit 로그 기록
 
 주요 협력자:
-- 포트: StoreRepository.update_store_business_hours (실제 저장은 outbound 어댑터가 구현)
+- 포트: StoreRepository.update (U 슬롯. 콜백은 `Store.change_business_hours`)
 - 세션: MobileSession (store_id·member_id 획득)
 - 공통: AppException / MobileErrorCode (도메인/모바일 오류 코드로 실패 표현)
 """
 
 import logging
 import re
-from datetime import date
-from typing import Any
+from datetime import date, datetime
+from typing import Any, Callable
+from uuid import UUID
 
-from app.common.error import AppException, MobileErrorCode
+from app.common.clock import utc_now
+from app.common.error import AppException, MobileErrorCode, StoreErrorCode
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.ports.repositories.store_repository import StoreRepository
 
@@ -25,6 +27,19 @@ logger = logging.getLogger(__name__)
 
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 TIME_PATTERN = re.compile(r"^(?P<hour>[0-9]{2}):(?P<minute>[0-9]{2})$")
+
+# 저장값이 falsy(`{}`·null)일 때 응답으로 합성하는 빈 스켈레톤.
+# 소비처(`mobile_router._business_hours_response`)가 요일 키 존재를 전제하고 읽기 때문에
+# "DB에 있는 것"이 아니라 "**항상 같은 모양으로 정규화된 것**"을 돌려주는 계약이다.
+# 전에는 이 합성이 저장소(`update_store_business_hours` 의 `or self._empty_business_hours()`)
+# 에 있었다 — U 슬롯이 엔티티를 돌려주므로 표현 정규화는 여기가 자리다.
+# ⚠️ 아래 `execute` 가 넣는 값은 `weekly` 7키 + `overrides` 를 항상 갖고 있어 falsy 가
+#    될 수 없다. 그래도 지우지 않는다 — 이 경로 밖에서 들어간 `{}`·null 을 읽는 순간
+#    응답이 KeyError 로 깨진다(그 방어가 원래 이 합성의 목적이다).
+EMPTY_BUSINESS_HOURS: dict[str, Any] = {
+    "weekly": {day: None for day in WEEKDAYS},
+    "overrides": [],
+}
 
 
 # FIXME(정본 통일): 여기 저장한 영업시간은 제어에 닿지 않는다.
@@ -42,8 +57,17 @@ TIME_PATTERN = re.compile(r"^(?P<hour>[0-9]{2}):(?P<minute>[0-9]{2})$")
 #   상세·결정 근거: docs/superpowers/specs/2026-07-11-rule-based-auto-control-design.md
 #   (§14 비범위 — business_hours↔schedule 통합은 별도 PR)
 class UpdateStoreBusinessHoursUsecase:
-    def __init__(self, store_repository: StoreRepository):
+    def __init__(
+        self,
+        store_repository: StoreRepository,
+        clock: Callable[[], datetime] = utc_now,
+    ):
         self.store_repository = store_repository
+        # clock 규약 §2. ⚠️ 이 시각은 **저장되지 않는다** — `Store.change_business_hours`
+        # 가 엔티티의 `updated_at` 을 세우지만 U 슬롯의 통짜 UPDATE 는 그 컬럼만
+        # `func.now()`(DB 시계)로 덮는다. 구 SQL 이 그랬고 이 슬롯화는 안 건드린다
+        # (어댑터 `update` 의 (4) 주석 · `PostgresHubRepository.update` 선례).
+        self.clock = clock
 
     def execute(self, session: MobileSession, weekly: Any, overrides: list[Any]) -> dict:
         """영업시간을 정규화·검증해 매장에 저장하고, 대상 없으면 도메인 에러로 승격한다.
@@ -62,13 +86,26 @@ class UpdateStoreBusinessHoursUsecase:
             "overrides": self._normalize_overrides(overrides),
         }
 
-        updated_business_hours = self.store_repository.update_store_business_hours(
-            store_id=session.store_id,
-            business_hours=normalized,
-        )
-        # 갱신 결과 None = 해당 매장의 모바일 설정 레코드 자체가 없음 → 검증 실패가 아닌 not-found로 구분
-        if updated_business_hours is None:
-            raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND)
+        now = self.clock()
+        try:
+            updated = self.store_repository.update(
+                # 세션의 `store_id` 는 `str` 이다(`MobileSession` 의 TODO 참조). 포트는
+                # UUID 로 통일했으므로 여기서 한 번 변환한다. **새 실패 경로가 아니다** —
+                # 이 값은 사용자 입력이 아니라 `build_current_session` 이
+                # `str(context.store.id)` 로 만든 것이고, 원본은 DB 의 uuid 컬럼이다.
+                UUID(session.store_id),
+                lambda store: store.change_business_hours(normalized, now=now),
+            )
+        except AppException as exc:
+            # U 슬롯은 부재를 `STORE_NOT_FOUND` 로 올린다(정본 계약: `-> Store` 고정).
+            # 이 채널의 wire 계약은 `MOBILE_SETTINGS_NOT_FOUND`(스냅샷
+            # `tests/wire/__snapshots__/mobile_settings_not_found.json`)라 되번역한다 —
+            # 리팩터가 에러 코드를 조용히 바꾸면 안 된다. 다른 코드는 그대로 통과시킨다.
+            if exc.error_code is not StoreErrorCode.STORE_NOT_FOUND:
+                raise
+            raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND) from exc
+        # 저장값이 falsy 여도 응답 모양은 고정이다 — 위 `EMPTY_BUSINESS_HOURS` 주석 참조.
+        updated_business_hours = updated.business_hours or EMPTY_BUSINESS_HOURS
         logger.info(
             "모바일 영업시간 변경",
             extra={

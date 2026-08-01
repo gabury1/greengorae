@@ -130,7 +130,9 @@ clock 이 아니라 벽시계를 직접 읽는 자리가 domain · ports · adap
   3. `app/core/ports/` 아래 `clock` 이름을 단 포트 파일이 생기지 않는다.
   4. `self._clock` 이 `_UNDERSCORE_CLOCK_FILES` 밖으로 번지지 않는다 + 한 파일에 두 철자 금지.
   5. domain · ports · application 의 **벽시계 직접 읽기 인벤토리 동결**(`_WALL_CLOCK_READS`).
-  6. **`members`·`aircons` 타임스탬프 쓰기 경로 인벤토리 + 범주 동결**(`_TIMESTAMP_WRITERS`).
+  6. **타임스탬프 쓰기 경로 인벤토리 + 범주 동결**(`_TIMESTAMP_WRITERS`). 대상
+     테이블은 그 dict 의 **키**다 — 여기 이름을 베껴 적지 않는다(§6 이 "이미 앱
+     시계"로 판정할 때마다 늘어난다. 2026-08-01 에 `control_policies` 가 들어왔다).
      AST(`app/`) 와 원문 SQL 텍스트(`scripts/**`·`migrations/**`) 를 **둘 다** 센다.
      AST 가 보는 idiom 과 **못 보는 파이썬 idiom**(Attribute 로 한정한 row 클래스 ·
      dirty flush · 변수를 거친 `session.add`)은 래칫 docstring 에 나란히 적혀 있다.
@@ -173,9 +175,14 @@ CI 가 빨개진다. ⚠️ 그 인벤토리가 **덮는 사정거리**(보는 i
 ⚠️ (c) 는 **운영 범주 안에서만 통과**한다. `dev_seed.ensure_dev_mobile_test_data` 의
 `aircons` upsert 가 `created_at`/`updated_at` 을 **안 주고**(→ `orm/device.py` 의
 `server_default now()`) `on_conflict_do_update` 에서 `"updated_at": func.now()` 를
-찍는다 — DB 시계다. `dev_seed` 는 dev 전용이라 판정에서 뺀다(선례:
-`postgres_store_repository.update_store_temperature_range` 주석 *"dev_seed.py 의
-upsert 는 dev 전용이라 뺀다"*). **뺐지 없는 게 아니다** — `container` 가
+찍는다 — DB 시계다. `dev_seed` 는 dev 전용이라 판정에서 뺀다.
+
+⚠️ **`control_policies.updated_at` 을 이 자리의 사본으로 읽지 마라.** 2026-08-01 항목 7 이
+그 컬럼도 앱 시계로 옮겼지만 (c) 의 모양이 다르다 — 거긴 dev 시드뿐 아니라 **운영 쓰기
+하나가 더 DB 시계**이고(신규 매장 기본 정책 INSERT), 감수 근거도 "dev 전용이라 뺀다"가
+아니라 "읽는 소비자가 0" 이다. 실측과 세는 명령은 §6 의 그 컬럼 문단에 있다.
+
+`aircons` 로 돌아와서 — **뺐지 없는 게 아니다** — `container` 가
 `ensure_dev_membership_context` 를 무조건 배선하고 그 함수가
 `ensure_dev_mobile_test_data` 를 부른다. 실행 게이트는 라우터가 아니라 usecase 에
 있다(`DevAuthTokenUsecase.execute` 의 `if not self.enabled` ←
@@ -263,6 +270,15 @@ Store 를 전환할 때 앱 시계로 옮겨도 된다(#7). ⚠️ 이건 검사
 `dev_seed.ensure_dev_membership_context` 의 `stores` upsert 가 `server_default now()`
 에 닿는다. 소비자가 없어 판정은 안 바뀌지만, "쓰기가 하나뿐"이라고 읽지는 마라.
 
+**#7 결과(2026-08-01)**: `stores.updated_at` 은 **옮기지 않았다.** 정본 U 슬롯
+(`postgres_store_repository.update`)이 `updated_at=func.now()` 를 그대로 쓴다 —
+`Store.change_*` 가 세운 값은 `.values()` 에 안 들어간다(그 쓰기 문장 옆에 적어 뒀다).
+"옮겨도 된다" 는 위 판정은 유효하지만 이 판이 행사하지 않았다는 뜻이고, 따라서
+`stores` 는 아래 "이미 앱 시계인 자리" 표에 **없다**. 대신 #7 이 옮긴 컬럼은
+`control_policies.updated_at` 이다(같은 판이 `update_store_temperature_range` 를
+`ControlPolicyRepository.retune(..., now)` 로 옮기면서 `func.now()` → 앱 시계가 됐다).
+그 줄은 아래 표에 있다.
+
 ⚠️ **`work_orders` 의 닫는 시각은 함정이 하나 더 있다.** `WorkOrder.complete()`/
 `cancel()` 은 `now` 인자를 받지만 **저장소가 그 값을 `.values()` 에 넣지 않는다** —
 `PostgresWorkOrderRepository.close` 가 잠근 행으로 엔티티를 세워 `can_complete()`/
@@ -281,6 +297,33 @@ Store 를 전환할 때 앱 시계로 옮겨도 된다(#7). ⚠️ 이건 검사
 | `aircons.created_at` / `updated_at` | `postgres_device_queries.find_aircons_with_nodes` 단독 정렬 키 · `postgres_store_queries.list_store_zone_snapshots` 3단 정렬(2번째 키) | (a) 통과 · (b) **정렬 단독**으로 감수 — 🔶 은수 판단 대기(§5-1) · (c) 는 **운영 범주 안에서만** 통과하고 dev 전용 쓰기가 DB 시계다(§5-1) |
 | `members.created_at` / `updated_at` | wire `dto/dashboard_response.DashboardMemberResponse` → 스냅샷 `dashboard_get_user.json`·`dashboard_list_users.json` · 정렬 `postgres_admin_queries.list_members` `created_at.desc(), id.desc()` + `limit` | (a)(b) 통과 · (c) 는 **운영 범주 안에서만** 통과 — dev 전용(`dev_seed`)과 비-Python(`scripts/seed-live.sh`, **라이브 DB**)이 DB 시계로 찍는다(§5-2). #6 은 "옮기기"가 아니라 "안 깨뜨리기" 작업 |
 | `refresh_tokens.created_at` / `revoked_at` (#5 에서 옮김, 2026-08-01) | **읽는 코드를 찾지 못했다.** `revoked_at` 은 값이 아니라 **존재만** 소비된다 — `RefreshToken.is_revoked()`(→ `logout_usecase`·`refresh_token_usecase`)와 부분 유니크 `uq_refresh_tokens_active_member` 의 `WHERE revoked_at is null`. `created_at` 은 wire 에도 정렬에도 안 실린다 | (a)(b)(c) 통과. ⚠️ (c) 는 **셋을 함께 옮겼기 때문에** 성립한다 — U 슬롯의 통짜 UPDATE 가 `revoked_at` 에 엔티티 값을 쓸 수밖에 없어서, 선행 폐기 두 문장(`issue`·`rotate`)의 `func.now()` 를 같이 앱 시계로 옮기지 않으면 한 컬럼이 두 시계로 갈린다. 쓰기 목록은 래칫 `_TIMESTAMP_WRITERS["refresh_tokens"]` |
+| `control_policies.updated_at` (#7 이 옮겼다) | **읽는 소비자를 찾지 못했다** — 아래 문단이 세는 명령과 근거다 | (a)(b) 통과(소비자 0) · (c) 는 **운영 범주 안에서도 안 통과** — 아래 문단 |
+
+**`control_policies.updated_at` 판정을 실제로 잰 근거 (2026-08-01, #7).** 위 두 줄과
+달리 이 컬럼은 소비자가 없어서 통과한 자리다. "없다"는 검사기가 지키는 사실이 아니라
+그때 돌린 grep 한 번이므로, 세는 명령을 적는다:
+
+    rg -n 'control_policies\\.c\\.updated_at|ControlPolicyRow\\.updated_at' app tests
+    rg -n 'updated_at' app/core/adapters/outbound/persistence/postgres_store_queries.py
+
+  (b) **정렬 키·커서·시간창 비교 어디에도 안 쓰인다.** `control_policies` 를 읽는
+      조회는 `postgres_store_queries` 셋(`get_settings` 의 온도범위 조인 ·
+      `get_store_detail` 의 상세 조립 · 존 스냅샷)뿐이고, 그 어느 `select()` 도
+      `updated_at` 을 **뽑지 않는다**(두 번째 명령이 그 파일에서 0줄이다). 정렬은
+      `sensor_readings.measured_at` 등 다른 테이블 컬럼으로 한다. wire DTO 에도 없다 —
+      `hubs`/`nodes` 가 (c) 로 막힌 이유(DTO 없이 wire 직행)가 여기엔 없다.
+  (a) `func.now()` 와 **직접 비교하는 SQL 이 없다.** 이 컬럼에 닿는 문장은
+      `_TIMESTAMP_WRITERS["control_policies"]` 의 쓰기 넷이 전부이고 전부 대입이다.
+  (c) **통과하지 못한다 — 앱 시계와 DB 시계가 한 컬럼에 섞인다.** 운영 쓰기 중
+      `retune` 만 앱 시계이고, 같은 운영 경로인
+      `postgres_store_repository._insert_default_control_policy`(신규 매장 기본 정책)는
+      `server_default now()` 에 맡긴다. 여기에 dev 시드 upsert(`func.now()`)와 Alembic
+      백필(기존 매장 전부)까지 DB 시계다. **감수한 근거는 (b) 다** — 소비자가 0이라
+      섞여도 비교할 곳이 없다. 그래서 §4 의 "하나라도 어기면 DB 시계 유지"를 이 자리는
+      **어기고 옮겼다**: 배치표 §7 이 `retune(..., now)` 시그니처를 요구했고, (c) 의
+      해악(두 시계가 한 정렬/wire 에서 갈림)이 소비자 0 에서는 실현되지 않는다.
+      ⚠️ **소비자가 하나라도 생기면 그 순간 (c) 가 실해가 된다.** `updated_at` 을
+      select 에 넣거나 wire 로 내보내려는 사람은 위 네 쓰기를 한 시계로 먼저 모아라.
 
 ## 7. 테스트에서 시각 고정
 

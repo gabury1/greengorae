@@ -908,7 +908,23 @@ def get_store_schedule(
     response_model=SuccessResponse[StoreScheduleResponse],
 )
 def save_store_schedule(
-    store_id: str,
+    # `str` 이 아니라 `UUID` 다 — 정본 U 슬롯이 `UUID` 를 받으므로 변환이 어딘가에서
+    # 일어나야 하는데, 핸들러 안에서 `UUID(store_id)` 를 부르면 비-UUID 입력이
+    # ValueError 로 새어나가 500 이 된다(`tests/unit/test_dashboard_router_path_validation.py`
+    # 의 모듈 docstring 이 그 패턴을 금지한다). 여기 선언하면 FastAPI 가 422 로 거른다.
+    # **계약 변경이다(실측)**: 전에는 `not-a-uuid` 가 그대로 SQL 에 실려
+    # `psycopg.errors.InvalidTextRepresentation` → 번역 없는 500 이었다. 이제 422 다.
+    #
+    # **이 라우트 하나만 닫았다.** 이 파일에 `store_id: str` 로 남은 자리는 아직 여럿이고,
+    # 개수는 여기 적지 않는다(적는 순간 낡는다) — 세려면:
+    #     rg -n '^\s+store_id: str,' app/core/adapters/inbound/dashboard_router.py
+    # (앞 공백 + 끝 쉼표로 앵커한다 — 안 그러면 이 주석 자신이 함께 잡힌다)
+    # 그중 최소 둘은 같은 번역 없는 500 이 **그대로 열려 있다**(실측):
+    #   · GET `/stores/{store_id}`          → `PostgresStoreQueries.get_store_detail` 이
+    #                                          `stores.id`(uuid) 와 직접 비교한다
+    #   · GET `/stores/{store_id}/schedule` → 조회 갈래가 `str` 계열이라 그대로 뒀다
+    # 나머지 `str` 자리가 500 인지 아닌지는 **각자 재라** — 여기서 전칭으로 주장하지 않는다.
+    store_id: UUID,
     req: StoreScheduleRequest,
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: SaveStoreScheduleUsecase = Depends(get_save_store_schedule_usecase),

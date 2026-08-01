@@ -17,7 +17,7 @@ from tests.conftest import (
     FakeDeviceRepository,
     FakeHubRepository,
     FakeNodeRepository,
-    FakeStoreRepository,
+    FakeStoreQueries,
 )
 
 
@@ -27,14 +27,14 @@ def repo() -> FakeDeviceRepository:
 
 
 @pytest.fixture
-def store_repo() -> FakeStoreRepository:
-    return FakeStoreRepository()
+def store_repo() -> FakeStoreQueries:
+    return FakeStoreQueries()
 
 
 @pytest.fixture
 def services(repo, store_repo):
     return (
-        AirconService(aircon_repository=repo, device_queries=repo, store_repository=store_repo),
+        AirconService(aircon_repository=repo, device_queries=repo, store_queries=store_repo),
         NodeService(
             node_repository=FakeNodeRepository(repo),
             aircon_repository=repo,

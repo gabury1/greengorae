@@ -6,7 +6,8 @@
 주요 협력자:
   - HubRepository(포트): 허브 영속성 I/O의 유일한 출구. 해제 시 하위 노드↔에어컨
     매핑을 끊는 것도 원자 `release` 안이라 이제 NodeRepository 를 받지 않는다.
-  - StoreRepository(포트): 등록 대상 매장의 존재 확인.
+  - StoreQueries(조회 포트): 등록 대상 매장의 존재 확인(`exists`). 정본이 아니라
+    조회 갈래인 근거는 `ports/queries/store_queries.py` 의 `exists` docstring.
   - Hub / HubWithNodesView(도메인 모델): 반환 타입.
   - AppException/DeviceErrorCode/StoreErrorCode(크로스커팅): 동작 실패를 표준 에러로 표현.
 """
@@ -19,8 +20,8 @@ from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.domain.models.device.hub import Hub
 from app.core.ports.contracts.composite import HubWithNodesView
 from app.core.ports.queries.device_queries import DeviceQueries
+from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.repositories.hub_repository import HubRepository
-from app.core.ports.repositories.store_repository import StoreRepository
 from app.core.ports.repositories.store_scope import ANY_STORE
 
 
@@ -32,11 +33,11 @@ class HubService:
         self,
         hub_repository: HubRepository,
         device_queries: DeviceQueries,
-        store_repository: StoreRepository,
+        store_queries: StoreQueries,
     ):
         self.hub_repository = hub_repository
         self.device_queries = device_queries
-        self.store_repository = store_repository
+        self.store_queries = store_queries
 
     def register(self, mac_address: str, store_id: UUID, name: str, *, now: datetime) -> Hub:
         hub = self.hub_repository.find_by(mac_address=mac_address)
@@ -52,7 +53,7 @@ class HubService:
             raise AppException(DeviceErrorCode.HUB_ALREADY_REGISTERED)
         # 무결성은 DB FK(fk_hubs_store_id_stores)가 지킨다 — 여기서 선검증하는 건
         # IntegrityError(500) 대신 STORE_NOT_FOUND(404)를 주기 위해서다(aircon_service.create와 동일).
-        if not self.store_repository.store_exists(store_id):
+        if not self.store_queries.exists(store_id):
             raise AppException(StoreErrorCode.STORE_NOT_FOUND)
         # 소속 배정과 이름 붙이기가 **한 콜백·한 트랜잭션**이다. 전에는
         # update_hub_store → update_hub_name 두 트랜잭션이라 그 사이에서 죽으면
