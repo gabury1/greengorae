@@ -376,6 +376,9 @@ _COMMAND_CENSUS: dict[str, int] = {
     "app/core/adapters/outbound/persistence/postgres_auth_repository.py": 1,
     "app/core/adapters/outbound/persistence/postgres_member_repository.py": 3,
     "app/core/adapters/outbound/persistence/postgres_membership_repository.py": 2,
+    # 2026-08-02 `claim_slot` 이 UoW 로 안 접히는 근거 — 허브 저장소의 어느 슬롯이
+    # `write_tx`(합류)이고 어느 슬롯이 `session_factory()`(비합류)인지 다시 잰다.
+    "app/core/adapters/outbound/persistence/postgres_node_repository.py": 1,
     "app/core/adapters/outbound/persistence/row_converters.py": 1,
     # 2026-08-01 UnitOfWork 포트 신설로 들어온 셋. 셋 다 `_ambient_session` 을 세는
     # 같은 명령이다 — 그 변수를 세우고 지우는 자리가 하나임을 다시 잴 수 있게 적었다.

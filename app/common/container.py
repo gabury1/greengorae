@@ -339,7 +339,17 @@ def build_app_container(settings: Settings) -> AppContainer:
     aircon_service = AirconService(aircon_repo, device_queries, store_queries)
     node_service = NodeService(node_repo, aircon_repo, hub_repo)
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
-    hub_service = HubService(hub_repo, device_queries, store_queries)
+    # `node_repo`·`unit_of_work` 는 해제(unregister)가 쓴다 — 소속 해제(hubs 1행)와
+    # 자식 노드 해제(nodes N행)를 한 트랜잭션으로 묶는다. 한때 그 묶음은 원자
+    # `HubRepository.release` 안이었고, 묶여 있던 이유가 트랜잭션 경계가 어댑터에만
+    # 있어서였다(2026-08-02 에 UnitOfWork 가 그것을 진다).
+    hub_service = HubService(
+        hub_repository=hub_repo,
+        node_repository=node_repo,
+        device_queries=device_queries,
+        store_queries=store_queries,
+        unit_of_work=unit_of_work,
+    )
     command_service = CommandService(
         repo=device_command_repo,
         telemetry_repo=telemetry_repo,

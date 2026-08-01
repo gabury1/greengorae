@@ -39,16 +39,18 @@ class PostgresHubRepository(HubRepository):
     순수 CRUD·단건 SELECT는 SQLAlchemy Core `select()`/`insert()`/`update()`
     표현식(ORM 엔티티 `__table__`)으로 수행한다. upsert는 Postgres dialect
     `pg_insert().on_conflict_do_update()` 표현식으로 수행한다 — raw `text()`는 없다.
-    예외는 `update`(U 슬롯)와 `release`(원자) 둘로, 둘 다 대상 행을 먼저
-    `SELECT … FOR UPDATE` 로 잠근 뒤 같은 `write_tx` 안에서 후속 문장을 발행한다.
+    예외는 `update`(U 슬롯) 하나로, 대상 행을 먼저 `SELECT … FOR UPDATE` 로 잠근 뒤
+    같은 `write_tx` 안에서 후속 문장을 발행한다.
 
-    `NodeRow.__table__`을 읽기용(node_count 상관 서브쿼리)과 **쓰기용**(`release` 의
-    자식 노드 해제) 둘 다에 쓴다. 쓰기까지 여기서 하는 이유는 원자성이 컬럼 소유권보다
-    위이기 때문이다 — "메서드 하나 = Session 하나"라 두 포트로 가르면 트랜잭션이
-    갈리고, 그 갈린 틈이 정확히 `release` 가 없애려는 창이다(`AirconRepository.
-    decommission` 이 `clear_nodes_by_aircon` 을 흡수한 것과 같은 근거). ORM 테이블은
-    독립성 계약 노드가 아니므로 저장소 교차가 아니다 — 나열된 것은 `postgres_*` 모듈이고
-    `orm/*` 은 공유 헬퍼라 명시적으로 빠져 있다. 선례는 `postgres_node_repository` 의
+    `NodeRow.__table__`을 **읽기용으로만** 쓴다(node_count 상관 서브쿼리). 한때는
+    쓰기용이기도 했다 — 원자 `release` 가 자식 노드의 `aircon_id` 를 여기서 풀었고,
+    그 근거는 "원자성이 컬럼 소유권보다 위"였다("메서드 하나 = Session 하나"라 두
+    포트로 가르면 트랜잭션이 갈렸다). **그 전제가 2026-08-02 에 사라졌다** —
+    `UnitOfWork`(`ports/unit_of_work.py`)가 트랜잭션 경계를 지므로 두 포트로 갈라도
+    한 트랜잭션이다. 그래서 nodes 쓰기는 `NodeRepository.unpair_all` 로 돌아갔고
+    조율은 `HubService.unregister` 가 진다. ORM 테이블은 독립성 계약 노드가 아니므로
+    남은 읽기는 저장소 교차가 아니다 — 나열된 것은 `postgres_*` 모듈이고 `orm/*` 은
+    공유 헬퍼라 명시적으로 빠져 있다. 선례는 `postgres_node_repository` 의
     `HubRow` 읽기다.
 
     노드 임계(`offline_threshold_seconds`)는 받지 않는다 — 여기서 세우는 엔티티는 Hub
@@ -152,62 +154,6 @@ class PostgresHubRepository(HubRepository):
         # 저장값 그대로 복원한다. 표시 판정을 태워도 결과가 같다 — 방금 `last_seen_at`을
         # `now()`로 썼으므로 임계 안이다. 같은 값이면 담지 않는 쪽을 고른다.
         return self._hub({**row, "node_count": node_count})
-
-    def release(self, hub_id: UUID, *, store_id: UUID) -> int:
-        """매장 소속 해제 — 자식 노드 해제 + hubs 소속 해제를 한 트랜잭션으로.
-
-        (1) 잠그는 SELECT 에 **경계 술어를 함께 건다**(U 슬롯과 같은 등급). 전에는
-            `HubService.unregister` 가 `find_hub(store_id, hub_id)` 로 경계를 확인한 뒤
-            매장 술어 없는 `clear_nodes_aircon_by_hub`/`update_hub_store` 를 **각각
-            다른 세션**으로 불렀다 — 그 사이가 TOCTOU 창이었다.
-        (2) 두 UPDATE 가 한 트랜잭션에서 커밋된다. 갈려 있으면 그 사이에 낀 페어링이
-            "매장에서 떨어진 허브의 노드가 옛 매장 에어컨을 가리키는" 행을 남기고,
-            조회는 hubs 를 조인하므로 화면에 안 보인다. **여기서 없앤 것은 해제 내부의
-            그 분할이었고, 반대편 쓰기는 Node 포트 전환이 닫았다**(2026-07-31):
-            원자 `NodeRepository.claim_slot` 의 UPDATE 는 WHERE 에 hubs 조인 + 매장
-            술어를 들고, 같은 트랜잭션이 hubs 행을 `FOR SHARE` 로 먼저 잡는다.
-            그 락과 아래 (1)의 `FOR UPDATE` 가 서로를 막으므로 어느 쪽이 먼저 잡든
-            결말이 하나다 — 해제가 먼저면 페어링이 거절되고, 페어링이 먼저면 아래
-            노드 해제가 그 행까지 보고 푼다(반환 수에도 들어간다).
-        (3) 반환은 해제된 노드 수 — 라우터가 `{"unpaired_nodes": n}` 으로 그대로
-            내보내는 wire 계약이라 `-> bool` 이 아니라 `-> int` 다.
-
-        아래 두 UPDATE 는 구 `NodeRepository.clear_nodes_aircon_by_hub` 와
-        `update_hub_store(hub_id, None)` 에서 **그대로 옮긴 것**이다. 바뀐 것은 hubs
-        UPDATE 의 WHERE 에 `store_id` 가 함께 걸린 것 하나다 — 읽기만 술어로 좁히고
-        쓰기를 놓치는 것이 2026-07-31 WorkOrder 전환의 실제 사고였다.
-        """
-        hubs = HubRow.__table__
-        nodes = NodeRow.__table__
-        scope = hubs.c.store_id == store_id
-        with write_tx(self.session_factory) as session:
-            # (1) 경계 술어를 락 술어에 함께 건다 — 0행이면 여기서 끝난다(타 매장 404).
-            #     이 락이 잡히기 전에는 아래 어떤 문장도 발행되지 않는다.
-            locked = (
-                session.execute(select(hubs.c.id).where(hubs.c.id == hub_id, scope).with_for_update())
-                .mappings()
-                .one_or_none()
-            )
-            if locked is None:
-                raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
-
-            # (2) 자식 노드 해제. `aircon_id IS NOT NULL` 술어가 **필수**다 — rowcount 가
-            #     그대로 HTTP 본문의 `unpaired_nodes` 라, 술어가 없으면 이미 풀려 있던
-            #     노드까지 세어 응답 숫자가 조용히 틀려진다.
-            unpaired = session.execute(
-                update(nodes)
-                .where(
-                    nodes.c.hub_id == hub_id,
-                    nodes.c.aircon_id.isnot(None),
-                )
-                .values(aircon_id=None, updated_at=func.now())
-            ).rowcount
-
-            # (3) 허브를 미등록 풀로 되돌린다. 술어는 (1)의 락 술어와 같다.
-            session.execute(
-                update(hubs).where(hubs.c.id == hub_id, scope).values(store_id=None, updated_at=func.now())
-            )
-        return unpaired
 
     # ------------------------------------------------------------------ #
     # R                                                                    #

@@ -99,6 +99,61 @@ class TestNodeServiceValidateForPairing:
         assert exc_info.value.error_code == DeviceErrorCode.NODE_ALREADY_PAIRED
 
 
+class TestPairRejudgesAtWriteTime:
+    """⭐ 위 검증은 **락 없는 별도 트랜잭션**이다 — 판정이 쓰기 시점에도 있어야 한다.
+
+    `validate_for_pairing` 과 `pair` 사이에 다른 요청이 그 노드를 물면, 검증은 이미
+    통과한 뒤라 아무 말도 안 한다. 그 창을 닫는 것은 저장소가 대상 행을 잡고
+    `Node.pair_with` 에 다시 묻는 것이다(2026-08-02). 여기서는 검증을 건너뛰고 `pair`
+    만 불러 **쓰기 경로 자신이 판정하는지**를 잰다 — 대역이 인자만 담으면 빨개진다.
+    """
+
+    def test_pairing_a_node_owned_by_another_aircon_is_refused(
+        self, node_service, fake_repo, fake_store_queries
+    ):
+        store_id = uuid4()
+        fake_store_queries.stores.add(store_id)
+        hub = make_hub(store_id=store_id)
+        fake_repo.hubs[hub.id] = hub
+        aircon_a = make_aircon(store_id)
+        aircon_b = make_aircon(store_id, name="주방 에어컨")
+        fake_repo.aircons[aircon_a.id] = aircon_a
+        fake_repo.aircons[aircon_b.id] = aircon_b
+        node = make_node(
+            hub.id,
+            aircon_id=aircon_a.id,
+            node_type="SENSOR_NODE",
+            mac_address="11:22:33:44:55:01",
+        )
+        fake_repo.nodes[node.id] = node
+
+        with pytest.raises(AppException) as exc_info:
+            node_service.pair(node.id, aircon_b.id, now=datetime.now(timezone.utc))
+
+        assert exc_info.value.error_code == DeviceErrorCode.NODE_ALREADY_PAIRED
+        assert fake_repo.nodes[node.id].aircon_id == aircon_a.id, "거절인데 매핑이 바뀌었다"
+
+    def test_repairing_the_same_aircon_stays_idempotent(self, node_service, fake_repo, fake_store_queries):
+        """재시도가 500 이 되면 안 된다 — `Node.pair_with` 가 같은 에어컨을 멱등 허용한다."""
+        store_id = uuid4()
+        fake_store_queries.stores.add(store_id)
+        hub = make_hub(store_id=store_id)
+        fake_repo.hubs[hub.id] = hub
+        aircon = make_aircon(store_id)
+        fake_repo.aircons[aircon.id] = aircon
+        node = make_node(
+            hub.id,
+            aircon_id=aircon.id,
+            node_type="SENSOR_NODE",
+            mac_address="11:22:33:44:55:01",
+        )
+        fake_repo.nodes[node.id] = node
+
+        node_service.pair(node.id, aircon.id, now=datetime.now(timezone.utc))
+
+        assert fake_repo.nodes[node.id].aircon_id == aircon.id
+
+
 class TestNodeServiceUnpair:
     def test_unpair_success(self, node_service, fake_repo, fake_store_queries):
         """배정된 노드를 해제하면 aircon_id가 None이 된다."""

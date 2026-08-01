@@ -4,8 +4,12 @@
   - register/unregister: 허브를 매장에 귀속/해제하고, 그 사실을 audit 로그로 남긴다.
   - get_detail/list_by_store/get_by_id/list_unregistered: 조회 위임(read-through).
 주요 협력자:
-  - HubRepository(포트): 허브 영속성 I/O의 유일한 출구. 해제 시 하위 노드↔에어컨
-    매핑을 끊는 것도 원자 `release` 안이라 이제 NodeRepository 를 받지 않는다.
+  - HubRepository(포트): 허브 영속성 I/O의 유일한 출구.
+  - NodeRepository(포트): 해제 시 하위 노드↔에어컨 매핑을 끊는다(`unpair_all`).
+    2026-08-02 에 돌아왔다 — 그 문장은 한때 원자 `HubRepository.release` 안에 있었고,
+    그 이유는 원자성이 아니라 **트랜잭션 경계가 어댑터에만 있어서**였다.
+  - UnitOfWork(포트): 위 둘을 한 트랜잭션으로 묶는 경계. 갈려 있으면 그 사이에 낀
+    페어링이 "매장 밖 허브의 노드가 옛 매장 에어컨을 가리키는" 행을 남긴다.
   - StoreQueries(조회 포트): 등록 대상 매장의 존재 확인(`exists`). 정본이 아니라
     조회 갈래인 근거는 `ports/queries/store_queries.py` 의 `exists` docstring.
   - Hub / HubWithNodesView(도메인 모델): 반환 타입.
@@ -22,7 +26,9 @@ from app.core.ports.contracts.composite import HubWithNodesView
 from app.core.ports.queries.device_queries import DeviceQueries
 from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.repositories.hub_repository import HubRepository
+from app.core.ports.repositories.node_repository import NodeRepository
 from app.core.ports.repositories.store_scope import ANY_STORE
+from app.core.ports.unit_of_work import UnitOfWork
 
 
 logger = logging.getLogger(__name__)
@@ -32,12 +38,16 @@ class HubService:
     def __init__(
         self,
         hub_repository: HubRepository,
+        node_repository: NodeRepository,
         device_queries: DeviceQueries,
         store_queries: StoreQueries,
+        unit_of_work: UnitOfWork,
     ):
         self.hub_repository = hub_repository
+        self.node_repository = node_repository
         self.device_queries = device_queries
         self.store_queries = store_queries
+        self.unit_of_work = unit_of_work
 
     def register(self, mac_address: str, store_id: UUID, name: str, *, now: datetime) -> Hub:
         hub = self.hub_repository.find_by(mac_address=mac_address)
@@ -89,20 +99,37 @@ class HubService:
         # 자리를 명시적으로 유예해 뒀다. 그때 이 줄도 함께 걷힌다.
         return hub.model_copy(update={"store_id": store_id, "name": name})
 
-    def unregister(self, hub_id: UUID, store_id: UUID) -> int:
+    def unregister(self, hub_id: UUID, store_id: UUID, *, now: datetime) -> int:
         # store_id까지 매칭해 조회 = 남의 매장 허브를 해제하지 못하게 하는 소유권 가드.
-        # (경계는 아래 원자의 락 술어에도 함께 걸린다 — 여기서 읽는 이유는 audit 로그에
-        #  실을 MAC 을 얻기 위해서다. `release` 는 rowcount 만 돌려준다.)
+        # (경계는 아래 U 의 락 술어에도 함께 걸린다 — 여기서 읽는 이유는 audit 로그에
+        #  실을 MAC 을 얻기 위해서다. U 는 갱신된 허브를, `unpair_all` 은 rowcount 만
+        #  돌려준다. 이 읽기는 `UnitOfWork` 블록 **밖**이다 — R 슬롯은 자기 세션을 따로
+        #  열어 합류하지 않으므로 안에 둬도 같은 트랜잭션이 아니다.)
         hub = self.hub_repository.find(hub_id, store_id=store_id)
         if hub is None:
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
-        # 하위 노드↔에어컨 매핑 해제와 소속 해제가 한 트랜잭션이다 — 갈려 있으면
+        # 소속 해제와 하위 노드↔에어컨 매핑 해제가 한 트랜잭션이다 — 갈려 있으면
         # 그 사이에 낀 페어링이 "매장 밖 허브의 노드가 옛 매장 에어컨을 가리키는" 행을 남긴다.
-        # ✅ 반대편 쓰기도 닫혔다(2026-07-31) — 원자 `NodeRepository.claim_slot` 이
-        # 페어링 UPDATE 의 WHERE 에 hubs 조인 + 매장 술어를 넣고 hubs 행을 먼저 잠근다.
-        # 전에는 페어링 검증 통과 직후 이 해제가 커밋되면 뒤이은 그 UPDATE 가 같은 행을
-        # 만들었다(포트 `release` docstring 에 두 방향의 결말).
-        count = self.hub_repository.release(hub_id, store_id=store_id)
+        # 한때 이 묶음은 원자 `HubRepository.release` 였다. 묶여 있던 이유가 원자성이
+        # 아니라 트랜잭션 경계가 어댑터에만 있어서였고, `UnitOfWork` 가 그것을 지므로
+        # 조율이 이 자리로 올라왔다(2026-08-02).
+        #
+        # ⚠️ **잠그는 순서 hubs → nodes 를 뒤집지 마라.** U 가 hubs 행을 `FOR UPDATE` 로
+        # 잡은 뒤에 nodes 를 쓴다. `NodeRepository.claim_slot` 이 hubs 를 `FOR SHARE` 로
+        # 먼저 잡으므로 뒤집으면 그 둘이 데드락한다.
+        # ✅ 반대편 쓰기도 닫혀 있다(2026-07-31) — `claim_slot` 이 페어링 UPDATE 의
+        # WHERE 에 hubs 조인 + 매장 술어를 넣고 hubs 행을 먼저 잠근다. 전에는 페어링
+        # 검증 통과 직후 이 해제가 커밋되면 뒤이은 그 UPDATE 가 같은 행을 만들었다
+        # (포트 `claim_slot` docstring 에 두 방향의 결말).
+        with self.unit_of_work:
+            # 소속 해제 판정·대입은 엔티티가 진다(`Hub.release_from_store` — 멱등).
+            # 전에는 같은 규칙이 어댑터 SQL 에 따로 살았고 그 메서드는 호출자가 0이었다.
+            self.hub_repository.update(
+                hub_id,
+                lambda h: h.release_from_store(now=now),
+                store_id=store_id,
+            )
+            count = self.node_repository.unpair_all(hub_id=hub_id)
         logger.info(
             "허브 해제",
             extra={

@@ -17,10 +17,13 @@ WHY 이 파일이 있는가: `DeviceRepository` 를 `Aircon`/`Hub`/`Node` 셋으
     가르기 전에는 저장소가 하나라 이 버그 종류가 존재하지 않았다 — **분할이 새로 만든
     위험**이라 분할과 같은 판에서 그물을 친다.
 
-무엇으로 잡나: 세 포트가 전부 `@runtime_checkable` 이고 메서드 집합이 겹치지 않아
-    `isinstance` 로 완전히 판별된다. 포트 파일들 자신이 docstring 에 "DI 배선 시 계약
-    위반 조기 발견용"이라 적어 뒀는데 레포에 `isinstance` 호출이 0건이었다 — 그 의도를
-    여기서 처음 쓴다.
+무엇으로 잡나: 세 포트가 전부 `@runtime_checkable` 이라 `isinstance` 로 "만족하는가"를
+    묻는다. 포트 파일들 자신이 docstring 에 "DI 배선 시 계약 위반 조기 발견용"이라 적어
+    뒀는데 레포에 `isinstance` 호출이 0건이었다 — 그 의도를 여기서 처음 쓴다.
+    ⚠️ **배타성은 `isinstance` 로 못 잰다(2026-08-02).** `HubRepository` 가 `release` 를
+    잃으면서 그 슬롯 집합이 `NodeRepository` 의 부분집합이 됐고, 구조적 타이핑은 여분
+    메서드를 안 보므로 노드 어댑터가 허브 포트도 만족한다. 그래서 배타성 판정만
+    **슬롯 집합 등식**으로 올렸다(`_assert_exactly` docstring).
 
 무엇을 안 잡나: 이 테스트는 **컨테이너 배선**만 본다. 도메인 서비스 안에서 잘못된
     속성으로 호출하는 것(뮤테이션 B)은 포트가 그 메서드를 안 가졌으므로 아래
@@ -56,20 +59,48 @@ def container(monkeypatch):
     return build_app_container(settings)
 
 
+def _port_slots(port) -> frozenset[str]:
+    """포트가 선언한 슬롯 이름 — `Protocol` 이 `isinstance` 에 쓰는 그 집합이다."""
+    return frozenset(getattr(port, "__protocol_attrs__", None) or _public_names(port))
+
+
+def _public_names(owner) -> frozenset[str]:
+    return frozenset(
+        name for name in dir(owner) if not name.startswith("_") and callable(getattr(owner, name, None))
+    )
+
+
 def _assert_exactly(obj, expected, *, where: str) -> None:
-    """`obj` 가 `expected` 포트만 만족하고 나머지 장치 포트는 만족하지 않는지 본다.
+    """`obj` 가 **정확히 `expected` 포트의 슬롯 집합**을 가졌는지 본다.
 
     "만족한다"만 보면 부족하다 — 한 클래스가 세 포트를 다 만족하도록 자라는 순간
     (fake 가 그렇다) 이 테스트가 조용히 무력해진다. **배타성까지** 못박아야
     자리를 뒤섞는 뮤테이션이 빨개진다.
+
+    ⚠️ **그 배타성을 `isinstance` 만으로는 더 못 잰다(2026-08-02).** `HubRepository` 가
+    `release` 를 잃으면서 그 슬롯 집합이 `NodeRepository` 의 **부분집합**이 됐고
+    (`announce`·`find`·`find_by`·`find_all`·`update`), 구조적 타이핑은 여분 메서드를
+    안 보므로 노드 어댑터가 허브 포트도 만족한다. 그 상태로 두면 `HubService` 에
+    노드 저장소를 꽂는 뮤테이션이 그대로 통과한다 — 이 판에서 `HubService` 가 둘 다
+    받게 됐으므로 실제로 일어날 수 있는 혼동이다.
+
+    그래서 판정을 **집합 등식**으로 올린다: 어댑터의 공개 메서드 집합이 그 포트의 슬롯
+    집합과 같아야 한다. 포함이 아니라 등식이라 부분집합 관계가 있어도 갈린다.
     """
+    satisfied = isinstance(obj, expected)
+    assert satisfied, f"{where}: {type(obj).__name__} 이 {expected.__name__} 을 만족하지 않는다"
+
+    actual = _public_names(type(obj))
     for port in ALL_DEVICE_PORTS:
-        satisfied = isinstance(obj, port)
+        slots = _port_slots(port)
         if port is expected:
-            assert satisfied, f"{where}: {type(obj).__name__} 이 {port.__name__} 을 만족하지 않는다"
+            assert actual == slots, (
+                f"{where}: {type(obj).__name__} 의 공개 메서드가 {port.__name__} 의 슬롯과 "
+                f"다르다 — 남는 것 {sorted(actual - slots)}, 빠진 것 {sorted(slots - actual)}"
+            )
         else:
-            assert not satisfied, (
-                f"{where}: {type(obj).__name__} 이 {port.__name__} 도 만족한다 — "
+            assert actual != slots, (
+                f"{where}: {type(obj).__name__} 이 {port.__name__} 과 같은 슬롯 집합이다 — "
                 f"자리를 뒤섞어도 안 걸리는 상태다"
             )
 
@@ -101,9 +132,12 @@ def test_domain_services_receive_the_right_device_ports(container):
 
     checks = [
         (aircon_service.aircon_repository, AirconRepository, "AirconService.aircon_repository"),
-        # HubService 는 NodeRepository 를 더 이상 받지 않는다 — 해제 시 자식 노드를 푸는
-        # 문장이 원자 `HubRepository.release` 안으로 들어갔다.
+        # HubService 는 NodeRepository 를 **다시** 받는다(2026-08-02) — 해제 시 자식 노드를
+        # 푸는 문장이 `NodeRepository.unpair_all` 로 돌아왔고, 소속 해제와 묶는 것은
+        # `UnitOfWork` 다. 그 둘이 한 서비스에 함께 있으므로 자리를 뒤섞는 뮤테이션이
+        # 여기서 실제로 가능하다 — 아래 두 줄이 그것을 잰다.
         (hub_service.hub_repository, HubRepository, "HubService.hub_repository"),
+        (hub_service.node_repository, NodeRepository, "HubService.node_repository"),
         (node_service.node_repository, NodeRepository, "NodeService.node_repository"),
         (node_service.aircon_repository, AirconRepository, "NodeService.aircon_repository"),
         (node_service.hub_repository, HubRepository, "NodeService.hub_repository"),

@@ -104,12 +104,56 @@ class TestHubService:
         fake_repo.nodes[node1.id] = node1
         fake_repo.nodes[node2.id] = node2
 
-        result = hub_service.unregister(hub.id, store_id)
+        result = hub_service.unregister(hub.id, store_id, now=NOW)
 
         assert fake_repo.hubs[hub.id].store_id is None
         assert fake_repo.nodes[node1.id].aircon_id is None
         assert fake_repo.nodes[node2.id].aircon_id is None
         assert result == 2
+
+    def test_unregister_wraps_both_writes_in_one_transaction(
+        self,
+        hub_service: HubService,
+        fake_repo,
+        fake_store_queries,
+        fake_unit_of_work,
+    ):
+        """⭐ 소속 해제와 자식 해제가 **한 경계 안**이다 — 갈리면 dangling 행이 남는다.
+
+        한때 그 묶음은 원자 `HubRepository.release` 였고 트랜잭션 경계가 어댑터에만
+        있었다. 지금은 조율이 여기 있으므로 "블록을 열었나"가 곧 그 계약이다.
+        경계가 실제로 롤백까지 지는지는 실 DB 짝이 잰다
+        (`tests/integration/…::test_unregister_rolls_back_the_hub_when_unpairing_fails`).
+        """
+        store_id = uuid4()
+        fake_store_queries.stores.add(store_id)
+        hub = make_hub(store_id=store_id, mac_address="AA:BB:CC:DD:EE:00")
+        fake_repo.hubs[hub.id] = hub
+        fake_repo._hub_mac_index[hub.mac_address] = hub.id
+
+        hub_service.unregister(hub.id, store_id, now=NOW)
+
+        assert fake_unit_of_work.entered == 1, "해제가 트랜잭션 경계를 안 열었다"
+
+    def test_unregister_of_another_store_opens_no_transaction(
+        self,
+        hub_service: HubService,
+        fake_repo,
+        fake_store_queries,
+        fake_unit_of_work,
+    ):
+        """경계 판정이 블록 **앞**이다 — 남의 매장이면 아무 쓰기도 시작하지 않는다."""
+        store_id = uuid4()
+        fake_store_queries.stores.add(store_id)
+        hub = make_hub(store_id=store_id, mac_address="AA:BB:CC:DD:EE:00")
+        fake_repo.hubs[hub.id] = hub
+
+        with pytest.raises(AppException) as exc_info:
+            hub_service.unregister(hub.id, uuid4(), now=NOW)
+
+        assert exc_info.value.error_code == DeviceErrorCode.HUB_NOT_FOUND
+        assert fake_unit_of_work.entered == 0
+        assert fake_repo.hubs[hub.id].store_id == store_id
 
     def test_unregister_hub_not_found(self, hub_service: HubService, fake_repo, fake_store_queries):
         """존재하지 않는 hub_id로 해제하면 HUB_NOT_FOUND 에러."""
@@ -117,7 +161,7 @@ class TestHubService:
         fake_store_queries.stores.add(store_id)
 
         with pytest.raises(AppException) as exc_info:
-            hub_service.unregister(uuid4(), store_id)
+            hub_service.unregister(uuid4(), store_id, now=NOW)
 
         assert exc_info.value.error_code == DeviceErrorCode.HUB_NOT_FOUND
 
@@ -129,7 +173,7 @@ class TestHubService:
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
 
-        result = hub_service.unregister(hub.id, store_id)
+        result = hub_service.unregister(hub.id, store_id, now=NOW)
 
         assert fake_repo.hubs[hub.id].store_id is None
         assert result == 0

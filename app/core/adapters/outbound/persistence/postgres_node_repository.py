@@ -44,7 +44,9 @@ class PostgresNodeRepository(NodeRepository):
     표현식(ORM 엔티티 `__table__`)으로 수행한다. upsert는 Postgres dialect
     `pg_insert().on_conflict_do_update()` 표현식으로 수행한다 — raw `text()`는 없다.
     예외는 `update`(U 슬롯)와 `claim_slot`(원자) 둘로, 둘 다 대상 행을 먼저 잠근 뒤
-    같은 `write_tx` 안에서 후속 문장을 발행한다.
+    같은 `write_tx` 안에서 후속 문장을 발행한다. `unpair_all` 은 그 예외가 아니다 —
+    잠그지 않는 UPDATE 한 문장이고, 그래도 되는 근거는 그 슬롯 docstring 에 있다
+    (`Node.unpair` 에 판정이 없다 · 부르는 쪽이 허브 행을 이미 잠갔다).
 
     `HubRow.__table__`·`AirconRow.__table__`을 **읽기용으로만** 쓴다 — `find_all` 의 매장
     경계 조인과 `claim_slot` 의 경계 술어(hubs 조인 + 그 에어컨의 매장)다. 두 테이블에
@@ -161,17 +163,54 @@ class PostgresNodeRepository(NodeRepository):
         (1) **hubs 행을 먼저 `FOR SHARE` 로 잡고 경계를 같은 술어로 확인한다.** 이 원자는
             hubs 를 안 바꾸므로 필요한 것은 "소속이 내 밑에서 안 바뀐다"뿐이다 —
             `FOR UPDATE` 로 잡으면 같은 허브의 동시 페어링끼리도 줄을 선다. 잠그는
-            순서(hubs → nodes)는 `HubRepository.release` 와 같다. 반대로 두면 데드락이다.
+            순서(hubs → nodes)는 허브 해제(`HubService.unregister`)와 같다 — 그쪽은
+            U 슬롯이 hubs 를 `FOR UPDATE` 로 잡은 뒤 `NodeRepository.unpair_all` 이
+            nodes 를 쓴다. 반대로 두면 데드락이다.
             여기서 0행이면 그대로 끝난다(NODE_NOT_IN_STORE) — 잠그기 전에는 아래 어떤
             문장도 발행되지 않는다.
         (2) 선점자 축출. 구 `unpair_slot`(조회 → `update_node_aircon(existing, None)`)이
             **한 문장**이 됐다. 그 둘 사이가 TOCTOU 창이었다.
-        (3) 신규 점유. 구 `update_node_aircon(node_id, aircon_id)` 와 같은 문장이고
-            바뀐 것은 WHERE 에 경계 술어가 함께 걸린 것 하나다 — 읽기만 술어로 좁히고
-            쓰기를 놓치는 것이 2026-07-31 WorkOrder 전환의 실제 사고였다(설계문서 "🔧 함정").
+        (3) 신규 점유. **판정은 `Node.pair_with` 가 진다**(2026-08-02) — 대상 노드 행을
+            `FOR UPDATE` 로 잠그고 엔티티로 복원한 뒤 그 메서드에 묻는다. 전에는 이 자리가
+            `UPDATE … SET aircon_id=:a` 한 문장이라 `NODE_ALREADY_PAIRED`(이미 **다른**
+            에어컨에 물린 노드는 거절)가 **아무 데서도 안 걸렸다**: 그 판정을 하던
+            `node_service.validate_for_pairing` 은 락 없는 별도 트랜잭션이고, 위 (1)의
+            락은 `of=hubs` 라 노드 행을 안 잡는다 — 검증과 이 쓰기 사이에 그 노드의
+            `aircon_id` 가 바뀔 수 있었고 이 문장은 그것을 안 보고 덮어썼다.
+            매장 축에 대해 닫아 둔 TOCTOU 가 페어링 축에 그대로 남아 있던 자리다.
+            경계 술어는 잠그는 SELECT 와 쓰는 UPDATE **양쪽**에 그대로 있다 — 읽기만
+            술어로 좁히고 쓰기를 놓치는 것이 2026-07-31 WorkOrder 전환의 실제 사고였다
+            (설계문서 "🔧 함정").
+
+        ⚠️ **(3)의 되쓰기는 통짜가 아니다.** U 슬롯과 달리 `aircon_id`·`updated_at` 만
+        적는다. 그 둘이 정확히 `Node.pair_with` 가 건드리는 필드라 "엔티티가 바꾼 것만
+        되쓴다"가 성립하고, 통짜로 넓히면 하트비트(`announce`)가 쓰는 `status`·
+        `last_seen_at`·`firmware_version` 을 이 트랜잭션이 읽은 시점 값으로 **되감는다**.
+        (3)의 `FOR UPDATE` 가 그 사이 `announce` 를 막긴 하지만 — 실측: `ON CONFLICT DO
+        UPDATE` 는 충돌 행의 락을 기다린다 — 막히는 것에 기대는 것보다 안 넓히는 쪽이 싸다.
 
         왜 (1)의 락이 있어야 술어가 실제로 닫히는지는 포트 docstring 에 두 방향의 결말로
-        적어 뒀다 — 술어만 있으면 release 와 겹친 트랜잭션이 옛 소속을 읽고 통과한다.
+        적어 뒀다 — 술어가 홀로 서면 해제와 겹친 트랜잭션이 옛 소속을 읽고 통과한다.
+
+        **왜 이 원자가 `UnitOfWork` 로 안 접히나**(2026-08-02 판정). 접으려면 (1)을
+        서비스가 표현할 수 있어야 하는데 그럴 슬롯이 없다. `HubRepository.find(hub_id,
+        store_id=…)` 로는 부족하다 — 이유가 둘이다:
+          · 락을 안 잡는다. 술어는 문장 시작 시점의 커밋된 값만 보므로, 겹친 해제가
+            옛 소속을 읽고 통과한 뒤 커밋되는 창이 그대로 다시 열린다(위 포트
+            docstring 의 두 방향 결말 중 한쪽이 깨진다).
+          · **애초에 같은 트랜잭션이 아니다.** R 슬롯은 `write_tx` 가 아니라
+            `session_factory()` 를 직접 열어서 `UnitOfWork` 의 주변 세션에 합류하지
+            않는다(`write_tx.py` 의 "주변 트랜잭션에 합류한다" 절 — 합류는 `write_tx`
+            를 거치는 쓰기 슬롯에서 일어난다).
+        그래서 접는 대신 **(3)에 엔티티를 태웠다.** 결함(위 `NODE_ALREADY_PAIRED`)은
+        그것으로 닫히고, 경계 락은 원자 안에 남는다.
+        허브 저장소의 어느 슬롯이 어느 쪽인지 재는 명령:
+        `grep -HnE "session_factory|write_tx" app/core/adapters/outbound/persistence/postgres_hub_repository.py`
+
+        Raises:
+            AppException(DeviceErrorCode.NODE_ALREADY_PAIRED): 이미 **다른** 에어컨에
+                물려 있으면. `Node.pair_with` 가 낸다(같은 에어컨 재페어링은 멱등이라
+                통과한다). 이 예외가 나면 (2)의 축출도 함께 롤백된다.
         """
         nodes = NodeRow.__table__
         hubs = HubRow.__table__
@@ -210,19 +249,44 @@ class PostgresNodeRepository(NodeRepository):
                     .values(aircon_id=None, updated_at=func.now())
                 )
 
-                # (3) 신규 점유. 경계 술어가 **이 UPDATE 의 WHERE 안**에 있다.
+                # (3) 신규 점유. 먼저 **대상 노드 행 자체를 잠근다** — (1)의 락은
+                #     `of=hubs` 라 노드 행을 안 잡아서, 여기까지 오는 동안 그 노드의
+                #     `aircon_id` 가 다른 세션의 페어링으로 바뀔 수 있었다. 경계 술어는
+                #     쓰는 UPDATE 와 **같은 것**을 여기에도 건다(둘 중 하나만 고치는 변경을
+                #     막기 위해 표현식을 공유한다).
+                claimed = (
+                    session.execute(
+                        select(nodes)
+                        .where(nodes.c.id == node_id, self._hub_is_in_the_aircons_store(aircon_id))
+                        .with_for_update(of=nodes)
+                    )
+                    .mappings()
+                    .one_or_none()
+                )
+                if claimed is None:
+                    raise AppException(DeviceErrorCode.NODE_NOT_IN_STORE)
+
+                # (3-1) 잠근 행 → 엔티티 복원(저장값 그대로) → **판정은 엔티티가 진다.**
+                #     `pair_with` 가 `NODE_ALREADY_PAIRED` 를 내면 아래 UPDATE 는 발행되지
+                #     않고, (2)의 축출까지 함께 롤백된다(`write_tx` 가 커밋 없이 끝난다).
+                entity = self._node(claimed)
+                entity.pair_with(aircon_id, now=now)
+
+                # (3-2) 되쓰기. 엔티티가 바꾼 두 필드만 적는다 — `updated_at` 만 엔티티 값이
+                #     아니라 DB 시계다(리포트 경로와 같은 시계여야 한다, 포트 docstring).
+                #     경계 술어가 **이 UPDATE 의 WHERE 안**에 있다.
                 row = (
                     session.execute(
                         update(nodes)
                         .where(nodes.c.id == node_id, self._hub_is_in_the_aircons_store(aircon_id))
-                        .values(aircon_id=aircon_id, updated_at=func.now())
+                        .values(aircon_id=entity.aircon_id, updated_at=func.now())
                         .returning(*nodes.c)
                     )
                     .mappings()
                     .first()
                 )
-                # (3-1) 오늘은 도달 불가다 — (1)이 hubs 행을 잡은 뒤라 그 소속이 이 문장
-                #     밑에서 바뀔 수 없다. 그래도 막는 이유는 (1)과 (3) 중 한쪽 술어만
+                # (3-3) 오늘은 도달 불가다 — (3)이 같은 술어로 행을 잡은 뒤라 이 문장 밑에서
+                #     0행이 될 수 없다. 그래도 막는 이유는 (1)·(3)·(3-2) 중 한쪽 술어만
                 #     손대는 것이 실제로 일어나는 변경이기 때문이다. 그 순간 여기가 0행이
                 #     되고, 방어가 없으면 `to_node(None)` 이 TypeError 로 터져 타입 있는
                 #     4xx 가 무번역 500 으로 열화한다.
@@ -244,6 +308,30 @@ class PostgresNodeRepository(NodeRepository):
         # 갱신된 행으로 재구성해 반환. 저장값 그대로다 — 쓰기 응답에 표시 판정을 담으면
         # "방금 저장한 것"과 "화면에 보이는 것"이 갈린다.
         return self._node(row)
+
+    def unpair_all(self, *, hub_id: UUID) -> int:
+        """그 허브 밑 노드의 에어컨 연결을 한 문장으로 끊는다. 푼 수를 돌려준다.
+
+        구 `HubRepository.release` 안의 nodes 문장을 **그대로 옮긴 것**이다(2026-08-02).
+        `Node.unpair` 를 행마다 안 태우는 근거는 포트 docstring 에 있다 — 그 메서드에
+        판정이 없어서(멱등, 순수 대입) 한 문장으로 해도 잃는 것이 없다.
+
+        ⚠️ `aircon_id IS NOT NULL` 술어가 **필수**다 — rowcount 가 그대로 HTTP 본문의
+        `unpaired_nodes` 라, 없으면 이미 풀려 있던 노드까지 세어 응답 숫자가 조용히
+        틀려진다(허브에 노드 3개·물린 것 2개인 배치가 그 차이를 낸다).
+
+        ⚠️ 매장 경계도 락도 여기 없다 — 부르는 쪽(`HubService.unregister`)이 같은
+        `UnitOfWork` 안에서 허브 행을 경계 술어와 함께 `FOR UPDATE` 로 이미 잡은
+        뒤다(잠그는 순서 hubs → nodes). 이 슬롯을 그 순서 밖에서 부르지 마라 —
+        `claim_slot` 이 hubs 를 먼저 잡으므로 뒤집으면 데드락이다.
+        """
+        nodes = NodeRow.__table__
+        with write_tx(self.session_factory) as session:
+            return session.execute(
+                update(nodes)
+                .where(nodes.c.hub_id == hub_id, nodes.c.aircon_id.isnot(None))
+                .values(aircon_id=None, updated_at=func.now())
+            ).rowcount
 
     # ------------------------------------------------------------------ #
     # R                                                                    #

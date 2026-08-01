@@ -35,11 +35,17 @@ from tests.conftest import FakeDeviceRepository, FakeNodeRepository, make_hub, m
 # ---------------------------------------------------------------------------
 
 
-def _node_row() -> dict[str, Any]:
+def _node_row(aircon_id: Any = None) -> dict[str, Any]:
+    """기본은 **미배정** 행이다 — `claim_slot` (3)이 `Node.pair_with` 를 태우기 때문이다.
+
+    2026-08-02 전에는 이 자리가 늘 `uuid4()` 였고 그래도 통과했다. 그때는 점유가
+    `UPDATE … SET aircon_id=:a` 한 문장이라 "이미 다른 에어컨에 물렸나"를 **아무도 안
+    물었기** 때문이다. 지금 그 기본값을 되돌리면 `NODE_ALREADY_PAIRED` 가 나며 빨개진다.
+    """
     now = datetime.now(timezone.utc)
     return {
         "id": uuid4(),
-        "aircon_id": uuid4(),
+        "aircon_id": aircon_id,
         "hub_id": uuid4(),
         "name": None,
         "mac_address": "AA:BB:CC:DD:EE:01",
@@ -58,6 +64,11 @@ def _node_row() -> dict[str, Any]:
 class _Result:
     def __init__(self, rows):
         self.rows = rows
+
+    @property
+    def rowcount(self):
+        # 다건 UPDATE 의 반환 자리(`unpair_all`). 대본이 준 행 수가 곧 rowcount 다.
+        return len(self.rows)
 
     def mappings(self):
         return self
@@ -113,11 +124,20 @@ def _sql(statement) -> str:
     return str(statement.compile(dialect=postgresql.dialect()))
 
 
+# `claim_slot` 이 발행하는 네 문장의 대본. 순서가 계약이다:
+#   0 경계 + hubs 락(SELECT node_type)  1 선점자 축출(UPDATE)
+#   2 대상 노드 락(SELECT … FOR UPDATE) 3 점유(UPDATE … RETURNING)
+# 2번이 2026-08-02 에 생겼다 — (3)이 엔티티에 판정을 묻게 되면서다.
+_CLAIM_SLOT_SCRIPT: list[list[Any]] = [
+    [{"node_type": "SENSOR_NODE"}],
+    [],
+    [_node_row()],
+    [_node_row()],
+]
+
+
 def _claim_slot_statements(*, raise_on: int | None = None) -> list[Any]:
-    session = _RecordingSession(
-        [[{"node_type": "SENSOR_NODE"}], [], [_node_row()]],
-        raise_on=raise_on,
-    )
+    session = _RecordingSession(_CLAIM_SLOT_SCRIPT, raise_on=raise_on)
     repo = PostgresNodeRepository(_SessionFactory(session))
     try:
         repo.claim_slot(uuid4(), aircon_id=uuid4(), now=datetime.now(timezone.utc))
@@ -157,6 +177,56 @@ class TestTheBoundaryIsInTheWritingStatement:
         assert "FOR SHARE OF hubs" in locking, "hubs 행 락이 없다 — 술어는 커밋된 옛 값만 본다"
         assert "JOIN nodes" in locking, "노드→허브 조인이 없다"
 
+    def test_the_claiming_path_locks_the_node_row_before_deciding(self):
+        """⭐ 판정 앞에 **노드 행 락**이 있다 — (1)의 락은 `of=hubs` 라 노드를 안 잡는다.
+
+        이 SELECT 가 없으면 `Node.pair_with` 가 보는 `aircon_id` 는 잠기지 않은 값이라,
+        판정과 되쓰기 사이에 다른 세션의 페어링이 낄 수 있다 — 매장 축에 대해 닫아 둔
+        TOCTOU 가 페어링 축에 그대로 남는다.
+        """
+        statements = _claim_slot_statements()
+        locking_the_node = _sql(statements[2])
+
+        assert locking_the_node.startswith("SELECT"), (
+            f"세 번째 문장이 노드 락 SELECT 가 아니다: {locking_the_node}"
+        )
+        assert "FOR UPDATE" in locking_the_node, "노드 행을 안 잠근다 — 판정이 잠기지 않은 값을 본다"
+        assert "FOR SHARE" not in locking_the_node, "노드 행은 바꿀 것이라 공유 락으로는 부족하다"
+        # 경계 술어가 잠그는 SELECT 와 쓰는 UPDATE 양쪽에 있다(한쪽만 고치는 변경 방지).
+        assert "EXISTS" in locking_the_node and "hubs.store_id" in locking_the_node
+
+    def test_an_already_paired_node_is_refused_by_the_entity(self):
+        """⭐ 이 판이 닫은 결함 — `NODE_ALREADY_PAIRED` 가 **운영 경로에서** 걸린다.
+
+        전에는 점유가 `UPDATE … SET aircon_id=:a` 한 문장이라 이 판정을 아무도 안 물었다
+        (판정을 하던 `validate_for_pairing` 은 락 없는 별도 트랜잭션이라 그 사이 값이
+        바뀌면 그대로 덮어썼다). `Node.pair_with` 를 태우는 줄을 지우면 여기가 빨개진다.
+        """
+        script = list(_CLAIM_SLOT_SCRIPT)
+        # 잠근 노드가 **다른** 에어컨에 이미 물려 있다.
+        script[2] = [_node_row(aircon_id=uuid4())]
+        session = _RecordingSession(script)
+        repo = PostgresNodeRepository(_SessionFactory(session))
+
+        with pytest.raises(AppException) as exc:
+            repo.claim_slot(uuid4(), aircon_id=uuid4(), now=datetime.now(timezone.utc))
+
+        assert exc.value.error_code is DeviceErrorCode.NODE_ALREADY_PAIRED
+        assert len(session.statements) == 3, "판정이 거절했는데 점유 UPDATE 가 발행됐다"
+
+    def test_the_claiming_update_writes_only_what_the_entity_changed(self):
+        """되쓰기가 통짜가 아니다 — `Node.pair_with` 가 건드리는 두 컬럼만 적는다.
+
+        통짜로 넓히면 하트비트(`announce`)가 쓰는 `status`·`last_seen_at` 을 이 트랜잭션이
+        읽은 시점 값으로 되감는 모양이 된다. U 슬롯과 여기가 다른 이유다.
+        """
+        claiming = _sql(_claim_slot_statements()[-1])
+        head = claiming.split("WHERE", 1)[0]
+
+        assert "aircon_id=" in head and "updated_at=" in head
+        for rewound in ("status=", "last_seen_at=", "firmware_version=", "install_location="):
+            assert rewound not in head, f"점유가 `{rewound}` 까지 되쓴다 — 하트비트 값을 되감는다"
+
     def test_the_eviction_excludes_the_node_being_claimed(self):
         """선점자 축출이 자기 자신을 풀지 않는다 — 같은 에어컨 재페어링은 멱등이다."""
         statements = _claim_slot_statements()
@@ -172,7 +242,8 @@ class TestTheBoundaryIsInTheWritingStatement:
         원자 흡수로 도달 경로가 "다른 세션과 겹칠 때"로 좁아졌을 뿐 사라지지 않았다.
         번역이 빠지면 그 경쟁이 무번역 500 으로 나간다(격자 G-2 가 고쳤던 그 상태).
         """
-        session = _RecordingSession([[{"node_type": "SENSOR_NODE"}], [], [_node_row()]], raise_on=2)
+        # 터지는 자리는 **점유 UPDATE**(대본 3번)다 — 부분 유니크가 걸리는 문장이다.
+        session = _RecordingSession(_CLAIM_SLOT_SCRIPT, raise_on=3)
         repo = PostgresNodeRepository(_SessionFactory(session))
 
         with pytest.raises(AppException) as exc:
@@ -190,6 +261,48 @@ class TestTheBoundaryIsInTheWritingStatement:
 
         assert exc.value.error_code is DeviceErrorCode.NODE_NOT_IN_STORE
         assert len(session.statements) == 1, "경계 판정 전에 쓰기가 발행됐다"
+
+
+class TestUnpairAllOnlyCountsWhatItUnpaired:
+    """반환값이 wire 계약이다 — 라우터가 `{"unpaired_nodes": n}` 으로 그대로 내보낸다."""
+
+    def test_the_statement_carries_the_is_not_null_predicate(self):
+        """술어가 빠지면 rowcount 가 "푼 수"가 아니라 "허브의 노드 수"가 된다.
+
+        실 DB 짝은 `tests/integration/test_postgres_device_repositories_db.py` 의
+        `test_unpair_all_returns_only_the_nodes_it_actually_unpaired` 다 — 여기서는
+        **문장의 구조**를, 그쪽에서는 **숫자**를 잰다.
+        """
+        session = _RecordingSession([[]])
+        repo = PostgresNodeRepository(_SessionFactory(session))
+
+        repo.unpair_all(hub_id=uuid4())
+
+        statement = _sql(session.statements[0])
+        assert statement.startswith("UPDATE nodes"), f"한 문장 UPDATE 가 아니다: {statement}"
+        assert "nodes.aircon_id IS NOT NULL" in statement, (
+            "이미 풀려 있던 노드까지 세어 응답 숫자가 조용히 틀려진다"
+        )
+        assert "nodes.hub_id" in statement, "허브 술어가 없다 — 매장 전체를 푼다"
+
+    def test_it_does_not_lock_or_scope_by_store(self):
+        """경계·락은 부르는 쪽(허브 U)이 이미 걸었다 — 여기서 또 걸면 순서가 뒤집힌다.
+
+        `FOR UPDATE` 가 여기 붙으면 nodes 를 hubs 보다 먼저 잠그는 경로가 생기고,
+        `claim_slot`(hubs → nodes)과 맞물려 데드락이 난다.
+        """
+        session = _RecordingSession([[]])
+        repo = PostgresNodeRepository(_SessionFactory(session))
+
+        repo.unpair_all(hub_id=uuid4())
+
+        assert len(session.statements) == 1, "한 문장이 아니다 — 잠그는 SELECT 가 늘었다"
+        assert "store_id" not in _sql(session.statements[0])
+
+    def test_the_slot_takes_its_hub_by_keyword(self):
+        params = inspect.signature(getattr(NodeRepository, "unpair_all")).parameters
+        assert params["hub_id"].kind is inspect.Parameter.KEYWORD_ONLY
+        assert params["hub_id"].default is inspect.Parameter.empty
 
 
 class TestSlotsWithNoOccupantAreNotDeclared:
@@ -210,7 +323,9 @@ class TestAdapterActuallyImplementsEverySlot:
     반환**하며 isinstance 검사도 통과한다. 그래서 "자기 클래스가 직접 정의했나"를 잰다.
     """
 
-    @pytest.mark.parametrize("slot", ["announce", "claim_slot", "find", "find_by", "find_all", "update"])
+    @pytest.mark.parametrize(
+        "slot", ["announce", "claim_slot", "unpair_all", "find", "find_by", "find_all", "update"]
+    )
     def test_slot_is_defined_by_the_adapter_itself(self, slot):
         assert slot in PostgresNodeRepository.__dict__, (
             f"`{slot}` 이 포트에서 상속만 되고 있다 — 호출하면 None 이 조용히 돌아온다"

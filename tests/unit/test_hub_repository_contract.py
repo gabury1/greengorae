@@ -28,7 +28,7 @@ class TestStoreScopeIsNotFailOpen:
     """`store_id` 에 기본값을 주면 `find(id)` 가 조용히 전역 조회가 된다."""
 
     @pytest.mark.parametrize("owner", [HubRepository, PostgresHubRepository])
-    @pytest.mark.parametrize("slot", ["find", "find_all", "update", "release"])
+    @pytest.mark.parametrize("slot", ["find", "find_all", "update"])
     def test_scope_is_keyword_only_and_has_no_default(self, owner, slot):
         param = inspect.signature(getattr(owner, slot)).parameters["store_id"]
         assert param.default is inspect.Parameter.empty, (
@@ -38,9 +38,14 @@ class TestStoreScopeIsNotFailOpen:
             f"{slot}: 위치인자로 두면 순서를 헷갈려 hub_id 자리에 store_id 가 들어간다"
         )
 
-    @pytest.mark.parametrize("slot", ["update", "release"])
+    @pytest.mark.parametrize("slot", ["update"])
     def test_writes_do_not_accept_any_store(self, slot):
-        """쓰기에는 `AnyStore` arm 이 없다 — 경계 없는 갱신·해제를 필요로 하는 호출자가 0건이다."""
+        """쓰기에는 `AnyStore` arm 이 없다 — 경계 없는 갱신·해제를 필요로 하는 호출자가 0건이다.
+
+        `release` 가 걷히면서(2026-08-02) 이 파라미터가 하나로 줄었다. 해제는 이제 그
+        `update` 를 타므로 **같은 arm 부재가 해제까지 덮는다** — 파라미터 목록을 지우지
+        않고 남긴 것은 쓰기 슬롯이 늘 때 여기부터 늘리라는 표시다.
+        """
         annotation = inspect.signature(getattr(HubRepository, slot)).parameters["store_id"].annotation
         assert "AnyStore" not in str(annotation)
 
@@ -62,9 +67,10 @@ class TestStoreScopeIsNotFailOpen:
         with pytest.raises(TypeError):
             _fake().find_all()
 
-    def test_calling_release_without_a_scope_is_a_runtime_error(self):
+    def test_calling_update_without_a_scope_is_a_runtime_error(self):
+        """해제 경로가 타는 슬롯이다 — 생략이 조용히 "경계 없음"이 되면 남의 매장 허브가 풀린다."""
         with pytest.raises(TypeError):
-            _fake().release(uuid4())
+            _fake().update(uuid4(), lambda hub: None)
 
 
 class TestFindAllArmsHaveDistinctMeanings:
@@ -99,7 +105,7 @@ class TestAdapterActuallyImplementsEverySlot:
     반환**하며 isinstance 검사도 통과한다. 그래서 "자기 클래스가 직접 정의했나"를 잰다.
     """
 
-    @pytest.mark.parametrize("slot", ["announce", "release", "find", "find_by", "find_all", "update"])
+    @pytest.mark.parametrize("slot", ["announce", "find", "find_by", "find_all", "update"])
     def test_slot_is_defined_by_the_adapter_itself(self, slot):
         assert slot in PostgresHubRepository.__dict__, (
             f"`{slot}` 이 포트에서 상속만 되고 있다 — 호출하면 None 이 조용히 돌아온다"
@@ -113,19 +119,25 @@ class TestAdapterActuallyImplementsEverySlot:
             "find_hub_by_id",
             "find_hubs_by_store",
             "find_unregistered_hubs",
-            # 원자 `release` 가 흡수했다. 남겨두면 매장 술어 없는 해제 경로가 산다.
+            # 한때 원자 `release` 가 흡수했다. 남겨두면 매장 술어 없는 해제 경로가 산다.
             "update_hub_store",
             "update_hub_name",
+            # 그 `release` 자신도 걷혔다(2026-08-02). 남겨두면 해제가 두 벌이 되고,
+            # 이쪽은 `Hub.release_from_store` 를 안 태우는 벌이다 — 같은 규칙이 어댑터
+            # SQL 에 따로 사는 상태로 되돌아간다.
+            "release",
         ):
             assert not hasattr(HubRepository, stale)
             assert not hasattr(PostgresHubRepository, stale)
             assert not hasattr(FakeHubRepository, stale)
 
-    def test_child_unpair_statement_left_the_node_port(self):
-        """`clear_nodes_aircon_by_hub` 는 `release` 안으로 통째로 들어갔다.
+    def test_child_unpair_statement_is_owned_by_the_node_port(self):
+        """허브 밑 노드 해제는 `NodeRepository.unpair_all` 한 자리다.
 
-        남겨두면 "허브 노드 해제"가 두 벌이 되고, 그중 하나는 hubs 소속 해제와 다른
-        트랜잭션이라 이 판이 없애려던 창을 그대로 다시 연다.
+        구 이름(`clear_nodes_aircon_by_hub`)이 남아 있으면 "허브 노드 해제"가 두 벌이
+        되고, 그중 하나는 hubs 소속 해제와 다른 트랜잭션이라 이 판이 없애려던 창을
+        그대로 다시 연다. 2026-07-31 ~ 08-01 에는 그 문장이 원자 `release` 안에 있었고,
+        `UnitOfWork` 가 트랜잭션 경계를 지면서 제 포트로 돌아왔다(2026-08-02).
         """
         from app.core.adapters.outbound.persistence.postgres_node_repository import (
             PostgresNodeRepository,
@@ -134,6 +146,15 @@ class TestAdapterActuallyImplementsEverySlot:
 
         assert not hasattr(NodeRepository, "clear_nodes_aircon_by_hub")
         assert not hasattr(PostgresNodeRepository, "clear_nodes_aircon_by_hub")
+        assert "unpair_all" in PostgresNodeRepository.__dict__, (
+            "허브 밑 노드를 푸는 문장이 어디에도 없다 — 해제가 자식을 남긴다"
+        )
+        # 허브 저장소는 이제 nodes 를 **쓰지 않는다**. 쓰기가 돌아오면 트랜잭션이
+        # 어댑터 안으로 다시 내려간 것이고, 그때 이 단언이 먼저 빨개진다.
+        hub_adapter_source = inspect.getsource(PostgresHubRepository)
+        assert "update(nodes)" not in hub_adapter_source, (
+            "허브 어댑터가 nodes 를 다시 쓰고 있다 — 조율이 `HubService` 에서 내려왔다"
+        )
 
     def test_fake_satisfies_the_port(self):
         assert isinstance(_fake(), HubRepository)

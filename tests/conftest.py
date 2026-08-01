@@ -207,14 +207,40 @@ class FakeNodeRepository(NodeRepository):
         hub = self._state.hubs.get(node.hub_id) if node is not None else None
         if aircon is None or hub is None or hub.store_id is None or hub.store_id != aircon.store_id:
             raise AppException(DeviceErrorCode.NODE_NOT_IN_STORE)
+        # ⭐ 점유 판정은 **엔티티가** 진다 — 실 어댑터가 대상 행을 `FOR UPDATE` 로 잡고
+        # `Node.pair_with` 에 묻는 자리다(2026-08-02). 대역이 인자만 담고 판정을 안
+        # 태우면 `NODE_ALREADY_PAIRED` 가 fake 밑에서 영영 안 걸려, 어댑터에서 그 판정을
+        # 지워도 usecase 테스트가 초록이 된다(그 사고가 이 레포에서 실제로 났다).
+        # 판정을 **먼저** 태운다 — 실패하면 실 어댑터는 트랜잭션이 롤백돼 아래 축출도
+        # 함께 사라지므로, 대역도 아무것도 안 바꾼 채 나가야 한다.
+        claimed = node.model_copy(deep=True)
+        claimed.pair_with(aircon_id, now=now)
         # 선점자 축출 — 같은 (aircon_id, node_type) 슬롯을 비운다. 자기 자신은 제외한다
         # (같은 에어컨으로의 재페어링은 멱등).
         for other_id, other in list(self.nodes.items()):
             if other_id != node_id and other.aircon_id == aircon_id and other.node_type == node.node_type:
-                self.nodes[other_id] = other.model_copy(update={"aircon_id": None, "updated_at": now})
-        claimed = node.model_copy(update={"aircon_id": aircon_id, "updated_at": now})
+                evicted = other.model_copy(deep=True)
+                evicted.unpair(now=now)
+                self.nodes[other_id] = evicted
         self.nodes[node_id] = claimed
         return claimed
+
+    def unpair_all(self, *, hub_id: UUID) -> int:
+        # `aircon_id is not None` 술어 — rowcount 가 곧 응답 본문의 unpaired_nodes 다.
+        # 매장 경계도 락도 없다. 부르는 쪽이 허브 행을 이미 잡았다는 전제이고, 그 전제는
+        # 실 어댑터와 같다(포트 docstring).
+        now = datetime.now(timezone.utc)
+        count = 0
+        for node_id, node in self.nodes.items():
+            if node.hub_id == hub_id and node.aircon_id is not None:
+                released = node.model_copy(deep=True)
+                # 실 어댑터는 SQL 한 문장이라 엔티티를 안 태운다(`Node.unpair` 에 판정이
+                # 없어서다). 대역은 태운다 — 그 메서드에 판정이 생기는 날 여기가 먼저
+                # 빨개져서 "어댑터도 따라가야 한다"를 말해 준다.
+                released.unpair(now=now)
+                self.nodes[node_id] = released
+                count += 1
+        return count
 
     # -- R --
 
@@ -312,21 +338,9 @@ class FakeHubRepository(HubRepository):
         index[hub.mac_address] = hub.id
         return hub
 
-    def release(self, hub_id: UUID, *, store_id: UUID) -> int:
-        # 경계 판정이 "잠그는 SELECT" 자리다 — 판정을 통과한 뒤에야 노드가 풀린다
-        # (타 매장 호출은 노드를 건드리지 않는다).
-        hub = self.hubs.get(hub_id)
-        if hub is None or hub.store_id != store_id:
-            raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
-        now = datetime.now(timezone.utc)
-        count = 0
-        for node_id, node in self.nodes.items():
-            # `aircon_id is not None` 술어 — rowcount 가 곧 응답 본문의 unpaired_nodes 다.
-            if node.hub_id == hub_id and node.aircon_id is not None:
-                self.nodes[node_id] = node.model_copy(update={"aircon_id": None, "updated_at": now})
-                count += 1
-        self.hubs[hub_id] = hub.model_copy(update={"store_id": None, "updated_at": now})
-        return count
+    # `release` 는 없다(2026-08-02) — 소속 해제는 U(`Hub.release_from_store` 콜백)이고
+    # 자식 노드 해제는 `FakeNodeRepository.unpair_all` 이다. 둘을 묶는 것은
+    # `HubService.unregister` 의 `UnitOfWork` 블록이고, 그 대역이 `FakeUnitOfWork` 다.
 
     # -- R --
 
@@ -373,6 +387,39 @@ class FakeHubRepository(HubRepository):
         draft.updated_at = datetime.now(timezone.utc)
         self.hubs[hub_id] = draft
         return draft
+
+
+# ---------------------------------------------------------------------------
+# FakeUnitOfWork
+# ---------------------------------------------------------------------------
+
+
+class FakeUnitOfWork:
+    """`UnitOfWork` 포트의 대역 — **중첩 거절만** 실물과 같게 흉내낸다.
+
+    커밋/롤백은 흉내낼 것이 없다. fake 저장소는 dict 를 즉시 바꾸므로 되돌릴 트랜잭션이
+    없고, 그것을 있는 척하면 "블록 안에서 예외가 나면 아무것도 안 남는다"가 fake 밑에서만
+    참인 계약이 된다 — 실 어댑터의 롤백을 재는 자리는 실 DB 통합 테스트다.
+
+    **중첩 거절은 흉내낸다.** 그게 이 포트가 실제로 지는 유일한 런타임 판정이고
+    (`SqlAlchemyUnitOfWork.__enter__` 의 `RuntimeError`), 두 서비스가 각자 블록을 여는
+    조합은 배선으로 언제든 생긴다. 대역이 조용히 통과하면 프로덕션에서만 터진다.
+    """
+
+    def __init__(self):
+        self.entered = 0
+        self._open = False
+
+    def __enter__(self) -> "FakeUnitOfWork":
+        if self._open:
+            raise RuntimeError("UnitOfWork 가 이미 열려 있다. 중첩은 허용하지 않는다.")
+        self._open = True
+        self.entered += 1
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        self._open = False
+        # 예외를 삼키지 않는다 — None 반환(실물과 같다).
 
 
 # ---------------------------------------------------------------------------
@@ -506,11 +553,20 @@ def node_service(fake_repo, fake_hub_repo, fake_node_repo) -> NodeService:
 
 
 @pytest.fixture
-def hub_service(fake_repo, fake_hub_repo, fake_store_queries) -> HubService:
+def fake_unit_of_work() -> FakeUnitOfWork:
+    return FakeUnitOfWork()
+
+
+@pytest.fixture
+def hub_service(
+    fake_repo, fake_hub_repo, fake_node_repo, fake_store_queries, fake_unit_of_work
+) -> HubService:
     return HubService(
         hub_repository=fake_hub_repo,
+        node_repository=fake_node_repo,
         device_queries=fake_repo,
         store_queries=fake_store_queries,
+        unit_of_work=fake_unit_of_work,
     )
 
 

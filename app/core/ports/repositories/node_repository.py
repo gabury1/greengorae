@@ -10,8 +10,8 @@
   `announce`(upsert)가 유일 생성 경로다. `create` 를 열면 그 두 번째 생성 경로가
   `uq_nodes_mac_address` 를 두고 경쟁한다(허브와 같은 근거).
 - **D 비움** — 노드를 지우는 코드가 0건이다. 에어컨에서 떼는 것은 삭제가 아니라 U 이고,
-  부모가 사라질 때의 일괄 해제는 원자 `HubRepository.release` ·
-  `AirconRepository.decommission` 안에 있다.
+  부모가 사라질 때의 일괄 해제는 허브 쪽은 `unpair_all`(아래), 에어컨 쪽은 원자
+  `AirconRepository.decommission` 안이다.
 
 **점유자 0인 슬롯을 선언하지 않는다** — 다음 사람이 집어드는 함정이다.
 
@@ -35,17 +35,21 @@
 (`UPDATE nodes SET aircon_id=NULL WHERE …`)이고 hubs/aircons 는 문장에 등장하지 않으니,
 컬럼 쓰기 소유권 기준으로 자리를 고르면 여기가 맞았다.
 
-그 규칙은 **자리를 고를 수 있는 단독 문장**에 대한 것이었다. 둘 다 이제 자리를 고를 수
-없다 — 각각 원자 `AirconRepository.decommission` 과 `HubRepository.release` 안으로
+그 규칙은 **자리를 고를 수 있는 단독 문장**에 대한 것이었다. 그때는 둘 다 자리를 고를 수
+없었다 — 각각 원자 `AirconRepository.decommission` 과 `HubRepository.release` 안으로
 흡수됐다. 노드 해제와 부모 쪽 쓰기(aircons DELETE · hubs 소속 해제)가 다른 세션이면
 그 틈에 페어링이 껴서, 전자는 FK(NO ACTION)가 DELETE 를 막고 후자는 "매장에서 떨어진
 허브의 노드가 옛 매장 에어컨을 가리키는" 행을 남긴다. "메서드 하나 = Session 하나" 라
-원자성을 지키려면 한 포트 안에서 두 테이블을 써야 하고, **원자성이 컬럼 소유권보다
-위다.** 그래서 소유권은 "컬럼"이 아니라 "그 컬럼을 움직이는 생애주기 사건" 기준으로
-다시 모였다.
+원자성을 지키려면 한 포트 안에서 두 테이블을 써야 했다.
 
-부수 효과로 `HubService` 가 `NodeRepository` 를 안 받는다 — unregister 가 nodes 를
-쓰던 유일한 이유가 `clear_nodes_aircon_by_hub` 였다.
+⚠️ **그 전제가 2026-08-02 에 반쪽 사라졌다.** `UnitOfWork`(`ports/unit_of_work.py`)가
+트랜잭션 경계를 지므로 "두 포트로 가르면 트랜잭션이 갈린다"가 더 이상 참이 아니다.
+그래서 허브 쪽 문장은 **여기로 돌아왔다** — `unpair_all`(아래)이고, hubs 소속 해제와
+묶는 것은 `HubService.unregister` 의 UoW 블록이다. 에어컨 쪽(`clear_nodes_by_aircon`)은
+안 따라왔다 — `decommission` 은 이 판의 범위 밖이라 재측정을 안 받았다.
+
+그래서 `HubService` 가 `NodeRepository` 를 **다시 받는다**(2026-08-02). 안 받던 기간은
+`clear_nodes_aircon_by_hub` 가 `release` 안에 있던 2026-07-31 ~ 08-01 이다.
 
 ✅ **그 흡수가 못 닫았던 반대편 쓰기를 `claim_slot` 이 닫는다(2026-07-31).** 구
 `update_node_aircon` 은 `UPDATE nodes SET aircon_id=:a WHERE nodes.id=:n` 뿐이라 허브·매장
@@ -136,8 +140,9 @@ class NodeRepository(Protocol):
         허브·매장 술어도 hubs 행 락도 없었다. 그래서 이 순서가 성립했다:
 
             ① 페어링 검증 통과 (노드 N · 허브 H · 에어컨 A, 모두 매장 S)
-            ② `HubRepository.release(H)` 커밋 → `hubs.store_id = NULL`
-               (N 은 아직 안 물렸으니 release 의 `aircon_id IS NOT NULL` 술어에 안 걸린다)
+            ② 허브 해제(`HubService.unregister`) 커밋 → `hubs.store_id = NULL`
+               (N 은 아직 안 물렸으니 `unpair_all` 의 `aircon_id IS NOT NULL` 술어에
+                안 걸린다)
             ③ 페어링 커밋 → **매장 없는 허브의 노드가 옛 매장 에어컨을 가리키는 행**
                (조회는 전부 hubs 를 조인하므로 화면에는 안 보인다)
 
@@ -149,7 +154,7 @@ class NodeRepository(Protocol):
 
         못 찾는 것이 곧 거절이다(`NODE_NOT_IN_STORE`) — 검증이 같은 조건에서 내는 코드와
         같다. 술어만으로는 부족해서 **hubs 행을 함께 잠근다**(`FOR SHARE`). 술어는 문장
-        시작 시점의 커밋된 값만 보므로, 락이 없으면 release 와 겹친 트랜잭션이 옛 소속을
+        시작 시점의 커밋된 값만 보므로, 락이 없으면 해제와 겹친 트랜잭션이 옛 소속을
         읽고 통과한다. 락이 있으면 두 방향 다 닫힌다:
 
             해제가 먼저 락을 쥠 → 이 원자가 기다렸다가 **갱신된 행**으로 술어를 다시
@@ -159,15 +164,34 @@ class NodeRepository(Protocol):
 
         `FOR UPDATE` 가 아니라 `FOR SHARE` 인 이유: 이 원자는 hubs 를 **안 바꾼다**.
         필요한 것은 "소속이 내 밑에서 안 바뀐다"뿐이라 동시 페어링끼리는 막지 않는다.
-        잠그는 순서(hubs → nodes)는 `release` 와 같다 — 반대로 두면 둘이 데드락한다.
+        잠그는 순서(hubs → nodes)는 허브 해제와 같다 — 반대로 두면 둘이 데드락한다.
+
+        ⭐ **페어링 축의 TOCTOU 는 2026-08-02 에 닫혔다.** 위 락은 `of=hubs` 라 **노드
+        행을 안 잡는다.** 그래서 매장 축을 닫은 뒤에도 같은 모양의 창이 하나 남아 있었다:
+        `NODE_ALREADY_PAIRED`(이미 **다른** 에어컨에 물린 노드는 거절)를 판정하는 곳이
+        `node_service.validate_for_pairing` 하나뿐인데 그것이 락 없는 별도 트랜잭션이고,
+        점유 UPDATE 는 `SET aircon_id=:a` 라 그 사이 바뀐 값을 **안 보고 덮어썼다** —
+        즉 그 판정이 운영 경로 어디에서도 안 걸렸다. 지금은 점유 직전에 그 노드 행을
+        `FOR UPDATE` 로 잡고 엔티티를 복원해 **`Node.pair_with` 에 묻는다.** 판정은
+        엔티티가, 조율은 이 원자가, 저장은 어댑터가 한다.
 
         **슬롯 타입은 노드 자신이 정한다.** 구 `unpair_slot(aircon_id, node_type)` 은
         요청이 준 `node_type` 으로 슬롯을 비웠고, 그 값이 노드의 실제 타입과 같다는 것은
         앞선 검증(`PairingService.check_node` → NODE_TYPE_MISMATCH)이 보장했다. 여기서는
         잠근 노드 행의 `node_type` 을 그대로 쓰므로 그 보장이 필요 없다.
 
+        **왜 이 원자는 `UnitOfWork` 로 안 접히나**(2026-08-02 판정). 접으려면 위 (1)
+        (hubs 행 락 + 매장 경계)을 서비스가 표현할 수 있어야 하는데 그럴 슬롯이 없다.
+        `HubRepository.find(hub_id, store_id=…)` 는 경계는 지지만 **락을 안 잡고**,
+        애초에 R 슬롯은 `write_tx` 를 안 거쳐 UoW 의 주변 세션에 **합류하지 않는다**
+        (`adapters/outbound/persistence/write_tx.py` 의 "주변 트랜잭션에 합류한다" 절).
+        그 자리를 락 잡는 슬롯으로 새로 여는 것은 이 판의 범위 밖이라, **(3)만 엔티티를
+        태웠다** — 위 결함은 그것으로 닫힌다.
+
         Args:
-            now: 엔티티 시계. 오늘 `nodes.updated_at` 에는 **닿지 않는다** — 그 컬럼은
+            now: 엔티티 시계. **`Node.pair_with(now=…)` 가 소비한다**(2026-08-02 전에는
+                본문이 안 쓰는 죽은 인자였다). 다만 `nodes.updated_at` 에는 **닿지
+                않는다** — 그 컬럼은
                 하트비트(`announce`)와 같은 DB 시계여야 해서 저장소가 `now()` 를 찍는다
                 (허브 U 와 같은 근거). P1-b 의 clock 규약(`app/common/clock.py` §6)이
                 이 컬럼을 **DB 시계 유지**로 판정했다 — 앱 시계로의 "통일"은 예정된
@@ -185,6 +209,9 @@ class NodeRepository(Protocol):
                 에어컨이 없을 때도 같다 — 술어의 스칼라 서브쿼리가 NULL 이 되어 아무 행도
                 안 맞는다. 셋을 코드로 가르려면 경계를 읽고 비교해야 하는데, 그러면 이
                 원자가 없애려는 창이 다시 열린다.
+            AppException(DeviceErrorCode.NODE_ALREADY_PAIRED): 이미 **다른** 에어컨에
+                물려 있을 때. `Node.pair_with` 가 낸다(같은 에어컨으로의 재페어링은
+                멱등이라 통과한다). 이 예외가 나면 선점자 축출도 함께 롤백된다.
             AppException(DeviceErrorCode.AIRCON_NODE_SLOT_TAKEN): `uq_nodes_active_aircon_type`
                 위반. 선점자 축출이 같은 트랜잭션 안으로 들어와 오늘은 **다른 세션과
                 겹칠 때만** 도달한다.

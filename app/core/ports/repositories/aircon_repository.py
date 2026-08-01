@@ -127,9 +127,14 @@ class AirconRepository(Protocol):
         단독 CRUD 문장에 대한 것이었고, 여기는 고를 자리가 없다.
         대신 `clear_nodes_by_aircon` 은 NodeRepository 에서 사라진다(호출자 0) —
         쓰기가 두 벌로 갈린 게 아니라 통째로 이 원자 안으로 들어왔다.
-        Hub 카드의 `release` 가 착지하며 `clear_nodes_aircon_by_hub` 도 같은 식으로
-        옮겨갔다(2026-07-31). 소유권은 이제 "컬럼"이 아니라 "그 컬럼을 움직이는
-        생애주기 사건" 기준으로 모여 있다.
+        `clear_nodes_aircon_by_hub` 도 한때 같은 식으로 Hub 쪽 원자 `release` 안으로
+        옮겨갔었다(2026-07-31). ⚠️ **그쪽은 2026-08-02 에 되돌아갔다** —
+        `NodeRepository.unpair_all` 이 되고 묶음은 `UnitOfWork` 가 진다. 위 "두 포트로
+        가르면 트랜잭션이 갈린다"는 전제가 그 포트에 대해서는 더 이상 참이 아니라는
+        뜻이다. **여기 `decommission` 은 이번 판에서 안 건드렸다** — 같은 재측정을
+        받아야 하는 자리이고, 그 판정은 이 판의 범위 밖이다(2026-08-02 은수 지시로
+        갈래가 갈렸다). 소유권은 "컬럼"이 아니라 "그 컬럼을 움직이는 생애주기 사건"
+        기준으로 모여 있다.
         import-linter 독립성 계약(파일 단위)에는 안 걸린다 — 노드로 나열된 것은
         `postgres_*_repository` 모듈들이고 `orm/*` 은 공유 헬퍼라 명시적으로 빠져 있다.
         선례도 있다: `postgres_node_repository` 가 매장 경계 조인에 `HubRow` 를 읽는다.

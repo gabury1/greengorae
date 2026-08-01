@@ -10,7 +10,8 @@
   `announce`(upsert)가 유일 생성 경로다. `create` 를 열면 그 두 번째 생성 경로가
   `uq_hubs_mac_address` 를 두고 경쟁한다.
 - **D 비움** — 허브를 지우는 코드가 0건이다. 매장에서 떼는 것은 삭제가 아니라
-  원자 `release`(소속 해제 + 자식 정리)다.
+  U(`update` + `Hub.release_from_store`)이고, 자식 노드 정리는 그 옆에서
+  `NodeRepository.unpair_all` 이 진다 — 둘을 묶는 것은 `UnitOfWork` 다(2026-08-02).
 
 **점유자 0인 슬롯을 선언하지 않는다** — 다음 사람이 집어드는 함정이다.
 
@@ -204,16 +205,26 @@ class HubRepository(Protocol):
         반환형은 `-> Hub` 고정이다(`Optional` 금지) — 부재는 None 이 아니라 예외로 말한다.
 
         ⚠️ **0행 무음 계약의 소멸.** 구 `update_hub_store`/`update_hub_name` 은 rowcount 를
-        보지 않아 대상이 없어도 조용히 성공했다(200 이 나갔다). 잠그는 U·`release` 는
-        부재가 곧 404 다. 소비자는 둘이었고 **양쪽 다 바뀐다**:
-          · `HubService.register` → 이 U 로 왔다. 바로 앞에서 `find_by` 로 존재를
-            확인하므로 부재가 도달하는 것은 위 경쟁 창(다른 매장이 채감)뿐이다.
-          · `HubService.unregister` 의 `update_hub_store(id, None)` → 원자 `release` 로
-            갔다. 바로 앞에서 `find(id, store_id=…)` 로 경계·존재를 확인하므로 마찬가지로
-            그 사이에 소속이 바뀌는 창뿐이고, 그 창에서 전에는 **남의 매장 허브를 조용히
+        보지 않아 대상이 없어도 조용히 성공했다(200 이 나갔다). 잠그는 U 는 부재가 곧
+        404 다. 소비자는 둘이고 **양쪽 다 이 슬롯으로 왔다**:
+          · `HubService.register` → `assign_to_store` 콜백. 바로 앞에서 `find_by` 로
+            존재를 확인하므로 부재가 도달하는 것은 위 경쟁 창(다른 매장이 채감)뿐이다.
+          · `HubService.unregister` 의 `update_hub_store(id, None)` → `release_from_store`
+            콜백(2026-08-02. 그 사이 2026-07-31 ~ 08-01 에는 원자 `release` 를 거쳤다).
+            바로 앞에서 `find(id, store_id=…)` 로 경계·존재를 확인하므로 마찬가지로 그
+            사이에 소속이 바뀌는 창뿐이고, 그 창에서 전에는 **남의 매장 허브를 조용히
             해제**했다(매장 술어가 쓰기 문장에 없었다).
         즉 새로 404 가 되는 것은 "이미 사라졌거나 이미 남의 것이 된 대상"뿐이고, 전에 그
         경우가 200 이었던 것이 사고였다.
+
+        ⚠️ **해제가 이 통짜 UPDATE 를 타면서 되쓰기 범위가 넓어졌다.** 구 해제 SQL 은
+        `SET store_id=NULL, updated_at=now()` 두 컬럼이었는데 여기는 9개를 전부 적는다 —
+        그 사이 하트비트(`announce`)가 쓴 `status`·`last_seen_at` 을 (2)가 읽은 값으로
+        **되감을 수 있는 모양**이다. 실측(2026-08-02, 실 DB): (1)이 그 행을 `FOR UPDATE`
+        로 잡고 있는 동안 `announce` 의 `INSERT … ON CONFLICT DO UPDATE` 는 충돌 행의
+        락을 기다리며 **막힌다** — 그래서 이 트랜잭션이 읽은 값과 커밋 시점 값 사이에
+        하트비트가 낄 수 없다. 재는 명령:
+        `uv run pytest tests/integration/test_postgres_device_repositories_db.py -k announce_waits -q`
 
         Raises:
             AppException(DeviceErrorCode.HUB_NOT_FOUND): 대상이 없거나 경계 밖일 때.
