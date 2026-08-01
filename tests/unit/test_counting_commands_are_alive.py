@@ -372,12 +372,24 @@ def test_counting_commands_in_app_still_count_something() -> None:
 # 여기 수를 고치는 것이 "그 파일의 세는 명령을 내가 다시 셌다"는 서명이다.
 _COMMAND_CENSUS: dict[str, int] = {
     "app/common/clock.py": 2,
+    # 2026-08-02 생산자 0인 에러코드(`AUTH_MEMBER_ALREADY_HAS_STORE`)를 카탈로그에 남기기로
+    # 하면서 들어왔다. "남긴다" 는 판단의 전제가 "지금 던지는 자리가 없다" 라, 그 전제를
+    # 산문이 아니라 명령으로 적었다.
+    "app/common/error/errorcode/auth_error_code.py": 1,
     "app/core/adapters/inbound/dashboard_router.py": 1,
+    # 2026-08-02 걷힌 `insert_membership` 의 명령이 여기서 빠지고, 대신 "이 공유 모듈을 누가
+    # 쓰나" 를 재는 명령이 들어왔다(산문 명부를 대체한다). 개수는 우연히 같다.
     "app/core/adapters/outbound/persistence/membership_helpers.py": 1,
     "app/core/adapters/outbound/persistence/orm/store.py": 1,
     "app/core/adapters/outbound/persistence/postgres_auth_repository.py": 1,
+    # 2026-08-02 U 슬롯의 "무변경 PATCH 로도 `updated_at` 이 오른다" 대가가 안 드러나는
+    # 근거를 다시 재는 명령이 들어왔다 — 전 판본은 "호출자가 하나뿐" 이라고 적었는데 해제
+    # 경로가 두 번째 호출자로 들어오면서 그 근거가 거짓이 됐다.
+    "app/core/adapters/outbound/persistence/postgres_hub_repository.py": 1,
     "app/core/adapters/outbound/persistence/postgres_member_repository.py": 3,
-    "app/core/adapters/outbound/persistence/postgres_membership_repository.py": 2,
+    # 2026-08-02 걷힌 `membership_helpers.insert_membership` 이 들고 있던 "`memberships` 에
+    # INSERT 하는 자리" 명령이 정본 C(`create`) 로 옮겨왔다(2 → 3).
+    "app/core/adapters/outbound/persistence/postgres_membership_repository.py": 3,
     # 2026-08-02 `claim_slot` 이 UoW 로 안 접히는 근거 — 허브 저장소의 어느 슬롯이
     # `write_tx`(합류)이고 어느 슬롯이 `session_factory()`(비합류)인지 다시 잰다.
     "app/core/adapters/outbound/persistence/postgres_node_repository.py": 1,

@@ -1,8 +1,10 @@
 """Membership 정본 포트 — 회원↔매장 소속 한 행의 생성·되찾기·전이.
 
 `AdminMembershipRepository`(대시보드 채널 이름)에서 갈라져 나왔다. 같은 `memberships`
-테이블을 초대 소비 경로(`StoreInvitationRepository.redeem`)도 쓰는데, 채널로 포트를 가르면
-같은 엔티티에 포트가 둘이 된다.
+테이블을 초대 소비 경로도 쓰는데, 채널로 포트를 가르면 같은 엔티티에 포트가 둘이 된다.
+2026-08-02 로 그 채널 구분이 실제로 사라졌다 — 소비 조율(`RedeemStoreInvitationUsecase`)이
+대시보드 부여와 **같은 조립**(`application/membership/membership_grants`)을 부르고, 그 조립이
+이 포트의 슬롯 셋을 탄다.
 
 ## 2026-08-02 — 원자 둘(`grant`·`transfer_owner`)이 정본 슬롯으로 접혔다
 

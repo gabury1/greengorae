@@ -726,14 +726,18 @@ def test_i13_member_with_active_store_can_join_another_store(engine):
 # `uq_memberships_member_id_store_id` 를 위반해 `AUTH_MEMBER_ALREADY_HAS_STORE`(409)가 나갔다.
 # 즉 **한 번 나간 매장에는 초대로 다시 못 들어왔다.**
 #
-# 소비 조율이 usecase 로 올라오면서 소속 부여는 원자 `MembershipRepository.grant` 가 진다.
-# 그 원자는 "보관된 행이 있으면 되살리고 없으면 만든다" 는 재활성 분기를 자기 안에 들고
-# 있고(그쪽 포트 docstring), 그래서 같은 요청이 이제 **200 + active 소속**이 된다.
-# 소속을 만드는 규칙이 경로마다 갈리지 않는다는 것이 이 전환의 이득이고, 그 대가가 이
-# 응답 변화다. 되돌리려면 여기가 아니라 `grant` 의 재활성 분기를 봐야 한다.
+# 소비 조율이 usecase 로 올라오면서 소속 부여는 대시보드 부여와 **같은 조립**
+# (`app/core/application/membership/membership_grants.py`)이 진다. 그 조립이 "보관된 행이
+# 있으면 되살리고 없으면 만든다" 는 재활성 분기를 들고 있어, 같은 요청이 이제
+# **200 + active 소속**이 된다. 소속을 만드는 규칙이 경로마다 갈리지 않는다는 것이 이
+# 전환의 이득이고, 그 대가가 이 응답 변화다. 되돌리려면 여기가 아니라 그 모듈의
+# `grant_in_transaction` 이 타는 재활성 분기(`_reach` → `MembershipRepository.update`)를
+# 봐야 한다 — 저장소 원자 `MembershipRepository.grant` 는 같은 판에 걷혔고 지금 없다.
 #
 # 남은 `AUTH_MEMBER_ALREADY_HAS_STORE` 는 이제 소비 경로에서 안 난다 — 그 코드를 내던
-# `_is_membership_uniqueness_integrity_error` 는 어댑터와 함께 걷혔다.
+# `_is_membership_uniqueness_integrity_error` 는 어댑터와 함께 걷혔다. 같은 유니크 위반은
+# 이제 정본 C 의 `except IntegrityError` 가 `DASHBOARD_MEMBERSHIP_CONFLICT` 로 옮긴다.
+# 그 코드를 카탈로그에 남겨 둔 이유는 `app/common/error/errorcode/auth_error_code.py` 에 적었다.
 
 
 def test_i14_rejoin_same_store_reactivates_the_archived_membership(engine):

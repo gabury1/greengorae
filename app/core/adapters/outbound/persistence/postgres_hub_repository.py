@@ -271,8 +271,16 @@ class PostgresHubRepository(HubRepository):
             #     시계로 통일한다"가 아니라 여기가 종착지다 — 옮기려면 announce 경로와
             #     wire 노출을 먼저 없애야 한다.
             #     대가: mutate 가 아무것도 안 바꿔도 `updated_at` 이 움직인다(파일럿이
-            #     Aircon 에서 정지시킨 "무변경 PATCH" 성질이 Hub 엔 아직 없다). 오늘 U 의
-            #     호출자는 등록 하나뿐이고 등록은 언제나 두 컬럼을 바꾸므로 도달 경로가 없다.
+            #     Aircon 에서 정지시킨 "무변경 PATCH" 성질이 Hub 엔 아직 없다).
+            #     ⚠️ **"호출자가 하나뿐이라 도달 경로가 없다"는 근거는 2026-08-02 에 거짓이
+            #     됐다** — 해제(`HubService.unregister`)가 두 번째 호출자로 들어왔다. 지금
+            #     이 대가가 안 드러나는 근거는 개수가 아니라 **락 술어**다: 두 호출자 다
+            #     `store_id` 경계를 락 술어에 함께 걸어(등록은 `IS NULL`, 해제는 그 매장),
+            #     콜백이 그 컬럼을 반드시 바꾸는 행만 잠근다. 이미 그 상태인 행은 (1)에서
+            #     0행이라 404 로 끝나고 UPDATE 까지 못 온다. 그래서 경계 없는 arm 을 여는
+            #     순간(예: `store_id=ANY_STORE` 로 잠그는 mutate) 이 대가가 살아난다.
+            #     U 의 호출자를 다시 세는 명령:
+            #         grep -rn "hub_repository\.update(" app/ --include=*.py
             row = (
                 session.execute(
                     update(hubs)

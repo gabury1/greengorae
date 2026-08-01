@@ -38,9 +38,27 @@ class AuthErrorCode(BaseErrorCode):
     AUTH_INVITE_EXPIRED = (HTTPStatus.BAD_REQUEST, "만료된 초대코드입니다")
     AUTH_INVITE_REVOKED = (HTTPStatus.BAD_REQUEST, "취소된 초대코드입니다")
     AUTH_INVITE_ALREADY_USED = (HTTPStatus.CONFLICT, "이미 사용된 초대코드입니다")
-    # 남은 멤버십 유일성 제약(`uq_memberships_member_id_store_id` — 같은 회원이 같은 매장에
-    # 두 줄) 위반의 번역. "회원당 활성 매장 1곳"을 강제하던 규칙은 20260728_0001에서
-    # 철거됐으므로, 이 코드는 이제 **같은 매장 재가입 충돌**만 나른다.
+    # ⚠️ **이 코드를 던지는 자리가 지금 없다**(2026-08-02 재측정 — 재는 명령은 이 문단 끝).
+    #
+    # 원래는 멤버십 유일성 제약(`uq_memberships_member_id_store_id`) 위반의 번역이었고,
+    # 그것을 던지던 자리가 구 원자 `StoreInvitationRepository.redeem` 의
+    # `_is_membership_uniqueness_integrity_error` 분기였다. 소비 조율이 usecase 로 올라가면서
+    # 그 어댑터가 걷혔고, 같은 제약 위반은 이제 정본 C 의 `except IntegrityError` 가
+    # `MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT` 로 옮긴다. 같은 매장 재가입은 애초에
+    # 충돌이 아니라 재활성(200)이 됐다 —
+    # `tests/integration/test_dashboard_invitation_api_db.py` 의 I-7 주석이 그 계약 변경을 적는다.
+    #
+    # **그런데도 지우지 않는다.** 이 이름은 wire 계약 표면이다 — 응답 `code` 로 나가는
+    # 문자열이라 클라이언트가 그 값으로 분기를 짜 뒀을 수 있는데, 이 레포에는 그 클라이언트가
+    # 없어 여기서 잴 수가 없다(`docs/api/auth-api-task-plan.md` 가 409 로 문서화한 것까지가
+    # 이 레포가 아는 범위다). 지우는 것은 계약 축소라 은수 판단이 필요하다.
+    # "점유자 없는 슬롯을 선언하지 않는다"(`ports/repositories/aircon_repository.py`)가 여기
+    # 그대로 걸리지도 않는다: 슬롯은 다음 사람이 집어들어 **배선하는** 함정이지만, 에러코드는
+    # 배선할 것이 없고 잘못 읽히는 것이 대가의 전부다. 그 오독을 막는 것이 이 문단이다.
+    #
+    # 던지는 자리가 생겼는지 다시 재는 명령:
+    #     grep -rn "AUTH_MEMBER_ALREADY_HAS_STORE" app/ --include=*.py
+    # 정의 줄과 이 주석 밖에 다른 자리가 나오면 위 문단이 낡았다.
     AUTH_MEMBER_ALREADY_HAS_STORE = (HTTPStatus.CONFLICT, "이미 이 매장에 연결된 회원입니다")
     AUTH_REFRESH_TOKEN_REVOKED = (HTTPStatus.UNAUTHORIZED, "폐기된 refresh token입니다")
     # 클라이언트 잘못이 아닌 서버 측 설정 미비(예: 서명 키·provider 시크릿 누락)라 500.

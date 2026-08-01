@@ -63,7 +63,7 @@ class PostgresWorkOrderRepository:
 
         `select(work_orders)` 로 **컬럼 전량**을 고른다. 옆집 조회 어댑터가 쓰는
         `_WORK_ORDER_SELECT_COLUMNS` 에는 `updated_at` 이 없어 그대로는 엔티티를 못
-        세운다 — 그 목록은 View 용이다. 아래 `close` 의 잠그는 SELECT 와 같은 집합이다.
+        세운다 — 그 목록은 View 용이다. 아래 정본 U 가 잠그는 SELECT 와 같은 집합이다.
 
         `.first()` 가 아니라 `.one_or_none()` — 이 슬롯은 "단건"을 반환형(`| None`)으로
         주장하고 그 주장을 지지하는 것은 PK 유일성뿐이다.

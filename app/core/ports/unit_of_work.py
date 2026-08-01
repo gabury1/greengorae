@@ -16,17 +16,26 @@
 셋은 증상이 다르지만 뿌리가 하나다. 이 포트가 그 뿌리를 옮긴다 — 조율이 있어야 할 자리
 (도메인 서비스·usecase)에서 트랜잭션을 열 수 있게 되면, 위 셋을 각각 제자리로 돌릴 수 있다.
 
-**쓰는 법.**
+**쓰는 법.** 실물은 `domain/services/device/hub_service.py` 의 `unregister` 다 — 아래는 그
+자리를 그대로 줄인 것이라, 베껴 쓰기 전에 그쪽을 읽어라.
 
-    with self.uow:
-        hub = self.hub_repository.find(hub_id, store_id=store_id)
-        hub.release_from_store(now=now)
-        self.hub_repository.update(hub.id, lambda h: h.release_from_store(now=now))
-        self.node_repository.clear_aircons_of_hub(hub.id)
+    with self.unit_of_work:
+        self.hub_repository.update(
+            hub_id,
+            lambda h: h.release_from_store(now=now),   # 전이는 **콜백 안에서만** 일어난다
+            store_id=store_id,
+        )
+        count = self.node_repository.unpair_all(hub_id=hub_id)
     # 블록이 정상 종료하면 커밋, 예외가 나면 롤백
 
-블록 안에서 부른 저장소 메서드는 **자기 트랜잭션을 새로 열지 않고 이 트랜잭션에 합류한다.**
-그래서 기존 저장소를 한 줄도 안 고치고 감쌀 수 있다 — 전환을 한 슬롯씩 할 수 있다는 뜻이다.
+⚠️ 엔티티 전이를 콜백 **밖에서** 한 번 더 부르지 마라. U 슬롯은 잠근 행을 저장값 그대로
+복원해 `mutate` 를 먹이므로, 블록 밖 인스턴스에 건 전이는 저장되지 않는다(그리고 `now` 를
+두 번 읽는 코드로 읽힌다). 조회는 반대다 — R 슬롯은 이 세션에 합류하지 않는 것이 있어
+(`hub_repository.find`), 읽어야 하면 블록 밖에서 읽고 값만 들고 들어온다.
+
+블록 안에서 부른 **쓰기** 메서드는 자기 트랜잭션을 새로 열지 않고 이 트랜잭션에 합류한다
+(`write_tx`). 그래서 기존 저장소를 한 줄도 안 고치고 감쌀 수 있다 — 전환을 한 슬롯씩 할 수
+있다는 뜻이다. 읽기는 `read_tx` 를 쓰는 슬롯만 합류한다.
 
 **커밋을 노출하지 않는다.** `uow.commit()` 같은 메서드를 두지 않는 것은 의도다. `write_tx`
 가 존재하는 이유가 "`session.commit()` 을 빠뜨리면 쓴 값이 조용히 사라지고 에러도 안 난다"

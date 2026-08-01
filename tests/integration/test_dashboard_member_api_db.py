@@ -265,10 +265,12 @@ def test_store_owner_put_adds_owner_without_demoting_existing_owner(db_client):
 def test_store_owner_put_creates_the_membership_when_the_target_has_none(db_client):
     """`transfer_owner` 의 **신규 삽입** 갈래 — 대상에게 그 매장 소속이 없으면 만든다.
 
-    2026-08-01 커버리지 실측에서 이 갈래(`Membership.grant` + `insert_membership`)에
+    2026-08-01 커버리지 실측에서 이 갈래(`Membership.grant` 팩토리 + `memberships` INSERT)에
     그물이 없었다. 위 `..._without_demoting_existing_owner` 는 대상이 이미 활성 소속을
     들고 있는 갈래만 밟는다. 엔티티 팩토리가 여기서 안 불리면 식별자·초기 상태 규칙이
-    `grant`·`redeem` 과 갈리므로, 팩토리 호출 자체가 계약이다.
+    부여 경로와 갈리므로, 팩토리 호출 자체가 계약이다.
+    (2026-08-02: 조립이 `application/membership/membership_grants` 로 올라가 부여·초대 소비가
+     같은 코드를 타므로 그 드리프트 창 자체가 좁아졌다. 이 그물은 그대로 둔다 — 갈래는 남는다.)
     """
     client, engine = db_client
     with engine.begin() as conn:
@@ -307,8 +309,9 @@ def test_store_owner_put_creates_the_membership_when_the_target_has_none(db_clie
     assert (row["store_role"], row["status"]) == ("owner", "active")
     # 새 행이지 기존 행 재사용이 아니다.
     assert row["id"] not in (OWNER_MEMBERSHIP_ID, MANAGER_MEMBERSHIP_ID)
-    # `insert_membership` 이 시각 둘을 안 적어 `server_default now()` 가 채운다 —
-    # 컬럼을 엔티티 값으로 옮기면 여기가 아니라 `_ATOMIC_CREATE_SLOTS` 래칫이 먼저 빨개진다.
+    # 정본 C(`PostgresMembershipRepository.create`)가 시각 둘을 안 적어 `server_default now()`
+    # 가 채운다 — 컬럼을 엔티티 값으로 옮기면 여기가 아니라 `_CANON_CRUD_ADAPTERS` 래칫이
+    # 먼저 빨개진다(2026-08-02 전에는 `insert_membership` + `_ATOMIC_CREATE_SLOTS` 였다).
     assert row["created_at"] is not None
     assert row["updated_at"] is not None
 

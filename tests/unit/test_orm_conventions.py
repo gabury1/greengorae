@@ -589,10 +589,11 @@ _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str
     # 2026-08-02: Membership 이 C 를 열었다. 구 원자 둘(`grant`·`transfer_owner`)이
     # `Membership.grant` 팩토리를 어댑터에서 부르고 있었고, 그 조립이 `UnitOfWork` 를 타고
     # `application/membership/membership_grants.py` 로 올라가면서 저장만 남았다.
-    # ⚠️ **`memberships` INSERT 를 이 등록부가 다 보지는 않는다.** 초대 소비(`redeem`)가
-    # 부르는 `membership_helpers.insert_membership` 은 아래 `_ATOMIC_CREATE_SLOTS` 가 잰다 —
-    # 두 자리의 기대 키 집합이 같아서 컬럼이 늘면 둘 다 빨개진다. dev 전용 `dev_seed` 의
-    # `pg_insert(memberships_t)` 는 여전히 아무도 안 본다(Member·Store 행과 같은 유보).
+    # ⚠️ **`memberships` INSERT 를 이 등록부가 다 보지는 않는다.** dev 전용 `dev_seed` 의
+    # `pg_insert(memberships_t)` 는 아무도 안 본다(Member·Store 행과 같은 유보). 범주별
+    # 목록과 세는 명령은 `postgres_membership_repository.create` docstring 에 있다.
+    # (2026-08-02 전에는 `membership_helpers.insert_membership` 도 있었고 아래
+    #  `_ATOMIC_CREATE_SLOTS` 가 그것을 쟀다 — 호출부가 0이 돼 함수째 걷혔다.)
     # 여섯째 칸 — 시각 둘은 `server_default now()`(DB 시계) 유지. `fetch_memberships` 의
     # 정렬이 `created_at` 을 쓰고 같은 컬럼을 U 가 `func.now()` 로 찍는다(clock 규약 §6 (c)).
     (
@@ -1130,8 +1131,9 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
 # 이 상수가 없으면 스캐너가 깨져 아무것도 못 찾게 된 날에도 위반 0으로 초록이 나온다
 # (검사 대상 0을 통과로 위장하지 않기 위한 장치).
 # **2026-08-02 로 Membership 도 들어왔다** — 정의 1 · 호출부 2 가 늘었다
-# (`postgres_membership_repository.find_by(*, member_id, store_id)` 와 그 호출부
-# `membership_grants.grant` · `membership_grants.promote_to_owner`).
+# (`postgres_membership_repository.find_by(*, member_id, store_id)` 와 그 호출부 둘. 어디인지는
+# 이 주석이 아니라 위 세는 명령이 안다 — 969c7f2 가 `membership_grants.grant` 의 알맹이를
+# `grant_in_transaction` 으로 갈라내면서 여기 적혀 있던 명부가 그날로 낡았다).
 # 근거(그 수를 올리는 행위가 이 서명이다): `uq_memberships_member_id_store_id` 는
 # `postgresql_where` 가 없는 **전면 UNIQUE CONSTRAINT** 이고 `member_id`·`store_id` 둘 다
 # NOT NULL 이다(orm/member.py `MembershipRow.__table_args__`, 실 DB `\d memberships` 로도
@@ -1567,13 +1569,16 @@ def test_entity_insert_names_every_column_but_the_declared_omissions(
 # 원자 생성 슬롯의 `.values(...)` 대조 (정본 C 슬롯이 **아닌** 자리)
 # ----------------------------------------------------------------------------
 #
-# **왜 등록부를 하나 더 두나.** 위 `_CANON_CRUD_ADAPTERS` 에서
-# `postgres_work_order_repository` 의 슬롯 칸은 `frozenset()` 이다 — 정본 `create`/`update`
-# 를 안 열었다는 **선언**이고, 그래서 `.values()` 대조 두 테스트의 **검사 범위 밖**이다.
-# 2026-08-01 에 원자 `schedule`(구 `create_work_order`)이 엔티티를 받게 되면서 그 안의
+# **왜 등록부를 하나 더 두나.** 위 `_CANON_CRUD_ADAPTERS` 의 슬롯 칸(넷째)에 안 적힌
+# 이름은 그쪽 `.values()` 대조 두 테스트의 **검사 범위 밖**이다 — 예컨대
+# `postgres_work_order_repository` 의 칸은 `frozenset({"update"})` 라 U 만 재고, 그 파일의
+# 생성 경로인 원자 `schedule`(구 `create_work_order`)은 안 본다.
+# 2026-08-01 에 그 `schedule` 이 엔티티를 받게 되면서 그 안의
 # `insert(WorkOrderRow).values(...)` 가 "엔티티의 어느 필드가 실제로 저장되는가"라는 계약을
 # 지게 됐는데, 그 계약을 재는 것이 아무것도 없었다. 그러면 초록의 뜻이 둘로 갈린다 —
 # **"위반 0"과 "검사기가 안 봄"은 다르다.** 여기가 후자를 전자로 바꾸는 자리다.
+# (2026-08-02: 그 칸이 `frozenset()` 에서 `{"update"}` 로 바뀌었다 — ops 갈래가 원자 `close`
+#  를 해체해 정본 U 로 내렸다. C 는 여전히 안 열려 있어 이 등록부가 필요하다.)
 #
 # 정본 C 래칫(`test_insert_names_every_column`)을 그대로 재사용할 수 없다. 그쪽 등식은
 # `.values()` 키 == **컬럼 전부**인데(엔티티가 `id`·시각까지 들고 오는 어댑터 기준),
@@ -1581,8 +1586,9 @@ def test_entity_insert_names_every_column_but_the_declared_omissions(
 #   · `created_at`/`updated_at` — `server_default now()`(DB 시계). clock 규약 §6 판정 (b):
 #     목록이 `order_by(scheduled_date asc, created_at asc)` 로 정렬한다. 엔티티가 값을
 #     들고 오지만 **저장을 지시하지 않는** 자리다(어댑터 주석 · `WorkOrder` docstring).
-#   · `completed_at`/`canceled_at` — 닫는 시각. 태어날 때 NULL 이고 `close` 가 `func.now()`
-#     로 찍는다(§6 판정 (c)).
+#   · `completed_at`/`canceled_at` — 닫는 시각. 태어날 때 NULL 이고, 정본 U(`update`)의
+#     `_stamp` 가 "엔티티가 채웠나" 만 읽어 `func.now()` 로 옮긴다(§6 판정 (c)).
+#     2026-08-02 전에는 그 일을 원자 `close` 가 했다 — 그 원자는 지금 없다.
 # 그래서 "일부러 뺀 컬럼"을 이름으로 선언하게 하고, 선언 자체도 스키마에 맞대 검사한다
 # (등록부 다섯 번째 칸의 파생 필드 검사와 같은 형태).
 #
@@ -1656,22 +1662,15 @@ _ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
         MemberRow.__table__,
         frozenset(),
     ),
-    (
-        # `memberships` 로 가는 **운영 INSERT**("유일한"이 아니다 — dev 전용 `dev_seed` 가
-        # `pg_insert(memberships_t)` 로 따로 넣는다. 세는 명령은 `insert_membership`
-        # docstring). 저장소가 아니라 공유 헬퍼에 있어 파일 stem 이 `postgres_` 로
-        # 시작하지 않지만, 래칫은 persistence/ 안의 파일이면 읽는다.
-        # 2026-08-02: 이 문장을 부르는 원자가 `StoreInvitationRepository.redeem` 만
-        # 남았다 — 대시보드 부여 경로는 정본 C 로 갈렸고 그쪽은 위
-        # `_CANON_CRUD_ADAPTERS` 의 C 칸이 잰다(기대 키 집합은 이 줄과 같다).
-        "membership_helpers",
-        "insert_membership",
-        MembershipRow.__table__,
-        # 시각 둘 — `server_default now()`(DB 시계) 유지. 엔티티가 값을 들고 오지만 저장을
-        # 지시하지 않는다(clock 규약 §6 판정 (c)): `fetch_memberships` 의 정렬이
-        # `created_at` 을 쓰고, 같은 컬럼을 U 슬롯이 `func.now()` 로 찍는다.
-        frozenset({"created_at", "updated_at"}),
-    ),
+    # ⚠️ 2026-08-02 로 `membership_helpers.insert_membership` 줄이 여기서 빠졌다 —
+    # **검사가 사라진 게 아니라 잴 대상이 사라졌다.** 그 헬퍼를 부르던 원자 셋
+    # (`MembershipRepository.grant`·`transfer_owner` · `StoreInvitationRepository.redeem`)이
+    # 같은 판에서 정본 슬롯으로 접히며 호출부가 0이 됐고, 함수도 함께 지웠다(`_TIMESTAMP_WRITERS`
+    # 의 `dead` 범주로 옮기지 않은 이유는 이 레포의 선례가 삭제이기 때문이다 —
+    # `PostgresAdminMemberRepository._insert` 가 2026-08-01 에 같은 방식으로 사라졌고,
+    # `ports/repositories/aircon_repository.py` 가 "점유자 없는 슬롯을 선언하지 않는다" 로
+    # 그 규율을 적고 있다). `memberships` INSERT 는 이제 위 `_CANON_CRUD_ADAPTERS` 의
+    # `postgres_membership_repository` C 칸이 잰다.
 ]
 
 # ─────────────────────────────────────────────────────────────────────────────

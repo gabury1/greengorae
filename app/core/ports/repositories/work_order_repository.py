@@ -73,13 +73,13 @@ class WorkOrderRepository(Protocol):
         `work_order_projections._WORK_ORDER_SELECT_COLUMNS` 는 `updated_at` 을 **안**
         고른다(View 가 그 필드를 안 실어서다). 그 목록을 재사용하면 `WorkOrder` 가
         `updated_at` 필수 필드라 복원이 ValidationError 로 터진다 — 그래서 이 슬롯은
-        컬럼 전량(`select(work_orders)`)을 고른다. 원자 `close` 가 잠글 때 쓰는 SELECT 와
+        컬럼 전량(`select(work_orders)`)을 고른다. 정본 U 가 잠글 때 쓰는 SELECT 와
         같은 집합이다.
 
         ⚠️ **오늘 `app/` 안에 호출자가 0이다.** 그래도 여는 근거는 이 포트가 이미
-        `close` 안에서 **같은 복원**(`WorkOrder(**row)`)을 하고 있고 그 1:1 이
+        `update` 안에서 **같은 복원**(잠근 행 → `WorkOrder`)을 하고 있고 그 1:1 이
         `_CANON_CRUD_ADAPTERS` 래칫에 걸려 있다는 것이다 — 슬롯이 없으면 그 복원 경로가
-        원자 안에만 숨어, 작업서 엔티티를 읽어야 하는 다음 호출자가 조회 포트의 View 를
+        U 안에만 숨어, 작업서 엔티티를 읽어야 하는 다음 호출자가 조회 포트의 View 를
         집어 든다(View 는 `updated_at`·`status` 를 문자열로 싣고 엔티티 판정
         `can_complete()` 를 못 부른다). `postgres_node_repository.find_by` 가 같은 모양의
         선례다(호출부 0으로 열었고 그 사실을 여기 적었다).
@@ -129,8 +129,9 @@ class WorkOrderRepository(Protocol):
             (`tests/wire/__snapshots__/dashboard_create_work_order.json`)에 바이트로
             얼어 있다. 커밋 뒤 `WorkOrderQueries.get_work_order_detail` 로 다시 읽어
             채우면 "행은 만들어졌는데 응답이 500" 경로가 열린다 — 같은 모양의 유지
-            근거가 `StoreInvitationRepository.redeem` 의 `AuthMembershipContext` 다
-            (재조회하면 그 사이 다른 행을 고를 수 있다).
+            근거가 `RedeemStoreInvitationUsecase` 의 `AuthMembershipContext` 조립이다
+            (그쪽 모듈 docstring 의 ⚠️. 재조회하면 그 사이 다른 행을 고를 수 있다.
+            2026-08-02 전에는 그 자리가 원자 `StoreInvitationRepository.redeem` 이었다).
             ⚠️ 남은 창(닫았다고 쓰지 않는다): 그래서 이 슬롯은 쓰기 트랜잭션이 커밋된
             **뒤** 별도 세션으로 투영을 읽는다. 그 사이 매장이 지워지면 조인이 끊겨
             `assert` 로 죽는다. `update` 슬롯 쪽은 usecase 가 `UnitOfWork` 안에서 읽어

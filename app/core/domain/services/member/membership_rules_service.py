@@ -21,8 +21,8 @@
   (`app.common.error.error_handler`)에서 코드→HTTP로 번역하는 한 곳만 지키면 된다(Exception
   부품 §7). 매장 존재 판정만 예외: 매장 부재는 이 파일만의 것이 아니라 여러
   application/domain 호출자가 공유하는 실패라 member 카탈로그가 아니라 store
-  카탈로그(`StoreErrorCode.STORE_NOT_FOUND`)로 던진다(D-통일, `member_service.ensure_store_exists`와
-  동일 코드).
+  카탈로그(`StoreErrorCode.STORE_NOT_FOUND`)로 던진다(D-통일 — 초대 발급·폐기 경로가 내는
+  "그런 매장 없음"과 같은 코드다).
 - "연결 가능한 매장 상태(ACTIVE/ONBOARDING)"인지 판정하는 조건 자체는
   `app.core.domain.services.member_service.is_connectable_store_status`를 그대로 가져다
   쓴다 — 초대 발급/소비 판정과 같은 규칙이라 두 파일에 따로 베끼면 정책이 바뀔 때 한쪽만

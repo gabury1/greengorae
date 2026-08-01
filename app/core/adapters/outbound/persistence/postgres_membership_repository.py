@@ -16,15 +16,13 @@ container 소유의 단일 `sessionmaker` 를 주입받는다 — `write_tx()` �
 조립은 `application/membership/membership_grants.py` 로, 저장은 이 파일의 정본 슬롯
 셋(`create`·`find_by`·`update`)으로 갈렸다.
 
-⚠️ **`memberships` 로 가는 INSERT 문장이 이 파일과 공유 헬퍼 두 곳에 있다.** 이 파일의
-`create` 와 `membership_helpers.insert_membership`(초대 소비 `redeem` 이 부른다)이다.
-사본이 아니라 **각각 래칫에 등록된 두 자리**다 — `create` 는
-`tests/unit/test_orm_conventions.py` 의 `_CANON_CRUD_ADAPTERS` C 칸이,
-`insert_membership` 은 같은 파일의 `_ATOMIC_CREATE_SLOTS` 가 잰다. 두 등록이 요구하는
-`.values()` 키 집합이 같으므로 컬럼이 하나 늘면 **둘 다 빨개진다.** 하나로 합치지 못하는
-이유는 C 래칫이 `create` 정의 **안**의 `.values()` 를 읽기 때문이다(헬퍼로 위임하면
-그 자리가 0개가 되어 래칫이 죽는다). 지금 `memberships` 에 INSERT 하는 자리를 세는 명령은
-`insert_membership` docstring 에 있다.
+⚠️ **`memberships` 로 가는 운영 INSERT 는 이제 이 파일의 `create` 뿐이다.** 공유 헬퍼
+`membership_helpers.insert_membership` 이 두 번째 자리였는데, 그것을 부르던 원자 셋
+(`grant`·`transfer_owner` · `StoreInvitationRepository.redeem`)이 같은 판에서 접히며 호출부가
+0이 돼 함께 걷혔다. 그래서 `_ATOMIC_CREATE_SLOTS` 의 그 줄도 사라졌고, 남은 래칫은
+`tests/unit/test_orm_conventions.py` 의 `_CANON_CRUD_ADAPTERS` C 칸 하나다 — 컬럼이 늘면
+거기서 빨개진다. "운영"이 전부는 아니다: 범주별 목록과 세는 명령은 아래 `create` docstring 에
+있다.
 
 마지막-owner 방어(이 파일에 남은 `_ensure_membership_not_last_owner`, membership_id 기준)는
 상관 `not exists` + 자기조인이라 `aliased()` 로 같은 테이블을 두 번 참조하고, 서브쿼리를
@@ -38,9 +36,9 @@ DB 제약 위반(IntegrityError)·"마지막 owner" 불변식 위반은 `AppExce
 
 ⚠️ **`except IntegrityError` 절 둘의 도달 가능성이 서로 다르다**(2026-08-02 재측정):
   · **`create` — 도달한다.** 같은 `(member_id, store_id)` 로 두 요청이 동시에 신규 삽입하면
-    `uq_memberships_member_id_store_id` 가 깨진다. 전 판본의 `grant` 는 그 쌍을
-    `lock_member_store_membership` 으로 먼저 잠가 직렬화했지만, 조립이 위로 올라가면서
-    그 락이 없어졌다(포트 docstring 의 ⚠️ 가 그 판단을 적고 있다). 대신 이 슬롯의 선행
+    `uq_memberships_member_id_store_id` 가 깨진다. 전 판본의 `grant` 는 그 쌍을 공유 헬퍼의
+    `SELECT … FOR UPDATE` 로 먼저 잠가 직렬화했지만, 조립이 위로 올라가면서 그 락이
+    없어졌다(포트 docstring 의 ⚠️ 가 그 판단을 적고 있다). 대신 이 슬롯의 선행
     게이트가 `members` 행을 `FOR UPDATE` 로 잡으므로 **경쟁 창은 그 락 이후 구간**이다.
     자동 테스트로는 여전히 안 재고 있다(동시 커밋 두 개가 필요하다).
   · **`update` — 오늘 도달 불가다.** 락이 아니라 **쓰는 값** 때문이다 — 아래 (5)의
@@ -78,7 +76,7 @@ from app.common.error import AppException, MemberErrorCode
 from app.core.adapters.outbound.persistence import membership_helpers
 from app.core.adapters.outbound.persistence.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
-from app.core.adapters.outbound.persistence.write_tx import current_session, write_tx
+from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.membership import Membership
 from app.core.domain.services.member import membership_rules_service
@@ -95,7 +93,11 @@ class PostgresMembershipRepository(MembershipRepository):
 
     @staticmethod
     def _membership(row: RowMapping) -> Membership:
-        """행 → 엔티티. **저장값 그대로**(`membership_helpers.restore_membership` 과 같은 규율)."""
+        """행 → 엔티티. **저장값 그대로** 옮긴다.
+
+        표시 판정도 관용 강하도 없다 — 아래 U 슬롯이 이 엔티티를 통짜로 되쓰므로 여기서
+        값을 손보면 읽기 전용 관용이 그대로 쓰기 파괴가 된다.
+        """
         return Membership.model_validate(dict(row))
 
     def _reread(self, session, membership_id: UUID) -> Membership:
@@ -105,8 +107,12 @@ class PostgresMembershipRepository(MembershipRepository):
         돌려주면 앱이 만든 값과 저장된 값이 갈린다. **저장된 것을 돌려준다**가 규칙이다
         (정본 C 의 "RETURNING 행으로 재구성"과 같은 근거 — U 는 실제로 RETURNING 을 쓴다).
         """
-        rows = MembershipRow.__table__
-        row = session.execute(select(rows).where(rows.c.id == membership_id)).mappings().one_or_none()
+        memberships = MembershipRow.__table__
+        row = (
+            session.execute(select(memberships).where(memberships.c.id == membership_id))
+            .mappings()
+            .one_or_none()
+        )
         assert row is not None, "방금 쓴 소속 행을 같은 트랜잭션에서 못 읽었다"
         return self._membership(row)
 
@@ -120,6 +126,24 @@ class PostgresMembershipRepository(MembershipRepository):
         엔티티는 호출자(조립)가 `Membership.grant` 로 세운다 — 이 파일이 팩토리를 부르지
         않는 것이 2026-08-02 전환의 요지다.
 
+        ⚠️ "유일한 INSERT"는 아니다. `memberships` 에 INSERT 하는 자리를 세는 명령:
+
+            grep -rnE "insert into memberships|(pg_)?insert\\((memberships_t|memberships|MembershipRow)\\)" \\
+                 app/ scripts/ --include=*.py --include=*.sh
+
+        그 출력의 줄마다 범주가 다르고, 범주별로 뜻이 다르다:
+            운영       이 슬롯 — 아래 저장 시점 게이트
+                       (`ensure_member_and_store_connectable`)를 태우고 INSERT 한다.
+            dev 전용   `dev_seed.ensure_dev_membership_context` — 엔티티를 안 거치고
+                       `pg_insert(memberships_t)` 로 raw upsert 한다. container 가 무조건
+                       배선하므로(`container.py` 의 `dev_seed_fn=`) "안 쓰는 코드"가 아니다.
+            비-Python  `scripts/seed-live.sh` 는 `members` 만 넣는다(위 명령이 센다).
+            dead       없다 — 호출부 0이던 `membership_helpers.insert_membership` 은
+                       2026-08-02 에 지웠다(그 함수는 이 슬롯과 달리 저장 시점 게이트를
+                       안 태웠다. 되살리지 마라).
+        이 슬롯이 지는 것은 **운영 경로의 단일성**이다. 어휘·컬럼 규율은 dev 범주엔 안 걸리고,
+        그 유보는 Member·Store 행과 같다.
+
         `created_at`/`updated_at` 을 **일부러 안 넣는다** → `server_default now()`(DB 시계).
         엔티티는 두 값을 들고 오지만 저장을 지시하지 않는다. 이 컬럼들이 소비되는 곳이
         `fetch_memberships` 의 정렬(`status asc, created_at desc, id desc`)과 wire 응답이고,
@@ -127,7 +151,7 @@ class PostgresMembershipRepository(MembershipRepository):
         두 시계로 갈린다**(clock 규약 §6 판정 (c)).
         드리프트 래칫: `tests/unit/test_orm_conventions.py` 의 `_CANON_CRUD_ADAPTERS` 여섯째 칸.
         """
-        rows = MembershipRow.__table__
+        memberships = MembershipRow.__table__
         try:
             with write_tx(self.session_factory) as session:
                 # 저장 시점 불변식 — 회원 active·미탈퇴, 매장 존재·연결 가능 운영 상태.
@@ -139,7 +163,7 @@ class PostgresMembershipRepository(MembershipRepository):
                     store_id=membership.store_id,
                 )
                 session.execute(
-                    insert(rows).values(
+                    insert(memberships).values(
                         id=membership.id,
                         member_id=membership.member_id,
                         store_id=membership.store_id,
@@ -162,19 +186,20 @@ class PostgresMembershipRepository(MembershipRepository):
         UNIQUE)뿐이다 — 그래서 `.first()` 가 아니라 `.one_or_none()` 이다. 그 보장이 무너지는
         날 `.first()` 는 둘 중 하나를 조용히 고르지만 `.one_or_none()` 은 터진다.
 
-        **주변 `UnitOfWork` 세션에 합류한다.** 합류하지 않으면 이 읽기가 조립의 뒤따르는
-        쓰기와 다른 스냅샷을 보고, `with uow:` 로 묶은 뜻이 없어진다. 읽기 슬롯이라
-        `write_tx()` 를 쓰지 않는 규율(그 파일 docstring)은 지키되, 합류만 직접 본다 —
-        `current_session()` 이 그 여부를 재는 자리다.
+        **주변 `UnitOfWork` 세션에 합류한다** — `read_tx()` 로. 합류하지 않으면 이 읽기가
+        조립의 뒤따르는 쓰기와 다른 스냅샷을 보고, `with uow:` 로 묶은 뜻이 없어진다.
+        읽기 슬롯이 `write_tx()` 를 쓰지 않는 규율("어느 헬퍼를 쓰는지가 곧 읽기/쓰기
+        구분") 은 그대로 지킨다 — 합류하는 읽기를 받으려고 이름을 나눠 둔 것이 `read_tx`
+        다(그 파일 docstring). 전 판본은 `current_session()` 을 직접 보고 손으로 합류했는데,
+        그러면 그 판정법이 이 한 자리에서 안 선다.
         """
-        rows = MembershipRow.__table__
-        statement = select(rows).where(rows.c.member_id == member_id, rows.c.store_id == store_id)
-        ambient = current_session()
-        if ambient is not None:
-            row = ambient.execute(statement).mappings().one_or_none()
-        else:
-            with self.session_factory() as session:
-                row = session.execute(statement).mappings().one_or_none()
+        memberships = MembershipRow.__table__
+        statement = select(memberships).where(
+            memberships.c.member_id == member_id,
+            memberships.c.store_id == store_id,
+        )
+        with read_tx(self.session_factory) as session:
+            row = session.execute(statement).mappings().one_or_none()
         return None if row is None else self._membership(row)
 
     # ------------------------------------------------------------------ #
@@ -189,7 +214,7 @@ class PostgresMembershipRepository(MembershipRepository):
         member_id: UUID,
     ) -> Membership:
         """비관적 락 5단계. 결합 PATCH(role+status)가 한 트랜잭션으로 남는다."""
-        rows = MembershipRow.__table__
+        memberships = MembershipRow.__table__
         try:
             with write_tx(self.session_factory) as session:
                 # (1) 경계 술어를 락 술어에 함께 건다 — `member_id` 를 WHERE 에 넣어 남의
@@ -197,8 +222,8 @@ class PostgresMembershipRepository(MembershipRepository):
                 #     비교하면 그 사이가 TOCTOU 창이다.
                 locked = (
                     session.execute(
-                        select(rows)
-                        .where(rows.c.id == membership_id, rows.c.member_id == member_id)
+                        select(memberships)
+                        .where(memberships.c.id == membership_id, memberships.c.member_id == member_id)
                         .with_for_update()
                     )
                     .mappings()
@@ -225,14 +250,14 @@ class PostgresMembershipRepository(MembershipRepository):
                 #     드리프트 래칫: tests/unit/test_orm_conventions.py 의 `_CANON_CRUD_ADAPTERS`.
                 #
                 #     ⚠️ `updated_at` 만 엔티티 값이 아니라 **DB 시계**(`func.now()`)다. 같은
-                #     컬럼을 `create`·`insert_membership` 이 전부 DB 시계로 찍고 있고
+                #     컬럼을 `create` 가 `server_default now()` 로 받고 있고
                 #     `fetch_memberships` 의 정렬이 `created_at` 을 쓴다 — 여기서만 앱 시계를
                 #     쓰면 한 컬럼이 두 시계로 갈린다. 구 `update_membership` 도
                 #     `updated_at=func.now()` 였다(이 슬롯화는 그 값을 안 건드린다).
                 row = (
                     session.execute(
-                        update(rows)
-                        .where(rows.c.id == membership_id)
+                        update(memberships)
+                        .where(memberships.c.id == membership_id)
                         .values(
                             member_id=entity.member_id,
                             store_id=entity.store_id,
@@ -241,7 +266,7 @@ class PostgresMembershipRepository(MembershipRepository):
                             created_at=entity.created_at,
                             updated_at=func.now(),
                         )
-                        .returning(*rows.c)
+                        .returning(*memberships.c)
                     )
                     .mappings()
                     .first()

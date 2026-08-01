@@ -10,7 +10,8 @@
   거부해야 같은 키로 두 소속이 생기지 않는다.
 - **만료 시각 정각은 만료로 친다**(`<=`). `RefreshToken` 과 같은 경계다 — 경계에서 유효하다고
   보면 발급·검증의 시계가 조금만 어긋나도 이미 죽은 키가 통과한다. (2026-07-30 이전에는 `<` 라
-  정각이 유효했고, 그 기준은 `member_service.ensure_invitation_not_expired` 와 함께 옮겼다.)
+  정각이 유효했다. 그때 도메인 서비스에 있던 사본은 2026-08-02 에 걷혔다 — **이 경계의 정본은
+  여기 하나뿐이고, 바꾸면 `tests/unit/test_store_invitation_entity.py` 가 잰다.**)
 - **"매장×역할당 열린 초대는 하나"는 여기서 지지 않는다.** 여러 행에 걸친 제약이라 한
   인스턴스로 판정할 수 없고, 저장소의 부분 UNIQUE(`uq_store_invitations_open_per_store_role`,
   `WHERE used_at is null and revoked_at is null`)가 지킨다.

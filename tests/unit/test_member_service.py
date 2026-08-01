@@ -1,25 +1,27 @@
-"""app.core.domain.services.member_service의 순수 판정 함수 8개 단위 테스트.
+"""app.core.domain.services.member_service의 순수 판정 함수 단위 테스트.
 
 member_service.py는 DB 조회(conn)를 전혀 받지 않고, 이미 조회된 값(bool·str|None·datetime)만
 받아 AppException을 직접 던지는 무상태 모듈 함수 모음이다(domain layer). 각 함수가 어떤
 에러코드로 실패하는지를 계약으로 단언한다 — Exception 부품 §6이 말하는 "에러코드는
 계약"이므로, 성공/거부뿐 아니라 거부 시 실리는 정확한 코드까지 확인해야 회귀를 잡는다.
+
+⚠️ **초대 한 행의 판정(폐기·사용·만료)은 여기서 안 잰다.** 그 규칙의 정본은 엔티티
+(`StoreInvitation.ensure_usable`)이고 `tests/unit/test_store_invitation_entity.py` 가 잰다.
+2026-08-02 전에는 같은 규칙의 사본이 member_service 에도 있어 이 파일이 그것을 붙들고
+있었는데, 사본을 부르던 프로덕션 경로가 사라진 뒤로는 **엔티티에서 경계를 고쳐도 이쪽은
+옛 규칙 그대로 초록**이었다. 사본과 함께 그 테스트도 걷었다 — 규칙 하나에 잣대 하나다.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import pytest
 
 from app.common.error import AppException, AuthErrorCode, MemberErrorCode, StoreErrorCode
 from app.core.domain.services.member_service import (
     ensure_invitation_member_allowed,
-    ensure_invitation_not_expired,
-    ensure_invitation_not_revoked,
-    ensure_invitation_not_used,
     ensure_invitation_store_active,
-    ensure_store_exists,
     ensure_store_invitable,
     is_connectable_store_status,
 )
@@ -50,57 +52,6 @@ class TestEnsureStoreInvitable:
         with pytest.raises(AppException) as exc_info:
             ensure_store_invitable("ARCHIVED")
         assert exc_info.value.error_code == MemberErrorCode.STORE_NOT_CONNECTABLE
-
-
-class TestEnsureStoreExists:
-    def test_found_passes(self):
-        ensure_store_exists(True)
-
-    def test_not_found_raises_store_not_found(self):
-        with pytest.raises(AppException) as exc_info:
-            ensure_store_exists(False)
-        assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
-
-
-class TestEnsureInvitationNotRevoked:
-    def test_not_revoked_passes(self):
-        ensure_invitation_not_revoked(None)
-
-    def test_revoked_raises_auth_invite_revoked(self):
-        with pytest.raises(AppException) as exc_info:
-            ensure_invitation_not_revoked(NOW)
-        assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_REVOKED
-
-
-class TestEnsureInvitationNotUsed:
-    def test_unused_passes(self):
-        ensure_invitation_not_used(None)
-
-    def test_used_raises_auth_invite_already_used(self):
-        with pytest.raises(AppException) as exc_info:
-            ensure_invitation_not_used(NOW)
-        assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_ALREADY_USED
-
-
-class TestEnsureInvitationNotExpired:
-    def test_not_yet_expired_passes(self):
-        ensure_invitation_not_expired(NOW + timedelta(hours=1), NOW)
-
-    def test_boundary_exact_match_expires(self):
-        # 만료 시각 정각은 만료로 친다(`<=`) — 경계에서 유효하다고 보면 발급·검증의 시계가
-        # 조금만 어긋나도 죽은 키가 통과한다. RefreshToken·StoreInvitation 과 같은 기준
-        # (2026-07-30 통일. 이전에는 `<` 라 정각이 유효했다).
-        with pytest.raises(AppException) as exc_info:
-            ensure_invitation_not_expired(NOW, NOW)
-        assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_EXPIRED
-
-    def test_before_expiry_passes(self):
-        ensure_invitation_not_expired(NOW + timedelta(seconds=1), NOW)
-
-    def test_expired_raises_auth_invite_expired(self):
-        with pytest.raises(AppException) as exc_info:
-            ensure_invitation_not_expired(NOW - timedelta(seconds=1), NOW)
-        assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_EXPIRED
 
 
 class TestEnsureInvitationStoreActive:

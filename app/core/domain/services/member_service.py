@@ -1,33 +1,30 @@
 """매장 연결 키(초대) 발급·소비가 강제하는, 한 엔티티에 담기지 않는 member 판정.
 
-목적: postgres_member_repository가 쥐고 있던 업무 판정(연결 키 발급/폐기 대상 매장의
-      존재·상태, 초대코드 사용 실패의 정확한 원인)을 저장소에서 걷어내 여기로 옮긴다.
-      두 판정 모두 "엔티티를 세울지 정하는 게이트"(StoreInvitation을 만들기 전 매장
-      상태 확인)이거나 "여러 엔티티(초대·매장·회원·멤버십)에 걸친 진단"이라 Member·
-      Membership 엔티티 한쪽에 담기지 않는다.
+목적: 저장소가 쥐고 있던 업무 판정(연결 키 발급 대상 매장의 존재·상태, 초대를 쓰려는
+      매장·회원의 상태)을 어댑터에서 걷어내 여기로 옮긴다. 셋 다 "엔티티를 세울지
+      정하는 게이트"(StoreInvitation을 만들기 전 매장 상태 확인)이거나 "여러 엔티티
+      (초대·매장·회원)에 걸친 판정"이라 Member·Membership·StoreInvitation 한쪽에 담기지 않는다.
 핵심 책임:
+- is_connectable_store_status: "연결 가능한 매장 상태"라는 조건 하나의 정본(bool만 낸다).
 - ensure_store_invitable: 연결 키 발급 대상 매장의 존재·상태 판정.
-- ensure_store_exists: 연결 키 폐기 대상 매장의 존재 판정.
-- ensure_invitation_not_revoked/not_used/not_expired/store_active/member_allowed:
-  초대코드 사용 실패 원인 진단을 이루는 개별 판정. 하나로 합치지 않고 조건별로 쪼갠
-  이유는, 저장소가 각 판정 사이에서 "다음 판정에 필요한 조회를 할지 말지"를 원래대로
-  지연 평가해야 하기 때문이다(뒤쪽 조건은 그 앞 조건이 전부 통과했을 때만 조회한다 —
-  항상 다 조회한 뒤 판정하면 불필요한 조회가 추가돼 원래 동작보다 느려진다).
+- ensure_invitation_store_active / ensure_invitation_member_allowed: 초대 소비의 선행조건
+  중 **초대 한 행 밖**의 둘. 하나로 합치지 않고 쪼갠 이유는 호출자가 그 사이에서 "다음
+  판정에 필요한 조회를 할지 말지"를 지연 평가하기 때문이다(뒤쪽 조건은 앞이 통과했을
+  때만 조회한다). 판정 순서가 곧 에러코드 계약이라 그 순서는 호출자가 쥔다.
   "회원이 이미 다른 매장에 소속됐는지"를 보던 판정은 20260728_0001에서 규칙째 철거했다
   — 한 회원은 여러 매장에 동시에 소속될 수 있다(다점포 점주·겸직).
+
+⚠️ **초대 한 행으로 끝나는 판정(폐기·사용·만료)은 여기 없다 — 엔티티가 진다**
+   (`StoreInvitation.ensure_usable`). 2026-08-02 전에는 같은 규칙이
+   `ensure_invitation_not_revoked`/`not_used`/`not_expired` 로 여기 한 벌 더 살았고, 그
+   사본을 유일하게 부르던 구 원자 `StoreInvitationRepository.redeem` 이 걷히면서 호출부가
+   0이 됐다 — 규칙이 갈리는 것을 막으려고 함께 지웠다. 만료 경계(`<=`)나 판정 순서를
+   고칠 일이 있으면 엔티티 한 곳만 고쳐라. 매장 존재 판정(`ensure_store_exists`)도 같은
+   판에 걷혔다 — 폐기 유스케이스가 `StoreErrorCode.STORE_NOT_FOUND` 를 직접 던진다.
 부작용: 없음 — 전부 판정 결과로 AppException을 던지거나 조용히 반환할 뿐, 아무것도
       바꾸지 않는다.
-주요 협력자: 포트 없음. 원자성(행 잠금)은 호출측인 저장소가 자신의 트랜잭션으로 이미
-      지키고 있고, 여기는 그 트랜잭션 안에서 이미 읽은 원시값을 받아 판정만 내린다
-      (도메인이 ORM Row를 몰라도 되게, 값 추출은 저장소가 하고 여기엔 원시값만 온다).
-
-주의: PostgresRepository 부품 규율은 통상 "규칙은 usecase가 이미 걸고 저장소는
-      호출하지 않는다"이지만, 이 판정들은 행 잠금(FOR UPDATE)을 쥔 채로 같은
-      트랜잭션 안에서 확정돼야 하는 원자적 판정이라 usecase로 미리 뺄 수 없다
-      (미리 빼면 잠금 밖에서 검사하는 셈이 돼 TOCTOU 경합이 되살아난다). D15의
-      "원자성이 필요한 작업이면 무상태여도 도메인 서비스" 예외에 해당해, 저장소가
-      이 무상태 함수를 트랜잭션 내부에서 호출하는 형태로 둔다(같은 패턴이
-      postgres_hub_repository.py → OfflineStatusService에도 이미 있다).
+주요 협력자: 포트 없음. 호출자(유스케이스)가 이미 읽어 둔 원시값을 받아 판정만 내린다
+      (도메인이 ORM Row를 몰라도 되게, 값 추출은 어댑터가 하고 여기엔 원시값만 온다).
 """
 
 from datetime import datetime
@@ -75,63 +72,6 @@ def ensure_store_invitable(store_status: str | None) -> None:
         raise AppException(StoreErrorCode.STORE_NOT_FOUND)
     if not is_connectable_store_status(store_status):
         raise AppException(MemberErrorCode.STORE_NOT_CONNECTABLE)
-
-
-def ensure_store_exists(store_found: bool) -> None:
-    """연결 키 폐기 대상 매장이 존재하는지만 판정한다.
-
-    발급(ensure_store_invitable)과 달리 폐기는 매장 상태를 가리지 않는다 —
-    비활성화된 매장에 남은 초대도 폐기는 허용해야 하기 때문이다.
-
-    Args:
-        store_found: 대상 store_id로 매장 행을 찾았는지 여부.
-    Raises:
-        AppException: 못 찾았으면 StoreErrorCode.STORE_NOT_FOUND.
-    """
-    if not store_found:
-        raise AppException(StoreErrorCode.STORE_NOT_FOUND)
-
-
-def ensure_invitation_not_revoked(revoked_at: datetime | None) -> None:
-    """초대가 폐기되지 않았는지 판정한다.
-
-    Args:
-        revoked_at: 초대가 폐기된 시각. 없으면 None.
-    Raises:
-        AppException: 폐기됐으면 AuthErrorCode.AUTH_INVITE_REVOKED.
-    """
-    if revoked_at is not None:
-        raise AppException(AuthErrorCode.AUTH_INVITE_REVOKED)
-
-
-def ensure_invitation_not_used(used_at: datetime | None) -> None:
-    """초대가 이미 사용되지 않았는지 판정한다.
-
-    Args:
-        used_at: 초대가 이미 사용된 시각. 없으면 None.
-    Raises:
-        AppException: 이미 사용됐으면 AuthErrorCode.AUTH_INVITE_ALREADY_USED.
-    """
-    if used_at is not None:
-        raise AppException(AuthErrorCode.AUTH_INVITE_ALREADY_USED)
-
-
-def ensure_invitation_not_expired(expires_at: datetime, now: datetime) -> None:
-    """초대가 만료되지 않았는지 판정한다.
-
-    만료 시각 정각은 만료로 친다 — 경계에서 유효하다고 보면 발급·검증의 시계가 조금만
-    어긋나도 이미 죽은 키가 통과한다. `RefreshToken`·`StoreInvitation` 엔티티의
-    `is_expired` 와 같은 기준이다(2026-07-30 이전에는 `<` 라 정각이 유효했고, 레포 안에서
-    만료 경계가 갈려 있었다).
-
-    Args:
-        expires_at: 초대 만료 시각.
-        now: 판정 기준 시각(호출측 시계를 그대로 받는다).
-    Raises:
-        AppException: now가 만료 시각에 도달했거나 지났으면 AuthErrorCode.AUTH_INVITE_EXPIRED.
-    """
-    if expires_at <= now:
-        raise AppException(AuthErrorCode.AUTH_INVITE_EXPIRED)
 
 
 def ensure_invitation_store_active(store_status: str) -> None:

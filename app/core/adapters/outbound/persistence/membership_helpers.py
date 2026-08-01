@@ -1,26 +1,28 @@
-"""Postgres 어댑터 공유 헬퍼 — 멤버십 조회·생성·"마지막 owner" 보증.
+"""Postgres 어댑터 공유 헬퍼 — 멤버십 조회와 "마지막 owner"·"연결 가능" 보증.
 
-회원 저장소(`PostgresMemberRepository`)·멤버십 저장소(`PostgresMembershipRepository`)·
-초대 저장소(`PostgresStoreInvitationRepository`)·조회 구현(`PostgresAdminQueries`)이
-**같은 트랜잭션(session) 안에서** 쓰는 멤버십 조회/생성/방어 로직을 한곳에 둔다. 과거엔
-회원 저장소가 멤버십 저장소의 private 메서드를 `self._memberships._fetch_memberships(...)`
-처럼 직접 호출해 두 저장소가 서로를 알았다 — 그 결합을 끊기 위해 `row_converters.py` 와
-같은 선례를 따라 이 모듈로 끌어올렸다.
+여러 어댑터가 **같은 트랜잭션(session) 안에서** 쓰는 멤버십 조회/방어 로직을 한곳에 둔다.
+과거엔 회원 저장소가 멤버십 저장소의 private 메서드를
+`self._memberships._fetch_memberships(...)` 처럼 직접 호출해 두 저장소가 서로를 알았다 —
+그 결합을 끊기 위해 `row_converters.py` 와 같은 선례를 따라 이 모듈로 끌어올렸다.
+점유자 명부는 여기 안 적는다(산문 명부는 낡아도 아무도 안 잡는다) — 누가 쓰는지 재는 명령은
+이 docstring 끝에 있다.
 
-이 파일의 `insert_membership` 은 **초대 소비(`StoreInvitationRepository.redeem`)가 부르는
-`memberships` INSERT** 다. 2026-08-02 전에는 저장소 원자 둘(`grant`·`transfer_owner`)도 이
-함수를 불렀는데, 그 둘이 정본 슬롯으로 접히면서 대시보드 부여 경로는
-`PostgresMembershipRepository.create` 의 INSERT 를 탄다.
-⚠️ **"유일한 INSERT" 가 아니다.** 범주별 목록과 세는 명령은 `insert_membership` 의
-docstring 에 있다 — 여기서 개수를 세지 않는다. (2026-08-01: 전 판본이 이 자리에 "INSERT
-하는 문장은 하나다" 라고 적었고, 같은 파일 258줄 아래가 그것을 반박하고 있었다. 먼저 읽히는
-쪽이 거짓이면 컬럼을 늘리는 사람이 `dev_seed` 의 raw upsert 를 안 고치고 지나간다.)
+**이 파일은 `memberships` 에 쓰지 않는다**(2026-08-02 부터). 전에는 `insert_membership` ·
+`lock_member_store_membership` · `restore_membership` 이 여기 있었고, 그것을 부르던 저장소
+원자들(`MembershipRepository.grant`·`transfer_owner` · `StoreInvitationRepository.redeem`)이
+같은 판에서 정본 슬롯으로 접히면서 호출부가 0이 됐다 — 함께 걷었다. 남은 것은 조회(및
+`FOR UPDATE` 락)와 판정 위임이다. `memberships` 로 가는 INSERT 의 범주별 목록과 세는
+명령은 `PostgresMembershipRepository.create` docstring 에 있다.
+
+⚠️ **걷은 것을 되살리지 마라.** `insert_membership` 은 정본 C 와 달리 저장 시점 게이트
+(`ensure_member_and_store_connectable`)를 안 태웠다 — 다시 배선하면 그 게이트를 우회하는
+두 번째 생성 경로가 열린다. 소속을 만들어야 하면 `PostgresMembershipRepository.create` 를,
+잠그고 고쳐야 하면 같은 파일의 정본 U 를 불러라(락·복원·불변식·통짜 UPDATE 가 그 안에 있다).
 
 - 클래스 상태에 기대지 않는다 — 전부 `session`(SQLAlchemy `Session`)을 인자로 받는 모듈 함수다.
-  호출자(`PostgresMemberRepository`·`PostgresMembershipRepository`·
-  `PostgresStoreInvitationRepository`)가 `write_tx()`로
-  연 `Session`을 그대로 넘긴다 — Connection이 아니라 Session이 실제 계약이다. Core
-  `select()`/`insert()`/`update()` 표현식은 `Session.execute()`에서도 `Connection.execute()`와
+  호출자가 자기가 연 `Session`을 그대로 넘긴다(쓰기 경로는 `write_tx()`, 조회 구현은 자기
+  세션) — Connection이 아니라 Session이 실제 계약이다. Core
+  `select()`/`update()` 표현식은 `Session.execute()`에서도 `Connection.execute()`와
   동일하게 동작해 이 함수들을 그대로 재사용할 수 있다.
 - SQL·트랜잭션 사용 방식은 바뀌지 않았다(같은 쿼리, 같은 순서, 같은 락).
 - **이 파일은 판정하지 않는다.** 조회(및 `FOR UPDATE` 락)와 저장만 지고, "마지막
@@ -32,18 +34,21 @@ docstring 에 있다 — 여기서 개수를 세지 않는다. (2026-08-01: 전 
   이 파일에 `raise AppException`이 하나도 없다는 사실 자체가 계약이다. 판정이 여기 남으면
   도메인 파일만 읽어선 규칙을 알 수 없게 되고, 같은 규칙이 어댑터마다 복제된다 — 실제로
   "한 회원 = 활성 매장 1곳"이 그렇게 11곳까지 번졌다(20260728_0001).
+
+이 모듈을 누가 쓰는지 재는 명령:
+
+    grep -rn "import membership_helpers" app/ --include=*.py
 """
 
 from uuid import UUID
 
-from sqlalchemy import insert, literal, select
+from sqlalchemy import literal, select
 from sqlalchemy.orm import aliased
 
 from app.core.adapters.outbound.persistence.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.domain.models.member.member import is_usable_state
-from app.core.domain.models.member.membership import Membership
 from app.core.domain.services.member import membership_rules_service
 from app.core.ports.contracts.member import (
     DashboardMembership,
@@ -238,73 +243,3 @@ def ensure_member_and_store_connectable(
     membership_rules_service.ensure_member_connectable(member_connectable=member_connectable)
     store_status = _fetch_store_status_for_connect(session, store_id)
     membership_rules_service.ensure_store_connectable(store_status=store_status)
-
-
-def lock_member_store_membership(session, member_id: UUID, store_id: UUID):
-    """`(member_id, store_id)` 행을 잠그고 **행 전체**를 돌려준다.
-
-    전에는 컬럼 다섯 개만 읽었다. 엔티티를 세우려면 전 필드가 필요하고, 같은 행·같은 락이라
-    페이지를 한 번 더 읽지 않으므로 컬럼 몇 개를 더 읽는 값은 사실상 없다.
-    """
-    return (
-        session.execute(
-            select(MembershipRow)
-            .where(
-                MembershipRow.member_id == member_id,
-                MembershipRow.store_id == store_id,
-            )
-            .with_for_update()
-        )
-        .scalars()
-        .one_or_none()
-    )
-
-
-def restore_membership(row) -> Membership:
-    """잠근 행 → 소속 엔티티. **저장값 그대로** 옮긴다.
-
-    표시 판정도 관용 강하도 없다 — U 슬롯이 이 엔티티를 통짜로 되쓰므로 여기서 값을 손보면
-    읽기 전용 관용이 그대로 쓰기 파괴가 된다.
-    """
-    return Membership.model_validate(row, from_attributes=True)
-
-
-def insert_membership(session, membership: Membership) -> None:
-    """소속 엔티티를 새 행으로 넣는다 — 초대 소비 경로의 `memberships` INSERT.
-
-    ⚠️ "유일한 INSERT"는 아니다. `memberships` 에 INSERT 하는 자리는 세는 명령으로 본다:
-
-        grep -rnE "insert into memberships|(pg_)?insert\\((memberships_t|memberships|MembershipRow)\\)" \\
-             app/ scripts/ --include=*.py --include=*.sh
-
-    그 출력의 줄마다 범주가 다르고, 범주별로 뜻이 다르다:
-        운영       이 함수 (`membership_helpers.insert_membership`) — 원자
-                   `StoreInvitationRepository.redeem` 이 부른다. 그리고 정본 C
-                   `PostgresMembershipRepository.create` — 대시보드 부여 경로가 탄다
-                   (2026-08-02 에 갈렸다. 그 전에는 걷힌 원자 `grant`·`transfer_owner` 도
-                   이 함수를 불러 운영 범주가 이 자리 뿐이었다).
-        dev 전용   `dev_seed.ensure_dev_membership_context` — 엔티티를 안 거치고
-                   `pg_insert(memberships_t)` 로 raw upsert 한다. container 가 무조건
-                   배선하므로(`container.py` 의 `dev_seed_fn=`) "안 쓰는 코드"가 아니다.
-        비-Python  없다 — `scripts/seed-live.sh` 는 `members` 만 넣는다(위 명령이 센다).
-    이 함수가 지는 것은 **어휘·컬럼 규율**이다(엔티티를 받는다, 시각은 DB 시계). 운영
-    범주가 갈린 뒤에도 그 규율은 양쪽이 같고, 각각 다른 래칫이 잰다 — 이쪽은
-    `_ATOMIC_CREATE_SLOTS`, `create` 쪽은 `_CANON_CRUD_ADAPTERS` 의 C 칸이다.
-
-    `created_at`/`updated_at` 을 **일부러 안 넣는다** → `server_default now()`(DB 시계).
-    엔티티는 두 값을 들고 오지만 저장을 지시하지 않는다(`WorkOrder.schedule` 과 같은 자리).
-    이 컬럼들이 소비되는 곳이 `fetch_memberships` 의 정렬(`status asc, created_at desc,
-    id desc`)과 wire 응답이고, 같은 컬럼을 U 슬롯이 `func.now()` 로 찍고 있어 여기만 앱
-    시계로 옮기면 **한 컬럼이 두 시계로 갈린다**(clock 규약 §6 판정 (c)).
-
-    드리프트 래칫: `tests/unit/test_orm_conventions.py` 의 `_ATOMIC_CREATE_SLOTS`.
-    """
-    session.execute(
-        insert(MembershipRow).values(
-            id=membership.id,
-            member_id=membership.member_id,
-            store_id=membership.store_id,
-            store_role=membership.store_role.value,
-            status=membership.status.value,
-        )
-    )
