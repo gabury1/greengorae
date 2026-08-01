@@ -41,7 +41,7 @@ class DeviceCommandRepository(Protocol):
         """
         ...
 
-    def list_dashboard_command_logs(
+    def list_command_logs(
         self,
         store_id: str,
         limit: int = 50,
@@ -55,7 +55,7 @@ class DeviceCommandRepository(Protocol):
         """
         ...
 
-    def create_dashboard_manual_control_records(
+    def issue_manual_control(
         self,
         store_id: str,
         command: DeviceCommand,
@@ -78,9 +78,16 @@ class DeviceCommandRepository(Protocol):
         생성 경로를 셀 때는 `grep -rn "DeviceCommandRow" app/` 로 재라 — 이 문장이 아니라
         그 명령이 정본이다.
 
-        **이름의 "records"(복수)는 오늘 한 행이다.** 요청·명령 두 테이블을 함께 쓰던 때의
-        이름인데 `dashboard_ac_control_requests` 는 20260727_0002 에서 걷혔다. 이름을
-        고치는 것은 슬롯 개명이라 이 항목의 범위 밖이다.
+        **이 슬롯은 전에 `create_dashboard_manual_control_records` 였다**(2026-08-01 개명).
+        세 낱말이 다 거짓이었다: `dashboard` 는 **인바운드 채널 이름**이라 포트가 알면 안
+        되고(모바일·MQTT 가 같은 저장소를 부르는 순간 이름이 거짓이 된다), `device_command`
+        는 `DeviceCommandRepository` 안이라 중복이며, `records`(복수)는 요청·명령 두 테이블을
+        함께 쓰던 때의 흔적인데 `dashboard_ac_control_requests` 는 20260727_0002 에서
+        걷혔다 — 오늘은 한 행이다. `create` 가 아니라 `issue` 인 이유: 이 자리는 정본 CRUD 가
+        아니라 **원자**다(TOCTOU 재조회 + INSERT). 이 레포의 원자 이름은 동사가 앞에 오고
+        (`announce`·`release`·`claim_slot`·`unpair`·`decommission`·`close`), 엔티티 팩토리가
+        `DeviceCommand.issue` 라 같은 동사를 쓰면 "엔티티가 발행한 것을 저장소가 발행한다"가
+        한 낱말로 읽힌다.
 
         ⚠️ **엔티티가 들고 와도 저장소가 그 값을 쓰지 않는 필드가 있다** — 이유는 어댑터의
         `.values()` 옆에 각각 적혀 있다:
@@ -108,7 +115,7 @@ class DeviceCommandRepository(Protocol):
         """
         ...
 
-    def mark_dashboard_device_command_failed(
+    def mark_failed(
         self,
         command_id: str,
         error_message: str,
@@ -119,7 +126,7 @@ class DeviceCommandRepository(Protocol):
         """
         ...
 
-    def mark_dashboard_device_command_sent(
+    def mark_sent(
         self,
         command_id: str,
         mqtt_cmd_id: int,

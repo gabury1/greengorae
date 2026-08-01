@@ -87,7 +87,7 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
                 .values(**values)
             )
 
-    def list_dashboard_command_logs(
+    def list_command_logs(
         self,
         store_id: str,
         limit: int = 50,
@@ -179,7 +179,7 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
             for row in rows
         ]
 
-    def create_dashboard_manual_control_records(
+    def issue_manual_control(
         self,
         store_id: str,
         command: DeviceCommand,
@@ -249,7 +249,7 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
             command_id=str(command.id),
         )
 
-    def mark_dashboard_device_command_failed(
+    def mark_failed(
         self,
         command_id: str,
         error_message: str,
@@ -262,7 +262,7 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
                 .values(status="FAILED", error_message=error_message)
             )
 
-    def mark_dashboard_device_command_sent(
+    def mark_sent(
         self,
         command_id: str,
         mqtt_cmd_id: int,

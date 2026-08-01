@@ -42,7 +42,7 @@ class FakeDashboardManualControlRepository:
     ) -> ManualControlTargetView | None:
         return self.target
 
-    def create_dashboard_manual_control_records(
+    def issue_manual_control(
         self,
         store_id: str,
         command: DeviceCommand,
@@ -55,14 +55,14 @@ class FakeDashboardManualControlRepository:
             command_id=str(command.id),
         )
 
-    def mark_dashboard_device_command_failed(
+    def mark_failed(
         self,
         command_id: str,
         error_message: str,
     ) -> None:
         self.failed_commands.append((command_id, error_message))
 
-    def mark_dashboard_device_command_sent(
+    def mark_sent(
         self,
         command_id: str,
         mqtt_cmd_id: int,

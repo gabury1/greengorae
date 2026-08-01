@@ -205,7 +205,7 @@ def test_dashboard_reads_raise_when_store_does_not_exist(engine):
 
     for call in (
         lambda: telemetry_repo.list_dashboard_sensor_reading_logs(missing_store),
-        lambda: repo.list_dashboard_command_logs(missing_store),
+        lambda: repo.list_command_logs(missing_store),
         lambda: insights_repo.get_dashboard_savings_estimate_inputs(missing_store, "today"),
     ):
         with pytest.raises(AppException) as exc_info:
@@ -217,4 +217,4 @@ def test_dashboard_reads_return_empty_for_existing_store_without_rows(engine):
     """매장은 있는데 데이터가 없으면 빈 목록이다 — '없음'과 '매장 없음'은 다른 상황이다."""
     repo = PostgresDeviceCommandRepository(sessionmaker(engine))
 
-    assert repo.list_dashboard_command_logs(str(OTHER_STORE_ID)) == []
+    assert repo.list_command_logs(str(OTHER_STORE_ID)) == []

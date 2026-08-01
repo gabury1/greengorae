@@ -1101,10 +1101,15 @@ def test_find_all_slot_inventory_is_registered() -> None:
 # ----------------------------------------------------------------------------
 #
 # 위 `test_insert_names_every_column` 은 슬롯 **이름**이 `create` 인 어댑터만 본다.
-# 아직 개명 전이라 이름이 다른 생성 슬롯(`create_comfort_feedback` ·
-# `create_dashboard_manual_control_records`)은 그 사정거리 밖이고, 개명은 로직 변경과
-# 섞지 않는다는 규율 때문에 이번 판에서 이름을 바꾸지 않았다. 그래서 같은 대조를
-# **이름을 받아서** 한 번 더 한다 — 사정거리 밖을 "위반 0" 으로 접지 않기 위해서다.
+# 이름이 `create` 가 아닌 생성 슬롯(`create_comfort_feedback` · `issue_manual_control`)은
+# 그 사정거리 밖이다 — 전자는 아직 개명 전이고, 후자는 정본 C 가 아니라 **원자**라
+# 앞으로도 `create` 가 되지 않는다(2026-08-01 에 `create_dashboard_manual_control_records`
+# 에서 개명). 그래서 같은 대조를 **이름을 받아서** 한 번 더 한다 — 사정거리 밖을
+# "위반 0" 으로 접지 않기 위해서다.
+# ⚠️ 아래 등록부의 슬롯 이름은 **문자열**이라 개명이 자동으로 따라오지 않는다. 개명할 때
+# 여기부터 고쳐라. (이름이 어긋나면 `_sole_values_call_keys` 의 `len(defs) == 1` 이
+# 그 자리에서 빨개진다 — 조용히 0건이 되지는 않는다. 그 assert 가 이 등록부를 낡은 채로
+# 두지 못하게 하는 장치다.)
 #
 # `create` 와 달리 빼는 컬럼이 있다. 그래서 등록부가 "무엇을 왜 뺐는지"를 이름으로 적게
 # 한다 — 빼는 이유가 사라지면(예: 그 컬럼을 앱 시계로 옮기면) 이 목록이 먼저 어긋난다.
@@ -1121,7 +1126,7 @@ _ENTITY_INSERT_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
     ),
     (
         "postgres_device_command_repository",
-        "create_dashboard_manual_control_records",
+        "issue_manual_control",
         DeviceCommandRow.__table__,
         # `created_at` — DB 시계 유지(위와 같은 커서에 섞인다).
         # `sent_at`·`acked_at`·`error_message` — 갓 태어난 PENDING 명령엔 없는 값이다.

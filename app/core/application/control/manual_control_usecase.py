@@ -99,7 +99,7 @@ class ManualControlUsecase:
             hub_id=UUID(target.hub_id),
             member_id=UUID(admin.member_id),
         )
-        records = self.repo.create_dashboard_manual_control_records(store_id, issued)
+        records = self.repo.issue_manual_control(store_id, issued)
 
         logger.info(
             "수동 제어 접수",
@@ -137,7 +137,7 @@ class ManualControlUsecase:
                 request.aircon_id,
                 records.command_id,
             )
-            self.repo.mark_dashboard_device_command_failed(records.command_id, PUBLISH_FAILED_REASON)
+            self.repo.mark_failed(records.command_id, PUBLISH_FAILED_REASON)
             return DashboardManualControlResult(
                 control_request_id=records.control_request_id,
                 command_id=records.command_id,
@@ -145,7 +145,7 @@ class ManualControlUsecase:
             )
 
         # 발행 성공 = "보냈다"까지만 보장 — 허브 실제 반영은 비동기라 여기선 PENDING으로 남긴다
-        self.repo.mark_dashboard_device_command_sent(records.command_id, command.cmd_id)
+        self.repo.mark_sent(records.command_id, command.cmd_id)
         return DashboardManualControlResult(
             control_request_id=records.control_request_id,
             command_id=records.command_id,

@@ -12,4 +12,4 @@ class GetCommandsLogsUsecase:
     def execute(self, store_id: str, limit: int, cursor: str | None):
         """매장의 명령 로그를 조회한다. 매장이 없으면 도메인 에러를 던진다."""
         # 매장이 없으면 저장소가 도메인 에러를 던진다. 로그가 없는 경우는 빈 목록으로 온다.
-        return self.device_command_repository.list_dashboard_command_logs(store_id, limit, cursor)
+        return self.device_command_repository.list_command_logs(store_id, limit, cursor)

@@ -129,7 +129,7 @@ def test_dashboard_can_mark_manual_device_command_sent():
     session_factory = _CapturingSessionFactory()
     repo = PostgresDeviceCommandRepository(session_factory)
 
-    repo.mark_dashboard_device_command_sent("device-command-1", 41)
+    repo.mark_sent("device-command-1", 41)
 
     statement = session_factory.conn.statement
     lowered = str(statement).lower()

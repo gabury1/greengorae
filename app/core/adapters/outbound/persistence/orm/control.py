@@ -7,7 +7,7 @@
   `MutableDict.as_mutable(...)`을
   쓰지 않는다 — 값 전체를 재할당하는 것을 전제한다.**
   즉 `obj.payload["k"] = v` 같은 **in-place 변경은 dirty로 잡히지 않아 UPDATE가 발행되지 않는다.**
-  실제 위험: `mark_dashboard_device_command_sent`가 `payload.mqtt_cmd_id`만 부분갱신하는데,
+  실제 위험: `mark_sent`가 `payload.mqtt_cmd_id`만 부분갱신하는데,
   이걸 ORM으로 옮기며 in-place로 쓰면 status/sent_at은 반영되고 **`mqtt_cmd_id`만 조용히 유실**된다
   → ACK 매칭(`command_logs.cmd_id`)이 끊겨 명령이 영원히 PENDING처럼 보인다. 예외도 로그도 없다.
   부분갱신은 반드시 **DB 표현식**(`func.jsonb_set`/`func.to_jsonb`)으로 하라.

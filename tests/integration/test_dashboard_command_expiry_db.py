@@ -187,7 +187,7 @@ def test_manual_control_insert_records_expires_at_as_created_at_plus_ttl(engine)
     repo = PostgresDeviceCommandRepository(sessionmaker(engine), command_ack_ttl_seconds=ACK_TTL_SECONDS)
 
     command = _issue_manual_command()
-    records = repo.create_dashboard_manual_control_records(str(STORE_ID), command)
+    records = repo.issue_manual_control(str(STORE_ID), command)
 
     assert records.command_id == str(command.id)  # 식별자는 엔티티가 들고 온다
 
@@ -220,7 +220,7 @@ def test_manual_control_insert_stores_the_entity_and_ignores_its_clock(engine):
 
     stale = datetime(2020, 1, 1, tzinfo=timezone.utc)  # 앱 시계라고 우기는 값
     command = _issue_manual_command(now=stale, ttl=timedelta(days=3650))
-    repo.create_dashboard_manual_control_records(str(STORE_ID), command)
+    repo.issue_manual_control(str(STORE_ID), command)
 
     with engine.connect() as conn:
         row = (
@@ -268,7 +268,7 @@ def test_manual_control_insert_routes_by_the_refetched_target_not_the_entity(eng
     command = _issue_manual_command()
     stale = command.model_copy(update={"node_id": uuid4(), "hub_id": uuid4()})
 
-    repo.create_dashboard_manual_control_records(str(STORE_ID), stale)
+    repo.issue_manual_control(str(STORE_ID), stale)
 
     with engine.connect() as conn:
         row = (
@@ -289,7 +289,7 @@ def test_command_list_displays_expired_for_stale_pending_and_sent(engine):
     stale_sent = _insert_command(engine, status="SENT", expires_offset_seconds=-60)
     fresh_sent = _insert_command(engine, status="SENT", expires_offset_seconds=60)
 
-    logs = repo.list_dashboard_command_logs(str(STORE_ID))
+    logs = repo.list_command_logs(str(STORE_ID))
 
     assert _status_by_id(logs, stale_pending) == "EXPIRED"
     assert _status_by_id(logs, stale_sent) == "EXPIRED"
@@ -313,6 +313,6 @@ def test_command_list_keeps_acked_even_after_expires_at(engine):
         acked=True,
     )
 
-    logs = repo.list_dashboard_command_logs(str(STORE_ID))
+    logs = repo.list_command_logs(str(STORE_ID))
 
     assert _status_by_id(logs, late_acked) == "ACKED"

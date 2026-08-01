@@ -5,7 +5,7 @@
 됐다 — import-linter 독립성 계약이 파일 단위라, 한쪽이 다른 쪽의 private 헬퍼를 부르면 그
 계약이 무의미해진다. 그런데 수동 제어 대상 투영(`ManualControlTargetView`)은 양쪽이 다
 필요하다: 조회 쪽은 usecase의 대상 조회 자체로, 정본 쪽은
-`create_dashboard_manual_control_records`가 INSERT 할 node_id·hub_id를 얻고 usecase 확인과
+`issue_manual_control`이 INSERT 할 node_id·hub_id를 얻고 usecase 확인과
 이 트랜잭션 사이의 TOCTOU(대상이 방금 오프라인/삭제)를 잡는 데 쓴다. 그래서 그 조회
 한 덩이만 여기로 끌어올린다 — `row_converters.py`·`membership_helpers.py`·
 `device_row_converters.py`·`work_order_projections.py`와 같은 선례다. `postgres_` 접두사가
