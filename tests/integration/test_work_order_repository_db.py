@@ -9,6 +9,10 @@
   W3  없는 id 상세 → None
   W4  장치 삭제 후에도 detail에 스냅샷(mac) 유지, live 필드는 None (FK SET NULL)
 
+⚠️ **W5~W12 는 어댑터가 아니라 유스케이스를 친다(2026-08-02).** 종료가 저장소 원자
+(`close`)에서 `UnitOfWork` + 정본 U + 매장 U 조합으로 접혔고, 매장 승격은 이제 어댑터를
+직접 불러서는 아예 안 타는 경로다. `_Closers` 가 그 조립을 한 자리에 모은다.
+
 시나리오 (Phase B — complete/cancel, 단일 트랜잭션):
   W5  complete: SCHEDULED + 매장 ONBOARDING → COMPLETED + completed_at + 매장 ACTIVE
   W6  멱등 승격: 매장 이미 ACTIVE → outcome OK, 매장 그대로 ACTIVE
@@ -26,6 +30,11 @@
 시나리오 (2026-08-01 — 생성 슬롯이 엔티티를 받는다):
   W16 엔티티가 정하는 것(id·trim 이름·status)은 저장되고, 들고 온 시각 둘은 무시된다
       (`created_at`/`updated_at` 은 DB 시계 — clock 규약 §6 판정 (b), 목록 정렬 키)
+
+시나리오 (2026-08-02 — 종료가 정본 U + UnitOfWork 로 접혔다):
+  W19 승격이 일어나면 `stores.updated_at` 도 움직인다 — 승격이 없으면 안 움직인다
+      (구 `values(status="ACTIVE")` 한 컬럼 쓰기의 결함)
+  W20 종료 시각은 여전히 DB 시계 — 유스케이스에 먼 과거 시계를 주입해도 안 저장된다
 """
 
 from __future__ import annotations
@@ -38,9 +47,10 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import text
 
-from app.common.error import AppException, DeviceErrorCode
+from app.common.error import AppException, DeviceErrorCode, OpsErrorCode
 from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
 from app.core.domain.models.ops.work_order import WorkOrder
+from app.core.ports.contracts.work_order import WorkOrderCloseResultView
 from tests.integration.conftest import make_integration_engine
 
 
@@ -138,17 +148,68 @@ def _queries(engine):
     return PostgresWorkOrderQueries(sessionmaker(engine))
 
 
-def _complete(repo, work_order_id):
-    """구 `complete_work_order(id)` — 이제 원자 `close` 의 한 outcome 이다.
+class _Closers:
+    """완료·취소 유스케이스 한 벌 — 실물 저장소 · 조회 · `UnitOfWork` 로 조립한다.
 
-    호출부를 헬퍼로 감싸는 이유는 이 파일의 시나리오 이름(W5~W12)이 완료/취소를 축으로
-    쓰여 있어서다. 검증 내용은 그대로 두고 부르는 문장만 새 계약에 맞춘다.
+    ⚠️ **이 파일의 W5~W12 는 이제 어댑터가 아니라 유스케이스를 친다.** 구 계약에서는
+    종료가 저장소 원자(`close`) 하나였지만, 지금은 조율이 유스케이스에 있고 트랜잭션
+    경계가 `UnitOfWork` 다 — 어댑터만 부르면 매장 승격 경로가 **아무 테스트도 안 태우는**
+    상태가 된다. 시나리오 이름과 검증 내용은 그대로 두고 부르는 문장만 옮겼다.
+
+    같은 `sessionmaker` 를 넷이 공유한다(저장소 둘 · 조회 · UoW). 안 그러면 저장소가
+    주변 세션에 합류하지 못하고 각자 자기 트랜잭션을 연다.
     """
-    return repo.close(work_order_id, outcome=WorkOrderStatus.COMPLETED)
+
+    def __init__(self, engine, clock=None):
+        from sqlalchemy.orm import sessionmaker
+
+        from app.core.adapters.outbound.persistence.postgres_store_repository import (
+            PostgresStoreRepository,
+        )
+        from app.core.adapters.outbound.persistence.postgres_work_order_queries import (
+            PostgresWorkOrderQueries,
+        )
+        from app.core.adapters.outbound.persistence.postgres_work_order_repository import (
+            PostgresWorkOrderRepository,
+        )
+        from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import (
+            SqlAlchemyUnitOfWork,
+        )
+        from app.core.application.ops.cancel_work_order_usecase import CancelWorkOrderUsecase
+        from app.core.application.ops.complete_work_order_usecase import CompleteWorkOrderUsecase
+
+        session_factory = sessionmaker(engine)
+        work_orders = PostgresWorkOrderRepository(session_factory)
+        stores = PostgresStoreRepository(session_factory)
+        queries = PostgresWorkOrderQueries(session_factory)
+        uow = SqlAlchemyUnitOfWork(session_factory)
+        kw = {} if clock is None else {"clock": clock}
+        self.complete = CompleteWorkOrderUsecase(work_orders, stores, queries, uow, **kw)
+        self.cancel = CancelWorkOrderUsecase(work_orders, queries, uow, **kw)
 
 
-def _cancel(repo, work_order_id):
-    return repo.close(work_order_id, outcome=WorkOrderStatus.CANCELED)
+# 구 `close` 의 outcome 반환을 이 파일의 시나리오 어휘로 되접는다. 유스케이스는 실패를
+# **예외**로 낸다(저장소가 문자열을 돌려주면 유스케이스가 곧바로 같은 코드의 예외로
+# 바꾸던 왕복을 걷었다) — 그 코드가 곧 outcome 이다.
+_OUTCOME_BY_CODE = {
+    OpsErrorCode.WORK_ORDER_NOT_FOUND: "NOT_FOUND",
+    OpsErrorCode.WORK_ORDER_ALREADY_CLOSED: "ALREADY_CLOSED",
+}
+
+
+def _run_close(usecase, work_order_id):
+    try:
+        return usecase.execute(work_order_id)
+    except AppException as exc:
+        return WorkOrderCloseResultView(outcome=_OUTCOME_BY_CODE[exc.error_code])
+
+
+def _complete(closers, work_order_id):
+    return _run_close(closers.complete, work_order_id)
+
+
+def _cancel(closers, work_order_id):
+    return _run_close(closers.cancel, work_order_id)
 
 
 def _order(fx, **overrides):
@@ -230,7 +291,7 @@ def test_w5_complete_promotes_onboarding_store(engine, store_fixture):
     created = _create(repo, store_fixture)
     assert _store_status(engine, store_fixture["store_id"]) == "ONBOARDING"
 
-    result = _complete(repo, created.id)
+    result = _complete(_Closers(engine), created.id)
 
     assert result.outcome == "OK"
     assert result.work_order.status == "COMPLETED"
@@ -244,7 +305,7 @@ def test_w6_complete_idempotent_promotion_when_already_active(engine, store_fixt
     created = _create(repo, store_fixture)
     _set_store_status(engine, store_fixture["store_id"], "ACTIVE")
 
-    result = _complete(repo, created.id)
+    result = _complete(_Closers(engine), created.id)
 
     assert result.outcome == "OK"
     assert result.store_status == "ACTIVE"
@@ -252,29 +313,30 @@ def test_w6_complete_idempotent_promotion_when_already_active(engine, store_fixt
 
 def test_w7_complete_twice_returns_already_closed(engine, store_fixture):
     repo = _repo(engine)
+    closers = _Closers(engine)
     created = _create(repo, store_fixture)
-    first = _complete(repo, created.id)
+    first = _complete(closers, created.id)
 
-    second = _complete(repo, created.id)
+    second = _complete(closers, created.id)
 
     assert second.outcome == "ALREADY_CLOSED"
     detail = _queries(engine).get_work_order_detail(created.id)
     assert detail.completed_at == first.work_order.completed_at
     # cancel도 터미널 상태에서 거부
-    assert _cancel(repo, created.id).outcome == "ALREADY_CLOSED"
+    assert _cancel(closers, created.id).outcome == "ALREADY_CLOSED"
 
 
 def test_w8_close_missing_id_returns_not_found(engine):
-    repo = _repo(engine)
-    assert _complete(repo, uuid4()).outcome == "NOT_FOUND"
-    assert _cancel(repo, uuid4()).outcome == "NOT_FOUND"
+    closers = _Closers(engine)
+    assert _complete(closers, uuid4()).outcome == "NOT_FOUND"
+    assert _cancel(closers, uuid4()).outcome == "NOT_FOUND"
 
 
 def test_w9_cancel_records_canceled_at_and_keeps_store(engine, store_fixture):
     repo = _repo(engine)
     created = _create(repo, store_fixture)
 
-    result = _cancel(repo, created.id)
+    result = _cancel(_Closers(engine), created.id)
 
     assert result.outcome == "OK"
     assert result.work_order.status == "CANCELED"
@@ -285,11 +347,17 @@ def test_w9_cancel_records_canceled_at_and_keeps_store(engine, store_fixture):
 
 
 def test_w10_complete_does_not_promote_inactive_store(engine, store_fixture):
+    """어댑터가 엔티티보다 좁다 — `Store.can_activate()` 는 INACTIVE 도 허용한다.
+
+    그 좁힘은 스펙 결정이고(설치 완료는 중지된 매장을 되살리지 않는다), 지금은
+    `work_order_close.is_promoted_by_install` 이 그 좁힘을 진다. 그 함수를
+    `can_activate()` 로 바꾸면 여기가 빨개진다.
+    """
     repo = _repo(engine)
     created = _create(repo, store_fixture)
     _set_store_status(engine, store_fixture["store_id"], "INACTIVE")
 
-    result = _complete(repo, created.id)
+    result = _complete(_Closers(engine), created.id)
 
     assert result.outcome == "OK"
     assert result.work_order.status == "COMPLETED"
@@ -301,6 +369,7 @@ def test_w11_concurrent_complete_vs_cancel_exactly_one_wins(engine, store_fixtur
     """두 스레드가 같은 작업서를 동시에 닫으면 FOR UPDATE 직렬화로
     정확히 하나만 OK, 나머지는 ALREADY_CLOSED여야 한다."""
     repo = _repo(engine)
+    closers = _Closers(engine)
     created = _create(repo, store_fixture)
 
     results = {}
@@ -311,8 +380,8 @@ def test_w11_concurrent_complete_vs_cancel_exactly_one_wins(engine, store_fixtur
         results[name] = fn(created.id)
 
     threads = [
-        threading.Thread(target=close, args=("complete", partial(_complete, repo))),
-        threading.Thread(target=close, args=("cancel", partial(_cancel, repo))),
+        threading.Thread(target=close, args=("complete", partial(_complete, closers))),
+        threading.Thread(target=close, args=("cancel", partial(_cancel, closers))),
     ]
     for t in threads:
         t.start()
@@ -462,17 +531,21 @@ def test_w12_for_update_serializes_concurrent_close_deterministic(engine, store_
 
     @event.listens_for(lag_engine, "after_cursor_execute")
     def _lag_after_status_read(conn, cursor, statement, params, context, executemany):
-        # close의 상태 SELECT 직후에 지연(FOR UPDATE 유무 무관하게 매칭 — 뮤턴트도 잡히게).
+        # U 슬롯의 상태 SELECT 직후에 지연(FOR UPDATE 유무 무관하게 매칭 — 뮤턴트도 잡히게).
         # Core select(work_orders)는 컬럼을 테이블 접두로 렌더하므로 "work_orders.status"가
         # 작업서 행을 **읽는** 문장을 특정한다(잠그는 SELECT + _fetch_detail 투영 둘 다).
-        # 쓰기 쪽은 안 걸린다: stores 잠금은 stores.status, work_orders UPDATE는 bare status.
+        # ⚠️ 2026-08-02: U 슬롯의 UPDATE 가 `.returning(*work_orders.c)` 라 그 문장에도
+        # "work_orders.status" 가 렌더된다 — 전 판본의 "쓰기 쪽은 안 걸린다" 는 이제
+        # 거짓이다(매장 잠금만 여전히 stores.status 라 안 걸린다). 방향은 그대로다:
+        # 지연이 어디에 붙든 두 트랜잭션의 read 창을 겹치게 만들 뿐이고, `.with_for_update()`
+        # 를 지우면 이 테스트가 빨개지는 것을 뮤테이션으로 확인했다.
         # 두 read 문장에 다 붙어도 이 테스트가 필요한 방향(두 트랜잭션의 read 창을 겹치게)
         # 으로만 작용한다 — 지연이 늘수록 뮤턴트(FOR UPDATE 제거)가 더 확실히 드러난다.
         if "work_orders.status" in statement:
             time.sleep(0.5)
 
     created = _create(_repo(engine), store_fixture)  # 생성은 공용 engine(지연 없음)
-    lag_repo = _repo(lag_engine)
+    lag_closers = _Closers(lag_engine)
 
     results = {}
     barrier = threading.Barrier(2)
@@ -482,8 +555,8 @@ def test_w12_for_update_serializes_concurrent_close_deterministic(engine, store_
         results[name] = fn(created.id)
 
     threads = [
-        threading.Thread(target=close, args=("complete", partial(_complete, lag_repo))),
-        threading.Thread(target=close, args=("cancel", partial(_cancel, lag_repo))),
+        threading.Thread(target=close, args=("complete", partial(_complete, lag_closers))),
+        threading.Thread(target=close, args=("cancel", partial(_cancel, lag_closers))),
     ]
     for t in threads:
         t.start()
@@ -605,3 +678,120 @@ def test_w17_find_restores_the_whole_entity_including_updated_at(engine, store_f
 def test_w18_find_returns_none_for_a_missing_id(engine):
     """부재는 예외가 아니라 `None` 이다 — 404 번역은 호출자 몫이다."""
     assert _repo(engine).find(uuid4()) is None
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# W19/W20 — 종료가 정본 U + UnitOfWork 로 접힌 뒤 실 DB 가 재는 두 가지
+# ────────────────────────────────────────────────────────────────────────────
+
+
+def _store_row(engine, store_id: UUID):
+    with engine.connect() as conn:
+        return (
+            conn.execute(
+                text("SELECT status, updated_at FROM stores WHERE id = cast(:sid as uuid)"),
+                {"sid": str(store_id)},
+            )
+            .mappings()
+            .one()
+        )
+
+
+def test_w19_promotion_moves_the_store_updated_at_and_a_no_op_does_not(engine, store_fixture):
+    """승격이 매장 `updated_at` 을 움직이는지 — 그리고 승격이 없으면 안 움직이는지.
+
+    WHY 이 그물이 있는가: 구 `close` 는 `update(StoreRow).values(status="ACTIVE")` 로
+    **한 컬럼만** 썼고 `stores` 에 `onupdate` 도 없다. 그래서 승격이 일어나도 매장
+    `updated_at` 이 안 움직였다 — 상태는 바뀌었는데 "언제 바뀌었나"는 안 남는 자리였다.
+    지금은 매장 정본 U 를 타므로 `updated_at=func.now()` 가 함께 찍힌다.
+
+    뒷문장(승격 없음 → 안 움직임)이 짝으로 필요하다. `promote_store` 가 대상 판정 없이
+    U 슬롯을 늘 부르면 통짜 UPDATE 라 아무것도 안 바꿔도 시각이 움직이는데, 그 회귀는
+    앞문장만으로는 안 잡힌다.
+    """
+    store_id = store_fixture["store_id"]
+    repo = _repo(engine)
+
+    before = _store_row(engine, store_id)
+    assert before["status"] == "ONBOARDING"
+    first = _create(repo, store_fixture)
+    assert _complete(_Closers(engine), first.id).store_status == "ACTIVE"
+    promoted = _store_row(engine, store_id)
+    assert promoted["status"] == "ACTIVE"
+    assert promoted["updated_at"] > before["updated_at"], (
+        "승격이 일어났는데 매장 updated_at 이 안 움직였다 — 한 컬럼만 쓰는 UPDATE 로 되돌아갔다"
+    )
+
+    # 이미 ACTIVE — 승격 대상이 아니므로 U 슬롯을 아예 안 탄다.
+    second = _create(repo, store_fixture)
+    assert _complete(_Closers(engine), second.id).store_status == "ACTIVE"
+    assert _store_row(engine, store_id)["updated_at"] == promoted["updated_at"], (
+        "승격이 없었는데 매장 updated_at 이 움직였다 — 대상 판정 없이 U 슬롯을 불렀다"
+    )
+
+
+def test_w20_close_timestamps_stay_on_the_db_clock(engine, store_fixture):
+    """유스케이스에 **먼 과거 시계**를 주입해도 닫는 시각은 DB 시계다(clock 규약 §6 (c)).
+
+    `WorkOrder.complete()` 가 `now` 를 받아 `completed_at` 을 채우므로 "그 값을
+    `.values()` 에 이으면 되겠다"로 읽히기 쉽다. 어댑터의 `_stamp` 가 엔티티 값을
+    그대로 넘기도록 바꾸면 아래 단언이 빨개진다 — 같은 행의 `created_at` 이 목록
+    정렬 키라 DB 시계에 묶여 있고, 한 행 안에서 두 시계가 갈리면 안 된다.
+    """
+    repo = _repo(engine)
+    created = _create(repo, store_fixture)
+
+    result = _complete(_Closers(engine, clock=lambda: _ENTITY_NOW), created.id)
+
+    assert result.outcome == "OK"
+    with engine.connect() as conn:
+        row = (
+            conn.execute(
+                text(
+                    "SELECT completed_at, canceled_at, updated_at, created_at"
+                    " FROM work_orders WHERE id = cast(:wid as uuid)"
+                ),
+                {"wid": str(created.id)},
+            )
+            .mappings()
+            .one()
+        )
+    assert row["completed_at"] != _ENTITY_NOW, (
+        "엔티티의 completed_at 이 저장됐다 — 앱 시계가 `.values()` 에 이어졌다(규약 §6 (c))"
+    )
+    assert row["updated_at"] != _ENTITY_NOW
+    fresh = datetime.now(timezone.utc) - timedelta(minutes=5)
+    assert row["completed_at"] > fresh
+    assert row["updated_at"] > fresh
+    # 취소 시각은 안 찍힌다 — "완료면 completed_at" 짝짓기의 정본이 엔티티다.
+    assert row["canceled_at"] is None
+    # 통짜 UPDATE 가 `created_at` 을 되쓰지만 값은 안 바뀐다(복원한 저장값 그대로).
+    assert row["created_at"] > fresh
+
+
+def test_w21_cancel_stamps_only_the_canceled_at_column(engine, store_fixture):
+    """취소는 `canceled_at` 만 찍는다 — 통짜 UPDATE 가 `completed_at` 을 안 건드린다.
+
+    U 가 통짜라 시각 넷이 전부 `.values()` 에 들어간다. `_stamp` 가 "엔티티가 채웠나"
+    를 안 보고 무조건 `func.now()` 를 넣으면 취소가 완료 시각까지 찍는다.
+    """
+    repo = _repo(engine)
+    created = _create(repo, store_fixture)
+
+    result = _cancel(_Closers(engine), created.id)
+
+    assert result.outcome == "OK"
+    with engine.connect() as conn:
+        row = (
+            conn.execute(
+                text(
+                    "SELECT status, completed_at, canceled_at FROM work_orders WHERE id = cast(:wid as uuid)"
+                ),
+                {"wid": str(created.id)},
+            )
+            .mappings()
+            .one()
+        )
+    assert row["status"] == "CANCELED"
+    assert row["completed_at"] is None
+    assert row["canceled_at"] is not None

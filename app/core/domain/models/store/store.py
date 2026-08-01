@@ -408,6 +408,16 @@ class Store(BaseModel):
     # 전에는 `can_*` 판정만 있고 실행이 없어서, 저장소가 `values(status="ACTIVE")` 로 직접
     # 상태를 바꿨다(work order 완료 시 ONBOARDING → ACTIVE 승격). 그러면 "갈 수 있나"를
     # 아무도 묻지 않은 채 전이가 일어난다.
+    #
+    # ⚠️ **그 문장은 2026-08-02 까지 과거형이 아니었다.** 여기에 `activate` 를 놓고도
+    # `postgres_work_order_repository.close` 는 계속 `stores` 를 직접 UPDATE 했고, 이
+    # 주석만 먼저 과거형이 됐다. 지금은 `CompleteWorkOrderUsecase` 가 `StoreRepository`
+    # 의 U 슬롯으로 이 메서드를 태운다 — 그 경로를 재는 그물은
+    # `tests/integration/test_work_order_repository_db.py` 의 W5·W6·W10 이다.
+    #
+    # ⚠️ **`activate` 가 허용하는 범위와 그 경로가 실제로 승격하는 범위는 다르다.**
+    # `can_activate()` 는 INACTIVE 도 허용하지만, 설치 완료는 ONBOARDING 만 올린다
+    # (스펙 결정 — 호출부가 좁힌다). 여기를 넓히거나 좁힐 때 그 자리를 함께 봐라.
 
     def activate(self, *, now: datetime) -> None:
         """운영을 시작한다(준비 중·중지 → 운영 중).

@@ -408,10 +408,13 @@ def test_engine_allowed_repositories_still_accept_engine() -> None:
 #     → 행에서 엔티티를 세우는 모든 어댑터에 걸린다. 슬롯과 무관하다.
 #   · `.values()` 대조 (create/update 두 테스트)
 #     → 그 슬롯이 실제로 있어야 잴 수 있다.
-# WorkOrder 는 정본 C/U 슬롯을 안 연다 — 생성·종료가 전부 원자(`schedule`,
-# `close`)이고, `close` 의 UPDATE 는 통짜가 아니라 전이 3컬럼만 찍는다(그래서 통짜 래칫의
-# 대상이 아니다). 그래도 `close` 와 R 슬롯 `find` 가 행을 `WorkOrder(**row)` 로 복원하므로
-# 1:1 은 필요하다: pydantic 기본이 `extra='ignore'` 라 컬럼이 하나 늘면 **예외 없이** 조용히
+# WorkOrder 는 **U 를 연다(2026-08-02)** — 구 원자 `close` 가 정본 U 로 접혔고, 전이
+# 3컬럼만 찍던 부분 UPDATE 가 통짜가 됐다(그래서 이제 통짜 래칫의 대상이다). C 는 계속
+# 안 연다: 생성 경로가 원자 `schedule` 이고 그것은 `work_orders` 와 `work_order_devices`
+# 두 테이블을 한 트랜잭션에 쓴다(정본 C 로 접히지 않는다 — 포트 docstring 의 세는 명령).
+# 그 `.values()` 는 아래 `_ATOMIC_CREATE_SLOTS` 가 잰다.
+# 컬럼↔필드 1:1 은 슬롯과 무관하게 필요하다 — `find`·`update` 가 행을 `WorkOrder(**row)`
+# 로 복원하고, pydantic 기본이 `extra='ignore'` 라 컬럼이 하나 늘면 **예외 없이** 조용히
 # 버려진다. Hub 는 C 를 안 연다 — 생성 경로가 원자 `announce`(upsert) 하나뿐이다.
 # 빈 집합은 "빠뜨렸다"가 아니라 "안 열었다"는 선언이며,
 # test_canon_crud_slot_declarations_match_the_adapter 가 그 선언을 실물과 맞댄다.
@@ -517,7 +520,7 @@ _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str
         "postgres_work_order_repository",
         WorkOrderRow.__table__,
         WorkOrder,
-        frozenset(),
+        frozenset({"update"}),
         frozenset(),
         frozenset(),
     ),

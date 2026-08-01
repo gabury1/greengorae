@@ -1,20 +1,27 @@
 """설치 작업서(work order) 영속화 어댑터 (driven).
 
-작업서 저장소 포트의 Postgres 구현체. 작업서 생성·완료/취소를 raw SQL로 수행하며,
-다중 row 삽입과 터미널 전이+매장 승격 같은 원자성 요구를 단일 트랜잭션으로 보장한다.
-목록·상세 조회 투영은 여기 없다 — postgres_work_order_queries.py 소관이며 그쪽과는
-파일 단위로 남남이다(import-linter 독립성 계약).
+작업서 저장소 포트의 Postgres 구현체. 예약 생성(원자)과 정본 R·U 슬롯을 raw SQL로
+수행한다. 목록·상세 조회 투영은 여기 없다 — postgres_work_order_queries.py 소관이며
+그쪽과는 파일 단위로 남남이다(import-linter 독립성 계약).
 
 핵심 책임:
 - 예약 생성(`schedule`) 시 대상 장치(hub/node)의 mac·name 스냅샷을 같은 트랜잭션으로 복사
-- 종료 전이(`close`)를 FOR UPDATE로 직렬화하고, 완료 시 매장을 조건 승격
 - 단건 복원(`find`) — 정본 R 슬롯. 저장값 그대로, 컬럼 전량 SELECT
+- 잠금 뒤 복원 → 콜백 → 통짜 되쓰기(`update`) — 정본 U 슬롯
 
-주요 협력자: 도메인 엔티티(WorkOrder — 생성 입력이자, 닫을 수 있는지 판정), read model
-(WorkOrderDetailView/CloseResultView), 공유 투영 조립(work_order_projections.py),
-공통 에러(AppException·DeviceErrorCode), 외부 인프라(SQLAlchemy sessionmaker, uuid7).
+⚠️ **`stores` 를 안 만진다(2026-08-02).** 구 `close` 는 여기서 `stores` 행을 잠그고
+`"ONBOARDING"` 리터럴과 비교한 뒤 `"ACTIVE"` 를 직접 썼다 — 남의 애그리거트를 저장소가
+전이시키는 자리였고, `Store.activate()`/`can_activate()` 와 `StoreStatus` 를 통째로
+건너뛰었다. 그 조율은 `CompleteWorkOrderUsecase` 가 `UnitOfWork` 안에서 진다.
+
+주요 협력자: 도메인 엔티티(WorkOrder — 생성 입력이자 전이 실행자), read model
+(WorkOrderDetailView), 공유 투영 조립(work_order_projections.py),
+공통 에러(AppException·DeviceErrorCode·OpsErrorCode),
+외부 인프라(SQLAlchemy sessionmaker, uuid7).
 """
 
+from datetime import datetime
+from typing import Callable, Optional
 from uuid import UUID
 
 from sqlalchemy import func, insert, literal, select, update
@@ -22,22 +29,16 @@ from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
-from app.common.error import AppException, DeviceErrorCode
+from app.common.error import AppException, DeviceErrorCode, OpsErrorCode
 from app.core.adapters.outbound.persistence.orm.device import HubRow, NodeRow
-from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.orm.work_order import (
     WorkOrderRow,
     WorkOrderDeviceRow,
 )
 from app.core.adapters.outbound.persistence.work_order_projections import _fetch_detail
 from app.core.adapters.outbound.persistence.write_tx import write_tx
-from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
 from app.core.domain.models.ops.work_order import WorkOrder
-from app.core.ports.contracts.work_order import (
-    WorkOrderCloseResultView,
-    WorkOrderDetailView,
-)
-from app.core.ports.repositories.work_order_repository import WorkOrderCloseOutcome
+from app.core.ports.contracts.work_order import WorkOrderDetailView
 
 
 class PostgresWorkOrderRepository:
@@ -48,6 +49,10 @@ class PostgresWorkOrderRepository:
     `write_tx()`(persistence/write_tx.py)로 열어 정상 종료 시 커밋하고, 반환용 상세
     조회는 `session_factory()`를 직접 열어 커밋 없이 `with` 종료 시
     Session.close()의 암묵적 rollback으로 닫힌다.
+
+    ⚠️ `write_tx()` 는 **주변 `UnitOfWork` 가 있으면 그 트랜잭션에 합류하고 커밋하지
+    않는다.** `update` 가 매장 승격과 한 덩어리로 묶이는 것이 그 합류다 — 이 파일은
+    그 사실을 몰라도 되고, 실제로 한 줄도 안 고쳐서 합류한다.
     """
 
     def __init__(self, session_factory: sessionmaker[Session]):
@@ -194,104 +199,105 @@ class PostgresWorkOrderRepository:
         """
         return WorkOrder(**row)
 
-    def close(
-        self,
-        work_order_id: UUID,
-        *,
-        outcome: WorkOrderCloseOutcome,
-    ) -> WorkOrderCloseResultView:
-        """터미널 전이 + (완료 시) 매장 승격 + 결과 조회를 단일 트랜잭션으로 처리.
+    @staticmethod
+    def _stamp(stored: Optional[datetime], mutated: Optional[datetime]):
+        """시각 컬럼 하나의 저장값 — **엔티티가 그 자리를 채웠는지 여부만** 읽는다.
 
-        FOR UPDATE로 같은 작업서의 동시 complete/cancel 경쟁을 직렬화하고,
-        승격 시 매장 row도 잠가 store_status를 결정적으로 계산한다.
-        매장 승격은 ONBOARDING일 때만 — 이미 ACTIVE면 그대로(멱등),
-        INACTIVE/ARCHIVED는 건드리지 않고 완료만 기록한다(스펙 결정).
-        결과 detail도 같은 트랜잭션에서 읽는다 — 커밋 후 조회가 실패하면
-        "상태는 바뀌었는데 500" 경로가 생기기 때문(codex Phase B 지적).
+        "완료면 `completed_at`, 취소면 `canceled_at`" 이라는 짝짓기의 정본은 엔티티다
+        (`WorkOrder.complete`/`cancel`). 전에는 어댑터가
+        `"completed_at" if target is COMPLETED else "canceled_at"` 으로 같은 판단을
+        두 벌째 갖고 있었다 — 이 함수가 그 사본을 걷는다.
 
-        구 `complete_work_order`/`cancel_work_order` 는 이 한 문장의 두 인자였다.
-        아래 잠금·전이·승격·재조회 문장과 주석은 구 `_close` 에서 **그대로 옮긴 것**이다
-        (경쟁 조건과 사고 이력의 기록이라 원문을 보존한다). 바뀐 것은 둘이다:
-        ① 잠그는 SELECT 의 컬럼 집합이 넓어졌다(세 컬럼 → 전 컬럼) — 그 행으로 엔티티를
-           세워 "닫을 수 있나"를 엔티티가 답하게 하려고. **전이 실행(UPDATE)은 그대로 여기 있다.**
-        ② `.first()` → `.one_or_none()`. PK 조회라 오늘 발동하지 않지만, 이 슬롯이
-           단건을 주장하는 근거는 PK 유일성뿐이고 `.first()` 는 그 주장이 깨져도 침묵한다.
+        **값은 엔티티 것을 안 쓴다.** `work_orders` 의 시각은 DB 시계가 종착지다
+        (clock 규약 §6 판정 (c) — 같은 행의 `created_at` 이 목록 정렬 키라 (b) 로
+        묶여 있고, 한 행 안에서 두 시계가 갈리면 안 된다). 그래서 "비어 있던 자리를
+        엔티티가 채웠다" 는 사실만 `func.now()` 로 옮긴다.
+
+        이미 값이 있던 자리는 **저장값을 그대로 되쓴다** — 재전이가 시각을 다시 찍지
+        않는다는 뜻이고, 오늘 그 경로는 엔티티가 `WORK_ORDER_ALREADY_CLOSED` 로 먼저
+        막는다. 엔티티가 채워진 시각을 `None` 으로 되돌리는 전이는 없다.
         """
-        # outcome 이 곧 목표 상태다 — 어느 시각 컬럼에 찍고 매장을 승격할지가 여기서 갈린다.
-        # 포트가 Literal 로 좁혀 두었지만 런타임 호출자까지 막지는 못하므로 여기서 닫는다.
-        # 먼저 정본 enum 으로 좁힌다: StrEnum 이라 값이 같은 맨 str 도 `==` 는 통과하는데
-        # `is` 는 안 통과해, 안 좁히면 "COMPLETED" 문자열이 취소로 떨어지는 조용한 오답이 된다.
-        # SCHEDULED 는 종료 상태가 아니라 여기 들어올 수 없다.
-        target = WorkOrderStatus(outcome)
-        if target not in (WorkOrderStatus.COMPLETED, WorkOrderStatus.CANCELED):
-            raise ValueError(f"close 의 outcome 은 COMPLETED|CANCELED 뿐이다: {outcome!r}")
-        # 완료 = 터미널 전이 + 매장 승격(ONBOARDING→ACTIVE).
-        # 취소 = 터미널 전이만, 매장 상태는 건드리지 않음.
-        promote_store = target is WorkOrderStatus.COMPLETED
+        if stored is None and mutated is not None:
+            return func.now()
+        return stored
 
+    def update(self, work_order_id: UUID, mutate: Callable[[WorkOrder], None]) -> WorkOrder:
+        """U 슬롯 — 잠그고 → 복원 → `mutate` → 통짜 UPDATE → 재구성해 반환.
+
+        구 `close(id, outcome=…)` 가 여기로 접혔다. 잠금·복원 문장은 그쪽에서 **그대로
+        옮긴 것**이다(경쟁 조건과 사고 이력의 기록이라 원문을 보존한다). 바뀐 것은
+        전이 실행이다 — 전에는 판정만 엔티티에 묻고(`can_complete`) 상태 문자열은
+        어댑터가 `.values({"status": target.value, …})` 로 직접 썼다. 이제 상태도
+        시각 컬럼 선택도 콜백(= `WorkOrder.complete`/`cancel`)이 정한다.
+
+        매장 승격은 여기 없다 — `CompleteWorkOrderUsecase` 가 `UnitOfWork` 안에서
+        `StoreRepository` 로 한다. 잠그는 순서(work_orders → stores)는 그 문장 순서다.
+        """
         work_orders = WorkOrderRow.__table__
         with write_tx(self.session_factory) as session:
-            # 작업서 row를 FOR UPDATE로 잠가 동시 complete/cancel 경쟁을 직렬화.
-            # 컬럼 전량을 잠근 채로 읽는다 — 상태 판정을 엔티티가 지려면 엔티티를 세울 수
-            # 있어야 하고, 그 SELECT 는 락 술어와 **같은 문장**이어야 판정이 낡지 않는다.
-            # (Core `select(테이블)` 이라 `work_orders.status` 로 렌더된다 — 통합테스트
-            #  test_w12 의 지연 훅이 이 SELECT 를 그 문자열로 특정한다.)
-            row = (
+            # (1) 작업서 row를 FOR UPDATE로 잠가 동시 complete/cancel 경쟁을 직렬화.
+            #     컬럼 전량을 잠근 채로 읽는다 — 전이를 엔티티가 지려면 엔티티를 세울 수
+            #     있어야 하고, 그 SELECT 는 락 술어와 **같은 문장**이어야 판정이 낡지 않는다.
+            #     (Core `select(테이블)` 이라 `work_orders.status` 로 렌더된다 — 통합테스트
+            #      test_w12 의 지연 훅이 이 SELECT 를 그 문자열로 특정한다.)
+            #     `.first()` 가 아니라 `.one_or_none()` — 단건 주장의 근거는 PK 유일성뿐이고
+            #     `.first()` 는 그 주장이 깨져도 침묵한다.
+            locked = (
                 session.execute(
                     select(work_orders).where(work_orders.c.id == work_order_id).with_for_update()
                 )
                 .mappings()
                 .one_or_none()
             )
-            if row is None:
-                return WorkOrderCloseResultView(outcome="NOT_FOUND")
-            # SCHEDULED만 닫을 수 있음 — 이미 닫힌 작업서는 멱등하게 ALREADY_CLOSED로 반환.
-            # 그 판정은 엔티티가 진다(`can_complete`/`can_cancel`). 전에는 여기서
-            # `row.status != "SCHEDULED"` 로 직접 했고, 엔티티 docstring 이 그때부터
-            # "저장소가 그 판정을 부르게 되면 걷는다"고 자리를 잡아 두고 있었다.
-            order = self._work_order(row)
-            if target is WorkOrderStatus.COMPLETED:
-                can_close = order.can_complete()
-            else:
-                can_close = order.can_cancel()
-            if not can_close:
-                return WorkOrderCloseResultView(outcome="ALREADY_CLOSED")
+            if locked is None:
+                raise AppException(OpsErrorCode.WORK_ORDER_NOT_FOUND)
 
-            # 완료/취소에 따라 찍는 타임스탬프 컬럼이 갈린다.
+            # (2) 잠근 행 → 엔티티 복원. (3) 콜백. 이미 닫힌 작업서면 여기서
+            #     `WORK_ORDER_ALREADY_CLOSED` 가 올라오고 아래 UPDATE 는 발행되지 않는다
+            #     (write_tx 가 커밋 없이 끝나거나, UnitOfWork 안이면 바깥이 롤백한다).
+            entity = self._work_order(locked)
+            mutate(entity)
+
+            # (4) 통짜 UPDATE. **식별자를 뺀 저장 컬럼 전부**를 적는다 — 빠진 컬럼은
+            #     지워지는 게 아니라 갱신이 조용히 유실된다. 그 집합은 산문이 아니라
+            #     tests/unit/test_orm_conventions.py 의
+            #     `test_whole_row_update_names_every_column_but_the_identifier` 가 잰다.
             #
-            # ⚠️ 닫는 시각도 `updated_at` 도 **DB 시계**다 — 앱 시계로 옮기지 않는다
-            # (clock 규약 §4 의 (c)). `WorkOrder.complete()`/`cancel()` 이 `now` 인자를
-            # 받으므로 "그 값을 여기 `.values()` 에 이으면 되겠다"로 읽히기 쉬운데,
-            # 그러면 같은 UPDATE 의 `updated_at` 과 같은 행의 `created_at`(둘 다 DB
-            # 시계, 후자는 목록 정렬 키라 판정 (b) 로도 묶여 있다 — `schedule`
-            # 주석)이 닫는 시각 하나와 갈린다. 위 `order` 는 **판정용**이고 저장용이
-            # 아니다. 규약 정본: app/common/clock.py
-            ts_column = "completed_at" if target is WorkOrderStatus.COMPLETED else "canceled_at"
-            session.execute(
-                update(WorkOrderRow)
-                .where(WorkOrderRow.id == work_order_id)
-                .values({"status": target.value, ts_column: func.now(), "updated_at": func.now()})
-            )
-            store_status = None
-            if promote_store:
-                # 매장 row 잠금 → 조건 승격. 동시 매장 상태 변경과 섞여도
-                # store_status가 이 트랜잭션이 관측·확정한 값이 되도록.
-                locked_status = session.execute(
-                    select(StoreRow.status).where(StoreRow.id == order.store_id).with_for_update()
-                ).scalar()
-                if locked_status == "ONBOARDING":
-                    session.execute(
-                        update(StoreRow).where(StoreRow.id == order.store_id).values(status="ACTIVE")
+            #     구 `close` 는 전이 3컬럼만 찍는 부분 UPDATE 였다. 통짜로 바꿔도 다른
+            #     경로의 쓰기를 되감지 않는 근거는 (1)의 `FOR UPDATE` 다 — 그 행을 잡은
+            #     뒤 커밋까지 다른 트랜잭션의 쓰기는 대기하므로, (2)에서 읽은 값이
+            #     여기서 낡아 있을 수 없다. (그 직렬화 자체를 재는 것이 test_w11·test_w12.)
+            #
+            #     ⚠️ 시각 셋은 **엔티티 값이 아니라 DB 시계**다(clock 규약 §6 (b)(c)).
+            #     `completed_at`/`canceled_at` 은 `_stamp` 가 "엔티티가 채웠나" 만 읽어
+            #     `func.now()` 로 옮기고, `updated_at` 은 항상 `func.now()` 다.
+            #     `created_at` 은 (2)에서 복원한 저장값을 그대로 되쓴다 — 값이 안 바뀐다.
+            row = (
+                session.execute(
+                    update(work_orders)
+                    .where(work_orders.c.id == work_order_id)
+                    .values(
+                        store_id=entity.store_id,
+                        installer_name=entity.installer_name,
+                        installer_phone=entity.installer_phone,
+                        scheduled_date=entity.scheduled_date,
+                        status=entity.status.value,
+                        note=entity.note,
+                        completed_at=self._stamp(locked["completed_at"], entity.completed_at),
+                        canceled_at=self._stamp(locked["canceled_at"], entity.canceled_at),
+                        created_at=entity.created_at,
+                        updated_at=func.now(),
                     )
-                    store_status = "ACTIVE"
-                else:
-                    # 이미 ACTIVE거나 그 외 상태는 그대로 반영(승격 없음).
-                    store_status = locked_status
-
-            detail = _fetch_detail(session, work_order_id)
-        assert detail is not None  # 같은 트랜잭션에서 FOR UPDATE로 존재 확인한 작업서
-        return WorkOrderCloseResultView(
-            outcome="OK",
-            work_order=detail,
-            store_status=store_status,
-        )
+                    .returning(*work_orders.c)
+                )
+                .mappings()
+                .first()
+            )
+            # (4-1) 오늘은 도달 불가다 — (1)의 락 술어와 (4)의 UPDATE 술어가 `id` 로 같아서
+            #     잠긴 행은 반드시 갱신된다. 그래도 막는 이유는 (5)의 `_work_order(None)` 이
+            #     TypeError 로 터져 타입 있는 404 가 무번역 500 으로 열화하는 것을 원치
+            #     않기 때문이다(Store·Hub 선례).
+            if row is None:
+                raise AppException(OpsErrorCode.WORK_ORDER_NOT_FOUND)
+        # (5) 갱신된 행으로 재구성해 반환. 저장값 그대로다.
+        return self._work_order(row)

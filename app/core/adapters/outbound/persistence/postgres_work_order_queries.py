@@ -27,6 +27,7 @@ from app.core.adapters.outbound.persistence.work_order_projections import (
     _fetch_detail,
     _work_order_fields,
 )
+from app.core.adapters.outbound.persistence.write_tx import read_tx
 from app.core.ports.contracts.work_order import (
     WorkOrderDetailView,
     WorkOrderSummaryView,
@@ -91,6 +92,14 @@ class PostgresWorkOrderQueries(WorkOrderQueries):
         ]
 
     def get_work_order_detail(self, work_order_id: UUID) -> Optional[WorkOrderDetailView]:
-        # 읽기 전용 — 커밋 없이 with 종료 시 Session.close()로 닫는다.
-        with self.session_factory() as session:
+        """상세 투영. **주변 `UnitOfWork` 가 있으면 그 트랜잭션 안에서 읽는다.**
+
+        `read_tx()` 를 쓰는 이유가 그것이다(목록 쪽은 `session_factory()` 를 직접 연다).
+        작업서 종료(`CompleteWorkOrderUsecase`/`CancelWorkOrderUsecase`)는 정본 U 로
+        상태를 바꾼 뒤 **같은 덩어리 안에서** 이 투영을 읽어 응답에 싣는다 — 커밋 뒤로
+        미루면 "상태는 바뀌었는데 응답이 500" 경로가 열린다(구 `close` 가 상세를 자기
+        트랜잭션 안에서 읽던 이유와 같고, 그 이유만 이쪽으로 옮겨왔다).
+        블록 밖에서 부르면 전과 같이 자기 세션을 열어 커밋 없이 닫는다.
+        """
+        with read_tx(self.session_factory) as session:
             return _fetch_detail(session, work_order_id)

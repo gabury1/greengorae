@@ -144,6 +144,48 @@ def test_the_ambient_marker_is_restored_even_when_the_block_raises() -> None:
     assert current_session() is None
 
 
+def test_two_threads_sharing_one_instance_do_not_clobber_each_others_session() -> None:
+    """**같은 인스턴스**를 두 흐름이 겹쳐 써도 각자 자기 세션을 커밋·닫는다.
+
+    WHY 이 그물이 있는가(2026-08-02): 구현이 `self._session`/`self._token` 을 인스턴스에
+    달고 있었고, docstring 은 "상태는 ContextVar 에 있으므로 공유해도 안전하다"고
+    적고 있었다. 컨테이너가 인스턴스를 하나만 만들므로 두 요청이 겹치면 나중 것이
+    `_session` 을 덮어써서, 앞 요청의 `__exit__` 가 **남의 세션을 커밋하고 자기 것은
+    열린 채 버린다**. 실 DB 에서는 그 버려진 세션이 쥔 행 잠금이 남아 뒤따르는
+    트랜잭션이 영영 대기했다(작업서 동시 완료/취소).
+
+    위 `test_one_thread_does_not_see_another_threads_transaction` 은 이걸 못 잡는다 —
+    그쪽은 **블록을 하나만** 열고 다른 스레드가 그것을 보는지만 본다. 겹쳐 열어야 한다.
+    """
+    factory = FakeSessionFactory()
+    uow = SqlAlchemyUnitOfWork(factory)  # type: ignore[arg-type]
+    inner_open = threading.Event()
+    outer_may_exit = threading.Event()
+    seen: dict[str, object] = {}
+
+    def worker() -> None:
+        with uow:
+            seen["inner"] = current_session()
+            inner_open.set()
+            outer_may_exit.wait(timeout=5)
+
+    thread = threading.Thread(target=worker)
+    with uow:
+        seen["outer"] = current_session()
+        thread.start()
+        assert inner_open.wait(timeout=5)
+        # 다른 흐름이 블록을 연 뒤에도 내 세션은 그대로다.
+        assert current_session() is seen["outer"]
+    outer_may_exit.set()
+    thread.join(timeout=5)
+
+    assert seen["outer"] is not seen["inner"]
+    assert len(factory.made) == 2
+    # 둘 다 자기 것을 정확히 한 번씩 커밋하고 닫았다 — 남의 것을 두 번 커밋하지 않았다.
+    for session in factory.made:
+        assert (session.committed, session.rolled_back, session.closed) == (1, 0, 1)
+
+
 def test_one_thread_does_not_see_another_threads_transaction() -> None:
     """`ContextVar` 라 스레드마다 갈린다.
 

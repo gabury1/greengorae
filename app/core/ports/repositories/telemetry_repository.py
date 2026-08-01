@@ -39,7 +39,10 @@ from app.core.ports.contracts.sensor_report import SensorReport
 # `pending` 은 시작값이고 `timeout` 은 `issue` 의 스윕이 찍는다. 구 계약의
 # `success: bool` 이 이 둘을 가르던 것을 어휘로 세운다(배치표 "없애는 이름":
 # `ack(…, success: bool)` → `settle(…, outcome=)`). 타입으로 막아 두면 어댑터가
-# "그 외"를 런타임에 해석할 일이 안 생긴다 — `WorkOrderCloseOutcome` 과 같은 모양이다.
+# "그 외"를 런타임에 해석할 일이 안 생긴다.
+# ⚠️ 전 판본은 여기서 `WorkOrderCloseOutcome` 을 같은 모양의 선례로 인용했는데, 그 타입은
+# 2026-08-02 에 사라졌다 — 작업서 종료가 저장소 원자에서 정본 U + 엔티티 전이로 접히면서
+# "어디로 닫나"를 고르는 인자 자체가 없어졌다(콜백이 그 자리다). 인용을 걷는다.
 # ⚠️ StrEnum 이 아니라 `Literal[str]` 이다. `CommandLog.status` 가 맨 `str` 이고
 # (`domain/models/record.py`) 이 판에서 그 타입을 바꾸는 것은 범위 밖이라, 어휘를
 # 엔티티로 올리는 것은 항목 9(`runtime.*` 승격, 미해결②)의 몫이다.

@@ -404,7 +404,10 @@ _COMMAND_CENSUS: dict[str, int] = {
     "app/core/ports/repositories/member_repository.py": 2,
     "app/core/ports/repositories/store_repository.py": 1,
     "app/core/ports/repositories/telemetry_repository.py": 4,
-    "app/core/ports/repositories/work_order_repository.py": 2,
+    # 2026-08-02 정본 전환이 셋을 더했다: 원자 `schedule` 이 두 테이블에 INSERT 한다는
+    # 실측(정본 C 로 개명하지 않는 근거) · 그 반환 투영을 받는 자리 · U 슬롯 밖에서
+    # `work_orders` 를 갱신하는 자리(통짜 UPDATE 의 안전 근거).
+    "app/core/ports/repositories/work_order_repository.py": 5,
     "app/core/ports/unit_of_work.py": 1,
 }
 

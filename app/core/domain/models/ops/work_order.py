@@ -3,18 +3,22 @@
 설치 SOP 2·3단계가 다루는 작업서 한 건. 식별자로 추적되고 예약→완료/취소로
 전이한다.
 
-⚠️ 완료·취소 **실행**은 지금 저장소가 `FOR UPDATE` 로 작업서 행을 잠근 채 매장 승격
-(ONBOARDING→ACTIVE)까지 한 트랜잭션에서 처리한다 — 잠금을 쥔 채 전이시켜야 하고
-usecase 로 빼면 TOCTOU 가 되살아난다(`Store` 의 F-3 과 같은 제약).
+**판정도 실행도 여기다(2026-08-02).** 저장소 정본 U(`PostgresWorkOrderRepository.update`)
+가 `FOR UPDATE` 로 잠근 행에서 이 엔티티를 세우고 `complete()`/`cancel()` 을 콜백으로
+태운다 — 상태 전이는 그 메서드 안에서 일어나고, 저장소는 그 결과를 통짜로 되쓴다.
+잠금을 쥔 채 전이한다는 제약(`Store` 의 F-3 과 같은 자리)은 그대로다. 달라진 것은
+그 잠금을 여는 자리가 저장소 메서드가 아니라 `UnitOfWork` 라는 것이고, 그래서 매장 승격
+(ONBOARDING→ACTIVE)이 usecase 로 나가면서도 같은 트랜잭션 안에 남는다.
 
-**판정은 회수됐다(2026-07-31).** 저장소가 잠근 행으로 이 엔티티를 세워
-`can_complete()`/`can_cancel()` 을 부른다 — 전에 `row.status != "SCHEDULED"` 로 직접
-하던 것을 걷었다. 실행(UPDATE)은 위 이유로 저장소에 남는다.
+전 판본은 판정만 회수돼 있었다(2026-07-31, `row.status != "SCHEDULED"` 를 걷은 판).
+그때 실행이 저장소에 남은 근거로 "usecase 로 빼면 TOCTOU 가 되살아난다" 를 적었는데,
+그 근거가 겨냥한 것은 **트랜잭션이 갈리는 것**이지 실행의 위치가 아니었다.
 
 ⚠️ 닫는 시각(`completed_at`/`canceled_at`)은 DB 시계(`func.now()`)이고 **그대로 둔다.**
-`complete()`/`cancel()` 의 `now` 인자가 프로덕션에서 도달 불가인 이유다 — 저장소
-(`PostgresWorkOrderRepository.close`)는 이 엔티티에게 판정(`can_complete`/`can_cancel`)만
-묻고 UPDATE 는 `func.now()` 로 직접 찍는다.
+`complete()`/`cancel()` 의 `now` 인자가 저장에 도달하지 않는 이유다 — 저장소
+(`PostgresWorkOrderRepository.update`)는 이 엔티티가 **어느 시각 컬럼을 채웠는지**만
+읽고(`_stamp`), 값은 `func.now()` 로 직접 찍는다. 즉 회수된 것은 "완료면 completed_at,
+취소면 canceled_at" 이라는 **짝짓기**이지 시각 자체가 아니다.
 
 시각 주입 규약은 P1-b 에서 확정됐고(`app/common/clock.py`), 그 §6 판정은 **이 자리도
 DB 시계 유지**다 — "규약이 서면 앱 시계로 옮긴다"가 아니라 여기가 종착지다. 이 `now`

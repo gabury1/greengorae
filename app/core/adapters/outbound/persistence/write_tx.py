@@ -7,6 +7,8 @@
 
 읽기 메서드는 이 헬퍼를 쓰지 않고 `session_factory()`를 직접 연다 — 어떤 메서드가
 `write_tx`를 쓰는지만 봐도 그 저장소의 쓰기 메서드 목록이 코드에서 바로 드러난다.
+(읽기가 주변 트랜잭션에 합류해야 하는 자리는 `read_tx()`가 따로 받는다. 이름을 나눠
+둔 것이 곧 위 성질을 지키는 방법이다 — 그쪽 docstring 에 근거가 있다.)
 
 ## 주변 트랜잭션에 합류한다 (2026-08-01)
 
@@ -70,3 +72,26 @@ def write_tx(session_factory: sessionmaker[Session]) -> Iterator[Session]:
     with session_factory() as session:
         yield session
         session.commit()
+
+
+@contextmanager
+def read_tx(session_factory: sessionmaker[Session]) -> Iterator[Session]:
+    """읽기용 세션. **주변 트랜잭션이 있으면 그 세션을 빌린다** — 커밋은 어차피 없다.
+
+    읽기 메서드는 원래 `session_factory()` 를 직접 열었고, 대부분은 지금도 그렇다.
+    이 헬퍼가 필요해진 자리는 **`UnitOfWork` 블록 안에서 방금 쓴 것을 다시 읽어야 하는
+    조회**다: 별도 세션을 열면 그 세션은 다른 트랜잭션이라 아직 커밋되지 않은 변경을
+    못 본다. 예컨대 작업서 종료는 `WorkOrderRepository.update` 로 상태를 바꾼 뒤 같은
+    덩어리 안에서 상세 투영을 읽어 응답에 싣는데, 커밋 뒤로 미루면 "상태는 바뀌었는데
+    응답이 500" 경로가 열린다.
+
+    ⚠️ **`write_tx` 와 이름을 나눠 둔 이유가 있다.** "어떤 메서드가 `write_tx` 를
+    쓰는지만 봐도 그 저장소의 쓰기 목록이 코드에서 바로 드러난다" 는 성질을 지키려면
+    읽기가 그 이름을 쓰면 안 된다. 이 헬퍼는 커밋하지 않는다.
+    """
+    ambient = _ambient_session.get()
+    if ambient is not None:
+        yield ambient
+        return
+    with session_factory() as session:
+        yield session

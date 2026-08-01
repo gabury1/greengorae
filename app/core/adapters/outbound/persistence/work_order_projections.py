@@ -4,9 +4,17 @@
 파일 단위로 갈라지면서 서로를 import 할 수 없게 됐다 — import-linter 독립성 계약이 파일
 단위라, 한쪽이 다른 쪽의 private 헬퍼를 부르면 그 계약이 무의미해진다. 그런데 상세 투영
 (`WorkOrderDetailView`)은 양쪽이 다 필요하다: 조회 쪽은 상세 조회 자체로, 정본 쪽은
-create/complete/cancel의 **반환값**으로 쓴다. 특히 `_close`는 커밋 전 같은 트랜잭션 안에서
-읽어야 하므로("상태는 바뀌었는데 500" 경로 차단 — codex Phase B 지적) 조회 구현을 부르는
-것으로 대체할 수 없다. 그래서 그 투영 조립만 여기로 끌어올린다 — `row_converters.py`·
+원자 `schedule` 의 **반환값**으로 쓴다.
+
+⚠️ **완료/취소 쪽 사정은 2026-08-02 에 달라졌다.** 전에는 저장소 원자 `close` 가 커밋 전
+같은 트랜잭션 안에서 이 투영을 읽어야 했고("상태는 바뀌었는데 500" 경로 차단 — codex
+Phase B 지적) 그래서 조회 구현을 부르는 것으로 대체할 수 없었다. 지금은 그 조율이
+유스케이스로 나갔고, 조회 구현(`PostgresWorkOrderQueries.get_work_order_detail`)이
+`read_tx()` 로 주변 `UnitOfWork` 세션에 합류해 같은 요구를 만족한다. 남은 공유 사유는
+원자 `schedule` 하나다 — 그쪽은 커밋 **뒤** 별도 세션으로 읽지만, 파일 단위 독립성
+계약 때문에 조회 구현을 import 할 수 없다.
+
+그래서 그 투영 조립만 여기로 끌어올린다 — `row_converters.py`·
 `membership_helpers.py`·`device_row_converters.py`와 같은 선례다. `postgres_` 접두사가 없는
 파일이라 래칫·독립성 계약 어디에도 걸리지 않는다.
 
@@ -64,7 +72,8 @@ def _work_order_fields(row) -> dict:
 
 
 def _fetch_detail(session: Session, work_order_id: UUID) -> Optional[WorkOrderDetailView]:
-    # session을 인자로 받아 재사용 — 커밋 전 트랜잭션 안(_close)에서도, 독립 조회에서도 같은 경로.
+    # session을 인자로 받아 재사용 — 커밋 전 트랜잭션 안(UnitOfWork 에 합류한 조회)에서도,
+    # 독립 조회에서도 같은 경로. 세션을 어디서 얻는지는 부르는 쪽이 정한다.
     row = session.execute(
         select(*_WORK_ORDER_SELECT_COLUMNS, StoreRow.name.label("store_name"))
         .join(StoreRow, StoreRow.id == WorkOrderRow.store_id)

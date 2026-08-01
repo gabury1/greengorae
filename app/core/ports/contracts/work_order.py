@@ -63,7 +63,15 @@ class WorkOrderDetailView(WorkOrderView):
 
 
 class WorkOrderCloseResultView(BaseModel):
-    """complete/cancel 트랜잭션 결과 — outcome으로 usecase가 에러를 매핑한다."""
+    """complete/cancel 트랜잭션 결과.
+
+    ⚠️ **`outcome` 은 오늘 `"OK"` 만 나간다(2026-08-02).** 실패 두 갈래는 저장소·엔티티가
+    도메인 예외로 올린다(`WORK_ORDER_NOT_FOUND` · `WORK_ORDER_ALREADY_CLOSED`).
+    구 계약도 응답에 실린 값은 같았다 — 저장소가 그 두 문자열을 돌려주면 유스케이스가
+    **그 자리에서** 같은 코드의 예외로 바꿨기 때문이다. 그래도 Literal 을 안 좁히는 것은
+    이 모양이 wire 스냅샷(`dashboard_complete_work_order.json` ·
+    `dashboard_cancel_work_order.json`)에 얼어 있어서다. 좁히면 wire 계약을 바꾸는 셈이 된다.
+    """
 
     # 순수 표현: 여기선 결과만 담고, 이 outcome을 HTTP 404/409 등으로 번역하는
     # 책임은 application/adapter가 진다(도메인은 판정만, 매핑은 바깥).

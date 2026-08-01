@@ -18,8 +18,17 @@ from app.core.adapters.outbound.persistence.write_tx import _ambient_session
 class SqlAlchemyUnitOfWork:
     """`with` 블록 하나 = 트랜잭션 하나.
 
-    같은 인스턴스를 여러 요청이 나눠 쓴다(컨테이너가 하나만 만든다). 상태는 인스턴스가
-    아니라 `ContextVar` 에 있으므로 스레드·task 마다 갈린다 — 그래서 공유해도 안전하다.
+    같은 인스턴스를 여러 요청이 나눠 쓴다(컨테이너가 하나만 만든다). 그래서 **이 객체는
+    상태를 하나도 안 들고 있다** — 열린 세션이 어디 있는지는 `_ambient_session`
+    (ContextVar) 만이 안다. 스레드·task 마다 값이 갈리므로 공유해도 안전하다.
+
+    ⚠️ **2026-08-02 에 그 주장이 거짓인 채로 있었다.** 전 판본은 같은 문장을 적어 두고도
+    `self._session` · `self._token` 을 인스턴스에 달았다. 두 요청이 겹치면 나중에 들어온
+    쪽이 앞 요청의 `_session` 을 덮어써서, 앞 요청의 `__exit__` 가 **남의 세션을 커밋하고
+    자기 것은 열린 채 버린다**(그 세션이 쥔 행 잠금은 커넥션이 풀에서 재활용될 때까지
+    산다). 그 상태를 처음 실제로 밟은 것이 작업서 동시 완료/취소 통합 테스트다
+    (`test_w11_…` · `test_w12_…`) — 그때까지 프로덕션 호출부가 0이었다.
+    지금은 `__exit__` 가 인스턴스가 아니라 ContextVar 에서 세션을 되읽는다.
     """
 
     def __init__(self, session_factory: sessionmaker[Session]):
@@ -32,13 +41,15 @@ class SqlAlchemyUnitOfWork:
                 "no-op 이 되면 '여기서 커밋된다'는 기대가 깨지고, 바깥이 롤백될 때 안쪽이 "
                 "쓴 것도 함께 사라지는 것이 안 보인다. 한 덩어리로 묶으려면 바깥 하나만 열어라."
             )
-        session = self.session_factory()
-        self._session = session
-        self._token = _ambient_session.set(session)
+        _ambient_session.set(self.session_factory())
         return self
 
     def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
-        session = self._session
+        # 인스턴스가 아니라 ContextVar 에서 되읽는다 — 이 블록을 연 것이 **이 실행 흐름**
+        # 이라는 보장이 거기에만 있다(위 ⚠️).
+        session = _ambient_session.get()
+        if session is None:
+            raise RuntimeError("UnitOfWork 가 열려 있지 않다 — `__enter__` 없이 나갈 수 없다.")
         try:
             if exc_type is None:
                 session.commit()
@@ -49,7 +60,8 @@ class SqlAlchemyUnitOfWork:
         finally:
             session.close()
             # 세운 사람이 지운다. 예외로 빠져나가도 반드시 복원된다.
-            _ambient_session.reset(self._token)
-            del self._session
-            del self._token
+            # `reset(token)` 이 아니라 `set(None)` 인 이유: 위 `__enter__` 가 중첩을
+            # 거절하므로 들어올 때의 값은 항상 `None` 이고, 토큰을 어딘가 보관하면 그
+            # 보관처가 다시 인스턴스 상태가 된다(= 위 ⚠️ 의 병이 형태만 바꿔 돌아온다).
+            _ambient_session.set(None)
         # 예외를 삼키지 않는다 — None 반환.

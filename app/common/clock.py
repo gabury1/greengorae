@@ -277,7 +277,7 @@ comfort_feedback)와는 등급이 다르다 — 정렬 단독은 "화면 순서�
 | `store_invitations.created_at` | `postgres_store_invitation_repository.create` (**일부러** 안 넣는다 — `StoreInvitation.issue()` 가 앱 시계 값을 채워 오는데도 `.values()` 로 안 옮긴다) · 정본 U 는 복원한 저장값을 그대로 되쓴다 | 30초 쿨다운이 `created_at > now() - 30s` | (a) |
 | `memberships.created_at` / `updated_at` | `postgres_membership_repository.create` · `membership_helpers.insert_membership` 둘 다 안 넣는다 → `server_default` · 정본 U 의 통짜 UPDATE 가 `updated_at=func.now()` | `membership_helpers.fetch_memberships` 의 `order_by(status asc, created_at desc, id desc)` · wire `DashboardMembershipResponse` | (b)(c) |
 | `work_orders.created_at` / `updated_at` | `postgres_work_order_repository.schedule` (안 넣는다) | `postgres_work_order_queries` 의 `order_by(scheduled_date asc, created_at asc)` | (b) |
-| `work_orders.completed_at` / `canceled_at` (**닫는 시각**) | `postgres_work_order_repository.close` 가 `func.now()` 를 찍는다 | 같은 UPDATE 가 `updated_at` 도 `func.now()` 로 찍는다 | (c) |
+| `work_orders.completed_at` / `canceled_at` (**닫는 시각**) | `postgres_work_order_repository.update` 가 `func.now()` 를 찍는다 | 같은 UPDATE 가 `updated_at` 도 `func.now()` 로 찍는다 | (c) |
 | `device_commands.expires_at` | `postgres_device_command_repository` 가 `now() + make_interval(…, ttl)` | `tests/integration/test_dashboard_command_expiry_db.py` 가 `abs(expires_at - (created_at + TTL)) < 2s` 를 잰다 | (a)(c) |
 | `hubs.updated_at` / `nodes.updated_at` | `announce`(upsert)와 U 슬롯이 둘 다 `now()` | DTO 없이 wire JSON 으로 직행 (`dashboard_list_hubs.json` 등) | (c) |
 
@@ -298,12 +298,14 @@ Store 를 전환할 때 앱 시계로 옮겨도 된다(#7). ⚠️ 이건 검사
 그 줄은 아래 표에 있다.
 
 ⚠️ **`work_orders` 의 닫는 시각은 함정이 하나 더 있다.** `WorkOrder.complete()`/
-`cancel()` 은 `now` 인자를 받지만 **저장소가 그 값을 `.values()` 에 넣지 않는다** —
-`PostgresWorkOrderRepository.close` 가 잠근 행으로 엔티티를 세워 `can_complete()`/
-`can_cancel()` **판정만** 부르고, UPDATE 는 `func.now()` 로 직접 찍기 때문이다.
-"인자가 있으니 앱 시계로 이으면 되겠다"로 읽고 그 `now` 를 `.values()` 에 옮기면,
-같은 UPDATE 안의 `updated_at` 과 같은 행의 `created_at`(둘 다 DB 시계)이 닫는 시각
-하나와 갈린다 — 판정 (c) 다. **이 자리는 위 표에 있고, 종착지다.**
+`cancel()` 은 `now` 인자를 받고 **전이도 그 엔티티가 실행한다**(2026-08-02, 구
+`close` → 정본 U). 그런데도 **저장소가 그 `now` 값을 `.values()` 에 넣지 않는다** —
+`PostgresWorkOrderRepository.update` 는 엔티티가 **어느 시각 컬럼을 채웠는지**만 읽고
+값은 `func.now()` 로 직접 찍는다(그 짝짓기의 정본이 엔티티라는 것이 요점이고, 시각의
+출처는 여전히 DB 다). "인자가 있으니 앱 시계로 이으면 되겠다"로 읽고 그 `now` 를
+`.values()` 에 옮기면, 같은 UPDATE 안의 `updated_at` 과 같은 행의 `created_at`
+(둘 다 DB 시계)이 닫는 시각 하나와 갈린다 — 판정 (c) 다.
+**이 자리는 위 표에 있고, 종착지다.**
 
 ### 이미 앱 시계인 자리 — 그 컬럼을 만지면 (b)·(c) 를 다시 재라
 

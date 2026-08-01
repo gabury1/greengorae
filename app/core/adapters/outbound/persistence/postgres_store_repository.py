@@ -14,7 +14,7 @@ from uuid6 import uuid7
 from app.common.error import AppException, StoreErrorCode
 from app.core.adapters.outbound.persistence.orm.control import ControlPolicyRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
-from app.core.adapters.outbound.persistence.write_tx import write_tx
+from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.control.values.default_control_policy import (
     DEFAULT_BUSINESS_HOURS_ONLY,
     DEFAULT_MAX_TARGET_TEMP_C,
@@ -37,8 +37,10 @@ class PostgresStoreRepository(StoreRepository):
 
     메서드 하나 = `Session` 하나(open → commit/rollback → close). 쓰기 메서드는
     `write_tx()`(persistence/write_tx.py)로 열어 정상 종료 시 커밋하고, 읽기 메서드
-    (R 슬롯 `find`·`find_all`)는 `session_factory()`를 직접 열어 커밋 없이 닫는다 —
-    메서드가 어느 헬퍼를 쓰는지가 곧 그 메서드의 읽기/쓰기 구분이다(hub 저장소와 동형).
+    (R 슬롯 `find`·`find_all`)는 `read_tx()` 로 연다 — 메서드가 어느 헬퍼를 쓰는지가 곧
+    그 메서드의 읽기/쓰기 구분이다(hub 저장소와 동형). `read_tx` 는 주변 `UnitOfWork` 가
+    있으면 **그 트랜잭션 안에서 읽는다** — 작업서 완료가 매장을 승격하기 전에 이 슬롯으로
+    상태를 보므로, 별도 세션이면 아직 커밋 안 된 값을 못 본다.
     `update`(U 슬롯)와 `create`(C, 곁다리 정책 INSERT 포함)는 둘 다 한 `write_tx` 안에서
     두 문장을 발행한다: 전자는 락 SELECT → 통짜 UPDATE, 후자는 stores INSERT →
     control_policies INSERT.
@@ -186,15 +188,25 @@ class PostgresStoreRepository(StoreRepository):
     # ------------------------------------------------------------------ #
 
     def find(self, store_id: UUID) -> Optional[Store]:
-        """매장 하나를 엔티티로 되찾는다. **경계 인자가 없다**(03 규칙 4).
+        """매장 하나를 엔티티로 되찾는다. 없으면 `None`. **경계 인자가 없다**(03 규칙 4).
 
         복원은 `_store` 가 한다 — **저장값 그대로, 엄격하게**. 깨진 `schedule` JSONB 는
         여기서 예외로 올라간다(관용은 `PostgresStoreQueries.get_schedule` 에만 있다).
-        그래서 이 슬롯을 **존재 판정에 쓰면 안 된다** — 행 내용이 필요 없는데 재구성이
-        끼면 404 여야 할 요청이 500 이 된다(포트 docstring 의 ⚠️).
+        그 비대칭의 근거는 `update` 가 통짜 UPDATE 라는 것이다.
+
+        ⚠️ **존재 판정에 쓰지 마라.** "이 매장이 있나"만 묻는 자리는 `StoreQueries.exists`
+        다 — 그쪽 목적이 "FK 위반 500 대신 404" 인데 여기로 바꾸면 깨진 `schedule` 을 가진
+        매장에서 재구성이 터져 404 도 201 도 아닌 500 이 된다(포트 docstring).
+        ⚠️ **남은 창(닫았다고 쓰지 않는다):** 그 실패 모드는 이 슬롯의 호출자에게도 그대로
+        붙는다. 작업서 완료가 승격 대상을 보려고 이 슬롯을 타므로, 깨진 행을 가진 매장이면
+        완료 자체가 500 이 된다 — 전에는 `select(stores.status)` 한 컬럼만 읽어 그 창이
+        없었다. 고른 이유는 "매장을 엔티티로 읽어야 전이를 엔티티가 진다" 이고, 타입 있는
+        에러로 바꾸는 것은 별건이다.
         """
         stores = StoreRow.__table__
-        with self.session_factory() as session:
+        # 잠그지 않는다 — 이 읽기는 "승격할 값이 있나" 를 보는 자리고, 최종 판정은
+        # `update` 의 락 SELECT 뒤 `mutate` 안에서 다시 난다(호출부 주석).
+        with read_tx(self.session_factory) as session:
             # `.first()` 가 아니라 `.one_or_none()` — 이 슬롯은 "단건"을 반환형(`| None`)으로
             # 주장하고, 그 주장을 지지하는 것은 PK 유일성뿐이다. `.first()` 는 2행이 나와도
             # 첫 번째를 조용히 돌려주므로 주장이 깨져도 아무도 모른다.
@@ -220,7 +232,7 @@ class PostgresStoreRepository(StoreRepository):
             # 저장 컬럼은 문자열이다 — enum 을 그대로 바인딩하면 `StoreStatus` 가 str
             # 파생이라 통과하지만, 값이 아니라 멤버를 넣는 자리를 남기지 않는다.
             criteria.append(stores.c.status == status.value)
-        with self.session_factory() as session:
+        with read_tx(self.session_factory) as session:
             rows = (
                 session.execute(select(stores).where(*criteria).order_by(stores.c.created_at))
                 .mappings()
@@ -238,10 +250,12 @@ class PostgresStoreRepository(StoreRepository):
             # (1) 대상 행을 잠근다. **경계 술어가 없다** — 매장 자신은 매장 경계에
             #     매달리지 않는다(03 규칙 4). 다른 도메인의 U 에서 `store_id` 가 락
             #     술어에 함께 걸리는 자리가 여기서는 `id` 하나로 접힌다.
-            #     이 락이 stores 행에 대한 동시 쓰기(work order 완료 시
-            #     `postgres_work_order_repository` 의 `status='ACTIVE'` 승격,
-            #     dev 시드 upsert)와 직렬화된다 — 아래 (4)가 통짜 UPDATE 라 락 없이는
-            #     그 승격이 조용히 되감긴다.
+            #     이 락이 stores 행에 대한 동시 쓰기(dev 시드 upsert 등)와 직렬화된다 —
+            #     아래 (4)가 통짜 UPDATE 라 락 없이는 그 쓰기가 조용히 되감긴다.
+            #     ⚠️ 작업서 완료의 ONBOARDING→ACTIVE 승격도 **이제 이 슬롯을 탄다**
+            #     (2026-08-02). 전에는 `postgres_work_order_repository.close` 가
+            #     `stores` 를 직접 `values(status="ACTIVE")` 로 썼다 — 그때는 서로 다른
+            #     두 문장이 같은 행을 겨뤘고, 지금은 같은 문장이 두 번 불린다.
             locked = (
                 session.execute(select(stores).where(stores.c.id == store_id).with_for_update())
                 .mappings()
@@ -271,9 +285,14 @@ class PostgresStoreRepository(StoreRepository):
             #     (커밋 규율: SQL 을 옮길 때 한 글자도 바꾸지 않는다). 엔티티의
             #     `change_*` 가 세운 `updated_at` 은 그래서 저장되지 않는다 —
             #     `PostgresHubRepository.update` 와 같은 모양이다.
-            #     대가: mutate 가 아무것도 안 바꿔도 `updated_at` 이 움직인다. 오늘
-            #     이 슬롯의 두 호출자(영업시간 저장·스케줄 저장)는 둘 다 PUT
-            #     semantics 라 "무변경 PATCH" 라는 상태 자체가 없다.
+            #     대가: mutate 가 아무것도 안 바꿔도 `updated_at` 이 움직인다. 그래서
+            #     이 슬롯을 부르는 쪽이 "바꿀 것이 있을 때만 부른다" 를 지켜야 한다 —
+            #     영업시간·스케줄 저장은 PUT semantics 라 "무변경 PATCH" 라는 상태
+            #     자체가 없고, 작업서 완료의 매장 승격은 `find` 로 대상인지 먼저 보고
+            #     아닐 때 이 슬롯을 아예 안 부른다(`CompleteWorkOrderUsecase`).
+            #     ⚠️ 그 대가의 반대편이 이 판의 수확이다: 전에는 승격이
+            #     `values(status="ACTIVE")` 한 컬럼만 써서 **승격이 일어나도
+            #     `stores.updated_at` 이 안 움직였다.** 이제 움직인다.
             #     `created_at` 은 (2)에서 복원한 저장값을 그대로 되쓴다 — 값이 안 바뀐다.
             row = (
                 session.execute(

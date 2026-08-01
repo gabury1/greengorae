@@ -2,34 +2,55 @@
 
 목적: 매장 온보딩 설치 작업서의 생성·완료·취소를 위한 영속성 계약 정의.
 핵심책임: DB 구현을 모른 채, 유스케이스가 필요로 하는 저장소 연산의 시그니처와
-          트랜잭션/상태전이 불변식(단일 트랜잭션, ONBOARDING→ACTIVE 멱등 승격 등)을
-          문서로 고정한다. 조인·집계 투영(목록·상세)은 여기 두지 않는다 —
+          저장 불변식(잠금 뒤 복원 → 콜백 → 통짜 되쓰기, 시각은 DB 시계)을 문서로
+          고정한다. 조인·집계 투영(목록·상세)은 여기 두지 않는다 —
           ports.queries.work_order_queries.WorkOrderQueries 소관.
+
+슬롯:
+
+    원자   schedule(order, hub_ids, node_ids) -> WorkOrderDetailView
+    R      find(work_order_id) -> WorkOrder | None
+    U      update(work_order_id, mutate) -> WorkOrder
+
+**`close` 가 사라졌다(2026-08-02).** 그 슬롯은 한 메서드 안에서 네 가지를 했다 —
+작업서 전이 · 매장 승격 · 매장 상태 판정 · 상세 재조회. 그중 둘은 **남의 애그리거트**
+(`stores`)였고, 전이 실행은 `.values({"status": …})` 로 상태 문자열을 어댑터가 직접
+썼다(`WorkOrder.complete()`/`cancel()` 이 있는데 안 불렀다). 묶여 있던 이유는 원자성이
+아니라 **트랜잭션 경계가 어댑터에만 있어서**였고, `UnitOfWork`(`ports/unit_of_work.py`)
+가 그 이유를 없앴다. 조율은 이제 usecase 가 진다
+(`application/ops/complete_work_order_usecase.py` · `cancel_work_order_usecase.py`):
+
+    with uow:
+        order = work_order_repository.update(id, lambda o: o.complete(now=now))
+        store = store_repository.find(order.store_id)
+        ...
+
+⚠️ **잠그는 순서는 work_orders → stores 로 유지한다.** 구 `close` 가 그 순서였고,
+반대로 잡는 경로가 생기면 교착이 열린다. 그 순서를 강제하는 것은 위 usecase 의 문장
+순서뿐이다 — 이 포트는 순서를 표현할 수단이 없다.
+
 주요 협력자:
-  - ports.read_models.work_order (WorkOrderDetailView/CloseResultView) — 반환 read model.
+  - ports.contracts.work_order (WorkOrderDetailView) — 원자 `schedule` 의 반환 투영.
   - ports.queries.work_order_queries (WorkOrderQueries) — 같은 어댑터가 함께 만족하는 조회 계약.
+  - ports.unit_of_work (UnitOfWork) — 위 두 슬롯을 매장 승격과 한 덩어리로 묶는 경계.
   - 이 포트의 구현체는 outbound 어댑터(예: SQLAlchemy 저장소)가 담당.
   - 이 포트의 소비자는 application 유스케이스가 담당.
 """
 
-from typing import Literal, Protocol
+from typing import Callable, Protocol
 from uuid import UUID
 
-from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
 from app.core.domain.models.ops.work_order import WorkOrder
-from app.core.ports.contracts.work_order import (
-    WorkOrderCloseResultView,
-    WorkOrderDetailView,
-)
-
-
-# `close` 가 갈 수 있는 종료 상태. SCHEDULED 는 종료가 아니므로 여기 없다 —
-# 타입으로 막아 두면 어댑터가 "그 외" 를 런타임에 해석할 일이 안 생긴다.
-WorkOrderCloseOutcome = Literal[WorkOrderStatus.COMPLETED, WorkOrderStatus.CANCELED]
+from app.core.ports.contracts.work_order import WorkOrderDetailView
 
 
 class WorkOrderRepository(Protocol):
-    """작업서 저장소 계약. 각 변경 연산은 단일 트랜잭션으로 원자적으로 수행된다."""
+    """작업서 저장소 계약. 각 슬롯은 자기 문장을 한 트랜잭션 안에서 발행한다.
+
+    ⚠️ **여러 슬롯을 한 트랜잭션으로 묶는 것은 이 포트가 아니라 `UnitOfWork` 다.**
+    `update` 와 매장 승격이 한 덩어리여야 하는 이유(완료는 기록됐는데 매장이 안 올라간
+    상태를 안 만든다)는 그 블록이 진다.
+    """
 
     def find(self, work_order_id: UUID) -> WorkOrder | None:
         """작업서 하나를 저장값 그대로 복원한다 — 정본 R 슬롯(배치표 §8, 신규).
@@ -81,6 +102,16 @@ class WorkOrderRepository(Protocol):
     ) -> WorkOrderDetailView:
         """작업서 + 장치 조인(스냅샷 포함)을 단일 트랜잭션으로 INSERT — 원자 `schedule`.
 
+        ⚠️ **정본 C 로 개명하지 않는다 — 2026-08-02 에 다시 쟀다.** "이 슬롯이 쓰는 것은
+        `work_orders` 뿐이라 이름만 원자다" 라는 주장이 있었는데, 어댑터가 발행하는
+        INSERT 문장을 세어 보면 `work_order_devices` 로 가는 것이 함께 나온다:
+        `grep -rHn "insert(WorkOrder" app/core/adapters/outbound/persistence/`
+        그 자식 INSERT 는 `INSERT … FROM SELECT` 라 **장치 행의 MAC·이름을 복사**하고
+        그 SELECT 의 WHERE 에 매장 경계 술어가 걸린다(아래 문단). 즉 두 테이블 쓰기가
+        한 트랜잭션이어야 하는 자리이고, 정본 C(한 엔티티 = 한 행)로 접히지 않는다.
+        `StoreRepository.create` 와 달리 "쪼갤 값이 없어서" 가 아니라 **쪼개면 반쪽
+        작업서가 커밋되기 때문**이다.
+
         구 이름은 `create_work_order`. **개명이고 로직·계약은 그대로다**(배치표 §8:
         "예약 생성(부모 + 스냅샷 자식)"). 배치표의 축약 표기와 두 군데가 다르고, 둘 다
         일부러다:
@@ -89,10 +120,21 @@ class WorkOrderRepository(Protocol):
             (허브는 `hubs.store_id`, 노드는 hubs 조인)로 들어가고 실패 코드도 갈린다
             (HUB_NOT_FOUND / NODE_NOT_FOUND). 한 목록으로 합치면 그 분기가 파이썬으로
             올라온다.
-          · 반환이 `WorkOrder` 가 아니라 `WorkOrderDetailView` 다. `close` 와 **같은
-            예외**(설계문서 미해결⑥)이며 이유도 같다 — 응답이 wire 스냅샷
-            (`dashboard_create_work_order.json`)에 바이트로 얼어 있고, 커밋 후 조회로
-            밀면 "행은 만들어졌는데 500" 경로가 열린다.
+          · 반환이 `WorkOrder` 가 아니라 `WorkOrderDetailView` 다(설계문서 미해결⑥).
+            **2026-08-02 에 조회 포트로 옮길 수 있는지 다시 쟀다 — 못 옮긴다.**
+            이 투영을 받는 자리를 뽑는 명령:
+            `grep -rHn "WorkOrderDetailView" app --include=*.py`
+            그 출력에서 반환을 실제로 소비하는 자리는 `CreateWorkOrderUsecase.execute`
+            이고, 그 값은 `dashboard_router.create_work_order` 를 거쳐 wire 스냅샷
+            (`tests/wire/__snapshots__/dashboard_create_work_order.json`)에 바이트로
+            얼어 있다. 커밋 뒤 `WorkOrderQueries.get_work_order_detail` 로 다시 읽어
+            채우면 "행은 만들어졌는데 응답이 500" 경로가 열린다 — 같은 모양의 유지
+            근거가 `StoreInvitationRepository.redeem` 의 `AuthMembershipContext` 다
+            (재조회하면 그 사이 다른 행을 고를 수 있다).
+            ⚠️ 남은 창(닫았다고 쓰지 않는다): 그래서 이 슬롯은 쓰기 트랜잭션이 커밋된
+            **뒤** 별도 세션으로 투영을 읽는다. 그 사이 매장이 지워지면 조인이 끊겨
+            `assert` 로 죽는다. `update` 슬롯 쪽은 usecase 가 `UnitOfWork` 안에서 읽어
+            그 창이 없다.
 
         작업서와 대상 장치(허브/노드) 조인을 단일 트랜잭션으로 묶어,
         설치 대상 스냅샷이 부분 저장되어 반쪽 작업서가 생기는 걸 막는다.
@@ -114,7 +156,7 @@ class WorkOrderRepository(Protocol):
         시계로 찍힌 옛 행과 앱 시계로 찍힌 새 행이 같은 날짜 안에 섞이면 skew 만큼
         순서가 뒤집힌다). 엔티티가 시각을 들고 오는 이유는 그것이 엔티티의 불변식이기
         때문이지 저장을 지시하기 위해서가 아니다. **나중에 붙일 자리가 아니다** —
-        닫는 시각(`close`)과 같은 판정이다.
+        닫는 시각(`update`)과 같은 판정이다.
 
         **`hub_ids`/`node_ids` 는 엔티티 밖이다 — 일부러다.** `WorkOrder` 에는 장치
         목록 필드가 없고 앞으로도 두지 않는다. 저장되는 자식 행(`work_order_devices`)은
@@ -136,33 +178,45 @@ class WorkOrderRepository(Protocol):
         """
         ...
 
-    def close(
-        self,
-        work_order_id: UUID,
-        *,
-        outcome: WorkOrderCloseOutcome,
-    ) -> WorkOrderCloseResultView:
-        """운영 측 종료 전이 — 단일 트랜잭션: SCHEDULED → outcome + 그 시각 기록.
+    def update(self, work_order_id: UUID, mutate: Callable[[WorkOrder], None]) -> WorkOrder:
+        """대상 행을 잠그고 → 엔티티로 복원 → `mutate` → 통짜 UPDATE → 재구성해 반환.
 
-        구 `complete_work_order`/`cancel_work_order` 를 합친 자리다. 둘은 "어느 컬럼에
-        시각을 찍는가"와 "매장을 승격하는가"만 달랐고 잠금·판정·재조회는 같은 문장이었다 —
-        갈라 두면 그 공통 부분이 두 벌이 되어 한쪽만 고쳐지는 자리가 된다.
+        구 `close(id, outcome=…)` 가 여기로 접혔다. 콜백은 `WorkOrder.complete` ·
+        `WorkOrder.cancel` 이고, "어느 시각 컬럼에 찍는가"의 정본은 그 두 메서드다 —
+        전에는 어댑터가 `"completed_at" if target is COMPLETED else "canceled_at"` 로
+        같은 짝짓기를 두 벌째 갖고 있었고, 상태 문자열도 `.values({"status": …})` 로
+        직접 썼다(엔티티에는 `can_complete()` 만 물었다).
 
-        outcome=COMPLETED:
-            completed_at 기록 + 매장이 ONBOARDING이면 ACTIVE로 전환(그 외 상태는 그대로
-            두는 멱등 승격). 작업서 완료와 매장 승격을 한 트랜잭션에 묶어, 매장이
-            ONBOARDING일 때만 ACTIVE로 올리고 그 외 상태는 건드리지 않아 재호출해도
-            결과가 같다.
-        outcome=CANCELED:
-            canceled_at 기록. **매장 상태 불변** — 취소는 온보딩 승격의 트리거가 아니다.
+        ⚠️ **시각은 여전히 DB 시계다 — 엔티티의 `now` 는 저장되지 않는다.**
+        clock 규약(`app/common/clock.py`) §6 판정 (c): `completed_at`/`canceled_at`/
+        `updated_at` 을 앱 시계로 옮기면 같은 행의 `created_at`(§6 (b)로 DB 시계에
+        묶여 있다 — 목록 정렬 키)과 한 행 안에서 두 시계가 갈린다. 그래서 어댑터는
+        **엔티티가 그 자리를 채웠는지 여부만** 읽고 값은 `func.now()` 로 찍는다.
+        원자 `schedule` 이 그 비대칭의 선례다(엔티티가 시각을 들고 오되 저장을 지시하지
+        않는다).
 
-        작업서가 없거나 이미 종료 상태여도 예외를 던지지 않는다 — outcome
-        (NOT_FOUND/ALREADY_CLOSED)으로 반환해 호출측이 그 값으로 판정한다.
-        (반환값의 `outcome` 필드는 이 인자와 다른 축이다: 인자는 "어디로 닫나",
-        반환은 "닫혔나".)
+        ⚠️ **통짜 UPDATE 다.** `.values()` 가 식별자를 뺀 저장 컬럼을 전부 적는다 —
+        빠진 컬럼은 지워지는 게 아니라 **갱신이 조용히 유실**된다. 그 집합은 산문이 아니라
+        `tests/unit/test_orm_conventions.py` 의
+        `test_whole_row_update_names_every_column_but_the_identifier` 가 스키마와 맞댄다.
+        구 `close` 는 전이 3컬럼만 찍는 부분 UPDATE 였다 — 통짜로 바꿔도 다른 경로의
+        쓰기를 되감지 않는 근거는 **같은 문장에서 `FOR UPDATE` 로 잡은 행**을 복원해
+        되쓴다는 것이다(잠근 뒤 커밋까지 그 행에 대한 다른 쓰기는 대기한다). 이 슬롯
+        밖에서 `work_orders` 를 갱신하는 자리를 뽑는 명령:
+        `grep -rHn "update(work_orders)" app --include=*.py`
 
-        ⚠️ 반환형이 조회 투영(`WorkOrderCloseResultView`)인 것은 **정본 포트의 명시적
-        예외 2건 중 하나**다(설계문서 미해결⑥). 상세를 커밋 후 조회로 밀면 "상태는
-        바뀌었는데 500" 경로가 되열리기 때문에, 같은 트랜잭션 안에서 읽어 돌려준다.
+        Args:
+            work_order_id: 대상 작업서. **매장 경계 인자가 없다** — 근거는 `find` 참조.
+            mutate: 잠긴 행에서 복원한 엔티티를 받아 제자리에서 바꾸는 콜백.
+        Returns:
+            갱신된 행으로 재구성한 작업서. 반환형은 `-> WorkOrder` 고정이다(`| None`
+            금지) — 대상 부재는 도메인 예외다.
+        Raises:
+            AppException(OpsErrorCode.WORK_ORDER_NOT_FOUND): 그 작업서가 없으면.
+                구 `close` 는 이 자리를 `outcome="NOT_FOUND"` 로 돌려줬고 호출자가
+                곧바로 같은 예외로 번역했다 — 그 왕복을 걷었다.
+            콜백이 올리는 예외는 그대로 전파된다(예: 이미 닫힌 작업서면
+                `WorkOrder.complete` 가 OpsErrorCode.WORK_ORDER_ALREADY_CLOSED).
+                그때 UPDATE 는 발행되지 않는다.
         """
         ...

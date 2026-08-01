@@ -556,6 +556,10 @@ def build_app_container(settings: Settings) -> AppContainer:
         create_work_order_usecase=CreateWorkOrderUsecase(work_order_repo, hub_repo, node_repo, store_queries),
         list_work_orders_usecase=ListWorkOrdersUsecase(work_order_queries),
         get_work_order_detail_usecase=GetWorkOrderDetailUsecase(work_order_queries),
-        complete_work_order_usecase=CompleteWorkOrderUsecase(work_order_repo),
-        cancel_work_order_usecase=CancelWorkOrderUsecase(work_order_repo),
+        # 완료는 매장을 승격시키므로 `store_repo` 와 `unit_of_work` 를 함께 받는다.
+        # 취소는 **일부러 안 받는다** — 취소가 매장을 올리는 회귀를 배선에서 막는다.
+        complete_work_order_usecase=CompleteWorkOrderUsecase(
+            work_order_repo, store_repo, work_order_queries, unit_of_work
+        ),
+        cancel_work_order_usecase=CancelWorkOrderUsecase(work_order_repo, work_order_queries, unit_of_work),
     )
