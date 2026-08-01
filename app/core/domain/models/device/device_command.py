@@ -164,11 +164,26 @@ class DeviceCommand(BaseModel):
         """
         return self.expires_at is not None and self.expires_at <= now
 
-    def mark_sent(self, *, now: datetime) -> None:
-        """장치로 내보냈음을 기록한다.
+    def mark_sent(self, *, now: datetime, mqtt_cmd_id: int) -> None:
+        """장치로 내보냈음을 기록한다 — **브로커가 매긴 번호를 함께 남긴다.**
+
+        `mqtt_cmd_id` 는 발행 시점에 브로커가 이 명령에 매긴 1~65535 순환 번호이고,
+        **ACK 가 돌아올 때 이 명령을 되찾는 열쇠**다(`payload->>'mqtt_cmd_id'` 로 찾는다).
+        전에는 저장소가 `jsonb_set(payload, '{mqtt_cmd_id}', …)` 으로 SQL 에서 얹었다 —
+        "나갈 때 브로커가 준 번호를 기록한다"는 도메인 사실이 SQL 한 줄에만 있었고,
+        그래서 정본 U 의 통짜 UPDATE 로는 표현할 수가 없었다.
+
+        ⚠️ **전용 필드가 아니라 `payload` 안의 키 하나다.** IR 명령 내용(무엇을 시킬까)과
+        전송 식별자(어떻게 되찾을까)가 같은 dict 에 섞여 있다는 뜻이다. 컬럼으로 빼면
+        ACK 조회가 JSON 을 안 뒤져도 되지만 마이그레이션이 붙는 별건이다 — 그때
+        옮길 값이 이미 엔티티 안에 있게 하려고 이 자리를 엔티티로 올렸다.
+
+        `payload` 를 제자리에서 고치지 않고 새 dict 로 갈아 끼운다 — 호출자가 넘긴 dict 를
+        공유하고 있을 수 있어서다(`DeviceCommand.issue` 가 받은 그 객체다).
 
         Args:
             now: 전송 시각. 저장 제약이 `SENT` 에 이 값을 요구한다.
+            mqtt_cmd_id: 브로커가 매긴 발행 번호.
         Raises:
             AppException: 대기 상태가 아니면
                 DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN. 이미 나갔거나 끝난 명령을
@@ -178,6 +193,7 @@ class DeviceCommand(BaseModel):
             raise AppException(DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN)
         self.status = CommandStatus.SENT
         self.sent_at = now
+        self.payload = {**self.payload, "mqtt_cmd_id": mqtt_cmd_id}
 
     def mark_acked(self, *, now: datetime) -> None:
         """장치가 수신을 확인했음을 기록한다. **성공 종착이다.**
@@ -252,6 +268,27 @@ class DeviceCommand(BaseModel):
             AppException: 언제나 DeviceErrorCode.COMMAND_WIRE_NOT_IMPLEMENTED.
         """
         raise AppException(DeviceErrorCode.COMMAND_WIRE_NOT_IMPLEMENTED)
+
+    def effective_status(self, now: datetime) -> CommandStatus:
+        """지금 화면에 보일 상태. **저장값이 아니라 판정이다.**
+
+        `EXPIRED` 는 `device_commands.status` 에 안 들어 있는 값이다 — 유효 시간이 지난
+        미종착 명령을 그때그때 만료로 **보여줄** 뿐, 행은 그대로 둔다(늦은 ACK 가 도착하면
+        `ACKED` 로 돌아갈 수 있어야 한다). 실제로 행을 옮기는 것은 `expire()` 다.
+
+        **이 판정을 SQL 로 다시 적지 마라.** 구 `list_command_logs` 가
+        `case(status in ('PENDING','SENT') and expires_at < now() → 'EXPIRED')` 로 같은
+        규칙을 SQL 에 두 벌째 적었고, 경계가 이미 갈려 있었다 — 여기는 `<=`(`is_expired`),
+        그쪽은 `<` 였다. 2026-07-30 에 레포 전체를 `<` → `<=` 로 옮겼는데 그 SQL 만 남았다.
+        `Hub`/`Node` 의 `ReportingDevice.effective_status` 와 같은 자리이고, 그쪽 규율도
+        같다 — **물어보되 담지 않는다**(조회가 엔티티에게 묻고 View 에 싣는다).
+
+        Args:
+            now: 판정 기준 시각.
+        """
+        if self.status in (CommandStatus.PENDING, CommandStatus.SENT) and self.is_expired(now):
+            return CommandStatus.EXPIRED
+        return self.status
 
     def expire(self, *, now: datetime) -> None:
         """유효 시간이 지나 포기한다. **되돌릴 수 없다.**

@@ -16,17 +16,18 @@ postgres_device_command_queries.py 소관이며 그쪽과는 파일 단위로 �
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Callable, Optional
 
 from sqlalchemy import Integer, Text, case, cast, exists, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import array
+from sqlalchemy.engine import RowMapping
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
+from uuid import UUID
+
 from uuid6 import uuid7
 
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
-from app.core.adapters.outbound.persistence.device_command_projections import (
-    _fetch_manual_control_target,
-)
 from app.core.adapters.outbound.persistence.orm.control import (
     DeviceCommandRow,
 )
@@ -35,10 +36,6 @@ from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.row_converters import _iso_or_none
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.models.device.device_command import DeviceCommand
-from app.core.ports.contracts.dashboard import (
-    CommandLogView,
-    ManualControlRecordsView,
-)
 from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
 
 
@@ -52,47 +49,48 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         # 수동 제어 명령 ACK 대기 TTL — INSERT 시 expires_at = now() + TTL 기록
         self.command_ack_ttl_seconds = command_ack_ttl_seconds
 
-    def update_device_command_ack(self, hub_id: str, cmd_id: int, success: bool) -> None:
-        status = "ACKED" if success else "FAILED"
-        error_message = None if success else "MQTT ACK reported failure"
+    def find_latest(self, *, hub_mac: str, mqtt_cmd_id: int) -> Optional[DeviceCommand]:
+        """(허브 MAC, 브로커 발행번호) → 살아 있는 명령 하나. 없으면 `None`.
+
+        `mqtt_cmd_id` 가 1~65535 순환이라 같은 짝의 옛 행이 남아 있다 — `.one_or_none()` 이
+        아니라 **최신순 첫 행**을 준다. 구 `update_device_command_ack` 은 그 유일성을
+        `status IN ('PENDING','SENT')` 로 만들었는데, 그건 도메인 규칙(끝난 명령은 못 바꾼다)
+        이라 이제 엔티티가 진다(포트 docstring).
+        """
         device_commands = DeviceCommandRow.__table__
         hubs = HubRow.__table__
-        # 원 SQL의 `acked_at = case when :status = 'ACKED' then now() else acked_at end`·
-        # `error_message = coalesce(:error_message, error_message)`는 :status/:error_message가
-        # 호출마다 고정된 파이썬 값(둘 다 위에서 이미 확정)이라, DB CASE/COALESCE 없이
-        # 여기서 분기해 SET 절 자체를 구성해도 결과가 같다 — status!='ACKED'면 acked_at을
-        # SET에서 아예 빼 원래 값을 보존하고(=CASE의 else 분기), error_message가 None이면
-        # 마찬가지로 빼서 기존 값을 보존한다(=COALESCE(NULL, 기존값)).
-        values: dict = {"status": status}
-        if status == "ACKED":
-            values["acked_at"] = func.now()
-            # 전송 시각이 비어 있으면 함께 채운다(격자 G-1). 아래 WHERE 가 `PENDING` 도
-            # 받으므로, 전송 마킹 전에 ACK 가 먼저 도착하면 `sent_at` 이 NULL 인 채 ACKED 가
-            # 되어 `ck_device_commands_sent_at` 위반 → 500 이었다. 확인이 왔다는 것 자체가
-            # 나갔다는 증거이므로 그 시각을 전송 시각으로 삼는다.
-            # 같은 규칙을 `DeviceCommand.mark_acked` 가 이미 진다 — 배선 전환으로 이 경로가
-            # 엔티티를 거치게 되면 여기 분기는 사라진다.
-            values["sent_at"] = func.coalesce(device_commands.c.sent_at, func.now())
-        if error_message is not None:
-            values["error_message"] = error_message
-        with write_tx(self.session_factory) as session:
-            session.execute(
-                update(device_commands)
-                .where(
-                    device_commands.c.hub_id
-                    == select(hubs.c.id).where(hubs.c.mac_address == hub_id).scalar_subquery(),
-                    device_commands.c.payload["mqtt_cmd_id"].astext == str(cmd_id),
-                    device_commands.c.status.in_(("PENDING", "SENT")),
+        with self.session_factory() as session:
+            row = (
+                session.execute(
+                    select(device_commands)
+                    .where(
+                        device_commands.c.hub_id
+                        == select(hubs.c.id).where(hubs.c.mac_address == hub_mac).scalar_subquery(),
+                        device_commands.c.payload["mqtt_cmd_id"].astext == str(mqtt_cmd_id),
+                    )
+                    .order_by(device_commands.c.created_at.desc())
+                    .limit(1)
                 )
-                .values(**values)
+                .mappings()
+                .first()
             )
+        if row is None:
+            return None
+        return self._command(row)
 
-    def list_command_logs(
+    def find_all(
         self,
+        *,
         store_id: str,
         limit: int = 50,
         cursor: str | None = None,
-    ) -> Optional[list[CommandLogView]]:
+    ) -> list[DeviceCommand]:
+        """매장의 명령을 최신순으로. **저장값 그대로** — 만료 표시 판정은 엔티티가 진다.
+
+        구 `list_command_logs` 는 여기서 `case(… expires_at < now() → 'EXPIRED')` 로
+        표시 상태를 만들어 View 에 담았다. 그 판정은 `DeviceCommand.effective_status` 것이고,
+        경계도 갈려 있었다(엔티티 `<=`, 이 SQL `<`). 이제 SQL 은 행만 뽑는다.
+        """
         stores = StoreRow.__table__
         device_commands = DeviceCommandRow.__table__
         aircons = AirconRow.__table__
@@ -106,39 +104,14 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
 
         with self.session_factory() as session:
             store_exists = session.execute(select(exists().where(stores.c.id == store_id))).scalar_one()
-
             if not store_exists:
-                # '매장 없음'을 반환값(None)에 실으면 호출자마다 디코딩 가드가 필요해지고,
-                # 소비처가 그 신호를 서로 다르게(에러/무시) 다뤄 계약이 흐려진다. 여기서 확정한다.
                 raise AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND)
-
-            # lazy EXPIRED 표시 — DB UPDATE 없음, 늦은 ACK 도착 시 ACKED로 자연 복귀
-            status_expr = case(
-                (
-                    device_commands.c.status.in_(("PENDING", "SENT"))
-                    & device_commands.c.expires_at.isnot(None)
-                    & (device_commands.c.expires_at < func.now()),
-                    "EXPIRED",
-                ),
-                else_=device_commands.c.status,
-            ).label("status")
 
             rows = (
                 session.execute(
-                    select(
-                        cast(device_commands.c.id, Text).label("id"),
-                        device_commands.c.command_type,
-                        device_commands.c.source,
-                        status_expr,
-                        cast(device_commands.c.aircon_id, Text).label("aircon_id"),
-                        cast(device_commands.c.node_id, Text).label("node_id"),
-                        cast(device_commands.c.hub_id, Text).label("hub_id"),
-                        device_commands.c.payload,
-                        device_commands.c.sent_at,
-                        device_commands.c.acked_at,
-                        device_commands.c.error_message.label("failure_reason"),
-                        device_commands.c.created_at,
-                    )
+                    # 매장 경계는 조인으로 진다 — `device_commands` 에 `store_id` 가 없다.
+                    # 명령은 에어컨 직접 · 노드를 거쳐 에어컨 · 허브 셋 중 하나로 매장에 닿는다.
+                    select(device_commands)
                     .select_from(
                         device_commands.outerjoin(
                             direct_aircon, direct_aircon.c.id == device_commands.c.aircon_id
@@ -161,127 +134,152 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
                 .all()
             )
 
-        return [
-            CommandLogView(
-                id=row["id"],
-                command_type=row["command_type"],
-                source=row["source"],
-                status=row["status"],
-                aircon_id=row["aircon_id"],
-                node_id=row["node_id"],
-                hub_id=row["hub_id"],
-                payload=row["payload"] or {},
-                sent_at=_iso_or_none(row["sent_at"]),
-                acked_at=_iso_or_none(row["acked_at"]),
-                failure_reason=row["failure_reason"],
-                created_at=_iso_or_none(row["created_at"]) or "",
-            )
-            for row in rows
-        ]
+        return [self._command(row) for row in rows]
 
-    def issue_manual_control(
-        self,
-        store_id: str,
-        command: DeviceCommand,
-    ) -> ManualControlRecordsView:
-        # 조회 구현(PostgresDeviceCommandQueries)을 부를 수 없어(파일 단위 독립성 계약)
-        # 같은 조회 본문을 공유 모듈에서 직접 부른다 — 세션만 여기서 연다.
-        with self.session_factory() as session:
-            target = _fetch_manual_control_target(session, store_id, str(command.aircon_id))
-        if target is None:
-            # usecase(ManualControlUsecase.execute)가 같은 조회로 이미 존재를 확인했으므로,
-            # 여기서 다시 None이면 그 확인과 이 트랜잭션 사이의 TOCTOU(대상이 방금
-            # 오프라인/삭제)다 — usecase가 던지는 것과 동일 코드로 맞춘다.
-            raise AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND)
+    def create(self, command: DeviceCommand) -> DeviceCommand:
+        """명령 한 행을 만든다 — **엔티티가 정한 값을 그대로 넣는다.**
 
+        구 이름은 `issue_manual_control(store_id, command)` 였고 네 가지가 겹쳐 있었다:
+          · `manual_control` 은 **인바운드 채널 이름**이다(대시보드 수동 제어). 포트가
+            그것을 알면 같은 저장소를 다른 경로가 부르는 순간 이름이 거짓이 된다.
+          · `store_id` 를 받는데 `device_commands` 에 그 컬럼이 없다 — 저장에 안 쓰이고
+            오직 재조회 인자였다.
+          · 엔티티가 들고 온 `node_id`·`hub_id` 를 **버리고** 재조회 값으로 덮었다.
+            엔티티를 받으면서 그 필드를 안 믿는 모양이다(`announce` 가 경고하는 그 함정의
+            반대편).
+          · 그 재조회가 **다른 세션**이라 원자가 아니었다. 구 주석이 그 사실을 적어 뒀다 —
+            "재조회는 위의 다른 세션이라 이 트랜잭션과 원자적이지 않다". 창을 좁혔을 뿐
+            TOCTOU 를 닫지 못했고, 실제로 잘못된 쓰기를 막는 것은 FK 제약이다.
+            비용만 내고 보장은 안 주는 코드라 걷었다.
+
+        대상이 없거나 방금 사라졌으면 FK 위반이 나고 그것을 도메인 예외로 번역한다 —
+        호출자(`ManualControlUsecase`)는 그 앞에서 이미 같은 코드로 존재를 확인한다.
+
+        ⚠️ `expires_at` 은 **DB 시계 기준 TTL** 이라 엔티티 값을 안 쓴다(clock 규약 §6).
+        `created_at` 도 `server_default now()` 를 받는다. 그 둘이 이 슬롯이 일부러 안 넣는
+        컬럼이고, 등록부(`_CANON_CRUD_ADAPTERS` 의 여섯째 칸)가 그 선언을 스키마에 맞댄다.
+        """
         device_commands = DeviceCommandRow.__table__
-        # control_request_id는 저장하지 않고 발급만 한다 — 응답 계약(dashboard_response의
-        # control_request_id)을 유지하되, 뒷받침하던 dashboard_ac_control_requests 테이블은
-        # 20260727_0002에서 걷었다. 그 테이블을 읽는 엔드포인트가 애초에 0개라 이 id로
-        # 조회할 수 있는 것이 처음부터 없었다 — 즉 저장을 멈춰도 관측 가능한 차이가 없다.
-        # 필드 자체를 응답에서 빼는 건 FE 동시 수정이 필요한 별건이다.
-        control_request_id = uuid7()
-        with write_tx(self.session_factory) as session:
-            session.execute(
-                insert(device_commands).values(
-                    # `id`·`command_type`·`source`·`status` 는 엔티티가 들고 온다
-                    # (`DeviceCommand.issue` — uuid7 발급 + 저장 제약 셋의 사전 검증).
-                    # 전에는 여기서 uuid7 을 만들고 세 어휘를 리터럴로 박았다.
-                    id=command.id,
-                    aircon_id=command.aircon_id,
-                    # ⚠️ 라우팅 두 컬럼은 **엔티티 값이 아니라 위에서 재조회한 대상**이다.
-                    # 재조회는 usecase 의 앞선 확인과 이 INSERT 사이의 TOCTOU 를 잡으려고
-                    # 있는데(없으면 FK 위반 500), 엔티티가 들고 온 값(usecase 가 그 앞선
-                    # 조회에서 세운 것)을 쓰면 그 가드가 무력해진다 — 노드가 방금 지워졌으면
-                    # 낡은 id 로 INSERT 해 FK 500 이 난다. 짧아졌을 뿐 창은 남아 있다:
-                    # 재조회는 위의 **다른 세션**이라 이 트랜잭션과 원자적이지 않다.
-                    node_id=target.ir_node_id,
-                    hub_id=target.hub_id,
-                    member_id=command.member_id,
-                    command_type=command.command_type,
-                    payload=command.payload,
-                    source=command.source,
-                    status=command.status,
-                    # make_interval(secs => N)과 동일 — 7-인자 전부를 명시해 named
-                    # notation(secs =>)을 위치인자 호출로 재현한다(둘 다 초 단위 interval).
-                    #
-                    # ⚠️ 이 `now()` 는 **DB 시계**다. **엔티티가 `expires_at` 을 들고 와도
-                    # 그 값을 쓰지 않는다** — 그래서 `issue(ttl=…)` 를 주지 않는 것이
-                    # 호출부(ManualControlUsecase)의 계약이고, TTL 설정
-                    # (`command_ack_ttl_seconds`)의 소유자도 아직 이 어댑터다.
-                    # 앱 시계로 옮기지 않는다(clock 규약 §4 의 (a)·(c)):
-                    #   (a) 만료 표시가 조회 시점에 `expires_at < now()`(DB 시계)로
-                    #       판정된다 — 발행을 앱 시계로 찍으면 skew 만큼 TTL 이 늘거나
-                    #       준다.
-                    #   (c) 같은 행의 `created_at` 은 `server_default now()`(DB 시계)라,
-                    #       expires_at 만 옮기면 한 행 안에서 두 시계가 갈린다.
-                    #       `tests/integration/test_dashboard_command_expiry_db.py` 가
-                    #       |expires_at - (created_at + TTL)| < 2s 로 그 관계를 재고
-                    #       있어, 옮기는 순간 그 테스트가 앱-DB 시계 편차 측정기로 변한다.
-                    # 규약 정본: app/common/clock.py
-                    expires_at=func.now()
-                    + func.make_interval(0, 0, 0, 0, 0, 0, self.command_ack_ttl_seconds),
+        try:
+            with write_tx(self.session_factory) as session:
+                inserted = session.execute(
+                    insert(device_commands)
+                    .values(
+                        # `id`·`command_type`·`source`·`status` 는 엔티티가 들고 온다
+                        # (`DeviceCommand.issue` — uuid7 발급 + 저장 제약 셋의 사전 검증).
+                        id=command.id,
+                        aircon_id=command.aircon_id,
+                        node_id=command.node_id,
+                        hub_id=command.hub_id,
+                        member_id=command.member_id,
+                        command_type=command.command_type,
+                        payload=command.payload,
+                        source=command.source,
+                        status=command.status,
+                        # 갓 발행된 명령엔 없는 값들이지만 **명시한다** — 통짜 생성이라
+                        # 빠진 컬럼은 "DB 가 정한다"는 뜻이 되고, 이 셋은 그렇지 않다.
+                        sent_at=command.sent_at,
+                        acked_at=command.acked_at,
+                        error_message=command.error_message,
+                        # ⚠️ **DB 시계다.** 만료 표시가 조회 시점에 `expires_at` 으로
+                        # 판정되는데 그 비교 상대가 DB 시계라, 발행을 앱 시계로 찍으면
+                        # skew 만큼 TTL 이 늘거나 준다. 같은 행의 `created_at` 도
+                        # `server_default now()` 라 한 행 안에서 두 시계가 갈린다.
+                        # `tests/integration/test_dashboard_command_expiry_db.py` 가
+                        # |expires_at - (created_at + TTL)| < 2s 로 그 관계를 잰다.
+                        expires_at=func.now()
+                        + func.make_interval(0, 0, 0, 0, 0, 0, self.command_ack_ttl_seconds),
+                    )
+                    .returning(*device_commands.c)
                 )
-            )
+                row = inserted.mappings().first()
+                assert row is not None, "방금 넣은 명령 행을 같은 트랜잭션에서 못 읽었다"
+        except IntegrityError as exc:
+            # 타겟(에어컨/노드/허브)이 방금 사라졌다 — 구 판은 INSERT 앞에 재조회를 두어
+            # 이 자리를 좁혔는데, 그 조회가 다른 세션이라 창이 남아 있었다. 이제 DB 가
+            # 막고 여기서 번역만 한다.
+            raise AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND) from exc
 
-        return ManualControlRecordsView(
-            control_request_id=str(control_request_id),
-            command_id=str(command.id),
-        )
+        # 저장된 행으로 재구성한다 — DB 가 정한 값(`expires_at`·`created_at`)이 실려 온다.
+        return self._command(row)
 
-    def mark_failed(
-        self,
-        command_id: str,
-        error_message: str,
-    ) -> None:
+    @staticmethod
+    def _command(row: RowMapping) -> DeviceCommand:
+        """행 → 엔티티. **저장값 그대로, 엄격하게.**
+
+        관용(깨진 `payload` JSONB → 빈 dict 강하)을 여기 두면 안 된다. U 가 통짜 UPDATE 라
+        그 빈 값이 되쓰여 **명령 본문이 영구 소실**된다. 파싱 실패는 그대로 올린다.
+
+        `decision_id` 는 `device_commands` 에 **컬럼이 없다** — 엔티티에만 있는 필드라
+        복원할 값이 없고, 아래 통짜 UPDATE 의 `.values()` 에도 안 들어간다.
+        """
+        return DeviceCommand.model_validate(dict(row))
+
+    def update(self, command_id: UUID, mutate: Callable[[DeviceCommand], None]) -> DeviceCommand:
+        """비관적 락 5단계. 무엇이 옳은지는 엔티티가 판정한다.
+
+        구 `mark_failed` 는 `WHERE id` 하나로 `.values(status="FAILED", …)` 를 발행해
+        **엔티티가 지는 종착 방어를 아예 안 걸었다** — 이미 `ACKED` 인 명령도 `FAILED` 로
+        되돌렸고 DB 도 안 막았다(`ck_device_commands_acked_at` 은 `status != 'ACKED'` 면
+        무조건 통과라 `acked_at` 이 남은 `FAILED` 행이 조용히 생겼다). 이제 그 판정은
+        `DeviceCommand.fail`/`mark_sent`/`mark_acked` 가 진다.
+        """
         device_commands = DeviceCommandRow.__table__
         with write_tx(self.session_factory) as session:
-            session.execute(
-                update(device_commands)
-                .where(device_commands.c.id == command_id)
-                .values(status="FAILED", error_message=error_message)
-            )
-
-    def mark_sent(
-        self,
-        command_id: str,
-        mqtt_cmd_id: int,
-    ) -> None:
-        device_commands = DeviceCommandRow.__table__
-        with write_tx(self.session_factory) as session:
-            session.execute(
-                update(device_commands)
-                .where(device_commands.c.id == command_id)
-                .values(
-                    status="SENT",
-                    sent_at=func.now(),
-                    # jsonb_set(payload, '{mqtt_cmd_id}', to_jsonb(cast(:mqtt_cmd_id as integer)), true)와
-                    # 동일 — ARRAY['mqtt_cmd_id']는 '{mqtt_cmd_id}'::text[] 리터럴과 값이 같다(경로 배열).
-                    payload=func.jsonb_set(
-                        device_commands.c.payload,
-                        array(["mqtt_cmd_id"]),
-                        func.to_jsonb(cast(mqtt_cmd_id, Integer)),
-                        True,
-                    ),
+            # (1) 대상 행을 잠근다. 매장 경계 arm 은 없다 — `device_commands` 는 매장에
+            #     매달린 테이블이 아니고(`store_id` 컬럼이 없다) 경계는 발행 시점에
+            #     `issue_manual_control` 이 이미 쳤다.
+            locked = (
+                session.execute(
+                    select(device_commands).where(device_commands.c.id == command_id).with_for_update()
                 )
+                .mappings()
+                .one_or_none()
             )
+            if locked is None:
+                raise AppException(DeviceErrorCode.COMMAND_NOT_FOUND)
+
+            # (2) 잠근 행 → 엔티티 복원. 저장값 그대로.
+            entity = self._command(locked)
+
+            # (3) 호출자가 준 콜백. 갈 수 없는 전이면 여기서 예외가 나고 아래 UPDATE 는
+            #     발행되지 않는다 — `write_tx` 가 커밋 없이 끝나 롤백된다.
+            mutate(entity)
+
+            # (4) 저장 시점 불변식 없음 — 이 엔티티의 규칙은 전부 한 행으로 판정된다.
+
+            # (5) 통짜 UPDATE + RETURNING. `device_commands` 14컬럼 중 식별자를 뺀 13개를
+            #     전부 적는다. 여기서 빠진 컬럼은 지워지는 게 아니라 **갱신이 조용히 유실**된다.
+            #     시각 셋(`sent_at`·`acked_at`·`created_at`)은 잠근 행에서 복원한 값을 그대로
+            #     되쓴다 — 값이 안 바뀌므로 DB 시계/앱 시계 판정이 달라지지 않는다.
+            row = (
+                session.execute(
+                    update(device_commands)
+                    .where(device_commands.c.id == command_id)
+                    .values(
+                        aircon_id=entity.aircon_id,
+                        node_id=entity.node_id,
+                        hub_id=entity.hub_id,
+                        member_id=entity.member_id,
+                        command_type=entity.command_type.value,
+                        payload=entity.payload,
+                        source=entity.source.value,
+                        status=entity.status.value,
+                        sent_at=entity.sent_at,
+                        acked_at=entity.acked_at,
+                        expires_at=entity.expires_at,
+                        error_message=entity.error_message,
+                        created_at=entity.created_at,
+                    )
+                    .returning(*device_commands.c)
+                )
+                .mappings()
+                .first()
+            )
+            # (5-1) 오늘은 도달 불가다 — (1)의 락 술어와 (5)의 UPDATE 술어가 같은 `id` 라
+            #     잠긴 행은 반드시 갱신된다. 그래도 막는 이유는 두 술어 중 한쪽만 손대는
+            #     변경이 실제로 일어나기 때문이다.
+            if row is None:
+                raise AppException(DeviceErrorCode.COMMAND_NOT_FOUND)
+        # (6) 갱신된 행으로 재구성해 반환. 저장값 그대로다.
+        return self._command(row)

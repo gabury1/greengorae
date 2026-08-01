@@ -13,7 +13,12 @@ runtime.command_logs의 pending 부분 UNIQUE (hub_id, cmd_id)와 충돌한다
 from datetime import datetime, timezone
 
 import pytest
+from uuid6 import uuid7
 
+from app.core.domain.models.device.device_command import DeviceCommand
+from app.core.domain.models.device.enums.command_source import CommandSource
+from app.core.domain.models.device.enums.command_status import CommandStatus
+from app.core.domain.models.device.enums.command_type import CommandType
 from app.core.domain.services.device.command_service import CommandService
 from app.core.ports.contracts.command import Command
 
@@ -27,6 +32,8 @@ class FakeRepo:
         self.saved = []
         self.settled = []
         self.device_acks = []
+        # (hub_mac, mqtt_cmd_id) → DeviceCommand
+        self.commands: dict = {}
 
     def get_max_cmd_id(self) -> int:
         return self.max_cmd_id
@@ -40,9 +47,31 @@ class FakeRepo:
         self.settled.append({"hub_id": hub_id, "cmd_id": cmd_id, "outcome": outcome, "now": now})
         return 1
 
-    # device_commands 쪽은 이 판의 범위 밖이라 bool 계약 그대로다.
-    def update_device_command_ack(self, hub_id, cmd_id, success):
-        self.device_acks.append((hub_id, cmd_id, success))
+    # device_commands 쪽은 정본 R(`find_latest`) + U(`update`) 를 탄다.
+    # ⚠️ **대역이 엔티티에 콜백을 실제로 먹인다.** 인자만 담아 두면 어댑터가 종착 방어를
+    #    안 걸어도 테스트가 초록이 된다 — 오늘 `mark_failed` 대역이 실제로 그랬다.
+    def find_latest(self, *, hub_mac, mqtt_cmd_id):
+        return self.commands.get((hub_mac, mqtt_cmd_id))
+
+    def update(self, command_id, mutate):
+        command = next(c for c in self.commands.values() if c.id == command_id)
+        mutate(command)
+        self.device_acks.append((command.id, command.status))
+        return command
+
+
+def _pending_command(*, hub_mac: str = _HUB_MAC, mqtt_cmd_id: int = 42) -> DeviceCommand:
+    """`mark_sent` 까지 끝난 명령 하나 — ACK 를 기다리는 상태."""
+    command = DeviceCommand.issue(
+        command_type=CommandType.IR_SEND,
+        payload={"power": True},
+        source=CommandSource.MANUAL,
+        now=datetime(2026, 8, 1, tzinfo=timezone.utc),
+        aircon_id=uuid7(),
+        member_id=uuid7(),
+    )
+    command.mark_sent(now=datetime(2026, 8, 1, tzinfo=timezone.utc), mqtt_cmd_id=mqtt_cmd_id)
+    return command
 
 
 class FakePublisher:
@@ -137,6 +166,8 @@ def test_process_ack_translates_the_bool_into_the_settle_vocabulary(success, out
     "둘 다 옮겼다"로 읽히면 안 된다.
     """
     repo = FakeRepo()
+    command = _pending_command()
+    repo.commands[(_HUB_MAC, 42)] = command
     service = CommandService(
         repo=repo, telemetry_repo=repo, publisher=FakePublisher(), hub_service=FakeHubService()
     )
@@ -144,7 +175,50 @@ def test_process_ack_translates_the_bool_into_the_settle_vocabulary(success, out
     service.process_ack(_HUB_MAC, 42, success)
 
     assert [(s["hub_id"], s["cmd_id"], s["outcome"]) for s in repo.settled] == [(_HUB_MAC, 42, outcome)]
-    assert repo.device_acks == [(_HUB_MAC, 42, success)]
+    # bool 이 두 엔티티 행위로 갈렸다 — SQL SET 절이 아니라 `mark_acked`/`fail` 이 정한다.
+    assert repo.device_acks == [(command.id, CommandStatus.ACKED if success else CommandStatus.FAILED)]
+
+
+def test_an_ack_for_a_command_that_already_settled_is_refused_and_logged(caplog):
+    """중복 배달·재전송으로 끝난 명령에 ACK 가 또 오면 **되돌리지 않는다.**
+
+    구 `update_device_command_ack` 은 그 판정을 `WHERE status IN ('PENDING','SENT')` 로
+    했다 — 도메인 규칙(끝난 명령은 다시 못 바꾼다)이 SQL 술어에 있었고, 걸러진 경우
+    **조용한 0행**이라 아무도 몰랐다. 이제 `DeviceCommand.mark_acked` 가 거절하고,
+    거절됐다는 사실이 로그로 남는다.
+    """
+    import logging
+
+    repo = FakeRepo()
+    command = _pending_command(mqtt_cmd_id=9)
+    command.fail("먼저 실패로 끝났다", now=datetime(2026, 8, 1, tzinfo=timezone.utc))
+    repo.commands[(_HUB_MAC, 9)] = command
+    service = CommandService(
+        repo=repo, telemetry_repo=repo, publisher=FakePublisher(), hub_service=FakeHubService()
+    )
+
+    with caplog.at_level(logging.WARNING):
+        service.process_ack(_HUB_MAC, 9, True)
+
+    # 종착이 안 풀렸다.
+    assert command.status is CommandStatus.FAILED
+    assert command.acked_at is None
+    # 조용히 넘어가지 않는다 — 구 슬롯의 0행 무음이 여기서 보이게 됐다.
+    assert any("already settled" in record.message for record in caplog.records)
+
+
+def test_an_ack_for_an_unknown_command_is_logged_and_does_not_raise():
+    """MQTT 콜백이라 올려도 받을 곳이 없다 — 구 슬롯의 0행 무음과 같은 결말이되, 로그가 남는다."""
+    import logging
+
+    repo = FakeRepo()
+    service = CommandService(
+        repo=repo, telemetry_repo=repo, publisher=FakePublisher(), hub_service=FakeHubService()
+    )
+
+    service.process_ack(_HUB_MAC, 404, True)
+
+    assert repo.device_acks == []
 
 
 def test_process_ack_supplies_the_ack_time_from_the_app_clock():
@@ -156,6 +230,8 @@ def test_process_ack_supplies_the_ack_time_from_the_app_clock():
     실 DB 쪽(`test_seam_repositories_db` 의 command_logs 그물)이 잰다.
     """
     repo = FakeRepo()
+    command = _pending_command(mqtt_cmd_id=7)
+    repo.commands[(_HUB_MAC, 7)] = command
     service = CommandService(
         repo=repo, telemetry_repo=repo, publisher=FakePublisher(), hub_service=FakeHubService()
     )
@@ -167,3 +243,5 @@ def test_process_ack_supplies_the_ack_time_from_the_app_clock():
     now = repo.settled[0]["now"]
     assert now.tzinfo is not None, "naive datetime 을 내리면 저장 시각이 서버 로컬시간 가정에 흔들린다"
     assert before <= now <= after
+    # 같은 값이 엔티티에도 실렸다 — `acked_at` 은 이제 `mark_acked` 가 정한다.
+    assert command.acked_at == now

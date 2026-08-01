@@ -17,6 +17,11 @@ from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
+from app.core.domain.models.device.device_command import DeviceCommand
+from app.core.domain.models.device.enums.command_source import CommandSource
+from app.core.domain.models.device.enums.command_status import CommandStatus
+from app.core.domain.models.device.enums.command_type import CommandType
+
 from app.common.dependencies import (
     get_aircon_detail_usecase,
     get_archive_dashboard_membership_usecase,
@@ -573,20 +578,25 @@ def test_wire_dashboard_commands_logs(wire_app, client):
     stub(
         wire_app,
         get_dashboard_commands_logs_usecase,
+        # 저장소가 View 가 아니라 **엔티티**를 주고, 라우터가 wire 로 옮긴다.
+        # ⚠️ 구 스텁은 `source="DASHBOARD"` 를 썼는데 그런 어휘가 없다 —
+        #    `CommandSource` 는 AUTO·MANUAL·SYSTEM 셋이고 저장 제약
+        #    `ck_device_commands_source` 도 같다. 즉 **운영이 만들 수 없는 값**이 스냅샷에
+        #    박혀 있었다. 엔티티를 태우니 그 자리가 타입으로 막힌다.
         [
-            CommandLogView(
-                id="019700aa-0000-7000-8000-0000000000b1",
-                command_type="IR_SEND",
-                source="DASHBOARD",
-                status="ACKED",
-                aircon_id=AIRCON_ID,
-                node_id=IR_NODE_ID,
-                hub_id=HUB_ID,
+            DeviceCommand(
+                id=UUID("019700aa-0000-7000-8000-0000000000b1"),
+                aircon_id=UUID(AIRCON_ID),
+                node_id=UUID(IR_NODE_ID),
+                hub_id=UUID(HUB_ID),
+                member_id=UUID(MEMBER_ID),
+                command_type=CommandType.IR_SEND,
                 payload={"power": True, "temp": 24, "mode": 1},
-                sent_at=DT_ISO,
-                acked_at=DT_ISO,
-                failure_reason=None,
-                created_at=DT_ISO,
+                source=CommandSource.MANUAL,
+                status=CommandStatus.ACKED,
+                sent_at=DT,
+                acked_at=DT,
+                created_at=DT,
             )
         ],
     )

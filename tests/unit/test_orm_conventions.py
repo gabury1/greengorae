@@ -39,6 +39,7 @@ from app.core.adapters.outbound.persistence.orm.member import MemberRow, Members
 from app.core.adapters.outbound.persistence.orm.work_order import WorkOrderRow
 from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
 from app.core.domain.models.feedback.comfort_feedback import ComfortFeedback
@@ -495,6 +496,25 @@ _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str
         frozenset(),
         frozenset(),
         frozenset(),
+    ),
+    # 2026-08-01: 구 `mark_failed`·`mark_sent` 를 정본 U 가 받았다. 그 둘은 `WHERE id` 하나로
+    # 상태를 덮어써 엔티티가 지는 종착 방어를 안 걸었고, 통짜 UPDATE 가 아니라 컬럼 드리프트도
+    # 아무도 안 쟀다. C 는 안 연다 — 생성 경로가 원자 `issue_manual_control` 뿐이고 그
+    # `.values()` 는 `_ENTITY_INSERT_SLOTS` 가 잰다. 여섯째 칸이 빈 이유가 그것이다.
+    # 다섯째 칸 `decision_id` — **엔티티에만 있고 `device_commands` 에 컬럼이 없다.**
+    # 자동 제어가 만든 명령을 판단 이력에 잇는 필드인데 저장되지 않는다(오늘 그 경로가
+    # 이 슬롯을 안 탄다). 선언 안 하면 컬럼↔필드 1:1 이 영영 안 맞아 이 저장소가 등록부
+    # 밖으로 도망간다.
+    (
+        "postgres_device_command_repository",
+        DeviceCommandRow.__table__,
+        DeviceCommand,
+        frozenset({"create", "update"}),
+        frozenset({"decision_id"}),
+        # `created_at` 만 DB 가 정한다(`server_default now()`). `expires_at` 은 어댑터가
+        # `now() + TTL` 로 **명시**하므로 여기 없다 — 값을 안 넣는 것과 DB 시계로 넣는
+        # 것은 다르고, 이 칸이 재는 것은 앞엣것이다.
+        frozenset({"created_at"}),
     ),
     (
         "postgres_feedback_repository",
@@ -1234,7 +1254,18 @@ _SCOPE_PARAM = "store_id"
 # 0이다(`ports/repositories/aircon_repository.py` docstring). 이 수가 늘면 새 슬롯이
 # 열린 것이고, **그때 위 ①②③ 을 확인했다는 서명이 이 수를 올리는 행위다.**
 # 상수가 없으면 스캐너가 깨져 아무것도 못 찾게 된 날에도 위반 0으로 초록이 나온다.
-_EXPECTED_FIND_ALL_DEFS = 4
+# 2026-08-02: `DeviceCommandRepository.list_command_logs` 가 `find_all` 로 접히면서
+# 포트·어댑터 두 정의가 늘었다. 그 슬롯의 `store_id` 는 한 컬럼 술어가 아니라 **조인 경계**다
+# — `device_commands` 에 `store_id` 컬럼이 없어 에어컨·(노드→에어컨)·허브 셋 중 하나로 닿는다.
+# 페이지네이션 인자 — **필터가 아니다.** 아래 ③ 규약(선택 필터 기본값은 `UNSET`)에서 뺀다.
+# `UNSET` 이 뜻하는 것은 "술어를 안 건다"인데 `limit` 은 애초에 술어가 아니라 `LIMIT` 절이고,
+# 생략하면 술어가 없어지는 게 아니라 **행 수 상한이 없어진다** — 뜻이 정반대다.
+# ⚠️ 좁게 유지하라. 여기 이름을 더하는 것은 그 인자가 WHERE 에 안 들어간다는 주장이고,
+#    틀리면 "생략 = 전체 반환"이 조용히 열린다. 지금 점유자는 `DeviceCommandRepository.find_all`
+#    하나이고, 그중 `cursor` 는 본문이 아직 안 쓴다(포트 docstring 에 적혀 있다).
+_PAGINATION_PARAMS = frozenset({"limit", "cursor"})
+
+_EXPECTED_FIND_ALL_DEFS = 6
 
 
 def _find_all_def_violations(paths: list[Path]) -> tuple[list[str], int]:
@@ -1283,7 +1314,7 @@ def _find_all_def_violations(paths: list[Path]) -> tuple[list[str], int]:
 
             # ③ 선택 필터의 기본값은 UNSET 하나뿐이다.
             for name, default in defaults.items():
-                if name == _SCOPE_PARAM:
+                if name == _SCOPE_PARAM or name in _PAGINATION_PARAMS:
                     continue
                 if default is None:
                     violations.append(
@@ -1345,19 +1376,13 @@ def test_find_all_slot_inventory_is_registered() -> None:
 # `create` 와 달리 빼는 컬럼이 있다. 그래서 등록부가 "무엇을 왜 뺐는지"를 이름으로 적게
 # 한다 — 빼는 이유가 사라지면(예: 그 컬럼을 앱 시계로 옮기면) 이 목록이 먼저 어긋난다.
 
-_ENTITY_INSERT_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
-    (
-        "postgres_device_command_repository",
-        "issue_manual_control",
-        DeviceCommandRow.__table__,
-        # `created_at` — DB 시계 유지(위와 같은 커서에 섞인다).
-        # `sent_at`·`acked_at`·`error_message` — 갓 태어난 PENDING 명령엔 없는 값이다.
-        #   저장 제약(`ck_device_commands_sent_at`·`…_acked_at`)이 요구하지도 않는다.
-        #   엔티티의 전이 메서드(`mark_sent`/`mark_acked`/`fail`)가 채우는 자리라,
-        #   여기서 INSERT 에 넣으면 "발행과 동시에 나갔다"는 거짓 이력이 된다.
-        frozenset({"created_at", "sent_at", "acked_at", "error_message"}),
-    ),
-]
+# 2026-08-02: **비었다.** 마지막 점유자 `issue_manual_control` 이 `create` 로 접히면서
+# `_CANON_CRUD_ADAPTERS` 의 C 칸이 그 자리를 받았다(이름 규약 create/update 에 걸리므로
+# 그쪽 대조가 먼저 잡는다). 등록부를 지우지 않고 남기는 이유는, 이름 규약 밖에서 엔티티를
+# 받아 INSERT 하는 슬롯이 다시 생길 때 갈 곳이 있어야 해서다.
+# ⚠️ **비어 있으면 아래 parametrize 가 0건이라 이 파일이 그만큼 덜 잰다.** "위반 0" 이
+#    아니라 "볼 게 없다" 다 — 그 둘을 헷갈리지 마라.
+_ENTITY_INSERT_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = []
 
 _ENTITY_INSERT_IDS = [f"{module}.{method}" for module, method, _table, _omitted in _ENTITY_INSERT_SLOTS]
 

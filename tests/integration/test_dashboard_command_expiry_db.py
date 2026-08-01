@@ -15,6 +15,8 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import pytest
+
+from app.common.error import AppException, DeviceErrorCode
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
@@ -159,8 +161,15 @@ def _insert_command(
     return command_id
 
 
-def _status_by_id(logs, command_id: UUID) -> str:
-    return next(log.status for log in logs if log.id == str(command_id))
+def _status_by_id(logs, command_id: UUID, *, now: datetime | None = None) -> str:
+    """표시 상태 — **엔티티에게 묻는다.**
+
+    전에는 저장소가 `case(… expires_at < now() → 'EXPIRED')` 로 SQL 에서 판정해 View 에
+    담았다. 지금 `find_all` 은 저장값만 주고, 만료 표시는 `effective_status(now)` 가 진다
+    (`Hub`/`Node` 와 같은 모양). 그래서 이 헬퍼가 그 판정을 부른다.
+    """
+    at = now or datetime.now(timezone.utc)
+    return next(log.effective_status(at).value for log in logs if log.id == command_id)
 
 
 def _issue_manual_command(*, now: datetime | None = None, ttl: timedelta | None = None) -> DeviceCommand:
@@ -187,15 +196,18 @@ def test_manual_control_insert_records_expires_at_as_created_at_plus_ttl(engine)
     repo = PostgresDeviceCommandRepository(sessionmaker(engine), command_ack_ttl_seconds=ACK_TTL_SECONDS)
 
     command = _issue_manual_command()
-    records = repo.issue_manual_control(str(STORE_ID), command)
+    stored = repo.create(command)
 
-    assert records.command_id == str(command.id)  # 식별자는 엔티티가 들고 온다
+    assert stored.id == command.id  # 식별자는 엔티티가 들고 온다
+    # 저장된 행으로 재구성한다 — DB 가 정하는 값이 실려 온다(정본 C 규칙).
+    assert stored.expires_at is not None
+    assert stored.created_at is not None
 
     with engine.connect() as conn:
         row = (
             conn.execute(
                 text("select created_at, expires_at from device_commands where id = :id"),
-                {"id": records.command_id},
+                {"id": str(stored.id)},
             )
             .mappings()
             .one()
@@ -220,7 +232,7 @@ def test_manual_control_insert_stores_the_entity_and_ignores_its_clock(engine):
 
     stale = datetime(2020, 1, 1, tzinfo=timezone.utc)  # 앱 시계라고 우기는 값
     command = _issue_manual_command(now=stale, ttl=timedelta(days=3650))
-    repo.issue_manual_control(str(STORE_ID), command)
+    repo.create(command)
 
     with engine.connect() as conn:
         row = (
@@ -252,35 +264,32 @@ def test_manual_control_insert_stores_the_entity_and_ignores_its_clock(engine):
     assert abs((row["expires_at"] - row["created_at"]).total_seconds() - ACK_TTL_SECONDS) < 2
 
 
-def test_manual_control_insert_routes_by_the_refetched_target_not_the_entity(engine):
-    """라우팅 두 컬럼(`node_id`·`hub_id`)은 **INSERT 직전 재조회한 대상**이 정본이다.
+def test_a_stale_target_is_refused_instead_of_being_silently_rerouted(engine):
+    """엔티티가 낡은 `node_id`·`hub_id` 를 들고 오면 **거절한다.**
 
-    엔티티가 들고 온 값은 usecase 가 앞선 조회에서 세운 것이라, 그 사이 노드가 지워지면
-    낡는다. 여기서는 그 상황을 존재하지 않는 노드 id 로 흉내낸다 — 저장소가 엔티티 값을
-    쓰면 FK 위반(500)이 나고, 재조회 값을 쓰면 통과한다. `node_id=command.node_id` 로
-    바꾸는 순간 이 테스트가 빨개진다.
+    구 `issue_manual_control` 은 INSERT 직전에 대상을 **재조회해 그 값으로 덮어썼다.**
+    그러면 usecase 가 준 엔티티 값이 조용히 버려진다 — 엔티티를 받으면서 그 필드를 안
+    믿는 모양이고, `announce` 가 "엔티티 필드를 더 넣지 마라"로 경고하는 자리의 반대편이다.
+    게다가 그 재조회는 INSERT 와 **다른 세션**이라 TOCTOU 를 닫지도 못했다(구 주석이 그
+    사실을 적어 뒀다). 창을 좁혔을 뿐 잘못된 쓰기를 실제로 막은 것은 FK 제약이다.
 
-    ⚠️ 이 재조회는 INSERT 와 **다른 세션**이라 창을 좁혔을 뿐 닫지 않았다 — 재조회와
-    INSERT 사이에 노드가 지워지면 여전히 FK 500 이다.
+    지금은 엔티티 값을 그대로 넣고, 대상이 없으면 FK 가 걸려 도메인 예외가 된다.
+    **조용한 재라우팅이 시끄러운 거절로 바뀌었다.**
     """
     repo = PostgresDeviceCommandRepository(sessionmaker(engine), command_ack_ttl_seconds=ACK_TTL_SECONDS)
 
     command = _issue_manual_command()
     stale = command.model_copy(update={"node_id": uuid4(), "hub_id": uuid4()})
 
-    repo.issue_manual_control(str(STORE_ID), stale)
+    with pytest.raises(AppException) as exc:
+        repo.create(stale)
+    assert exc.value.error_code is DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND
 
     with engine.connect() as conn:
-        row = (
-            conn.execute(
-                text("select node_id, hub_id from device_commands where id = :id"),
-                {"id": str(stale.id)},
-            )
-            .mappings()
-            .one()
-        )
-    assert row["node_id"] == IR_NODE_ID
-    assert row["hub_id"] == HUB_ID
+        stored = conn.execute(
+            text("select count(*) from device_commands where id = :id"), {"id": str(stale.id)}
+        ).scalar_one()
+    assert stored == 0, "거절된 명령은 행을 남기지 않는다"
 
 
 def test_command_list_displays_expired_for_stale_pending_and_sent(engine):
@@ -289,7 +298,7 @@ def test_command_list_displays_expired_for_stale_pending_and_sent(engine):
     stale_sent = _insert_command(engine, status="SENT", expires_offset_seconds=-60)
     fresh_sent = _insert_command(engine, status="SENT", expires_offset_seconds=60)
 
-    logs = repo.list_command_logs(str(STORE_ID))
+    logs = repo.find_all(store_id=str(STORE_ID))
 
     assert _status_by_id(logs, stale_pending) == "EXPIRED"
     assert _status_by_id(logs, stale_sent) == "EXPIRED"
@@ -313,6 +322,6 @@ def test_command_list_keeps_acked_even_after_expires_at(engine):
         acked=True,
     )
 
-    logs = repo.list_command_logs(str(STORE_ID))
+    logs = repo.find_all(store_id=str(STORE_ID))
 
     assert _status_by_id(logs, late_acked) == "ACKED"

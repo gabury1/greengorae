@@ -38,6 +38,9 @@ from app.core.adapters.inbound.mqtt_subscriber import MqttSubscriber
 from app.core.adapters.outbound.auth.jwt_auth_token_service import JwtAuthTokenService
 from app.core.adapters.outbound.messaging.mqtt_publisher import MqttPublisher
 from app.core.adapters.outbound.auth.oauth_social_provider_verifier import OAuthSocialProviderVerifier
+from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import (
+    SqlAlchemyUnitOfWork,
+)
 from app.core.adapters.outbound.persistence.postgres_aircon_repository import PostgresAirconRepository
 from app.core.adapters.outbound.persistence.postgres_hub_repository import PostgresHubRepository
 from app.core.adapters.outbound.persistence.postgres_node_repository import PostgresNodeRepository
@@ -170,6 +173,10 @@ class AppContainer:
     # lifespan이 종료 시 이 필드로 dispose()해 커넥션 풀을 회수한다.
     engine: Engine
     schema_readiness: PostgresSchemaReadiness
+    # 트랜잭션 경계 포트의 구현체. 여러 저장소 호출을 한 덩어리로 묶고 싶은 자리가
+    # 주입받는다 — 블록 안의 저장소는 `write_tx` 를 거쳐 이 세션에 합류한다.
+    # ⚠️ `PostgresTelemetryRepository` 는 `engine.begin()`(Core) 이라 합류하지 않는다.
+    unit_of_work: SqlAlchemyUnitOfWork
     publisher: MqttPublisher
     subscriber: MqttSubscriber
     report_service: ReportService
@@ -277,6 +284,9 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 않고 위에서 만든 프로세스 단일 엔진을 재사용해 sessionmaker 하나를 만든다 —
     # 아래 모든 session_factory 기반 저장소가 이 팩토리를 공유한다.
     session_factory = sessionmaker(engine)
+    # 같은 sessionmaker 를 쓴다 — UnitOfWork 가 여는 세션과 저장소가 여는 세션이
+    # 같은 종류여야 합류가 성립한다.
+    unit_of_work = SqlAlchemyUnitOfWork(session_factory)
     # device_commands(수동 제어 기록·ACK 갱신·명령 로그 조회) 전용 저장소 — 원자적
     # 트랜잭션 경계가 필요한 CRUD라 다른 session_factory 저장소와 동형이다.
     device_command_repo = PostgresDeviceCommandRepository(
@@ -390,6 +400,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         settings=settings,
         engine=engine,
         schema_readiness=schema_readiness,
+        unit_of_work=unit_of_work,
         publisher=publisher,
         subscriber=subscriber,
         report_service=report_service,

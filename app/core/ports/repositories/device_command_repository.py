@@ -16,38 +16,61 @@
   · GetCommandsLogsUsecase — 대시보드 명령 로그 커서 페이지네이션 조회.
 """
 
-from typing import Protocol
+from typing import Callable, Optional, Protocol
+from uuid import UUID
 
 from app.core.domain.models.device.device_command import DeviceCommand
-from app.core.ports.contracts.dashboard import (
-    CommandLogView,
-    ManualControlRecordsView,
-)
 
 
 class DeviceCommandRepository(Protocol):
     """device_commands 갱신·조회 + 수동 제어 기록 생성 계약."""
 
-    def update_device_command_ack(
-        self,
-        hub_id: str,
-        cmd_id: int,
-        success: bool,
-    ) -> None:
-        """MQTT ACK 수신 결과로 device_commands 행 하나의 상태를 ACKED/FAILED로 갱신한다.
+    def find_latest(self, *, hub_mac: str, mqtt_cmd_id: int) -> Optional[DeviceCommand]:
+        """허브 MAC 과 브로커 발행 번호로 살아 있는 명령 하나를 되찾는다. 없으면 `None`.
 
-        hub_id(mac)+cmd_id+status IN (PENDING, SENT)와 매치되는 행이 없으면(이미
-        처리됐거나 애초에 없는 cmd_id) 조용히 0행 갱신으로 끝난다 — 예외 없음.
+        ACK 는 우리 uuid 를 모르고 브로커가 매긴 `mqtt_cmd_id` 만 들고 온다. 그 값은
+        `payload` JSONB 안의 키 하나로 들어가 있어(`DeviceCommand.mark_sent` 가 넣는다)
+        이 조회는 JSON 을 뒤진다 — 전용 컬럼으로 빼면 인덱스가 붙지만 마이그레이션이
+        딸린 별건이다.
+
+        ⚠️ **이름이 `find_by` 가 아닌 이유.** 이 레포에서 `find_by` 는 **UNIQUE 제약이
+        단건을 보장하는 자연키** 조회다(래칫 `test_find_by_slot_keys_match_a_full_unique_constraint`
+        가 그 짝을 강제한다). (허브, 발행번호) 에는 그런 제약이 없다 — 그래서 `find_latest` 다.
+
+        ⚠️ **(허브, 발행번호) 는 진짜 유일키가 아니다.** `mqtt_cmd_id` 는 1~65535 순환이라
+        한 바퀴 돌면 같은 번호가 재사용되고, 옛 명령 행이 그대로 남아 있다. 그래서 이
+        슬롯은 **가장 최근 것 하나**를 준다 — 살아 있는 명령은 언제나 그중 제일 나중 것이다.
+        구 `update_device_command_ack` 은 대신 `status IN ('PENDING','SENT')` 술어로 그
+        유일성을 만들었는데, 그 술어는 사실 **도메인 규칙**(끝난 명령은 다시 못 바꾼다)이라
+        SQL 이 지고 있으면 안 됐다. 지금 그 판정은 `DeviceCommand.mark_acked`/`fail` 이 진다.
         """
         ...
 
-    def list_command_logs(
+    def find_all(
         self,
+        *,
         store_id: str,
         limit: int = 50,
-        cursor: str | None = None,  # 커서 기반 페이지네이션 — None이면 최신부터
-    ) -> list[CommandLogView]:
-        """매장의 명령 로그를 최신순 커서 페이지네이션으로 조회한다.
+        cursor: str | None = None,
+    ) -> list[DeviceCommand]:
+        """매장의 명령을 최신순으로 준다. **저장값 그대로다.**
+
+        구 이름은 `list_command_logs` 였고 `CommandLogView`(조회 투영)를 돌려줬다.
+        정본 포트가 View 를 돌려주면 "표시 판정을 태운 값"과 "저장값"이 같은 계약으로
+        섞인다 — 그 View 는 `status` 를 `case(… expires_at < now() → 'EXPIRED')` 로
+        **SQL 에서 판정해** 담았는데, 그건 `DeviceCommand.effective_status` 가 지는
+        도메인 규칙이고 경계도 갈려 있었다(여기 `<=`, 그쪽 `<`).
+
+        지금은 저장값만 준다. 만료 표시가 필요한 호출자는 엔티티에게 묻는다:
+        `command.effective_status(now)` — `Hub`/`Node` 가 `effective_status` 를 쓰는 것과
+        같은 모양이다("물어보되 담지 않는다").
+
+        ⚠️ **매장 경계는 조인으로 진다.** `device_commands` 에 `store_id` 컬럼이 없어서
+        에어컨·(노드→에어컨)·허브 셋 중 하나로 매장에 닿는다. 그래서 이 슬롯의 `store_id`
+        는 다른 정본 포트처럼 한 컬럼 술어가 아니다.
+
+        ⚠️ **`cursor` 는 아직 아무것도 안 한다.** 시그니처에만 있고 본문이 안 쓴다 —
+        구 슬롯부터 그랬다. 실제 페이지네이션은 `limit` 뿐이다.
 
         Raises:
             AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND): store_id에
@@ -55,84 +78,66 @@ class DeviceCommandRepository(Protocol):
         """
         ...
 
-    def issue_manual_control(
-        self,
-        store_id: str,
-        command: DeviceCommand,
-    ) -> ManualControlRecordsView:
-        """수동 제어 명령 레코드를 한 트랜잭션으로 생성한다.
+    def create(self, command: DeviceCommand) -> DeviceCommand:
+        """명령 한 행을 만든다. **입력도 반환도 엔티티다.**
 
-        **입력은 엔티티다.** 전에는 `(store_id, aircon_id, member_id, payload)` 스칼라
-        넷을 받아 어댑터가 `id`·`command_type`·`source`·`status` 를 직접 박았고,
-        `DeviceCommand.issue` 의 프로덕션 호출부가 0이었다 — 저장 제약
-        (`ck_device_commands_ir_target`·`…_node_target`·`…_hub_target` 의 타겟 필수와
-        `ck_device_commands_manual_source` 의 `MANUAL` 지시자 필수)을 엔티티가 저장 전에
-        거는 판정이 아무도 안 부르는 코드에 들어 있었다는 뜻이다. 지금은 **운영 경로**가
-        그 팩토리를 탄다.
+        **이 슬롯은 이름이 두 번 바뀌었다.** `create_dashboard_manual_control_records`
+        → `issue_manual_control`(2026-08-01) → `create`(2026-08-02). 마지막 판이 걷은 것:
+          · `manual_control` — 인바운드 채널 이름이다. 포트는 "무엇을 하는가"를 말하지
+            "누가 부르는가"를 말하지 않는다.
+          · `store_id` 인자 — `device_commands` 에 그 컬럼이 없다. 저장에 안 쓰이고 어댑터의
+            재조회 인자였을 뿐이다.
+          · `issue` 라는 원자 동사 — 실제로 원자가 아니었다. 조회와 INSERT 가 **다른
+            세션**이라(구 어댑터 주석이 그렇게 적어 뒀다) TOCTOU 를 닫지 못했다.
+            지금은 한 문장이라 정본 C 다.
 
-        ⚠️ **"유일한 생성 경로"는 아니다.** `dev_seed.py` 가 `DeviceCommandRow` 를 엔티티
-        없이 직접 INSERT 하며 `command_type`·`source`·`status` 를 raw 문자열로 박는다
-        (dev 전용 · `container` 가 `ensure_dev_membership_context` 를 무조건 배선하고 그
-        함수가 `ensure_dev_mobile_test_data` 를 부르므로, `enable_dev_auth_token` 을 켠
-        환경에서는 도달한다). 어휘를 개명하면 그쪽도 함께 고쳐야 한다.
-        생성 경로를 셀 때는 `grep -rn "DeviceCommandRow" app/` 로 재라 — 이 문장이 아니라
-        그 명령이 정본이다.
+        ⚠️ **엔티티가 들고 와도 저장소가 안 쓰는 컬럼이 둘 있다** — 둘 다 DB 시계다
+        (clock 규약 §6). `expires_at` 은 어댑터가 `now() + TTL` 로, `created_at` 은
+        `server_default now()` 로 정한다. 그래서 이 슬롯은 **입력 엔티티가 아니라
+        저장된 행으로 재구성해** 돌려준다.
 
-        **이 슬롯은 전에 `create_dashboard_manual_control_records` 였다**(2026-08-01 개명).
-        세 낱말이 다 거짓이었다: `dashboard` 는 **인바운드 채널 이름**이라 포트가 알면 안
-        되고(모바일·MQTT 가 같은 저장소를 부르는 순간 이름이 거짓이 된다), `device_command`
-        는 `DeviceCommandRepository` 안이라 중복이며, `records`(복수)는 요청·명령 두 테이블을
-        함께 쓰던 때의 흔적인데 `dashboard_ac_control_requests` 는 20260727_0002 에서
-        걷혔다 — 오늘은 한 행이다. `create` 가 아니라 `issue` 인 이유: 이 자리는 정본 CRUD 가
-        아니라 **원자**다(TOCTOU 재조회 + INSERT). 이 레포의 원자 이름은 동사가 앞에 오고
-        (`announce`·`release`·`claim_slot`·`unpair`·`decommission`·`close`), 엔티티 팩토리가
-        `DeviceCommand.issue` 라 같은 동사를 쓰면 "엔티티가 발행한 것을 저장소가 발행한다"가
-        한 낱말로 읽힌다.
-
-        ⚠️ **엔티티가 들고 와도 저장소가 그 값을 쓰지 않는 필드가 있다** — 이유는 어댑터의
-        `.values()` 옆에 각각 적혀 있다:
-          · `expires_at` — DB 시계 기준 TTL(clock 규약 §6). 어댑터가 `now() + TTL` 로 찍는다.
-          · `created_at` — `server_default now()`(DB 시계)를 받는다.
-          · `node_id`·`hub_id` — INSERT 직전 재조회한 대상이 정본이다(아래 Raises).
-        나머지 Optional(`decision_id`·`sent_at`·`acked_at`·`error_message`)도 `.values()`
-        에 없다. `issue` 가 방금 세운 명령에서는 그 넷이 `None` 이라 지금은 차이가 없지만,
-        **이미 전이된 명령을 이 슬롯에 넘기면 그 값들이 조용히 버려진다** — 전이를 저장하는
-        것은 `mark_*` 슬롯의 몫이다. 어느 컬럼이 실리는지는 어댑터의 `.values()` 가 정본이다.
+        ⚠️ **이 슬롯이 `device_commands` 로 가는 유일한 길은 아니다.** `dev_seed.py` 가
+        엔티티를 안 거치고 직접 INSERT 하며 `command_type`·`source`·`status` 를 raw 문자열로
+        박는다(dev 전용이지만 `container` 가 무조건 배선한다). 어휘를 개명하면 그쪽도 함께
+        고쳐야 한다. 세는 명령: `grep -rn "DeviceCommandRow" app/`
 
         Returns:
-            발급된 `control_request_id` 와 저장된 명령 id. **엔티티가 아니다** —
-            `control_request_id` 는 어느 테이블에도 없이 발급만 되므로(어댑터 주석 참조)
-            `DeviceCommand` 가 실어 나를 수 없고, 두 값 모두 그대로 응답 본문
-            (`dto.dashboard_response.ManualControlResponse`)으로 나간다. 쓰기 슬롯이
-            엔티티를 반환한다는 규칙의 예외로, 반환형 교체는 응답 계약 변경(FE 동시 수정)이
-            딸려 있어 별건이다.
+            저장된 행으로 재구성한 엔티티(정본 C 의 "RETURNING 행으로 재구성").
         Raises:
-            AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND):
-                get_dashboard_manual_control_target 기준으로 제어 가능 대상이 없으면.
-                호출측(ManualControlUsecase)이 이미 같은 조회로 존재를 확인한 뒤이므로,
-                여기서 다시 없다면 그 확인과 이 호출 사이의 TOCTOU(대상이 방금
-                오프라인/삭제)다.
+            AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND): 타겟
+                (에어컨/노드/허브)이 없어 FK 가 걸리면. 호출자는 그 앞에서 이미 같은
+                코드로 존재를 확인한다 — 여기 걸리는 것은 그 확인과 이 쓰기 사이에
+                대상이 사라진 경우다.
         """
         ...
 
-    def mark_failed(
-        self,
-        command_id: str,
-        error_message: str,
-    ) -> None:
-        """command_id의 device_commands 행을 FAILED로 마킹한다.
+    def update(self, command_id: UUID, mutate: Callable[[DeviceCommand], None]) -> DeviceCommand:
+        """정본 U — 비관적 락 5단계. 무엇이 옳은지는 엔티티가 판정한다.
 
-        command_id에 해당하는 행이 없으면 조용히 0행 갱신으로 끝난다 — 예외 없음.
-        """
-        ...
+        구 `mark_failed(command_id, error_message)` 를 이 슬롯이 받는다. 그 슬롯은
+        `WHERE id` 하나로 `.values(status="FAILED", …)` 를 발행해 **엔티티가 지는 종착 방어를
+        아예 안 걸었다** — 이미 `ACKED` 인 명령도 `FAILED` 로 되돌렸고, 저장 제약
+        `ck_device_commands_acked_at` 은 `status != 'ACKED'` 면 무조건 통과라 `acked_at` 이
+        남은 `FAILED` 행이 DB 오류 없이 만들어졌다. 도달 경로는 형제 슬롯
+        `update_device_command_ack` 이 주석으로 적어 둔 그 경쟁의 반대 방향이다(발행 →
+        publish → 마킹 사이에 ACK 가 먼저 도착).
 
-    def mark_sent(
-        self,
-        command_id: str,
-        mqtt_cmd_id: int,
-    ) -> None:
-        """command_id의 device_commands 행을 SENT로 마킹하고 payload에 mqtt_cmd_id를 얹는다.
+        이제 그 판정은 `DeviceCommand.fail` / `mark_sent` / `mark_acked` 가 진다 — 갈 수 없는
+        전이는 `COMMAND_TRANSITION_FORBIDDEN` 으로 거절된다.
 
-        command_id에 해당하는 행이 없으면 조용히 0행 갱신으로 끝난다 — 예외 없음.
+        ⚠️ **`command_id` 가 `UUID` 다.** 구 슬롯은 `str` 을 받았는데 정본 U 규약이 식별자를
+        엔티티 타입으로 받는다. 호출부(`ManualControlUsecase`)가 쥔
+        호출부는 이제 `issue_manual_control` 이 돌려준 엔티티의 `id`(UUID)를 그대로 넘긴다 —
+        전에는 그 자리에 `ManualControlRecordsView.command_id`(문자열)가 있어 변환이 필요했다.
+
+        Args:
+            command_id: 대상 명령.
+            mutate: 잠근 행에서 복원한 엔티티를 고치는 콜백. 엔티티 메서드를 부른다.
+        Returns:
+            갱신된 행으로 재구성한 엔티티. 저장값 그대로다.
+        Raises:
+            AppException: 대상이 없으면 DeviceErrorCode.COMMAND_NOT_FOUND.
+                갈 수 없는 전이면 콜백이 던진 것을 그대로 올린다
+                (DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN).
         """
         ...

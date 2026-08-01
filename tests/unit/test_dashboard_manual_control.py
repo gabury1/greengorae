@@ -32,6 +32,7 @@ class FakeDashboardManualControlRepository:
     def __init__(self, target: ManualControlTargetView | None):
         self.target = target
         self.created_records = []
+        self.issued: dict[str, DeviceCommand] = {}
         self.failed_commands = []
         self.sent_commands = []
 
@@ -42,32 +43,34 @@ class FakeDashboardManualControlRepository:
     ) -> ManualControlTargetView | None:
         return self.target
 
-    def issue_manual_control(
-        self,
-        store_id: str,
-        command: DeviceCommand,
-    ) -> ManualControlRecordsView:
-        self.created_records.append((store_id, command))
+    def create(self, command: DeviceCommand) -> DeviceCommand:
+        # 저장 시점의 상태를 따로 남긴다 — 아래 U 대역이 같은 객체를 고치므로,
+        # 흐름이 끝난 뒤에는 "태어날 때 PENDING 이었나"를 그 객체로 볼 수 없다.
+        self.created_records.append((command,))
+        self.issued[str(command.id)] = command
+        self.status_at_issue = command.status
+        self.sent_at_at_issue = command.sent_at
+        self.payload_at_issue = dict(command.payload)
         # 실 저장소는 명령 id 를 만들지 않고 엔티티 것을 그대로 쓴다 — 가짜도 그렇게 한다.
         # control_request_id 만 저장 없이 발급된다(어느 테이블에도 없다).
-        return ManualControlRecordsView(
-            control_request_id="control-request-1",
-            command_id=str(command.id),
-        )
+        # 실 저장소는 RETURNING 행으로 재구성해 돌려준다 — 대역은 같은 객체를 준다.
+        return command
 
-    def mark_failed(
-        self,
-        command_id: str,
-        error_message: str,
-    ) -> None:
-        self.failed_commands.append((command_id, error_message))
+    def update(self, command_id, mutate) -> DeviceCommand:
+        """정본 U 대역 — **엔티티에 콜백을 실제로 먹인다.**
 
-    def mark_sent(
-        self,
-        command_id: str,
-        mqtt_cmd_id: int,
-    ) -> None:
-        self.sent_commands.append((command_id, mqtt_cmd_id))
+        전 판의 `mark_failed` 대역은 인자를 리스트에 담기만 해서, 어댑터가 종착 방어를
+        안 걸어도 이 테스트가 초록이었다. 여기서 엔티티를 거치게 해야 `DeviceCommand.fail`
+        의 거절(`COMMAND_TRANSITION_FORBIDDEN`)이 유스케이스까지 도달한다.
+        """
+        command = self.issued[str(command_id)]
+        before = command.status
+        mutate(command)
+        if command.status is CommandStatus.FAILED and before is not CommandStatus.FAILED:
+            self.failed_commands.append((str(command_id), command.error_message))
+        if command.status is CommandStatus.SENT and before is not CommandStatus.SENT:
+            self.sent_commands.append((str(command_id), command.payload.get("mqtt_cmd_id")))
+        return command
 
 
 class FakeCommandService:
@@ -112,26 +115,35 @@ async def test_manual_control_records_request_and_publishes_existing_ir_send_com
 
     result = await usecase.execute(str(STORE_ID), request, admin)
 
-    assert result.control_request_id == "control-request-1"
+    # 상관관계 id 는 이제 usecase 가 만든다 — 저장소가 아니라 응용 층 값이라 여기선
+    # "발급됐다"만 잰다(어느 테이블에도 안 들어가는 값이다).
+    assert result.control_request_id
     assert result.status == "PENDING"
     # 포트에 넘어간 것은 스칼라 넷이 아니라 엔티티 하나다.
-    (recorded_store_id, command) = repo.created_records[0]
+    # 포트에 넘어가는 것은 엔티티 하나뿐이다 — `store_id` 인자는 걷혔다
+    # (`device_commands` 에 그 컬럼이 없고 저장에 안 쓰였다).
+    (command,) = repo.created_records[0]
     assert len(repo.created_records) == 1
-    assert recorded_store_id == str(STORE_ID)
     assert command.aircon_id == AIRCON_ID
     assert command.node_id == IR_NODE_ID
     assert command.hub_id == HUB_ID
     assert command.member_id == MEMBER_ID
     assert command.command_type is CommandType.IR_SEND
     assert command.source is CommandSource.MANUAL
-    assert command.status is CommandStatus.PENDING
-    assert command.sent_at is None  # 아직 안 나갔다 — 저장 제약 ck_device_commands_sent_at
+    # 저장 시점에는 PENDING 이고 아직 안 나갔다 — 저장 제약 ck_device_commands_sent_at.
+    assert repo.status_at_issue is CommandStatus.PENDING
+    assert repo.sent_at_at_issue is None
+    # 발행이 성공했으므로 그 뒤 정본 U 가 같은 엔티티를 SENT 로 옮겼다.
+    assert command.status is CommandStatus.SENT
+    assert command.sent_at == ISSUED_AT
     # `expires_at` 은 저장소가 DB 시계로 찍는다(clock 규약 §6) — 그래서 `ttl` 을 안 준다.
     assert command.expires_at is None
     assert command.created_at == ISSUED_AT
     # TG-140: payload는 펌웨어 계약대로 bool/uint (문자열 아님).
     # power ON→True, mode COOL→1, fan AUTO→0, swing OFF→False.
-    assert command.payload == {"power": True, "mode": 1, "temp": 24, "fan": 0, "swing": False}
+    assert repo.payload_at_issue == {"power": True, "mode": 1, "temp": 24, "fan": 0, "swing": False}
+    # 전송이 기록되면서 브로커가 준 번호가 한 칸 덧붙는다 — ACK 가 이 명령을 되찾는 열쇠다.
+    assert command.payload == {**repo.payload_at_issue, "mqtt_cmd_id": 41}
     # 응답의 command_id 는 엔티티가 발급한 식별자다 — 저장소가 따로 만들지 않는다.
     assert result.command_id == str(command.id)
     assert len(command_service.envelopes) == 1
@@ -194,12 +206,112 @@ async def test_manual_control_keeps_db_records_and_returns_failed_when_publish_f
 
     result = await usecase.execute(str(STORE_ID), request, admin)
 
-    (_, command) = repo.created_records[0]
-    assert result.control_request_id == "control-request-1"
+    (command,) = repo.created_records[0]
+    # 상관관계 id 는 이제 usecase 가 만든다 — 저장소가 아니라 응용 층 값이라 여기선
+    # "발급됐다"만 잰다(어느 테이블에도 안 들어가는 값이다).
+    assert result.control_request_id
     assert result.command_id == str(command.id)
     assert result.status == "FAILED"
     # raw 예외 메시지(str(exc))가 아니라 고정 사용자 사유만 저장한다
     assert repo.failed_commands == [(str(command.id), "허브로 명령을 전송하지 못했습니다")]
+
+
+@pytest.mark.asyncio
+async def test_an_ack_that_arrives_first_is_not_overwritten_by_the_send_marking():
+    """발행은 성공했는데 그 응답보다 허브 ACK 가 먼저 도착한 경우 — **SENT 로 되돌리지 않는다.**
+
+    구 `mark_sent` 는 `WHERE id` 하나로 `status="SENT"` 를 썼다. 종착 방어가 없어
+    `ACKED` 행을 `SENT` 로 되감았고, 저장 제약도 못 막았다
+    (`ck_device_commands_acked_at` 은 `status != 'ACKED'` 면 무조건 통과라 `acked_at` 이
+    남은 `SENT` 행이 DB 오류 없이 만들어졌다).
+
+    이 경쟁은 형제 슬롯 `update_device_command_ack` 이 주석으로 적어 둔 바로 그것이다 —
+    거기서는 "전송 마킹 전에 ACK 가 먼저 도착할 수 있다"를 근거로 분기를 두었는데,
+    반대쪽인 전송 마킹에는 아무 방어가 없었다.
+    """
+
+    class AckArrivesBeforeTheSendIsRecorded(FakeCommandService):
+        def __init__(self, repo):
+            super().__init__()
+            self.repo = repo
+
+        async def send_command(self, hub_id: str, commands: list) -> None:
+            await super().send_command(hub_id, commands)
+            # 발행은 됐고, 그 직후 ACK 가 도착했다.
+            for command in self.repo.issued.values():
+                command.mark_sent(now=command.created_at, mqtt_cmd_id=self.next_cmd_id)
+                command.mark_acked(now=command.created_at)
+
+    repo = FakeDashboardManualControlRepository(
+        ManualControlTargetView(
+            aircon_id=str(AIRCON_ID),
+            hub_id=str(HUB_ID),
+            ir_node_id=str(IR_NODE_ID),
+            hub_mac="hub-mac-1",
+            ir_node_mac="node-mac-1",
+        )
+    )
+    usecase = ManualControlUsecase(repo, repo, AckArrivesBeforeTheSendIsRecorded(repo))
+    admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
+    request = ManualControlRequest(aircon_id=str(AIRCON_ID), power="OFF")
+
+    result = await usecase.execute(str(STORE_ID), request, admin)
+
+    (command,) = repo.created_records[0]
+    # 도착 사실이 지워지지 않았다.
+    assert command.status is CommandStatus.ACKED
+    assert command.acked_at is not None
+    # 응답은 전과 같다 — 발행 자체는 성공했다.
+    assert result.status == "PENDING"
+
+
+@pytest.mark.asyncio
+async def test_publish_failure_does_not_overturn_a_command_that_already_arrived():
+    """발행이 예외로 끝났는데 그 사이 ACK 가 도착했으면 **FAILED 로 덮지 않는다.**
+
+    구 `mark_failed` 는 `WHERE id` 하나로 상태를 썼다 — 종착 방어가 없어 `ACKED` 행을
+    `FAILED` 로 되돌렸고, 저장 제약도 못 막았다(`ck_device_commands_acked_at` 은
+    `status != 'ACKED'` 면 무조건 통과라 `acked_at` 이 남은 `FAILED` 행이 생겼다).
+    도달 경로는 형제 슬롯 `update_device_command_ack` 이 주석으로 적어 둔 그 경쟁의
+    반대 방향이다(발행 → publish → 마킹 사이에 ACK 가 먼저 도착).
+
+    지금은 정본 U 가 잠근 행을 엔티티로 복원해 `DeviceCommand.fail` 에 물어보므로
+    그 덮어쓰기가 없다.
+    """
+
+    class AckArrivesDuringPublish(FakeCommandService):
+        """publish 가 터지기 **전에** 그 명령이 ACK 되는 경쟁을 재현한다."""
+
+        def __init__(self, repo):
+            super().__init__(should_fail=True)
+            self.repo = repo
+
+        async def send_command(self, hub_id: str, commands: list) -> None:
+            for command in self.repo.issued.values():
+                command.mark_acked(now=command.created_at)
+            raise RuntimeError("mqtt publish failed")
+
+    repo = FakeDashboardManualControlRepository(
+        ManualControlTargetView(
+            aircon_id=str(AIRCON_ID),
+            hub_id=str(HUB_ID),
+            ir_node_id=str(IR_NODE_ID),
+            hub_mac="hub-mac-1",
+            ir_node_mac="node-mac-1",
+        )
+    )
+    usecase = ManualControlUsecase(repo, repo, AckArrivesDuringPublish(repo))
+    admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
+    request = ManualControlRequest(aircon_id=str(AIRCON_ID), power="OFF")
+
+    result = await usecase.execute(str(STORE_ID), request, admin)
+
+    (command,) = repo.created_records[0]
+    # 도착한 명령이 실패로 뒤집히지 않았다.
+    assert command.status is CommandStatus.ACKED
+    assert command.error_message is None
+    # 화면에는 FAILED 라고 거짓말하지 않는다.
+    assert result.status == "PENDING"
 
 
 @pytest.mark.asyncio

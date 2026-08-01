@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Security
 
+from app.common.clock import utc_now
 from app.common.authorization import forbid_self_target
 from app.common.error import AppException, MemberErrorCode
 from app.common.dependencies import (
@@ -543,22 +544,27 @@ def get_commands_logs(
     usecase: GetCommandsLogsUsecase = Depends(get_dashboard_commands_logs_usecase),
 ):
     logs = usecase.execute(store_id, limit, cursor)
+    # 저장소가 엔티티를 준다 — 만료 표시는 **엔티티에게 묻는다**(`Hub`/`Node` 의
+    # `effective_status` 와 같은 모양: "물어보되 담지 않는다"). 전에는 저장소가
+    # `case(… expires_at < now() → 'EXPIRED')` 로 SQL 에서 판정해 View 에 담았고,
+    # 그 경계가 엔티티(`<=`)와 갈려 있었다.
+    now = utc_now()
     return SuccessResponse(
         data=CommandLogsResponse(
             items=[
                 CommandLogResponse(
-                    id=log.id,
-                    command_type=log.command_type,
-                    source=log.source,
-                    status=log.status,
-                    aircon_id=log.aircon_id,
-                    node_id=log.node_id,
-                    hub_id=log.hub_id,
-                    payload=log.payload,
-                    sent_at=log.sent_at,
-                    acked_at=log.acked_at,
-                    failure_reason=log.failure_reason,
-                    created_at=log.created_at,
+                    id=str(log.id),
+                    command_type=log.command_type.value,
+                    source=log.source.value,
+                    status=log.effective_status(now).value,
+                    aircon_id=str(log.aircon_id) if log.aircon_id else None,
+                    node_id=str(log.node_id) if log.node_id else None,
+                    hub_id=str(log.hub_id) if log.hub_id else None,
+                    payload=log.payload or {},
+                    sent_at=log.sent_at.isoformat() if log.sent_at else None,
+                    acked_at=log.acked_at.isoformat() if log.acked_at else None,
+                    failure_reason=log.error_message,
+                    created_at=log.created_at.isoformat(),
                 )
                 for log in logs
             ],

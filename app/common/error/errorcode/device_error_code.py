@@ -39,6 +39,9 @@ class DeviceErrorCode(BaseErrorCode):
     HUB_ALREADY_REGISTERED = (HTTPStatus.CONFLICT, "이미 매장에 등록된 허브입니다")
     HUB_NOT_UNREGISTERED = (HTTPStatus.NOT_FOUND, "미등록 허브 목록에 없는 허브입니다")
     NODE_ALREADY_PAIRED = (HTTPStatus.CONFLICT, "다른 에어컨에 이미 배정된 노드입니다")
+    # 정본 U(`DeviceCommandRepository.update`)의 대상 부재. 구 `mark_failed` 는 없는 행을
+    # 조용한 0행 갱신으로 넘겼는데, U 규약이 `-> E` 고정이라 부재를 도메인 예외로 말한다.
+    COMMAND_NOT_FOUND = (HTTPStatus.NOT_FOUND, "명령을 찾을 수 없습니다")
     # 갈 수 없는 명령 상태 전이(예: 보내지 않은 명령을 ACKED 로, 이미 끝난 명령을 다시).
     # 판정은 DeviceCommand 엔티티가 진다 — 어디로 갈 수 있는지는 명령 자신만 보면 안다.
     # DB CHECK 두 개(`ck_device_commands_sent_at`·`…_acked_at`)와 짝이다.

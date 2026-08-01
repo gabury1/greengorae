@@ -21,6 +21,8 @@ from datetime import datetime
 from typing import Callable
 from uuid import UUID
 
+from uuid6 import uuid7
+
 from app.common.clock import utc_now
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models import DashboardManualControlResult
@@ -89,17 +91,23 @@ class ManualControlUsecase:
         # 이름을 `command` 로 두지 않는다 — 아래 발행 단계의 `Command`(와이어 계약)와
         # 이름이 겹치면 한 함수 안에서 같은 이름이 두 타입을 가리키고, 둘 다 `payload` 를
         # 갖고 있어 잘못 쓴 쪽이 조용히 통과한다.
+        # 시각을 한 번만 읽는다 — 발행과 (실패 시) 실패 마킹이 같은 값을 쓴다.
+        now = self.clock()
         issued = DeviceCommand.issue(
             command_type=CommandType.IR_SEND,
             payload=payload,
             source=CommandSource.MANUAL,
-            now=self.clock(),
+            now=now,
             aircon_id=UUID(target.aircon_id),
             node_id=UUID(target.ir_node_id),
             hub_id=UUID(target.hub_id),
             member_id=UUID(admin.member_id),
         )
-        records = self.repo.issue_manual_control(store_id, issued)
+        stored = self.repo.create(issued)
+        # 상관관계 id 는 **여기서** 만든다. 전에는 저장소가 uuid 하나를 만들어 돌려줬는데,
+        # 그 값은 어느 테이블에도 안 들어간다 — 영속과 무관한 값이라 영속 어댑터가 만들
+        # 이유가 없다. 응답 필드는 그대로라 wire 는 안 바뀐다.
+        control_request_id = str(uuid7())
 
         logger.info(
             "수동 제어 접수",
@@ -111,7 +119,7 @@ class ManualControlUsecase:
                         "admin_id": str(admin.member_id),
                         "store_id": str(store_id),
                         "aircon_id": str(request.aircon_id),
-                        "control_request_id": str(records.control_request_id),
+                        "control_request_id": str(control_request_id),
                         "power": request.power,
                         "target_temp_c": request.target_temp_c,
                     },
@@ -135,20 +143,58 @@ class ManualControlUsecase:
                 "manual control publish failed: store=%s aircon=%s command=%s",
                 store_id,
                 request.aircon_id,
-                records.command_id,
+                str(stored.id),
             )
-            self.repo.mark_failed(records.command_id, PUBLISH_FAILED_REASON)
+            # 정본 U 로 간다 — 전이 판정은 엔티티가 진다. 구 `mark_failed` 는 `WHERE id`
+            # 하나로 상태를 덮어써 **이미 ACK 된 명령까지 FAILED 로 되돌렸다.**
+            status = "FAILED"
+            try:
+                self.repo.update(
+                    stored.id,
+                    lambda command: command.fail(PUBLISH_FAILED_REASON, now=now),
+                )
+            except AppException as transition:
+                if transition.error_code is not DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN:
+                    raise
+                # 발행이 예외로 끝났는데 그 사이 ACK 가 도착해 명령이 이미 종착했다.
+                # 옛 슬롯은 이 행을 FAILED 로 덮어써 **도착한 명령을 실패로 뒤집었다.**
+                # 지금은 엔티티가 거절하므로 그 덮어쓰기가 없다.
+                # ⚠️ 화면에는 PENDING 으로 답한다 — 이 자리에서 확정 상태(ACKED/EXPIRED)를
+                #    말하려면 조회가 하나 더 필요하고 그건 별건이다. 적어도 **거짓말은 안 한다.**
+                logger.warning(
+                    "manual control publish failed but the command had already settled: command=%s",
+                    str(stored.id),
+                )
+                status = "PENDING"
             return DashboardManualControlResult(
-                control_request_id=records.control_request_id,
-                command_id=records.command_id,
-                status="FAILED",
+                control_request_id=control_request_id,
+                command_id=str(stored.id),
+                status=status,
             )
 
-        # 발행 성공 = "보냈다"까지만 보장 — 허브 실제 반영은 비동기라 여기선 PENDING으로 남긴다
-        self.repo.mark_sent(records.command_id, command.cmd_id)
+        # 발행 성공 = "보냈다"까지만 보장 — 허브 실제 반영은 비동기라 여기선 PENDING으로 남긴다.
+        # 정본 U 로 간다. 구 `mark_sent` 슬롯은 `WHERE id` 하나로 상태를 덮어써 **이미 ACK 된
+        # 명령까지 SENT 로 되돌렸다** — 여기서 그 경쟁이 실제로 일어난다(publish 는 끝났는데
+        # 그 응답보다 허브 ACK 가 먼저 도착할 수 있다). 이제 엔티티가 거절한다.
+        try:
+            self.repo.update(
+                stored.id,
+                lambda issued_command: issued_command.mark_sent(now=now, mqtt_cmd_id=command.cmd_id),
+            )
+        except AppException as transition:
+            if transition.error_code is not DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN:
+                raise
+            # 나가긴 나갔는데 그 사이 ACK 가 먼저 도착해 명령이 이미 종착했다.
+            # 옛 슬롯은 그 행을 SENT 로 되돌려 `acked_at` 이 남은 `SENT` 행을 만들었다
+            # (저장 제약 `ck_device_commands_acked_at` 은 `status != 'ACKED'` 면 무조건
+            #  통과라 DB 도 안 막았다). 지금은 덮어쓰지 않고 그대로 둔다.
+            logger.warning(
+                "manual control was acked before the send could be recorded: command=%s",
+                str(stored.id),
+            )
         return DashboardManualControlResult(
-            control_request_id=records.control_request_id,
-            command_id=records.command_id,
+            control_request_id=control_request_id,
+            command_id=str(stored.id),
             status="PENDING",
         )
 

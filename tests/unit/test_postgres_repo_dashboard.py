@@ -94,58 +94,6 @@ def build_insights_repo():
     return PostgresInsightsQueries(db), db
 
 
-def test_dashboard_can_mark_manual_device_command_sent():
-    """postgres_device_command_repository.py가 raw text()에서 Core update()로 전환된 뒤의
-    검증 방식 — `.values(status=..., payload=func.jsonb_set(...))`는 값이 이미 statement에
-    바인딩돼 있어(구 raw text()처럼 execute() 2번째 인자 params dict로 넘어오지 않는다),
-    FakeDb의 `params` 캡처 대신 statement 자체를 잡아 `.compile().params`로 실제 바인딩된
-    값을 확인한다(test_postgres_device_upsert_sql.py와 같은 계열의 SQL 텍스트
-    검증 — 이 파일의 다른 테스트가 쓰는 FakeExecutor는 그대로 둔다)."""
-
-    class _CapturingConn:
-        def __init__(self):
-            self.statement = None
-
-        def execute(self, statement, params=None):
-            self.statement = statement
-            return FakeResult()
-
-        def commit(self):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, exc_type, exc, traceback):
-            return None
-
-    class _CapturingSessionFactory:
-        def __init__(self):
-            self.conn = _CapturingConn()
-
-        def __call__(self):
-            return self.conn
-
-    session_factory = _CapturingSessionFactory()
-    repo = PostgresDeviceCommandRepository(session_factory)
-
-    repo.mark_sent("device-command-1", 41)
-
-    statement = session_factory.conn.statement
-    lowered = str(statement).lower()
-    assert "update device_commands" in lowered
-    assert "jsonb_set" in lowered
-    assert "to_jsonb" in lowered
-    assert "sent_at=now()" in lowered.replace(" ", "")
-
-    bound_values = list(statement.compile().params.values())
-    assert "SENT" in bound_values
-    assert "device-command-1" in bound_values
-    assert 41 in bound_values
-    assert "mqtt_cmd_id" in bound_values  # jsonb_set 경로 인자 '{mqtt_cmd_id}'
-    assert True in bound_values  # jsonb_set create_missing 플래그
-
-
 def test_store_summaries_use_hub_threshold_for_hub_and_node_threshold_for_node():
     """허브 online 카운트는 heartbeat 기준 허브 임계, 노드는 센서 리포트 기준 임계를 쓴다.
 

@@ -244,13 +244,22 @@ def test_update_device_command_ack_matches_by_hub_mac(engine):
         )
 
     pg_repo = PostgresDeviceCommandRepository(sessionmaker(engine))
-    pg_repo.update_device_command_ack(hub_mac, 77, True)
+    # 정본 R(`find_latest`) → U(`update`). 구 `update_device_command_ack` 은 이 둘을
+    # 한 문장에 뭉쳐 놓고, 종착 방어(`status IN ('PENDING','SENT')`)까지 SQL 술어로 졌다.
+    found = pg_repo.find_latest(hub_mac=hub_mac, mqtt_cmd_id=77)
+    assert found is not None, "MAC→UUID 변환이 안 되면 여기서 None 이다"
+    assert found.id == command_id
+    pg_repo.update(found.id, lambda command: command.mark_acked(now=datetime.now(timezone.utc)))
 
     with engine.connect() as conn:
-        status = conn.execute(
-            text("select status from device_commands where id = :id"), {"id": str(command_id)}
-        ).scalar_one()
-    assert status == "ACKED"
+        row = conn.execute(
+            text("select status, acked_at, sent_at from device_commands where id = :id"),
+            {"id": str(command_id)},
+        ).one()
+    assert row.status == "ACKED"
+    # `mark_acked` 가 정한 값이 실제로 저장됐다 — 전에는 어댑터가 `func.now()` 로 찍었다.
+    assert row.acked_at is not None
+    assert row.sent_at is not None  # 저장 제약 ck_device_commands_sent_at
 
 
 def test_create_aircon_duplicate_name_raises_409_via_real_unique_violation(engine):

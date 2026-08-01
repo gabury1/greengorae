@@ -377,6 +377,10 @@ _COMMAND_CENSUS: dict[str, int] = {
     "app/core/adapters/outbound/persistence/postgres_member_repository.py": 3,
     "app/core/adapters/outbound/persistence/postgres_membership_repository.py": 2,
     "app/core/adapters/outbound/persistence/row_converters.py": 1,
+    # 2026-08-01 UnitOfWork 포트 신설로 들어온 셋. 셋 다 `_ambient_session` 을 세는
+    # 같은 명령이다 — 그 변수를 세우고 지우는 자리가 하나임을 다시 잴 수 있게 적었다.
+    "app/core/adapters/outbound/persistence/sqlalchemy_unit_of_work.py": 1,
+    "app/core/adapters/outbound/persistence/write_tx.py": 1,
     "app/core/domain/models/auth/read_models.py": 1,
     "app/core/domain/models/device/aircon.py": 1,
     "app/core/domain/models/store/store.py": 2,
@@ -389,6 +393,7 @@ _COMMAND_CENSUS: dict[str, int] = {
     "app/core/ports/repositories/store_repository.py": 1,
     "app/core/ports/repositories/telemetry_repository.py": 4,
     "app/core/ports/repositories/work_order_repository.py": 2,
+    "app/core/ports/unit_of_work.py": 1,
 }
 
 

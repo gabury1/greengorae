@@ -53,22 +53,39 @@ class TestIssue:
 class TestMarkSent:
     def test_보내면_시각이_찍힌다(self):
         cmd = _issued()
-        cmd.mark_sent(now=LATER)
+        cmd.mark_sent(now=LATER, mqtt_cmd_id=41)
         assert cmd.status is CommandStatus.SENT
         assert cmd.sent_at == LATER
 
+    def test_브로커가_준_번호를_payload_에_남긴다(self):
+        """ACK 가 돌아올 때 이 명령을 되찾는 열쇠다 — `payload->>'mqtt_cmd_id'` 로 찾는다.
+
+        전에는 저장소가 `jsonb_set` 으로 SQL 에서 얹어, 그 도메인 사실이 SQL 한 줄에만
+        있었다. 그래서 정본 U 의 통짜 UPDATE 로는 표현할 수 없었다.
+        """
+        cmd = _issued()
+        before = cmd.payload
+
+        cmd.mark_sent(now=LATER, mqtt_cmd_id=41)
+
+        assert cmd.payload["mqtt_cmd_id"] == 41
+        # 발행 때 넣은 명령 내용은 그대로 남는다.
+        assert {key: cmd.payload[key] for key in before} == before
+        # 넘겨받은 dict 를 제자리에서 고치지 않는다 — 호출자가 같은 객체를 쥐고 있을 수 있다.
+        assert "mqtt_cmd_id" not in before
+
     def test_대기가_아니면_거부한다(self):
         cmd = _issued()
-        cmd.mark_sent(now=LATER)
+        cmd.mark_sent(now=LATER, mqtt_cmd_id=41)
         with pytest.raises(AppException) as exc:
-            cmd.mark_sent(now=LATER)
+            cmd.mark_sent(now=LATER, mqtt_cmd_id=41)
         assert exc.value.error_code is DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN
 
 
 class TestMarkAcked:
     def test_보낸_뒤에만_확인할_수_있다(self):
         cmd = _issued()
-        cmd.mark_sent(now=NOW)
+        cmd.mark_sent(now=NOW, mqtt_cmd_id=41)
         cmd.mark_acked(now=LATER)
         assert cmd.status is CommandStatus.ACKED
         assert cmd.acked_at == LATER
@@ -86,13 +103,13 @@ class TestMarkAcked:
 
     def test_이미_보낸_것은_전송시각을_덮지_않는다(self):
         cmd = _issued()
-        cmd.mark_sent(now=NOW)
+        cmd.mark_sent(now=NOW, mqtt_cmd_id=41)
         cmd.mark_acked(now=LATER)
         assert cmd.sent_at == NOW and cmd.acked_at == LATER
 
     def test_이미_끝난_것은_거부한다(self):
         cmd = _issued()
-        cmd.mark_sent(now=NOW)
+        cmd.mark_sent(now=NOW, mqtt_cmd_id=41)
         cmd.fail("장치 무응답", now=LATER)
         with pytest.raises(AppException):
             cmd.mark_acked(now=LATER)
@@ -106,13 +123,13 @@ class TestFail:
         assert pending.error_message == "발행 실패"
 
         sent = _issued()
-        sent.mark_sent(now=NOW)
+        sent.mark_sent(now=NOW, mqtt_cmd_id=41)
         sent.fail("장치 거부", now=LATER)
         assert sent.status is CommandStatus.FAILED
 
     def test_이미_끝난_것은_거부한다(self):
         cmd = _issued()
-        cmd.mark_sent(now=NOW)
+        cmd.mark_sent(now=NOW, mqtt_cmd_id=41)
         cmd.mark_acked(now=LATER)
         with pytest.raises(AppException) as exc:
             cmd.fail("뒤늦은 실패", now=LATER)
@@ -122,14 +139,14 @@ class TestFail:
 class TestExpire:
     def test_만료시각이_지나면_만료할_수_있다(self):
         cmd = _issued(ttl=timedelta(minutes=5))
-        cmd.mark_sent(now=NOW)
+        cmd.mark_sent(now=NOW, mqtt_cmd_id=41)
         cmd.expire(now=NOW + timedelta(minutes=6))
         assert cmd.status is CommandStatus.EXPIRED
         assert cmd.is_settled() is True
 
     def test_아직_안_지났으면_거부한다(self):
         cmd = _issued(ttl=timedelta(minutes=5))
-        cmd.mark_sent(now=NOW)
+        cmd.mark_sent(now=NOW, mqtt_cmd_id=41)
         with pytest.raises(AppException) as exc:
             cmd.expire(now=NOW + timedelta(minutes=1))
         assert exc.value.error_code is DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN
@@ -137,13 +154,13 @@ class TestExpire:
     def test_만료시각이_없으면_만료하지_않는다(self):
         # 유효 시간을 안 준 명령은 스스로 늙지 않는다 — 실패로 끝내야 한다.
         cmd = _issued()
-        cmd.mark_sent(now=NOW)
+        cmd.mark_sent(now=NOW, mqtt_cmd_id=41)
         with pytest.raises(AppException):
             cmd.expire(now=NOW + timedelta(days=1))
 
     def test_끝난_것은_만료하지_않는다(self):
         cmd = _issued(ttl=timedelta(minutes=5))
-        cmd.mark_sent(now=NOW)
+        cmd.mark_sent(now=NOW, mqtt_cmd_id=41)
         cmd.mark_acked(now=NOW)
         with pytest.raises(AppException):
             cmd.expire(now=NOW + timedelta(minutes=6))
@@ -168,7 +185,7 @@ class TestSettled:
         assert _issued().is_settled() is False
         for finish in ("ack", "fail", "expire"):
             cmd = _issued(ttl=timedelta(minutes=5))
-            cmd.mark_sent(now=NOW)
+            cmd.mark_sent(now=NOW, mqtt_cmd_id=41)
             if finish == "ack":
                 cmd.mark_acked(now=NOW)
             elif finish == "fail":

@@ -1,0 +1,67 @@
+"""UnitOfWork 포트 — 여러 저장소 호출을 한 트랜잭션으로 묶는 경계.
+
+**왜 포트인가.** 헥사고날에서 포트는 코어 안에 있고, 도메인이 포트를 부르는 것이 그 설계의
+목적이다. 그러므로 트랜잭션 경계를 도메인·응용 층이 아는 것은 층 위반이 아니다 — 그 층이
+아는 것은 "여기부터 여기까지가 한 덩어리"라는 **의도**뿐이고, 그것이 SQL 트랜잭션인지
+무엇인지는 어댑터가 안다. 이 파일에 SQLAlchemy 타입이 하나도 없는 것이 그 계약이다.
+
+**무엇을 고치려고 만들었나.** 지금 트랜잭션을 여는 도구(`write_tx`)가 어댑터 안에만 있다.
+그래서 "이 셋은 한 트랜잭션이어야 한다"는 요구가 곧 "이 셋을 한 저장소 메서드에 넣어라"가
+됐고, **조율이 트랜잭션을 따라 어댑터로 내려왔다.** 그 결과가 셋이다:
+
+  · 어댑터가 도메인 팩토리를 부른다 (`Membership.grant` 를 저장소가 세운다)
+  · 어댑터가 도메인 규칙을 SQL 로 진다 (폐기 멱등 가드·전이 판정·연결 가능 판정)
+  · 한 저장소가 남의 테이블을 UPDATE 한다 (`release` 가 `nodes` 를, `close` 가 `stores` 를)
+
+셋은 증상이 다르지만 뿌리가 하나다. 이 포트가 그 뿌리를 옮긴다 — 조율이 있어야 할 자리
+(도메인 서비스·usecase)에서 트랜잭션을 열 수 있게 되면, 위 셋을 각각 제자리로 돌릴 수 있다.
+
+**쓰는 법.**
+
+    with self.uow:
+        hub = self.hub_repository.find(hub_id, store_id=store_id)
+        hub.release_from_store(now=now)
+        self.hub_repository.update(hub.id, lambda h: h.release_from_store(now=now))
+        self.node_repository.clear_aircons_of_hub(hub.id)
+    # 블록이 정상 종료하면 커밋, 예외가 나면 롤백
+
+블록 안에서 부른 저장소 메서드는 **자기 트랜잭션을 새로 열지 않고 이 트랜잭션에 합류한다.**
+그래서 기존 저장소를 한 줄도 안 고치고 감쌀 수 있다 — 전환을 한 슬롯씩 할 수 있다는 뜻이다.
+
+**커밋을 노출하지 않는다.** `uow.commit()` 같은 메서드를 두지 않는 것은 의도다. `write_tx`
+가 존재하는 이유가 "`session.commit()` 을 빠뜨리면 쓴 값이 조용히 사라지고 에러도 안 난다"
+였는데, 커밋을 손에 쥐여 주면 그 함정이 한 층 위로 올라올 뿐이다. 정상 종료 = 커밋이다.
+
+⚠️ **못 묶는 것이 있다.** `PostgresTelemetryRepository` 는 `Session` 이 아니라
+`engine.begin()`(Core Connection)으로 자기 트랜잭션을 연다. 이 경계는 `Session` 을 공유하는
+방식이라 그쪽은 **합류하지 않는다** — 같은 `with` 안에 있어도 별도 트랜잭션이다.
+세는 명령: `grep -rn "engine.begin()" app/core/adapters/outbound/persistence/*.py`
+출력에는 주석 안의 언급도 섞여 나온다 — 실제 호출은 `with self.engine.begin()` 형태다.
+"""
+
+from __future__ import annotations
+
+from typing import Protocol, runtime_checkable
+
+
+@runtime_checkable
+class UnitOfWork(Protocol):
+    """한 트랜잭션의 수명을 `with` 블록으로 표현하는 경계.
+
+    구현체는 블록 진입에서 트랜잭션을 열고, **정상 종료에서 커밋 · 예외에서 롤백**한다.
+    """
+
+    def __enter__(self) -> "UnitOfWork":
+        """트랜잭션을 연다.
+
+        Raises:
+            RuntimeError: 이미 열린 트랜잭션 안에서 다시 열면. **중첩을 허용하지 않는다** —
+                안쪽 블록이 조용히 no-op 이 되면 "여기서 커밋된다"는 읽는 사람의 기대가
+                깨지고, 바깥이 롤백될 때 안쪽이 쓴 것도 함께 사라지는 것이 안 보인다.
+                한 덩어리로 묶고 싶으면 바깥 하나만 열어라.
+        """
+        ...
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        """정상 종료면 커밋, 예외면 롤백한다. 예외를 삼키지 않는다."""
+        ...
