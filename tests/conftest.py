@@ -67,10 +67,10 @@ class FakeDeviceRepository(AirconRepository):
 
     def update(
         self,
-        aircon_id: UUID,
-        mutate: Callable[[Aircon], None],
         *,
         store_id: UUID,
+        aircon_id: UUID,
+        mutate: Callable[[Aircon], None],
     ) -> Aircon:
         # 경계 판정이 "잠그는 SELECT" 자리다 — 실 어댑터와 같은 시점에 404 를 낸다.
         aircon = self.aircons.get(aircon_id)
@@ -84,7 +84,7 @@ class FakeDeviceRepository(AirconRepository):
         self.aircons[aircon_id] = draft
         return draft
 
-    def delete(self, aircon_id: UUID, *, store_id: UUID) -> int:
+    def delete(self, *, store_id: UUID, aircon_id: UUID) -> int:
         # 경계 판정이 "잠그는 SELECT" 자리다 — 실 어댑터와 같은 시점에 404 를 낸다.
         # 판정을 통과한 뒤에야 노드가 풀린다(타 매장 호출은 노드를 건드리지 않는다).
         aircon = self.aircons.get(aircon_id)
@@ -104,7 +104,7 @@ class FakeDeviceRepository(AirconRepository):
         del self.aircons[aircon_id]
         return unpaired
 
-    def find(self, aircon_id: UUID, *, store_id: UUID | AnyStore) -> Optional[Aircon]:
+    def find(self, *, store_id: UUID | AnyStore, aircon_id: UUID) -> Optional[Aircon]:
         aircon = self.aircons.get(aircon_id)
         if aircon is None:
             return None
@@ -139,7 +139,7 @@ class FakeDeviceRepository(AirconRepository):
         store_id: UUID,
         aircon_id: UUID,
     ) -> Optional[AirconWithNodesView]:
-        aircon = self.find(aircon_id, store_id=store_id)
+        aircon = self.find(store_id=store_id, aircon_id=aircon_id)
         if aircon is None:
             return None
         sensor_node = None
@@ -203,7 +203,7 @@ class FakeNodeRepository(NodeRepository):
         self.nodes[node.id] = node
         return node
 
-    def claim_slot(self, node_id: UUID, *, aircon_id: UUID, now: datetime) -> Node:
+    def claim_slot(self, *, aircon_id: UUID, node_id: UUID, now: datetime) -> Node:
         node = self.nodes.get(node_id)
         # 경계 판정이 "잠그는 SELECT" 자리다 — 실 어댑터는 이 질문을 쓰는 문장의 WHERE 로
         # 던진다("이 노드의 허브가 그 에어컨의 매장에 있나"). 못 찾는 것이 곧 거절이다.
@@ -348,7 +348,7 @@ class FakeHubRepository(HubRepository):
 
     # -- R --
 
-    def find(self, hub_id: UUID, *, store_id: UUID | AnyStore) -> Optional[Hub]:
+    def find(self, *, store_id: UUID | AnyStore, hub_id: UUID) -> Optional[Hub]:
         hub = self.hubs.get(hub_id)
         if hub is None:
             return None
@@ -372,10 +372,10 @@ class FakeHubRepository(HubRepository):
 
     def update(
         self,
-        hub_id: UUID,
-        mutate: Callable[[Hub], None],
         *,
         store_id: UUID | None,
+        hub_id: UUID,
+        mutate: Callable[[Hub], None],
     ) -> Hub:
         hub = self.hubs.get(hub_id)
         # `store_id=None` arm 은 "아직 미등록인 허브만" 이다(IS NULL).

@@ -70,9 +70,9 @@ class HubService:
         # 이름 없는(=MAC 이 이름인) 등록 상태가 커밋된 채 남았다.
         # 잠그는 술어가 `store_id IS NULL` 이라 "미등록인 것만 등록한다"가 SQL 에 있다.
         self.hub_repository.update(
-            hub.id,
-            lambda h: h.assign_to_store(store_id, name=name, now=now),
             store_id=None,
+            hub_id=hub.id,
+            mutate=lambda h: h.assign_to_store(store_id, name=name, now=now),
         )
         logger.info(
             "허브 등록",
@@ -105,7 +105,7 @@ class HubService:
         #  실을 MAC 을 얻기 위해서다. U 는 갱신된 허브를, `unpair_all` 은 rowcount 만
         #  돌려준다. 이 읽기는 `UnitOfWork` 블록 **밖**이다 — R 슬롯은 자기 세션을 따로
         #  열어 합류하지 않으므로 안에 둬도 같은 트랜잭션이 아니다.)
-        hub = self.hub_repository.find(hub_id, store_id=store_id)
+        hub = self.hub_repository.find(store_id=store_id, hub_id=hub_id)
         if hub is None:
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
         # 소속 해제와 하위 노드↔에어컨 매핑 해제가 한 트랜잭션이다 — 갈려 있으면
@@ -125,9 +125,9 @@ class HubService:
             # 소속 해제 판정·대입은 엔티티가 진다(`Hub.release_from_store` — 멱등).
             # 전에는 같은 규칙이 어댑터 SQL 에 따로 살았고 그 메서드는 호출자가 0이었다.
             self.hub_repository.update(
-                hub_id,
-                lambda h: h.release_from_store(now=now),
                 store_id=store_id,
+                hub_id=hub_id,
+                mutate=lambda h: h.release_from_store(now=now),
             )
             count = self.node_repository.unpair_all(hub_id=hub_id)
         logger.info(
@@ -156,7 +156,7 @@ class HubService:
         # 경계 없는 조회를 **말한다**. 이 경로(resolve_mac)는 MQTT 발행 토픽을 만들려고
         # hub_id 를 MAC 으로 푸는 자리라 매장 맥락 자체가 없다 — 명령 발행 인가는
         # 그 위(라우터·usecase)에서 이미 끝나 있다.
-        return self.hub_repository.find(hub_id, store_id=ANY_STORE)
+        return self.hub_repository.find(store_id=ANY_STORE, hub_id=hub_id)
 
     def resolve_mac(self, hub_id: str) -> str:
         """허브 식별자를 MAC으로 해석한다 — UUID면 매핑을 조회하고, 아니면 이미 MAC으로 본다.

@@ -244,7 +244,7 @@ def test_find_restores_stored_status_verbatim():
     stale = datetime.now(timezone.utc) - timedelta(seconds=1000)
     repo = PostgresHubRepository(FakeSessionFactory([_hub_row(last_seen_at=stale)]))
 
-    hub = repo.find(uuid4(), store_id=uuid4())
+    hub = repo.find(store_id=uuid4(), hub_id=uuid4())
 
     assert hub.status == "ONLINE"
 
@@ -254,7 +254,7 @@ def test_find_with_any_store_restores_stored_status_verbatim():
     stale = datetime.now(timezone.utc) - timedelta(seconds=1000)
     repo = PostgresHubRepository(FakeSessionFactory([_hub_row(last_seen_at=stale)]))
 
-    hub = repo.find(uuid4(), store_id=ANY_STORE)
+    hub = repo.find(store_id=ANY_STORE, hub_id=uuid4())
 
     assert hub.status == "ONLINE"
 

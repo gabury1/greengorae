@@ -208,10 +208,10 @@ class PostgresMembershipRepository(MembershipRepository):
 
     def update(
         self,
-        membership_id: UUID,
-        mutate: Callable[[Membership], None],
         *,
         member_id: UUID,
+        membership_id: UUID,
+        mutate: Callable[[Membership], None],
     ) -> Membership:
         """비관적 락 5단계. 결합 PATCH(role+status)가 한 트랜잭션으로 남는다."""
         memberships = MembershipRow.__table__

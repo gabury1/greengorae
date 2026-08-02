@@ -42,8 +42,8 @@ class UpdateMembershipUsecase:
         # 요청이 프로세스 안까지 들어오지 않는다. 부재는 U 가 404 로 던진다(구 계약의
         # `None` 반환이 정본 규약 `-> E` 로 바뀌면서 이 자리의 가드가 사라졌다).
         membership = self.membership_repository.update(
-            membership_id,
-            membership_mutation(fields, now=self.clock()),
             member_id=member_id,
+            membership_id=membership_id,
+            mutate=membership_mutation(fields, now=self.clock()),
         )
         return membership_projection(self.admin_queries, membership.id)

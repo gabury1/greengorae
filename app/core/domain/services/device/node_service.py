@@ -55,10 +55,14 @@ class NodeService:
 
         # 레포 전체에서 유일한 정당 전역 조회다 — 노드→에어컨 역참조라 매장을 아직 모른다.
         # 경계는 바로 아래에서 친다: 찾은 aircon.store_id 로 hub 를 다시 조회한다.
-        aircon = self.aircon_repository.find(aircon_id, store_id=ANY_STORE)
+        aircon = self.aircon_repository.find(store_id=ANY_STORE, aircon_id=aircon_id)
         # aircon이 없으면 hub 조회가 불가하므로 None을 넘긴다(정책이 AIRCON_NOT_FOUND 먼저 발동).
         # 타 매장 노드를 남의 에어컨에 붙이는 것을 hub 존재로 차단한다.
-        hub = self.hub_repository.find(node.hub_id, store_id=aircon.store_id) if aircon is not None else None
+        hub = (
+            self.hub_repository.find(store_id=aircon.store_id, hub_id=node.hub_id)
+            if aircon is not None
+            else None
+        )
         PairingService.check_placement(node, aircon, hub, aircon_id)
 
         return node
@@ -68,7 +72,7 @@ class NodeService:
         # 사이에 낀 요청이 같은 슬롯을 채워 부분 유니크가 걸린다(구 어댑터 주석의 TOCTOU).
         # 매장 경계도 이 원자가 쓰는 문장의 WHERE 로 진다 — 위 검증은 좋은 에러 메시지를
         # 위한 것이고, "허브가 아직 이 매장 소속인가"의 최종 판정은 쓰기 시점에 있다.
-        self.node_repository.claim_slot(node_id, aircon_id=aircon_id, now=now)
+        self.node_repository.claim_slot(aircon_id=aircon_id, node_id=node_id, now=now)
         # 페어링은 되돌리기 어려운 매핑 변경이라 audit 로그그룹에 남긴다(누가 언제 어떤 매핑을 걸었나 추적용).
         logger.info(
             "노드 페어링",

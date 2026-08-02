@@ -161,7 +161,7 @@ class PostgresNodeRepository(NodeRepository):
         # `now()`로 썼으므로 임계 안이다. 같은 값이면 담지 않는 쪽을 고른다.
         return self._node(row)
 
-    def claim_slot(self, node_id: UUID, *, aircon_id: UUID, now: datetime) -> Node:
+    def claim_slot(self, *, aircon_id: UUID, node_id: UUID, now: datetime) -> Node:
         """슬롯 점유 — 선점자 축출 + 신규 점유를 한 트랜잭션으로, 경계 술어를 쓰는 문장 안에.
 
         ⚠️ **이 레포의 락 순서는 `aircons → hubs → nodes` 다.** 이 원자가 셋을 다 만지는
@@ -208,8 +208,8 @@ class PostgresNodeRepository(NodeRepository):
         적어 뒀다 — 술어가 홀로 서면 해제와 겹친 트랜잭션이 옛 소속을 읽고 통과한다.
 
         **왜 이 원자가 `UnitOfWork` 로 안 접히나**(2026-08-02 판정). 접으려면 (1)을
-        서비스가 표현할 수 있어야 하는데 그럴 슬롯이 없다. `HubRepository.find(hub_id,
-        store_id=…)` 로는 부족하다 — 이유가 둘이다:
+        서비스가 표현할 수 있어야 하는데 그럴 슬롯이 없다. `HubRepository.find(store_id=…,
+        hub_id=…)` 로는 부족하다 — 이유가 둘이다:
           · 락을 안 잡는다. 술어는 문장 시작 시점의 커밋된 값만 보므로, 겹친 해제가
             옛 소속을 읽고 통과한 뒤 커밋되는 창이 그대로 다시 열린다(위 포트
             docstring 의 두 방향 결말 중 한쪽이 깨진다).

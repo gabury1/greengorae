@@ -127,8 +127,16 @@ class NodeRepository(Protocol):
         """
         ...
 
-    def claim_slot(self, node_id: UUID, *, aircon_id: UUID, now: datetime) -> Node:
+    def claim_slot(self, *, aircon_id: UUID, node_id: UUID, now: datetime) -> Node:
         """에어컨의 (그 노드 타입) 슬롯을 점유한다 — 선점자 축출 + 신규 점유를 **한 트랜잭션**으로.
+
+        인자는 전부 키워드 전용이고 순서는 **경계 → 식별자 → 나머지**다. 여기서 경계는
+        `aircon_id` — 매장 술어가 그 값에서 파생되고(아래 스칼라 서브쿼리) 잠그는 순서의
+        머리도 aircons 다. 순서 규칙과 "엔티티에도 있는 값을 왜 또 받나"의 정본은
+        `ports/repositories/store_scope.py` 다. 이 슬롯에서 그 둘째 근거의 모양:
+        `aircon_id` 는 `PATCH /dashboard/stores/{store_id}/aircons/{aircon_id}/nodes` 의
+        **경로**에서 오고 `node_id` 는 **요청 본문**에서 온다 — 둘은 각각 클라이언트가
+        주장하는 값이라, 슬롯이 그 쌍이 실제로 같은 매장 안인지를 술어로 검증한다.
 
         **왜 원자인가.** 전에는 usecase 가 `find_node_by_aircon_and_type`(조회) →
         `update_node_aircon(선점자, None)` → `update_node_aircon(신규, aircon)` 을 **세
@@ -199,7 +207,7 @@ class NodeRepository(Protocol):
 
         **왜 이 원자는 `UnitOfWork` 로 안 접히나**(2026-08-02 판정). 접으려면 위 (1)
         (hubs 행 락 + 매장 경계)을 서비스가 표현할 수 있어야 하는데 그럴 슬롯이 없다.
-        `HubRepository.find(hub_id, store_id=…)` 는 경계는 지지만 **락을 안 잡고**,
+        `HubRepository.find(store_id=…, hub_id=…)` 는 경계는 지지만 **락을 안 잡고**,
         애초에 R 슬롯은 `write_tx` 를 안 거쳐 UoW 의 주변 세션에 **합류하지 않는다**
         (`adapters/outbound/persistence/write_tx.py` 의 "주변 트랜잭션에 합류한다" 절).
         그 자리를 락 잡는 슬롯으로 새로 여는 것은 이 판의 범위 밖이라, **(3)만 엔티티를

@@ -74,7 +74,7 @@ class FakeHubRepo:
 
     _HUBS = {HUB_ID: STORE_ID, FOREIGN_HUB_ID: OTHER_STORE_ID}
 
-    def find(self, hub_id, *, store_id):
+    def find(self, *, store_id, hub_id):
         assert store_id is not ANY_STORE, "작업서 생성은 경계 안에서만 읽는다"
         owner = self._HUBS.get(hub_id)
         if owner is None or owner != store_id:

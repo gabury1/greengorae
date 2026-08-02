@@ -1488,6 +1488,97 @@ def test_find_all_slot_inventory_is_registered() -> None:
 
 
 # ----------------------------------------------------------------------------
+# 경계 인자는 맨 앞이다 — 슬롯 이름을 안 가리고 전수로 잰다
+# ----------------------------------------------------------------------------
+#
+# 2026-08-02 은수 결정으로 경계를 맨 앞 키워드 전용으로 옮겼다(`store_scope.py` 의 "인자
+# 순서" 절). 그 순서를 재는 자리가 처음엔 저장소별 계약 파일 셋
+# (`test_{aircon,hub,node}_repository_contract.py`)뿐이었는데, **계약 파일이 없는 저장소의
+# 슬롯은 그 그물 밖이었다** — `MembershipRepository.update` 가 그랬고, 하필 그 슬롯이 이
+# 판의 질문("엔티티에 `member_id` 가 있는데 왜 또 받나")이 나온 자리다.
+#
+# 그래서 여기서는 **슬롯 이름을 안 가리고** 판정한다: 어떤 슬롯이든 아래 이름을 **기본값
+# 없는 키워드 전용**으로 받으면 그것이 경계이고, 경계는 `self` 다음 첫 인자여야 한다.
+# 저장소별 계약 파일의 같은 검사는 지우지 않는다 — 그쪽은 타입(`AnyStore` arm 유무)까지
+# 재고 여기는 순서만 잰다.
+#
+# ⚠️ **기본값이 있으면 경계가 아니다.** `find_all(*, store_id, hub_id=UNSET, …)` 의
+#    `hub_id`·`aircon_id` 는 필터라 여기 안 걸린다. 그 구별이 곧 3어휘 규약이다.
+# ⚠️ **위치 인자로 받으면 여기 안 걸린다.** 이 레포에서 "경계" 의 정의가 *키워드 전용 +
+#    기본값 없음* 이고(`test_scope_is_keyword_only_and_has_no_default`), 위치 인자인
+#    `store_id` 는 그 정의상 경계가 아니다(오늘은 `TelemetryRepository` 의 조회 슬롯 하나).
+#    그 자리를 경계로 삼고 싶으면 먼저 키워드 전용으로 옮겨라 — 그러면 여기 걸린다.
+# ⚠️ **저장소 슬롯만 본다.** 경계는 *저장 계층이 무엇을 좁히나* 라는 개념이라, 같은 이름이
+#    나와도 도메인 쪽은 뜻이 다르다 — `Membership.grant(*, member_id, store_id, …)` 의 둘은
+#    좁히는 술어가 아니라 **그 엔티티를 세우는 데 필요한 값**이고, 순서를 강제할 근거가 없다.
+#    사정거리를 넓히려면 그 자리의 "경계" 가 무슨 뜻인지부터 정해야 한다.
+_BOUNDARY_PARAMS = ("store_id", "member_id", "aircon_id", "hub_id")
+# 저장소 포트와 그 Postgres 어댑터. 조회 포트(`ports/queries/`)는 안 본다 — 그쪽은 아직
+# 경계를 키워드 전용으로 옮기지 않았고(위 ⚠️), 옮기는 것은 별건이다.
+_BOUNDARY_SCAN_ROOTS = (
+    APP_ROOT / "core" / "ports" / "repositories",
+    APP_ROOT / "core" / "adapters" / "outbound" / "persistence",
+)
+
+
+def _boundary_scan_files() -> list[Path]:
+    ports = _iter_py_files(_BOUNDARY_SCAN_ROOTS[0])
+    adapters = [p for p in _iter_py_files(_BOUNDARY_SCAN_ROOTS[1]) if p.name.startswith("postgres_")]
+    return sorted(ports + adapters)
+
+
+def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
+    """경계를 받는 슬롯을 훑어 위반과 **발견 수**를 함께 돌려준다(0 을 통과로 위장하지 않기)."""
+    violations: list[str] = []
+    seen = 0
+    for path in paths:
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, _INIT_DEF_TYPES) or node.name.startswith("_"):
+                continue
+            args = node.args
+            defaults = dict(zip((a.arg for a in args.kwonlyargs), args.kw_defaults or [], strict=True))
+            boundaries = [n for n in _BOUNDARY_PARAMS if defaults.get(n, "missing") is None]
+            if not boundaries:
+                continue
+            seen += 1
+            where = f"{str(path.relative_to(APP_ROOT.parent))}:{node.lineno}"
+            names = [a.arg for a in args.posonlyargs + args.args if a.arg not in ("self", "cls")]
+            names += [a.arg for a in args.kwonlyargs]
+            if names[0] not in boundaries:
+                violations.append(
+                    f"{where}: {node.name} 의 경계 {boundaries} 가 맨 앞이 아니다 — {names}. "
+                    "경계는 무엇을 좁히는지를 말하므로 먼저 읽혀야 하고, 뒤로 밀리면 그 앞에 "
+                    "위치 인자를 둘 수 있게 되어 '전부 키워드 전용' 이 조용히 깨진다"
+                )
+    return violations, seen
+
+
+# 오늘 경계를 받는 슬롯 수. 이 수를 고치는 행위가 "새 경계 슬롯을 보고 순서를 확인했다"는
+# 서명이다. 어디인지는 이 주석이 아니라 위 스캐너가 안다 — 이름을 여기 나열하면 낡는다.
+#
+# 포트와 어댑터가 짝이라 이 수는 **짝수**여야 한다(2026-08-02 실측: 16 + 16). 홀수가 되면
+# 한쪽에만 경계가 있다는 뜻이고, 그것은 순서 문제가 아니라 **포트↔구현 어긋남**이다 —
+# 이 판에서 실제로 났던 사고(`HubRepository.release` 가 포트에서만 걷힌 자리)와 같은 모양이다.
+_EXPECTED_BOUNDARY_SLOTS = 32
+
+
+def test_the_boundary_argument_comes_first() -> None:
+    """경계는 `self` 다음 첫 인자다 — 포트든 어댑터든, 슬롯 이름을 안 가린다.
+
+    근거는 `ports/repositories/store_scope.py` 의 "인자 순서" 절이다. 읽는 순서가 좁히는
+    순서와 같아지고, `SELECT … WHERE <경계> AND id = … FOR UPDATE` 의 술어 순서와도 같다.
+    """
+    violations, seen = _boundary_first_violations(_boundary_scan_files())
+    assert violations == [], "\n".join(violations)
+    assert seen == _EXPECTED_BOUNDARY_SLOTS, (
+        f"경계를 받는 슬롯 재고가 달라졌다 — 발견 {seen}개(등록 {_EXPECTED_BOUNDARY_SLOTS}).\n"
+        "늘었다면 그 슬롯의 경계가 맨 앞인지 확인한 뒤 이 수를 올려라. 줄었다면 경계를 "
+        "정말 걷은 것이 맞는지 확인하라 — 기본값이 생겨도 여기서 조용히 줄어든다."
+    )
+
+
+# ----------------------------------------------------------------------------
 # 엔티티를 받는 생성 슬롯의 `.values()` 키 집합 (래칫)
 # ----------------------------------------------------------------------------
 #

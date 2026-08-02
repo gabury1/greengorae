@@ -49,6 +49,18 @@ class TestStoreScopeIsNotFailOpen:
         )
         assert param.kind is inspect.Parameter.KEYWORD_ONLY
 
+    @pytest.mark.parametrize("owner", [AirconRepository, PostgresAirconRepository])
+    @pytest.mark.parametrize("slot", ["find", "update", "delete"])
+    def test_scope_comes_first(self, owner, slot):
+        """경계가 맨 앞이다 — 근거는 `ports/repositories/store_scope.py` 의 "인자 순서" 절.
+
+        `self` 를 뺀 첫 인자가 `store_id` 여야 한다. 뒤로 밀리면 그 앞에 위치 인자를 둘 수
+        있게 되어(파이썬은 키워드 전용을 위치 인자 뒤에만 허용한다) "이 슬롯의 인자는
+        전부 키워드 전용" 이라는 성질이 조용히 깨진다.
+        """
+        names = [n for n in inspect.signature(getattr(owner, slot)).parameters if n != "self"]
+        assert names[0] == "store_id", f"{slot}: 경계가 맨 앞이 아니다 — {names}"
+
     def test_delete_does_not_accept_any_store(self):
         """쓰기에는 `AnyStore` arm 이 없다 — 경계 없는 삭제를 필요로 하는 호출자가 0건이다."""
         annotation = inspect.signature(AirconRepository.delete).parameters["store_id"].annotation
@@ -57,13 +69,13 @@ class TestStoreScopeIsNotFailOpen:
     def test_calling_delete_without_a_scope_is_a_runtime_error(self):
         repo = FakeDeviceRepository()
         with pytest.raises(TypeError):
-            repo.delete(uuid4())
+            repo.delete(aircon_id=uuid4())
 
     def test_calling_find_without_a_scope_is_a_runtime_error(self):
         """전역 조회를 하려면 `ANY_STORE` 를 **말해야** 한다 — 생략은 못 한다."""
         repo = FakeDeviceRepository()
         with pytest.raises(TypeError):
-            repo.find(uuid4())
+            repo.find(aircon_id=uuid4())
 
     def test_update_does_not_accept_any_store(self):
         """쓰기에는 `AnyStore` arm 이 없다 — 경계 없는 갱신을 필요로 하는 호출자가 0건이다."""
@@ -158,6 +170,6 @@ class TestFakeUpdateRollsBackOnCallbackFailure:
             raise RuntimeError("콜백 중간 실패")
 
         with pytest.raises(RuntimeError):
-            repo.update(aircon.id, _boom, store_id=store_id)
+            repo.update(store_id=store_id, aircon_id=aircon.id, mutate=_boom)
 
         assert repo.aircons[aircon.id].name == "홀"

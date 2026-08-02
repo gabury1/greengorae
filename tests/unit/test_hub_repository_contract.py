@@ -38,6 +38,18 @@ class TestStoreScopeIsNotFailOpen:
             f"{slot}: 위치인자로 두면 순서를 헷갈려 hub_id 자리에 store_id 가 들어간다"
         )
 
+    @pytest.mark.parametrize("owner", [HubRepository, PostgresHubRepository])
+    @pytest.mark.parametrize("slot", ["find", "find_all", "update"])
+    def test_scope_comes_first(self, owner, slot):
+        """경계가 맨 앞이다 — 근거는 `ports/repositories/store_scope.py` 의 "인자 순서" 절.
+
+        `self` 를 뺀 첫 인자가 `store_id` 여야 한다. 뒤로 밀리면 그 앞에 위치 인자를 둘 수
+        있게 되어(파이썬은 키워드 전용을 위치 인자 뒤에만 허용한다) "이 슬롯의 인자는
+        전부 키워드 전용" 이라는 성질이 조용히 깨진다.
+        """
+        names = [n for n in inspect.signature(getattr(owner, slot)).parameters if n != "self"]
+        assert names[0] == "store_id", f"{slot}: 경계가 맨 앞이 아니다 — {names}"
+
     @pytest.mark.parametrize("slot", ["update"])
     def test_writes_do_not_accept_any_store(self, slot):
         """쓰기에는 `AnyStore` arm 이 없다 — 경계 없는 갱신·해제를 필요로 하는 호출자가 0건이다.
@@ -174,6 +186,6 @@ class TestFakeUpdateRollsBackOnCallbackFailure:
             raise RuntimeError("콜백 중간 실패")
 
         with pytest.raises(RuntimeError):
-            repo.update(hub.id, _boom, store_id=store_id)
+            repo.update(store_id=store_id, hub_id=hub.id, mutate=_boom)
 
         assert repo.hubs[hub.id].name == "옛 이름"

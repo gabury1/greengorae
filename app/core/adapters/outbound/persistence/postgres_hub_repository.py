@@ -161,7 +161,7 @@ class PostgresHubRepository(HubRepository):
     # R                                                                    #
     # ------------------------------------------------------------------ #
 
-    def find(self, hub_id: UUID, *, store_id: UUID | AnyStore) -> Optional[Hub]:
+    def find(self, *, store_id: UUID | AnyStore, hub_id: UUID) -> Optional[Hub]:
         # store_id=UUID  : 테넌트(매장) 경계 안에서만 조회 → 타 매장 자원 접근 차단.
         # store_id=ANY_STORE: 매장 경계 없이 전역 조회 — MQTT 발행 토픽을 위한
         #   hub_id→MAC 해석(HubService.resolve_mac)용. 기본값이 없어서 "경계 없음"을
@@ -222,10 +222,10 @@ class PostgresHubRepository(HubRepository):
 
     def update(
         self,
-        hub_id: UUID,
-        mutate: Callable[[Hub], None],
         *,
         store_id: UUID | None,
+        hub_id: UUID,
+        mutate: Callable[[Hub], None],
     ) -> Hub:
         hubs = HubRow.__table__
         # 경계 술어. `None` 은 "필터 없음"이 아니라 `IS NULL`(= 아직 미등록)이다 —

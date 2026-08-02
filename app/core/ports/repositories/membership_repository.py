@@ -117,10 +117,10 @@ class MembershipRepository(Protocol):
 
     def update(
         self,
-        membership_id: UUID,
-        mutate: Callable[[Membership], None],
         *,
         member_id: UUID,
+        membership_id: UUID,
+        mutate: Callable[[Membership], None],
     ) -> Membership:
         """대상 행을 잠그고, 엔티티로 복원해 `mutate` 를 먹인 뒤, 통짜로 되쓴다.
 
@@ -132,6 +132,17 @@ class MembershipRepository(Protocol):
         `member_id` 는 경계다. **락 술어에 함께 건다** — 잠그고 나서 파이썬으로 비교하면
         그 사이가 TOCTOU 창이고, 남의 소속을 오조작하는 요청이 프로세스 안까지 들어온다.
         (매장 경계가 아니라 소유 회원 경계다. `memberships` 는 회원에 매달린 행이다.)
+        인자 순서는 `store_scope.py` 의 "인자 순서" 절 — 경계가 맨 앞이다.
+
+        ⚠️ **엔티티에도 `member_id` 가 있는데 왜 또 받나**(2026-08-02 은수 질문). 엔티티는
+        이 슬롯의 `SELECT … FOR UPDATE` 의 **결과로** 세워진다 — 술어를 걸 시점에는 아직
+        엔티티가 없다. 잠근 뒤에 `entity.member_id` 로 비교하는 모양은 두 가지를 못 지킨다:
+        비교와 락 사이가 창이고, 무엇보다 **이미 남의 행을 잠근 뒤**다.
+        그리고 이 값은 엔티티에서 파생된 것이 아니라 **클라이언트가 따로 주는 값**이다 —
+        라우트가 `/dashboard/users/{member_id}/memberships/{membership_id}` 라 둘이 각각
+        오고, 경계를 안 걸면 `PATCH /users/{A}/memberships/{B의 소속 id}` 가 통한다.
+        `membership_grants` 처럼 바로 위에서 `find_by(member_id=…)` 로 찾은 행을 넘기는
+        호출부에서는 값이 겹치지만, 그 조회는 잠그지 않으므로 여기서 다시 거는 것이 재확인이다.
 
         **저장 시점 불변식 둘**을 mutate 전/후 스냅샷 비교로 같은 트랜잭션에서 건다:
           ① 활성 owner 에서 벗어나면(강등 또는 보관) — 그 매장에 활성 owner 가 남는지 센다.

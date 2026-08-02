@@ -38,8 +38,8 @@ class ArchiveMembershipUsecase:
 
     def execute(self, *, member_id: UUID, membership_id: UUID) -> DashboardMembership:
         membership = self.membership_repository.update(
-            membership_id,
-            membership_mutation({"status": MembershipStatus.ARCHIVED.value}, now=self.clock()),
             member_id=member_id,
+            membership_id=membership_id,
+            mutate=membership_mutation({"status": MembershipStatus.ARCHIVED.value}, now=self.clock()),
         )
         return membership_projection(self.admin_queries, membership.id)

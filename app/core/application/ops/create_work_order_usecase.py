@@ -102,7 +102,7 @@ class CreateWorkOrderUsecase:
         # ② 남의 매장 허브가 프로세스에 들어온다(로그·타이밍으로 샌다),
         # ③ 읽기와 쓰기 사이에 소속이 바뀌면 판정이 낡는다(한 문장이면 낄 틈이 없다).
         for hub_id in hub_ids:
-            hub = self._hubs.find(hub_id, store_id=store_id)
+            hub = self._hubs.find(store_id=store_id, hub_id=hub_id)
             # 못 찾는 것이 곧 거절이다 — "없는 허브"와 "타 매장 허브"가 여기서 한 답으로
             # 접힌다. 그게 이 판의 목적이다(cross-tenant 는 404 로 나간다).
             if hub is None:
@@ -115,7 +115,7 @@ class CreateWorkOrderUsecase:
             # 노드는 자체 store_id가 없어 소속 허브를 통해 매장 소속을 역추적한다.
             # 알아낸 hub_id 를 **다음 질문의 술어로** 쓴다 — "이 매장에서 저 허브를 찾아봐".
             # 못 찾으면 그게 답이다(전에도 `hub is None` 은 같은 코드로 떨어졌다).
-            if self._hubs.find(node.hub_id, store_id=store_id) is None:
+            if self._hubs.find(store_id=store_id, hub_id=node.hub_id) is None:
                 raise AppException(OpsErrorCode.WORK_ORDER_DEVICE_NOT_IN_STORE)
 
         # 작업서 자체의 판단은 엔티티가 진다 — 이름 trim, 세 길이 상한, "예약 상태로

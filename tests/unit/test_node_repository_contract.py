@@ -147,7 +147,7 @@ def _claim_slot_statements(*, raise_on: int | None = None) -> list[Any]:
     session = _RecordingSession(_CLAIM_SLOT_SCRIPT, raise_on=raise_on)
     repo = PostgresNodeRepository(_SessionFactory(session))
     try:
-        repo.claim_slot(uuid4(), aircon_id=uuid4(), now=datetime.now(timezone.utc))
+        repo.claim_slot(aircon_id=uuid4(), node_id=uuid4(), now=datetime.now(timezone.utc))
     except AppException:
         pass
     return session.statements
@@ -216,7 +216,7 @@ class TestTheBoundaryIsInTheWritingStatement:
         repo = PostgresNodeRepository(_SessionFactory(session))
 
         with pytest.raises(AppException) as exc:
-            repo.claim_slot(uuid4(), aircon_id=uuid4(), now=datetime.now(timezone.utc))
+            repo.claim_slot(aircon_id=uuid4(), node_id=uuid4(), now=datetime.now(timezone.utc))
 
         assert exc.value.error_code is DeviceErrorCode.NODE_ALREADY_PAIRED
         assert len(session.statements) == 4, "판정이 거절했는데 점유 UPDATE 가 발행됐다"
@@ -254,7 +254,7 @@ class TestTheBoundaryIsInTheWritingStatement:
         repo = PostgresNodeRepository(_SessionFactory(session))
 
         with pytest.raises(AppException) as exc:
-            repo.claim_slot(uuid4(), aircon_id=uuid4(), now=datetime.now(timezone.utc))
+            repo.claim_slot(aircon_id=uuid4(), node_id=uuid4(), now=datetime.now(timezone.utc))
 
         assert exc.value.error_code is DeviceErrorCode.AIRCON_NODE_SLOT_TAKEN
 
@@ -264,7 +264,7 @@ class TestTheBoundaryIsInTheWritingStatement:
         repo = PostgresNodeRepository(_SessionFactory(session))
 
         with pytest.raises(AppException) as exc:
-            repo.claim_slot(uuid4(), aircon_id=uuid4(), now=datetime.now(timezone.utc))
+            repo.claim_slot(aircon_id=uuid4(), node_id=uuid4(), now=datetime.now(timezone.utc))
 
         assert exc.value.error_code is DeviceErrorCode.NODE_NOT_IN_STORE
         assert len(session.statements) == 2, "경계 판정 전에 쓰기가 발행됐다"
@@ -278,7 +278,7 @@ class TestTheBoundaryIsInTheWritingStatement:
         repo = PostgresNodeRepository(_SessionFactory(session))
 
         with pytest.raises(AppException) as exc:
-            repo.claim_slot(uuid4(), aircon_id=uuid4(), now=datetime.now(timezone.utc))
+            repo.claim_slot(aircon_id=uuid4(), node_id=uuid4(), now=datetime.now(timezone.utc))
 
         assert exc.value.error_code is DeviceErrorCode.NODE_NOT_IN_STORE
         assert len(session.statements) == 1, "에어컨 락이 0행인데 아래 문장이 발행됐다"
@@ -428,11 +428,26 @@ class TestSignaturesEncodeTheContract:
             FakeNodeRepository(FakeDeviceRepository()).find_all()
 
     @pytest.mark.parametrize("owner", [NodeRepository, PostgresNodeRepository])
-    def test_claim_slot_takes_its_pair_and_clock_by_keyword(self, owner):
+    def test_claim_slot_puts_its_scope_first(self, owner):
+        """경계가 맨 앞이다 — 근거는 `ports/repositories/store_scope.py` 의 "인자 순서" 절.
+
+        이 슬롯의 경계는 `aircon_id` 다: 매장 술어가 그 값에서 파생되고(스칼라 서브쿼리)
+        락 순서의 머리도 aircons 다. 뒤로 밀리면 그 앞에 위치 인자를 둘 수 있게 되어
+        "인자가 전부 키워드 전용" 이라는 성질이 조용히 깨진다.
+        """
+        names = [n for n in inspect.signature(getattr(owner, "claim_slot")).parameters if n != "self"]
+        assert names[0] == "aircon_id", f"claim_slot: 경계가 맨 앞이 아니다 — {names}"
+
+    @pytest.mark.parametrize("owner", [NodeRepository, PostgresNodeRepository])
+    def test_claim_slot_takes_every_argument_by_keyword(self, owner):
+        """경계(`aircon_id`)가 맨 앞으로 오면서 인자가 전부 키워드 전용이 됐다.
+
+        나란히 선 UUID 둘 중 어느 쪽이 에어컨이고 어느 쪽이 노드인지를 순서로 세지 않는다.
+        """
         params = inspect.signature(getattr(owner, "claim_slot")).parameters
-        for name in ("aircon_id", "now"):
+        for name in ("aircon_id", "node_id", "now"):
             assert params[name].kind is inspect.Parameter.KEYWORD_ONLY, (
-                f"claim_slot: {name} 을 위치인자로 두면 node_id 자리와 헷갈린다"
+                f"claim_slot: {name} 을 위치인자로 두면 나란히 선 UUID 둘이 뒤바뀐다"
             )
             assert params[name].default is inspect.Parameter.empty
 

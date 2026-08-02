@@ -81,7 +81,7 @@ class AirconService:
         # 사전 존재확인이 없어졌다 — 매장 경계 술어가 저장소의 잠그는 SELECT 로 들어가
         # 판정과 갱신이 한 트랜잭션에서 원자적으로 일어난다(TOCTOU 창 소멸).
         # 대상이 없거나 타 매장 것이면 저장소가 AIRCON_NOT_FOUND 를 던진다.
-        return self.aircon_repository.update(aircon_id, mutate, store_id=store_id)
+        return self.aircon_repository.update(store_id=store_id, aircon_id=aircon_id, mutate=mutate)
 
     def decommission(self, store_id: UUID, aircon_id: UUID) -> int:
         # update 와 같은 이유로 사전 존재확인이 없어졌다 — 매장 경계 술어가 저장소의
@@ -96,7 +96,7 @@ class AirconService:
         # → `claim_slot` 과 같은 모양). 이 메서드가 조율을 안 하는 것도 의도다: nodes 해제·
         # 제어 흔적 정리·행 삭제의 순서는 락 순서에 매여 있어서 `UnitOfWork` 로 올릴 수 없다
         # (근거와 그 순서를 재는 테스트 이름은 포트 `delete` docstring 에 있다).
-        return self.aircon_repository.delete(aircon_id, store_id=store_id)
+        return self.aircon_repository.delete(store_id=store_id, aircon_id=aircon_id)
 
     def get_detail(self, store_id: UUID, aircon_id: UUID) -> AirconWithNodesView | None:
         # 조회는 예외 없이 None 패스스루 — 존재판정을 호출측(어댑터)에 위임.

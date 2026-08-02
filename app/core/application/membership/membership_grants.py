@@ -142,7 +142,9 @@ def grant_in_transaction(
             requested_role=role.value,
         )
         return existing
-    return membership_repository.update(existing.id, _reach(role, now=now), member_id=member_id)
+    return membership_repository.update(
+        member_id=member_id, membership_id=existing.id, mutate=_reach(role, now=now)
+    )
 
 
 def promote_to_owner(
@@ -171,7 +173,7 @@ def promote_to_owner(
             )
         # 이미 owner·active 여도 U 를 태운다 — 구 `transfer_store_owner` 의 무조건 UPDATE.
         return membership_repository.update(
-            existing.id,
-            _reach(StoreRole.OWNER, now=now),
             member_id=member_id,
+            membership_id=existing.id,
+            mutate=_reach(StoreRole.OWNER, now=now),
         )

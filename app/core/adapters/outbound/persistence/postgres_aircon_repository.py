@@ -113,10 +113,10 @@ class PostgresAirconRepository(AirconRepository):
 
     def update(
         self,
-        aircon_id: UUID,
-        mutate: Callable[[Aircon], None],
         *,
         store_id: UUID,
+        aircon_id: UUID,
+        mutate: Callable[[Aircon], None],
     ) -> Aircon:
         aircons = AirconRow.__table__
         try:
@@ -194,7 +194,7 @@ class PostgresAirconRepository(AirconRepository):
         # (5) 갱신된 행으로 재구성해 반환. 락을 쥔 채로 갱신했으니 0행일 수 없다.
         return self._aircon(row)
 
-    def delete(self, aircon_id: UUID, *, store_id: UUID) -> int:
+    def delete(self, *, store_id: UUID, aircon_id: UUID) -> int:
         """에어컨 폐기 — 노드 해제 + 제어 흔적 정리 + hard delete 를 한 트랜잭션으로.
 
         (1) 잠그는 SELECT 에 **경계 술어를 함께 건다**(U 슬롯과 같은 등급). 전에는
@@ -301,7 +301,7 @@ class PostgresAirconRepository(AirconRepository):
             session.execute(delete(aircons).where(aircons.c.id == aircon_id, aircons.c.store_id == store_id))
         return unpaired
 
-    def find(self, aircon_id: UUID, *, store_id: UUID | AnyStore) -> Optional[Aircon]:
+    def find(self, *, store_id: UUID | AnyStore, aircon_id: UUID) -> Optional[Aircon]:
         # store_id=UUID  : 테넌트(매장) 경계 안에서만 조회 → 타 매장 자원 접근 차단.
         # store_id=ANY_STORE: 매장 경계 없이 전역 조회 — 내부 시스템 경로(노드→에어컨
         #   역참조 등)용. 기본값이 없어서 "경계 없음"을 부르는 쪽이 말해야 한다.

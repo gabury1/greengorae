@@ -294,9 +294,9 @@ def test_update_aircon_duplicate_name_raises_409_via_real_unique_violation(engin
 
     with pytest.raises(AppException) as exc_info:
         repo.update(
-            target.id,
-            lambda a: a.change_profile(name=taken_name, now=datetime.now(timezone.utc)),
             store_id=STORE_ID,
+            aircon_id=target.id,
+            mutate=lambda a: a.change_profile(name=taken_name, now=datetime.now(timezone.utc)),
         )
 
     assert exc_info.value.error_code == DeviceErrorCode.DASHBOARD_AIRCON_NAME_TAKEN
@@ -308,7 +308,7 @@ def test_update_aircon_real_db_roundtrip(engine):
     updated_at 갱신, 미제공 필드(brand) 보존."""
     repo = PostgresAirconRepository(sessionmaker(engine))
     aircon_id = _create_aircon(repo)
-    before = repo.find(aircon_id, store_id=STORE_ID)
+    before = repo.find(store_id=STORE_ID, aircon_id=aircon_id)
 
     def _edit(a):
         now = datetime.now(timezone.utc)
@@ -316,14 +316,14 @@ def test_update_aircon_real_db_roundtrip(engine):
         a.change_model("AP-2024", now=now)
         a.change_install_location(None, now=now)
 
-    updated = repo.update(aircon_id, _edit, store_id=STORE_ID)
+    updated = repo.update(store_id=STORE_ID, aircon_id=aircon_id, mutate=_edit)
 
     assert updated.name == "IT 수정됨"
     assert updated.model == "AP-2024"
     assert updated.install_location is None
     assert updated.brand == before.brand  # 미제공 필드 보존
     assert updated.updated_at >= before.updated_at
-    persisted = repo.find(aircon_id, store_id=STORE_ID)
+    persisted = repo.find(store_id=STORE_ID, aircon_id=aircon_id)
     assert persisted.name == "IT 수정됨"
     assert persisted.model == "AP-2024"
 
@@ -338,13 +338,13 @@ def test_update_aircon_wrong_store_scope_raises_404(engine):
 
     with pytest.raises(AppException) as exc_info:
         repo.update(
-            aircon_id,
-            lambda a: a.change_profile(name="탈취 시도", now=datetime.now(timezone.utc)),
             store_id=uuid4(),
+            aircon_id=aircon_id,
+            mutate=lambda a: a.change_profile(name="탈취 시도", now=datetime.now(timezone.utc)),
         )
 
     assert exc_info.value.error_code == DeviceErrorCode.AIRCON_NOT_FOUND
-    persisted = repo.find(aircon_id, store_id=STORE_ID)
+    persisted = repo.find(store_id=STORE_ID, aircon_id=aircon_id)
     assert persisted.name != "탈취 시도"  # 원본 무변경
 
 
@@ -365,7 +365,7 @@ def test_create_returns_the_stored_row_not_the_input_entity(engine):
 
     assert entity.rated_kw == Decimal("2.505")  # 입력은 그대로
     assert created.rated_kw == Decimal("2.51")  # 응답은 저장된 값
-    assert repo.find(created.id, store_id=STORE_ID).rated_kw == Decimal("2.51")
+    assert repo.find(store_id=STORE_ID, aircon_id=created.id).rated_kw == Decimal("2.51")
 
 
 def test_create_carries_the_entity_identifier_and_clock(engine):
@@ -387,11 +387,11 @@ def test_find_two_arms_store_scoped_and_any_store(engine):
     repo = PostgresAirconRepository(sessionmaker(engine))
     aircon_id = _create_aircon(repo)
 
-    assert repo.find(aircon_id, store_id=STORE_ID) is not None
+    assert repo.find(store_id=STORE_ID, aircon_id=aircon_id) is not None
     # 타 매장 경계로는 안 보인다.
-    assert repo.find(aircon_id, store_id=uuid4()) is None
+    assert repo.find(store_id=uuid4(), aircon_id=aircon_id) is None
     # 전역 조회는 본다 — node_service 의 노드→에어컨 역참조가 유일한 정당 호출자다.
-    found = repo.find(aircon_id, store_id=ANY_STORE)
+    found = repo.find(store_id=ANY_STORE, aircon_id=aircon_id)
     assert found is not None and found.id == aircon_id
 
 
@@ -402,17 +402,17 @@ def test_update_with_no_actual_change_is_a_successful_no_op(engine):
     """
     repo = PostgresAirconRepository(sessionmaker(engine))
     aircon_id = _create_aircon(repo)
-    before = repo.find(aircon_id, store_id=STORE_ID)
+    before = repo.find(store_id=STORE_ID, aircon_id=aircon_id)
 
     updated = repo.update(
-        aircon_id,
-        lambda a: a.change_profile(name=before.name, now=datetime.now(timezone.utc)),
         store_id=STORE_ID,
+        aircon_id=aircon_id,
+        mutate=lambda a: a.change_profile(name=before.name, now=datetime.now(timezone.utc)),
     )
 
     assert updated.name == before.name
     assert updated.updated_at == before.updated_at
-    persisted = repo.find(aircon_id, store_id=STORE_ID)
+    persisted = repo.find(store_id=STORE_ID, aircon_id=aircon_id)
     assert persisted.updated_at == before.updated_at
 
 
@@ -432,9 +432,9 @@ def test_update_preserves_columns_the_callback_did_not_touch(engine):
     created = repo.create(_aircon(rated_kw=Decimal("3.5")))
 
     updated = repo.update(
-        created.id,
-        lambda a: a.change_model("AP-9999", now=datetime.now(timezone.utc)),
         store_id=STORE_ID,
+        aircon_id=created.id,
+        mutate=lambda a: a.change_model("AP-9999", now=datetime.now(timezone.utc)),
     )
 
     assert updated.model == "AP-9999"
@@ -480,7 +480,7 @@ def test_update_restores_the_locked_row_verbatim(engine):
     before = _stored_row(engine, aircon_id)
     assert before["status"] == "MAINTENANCE"  # 전제 확인 — 기본값이 아니어야 의미가 있다
 
-    updated = repo.update(aircon_id, lambda aircon: None, store_id=STORE_ID)
+    updated = repo.update(store_id=STORE_ID, aircon_id=aircon_id, mutate=lambda aircon: None)
 
     # 저장된 행이 한 컬럼도 안 움직였다 = 복원이 저장값 그대로였다.
     assert _stored_row(engine, aircon_id) == before
@@ -527,7 +527,7 @@ def test_concurrent_updates_do_not_lose_each_others_writes(engine):
         def _run():
             try:
                 start.wait(timeout=10)
-                repo.update(aircon_id, _mutate, store_id=STORE_ID)
+                repo.update(store_id=STORE_ID, aircon_id=aircon_id, mutate=_mutate)
             except BaseException as exc:  # noqa: BLE001 — 스레드에서 삼키면 초록으로 위장된다
                 failures.append(exc)
 
@@ -544,7 +544,7 @@ def test_concurrent_updates_do_not_lose_each_others_writes(engine):
         assert not thread.is_alive(), "PATCH 스레드가 안 끝났다 — 락 대기가 풀리지 않았을 수 있다"
 
     assert failures == []
-    persisted = repo.find(aircon_id, store_id=STORE_ID)
+    persisted = repo.find(store_id=STORE_ID, aircon_id=aircon_id)
     assert persisted.model == "MODEL-X", "동시 PATCH 가 model 을 유실했다(lost update)"
     assert persisted.install_location == "LOC-Y", "동시 PATCH 가 install_location 을 유실했다"
 
@@ -629,7 +629,7 @@ def test_delete_aircon_with_command_history(engine):
             {"id": str(uuid4()), "aircon_id": str(aircon_id), "member_id": str(MEMBER_ID)},
         )
 
-    unpaired = repo.delete(aircon_id, store_id=STORE_ID)
+    unpaired = repo.delete(store_id=STORE_ID, aircon_id=aircon_id)
 
     assert unpaired == 0  # 물린 노드가 없었다
     with engine.connect() as conn:
@@ -668,7 +668,7 @@ def test_delete_aircon_with_a_control_policy(engine):
             {"id": str(uuid4()), "store_id": str(STORE_ID), "aircon_id": str(aircon_id)},
         )
 
-    unpaired = repo.delete(aircon_id, store_id=STORE_ID)
+    unpaired = repo.delete(store_id=STORE_ID, aircon_id=aircon_id)
 
     assert unpaired == 0
     with engine.connect() as conn:
@@ -711,7 +711,7 @@ def test_delete_returns_the_number_of_unpaired_nodes(engine):
             },
         )
 
-    unpaired = repo.delete(aircon_id, store_id=STORE_ID)
+    unpaired = repo.delete(store_id=STORE_ID, aircon_id=aircon_id)
 
     assert unpaired == 2
     with engine.connect() as conn:
@@ -749,7 +749,7 @@ def test_delete_of_another_store_is_not_found_and_touches_nothing(engine):
         )
 
     with pytest.raises(AppException) as exc_info:
-        repo.delete(aircon_id, store_id=uuid4())
+        repo.delete(store_id=uuid4(), aircon_id=aircon_id)
 
     assert exc_info.value.error_code == DeviceErrorCode.AIRCON_NOT_FOUND
     with engine.connect() as conn:
@@ -812,7 +812,7 @@ def test_delete_wins_the_race_against_a_concurrent_pairing(engine):
         try:
             start.wait(timeout=10)
             assert paired.wait(timeout=10), "페어링 스레드가 락을 못 잡았다"
-            result["unpaired"] = repo.delete(aircon_id, store_id=STORE_ID)
+            result["unpaired"] = repo.delete(store_id=STORE_ID, aircon_id=aircon_id)
         except BaseException as exc:  # noqa: BLE001
             failures.append(exc)
 
@@ -936,7 +936,7 @@ def test_pairing_and_delete_do_not_deadlock_on_aircons_and_nodes(engine):
     def _claim():
         try:
             outcome["claimed"] = node_repo.claim_slot(
-                SENSOR_NODE_ID, aircon_id=aircon_id, now=datetime.now(timezone.utc)
+                aircon_id=aircon_id, node_id=SENSOR_NODE_ID, now=datetime.now(timezone.utc)
             ).aircon_id
         except BaseException as exc:  # noqa: BLE001 — 스레드에서 삼키면 초록으로 위장된다
             failures.append(exc)
@@ -945,7 +945,7 @@ def test_pairing_and_delete_do_not_deadlock_on_aircons_and_nodes(engine):
     def _delete():
         try:
             assert node_locked.wait(timeout=20), "페어링이 노드 행을 못 잡았다"
-            outcome["unpaired"] = aircon_repo.delete(aircon_id, store_id=STORE_ID)
+            outcome["unpaired"] = aircon_repo.delete(store_id=STORE_ID, aircon_id=aircon_id)
         except BaseException as exc:  # noqa: BLE001
             failures.append(exc)
 
@@ -983,7 +983,7 @@ def test_find_hub_counts_owned_nodes(engine):
     """B-c: 허브 단건 조회도 목록과 동일하게 node_count 실값 — '단건=0' 불일치 제거."""
     repo = PostgresHubRepository(sessionmaker(engine))
 
-    hub = repo.find(HUB_ID, store_id=STORE_ID)
+    hub = repo.find(store_id=STORE_ID, hub_id=HUB_ID)
 
     assert hub is not None
     assert hub.node_count == 1  # seed: SENSOR_NODE 1개 소유
@@ -1038,7 +1038,7 @@ def test_heartbeat_does_not_unpair_a_node_or_erase_its_install_info(engine):
     node_repo = _node_repo(engine)
     aircon_repo = PostgresAirconRepository(sessionmaker(engine))
     aircon_id = _create_aircon(aircon_repo)
-    node_repo.claim_slot(SENSOR_NODE_ID, aircon_id=aircon_id, now=datetime.now(timezone.utc))
+    node_repo.claim_slot(aircon_id=aircon_id, node_id=SENSOR_NODE_ID, now=datetime.now(timezone.utc))
 
     before = _stored_node_row(engine, SENSOR_NODE_ID)
     assert before["aircon_id"] is not None, "전제: 이 노드는 에어컨에 물려 있다"
@@ -1177,7 +1177,7 @@ def test_hub_update_restores_the_locked_row_verbatim(engine):
     # 전제 확인 — 표시 갈래라면 여기서 OFFLINE 이 나온다(두 갈래의 답이 갈리는 행이다).
     assert before["status"] == "ONLINE"
 
-    updated = repo.update(HUB_ID, lambda hub: None, store_id=STORE_ID)
+    updated = repo.update(store_id=STORE_ID, hub_id=HUB_ID, mutate=lambda hub: None)
 
     after = _stored_hub_row(engine, HUB_ID)
     assert {k: v for k, v in after.items() if k != "updated_at"} == {
@@ -1198,9 +1198,9 @@ def test_hub_update_wrong_store_scope_raises_404_and_touches_nothing(engine):
 
     with pytest.raises(AppException) as exc:
         repo.update(
-            HUB_ID,
-            lambda hub: hub.rename("남의 매장이 바꾼 이름", now=datetime.now(timezone.utc)),
             store_id=uuid4(),
+            hub_id=HUB_ID,
+            mutate=lambda hub: hub.rename("남의 매장이 바꾼 이름", now=datetime.now(timezone.utc)),
         )
 
     assert exc.value.error_code is DeviceErrorCode.HUB_NOT_FOUND
@@ -1229,9 +1229,9 @@ def test_hub_update_registration_arm_locks_the_unregistered_row(engine):
     try:
         now = datetime.now(timezone.utc)
         registered = repo.update(
-            unreg_hub_id,
-            lambda hub: hub.assign_to_store(STORE_ID, name="등록된 허브", now=now),
             store_id=None,
+            hub_id=unreg_hub_id,
+            mutate=lambda hub: hub.assign_to_store(STORE_ID, name="등록된 허브", now=now),
         )
         assert registered.store_id == STORE_ID
         assert registered.name == "등록된 허브"
@@ -1242,9 +1242,9 @@ def test_hub_update_registration_arm_locks_the_unregistered_row(engine):
 
         with pytest.raises(AppException) as exc:
             repo.update(
-                unreg_hub_id,
-                lambda hub: hub.assign_to_store(uuid4(), name="두 번째 매장", now=now),
                 store_id=None,
+                hub_id=unreg_hub_id,
+                mutate=lambda hub: hub.assign_to_store(uuid4(), name="두 번째 매장", now=now),
             )
         assert exc.value.error_code is DeviceErrorCode.HUB_NOT_FOUND
     finally:
@@ -1296,7 +1296,7 @@ def test_concurrent_hub_updates_do_not_lose_each_others_writes(engine):
         def _run():
             try:
                 start.wait(timeout=10)
-                repo.update(HUB_ID, _mutate, store_id=STORE_ID)
+                repo.update(store_id=STORE_ID, hub_id=HUB_ID, mutate=_mutate)
             except BaseException as exc:  # noqa: BLE001 — 스레드에서 삼키면 초록으로 위장된다
                 failures.append(exc)
 
@@ -1313,7 +1313,7 @@ def test_concurrent_hub_updates_do_not_lose_each_others_writes(engine):
         assert not thread.is_alive(), "PATCH 스레드가 안 끝났다 — 락 대기가 풀리지 않았을 수 있다"
 
     assert failures == []
-    persisted = repo.find(HUB_ID, store_id=STORE_ID)
+    persisted = repo.find(store_id=STORE_ID, hub_id=HUB_ID)
     assert persisted.name == "HUB-X", "동시 갱신이 이름을 유실했다(lost update)"
     assert persisted.status is DeviceStatus.ONLINE, "동시 갱신이 수신 표시를 유실했다(lost update)"
     assert persisted.last_seen_at is not None
@@ -1394,7 +1394,7 @@ def test_unregister_returns_only_the_nodes_it_actually_unpaired(engine):
     assert _paired_node_ids(engine) == set()
     # 같은 트랜잭션에서 허브도 미등록 풀로 돌아갔다.
     assert _stored_hub_row(engine, HUB_ID)["store_id"] is None
-    assert hub_repo.find(HUB_ID, store_id=STORE_ID) is None
+    assert hub_repo.find(store_id=STORE_ID, hub_id=HUB_ID) is None
     assert [h.id for h in hub_repo.find_all(store_id=None) if h.id == HUB_ID] == [HUB_ID]
 
 
@@ -1688,7 +1688,7 @@ def test_find_all_arms_and_find_by_mac(engine):
     # 타 매장 경계로는 안 보인다(hubs 조인 한 번이 그 경계다).
     assert repo.find_all(store_id=uuid4()) == []
 
-    repo.claim_slot(SENSOR_NODE_ID, aircon_id=aircon_id, now=datetime.now(timezone.utc))
+    repo.claim_slot(aircon_id=aircon_id, node_id=SENSOR_NODE_ID, now=datetime.now(timezone.utc))
 
     assert repo.find_all(store_id=STORE_ID, aircon_id=None) == []
     assert [n.id for n in repo.find_all(store_id=STORE_ID, aircon_id=aircon_id)] == [SENSOR_NODE_ID]
@@ -1785,8 +1785,8 @@ def test_claim_slot_evicts_the_previous_occupant(engine):
             {"id": str(newcomer_id), "hub_id": str(HUB_ID), "mac": f"IT:CS:{str(newcomer_id)[-6:]}"},
         )
 
-    repo.claim_slot(SENSOR_NODE_ID, aircon_id=aircon_id, now=datetime.now(timezone.utc))
-    claimed = repo.claim_slot(newcomer_id, aircon_id=aircon_id, now=datetime.now(timezone.utc))
+    repo.claim_slot(aircon_id=aircon_id, node_id=SENSOR_NODE_ID, now=datetime.now(timezone.utc))
+    claimed = repo.claim_slot(aircon_id=aircon_id, node_id=newcomer_id, now=datetime.now(timezone.utc))
 
     assert claimed.id == newcomer_id
     assert claimed.aircon_id == aircon_id
@@ -1795,7 +1795,7 @@ def test_claim_slot_evicts_the_previous_occupant(engine):
     assert _stored_node_row(engine, SENSOR_NODE_ID)["aircon_id"] is None
     assert _stored_node_row(engine, newcomer_id)["aircon_id"] == aircon_id
     # 같은 에어컨으로의 재페어링은 멱등이다 — 자기 자신을 풀었다 다시 물지 않는다.
-    again = repo.claim_slot(newcomer_id, aircon_id=aircon_id, now=datetime.now(timezone.utc))
+    again = repo.claim_slot(aircon_id=aircon_id, node_id=newcomer_id, now=datetime.now(timezone.utc))
     assert again.aircon_id == aircon_id
 
 
@@ -1822,11 +1822,11 @@ def test_claim_slot_refuses_a_node_paired_elsewhere_after_validation(engine):
     # ① 검증 시점에는 미배정이다.
     assert _stored_node_row(engine, SENSOR_NODE_ID)["aircon_id"] is None
     # ② 다른 요청이 먼저 물린다(같은 매장의 다른 에어컨).
-    node_repo.claim_slot(SENSOR_NODE_ID, aircon_id=aircon_b, now=datetime.now(timezone.utc))
+    node_repo.claim_slot(aircon_id=aircon_b, node_id=SENSOR_NODE_ID, now=datetime.now(timezone.utc))
 
     # ③ 뒤늦은 페어링 쓰기.
     with pytest.raises(AppException) as exc:
-        node_repo.claim_slot(SENSOR_NODE_ID, aircon_id=aircon_a, now=datetime.now(timezone.utc))
+        node_repo.claim_slot(aircon_id=aircon_a, node_id=SENSOR_NODE_ID, now=datetime.now(timezone.utc))
 
     assert exc.value.error_code is DeviceErrorCode.NODE_ALREADY_PAIRED
     assert _stored_node_row(engine, SENSOR_NODE_ID)["aircon_id"] == aircon_b, (
@@ -1857,12 +1857,12 @@ def test_claim_slot_rolls_back_the_eviction_when_the_entity_refuses(engine):
             {"id": str(newcomer_id), "hub_id": str(HUB_ID), "mac": f"IT:TO:{str(newcomer_id)[-6:]}"},
         )
     # 선점자: 시드 센서 노드가 A 를 잡는다. 신참은 B 에 물려 있다.
-    node_repo.claim_slot(SENSOR_NODE_ID, aircon_id=aircon_a, now=datetime.now(timezone.utc))
-    node_repo.claim_slot(newcomer_id, aircon_id=aircon_b, now=datetime.now(timezone.utc))
+    node_repo.claim_slot(aircon_id=aircon_a, node_id=SENSOR_NODE_ID, now=datetime.now(timezone.utc))
+    node_repo.claim_slot(aircon_id=aircon_b, node_id=newcomer_id, now=datetime.now(timezone.utc))
 
     # 신참이 A 를 노린다 → 축출은 발행되지만 판정이 거절한다.
     with pytest.raises(AppException) as exc:
-        node_repo.claim_slot(newcomer_id, aircon_id=aircon_a, now=datetime.now(timezone.utc))
+        node_repo.claim_slot(aircon_id=aircon_a, node_id=newcomer_id, now=datetime.now(timezone.utc))
 
     assert exc.value.error_code is DeviceErrorCode.NODE_ALREADY_PAIRED
     assert _stored_node_row(engine, SENSOR_NODE_ID)["aircon_id"] == aircon_a, (
@@ -1876,7 +1876,7 @@ def test_claim_slot_refuses_when_the_aircon_is_gone(engine):
     repo = _node_repo(engine)
 
     with pytest.raises(AppException) as exc:
-        repo.claim_slot(SENSOR_NODE_ID, aircon_id=uuid4(), now=datetime.now(timezone.utc))
+        repo.claim_slot(aircon_id=uuid4(), node_id=SENSOR_NODE_ID, now=datetime.now(timezone.utc))
 
     assert exc.value.error_code is DeviceErrorCode.NODE_NOT_IN_STORE
     assert _stored_node_row(engine, SENSOR_NODE_ID)["aircon_id"] is None
@@ -1904,14 +1904,14 @@ def test_claim_slot_refuses_a_node_whose_hub_already_left_the_store(engine):
     aircon_id = _create_aircon(aircon_repo)
 
     # ① 검증 시점에는 통과하는 배치다(허브가 그 에어컨의 매장 소속).
-    assert hub_repo.find(HUB_ID, store_id=STORE_ID) is not None
+    assert hub_repo.find(store_id=STORE_ID, hub_id=HUB_ID) is not None
     # ② 해제가 먼저 커밋된다. 아직 안 물린 노드라 해제 수에 안 들어간다.
     unregister = _unregistering_hub_service(engine).unregister
     assert unregister(HUB_ID, STORE_ID, now=datetime.now(timezone.utc)) == 0
 
     # ③ 뒤늦은 페어링 쓰기.
     with pytest.raises(AppException) as exc:
-        node_repo.claim_slot(SENSOR_NODE_ID, aircon_id=aircon_id, now=datetime.now(timezone.utc))
+        node_repo.claim_slot(aircon_id=aircon_id, node_id=SENSOR_NODE_ID, now=datetime.now(timezone.utc))
 
     assert exc.value.error_code is DeviceErrorCode.NODE_NOT_IN_STORE
     assert _stored_node_row(engine, SENSOR_NODE_ID)["aircon_id"] is None, (
@@ -1929,7 +1929,7 @@ def test_claim_slot_that_wins_the_race_is_seen_by_the_following_unregister(engin
     aircon_repo = PostgresAirconRepository(sessionmaker(engine))
     aircon_id = _create_aircon(aircon_repo)
 
-    node_repo.claim_slot(SENSOR_NODE_ID, aircon_id=aircon_id, now=datetime.now(timezone.utc))
+    node_repo.claim_slot(aircon_id=aircon_id, node_id=SENSOR_NODE_ID, now=datetime.now(timezone.utc))
 
     unregister = _unregistering_hub_service(engine).unregister
     assert unregister(HUB_ID, STORE_ID, now=datetime.now(timezone.utc)) == 1
@@ -1990,7 +1990,7 @@ def test_claim_slot_waits_for_a_concurrent_release_and_then_refuses(engine):
         try:
             start.wait(timeout=10)
             assert held.wait(timeout=10), "해제 스레드가 락을 못 잡았다"
-            node_repo.claim_slot(SENSOR_NODE_ID, aircon_id=aircon_id, now=datetime.now(timezone.utc))
+            node_repo.claim_slot(aircon_id=aircon_id, node_id=SENSOR_NODE_ID, now=datetime.now(timezone.utc))
             outcome["error"] = None
         except AppException as exc:
             outcome["error"] = exc.error_code

@@ -224,7 +224,7 @@ class FakeMembershipRepository:
         self.calls.append(("find_by", {"member_id": member_id, "store_id": store_id}))
         return self._locate(member_id, store_id)
 
-    def update(self, membership_id, mutate, *, member_id):
+    def update(self, *, member_id, membership_id, mutate):
         self.calls.append(("update", {"membership_id": membership_id, "member_id": member_id}))
         entity = self.rows.get(membership_id)
         if entity is None:

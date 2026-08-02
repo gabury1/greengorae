@@ -235,7 +235,7 @@ class TestPostgresUpdateAirconConflict:
         repo = PostgresAirconRepository(factory)
 
         with pytest.raises(AppException) as exc:
-            repo.update(aircon_id, _rename("중복이름"), store_id=store_id)
+            repo.update(store_id=store_id, aircon_id=aircon_id, mutate=_rename("중복이름"))
         assert exc.value.error_code == DeviceErrorCode.DASHBOARD_AIRCON_NAME_TAKEN
         # detail 은 엔티티가 실제로 갖게 된 이름을 싣는다.
         assert "중복이름" in exc.value.message
@@ -253,7 +253,7 @@ class TestPostgresUpdateAirconLocking:
         )
         repo = PostgresAirconRepository(factory)
 
-        repo.update(aircon_id, _rename("새이름"), store_id=store_id)
+        repo.update(store_id=store_id, aircon_id=aircon_id, mutate=_rename("새이름"))
 
         assert len(factory.executed) == 2
         lock_sql, lock_params = factory.executed[0]
@@ -285,7 +285,7 @@ class TestPostgresUpdateAirconLocking:
         )
         repo = PostgresAirconRepository(factory)
 
-        result = repo.update(aircon_id, _rename("새이름"), store_id=store_id)
+        result = repo.update(store_id=store_id, aircon_id=aircon_id, mutate=_rename("새이름"))
 
         update_sql, update_params = factory.executed[1]
         assert "UPDATE aircons SET" in update_sql
@@ -328,7 +328,7 @@ class TestPostgresUpdateAirconLocking:
         repo = PostgresAirconRepository(factory)
 
         with pytest.raises(AppException) as exc:
-            repo.update(aircon_id, _rename("이름"), store_id=store_id)
+            repo.update(store_id=store_id, aircon_id=aircon_id, mutate=_rename("이름"))
         assert exc.value.error_code == DeviceErrorCode.AIRCON_NOT_FOUND
         # UPDATE 는 발행되지 않는다 — 락 SELECT 하나로 끝난다.
         assert len(factory.executed) == 1
@@ -344,7 +344,7 @@ class TestPostgresUpdateAirconLocking:
             aircon.change_profile(name="가" * 101, now=datetime.now(timezone.utc))
 
         with pytest.raises(AppException) as exc:
-            repo.update(aircon_id, _too_long, store_id=store_id)
+            repo.update(store_id=store_id, aircon_id=aircon_id, mutate=_too_long)
         assert exc.value.error_code == DeviceErrorCode.AIRCON_PROFILE_FIELD_TOO_LONG
         assert len(factory.executed) == 1
 
@@ -363,7 +363,7 @@ class TestPostgresUpdateAirconLocking:
         repo = PostgresAirconRepository(factory)
 
         with pytest.raises(IntegrityError):
-            repo.update(aircon_id, _rename("이름"), store_id=store_id)
+            repo.update(store_id=store_id, aircon_id=aircon_id, mutate=_rename("이름"))
 
 
 class TestPostgresFindAircon:
@@ -375,7 +375,7 @@ class TestPostgresFindAircon:
         factory = _SequencedSessionFactory(_row(aircon_id, store_id))
         repo = PostgresAirconRepository(factory)
 
-        repo.find(aircon_id, store_id=store_id)
+        repo.find(store_id=store_id, aircon_id=aircon_id)
 
         sql, params = factory.executed[0]
         # SELECT 컬럼 목록에도 store_id 가 나오므로 WHERE 절만 본다.
@@ -391,7 +391,7 @@ class TestPostgresFindAircon:
         factory = _SequencedSessionFactory(_row(aircon_id, uuid4()))
         repo = PostgresAirconRepository(factory)
 
-        repo.find(aircon_id, store_id=ANY_STORE)
+        repo.find(store_id=ANY_STORE, aircon_id=aircon_id)
 
         sql, _ = factory.executed[0]
         where = sql.split(" WHERE ", 1)[1]

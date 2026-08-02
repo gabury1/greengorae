@@ -151,7 +151,7 @@ class FakeMembershipRepository:
         self.rows[membership.id] = membership
         return membership
 
-    def update(self, membership_id, mutate, *, member_id):
+    def update(self, *, member_id, membership_id, mutate):
         entity = self.rows[membership_id]
         mutate(entity)
         self.updated.append(entity)

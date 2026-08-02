@@ -65,10 +65,10 @@ class AirconRepository(Protocol):
 
     def update(
         self,
-        aircon_id: UUID,
-        mutate: Callable[[Aircon], None],
         *,
         store_id: UUID,
+        aircon_id: UUID,
+        mutate: Callable[[Aircon], None],
     ) -> Aircon:
         """대상을 잠그고 → 엔티티로 복원해 → `mutate` 를 먹이고 → 통짜로 되쓴다.
 
@@ -81,8 +81,9 @@ class AirconRepository(Protocol):
           4. 통짜 UPDATE + `RETURNING *`.
           5. 그 행으로 엔티티를 재구성해 반환.
 
-        `store_id` 는 **키워드 전용·기본값 없음**이다(fail-open 금지, store_scope.py 참조).
-        쓰기에는 `ANY_STORE` 를 허용하지 않는다.
+        `store_id` 는 **맨 앞·키워드 전용·기본값 없음**이다(fail-open 금지, 인자 순서와
+        "엔티티에도 있는 값을 왜 또 받나"의 정본은 store_scope.py). 경계가 맨 앞이라
+        이 슬롯의 인자는 전부 키워드 전용이다. 쓰기에는 `ANY_STORE` 를 허용하지 않는다.
 
         **`mutate` 계약 — 엔티티 메서드만 부른다.** 콜백이 도는 동안 1단계의 행 락이
         유지된다. 콜백 안에서 저장소를 조회하거나 MQTT 를 발행하면 그 왕복·네트워크
@@ -103,7 +104,7 @@ class AirconRepository(Protocol):
         """
         ...
 
-    def delete(self, aircon_id: UUID, *, store_id: UUID) -> int:
+    def delete(self, *, store_id: UUID, aircon_id: UUID) -> int:
         """설비 폐기 — 물린 노드 해제 + 제어 흔적 정리 + 행 삭제를 **한 트랜잭션**으로.
 
         2026-08-02 까지 이 자리의 이름은 원자 `decommission` 이었다. 하는 일은 그대로고
@@ -135,8 +136,8 @@ class AirconRepository(Protocol):
           2. 잠근 뒤 nodes 해제 → 제어 흔적 정리 → aircons 삭제(FK 의존 순서).
              삭제 문장에도 `store_id` 술어가 함께 걸린다.
 
-        `store_id` 는 **키워드 전용·기본값 없음**이다(fail-open 금지, store_scope.py 참조).
-        쓰기라서 `ANY_STORE` arm 이 없다.
+        `store_id` 는 **맨 앞·키워드 전용·기본값 없음**이다(fail-open 금지·인자 순서의
+        정본은 store_scope.py). 쓰기라서 `ANY_STORE` arm 이 없다.
 
         **왜 `UnitOfWork` 로 안 접었나 — 락이 해제보다 먼저여야 한다.**
         `UnitOfWork`(2026-08-02)가 트랜잭션 경계를 포트로 올리면서, 이 슬롯도 조율을
@@ -144,7 +145,7 @@ class AirconRepository(Protocol):
 
             with uow:
                 unpaired = node_repository.unpair_all(aircon_id=aircon_id)
-                aircon_repository.delete(aircon_id, store_id=store_id)
+                aircon_repository.delete(store_id=store_id, aircon_id=aircon_id)
 
         **그 모양은 위 (1)의 락을 nodes 해제 뒤로 민다.** 그러면 락을 기다리는 동안
         커밋된 페어링을 해제 UPDATE 가 못 보고, 그 노드가 물린 채로 DELETE 가 발행돼
@@ -215,7 +216,7 @@ class AirconRepository(Protocol):
         """
         ...
 
-    def find(self, aircon_id: UUID, *, store_id: UUID | AnyStore) -> Optional[Aircon]:
+    def find(self, *, store_id: UUID | AnyStore, aircon_id: UUID) -> Optional[Aircon]:
         """에어컨 한 대를 찾는다.
 
         `store_id` 에 UUID 를 주면 그 매장 경계 안에서만 찾는다 — 타 매장 자원 접근 차단.
@@ -225,5 +226,7 @@ class AirconRepository(Protocol):
         **기본값이 없는 것이 계약이다.** 전에는 `find_aircon(store_id, id)` 와
         `find_aircon_by_id(id)` 가 다른 메서드라 경계를 빠뜨리는 것이 문법적으로
         불가능했다. 합치면서 기본값을 주면 그 강제가 사라진다(store_scope.py 참조).
+
+        경계가 맨 앞이라 인자가 전부 키워드 전용이다 — 순서·근거의 정본은 store_scope.py.
         """
         ...

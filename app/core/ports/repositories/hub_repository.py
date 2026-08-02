@@ -83,7 +83,7 @@ class HubRepository(Protocol):
 
     # `release` 는 걷혔다(2026-08-02). 하는 일이 둘이었고 성격이 달랐다 —
     #   · hubs 1행 소속 해제  → 단건이고 판정이 없다. 정본 U 가 받는다:
-    #       `update(hub_id, lambda h: h.release_from_store(now=…), store_id=…)`
+    #       `update(store_id=…, hub_id=…, mutate=lambda h: h.release_from_store(now=…))`
     #     그 엔티티 메서드는 있는데 아무도 안 부르고 있었고, 같은 규칙이 어댑터 SQL 에
     #     따로 살았다(2026-08-01 전수 감사, 유형 2).
     #   · nodes N행 에어컨 해제 → 다건이고 rowcount 가 wire 계약이다.
@@ -93,7 +93,7 @@ class HubRepository(Protocol):
     # 묶음을 지므로 조율은 `HubService` 로 올라간다.
     # ⚠️ 잠그는 순서는 hubs → nodes 를 유지해야 한다(`claim_slot` 과 맞물린다).
 
-    def find(self, hub_id: UUID, *, store_id: UUID | AnyStore) -> Optional[Hub]:
+    def find(self, *, store_id: UUID | AnyStore, hub_id: UUID) -> Optional[Hub]:
         """허브 하나를 찾는다.
 
         `store_id` 에 UUID 를 주면 그 매장 경계 안에서만 찾는다 — 타 매장 자원 접근 차단.
@@ -104,6 +104,7 @@ class HubRepository(Protocol):
         **기본값이 없는 것이 계약이다.** 전에는 `find_hub(store_id, hub_id)` 와
         `find_hub_by_id(hub_id)` 가 다른 메서드라 경계를 빠뜨리는 것이 문법적으로
         불가능했다. 합치면서 기본값을 주면 그 강제가 사라진다(store_scope.py 참조).
+        경계가 맨 앞이라 인자가 전부 키워드 전용이다 — 순서·근거의 정본은 store_scope.py.
 
         복원은 **저장값 그대로**다(표시 판정 없음) — 이 결과가 페어링 검증·작업서 생성의
         입력이라, 표시용 `OFFLINE` 이 섞이면 그 판정이 오염된다.
@@ -158,10 +159,10 @@ class HubRepository(Protocol):
 
     def update(
         self,
-        hub_id: UUID,
-        mutate: Callable[[Hub], None],
         *,
         store_id: UUID | None,
+        hub_id: UUID,
+        mutate: Callable[[Hub], None],
     ) -> Hub:
         """대상을 잠그고 → 엔티티로 복원해 → `mutate` 를 먹이고 → 통짜로 되쓴다.
 
@@ -183,7 +184,9 @@ class HubRepository(Protocol):
         docstring). P1-b 의 clock 규약(`app/common/clock.py` §6)이 이 컬럼을 **DB 시계
         유지**로 판정했다 — 앱 시계로의 "통일"은 예정된 후속이 아니다.
 
-        **`store_id` 의 두 arm.** 키워드 전용·기본값 없음이다(fail-open 금지).
+        **`store_id` 의 두 arm.** 맨 앞·키워드 전용·기본값 없음이다(fail-open 금지.
+        인자 순서와 "엔티티에도 있는 값을 왜 또 받나"의 정본은 store_scope.py —
+        경계가 맨 앞이라 이 슬롯의 인자는 전부 키워드 전용이다).
           · `UUID` — 그 매장 소속 허브만. 이름 변경 등 등록 후 갱신이 여기 온다.
           · `None` — `store_id IS NULL`, 즉 **아직 미등록인 허브만**. 등록
             (`assign_to_store`)이 유일한 사용처다: 등록은 정의상 미등록 행을 잡는
