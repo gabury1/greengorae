@@ -24,17 +24,16 @@ from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.ports.external.dashboard_auth import DashboardAdminSession
 
 # ── 상수 ──────────────────────────────────────────────────────────────────────
-STORE_ID       = "019700aa-0000-7000-8000-000000000001"
-MEMBER_ID      = "019700aa-0000-7000-8000-000000000002"
+STORE_ID = "019700aa-0000-7000-8000-000000000001"
+MEMBER_ID = "019700aa-0000-7000-8000-000000000002"
 SENSOR_NODE_ID = "019700aa-0000-7000-8000-000000000021"
-IR_NODE_ID     = "019700aa-0000-7000-8000-000000000022"
+IR_NODE_ID = "019700aa-0000-7000-8000-000000000022"
 
-FIXTURE_DIR = Path(
-    "/home/euns/work/soma/seo-nul/code/greengorae-dashboard/src/lib/api/__fixtures__"
-)
+FIXTURE_DIR = Path("/home/euns/work/soma/seo-nul/code/greengorae-dashboard/src/lib/api/__fixtures__")
 FIXTURE_DIR.mkdir(parents=True, exist_ok=True)
 
 # ── TestClient 빌드 ───────────────────────────────────────────────────────────
+
 
 def build_client() -> TestClient:
     """실 DB 컨테이너를 와이어링하되, 인증만 오버라이드."""
@@ -66,6 +65,7 @@ def build_client() -> TestClient:
 
 # ── fixture 저장 ──────────────────────────────────────────────────────────────
 
+
 def save_fixture(name: str, method: str, path: str, resp) -> None:
     try:
         body = resp.json()
@@ -87,7 +87,8 @@ def save_fixture(name: str, method: str, path: str, resp) -> None:
 
 # ── 결과 출력 ─────────────────────────────────────────────────────────────────
 
-RESULTS: list[tuple[str, str, int, str]] = []   # (name, path, status, verdict)
+RESULTS: list[tuple[str, str, int, str]] = []  # (name, path, status, verdict)
+
 
 def record(name: str, method: str, path: str, resp) -> None:
     """결과 기록 + 화면 출력 + fixture 저장."""
@@ -104,6 +105,7 @@ def record(name: str, method: str, path: str, resp) -> None:
 
 
 # ── 메인 흐름 ─────────────────────────────────────────────────────────────────
+
 
 def main():
     print("=== capture_fixtures.py 시작 ===\n")
@@ -196,7 +198,7 @@ def main():
             json={
                 "nodes": [
                     {"node_type": "SENSOR_NODE", "node_id": SENSOR_NODE_ID},
-                    {"node_type": "IR_NODE",     "node_id": IR_NODE_ID},
+                    {"node_type": "IR_NODE", "node_id": IR_NODE_ID},
                 ]
             },
         )
@@ -230,10 +232,13 @@ def main():
 
         # ── 3. 해제 흐름 ──────────────────────────────────────────────────────
         print("[18] DELETE /aircons/{aircon_id}/nodes/{sensor_node_id}")
-        r = client.delete(
-            f"/api/v1/dashboard/stores/{STORE_ID}/aircons/{aircon_id}/nodes/{SENSOR_NODE_ID}"
+        r = client.delete(f"/api/v1/dashboard/stores/{STORE_ID}/aircons/{aircon_id}/nodes/{SENSOR_NODE_ID}")
+        record(
+            "node-unpair",
+            "DELETE",
+            f"/api/v1/dashboard/stores/{STORE_ID}/aircons/{aircon_id}/nodes/{SENSOR_NODE_ID}",
+            r,
         )
-        record("node-unpair", "DELETE", f"/api/v1/dashboard/stores/{STORE_ID}/aircons/{aircon_id}/nodes/{SENSOR_NODE_ID}", r)
 
         print("[19] DELETE /aircons/{aircon_id}")
         r = client.delete(f"/api/v1/dashboard/stores/{STORE_ID}/aircons/{aircon_id}")
@@ -336,7 +341,7 @@ def main():
             json={
                 "nodes": [
                     {"node_type": "SENSOR_NODE", "node_id": SENSOR_NODE_ID},
-                    {"node_type": "IR_NODE",     "node_id": IR_NODE_ID},
+                    {"node_type": "IR_NODE", "node_id": IR_NODE_ID},
                 ]
             },
         )
@@ -355,7 +360,7 @@ def main():
         print(f"{name:25s}  {path:55s}  {status:5d}  {verdict}")
     print("=" * 80)
 
-    ok_count   = sum(1 for *_, v in RESULTS if v.startswith("OK"))
+    ok_count = sum(1 for *_, v in RESULTS if v.startswith("OK"))
     fail_count = sum(1 for *_, v in RESULTS if v.startswith("FAIL"))
     print(f"\nOK: {ok_count} / FAIL: {fail_count} / 전체: {len(RESULTS)}")
     print(f"fixture 저장 위치: {FIXTURE_DIR}")

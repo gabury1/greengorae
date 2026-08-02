@@ -30,7 +30,6 @@ from app.core.adapters.outbound.persistence.orm.control import (
 from app.core.adapters.outbound.persistence.orm.telemetry import (
     CommandLogRow,
     SensorReadingRow,
-    SensorReportRow,
 )
 from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedbackRow
 from app.core.adapters.outbound.persistence.orm.work_order import WorkOrderRow, WorkOrderDeviceRow
@@ -49,7 +48,6 @@ __all__ = [
     "ComfortFeedbackRow",
     "DeviceCommandRow",
     "SensorReadingRow",
-    "SensorReportRow",
     "CommandLogRow",
     "WorkOrderRow",
     "WorkOrderDeviceRow",

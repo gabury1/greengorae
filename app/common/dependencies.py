@@ -89,17 +89,13 @@ from app.core.application.device import (
     SetProtocolUsecase,
 )
 from app.core.ports.external.dashboard_auth import DashboardSession
-from app.core.domain.services import CommandService, ReportService
+from app.core.domain.services import CommandService
 
 
 # 모든 provider의 뿌리: request에 실려온 조합 루트(AppContainer)를 꺼낸다.
 # 여기서만 컨테이너를 만지고, 아래 함수들은 전부 이걸 경유해 구체 구현을 해석한다.
 def get_container(request: Request) -> AppContainer:
     return request.app.state.container
-
-
-def get_report_service(request: Request) -> ReportService:
-    return get_container(request).report_service
 
 
 def get_command_service(request: Request) -> CommandService:

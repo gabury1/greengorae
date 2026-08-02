@@ -49,8 +49,8 @@ def make_integration_engine(
 
     required_tables: 테이블명 → 없을 때 메시지에 덧붙일 메모(마이그레이션 리비전 등).
         스키마를 안 붙이면 `public`으로 본다. 이 레포엔 `runtime` 스키마도 있고
-        `sensor_reports`·`command_logs`가 거기 사니, 그런 테이블은
-        `"runtime.sensor_reports"`처럼 **정규화 이름으로 넘겨라** — 안 그러면
+        `command_logs`가 거기 사니, 그런 테이블은
+        `"runtime.command_logs"`처럼 **정규화 이름으로 넘겨라** — 안 그러면
         존재하는데도 "table not found"가 되고, `TEMPIO_REQUIRE_DB=1`에선 그게
         skip이 아니라 CI 하드 실패다.
     확인에 실패하면 `skip_or_fail_without_db`로 넘긴다.

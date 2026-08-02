@@ -9,14 +9,13 @@ from __future__ import annotations
 from app.common.dependencies import (
     get_command_service,
     get_hub_status_usecase,
-    get_report_service,
     get_reset_hub_usecase,
     get_reset_node_usecase,
     get_set_interval_usecase,
     get_set_protocol_usecase,
     get_test_usecase,
 )
-from app.core.domain.models.record import CommandLog, SensorReportRecord
+from app.core.domain.models.record import CommandLog
 from app.core.ports.contracts.command import Command
 
 from tests.wire.conftest import (
@@ -32,16 +31,6 @@ HUB_MAC = "AA:BB:CC:DD:EE:01"
 NODE_MAC = "AA:BB:CC:DD:EE:11"
 
 
-class StubReportService:
-    def __init__(self, history):
-        self.history = history
-        self.calls: list[int] = []
-
-    def get_history(self, limit: int = 100):
-        self.calls.append(limit)
-        return self.history
-
-
 class StubCommandService:
     """send_command(async)와 get_command_logs(sync)를 함께 갖는 서비스 대역."""
 
@@ -55,36 +44,6 @@ class StubCommandService:
 
     def get_command_logs(self, hub_id: str, limit: int = 50):
         return self.logs
-
-
-def test_wire_device_reports(wire_app, client):
-    bind(
-        wire_app,
-        get_report_service,
-        StubReportService(
-            [
-                SensorReportRecord(
-                    id=1,
-                    hub_id=HUB_MAC,
-                    node_id=NODE_MAC,
-                    node_type="SENSOR_NODE",
-                    temperature=25.5,
-                    humidity=48.0,
-                    lux=None,
-                    battery_voltage=3.7,
-                    ble_rssi=-60,
-                    wifi_rssi=-52,
-                    free_heap=120000,
-                    uptime_ms=987654,
-                    timestamp=DT_ISO,
-                )
-            ]
-        ),
-    )
-
-    response = client.get("/api/v1/devices/reports")
-
-    assert_wire("device_reports", response)
 
 
 def test_wire_device_send_command_json_is_rejected(wire_app, client):

@@ -1,7 +1,9 @@
-"""MQTT 리포트 → runtime + public 이중기록 파이프라인 통합 테스트 (실 DB).
+"""MQTT 리포트 → 자동등록 + public 시계열 파이프라인 통합 테스트 (실 DB).
 
 펌웨어 모커/실허브가 보낼 리포트와 동일한 모양으로 ReportService를 통과시켜
-자동등록(upsert) + runtime.sensor_reports + public.sensor_readings 적재를 검증한다.
+자동등록(upsert) + public.sensor_readings 적재를 검증한다.
+2026-08-03 에 `runtime.sensor_reports` 를 걷었다 — 수신 원본이 남는지는 이제 DB 가 아니라
+구조화 로그가 지고, 그 그물은 `tests/unit/test_report_service.py` 에 있다(백로그 I).
 로컬 Postgres가 없으면 skip.
 가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 
@@ -63,13 +65,12 @@ def _cleanup(engine) -> None:
             ),
             {"mac": SENSOR_MAC},
         )
-        conn.execute(text("delete from runtime.sensor_reports where hub_id = :mac"), {"mac": HUB_MAC})
         conn.execute(text("delete from runtime.command_logs where hub_id = :mac"), {"mac": CMD_HUB_MAC})
         conn.execute(text("delete from nodes where mac_address = :mac"), {"mac": SENSOR_MAC})
         conn.execute(text("delete from hubs where mac_address = :mac"), {"mac": HUB_MAC})
 
 
-def test_report_flows_into_runtime_and_public(engine):
+def test_report_flows_into_registration_and_public(engine):
     repo = PostgresTelemetryRepository(engine)
     session_factory = sessionmaker(engine)
     registration = DeviceRegistrationService(
@@ -100,12 +101,6 @@ def test_report_flows_into_runtime_and_public(engine):
         )
         assert node_row is not None
         assert node_row["status"] == "ONLINE"
-
-        # runtime 수신 원본
-        runtime_count = conn.execute(
-            text("select count(*) from runtime.sensor_reports where hub_id = :mac"), {"mac": HUB_MAC}
-        ).scalar_one()
-        assert runtime_count == 1
 
         # public 도메인 시계열 (대시보드가 읽는 곳)
         reading = (

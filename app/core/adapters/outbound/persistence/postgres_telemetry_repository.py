@@ -5,14 +5,14 @@
 뒤 이 저장소를 부르므로, 여기서는 변환과 왕복만 한다.
 
 - 질의는 SQLAlchemy Core `select()`/`insert()`/`update()` 표현식(ORM 엔티티
-  `__table__`)으로 짠다 — 손으로 쓴 질의문 없음. `runtime.sensor_reports`·
-  `runtime.command_logs`는 `orm/telemetry.py`가 이미 `__table_args__ = {"schema":
-  "runtime"}`로 선언해 두어, `__table__`을 쓰면 스키마가 저절로 따라온다.
+  `__table__`)으로 짠다 — 손으로 쓴 질의문 없음. `runtime.command_logs`는
+  `orm/telemetry.py`가 이미 `__table_args__ = {"schema": "runtime"}`로 선언해 두어,
+  `__table__`을 쓰면 스키마가 저절로 따라온다.
 - Row 매핑은 postgres_device_command_repository.py와 이 파일이 함께 쓰는 row_converters를 그대로 import한다
   (사본 금지 — 저장소마다 타임존 처리가 갈리는 것을 막기 위함, row_converters.py 상단 경고 참조).
 - 슬롯 이름은 배치표 §8 정본이다 — C `create`(sensor_readings) · 원자 `issue`/`settle`
-  (runtime.command_logs). `save_report`(runtime.sensor_reports)만 옛 이름이고, 그 근거는
-  포트 docstring 에 있다(엔티티가 없어 C 계약을 못 만족 · 미해결②).
+  (runtime.command_logs). 2026-08-03 에 `save_report`/`get_reports`(runtime.sensor_reports)를
+  걷으면서 옛 이름이 남은 자리가 없어졌다(포트 docstring · 백로그 I).
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import Text, cast, exists, func, insert, select, update
-from sqlalchemy.engine import Engine, RowMapping
+from sqlalchemy.engine import Engine
 
 from app.common.error import AppException, StoreErrorCode
 from app.core.adapters.outbound.persistence.orm.device import HubRow, NodeRow
@@ -28,7 +28,6 @@ from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.orm.telemetry import (
     CommandLogRow,
     SensorReadingRow,
-    SensorReportRow,
 )
 from app.core.adapters.outbound.persistence.row_converters import (
     _float,
@@ -36,9 +35,8 @@ from app.core.adapters.outbound.persistence.row_converters import (
     _iso_or_none,
     _to_utc,
 )
-from app.core.domain.models import CommandLog, SensorReading, SensorReportRecord
+from app.core.domain.models import CommandLog, SensorReading
 from app.core.ports.contracts.dashboard import SensorReadingLogView
-from app.core.ports.contracts.sensor_report import SensorReport
 from app.core.ports.repositories.telemetry_repository import (
     CommandLogOutcome,
     TelemetryRepository,
@@ -115,39 +113,6 @@ class PostgresTelemetryRepository(TelemetryRepository):
                 .one()
             )
         return SensorReading(**row)
-
-    def save_report(self, report: SensorReport) -> None:
-        sensor_reports = SensorReportRow.__table__
-        timestamp = _to_utc(report.timestamp)
-        with self.engine.begin() as conn:
-            conn.execute(
-                insert(sensor_reports).values(
-                    hub_id=report.hub_id,
-                    node_id=report.node_id,
-                    node_type=report.node_type,
-                    temperature=report.temperature,
-                    humidity=report.humidity,
-                    lux=report.lux,
-                    battery_voltage=report.battery_voltage,
-                    ble_rssi=report.ble_rssi,
-                    wifi_rssi=report.wifi_rssi,
-                    free_heap=report.free_heap,
-                    uptime_ms=report.uptime_ms,
-                    timestamp=timestamp,
-                )
-            )
-
-    def get_reports(self, limit: int = 100) -> list[SensorReportRecord]:
-        sensor_reports = SensorReportRow.__table__
-        with self.engine.connect() as conn:
-            rows = (
-                conn.execute(select(sensor_reports).order_by(sensor_reports.c.id.desc()).limit(limit))
-                .mappings()
-                .all()
-            )
-        result = [self._report_record(row) for row in rows]
-        result.reverse()
-        return result
 
     def get_max_cmd_id(self) -> int:
         command_logs = CommandLogRow.__table__
@@ -332,21 +297,3 @@ class PostgresTelemetryRepository(TelemetryRepository):
             )
             for row in rows
         ]
-
-    @staticmethod
-    def _report_record(row: RowMapping) -> SensorReportRecord:
-        return SensorReportRecord(
-            id=row["id"],
-            hub_id=row["hub_id"],
-            node_id=row["node_id"],
-            node_type=row["node_type"],
-            temperature=_float_or_none(row["temperature"]),
-            humidity=_float_or_none(row["humidity"]),
-            lux=_float_or_none(row["lux"]),
-            battery_voltage=_float_or_none(row["battery_voltage"]),
-            ble_rssi=row["ble_rssi"],
-            wifi_rssi=row["wifi_rssi"],
-            free_heap=row["free_heap"],
-            uptime_ms=row["uptime_ms"],
-            timestamp=_iso_or_none(row["timestamp"]) or "",
-        )

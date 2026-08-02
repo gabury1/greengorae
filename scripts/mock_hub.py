@@ -46,13 +46,13 @@
      → report_service.process_report()         (도메인 서비스, container.py:158서 콜백 등록)
          → upsert_hub()   → hubs 테이블 (last_seen_at, status='ONLINE')
          → upsert_node()  → nodes 테이블 (node_type='SENSOR_NODE'로 정규화)
-         → save_report()  → runtime.sensor_reports     (원시 수신 로그)
+         → 구조화 로그(로키)                        (원시 수신 로그)
          → telemetry create()    → public.sensor_readings (대시보드·제어 알고리즘이 읽는 곳)
    ※ 제어 루프(decide)가 보는 온도는 public.sensor_readings에서 온다.
 
  [② IR 헬스 리포트]  node_type="ir", temperature 없음
    ①과 같은 경로지만 temperature가 없어 telemetry create() 건너뜀.
-   → nodes 등록(node_type='IR_NODE') + runtime.sensor_reports 헬스 한 줄만. (온도 우물 X)
+   → nodes 등록(node_type='IR_NODE') + 로그 한 줄만. (온도 우물 X)
 
  [③ cmd_ack]  type="cmd_ack", cmd_id, success
    mqtt_subscriber.py:56-64  ("type"=="cmd_ack" 분기 → 센서처리 스킵)
@@ -106,15 +106,15 @@
 
 from __future__ import annotations
 
-import argparse   # CLI 인자 파싱 (--interval, --sensors 등)
-import asyncio     # 비동기 — report 루프와 command 루프를 한 스레드서 동시에 (위 §1 참고)
-import json        # MQTT payload는 전부 JSON 문자열로 주고받음
+import argparse  # CLI 인자 파싱 (--interval, --sensors 등)
+import asyncio  # 비동기 — report 루프와 command 루프를 한 스레드서 동시에 (위 §1 참고)
+import json  # MQTT payload는 전부 JSON 문자열로 주고받음
 import logging
-import math        # 부수 필드(humidity/lux)를 사인파로 만들 때 사용
-import random      # 센서 온도를 랜덤(20~30℃)으로 생성 — 인과 없음(모커라서, §5)
-import time        # uptime/주기 계산용 wall-clock
+import math  # 부수 필드(humidity/lux)를 사인파로 만들 때 사용
+import random  # 센서 온도를 랜덤(20~30℃)으로 생성 — 인과 없음(모커라서, §5)
+import time  # uptime/주기 계산용 wall-clock
 
-import aiomqtt     # 비동기 MQTT 클라이언트 (paho 기반)
+import aiomqtt  # 비동기 MQTT 클라이언트 (paho 기반)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [mock-hub] %(message)s")
 logger = logging.getLogger(__name__)
@@ -130,7 +130,7 @@ NODE_MAC_BASE = "aa:bb:cc:dd:ee:"
 # 이 둘을 시작점 삼아 노드를 2씩 띄워 증설한다(아래 _node_macs).
 SENSOR_MAC_START = 0x11
 IR_MAC_START = 0x12
-ACK_DELAY_SEC = 1.0   # 명령 수신 후 ACK까지 지연 — 실허브의 IR 발사 왕복을 흉내
+ACK_DELAY_SEC = 1.0  # 명령 수신 후 ACK까지 지연 — 실허브의 IR 발사 왕복을 흉내
 
 
 def _firmware_hub_id(mac: str) -> str:
@@ -161,25 +161,25 @@ def _sensor_report(node_id: str, started_at: float) -> dict:
 
     서버 행로(§2-①): 이 dict가 JSON으로 report 토픽에 실리면
       mqtt_subscriber → report_service.process_report
-      → nodes 등록(SENSOR_NODE) + runtime.sensor_reports + public.sensor_readings.
+      → nodes 등록(SENSOR_NODE) + public.sensor_readings.
     decide(제어 알고리즘)가 읽는 온도는 결국 여기서 출발한 public.sensor_readings 값.
 
     node_id 인자로 어느 센서가 보낸 리포트인지 구분 — 센서가 여러 개면
     호출자가 각 MAC을 넣어 노드별 리포트를 만든다.
     """
-    minute = time.time() / 60.0   # humidity/lux 사인파의 위상 — 분 단위로 천천히 출렁
+    minute = time.time() / 60.0  # humidity/lux 사인파의 위상 — 분 단위로 천천히 출렁
     return {
-        "node_id": node_id,                # 소문자+콜론 (ble_data.cpp) → 서버가 canonical_mac 정규화
-        "node_type": "sensor",             # 소문자 (ble_data.cpp) — 서버가 'SENSOR_NODE'로 승격
+        "node_id": node_id,  # 소문자+콜론 (ble_data.cpp) → 서버가 canonical_mac 정규화
+        "node_type": "sensor",  # 소문자 (ble_data.cpp) — 서버가 'SENSOR_NODE'로 승격
         # 핵심: 온도는 인과 없는 순수 랜덤. "에어컨 켜면 ↓" 모델 없음(모커라서, §5).
         "temperature": round(random.uniform(20.0, 30.0), 1),
-        "humidity": round(48.0 + math.cos(minute / 5.0) * 4.0, 1),   # 48±4 천천히 출렁
-        "lux": round(300.0 + math.cos(minute / 3.0) * 25.0, 1),      # 300±25 조도
-        "battery_voltage": 3.71,           # 고정 — 모커는 배터리 방전 시나리오 없음
+        "humidity": round(48.0 + math.cos(minute / 5.0) * 4.0, 1),  # 48±4 천천히 출렁
+        "lux": round(300.0 + math.cos(minute / 3.0) * 25.0, 1),  # 300±25 조도
+        "battery_voltage": 3.71,  # 고정 — 모커는 배터리 방전 시나리오 없음
         "ble_rssi": -58,
         "wifi_rssi": -47,
         "free_heap": 168_000,
-        "uptime_ms": int((time.time() - started_at) * 1000),   # 기동 후 경과(ms)
+        "uptime_ms": int((time.time() - started_at) * 1000),  # 기동 후 경과(ms)
     }
 
 
@@ -188,12 +188,12 @@ def _ir_health_report(node_id: str, started_at: float) -> dict:
 
     IR 노드는 온도를 안 잰다 — 자기 배터리/신호/heap 같은 '생존 신고'만 보낸다.
     서버 행로(§2-②): temperature가 없어 public.sensor_readings는 건너뛰고
-    nodes 등록(IR_NODE) + runtime.sensor_reports 헬스 한 줄만 남는다.
+    nodes 등록(IR_NODE) + 로그 한 줄만 남는다.
     이 등록이 있어야 서버가 "이 허브에 IR 노드가 붙어있다"고 알고 명령을 보낼 수 있다.
     """
     return {
-        "node_id": node_id,                # 소문자+콜론 (ble_data.cpp)
-        "node_type": "ir",                 # 소문자 (ble_data.cpp) — 서버가 'IR_NODE'로 승격
+        "node_id": node_id,  # 소문자+콜론 (ble_data.cpp)
+        "node_type": "ir",  # 소문자 (ble_data.cpp) — 서버가 'IR_NODE'로 승격
         "battery_voltage": 3.68,
         "ble_rssi": -61,
         "wifi_rssi": -47,
@@ -207,27 +207,28 @@ async def _report_loop(
     topic: str,
     interval: float,
     started_at: float,
-    sensor_macs: list[str],   # 발행할 센서 MAC 목록 (개수 = --sensors)
-    ir_macs: list[str],       # 발행할 IR MAC 목록   (개수 = --ir-nodes)
+    sensor_macs: list[str],  # 발행할 센서 MAC 목록 (개수 = --sensors)
+    ir_macs: list[str],  # 발행할 IR MAC 목록   (개수 = --ir-nodes)
 ) -> None:
     """주기 리포트 루프 — interval초마다 모든 노드 리포트를 report 토픽에 발행.
 
     진짜 허브가 BLE 노드들을 폴링해 주기적으로 서버에 보고하는 행동을 흉내.
     이 루프와 _command_loop이 main()의 gather로 동시에 돈다(§1 asyncio).
     """
-    while True:   # 종료 없음 — 프로세스가 살아있는 한 계속 보고
+    while True:  # 종료 없음 — 프로세스가 살아있는 한 계속 보고
         # 이번 주기에 보낼 리포트들을 한 번에 만든다(노드 개수만큼 dict 리스트)
         sensor_reports = [_sensor_report(mac, started_at) for mac in sensor_macs]
         ir_reports = [_ir_health_report(mac, started_at) for mac in ir_macs]
         # 센서 + IR 리포트를 차례로 발행. 각 리포트 = 독립 MQTT 메시지(서버가 한 건씩 처리).
         for report in (*sensor_reports, *ir_reports):
-            await client.publish(topic, json.dumps(report))   # dict → JSON 문자열 → 발행
+            await client.publish(topic, json.dumps(report))  # dict → JSON 문자열 → 발행
         logger.info(
             "report 발행 — sensors=%d ir=%d temps=%s",
-            len(sensor_reports), len(ir_reports),
-            [r["temperature"] for r in sensor_reports],   # 이번에 보낸 온도들 로깅
+            len(sensor_reports),
+            len(ir_reports),
+            [r["temperature"] for r in sensor_reports],  # 이번에 보낸 온도들 로깅
         )
-        await asyncio.sleep(interval)   # 다음 주기까지 양보 → 그 사이 _command_loop이 돈다
+        await asyncio.sleep(interval)  # 다음 주기까지 양보 → 그 사이 _command_loop이 돈다
 
 
 async def _ack(client: aiomqtt.Client, topic: str, cmd_id: int, node_id: str) -> None:
@@ -239,12 +240,12 @@ async def _ack(client: aiomqtt.Client, topic: str, cmd_id: int, node_id: str) ->
 
     주의: success는 bool true (정수 1 아님). node_id는 명령 target IR 노드 MAC.
     """
-    await asyncio.sleep(ACK_DELAY_SEC)   # 실허브의 IR 발사 왕복 시간(1초)을 흉내내며 양보
+    await asyncio.sleep(ACK_DELAY_SEC)  # 실허브의 IR 발사 왕복 시간(1초)을 흉내내며 양보
     ack_payload = {
         "type": "cmd_ack",
-        "node_id": node_id,                # 명령 받은 그 IR 노드 (아래 _command_loop서 target 에코)
-        "cmd_id": cmd_id,                  # 서버가 보낸 cmd_id를 그대로 되돌려 매칭시킴
-        "success": True,                   # bool (cmd_ack_report.h — 모커는 항상 성공, §5)
+        "node_id": node_id,  # 명령 받은 그 IR 노드 (아래 _command_loop서 target 에코)
+        "cmd_id": cmd_id,  # 서버가 보낸 cmd_id를 그대로 되돌려 매칭시킴
+        "success": True,  # bool (cmd_ack_report.h — 모커는 항상 성공, §5)
     }
     await client.publish(topic, json.dumps(ack_payload))
     logger.info("ACK 발행 — cmd_id=%s node_id=%s", cmd_id, node_id)
@@ -262,15 +263,15 @@ async def _command_loop(
     # 메시지가 없으면 await에서 잠들어 있고, 그 사이 _report_loop이 돈다.
     async for message in client.messages:
         try:
-            data = json.loads(message.payload.decode())   # bytes → JSON dict
+            data = json.loads(message.payload.decode())  # bytes → JSON dict
         except json.JSONDecodeError:
             logger.warning("잘못된 명령 payload: %r", message.payload)
-            continue   # 깨진 메시지는 버리고 다음 메시지 대기
+            continue  # 깨진 메시지는 버리고 다음 메시지 대기
         # 서버는 명령을 {"commands": [ {...}, {...} ]} 배열로 묶어 보낸다(§3 payload 형식).
         for cmd in data.get("commands", []):
-            cmd_type = cmd.get("type")              # "IR_SEND" / "HUB_STATUS" 등
-            cmd_id = cmd.get("cmd_id", 0)           # ACK에 되돌릴 식별자
-            target = cmd.get("target")             # 명령 대상 IR 노드 MAC
+            cmd_type = cmd.get("type")  # "IR_SEND" / "HUB_STATUS" 등
+            cmd_id = cmd.get("cmd_id", 0)  # ACK에 되돌릴 식별자
+            target = cmd.get("target")  # 명령 대상 IR 노드 MAC
             logger.info("명령 수신 — type=%s target=%s payload=%s", cmd_type, target, cmd.get("payload"))
             if cmd_type == "IR_SEND":
                 # 진짜라면 여기서 IR LED로 에어컨에 신호를 쏜다. 모커는 로그만(§5).
@@ -286,7 +287,7 @@ async def _command_loop(
                     json.dumps(
                         {
                             "type": "hub_status",
-                            "ble_connected": 2,           # 연결된 BLE 노드 수
+                            "ble_connected": 2,  # 연결된 BLE 노드 수
                             "pending_slots": 5,
                             "pending_commands": 0,
                             "free_heap": 168_000,
@@ -295,7 +296,7 @@ async def _command_loop(
                         }
                     ),
                 )
-                continue   # hub_status는 ACK 대상 아님 → 아래 ACK 스킵
+                continue  # hub_status는 ACK 대상 아님 → 아래 ACK 스킵
             # IR_SEND(및 기타 명령)는 1초 뒤 ACK. target 없으면 첫 IR MAC fallback.
             # create_task = ACK 코루틴을 백그라운드로 던지고 '즉시' 다음 명령 처리로 넘어감
             # (ACK의 1초 sleep 동안 다른 명령 수신이 막히지 않도록 — §1 create_task).
@@ -315,9 +316,9 @@ async def main() -> None:
 
     # 실펌웨어 토픽 형식으로 hub_id 변환(콜론 제거+소문자). 이걸로 두 토픽을 만든다.
     hub_id = _firmware_hub_id(args.hub_mac)
-    report_topic = f"tempio/{hub_id}/report"        # 내가 발행하는 토픽 (서버가 구독)
-    command_topic = f"tempio/{hub_id}/commands"     # 내가 구독하는 토픽 (서버가 발행)
-    started_at = time.time()                        # uptime 계산 기준점
+    report_topic = f"tempio/{hub_id}/report"  # 내가 발행하는 토픽 (서버가 구독)
+    command_topic = f"tempio/{hub_id}/commands"  # 내가 구독하는 토픽 (서버가 발행)
+    started_at = time.time()  # uptime 계산 기준점
 
     # 인자 개수만큼 노드 MAC 목록 생성. 첫 쌍(11/12)은 seed와 매칭되어 기존 E2E가
     # 안 깨진다. 추가분은 13/14, 15/16…으로 비충돌 증설(서버가 자동등록할 새 노드).
@@ -326,22 +327,25 @@ async def main() -> None:
     # IR이 0개여도 ACK fallback MAC은 있어야 하므로 안전망(첫 IR MAC으로).
     default_ir_mac = ir_macs[0] if ir_macs else f"{NODE_MAC_BASE}{IR_MAC_START:02x}"
 
-    while True:   # 연결이 끊겨도(브로커 다운 등) 재접속하며 영구 동작
+    while True:  # 연결이 끊겨도(브로커 다운 등) 재접속하며 영구 동작
         try:
             # async with: 이 블록을 벗어나면 클라이언트를 자동 정리(연결 종료)
             async with aiomqtt.Client(args.broker_host, args.broker_port) as client:
-                await client.subscribe(command_topic)   # 명령 토픽 구독 시작
+                await client.subscribe(command_topic)  # 명령 토픽 구독 시작
                 logger.info(
                     "기동 — hub_mac=%s hub_id(fw)=%s report→%s commands←%s interval=%ss sensors=%s ir=%s",
-                    args.hub_mac, hub_id, report_topic, command_topic, args.interval,
-                    sensor_macs, ir_macs,
+                    args.hub_mac,
+                    hub_id,
+                    report_topic,
+                    command_topic,
+                    args.interval,
+                    sensor_macs,
+                    ir_macs,
                 )
                 # 두 루프를 동시에 굴린다(§1). 하나가 예외로 멈추면 gather가 깨지며
                 # 바깥 except로 떨어져 재접속한다.
                 await asyncio.gather(
-                    _report_loop(
-                        client, report_topic, args.interval, started_at, sensor_macs, ir_macs
-                    ),
+                    _report_loop(client, report_topic, args.interval, started_at, sensor_macs, ir_macs),
                     _command_loop(client, report_topic, started_at, default_ir_mac),
                 )
         except aiomqtt.MqttError as e:

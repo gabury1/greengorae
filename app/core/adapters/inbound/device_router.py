@@ -6,7 +6,6 @@ from app.common.dependencies import (
     get_api_key_verifier,
     get_command_service,
     get_hub_status_usecase,
-    get_report_service,
     get_reset_hub_usecase,
     get_reset_node_usecase,
     get_set_interval_usecase,
@@ -22,14 +21,9 @@ from app.core.application.device import (
     SetIntervalUsecase,
     SetProtocolUsecase,
 )
-from app.core.domain.services import CommandService, ReportService
+from app.core.domain.services import CommandService
 
 device_router = APIRouter(prefix="/devices", tags=["devices"])
-
-
-@device_router.get("/reports")
-def report_history(report_service: ReportService = Depends(get_report_service)):
-    return success(report_service.get_history())
 
 
 # 쓰기 계열 엔드포인트: dependencies=[Depends(get_api_key_verifier)]로 라우트 진입 전 인증.

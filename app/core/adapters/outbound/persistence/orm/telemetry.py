@@ -60,39 +60,6 @@ class SensorReadingRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class SensorReportRow(Base):
-    """`runtime.sensor_reports` 테이블 — 허브가 올리는 원본 센서 리포트 로그."""
-
-    __tablename__ = "sensor_reports"
-    __table_args__ = (
-        # naming_convention의 "pk_%(table_name)s"는 스키마를 모른다 — runtime 스키마
-        # 테이블은 DB가 "pk_runtime_<table>"로 이미 명명해둬 명시하지 않으면 어긋난다.
-        PrimaryKeyConstraint("id", name="pk_runtime_sensor_reports"),
-        Index("ix_runtime_sensor_reports_node_id", "node_id", "id"),
-        Index("ix_runtime_sensor_reports_hub_id", "hub_id"),
-        CheckConstraint(
-            "humidity is null or humidity between 0 and 100",
-            name="ck_runtime_sensor_reports_humidity",
-        ),
-        {"schema": "runtime"},
-    )
-
-    id: Mapped[int] = mapped_column(BigInteger)
-    hub_id: Mapped[str] = mapped_column(Text)
-    node_id: Mapped[str] = mapped_column(Text)
-    node_type: Mapped[str] = mapped_column(Text)
-    temperature: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2), default=None)
-    humidity: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2), default=None)
-    lux: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 2), default=None)
-    battery_voltage: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 3), default=None)
-    ble_rssi: Mapped[Optional[int]] = mapped_column(Integer, default=None)
-    wifi_rssi: Mapped[Optional[int]] = mapped_column(Integer, default=None)
-    free_heap: Mapped[Optional[int]] = mapped_column(Integer, default=None)
-    uptime_ms: Mapped[Optional[int]] = mapped_column(BigInteger, default=None)
-    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-
-
 class CommandLogRow(Base):
     """`runtime.command_logs` 테이블 — 허브로 보낸 MQTT 명령 ACK 추적 로그."""
 

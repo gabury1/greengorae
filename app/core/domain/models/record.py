@@ -1,33 +1,16 @@
 """도메인 데이터 모델 정의.
 
-목적: 그린고래 에어컨 제어 서버가 다루는 두 가지 핵심 레코드의 형태를 고정한다.
+목적: 그린고래 에어컨 제어 서버가 다루는 핵심 레코드의 형태를 고정한다.
 핵심 책임:
-  - SensorReportRecord: 허브/노드가 올린 센서 측정 스냅샷(온도·습도·조도·전압·통신품질 등).
-    모든 계측값은 Optional — 노드 종류·펌웨어에 따라 일부 필드가 비어 올 수 있어서다.
   - CommandLog: 허브로 내려보내는 제어 명령의 발행/응답 이력(상태 머신용).
+2026-08-03 에 `SensorReportRecord` 가 사라졌다 — 그것을 돌려주던 유일한 슬롯
+  (`TelemetryRepository.get_reports`)에 소비자가 없어 함께 걷었다(백로그 I).
 주요 협력자: 이 모델은 아무도 호출하지 않고, 어댑터(DB/MQTT)와 유스케이스가 이 형태로
   데이터를 주고받는 '계약 데이터'로만 소비된다. 자신은 어떤 포트/외부도 참조하지 않는다.
 """
 
 from pydantic import BaseModel
 from typing import Optional
-
-
-class SensorReportRecord(BaseModel):
-    id: int
-    hub_id: str
-    node_id: str
-    node_type: str
-    # 계측값 일괄 Optional: 노드 타입·펌웨어별로 지원 센서가 달라 누락 필드가 정상 케이스다.
-    temperature: Optional[float] = None
-    humidity: Optional[float] = None
-    lux: Optional[float] = None
-    battery_voltage: Optional[float] = None
-    ble_rssi: Optional[int] = None
-    wifi_rssi: Optional[int] = None
-    free_heap: Optional[int] = None
-    uptime_ms: Optional[int] = None
-    timestamp: str
 
 
 class CommandLog(BaseModel):

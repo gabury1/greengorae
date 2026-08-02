@@ -1,21 +1,30 @@
-"""TelemetryRepository 포트 — 센서 원격측정·명령 로그(runtime 3테이블) 영속 계약.
+"""TelemetryRepository 포트 — 센서 시계열·명령 로그 영속 계약.
 
-목적: 센서 리포트 원본(runtime.sensor_reports)·도메인 시계열(sensor_readings) 쓰기와
-      명령 로그(runtime.command_logs) 쓰기·조회·ACK 정착을 God 저장소(SensorRepository)에서
-      떼어내, telemetry가 자기 계약으로 소유하는 독립 driven 포트로 둔다.
+목적: 도메인 시계열(public.sensor_readings) 쓰기·조회와 명령 로그(runtime.command_logs)
+      쓰기·조회·ACK 정착을 God 저장소(SensorRepository)에서 떼어내, telemetry가 자기
+      계약으로 소유하는 독립 driven 포트로 둔다.
 주요 협력자:
   · 구현체 PostgresTelemetryRepository (outbound 어댑터).
-  · ReportService — MQTT 리포트 저장·조회 도메인 서비스.
+  · ReportService — MQTT 리포트 수신 → 자동등록 → 시계열 적재 도메인 서비스.
   · CommandService — cmd_id 채번·명령 로그 발급·ACK 정착 도메인 서비스
     (device_commands ACK 갱신은 별도 계약이라 DeviceCommandRepository가 진다).
   · GetSensorReadingLogsUsecase — 대시보드 센서 측정 로그 조회.
 
+**2026-08-03: `save_report`·`get_reports` 와 `runtime.sensor_reports` 를 걷었다.**
+전 판본은 수신 원본을 그 테이블에 통째로 남기고 이 포트가 그것을 읽는 슬롯도 가졌는데,
+읽는 쪽에 소비자가 없었다 — 세 층으로 교차 실측했다: 컨테이너 stdout 7일에서 `GET /`
+63,738건 중 `/devices/reports` 0건 · `greengorae-dashboard` 레포의 API 경로 52개에 참조
+없음 · 앱 안 다른 소비자 없음. 원본은 이제 구조화 로그(로키)로만 남는다.
+그 자리를 **정본으로 다시 세우는 것**(노드·허브 상태 추적)은 백로그 I 다 — 지금 모양은
+`hub_id`/`node_id` 가 MAC 문자열에 FK 도 없어 되살릴 값이 없었다.
+
 ⚠️ **이 포트는 MQTT 고빈도 경로다.** `create` 를 부르는 곳은
 `ReportService.process_report` 이고, 그 호출은 `try/except Exception` 안에 있어
 예외가 `logger.exception` 으로 **삼켜진다**(이벤트 `sensor_readings_save_failed`) —
-실패가 곧 센서 리딩 유실인데 파이프라인은 계속 돈다. 그 성질은 의도된 것이고
-(원본은 같은 함수가 앞서 부른 `save_report` 로 runtime 에 이미 남는다) 바뀌지 않았다.
-그래서 여기 슬롯에 새 실패 모드를 더할 때는 그 값이 유실 위험을 넘는지 따로 재야 한다 —
+실패가 곧 센서 리딩 유실인데 파이프라인은 계속 돈다. 그 성질은 의도된 것이지만
+**대가가 커졌다**: 전에는 "원본이 `save_report` 로 runtime 에 이미 남는다"가 근거였는데
+그 원장을 걷었다. 이제 되찾을 곳은 로키뿐이고 보존이 30일이다(백로그 H) — 그 뒤로는
+되찾을 수 없는 유실이다. 여기 새 실패 모드를 더할 때 그 값이 이 유실을 넘는지 따로 재라.
 `create` 의 `RETURNING` 비용 실측은 어댑터 주석에 있다.
 ⚠️ **이 삼킴은 `create` 자리에만 있다.** 같은 포트의 `issue`/`settle` 은
 `CommandService` 가 부르고 거기엔 이 try 가 없다 — "이 포트의 쓰기는 다 삼켜진다"로
@@ -23,15 +32,14 @@
 (주입 지점을 세고, 각 서비스 안에서 슬롯 호출을 다시 본다).
 
 **세 슬롯이 배치표 §8 의 정본 이름으로 서 있다** — `create`(C) · `issue`(원자) ·
-`settle`(원자). `save_report` 만 옛 이름 그대로다. 근거는 그 슬롯 docstring 에 있다.
+`settle`(원자).
 """
 
 from datetime import datetime
 from typing import Literal, Protocol
 
-from app.core.domain.models import CommandLog, SensorReading, SensorReportRecord
+from app.core.domain.models import CommandLog, SensorReading
 from app.core.ports.contracts.dashboard import SensorReadingLogView
-from app.core.ports.contracts.sensor_report import SensorReport
 
 
 # `settle` 이 찍을 수 있는 종료 상태. `runtime.command_logs` 의 status CHECK
@@ -51,30 +59,6 @@ CommandLogOutcome = Literal["success", "fail"]
 
 class TelemetryRepository(Protocol):
     """센서 원격측정 쓰기·조회 + 명령 로그 발급·조회·ACK 정착 계약."""
-
-    def save_report(self, report: SensorReport) -> None:
-        """수신 원본 1건을 `runtime.sensor_reports` 에 append 한다.
-
-        ⚠️ **이 슬롯만 정본 이름으로 안 옮겼다 — 배치표 §8 에 자리가 없다.** 근거 셋:
-
-        ① **엔티티가 없다.** 입력 `SensorReport` 는 도메인 엔티티가 아니라
-           `ports/contracts/sensor_report.py` 의 수신 계약(DTO)이고, 같은 테이블의
-           읽기 슬롯(`get_reports`)이 돌려주는 것은 **다른 타입**(`SensorReportRecord`)
-           이다. 정본 C 는 `create(E) -> E` 라 입력·출력이 같은 엔티티여야 하는데
-           여기엔 그 E 가 없다. 만들려면 `SensorReport` 를 엔티티로 승격해야 하고
-           그것이 ②다.
-        ② 그 승격은 **미해결②**(`runtime.*` 를 6슬롯 밖 4번째 갈래 "append-only 로그
-           포트"로 둘 것인가, 은수 판단)에 걸려 있다 — 작업표 항목 9 가 ⛔ 인 이유가
-           이것이고, 배치표 §8 이 `sensor_readings`·`comfort_feedback`·`work_orders` 만
-           올리고 이 슬롯을 안 적은 것도 같은 이유다.
-        ③ 같은 `runtime` 스키마인데 `command_logs` 쪽 두 슬롯은 옮겼다 — 그쪽엔
-           엔티티(`CommandLog`)가 있고 배치표가 원자 이름(`issue`·`settle`)을 적어
-           줬기 때문이다. **스키마가 아니라 엔티티 유무가 갈랐다.**
-
-        즉 "안 옮겼다"가 아니라 **"옮길 자리가 아직 정해지지 않았다"** 이다. 미해결②가
-        풀리면 항목 9 가 이 슬롯을 가져간다.
-        """
-        ...
 
     def create(self, reading: SensorReading) -> SensorReading:
         """도메인 시계열 1건을 `public.sensor_readings` 에 기록하고 **저장된 값**을 반환한다.
@@ -144,8 +128,6 @@ class TelemetryRepository(Protocol):
             (`IntegrityError`)도 그 삼킴에 걸린다.
         """
         ...
-
-    def get_reports(self, limit: int = 100) -> list[SensorReportRecord]: ...
 
     def issue(self, log: CommandLog) -> None:
         """명령 로그 1건을 발급한다 — 죽은 pending 스윕 + INSERT 를 **한 트랜잭션**으로.

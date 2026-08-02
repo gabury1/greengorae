@@ -263,7 +263,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             },
         )
         raise
-    # telemetry(sensor_readings·runtime.sensor_reports·runtime.command_logs) 전용 저장소 —
+    # telemetry(public.sensor_readings·runtime.command_logs) 전용 저장소 —
     # 같은 프로세스 단일 엔진을 재사용한다(위 schema_readiness와 별개 자원 아님). ABBA
     # 교차 측정(engine/session 순서를 번갈아 arm당 12표본, 순서 편향 상쇄)한 결과
     # engine.begin 1.913ms/op(min 1.767/max 2.024) vs session+commit 2.110ms/op

@@ -1,8 +1,13 @@
-"""ReportService 이중기록 테스트.
+"""ReportService 테스트 — 수신 원본 로그 + 도메인 시계열.
 
-MQTT 리포트는 runtime.sensor_reports(수신 원본)와 public.sensor_readings
-(대시보드/알고리즘이 읽는 도메인 테이블) 양쪽에 기록되어야 한다.
-기존엔 runtime에만 저장되어 대시보드 센서 로그가 비어 있었다 (runtime→public 전환 안건).
+2026-08-03 전에는 "이중기록"(runtime.sensor_reports + public.sensor_readings)을 쟀다.
+그 테이블을 걷으면서 **원본의 유일한 사본이 구조화 로그(로키)** 가 됐다 — 그래서 여기서
+재는 것도 "runtime 에 남았나" 에서 **"로그 페이로드에 실렸나"** 로 옮겼다.
+
+⚠️ 이 그물이 없으면 페이로드에서 필드를 하나 빼도 아무도 모르고, 그 순간 그 값은
+**어디에도 안 남는다**(백로그 I·H). 계약(`SensorReport`)의 계측 필드가 전부 실리는지를
+`test_every_measured_field_reaches_the_log_payload` 가 계약에서 직접 읽어 잰다 —
+새 필드가 계약에 생기면 그 테스트가 먼저 빨개진다.
 """
 
 from datetime import datetime, timezone
@@ -34,11 +39,7 @@ def _node(node_id):
 
 class FakeRepo:
     def __init__(self):
-        self.reports = []
         self.readings = []
-
-    def save_report(self, report):
-        self.reports.append(report)
 
     def create(self, reading):
         # 배치표 §8 C 슬롯 — 포트가 **엔티티 자체**를 받는다. 전에는 스칼라 다섯
@@ -68,6 +69,19 @@ class FakeRegistration:
         return self.node
 
 
+def _payload(caplog):
+    """`process_report` 가 남긴 수신 로그의 payload. 없으면 실패한다.
+
+    "로그를 남겼나" 가 아니라 **무엇을 남겼나**를 재려고 payload 를 통째로 돌려준다 —
+    이 dict 가 곧 원본의 유일한 사본이다.
+    """
+    hits = [
+        r for r in caplog.records if getattr(r, "_obs", {}).get("event") in ("sensor_reading", "node_status")
+    ]
+    assert len(hits) == 1, f"수신 로그가 1건이 아니다: {len(hits)}"
+    return hits[0]._obs["payload"]
+
+
 def _report(**overrides) -> SensorReport:
     base = {
         "hub_id": "AA:BB:CC:DD:EE:01",
@@ -82,15 +96,16 @@ def _report(**overrides) -> SensorReport:
     return SensorReport(**base)
 
 
-def test_sensor_report_writes_public_reading():
+def test_sensor_report_writes_public_reading(caplog):
     node_id = uuid4()
     repo = FakeRepo()
     service = ReportService(repo=repo, device_registration=FakeRegistration(_node(node_id)))
 
-    service.process_report(_report())
+    with caplog.at_level("INFO"):
+        service.process_report(_report())
 
-    assert len(repo.reports) == 1  # runtime 기록 유지
-    assert len(repo.readings) == 1  # public 기록 추가
+    assert _payload(caplog)["node_id"] == "AA:BB:CC:DD:EE:11"  # 원본은 로그에 남는다
+    assert len(repo.readings) == 1  # public 기록
     reading = repo.readings[0]
     assert reading.node_id == node_id
     assert reading.temperature == Decimal("25.3")
@@ -133,22 +148,23 @@ def test_health_report_without_temperature_skips_public_reading():
         )
     )
 
-    assert len(repo.reports) == 1
     assert repo.readings == []
 
 
-def test_humidity_out_of_range_skips_public_reading_but_keeps_runtime():
+def test_humidity_out_of_range_skips_public_reading_but_keeps_the_log(caplog):
     """값 규칙(SensorReading.ensure_humidity)이 실제로 걸린다 — 저장소가 아니라 여기서.
 
     범위 밖 습도는 public 기록 실패로 삼켜진다(회귀: 잘못된 센서값이 파이프라인 전체를
-    멈추면 안 된다는 기존 방침과 같다). runtime 기록은 그대로 보존된다.
+    멈추면 안 된다는 기존 방침과 같다). **원본 로그는 그대로 남는다** — 삼켜진 값을
+    되찾을 곳이 이제 그것뿐이라 이 어서션이 전보다 무겁다.
     """
     repo = FakeRepo()
     service = ReportService(repo=repo, device_registration=FakeRegistration(_node(uuid4())))
 
-    service.process_report(_report(humidity=150.0))
+    with caplog.at_level("INFO"):
+        service.process_report(_report(humidity=150.0))
 
-    assert len(repo.reports) == 1
+    assert _payload(caplog)["humidity_pct"] == 150.0
     assert repo.readings == []
 
 
@@ -171,14 +187,19 @@ def test_valid_reading_round_trips_through_entity_without_precision_loss():
     assert str(reading.humidity) == "47.0"
 
 
-def test_registration_failure_still_saves_runtime_only():
-    """자동등록 실패 시 node UUID를 모르므로 public은 스킵, runtime은 저장."""
+def test_registration_failure_still_logs_the_raw_report(caplog):
+    """자동등록 실패 시 node UUID를 모르므로 public은 스킵 — 원본 로그는 남는다.
+
+    로그를 **자동등록보다 먼저** 남기는 순서가 이 성질을 준다. 순서를 뒤집으면 등록이
+    터진 리포트는 어디에도 안 남는다.
+    """
     repo = FakeRepo()
     service = ReportService(repo=repo, device_registration=FakeRegistration(_node(uuid4()), fail=True))
 
-    service.process_report(_report())
+    with caplog.at_level("INFO"):
+        service.process_report(_report())
 
-    assert len(repo.reports) == 1
+    assert _payload(caplog)["hub_id"] == "AA:BB:CC:DD:EE:01"
     assert repo.readings == []
 
 
@@ -261,3 +282,69 @@ def test_from_mqtt_payload_parses_seq_and_reset_anomaly():
 
     assert report.seq == 7
     assert report.reset_anomaly is True
+
+
+def test_every_measured_field_reaches_the_log_payload(caplog):
+    """계약이 나르는 계측 필드가 **하나도 빠짐없이** 로그 페이로드에 실린다.
+
+    기대값을 손으로 나열하지 않고 **계약(`SensorReport`)에서 직접 읽는다.** 손으로 적으면
+    계약에 필드가 늘 때 이 테스트가 조용히 그것을 안 보게 되고, 그 필드는 어디에도 안 남는다
+    (2026-08-03 `runtime.sensor_reports` 를 걷은 뒤로 로그가 원본의 유일한 사본이다).
+
+    ⚠️ 여기서 재는 것은 **도달**이지 이름이 아니다. 페이로드 키 이름은 계약 필드명과 다를 수
+    있어(`temperature` → `temperature_c` · `humidity` → `humidity_pct`) 아래 지도가 그 차이를
+    적는다. 지도에 없는 새 계약 필드가 생기면 이 테스트가 `KeyError` 로 먼저 터진다.
+    """
+    # 계약 필드 → 페이로드 키. 값이 None 이면 "이 필드는 페이로드로 안 나간다"는 서명이다.
+    contract_to_payload = {
+        "hub_id": "hub_id",
+        "node_id": "node_id",
+        "temperature": "temperature_c",
+        "humidity": "humidity_pct",
+        "lux": "lux",
+        "battery_voltage": "battery_voltage",
+        "ble_rssi": "ble_rssi",
+        "wifi_rssi": "wifi_rssi",
+        "free_heap": "free_heap",
+        "uptime_ms": "uptime_ms",
+        "seq": "seq",
+        "reset_anomaly": "reset_anomaly",
+        # 아래 둘은 일부러 안 싣는다.
+        #  · node_type — 자동등록이 `nodes.node_type` 으로 정규화해 DB 가 진다.
+        #  · timestamp — 로그 envelope 의 `timestamp` 와 겹친다(수신 시각).
+        "node_type": None,
+        "timestamp": None,
+    }
+    declared = set(SensorReport.model_fields)
+    assert declared == set(contract_to_payload), (
+        "`SensorReport` 계약이 바뀌었다 — 새 필드를 페이로드에 실을지 정하고 위 지도를 갱신하라.\n"
+        f"계약에만: {sorted(declared - set(contract_to_payload))}\n"
+        f"지도에만: {sorted(set(contract_to_payload) - declared)}"
+    )
+
+    full = _report(
+        battery_voltage=3.71,
+        ble_rssi=-60,
+        wifi_rssi=-52,
+        free_heap=120_000,
+        uptime_ms=987_654,
+        seq=42,
+        reset_anomaly=True,
+    )
+    repo = FakeRepo()
+    service = ReportService(repo=repo, device_registration=FakeRegistration(_node(uuid4())))
+
+    with caplog.at_level("INFO"):
+        service.process_report(full)
+
+    payload = _payload(caplog)
+    missing = [
+        field
+        for field, key in contract_to_payload.items()
+        if key is not None and getattr(full, field) is not None and key not in payload
+    ]
+    assert missing == [], f"계약이 나른 값이 로그에 안 실렸다: {missing} — 그 값은 이제 어디에도 안 남는다"
+    assert payload["battery_voltage"] == 3.71
+    assert payload["free_heap"] == 120_000
+    assert payload["uptime_ms"] == 987_654
+    assert payload["ble_rssi"] == -60 and payload["wifi_rssi"] == -52

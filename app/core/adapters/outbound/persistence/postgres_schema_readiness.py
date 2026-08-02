@@ -23,7 +23,6 @@ _REQUIRED_TABLES = (
     "public.control_policies",
     "public.comfort_feedback",
     "public.device_commands",
-    "runtime.sensor_reports",
     "runtime.command_logs",
 )
 
