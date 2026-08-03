@@ -19,7 +19,7 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from app.core.adapters.inbound.dto.mobile_request import BusinessHoursRequest
+from app.core.adapters.inbound.dto.mobile_request import BusinessHoursOverrideRequest, BusinessHoursRequest
 from app.core.application.auth import MobileSession
 from app.core.application.store import UpdateStoreBusinessHoursUsecase
 from app.core.domain.models.store.store import Store
@@ -98,3 +98,36 @@ def test_business_hours_request_models_normalize_through_usecase():
             {"date": "2026-09-25", "open": "12:00", "close": "18:00"},
         ],
     }
+
+
+def test_business_hours_override_accepts_special_hours_without_closed_flag():
+    """`closed` 를 안 주면 None 이다 — 특별 영업시간과 휴무를 가르는 값이라 기본을 안 채운다."""
+    override = BusinessHoursOverrideRequest(
+        date="2026-09-25",
+        open="12:00",
+        close="18:00",
+    )
+
+    assert override.closed is None
+    assert override.open == "12:00"
+    assert override.close == "18:00"
+
+
+def test_business_hours_request_uses_independent_override_lists():
+    """인스턴스마다 `overrides` 가 따로다 — 가변 기본값을 공유하면 한 요청의 추가가 다음 요청에 샌다."""
+    weekly = {
+        "mon": {"open": "09:00", "close": "22:00"},
+        "tue": {"open": "09:00", "close": "22:00"},
+        "wed": {"open": "09:00", "close": "22:00"},
+        "thu": {"open": "09:00", "close": "22:00"},
+        "fri": {"open": "09:00", "close": "22:00"},
+        "sat": {"open": "10:00", "close": "22:00"},
+        "sun": None,
+    }
+    first = BusinessHoursRequest(weekly=weekly)
+    second = BusinessHoursRequest(weekly=weekly)
+
+    first.overrides.append(BusinessHoursOverrideRequest(date="2026-09-24", closed=True))
+
+    assert len(first.overrides) == 1
+    assert second.overrides == []
