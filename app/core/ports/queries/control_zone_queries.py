@@ -1,17 +1,21 @@
-"""제어 존 조회 포트(질의 계약) — 엔티티 하나로 답할 수 없는 투영만 진다.
+"""ports/queries — 제어 존 조회 계약: 매장 존별 최신 센서 온도.
 
-존(에어컨 단위) 온도는 aircon(이름)과 sensor_reading(온도)을 조인해 에어컨당 최신
-한 행만 고른 화면·제어용 투영이다 — 두 엔티티에서 한 필드씩 뽑아 붙이므로 Aircon
-엔티티 리스트로도, SensorReading 엔티티 리스트로도 답할 수 없다.
+존(에어컨 단위) 온도는 `aircons`(이름)와 `sensor_readings`(온도·시각)를 조인해 에어컨당
+최신 한 행만 고른 투영이다 — 두 엔티티에서 한 필드씩 뽑아 붙이므로 어느 한쪽 엔티티
+리스트로도 답할 수 없다.
 
-- 구현체는 PostgresControlZoneQueries (outbound 어댑터).
-- GetControlStatusUsecase — 제어 상태 응답의 zones 항목을 이 계약으로 채운다.
+- 구현체는 `PostgresControlZoneQueries`(outbound 어댑터).
+- 소비자는 `GetControlStatusUsecase` 하나다.
 
-주의: 반환 타입이 `list[dict[str, Any]]`라 **계약이 사실상 없다**(키 이름·타입이 타입
-시스템에 없고 docstring에만 적혀 있다). read model 도입은 이번 판 범위 밖이라 그대로 옮긴다.
+NOTICE 같은 모양을 내는 투영이 하나 더 있다 — `store_queries.list_store_zone_snapshots`
+(모바일 홈용, 습도와 에어컨 id 를 더 싣고 리딩 없는 에어컨도 남긴다). 소비자가 달라 따로
+두지만 **`ACTIVE` 에어컨만 본다는 규칙은 양쪽에 있다** — 한쪽만 고치면 두 화면이 서로 다른
+에어컨 목록을 말하게 된다.
 """
 
-from typing import Any, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
+
+from app.core.ports.contracts.control import ZoneTemperatureView
 
 
 # runtime_checkable: 구조적 타이핑(덕 타이핑)이라 어댑터가 명시적 상속 없이도
@@ -20,11 +24,14 @@ from typing import Any, Protocol, runtime_checkable
 class ControlZoneQueries(Protocol):
     """매장 존별 최신 온도 조회 계약."""
 
-    def get_store_zone_temperatures(
-        self,
-        store_id: str,
-    ) -> list[dict[str, Any]]:
-        """매장 에어컨별 최신 온도 반환. 항목: {"name": str, "temp": float}.
-        센서 리딩이 없는 에어컨은 목록에서 제외.
+    def get_store_zone_temperatures(self, store_id: str) -> list[ZoneTemperatureView]:
+        """매장 `ACTIVE` 에어컨의 존별 최신 온도.
+
+        Args:
+            store_id: 매장 식별자. **uuid 가 아니면 빈 목록이다** — 없는 매장과 같이 다룬다
+                (형식 판정은 저장소가 아니라 부르는 쪽 몫이다).
+        Returns:
+            에어컨당 한 건. 센서 리딩이 없는 에어컨은 목록에서 빠진다.
+            **묵은 값도 들어 있다** — 신선도 판정은 응용층 몫이라 여기서 안 거른다.
         """
         ...

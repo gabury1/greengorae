@@ -270,13 +270,3 @@ class OperatingScheduleResponse(BaseModel):
 class StoreScheduleResponse(BaseModel):
     operating: OperatingScheduleResponse
     temperature: TemperatureScheduleResponse
-
-
-class ZoneSummaryResponse(BaseModel):
-    name: str
-    temp: float
-
-
-class ControlStatusResponse(BaseModel):
-    phase: str
-    zones: list[ZoneSummaryResponse]

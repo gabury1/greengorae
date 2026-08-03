@@ -1,8 +1,7 @@
-"""ControlZoneQueries 포트의 Postgres 구현 어댑터."""
+"""adapters/outbound · PostgresRepository — `ControlZoneQueries` 의 Postgres 구현."""
 
 from __future__ import annotations
 
-from typing import Any
 
 from sqlalchemy import and_, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -10,6 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.adapters.outbound.persistence.orm.device import AirconRow, NodeRow
 from app.core.adapters.outbound.persistence.orm.telemetry import SensorReadingRow
 from app.core.adapters.outbound.persistence.row_converters import _float_or_none
+from app.core.ports.contracts.control import ZoneTemperatureView
 from app.core.ports.queries.control_zone_queries import ControlZoneQueries
 
 
@@ -22,8 +22,8 @@ class PostgresControlZoneQueries(ControlZoneQueries):
     def __init__(self, session_factory: sessionmaker[Session]):
         self.session_factory = session_factory
 
-    def get_store_zone_temperatures(self, store_id: str) -> list[dict[str, Any]]:
-        """매장 에어컨별 최신 센서 온도 반환. [{"name": str, "temp": float}, ...]."""
+    def get_store_zone_temperatures(self, store_id: str) -> list[ZoneTemperatureView]:
+        """계약은 포트에 있다. 여기서는 그 모양을 SQL 로 어떻게 세우는지만 적는다."""
         sensor_readings = SensorReadingRow.__table__
         nodes = NodeRow.__table__
         aircons = AirconRow.__table__
@@ -32,6 +32,7 @@ class PostgresControlZoneQueries(ControlZoneQueries):
             select(
                 aircons.c.name.label("aircon_name"),
                 sensor_readings.c.temperature.label("temp"),
+                sensor_readings.c.measured_at.label("measured_at"),
             )
             # D-zone 판정(잔류·질의조건): node_type == "SENSOR_NODE"(IR_NODE 제외)와
             # aircon.store_id == store_id는 둘 다 이 join의 행 자체를 정하는 필터다.
@@ -44,7 +45,15 @@ class PostgresControlZoneQueries(ControlZoneQueries):
                     and_(nodes.c.id == sensor_readings.c.node_id, nodes.c.node_type == "SENSOR_NODE"),
                 ).join(
                     aircons,
-                    and_(aircons.c.id == nodes.c.aircon_id, aircons.c.store_id == store_id),
+                    # `status == "ACTIVE"` — 철거·교체된 에어컨이 존으로 새지 않게. 형제 조회
+                    # 넷이 같은 필터를 걸고(`postgres_store_queries` 둘 ·
+                    # `postgres_insights_queries` · `device_command_projections`) 여기만
+                    # 빠져 있었다. 행 자체를 정하는 필터라 여기 남는다.
+                    and_(
+                        aircons.c.id == nodes.c.aircon_id,
+                        aircons.c.store_id == store_id,
+                        aircons.c.status == "ACTIVE",
+                    ),
                 )
             )
             # 에어컨(존)당 최신 측정 한 행만 — DISTINCT ON으로 대표 행을 고르고,
@@ -70,9 +79,14 @@ class PostgresControlZoneQueries(ControlZoneQueries):
         result = []
         for row in rows:
             temp = _float_or_none(row["temp"])
-            # D-zone 판정(해당없음 — 이미 포트 계약대로): "센서 리딩이 없는 에어컨은
-            # 목록에서 제외"는 포트 docstring(`control_zone_repository.py:21`)이 이미
-            # 명시한 계약이다 — 숨은 규칙이 아니라 계약 이행.
+            # "센서 리딩이 없는 에어컨은 목록에서 제외" — 포트가 명시한 계약이라 숨은 규칙이
+            # 아니다. 온도가 비면 존 자체를 안 싣는다(`ZoneTemperatureView` 는 non-null).
             if temp is not None:
-                result.append({"name": row["aircon_name"], "temp": temp})
+                result.append(
+                    ZoneTemperatureView(
+                        aircon_name=row["aircon_name"],
+                        temperature_c=temp,
+                        measured_at=row["measured_at"],
+                    )
+                )
         return result

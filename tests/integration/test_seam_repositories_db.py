@@ -669,7 +669,7 @@ def test_get_store_zone_temperatures_returns_latest_reading_per_aircon(engine):
 
     zones = repo.get_store_zone_temperatures(str(STORE_ID))
 
-    assert zones == [{"name": AIRCON_SENSED_NAME, "temp": 26.5}]
+    assert [(z.aircon_name, z.temperature_c) for z in zones] == [(AIRCON_SENSED_NAME, 26.5)]
 
 
 def test_get_store_zone_temperatures_returns_one_row_per_aircon(engine):
@@ -680,7 +680,24 @@ def test_get_store_zone_temperatures_returns_one_row_per_aircon(engine):
 
     zones = repo.get_store_zone_temperatures(str(STORE_ID))
 
-    assert zones == [{"name": AIRCON_SENSED_NAME, "temp": 27.5}]
+    assert [(z.aircon_name, z.temperature_c) for z in zones] == [(AIRCON_SENSED_NAME, 27.5)]
+
+
+def test_get_store_zone_temperatures_skips_inactive_aircons(engine):
+    """철거·교체된 에어컨은 리딩이 있어도 존으로 안 샌다.
+
+    ⚠️ 이 필터가 형제 조회 넷에는 있고 여기만 빠져 있었다(2026-08-03). 그물도 없어서
+    지워도 전 스위트가 초록이었다 — 뮤테이션 M4 가 그것을 드러냈다.
+    """
+    repo = PostgresControlZoneQueries(sessionmaker(engine))
+    _insert_reading(engine, NODE_SENSED_ID, temperature=26.5, minutes_ago=1)
+    with engine.begin() as conn:
+        conn.execute(
+            text("update aircons set status = 'INACTIVE' where id = :id"),
+            {"id": str(AIRCON_SENSED_ID)},
+        )
+
+    assert repo.get_store_zone_temperatures(str(STORE_ID)) == []
 
 
 def test_get_store_zone_temperatures_empty_without_readings(engine):

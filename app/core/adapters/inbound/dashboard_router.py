@@ -66,7 +66,6 @@ from app.core.adapters.inbound.dto.dashboard_response import (
     AirconResponse,
     CommandLogResponse,
     CommandLogsResponse,
-    ControlStatusResponse,
     DashboardAirconResponse,
     DashboardDeviceSummaryResponse,
     DashboardHubResponse,
@@ -94,8 +93,8 @@ from app.core.adapters.inbound.dto.dashboard_response import (
     StoreScheduleResponse,
     SuccessResponse,
     TemperatureScheduleResponse,
-    ZoneSummaryResponse,
 )
+from app.core.application.control.get_control_status_usecase import ControlStatusResult
 from app.core.application import (
     CreateStoreUsecase,
     GetCommandsLogsUsecase,
@@ -944,17 +943,11 @@ def save_store_schedule(
 
 @dashboard_router.get(
     "/stores/{store_id}/control",
-    response_model=SuccessResponse[ControlStatusResponse],
+    response_model=SuccessResponse[ControlStatusResult],
 )
 def get_control_status(
     store_id: str,
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetControlStatusUsecase = Depends(get_get_control_status_usecase),
 ):
-    result = usecase.execute(store_id)
-    return success(
-        ControlStatusResponse(
-            phase=result.phase,
-            zones=[ZoneSummaryResponse(name=z["name"], temp=z["temp"]) for z in result.zones],
-        )
-    )
+    return success(usecase.execute(store_id))
