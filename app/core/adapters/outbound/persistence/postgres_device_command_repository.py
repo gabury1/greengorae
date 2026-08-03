@@ -19,14 +19,12 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 
-from sqlalchemy import Integer, Text, case, cast, exists, func, insert, or_, select, update
-from sqlalchemy.dialects.postgresql import array
+from sqlalchemy import exists, func, insert, or_, select, update
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 from uuid import UUID
 
-from uuid6 import uuid7
 
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.adapters.outbound.persistence.orm.control import (
@@ -34,7 +32,6 @@ from app.core.adapters.outbound.persistence.orm.control import (
 )
 from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow, NodeRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
-from app.core.adapters.outbound.persistence.row_converters import _iso_or_none
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
