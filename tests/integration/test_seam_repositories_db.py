@@ -521,10 +521,6 @@ def test_list_recent_event_sources_merges_both_origins_newest_first(engine):
     ]
     assert [e.source_id for e in events] == [str(feedback.id), str(later_ack), str(earlier_ack)]
     assert events[0].feedback_type == "TOO_COLD"
-    assert events[0].command_type is None
-    assert events[1].command_type == "IR_SEND"
-    assert events[1].command_status == "ACKED"
-    assert events[1].command_source == "SYSTEM"
     assert events[1].payload == {"power": "OFF"}
     assert events[1].location == AIRCON_SENSED_LOCATION  # install_location 우선
     assert events[1].feedback_type is None

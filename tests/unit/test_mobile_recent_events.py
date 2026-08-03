@@ -86,7 +86,20 @@ def dt(hour: int, minute: int = 0) -> datetime:
     return datetime(2026, 6, 7, hour, minute, tzinfo=timezone.utc)
 
 
-def source(**overrides) -> RecentEventSourceView:
+class _SourceRow(RecentEventSourceView):
+    """대역 전용 행 — SQL 이 `WHERE` 로 거르는 값을 여기서 흉내 내려고 덧붙인다.
+
+    프로덕션 `RecentEventSourceView` 에는 이 둘이 없다. 응용층이 안 읽어서 걷었고
+    (2026-08-03), 거르기는 조회가 진다. 그런데도 대역이 이 값을 쥐는 이유는
+    **유즈케이스가 필터 인자를 실제로 넘기는지**를 재기 위해서다 — 안 넘기면 대역이
+    못 걸러 결과가 달라진다.
+    """
+
+    command_type: str | None = None
+    command_status: str | None = None
+
+
+def source(**overrides) -> _SourceRow:
     data = {
         "source_type": "comfort_feedback",
         "source_id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a66",
@@ -94,7 +107,7 @@ def source(**overrides) -> RecentEventSourceView:
         "feedback_type": "TOO_HOT",
     }
     data.update(overrides)
-    return RecentEventSourceView(**data)
+    return _SourceRow(**data)
 
 
 def test_recent_events_projects_feedback_rows_as_reflected_user_events():
@@ -145,7 +158,6 @@ def test_recent_events_projects_acked_ir_command_with_temperature_as_applied_eve
                     created_at=dt(13, 30),
                     command_type="IR_SEND",
                     command_status="ACKED",
-                    command_source="AUTO",
                     payload={"mode": 1, "temp": 25, "raw": "hidden"},  # mode 1 = COOL (펌웨어 계약 uint)
                     location="1번 에어컨",
                 )
@@ -189,7 +201,6 @@ def test_recent_events_presents_dashboard_ir_commands_as_automation_adjustments(
                     created_at=dt(13, 45),
                     command_type="IR_SEND",
                     command_status="ACKED",
-                    command_source="DASHBOARD",
                     payload={"mode": 1, "temp": 24},
                     location="홀 에어컨",
                 )
@@ -229,7 +240,6 @@ def test_recent_events_filters_internal_command_statuses():
                     source_id="acked",
                     command_type="IR_SEND",
                     command_status="ACKED",
-                    command_source="AUTO",
                     payload={"mode": 1, "temp": 25},
                 ),
             ]
@@ -345,7 +355,6 @@ def _one_command_event(payload: dict) -> dict:
                     created_at=dt(13, 30),
                     command_type="IR_SEND",
                     command_status="ACKED",
-                    command_source="DASHBOARD",
                     payload=payload,
                     location="홀 에어컨",
                 )

@@ -64,9 +64,6 @@ class PostgresFeedbackQueries(FeedbackQueries):
             cast(feedback.c.id, Text).label("source_id"),
             feedback.c.created_at.label("created_at"),
             feedback.c.feedback_type.label("feedback_type"),
-            cast(literal(None), Text).label("command_type"),
-            cast(literal(None), Text).label("command_status"),
-            cast(literal(None), Text).label("command_source"),
             cast(literal("{}"), JSONB).label("payload"),
             cast(literal(None), Text).label("location"),
         ).where(
@@ -98,9 +95,6 @@ class PostgresFeedbackQueries(FeedbackQueries):
                 # 중복 자체는 정리 대상으로 남긴다.
                 func.coalesce(commands.c.acked_at, commands.c.created_at).label("created_at"),
                 cast(literal(None), Text).label("feedback_type"),
-                commands.c.command_type.label("command_type"),
-                commands.c.status.label("command_status"),
-                commands.c.source.label("command_source"),
                 commands.c.payload.label("payload"),
                 # D-feedback 판정(잔류 — 행 필터 아님, 표시용 매핑): install_location
                 # 우선 → name 대체라는 순서는 행 선택/개수에 영향이 없는 표시 조립값이라
@@ -176,9 +170,6 @@ class PostgresFeedbackQueries(FeedbackQueries):
                 source_id=row["source_id"],
                 created_at=row["created_at"],
                 feedback_type=row["feedback_type"],
-                command_type=row["command_type"],
-                command_status=row["command_status"],
-                command_source=row["command_source"],
                 payload=row["payload"] or {},
                 location=row["location"],
             )
