@@ -65,7 +65,7 @@ from app.common.dependencies import (
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.application.control.get_control_status_usecase import ControlStatusResult
 from app.core.domain.models.auth.read_models import StoreInvitationIssued, StoreInvitationRevoked
-from app.core.domain.models.dashboard import DashboardManualControlResult
+from app.core.application.control.manual_control_usecase import ManualControlResult
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.domain.models.device.hub import Hub
@@ -608,7 +608,7 @@ def test_wire_dashboard_manual_control(wire_app, client):
     astub(
         wire_app,
         get_dashboard_manual_control_usecase,
-        DashboardManualControlResult(
+        ManualControlResult(
             control_request_id="019700aa-0000-7000-8000-0000000000c1",
             command_id="019700aa-0000-7000-8000-0000000000c2",
             status="PENDING",

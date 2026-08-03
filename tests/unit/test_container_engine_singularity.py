@@ -96,7 +96,7 @@ def test_build_app_container_shares_single_engine_across_repositories(monkeypatc
         # PostgresWorkOrderQueries
         "work_order_queries": container.list_work_orders_usecase._work_orders,
         # PostgresDeviceCommandQueries
-        "device_command_queries": container.dashboard_manual_control_usecase.queries,
+        "device_command_queries": container.dashboard_manual_control_usecase.device_command_queries,
         # PostgresFeedbackQueries
         "feedback_queries": container.get_recent_events_usecase.feedback_repository,
         # PostgresInsightsQueries

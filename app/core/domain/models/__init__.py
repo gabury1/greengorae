@@ -31,7 +31,6 @@ from app.core.domain.models.control.control_decision import ControlDecision
 from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.feedback.comfort_feedback import ComfortFeedback
 from app.core.domain.models.dashboard import (
-    DashboardManualControlResult,
     DashboardSavingsEstimate,
 )
 from app.core.domain.models.control.values.temperature_range import TemperatureRange
@@ -58,7 +57,6 @@ __all__ = [
     "ControlDecision",
     "DeviceCommand",
     "ComfortFeedback",
-    "DashboardManualControlResult",
     "DashboardSavingsEstimate",
     "TemperatureRange",
 ]

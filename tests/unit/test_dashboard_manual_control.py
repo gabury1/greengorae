@@ -3,15 +3,15 @@ from uuid import UUID
 
 import pytest
 
-from app.core.adapters.inbound.dto.dashboard_request import ManualControlRequest
+from app.common.error import AppException, DeviceErrorCode
 from app.core.application.control import ManualControlUsecase
+from app.core.domain.models.control import MAX_SAFE_TARGET_TEMP_C, MIN_SAFE_TARGET_TEMP_C
 from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums.command_source import CommandSource
 from app.core.domain.models.device.enums.command_status import CommandStatus
 from app.core.domain.models.device.enums.command_type import CommandType
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.ports.contracts.dashboard import (
-    ManualControlRecordsView,
     ManualControlTargetView,
 )
 
@@ -23,6 +23,16 @@ HUB_ID = UUID("019700ff-0000-7000-8000-0000000000b9")
 IR_NODE_ID = UUID("019700ff-0000-7000-8000-0000000000c9")
 MEMBER_ID = UUID("019700ff-0000-7000-8000-0000000000d9")
 ISSUED_AT = datetime(2026, 8, 1, 3, 0, tzinfo=timezone.utc)
+
+
+def command_args(**overrides) -> dict:
+    """`execute` 가 받는 낱개 값들.
+
+    전 판본은 어댑터 DTO(`ManualControlRequest`)를 세워 통째로 넘겼는데, 그러면 응용층
+    테스트가 채널의 입력 모양에 묶인다 — 지금 유즈케이스는 낱개로 받으므로 그 DTO 를
+    여기서 알 이유가 없다. 라우터가 푸는 것과 같은 모양이다.
+    """
+    return {"aircon_id": str(AIRCON_ID), **overrides}
 
 
 class FakeDashboardManualControlRepository:
@@ -104,8 +114,7 @@ async def test_manual_control_records_request_and_publishes_existing_ir_send_com
     command_service = FakeCommandService()
     usecase = ManualControlUsecase(repo, repo, command_service, clock=lambda: ISSUED_AT)
     admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
-    request = ManualControlRequest(
-        aircon_id=str(AIRCON_ID),
+    request = command_args(
         power="ON",
         mode="COOL",
         target_temp_c=24,
@@ -113,7 +122,7 @@ async def test_manual_control_records_request_and_publishes_existing_ir_send_com
         swing="OFF",
     )
 
-    result = await usecase.execute(str(STORE_ID), request, admin)
+    result = await usecase.execute(store_id=str(STORE_ID), admin=admin, **request)
 
     # 상관관계 id 는 이제 usecase 가 만든다 — 저장소가 아니라 응용 층 값이라 여기선
     # "발급됐다"만 잰다(어느 테이블에도 안 들어가는 값이다).
@@ -180,9 +189,9 @@ async def test_manual_control_publishes_mac_not_uuid():
     command_service = FakeCommandService()
     usecase = ManualControlUsecase(repo, repo, command_service)
     admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
-    request = ManualControlRequest(aircon_id=str(AIRCON_ID), power="ON", mode="COOL")
+    request = command_args(power="ON", mode="COOL")
 
-    await usecase.execute(str(STORE_ID), request, admin)
+    await usecase.execute(store_id=str(STORE_ID), admin=admin, **request)
 
     envelope = command_service.envelopes[0]
     assert envelope.hub_id == "AA:BB:CC:DD:EE:01"  # MQTT topic = MAC
@@ -202,9 +211,9 @@ async def test_manual_control_keeps_db_records_and_returns_failed_when_publish_f
     )
     usecase = ManualControlUsecase(repo, repo, FakeCommandService(should_fail=True))
     admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
-    request = ManualControlRequest(aircon_id=str(AIRCON_ID), power="OFF")
+    request = command_args(power="OFF")
 
-    result = await usecase.execute(str(STORE_ID), request, admin)
+    result = await usecase.execute(store_id=str(STORE_ID), admin=admin, **request)
 
     (command,) = repo.created_records[0]
     # 상관관계 id 는 이제 usecase 가 만든다 — 저장소가 아니라 응용 층 값이라 여기선
@@ -253,9 +262,9 @@ async def test_an_ack_that_arrives_first_is_not_overwritten_by_the_send_marking(
     )
     usecase = ManualControlUsecase(repo, repo, AckArrivesBeforeTheSendIsRecorded(repo))
     admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
-    request = ManualControlRequest(aircon_id=str(AIRCON_ID), power="OFF")
+    request = command_args(power="OFF")
 
-    result = await usecase.execute(str(STORE_ID), request, admin)
+    result = await usecase.execute(store_id=str(STORE_ID), admin=admin, **request)
 
     (command,) = repo.created_records[0]
     # 도착 사실이 지워지지 않았다.
@@ -302,9 +311,9 @@ async def test_publish_failure_does_not_overturn_a_command_that_already_arrived(
     )
     usecase = ManualControlUsecase(repo, repo, AckArrivesDuringPublish(repo))
     admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
-    request = ManualControlRequest(aircon_id=str(AIRCON_ID), power="OFF")
+    request = command_args(power="OFF")
 
-    result = await usecase.execute(str(STORE_ID), request, admin)
+    result = await usecase.execute(store_id=str(STORE_ID), admin=admin, **request)
 
     (command,) = repo.created_records[0]
     # 도착한 명령이 실패로 뒤집히지 않았다.
@@ -334,12 +343,12 @@ async def test_manual_control_failure_reason_hides_raw_exception_but_logs_it(cap
     )
     usecase = ManualControlUsecase(repo, repo, SqlLeakCommandService())
     admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
-    request = ManualControlRequest(aircon_id=str(AIRCON_ID), power="OFF")
+    request = command_args(power="OFF")
 
     import logging
 
     with caplog.at_level(logging.ERROR):
-        result = await usecase.execute(str(STORE_ID), request, admin)
+        result = await usecase.execute(store_id=str(STORE_ID), admin=admin, **request)
 
     assert result.status == "FAILED"
     _, stored_reason = repo.failed_commands[0]
@@ -362,12 +371,12 @@ async def test_manual_control_rejects_invalid_payload_with_dashboard_400_error()
     )
     usecase = ManualControlUsecase(repo, repo, FakeCommandService())
     admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
-    request = ManualControlRequest(aircon_id=str(AIRCON_ID), power="INVALID")
+    request = command_args(power="INVALID")
 
     from app.common.error import AppException, DeviceErrorCode
 
     with pytest.raises(AppException) as exc_info:
-        await usecase.execute(str(STORE_ID), request, admin)
+        await usecase.execute(store_id=str(STORE_ID), admin=admin, **request)
 
     assert exc_info.value.error_code == DeviceErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD
 
@@ -376,8 +385,8 @@ async def test_manual_control_rejects_invalid_payload_with_dashboard_400_error()
 @pytest.mark.parametrize(
     "control_request",
     [
-        ManualControlRequest(aircon_id=str(AIRCON_ID), power="ON", fan="TURBO"),
-        ManualControlRequest(aircon_id=str(AIRCON_ID), power="ON", swing="DIAGONAL"),
+        command_args(power="ON", fan="TURBO"),
+        command_args(power="ON", swing="DIAGONAL"),
     ],
 )
 async def test_manual_control_rejects_invalid_fan_or_swing_values(control_request):
@@ -396,6 +405,70 @@ async def test_manual_control_rejects_invalid_fan_or_swing_values(control_reques
     from app.common.error import AppException, DeviceErrorCode
 
     with pytest.raises(AppException) as exc_info:
-        await usecase.execute(str(STORE_ID), control_request, admin)
+        await usecase.execute(store_id=str(STORE_ID), admin=admin, **control_request)
 
     assert exc_info.value.error_code == DeviceErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("target_temp_c", "왜"),
+    [
+        (MIN_SAFE_TARGET_TEMP_C - 0.1, "안전 하한 바로 아래"),
+        (MAX_SAFE_TARGET_TEMP_C + 0.1, "안전 상한 바로 위"),
+        (35, "전에는 통과한 뒤 30 으로 조용히 바뀌던 값"),
+        (0, "옛 경계(0<t<40)가 막던 자리 — 지금도 막는다"),
+    ],
+)
+async def test_temperature_outside_the_safe_range_is_refused_not_adjusted(target_temp_c, 왜):
+    """범위 밖 온도는 **거절한다.** {왜}
+
+    ⚠️ 펌웨어는 16~30 만 받아 그 밖은 `Command` 가 조용히 clamp 한다. 전에는 이 경계가
+    `0 < temp < 40` 이라 35도 요청이 통과한 뒤 30도로 바뀌어 나갔다 — 요청한 값과 나간 값이
+    다른데 화면은 성공이라고 답했다. 2026-08-03 뮤테이션 실측: 경계를 되돌려도 전 스위트가
+    초록이었다(가드에 그물이 없었다).
+    """
+    repo = FakeDashboardManualControlRepository(
+        ManualControlTargetView(
+            aircon_id=str(AIRCON_ID),
+            hub_id=str(HUB_ID),
+            ir_node_id=str(IR_NODE_ID),
+            hub_mac="hub-mac-1",
+            ir_node_mac="node-mac-1",
+        )
+    )
+    usecase = ManualControlUsecase(repo, repo, FakeCommandService())
+    admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
+
+    with pytest.raises(AppException) as exc_info:
+        await usecase.execute(
+            store_id=str(STORE_ID), admin=admin, **command_args(power="ON", target_temp_c=target_temp_c)
+        )
+
+    assert exc_info.value.error_code == DeviceErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD
+    # 거절은 발행 전이다 — 레코드도 안 남는다.
+    assert repo.created_records == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target_temp_c", [MIN_SAFE_TARGET_TEMP_C, MAX_SAFE_TARGET_TEMP_C, 24])
+async def test_temperature_on_the_safe_boundary_is_accepted(target_temp_c):
+    """경계값은 통과한다 — 16·30 은 펌웨어가 받는 값이라 거절할 이유가 없다."""
+    repo = FakeDashboardManualControlRepository(
+        ManualControlTargetView(
+            aircon_id=str(AIRCON_ID),
+            hub_id=str(HUB_ID),
+            ir_node_id=str(IR_NODE_ID),
+            hub_mac="hub-mac-1",
+            ir_node_mac="node-mac-1",
+        )
+    )
+    usecase = ManualControlUsecase(repo, repo, FakeCommandService(), clock=lambda: ISSUED_AT)
+    admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
+
+    result = await usecase.execute(
+        store_id=str(STORE_ID), admin=admin, **command_args(power="ON", target_temp_c=target_temp_c)
+    )
+
+    assert result.status == "PENDING"
+    assert repo.payload_at_issue["temp"] == int(target_temp_c)

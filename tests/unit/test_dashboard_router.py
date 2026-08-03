@@ -6,7 +6,7 @@ from app.common.dependencies import (
     get_dashboard_manual_control_usecase,
 )
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.domain.models import DashboardManualControlResult
+from app.core.application.control.manual_control_usecase import ManualControlResult
 from app.core.ports.external.dashboard_auth import DashboardSession
 
 
@@ -14,9 +14,10 @@ class FakeManualControlUsecase:
     def __init__(self):
         self.calls = []
 
-    async def execute(self, store_id: str, request, admin: DashboardSession):
-        self.calls.append((store_id, request, admin))
-        return DashboardManualControlResult(
+    async def execute(self, *, store_id: str, admin: DashboardSession, **command):
+        # 라우터가 DTO 를 풀어 낱개로 넘기는지 그대로 받아 본다 — 통째로 넘기면 여기서 터진다.
+        self.calls.append({"store_id": store_id, "admin": admin, **command})
+        return ManualControlResult(
             control_request_id="control-request-1",
             command_id="device-command-1",
             status="FAILED",
@@ -57,9 +58,12 @@ def test_dashboard_manual_control_endpoint_returns_failed_status_in_success_enve
         },
         "message": None,
     }
-    assert manual_usecase.calls[0][0] == "store-1"
-    assert manual_usecase.calls[0][1].aircon_id == "aircon-1"
-    assert manual_usecase.calls[0][2].member_id == "member-1"
+    # 라우터가 경로·본문·세션을 각각 제 자리로 풀어 넘긴다.
+    call = manual_usecase.calls[0]
+    assert call["store_id"] == "store-1"
+    assert call["aircon_id"] == "aircon-1"
+    assert call["power"] == "OFF"
+    assert call["admin"].member_id == "member-1"
 
 
 def test_dashboard_store_list_passes_latest_metric_through():

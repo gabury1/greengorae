@@ -579,7 +579,16 @@ async def manual_control(
     admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ManualControlUsecase = Depends(get_dashboard_manual_control_usecase),
 ):
-    result = await usecase.execute(store_id, request, admin)
+    result = await usecase.execute(
+        store_id=store_id,
+        aircon_id=request.aircon_id,
+        admin=admin,
+        power=request.power,
+        target_temp_c=request.target_temp_c,
+        mode=request.mode,
+        fan=request.fan,
+        swing=request.swing,
+    )
     return SuccessResponse(
         data=ManualControlResponse(
             control_request_id=result.control_request_id,
