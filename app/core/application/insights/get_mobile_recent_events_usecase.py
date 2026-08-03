@@ -1,5 +1,6 @@
 """모바일 앱 '최근 이벤트' 피드 유스케이스."""
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Optional
 
@@ -36,29 +37,79 @@ _MODE_LABELS_BY_CONTRACT = {
 }
 MODE_LABELS = {Command._IR_MODE_MAP[key]: label for key, label in _MODE_LABELS_BY_CONTRACT.items()}
 
+
+@dataclass(frozen=True)
+class _FeedbackPhrase:
+    event_type: str
+    action: str
+    title: str
+    body: str
+
+
 FEEDBACK_PROJECTIONS = {
-    "TOO_HOT": {
-        "event_type": "comfort_feedback_reflected",
-        "action": "더워요 요청 반영",
-        "title": "더워요 요청이 반영됐습니다",
-        "body": "더워요 요청이 시스템에 반영됐습니다.",
-    },
-    "TOO_COLD": {
-        "event_type": "comfort_feedback_reflected",
-        "action": "추워요 요청 반영",
-        "title": "추워요 요청이 반영됐습니다",
-        "body": "추워요 요청이 시스템에 반영됐습니다.",
-    },
-    "PAUSE_AUTOMATION": {
-        "event_type": "automation_pause_reflected",
-        "action": "자동제어 중지 요청 반영",
-        "title": "자동제어 중지 요청이 반영됐습니다",
-        "body": "자동제어 중지 요청이 시스템에 반영됐습니다.",
-    },
+    "TOO_HOT": _FeedbackPhrase(
+        "comfort_feedback_reflected",
+        "더워요 요청 반영",
+        "더워요 요청이 반영됐습니다",
+        "더워요 요청이 시스템에 반영됐습니다.",
+    ),
+    "TOO_COLD": _FeedbackPhrase(
+        "comfort_feedback_reflected",
+        "추워요 요청 반영",
+        "추워요 요청이 반영됐습니다",
+        "추워요 요청이 시스템에 반영됐습니다.",
+    ),
+    "PAUSE_AUTOMATION": _FeedbackPhrase(
+        "automation_pause_reflected",
+        "자동제어 중지 요청 반영",
+        "자동제어 중지 요청이 반영됐습니다",
+        "자동제어 중지 요청이 시스템에 반영됐습니다.",
+    ),
 }
 
 # 문구 테이블 키가 곧 표시 대상이다 — 목록을 두 벌 적지 않는다.
 DISPLAYABLE_FEEDBACK_TYPES = tuple(FEEDBACK_PROJECTIONS)
+
+
+@dataclass(frozen=True)
+class _CommandPhrase:
+    action: str
+    body: str
+    operation: str
+
+
+def _describe_command(*, mode: str | None, temp: str | None, powered_off: bool) -> _CommandPhrase:
+    """명령 하나를 사람이 읽는 문장으로. 경우마다 **완성된 문장**을 고른다.
+
+    조각을 이어 붙이지 않는 이유: 빈 조각이 생기면 이중 공백이 나고, 그걸 뒤에서
+    `.replace("  ", " ")` 로 때우게 된다(전 판본이 그랬다).
+    """
+    if powered_off:
+        return _CommandPhrase("자동제어가 전원을 끔", "자동제어가 전원을 껐습니다.", "전원 끄기")
+    if mode and temp:
+        return _CommandPhrase(
+            f"자동제어가 {mode} {temp}로 설정",
+            f"자동제어가 {mode} 온도를 {temp}로 설정했습니다.",
+            f"{mode} 설정",
+        )
+    if mode:
+        return _CommandPhrase(
+            f"자동제어가 {mode} 설정 적용",
+            f"자동제어가 {mode} 설정을 적용했습니다.",
+            f"{mode} 설정",
+        )
+    if temp:
+        return _CommandPhrase(
+            f"자동제어가 {temp}로 설정",
+            f"자동제어가 온도를 {temp}로 설정했습니다.",
+            "설정",
+        )
+    return _CommandPhrase("자동제어가 설정 적용", "자동제어가 설정을 적용했습니다.", "설정")
+
+
+def _rows(*pairs: tuple[str, str | None]) -> list[tuple[str, str]]:
+    """상세 줄 목록. **값이 없는 줄은 빠진다** — 조건부 append 를 늘어놓지 않기 위해."""
+    return [(label, value) for label, value in pairs if value is not None]
 
 
 def _decode_cursor(cursor: str) -> tuple[datetime, str, str]:
@@ -132,60 +183,42 @@ class GetMobileRecentEventsUsecase:
         raise AssertionError(f"조회 포트가 모르는 원천을 줬다: {source.source_type}")
 
     def _project_feedback(self, source: RecentEventSourceView) -> RecentEventResult:
-        projection = FEEDBACK_PROJECTIONS[source.feedback_type or ""]
+        phrase = FEEDBACK_PROJECTIONS[source.feedback_type or ""]
         return self._event(
             source=source,
-            event_type=projection["event_type"],
-            action=projection["action"],
+            event_type=phrase.event_type,
+            action=phrase.action,
             status="reflected",
-            title=projection["title"],
-            body=projection["body"],
+            title=phrase.title,
+            body=phrase.body,
             location=None,
-            details=[
-                ("동작", projection["action"]),
+            details=_rows(
+                ("동작", phrase.action),
                 ("상태", STATUS_LABELS["reflected"]),
-            ],
+            ),
         )
 
     def _project_device_command(self, source: RecentEventSourceView) -> RecentEventResult:
         payload = source.payload or {}
-        mode_label = self._mode_label(payload.get("mode"))
-        temp_label = self._temp_label(payload.get("temp"))
-        actor_label = "자동제어"
+        mode = self._mode_label(payload.get("mode"))
+        temp = self._temp_label(payload.get("temp"))
         powered_off = payload.get("power") is False
-
-        # 전원 끄기는 {"power": False} 하나뿐이라 모드 문구를 빌리면 "껐는데 켰다"가 된다.
-        if powered_off:
-            action = f"{actor_label}가 전원을 끔"
-            body = f"{actor_label}가 전원을 껐습니다."
-            operation = "전원 끄기"
-        else:
-            subject = f"{mode_label} " if mode_label else ""
-            if temp_label:
-                action = f"{actor_label}가 {subject}{temp_label}로 설정"
-                body = f"{actor_label}가 {subject}온도를 {temp_label}로 설정했습니다."
-            else:
-                action = f"{actor_label}가 {subject}설정 적용".replace("  ", " ")
-                body = f"{actor_label}가 {subject}설정을 적용했습니다.".replace("  ", " ")
-            operation = f"{subject}설정".strip()
-
-        details = []
-        if source.location is not None:
-            details.append(("대상", source.location))
-        details.append(("동작", operation))
-        if temp_label is not None and not powered_off:
-            details.append(("설정 온도", temp_label))
-        details.append(("상태", STATUS_LABELS["applied"]))
+        phrase = _describe_command(mode=mode, temp=temp, powered_off=powered_off)
 
         return self._event(
             source=source,
             event_type="automation_applied",
-            action=action,
+            action=phrase.action,
             status="applied",
-            title=f"{actor_label} 설정이 적용됐습니다",
-            body=body,
+            title="자동제어 설정이 적용됐습니다",
+            body=phrase.body,
             location=source.location,
-            details=details,
+            details=_rows(
+                ("대상", source.location),
+                ("동작", phrase.operation),
+                ("설정 온도", None if powered_off else temp),
+                ("상태", STATUS_LABELS["applied"]),
+            ),
         )
 
     def _event(
