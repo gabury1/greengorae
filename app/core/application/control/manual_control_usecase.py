@@ -31,7 +31,6 @@ from app.core.domain.models.device.enums.command_source import CommandSource
 from app.core.domain.models.device.enums.command_type import CommandType
 from app.core.domain.services.device.command_service import CommandService
 from app.core.ports.contracts.command import Command
-from app.core.ports.contracts.dashboard import ManualControlTargetView
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.ports.queries.device_command_queries import DeviceCommandQueries
 from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
@@ -105,7 +104,32 @@ class ManualControlUsecase:
             AppException: 대상이 없으면 `DASHBOARD_AIRCON_NOT_FOUND`, 요청이 허용 범위
                 밖이면 `DASHBOARD_INVALID_CONTROL_PAYLOAD`.
         """
-        target = self._reachable_target(store_id, aircon_id)
+        target = self.device_command_queries.get_manual_control_target(store_id, aircon_id)
+        # 판정은 엔티티가 진다 — 여기서는 물어보고, 그 답을 화면에 뭐라고 낼지만 정한다.
+        # NOTICE 밖으로는 아직 404 하나로 나간다. 이유를 가르려면 새 에러코드가 wire 로 나가고
+        # 대시보드가 그것을 그릴 수 있어야 해서, 그 확인 전까지는 로그로만 남긴다.
+        unreachable = DeviceCommand.why_unreachable(
+            aircon_found=target is not None,
+            aircon_status=target.aircon_status if target else None,
+            ir_node_status=target.ir_node_status if target else None,
+            hub_status=target.hub_status if target else None,
+        )
+        if unreachable is not None:
+            logger.info(
+                "수동 제어 대상이 아니다",
+                extra={
+                    "_obs": {
+                        "event": "manual_control_unreachable",
+                        "log_group": "control",
+                        "payload": {
+                            "store_id": str(store_id),
+                            "aircon_id": str(aircon_id),
+                            "reason": unreachable.value,
+                        },
+                    }
+                },
+            )
+            raise AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND)
 
         # MQTT 계층은 MAC 기반이다 — UUID 로 발행하면 허브가 못 받는다. 무엇이 유효한 IR
         # 명령인지는 이 팩토리가 지고, 어긋나면 여기서 거절돼 레코드도 안 남는다.
@@ -171,43 +195,25 @@ class ManualControlUsecase:
             )
             # 이미 종착했으면 그 확정 상태를 여기서 말할 수 없다 — 조회가 하나 더 필요하고
             # 그건 별건이다. 적어도 거짓말은 안 한다(FAILED 대신 PENDING).
-            return self._receipt(control_request_id, issued_command.id, "FAILED" if marked else "PENDING")
+            return ManualControlResult(
+                control_request_id=control_request_id,
+                command_id=str(issued_command.id),
+                status="FAILED" if marked else "PENDING",
+            )
 
         self._settle(
             issued_command.id,
             lambda command: command.mark_sent(now=now, mqtt_cmd_id=wire_command.cmd_id),
             note="was acked before the send could be recorded",
         )
+        
         # 발행 성공은 "보냈다"까지만 보장한다 — 허브 반영은 비동기다.
-        return self._receipt(control_request_id, issued_command.id, "PENDING")
-
-    def _reachable_target(self, store_id: str, aircon_id: str) -> ManualControlTargetView:
-        """보낼 수 있는 대상만 통과시킨다 — 못 보내면 여기서 끝난다.
-
-        NOTICE **밖으로는 아직 404 하나로 나간다.** 이유를 가르려면 새 에러코드가 wire 로
-        나가고 대시보드가 그것을 그릴 수 있어야 해서, 그 확인 전까지는 로그로만 남긴다.
-        """
-        target = self.device_command_queries.get_manual_control_target(store_id, aircon_id)
-        # 판정은 엔티티가 진다 — 여기서는 물어보고, 그 답을 화면에 뭐라고 낼지만 정한다.
-        reason = DeviceCommand.why_unreachable(
-            aircon_found=target is not None,
-            aircon_status=target.aircon_status if target else None,
-            ir_node_status=target.ir_node_status if target else None,
-            hub_status=target.hub_status if target else None,
+        return ManualControlResult(
+            control_request_id=control_request_id,
+            command_id=str(issued_command.id),
+            status="PENDING",
         )
-        if reason is not None:
-            logger.info(
-                "수동 제어 대상이 아니다",
-                extra={
-                    "_obs": {
-                        "event": "manual_control_unreachable",
-                        "log_group": "control",
-                        "payload": {"store_id": str(store_id), "aircon_id": str(aircon_id), "reason": reason.value},
-                    }
-                },
-            )
-            raise AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND)
-        return target
+
 
     def _settle(self, command_id: UUID, transition: Callable, *, note: str) -> bool:
         """이미 종착했으면 덮어쓰지 않고 거짓을 돌려준다(발행과 ACK 가 경쟁한다).
@@ -224,11 +230,4 @@ class ManualControlUsecase:
             return False
         return True
 
-    @staticmethod
-    def _receipt(control_request_id: str, command_id: UUID, status: str) -> ManualControlResult:
-        return ManualControlResult(
-            control_request_id=control_request_id,
-            command_id=str(command_id),
-            status=status,
-        )
 
