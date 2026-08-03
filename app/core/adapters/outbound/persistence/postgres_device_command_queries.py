@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import Text, case, cast, select
+from sqlalchemy import Text, and_, case, cast, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow, NodeRow
@@ -43,13 +43,11 @@ class PostgresDeviceCommandQueries(DeviceCommandQueries):
         store_id: str,
         aircon_id: str,
     ) -> Optional[ManualControlTargetView]:
-        """계약은 포트에 있다. 여기서는 여섯 조건을 SQL 로 어떻게 거는지만 적는다.
+        """계약은 포트에 있다. 여기서는 그 모양을 SQL 로 어떻게 세우는지만 적는다.
 
-        NOTICE **여섯 조건이 하나의 `None` 으로 뭉개진다** — 없는 에어컨·남의 매장·철거된
-        에어컨·IR 노드 미배정·노드 오프라인·허브 오프라인이 구별되지 않는다. 부르는 쪽은
-        그것을 `DASHBOARD_AIRCON_NOT_FOUND`(404) 하나로 답하므로 운영자는 "에어컨을 찾을 수
-        없다"만 본다. 실측(2026-08-03): 본죽&비빔밥 안양성원점 두 대가 **IR 노드 미배정**으로
-        여기 걸리는데, 목록 조회는 `ACTIVE` 만 봐서 화면에는 그 에어컨이 보인다.
+        NOTICE **거르는 것은 매장 경계뿐이다.** 상태(에어컨 ACTIVE·노드/허브 ONLINE)는
+        `WHERE` 에서 빼고 값으로 실어 나른다 — 쏠 수 있는지는 응용층이 판정한다(2026-08-04).
+        전에는 여기서 다 걸러서 못 쏘는 이유 여섯이 하나의 `None` 으로 뭉개졌다.
         """
         aircons = AirconRow.__table__
         nodes = NodeRow.__table__
@@ -57,21 +55,26 @@ class PostgresDeviceCommandQueries(DeviceCommandQueries):
         statement = (
             select(
                 cast(aircons.c.id, Text).label("aircon_id"),
-                cast(hubs.c.id, Text).label("hub_id"),
+                aircons.c.status.label("aircon_status"),
                 cast(nodes.c.id, Text).label("ir_node_id"),
-                hubs.c.mac_address.label("hub_mac"),
+                nodes.c.status.label("ir_node_status"),
                 nodes.c.mac_address.label("ir_node_mac"),
+                cast(hubs.c.id, Text).label("hub_id"),
+                hubs.c.status.label("hub_status"),
+                hubs.c.mac_address.label("hub_mac"),
             )
+            # 노드·허브는 왼쪽조인 — 없으면 그 필드가 `None` 으로 오고, 그것 자체가
+            # "아직 안 붙었다"는 답이다. 안쪽조인이면 그 사실이 행 부재로 사라진다.
             .select_from(
-                aircons.join(nodes, nodes.c.aircon_id == aircons.c.id).join(hubs, hubs.c.id == nodes.c.hub_id)
+                aircons.outerjoin(
+                    nodes,
+                    and_(nodes.c.aircon_id == aircons.c.id, nodes.c.node_type == "IR_NODE"),
+                ).outerjoin(hubs, hubs.c.id == nodes.c.hub_id)
             )
+            # 거르는 것은 매장 경계뿐이다 — 남의 매장 에어컨은 애초에 답하지 않는다.
             .where(
                 aircons.c.id == aircon_id,
                 aircons.c.store_id == store_id,
-                aircons.c.status == "ACTIVE",
-                nodes.c.node_type == "IR_NODE",
-                nodes.c.status.in_(("ONLINE", "PROVISIONING")),
-                hubs.c.status.in_(("ONLINE", "PROVISIONING")),
             )
             # IR 노드가 여럿이면 하나를 골라야 한다 — ONLINE 인 것 우선, 그 다음 오래된 것.
             # 교체하며 옛 노드가 PROVISIONING 으로 남는 경우가 있어 순서를 못박는다.
@@ -90,8 +93,11 @@ class PostgresDeviceCommandQueries(DeviceCommandQueries):
             return None
         return ManualControlTargetView(
             aircon_id=row["aircon_id"],
-            hub_id=row["hub_id"],
+            aircon_status=row["aircon_status"],
             ir_node_id=row["ir_node_id"],
-            hub_mac=row["hub_mac"],
+            ir_node_status=row["ir_node_status"],
             ir_node_mac=row["ir_node_mac"],
+            hub_id=row["hub_id"],
+            hub_status=row["hub_status"],
+            hub_mac=row["hub_mac"],
         )

@@ -217,6 +217,51 @@ def test_manual_control_target_carries_macs(engine):
     assert target.hub_id != target.hub_mac  # UUID와 MAC은 별개 필드
 
 
+def test_manual_control_target_does_not_cross_store_boundary(engine):
+    """남의 매장 에어컨은 답하지 않는다.
+
+    ⚠️ 조회가 거르는 것은 이제 **매장 경계 하나뿐**이다(상태 판정은 2026-08-04 에
+    유즈케이스로 올라갔다). 그 하나마저 없으면 대시보드 관리자가 매장 경계를 넘어 남의
+    에어컨에 명령을 쏠 수 있다 — 뮤테이션으로 재보니 그 자리에 그물이 없었다.
+    """
+    from app.core.adapters.outbound.persistence.postgres_device_command_queries import (
+        PostgresDeviceCommandQueries,
+    )
+
+    repo = PostgresAirconRepository(sessionmaker(engine))
+    aircon_id = _create_aircon(repo)
+    other_store_id = uuid4()
+
+    target = PostgresDeviceCommandQueries(sessionmaker(engine)).get_manual_control_target(
+        str(other_store_id), str(aircon_id)
+    )
+
+    assert target is None
+
+
+def test_manual_control_target_carries_status_instead_of_filtering_on_it(engine):
+    """상태를 **걸러 주지 않고 실어 나른다** — 쏠 수 있는지는 부르는 쪽이 판정한다.
+
+    IR 노드가 없는 에어컨도 행이 온다(전에는 안쪽조인이라 사라졌고, 그래서 "노드 미배정"이
+    "에어컨 없음"과 구별되지 않았다). 2026-08-03 실측: 본죽&비빔밥 두 대가 이 상태다.
+    """
+    from app.core.adapters.outbound.persistence.postgres_device_command_queries import (
+        PostgresDeviceCommandQueries,
+    )
+
+    repo = PostgresAirconRepository(sessionmaker(engine))
+    aircon_id = _create_aircon(repo)
+
+    target = PostgresDeviceCommandQueries(sessionmaker(engine)).get_manual_control_target(
+        str(STORE_ID), str(aircon_id)
+    )
+
+    assert target is not None
+    assert target.aircon_status == "ACTIVE"
+    assert target.ir_node_id is None
+    assert target.hub_id is None
+
+
 def test_update_device_command_ack_matches_by_hub_mac(engine):
     """MQTT ACK는 허브 MAC으로 도착한다 — device_commands.hub_id(UUID)와
     직접 비교하면 영원히 매칭되지 않는다. MAC→UUID 변환 매칭 검증."""

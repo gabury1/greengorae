@@ -25,6 +25,27 @@ MEMBER_ID = UUID("019700ff-0000-7000-8000-0000000000d9")
 ISSUED_AT = datetime(2026, 8, 1, 3, 0, tzinfo=timezone.utc)
 
 
+def reachable_target(**overrides) -> ManualControlTargetView:
+    """명령을 보낼 수 있는 대상 — **조회는 상태를 걸러 주지 않는다.**
+
+    상태 필드가 여기 다 실리는 이유는 실제 조회가 그렇게 주기 때문이다(매장 경계만 걸고
+    나머지는 값으로 나른다). 대역이 미리 걸러 주면 "쏠 수 있는지는 유즈케이스가 판정한다"는
+    계약이 초록 뒤에 숨는다 — 판정을 지워도 통과한다.
+    """
+    data = {
+        "aircon_id": str(AIRCON_ID),
+        "aircon_status": "ACTIVE",
+        "ir_node_id": str(IR_NODE_ID),
+        "ir_node_status": "ONLINE",
+        "ir_node_mac": "node-mac-1",
+        "hub_id": str(HUB_ID),
+        "hub_status": "ONLINE",
+        "hub_mac": "hub-mac-1",
+    }
+    data.update(overrides)
+    return ManualControlTargetView(**data)
+
+
 def command_args(**overrides) -> dict:
     """`execute` 가 받는 낱개 값들.
 
@@ -103,13 +124,7 @@ class FakeCommandService:
 @pytest.mark.asyncio
 async def test_manual_control_records_request_and_publishes_existing_ir_send_command():
     repo = FakeDashboardManualControlRepository(
-        ManualControlTargetView(
-            aircon_id=str(AIRCON_ID),
-            hub_id=str(HUB_ID),
-            ir_node_id=str(IR_NODE_ID),
-            hub_mac="hub-mac-1",
-            ir_node_mac="node-mac-1",
-        )
+        reachable_target()
     )
     command_service = FakeCommandService()
     usecase = ManualControlUsecase(repo, repo, command_service, clock=lambda: ISSUED_AT)
@@ -178,13 +193,7 @@ async def test_manual_control_publishes_mac_not_uuid():
     """MQTT 계층은 MAC 기반이다 — 허브는 tempio/{자기 MAC}/commands를 구독하므로
     UUID로 발행하면 실허브/모커가 명령을 영원히 받지 못한다."""
     repo = FakeDashboardManualControlRepository(
-        ManualControlTargetView(
-            aircon_id=str(AIRCON_ID),
-            hub_id=str(HUB_ID),
-            ir_node_id=str(IR_NODE_ID),
-            hub_mac="AA:BB:CC:DD:EE:01",
-            ir_node_mac="AA:BB:CC:DD:EE:12",
-        )
+        reachable_target(hub_mac="AA:BB:CC:DD:EE:01", ir_node_mac="AA:BB:CC:DD:EE:12")
     )
     command_service = FakeCommandService()
     usecase = ManualControlUsecase(repo, repo, command_service)
@@ -201,13 +210,7 @@ async def test_manual_control_publishes_mac_not_uuid():
 @pytest.mark.asyncio
 async def test_manual_control_keeps_db_records_and_returns_failed_when_publish_fails():
     repo = FakeDashboardManualControlRepository(
-        ManualControlTargetView(
-            aircon_id=str(AIRCON_ID),
-            hub_id=str(HUB_ID),
-            ir_node_id=str(IR_NODE_ID),
-            hub_mac="hub-mac-1",
-            ir_node_mac="node-mac-1",
-        )
+        reachable_target()
     )
     usecase = ManualControlUsecase(repo, repo, FakeCommandService(should_fail=True))
     admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
@@ -252,13 +255,7 @@ async def test_an_ack_that_arrives_first_is_not_overwritten_by_the_send_marking(
                 command.mark_acked(now=command.created_at)
 
     repo = FakeDashboardManualControlRepository(
-        ManualControlTargetView(
-            aircon_id=str(AIRCON_ID),
-            hub_id=str(HUB_ID),
-            ir_node_id=str(IR_NODE_ID),
-            hub_mac="hub-mac-1",
-            ir_node_mac="node-mac-1",
-        )
+        reachable_target()
     )
     usecase = ManualControlUsecase(repo, repo, AckArrivesBeforeTheSendIsRecorded(repo))
     admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
@@ -301,13 +298,7 @@ async def test_publish_failure_does_not_overturn_a_command_that_already_arrived(
             raise RuntimeError("mqtt publish failed")
 
     repo = FakeDashboardManualControlRepository(
-        ManualControlTargetView(
-            aircon_id=str(AIRCON_ID),
-            hub_id=str(HUB_ID),
-            ir_node_id=str(IR_NODE_ID),
-            hub_mac="hub-mac-1",
-            ir_node_mac="node-mac-1",
-        )
+        reachable_target()
     )
     usecase = ManualControlUsecase(repo, repo, AckArrivesDuringPublish(repo))
     admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
@@ -333,13 +324,7 @@ async def test_manual_control_failure_reason_hides_raw_exception_but_logs_it(cap
             raise RuntimeError("insert into device_commands values ('leak')")
 
     repo = FakeDashboardManualControlRepository(
-        ManualControlTargetView(
-            aircon_id=str(AIRCON_ID),
-            hub_id=str(HUB_ID),
-            ir_node_id=str(IR_NODE_ID),
-            hub_mac="hub-mac-1",
-            ir_node_mac="node-mac-1",
-        )
+        reachable_target()
     )
     usecase = ManualControlUsecase(repo, repo, SqlLeakCommandService())
     admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
@@ -361,13 +346,7 @@ async def test_manual_control_failure_reason_hides_raw_exception_but_logs_it(cap
 @pytest.mark.asyncio
 async def test_manual_control_rejects_invalid_payload_with_dashboard_400_error():
     repo = FakeDashboardManualControlRepository(
-        ManualControlTargetView(
-            aircon_id=str(AIRCON_ID),
-            hub_id=str(HUB_ID),
-            ir_node_id=str(IR_NODE_ID),
-            hub_mac="hub-mac-1",
-            ir_node_mac="node-mac-1",
-        )
+        reachable_target()
     )
     usecase = ManualControlUsecase(repo, repo, FakeCommandService())
     admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
@@ -391,13 +370,7 @@ async def test_manual_control_rejects_invalid_payload_with_dashboard_400_error()
 )
 async def test_manual_control_rejects_invalid_fan_or_swing_values(control_request):
     repo = FakeDashboardManualControlRepository(
-        ManualControlTargetView(
-            aircon_id=str(AIRCON_ID),
-            hub_id=str(HUB_ID),
-            ir_node_id=str(IR_NODE_ID),
-            hub_mac="hub-mac-1",
-            ir_node_mac="node-mac-1",
-        )
+        reachable_target()
     )
     usecase = ManualControlUsecase(repo, repo, FakeCommandService())
     admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
@@ -429,13 +402,7 @@ async def test_temperature_outside_the_safe_range_is_refused_not_adjusted(target
     초록이었다(가드에 그물이 없었다).
     """
     repo = FakeDashboardManualControlRepository(
-        ManualControlTargetView(
-            aircon_id=str(AIRCON_ID),
-            hub_id=str(HUB_ID),
-            ir_node_id=str(IR_NODE_ID),
-            hub_mac="hub-mac-1",
-            ir_node_mac="node-mac-1",
-        )
+        reachable_target()
     )
     usecase = ManualControlUsecase(repo, repo, FakeCommandService())
     admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
@@ -455,13 +422,7 @@ async def test_temperature_outside_the_safe_range_is_refused_not_adjusted(target
 async def test_temperature_on_the_safe_boundary_is_accepted(target_temp_c):
     """경계값은 통과한다 — 16·30 은 펌웨어가 받는 값이라 거절할 이유가 없다."""
     repo = FakeDashboardManualControlRepository(
-        ManualControlTargetView(
-            aircon_id=str(AIRCON_ID),
-            hub_id=str(HUB_ID),
-            ir_node_id=str(IR_NODE_ID),
-            hub_mac="hub-mac-1",
-            ir_node_mac="node-mac-1",
-        )
+        reachable_target()
     )
     usecase = ManualControlUsecase(repo, repo, FakeCommandService(), clock=lambda: ISSUED_AT)
     admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
@@ -472,3 +433,51 @@ async def test_temperature_on_the_safe_boundary_is_accepted(target_temp_c):
 
     assert result.status == "PENDING"
     assert repo.payload_at_issue["temp"] == int(target_temp_c)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("target", "왜"),
+    [
+        (None, "그런 에어컨이 없거나 남의 매장 것이다"),
+        (reachable_target(aircon_status="INACTIVE"), "철거·교체된 에어컨"),
+        (
+            reachable_target(ir_node_id=None, ir_node_status=None, ir_node_mac=None, hub_id=None, hub_status=None, hub_mac=None),
+            "IR 노드가 아직 안 붙었다 — 2026-08-03 실측: 본죽&비빔밥 두 대가 이 상태",
+        ),
+        (reachable_target(ir_node_status="OFFLINE"), "노드가 응답을 끊었다"),
+        (reachable_target(hub_status="OFFLINE"), "허브가 죽어 명령이 나갈 길이 없다"),
+    ],
+)
+async def test_an_unreachable_target_is_refused_before_anything_is_written(target, 왜):
+    """보낼 수 없으면 **레코드도 발행도 시작하지 않는다.** {왜}
+
+    ⚠️ 조회는 매장 경계만 걸고 상태를 값으로 실어 온다(2026-08-04). 그래서 이 판정이
+    유즈케이스에 있고, 지우면 못 쏘는 대상에 명령을 만들어 발행까지 간다.
+    """
+    repo = FakeDashboardManualControlRepository(target)
+    command_service = FakeCommandService()
+    usecase = ManualControlUsecase(repo, repo, command_service, clock=lambda: ISSUED_AT)
+    admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
+
+    with pytest.raises(AppException) as exc_info:
+        await usecase.execute(store_id=str(STORE_ID), admin=admin, **command_args(power="ON"))
+
+    assert exc_info.value.error_code == DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND
+    assert repo.created_records == []
+    assert command_service.envelopes == []
+
+
+@pytest.mark.asyncio
+async def test_a_provisioning_device_can_still_receive_commands():
+    """갓 붙은 기기(`PROVISIONING`)에도 보낸다 — 첫 수신 전까지 그 상태에 머무는데
+    그 사이에도 IR 은 나간다. 여기서 막으면 설치 직후 제어가 안 된다."""
+    repo = FakeDashboardManualControlRepository(
+        reachable_target(ir_node_status="PROVISIONING", hub_status="PROVISIONING")
+    )
+    usecase = ManualControlUsecase(repo, repo, FakeCommandService(), clock=lambda: ISSUED_AT)
+    admin = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
+
+    result = await usecase.execute(store_id=str(STORE_ID), admin=admin, **command_args(power="ON"))
+
+    assert result.status == "PENDING"

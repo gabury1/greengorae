@@ -30,8 +30,10 @@ from app.core.domain.models.control import MAX_SAFE_TARGET_TEMP_C, MIN_SAFE_TARG
 from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums.command_source import CommandSource
 from app.core.domain.models.device.enums.command_type import CommandType
+from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.domain.services.device.command_service import CommandService
 from app.core.ports.contracts.command import Command
+from app.core.ports.contracts.dashboard import ManualControlTargetView
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.ports.queries.device_command_queries import DeviceCommandQueries
 from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
@@ -40,6 +42,10 @@ logger = logging.getLogger(__name__)
 
 # DB `error_message` 는 화면까지 나가는 값이다 — raw 예외(SQL 조각 등) 대신 고정 사유만 남긴다.
 PUBLISH_FAILED_REASON = "허브로 명령을 전송하지 못했습니다"
+
+# 이 상태면 명령을 보낼 수 있다고 본다. `PROVISIONING` 을 넣는 이유는 갓 붙은 기기가 첫
+# 수신 전까지 그 상태에 머무는데, 그 사이에도 IR 은 나가기 때문이다.
+USABLE_DEVICE_STATUSES = (DeviceStatus.ONLINE, DeviceStatus.PROVISIONING)
 
 
 class ManualControlResult(BaseModel):
@@ -112,9 +118,7 @@ class ManualControlUsecase:
             AppException: 대상이 없으면 `DASHBOARD_AIRCON_NOT_FOUND`, 요청이 허용 범위
                 밖이면 `DASHBOARD_INVALID_CONTROL_PAYLOAD`.
         """
-        target = self.device_command_queries.get_manual_control_target(store_id, aircon_id)
-        if target is None:
-            raise AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND)
+        target = self._reachable_target(store_id, aircon_id)
 
         payload = self._build_ir_send_payload(
             power=power, target_temp_c=target_temp_c, mode=mode, fan=fan, swing=swing
@@ -185,6 +189,60 @@ class ManualControlUsecase:
         )
         # 발행 성공은 "보냈다"까지만 보장한다 — 허브 반영은 비동기다.
         return self._receipt(control_request_id, issued_command.id, "PENDING")
+
+    def _reachable_target(self, store_id: str, aircon_id: str) -> ManualControlTargetView:
+        """명령을 실제로 보낼 수 있는 대상인지 판정해 돌려준다.
+
+        조회는 **매장 경계만** 걸고 상태를 값으로 실어 온다. "어느 상태면 보낼 수 있나" 는
+        업무 판단이라 여기서 진다(2026-08-04). 전에는 조회가 `WHERE` 로 다 걸러서 못 쏘는
+        이유 다섯이 하나의 `None` 으로 뭉개졌다.
+
+        NOTICE **밖으로는 아직 404 하나로 나간다.** 이유를 가르려면 새 에러코드가 wire 로
+        나가고 대시보드가 그것을 그릴 수 있어야 한다 — 그 확인 전까지는 계약을 안 건드리고
+        **로그로만** 원인을 남긴다. 가를 준비는 여기 다 돼 있다.
+
+        Args:
+            store_id: 매장 경계.
+            aircon_id: 명령을 받을 에어컨.
+        Returns:
+            보낼 수 있는 대상. `ir_node_mac`·`hub_mac` 이 채워져 있음이 보장된다.
+        Raises:
+            AppException: 보낼 수 없으면 `DASHBOARD_AIRCON_NOT_FOUND`.
+        """
+        target = self.device_command_queries.get_manual_control_target(store_id, aircon_id)
+        reason = self._unreachable_reason(target)
+        if reason is not None:
+            logger.info(
+                "수동 제어 대상이 아니다",
+                extra={
+                    "_obs": {
+                        "event": "manual_control_unreachable",
+                        "log_group": "control",
+                        "payload": {"store_id": str(store_id), "aircon_id": str(aircon_id), "reason": reason},
+                    }
+                },
+            )
+            raise AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND)
+        return target
+
+    @staticmethod
+    def _unreachable_reason(target: Optional[ManualControlTargetView]) -> Optional[str]:
+        """보낼 수 없는 이유. 보낼 수 있으면 `None`.
+
+        순서가 뜻을 가진다 — 먼저 걸린 것이 더 근본적인 이유다. 노드가 안 붙었으면 허브
+        상태를 물어봐야 소용이 없다.
+        """
+        if target is None:
+            return "aircon_not_found"
+        if target.aircon_status != "ACTIVE":
+            return "aircon_inactive"
+        if target.ir_node_id is None:
+            return "ir_node_not_paired"
+        if target.ir_node_status not in USABLE_DEVICE_STATUSES:
+            return "ir_node_unreachable"
+        if target.hub_status not in USABLE_DEVICE_STATUSES:
+            return "hub_unreachable"
+        return None
 
     def _settle(self, command_id: UUID, transition: Callable, *, note: str) -> bool:
         """명령의 상태를 확정한다. **이미 종착했으면 덮어쓰지 않는다.**
