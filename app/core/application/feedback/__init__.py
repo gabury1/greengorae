@@ -1,5 +1,5 @@
-from app.core.application.feedback.create_mobile_feedback_usecase import CreateMobileFeedbackUsecase
+from app.core.application.feedback.create_feedback_usecase import CreateFeedbackUsecase
 
 __all__ = [
-    "CreateMobileFeedbackUsecase",
+    "CreateFeedbackUsecase",
 ]

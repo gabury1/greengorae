@@ -89,7 +89,7 @@ from app.core.adapters.outbound.auth.supabase_dashboard_token_verifier import Su
 from app.core.application import (
     ArchiveMembershipUsecase,
     CreateMembershipUsecase,
-    CreateMobileFeedbackUsecase,
+    CreateFeedbackUsecase,
     CancelWorkOrderUsecase,
     CompleteWorkOrderUsecase,
     CreateWorkOrderUsecase,
@@ -190,7 +190,7 @@ class AppContainer:
     logout_usecase: LogoutUsecase
     resolve_mobile_session_usecase: ResolveMobileSessionUsecase
     get_mobile_home_usecase: GetStoreStatusSnapshotUsecase
-    create_mobile_feedback_usecase: CreateMobileFeedbackUsecase
+    create_feedback_usecase: CreateFeedbackUsecase
     get_recent_events_usecase: GetRecentEventsUsecase
     get_mobile_settings_usecase: GetStoreSettingsUsecase
     update_mobile_business_hours_usecase: UpdateStoreBusinessHoursUsecase
@@ -468,7 +468,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             insights_queries,
             savings_estimate_service,
         ),
-        create_mobile_feedback_usecase=CreateMobileFeedbackUsecase(feedback_repository),
+        create_feedback_usecase=CreateFeedbackUsecase(feedback_repository),
         get_recent_events_usecase=GetRecentEventsUsecase(feedback_queries),
         get_mobile_settings_usecase=GetStoreSettingsUsecase(store_queries),
         update_mobile_business_hours_usecase=UpdateStoreBusinessHoursUsecase(store_repo),

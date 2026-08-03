@@ -42,7 +42,7 @@ from app.core.application.device import (
     UpdateAirconUsecase,
 )
 from app.core.application.feedback import (
-    CreateMobileFeedbackUsecase,
+    CreateFeedbackUsecase,
 )
 from app.core.application.insights import (
     GetRecentEventsUsecase,
@@ -84,7 +84,7 @@ from app.core.application.store import (
 # __all__: `from app.core.application import *` 시 노출 이름을 명시 고정 —
 # 배럴의 공개 계약이자, 어떤 유스케이스가 애플리케이션 정면 API인지의 단일 소스.
 __all__ = [
-    "CreateMobileFeedbackUsecase",
+    "CreateFeedbackUsecase",
     "ArchiveMembershipUsecase",
     "CreateAirconUsecase",
     "CreateMembershipUsecase",

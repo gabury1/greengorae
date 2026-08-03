@@ -27,7 +27,7 @@ from app.common.container import AppContainer
 from app.common.error import AppException, AuthErrorCode
 from app.core.application import (
     ArchiveMembershipUsecase,
-    CreateMobileFeedbackUsecase,
+    CreateFeedbackUsecase,
     CreateMembershipUsecase,
     MobileSession,
     DevAuthTokenUsecase,
@@ -169,8 +169,8 @@ def get_mobile_home_usecase(request: Request) -> GetStoreStatusSnapshotUsecase:
     return get_container(request).get_mobile_home_usecase
 
 
-def get_create_mobile_feedback_usecase(request: Request) -> CreateMobileFeedbackUsecase:
-    return get_container(request).create_mobile_feedback_usecase
+def get_create_feedback_usecase(request: Request) -> CreateFeedbackUsecase:
+    return get_container(request).create_feedback_usecase
 
 
 def get_recent_events_usecase(request: Request) -> GetRecentEventsUsecase:

@@ -104,34 +104,6 @@ class MobileHomeResponse(BaseModel):
     server_time: str
 
 
-class FeedbackResponse(BaseModel):
-    feedback_id: str
-    created_at: str
-
-
-class RecentEventDetailRowResponse(BaseModel):
-    label: str
-    value: str
-
-
-class RecentEventResponse(BaseModel):
-    id: str
-    event_type: str
-    created_at: str
-    location: Optional[str] = None
-    action: str
-    status: str
-    title: str
-    body: Optional[str] = None
-    detail_rows: list[RecentEventDetailRowResponse] = Field(default_factory=list)
-
-
-class RecentEventsResponse(BaseModel):
-    items: list[RecentEventResponse]
-    # next_cursor: 커서 기반 페이지네이션. None이면 더 이상 페이지 없음.
-    next_cursor: Optional[str] = None
-
-
 class BusinessDayHoursResponse(BaseModel):
     open: Optional[str] = None
     close: Optional[str] = None

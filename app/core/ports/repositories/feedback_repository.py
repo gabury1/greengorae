@@ -4,7 +4,7 @@
       자기 계약으로 소유하는 독립 driven 포트로 둔다.
 주요 협력자:
   · 구현체 PostgresFeedbackRepository (outbound 어댑터).
-  · CreateMobileFeedbackUsecase — 접수한 피드백을 이 계약으로 저장한다.
+  · CreateFeedbackUsecase — 접수한 피드백을 이 계약으로 저장한다.
   · app.core.domain.models.ComfortFeedback (엔티티).
 
 최근 이벤트 원천 조회(`list_recent_event_sources`)는 두 원천을 UNION하는

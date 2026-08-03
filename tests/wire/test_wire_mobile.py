@@ -9,7 +9,7 @@ DTO(MobileHomeResponse 등)가 아니라 dict의 키 순서가 그대로 wire에
 from __future__ import annotations
 
 from app.common.dependencies import (
-    get_create_mobile_feedback_usecase,
+    get_create_feedback_usecase,
     get_mobile_home_usecase,
     get_recent_events_usecase,
     get_mobile_settings_usecase,
@@ -17,9 +17,9 @@ from app.common.dependencies import (
     get_update_mobile_temperature_range_usecase,
 )
 from app.common.error import AppException, MobileErrorCode
+from app.core.application.feedback.create_feedback_usecase import FeedbackReceiptResult
 from app.core.application.insights import GetRecentEventsUsecase
 from app.core.domain.models.control.values.temperature_range import TemperatureRange
-from app.core.domain.models.feedback.comfort_feedback import ComfortFeedback
 from app.core.ports.contracts.command import Command
 from app.core.ports.contracts.store import RecentEventSourceView, StoreSettingsView
 
@@ -28,9 +28,7 @@ from tests.wire.conftest import (
     DT,
     DT2,
     DT_ISO,
-    MEMBER_UUID,
     STORE_ID,
-    STORE_UUID,
     assert_wire,
     bind,
     stub,
@@ -104,19 +102,14 @@ def test_wire_mobile_home(wire_app, client):
 def test_wire_mobile_feedback(wire_app, client):
     stub(
         wire_app,
-        get_create_mobile_feedback_usecase,
-        ComfortFeedback(
-            id=AIRCON_UUID,
-            store_id=STORE_UUID,
-            member_id=MEMBER_UUID,
-            feedback_type="TOO_COLD",
-            created_at=DT,
-        ),
+        get_create_feedback_usecase,
+        FeedbackReceiptResult(feedback_id=str(AIRCON_UUID), created_at=DT.isoformat()),
     )
 
     response = client.post("/api/v1/mobile/feedback", json={"type": "cold"})
 
-    # 라우터가 도메인 엔티티를 FeedbackResponse(feedback_id/created_at)로 좁혀 내보낸다.
+    # NOTICE 유즈케이스 Result 가 그대로 나간다 — `success()` 가 JSONResponse 를 직접 돌려주므로
+    # 라우터의 `response_model` 은 명세용이지 필터가 아니다. 좁히는 책임은 Result 에 있다.
     assert_wire("mobile_feedback", response)
 
 

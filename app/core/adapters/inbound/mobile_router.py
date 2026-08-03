@@ -2,11 +2,14 @@
 
 목적: 그린고래 매장 모바일 앱의 홈/피드백/최근이벤트/설정 API를 노출한다.
 핵심 책임: HTTP 요청 수신 → 세션 인증·파라미터 검증(Query 제약) → 해당 유스케이스
-  실행 → 도메인 결과를 응답 DTO로 매핑 → 표준 success 봉투로 감싸 반환.
-주요 협력자: app.core.application의 유스케이스(GetMobileHome/CreateMobileFeedback/
-  GetMobileRecentEvents/GetMobileSettings/UpdateMobileTemperatureRange/
-  UpdateMobileBusinessHours)와 MobileSession, 그리고 inbound DTO(요청/응답).
+  실행 → 표준 success 봉투로 감싸 반환.
+주요 협력자: app.core.application의 유스케이스와 MobileSession, inbound DTO(요청).
   실제 유스케이스·세션 인스턴스는 app.common.dependencies의 DI 팩토리가 주입.
+
+NOTICE **`response_model` 은 명세용이지 필터가 아니다.** `success()` 가 JSONResponse 를 직접
+돌려주므로 FastAPI 의 응답 검증을 타지 않는다 — 유스케이스가 돌려준 것이 **그대로** 나간다.
+그래서 밖으로 내보낼 모양을 좁히는 책임은 여기가 아니라 유스케이스의 Result 에 있다.
+아직 손으로 응답 DTO를 세우는 라우트가 넷 남아 있다(설정 계열) — 그쪽 판에서 Result 로 옮긴다.
 """
 
 from typing import Optional
@@ -14,7 +17,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 
 from app.common.dependencies import (
-    get_create_mobile_feedback_usecase,
+    get_create_feedback_usecase,
     get_current_session,
     get_current_settings_session,
     get_mobile_home_usecase,
@@ -33,16 +36,16 @@ from app.core.adapters.inbound.dto.mobile_response import (
     BusinessHoursOverrideResponse,
     BusinessHoursResponse,
     BusinessHoursUpdateResponse,
-    FeedbackResponse,
     MobileHomeResponse,
     MobileSettingsResponse,
-    RecentEventsResponse,
     SuccessResponse,
     TemperatureRangeResponse,
     TemperatureRangeUpdateResponse,
 )
+from app.core.application.feedback.create_feedback_usecase import FeedbackReceiptResult
+from app.core.application.insights.get_recent_events_usecase import RecentEventsPageResult
 from app.core.application import (
-    CreateMobileFeedbackUsecase,
+    CreateFeedbackUsecase,
     MobileSession,
     GetStoreStatusSnapshotUsecase,
     GetRecentEventsUsecase,
@@ -62,24 +65,16 @@ def get_mobile_home(
     return success(usecase.execute(session))
 
 
-@mobile_router.post("/feedback", response_model=SuccessResponse[FeedbackResponse])
+@mobile_router.post("/feedback", response_model=SuccessResponse[FeedbackReceiptResult])
 def create_mobile_feedback(
     request: FeedbackRequest,
     session: MobileSession = Depends(get_current_session),
-    usecase: CreateMobileFeedbackUsecase = Depends(get_create_mobile_feedback_usecase),
+    usecase: CreateFeedbackUsecase = Depends(get_create_feedback_usecase),
 ):
-    feedback = usecase.execute(session, request)
-    # 도메인 엔티티(feedback)를 그대로 노출하지 않고 응답 DTO로만 변환 —
-    # id는 문자열로, 시각은 ISO8601로 직렬화해 어댑터 경계에서 표현을 고정한다.
-    return success(
-        FeedbackResponse(
-            feedback_id=str(feedback.id),
-            created_at=feedback.created_at.isoformat(),
-        )
-    )
+    return success(usecase.execute(session, request.type))
 
 
-@mobile_router.get("/recent-events", response_model=SuccessResponse[RecentEventsResponse])
+@mobile_router.get("/recent-events", response_model=SuccessResponse[RecentEventsPageResult])
 def get_mobile_recent_events(
     # 페이지 크기 방어: 1~50으로 제한해 과도한 조회를 입구에서 차단.
     limit: int = Query(default=20, ge=1, le=50),
