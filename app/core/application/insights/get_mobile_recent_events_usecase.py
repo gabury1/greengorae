@@ -29,7 +29,12 @@ from app.common.error import AppException, MobileErrorCode
 from app.common.pagination import CursorCodec
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.ports.contracts.command import Command
-from app.core.ports.contracts.store import RecentEventSourceView
+from app.core.ports.contracts.store import (
+    RecentEventDetailRowView,
+    RecentEventSourceView,
+    RecentEventsPageView,
+    RecentEventView,
+)
 from app.core.ports.queries.feedback_queries import FeedbackQueries
 
 
@@ -103,7 +108,7 @@ class GetMobileRecentEventsUsecase:
     def __init__(self, feedback_repository: FeedbackQueries):
         self.feedback_repository = feedback_repository
 
-    def execute(self, session: MobileSession, limit: int, cursor: str | None) -> dict:
+    def execute(self, session: MobileSession, limit: int, cursor: str | None) -> RecentEventsPageView:
         # 스코프는 세션의 store_id로 한정 — 남의 매장 이벤트가 새지 않도록.
         # 표시 대상 판정(아래 세 상수)은 **여기가 정본**이고, 조회 포트는 그 값을 술어로
         # 옮기기만 한다. 거르기가 SQL 에서 일어나야 페이지가 표시 가능한 집합 위에서 돈다 —
@@ -123,10 +128,10 @@ class GetMobileRecentEventsUsecase:
         has_more = len(sources) > limit
         page = sources[:limit]
         # SQL 이 이미 표시 대상만 줬으므로 `_project` 는 여기서 None 을 낼 수 없다.
-        return {
-            "items": [self._project(source) for source in page],
-            "next_cursor": self._encode_cursor(page[-1]) if has_more and page else None,
-        }
+        return RecentEventsPageView(
+            items=[self._project(source) for source in page],
+            next_cursor=self._encode_cursor(page[-1]) if has_more and page else None,
+        )
 
     @staticmethod
     def _decode_cursor(cursor: str) -> tuple[datetime, str, str]:
@@ -146,7 +151,7 @@ class GetMobileRecentEventsUsecase:
             source_id=source.source_id,
         )
 
-    def _project(self, source: RecentEventSourceView) -> dict | None:
+    def _project(self, source: RecentEventSourceView) -> RecentEventView | None:
         # 원천 종류에 따라 서로 다른 투영 규칙으로 분기. 미지원 종류는 None(=피드에서 제외).
         if source.source_type == "comfort_feedback":
             return self._project_feedback(source)
@@ -154,7 +159,7 @@ class GetMobileRecentEventsUsecase:
             return self._project_device_command(source)
         return None
 
-    def _project_feedback(self, source: RecentEventSourceView) -> dict | None:
+    def _project_feedback(self, source: RecentEventSourceView) -> RecentEventView | None:
         projection = FEEDBACK_PROJECTIONS.get(source.feedback_type or "")
         # 테이블에 없는 피드백 타입은 표시 대상 아님.
         if projection is None:
@@ -173,7 +178,7 @@ class GetMobileRecentEventsUsecase:
             ],
         )
 
-    def _project_device_command(self, source: RecentEventSourceView) -> dict | None:
+    def _project_device_command(self, source: RecentEventSourceView) -> RecentEventView | None:
         # 표시 대상 필터(ACKED · IR_SEND)는 **SQL 이 이미 걸렀다**(`DISPLAYABLE_*` 를 조회
         # 포트에 넘긴다). 여기 같은 술어를 한 번 더 두면 규칙이 두 벌이 되고, 둘 중 하나만
         # 바뀌는 날 조용히 갈린다 — 그래서 안 둔다.
@@ -233,23 +238,24 @@ class GetMobileRecentEventsUsecase:
         body: str,
         location: str | None,
         details: list[tuple[str, str]],
-    ) -> dict:
-        # 두 투영 경로가 공유하는 최종 dict 조립기. id는 종류:원천ID로 안정적 유일키를 만든다.
+    ) -> RecentEventView:
+        # 두 투영 경로가 공유하는 최종 조립기. id는 종류:원천ID로 안정적 유일키를 만든다.
+        # ⚠️ 필드 순서가 곧 wire 키 순서다 — `RecentEventView` 선언 순서를 따른다.
         created_at = source.created_at.isoformat()
-        return {
-            "id": f"{source.source_type}:{source.source_id}",
-            "event_type": event_type,
-            "created_at": created_at,
-            "location": location,
-            "action": action,
-            "status": status,
-            "title": title,
-            "body": body,
-            "detail_rows": [
-                {"label": "발생 시각", "value": created_at},
-                *[{"label": label, "value": value} for label, value in details],
+        return RecentEventView(
+            id=f"{source.source_type}:{source.source_id}",
+            event_type=event_type,
+            created_at=created_at,
+            location=location,
+            action=action,
+            status=status,
+            title=title,
+            body=body,
+            detail_rows=[
+                RecentEventDetailRowView(label="발생 시각", value=created_at),
+                *[RecentEventDetailRowView(label=label, value=value) for label, value in details],
             ],
-        }
+        )
 
     def _mode_label(self, mode: Any) -> str | None:
         """계약 uint → 한글. 모르는 값이면 `None`(= 모드를 말하지 않는다).

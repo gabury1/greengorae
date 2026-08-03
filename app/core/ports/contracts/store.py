@@ -51,6 +51,49 @@ class StoreZoneSnapshotView(BaseModel):
     latest_sensor_seen_at: Optional[datetime] = None
 
 
+class RecentEventDetailRowView(BaseModel):
+    """상세 한 줄 — 화면이 그대로 찍는다."""
+
+    label: str
+    value: str
+
+
+class RecentEventView(BaseModel):
+    """피드 한 항목. **이 모양이 그대로 wire 로 나간다**(라우터가 `success()` 로 직행시킨다).
+
+    ⚠️ **필드 순서가 계약이다.** 응답 JSON 의 키 순서가 이 선언 순서다 — 바꾸면 바이트가
+    달라진다(wire 스냅샷이 그것을 잰다).
+
+    앱이 파싱하는 것과 그냥 뿌리는 것이 섞여 있다(2026-08-03 앱 레포 실측):
+      · 파싱  `event_type` · `status` — enum 으로 받고 모르는 값은 `unknown` 폴백
+      · 표시  `action` · `title` · `body` · `detail_rows` — 한국어 문자열을 그대로 찍는다
+    그래서 앞의 둘은 값을 함부로 못 바꾸고, 뒤의 것들은 문구를 고쳐도 앱이 안 깨진다.
+    """
+
+    id: str
+    event_type: str
+    created_at: str
+    location: Optional[str] = None
+    action: str
+    status: str
+    title: str
+    body: str
+    detail_rows: list[RecentEventDetailRowView] = Field(default_factory=list)
+
+
+class RecentEventsPageView(BaseModel):
+    """피드 한 페이지. `next_cursor` 가 `None` 이면 마지막이다.
+
+    ⚠️ 전 판본은 유즈케이스가 **생 dict** 를 뱉었다. 그러면 `next_cursor` 키를 빠뜨리거나
+    오타를 내도 조용히 통과한다 — 라우터가 `success()` 로 직행시켜서 `RecentEventsResponse`
+    DTO 가 런타임에 안 돌기 때문이다(그 DTO 는 문서 역할만 한다). 반환을 타입으로 세우면
+    그 자리를 pydantic 이 잡는다.
+    """
+
+    items: list[RecentEventView] = Field(default_factory=list)
+    next_cursor: Optional[str] = None
+
+
 class RecentEventSourceView(BaseModel):
     source_type: str
     source_id: str

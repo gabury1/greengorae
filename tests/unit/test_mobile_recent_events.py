@@ -9,7 +9,7 @@ from app.core.application.insights.get_mobile_recent_events_usecase import (
     DISPLAYABLE_COMMAND_TYPES,
     FEEDBACK_PROJECTIONS,
 )
-from app.core.ports.contracts.store import RecentEventSourceView
+from app.core.ports.contracts.store import RecentEventDetailRowView, RecentEventSourceView
 
 
 class FakeRecentEventsRepository:
@@ -112,7 +112,9 @@ def test_recent_events_projects_feedback_rows_as_reflected_user_events():
 
     result = usecase.execute(current_session(), limit=20, cursor=None)
 
-    assert result["items"][0] == {
+    # `model_dump()` 로 비교한다 — wire 로 나가는 키 집합·값을 그대로 재는 자리다
+    # (`success()` 가 이 모델을 `jsonable_encoder` 로 낮춰 그대로 내보낸다).
+    assert result.items[0].model_dump() == {
         "id": "comfort_feedback:hot",
         "event_type": "comfort_feedback_reflected",
         "created_at": "2026-06-07T12:00:00+00:00",
@@ -127,9 +129,9 @@ def test_recent_events_projects_feedback_rows_as_reflected_user_events():
             {"label": "상태", "value": "요청 반영"},
         ],
     }
-    assert result["items"][1]["event_type"] == "automation_pause_reflected"
-    assert result["items"][1]["action"] == "자동제어 중지 요청 반영"
-    assert result["items"][1]["status"] == "reflected"
+    assert result.items[1].event_type == "automation_pause_reflected"
+    assert result.items[1].action == "자동제어 중지 요청 반영"
+    assert result.items[1].status == "reflected"
 
 
 def test_recent_events_projects_acked_ir_command_with_temperature_as_applied_event():
@@ -152,7 +154,9 @@ def test_recent_events_projects_acked_ir_command_with_temperature_as_applied_eve
 
     result = usecase.execute(current_session(), limit=20, cursor=None)
 
-    assert result["items"][0] == {
+    # `model_dump()` 로 비교한다 — wire 로 나가는 키 집합·값을 그대로 재는 자리다
+    # (`success()` 가 이 모델을 `jsonable_encoder` 로 낮춰 그대로 내보낸다).
+    assert result.items[0].model_dump() == {
         "id": "device_commands:command-1",
         "event_type": "automation_applied",
         "created_at": "2026-06-07T13:30:00+00:00",
@@ -169,9 +173,9 @@ def test_recent_events_projects_acked_ir_command_with_temperature_as_applied_eve
             {"label": "상태", "value": "적용 완료"},
         ],
     }
-    assert "payload" not in result["items"][0]
-    assert "source_type" not in result["items"][0]
-    assert "source_id" not in result["items"][0]
+    assert "payload" not in result.items[0]
+    assert "source_type" not in result.items[0]
+    assert "source_id" not in result.items[0]
 
 
 def test_recent_events_presents_dashboard_ir_commands_as_automation_adjustments():
@@ -194,10 +198,10 @@ def test_recent_events_presents_dashboard_ir_commands_as_automation_adjustments(
 
     result = usecase.execute(current_session(), limit=20, cursor=None)
 
-    assert result["items"][0]["event_type"] == "automation_applied"
-    assert result["items"][0]["action"] == "자동제어가 냉방 24도로 설정"
-    assert result["items"][0]["title"] == "자동제어 설정이 적용됐습니다"
-    assert result["items"][0]["body"] == "자동제어가 냉방 온도를 24도로 설정했습니다."
+    assert result.items[0].event_type == "automation_applied"
+    assert result.items[0].action == "자동제어가 냉방 24도로 설정"
+    assert result.items[0].title == "자동제어 설정이 적용됐습니다"
+    assert result.items[0].body == "자동제어가 냉방 온도를 24도로 설정했습니다."
 
 
 def test_recent_events_filters_internal_command_statuses():
@@ -233,7 +237,7 @@ def test_recent_events_filters_internal_command_statuses():
 
     result = usecase.execute(current_session(), limit=20, cursor=None)
 
-    assert [item["id"] for item in result["items"]] == ["device_commands:acked"]
+    assert [item.id for item in result.items] == ["device_commands:acked"]
 
 
 def test_recent_events_pages_with_a_stable_tiebreak():
@@ -264,13 +268,13 @@ def test_recent_events_pages_with_a_stable_tiebreak():
     )
 
     first_page = usecase.execute(current_session(), limit=2, cursor=None)
-    second_page = usecase.execute(current_session(), limit=2, cursor=first_page["next_cursor"])
+    second_page = usecase.execute(current_session(), limit=2, cursor=first_page.next_cursor)
 
-    assert [item["id"] for item in first_page["items"]] == [
+    assert [item.id for item in first_page.items] == [
         "comfort_feedback:a",
         "comfort_feedback:b",
     ]
-    assert [item["id"] for item in second_page["items"]] == [
+    assert [item.id for item in second_page.items] == [
         "comfort_feedback:c",
     ]
 
@@ -303,10 +307,10 @@ def test_filtered_rows_do_not_consume_page_slots():
     )
 
     first_page = usecase.execute(current_session(), limit=1, cursor=None)
-    second_page = usecase.execute(current_session(), limit=1, cursor=first_page["next_cursor"])
+    second_page = usecase.execute(current_session(), limit=1, cursor=first_page.next_cursor)
 
-    assert [item["id"] for item in first_page["items"]] == ["comfort_feedback:b-visible"]
-    assert [item["id"] for item in second_page["items"]] == ["comfort_feedback:c-visible"]
+    assert [item.id for item in first_page.items] == ["comfort_feedback:b-visible"]
+    assert [item.id for item in second_page.items] == ["comfort_feedback:c-visible"]
 
 
 # ---------------------------------------------------------------------------
@@ -348,8 +352,8 @@ def _one_command_event(payload: dict) -> dict:
         )
     )
     result = usecase.execute(current_session(), limit=20, cursor=None)
-    assert len(result["items"]) == 1
-    return result["items"][0]
+    assert len(result.items) == 1
+    return result.items[0]
 
 
 @pytest.mark.parametrize(
@@ -365,7 +369,7 @@ def test_mode_label_reads_the_producers_uint_contract(mode, expected):
     """
     event = _one_command_event(_ir_payload(power=True, mode=mode, temp=24))
 
-    assert event["action"] == f"자동제어가 {expected} 24도로 설정"
+    assert event.action == f"자동제어가 {expected} 24도로 설정"
 
 
 def test_power_off_does_not_borrow_the_mode_sentence():
@@ -376,9 +380,9 @@ def test_power_off_does_not_borrow_the_mode_sentence():
     """
     event = _one_command_event(_ir_payload(power=False))
 
-    assert event["action"] == "자동제어가 전원을 끔"
-    assert "냉방" not in event["body"]
-    assert {"label": "동작", "value": "전원 끄기"} in event["detail_rows"]
+    assert event.action == "자동제어가 전원을 끔"
+    assert "냉방" not in event.body
+    assert RecentEventDetailRowView(label="동작", value="전원 끄기") in event.detail_rows
 
 
 def test_scope_comes_from_the_session_not_from_anywhere_else():
@@ -404,7 +408,7 @@ def test_scope_comes_from_the_session_not_from_anywhere_else():
 
     result = usecase.execute(current_session(), limit=20, cursor=None)
 
-    assert [item["id"] for item in result["items"]] == ["comfort_feedback:mine"]
+    assert [item.id for item in result.items] == ["comfort_feedback:mine"]
     assert repo.calls[0]["store_id"] == current_session().store_id
 
 
