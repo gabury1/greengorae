@@ -89,7 +89,7 @@ class Command(BaseModel):
         35도를 요청하면 30도가 나가는데 아무도 안 알려줬다(2026-08-04 에 걷었다).
 
         Args:
-            target: 명령이 갈 노드 MAC. 페이로드 조립만 할 때는 빈 문자열도 받는다.
+            target: 명령이 갈 노드 MAC. 허브가 이 값으로 BLE 노드를 찾는다.
             power: `"ON"`·`"OFF"` 또는 bool. 자동 경로는 bool, 수동 경로는 문자열을 준다.
             temp: 목표 온도. 물리 안전 범위 안이어야 하고, IR 격자에 맞춰 정수로 반올림된다.
             mode: 운전 모드. fan: 풍량. swing: `"ON"`·`"OFF"` 또는 bool.

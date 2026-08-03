@@ -107,8 +107,15 @@ class ManualControlUsecase:
         """
         target = self._reachable_target(store_id, aircon_id)
 
-        payload = self._build_ir_send_payload(
-            power=power, target_temp_c=target_temp_c, mode=mode, fan=fan, swing=swing
+        # MQTT 계층은 MAC 기반이다 — UUID 로 발행하면 허브가 못 받는다. 무엇이 유효한 IR
+        # 명령인지는 이 팩토리가 지고, 어긋나면 여기서 거절돼 레코드도 안 남는다.
+        wire_command = Command.build_ir_command(
+            target.ir_node_mac,
+            power=power,
+            temp=target_temp_c,
+            mode=mode,
+            fan=fan,
+            swing=swing,
         )
         # 시각을 한 번만 읽는다 — 발행과 (실패 시) 실패 마킹이 같은 값을 써야 한다.
         now = self.clock()
@@ -117,7 +124,7 @@ class ManualControlUsecase:
         issued_command = self.device_command_repository.create(
             DeviceCommand.issue(
                 command_type=CommandType.IR_SEND,
-                payload=payload,
+                payload=wire_command.payload,
                 source=CommandSource.MANUAL,
                 now=now,
                 aircon_id=UUID(target.aircon_id),
@@ -147,9 +154,6 @@ class ManualControlUsecase:
                 }
             },
         )
-
-        # MQTT 계층은 MAC 기반이다 — UUID 로 발행하면 허브가 못 받는다.
-        wire_command = Command(target=target.ir_node_mac, type="IR_SEND", payload=payload)
 
         try:
             await self.command_service.send_command(target.hub_mac, [wire_command])
@@ -228,25 +232,3 @@ class ManualControlUsecase:
             status=status,
         )
 
-    @staticmethod
-    def _build_ir_send_payload(
-        *,
-        power: str,
-        target_temp_c: Optional[float],
-        mode: Optional[str],
-        fan: Optional[str],
-        swing: Optional[str],
-    ) -> dict:
-        """옮겨 담기만 한다 — **무엇이 유효한 IR 명령인지는 `Command` 가 지고 거절도 그쪽이 한다.**
-
-        전에는 이 자리에 같은 허용 목록이 한 벌 더 있었고, 한쪽만 늘리면 여기서 통과한 값이
-        거기서 `KeyError` 로 500 이 됐다(2026-08-04 에 접었다).
-        """
-        return Command.build_ir_command(
-            target="",
-            power=power,
-            temp=target_temp_c,
-            mode=mode,
-            fan=fan,
-            swing=swing,
-        ).payload
