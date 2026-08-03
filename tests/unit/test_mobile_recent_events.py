@@ -429,3 +429,21 @@ def test_display_rules_reach_the_query_port():
     assert call["feedback_types"] == tuple(FEEDBACK_PROJECTIONS)
     # limit+1 을 요청한다 — "다음 페이지가 있나" 를 여분 한 개로 판정하기 때문이다.
     assert (call["limit"], call["after"]) == (8, None)
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected_action"),
+    [
+        ({"mode": True}, "자동제어가 설정 적용"),
+        ({"temp": "abc"}, "자동제어가 설정 적용"),
+        ({"mode": "cool", "temp": 24}, "자동제어가 24도로 설정"),
+    ],
+)
+def test_broken_payload_does_not_crash_and_does_not_guess(payload, expected_action):
+    """계약 밖 payload 는 500 이 아니라 '모드를 안 말하는 문장'이 된다.
+
+    · `{"mode": True}` — 파이썬에서 `True` 는 `int` 라 안 거르면 1(냉방)로 읽힌다
+    · `{"temp": "abc"}` — 전 판본은 `float(temp)` 를 그냥 불러 `ValueError` → 500 이었다
+    · `{"mode": "cool"}` — dev seed 가 만들던 옛 모양. 이제 모드를 말하지 않는다
+    """
+    assert _one_command_event(payload).action == expected_action

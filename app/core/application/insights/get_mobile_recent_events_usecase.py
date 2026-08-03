@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Optional
+from typing import Optional
 
 from pydantic import BaseModel, Field
 
@@ -107,6 +107,38 @@ def _describe_command(*, mode: str | None, temp: str | None, powered_off: bool) 
     return _CommandPhrase("자동제어가 설정 적용", "자동제어가 설정을 적용했습니다.", "설정")
 
 
+@dataclass(frozen=True)
+class _IrPayload:
+    """`device_commands.payload` 에서 읽어낸 값. 신뢰 못 할 dict 를 여기서 한 번에 검증한다."""
+
+    mode: int | None
+    temp: float | None
+    powered_off: bool
+
+
+def _temp_label(temp: float | None) -> str | None:
+    """`24.0` → `"24도"`. 불필요한 소수부를 정리한다."""
+    if temp is None:
+        return None
+    digits = str(int(temp)) if temp.is_integer() else str(temp).rstrip("0").rstrip(".")
+    return f"{digits}도"
+
+
+def _read_ir_payload(payload: dict) -> _IrPayload:
+    """외부 dict → 값. 계약 밖 타입은 전부 `None` 으로 접는다.
+
+    `mode` 는 펌웨어 uint 다. `bool` 을 거르는 이유는 파이썬에서 `True` 가 `int` 이기
+    때문이다 — 안 거르면 `{"mode": true}` 가 1(냉방)로 읽힌다.
+    """
+    mode = payload.get("mode")
+    temp = payload.get("temp")
+    return _IrPayload(
+        mode=mode if isinstance(mode, int) and not isinstance(mode, bool) else None,
+        temp=float(temp) if isinstance(temp, (int, float)) and not isinstance(temp, bool) else None,
+        powered_off=payload.get("power") is False,
+    )
+
+
 def _rows(*pairs: tuple[str, str | None]) -> list[tuple[str, str]]:
     """상세 줄 목록. **값이 없는 줄은 빠진다** — 조건부 append 를 늘어놓지 않기 위해."""
     return [(label, value) for label, value in pairs if value is not None]
@@ -199,11 +231,10 @@ class GetMobileRecentEventsUsecase:
         )
 
     def _project_device_command(self, source: RecentEventSourceView) -> RecentEventResult:
-        payload = source.payload or {}
-        mode = self._mode_label(payload.get("mode"))
-        temp = self._temp_label(payload.get("temp"))
-        powered_off = payload.get("power") is False
-        phrase = _describe_command(mode=mode, temp=temp, powered_off=powered_off)
+        ir = _read_ir_payload(source.payload or {})
+        mode = MODE_LABELS.get(ir.mode) if ir.mode is not None else None
+        temp = _temp_label(ir.temp)
+        phrase = _describe_command(mode=mode, temp=temp, powered_off=ir.powered_off)
 
         return self._event(
             source=source,
@@ -216,7 +247,7 @@ class GetMobileRecentEventsUsecase:
             details=_rows(
                 ("대상", source.location),
                 ("동작", phrase.operation),
-                ("설정 온도", None if powered_off else temp),
+                ("설정 온도", None if ir.powered_off else temp),
                 ("상태", STATUS_LABELS["applied"]),
             ),
         )
@@ -248,16 +279,3 @@ class GetMobileRecentEventsUsecase:
                 *[RecentEventDetailRowResult(label=label, value=value) for label, value in details],
             ],
         )
-
-    def _mode_label(self, mode: Any) -> str | None:
-        """모르는 값이면 None — 틀린 모드를 말하느니 안 말한다."""
-        if isinstance(mode, bool) or not isinstance(mode, int):
-            return None
-        return MODE_LABELS.get(mode)
-
-    def _temp_label(self, temp: Any) -> str | None:
-        if temp is None:
-            return None
-        number = float(temp)
-        digits = str(int(number)) if number.is_integer() else str(number).rstrip("0").rstrip(".")
-        return f"{digits}도"
