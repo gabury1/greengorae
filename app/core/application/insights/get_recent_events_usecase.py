@@ -109,17 +109,10 @@ class GetRecentEventsUsecase:
 
     @staticmethod
     def _decode_cursor(cursor: str) -> tuple[datetime, str, str]:
-        """커서를 조회 포트가 받는 정렬 키 튜플로 푼다.
+        """토큰을 정렬 키로 푼다 — **시각으로 읽히는지는 여기서 본다.**
 
-        `CursorCodec` 은 값이 문자열인지까지만 본다. **시각으로 읽히는지**를 여기서 보는 이유는
-        어떤 필드가 시각인지 아는 쪽이 규격을 가진 이쪽뿐이기 때문이다.
-
-        Args:
-            cursor: 클라이언트가 되돌려준 토큰. 신뢰하지 않는다.
-        Returns:
-            어댑터의 keyset 비교와 같은 순서인 `(created_at, source_type, source_id)`.
-        Raises:
-            AppException: 토큰이 어긋나거나 `created_at` 이 ISO 시각이 아닐 때.
+        `CursorCodec` 은 값이 문자열인지까지만 본다. 어떤 필드가 시각인지 아는 쪽이 규격을
+        가진 이쪽뿐이라서다. 반환 순서는 어댑터의 keyset 비교와 같아야 한다.
         """
         key = RECENT_EVENTS_CURSOR.decode(cursor)
         try:
@@ -130,13 +123,7 @@ class GetRecentEventsUsecase:
 
     @staticmethod
     def _encode_cursor(source: RecentEventSourceView) -> str:
-        """이 원천 행을 다음 페이지의 시작 지점으로 싣는다.
-
-        Args:
-            source: 이번 페이지의 **마지막** 행. 다음 페이지는 이 지점 다음부터 읽는다.
-        Returns:
-            클라이언트가 그대로 되돌려줄 토큰.
-        """
+        """이번 페이지의 **마지막** 행을 다음 페이지의 시작 지점으로 싣는다."""
         return RECENT_EVENTS_CURSOR.encode(
             created_at=source.created_at.isoformat(),
             source_type=source.source_type,
@@ -145,17 +132,9 @@ class GetRecentEventsUsecase:
 
     @staticmethod
     def _result(source: RecentEventSourceView) -> RecentEventResult:
-        """원천 한 행을 앱이 그릴 이벤트 한 건으로 조립한다.
+        """문장은 헬퍼가 만들고, 여기서는 원천에서 그대로 오는 값(`id`·발생 시각)을 얹는다.
 
-        문장은 헬퍼가 만들고, 여기서는 원천에서 그대로 오는 값(`id`·발생 시각)을 얹는다 —
-        그 둘은 옮길 것이 없어 문구 헬퍼가 알 필요가 없다.
-
-        Args:
-            source: 조회 포트가 준 원천 한 행.
-        Returns:
-            상세 줄의 첫 줄은 항상 발생 시각이고, 그 아래는 원천 종류마다 다르다.
-        Raises:
-            AssertionError: 포트가 모르는 `source_type` 을 줬을 때(`project` 가 던진다).
+        상세 줄의 첫 줄은 항상 발생 시각이다. 포트가 모르는 원천을 주면 `project` 가 던진다.
         """
         projected = project(source)
         created_at = source.created_at.isoformat()

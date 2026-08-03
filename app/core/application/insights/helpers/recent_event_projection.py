@@ -165,14 +165,7 @@ def describe_command(*, mode: str | None, temp: str | None, powered_off: bool) -
 
 
 def _rows(*pairs: tuple[str, str | None]) -> list[tuple[str, str]]:
-    """상세 줄 목록을 만든다.
-
-    Args:
-        *pairs: `(라벨, 값)` 쌍. 값이 `None` 인 쌍은 그 줄이 없다는 뜻이다.
-    Returns:
-        값이 있는 줄만 순서대로. **값이 없는 줄은 빠진다** — 부르는 쪽이 조건부 append 를
-        늘어놓지 않게 하려는 것이다.
-    """
+    """**값이 `None` 인 줄은 빠진다** — 부르는 쪽이 조건부 append 를 늘어놓지 않게."""
     return [(label, value) for label, value in pairs if value is not None]
 
 
@@ -212,15 +205,10 @@ def project(source: RecentEventSourceView) -> ProjectedEvent:
 
 
 def _project_feedback(source: RecentEventSourceView) -> ProjectedEvent:
-    """쾌적도 피드백 한 건을 문장으로. 문구가 종류마다 고정이라 고를 것이 없다.
+    """문구가 종류마다 고정이라 고를 것이 없다. `location` 은 없다 — 피드백은 매장 단위다.
 
-    Args:
-        source: `source_type` 이 `comfort_feedback` 인 행.
-    Returns:
-        `location` 이 없다 — 피드백은 매장 단위라 자리를 가리키지 않는다.
-    Raises:
-        KeyError: `feedback_type` 이 `FEEDBACK_PROJECTIONS` 에 없을 때. 조회 필터를 그 키에서
-            파생하므로 정상 흐름에서는 오지 않는다 — 오면 필터와 표가 갈린 것이다.
+    ⚠️ 모르는 `feedback_type` 이면 `KeyError` 다. 조회 필터를 이 표의 키에서 파생하므로
+    정상 흐름에서는 안 오고, 오면 필터와 표가 갈린 것이다.
     """
     phrase = FEEDBACK_PROJECTIONS[source.feedback_type or ""]
     return ProjectedEvent(
@@ -238,13 +226,7 @@ def _project_feedback(source: RecentEventSourceView) -> ProjectedEvent:
 
 
 def _project_device_command(source: RecentEventSourceView) -> ProjectedEvent:
-    """자동제어 명령 한 건을 문장으로. 읽기 → 이름 붙이기 → 문장 고르기 순으로 간다.
-
-    Args:
-        source: `source_type` 이 `device_commands` 인 행.
-    Returns:
-        전원을 끄는 명령이면 설정 온도 줄이 빠진다 — 끌 때 실려 온 온도는 뜻이 없다.
-    """
+    """읽기 → 이름 붙이기 → 문장 고르기 순. 전원을 끄는 명령이면 설정 온도 줄이 빠진다."""
     ir = read_ir_payload(source.payload or {})
     mode = MODE_LABELS.get(ir.mode) if ir.mode is not None else None
     temp = temp_label(ir.temp)

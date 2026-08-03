@@ -178,23 +178,10 @@ class ManualControlUsecase:
         return self._receipt(control_request_id, issued_command.id, "PENDING")
 
     def _reachable_target(self, store_id: str, aircon_id: str) -> ManualControlTargetView:
-        """명령을 실제로 보낼 수 있는 대상인지 판정해 돌려준다.
-
-        조회는 **매장 경계만** 걸고 상태를 값으로 실어 오고, "어느 상태면 보낼 수 있나" 는
-        `DeviceCommand.why_unreachable` 이 판정한다 — 업무 규칙이라 도메인이 소유한다.
-        전에는 조회가 `WHERE` 로 다 걸러서 못 쏘는 이유 다섯이 하나의 `None` 으로 뭉개졌다.
+        """보낼 수 있는 대상만 통과시킨다 — 못 보내면 여기서 끝난다.
 
         NOTICE **밖으로는 아직 404 하나로 나간다.** 이유를 가르려면 새 에러코드가 wire 로
-        나가고 대시보드가 그것을 그릴 수 있어야 한다 — 그 확인 전까지는 계약을 안 건드리고
-        **로그로만** 원인을 남긴다. 가를 준비는 여기 다 돼 있다.
-
-        Args:
-            store_id: 매장 경계.
-            aircon_id: 명령을 받을 에어컨.
-        Returns:
-            보낼 수 있는 대상. `ir_node_mac`·`hub_mac` 이 채워져 있음이 보장된다.
-        Raises:
-            AppException: 보낼 수 없으면 `DASHBOARD_AIRCON_NOT_FOUND`.
+        나가고 대시보드가 그것을 그릴 수 있어야 해서, 그 확인 전까지는 로그로만 남긴다.
         """
         target = self.device_command_queries.get_manual_control_target(store_id, aircon_id)
         # 판정은 엔티티가 진다 — 여기서는 물어보고, 그 답을 화면에 뭐라고 낼지만 정한다.
@@ -219,21 +206,10 @@ class ManualControlUsecase:
         return target
 
     def _settle(self, command_id: UUID, transition: Callable, *, note: str) -> bool:
-        """명령의 상태를 확정한다. **이미 종착했으면 덮어쓰지 않는다.**
+        """이미 종착했으면 덮어쓰지 않고 거짓을 돌려준다(발행과 ACK 가 경쟁한다).
 
-        발행과 ACK 가 경쟁하므로 확정하려는 순간 명령이 이미 ACKED·EXPIRED 일 수 있다.
-        전이 판정은 엔티티가 지고 여기서는 그 거절을 삼킬 뿐이다 — 옛 판본은 `WHERE id`
-        하나로 덮어써 **도착한 명령을 SENT·FAILED 로 되돌렸다.**
-
-        Args:
-            command_id: 확정할 명령.
-            transition: 엔티티에 걸 전이(`fail` · `mark_sent`).
-            note: 이미 종착했을 때 남길 경고 문구.
-        Returns:
-            전이가 실제로 적용됐으면 참. 이미 종착해 거절당했으면 거짓.
-        Raises:
-            AppException: 전이 거절(`COMMAND_TRANSITION_FORBIDDEN`)이 아닌 실패는 그대로
-                올린다 — 삼키면 저장 실패가 성공처럼 보인다.
+        옛 판본은 `WHERE id` 하나로 덮어써 **도착한 명령을 SENT·FAILED 로 되돌렸다.**
+        전이 거절이 아닌 실패는 그대로 올린다 — 삼키면 저장 실패가 성공처럼 보인다.
         """
         try:
             self.device_command_repository.update(command_id, transition)
@@ -261,16 +237,10 @@ class ManualControlUsecase:
         fan: Optional[str],
         swing: Optional[str],
     ) -> dict:
-        """요청 값을 펌웨어 계약 모양으로 옮긴다.
+        """옮겨 담기만 한다 — **무엇이 유효한 IR 명령인지는 `Command` 가 지고 거절도 그쪽이 한다.**
 
-        **무엇이 유효한 IR 명령인지는 여기서 안 정한다** — 어휘도 온도 범위도 `Command` 가
-        지고, 어긋나면 그쪽이 거절한다(2026-08-04). 전에는 이 자리에 같은 허용 목록이 한 벌
-        더 있었고, 한쪽만 늘리면 여기서 통과한 값이 거기서 `KeyError` 로 500 이 됐다.
-
-        Returns:
-            펌웨어가 읽는 모양의 dict. `None` 으로 준 필드는 빠진다.
-        Raises:
-            AppException: `Command` 가 거절하면 `DASHBOARD_INVALID_CONTROL_PAYLOAD`.
+        전에는 이 자리에 같은 허용 목록이 한 벌 더 있었고, 한쪽만 늘리면 여기서 통과한 값이
+        거기서 `KeyError` 로 500 이 됐다(2026-08-04 에 접었다).
         """
         return Command.build_ir_command(
             target="",
