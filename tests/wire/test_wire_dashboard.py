@@ -928,7 +928,11 @@ def test_wire_dashboard_get_control_status(wire_app, client):
         get_get_control_status_usecase,
         ControlStatusResult(
             phase="controlling",
-            zones=[{"name": "1층 홀", "temp": 25.5}],
+            zones=[
+                {"name": "1층 홀", "temp": 25.5, "stale": False, "measured_at": DT.isoformat()},
+                # 묵은 존도 나간다 — 사라지면 화면이 "에어컨이 없다"로 읽는다.
+                {"name": "주방", "temp": 30.0, "stale": True, "measured_at": DT.isoformat()},
+            ],
         ),
     )
 

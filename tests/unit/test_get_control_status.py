@@ -4,6 +4,9 @@
 있었다**(`test` 매장 두 존, 603.7시간). 같은 순간 모바일 홈은 같은 센서를 두고 `--` 를
 띄운다 — 두 화면이 다른 말을 하고 있었다.
 
+**묵은 존을 빼지 않고 `stale` 로 표시한다.** 목록에서 사라지면 화면이 "에어컨이 없다"로
+읽는데, 실제로는 에어컨이 있고 센서만 죽은 것이다.
+
 임계의 정본은 `SensorReading.STALE_AFTER`(10분)다. 여기서 그 값을 숫자로 다시 적지 않는
 이유는 적으면 두 벌이 되기 때문이고, 그래서 **임계를 기준으로 상대 시각을 만든다.**
 """
@@ -62,11 +65,12 @@ def test_fresh_zone_is_reported_with_its_temperature():
         (timedelta(days=25), "실제로 프로덕션에 있던 값"),
     ],
 )
-def test_stale_zone_is_dropped(age, 왜):
-    """묵은 값은 목록에서 빠진다 — 며칠 전 온도를 '현재'라고 말하지 않는다. {왜}"""
+def test_stale_zone_is_kept_but_flagged(age, 왜):
+    """묵은 존은 **남되 표시된다** — 사라지면 에어컨이 없는 것처럼 보인다. {왜}"""
     result = usecase(zone("1층 홀", 24.0, age=age)).execute("store-1")
 
-    assert result.zones == []
+    assert len(result.zones) == 1
+    assert result.zones[0].stale is True
 
 
 def test_the_threshold_itself_is_already_stale():
@@ -78,19 +82,31 @@ def test_the_threshold_itself_is_already_stale():
     at_threshold = usecase(zone("1층 홀", 24.0, age=STALE_AFTER)).execute("store-1")
     just_inside = usecase(zone("1층 홀", 24.0, age=STALE_AFTER - timedelta(seconds=1))).execute("s")
 
-    assert at_threshold.zones == []
-    assert len(just_inside.zones) == 1
+    assert at_threshold.zones[0].stale is True
+    assert just_inside.zones[0].stale is False
 
 
-def test_only_the_stale_ones_are_dropped():
-    """섞여 있으면 신선한 것만 남는다 — 하나가 묵었다고 화면이 통째로 비지 않는다."""
+def test_each_zone_is_judged_on_its_own():
+    """존마다 따로 판정한다 — 하나가 묵었다고 옆 존까지 묵은 것으로 표시되지 않는다."""
     result = usecase(
         zone("신선", 24.0),
         zone("묵음", 30.0, age=timedelta(hours=3)),
         zone("신선2", 25.5, age=timedelta(minutes=1)),
     ).execute("store-1")
 
-    assert [z.name for z in result.zones] == ["신선", "신선2"]
+    assert [(z.name, z.stale) for z in result.zones] == [
+        ("신선", False),
+        ("묵음", True),
+        ("신선2", False),
+    ]
+
+
+def test_stale_zone_still_carries_its_value_and_time():
+    """묵어도 값과 시각은 실린다 — 화면이 "3일 전 24.0도" 를 그릴 수 있게."""
+    result = usecase(zone("1층 홀", 24.0, age=timedelta(days=3))).execute("store-1")
+
+    assert result.zones[0].temp == 24.0
+    assert result.zones[0].measured_at == (NOW - timedelta(days=3)).isoformat()
 
 
 def test_store_scope_is_passed_through_to_the_query():
@@ -112,4 +128,4 @@ def test_result_is_typed_not_a_loose_dict():
 
     assert isinstance(result, ControlStatusResult)
     assert set(result.model_dump()) == {"phase", "zones"}
-    assert set(result.zones[0].model_dump()) == {"name", "temp"}
+    assert set(result.zones[0].model_dump()) == {"name", "temp", "stale", "measured_at"}
