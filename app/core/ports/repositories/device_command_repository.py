@@ -128,7 +128,7 @@ class DeviceCommandRepository(Protocol):
         ⚠️ **`command_id` 가 `UUID` 다.** 구 슬롯은 `str` 을 받았는데 정본 U 규약이 식별자를
         엔티티 타입으로 받는다. 호출부(`ManualControlUsecase`)가 쥔
         호출부는 이제 `issue_manual_control` 이 돌려준 엔티티의 `id`(UUID)를 그대로 넘긴다 —
-        전에는 그 자리에 `ManualControlRecordsView.command_id`(문자열)가 있어 변환이 필요했다.
+        전에는 그 자리에 조회 투영의 `command_id`(문자열)가 있어 변환이 필요했다.
 
         Args:
             command_id: 대상 명령.

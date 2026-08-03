@@ -46,7 +46,7 @@ class FakeDashboardManualControlRepository:
         self.failed_commands = []
         self.sent_commands = []
 
-    def get_dashboard_manual_control_target(
+    def get_manual_control_target(
         self,
         store_id: str,
         aircon_id: str,

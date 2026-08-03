@@ -199,7 +199,7 @@ class AppContainer:
     get_dashboard_store_detail_usecase: GetStoreDetailUsecase
     get_dashboard_sensor_reading_logs_usecase: GetSensorReadingLogsUsecase
     get_dashboard_commands_logs_usecase: GetCommandsLogsUsecase
-    dashboard_manual_control_usecase: ManualControlUsecase
+    manual_control_usecase: ManualControlUsecase
     resolve_dashboard_session_usecase: ResolveDashboardSessionUsecase
     list_dashboard_users_usecase: ListMembersUsecase
     get_dashboard_user_usecase: GetMemberUsecase
@@ -477,7 +477,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         get_dashboard_store_detail_usecase=GetStoreDetailUsecase(store_queries),
         get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(telemetry_repo),
         get_dashboard_commands_logs_usecase=GetCommandsLogsUsecase(device_command_repo),
-        dashboard_manual_control_usecase=ManualControlUsecase(
+        manual_control_usecase=ManualControlUsecase(
             device_command_repo, device_command_queries, command_service
         ),
         resolve_dashboard_session_usecase=ResolveDashboardSessionUsecase(

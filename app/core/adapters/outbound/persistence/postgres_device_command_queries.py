@@ -38,7 +38,7 @@ class PostgresDeviceCommandQueries(DeviceCommandQueries):
     def __init__(self, session_factory: sessionmaker[Session]):
         self.session_factory = session_factory
 
-    def get_dashboard_manual_control_target(
+    def get_manual_control_target(
         self,
         store_id: str,
         aircon_id: str,

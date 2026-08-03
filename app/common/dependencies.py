@@ -209,8 +209,8 @@ def get_dashboard_commands_logs_usecase(request: Request) -> GetCommandsLogsUsec
     return get_container(request).get_dashboard_commands_logs_usecase
 
 
-def get_dashboard_manual_control_usecase(request: Request) -> ManualControlUsecase:
-    return get_container(request).dashboard_manual_control_usecase
+def get_manual_control_usecase(request: Request) -> ManualControlUsecase:
+    return get_container(request).manual_control_usecase
 
 
 def get_list_dashboard_members_usecase(request: Request) -> ListMembersUsecase:

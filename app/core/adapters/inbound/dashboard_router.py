@@ -19,7 +19,7 @@ from app.common.dependencies import (
     get_dashboard_admin_session,
     get_dashboard_commands_logs_usecase,
     get_dashboard_list_stores_usecase,
-    get_dashboard_manual_control_usecase,
+    get_manual_control_usecase,
     get_dashboard_sensor_reading_logs_usecase,
     get_dashboard_store_detail_usecase,
     get_dashboard_user_usecase,
@@ -577,7 +577,7 @@ async def manual_control(
     store_id: str,
     request: ManualControlRequest,
     admin: DashboardSession = Security(get_dashboard_admin_session),
-    usecase: ManualControlUsecase = Depends(get_dashboard_manual_control_usecase),
+    usecase: ManualControlUsecase = Depends(get_manual_control_usecase),
 ):
     result = await usecase.execute(
         store_id=store_id,

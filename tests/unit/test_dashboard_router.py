@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 
 from app.common.dependencies import (
     get_dashboard_admin_session,
-    get_dashboard_manual_control_usecase,
+    get_manual_control_usecase,
 )
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.application.control.manual_control_usecase import ManualControlResult
@@ -32,7 +32,7 @@ def build_test_client(manual_usecase) -> TestClient:
         email="admin@example.com",
         is_platform_admin=True,
     )
-    app.dependency_overrides[get_dashboard_manual_control_usecase] = lambda: manual_usecase
+    app.dependency_overrides[get_manual_control_usecase] = lambda: manual_usecase
     return TestClient(app)
 
 

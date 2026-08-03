@@ -112,7 +112,7 @@ class ManualControlUsecase:
             AppException: 대상이 없으면 `DASHBOARD_AIRCON_NOT_FOUND`, 요청이 허용 범위
                 밖이면 `DASHBOARD_INVALID_CONTROL_PAYLOAD`.
         """
-        target = self.device_command_queries.get_dashboard_manual_control_target(store_id, aircon_id)
+        target = self.device_command_queries.get_manual_control_target(store_id, aircon_id)
         if target is None:
             raise AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND)
 

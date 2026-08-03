@@ -34,7 +34,7 @@ from app.common.dependencies import (
     get_create_work_order_usecase,
     get_dashboard_commands_logs_usecase,
     get_dashboard_list_stores_usecase,
-    get_dashboard_manual_control_usecase,
+    get_manual_control_usecase,
     get_dashboard_sensor_reading_logs_usecase,
     get_dashboard_store_detail_usecase,
     get_dashboard_user_usecase,
@@ -607,7 +607,7 @@ def test_wire_dashboard_commands_logs(wire_app, client):
 def test_wire_dashboard_manual_control(wire_app, client):
     astub(
         wire_app,
-        get_dashboard_manual_control_usecase,
+        get_manual_control_usecase,
         ManualControlResult(
             control_request_id="019700aa-0000-7000-8000-0000000000c1",
             command_id="019700aa-0000-7000-8000-0000000000c2",
@@ -1017,7 +1017,7 @@ def test_wire_dashboard_manual_control_aircon_not_found_error(wire_app, client):
     # 미커밋 변경이 이 이름을 AIRCON_CONTROL_TARGET_NOT_FOUND로 바꿔 계약을 깼던 자리.
     astub(
         wire_app,
-        get_dashboard_manual_control_usecase,
+        get_manual_control_usecase,
         raises=AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND),
     )
 

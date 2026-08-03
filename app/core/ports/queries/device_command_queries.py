@@ -23,7 +23,7 @@ from app.core.ports.contracts.dashboard import ManualControlTargetView
 class DeviceCommandQueries(Protocol):
     """수동 제어 대상 조회 계약 — 조인 투영만 담는다."""
 
-    def get_dashboard_manual_control_target(
+    def get_manual_control_target(
         self,
         store_id: str,
         aircon_id: str,
