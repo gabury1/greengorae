@@ -188,46 +188,51 @@ class ManualControlUsecase:
                 aircon_id,
                 str(issued_command.id),
             )
-            marked = self._settle(
-                issued_command.id,
-                lambda command: command.fail(PUBLISH_FAILED_REASON, now=now),
-                note="publish failed but the command had already settled",
-            )
-            # 이미 종착했으면 그 확정 상태를 여기서 말할 수 없다 — 조회가 하나 더 필요하고
-            # 그건 별건이다. 적어도 거짓말은 안 한다(FAILED 대신 PENDING).
+            status = "FAILED"
+            try:
+                self.device_command_repository.update(
+                    issued_command.id,
+                    lambda command: command.fail(PUBLISH_FAILED_REASON, now=now),
+                )
+            except AppException as refused:
+                if refused.error_code is not DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN:
+                    raise
+                # 발행이 예외로 끝났는데 그 사이 ACK 가 도착해 명령이 이미 종착했다. 덮어쓰지
+                # 않는다 — 옛 판본은 `WHERE id` 하나로 덮어써 도착한 명령을 실패로 되돌렸다.
+                # 그 확정 상태(ACKED/EXPIRED)를 여기서 말하려면 조회가 하나 더 필요하고 그건
+                # 별건이다. 적어도 거짓말은 안 한다 — FAILED 대신 PENDING 으로 답한다.
+                logger.warning(
+                    "manual control publish failed but the command had already settled: command=%s",
+                    str(issued_command.id),
+                )
+                status = "PENDING"
             return ManualControlResult(
                 control_request_id=control_request_id,
                 command_id=str(issued_command.id),
-                status="FAILED" if marked else "PENDING",
+                status=status,
             )
 
-        self._settle(
-            issued_command.id,
-            lambda command: command.mark_sent(now=now, mqtt_cmd_id=wire_command.cmd_id),
-            note="was acked before the send could be recorded",
-        )
-        
+        try:
+            self.device_command_repository.update(
+                issued_command.id,
+                lambda command: command.mark_sent(now=now, mqtt_cmd_id=wire_command.cmd_id),
+            )
+        except AppException as refused:
+            if refused.error_code is not DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN:
+                raise
+            # 나가긴 나갔는데 그 사이 ACK 가 먼저 도착해 이미 종착했다. 그대로 둔다 — 옛
+            # 판본은 SENT 로 되돌려 `acked_at` 이 남은 SENT 행을 만들었다(저장 제약도 그건
+            # 안 막는다).
+            logger.warning(
+                "manual control was acked before the send could be recorded: command=%s",
+                str(issued_command.id),
+            )
+
         # 발행 성공은 "보냈다"까지만 보장한다 — 허브 반영은 비동기다.
         return ManualControlResult(
             control_request_id=control_request_id,
             command_id=str(issued_command.id),
             status="PENDING",
         )
-
-
-    def _settle(self, command_id: UUID, transition: Callable, *, note: str) -> bool:
-        """이미 종착했으면 덮어쓰지 않고 거짓을 돌려준다(발행과 ACK 가 경쟁한다).
-
-        옛 판본은 `WHERE id` 하나로 덮어써 **도착한 명령을 SENT·FAILED 로 되돌렸다.**
-        전이 거절이 아닌 실패는 그대로 올린다 — 삼키면 저장 실패가 성공처럼 보인다.
-        """
-        try:
-            self.device_command_repository.update(command_id, transition)
-        except AppException as refused:
-            if refused.error_code is not DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN:
-                raise
-            logger.warning("manual control %s: command=%s", note, str(command_id))
-            return False
-        return True
 
 

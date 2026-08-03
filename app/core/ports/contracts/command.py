@@ -118,23 +118,19 @@ class Command(BaseModel):
             payload["swing"] = cls._coerce_bool(swing)  # 펌웨어 bool (doc["swing"]|false)
         return cls(target=target, type="IR_SEND", payload=payload)
 
-    @staticmethod
-    def _refuse() -> None:
-        raise AppException(DeviceErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
-
     @classmethod
     def _ensure_switch(cls, value) -> None:
         """켬/끔 자리에 온 값이 뜻이 통하는가. bool 은 그대로 통과한다(자동 경로가 준다)."""
         if value is None or isinstance(value, bool):
             return
         if not isinstance(value, str) or value.strip().upper() not in cls._IR_SWITCH_VALUES:
-            cls._refuse()
+            raise AppException(DeviceErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
 
     @classmethod
     def _ensure_in(cls, value, allowed: dict[str, int]) -> None:
         """어휘 밖이면 거절한다 — 그냥 두면 아래 매핑이 `KeyError` 로 500 을 낸다."""
         if value is not None and value not in allowed:
-            cls._refuse()
+            raise AppException(DeviceErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
 
     @classmethod
     def _ensure_temp(cls, temp) -> None:
@@ -145,10 +141,9 @@ class Command(BaseModel):
         """
         if temp is None:
             return
-        if not isinstance(temp, (int, float)) or isinstance(temp, bool):
-            cls._refuse()
-        if not (MIN_SAFE_TARGET_TEMP_C <= temp <= MAX_SAFE_TARGET_TEMP_C):
-            cls._refuse()
+        usable = isinstance(temp, (int, float)) and not isinstance(temp, bool)
+        if not usable or not (MIN_SAFE_TARGET_TEMP_C <= temp <= MAX_SAFE_TARGET_TEMP_C):
+            raise AppException(DeviceErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
 
 
 class CommandEnvelope(BaseModel):
