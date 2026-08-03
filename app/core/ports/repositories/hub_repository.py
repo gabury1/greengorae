@@ -146,7 +146,7 @@ class HubRepository(Protocol):
         밖의 축으로 거르는 문장은 `app/` 어디에도 없다. 후보는 둘이었고 둘 다 뺐다:
           · `mac_address` — 전면 유니크라 목록이 아니라 `find_by` 자리다.
           · `status` — 거르는 문장은 있지만(`postgres_store_queries.py:131` ·
-            `device_command_projections.py:56`) 이 슬롯이 돌려주는 `status` 는 lazy
+            `postgres_device_command_queries`) 이 슬롯이 돌려주는 `status` 는 lazy
             오프라인 판정을 태운 **표시값**이라 저장값에 거는 술어와 어긋난다
             (노드 쪽과 같은 이유로 보류).
         점유자 0인 필터를 미리 열지 않는다 — 빈 슬롯과 같은 함정이다.

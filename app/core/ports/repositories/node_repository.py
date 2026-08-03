@@ -353,14 +353,14 @@ class NodeRepository(Protocol):
             (`select(nodes).where(nodes.c.hub_id == hub_id)`)
           · `node_type` — `postgres_control_zone_queries.py:44` ·
             `postgres_store_queries.py:487,620` · `postgres_telemetry_repository.py:243` ·
-            `device_command_projections.py:54` (전부 `nodes.c.node_type == '…'`)
+            `postgres_device_command_queries.py` (전부 `nodes.c.node_type == '…'`)
 
         **`None` arm 이 있는 것은 `aircon_id` 뿐이다.** 그 컬럼만 nullable 이고
         (`orm/device.py:101`), `hub_id`(`:102`)·`node_type`(`:105`)은 NOT NULL 이라
         `IS NULL` arm 이 **어떤 행에도 안 맞는다** — 항상 빈 목록인 arm 은 점유자 0인
         슬롯과 같은 함정이라 타입에서 뺀다.
 
-        **`status` 축은 열지 않았다** — 수요는 있다(`device_command_projections.py:55` ·
+        **`status` 축은 열지 않았다** — 수요는 있다(`postgres_device_command_queries` ·
         `postgres_store_queries.py:139`). 막는 것은 아래 표시 변환이다: 이 슬롯이 돌려주는
         `status` 는 lazy 오프라인 판정을 태운 **표시값**인데 술어는 **저장값** 에 걸린다.
         `status=ONLINE` 으로 걸러 놓고 `OFFLINE` 이 섞여 나오는 목록이 된다. 표시 갈래를

@@ -10,8 +10,9 @@ postgres_device_command_queries.py 소관이며 그쪽과는 파일 단위로 �
   `__table__`)으로 짠다 — 손으로 쓴 질의문 없음.
 - Row 매핑은 postgres_telemetry_repository.py와 이 파일이 함께 쓰는 row_converters를 그대로 import한다
   (사본 금지 — 저장소마다 타임존 처리가 갈리는 것을 막기 위함, row_converters.py 상단 경고 참조).
-- 명령 INSERT 전에 필요한 대상 조회는 조회 구현과 함께 쓰는 device_command_projections를
-  그대로 import한다(접두사 없는 공유 모듈 — 사본 금지).
+- 명령 INSERT 전에 대상을 재조회하지 않는다. 엔티티가 들고 온 node_id·hub_id 를 그대로
+  넣고, 낡은 값이면 FK 제약이 걸려 도메인 예외가 된다(구 `issue_manual_control` 의 재조회는
+  다른 세션이라 TOCTOU 를 닫지도 못했다 — 조용한 재라우팅이 시끄러운 거절로 바뀌었다).
 """
 
 from __future__ import annotations

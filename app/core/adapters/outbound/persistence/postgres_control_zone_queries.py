@@ -47,7 +47,7 @@ class PostgresControlZoneQueries(ControlZoneQueries):
                     aircons,
                     # `status == "ACTIVE"` — 철거·교체된 에어컨이 존으로 새지 않게. 형제 조회
                     # 넷이 같은 필터를 걸고(`postgres_store_queries` 둘 ·
-                    # `postgres_insights_queries` · `device_command_projections`) 여기만
+                    # `postgres_insights_queries` · `postgres_device_command_queries`) 여기만
                     # 빠져 있었다. 행 자체를 정하는 필터라 여기 남는다.
                     and_(
                         aircons.c.id == nodes.c.aircon_id,

@@ -6,9 +6,9 @@
           한 행으로는 답할 수 없는 것만 진다 — 에어컨+IR 노드+허브를 조인한 대상 투영.
 주요 협력자:
   · 구현체 PostgresDeviceCommandQueries(outbound 어댑터) — 정본 구현
-    (PostgresDeviceCommandRepository)과 파일이 갈려 있다(import-linter 독립성 계약이
-    파일 단위라 서로 import 하지 않는다. 양쪽이 다 필요한 대상 조회 본문은 접두사 없는
-    공유 모듈 device_command_projections.py 에 있다).
+    (PostgresDeviceCommandRepository)과 파일이 갈려 있다 — import-linter 독립성 계약이
+    파일 단위라 서로 import 하지 않는다. 대상 조회 본문은 조회 구현 안에 있다(2026-08-03:
+    정본 쪽이 INSERT 전에 재조회하던 것을 걷으면서 공유할 상대가 사라졌다).
   · ManualControlUsecase — 대상 조회 → 레코드 생성 → 발행 → SENT/FAILED 마킹의 흐름 중 대상 조회.
 """
 
