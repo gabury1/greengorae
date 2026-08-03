@@ -84,11 +84,11 @@ class ManualControlUsecase:
     ) -> ManualControlResult:
         """명령 한 건을 접수해 허브로 내보낸다.
 
-        1. 대상(에어컨 + IR 노드 + 허브)을 조회한다. 없으면 아무것도 시작하지 않는다.
-        2. 요청을 검증해 IR 페이로드를 확정한다.
-        3. `DeviceCommand.issue` 로 레코드를 세워 저장한다 — **발행 전에** 남겨야 발행이
+        1. 대상을 조회해 보낼 수 있는지 본다. 못 보내면 아무것도 시작하지 않는다.
+        2. `Command.build_ir_command` 로 명령을 세운다 — **유효성 판정도 그쪽이 진다.**
+        3. `DeviceCommand.issue` 로 레코드를 세워 저장한다. **발행 전에** 남겨야 발행이
            실패해도 추적된다.
-        4. 허브로 발행한다.
+        4. 허브로 발행한다. 실패해도 예외로 올리지 않는다.
         5. 결과를 레코드에 확정한다(성공이면 SENT, 실패면 FAILED).
 
         Args:
@@ -105,9 +105,6 @@ class ManualControlUsecase:
                 밖이면 `DASHBOARD_INVALID_CONTROL_PAYLOAD`.
         """
         target = self.device_command_queries.get_manual_control_target(store_id, aircon_id)
-        # 판정은 엔티티가 진다 — 여기서는 물어보고, 그 답을 화면에 뭐라고 낼지만 정한다.
-        # NOTICE 밖으로는 아직 404 하나로 나간다. 이유를 가르려면 새 에러코드가 wire 로 나가고
-        # 대시보드가 그것을 그릴 수 있어야 해서, 그 확인 전까지는 로그로만 남긴다.
         unreachable = DeviceCommand.why_unreachable(
             aircon_found=target is not None,
             aircon_status=target.aircon_status if target else None,
@@ -115,24 +112,15 @@ class ManualControlUsecase:
             hub_status=target.hub_status if target else None,
         )
         if unreachable is not None:
-            logger.info(
+            self._observe(
+                "manual_control_unreachable",
                 "수동 제어 대상이 아니다",
-                extra={
-                    "_obs": {
-                        "event": "manual_control_unreachable",
-                        "log_group": "control",
-                        "payload": {
-                            "store_id": str(store_id),
-                            "aircon_id": str(aircon_id),
-                            "reason": unreachable.value,
-                        },
-                    }
-                },
+                store_id=str(store_id),
+                aircon_id=str(aircon_id),
+                reason=unreachable.value,
             )
             raise AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND)
 
-        # MQTT 계층은 MAC 기반이다 — UUID 로 발행하면 허브가 못 받는다. 무엇이 유효한 IR
-        # 명령인지는 이 팩토리가 지고, 어긋나면 여기서 거절돼 레코드도 안 남는다.
         wire_command = Command.build_ir_command(
             target.ir_node_mac,
             power=power,
@@ -141,10 +129,7 @@ class ManualControlUsecase:
             fan=fan,
             swing=swing,
         )
-        # 시각을 한 번만 읽는다 — 발행과 (실패 시) 실패 마킹이 같은 값을 써야 한다.
         now = self.clock()
-        # 타겟 식별자는 방금 조회한 대상에서 가져온다 — 요청 문자열이 아니라 DB 가 준 값이
-        # 정본이다. `ttl` 을 일부러 안 준다: `expires_at` 은 저장소가 DB 시계로 찍는다.
         issued_command = self.device_command_repository.create(
             DeviceCommand.issue(
                 command_type=CommandType.IR_SEND,
@@ -157,82 +142,61 @@ class ManualControlUsecase:
                 member_id=UUID(admin.member_id),
             )
         )
-        # 상관관계 id 는 여기서 만든다. 어느 테이블에도 안 들어가는 값이라 영속 어댑터가
-        # 만들 이유가 없다.
         control_request_id = str(uuid7())
 
-        logger.info(
+        self._observe(
+            "manual_control",
             "수동 제어 접수",
-            extra={
-                "_obs": {
-                    "event": "manual_control",
-                    "log_group": "control",
-                    "payload": {
-                        "admin_id": str(admin.member_id),
-                        "store_id": str(store_id),
-                        "aircon_id": str(aircon_id),
-                        "control_request_id": control_request_id,
-                        "power": power,
-                        "target_temp_c": target_temp_c,
-                    },
-                }
-            },
+            admin_id=str(admin.member_id),
+            store_id=str(store_id),
+            aircon_id=str(aircon_id),
+            control_request_id=control_request_id,
+            power=power,
+            target_temp_c=target_temp_c,
         )
 
+        published = True
         try:
             await self.command_service.send_command(target.hub_mac, [wire_command])
         except Exception:
+            published = False
             logger.exception(
                 "manual control publish failed: store=%s aircon=%s command=%s",
                 store_id,
                 aircon_id,
                 str(issued_command.id),
             )
-            status = "FAILED"
-            try:
+
+        status = "PENDING" if published else "FAILED"
+        try:
+            if published:
+                self.device_command_repository.update(
+                    issued_command.id,
+                    lambda command: command.mark_sent(now=now, mqtt_cmd_id=wire_command.cmd_id),
+                )
+            else:
                 self.device_command_repository.update(
                     issued_command.id,
                     lambda command: command.fail(PUBLISH_FAILED_REASON, now=now),
                 )
-            except AppException as refused:
-                if refused.error_code is not DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN:
-                    raise
-                # 발행이 예외로 끝났는데 그 사이 ACK 가 도착해 명령이 이미 종착했다. 덮어쓰지
-                # 않는다 — 옛 판본은 `WHERE id` 하나로 덮어써 도착한 명령을 실패로 되돌렸다.
-                # 그 확정 상태(ACKED/EXPIRED)를 여기서 말하려면 조회가 하나 더 필요하고 그건
-                # 별건이다. 적어도 거짓말은 안 한다 — FAILED 대신 PENDING 으로 답한다.
-                logger.warning(
-                    "manual control publish failed but the command had already settled: command=%s",
-                    str(issued_command.id),
-                )
-                status = "PENDING"
-            return ManualControlResult(
-                control_request_id=control_request_id,
-                command_id=str(issued_command.id),
-                status=status,
-            )
-
-        try:
-            self.device_command_repository.update(
-                issued_command.id,
-                lambda command: command.mark_sent(now=now, mqtt_cmd_id=wire_command.cmd_id),
-            )
         except AppException as refused:
             if refused.error_code is not DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN:
                 raise
-            # 나가긴 나갔는데 그 사이 ACK 가 먼저 도착해 이미 종착했다. 그대로 둔다 — 옛
-            # 판본은 SENT 로 되돌려 `acked_at` 이 남은 SENT 행을 만들었다(저장 제약도 그건
-            # 안 막는다).
             logger.warning(
-                "manual control was acked before the send could be recorded: command=%s",
+                "manual control was already settled before it could be recorded: command=%s",
                 str(issued_command.id),
             )
+            status = "PENDING"
 
-        # 발행 성공은 "보냈다"까지만 보장한다 — 허브 반영은 비동기다.
         return ManualControlResult(
             control_request_id=control_request_id,
             command_id=str(issued_command.id),
-            status="PENDING",
+            status=status,
         )
+
+    @staticmethod
+    def _observe(event: str, message: str, **payload) -> None:
+        """관측 payload 를 한 모양으로 싣는다 — 흐름 한가운데서 18줄을 먹던 것을 한 줄로."""
+        logger.info(message, extra={"_obs": {"event": event, "log_group": "control", "payload": payload}})
 
 
