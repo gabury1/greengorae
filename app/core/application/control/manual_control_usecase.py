@@ -104,6 +104,7 @@ class ManualControlUsecase:
             AppException: 대상이 없으면 `DASHBOARD_AIRCON_NOT_FOUND`, 요청이 허용 범위
                 밖이면 `DASHBOARD_INVALID_CONTROL_PAYLOAD`.
         """
+        # 1. 보낼 수 있는 대상인가
         target = self.device_command_queries.get_manual_control_target(store_id, aircon_id)
         unreachable = DeviceCommand.why_unreachable(
             aircon_found=target is not None,
@@ -121,6 +122,7 @@ class ManualControlUsecase:
             )
             raise AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND)
 
+        # 2. 명령을 세운다 — 거절도 이 팩토리가 한다
         wire_command = Command.build_ir_command(
             target.ir_node_mac,
             power=power,
@@ -129,6 +131,8 @@ class ManualControlUsecase:
             fan=fan,
             swing=swing,
         )
+        # 3. 발행 전에 원장에 남긴다
+        #    시각을 한 번만 읽는 이유: 발행과 (실패 시) 실패 마킹이 같은 값을 써야 한다.
         now = self.clock()
         issued_command = self.device_command_repository.create(
             DeviceCommand.issue(
@@ -155,6 +159,7 @@ class ManualControlUsecase:
             target_temp_c=target_temp_c,
         )
 
+        # 4. 허브로 내보낸다
         published = True
         try:
             await self.command_service.send_command(target.hub_mac, [wire_command])
@@ -167,6 +172,9 @@ class ManualControlUsecase:
                 str(issued_command.id),
             )
 
+        # 5. 결과를 레코드에 확정한다
+        #    그 사이 ACK 가 먼저 도착해 이미 종착했으면 덮어쓰지 않는다 — 옛 판본은
+        #    `WHERE id` 하나로 덮어써 도착한 명령을 SENT·FAILED 로 되돌렸다.
         status = "PENDING" if published else "FAILED"
         try:
             if published:
