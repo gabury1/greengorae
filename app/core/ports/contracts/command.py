@@ -9,10 +9,19 @@ CommandEnvelope는 허브 단위 전송 묶음이다. build_ir_command 팩토리
   temp는 16~30 정수. 값이 바뀌면 여기와 펌웨어(protocol.h)를 동시에 고쳐야 한다.
 - IR 명령을 만들 땐 반드시 build_ir_command를 경유한다 — 직접 payload를 짜면
   문자열 "ON"이 펌웨어에서 falsy로 읽혀 명령이 통째로 씹힌다(TG-140).
+
+NOTICE **무엇이 유효한 IR 명령인지도 여기가 진다**(2026-08-04). 전에는 수동 제어 usecase 가
+같은 허용 목록을 손으로 한 벌 더 들고 있었고, 그 주석이 스스로 *"한쪽만 늘리면 여기서 통과한
+값이 거기서 KeyError 로 500 이 된다"* 고 적어 뒀다. 목록의 정본은 아래 매핑이므로 검증도
+같은 자리에 둔다 — 자동·수동 두 호출부가 함께 덮인다.
 """
 
-from pydantic import BaseModel
 from typing import ClassVar
+
+from pydantic import BaseModel
+
+from app.common.error import AppException, DeviceErrorCode
+from app.core.domain.models.control import MAX_SAFE_TARGET_TEMP_C, MIN_SAFE_TARGET_TEMP_C
 
 
 class Command(BaseModel):
@@ -44,9 +53,13 @@ class Command(BaseModel):
         "MEDIUM": 2,  # 중풍
         "HIGH": 3,  # 강풍
     }
-    # 펌웨어 temp는 uint 16~30 (protocol.h:95). 범위 밖 값은 노드가 무시할 수 있어 clamp.
-    _IR_TEMP_MIN: ClassVar[int] = 16
-    _IR_TEMP_MAX: ClassVar[int] = 30
+    # power/swing 이 받는 말. `_coerce_bool` 이 `"ON"` 아닌 것을 전부 거짓으로 접으므로,
+    # 이 목록이 없으면 오타 하나가 **조용히 전원 끄기**가 된다.
+    _IR_SWITCH_VALUES: ClassVar[frozenset[str]] = frozenset({"ON", "OFF"})
+    # 펌웨어 temp 는 uint 16~30 (protocol.h:95). 그 범위의 정본은 도메인의 물리 안전 한계이고
+    # 여기서는 그것을 정수 격자로 옮겨 쓴다 — 두 곳에 숫자를 적으면 한쪽만 바뀌는 날이 온다.
+    _IR_TEMP_MIN: ClassVar[int] = int(MIN_SAFE_TARGET_TEMP_C)
+    _IR_TEMP_MAX: ClassVar[int] = int(MAX_SAFE_TARGET_TEMP_C)
 
     @staticmethod
     def _coerce_bool(value) -> bool:
@@ -67,27 +80,75 @@ class Command(BaseModel):
         fan=None,
         swing=None,
     ) -> "Command":
-        """IR 명령(IR_SEND) 1건을 펌웨어 계약대로 만든다.
+        """IR 명령(IR_SEND) 1건을 펌웨어 계약대로 만든다. **유효하지 않으면 거절한다.**
 
-        None으로 준 필드는 payload에서 생략한다(펌웨어에 기본값이 있음: doc["x"]|default).
-        power만 필수 — 끄기는 power=False 하나로 표현된다.
+        `None` 으로 준 필드는 payload 에서 생략한다(펌웨어에 기본값이 있다: `doc["x"]|default`).
+        `power` 만 필수다 — 끄기는 그것 하나로 표현된다.
 
+        NOTICE **조정하지 않고 거절한다.** 전에는 범위 밖 온도를 16~30 으로 clamp 해서,
+        35도를 요청하면 30도가 나가는데 아무도 안 알려줬다(2026-08-04 에 걷었다).
+
+        Args:
+            target: 명령이 갈 노드 MAC. 페이로드 조립만 할 때는 빈 문자열도 받는다.
+            power: `"ON"`·`"OFF"` 또는 bool. 자동 경로는 bool, 수동 경로는 문자열을 준다.
+            temp: 목표 온도. 물리 안전 범위 안이어야 하고, IR 격자에 맞춰 정수로 반올림된다.
+            mode: 운전 모드. fan: 풍량. swing: `"ON"`·`"OFF"` 또는 bool.
+        Returns:
+            펌웨어가 읽는 모양의 명령 한 건.
         Raises:
-            KeyError: mode가 _IR_MODE_MAP(AUTO/COOL/HEAT/DRY/FAN)에 없거나, fan이
-                _IR_FAN_MAP(AUTO/LOW/MEDIUM/HIGH)에 없는 문자열이면.
+            AppException: 허용 어휘 밖이거나 온도가 범위 밖이면
+                `DASHBOARD_INVALID_CONTROL_PAYLOAD`.
         """
-        # power는 펌웨어가 JSON bool로 읽는다(doc["power"]|false) → 문자열/불리언 뭐가 와도 bool.
+        cls._ensure_switch(power)
+        cls._ensure_switch(swing)
+        cls._ensure_in(mode, cls._IR_MODE_MAP)
+        cls._ensure_in(fan, cls._IR_FAN_MAP)
+        cls._ensure_temp(temp)
+
+        # power 는 펌웨어가 JSON bool 로 읽는다(`doc["power"]|false`).
         payload: dict = {"power": cls._coerce_bool(power)}
         if mode is not None:
             payload["mode"] = cls._IR_MODE_MAP[mode]  # 문자열 → uint (protocol.h:96)
         if temp is not None:
-            # 소수 목표온도 → 정수(IR은 1℃ 격자) 후 16~30으로 clamp (protocol.h:95)
-            payload["temp"] = max(cls._IR_TEMP_MIN, min(cls._IR_TEMP_MAX, int(round(float(temp)))))
+            # IR 은 1℃ 격자다 — 소수 목표온도를 반올림한다. 범위는 위에서 이미 봤다.
+            payload["temp"] = int(round(float(temp)))
         if fan is not None:
             payload["fan"] = cls._IR_FAN_MAP[fan]  # 문자열 → uint (protocol.h:97)
         if swing is not None:
             payload["swing"] = cls._coerce_bool(swing)  # 펌웨어 bool (doc["swing"]|false)
         return cls(target=target, type="IR_SEND", payload=payload)
+
+    @staticmethod
+    def _refuse() -> None:
+        raise AppException(DeviceErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
+
+    @classmethod
+    def _ensure_switch(cls, value) -> None:
+        """켬/끔 자리에 온 값이 뜻이 통하는가. bool 은 그대로 통과한다(자동 경로가 준다)."""
+        if value is None or isinstance(value, bool):
+            return
+        if not isinstance(value, str) or value.strip().upper() not in cls._IR_SWITCH_VALUES:
+            cls._refuse()
+
+    @classmethod
+    def _ensure_in(cls, value, allowed: dict[str, int]) -> None:
+        """어휘 밖이면 거절한다 — 그냥 두면 아래 매핑이 `KeyError` 로 500 을 낸다."""
+        if value is not None and value not in allowed:
+            cls._refuse()
+
+    @classmethod
+    def _ensure_temp(cls, temp) -> None:
+        """물리 안전 범위 밖이면 거절한다.
+
+        정수 격자(`_IR_TEMP_MIN`~`_IR_TEMP_MAX`)가 아니라 **도메인 한계**로 잰다 —
+        `29.6` 은 반올림하면 30 이라 보낼 수 있어야 하고, `30.4` 는 안 된다.
+        """
+        if temp is None:
+            return
+        if not isinstance(temp, (int, float)) or isinstance(temp, bool):
+            cls._refuse()
+        if not (MIN_SAFE_TARGET_TEMP_C <= temp <= MAX_SAFE_TARGET_TEMP_C):
+            cls._refuse()
 
 
 class CommandEnvelope(BaseModel):

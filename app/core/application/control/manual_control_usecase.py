@@ -26,7 +26,6 @@ from uuid6 import uuid7
 
 from app.common.clock import utc_now
 from app.common.error import AppException, DeviceErrorCode
-from app.core.domain.models.control import MAX_SAFE_TARGET_TEMP_C, MIN_SAFE_TARGET_TEMP_C
 from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums.command_source import CommandSource
 from app.core.domain.models.device.enums.command_type import CommandType
@@ -55,13 +54,6 @@ class ManualControlResult(BaseModel):
 
 
 class ManualControlUsecase:
-    # 값이 곧 `Command.build_ir_command` 의 매핑 키다("COOL"·"MEDIUM" 등 그대로 대응) —
-    # 한쪽만 늘리면 여기서 통과한 값이 거기서 KeyError 로 500 이 된다.
-    ALLOWED_POWER = {"ON", "OFF"}
-    ALLOWED_MODES = {"COOL", "HEAT", "DRY", "FAN", "AUTO"}
-    ALLOWED_FAN = {"AUTO", "LOW", "MEDIUM", "HIGH"}
-    ALLOWED_SWING = {"ON", "OFF"}
-
     def __init__(
         self,
         device_command_repository: DeviceCommandRepository,
@@ -269,37 +261,17 @@ class ManualControlUsecase:
         fan: Optional[str],
         swing: Optional[str],
     ) -> dict:
-        """요청 값을 검증해 IR 페이로드로 옮긴다.
+        """요청 값을 펌웨어 계약 모양으로 옮긴다.
 
-        검증이 여기 있는 이유는 **발행 전에** 걸러야 하기 때문이다. 통과한 값은 그대로
-        펌웨어 계약으로 내려간다.
+        **무엇이 유효한 IR 명령인지는 여기서 안 정한다** — 어휘도 온도 범위도 `Command` 가
+        지고, 어긋나면 그쪽이 거절한다(2026-08-04). 전에는 이 자리에 같은 허용 목록이 한 벌
+        더 있었고, 한쪽만 늘리면 여기서 통과한 값이 거기서 `KeyError` 로 500 이 됐다.
 
         Returns:
-            펌웨어가 읽는 모양의 dict. 문자열→bool/uint 변환은 `Command` 가 진다.
-            `None` 으로 준 필드는 페이로드에서 빠진다.
+            펌웨어가 읽는 모양의 dict. `None` 으로 준 필드는 빠진다.
         Raises:
-            AppException: 허용 어휘 밖이거나 온도가 범위 밖이면
-                `DASHBOARD_INVALID_CONTROL_PAYLOAD`.
+            AppException: `Command` 가 거절하면 `DASHBOARD_INVALID_CONTROL_PAYLOAD`.
         """
-        for value, allowed in (
-            (power, ManualControlUsecase.ALLOWED_POWER),
-            (mode, ManualControlUsecase.ALLOWED_MODES),
-            (fan, ManualControlUsecase.ALLOWED_FAN),
-            (swing, ManualControlUsecase.ALLOWED_SWING),
-        ):
-            # `power` 만 필수다 — 나머지는 안 주면 그 필드를 안 건드린다는 뜻이다.
-            if value is not None and value not in allowed:
-                raise AppException(DeviceErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
-
-        # NOTICE **거절하고 조정하지 않는다.** 펌웨어는 16~30 만 받아 그 밖은 `Command` 가
-        # 조용히 clamp 한다 — 전에는 이 경계가 `0 < temp < 40` 이라 35도 요청이 통과한 뒤
-        # 30도로 바뀌어 나갔다. 요청한 값과 나간 값이 다른데 아무도 안 알려주는 자리였다.
-        # 임계 정본은 도메인이고(`MIN/MAX_SAFE_TARGET_TEMP_C`), 펌웨어 clamp 범위와 같은 값이다.
-        if target_temp_c is not None and not (
-            MIN_SAFE_TARGET_TEMP_C <= target_temp_c <= MAX_SAFE_TARGET_TEMP_C
-        ):
-            raise AppException(DeviceErrorCode.DASHBOARD_INVALID_CONTROL_PAYLOAD)
-
         return Command.build_ir_command(
             target="",
             power=power,
