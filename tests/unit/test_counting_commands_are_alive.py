@@ -407,9 +407,6 @@ _COMMAND_CENSUS: dict[str, int] = {
     "app/core/adapters/outbound/persistence/sqlalchemy_unit_of_work.py": 1,
     "app/core/adapters/outbound/persistence/write_tx.py": 1,
     "app/core/domain/models/auth/read_models.py": 1,
-    # 2026-08-03 IR 모드 라벨을 계약 역맵으로 바꾸며 들여왔다. 화면 라벨표가 계약에서
-    # 파생되는지(손으로 적은 두 벌이 아닌지)를 다시 잴 수 있어야 한다.
-    "app/core/application/insights/get_mobile_recent_events_usecase.py": 1,
     "app/core/domain/services/auth_service.py": 1,
     # 2026-08-03 `runtime.sensor_reports` 를 걷으면서 들여왔다. 로키 페이로드가 수신 원본의
     # 유일한 사본이 되어, "계약의 계측 필드를 다 싣고 있나" 를 다시 잴 수 있어야 한다.
