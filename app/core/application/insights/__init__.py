@@ -1,5 +1,5 @@
-from app.core.application.insights.get_mobile_recent_events_usecase import GetMobileRecentEventsUsecase
+from app.core.application.insights.get_recent_events_usecase import GetRecentEventsUsecase
 
 __all__ = [
-    "GetMobileRecentEventsUsecase",
+    "GetRecentEventsUsecase",
 ]

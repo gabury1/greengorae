@@ -456,7 +456,7 @@ def test_create_feedback_stamps_created_at_with_the_db_clock(engine):
 # PostgresFeedbackQueries.list_recent_event_sources
 # ────────────────────────────────────────────────────────────────────────────
 #
-# **표시 대상 판정은 이 어댑터의 것이 아니다** — 호출측(`GetMobileRecentEventsUsecase`)이
+# **표시 대상 판정은 이 어댑터의 것이 아니다** — 호출측(`GetRecentEventsUsecase`)이
 # 정하고, 어댑터는 받은 목록을 술어로 옮기기만 한다. 그래서 여기서 잴 것은 "무엇이 표시
 # 대상인가" 가 아니라 **받은 값이 정말 SQL 술어가 되는가** 다. 파이썬에서 걸러도 같은
 # *목록*이 나오지만 **페이지가 깨진다** — 그 차이는 실 DB 로만 보인다(2026-08-03: 걸러지지

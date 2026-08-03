@@ -1,6 +1,6 @@
 """application · Helper — 최근 이벤트 원천 한 행을 사람이 읽는 문장으로.
 
-`GetMobileRecentEventsUsecase` 가 쓰는 손발이다. 그쪽이 무엇을 어디부터 보여줄지를 짜고,
+`GetRecentEventsUsecase` 가 쓰는 손발이다. 그쪽이 무엇을 어디부터 보여줄지를 짜고,
 여기는 원천 한 행을 받아 제목·본문·상세 줄로 옮긴다. 옮기는 일만 지고, 어느 행을 고를지도
 어떻게 페이지로 묶을지도 지지 않는다.
 

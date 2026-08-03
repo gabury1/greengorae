@@ -18,7 +18,7 @@ from app.common.dependencies import (
     get_current_session,
     get_current_settings_session,
     get_mobile_home_usecase,
-    get_mobile_recent_events_usecase,
+    get_recent_events_usecase,
     get_mobile_settings_usecase,
     get_update_mobile_business_hours_usecase,
     get_update_mobile_temperature_range_usecase,
@@ -45,7 +45,7 @@ from app.core.application import (
     CreateMobileFeedbackUsecase,
     MobileSession,
     GetStoreStatusSnapshotUsecase,
-    GetMobileRecentEventsUsecase,
+    GetRecentEventsUsecase,
     GetStoreSettingsUsecase,
     UpdateStoreBusinessHoursUsecase,
     UpdateStoreTemperatureRangeUsecase,
@@ -85,7 +85,7 @@ def get_mobile_recent_events(
     limit: int = Query(default=20, ge=1, le=50),
     cursor: Optional[str] = None,
     session: MobileSession = Depends(get_current_session),
-    usecase: GetMobileRecentEventsUsecase = Depends(get_mobile_recent_events_usecase),
+    usecase: GetRecentEventsUsecase = Depends(get_recent_events_usecase),
 ):
     return success(usecase.execute(session, limit, cursor))
 

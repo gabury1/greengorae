@@ -104,7 +104,7 @@ from app.core.application import (
     GetMemberUsecase,
     GetHubDetailUsecase,
     GetSensorReadingLogsUsecase,
-    GetMobileRecentEventsUsecase,
+    GetRecentEventsUsecase,
     HubStatusUsecase,
     JoinStoreUsecase,
     ListAirconsWithNodesUsecase,
@@ -191,7 +191,7 @@ class AppContainer:
     resolve_mobile_session_usecase: ResolveMobileSessionUsecase
     get_mobile_home_usecase: GetStoreStatusSnapshotUsecase
     create_mobile_feedback_usecase: CreateMobileFeedbackUsecase
-    get_mobile_recent_events_usecase: GetMobileRecentEventsUsecase
+    get_recent_events_usecase: GetRecentEventsUsecase
     get_mobile_settings_usecase: GetStoreSettingsUsecase
     update_mobile_business_hours_usecase: UpdateStoreBusinessHoursUsecase
     update_mobile_temperature_range_usecase: UpdateStoreTemperatureRangeUsecase
@@ -469,7 +469,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             savings_estimate_service,
         ),
         create_mobile_feedback_usecase=CreateMobileFeedbackUsecase(feedback_repository),
-        get_mobile_recent_events_usecase=GetMobileRecentEventsUsecase(feedback_queries),
+        get_recent_events_usecase=GetRecentEventsUsecase(feedback_queries),
         get_mobile_settings_usecase=GetStoreSettingsUsecase(store_queries),
         update_mobile_business_hours_usecase=UpdateStoreBusinessHoursUsecase(store_repo),
         update_mobile_temperature_range_usecase=UpdateStoreTemperatureRangeUsecase(control_policy_repo),

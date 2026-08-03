@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 from app.common.error import AppException, MobileErrorCode
 from app.common.pagination import CursorCodec
-from app.core.application.insights.recent_event_projection import FEEDBACK_PROJECTIONS, project
+from app.core.application.insights.helpers.recent_event_projection import FEEDBACK_PROJECTIONS, project
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.ports.contracts.store import RecentEventSourceView
 from app.core.ports.queries.feedback_queries import FeedbackQueries
@@ -64,13 +64,13 @@ class RecentEventResult(BaseModel):
 
 
 class RecentEventsPageResult(BaseModel):
-    """`GetMobileRecentEventsUsecase.execute` 의 반환 — 피드 한 페이지."""
+    """`GetRecentEventsUsecase.execute` 의 반환 — 피드 한 페이지."""
 
     items: list[RecentEventResult] = Field(default_factory=list)  # 최신순. 요청한 limit 을 안 넘는다
     next_cursor: Optional[str] = None  # 다음 요청에 그대로 되돌려준다. 없으면 마지막 페이지다
 
 
-class GetMobileRecentEventsUsecase:
+class GetRecentEventsUsecase:
     def __init__(self, feedback_repository: FeedbackQueries):
         self.feedback_repository = feedback_repository
 

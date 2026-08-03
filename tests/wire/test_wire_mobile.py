@@ -11,13 +11,13 @@ from __future__ import annotations
 from app.common.dependencies import (
     get_create_mobile_feedback_usecase,
     get_mobile_home_usecase,
-    get_mobile_recent_events_usecase,
+    get_recent_events_usecase,
     get_mobile_settings_usecase,
     get_update_mobile_business_hours_usecase,
     get_update_mobile_temperature_range_usecase,
 )
 from app.common.error import AppException, MobileErrorCode
-from app.core.application.insights import GetMobileRecentEventsUsecase
+from app.core.application.insights import GetRecentEventsUsecase
 from app.core.domain.models.control.values.temperature_range import TemperatureRange
 from app.core.domain.models.feedback.comfort_feedback import ComfortFeedback
 from app.core.ports.contracts.command import Command
@@ -177,8 +177,8 @@ def test_wire_mobile_recent_events(wire_app, client):
     )
     bind(
         wire_app,
-        get_mobile_recent_events_usecase,
-        GetMobileRecentEventsUsecase(sources),
+        get_recent_events_usecase,
+        GetRecentEventsUsecase(sources),
     )
 
     response = client.get("/api/v1/mobile/recent-events")

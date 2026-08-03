@@ -3,8 +3,8 @@ from datetime import datetime, timezone
 import pytest
 
 from app.core.application.auth import MobileSession
-from app.core.application.insights import GetMobileRecentEventsUsecase
-from app.core.application.insights.get_mobile_recent_events_usecase import (
+from app.core.application.insights import GetRecentEventsUsecase
+from app.core.application.insights.get_recent_events_usecase import (
     DISPLAYABLE_COMMAND_STATUSES,
     RecentEventDetailRowResult,
     DISPLAYABLE_COMMAND_TYPES,
@@ -111,7 +111,7 @@ def source(**overrides) -> _SourceRow:
 
 
 def test_recent_events_projects_feedback_rows_as_reflected_user_events():
-    usecase = GetMobileRecentEventsUsecase(
+    usecase = GetRecentEventsUsecase(
         FakeRecentEventsRepository(
             [
                 source(source_id="hot", feedback_type="TOO_HOT", created_at=dt(12)),
@@ -149,7 +149,7 @@ def test_recent_events_projects_feedback_rows_as_reflected_user_events():
 
 
 def test_recent_events_projects_acked_ir_command_with_temperature_as_applied_event():
-    usecase = GetMobileRecentEventsUsecase(
+    usecase = GetRecentEventsUsecase(
         FakeRecentEventsRepository(
             [
                 source(
@@ -192,7 +192,7 @@ def test_recent_events_projects_acked_ir_command_with_temperature_as_applied_eve
 
 
 def test_recent_events_presents_dashboard_ir_commands_as_automation_adjustments():
-    usecase = GetMobileRecentEventsUsecase(
+    usecase = GetRecentEventsUsecase(
         FakeRecentEventsRepository(
             [
                 source(
@@ -217,7 +217,7 @@ def test_recent_events_presents_dashboard_ir_commands_as_automation_adjustments(
 
 
 def test_recent_events_filters_internal_command_statuses():
-    usecase = GetMobileRecentEventsUsecase(
+    usecase = GetRecentEventsUsecase(
         FakeRecentEventsRepository(
             [
                 source(
@@ -253,7 +253,7 @@ def test_recent_events_filters_internal_command_statuses():
 
 def test_recent_events_pages_with_a_stable_tiebreak():
     same_time = dt(12)
-    usecase = GetMobileRecentEventsUsecase(
+    usecase = GetRecentEventsUsecase(
         FakeRecentEventsRepository(
             [
                 source(
@@ -292,7 +292,7 @@ def test_recent_events_pages_with_a_stable_tiebreak():
 
 def test_filtered_rows_do_not_consume_page_slots():
     same_time = dt(12)
-    usecase = GetMobileRecentEventsUsecase(
+    usecase = GetRecentEventsUsecase(
         FakeRecentEventsRepository(
             [
                 source(
@@ -346,7 +346,7 @@ def _ir_payload(**kwargs) -> dict:
 
 
 def _one_command_event(payload: dict) -> dict:
-    usecase = GetMobileRecentEventsUsecase(
+    usecase = GetRecentEventsUsecase(
         FakeRecentEventsRepository(
             [
                 source(
@@ -414,7 +414,7 @@ def test_scope_comes_from_the_session_not_from_anywhere_else():
         source_type="comfort_feedback", source_id="theirs", created_at=dt(13), feedback_type="TOO_HOT"
     )
     repo = FakeRecentEventsRepository([mine, theirs], store_ids=[current_session().store_id, other_store])
-    usecase = GetMobileRecentEventsUsecase(repo)
+    usecase = GetRecentEventsUsecase(repo)
 
     result = usecase.execute(current_session(), limit=20, cursor=None)
 
@@ -429,7 +429,7 @@ def test_display_rules_reach_the_query_port():
     거르기가 사라져 페이지가 표시 불가 행으로 채워진다(구 500 캡이 만든 문제와 같은 모양).
     """
     repo = FakeRecentEventsRepository([])
-    GetMobileRecentEventsUsecase(repo).execute(current_session(), limit=7, cursor=None)
+    GetRecentEventsUsecase(repo).execute(current_session(), limit=7, cursor=None)
 
     call = repo.calls[0]
     assert call["command_statuses"] == DISPLAYABLE_COMMAND_STATUSES

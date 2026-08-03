@@ -45,7 +45,7 @@ from app.core.application import (
     GetHubDetailUsecase,
     GetSensorReadingLogsUsecase,
     GetWorkOrderDetailUsecase,
-    GetMobileRecentEventsUsecase,
+    GetRecentEventsUsecase,
     HubStatusUsecase,
     JoinStoreUsecase,
     ListAirconsWithNodesUsecase,
@@ -173,8 +173,8 @@ def get_create_mobile_feedback_usecase(request: Request) -> CreateMobileFeedback
     return get_container(request).create_mobile_feedback_usecase
 
 
-def get_mobile_recent_events_usecase(request: Request) -> GetMobileRecentEventsUsecase:
-    return get_container(request).get_mobile_recent_events_usecase
+def get_recent_events_usecase(request: Request) -> GetRecentEventsUsecase:
+    return get_container(request).get_recent_events_usecase
 
 
 def get_mobile_settings_usecase(request: Request) -> GetStoreSettingsUsecase:

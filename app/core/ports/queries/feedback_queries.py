@@ -7,7 +7,7 @@ UNION으로 합치고 표시용 위치 이름(에어컨/노드의 install_locati
 
 - 구현체는 PostgresFeedbackQueries(outbound 어댑터) — 정본 구현(PostgresFeedbackRepository)과
   파일이 갈려 있다(import-linter 독립성 계약이 파일 단위라 서로 import 하지 않는다).
-- 소비자는 GetMobileRecentEventsUsecase(모바일 '최근 이벤트' 피드).
+- 소비자는 GetRecentEventsUsecase(모바일 '최근 이벤트' 피드).
 - 반환 read model은 app.core.ports.contracts.store에 있다.
 """
 

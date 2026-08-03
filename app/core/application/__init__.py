@@ -45,7 +45,7 @@ from app.core.application.feedback import (
     CreateMobileFeedbackUsecase,
 )
 from app.core.application.insights import (
-    GetMobileRecentEventsUsecase,
+    GetRecentEventsUsecase,
 )
 from app.core.application.member import (
     GetMemberUsecase,
@@ -115,7 +115,7 @@ __all__ = [
     "ListUnregisteredHubsUsecase",
     "ListWorkOrdersUsecase",
     "GetStoreStatusSnapshotUsecase",
-    "GetMobileRecentEventsUsecase",
+    "GetRecentEventsUsecase",
     "GetStoreSettingsUsecase",
     "HubStatusUsecase",
     "JoinStoreUsecase",

@@ -98,7 +98,7 @@ def test_build_app_container_shares_single_engine_across_repositories(monkeypatc
         # PostgresDeviceCommandQueries
         "device_command_queries": container.dashboard_manual_control_usecase.queries,
         # PostgresFeedbackQueries
-        "feedback_queries": container.get_mobile_recent_events_usecase.feedback_repository,
+        "feedback_queries": container.get_recent_events_usecase.feedback_repository,
         # PostgresInsightsQueries
         "insights_queries": container.get_mobile_home_usecase.insights_queries,
         # PostgresControlZoneQueries
