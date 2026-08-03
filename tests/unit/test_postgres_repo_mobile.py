@@ -128,14 +128,25 @@ def build_feedback_queries():
 def test_recent_event_sources_query_uses_feedback_and_device_commands_only():
     queries, db = build_feedback_queries()
 
-    queries.list_mobile_recent_event_sources("store-1")
+    queries.list_recent_event_sources(
+        store_id="store-1",
+        command_statuses=("ACKED",),
+        command_types=("IR_SEND",),
+        feedback_types=("TOO_HOT",),
+        limit=20,
+        after=None,
+    )
 
     joined_sql = "\n".join(sql.lower() for sql, _ in db.calls)
     assert "from comfort_feedback" in joined_sql
     assert "from device_commands" in joined_sql
     assert "settings_update" not in joined_sql
-    assert "order by created_at desc" in joined_sql
-    assert "limit :limit" in joined_sql
+    # 동점 처리까지 붙은 정렬이어야 커서 페이지가 성립한다 — `created_at` 만으로 자르면
+    # 같은 시각 행의 순서가 질의마다 달라져 페이지 경계에서 겹치거나 빠진다.
+    assert "order by anon_1.created_at desc, anon_1.source_type, anon_1.source_id" in joined_sql
+    # 자르기가 SQL 안에 있다(호출자가 준 limit 이 바인드로 나간다). 이름 있는
+    # `:limit` 하드코딩이었던 자리다 — 지금은 익명 바인드라 이름을 못박지 않는다.
+    assert "limit :" in joined_sql
 
 
 def test_mobile_home_snapshot_queries_recent_pause_without_decisions():

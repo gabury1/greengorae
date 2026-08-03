@@ -386,6 +386,11 @@ _COMMAND_CENSUS: dict[str, int] = {
     # 근거를 다시 재는 명령이 들어왔다 — 전 판본은 "호출자가 하나뿐" 이라고 적었는데 해제
     # 경로가 두 번째 호출자로 들어오면서 그 근거가 거짓이 됐다.
     "app/core/adapters/outbound/persistence/postgres_hub_repository.py": 1,
+    # 2026-08-03 죽은 파일:줄 인용(`postgres_store_repository.py:729`)을 심볼명으로 바꾸며
+    # 둘이 들어왔다. 하나는 그 심볼(`last_applied_at_expr`)이 지금 어디 사는지, 다른 하나는
+    # "도메인이 이 규칙을 쥐고 있나" 를 각각 다시 재게 한다 — 옛 인용은 심볼이 옮겨 간 뒤
+    # 아무것도 안 가리켰고, 그 사실을 아무도 못 봤다.
+    "app/core/adapters/outbound/persistence/postgres_feedback_queries.py": 2,
     "app/core/adapters/outbound/persistence/postgres_member_repository.py": 3,
     # 2026-08-02 걷힌 `membership_helpers.insert_membership` 이 들고 있던 "`memberships` 에
     # INSERT 하는 자리" 명령이 정본 C(`create`) 로 옮겨왔다(2 → 3).
@@ -402,6 +407,9 @@ _COMMAND_CENSUS: dict[str, int] = {
     "app/core/adapters/outbound/persistence/sqlalchemy_unit_of_work.py": 1,
     "app/core/adapters/outbound/persistence/write_tx.py": 1,
     "app/core/domain/models/auth/read_models.py": 1,
+    # 2026-08-03 IR 모드 라벨을 계약 역맵으로 바꾸며 들여왔다. 화면 라벨표가 계약에서
+    # 파생되는지(손으로 적은 두 벌이 아닌지)를 다시 잴 수 있어야 한다.
+    "app/core/application/insights/get_mobile_recent_events_usecase.py": 1,
     "app/core/domain/services/auth_service.py": 1,
     # 2026-08-03 `runtime.sensor_reports` 를 걷으면서 들여왔다. 로키 페이로드가 수신 원본의
     # 유일한 사본이 되어, "계약의 계측 필드를 다 싣고 있나" 를 다시 잴 수 있어야 한다.

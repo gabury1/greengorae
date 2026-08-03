@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from sqlalchemy import Text, bindparam, cast, func, literal, or_, select, union_all
+from datetime import datetime
+from typing import Sequence
+
+from sqlalchemy import Text, and_, cast, func, literal, or_, select, tuple_, union_all
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -33,7 +36,16 @@ class PostgresFeedbackQueries(FeedbackQueries):
     def __init__(self, session_factory: sessionmaker[Session]):
         self.session_factory = session_factory
 
-    def list_mobile_recent_event_sources(self, store_id: str) -> list[RecentEventSourceView]:
+    def list_recent_event_sources(
+        self,
+        *,
+        store_id: str,
+        command_statuses: Sequence[str],
+        command_types: Sequence[str],
+        feedback_types: Sequence[str],
+        limit: int,
+        after: tuple[datetime, str, str] | None,
+    ) -> list[RecentEventSourceView]:
         feedback = ComfortFeedbackRow.__table__
         commands = DeviceCommandRow.__table__
         aircons = AirconRow.__table__
@@ -57,20 +69,33 @@ class PostgresFeedbackQueries(FeedbackQueries):
             cast(literal(None), Text).label("command_source"),
             cast(literal("{}"), JSONB).label("payload"),
             cast(literal(None), Text).label("location"),
-        ).where(feedback.c.store_id == store_id)
+        ).where(
+            feedback.c.store_id == store_id,
+            # 표시 대상 판정은 호출측 것이다 — 여기서는 받은 목록을 술어로 옮기기만 한다.
+            # 빈 목록이면 `IN ()` 이 아니라 `false` 로 접혀 이 원천이 통째로 빠진다(포트 계약).
+            feedback.c.feedback_type.in_(list(feedback_types)),
+        )
 
         command_select = (
             select(
                 literal("device_commands").label("source_type"),
                 cast(commands.c.id, Text).label("source_id"),
-                # D-feedback 판정(잔류·질의조건, store_repository.py:729와 중복 — 통합
-                # 보류): "이 명령의 대표 시각 = ACK 시각이 있으면 그것, 없으면 생성
-                # 시각"이라는 같은 coalesce 표현이 `postgres_store_repository.py:729`
-                # (`last_applied_at_expr`)에도 그대로 존재한다 — 도메인에 이 규칙을 쥔
-                # 공용 함수가 없어(grep 확인: app/core/domain/services/ 어디에도 없음)
-                # 두 파일에 복제돼 있다. 여기서는 뒤의 order_by+limit이 이 값을 SQL
-                # 안에서 정렬 기준으로 써야 하므로(빼면 두 원천 전체를 끌어와 Python에서
-                # 정렬해야 함 — 행 폭증) 잔류가 맞지만, 중복 자체는 정리 대상으로 남긴다.
+                # D-feedback 판정(잔류·질의조건 — 중복 통합 보류): "이 명령의 대표 시각 =
+                # ACK 시각이 있으면 그것, 없으면 생성 시각" 이라는 같은 coalesce 표현이
+                # `last_applied_at_expr` 라는 이름으로 한 벌 더 있다. 그 자리를 뽑는 명령:
+                #     grep -rHn "last_applied_at_expr" app/ --include=*.py
+                #
+                # ⚠️ **파일:줄로 인용하지 마라 — 심볼명으로 적어라.** 전 판본이 가리킨
+                # `postgres_store_repository.py:729` 는 정본 포트 전환 때 심볼이 옮겨 가면서
+                # 죽었다(2026-08-03 재측정: 그 파일의 `acked_at` 히트가 0). 죽은 포인터는
+                # "중복이 있다" 는 살아 있는 주장을 확인 불가로 만든다.
+                #
+                # 도메인에 이 규칙을 쥔 공용 함수가 있는지는 이 명령으로 봐라:
+                #     grep -rHn "acked_at" app/core/domain/
+                #
+                # 여기 잔류가 맞는 이유: 뒤의 order_by+limit 이 이 값을 SQL 안에서 정렬
+                # 기준으로 써야 한다(빼면 두 원천을 통째로 끌어와 Python 에서 정렬 — 행 폭증).
+                # 중복 자체는 정리 대상으로 남긴다.
                 func.coalesce(commands.c.acked_at, commands.c.created_at).label("created_at"),
                 cast(literal(None), Text).label("feedback_type"),
                 commands.c.command_type.label("command_type"),
@@ -105,26 +130,42 @@ class PostgresFeedbackQueries(FeedbackQueries):
                 or_(
                     direct_aircon.c.store_id == store_id,
                     node_aircon.c.store_id == store_id,
-                )
+                ),
+                # 위 feedback 쪽과 같은 이유 — 판정은 호출측, 여기는 술어 이전만.
+                commands.c.status.in_(list(command_statuses)),
+                commands.c.command_type.in_(list(command_types)),
             )
         )
 
-        union_stmt = union_all(feedback_select, command_select)
-        # 이름 있는 bindparam("limit", 500) — 익명 파라미터(:param_N)보다 로그·EXPLAIN에서
-        # 바로 읽히도록 이름을 붙였을 뿐, 500이라는 값 자체는 호출자가 조정할 수 없게
-        # 여기 하드코딩돼 있다.
-        #
-        # D-feedback 발견(버그, 은수 판단 대기 — 판정 아님): 이 500을 호출자가 조정할 수
-        # 없다는 점이 포트 계약(`FeedbackQueries.list_mobile_recent_event_sources`
-        # docstring 의 "표시 대상 선별·페이지네이션은 호출측이 한다")과
-        # 어긋난다. 유일한 호출자 `get_mobile_recent_events_usecase.py`는 커서 기반으로
-        # 이 500개보다 더 과거 이벤트를 계속 요청할 수 있는 구조(`_sort_key`/`_decode_cursor`)
-        # 인데, 이 SQL이 이미 최신 500개로 잘라 넘기므로 500개를 넘는 이력은 usecase
-        # 쪽에서 영원히 볼 수 없다(조용한 페이지네이션 유실). 동작을 바꾸면 응답이
-        # 달라질 수 있어 이번 작업 범위에서 고치지 않고 사실만 남긴다.
-        stmt = union_stmt.order_by(union_stmt.selected_columns.created_at.desc()).limit(
-            bindparam("limit", 500)
-        )
+        # UNION 을 서브쿼리로 한 번만 세우고 그 위에서 거른다 — 정렬·keyset 술어가 같은
+        # 컬럼 객체를 가리켜야 둘이 갈리지 않는다.
+        page = union_all(feedback_select, command_select).subquery()
+        # ⚠️ **정렬 튜플과 keyset 튜플은 같아야 한다.** `created_at` 만으로 정렬하면 같은 시각
+        # 행들의 순서를 Postgres 가 약속하지 않아 페이지 경계에서 행이 겹치거나 빠진다.
+        # 구 판본은 파이썬에서 `(-timestamp, source_type, source_id)` 로 못박고 있었고 그
+        # 성질을 여기로 옮긴다. 둘 중 하나만 바꾸면 조용히 어긋난다.
+        sort_key = (page.c.created_at, page.c.source_type, page.c.source_id)
+
+        stmt = select(page)
+        if after is not None:
+            after_created_at, after_source_type, after_source_id = after
+            # ⚠️ **단일 튜플 비교로는 안 된다.** 정렬이 혼합 방향이라
+            # (`created_at` 은 DESC, 동점 처리 두 칸은 ASC) `(a, b, c) < (:a, :b, :c)` 가
+            # 동점 구간에서 반대로 판정한다 — 같은 시각에서는 `source_id` 가 **더 큰** 것이
+            # 뒤에 오는데 튜플 비교는 더 작은 것을 요구한다.
+            # 그래서 "시각이 더 과거" 이거나 "시각이 같고 동점 키가 뒤" 로 푼다. 구 파이썬이
+            # `-timestamp` 로 부호를 뒤집어 한 방향으로 만들었던 것을 SQL 에서는 이렇게 쓴다.
+            stmt = stmt.where(
+                or_(
+                    page.c.created_at < after_created_at,
+                    and_(
+                        page.c.created_at == after_created_at,
+                        tuple_(page.c.source_type, page.c.source_id)
+                        > tuple_(literal(after_source_type), literal(after_source_id)),
+                    ),
+                )
+            )
+        stmt = stmt.order_by(sort_key[0].desc(), sort_key[1], sort_key[2]).limit(limit)
 
         with self.session_factory() as session:
             rows = session.execute(stmt).mappings().all()

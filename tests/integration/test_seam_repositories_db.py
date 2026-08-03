@@ -241,44 +241,86 @@ def _insert_reading(engine, node_id: UUID, temperature: float, minutes_ago: int)
         )
 
 
-def _insert_acked_command(
+_INSERT_COMMAND_SQL = text(
+    """
+    insert into device_commands (
+        id, aircon_id, command_type, payload, source, status,
+        sent_at, acked_at, created_at
+    )
+    values (
+        :id, :aircon_id, :command_type, '{"power": "OFF"}'::jsonb,
+        'SYSTEM', :status,
+        now() - make_interval(mins => :created_min_ago),
+        case when :status = 'ACKED'
+             then now() - make_interval(mins => :acked_min_ago)
+        end,
+        now() - make_interval(mins => :created_min_ago)
+    )
+    """
+)
+
+
+def _insert_command(
     engine,
     *,
     aircon_id: UUID,
     acked_min_ago: int,
     created_min_ago: int | None = None,
+    command_type: str = "IR_SEND",
+    status: str = "ACKED",
 ) -> UUID:
-    """ACKED 기기 명령 1건. ck_device_commands_acked_at/sent_at 때문에 두 시각 모두 채운다.
+    """기기 명령 1건. ck_device_commands_acked_at/sent_at 때문에 시각을 상태에 맞춰 채운다.
 
     `created_min_ago`를 따로 주면 발행 시각과 ACK 시각을 어긋나게 둘 수 있다 —
     최근 이벤트 목록이 둘 중 어느 쪽으로 정렬되는지 가르는 데 쓴다.
+
+    `status`/`command_type` 을 열어 둔 이유는 **표시 대상이 아닌 행**을 심기 위해서다.
+    ACK 안 된 명령(`SENT`)과 IR 발사가 아닌 명령(`IR_TIMING`)이 그 둘이고, 그것들이
+    결과에서 빠지는 것 **그리고 페이지 칸을 안 먹는 것**을 아래에서 실 DB 로 잰다.
+    ACKED 가 아니면 `acked_at` 은 NULL 이라 정렬 시각이 `created_at` 으로 접힌다.
     """
     command_id = uuid4()
     with engine.begin() as conn:
         conn.execute(
-            text(
-                """
-                insert into device_commands (
-                    id, aircon_id, command_type, payload, source, status,
-                    sent_at, acked_at, created_at
-                )
-                values (
-                    :id, :aircon_id, 'IR_SEND', '{"power": "OFF"}'::jsonb,
-                    'SYSTEM', 'ACKED',
-                    now() - make_interval(mins => :created_min_ago),
-                    now() - make_interval(mins => :acked_min_ago),
-                    now() - make_interval(mins => :created_min_ago)
-                )
-                """
-            ),
+            _INSERT_COMMAND_SQL,
             {
                 "id": str(command_id),
                 "aircon_id": str(aircon_id),
+                "command_type": command_type,
+                "status": status,
                 "acked_min_ago": acked_min_ago,
                 "created_min_ago": acked_min_ago if created_min_ago is None else created_min_ago,
             },
         )
     return command_id
+
+
+def _insert_acked_command(engine, **kwargs) -> UUID:
+    return _insert_command(engine, status="ACKED", **kwargs)
+
+
+def _insert_acked_commands_at_one_instant(engine, *, aircon_id: UUID, count: int) -> set[str]:
+    """같은 트랜잭션에서 여러 건 — `now()` 가 트랜잭션 시작 시각이라 `acked_at` 이 **정확히 같다**.
+
+    동점을 일부러 만든다. 정렬이 `created_at` 하나뿐이면 이 행들의 앞뒤가 질의마다 달라질 수
+    있고(Postgres 는 안정 정렬을 약속하지 않는다), 그러면 offset 페이지 경계에서 행이
+    겹치거나 빠진다. 어댑터가 `source_type, source_id` 로 동점을 깨는 이유가 그것이다.
+    """
+    ids = [uuid4() for _ in range(count)]
+    with engine.begin() as conn:
+        for command_id in ids:
+            conn.execute(
+                _INSERT_COMMAND_SQL,
+                {
+                    "id": str(command_id),
+                    "aircon_id": str(aircon_id),
+                    "command_type": "IR_SEND",
+                    "status": "ACKED",
+                    "acked_min_ago": 10,
+                    "created_min_ago": 10,
+                },
+            )
+    return {str(command_id) for command_id in ids}
 
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -411,11 +453,43 @@ def test_create_feedback_stamps_created_at_with_the_db_clock(engine):
 
 
 # ────────────────────────────────────────────────────────────────────────────
-# PostgresFeedbackQueries.list_mobile_recent_event_sources
+# PostgresFeedbackQueries.list_recent_event_sources
 # ────────────────────────────────────────────────────────────────────────────
+#
+# **표시 대상 판정은 이 어댑터의 것이 아니다** — 호출측(`GetMobileRecentEventsUsecase`)이
+# 정하고, 어댑터는 받은 목록을 술어로 옮기기만 한다. 그래서 여기서 잴 것은 "무엇이 표시
+# 대상인가" 가 아니라 **받은 값이 정말 SQL 술어가 되는가** 다. 파이썬에서 걸러도 같은
+# *목록*이 나오지만 **페이지가 깨진다** — 그 차이는 실 DB 로만 보인다(2026-08-03: 걸러지지
+# 않은 500칸을 비표시 행이 먹어 한 매장에서 표시 가능한 549건 중 481건이 어떤 페이지로도
+# 안 보였다). 아래 `..._do_not_consume_page_slots` 가 그 자리다.
+#
+# ⚠️ 아래 값은 **이 파일 것**이다 — 유즈케이스 상수를 import 하지 않는다. 그러면 판정이
+#    바뀔 때 이 테스트가 조용히 따라가서, 어댑터가 *무엇을 받든* 초록이 된다.
+_DISPLAYABLE_STATUSES = ("ACKED",)
+_DISPLAYABLE_TYPES = ("IR_SEND",)
+_ALL_FEEDBACK_TYPES = ("TOO_HOT", "TOO_COLD", "PAUSE_AUTOMATION")
 
 
-def test_list_mobile_recent_event_sources_merges_both_origins_newest_first(engine):
+def _key(event) -> tuple:
+    """그 행의 정렬 키 — 어댑터의 `order_by`·keyset 튜플과 같은 순서여야 한다."""
+    return (event.created_at, event.source_type, event.source_id)
+
+
+def _list_events(queries, store_id: UUID, **overrides):
+    """표시 대상 한 페이지. 인자를 안 주면 '전부 보이는' 넉넉한 페이지다."""
+    kwargs = {
+        "store_id": str(store_id),
+        "command_statuses": _DISPLAYABLE_STATUSES,
+        "command_types": _DISPLAYABLE_TYPES,
+        "feedback_types": _ALL_FEEDBACK_TYPES,
+        "limit": 50,
+        "after": None,
+    }
+    kwargs.update(overrides)
+    return queries.list_recent_event_sources(**kwargs)
+
+
+def test_list_recent_event_sources_merges_both_origins_newest_first(engine):
     """피드백 + 기기 명령이 한 목록으로 합쳐지고, 명령의 정렬 시각은 acked_at이다.
 
     두 명령의 발행 순서(60분 전 → 30분 전)와 ACK 순서(20분 전 → 5분 전)를 서로
@@ -438,7 +512,7 @@ def test_list_mobile_recent_event_sources_merges_both_origins_newest_first(engin
     )
     feedback = repo.create(_record_feedback(FeedbackType.TOO_COLD))
 
-    events = queries.list_mobile_recent_event_sources(str(STORE_ID))
+    events = _list_events(queries, STORE_ID)
 
     assert [e.source_type for e in events] == [
         "comfort_feedback",
@@ -456,7 +530,7 @@ def test_list_mobile_recent_event_sources_merges_both_origins_newest_first(engin
     assert events[1].feedback_type is None
 
 
-def test_list_mobile_recent_event_sources_excludes_other_store(engine):
+def test_list_recent_event_sources_excludes_other_store(engine):
     """타 매장의 피드백·명령은 섞이지 않는다."""
     queries = PostgresFeedbackQueries(sessionmaker(engine))
     _insert_acked_command(engine, aircon_id=OTHER_AIRCON_ID, acked_min_ago=1)
@@ -471,8 +545,113 @@ def test_list_mobile_recent_event_sources_excludes_other_store(engine):
             {"id": str(uuid4()), "store_id": str(OTHER_STORE_ID), "member_id": str(MEMBER_ID)},
         )
 
-    assert queries.list_mobile_recent_event_sources(str(STORE_ID)) == []
-    assert len(queries.list_mobile_recent_event_sources(str(OTHER_STORE_ID))) == 2
+    assert _list_events(queries, STORE_ID) == []
+    assert len(_list_events(queries, OTHER_STORE_ID)) == 2
+
+
+def test_list_recent_event_sources_filters_commands_in_sql(engine):
+    """표시 대상 아닌 명령은 결과에 안 나온다 — **그리고 그 행들은 실제로 거기 있다.**
+
+    대조군이 이 테스트의 절반이다. 안 나오는 것만 보면 "필터가 산다" 와 "INSERT 가 애초에
+    안 됐다" 를 구별하지 못한다. 그래서 같은 행을 **넓힌 필터**로 다시 불러 나오는 것까지 잰다.
+    """
+    queries = PostgresFeedbackQueries(sessionmaker(engine))
+    displayable = _insert_acked_command(engine, aircon_id=AIRCON_SENSED_ID, acked_min_ago=30)
+    not_acked = _insert_command(engine, aircon_id=AIRCON_SENSED_ID, acked_min_ago=20, status="SENT")
+    not_ir_send = _insert_command(
+        engine, aircon_id=AIRCON_SENSED_ID, acked_min_ago=10, command_type="IR_TIMING"
+    )
+
+    shown = _list_events(queries, STORE_ID)
+    assert [e.source_id for e in shown] == [str(displayable)]
+
+    # 대조군 — 술어를 넓히면 같은 세 행이 전부 나온다(즉 위의 부재는 필터 때문이다).
+    widened = _list_events(
+        queries,
+        STORE_ID,
+        command_statuses=("ACKED", "SENT"),
+        command_types=("IR_SEND", "IR_TIMING"),
+    )
+    assert {e.source_id for e in widened} == {
+        str(displayable),
+        str(not_acked),
+        str(not_ir_send),
+    }
+
+
+def test_list_recent_event_sources_narrows_feedback_by_the_given_types(engine):
+    """피드백 원천도 같다 — 준 목록만 나오고, **빈 목록이면 그 원천이 통째로 빠진다**.
+
+    빈 시퀀스가 "전부 통과" 가 아니라 "이 원천 없음" 이라는 것은 포트 docstring 의 명시
+    계약이다. `IN ()` 은 SQL 문법 오류라 SQLAlchemy 가 `false` 로 접는데, 그 접힘이 계약과
+    같은 방향인지는 실 DB 로만 확인된다.
+    """
+    session_factory = sessionmaker(engine)
+    repo = PostgresFeedbackRepository(session_factory)
+    queries = PostgresFeedbackQueries(session_factory)
+    hot = repo.create(_record_feedback(FeedbackType.TOO_HOT))
+    cold = repo.create(_record_feedback(FeedbackType.TOO_COLD))
+
+    both = _list_events(queries, STORE_ID)
+    assert {e.source_id for e in both} == {str(hot.id), str(cold.id)}
+
+    only_cold = _list_events(queries, STORE_ID, feedback_types=("TOO_COLD",))
+    assert [e.source_id for e in only_cold] == [str(cold.id)]
+
+    assert _list_events(queries, STORE_ID, feedback_types=()) == []
+
+
+def test_non_displayable_rows_do_not_consume_page_slots(engine):
+    """**이 판의 핵심**: 비표시 행이 페이지 칸을 안 먹는다.
+
+    비표시 행 셋을 표시 대상보다 **더 최신으로** 심어 뒀다. 거르기가 자르기 뒤에 있으면
+    (= 파이썬에서 거르면) `limit=1` 은 그 비표시 행 하나만 떠 와 **빈 페이지**를 낸다 —
+    프로덕션에서 표시 가능한 481건이 사라진 모양이 정확히 이것이다. 거르기가 SQL 안에
+    있으면 `limit` 이 표시 가능한 집합 위에서 세므로 첫 페이지에 표시 대상이 나온다.
+    """
+    queries = PostgresFeedbackQueries(sessionmaker(engine))
+    older_displayable = _insert_acked_command(engine, aircon_id=AIRCON_SENSED_ID, acked_min_ago=60)
+    for minutes, kwargs in (
+        (30, {"status": "SENT"}),
+        (20, {"command_type": "IR_TIMING"}),
+        (10, {"status": "PENDING"}),
+    ):
+        _insert_command(engine, aircon_id=AIRCON_SENSED_ID, acked_min_ago=minutes, **kwargs)
+
+    first_page = _list_events(queries, STORE_ID, limit=1)
+
+    assert [e.source_id for e in first_page] == [str(older_displayable)]
+    # 그 하나 다음부터는 비어 있다 — 비표시 행 셋이 페이지 칸을 안 먹었다는 뜻이다.
+    assert _list_events(queries, STORE_ID, limit=1, after=_key(first_page[0])) == []
+
+
+def test_recent_event_pages_do_not_overlap_when_timestamps_tie(engine):
+    """정렬 시각이 **정확히 같은** 행들을 커서로 넘겨도 겹치거나 빠지지 않는다.
+
+    어댑터의 `order_by(created_at desc, source_type, source_id)` 중 뒤 두 칸을 재는 자리다.
+    그 둘을 빼면 동점 행의 앞뒤가 질의마다 달라질 수 있어 페이지 경계에서 행이 중복되거나
+    사라진다 — 목록 하나만 보는 테스트로는 안 드러난다(정렬이 안정적일 때도 통과한다).
+    """
+    queries = PostgresFeedbackQueries(sessionmaker(engine))
+    tied = _insert_acked_commands_at_one_instant(engine, aircon_id=AIRCON_SENSED_ID, count=5)
+
+    paged = []
+    after = None
+    # ⚠️ 상한이 있어야 한다. 커서 술어가 죽으면 같은 페이지가 영원히 오고, 그러면 이 그물이
+    # **실패가 아니라 멈춤**으로 잡힌다(CI 가 타임아웃까지 간다). 실측: keyset 술어를
+    # 걷어내는 뮤테이션이 이 루프를 무한히 돌렸다(2026-08-03).
+    for _ in range(len(tied) + 2):
+        page = _list_events(queries, STORE_ID, limit=1, after=after)
+        if not page:
+            break
+        paged.append(page[0].source_id)
+        after = _key(page[0])
+    else:
+        raise AssertionError("커서가 안 나아간다 — 같은 페이지가 반복된다(keyset 술어 확인)")
+
+    assert len(paged) == len(tied)  # 빠진 칸 없음
+    assert set(paged) == tied  # 중복 없음 = 전수 일치
+    assert paged == [e.source_id for e in _list_events(queries, STORE_ID)]  # 한 번에 읽은 순서와 같다
 
 
 # ────────────────────────────────────────────────────────────────────────────

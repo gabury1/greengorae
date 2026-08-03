@@ -1557,10 +1557,18 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # 오늘 경계를 받는 슬롯 수. 이 수를 고치는 행위가 "새 경계 슬롯을 보고 순서를 확인했다"는
 # 서명이다. 어디인지는 이 주석이 아니라 위 스캐너가 안다 — 이름을 여기 나열하면 낡는다.
 #
-# 포트와 어댑터가 짝이라 이 수는 **짝수**여야 한다(2026-08-02 실측: 16 + 16). 홀수가 되면
-# 한쪽에만 경계가 있다는 뜻이고, 그것은 순서 문제가 아니라 **포트↔구현 어긋남**이다 —
-# 이 판에서 실제로 났던 사고(`HubRepository.release` 가 포트에서만 걷힌 자리)와 같은 모양이다.
-_EXPECTED_BOUNDARY_SLOTS = 32
+# ⚠️ **"포트와 어댑터가 짝이라 짝수여야 한다" 는 옛 주장이고, 틀렸다 — 2026-08-03 에 걷었다.**
+# 그 근거가 이 스캐너에서 성립하지 않는다: 뿌리 둘이 비대칭이다(위 `_BOUNDARY_SCAN_ROOTS`).
+# 포트 쪽은 `ports/repositories/` 만 보는데 어댑터 쪽은 `persistence/postgres_*.py` 를 전부
+# 본다. 그래서 **조회 포트(`ports/queries/`)를 구현한 어댑터 슬롯은 짝 없이 혼자 잡힌다** —
+# 포트 선언이 스캔 밖이라 짝이 안 들어온다. 오늘 그 자리가
+# `PostgresFeedbackQueries.list_recent_event_sources` 이고, 그래서 이 수가 홀수다.
+#
+# 즉 홀짝은 더 이상 아무것도 안 말해 준다. 홀짝으로 포트↔구현 어긋남(이 판에서 실제로 났던
+# `HubRepository.release` 가 포트에서만 걷힌 사고)을 잡고 싶으면, 조회 포트를 스캔 뿌리에
+# 넣어 **양쪽을 대칭으로** 만들어야 한다. 그때는 `ports/queries/` 의 경계도 키워드 전용이라야
+# 하므로(위 ⚠️) 이 수만 고치는 일이 아니고, 별건이다.
+_EXPECTED_BOUNDARY_SLOTS = 33
 
 
 def test_the_boundary_argument_comes_first() -> None:

@@ -81,7 +81,7 @@ def create_mobile_feedback(
 
 @mobile_router.get("/recent-events", response_model=SuccessResponse[RecentEventsResponse])
 def get_mobile_recent_events(
-    # 페이지 크기 방어: 1~50으로 제한해 과도한 조회를 입구에서 차단(커서 기반 페이징).
+    # 페이지 크기 방어: 1~50으로 제한해 과도한 조회를 입구에서 차단.
     limit: int = Query(default=20, ge=1, le=50),
     cursor: Optional[str] = None,
     session: MobileSession = Depends(get_current_session),

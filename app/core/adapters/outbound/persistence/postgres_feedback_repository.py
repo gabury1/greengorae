@@ -1,6 +1,6 @@
 """FeedbackRepository 포트의 Postgres 구현 어댑터.
 
-최근 이벤트 원천 조회 투영(`list_mobile_recent_event_sources`)은 여기 없다 —
+최근 이벤트 원천 조회 투영(`list_recent_event_sources`)은 여기 없다 —
 postgres_feedback_queries.py 소관이며 그쪽과는 파일 단위로 남남이다(import-linter
 독립성 계약).
 """

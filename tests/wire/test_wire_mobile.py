@@ -17,18 +17,22 @@ from app.common.dependencies import (
     get_update_mobile_temperature_range_usecase,
 )
 from app.common.error import AppException, MobileErrorCode
+from app.core.application.insights import GetMobileRecentEventsUsecase
 from app.core.domain.models.control.values.temperature_range import TemperatureRange
 from app.core.domain.models.feedback.comfort_feedback import ComfortFeedback
-from app.core.ports.contracts.store import StoreSettingsView
+from app.core.ports.contracts.command import Command
+from app.core.ports.contracts.store import RecentEventSourceView, StoreSettingsView
 
 from tests.wire.conftest import (
     AIRCON_UUID,
     DT,
+    DT2,
     DT_ISO,
     MEMBER_UUID,
     STORE_ID,
     STORE_UUID,
     assert_wire,
+    bind,
     stub,
 )
 
@@ -116,34 +120,77 @@ def test_wire_mobile_feedback(wire_app, client):
     assert_wire("mobile_feedback", response)
 
 
+class _FakeRecentEventSources:
+    """조회 포트 대역 — **행만 준다.** 표시 대상 판정·스코프는 여기서 안 흉내 낸다.
+
+    그 충실도는 `tests/unit/test_mobile_recent_events.py` 의 대역이 잰다. 여기서 재는 것은
+    투영 이후 **바이트**라, 대역이 필터를 흉내 내면 스냅샷이 대역 로직에 매달릴 뿐이다.
+    대신 받은 인자는 기록해 둔다 — 라우터가 기본 `limit`/`cursor` 를 넘기는지가 이 경로에서
+    실제로 도는지 함께 보기 위해서다.
+    """
+
+    def __init__(self, sources):
+        self.sources = sources
+        self.calls: list[dict] = []
+
+    def list_recent_event_sources(self, **kwargs):
+        self.calls.append(kwargs)
+        # keyset 은 흉내 안 낸다 — 그 충실도는 유닛·통합 대역이 잰다. 여기서 재는 것은
+        # 라우터→유즈케이스→포트로 인자가 건너가고 응답 바이트가 계약대로 나오는지다.
+        return self.sources[: kwargs["limit"]]
+
+
 def test_wire_mobile_recent_events(wire_app, client):
-    stub(
+    """**실제 유즈케이스**를 태운 wire 스냅샷.
+
+    ⚠️ 2026-08-03 까지 이 자리는 유즈케이스를 통째로 stub 하고 손으로 만든 dict 를
+    스냅샷했다. 그 dict 는 실제 출력과 네 군데가 달랐다(`24℃` vs `24도` · `자동제어 적용` vs
+    `자동제어 설정이 적용됐습니다` · `reflected` vs `applied` · `detail_rows` 첫 칸의
+    `발생 시각` 누락). 즉 이 엔드포인트의 wire 계약을 재는 유일한 테스트가 투영 로직을 한 줄도
+    안 태웠고, 스냅샷 자체가 **틀린 계약을 자신 있게 문서화**하고 있었다.
+
+    IR payload 를 손으로 안 적고 실 생산자(`Command.build_ir_command`)에서 받는 것도 같은
+    이유다 — 저장되는 `mode` 는 펌웨어 uint 라, 손으로 적으면 그 순간 계약과 갈린다.
+
+    ⚠️ **`mode` 는 `COOL` 이면 안 된다.** 구 버그의 기본값이 '냉방' 이라, 냉방으로 스냅샷을
+    뜨면 라벨표를 통째로 무력화해도 바이트가 그대로다(2026-08-03 뮤테이션으로 실증 —
+    `COOL` 로 잡았더니 wire 78건이 전부 초록이었다). 기본값과 안 겹치는 모드를 골라야 이
+    스냅샷이 모드 매핑을 실제로 잰다.
+    """
+    ir_payload = Command.build_ir_command("AA:BB:CC:DD:EE:FF", power=True, mode="HEAT", temp=26).payload
+    sources = _FakeRecentEventSources(
+        [
+            RecentEventSourceView(
+                source_type="comfort_feedback",
+                source_id="019700aa-0000-7000-8000-0000000000e2",
+                created_at=DT2,
+                feedback_type="TOO_HOT",
+            ),
+            RecentEventSourceView(
+                source_type="device_commands",
+                source_id="019700aa-0000-7000-8000-0000000000e1",
+                created_at=DT,
+                command_type="IR_SEND",
+                command_status="ACKED",
+                command_source="MANUAL",
+                payload=ir_payload,
+                location="1층 홀",
+            ),
+        ]
+    )
+    bind(
         wire_app,
         get_mobile_recent_events_usecase,
-        {
-            "items": [
-                {
-                    "id": "019700aa-0000-7000-8000-0000000000e1",
-                    "event_type": "automation_applied",
-                    "created_at": DT_ISO,
-                    "location": None,
-                    "action": "자동제어가 냉방 24℃로 설정",
-                    "status": "reflected",
-                    "title": "자동제어 적용",
-                    "body": "자동제어가 냉방 온도를 24℃로 설정했습니다.",
-                    "detail_rows": [
-                        {"label": "동작", "value": "자동제어가 냉방 24℃로 설정"},
-                        {"label": "상태", "value": "반영됨"},
-                    ],
-                }
-            ],
-            "next_cursor": None,
-        },
+        GetMobileRecentEventsUsecase(sources),
     )
 
     response = client.get("/api/v1/mobile/recent-events")
 
     assert_wire("mobile_recent_events", response)
+    # 라우터의 기본 페이지가 유즈케이스를 거쳐 포트까지 값으로 닿는다.
+    # limit+1 — "다음 페이지가 있나" 를 여분 한 개로 판정한다.
+    assert (sources.calls[0]["limit"], sources.calls[0]["after"]) == (21, None)
+    assert sources.calls[0]["store_id"] == STORE_ID
 
 
 def test_wire_mobile_settings(wire_app, client):

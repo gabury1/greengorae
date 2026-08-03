@@ -1,40 +1,75 @@
 """모바일 앱 '최근 이벤트' 피드 유스케이스.
 
 핵심 책임:
-- FeedbackQueries 조회 포트에서 매장(store_id)의 원천 이벤트 소스를 조회한다.
-- 최신순 정렬 + 불투명 커서(base64 JSON) 기반 페이지네이션을 수행한다.
+- **표시 대상이 무엇인가**를 정하고(아래 `DISPLAYABLE_*`), 그 판정을 값으로 조회 포트에
+  넘긴다 — 규칙의 정본은 여기 하나이고 SQL 에 사본이 안 생긴다.
 - 원천 소스(comfort_feedback / device_commands)를 사용자 표시용 dict로 투영한다.
 
 주요 협력자:
 - 포트: app.core.ports.queries.feedback_queries.FeedbackQueries (원천 조회 계약)
 - read model: app.core.ports.contracts.store.RecentEventSourceView (투영 대상 값)
+- contract: app.core.ports.contracts.command.Command (IR 모드 계약 — 라벨표의 정본)
 - application: auth.MobileSession (요청자의 store_id 스코프)
-- common: AppException / MobileErrorCode (커서 파싱 실패 표준 에러)
+
+⚠️ **2026-08-03: 거르기와 페이지네이션이 SQL 로 내려갔다.** 전 판본은 조회 포트가 최신 500행을
+하드캡으로 잘라 주고 여기서 파이썬으로 걸렀다 — 그 500칸을 표시 대상 아닌 행이 대부분 먹어
+한 매장에서 표시 가능한 549건 중 481건이 **어떤 커서로도 도달 불가**였다. 거르기와 자르기가
+다른 층에 있으면 자르는 쪽이 무엇을 자르는지 모른다.
+
+⚠️ **커서는 유지한다.** 캡을 걷고 나니 커서가 실제로 값을 하고(깊은 과거로 갈 수 있다),
+모바일 앱이 이미 이 토큰으로 무한 스크롤한다 — 형식을 바꾸면 배포 순간 진행 중인 세션이
+깨진다. 다만 정렬키 재조립·인코딩·위조 방어는 `common/pagination.CursorCodec` 으로 옮겼고
+(다른 목록 엔드포인트도 쓸 자리다), 정렬 자체는 SQL 이 한다.
 """
 
-import base64
-import json
 from datetime import datetime
 from typing import Any
 
 from app.common.error import AppException, MobileErrorCode
+from app.common.pagination import CursorCodec
 from app.core.domain.models.auth.values.session import MobileSession
+from app.core.ports.contracts.command import Command
 from app.core.ports.contracts.store import RecentEventSourceView
 from app.core.ports.queries.feedback_queries import FeedbackQueries
 
+
+# 표시 대상 판정 — **이 셋이 정본이다.** 조회 포트가 이 값을 받아 SQL 술어로 옮긴다(그쪽
+# docstring). 여기 두는 이유는 "무엇을 손님에게 보여주나" 가 저장 계약이 아니라 화면 규칙이라서다.
+# 이 엔드포인트의 커서 규격 — 정렬 키 이름과 실패 코드를 한 자리에 묶는다.
+# `fields` 순서는 어댑터의 `ORDER BY`·keyset 튜플과 **같아야 한다**(그쪽 주석 참조).
+RECENT_EVENTS_CURSOR = CursorCodec(
+    fields=("created_at", "source_type", "source_id"),
+    invalid=MobileErrorCode.INVALID_MOBILE_RECENT_EVENTS_CURSOR,
+)
+
+DISPLAYABLE_COMMAND_STATUSES = ("ACKED",)  # 실제로 기기에 닿아 수신확인된 것만
+DISPLAYABLE_COMMAND_TYPES = ("IR_SEND",)
 
 STATUS_LABELS = {
     "reflected": "요청 반영",
     "applied": "적용 완료",
 }
 
-MODE_LABELS = {
-    "cool": "냉방",
-    "heat": "난방",
-    "dry": "제습",
-    "fan": "송풍",
-    "auto": "자동",
+# 저장된 `payload["mode"]` 는 **펌웨어 계약상 uint** 다(protocol.h:96). 그 매핑의 정본은
+# `Command._IR_MODE_MAP`(문자열→uint) 하나이고, 여기서는 그것을 **뒤집어서** 쓴다 —
+# 표를 손으로 한 벌 더 두면 계약이 바뀔 때 화면만 낡는다.
+#
+# ⚠️ 전 판본은 소문자 문자열 키 표(`{"cool": "냉방", …}`)였고, 그 모양을 만드는 프로덕션
+# 코드가 없었다 — 그 문자열의 생산자는 이 표 자신과 `dev_seed.py` 뿐이었다. 즉 **개발용
+# 시드의 모양을 계약으로 착각한 것**이고, 실 payload(int)가 오면 `isinstance(mode, str)` 이
+# 거짓이라 전부 기본값 '냉방' 으로 떨어졌다(2026-08-03 실측: 프로덕션 ACKED IR_SEND 660건
+# 중 43건이 이미 오표기, 그중 33건은 전원 끄기가 "냉방 적용"으로 나가던 것).
+#
+# 그래서 이 표는 손으로 안 적고 계약에서 파생시킨다. 그 계약을 누가 함께 쓰는지 재는 명령:
+#     grep -rHn "_IR_MODE_MAP" app/ --include=*.py
+_MODE_LABELS_BY_CONTRACT: dict[str, str] = {
+    "AUTO": "자동",
+    "COOL": "냉방",
+    "HEAT": "난방",
+    "DRY": "제습",
+    "FAN": "송풍",
 }
+MODE_LABELS = {Command._IR_MODE_MAP[key]: label for key, label in _MODE_LABELS_BY_CONTRACT.items()}
 
 # 손님 쾌적도 피드백 종류별 고정 문구 테이블. 피드백은 "접수/반영" 사실만 전하므로
 # 온도·모드 같은 동적 값 없이 정적 투영으로 충분하다.
@@ -59,39 +94,57 @@ FEEDBACK_PROJECTIONS = {
     },
 }
 
+# 문구 테이블에 없는 피드백 타입은 어차피 화면에 못 올린다 — 즉 **키 집합이 곧 표시 대상**이다.
+# 목록을 손으로 한 벌 더 적으면 문구를 추가하면서 여기를 빼먹는 날 그 이벤트가 조용히 사라진다.
+DISPLAYABLE_FEEDBACK_TYPES = tuple(FEEDBACK_PROJECTIONS)
+
 
 class GetMobileRecentEventsUsecase:
     def __init__(self, feedback_repository: FeedbackQueries):
         self.feedback_repository = feedback_repository
 
-    def execute(self, session: MobileSession, limit: int, cursor: str | None):
-        cursor_key = self._decode_cursor(cursor) if cursor else None
+    def execute(self, session: MobileSession, limit: int, cursor: str | None) -> dict:
         # 스코프는 세션의 store_id로 한정 — 남의 매장 이벤트가 새지 않도록.
-        sources = self.feedback_repository.list_mobile_recent_event_sources(session.store_id)
-        sorted_sources = sorted(sources, key=self._sort_key)
-        if cursor_key is not None:
-            # 커서 이후분만 남긴다. _sort_key가 최신→과거 순이라 "> cursor_key"가 곧 "더 과거".
-            sorted_sources = [source for source in sorted_sources if self._sort_key(source) > cursor_key]
+        # 표시 대상 판정(아래 세 상수)은 **여기가 정본**이고, 조회 포트는 그 값을 술어로
+        # 옮기기만 한다. 거르기가 SQL 에서 일어나야 페이지가 표시 가능한 집합 위에서 돈다 —
+        # 전 판본은 파이썬에서 걸러서 잘린 창(500 하드캡) 위에 페이지를 얹고 있었다.
+        after = self._decode_cursor(cursor) if cursor else None
+        # `limit + 1` — 한 개가 더 오면 다음 페이지가 있다는 뜻이다. 그 여분은 응답에서 자른다.
+        # 이 판정이 없으면 마지막 페이지에도 `next_cursor` 가 나가 클라이언트가 빈 페이지를
+        # 한 번 더 부른다(무해하지만 거짓 신호다).
+        sources = self.feedback_repository.list_recent_event_sources(
+            store_id=session.store_id,
+            command_statuses=DISPLAYABLE_COMMAND_STATUSES,
+            command_types=DISPLAYABLE_COMMAND_TYPES,
+            feedback_types=DISPLAYABLE_FEEDBACK_TYPES,
+            limit=limit + 1,
+            after=after,
+        )
+        has_more = len(sources) > limit
+        page = sources[:limit]
+        # SQL 이 이미 표시 대상만 줬으므로 `_project` 는 여기서 None 을 낼 수 없다.
+        return {
+            "items": [self._project(source) for source in page],
+            "next_cursor": self._encode_cursor(page[-1]) if has_more and page else None,
+        }
 
-        projected: list[tuple[RecentEventSourceView, dict]] = []
-        for source in sorted_sources:
-            event = self._project(source)
-            # 투영 불가한 소스(대상 아님)는 건너뛴다 — limit은 '표시 가능한' 항목 기준으로 세어야 함.
-            if event is not None:
-                projected.append((source, event))
-            # limit+1개를 모으면 "다음 페이지 있음"을 판정할 수 있으므로 초과 즉시 중단.
-            if len(projected) > limit:
-                break
+    @staticmethod
+    def _decode_cursor(cursor: str) -> tuple[datetime, str, str]:
+        """토큰 → 정렬 키. 시각 파싱은 여기 몫이다(헬퍼는 문자열까지만 본다)."""
+        key = RECENT_EVENTS_CURSOR.decode(cursor)
+        try:
+            created_at = datetime.fromisoformat(key["created_at"])
+        except ValueError:
+            raise AppException(MobileErrorCode.INVALID_MOBILE_RECENT_EVENTS_CURSOR)
+        return (created_at, key["source_type"], key["source_id"])
 
-        page_entries = projected[:limit]
-        page_items = [event for _, event in page_entries]
-        next_cursor = None
-        # limit을 넘겼다는 건 다음 페이지가 존재한다는 뜻 → 마지막 노출 항목을 커서로.
-        if len(projected) > limit:
-            next_source = page_entries[-1][0]
-            next_cursor = self._encode_cursor(next_source)
-
-        return {"items": page_items, "next_cursor": next_cursor}
+    @staticmethod
+    def _encode_cursor(source: RecentEventSourceView) -> str:
+        return RECENT_EVENTS_CURSOR.encode(
+            created_at=source.created_at.isoformat(),
+            source_type=source.source_type,
+            source_id=source.source_id,
+        )
 
     def _project(self, source: RecentEventSourceView) -> dict | None:
         # 원천 종류에 따라 서로 다른 투영 규칙으로 분기. 미지원 종류는 None(=피드에서 제외).
@@ -121,31 +174,40 @@ class GetMobileRecentEventsUsecase:
         )
 
     def _project_device_command(self, source: RecentEventSourceView) -> dict | None:
-        # 실제 에어컨에 IR이 나가 '수신확인(ACKED)'된 명령만 사용자에게 '적용됨'으로 보여준다.
-        # 그 외(대기·실패·다른 명령종류)는 피드에 노출하지 않음.
-        if source.command_status != "ACKED" or source.command_type != "IR_SEND":
-            return None
+        # 표시 대상 필터(ACKED · IR_SEND)는 **SQL 이 이미 걸렀다**(`DISPLAYABLE_*` 를 조회
+        # 포트에 넘긴다). 여기 같은 술어를 한 번 더 두면 규칙이 두 벌이 되고, 둘 중 하나만
+        # 바뀌는 날 조용히 갈린다 — 그래서 안 둔다.
 
         payload = source.payload or {}
         mode_label = self._mode_label(payload.get("mode"))
-        temp = payload.get("temp")
-        temp_label = self._temp_label(temp)
+        temp_label = self._temp_label(payload.get("temp"))
         actor_label = "자동제어"
         event_type = "automation_applied"
 
-        # 온도가 있으면 "모드+온도" 문구, 없으면(송풍 등) "모드만" 문구로 분기.
-        if temp_label:
-            action = f"{actor_label}가 {mode_label} {temp_label}로 설정"
-            body = f"{actor_label}가 {mode_label} 온도를 {temp_label}로 설정했습니다."
+        # 전원 끄기는 `{"power": False}` 하나로 표현된다(`Command.build_ir_command` 계약) —
+        # 모드·온도가 없다. 여기서 모드 문구를 빌리면 "껐는데 켰다"고 말하게 된다.
+        # 프로덕션에서 `mode` 키 없는 37건 중 33건이 이 모양이다(2026-08-03 실측).
+        if payload.get("power") is False:
+            action = f"{actor_label}가 전원을 끔"
+            body = f"{actor_label}가 전원을 껐습니다."
+            operation = "전원 끄기"
         else:
-            action = f"{actor_label}가 {mode_label} 설정 적용"
-            body = f"{actor_label}가 {mode_label} 설정을 적용했습니다."
+            # 모드를 못 읽으면(계약 밖 값·키 없음) 모드를 **말하지 않는다** — 틀린 모드를
+            # 말하는 것보다 안 말하는 쪽이 낫다.
+            subject = f"{mode_label} " if mode_label else ""
+            if temp_label:
+                action = f"{actor_label}가 {subject}{temp_label}로 설정"
+                body = f"{actor_label}가 {subject}온도를 {temp_label}로 설정했습니다."
+            else:
+                action = f"{actor_label}가 {subject}설정 적용".replace("  ", " ")
+                body = f"{actor_label}가 {subject}설정을 적용했습니다.".replace("  ", " ")
+            operation = f"{subject}설정".strip()
 
         details = []
         if source.location is not None:
             details.append(("대상", source.location))
-        details.append(("동작", f"{mode_label} 설정"))
-        if temp_label is not None:
+        details.append(("동작", operation))
+        if temp_label is not None and payload.get("power") is not False:
             details.append(("설정 온도", temp_label))
         details.append(("상태", STATUS_LABELS["applied"]))
 
@@ -189,45 +251,16 @@ class GetMobileRecentEventsUsecase:
             ],
         }
 
-    def _sort_key(self, source: RecentEventSourceView) -> tuple[float, str, str]:
-        # 음수 timestamp로 최신 우선 정렬. 동시각 충돌 시 (종류, 원천ID)로 결정적 순서 보장 →
-        # 커서 페이지네이션이 항목을 건너뛰거나 중복하지 않도록.
-        return (-source.created_at.timestamp(), source.source_type, source.source_id)
+    def _mode_label(self, mode: Any) -> str | None:
+        """계약 uint → 한글. 모르는 값이면 `None`(= 모드를 말하지 않는다).
 
-    def _encode_cursor(self, source: RecentEventSourceView) -> str:
-        # 커서는 _sort_key를 재구성하기 위한 최소 정보를 담은 불투명 토큰. base64 URL-safe로
-        # 인코딩하고 패딩(=)은 제거 — URL/쿼리에 그대로 실어도 안전하게.
-        payload = {
-            "created_at": source.created_at.isoformat(),
-            "source_type": source.source_type,
-            "source_id": source.source_id,
-        }
-        raw = json.dumps(payload, separators=(",", ":")).encode()
-        return base64.urlsafe_b64encode(raw).decode().rstrip("=")
-
-    def _decode_cursor(self, cursor: str) -> tuple[float, str, str]:
-        try:
-            # 인코딩 때 떼어낸 패딩을 길이에 맞춰 복원한 뒤 역디코딩.
-            padded = cursor + ("=" * (-len(cursor) % 4))
-            decoded = base64.urlsafe_b64decode(padded.encode()).decode()
-            payload = json.loads(decoded)
-            created_at = datetime.fromisoformat(payload["created_at"])
-            source_type = payload["source_type"]
-            source_id = payload["source_id"]
-        except (KeyError, ValueError, TypeError, json.JSONDecodeError):
-            # 손상·위조된 커서는 표준 도메인 에러로 승격 — 클라이언트에 일관된 400 신호.
-            raise AppException(MobileErrorCode.INVALID_MOBILE_RECENT_EVENTS_CURSOR)
-        # 타입까지 검증해야 _sort_key 비교(str vs str)가 안전. 방어적 재확인.
-        if not isinstance(source_type, str) or not isinstance(source_id, str):
-            raise AppException(MobileErrorCode.INVALID_MOBILE_RECENT_EVENTS_CURSOR)
-        return (-created_at.timestamp(), source_type, source_id)
-
-    def _mode_label(self, mode: Any) -> str:
-        # payload는 신뢰 못 할 외부 dict라 문자열이 아니면 기본값 '냉방'. 알려진 모드면 한글,
-        # 매핑에 없는 문자열은 원문 그대로 노출.
-        if not isinstance(mode, str):
-            return "냉방"
-        return MODE_LABELS.get(mode.lower(), mode)
+        ⚠️ **기본값을 두지 마라.** 전 판본은 못 읽는 값에 '냉방' 을 냈고, 그 기본값이 실
+        payload 전체를 삼켰다. 모르면 모른다고 하는 쪽이 틀린 말을 하는 쪽보다 낫다 —
+        문구 조립이 `None` 을 받으면 모드를 뺀 문장을 만든다.
+        """
+        if isinstance(mode, bool) or not isinstance(mode, int):
+            return None
+        return MODE_LABELS.get(mode)
 
     def _temp_label(self, temp: Any) -> str | None:
         # 온도 미지정(송풍 등)이면 라벨 없음 → 상위 분기가 "모드만" 문구를 택한다.

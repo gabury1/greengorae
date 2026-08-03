@@ -375,7 +375,12 @@ def ensure_dev_mobile_test_data(session: Session) -> None:
         hub_id=DEV_HUB_ID,
         member_id=None,
         command_type="IR_SEND",
-        payload=func.jsonb_build_object("mode", "cool", "temp", 25, "seed", "dev-token"),
+        # ⚠️ **실 계약 모양이어야 한다.** `mode` 는 펌웨어 uint 다(protocol.h:96, 정본은
+        # `Command._IR_MODE_MAP`) — 1 = COOL. 전 판본은 소문자 `"cool"` 을 심었고, 그 모양이
+        # **계약인 척하며 화면 라벨표와 테스트 대역 양쪽에 박혔다**(2026-08-03). 시드가 계약을
+        # 흉내 내면 그 거짓말이 코드로 굳는다 — 여기 값을 바꿀 때는 실 생산자
+        # (`Command.build_ir_command`)가 만드는 payload 와 대조해라.
+        payload=func.jsonb_build_object("mode", 1, "temp", 25, "seed", "dev-token"),
         source="SYSTEM",
         status="ACKED",
         sent_at=func.now() - literal(timedelta(minutes=5)),
