@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 
 from app.common.error import AppException, DeviceErrorCode
+from app.core.domain.models.device.enums import CommandUnreachableReason
 from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums import CommandSource, CommandStatus, CommandType
 
@@ -295,3 +296,86 @@ class TestToCommand:
 
         params = inspect.signature(DeviceCommand.to_command).parameters
         assert "target_mac" in params and "cmd_id" in params
+
+
+class TestWhyUnreachable:
+    """`DeviceCommand.why_unreachable` — 이 대상에 명령을 보낼 수 있나.
+
+    ⚠️ 이 판정은 2026-08-04 이전에 **조회의 `WHERE` 절**에 있었다. 그래서 못 보내는 이유
+    다섯이 행 부재 하나로 뭉개졌고, 부르는 쪽은 원인이 무엇이든 "에어컨을 찾을 수 없습니다"
+    하나만 답했다. 실측(2026-08-03): 본죽&비빔밥 안양성원점 두 대가 IR 노드 미배정으로
+    걸리는데 화면에는 그 에어컨이 보인다.
+
+    **엔티티를 못 세우는 자리를 위해 원시값으로 받는다** — `SensorReading.judge_stale` 과
+    같은 모양이다.
+    """
+
+    def test_a_reachable_target_has_no_reason(self):
+        assert (
+            DeviceCommand.why_unreachable(
+                aircon_found=True, aircon_status="ACTIVE", ir_node_status="ONLINE", hub_status="ONLINE"
+            )
+            is None
+        )
+
+    @pytest.mark.parametrize(
+        ("kwargs", "expected", "왜"),
+        [
+            (
+                dict(aircon_found=False, aircon_status=None, ir_node_status=None, hub_status=None),
+                CommandUnreachableReason.AIRCON_NOT_FOUND,
+                "그런 에어컨이 없거나 남의 매장 것이다",
+            ),
+            (
+                dict(aircon_found=True, aircon_status="INACTIVE", ir_node_status="ONLINE", hub_status="ONLINE"),
+                CommandUnreachableReason.AIRCON_INACTIVE,
+                "철거된 에어컨",
+            ),
+            (
+                dict(aircon_found=True, aircon_status="MAINTENANCE", ir_node_status="ONLINE", hub_status="ONLINE"),
+                CommandUnreachableReason.AIRCON_INACTIVE,
+                "점검 중인 에어컨도 가동 대상이 아니다",
+            ),
+            (
+                dict(aircon_found=True, aircon_status="ACTIVE", ir_node_status=None, hub_status=None),
+                CommandUnreachableReason.IR_NODE_NOT_PAIRED,
+                "에어컨은 있는데 IR 노드가 안 붙었다 — 본죽 두 대가 이 상태",
+            ),
+            (
+                dict(aircon_found=True, aircon_status="ACTIVE", ir_node_status="OFFLINE", hub_status="ONLINE"),
+                CommandUnreachableReason.IR_NODE_UNREACHABLE,
+                "노드가 응답을 끊었다",
+            ),
+            (
+                dict(aircon_found=True, aircon_status="ACTIVE", ir_node_status="ONLINE", hub_status="OFFLINE"),
+                CommandUnreachableReason.HUB_UNREACHABLE,
+                "허브가 죽어 명령이 나갈 길이 없다",
+            ),
+        ],
+    )
+    def test_each_obstacle_names_itself(self, kwargs, expected, 왜):
+        """막힌 이유가 저마다 다른 이름을 갖는다. {왜}"""
+        assert DeviceCommand.why_unreachable(**kwargs) is expected
+
+    @pytest.mark.parametrize("status", ["ONLINE", "PROVISIONING"])
+    def test_a_provisioning_device_can_still_receive_commands(self, status):
+        """갓 붙은 기기에도 보낸다 — 첫 수신 전까지 `PROVISIONING` 에 머무는데 그 사이에도
+        IR 은 나간다. 여기서 막으면 설치 직후 제어가 안 된다."""
+        assert (
+            DeviceCommand.why_unreachable(
+                aircon_found=True, aircon_status="ACTIVE", ir_node_status=status, hub_status=status
+            )
+            is None
+        )
+
+    def test_the_more_fundamental_obstacle_wins(self):
+        """둘이 동시에 막혀 있으면 **더 근본적인 쪽**을 말한다.
+
+        노드가 안 붙었는데 "허브가 죽었다"고 답하면, 허브를 살려도 여전히 안 된다.
+        """
+        assert (
+            DeviceCommand.why_unreachable(
+                aircon_found=True, aircon_status="ACTIVE", ir_node_status=None, hub_status="OFFLINE"
+            )
+            is CommandUnreachableReason.IR_NODE_NOT_PAIRED
+        )

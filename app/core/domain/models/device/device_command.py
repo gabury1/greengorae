@@ -29,9 +29,12 @@ from pydantic import BaseModel, ConfigDict
 from uuid6 import uuid7
 
 from app.common.error import AppException, DeviceErrorCode
+from app.core.domain.models.device.enums.aircon_status import AirconStatus
 from app.core.domain.models.device.enums.command_source import CommandSource
+from app.core.domain.models.device.enums.command_unreachable_reason import CommandUnreachableReason
 from app.core.domain.models.device.enums.command_status import CommandStatus
 from app.core.domain.models.device.enums.command_type import CommandType
+from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.ports.contracts.command import Command
 
 
@@ -163,6 +166,45 @@ class DeviceCommand(BaseModel):
             유효 시간이 있고 그것을 지났으면 True.
         """
         return self.expires_at is not None and self.expires_at <= now
+
+    @staticmethod
+    def why_unreachable(
+        *,
+        aircon_found: bool,
+        aircon_status: Optional[str],
+        ir_node_status: Optional[str],
+        hub_status: Optional[str],
+    ) -> Optional[CommandUnreachableReason]:
+        """이 대상에 명령을 보낼 수 없는 이유. 보낼 수 있으면 `None`.
+
+        **엔티티를 못 세우는 자리를 위해 원시값으로 받는다** — `SensorReading.judge_stale` 과
+        같은 모양이다. 대상 조회는 에어컨·노드·허브를 조인한 투영이라 어느 엔티티도 세울 수
+        없고, 그렇다고 판정을 그 조회의 `WHERE` 에 두면 못 보내는 이유 다섯이 행 부재 하나로
+        뭉개진다(2026-08-04 이전이 그랬다).
+
+        순서가 뜻을 가진다 — 먼저 걸리는 것이 더 근본적인 이유다. 노드가 안 붙었으면 허브
+        상태를 물어봐야 소용이 없다.
+
+        Args:
+            aircon_found: 그 매장에 그 에어컨이 있었나. 거짓이면 나머지는 안 본다.
+            aircon_status: `AirconStatus` 저장값.
+            ir_node_status: IR 노드의 `DeviceStatus` 저장값. **노드가 안 붙었으면 `None`** 이고,
+                그 `None` 자체가 "미배정"이라는 답이다.
+            hub_status: 그 노드가 매달린 허브의 `DeviceStatus` 저장값.
+        Returns:
+            보낼 수 없는 이유. 보낼 수 있으면 `None`.
+        """
+        if not aircon_found or aircon_status is None:
+            return CommandUnreachableReason.AIRCON_NOT_FOUND
+        if not AirconStatus(aircon_status).is_operable:
+            return CommandUnreachableReason.AIRCON_INACTIVE
+        if ir_node_status is None:
+            return CommandUnreachableReason.IR_NODE_NOT_PAIRED
+        if not DeviceStatus(ir_node_status).can_receive_command:
+            return CommandUnreachableReason.IR_NODE_UNREACHABLE
+        if hub_status is None or not DeviceStatus(hub_status).can_receive_command:
+            return CommandUnreachableReason.HUB_UNREACHABLE
+        return None
 
     def mark_sent(self, *, now: datetime, mqtt_cmd_id: int) -> None:
         """장치로 내보냈음을 기록한다 — **브로커가 매긴 번호를 함께 남긴다.**

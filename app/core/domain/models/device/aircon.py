@@ -188,7 +188,7 @@ class Aircon(BaseModel):
         흩어진 `.status == "ACTIVE"` 리터럴(격자 §4)은 전부 SQL WHERE 라 이것으로
         대체할 수 없다. 파이썬 쪽 판정이 생길 때 갈 자리를 미리 둔 것이다.
         """
-        return self.status is AirconStatus.ACTIVE
+        return self.status.is_operable
 
     def supports_protocol(self) -> bool:
         """제 프로토콜을 우리가 다룰 수 있나. 목록 밖 값을 읽어도 터지지 않는다."""

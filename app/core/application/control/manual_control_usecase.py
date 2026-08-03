@@ -30,7 +30,6 @@ from app.core.domain.models.control import MAX_SAFE_TARGET_TEMP_C, MIN_SAFE_TARG
 from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums.command_source import CommandSource
 from app.core.domain.models.device.enums.command_type import CommandType
-from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.domain.services.device.command_service import CommandService
 from app.core.ports.contracts.command import Command
 from app.core.ports.contracts.dashboard import ManualControlTargetView
@@ -42,10 +41,6 @@ logger = logging.getLogger(__name__)
 
 # DB `error_message` 는 화면까지 나가는 값이다 — raw 예외(SQL 조각 등) 대신 고정 사유만 남긴다.
 PUBLISH_FAILED_REASON = "허브로 명령을 전송하지 못했습니다"
-
-# 이 상태면 명령을 보낼 수 있다고 본다. `PROVISIONING` 을 넣는 이유는 갓 붙은 기기가 첫
-# 수신 전까지 그 상태에 머무는데, 그 사이에도 IR 은 나가기 때문이다.
-USABLE_DEVICE_STATUSES = (DeviceStatus.ONLINE, DeviceStatus.PROVISIONING)
 
 
 class ManualControlResult(BaseModel):
@@ -193,9 +188,9 @@ class ManualControlUsecase:
     def _reachable_target(self, store_id: str, aircon_id: str) -> ManualControlTargetView:
         """명령을 실제로 보낼 수 있는 대상인지 판정해 돌려준다.
 
-        조회는 **매장 경계만** 걸고 상태를 값으로 실어 온다. "어느 상태면 보낼 수 있나" 는
-        업무 판단이라 여기서 진다(2026-08-04). 전에는 조회가 `WHERE` 로 다 걸러서 못 쏘는
-        이유 다섯이 하나의 `None` 으로 뭉개졌다.
+        조회는 **매장 경계만** 걸고 상태를 값으로 실어 오고, "어느 상태면 보낼 수 있나" 는
+        `DeviceCommand.why_unreachable` 이 판정한다 — 업무 규칙이라 도메인이 소유한다.
+        전에는 조회가 `WHERE` 로 다 걸러서 못 쏘는 이유 다섯이 하나의 `None` 으로 뭉개졌다.
 
         NOTICE **밖으로는 아직 404 하나로 나간다.** 이유를 가르려면 새 에러코드가 wire 로
         나가고 대시보드가 그것을 그릴 수 있어야 한다 — 그 확인 전까지는 계약을 안 건드리고
@@ -210,7 +205,13 @@ class ManualControlUsecase:
             AppException: 보낼 수 없으면 `DASHBOARD_AIRCON_NOT_FOUND`.
         """
         target = self.device_command_queries.get_manual_control_target(store_id, aircon_id)
-        reason = self._unreachable_reason(target)
+        # 판정은 엔티티가 진다 — 여기서는 물어보고, 그 답을 화면에 뭐라고 낼지만 정한다.
+        reason = DeviceCommand.why_unreachable(
+            aircon_found=target is not None,
+            aircon_status=target.aircon_status if target else None,
+            ir_node_status=target.ir_node_status if target else None,
+            hub_status=target.hub_status if target else None,
+        )
         if reason is not None:
             logger.info(
                 "수동 제어 대상이 아니다",
@@ -218,31 +219,12 @@ class ManualControlUsecase:
                     "_obs": {
                         "event": "manual_control_unreachable",
                         "log_group": "control",
-                        "payload": {"store_id": str(store_id), "aircon_id": str(aircon_id), "reason": reason},
+                        "payload": {"store_id": str(store_id), "aircon_id": str(aircon_id), "reason": reason.value},
                     }
                 },
             )
             raise AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND)
         return target
-
-    @staticmethod
-    def _unreachable_reason(target: Optional[ManualControlTargetView]) -> Optional[str]:
-        """보낼 수 없는 이유. 보낼 수 있으면 `None`.
-
-        순서가 뜻을 가진다 — 먼저 걸린 것이 더 근본적인 이유다. 노드가 안 붙었으면 허브
-        상태를 물어봐야 소용이 없다.
-        """
-        if target is None:
-            return "aircon_not_found"
-        if target.aircon_status != "ACTIVE":
-            return "aircon_inactive"
-        if target.ir_node_id is None:
-            return "ir_node_not_paired"
-        if target.ir_node_status not in USABLE_DEVICE_STATUSES:
-            return "ir_node_unreachable"
-        if target.hub_status not in USABLE_DEVICE_STATUSES:
-            return "hub_unreachable"
-        return None
 
     def _settle(self, command_id: UUID, transition: Callable, *, note: str) -> bool:
         """명령의 상태를 확정한다. **이미 종착했으면 덮어쓰지 않는다.**

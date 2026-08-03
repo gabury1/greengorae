@@ -16,3 +16,12 @@ class DeviceStatus(StrEnum):
     ONLINE = "ONLINE"
     OFFLINE = "OFFLINE"
     PROVISIONING = "PROVISIONING"
+
+    @property
+    def can_receive_command(self) -> bool:
+        """명령을 받을 수 있는 상태인가.
+
+        `PROVISIONING` 을 포함하는 이유는 갓 붙은 기기가 첫 수신 전까지 그 상태에 머무는데
+        **그 사이에도 IR 은 나가기 때문**이다. 여기서 막으면 설치 직후 제어가 안 된다.
+        """
+        return self in (DeviceStatus.ONLINE, DeviceStatus.PROVISIONING)
