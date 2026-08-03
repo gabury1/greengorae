@@ -6,10 +6,11 @@ from app.core.application.auth import MobileSession
 from app.core.application.insights import GetMobileRecentEventsUsecase
 from app.core.application.insights.get_mobile_recent_events_usecase import (
     DISPLAYABLE_COMMAND_STATUSES,
+    RecentEventDetailRowResult,
     DISPLAYABLE_COMMAND_TYPES,
     FEEDBACK_PROJECTIONS,
 )
-from app.core.ports.contracts.store import RecentEventDetailRowView, RecentEventSourceView
+from app.core.ports.contracts.store import RecentEventSourceView
 
 
 class FakeRecentEventsRepository:
@@ -382,7 +383,7 @@ def test_power_off_does_not_borrow_the_mode_sentence():
 
     assert event.action == "자동제어가 전원을 끔"
     assert "냉방" not in event.body
-    assert RecentEventDetailRowView(label="동작", value="전원 끄기") in event.detail_rows
+    assert RecentEventDetailRowResult(label="동작", value="전원 끄기") in event.detail_rows
 
 
 def test_scope_comes_from_the_session_not_from_anywhere_else():
