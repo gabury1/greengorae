@@ -106,24 +106,24 @@ def test_mobile_home_returns_running_fresh_comfortable_state():
 
     result = usecase.execute(current_session())
 
-    assert result["store"] == {"id": current_session().store_id, "name": "A PC방"}
-    assert result["automation"] == {
+    assert result.store.model_dump() == {"id": current_session().store_id, "name": "A PC방"}
+    assert result.automation.model_dump() == {
         "status": "running",
         "label": "자동제어 중",
         "pause_reflected_at": None,
     }
-    assert result["sensor_status"] == {
+    assert result.sensor_status.model_dump() == {
         "temperature_c": 25.1,
         "humidity_percent": 48.0,
         "last_sensor_seen_at": "2026-06-07T11:57:00+00:00",
     }
-    assert result["comfort"] == {
+    assert result.comfort.model_dump() == {
         "status": "comfortable",
         "message": "쾌적함을 유지하며 운영 중입니다",
     }
-    assert result["control"] == {"last_applied_at": "2026-06-07T11:40:00+00:00"}
-    assert result["freshness"]["status"] == "fresh"
-    assert result["quick_alert"] is None
+    assert result.control.model_dump() == {"last_applied_at": "2026-06-07T11:40:00+00:00"}
+    assert result.freshness.status == "fresh"
+    assert result.quick_alert is None
 
 
 def test_mobile_home_returns_no_data_when_sensor_reading_is_missing():
@@ -137,14 +137,14 @@ def test_mobile_home_returns_no_data_when_sensor_reading_is_missing():
 
     result = usecase.execute(current_session())
 
-    assert result["sensor_status"] == {
+    assert result.sensor_status.model_dump() == {
         "temperature_c": None,
         "humidity_percent": None,
         "last_sensor_seen_at": None,
     }
-    assert result["freshness"]["status"] == "no_data"
-    assert result["comfort"]["status"] == "unknown"
-    assert result["quick_alert"]["title"] == "센서 데이터가 없습니다"
+    assert result.freshness.status == "no_data"
+    assert result.comfort.status == "unknown"
+    assert result.quick_alert.title == "센서 데이터가 없습니다"
 
 
 def test_mobile_home_returns_stale_freshness_and_alert_when_sensor_is_old():
@@ -152,8 +152,8 @@ def test_mobile_home_returns_stale_freshness_and_alert_when_sensor_is_old():
 
     result = usecase.execute(current_session())
 
-    assert result["freshness"]["status"] == "stale"
-    assert result["quick_alert"] == {
+    assert result.freshness.status == "stale"
+    assert result.quick_alert.model_dump() == {
         "level": "warning",
         "title": "센서 수신이 지연되고 있습니다",
         "message": "마지막 센서 수신이 18분 전입니다.",
@@ -177,8 +177,8 @@ def test_mobile_home_calculates_comfort_from_policy_range(
 
     result = usecase.execute(current_session())
 
-    assert result["comfort"]["status"] == expected_status
-    assert result["quick_alert"]["title"] == expected_title
+    assert result.comfort.status == expected_status
+    assert result.quick_alert.title == expected_title
 
 
 def test_mobile_home_headline_uses_freshest_zone_and_ignores_hub_reading():
@@ -197,8 +197,8 @@ def test_mobile_home_headline_uses_freshest_zone_and_ignores_hub_reading():
 
     result = usecase.execute(current_session())
 
-    assert result["sensor_status"]["temperature_c"] == 26.0
-    assert result["sensor_status"]["humidity_percent"] == 52.0
+    assert result.sensor_status.temperature_c == 26.0
+    assert result.sensor_status.humidity_percent == 52.0
 
 
 def test_mobile_home_headline_null_when_zones_have_no_reading_despite_hub_value():
@@ -217,10 +217,10 @@ def test_mobile_home_headline_null_when_zones_have_no_reading_despite_hub_value(
 
     result = usecase.execute(current_session())
 
-    assert result["sensor_status"]["temperature_c"] is None
-    assert result["sensor_status"]["humidity_percent"] is None
-    assert result["comfort"]["status"] == "unknown"
-    assert result["freshness"]["status"] == "fresh"
+    assert result.sensor_status.temperature_c is None
+    assert result.sensor_status.humidity_percent is None
+    assert result.comfort.status == "unknown"
+    assert result.freshness.status == "fresh"
 
 
 def test_mobile_home_marks_inactive_and_unknown_comfort_without_active_policy():
@@ -234,8 +234,41 @@ def test_mobile_home_marks_inactive_and_unknown_comfort_without_active_policy():
 
     result = usecase.execute(current_session())
 
-    assert result["automation"]["status"] == "inactive"
-    assert result["comfort"]["status"] == "unknown"
+    assert result.automation.status == "inactive"
+    assert result.comfort.status == "unknown"
+
+
+@pytest.mark.parametrize("store_status", ["ONBOARDING", "INACTIVE", "ARCHIVED"])
+def test_mobile_home_marks_inactive_when_store_is_not_active(store_status):
+    """매장이 ACTIVE 가 아니면 활성 정책이 있어도 자동제어는 `inactive` 다.
+
+    **이 자리에 그물이 통째로 없었다** — `snapshot.store_status != "ACTIVE"` 항을 지워도
+    전체 스위트가 그린이었다(2026-08-03 초벌 실측, 뮤테이션 M3). 그런데 그 항은 신규 매장의
+    홈 화면을 결정하는 **유일한** 항이다: `PostgresStoreRepository.create` 가 매장마다
+    `aircon_id IS NULL · status='ACTIVE'` 인 기본 정책을 함께 넣으므로
+    `active_policy_exists` 는 신규 매장에서 **항상 True** 이고, 그래서 뒤 항으로는
+    "아직 설치 중"이 표현되지 않는다.
+
+    지워지거나 뒤집히면 설치도 안 끝난 매장의 홈이 "자동제어 중"으로 뜨고,
+    `quick_alert` 의 paused 분기도 함께 어긋난다.
+    """
+    usecase = make_usecase(snapshot(store_status=store_status, active_policy_exists=True))
+
+    result = usecase.execute(current_session())
+
+    assert result.automation.status == "inactive"
+    assert result.automation.label == "자동제어 비활성"
+    # 존 타일도 매장 대표값을 공유한다 — 한쪽만 어긋나지 않는지 함께 잰다.
+    assert all(zone.automation_status == "inactive" for zone in result.zones)
+
+
+def test_mobile_home_marks_running_only_when_active_and_policy_exists():
+    """대조군 — 둘 다 갖춰야 `running` 이다. 위 테스트가 공허하지 않다는 증거다."""
+    usecase = make_usecase(snapshot(store_status="ACTIVE", active_policy_exists=True))
+
+    result = usecase.execute(current_session())
+
+    assert result.automation.status == "running"
 
 
 def test_mobile_home_marks_pause_feedback_as_paused_and_prioritizes_no_data_alert():
@@ -250,12 +283,12 @@ def test_mobile_home_marks_pause_feedback_as_paused_and_prioritizes_no_data_aler
 
     result = usecase.execute(current_session())
 
-    assert result["automation"] == {
+    assert result.automation.model_dump() == {
         "status": "paused",
         "label": "자동제어 중지 요청 반영",
         "pause_reflected_at": "2026-06-07T11:59:00+00:00",
     }
-    assert result["quick_alert"]["title"] == "센서 데이터가 없습니다"
+    assert result.quick_alert.title == "센서 데이터가 없습니다"
 
 
 def test_mobile_home_returns_insufficient_savings_estimate_without_metered_basis():
@@ -263,7 +296,7 @@ def test_mobile_home_returns_insufficient_savings_estimate_without_metered_basis
 
     result = usecase.execute(current_session())
 
-    assert result["savings_estimate"] == {
+    assert result.savings_estimate.model_dump() == {
         "period": "today",
         "estimated_kwh": None,
         "avoided_runtime_min": None,
@@ -304,7 +337,7 @@ def test_mobile_home_calculates_precise_sum_savings_estimate_via_shared_service(
 
     result = usecase.execute(current_session())
 
-    assert result["savings_estimate"] == {
+    assert result.savings_estimate.model_dump() == {
         "period": "today",
         "estimated_kwh": pytest.approx(1.5),
         "avoided_runtime_min": 45,
@@ -362,7 +395,7 @@ def test_mobile_home_maps_zones_with_per_zone_comfort():
 
     result = usecase.execute(current_session())
 
-    assert result["zones"] == [
+    assert [z.model_dump() for z in result.zones] == [
         {
             "id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a70",
             "name": "1층 홀",
@@ -400,7 +433,7 @@ def test_mobile_home_zone_comfort_uses_store_policy_range(temperature, expected_
 
     result = usecase.execute(current_session())
 
-    assert result["zones"][0]["comfort_status"] == expected_status
+    assert result.zones[0].comfort_status == expected_status
 
 
 def test_mobile_home_zone_comfort_unknown_without_policy_range():
@@ -412,8 +445,8 @@ def test_mobile_home_zone_comfort_unknown_without_policy_range():
 
     result = usecase.execute(current_session())
 
-    assert result["zones"][0]["comfort_status"] == "unknown"
-    assert result["zones"][0]["automation_status"] == "inactive"
+    assert result.zones[0].comfort_status == "unknown"
+    assert result.zones[0].automation_status == "inactive"
 
 
 def test_mobile_home_zones_share_store_automation_status_when_paused():
@@ -422,7 +455,7 @@ def test_mobile_home_zones_share_store_automation_status_when_paused():
 
     result = usecase.execute(current_session())
 
-    assert result["zones"][0]["automation_status"] == "paused"
+    assert result.zones[0].automation_status == "paused"
 
 
 @pytest.mark.parametrize(
@@ -445,11 +478,11 @@ def test_mobile_home_zone_hides_stale_reading(
 
     result = usecase.execute(current_session())
 
-    zone_payload = result["zones"][0]
-    assert zone_payload["temperature_c"] == expected_temperature
-    assert zone_payload["humidity_percent"] == (47.0 if expected_temperature else None)
-    assert zone_payload["comfort_status"] == expected_comfort
-    assert zone_payload["last_sensor_seen_at"] == seen_at.isoformat()
+    zone_payload = result.zones[0]
+    assert zone_payload.temperature_c == expected_temperature
+    assert zone_payload.humidity_percent == (47.0 if expected_temperature else None)
+    assert zone_payload.comfort_status == expected_comfort
+    assert zone_payload.last_sensor_seen_at == seen_at.isoformat()
 
 
 def test_mobile_home_headline_ignores_stale_zone_readings():
@@ -461,9 +494,9 @@ def test_mobile_home_headline_ignores_stale_zone_readings():
 
     result = usecase.execute(current_session())
 
-    assert result["sensor_status"]["temperature_c"] is None
-    assert result["sensor_status"]["humidity_percent"] is None
-    assert result["comfort"]["status"] == "unknown"
+    assert result.sensor_status.temperature_c is None
+    assert result.sensor_status.humidity_percent is None
+    assert result.comfort.status == "unknown"
 
 
 def test_mobile_home_headline_uses_freshest_non_stale_zone():
@@ -480,8 +513,8 @@ def test_mobile_home_headline_uses_freshest_non_stale_zone():
 
     result = usecase.execute(current_session())
 
-    assert result["sensor_status"]["temperature_c"] == 25.5
-    assert result["sensor_status"]["humidity_percent"] == 47.0
+    assert result.sensor_status.temperature_c == 25.5
+    assert result.sensor_status.humidity_percent == 47.0
 
 
 def test_mobile_home_returns_empty_zones_for_store_without_aircons():
@@ -490,7 +523,7 @@ def test_mobile_home_returns_empty_zones_for_store_without_aircons():
 
     result = usecase.execute(current_session())
 
-    assert result["zones"] == []
+    assert [z.model_dump() for z in result.zones] == []
 
 
 def test_mobile_home_raises_when_store_snapshot_does_not_exist():

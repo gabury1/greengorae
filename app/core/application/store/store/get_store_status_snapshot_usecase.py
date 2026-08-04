@@ -2,6 +2,9 @@
 
 from collections.abc import Callable
 from datetime import datetime
+from typing import Literal, Optional
+
+from pydantic import BaseModel
 
 from app.common.clock import utc_now
 from app.common.error import AppException, MobileErrorCode
@@ -27,6 +30,115 @@ from app.core.ports.queries.store_queries import StoreQueries
 ZONE_READING_STALE_AFTER = SensorReading.STALE_AFTER
 
 
+AutomationStatus = Literal["paused", "inactive", "running"]
+FreshnessStatus = Literal["fresh", "delayed", "stale", "no_data"]
+ComfortStatus = Literal["unknown", "warm", "cold", "comfortable"]
+AlertLevel = Literal["info", "warning"]
+
+
+class StoreBriefResult(BaseModel):
+    """홈 화면 머리의 매장 식별. `StoreHomeResult` 의 중첩."""
+
+    id: str
+    name: str
+
+
+class AutomationResult(BaseModel):
+    """자동제어 상태. `StoreHomeResult` 의 중첩."""
+
+    status: AutomationStatus
+    # `paused` 중지 요청 반영됨 · `inactive` 매장이 ACTIVE 가 아니거나 활성 정책 없음 · `running` 도는 중.
+    label: str  # 화면에 그대로 뿌리는 한국어 문구.
+    pause_reflected_at: Optional[str] = None  # ISO-8601. `paused` 일 때만 값이 있다.
+
+
+class SensorStatusResult(BaseModel):
+    """헤드라인 온습도 — 가장 최근 수신된 존(에어컨-페어링)의 값. `StoreHomeResult` 의 중첩."""
+
+    temperature_c: Optional[float] = None  # 섭씨. 살아 있는 존이 하나도 없으면 없다.
+    humidity_percent: Optional[float] = None  # 0~100. 없는 조건은 온도와 같다.
+    last_sensor_seen_at: Optional[str] = None  # ISO-8601. 매장 전체 기준(허브 경로 포함).
+
+
+class ComfortResult(BaseModel):
+    """대표 정책(목표 범위) 기준 쾌적도. `StoreHomeResult` 의 중첩."""
+
+    status: ComfortStatus
+    # `unknown` 온도나 정책이 없음 · `warm` 상한 초과 · `cold` 하한 미만 · `comfortable` 범위 안.
+    message: str  # 화면에 그대로 뿌리는 한국어 문구.
+
+
+class ControlResult(BaseModel):
+    """마지막 제어 반영 시각. `StoreHomeResult` 의 중첩."""
+
+    last_applied_at: Optional[str] = None  # ISO-8601. 한 번도 제어가 안 걸렸으면 없다.
+
+
+class FreshnessResult(BaseModel):
+    """센서 수신 신선도 배너. `StoreHomeResult` 의 중첩."""
+
+    status: FreshnessStatus
+    # `fresh` 5분 이내 · `delayed` 15분 이내 · `stale` 그 밖 · `no_data` 수신 이력 없음.
+    last_sensor_seen_at: Optional[str] = None  # ISO-8601. `no_data` 면 없다.
+    server_time: str  # ISO-8601. 클라이언트가 경과를 자기 시계 없이 계산하도록 함께 보낸다.
+    message: Optional[str] = None  # `fresh` 면 없다 — 띄울 배너가 없다는 뜻이다.
+
+
+class SavingsEstimateResult(BaseModel):
+    """절감 추정. 수치 산출의 정본은 `SavingsEstimateService` 다. `StoreHomeResult` 의 중첩."""
+
+    period: str  # 지금은 `today` 하나만 쓴다.
+    estimated_kwh: Optional[float] = None  # 추정 절감 전력량. 근거가 부족하면 없다.
+    avoided_runtime_min: Optional[int] = None  # 줄인 것으로 본 가동 분. 없는 조건은 위와 같다.
+    rated_power_kw: Optional[float] = None  # 계산에 쓴 정격 전력. 기기에 안 적혀 있으면 없다.
+    ac_count: int  # 계산에 든 에어컨 대수.
+    confidence: str  # 추정 신뢰도 등급 — 서비스가 정한다.
+    method: str  # `control_log_based` · `insufficient_data`.
+    basis: str  # 무엇과 비교한 값인지 화면에 그대로 뿌리는 문구.
+    is_metered: bool  # 참이면 전력량계 실측 기반, 거짓이면 추정.
+
+
+class QuickAlertResult(BaseModel):
+    """가장 시급한 알림 하나. `StoreHomeResult` 의 중첩 — 띄울 것이 없으면 그 자리가 없다."""
+
+    level: AlertLevel  # `warning` 조치가 필요 · `info` 알려만 준다.
+    title: str
+    message: str
+
+
+class ZoneResult(BaseModel):
+    """에어컨(존) 하나의 상태 타일. `StoreHomeResult` 의 중첩."""
+
+    id: str
+    name: str
+    temperature_c: Optional[float] = None  # 섭씨. 리딩이 끊겼으면(10분 컷) 없다.
+    humidity_percent: Optional[float] = None  # 0~100. 없는 조건은 온도와 같다.
+    co2_ppm: Optional[float] = None  # v1 센서가 안 재므로 **항상** 없다.
+    comfort_status: ComfortStatus  # 매장 대표 정책으로 이 존 온도를 판정한다(존별 정책 미지원).
+    automation_status: AutomationStatus  # 매장 대표값을 모든 존이 공유한다(존별 자동제어 미지원).
+    last_sensor_seen_at: Optional[str] = None  # ISO-8601. 끊긴 존도 이 값은 그대로 낸다.
+
+
+class StoreHomeResult(BaseModel):
+    """application · Result — 모바일 홈 화면의 응답 본문.
+
+    `GetStoreStatusSnapshotUsecase` 의 반환이며 그대로 응답 본문이 된다. 조회 투영 둘
+    (`StoreStatusSnapshotView`·`StoreZoneSnapshotView`)과 절감 서비스 결과에서 필요한
+    것만 골라 옮겨 담는다 — 통과물을 통째로 품지 않는다.
+    """
+
+    store: StoreBriefResult
+    automation: AutomationResult
+    sensor_status: SensorStatusResult
+    comfort: ComfortResult
+    control: ControlResult
+    freshness: FreshnessResult
+    savings_estimate: SavingsEstimateResult
+    quick_alert: Optional[QuickAlertResult] = None  # 띄울 알림이 없으면 없다.
+    zones: list[ZoneResult]
+    server_time: str  # ISO-8601. 화면이 모든 경과 계산의 기준으로 쓴다.
+
+
 class GetStoreStatusSnapshotUsecase:
     def __init__(
         self,
@@ -50,8 +162,21 @@ class GetStoreStatusSnapshotUsecase:
         # DB 시계 → 앱 시계 이동이 아니다.
         self.clock = clock
 
-    def execute(self, session: MobileSession):
-        """매장 스냅샷·존별 리딩을 조회해 홈 화면 응답(자동제어·쾌적·freshness 등)을 조립한다."""
+    def execute(self, session: MobileSession) -> StoreHomeResult:
+        """모바일 홈 화면 한 장을 만든다.
+
+        1. `StoreQueries.get_store_status_snapshot` 으로 매장 대표 스냅샷을 읽는다.
+        2. 없으면 `MOBILE_SETTINGS_NOT_FOUND` 로 승격한다.
+        3. `StoreQueries.list_store_zone_snapshots` 로 에어컨별 최신 리딩을 읽는다.
+        4. 시각을 **한 번만** 읽어 아래 판정 전부에 같은 값을 내린다.
+        5. 화면 규칙 넷을 판정한다 — 자동제어·신선도·쾌적도, 그리고 그 셋을 받아 알림 하나.
+        6. `InsightsQueries` + `SavingsEstimateService` 로 절감 조각을 만든다.
+        7. `StoreHomeResult` 로 옮겨 담는다 — 투영을 그대로 흘리지 않는다.
+
+        ⚠️ 조회 셋이 각자 트랜잭션을 연다(스냅샷·존·절감). 한 응답 안에서 서로 다른
+        순간을 볼 수 있다 — 쟀고, 안 고쳤다(`InsightsQueries` 가 다른 어댑터라 세션
+        공유가 선행 조건이다).
+        """
         snapshot = self.store_queries.get_store_status_snapshot(session.store_id)
         if snapshot is None:
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND)
@@ -66,64 +191,55 @@ class GetStoreStatusSnapshotUsecase:
         freshness = self._freshness(snapshot, server_time)
         comfort = self._comfort(rep_temperature_c, snapshot)
         quick_alert = self._quick_alert(
-            freshness["status"],
-            automation["status"],
-            comfort["status"],
+            freshness.status,
+            automation.status,
+            comfort.status,
             snapshot,
             server_time,
         )
 
-        return {
-            "store": {"id": snapshot.store_id, "name": snapshot.store_name},
-            "automation": automation,
-            "sensor_status": {
-                "temperature_c": rep_temperature_c,
-                "humidity_percent": rep_humidity_percent,
-                "last_sensor_seen_at": self._iso_or_none(snapshot.latest_sensor_seen_at),
-            },
-            "comfort": comfort,
-            "control": {"last_applied_at": self._iso_or_none(snapshot.last_applied_at)},
-            "freshness": freshness,
-            "savings_estimate": self._savings_estimate(session.store_id),
-            "quick_alert": quick_alert,
-            "zones": self._zones(
-                zone_snapshots,
-                snapshot,
-                automation["status"],
-                server_time,
+        return StoreHomeResult(
+            store=StoreBriefResult(id=snapshot.store_id, name=snapshot.store_name),
+            automation=automation,
+            sensor_status=SensorStatusResult(
+                temperature_c=rep_temperature_c,
+                humidity_percent=rep_humidity_percent,
+                last_sensor_seen_at=self._iso_or_none(snapshot.latest_sensor_seen_at),
             ),
-            "server_time": server_time.isoformat(),
-        }
+            comfort=comfort,
+            control=ControlResult(last_applied_at=self._iso_or_none(snapshot.last_applied_at)),
+            freshness=freshness,
+            savings_estimate=self._savings_estimate(session.store_id),
+            quick_alert=quick_alert,
+            zones=self._zones(zone_snapshots, snapshot, automation.status, server_time),
+            server_time=server_time.isoformat(),
+        )
 
-    def _automation(self, snapshot: StoreStatusSnapshotView) -> dict:
-        """자동제어 상태(paused/inactive/running)와 라벨을 판정한다."""
+    def _automation(self, snapshot: StoreStatusSnapshotView) -> AutomationResult:
+        """자동제어 상태(paused/inactive/running)와 라벨을 판정한다.
+
+        ⚠️ `store_status != "ACTIVE"` 는 `Store.is_controllable()` 의 원시값 사본이다.
+        판정 자리를 어디로 할지는 은수 판단 대기(08 문서 D3) — 스냅샷이 집계 View 라
+        엔티티를 못 세우는 것이 그 판단의 핵심이다.
+        """
         if snapshot.pause_reflected_at is not None:
-            return {
-                "status": "paused",
-                "label": "자동제어 중지 요청 반영",
-                "pause_reflected_at": snapshot.pause_reflected_at.isoformat(),
-            }
+            return AutomationResult(
+                status="paused",
+                label="자동제어 중지 요청 반영",
+                pause_reflected_at=snapshot.pause_reflected_at.isoformat(),
+            )
         if snapshot.store_status != "ACTIVE" or not snapshot.active_policy_exists:
-            return {
-                "status": "inactive",
-                "label": "자동제어 비활성",
-                "pause_reflected_at": None,
-            }
-        return {
-            "status": "running",
-            "label": "자동제어 중",
-            "pause_reflected_at": None,
-        }
+            return AutomationResult(status="inactive", label="자동제어 비활성")
+        return AutomationResult(status="running", label="자동제어 중")
 
-    def _freshness(self, snapshot: StoreStatusSnapshotView, server_time: datetime) -> dict:
+    def _freshness(self, snapshot: StoreStatusSnapshotView, server_time: datetime) -> FreshnessResult:
         """마지막 센서 수신 경과로 freshness(fresh/delayed/stale/no_data)를 판정한다."""
         if snapshot.latest_sensor_seen_at is None:
-            return {
-                "status": "no_data",
-                "last_sensor_seen_at": None,
-                "server_time": server_time.isoformat(),
-                "message": "센서 데이터가 없습니다",
-            }
+            return FreshnessResult(
+                status="no_data",
+                server_time=server_time.isoformat(),
+                message="센서 데이터가 없습니다",
+            )
 
         age_seconds = (server_time - snapshot.latest_sensor_seen_at).total_seconds()
         # FIXME(이름 붙이기): 5분·15분이 이름 없는 매직넘버로 박혀 있다.
@@ -141,12 +257,12 @@ class GetStoreStatusSnapshotUsecase:
             status = "stale"
             message = "센서 수신이 오래 지연되고 있습니다"
 
-        return {
-            "status": status,
-            "last_sensor_seen_at": snapshot.latest_sensor_seen_at.isoformat(),
-            "server_time": server_time.isoformat(),
-            "message": message,
-        }
+        return FreshnessResult(
+            status=status,
+            last_sensor_seen_at=snapshot.latest_sensor_seen_at.isoformat(),
+            server_time=server_time.isoformat(),
+            message=message,
+        )
 
     def _representative_reading(
         self,
@@ -179,7 +295,7 @@ class GetStoreStatusSnapshotUsecase:
         """
         return SensorReading.judge_stale(seen_at, server_time, stale_after=ZONE_READING_STALE_AFTER)
 
-    def _comfort(self, temperature: float | None, snapshot: StoreStatusSnapshotView) -> dict:
+    def _comfort(self, temperature: float | None, snapshot: StoreStatusSnapshotView) -> ComfortResult:
         """comfort 상태와 사용자 안내 메시지를 조립한다."""
         status = self._comfort_status(temperature, snapshot)
         messages = {
@@ -188,13 +304,13 @@ class GetStoreStatusSnapshotUsecase:
             "cold": "설정한 목표 온도보다 낮습니다",
             "comfortable": "쾌적함을 유지하며 운영 중입니다",
         }
-        return {"status": status, "message": messages[status]}
+        return ComfortResult(status=status, message=messages[status])
 
     def _comfort_status(
         self,
         temperature: float | None,
         snapshot: StoreStatusSnapshotView,
-    ) -> str:
+    ) -> ComfortStatus:
         """매장 대표 정책(target range) 기준 comfort 판정. 온도/정책 없으면 unknown."""
         if temperature is None or snapshot.policy_min_c is None or snapshot.policy_max_c is None:
             return "unknown"
@@ -208,9 +324,9 @@ class GetStoreStatusSnapshotUsecase:
         self,
         zone_snapshots: list[StoreZoneSnapshotView],
         snapshot: StoreStatusSnapshotView,
-        automation_status: str,
+        automation_status: AutomationStatus,
         server_time: datetime,
-    ) -> list[dict]:
+    ) -> list[ZoneResult]:
         """TG-193: 에어컨(zone)별 상태 배열.
 
         v1 결정:
@@ -226,66 +342,65 @@ class GetStoreStatusSnapshotUsecase:
             stale = self._reading_is_stale(zone.latest_sensor_seen_at, server_time)
             temperature_c = None if stale else zone.latest_temperature_c
             payloads.append(
-                {
-                    "id": zone.aircon_id,
-                    "name": zone.aircon_name,
-                    "temperature_c": temperature_c,
-                    "humidity_percent": None if stale else zone.latest_humidity_percent,
-                    "co2_ppm": None,
-                    "comfort_status": self._comfort_status(temperature_c, snapshot),
-                    "automation_status": automation_status,
-                    "last_sensor_seen_at": self._iso_or_none(zone.latest_sensor_seen_at),
-                }
+                ZoneResult(
+                    id=zone.aircon_id,
+                    name=zone.aircon_name,
+                    temperature_c=temperature_c,
+                    humidity_percent=None if stale else zone.latest_humidity_percent,
+                    comfort_status=self._comfort_status(temperature_c, snapshot),
+                    automation_status=automation_status,
+                    last_sensor_seen_at=self._iso_or_none(zone.latest_sensor_seen_at),
+                )
             )
         return payloads
 
     def _quick_alert(
         self,
-        freshness_status: str,
-        automation_status: str,
-        comfort_status: str,
+        freshness_status: FreshnessStatus,
+        automation_status: AutomationStatus,
+        comfort_status: ComfortStatus,
         snapshot: StoreStatusSnapshotView,
         server_time: datetime,
-    ) -> dict | None:
+    ) -> Optional[QuickAlertResult]:
         """freshness·automation·comfort를 우선순위로 훑어 가장 시급한 알림 하나를 고른다(없으면 None)."""
         if freshness_status == "no_data":
-            return {
-                "level": "warning",
-                "title": "센서 데이터가 없습니다",
-                "message": "아직 수신된 센서 데이터가 없습니다.",
-            }
+            return QuickAlertResult(
+                level="warning",
+                title="센서 데이터가 없습니다",
+                message="아직 수신된 센서 데이터가 없습니다.",
+            )
         if freshness_status == "stale":
             age_minutes = (
                 int((server_time - snapshot.latest_sensor_seen_at).total_seconds() // 60)
                 if snapshot.latest_sensor_seen_at
                 else 0
             )
-            return {
-                "level": "warning",
-                "title": "센서 수신이 지연되고 있습니다",
-                "message": f"마지막 센서 수신이 {age_minutes}분 전입니다.",
-            }
+            return QuickAlertResult(
+                level="warning",
+                title="센서 수신이 지연되고 있습니다",
+                message=f"마지막 센서 수신이 {age_minutes}분 전입니다.",
+            )
         if automation_status == "paused":
-            return {
-                "level": "info",
-                "title": "자동제어 중지 요청이 반영됐습니다",
-                "message": "자동제어 중지 요청이 시스템에 반영됐습니다.",
-            }
+            return QuickAlertResult(
+                level="info",
+                title="자동제어 중지 요청이 반영됐습니다",
+                message="자동제어 중지 요청이 시스템에 반영됐습니다.",
+            )
         if comfort_status == "warm":
-            return {
-                "level": "warning",
-                "title": "매장이 설정 범위보다 덥습니다",
-                "message": "현재 온도가 목표 온도 범위를 초과했습니다.",
-            }
+            return QuickAlertResult(
+                level="warning",
+                title="매장이 설정 범위보다 덥습니다",
+                message="현재 온도가 목표 온도 범위를 초과했습니다.",
+            )
         if comfort_status == "cold":
-            return {
-                "level": "warning",
-                "title": "매장이 설정 범위보다 춥습니다",
-                "message": "현재 온도가 목표 온도 범위보다 낮습니다.",
-            }
+            return QuickAlertResult(
+                level="warning",
+                title="매장이 설정 범위보다 춥습니다",
+                message="현재 온도가 목표 온도 범위보다 낮습니다.",
+            )
         return None
 
-    def _savings_estimate(self, store_id: str) -> dict:
+    def _savings_estimate(self, store_id: str) -> SavingsEstimateResult:
         """절감 추정 응답 조각을 조립한다.
 
         수치 산출은 SavingsEstimateService가 정본이다. 여기서는 저장소가 준 입력과
@@ -304,17 +419,17 @@ class GetStoreStatusSnapshotUsecase:
             insufficient_basis="전력량계 실측 데이터가 없어 추정하지 않았습니다",
         )
 
-        return {
-            "period": estimate.period,
-            "estimated_kwh": estimate.estimated_kwh,
-            "avoided_runtime_min": estimate.avoided_runtime_min,
-            "rated_power_kw": estimate.assumed_power_kw,
-            "ac_count": estimate.ac_count,
-            "confidence": estimate.confidence,
-            "method": estimate.method,
-            "basis": estimate.basis,
-            "is_metered": estimate.is_metered,
-        }
+        return SavingsEstimateResult(
+            period=estimate.period,
+            estimated_kwh=estimate.estimated_kwh,
+            avoided_runtime_min=estimate.avoided_runtime_min,
+            rated_power_kw=estimate.assumed_power_kw,
+            ac_count=estimate.ac_count,
+            confidence=estimate.confidence,
+            method=estimate.method,
+            basis=estimate.basis,
+            is_metered=estimate.is_metered,
+        )
 
     def _iso_or_none(self, value: datetime | None) -> str | None:
         """datetime을 ISO 문자열로 변환하고, None이면 None을 반환한다."""

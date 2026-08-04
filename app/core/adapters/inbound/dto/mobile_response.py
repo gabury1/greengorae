@@ -7,9 +7,9 @@
     도메인 모델이나 포트는 여기 등장하지 않는다 — 순전히 바깥 표현.
 """
 
-from typing import Generic, Literal, Optional, TypeVar
+from typing import Generic, Literal, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 
 DataT = TypeVar("DataT")
@@ -20,85 +20,3 @@ class SuccessResponse(BaseModel, Generic[DataT]):
     status: Literal[200] = 200
     data: DataT
     message: None = None
-
-
-class StoreSummaryResponse(BaseModel):
-    id: str
-    name: str
-
-
-class AutomationResponse(BaseModel):
-    status: str
-    label: str
-    pause_reflected_at: Optional[str] = None
-
-
-class SensorStatusResponse(BaseModel):
-    temperature_c: Optional[float] = None
-    humidity_percent: Optional[float] = None
-    last_sensor_seen_at: Optional[str] = None
-
-
-class ComfortResponse(BaseModel):
-    status: str
-    message: Optional[str] = None
-
-
-class ControlResponse(BaseModel):
-    last_applied_at: Optional[str] = None
-
-
-class FreshnessResponse(BaseModel):
-    status: str
-    last_sensor_seen_at: Optional[str] = None
-    server_time: str
-    message: Optional[str] = None
-
-
-class SavingsEstimateResponse(BaseModel):
-    period: str
-    estimated_kwh: Optional[float] = None
-    avoided_runtime_min: Optional[int] = None
-    rated_power_kw: Optional[float] = None
-    ac_count: int
-    confidence: str
-    method: str
-    basis: str
-    # is_metered: 실측 계량 여부. False면 추정치임을 클라이언트가 구분해 표기하도록 노출.
-    is_metered: bool
-
-
-class QuickAlertResponse(BaseModel):
-    level: str
-    title: str
-    message: str
-
-
-class ZoneStatusResponse(BaseModel):
-    # co2_ppm은 필드로 계약엔 존재하되 v1 센서가 미지원 → 항상 None. 필드를 남겨둔 이유는
-    # 클라이언트 스키마 안정성(추후 센서 지원 시 서버만 채우면 됨).
-    """TG-193: 에어컨(zone)별 상태. co2_ppm은 v1 센서 미지원 — 항상 None."""
-
-    id: str
-    name: str
-    temperature_c: Optional[float] = None
-    humidity_percent: Optional[float] = None
-    co2_ppm: Optional[int] = None
-    comfort_status: str
-    automation_status: str
-    last_sensor_seen_at: Optional[str] = None
-
-
-# 홈 화면 한 방(single-shot) 집계 응답: 여러 하위 DTO를 조립해 한 번에 내려준다.
-class MobileHomeResponse(BaseModel):
-    store: StoreSummaryResponse
-    automation: AutomationResponse
-    sensor_status: SensorStatusResponse
-    comfort: ComfortResponse
-    control: ControlResponse
-    freshness: FreshnessResponse
-    savings_estimate: SavingsEstimateResponse
-    quick_alert: Optional[QuickAlertResponse] = None
-    # zones/detail_rows류는 default_factory=list — 응답에 항상 배열 키가 존재하도록(누락 대신 빈 배열).
-    zones: list[ZoneStatusResponse] = Field(default_factory=list)
-    server_time: str
