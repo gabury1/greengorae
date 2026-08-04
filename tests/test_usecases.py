@@ -250,7 +250,7 @@ class TestRegisterHubUsecase:
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index["AA:BB:CC:DD:EE:00"] = hub.id
 
-        register_hub_usecase.execute("AA:BB:CC:DD:EE:00", store_id, "매장 허브")
+        register_hub_usecase.execute(DEVICE_ADMIN, "AA:BB:CC:DD:EE:00", store_id, "매장 허브")
 
         assert fake_repo.hubs[hub.id].store_id == store_id
 
@@ -304,7 +304,7 @@ class TestUnregisterHubUsecase:
         fake_repo.nodes[node1.id] = node1
         fake_repo.nodes[node2.id] = node2
 
-        unpaired_count = unregister_hub_usecase.execute(hub.id, store_id)
+        unpaired_count = unregister_hub_usecase.execute(DEVICE_ADMIN, hub.id, store_id)
 
         assert fake_repo.hubs[hub.id].store_id is None
         assert unpaired_count == 2

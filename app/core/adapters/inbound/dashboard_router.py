@@ -594,10 +594,10 @@ def list_hubs(
 def register_hub(
     store_id: UUID,
     req: RegisterHubRequest,
-    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: RegisterHubUsecase = Depends(get_register_hub_usecase),
 ):
-    result = usecase.execute(req.mac_address, store_id, req.name)
+    result = usecase.execute(admin, req.mac_address, store_id, req.name)
     return success(result)
 
 
@@ -620,10 +620,10 @@ def get_hub_detail(
 def unregister_hub(
     store_id: UUID,
     hub_id: UUID,
-    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: UnregisterHubUsecase = Depends(get_unregister_hub_usecase),
 ):
-    count = usecase.execute(hub_id, store_id)
+    count = usecase.execute(admin, hub_id, store_id)
     return success({"unpaired_nodes": count})
 
 

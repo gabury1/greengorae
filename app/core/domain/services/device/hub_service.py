@@ -1,7 +1,8 @@
 """허브(Hub) 등록·해제·조회 서비스.
 
 핵심 책임:
-  - register/unregister: 허브를 매장에 귀속/해제하고, 그 사실을 audit 로그로 남긴다.
+  - register/unregister: 허브를 매장에 귀속/해제한다. **감사는 여기서 안 남긴다** —
+    행위자를 실어야 하는데 도메인은 세션을 모른다(응용의 `hub_audit` 이 진다).
   - get_detail/list_by_store/get_by_id/list_unregistered: 조회 위임(read-through).
 주요 협력자:
   - HubRepository(포트): 허브 영속성 I/O의 유일한 출구.
@@ -74,20 +75,6 @@ class HubService:
             hub_id=hub.id,
             mutate=lambda h: h.assign_to_store(store_id, name=name, now=now),
         )
-        logger.info(
-            "허브 등록",
-            extra={
-                "_obs": {
-                    "event": "hub_registered",
-                    "log_group": "audit",
-                    "payload": {
-                        "store_id": str(store_id),
-                        "hub_id": str(hub.id),
-                        "hub_mac": hub.mac_address,
-                    },
-                }
-            },
-        )
         # DB를 다시 읽지 않고, 방금 적용한 값으로 in-memory 사본을 만들어 반환(왕복 절약).
         #
         # ⚠️ U 가 돌려준 저장값(`RETURNING *`)으로 바꾸지 말 것 — **이 반환값은 DTO 없이
@@ -101,8 +88,8 @@ class HubService:
 
     def unregister(self, hub_id: UUID, store_id: UUID, *, now: datetime) -> int:
         # store_id까지 매칭해 조회 = 남의 매장 허브를 해제하지 못하게 하는 소유권 가드.
-        # (경계는 아래 U 의 락 술어에도 함께 걸린다 — 여기서 읽는 이유는 audit 로그에
-        #  실을 MAC 을 얻기 위해서다. U 는 갱신된 허브를, `unpair_all` 은 rowcount 만
+        # (경계는 아래 U 의 락 술어에도 함께 걸린다 — 여기서 읽는 이유는 없는 허브를
+        #  HUB_NOT_FOUND 로 거절하기 위해서다. U 는 갱신된 허브를, `unpair_all` 은 rowcount 만
         #  돌려준다. 이 읽기는 `UnitOfWork` 블록 **밖**이다 — R 슬롯은 자기 세션을 따로
         #  열어 합류하지 않으므로 안에 둬도 같은 트랜잭션이 아니다.)
         hub = self.hub_repository.find(store_id=store_id, hub_id=hub_id)
@@ -130,20 +117,6 @@ class HubService:
                 mutate=lambda h: h.release_from_store(now=now),
             )
             count = self.node_repository.unpair_all(hub_id=hub_id)
-        logger.info(
-            "허브 해제",
-            extra={
-                "_obs": {
-                    "event": "hub_unregistered",
-                    "log_group": "audit",
-                    "payload": {
-                        "store_id": str(store_id),
-                        "hub_id": str(hub_id),
-                        "hub_mac": hub.mac_address,
-                    },
-                }
-            },
-        )
         return count  # 정리된 노드-에어컨 매핑 수
 
     def get_detail(self, store_id: UUID, hub_id: UUID) -> HubWithNodesView | None:
