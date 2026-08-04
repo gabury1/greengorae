@@ -6,7 +6,7 @@
       자격을 관리자 세션으로 옮긴 것(`255a7ba`)은 **감사를 붙일 자리를 만든 것**이고,
       실제로 남기는 것은 이 커밋이다. 자리만 만들고 안 쓰면 아무것도 안 바뀐다.
 
-⚠️ 명령 발행은 **비동기**다 — 로그가 뜻하는 것은 "허브에 보냈다"이지 "노드가 리셋됐다"가
+NOTE 명령 발행은 **비동기**다 — 로그가 뜻하는 것은 "허브에 보냈다"이지 "노드가 리셋됐다"가
    아니다. 결과는 ACK 로 따로 온다(`process_ack`). 이벤트 이름을 `…_commanded` 로 둔 이유다.
 """
 
@@ -115,7 +115,7 @@ async def test_node_targeted_commands_name_the_node(request, caplog, fixture_nam
 def test_router_hands_the_whole_session_to_the_usecase(caplog, reset_node_usecase):
     """라우터가 세션을 **온전히** 넘기는지 — 라우트부터 감사까지 한 줄로 관통해서 잰다.
 
-    ⚠️ 이 그물이 왜 따로 필요한가: `tests/wire/` 는 유즈케이스를 stub 으로 갈아끼우고
+    NOTE 이 그물이 왜 따로 필요한가: `tests/wire/` 는 유즈케이스를 stub 으로 갈아끼우고
     그 stub 은 아무 인자나 받는다. 그래서 라우터가 `admin` 대신 `admin.member_id`(문자열)를
     넘기도록 망가뜨려도 **전건이 초록으로 남았다**(2026-08-04 뮤테이션으로 확인). 실제로는
     유즈케이스가 `.member_id` 를 찾다 터지는 런타임 500 이다.

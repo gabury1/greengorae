@@ -8,7 +8,7 @@
 무엇을 재나 — 거절할 때 **명령이 안 나가는 것**까지 잰다. 예외만 재면 "거절했지만 이미
       보낸 뒤" 를 못 잡는다.
 
-⚠️ 매장 축: `Hub.store_id` 는 Optional 이고 `hub_service.unregister` 는 허브를 매장에서
+NOTE 매장 축: `Hub.store_id` 는 Optional 이고 `hub_service.unregister` 는 허브를 매장에서
    뺄 때 노드의 `hub_id` 를 그대로 둔다 — **매장 없는 허브의 노드**가 실제로 생긴다.
    그 상태에 명령이 나가면 안 된다.
 """
@@ -26,7 +26,7 @@ MAC = "AA:BB:CC:DD:EE:01"
 def _register(fake_repo, *, hub, node=None):
     """fake 저장소에 허브(와 노드)를 심는다.
 
-    ⚠️ **MAC 인덱스까지 채운다.** 대역의 `find_by` 는 `_hub_mac_index` 를 보는데, 그건
+    NOTE **MAC 인덱스까지 채운다.** 대역의 `find_by` 는 `_hub_mac_index` 를 보는데, 그건
     실 어댑터의 `uq_hubs_mac_address` 자리다. dict 에만 넣으면 "행은 있는데 유니크 인덱스는
     없는" 상태가 되어, MAC 으로 찾는 경로만 조용히 못 찾는다.
     """

@@ -16,24 +16,11 @@ class AirconDetailResult(BaseModel):
 
     """에어컨 한 대의 쓰기 응답(등록·수정).
 
-    이름의 `Detail` 은 짝이 되는 `StoreAirconSummaryResult`(매장 상세에 딸려 나가는 요약)와
-    가르는 말이다 — 둘 다 에어컨을 싣지만 **무엇 하나를 답하는지가 다르고 변경 이유도
-    다르다**(이쪽은 에어컨 API 계약이 바뀔 때, 저쪽은 매장 상세 화면이 바뀔 때).
-    한때 둘 다 `AirconResult` 였다.
+    `Detail` 은 `StoreAirconSummaryResult`(매장 상세에 딸려 나가는 요약)와 가르는 말이다.
+    변경 이유가 다르다 — 이쪽은 에어컨 API 계약이 바뀔 때, 저쪽은 매장 상세 화면이 바뀔 때.
 
-    **엔티티를 그대로 내보내지 않는다.** 전에는 유즈케이스가 `Aircon` 을 돌려주고 라우터가
-    `AirconResponse.model_validate(result.model_dump())` 로 옮겨 담았다. 그 모양은 도메인에
-    필드가 하나 늘 때 `model_dump()` 가 통째로 넘어가는 자리라, 경계가 어댑터의 조립 한 줄에
-    의존한다(Entity 부품 §6 — *"어딘가에서 이 부품을 그대로 응답에 실으면 필드 이름이 외부
-    계약이 된다"*).
-
-    **응답 DTO 를 걷고 이 타입이 그 자리를 진다.** `AirconResponse` 와 필드가 같지만
-    변경 이유가 다르다 — 저쪽은 어댑터 층이라 응용이 자기 출력을 소유하지 못했다
-    (member 쪽이 2026-08-04 에 같은 이유로 응답 DTO 넷을 걷었다).
-
-    ⚠️ **필드 이름이 외부 계약이다.** 대시보드가 이 모양을 그대로 읽는다
-    (`mapAirconList` 등). wire 스냅샷 `dashboard_create_aircon`·`dashboard_update_aircon`
-    이 바이트로 박제하고 있다.
+    NOTE **필드 이름이 외부 계약이다.** 대시보드가 이 모양을 그대로 읽고, wire 스냅샷
+    `dashboard_create_aircon`·`dashboard_update_aircon` 이 바이트로 박제한다.
     """
 
     id: UUID  # 에어컨 uuid7
@@ -50,10 +37,10 @@ class AirconDetailResult(BaseModel):
 
     @classmethod
     def of(cls, aircon: Aircon) -> "AirconDetailResult":
-        """엔티티에서 화면 모양으로 옮긴다 — **필요한 것만 골라서**.
+        """엔티티에서 화면 모양으로 옮긴다 — 필요한 것만 골라서.
 
-        조립을 결과 타입 자신이 갖는다. 등록·수정 두 경로가 각자 필드를 나열하면
-        하나 늘 때 한 곳만 고치는 사고가 난다.
+        조립을 결과 타입 자신이 갖는다. 등록·수정이 각자 나열하면 필드가 하나 늘 때
+        한 곳만 고치는 사고가 난다.
         """
         return cls(
             id=aircon.id,

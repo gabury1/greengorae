@@ -20,7 +20,7 @@ class CommandIssuedResult(BaseModel):
     사라지고** 오타·누락이 실행 시점까지 간다(백로그 C-1 이 refresh 재발급에서 세던 것과
     같은 모양).
 
-    ⚠️ **필드 이름을 바꾸지 마라.** 대시보드가 `tempioFetch<{ cmd_id: number }>` 로 받는다
+    NOTE **필드 이름을 바꾸지 마라.** 대시보드가 `tempioFetch<{ cmd_id: number }>` 로 받는다
     (`sendSetInterval`·`sendSetProtocol`). 이름이 곧 외부 계약이다.
     """
 
@@ -30,7 +30,7 @@ class CommandIssuedResult(BaseModel):
     def of(cls, command: Command) -> "CommandIssuedResult":
         """발행된 명령에서 결과를 세운다.
 
-        ⚠️ **발행 뒤에 불러야 한다.** 채번이 `CommandService.send_command` 안에서
+        NOTE **발행 뒤에 불러야 한다.** 채번이 `CommandService.send_command` 안에서
         일어나므로 그 전에는 `cmd_id` 가 `0`(미채번 센티널)이다.
         """
         return cls(cmd_id=command.cmd_id)
