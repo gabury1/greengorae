@@ -2,7 +2,7 @@
 
 from uuid import UUID
 from app.core.domain.services.device.hub_service import HubService
-from app.core.domain.models.device.hub import Hub
+from app.core.application.device.result import HubDetailResult
 
 
 class ListHubsUsecase:
@@ -19,5 +19,5 @@ class ListHubsUsecase:
         # 도메인 서비스를 주입받아 보관 — 구체 저장소를 몰라도 되게(의존성 역전).
         self._hub_service = hub_service
 
-    def execute(self, store_id: UUID) -> list[Hub]:
-        return self._hub_service.list_by_store(store_id)
+    def execute(self, store_id: UUID) -> list[HubDetailResult]:
+        return [HubDetailResult.of(hub) for hub in self._hub_service.list_by_store(store_id)]

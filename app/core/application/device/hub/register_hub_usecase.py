@@ -8,7 +8,7 @@ from app.common.clock import utc_now
 from app.core.application.device.hub.hub_audit import emit_hub_audit
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.services.device.hub_service import HubService
-from app.core.domain.models.device.hub import Hub
+from app.core.application.device.result import HubDetailResult
 
 
 class RegisterHubUsecase:
@@ -40,7 +40,9 @@ class RegisterHubUsecase:
         self._hub_service = hub_service
         self._clock = clock
 
-    def execute(self, admin: DashboardSession, mac_address: str, store_id: UUID, name: str) -> Hub:
+    def execute(
+        self, admin: DashboardSession, mac_address: str, store_id: UUID, name: str
+    ) -> HubDetailResult:
         # 검증(존재·미등록)과 배정을 한 도메인 호출로 위임 — 유스케이스는 규칙을 재현하지 않고
         # 도메인 서비스가 원자적으로 결정/반영하게 둔다(트랜잭션 경계·규칙이 한 곳에 모이도록).
         # 1~3. 허브 존재/미등록 검증 → 매장 배정
@@ -53,4 +55,4 @@ class RegisterHubUsecase:
             hub_id=hub.id,
             hub_mac=hub.mac_address,
         )
-        return hub
+        return HubDetailResult.of(hub)
