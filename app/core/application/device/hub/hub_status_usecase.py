@@ -7,7 +7,12 @@ from app.core.domain.services import CommandService
 
 
 class HubStatusUsecase:
-    """허브 상태 조회 유스케이스. HUB_STATUS 명령을 발행하여 허브의 현재 상태를 요청한다."""
+    """허브 상태 조회 유스케이스. HUB_STATUS 명령을 발행하여 허브의 현재 상태를 요청한다.
+
+    NOTE **이 경로는 프로덕션 호출 0건이다**(2026-08-04 측정, 최근 11일). 근거·측정 범위와
+    다시 재는 명령은 `adapters/inbound/device_router.py` 파일 docstring 에 한 벌로 있다.
+    안 밟힌다고 죽은 것은 아니다 — 대시보드 레포에는 부르는 코드가 실재한다.
+    """
 
     def __init__(self, command_service: CommandService):
         self.command_service = command_service
