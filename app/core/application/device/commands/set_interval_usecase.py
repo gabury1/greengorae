@@ -1,6 +1,7 @@
 """센서 보고 주기 설정 유스케이스."""
 
 from app.core.application.device.command_audit import emit_command_audit
+from app.core.application.device.result import CommandIssuedResult
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.services.device.node_config_service import NodeConfigService
 from app.core.domain.services.device.command_service import CommandService
@@ -27,7 +28,7 @@ class SetIntervalUsecase:
 
     async def execute(
         self, admin: DashboardSession, hub_id: str, mac_address: str, interval_sec: int
-    ) -> dict:
+    ) -> CommandIssuedResult:
         # 1. 대상 확인 — 그 허브에 실제로 붙어 있는 노드인가. **발행보다 먼저**여야
         #    거절이 "이미 보낸 뒤" 가 되지 않는다.
         self._node_service.resolve_node_on_hub(mac_address=mac_address, hub_id=hub_id)
@@ -44,4 +45,4 @@ class SetIntervalUsecase:
             cmd_id=cmd.cmd_id,
             node_mac=mac_address,
         )
-        return {"cmd_id": cmd.cmd_id}
+        return CommandIssuedResult.of(cmd)
