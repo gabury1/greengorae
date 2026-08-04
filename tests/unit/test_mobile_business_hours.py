@@ -134,6 +134,10 @@ def test_update_store_business_hours_normalizes_and_persists_store_scoped_hours(
     [
         ({**valid_weekly(), "mon": {"open": "09:00"}}, "partial day"),
         ({**valid_weekly(), "mon": {"open": "24:00", "close": "24:00"}}, "open 24:00"),
+        # 24 시는 자정 마감 한 점(`24:00`)만 특례다. 분이 붙으면 하루 밖의 시각이 되는데,
+        # 파서가 24 시를 만나면 분을 안 보고 `24 * 60` 을 돌려주므로 이 줄이 없으면
+        # `24:30` 이 그대로 저장된다 — 되읽는 쪽은 그 값을 시각으로 믿는다.
+        ({**valid_weekly(), "mon": {"open": "09:00", "close": "24:30"}}, "close 24:30"),
         ({**valid_weekly(), "mon": {"open": "22:00", "close": "09:00"}}, "midnight crossing"),
         ({**valid_weekly(), "mon": {"open": "09:00", "close": "09:00"}}, "same open close"),
         ({**valid_weekly(), "mon": {"open": "09:60", "close": "22:00"}}, "bad minute"),
