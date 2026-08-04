@@ -1047,6 +1047,21 @@ def test_search_finds_a_member_by_the_phone_number_as_typed(db_client):
     assert str(EXTRA_ID) in typed, "구분자를 넣어 친 번호로 못 찾는다"
 
 
+def test_get_unknown_member_returns_404_through_http(db_client):
+    """없는 회원 단건 조회는 **HTTP 404** 다.
+
+    ⚠️ 이 그물이 없던 시절엔 유스케이스의 404 승격을 지워도 단위 1건만 빨개졌다 — 형제
+    라우트(`/users/{id}/memberships`)에는 HTTP 404 테스트가 있는데 이쪽만 없었다.
+    승격이 사라지면 `None` 이 결과 조립으로 흘러 500 이 되고, 화면은 "서버 오류"를 본다.
+    """
+    client, _engine = db_client
+
+    response = client.get("/api/v1/dashboard/users/10000000-0000-7000-8000-0000000000ff")
+
+    assert response.status_code == 404, response.text
+    assert response.json()["code"] == "MEMBER_NOT_FOUND"
+
+
 def test_get_member_does_not_ask_twice_whether_the_member_exists(db_client):
     """GET 단건이 회원 존재를 **한 번만** 묻는다.
 
