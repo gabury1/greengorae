@@ -50,6 +50,8 @@ from app.core.adapters.outbound.persistence.orm.member import MemberRow, Members
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.domain.models.member.member import is_usable_state
 from app.core.domain.services.member import membership_rules_service
+from app.core.domain.models.member.enums.membership_status import MembershipStatus
+from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.ports.contracts.membership import MembershipView
 
 # 멤버십 조회 경로(fetch_memberships·fetch_memberships_for_members·fetch_membership)가
@@ -69,14 +71,21 @@ _MEMBERSHIP_COLUMNS = (
 
 
 def _membership_from_row(row) -> MembershipView:
+    """행 → 소속 투영. 어휘는 **경계에서 enum 으로 좁힌다.**
+
+    `MembershipView` 는 frozen dataclass 라 런타임 검증이 없다 — 원시 문자열을 그대로 담으면
+    타입은 `StoreRole` 이라고 말하는데 실제로는 `str` 이 들어앉는다. 여기서 좁혀야 저장된
+    어휘가 도메인 어휘와 갈릴 때 그 자리에서 터진다(DB CHECK 가 같은 값들을 강제하므로
+    정상 행은 전부 통과한다).
+    """
     return MembershipView(
         id=row["id"],
         member_id=row["member_id"],
         store_id=row["store_id"],
         store_name=row["store_name"],
         store_status=row["store_status"],
-        store_role=row["store_role"],
-        status=row["status"],
+        store_role=StoreRole(row["store_role"]),
+        status=MembershipStatus(row["status"]),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )

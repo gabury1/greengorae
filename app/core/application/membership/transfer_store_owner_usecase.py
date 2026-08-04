@@ -16,8 +16,8 @@ from uuid import UUID
 
 from app.common.clock import utc_now
 from app.core.application.membership.membership_grants import promote_to_owner
-from app.core.application.membership.membership_projection import membership_projection
-from app.core.ports.contracts.membership import MembershipView
+from app.core.application.membership.membership_projection import MembershipResult, membership_projection
+
 from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.membership_repository import MembershipRepository
 from app.core.ports.unit_of_work import UnitOfWork
@@ -32,10 +32,10 @@ class OwnerTransferResult:
     """
 
     store_id: UUID  # 소유권이 옮겨간 매장
-    owner: MembershipView  # 새 owner 의 소속 투영(매장 이름·상태 포함)
+    owner: MembershipResult  # 새 owner 의 소속 투영(매장 이름·상태 포함)
     # 기존 owner. **오늘은 항상 None 이다** — 강등이 이 연산 범위 밖이고(스키마상 다중 owner
     # 허용) 필드는 API 계약상 유지한다. 채우려면 강등을 먼저 정해야 한다.
-    previous_owner: MembershipView | None
+    previous_owner: MembershipResult | None
 
 
 class TransferStoreOwnerUsecase:

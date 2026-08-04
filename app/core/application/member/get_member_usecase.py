@@ -13,6 +13,7 @@ from uuid import UUID
 
 from app.common.error import AppException, MemberErrorCode
 from app.core.domain.models.member.member import Member, MemberStatus
+from app.core.application.membership.membership_projection import MembershipResult
 from app.core.ports.contracts.membership import MembershipView
 from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.member_repository import MemberRepository
@@ -41,14 +42,15 @@ class MemberResult:
     withdrawn_at: datetime | None  # 탈퇴 시각. 탈퇴 안 했으면 None
     created_at: datetime  # 가입 시각
     updated_at: datetime  # 마지막 수정 시각(전이가 없으면 안 움직인다)
-    memberships: list[MembershipView]  # 매장을 조인한 소속 투영. 없으면 빈 리스트
+    memberships: list[MembershipResult]  # 매장을 조인한 소속. 없으면 빈 리스트
 
     @classmethod
     def of(cls, member: Member, memberships: list[MembershipView]) -> "MemberResult":
         """엔티티 + 이미 조회된 소속 투영 → 결과.
 
         소속은 **인자로 받는다.** 여기는 DB 를 모른다 — 소속 목록은 조회 포트
-        (`MembershipQueries.list_memberships`)가 매장을 조인해 만든다.
+        (`MembershipQueries.list_memberships`)가 매장을 조인해 만들고, 그 View 를 여기서
+        결과로 옮긴다(저장소가 만든 모양을 채널로 그대로 흘리지 않는다).
 
         값객체는 표기 한 벌로 풀어서 넣는다. 전에는 행 값을 그대로 실어 저장된 전화번호가
         `010-1234-5678` 과 `01012345678` 로 갈린 채 나갔고, 목록 검색이 그걸 못 찾았다.
@@ -64,7 +66,7 @@ class MemberResult:
             withdrawn_at=member.withdrawn_at,
             created_at=member.created_at,
             updated_at=member.updated_at,
-            memberships=memberships,
+            memberships=[MembershipResult.of(view) for view in memberships],
         )
 
 

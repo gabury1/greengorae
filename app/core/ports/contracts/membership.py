@@ -10,24 +10,22 @@
       파일이었고, 그 전에는 조회 포트도 하나였다(`AdminQueries`). 같은 화면이 함께 쓴다는
       이유로 묶여 있던 것이라 도메인이 갈리자 파일도 갈렸다.
 
-- 상태·역할은 Literal 로 좁혀 계약 자체가 허용값을 강제한다(타입 검사기가 오타·무효값 차단).
+- 상태·역할은 도메인 enum 이 허용값을 강제한다.
 - 전부 frozen dataclass — 경계를 건너는 중 값이 바뀌지 않는다.
 
-⚠️ **두 Literal 은 도메인 enum 을 손으로 베낀 것이다.** `MembershipRole` 은
-   `domain.models.member.enums.store_role.StoreRole` 을, `MembershipStatus` 는
-   `domain.models.member.enums.membership_status.MembershipStatus` 를 베꼈다. 이름에 아직
-   `Dashboard` 가 붙어 있는 것도 그래서다 — 접두어를 걷으면 도메인 enum 과 이름이 부딪힌다.
-   파생으로 바꾸는 것이 답인데, 그때 두 벌이 한 벌이 되므로 개명과 함께 해야 한다(미결).
+NOTICE 역할·상태는 **도메인 enum 을 그대로 쓴다**(`StoreRole`·`MembershipStatus`).
+   2026-08-04 전에는 `DashboardMembershipRole = Literal["owner", ...]` 처럼 같은 값을 손으로
+   베낀 Literal 이었다. 둘은 부분집합도 아닌 **완전 사본**(4/4 · 2/2)이라 좁히는 효과가 없고,
+   enum 에 값을 더하면 여기만 안 늘어 조용히 갈린다. 이름에서 채널(`Dashboard`)을 걷으려다
+   그 enum 과 부딪힌 것도 사실은 "같은 것을 두 번 정의했다"는 신호였다.
 """
 
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from typing import Literal
-
-DashboardMembershipRole = Literal["owner", "manager", "staff", "viewer"]
-DashboardMembershipStatus = Literal["active", "archived"]
+from app.core.domain.models.member.enums.membership_status import MembershipStatus
+from app.core.domain.models.member.enums.store_role import StoreRole
 
 
 @dataclass(frozen=True)
@@ -52,8 +50,8 @@ class MembershipView:
     store_id: UUID
     store_name: str
     store_status: str
-    store_role: DashboardMembershipRole
-    status: DashboardMembershipStatus
+    store_role: StoreRole
+    status: MembershipStatus
     created_at: datetime
     updated_at: datetime
 
@@ -62,4 +60,4 @@ class MembershipView:
 class DashboardInitialMembership:
     # 사용자 생성과 동시에 매장에 소속시킬 때 쓰는 입력 값객체(선택적).
     store_id: UUID
-    store_role: DashboardMembershipRole
+    store_role: StoreRole

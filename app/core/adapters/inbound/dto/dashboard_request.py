@@ -18,6 +18,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.member.enums.membership_status import MembershipStatus
+from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.member import Email
 from app.core.domain.models.store.values.schedule import StoreSchedule
 
@@ -172,8 +174,8 @@ class CreateWorkOrderRequest(BaseModel):
 # (`withdrawn`)은 전이 메서드가 없어 갈 수 없다. 나가는 값은 셋 다 담길 수 있으므로
 # `MemberResult.status` 는 enum 을 그대로 쓴다 — 여기만 좁다.
 SettableMemberStatus = Literal["active", "suspended"]
-DashboardMembershipRole = Literal["owner", "manager", "staff", "viewer"]
-DashboardMembershipStatus = Literal["active", "archived"]
+# 역할·상태는 도메인 enum 을 그대로 쓴다 — pydantic 이 값을 검증하고 모르는 값은 422 다.
+# 전에는 같은 값을 여기서 한 벌 더 적었고, enum 이 늘면 조용히 갈렸다.
 
 
 def _strip_text(v: Any) -> Any:
@@ -243,14 +245,14 @@ class CreateDashboardMembershipRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     store_id: UUID
-    store_role: DashboardMembershipRole = "staff"
+    store_role: StoreRole = StoreRole.STAFF
 
 
 class UpdateDashboardMembershipRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    store_role: Optional[DashboardMembershipRole] = None
-    status: Optional[DashboardMembershipStatus] = None
+    store_role: Optional[StoreRole] = None
+    status: Optional[MembershipStatus] = None
 
     @model_validator(mode="after")
     def validate_partial(self) -> "UpdateDashboardMembershipRequest":

@@ -12,7 +12,7 @@
 from uuid import UUID
 
 from app.common.error import AppException, MemberErrorCode
-from app.core.ports.contracts.membership import MembershipView
+from app.core.application.membership.membership_projection import MembershipResult
 from app.core.ports.queries.membership_queries import MembershipQueries
 
 
@@ -20,9 +20,9 @@ class ListMembershipsUsecase:
     def __init__(self, membership_queries: MembershipQueries):
         self.membership_queries = membership_queries
 
-    def execute(self, member_id: UUID) -> list[MembershipView]:
+    def execute(self, member_id: UUID) -> list[MembershipResult]:
         memberships = self.membership_queries.list_memberships(member_id)
         # None = 회원 자체가 없음(빈 리스트와 구분). 빈 소속은 []로 정상 반환된다.
         if memberships is None:
             raise AppException(MemberErrorCode.MEMBER_NOT_FOUND)
-        return memberships
+        return [MembershipResult.of(view) for view in memberships]

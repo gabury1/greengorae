@@ -1,7 +1,7 @@
 """소속 부여 유스케이스.
 
 목적: 관리자가 회원을 매장에 붙인다. 보관된 소속이 있으면 되살린다.
-핵심 책임: 채널 어휘(`DashboardMembershipRole` 문자열)를 도메인 어휘(`StoreRole`)로 옮기고,
+핵심 책임: 소속 부여를 한 트랜잭션으로 돌리고,
       조립(`membership_grants.grant`)을 한 트랜잭션으로 돌린 뒤 결과를 화면 계약으로 옮긴다.
 주의: 중복 생성 방지·재활성 분기·멱등 판정은 전부 `membership_grants.grant` 안에 있다 —
       여기서 찾지 말 것. 저장소에는 `grant` 원자가 더 이상 없다(2026-08-02): 그 배치가
@@ -17,9 +17,9 @@ from uuid import UUID
 
 from app.common.clock import utc_now
 from app.core.application.membership.membership_grants import grant as grant_membership
-from app.core.application.membership.membership_projection import membership_projection
+from app.core.application.membership.membership_projection import MembershipResult, membership_projection
 from app.core.domain.models.member.enums.store_role import StoreRole
-from app.core.ports.contracts.membership import DashboardMembershipRole, MembershipView
+
 from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.membership_repository import MembershipRepository
 from app.core.ports.unit_of_work import UnitOfWork
@@ -46,8 +46,8 @@ class CreateMembershipUsecase:
         *,
         member_id: UUID,
         store_id: UUID,
-        store_role: DashboardMembershipRole,
-    ) -> MembershipView:
+        store_role: StoreRole,
+    ) -> MembershipResult:
         membership = grant_membership(
             self.unit_of_work,
             self.membership_repository,
