@@ -60,7 +60,6 @@ class RevokeStoreInvitationUsecase:
         self._store_invitation_repository = store_invitation_repository
         self._store_queries = store_queries
         self._unit_of_work = unit_of_work
-        # clock 규약 §2 — usecase 생성자의 키워드 기본값 하나가 앱 시계의 주입점이다.
         self.clock = clock
 
     def execute(self, store_id: UUID) -> StoreInvitationRevoked:

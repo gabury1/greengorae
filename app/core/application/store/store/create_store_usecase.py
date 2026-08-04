@@ -34,7 +34,6 @@ class CreateStoreUsecase:
     ) -> None:
         # 구체 DB 클래스가 아니라 포트 타입을 받는다 → 의존성 역전 유지.
         self.store_repository = store_repository
-        # clock 규약 §2 — usecase 생성자의 키워드 기본값 하나가 앱 시계의 주입점이다.
         # ⚠️ 이 시각은 **저장되지 않는다.** `Store.register_as_submitted` 가 요구하는
         # `created_at`/`updated_at` 을 채우지만 저장소는 그 값을 `.values()` 에 안 넣고
         # `server_default now()`(DB 시계)를 받는다 — 규약 §6 판정 (b), 매장 목록 정렬

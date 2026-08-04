@@ -83,7 +83,6 @@ class CreateStoreInvitationUsecase:
         # 시크릿은 도메인이 아니다 — 소유자는 `Settings.invite_code_hash_secret` 이고
         # 배선은 container 가 진다(`invite_code.py` 모듈 docstring).
         self._invite_code_hash_secret = invite_code_hash_secret
-        # clock 규약 §2 — usecase 생성자의 키워드 기본값 하나가 앱 시계의 주입점이다.
         self.clock = clock
 
     def execute(

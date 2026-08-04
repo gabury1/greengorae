@@ -50,7 +50,6 @@ class CompleteWorkOrderUsecase:
         self._stores = store_repository
         self._work_order_queries = work_order_queries
         self._uow = unit_of_work
-        # clock 규약 §2 — usecase 생성자의 키워드 기본값 하나가 앱 시계의 주입점이다.
         # ⚠️ 이 시각은 **저장되지 않는다.** `WorkOrder.complete` 가 요구하는 `now` 를
         # 채우지만 저장소는 그 값을 `.values()` 에 안 넣고 `func.now()`(DB 시계)를 찍는다
         # (규약 §6 판정 (c)). `Store.activate` 쪽도 같다 — 매장 U 슬롯이

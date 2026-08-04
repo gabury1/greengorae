@@ -68,7 +68,6 @@ class CreateWorkOrderUsecase:
         # 존재 판정만 쓴다 — 엔티티를 세우면 재구성 실패가 새 실패 모드로 붙는다
         # (`ports/queries/store_queries.py` 의 `exists` docstring).
         self._stores = store_queries
-        # clock 규약 §2 — usecase 생성자의 키워드 기본값 하나가 앱 시계의 주입점이다.
         # ⚠️ 이 시각은 **저장되지 않는다.** `WorkOrder.schedule` 이 요구하는
         # `created_at`/`updated_at` 을 채우지만 저장소는 그 값을 `.values()` 에 안 넣고
         # `server_default now()`(DB 시계)를 받는다 — 규약 §6 판정 (b), 목록 정렬 키라

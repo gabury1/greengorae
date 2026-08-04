@@ -30,7 +30,6 @@ class SaveStoreScheduleUsecase:
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self.store_repository = store_repository
-        # clock 규약 §2 — 전에는 `datetime.now(timezone.utc)` 를 직접 읽었다.
         self.clock = clock
 
     def execute(self, store_id: UUID, schedule: StoreSchedule) -> StoreScheduleResult:

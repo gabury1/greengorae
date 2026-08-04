@@ -23,9 +23,6 @@ class GetStoreScheduleUsecase:
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self.store_queries = store_queries
-        # clock 규약 §2 — 전에는 `datetime.now(timezone.utc)` 를 직접 읽었다
-        # (`test_clock_injection_convention._WALL_CLOCK_READS` 의 동결 인벤토리에
-        #  "각 도메인 전환 때 주입으로 올린다"로 적혀 있던 자리).
         self.clock = clock
 
     def execute(self, store_id: str) -> StoreScheduleResult:
