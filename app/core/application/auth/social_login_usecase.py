@@ -11,9 +11,10 @@ from app.core.domain.services.auth_service import (
     ACCESS_TOKEN_TTL,
     JOIN_STORE_TOKEN_TTL,
     REFRESH_TOKEN_TTL,
-    grant_tokens,
+    issue_join_store_token,
+    issue_session_tokens,
 )
-from app.core.ports.contracts.session import SessionIssued, StoreJoinRequired, StoreJoinToken
+from app.core.ports.contracts.session import SessionIssued, StoreJoinRequired
 from app.core.domain.models.member.member import Member
 from app.core.ports.queries.auth_queries import AuthQueries
 from app.core.ports.repositories.auth_repository import AuthRepository
@@ -120,27 +121,33 @@ class SocialLoginUsecase:
         # 소속이 없으면 None 이고, 그 갈래를 어떻게 다룰지는 도메인이 정한다.
         context = self.auth_queries.find_active_membership_context_by_member_id(member.id)
 
-        # 어떤 토큰을 줄지는 한 곳이 정한다 — 매장 소속이 없으면 세션 대신 가입 토큰.
-        # 그 갈래의 근거는 도메인(`auth_service.grant_tokens`)에 있고, 여기서는 결과를 받아
-        # 밖으로 나갈 모양으로 옮겨 담고 로그만 남긴다.
-        grant = grant_tokens(
-            self.auth_repository,
-            self.token_issuer,
-            self.unit_of_work,
-            member.id,
-            context,
-            now=self.clock(),
-            token_id_factory=self.token_id_factory,
-            access_token_ttl=self.access_token_ttl,
-            refresh_token_ttl=self.refresh_token_ttl,
-            join_store_token_ttl=self.join_store_token_ttl,
-        )
-        if isinstance(grant, StoreJoinToken):
+        # **갈래는 여기가 진다** — "소속이 있나"로 로그인 시나리오가 갈리기 때문이다.
+        # 2026-08-04 전에는 도메인의 `grant_tokens` 가 이 갈래를 들고 있었는데, 그 함수를
+        # 쓰는 호출부가 여기 하나뿐이라 갈래를 올리고 걷었다(껍데기 둘이 함께 사라졌다).
+        if context is None:
             return StoreJoinRequired(
                 member_id=member.id,
-                join_store_token=grant.join_store_token,
+                join_store_token=issue_join_store_token(
+                    self.token_issuer,
+                    member.id,
+                    now=self.clock(),
+                    join_store_token_ttl=self.join_store_token_ttl,
+                ),
             )
-        result = session_issued(context, grant)
+
+        # 경계는 여기서 연다 — 선행 활성 토큰 폐기와 새 행 INSERT 가 한 덩어리여야
+        # "회원당 활성 토큰 1개"(부분 유니크)가 지켜진다.
+        with self.unit_of_work:
+            tokens = issue_session_tokens(
+                self.auth_repository,
+                self.token_issuer,
+                context,
+                now=self.clock(),
+                token_id_factory=self.token_id_factory,
+                access_token_ttl=self.access_token_ttl,
+                refresh_token_ttl=self.refresh_token_ttl,
+            )
+        result = session_issued(context, tokens)
 
         logger.info(
             "로그인 성공",

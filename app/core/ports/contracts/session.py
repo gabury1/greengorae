@@ -10,7 +10,7 @@
 
 같은 "발급 결과"인데 **누가 만들고 누가 받는지**가 달라 층이 둘이다.
 
-    도메인 → 응용     SessionTokens · StoreJoinToken     발행된 토큰 문자열만
+    도메인 → 응용     SessionTokens                      발행된 토큰 문자열만
     응용 → 채널 밖    SessionIssued · StoreJoinRequired  거기에 신원·매장을 얹은 것
 
 도메인 서비스는 **무엇을 줄지 정하고 그것을 만드는 일**만 한다 — 조회도 조립도 하지 않으므로
@@ -44,17 +44,6 @@ class SessionTokens:
 
     access_token: str
     refresh_token: str
-
-
-@dataclass(frozen=True)
-class StoreJoinToken:
-    """도메인이 발행한 매장 가입 토큰 — 아직 소속이 없어 세션을 못 여는 경우."""
-
-    join_store_token: str
-
-
-# 도메인의 발급 진입점이 돌려주는 갈래. "세션이냐 가입 유도냐"를 타입으로 가른다.
-TokenGrant = SessionTokens | StoreJoinToken
 
 
 @dataclass(frozen=True)

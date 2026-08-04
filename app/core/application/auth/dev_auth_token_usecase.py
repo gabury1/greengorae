@@ -5,7 +5,7 @@ from uuid import UUID
 from app.common.clock import utc_now
 from app.common.error import AppException, AuthErrorCode
 from app.core.application.auth.helpers.session_builder import session_issued
-from app.core.domain.services.auth_service import ACCESS_TOKEN_TTL, REFRESH_TOKEN_TTL, grant_session
+from app.core.domain.services.auth_service import ACCESS_TOKEN_TTL, REFRESH_TOKEN_TTL, issue_session_tokens
 from app.core.ports.queries.auth_queries import AuthQueries
 from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.unit_of_work import UnitOfWork
@@ -60,16 +60,19 @@ class DevAuthTokenUsecase:
                 member_id,
                 store_id,
             )
-        # 개발용 발급은 seed 된 멤버십을 전제하므로 소속 없는 갈래가 없다 — `grant_session` 은
-        # 컨텍스트가 없거나 쓸 수 없으면 그대로 예외를 던진다(AUTH_MEMBERSHIP_NOT_FOUND).
-        tokens = grant_session(
-            self.auth_repository,
-            self.token_issuer,
-            self.unit_of_work,
-            context,
-            now=self.clock(),
-            token_id_factory=self.token_id_factory,
-            access_token_ttl=self.access_token_ttl,
-            refresh_token_ttl=self.refresh_token_ttl,
-        )
+        # 개발용 발급은 seed 된 멤버십을 전제하므로 소속 없는 갈래가 없다 —
+        # `issue_session_tokens` 는 컨텍스트가 없거나 쓸 수 없으면 예외를 던진다.
+        #
+        # **경계는 여기서 연다.** 선행 활성 토큰 폐기와 새 행 INSERT 가 한 덩어리여야
+        # "회원당 활성 토큰 1개"(부분 유니크)가 지켜진다 — 도메인 서비스는 그 안에서 돈다.
+        with self.unit_of_work:
+            tokens = issue_session_tokens(
+                self.auth_repository,
+                self.token_issuer,
+                context,
+                now=self.clock(),
+                token_id_factory=self.token_id_factory,
+                access_token_ttl=self.access_token_ttl,
+                refresh_token_ttl=self.refresh_token_ttl,
+            )
         return session_issued(context, tokens)

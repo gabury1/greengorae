@@ -11,7 +11,7 @@
     거기는 **초대 한 장의 소비**다(그쪽 모듈 docstring).
   - 포트 AuthRepository: 리프레시 토큰 저장(발급 헬퍼 내부).
   - 포트 TokenIssuer/TokenVerifier: 조인 토큰 검증 및 세션 토큰 서명.
-  - domain/services/auth_service.grant_session: 세션 허용 판정·토큰 발급·리프레시 저장 위임.
+  - domain/services/auth_service.issue_session_tokens: 세션 허용 판정·토큰 발급·리프레시 저장 위임.
 """
 
 import logging
@@ -21,7 +21,7 @@ from app.core.application.auth.helpers.session_builder import session_issued
 from app.core.application.auth.redeem_store_invitation_usecase import (
     RedeemStoreInvitationUsecase,
 )
-from app.core.domain.services.auth_service import ACCESS_TOKEN_TTL, REFRESH_TOKEN_TTL, grant_session
+from app.core.domain.services.auth_service import ACCESS_TOKEN_TTL, REFRESH_TOKEN_TTL, issue_session_tokens
 from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.external.auth_token import TokenIssuer, TokenVerifier
 from app.core.ports.unit_of_work import UnitOfWork
@@ -72,17 +72,21 @@ class JoinStoreUsecase:
         # 3) 검증·발급은 단일 진입점에 맡긴다. 방금 만든 컨텍스트를 그대로 넘겨 재조회를 아끼고,
         #    무엇보다 **어느 매장인지 확정된 상태**를 유지한다 — 활성 멤버십이 여럿일 수 있어
         #    member_id 만으로 다시 고르면 방금 가입한 매장이 아닐 수 있다(20260728_0001).
-        #    바로 위에서 멤버십을 확보했으므로 소속 없는 갈래가 없다 — `grant_session` 을 쓴다.
-        tokens = grant_session(
-            self.auth_repository,
-            self.token_service,
-            self.unit_of_work,
-            context,
-            now=now,
-            token_id_factory=self.token_id_factory,
-            access_token_ttl=self.access_token_ttl,
-            refresh_token_ttl=self.refresh_token_ttl,
-        )
+        #    바로 위에서 멤버십을 확보했으므로 소속 없는 갈래가 없다.
+        #
+        # ⚠️ **초대 소비 트랜잭션이 닫힌 뒤에 연다.** 위 2)가 자기 UoW 를 열고 닫았고,
+        # 중첩은 포트가 RuntimeError 로 거절한다. 그래서 이 둘은 여전히 두 트랜잭션이다 —
+        # 초대는 소진됐는데 refresh 행이 없는 창이 남는다(초벌 발견, 이 판 밖).
+        with self.unit_of_work:
+            tokens = issue_session_tokens(
+                self.auth_repository,
+                self.token_service,
+                context,
+                now=now,
+                token_id_factory=self.token_id_factory,
+                access_token_ttl=self.access_token_ttl,
+                refresh_token_ttl=self.refresh_token_ttl,
+            )
         result = session_issued(context, tokens)
 
         logger.info(
