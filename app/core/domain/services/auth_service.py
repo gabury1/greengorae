@@ -21,6 +21,7 @@ from uuid import UUID, uuid4
 
 from app.common.error import AppException, AuthErrorCode
 from app.core.domain.models.auth.read_models import AuthMember, AuthMembershipContext
+from app.core.domain.models.member.enums.membership_status import MembershipStatus
 from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.domain.models.member.member import Member, is_usable_state
 from app.core.ports.contracts.session import SessionTokens
@@ -70,11 +71,11 @@ def ensure_session_context_allowed(
     if context is None:
         raise AppException(AuthErrorCode.AUTH_MEMBERSHIP_NOT_FOUND)
     ensure_member_allowed(context.member)
-    if context.membership.status != "active":
+    if context.membership.status is not MembershipStatus.ACTIVE:
         raise AppException(AuthErrorCode.AUTH_MEMBERSHIP_NOT_FOUND)
-    # 연결 키가 ONBOARDING 매장에서 발급·소비되므로 세션도 거기까지 연다 —
-    # INACTIVE·ARCHIVED 는 계속 거부(소비 게이트와 같은 기준).
-    if require_active_store and context.store.status not in ("ACTIVE", "ONBOARDING"):
+    # 조건의 정본은 `StoreStatus.is_connectable` 이다 — 연결 키가 ONBOARDING 매장에서
+    # 발급·소비되므로 세션도 거기까지 열린다.
+    if require_active_store and not context.store.status.is_connectable:
         raise AppException(AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
     return context
 

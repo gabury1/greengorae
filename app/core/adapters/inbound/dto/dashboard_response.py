@@ -25,34 +25,6 @@ class SuccessResponse(BaseModel, Generic[DataT]):
     message: None = None
 
 
-class DashboardMetricResponse(BaseModel):
-    temperature_c: Optional[float] = None
-    humidity_percent: Optional[float] = None
-    measured_at: Optional[str] = None
-
-
-class DashboardDeviceSummaryResponse(BaseModel):
-    online_hub_count: int
-    total_hub_count: int
-    online_node_count: int
-    total_node_count: int
-
-
-class DashboardStoreSummaryResponse(BaseModel):
-    id: str
-    name: str
-    region: str
-    status: str
-    latest_metric: Optional[DashboardMetricResponse] = None
-    devices: DashboardDeviceSummaryResponse
-    today_command_count: int
-    alert_count: int
-
-
-class DashboardStoreListsResponse(BaseModel):
-    items: list[DashboardStoreSummaryResponse]
-
-
 class StoreInvitationResponse(BaseModel):
     store_id: UUID
     connection_key: str

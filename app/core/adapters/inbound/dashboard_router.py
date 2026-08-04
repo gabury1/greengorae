@@ -66,13 +66,10 @@ from app.core.adapters.inbound.dto.dashboard_request import (
 # Result 는 배럴로 재수출하지 않는다 — 그 usecase 곁의 라우터만 응답 모양으로 쓴다.
 from app.core.application.store.schedule.result.store_schedule_result import StoreScheduleResult
 from app.core.application.store.store.get_store_detail_usecase import StoreDetailResult
+from app.core.application.store.store.list_stores_usecase import StoreListResult
 from app.core.adapters.inbound.dto.dashboard_response import (
     CommandLogResponse,
     CommandLogsResponse,
-    DashboardDeviceSummaryResponse,
-    DashboardMetricResponse,
-    DashboardStoreListsResponse,
-    DashboardStoreSummaryResponse,
     ManualControlResponse,
     SensorReadingLogResponse,
     SensorReadingLogsResponse,
@@ -321,42 +318,12 @@ def create_store(
     )
 
 
-@dashboard_router.get("/stores", response_model=SuccessResponse[DashboardStoreListsResponse])
+@dashboard_router.get("/stores", response_model=SuccessResponse[StoreListResult])
 def list_stores(
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ListStoresUsecase = Depends(get_dashboard_list_stores_usecase),
 ):
-    stores = usecase.execute()
-    return SuccessResponse(
-        data=DashboardStoreListsResponse(
-            items=[
-                DashboardStoreSummaryResponse(
-                    id=store.id,
-                    name=store.name,
-                    region=store.region,
-                    status=store.status,
-                    latest_metric=(
-                        DashboardMetricResponse(
-                            temperature_c=store.latest_metric.temperature_c,
-                            humidity_percent=store.latest_metric.humidity_percent,
-                            measured_at=store.latest_metric.measured_at,
-                        )
-                        if store.latest_metric is not None
-                        else None
-                    ),
-                    devices=DashboardDeviceSummaryResponse(
-                        online_hub_count=store.devices.online_hub_count,
-                        total_hub_count=store.devices.total_hub_count,
-                        online_node_count=store.devices.online_node_count,
-                        total_node_count=store.devices.total_node_count,
-                    ),
-                    today_command_count=store.today_command_count,
-                    alert_count=store.alert_count,
-                )
-                for store in stores
-            ]
-        )
-    )
+    return SuccessResponse(data=usecase.execute())
 
 
 @dashboard_router.get("/stores/{store_id}", response_model=SuccessResponse[StoreDetailResult])

@@ -74,6 +74,10 @@ def test_dashboard_manual_control_endpoint_returns_failed_status_in_success_enve
 def test_dashboard_store_list_passes_latest_metric_through():
     """BE5: 라우터가 latest_metric=None을 하드코딩하지 않고 모델값을 통과시킨다."""
     from app.common.dependencies import get_dashboard_list_stores_usecase
+    from app.core.application.store.store.list_stores_usecase import (
+        StoreListResult,
+        StoreSummaryResult,
+    )
     from app.core.ports.contracts.dashboard import (
         DeviceSummaryView,
         MetricView,
@@ -82,6 +86,10 @@ def test_dashboard_store_list_passes_latest_metric_through():
 
     class FakeListStoresUsecase:
         def execute(self):
+            return StoreListResult(items=[StoreSummaryResult.of(view) for view in self._views()])
+
+        @staticmethod
+        def _views():
             return [
                 StoreSummaryView(
                     id="store-1",

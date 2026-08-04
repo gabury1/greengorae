@@ -27,6 +27,10 @@ from app.core.adapters.outbound.persistence.orm.member import (
 from app.core.adapters.outbound.persistence.orm.store import (
     StoreRow,
 )
+from app.core.domain.models.member.enums.membership_status import MembershipStatus
+from app.core.domain.models.member.enums.store_role import StoreRole
+from app.core.domain.models.member.member import MemberStatus, OauthProvider
+from app.core.domain.models.store.enums.store_status import StoreStatus
 from app.core.domain.models.auth.read_models import (
     AuthMember,
     AuthMembership,
@@ -117,21 +121,21 @@ def _context(row) -> AuthMembershipContext:
             id=member_orm.id,
             email=member_orm.email,
             name=member_orm.name,
-            oauth_provider=member_orm.oauth_provider,
-            status=member_orm.status,
+            oauth_provider=OauthProvider(member_orm.oauth_provider),
+            status=MemberStatus(member_orm.status),
             withdrawn_at=member_orm.withdrawn_at,
         ),
         store=AuthStore(
             id=store_orm.id,
             name=store_orm.name,
             address=store_orm.address,
-            status=store_orm.status,
+            status=StoreStatus(store_orm.status),
         ),
         membership=AuthMembership(
             id=membership_orm.id,
             member_id=membership_orm.member_id,
             store_id=membership_orm.store_id,
-            store_role=membership_orm.store_role,
-            status=membership_orm.status,
+            store_role=StoreRole(membership_orm.store_role),
+            status=MembershipStatus(membership_orm.status),
         ),
     )

@@ -32,6 +32,7 @@ from app.core.adapters.inbound.dto.mobile_request import (
     FeedbackRequest,
     TemperatureRangeRequest,
 )
+
 # Result 는 배럴로 재수출하지 않는다 — 그 usecase 곁의 라우터만 응답 모양으로 쓴다.
 from app.core.application.store.settings.get_store_settings_usecase import MobileSettingsResult
 from app.core.application.store.settings.update_store_business_hours_usecase import (
@@ -118,4 +119,3 @@ def update_mobile_business_hours(
     usecase: UpdateStoreBusinessHoursUsecase = Depends(get_update_mobile_business_hours_usecase),
 ):
     return success(usecase.execute(session, weekly=request.weekly, overrides=request.overrides))
-

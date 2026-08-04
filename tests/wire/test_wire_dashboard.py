@@ -17,6 +17,10 @@ from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
+from app.core.application.store.store.list_stores_usecase import (
+    StoreListResult,
+    StoreSummaryResult,
+)
 from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums.command_source import CommandSource
 from app.core.domain.models.device.enums.command_status import CommandStatus
@@ -434,23 +438,29 @@ def test_wire_dashboard_list_stores(wire_app, client):
     stub(
         wire_app,
         get_dashboard_list_stores_usecase,
-        [
-            StoreSummaryView(
-                id=STORE_ID,
-                name="본죽 안양성원점",
-                region="경기",
-                status="ACTIVE",
-                latest_metric=MetricView(temperature_c=25.5, humidity_percent=48.0, measured_at=DT_ISO),
-                devices=DeviceSummaryView(
-                    online_hub_count=1,
-                    total_hub_count=1,
-                    online_node_count=2,
-                    total_node_count=2,
-                ),
-                today_command_count=3,
-                alert_count=0,
-            )
-        ],
+        StoreListResult(
+            items=[
+                StoreSummaryResult.of(
+                    StoreSummaryView(
+                        id=STORE_ID,
+                        name="본죽 안양성원점",
+                        region="경기",
+                        status="ACTIVE",
+                        latest_metric=MetricView(
+                            temperature_c=25.5, humidity_percent=48.0, measured_at=DT_ISO
+                        ),
+                        devices=DeviceSummaryView(
+                            online_hub_count=1,
+                            total_hub_count=1,
+                            online_node_count=2,
+                            total_node_count=2,
+                        ),
+                        today_command_count=3,
+                        alert_count=0,
+                    )
+                )
+            ]
+        ),
     )
 
     assert_wire("dashboard_list_stores", client.get(f"{BASE}/stores"))
@@ -465,23 +475,27 @@ def test_wire_dashboard_list_stores_uuid_case_passthrough(wire_app, client):
     stub(
         wire_app,
         get_dashboard_list_stores_usecase,
-        [
-            StoreSummaryView(
-                id=STORE_ID.upper(),
-                name="본죽 안양성원점",
-                region="경기",
-                status="ACTIVE",
-                latest_metric=None,
-                devices=DeviceSummaryView(
-                    online_hub_count=0,
-                    total_hub_count=0,
-                    online_node_count=0,
-                    total_node_count=0,
-                ),
-                today_command_count=0,
-                alert_count=0,
-            )
-        ],
+        StoreListResult(
+            items=[
+                StoreSummaryResult.of(
+                    StoreSummaryView(
+                        id=STORE_ID.upper(),
+                        name="본죽 안양성원점",
+                        region="경기",
+                        status="ACTIVE",
+                        latest_metric=None,
+                        devices=DeviceSummaryView(
+                            online_hub_count=0,
+                            total_hub_count=0,
+                            online_node_count=0,
+                            total_node_count=0,
+                        ),
+                        today_command_count=0,
+                        alert_count=0,
+                    )
+                )
+            ]
+        ),
     )
 
     assert_wire("dashboard_list_stores_uuid_case", client.get(f"{BASE}/stores"))

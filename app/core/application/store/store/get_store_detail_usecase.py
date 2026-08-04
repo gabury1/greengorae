@@ -37,9 +37,8 @@ class MetricResult(BaseModel):
 
     대표 센서의 마지막 리딩에서 옮겨 담는다.
 
-    ⚠️ 어댑터의 `DashboardMetricResponse` 와 같은 모양이 잠시 두 벌이다 —
-    그쪽은 아직 `GET /dashboard/stores`(목록)가 쓰고 있고, 그 유즈케이스가
-    이 규율로 넘어올 때 접힌다. 필드가 바뀌면 두 곳을 함께 고쳐야 한다.
+    ⚠️ 목록 쪽에도 같은 이름의 `MetricResult` 가 있다(`list_stores_usecase`). 두 화면이
+    각자 자기 Result 를 갖는 것이라 합치지 않는다 — 목록이 필드를 늘려도 상세가 안 흔들린다.
     """
 
     # 섭씨. 센서가 아직 한 번도 보고하지 않았으면 없다(신규 매장·센서 미연결).

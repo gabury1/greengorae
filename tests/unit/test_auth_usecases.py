@@ -26,6 +26,9 @@ from app.core.application.auth import (
 )
 from app.core.application.auth import JoinStoreUsecase
 from app.core.domain.models.auth.refresh_token import RefreshToken
+from app.core.domain.models.member.enums.membership_status import MembershipStatus
+from app.core.domain.models.member.enums.store_role import StoreRole
+from app.core.domain.models.store.enums.store_status import StoreStatus
 from app.core.ports.repositories.auth_repository import (
     AuthMember,
     AuthMembership,
@@ -92,18 +95,21 @@ def membership_context(
 ) -> AuthMembershipContext:
     return AuthMembershipContext(
         member=member(status=member_status, withdrawn_at=withdrawn_at),
+        # 어휘로 좁혀 담는다 — 실물 어댑터도 경계에서 그렇게 한다(2026-08-04).
+        # 원시 문자열을 담으면 타입은 enum 이라 말하는데 `str` 이 들어앉아, 정체성 비교
+        # (`is`)가 조용히 거짓이 된다.
         store=AuthStore(
             id=STORE_ID,
             name="Tempio Store",
             address="Seoul",
-            status=store_status,
+            status=StoreStatus(store_status),
         ),
         membership=AuthMembership(
             id=MEMBERSHIP_ID,
             member_id=MEMBER_ID,
             store_id=STORE_ID,
-            store_role=store_role,
-            status=membership_status,
+            store_role=StoreRole(store_role),
+            status=MembershipStatus(membership_status),
         ),
     )
 

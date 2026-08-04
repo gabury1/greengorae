@@ -388,7 +388,7 @@ class Store(BaseModel):
         Returns:
             운영 중이거나 준비 중이면 True.
         """
-        return self.status in (StoreStatus.ACTIVE, StoreStatus.ONBOARDING)
+        return self.status.is_connectable
 
     def can_activate(self) -> bool:
         """운영 시작으로 갈 수 있나. 보관 종료된 매장은 되살리지 않는다."""

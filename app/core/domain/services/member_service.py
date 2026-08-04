@@ -30,15 +30,16 @@
 from datetime import datetime
 
 from app.core.domain.models.member.member import is_usable_state
+from app.core.domain.models.store.enums.store_status import StoreStatus
+
 from app.common.error import AppException, AuthErrorCode, MemberErrorCode, StoreErrorCode
 
-# 연결 키 발급/소비가 허용되는 매장 상태 — 매장이 폐업(ARCHIVED)·중단(INACTIVE)이면
-# 새 연결 키를 내주거나 그 매장으로 합류시키지 않는다(업무 정책 상수).
-_CONNECTABLE_STORE_STATUSES = ("ACTIVE", "ONBOARDING")
-
-
 def is_connectable_store_status(store_status: str) -> bool:
-    """매장이 신규/재활성 소속을 받아도 되는 운영 상태(ACTIVE/ONBOARDING)인지만 판정한다.
+    """매장이 신규/재활성 소속을 받아도 되는 상태인지만 판정한다.
+
+    **조건의 정본은 `StoreStatus.is_connectable` 이다** — 여기는 원시 문자열을 그 어휘로
+    좁혀 물어보는 얇은 층이다(2026-08-04 전에는 `("ACTIVE", "ONBOARDING")` 튜플을 여기
+    한 벌 더 적고 있었다).
 
     매장 존재 여부는 여기서 판정하지 않는다(호출자가 이미 조회해 status 문자열을 쥐고
     있다는 전제) — 이 파일 안의 `ensure_store_invitable`·`ensure_invitation_store_active`뿐
@@ -53,10 +54,14 @@ def is_connectable_store_status(store_status: str) -> bool:
 
     Args:
         store_status: 매장의 현재 상태(매장이 존재한다는 전제로 이미 조회된 값).
+            어휘 밖 문자열이면 `False` — 모르는 상태를 통과시키지 않는다.
     Returns:
-        ACTIVE/ONBOARDING이면 True.
+        연결 가능한 상태면 True.
     """
-    return store_status in _CONNECTABLE_STORE_STATUSES
+    try:
+        return StoreStatus(store_status).is_connectable
+    except ValueError:
+        return False
 
 
 def ensure_store_invitable(store_status: str | None) -> None:
