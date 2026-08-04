@@ -11,17 +11,17 @@ from app.core.domain.models.device.enums.aircon_status import AirconStatus
 
 
 class AirconDetailResult(BaseModel):
-    # 응답 본문 그 자체다 — 라우터가 이 타입을 그대로 통과시킨다.
-    model_config = ConfigDict(frozen=True)
-
     """에어컨 한 대의 쓰기 응답(등록·수정).
 
     `Detail` 은 `StoreAirconSummaryResult`(매장 상세에 딸려 나가는 요약)와 가르는 말이다.
     변경 이유가 다르다 — 이쪽은 에어컨 API 계약이 바뀔 때, 저쪽은 매장 상세 화면이 바뀔 때.
 
-    NOTE **필드 이름이 외부 계약이다.** 대시보드가 이 모양을 그대로 읽고, wire 스냅샷
-    `dashboard_create_aircon`·`dashboard_update_aircon` 이 바이트로 박제한다.
+    필드 이름이 외부 계약이다 — 대시보드가 이 모양을 그대로 읽고 wire 스냅샷 둘이
+    바이트로 박제한다.
     """
+
+    # 응답 본문 그 자체다 — 라우터가 이 타입을 그대로 통과시킨다.
+    model_config = ConfigDict(frozen=True)
 
     id: UUID  # 에어컨 uuid7
     store_id: UUID  # 소속 매장

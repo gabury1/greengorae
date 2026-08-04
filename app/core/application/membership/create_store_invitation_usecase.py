@@ -63,7 +63,6 @@ def _generate_connection_key() -> str:
     return "".join(secrets.choice(_CONNECTION_KEY_ALPHABET) for _ in range(_CONNECTION_KEY_LENGTH))
 
 
-
 @dataclass(frozen=True)
 class StoreInvitationIssued:
     """발급된 연결 키 한 장 — 화면이 그대로 보여준다.
@@ -76,6 +75,7 @@ class StoreInvitationIssued:
     connection_key: str  # 점주에게 전달할 평문 키. 다시 조회할 수 없다
     invite_role: StoreRole  # 이 키로 합류하면 받는 역할
     expires_at: datetime  # 만료 시각(UTC). 지나면 소비되지 않는다
+
 
 class CreateStoreInvitationUsecase:
     """평문 연결 키를 생성해 해시로 옮겨 저장하고, 평문 키를 한 번만 반환한다."""

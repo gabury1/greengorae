@@ -15,10 +15,10 @@ from app.core.ports.contracts.membership import MembershipView
 
 
 class MembershipResult(BaseModel):
+    """소속 한 건이 응용을 떠나 채널로 나가는 모양."""
+
     # 응답 본문 그 자체다 — 라우터가 이 타입을 `response_model` 로 선언하고 통과시킨다.
     model_config = ConfigDict(frozen=True)
-
-    """소속 한 건이 응용을 떠나 채널로 나가는 모양."""
 
     id: UUID  # 소속 uuid7
     member_id: UUID  # 소속된 회원

@@ -14,9 +14,6 @@ from app.core.ports.contracts.membership import MembershipView
 
 
 class MemberDetailResult(BaseModel):
-    # 응답 본문 그 자체다 — 라우터가 이 타입을 `response_model` 로 선언하고 통과시킨다.
-    model_config = ConfigDict(frozen=True)
-
     """회원 한 명의 상세가 응용을 떠나 채널로 나가는 모양.
 
     이름의 `Detail` 은 짝이 되는 `MemberListResult`(한 페이지)와 가르는 말이다 —
@@ -30,6 +27,9 @@ class MemberDetailResult(BaseModel):
 
     엔티티를 그대로 싣지 않는다 — 필요한 것만 골라 옮긴다(Entity 부품 §6).
     """
+
+    # 응답 본문 그 자체다 — 라우터가 이 타입을 `response_model` 로 선언하고 통과시킨다.
+    model_config = ConfigDict(frozen=True)
 
     id: UUID  # 회원 uuid7
     email: str | None  # 정규화된 표기. 소셜 provider 가 안 주면 None

@@ -48,7 +48,6 @@ from app.core.ports.unit_of_work import UnitOfWork
 _INVITE_ROLE = StoreRole.OWNER
 
 
-
 @dataclass(frozen=True)
 class StoreInvitationRevoked:
     """폐기 한 번의 결과 — 몇 장이 닫혔는지까지 답한다."""
@@ -56,6 +55,7 @@ class StoreInvitationRevoked:
     store_id: UUID  # 폐기가 일어난 매장
     invite_role: StoreRole  # 폐기 대상 역할
     revoked_count: int  # 실제로 닫힌 초대 수. **0 도 정상이다**(이미 없거나 만료됨)
+
 
 class RevokeStoreInvitationUsecase:
     def __init__(

@@ -20,10 +20,10 @@ from app.core.ports.queries.member_queries import MemberQueries
 
 
 class MemberListResult(BaseModel):
+    """회원 목록 한 페이지가 응용을 떠나는 모양."""
+
     # 응답 본문 그 자체다 — 라우터가 이 타입을 `response_model` 로 선언하고 통과시킨다.
     model_config = ConfigDict(frozen=True)
-
-    """회원 목록 한 페이지가 응용을 떠나는 모양."""
 
     items: list[MemberDetailResult]  # 잘라낸 한 페이지. 조건에 맞는 게 없으면 빈 리스트
     total: int  # **필터 적용 후** 전체 건수. `len(items)` 와 다르다(페이지가 잘렸으므로)

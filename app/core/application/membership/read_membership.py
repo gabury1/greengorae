@@ -29,9 +29,7 @@ from app.core.application.membership.result.membership_result import MembershipR
 from app.core.ports.queries.membership_queries import MembershipQueries
 
 
-def read_membership(
-    membership_queries: MembershipQueries, membership_id: UUID
-) -> MembershipResult:
+def read_membership(membership_queries: MembershipQueries, membership_id: UUID) -> MembershipResult:
     """방금 쓴 소속 한 건을 결과로 옮긴다.
 
     Args:

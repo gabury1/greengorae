@@ -26,14 +26,14 @@ from app.core.ports.unit_of_work import UnitOfWork
 
 
 class OwnerTransferResult(BaseModel):
-    # 응답 본문 그 자체다 — 라우터가 이 타입을 `response_model` 로 선언하고 통과시킨다.
-    model_config = ConfigDict(frozen=True)
-
     """소유권 이전 한 건이 응용을 떠나는 모양.
 
     2026-08-04 전에는 `ports.contracts.member.DashboardOwnerTransfer` 였다 — 이 유스케이스가
     **조립하는데** 계약 층에 있었다. 결과는 그것을 만드는 유스케이스가 품는다.
     """
+
+    # 응답 본문 그 자체다 — 라우터가 이 타입을 `response_model` 로 선언하고 통과시킨다.
+    model_config = ConfigDict(frozen=True)
 
     store_id: UUID  # 소유권이 옮겨간 매장
     owner: MembershipResult  # 새 owner 의 소속 투영(매장 이름·상태 포함)
