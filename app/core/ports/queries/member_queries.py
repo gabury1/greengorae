@@ -28,7 +28,8 @@ NOTICE 이 포트는 2026-08-04 에 `AdminQueries` 를 가르며 생겼다. 그 
 from typing import Protocol, runtime_checkable
 from uuid import UUID
 
-from app.core.ports.contracts.member import DashboardMemberStatus, MemberListView
+from app.core.domain.models.member.member import MemberStatus
+from app.core.ports.contracts.member import MemberListView
 
 
 # runtime_checkable: 구조적 타이핑(덕 타이핑)이라 어댑터가 명시적 상속 없이도
@@ -41,7 +42,7 @@ class MemberQueries(Protocol):
         self,
         *,
         query: str | None = None,
-        status: DashboardMemberStatus | None = None,
+        status: MemberStatus | None = None,
         store_id: UUID | None = None,
         limit: int = 50,
     ) -> MemberListView:

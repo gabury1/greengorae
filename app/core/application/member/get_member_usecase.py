@@ -12,8 +12,7 @@ from datetime import datetime
 from uuid import UUID
 
 from app.common.error import AppException, MemberErrorCode
-from app.core.domain.models.member.member import Member
-from app.core.ports.contracts.member import DashboardMemberStatus
+from app.core.domain.models.member.member import Member, MemberStatus
 from app.core.ports.contracts.membership import MembershipView
 from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.member_repository import MemberRepository
@@ -38,7 +37,7 @@ class MemberResult:
     phone: str | None  # 숫자만 남긴 표기. 미등록이면 None
     oauth_provider: str | None  # "google" · "kakao" 등 로그인 수단
     is_platform_admin: bool  # 대시보드 관리자인가
-    status: DashboardMemberStatus  # "active" · "suspended"
+    status: MemberStatus  # 세 값 전부 담길 수 있다 — 정본 R 은 저장된 행을 상태와 무관하게 되살린다
     withdrawn_at: datetime | None  # 탈퇴 시각. 탈퇴 안 했으면 None
     created_at: datetime  # 가입 시각
     updated_at: datetime  # 마지막 수정 시각(전이가 없으면 안 움직인다)
@@ -61,7 +60,7 @@ class MemberResult:
             phone=member.phone.value if member.phone else None,
             oauth_provider=member.oauth_provider.value,
             is_platform_admin=member.is_platform_admin,
-            status=member.status.value,
+            status=member.status,
             withdrawn_at=member.withdrawn_at,
             created_at=member.created_at,
             updated_at=member.updated_at,

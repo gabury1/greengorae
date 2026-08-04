@@ -14,20 +14,19 @@
 (`application/member/get_member_usecase.MemberResult`) — 포트가 응용보다 아래 층이라 반환
 타입으로 못 쓰고, 규율과도 그게 맞는다: 어댑터는 View 를 만들고 유스케이스가 Result 로 옮긴다.
 
-- 상태는 Literal 로 좁혀 계약 자체가 허용값을 강제한다.
-  ⚠️ `DashboardMemberStatus` 는 도메인 `MemberStatus` enum 을 손으로 베낀 것이고, 이름에
-  `Dashboard` 가 남은 것도 그래서다 — 접두어를 걷으면 그 enum 과 부딪힌다(미결).
+- 상태는 도메인 `MemberStatus` 를 그대로 쓴다. 전에는 `DashboardMemberStatus =
+  Literal["active", "suspended"]` 라는 **손으로 베낀 2값**이었는데, 그 enum 에는 세 번째
+  값(`withdrawn`)이 있고 정본 R 은 저장된 행을 상태와 무관하게 되살린다 — 즉 그 타입은
+  "여기 담길 수 없다"고 **거짓을 말하고 있었다**(2026-08-04 에 걷었다).
 - 전부 frozen dataclass — 경계를 건너는 중 값이 바뀌지 않는다.
 """
 
 from dataclasses import dataclass
-from typing import Literal
 
 from app.core.domain.models.member.member import Member
 from app.core.ports.contracts.membership import MembershipView
 
 
-DashboardMemberStatus = Literal["active", "suspended"]
 @dataclass(frozen=True)
 class MemberView:
     """저장소가 응용에 건네는 회원 한 명 — 엔티티와, 엔티티로는 답 못 하는 소속 투영.

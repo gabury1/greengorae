@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from app.core.application.member.get_member_usecase import MemberResult
-from app.core.ports.contracts.member import DashboardMemberStatus
+from app.core.domain.models.member.member import MemberStatus
 from app.core.ports.queries.member_queries import MemberQueries
 
 
@@ -34,7 +34,7 @@ class ListMembersUsecase:
         self,
         *,
         query: str | None = None,
-        status: DashboardMemberStatus | None = None,
+        status: MemberStatus | None = None,
         store_id: UUID | None = None,
         limit: int = 50,
     ) -> MemberListResult:

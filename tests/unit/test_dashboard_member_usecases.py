@@ -375,9 +375,9 @@ def test_the_request_dto_admits_exactly_the_statuses_the_mutation_can_apply():
     """
     from typing import get_args
 
-    from app.core.adapters.inbound.dto.dashboard_request import DashboardMemberStatusLiteral
+    from app.core.adapters.inbound.dto.dashboard_request import SettableMemberStatus
 
-    assert set(get_args(DashboardMemberStatusLiteral)) == {
+    assert set(get_args(SettableMemberStatus)) == {
         MemberStatus.ACTIVE.value,
         MemberStatus.SUSPENDED.value,
     }

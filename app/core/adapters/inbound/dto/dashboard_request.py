@@ -168,7 +168,10 @@ class CreateWorkOrderRequest(BaseModel):
         return stripped
 
 
-DashboardMemberStatusLiteral = Literal["active", "suspended"]
+# 관리자가 **설정할 수 있는** 상태. 도메인 `MemberStatus` 의 부분집합이고, 빠진 값
+# (`withdrawn`)은 전이 메서드가 없어 갈 수 없다. 나가는 값은 셋 다 담길 수 있으므로
+# `MemberResult.status` 는 enum 을 그대로 쓴다 — 여기만 좁다.
+SettableMemberStatus = Literal["active", "suspended"]
 DashboardMembershipRole = Literal["owner", "manager", "staff", "viewer"]
 DashboardMembershipStatus = Literal["active", "archived"]
 
@@ -207,7 +210,7 @@ class UpdateDashboardMemberRequest(BaseModel):
     name: Optional[str] = Field(default=None, max_length=100)
     phone: Optional[str] = Field(default=None, max_length=32)
     is_platform_admin: Optional[bool] = None
-    status: Optional[DashboardMemberStatusLiteral] = None
+    status: Optional[SettableMemberStatus] = None
 
     @field_validator("email", mode="before")
     @classmethod
