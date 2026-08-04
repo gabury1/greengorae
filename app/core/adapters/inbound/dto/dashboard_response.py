@@ -172,39 +172,3 @@ class ManualControlResponse(BaseModel):
 
 
 # ── 스케줄 / 오버라이드 응답 DTO ──────────────────────────────────────────
-
-
-class OperatingHourGroupResponse(BaseModel):
-    days: list[int]  # 요일 묶음(같은 영업시간대를 공유하는 요일들)
-    open: str
-    close: str
-
-
-class SpecialDayResponse(BaseModel):
-    date: str
-    kind: str  # 특별일 종류(휴무/단축 등) — open/close 유무는 kind에 따라 달라져 Optional
-    open: Optional[str] = None
-    close: Optional[str] = None
-    label: Optional[str] = None
-
-
-class PeakPeriodResponse(BaseModel):
-    start: str
-    end: str
-    target_c: float
-
-
-class TemperatureScheduleResponse(BaseModel):
-    default_c: float
-    peaks: list[PeakPeriodResponse]
-
-
-class OperatingScheduleResponse(BaseModel):
-    hours: list[OperatingHourGroupResponse]
-    special_days: list[SpecialDayResponse]
-    closed_on_holidays: bool
-
-
-class StoreScheduleResponse(BaseModel):
-    operating: OperatingScheduleResponse
-    temperature: TemperatureScheduleResponse
