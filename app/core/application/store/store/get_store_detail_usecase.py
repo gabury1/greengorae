@@ -48,8 +48,13 @@ class MetricResult(BaseModel):
     measured_at: Optional[str] = None  # ISO-8601 문자열. 측정값이 없으면 함께 없다.
 
 
-class AirconResult(BaseModel):
-    """application · Result — 매장 상세에 실리는 에어컨 한 대.
+class StoreAirconSummaryResult(BaseModel):
+    """application · Result — 매장 상세에 실리는 에어컨 한 대의 **요약**.
+
+    이름에 `StoreAircon…Summary` 를 쓰는 이유: 에어컨 자체의 상세 응답
+    (`device/result/AirconDetailResult`)과 **다른 것**이다. 저쪽은 등록·수정이 돌려주는
+    전체 모양이고 이쪽은 매장 화면에 딸려 나가는 요약이라, 변경 이유가 갈린다.
+    한때 둘 다 `StoreAirconSummaryResult` 라 이름만으로는 구별이 안 됐다.
 
     `GetStoreDetailUsecase` 반환의 중첩. 기기 식별·표시에 필요한 것만 담는다 —
     제어 상태·명령 이력은 이 응답의 관심이 아니다.
@@ -125,7 +130,7 @@ class StoreDetailResult(BaseModel):
     owner: Optional[StoreOwnerResult] = None  # 소유자. 소유자 멤버십이 아직 없는 매장(초대 발급 전)이면 없다.
     # 대표 센서의 마지막 측정값. 센서가 한 번도 보고하지 않았으면 없다.
     latest_metric: Optional[MetricResult] = None
-    aircons: list[AirconResult] = []
+    aircons: list[StoreAirconSummaryResult] = []
     hubs: list[HubResult] = []
     nodes: list[NodeResult] = []
     control_policy: Optional[PolicySummaryResult] = None  # 매장 기본 정책. 활성 기본 정책이 없으면 없다.
@@ -182,7 +187,7 @@ class GetStoreDetailUsecase:
                 else None
             ),
             aircons=[
-                AirconResult(
+                StoreAirconSummaryResult(
                     id=aircon.id,
                     name=aircon.name,
                     brand=aircon.brand,

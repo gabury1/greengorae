@@ -1,4 +1,4 @@
-"""application · Result — 에어컨 한 대가 응용을 떠나 채널로 나가는 모양."""
+"""application · Result — 에어컨 한 대의 **상세**가 응용을 떠나 채널로 나가는 모양."""
 
 from datetime import datetime
 from decimal import Decimal
@@ -10,11 +10,16 @@ from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.enums.aircon_status import AirconStatus
 
 
-class AirconResult(BaseModel):
+class AirconDetailResult(BaseModel):
     # 응답 본문 그 자체다 — 라우터가 이 타입을 그대로 통과시킨다.
     model_config = ConfigDict(frozen=True)
 
     """에어컨 한 대의 쓰기 응답(등록·수정).
+
+    이름의 `Detail` 은 짝이 되는 `StoreAirconSummaryResult`(매장 상세에 딸려 나가는 요약)와
+    가르는 말이다 — 둘 다 에어컨을 싣지만 **무엇 하나를 답하는지가 다르고 변경 이유도
+    다르다**(이쪽은 에어컨 API 계약이 바뀔 때, 저쪽은 매장 상세 화면이 바뀔 때).
+    한때 둘 다 `AirconResult` 였다.
 
     **엔티티를 그대로 내보내지 않는다.** 전에는 유즈케이스가 `Aircon` 을 돌려주고 라우터가
     `AirconResponse.model_validate(result.model_dump())` 로 옮겨 담았다. 그 모양은 도메인에
@@ -44,7 +49,7 @@ class AirconResult(BaseModel):
     updated_at: datetime  # 마지막 수정 시각
 
     @classmethod
-    def of(cls, aircon: Aircon) -> "AirconResult":
+    def of(cls, aircon: Aircon) -> "AirconDetailResult":
         """엔티티에서 화면 모양으로 옮긴다 — **필요한 것만 골라서**.
 
         조립을 결과 타입 자신이 갖는다. 등록·수정 두 경로가 각자 필드를 나열하면

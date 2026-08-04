@@ -15,7 +15,7 @@ from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.adapters.inbound.dto.dashboard_request import UpdateAirconRequest
 from app.core.adapters.outbound.persistence.postgres_aircon_repository import PostgresAirconRepository
 from app.core.application.device import UpdateAirconUsecase
-from app.core.application.device.result import AirconResult
+from app.core.application.device.result import AirconDetailResult
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.ports.external.dashboard_auth import DashboardSession
@@ -581,14 +581,14 @@ class _AirconWithInternal(Aircon):
 
 
 class _StubUpdateUsecase:
-    # ⚠️ **엔티티가 아니라 `AirconResult` 를 돌려준다** — 실제 유즈케이스가 그렇다.
+    # ⚠️ **엔티티가 아니라 `AirconDetailResult` 를 돌려준다** — 실제 유즈케이스가 그렇다.
     # 대역이 엔티티를 그대로 주면 "유출을 무엇이 막나" 를 엉뚱한 자리에서 재게 된다
     # (2026-08-04 에 응답 DTO 를 걷고 Result 가 그 자리를 졌다).
     def __init__(self, aircon):
         self._aircon = aircon
 
     def execute(self, store_id, aircon_id, fields):
-        return AirconResult.of(self._aircon)
+        return AirconDetailResult.of(self._aircon)
 
 
 class _StubCreateUsecase:
@@ -606,7 +606,7 @@ class _StubCreateUsecase:
         model=None,
         install_location=None,
     ):
-        return AirconResult.of(self._aircon)
+        return AirconDetailResult.of(self._aircon)
 
 
 def _client_with_stub(aircon):
@@ -635,7 +635,7 @@ class TestAirconResponseContract:
         assert set(res.json()["data"].keys()) == AIRCON_CONTRACT_FIELDS
 
     def test_update_new_domain_field_does_not_leak(self):
-        """도메인 Aircon에 필드가 추가돼도 `AirconResult` 가 API 유출을 차단해야 한다."""
+        """도메인 Aircon에 필드가 추가돼도 `AirconDetailResult` 가 API 유출을 차단해야 한다."""
         store_id = uuid4()
         aircon = _AirconWithInternal(**_make_aircon(store_id).model_dump())
         client = _client_with_stub(aircon)

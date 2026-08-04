@@ -1,7 +1,7 @@
 """application · Usecase — 관리자가 매장에 에어컨 한 대를 등록한다.
 
 목적: 대시보드가 보낸 값으로 에어컨을 만들고, 누가 등록했는지를 감사로 남긴다.
-핵심 책임: 시각을 읽어 도메인에 내려보내고, 결과를 화면 계약(`AirconResult`)으로 옮긴다.
+핵심 책임: 시각을 읽어 도메인에 내려보내고, 결과를 화면 계약(`AirconDetailResult`)으로 옮긴다.
       **값 규칙은 지지 않는다** — 길이·범위는 채널 DTO 가, 식별자·초기 상태는 엔티티가 진다.
 주요 협력자: `AirconService`(매장 실재 확인 · 엔티티 팩토리 · 저장).
 """
@@ -13,7 +13,7 @@ from typing import Callable, Optional
 from uuid import UUID
 
 from app.common.clock import utc_now
-from app.core.application.device.result import AirconResult
+from app.core.application.device.result import AirconDetailResult
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.services.device.aircon_service import AirconService
 
@@ -49,7 +49,7 @@ class CreateAirconUsecase:
         rated_kw: Decimal,
         model: Optional[str] = None,
         install_location: Optional[str] = None,
-    ) -> AirconResult:
+    ) -> AirconDetailResult:
         """에어컨 한 대를 등록한다.
 
         Args:
@@ -97,4 +97,4 @@ class CreateAirconUsecase:
             },
         )
         # 3. 화면 모양으로 옮긴다 — 엔티티를 그대로 내보내지 않는다.
-        return AirconResult.of(aircon)
+        return AirconDetailResult.of(aircon)
