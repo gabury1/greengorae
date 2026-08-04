@@ -1,5 +1,7 @@
 """노드 IR 프로토콜 설정 유스케이스."""
 
+from app.core.application.device.command_audit import emit_command_audit
+from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.services.device.node_config_service import NodeConfigService
 from app.core.domain.services.device.command_service import CommandService
 
@@ -7,10 +9,7 @@ from app.core.domain.services.device.command_service import CommandService
 class SetProtocolUsecase:
     """IR 프로토콜 설정 유즈케이스.
 
-    실행 흐름:
-        1. 프로토콜 유효성 검증 + SET_PROTOCOL 커맨드 빌드
-        2. 허브 경유 BLE로 노드에 커맨드 발행 (MQTT)
-        3. cmd_id 반환 (비동기 결과 추적용)
+    지원 목록 판정의 정본은 `Aircon.decode_type_for` 이고 여기서 하지 않는다.
     """
 
     def __init__(
@@ -21,8 +20,18 @@ class SetProtocolUsecase:
         self._node_config_service = node_config_service
         self._command_service = command_service
 
-    async def execute(self, hub_id: str, mac_address: str, protocol: str) -> dict:
+    async def execute(self, admin: DashboardSession, hub_id: str, mac_address: str, protocol: str) -> dict:
+        # 1. 빌드 — 목록 밖 프로토콜이면 여기서 거절된다(판정은 에어컨이 진다).
         cmd = self._node_config_service.build_set_protocol(mac_address, protocol)
-        # 2. 발행 → 추적용 cmd_id 반환. hub_id는 UUID·MAC 둘 다 가능(해석은 send_command 계약).
+        # 2. 발행. hub_id는 UUID·MAC 둘 다 가능(해석은 send_command 계약).
         await self._command_service.send_command(hub_id, [cmd])
+        # 3. 감사 — cmd_id 는 발행 뒤에야 채번돼 있다.
+        emit_command_audit(
+            event="node_protocol_commanded",
+            message="노드 IR 프로토콜 설정 명령",
+            admin=admin,
+            hub_id=hub_id,
+            cmd_id=cmd.cmd_id,
+            node_mac=mac_address,
+        )
         return {"cmd_id": cmd.cmd_id}

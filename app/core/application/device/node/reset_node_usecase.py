@@ -1,5 +1,7 @@
 """노드 하드 리셋 유스케이스."""
 
+from app.core.application.device.command_audit import emit_command_audit
+from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.services.device.node_config_service import NodeConfigService
 from app.core.domain.services.device.command_service import CommandService
 
@@ -7,10 +9,8 @@ from app.core.domain.services.device.command_service import CommandService
 class ResetNodeUsecase:
     """노드 하드 리셋 유즈케이스.
 
-    실행 흐름:
-        1. RESET 커맨드 빌드 (target: 노드 MAC)
-        2. 허브 경유 BLE로 노드에 리셋 명령 발행 (MQTT)
-        3. cmd_id 반환 (비동기 결과 추적용)
+    되돌릴 수 없는 물리 동작이라 **누가 시켰는지를 남긴다** — 그것이 이 경로가 전역
+    API 키가 아니라 관리자 세션으로 닫힌 이유다.
     """
 
     def __init__(
@@ -21,8 +21,19 @@ class ResetNodeUsecase:
         self._node_config_service = node_config_service
         self._command_service = command_service
 
-    async def execute(self, hub_id: str, mac_address: str) -> dict:
+    async def execute(self, admin: DashboardSession, hub_id: str, mac_address: str) -> dict:
+        # 1. 무엇을 보낼지 — 어휘의 정본은 도메인 서비스가 진다.
         cmd = self._node_config_service.build_reset(mac_address)
-        # 2. 발행 → 추적용 cmd_id 반환. hub_id는 UUID·MAC 둘 다 가능(해석은 send_command 계약).
+        # 2. 발행. hub_id는 UUID·MAC 둘 다 가능(해석은 send_command 계약).
         await self._command_service.send_command(hub_id, [cmd])
+        # 3. 감사. **발행 뒤여야 한다** — cmd_id 채번이 send_command 안에서 일어나고,
+        #    실패하면 여기 못 오므로 "보냈다"의 진실성도 함께 지켜진다.
+        emit_command_audit(
+            event="node_reset_commanded",
+            message="노드 리셋 명령",
+            admin=admin,
+            hub_id=hub_id,
+            cmd_id=cmd.cmd_id,
+            node_mac=mac_address,
+        )
         return {"cmd_id": cmd.cmd_id}

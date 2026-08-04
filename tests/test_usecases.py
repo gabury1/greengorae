@@ -10,6 +10,7 @@ from uuid import uuid4
 from decimal import Decimal
 
 from app.common.error import AppException, DeviceErrorCode
+from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.domain.models.device.hub import Hub
 from tests.conftest import make_hub, make_node, make_aircon
@@ -352,6 +353,13 @@ class TestListUnregisteredHubsUsecase:
 # Device Usecases
 # ===========================================================================
 
+# 명령 계열 유즈케이스는 **누가 시켰는지**를 감사로 남기므로 세션을 받는다.
+# 그 감사가 실제로 남는지는 `tests/unit/test_device_command_audit.py` 가 잰다 —
+# 여기서는 명령이 나가는 것만 보고, 인자는 자리를 맞추는 용도다.
+DEVICE_ADMIN = DashboardSession(
+    member_id="admin-usecase-test", email="admin@example.com", is_platform_admin=True
+)
+
 
 class TestSetProtocolUsecase:
     @pytest.mark.asyncio
@@ -361,7 +369,7 @@ class TestSetProtocolUsecase:
         fake_command_service,
     ):
         """SET_PROTOCOL 명령이 FakeCommandService에 1건 전송되어야 한다."""
-        await set_protocol_usecase.execute("hub-001", "AA:BB:CC:DD:EE:01", "TCL112AC")
+        await set_protocol_usecase.execute(DEVICE_ADMIN, "hub-001", "AA:BB:CC:DD:EE:01", "TCL112AC")
 
         assert len(fake_command_service.sent_commands) == 1
         envelope = fake_command_service.sent_commands[0]
@@ -377,7 +385,7 @@ class TestSetIntervalUsecase:
         fake_command_service,
     ):
         """SET_INTERVAL 명령이 전송되고 payload에 interval_sec이 포함되어야 한다."""
-        await set_interval_usecase.execute("hub-001", "AA:BB:CC:DD:EE:01", 30)
+        await set_interval_usecase.execute(DEVICE_ADMIN, "hub-001", "AA:BB:CC:DD:EE:01", 30)
 
         assert len(fake_command_service.sent_commands) == 1
         envelope = fake_command_service.sent_commands[0]
@@ -394,7 +402,7 @@ class TestResetNodeUsecase:
         fake_command_service,
     ):
         """RESET 명령이 FakeCommandService에 1건 전송되어야 한다."""
-        await reset_node_usecase.execute("hub-001", "AA:BB:CC:DD:EE:01")
+        await reset_node_usecase.execute(DEVICE_ADMIN, "hub-001", "AA:BB:CC:DD:EE:01")
 
         assert len(fake_command_service.sent_commands) == 1
         envelope = fake_command_service.sent_commands[0]
@@ -409,7 +417,7 @@ class TestResetHubUsecase:
         fake_command_service,
     ):
         """HUB_RESET 명령이 FakeCommandService에 1건 전송되어야 한다."""
-        await reset_hub_usecase.execute("hub-001")
+        await reset_hub_usecase.execute(DEVICE_ADMIN, "hub-001")
 
         assert len(fake_command_service.sent_commands) == 1
         envelope = fake_command_service.sent_commands[0]
@@ -424,7 +432,7 @@ class TestHubStatusUsecase:
         fake_command_service,
     ):
         """HUB_STATUS 명령이 FakeCommandService에 1건 전송되어야 한다."""
-        await hub_status_usecase.execute("AA:BB:CC:DD:EE:00")
+        await hub_status_usecase.execute(DEVICE_ADMIN, "AA:BB:CC:DD:EE:00")
 
         assert len(fake_command_service.sent_commands) == 1
         envelope = fake_command_service.sent_commands[0]
@@ -446,7 +454,7 @@ class TestHubStatusUsecase:
             Hub.provision(mac_address="AA:BB:CC:DD:EE:00", now=datetime.now(timezone.utc))
         )
 
-        await hub_status_usecase.execute(str(hub.id))
+        await hub_status_usecase.execute(DEVICE_ADMIN, str(hub.id))
 
         assert len(fake_command_service.sent_commands) == 1
         envelope = fake_command_service.sent_commands[0]
@@ -459,7 +467,7 @@ class TestTestUsecase:
     @pytest.mark.asyncio
     async def test_test_usecase_success(self, test_usecase, fake_command_service):
         """TEST 명령이 FakeCommandService에 1건 전송되어야 한다."""
-        await test_usecase.execute("AA:BB:CC:DD:EE:00", "AA:BB:CC:DD:EE:01", led=True)
+        await test_usecase.execute(DEVICE_ADMIN, "AA:BB:CC:DD:EE:00", "AA:BB:CC:DD:EE:01", led=True)
 
         assert len(fake_command_service.sent_commands) == 1
         envelope = fake_command_service.sent_commands[0]
@@ -483,7 +491,7 @@ class TestTestUsecase:
             Hub.provision(mac_address="AA:BB:CC:DD:EE:00", now=datetime.now(timezone.utc))
         )
 
-        await test_usecase.execute(str(hub.id), "AA:BB:CC:DD:EE:01")
+        await test_usecase.execute(DEVICE_ADMIN, str(hub.id), "AA:BB:CC:DD:EE:01")
 
         assert len(fake_command_service.sent_commands) == 1
         envelope = fake_command_service.sent_commands[0]

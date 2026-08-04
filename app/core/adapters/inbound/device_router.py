@@ -51,10 +51,10 @@ async def send_command(
 @device_router.post("/hubs/{hub_id}/status")
 async def request_hub_status(
     hub_id: str,
-    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: HubStatusUsecase = Depends(get_hub_status_usecase),
 ):
-    await usecase.execute(hub_id)
+    await usecase.execute(admin, hub_id)
     return success()
 
 
@@ -75,10 +75,10 @@ async def send_test(
     hub_id: str,
     target: str,
     led: bool = False,  # LED 점멸 동반 여부(현장에서 어느 노드가 반응하는지 눈으로 확인용).
-    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: TestUsecase = Depends(get_test_usecase),
 ):
-    cmd = await usecase.execute(hub_id, target, led)
+    cmd = await usecase.execute(admin, hub_id, target, led)
     # 발행된 명령 식별자(cmd_id)를 에코백해 호출자가 이후 결과를 추적할 수 있게 한다.
     return success({"cmd_id": cmd.cmd_id, "target": target, "led": led})
 
@@ -88,10 +88,10 @@ async def set_protocol(
     hub_id: str,
     mac_address: str,
     req: SetProtocolRequest,
-    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: SetProtocolUsecase = Depends(get_set_protocol_usecase),
 ):
-    result = await usecase.execute(hub_id, mac_address, req.protocol)
+    result = await usecase.execute(admin, hub_id, mac_address, req.protocol)
     return success(result)
 
 
@@ -100,10 +100,10 @@ async def set_interval(
     hub_id: str,
     mac_address: str,
     req: SetIntervalRequest,
-    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: SetIntervalUsecase = Depends(get_set_interval_usecase),
 ):
-    result = await usecase.execute(hub_id, mac_address, req.interval_sec)
+    result = await usecase.execute(admin, hub_id, mac_address, req.interval_sec)
     return success(result)
 
 
@@ -111,18 +111,18 @@ async def set_interval(
 async def reset_node(
     hub_id: str,
     mac_address: str,
-    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ResetNodeUsecase = Depends(get_reset_node_usecase),
 ):
-    result = await usecase.execute(hub_id, mac_address)
+    result = await usecase.execute(admin, hub_id, mac_address)
     return success(result)
 
 
 @device_router.post("/hubs/{hub_id}/reset")
 async def reset_hub(
     hub_id: str,
-    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ResetHubUsecase = Depends(get_reset_hub_usecase),
 ):
-    result = await usecase.execute(hub_id)
+    result = await usecase.execute(admin, hub_id)
     return success(result)
