@@ -4,17 +4,20 @@
 이것을 항목으로 품는다.
 """
 
-from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
 
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.ports.contracts.membership import MembershipView
 
 
-@dataclass(frozen=True)
-class MembershipResult:
+class MembershipResult(BaseModel):
+    # 응답 본문 그 자체다 — 라우터가 이 타입을 `response_model` 로 선언하고 통과시킨다.
+    model_config = ConfigDict(frozen=True)
+
     """소속 한 건이 응용을 떠나 채널로 나가는 모양."""
 
     id: UUID  # 소속 uuid7

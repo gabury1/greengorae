@@ -10,18 +10,19 @@
    `01012345678` 로 갈린 채 나가지 않는다. 주석이 실제와 반대였다(2026-08-04 에 고쳤다).
 """
 
-from dataclasses import dataclass
 from uuid import UUID
 
 from app.core.application.member.result.member_detail_result import MemberDetailResult
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from app.core.domain.models.member.member import MemberStatus, Phone
 from app.core.ports.queries.member_queries import MemberQueries
 
 
-@dataclass(frozen=True)
-class MemberListResult:
+class MemberListResult(BaseModel):
+    # 응답 본문 그 자체다 — 라우터가 이 타입을 `response_model` 로 선언하고 통과시킨다.
+    model_config = ConfigDict(frozen=True)
+
     """회원 목록 한 페이지가 응용을 떠나는 모양."""
 
     items: list[MemberDetailResult]  # 잘라낸 한 페이지. 조건에 맞는 게 없으면 빈 리스트

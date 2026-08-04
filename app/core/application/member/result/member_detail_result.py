@@ -3,17 +3,20 @@
 돌려주는 usecase 넷: 단건 조회 · 수정 · 정지 · 목록(항목으로).
 """
 
-from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
 
 from app.core.application.membership.result.membership_result import MembershipResult
 from app.core.domain.models.member.member import Member, MemberStatus
 from app.core.ports.contracts.membership import MembershipView
 
 
-@dataclass(frozen=True)
-class MemberDetailResult:
+class MemberDetailResult(BaseModel):
+    # 응답 본문 그 자체다 — 라우터가 이 타입을 `response_model` 로 선언하고 통과시킨다.
+    model_config = ConfigDict(frozen=True)
+
     """회원 한 명의 상세가 응용을 떠나 채널로 나가는 모양.
 
     이름의 `Detail` 은 짝이 되는 `MemberListResult`(한 페이지)와 가르는 말이다 —

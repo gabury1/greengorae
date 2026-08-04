@@ -71,13 +71,9 @@ from app.core.adapters.inbound.dto.dashboard_response import (
     CommandLogResponse,
     CommandLogsResponse,
     DashboardDeviceSummaryResponse,
-    DashboardMembershipResponse,
     DashboardMetricResponse,
     DashboardStoreListsResponse,
     DashboardStoreSummaryResponse,
-    DashboardOwnerTransferResponse,
-    DashboardMemberListsResponse,
-    DashboardMemberResponse,
     ManualControlResponse,
     SensorReadingLogResponse,
     SensorReadingLogsResponse,
@@ -130,43 +126,15 @@ from app.core.application import (
     UpdateMemberUsecase,
 )
 from app.core.application.member.result.member_detail_result import MemberDetailResult
+from app.core.application.member.list_members_usecase import MemberListResult
 from app.core.application.membership.result.membership_result import MembershipResult
+from app.core.application.membership.transfer_store_owner_usecase import OwnerTransferResult
 from app.core.ports.external.dashboard_auth import DashboardSession
 
 dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 
-def _membership_response(membership: MembershipResult) -> DashboardMembershipResponse:
-    return DashboardMembershipResponse(
-        id=membership.id,
-        member_id=membership.member_id,
-        store_id=membership.store_id,
-        store_name=membership.store_name,
-        store_status=membership.store_status,
-        store_role=membership.store_role,
-        status=membership.status,
-        created_at=membership.created_at,
-        updated_at=membership.updated_at,
-    )
-
-
-def _user_response(user: MemberDetailResult) -> DashboardMemberResponse:
-    return DashboardMemberResponse(
-        id=user.id,
-        email=user.email,
-        name=user.name,
-        phone=user.phone,
-        oauth_provider=user.oauth_provider,
-        is_platform_admin=user.is_platform_admin,
-        status=user.status,
-        withdrawn_at=user.withdrawn_at,
-        created_at=user.created_at,
-        updated_at=user.updated_at,
-        memberships=[_membership_response(m) for m in user.memberships],
-    )
-
-
-@dashboard_router.get("/users", response_model=SuccessResponse[DashboardMemberListsResponse])
+@dashboard_router.get("/users", response_model=SuccessResponse[MemberListResult])
 def list_dashboard_users(
     q: Optional[str] = Query(default=None, max_length=200),
     status: Optional[Literal["active", "suspended"]] = Query(default=None),
@@ -175,13 +143,9 @@ def list_dashboard_users(
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ListMembersUsecase = Depends(get_list_dashboard_members_usecase),
 ):
-    result = usecase.execute(query=q, status=status, store_id=store_id, limit=limit)
-    return SuccessResponse(
-        data=DashboardMemberListsResponse(
-            items=[_user_response(user) for user in result.items],
-            total=result.total,
-        )
-    )
+    # 유즈케이스가 낸 Result 를 옮겨 담지 않고 그대로 통과시킨다 — 어댑터에 따로 응답
+    # 타입을 두면 같은 모양이 두 벌이 되고 여기가 필드를 베끼는 일만 하게 된다.
+    return SuccessResponse(data=usecase.execute(query=q, status=status, store_id=store_id, limit=limit))
 
 
 @dashboard_router.post("/users", status_code=501, include_in_schema=False)
@@ -206,16 +170,16 @@ def create_dashboard_user(
     raise AppException(MemberErrorCode.MEMBER_CREATE_NOT_IMPLEMENTED)
 
 
-@dashboard_router.get("/users/{member_id}", response_model=SuccessResponse[DashboardMemberResponse])
+@dashboard_router.get("/users/{member_id}", response_model=SuccessResponse[MemberDetailResult])
 def get_dashboard_user(
     member_id: UUID,
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetMemberUsecase = Depends(get_dashboard_user_usecase),
 ):
-    return SuccessResponse(data=_user_response(usecase.execute(member_id=member_id)))
+    return SuccessResponse(data=usecase.execute(member_id=member_id))
 
 
-@dashboard_router.patch("/users/{member_id}", response_model=SuccessResponse[DashboardMemberResponse])
+@dashboard_router.patch("/users/{member_id}", response_model=SuccessResponse[MemberDetailResult])
 def update_dashboard_user(
     member_id: UUID,
     req: UpdateDashboardMemberRequest,
@@ -225,13 +189,14 @@ def update_dashboard_user(
     # `exclude_unset` 이라 **안 보낸 키는 아예 없다** — 유스케이스 기본값(`NOT_SENT`)이 그대로
     # 남아 "안 바꿈"이 되고, 명시적으로 보낸 `null` 만 `None` 으로 들어간다. 전화번호에서
     # 그 둘은 "안 바꿈"과 "지움"으로 갈린다.
-    user = usecase.execute(member_id=member_id, admin=admin, **req.model_dump(exclude_unset=True))
-    return SuccessResponse(data=_user_response(user))
+    return SuccessResponse(
+        data=usecase.execute(member_id=member_id, admin=admin, **req.model_dump(exclude_unset=True))
+    )
 
 
 @dashboard_router.delete(
     "/users/{member_id}",
-    response_model=SuccessResponse[DashboardMemberResponse],
+    response_model=SuccessResponse[MemberDetailResult],
     # 자기 자신 정지 = 즉시 자기잠금. 인가 규칙이라 도메인이 아니라 여기서 막는다.
     dependencies=[Depends(forbid_self_target)],
 )
@@ -242,26 +207,24 @@ def suspend_dashboard_user(
 ):
     # 세션은 인증을 걸기 위해 선언만 한다 — 자기잠금은 위 `forbid_self_target` 이 막고,
     # 유스케이스는 누가 눌렀는지를 쓰지 않는다(감사 컬럼이 없다).
-    user = usecase.execute(member_id=member_id)
-    return SuccessResponse(data=_user_response(user))
+    return SuccessResponse(data=usecase.execute(member_id=member_id))
 
 
 @dashboard_router.get(
     "/users/{member_id}/memberships",
-    response_model=SuccessResponse[list[DashboardMembershipResponse]],
+    response_model=SuccessResponse[list[MembershipResult]],
 )
 def list_dashboard_memberships(
     member_id: UUID,
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ListMembershipsUsecase = Depends(get_list_dashboard_memberships_usecase),
 ):
-    memberships = usecase.execute(member_id=member_id)
-    return SuccessResponse(data=[_membership_response(m) for m in memberships])
+    return SuccessResponse(data=usecase.execute(member_id=member_id))
 
 
 @dashboard_router.post(
     "/users/{member_id}/memberships",
-    response_model=SuccessResponse[DashboardMembershipResponse],
+    response_model=SuccessResponse[MembershipResult],
 )
 def create_dashboard_membership(
     member_id: UUID,
@@ -269,17 +232,18 @@ def create_dashboard_membership(
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CreateMembershipUsecase = Depends(get_create_dashboard_membership_usecase),
 ):
-    membership = usecase.execute(
+    return SuccessResponse(
+        data=usecase.execute(
         member_id=member_id,
         store_id=req.store_id,
         store_role=req.store_role,
+        )
     )
-    return SuccessResponse(data=_membership_response(membership))
 
 
 @dashboard_router.patch(
     "/users/{member_id}/memberships/{membership_id}",
-    response_model=SuccessResponse[DashboardMembershipResponse],
+    response_model=SuccessResponse[MembershipResult],
 )
 def update_dashboard_membership(
     member_id: UUID,
@@ -288,17 +252,18 @@ def update_dashboard_membership(
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: UpdateMembershipUsecase = Depends(get_update_dashboard_membership_usecase),
 ):
-    membership = usecase.execute(
+    return SuccessResponse(
+        data=usecase.execute(
         member_id=member_id,
         membership_id=membership_id,
         fields=req.model_dump(exclude_unset=True),
+        )
     )
-    return SuccessResponse(data=_membership_response(membership))
 
 
 @dashboard_router.delete(
     "/users/{member_id}/memberships/{membership_id}",
-    response_model=SuccessResponse[DashboardMembershipResponse],
+    response_model=SuccessResponse[MembershipResult],
 )
 def archive_dashboard_membership(
     member_id: UUID,
@@ -306,13 +271,12 @@ def archive_dashboard_membership(
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ArchiveMembershipUsecase = Depends(get_archive_dashboard_membership_usecase),
 ):
-    membership = usecase.execute(member_id=member_id, membership_id=membership_id)
-    return SuccessResponse(data=_membership_response(membership))
+    return SuccessResponse(data=usecase.execute(member_id=member_id, membership_id=membership_id))
 
 
 @dashboard_router.put(
     "/stores/{store_id}/owner",
-    response_model=SuccessResponse[DashboardOwnerTransferResponse],
+    response_model=SuccessResponse[OwnerTransferResult],
 )
 def transfer_store_owner(
     store_id: UUID,
@@ -320,16 +284,7 @@ def transfer_store_owner(
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: TransferStoreOwnerUsecase = Depends(get_transfer_store_owner_usecase),
 ):
-    result = usecase.execute(store_id=store_id, member_id=req.member_id)
-    return SuccessResponse(
-        data=DashboardOwnerTransferResponse(
-            store_id=result.store_id,
-            owner=_membership_response(result.owner),
-            previous_owner=(
-                _membership_response(result.previous_owner) if result.previous_owner is not None else None
-            ),
-        )
-    )
+    return SuccessResponse(data=usecase.execute(store_id=store_id, member_id=req.member_id))
 
 
 @dashboard_router.post(

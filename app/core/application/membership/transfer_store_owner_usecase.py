@@ -11,8 +11,9 @@
       membership_grants.promote_to_owner, MembershipQueries(소속 투영).
 """
 
-from dataclasses import dataclass
 from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
 
 from app.common.clock import utc_now
 from app.core.application.membership.membership_grants import promote_to_owner
@@ -24,8 +25,10 @@ from app.core.ports.repositories.membership_repository import MembershipReposito
 from app.core.ports.unit_of_work import UnitOfWork
 
 
-@dataclass(frozen=True)
-class OwnerTransferResult:
+class OwnerTransferResult(BaseModel):
+    # 응답 본문 그 자체다 — 라우터가 이 타입을 `response_model` 로 선언하고 통과시킨다.
+    model_config = ConfigDict(frozen=True)
+
     """소유권 이전 한 건이 응용을 떠나는 모양.
 
     2026-08-04 전에는 `ports.contracts.member.DashboardOwnerTransfer` 였다 — 이 유스케이스가
