@@ -6,6 +6,7 @@ import pytest
 
 from app.common.error import AppException, MobileErrorCode, StoreErrorCode
 from app.core.application.auth import MobileSession
+from app.core.application.store.settings.result.business_hours_result import BusinessHoursResult
 from app.core.application.store import UpdateStoreBusinessHoursUsecase
 from app.core.domain.models.store.store import Store
 from app.core.domain.models.store.values.schedule import StoreSchedule
@@ -122,7 +123,10 @@ def test_update_store_business_hours_normalizes_and_persists_store_scoped_hours(
     assert repo.store.schedule == make_store().schedule
     assert repo.store.schedule != StoreSchedule()
     assert repo.store.updated_at == now
-    assert result == expected
+    # 저장된 것과 돌려주는 것이 같은 값이되 **타입이 다르다** — 유즈케이스는 dict 를
+    # 그대로 흘리지 않고 `BusinessHoursResult` 로 옮겨 담는다(응답 봉투에 message 도 함께).
+    assert result.business_hours == BusinessHoursResult.of_stored_dict(expected)
+    assert result.message == "다음 자동제어 판단부터 반영됩니다"
 
 
 @pytest.mark.parametrize(
@@ -166,7 +170,11 @@ def test_update_store_business_hours_allows_close_24_00_for_24_hour_operation():
 
     result = usecase.execute(current_session(), **make_request())
 
-    assert result["weekly"]["sat"] == {"open": "00:00", "close": "24:00"}
+    assert result.business_hours.weekly.sat is not None
+    assert (result.business_hours.weekly.sat.open, result.business_hours.weekly.sat.close) == (
+        "00:00",
+        "24:00",
+    )
 
 
 def test_update_store_business_hours_rejects_duplicate_override_dates():

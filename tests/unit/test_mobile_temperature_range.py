@@ -65,8 +65,10 @@ def test_update_store_temperature_range_updates_store_scoped_active_policy():
             "now": now,
         }
     ]
-    assert result.min_c == 24.0
-    assert result.max_c == 27.0
+    # 값객체를 그대로 흘리지 않는다 — 봉투(`TemperatureRangeUpdateResult`)에 담겨 나온다.
+    assert result.temperature_range.min_c == 24.0
+    assert result.temperature_range.max_c == 27.0
+    assert result.message == "다음 자동제어 판단부터 반영됩니다"
 
 
 def test_update_store_temperature_range_rejects_reversed_range():

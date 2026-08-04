@@ -9,6 +9,12 @@ from app.common.dependencies import (
     get_update_mobile_temperature_range_usecase,
 )
 from app.common.error import AppException, AuthErrorCode
+from app.core.application.store.settings.result.temperature_range_result import (
+    TemperatureRangeResult,
+)
+from app.core.application.store.settings.update_store_temperature_range_usecase import (
+    TemperatureRangeUpdateResult,
+)
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.application.auth import MobileSession
 
@@ -25,7 +31,9 @@ class FakeUpdateTemperatureRangeUsecase:
 
     def execute(self, session: MobileSession, min_c: float, max_c: float):
         self.calls.append((session, min_c, max_c))
-        return FakeUpdatedRange(min_c=min_c, max_c=max_c)
+        return TemperatureRangeUpdateResult(
+            temperature_range=TemperatureRangeResult(min_c=min_c, max_c=max_c)
+        )
 
 
 def build_test_client(usecase: FakeUpdateTemperatureRangeUsecase) -> TestClient:

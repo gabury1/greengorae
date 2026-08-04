@@ -5,15 +5,30 @@ from datetime import datetime
 from typing import Callable
 from uuid import UUID
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from app.common.clock import utc_now
 from app.common.error import AppException, MobileErrorCode
+from app.core.application.store.settings.result.temperature_range_result import (
+    TemperatureRangeResult,
+)
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models import TemperatureRange
 from app.core.ports.repositories.control_policy_repository import ControlPolicyRepository
 
 logger = logging.getLogger(__name__)
+
+
+class TemperatureRangeUpdateResult(BaseModel):
+    """application · Result — 온도범위 저장 결과.
+
+    `UpdateStoreTemperatureRangeUsecase` 의 반환이며 그대로 응답 본문이 된다. 저장된 값을
+    되비추고, 이 변경이 언제 실제로 듣는지를 한 문장으로 함께 싣는다.
+    """
+
+    temperature_range: TemperatureRangeResult
+    message: str = "다음 자동제어 판단부터 반영됩니다"
+    # 즉시 반영이 아니라 다음 제어 tick 부터 적용됨을 사용자에게 명시(오해 방지).
 
 
 class UpdateStoreTemperatureRangeUsecase:
@@ -29,7 +44,7 @@ class UpdateStoreTemperatureRangeUsecase:
         # clock 규약 §2 — `control_policies.updated_at` 에 찍히는 앱 시계.
         self.clock = clock
 
-    def execute(self, session: MobileSession, min_c: float, max_c: float) -> TemperatureRange:
+    def execute(self, session: MobileSession, min_c: float, max_c: float) -> TemperatureRangeUpdateResult:
         """온도범위를 검증해 매장에 저장하고, 대상 없으면 도메인 에러로 승격한다."""
         try:
             requested_range = TemperatureRange(min_c=min_c, max_c=max_c)
@@ -63,4 +78,6 @@ class UpdateStoreTemperatureRangeUsecase:
                 }
             },
         )
-        return updated_range
+        return TemperatureRangeUpdateResult(
+            temperature_range=TemperatureRangeResult.of(updated_range),
+        )

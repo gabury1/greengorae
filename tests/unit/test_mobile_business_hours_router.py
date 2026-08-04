@@ -7,6 +7,10 @@ from app.common.dependencies import (
     get_update_mobile_business_hours_usecase,
 )
 from app.common.error import AppException, AuthErrorCode
+from app.core.application.store.settings.result.business_hours_result import BusinessHoursResult
+from app.core.application.store.settings.update_store_business_hours_usecase import (
+    BusinessHoursUpdateResult,
+)
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.application.auth import MobileSession
 
@@ -17,21 +21,25 @@ class FakeUpdateMobileBusinessHoursUsecase:
 
     def execute(self, session: MobileSession, weekly, overrides):
         self.calls.append({"session": session, "weekly": weekly, "overrides": overrides})
-        return {
-            "weekly": {
-                "mon": {"open": "09:00", "close": "22:00"},
-                "tue": {"open": "09:00", "close": "22:00"},
-                "wed": {"open": "09:00", "close": "22:00"},
-                "thu": {"open": "09:00", "close": "22:00"},
-                "fri": {"open": "09:00", "close": "23:00"},
-                "sat": {"open": "00:00", "close": "24:00"},
-                "sun": None,
-            },
-            "overrides": [
-                {"date": "2026-09-24", "closed": True, "reason": "holiday"},
-                {"date": "2026-09-25", "open": "12:00", "close": "18:00"},
-            ],
-        }
+        return BusinessHoursUpdateResult(
+            business_hours=BusinessHoursResult.of_stored_dict(
+                {
+                    "weekly": {
+                        "mon": {"open": "09:00", "close": "22:00"},
+                        "tue": {"open": "09:00", "close": "22:00"},
+                        "wed": {"open": "09:00", "close": "22:00"},
+                        "thu": {"open": "09:00", "close": "22:00"},
+                        "fri": {"open": "09:00", "close": "23:00"},
+                        "sat": {"open": "00:00", "close": "24:00"},
+                        "sun": None,
+                    },
+                    "overrides": [
+                        {"date": "2026-09-24", "closed": True, "reason": "holiday"},
+                        {"date": "2026-09-25", "open": "12:00", "close": "18:00"},
+                    ],
+                }
+            )
+        )
 
 
 def build_test_client(usecase: FakeUpdateMobileBusinessHoursUsecase) -> TestClient:

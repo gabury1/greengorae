@@ -19,6 +19,16 @@ from app.common.dependencies import (
 from app.common.error import AppException, MobileErrorCode
 from app.core.application.feedback.create_feedback_usecase import FeedbackReceiptResult
 from app.core.application.insights import GetRecentEventsUsecase
+from app.core.application.store.settings.result.business_hours_result import BusinessHoursResult
+from app.core.application.store.settings.result.temperature_range_result import (
+    TemperatureRangeResult,
+)
+from app.core.application.store.settings.update_store_business_hours_usecase import (
+    BusinessHoursUpdateResult,
+)
+from app.core.application.store.settings.update_store_temperature_range_usecase import (
+    TemperatureRangeUpdateResult,
+)
 from app.core.domain.models.control.values.temperature_range import TemperatureRange
 from app.core.ports.contracts.command import Command
 from app.core.ports.contracts.store import RecentEventSourceView, StoreSettingsView
@@ -216,7 +226,7 @@ def test_wire_mobile_update_temperature_range(wire_app, client):
     stub(
         wire_app,
         get_update_mobile_temperature_range_usecase,
-        TemperatureRange(min_c=23.0, max_c=27.0),
+        TemperatureRangeUpdateResult(temperature_range=TemperatureRangeResult(min_c=23.0, max_c=27.0)),
     )
 
     response = client.put(
@@ -231,7 +241,9 @@ def test_wire_mobile_update_business_hours(wire_app, client):
     stub(
         wire_app,
         get_update_mobile_business_hours_usecase,
-        {"weekly": WEEKLY, "overrides": OVERRIDES},
+        BusinessHoursUpdateResult(
+            business_hours=BusinessHoursResult.of_stored_dict({"weekly": WEEKLY, "overrides": OVERRIDES})
+        ),
     )
 
     response = client.put(

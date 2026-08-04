@@ -51,6 +51,7 @@ from app.core.ports.contracts.dashboard import (
     StoreSummaryView,
 )
 from app.core.ports.contracts.store import (
+    BusinessHoursView,
     StoreSettingsView,
     StoreStatusSnapshotView,
     StoreZoneSnapshotView,
@@ -179,8 +180,45 @@ class PostgresStoreQueries(StoreQueries):
         # 저장값을 보존한다.
         return StoreSettingsView.model_construct(
             temperature_range=temperature_range,
-            business_hours=row["business_hours"],
+            business_hours=self._business_hours_or_none(row["business_hours"]),
         )
+
+    @staticmethod
+    def _business_hours_or_none(stored: object) -> Optional[BusinessHoursView]:
+        """`stores.business_hours` JSONB 를 관용으로 투영한다(없으면 None).
+
+        get_schedule 과 같은 원칙이다(strict write / lenient read) — 이 컬럼은 스키마 없는
+        JSONB 라 `{}`·`weekly: null`·키가 빠진 요일 같은 모양이 저장돼 있을 수 있고, 거기서
+        조회를 500 으로 죽이지 않는다. 전에는 이 관용이 어디에도 없어서 `{}` 하나로
+        `GET /mobile/settings` 가 500 이었다.
+
+        버리는 것은 하나뿐이다 — `date` 없는 override. 그 항목은 어느 날짜의 예외인지
+        식별할 수 없어 실어 보낼 수가 없다. 버린 개수는 경고 로그에 남긴다.
+        """
+        if stored is None:
+            return None
+        if not isinstance(stored, dict):
+            _logger.error("business_hours 가 dict 가 아니다: %r — 빈 값으로 강하", type(stored))
+            return BusinessHoursView()
+
+        # `weekly` 는 걸러 넘기지 않는다 — 투영이 Optional 이라 None 은 그대로 받고,
+        # 그 밖의 이상한 값은 아래 try 가 잡는다(뮤테이션으로 확인: isinstance 체크를
+        # 걷어도 결과가 같다).
+        weekly = stored.get("weekly")
+
+        # `overrides` 는 다르다 — None 이면 아래 순회가 TypeError 로 터지는데 그건 try 밖이다.
+        overrides_raw = stored.get("overrides")
+        overrides = overrides_raw if isinstance(overrides_raw, list) else []
+        kept = [o for o in overrides if isinstance(o, dict) and o.get("date") is not None]
+        if len(kept) != len(overrides):
+            _logger.warning("business_hours override %d개를 버렸다(date 없음)", len(overrides) - len(kept))
+
+        try:
+            return BusinessHoursView(weekly=weekly, overrides=kept)
+        except Exception as exc:
+            # get_schedule 과 같은 폭 — 어떤 저장 모양이 와도 조회를 죽이지 않는다.
+            _logger.error("business_hours 투영 실패 — 빈 값으로 강하. err=%s", exc)
+            return BusinessHoursView()
 
     def get_schedule(self, store_id: str) -> Optional[StoreSchedule]:
         """stores.schedule JSONB 조회 → StoreSchedule 반환.

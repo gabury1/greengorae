@@ -32,15 +32,17 @@ from app.core.adapters.inbound.dto.mobile_request import (
     FeedbackRequest,
     TemperatureRangeRequest,
 )
+# Result 는 배럴로 재수출하지 않는다 — 그 usecase 곁의 라우터만 응답 모양으로 쓴다.
+from app.core.application.store.settings.get_store_settings_usecase import MobileSettingsResult
+from app.core.application.store.settings.update_store_business_hours_usecase import (
+    BusinessHoursUpdateResult,
+)
+from app.core.application.store.settings.update_store_temperature_range_usecase import (
+    TemperatureRangeUpdateResult,
+)
 from app.core.adapters.inbound.dto.mobile_response import (
-    BusinessHoursOverrideResponse,
-    BusinessHoursResponse,
-    BusinessHoursUpdateResponse,
     MobileHomeResponse,
-    MobileSettingsResponse,
     SuccessResponse,
-    TemperatureRangeResponse,
-    TemperatureRangeUpdateResponse,
 )
 from app.core.application.feedback.create_feedback_usecase import FeedbackReceiptResult
 from app.core.application.insights.get_recent_events_usecase import RecentEventsPageResult
@@ -85,89 +87,35 @@ def get_mobile_recent_events(
     return success(usecase.execute(session, limit, cursor))
 
 
-@mobile_router.get("/settings", response_model=SuccessResponse[MobileSettingsResponse])
+@mobile_router.get("/settings", response_model=SuccessResponse[MobileSettingsResult])
 def get_mobile_settings(
     # 설정 계열은 일반 세션과 다른 권한 범위(get_current_settings_session)를 요구한다.
     session: MobileSession = Depends(get_current_settings_session),
     usecase: GetStoreSettingsUsecase = Depends(get_mobile_settings_usecase),
 ):
-    settings = usecase.execute(session)
-    # 온도범위/영업시간은 아직 미설정일 수 있어 None을 그대로 유지 —
-    # 어댑터가 임의 기본값을 지어내지 않고 "미설정"을 있는 그대로 응답에 전달한다.
-    temperature_range = None
-    if settings.temperature_range is not None:
-        temperature_range = TemperatureRangeResponse(
-            min_c=settings.temperature_range.min_c,
-            max_c=settings.temperature_range.max_c,
-        )
-    business_hours = None
-    if settings.business_hours is not None:
-        business_hours = _business_hours_response(settings.business_hours)
-    return success(
-        MobileSettingsResponse(
-            temperature_range=temperature_range,
-            business_hours=business_hours,
-        )
-    )
+    return success(usecase.execute(session))
 
 
 @mobile_router.put(
     "/settings/temperature-range",
-    response_model=SuccessResponse[TemperatureRangeUpdateResponse],
+    response_model=SuccessResponse[TemperatureRangeUpdateResult],
 )
 def update_mobile_temperature_range(
     request: TemperatureRangeRequest,
     session: MobileSession = Depends(get_current_settings_session),
     usecase: UpdateStoreTemperatureRangeUsecase = Depends(get_update_mobile_temperature_range_usecase),
 ):
-    temperature_range = usecase.execute(session, min_c=request.min_c, max_c=request.max_c)
-    return success(
-        TemperatureRangeUpdateResponse(
-            temperature_range=TemperatureRangeResponse(
-                min_c=temperature_range.min_c,
-                max_c=temperature_range.max_c,
-            ),
-            # 즉시 반영이 아니라 다음 제어 tick부터 적용됨을 사용자에게 명시(오해 방지).
-            message="다음 자동제어 판단부터 반영됩니다",
-        )
-    )
+    return success(usecase.execute(session, min_c=request.min_c, max_c=request.max_c))
 
 
 @mobile_router.put(
     "/settings/business-hours",
-    response_model=SuccessResponse[BusinessHoursUpdateResponse],
+    response_model=SuccessResponse[BusinessHoursUpdateResult],
 )
 def update_mobile_business_hours(
     request: BusinessHoursRequest,
     session: MobileSession = Depends(get_current_settings_session),
     usecase: UpdateStoreBusinessHoursUsecase = Depends(get_update_mobile_business_hours_usecase),
 ):
-    business_hours = usecase.execute(session, weekly=request.weekly, overrides=request.overrides)
-    return success(
-        BusinessHoursUpdateResponse(
-            business_hours=_business_hours_response(business_hours),
-            message="다음 자동제어 판단부터 반영됩니다",
-        )
-    )
+    return success(usecase.execute(session, weekly=request.weekly, overrides=request.overrides))
 
-
-def _business_hours_response(business_hours: dict) -> BusinessHoursResponse:
-    """영업시간 dict를 응답 DTO로 매핑하는 어댑터-로컬 헬퍼(순수 표현 변환).
-
-    weekly/overrides 키가 없거나 None인 경우를 방어적으로 처리해, 유스케이스가
-    돌려준 느슨한 dict를 안정적인 응답 스키마로 좁힌다. 비즈니스 판단은 없음.
-    """
-    weekly = business_hours.get("weekly") or {}
-    return BusinessHoursResponse(
-        weekly=weekly,
-        overrides=[
-            BusinessHoursOverrideResponse(
-                date=str(override["date"]),
-                closed=override.get("closed"),
-                reason=override.get("reason"),
-                open=override.get("open"),
-                close=override.get("close"),
-            )
-            for override in business_hours.get("overrides", [])
-        ],
-    )

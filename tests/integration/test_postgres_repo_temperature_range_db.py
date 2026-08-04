@@ -28,6 +28,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
+from app.core.ports.contracts.store import BusinessHoursView, WeeklyBusinessHoursView
 from app.core.adapters.outbound.persistence.postgres_control_policy_repository import (
     PostgresControlPolicyRepository,
 )
@@ -214,7 +215,8 @@ def test_get_settings_falls_back_when_store_has_no_policy(queries):
 
     assert settings is not None
     assert settings.temperature_range is None
-    assert settings.business_hours == {"weekly": {}, "overrides": []}
+    # 어댑터는 이제 타입 있는 투영을 돌려준다 — 전에는 저장된 dict 를 그대로 흘렸다.
+    assert settings.business_hours == BusinessHoursView(weekly=WeeklyBusinessHoursView(), overrides=[])
 
 
 def test_update_without_active_policy_returns_none(repo):

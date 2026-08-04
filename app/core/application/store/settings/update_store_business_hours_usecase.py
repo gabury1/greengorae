@@ -15,10 +15,13 @@ import logging
 import re
 from datetime import date, datetime
 from typing import Any, Callable
+
+from pydantic import BaseModel
 from uuid import UUID
 
 from app.common.clock import utc_now
 from app.common.error import AppException, MobileErrorCode, StoreErrorCode
+from app.core.application.store.settings.result.business_hours_result import BusinessHoursResult
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.ports.repositories.store_repository import StoreRepository
 
@@ -27,19 +30,6 @@ logger = logging.getLogger(__name__)
 
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 TIME_PATTERN = re.compile(r"^(?P<hour>[0-9]{2}):(?P<minute>[0-9]{2})$")
-
-# 저장값이 falsy(`{}`·null)일 때 응답으로 합성하는 빈 스켈레톤.
-# 소비처(`mobile_router._business_hours_response`)가 요일 키 존재를 전제하고 읽기 때문에
-# "DB에 있는 것"이 아니라 "**항상 같은 모양으로 정규화된 것**"을 돌려주는 계약이다.
-# 전에는 이 합성이 저장소(`update_store_business_hours` 의 `or self._empty_business_hours()`)
-# 에 있었다 — U 슬롯이 엔티티를 돌려주므로 표현 정규화는 여기가 자리다.
-# ⚠️ 아래 `execute` 가 넣는 값은 `weekly` 7키 + `overrides` 를 항상 갖고 있어 falsy 가
-#    될 수 없다. 그래도 지우지 않는다 — 이 경로 밖에서 들어간 `{}`·null 을 읽는 순간
-#    응답이 KeyError 로 깨진다(그 방어가 원래 이 합성의 목적이다).
-EMPTY_BUSINESS_HOURS: dict[str, Any] = {
-    "weekly": {day: None for day in WEEKDAYS},
-    "overrides": [],
-}
 
 
 # FIXME(정본 통일): 여기 저장한 영업시간은 제어에 닿지 않는다.
@@ -56,6 +46,18 @@ EMPTY_BUSINESS_HOURS: dict[str, Any] = {
 #   매장이 server_default(operating.hours: [] = 영업 구간 0개)인 채라 "종일 영업 외"가 된다.
 #   상세·결정 근거: docs/superpowers/specs/2026-07-11-rule-based-auto-control-design.md
 #   (§14 비범위 — business_hours↔schedule 통합은 별도 PR)
+class BusinessHoursUpdateResult(BaseModel):
+    """application · Result — 영업시간 저장 결과.
+
+    `UpdateStoreBusinessHoursUsecase` 의 반환이며 그대로 응답 본문이 된다. 저장된 값을
+    되비추고, 이 변경이 언제 실제로 듣는지를 한 문장으로 함께 싣는다.
+    """
+
+    business_hours: BusinessHoursResult
+    message: str = "다음 자동제어 판단부터 반영됩니다"
+    # 즉시 반영이 아니라 다음 제어 tick 부터 적용됨을 사용자에게 명시(오해 방지).
+
+
 class UpdateStoreBusinessHoursUsecase:
     def __init__(
         self,
@@ -69,7 +71,7 @@ class UpdateStoreBusinessHoursUsecase:
         # (어댑터 `update` 의 (4) 주석 · `PostgresHubRepository.update` 선례).
         self.clock = clock
 
-    def execute(self, session: MobileSession, weekly: Any, overrides: list[Any]) -> dict:
+    def execute(self, session: MobileSession, weekly: Any, overrides: list[Any]) -> BusinessHoursUpdateResult:
         """영업시간을 정규화·검증해 매장에 저장하고, 대상 없으면 도메인 에러로 승격한다.
 
         weekly는 7요일 키를 가진 dict 또는 대응하는 pydantic 모델.
@@ -104,8 +106,6 @@ class UpdateStoreBusinessHoursUsecase:
             if exc.error_code is not StoreErrorCode.STORE_NOT_FOUND:
                 raise
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND) from exc
-        # 저장값이 falsy 여도 응답 모양은 고정이다 — 위 `EMPTY_BUSINESS_HOURS` 주석 참조.
-        updated_business_hours = updated.business_hours or EMPTY_BUSINESS_HOURS
         logger.info(
             "모바일 영업시간 변경",
             extra={
@@ -119,7 +119,9 @@ class UpdateStoreBusinessHoursUsecase:
                 }
             },
         )
-        return updated_business_hours
+        return BusinessHoursUpdateResult(
+            business_hours=BusinessHoursResult.of_stored_dict(updated.business_hours or {}),
+        )
 
     def _normalize_weekly(self, weekly: Any) -> dict:
         weekly_data = self._model_to_dict(weekly)
