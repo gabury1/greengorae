@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends
 
 from app.common.dependencies import (
-    get_api_key_verifier,
+    get_required_api_key_verifier,
     get_command_service,
     get_hub_status_usecase,
     get_reset_hub_usecase,
@@ -26,9 +26,15 @@ from app.core.domain.services import CommandService
 device_router = APIRouter(prefix="/devices", tags=["devices"])
 
 
-# 쓰기 계열 엔드포인트: dependencies=[Depends(get_api_key_verifier)]로 라우트 진입 전 인증.
+# 쓰기 계열 엔드포인트: dependencies=[Depends(get_required_api_key_verifier)]로 라우트 진입 전 인증.
 # 반환값을 안 쓰는 순수 사이드이펙트 의존성이라 함수 인자가 아닌 데코레이터 레벨에 건다.
-@device_router.post("/hubs/{hub_id}/command", dependencies=[Depends(get_api_key_verifier)])
+#
+# NOTICE **fail-closed 쪽을 쓴다**(2026-08-04). 전에는 `get_api_key_verifier`(선택적)라
+# `TEMPIO_API_KEY` 가 비어 있으면 인증 없이 통과했다 — 여기 라우트들은 허브·노드 리셋처럼
+# 되돌릴 수 없는 물리 동작을 내므로 "키를 안 넣었다"는 통과할 이유가 아니라 설정 오류다.
+# 대가는 키 없는 로컬에서 이 일곱이 500(AUTH_CONFIG_NOT_READY)이 되는 것이고, 그게 의도다.
+# 재는 그물: `tests/unit/test_device_router_api_key_gate.py`.
+@device_router.post("/hubs/{hub_id}/command", dependencies=[Depends(get_required_api_key_verifier)])
 async def send_command(
     hub_id: str,
     commands: list,
@@ -40,7 +46,7 @@ async def send_command(
     return success()
 
 
-@device_router.post("/hubs/{hub_id}/status", dependencies=[Depends(get_api_key_verifier)])
+@device_router.post("/hubs/{hub_id}/status", dependencies=[Depends(get_required_api_key_verifier)])
 async def request_hub_status(
     hub_id: str,
     usecase: HubStatusUsecase = Depends(get_hub_status_usecase),
@@ -58,7 +64,7 @@ def command_history(
     return success(command_service.get_command_logs(hub_id, limit))
 
 
-@device_router.post("/hubs/{hub_id}/test", dependencies=[Depends(get_api_key_verifier)])
+@device_router.post("/hubs/{hub_id}/test", dependencies=[Depends(get_required_api_key_verifier)])
 async def send_test(
     hub_id: str,
     target: str,
@@ -71,7 +77,7 @@ async def send_test(
 
 
 @device_router.post(
-    "/hubs/{hub_id}/nodes/{mac_address}/set-protocol", dependencies=[Depends(get_api_key_verifier)]
+    "/hubs/{hub_id}/nodes/{mac_address}/set-protocol", dependencies=[Depends(get_required_api_key_verifier)]
 )
 async def set_protocol(
     hub_id: str,
@@ -84,7 +90,7 @@ async def set_protocol(
 
 
 @device_router.post(
-    "/hubs/{hub_id}/nodes/{mac_address}/set-interval", dependencies=[Depends(get_api_key_verifier)]
+    "/hubs/{hub_id}/nodes/{mac_address}/set-interval", dependencies=[Depends(get_required_api_key_verifier)]
 )
 async def set_interval(
     hub_id: str,
@@ -96,7 +102,9 @@ async def set_interval(
     return success(result)
 
 
-@device_router.post("/hubs/{hub_id}/nodes/{mac_address}/reset", dependencies=[Depends(get_api_key_verifier)])
+@device_router.post(
+    "/hubs/{hub_id}/nodes/{mac_address}/reset", dependencies=[Depends(get_required_api_key_verifier)]
+)
 async def reset_node(
     hub_id: str,
     mac_address: str,
@@ -106,7 +114,7 @@ async def reset_node(
     return success(result)
 
 
-@device_router.post("/hubs/{hub_id}/reset", dependencies=[Depends(get_api_key_verifier)])
+@device_router.post("/hubs/{hub_id}/reset", dependencies=[Depends(get_required_api_key_verifier)])
 async def reset_hub(hub_id: str, usecase: ResetHubUsecase = Depends(get_reset_hub_usecase)):
     result = await usecase.execute(hub_id)
     return success(result)
