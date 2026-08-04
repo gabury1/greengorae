@@ -32,11 +32,11 @@
   - 계약/DTO: StoreInvitationRevoked (유스케이스 결과 표현)
 """
 
+from dataclasses import dataclass
 from uuid import UUID
 
 from app.common.clock import utc_now
 from app.common.error import AppException, StoreErrorCode
-from app.core.domain.models.auth.read_models import StoreInvitationRevoked
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.store_invitation import StoreInvitation
 from app.core.ports.queries.store_queries import StoreQueries
@@ -47,6 +47,15 @@ from app.core.ports.unit_of_work import UnitOfWork
 # 넘겨 다른 역할 초대를 건드리는 실수를 원천 차단한다.
 _INVITE_ROLE = StoreRole.OWNER
 
+
+
+@dataclass(frozen=True)
+class StoreInvitationRevoked:
+    """폐기 한 번의 결과 — 몇 장이 닫혔는지까지 답한다."""
+
+    store_id: UUID  # 폐기가 일어난 매장
+    invite_role: StoreRole  # 폐기 대상 역할
+    revoked_count: int  # 실제로 닫힌 초대 수. **0 도 정상이다**(이미 없거나 만료됨)
 
 class RevokeStoreInvitationUsecase:
     def __init__(

@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.membership import Membership
 from app.core.domain.models.member.member import MemberStatus, OauthProvider
 from app.core.domain.models.store.enums.store_status import StoreStatus
@@ -53,48 +52,3 @@ class AuthMembershipContext:
     member: AuthMember
     store: AuthStore
     membership: Membership
-
-
-@dataclass(frozen=True)
-class AuthInvitation:
-    id: UUID
-    store_id: UUID
-    invite_role: StoreRole
-    expires_at: datetime
-    revoked_at: datetime | None
-    used_at: datetime | None
-
-
-@dataclass(frozen=True)
-class StoreInvitationIssued:
-    store_id: UUID
-    connection_key: str
-    invite_role: StoreRole
-    expires_at: datetime
-
-
-@dataclass(frozen=True)
-class StoreInvitationRevoked:
-    store_id: UUID
-    invite_role: StoreRole
-    revoked_count: int
-
-
-# ⚠️ **정본이 아니다. 리프레시 토큰의 정본은 엔티티
-# `domain/models/auth/refresh_token.RefreshToken` 이다.**
-# 이것은 그 엔티티의 옛 자리를 대신 지키던 읽기 모델이고, `created_at` 이 없으며 만료·폐기·
-# 소유자 대조 판정도 없다(그 판정들이 usecase 에 원시 비교로 복제돼 있던 원인이다).
-# 2026-08-01 `AuthRepository` 정본 전환에서 포트가 엔티티를 주고받게 되면서
-# **프로덕션 소비자가 0이 됐다.** 남아 있는 것은 재수출 표면
-# (`ports/dto/auth.py` · `ports/dto/__init__.py` · `domain/models/auth/__init__.py` 의
-# `__all__`)과 그 표면을 재는 테스트뿐이다.
-# 세는 명령: `grep -rn "AuthRefreshToken" --include=*.py app`
-# 이 판에서 지우지 않은 이유는 그 재수출 표면이 동시에 도는 Member/Membership 갈래와
-# 겹쳐서다 — 표면을 건드리면 두 갈래가 같은 줄에서 충돌한다. 지우는 것은 그 갈래들이
-# 착지한 뒤의 별건이다. **새 코드는 이 타입을 쓰지 마라.**
-@dataclass(frozen=True)
-class AuthRefreshToken:
-    id: UUID
-    member_id: UUID
-    expires_at: datetime
-    revoked_at: datetime | None

@@ -68,7 +68,8 @@ from app.common.dependencies import (
 )
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.application.control.get_control_status_usecase import ControlStatusResult
-from app.core.domain.models.auth.read_models import StoreInvitationIssued, StoreInvitationRevoked
+from app.core.application.membership.create_store_invitation_usecase import StoreInvitationIssued
+from app.core.application.membership.revoke_store_invitation_usecase import StoreInvitationRevoked
 from app.core.application.control.manual_control_usecase import ManualControlResult
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.enums.device_status import DeviceStatus

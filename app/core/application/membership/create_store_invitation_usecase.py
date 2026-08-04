@@ -35,10 +35,11 @@
 
 import secrets
 from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 from app.common.clock import utc_now
-from app.core.domain.models.auth.read_models import StoreInvitationIssued
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.store_invitation import StoreInvitation
 from app.core.domain.services.member.invite_code import hash_invite_code
@@ -61,6 +62,20 @@ def _generate_connection_key() -> str:
     # secrets.choice = CSPRNG. 초대코드는 추측 시 매장 탈취로 이어지므로 random 대신 필수.
     return "".join(secrets.choice(_CONNECTION_KEY_ALPHABET) for _ in range(_CONNECTION_KEY_LENGTH))
 
+
+
+@dataclass(frozen=True)
+class StoreInvitationIssued:
+    """발급된 연결 키 한 장 — 화면이 그대로 보여준다.
+
+    ⚠️ `connection_key` 는 **평문 그대로 나가는 유일한 순간**이다. 저장은 해시로 하므로
+    이 응답을 놓치면 같은 키를 다시 볼 수 없다(재발급만 가능).
+    """
+
+    store_id: UUID  # 이 키가 붙은 매장
+    connection_key: str  # 점주에게 전달할 평문 키. 다시 조회할 수 없다
+    invite_role: StoreRole  # 이 키로 합류하면 받는 역할
+    expires_at: datetime  # 만료 시각(UTC). 지나면 소비되지 않는다
 
 class CreateStoreInvitationUsecase:
     """평문 연결 키를 생성해 해시로 옮겨 저장하고, 평문 키를 한 번만 반환한다."""

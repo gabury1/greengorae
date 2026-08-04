@@ -58,19 +58,11 @@ INSERT 가 한 트랜잭션이어야 하므로 생성 경로는 원자 `issue` �
 신호가 된다. `find_all` 의 경계는 `member_id` 이고, 그 비대칭을 래칫이 알게 고쳤다
 (`_STORE_UNBOUND_FIND_ALL`).
 
-**정본은 `RefreshToken` 엔티티다 — `AuthRefreshToken` 이 아니다.**
-`domain/models/auth/read_models.py` 의 `AuthRefreshToken` 은 같은 행을 네 필드로만
-싣는 **읽기 모델**이다. `created_at` 이 없고(그래서 U 의 통짜 UPDATE 를 못 태운다)
-판정 메서드도 없다. 이 포트가 그것을 주고받던 동안 엔티티 `RefreshToken` 의 프로덕션
-호출부는 0이었고, 만료·폐기·소유자 대조 판정이 `logout_usecase`·`refresh_token_usecase`
-에 원시 비교(`row.revoked_at is not None` 등)로 복제돼 있었다. 이 전환이 그 복제를
-걷고 엔티티를 정본 자리로 돌려놓는다.
-⚠️ 그 결과 `AuthRefreshToken` 은 **프로덕션 소비자가 0이 됐다**(세는 명령:
-`grep -rn "AuthRefreshToken" --include=*.py app` — 남는 것은 재수출 표면과 이 주석뿐이다).
-지우지 않은 이유는 그 재수출 표면(`ports/dto/auth.py` · `ports/dto/__init__.py` ·
-`domain/models/auth/__init__.py` 의 `__all__`)이 동시에 도는 Member/Membership 갈래와
-겹쳐서다. 그 사실은 **정의 자리**(`read_models.py` 의 `AuthRefreshToken` 바로 위)에
-적어 뒀다 — 지우려는 사람이 먼저 보는 곳이 거기다.
+**정본은 `RefreshToken` 엔티티다.** 한때 이 포트가 네 필드짜리 읽기 모델
+(`AuthRefreshToken`)을 주고받았고, 그동안 만료·폐기·소유자 대조 판정이
+`logout_usecase`·`refresh_token_usecase` 에 원시 비교로 복제돼 있었다. 2026-08-01 전환이
+그 복제를 걷고 엔티티를 정본 자리로 돌려놨으며, 소비자가 0이 된 그 읽기 모델은
+2026-08-05 에 정의·재수출 표면까지 사라졌다.
 
 구현체는 `PostgresAuthRepository`(outbound 어댑터).
 """
@@ -87,16 +79,12 @@ from app.core.ports.repositories.store_scope import UNSET, Unset
 # 기존 소비자(`from app.core.ports.repositories.auth_repository import AuthMember` 등)가
 # 그대로 동작하도록 여기서 재수출한다.
 from app.core.ports.dto.auth import (
-    AuthInvitation as AuthInvitation,
     AuthMember as AuthMember,
     AuthMembershipContext as AuthMembershipContext,
-    AuthRefreshToken as AuthRefreshToken,
     AuthStore as AuthStore,
     MemberStatus as MemberStatus,
     MembershipStatus as MembershipStatus,
     OAuthProvider as OAuthProvider,
-    StoreInvitationIssued as StoreInvitationIssued,
-    StoreInvitationRevoked as StoreInvitationRevoked,
     StoreRole as StoreRole,
     StoreStatus as StoreStatus,
 )

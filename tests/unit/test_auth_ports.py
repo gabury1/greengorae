@@ -7,10 +7,8 @@ import pytest
 
 from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.ports.repositories.auth_repository import (
-    AuthInvitation,
     AuthMember,
     AuthMembershipContext,
-    AuthRefreshToken,
     AuthRepository,
     AuthStore,
 )
@@ -38,9 +36,6 @@ def test_auth_repository_port_models_are_frozen_and_match_auth_docs():
     member_id = uuid4()
     store_id = uuid4()
     membership_id = uuid4()
-    invitation_id = uuid4()
-    token_id = uuid4()
-    now = datetime(2026, 6, 7, 12, 0, tzinfo=UTC)
 
     member = AuthMember(
         id=member_id,
@@ -70,20 +65,6 @@ def test_auth_repository_port_models_are_frozen_and_match_auth_docs():
         store=store,
         membership=membership,
     )
-    invitation = AuthInvitation(
-        id=invitation_id,
-        store_id=store_id,
-        invite_role="staff",
-        expires_at=now,
-        revoked_at=None,
-        used_at=None,
-    )
-    refresh_token = AuthRefreshToken(
-        id=token_id,
-        member_id=member_id,
-        expires_at=now,
-        revoked_at=None,
-    )
 
     assert tuple(AuthMember.__dataclass_fields__) == (
         "id",
@@ -100,27 +81,11 @@ def test_auth_repository_port_models_are_frozen_and_match_auth_docs():
         "store",
         "membership",
     )
-    assert tuple(AuthInvitation.__dataclass_fields__) == (
-        "id",
-        "store_id",
-        "invite_role",
-        "expires_at",
-        "revoked_at",
-        "used_at",
-    )
-    assert tuple(AuthRefreshToken.__dataclass_fields__) == (
-        "id",
-        "member_id",
-        "expires_at",
-        "revoked_at",
-    )
 
     with pytest.raises(FrozenInstanceError):
         member.status = "suspended"
 
     assert context.store.id == store_id
-    assert invitation.invite_role == "staff"
-    assert refresh_token.id == token_id
 
 
 def test_auth_token_and_social_port_models_are_frozen_and_use_internal_claim_names():

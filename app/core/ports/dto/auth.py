@@ -2,14 +2,10 @@
 # 기존 소비자(`from app.core.ports.dto.auth import AuthMember` 등)가 그대로 동작하도록
 # 여기서 재수출(re-export)만 한다. 신규 코드는 domain.models.auth.read_models 에서 직접 import 권장.
 from app.core.domain.models.auth.read_models import (
-    AuthInvitation as AuthInvitation,
     AuthMember as AuthMember,
     AuthMembershipContext as AuthMembershipContext,
-    AuthRefreshToken as AuthRefreshToken,
     AuthStore as AuthStore,
     OAuthProvider as OAuthProvider,
-    StoreInvitationIssued as StoreInvitationIssued,
-    StoreInvitationRevoked as StoreInvitationRevoked,
 )
 
 # 닫힌 어휘(역할·상태)는 DTO 가 아니라 도메인 enum 이다. 정본에서 그대로 재수출한다.

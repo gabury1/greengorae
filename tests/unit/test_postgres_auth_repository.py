@@ -37,13 +37,6 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from app.common.error import AppException, AuthErrorCode, MemberErrorCode
-from app.core.adapters.outbound.persistence.orm.invitation import (
-    StoreInvitationRow,
-)
-from app.core.adapters.outbound.persistence.orm.member import MembershipRow
-from app.core.adapters.outbound.persistence.orm.auth import (
-    RefreshTokenRow,
-)
 from app.core.adapters.outbound.persistence import dev_seed
 from app.core.adapters.outbound.persistence.postgres_auth_queries import PostgresAuthQueries
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
@@ -56,7 +49,6 @@ from app.core.domain.models.member.member import Member
 from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.ports.repositories.auth_repository import AuthMembershipContext
 from app.core.domain.models.member.store_invitation import StoreInvitation
-from app.core.ports.repositories.auth_repository import AuthMembershipContext, AuthRefreshToken
 
 
 def _pg_sql(statement) -> str:
