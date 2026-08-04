@@ -18,7 +18,7 @@ WEEKDAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
 class BusinessDayHoursResult(BaseModel):
-    """한 요일의 영업시간. `WeeklyBusinessHoursResult` 의 중첩."""
+    """한 요일의 영업시간."""
 
     open: Optional[str] = None  # "HH:MM". 저장값이 깨졌으면 없다.
     close: Optional[str] = None  # "HH:MM". 자정 마감은 "24:00" 이다.
@@ -42,7 +42,7 @@ class WeeklyBusinessHoursResult(BaseModel):
 
 
 class BusinessHoursOverrideResult(BaseModel):
-    """특정 날짜 예외(임시휴무·시간변경). `BusinessHoursResult` 의 중첩."""
+    """특정 날짜 예외(임시휴무·시간변경)."""
 
     date: str  # "YYYY-MM-DD".
     closed: Optional[bool] = None  # 참이면 그날 휴무 — open/close 는 뜻이 없다.

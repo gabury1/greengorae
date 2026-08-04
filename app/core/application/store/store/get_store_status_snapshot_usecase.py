@@ -1,7 +1,7 @@
 """모바일 홈(매장 현황) 조회 유스케이스 — 스냅샷·존별 리딩을 모아 홈 화면 응답을 조립한다."""
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal, Optional
 
 from pydantic import BaseModel
@@ -19,15 +19,14 @@ from app.core.ports.queries.insights_queries import InsightsQueries
 from app.core.ports.queries.store_queries import StoreQueries
 
 
-# 마지막 수신이 이보다 오래된 zone 리딩은 끊긴 것으로 보고 온도/습도를 숨긴다(null).
-# freshness 배너(5분 delayed / 15분 stale)는 매장 대표 신호로 별도 유지 — "지연 배너를
-# 언제 띄우나"는 화면 규칙이라 도메인으로 올리지 않는다(소비처가 이 파일 하나뿐).
-#
-# 이 10분 임계는 다르다 — 정본은 `SensorReading.STALE_AFTER` 다(2026-07-30 흡수).
-# 전에는 여기와 `zone_rule_service.py`(제어 스케줄러, `6305a23` 에서 철거됨)에 각자
-# 있었다 — 한쪽만 바뀌면 홈 화면이 "끊김"으로 숨긴 존을 제어기는 fresh로 믿는 어긋남이
-# 생길 뻔했다.
+# 존 타일이 온도/습도를 숨기는 컷. 정본은 도메인에 있다 — 제어기와 화면이 같은 값으로
+# "끊김"을 판정해야 한다.
 ZONE_READING_STALE_AFTER = SensorReading.STALE_AFTER
+
+# freshness 배너 컷. 위 컷과 뜻이 다르다 — 저건 "이 존 타일을 비울까", 이건 "매장 전체에
+# 지연 배너를 띄울까"다. 화면 규칙이라 도메인으로 올리지 않는다(소비처가 이 파일뿐).
+FRESHNESS_DELAYED_AFTER = timedelta(minutes=5)
+FRESHNESS_STALE_AFTER = timedelta(minutes=15)
 
 
 AutomationStatus = Literal["paused", "inactive", "running"]
@@ -37,14 +36,14 @@ AlertLevel = Literal["info", "warning"]
 
 
 class StoreBriefResult(BaseModel):
-    """홈 화면 머리의 매장 식별. `StoreHomeResult` 의 중첩."""
+    """홈 화면 머리의 매장 식별."""
 
     id: str
     name: str
 
 
 class AutomationResult(BaseModel):
-    """자동제어 상태. `StoreHomeResult` 의 중첩."""
+    """자동제어 상태."""
 
     status: AutomationStatus
     # `paused` 중지 요청 반영됨 · `inactive` 매장이 ACTIVE 가 아니거나 활성 정책 없음 · `running` 도는 중.
@@ -53,7 +52,7 @@ class AutomationResult(BaseModel):
 
 
 class SensorStatusResult(BaseModel):
-    """헤드라인 온습도 — 가장 최근 수신된 존(에어컨-페어링)의 값. `StoreHomeResult` 의 중첩."""
+    """헤드라인 온습도 — 가장 최근 수신된 존(에어컨-페어링)의 값."""
 
     temperature_c: Optional[float] = None  # 섭씨. 살아 있는 존이 하나도 없으면 없다.
     humidity_percent: Optional[float] = None  # 0~100. 없는 조건은 온도와 같다.
@@ -61,7 +60,7 @@ class SensorStatusResult(BaseModel):
 
 
 class ComfortResult(BaseModel):
-    """대표 정책(목표 범위) 기준 쾌적도. `StoreHomeResult` 의 중첩."""
+    """대표 정책(목표 범위) 기준 쾌적도."""
 
     status: ComfortStatus
     # `unknown` 온도나 정책이 없음 · `warm` 상한 초과 · `cold` 하한 미만 · `comfortable` 범위 안.
@@ -69,13 +68,13 @@ class ComfortResult(BaseModel):
 
 
 class ControlResult(BaseModel):
-    """마지막 제어 반영 시각. `StoreHomeResult` 의 중첩."""
+    """마지막 제어 반영 시각."""
 
     last_applied_at: Optional[str] = None  # ISO-8601. 한 번도 제어가 안 걸렸으면 없다.
 
 
 class FreshnessResult(BaseModel):
-    """센서 수신 신선도 배너. `StoreHomeResult` 의 중첩."""
+    """센서 수신 신선도 배너."""
 
     status: FreshnessStatus
     # `fresh` 5분 이내 · `delayed` 15분 이내 · `stale` 그 밖 · `no_data` 수신 이력 없음.
@@ -85,7 +84,7 @@ class FreshnessResult(BaseModel):
 
 
 class SavingsEstimateResult(BaseModel):
-    """절감 추정. 수치 산출의 정본은 `SavingsEstimateService` 다. `StoreHomeResult` 의 중첩."""
+    """절감 추정. 수치 산출의 정본은 `SavingsEstimateService` 다."""
 
     period: str  # 지금은 `today` 하나만 쓴다.
     estimated_kwh: Optional[float] = None  # 추정 절감 전력량. 근거가 부족하면 없다.
@@ -99,7 +98,7 @@ class SavingsEstimateResult(BaseModel):
 
 
 class QuickAlertResult(BaseModel):
-    """가장 시급한 알림 하나. `StoreHomeResult` 의 중첩 — 띄울 것이 없으면 그 자리가 없다."""
+    """가장 시급한 알림 하나. 띄울 것이 없으면 그 자리가 없다."""
 
     level: AlertLevel  # `warning` 조치가 필요 · `info` 알려만 준다.
     title: str
@@ -107,7 +106,7 @@ class QuickAlertResult(BaseModel):
 
 
 class ZoneResult(BaseModel):
-    """에어컨(존) 하나의 상태 타일. `StoreHomeResult` 의 중첩."""
+    """에어컨(존) 하나의 상태 타일."""
 
     id: str
     name: str
@@ -152,14 +151,6 @@ class GetStoreStatusSnapshotUsecase:
         # 그 데이터 소유가 insights 도메인이라 매장 포트에 넣지 않았다.
         self.insights_queries = insights_queries
         self.savings_estimate_service = savings_estimate_service
-        # 전에는 이 자리만 `clock or (lambda: datetime.now(timezone.utc))` 였다. 값은
-        # 다른 usecase 의 `= utc_now` 와 같지만 철자가 둘이면 다음 사람이 어느 쪽을
-        # 베낄지 모르므로 P1-b 에서 정본 철자로 맞췄다(`app/common/clock.py` 의 규약 §2).
-        # 몇 곳이 그 철자인지는 여기 안 적는다 — 산문의 개수는 아무도 안 재고 썩는다.
-        # 규칙 자체는 래칫이 잰다: `tests/unit/test_clock_injection_convention.py` 의
-        # `test_application_clock_params_default_to_utc_now`.
-        # 이 usecase 는 시각을 **읽기만** 한다 — 저장 컬럼에 닿지 않으므로 이 정리는
-        # DB 시계 → 앱 시계 이동이 아니다.
         self.clock = clock
 
     def execute(self, session: MobileSession) -> StoreHomeResult:
@@ -242,15 +233,10 @@ class GetStoreStatusSnapshotUsecase:
             )
 
         age_seconds = (server_time - snapshot.latest_sensor_seen_at).total_seconds()
-        # FIXME(이름 붙이기): 5분·15분이 이름 없는 매직넘버로 박혀 있다.
-        #   ZONE_READING_STALE_AFTER(10분)와 뜻이 다른 임계인데 이름은 하나뿐이라,
-        #   읽는 사람이 셋을 같은 값으로 착각하고 한 곳만 고칠 수 있다.
-        #   도메인으로 올리지 마라 — 이건 "지연 배너를 언제 띄우나"라는 화면 규칙이고
-        #   소비처가 mobile_response.py(DTO) 하나뿐이다. 여기 남기되 이름만 준다.
-        if age_seconds <= 5 * 60:
+        if age_seconds <= FRESHNESS_DELAYED_AFTER.total_seconds():
             status = "fresh"
             message = None
-        elif age_seconds <= 15 * 60:
+        elif age_seconds <= FRESHNESS_STALE_AFTER.total_seconds():
             status = "delayed"
             message = "센서 수신이 지연되고 있습니다"
         else:
@@ -269,13 +255,11 @@ class GetStoreStatusSnapshotUsecase:
         zone_snapshots: list[StoreZoneSnapshotView],
         server_time: datetime,
     ) -> tuple[float | None, float | None]:
-        """헤드라인 대표 온도/습도 = 가장 최근 수신된 zone(에어컨-페어링)의 값.
+        """헤드라인 온습도 — 가장 최근 수신된 존의 값.
 
-        hub-path 미페어 센서가 헤드라인을 끌고 가서 zone 타일과 어긋나는 것을 막는다.
-        stale(10분 컷) zone은 타일과 동일하게 제외 — 타일이 `--`인데 헤드라인만
-        과거 온도를 보여주는 모순을 막는다.
-        리딩 있는 zone이 없으면 (None, None) — hub-path로 폴백하지 않는다(TG-193 결정).
-        `sensor_readings.temperature`는 NOT NULL이라 last_sensor_seen_at 이 있으면 온도도 있다.
+        존 타일과 같은 출처·같은 컷을 쓴다. 허브 경로(미페어 센서)로 폴백하지 않는다 —
+        폴백하면 타일이 `--` 인데 헤드라인만 숫자가 떠 화면이 자기모순에 빠진다.
+        살아 있는 존이 없으면 (None, None).
         """
         freshest: StoreZoneSnapshotView | None = None
         for zone in zone_snapshots:
@@ -327,15 +311,11 @@ class GetStoreStatusSnapshotUsecase:
         automation_status: AutomationStatus,
         server_time: datetime,
     ) -> list[ZoneResult]:
-        """TG-193: 에어컨(zone)별 상태 배열.
+        """에어컨(존)별 상태 타일을 만든다.
 
-        v1 결정:
-        - comfort_status는 매장 대표 정책(target range)으로 각 zone 온도에 대해 계산
-          (zone별 정책 미지원). zone 온도 없으면 'unknown'.
-        - automation_status는 매장 대표 값을 모든 zone이 공유 (zone별 자동제어 상태 미지원).
-        - co2_ppm은 v1 센서 미지원 — 항상 None.
-        - stale(10분 컷) zone은 온도/습도를 null로 보내 과거 리딩이 현재처럼 위장되지
-          않게 한다. last_sensor_seen_at은 그대로 노출(마지막 수신 시각은 사실이므로).
+        끊긴 존은 온도/습도를 비우되 마지막 수신 시각은 그대로 낸다 — 과거 리딩이
+        현재처럼 위장되지 않게 하면서, 언제까지 살아 있었나는 사실이므로 숨기지 않는다.
+        각 필드가 무엇인지는 `ZoneResult` 를 본다.
         """
         payloads = []
         for zone in zone_snapshots:

@@ -22,7 +22,7 @@ from app.core.ports.queries.store_queries import StoreQueries
 class StoreOwnerResult(BaseModel):
     """application · Result — 매장 상세에 실리는 소유자 한 명.
 
-    `GetStoreDetailUsecase` 반환의 중첩. 소유자 멤버십(`store_role == "owner"`)에서
+    소유자 멤버십(`store_role == "owner"`)에서
     연락처만 골라 담는다 — 멤버십 상태·권한은 담지 않는다.
     """
 
@@ -35,7 +35,7 @@ class StoreOwnerResult(BaseModel):
 class MetricResult(BaseModel):
     """application · Result — 매장 상세에 실리는 최근 측정값.
 
-    `GetStoreDetailUsecase` 반환의 중첩. 대표 센서의 마지막 리딩에서 옮겨 담는다.
+    대표 센서의 마지막 리딩에서 옮겨 담는다.
 
     ⚠️ 어댑터의 `DashboardMetricResponse` 와 같은 모양이 잠시 두 벌이다 —
     그쪽은 아직 `GET /dashboard/stores`(목록)가 쓰고 있고, 그 유즈케이스가
@@ -56,7 +56,7 @@ class StoreAirconSummaryResult(BaseModel):
     전체 모양이고 이쪽은 매장 화면에 딸려 나가는 요약이라, 변경 이유가 갈린다.
     한때 둘 다 `StoreAirconSummaryResult` 라 이름만으로는 구별이 안 됐다.
 
-    `GetStoreDetailUsecase` 반환의 중첩. 기기 식별·표시에 필요한 것만 담는다 —
+    기기 식별·표시에 필요한 것만 담는다 —
     제어 상태·명령 이력은 이 응답의 관심이 아니다.
     """
 
@@ -70,10 +70,7 @@ class StoreAirconSummaryResult(BaseModel):
 
 
 class HubResult(BaseModel):
-    """application · Result — 매장 상세에 실리는 허브 한 대.
-
-    `GetStoreDetailUsecase` 반환의 중첩.
-    """
+    """application · Result — 매장 상세에 실리는 허브 한 대."""
 
     id: str
     name: str
@@ -85,7 +82,7 @@ class HubResult(BaseModel):
 class NodeResult(BaseModel):
     """application · Result — 매장 상세에 실리는 노드 한 대.
 
-    `GetStoreDetailUsecase` 반환의 중첩. 어느 허브 밑에 있고 어느 에어컨을 맡는지가
+    어느 허브 밑에 있고 어느 에어컨을 맡는지가
     함께 나가야 화면이 트리를 그릴 수 있어 두 소속 id 를 담는다.
     """
 
@@ -102,7 +99,7 @@ class NodeResult(BaseModel):
 class PolicySummaryResult(BaseModel):
     """application · Result — 매장 상세에 실리는 제어 정책 요약.
 
-    `GetStoreDetailUsecase` 반환의 중첩. 매장 기본 정책(에어컨 지정 없는 활성 정책)
+    매장 기본 정책(에어컨 지정 없는 활성 정책)
     한 건을 요약한다 — 스케줄·쾌적도 파라미터는 담지 않는다.
     """
 
