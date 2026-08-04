@@ -99,9 +99,9 @@ from app.core.ports.contracts.work_order import (
     WorkOrderSummaryView,
 )
 from app.core.application.membership.transfer_store_owner_usecase import OwnerTransferResult
-from app.core.application.member.get_member_usecase import MemberResult
+from app.core.application.member.result.member_result import MemberResult
 from app.core.application.member.list_members_usecase import MemberListResult
-from app.core.application.membership.membership_projection import MembershipResult
+from app.core.application.membership.result.membership_result import MembershipResult
 
 from tests.wire.conftest import (
     AIRCON_ID,

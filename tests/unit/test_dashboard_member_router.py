@@ -22,9 +22,9 @@ from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.application.membership.transfer_store_owner_usecase import OwnerTransferResult
-from app.core.application.member.get_member_usecase import MemberResult
+from app.core.application.member.result.member_result import MemberResult
 from app.core.application.member.list_members_usecase import MemberListResult
-from app.core.application.membership.membership_projection import MembershipResult
+from app.core.application.membership.result.membership_result import MembershipResult
 
 MEMBER_ID = UUID("11111111-1111-7111-8111-111111111111")
 OTHER_MEMBER_ID = UUID("22222222-2222-7222-8222-222222222222")

@@ -17,7 +17,7 @@
 from uuid import UUID
 
 from app.common.clock import utc_now
-from app.core.application.member.get_member_usecase import MemberResult
+from app.core.application.member.result.member_result import MemberResult
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.member_repository import MemberRepository

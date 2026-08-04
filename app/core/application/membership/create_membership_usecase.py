@@ -8,7 +8,7 @@
       `Membership.grant` 팩토리를 어댑터가 부르게 만들고 있었고, 묶여 있던 이유가 원자성이
       아니라 트랜잭션 경계라서 `UnitOfWork` 가 그것을 위로 올렸다.
 ⚠️ 투영 읽기는 UoW 블록 **밖**이다 — 조회 포트가 자기 세션을 열므로 커밋 전에는 방금 쓴
-      행이 안 보인다. 그래서 조립이 먼저 끝나고 그 뒤에 `membership_projection` 이 온다.
+      행이 안 보인다. 그래서 조립이 먼저 끝나고 그 뒤에 `read_membership` 이 온다.
 주요 협력자: MembershipRepository(정본 C·R·U), UnitOfWork(트랜잭션 경계),
       membership_grants.grant, MembershipQueries(소속 투영).
 """
@@ -17,7 +17,8 @@ from uuid import UUID
 
 from app.common.clock import utc_now
 from app.core.application.membership.membership_grants import grant as grant_membership
-from app.core.application.membership.membership_projection import MembershipResult, membership_projection
+from app.core.application.membership.read_membership import read_membership
+from app.core.application.membership.result.membership_result import MembershipResult
 from app.core.domain.models.member.enums.store_role import StoreRole
 
 from app.core.ports.queries.membership_queries import MembershipQueries
@@ -56,4 +57,4 @@ class CreateMembershipUsecase:
             role=StoreRole(store_role),
             now=self.clock(),
         )
-        return membership_projection(self.membership_queries, membership.id)
+        return read_membership(self.membership_queries, membership.id)

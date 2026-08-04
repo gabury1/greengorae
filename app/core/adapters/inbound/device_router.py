@@ -1,19 +1,34 @@
 """디바이스(허브/노드) 제어 HTTP 인바운드 어댑터.
 
-NOTE **여기 여덟 라우트는 프로덕션 호출 0건이다**(2026-08-04 측정 · 최근 11일 189,568줄).
-같은 로그에서 대시보드 축은 1368건까지 잡히므로 부재가 증거다. 404 조차 없다 — 요청이
-서버에 닿은 적이 없다.
+NOTE **여덟 중 여섯은 부르는 데가 없고, 둘은 화면이 살아 있다**(2026-08-04 전수).
+"프로덕션 호출 0건" 은 여덟 다 같지만 **뜻이 다르다** — 그 하나로 뭉뚱그리면 살아 있는
+기능을 죽은 것으로 오해한다.
 
-**죽었다고 단정하지 않는다.** `greengorae-dashboard` 에 이 경로를 부르는 코드가 실재한다
-(`sendSetInterval`·`sendSetProtocol`·`set-protocol-panel.tsx`). 만들어 뒀는데 안 밟히는
-상태이고, 왜 0건인지는 아직 안 밝혔다.
+    살아 있다   set-interval · set-protocol
+                대시보드 `/stores/{id}/devices` 에 패널이 마운트돼 있고
+                Next 프록시 route 도 있다(`app/api/devices/…`). 최근 안 눌렸을 뿐이다.
+
+    부르는 데 없다   command · status · commands(조회) · test · nodes/{mac}/reset · reset
+                대시보드에 호출 코드도, 브라우저가 지나갈 프록시 route 도 없다.
+
+재는 축 셋을 함께 봐야 한다 — ① 대시보드에 호출 코드가 있나 ② 브라우저가 도달할 프록시
+route 가 있나 ③ 프로덕션 로그에 흔적이 있나. ③만 보면 "화면은 있는데 요즘 안 쓴 것"과
+"길 자체가 없는 것"이 같아 보인다.
+
+프로덕션 로그 실측: 최근 11일 189,568줄에서 `/devices/*` **0건**(404 조차 없다).
+같은 로그에서 대시보드 축은 1368건까지 잡히므로 부재가 증거다.
 
 그래서 **고치는 대신 닫아만 뒀다** — 자격과 감사는 세웠고, 소속 검증·Result·MAC 값객체는
-백로그 J 로 미뤘다. 착수 조건은 "호출자가 정해질 때".
+백로그 J 로 미뤘다.
+
+⚠️ 대시보드가 **여기 없는 라우트를 하나 부른다** — `GET /devices/protocols`. 그쪽엔 프록시
+route 까지 있는데 서버에 짝이 없어 항상 404 로 떨어지고, 대시보드는 프로토콜 목록을 손으로
+베낀 폴백으로 버틴다(어휘 두 벌 — 백로그 J).
 
 다시 재는 법:
     ssh -i ~/.claude/skills/tm-db/tempio-deploy.pem ubuntu@15.164.32.197 \\
       'docker logs --since 264h tempio-server 2>&1 | grep -c devices'
+    grep -rn "devices/" --include=*.ts --include=*.tsx ~/work/soma/seo-nul/code/greengorae-dashboard/src ~/work/soma/seo-nul/code/greengorae-dashboard/app | grep -v node_modules
 """
 
 from fastapi import APIRouter, Depends, Security

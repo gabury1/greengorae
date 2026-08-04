@@ -33,7 +33,7 @@ from app.core.application.member import (
     SuspendMemberUsecase,
     UpdateMemberUsecase,
 )
-from app.core.application.membership.membership_projection import membership_projection
+from app.core.application.membership.read_membership import read_membership
 from app.core.application.membership import (
     ArchiveMembershipUsecase,
     CreateMembershipUsecase,
@@ -45,7 +45,7 @@ from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.member import Member, MemberStatus
 from app.core.domain.models.member.membership import Membership
 from app.core.ports.external.dashboard_auth import DashboardSession
-from app.core.application.member.get_member_usecase import MemberResult
+from app.core.application.member.result.member_result import MemberResult
 from app.core.ports.contracts.member import MemberListView, MemberView
 from app.core.ports.contracts.membership import MembershipView
 
@@ -783,6 +783,6 @@ def test_membership_projection_maps_a_vanished_row_to_not_found():
     fakes = Fakes()
 
     with pytest.raises(AppException) as exc:
-        membership_projection(fakes.queries, MISSING_MEMBERSHIP_ID)
+        read_membership(fakes.queries, MISSING_MEMBERSHIP_ID)
 
     assert exc.value.error_code == MemberErrorCode.MEMBERSHIP_NOT_FOUND

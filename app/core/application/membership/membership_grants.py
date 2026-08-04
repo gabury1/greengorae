@@ -1,6 +1,6 @@
 """소속을 **부여**하는 두 조립 — 신규·멱등·재활성·승격의 갈래가 여기 있다.
 
-`membership_mutations.py`(PATCH 본문 → 엔티티 행위) · `membership_projection.py`(쓰기 결과
+`membership_mutations.py`(PATCH 본문 → 엔티티 행위) · `read_membership.py`(쓰기 결과
 → 화면 계약)와 같은 자리다: 유스케이스 하나가 소유하기엔 둘 이상이 쓰고, 저장소가 소유하면
 도메인 지식이 어댑터로 내려간다.
 
@@ -15,7 +15,7 @@
 `current_session`). 중첩은 거절되므로(RuntimeError) 호출자는 이 함수 밖에서 UoW 를 열지
 않는다 — 유스케이스 넷 중 이 둘만 UoW 를 받는 이유가 그것이다.
 
-⚠️ **화면 투영은 이 블록 밖에서 읽는다.** `membership_projection` 은 조회 포트를 타고 그쪽은
+⚠️ **화면 투영은 이 블록 밖에서 읽는다.** `read_membership` 은 조회 포트를 타고 그쪽은
 자기 세션을 연다 — 커밋 전에 부르면 방금 쓴 행이 안 보인다. 그 순서는 유스케이스가 진다.
 
 ## 두 조립이 갈리는 자리는 "이미 활성일 때" 하나뿐이다

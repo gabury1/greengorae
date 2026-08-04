@@ -13,7 +13,7 @@ from uuid import UUID
 from app.common.clock import utc_now
 from app.common.error import AppException, MemberErrorCode
 from app.core.domain.models.member.member import NOT_SENT
-from app.core.application.member.get_member_usecase import MemberResult
+from app.core.application.member.result.member_result import MemberResult
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.member_repository import MemberRepository

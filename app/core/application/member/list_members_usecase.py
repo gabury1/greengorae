@@ -13,7 +13,7 @@
 from dataclasses import dataclass
 from uuid import UUID
 
-from app.core.application.member.get_member_usecase import MemberResult
+from app.core.application.member.result.member_result import MemberResult
 from app.core.domain.models.member.member import MemberStatus
 from app.core.ports.queries.member_queries import MemberQueries
 

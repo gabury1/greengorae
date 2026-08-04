@@ -134,8 +134,8 @@ from app.core.application import (
     UpdateMembershipUsecase,
     UpdateMemberUsecase,
 )
-from app.core.application.member.get_member_usecase import MemberResult
-from app.core.application.membership.membership_projection import MembershipResult
+from app.core.application.member.result.member_result import MemberResult
+from app.core.application.membership.result.membership_result import MembershipResult
 from app.core.domain.models.store.values.schedule import StoreSchedule
 from app.core.ports.external.dashboard_auth import DashboardSession
 

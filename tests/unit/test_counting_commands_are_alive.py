@@ -377,6 +377,10 @@ _COMMAND_CENSUS: dict[str, int] = {
     # 산문이 아니라 명령으로 적었다.
     "app/common/error/errorcode/auth_error_code.py": 1,
     "app/core/adapters/inbound/dashboard_router.py": 1,
+    # 2026-08-04 "여덟 라우트 중 무엇이 밟히나" 를 대시보드 레포에서 세는 명령이 들어왔다.
+    # 산문으로 "안 쓰인다" 라고 적으면 낡아도 티가 안 나는데, 명령이면 다시 세진다.
+    # (처음엔 `rg` 로 적었다가 이 그물에 걸렸다 — 이 환경에 그 프로그램이 없어 127 이었다.)
+    "app/core/adapters/inbound/device_router.py": 1,
     # 2026-08-02 걷힌 `insert_membership` 의 명령이 여기서 빠지고, 대신 "이 공유 모듈을 누가
     # 쓰나" 를 재는 명령이 들어왔다(산문 명부를 대체한다). 개수는 우연히 같다.
     "app/core/adapters/outbound/persistence/membership_helpers.py": 1,

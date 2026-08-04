@@ -14,7 +14,8 @@ from uuid import UUID
 from app.common.clock import utc_now
 from app.common.error import AppException, MemberErrorCode
 from app.core.application.membership.membership_mutations import membership_mutation
-from app.core.application.membership.membership_projection import MembershipResult, membership_projection
+from app.core.application.membership.read_membership import read_membership
+from app.core.application.membership.result.membership_result import MembershipResult
 
 from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.membership_repository import MembershipRepository
@@ -46,4 +47,4 @@ class UpdateMembershipUsecase:
             membership_id=membership_id,
             mutate=membership_mutation(fields, now=self.clock()),
         )
-        return membership_projection(self.membership_queries, membership.id)
+        return read_membership(self.membership_queries, membership.id)
