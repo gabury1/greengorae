@@ -109,6 +109,11 @@ class RedeemStoreInvitationUsecase:
             # (3) 매장·회원 상태는 다른 엔티티에 걸친 판정이라 도메인 서비스가 진다.
             #     행 자체가 없으면 "그런 초대는 못 쓴다" 로 접는다 — 구 판본도 조인이
             #     한쪽이라도 비면 AUTH_INVITE_INVALID 였다(FK 가 있어 도달은 사실상 없다).
+            #     NOTE 이 읽기는 저장값 그대로의 **엄격한 재구성**이라, 깨진 `schedule`
+            #     JSONB 를 가진 매장에서는 번역 없는 500 이 난다 — 사장님이 합류 자체를
+            #     못 한다. 여기는 **상태**가 필요해 `StoreQueries.exists` 로 피할 수 없다
+            #     (`create_store_invitation_usecase` (1) 과 같은 자리다). 뿌리는
+            #     `PostgresStoreRepository._store` 이고 복구 경로가 없다 — 08 문서 §D2.
             store = self._store_repository.find(invitation.store_id)
             if store is None:
                 raise AppException(AuthErrorCode.AUTH_INVITE_INVALID)
