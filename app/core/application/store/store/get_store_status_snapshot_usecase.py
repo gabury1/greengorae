@@ -9,7 +9,6 @@ from pydantic import BaseModel
 from app.common.clock import utc_now
 from app.common.error import AppException, MobileErrorCode
 from app.core.domain.models.auth.values.session import MobileSession
-from app.core.domain.models.store.enums.store_status import StoreStatus
 from app.core.domain.models.telemetry.sensor_reading import SensorReading
 from app.core.domain.services import SavingsEstimateService
 from app.core.ports.contracts.store import (
@@ -139,14 +138,6 @@ class StoreHomeResult(BaseModel):
     server_time: str  # ISO-8601. 화면이 모든 경과 계산의 기준으로 쓴다.
 
 
-def _is_controllable(store_status: str) -> bool:
-    """집계 투영의 원시 문자열을 어휘로 좁혀 제어 대상인지 묻는다."""
-    try:
-        return StoreStatus(store_status).is_controllable
-    except ValueError:
-        return False
-
-
 class GetStoreStatusSnapshotUsecase:
     def __init__(
         self,
@@ -218,9 +209,8 @@ class GetStoreStatusSnapshotUsecase:
     def _automation(self, snapshot: StoreStatusSnapshotView) -> AutomationResult:
         """자동제어 상태(paused/inactive/running)와 라벨을 판정한다.
 
-        제어 대상 판정의 정본은 `StoreStatus.is_controllable` 이다 — 스냅샷은 집계 투영이라
-        엔티티를 못 세우지만 어휘는 세울 수 있다. 어휘 밖 문자열이면 제어 안 되는 것으로
-        본다(모르는 상태를 통과시키지 않는다).
+        제어 대상 판정의 정본은 `StoreStatus.is_controllable` 이다 — 투영이 어휘를 들고
+        오므로 여기서는 그냥 물어본다.
         """
         if snapshot.pause_reflected_at is not None:
             return AutomationResult(
@@ -228,7 +218,7 @@ class GetStoreStatusSnapshotUsecase:
                 label="자동제어 중지 요청 반영",
                 pause_reflected_at=snapshot.pause_reflected_at.isoformat(),
             )
-        if not _is_controllable(snapshot.store_status) or not snapshot.active_policy_exists:
+        if not snapshot.store_status.is_controllable or not snapshot.active_policy_exists:
             return AutomationResult(status="inactive", label="자동제어 비활성")
         return AutomationResult(status="running", label="자동제어 중")
 

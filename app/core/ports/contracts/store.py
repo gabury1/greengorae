@@ -18,6 +18,7 @@ from typing import Optional
 from pydantic import BaseModel, Field
 
 from app.core.domain.models.control.values.temperature_range import TemperatureRange
+from app.core.domain.models.store.enums.store_status import StoreStatus
 
 
 class BusinessDayHoursView(BaseModel):
@@ -77,7 +78,10 @@ class StoreSettingsView(BaseModel):
 class StoreStatusSnapshotView(BaseModel):
     store_id: str
     store_name: str
-    store_status: str
+    # 어휘로 든다 — DB 가 `ck_stores_status` CHECK 로 이 넷을 강제하므로 저장된 옛 값이
+    # 어휘 밖일 수 없다(`View.md` §7 이 경계하는 상황이 성립하지 않는다). 읽기 모델
+    # `AuthStore.status` 가 이미 같은 모양이다.
+    store_status: StoreStatus
     active_policy_exists: bool
     policy_min_c: Optional[float] = None
     policy_max_c: Optional[float] = None
