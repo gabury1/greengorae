@@ -35,12 +35,12 @@ def _member(**overrides) -> Member:
 class TestNameLength:
     def test_상한을_넘기면_거부한다(self):
         with pytest.raises(AppException) as exc:
-            _member().change_profile(name="가" * 41, now=LATER)
+            _member().change(name="가" * 41, now=LATER)
         assert exc.value.error_code is MemberErrorCode.MEMBER_PROFILE_FIELD_TOO_LONG
 
     def test_상한_정확히는_통과한다(self):
         m = _member()
-        m.change_profile(name="가" * 40, now=LATER)
+        m.change(name="가" * 40, now=LATER)
         assert len(m.name) == 40
 
     def test_생성에도_같은_상한이_걸린다(self):
@@ -62,7 +62,7 @@ class TestNameLength:
     def test_앞뒤_공백은_다듬는다(self):
         # 같은 이름이 표기만 달라 검색에서 갈리지 않게.
         m = _member(name="김철수")
-        m.change_profile(name="  홍길동  ", now=LATER)
+        m.change(name="  홍길동  ", now=LATER)
         assert m.name == "홍길동"
 
     def test_공백만_다른_같은_이름은_변경이_아니다(self):
@@ -71,14 +71,14 @@ class TestNameLength:
         m = _member(name="홍길동")
         before = m.updated_at
 
-        m.change_profile(name="  홍길동  ", now=LATER)
+        m.change(name="  홍길동  ", now=LATER)
 
         assert m.name == "홍길동"
         assert m.updated_at == before
 
     def test_다듬은_뒤_길이를_잰다(self):
         m = _member()
-        m.change_profile(name="  " + "가" * 40 + "  ", now=LATER)
+        m.change(name="  " + "가" * 40 + "  ", now=LATER)
         assert len(m.name) == 40
 
     def test_복원_경로는_상한을_통과시킨다(self):

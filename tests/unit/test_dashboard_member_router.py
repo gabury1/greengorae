@@ -340,7 +340,7 @@ def test_every_email_the_dto_accepts_the_entity_can_hold(addr, 왜):
         created_at=NOW,
         updated_at=NOW,
     )
-    member.change_profile(now=NOW, email=accepted)
+    member.change(now=NOW, email=accepted)
 
 
 def test_self_suspend_is_blocked_by_authorization_layer():

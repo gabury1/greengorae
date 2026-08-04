@@ -331,12 +331,13 @@ def test_update_user_stores_the_email_normalized_by_the_value_object():
     assert result.email == "bar@y.com"
 
 
-def test_update_user_refuses_a_status_it_has_no_branch_for():
-    """갈래 없는 상태값은 거절한다 — 200 무변경으로 답하지 않는다.
+def test_update_user_refuses_a_status_with_no_transition():
+    """갈 수 있는 전이가 아닌 상태값은 거절한다 — 200 무변경으로 답하지 않는다.
 
-    `MemberStatus` 에는 있으나 여기 갈래가 없는 `withdrawn` 이 그 값이다(탈퇴 엔드포인트가
-    없어 전이 메서드를 걷었다). `else` 가 없던 시절엔 아무 전이도 안 부른 채 `touched=True`
-    로 넘어가 **요청이 받아들여진 척하고 아무 일도 안 났다.**
+    `MemberStatus` 에는 있으나 가는 길이 없는 `withdrawn` 이 그 값이다(탈퇴 엔드포인트가
+    없어 전이 메서드를 걷었다). 응용 층이 갈래를 들고 있던 시절엔 아무 전이도 안 부른 채
+    `touched=True` 로 넘어가 **요청이 받아들여진 척하고 아무 일도 안 났다.** 판정은 이제
+    `Member._transition_to` 가 진다.
     """
     fakes = Fakes()
 
@@ -345,7 +346,7 @@ def test_update_user_refuses_a_status_it_has_no_branch_for():
             MEMBER_ID, {"status": "withdrawn"}, ADMIN
         )
 
-    assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD
+    assert exc_info.value.error_code == MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN
     assert fakes.members.members[MEMBER_ID].status == "active"
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from datetime import date, datetime
 from enum import StrEnum
-from typing import ClassVar, Optional
+from typing import Any, ClassVar, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
@@ -18,6 +18,10 @@ from app.common.error import AppException, MemberErrorCode
 # 것이 규칙이라(컬럼도 NOT NULL) 이 값은 엔티티가 쥔다 — 전에는 도메인 서비스가 미리 계산해
 # 넘겼고, 그래서 "이름이 어떻게 정해지는가"가 회원 밖에 있었다.
 DEFAULT_MEMBER_NAME = "사용자"
+
+# "안 보냈다"와 "`None` 을 보냈다"를 가르는 표식. 기본값을 `None` 으로 두면 전화번호 지우기
+# (`{"phone": null}`)가 "안 보냄"과 같은 모양이 되어, 지우기가 조용한 no-op 이 된다.
+_NOT_SENT: Any = object()
 
 
 class Member(BaseModel):
@@ -128,11 +132,11 @@ class Member(BaseModel):
             raise AppException(MemberErrorCode.MEMBER_PROFILE_FIELD_TOO_LONG)
         return cleaned
 
-    # ── 프로필 수정 — `None` 의 뜻이 다른 필드는 메서드를 가른다 ────────────
+    # ── 수정 — `None` 의 뜻이 다른 필드는 메서드를 가른다 ────────────
     #
-    # `change_profile`(name·email)에서 `None` 은 "이번에 안 바꿈"이고, `change_phone` 에서는
-    # "지움"이다. 한 메서드에 몰면 두 뜻이 한 인자에 겹쳐, `{"phone": null}` 이 거부도 반영도
-    # 아닌 **조용한 no-op** 이 된다 — 전화번호가 안 지워지는데 200 이 나간다.
+    # 이름·이메일에서 `None` 은 "이번에 안 바꿈"이고, `change_phone` 에서는 "지움"이다. 한
+    # 인자에 두 뜻이 겹치면 `{"phone": null}` 이 거부도 반영도 아닌 **조용한 no-op** 이 된다 —
+    # 전화번호가 안 지워지는데 200 이 나간다.
     # (`Store.change_floor_area` · `Aircon.change_model` 이 같은 판례다)
     #
     # 비울 수 있는 것이 phone 뿐인 근거: 채널의 비우기 금지 목록
@@ -141,48 +145,88 @@ class Member(BaseModel):
     #
     # **값이 그대로면 조용한 no-op 이다** — 예외가 아니다(은수 결정, 2026-07-31.
     # `Aircon.change_profile` 과 같은 근거: "보냈는데 값이 같다"는 정상 사용이고, 부분 PATCH 가
-    # 200 이어야 한다). `updated_at` 도 안 움직인다. 빈 요청 거부는 응용 층이 진다 —
-    # `application/member/member_mutations.member_mutation` 이 `touched` 로 세어 아무 갈래도
-    # 안 서면 DASHBOARD_INVALID_USER_PAYLOAD 를 낸다(2026-08-01 전에는 저장소 안이었다).
+    # 200 이어야 한다). `updated_at` 도 안 움직인다. 아무 키도 안 온 요청의 거부는 `change` 가
+    # `touched` 로 센다(2026-08-01 전에는 저장소 안, 그 뒤 응용 층에 있었다).
 
-    def change_profile(
+    def change(
         self,
         *,
         now: datetime,
-        name: str | None = None,
-        email: Email | str | None = None,
+        name: str | None = _NOT_SENT,
+        email: Email | str | None = _NOT_SENT,
+        phone: Phone | str | None = _NOT_SENT,
+        status: str | None = _NOT_SENT,
+        is_platform_admin: bool | None = _NOT_SENT,
     ) -> None:
-        """이름·이메일을 바꾼다. **비울 수 없다** — `None` 은 "이번에 안 바꿈"이다.
+        """PATCH 한 건을 적용한다 — **요청의 어느 키가 어느 행위인가**를 여기서 가른다.
 
-        비울 수 있는 필드(전화번호)는 `change_phone` 으로 갈라 뒀다.
+        전에는 이 갈래가 응용 층(`member_mutations.member_mutation`)에 있었고, 거기서 값이
+        메서드를 거쳐 다시 값으로 돌아오는 **왕복**이 생겼다 — `"suspended"` → `suspend()` →
+        `_transition_to(SUSPENDED)`. `is_platform_admin` 은 더해서, bool 하나를 껍데기 둘로
+        흩었다가 `_set_platform_admin` 에서 도로 bool 로 모았다. 갈래를 이리 옮기면 유즈케이스가
+        저장소 U 슬롯에 넘기는 것은 `lambda member: member.change(now=now, **fields)` 한 줄이다
+        (2026-08-04).
+
+        **인자 이름이 곧 요청 필드명이다** — 호출부가 `**fields` 로 언팩하기 때문이다. 모르는
+        키는 `TypeError` 가 되므로 채널(`UpdateDashboardMemberRequest`, `extra="forbid"`)이
+        먼저 막아야 하고, 그 둘이 갈리지 않게 묶는 그물을 테스트가 진다.
 
         Args:
             now: 수정 시각.
-            name: 새 이름. 생략하면 안 바꾼다. 공백뿐이면 기본 이름으로 대체된다.
-            email: 새 이메일. 생략하면 안 바꾼다.
+            name, email: 안 보내면 안 바꾼다. **비울 수 없다** — `None` 도 "안 바꿈"이다.
+            phone: `change_phone` 으로 간다. `None`·공백뿐인 값은 **지움**이다 — 그래서
+                "안 보냄"과 구별하려고 기본값이 `None` 이 아니라 표식이다.
+            status: `"active"` · `"suspended"`. `"withdrawn"` 은 갈 수 있는 전이가 아니다.
+            is_platform_admin: 승격·회수.
         Raises:
-            AppException: 탈퇴한 회원이면 MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN.
-                이름 길이가 범위 밖이면 MEMBER_PROFILE_FIELD_TOO_SHORT / …_TOO_LONG.
-            ValidationError: 이메일 형식이 아니면 — 판정 소유자는 `Email` 값객체다.
+            AppException: 아무 키도 안 왔으면 DASHBOARD_INVALID_USER_PAYLOAD. 각 전이의 거절
+                사유는 그 전이를 지는 메서드가 정한다.
         """
-        self._ensure_profile_editable()
+        touched = False
 
-        requested = {
-            "name": self._clean_name(name) if name is not None else None,
-            "email": Email.model_validate(email) if email is not None else None,
-        }
-        changed = {
-            field: value
-            for field, value in requested.items()
-            if value is not None and value != getattr(self, field)
-        }
-        if not changed:
-            return
+        if status is not _NOT_SENT:
+            try:
+                target = MemberStatus(status)
+            except ValueError as unknown:
+                raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD) from unknown
+            self._transition_to(target, now=now)
+            touched = True
 
-        for field, value in changed.items():
-            setattr(self, field, value)
-        # `oauth_subject` 는 provider 가 정한 고유 id 라 프로필 수정과 무관하다.
-        self.updated_at = now
+        if is_platform_admin is not _NOT_SENT:
+            self._set_platform_admin(bool(is_platform_admin), now=now)
+            touched = True
+
+        # 이름·이메일은 **비울 수 없다** — 여기서부터 `None` 과 표식은 같은 뜻이다("안 바꿈").
+        # 비울 수 있는 전화번호와 다른 점이고, 그래서 그쪽만 메서드를 갈라 뒀다.
+        if name is not _NOT_SENT or email is not _NOT_SENT:
+            self._ensure_profile_editable()
+            requested = {
+                "name": self._clean_name(name) if isinstance(name, str) else None,
+                "email": (
+                    Email.model_validate(email)
+                    if email is not None and email is not _NOT_SENT
+                    else None
+                ),
+            }
+            changed = {
+                field: value
+                for field, value in requested.items()
+                if value is not None and value != getattr(self, field)
+            }
+            for field, value in changed.items():
+                setattr(self, field, value)
+            # 값이 그대로면 `updated_at` 도 안 움직인다 — 전이가 아니기 때문이다.
+            # `oauth_subject` 는 provider 가 정한 고유 id 라 프로필 수정과 무관하다.
+            if changed:
+                self.updated_at = now
+            touched = True
+
+        if phone is not _NOT_SENT:
+            self.change_phone(phone, now=now)
+            touched = True
+
+        if not touched:
+            raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
 
     def change_phone(self, phone: Phone | str | None, *, now: datetime) -> None:
         """전화번호를 바꾼다. **비울 수 있다** — `None`·공백뿐인 값은 "지움"이다.
@@ -226,7 +270,7 @@ class Member(BaseModel):
         self._set_platform_admin(False, now=now)
 
     def _set_platform_admin(self, granted: bool, *, now: datetime) -> None:
-        # 승격·회수는 프로필 수정이 아니라 별도 행위다(change_profile 에 자리를 두지 않은 이유).
+        # 승격·회수는 프로필 수정이 아니라 별도 행위다 — `change` 가 갈래를 나눠 여기로 보낸다.
         if self.status is MemberStatus.WITHDRAWN:
             raise AppException(MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN)
         if self.is_platform_admin is granted:
@@ -242,7 +286,14 @@ class Member(BaseModel):
 
     def _transition_to(self, target: MemberStatus, *, now: datetime) -> None:
         # 탈퇴는 종착역이고, 같은 상태로 다시 가는 것은 전이가 아니다.
-        if self.status is MemberStatus.WITHDRAWN or target is self.status:
+        # 탈퇴로 **가는** 전이도 없다 — `withdraw()` 를 걷었으므로(2026-07-28) 이 문이 열려
+        # 있으면 그것이 뒷문이 된다. 전에는 응용 층이 `"suspended"`·`"active"` 두 값만
+        # 통과시켜 막았고, 그래서 막는 이유가 도메인 밖에 있었다(2026-08-04).
+        if (
+            self.status is MemberStatus.WITHDRAWN
+            or target is MemberStatus.WITHDRAWN
+            or target is self.status
+        ):
             raise AppException(MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN)
         self.status = target
         self.updated_at = now

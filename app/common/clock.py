@@ -103,7 +103,7 @@ clock 이 아니라 벽시계를 직접 읽는 자리가 domain · ports · adap
 
 ✅ 여기 있던 판정 하나가 2026-08-01 에 닫혔다 — `PostgresAdminMemberRepository.update_member`
 가 `now = utc_now()` 로 시계를 읽어 엔티티 메서드(`member.suspend(now=…)` 등)에 먹이던
-자리다. #6(Member/Membership) 전환에서 그 매핑이 응용 층(`member_mutations.member_mutation`)
+자리다. #6(Member/Membership) 전환에서 그 매핑이 엔티티(`Member.change`)
 으로 올라가면서 시계도 usecase 주입(`UpdateMemberUsecase.clock`)이 됐다. 같은 판에서
 `create_store_invitation_usecase` 의 직접 읽기도 주입으로 올라갔다.
 나머지 자리는 각자 이유가 있거나 (JWT `exp` 검증, 수신 시각 확정, 에러 응답 타임스탬프)

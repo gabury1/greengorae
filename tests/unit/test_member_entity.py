@@ -181,8 +181,8 @@ class TestStatusTransitions:
 class TestPlatformAdminRights:
     """관리자 권한 부여·회수 — 프로필 수정과 다른 행위다.
 
-    `change_profile` 시그니처에 `is_platform_admin` 자리가 없는 것이 그 선언이었다.
-    승격은 "회원 정보를 고치는 일"이 아니라 별도 결정이라 자기 메서드를 갖는다.
+    승격은 "회원 정보를 고치는 일"이 아니라 별도 결정이라 자기 메서드를 갖는다 —
+    `change` 가 `is_platform_admin` 을 받아 이 메서드로 넘길 뿐, 판정은 여기에 있다.
     """
 
     def test_grant_marks_platform_admin(self):
@@ -218,20 +218,19 @@ class TestPlatformAdminRights:
         assert exc_info.value.error_code == MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN
 
 
-class TestChangeProfile:
-    """프로필 수정 — 무엇을 바꿀 수 있는지가 여기서 정해진다.
+class TestChange:
+    """수정 — 요청의 어느 키가 어느 행위인지가 여기서 정해진다.
 
-    지금은 저장소가 `fields: dict` 를 받아 화이트리스트로 거른다. 그 목록에 `status` 가 들어
-    있어서, 프로필 수정 경로로 상태를 바꿀 수 있고 `withdrawn_at` 까지 거기서 따로 맞춘다 —
-    `status="active"` 를 넣으면 `withdrawn_at = None` 이 되어 **탈퇴가 되돌려진다.**
-    편도라고 정해둔 전이를 우회하는 뒷문이다.
+    옛 판본은 저장소가 `fields: dict` 를 받아 화이트리스트로 걸렀고, 그 목록에 `status` 가
+    들어 있어 프로필 수정 경로로 상태가 바뀌었다 — `status="active"` 를 넣으면
+    `withdrawn_at = None` 이 되어 **탈퇴가 되돌려졌다.** 편도로 정한 전이의 뒷문이었다.
 
-    엔티티는 프로필만 받는다. 상태는 suspend/reinstate/withdraw 로만 간다.
+    지금은 `change` 가 유일한 진입점이고, 갈 수 있는 전이인지는 각 전이 메서드가 판정한다.
     """
 
     def test_changes_given_fields_only(self):
         member = _member()
-        member.change_profile(now=LATER, name="바뀐 이름")
+        member.change(now=LATER, name="바뀐 이름")
 
         assert member.name == "바뀐 이름"
         assert member.email is None  # 안 넘긴 필드는 그대로
@@ -239,20 +238,28 @@ class TestChangeProfile:
 
     def test_narrows_contact_values(self):
         member = _member()
-        member.change_profile(now=LATER, email="  Owner@Example.COM ")
+        member.change(now=LATER, email="  Owner@Example.COM ")
         member.change_phone("010-1234-5678", now=LATER)
 
         assert member.email.value == "owner@example.com"
         assert member.phone.value == "01012345678"
 
-    def test_clearable_field_is_not_on_this_path(self):
-        # 시그니처에 없는 것이 곧 규칙이다 — `Aircon.change_profile` 과 같은 형태.
-        # `phone` 이 여기 있으면 `None` 이 "안 바꿈"과 "비우기" 두 뜻을 겸하게 되고,
-        # 그 순간 `{"phone": null}` 은 거부도 반영도 아닌 **조용한 no-op** 이 된다.
+    def test_the_signature_mirrors_the_fields_the_channel_can_send(self):
+        """`change` 의 인자 = 요청이 보낼 수 있는 필드. 호출부가 `**fields` 로 언팩한다.
+
+        전에는 "시그니처에 `phone` 이 없는 것이 곧 규칙"이었다 — `None` 이 "안 바꿈"과
+        "비우기" 두 뜻을 겸하지 못하게 메서드를 갈라 뒀기 때문이다. 지금은 `change` 가 넷을
+        다 받고 **표식(`_NOT_SENT`)** 이 그 둘을 가른다(2026-08-04).
+
+        ⚠️ 그래서 갈리면 안 되는 짝이 생겼다 — 채널에만 있는 키는 `TypeError` 가 되어 500 이
+        되고, 엔티티에만 있는 인자는 영영 안 불린다. 여기서 둘을 묶는다.
+        """
         import inspect
 
-        params = inspect.signature(Member.change_profile).parameters
-        assert set(params) == {"self", "now", "name", "email"}
+        from app.core.adapters.inbound.dto.dashboard_request import UpdateDashboardMemberRequest
+
+        accepted = set(inspect.signature(Member.change).parameters) - {"self", "now"}
+        assert accepted == set(UpdateDashboardMemberRequest.model_fields)
 
     def test_no_op_when_nothing_changes(self):
         """값이 그대로면 조용한 no-op 이다 — 예외가 아니다(은수 결정, 2026-07-31).
@@ -264,19 +271,23 @@ class TestChangeProfile:
         member = _member()
         before = member.updated_at
 
-        member.change_profile(now=LATER, name=member.name)
+        member.change(now=LATER, name=member.name)
 
         assert member.updated_at == before
 
-    def test_empty_request_is_a_no_op_not_a_rejection(self):
-        # 빈 요청 거부는 응용 층이 진다(`application/member/member_mutations` 의 `touched`).
-        # 엔티티가 막던 것은 "보냈는데 값이 같다" 였고 그건 오류가 아니다.
+    def test_a_request_that_asks_for_nothing_is_rejected(self):
+        """아무 키도 안 온 요청은 거절한다 — "보냈는데 값이 같다"와는 다른 일이다.
+
+        후자는 정상 사용이라 조용한 no-op 이다(바로 위 두 테스트). 전자는 요청 자체가
+        비어 있어 무엇을 해달라는지가 없다. 이 판정이 `change` 로 온 뒤(2026-08-04)
+        엔티티가 지며, 전에는 응용 층(`member_mutations` 의 `touched`)에 있었다.
+        """
         member = _member()
-        before = member.updated_at
 
-        member.change_profile(now=LATER)
+        with pytest.raises(AppException) as exc_info:
+            member.change(now=LATER)
 
-        assert member.updated_at == before
+        assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD
 
     def test_same_value_in_different_formatting_is_not_a_change(self):
         """표기만 다른 같은 값은 변경이 아니다.
@@ -291,7 +302,7 @@ class TestChangeProfile:
 
         member.change_phone("010-1234-5678", now=LATER)
         member.change_phone("+82 10-1234-5678", now=LATER)
-        member.change_profile(now=LATER, email="  Owner@Example.COM ")
+        member.change(now=LATER, email="  Owner@Example.COM ")
 
         assert member.updated_at == before
 
@@ -304,7 +315,7 @@ class TestChangeProfile:
     def test_withdrawn_member_cannot_be_edited(self):
         member = _member(status="withdrawn", withdrawn_at=NOW)
         with pytest.raises(AppException) as exc_info:
-            member.change_profile(now=LATER, name="바뀐 이름")
+            member.change(now=LATER, name="바뀐 이름")
         assert exc_info.value.error_code == MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN
 
     def test_suspended_member_can_still_be_edited(self):
@@ -315,19 +326,36 @@ class TestChangeProfile:
         assert member.phone.value == "01099998888"
         assert member.status is MemberStatus.SUSPENDED
 
-    def test_cannot_touch_status_or_admin_flag(self):
-        # 상태 전이와 권한 승격은 프로필 수정이 아니다 — 시그니처에 자리가 없어야 한다.
+    def test_withdrawing_is_not_a_transition_anyone_can_ask_for(self):
+        """`status="withdrawn"` 은 거절한다 — 걷어낸 `withdraw()` 의 뒷문이다.
+
+        ⚠️ 전에는 이 문을 응용 층이 막았다. `member_mutation` 이 `"suspended"`·`"active"`
+        두 값만 갈래로 두어 나머지가 아무 데도 못 가게 했고, 그래서 **막는 이유가 도메인
+        밖에** 있었다. 지금은 `_transition_to` 가 target 을 보고 막는다(2026-08-04).
+        """
         member = _member()
-        with pytest.raises(TypeError):
-            member.change_profile(now=LATER, status="withdrawn")
-        with pytest.raises(TypeError):
-            member.change_profile(now=LATER, is_platform_admin=True)
+
+        with pytest.raises(AppException) as exc_info:
+            member.change(now=LATER, status="withdrawn")
+
+        assert exc_info.value.error_code == MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN
+        assert member.status == "active"
+
+    def test_an_unknown_status_word_is_refused(self):
+        # `MemberStatus` 에 없는 말. 오늘은 DTO 의 Literal 이 먼저 막지만, 그 Literal 은
+        # enum 파생이 아니라 손으로 베낀 값이라 갈릴 수 있다.
+        member = _member()
+
+        with pytest.raises(AppException) as exc_info:
+            member.change(now=LATER, status="banned")
+
+        assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD
 
 
 class TestChangePhone:
     """전화번호 — **비울 수 있는** 유일한 프로필 필드. `None` 은 "지움"이다.
 
-    `change_profile` 과 갈라 둔 이유는 `None` 의 뜻이 반대이기 때문이다(`Store.change_floor_area`·
+    이름·이메일과 갈라 둔 이유는 `None` 의 뜻이 반대이기 때문이다(`Store.change_floor_area`·
     `Aircon.change_model` 과 같은 판례). 채널도 같은 계약을 말한다 —
     `UpdateDashboardMemberRequest.validate_partial` 의 비우기 금지 목록에 `phone` 만 없고,
     저장 컬럼 `members.phone` 도 nullable 이다.
@@ -383,7 +411,7 @@ class TestChangePhone:
             member.change_phone("010-ABCD-5678", now=LATER)
 
     def test_withdrawn_member_cannot_be_edited(self):
-        # 탈퇴 회원 보호는 `change_profile` 과 같은 문턱을 쓴다 — 갈라진 메서드가 규칙만
+        # 탈퇴 회원 보호는 이름·이메일 수정과 같은 문턱을 쓴다 — 갈라진 메서드가 규칙만
         # 흘리면 그쪽이 뒷문이 된다.
         member = _member(status="withdrawn", withdrawn_at=NOW, phone="010-1234-5678")
         with pytest.raises(AppException) as exc_info:

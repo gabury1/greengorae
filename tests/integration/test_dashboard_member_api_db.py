@@ -665,7 +665,7 @@ def test_suspended_last_owner_patch_is_transition_forbidden_not_last_owner(db_cl
 def test_suspended_last_owner_delete_is_transition_forbidden_not_last_owner(db_client):
     """DELETE(=정지)도 같은 교차를 같은 code 로 지난다 — 두 엔드포인트가 갈리지 않는다.
 
-    PATCH 는 `member_mutations.member_mutation` 을 거치고 DELETE 는
+    PATCH 는 `Member.change` 를 거치고 DELETE 는
     `SuspendMemberUsecase` 의 `entity.suspend(now=…)` 한 줄을 거치는데, 둘 다 정본 U 의
     같은 (3)→(4) 순서를 탄다. 한쪽만 재면 다른 쪽이 조용히 갈릴 수 있다.
     """

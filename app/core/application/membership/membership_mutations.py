@@ -1,6 +1,6 @@
 """요청(PATCH 본문)을 소속 엔티티의 행위로 옮기는 자리.
 
-`member_mutations.py` 의 짝이다. 정본 U 슬롯이 `mutate: Callable[[Membership], None]` 을
+회원 쪽 짝은 2026-08-04 에 엔티티(`Member.change`)로 접었다. 정본 U 슬롯이 `mutate: Callable[[Membership], None]` 을
 받게 되면서 "요청의 `status` 키가 엔티티의 어느 전이인가"를 아는 자리가 필요해졌고, 그 앎은
 **채널(HTTP PATCH 본문)에 붙은 지식**이라 저장소가 아니라 응용 층 몫이다.
 
@@ -45,7 +45,7 @@ def membership_mutation(fields: dict, *, now: datetime) -> Callable[[Membership]
     Args:
         fields: `model_dump(exclude_unset=True)` 로 만든 dict. 값이 `None` 인 키는 DTO
             (`UpdateDashboardMembershipRequest.validate_partial`)가 이미 422 로 막는다 —
-            소속에는 "비울 수 있는 필드"가 없어 `member_mutations` 의 `phone` 같은
+            소속에는 "비울 수 있는 필드"가 없어 회원의 `phone` 같은
             explicit-null 갈래가 없다.
         now: 전이 시각. 벽시계를 여기서 읽지 않는다(clock 규약 §3).
     Returns:

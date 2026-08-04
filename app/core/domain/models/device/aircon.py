@@ -199,7 +199,7 @@ class Aircon(BaseModel):
     # **`None` 의 뜻이 다른 필드는 메서드를 가른다**(`Store.change_floor_area` 와 같은
     # 근거). 센티널로 한 메서드에 몰면 인자 타입이 전부 `Any` 가 되어 시그니처가 계약을
     # 말하지 못한다. 대신 한 PATCH 가 여러 호출로 갈리므로, 부르는 쪽이 "하나라도
-    # 바뀌었나"를 센다(member 쪽 실물: `application/member/member_mutations` 의 `touched`).
+    # 바뀌었나"를 센다(member 쪽 실물: `Member.change` 의 `touched`).
     #
     # 전에는 `MUTABLE_FIELDS`·`NON_CLEARABLE_FIELDS` 라는 문자열 튜플이 그 목록을 들고
     # 있었고, 저장소가 그것을 읽어 밖에서 온 dict 를 걸렀다 — 엔티티를 세우지 않은 채로.
