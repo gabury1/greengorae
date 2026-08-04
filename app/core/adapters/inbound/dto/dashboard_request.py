@@ -15,9 +15,10 @@ from decimal import Decimal
 from typing import Any, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.member.member import Email
 from app.core.domain.models.store.values.schedule import StoreSchedule
 
 
@@ -179,29 +180,30 @@ def _strip_text(v: Any) -> Any:
 
 
 def _validate_email(v: Any) -> Any:
-    # 형식 검증 전용. 완전한 RFC 파싱이 아니라 "@ 존재/양끝 아님" 수준의 방어선으로
-    # 명백한 오입력을 422로 차단한다. strip+lower 정규화는 유스케이스로 옮겼으므로(B-2)
-    # 여기서는 검증만 하고 원문을 그대로 반환한다 — 저장 전 정규화는
-    # domain/services/auth_service.normalize_email이 Create/Update 유스케이스에서 수행.
-    if isinstance(v, str):
-        # 제어문자 차단은 **원문 v 기준**이어야 한다 — 반환값이 원문이기 때문이다(B-2).
-        # v.strip()으로 만든 probe로 검사하면 양끝 제어문자(\r\n·\t·\x1f 등)를 strip이
-        # 먼저 떼어내 검사를 통과시키는데, 반환은 원문이라 그 CRLF가 그대로 흘러나가
-        # "email이 에러 detail/로그에 echo될 때 로그 인젝션" 방벽이 뚫린다.
-        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in v):
-            raise ValueError("email에 제어 문자를 사용할 수 없습니다")
-        # @ 존재/양끝 형식 검증은 공백·대소문자에 안 흔들리게 정규화 형태로 본다.
-        probe = v.strip().lower()
-        if not probe or "@" not in probe or probe.startswith("@") or probe.endswith("@"):
-            raise ValueError("email 형식이 올바르지 않습니다")
+    """판정을 `Email` 값객체에 넘기고 그 거절을 422 로 번역한다.
+
+    무엇이 이메일인가의 소유자는 값객체 하나다. 전에는 그 규칙이 **세 벌**이었다 —
+    여기 형식 검사, 유즈케이스의 `normalize_email`, 값객체의 `_normalize`. 상한이 320(여기)과
+    254(값객체)로 갈려 그 사이 길이는 DTO 를 통과한 뒤 엔티티에서 raw pydantic
+    `ValidationError` 로 터졌고, 그건 핸들러 셋 어디에도 안 걸려 **500** 이 됐다(2026-08-04).
+    """
+    if not isinstance(v, str):
         return v
-    return v
+    try:
+        return Email.model_validate(v).value
+    except ValidationError as invalid:
+        # 값객체의 사유를 그대로 쓴다. `ValueError` 로 다시 던져야 pydantic 이 이 필드의
+        # 오류로 접어 422 로 나간다 — 중첩 `ValidationError` 를 그대로 올리면 FastAPI 의
+        # 본문 검증 밖이라 500 이 된다.
+        raise ValueError(invalid.errors()[0]["msg"].removeprefix("Value error, ")) from invalid
 
 
 class UpdateDashboardMemberRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    email: Optional[str] = Field(default=None, max_length=320)
+    # 길이 상한은 걸지 않는다 — `Email` 값객체가 RFC 5321 의 254 를 진다. 여기 320 을 함께
+    # 두던 시절에 둘이 갈려 그 사이 값이 500 이 됐다.
+    email: Optional[str] = None
     name: Optional[str] = Field(default=None, max_length=100)
     phone: Optional[str] = Field(default=None, max_length=32)
     is_platform_admin: Optional[bool] = None

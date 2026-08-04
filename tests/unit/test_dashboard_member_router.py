@@ -286,9 +286,9 @@ def test_last_owner_archive_error_returns_409_envelope():
 def test_dashboard_member_dto_rejects_trailing_control_chars_in_email():
     """B-2 회귀 방어: 양끝 제어문자(CRLF 등)를 단 email을 DTO가 422로 거부한다.
 
-    _validate_email이 strip한 probe가 아니라 **원문**으로 제어문자를 검사해야 한다 —
-    반환값이 원문이라, probe로만 검사하면 양끝 CRLF가 strip돼 통과한 뒤 그대로 흘러나가
-    "email이 에러 detail/로그에 echo될 때 로그 인젝션" 방벽이 뚫린다.
+    제어문자 검사는 `strip()` 한 probe 가 아니라 **원문**을 봐야 한다 — 양끝 CRLF 는 strip 이
+    먼저 떼어내 검사를 통과시키고, 그 값이 에러 detail·로그로 echo 될 때 로그 인젝션 방벽이
+    뚫린다. 판정은 `Email` 값객체가 지고 DTO 는 그 거절을 422 로 번역할 뿐이다(2026-08-04).
     """
     from pydantic import ValidationError
 
@@ -298,9 +298,49 @@ def test_dashboard_member_dto_rejects_trailing_control_chars_in_email():
         with pytest.raises(ValidationError):
             UpdateDashboardMemberRequest(email=bad, name="x")
 
-    # 정상값(공백·대소문자 포함)은 그대로 통과 — 정규화는 유스케이스 몫이라 DTO는 원문 반환.
+    # DTO 를 통과한 값은 이미 정규화돼 있다 — 유스케이스가 다시 손대지 않는다.
     ok = UpdateDashboardMemberRequest(email="  User@Example.com  ", name="x")
-    assert ok.email == "  User@Example.com  "
+    assert ok.email == "user@example.com"
+
+
+@pytest.mark.parametrize(
+    ("addr", "왜"),
+    [
+        ("a" * 250 + "@x.com", "256자 — DTO 상한(320)과 Email 상한(254) 사이"),
+        ("a" * 314 + "@x.com", "320자 정각 — DTO 가 딱 통과시키는 최대"),
+        ("user@example.com", "평범한 값 — 대조군"),
+        ("  User@Example.com  ", "양끝 공백·대문자"),
+    ],
+)
+def test_every_email_the_dto_accepts_the_entity_can_hold(addr, 왜):
+    """DTO 가 통과시킨 이메일은 엔티티가 반드시 받을 수 있어야 한다. {왜}
+
+    ⚠️ 두 상한이 갈리면 그 사이 값은 422 가 아니라 **500** 이 된다. 엔티티가 던지는 것은
+    `AppException` 이 아니라 raw pydantic `ValidationError` 이고, 그건 핸들러 셋
+    (`AppException`·`HTTPException`·`RequestValidationError`) 어디에도 안 걸려
+    `Exception` 핸들러로 떨어진다 — 사용자 입력 오류가 서버 오류로 보고된다.
+
+    DTO 가 막았으면(422) 정상이다. 여기서 재는 것은 **DTO 를 통과한 값**뿐이다.
+    """
+    from pydantic import ValidationError
+
+    from app.core.adapters.inbound.dto.dashboard_request import UpdateDashboardMemberRequest
+    from app.core.domain.models.member.member import Member
+
+    try:
+        accepted = UpdateDashboardMemberRequest(email=addr, name="x").email
+    except ValidationError:
+        return  # DTO 가 거절했다 — 422 로 나간다. 갈라진 자리가 아니다.
+
+    member = Member(
+        id=MEMBER_ID,
+        name="홍길동",
+        oauth_provider="kakao",
+        oauth_subject="s1",
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    member.change_profile(now=NOW, email=accepted)
 
 
 def test_self_suspend_is_blocked_by_authorization_layer():

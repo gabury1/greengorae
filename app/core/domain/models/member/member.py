@@ -284,6 +284,10 @@ class Email(BaseModel):
     @field_validator("value")
     @classmethod
     def _normalize(cls, value: str) -> str:
+        # 제어문자는 **strip 전 원문**에서 본다 — 양끝 CRLF 를 strip 이 먼저 떼어내면 검사가
+        # 통과해 버리고, 그 값이 에러 detail·로그로 echo 될 때 로그 인젝션 방벽이 뚫린다(B-2).
+        if any(ord(char) < 0x20 or ord(char) == 0x7F for char in value):
+            raise ValueError("이메일에 제어 문자를 쓸 수 없다")
         normalized = value.strip().lower()
         local, sep, domain = normalized.partition("@")
         if not sep or not local or not domain:

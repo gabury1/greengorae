@@ -52,15 +52,6 @@ from app.core.ports.external.auth_token import (
 )
 
 
-# 이메일 정규화 규칙 — 앞뒤 공백 제거 + 소문자화. None(이메일 미제공)은 그대로 None.
-#
-# TODO(Email 값객체로 흡수): `Email` 값객체의 `_normalize` 가 같은 규칙을 갖고 있다(두 소유자).
-#   호출부 3곳 중 대시보드 생성·수정 경로는 엔티티가 뒤에서 다시 정규화해 **이중 정규화**다.
-#   None 을 그대로 흘리는 계약만 값객체 쪽에서 정하면 이 함수는 사라진다.
-def normalize_email(email: str | None) -> str | None:
-    return email.strip().lower() if email else None
-
-
 # 회원 개인 수준의 세션 허용 게이트.
 # 계정이 active 가 아니거나 탈퇴 흔적(withdrawn_at)이 있으면 세션 발급 자체를 막는다.
 # (멤버십·매장 수준 검사는 아래 ensure_session_context_allowed 가 담당 — 책임 분리)

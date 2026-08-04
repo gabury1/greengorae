@@ -41,7 +41,7 @@ from app.core.application.membership import (
     UpdateMembershipUsecase,
 )
 from app.core.domain.models.member.enums.store_role import StoreRole
-from app.core.domain.models.member.member import Member
+from app.core.domain.models.member.member import Member, MemberStatus
 from app.core.domain.models.member.membership import Membership
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.ports.contracts.member import (
@@ -307,8 +307,12 @@ def test_get_user_not_found_maps_to_dashboard_error():
     assert exc.value.error_code == MemberErrorCode.DASHBOARD_USER_NOT_FOUND
 
 
-def test_update_user_normalizes_email_before_the_entity_sees_it():
-    """PATCH 경로도 정규화의 같은 소유자.
+def test_update_user_stores_the_email_normalized_by_the_value_object():
+    """저장된 이메일은 정규화돼 있다 — 그 일을 하는 것은 `Email` 값객체다.
+
+    ⚠️ 이 테스트의 옛 이름은 `..._normalizes_email_before_the_entity_sees_it` 이었는데,
+    **유즈케이스의 정규화를 잰 적이 없다.** 그 줄(`normalize_email`)을 지워도 값객체가 같은
+    일을 해서 초록이었다 — 이름이 없는 그물을 있다고 말하고 있었다(2026-08-04 에 걷었다).
 
     U 가 콜백을 받게 되면서 "무엇을 보냈나"가 호출 인자에서 사라졌다 — 더블이 콜백을 실제
     엔티티에 먹여 **결과**로 잰다.
@@ -325,6 +329,40 @@ def test_update_user_normalizes_email_before_the_entity_sees_it():
     assert stored.email.value == "bar@y.com"
     assert stored.name == "새이름"
     assert result.email == "bar@y.com"
+
+
+def test_update_user_refuses_a_status_it_has_no_branch_for():
+    """갈래 없는 상태값은 거절한다 — 200 무변경으로 답하지 않는다.
+
+    `MemberStatus` 에는 있으나 여기 갈래가 없는 `withdrawn` 이 그 값이다(탈퇴 엔드포인트가
+    없어 전이 메서드를 걷었다). `else` 가 없던 시절엔 아무 전이도 안 부른 채 `touched=True`
+    로 넘어가 **요청이 받아들여진 척하고 아무 일도 안 났다.**
+    """
+    fakes = Fakes()
+
+    with pytest.raises(AppException) as exc_info:
+        UpdateMemberUsecase(fakes.members, fakes.queries, clock=clock).execute(
+            MEMBER_ID, {"status": "withdrawn"}, ADMIN
+        )
+
+    assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD
+    assert fakes.members.members[MEMBER_ID].status == "active"
+
+
+def test_the_request_dto_admits_exactly_the_statuses_the_mutation_can_apply():
+    """DTO 가 통과시키는 상태값 = 요청→엔티티 매핑이 갈래를 가진 값. 두 벌이 갈리는 것을 막는다.
+
+    DTO 의 Literal 은 `MemberStatus` 파생이 아니라 손으로 베낀 값이다. 파생으로 바꾸면
+    `withdrawn` 까지 열려 버리므로(그 전이는 없다) 베낀 채로 두고, **대신 여기서 묶는다.**
+    """
+    from typing import get_args
+
+    from app.core.adapters.inbound.dto.dashboard_request import DashboardMemberStatusLiteral
+
+    assert set(get_args(DashboardMemberStatusLiteral)) == {
+        MemberStatus.ACTIVE.value,
+        MemberStatus.SUSPENDED.value,
+    }
 
 
 def test_update_user_without_email_leaves_the_stored_email_untouched():

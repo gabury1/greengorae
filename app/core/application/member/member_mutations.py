@@ -34,12 +34,19 @@ def member_mutation(fields: dict, *, now: datetime) -> Callable[[Member], None]:
         touched = False
 
         # 상태 — 전이 가능성은 엔티티가 판정한다(탈퇴는 편도, 같은 상태 재전이 금지).
+        # NOTICE 매핑 없는 값은 **거절한다.** `else` 가 없던 시절엔 아무 전이도 안 부른 채
+        # `touched = True` 로 넘어가, 예컨대 `status="withdrawn"`(엔티티엔 있으나 여기 갈래가
+        # 없는 값)이 200 무변경으로 답했다 — 요청은 받아들여진 척하고 아무 일도 안 났다.
+        # 오늘은 DTO 의 Literal 이 두 값만 통과시켜 도달 경로가 없지만, 그 Literal 은
+        # `MemberStatus` 파생이 아니라 손으로 베낀 것이라 갈라질 수 있다.
         requested_status = fields.get("status")
         if requested_status is not None:
             if requested_status == MemberStatus.SUSPENDED:
                 member.suspend(now=now)
             elif requested_status == MemberStatus.ACTIVE:
                 member.reinstate(now=now)
+            else:
+                raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
             touched = True
 
         # 권한 — 승격·회수는 프로필 수정이 아니라 별도 행위다.

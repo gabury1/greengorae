@@ -1,11 +1,10 @@
 """회원 수정 유스케이스.
 
 목적: 관리자가 회원의 프로필·상태·권한을 고친다.
-핵심 책임: 요청자가 자기 자신의 관리 접근을 스스로 끊는지 선차단하고, 저장 전 이메일을
-      정규화하고, PATCH 본문을 엔티티 행위(`mutate`)로 옮겨 정본 U 슬롯에 넘긴 뒤,
-      결과를 화면 계약으로 조립한다.
-주요 협력자: MemberRepository(정본 U), AdminQueries(소속 투영), auth_service.normalize_email,
-      member_mutations.member_mutation.
+핵심 책임: 요청자가 자기 자신의 관리 접근을 스스로 끊는지 선차단하고, PATCH 본문을 엔티티
+      행위(`mutate`)로 옮겨 정본 U 슬롯에 넘긴 뒤, 결과를 화면 계약으로 조립한다.
+      **값의 정규화는 하지 않는다** — 이메일은 `Email` 값객체가 지고 DTO 가 이미 거쳤다.
+주요 협력자: MemberRepository(정본 U), AdminQueries(소속 투영), member_mutations.member_mutation.
 """
 
 from datetime import datetime
@@ -14,7 +13,6 @@ from uuid import UUID
 from app.common.clock import utc_now
 from app.common.error import AppException, MemberErrorCode
 from app.core.application.member.member_mutations import member_mutation
-from app.core.domain.services.auth_service import normalize_email
 from app.core.ports.contracts.member import DashboardMember, dashboard_member_of
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.ports.queries.admin_queries import AdminQueries
@@ -42,11 +40,6 @@ class UpdateMemberUsecase:
         # 없는 회원에 빈 본문을 보낼 때 400 이 404 로 바뀐다.
         if not fields:
             raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
-        # 이메일이 수정 대상이면 저장 전 정규화 — Create와 같은 소유자.
-        # PATCH 세만틱 유지: fields에 email 키가 있을 때만 손대고 dict 경계는 그대로 둔다.
-        if "email" in fields:
-            fields["email"] = normalize_email(fields["email"])
-
         now: datetime = self.clock()
         member = self.member_repository.update(member_id, member_mutation(fields, now=now))
         # 응답의 `memberships` 배열은 매장을 조인한 투영이라 `Member` 엔티티로는 답이 안 된다.
