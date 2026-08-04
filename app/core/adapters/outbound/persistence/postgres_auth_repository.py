@@ -1,3 +1,4 @@
+from datetime import datetime
 from collections.abc import Callable
 from typing import Optional
 from uuid import UUID
@@ -114,6 +115,21 @@ class PostgresAuthRepository:
     # ------------------------------------------------------------------ #
     # C                                                                    #
     # ------------------------------------------------------------------ #
+
+    def replace_active(self, member_id: UUID, token: RefreshToken, *, now: datetime) -> RefreshToken:
+        """계약은 포트에 있다. 여기서는 두 문장을 **한 경계 안에** 둔다는 것만 적는다.
+
+        폐기는 엔티티 전이를 탄다(`RefreshToken.revoke` 의 멱등 가드) — `.values(revoked_at=…)`
+        를 직접 발행하면 그 가드를 SQL 술어로 복제하게 되고, 구 원자 `issue` 가 정확히
+        그 자리였다.
+
+        `write_tx` 는 주변 트랜잭션이 있으면 합류하므로, 이 슬롯이 경계를 **만들지** 여부는
+        부르는 쪽 사정이다 — 없으면 여기가 경계고, 있으면 그 안의 한 구간이다.
+        """
+        with write_tx(self.session_factory):
+            for prior in self.find_all(member_id=member_id, revoked_at=None):
+                self.update(prior.id, lambda entity: entity.revoke(now=now))
+            return self.create(token)
 
     def create(self, token: RefreshToken) -> RefreshToken:
         """새 토큰 행 INSERT + RETURNING → 그 행으로 재구성.

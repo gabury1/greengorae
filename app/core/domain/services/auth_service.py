@@ -18,9 +18,12 @@
 
 ⚠️ **트랜잭션은 열지 않는다**(`Service` 부품 §8 — *"남이 연 경계 안에서 돈다. 여는 자리는
 위층이다"*). 2026-08-02~08-04 사이에는 여기서 `with unit_of_work:` 를 열었고, 그 한 줄이
-증상 셋을 만들었다: `grant_session` docstring 의 *"트랜잭션을 이미 연 채로 부르지 마라"*
-경고 · 같은 이유로 생긴 `..._in_transaction` 짝 · 유스케이스가 다른 유스케이스를 부르는 배선.
-경계를 위층으로 올리니 셋 다 사라졌다.
+증상 둘을 만들었다: `grant_session` docstring 의 *"트랜잭션을 이미 연 채로 부르지 마라"*
+경고 · 같은 이유로 생긴 `..._in_transaction` 짝. 경계를 위층으로 올리니 둘 다 사라졌다.
+
+⚠️ **`JoinStoreUsecase` 가 다른 유스케이스를 부르는 배선은 그대로다**(`redeem_store_invitation_usecase.execute`).
+경계 문제와 뿌리가 다르고 이 판이 손대지 않았다 — 초벌이 잡은 "두 트랜잭션 반쪽 상태"가
+그 자리다.
 
 **저장소를 주입받는 것 자체는 위반이 아니다** — 같은 §2 가 *"포트를 주입받아 호출해도
 도메인이다"* 라고 명시한다. 층을 가르는 것은 **누가 경계를 여는가**이지 무엇을 부르는가가 아니다.
@@ -113,20 +116,14 @@ def issue_session_tokens(
 ) -> SessionTokens:
     """세션 토큰쌍을 발급하고 refresh 행을 남긴다. 소속이 없거나 잘못됐으면 거부한다.
 
-    ⚠️ **트랜잭션을 열지 않는다 — 남이 연 경계 안에서 돈다**(`Service` 부품 §8).
-    "회원당 활성 토큰 1개"는 부분 유니크 `uq_refresh_tokens_active_member`
-    (`WHERE revoked_at is null`)가 지는 DB 불변식이라, 선행 활성 토큰 폐기와 새 행 INSERT 가
-    **같은 트랜잭션**에 있어야 한다 — 갈리면 "폐기만 되고 새 토큰은 없는" 로그아웃이 남는다.
-    그 경계를 여는 것은 호출하는 유스케이스다.
+    ⚠️ **트랜잭션을 열지 않는다**(`Service` 부품 §8). "회원당 활성 토큰 1개"는 부분 유니크
+    `uq_refresh_tokens_active_member`(`WHERE revoked_at is null`)가 지는 **저장 불변식**이라,
+    선행 폐기와 새 행 INSERT 를 한 덩어리로 묶는 일도 저장소가 진다
+    (`AuthRepository.replace_active`). 여기는 무엇을 발급할지만 정한다.
 
-    2026-08-04 전에는 여기서 `with unit_of_work:` 를 열었다. 도메인 서비스가 경계를 소유하니
-    "이미 열린 채로 부르면 터진다"는 경고를 docstring 이 달고 다녔고, 같은 이유로
-    `..._in_transaction` 짝이 생겼다. 경계를 위층으로 올리면 그 짝이 필요 없다.
-
-    ⚠️ `find_all` 은 행을 안 잠근다 — 그 읽기와 아래 두 쓰기 사이에 남이 활성 토큰을 만들면
-    `create` 가 부분 유니크에서 터진다. **이 판이 새로 연 창이 아니다**(구 원자 `issue` 의
-    스윕 UPDATE 도 같은 경쟁에서 유니크 위반으로 끝났다). 지켜 주는 것은 DB 제약이고,
-    이 블록이 지키는 것은 "반쪽 상태가 없다"는 것이다.
+    **서명은 그 경계 밖이다.** 2026-08-04 에 잠깐 유스케이스가 `with unit_of_work:` 로 이
+    함수 전체를 감쌌는데, 그러면 DB 트랜잭션을 쥔 채 JWT 서명을 하게 된다 — 창만 길어지고
+    얻는 것이 없다(은수가 잡았다).
 
     Raises:
         AppException: 소속이 없거나 회원·소속·매장 상태가 세션을 열 수 없으면.
@@ -152,9 +149,9 @@ def issue_session_tokens(
         member_id=token.member_id,
         expires_at=token.expires_at,
     )
-    for prior in repository.find_all(member_id=allowed.member.id, revoked_at=None):
-        repository.update(prior.id, lambda entity: entity.revoke(now=now))
-    repository.create(token)
+    # 폐기+삽입은 저장 불변식이라 경계도 저장소가 진다 — 여기는 한 문장만 부른다.
+    # **서명은 그 밖이다**: JWT 서명을 트랜잭션 안에서 하면 DB 를 쥔 채 CPU 일을 하게 된다.
+    repository.replace_active(allowed.member.id, token, now=now)
     return SessionTokens(
         access_token=token_issuer.issue_access_token(access_claims),
         refresh_token=token_issuer.issue_refresh_token(refresh_claims),

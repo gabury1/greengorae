@@ -75,6 +75,7 @@ INSERT 가 한 트랜잭션이어야 하므로 생성 경로는 원자 `issue` �
 구현체는 `PostgresAuthRepository`(outbound 어댑터).
 """
 
+from datetime import datetime
 from collections.abc import Callable
 from typing import Optional, Protocol, runtime_checkable
 from uuid import UUID
@@ -107,6 +108,32 @@ class AuthRepository(Protocol):
     # ------------------------------------------------------------------ #
     # C                                                                    #
     # ------------------------------------------------------------------ #
+
+    def replace_active(self, member_id: UUID, token: RefreshToken, *, now: datetime) -> RefreshToken:
+        """그 회원의 활성 토큰을 이 토큰으로 **갈아 끼운다** — 폐기와 삽입이 한 덩어리다.
+
+        **왜 원자인가.** `uq_refresh_tokens_active_member (member_id) WHERE revoked_at IS NULL`
+        가 "회원당 활성 토큰 1개"를 지킨다. 선행 폐기와 새 행 INSERT 가 갈리면 "폐기만 되고
+        새 토큰은 없는" 반쪽이 남는다 — 그건 **저장 불변식**이라 경계도 저장소가 진다.
+
+        ⚠️ **2026-08-02 에 걷은 원자 `issue` 와 다르다.** 그쪽은 `RefreshToken` 을 **직접
+        만들고** 클레임·TTL 까지 알았다(도메인 지식이 어댑터에 있었다). 이 슬롯은 이미 세워진
+        엔티티를 **받아서 쓰기만** 한다 — 무엇을 발급할지는 여전히 도메인이 정한다.
+        걷은 근거였던 *"일괄 폐기가 아닌데 일괄인 척했다"* 도 여기서는 참이 아니다:
+        활성 행은 최대 1개이고 이 시그니처가 그것을 말한다(`find_all` 루프가 아니다).
+
+        **주변 트랜잭션이 있으면 합류한다**(`write_tx` 의 ambient 세션). 그래서 초대 소비처럼
+        더 큰 덩어리 안에서 불러도 중첩이 안 생긴다 — 거절되는 것은 `UnitOfWork` 를 두 번
+        여는 것뿐이고 이 슬롯은 그것을 열지 않는다.
+
+        Args:
+            member_id: 활성 토큰을 갈아 끼울 회원.
+            token: 새로 남길 토큰. 식별자·만료까지 이미 정해져 있다.
+            now: 선행 토큰의 폐기 시각.
+        Returns:
+            방금 남긴 토큰(저장된 행으로 재구성).
+        """
+        ...
 
     def create(self, token: RefreshToken) -> RefreshToken:
         """리프레시 토큰 한 행을 만든다.

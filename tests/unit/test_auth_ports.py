@@ -277,6 +277,9 @@ class FakeAuthRepository:
     # 정본 슬롯은 엔티티(`RefreshToken`)를 주고받는다 — 읽기 모델 `AuthRefreshToken`
     # 이 아니다(포트 docstring "정본은 `RefreshToken` 엔티티다").
     # 2026-08-02: 원자 `issue`/`rotate` 가 C(`create`) + R(`find_all`) + U(`update`) 로 접혔다.
+    def replace_active(self, member_id: UUID, token: RefreshToken, *, now: datetime) -> RefreshToken:
+        return token
+
     def create(self, token: RefreshToken) -> RefreshToken:
         return token
 

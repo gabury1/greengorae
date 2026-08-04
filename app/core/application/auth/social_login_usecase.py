@@ -19,7 +19,6 @@ from app.core.domain.models.member.member import Member
 from app.core.ports.queries.auth_queries import AuthQueries
 from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.repositories.member_repository import MemberRepository
-from app.core.ports.unit_of_work import UnitOfWork
 from app.core.ports.external.auth_token import TokenIssuer
 from app.core.ports.external.social_auth import (
     OAuthCredentialType,
@@ -39,7 +38,6 @@ class SocialLoginUsecase:
         auth_queries: AuthQueries,
         social_verifier: SocialProviderVerifier,
         token_issuer: TokenIssuer,
-        unit_of_work: UnitOfWork,
         *,
         # clock/token_id_factory/ttl을 주입 가능하게 열어둠 — 부작용(현재시각·랜덤 ID)을
         # 인자로 밀어내 테스트에서 시간·토큰 발급을 고정할 수 있게 하기 위함.
@@ -55,7 +53,6 @@ class SocialLoginUsecase:
         self.auth_queries = auth_queries
         self.social_verifier = social_verifier
         self.token_issuer = token_issuer
-        self.unit_of_work = unit_of_work
         self.clock = clock
         self.token_id_factory = token_id_factory
         self.access_token_ttl = access_token_ttl
@@ -135,18 +132,15 @@ class SocialLoginUsecase:
                 ),
             )
 
-        # 경계는 여기서 연다 — 선행 활성 토큰 폐기와 새 행 INSERT 가 한 덩어리여야
-        # "회원당 활성 토큰 1개"(부분 유니크)가 지켜진다.
-        with self.unit_of_work:
-            tokens = issue_session_tokens(
-                self.auth_repository,
-                self.token_issuer,
-                context,
-                now=self.clock(),
-                token_id_factory=self.token_id_factory,
-                access_token_ttl=self.access_token_ttl,
-                refresh_token_ttl=self.refresh_token_ttl,
-            )
+        tokens = issue_session_tokens(
+            self.auth_repository,
+            self.token_issuer,
+            context,
+            now=self.clock(),
+            token_id_factory=self.token_id_factory,
+            access_token_ttl=self.access_token_ttl,
+            refresh_token_ttl=self.refresh_token_ttl,
+        )
         result = session_issued(context, tokens)
 
         logger.info(
