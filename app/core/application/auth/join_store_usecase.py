@@ -11,7 +11,7 @@
     거기는 **초대 한 장의 소비**다(그쪽 모듈 docstring).
   - 포트 AuthRepository: 리프레시 토큰 저장(발급 헬퍼 내부).
   - 포트 TokenIssuer/TokenVerifier: 조인 토큰 검증 및 세션 토큰 서명.
-  - domain/services/auth_service.issue_session_tokens: 세션 허용 판정·토큰 발급·리프레시 저장 위임.
+  - domain/services/auth/session_token_service.SessionTokenService: 세션 허용 판정·발급·저장 위임.
 """
 
 import logging
@@ -21,9 +21,8 @@ from app.core.application.auth.helpers.session_builder import session_issued
 from app.core.application.auth.redeem_store_invitation_usecase import (
     RedeemStoreInvitationUsecase,
 )
-from app.core.domain.services.auth_service import ACCESS_TOKEN_TTL, REFRESH_TOKEN_TTL, issue_session_tokens
-from app.core.ports.repositories.auth_repository import AuthRepository
-from app.core.ports.external.auth_token import TokenIssuer, TokenVerifier
+from app.core.domain.services.auth.session_token_service import SessionTokenService
+from app.core.ports.external.auth_token import TokenVerifier
 
 logger = logging.getLogger(__name__)
 
@@ -33,29 +32,22 @@ class JoinStoreUsecase:
     def __init__(
         self,
         redeem_store_invitation_usecase: RedeemStoreInvitationUsecase,
-        auth_repository: AuthRepository,
-        token_service: TokenIssuer | TokenVerifier,
+        token_verifier: TokenVerifier,
+        session_tokens: SessionTokenService,
         *,
-        # clock/token_id_factory/ttl은 부작용원(시간·랜덤·정책)을 인자로 주입 —
-        # 유스케이스를 결정론적으로 테스트 가능하게 하려는 의도.
+        # 시각만 주입한다 — TTL·id 팩토리는 발급 서비스의 정책이라 그쪽 생성자가 진다.
         clock=utc_now,
-        token_id_factory=None,
-        access_token_ttl=ACCESS_TOKEN_TTL,
-        refresh_token_ttl=REFRESH_TOKEN_TTL,
     ):
-        # 초대코드 소진·소속 생성은 소비 유스케이스, 리프레시 토큰 저장은 auth 저장소가 담당.
+        # 초대코드 소진·소속 생성은 소비 유스케이스, 세션 발급은 발급 서비스가 진다.
         self.redeem_store_invitation_usecase = redeem_store_invitation_usecase
-        self.auth_repository = auth_repository
-        self.token_service = token_service
+        self.token_verifier = token_verifier
+        self.session_tokens = session_tokens
         self.clock = clock
-        self.token_id_factory = token_id_factory
-        self.access_token_ttl = access_token_ttl
-        self.refresh_token_ttl = refresh_token_ttl
 
     # req 는 원시값으로 받는다(HTTP DTO 를 모른다) — 라우터가 join_store_token/invite_code 를 풀어 넘긴다.
     def execute(self, *, join_store_token: str, invite_code: str):
         # 1) 조인 토큰을 신뢰 가능한 member_id로 환원(위조/만료 검증은 토큰 서비스 책임).
-        claims = self.token_service.verify_join_store_token(join_store_token)
+        claims = self.token_verifier.verify_join_store_token(join_store_token)
         now = self.clock()
         # 2) 초대코드 소진과 소속 생성은 소비 유스케이스에 위임 — 트랜잭션 경계는 그쪽의
         #    `UnitOfWork` 가 진다. `now` 는 초대 소진 시각·소속 엔티티에 쓰이고
@@ -71,15 +63,7 @@ class JoinStoreUsecase:
         #    member_id 만으로 다시 고르면 방금 가입한 매장이 아닐 수 있다(20260728_0001).
         #    바로 위에서 멤버십을 확보했으므로 소속 없는 갈래가 없다.
         #
-        tokens = issue_session_tokens(
-            self.auth_repository,
-            self.token_service,
-            context,
-            now=now,
-            token_id_factory=self.token_id_factory,
-            access_token_ttl=self.access_token_ttl,
-            refresh_token_ttl=self.refresh_token_ttl,
-        )
+        tokens = self.session_tokens.issue_session(context, now=now)
         result = session_issued(context, tokens)
 
         logger.info(

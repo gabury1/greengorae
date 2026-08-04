@@ -5,10 +5,9 @@ from uuid import UUID
 from app.common.clock import utc_now
 from app.common.error import AppException, AuthErrorCode
 from app.core.application.auth.helpers.session_builder import session_issued
-from app.core.domain.services.auth_service import ACCESS_TOKEN_TTL, REFRESH_TOKEN_TTL, issue_session_tokens
+from app.core.domain.services.auth.session_token_service import SessionTokenService
 from app.core.ports.queries.auth_queries import AuthQueries
 from app.core.ports.repositories.auth_repository import AuthRepository
-from app.core.ports.external.auth_token import TokenIssuer
 
 
 class DevAuthTokenUsecase:
@@ -16,25 +15,18 @@ class DevAuthTokenUsecase:
         self,
         auth_repository: AuthRepository,
         auth_queries: AuthQueries,
-        token_issuer: TokenIssuer,
+        session_tokens: SessionTokenService,
         *,
         enabled: bool = False,
-        # clock/token_id_factory/ttl을 인자로 주입 — 시간·랜덤 같은 부작용을 밖에서 통제해
-        # 테스트 결정성을 확보(순수 조율자로 유지).
+        # 시각만 주입한다 — TTL·id 팩토리는 발급 서비스의 정책이라 그쪽 생성자가 진다.
         clock=utc_now,
-        token_id_factory=None,
-        access_token_ttl=ACCESS_TOKEN_TTL,
-        refresh_token_ttl=REFRESH_TOKEN_TTL,
     ):
-        """개발 토큰 발급에 필요한 포트(저장소·조회·토큰 발급기·트랜잭션 경계)와 enabled 게이트·시간·TTL 값을 주입받아 보관한다."""
+        """개발 토큰 발급에 필요한 포트와 enabled 게이트·시계를 주입받아 보관한다."""
         self.auth_repository = auth_repository
         self.auth_queries = auth_queries
-        self.token_issuer = token_issuer
+        self.session_tokens = session_tokens
         self.enabled = enabled
         self.clock = clock
-        self.token_id_factory = token_id_factory
-        self.access_token_ttl = access_token_ttl
-        self.refresh_token_ttl = refresh_token_ttl
 
     # req 는 원시값으로 받는다(HTTP DTO 를 모른다) — 라우터가 request.member_id/store_id 를
     # 풀어서 넘긴다. 덕분에 이 usecase 는 HTTP 외 채널(테스트/CLI)에서도 그대로 호출 가능.
@@ -58,15 +50,7 @@ class DevAuthTokenUsecase:
                 store_id,
             )
         # 개발용 발급은 seed 된 멤버십을 전제하므로 소속 없는 갈래가 없다 —
-        # `issue_session_tokens` 는 컨텍스트가 없거나 쓸 수 없으면 예외를 던진다.
+        # `issue_session` 은 컨텍스트가 없거나 쓸 수 없으면 예외를 던진다.
         #
-        tokens = issue_session_tokens(
-            self.auth_repository,
-            self.token_issuer,
-            context,
-            now=self.clock(),
-            token_id_factory=self.token_id_factory,
-            access_token_ttl=self.access_token_ttl,
-            refresh_token_ttl=self.refresh_token_ttl,
-        )
+        tokens = self.session_tokens.issue_session(context, now=self.clock())
         return session_issued(context, tokens)

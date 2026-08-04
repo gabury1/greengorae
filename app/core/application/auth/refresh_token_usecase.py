@@ -4,12 +4,10 @@ from uuid import uuid4
 
 from app.common.clock import utc_now
 from app.common.error import AppException, AuthErrorCode
-from app.core.domain.services.auth_service import (
+from app.core.domain.services.auth.session_gate_service import ensure_session_context_allowed
+from app.core.domain.services.auth.session_token_service import (
     ACCESS_TOKEN_TTL,
     REFRESH_TOKEN_TTL,
-)
-from app.core.domain.services.auth_service import (
-    ensure_session_context_allowed,
 )
 from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.ports.queries.auth_queries import AuthQueries

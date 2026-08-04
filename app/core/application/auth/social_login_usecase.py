@@ -7,19 +7,11 @@ from app.common.clock import utc_now
 from app.common.error.app_exception import AppException
 from app.common.error.errorcode.auth_error_code import AuthErrorCode
 from app.core.application.auth.helpers.session_builder import session_issued
-from app.core.domain.services.auth_service import (
-    ACCESS_TOKEN_TTL,
-    JOIN_STORE_TOKEN_TTL,
-    REFRESH_TOKEN_TTL,
-    issue_join_store_token,
-    issue_session_tokens,
-)
+from app.core.domain.services.auth.session_token_service import SessionTokenService
 from app.core.ports.contracts.session import SessionIssued, StoreJoinRequired
 from app.core.domain.models.member.member import Member
 from app.core.ports.queries.auth_queries import AuthQueries
-from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.repositories.member_repository import MemberRepository
-from app.core.ports.external.auth_token import TokenIssuer
 from app.core.ports.external.social_auth import (
     OAuthCredentialType,
     SocialCredential,
@@ -34,30 +26,19 @@ class SocialLoginUsecase:
     def __init__(
         self,
         member_repository: MemberRepository,
-        auth_repository: AuthRepository,
         auth_queries: AuthQueries,
         social_verifier: SocialProviderVerifier,
-        token_issuer: TokenIssuer,
+        session_tokens: SessionTokenService,
         *,
-        # clock/token_id_factory/ttl을 주입 가능하게 열어둠 — 부작용(현재시각·랜덤 ID)을
-        # 인자로 밀어내 테스트에서 시간·토큰 발급을 고정할 수 있게 하기 위함.
+        # 시각만 주입한다 — TTL·id 팩토리는 발급 서비스의 정책이라 그쪽 생성자가 진다.
         clock=utc_now,
-        token_id_factory=None,
-        access_token_ttl=ACCESS_TOKEN_TTL,
-        refresh_token_ttl=REFRESH_TOKEN_TTL,
-        join_store_token_ttl=JOIN_STORE_TOKEN_TTL,
     ):
-        """소셜 로그인에 필요한 포트(회원저장소·인증저장소·인증조회·소셜 검증기·토큰 발급기·트랜잭션 경계)와 시간·TTL 정책값을 주입받아 보관한다."""
+        """소셜 로그인에 필요한 포트(회원 정본·인증 조회·소셜 검증기·세션 발급)와 시계를 받는다."""
         self.member_repository = member_repository
-        self.auth_repository = auth_repository
         self.auth_queries = auth_queries
         self.social_verifier = social_verifier
-        self.token_issuer = token_issuer
+        self.session_tokens = session_tokens
         self.clock = clock
-        self.token_id_factory = token_id_factory
-        self.access_token_ttl = access_token_ttl
-        self.refresh_token_ttl = refresh_token_ttl
-        self.join_store_token_ttl = join_store_token_ttl
 
     # req 는 원시값으로 받는다(HTTP DTO 를 모른다) — 라우터가 request 필드를 풀어 넘긴다.
     # raw_nonce/provider_client_id 는 provider별 선택값이라 기본 None(없어도 안전 통과).
@@ -124,23 +105,10 @@ class SocialLoginUsecase:
         if context is None:
             return StoreJoinRequired(
                 member_id=member.id,
-                join_store_token=issue_join_store_token(
-                    self.token_issuer,
-                    member.id,
-                    now=self.clock(),
-                    join_store_token_ttl=self.join_store_token_ttl,
-                ),
+                join_store_token=self.session_tokens.issue_join_store(member.id, now=self.clock()),
             )
 
-        tokens = issue_session_tokens(
-            self.auth_repository,
-            self.token_issuer,
-            context,
-            now=self.clock(),
-            token_id_factory=self.token_id_factory,
-            access_token_ttl=self.access_token_ttl,
-            refresh_token_ttl=self.refresh_token_ttl,
-        )
+        tokens = self.session_tokens.issue_session(context, now=self.clock())
         result = session_issued(context, tokens)
 
         logger.info(

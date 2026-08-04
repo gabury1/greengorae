@@ -16,7 +16,7 @@
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.application.auth.helpers.session_builder import build_current_session
-from app.core.domain.services.auth_service import (
+from app.core.domain.services.auth.session_gate_service import (
     ensure_access_claim_matches_context,
     ensure_session_context_allowed,
 )

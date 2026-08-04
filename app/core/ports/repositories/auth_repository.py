@@ -19,7 +19,7 @@ INSERT 가 한 트랜잭션이어야 하므로 생성 경로는 원자 `issue` �
 
 **그래서 조율은 서비스·usecase 로 올라간다.** 두 동작이 이렇게 조립된다:
 
-    발급 (`domain/services/auth_service._issue_session_token_pair`)
+    발급 (`domain/services/auth/session_token_service.SessionTokenService.issue_session`)
         with uow:
             for prior in repo.find_all(member_id=…, revoked_at=None):   # 0 또는 1
                 repo.update(prior.id, lambda t: t.revoke(now=now))

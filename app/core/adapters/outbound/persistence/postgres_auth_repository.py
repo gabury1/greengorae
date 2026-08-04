@@ -53,7 +53,7 @@ class PostgresAuthRepository:
     `write_tx()`로 열고 읽기 메서드는 `read_tx()`/`session_factory()`로 연다 — 어느 헬퍼를
     쓰는지가 곧 그 메서드의 읽기/쓰기 구분이다(`read_tx`는 커밋하지 않는다).
     R 슬롯 중 `find_all`만 `read_tx()`인 이유는 그 슬롯 docstring에 있다 — 세션 발급
-    (`auth_service._issue_session_token_pair`)이 `UnitOfWork` 블록 **안에서** 부르는
+    (`SessionTokenService.issue_session`)이 부르는
     유일한 읽기라, 자기 세션을 새로 열면 그 요청이 커넥션을 둘 동시에 쥔다.
 
     ⚠️ **`refresh_tokens` 의 시각 두 컬럼은 앱 시계다**(clock 규약 §4 판정 (a)(b)(c)

@@ -52,6 +52,7 @@ from app.core.adapters.outbound.persistence.postgres_store_invitation_repository
 )
 from app.core.adapters.outbound.persistence.postgres_work_order_repository import PostgresWorkOrderRepository
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
+from app.core.domain.services.auth.session_token_service import SessionTokenService
 from app.core.adapters.outbound.persistence import dev_seed
 from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
 from app.core.adapters.outbound.persistence.postgres_admin_auth_repository import (
@@ -380,6 +381,15 @@ def build_app_container(settings: Settings) -> AppContainer:
     access_token_ttl = timedelta(minutes=settings.access_token_ttl_minutes)
     refresh_token_ttl = timedelta(days=settings.refresh_token_ttl_days)
     join_store_token_ttl = timedelta(minutes=settings.join_store_token_ttl_minutes)
+    # TTL 정책은 여기 한 번만 배선된다 — 전에는 유스케이스 넷이 각자 받아 도메인으로
+    # 흘려보냈다(2026-08-05 에 발급 서비스가 흡수).
+    session_token_service = SessionTokenService(
+        auth_repository,
+        auth_token_service,
+        access_token_ttl=access_token_ttl,
+        refresh_token_ttl=refresh_token_ttl,
+        join_store_token_ttl=join_store_token_ttl,
+    )
     # 대시보드 인증 검증기 선택: Supabase 설정이 있으면 실검증기, 없으면
     # NotConfigured 스텁을 주입 — 유스케이스는 포트만 보므로 구현 교체가 여기 국한된다.
     dashboard_token_verifier = (
@@ -429,28 +439,20 @@ def build_app_container(settings: Settings) -> AppContainer:
         hub_status_usecase=HubStatusUsecase(command_service),
         social_login_usecase=SocialLoginUsecase(
             member_repository,
-            auth_repository,
             auth_queries,
             social_provider_verifier,
-            auth_token_service,
-            access_token_ttl=access_token_ttl,
-            refresh_token_ttl=refresh_token_ttl,
-            join_store_token_ttl=join_store_token_ttl,
+            session_token_service,
         ),
         dev_auth_token_usecase=DevAuthTokenUsecase(
             auth_repository,
             auth_queries,
-            auth_token_service,
+            session_token_service,
             enabled=settings.enable_dev_auth_token,
-            access_token_ttl=access_token_ttl,
-            refresh_token_ttl=refresh_token_ttl,
         ),
         join_store_usecase=JoinStoreUsecase(
             redeem_store_invitation_usecase,
-            auth_repository,
             auth_token_service,
-            access_token_ttl=access_token_ttl,
-            refresh_token_ttl=refresh_token_ttl,
+            session_token_service,
         ),
         refresh_token_usecase=RefreshTokenUsecase(
             auth_repository,

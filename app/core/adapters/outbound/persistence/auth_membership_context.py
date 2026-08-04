@@ -77,8 +77,8 @@ def _membership_context_select(member_id: UUID, store_id: UUID | None = None):
     # status='suspended' member 하나를 넣고 필터 없이 조회해도 count=1, 행 폭증
     # 없음). 이 필터의 진짜 효과는 "그 1행이 non-active/withdrawn이면 컨텍스트를
     # None으로 만드는 것"이고, 그 판정은 이미
-    # `app/core/domain/services/auth_service.py`의 `ensure_member_allowed`
-    # (`ensure_session_context_allowed`가 호출, `auth_service.py:50`)에 동일하게
+    # `domain/services/auth/session_gate_service.py` 의 `ensure_member_allowed`
+    # (`ensure_session_context_allowed` 가 호출)에 동일하게
     # 있다 — 즉 이 SQL 필터는 도메인 판정과 완전히 중복이고, 지금 도메인 쪽
     # 분기는 SQL이 먼저 걸러버려서 죽은 코드다. 그런데도 SQL에서 못 빼는 이유는
     # 행 폭증이 아니라 **응답 code가 바뀌기 때문**이다: 이 필터가 있으면

@@ -26,6 +26,7 @@ from app.core.application.auth import (
 )
 from app.core.application.auth import JoinStoreUsecase
 from app.core.domain.models.auth.refresh_token import RefreshToken
+from app.core.domain.services.auth.session_token_service import SessionTokenService
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.store.enums.store_status import StoreStatus
@@ -111,6 +112,15 @@ def membership_context(
             updated_at=NOW,
         ),
     )
+
+
+def session_tokens(repo, token_issuer=None, **policy):
+    """발급 서비스 대역 조립 — TTL·id 팩토리는 이제 **이 서비스**의 정책이다.
+
+    2026-08-05 전에는 유스케이스 생성자가 그것들을 받아 도메인 함수로 흘려보냈다.
+    테스트가 정책을 고정하려면 그 서비스를 만들면 된다.
+    """
+    return SessionTokenService(repo, token_issuer or FakeTokenService(), **policy)
 
 
 class FakeSocialVerifier:
@@ -337,7 +347,7 @@ def test_social_login_with_active_membership_issues_session_tokens_and_persists_
     verifier = FakeSocialVerifier()
     tokens = FakeTokenService()
     repo = FakeAuthRepository(context=membership_context())
-    usecase = SocialLoginUsecase(repo, repo, repo, verifier, tokens, clock=lambda: NOW)
+    usecase = SocialLoginUsecase(repo, repo, verifier, session_tokens(repo, tokens), clock=lambda: NOW)
 
     result = usecase.execute(provider="kakao", credential_type="access_token", credential="provider-token")
 
@@ -380,9 +390,8 @@ def test_social_login_passes_provider_client_id_to_verifier_for_platform_specifi
     usecase = SocialLoginUsecase(
         repo,
         repo,
-        repo,
         verifier,
-        FakeTokenService(),
+        session_tokens(repo, FakeTokenService()),
         clock=lambda: NOW,
     )
 
@@ -411,12 +420,9 @@ def test_social_login_uses_configured_token_ttls():
     usecase = SocialLoginUsecase(
         repo,
         repo,
-        repo,
         FakeSocialVerifier(),
-        tokens,
+        session_tokens(repo, tokens, access_token_ttl=timedelta(minutes=5), refresh_token_ttl=timedelta(days=7)),
         clock=lambda: NOW,
-        access_token_ttl=timedelta(minutes=5),
-        refresh_token_ttl=timedelta(days=7),
     )
 
     usecase.execute(provider="kakao", credential_type="access_token", credential="provider-token")
@@ -431,9 +437,8 @@ def test_social_login_without_membership_returns_join_store_token_only():
     usecase = SocialLoginUsecase(
         repo,
         repo,
-        repo,
         FakeSocialVerifier(),
-        tokens,
+        session_tokens(repo, tokens),
         clock=lambda: NOW,
     )
 
@@ -454,11 +459,9 @@ def test_social_login_without_membership_uses_configured_join_store_token_ttl():
     usecase = SocialLoginUsecase(
         repo,
         repo,
-        repo,
         FakeSocialVerifier(),
-        tokens,
+        session_tokens(repo, tokens, join_store_token_ttl=timedelta(minutes=3)),
         clock=lambda: NOW,
-        join_store_token_ttl=timedelta(minutes=3),
     )
 
     usecase.execute(provider="kakao", credential_type="access_token", credential="provider-token")
@@ -478,9 +481,8 @@ def test_social_login_rejects_suspended_or_withdrawn_member(member_record):
     usecase = SocialLoginUsecase(
         repo,
         repo,
-        repo,
         FakeSocialVerifier(),
-        FakeTokenService(),
+        session_tokens(repo, FakeTokenService()),
         clock=lambda: NOW,
     )
 
@@ -496,9 +498,8 @@ def test_social_login_rejects_existing_membership_on_non_active_store(store_stat
     usecase = SocialLoginUsecase(
         repo,
         repo,
-        repo,
         FakeSocialVerifier(),
-        FakeTokenService(),
+        session_tokens(repo, FakeTokenService()),
         clock=lambda: NOW,
     )
 
@@ -514,9 +515,8 @@ def test_social_login_allows_existing_membership_on_onboarding_store():
     usecase = SocialLoginUsecase(
         repo,
         repo,
-        repo,
         FakeSocialVerifier(),
-        FakeTokenService(),
+        session_tokens(repo, FakeTokenService()),
         clock=lambda: NOW,
     )
 
@@ -549,11 +549,9 @@ def test_social_login_revokes_the_prior_active_token_inside_one_transaction():
     usecase = SocialLoginUsecase(
         repo,
         repo,
-        repo,
         FakeSocialVerifier(),
-        FakeTokenService(),
+        session_tokens(repo, FakeTokenService(), token_id_factory=lambda: NEW_REFRESH_ID),
         clock=lambda: NOW,
-        token_id_factory=lambda: NEW_REFRESH_ID,
     )
 
     usecase.execute(provider="kakao", credential_type="access_token", credential="provider-token")
@@ -582,11 +580,9 @@ def test_social_login_does_not_touch_an_already_revoked_token():
     usecase = SocialLoginUsecase(
         repo,
         repo,
-        repo,
         FakeSocialVerifier(),
-        FakeTokenService(),
+        session_tokens(repo, FakeTokenService(), token_id_factory=lambda: NEW_REFRESH_ID),
         clock=lambda: NOW,
-        token_id_factory=lambda: NEW_REFRESH_ID,
     )
 
     usecase.execute(provider="kakao", credential_type="access_token", credential="provider-token")
@@ -606,11 +602,9 @@ def test_social_login_does_not_revoke_another_members_token():
     usecase = SocialLoginUsecase(
         repo,
         repo,
-        repo,
         FakeSocialVerifier(),
-        FakeTokenService(),
+        session_tokens(repo, FakeTokenService(), token_id_factory=lambda: NEW_REFRESH_ID),
         clock=lambda: NOW,
-        token_id_factory=lambda: NEW_REFRESH_ID,
     )
 
     usecase.execute(provider="kakao", credential_type="access_token", credential="provider-token")
@@ -646,7 +640,7 @@ def test_join_store_verifies_join_token_uses_invitation_transaction_and_issues_s
     redeem = FakeRedeemStoreInvitationUsecase(membership_context())
     # 소비 트랜잭션은 `redeem` 이 자기 안에서 지고, 세션 발급의 경계는 저장소 슬롯
     # (`replace_active`)이 진다 — 유스케이스는 어느 쪽도 열지 않는다(2026-08-04).
-    usecase = JoinStoreUsecase(redeem, repo, tokens, clock=lambda: NOW)
+    usecase = JoinStoreUsecase(redeem, tokens, session_tokens(repo, tokens), clock=lambda: NOW)
 
     result = usecase.execute(join_store_token="join-store-token", invite_code="ABCD-1234")
 
@@ -672,7 +666,7 @@ def test_join_store_verifies_join_token_uses_invitation_transaction_and_issues_s
 def test_join_store_rejects_non_active_store_after_transaction_result(store_status):
     repo = FakeAuthRepository()
     redeem = FakeRedeemStoreInvitationUsecase(membership_context(store_status=store_status))
-    usecase = JoinStoreUsecase(redeem, repo, FakeTokenService(), clock=lambda: NOW)
+    usecase = JoinStoreUsecase(redeem, FakeTokenService(), session_tokens(repo), clock=lambda: NOW)
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(join_store_token="join-store-token", invite_code="ABCD-1234")
@@ -684,7 +678,7 @@ def test_join_store_allows_onboarding_store_and_issues_session():
     # 연결 키는 ONBOARDING 매장에서 발급되므로, 소비 직후 세션 발급까지 통과해야 한다.
     repo = FakeAuthRepository()
     redeem = FakeRedeemStoreInvitationUsecase(membership_context(store_status="ONBOARDING"))
-    usecase = JoinStoreUsecase(redeem, repo, FakeTokenService(), clock=lambda: NOW)
+    usecase = JoinStoreUsecase(redeem, FakeTokenService(), session_tokens(repo), clock=lambda: NOW)
 
     result = usecase.execute(join_store_token="join-store-token", invite_code="ABCD-1234")
 
@@ -706,7 +700,7 @@ def test_join_store_staff_invite_on_onboarding_store_creates_active_staff_member
     redeem = FakeRedeemStoreInvitationUsecase(
         membership_context(store_status="ONBOARDING", store_role="staff")
     )
-    usecase = JoinStoreUsecase(redeem, repo, tokens, clock=lambda: NOW)
+    usecase = JoinStoreUsecase(redeem, tokens, session_tokens(repo, tokens), clock=lambda: NOW)
 
     result = usecase.execute(join_store_token="join-store-token", invite_code="ABCD-1234")
 
@@ -720,7 +714,7 @@ def test_dev_auth_token_disabled_rejects_token_issuance():
     usecase = DevAuthTokenUsecase(
         repo,
         repo,
-        FakeTokenService(),
+        session_tokens(repo, FakeTokenService()),
         enabled=False,
         clock=lambda: NOW,
     )
@@ -738,10 +732,9 @@ def test_dev_auth_token_issues_session_for_existing_active_membership():
     usecase = DevAuthTokenUsecase(
         repo,
         repo,
-        tokens,
+        session_tokens(repo, tokens, token_id_factory=lambda: NEW_REFRESH_ID),
         enabled=True,
         clock=lambda: NOW,
-        token_id_factory=lambda: NEW_REFRESH_ID,
     )
 
     result = usecase.execute(member_id=MEMBER_ID, store_id=STORE_ID)
@@ -771,7 +764,7 @@ def test_dev_auth_token_issues_session_for_existing_active_membership():
 def test_dev_auth_token_without_ids_creates_or_reuses_dev_membership_context():
     tokens = FakeTokenService()
     repo = FakeAuthRepository(context=membership_context())
-    usecase = DevAuthTokenUsecase(repo, repo, tokens, enabled=True, clock=lambda: NOW)
+    usecase = DevAuthTokenUsecase(repo, repo, session_tokens(repo, tokens), enabled=True, clock=lambda: NOW)
 
     result = usecase.execute(member_id=None, store_id=None)
 
