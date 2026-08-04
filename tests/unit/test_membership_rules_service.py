@@ -31,13 +31,13 @@ class TestEnsureActiveMembershipRoleMatches:
     def test_different_role_raises_active_membership_role_conflict(self):
         with pytest.raises(AppException) as exc_info:
             ensure_active_membership_role_matches(current_role="staff", requested_role="manager")
-        assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT
+        assert exc_info.value.error_code == MemberErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT
 
     def test_owner_to_staff_downgrade_also_conflicts(self):
         # 승격/강등 방향과 무관하게 "역할 변경"은 이 경로가 아니라 멤버십 수정/owner 이전을 쓴다.
         with pytest.raises(AppException) as exc_info:
             ensure_active_membership_role_matches(current_role="owner", requested_role="staff")
-        assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT
+        assert exc_info.value.error_code == MemberErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT
 
 
 class TestEnsureNotLastOwner:
@@ -47,7 +47,7 @@ class TestEnsureNotLastOwner:
     def test_no_remaining_owner_raises_dashboard_last_owner_forbidden(self):
         with pytest.raises(AppException) as exc_info:
             ensure_not_last_owner(has_no_remaining_active_owner=True)
-        assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_LAST_OWNER_FORBIDDEN
+        assert exc_info.value.error_code == MemberErrorCode.LAST_OWNER_FORBIDDEN
 
 
 class TestEnsureMemberConnectable:
@@ -57,7 +57,7 @@ class TestEnsureMemberConnectable:
     def test_not_connectable_raises_dashboard_user_not_found(self):
         with pytest.raises(AppException) as exc_info:
             ensure_member_connectable(member_connectable=False)
-        assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_USER_NOT_FOUND
+        assert exc_info.value.error_code == MemberErrorCode.MEMBER_NOT_FOUND
 
 
 class TestEnsureStoreConnectable:
@@ -75,7 +75,7 @@ class TestEnsureStoreConnectable:
     def test_non_operating_status_raises_dashboard_membership_conflict(self):
         # 매장은 있지만 폐점(ARCHIVED) — member_service.ensure_store_invitable이 같은 조건에
         # MemberErrorCode.STORE_NOT_CONNECTABLE을 던지는 것과 달리, 이 경로(대시보드 소속
-        # 생성/재활성)는 DASHBOARD_MEMBERSHIP_CONFLICT로 던진다(같은 조건, 다른 채널, 다른 코드).
+        # 생성/재활성)는 MEMBERSHIP_CONFLICT 로 던진다(같은 조건, 다른 채널, 다른 코드).
         with pytest.raises(AppException) as exc_info:
             ensure_store_connectable(store_status="ARCHIVED")
-        assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT
+        assert exc_info.value.error_code == MemberErrorCode.MEMBERSHIP_CONFLICT

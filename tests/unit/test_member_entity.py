@@ -11,7 +11,7 @@
 
 엔티티는 **판정만 하고 던지지 않는다.** 같은 "쓸 수 없는 회원"인데 경로마다 응답 계약이
 다르기 때문이다 — 초대 수락은 AUTH_MEMBER_NOT_ALLOWED(403), 대시보드는
-DASHBOARD_USER_NOT_FOUND(404). 조건은 한곳으로 모으되 던지는 코드는 각 경로가 유지한다.
+MEMBER_NOT_FOUND(404). 조건은 한곳으로 모으되 던지는 코드는 각 경로가 유지한다.
 """
 
 from __future__ import annotations
@@ -204,7 +204,7 @@ class TestPlatformAdminRights:
         member = _member(is_platform_admin=True)
         with pytest.raises(AppException) as exc_info:
             member.grant_platform_admin(now=LATER)
-        assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD
+        assert exc_info.value.error_code == MemberErrorCode.INVALID_MEMBER_PAYLOAD
 
     def test_revoking_when_not_admin_is_rejected(self):
         member = _member()
@@ -306,7 +306,7 @@ class TestChange:
         with pytest.raises(AppException) as exc_info:
             member.change(now=LATER)
 
-        assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD
+        assert exc_info.value.error_code == MemberErrorCode.INVALID_MEMBER_PAYLOAD
 
     def test_same_value_in_different_formatting_is_not_a_change(self):
         """표기만 다른 같은 값은 변경이 아니다.
@@ -368,7 +368,7 @@ class TestChange:
         with pytest.raises(AppException) as exc_info:
             member.change(now=LATER, status="banned")
 
-        assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD
+        assert exc_info.value.error_code == MemberErrorCode.INVALID_MEMBER_PAYLOAD
 
 
 class TestChangePhone:

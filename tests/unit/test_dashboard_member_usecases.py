@@ -144,7 +144,7 @@ class FakeMemberRepository:
         entity = self.members.get(member_id)
         # U 는 대상 행을 잠그므로 부재가 곧 실패다 — 어댑터가 던지는 코드를 그대로 흉내 낸다.
         if entity is None:
-            raise AppException(MemberErrorCode.DASHBOARD_USER_NOT_FOUND)
+            raise AppException(MemberErrorCode.MEMBER_NOT_FOUND)
         mutate(entity)
         return entity
 
@@ -215,7 +215,7 @@ class FakeMembershipRepository:
             )
         )
         if self._locate(membership.member_id, membership.store_id) is not None:
-            raise AppException(MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT)
+            raise AppException(MemberErrorCode.MEMBERSHIP_CONFLICT)
         self.rows[membership.id] = membership
         return membership
 
@@ -227,7 +227,7 @@ class FakeMembershipRepository:
         self.calls.append(("update", {"membership_id": membership_id, "member_id": member_id}))
         entity = self.rows.get(membership_id)
         if entity is None:
-            raise AppException(MemberErrorCode.DASHBOARD_MEMBERSHIP_NOT_FOUND)
+            raise AppException(MemberErrorCode.MEMBERSHIP_NOT_FOUND)
         mutate(entity)
         return entity
 
@@ -323,7 +323,7 @@ def test_get_user_not_found_maps_to_dashboard_error():
     with pytest.raises(AppException) as exc:
         GetMemberUsecase(fakes.members, fakes.queries).execute(OTHER_MEMBER_ID)
 
-    assert exc.value.error_code == MemberErrorCode.DASHBOARD_USER_NOT_FOUND
+    assert exc.value.error_code == MemberErrorCode.MEMBER_NOT_FOUND
 
 
 def test_update_user_stores_the_email_normalized_by_the_value_object():
@@ -432,7 +432,7 @@ def test_update_user_rejects_an_empty_payload_before_touching_the_repository():
     with pytest.raises(AppException) as exc:
         UpdateMemberUsecase(fakes.members, fakes.queries, clock=clock).execute(member_id=MEMBER_ID, admin=ADMIN)
 
-    assert exc.value.error_code == MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD
+    assert exc.value.error_code == MemberErrorCode.INVALID_MEMBER_PAYLOAD
     assert fakes.calls == []
 
 
@@ -443,7 +443,7 @@ def test_update_user_blocks_self_platform_admin_demotion():
             member_id=MEMBER_ID, admin=ADMIN, is_platform_admin=False
         )
 
-    assert exc.value.error_code == MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN
+    assert exc.value.error_code == MemberErrorCode.SELF_LOCKOUT_FORBIDDEN
     # 저장소에 닿기 전에 발동한다 — 자기잠금 시도가 매번 대상 행을 잠그지 않는다.
     assert fakes.calls == []
 
@@ -455,7 +455,7 @@ def test_update_user_blocks_self_suspend():
             member_id=MEMBER_ID, admin=ADMIN, status="suspended"
         )
 
-    assert exc.value.error_code == MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN
+    assert exc.value.error_code == MemberErrorCode.SELF_LOCKOUT_FORBIDDEN
     assert fakes.calls == []
 
 
@@ -474,7 +474,7 @@ def test_membership_usecases_map_not_found_errors():
 
     with pytest.raises(AppException) as exc:
         ListMembershipsUsecase(fakes.queries).execute(MISSING_MEMBER_ID)
-    assert exc.value.error_code == MemberErrorCode.DASHBOARD_USER_NOT_FOUND
+    assert exc.value.error_code == MemberErrorCode.MEMBER_NOT_FOUND
 
     with pytest.raises(AppException) as exc:
         UpdateMembershipUsecase(fakes.memberships, fakes.queries, clock=clock).execute(
@@ -482,7 +482,7 @@ def test_membership_usecases_map_not_found_errors():
             membership_id=MISSING_MEMBERSHIP_ID,
             fields={"store_role": "viewer"},
         )
-    assert exc.value.error_code == MemberErrorCode.DASHBOARD_MEMBERSHIP_NOT_FOUND
+    assert exc.value.error_code == MemberErrorCode.MEMBERSHIP_NOT_FOUND
 
 
 def test_update_membership_rejects_an_empty_payload_before_touching_the_repository():
@@ -492,7 +492,7 @@ def test_update_membership_rejects_an_empty_payload_before_touching_the_reposito
             member_id=MEMBER_ID, membership_id=MEMBERSHIP_ID, fields={}
         )
 
-    assert exc.value.error_code == MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD
+    assert exc.value.error_code == MemberErrorCode.INVALID_MEMBER_PAYLOAD
     assert fakes.calls == []
 
 
@@ -500,7 +500,7 @@ def test_combined_patch_reactivates_before_changing_the_role():
     """보관된 소속에 `{store_role, status: active}` 를 함께 보내면 **둘 다** 반영된다.
 
     `Membership.change_role` 은 보관된 소속을 거부하므로 순서가 뒤집히면 이 요청이
-    DASHBOARD_MEMBERSHIP_CONFLICT 로 떨어진다. 결합 PATCH 를 한 트랜잭션으로 남기는 것이
+    MEMBERSHIP_CONFLICT 로 떨어진다. 결합 PATCH 를 한 트랜잭션으로 남기는 것이
     U 슬롯을 연 이유고, 그 값은 순서가 지킨다.
     """
     fakes = Fakes()
@@ -549,7 +549,7 @@ def test_archived_membership_still_changes_the_role(seed_role, fields, expected_
     """보관된 소속의 역할 변경은 통과하고, **보관인 채로 남는다.**
 
     `change_role` 이 보관된 소속을 거부하므로 되살리기 게이트가 "요청이 활성화인가"만
-    보면 이 네 조합이 DASHBOARD_MEMBERSHIP_CONFLICT 로 떨어진다 — 구현(화이트리스트
+    보면 이 네 조합이 MEMBERSHIP_CONFLICT 로 떨어진다 — 구현(화이트리스트
     UPDATE)에서는 200 이었다. ①의 임시 되살리기를 ③이 되돌린다.
     """
     fakes = Fakes()
@@ -596,7 +596,7 @@ def test_archived_membership_without_a_role_change_stays_untouched():
 def test_idempotent_patch_is_not_rejected():
     """이미 그 역할·상태인 소속에 같은 값을 보내도 200 이다 — 구 계약 보존.
 
-    엔티티는 같은 값으로의 재전이를 `DASHBOARD_MEMBERSHIP_CONFLICT` 로 거부하지만, 구
+    엔티티는 같은 값으로의 재전이를 `MEMBERSHIP_CONFLICT` 로 거부하지만, 구
     구현(화이트리스트 UPDATE)은 200 이었다. 리팩터가 응답 계약을 조용히 바꾸지 않는다 —
     엄격함을 켤지는 별건이다(Aircon 파일럿 판정 ⓐ와 같은 자리).
     """
@@ -702,7 +702,7 @@ def test_grant_with_a_different_role_on_an_active_membership_is_a_conflict():
             fakes.memberships, fakes.queries, unit_of_work=fakes.uow, clock=clock
         ).execute(member_id=MEMBER_ID, store_id=STORE_ID, store_role="owner")
 
-    assert exc.value.error_code == MemberErrorCode.DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT
+    assert exc.value.error_code == MemberErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT
     assert [name for name, _ in fakes.calls if name in {"create", "update"}] == []
     # 예외로 빠져나가도 블록은 닫힌다(롤백). 열어 둔 채 새면 다음 요청이 중첩으로 죽는다.
     assert fakes.uow.depth == 0
@@ -712,7 +712,7 @@ def test_grant_reactivates_an_archived_membership_and_moves_the_role():
     """재활성 갈래 — 보관된 행을 되살리고 역할까지 옮긴다. **행은 그대로다.**
 
     전이 순서가 계약이다: `change_role` 은 보관된 소속을 거부하므로 되살리기가 먼저다.
-    순서를 뒤집으면 여기가 `DASHBOARD_MEMBERSHIP_CONFLICT` 로 빨개진다.
+    순서를 뒤집으면 여기가 `MEMBERSHIP_CONFLICT` 로 빨개진다.
     """
     fakes = Fakes()
     fakes.rows[MEMBERSHIP_ID].archive(now=EARLIER)
@@ -770,7 +770,7 @@ def test_update_user_missing_member_maps_to_not_found():
             member_id=MISSING_MEMBER_ID, admin=ADMIN, name="새이름"
         )
 
-    assert exc.value.error_code == MemberErrorCode.DASHBOARD_USER_NOT_FOUND
+    assert exc.value.error_code == MemberErrorCode.MEMBER_NOT_FOUND
 
 
 def test_membership_projection_maps_a_vanished_row_to_not_found():
@@ -785,4 +785,4 @@ def test_membership_projection_maps_a_vanished_row_to_not_found():
     with pytest.raises(AppException) as exc:
         membership_projection(fakes.queries, MISSING_MEMBERSHIP_ID)
 
-    assert exc.value.error_code == MemberErrorCode.DASHBOARD_MEMBERSHIP_NOT_FOUND
+    assert exc.value.error_code == MemberErrorCode.MEMBERSHIP_NOT_FOUND

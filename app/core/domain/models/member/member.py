@@ -183,7 +183,7 @@ class Member(BaseModel):
             status: `"active"` · `"suspended"`. `"withdrawn"` 은 갈 수 있는 전이가 아니다.
             is_platform_admin: 승격·회수.
         Raises:
-            AppException: 아무 키도 안 왔으면 DASHBOARD_INVALID_USER_PAYLOAD. 각 전이의 거절
+            AppException: 아무 키도 안 왔으면 INVALID_MEMBER_PAYLOAD. 각 전이의 거절
                 사유는 그 전이를 지는 메서드가 정한다.
         """
         touched = False
@@ -192,7 +192,7 @@ class Member(BaseModel):
             try:
                 target = MemberStatus(status)
             except ValueError as unknown:
-                raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD) from unknown
+                raise AppException(MemberErrorCode.INVALID_MEMBER_PAYLOAD) from unknown
             self._transition_to(target, now=now)
             touched = True
 
@@ -230,7 +230,7 @@ class Member(BaseModel):
             touched = True
 
         if not touched:
-            raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
+            raise AppException(MemberErrorCode.INVALID_MEMBER_PAYLOAD)
 
     def change_phone(self, phone: Phone | str | None, *, now: datetime) -> None:
         """전화번호를 바꾼다. **비울 수 있다** — `None`·공백뿐인 값은 "지움"이다.
@@ -278,7 +278,7 @@ class Member(BaseModel):
         if self.status is MemberStatus.WITHDRAWN:
             raise AppException(MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN)
         if self.is_platform_admin is granted:
-            raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
+            raise AppException(MemberErrorCode.INVALID_MEMBER_PAYLOAD)
         self.is_platform_admin = granted
         self.updated_at = now
 

@@ -399,7 +399,7 @@ def test_patch_membership_of_another_member_is_404_and_writes_nothing(db_client)
     )
 
     assert response.status_code == 404
-    assert response.json()["code"] == "DASHBOARD_MEMBERSHIP_NOT_FOUND"
+    assert response.json()["code"] == "MEMBERSHIP_NOT_FOUND"
     with engine.connect() as conn:
         role = conn.execute(
             text("select store_role from memberships where id = :id"),
@@ -424,7 +424,7 @@ def test_last_owner_archive_is_blocked(db_client):
     response = client.delete(f"/api/v1/dashboard/users/{OWNER_ID}/memberships/{OWNER_MEMBERSHIP_ID}")
 
     assert response.status_code == 409
-    assert response.json()["code"] == "DASHBOARD_LAST_OWNER_FORBIDDEN"
+    assert response.json()["code"] == "LAST_OWNER_FORBIDDEN"
 
 
 def test_suspend_member_soft_deletes_without_physical_delete(db_client):
@@ -539,7 +539,7 @@ def test_self_suspend_is_blocked(db_client):
     response = client.delete(f"/api/v1/dashboard/users/{ADMIN_ID}")
 
     assert response.status_code == 403
-    assert response.json()["code"] == "DASHBOARD_SELF_LOCKOUT_FORBIDDEN"
+    assert response.json()["code"] == "SELF_LOCKOUT_FORBIDDEN"
 
 
 def test_patch_self_platform_admin_demotion_is_blocked_through_dto(db_client):
@@ -553,7 +553,7 @@ def test_patch_self_platform_admin_demotion_is_blocked_through_dto(db_client):
     )
 
     assert response.status_code == 403
-    assert response.json()["code"] == "DASHBOARD_SELF_LOCKOUT_FORBIDDEN"
+    assert response.json()["code"] == "SELF_LOCKOUT_FORBIDDEN"
     # 가드가 저장소에 닿기 전에 막았는지 확인 — 관리자 권한이 DB에 그대로 남아야 한다.
     with engine.connect() as conn:
         still_admin = conn.execute(
@@ -574,7 +574,7 @@ def test_patch_self_status_suspended_is_blocked_through_dto(db_client):
     )
 
     assert response.status_code == 403
-    assert response.json()["code"] == "DASHBOARD_SELF_LOCKOUT_FORBIDDEN"
+    assert response.json()["code"] == "SELF_LOCKOUT_FORBIDDEN"
     with engine.connect() as conn:
         row = (
             conn.execute(
@@ -604,7 +604,7 @@ def test_last_owner_suspend_is_blocked(db_client):
     response = client.delete(f"/api/v1/dashboard/users/{OWNER_ID}")
 
     assert response.status_code == 409
-    assert response.json()["code"] == "DASHBOARD_LAST_OWNER_FORBIDDEN"
+    assert response.json()["code"] == "LAST_OWNER_FORBIDDEN"
 
 
 def _seed_suspended_sole_owner(engine) -> None:
@@ -634,7 +634,7 @@ def test_suspended_last_owner_patch_is_transition_forbidden_not_last_owner(db_cl
 
     구 `postgres_admin_member_repository.update_member` 는
     `ensure_member_not_last_owner` 를 `member.suspend()` **앞에서** 불러 이 입력에
-    `DASHBOARD_LAST_OWNER_FORBIDDEN` 을 냈다. 정본 U 는 (3) mutate → (4) 저장 시점 불변식
+    `LAST_OWNER_FORBIDDEN` 을 냈다. 정본 U 는 (3) mutate → (4) 저장 시점 불변식
     순서고, ④는 before/after 스냅샷을 비교해야 하므로 mutate 앞으로 끌 수 없다.
     근거 셋은 `postgres_member_repository._ensure_save_invariants` ②에 적혀 있다 —
     요지는 이 회원이 **이미 정지 상태**라 다시 정지해도 활성 owner 수가 줄지 않는다는 것.
@@ -834,7 +834,7 @@ def test_active_membership_post_conflicting_role_returns_409(db_client):
     assert same_role.status_code == 200, same_role.text
     assert same_role.json()["data"]["id"] == str(MANAGER_MEMBERSHIP_ID)
     assert conflict.status_code == 409
-    assert conflict.json()["code"] == "DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT"
+    assert conflict.json()["code"] == "ACTIVE_MEMBERSHIP_ROLE_CONFLICT"
     with engine.connect() as conn:
         role = conn.execute(
             text("select store_role from memberships where id = :id"),
@@ -1076,7 +1076,7 @@ def test_list_memberships_for_unknown_member_returns_404_not_empty_list(db_clien
     response = client.get(f"/api/v1/dashboard/users/{unknown_member_id}/memberships")
 
     assert response.status_code == 404, response.text
-    assert response.json()["code"] == "DASHBOARD_USER_NOT_FOUND"
+    assert response.json()["code"] == "MEMBER_NOT_FOUND"
 
 
 # --- GET /users 필터 (q · status · store_id) 가 실제로 행을 걸러내는지 ---
@@ -1198,7 +1198,7 @@ def test_patch_cannot_grant_platform_admin_twice(db_client):
 
     second = client.patch(f"/api/v1/dashboard/users/{EXTRA_ID}", json={"is_platform_admin": True})
     assert second.status_code == 422, second.text
-    assert second.json()["code"] == "DASHBOARD_INVALID_USER_PAYLOAD"
+    assert second.json()["code"] == "INVALID_MEMBER_PAYLOAD"
 
 
 def test_patch_phone_null_actually_clears_the_column(db_client):
@@ -1399,7 +1399,7 @@ def test_granting_a_new_membership_to_a_suspended_member_is_still_404(db_client)
     )
 
     assert res.status_code == 404, res.text
-    assert res.json()["code"] == "DASHBOARD_USER_NOT_FOUND"
+    assert res.json()["code"] == "MEMBER_NOT_FOUND"
     with engine.connect() as conn:
         rows = conn.execute(
             text("select count(*) from memberships where member_id = :id and store_id = :store"),
@@ -1429,7 +1429,7 @@ def test_reactivating_a_membership_of_a_non_operating_store_is_still_409(db_clie
     )
 
     assert res.status_code == 409, res.text
-    assert res.json()["code"] == "DASHBOARD_MEMBERSHIP_CONFLICT"
+    assert res.json()["code"] == "MEMBERSHIP_CONFLICT"
     with engine.connect() as conn:
         status = conn.execute(
             text("select status from memberships where id = :id"),

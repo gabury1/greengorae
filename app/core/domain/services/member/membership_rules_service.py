@@ -27,7 +27,7 @@
   `app.core.domain.services.member_service.is_connectable_store_status`를 그대로 가져다
   쓴다 — 초대 발급/소비 판정과 같은 규칙이라 두 파일에 따로 베끼면 정책이 바뀔 때 한쪽만
   고치는 사고가 난다. 조건은 하나로 공유하되, 실패 시 던지는 코드는 갈라 던진다: 여기(대시보드
-  소속 생성/재활성)는 `MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT`, 초대 쪽은
+  소속 생성/재활성)는 `MemberErrorCode.MEMBERSHIP_CONFLICT`, 초대 쪽은
   `MemberErrorCode.STORE_NOT_CONNECTABLE`/`AuthErrorCode.AUTH_STORE_NOT_ACTIVE` — 세 코드는
   서로 다른 API 계약이라 하나로 합치면 그 중 한 경로의 응답이 바뀐다.
 """
@@ -52,10 +52,10 @@ def ensure_active_membership_role_matches(*, current_role: str, requested_role: 
         requested_role: 이번 요청이 부여하려는 역할.
     Raises:
         AppException: 둘이 다르면
-            MemberErrorCode.DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT(409)로 던진다.
+            MemberErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT(409)로 던진다.
     """
     if current_role != requested_role:
-        raise AppException(MemberErrorCode.DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT)
+        raise AppException(MemberErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT)
 
 
 def ensure_not_last_owner(*, has_no_remaining_active_owner: bool) -> None:
@@ -70,10 +70,10 @@ def ensure_not_last_owner(*, has_no_remaining_active_owner: bool) -> None:
             남지 않는지(그 매장이 존재한다는 뜻으로 이미 조회됐는지) 여부.
     Raises:
         AppException: `has_no_remaining_active_owner`가 참이면
-            MemberErrorCode.DASHBOARD_LAST_OWNER_FORBIDDEN(409)으로 던진다.
+            MemberErrorCode.LAST_OWNER_FORBIDDEN(409)으로 던진다.
     """
     if has_no_remaining_active_owner:
-        raise AppException(MemberErrorCode.DASHBOARD_LAST_OWNER_FORBIDDEN)
+        raise AppException(MemberErrorCode.LAST_OWNER_FORBIDDEN)
 
 
 def ensure_member_connectable(*, member_connectable: bool) -> None:
@@ -86,10 +86,10 @@ def ensure_member_connectable(*, member_connectable: bool) -> None:
     Args:
         member_connectable: 회원이 존재하고 status가 active이며 withdrawn_at이 없는지(조회 결과).
     Raises:
-        AppException: 참이 아니면 MemberErrorCode.DASHBOARD_USER_NOT_FOUND(404)로 던진다.
+        AppException: 참이 아니면 MemberErrorCode.MEMBER_NOT_FOUND(404)로 던진다.
     """
     if not member_connectable:
-        raise AppException(MemberErrorCode.DASHBOARD_USER_NOT_FOUND)
+        raise AppException(MemberErrorCode.MEMBER_NOT_FOUND)
 
 
 def ensure_store_connectable(*, store_status: str | None) -> None:
@@ -100,9 +100,9 @@ def ensure_store_connectable(*, store_status: str | None) -> None:
     Raises:
         AppException: 매장이 없으면 StoreErrorCode.STORE_NOT_FOUND(404)로. 있어도
             ACTIVE/ONBOARDING이 아니면(폐점 등 비운영 매장에는 신규 소속 연결을 금지)
-            MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT(409)로 던진다.
+            MemberErrorCode.MEMBERSHIP_CONFLICT(409)로 던진다.
     """
     if store_status is None:
         raise AppException(StoreErrorCode.STORE_NOT_FOUND)
     if not is_connectable_store_status(store_status):
-        raise AppException(MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT)
+        raise AppException(MemberErrorCode.MEMBERSHIP_CONFLICT)

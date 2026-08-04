@@ -194,7 +194,7 @@ class PostgresMemberRepository(MemberRepository):
                     .one_or_none()
                 )
                 if locked is None:
-                    raise AppException(MemberErrorCode.DASHBOARD_USER_NOT_FOUND)
+                    raise AppException(MemberErrorCode.MEMBER_NOT_FOUND)
 
                 # (2) 잠근 행 → 엔티티 복원. 저장값 그대로.
                 entity = self._member(locked)
@@ -260,9 +260,9 @@ class PostgresMemberRepository(MemberRepository):
                 #     방어가 없으면 아래 복원이 TypeError 로 터져 타입 있는 404 가 무번역
                 #     500 으로 열화한다.
                 if row is None:
-                    raise AppException(MemberErrorCode.DASHBOARD_USER_NOT_FOUND)
+                    raise AppException(MemberErrorCode.MEMBER_NOT_FOUND)
         except IntegrityError as exc:
-            raise AppException(MemberErrorCode.DASHBOARD_USER_EMAIL_TAKEN) from exc
+            raise AppException(MemberErrorCode.MEMBER_EMAIL_TAKEN) from exc
         # (6) 갱신된 행으로 재구성해 반환. 저장값 그대로다.
         return self._member(row)
 
@@ -300,7 +300,7 @@ class PostgresMemberRepository(MemberRepository):
         #    대상이 `status='suspended'` 이면서 어느 매장의 유일한 활성 owner 소속을 가진
         #    회원일 때, `PATCH /dashboard/users/{id}` `{"status":"suspended"}` 와
         #    `DELETE /dashboard/users/{id}` 두 경로 모두:
-        #        구  409 DASHBOARD_LAST_OWNER_FORBIDDEN
+        #        구  409 LAST_OWNER_FORBIDDEN
         #        새  409 MEMBER_STATUS_TRANSITION_FORBIDDEN
         #    (HTTP 상태는 둘 다 409. 바뀐 것은 본문의 `code` 다 — 클라이언트가 그걸로
         #     분기하므로 무언(無言)으로 바꾸지 않는다.)
@@ -350,7 +350,7 @@ class PostgresMemberRepository(MemberRepository):
             conditions.append(MemberRow.id != exclude_member_id)
         exists = session.execute(select(literal(1)).where(and_(*conditions)).limit(1)).first()
         if exists is not None:
-            raise AppException(MemberErrorCode.DASHBOARD_USER_EMAIL_TAKEN)
+            raise AppException(MemberErrorCode.MEMBER_EMAIL_TAKEN)
 
     @staticmethod
     def _lock_email_key(session, email: str) -> None:

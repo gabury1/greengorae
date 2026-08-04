@@ -37,4 +37,4 @@ def forbid_self_target(
     경로 파라미터 이름이 `member_id` 인 라우트에만 쓸 수 있다.
     """
     if str(member_id) == str(admin.member_id):
-        raise AppException(MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN)
+        raise AppException(MemberErrorCode.SELF_LOCKOUT_FORBIDDEN)

@@ -61,16 +61,16 @@ class UpdateMemberUsecase:
         Returns:
             고쳐진 회원 + 소속 투영.
         Raises:
-            AppException: 자기잠금이면 `DASHBOARD_SELF_LOCKOUT_FORBIDDEN`, 빈 요청이면
-                `DASHBOARD_INVALID_USER_PAYLOAD`, 회원이 없으면 `DASHBOARD_USER_NOT_FOUND`.
+            AppException: 자기잠금이면 `SELF_LOCKOUT_FORBIDDEN`, 빈 요청이면
+                `INVALID_MEMBER_PAYLOAD`, 회원이 없으면 `MEMBER_NOT_FOUND`.
         """
         # 1. 요청자가 자기 손목을 자르는가
         if _would_self_lockout(member_id, admin, status=status, is_platform_admin=is_platform_admin):
-            raise AppException(MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN)
+            raise AppException(MemberErrorCode.SELF_LOCKOUT_FORBIDDEN)
 
         # 2. 아무것도 안 왔으면 저장소에 가지 않는다
         if all(value is NOT_SENT for value in (name, email, phone, status, is_platform_admin)):
-            raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
+            raise AppException(MemberErrorCode.INVALID_MEMBER_PAYLOAD)
 
         # 3. 잠그고 먹인다 — 갈래를 여기서 다시 트면 값이 메서드를 거쳐 값으로 돌아온다
         now: datetime = self.clock()

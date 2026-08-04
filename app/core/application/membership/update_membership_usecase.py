@@ -36,7 +36,7 @@ class UpdateMembershipUsecase:
         # 빈 요청 거부 — 구 어댑터가 대상 행을 잠그기 **전에** 하던 검사다. 순서를 옮기면
         # 없는 소속에 빈 본문을 보낼 때 400 이 404 로 바뀐다.
         if not fields:
-            raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
+            raise AppException(MemberErrorCode.INVALID_MEMBER_PAYLOAD)
 
         # `member_id` 는 인가 경계다 — 저장소가 락 술어에 함께 걸어, 남의 소속을 오조작하는
         # 요청이 프로세스 안까지 들어오지 않는다. 부재는 U 가 404 로 던진다(구 계약의

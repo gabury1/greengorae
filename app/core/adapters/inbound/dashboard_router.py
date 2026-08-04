@@ -209,7 +209,7 @@ def create_dashboard_user(
     신원(`pending:<email>`)을 심는 대신, 관리자 이메일 allowlist 를 두고 첫 로그인 때 진짜
     신원으로 세우는 쪽이 위조가 없다.
     """
-    raise AppException(MemberErrorCode.DASHBOARD_USER_CREATE_NOT_IMPLEMENTED)
+    raise AppException(MemberErrorCode.MEMBER_CREATE_NOT_IMPLEMENTED)
 
 
 @dashboard_router.get("/users/{member_id}", response_model=SuccessResponse[DashboardMemberResponse])

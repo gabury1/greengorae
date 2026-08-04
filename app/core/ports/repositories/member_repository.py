@@ -118,11 +118,11 @@ class MemberRepository(Protocol):
           ② 상태가 `suspended` 로 가면 — 이 회원이 어느 매장의 마지막 활성 owner 인지 센다.
 
         Raises:
-            AppException: 대상 회원이 없으면 MemberErrorCode.DASHBOARD_USER_NOT_FOUND.
+            AppException: 대상 회원이 없으면 MemberErrorCode.MEMBER_NOT_FOUND.
                 (U 는 반드시 대상을 잠그므로 부재가 곧 실패다 — 구 계약의 `None` 반환이
                 여기서 예외로 바뀐다.) 바꾸려는 이메일을 다른 회원이 쓰고 있으면
-                MemberErrorCode.DASHBOARD_USER_EMAIL_TAKEN. 정지 전이가 어느 매장을 owner 0 으로
-                만들면 MemberErrorCode.DASHBOARD_LAST_OWNER_FORBIDDEN. 그 밖에 `mutate` 가
+                MemberErrorCode.MEMBER_EMAIL_TAKEN. 정지 전이가 어느 매장을 owner 0 으로
+                만들면 MemberErrorCode.LAST_OWNER_FORBIDDEN. 그 밖에 `mutate` 가
                 던지는 도메인 예외는 그대로 올라온다(전이 금지·프로필 길이 등).
         Returns:
             갱신된 행으로 재구성한 회원. `| None` 은 없다.

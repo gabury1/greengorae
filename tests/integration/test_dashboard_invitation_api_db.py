@@ -798,7 +798,7 @@ def test_i13_member_with_active_store_can_join_another_store(engine):
 #
 # 남은 `AUTH_MEMBER_ALREADY_HAS_STORE` 는 이제 소비 경로에서 안 난다 — 그 코드를 내던
 # `_is_membership_uniqueness_integrity_error` 는 어댑터와 함께 걷혔다. 같은 유니크 위반은
-# 이제 정본 C 의 `except IntegrityError` 가 `DASHBOARD_MEMBERSHIP_CONFLICT` 로 옮긴다.
+# 이제 정본 C 의 `except IntegrityError` 가 `MEMBERSHIP_CONFLICT` 로 옮긴다.
 # 그 코드를 카탈로그에 남겨 둔 이유는 `app/common/error/errorcode/auth_error_code.py` 에 적었다.
 
 
@@ -1192,7 +1192,7 @@ def test_i20_a_failed_grant_does_not_burn_the_invitation(engine):
 
     부여를 **자연스럽게** 실패시킨다: `_OWNER_MEMBER_ID` 는 `_OWNER_STORE_ID` 의 활성
     owner 다. 거기에 staff 초대를 들이밀면 조립이
-    `DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT`(409)로 거절한다 — 파이썬 예외라 DB
+    `ACTIVE_MEMBERSHIP_ROLE_CONFLICT`(409)로 거절한다 — 파이썬 예외라 DB
     트랜잭션이 오염되지 않으므로, 경계가 커밋으로 바뀌면 소진 표시가 **실제로 커밋된다**
     (PK 위반 같은 DB 오류로 실패시키면 그 갈래가 안 재진다 — 세션이 이미 죽어 커밋도
     실패하므로 롤백을 지워도 결과가 같다).
@@ -1220,7 +1220,7 @@ def test_i20_a_failed_grant_does_not_burn_the_invitation(engine):
             code=conflicting_key, member_id=_OWNER_MEMBER_ID, now=datetime.now(timezone.utc)
         )
 
-    assert exc_info.value.error_code == MemberErrorCode.DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT
+    assert exc_info.value.error_code == MemberErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT
     with engine.connect() as conn:
         used_at = conn.execute(
             text("select used_at from store_invitations where code_hash = :h"),

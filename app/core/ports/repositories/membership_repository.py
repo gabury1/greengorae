@@ -51,7 +51,7 @@ CONSTRAINT** 다(부분 UNIQUE 가 아니다). 두 컬럼 다 NOT NULL 이다. �
 (그쪽이 잠근 행을 **다시 읽어** mutate 를 먹인다 — 이 슬롯이 읽은 값을 되쓰지 않는다).
 그래서 이 읽기가 낡아도 결과는 데이터 파손이 아니라 엔티티 전이 거절(409)이다.
 동시 실행에서 갈리는 자리는 하나뿐이다 — 같은 `(member_id, store_id)` 로 두 요청이
-**동시에 신규 삽입**하면 진 쪽이 유니크 위반을 만나 `DASHBOARD_MEMBERSHIP_CONFLICT` 를
+**동시에 신규 삽입**하면 진 쪽이 유니크 위반을 만나 `MEMBERSHIP_CONFLICT` 를
 받는다(전 판본은 그 쌍을 `FOR UPDATE` 로 직렬화해 멱등 200 을 냈다). 그 갈래는 이제 실제로
 열려 있고, 어댑터의 `except IntegrityError` 가 그것을 받는다.
 """
@@ -85,10 +85,10 @@ class MembershipRepository(Protocol):
 
         Raises:
             AppException: 회원이 active·미탈퇴가 아니면
-                MemberErrorCode.DASHBOARD_USER_NOT_FOUND. 매장이 없으면
+                MemberErrorCode.MEMBER_NOT_FOUND. 매장이 없으면
                 StoreErrorCode.STORE_NOT_FOUND. 매장이 연결 가능한 운영 상태
                 (ACTIVE/ONBOARDING)가 아니거나 DB 제약 충돌이면
-                MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT.
+                MemberErrorCode.MEMBERSHIP_CONFLICT.
         """
         ...
 
@@ -155,12 +155,12 @@ class MembershipRepository(Protocol):
 
         Raises:
             AppException: 대상 소속을(`membership_id` + `member_id` 로 특정) 못 찾으면
-                MemberErrorCode.DASHBOARD_MEMBERSHIP_NOT_FOUND. 이 변경이 매장에 활성
-                owner 를 하나도 안 남기면 MemberErrorCode.DASHBOARD_LAST_OWNER_FORBIDDEN.
+                MemberErrorCode.MEMBERSHIP_NOT_FOUND. 이 변경이 매장에 활성
+                owner 를 하나도 안 남기면 MemberErrorCode.LAST_OWNER_FORBIDDEN.
                 재활성 시 회원이 active·미탈퇴가 아니면
-                MemberErrorCode.DASHBOARD_USER_NOT_FOUND, 매장이 없으면
+                MemberErrorCode.MEMBER_NOT_FOUND, 매장이 없으면
                 StoreErrorCode.STORE_NOT_FOUND, 매장이 비운영이거나 DB 제약 충돌이면
-                MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT.
+                MemberErrorCode.MEMBERSHIP_CONFLICT.
         Returns:
             갱신된 행으로 재구성한 소속. `| None` 은 없다.
         """

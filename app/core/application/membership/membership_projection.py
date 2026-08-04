@@ -28,7 +28,7 @@ def membership_projection(membership_queries: MembershipQueries, membership_id: 
         membership_id: 쓰기 슬롯이 돌려준 소속의 식별자.
     Raises:
         AppException: 커밋과 이 읽기 사이에 소속이 사라졌으면
-            MemberErrorCode.DASHBOARD_MEMBERSHIP_NOT_FOUND. `assert` 로 두지 않는 이유는
+            MemberErrorCode.MEMBERSHIP_NOT_FOUND. `assert` 로 두지 않는 이유는
             실제로 열려 있는 창이기 때문이다 — `-O` 로 사라지는 단언에 타입 있는 응답을
             맡기지 않는다.
     Returns:
@@ -36,5 +36,5 @@ def membership_projection(membership_queries: MembershipQueries, membership_id: 
     """
     projection = membership_queries.find_membership(membership_id)
     if projection is None:
-        raise AppException(MemberErrorCode.DASHBOARD_MEMBERSHIP_NOT_FOUND)
+        raise AppException(MemberErrorCode.MEMBERSHIP_NOT_FOUND)
     return projection

@@ -37,7 +37,7 @@ class SuspendMemberUsecase:
 
     def execute(self, member_id: UUID, admin: DashboardSession) -> MemberResult:
         now = self.clock()
-        # 대상 부재는 U 슬롯이 DASHBOARD_USER_NOT_FOUND 로 던진다 — 구 계약의 `None` 반환이
+        # 대상 부재는 U 슬롯이 MEMBER_NOT_FOUND 로 던진다 — 구 계약의 `None` 반환이
         # 정본 규약(`-> E`, 부재는 도메인 예외)으로 바뀌면서 이 자리의 가드가 사라졌다.
         member = self.member_repository.update(member_id, lambda entity: entity.suspend(now=now))
         memberships = self.membership_queries.list_memberships(member_id) or []

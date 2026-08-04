@@ -85,11 +85,11 @@ class GetMemberUsecase:
         Returns:
             회원 + 소속 투영.
         Raises:
-            AppException: 회원이 없으면 `DASHBOARD_USER_NOT_FOUND`.
+            AppException: 회원이 없으면 `MEMBER_NOT_FOUND`.
         """
         member = self.member_repository.find(member_id)
         # 포트가 None을 반환 = 미존재. 유스케이스가 도메인 에러코드로 승격한다.
         if member is None:
-            raise AppException(MemberErrorCode.DASHBOARD_USER_NOT_FOUND)
+            raise AppException(MemberErrorCode.MEMBER_NOT_FOUND)
         memberships = self.membership_queries.list_memberships(member_id) or []
         return MemberResult.of(member, memberships)

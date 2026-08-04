@@ -208,7 +208,7 @@ def test_create_user_endpoint_is_closed_and_rejects_every_request():
         response = client.post("/api/v1/dashboard/users", json=payload)
 
         assert response.status_code == 501
-        assert response.json()["code"] == "DASHBOARD_USER_CREATE_NOT_IMPLEMENTED"
+        assert response.json()["code"] == "MEMBER_CREATE_NOT_IMPLEMENTED"
 
 
 def test_user_detail_patch_and_delete_routes():
@@ -229,13 +229,13 @@ def test_user_detail_patch_and_delete_routes():
 
 def test_self_lockout_error_returns_403_envelope():
     client = build_client(
-        update_member=FakeUpdateUser(error=MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN)
+        update_member=FakeUpdateUser(error=MemberErrorCode.SELF_LOCKOUT_FORBIDDEN)
     )
 
     response = client.patch(f"/api/v1/dashboard/users/{MEMBER_ID}", json={"is_platform_admin": False})
 
     assert response.status_code == 403
-    assert response.json()["code"] == "DASHBOARD_SELF_LOCKOUT_FORBIDDEN"
+    assert response.json()["code"] == "SELF_LOCKOUT_FORBIDDEN"
 
 
 def test_membership_routes_and_owner_transfer():
@@ -271,7 +271,7 @@ def test_membership_routes_and_owner_transfer():
 
 def test_last_owner_archive_error_returns_409_envelope():
     client = build_client(
-        update_membership=FakeUpdateMembership(error=MemberErrorCode.DASHBOARD_LAST_OWNER_FORBIDDEN)
+        update_membership=FakeUpdateMembership(error=MemberErrorCode.LAST_OWNER_FORBIDDEN)
     )
 
     response = client.patch(
@@ -280,7 +280,7 @@ def test_last_owner_archive_error_returns_409_envelope():
     )
 
     assert response.status_code == 409
-    assert response.json()["code"] == "DASHBOARD_LAST_OWNER_FORBIDDEN"
+    assert response.json()["code"] == "LAST_OWNER_FORBIDDEN"
 
 
 def test_dashboard_member_dto_rejects_trailing_control_chars_in_email():
@@ -359,4 +359,4 @@ def test_self_suspend_is_blocked_by_authorization_layer():
     response = client.delete(f"/api/v1/dashboard/users/{MEMBER_ID}")
 
     assert response.status_code == 403
-    assert response.json()["code"] == "DASHBOARD_SELF_LOCKOUT_FORBIDDEN"
+    assert response.json()["code"] == "SELF_LOCKOUT_FORBIDDEN"

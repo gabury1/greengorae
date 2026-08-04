@@ -24,5 +24,5 @@ class ListMembershipsUsecase:
         memberships = self.membership_queries.list_memberships(member_id)
         # None = 회원 자체가 없음(빈 리스트와 구분). 빈 소속은 []로 정상 반환된다.
         if memberships is None:
-            raise AppException(MemberErrorCode.DASHBOARD_USER_NOT_FOUND)
+            raise AppException(MemberErrorCode.MEMBER_NOT_FOUND)
         return memberships

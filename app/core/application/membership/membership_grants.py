@@ -21,7 +21,7 @@
 ## 두 조립이 갈리는 자리는 "이미 활성일 때" 하나뿐이다
 
   · `grant` — **멱등이거나 거절이다.** 같은 역할이면 그대로 돌려주고(쓰기 없음), 다른
-    역할이면 `DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT`. 역할 변경은 이 경로가 아니라
+    역할이면 `ACTIVE_MEMBERSHIP_ROLE_CONFLICT`. 역할 변경은 이 경로가 아니라
     PATCH(`UpdateMembershipUsecase`)다.
   · `promote_to_owner` — **승격이다.** 지금 무슨 역할이든 owner 로 올린다. 이미
     owner·active 여도 U 슬롯을 그대로 태운다: 구 `transfer_store_owner` 가 조건 없이
@@ -66,7 +66,7 @@ def _reach(role: StoreRole, *, now: datetime) -> Callable[[Membership], None]:
     **순서가 계약이다** — `change_role` 은 보관된 소속을 거부하므로 되살리기가 먼저다.
     구 어댑터의 재활성 갈래가 같은 순서였고(그쪽 주석이 그 이유를 적고 있었다), 그 앎이
     여기로 올라왔다. 이미 그 상태면 아무것도 안 부른다 — 엔티티는 멱등 재전이를
-    `DASHBOARD_MEMBERSHIP_CONFLICT` 로 거부하므로, 부르면 구 계약이 조용히 바뀐다
+    `MEMBERSHIP_CONFLICT` 로 거부하므로, 부르면 구 계약이 조용히 바뀐다
     (`membership_mutations` 의 ⚠️ 와 같은 판단).
     """
 
@@ -95,7 +95,7 @@ def grant(
 
     Raises:
         AppException: 이미 활성인데 요청 역할이 다르면
-            MemberErrorCode.DASHBOARD_ACTIVE_MEMBERSHIP_ROLE_CONFLICT. 그 밖의 실패
+            MemberErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT. 그 밖의 실패
             (회원·매장 게이트, 유니크 충돌)는 `create`/`update` 슬롯이 던진다.
     """
     with unit_of_work:

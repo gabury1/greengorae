@@ -23,7 +23,7 @@
 
 ⚠️ **멱등 재전이는 엔티티에 닿기 전에 걸러진다** — 구 계약을 그대로 둔다.
 구현은 화이트리스트 UPDATE 라 이미 그 역할·상태인 소속에 같은 값을 보내도 200 이었다.
-엔티티는 그것을 `DASHBOARD_MEMBERSHIP_CONFLICT` 로 거부한다(`change_role`·`archive`·
+엔티티는 그것을 `MEMBERSHIP_CONFLICT` 로 거부한다(`change_role`·`archive`·
 `reactivate` 셋 다). 그 엄격함을 여기서 켜면 **리팩터가 응답 계약을 조용히 바꾼다** —
 Aircon 파일럿의 판정 ⓐ("없애는 게 아니라 미룬다")와 같은 자리다. 그래서 값이 실제로
 달라질 때만 전이 메서드를 부르고, 아무것도 안 달라지면 mutate 는 no-op 이다.

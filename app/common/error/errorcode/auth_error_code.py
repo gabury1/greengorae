@@ -44,7 +44,7 @@ class AuthErrorCode(BaseErrorCode):
     # 그것을 던지던 자리가 구 원자 `StoreInvitationRepository.redeem` 의
     # `_is_membership_uniqueness_integrity_error` 분기였다. 소비 조율이 usecase 로 올라가면서
     # 그 어댑터가 걷혔고, 같은 제약 위반은 이제 정본 C 의 `except IntegrityError` 가
-    # `MemberErrorCode.DASHBOARD_MEMBERSHIP_CONFLICT` 로 옮긴다. 같은 매장 재가입은 애초에
+    # `MemberErrorCode.MEMBERSHIP_CONFLICT` 로 옮긴다. 같은 매장 재가입은 애초에
     # 충돌이 아니라 재활성(200)이 됐다 —
     # `tests/integration/test_dashboard_invitation_api_db.py` 의 I-7 주석이 그 계약 변경을 적는다.
     #

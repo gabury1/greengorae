@@ -287,7 +287,7 @@ def test_wire_dashboard_create_user_is_closed(wire_app, client):
     )
 
     assert response.status_code == 501
-    assert response.json()["code"] == "DASHBOARD_USER_CREATE_NOT_IMPLEMENTED"
+    assert response.json()["code"] == "MEMBER_CREATE_NOT_IMPLEMENTED"
 
 
 def test_wire_dashboard_get_user(wire_app, client):
