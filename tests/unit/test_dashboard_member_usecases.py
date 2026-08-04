@@ -45,7 +45,7 @@ from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.member import Member, MemberStatus
 from app.core.domain.models.member.membership import Membership
 from app.core.ports.external.dashboard_auth import DashboardSession
-from app.core.application.member.result.member_result import MemberResult
+from app.core.application.member.result.member_detail_result import MemberDetailResult
 from app.core.ports.contracts.member import MemberListView, MemberView
 from app.core.ports.contracts.membership import MembershipView
 
@@ -90,8 +90,8 @@ def membership(
     )
 
 
-def user(*, member_id=MEMBER_ID, is_platform_admin=True) -> MemberResult:
-    return MemberResult(
+def user(*, member_id=MEMBER_ID, is_platform_admin=True) -> MemberDetailResult:
+    return MemberDetailResult(
         id=member_id,
         email="owner@example.com",
         name="Owner",

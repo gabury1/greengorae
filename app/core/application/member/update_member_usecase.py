@@ -13,7 +13,7 @@ from uuid import UUID
 from app.common.clock import utc_now
 from app.common.error import AppException, MemberErrorCode
 from app.core.domain.models.member.member import NOT_SENT
-from app.core.application.member.result.member_result import MemberResult
+from app.core.application.member.result.member_detail_result import MemberDetailResult
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.member_repository import MemberRepository
@@ -42,7 +42,7 @@ class UpdateMemberUsecase:
         phone: str | None = NOT_SENT,
         status: str | None = NOT_SENT,
         is_platform_admin: bool | None = NOT_SENT,
-    ) -> MemberResult:
+    ) -> MemberDetailResult:
         """회원 한 명의 프로필·상태·권한을 고친다.
 
         1. 요청자가 자기 자신의 관리 접근을 스스로 끊는지 본다. 그러면 아무것도 시작하지 않는다.
@@ -90,7 +90,7 @@ class UpdateMemberUsecase:
         # 그 사이 소속이 바뀌면 응답의 회원과 소속이 서로 다른 시점을 본다. 표시값이고 뒤에
         # 쓰기가 붙지 않아 감수한다(설계문서 "감수한 비용 — 원자성").
         memberships = self.membership_queries.list_memberships(member_id) or []
-        return MemberResult.of(member, memberships)
+        return MemberDetailResult.of(member, memberships)
 
 
 def _would_self_lockout(

@@ -13,7 +13,7 @@
 from dataclasses import dataclass
 from uuid import UUID
 
-from app.core.application.member.result.member_result import MemberResult
+from app.core.application.member.result.member_detail_result import MemberDetailResult
 from app.core.domain.models.member.member import MemberStatus
 from app.core.ports.queries.member_queries import MemberQueries
 
@@ -22,7 +22,7 @@ from app.core.ports.queries.member_queries import MemberQueries
 class MemberListResult:
     """회원 목록 한 페이지가 응용을 떠나는 모양."""
 
-    items: list[MemberResult]  # 잘라낸 한 페이지. 조건에 맞는 게 없으면 빈 리스트
+    items: list[MemberDetailResult]  # 잘라낸 한 페이지. 조건에 맞는 게 없으면 빈 리스트
     total: int  # **필터 적용 후** 전체 건수. `len(items)` 와 다르다(페이지가 잘렸으므로)
 
 
@@ -58,6 +58,6 @@ class ListMembersUsecase:
             limit=limit,
         )
         return MemberListResult(
-            items=[MemberResult.of(item.member, item.memberships) for item in view.items],
+            items=[MemberDetailResult.of(item.member, item.memberships) for item in view.items],
             total=view.total,
         )

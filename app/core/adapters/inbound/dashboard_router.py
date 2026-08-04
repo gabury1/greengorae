@@ -64,6 +64,7 @@ from app.core.adapters.inbound.dto.dashboard_request import (
 )
 
 # Result 는 배럴로 재수출하지 않는다 — 그 usecase 곁의 라우터만 응답 모양으로 쓴다.
+from app.core.application.store.schedule.schedule_projection import StoreScheduleResult
 from app.core.application.store.store.get_store_detail_usecase import StoreDetailResult
 from app.core.adapters.inbound.dto.dashboard_response import (
     AirconResponse,
@@ -78,18 +79,12 @@ from app.core.adapters.inbound.dto.dashboard_response import (
     DashboardMemberListsResponse,
     DashboardMemberResponse,
     ManualControlResponse,
-    OperatingHourGroupResponse,
-    OperatingScheduleResponse,
-    PeakPeriodResponse,
     SensorReadingLogResponse,
     SensorReadingLogsResponse,
-    SpecialDayResponse,
     StoreCreatedResponse,
     StoreInvitationResponse,
     StoreInvitationRevokedResponse,
-    StoreScheduleResponse,
     SuccessResponse,
-    TemperatureScheduleResponse,
 )
 from app.core.application.control.get_control_status_usecase import ControlStatusResult
 from app.core.application import (
@@ -134,9 +129,8 @@ from app.core.application import (
     UpdateMembershipUsecase,
     UpdateMemberUsecase,
 )
-from app.core.application.member.result.member_result import MemberResult
+from app.core.application.member.result.member_detail_result import MemberDetailResult
 from app.core.application.membership.result.membership_result import MembershipResult
-from app.core.domain.models.store.values.schedule import StoreSchedule
 from app.core.ports.external.dashboard_auth import DashboardSession
 
 dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
@@ -156,7 +150,7 @@ def _membership_response(membership: MembershipResult) -> DashboardMembershipRes
     )
 
 
-def _user_response(user: MemberResult) -> DashboardMemberResponse:
+def _user_response(user: MemberDetailResult) -> DashboardMemberResponse:
     return DashboardMemberResponse(
         id=user.id,
         email=user.email,
@@ -231,9 +225,7 @@ def update_dashboard_user(
     # `exclude_unset` 이라 **안 보낸 키는 아예 없다** — 유스케이스 기본값(`NOT_SENT`)이 그대로
     # 남아 "안 바꿈"이 되고, 명시적으로 보낸 `null` 만 `None` 으로 들어간다. 전화번호에서
     # 그 둘은 "안 바꿈"과 "지움"으로 갈린다.
-    user = usecase.execute(
-        member_id=member_id, admin=admin, **req.model_dump(exclude_unset=True)
-    )
+    user = usecase.execute(member_id=member_id, admin=admin, **req.model_dump(exclude_unset=True))
     return SuccessResponse(data=_user_response(user))
 
 
@@ -788,46 +780,9 @@ def cancel_work_order(
 # ── 스케줄 / 오버라이드 엔드포인트 ──────────────────────────────────────────
 
 
-def _schedule_to_response(schedule: StoreSchedule) -> StoreScheduleResponse:
-    return StoreScheduleResponse(
-        operating=OperatingScheduleResponse(
-            hours=[
-                OperatingHourGroupResponse(
-                    days=g.days,
-                    open=g.open,
-                    close=g.close,
-                )
-                for g in schedule.operating.hours
-            ],
-            special_days=[
-                SpecialDayResponse(
-                    date=sd.date,
-                    kind=sd.kind,
-                    open=sd.open,
-                    close=sd.close,
-                    label=sd.label,
-                )
-                for sd in schedule.operating.special_days
-            ],
-            closed_on_holidays=schedule.operating.closed_on_holidays,
-        ),
-        temperature=TemperatureScheduleResponse(
-            default_c=schedule.temperature.default_c,
-            peaks=[
-                PeakPeriodResponse(
-                    start=p.start,
-                    end=p.end,
-                    target_c=p.target_c,
-                )
-                for p in schedule.temperature.peaks
-            ],
-        ),
-    )
-
-
 @dashboard_router.get(
     "/stores/{store_id}/schedule",
-    response_model=SuccessResponse[StoreScheduleResponse],
+    response_model=SuccessResponse[StoreScheduleResult],
 )
 def get_store_schedule(
     # 바로 아래 PUT 과 같은 이유로 `UUID` 다 — 조회 포트가 `str` 계약이라
@@ -836,13 +791,12 @@ def get_store_schedule(
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetStoreScheduleUsecase = Depends(get_get_store_schedule_usecase),
 ):
-    schedule = usecase.execute(str(store_id))
-    return success(_schedule_to_response(schedule))
+    return success(usecase.execute(str(store_id)))
 
 
 @dashboard_router.put(
     "/stores/{store_id}/schedule",
-    response_model=SuccessResponse[StoreScheduleResponse],
+    response_model=SuccessResponse[StoreScheduleResult],
 )
 def save_store_schedule(
     # `str` 이 아니라 `UUID` 다 — 정본 U 슬롯이 `UUID` 를 받으므로 변환이 어딘가에서
@@ -868,8 +822,7 @@ def save_store_schedule(
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: SaveStoreScheduleUsecase = Depends(get_save_store_schedule_usecase),
 ):
-    saved = usecase.execute(store_id, req)
-    return success(_schedule_to_response(saved))
+    return success(usecase.execute(store_id, req))
 
 
 @dashboard_router.get(

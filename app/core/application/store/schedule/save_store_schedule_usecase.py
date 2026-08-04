@@ -15,6 +15,10 @@ from typing import Callable
 from uuid import UUID
 
 from app.common.clock import utc_now
+from app.core.application.store.schedule.schedule_projection import (
+    StoreScheduleResult,
+    to_schedule_result,
+)
 from app.core.domain.models.store.values.schedule import StoreSchedule
 from app.core.domain.services.store_schedule_service import strip_past_special_days
 from app.core.ports.repositories.store_repository import StoreRepository
@@ -32,13 +36,18 @@ class SaveStoreScheduleUsecase:
         # clock 규약 §2 — 전에는 `datetime.now(timezone.utc)` 를 직접 읽었다.
         self.clock = clock
 
-    def execute(self, store_id: UUID, schedule: StoreSchedule) -> StoreSchedule:
-        """과거 special_days를 정리한 스케줄을 저장하고, 매장 없으면 도메인 에러로 승격한다.
+    def execute(self, store_id: UUID, schedule: StoreSchedule) -> StoreScheduleResult:
+        """받은 스케줄을 정리해 저장하고, 저장된 결과를 응답 본문 모양으로 돌려준다.
 
-        라우터가 넘기는 StoreScheduleRequest는 도메인 StoreSchedule의 별칭이므로 타입이 일치한다.
-        매장이 없으면 저장소가 `StoreErrorCode.STORE_NOT_FOUND` 를 올린다 — 전에는 이
-        유스케이스가 `None` 을 보고 던졌고, 이제 U 슬롯 계약(`-> Store` 고정)이 진다.
-        같은 코드·같은 상태(404)라 wire 계약은 그대로다.
+        1. 과거 special_days 제거를 도메인 서비스 `strip_past_special_days` 에 맡긴다.
+        2. 정본 U 슬롯(`StoreRepository.update`)으로 저장한다 — 콜백이 `Store.change_schedule`.
+           **되돌릴 수 없는 지점이다.** 매장이 없으면 저장소가 `STORE_NOT_FOUND` 를 올린다
+           (전에는 이 유즈케이스가 `None` 을 보고 던졌고, 이제 U 슬롯 계약(`-> Store` 고정)이
+           진다 — 같은 코드·같은 상태(404)라 wire 계약은 그대로다).
+        3. 감사 로그를 남긴다 — 걷어낸 과거 날짜 수를 함께 싣는다.
+        4. `to_schedule_result` 로 옮겨 담는다 — 값객체를 그대로 흘리지 않는다.
+
+        라우터가 넘기는 StoreScheduleRequest는 도메인 StoreSchedule의 별칭이라 타입이 일치한다.
         """
         now = self.clock()
         cleaned = strip_past_special_days(schedule, now)
@@ -60,4 +69,4 @@ class SaveStoreScheduleUsecase:
                 }
             },
         )
-        return saved.schedule
+        return to_schedule_result(saved.schedule)

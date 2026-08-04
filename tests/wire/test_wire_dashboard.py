@@ -99,7 +99,7 @@ from app.core.ports.contracts.work_order import (
     WorkOrderSummaryView,
 )
 from app.core.application.membership.transfer_store_owner_usecase import OwnerTransferResult
-from app.core.application.member.result.member_result import MemberResult
+from app.core.application.member.result.member_detail_result import MemberDetailResult
 from app.core.application.member.list_members_usecase import MemberListResult
 from app.core.application.membership.result.membership_result import MembershipResult
 
@@ -146,7 +146,7 @@ MEMBERSHIP = MembershipResult(
     updated_at=DT2,
 )
 
-USER = MemberResult(
+USER = MemberDetailResult(
     id=MEMBER_UUID,
     email="owner@example.com",
     name="홍길동",
@@ -305,7 +305,7 @@ def test_wire_dashboard_update_user(wire_app, client):
 
 
 def test_wire_dashboard_suspend_user(wire_app, client):
-    suspended = MemberResult(
+    suspended = MemberDetailResult(
         id=USER.id,
         email=USER.email,
         name=USER.name,

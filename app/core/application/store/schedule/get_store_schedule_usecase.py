@@ -11,7 +11,10 @@ from typing import Callable
 
 from app.common.clock import utc_now
 from app.common.error import AppException, StoreErrorCode
-from app.core.domain.models.store.values.schedule import StoreSchedule
+from app.core.application.store.schedule.schedule_projection import (
+    StoreScheduleResult,
+    to_schedule_result,
+)
 from app.core.domain.services.store_schedule_service import strip_past_special_days
 from app.core.ports.queries.store_queries import StoreQueries
 
@@ -28,9 +31,16 @@ class GetStoreScheduleUsecase:
         #  "각 도메인 전환 때 주입으로 올린다"로 적혀 있던 자리).
         self.clock = clock
 
-    def execute(self, store_id: str) -> StoreSchedule:
-        """매장 스케줄을 조회해 과거 special_days를 제거한 뒤 반환한다(없으면 도메인 에러)."""
+    def execute(self, store_id: str) -> StoreScheduleResult:
+        """매장 스케줄을 조회해 응답 본문 모양으로 만든다.
+
+        1. `StoreQueries.get_schedule` 로 스케줄을 읽는다 — 깨진 JSONB 는 빈 값으로 강하한다
+           (관용 파싱은 읽기 전용이다. 정본 U 의 복원은 엄격하다).
+        2. 없으면 `STORE_NOT_FOUND` 로 승격한다.
+        3. 과거 special_days 제거를 도메인 서비스 `strip_past_special_days` 에 맡긴다.
+        4. `to_schedule_result` 로 옮겨 담는다 — 값객체를 그대로 흘리지 않는다.
+        """
         schedule = self.store_queries.get_schedule(store_id)
         if schedule is None:
             raise AppException(StoreErrorCode.STORE_NOT_FOUND)
-        return strip_past_special_days(schedule, self.clock())
+        return to_schedule_result(strip_past_special_days(schedule, self.clock()))

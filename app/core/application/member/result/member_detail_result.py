@@ -1,4 +1,4 @@
-"""application · Result — 회원 한 명이 채널로 나가는 모양.
+"""application · Result — 회원 한 명의 **상세**가 채널로 나가는 모양.
 
 돌려주는 usecase 넷: 단건 조회 · 수정 · 정지 · 목록(항목으로).
 """
@@ -13,8 +13,11 @@ from app.core.ports.contracts.membership import MembershipView
 
 
 @dataclass(frozen=True)
-class MemberResult:
-    """회원 한 명이 응용을 떠나 채널로 나가는 모양.
+class MemberDetailResult:
+    """회원 한 명의 상세가 응용을 떠나 채널로 나가는 모양.
+
+    이름의 `Detail` 은 짝이 되는 `MemberListResult`(한 페이지)와 가르는 말이다 —
+    목록도 이 모양을 항목으로 싣지만, 무엇 하나를 답하는지가 다르다.
 
     **회원을 화면 모양으로 옮기는 경로가 넷이다** — 목록·단건 조회와 쓰기 응답 둘
     (PATCH·DELETE `/users/{id}`). 넷이 각자 필드를 나열하면 필드가 하나 늘 때 한 곳만
@@ -38,7 +41,7 @@ class MemberResult:
     memberships: list[MembershipResult]  # 매장을 조인한 소속. 없으면 빈 리스트
 
     @classmethod
-    def of(cls, member: Member, memberships: list[MembershipView]) -> "MemberResult":
+    def of(cls, member: Member, memberships: list[MembershipView]) -> "MemberDetailResult":
         """엔티티 + 이미 조회된 소속 투영 → 결과.
 
         소속은 **인자로 받는다.** 여기는 DB 를 모른다 — 소속 목록은 조회 포트

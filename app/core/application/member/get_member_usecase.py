@@ -10,7 +10,7 @@
 from uuid import UUID
 
 from app.common.error import AppException, MemberErrorCode
-from app.core.application.member.result.member_result import MemberResult
+from app.core.application.member.result.member_detail_result import MemberDetailResult
 from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.member_repository import MemberRepository
 
@@ -20,7 +20,7 @@ class GetMemberUsecase:
         self.member_repository = member_repository
         self.membership_queries = membership_queries
 
-    def execute(self, member_id: UUID) -> MemberResult:
+    def execute(self, member_id: UUID) -> MemberDetailResult:
         """회원 한 명의 상세를 돌려준다.
 
         1. 정본에서 회원을 되살린다. 없으면 도메인 에러코드로 승격한다.
@@ -38,4 +38,4 @@ class GetMemberUsecase:
         if member is None:
             raise AppException(MemberErrorCode.MEMBER_NOT_FOUND)
         memberships = self.membership_queries.list_memberships(member_id) or []
-        return MemberResult.of(member, memberships)
+        return MemberDetailResult.of(member, memberships)

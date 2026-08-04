@@ -1,6 +1,6 @@
 """application · Result — 소속 한 건이 채널로 나가는 모양.
 
-돌려주는 usecase 다섯: 목록 · 부여 · 수정 · 보관 · 소유이전. 회원 결과(`MemberResult`)도
+돌려주는 usecase 다섯: 목록 · 부여 · 수정 · 보관 · 소유이전. 회원 결과(`MemberDetailResult`)도
 이것을 항목으로 품는다.
 """
 

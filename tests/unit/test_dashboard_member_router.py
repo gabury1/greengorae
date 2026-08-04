@@ -22,7 +22,7 @@ from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.application.membership.transfer_store_owner_usecase import OwnerTransferResult
-from app.core.application.member.result.member_result import MemberResult
+from app.core.application.member.result.member_detail_result import MemberDetailResult
 from app.core.application.member.list_members_usecase import MemberListResult
 from app.core.application.membership.result.membership_result import MembershipResult
 
@@ -48,7 +48,7 @@ def _membership(*, member_id=MEMBER_ID, role="manager", status="active"):
 
 
 def _user(*, member_id=MEMBER_ID, status="active"):
-    return MemberResult(
+    return MemberDetailResult(
         id=member_id,
         email="owner@example.com",
         name="Owner",
