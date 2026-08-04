@@ -62,20 +62,17 @@ from app.core.adapters.inbound.dto.dashboard_request import (
     UpdateDashboardMembershipRequest,
     UpdateDashboardMemberRequest,
 )
+
+# Result 는 배럴로 재수출하지 않는다 — 그 usecase 곁의 라우터만 응답 모양으로 쓴다.
+from app.core.application.store.store.get_store_detail_usecase import StoreDetailResult
 from app.core.adapters.inbound.dto.dashboard_response import (
     AirconResponse,
     CommandLogResponse,
     CommandLogsResponse,
-    DashboardAirconResponse,
     DashboardDeviceSummaryResponse,
-    DashboardHubResponse,
     DashboardMembershipResponse,
     DashboardMetricResponse,
-    DashboardNodeResponse,
-    DashboardPolicySummaryResponse,
-    DashboardStoreDetailResponse,
     DashboardStoreListsResponse,
-    DashboardStoreOwnerResponse,
     DashboardStoreSummaryResponse,
     DashboardOwnerTransferResponse,
     DashboardMemberListsResponse,
@@ -414,7 +411,7 @@ def list_stores(
     )
 
 
-@dashboard_router.get("/stores/{store_id}", response_model=SuccessResponse[DashboardStoreDetailResponse])
+@dashboard_router.get("/stores/{store_id}", response_model=SuccessResponse[StoreDetailResult])
 def get_store_detail(
     # `UUID` 로 받고 아래에서 `str()` 로 접는다 — 조회 포트
     # (`StoreQueries.get_store_detail(store_id: str)`)는 `str` 계약을 유지한다.
@@ -424,92 +421,9 @@ def get_store_detail(
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetStoreDetailUsecase = Depends(get_dashboard_store_detail_usecase),
 ):
-    detail = usecase.execute(str(store_id))
-    return SuccessResponse(
-        data=DashboardStoreDetailResponse(
-            id=detail.id,
-            name=detail.name,
-            address=detail.address,
-            region=detail.region,
-            store_type=detail.store_type,
-            status=detail.status,
-            owner=(
-                DashboardStoreOwnerResponse(
-                    member_id=detail.owner.member_id,
-                    name=detail.owner.name,
-                    email=detail.owner.email,
-                    phone=detail.owner.phone,
-                )
-                if detail.owner is not None
-                else None
-            ),
-            owners=[
-                DashboardStoreOwnerResponse(
-                    member_id=owner.member_id,
-                    name=owner.name,
-                    email=owner.email,
-                    phone=owner.phone,
-                )
-                for owner in detail.owners
-            ],
-            latest_metric=(
-                DashboardMetricResponse(
-                    temperature_c=detail.latest_metric.temperature_c,
-                    humidity_percent=detail.latest_metric.humidity_percent,
-                    measured_at=detail.latest_metric.measured_at,
-                )
-                if detail.latest_metric is not None
-                else None
-            ),
-            aircons=[
-                DashboardAirconResponse(
-                    id=aircon.id,
-                    name=aircon.name,
-                    brand=aircon.brand,
-                    protocol=aircon.protocol,
-                    status=aircon.status,
-                    model=aircon.model,
-                    install_location=aircon.install_location,
-                )
-                for aircon in detail.aircons
-            ],
-            hubs=[
-                DashboardHubResponse(
-                    id=hub.id,
-                    name=hub.name,
-                    status=hub.status,
-                    firmware_version=hub.firmware_version,
-                    last_seen_at=hub.last_seen_at,
-                )
-                for hub in detail.hubs
-            ],
-            nodes=[
-                DashboardNodeResponse(
-                    id=node.id,
-                    aircon_id=node.aircon_id,
-                    hub_id=node.hub_id,
-                    name=node.name,
-                    node_type=node.node_type,
-                    status=node.status,
-                    firmware_version=node.firmware_version,
-                    last_seen_at=node.last_seen_at,
-                )
-                for node in detail.nodes
-            ],
-            control_policy=(
-                DashboardPolicySummaryResponse(
-                    id=detail.control_policy.id,
-                    mode=detail.control_policy.mode,
-                    status=detail.control_policy.status,
-                    min_target_temp=detail.control_policy.min_target_temp,
-                    max_target_temp=detail.control_policy.max_target_temp,
-                    default_target_temp=detail.control_policy.default_target_temp,
-                )
-                if detail.control_policy is not None
-                else None
-            ),
-        )
-    )
+    # 유즈케이스가 낸 Result 를 옮겨 담지 않고 그대로 통과시킨다 — 어댑터에 따로 응답
+    # 타입을 두면 같은 모양이 두 벌이 되고 여기가 필드를 베끼는 일만 하게 된다.
+    return SuccessResponse(data=usecase.execute(str(store_id)))
 
 
 @dashboard_router.get(

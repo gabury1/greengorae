@@ -110,16 +110,6 @@ class DashboardOwnerTransferResponse(BaseModel):
     previous_owner: Optional[DashboardMembershipResponse] = None
 
 
-class DashboardAirconResponse(BaseModel):
-    id: str
-    name: str
-    brand: str
-    protocol: str
-    status: str
-    model: Optional[str] = None
-    install_location: Optional[str] = None
-
-
 class AirconResponse(BaseModel):
     """에어컨 생성/수정 응답 계약.
 
@@ -139,58 +129,6 @@ class AirconResponse(BaseModel):
     status: str
     created_at: datetime
     updated_at: datetime
-
-
-class DashboardHubResponse(BaseModel):
-    id: str
-    name: str
-    status: str
-    firmware_version: str
-    last_seen_at: Optional[str] = None
-
-
-class DashboardNodeResponse(BaseModel):
-    id: str
-    aircon_id: str
-    hub_id: str
-    name: Optional[str] = None
-    node_type: str
-    status: str
-    firmware_version: str
-    last_seen_at: Optional[str] = None
-
-
-class DashboardPolicySummaryResponse(BaseModel):
-    id: str
-    mode: str
-    status: str
-    min_target_temp: float
-    max_target_temp: float
-    default_target_temp: float
-
-
-class DashboardStoreOwnerResponse(BaseModel):
-    member_id: str
-    name: str
-    email: Optional[str] = None
-    phone: Optional[str] = None
-
-
-class DashboardStoreDetailResponse(BaseModel):
-    id: str
-    name: str
-    address: str
-    region: str
-    store_type: str
-    status: str
-    # owner(단수)와 owners(복수)를 함께 노출 — 공동소유 전환기 하위호환용 이중 표기
-    owner: Optional[DashboardStoreOwnerResponse] = None
-    owners: list[DashboardStoreOwnerResponse] = []
-    latest_metric: Optional[DashboardMetricResponse] = None
-    aircons: list[DashboardAirconResponse] = []
-    hubs: list[DashboardHubResponse] = []
-    nodes: list[DashboardNodeResponse] = []
-    control_policy: Optional[DashboardPolicySummaryResponse] = None
 
 
 class SensorReadingLogResponse(BaseModel):
