@@ -587,7 +587,7 @@ class _StubUpdateUsecase:
     def __init__(self, aircon):
         self._aircon = aircon
 
-    def execute(self, admin, store_id, aircon_id, fields):
+    def execute(self, *, admin, store_id, aircon_id, **fields):
         return AirconDetailResult.of(self._aircon)
 
 

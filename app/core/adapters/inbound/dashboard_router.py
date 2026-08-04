@@ -539,8 +539,14 @@ def update_aircon(
     admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: UpdateAirconUsecase = Depends(get_update_aircon_usecase),
 ):
-    fields = req.model_dump(exclude_unset=True)
-    result = usecase.execute(admin, store_id, aircon_id, fields)
+    # `exclude_unset` 이라 **안 보낸 키는 아예 없다** — 유스케이스 기본값(`NOT_SENT`)이
+    # 그대로 남아 "안 보냄" 이 된다. dict 를 만들어 넘기면 그 구분이 시그니처에서 사라진다.
+    result = usecase.execute(
+        admin=admin,
+        store_id=store_id,
+        aircon_id=aircon_id,
+        **req.model_dump(exclude_unset=True),
+    )
     return success(result)
 
 

@@ -5,6 +5,7 @@ from typing import Callable
 from uuid import UUID
 
 from app.common.clock import utc_now
+from app.common.partial_update import NOT_SENT
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.application.device.aircon.aircon_audit import emit_aircon_audit
 from app.core.application.device.result import AirconDetailResult
@@ -38,25 +39,45 @@ class UpdateAirconUsecase:
         self._clock = clock
 
     def execute(
-        self, admin: DashboardSession, store_id: UUID, aircon_id: UUID, fields: dict
+        self,
+        *,
+        admin: DashboardSession,
+        store_id: UUID,
+        aircon_id: UUID,
+        name: str | None = NOT_SENT,
+        brand: str | None = NOT_SENT,
+        model: str | None = NOT_SENT,
+        install_location: str | None = NOT_SENT,
     ) -> AirconDetailResult:
         """에어컨 필드 일부를 고친다.
 
         Args:
             admin: 고치는 관리자. `member_id` 가 감사에 실린다.
             store_id, aircon_id: 대상. 매장 경계는 저장소의 잠그는 SELECT 가 진다.
-            fields: 보낸 키만 담긴 부분 수정 본문. `in fields` 가 곧 "보냈나" 다.
+            name, brand: 비울 수 없는 필드. 안 보내면 표식이 그대로 남아 건너뛴다.
+            model, install_location: 비울 수 있는 필드. `None` 은 "모름으로 되돌림" 이다.
 
         Returns:
             수정된 에어컨의 화면 모양.
         """
         now = self._clock()
+        # 표식이 아닌 것만 추린다 — 이것이 곧 "이번에 보낸 키" 다.
+        sent = {
+            field: value
+            for field, value in (
+                ("name", name),
+                ("brand", brand),
+                ("model", model),
+                ("install_location", install_location),
+            )
+            if value is not NOT_SENT
+        }
 
         # 1. 잠그고 → 엔티티로 복원하고 → `change` 를 먹이고 → 통짜로 되쓴다(저장소 U 슬롯).
         #    **어느 키가 어느 행위인가는 엔티티가 가른다** — 여기서 풀면 비울 수 있는
         #    필드와 없는 필드가 같은 모양이 되어 그 차이가 안 보인다.
         aircon = self._aircon_service.update(
-            store_id, aircon_id, lambda aircon: aircon.change(now=now, **fields)
+            store_id, aircon_id, lambda aircon: aircon.change(now=now, **sent)
         )
         # 2. 감사. **무엇을 바꿨는지**까지 남긴다 — "수정됨" 만으로는 사후 추적이 안 된다.
         emit_aircon_audit(
@@ -65,6 +86,6 @@ class UpdateAirconUsecase:
             admin=admin,
             store_id=store_id,
             aircon_id=aircon_id,
-            changed=sorted(fields),
+            changed=sorted(sent),
         )
         return AirconDetailResult.of(aircon)

@@ -42,7 +42,7 @@ def test_수정이_행위자와_바꾼_것을_남긴다(seeded, update_aircon_us
     store_id, aircon_id = seeded
 
     with caplog.at_level("INFO"):
-        update_aircon_usecase.execute(ADMIN, store_id, aircon_id, {"name": "홀 A"})
+        update_aircon_usecase.execute(admin=ADMIN, store_id=store_id, aircon_id=aircon_id, name="홀 A")
 
     records = audit_records(caplog, "aircon_updated")
     assert len(records) == 1
@@ -73,7 +73,7 @@ def test_쓰기_셋이_같은_모양으로_남긴다(seeded, update_aircon_useca
     store_id, aircon_id = seeded
 
     with caplog.at_level("INFO"):
-        update_aircon_usecase.execute(ADMIN, store_id, aircon_id, {"name": "홀 A"})
+        update_aircon_usecase.execute(admin=ADMIN, store_id=store_id, aircon_id=aircon_id, name="홀 A")
         delete_aircon_usecase.execute(ADMIN, store_id, aircon_id)
 
     common = {"member_id", "store_id", "aircon_id"}
