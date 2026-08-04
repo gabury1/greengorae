@@ -12,7 +12,6 @@ from typing import Callable
 from app.common.clock import utc_now
 from app.common.error import AppException, StoreErrorCode
 from app.core.application.store.schedule.result.store_schedule_result import StoreScheduleResult
-from app.core.application.store.schedule.schedule_projection import to_schedule_result
 from app.core.domain.services.store_schedule_service import strip_past_special_days
 from app.core.ports.queries.store_queries import StoreQueries
 
@@ -36,9 +35,10 @@ class GetStoreScheduleUsecase:
            (관용 파싱은 읽기 전용이다. 정본 U 의 복원은 엄격하다).
         2. 없으면 `STORE_NOT_FOUND` 로 승격한다.
         3. 과거 special_days 제거를 도메인 서비스 `strip_past_special_days` 에 맡긴다.
-        4. `to_schedule_result` 로 옮겨 담는다 — 값객체를 그대로 흘리지 않는다.
+        4. `StoreScheduleResult.of` 로 옮겨 담는다 — 값객체를 그대로 흘리지 않는다.
         """
         schedule = self.store_queries.get_schedule(store_id)
         if schedule is None:
             raise AppException(StoreErrorCode.STORE_NOT_FOUND)
-        return to_schedule_result(strip_past_special_days(schedule, self.clock()))
+        cleaned = strip_past_special_days(schedule, self.clock())
+        return StoreScheduleResult.of(cleaned)

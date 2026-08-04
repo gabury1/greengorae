@@ -16,7 +16,6 @@ from uuid import UUID
 
 from app.common.clock import utc_now
 from app.core.application.store.schedule.result.store_schedule_result import StoreScheduleResult
-from app.core.application.store.schedule.schedule_projection import to_schedule_result
 from app.core.domain.models.store.values.schedule import StoreSchedule
 from app.core.domain.services.store_schedule_service import strip_past_special_days
 from app.core.ports.repositories.store_repository import StoreRepository
@@ -43,7 +42,7 @@ class SaveStoreScheduleUsecase:
            (전에는 이 유즈케이스가 `None` 을 보고 던졌고, 이제 U 슬롯 계약(`-> Store` 고정)이
            진다 — 같은 코드·같은 상태(404)라 wire 계약은 그대로다).
         3. 감사 로그를 남긴다 — 걷어낸 과거 날짜 수를 함께 싣는다.
-        4. `to_schedule_result` 로 옮겨 담는다 — 값객체를 그대로 흘리지 않는다.
+        4. `StoreScheduleResult.of` 로 옮겨 담는다 — 값객체를 그대로 흘리지 않는다.
 
         라우터가 넘기는 StoreScheduleRequest는 도메인 StoreSchedule의 별칭이라 타입이 일치한다.
         """
@@ -67,4 +66,4 @@ class SaveStoreScheduleUsecase:
                 }
             },
         )
-        return to_schedule_result(saved.schedule)
+        return StoreScheduleResult.of(saved.schedule)

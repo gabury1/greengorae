@@ -8,13 +8,15 @@
 품는 것은 `StoreScheduleResult` 하나뿐이라, `result/` 로 가르는 기준("돌려주는 usecase 가
 둘 이상")에 걸리지 않는다.
 
-값을 채우는 것은 헬퍼 `schedule_projection.to_schedule_result` 다. 도메인 값객체
-`StoreSchedule` 에서 필요한 필드만 골라 옮겨 담는다 — 값객체를 통째로 품지 않는다.
+값은 `of` 가 채운다. 도메인 값객체 `StoreSchedule` 에서 필요한 필드만 골라 옮겨 담는다 —
+값객체를 통째로 품지 않는다.
 """
 
 from typing import Optional
 
 from pydantic import BaseModel
+
+from app.core.domain.models.store.values.schedule import StoreSchedule
 
 
 class OperatingHourGroupResult(BaseModel):
@@ -66,3 +68,37 @@ class StoreScheduleResult(BaseModel):
 
     operating: OperatingScheduleResult
     temperature: TemperatureScheduleResult
+
+    @classmethod
+    def of(cls, schedule: StoreSchedule) -> "StoreScheduleResult":
+        """도메인 값객체 → 결과.
+
+        지난 special_days 를 걷는 판정은 여기 없다 — 도메인 서비스
+        (`strip_past_special_days`)가 지고, 도착할 때는 이미 정리된 값이다.
+        """
+        return cls(
+            operating=OperatingScheduleResult(
+                hours=[
+                    OperatingHourGroupResult(days=g.days, open=g.open, close=g.close)
+                    for g in schedule.operating.hours
+                ],
+                special_days=[
+                    SpecialDayResult(
+                        date=sd.date,
+                        kind=sd.kind,
+                        open=sd.open,
+                        close=sd.close,
+                        label=sd.label,
+                    )
+                    for sd in schedule.operating.special_days
+                ],
+                closed_on_holidays=schedule.operating.closed_on_holidays,
+            ),
+            temperature=TemperatureScheduleResult(
+                default_c=schedule.temperature.default_c,
+                peaks=[
+                    PeakPeriodResult(start=p.start, end=p.end, target_c=p.target_c)
+                    for p in schedule.temperature.peaks
+                ],
+            ),
+        )
