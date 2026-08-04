@@ -499,8 +499,12 @@ def build_app_container(settings: Settings) -> AppContainer:
         create_dashboard_membership_usecase=CreateMembershipUsecase(
             membership_repository, membership_queries, unit_of_work=unit_of_work
         ),
-        update_dashboard_membership_usecase=UpdateMembershipUsecase(membership_repository, membership_queries),
-        archive_dashboard_membership_usecase=ArchiveMembershipUsecase(membership_repository, membership_queries),
+        update_dashboard_membership_usecase=UpdateMembershipUsecase(
+            membership_repository, membership_queries
+        ),
+        archive_dashboard_membership_usecase=ArchiveMembershipUsecase(
+            membership_repository, membership_queries
+        ),
         transfer_store_owner_usecase=TransferStoreOwnerUsecase(
             membership_repository, membership_queries, unit_of_work=unit_of_work
         ),
@@ -533,10 +537,12 @@ def build_app_container(settings: Settings) -> AppContainer:
         set_protocol_usecase=SetProtocolUsecase(
             node_config_service,
             command_service,
+            node_service,
         ),
         set_interval_usecase=SetIntervalUsecase(
             node_config_service,
             command_service,
+            node_service,
         ),
         reset_node_usecase=ResetNodeUsecase(
             node_config_service,

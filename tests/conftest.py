@@ -708,17 +708,19 @@ def list_unregistered_hubs_usecase(hub_service):
 
 
 @pytest.fixture
-def set_protocol_usecase(node_config_service, fake_command_service):
+def set_protocol_usecase(node_config_service, fake_command_service, node_service):
     from app.core.application.device import SetProtocolUsecase
 
-    return SetProtocolUsecase(node_config_service, fake_command_service)
+    # `node_service` 를 함께 받는다 — 이 명령들은 보내기 전에 "그 허브의 노드인가" 를 묻는다.
+    return SetProtocolUsecase(node_config_service, fake_command_service, node_service)
 
 
 @pytest.fixture
-def set_interval_usecase(node_config_service, fake_command_service):
+def set_interval_usecase(node_config_service, fake_command_service, node_service):
     from app.core.application.device import SetIntervalUsecase
 
-    return SetIntervalUsecase(node_config_service, fake_command_service)
+    # `node_service` 를 함께 받는다 — 이 명령들은 보내기 전에 "그 허브의 노드인가" 를 묻는다.
+    return SetIntervalUsecase(node_config_service, fake_command_service, node_service)
 
 
 @pytest.fixture

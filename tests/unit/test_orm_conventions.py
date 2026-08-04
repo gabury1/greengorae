@@ -1140,8 +1140,16 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
 # 재확인). 그래서 `where member_id = :m and store_id = :s` 가 최대 1행을 보장하고
 # `| None` 이 참이 된다. 조건부 유니크였다면 아래 `_CONDITIONAL_UNIQUE_INDEXES` 에 올라
 # 후보에서 빠졌을 것이다 — `memberships` 에는 조건부 유니크가 없다(그 목록이 증명한다).
+# **2026-08-04 — 호출부만 둘 늘었다(정의는 그대로).** `NodeService.resolve_node_on_hub` 이
+# 명령을 보내기 전에 대상을 확인하면서 `NodeRepository.find_by(mac_address=…)` 와
+# `HubRepository.find_by(mac_address=…)` 를 부른다. 새 슬롯을 연 것이 아니라 **이미 있던
+# 슬롯의 첫(그리고 둘째) 호출자가 생긴 것**이다 — `NodeRepository.find_by` docstring 이
+# *"오늘 `app/` 안에 호출자가 0"* 이라고 적어 두고 있었고, 그 문장이 이제 낡았다.
+# 근거는 그 두 docstring 이 이미 대는 것과 같다: `uq_nodes_mac_address`·`uq_hubs_mac_address`
+# 둘 다 `postgresql_where` 없는 전면 유니크이고 `mac_address` 가 NOT NULL 이라 `= :mac` 이
+# 최대 1행을 보장한다.
 _EXPECTED_FIND_BY_DEFS = 4
-_EXPECTED_FIND_BY_CALLS = 5
+_EXPECTED_FIND_BY_CALLS = 7
 
 
 def test_find_by_slot_keys_match_a_full_unique_constraint() -> None:

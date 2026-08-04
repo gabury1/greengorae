@@ -50,6 +50,32 @@ class TestProvision:
         assert _node().hub_id == HUB_ID
 
 
+class TestBelongsToHub:
+    """명령이 엉뚱한 노드로 가는 것을 막는 판정.
+
+    명령은 허브를 거쳐 BLE 로 나간다. 남의 허브에 붙은 노드 MAC 을 실어 보내면 그 허브는
+    자기 주변에서 그것을 못 찾는데, **요청자는 200 과 `cmd_id` 를 받는다** — 잘못 갔다는
+    것을 알 방법이 없다. MAC 한 글자만 틀려도 같은 일이 난다.
+    """
+
+    def test_제_허브면_참이다(self):
+        assert _node().belongs_to_hub(HUB_ID) is True
+
+    def test_남의_허브면_거짓이다(self):
+        assert _node().belongs_to_hub(uuid4()) is False
+
+    def test_같은_값의_다른_UUID_객체도_참이다(self):
+        # 조회로 갓 만든 UUID 와 엔티티가 든 UUID 는 서로 다른 객체다. 값으로 비교해야 한다.
+        from uuid import UUID
+
+        assert _node().belongs_to_hub(UUID(str(HUB_ID))) is True
+
+    def test_문자열로_물으면_거짓이다(self):
+        # 경로 파라미터는 `str` 로 들어온다. 타입이 어긋난 채 물으면 **조용히 통과**하는 것이
+        # 제일 나쁘다 — 거짓으로 떨어져 호출부가 변환을 빠뜨린 것을 드러낸다.
+        assert _node().belongs_to_hub(str(HUB_ID)) is False
+
+
 class TestEffectiveStatus:
     def test_임계는_센서_리포트_세_주기다(self):
         # 30초 주기 × 3 = 90초. 허브(900초)보다 훨씬 짧다 — 보고가 잦기 때문이다.

@@ -360,6 +360,23 @@ DEVICE_ADMIN = DashboardSession(
     member_id="admin-usecase-test", email="admin@example.com", is_platform_admin=True
 )
 
+# `set-interval`·`set-protocol` 은 2026-08-04 부터 보내기 전에 대상을 확인한다
+# (`NodeService.resolve_node_on_hub`) — 실재하는 허브와 그 허브의 노드가 있어야 한다.
+_SEED_HUB_MAC = "AA:BB:CC:DD:EE:00"
+_SEED_NODE_MAC = "AA:BB:CC:DD:EE:01"
+
+
+@pytest.fixture
+def seeded_hub(fake_repo):
+    hub = make_hub(store_id=uuid4(), mac_address=_SEED_HUB_MAC)
+    fake_repo.hubs[hub.id] = hub
+    # MAC 인덱스는 실 어댑터의 `uq_hubs_mac_address` 자리다 — dict 에만 넣으면
+    # MAC 으로 찾는 경로가 조용히 못 찾는다.
+    fake_repo._hub_mac_index[hub.mac_address] = hub.id
+    node = make_node(hub_id=hub.id, mac_address=_SEED_NODE_MAC)
+    fake_repo.nodes[node.id] = node
+    return hub
+
 
 class TestSetProtocolUsecase:
     @pytest.mark.asyncio
@@ -367,13 +384,14 @@ class TestSetProtocolUsecase:
         self,
         set_protocol_usecase,
         fake_command_service,
+        seeded_hub,
     ):
         """SET_PROTOCOL 명령이 FakeCommandService에 1건 전송되어야 한다."""
-        await set_protocol_usecase.execute(DEVICE_ADMIN, "hub-001", "AA:BB:CC:DD:EE:01", "TCL112AC")
+        await set_protocol_usecase.execute(DEVICE_ADMIN, _SEED_HUB_MAC, _SEED_NODE_MAC, "TCL112AC")
 
         assert len(fake_command_service.sent_commands) == 1
         envelope = fake_command_service.sent_commands[0]
-        assert envelope.hub_id == "hub-001"
+        assert envelope.hub_id == _SEED_HUB_MAC
         assert any(cmd.type == "SET_PROTOCOL" for cmd in envelope.commands)
 
 
@@ -383,9 +401,10 @@ class TestSetIntervalUsecase:
         self,
         set_interval_usecase,
         fake_command_service,
+        seeded_hub,
     ):
         """SET_INTERVAL 명령이 전송되고 payload에 interval_sec이 포함되어야 한다."""
-        await set_interval_usecase.execute(DEVICE_ADMIN, "hub-001", "AA:BB:CC:DD:EE:01", 30)
+        await set_interval_usecase.execute(DEVICE_ADMIN, _SEED_HUB_MAC, _SEED_NODE_MAC, 30)
 
         assert len(fake_command_service.sent_commands) == 1
         envelope = fake_command_service.sent_commands[0]

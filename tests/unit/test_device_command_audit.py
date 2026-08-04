@@ -20,8 +20,9 @@ from app.common.dependencies import get_dashboard_admin_session
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.domain.models.auth.values.session import DashboardSession
+from tests.conftest import make_hub, make_node
 
-HUB = "hub-001"
+HUB = "AA:BB:CC:DD:EE:00"  # 심어 둘 허브의 MAC — `set-*` 둘은 실재하는 허브를 요구한다
 NODE = "AA:BB:CC:DD:EE:01"
 ADMIN = DashboardSession(member_id="admin-42", email="admin@example.com", is_platform_admin=True)
 
@@ -36,6 +37,24 @@ CASES = [
     ),
     pytest.param("test_usecase", "node_test_commanded", (HUB, NODE), id="test"),
 ]
+
+
+@pytest.fixture(autouse=True)
+def _seed_hub_and_node(fake_repo):
+    """허브 하나와 그 허브의 노드 하나를 심는다.
+
+    `set-interval`·`set-protocol` 은 2026-08-04 부터 보내기 전에 대상을 확인한다
+    (`NodeService.resolve_node_on_hub`). 나머지 넷은 아직 안 묻지만, 같은 무대를 쓰는 것이
+    "명령마다 감사 한 줄" 이라는 이 파일의 관심사를 흐리지 않는다.
+    """
+    from uuid import uuid4
+
+    hub = make_hub(store_id=uuid4(), mac_address=HUB)
+    fake_repo.hubs[hub.id] = hub
+    fake_repo._hub_mac_index[hub.mac_address] = hub.id
+    node = make_node(hub_id=hub.id, mac_address=NODE)
+    fake_repo.nodes[node.id] = node
+    return hub, node
 
 
 def audit_records(caplog, event: str) -> list:

@@ -20,6 +20,7 @@ from datetime import datetime
 from uuid import UUID
 
 from app.common.error import AppException, DeviceErrorCode
+from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
 from app.core.domain.services.device.pairing_service import PairingService
 from app.core.ports.repositories.aircon_repository import AirconRepository
@@ -107,6 +108,58 @@ class NodeService:
             node.unpair(now=now)
 
         self.node_repository.update(node_id, _release)
+
+    def resolve_node_on_hub(self, *, mac_address: str, hub_id: str) -> Node:
+        """명령을 보내기 전에 "그 노드가 그 허브 것인가" 를 묻고, 맞으면 그 노드를 준다.
+
+        이 게이트가 없으면 경로의 MAC 이 **아무 검증 없이** `Command.target` 으로 나간다.
+        MAC 한 글자가 틀려도, 남의 허브 노드여도, 매장에서 뺀 허브여도 명령은 발행되고
+        요청자는 200 과 `cmd_id` 를 받는다 — 잘못 갔다는 것을 알 방법이 없다.
+
+        허브를 먼저 보는 이유: 경로가 `/hubs/{hub_id}/nodes/{mac}` 이라 바깥 자원이 먼저이고,
+        허브를 못 세우면 노드의 소속을 물을 대상 자체가 없다.
+
+        Args:
+            mac_address: 명령을 받을 노드의 MAC. 경로 파라미터라 형식 보장이 없다.
+            hub_id: 허브 식별자. **UUID 와 MAC 둘 다 받는다** — `send_command` 가 이미
+                그 자유를 허용하므로 여기서 좁히면 같은 요청이 문마다 다르게 받아들여진다.
+
+        Returns:
+            그 허브에 붙어 있는 노드.
+
+        Raises:
+            AppException: 허브가 없거나 **매장에 등록돼 있지 않으면** HUB_NOT_FOUND,
+                그 MAC 의 노드가 없으면 NODE_NOT_FOUND, 노드가 다른 허브 것이면
+                NODE_NOT_CONNECTED.
+        """
+        hub = self._find_hub(hub_id)
+        # 매장에서 뺀 허브는 서비스 대상이 아니다. `unregister` 가 노드의 `hub_id` 를
+        # 그대로 두므로 "매장 없는 허브의 노드" 가 실제로 남는다 — 그쪽으로 명령이 새는 것을
+        # 여기서 막는다. 판정은 허브가 진다(`Hub.is_registered`).
+        if hub is None or not hub.is_registered():
+            raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
+
+        node = self.node_repository.find_by(mac_address=mac_address)
+        if node is None:
+            raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
+        # 판정은 노드가 진다(`Node.belongs_to_hub`). 여기는 조회와 순서만 소유한다.
+        if not node.belongs_to_hub(hub.id):
+            raise AppException(DeviceErrorCode.NODE_NOT_CONNECTED)
+        return node
+
+    def _find_hub(self, hub_id: str) -> Hub | None:
+        """허브 식별자를 엔티티로 바꾼다 — UUID 면 id 조회, 아니면 MAC 자연키 조회.
+
+        UUID 파싱 성공/실패를 형식 판별기로 쓰는 것은 `HubService.resolve_mac` 과 같은
+        규칙이다. 두 곳이 같은 판별을 해야 같은 요청이 문마다 다르게 읽히지 않는다.
+        """
+        try:
+            hub_uuid = UUID(hub_id)
+        except ValueError:
+            return self.hub_repository.find_by(mac_address=hub_id)
+        # 매장 스코프를 안 좁힌다 — 요청자가 플랫폼 관리자라 전 매장이 대상이고,
+        # 매장 소속 여부는 위에서 `is_registered()` 로 따로 본다.
+        return self.hub_repository.find(store_id=ANY_STORE, hub_id=hub_uuid)
 
     def list_unassigned(self, store_id: UUID) -> list[Node]:
         # `aircon_id=None` 은 SQL NULL(= 미배정 풀)이다. **명시가 필수다** — 2026-08-01

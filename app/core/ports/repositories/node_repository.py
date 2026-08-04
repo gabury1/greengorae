@@ -304,9 +304,10 @@ class NodeRepository(Protocol):
         못하므로 단건 보장이 깨진다. 구 `find_node_by_aircon_and_type` 이 그 모양이었고,
         그래서 슬롯이 아니라 원자 `claim_slot` 안으로 들어갔다.
 
-        ⚠️ **오늘 `app/` 안에 호출자가 0이다.** 그래도 여는 근거는 mac 이 이 테이블의
-        유일한 자연키이고 이 포트가 **이미 그것을 신원으로 쓰고 있다**는 것이다 —
-        `announce` 의 충돌 대상(`index_elements=[mac_address]`)이 정확히 이 키다.
+        소비자: `NodeService.resolve_node_on_hub` — 명령을 보내기 전에 "그 MAC 의 노드가
+        그 허브에 붙어 있나" 를 묻는다. 2026-08-04 까지는 호출자가 0이었고, 그때 이 슬롯을
+        연 근거는 mac 이 이 테이블의 유일한 자연키이고 이 포트가 **이미 그것을 신원으로 쓰고
+        있다**는 것이었다 — `announce` 의 충돌 대상(`index_elements=[mac_address]`)이 그 키다.
         (`tests/unit/test_orm_conventions.py` 의 `_EXPECTED_FIND_BY_DEFS` 재고 수를
         올리는 행위가 "유니크 근거를 확인했다"는 서명이다.)
         """

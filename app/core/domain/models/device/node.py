@@ -105,6 +105,15 @@ class Node(ReportingDevice, BaseModel):
         """이 에어컨에 물려 있나."""
         return self.aircon_id is not None and self.aircon_id == aircon_id
 
+    def belongs_to_hub(self, hub_id: UUID) -> bool:
+        """이 허브에 붙어 있나.
+
+        명령은 허브를 거쳐 BLE 로 나간다 — 남의 허브에 붙은 노드 MAC 을 실어 보내면 그
+        허브는 자기 주변에서 그것을 못 찾는데, **요청자는 200 과 `cmd_id` 를 받는다.**
+        잘못 갔다는 것을 알 방법이 없어서, 보내기 전에 물어야 한다.
+        """
+        return self.hub_id == hub_id
+
     # ── 상태 변경 ─────────────────────────────────────────────────────────
     #
     # `mark_seen` 은 `ReportingDevice` 가 진다.
