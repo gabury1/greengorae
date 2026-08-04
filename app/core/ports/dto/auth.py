@@ -4,7 +4,6 @@
 from app.core.domain.models.auth.read_models import (
     AuthInvitation as AuthInvitation,
     AuthMember as AuthMember,
-    AuthMembership as AuthMembership,
     AuthMembershipContext as AuthMembershipContext,
     AuthRefreshToken as AuthRefreshToken,
     AuthStore as AuthStore,

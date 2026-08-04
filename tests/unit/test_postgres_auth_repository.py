@@ -245,12 +245,16 @@ def membership_context_row(
         address="Seoul",
         status=store_status,
     )
+    # 소속은 엔티티로 복원되므로 실물 행이 가진 컬럼을 다 담아야 한다 —
+    # 시각 둘을 빼면 대역이 실물보다 관대해져 "복원이 된다"를 못 잰다(2026-08-05).
     membership = SimpleNamespace(
         id=MEMBERSHIP_ID,
         member_id=MEMBER_ID,
         store_id=STORE_ID,
         store_role=store_role,
         status="active",
+        created_at=NOW,
+        updated_at=NOW,
     )
     return (member, store, membership)
 

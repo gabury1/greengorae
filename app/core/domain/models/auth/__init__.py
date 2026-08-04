@@ -3,7 +3,6 @@
 from app.core.domain.models.auth.read_models import (
     AuthInvitation,
     AuthMember,
-    AuthMembership,
     AuthMembershipContext,
     AuthRefreshToken,
     AuthStore,
@@ -23,7 +22,6 @@ from app.core.domain.models.store.enums.store_status import StoreStatus
 __all__ = [
     "AuthInvitation",
     "AuthMember",
-    "AuthMembership",
     "AuthMembershipContext",
     "AuthRefreshToken",
     "AuthStore",

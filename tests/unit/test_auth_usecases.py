@@ -31,7 +31,6 @@ from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.store.enums.store_status import StoreStatus
 from app.core.ports.repositories.auth_repository import (
     AuthMember,
-    AuthMembership,
     AuthMembershipContext,
     AuthStore,
 )
@@ -42,6 +41,7 @@ from app.core.ports.external.auth_token import (
 )
 from app.core.ports.contracts.session import SessionIssued, StoreJoinRequired
 from app.core.domain.models.member.member import Member, OauthProvider
+from app.core.domain.models.member.membership import Membership
 from app.core.ports.external.social_auth import SocialAccount, SocialCredential
 from app.core.ports.repositories.store_scope import UNSET
 
@@ -104,12 +104,14 @@ def membership_context(
             address="Seoul",
             status=StoreStatus(store_status),
         ),
-        membership=AuthMembership(
+        membership=Membership(
             id=MEMBERSHIP_ID,
             member_id=MEMBER_ID,
             store_id=STORE_ID,
             store_role=StoreRole(store_role),
             status=MembershipStatus(membership_status),
+            created_at=NOW,
+            updated_at=NOW,
         ),
     )
 

@@ -42,7 +42,6 @@ from app.common.error import AppException, AuthErrorCode
 from app.core.application.membership.membership_grants import grant_in_transaction
 from app.core.domain.models.auth.read_models import (
     AuthMember,
-    AuthMembership,
     AuthMembershipContext,
     AuthStore,
 )
@@ -152,12 +151,7 @@ class RedeemStoreInvitationUsecase:
                     address=store.address,
                     status=store.status,
                 ),
-                membership=AuthMembership(
-                    id=membership.id,
-                    member_id=membership.member_id,
-                    store_id=membership.store_id,
-                    store_role=membership.store_role,
-                    status=membership.status,
-                ),
+                # 방금 부여한 엔티티를 그대로 싣는다 — 옮겨 담지 않는다.
+                membership=membership,
             )
         return context

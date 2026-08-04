@@ -27,13 +27,11 @@ from app.core.adapters.outbound.persistence.orm.member import (
 from app.core.adapters.outbound.persistence.orm.store import (
     StoreRow,
 )
-from app.core.domain.models.member.enums.membership_status import MembershipStatus
-from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.member import MemberStatus, OauthProvider
 from app.core.domain.models.store.enums.store_status import StoreStatus
+from app.core.domain.models.member.membership import Membership
 from app.core.domain.models.auth.read_models import (
     AuthMember,
-    AuthMembership,
     AuthMembershipContext,
     AuthStore,
 )
@@ -131,11 +129,6 @@ def _context(row) -> AuthMembershipContext:
             address=store_orm.address,
             status=StoreStatus(store_orm.status),
         ),
-        membership=AuthMembership(
-            id=membership_orm.id,
-            member_id=membership_orm.member_id,
-            store_id=membership_orm.store_id,
-            store_role=StoreRole(membership_orm.store_role),
-            status=MembershipStatus(membership_orm.status),
-        ),
+        # 소속은 엔티티로 복원한다 — 어휘도 술어도 그쪽이 정본이다.
+        membership=Membership.model_validate(membership_orm, from_attributes=True),
     )

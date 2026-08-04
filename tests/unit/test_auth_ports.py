@@ -9,7 +9,6 @@ from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.ports.repositories.auth_repository import (
     AuthInvitation,
     AuthMember,
-    AuthMembership,
     AuthMembershipContext,
     AuthRefreshToken,
     AuthRepository,
@@ -20,6 +19,7 @@ from app.core.ports.repositories.member_repository import MemberRepository
 from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository
 from app.core.ports.repositories.store_scope import UNSET, Unset
 from app.core.domain.models.member.enums.store_role import StoreRole
+from app.core.domain.models.member.membership import Membership
 from app.core.domain.models.member.member import Member
 from app.core.domain.models.member.store_invitation import StoreInvitation
 from app.core.ports.external.auth_token import (
@@ -30,6 +30,8 @@ from app.core.ports.external.auth_token import (
     TokenVerifier,
 )
 from app.core.ports.external.social_auth import SocialAccount, SocialCredential, SocialProviderVerifier
+
+NOW = datetime(2026, 7, 28, tzinfo=UTC)
 
 
 def test_auth_repository_port_models_are_frozen_and_match_auth_docs():
@@ -54,12 +56,14 @@ def test_auth_repository_port_models_are_frozen_and_match_auth_docs():
         address="Seoul",
         status="ACTIVE",
     )
-    membership = AuthMembership(
+    membership = Membership(
         id=membership_id,
         member_id=member_id,
         store_id=store_id,
         store_role="owner",
         status="active",
+        created_at=NOW,
+        updated_at=NOW,
     )
     context = AuthMembershipContext(
         member=member,
@@ -90,13 +94,7 @@ def test_auth_repository_port_models_are_frozen_and_match_auth_docs():
         "withdrawn_at",
     )
     assert tuple(AuthStore.__dataclass_fields__) == ("id", "name", "address", "status")
-    assert tuple(AuthMembership.__dataclass_fields__) == (
-        "id",
-        "member_id",
-        "store_id",
-        "store_role",
-        "status",
-    )
+    # 소속은 읽기 모델이 아니라 엔티티다(2026-08-05) — 필드 목록은 `Membership` 이 진다.
     assert tuple(AuthMembershipContext.__dataclass_fields__) == (
         "member",
         "store",

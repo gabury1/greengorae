@@ -89,7 +89,6 @@ from app.core.ports.repositories.store_scope import UNSET, Unset
 from app.core.ports.dto.auth import (
     AuthInvitation as AuthInvitation,
     AuthMember as AuthMember,
-    AuthMembership as AuthMembership,
     AuthMembershipContext as AuthMembershipContext,
     AuthRefreshToken as AuthRefreshToken,
     AuthStore as AuthStore,

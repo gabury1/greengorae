@@ -16,7 +16,6 @@
 from app.core.ports.dto.auth import (
     AuthInvitation,
     AuthMember,
-    AuthMembership,
     AuthMembershipContext,
     AuthRefreshToken,
     AuthStore,
@@ -32,7 +31,6 @@ from app.core.ports.dto.auth import (
 __all__ = [
     "AuthInvitation",
     "AuthMember",
-    "AuthMembership",
     "AuthMembershipContext",
     "AuthRefreshToken",
     "AuthStore",
