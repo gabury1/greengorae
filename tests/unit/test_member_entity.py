@@ -23,7 +23,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.common.error import AppException, MemberErrorCode
-from app.core.domain.models.member.member import Member, MemberStatus, OauthProvider
+from app.core.domain.models.member.member import Email, Member, MemberStatus, OauthProvider
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 MEMBER_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a67")
@@ -243,6 +243,25 @@ class TestChange:
 
         assert member.email.value == "owner@example.com"
         assert member.phone.value == "01012345678"
+
+    def test_the_email_limit_is_the_rfc_value_not_a_number_we_picked(self):
+        """이메일 상한은 254 자다 — RFC 5321 이 정한 값이고 우리가 고른 값이 아니다.
+
+        ⚠️ 이 테스트가 없으면 상한을 아무 값으로 바꿔도 초록이다. 형제 테스트
+        (`test_every_email_the_dto_accepts_the_entity_can_hold`)는 채널과 값객체가
+        **갈리지 않는가**를 재는데, 소유자가 하나가 된 뒤로는 상한을 바꿔도 둘이 함께
+        움직여 갈라지지 않는다 — 그래서 값 자체는 여기서 못박는다(2026-08-04 뮤테이션에서
+        254 를 320 으로 바꿔 보니 `0 failed` 였다).
+
+        저장된 옛 값이 이걸 어길 가능성이 사실상 없는 것도 이 값이 표준이기 때문이다.
+        우리가 정한 숫자라면 복원 경로가 터졌을 것이다.
+        """
+        assert Email.MAX_LENGTH == 254
+
+        local = "a" * (254 - len("@example.com"))
+        assert Email.model_validate(f"{local}@example.com").value.endswith("@example.com")
+        with pytest.raises(ValidationError):
+            Email.model_validate(f"a{local}@example.com")  # 255 자
 
     def test_the_signature_mirrors_the_fields_the_channel_can_send(self):
         """`change` 의 인자 = 요청이 보낼 수 있는 필드. 호출부가 `**fields` 로 언팩한다.
