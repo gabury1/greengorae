@@ -124,7 +124,7 @@ class TestDeleteAirconUsecase:
         fake_repo.nodes[node1.id] = node1
         fake_repo.nodes[node2.id] = node2
 
-        unpaired_count = delete_aircon_usecase.execute(store_id, aircon.id)
+        unpaired_count = delete_aircon_usecase.execute(DEVICE_ADMIN, store_id, aircon.id)
 
         assert unpaired_count == 2
         assert aircon.id not in fake_repo.aircons

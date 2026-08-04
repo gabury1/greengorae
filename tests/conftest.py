@@ -631,6 +631,13 @@ def delete_aircon_usecase(aircon_service):
 
 
 @pytest.fixture
+def update_aircon_usecase(aircon_service):
+    from app.core.application.device import UpdateAirconUsecase
+
+    return UpdateAirconUsecase(aircon_service)
+
+
+@pytest.fixture
 def pair_nodes_with_aircon_usecase(node_service):
     from app.core.application.device import PairNodesWithAirconUsecase
 

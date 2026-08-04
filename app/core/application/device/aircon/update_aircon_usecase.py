@@ -6,7 +6,9 @@ from uuid import UUID
 
 from app.common.clock import utc_now
 from app.core.domain.services.device.aircon_service import AirconService
+from app.core.application.device.aircon.aircon_audit import emit_aircon_audit
 from app.core.application.device.result import AirconDetailResult
+from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.aircon import Aircon
 
 
@@ -50,7 +52,19 @@ class UpdateAirconUsecase:
         self._aircon_service = aircon_service
         self._clock = clock
 
-    def execute(self, store_id: UUID, aircon_id: UUID, fields: dict) -> AirconDetailResult:
+    def execute(
+        self, admin: DashboardSession, store_id: UUID, aircon_id: UUID, fields: dict
+    ) -> AirconDetailResult:
+        """에어컨 필드 일부를 고친다.
+
+        Args:
+            admin: 고치는 관리자. `member_id` 가 감사에 실린다.
+            store_id, aircon_id: 대상. 매장 경계는 저장소의 잠그는 SELECT 가 진다.
+            fields: 보낸 키만 담긴 부분 수정 본문. `in fields` 가 곧 "보냈나" 다.
+
+        Returns:
+            수정된 에어컨의 화면 모양.
+        """
         now = self._clock()
 
         def _mutate(aircon: Aircon) -> None:
@@ -63,4 +77,15 @@ class UpdateAirconUsecase:
             if "install_location" in fields:
                 aircon.change_install_location(fields["install_location"], now=now)
 
-        return AirconDetailResult.of(self._aircon_service.update(store_id, aircon_id, _mutate))
+        # 1. 잠그고 → 복원하고 → 위 콜백을 먹이고 → 통짜로 되쓴다(저장소 U 슬롯).
+        aircon = self._aircon_service.update(store_id, aircon_id, _mutate)
+        # 2. 감사. **무엇을 바꿨는지**까지 남긴다 — "수정됨" 만으로는 사후 추적이 안 된다.
+        emit_aircon_audit(
+            event="aircon_updated",
+            message="에어컨 수정",
+            admin=admin,
+            store_id=store_id,
+            aircon_id=aircon_id,
+            changed=sorted(fields),
+        )
+        return AirconDetailResult.of(aircon)

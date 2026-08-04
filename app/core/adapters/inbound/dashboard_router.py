@@ -524,10 +524,10 @@ def get_aircon_detail(
 def delete_aircon(
     store_id: UUID,
     aircon_id: UUID,
-    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: DeleteAirconUsecase = Depends(get_delete_aircon_usecase),
 ):
-    count = usecase.execute(store_id, aircon_id)
+    count = usecase.execute(admin, store_id, aircon_id)
     return success({"unpaired_nodes": count})
 
 
@@ -536,11 +536,11 @@ def update_aircon(
     store_id: UUID,
     aircon_id: UUID,
     req: UpdateAirconRequest,
-    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: UpdateAirconUsecase = Depends(get_update_aircon_usecase),
 ):
     fields = req.model_dump(exclude_unset=True)
-    result = usecase.execute(store_id, aircon_id, fields)
+    result = usecase.execute(admin, store_id, aircon_id, fields)
     return success(result)
 
 
