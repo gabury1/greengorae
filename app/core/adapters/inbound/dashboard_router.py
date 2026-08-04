@@ -67,7 +67,6 @@ from app.core.adapters.inbound.dto.dashboard_request import (
 from app.core.application.store.schedule.result.store_schedule_result import StoreScheduleResult
 from app.core.application.store.store.get_store_detail_usecase import StoreDetailResult
 from app.core.adapters.inbound.dto.dashboard_response import (
-    AirconResponse,
     CommandLogResponse,
     CommandLogsResponse,
     DashboardDeviceSummaryResponse,
@@ -234,9 +233,9 @@ def create_dashboard_membership(
 ):
     return SuccessResponse(
         data=usecase.execute(
-        member_id=member_id,
-        store_id=req.store_id,
-        store_role=req.store_role,
+            member_id=member_id,
+            store_id=req.store_id,
+            store_role=req.store_role,
         )
     )
 
@@ -254,9 +253,9 @@ def update_dashboard_membership(
 ):
     return SuccessResponse(
         data=usecase.execute(
-        member_id=member_id,
-        membership_id=membership_id,
-        fields=req.model_dump(exclude_unset=True),
+            member_id=member_id,
+            membership_id=membership_id,
+            fields=req.model_dump(exclude_unset=True),
         )
     )
 
@@ -497,7 +496,7 @@ def create_aircon(
         req.model,
         req.install_location,
     )
-    return success(AirconResponse.model_validate(result.model_dump()))
+    return success(result)
 
 
 @dashboard_router.post(
@@ -575,7 +574,7 @@ def update_aircon(
 ):
     fields = req.model_dump(exclude_unset=True)
     result = usecase.execute(store_id, aircon_id, fields)
-    return success(AirconResponse.model_validate(result.model_dump()))
+    return success(result)
 
 
 # --- 노드 페어링 ---

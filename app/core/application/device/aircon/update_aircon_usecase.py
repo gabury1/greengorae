@@ -6,6 +6,7 @@ from uuid import UUID
 
 from app.common.clock import utc_now
 from app.core.domain.services.device.aircon_service import AirconService
+from app.core.application.device.result import AirconResult
 from app.core.domain.models.device.aircon import Aircon
 
 
@@ -49,7 +50,7 @@ class UpdateAirconUsecase:
         self._aircon_service = aircon_service
         self._clock = clock
 
-    def execute(self, store_id: UUID, aircon_id: UUID, fields: dict) -> Aircon:
+    def execute(self, store_id: UUID, aircon_id: UUID, fields: dict) -> AirconResult:
         now = self._clock()
 
         def _mutate(aircon: Aircon) -> None:
@@ -62,4 +63,4 @@ class UpdateAirconUsecase:
             if "install_location" in fields:
                 aircon.change_install_location(fields["install_location"], now=now)
 
-        return self._aircon_service.update(store_id, aircon_id, _mutate)
+        return AirconResult.of(self._aircon_service.update(store_id, aircon_id, _mutate))

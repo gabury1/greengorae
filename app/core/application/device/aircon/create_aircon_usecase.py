@@ -8,7 +8,7 @@ from typing import Callable, Optional
 from app.common.clock import utc_now
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.services.device.aircon_service import AirconService
-from app.core.domain.models.device.aircon import Aircon
+from app.core.application.device.result import AirconResult
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +41,7 @@ class CreateAirconUsecase:
         rated_kw: Decimal,
         model: Optional[str] = None,
         install_location: Optional[str] = None,
-    ) -> Aircon:
+    ) -> AirconResult:
         aircon = self._aircon_service.create(
             store_id,
             name,
@@ -72,4 +72,4 @@ class CreateAirconUsecase:
                 }
             },
         )
-        return aircon
+        return AirconResult.of(aircon)

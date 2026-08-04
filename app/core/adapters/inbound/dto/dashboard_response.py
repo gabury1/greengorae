@@ -9,7 +9,6 @@
 """
 
 from datetime import datetime
-from decimal import Decimal
 from typing import Generic, Literal, Optional, TypeVar
 from uuid import UUID
 
@@ -71,27 +70,6 @@ class StoreInvitationRevokedResponse(BaseModel):
     store_id: UUID
     invite_role: str
     revoked_count: int
-
-
-class AirconResponse(BaseModel):
-    """에어컨 생성/수정 응답 계약.
-
-    도메인 Aircon과 필드가 같지만 별도 DTO로 둔다 — 도메인 모델에 내부 필드가
-    추가돼도 API로 새지 않게 경계를 고정한다 (wire 계약: aircon-create.json fixture).
-    UUID/Decimal/datetime은 success()의 jsonable_encoder가 기존과 동일하게 직렬화한다.
-    """
-
-    id: UUID
-    store_id: UUID
-    name: str
-    brand: str
-    protocol: str
-    model: Optional[str] = None
-    rated_kw: Optional[Decimal] = None  # 전력량(kW)은 부동소수 오차 없이 Decimal로 계약
-    install_location: Optional[str] = None
-    status: str
-    created_at: datetime
-    updated_at: datetime
 
 
 class SensorReadingLogResponse(BaseModel):
