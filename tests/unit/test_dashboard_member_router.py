@@ -21,10 +21,10 @@ from app.common.error import AppException, MemberErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.ports.external.dashboard_auth import DashboardSession
+from app.core.application.member.get_member_usecase import MemberResult
+from app.core.application.member.list_members_usecase import MemberListResult
 from app.core.ports.contracts.member import (
     DashboardOwnerTransfer,
-    DashboardMember,
-    DashboardMemberList,
     DashboardMembership,
 )
 
@@ -50,7 +50,7 @@ def _membership(*, member_id=MEMBER_ID, role="manager", status="active"):
 
 
 def _user(*, member_id=MEMBER_ID, status="active"):
-    return DashboardMember(
+    return MemberResult(
         id=member_id,
         email="owner@example.com",
         name="Owner",
@@ -71,7 +71,7 @@ class FakeListUsers:
 
     def execute(self, **kwargs):
         self.calls.append(kwargs)
-        return DashboardMemberList(items=[_user()], total=1)
+        return MemberListResult(items=[_user()], total=1)
 
 
 class FakeGetUser:

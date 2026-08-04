@@ -28,7 +28,7 @@ NOTICE 이 포트는 2026-08-04 에 `AdminQueries` 를 가르며 생겼다. 그 
 from typing import Protocol, runtime_checkable
 from uuid import UUID
 
-from app.core.ports.contracts.member import DashboardMemberList, DashboardMemberStatus
+from app.core.ports.contracts.member import DashboardMemberStatus, MemberListView
 
 
 # runtime_checkable: 구조적 타이핑(덕 타이핑)이라 어댑터가 명시적 상속 없이도
@@ -44,10 +44,11 @@ class MemberQueries(Protocol):
         status: DashboardMemberStatus | None = None,
         store_id: UUID | None = None,
         limit: int = 50,
-    ) -> DashboardMemberList:
+    ) -> MemberListView:
         """검색어·상태·매장으로 좁힌 한 페이지와 필터 적용 후 전체 건수.
 
         Returns:
-            `items`(잘라낸 페이지)와 `total`(전체 건수)을 분리해 담은 목록 투영.
+            `items`(잘라낸 페이지)와 `total`(전체 건수)을 분리해 담은 목록 View.
+            **화면 모양이 아니다** — 그 조립은 응용이 진다(`MemberResult.of`).
         """
         ...

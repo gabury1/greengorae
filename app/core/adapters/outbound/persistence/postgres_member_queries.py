@@ -8,15 +8,12 @@
 않는다 — `session_factory()` 를 직접 열어 커밋 없이 `with` 종료 시 `Session.close()` 의 암묵
 rollback 으로 닫는다(정본 쪽 "메서드 하나 = Session 하나" 경계 그대로).
 
-NOTICE 컬럼 목록(`_MEMBER_COLUMNS`)과 행→투영 매퍼(`_member_from_row`)는 한동안
-`member_row_converters.py` 라는 공유 모듈에 있었다. 정본 저장소도 같은 것을 쓰던 시절에
-두 어댑터가 서로를 import 할 수 없어 밖으로 뺐던 것인데, 정본 R/U 가 투영이 아니라 엔티티를
-돌려주게 되면서(2026-08-01) **공유할 상대가 사라졌다.** 2026-08-04 에 여기로 되돌린다 —
-소비자가 하나뿐인 헬퍼를 공유 모듈에 두면 그 파일의 존재 이유가 거짓말이 된다
-(`device_command_projections.py` 와 같은 판례).
-
-둘을 **같은 파일에** 두는 이유는 원래 주석이 이미 적어 뒀다 — 갈리면 SELECT 한 컬럼과
-매핑이 어긋난다.
+NOTICE 컬럼 목록(`_MEMBER_COLUMNS`)은 한동안 `member_row_converters.py` 라는 공유 모듈에
+행→투영 매퍼와 함께 있었다. 정본 저장소도 같은 것을 쓰던 시절에 두 어댑터가 서로를 import 할
+수 없어 밖으로 뺐던 것인데, 정본 R/U 가 투영이 아니라 엔티티를 돌려주게 되면서(2026-08-01)
+**공유할 상대가 사라졌다.** 2026-08-04 에 여기로 되돌렸고, 같은 날 매퍼는 아예 사라졌다 —
+화면 모양을 만드는 일이 응용의 Result 로 갔기 때문이다(`MemberResult.of`). 여기 남은 것은
+"행에서 엔티티를 세운다"뿐이다.
 """
 
 from uuid import UUID
@@ -28,11 +25,9 @@ from app.core.adapters.outbound.persistence import membership_helpers
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.domain.models.member.member import Member
 from app.core.ports.contracts.member import (
-    DashboardMember,
-    DashboardMemberList,
     DashboardMemberStatus,
-    DashboardMembership,
-    dashboard_member_of,
+    MemberListView,
+    MemberView,
 )
 from app.core.ports.queries.member_queries import MemberQueries
 
@@ -52,21 +47,6 @@ _MEMBER_COLUMNS = (
 )
 
 
-def _member_from_row(row, memberships: list[DashboardMembership]) -> DashboardMember:
-    """행을 엔티티로 세운 뒤 응답 투영으로 옮겨 담는다.
-
-    읽기도 도메인을 거치는 이유는 값 규칙이 응답에 걸리게 하기 위해서다. 전에는 행 값을
-    그대로 실어, 저장된 전화번호가 `010-1234-5678` 과 `01012345678` 로 갈린 채 나가고
-    목록 검색이 그걸 못 찾았다. 이제 `Phone`·`Email` 값객체가 표기를 한 벌로 모은다.
-
-    **필드를 고르는 일 자체는 여기가 아니라 계약이 진다**(`ports.contracts.member.
-    dashboard_member_of`). 쓰기 응답 경로(usecase)도 같은 함수를 쓰므로, 필드가 하나 늘 때
-    고칠 자리가 하나다. 여기 남은 것은 "행에서 엔티티를 세운다"뿐이다.
-    """
-    member = Member.model_validate(row, from_attributes=True)
-    return dashboard_member_of(member, memberships)
-
-
 class PostgresMemberQueries(MemberQueries):
     def __init__(self, session_factory: sessionmaker[Session]):
         self.session_factory = session_factory
@@ -78,7 +58,7 @@ class PostgresMemberQueries(MemberQueries):
         status: DashboardMemberStatus | None = None,
         store_id: UUID | None = None,
         limit: int = 50,
-    ) -> DashboardMemberList:
+    ) -> MemberListView:
         conditions = self._list_filters(query=query, status=status, store_id=store_id)
         with self.session_factory() as session:
             total = session.execute(
@@ -98,8 +78,20 @@ class PostgresMemberQueries(MemberQueries):
             memberships = membership_helpers.fetch_memberships_for_members(
                 session, [row["id"] for row in rows]
             )
-            items = [_member_from_row(row, memberships.get(row["id"], [])) for row in rows]
-        return DashboardMemberList(items=items, total=int(total))
+            # 행 → 엔티티. 읽기도 도메인을 거치는 이유는 값 규칙이 응답에 걸리게 하기
+            # 위해서다 — 전에는 행 값을 그대로 실어 저장된 전화번호가 `010-1234-5678` 과
+            # `01012345678` 로 갈린 채 나갔고 목록 검색이 그걸 못 찾았다.
+            #
+            # **화면 모양으로 옮기지는 않는다.** 여기가 만드는 것은 View 고, 무엇을 실어
+            # 보낼지는 응용의 Result 가 정한다(`MemberResult.of`).
+            items = [
+                MemberView(
+                    member=Member.model_validate(row, from_attributes=True),
+                    memberships=memberships.get(row["id"], []),
+                )
+                for row in rows
+            ]
+        return MemberListView(items=items, total=int(total))
 
     def _list_filters(
         self,

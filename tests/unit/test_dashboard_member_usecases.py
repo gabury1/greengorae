@@ -45,10 +45,12 @@ from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.member import Member, MemberStatus
 from app.core.domain.models.member.membership import Membership
 from app.core.ports.external.dashboard_auth import DashboardSession
+from app.core.application.member.get_member_usecase import MemberResult
+from app.core.application.member.list_members_usecase import MemberListResult
 from app.core.ports.contracts.member import (
-    DashboardMember,
-    DashboardMemberList,
     DashboardMembership,
+    MemberListView,
+    MemberView,
 )
 
 MEMBER_ID = UUID("11111111-1111-7111-8111-111111111111")
@@ -92,8 +94,8 @@ def membership(
     )
 
 
-def user(*, member_id=MEMBER_ID, is_platform_admin=True) -> DashboardMember:
-    return DashboardMember(
+def user(*, member_id=MEMBER_ID, is_platform_admin=True) -> MemberResult:
+    return MemberResult(
         id=member_id,
         email="owner@example.com",
         name="Owner",
@@ -245,7 +247,15 @@ class FakeMemberQueries:
         self.calls.append(
             ("list_members", {"query": query, "status": status, "store_id": store_id, "limit": limit})
         )
-        return DashboardMemberList(items=list(self.users.values()), total=len(self.users))
+        # 어댑터와 같은 모양으로 **View** 를 돌려준다 — Result 로 옮기는 일은 유스케이스 몫이다.
+        # 더블이 Result 를 바로 주면 그 매핑이 테스트에서 통째로 빠진다.
+        return MemberListView(
+            items=[
+                MemberView(member=entity, memberships=[membership(member_id=entity.id)])
+                for entity in self.users.values()
+            ],
+            total=len(self.users),
+        )
 
 
 class FakeMembershipQueries:
@@ -286,7 +296,7 @@ class Fakes:
         self.rows: dict = {MEMBERSHIP_ID: membership_entity()}
         self.members = FakeMemberRepository(self.calls)
         self.memberships = FakeMembershipRepository(self.calls, self.rows)
-        self.users = {MEMBER_ID: user()}
+        self.users = {MEMBER_ID: member_entity()}
         # 조회 더블도 포트를 따라 갈린다(2026-08-04) — 한 더블이 둘을 겸하면 어느 포트가
         # 무엇을 지는지가 테스트에서 다시 뭉개진다.
         self.member_queries = FakeMemberQueries(self.calls, self.users)

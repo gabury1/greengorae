@@ -1,7 +1,7 @@
 """회원 정지 유스케이스.
 
 목적: 관리자가 회원의 접근을 막는다. 관계는 유지되고 문만 잠긴다 — 풀면 돌아온다.
-핵심 책임: 정지를 엔티티 전이 한 줄로 옮기고, 결과를 화면 계약으로 조립한다.
+핵심 책임: 정지를 엔티티 전이 한 줄로 옮기고, 결과를 Result 로 조립한다.
 
 주의: 저장소에 `suspend` 전용 슬롯을 두지 않는다. 그 경로가 하는 일이 정본 U 와 **완전히
       같아졌다** — 같은 잠금, 같은 마지막 owner 방어(저장 시점 불변식), 같은 엔티티 호출,
@@ -17,7 +17,7 @@
 from uuid import UUID
 
 from app.common.clock import utc_now
-from app.core.ports.contracts.member import DashboardMember, dashboard_member_of
+from app.core.application.member.get_member_usecase import MemberResult
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.member_repository import MemberRepository
@@ -35,10 +35,10 @@ class SuspendMemberUsecase:
         self.membership_queries = membership_queries
         self.clock = clock
 
-    def execute(self, member_id: UUID, admin: DashboardSession) -> DashboardMember:
+    def execute(self, member_id: UUID, admin: DashboardSession) -> MemberResult:
         now = self.clock()
         # 대상 부재는 U 슬롯이 DASHBOARD_USER_NOT_FOUND 로 던진다 — 구 계약의 `None` 반환이
         # 정본 규약(`-> E`, 부재는 도메인 예외)으로 바뀌면서 이 자리의 가드가 사라졌다.
         member = self.member_repository.update(member_id, lambda entity: entity.suspend(now=now))
         memberships = self.membership_queries.list_memberships(member_id) or []
-        return dashboard_member_of(member, memberships)
+        return MemberResult.of(member, memberships)

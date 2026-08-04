@@ -137,8 +137,8 @@ from app.core.application import (
     UpdateMembershipUsecase,
     UpdateMemberUsecase,
 )
+from app.core.application.member.get_member_usecase import MemberResult
 from app.core.ports.contracts.member import (
-    DashboardMember,
     DashboardMembership,
 )
 from app.core.domain.models.store.values.schedule import StoreSchedule
@@ -161,7 +161,7 @@ def _membership_response(membership: DashboardMembership) -> DashboardMembership
     )
 
 
-def _user_response(user: DashboardMember) -> DashboardMemberResponse:
+def _user_response(user: MemberResult) -> DashboardMemberResponse:
     return DashboardMemberResponse(
         id=user.id,
         email=user.email,

@@ -2,7 +2,7 @@
 
 목적: 관리자가 회원의 프로필·상태·권한을 고친다.
 핵심 책임: 요청자가 자기 자신의 관리 접근을 스스로 끊는지 선차단하고, 요청 필드를 엔티티
-      행위(`Member.change`)로 옮겨 정본 U 슬롯에 넘긴 뒤, 결과를 화면 계약으로 조립한다.
+      행위(`Member.change`)로 옮겨 정본 U 슬롯에 넘긴 뒤, 결과를 Result 로 조립한다.
       **값의 정규화는 하지 않는다** — 이메일은 `Email` 값객체가 지고 DTO 가 이미 거쳤다.
 주요 협력자: MemberRepository(정본 U), MembershipQueries(소속 투영), Member.change(요청→행위 갈래).
 """
@@ -13,7 +13,7 @@ from uuid import UUID
 from app.common.clock import utc_now
 from app.common.error import AppException, MemberErrorCode
 from app.core.domain.models.member.member import NOT_SENT
-from app.core.ports.contracts.member import DashboardMember, dashboard_member_of
+from app.core.application.member.get_member_usecase import MemberResult
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.member_repository import MemberRepository
@@ -42,7 +42,7 @@ class UpdateMemberUsecase:
         phone: str | None = NOT_SENT,
         status: str | None = NOT_SENT,
         is_platform_admin: bool | None = NOT_SENT,
-    ) -> DashboardMember:
+    ) -> MemberResult:
         """회원 한 명의 프로필·상태·권한을 고친다.
 
         1. 요청자가 자기 자신의 관리 접근을 스스로 끊는지 본다. 그러면 아무것도 시작하지 않는다.
@@ -90,7 +90,7 @@ class UpdateMemberUsecase:
         # 그 사이 소속이 바뀌면 응답의 회원과 소속이 서로 다른 시점을 본다. 표시값이고 뒤에
         # 쓰기가 붙지 않아 감수한다(설계문서 "감수한 비용 — 원자성").
         memberships = self.membership_queries.list_memberships(member_id) or []
-        return dashboard_member_of(member, memberships)
+        return MemberResult.of(member, memberships)
 
 
 def _would_self_lockout(

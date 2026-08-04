@@ -98,10 +98,10 @@ from app.core.ports.contracts.work_order import (
     WorkOrderDeviceView,
     WorkOrderSummaryView,
 )
+from app.core.application.member.get_member_usecase import MemberResult
+from app.core.application.member.list_members_usecase import MemberListResult
 from app.core.ports.contracts.member import (
     DashboardOwnerTransfer,
-    DashboardMember,
-    DashboardMemberList,
     DashboardMembership,
 )
 
@@ -148,7 +148,7 @@ MEMBERSHIP = DashboardMembership(
     updated_at=DT2,
 )
 
-USER = DashboardMember(
+USER = MemberResult(
     id=MEMBER_UUID,
     email="owner@example.com",
     name="홍길동",
@@ -271,7 +271,7 @@ WORK_ORDER_DETAIL = WorkOrderDetailView(
 
 
 def test_wire_dashboard_list_users(wire_app, client):
-    stub(wire_app, get_list_dashboard_members_usecase, DashboardMemberList(items=[USER], total=1))
+    stub(wire_app, get_list_dashboard_members_usecase, MemberListResult(items=[USER], total=1))
 
     assert_wire("dashboard_list_users", client.get(f"{BASE}/users"))
 
@@ -307,7 +307,7 @@ def test_wire_dashboard_update_user(wire_app, client):
 
 
 def test_wire_dashboard_suspend_user(wire_app, client):
-    suspended = DashboardMember(
+    suspended = MemberResult(
         id=USER.id,
         email=USER.email,
         name=USER.name,

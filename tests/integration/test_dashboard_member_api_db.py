@@ -1001,7 +1001,8 @@ def test_list_users_batches_membership_query(db_client):
                 "store_id": STORE_ID,
             },
         )
-    repo = PostgresMembershipQueries(sessionmaker(engine))
+    # `list_members` 는 회원 조회 구현 소관이다(2026-08-04 포트 분리).
+    repo = PostgresMemberQueries(sessionmaker(engine))
     query_count = 0
 
     def count_query(*_args):
