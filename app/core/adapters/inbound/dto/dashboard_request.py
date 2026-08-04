@@ -46,7 +46,8 @@ class CreateAirconRequest(BaseModel):
     # 막히는 비대칭이 있었다(저장 컬럼이 `text` 라 DB 도 안 막는다).
     name: str = Field(max_length=Aircon.LENGTH_LIMITS["name"][1])
     brand: str = Field(max_length=Aircon.LENGTH_LIMITS["brand"][1])
-    protocol: str
+    # 목록 밖 값도 받는다(F-15) — 여기서 거르는 것은 **길이뿐**이다.
+    protocol: str = Field(max_length=Aircon.LENGTH_LIMITS["protocol"][1])
     # `gt=0` 이 아니라 하한을 쓰는 이유: 저장 컬럼이 `numeric(10, 2)` 라 `0.004` 는
     # 파이썬에서 양수여도 저장되며 `0.00` 으로 반올림돼 CHECK 를 위반한다.
     rated_kw: Decimal = Field(ge=Aircon.RATED_KW_LIMITS[0], le=Aircon.RATED_KW_LIMITS[1])
@@ -172,7 +173,7 @@ class CreateWorkOrderRequest(BaseModel):
 
 # 관리자가 **설정할 수 있는** 상태. 도메인 `MemberStatus` 의 부분집합이고, 빠진 값
 # (`withdrawn`)은 전이 메서드가 없어 갈 수 없다. 나가는 값은 셋 다 담길 수 있으므로
-# `MemberResult.status` 는 enum 을 그대로 쓴다 — 여기만 좁다.
+# `MemberDetailResult.status` 는 enum 을 그대로 쓴다 — 여기만 좁다.
 SettableMemberStatus = Literal["active", "suspended"]
 # 역할·상태는 도메인 enum 을 그대로 쓴다 — pydantic 이 값을 검증하고 모르는 값은 422 다.
 # 전에는 같은 값을 여기서 한 벌 더 적었고, enum 이 늘면 조용히 갈렸다.
