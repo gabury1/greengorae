@@ -30,14 +30,19 @@ from app.core.ports.contracts.membership import MembershipView
 class MembershipQueries(Protocol):
     """소속 투영 계약."""
 
-    def list_memberships(self, member_id: UUID) -> list[MembershipView] | None:
+    def list_memberships(self, member_id: UUID) -> list[MembershipView]:
         """그 회원의 소속 목록(매장 이름·상태를 조인한 투영).
 
         정렬(`status asc, created_at desc, id desc`)이 얹혀 있다.
 
         Returns:
-            회원 자체가 없으면 None. 회원은 있지만 소속이 없으면 빈 리스트(둘을 구분한다 —
-            라우터가 404 와 200 을 가르는 근거다).
+            소속이 없으면 빈 리스트. **회원이 없어도 빈 리스트다** — 존재 판정은 여기서
+            하지 않는다(정본 `MemberRepository.find` 가 진다).
+
+            전에는 회원 부재를 `None` 으로 갈라 돌려줬다. 그 구분을 실제로 쓰는 소비자는
+            넷 중 하나뿐이었고(소속 목록 조회), 나머지 셋은 이미 회원을 손에 든 채 불러
+            `or []` 로 그 답을 **버렸다** — 답을 안 쓰는 `select 1 from members` 가 매 요청
+            SQL 한 문장이었다(2026-08-04).
         """
         ...
 

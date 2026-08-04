@@ -273,9 +273,10 @@ class FakeMembershipQueries:
 
     def list_memberships(self, member_id):
         self.calls.append(("list_memberships", member_id))
-        # None = 회원 자체가 없음. 빈 리스트(소속 없음)와 구분한다.
+        # 존재 판정을 하지 않는다 — 없는 회원도 빈 리스트다(2026-08-04 계약 변경).
+        # 404 를 가르는 것은 정본 `MemberRepository.find` 를 부르는 유스케이스 몫이다.
         if member_id not in self.users:
-            return None
+            return []
         return [membership(member_id=member_id)]
 
     def find_membership(self, membership_id):
@@ -504,7 +505,7 @@ def test_membership_usecases_map_not_found_errors():
     fakes = Fakes()
 
     with pytest.raises(AppException) as exc:
-        ListMembershipsUsecase(fakes.queries).execute(MISSING_MEMBER_ID)
+        ListMembershipsUsecase(fakes.members, fakes.queries).execute(MISSING_MEMBER_ID)
     assert exc.value.error_code == MemberErrorCode.MEMBER_NOT_FOUND
 
     with pytest.raises(AppException) as exc:

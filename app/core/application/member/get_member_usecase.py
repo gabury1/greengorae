@@ -37,5 +37,5 @@ class GetMemberUsecase:
         # 포트가 None을 반환 = 미존재. 유스케이스가 도메인 에러코드로 승격한다.
         if member is None:
             raise AppException(MemberErrorCode.MEMBER_NOT_FOUND)
-        memberships = self.membership_queries.list_memberships(member_id) or []
+        memberships = self.membership_queries.list_memberships(member_id)
         return MemberDetailResult.of(member, memberships)

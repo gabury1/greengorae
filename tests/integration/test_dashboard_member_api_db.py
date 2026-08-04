@@ -162,7 +162,7 @@ def _build_client(engine) -> TestClient:
         user_repo, membership_queries
     )
     app.dependency_overrides[get_list_dashboard_memberships_usecase] = lambda: ListMembershipsUsecase(
-        membership_queries
+        user_repo, membership_queries
     )
     app.dependency_overrides[get_create_dashboard_membership_usecase] = lambda: CreateMembershipUsecase(
         membership_repo, membership_queries, unit_of_work=unit_of_work
@@ -1045,6 +1045,37 @@ def test_search_finds_a_member_by_the_phone_number_as_typed(db_client):
 
     typed = _response_member_ids(client.get("/api/v1/dashboard/users?q=010-5555-1996&limit=200"))
     assert str(EXTRA_ID) in typed, "구분자를 넣어 친 번호로 못 찾는다"
+
+
+def test_get_member_does_not_ask_twice_whether_the_member_exists(db_client):
+    """GET 단건이 회원 존재를 **한 번만** 묻는다.
+
+    ⚠️ 전에는 두 벌이었다 — 유스케이스가 정본 `find` 로 확인해 404 를 올리고, 조회 어댑터가
+    `list_memberships` 안에서 `select 1 from members` 로 또 확인해 `None` 을 돌려줬다.
+    그런데 그 두 번째 답은 호출부에서 `or []` 로 **버려진다**(이미 회원을 손에 들고 있으므로).
+    답을 안 쓰는 질문이 매 요청 SQL 한 문장이었다.
+
+    존재 판정의 소유자는 정본 포트 하나다.
+    """
+    client, engine = db_client
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement, *_rest):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        response = client.get(f"/api/v1/dashboard/users/{OWNER_ID}")
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+    assert response.status_code == 200, response.text
+    # 회원 표를 훑는 문장 중 컬럼을 하나도 안 가져오는 것 = 존재만 묻는 탐침.
+    # (`select(literal(1))` 은 바인드 파라미터로 컴파일돼 `SELECT %(param_1)s ... FROM members` 가 된다.)
+    # ⚠️ `FROM members` 로 찾으면 `FROM memberships` 가 부분문자열로 걸린다 — 뒤 공백까지 본다.
+    normalized = [" ".join(st.split()) for st in statements]
+    probes = [st for st in normalized if "FROM members " in st and "members.id," not in st]
+    assert probes == [], f"존재를 또 묻는다({len(probes)}문장): {probes}"
 
 
 def _response_member_ids(response) -> set[str]:

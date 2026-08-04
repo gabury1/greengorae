@@ -89,7 +89,7 @@ class UpdateMemberUsecase:
         # ⚠️ 구현은 쓰기 트랜잭션이 커밋된 **뒤** 읽는다(전에는 같은 write_tx 안이었다) —
         # 그 사이 소속이 바뀌면 응답의 회원과 소속이 서로 다른 시점을 본다. 표시값이고 뒤에
         # 쓰기가 붙지 않아 감수한다(설계문서 "감수한 비용 — 원자성").
-        memberships = self.membership_queries.list_memberships(member_id) or []
+        memberships = self.membership_queries.list_memberships(member_id)
         return MemberDetailResult.of(member, memberships)
 
 

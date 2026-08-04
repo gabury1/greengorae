@@ -492,7 +492,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         get_dashboard_user_usecase=GetMemberUsecase(member_repository, membership_queries),
         update_dashboard_user_usecase=UpdateMemberUsecase(member_repository, membership_queries),
         suspend_dashboard_user_usecase=SuspendMemberUsecase(member_repository, membership_queries),
-        list_dashboard_memberships_usecase=ListMembershipsUsecase(membership_queries),
+        list_dashboard_memberships_usecase=ListMembershipsUsecase(member_repository, membership_queries),
         # 부여·owner 이전 둘만 UoW 를 받는다 — 조립이 `find_by` 뒤에 `create`/`update` 를
         # 붙이는 자리라 그 둘이 한 트랜잭션이어야 한다. 수정·보관은 U 슬롯 한 번이라
         # 저장소 자신의 `write_tx` 가 이미 경계다(중첩은 UoW 가 거절한다).
