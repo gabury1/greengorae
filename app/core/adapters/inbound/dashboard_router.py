@@ -212,7 +212,7 @@ def get_dashboard_user(
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetMemberUsecase = Depends(get_dashboard_user_usecase),
 ):
-    return SuccessResponse(data=_user_response(usecase.execute(member_id)))
+    return SuccessResponse(data=_user_response(usecase.execute(member_id=member_id)))
 
 
 @dashboard_router.patch("/users/{member_id}", response_model=SuccessResponse[DashboardMemberResponse])
@@ -237,10 +237,12 @@ def update_dashboard_user(
 )
 def suspend_dashboard_user(
     member_id: UUID,
-    admin: DashboardSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: SuspendMemberUsecase = Depends(get_suspend_dashboard_member_usecase),
 ):
-    user = usecase.execute(member_id, admin)
+    # 세션은 인증을 걸기 위해 선언만 한다 — 자기잠금은 위 `forbid_self_target` 이 막고,
+    # 유스케이스는 누가 눌렀는지를 쓰지 않는다(감사 컬럼이 없다).
+    user = usecase.execute(member_id=member_id)
     return SuccessResponse(data=_user_response(user))
 
 
@@ -253,7 +255,7 @@ def list_dashboard_memberships(
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ListMembershipsUsecase = Depends(get_list_dashboard_memberships_usecase),
 ):
-    memberships = usecase.execute(member_id)
+    memberships = usecase.execute(member_id=member_id)
     return SuccessResponse(data=[_membership_response(m) for m in memberships])
 
 

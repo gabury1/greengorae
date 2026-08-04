@@ -73,7 +73,7 @@ class FakeListUsers:
 
 
 class FakeGetUser:
-    def execute(self, member_id):
+    def execute(self, *, member_id):
         return _user(member_id=member_id)
 
 
@@ -101,12 +101,13 @@ class FakeUpdateUser:
 
 
 class FakeSuspendUser:
-    def execute(self, member_id, admin):
+    # 더블 시그니처를 유스케이스와 1:1 로 맞춘다 — `admin` 을 걷은 것이 여기서도 보여야 한다.
+    def execute(self, *, member_id):
         return _user(member_id=member_id, status="suspended")
 
 
 class FakeListMemberships:
-    def execute(self, member_id):
+    def execute(self, *, member_id):
         return [_membership(member_id=member_id)]
 
 

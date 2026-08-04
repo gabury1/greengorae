@@ -20,7 +20,7 @@ class GetMemberUsecase:
         self.member_repository = member_repository
         self.membership_queries = membership_queries
 
-    def execute(self, member_id: UUID) -> MemberDetailResult:
+    def execute(self, *, member_id: UUID) -> MemberDetailResult:
         """회원 한 명의 상세를 돌려준다.
 
         1. 정본에서 회원을 되살린다. 없으면 도메인 에러코드로 승격한다.

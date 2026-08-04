@@ -28,7 +28,7 @@ class ListMembershipsUsecase:
         self.member_repository = member_repository
         self.membership_queries = membership_queries
 
-    def execute(self, member_id: UUID) -> list[MembershipResult]:
+    def execute(self, *, member_id: UUID) -> list[MembershipResult]:
         """그 회원의 소속 목록.
 
         1. 회원이 있는지 정본에 묻는다. 없으면 404 로 올린다.

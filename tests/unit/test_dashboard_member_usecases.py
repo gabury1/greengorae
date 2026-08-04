@@ -353,7 +353,7 @@ def test_list_users_folds_a_phone_shaped_query_with_the_value_object():
 def test_get_user_not_found_maps_to_dashboard_error():
     fakes = Fakes()
     with pytest.raises(AppException) as exc:
-        GetMemberUsecase(fakes.members, fakes.queries).execute(OTHER_MEMBER_ID)
+        GetMemberUsecase(fakes.members, fakes.queries).execute(member_id=OTHER_MEMBER_ID)
 
     assert exc.value.error_code == MemberErrorCode.MEMBER_NOT_FOUND
 
@@ -495,7 +495,7 @@ def test_suspend_user_transitions_the_entity():
     """DELETE 경로는 저장소 슬롯을 새로 열지 않고 정본 U 에 전이 한 줄을 태운다."""
     fakes = Fakes()
 
-    result = SuspendMemberUsecase(fakes.members, fakes.queries, clock=clock).execute(MEMBER_ID, ADMIN)
+    result = SuspendMemberUsecase(fakes.members, fakes.queries, clock=clock).execute(member_id=MEMBER_ID)
 
     assert fakes.members.members[MEMBER_ID].status.value == "suspended"
     assert result.status == "suspended"
@@ -505,7 +505,7 @@ def test_membership_usecases_map_not_found_errors():
     fakes = Fakes()
 
     with pytest.raises(AppException) as exc:
-        ListMembershipsUsecase(fakes.members, fakes.queries).execute(MISSING_MEMBER_ID)
+        ListMembershipsUsecase(fakes.members, fakes.queries).execute(member_id=MISSING_MEMBER_ID)
     assert exc.value.error_code == MemberErrorCode.MEMBER_NOT_FOUND
 
     with pytest.raises(AppException) as exc:
