@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict
 from uuid6 import uuid7
 
 from app.common.error import AppException, DeviceErrorCode
+from app.common.partial_update import NOT_SENT
 from app.core.domain.models.device.enums.aircon_protocol import AirconProtocol
 from app.core.domain.models.device.enums.aircon_status import AirconStatus
 
@@ -219,6 +220,47 @@ class Aircon(BaseModel):
     # 이 레포의 정본 PATCH 예제(wire 스냅샷 `dashboard_update_aircon`)가 무변경
     # rename 이다. "보냈는데 값이 같다"는 오류가 아니라 정상 사용이다.
     # 빈 PATCH 거부는 DTO(`extra="forbid"` + `model_fields_set`, 이미 422)가 진다.
+
+    def change(
+        self,
+        *,
+        now: datetime,
+        name: str | None = NOT_SENT,
+        brand: str | None = NOT_SENT,
+        model: str | None = NOT_SENT,
+        install_location: str | None = NOT_SENT,
+    ) -> None:
+        """PATCH 한 건을 적용한다 — **요청의 어느 키가 어느 행위인가**를 여기서 가른다.
+
+        네 필드가 두 규칙으로 갈린다. 그 차이가 이 메서드의 존재 이유다.
+
+            name · brand              비울 수 없다. 공백은 거부
+            model · install_location  비울 수 있다. `None` 은 "모름으로 되돌림"
+
+        전에는 이 갈래가 응용 층(`UpdateAirconUsecase._mutate`)에 있었고, 거기서는 두 규칙이
+        같은 모양으로 보였다 — 정반대 계약인데 호출부가 둘 다 `if "x" in fields:` 였다.
+        어느 것이 잉여이고 어느 것이 안전장치인지 코드만 봐서는 구별할 수 없었다.
+
+        **인자 이름이 곧 요청 필드명이다** — 호출부가 `**fields` 로 언팩한다. 모르는 키는
+        `TypeError` 가 되므로 채널(`UpdateAirconRequest`, `extra="forbid"`)이 먼저 막아야 한다.
+
+        Raises:
+            AppException: 공백뿐이면 AIRCON_PROFILE_FIELD_EMPTY, 상한을 넘으면
+                …_TOO_LONG / …_TOO_SHORT.
+        """
+        # 비울 수 없는 둘은 한 번에 넘긴다 — `change_profile` 이 `None` 을 "안 바꿈" 으로
+        # 읽으므로 표식을 그 자리 값으로 바꿔 준다.
+        if name is not NOT_SENT or brand is not NOT_SENT:
+            self.change_profile(
+                name=None if name is NOT_SENT else name,
+                brand=None if brand is NOT_SENT else brand,
+                now=now,
+            )
+        # 비울 수 있는 둘은 **보냈을 때만** 부른다. 안 보낸 것을 넘기면 그게 곧 비우기다.
+        if model is not NOT_SENT:
+            self.change_model(model, now=now)
+        if install_location is not NOT_SENT:
+            self.change_install_location(install_location, now=now)
 
     def change_profile(
         self,

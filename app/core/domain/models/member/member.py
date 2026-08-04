@@ -5,13 +5,14 @@ from __future__ import annotations
 import re
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Any, ClassVar, Optional
+from typing import ClassVar, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from uuid6 import uuid7
 
 from app.common.error import AppException, MemberErrorCode
+from app.common.partial_update import NOT_SENT
 
 
 # provider 가 표시 이름을 안 줄 때 쓰는 기본 이름. 회원에게 이름이 없는 상태를 만들지 않는
@@ -19,13 +20,10 @@ from app.common.error import AppException, MemberErrorCode
 # 넘겼고, 그래서 "이름이 어떻게 정해지는가"가 회원 밖에 있었다.
 DEFAULT_MEMBER_NAME = "사용자"
 
-# "안 보냈다"와 "`None` 을 보냈다"를 가르는 표식. 기본값을 `None` 으로 두면 전화번호 지우기
-# (`{"phone": null}`)가 "안 보냄"과 같은 모양이 되어, 지우기가 조용한 no-op 이 된다.
-#
-# **공개인 이유**: 부분 수정 요청이 지나는 층(라우터 → 유스케이스 → 엔티티)이 같은 표식을
-# 써야 그 구분이 끝까지 산다. 중간에 한 층만 `None` 을 기본값으로 두면 거기서 두 뜻이
-# 합쳐지고, 그 뒤로는 아무도 되살릴 수 없다.
-NOT_SENT: Any = object()
+# 부분 수정 표식은 `app/common/partial_update` 가 소유한다 — device 도 같은 것을 쓰므로
+# 한 도메인 안에 두면 다른 쪽이 그것을 import 하며 도메인끼리 묶인다. 여기서 다시 내보내는
+# 것은 `from ...member import NOT_SENT` 로 쓰던 자리를 안 깨기 위해서다.
+NOT_SENT = NOT_SENT
 
 
 class Member(BaseModel):
@@ -207,9 +205,7 @@ class Member(BaseModel):
             requested = {
                 "name": self._clean_name(name) if isinstance(name, str) else None,
                 "email": (
-                    Email.model_validate(email)
-                    if email is not None and email is not NOT_SENT
-                    else None
+                    Email.model_validate(email) if email is not None and email is not NOT_SENT else None
                 ),
             }
             changed = {
@@ -293,11 +289,7 @@ class Member(BaseModel):
         # 탈퇴로 **가는** 전이도 없다 — `withdraw()` 를 걷었으므로(2026-07-28) 이 문이 열려
         # 있으면 그것이 뒷문이 된다. 전에는 응용 층이 `"suspended"`·`"active"` 두 값만
         # 통과시켜 막았고, 그래서 막는 이유가 도메인 밖에 있었다(2026-08-04).
-        if (
-            self.status is MemberStatus.WITHDRAWN
-            or target is MemberStatus.WITHDRAWN
-            or target is self.status
-        ):
+        if self.status is MemberStatus.WITHDRAWN or target is MemberStatus.WITHDRAWN or target is self.status:
             raise AppException(MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN)
         self.status = target
         self.updated_at = now
@@ -311,7 +303,7 @@ def is_usable_state(status: MemberStatus | str, withdrawn_at: datetime | None) -
     """상태 두 값만으로 "이 회원을 쓸 수 있나"를 판정한다.
 
     엔티티가 있으면 `Member.is_usable()` 을 쓴다. 이 함수는 **엔티티를 못 세우는 자리**를 위한
-    것이다 — 읽기 투영(`AuthMember`)만 손에 쥔 곳, 원시값 두 개만 받는 도메인 서비스, 두 컬럼만
+    것이다 — 읽기 투영(`SessionMemberView`)만 손에 쥔 곳, 원시값 두 개만 받는 도메인 서비스, 두 컬럼만
     조회한 어댑터. 그 자리들이 같은 조건을 각자 적고 있으면 정책이 바뀔 때 한쪽만 고치는 사고가 난다.
 
     SQL 단계에서 거르는 자리는 또 다르다 — 아직 읽지 않은 행이라 파이썬 판정을 못 쓴다.
