@@ -1,4 +1,20 @@
-"""디바이스(허브/노드) 제어 HTTP 인바운드 어댑터."""
+"""디바이스(허브/노드) 제어 HTTP 인바운드 어댑터.
+
+NOTE **여기 여덟 라우트는 프로덕션 호출 0건이다**(2026-08-04 측정 · 최근 11일 189,568줄).
+같은 로그에서 대시보드 축은 1368건까지 잡히므로 부재가 증거다. 404 조차 없다 — 요청이
+서버에 닿은 적이 없다.
+
+**죽었다고 단정하지 않는다.** `greengorae-dashboard` 에 이 경로를 부르는 코드가 실재한다
+(`sendSetInterval`·`sendSetProtocol`·`set-protocol-panel.tsx`). 만들어 뒀는데 안 밟히는
+상태이고, 왜 0건인지는 아직 안 밝혔다.
+
+그래서 **고치는 대신 닫아만 뒀다** — 자격과 감사는 세웠고, 소속 검증·Result·MAC 값객체는
+백로그 J 로 미뤘다. 착수 조건은 "호출자가 정해질 때".
+
+다시 재는 법:
+    ssh -i ~/.claude/skills/tm-db/tempio-deploy.pem ubuntu@15.164.32.197 \\
+      'docker logs --since 264h tempio-server 2>&1 | grep -c devices'
+"""
 
 from fastapi import APIRouter, Depends, Security
 
@@ -27,7 +43,7 @@ from app.core.ports.external.dashboard_auth import DashboardSession
 device_router = APIRouter(prefix="/devices", tags=["devices"])
 
 
-# NOTICE **자격은 대시보드 관리자 세션이다**(2026-08-04). 전에는 전역 `X-API-Key` 하나로
+# NOTE **자격은 대시보드 관리자 세션이다**(2026-08-04). 전에는 전역 `X-API-Key` 하나로
 # 막았는데 그 키에는 **누가 눌렀는지가 없다** — 허브·노드 리셋처럼 되돌릴 수 없는 동작에
 # 감사가 없다는 뜻이다. 이 경로의 유일한 호출자가 대시보드인 것은 실측으로 확인했다
 # (펌웨어 소스에 `/devices` 문자열 0건, 허브는 MQTT 로만 말한다). 프론트는 이미 모든
