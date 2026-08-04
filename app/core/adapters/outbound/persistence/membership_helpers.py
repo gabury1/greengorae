@@ -50,9 +50,7 @@ from app.core.adapters.outbound.persistence.orm.member import MemberRow, Members
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.domain.models.member.member import is_usable_state
 from app.core.domain.services.member import membership_rules_service
-from app.core.ports.contracts.member import (
-    MembershipView,
-)
+from app.core.ports.contracts.membership import MembershipView
 
 # 멤버십 조회 경로(fetch_memberships·fetch_memberships_for_members·fetch_membership)가
 # 공유하는 projection 컬럼 목록(SELECT 목록과 매퍼가 갈리지 않도록 한곳에서 정의). 순서·키는

@@ -19,7 +19,7 @@ from app.common.clock import utc_now
 from app.core.application.membership.membership_grants import grant as grant_membership
 from app.core.application.membership.membership_projection import membership_projection
 from app.core.domain.models.member.enums.store_role import StoreRole
-from app.core.ports.contracts.member import MembershipView, DashboardMembershipRole
+from app.core.ports.contracts.membership import DashboardMembershipRole, MembershipView
 from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.membership_repository import MembershipRepository
 from app.core.ports.unit_of_work import UnitOfWork

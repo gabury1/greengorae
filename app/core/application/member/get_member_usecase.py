@@ -13,7 +13,8 @@ from uuid import UUID
 
 from app.common.error import AppException, MemberErrorCode
 from app.core.domain.models.member.member import Member
-from app.core.ports.contracts.member import DashboardMemberStatus, MembershipView
+from app.core.ports.contracts.member import DashboardMemberStatus
+from app.core.ports.contracts.membership import MembershipView
 from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.member_repository import MemberRepository
 

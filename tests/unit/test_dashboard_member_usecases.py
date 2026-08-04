@@ -46,11 +46,8 @@ from app.core.domain.models.member.member import Member, MemberStatus
 from app.core.domain.models.member.membership import Membership
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.application.member.get_member_usecase import MemberResult
-from app.core.ports.contracts.member import (
-    MembershipView,
-    MemberListView,
-    MemberView,
-)
+from app.core.ports.contracts.member import MemberListView, MemberView
+from app.core.ports.contracts.membership import MembershipView
 
 MEMBER_ID = UUID("11111111-1111-7111-8111-111111111111")
 OTHER_MEMBER_ID = UUID("22222222-2222-7222-8222-222222222222")

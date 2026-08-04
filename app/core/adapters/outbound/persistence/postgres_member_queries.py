@@ -24,11 +24,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.adapters.outbound.persistence import membership_helpers
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.domain.models.member.member import Member
-from app.core.ports.contracts.member import (
-    DashboardMemberStatus,
-    MemberListView,
-    MemberView,
-)
+from app.core.ports.contracts.member import DashboardMemberStatus, MemberListView, MemberView
 from app.core.ports.queries.member_queries import MemberQueries
 
 # 회원 projection 컬럼 목록. 순서·키는 옛 raw SQL 과 1:1 이고, `.mappings()` 키는 컬럼명 그대로다.

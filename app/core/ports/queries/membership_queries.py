@@ -21,7 +21,7 @@ NOTICE 이 포트는 2026-08-04 에 `AdminQueries` 를 가르며 생겼다 — �
 from typing import Protocol, runtime_checkable
 from uuid import UUID
 
-from app.core.ports.contracts.member import MembershipView
+from app.core.ports.contracts.membership import MembershipView
 
 
 # runtime_checkable: 구조적 타이핑(덕 타이핑)이라 어댑터가 명시적 상속 없이도

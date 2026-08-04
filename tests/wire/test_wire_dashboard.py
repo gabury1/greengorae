@@ -98,12 +98,10 @@ from app.core.ports.contracts.work_order import (
     WorkOrderDeviceView,
     WorkOrderSummaryView,
 )
+from app.core.application.membership.transfer_store_owner_usecase import OwnerTransferResult
 from app.core.application.member.get_member_usecase import MemberResult
 from app.core.application.member.list_members_usecase import MemberListResult
-from app.core.ports.contracts.member import (
-    DashboardOwnerTransfer,
-    MembershipView,
-)
+from app.core.ports.contracts.membership import MembershipView
 
 from tests.wire.conftest import (
     AIRCON_ID,
@@ -379,7 +377,7 @@ def test_wire_dashboard_transfer_store_owner(wire_app, client):
     stub(
         wire_app,
         get_transfer_store_owner_usecase,
-        DashboardOwnerTransfer(store_id=STORE_UUID, owner=MEMBERSHIP, previous_owner=None),
+        OwnerTransferResult(store_id=STORE_UUID, owner=MEMBERSHIP, previous_owner=None),
     )
 
     response = client.put(f"{BASE}/stores/{STORE_ID}/owner", json={"member_id": MEMBER_ID})

@@ -15,7 +15,7 @@ from app.common.clock import utc_now
 from app.common.error import AppException, MemberErrorCode
 from app.core.application.membership.membership_mutations import membership_mutation
 from app.core.application.membership.membership_projection import membership_projection
-from app.core.ports.contracts.member import MembershipView
+from app.core.ports.contracts.membership import MembershipView
 from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.membership_repository import MembershipRepository
 

@@ -138,16 +138,14 @@ from app.core.application import (
     UpdateMemberUsecase,
 )
 from app.core.application.member.get_member_usecase import MemberResult
-from app.core.ports.contracts.member import (
-    DashboardMembership,
-)
+from app.core.ports.contracts.membership import MembershipView
 from app.core.domain.models.store.values.schedule import StoreSchedule
 from app.core.ports.external.dashboard_auth import DashboardSession
 
 dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 
-def _membership_response(membership: DashboardMembership) -> DashboardMembershipResponse:
+def _membership_response(membership: MembershipView) -> DashboardMembershipResponse:
     return DashboardMembershipResponse(
         id=membership.id,
         member_id=membership.member_id,

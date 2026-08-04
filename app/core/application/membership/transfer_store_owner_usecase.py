@@ -4,23 +4,38 @@
 핵심 책임: 조립(`membership_grants.promote_to_owner`)을 한 트랜잭션으로 돌리고, 결과를 이전
       결과 계약으로 조립한다.
 주의: **기존 owner 를 강등하지 않는다.** 스키마가 매장당 다중 owner 를 허용하고, 응답의
-      `previous_owner` 는 오늘 항상 `null` 이다(`ports/contracts/member.DashboardOwnerTransfer`
-      주석). 그래서 조립에 `from_member_id` 인자가 없다 — 점유자 0인 파라미터를 미리 두면
+      `previous_owner` 는 오늘 항상 `null` 이다(아래 `OwnerTransferResult`). 그래서 조립에 `from_member_id` 인자가 없다 — 점유자 0인 파라미터를 미리 두면
       다음 사람이 그것을 채우려다 계약을 조용히 바꾼다.
 ⚠️ 투영 읽기는 UoW 블록 **밖**이다(`create_membership_usecase` 와 같은 이유).
 주요 협력자: MembershipRepository(정본 C·R·U), UnitOfWork(트랜잭션 경계),
       membership_grants.promote_to_owner, MembershipQueries(소속 투영).
 """
 
+from dataclasses import dataclass
 from uuid import UUID
 
 from app.common.clock import utc_now
 from app.core.application.membership.membership_grants import promote_to_owner
 from app.core.application.membership.membership_projection import membership_projection
-from app.core.ports.contracts.member import DashboardOwnerTransfer
+from app.core.ports.contracts.membership import MembershipView
 from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.membership_repository import MembershipRepository
 from app.core.ports.unit_of_work import UnitOfWork
+
+
+@dataclass(frozen=True)
+class OwnerTransferResult:
+    """소유권 이전 한 건이 응용을 떠나는 모양.
+
+    2026-08-04 전에는 `ports.contracts.member.DashboardOwnerTransfer` 였다 — 이 유스케이스가
+    **조립하는데** 계약 층에 있었다. 결과는 그것을 만드는 유스케이스가 품는다.
+    """
+
+    store_id: UUID  # 소유권이 옮겨간 매장
+    owner: MembershipView  # 새 owner 의 소속 투영(매장 이름·상태 포함)
+    # 기존 owner. **오늘은 항상 None 이다** — 강등이 이 연산 범위 밖이고(스키마상 다중 owner
+    # 허용) 필드는 API 계약상 유지한다. 채우려면 강등을 먼저 정해야 한다.
+    previous_owner: MembershipView | None
 
 
 class TransferStoreOwnerUsecase:
@@ -37,7 +52,7 @@ class TransferStoreOwnerUsecase:
         self.unit_of_work = unit_of_work
         self.clock = clock
 
-    def execute(self, *, store_id: UUID, member_id: UUID) -> DashboardOwnerTransfer:
+    def execute(self, *, store_id: UUID, member_id: UUID) -> OwnerTransferResult:
         owner = promote_to_owner(
             self.unit_of_work,
             self.membership_repository,
@@ -45,7 +60,7 @@ class TransferStoreOwnerUsecase:
             store_id=store_id,
             now=self.clock(),
         )
-        return DashboardOwnerTransfer(
+        return OwnerTransferResult(
             store_id=store_id,
             owner=membership_projection(self.membership_queries, owner.id),
             # 기존 owner 강등은 이 연산 범위 밖(스키마상 다중 owner 허용) → 표기하지 않는다.

@@ -12,7 +12,7 @@
 from uuid import UUID
 
 from app.common.error import AppException, MemberErrorCode
-from app.core.ports.contracts.member import MembershipView
+from app.core.ports.contracts.membership import MembershipView
 from app.core.ports.queries.membership_queries import MembershipQueries
 
 
