@@ -14,7 +14,9 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from app.core.application.member.result.member_detail_result import MemberDetailResult
-from app.core.domain.models.member.member import MemberStatus
+from pydantic import ValidationError
+
+from app.core.domain.models.member.member import MemberStatus, Phone
 from app.core.ports.queries.member_queries import MemberQueries
 
 
@@ -44,7 +46,9 @@ class ListMembersUsecase:
         2. 돌아온 View 를 Result 로 옮긴다 — 화면에 무엇을 실을지는 응용이 정한다.
 
         Args:
-            query: 검색어. 이메일·이름·전화번호를 부분일치로 훑는다.
+            query: 검색어. 이메일·이름·전화번호를 부분일치로 훑는다. 전화번호로 읽히면
+                값객체 표기로 접은 항을 함께 건다 — 사용자는 `010-5555-1996` 처럼 치는데
+                저장은 숫자만이라, 접지 않으면 자기 눈에 보이는 번호로 못 찾는다.
             status: `"active"` · `"suspended"`. 없으면 안 거른다.
             store_id: 그 매장에 **활성 소속**이 있는 회원만.
             limit: 한 페이지 크기.
@@ -53,6 +57,7 @@ class ListMembersUsecase:
         """
         view = self.member_queries.list_members(
             query=query,
+            phone_query=_as_phone(query),
             status=status,
             store_id=store_id,
             limit=limit,
@@ -61,3 +66,20 @@ class ListMembersUsecase:
             items=[MemberDetailResult.of(item.member, item.memberships) for item in view.items],
             total=view.total,
         )
+
+
+def _as_phone(query: str | None) -> str | None:
+    """검색어가 전화번호로 읽히면 값객체 표기로 접어 돌려준다. 아니면 `None`.
+
+    **정규화의 소유자는 `Phone` 값객체 하나다.** 여기서 규칙을 다시 적거나 SQL 로 컬럼을
+    접으면 같은 규칙이 두 벌이 되고, 그 둘이 갈리는 날 화면과 검색이 어긋난다 — 저장된
+    번호가 두 표기로 갈려 목록 검색이 그걸 못 찾던 것이 정확히 그 사고였다.
+
+    이름·이메일 검색어는 값객체가 거절하므로 `None` 이 되어 이 항이 안 걸린다.
+    """
+    if not query:
+        return None
+    try:
+        return Phone.model_validate(query).value
+    except ValidationError:
+        return None

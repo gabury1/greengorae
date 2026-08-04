@@ -42,14 +42,19 @@ class MemberQueries(Protocol):
         self,
         *,
         query: str | None = None,
+        phone_query: str | None = None,
         status: MemberStatus | None = None,
         store_id: UUID | None = None,
         limit: int = 50,
     ) -> MemberListView:
         """검색어·상태·매장으로 좁힌 한 페이지와 필터 적용 후 전체 건수.
 
+        Args:
+            query: 이메일·이름·전화번호를 훑는 부분일치 검색어.
+            phone_query: 같은 검색어를 전화번호 표기로 접은 것(응용이 값객체로 접어 넘긴다).
+                전화번호로 안 읽히면 `None` 이고, 그러면 이 항을 걸지 않는다.
         Returns:
             `items`(잘라낸 페이지)와 `total`(전체 건수)을 분리해 담은 목록 View.
-            **화면 모양이 아니다** — 그 조립은 응용이 진다(`MemberResult.of`).
+            **화면 모양이 아니다** — 그 조립은 응용이 진다(`MemberDetailResult.of`).
         """
         ...

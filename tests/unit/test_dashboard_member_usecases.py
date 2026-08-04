@@ -239,9 +239,18 @@ class FakeMemberQueries:
         self.calls = calls
         self.users = users
 
-    def list_members(self, *, query=None, status=None, store_id=None, limit=50):
+    def list_members(self, *, query=None, phone_query=None, status=None, store_id=None, limit=50):
         self.calls.append(
-            ("list_members", {"query": query, "status": status, "store_id": store_id, "limit": limit})
+            (
+                "list_members",
+                {
+                    "query": query,
+                    "phone_query": phone_query,
+                    "status": status,
+                    "store_id": store_id,
+                    "limit": limit,
+                },
+            )
         )
         # 어댑터와 같은 모양으로 **View** 를 돌려준다 — Result 로 옮기는 일은 유스케이스 몫이다.
         # 더블이 Result 를 바로 주면 그 매핑이 테스트에서 통째로 빠진다.
@@ -313,9 +322,31 @@ def test_list_users_passes_filters_to_repository():
     assert fakes.calls == [
         (
             "list_members",
-            {"query": "owner", "status": "active", "store_id": STORE_ID, "limit": 20},
+            {
+                "query": "owner",
+                # 이름 검색어는 `Phone` 값객체가 거절한다 — 전화번호 항이 안 걸린다.
+                "phone_query": None,
+                "status": "active",
+                "store_id": STORE_ID,
+                "limit": 20,
+            },
         )
     ]
+
+
+def test_list_users_folds_a_phone_shaped_query_with_the_value_object():
+    """전화번호로 읽히는 검색어는 값객체 표기로 접어 함께 넘긴다.
+
+    사용자는 `010-5555-1996` 처럼 치는데 저장은 숫자만이라, 접지 않으면 자기 눈에 보이는
+    번호로 못 찾는다. **정규화의 소유자는 `Phone` 하나여야 하므로** 유스케이스가 값객체로
+    접고, SQL 은 컬럼을 건드리지 않는다.
+    """
+    fakes = Fakes()
+
+    ListMembersUsecase(fakes.member_queries).execute(query="010-5555-1996")
+
+    assert fakes.calls[0][1]["query"] == "010-5555-1996"  # 이름·이메일 항은 원문 그대로
+    assert fakes.calls[0][1]["phone_query"] == "01055551996"
 
 
 def test_get_user_not_found_maps_to_dashboard_error():

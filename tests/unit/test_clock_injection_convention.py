@@ -170,6 +170,11 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
         # 즉 운영 DB 에 DB 시계로 찍힌 members 행이 실재하고,
         # `postgres_member_queries.list_members` 의 정렬이 거기서 두 시계를 섞는다.
         "scripts/seed-live.sh": "비-Python",
+        # ⚠️ **타임스탬프를 안 쓴다.** 검출기가 `members` 를 UPDATE 한다는 이유로 잡은
+        # 자리다. `phone` 표기만 값객체 표기로 접고 `updated_at` 은 일부러 안 건드린다 —
+        # 같은 번호를 다르게 적어 둔 것을 고친 것이라 "이 회원이 수정됐다"가 아니다.
+        # 움직이면 "언제 바뀐 회원인가"가 흐려진다(엔티티가 무변경을 no-op 으로 두는 근거와 같다).
+        "migrations/versions/20260804_0001_normalize_member_phones.py": "마이그레이션",
     },
     "aircons": {
         "app/core/adapters/outbound/persistence/postgres_aircon_repository.py"

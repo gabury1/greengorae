@@ -12,7 +12,7 @@ NOTICE 컬럼 목록(`_MEMBER_COLUMNS`)은 한동안 `member_row_converters.py` 
 행→투영 매퍼와 함께 있었다. 정본 저장소도 같은 것을 쓰던 시절에 두 어댑터가 서로를 import 할
 수 없어 밖으로 뺐던 것인데, 정본 R/U 가 투영이 아니라 엔티티를 돌려주게 되면서(2026-08-01)
 **공유할 상대가 사라졌다.** 2026-08-04 에 여기로 되돌렸고, 같은 날 매퍼는 아예 사라졌다 —
-화면 모양을 만드는 일이 응용의 Result 로 갔기 때문이다(`MemberResult.of`). 여기 남은 것은
+화면 모양을 만드는 일이 응용의 Result 로 갔기 때문이다(`MemberDetailResult.of`). 여기 남은 것은
 "행에서 엔티티를 세운다"뿐이다.
 """
 
@@ -51,11 +51,14 @@ class PostgresMemberQueries(MemberQueries):
         self,
         *,
         query: str | None = None,
+        phone_query: str | None = None,
         status: MemberStatus | None = None,
         store_id: UUID | None = None,
         limit: int = 50,
     ) -> MemberListView:
-        conditions = self._list_filters(query=query, status=status, store_id=store_id)
+        conditions = self._list_filters(
+            query=query, phone_query=phone_query, status=status, store_id=store_id
+        )
         with self.session_factory() as session:
             total = session.execute(
                 select(func.count()).select_from(MemberRow).where(*conditions)
@@ -79,7 +82,7 @@ class PostgresMemberQueries(MemberQueries):
             # `01012345678` 로 갈린 채 나갔고 목록 검색이 그걸 못 찾았다.
             #
             # **화면 모양으로 옮기지는 않는다.** 여기가 만드는 것은 View 고, 무엇을 실어
-            # 보낼지는 응용의 Result 가 정한다(`MemberResult.of`).
+            # 보낼지는 응용의 Result 가 정한다(`MemberDetailResult.of`).
             items = [
                 MemberView(
                     member=Member.model_validate(row, from_attributes=True),
@@ -93,6 +96,7 @@ class PostgresMemberQueries(MemberQueries):
         self,
         *,
         query: str | None,
+        phone_query: str | None,
         status: MemberStatus | None,
         store_id: UUID | None,
     ) -> list:
@@ -101,13 +105,17 @@ class PostgresMemberQueries(MemberQueries):
         conditions: list = []
         if query:
             pattern = f"%{query.strip().lower()}%"
-            conditions.append(
-                or_(
-                    func.lower(func.coalesce(MemberRow.email, "")).like(pattern),
-                    func.lower(MemberRow.name).like(pattern),
-                    func.lower(func.coalesce(MemberRow.phone, "")).like(pattern),
-                )
-            )
+            terms = [
+                func.lower(func.coalesce(MemberRow.email, "")).like(pattern),
+                func.lower(MemberRow.name).like(pattern),
+                func.lower(func.coalesce(MemberRow.phone, "")).like(pattern),
+            ]
+            # 응용이 값객체로 접어 준 표기. 사용자가 `010-5555-1996` 처럼 쳐도 저장 표기
+            # (숫자만)와 맞는다. 정규화 규칙을 여기 다시 적지 않는 이유는 그 소유자가
+            # `Phone` 하나여야 하기 때문이다.
+            if phone_query:
+                terms.append(func.coalesce(MemberRow.phone, "").like(f"%{phone_query}%"))
+            conditions.append(or_(*terms))
         if status:
             conditions.append(MemberRow.status == status)
         if store_id:
