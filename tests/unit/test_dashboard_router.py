@@ -9,6 +9,11 @@ from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.application.control.manual_control_usecase import ManualControlResult
 from app.core.ports.external.dashboard_auth import DashboardSession
 
+# GET `/stores/{store_id}` 는 path 를 `UUID` 로 받는다 — 비-UUID 는 라우터에서 422 로
+# 걸려 유즈케이스까지 오지 않는다(`test_dashboard_router_path_validation.py`).
+# `/commands` 갈래는 아직 `str` 이라 그쪽 테스트는 `"store-1"` 을 그대로 쓴다.
+_STORE_ID = "11111111-1111-4111-8111-111111111111"
+
 
 class FakeManualControlUsecase:
     def __init__(self):
@@ -135,7 +140,7 @@ def test_dashboard_store_detail_passes_latest_metric_through():
     client = build_test_client(FakeManualControlUsecase())
     client.app.dependency_overrides[get_dashboard_store_detail_usecase] = lambda: FakeGetStoreDetailUsecase()
 
-    response = client.get("/api/v1/dashboard/stores/store-1")
+    response = client.get(f"/api/v1/dashboard/stores/{_STORE_ID}")
 
     assert response.status_code == 200
     assert response.json()["data"]["latest_metric"] == {
@@ -183,7 +188,7 @@ def test_dashboard_store_detail_includes_owner():
     client = build_test_client(FakeManualControlUsecase())
     client.app.dependency_overrides[get_dashboard_store_detail_usecase] = lambda: FakeGetStoreDetailUsecase()
 
-    response = client.get("/api/v1/dashboard/stores/store-1")
+    response = client.get(f"/api/v1/dashboard/stores/{_STORE_ID}")
 
     assert response.status_code == 200
     assert response.json()["data"]["owner"] == {
@@ -242,7 +247,7 @@ def test_dashboard_store_detail_includes_aircon_model():
     client = build_test_client(FakeManualControlUsecase())
     client.app.dependency_overrides[get_dashboard_store_detail_usecase] = lambda: FakeGetStoreDetailUsecase()
 
-    response = client.get("/api/v1/dashboard/stores/store-1")
+    response = client.get(f"/api/v1/dashboard/stores/{_STORE_ID}")
 
     assert response.status_code == 200
     aircon = response.json()["data"]["aircons"][0]

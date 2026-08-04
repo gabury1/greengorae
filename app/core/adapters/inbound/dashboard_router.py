@@ -418,11 +418,15 @@ def list_stores(
 
 @dashboard_router.get("/stores/{store_id}", response_model=SuccessResponse[DashboardStoreDetailResponse])
 def get_store_detail(
-    store_id: str,
+    # `UUID` 로 받고 아래에서 `str()` 로 접는다 — 조회 포트
+    # (`StoreQueries.get_store_detail(store_id: str)`)는 `str` 계약을 유지한다.
+    # **계약 변경이다(실측)**: 전에는 `not-a-uuid` 가 그대로 SQL 에 실려
+    # `psycopg.errors.InvalidTextRepresentation` → 번역 없는 500 이었다. 이제 422 다.
+    store_id: UUID,
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetStoreDetailUsecase = Depends(get_dashboard_store_detail_usecase),
 ):
-    detail = usecase.execute(store_id)
+    detail = usecase.execute(str(store_id))
     return SuccessResponse(
         data=DashboardStoreDetailResponse(
             id=detail.id,
@@ -914,11 +918,13 @@ def _schedule_to_response(schedule: StoreSchedule) -> StoreScheduleResponse:
     response_model=SuccessResponse[StoreScheduleResponse],
 )
 def get_store_schedule(
-    store_id: str,
+    # 바로 아래 PUT 과 같은 이유로 `UUID` 다 — 조회 포트가 `str` 계약이라
+    # 경계에서 `str()` 로 접는다. 전에는 비-UUID 가 번역 없는 500 이었다.
+    store_id: UUID,
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetStoreScheduleUsecase = Depends(get_get_store_schedule_usecase),
 ):
-    schedule = usecase.execute(store_id)
+    schedule = usecase.execute(str(store_id))
     return success(_schedule_to_response(schedule))
 
 
@@ -941,10 +947,9 @@ def save_store_schedule(
     #  `-H` 는 단일 파일 grep 이 파일명을 안 붙이는 것을 막는다 —
     #  `tests/unit/test_counting_commands_are_alive.py` 가 그 접두사로 자기참조를 잰다.)
     #
-    # 그 출력의 라우트 중 아래는 같은 번역 없는 500 이 **그대로 열려 있다**(실측):
-    #   · GET `/stores/{store_id}`          → `PostgresStoreQueries.get_store_detail` 이
-    #                                          `stores.id`(uuid) 와 직접 비교한다
-    #   · GET `/stores/{store_id}/schedule` → 조회 갈래가 `str` 계열이라 그대로 뒀다
+    # 여기서 이름으로 지목했던 매장 조회 둘(GET `/stores/{store_id}` ·
+    # GET `/stores/{store_id}/schedule`)은 **닫혔다** — 조회 포트의 `str` 계약은
+    # 그대로 두고 핸들러가 `str(store_id)` 로 접는 모양이다.
     # 나머지 `str` 자리가 500 인지 아닌지는 **각자 재라** — 여기서 전칭으로 주장하지 않는다.
     store_id: UUID,
     req: StoreScheduleRequest,
