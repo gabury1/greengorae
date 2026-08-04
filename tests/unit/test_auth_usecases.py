@@ -633,7 +633,7 @@ def test_join_store_verifies_join_token_uses_invitation_transaction_and_issues_s
     # 새 refresh 행)이 쓴다 — 두 블록은 겹치지 않는다(겹치면 FakeUnitOfWork 가 터진다).
     usecase = JoinStoreUsecase(redeem, repo, tokens, repo.uow, clock=lambda: NOW)
 
-    result = usecase.execute("join-store-token", "ABCD-1234")
+    result = usecase.execute(join_store_token="join-store-token", invite_code="ABCD-1234")
 
     assert redeem.calls == [(MEMBER_ID, "ABCD-1234", NOW)]
     # 합류 직후 발급도 같은 조립을 탄다 — 새 행이 트랜잭션 안에서 만들어졌는가.
@@ -660,7 +660,7 @@ def test_join_store_rejects_non_active_store_after_transaction_result(store_stat
     usecase = JoinStoreUsecase(redeem, repo, FakeTokenService(), repo.uow, clock=lambda: NOW)
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute("join-store-token", "ABCD-1234")
+        usecase.execute(join_store_token="join-store-token", invite_code="ABCD-1234")
 
     assert_error(exc_info, AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
 
@@ -671,7 +671,7 @@ def test_join_store_allows_onboarding_store_and_issues_session():
     redeem = FakeRedeemStoreInvitationUsecase(membership_context(store_status="ONBOARDING"))
     usecase = JoinStoreUsecase(redeem, repo, FakeTokenService(), repo.uow, clock=lambda: NOW)
 
-    result = usecase.execute("join-store-token", "ABCD-1234")
+    result = usecase.execute(join_store_token="join-store-token", invite_code="ABCD-1234")
 
     assert result.membership_status == "active"
     assert result.access_token == "access-1"
@@ -693,7 +693,7 @@ def test_join_store_staff_invite_on_onboarding_store_creates_active_staff_member
     )
     usecase = JoinStoreUsecase(redeem, repo, tokens, repo.uow, clock=lambda: NOW)
 
-    result = usecase.execute("join-store-token", "ABCD-1234")
+    result = usecase.execute(join_store_token="join-store-token", invite_code="ABCD-1234")
 
     assert result.store_role == "staff"
     assert result.membership_status == "active"

@@ -1,5 +1,7 @@
 """DEVELOPMENT TEST ONLY. 개발/테스트 환경에서 임의 멤버십에 세션 토큰쌍(access/refresh)을 발급하는 유스케이스 — 프로덕션 배포 전 제거."""
 
+from uuid import UUID
+
 from app.common.clock import utc_now
 from app.common.error import AppException, AuthErrorCode
 from app.core.application.auth.helpers.session_builder import session_issued
@@ -39,7 +41,7 @@ class DevAuthTokenUsecase:
 
     # req 는 원시값으로 받는다(HTTP DTO 를 모른다) — 라우터가 request.member_id/store_id 를
     # 풀어서 넘긴다. 덕분에 이 usecase 는 HTTP 외 채널(테스트/CLI)에서도 그대로 호출 가능.
-    def execute(self, member_id=None, store_id=None):
+    def execute(self, *, member_id: UUID | None = None, store_id: UUID | None = None):
         """요청 조합으로 멤버십 컨텍스트를 확보해 개발용 세션 토큰쌍을 발급한다(비활성 시 거부)."""
         # 운영 안전장치: 명시적으로 켜지 않으면 개발 토큰 발급 경로를 차단.
         if not self.enabled:

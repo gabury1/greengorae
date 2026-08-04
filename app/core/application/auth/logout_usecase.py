@@ -31,7 +31,7 @@ class LogoutUsecase:
         self.clock = clock
 
     # req 는 원시값으로 받는다(HTTP DTO 를 모른다) — 라우터가 request.refresh_token 을 풀어 넘긴다.
-    def execute(self, refresh_token):
+    def execute(self, *, refresh_token: str):
         """리프레시 토큰을 검증하고 아직 살아있으면 폐기해 로그아웃을 확정한다(멱등)."""
         now = self.clock()
         claims = self.token_verifier.verify_refresh_token(refresh_token)

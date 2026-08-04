@@ -13,14 +13,19 @@ from app.core.domain.services.auth_service import (
     REFRESH_TOKEN_TTL,
     grant_tokens,
 )
-from app.core.ports.contracts.session import StoreJoinRequired, StoreJoinToken
+from app.core.ports.contracts.session import SessionIssued, StoreJoinRequired, StoreJoinToken
 from app.core.domain.models.member.member import Member
 from app.core.ports.queries.auth_queries import AuthQueries
 from app.core.ports.repositories.auth_repository import AuthRepository
 from app.core.ports.repositories.member_repository import MemberRepository
 from app.core.ports.unit_of_work import UnitOfWork
 from app.core.ports.external.auth_token import TokenIssuer
-from app.core.ports.external.social_auth import SocialCredential, SocialProviderVerifier
+from app.core.ports.external.social_auth import (
+    OAuthCredentialType,
+    SocialCredential,
+    SocialProviderVerifier,
+)
+from app.core.ports.repositories.auth_repository import OAuthProvider
 
 logger = logging.getLogger(__name__)
 
@@ -60,12 +65,13 @@ class SocialLoginUsecase:
     # raw_nonce/provider_client_id 는 provider별 선택값이라 기본 None(없어도 안전 통과).
     def execute(
         self,
-        provider,
-        credential_type,
-        credential,
-        raw_nonce=None,
-        provider_client_id=None,
-    ):
+        *,
+        provider: OAuthProvider,
+        credential_type: OAuthCredentialType,
+        credential: str,
+        raw_nonce: str | None = None,
+        provider_client_id: str | None = None,
+    ) -> SessionIssued | StoreJoinRequired:
         """소셜 자격증명을 검증해 회원을 확정하고, 매장 소속 유무에 따라 세션 또는 가입 토큰을 돌려준다.
 
         반환은 `SessionIssued` 또는 `StoreJoinRequired` 다 — 둘은 담는 값이 달라서 한 형태로

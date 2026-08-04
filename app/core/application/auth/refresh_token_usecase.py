@@ -74,7 +74,7 @@ class RefreshTokenUsecase:
         self.refresh_token_ttl = refresh_token_ttl
 
     # req 는 원시값으로 받는다(HTTP DTO 를 모른다) — 라우터가 request.refresh_token 을 풀어 넘긴다.
-    def execute(self, refresh_token):
+    def execute(self, *, refresh_token: str):
         """제출된 refresh 토큰을 검증·회전해 새 access/refresh 쌍을 발급한다."""
         now = self.clock()
         claims = self.token_service.verify_refresh_token(refresh_token)

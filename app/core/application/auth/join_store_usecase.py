@@ -56,7 +56,7 @@ class JoinStoreUsecase:
         self.refresh_token_ttl = refresh_token_ttl
 
     # req 는 원시값으로 받는다(HTTP DTO 를 모른다) — 라우터가 join_store_token/invite_code 를 풀어 넘긴다.
-    def execute(self, join_store_token, invite_code):
+    def execute(self, *, join_store_token: str, invite_code: str):
         # 1) 조인 토큰을 신뢰 가능한 member_id로 환원(위조/만료 검증은 토큰 서비스 책임).
         claims = self.token_service.verify_join_store_token(join_store_token)
         now = self.clock()
