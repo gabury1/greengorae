@@ -93,29 +93,29 @@ class UpdateStoreBusinessHoursUsecase:
             AppException: 형식·무결성 위반이면 `MobileErrorCode.INVALID_MOBILE_BUSINESS_HOURS`.
                 매장이 없으면 `MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND`.
         """
+        # 1
         normalized = {
             "weekly": self._normalize_weekly(weekly),
             "overrides": self._normalize_overrides(overrides),
         }
 
         now = self.clock()
+
+        # 2 — 되돌릴 수 없는 지점. 세션의 `store_id` 가 `str` 이라 여기서 한 번 접는다
+        # (사용자 입력이 아니라 DB uuid 를 문자열로 만든 값이라 새 실패 경로가 아니다).
         try:
             updated = self.store_repository.update(
-                # 세션의 `store_id` 는 `str` 이다(`MobileSession` 의 TODO 참조). 포트는
-                # UUID 로 통일했으므로 여기서 한 번 변환한다. **새 실패 경로가 아니다** —
-                # 이 값은 사용자 입력이 아니라 `build_current_session` 이
-                # `str(context.store.id)` 로 만든 것이고, 원본은 DB 의 uuid 컬럼이다.
                 UUID(session.store_id),
                 lambda store: store.change_business_hours(normalized, now=now),
             )
+        # 3 — U 슬롯은 부재를 `STORE_NOT_FOUND` 로 올리는데 이 채널의 wire 계약은
+        # `MOBILE_SETTINGS_NOT_FOUND` 다(스냅샷 `mobile_settings_not_found.json`).
+        # 다른 코드는 그대로 통과시킨다.
         except AppException as exc:
-            # U 슬롯은 부재를 `STORE_NOT_FOUND` 로 올린다(정본 계약: `-> Store` 고정).
-            # 이 채널의 wire 계약은 `MOBILE_SETTINGS_NOT_FOUND`(스냅샷
-            # `tests/wire/__snapshots__/mobile_settings_not_found.json`)라 되번역한다 —
-            # 리팩터가 에러 코드를 조용히 바꾸면 안 된다. 다른 코드는 그대로 통과시킨다.
             if exc.error_code is not StoreErrorCode.STORE_NOT_FOUND:
                 raise
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND) from exc
+        # 4
         logger.info(
             "모바일 영업시간 변경",
             extra={
@@ -129,6 +129,7 @@ class UpdateStoreBusinessHoursUsecase:
                 }
             },
         )
+        # 5
         return BusinessHoursUpdateResult(
             business_hours=BusinessHoursResult.of_stored_dict(updated.business_hours or {}),
         )

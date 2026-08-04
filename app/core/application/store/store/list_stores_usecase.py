@@ -18,7 +18,7 @@ from app.core.ports.queries.store_queries import StoreQueries
 
 
 class MetricResult(BaseModel):
-    """매장 요약에 실리는 최근 측정값."""
+    """`StoreSummaryResult.latest_metric` — 대표 센서의 마지막 리딩에서 옮긴다."""
 
     temperature_c: Optional[float] = None  # 섭씨. 센서가 아직 한 번도 보고하지 않았으면 없다.
     humidity_percent: Optional[float] = None  # 0~100. 습도를 안 재는 노드만 붙었으면 없다.
@@ -26,7 +26,7 @@ class MetricResult(BaseModel):
 
 
 class DeviceSummaryResult(BaseModel):
-    """매장에 붙은 기기 수 — 온라인/전체를 함께 낸다."""
+    """`StoreSummaryResult.devices` — 허브·노드의 온라인/전체 집계를 옮긴다."""
 
     online_hub_count: int
     total_hub_count: int
@@ -35,7 +35,7 @@ class DeviceSummaryResult(BaseModel):
 
 
 class StoreSummaryResult(BaseModel):
-    """목록 한 줄. 상세와 달리 기기·명령 수를 집계로 싣는다."""
+    """`StoreListResult.items` 의 한 줄 — 상세와 달리 기기·명령을 집계로 싣는다."""
 
     id: str
     name: str

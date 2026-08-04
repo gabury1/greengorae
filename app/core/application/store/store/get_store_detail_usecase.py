@@ -19,7 +19,7 @@ from app.core.ports.queries.store_queries import StoreQueries
 
 
 class StoreOwnerResult(BaseModel):
-    """application · Result — 매장 상세에 실리는 소유자 한 명.
+    """`StoreDetailResult.owner` — 소유자 멤버십에서 연락처만 옮긴다.
 
     소유자 멤버십(`store_role == "owner"`)에서
     연락처만 골라 담는다 — 멤버십 상태·권한은 담지 않는다.
@@ -32,7 +32,7 @@ class StoreOwnerResult(BaseModel):
 
 
 class MetricResult(BaseModel):
-    """application · Result — 매장 상세에 실리는 최근 측정값.
+    """`StoreDetailResult.latest_metric` — 대표 센서의 마지막 리딩에서 옮긴다.
 
     대표 센서의 마지막 리딩에서 옮겨 담는다.
 
@@ -47,7 +47,7 @@ class MetricResult(BaseModel):
 
 
 class StoreAirconSummaryResult(BaseModel):
-    """application · Result — 매장 상세에 실리는 에어컨 한 대의 **요약**.
+    """`StoreDetailResult.aircons` 의 한 줄 — 기기 식별·표시에 필요한 것만 옮긴다.
 
     이름에 `StoreAircon…Summary` 를 쓰는 이유: 에어컨 자체의 상세 응답
     (`device/result/AirconDetailResult`)과 **다른 것**이다. 저쪽은 등록·수정이 돌려주는
@@ -68,7 +68,7 @@ class StoreAirconSummaryResult(BaseModel):
 
 
 class HubResult(BaseModel):
-    """application · Result — 매장 상세에 실리는 허브 한 대."""
+    """`StoreDetailResult.hubs` 의 한 줄."""
 
     id: str
     name: str
@@ -78,7 +78,7 @@ class HubResult(BaseModel):
 
 
 class NodeResult(BaseModel):
-    """application · Result — 매장 상세에 실리는 노드 한 대.
+    """`StoreDetailResult.nodes` 의 한 줄.
 
     어느 허브 밑에 있고 어느 에어컨을 맡는지가
     함께 나가야 화면이 트리를 그릴 수 있어 두 소속 id 를 담는다.
@@ -95,7 +95,7 @@ class NodeResult(BaseModel):
 
 
 class PolicySummaryResult(BaseModel):
-    """application · Result — 매장 상세에 실리는 제어 정책 요약.
+    """`StoreDetailResult.control_policy` — 매장 기본 정책 한 건을 요약한다.
 
     매장 기본 정책(에어컨 지정 없는 활성 정책)
     한 건을 요약한다 — 스케줄·쾌적도 파라미터는 담지 않는다.

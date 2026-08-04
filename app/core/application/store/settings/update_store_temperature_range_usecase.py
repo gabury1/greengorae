@@ -73,23 +73,25 @@ class UpdateStoreTemperatureRangeUsecase:
             AppException: 값 규칙 위반이면 `MobileErrorCode.INVALID_MOBILE_TEMPERATURE_RANGE`.
                 대상 정책이 없으면 `MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND`.
         """
+        # 1
         try:
             requested_range = TemperatureRange(min_c=min_c, max_c=max_c)
         except ValidationError as exc:
             raise AppException(MobileErrorCode.INVALID_MOBILE_TEMPERATURE_RANGE) from exc
 
+        # 2 — 되돌릴 수 없는 지점. 세션의 `store_id` 가 `str` 이라 여기서 한 번 접는다
+        # (사용자 입력이 아니라 DB uuid 를 문자열로 만든 값이라 새 실패 경로가 아니다).
         updated_range = self.control_policy_repository.retune(
-            # 세션의 `store_id` 는 `str` 이다(`MobileSession` 의 TODO 참조). 포트는 UUID 로
-            # 통일했으므로 여기서 한 번 변환한다. **새 실패 경로가 아니다** — 이 값은
-            # 사용자 입력이 아니라 `build_current_session` 이 `str(context.store.id)` 로
-            # 만든 것이고, 그 원본은 DB 의 uuid 컬럼이다.
             store_id=UUID(session.store_id),
             min_temp=requested_range.min_c,
             max_temp=requested_range.max_c,
             now=self.clock(),
         )
+        # 3
         if updated_range is None:
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND)
+
+        # 4
         logger.info(
             "모바일 온도 범위 변경",
             extra={
@@ -105,6 +107,7 @@ class UpdateStoreTemperatureRangeUsecase:
                 }
             },
         )
+        # 5
         return TemperatureRangeUpdateResult(
             temperature_range=TemperatureRangeResult.of(updated_range),
         )

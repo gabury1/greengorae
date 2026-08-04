@@ -20,7 +20,7 @@ from app.core.domain.models.store.values.schedule import StoreSchedule
 
 
 class OperatingHourGroupResult(BaseModel):
-    """같은 영업시간을 공유하는 요일 묶음 하나."""
+    """`OperatingScheduleResult.hours` 의 한 줄 — 같은 영업시간을 공유하는 요일 묶음."""
 
     days: list[int]  # ISO isoweekday — 1=월 … 7=일. 도메인이 그 범위 밖을 거부한다.
     open: str  # "HH:MM".
@@ -28,7 +28,7 @@ class OperatingHourGroupResult(BaseModel):
 
 
 class SpecialDayResult(BaseModel):
-    """주간 영업시간을 덮어쓰는 특정 날짜 하나. 지난 날짜도 저장된 대로 나간다."""
+    """`OperatingScheduleResult.special_days` 의 한 줄 — 지난 날짜도 저장된 대로 나간다."""
 
     date: str  # "YYYY-MM-DD".
     kind: str  # `closed`(휴무) · `custom`(그날만의 영업시간).
@@ -38,7 +38,7 @@ class SpecialDayResult(BaseModel):
 
 
 class PeakPeriodResult(BaseModel):
-    """기본 목표온도를 덮어쓰는 시간대 하나."""
+    """`TemperatureScheduleResult.peaks` 의 한 줄 — 그 시간대만 기본 목표를 덮어쓴다."""
 
     start: str  # "HH:MM".
     end: str  # "HH:MM". 도메인이 start >= end 를 거부한다.
@@ -46,7 +46,7 @@ class PeakPeriodResult(BaseModel):
 
 
 class OperatingScheduleResult(BaseModel):
-    """영업시간 갈래 전체."""
+    """`StoreScheduleResult.operating` — 값객체의 영업시간 갈래를 옮긴다."""
 
     hours: list[OperatingHourGroupResult]
     special_days: list[SpecialDayResult]
@@ -54,7 +54,7 @@ class OperatingScheduleResult(BaseModel):
 
 
 class TemperatureScheduleResult(BaseModel):
-    """목표온도 갈래 전체."""
+    """`StoreScheduleResult.temperature` — 값객체의 목표온도 갈래를 옮긴다."""
 
     default_c: float  # 섭씨. peak 구간이 아닌 동안의 목표. 도메인이 10~40℃ 밖을 거부한다.
     peaks: list[PeakPeriodResult]

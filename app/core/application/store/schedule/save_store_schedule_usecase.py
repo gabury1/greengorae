@@ -50,10 +50,13 @@ class SaveStoreScheduleUsecase:
                 저장된 `schedule` JSONB 가 깨져 있으면 복원 실패가 그대로 올라온다(08 D2).
         """
         now = self.clock()
+
+        # 1 — 되돌릴 수 없는 지점. 복원이 엄격해서 저장된 JSONB 가 깨져 있으면 여기서 막힌다.
         saved = self.store_repository.update(
             store_id,
             lambda store: store.change_schedule(schedule, now=now),
         )
+        # 2
         logger.info(
             "매장 스케줄 저장",
             extra={
@@ -66,4 +69,5 @@ class SaveStoreScheduleUsecase:
                 }
             },
         )
+        # 3
         return StoreScheduleResult.of(saved.schedule)

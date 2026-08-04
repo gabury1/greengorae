@@ -49,14 +49,14 @@ AlertLevel = Literal["info", "warning"]
 
 
 class StoreBriefResult(BaseModel):
-    """홈 화면 머리의 매장 식별."""
+    """`StoreHomeResult.store` — 스냅샷 투영의 식별자·상호만 옮긴다."""
 
     id: str
     name: str
 
 
 class AutomationResult(BaseModel):
-    """자동제어 상태."""
+    """`StoreHomeResult.automation` — 스냅샷의 중지 시각·매장 상태·정책 유무로 판정한 결과."""
 
     status: AutomationStatus
     # `paused` 중지 요청 반영됨 · `inactive` 매장이 ACTIVE 가 아니거나 활성 정책 없음 · `running` 도는 중.
@@ -65,7 +65,7 @@ class AutomationResult(BaseModel):
 
 
 class SensorStatusResult(BaseModel):
-    """헤드라인 온습도 — 가장 최근 수신된 존(에어컨-페어링)의 값."""
+    """`StoreHomeResult.sensor_status` — 온습도는 존 투영에서, 마지막 수신 시각은 매장 스냅샷에서 온다."""
 
     temperature_c: Optional[float] = None  # 섭씨. 살아 있는 존이 하나도 없으면 없다.
     humidity_percent: Optional[float] = None  # 0~100. 없는 조건은 온도와 같다.
@@ -73,7 +73,7 @@ class SensorStatusResult(BaseModel):
 
 
 class ComfortResult(BaseModel):
-    """대표 정책(목표 범위) 기준 쾌적도."""
+    """`StoreHomeResult.comfort` — 대표 온도와 스냅샷의 정책 범위를 견줘 판정한 결과."""
 
     status: ComfortStatus
     # `unknown` 온도나 정책이 없음 · `warm` 상한 초과 · `cold` 하한 미만 · `comfortable` 범위 안.
@@ -81,13 +81,13 @@ class ComfortResult(BaseModel):
 
 
 class ControlResult(BaseModel):
-    """마지막 제어 반영 시각."""
+    """`StoreHomeResult.control` — 스냅샷의 `last_applied_at` 하나만 옮긴다."""
 
     last_applied_at: Optional[str] = None  # ISO-8601. 한 번도 제어가 안 걸렸으면 없다.
 
 
 class FreshnessResult(BaseModel):
-    """센서 수신 신선도 배너."""
+    """`StoreHomeResult.freshness` — 스냅샷의 마지막 수신 시각과 서버 시각의 차로 판정한 결과."""
 
     status: FreshnessStatus
     # `fresh` 5분 이내 · `delayed` 15분 이내 · `stale` 그 밖 · `no_data` 수신 이력 없음.
@@ -97,7 +97,7 @@ class FreshnessResult(BaseModel):
 
 
 class SavingsEstimateResult(BaseModel):
-    """절감 추정. 수치 산출의 정본은 `SavingsEstimateService` 다."""
+    """`StoreHomeResult.savings_estimate` — `SavingsEstimateService` 가 낸 추정을 옮긴다."""
 
     period: str  # 지금은 `today` 하나만 쓴다.
     estimated_kwh: Optional[float] = None  # 추정 절감 전력량. 근거가 부족하면 없다.
@@ -111,7 +111,7 @@ class SavingsEstimateResult(BaseModel):
 
 
 class QuickAlertResult(BaseModel):
-    """가장 시급한 알림 하나. 띄울 것이 없으면 그 자리가 없다."""
+    """`StoreHomeResult.quick_alert` — 위 판정 셋을 우선순위로 훑어 고른 하나. 없으면 그 자리가 빈다."""
 
     level: AlertLevel  # `warning` 조치가 필요 · `info` 알려만 준다.
     title: str
@@ -119,7 +119,7 @@ class QuickAlertResult(BaseModel):
 
 
 class ZoneResult(BaseModel):
-    """에어컨(존) 하나의 상태 타일."""
+    """`StoreHomeResult.zones` 의 한 줄 — 존 투영에서 옮기고, 쾌적도·자동제어는 매장 판정을 나눠 쓴다."""
 
     id: str
     name: str
@@ -184,15 +184,19 @@ class GetStoreStatusSnapshotUsecase:
         Raises:
             AppException: 스냅샷이 없으면 `MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND`.
         """
+        # 1·2
         snapshot = self.store_queries.get_store_status_snapshot(session.store_id)
         if snapshot is None:
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND)
 
+        # 3
         zone_snapshots = self.store_queries.list_store_zone_snapshots(session.store_id)
+
+        # 4 — 여기서 한 번 읽은 값이 아래 판정 전부로 내려간다. 각자 읽으면 한 응답 안에서
+        # freshness 와 zone stale 판정이 다른 시각을 기준으로 갈릴 수 있다.
         server_time = self.clock()
-        # TG-193: 헤드라인 온도/습도는 화면의 zone 타일과 항상 일치하도록
-        # 에어컨-페어링 경로(zones)의 최신값에서 뽑는다. hub-path(미페어 센서 포함)
-        # 스냅샷은 freshness/last_seen("센서가 살아있나") 신호로만 계속 쓴다.
+
+        # 5
         rep_temperature_c, rep_humidity_percent = self._representative_reading(zone_snapshots, server_time)
         automation = self._automation(snapshot)
         freshness = self._freshness(snapshot, server_time)
@@ -205,6 +209,7 @@ class GetStoreStatusSnapshotUsecase:
             server_time,
         )
 
+        # 6·7 — 절감 조각은 조립 안에서 만든다(세 번째 포트가 열리는 유일한 자리다).
         return StoreHomeResult(
             store=StoreBriefResult(id=snapshot.store_id, name=snapshot.store_name),
             automation=automation,

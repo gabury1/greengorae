@@ -58,6 +58,8 @@ class CreateStoreUsecase:
         # 건다 — 채널 DTO `CreateStoreRequest.address` 의 기본값이 `""` 라 주소 없는
         # 생성이 오늘의 계약이고, 엄격 팩토리를 태우면 그 요청이 201 → 400 으로
         # 좁아진다. 근거와 켜는 법은 그 팩토리의 docstring(백로그 F-15).
+        # 1·2 — 저장이 되돌릴 수 없는 지점이다. C 슬롯이 매장 행과 기본 정책 행을
+        # 한 덩어리로 넣는다.
         store = self.store_repository.create(
             Store.register_as_submitted(
                 name=name,
@@ -67,8 +69,8 @@ class CreateStoreUsecase:
             )
         )
         store_id = str(store.id)
-        # audit 로그 그룹으로 분류 — 매장 생성은 되돌릴 수 없는 관리 이벤트라
-        # 추적 가능해야 함. _obs 규약은 로그 파이프라인(Loki)이 집계에 사용.
+
+        # 3 — 되돌릴 수 없는 관리 이벤트라 audit 그룹으로 남긴다(Loki 가 그 키로 집계한다).
         logger.info(
             "매장 생성",
             extra={
