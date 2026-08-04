@@ -51,11 +51,13 @@ class SaveStoreScheduleUsecase:
         """
         now = self.clock()
 
-        # 되돌릴 수 없는 지점. 복원이 엄격해서 저장된 JSONB 가 깨져 있으면 여기서 막힌다.
+        # 1 정본 U 슬롯으로 저장한다. **되돌릴 수 없는 지점이다.** 복원이 엄격해서
+        #   저장된 JSONB 가 깨져 있으면 여기서 막힌다(08 D2).
         saved = self.store_repository.update(
             store_id,
             lambda store: store.change_schedule(schedule, now=now),
         )
+        # 2 되돌릴 수 없는 관리 이벤트라 audit 그룹에 남긴다.
         logger.info(
             "매장 스케줄 저장",
             extra={
@@ -68,4 +70,5 @@ class SaveStoreScheduleUsecase:
                 }
             },
         )
+        # 3 저장된 것을 조회와 같은 본문으로 되비춘다.
         return StoreScheduleResult.of(saved.schedule)

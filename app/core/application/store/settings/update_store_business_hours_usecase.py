@@ -93,6 +93,7 @@ class UpdateStoreBusinessHoursUsecase:
             AppException: 형식·무결성 위반이면 `MobileErrorCode.INVALID_MOBILE_BUSINESS_HOURS`.
                 매장이 없으면 `MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND`.
         """
+        # 1 형식·무결성을 여기서 전부 건다 — 통과 못 하면 저장까지 가지 않는다.
         normalized = {
             "weekly": self._normalize_weekly(weekly),
             "overrides": self._normalize_overrides(overrides),
@@ -100,20 +101,22 @@ class UpdateStoreBusinessHoursUsecase:
 
         now = self.clock()
 
-        # 되돌릴 수 없는 지점. 세션의 `store_id` 가 `str` 이라 여기서 한 번 접는다
-        # (사용자 입력이 아니라 DB uuid 를 문자열로 만든 값이라 새 실패 경로가 아니다).
+        # 2 정본 U 슬롯으로 저장한다. **되돌릴 수 없는 지점이다.** 세션의 `store_id` 가
+        #   `str` 이라 여기서 한 번 접는다(사용자 입력이 아니라 DB uuid 를 문자열로 만든
+        #   값이라 새 실패 경로가 아니다).
         try:
             updated = self.store_repository.update(
                 UUID(session.store_id),
                 lambda store: store.change_business_hours(normalized, now=now),
             )
-        # U 슬롯은 부재를 `STORE_NOT_FOUND` 로 올리는데 이 채널의 wire 계약은
-        # `MOBILE_SETTINGS_NOT_FOUND` 다(스냅샷 `mobile_settings_not_found.json`).
-        # 다른 코드는 그대로 통과시킨다.
+        # 3 U 슬롯은 부재를 `STORE_NOT_FOUND` 로 올리는데 이 채널의 wire 계약은
+        #   `MOBILE_SETTINGS_NOT_FOUND` 다(스냅샷 `mobile_settings_not_found.json`).
+        #   다른 코드는 그대로 통과시킨다.
         except AppException as exc:
             if exc.error_code is not StoreErrorCode.STORE_NOT_FOUND:
                 raise
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND) from exc
+        # 4 되돌릴 수 없는 변경이라 누가 바꿨는지 audit 그룹에 남긴다.
         logger.info(
             "모바일 영업시간 변경",
             extra={
@@ -127,6 +130,7 @@ class UpdateStoreBusinessHoursUsecase:
                 }
             },
         )
+        # 5 저장된 것을 조회와 같은 모양으로 되비춘다 — 두 경로가 갈리면 계약이 갈린다.
         return BusinessHoursUpdateResult(
             business_hours=BusinessHoursResult.of_stored_dict(updated.business_hours or {}),
         )

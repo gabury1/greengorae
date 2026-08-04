@@ -184,16 +184,19 @@ class GetStoreStatusSnapshotUsecase:
         Raises:
             AppException: 스냅샷이 없으면 `MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND`.
         """
+        # 1·2 매장 대표 스냅샷을 읽고, 없으면 이 채널의 코드로 승격한다.
         snapshot = self.store_queries.get_store_status_snapshot(session.store_id)
         if snapshot is None:
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND)
 
+        # 3 에어컨별 최신 리딩. 헤드라인 온습도와 존 타일이 같은 출처를 쓰게 하는 조회다.
         zone_snapshots = self.store_queries.list_store_zone_snapshots(session.store_id)
 
-        # 여기서 한 번 읽은 값이 아래 판정 전부로 내려간다. 각자 읽으면 한 응답 안에서
-        # freshness 와 zone stale 판정이 다른 시각을 기준으로 갈릴 수 있다.
+        # 4 시각을 한 번만 읽어 아래 판정 전부에 같은 값을 내린다. 각자 읽으면 한 응답
+        #   안에서 freshness 와 zone stale 판정이 다른 시각을 기준으로 갈릴 수 있다.
         server_time = self.clock()
 
+        # 5 화면 규칙 넷. 앞의 셋을 판정하고, 그 결과를 받아 알림 하나를 고른다.
         rep_temperature_c, rep_humidity_percent = self._representative_reading(zone_snapshots, server_time)
         automation = self._automation(snapshot)
         freshness = self._freshness(snapshot, server_time)
@@ -206,7 +209,7 @@ class GetStoreStatusSnapshotUsecase:
             server_time,
         )
 
-        # 절감 조각은 조립 안에서 만든다(세 번째 포트가 열리는 유일한 자리다).
+        # 6·7 절감 조각을 만들고(세 번째 포트가 열리는 유일한 자리다) 조립해 낸다.
         return StoreHomeResult(
             store=StoreBriefResult(id=snapshot.store_id, name=snapshot.store_name),
             automation=automation,

@@ -73,22 +73,26 @@ class UpdateStoreTemperatureRangeUsecase:
             AppException: 값 규칙 위반이면 `MobileErrorCode.INVALID_MOBILE_TEMPERATURE_RANGE`.
                 대상 정책이 없으면 `MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND`.
         """
+        # 1 값 규칙은 값객체가 진다 — 여기서는 그 거절을 이 채널의 코드로 옮기기만 한다.
         try:
             requested_range = TemperatureRange(min_c=min_c, max_c=max_c)
         except ValidationError as exc:
             raise AppException(MobileErrorCode.INVALID_MOBILE_TEMPERATURE_RANGE) from exc
 
-        # 되돌릴 수 없는 지점. 세션의 `store_id` 가 `str` 이라 여기서 한 번 접는다
-        # (사용자 입력이 아니라 DB uuid 를 문자열로 만든 값이라 새 실패 경로가 아니다).
+        # 2 대표 정책을 갱신한다. **되돌릴 수 없는 지점이다.** 세션의 `store_id` 가 `str`
+        #   이라 여기서 한 번 접는다(사용자 입력이 아니라 DB uuid 를 문자열로 만든 값이라
+        #   새 실패 경로가 아니다).
         updated_range = self.control_policy_repository.retune(
             store_id=UUID(session.store_id),
             min_temp=requested_range.min_c,
             max_temp=requested_range.max_c,
             now=self.clock(),
         )
+        # 3 갱신 대상이 없었다는 뜻이라 부재로 승격한다(대표 정책이 없는 매장).
         if updated_range is None:
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND)
 
+        # 4 되돌릴 수 없는 변경이라 누가 무엇으로 바꿨는지 audit 그룹에 남긴다.
         logger.info(
             "모바일 온도 범위 변경",
             extra={
@@ -104,6 +108,7 @@ class UpdateStoreTemperatureRangeUsecase:
                 }
             },
         )
+        # 5 반영된 값을 되비춘다 — 값객체를 그대로 흘리지 않는다.
         return TemperatureRangeUpdateResult(
             temperature_range=TemperatureRangeResult.of(updated_range),
         )
