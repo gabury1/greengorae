@@ -21,7 +21,11 @@ DEFAULT_MEMBER_NAME = "사용자"
 
 # "안 보냈다"와 "`None` 을 보냈다"를 가르는 표식. 기본값을 `None` 으로 두면 전화번호 지우기
 # (`{"phone": null}`)가 "안 보냄"과 같은 모양이 되어, 지우기가 조용한 no-op 이 된다.
-_NOT_SENT: Any = object()
+#
+# **공개인 이유**: 부분 수정 요청이 지나는 층(라우터 → 유스케이스 → 엔티티)이 같은 표식을
+# 써야 그 구분이 끝까지 산다. 중간에 한 층만 `None` 을 기본값으로 두면 거기서 두 뜻이
+# 합쳐지고, 그 뒤로는 아무도 되살릴 수 없다.
+NOT_SENT: Any = object()
 
 
 class Member(BaseModel):
@@ -152,11 +156,11 @@ class Member(BaseModel):
         self,
         *,
         now: datetime,
-        name: str | None = _NOT_SENT,
-        email: Email | str | None = _NOT_SENT,
-        phone: Phone | str | None = _NOT_SENT,
-        status: str | None = _NOT_SENT,
-        is_platform_admin: bool | None = _NOT_SENT,
+        name: str | None = NOT_SENT,
+        email: Email | str | None = NOT_SENT,
+        phone: Phone | str | None = NOT_SENT,
+        status: str | None = NOT_SENT,
+        is_platform_admin: bool | None = NOT_SENT,
     ) -> None:
         """PATCH 한 건을 적용한다 — **요청의 어느 키가 어느 행위인가**를 여기서 가른다.
 
@@ -184,7 +188,7 @@ class Member(BaseModel):
         """
         touched = False
 
-        if status is not _NOT_SENT:
+        if status is not NOT_SENT:
             try:
                 target = MemberStatus(status)
             except ValueError as unknown:
@@ -192,19 +196,19 @@ class Member(BaseModel):
             self._transition_to(target, now=now)
             touched = True
 
-        if is_platform_admin is not _NOT_SENT:
+        if is_platform_admin is not NOT_SENT:
             self._set_platform_admin(bool(is_platform_admin), now=now)
             touched = True
 
         # 이름·이메일은 **비울 수 없다** — 여기서부터 `None` 과 표식은 같은 뜻이다("안 바꿈").
         # 비울 수 있는 전화번호와 다른 점이고, 그래서 그쪽만 메서드를 갈라 뒀다.
-        if name is not _NOT_SENT or email is not _NOT_SENT:
+        if name is not NOT_SENT or email is not NOT_SENT:
             self._ensure_profile_editable()
             requested = {
                 "name": self._clean_name(name) if isinstance(name, str) else None,
                 "email": (
                     Email.model_validate(email)
-                    if email is not None and email is not _NOT_SENT
+                    if email is not None and email is not NOT_SENT
                     else None
                 ),
             }
@@ -221,7 +225,7 @@ class Member(BaseModel):
                 self.updated_at = now
             touched = True
 
-        if phone is not _NOT_SENT:
+        if phone is not NOT_SENT:
             self.change_phone(phone, now=now)
             touched = True
 

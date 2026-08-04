@@ -233,7 +233,12 @@ def update_dashboard_user(
     admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: UpdateMemberUsecase = Depends(get_update_dashboard_member_usecase),
 ):
-    user = usecase.execute(member_id, req.model_dump(exclude_unset=True), admin)
+    # `exclude_unset` 이라 **안 보낸 키는 아예 없다** — 유스케이스 기본값(`NOT_SENT`)이 그대로
+    # 남아 "안 바꿈"이 되고, 명시적으로 보낸 `null` 만 `None` 으로 들어간다. 전화번호에서
+    # 그 둘은 "안 바꿈"과 "지움"으로 갈린다.
+    user = usecase.execute(
+        member_id=member_id, admin=admin, **req.model_dump(exclude_unset=True)
+    )
     return SuccessResponse(data=_user_response(user))
 
 

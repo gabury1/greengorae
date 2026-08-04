@@ -320,9 +320,7 @@ def test_update_user_stores_the_email_normalized_by_the_value_object():
     fakes = Fakes()
 
     result = UpdateMemberUsecase(fakes.members, fakes.queries, clock=clock).execute(
-        MEMBER_ID,
-        {"email": "  Bar@Y.COM  ", "name": "새이름"},
-        ADMIN,
+        member_id=MEMBER_ID, admin=ADMIN, email="  Bar@Y.COM  ", name="새이름"
     )
 
     stored = fakes.members.members[MEMBER_ID]
@@ -343,7 +341,7 @@ def test_update_user_refuses_a_status_with_no_transition():
 
     with pytest.raises(AppException) as exc_info:
         UpdateMemberUsecase(fakes.members, fakes.queries, clock=clock).execute(
-            MEMBER_ID, {"status": "withdrawn"}, ADMIN
+            member_id=MEMBER_ID, admin=ADMIN, status="withdrawn"
         )
 
     assert exc_info.value.error_code == MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN
@@ -366,12 +364,38 @@ def test_the_request_dto_admits_exactly_the_statuses_the_mutation_can_apply():
     }
 
 
+def test_omitting_phone_and_sending_null_are_different_things():
+    """`{"phone": null}` 은 **지움**이고, 키를 안 보낸 것은 "안 바꿈"이다.
+
+    ⚠️ 이 구분은 라우터(`exclude_unset`) → 유스케이스(기본값 `NOT_SENT`) → 엔티티까지
+    **세 층을 관통해야** 산다. 중간 한 층이라도 기본값을 `None` 으로 두면 거기서 두 뜻이
+    합쳐지고, 그 뒤로는 아무도 되살릴 수 없다 — 지우기가 거부도 반영도 아닌 조용한
+    no-op 이 되어 화면은 지운 줄 알고 200 을 받는다.
+
+    같은 것을 통합 테스트(`test_patch_phone_null_actually_clears_the_column`)도 재지만
+    그쪽은 DB 가 있어야 돈다. 유스케이스 인자가 dict 에서 풀린 2026-08-04 에 이 이음매가
+    단위로 내려왔다.
+    """
+    fakes = Fakes()
+    fakes.members.members[MEMBER_ID].phone = "010-1234-5678"
+
+    UpdateMemberUsecase(fakes.members, fakes.queries, clock=clock).execute(
+        member_id=MEMBER_ID, admin=ADMIN, name="새이름"
+    )
+    assert fakes.members.members[MEMBER_ID].phone.value == "01012345678"  # 안 보냈다 → 그대로
+
+    UpdateMemberUsecase(fakes.members, fakes.queries, clock=clock).execute(
+        member_id=MEMBER_ID, admin=ADMIN, phone=None
+    )
+    assert fakes.members.members[MEMBER_ID].phone is None  # null 을 보냈다 → 지움
+
+
 def test_update_user_without_email_leaves_the_stored_email_untouched():
     # email 키가 없으면 그 필드를 건드리지 않는다(PATCH 세만틱 보존).
     fakes = Fakes()
 
     UpdateMemberUsecase(fakes.members, fakes.queries, clock=clock).execute(
-        MEMBER_ID, {"name": "새이름"}, ADMIN
+        member_id=MEMBER_ID, admin=ADMIN, name="새이름"
     )
 
     stored = fakes.members.members[MEMBER_ID]
@@ -387,7 +411,7 @@ def test_update_user_rejects_an_empty_payload_before_touching_the_repository():
     """
     fakes = Fakes()
     with pytest.raises(AppException) as exc:
-        UpdateMemberUsecase(fakes.members, fakes.queries, clock=clock).execute(MEMBER_ID, {}, ADMIN)
+        UpdateMemberUsecase(fakes.members, fakes.queries, clock=clock).execute(member_id=MEMBER_ID, admin=ADMIN)
 
     assert exc.value.error_code == MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD
     assert fakes.calls == []
@@ -397,9 +421,7 @@ def test_update_user_blocks_self_platform_admin_demotion():
     fakes = Fakes()
     with pytest.raises(AppException) as exc:
         UpdateMemberUsecase(fakes.members, fakes.queries, clock=clock).execute(
-            MEMBER_ID,
-            {"is_platform_admin": False},
-            ADMIN,
+            member_id=MEMBER_ID, admin=ADMIN, is_platform_admin=False
         )
 
     assert exc.value.error_code == MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN
@@ -411,9 +433,7 @@ def test_update_user_blocks_self_suspend():
     fakes = Fakes()
     with pytest.raises(AppException) as exc:
         UpdateMemberUsecase(fakes.members, fakes.queries, clock=clock).execute(
-            MEMBER_ID,
-            {"status": "suspended"},
-            ADMIN,
+            member_id=MEMBER_ID, admin=ADMIN, status="suspended"
         )
 
     assert exc.value.error_code == MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN
@@ -728,7 +748,7 @@ def test_update_user_missing_member_maps_to_not_found():
     fakes = Fakes()
     with pytest.raises(AppException) as exc:
         UpdateMemberUsecase(fakes.members, fakes.queries, clock=clock).execute(
-            MISSING_MEMBER_ID, {"name": "새이름"}, ADMIN
+            member_id=MISSING_MEMBER_ID, admin=ADMIN, name="새이름"
         )
 
     assert exc.value.error_code == MemberErrorCode.DASHBOARD_USER_NOT_FOUND

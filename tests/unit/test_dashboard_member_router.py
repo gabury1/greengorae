@@ -93,7 +93,9 @@ class FakeUpdateUser:
         self.error = error
         self.calls = []
 
-    def execute(self, member_id, fields, admin):
+    def execute(self, *, member_id, admin, **fields):
+        # 더블 시그니처를 유스케이스와 1:1 로 맞춘다 — 인자 이름이 갈리면 여기가 TypeError 로
+        # 빨개져, 라우터가 옛 계약으로 부르는 것을 단위에서 잡는다.
         self.calls.append((member_id, fields, admin))
         if self.error is not None:
             raise AppException(self.error)
