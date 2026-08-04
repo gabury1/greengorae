@@ -143,7 +143,7 @@ class SavingsEstimateInputsView(BaseModel):
 class ManualControlTargetView(BaseModel):
     """에어컨 하나로 명령을 보내는 경로 — **쏠 수 있는지는 판정하지 않는다.**
 
-    NOTICE 상태 필드를 실어 나르되 그 값이 쓸 만한지는 안 본다. "어느 상태면 보낼 수 있나"는
+    NOTE 상태 필드를 실어 나르되 그 값이 쓸 만한지는 안 본다. "어느 상태면 보낼 수 있나"는
     업무 판단이라 응용층이 진다(2026-08-04). 전에는 조회가 `WHERE` 로 다 걸러서, 못 쏘는
     이유 여섯 가지가 하나의 `None` 으로 뭉개졌다 — 부르는 쪽은 "에어컨이 없다"밖에 못 말했다.
 

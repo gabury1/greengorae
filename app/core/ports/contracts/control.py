@@ -12,7 +12,7 @@ from pydantic import BaseModel
 class ZoneTemperatureView(BaseModel):
     """존(에어컨) 하나의 최신 센서 온도.
 
-    NOTICE **신선도를 판정하지 않는다.** 언제 잰 값인지(`measured_at`)를 실어 나를 뿐이고,
+    NOTE **신선도를 판정하지 않는다.** 언제 잰 값인지(`measured_at`)를 실어 나를 뿐이고,
     그 값이 아직 쓸 만한지는 응용층이 정한다 — 임계(`SensorReading.STALE_AFTER`)가 업무
     판단이라 저장소가 쥘 것이 아니다. 그래서 이 투영은 **묵은 값도 실어 온다.**
     """

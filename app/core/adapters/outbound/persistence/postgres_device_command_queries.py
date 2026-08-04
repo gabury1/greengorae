@@ -8,7 +8,7 @@
 - 읽기뿐이라 `write_tx()` 를 쓰지 않는다 — `session_factory()` 를 직접 열어 커밋 없이
   `with` 종료 시 `Session.close()` 의 암묵 rollback 으로 닫는다.
 
-NOTICE 이 질의는 한동안 `device_command_projections.py` 라는 공유 모듈에 있었다. 정본 저장소의
+NOTE 이 질의는 한동안 `device_command_projections.py` 라는 공유 모듈에 있었다. 정본 저장소의
 `issue_manual_control` 이 INSERT 직전에 대상을 재조회했고, 두 어댑터가 서로를 import 할 수
 없어 조회 본문을 밖으로 뺐던 것이다. 그 메서드는 2026-08-02 에 `create` 로 접히며 재조회를
 걷었고(잘못된 쓰기를 실제로 막는 것은 FK 제약이라, 다른 세션에서 하던 재조회는 TOCTOU 를
@@ -45,7 +45,7 @@ class PostgresDeviceCommandQueries(DeviceCommandQueries):
     ) -> Optional[ManualControlTargetView]:
         """계약은 포트에 있다. 여기서는 그 모양을 SQL 로 어떻게 세우는지만 적는다.
 
-        NOTICE **거르는 것은 매장 경계뿐이다.** 상태(에어컨 ACTIVE·노드/허브 ONLINE)는
+        NOTE **거르는 것은 매장 경계뿐이다.** 상태(에어컨 ACTIVE·노드/허브 ONLINE)는
         `WHERE` 에서 빼고 값으로 실어 나른다 — 쏠 수 있는지는 응용층이 판정한다(2026-08-04).
         전에는 여기서 다 걸러서 못 쏘는 이유 여섯이 하나의 `None` 으로 뭉개졌다.
         """

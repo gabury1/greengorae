@@ -7,7 +7,7 @@
 - 세션에서 매장·회원을 꺼내 엔티티를 세우고, 저장소 포트에 넘긴 뒤 그 결과를 접수증으로 돌린다.
 - 맡길 도메인 서비스가 없다. 어휘 검증과 식별자 발급은 `ComfortFeedback.record` 가 진다.
 - 트랜잭션은 저장소 포트가 연다(`write_tx` 한 문장). 여기서 여는 경계가 없다.
-- NOTICE **`PAUSE_AUTOMATION` 은 자동제어를 멈추지 않는다.** 제어 경로에 `comfort_feedback` 을
+- NOTE **`PAUSE_AUTOMATION` 은 자동제어를 멈추지 않는다.** 제어 경로에 `comfort_feedback` 을
   읽는 자리가 없다 — 이 값은 화면 문구 둘로만 흐른다. 이름이 지키지 않는 약속을 하고 있고,
   자동제어가 돌아오는 날 함께 볼 일이다(자동제어는 2026-07-12 에 철거됐다).
 """
@@ -64,9 +64,9 @@ class CreateFeedbackUsecase:
                 이미 했다 — 여기 오는 값은 셋 중 하나임이 보장된다.
         Returns:
             접수증. `created_at` 은 우리가 읽은 시각이 아니라 **저장소가 되읽어 준 값**이다
-            (아래 NOTICE).
+            (아래 NOTE).
         """
-        # NOTICE `self.clock()` 이 읽은 값은 `comfort_feedback.created_at` 에 **저장되지 않는다.**
+        # NOTE `self.clock()` 이 읽은 값은 `comfort_feedback.created_at` 에 **저장되지 않는다.**
         # 그 컬럼은 DB 시계를 유지한다(30분 창 비교·커서 정렬이 그 값을 쓴다). `record` 가 `now` 를
         # 요구하므로 엔티티를 세우려면 읽어야 할 뿐이고, 저장된 시각은 저장소가 RETURNING 으로
         # 되읽어 준다 — 아래 `feedback.created_at` 이 그것이다.

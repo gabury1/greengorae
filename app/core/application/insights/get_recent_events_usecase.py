@@ -9,7 +9,7 @@
 - 맡길 도메인 서비스가 없다. 여기에 업무 판정이 없기 때문이다 — 표시 대상 세 상수는 규칙이
   아니라 이 화면의 표시 정책이다. 판정이 자라면 그때는 도메인 서비스가 자리다.
 - 트랜잭션을 열지 않는다. 조회뿐이라 쓰기 경계가 없다.
-- NOTICE `RECENT_EVENTS_CURSOR.fields` 는 어댑터의 `ORDER BY`·keyset 튜플과 **같은 순서**여야 한다.
+- NOTE `RECENT_EVENTS_CURSOR.fields` 는 어댑터의 `ORDER BY`·keyset 튜플과 **같은 순서**여야 한다.
   어긋나면 커서가 엉뚱한 지점을 가리켜 페이지가 겹치거나 건너뛴다 — 짝은
   `postgres_feedback_queries.list_recent_event_sources` 다.
 """
@@ -47,7 +47,7 @@ class RecentEventDetailRowResult(BaseModel):
 class RecentEventResult(BaseModel):
     """피드에 뜨는 이벤트 한 건. `RecentEventsPageResult` 가 품는다.
 
-    NOTICE **필드 이름·순서가 곧 wire 계약이다.** 앱이 `event_type`·`status` 를 enum 으로 파싱하므로
+    NOTE **필드 이름·순서가 곧 wire 계약이다.** 앱이 `event_type`·`status` 를 enum 으로 파싱하므로
     그 두 값은 새로 늘릴 때도 앱의 폴백(`unknown`)에 걸린다는 것을 확인하고 늘린다. 나머지
     문구는 앱이 그대로 그리기만 해서 자유롭다.
     """

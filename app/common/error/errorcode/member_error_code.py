@@ -19,7 +19,7 @@
 여기 두지 않는다 — application/domain 여러 호출자가 공유하는 실패라
 `errorcode.store_error_code.StoreErrorCode` 하나로 모았다.
 
-NOTICE **2026-08-04 에 `DASHBOARD_` 접두를 걷었다**(은수 결정). 이 이름들은 응답 `code` 값
+NOTE **2026-08-04 에 `DASHBOARD_` 접두를 걷었다**(은수 결정). 이 이름들은 응답 `code` 값
 그 자체라(`error_handler.py` 가 enum 멤버 이름을 그대로 싣는다) 개명은 API 계약 변경이고,
 그래서 오래 미뤄져 있었다. 걷은 근거 둘:
 

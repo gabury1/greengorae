@@ -54,7 +54,7 @@ class StoreZoneSnapshotView(BaseModel):
 class RecentEventSourceView(BaseModel):
     """모바일 '최근 이벤트' 피드의 원천 한 행 — 쾌적도 피드백과 자동제어 명령이 같은 모양으로 온다.
 
-    NOTICE 명령의 종류·상태·화자(`command_type`·`command_status`·`command_source`)는 **일부러
+    NOTE 명령의 종류·상태·화자(`command_type`·`command_status`·`command_source`)는 **일부러
     안 싣는다.** 앞의 둘은 조회가 이미 `WHERE` 로 걸러 실어 봐야 상수이고, 화자는 매장에
     안 드러내기로 했다(2026-08-03) — 피드는 명령을 누가 냈든 "자동제어가" 로 쓴다.
     프로덕션 실측으로는 표시 대상 674건 중 639건이 우리 쪽 원격 조작(`MANUAL`)이다.

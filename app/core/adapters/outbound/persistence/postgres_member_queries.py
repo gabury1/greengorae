@@ -8,7 +8,7 @@
 않는다 — `session_factory()` 를 직접 열어 커밋 없이 `with` 종료 시 `Session.close()` 의 암묵
 rollback 으로 닫는다(정본 쪽 "메서드 하나 = Session 하나" 경계 그대로).
 
-NOTICE 컬럼 목록(`_MEMBER_COLUMNS`)은 한동안 `member_row_converters.py` 라는 공유 모듈에
+NOTE 컬럼 목록(`_MEMBER_COLUMNS`)은 한동안 `member_row_converters.py` 라는 공유 모듈에
 행→투영 매퍼와 함께 있었다. 정본 저장소도 같은 것을 쓰던 시절에 두 어댑터가 서로를 import 할
 수 없어 밖으로 뺐던 것인데, 정본 R/U 가 투영이 아니라 엔티티를 돌려주게 되면서(2026-08-01)
 **공유할 상대가 사라졌다.** 2026-08-04 에 여기로 되돌렸고, 같은 날 매퍼는 아예 사라졌다 —

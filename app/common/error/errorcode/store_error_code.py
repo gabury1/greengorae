@@ -32,7 +32,7 @@ from app.common.error.error_code import BaseErrorCode
 
 class StoreErrorCode(BaseErrorCode):
     STORE_NOT_FOUND = (HTTPStatus.NOT_FOUND, "매장을 찾을 수 없습니다")
-    # NOTICE 채널 접두가 남은 마지막 자리다. 점유자가 0이라(`grep -rn DASHBOARD_INVALID_PERIOD
+    # NOTE 채널 접두가 남은 마지막 자리다. 점유자가 0이라(`grep -rn DASHBOARD_INVALID_PERIOD
     # app/ tests/` → 정의 한 줄뿐) 걷을지 살릴지가 접두 문제와 별개 판단이라 남겨 둔다.
     DASHBOARD_INVALID_PERIOD = (HTTPStatus.BAD_REQUEST, "지원하지 않는 Dashboard 조회 기간입니다")
     # 갈 수 없는 상태 전이(예: 보관 종료된 매장을 되살리기, 이미 그 상태로 다시 전이).

@@ -7,12 +7,12 @@
 - 대상 조회 → 페이로드 확정 → 레코드 생성 → 허브 발행 → 상태 확정 순으로 간다.
 - 상태 전이 판정은 `DeviceCommand` 엔티티가 진다. 여기서는 그 거절을 받아 화면에 뭐라고
   답할지만 정한다.
-- NOTICE **트랜잭션을 열지 않는데 쓰기가 둘이다**(생성 · 확정). 그래서 "명령은 나갔는데
+- NOTE **트랜잭션을 열지 않는데 쓰기가 둘이다**(생성 · 확정). 그래서 "명령은 나갔는데
   기록은 PENDING" 창이 실재한다 — 발행이 그 사이에 있어 한 트랜잭션으로 묶을 수도 없다
   (외부로 나간 것은 롤백되지 않는다). 하나로 묶는 판은 별건이다.
-- NOTICE **발행 실패를 예외로 올리지 않는다.** 레코드는 이미 남았으므로 FAILED 로 확정하고
+- NOTE **발행 실패를 예외로 올리지 않는다.** 레코드는 이미 남았으므로 FAILED 로 확정하고
   정상 응답으로 결과를 돌려준다 — 화면이 무엇이 일어났는지 알아야 하기 때문이다.
-- NOTICE **발행과 ACK 는 경쟁한다.** 발행 응답보다 허브 ACK 가 먼저 도착할 수 있어, 상태를
+- NOTE **발행과 ACK 는 경쟁한다.** 발행 응답보다 허브 ACK 가 먼저 도착할 수 있어, 상태를
   확정하려는 순간 명령이 이미 종착해 있을 수 있다. 그때는 덮어쓰지 않는다.
 """
 
@@ -65,7 +65,7 @@ class ManualControlUsecase:
         self.device_command_repository = device_command_repository
         self.device_command_queries = device_command_queries
         self.command_service = command_service
-        # NOTICE 여기서 읽은 값은 `device_commands` 의 어느 컬럼에도 저장되지 않는다 —
+        # NOTE 여기서 읽은 값은 `device_commands` 의 어느 컬럼에도 저장되지 않는다 —
         # `created_at` 은 `server_default now()`, `expires_at` 은 어댑터의 `now() + TTL` 로
         # 둘 다 DB 시계다. `DeviceCommand.issue` 가 `now` 를 요구해 읽을 뿐이다.
         self.clock = clock

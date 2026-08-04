@@ -6,7 +6,7 @@
 주요 협력자: app.core.application의 유스케이스와 MobileSession, inbound DTO(요청).
   실제 유스케이스·세션 인스턴스는 app.common.dependencies의 DI 팩토리가 주입.
 
-NOTICE **`response_model` 은 명세용이지 필터가 아니다.** `success()` 가 JSONResponse 를 직접
+NOTE **`response_model` 은 명세용이지 필터가 아니다.** `success()` 가 JSONResponse 를 직접
 돌려주므로 FastAPI 의 응답 검증을 타지 않는다 — 유스케이스가 돌려준 것이 **그대로** 나간다.
 그래서 밖으로 내보낼 모양을 좁히는 책임은 여기가 아니라 유스케이스의 Result 에 있다.
 아직 손으로 응답 DTO를 세우는 라우트가 넷 남아 있다(설정 계열) — 그쪽 판에서 Result 로 옮긴다.

@@ -7,7 +7,7 @@
 - 구현체는 `PostgresControlZoneQueries`(outbound 어댑터).
 - 소비자는 `GetControlStatusUsecase` 하나다.
 
-NOTICE 같은 모양을 내는 투영이 하나 더 있다 — `store_queries.list_store_zone_snapshots`
+NOTE 같은 모양을 내는 투영이 하나 더 있다 — `store_queries.list_store_zone_snapshots`
 (모바일 홈용, 습도와 에어컨 id 를 더 싣고 리딩 없는 에어컨도 남긴다). 소비자가 달라 따로
 두지만 **`ACTIVE` 에어컨만 본다는 규칙은 양쪽에 있다** — 한쪽만 고치면 두 화면이 서로 다른
 에어컨 목록을 말하게 된다.

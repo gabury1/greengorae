@@ -108,7 +108,7 @@ def test_wire_mobile_feedback(wire_app, client):
 
     response = client.post("/api/v1/mobile/feedback", json={"type": "cold"})
 
-    # NOTICE 유즈케이스 Result 가 그대로 나간다 — `success()` 가 JSONResponse 를 직접 돌려주므로
+    # NOTE 유즈케이스 Result 가 그대로 나간다 — `success()` 가 JSONResponse 를 직접 돌려주므로
     # 라우터의 `response_model` 은 명세용이지 필터가 아니다. 좁히는 책임은 Result 에 있다.
     assert_wire("mobile_feedback", response)
 
