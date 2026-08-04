@@ -1,10 +1,10 @@
 """디바이스(허브/노드) 제어 HTTP 인바운드 어댑터.
 
-NOTE **여덟 중 여섯은 부르는 데가 없고, 둘은 화면이 살아 있다**(2026-08-04 전수).
-"프로덕션 호출 0건" 은 여덟 다 같지만 **뜻이 다르다** — 그 하나로 뭉뚱그리면 살아 있는
+NOTE **여섯은 부르는 데가 없고, 셋은 화면이 쓴다**(2026-08-04 전수).
+"프로덕션 호출 0건" 은 다 같지만 **뜻이 다르다** — 그 하나로 뭉뚱그리면 살아 있는
 기능을 죽은 것으로 오해한다.
 
-    살아 있다   set-interval · set-protocol
+    화면이 쓴다  set-interval · set-protocol · protocols
                 대시보드 `/stores/{id}/devices` 에 패널이 마운트돼 있고
                 Next 프록시 route 도 있다(`app/api/devices/…`). 최근 안 눌렸을 뿐이다.
 
@@ -21,10 +21,9 @@ route 가 있나 ③ 프로덕션 로그에 흔적이 있나. ③만 보면 "화
 그래서 **고치는 대신 닫아만 뒀다** — 자격과 감사는 세웠고, 소속 검증·Result·MAC 값객체는
 백로그 J 로 미뤘다.
 
-⚠️ 대시보드가 **여기 없는 라우트를 하나 부른다** — `GET /devices/protocols`. 그쪽엔 프록시
-route 까지 있는데 서버에 짝이 없어 항상 404 로 떨어지고, 대시보드는 프로토콜 목록을 손으로
-베낀 폴백으로 버틴다. **지원 프로토콜이 서버에서 화면으로 갈 길이 없다는 뜻이다**(백로그 L).
-위 여섯과 성격이 다르다 — 저건 안 밟히는 길이고 이건 없는 길이다.
+✅ `GET /protocols` 는 2026-08-04 에 **없던 길을 낸 것**이다(백로그 L). 대시보드가 프록시
+route 까지 갖춰 놓고 부르는데 서버에 짝이 없어 늘 404 였고, 그래서 화면은 프로토콜 목록을
+손으로 베낀 폴백으로 버텼다. 이제 정본(`AirconProtocol`)에서 바로 나간다.
 
 다시 재는 법:
     ssh -i ~/.claude/skills/tm-db/tempio-deploy.pem ubuntu@15.164.32.197 \\
@@ -53,6 +52,7 @@ from app.core.application.device import (
     SetIntervalUsecase,
     SetProtocolUsecase,
 )
+from app.core.domain.models.device.enums.aircon_protocol import AirconProtocol
 from app.core.domain.services import CommandService
 from app.core.ports.external.dashboard_auth import DashboardSession
 
@@ -67,6 +67,26 @@ device_router = APIRouter(prefix="/devices", tags=["devices"])
 #
 # `Security(...)` 를 쓰는 이유는 `dashboard_router` 와 같다 — OpenAPI 에 보안 요구가
 # 선언되어 Swagger 에 자물쇠가 붙는다. 재는 그물: `tests/unit/test_device_router_auth_gate.py`.
+@device_router.get("/protocols")
+def supported_protocols(
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+):
+    """허브가 알아듣는 IR 프로토콜 이름 목록.
+
+    화면의 SET_PROTOCOL 드롭다운이 이걸 소스로 쓴다. **정본에서 바로 낸다** —
+    여기서 목록을 다시 나열하면 `AirconProtocol` 에 하나를 더할 때 이 자리가 안 따라오고,
+    그러면 서버는 지원하는데 화면에서는 고를 수 없는 프로토콜이 생긴다.
+
+    2026-08-04 이전에는 이 라우트가 **없었다.** 대시보드는 Next 프록시 route 까지 갖춰
+    놓고 부르고 있었고, 404 를 받아 손으로 베낀 폴백 목록으로 버텼다(백로그 L).
+
+    `decode_type` 은 싣지 않는다 — 펌웨어(`handleSetProtocol`)와의 약속이지 화면이 알
+    값이 아니다. 대시보드는 `string[]` 로 받는다.
+    """
+    # 선언 순서가 곧 드롭다운 순서다.
+    return success([protocol.value for protocol in AirconProtocol])
+
+
 @device_router.post("/hubs/{hub_id}/command")
 async def send_command(
     hub_id: str,

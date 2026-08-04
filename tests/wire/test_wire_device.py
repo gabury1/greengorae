@@ -173,3 +173,12 @@ def test_wire_device_set_interval_validation_error(wire_app, client):
     )
 
     assert_wire("device_set_interval_validation_error", response, status_code=422)
+
+
+def test_wire_device_supported_protocols(wire_app, client):
+    # 대역이 없다 — 이 라우트는 도메인 상수(`AirconProtocol`)를 바로 읽는다.
+    # 스냅샷이 곧 "화면 드롭다운에 무엇이 뜨나" 의 박제다.
+    response = client.get("/api/v1/devices/protocols")
+
+    assert response.status_code == 200
+    assert_wire("device_supported_protocols", response)

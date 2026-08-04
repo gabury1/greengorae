@@ -1,6 +1,6 @@
 """디바이스 라우터가 **대시보드 관리자 세션**으로 닫혀 있는지 재는 그물.
 
-무엇을 재나: 허브·노드를 만지는 여덟 라우트가 자격 없는 요청을 거부하는 것.
+무엇을 재나: 이 라우터의 아홉 라우트가 자격 없는 요청을 거부하는 것.
 왜 이 자격인가: 이 경로의 유일한 호출자는 대시보드다(실측 2026-08-04 — 펌웨어 소스에
       `/devices` 문자열 0건, 허브는 MQTT 로만 말한다). 전에는 전역 `X-API-Key` 한 개로
       막았는데 그 키에는 **누가 눌렀는지가 없다** — 허브 리셋처럼 되돌릴 수 없는 동작에
@@ -40,10 +40,11 @@ HUB = "AA:BB:CC:DD:EE:FF"
 NODE = "11:22:33:44:55:66"
 SESSION = DashboardSession(member_id="admin-1", email="admin@example.com", is_platform_admin=True)
 
-# 허브·노드를 만지는 라우트 전부 — 쓰기 일곱 + 명령 이력 조회 하나.
+# 이 라우터의 라우트 전부 — 쓰기 일곱 + 조회 둘(명령 이력 · 지원 프로토콜 목록).
 # 조회를 함께 넣는 이유: 어느 허브에 무슨 명령이 오갔는지는 그 자체로 운영 정보다.
 # 본문·쿼리를 채워 두는 이유: 게이트가 그것들보다 **먼저** 걸리는지까지 함께 재려고.
 ROUTES: list[tuple[str, str, dict]] = [
+    ("get", "/api/v1/devices/protocols", {}),
     ("post", f"/api/v1/devices/hubs/{HUB}/command", {"json": []}),
     ("post", f"/api/v1/devices/hubs/{HUB}/status", {}),
     ("get", f"/api/v1/devices/hubs/{HUB}/commands", {}),
