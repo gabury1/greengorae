@@ -28,10 +28,8 @@ class StoreOwnerResult(BaseModel):
 
     member_id: str
     name: str
-    email: Optional[str] = None
-    """가입 경로에 따라 없을 수 있다(소셜 로그인이 이메일을 안 주는 경우)."""
-    phone: Optional[str] = None
-    """회원이 전화번호를 등록하지 않았으면 없다."""
+    email: Optional[str] = None  # 가입 경로에 따라 없을 수 있다(소셜 로그인이 이메일을 안 주는 경우).
+    phone: Optional[str] = None  # 회원이 전화번호를 등록하지 않았으면 없다.
 
 
 class MetricResult(BaseModel):
@@ -44,12 +42,10 @@ class MetricResult(BaseModel):
     이 규율로 넘어올 때 접힌다. 필드가 바뀌면 두 곳을 함께 고쳐야 한다.
     """
 
+    # 섭씨. 센서가 아직 한 번도 보고하지 않았으면 없다(신규 매장·센서 미연결).
     temperature_c: Optional[float] = None
-    """섭씨. 센서가 아직 한 번도 보고하지 않았으면 없다(신규 매장·센서 미연결)."""
-    humidity_percent: Optional[float] = None
-    """0~100. 습도를 안 재는 노드만 붙은 매장이면 없다."""
-    measured_at: Optional[str] = None
-    """ISO-8601 문자열. 측정값이 없으면 함께 없다."""
+    humidity_percent: Optional[float] = None  # 0~100. 습도를 안 재는 노드만 붙은 매장이면 없다.
+    measured_at: Optional[str] = None  # ISO-8601 문자열. 측정값이 없으면 함께 없다.
 
 
 class AirconResult(BaseModel):
@@ -62,14 +58,10 @@ class AirconResult(BaseModel):
     id: str
     name: str
     brand: str
-    protocol: str
-    """이 에어컨이 알아듣는 IR 프로토콜 식별자."""
-    status: str
-    """`ACTIVE` · `INACTIVE` · `SUBMITTED`."""
-    model: Optional[str] = None
-    """모델명을 등록하지 않고 설치한 기기는 없다."""
-    install_location: Optional[str] = None
-    """설치 위치 메모. 등록하지 않았으면 없다."""
+    protocol: str  # 이 에어컨이 알아듣는 IR 프로토콜 식별자.
+    status: str  # `ACTIVE` · `INACTIVE` · `SUBMITTED`.
+    model: Optional[str] = None  # 모델명을 등록하지 않고 설치한 기기는 없다.
+    install_location: Optional[str] = None  # 설치 위치 메모. 등록하지 않았으면 없다.
 
 
 class HubResult(BaseModel):
@@ -80,11 +72,9 @@ class HubResult(BaseModel):
 
     id: str
     name: str
-    status: str
-    """`ONLINE` · `OFFLINE` · `SUBMITTED`."""
+    status: str  # `ONLINE` · `OFFLINE` · `SUBMITTED`.
     firmware_version: str
-    last_seen_at: Optional[str] = None
-    """ISO-8601 문자열. 한 번도 접속한 적 없는 허브면 없다."""
+    last_seen_at: Optional[str] = None  # ISO-8601 문자열. 한 번도 접속한 적 없는 허브면 없다.
 
 
 class NodeResult(BaseModel):
@@ -97,15 +87,11 @@ class NodeResult(BaseModel):
     id: str
     aircon_id: str
     hub_id: str
-    name: Optional[str] = None
-    """이름을 붙이지 않은 노드는 없다."""
-    node_type: str
-    """`SENSOR_NODE` · `IR_NODE`."""
-    status: str
-    """`ONLINE` · `OFFLINE` · `SUBMITTED`."""
+    name: Optional[str] = None  # 이름을 붙이지 않은 노드는 없다.
+    node_type: str  # `SENSOR_NODE` · `IR_NODE`.
+    status: str  # `ONLINE` · `OFFLINE` · `SUBMITTED`.
     firmware_version: str
-    last_seen_at: Optional[str] = None
-    """ISO-8601 문자열. 한 번도 접속한 적 없는 노드면 없다."""
+    last_seen_at: Optional[str] = None  # ISO-8601 문자열. 한 번도 접속한 적 없는 노드면 없다.
 
 
 class PolicySummaryResult(BaseModel):
@@ -116,16 +102,11 @@ class PolicySummaryResult(BaseModel):
     """
 
     id: str
-    mode: str
-    """`AUTO` · `MANUAL` · `PAUSED`."""
-    status: str
-    """`ACTIVE` · `INACTIVE`."""
-    min_target_temp: float
-    """섭씨 하한."""
-    max_target_temp: float
-    """섭씨 상한."""
-    default_target_temp: float
-    """섭씨. 판단 근거가 없을 때 물러설 기본 목표."""
+    mode: str  # `AUTO` · `MANUAL` · `PAUSED`.
+    status: str  # `ACTIVE` · `INACTIVE`.
+    min_target_temp: float  # 섭씨 하한.
+    max_target_temp: float  # 섭씨 상한.
+    default_target_temp: float  # 섭씨. 판단 근거가 없을 때 물러설 기본 목표.
 
 
 class StoreDetailResult(BaseModel):
@@ -139,19 +120,15 @@ class StoreDetailResult(BaseModel):
     name: str
     address: str
     region: str
-    store_type: str
-    """`CAFE` · `RESTAURANT` 등 업종 어휘."""
-    status: str
-    """`ONBOARDING` · `ACTIVE` · `INACTIVE` · `ARCHIVED`."""
-    owner: Optional[StoreOwnerResult] = None
-    """소유자. 소유자 멤버십이 아직 없는 매장(초대 발급 전)이면 없다."""
+    store_type: str  # `CAFE` · `RESTAURANT` 등 업종 어휘.
+    status: str  # `ONBOARDING` · `ACTIVE` · `INACTIVE` · `ARCHIVED`.
+    owner: Optional[StoreOwnerResult] = None  # 소유자. 소유자 멤버십이 아직 없는 매장(초대 발급 전)이면 없다.
+    # 대표 센서의 마지막 측정값. 센서가 한 번도 보고하지 않았으면 없다.
     latest_metric: Optional[MetricResult] = None
-    """대표 센서의 마지막 측정값. 센서가 한 번도 보고하지 않았으면 없다."""
     aircons: list[AirconResult] = []
     hubs: list[HubResult] = []
     nodes: list[NodeResult] = []
-    control_policy: Optional[PolicySummaryResult] = None
-    """매장 기본 정책. 활성 기본 정책이 없으면 없다."""
+    control_policy: Optional[PolicySummaryResult] = None  # 매장 기본 정책. 활성 기본 정책이 없으면 없다.
 
 
 class GetStoreDetailUsecase:
@@ -162,13 +139,13 @@ class GetStoreDetailUsecase:
         """대시보드 매장 상세 한 건을 응답 본문 모양으로 만든다.
 
         1. `StoreQueries.get_store_detail` 로 매장 상세 투영을 읽는다.
-        2. 없으면 `DASHBOARD_STORE_NOT_FOUND` 로 승격한다 — 상위(inbound 어댑터)가
+        2. 없으면 `STORE_NOT_FOUND` 로 승격한다 — 상위(inbound 어댑터)가
            404 로 일관되게 매핑할 수 있도록, '없음'을 여기서 명시적 실패로 확정한다.
         3. 투영에서 필요한 필드만 골라 `StoreDetailResult` 로 옮겨 담는다.
         """
         detail = self.store_queries.get_store_detail(store_id)
         if detail is None:
-            raise AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND)
+            raise AppException(StoreErrorCode.STORE_NOT_FOUND)
         return self._to_result(detail)
 
     @staticmethod

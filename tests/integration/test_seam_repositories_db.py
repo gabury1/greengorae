@@ -733,4 +733,4 @@ def test_savings_estimate_inputs_raises_for_unknown_store(engine):
     with pytest.raises(AppException) as exc:
         repo.get_dashboard_savings_estimate_inputs(str(uuid4()), "today")
 
-    assert exc.value.error_code is StoreErrorCode.DASHBOARD_STORE_NOT_FOUND
+    assert exc.value.error_code is StoreErrorCode.STORE_NOT_FOUND

@@ -42,9 +42,8 @@ AST 정적 스캔을 쓴다 — 폴더 밖 후보는 정의상 아직 이 배럴
   이름 텍스트만 봄), `app/` 트리 밖(scripts/·tests/ 등)에 만드는 경우, 가짜 BaseErrorCode를
   새로 정의해 상속하는 경우. **그리고 구멍 3: 이름·메시지에 채널 접두("Dashboard ")만
   붙어 실질적으로 같은 실패를 가리키는 근사 중복은 못 잡는다** — 값 비교가 메시지
-  완전일치라, 지금도 다음 4종이 같은 카탈로그 안에서 두 이름으로 동시에 살아 있다:
-  `StoreErrorCode.STORE_NOT_FOUND`(404 "매장을 찾을 수 없습니다") ↔
-  `StoreErrorCode.DASHBOARD_STORE_NOT_FOUND`(404 "Dashboard 매장을 찾을 수 없습니다"),
+  완전일치라, 지금도 다음이 같은 카탈로그 안에서 두 이름으로 동시에 살아 있다
+  (store 갈래는 2026-08-04 에 걷혔다 — `DASHBOARD_STORE_NOT_FOUND` → `STORE_NOT_FOUND`):
   `DeviceErrorCode.AIRCON_NOT_FOUND`(404 "에어컨을 찾을 수 없습니다") ↔
   `DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND`(404 "Dashboard 에어컨 제어 대상을
   찾을 수 없습니다"). 응답 계약(코드 이름이 바뀌면 클라이언트가 보는 code가 바뀐다)

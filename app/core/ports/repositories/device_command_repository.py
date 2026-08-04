@@ -73,7 +73,7 @@ class DeviceCommandRepository(Protocol):
         구 슬롯부터 그랬다. 실제 페이지네이션은 `limit` 뿐이다.
 
         Raises:
-            AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND): store_id에
+            AppException(StoreErrorCode.STORE_NOT_FOUND): store_id에
                 해당하는 매장이 없으면.
         """
         ...

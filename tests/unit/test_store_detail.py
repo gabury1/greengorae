@@ -85,5 +85,5 @@ def test_get_store_detail_raises_when_store_does_not_exist():
     with pytest.raises(AppException) as exc_info:
         usecase.execute(STORE_ID)
 
-    assert exc_info.value.error_code == StoreErrorCode.DASHBOARD_STORE_NOT_FOUND
+    assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
     assert store_detail_repository.calls == [STORE_ID]

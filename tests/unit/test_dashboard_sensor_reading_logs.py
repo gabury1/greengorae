@@ -20,7 +20,7 @@ class FakeDashboardSensorReadingRepository:
         # 진짜 저장소 계약을 반영한다 — 매장이 없으면 반환값이 아니라 도메인 에러로 알린다.
         # logs=None 은 이 스텁에서 "그 매장 없음"을 뜻한다.
         if self.logs is None:
-            raise AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND)
+            raise AppException(StoreErrorCode.STORE_NOT_FOUND)
         return self.logs
 
 
@@ -51,4 +51,4 @@ def test_get_sensor_reading_logs_propagates_store_not_found_from_repository():
     with pytest.raises(AppException) as exc_info:
         usecase.execute("018ff6f2-7b4a-7000-8d84-54c93f5b8a68", 100, None)
 
-    assert exc_info.value.error_code == StoreErrorCode.DASHBOARD_STORE_NOT_FOUND
+    assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND

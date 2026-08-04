@@ -48,7 +48,7 @@ class PostgresInsightsQueries(InsightsQueries):
             if not store_exists:
                 # '매장 없음'을 반환값에 실으면 호출자마다 디코딩 가드가 필요해지고,
                 # 소비처가 그 신호를 서로 다르게(에러/무시) 다뤄 계약이 흐려진다. 여기서 확정한다.
-                raise AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND)
+                raise AppException(StoreErrorCode.STORE_NOT_FOUND)
 
             active_ac_count = session.execute(
                 select(func.count())

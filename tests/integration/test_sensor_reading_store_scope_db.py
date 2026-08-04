@@ -210,7 +210,7 @@ def test_dashboard_reads_raise_when_store_does_not_exist(engine):
     ):
         with pytest.raises(AppException) as exc_info:
             call()
-        assert exc_info.value.error_code == StoreErrorCode.DASHBOARD_STORE_NOT_FOUND
+        assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
 
 
 def test_dashboard_reads_return_empty_for_existing_store_without_rows(engine):

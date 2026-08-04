@@ -120,7 +120,7 @@ def test_invalid_node_id_in_pair_body_returns_422_not_500():
 
 
 def test_invalid_store_id_in_store_detail_returns_422_not_500():
-    usecase = FakeNotFoundUsecase(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND)
+    usecase = FakeNotFoundUsecase(StoreErrorCode.STORE_NOT_FOUND)
     client = build_test_client(store_detail_usecase=usecase)
 
     response = client.get("/api/v1/dashboard/stores/not-a-uuid")
@@ -133,7 +133,7 @@ def test_invalid_store_id_in_store_detail_returns_422_not_500():
 
 
 def test_valid_store_id_reaches_store_detail_usecase_as_str():
-    usecase = FakeNotFoundUsecase(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND)
+    usecase = FakeNotFoundUsecase(StoreErrorCode.STORE_NOT_FOUND)
     client = build_test_client(store_detail_usecase=usecase)
     store_id = uuid4()
 

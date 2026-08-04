@@ -14,10 +14,15 @@
 - app.common.error.error_code.BaseErrorCode — 에러코드 기반 클래스(값 구조·동작 계약).
 - http.HTTPStatus — 각 실패의 표준 HTTP 상태 매핑.
 
-`STORE_NOT_FOUND`와 `DASHBOARD_STORE_NOT_FOUND`는 같은 404 "매장 없음"을 가리키지만 이름이
-다른 별개 코드다 — 둘 다 이 카탈로그가 소유하지만 하나로 합치지 않는다. 이름이 곧 응답
-`code` 값(error_handler.py가 enum 멤버 이름을 그대로 싣는다)이라, 이름을 바꾸거나 합치면
-그 순간 API 계약이 깨진다. 접두를 걷어 하나로 합칠지는 별도 결정 사안(은수 판단 대기)이다.
+`DASHBOARD_STORE_NOT_FOUND`는 걷혔다(은수 결정 2026-08-04). 같은 404 "매장 없음"을
+두 이름으로 들고 있던 것을 `STORE_NOT_FOUND` 하나로 합쳤다 — 안쪽 계층이 바깥 채널의
+어휘를 아는 셈이라는 이 파일 서두의 근거가 그 코드 자신에게도 걸렸기 때문이다.
+
+이름이 곧 응답 `code` 값이라(error_handler.py가 enum 멤버 이름을 그대로 싣는다) 개명은
+계약 변경이다. 다만 **프론트는 이 개명에 안 깨진다** — `greengorae-dashboard/src/lib/api/
+status.ts`가 `NOT_FOUND`로 끝나는지만 보는 부분일치이고(member 접두 제거 판의 실측),
+접두사 차이를 흡수하려고 그렇게 우회해 둔 것이 애초에 이 접두가 낸 버그의 흔적이다.
+wire 스냅샷 둘은 함께 갱신했다.
 """
 
 from http import HTTPStatus
@@ -27,7 +32,8 @@ from app.common.error.error_code import BaseErrorCode
 
 class StoreErrorCode(BaseErrorCode):
     STORE_NOT_FOUND = (HTTPStatus.NOT_FOUND, "매장을 찾을 수 없습니다")
-    DASHBOARD_STORE_NOT_FOUND = (HTTPStatus.NOT_FOUND, "Dashboard 매장을 찾을 수 없습니다")
+    # NOTICE 채널 접두가 남은 마지막 자리다. 점유자가 0이라(`grep -rn DASHBOARD_INVALID_PERIOD
+    # app/ tests/` → 정의 한 줄뿐) 걷을지 살릴지가 접두 문제와 별개 판단이라 남겨 둔다.
     DASHBOARD_INVALID_PERIOD = (HTTPStatus.BAD_REQUEST, "지원하지 않는 Dashboard 조회 기간입니다")
     # 갈 수 없는 상태 전이(예: 보관 종료된 매장을 되살리기, 이미 그 상태로 다시 전이).
     # 판정은 Store 엔티티가 진다 — 상태가 어디로 갈 수 있는지는 매장 자신만 보면 안다.

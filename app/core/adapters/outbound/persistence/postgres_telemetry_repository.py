@@ -246,7 +246,7 @@ class PostgresTelemetryRepository(TelemetryRepository):
                 #
                 # D-telemetry 판정(해당없음 — 이미 포트 계약대로): usecase docstring
                 # ("매장이 없으면 도메인 에러를 던진다")을 그대로 이행한다. 옮길 곳이 없다.
-                raise AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND)
+                raise AppException(StoreErrorCode.STORE_NOT_FOUND)
 
             rows = (
                 conn.execute(

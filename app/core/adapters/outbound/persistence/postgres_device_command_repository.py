@@ -103,7 +103,7 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         with self.session_factory() as session:
             store_exists = session.execute(select(exists().where(stores.c.id == store_id))).scalar_one()
             if not store_exists:
-                raise AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND)
+                raise AppException(StoreErrorCode.STORE_NOT_FOUND)
 
             rows = (
                 session.execute(

@@ -36,7 +36,7 @@ class InsightsQueries(Protocol):
         SavingsEstimateService가 그 경우를 `insufficient_data`로 확정한다.
 
         Raises:
-            AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND): store_id의
+            AppException(StoreErrorCode.STORE_NOT_FOUND): store_id의
                 매장이 존재하지 않을 때.
         """
         ...

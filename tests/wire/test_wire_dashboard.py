@@ -1035,12 +1035,12 @@ def test_wire_dashboard_manual_control_aircon_not_found_error(wire_app, client):
 
 
 def test_wire_dashboard_sensor_reading_logs_store_not_found_error(wire_app, client):
-    # halt 회귀 안전망: 매장 부재는 DASHBOARD_STORE_NOT_FOUND(404)로 응답해야 한다 —
+    # halt 회귀 안전망: 매장 부재는 STORE_NOT_FOUND(404)로 응답해야 한다 —
     # 미커밋 변경이 이 이름을 (채널 어휘 없는) STORE_NOT_FOUND로 바꿔 계약을 깼던 자리.
     stub(
         wire_app,
         get_dashboard_sensor_reading_logs_usecase,
-        raises=AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND),
+        raises=AppException(StoreErrorCode.STORE_NOT_FOUND),
     )
 
     response = client.get(f"{BASE}/stores/{STORE_ID}/readings")
@@ -1049,11 +1049,11 @@ def test_wire_dashboard_sensor_reading_logs_store_not_found_error(wire_app, clie
 
 
 def test_wire_dashboard_commands_logs_store_not_found_error(wire_app, client):
-    # halt 회귀 안전망: GET .../commands도 같은 매장부재 코드(DASHBOARD_STORE_NOT_FOUND)를 낸다.
+    # halt 회귀 안전망: GET .../commands도 같은 매장부재 코드(STORE_NOT_FOUND)를 낸다.
     stub(
         wire_app,
         get_dashboard_commands_logs_usecase,
-        raises=AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND),
+        raises=AppException(StoreErrorCode.STORE_NOT_FOUND),
     )
 
     response = client.get(f"{BASE}/stores/{STORE_ID}/commands")

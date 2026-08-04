@@ -322,13 +322,13 @@ def test_mobile_home_propagates_savings_inputs_domain_error():
     삼키고 빈 절감치로 응답하지 않는다."""
     usecase = make_usecase(
         snapshot(),
-        savings_error=AppException(StoreErrorCode.DASHBOARD_STORE_NOT_FOUND),
+        savings_error=AppException(StoreErrorCode.STORE_NOT_FOUND),
     )
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(current_session())
 
-    assert exc_info.value.error_code == StoreErrorCode.DASHBOARD_STORE_NOT_FOUND
+    assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
     # raise 경로를 실제로 밟았는지 — 저장소가 호출됐다는 기록으로 확인한다.
     assert usecase.insights_queries.savings_calls == [(current_session().store_id, "today")]
 
