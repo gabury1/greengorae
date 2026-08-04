@@ -7,7 +7,6 @@
 핵심 책임:
 - resolve_schedule_state: occupied + setpoint 순수 판정 (예외는 안전 강하로 흡수).
 - compute_setpoint_until: setpoint 오버라이드 만료 시각 = now 이후 가장 가까운 영업 종료 시각.
-- strip_past_special_days: 과거(KST 기준) special_days 제거.
 
 주요 협력자: 도메인 모델(StoreSchedule / ControlOverride / ScheduleState)만 소비하고,
 값을 돌려줄 뿐 아무 어댑터/포트도 호출하지 않는다. 시각·공휴일 같은 외부 요인은
@@ -19,6 +18,19 @@ now 인자와 순수 계산 라이브러리(holidays)로만 반영한다.
 - 파싱 실패 → 안전 강하(occupied=False, setpoint=None) + 에러 로그. 크래시 금지.
 - 우선순위 A(occupied): on 오버라이드 > special_days > closed_on_holidays > operating.hours.
 - 우선순위 B(setpoint): setpoint 오버라이드 > peaks > default_c.
+
+⚠️ `strip_past_special_days` 는 2026-08-04 에 걷혔다(은수 결정). 조회·저장 양쪽에서
+지난 `special_days` 를 지우던 함수인데, 그 근거 셋이 재보니 전부 무너졌다:
+
+  제어 영향   `resolve_schedule_state` 프로덕션 호출부 0 (호출자였던 ManageOverrideUsecase
+              가 작업 R 로 철거됐다) — 지난 날짜가 남아도 제어가 안 본다
+  JSONB 비대  프로덕션 3개 매장 전부 `special_days` 0건, `schedule` 컬럼 최대 488 B
+              (`SELECT jsonb_array_length(schedule->'operating'->'special_days') FROM stores`)
+  화면 노이즈 보여줄 과거 자체가 없다
+
+성격도 갈렸다 — 조회 쪽은 **저장값과 다른 것을 답했고**, 저장 쪽은 **사용자가 명시해
+보낸 것을 조용히 지웠다**. 다시 필요해지면 조회·저장 경로가 아니라 배치 정리로 세운다.
+스케줄은 제어부와 함께 다시 볼 예정이라 그때 판단이 바뀔 수 있다.
 """
 
 import logging
@@ -29,7 +41,6 @@ import holidays  # 순수계산(외부 IO 없음)이라 도메인 잔류 — 후
 
 from app.core.domain.models.control.control_override import ControlOverride
 from app.core.domain.models.store.values.schedule import (
-    OperatingSchedule,
     ScheduleState,
     StoreSchedule,
 )
@@ -213,29 +224,6 @@ def _parse_hhmm(s: str) -> time:
     """'HH:MM' 문자열을 datetime.time으로 파싱."""
     hour, minute = s.split(":")
     return time(int(hour), int(minute))
-
-
-def strip_past_special_days(schedule: StoreSchedule, now: datetime) -> StoreSchedule:
-    """오늘(KST) 이전 날짜의 special_days를 제거한 새 StoreSchedule을 반환.
-
-    now는 timezone-aware여야 함 — KST로 변환 후 비교(컨테이너 TZ가 UTC라도
-    KST 자정~09:00 구간에서 어제 날짜로 새는 것을 방지).
-    변경 없으면(제거 대상 없으면) 원본 schedule을 그대로 반환.
-    """
-    if now.tzinfo is None:
-        raise ValueError("now must be timezone-aware (naive datetime 금지)")
-
-    today_str = now.astimezone(_KST).date().isoformat()
-    filtered = [sd for sd in schedule.operating.special_days if sd.date >= today_str]
-    if len(filtered) == len(schedule.operating.special_days):
-        return schedule
-
-    new_operating = OperatingSchedule(
-        hours=schedule.operating.hours,
-        special_days=filtered,
-        closed_on_holidays=schedule.operating.closed_on_holidays,
-    )
-    return StoreSchedule(operating=new_operating, temperature=schedule.temperature)
 
 
 def compute_setpoint_until(schedule: StoreSchedule, now: datetime) -> datetime:

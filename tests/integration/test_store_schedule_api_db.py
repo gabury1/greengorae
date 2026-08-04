@@ -247,8 +247,14 @@ def test_v7_get_schedule_roundtrip(client):
     assert data["temperature"]["peaks"][0]["target_c"] == 23.0
 
 
-def test_v8_put_schedule_strips_past_special_days(client):
-    """V8: 과거 날짜 special_days가 저장 시 자동 제거."""
+def test_v8_put_schedule_keeps_past_special_days(client):
+    """V8: 과거 날짜 special_days도 보낸 대로 저장된다 — 서버가 지우지 않는다.
+
+    전에는 저장 시 `strip_past_special_days` 로 자동 제거했다. 2026-08-04 에 그 함수를
+    걷었다 — 걷은 근거 셋(제어 영향·JSONB 비대·화면 노이즈)이 실측에서 전부 무너졌고
+    (`store_schedule_service` 모듈 docstring), 사용자가 명시해 보낸 것을 서버가 조용히
+    지우는 모양이었다.
+    """
     with_past = {
         **_VALID_SCHEDULE,
         "operating": {
@@ -261,10 +267,14 @@ def test_v8_put_schedule_strips_past_special_days(client):
     }
     resp = client.put(f"{_BASE}/schedule", json=with_past)
     assert resp.status_code == 200
-    data = resp.json()["data"]
-    dates = [sd["date"] for sd in data["operating"]["special_days"]]
-    assert "2020-01-01" not in dates
-    assert "2099-12-25" in dates
+    dates = [sd["date"] for sd in resp.json()["data"]["operating"]["special_days"]]
+    assert dates == ["2020-01-01", "2099-12-25"]
+
+    # 되읽어도 그대로다 — 조회 쪽 걷기도 함께 지웠으므로 저장값과 응답이 어긋나지 않는다.
+    dates_after = [
+        sd["date"] for sd in client.get(f"{_BASE}/schedule").json()["data"]["operating"]["special_days"]
+    ]
+    assert dates_after == ["2020-01-01", "2099-12-25"]
 
 
 def test_v9_get_schedule_store_not_found(client):

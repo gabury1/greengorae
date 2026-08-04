@@ -1,6 +1,9 @@
 """SaveStoreScheduleUsecase — PUT /dashboard/stores/{store_id}/schedule.
 
-저장 시 과거 special_days를 자동 제거(오늘 이전 날짜 정리 — JSONB 비대화 방지).
+받은 스케줄을 그대로 저장한다. 전에는 과거 `special_days` 를 걷고 저장했는데
+(`strip_past_special_days`), 사용자가 명시해 보낸 것을 서버가 조용히 지우는 모양이었다 —
+걷은 근거 셋이 실측에서 전부 무너져 2026-08-04 에 함께 지웠다(그 판단의 상세는
+`store_schedule_service` 모듈 docstring).
 
 정본 U 슬롯(`StoreRepository.update`)을 쓴다. 콜백은 `Store.change_schedule` 이다.
 ⚠️ **복원이 엄격해졌다** — 저장된 `schedule` JSONB 가 깨져 있으면 저장소가 예외를 올린다
@@ -17,7 +20,6 @@ from uuid import UUID
 from app.common.clock import utc_now
 from app.core.application.store.schedule.result.store_schedule_result import StoreScheduleResult
 from app.core.domain.models.store.values.schedule import StoreSchedule
-from app.core.domain.services.store_schedule_service import strip_past_special_days
 from app.core.ports.repositories.store_repository import StoreRepository
 
 logger = logging.getLogger(__name__)
@@ -35,22 +37,19 @@ class SaveStoreScheduleUsecase:
     def execute(self, store_id: UUID, schedule: StoreSchedule) -> StoreScheduleResult:
         """받은 스케줄을 정리해 저장하고, 저장된 결과를 응답 본문 모양으로 돌려준다.
 
-        1. 과거 special_days 제거를 도메인 서비스 `strip_past_special_days` 에 맡긴다.
-        2. 정본 U 슬롯(`StoreRepository.update`)으로 저장한다 — 콜백이 `Store.change_schedule`.
+        1. 정본 U 슬롯(`StoreRepository.update`)으로 저장한다 — 콜백이 `Store.change_schedule`.
            **되돌릴 수 없는 지점이다.** 매장이 없으면 저장소가 `STORE_NOT_FOUND` 를 올린다
            (전에는 이 유즈케이스가 `None` 을 보고 던졌고, 이제 U 슬롯 계약(`-> Store` 고정)이
            진다 — 같은 코드·같은 상태(404)라 wire 계약은 그대로다).
-        3. 감사 로그를 남긴다 — 걷어낸 과거 날짜 수를 함께 싣는다.
-        4. `StoreScheduleResult.of` 로 옮겨 담는다 — 값객체를 그대로 흘리지 않는다.
+        2. 감사 로그를 남긴다.
+        3. `StoreScheduleResult.of` 로 옮겨 담는다 — 값객체를 그대로 흘리지 않는다.
 
         라우터가 넘기는 StoreScheduleRequest는 도메인 StoreSchedule의 별칭이라 타입이 일치한다.
         """
         now = self.clock()
-        cleaned = strip_past_special_days(schedule, now)
-        removed_past_special_days = len(schedule.operating.special_days) - len(cleaned.operating.special_days)
         saved = self.store_repository.update(
             store_id,
-            lambda store: store.change_schedule(cleaned, now=now),
+            lambda store: store.change_schedule(schedule, now=now),
         )
         logger.info(
             "매장 스케줄 저장",
@@ -60,7 +59,6 @@ class SaveStoreScheduleUsecase:
                     "log_group": "audit",
                     "payload": {
                         "store_id": str(store_id),
-                        "removed_past_special_days": removed_past_special_days,
                     },
                 }
             },

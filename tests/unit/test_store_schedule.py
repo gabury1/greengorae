@@ -30,7 +30,6 @@ from app.core.domain.models.store.values.schedule import (
 from app.core.domain.services.store_schedule_service import (
     compute_setpoint_until,
     resolve_schedule_state,
-    strip_past_special_days,
 )
 
 KST = ZoneInfo("Asia/Seoul")
@@ -686,71 +685,3 @@ def test_P2_24h_close_always_occupied() -> None:
     assert state.occupied is True
 
 
-# ---------------------------------------------------------------------------
-# §S  strip_past_special_days (S1~S4)
-# ---------------------------------------------------------------------------
-
-
-def test_S1_strip_past_special_days_removes_past_only() -> None:
-    """S1: 과거 날짜의 special_days만 선택적으로 제거하고, 오늘 및 미래 날짜는 보존."""
-    schedule = StoreSchedule(
-        operating=OperatingSchedule(
-            special_days=[
-                SpecialDay(date="2026-07-15", kind="closed", label="어제"),
-                SpecialDay(date="2026-07-16", kind="closed", label="오늘"),
-                SpecialDay(date="2026-07-17", kind="closed", label="내일"),
-            ]
-        )
-    )
-    # now가 2026-07-16 KST 기준일 때
-    now_kst = datetime(2026, 7, 16, 12, 0, tzinfo=KST)
-    cleaned = strip_past_special_days(schedule, now_kst)
-
-    assert len(cleaned.operating.special_days) == 2
-    dates = [sd.date for sd in cleaned.operating.special_days]
-    assert "2026-07-16" in dates
-    assert "2026-07-17" in dates
-    assert "2026-07-15" not in dates
-
-
-def test_S2_strip_past_special_days_no_change_returns_same_instance() -> None:
-    """S2: 과거 날짜가 없는 경우 새로운 인스턴스를 만들지 않고 원본 그대로 반환."""
-    schedule = StoreSchedule(
-        operating=OperatingSchedule(
-            special_days=[
-                SpecialDay(date="2026-07-16", kind="closed", label="오늘"),
-                SpecialDay(date="2026-07-17", kind="closed", label="내일"),
-            ]
-        )
-    )
-    now_kst = datetime(2026, 7, 16, 12, 0, tzinfo=KST)
-    cleaned = strip_past_special_days(schedule, now_kst)
-    assert cleaned is schedule  # 같은 인스턴스 반환해야 함
-
-
-def test_S3_strip_past_special_days_timezone_aware_required() -> None:
-    """S3: now가 naive datetime인 경우 ValueError를 발생시킴."""
-    schedule = StoreSchedule(operating=OperatingSchedule(special_days=[]))
-    naive_now = datetime(2026, 7, 16, 12, 0)
-    with pytest.raises(ValueError, match="now must be timezone-aware"):
-        strip_past_special_days(schedule, naive_now)
-
-
-def test_S4_strip_past_special_days_cross_timezone_kst_preservation() -> None:
-    """S4: 컨테이너 타임존이 UTC인 환경을 시뮬레이션하기 위해 UTC now를 넘겼을 때도 KST 기준 자정으로 정확히 비교하는지 검증."""
-    schedule = StoreSchedule(
-        operating=OperatingSchedule(
-            special_days=[
-                SpecialDay(date="2026-07-15", kind="closed", label="어제"),
-                SpecialDay(date="2026-07-16", kind="closed", label="오늘"),
-            ]
-        )
-    )
-    # KST 2026-07-16 02:00 = UTC 2026-07-15 17:00
-    # UTC 기준 date는 15일이지만 KST 기준 date는 16일이므로, KST 오늘 기준 15일은 과거가 되어 제거되어야 함.
-    now_utc = datetime(2026, 7, 15, 17, 0, tzinfo=timezone.utc)
-    cleaned = strip_past_special_days(schedule, now_utc)
-
-    dates = [sd.date for sd in cleaned.operating.special_days]
-    assert "2026-07-16" in dates
-    assert "2026-07-15" not in dates

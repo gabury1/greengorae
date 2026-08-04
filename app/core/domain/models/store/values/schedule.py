@@ -56,7 +56,9 @@ def _parse_iso_date(s: str) -> date_type:
     # date.isoformat() 결과와 == 로 맞추거나 >= 로 렉시컬 정렬하므로 확장표기만
     # 허용해야 비교가 성립한다. 소비처 전수(2026-07-22 grep):
     #   store_schedule_service — _occupied_from_schedule(==) · compute_setpoint_until(==)
-    #                            · strip_past_special_days(>=)
+    #   ~~store_schedule_service — strip_past_special_days(>=)~~
+    #     → 2026-08-04 삭제됨. 걷은 근거 셋(제어 영향·JSONB 비대·화면 노이즈)이 실측에서
+    #     전부 무너졌다. **이 소비처만 `>=`(렉시컬 정렬 비교)였다** — 남은 둘은 `==` 다.
     #   ~~control_phase_service — _today_intervals(==)~~
     #     → 2026-07-27 삭제됨(작업 L, 죽은 control 규칙엔진 11파일 철거). 소비처에서 빠진다.
     #     위 store_schedule_service 세 함수도 지금은 프로덕션 호출자가 0이다

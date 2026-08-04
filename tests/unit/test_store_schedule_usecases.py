@@ -73,7 +73,7 @@ class FakeStoreRepository:
 def test_get_returns_result_not_the_value_object():
     """조회가 도메인 값객체를 그대로 흘리지 않는다."""
     queries = FakeStoreQueries(schedule_with())
-    usecase = GetStoreScheduleUsecase(queries, clock=lambda: NOW)
+    usecase = GetStoreScheduleUsecase(queries)
 
     result = usecase.execute(STORE_ID)
 
@@ -87,7 +87,7 @@ def test_get_returns_result_not_the_value_object():
 
 def test_get_raises_when_store_does_not_exist():
     queries = FakeStoreQueries(None)
-    usecase = GetStoreScheduleUsecase(queries, clock=lambda: NOW)
+    usecase = GetStoreScheduleUsecase(queries)
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(STORE_ID)
@@ -95,16 +95,21 @@ def test_get_raises_when_store_does_not_exist():
     assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
 
 
-def test_get_strips_past_special_days_before_moving_into_result():
-    """과거 날짜를 걷는 판정은 도메인 서비스 몫이고, 그 결과가 Result 에 담긴다."""
+def test_get_returns_special_days_as_stored_including_past():
+    """조회가 저장된 것을 그대로 답한다 — 지난 날짜를 걸러내지 않는다.
+
+    전에는 `strip_past_special_days` 로 과거를 걷어서 냈다. 그러면 조회가 저장값과 다른
+    것을 답하고, 화면에서 "왜 안 보이지"가 생긴다. 걷은 근거 셋(제어 영향·JSONB 비대·
+    화면 노이즈)이 실측에서 전부 무너져 2026-08-04 에 지웠다 — 이 테스트가 그 결정을 잡는다.
+    """
     past = SpecialDay(date="2026-07-01", kind="closed", label="지난 휴무")
     future = SpecialDay(date="2026-12-25", kind="closed", label="성탄절")
     queries = FakeStoreQueries(schedule_with([past, future]))
-    usecase = GetStoreScheduleUsecase(queries, clock=lambda: NOW)
+    usecase = GetStoreScheduleUsecase(queries)
 
     result = usecase.execute(STORE_ID)
 
-    assert [sd.date for sd in result.operating.special_days] == ["2026-12-25"]
+    assert [sd.date for sd in result.operating.special_days] == ["2026-07-01", "2026-12-25"]
 
 
 def test_save_returns_result_not_the_value_object():
@@ -119,8 +124,12 @@ def test_save_returns_result_not_the_value_object():
     assert result.operating.hours[0].open == "10:00"
 
 
-def test_save_strips_past_special_days_before_writing():
-    """걷어내기가 저장 **전에** 일어난다 — 저장소에 지난 날짜가 안 들어간다."""
+def test_save_writes_special_days_as_sent_including_past():
+    """보낸 것을 그대로 저장한다 — 지난 날짜를 서버가 지우지 않는다.
+
+    전에는 저장 전에 과거를 걷었다. 사용자가 명시해 보낸 것을 조용히 삭제하는 모양이라
+    같은 판에서 함께 지웠다(위 조회 테스트의 근거와 같다).
+    """
     past = SpecialDay(date="2026-07-01", kind="closed")
     future = SpecialDay(date="2026-12-25", kind="closed")
     repository = FakeStoreRepository(schedule_with())
@@ -129,5 +138,8 @@ def test_save_strips_past_special_days_before_writing():
     result = usecase.execute(uuid4(), schedule_with([past, future]))
 
     assert repository.mutated_to is not None
-    assert [sd.date for sd in repository.mutated_to.operating.special_days] == ["2026-12-25"]
-    assert [sd.date for sd in result.operating.special_days] == ["2026-12-25"]
+    assert [sd.date for sd in repository.mutated_to.operating.special_days] == [
+        "2026-07-01",
+        "2026-12-25",
+    ]
+    assert [sd.date for sd in result.operating.special_days] == ["2026-07-01", "2026-12-25"]
