@@ -11,10 +11,8 @@ from typing import Callable
 
 from app.common.clock import utc_now
 from app.common.error import AppException, StoreErrorCode
-from app.core.application.store.schedule.schedule_projection import (
-    StoreScheduleResult,
-    to_schedule_result,
-)
+from app.core.application.store.schedule.result.store_schedule_result import StoreScheduleResult
+from app.core.application.store.schedule.schedule_projection import to_schedule_result
 from app.core.domain.services.store_schedule_service import strip_past_special_days
 from app.core.ports.queries.store_queries import StoreQueries
 

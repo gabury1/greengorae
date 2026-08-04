@@ -19,7 +19,7 @@ import pytest
 from app.common.error import AppException, StoreErrorCode
 from app.core.application.store.schedule.get_store_schedule_usecase import GetStoreScheduleUsecase
 from app.core.application.store.schedule.save_store_schedule_usecase import SaveStoreScheduleUsecase
-from app.core.application.store.schedule.schedule_projection import StoreScheduleResult
+from app.core.application.store.schedule.result.store_schedule_result import StoreScheduleResult
 from app.core.domain.models.store.values.schedule import (
     OperatingHourGroup,
     OperatingSchedule,

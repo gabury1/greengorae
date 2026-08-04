@@ -64,7 +64,7 @@ from app.core.adapters.inbound.dto.dashboard_request import (
 )
 
 # Result 는 배럴로 재수출하지 않는다 — 그 usecase 곁의 라우터만 응답 모양으로 쓴다.
-from app.core.application.store.schedule.schedule_projection import StoreScheduleResult
+from app.core.application.store.schedule.result.store_schedule_result import StoreScheduleResult
 from app.core.application.store.store.get_store_detail_usecase import StoreDetailResult
 from app.core.adapters.inbound.dto.dashboard_response import (
     AirconResponse,
