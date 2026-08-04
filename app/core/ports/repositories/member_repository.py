@@ -38,7 +38,7 @@
                   -> Member | None` 로는 못 접는다(접으면 그 술어들이 호출측으로 샌다).
           그래서 점유자 0이라 비운다 — "위반 0"이 아니라 "이 슬롯 모양인 것이 없다"다.
           `members.email` 에는 **UNIQUE 인덱스가 없다** — advisory lock + 검사로만 지킨다.
-  · find_all — 목록은 조회 포트(`ports/queries/admin_queries.AdminQueries.list_members`)다.
+  · find_all — 목록은 조회 포트(`ports/queries/member_queries.MemberQueries.list_members`)다.
           정렬·필터·페이지네이션이 붙는다.
   · D   — 회원은 지우지 않는다. 정지(`suspend`)와 탈퇴가 상태 전이다.
 

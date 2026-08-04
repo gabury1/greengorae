@@ -3,7 +3,7 @@
 소속을 바꾸는 네 유스케이스(부여·수정·보관·소유이관)가 전부 같은 두 걸음을 밟는다 —
 정본/원자 슬롯이 `Membership` **엔티티**를 돌려주고, 응답 계약
 (`DashboardMembership`)에는 엔티티에 없는 `store_name`·`store_status` 가 있다. 그 조인은
-조회 포트(`AdminQueries.find_membership`)의 몫이라, 네 곳이 각자 `find_membership` 을 부르고
+조회 포트(`MembershipQueries.find_membership`)의 몫이라, 네 곳이 각자 `find_membership` 을 부르고
 각자 None 을 처리하면 처리 방식이 갈린다. 그래서 한 함수로 둔다.
 
 ⚠️ **읽기가 쓰기 트랜잭션 밖이다.** 전에는 저장소가 같은 `write_tx` 안에서
@@ -17,14 +17,14 @@ from uuid import UUID
 
 from app.common.error import AppException, MemberErrorCode
 from app.core.ports.contracts.member import DashboardMembership
-from app.core.ports.queries.admin_queries import AdminQueries
+from app.core.ports.queries.membership_queries import MembershipQueries
 
 
-def membership_projection(admin_queries: AdminQueries, membership_id: UUID) -> DashboardMembership:
+def membership_projection(membership_queries: MembershipQueries, membership_id: UUID) -> DashboardMembership:
     """방금 쓴 소속 한 건을 화면 계약으로 옮긴다.
 
     Args:
-        admin_queries: 조회 포트.
+        membership_queries: 조회 포트.
         membership_id: 쓰기 슬롯이 돌려준 소속의 식별자.
     Raises:
         AppException: 커밋과 이 읽기 사이에 소속이 사라졌으면
@@ -34,7 +34,7 @@ def membership_projection(admin_queries: AdminQueries, membership_id: UUID) -> D
     Returns:
         매장 이름·상태를 조인한 소속 투영.
     """
-    projection = admin_queries.find_membership(membership_id)
+    projection = membership_queries.find_membership(membership_id)
     if projection is None:
         raise AppException(MemberErrorCode.DASHBOARD_MEMBERSHIP_NOT_FOUND)
     return projection

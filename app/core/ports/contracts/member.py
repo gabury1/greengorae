@@ -1,7 +1,7 @@
 """ports · Contract — 대시보드 사용자·멤버십 저장소 포트의 입출력 계약.
 
 `MemberRepository`·`MembershipRepository`(2026-08-01 전에는 채널 이름을 단
-`AdminMemberRepository`·`AdminMembershipRepository`)와 조회 포트 `AdminQueries` 가 회원 계정과
+`AdminMemberRepository`·`AdminMembershipRepository`)와 조회 포트 `MemberQueries`·`MembershipQueries` 가 회원 계정과
 매장 멤버십을 조회·생성·수정·정지·소유권 이전할 때 오가는 값객체를 규정한다. 조회 결과
 (`DashboardMember`·`DashboardMembership`·`DashboardMemberList`)는 저장소→응용
 방향이고, 생성 시 넘기는 `DashboardInitialMembership`은 응용→저장소, 소유권
@@ -72,7 +72,7 @@ def dashboard_member_of(member: Member, memberships: list[DashboardMembership]) 
     """회원 엔티티 + 이미 조회된 소속 투영 → 화면 계약.
 
     **이 매핑의 자리가 하나여야 하는 이유.** 회원을 화면 모양으로 옮기는 경로가 셋이다 —
-    목록 조회(`postgres_admin_queries.list_members`), 단건 조회, 그리고 쓰기 응답
+    목록 조회(`postgres_member_queries.list_members`), 단건 조회, 그리고 쓰기 응답
     (PATCH/DELETE `/users/{id}`). 셋이 각자 필드를 나열하면 필드가 하나 늘 때 한 곳만 고치는
     사고가 난다.
 
@@ -81,7 +81,7 @@ def dashboard_member_of(member: Member, memberships: list[DashboardMembership]) 
     과 `01012345678` 로 갈린 채 나갔고 목록 검색이 그걸 못 찾았다).
 
     소속은 **인자로 받는다.** 이 함수는 DB 를 모른다 — 소속 목록은 조회 포트
-    (`AdminQueries.list_memberships`)가 매장을 조인해 만든다(`Membership` 엔티티에
+    (`MembershipQueries.list_memberships`)가 매장을 조인해 만든다(`Membership` 엔티티에
     `store_name`·`store_status` 가 없다).
     """
     return DashboardMember(

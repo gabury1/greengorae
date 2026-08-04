@@ -6,7 +6,8 @@
 
     FakeMemberRepository       find / update                    (정본 R·U)
     FakeMembershipRepository   create / find_by / update        (정본 C·R·U)
-    FakeAdminQueries           list_members / list_memberships / find_membership  (조회)
+    FakeMemberQueries          list_members                     (회원 조회)
+    FakeMembershipQueries      list_memberships / find_membership  (소속 조회)
     FakeUnitOfWork             부여·owner 이전 조립의 트랜잭션 경계
 
 2026-08-02 에 소속 저장소의 원자 둘(`grant`·`transfer_owner`)이 걷혔다. 그 조립은
@@ -233,19 +234,27 @@ class FakeMembershipRepository:
         return entity
 
 
-class FakeAdminQueries:
-    """`AdminQueries` 조회 포트의 더블 — 매장을 조인한 투영 셋."""
+class FakeMemberQueries:
+    """`MemberQueries` 조회 포트의 더블 — 회원 목록 투영 하나."""
 
-    def __init__(self, calls: list, rows: dict):
+    def __init__(self, calls: list, users: dict):
         self.calls = calls
-        self.rows = rows
-        self.users = {MEMBER_ID: user()}
+        self.users = users
 
     def list_members(self, *, query=None, status=None, store_id=None, limit=50):
         self.calls.append(
             ("list_members", {"query": query, "status": status, "store_id": store_id, "limit": limit})
         )
         return DashboardMemberList(items=list(self.users.values()), total=len(self.users))
+
+
+class FakeMembershipQueries:
+    """`MembershipQueries` 조회 포트의 더블 — 매장을 조인한 소속 투영 둘."""
+
+    def __init__(self, calls: list, rows: dict, users: dict):
+        self.calls = calls
+        self.rows = rows
+        self.users = users
 
     def list_memberships(self, member_id):
         self.calls.append(("list_memberships", member_id))
@@ -277,13 +286,17 @@ class Fakes:
         self.rows: dict = {MEMBERSHIP_ID: membership_entity()}
         self.members = FakeMemberRepository(self.calls)
         self.memberships = FakeMembershipRepository(self.calls, self.rows)
-        self.queries = FakeAdminQueries(self.calls, self.rows)
+        self.users = {MEMBER_ID: user()}
+        # 조회 더블도 포트를 따라 갈린다(2026-08-04) — 한 더블이 둘을 겸하면 어느 포트가
+        # 무엇을 지는지가 테스트에서 다시 뭉개진다.
+        self.member_queries = FakeMemberQueries(self.calls, self.users)
+        self.queries = FakeMembershipQueries(self.calls, self.rows, self.users)
         self.uow = FakeUnitOfWork(self.calls)
 
 
 def test_list_users_passes_filters_to_repository():
     fakes = Fakes()
-    result = ListMembersUsecase(fakes.queries).execute(
+    result = ListMembersUsecase(fakes.member_queries).execute(
         query="owner",
         status="active",
         store_id=STORE_ID,

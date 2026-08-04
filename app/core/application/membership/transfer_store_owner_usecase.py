@@ -9,7 +9,7 @@
       다음 사람이 그것을 채우려다 계약을 조용히 바꾼다.
 ⚠️ 투영 읽기는 UoW 블록 **밖**이다(`create_membership_usecase` 와 같은 이유).
 주요 협력자: MembershipRepository(정본 C·R·U), UnitOfWork(트랜잭션 경계),
-      membership_grants.promote_to_owner, AdminQueries(소속 투영).
+      membership_grants.promote_to_owner, MembershipQueries(소속 투영).
 """
 
 from uuid import UUID
@@ -18,7 +18,7 @@ from app.common.clock import utc_now
 from app.core.application.membership.membership_grants import promote_to_owner
 from app.core.application.membership.membership_projection import membership_projection
 from app.core.ports.contracts.member import DashboardOwnerTransfer
-from app.core.ports.queries.admin_queries import AdminQueries
+from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.membership_repository import MembershipRepository
 from app.core.ports.unit_of_work import UnitOfWork
 
@@ -27,13 +27,13 @@ class TransferStoreOwnerUsecase:
     def __init__(
         self,
         membership_repository: MembershipRepository,
-        admin_queries: AdminQueries,
+        membership_queries: MembershipQueries,
         *,
         unit_of_work: UnitOfWork,
         clock=utc_now,
     ):
         self.membership_repository = membership_repository
-        self.admin_queries = admin_queries
+        self.membership_queries = membership_queries
         self.unit_of_work = unit_of_work
         self.clock = clock
 
@@ -47,7 +47,7 @@ class TransferStoreOwnerUsecase:
         )
         return DashboardOwnerTransfer(
             store_id=store_id,
-            owner=membership_projection(self.admin_queries, owner.id),
+            owner=membership_projection(self.membership_queries, owner.id),
             # 기존 owner 강등은 이 연산 범위 밖(스키마상 다중 owner 허용) → 표기하지 않는다.
             previous_owner=None,
         )

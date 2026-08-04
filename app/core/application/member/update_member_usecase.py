@@ -4,7 +4,7 @@
 핵심 책임: 요청자가 자기 자신의 관리 접근을 스스로 끊는지 선차단하고, 요청 필드를 엔티티
       행위(`Member.change`)로 옮겨 정본 U 슬롯에 넘긴 뒤, 결과를 화면 계약으로 조립한다.
       **값의 정규화는 하지 않는다** — 이메일은 `Email` 값객체가 지고 DTO 가 이미 거쳤다.
-주요 협력자: MemberRepository(정본 U), AdminQueries(소속 투영), Member.change(요청→행위 갈래).
+주요 협력자: MemberRepository(정본 U), MembershipQueries(소속 투영), Member.change(요청→행위 갈래).
 """
 
 from datetime import datetime
@@ -15,7 +15,7 @@ from app.common.error import AppException, MemberErrorCode
 from app.core.domain.models.member.member import NOT_SENT
 from app.core.ports.contracts.member import DashboardMember, dashboard_member_of
 from app.core.ports.external.dashboard_auth import DashboardSession
-from app.core.ports.queries.admin_queries import AdminQueries
+from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.member_repository import MemberRepository
 
 
@@ -23,12 +23,12 @@ class UpdateMemberUsecase:
     def __init__(
         self,
         member_repository: MemberRepository,
-        admin_queries: AdminQueries,
+        membership_queries: MembershipQueries,
         *,
         clock=utc_now,
     ):
         self.member_repository = member_repository
-        self.admin_queries = admin_queries
+        self.membership_queries = membership_queries
         # 시각은 주입한다 — 어댑터가 `utc_now()` 를 직접 읽던 자리를 걷었다(clock 규약 §3·§4).
         self.clock = clock
 
@@ -89,7 +89,7 @@ class UpdateMemberUsecase:
         # ⚠️ 구현은 쓰기 트랜잭션이 커밋된 **뒤** 읽는다(전에는 같은 write_tx 안이었다) —
         # 그 사이 소속이 바뀌면 응답의 회원과 소속이 서로 다른 시점을 본다. 표시값이고 뒤에
         # 쓰기가 붙지 않아 감수한다(설계문서 "감수한 비용 — 원자성").
-        memberships = self.admin_queries.list_memberships(member_id) or []
+        memberships = self.membership_queries.list_memberships(member_id) or []
         return dashboard_member_of(member, memberships)
 
 

@@ -140,7 +140,6 @@ type = "independence"
 # postgres_*_repository.py 파일 수와 항상 맞는지 검사한다.
 modules = [
     "app.core.adapters.outbound.persistence.postgres_admin_auth_repository",
-    "app.core.adapters.outbound.persistence.postgres_admin_queries",
     "app.core.adapters.outbound.persistence.postgres_aircon_repository",
     "app.core.adapters.outbound.persistence.postgres_auth_queries",
     "app.core.adapters.outbound.persistence.postgres_auth_repository",
@@ -153,7 +152,9 @@ modules = [
     "app.core.adapters.outbound.persistence.postgres_feedback_repository",
     "app.core.adapters.outbound.persistence.postgres_hub_repository",
     "app.core.adapters.outbound.persistence.postgres_insights_queries",
+    "app.core.adapters.outbound.persistence.postgres_member_queries",
     "app.core.adapters.outbound.persistence.postgres_member_repository",
+    "app.core.adapters.outbound.persistence.postgres_membership_queries",
     "app.core.adapters.outbound.persistence.postgres_membership_repository",
     "app.core.adapters.outbound.persistence.postgres_node_repository",
     "app.core.adapters.outbound.persistence.postgres_schema_readiness",

@@ -29,7 +29,8 @@ from app.core.adapters.outbound.persistence.postgres_membership_repository impor
     PostgresMembershipRepository,
 )
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
-from app.core.adapters.outbound.persistence.postgres_admin_queries import PostgresAdminQueries
+from app.core.adapters.outbound.persistence.postgres_member_queries import PostgresMemberQueries
+from app.core.adapters.outbound.persistence.postgres_membership_queries import PostgresMembershipQueries
 from app.core.adapters.outbound.persistence.postgres_auth_queries import PostgresAuthQueries
 from app.core.application.member import (
     GetMemberUsecase,
@@ -142,7 +143,8 @@ def _build_client(engine) -> TestClient:
     unit_of_work = SqlAlchemyUnitOfWork(session_factory)
     user_repo = PostgresMemberRepository(session_factory)
     # 매장을 조인한 투영(목록·소속)은 조회 구현이 가진다 — 정본과 같은 session_factory를 공유한다.
-    admin_queries = PostgresAdminQueries(session_factory)
+    member_queries = PostgresMemberQueries(session_factory)
+    membership_queries = PostgresMembershipQueries(session_factory)
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(dashboard_router, prefix="/api/v1")
@@ -151,28 +153,28 @@ def _build_client(engine) -> TestClient:
         email="admin.tg194@example.com",
         is_platform_admin=True,
     )
-    app.dependency_overrides[get_list_dashboard_members_usecase] = lambda: ListMembersUsecase(admin_queries)
-    app.dependency_overrides[get_dashboard_user_usecase] = lambda: GetMemberUsecase(user_repo, admin_queries)
+    app.dependency_overrides[get_list_dashboard_members_usecase] = lambda: ListMembersUsecase(member_queries)
+    app.dependency_overrides[get_dashboard_user_usecase] = lambda: GetMemberUsecase(user_repo, membership_queries)
     app.dependency_overrides[get_update_dashboard_member_usecase] = lambda: UpdateMemberUsecase(
-        user_repo, admin_queries
+        user_repo, membership_queries
     )
     app.dependency_overrides[get_suspend_dashboard_member_usecase] = lambda: SuspendMemberUsecase(
-        user_repo, admin_queries
+        user_repo, membership_queries
     )
     app.dependency_overrides[get_list_dashboard_memberships_usecase] = lambda: ListMembershipsUsecase(
-        admin_queries
+        membership_queries
     )
     app.dependency_overrides[get_create_dashboard_membership_usecase] = lambda: CreateMembershipUsecase(
-        membership_repo, admin_queries, unit_of_work=unit_of_work
+        membership_repo, membership_queries, unit_of_work=unit_of_work
     )
     app.dependency_overrides[get_update_dashboard_membership_usecase] = lambda: UpdateMembershipUsecase(
-        membership_repo, admin_queries
+        membership_repo, membership_queries
     )
     app.dependency_overrides[get_archive_dashboard_membership_usecase] = lambda: ArchiveMembershipUsecase(
-        membership_repo, admin_queries
+        membership_repo, membership_queries
     )
     app.dependency_overrides[get_transfer_store_owner_usecase] = lambda: TransferStoreOwnerUsecase(
-        membership_repo, admin_queries, unit_of_work=unit_of_work
+        membership_repo, membership_queries, unit_of_work=unit_of_work
     )
     return TestClient(app)
 
@@ -689,7 +691,7 @@ def test_member_patch_keeps_created_at_of_the_stored_row(db_client):
 
     정본 U 의 통짜 UPDATE 는 식별자를 뺀 전 컬럼을 적으므로 `created_at` 도 `.values()` 에
     들어간다. 값의 출처가 엔티티가 아니라 `func.now()` 로 바뀌면 **회원을 고칠 때마다
-    가입 시각이 리셋**되고, `postgres_admin_queries.list_members` 의
+    가입 시각이 리셋**되고, `postgres_member_queries.list_members` 의
     `created_at desc, id desc` 정렬이 뒤집힌다.
 
     드리프트 래칫(`tests/unit/test_orm_conventions.py`)은 **컬럼 유무만** 본다 —
@@ -999,7 +1001,7 @@ def test_list_users_batches_membership_query(db_client):
                 "store_id": STORE_ID,
             },
         )
-    repo = PostgresAdminQueries(sessionmaker(engine))
+    repo = PostgresMembershipQueries(sessionmaker(engine))
     query_count = 0
 
     def count_query(*_args):

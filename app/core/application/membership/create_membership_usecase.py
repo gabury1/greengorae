@@ -10,7 +10,7 @@
 ⚠️ 투영 읽기는 UoW 블록 **밖**이다 — 조회 포트가 자기 세션을 열므로 커밋 전에는 방금 쓴
       행이 안 보인다. 그래서 조립이 먼저 끝나고 그 뒤에 `membership_projection` 이 온다.
 주요 협력자: MembershipRepository(정본 C·R·U), UnitOfWork(트랜잭션 경계),
-      membership_grants.grant, AdminQueries(소속 투영).
+      membership_grants.grant, MembershipQueries(소속 투영).
 """
 
 from uuid import UUID
@@ -20,7 +20,7 @@ from app.core.application.membership.membership_grants import grant as grant_mem
 from app.core.application.membership.membership_projection import membership_projection
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.ports.contracts.member import DashboardMembership, DashboardMembershipRole
-from app.core.ports.queries.admin_queries import AdminQueries
+from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.membership_repository import MembershipRepository
 from app.core.ports.unit_of_work import UnitOfWork
 
@@ -29,13 +29,13 @@ class CreateMembershipUsecase:
     def __init__(
         self,
         membership_repository: MembershipRepository,
-        admin_queries: AdminQueries,
+        membership_queries: MembershipQueries,
         *,
         unit_of_work: UnitOfWork,
         clock=utc_now,
     ):
         self.membership_repository = membership_repository
-        self.admin_queries = admin_queries
+        self.membership_queries = membership_queries
         # 트랜잭션 경계는 조립이 연다 — 저장소 슬롯 셋이 그 세션에 합류한다.
         self.unit_of_work = unit_of_work
         # 시각은 주입한다 — 저장소가 `utc_now()` 를 직접 읽던 자리를 걷었다(clock 규약 §3·§4).
@@ -56,4 +56,4 @@ class CreateMembershipUsecase:
             role=StoreRole(store_role),
             now=self.clock(),
         )
-        return membership_projection(self.admin_queries, membership.id)
+        return membership_projection(self.membership_queries, membership.id)

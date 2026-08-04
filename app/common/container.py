@@ -70,7 +70,8 @@ from app.core.adapters.outbound.persistence.postgres_control_policy_repository i
 )
 from app.core.adapters.outbound.persistence.postgres_schema_readiness import PostgresSchemaReadiness
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
-from app.core.adapters.outbound.persistence.postgres_admin_queries import PostgresAdminQueries
+from app.core.adapters.outbound.persistence.postgres_member_queries import PostgresMemberQueries
+from app.core.adapters.outbound.persistence.postgres_membership_queries import PostgresMembershipQueries
 from app.core.adapters.outbound.persistence.postgres_auth_queries import PostgresAuthQueries
 from app.core.adapters.outbound.persistence.postgres_device_command_queries import (
     PostgresDeviceCommandQueries,
@@ -329,7 +330,8 @@ def build_app_container(settings: Settings) -> AppContainer:
     )
     device_command_queries = PostgresDeviceCommandQueries(session_factory)
     work_order_queries = PostgresWorkOrderQueries(session_factory)
-    admin_queries = PostgresAdminQueries(session_factory)
+    member_queries = PostgresMemberQueries(session_factory)
+    membership_queries = PostgresMembershipQueries(session_factory)
     auth_queries = PostgresAuthQueries(session_factory)
     feedback_queries = PostgresFeedbackQueries(session_factory)
     control_zone_queries = PostgresControlZoneQueries(session_factory)
@@ -486,21 +488,21 @@ def build_app_container(settings: Settings) -> AppContainer:
             dev_mode=settings.enable_dev_dashboard_auth,
             allow_dev_mode=settings.allows_dev_dashboard_auth,
         ),
-        list_dashboard_users_usecase=ListMembersUsecase(admin_queries),
-        get_dashboard_user_usecase=GetMemberUsecase(member_repository, admin_queries),
-        update_dashboard_user_usecase=UpdateMemberUsecase(member_repository, admin_queries),
-        suspend_dashboard_user_usecase=SuspendMemberUsecase(member_repository, admin_queries),
-        list_dashboard_memberships_usecase=ListMembershipsUsecase(admin_queries),
+        list_dashboard_users_usecase=ListMembersUsecase(member_queries),
+        get_dashboard_user_usecase=GetMemberUsecase(member_repository, membership_queries),
+        update_dashboard_user_usecase=UpdateMemberUsecase(member_repository, membership_queries),
+        suspend_dashboard_user_usecase=SuspendMemberUsecase(member_repository, membership_queries),
+        list_dashboard_memberships_usecase=ListMembershipsUsecase(membership_queries),
         # 부여·owner 이전 둘만 UoW 를 받는다 — 조립이 `find_by` 뒤에 `create`/`update` 를
         # 붙이는 자리라 그 둘이 한 트랜잭션이어야 한다. 수정·보관은 U 슬롯 한 번이라
         # 저장소 자신의 `write_tx` 가 이미 경계다(중첩은 UoW 가 거절한다).
         create_dashboard_membership_usecase=CreateMembershipUsecase(
-            membership_repository, admin_queries, unit_of_work=unit_of_work
+            membership_repository, membership_queries, unit_of_work=unit_of_work
         ),
-        update_dashboard_membership_usecase=UpdateMembershipUsecase(membership_repository, admin_queries),
-        archive_dashboard_membership_usecase=ArchiveMembershipUsecase(membership_repository, admin_queries),
+        update_dashboard_membership_usecase=UpdateMembershipUsecase(membership_repository, membership_queries),
+        archive_dashboard_membership_usecase=ArchiveMembershipUsecase(membership_repository, membership_queries),
         transfer_store_owner_usecase=TransferStoreOwnerUsecase(
-            membership_repository, admin_queries, unit_of_work=unit_of_work
+            membership_repository, membership_queries, unit_of_work=unit_of_work
         ),
         create_aircon_usecase=CreateAirconUsecase(aircon_service),
         update_aircon_usecase=UpdateAirconUsecase(aircon_service),

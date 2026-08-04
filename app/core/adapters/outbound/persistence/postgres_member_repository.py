@@ -223,7 +223,7 @@ class PostgresMemberRepository(MemberRepository):
                 #     초록이었다). *값이 어느 시계에서 왔는가*를 재는 그물을 세는 명령:
                 #         grep -rn "keeps_created_at" tests/
                 #     그 그물이 없으면 회원 PATCH 마다 `created_at` 이 리셋돼
-                #     `postgres_admin_queries.list_members` 의 `created_at desc, id desc`
+                #     `postgres_member_queries.list_members` 의 `created_at desc, id desc`
                 #     정렬이 뒤집힌다.
                 row = (
                     session.execute(

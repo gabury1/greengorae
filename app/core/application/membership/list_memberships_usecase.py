@@ -6,22 +6,22 @@
 주의: **정본 포트를 안 쓴다.** 응답이 매장을 조인한 투영(`store_name`·`store_status`)이라
       `Membership` 엔티티로는 답이 안 되고 정렬도 얹혀 있다 — 엔티티 하나로 답할 수 없으면
       조회다(설계 §조회).
-주요 협력자: AdminQueries(소속 투영).
+주요 협력자: MembershipQueries(소속 투영).
 """
 
 from uuid import UUID
 
 from app.common.error import AppException, MemberErrorCode
 from app.core.ports.contracts.member import DashboardMembership
-from app.core.ports.queries.admin_queries import AdminQueries
+from app.core.ports.queries.membership_queries import MembershipQueries
 
 
 class ListMembershipsUsecase:
-    def __init__(self, admin_queries: AdminQueries):
-        self.admin_queries = admin_queries
+    def __init__(self, membership_queries: MembershipQueries):
+        self.membership_queries = membership_queries
 
     def execute(self, member_id: UUID) -> list[DashboardMembership]:
-        memberships = self.admin_queries.list_memberships(member_id)
+        memberships = self.membership_queries.list_memberships(member_id)
         # None = 회원 자체가 없음(빈 리스트와 구분). 빈 소속은 []로 정상 반환된다.
         if memberships is None:
             raise AppException(MemberErrorCode.DASHBOARD_USER_NOT_FOUND)

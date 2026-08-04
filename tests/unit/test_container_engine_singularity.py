@@ -62,8 +62,8 @@ def test_build_app_container_shares_single_engine_across_repositories(monkeypatc
     assert (
         container.resolve_dashboard_session_usecase.admin_repository.session_factory is session_factory
     )  # PostgresAdminAuthRepository
-    admin_user_repo = container.list_dashboard_users_usecase.admin_queries
-    assert admin_user_repo.session_factory is session_factory  # PostgresAdminQueries
+    admin_user_repo = container.list_dashboard_users_usecase.member_queries
+    assert admin_user_repo.session_factory is session_factory  # PostgresMemberQueries
     # 2026-08-01 Member/Membership 전환: 채널 기준 어댑터 둘(admin member·admin membership)이
     # 엔티티 기준 셋(member·membership·store_invitation)으로 갈렸다. 소속 목록은 조회 포트로
     # 옮겨가 `ListMembershipsUsecase` 가 더 이상 저장소를 안 물고 있으므로, 새 저장소 셋은
@@ -91,8 +91,8 @@ def test_build_app_container_shares_single_engine_across_repositories(monkeypatc
         "device_queries": container.list_aircons_with_nodes_usecase._aircon_service.device_queries,
         # PostgresAuthQueries
         "auth_queries": container.resolve_mobile_session_usecase.auth_queries,
-        # PostgresAdminQueries
-        "admin_queries": container.list_dashboard_users_usecase.admin_queries,
+        # PostgresMemberQueries
+        "member_queries": container.list_dashboard_users_usecase.member_queries,
         # PostgresWorkOrderQueries
         "work_order_queries": container.list_work_orders_usecase._work_orders,
         # PostgresDeviceCommandQueries

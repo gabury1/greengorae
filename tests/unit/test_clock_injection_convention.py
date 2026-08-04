@@ -168,7 +168,7 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
         # `sudo docker exec -i tempio-postgres psql` 로 **라이브 DB** 에 붙어 플랫폼
         # admin 행을 `created_at` 없이 INSERT 한다 → `server_default now()`(DB 시계).
         # 즉 운영 DB 에 DB 시계로 찍힌 members 행이 실재하고,
-        # `postgres_admin_queries.list_members` 의 정렬이 거기서 두 시계를 섞는다.
+        # `postgres_member_queries.list_members` 의 정렬이 거기서 두 시계를 섞는다.
         "scripts/seed-live.sh": "비-Python",
     },
     "aircons": {

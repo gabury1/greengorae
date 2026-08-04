@@ -10,7 +10,7 @@
       보관이 별도 엔드포인트(DELETE)인 것은 채널 사정이고, 저장 계층까지 갈래를 만들 이유는
       아니다. 같은 이유로 본문 매핑도 `membership_mutation` 을 공유한다 — 이미 보관된 소속에
       다시 보내도 200 인 멱등 계약이 두 경로에서 갈리지 않는다.
-주요 협력자: MembershipRepository(정본 U), AdminQueries(소속 투영).
+주요 협력자: MembershipRepository(정본 U), MembershipQueries(소속 투영).
 """
 
 from uuid import UUID
@@ -20,7 +20,7 @@ from app.core.application.membership.membership_mutations import membership_muta
 from app.core.application.membership.membership_projection import membership_projection
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
 from app.core.ports.contracts.member import DashboardMembership
-from app.core.ports.queries.admin_queries import AdminQueries
+from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.membership_repository import MembershipRepository
 
 
@@ -28,12 +28,12 @@ class ArchiveMembershipUsecase:
     def __init__(
         self,
         membership_repository: MembershipRepository,
-        admin_queries: AdminQueries,
+        membership_queries: MembershipQueries,
         *,
         clock=utc_now,
     ):
         self.membership_repository = membership_repository
-        self.admin_queries = admin_queries
+        self.membership_queries = membership_queries
         self.clock = clock
 
     def execute(self, *, member_id: UUID, membership_id: UUID) -> DashboardMembership:
@@ -42,4 +42,4 @@ class ArchiveMembershipUsecase:
             membership_id=membership_id,
             mutate=membership_mutation({"status": MembershipStatus.ARCHIVED.value}, now=self.clock()),
         )
-        return membership_projection(self.admin_queries, membership.id)
+        return membership_projection(self.membership_queries, membership.id)
