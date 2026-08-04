@@ -15,7 +15,7 @@ from app.common.clock import utc_now
 from app.common.error import AppException, MemberErrorCode
 from app.core.application.membership.membership_mutations import membership_mutation
 from app.core.application.membership.membership_projection import membership_projection
-from app.core.ports.contracts.member import DashboardMembership
+from app.core.ports.contracts.member import MembershipView
 from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.membership_repository import MembershipRepository
 
@@ -32,7 +32,7 @@ class UpdateMembershipUsecase:
         self.membership_queries = membership_queries
         self.clock = clock
 
-    def execute(self, *, member_id: UUID, membership_id: UUID, fields: dict) -> DashboardMembership:
+    def execute(self, *, member_id: UUID, membership_id: UUID, fields: dict) -> MembershipView:
         # 빈 요청 거부 — 구 어댑터가 대상 행을 잠그기 **전에** 하던 검사다. 순서를 옮기면
         # 없는 소속에 빈 본문을 보낼 때 400 이 404 로 바뀐다.
         if not fields:

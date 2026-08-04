@@ -46,9 +46,8 @@ from app.core.domain.models.member.member import Member, MemberStatus
 from app.core.domain.models.member.membership import Membership
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.application.member.get_member_usecase import MemberResult
-from app.core.application.member.list_members_usecase import MemberListResult
 from app.core.ports.contracts.member import (
-    DashboardMembership,
+    MembershipView,
     MemberListView,
     MemberView,
 )
@@ -80,8 +79,8 @@ def membership(
     membership_id=MEMBERSHIP_ID,
     role="manager",
     status="active",
-) -> DashboardMembership:
-    return DashboardMembership(
+) -> MembershipView:
+    return MembershipView(
         id=membership_id,
         member_id=member_id,
         store_id=STORE_ID,

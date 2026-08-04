@@ -13,7 +13,7 @@ from uuid import UUID
 
 from app.common.error import AppException, MemberErrorCode
 from app.core.domain.models.member.member import Member
-from app.core.ports.contracts.member import DashboardMemberStatus, DashboardMembership
+from app.core.ports.contracts.member import DashboardMemberStatus, MembershipView
 from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.member_repository import MemberRepository
 
@@ -41,10 +41,10 @@ class MemberResult:
     withdrawn_at: datetime | None  # 탈퇴 시각. 탈퇴 안 했으면 None
     created_at: datetime  # 가입 시각
     updated_at: datetime  # 마지막 수정 시각(전이가 없으면 안 움직인다)
-    memberships: list[DashboardMembership]  # 매장을 조인한 소속 투영. 없으면 빈 리스트
+    memberships: list[MembershipView]  # 매장을 조인한 소속 투영. 없으면 빈 리스트
 
     @classmethod
-    def of(cls, member: Member, memberships: list[DashboardMembership]) -> "MemberResult":
+    def of(cls, member: Member, memberships: list[MembershipView]) -> "MemberResult":
         """엔티티 + 이미 조회된 소속 투영 → 결과.
 
         소속은 **인자로 받는다.** 여기는 DB 를 모른다 — 소속 목록은 조회 포트

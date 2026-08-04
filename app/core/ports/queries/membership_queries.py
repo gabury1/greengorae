@@ -21,7 +21,7 @@ NOTICE 이 포트는 2026-08-04 에 `AdminQueries` 를 가르며 생겼다 — �
 from typing import Protocol, runtime_checkable
 from uuid import UUID
 
-from app.core.ports.contracts.member import DashboardMembership
+from app.core.ports.contracts.member import MembershipView
 
 
 # runtime_checkable: 구조적 타이핑(덕 타이핑)이라 어댑터가 명시적 상속 없이도
@@ -30,7 +30,7 @@ from app.core.ports.contracts.member import DashboardMembership
 class MembershipQueries(Protocol):
     """소속 투영 계약."""
 
-    def list_memberships(self, member_id: UUID) -> list[DashboardMembership] | None:
+    def list_memberships(self, member_id: UUID) -> list[MembershipView] | None:
         """그 회원의 소속 목록(매장 이름·상태를 조인한 투영).
 
         정렬(`status asc, created_at desc, id desc`)이 얹혀 있다.
@@ -41,7 +41,7 @@ class MembershipQueries(Protocol):
         """
         ...
 
-    def find_membership(self, membership_id: UUID) -> DashboardMembership | None:
+    def find_membership(self, membership_id: UUID) -> MembershipView | None:
         """소속 한 건의 같은 투영. 쓰기(정본 `create`·`update`)의 결과를 화면 모양으로 옮긴다.
 
         Returns:

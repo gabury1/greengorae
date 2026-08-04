@@ -1,7 +1,7 @@
 r"""MembershipRepository 포트의 Postgres 어댑터 — 회원↔매장 소속 한 행.
 
 `PostgresAdminMembershipRepository`(대시보드 채널 이름)에서 갈라져 나왔다. 돌려주는 것이
-`DashboardMembership` 투영에서 `Membership` **엔티티**로 바뀌었고, 화면이 쓰던 조인 투영
+`MembershipView` 투영에서 `Membership` **엔티티**로 바뀌었고, 화면이 쓰던 조인 투영
 (`store_name`·`store_status`)은 조회 구현(`postgres_membership_queries`)이 진다.
 
 container 소유의 단일 `sessionmaker` 를 주입받는다 — `write_tx()` 로 연 `Session` 을

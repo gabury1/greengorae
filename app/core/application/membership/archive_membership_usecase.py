@@ -19,7 +19,7 @@ from app.common.clock import utc_now
 from app.core.application.membership.membership_mutations import membership_mutation
 from app.core.application.membership.membership_projection import membership_projection
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
-from app.core.ports.contracts.member import DashboardMembership
+from app.core.ports.contracts.member import MembershipView
 from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.membership_repository import MembershipRepository
 
@@ -36,7 +36,7 @@ class ArchiveMembershipUsecase:
         self.membership_queries = membership_queries
         self.clock = clock
 
-    def execute(self, *, member_id: UUID, membership_id: UUID) -> DashboardMembership:
+    def execute(self, *, member_id: UUID, membership_id: UUID) -> MembershipView:
         membership = self.membership_repository.update(
             member_id=member_id,
             membership_id=membership_id,

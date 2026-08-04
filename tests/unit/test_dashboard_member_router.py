@@ -25,7 +25,7 @@ from app.core.application.member.get_member_usecase import MemberResult
 from app.core.application.member.list_members_usecase import MemberListResult
 from app.core.ports.contracts.member import (
     DashboardOwnerTransfer,
-    DashboardMembership,
+    MembershipView,
 )
 
 MEMBER_ID = UUID("11111111-1111-7111-8111-111111111111")
@@ -36,7 +36,7 @@ NOW = datetime(2026, 7, 9, tzinfo=timezone.utc)
 
 
 def _membership(*, member_id=MEMBER_ID, role="manager", status="active"):
-    return DashboardMembership(
+    return MembershipView(
         id=MEMBERSHIP_ID,
         member_id=member_id,
         store_id=STORE_ID,

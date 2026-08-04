@@ -51,7 +51,7 @@ from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.domain.models.member.member import is_usable_state
 from app.core.domain.services.member import membership_rules_service
 from app.core.ports.contracts.member import (
-    DashboardMembership,
+    MembershipView,
 )
 
 # 멤버십 조회 경로(fetch_memberships·fetch_memberships_for_members·fetch_membership)가
@@ -70,8 +70,8 @@ _MEMBERSHIP_COLUMNS = (
 )
 
 
-def _membership_from_row(row) -> DashboardMembership:
-    return DashboardMembership(
+def _membership_from_row(row) -> MembershipView:
+    return MembershipView(
         id=row["id"],
         member_id=row["member_id"],
         store_id=row["store_id"],
@@ -84,7 +84,7 @@ def _membership_from_row(row) -> DashboardMembership:
     )
 
 
-def fetch_memberships(session, member_id: UUID) -> list[DashboardMembership]:
+def fetch_memberships(session, member_id: UUID) -> list[MembershipView]:
     rows = (
         session.execute(
             select(*_MEMBERSHIP_COLUMNS)
@@ -105,7 +105,7 @@ def fetch_memberships(session, member_id: UUID) -> list[DashboardMembership]:
 def fetch_memberships_for_members(
     session,
     member_ids: list[UUID],
-) -> dict[UUID, list[DashboardMembership]]:
+) -> dict[UUID, list[MembershipView]]:
     if not member_ids:
         return {}
     # 목록 조회의 N+1 방지용 배치 로더: in_(member_ids)로 한 방에 긁어 member_id별로 그룹핑.
@@ -124,13 +124,13 @@ def fetch_memberships_for_members(
         .mappings()
         .all()
     )
-    grouped: dict[UUID, list[DashboardMembership]] = {member_id: [] for member_id in member_ids}
+    grouped: dict[UUID, list[MembershipView]] = {member_id: [] for member_id in member_ids}
     for row in rows:
         grouped.setdefault(row["member_id"], []).append(_membership_from_row(row))
     return grouped
 
 
-def fetch_membership(session, membership_id: UUID) -> DashboardMembership | None:
+def fetch_membership(session, membership_id: UUID) -> MembershipView | None:
     row = (
         session.execute(
             select(*_MEMBERSHIP_COLUMNS)

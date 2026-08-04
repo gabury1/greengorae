@@ -102,7 +102,7 @@ from app.core.application.member.get_member_usecase import MemberResult
 from app.core.application.member.list_members_usecase import MemberListResult
 from app.core.ports.contracts.member import (
     DashboardOwnerTransfer,
-    DashboardMembership,
+    MembershipView,
 )
 
 from tests.wire.conftest import (
@@ -136,7 +136,7 @@ BASE = "/api/v1/dashboard"
 # 공통 fixture 데이터 (전부 고정값 — 실행마다 같아야 스냅샷이 성립한다)
 # ---------------------------------------------------------------------------
 
-MEMBERSHIP = DashboardMembership(
+MEMBERSHIP = MembershipView(
     id=MEMBERSHIP_UUID,
     member_id=MEMBER_UUID,
     store_id=STORE_UUID,
@@ -357,7 +357,7 @@ def test_wire_dashboard_update_membership(wire_app, client):
 
 
 def test_wire_dashboard_archive_membership(wire_app, client):
-    archived = DashboardMembership(
+    archived = MembershipView(
         id=MEMBERSHIP.id,
         member_id=MEMBERSHIP.member_id,
         store_id=MEMBERSHIP.store_id,
