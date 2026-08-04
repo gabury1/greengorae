@@ -1,4 +1,17 @@
-"""모바일 홈(매장 현황) 조회 유스케이스 — 스냅샷·존별 리딩을 모아 홈 화면 응답을 조립한다."""
+"""application · Usecase — 모바일 홈 화면 한 장을 만든다.
+
+조회 셋(매장 스냅샷·에어컨별 리딩·절감 입력)을 모아 `StoreHomeResult` 로 낸다.
+
+- 밟는 순서: 스냅샷 조회 → 부재 승격 → 존 리딩 조회 → 시각 한 번 읽기 →
+  화면 규칙 판정 넷 → 절감 조각 → Result 조립
+- 규칙을 맡기는 자리: 제어 대상은 `StoreStatus.is_controllable`, 리딩 끊김은
+  `SensorReading.judge_stale`, 절감 수치는 `SavingsEstimateService`. 여기 남은 판정
+  넷은 화면 규칙이다("지연 배너를 언제 띄우나" — 도메인이 아니다)
+- 트랜잭션 경계: 열지 않는다(읽기만)
+- NOTE 조회 셋이 각자 트랜잭션을 연다 — 한 응답 안에서 서로 다른 순간을 볼 수 있다.
+  쟀고 안 고쳤다: `InsightsQueries` 가 다른 어댑터라 세션 공유가 선행 조건이다
+- NOTE 판정 넷이 비공개라 밖에서 못 부른다. 두 번째 소비자가 생기면 헬퍼로 가른다(08 D4)
+"""
 
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -157,16 +170,19 @@ class GetStoreStatusSnapshotUsecase:
         """모바일 홈 화면 한 장을 만든다.
 
         1. `StoreQueries.get_store_status_snapshot` 으로 매장 대표 스냅샷을 읽는다.
-        2. 없으면 `MOBILE_SETTINGS_NOT_FOUND` 로 승격한다.
+        2. 없으면 도메인 에러로 승격한다.
         3. `StoreQueries.list_store_zone_snapshots` 로 에어컨별 최신 리딩을 읽는다.
-        4. 시각을 **한 번만** 읽어 아래 판정 전부에 같은 값을 내린다.
+        4. 시각을 한 번만 읽어 아래 판정 전부에 같은 값을 내린다.
         5. 화면 규칙 넷을 판정한다 — 자동제어·신선도·쾌적도, 그리고 그 셋을 받아 알림 하나.
         6. `InsightsQueries` + `SavingsEstimateService` 로 절감 조각을 만든다.
-        7. `StoreHomeResult` 로 옮겨 담는다 — 투영을 그대로 흘리지 않는다.
+        7. `StoreHomeResult` 로 옮겨 담는다.
 
-        ⚠️ 조회 셋이 각자 트랜잭션을 연다(스냅샷·존·절감). 한 응답 안에서 서로 다른
-        순간을 볼 수 있다 — 쟀고, 안 고쳤다(`InsightsQueries` 가 다른 어댑터라 세션
-        공유가 선행 조건이다).
+        Args:
+            session: 어느 매장 홈인지를 정한다. `store_id` 만 쓴다.
+        Returns:
+            홈 화면 한 장. `quick_alert` 은 띄울 것이 없으면 빈다.
+        Raises:
+            AppException: 스냅샷이 없으면 `MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND`.
         """
         snapshot = self.store_queries.get_store_status_snapshot(session.store_id)
         if snapshot is None:
@@ -207,11 +223,7 @@ class GetStoreStatusSnapshotUsecase:
         )
 
     def _automation(self, snapshot: StoreStatusSnapshotView) -> AutomationResult:
-        """자동제어 상태(paused/inactive/running)와 라벨을 판정한다.
-
-        제어 대상 판정의 정본은 `StoreStatus.is_controllable` 이다 — 투영이 어휘를 들고
-        오므로 여기서는 그냥 물어본다.
-        """
+        """자동제어 상태와 라벨을 판정한다 — 중지 요청이 반영 상태보다 앞선다."""
         if snapshot.pause_reflected_at is not None:
             return AutomationResult(
                 status="paused",
@@ -256,9 +268,8 @@ class GetStoreStatusSnapshotUsecase:
     ) -> tuple[float | None, float | None]:
         """헤드라인 온습도 — 가장 최근 수신된 존의 값.
 
-        존 타일과 같은 출처·같은 컷을 쓴다. 허브 경로(미페어 센서)로 폴백하지 않는다 —
-        폴백하면 타일이 `--` 인데 헤드라인만 숫자가 떠 화면이 자기모순에 빠진다.
-        살아 있는 존이 없으면 (None, None).
+        허브 경로(미페어 센서)로 폴백하지 않는다 — 폴백하면 타일이 `--` 인데 헤드라인만
+        숫자가 떠 화면이 자기모순에 빠진다.
         """
         freshest: StoreZoneSnapshotView | None = None
         for zone in zone_snapshots:
@@ -314,7 +325,6 @@ class GetStoreStatusSnapshotUsecase:
 
         끊긴 존은 온도/습도를 비우되 마지막 수신 시각은 그대로 낸다 — 과거 리딩이
         현재처럼 위장되지 않게 하면서, 언제까지 살아 있었나는 사실이므로 숨기지 않는다.
-        각 필드가 무엇인지는 `ZoneResult` 를 본다.
         """
         payloads = []
         for zone in zone_snapshots:
@@ -380,11 +390,7 @@ class GetStoreStatusSnapshotUsecase:
         return None
 
     def _savings_estimate(self, store_id: str) -> SavingsEstimateResult:
-        """절감 추정 응답 조각을 조립한다.
-
-        수치 산출은 SavingsEstimateService가 정본이다. 여기서는 저장소가 준 입력과
-        화면에 실릴 표시 문구(method/basis)를 서비스에 넘기고, 결과를 응답 키로 옮겨 담는다.
-        """
+        """절감 조각을 만든다 — 세 번째 포트를 여는 유일한 자리라 갈라 뒀다."""
         # 매장 없음은 저장소가 도메인 에러로 확정한다. 여기 도달했으면 위에서 이미 매장을
         # 확인한 뒤이므로, 에러가 나는 건 요청 도중 매장이 사라진 경우뿐이다(그땐 404가 정직하다).
         inputs = self.insights_queries.get_dashboard_savings_estimate_inputs(store_id, "today")

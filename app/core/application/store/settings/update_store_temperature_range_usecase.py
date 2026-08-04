@@ -1,4 +1,13 @@
-"""모바일 목표 온도범위 변경 유스케이스 — 요청값을 검증해 매장 설정에 반영한다."""
+"""application · Usecase — 사장님이 보낸 목표 온도범위를 매장 정책에 반영한다.
+
+값객체의 거절을 이 채널의 에러 코드로 옮기는 것이 이 파일의 몫이다.
+
+- 밟는 순서: `TemperatureRange` 로 검증 → `ControlPolicyRepository.retune` 갱신 →
+  부재 승격 → 감사 로그 → Result 조립
+- 규칙을 맡기는 자리: `TemperatureRange` 값객체(유한·역전 금지·16~30℃)
+- 트랜잭션 경계: 저장소의 단문 UPDATE 안이다 — 따로 열지 않는다
+- 부작용: `control_policies` 의 대표 정책을 쓴다. 다음 제어 판단부터 듣는다
+"""
 
 import logging
 from datetime import datetime
@@ -45,7 +54,25 @@ class UpdateStoreTemperatureRangeUsecase:
         self.clock = clock
 
     def execute(self, session: MobileSession, min_c: float, max_c: float) -> TemperatureRangeUpdateResult:
-        """온도범위를 검증해 매장에 저장하고, 대상 없으면 도메인 에러로 승격한다."""
+        """온도범위를 검증해 매장 정책에 반영하고, 반영된 값을 돌려준다.
+
+        1. `TemperatureRange` 값객체로 검증한다 — 값 규칙의 정본이 거기다.
+        2. `ControlPolicyRepository.retune` 으로 대표 정책을 갱신한다.
+           **되돌릴 수 없는 지점이다.**
+        3. 대상이 없으면 도메인 에러로 승격한다.
+        4. 감사 로그를 남긴다.
+        5. `TemperatureRangeResult` 로 옮겨 담는다.
+
+        Args:
+            session: 어느 매장 설정인지를 정한다.
+            min_c: 섭씨 하한. 유한값이어야 하고 16~30℃ 안이어야 한다.
+            max_c: 섭씨 상한. 같은 조건이고 하한보다 커야 한다.
+        Returns:
+            반영된 온도범위와 반영 시점 안내 문구.
+        Raises:
+            AppException: 값 규칙 위반이면 `MobileErrorCode.INVALID_MOBILE_TEMPERATURE_RANGE`.
+                대상 정책이 없으면 `MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND`.
+        """
         try:
             requested_range = TemperatureRange(min_c=min_c, max_c=max_c)
         except ValidationError as exc:

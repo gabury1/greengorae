@@ -1,13 +1,12 @@
 """application · Usecase — 사장님 설정 화면(온도범위·영업시간)을 한 번에 답한다.
 
-세션이 가리키는 매장의 설정 투영을 읽어 없으면 도메인 에러로 승격시키고, 있으면 이 파일의
-`MobileSettingsResult` 로 옮겨 담는다. 규칙을 짓지 않는다 — 판정은 "없으면 404" 하나다.
+조회 투영을 `MobileSettingsResult` 로 옮겨 담는다.
 
 - 밟는 순서: `StoreQueries.get_settings` 조회 → 부재 승격 → Result 조립
-- 규칙을 맡기는 도메인 서비스: 없다
-- 트랜잭션 경계: 열지 않는다(읽기 한 번, 쓰기 없음)
-- 정본이 아니라 조회 포트를 쓴다 — stores ⨝ control_policies 투영이라 엔티티 하나로
-  답할 수 없고, 범위 밖 legacy 온도를 보존하는 관용도 읽기 전용이어야 한다.
+- 규칙을 맡기는 도메인 서비스: 없다(판정이 부재 승격 하나뿐이다)
+- 트랜잭션 경계: 열지 않는다(읽기 한 번)
+- NOTE 요일 일곱을 채우는 정규화가 `BusinessHoursResult.of` 에서 일어난다. 저장값에
+  요일이 하나만 있어도 응답은 일곱이다 — 그 보장이 없으면 화면이 요일을 잃는다.
 """
 
 from typing import Optional
@@ -46,11 +45,16 @@ class GetStoreSettingsUsecase:
         """세션이 가리키는 매장의 설정을 응답 본문 모양으로 만든다.
 
         1. `StoreQueries.get_settings` 로 설정 투영을 읽는다 — 깨진 `business_hours` JSONB 는
-           어댑터가 빈 값으로 강하한다(관용 파싱은 읽기 전용이다).
-        2. 없으면 `MOBILE_SETTINGS_NOT_FOUND` 로 승격한다 — 상위(inbound 어댑터)가 상태코드로
-           일관되게 번역하도록, '없음'을 여기서 명시적 실패로 확정한다.
-        3. `MobileSettingsResult` 로 옮겨 담는다 — 투영을 그대로 흘리지 않는다. 요일 일곱을
-           채우는 정규화가 이때 일어난다(`BusinessHoursResult.of`).
+           어댑터가 빈 값으로 강하한다.
+        2. 없으면 도메인 에러로 승격한다.
+        3. `MobileSettingsResult` 로 옮겨 담는다 — 요일 일곱을 채우는 정규화가 이때 일어난다.
+
+        Args:
+            session: 어느 매장 설정인지를 정한다. `store_id` 만 쓴다.
+        Returns:
+            온도범위와 영업시간. 둘은 각각 따로 빌 수 있다(미설정).
+        Raises:
+            AppException: 설정이 없으면 `MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND`.
         """
         settings = self.store_queries.get_settings(session.store_id)
         if settings is None:

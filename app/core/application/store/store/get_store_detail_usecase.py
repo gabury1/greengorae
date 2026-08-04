@@ -1,13 +1,12 @@
 """application · Usecase — 대시보드 매장 상세 한 건을 조회해 응답 본문으로 낸다.
 
-조회 포트에서 매장 상세 투영을 받아 없으면 도메인 에러로 승격시키고, 있으면 이 파일의
-`StoreDetailResult` 로 옮겨 담는다. 판정은 "없으면 404" 하나뿐이라 규칙을 짓지 않는다.
+조회 투영에서 필요한 것만 골라 `StoreDetailResult` 로 옮겨 담는다.
 
 - 밟는 순서: `StoreQueries.get_store_detail` 조회 → 부재 승격 → Result 조립
-- 규칙을 맡기는 도메인 서비스: 없다(판정이 부재 승격 하나뿐이라 도메인 규칙이 걸리지 않는다)
-- 트랜잭션 경계: 열지 않는다(읽기 한 번, 쓰기 없음)
-- 이 파일에서만 참인 주의사항: 조회 포트가 `str` 계약이라 라우터가 경계에서 `str(UUID)` 로
-  접어 넘긴다 — 여기서 다시 변환하지 않는다.
+- 규칙을 맡기는 도메인 서비스: 없다(판정이 부재 승격 하나뿐이다)
+- 트랜잭션 경계: 열지 않는다(읽기 한 번)
+- NOTE 조회 포트가 `str` 계약이라 라우터가 경계에서 `str(UUID)` 로 접어 넘긴다.
+  여기서 다시 변환하지 않는다.
 """
 
 from typing import Optional
@@ -37,7 +36,7 @@ class MetricResult(BaseModel):
 
     대표 센서의 마지막 리딩에서 옮겨 담는다.
 
-    ⚠️ 목록 쪽에도 같은 이름의 `MetricResult` 가 있다(`list_stores_usecase`). 두 화면이
+    NOTE 목록 쪽에도 같은 이름의 `MetricResult` 가 있다(`list_stores_usecase`). 두 화면이
     각자 자기 Result 를 갖는 것이라 합치지 않는다 — 목록이 필드를 늘려도 상세가 안 흔들린다.
     """
 
@@ -140,9 +139,15 @@ class GetStoreDetailUsecase:
         """대시보드 매장 상세 한 건을 응답 본문 모양으로 만든다.
 
         1. `StoreQueries.get_store_detail` 로 매장 상세 투영을 읽는다.
-        2. 없으면 `STORE_NOT_FOUND` 로 승격한다 — 상위(inbound 어댑터)가
-           404 로 일관되게 매핑할 수 있도록, '없음'을 여기서 명시적 실패로 확정한다.
+        2. 없으면 도메인 에러로 승격한다 — 상위(inbound 어댑터)가 404 로 일관되게 매핑한다.
         3. 투영에서 필요한 필드만 골라 `StoreDetailResult` 로 옮겨 담는다.
+
+        Args:
+            store_id: 조회할 매장. 라우터가 `UUID` 로 걸러 `str` 로 접어 넘긴다.
+        Returns:
+            매장 상세.
+        Raises:
+            AppException: 매장이 없으면 `StoreErrorCode.STORE_NOT_FOUND`.
         """
         detail = self.store_queries.get_store_detail(store_id)
         if detail is None:
@@ -151,6 +156,7 @@ class GetStoreDetailUsecase:
 
     @staticmethod
     def _to_result(detail: StoreDetailView) -> StoreDetailResult:
+        """투영을 결과로 옮긴다 — `execute` 가 순서만 보이게 조립을 갈라 뒀다."""
         # TODO(공동소유): 투영은 `owners`(복수)도 들고 있으나 응답에는 `owner` 하나만
         # 싣는다. 어댑터가 `owner = owners[0] if owners else None` 으로 채우므로,
         # 소유자가 둘 이상인 매장은 **두 번째부터가 이 응답에서 사라진다**.

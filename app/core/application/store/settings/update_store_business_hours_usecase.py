@@ -1,14 +1,15 @@
-"""모바일 앱에서 넘어온 영업시간(주간 스케줄 + 날짜별 override) 변경 유스케이스.
+"""application · Usecase — 사장님이 보낸 영업시간을 검증해 매장에 저장한다.
 
-핵심 책임:
-- 주간 스케줄·날짜별 override 입력을 dict로 정규화하고 형식/무결성(요일 집합·시간 형식·open<close·override 날짜 중복)을 검증
-- 검증 통과분을 StoreRepository 포트에 위임해 매장별 영업시간을 갱신
-- 갱신 대상이 없으면 MOBILE_SETTINGS_NOT_FOUND로 번역, 성공 시 audit 로그 기록
+형식·무결성을 재고 통과분만 정본 U 슬롯으로 쓴다.
 
-주요 협력자:
-- 포트: StoreRepository.update (U 슬롯. 콜백은 `Store.change_business_hours`)
-- 세션: MobileSession (store_id·member_id 획득)
-- 공통: AppException / MobileErrorCode (도메인/모바일 오류 코드로 실패 표현)
+- 밟는 순서: 정규화·검증 → U 슬롯으로 저장(콜백 `Store.change_business_hours`) →
+  부재 코드 되번역 → 감사 로그 → Result 조립
+- 규칙을 맡기는 도메인 서비스: 없다. 검증이 여기 있는 것은 `stores.business_hours` 가
+  스키마 없는 JSONB 라 값 규칙을 질 값객체가 없기 때문이다(아래 FIXME 가 그 뿌리다)
+- 트랜잭션 경계: U 슬롯 안이다 — 이 유즈케이스가 따로 열지 않는다
+- 부작용: `stores.business_hours` 를 쓴다. 되돌릴 수 없다
+- NOTE 부재 코드를 되번역한다. U 슬롯은 `STORE_NOT_FOUND` 를 올리는데 이 채널의 wire
+  계약은 `MOBILE_SETTINGS_NOT_FOUND` 다 — 걷으면 응답 코드가 조용히 바뀐다.
 """
 
 import logging
@@ -65,23 +66,32 @@ class UpdateStoreBusinessHoursUsecase:
         clock: Callable[[], datetime] = utc_now,
     ):
         self.store_repository = store_repository
-        # clock 규약 §2. ⚠️ 이 시각은 **저장되지 않는다** — `Store.change_business_hours`
+        # clock 규약 §2. NOTE 이 시각은 **저장되지 않는다** — `Store.change_business_hours`
         # 가 엔티티의 `updated_at` 을 세우지만 U 슬롯의 통짜 UPDATE 는 그 컬럼만
         # `func.now()`(DB 시계)로 덮는다. 구 SQL 이 그랬고 이 슬롯화는 안 건드린다
         # (어댑터 `update` 의 (4) 주석 · `PostgresHubRepository.update` 선례).
         self.clock = clock
 
     def execute(self, session: MobileSession, weekly: Any, overrides: list[Any]) -> BusinessHoursUpdateResult:
-        """영업시간을 정규화·검증해 매장에 저장하고, 대상 없으면 도메인 에러로 승격한다.
+        """영업시간을 검증해 저장하고, 저장된 결과를 응답 본문 모양으로 돌려준다.
 
-        weekly는 7요일 키를 가진 dict 또는 대응하는 pydantic 모델.
-        overrides는 반드시 list이고, 그 원소 각각이 dict 또는 pydantic 모델이다
-        (dict를 overrides 자리에 통째로 넘기면 키 문자열을 순회해 깨진다).
-        dict·모델 양쪽 수용은 `_model_to_dict`가 담당한다.
+        1. 요일 집합·시간 형식·`open < close`·override 날짜 중복을 검증한다.
+        2. 정본 U 슬롯으로 저장한다 — 콜백이 `Store.change_business_hours`.
+           **되돌릴 수 없는 지점이다.**
+        3. 부재 코드를 이 채널의 것으로 되번역한다(아래 NOTE).
+        4. 감사 로그를 남긴다.
+        5. `BusinessHoursResult` 로 옮겨 담는다.
 
-        미완: 유일한 호출자인 mobile_router는 request 대신 weekly/overrides를 넘기지만
-        그 런타임 타입은 여전히 인바운드 DTO(WeeklyBusinessHoursRequest·
-        BusinessHoursOverrideRequest)다. 어댑터 타입 탈피는 별도 항목으로 남아 있다.
+        Args:
+            session: 어느 매장 설정인지를 정한다.
+            weekly: 7요일 키를 가진 dict 또는 대응하는 pydantic 모델. 키가 모자라거나
+                남으면 거절한다.
+            overrides: 날짜별 예외 목록. 원소 각각이 dict 또는 모델이다.
+        Returns:
+            저장된 영업시간과 반영 시점 안내 문구.
+        Raises:
+            AppException: 형식·무결성 위반이면 `MobileErrorCode.INVALID_MOBILE_BUSINESS_HOURS`.
+                매장이 없으면 `MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND`.
         """
         normalized = {
             "weekly": self._normalize_weekly(weekly),
@@ -124,6 +134,7 @@ class UpdateStoreBusinessHoursUsecase:
         )
 
     def _normalize_weekly(self, weekly: Any) -> dict:
+        """7요일 키를 강제하고 각 요일을 정규화한다 — 키가 모자라거나 남으면 거절한다."""
         weekly_data = self._model_to_dict(weekly)
         # 7요일 전부가 정확히 있어야 함 — 누락/오타/추가 키는 곧바로 무효 처리
         if set(weekly_data.keys()) != set(WEEKDAYS):
@@ -132,6 +143,7 @@ class UpdateStoreBusinessHoursUsecase:
         return {day: self._normalize_day(weekly_data[day]) for day in WEEKDAYS}
 
     def _normalize_overrides(self, overrides: list[Any]) -> list[dict]:
+        """날짜별 예외를 정규화하고 날짜순으로 세운다 — 같은 날짜가 둘이면 거절한다."""
         normalized = []
         seen_dates = set()
         for override in overrides:
@@ -167,6 +179,7 @@ class UpdateStoreBusinessHoursUsecase:
         return sorted(normalized, key=lambda item: item["date"])
 
     def _normalize_day(self, day: Any) -> dict | None:
+        """한 요일을 정규화한다 — `None` 은 그날 휴무라는 뜻이라 그대로 통과시킨다."""
         if day is None:
             return None
 
@@ -187,15 +200,18 @@ class UpdateStoreBusinessHoursUsecase:
         return {"open": open_time, "close": close_time}
 
     def _parse_open_time(self, value: str) -> int:
+        """여는 시각을 판다 — `24:00` 을 막는다(그 시각에 여는 영업은 없다)."""
         # open은 24:00 불가 — 영업 시작이 하루 끝일 수는 없음
         minutes = self._parse_time(value, allow_24=False)
         return minutes
 
     def _parse_close_time(self, value: str) -> int:
+        """닫는 시각을 판다 — `24:00`(자정 마감)을 허용한다는 점만 여는 쪽과 다르다."""
         # close는 24:00(자정) 허용 — 마감을 하루의 끝으로 표현하기 위함
         return self._parse_time(value, allow_24=True)
 
     def _parse_time(self, value: str, *, allow_24: bool) -> int:
+        """`HH:MM` 을 분으로 판다 — 여닫이 두 자리가 같은 규칙을 쓰도록 갈라 뒀다."""
         match = TIME_PATTERN.match(value)
         if match is None:
             self._raise_invalid()
@@ -213,10 +229,12 @@ class UpdateStoreBusinessHoursUsecase:
         return hour * 60 + minute
 
     def _model_to_dict(self, value: Any) -> dict:
+        """pydantic 모델과 순수 dict 를 함께 받는다 — 채널 스키마에 묶이지 않으려고."""
         # pydantic 모델(model_dump)과 순수 dict를 모두 받아들여 어댑터 스키마에 결합하지 않음
         if hasattr(value, "model_dump"):
             return value.model_dump()
         return dict(value)
 
     def _raise_invalid(self) -> None:
+        """형식·무결성 위반을 한 코드로 던진다 — 검증 여덟 자리가 같은 코드를 내야 한다."""
         raise AppException(MobileErrorCode.INVALID_MOBILE_BUSINESS_HOURS)

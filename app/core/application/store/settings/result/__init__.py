@@ -5,6 +5,6 @@
 자기 봉투(`MobileSettingsResult`·`BusinessHoursUpdateResult`·`TemperatureRangeUpdateResult`)
 를 갖고 그 안에 이것들을 품는다 — 봉투는 소비자가 하나뿐이라 각 usecase 파일에 남는다.
 
-⚠️ 공용 타입 창고가 아니다. 옮기는 이유는 공유가 아니라 **소유가 한 usecase 에 매이지
+NOTE 공용 타입 창고가 아니다. 옮기는 이유는 공유가 아니라 **소유가 한 usecase 에 매이지
 않아서**다. 한쪽에 두면 형제 usecase 들이 타입 하나 때문에 서로를 import 한다.
 """

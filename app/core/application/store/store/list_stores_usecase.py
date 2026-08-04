@@ -1,13 +1,12 @@
 """application · Usecase — 대시보드 매장 목록 한 페이지를 답한다.
 
-조회 포트에서 매장 요약 목록을 받아 이 파일의 `StoreListResult` 로 옮겨 담는다.
-판정도 쓰기도 없다 — 조회 하나와 옮겨 담기가 전부다.
+조회 투영을 `StoreListResult` 로 옮겨 담기만 한다. 판정도 쓰기도 없다.
 
 - 밟는 순서: `StoreQueries.list_store_summaries` 조회 → Result 조립
 - 규칙을 맡기는 도메인 서비스: 없다
 - 트랜잭션 경계: 열지 않는다(읽기 한 번)
-- 이 파일에서만 참인 주의사항: 부재를 에러로 올리지 않는다. 매장이 하나도 없으면 빈
-  목록이 정상 응답이다 — "없음"이 실패인 단건 조회와 다르다.
+- NOTE 부재를 에러로 올리지 않는다. 매장이 하나도 없으면 빈 목록이 정상 응답이다 —
+  "없음"이 실패인 단건 조회와 다르다.
 """
 
 from typing import Optional
@@ -95,6 +94,9 @@ class ListStoresUsecase:
 
         1. `StoreQueries.list_store_summaries` 로 요약 목록을 읽는다.
         2. `StoreListResult` 로 옮겨 담는다 — 투영을 그대로 흘리지 않는다.
+
+        Returns:
+            매장 요약 목록. 매장이 없으면 `items` 가 빈 리스트다(에러가 아니다).
         """
         return StoreListResult(
             items=[StoreSummaryResult.of(view) for view in self.store_queries.list_store_summaries()]

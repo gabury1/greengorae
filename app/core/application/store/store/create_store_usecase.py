@@ -1,18 +1,17 @@
-"""매장 생성 유스케이스.
+"""application · Usecase — 대시보드가 보낸 매장을 등록한다.
 
-목적: 대시보드에서 들어온 매장 생성 요청을 받아 신규 매장을 등록한다.
-핵심책임:
-  - 원시 입력(name·store_type·address)을 `Store` 엔티티로 세우고(팩토리가 식별자·초기
-    상태·지역 규칙을 정한다) 정본 C `create` 로 저장.
-  - 생성 사실을 감사(audit) 로그 그룹에 구조화 로그로 남김.
-  - 생성된 store_id를 반환.
-주요 협력자:
-  - 포트: StoreRepository.create (저장 위임 — 구체 DB 어댑터를 모름).
-  - 도메인: Store.register_as_submitted (식별자·`region=""`·초기 상태의 단일 진실원).
+원시 입력을 `Store` 엔티티로 세워 정본 C 로 저장한다. 식별자·초기 상태·지역 규칙은
+팩토리가 정한다 — 여기서 짓지 않는다.
 
-전에는 이 경로가 **엔티티를 아예 안 거쳤다** — `create_store(name, store_type, address)`
-가 어댑터에서 row 를 바로 INSERT 했고, `id=str(uuid7())` 발급과 `region=""` 이 SQL
-리터럴이었다. 그래서 `Store` 클래스를 import 하는 `app/` 코드가 0건이었다.
+- 밟는 순서: `Store.register_as_submitted` 로 조립 → `StoreRepository.create` 저장 →
+  감사 로그
+- 규칙을 맡기는 자리: `Store.register_as_submitted`(식별자·`region=""`·초기 상태)
+- 트랜잭션 경계: C 슬롯 안이다. 저장소가 매장 행과 기본 정책 행을 한 덩어리로 넣는다
+- 부작용: `stores` + `control_policies`. 되돌릴 수 없는 관리 이벤트라 감사 로그를 남긴다
+- NOTE `register` 가 아니라 `register_as_submitted` 다. 채널 DTO 의 `address` 기본값이
+  `""` 라 주소 없는 생성이 오늘의 계약이고, 엄격 팩토리는 201 을 400 으로 좁힌다(F-15)
+- NOTE 호출자가 트랜잭션을 잇지 않는다. 라우터가 이어 부르는 초대 발급이 실패하면 매장은
+  남고 클라이언트는 store_id 를 못 받는다 — 08 문서 7판.
 """
 
 import logging
@@ -34,15 +33,28 @@ class CreateStoreUsecase:
     ) -> None:
         # 구체 DB 클래스가 아니라 포트 타입을 받는다 → 의존성 역전 유지.
         self.store_repository = store_repository
-        # ⚠️ 이 시각은 **저장되지 않는다.** `Store.register_as_submitted` 가 요구하는
+        # NOTE 이 시각은 **저장되지 않는다.** `Store.register_as_submitted` 가 요구하는
         # `created_at`/`updated_at` 을 채우지만 저장소는 그 값을 `.values()` 에 안 넣고
         # `server_default now()`(DB 시계)를 받는다 — 규약 §6 판정 (b), 매장 목록 정렬
-        # 키라 두 시계가 섞이면 안 된다. 포트 `create` docstring 의 ⚠️ 참조.
+        # 키라 두 시계가 섞이면 안 된다. 포트 `create` docstring 의 NOTE 참조.
         self.clock = clock
 
     def execute(self, name: str, store_type: str, address: str = "") -> str:
-        """매장을 저장소에 등록하고 감사 로그를 남긴 뒤 생성된 store_id를 반환."""
-        # ⚠️ `register` 가 아니라 `register_as_submitted` 다. 값 규칙(공백·길이)을 안
+        """매장을 등록하고 생성된 식별자를 돌려준다.
+
+        1. `Store.register_as_submitted` 로 엔티티를 세운다 — 식별자·초기 상태를 팩토리가 정한다.
+        2. `StoreRepository.create` 로 저장한다. **되돌릴 수 없다** — 매장 행과 기본 정책
+           행이 한 덩어리로 들어간다.
+        3. 감사 로그를 남긴다.
+
+        Args:
+            name: 상호. 값 규칙은 걸지 않는다(아래 NOTE).
+            store_type: 업종 어휘.
+            address: 주소. 채널 DTO 기본값이 `""` 라 없이도 생성된다.
+        Returns:
+            생성된 매장 식별자 문자열.
+        """
+        # NOTE `register` 가 아니라 `register_as_submitted` 다. 값 규칙(공백·길이)을 안
         # 건다 — 채널 DTO `CreateStoreRequest.address` 의 기본값이 `""` 라 주소 없는
         # 생성이 오늘의 계약이고, 엄격 팩토리를 태우면 그 요청이 201 → 400 으로
         # 좁아진다. 근거와 켜는 법은 그 팩토리의 docstring(백로그 F-15).

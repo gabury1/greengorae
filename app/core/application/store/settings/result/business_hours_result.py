@@ -95,6 +95,7 @@ class BusinessHoursResult(BaseModel):
 
 
 def _day_of(day: object) -> Optional[BusinessDayHoursResult]:
+    """요일 한 칸을 옮긴다 — 일곱 번 같은 변환을 하므로 뺐다."""
     if day is None:
         return None
     return BusinessDayHoursResult(open=getattr(day, "open", None), close=getattr(day, "close", None))
