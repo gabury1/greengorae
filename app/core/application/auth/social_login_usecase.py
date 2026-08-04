@@ -25,7 +25,7 @@ from app.core.ports.external.social_auth import (
     SocialCredential,
     SocialProviderVerifier,
 )
-from app.core.ports.repositories.auth_repository import OAuthProvider
+from app.core.domain.models.member.member import OauthProvider
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +64,7 @@ class SocialLoginUsecase:
     def execute(
         self,
         *,
-        provider: OAuthProvider,
+        provider: OauthProvider,
         credential_type: OAuthCredentialType,
         credential: str,
         raw_nonce: str | None = None,

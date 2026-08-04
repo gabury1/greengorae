@@ -47,7 +47,7 @@ from app.core.adapters.outbound.persistence.postgres_store_invitation_repository
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.member import Member
 from app.core.domain.models.auth.refresh_token import RefreshToken
-from app.core.ports.repositories.auth_repository import AuthMembershipContext
+from app.core.ports.contracts.session import SessionContextView
 from app.core.domain.models.member.store_invitation import StoreInvitation
 
 
@@ -379,7 +379,7 @@ class TestFindActiveMembershipContext:
 
         context = repo.find_active_membership_context_by_member_id(MEMBER_ID)
 
-        assert isinstance(context, AuthMembershipContext)
+        assert isinstance(context, SessionContextView)
         assert context.member.id == MEMBER_ID
         assert context.store.status == "ONBOARDING"
         # memberships→members→stores 조인 read를 Core select로. 조인 대상과
@@ -429,7 +429,7 @@ def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context():
 
     context = repo.ensure_dev_membership_context()
 
-    assert isinstance(context, AuthMembershipContext)
+    assert isinstance(context, SessionContextView)
     assert context.member.id == MEMBER_ID
     # 모든 dev seed upsert가 표현식(pg_insert/delete/select)으로 나간다 —
     # postgresql 컴파일 SQL에서 각 대상 테이블과 원자적 ON CONFLICT를 확인.

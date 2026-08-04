@@ -40,10 +40,10 @@ from uuid import UUID
 
 from app.common.error import AppException, AuthErrorCode
 from app.core.application.membership.membership_grants import grant_in_transaction
-from app.core.domain.models.auth.read_models import (
-    AuthMember,
-    AuthMembershipContext,
-    AuthStore,
+from app.core.ports.contracts.session import (
+    SessionMemberView,
+    SessionContextView,
+    SessionStoreView,
 )
 from app.core.domain.services.member.invite_code import hash_invite_code
 from app.core.domain.services.member_service import (
@@ -77,7 +77,7 @@ class RedeemStoreInvitationUsecase:
         # 키로 합류가 안 되고, 예외도 로그도 없이 AUTH_INVITE_INVALID 만 나온다.
         self._invite_code_hash_secret = invite_code_hash_secret
 
-    def execute(self, *, code: str, member_id: UUID, now: datetime) -> AuthMembershipContext:
+    def execute(self, *, code: str, member_id: UUID, now: datetime) -> SessionContextView:
         """연결 키를 소비해 소속을 만든다.
 
         Args:
@@ -136,8 +136,8 @@ class RedeemStoreInvitationUsecase:
             )
 
             # (6) 방금 읽은 매장·회원 + 방금 만든 소속으로 컨텍스트를 조립한다(위 ⚠️).
-            context = AuthMembershipContext(
-                member=AuthMember(
+            context = SessionContextView(
+                member=SessionMemberView(
                     id=member.id,
                     email=member.email.value if member.email is not None else None,
                     name=member.name,
@@ -145,7 +145,7 @@ class RedeemStoreInvitationUsecase:
                     status=member.status,
                     withdrawn_at=member.withdrawn_at,
                 ),
-                store=AuthStore(
+                store=SessionStoreView(
                     id=store.id,
                     name=store.name,
                     address=store.address,

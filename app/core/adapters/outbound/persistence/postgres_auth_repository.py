@@ -18,7 +18,7 @@ from app.core.adapters.outbound.persistence.orm.auth import (
 from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.ports.repositories.auth_repository import (
-    AuthMembershipContext,
+    SessionContextView,
 )
 from app.core.ports.repositories.store_scope import UNSET, Unset
 
@@ -68,7 +68,7 @@ class PostgresAuthRepository:
     def __init__(
         self,
         session_factory: sessionmaker[Session],
-        dev_seed_fn: Callable[[sessionmaker[Session]], AuthMembershipContext] | None = None,
+        dev_seed_fn: Callable[[sessionmaker[Session]], SessionContextView] | None = None,
     ):
         self.session_factory = session_factory
         # dev 전용 시드 구현(`dev_seed.ensure_dev_membership_context`)은 container가
@@ -91,7 +91,7 @@ class PostgresAuthRepository:
         """
         return RefreshToken(**row)
 
-    def ensure_dev_membership_context(self) -> AuthMembershipContext:
+    def ensure_dev_membership_context(self) -> SessionContextView:
         """DEVELOPMENT TEST ONLY. Remove this dev seed path before production deployment.
 
         dev 전용 seed 구현은 `dev_seed` 모듈에 있다(위치만 이동, 동작 동일). 저장소는

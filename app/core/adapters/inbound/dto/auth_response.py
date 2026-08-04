@@ -20,7 +20,7 @@ from app.core.domain.models.member.member import OauthProvider
 StoreRole = Literal["owner", "manager", "staff", "viewer"]
 MembershipStatus = Literal["active", "none"]
 # 값 목록은 도메인 enum 이 소유한다 — 손으로 베끼면 갈린다(실제로 naver 가 도메인·DB 에만 있고 여기엔 없었다).
-OAuthProvider = OauthProvider
+OauthProvider = OauthProvider
 T = TypeVar("T")
 
 
@@ -78,7 +78,7 @@ class AuthMeMemberResponse(BaseModel):
     id: str
     email: str
     display_name: str
-    provider: OAuthProvider
+    provider: OauthProvider
 
 
 class AuthMeStoreResponse(BaseModel):

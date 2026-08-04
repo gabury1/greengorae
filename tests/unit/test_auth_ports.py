@@ -6,12 +6,9 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.core.domain.models.auth.refresh_token import RefreshToken
-from app.core.ports.repositories.auth_repository import (
-    AuthMember,
-    AuthMembershipContext,
-    AuthRepository,
-    AuthStore,
-)
+from app.core.ports.repositories.auth_repository import AuthRepository
+from app.core.ports.contracts.session import SessionContextView, SessionMemberView, SessionStoreView
+
 from app.core.ports.queries.auth_queries import AuthQueries
 from app.core.ports.repositories.member_repository import MemberRepository
 from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository
@@ -37,7 +34,7 @@ def test_auth_repository_port_models_are_frozen_and_match_auth_docs():
     store_id = uuid4()
     membership_id = uuid4()
 
-    member = AuthMember(
+    member = SessionMemberView(
         id=member_id,
         email="member@example.com",
         name="Member",
@@ -45,7 +42,7 @@ def test_auth_repository_port_models_are_frozen_and_match_auth_docs():
         status="active",
         withdrawn_at=None,
     )
-    store = AuthStore(
+    store = SessionStoreView(
         id=store_id,
         name="A PC",
         address="Seoul",
@@ -60,13 +57,13 @@ def test_auth_repository_port_models_are_frozen_and_match_auth_docs():
         created_at=NOW,
         updated_at=NOW,
     )
-    context = AuthMembershipContext(
+    context = SessionContextView(
         member=member,
         store=store,
         membership=membership,
     )
 
-    assert tuple(AuthMember.__dataclass_fields__) == (
+    assert tuple(SessionMemberView.__dataclass_fields__) == (
         "id",
         "email",
         "name",
@@ -74,9 +71,9 @@ def test_auth_repository_port_models_are_frozen_and_match_auth_docs():
         "status",
         "withdrawn_at",
     )
-    assert tuple(AuthStore.__dataclass_fields__) == ("id", "name", "address", "status")
+    assert tuple(SessionStoreView.__dataclass_fields__) == ("id", "name", "address", "status")
     # 소속은 읽기 모델이 아니라 엔티티다(2026-08-05) — 필드 목록은 `Membership` 이 진다.
-    assert tuple(AuthMembershipContext.__dataclass_fields__) == (
+    assert tuple(SessionContextView.__dataclass_fields__) == (
         "member",
         "store",
         "membership",
@@ -224,17 +221,17 @@ class FakeAuthRepository:
     def find_active_membership_context_by_member_id(
         self,
         member_id: UUID,
-    ) -> AuthMembershipContext | None:
+    ) -> SessionContextView | None:
         return None
 
     def find_active_membership_context_by_member_id_and_store_id(
         self,
         member_id: UUID,
         store_id: UUID,
-    ) -> AuthMembershipContext | None:
+    ) -> SessionContextView | None:
         return None
 
-    def ensure_dev_membership_context(self) -> AuthMembershipContext:
+    def ensure_dev_membership_context(self) -> SessionContextView:
         raise NotImplementedError
 
     # 정본 슬롯은 엔티티(`RefreshToken`)를 주고받는다 — 읽기 모델 `AuthRefreshToken`

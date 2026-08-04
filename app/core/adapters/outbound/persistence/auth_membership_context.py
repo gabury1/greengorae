@@ -30,10 +30,10 @@ from app.core.adapters.outbound.persistence.orm.store import (
 from app.core.domain.models.member.member import MemberStatus, OauthProvider
 from app.core.domain.models.store.enums.store_status import StoreStatus
 from app.core.domain.models.member.membership import Membership
-from app.core.domain.models.auth.read_models import (
-    AuthMember,
-    AuthMembershipContext,
-    AuthStore,
+from app.core.ports.contracts.session import (
+    SessionMemberView,
+    SessionContextView,
+    SessionStoreView,
 )
 
 
@@ -110,12 +110,12 @@ def _membership_context_select(member_id: UUID, store_id: UUID | None = None):
     return stmt
 
 
-def _context(row) -> AuthMembershipContext:
+def _context(row) -> SessionContextView:
     # row = (MemberOrm, StoreOrm, MembershipOrm) 튜플. 각 orm 엔티티 속성으로 읽어
     # 포트 값객체로 변환한다 — 오타는 속성접근이라 타입체커/런타임이 즉시 잡는다.
     member_orm, store_orm, membership_orm = row
-    return AuthMembershipContext(
-        member=AuthMember(
+    return SessionContextView(
+        member=SessionMemberView(
             id=member_orm.id,
             email=member_orm.email,
             name=member_orm.name,
@@ -123,7 +123,7 @@ def _context(row) -> AuthMembershipContext:
             status=MemberStatus(member_orm.status),
             withdrawn_at=member_orm.withdrawn_at,
         ),
-        store=AuthStore(
+        store=SessionStoreView(
             id=store_orm.id,
             name=store_orm.name,
             address=store_orm.address,

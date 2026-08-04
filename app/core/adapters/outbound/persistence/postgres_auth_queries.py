@@ -8,7 +8,7 @@ from app.core.adapters.outbound.persistence.auth_membership_context import (
     _context,
     _membership_context_select,
 )
-from app.core.domain.models.auth.read_models import AuthMembershipContext
+from app.core.ports.contracts.session import SessionContextView
 from app.core.ports.queries.auth_queries import AuthQueries
 
 
@@ -38,7 +38,7 @@ class PostgresAuthQueries(AuthQueries):
     def find_active_membership_context_by_member_id(
         self,
         member_id: UUID,
-    ) -> AuthMembershipContext | None:
+    ) -> SessionContextView | None:
         with self.session_factory() as session:
             row = session.execute(_membership_context_select(member_id)).first()
         return _context(row) if row else None
@@ -47,7 +47,7 @@ class PostgresAuthQueries(AuthQueries):
         self,
         member_id: UUID,
         store_id: UUID,
-    ) -> AuthMembershipContext | None:
+    ) -> SessionContextView | None:
         with self.session_factory() as session:
             row = session.execute(_membership_context_select(member_id, store_id)).first()
         return _context(row) if row else None

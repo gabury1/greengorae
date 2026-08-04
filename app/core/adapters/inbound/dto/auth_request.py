@@ -19,12 +19,12 @@ from app.core.domain.models.member.member import OauthProvider
 # credential_type이 provider에 따라 의미가 달라(예: apple=id_token, kakao=access_token 등)
 # 라우터/유스케이스가 분기 판단할 근거를 입력에서부터 명시한다.
 # 값 목록은 도메인 enum 이 소유한다 — 손으로 베끼면 갈린다(실제로 naver 가 도메인·DB 에만 있고 여기엔 없었다).
-OAuthProvider = OauthProvider
+OauthProvider = OauthProvider
 OAuthCredentialType = Literal["authorization_code", "access_token", "id_token"]
 
 
 class SocialLoginRequest(BaseModel):
-    provider: OAuthProvider
+    provider: OauthProvider
     credential_type: OAuthCredentialType
     credential: str = Field(min_length=1)  # 빈 크리덴셜은 무의미 → 최소길이로 방어
     raw_nonce: str | None = None  # Apple id_token 재생공격 방지 nonce 검증용(공급자별 선택)

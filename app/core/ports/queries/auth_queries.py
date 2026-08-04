@@ -9,7 +9,7 @@ member+membership+store 세 엔티티를 조인해 화면/세션용으로 조립
 from typing import Protocol, runtime_checkable
 from uuid import UUID
 
-from app.core.ports.dto.auth import AuthMembershipContext
+from app.core.ports.contracts.session import SessionContextView
 
 
 @runtime_checkable
@@ -17,7 +17,7 @@ class AuthQueries(Protocol):
     def find_active_membership_context_by_member_id(
         self,
         member_id: UUID,
-    ) -> AuthMembershipContext | None:
+    ) -> SessionContextView | None:
         """Returns:
         활성 멤버십 컨텍스트(회원+매장+멤버십)를 못 찾으면 None. 회원이 없거나,
         회원이 active·미탈퇴가 아니거나, 멤버십이 active가 아니어도 모두 None으로
@@ -29,7 +29,7 @@ class AuthQueries(Protocol):
         self,
         member_id: UUID,
         store_id: UUID,
-    ) -> AuthMembershipContext | None:
+    ) -> SessionContextView | None:
         """Returns:
         위와 같되 store_id로도 좁힌다. 그 매장에 대한 활성 멤버십이 없으면 None.
         """

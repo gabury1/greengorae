@@ -29,11 +29,8 @@ from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.store.enums.store_status import StoreStatus
-from app.core.ports.repositories.auth_repository import (
-    AuthMember,
-    AuthMembershipContext,
-    AuthStore,
-)
+from app.core.ports.contracts.session import SessionContextView, SessionMemberView, SessionStoreView
+
 from app.core.ports.external.auth_token import (
     AccessTokenClaims,
     JoinStoreTokenClaims,
@@ -54,9 +51,9 @@ OLD_REFRESH_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a70")
 NEW_REFRESH_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a71")
 
 
-def member(*, status="active", withdrawn_at=None) -> AuthMember:
+def member(*, status="active", withdrawn_at=None) -> SessionMemberView:
     """멤버십 컨텍스트가 싣고 다니는 회원 — 조인 결과의 읽기 투영이다."""
-    return AuthMember(
+    return SessionMemberView(
         id=MEMBER_ID,
         email="member@example.com",
         name="Tempio Member",
@@ -92,13 +89,13 @@ def membership_context(
     membership_status="active",
     member_status="active",
     withdrawn_at=None,
-) -> AuthMembershipContext:
-    return AuthMembershipContext(
+) -> SessionContextView:
+    return SessionContextView(
         member=member(status=member_status, withdrawn_at=withdrawn_at),
         # 어휘로 좁혀 담는다 — 실물 어댑터도 경계에서 그렇게 한다(2026-08-04).
         # 원시 문자열을 담으면 타입은 enum 이라 말하는데 `str` 이 들어앉아, 정체성 비교
         # (`is`)가 조용히 거짓이 된다.
-        store=AuthStore(
+        store=SessionStoreView(
             id=STORE_ID,
             name="Tempio Store",
             address="Seoul",

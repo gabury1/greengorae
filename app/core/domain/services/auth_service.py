@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
 from app.common.error import AppException, AuthErrorCode
-from app.core.domain.models.auth.read_models import AuthMember, AuthMembershipContext
+from app.core.ports.contracts.session import SessionMemberView, SessionContextView
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
 from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.domain.models.member.member import Member, is_usable_state
@@ -40,7 +40,7 @@ REFRESH_TOKEN_TTL = timedelta(days=60)
 JOIN_STORE_TOKEN_TTL = timedelta(minutes=10)
 
 
-def ensure_member_allowed(member: AuthMember | Member) -> None:
+def ensure_member_allowed(member: SessionMemberView | Member) -> None:
     """회원 개인 수준의 게이트 — 계정이 못 쓰는 상태면 세션 발급 자체를 막는다.
 
     소속·매장 수준은 `ensure_session_context_allowed` 가 본다.
@@ -50,10 +50,10 @@ def ensure_member_allowed(member: AuthMember | Member) -> None:
 
 
 def ensure_session_context_allowed(
-    context: AuthMembershipContext | None,
+    context: SessionContextView | None,
     *,
     require_active_store: bool = True,
-) -> AuthMembershipContext:
+) -> SessionContextView:
     """회원+소속+매장을 한 번에 보는 종합 게이트. 통과하면 그 컨텍스트를 그대로 돌려준다.
 
     검증과 반환을 겸하는 이유는 호출부가 통과한 값을 바로 이어 쓰기 때문이다 — 다시
@@ -82,7 +82,7 @@ def ensure_session_context_allowed(
 
 def ensure_access_claim_matches_context(
     claims: AccessTokenClaims,
-    context: AuthMembershipContext,
+    context: SessionContextView,
 ) -> None:
     """토큰이 든 매장·역할이 **지금**과 같은지 본다.
 
@@ -96,7 +96,7 @@ def ensure_access_claim_matches_context(
 def issue_session_tokens(
     repository: AuthRepository,
     token_issuer: TokenIssuer,
-    context: AuthMembershipContext | None,
+    context: SessionContextView | None,
     *,
     now: datetime,
     token_id_factory: Callable[[], UUID] | None = uuid4,

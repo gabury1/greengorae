@@ -73,21 +73,14 @@ from typing import Optional, Protocol, runtime_checkable
 from uuid import UUID
 
 from app.core.domain.models.auth.refresh_token import RefreshToken
+from app.core.ports.contracts.session import SessionContextView
 from app.core.ports.repositories.store_scope import UNSET, Unset
 
 # DTO 정의는 ports/dto/auth.py로 이관됨(O3-0, move-only, §4-2/§8 precondition 3).
-# 기존 소비자(`from app.core.ports.repositories.auth_repository import AuthMember` 등)가
+# 기존 소비자(`from app.core.ports.repositories.auth_repository import SessionMemberView` 등)가
 # 그대로 동작하도록 여기서 재수출한다.
-from app.core.ports.dto.auth import (
-    AuthMember as AuthMember,
-    AuthMembershipContext as AuthMembershipContext,
-    AuthStore as AuthStore,
-    MemberStatus as MemberStatus,
-    MembershipStatus as MembershipStatus,
-    OAuthProvider as OAuthProvider,
-    StoreRole as StoreRole,
-    StoreStatus as StoreStatus,
-)
+from app.core.ports.dto.auth import MemberStatus as MemberStatus, MembershipStatus as MembershipStatus, StoreRole as StoreRole, StoreStatus as StoreStatus
+
 
 
 @runtime_checkable
@@ -159,7 +152,7 @@ class AuthRepository(Protocol):
     # 미해결 — 정본 슬롯이 아니다                                            #
     # ------------------------------------------------------------------ #
 
-    def ensure_dev_membership_context(self) -> AuthMembershipContext:
+    def ensure_dev_membership_context(self) -> SessionContextView:
         """DEVELOPMENT TEST ONLY. Remove this dev seed path before production deployment.
 
         ⚠️ **이 자리는 미해결이다(설계문서 미해결 ④ · 배치표 `seed_dev_context`).**
