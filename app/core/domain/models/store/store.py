@@ -376,8 +376,8 @@ class Store(BaseModel):
     # ── 상태 판정 — "이 상태에서 무엇이 되나"는 엔티티가 진다 ──────────────
 
     def is_controllable(self) -> bool:
-        """제어 대상인가. 운영 중인 매장만 제어한다."""
-        return self.status is StoreStatus.ACTIVE
+        """제어 대상인가. 조건의 정본은 `StoreStatus.is_controllable` 이다."""
+        return self.status.is_controllable
 
     def is_connectable(self) -> bool:
         """신규 소속·연결 키를 받아도 되는 상태인가.

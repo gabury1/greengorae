@@ -13,6 +13,21 @@ class StoreStatus(StrEnum):
     ARCHIVED = "ARCHIVED"  # 보관 종료 — 되돌리지 않는다
 
     @property
+    def is_controllable(self) -> bool:
+        """이 상태의 매장을 자동제어가 건드려도 되는가.
+
+        운영 중(ACTIVE)만 제어한다 — 준비 중인 매장은 설치가 안 끝나 켜고 끄면 안 되고,
+        중지·보관 종료된 매장은 제어 대상이 아니다. `is_connectable` 이 ONBOARDING 을
+        허용하는 것과 갈리는 자리다(사람은 준비 중에 붙지만 제어는 안 붙는다).
+
+        **술어가 enum 에 있는 이유**는 `is_connectable` 과 같다 — 같은 판정을 엔티티
+        (`Store`)와 집계 투영(`StoreStatusSnapshotView.store_status`, 원시 문자열) 둘 다
+        해야 한다. 투영에는 엔티티를 세울 수단이 없어 술어를 엔티티에만 두면 읽는 쪽이
+        `!= "ACTIVE"` 를 손으로 적는다 — 실제로 그래서 모바일 홈이 두 벌째였다.
+        """
+        return self is StoreStatus.ACTIVE
+
+    @property
     def is_connectable(self) -> bool:
         """이 상태의 매장이 신규 소속·연결 키를 받아도 되는가.
 
