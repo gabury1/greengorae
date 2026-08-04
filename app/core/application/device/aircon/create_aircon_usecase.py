@@ -6,6 +6,7 @@ from uuid import UUID
 from decimal import Decimal
 from typing import Callable, Optional
 from app.common.clock import utc_now
+from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.domain.models.device.aircon import Aircon
 
@@ -32,6 +33,7 @@ class CreateAirconUsecase:
 
     def execute(
         self,
+        admin: DashboardSession,
         store_id: UUID,
         name: str,
         brand: str,
@@ -59,6 +61,9 @@ class CreateAirconUsecase:
                     "event": "aircon_created",
                     "log_group": "audit",
                     "payload": {
+                        # 행위자. 이게 없으면 "누가 등록했나" 를 프로덕션에서 못 답한다 —
+                        # 아래 주석이 그걸 한다고 적어 놓고 실제로는 안 남기고 있었다.
+                        "member_id": admin.member_id,
                         "store_id": str(aircon.store_id),
                         "aircon_id": str(aircon.id),
                         "brand": aircon.brand,

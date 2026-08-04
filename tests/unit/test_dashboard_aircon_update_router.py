@@ -593,6 +593,7 @@ class _StubCreateUsecase:
 
     def execute(
         self,
+        admin,  # 라우터가 세션을 첫 인자로 넘긴다 — 감사에 "누가" 를 남기기 위해서다
         store_id,
         name,
         brand,

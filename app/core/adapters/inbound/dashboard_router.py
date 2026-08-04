@@ -484,10 +484,11 @@ def list_aircons(
 def create_aircon(
     store_id: UUID,
     req: CreateAirconRequest,
-    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CreateAirconUsecase = Depends(get_create_aircon_usecase),
 ):
     result = usecase.execute(
+        admin,
         store_id,
         req.name,
         req.brand,

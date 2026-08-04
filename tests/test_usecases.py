@@ -28,6 +28,7 @@ class TestCreateAirconUsecase:
         fake_store_queries.stores.add(store_id)
 
         result = create_aircon_usecase.execute(
+            DEVICE_ADMIN,
             store_id,
             "홀 에어컨",
             "WINIA",
