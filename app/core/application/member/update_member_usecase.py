@@ -69,20 +69,21 @@ class UpdateMemberUsecase:
             raise AppException(MemberErrorCode.DASHBOARD_SELF_LOCKOUT_FORBIDDEN)
 
         # 2. 아무것도 안 왔으면 저장소에 가지 않는다
-        requested = {
-            "name": name,
-            "email": email,
-            "phone": phone,
-            "status": status,
-            "is_platform_admin": is_platform_admin,
-        }
-        if all(value is NOT_SENT for value in requested.values()):
+        if all(value is NOT_SENT for value in (name, email, phone, status, is_platform_admin)):
             raise AppException(MemberErrorCode.DASHBOARD_INVALID_USER_PAYLOAD)
 
         # 3. 잠그고 먹인다 — 갈래를 여기서 다시 트면 값이 메서드를 거쳐 값으로 돌아온다
         now: datetime = self.clock()
         member = self.member_repository.update(
-            member_id, lambda entity: entity.change(now=now, **requested)
+            member_id,
+            lambda entity: entity.change(
+                now=now,
+                name=name,
+                email=email,
+                phone=phone,
+                status=status,
+                is_platform_admin=is_platform_admin,
+            ),
         )
         # 응답의 `memberships` 배열은 매장을 조인한 투영이라 `Member` 엔티티로는 답이 안 된다.
         # ⚠️ 구현은 쓰기 트랜잭션이 커밋된 **뒤** 읽는다(전에는 같은 write_tx 안이었다) —
