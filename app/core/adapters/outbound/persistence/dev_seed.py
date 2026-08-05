@@ -53,7 +53,7 @@ from app.core.adapters.outbound.persistence.orm.telemetry import (
     SensorReadingRow,
 )
 from app.core.adapters.outbound.persistence.write_tx import write_tx
-from app.core.ports.repositories.refresh_token_repository import SessionContextView
+from app.core.ports.contracts.session import SessionContextView
 
 
 DEV_MEMBER_ID = UUID("00000000-0000-7000-8000-000000000001")

@@ -7,7 +7,7 @@
 
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.ports.contracts.session import SessionIssued, SessionTokens
-from app.core.ports.repositories.refresh_token_repository import SessionContextView
+from app.core.ports.contracts.session import SessionContextView
 
 
 def auth_me_data(context: SessionContextView) -> dict:

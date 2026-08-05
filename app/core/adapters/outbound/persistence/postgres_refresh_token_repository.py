@@ -17,9 +17,7 @@ from app.core.adapters.outbound.persistence.orm.auth import (
 )
 from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.auth.refresh_token import RefreshToken
-from app.core.ports.repositories.refresh_token_repository import (
-    SessionContextView,
-)
+from app.core.ports.contracts.session import SessionContextView
 from app.core.ports.repositories.store_scope import UNSET, Unset
 
 

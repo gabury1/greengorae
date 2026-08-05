@@ -73,16 +73,6 @@ from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.ports.contracts.session import SessionContextView
 from app.core.ports.repositories.store_scope import UNSET, Unset
 
-# DTO 정의는 ports/dto/auth.py로 이관됨(O3-0, move-only, §4-2/§8 precondition 3).
-# 기존 소비자(`from app.core.ports.repositories.refresh_token_repository import SessionMemberView` 등)가
-# 그대로 동작하도록 여기서 재수출한다.
-from app.core.ports.dto.auth import (
-    MemberStatus as MemberStatus,
-    MembershipStatus as MembershipStatus,
-    StoreRole as StoreRole,
-    StoreStatus as StoreStatus,
-)
-
 
 @runtime_checkable
 class RefreshTokenRepository(Protocol):
