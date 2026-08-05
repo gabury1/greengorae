@@ -5,7 +5,7 @@
 정한다 — 여기서 짓지 않는다.
 
 - 밟는 순서: `Store.register` 로 조립 → `StoreRepository.create` 저장 →
-  (요청 시) `StoreInvitationIssueService.reissue` 발급 → 감사 로그 → Result 조립
+  (요청 시) `StoreInvitationIssueService.issue` 발급 → 감사 로그 → Result 조립
 - 규칙을 맡기는 자리: `Store.register`(식별자·`region=""`·초기 상태) ·
   `InviteCode.hashed`(평문 키 → 대조 형태) · `StoreInvitationIssueService`(재발급 규칙)
 - 트랜잭션 경계: **이 유즈케이스가 연다**(`UnitOfWork`). 매장 INSERT 와 초대 INSERT 가
@@ -148,7 +148,7 @@ class CreateStoreUsecase:
             #   여기가 이미 그 경계다.
             invitation = None
             if connection_key is not None:
-                created = self._invitation_issue_service.reissue(
+                created = self._invitation_issue_service.issue(
                     store_id=store.id,
                     code_hash=connection_key.hashed(secret=self._invite_code_hash_secret),
                     created_by_member_id=UUID(created_by_member_id) if created_by_member_id else None,

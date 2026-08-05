@@ -107,7 +107,7 @@ class CreateStoreInvitationUsecase:
 
             # (2) 재발급. "열린 것을 폐기하고 새로 낸다"는 규칙은 도메인 서비스가 진다 —
             #     부분 UNIQUE 는 "둘일 수 없다"까지만 말하고 그 다음은 업무 판단이다.
-            created = self._invitation_issue_service.reissue(
+            created = self._invitation_issue_service.issue(
                 store_id=store_id,
                 code_hash=connection_key.hashed(secret=self._invite_code_hash_secret),
                 created_by_member_id=created_by,

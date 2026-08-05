@@ -44,7 +44,7 @@ class StoreInvitationIssueService:
         # 구체 DB 클래스가 아닌 포트 추상만 주입받아 의존성 역전을 유지.
         self._store_invitation_repository = store_invitation_repository
 
-    def reissue(
+    def issue(
         self,
         *,
         store_id: UUID,
@@ -52,10 +52,12 @@ class StoreInvitationIssueService:
         created_by_member_id: UUID | None,
         now: datetime,
     ) -> StoreInvitation:
-        """열린 소유자 초대를 폐기하고 새 한 장을 낸다 — **이미 열린 트랜잭션 안에서** 부른다.
+        """소유자 초대를 낸다. **열린 것이 있으면 먼저 폐기한다.**
 
-        이름이 `issue` 가 아니라 `reissue` 인 것이 규칙이다: 이 경로는 언제나 "다시 내는"
-        의미이고, 열린 것이 없을 때가 그 특수한 경우일 뿐이다.
+        NOTE 이름에 "폐기"가 안 보이는 것이 의도다 — 부르는 쪽의 뜻은 언제나 "이 매장에
+        쓸 수 있는 키를 하나 달라"이고, 열린 것을 어떻게 하는지는 **이 서비스가 지는
+        규칙**이다(모듈 docstring 의 ㉠). 다만 그 대가로 **같은 매장에 두 번 부르면
+        첫 키가 조용히 죽는다** — 그 사실은 이 줄이 진다.
 
         NOTE **경계를 안 연다.** 트랜잭션 밖에서 부르면 폐기 UPDATE 와 INSERT 가 각자
         커밋해 그 사이가 남에게 열린다. 부르는 쪽이 `UnitOfWork` 를 쥐고 있는지 확인해라.
