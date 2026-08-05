@@ -30,7 +30,9 @@
   - ports.repositories.store_repository.StoreRepository (발급 대상 매장을 엔티티로 읽는다)
   - domain.services.member_service.ensure_store_invitable (매장 존재·연결 가능 판정)
   - domain.models.member.store_invitation.StoreInvitation (발급 팩토리)
-  - domain.models.auth.read_models.StoreInvitationIssued (발급 결과 DTO)
+
+반환 타입(`StoreInvitationIssuedResult`)은 이 파일 안에 산다 — 돌려주는 usecase 가 여기
+하나뿐이라 `result/` 로 가르지 않는다(Result 부품 §자리).
 """
 
 from dataclasses import dataclass
@@ -49,7 +51,7 @@ from app.core.ports.unit_of_work import UnitOfWork
 
 
 @dataclass(frozen=True)
-class StoreInvitationIssued:
+class StoreInvitationIssuedResult:
     """발급된 연결 키 한 장 — 화면이 그대로 보여준다.
 
     ⚠️ `connection_key` 는 **평문 그대로 나가는 유일한 순간**이다. 저장은 해시로 하므로
@@ -90,7 +92,7 @@ class CreateStoreInvitationUsecase:
         *,
         store_id: UUID,
         created_by_member_id: str | None,
-    ) -> StoreInvitationIssued:
+    ) -> StoreInvitationIssuedResult:
         """평문 연결 키 한 장을 만들어 해시로 저장하고, 평문을 **한 번만** 돌려준다.
 
         1. 평문 키를 만든다. 이 값이 프로세스 밖으로 나가는 곳은 아래 반환 하나뿐이다.
@@ -136,7 +138,7 @@ class CreateStoreInvitationUsecase:
 
         # 평문 connection_key는 이 반환에서만 노출된다(저장소엔 해시만 남음).
         # 만료 시각은 **저장된 행**의 값이다 — C 슬롯이 RETURNING 으로 재구성해 준다.
-        return StoreInvitationIssued(
+        return StoreInvitationIssuedResult(
             store_id=store_id,
             connection_key=connection_key.value,
             invite_role=StoreInvitation.ISSUABLE_ROLE,

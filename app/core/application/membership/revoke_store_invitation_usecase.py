@@ -29,7 +29,7 @@
   - ports.unit_of_work.UnitOfWork (조회 + 폐기의 트랜잭션 경계)
   - ports.repositories.store_invitation_repository.StoreInvitationRepository (find_all·update)
   - ports.queries.store_queries.StoreQueries.exists (매장 존재 판정 — 404 의 자리)
-  - 계약/DTO: StoreInvitationRevoked (유스케이스 결과 표현)
+  - 계약/DTO: StoreInvitationRevokedResult (유스케이스 결과 표현)
 """
 
 from dataclasses import dataclass
@@ -51,7 +51,7 @@ _INVITE_ROLE = StoreInvitation.ISSUABLE_ROLE
 
 
 @dataclass(frozen=True)
-class StoreInvitationRevoked:
+class StoreInvitationRevokedResult:
     """폐기 한 번의 결과 — 몇 장이 닫혔는지까지 답한다."""
 
     store_id: UUID  # 폐기가 일어난 매장
@@ -73,7 +73,7 @@ class RevokeStoreInvitationUsecase:
         self._unit_of_work = unit_of_work
         self.clock = clock
 
-    def execute(self, *, store_id: UUID) -> StoreInvitationRevoked:
+    def execute(self, *, store_id: UUID) -> StoreInvitationRevokedResult:
         """그 매장의 살아 있는 owner 연결 키를 무효화한다. 몇 장이 닫혔는지까지 답한다.
 
         1. 매장 존재를 묻는다 — 구 원자가 내던 404 의 자리다.
@@ -128,7 +128,7 @@ class RevokeStoreInvitationUsecase:
         # 몇 건이 무효화됐는지 회신 — 0이면 이미 없거나 폐기·소비·만료된 상태다.
         # 부분 UNIQUE 상 항상 0 또는 1이지만 **세어서** 낸다: "찾았으면 1" 로 고정하면
         # 그 수가 무엇을 세는지가 코드에서 사라진다.
-        return StoreInvitationRevoked(
+        return StoreInvitationRevokedResult(
             store_id=store_id,
             invite_role=_INVITE_ROLE,
             revoked_count=sum(closed_here),

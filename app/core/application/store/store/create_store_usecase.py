@@ -45,7 +45,7 @@ class OwnerInvitationResult(BaseModel):
 
     NOTE 단독 발급 라우트(`POST /stores/{id}/invitations`)는 아직 어댑터 DTO
     `StoreInvitationResponse` 를 쓴다. 필드가 같지만 **합치지 않았다** — 그쪽은 membership
-    갈래이고, 그 유즈케이스의 반환 타입(`StoreInvitationIssued`)부터 `Result` 로 세우는
+    갈래이고, 그 유즈케이스의 반환 타입(`StoreInvitationIssuedResult`)부터 `Result` 로 세우는
     것이 선행이다. 그 판이 오면 이 중첩이 그쪽으로 접힌다.
     """
 

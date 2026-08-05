@@ -13,8 +13,8 @@ from app.common.dependencies import (
 from app.common.error import AppException, MemberErrorCode, StoreErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.application.membership.create_store_invitation_usecase import StoreInvitationIssued
-from app.core.application.membership.revoke_store_invitation_usecase import StoreInvitationRevoked
+from app.core.application.membership.create_store_invitation_usecase import StoreInvitationIssuedResult
+from app.core.application.membership.revoke_store_invitation_usecase import StoreInvitationRevokedResult
 from app.core.application.store.store.create_store_usecase import (
     OwnerInvitationResult,
     StoreCreatedResult,
@@ -56,7 +56,9 @@ class FakeCreateStoreUsecase:
     def __init__(self):
         self.calls = []
 
-    def execute(self, *, name, store_type, address="", issue_owner_invitation=False, created_by_member_id=None):
+    def execute(
+        self, *, name, store_type, address="", issue_owner_invitation=False, created_by_member_id=None
+    ):
         self.calls.append(
             {
                 "name": name,
@@ -96,7 +98,7 @@ def build_client(usecase, revoke_usecase=None, create_store_usecase=None) -> Tes
 
 def test_issue_invitation_returns_connection_key_envelope():
     usecase = FakeCreateStoreInvitationUsecase(
-        result=StoreInvitationIssued(
+        result=StoreInvitationIssuedResult(
             store_id=STORE_ID,
             connection_key="ABCDEFGHJKMNPQRS",
             invite_role="owner",
@@ -213,7 +215,7 @@ def test_issue_invitation_rate_limited_returns_429():
 def test_delete_invitation_revokes_active_owner_key():
     issue_usecase = FakeCreateStoreInvitationUsecase()
     revoke_usecase = FakeRevokeStoreInvitationUsecase(
-        result=StoreInvitationRevoked(
+        result=StoreInvitationRevokedResult(
             store_id=STORE_ID,
             invite_role="owner",
             revoked_count=1,

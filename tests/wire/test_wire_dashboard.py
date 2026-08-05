@@ -68,8 +68,8 @@ from app.common.dependencies import (
 )
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.application.control.get_control_status_usecase import ControlStatusResult
-from app.core.application.membership.create_store_invitation_usecase import StoreInvitationIssued
-from app.core.application.membership.revoke_store_invitation_usecase import StoreInvitationRevoked
+from app.core.application.membership.create_store_invitation_usecase import StoreInvitationIssuedResult
+from app.core.application.membership.revoke_store_invitation_usecase import StoreInvitationRevokedResult
 from app.core.application.control.manual_control_usecase import ManualControlResult
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.enums.device_status import DeviceStatus
@@ -768,7 +768,7 @@ def test_wire_dashboard_issue_store_invitation(wire_app, client):
     stub(
         wire_app,
         get_create_store_invitation_usecase,
-        StoreInvitationIssued(
+        StoreInvitationIssuedResult(
             store_id=STORE_UUID,
             connection_key="ABCD1234",
             invite_role="owner",
@@ -785,7 +785,7 @@ def test_wire_dashboard_revoke_store_invitation(wire_app, client):
     stub(
         wire_app,
         get_revoke_store_invitation_usecase,
-        StoreInvitationRevoked(store_id=STORE_UUID, invite_role="owner", revoked_count=1),
+        StoreInvitationRevokedResult(store_id=STORE_UUID, invite_role="owner", revoked_count=1),
     )
 
     response = client.delete(f"{BASE}/stores/{STORE_ID}/invitations")
