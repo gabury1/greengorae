@@ -60,7 +60,7 @@ from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAl
 from app.core.domain.services.membership.store_invitation_issue_service import (
     StoreInvitationIssueService,
 )
-from app.core.application.auth.redeem_store_invitation_usecase import (
+from app.core.application.membership.redeem_store_invitation_usecase import (
     RedeemStoreInvitationUsecase,
 )
 from app.core.application.membership.create_store_invitation_usecase import (

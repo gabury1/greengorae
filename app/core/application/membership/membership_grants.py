@@ -119,7 +119,7 @@ def grant_in_transaction(
     """`grant` 의 알맹이 — **이미 열린 트랜잭션 안에서** 부른다.
 
     부여가 다른 쓰기와 한 덩어리여야 하는 자리가 있다. 초대 소비
-    (`application/auth/redeem_store_invitation_usecase.py`)가 그렇다 — 초대 한 장을 소진
+    (`application/membership/redeem_store_invitation_usecase.py`)가 그렇다 — 초대 한 장을 소진
     표시하는 UPDATE 와 이 부여가 갈리면, 소진만 커밋되고 소속이 안 생기는 창이 열린다.
     그쪽은 자기 `with unit_of_work:` 를 이미 쥐고 있으므로 `grant` 를 부르면 중첩 거절에
     걸린다.

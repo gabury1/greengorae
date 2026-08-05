@@ -42,7 +42,7 @@
                 # 그때 `revoke` 는 no-op 이다 — `len(live)` 를 세면 거짓 보고가 된다.
                 repo.update(one.id, lambda i: i.revoke(now=now))
 
-    소비 — `application/auth/redeem_store_invitation_usecase.py`
+    소비 — `application/membership/redeem_store_invitation_usecase.py`
         with uow:
             invitation = repo.find_by(code_hash=…)
             invitation.ensure_usable(now=now)          # 판정은 엔티티

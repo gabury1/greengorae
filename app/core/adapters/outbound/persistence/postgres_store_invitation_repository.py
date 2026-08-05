@@ -3,7 +3,7 @@
 **2026-08-02: 원자 셋(`issue`·`revoke`·`redeem`)이 정본 4슬롯(C/R/R/U)이 됐다.**
 조율(선행 폐기 → 발급 · 폐기 · 소비)은 여기 없다 — `UnitOfWork` 로 usecase 가 진다
 (`application/membership/create_store_invitation_usecase.py` ·
-`.../revoke_store_invitation_usecase.py` · `application/auth/redeem_store_invitation_usecase.py`).
+`.../revoke_store_invitation_usecase.py` · `application/membership/redeem_store_invitation_usecase.py`).
 
 **초대코드 해싱 시크릿을 더 이상 소유하지 않는다.** 포트 `find_by` 가 원본 키가 아니라
 `code_hash` 를 받으므로 원본 → 해시 변환은 부르는 쪽 몫이고, 규칙 자체는 도메인이 쥔다

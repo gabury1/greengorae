@@ -18,6 +18,7 @@ from app.core.application.membership.archive_membership_usecase import ArchiveMe
 from app.core.application.membership.create_membership_usecase import CreateMembershipUsecase
 from app.core.application.membership.create_store_invitation_usecase import CreateStoreInvitationUsecase
 from app.core.application.membership.list_memberships_usecase import ListMembershipsUsecase
+from app.core.application.membership.redeem_store_invitation_usecase import RedeemStoreInvitationUsecase
 from app.core.application.membership.revoke_store_invitation_usecase import RevokeStoreInvitationUsecase
 from app.core.application.membership.transfer_store_owner_usecase import TransferStoreOwnerUsecase
 from app.core.application.membership.update_membership_usecase import UpdateMembershipUsecase
@@ -29,6 +30,7 @@ __all__ = [
     "CreateMembershipUsecase",
     "CreateStoreInvitationUsecase",
     "ListMembershipsUsecase",
+    "RedeemStoreInvitationUsecase",
     "RevokeStoreInvitationUsecase",
     "TransferStoreOwnerUsecase",
     "UpdateMembershipUsecase",

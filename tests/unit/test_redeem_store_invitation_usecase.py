@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.common.error import AppException, AuthErrorCode
-from app.core.application.auth.redeem_store_invitation_usecase import (
+from app.core.application.membership.redeem_store_invitation_usecase import (
     RedeemStoreInvitationUsecase,
 )
 from app.core.domain.models.member.enums.membership_status import MembershipStatus

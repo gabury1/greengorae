@@ -20,7 +20,7 @@ from typing import Callable
 
 from app.common.clock import utc_now
 from app.core.application.auth.helpers.session_builder import session_issued
-from app.core.application.auth.redeem_store_invitation_usecase import (
+from app.core.application.membership.redeem_store_invitation_usecase import (
     RedeemStoreInvitationUsecase,
 )
 from app.core.domain.services.auth.session_token_service import SessionTokenService
