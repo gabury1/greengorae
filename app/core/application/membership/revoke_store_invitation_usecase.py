@@ -73,7 +73,7 @@ class RevokeStoreInvitationUsecase:
         self._unit_of_work = unit_of_work
         self.clock = clock
 
-    def execute(self, store_id: UUID) -> StoreInvitationRevoked:
+    def execute(self, *, store_id: UUID) -> StoreInvitationRevoked:
         """그 매장의 살아 있는 owner 연결 키를 무효화한다. 몇 장이 닫혔는지까지 답한다.
 
         1. 매장 존재를 묻는다 — 구 원자가 내던 404 의 자리다.

@@ -193,7 +193,7 @@ def _issue_usecase(*, store=_DEFAULT_STORE, open_ones=None):
 def test_execute_generates_typeable_key_and_stores_its_hash():
     usecase, repo, _store_repo, uow = _issue_usecase()
 
-    result = usecase.execute(STORE_ID, MEMBER_ID)
+    result = usecase.execute(store_id=STORE_ID, created_by_member_id=MEMBER_ID)
 
     # 반환 키: 8자, 헷갈리는 문자 없는 대문자/숫자만
     assert len(result.connection_key) == 8
@@ -223,7 +223,7 @@ def test_execute_generates_typeable_key_and_stores_its_hash():
 def test_execute_allows_null_created_by_member():
     usecase, repo, _store_repo, _uow = _issue_usecase()
 
-    usecase.execute(STORE_ID, None)
+    usecase.execute(store_id=STORE_ID, created_by_member_id=None)
 
     assert repo.created[0].created_by_member_id is None
 
@@ -231,7 +231,9 @@ def test_execute_allows_null_created_by_member():
 def test_execute_generates_unique_keys_per_call():
     usecase, repo, _store_repo, _uow = _issue_usecase()
 
-    keys = {usecase.execute(STORE_ID, MEMBER_ID).connection_key for _ in range(20)}
+    keys = {
+        usecase.execute(store_id=STORE_ID, created_by_member_id=MEMBER_ID).connection_key for _ in range(20)
+    }
 
     assert len(keys) == 20
     # 키가 다르면 해시도 달라야 한다 — 같은 시크릿으로 같은 값이 나오면 대조가 무의미해진다.
@@ -243,7 +245,7 @@ def test_execute_revokes_the_open_invitation_before_creating_the_new_one():
     open_one = _open_invitation(expires_at=NOW + timedelta(days=1))
     usecase, repo, _store_repo, _uow = _issue_usecase(open_ones=[open_one])
 
-    usecase.execute(STORE_ID, MEMBER_ID)
+    usecase.execute(store_id=STORE_ID, created_by_member_id=MEMBER_ID)
 
     # 순서가 계약이다 — create 가 먼저면 INSERT 가 부분 UNIQUE 에 걸린다.
     assert repo.calls_inside_uow == ["find_all(open=True)", "update", "create"]
@@ -265,7 +267,7 @@ def test_execute_also_revokes_an_expired_open_invitation():
     expired_open = _open_invitation(expires_at=NOW - timedelta(seconds=1))
     usecase, repo, _store_repo, _uow = _issue_usecase(open_ones=[expired_open])
 
-    usecase.execute(STORE_ID, MEMBER_ID)
+    usecase.execute(store_id=STORE_ID, created_by_member_id=MEMBER_ID)
 
     assert expired_open.revoked_at == NOW
     assert repo.created
@@ -277,7 +279,7 @@ def test_execute_rejects_a_store_that_cannot_be_connected(status):
     usecase, repo, _store_repo, uow = _issue_usecase(store=_store(status))
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(STORE_ID, MEMBER_ID)
+        usecase.execute(store_id=STORE_ID, created_by_member_id=MEMBER_ID)
 
     assert exc_info.value.error_code == MemberErrorCode.STORE_NOT_CONNECTABLE
     assert repo.created == []
@@ -290,7 +292,7 @@ def test_execute_rejects_a_missing_store_with_404():
     usecase, repo, _store_repo, _uow = _issue_usecase(store=None)
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(STORE_ID, MEMBER_ID)
+        usecase.execute(store_id=STORE_ID, created_by_member_id=MEMBER_ID)
 
     assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
     assert repo.created == []
@@ -303,7 +305,7 @@ def test_execute_lets_the_rate_limit_out_of_the_unit_of_work():
     repo.create_error = AppException(MemberErrorCode.INVITATION_RATE_LIMITED)
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(STORE_ID, MEMBER_ID)
+        usecase.execute(store_id=STORE_ID, created_by_member_id=MEMBER_ID)
 
     assert exc_info.value.error_code == MemberErrorCode.INVITATION_RATE_LIMITED
     # 예외가 블록을 빠져나간다 = 구현체가 롤백한다. 폐기가 커밋된 채 남지 않는다.
@@ -380,7 +382,7 @@ def test_execute_does_not_stamp_an_open_invitation_consumed_before_the_lock():
     usecase, repo, _store_repo, _uow = _issue_usecase(open_ones=[open_one])
     repo.consumed_between_the_read_and_the_lock = True
 
-    usecase.execute(STORE_ID, MEMBER_ID)
+    usecase.execute(store_id=STORE_ID, created_by_member_id=MEMBER_ID)
 
     assert open_one.used_at is not None, "대역이 경쟁을 안 만들었다 — 이 그물이 비었다"
     assert open_one.revoked_at is None, "이미 쓰인 초대에 폐기가 찍혔다"

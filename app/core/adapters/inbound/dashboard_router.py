@@ -422,7 +422,7 @@ def issue_store_invitation(
     admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CreateStoreInvitationUsecase = Depends(get_create_store_invitation_usecase),
 ):
-    result = usecase.execute(store_id, admin.member_id)
+    result = usecase.execute(store_id=store_id, created_by_member_id=admin.member_id)
     return SuccessResponse(
         data=StoreInvitationResponse(
             store_id=result.store_id,
@@ -442,7 +442,7 @@ def revoke_store_invitation(
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: RevokeStoreInvitationUsecase = Depends(get_revoke_store_invitation_usecase),
 ):
-    result = usecase.execute(store_id)
+    result = usecase.execute(store_id=store_id)
     return SuccessResponse(
         data=StoreInvitationRevokedResponse(
             store_id=result.store_id,

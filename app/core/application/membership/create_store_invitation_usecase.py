@@ -87,6 +87,7 @@ class CreateStoreInvitationUsecase:
 
     def execute(
         self,
+        *,
         store_id: UUID,
         created_by_member_id: str | None,
     ) -> StoreInvitationIssued:

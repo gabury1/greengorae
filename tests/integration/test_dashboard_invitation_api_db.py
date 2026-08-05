@@ -574,7 +574,7 @@ def test_i5_onboarding_store_consumption_creates_membership(engine):
         store_repo,
         uow,
         invite_code_hash_secret=INVITE_SECRET,
-    ).execute(_STORE_ID, None)
+    ).execute(store_id=_STORE_ID, created_by_member_id=None)
 
     with engine.begin() as conn:
         _seed_member(conn, _CONSUMER_MEMBER_ID)
@@ -1016,7 +1016,7 @@ def test_i16_revoke_does_not_stamp_an_invitation_consumed_in_the_meantime(engine
         )
     invitation_repo, _store_repo, queries, uow = _consuming_wiring(engine)
 
-    revoked = RevokeStoreInvitationUsecase(invitation_repo, queries, uow).execute(_STORE_ID)
+    revoked = RevokeStoreInvitationUsecase(invitation_repo, queries, uow).execute(store_id=_STORE_ID)
 
     with engine.connect() as conn:
         row = (
@@ -1058,7 +1058,7 @@ def test_i17_reissue_does_not_stamp_an_invitation_consumed_in_the_meantime(engin
         store_repo,
         uow,
         invite_code_hash_secret=INVITE_SECRET,
-    ).execute(_STORE_ID, str(_MEMBER_ID))
+    ).execute(store_id=_STORE_ID, created_by_member_id=str(_MEMBER_ID))
 
     assert issued.connection_key
     with engine.connect() as conn:
@@ -1155,7 +1155,7 @@ def test_i18_issue_holds_one_connection_at_a_time(engine):
     )
 
     with _PeakCheckouts(engine) as peak:
-        usecase.execute(_STORE_ID, str(_MEMBER_ID))
+        usecase.execute(store_id=_STORE_ID, created_by_member_id=str(_MEMBER_ID))
 
     assert peak.peak == 1, f"발급 하나가 커넥션을 {peak.peak}개 동시에 쥐었다"
 
