@@ -104,7 +104,7 @@ def test_mobile_home_returns_running_fresh_comfortable_state():
     # 헤드라인 온도/습도는 zone(에어컨-페어링)에서 온다(TG-193 #1) — snapshot 값과 맞춘 zone 제공.
     usecase = make_usecase(snapshot(), [zone(latest_temperature_c=25.1, latest_humidity_percent=48.0)])
 
-    result = usecase.execute(current_session())
+    result = usecase.execute(session=current_session())
 
     assert result.store.model_dump() == {"id": current_session().store_id, "name": "A PC방"}
     assert result.automation.model_dump() == {
@@ -135,7 +135,7 @@ def test_mobile_home_returns_no_data_when_sensor_reading_is_missing():
         )
     )
 
-    result = usecase.execute(current_session())
+    result = usecase.execute(session=current_session())
 
     assert result.sensor_status.model_dump() == {
         "temperature_c": None,
@@ -150,7 +150,7 @@ def test_mobile_home_returns_no_data_when_sensor_reading_is_missing():
 def test_mobile_home_returns_stale_freshness_and_alert_when_sensor_is_old():
     usecase = make_usecase(snapshot(latest_sensor_seen_at=NOW - timedelta(minutes=18)))
 
-    result = usecase.execute(current_session())
+    result = usecase.execute(session=current_session())
 
     assert result.freshness.status == "stale"
     assert result.quick_alert.model_dump() == {
@@ -175,7 +175,7 @@ def test_mobile_home_calculates_comfort_from_policy_range(
     # 헤드라인 comfort는 대표 온도(=최신 zone)로 판정한다(TG-193 #1).
     usecase = make_usecase(snapshot(), [zone(latest_temperature_c=temperature)])
 
-    result = usecase.execute(current_session())
+    result = usecase.execute(session=current_session())
 
     assert result.comfort.status == expected_status
     assert result.quick_alert.title == expected_title
@@ -195,7 +195,7 @@ def test_mobile_home_headline_uses_freshest_zone_and_ignores_hub_reading():
     ]
     usecase = make_usecase(snapshot(latest_temperature_c=99.0, latest_humidity_percent=10.0), zones)
 
-    result = usecase.execute(current_session())
+    result = usecase.execute(session=current_session())
 
     assert result.sensor_status.temperature_c == 26.0
     assert result.sensor_status.humidity_percent == 52.0
@@ -215,7 +215,7 @@ def test_mobile_home_headline_null_when_zones_have_no_reading_despite_hub_value(
         ],
     )
 
-    result = usecase.execute(current_session())
+    result = usecase.execute(session=current_session())
 
     assert result.sensor_status.temperature_c is None
     assert result.sensor_status.humidity_percent is None
@@ -232,7 +232,7 @@ def test_mobile_home_marks_inactive_and_unknown_comfort_without_active_policy():
         )
     )
 
-    result = usecase.execute(current_session())
+    result = usecase.execute(session=current_session())
 
     assert result.automation.status == "inactive"
     assert result.comfort.status == "unknown"
@@ -254,7 +254,7 @@ def test_mobile_home_marks_inactive_when_store_is_not_active(store_status):
     """
     usecase = make_usecase(snapshot(store_status=store_status, active_policy_exists=True))
 
-    result = usecase.execute(current_session())
+    result = usecase.execute(session=current_session())
 
     assert result.automation.status == "inactive"
     assert result.automation.label == "자동제어 비활성"
@@ -266,7 +266,7 @@ def test_mobile_home_marks_running_only_when_active_and_policy_exists():
     """대조군 — 둘 다 갖춰야 `running` 이다. 위 테스트가 공허하지 않다는 증거다."""
     usecase = make_usecase(snapshot(store_status="ACTIVE", active_policy_exists=True))
 
-    result = usecase.execute(current_session())
+    result = usecase.execute(session=current_session())
 
     assert result.automation.status == "running"
 
@@ -281,7 +281,7 @@ def test_mobile_home_marks_pause_feedback_as_paused_and_prioritizes_no_data_aler
         )
     )
 
-    result = usecase.execute(current_session())
+    result = usecase.execute(session=current_session())
 
     assert result.automation.model_dump() == {
         "status": "paused",
@@ -294,7 +294,7 @@ def test_mobile_home_marks_pause_feedback_as_paused_and_prioritizes_no_data_aler
 def test_mobile_home_returns_insufficient_savings_estimate_without_metered_basis():
     usecase = make_usecase(snapshot())
 
-    result = usecase.execute(current_session())
+    result = usecase.execute(session=current_session())
 
     assert result.savings_estimate.model_dump() == {
         "period": "today",
@@ -335,7 +335,7 @@ def test_mobile_home_calculates_precise_sum_savings_estimate_via_shared_service(
     )
     usecase = make_usecase(snapshot(ac_count=3), savings_inputs=savings_inputs)
 
-    result = usecase.execute(current_session())
+    result = usecase.execute(session=current_session())
 
     assert result.savings_estimate.model_dump() == {
         "period": "today",
@@ -359,7 +359,7 @@ def test_mobile_home_propagates_savings_inputs_domain_error():
     )
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(current_session())
+        usecase.execute(session=current_session())
 
     assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
     # raise 경로를 실제로 밟았는지 — 저장소가 호출됐다는 기록으로 확인한다.
@@ -393,7 +393,7 @@ def test_mobile_home_maps_zones_with_per_zone_comfort():
     ]
     usecase = make_usecase(snapshot(), zones)
 
-    result = usecase.execute(current_session())
+    result = usecase.execute(session=current_session())
 
     assert [z.model_dump() for z in result.zones] == [
         {
@@ -431,7 +431,7 @@ def test_mobile_home_zone_comfort_uses_store_policy_range(temperature, expected_
     """zone comfort는 매장 대표 정책(target range) 기준으로 zone 온도를 판정한다."""
     usecase = make_usecase(snapshot(), [zone(latest_temperature_c=temperature)])
 
-    result = usecase.execute(current_session())
+    result = usecase.execute(session=current_session())
 
     assert result.zones[0].comfort_status == expected_status
 
@@ -443,7 +443,7 @@ def test_mobile_home_zone_comfort_unknown_without_policy_range():
         [zone()],
     )
 
-    result = usecase.execute(current_session())
+    result = usecase.execute(session=current_session())
 
     assert result.zones[0].comfort_status == "unknown"
     assert result.zones[0].automation_status == "inactive"
@@ -453,7 +453,7 @@ def test_mobile_home_zones_share_store_automation_status_when_paused():
     """v1 결정: zone automation_status는 매장 대표 값 공유."""
     usecase = make_usecase(snapshot(pause_reflected_at=NOW - timedelta(minutes=1)), [zone()])
 
-    result = usecase.execute(current_session())
+    result = usecase.execute(session=current_session())
 
     assert result.zones[0].automation_status == "paused"
 
@@ -476,7 +476,7 @@ def test_mobile_home_zone_hides_stale_reading(
     seen_at = NOW - age
     usecase = make_usecase(snapshot(), [zone(latest_sensor_seen_at=seen_at)])
 
-    result = usecase.execute(current_session())
+    result = usecase.execute(session=current_session())
 
     zone_payload = result.zones[0]
     assert zone_payload.temperature_c == expected_temperature
@@ -492,7 +492,7 @@ def test_mobile_home_headline_ignores_stale_zone_readings():
         [zone(latest_sensor_seen_at=NOW - timedelta(minutes=30))],
     )
 
-    result = usecase.execute(current_session())
+    result = usecase.execute(session=current_session())
 
     assert result.sensor_status.temperature_c is None
     assert result.sensor_status.humidity_percent is None
@@ -511,7 +511,7 @@ def test_mobile_home_headline_uses_freshest_non_stale_zone():
     fresh = zone(latest_temperature_c=25.5, latest_sensor_seen_at=NOW - timedelta(minutes=2))
     usecase = make_usecase(snapshot(), [stale, fresh])
 
-    result = usecase.execute(current_session())
+    result = usecase.execute(session=current_session())
 
     assert result.sensor_status.temperature_c == 25.5
     assert result.sensor_status.humidity_percent == 47.0
@@ -521,7 +521,7 @@ def test_mobile_home_returns_empty_zones_for_store_without_aircons():
     """에어컨 0개(ONBOARDING) 매장 — zones는 빈 배열, 에러 없이."""
     usecase = make_usecase(snapshot(ac_count=0), [])
 
-    result = usecase.execute(current_session())
+    result = usecase.execute(session=current_session())
 
     assert [z.model_dump() for z in result.zones] == []
 
@@ -530,6 +530,6 @@ def test_mobile_home_raises_when_store_snapshot_does_not_exist():
     usecase = make_usecase(None)
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(current_session())
+        usecase.execute(session=current_session())
 
     assert exc_info.value.error_code == MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND

@@ -72,7 +72,9 @@ class UpdateStoreBusinessHoursUsecase:
         # (어댑터 `update` 의 (4) 주석 · `PostgresHubRepository.update` 선례).
         self.clock = clock
 
-    def execute(self, session: MobileSession, weekly: Any, overrides: list[Any]) -> BusinessHoursUpdateResult:
+    def execute(
+        self, *, session: MobileSession, weekly: Any, overrides: list[Any]
+    ) -> BusinessHoursUpdateResult:
         """영업시간을 검증해 저장하고, 저장된 결과를 응답 본문 모양으로 돌려준다.
 
         1. 요일 집합·시간 형식·`open < close`·override 날짜 중복을 검증한다.

@@ -61,7 +61,7 @@ def test_get_store_settings_reads_store_scoped_business_hours():
     )
     usecase = GetStoreSettingsUsecase(queries)
 
-    result = usecase.execute(SESSION)
+    result = usecase.execute(session=SESSION)
 
     assert queries.calls == [SESSION.store_id]
     assert result.business_hours is not None
@@ -131,10 +131,10 @@ def test_get_store_settings_raises_when_store_settings_do_not_exist():
     usecase = GetStoreSettingsUsecase(FakeStoreSettingsQueries(None))
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(SESSION)
+        usecase.execute(session=SESSION)
 
     assert exc_info.value.error_code == MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND
 
 
 def usecase_result(queries):
-    return GetStoreSettingsUsecase(queries).execute(SESSION)
+    return GetStoreSettingsUsecase(queries).execute(session=SESSION)

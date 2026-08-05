@@ -14,6 +14,7 @@ from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.application.membership.create_store_invitation_usecase import StoreInvitationIssued
 from app.core.application.membership.revoke_store_invitation_usecase import StoreInvitationRevoked
+from app.core.application.store.store.create_store_usecase import StoreCreatedResult
 from app.core.ports.external.dashboard_auth import DashboardSession
 
 STORE_ID = UUID("22222222-2222-7222-8222-222222222222")
@@ -49,9 +50,9 @@ class FakeCreateStoreUsecase:
     def __init__(self):
         self.calls = []
 
-    def execute(self, name, store_type, address=""):
+    def execute(self, *, name, store_type, address=""):
         self.calls.append({"name": name, "store_type": store_type, "address": address})
-        return str(STORE_ID)
+        return StoreCreatedResult(id=str(STORE_ID), name=name)
 
 
 def build_client(usecase, revoke_usecase=None, create_store_usecase=None) -> TestClient:

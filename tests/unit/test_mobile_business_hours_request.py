@@ -80,7 +80,7 @@ def test_business_hours_request_models_normalize_through_usecase():
         store_role="owner",
     )
 
-    usecase.execute(session, weekly=request.weekly, overrides=request.overrides)
+    usecase.execute(session=session, weekly=request.weekly, overrides=request.overrides)
 
     assert repo.calls == [UUID(session.store_id)]
     assert repo.store.business_hours == {

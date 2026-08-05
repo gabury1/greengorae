@@ -65,7 +65,7 @@ def get_mobile_home(
     session: MobileSession = Depends(get_current_session),
     usecase: GetStoreStatusSnapshotUsecase = Depends(get_mobile_home_usecase),
 ):
-    return success(usecase.execute(session))
+    return success(usecase.execute(session=session))
 
 
 @mobile_router.post("/feedback", response_model=SuccessResponse[FeedbackReceiptResult])
@@ -94,7 +94,7 @@ def get_mobile_settings(
     session: MobileSession = Depends(get_current_settings_session),
     usecase: GetStoreSettingsUsecase = Depends(get_mobile_settings_usecase),
 ):
-    return success(usecase.execute(session))
+    return success(usecase.execute(session=session))
 
 
 @mobile_router.put(
@@ -106,7 +106,7 @@ def update_mobile_temperature_range(
     session: MobileSession = Depends(get_current_settings_session),
     usecase: UpdateStoreTemperatureRangeUsecase = Depends(get_update_mobile_temperature_range_usecase),
 ):
-    return success(usecase.execute(session, min_c=request.min_c, max_c=request.max_c))
+    return success(usecase.execute(session=session, min_c=request.min_c, max_c=request.max_c))
 
 
 @mobile_router.put(
@@ -118,4 +118,4 @@ def update_mobile_business_hours(
     session: MobileSession = Depends(get_current_settings_session),
     usecase: UpdateStoreBusinessHoursUsecase = Depends(get_update_mobile_business_hours_usecase),
 ):
-    return success(usecase.execute(session, weekly=request.weekly, overrides=request.overrides))
+    return success(usecase.execute(session=session, weekly=request.weekly, overrides=request.overrides))

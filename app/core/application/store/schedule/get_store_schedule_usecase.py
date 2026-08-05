@@ -19,7 +19,7 @@ class GetStoreScheduleUsecase:
     def __init__(self, store_queries: StoreQueries) -> None:
         self.store_queries = store_queries
 
-    def execute(self, store_id: str) -> StoreScheduleResult:
+    def execute(self, *, store_id: str) -> StoreScheduleResult:
         """매장 스케줄을 저장된 대로 응답 본문 모양으로 만든다.
 
         1. `StoreQueries.get_schedule` 로 스케줄을 읽는다 — 깨진 JSONB 는 어댑터가 빈 값으로

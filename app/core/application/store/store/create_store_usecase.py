@@ -18,11 +18,28 @@ import logging
 from datetime import datetime
 from typing import Callable
 
+from pydantic import BaseModel
+
 from app.common.clock import utc_now
 from app.core.domain.models.store.store import Store
 from app.core.ports.repositories.store_repository import StoreRepository
 
 logger = logging.getLogger(__name__)
+
+
+class StoreCreatedResult(BaseModel):
+    """application · Result — 등록된 매장의 식별자와 상호.
+
+    `CreateStoreUsecase` 하나만 돌려주므로 이 파일에 산다.
+
+    NOTE 이 라우트의 응답 본문은 아직 이것이 **아니다.** 라우터가 초대 발급 유즈케이스를
+    이어 부르고 그 결과를 함께 실어 `StoreCreatedResponse` 로 조립한다 — 유즈케이스 둘을
+    라우터가 잇는 자리라 응답 DTO 를 걷으려면 그 잇는 방식부터 정해야 한다(08 문서 7판).
+    여기서는 규약이 답하는 것만 했다: **유즈케이스는 원시 `str` 이 아니라 Result 를 낸다.**
+    """
+
+    id: str  # 매장 식별자. UUID 의 문자열 표현이다 — 팩토리가 정한다.
+    name: str  # 저장된 상호. 요청 값 그대로다(값 규칙을 안 걸기 때문 — 아래 NOTE).
 
 
 class CreateStoreUsecase:
@@ -39,7 +56,7 @@ class CreateStoreUsecase:
         # 키라 두 시계가 섞이면 안 된다. 포트 `create` docstring 의 NOTE 참조.
         self.clock = clock
 
-    def execute(self, name: str, store_type: str, address: str = "") -> str:
+    def execute(self, *, name: str, store_type: str, address: str = "") -> StoreCreatedResult:
         """매장을 등록하고 생성된 식별자를 돌려준다.
 
         1. `Store.register_as_submitted` 로 엔티티를 세운다 — 식별자·초기 상태를 팩토리가 정한다.
@@ -52,7 +69,7 @@ class CreateStoreUsecase:
             store_type: 업종 어휘.
             address: 주소. 채널 DTO 기본값이 `""` 라 없이도 생성된다.
         Returns:
-            생성된 매장 식별자 문자열.
+            등록된 매장의 식별자와 상호.
         """
         # NOTE `register` 가 아니라 `register_as_submitted` 다. 값 규칙(공백·길이)을 안
         # 건다 — 채널 DTO `CreateStoreRequest.address` 의 기본값이 `""` 라 주소 없는
@@ -85,4 +102,4 @@ class CreateStoreUsecase:
                 }
             },
         )
-        return store_id
+        return StoreCreatedResult(id=store_id, name=name)

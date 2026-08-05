@@ -32,7 +32,7 @@ class SaveStoreScheduleUsecase:
         self.store_repository = store_repository
         self.clock = clock
 
-    def execute(self, store_id: UUID, schedule: StoreSchedule) -> StoreScheduleResult:
+    def execute(self, *, store_id: UUID, schedule: StoreSchedule) -> StoreScheduleResult:
         """받은 스케줄을 저장하고, 저장된 결과를 응답 본문 모양으로 돌려준다.
 
         1. 정본 U 슬롯(`StoreRepository.update`)으로 저장한다 — 콜백이 `Store.change_schedule`.

@@ -75,7 +75,7 @@ def test_get_returns_result_not_the_value_object():
     queries = FakeStoreQueries(schedule_with())
     usecase = GetStoreScheduleUsecase(queries)
 
-    result = usecase.execute(STORE_ID)
+    result = usecase.execute(store_id=STORE_ID)
 
     assert queries.calls == [STORE_ID]
     assert isinstance(result, StoreScheduleResult)
@@ -90,7 +90,7 @@ def test_get_raises_when_store_does_not_exist():
     usecase = GetStoreScheduleUsecase(queries)
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(STORE_ID)
+        usecase.execute(store_id=STORE_ID)
 
     assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
 
@@ -107,7 +107,7 @@ def test_get_returns_special_days_as_stored_including_past():
     queries = FakeStoreQueries(schedule_with([past, future]))
     usecase = GetStoreScheduleUsecase(queries)
 
-    result = usecase.execute(STORE_ID)
+    result = usecase.execute(store_id=STORE_ID)
 
     assert [sd.date for sd in result.operating.special_days] == ["2026-07-01", "2026-12-25"]
 
@@ -117,7 +117,7 @@ def test_save_returns_result_not_the_value_object():
     repository = FakeStoreRepository(schedule_with())
     usecase = SaveStoreScheduleUsecase(repository, clock=lambda: NOW)
 
-    result = usecase.execute(uuid4(), schedule_with())
+    result = usecase.execute(store_id=uuid4(), schedule=schedule_with())
 
     assert isinstance(result, StoreScheduleResult)
     assert not isinstance(result, StoreSchedule)
@@ -135,7 +135,7 @@ def test_save_writes_special_days_as_sent_including_past():
     repository = FakeStoreRepository(schedule_with())
     usecase = SaveStoreScheduleUsecase(repository, clock=lambda: NOW)
 
-    result = usecase.execute(uuid4(), schedule_with([past, future]))
+    result = usecase.execute(store_id=uuid4(), schedule=schedule_with([past, future]))
 
     assert repository.mutated_to is not None
     assert [sd.date for sd in repository.mutated_to.operating.special_days] == [

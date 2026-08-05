@@ -53,7 +53,7 @@ class UpdateStoreTemperatureRangeUsecase:
         # clock 규약 §2 — `control_policies.updated_at` 에 찍히는 앱 시계.
         self.clock = clock
 
-    def execute(self, session: MobileSession, min_c: float, max_c: float) -> TemperatureRangeUpdateResult:
+    def execute(self, *, session: MobileSession, min_c: float, max_c: float) -> TemperatureRangeUpdateResult:
         """온도범위를 검증해 매장 정책에 반영하고, 반영된 값을 돌려준다.
 
         1. `TemperatureRange` 값객체로 검증한다 — 값 규칙의 정본이 거기다.

@@ -107,6 +107,7 @@ from app.core.application.membership.transfer_store_owner_usecase import OwnerTr
 from app.core.application.member.result.member_detail_result import MemberDetailResult
 from app.core.application.member.list_members_usecase import MemberListResult
 from app.core.application.membership.result.membership_result import MembershipResult
+from app.core.application.store.store.create_store_usecase import StoreCreatedResult
 
 from tests.wire.conftest import (
     AIRCON_ID,
@@ -397,7 +398,7 @@ def test_wire_dashboard_transfer_store_owner(wire_app, client):
 
 
 def test_wire_dashboard_create_store_without_invitation(wire_app, client):
-    stub(wire_app, get_create_store_usecase, STORE_ID)
+    stub(wire_app, get_create_store_usecase, StoreCreatedResult(id=STORE_ID, name="본죽 안양성원점"))
     stub(wire_app, get_create_store_invitation_usecase, None)
 
     response = client.post(
@@ -410,7 +411,7 @@ def test_wire_dashboard_create_store_without_invitation(wire_app, client):
 
 
 def test_wire_dashboard_create_store_with_invitation(wire_app, client):
-    stub(wire_app, get_create_store_usecase, STORE_ID)
+    stub(wire_app, get_create_store_usecase, StoreCreatedResult(id=STORE_ID, name="본죽 안양성원점"))
     stub(
         wire_app,
         get_create_store_invitation_usecase,

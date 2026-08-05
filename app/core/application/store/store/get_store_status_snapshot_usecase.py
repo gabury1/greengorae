@@ -166,7 +166,7 @@ class GetStoreStatusSnapshotUsecase:
         self.savings_estimate_service = savings_estimate_service
         self.clock = clock
 
-    def execute(self, session: MobileSession) -> StoreHomeResult:
+    def execute(self, *, session: MobileSession) -> StoreHomeResult:
         """모바일 홈 화면 한 장을 만든다.
 
         1. `StoreQueries.get_store_status_snapshot` 으로 매장 대표 스냅샷을 읽는다.

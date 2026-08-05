@@ -135,7 +135,7 @@ class GetStoreDetailUsecase:
     def __init__(self, store_queries: StoreQueries):
         self.store_queries = store_queries
 
-    def execute(self, store_id: str) -> StoreDetailResult:
+    def execute(self, *, store_id: str) -> StoreDetailResult:
         """대시보드 매장 상세 한 건을 응답 본문 모양으로 만든다.
 
         1. `StoreQueries.get_store_detail` 로 매장 상세 투영을 읽는다.

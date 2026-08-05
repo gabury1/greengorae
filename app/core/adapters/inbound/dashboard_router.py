@@ -295,19 +295,22 @@ def create_store(
     usecase: CreateStoreUsecase = Depends(get_create_store_usecase),
     invitation_usecase: CreateStoreInvitationUsecase = Depends(get_create_store_invitation_usecase),
 ):
-    store_id = usecase.execute(
+    created = usecase.execute(
         name=req.name,
         store_type=req.store_type,
         address=req.address,
     )
     if not req.issue_owner_invitation:
-        return SuccessResponse(data=StoreCreatedResponse(id=store_id, name=req.name))
+        return SuccessResponse(data=StoreCreatedResponse(id=created.id, name=created.name))
 
-    invitation = invitation_usecase.execute(UUID(store_id), admin.member_id)
+    # NOTE 유즈케이스 둘을 여기서 잇는다 — 초대 발급이 실패하면 매장 행은 남고 클라이언트는
+    # store_id 를 못 받는다(08 문서 7판). 응답 DTO 를 못 걷는 이유도 이것이다: 본문이 두
+    # 유즈케이스의 결과를 합친 모양이라 어느 한쪽의 Result 가 그대로 될 수 없다.
+    invitation = invitation_usecase.execute(UUID(created.id), admin.member_id)
     return SuccessResponse(
         data=StoreCreatedResponse(
-            id=store_id,
-            name=req.name,
+            id=created.id,
+            name=created.name,
             owner_invitation=StoreInvitationResponse(
                 store_id=invitation.store_id,
                 connection_key=invitation.connection_key,
@@ -338,7 +341,7 @@ def get_store_detail(
 ):
     # 유즈케이스가 낸 Result 를 옮겨 담지 않고 그대로 통과시킨다 — 어댑터에 따로 응답
     # 타입을 두면 같은 모양이 두 벌이 되고 여기가 필드를 베끼는 일만 하게 된다.
-    return SuccessResponse(data=usecase.execute(str(store_id)))
+    return SuccessResponse(data=usecase.execute(store_id=str(store_id)))
 
 
 @dashboard_router.get(
@@ -721,7 +724,7 @@ def get_store_schedule(
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetStoreScheduleUsecase = Depends(get_get_store_schedule_usecase),
 ):
-    return success(usecase.execute(str(store_id)))
+    return success(usecase.execute(store_id=str(store_id)))
 
 
 @dashboard_router.put(
@@ -752,7 +755,7 @@ def save_store_schedule(
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: SaveStoreScheduleUsecase = Depends(get_save_store_schedule_usecase),
 ):
-    return success(usecase.execute(store_id, req))
+    return success(usecase.execute(store_id=store_id, schedule=req))
 
 
 @dashboard_router.get(

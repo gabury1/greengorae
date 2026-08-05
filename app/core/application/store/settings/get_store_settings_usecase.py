@@ -41,7 +41,7 @@ class GetStoreSettingsUsecase:
         # 구체 저장소가 아닌 포트 타입으로 주입받아 인프라 교체에 열려 있음.
         self.store_queries = store_queries
 
-    def execute(self, session: MobileSession) -> MobileSettingsResult:
+    def execute(self, *, session: MobileSession) -> MobileSettingsResult:
         """세션이 가리키는 매장의 설정을 응답 본문 모양으로 만든다.
 
         1. `StoreQueries.get_settings` 로 설정 투영을 읽는다 — 깨진 `business_hours` JSONB 는

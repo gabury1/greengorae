@@ -320,7 +320,7 @@ def test_revoke_execute_revokes_owner_key():
     open_one = _open_invitation(expires_at=NOW + timedelta(days=1))
     usecase, repo, queries, uow = _revoke_usecase(open_ones=[open_one])
 
-    result = usecase.execute(STORE_ID)
+    result = usecase.execute(store_id=STORE_ID)
 
     assert result.store_id == STORE_ID
     assert result.invite_role == "owner"
@@ -337,7 +337,7 @@ def test_revoke_execute_does_not_count_an_expired_open_invitation():
     expired_open = _open_invitation(expires_at=NOW - timedelta(seconds=1))
     usecase, repo, _queries, _uow = _revoke_usecase(open_ones=[expired_open])
 
-    result = usecase.execute(STORE_ID)
+    result = usecase.execute(store_id=STORE_ID)
 
     assert result.revoked_count == 0
     assert expired_open.revoked_at is None
@@ -359,7 +359,7 @@ def test_revoke_execute_does_not_stamp_an_invitation_consumed_before_the_lock():
     usecase, repo, _queries, _uow = _revoke_usecase(open_ones=[open_one])
     repo.consumed_between_the_read_and_the_lock = True
 
-    result = usecase.execute(STORE_ID)
+    result = usecase.execute(store_id=STORE_ID)
 
     assert open_one.used_at is not None, "대역이 경쟁을 안 만들었다 — 이 그물이 비었다"
     assert open_one.revoked_at is None, "이미 쓰인 초대에 폐기가 찍혔다"
@@ -385,7 +385,7 @@ def test_execute_does_not_stamp_an_open_invitation_consumed_before_the_lock():
 def test_revoke_execute_counts_zero_when_nothing_is_open():
     usecase, _repo, _queries, _uow = _revoke_usecase(open_ones=[])
 
-    assert usecase.execute(STORE_ID).revoked_count == 0
+    assert usecase.execute(store_id=STORE_ID).revoked_count == 0
 
 
 def test_revoke_execute_raises_404_for_an_unknown_store():
@@ -393,7 +393,7 @@ def test_revoke_execute_raises_404_for_an_unknown_store():
     usecase, repo, _queries, uow = _revoke_usecase(store_exists=False)
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(STORE_ID)
+        usecase.execute(store_id=STORE_ID)
 
     assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
     assert repo.calls_inside_uow == []

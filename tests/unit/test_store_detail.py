@@ -47,7 +47,7 @@ def test_get_store_detail_moves_projection_into_result():
     store_detail_repository = FakeStoreDetailRepository(store_detail())
     usecase = GetStoreDetailUsecase(store_detail_repository)
 
-    result = usecase.execute(STORE_ID)
+    result = usecase.execute(store_id=STORE_ID)
 
     assert store_detail_repository.calls == [STORE_ID]
     assert isinstance(result, StoreDetailResult)
@@ -71,7 +71,7 @@ def test_get_store_detail_result_carries_single_owner_only():
     store_detail_repository = FakeStoreDetailRepository(store_detail(owner=owners[0], owners=owners))
     usecase = GetStoreDetailUsecase(store_detail_repository)
 
-    result = usecase.execute(STORE_ID)
+    result = usecase.execute(store_id=STORE_ID)
 
     assert result.owner is not None
     assert result.owner.member_id == "member-owner-1"
@@ -83,7 +83,7 @@ def test_get_store_detail_raises_when_store_does_not_exist():
     usecase = GetStoreDetailUsecase(store_detail_repository)
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(STORE_ID)
+        usecase.execute(store_id=STORE_ID)
 
     assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
     assert store_detail_repository.calls == [STORE_ID]
