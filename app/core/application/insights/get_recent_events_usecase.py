@@ -14,12 +14,11 @@
   `postgres_feedback_queries.list_recent_event_sources` 다.
 """
 
-from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, Field
 
-from app.common.error import AppException, MobileErrorCode
+from app.common.error import MobileErrorCode
 from app.common.pagination import CursorCodec
 from app.core.application.insights.helpers.recent_event_projection import FEEDBACK_PROJECTIONS, project
 from app.core.domain.models.auth.values.session import MobileSession
@@ -28,6 +27,7 @@ from app.core.ports.queries.feedback_queries import FeedbackQueries
 
 RECENT_EVENTS_CURSOR = CursorCodec(
     fields=("created_at", "source_type", "source_id"),
+    temporal=("created_at",),
     invalid=MobileErrorCode.INVALID_MOBILE_RECENT_EVENTS_CURSOR,
 )
 
@@ -91,7 +91,7 @@ class GetRecentEventsUsecase:
         Raises:
             AppException: 커서가 어긋날 때(`INVALID_MOBILE_RECENT_EVENTS_CURSOR`).
         """
-        after = self._decode_cursor(cursor) if cursor else None
+        after = RECENT_EVENTS_CURSOR.decode_key(cursor) if cursor else None
         sources = self.feedback_repository.list_recent_event_sources(
             store_id=session.store_id,
             command_statuses=DISPLAYABLE_COMMAND_STATUSES,
@@ -106,20 +106,6 @@ class GetRecentEventsUsecase:
             items=[self._result(source) for source in page],
             next_cursor=self._encode_cursor(page[-1]) if has_more and page else None,
         )
-
-    @staticmethod
-    def _decode_cursor(cursor: str) -> tuple[datetime, str, str]:
-        """토큰을 정렬 키로 푼다 — **시각으로 읽히는지는 여기서 본다.**
-
-        `CursorCodec` 은 값이 문자열인지까지만 본다. 어떤 필드가 시각인지 아는 쪽이 규격을
-        가진 이쪽뿐이라서다. 반환 순서는 어댑터의 keyset 비교와 같아야 한다.
-        """
-        key = RECENT_EVENTS_CURSOR.decode(cursor)
-        try:
-            created_at = datetime.fromisoformat(key["created_at"])
-        except ValueError:
-            raise AppException(MobileErrorCode.INVALID_MOBILE_RECENT_EVENTS_CURSOR)
-        return (created_at, key["source_type"], key["source_id"])
 
     @staticmethod
     def _encode_cursor(source: RecentEventSourceView) -> str:

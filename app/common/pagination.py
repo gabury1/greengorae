@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import base64
 import json
+from datetime import datetime
 from dataclasses import dataclass
 
 from app.common.error import AppException
@@ -36,6 +37,17 @@ class CursorCodec:
     fields: tuple[str, ...]
     # 토큰이 손상·위조·모양 불일치일 때 낼 도메인 에러 코드. 400 자리다.
     invalid: BaseErrorCode
+    # `fields` 중 **시각**인 것. `decode_key` 가 이 자리만 `datetime` 으로 되돌린다.
+    # 코덱이 스스로 정하지 않고 **받는다** — `fields`·`invalid` 와 같은 자리다. 이것이
+    # 규격 밖에 있으면 호출부마다 같은 파싱을 손으로 적게 되고, 한 곳만 느슨해지는 날이 온다.
+    temporal: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        # 규격이 스스로 어긋난 것은 클라이언트 입력이 아니라 우리 코드가 틀린 것이라
+        # `AppException` 이 아니라 `ValueError` 다 — 400 으로 내보내면 그 사실이 숨는다.
+        unknown = set(self.temporal) - set(self.fields)
+        if unknown:
+            raise ValueError(f"temporal 이 fields 밖이다 — {sorted(unknown)}")
 
     def encode(self, **values: str) -> str:
         """정렬 키 한 벌을 불투명 토큰으로 싣는다.
@@ -85,3 +97,27 @@ class CursorCodec:
         if not all(isinstance(payload.get(field), str) for field in self.fields):
             raise AppException(self.invalid)
         return {field: payload[field] for field in self.fields}
+
+    def decode_key(self, token: str) -> tuple:
+        """토큰을 **정렬 키 튜플**로 되돌린다 — `fields` 순서 그대로.
+
+        `temporal` 에 든 필드는 `datetime` 으로 옮긴다. 그 순서가 곧 어댑터의 keyset 비교
+        순서이므로, 받는 쪽은 풀어 쓰기만 하면 된다:
+
+            after = RECENT_EVENTS_CURSOR.decode_key(cursor)
+
+        Raises:
+            AppException: `invalid` 코드로. `decode` 가 잡는 것들에 더해, `temporal` 필드가
+                시각으로 안 읽히면 여기서 걸린다.
+        """
+        values = self.decode(token)
+        key = []
+        for field in self.fields:
+            value = values[field]
+            if field in self.temporal:
+                try:
+                    value = datetime.fromisoformat(value)
+                except ValueError:
+                    raise AppException(self.invalid)
+            key.append(value)
+        return tuple(key)

@@ -127,3 +127,56 @@ def test_끝까지_넘기면_다_읽고_멈춘다(engine):
 
     assert len(seen) == 5, f"5건인데 {len(seen)}건 읽었다"
     assert len(set(seen)) == 5, "같은 행을 두 번 읽었다"
+
+
+def test_커서의_시각은_datetime_으로_풀려야_SQL_이_받는다(engine):
+    """`temporal` 규격이 실제로 필요한지를 재는 자리.
+
+    뷰의 `measured_at` 은 ISO **문자열**이라, 그것을 그대로 keyset 에 넘겨도 파이썬에서는
+    아무 일도 안 난다 — 단위 그물이 이 차이를 못 본다(2026-08-05 뮤테이션으로 확인).
+    실제로 터지는 곳은 SQL 이다: `timestamptz` 컬럼과 문자열을 튜플로 비교하려 든다.
+    """
+    from app.common.pagination import CursorCodec
+    from app.common.error import AppException, DashboardErrorCode
+
+    repo = _repo(engine)
+    first = repo.list_dashboard_sensor_reading_logs(str(STORE_ID), 2)
+
+    # `temporal` 을 안 준 규격 — 시각이 문자열로 남는다.
+    문자열_코덱 = CursorCodec(
+        fields=("measured_at", "id"),
+        invalid=DashboardErrorCode.INVALID_DASHBOARD_LOG_CURSOR,
+    )
+    token = 문자열_코덱.encode(measured_at=first[-1].measured_at, id=first[-1].id)
+    문자열_키 = 문자열_코덱.decode_key(token)
+    assert isinstance(문자열_키[0], str), "이 그물의 전제 — temporal 없이는 문자열이다"
+
+    with pytest.raises(Exception) as caught:
+        repo.list_dashboard_sensor_reading_logs(str(STORE_ID), 2, 문자열_키)
+
+    assert "timestamp" in str(caught.value).lower() or "operator" in str(caught.value).lower(), (
+        f"SQL 이 문자열을 조용히 받아들였다 — temporal 규격이 무의미해진다: {caught.value}"
+    )
+
+
+def test_유즈케이스로_두_페이지를_넘긴다(engine):
+    """**유즈케이스 → 저장소 관통**을 실 DB 로 잰다.
+
+    앞의 그물들은 저장소를 직접 부른다 — 유즈케이스가 토큰을 어떻게 푸는지(그래서
+    `temporal` 규격이 실제로 쓰이는지)는 그 경로를 타야만 드러난다. 실제로 센서 쪽
+    `temporal` 을 지우는 뮤테이션이 이 그물 없이는 전부 통과했다(2026-08-05).
+    """
+    from app.core.application.device.queries.get_sensor_reading_logs_usecase import (
+        GetSensorReadingLogsUsecase,
+    )
+
+    usecase = GetSensorReadingLogsUsecase(_repo(engine))
+
+    first = usecase.execute(store_id=str(STORE_ID), limit=2, cursor=None)
+    assert len(first.items) == 2
+    assert first.next_cursor is not None
+
+    second = usecase.execute(store_id=str(STORE_ID), limit=2, cursor=first.next_cursor)
+
+    assert {i.id for i in first.items}.isdisjoint({i.id for i in second.items}), "페이지가 겹친다"
+    assert second.items[0].measured_at < first.items[-1].measured_at

@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Callable
 
 from app.common.clock import utc_now
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import DashboardErrorCode
 from app.common.pagination import CursorCodec
 from app.core.ports.repositories.store_scope import UNSET
 from app.core.application.device.result import CommandLogResult, CommandLogsPageResult
@@ -20,6 +20,7 @@ from app.core.ports.repositories.device_command_repository import DeviceCommandR
 # 순서가 계약이다 — SQL 의 `ORDER BY created_at DESC, id DESC` 와 같은 순서로 적는다.
 COMMAND_LOGS_CURSOR = CursorCodec(
     fields=("created_at", "id"),
+    temporal=("created_at",),
     invalid=DashboardErrorCode.INVALID_DASHBOARD_LOG_CURSOR,
 )
 
@@ -60,7 +61,7 @@ class GetCommandsLogsUsecase:
         """
         # 1. 토큰을 정렬 키로 푼다 — 저장소는 토큰 형식을 모른다.
         # 커서가 없으면 술어를 안 건다 — `None` 은 SQL NULL 이라 뜻이 다르다(store_scope).
-        after = self._decode(cursor) if cursor else UNSET
+        after = COMMAND_LOGS_CURSOR.decode_key(cursor) if cursor else UNSET
         # 2. **한 개 더** 읽는다. 그래야 다음 페이지가 있는지 알 수 있다.
         rows = self.device_command_repository.find_all(store_id=store_id, limit=limit + 1, after=after)
         has_more = len(rows) > limit
@@ -73,20 +74,6 @@ class GetCommandsLogsUsecase:
             #    클라이언트가 빈 페이지를 한 번 더 받는다.
             next_cursor=self._encode(page[-1]) if has_more and page else None,
         )
-
-    @staticmethod
-    def _decode(cursor: str) -> tuple[datetime, str]:
-        """토큰을 정렬 키로 푼다 — **시각으로 읽히는지는 여기서 본다.**
-
-        `CursorCodec` 은 값이 문자열인지까지만 본다. 어떤 필드가 시각인지 아는 쪽이
-        규격을 가진 이쪽뿐이라서다. 반환 순서는 어댑터의 keyset 비교와 같아야 한다.
-        """
-        key = COMMAND_LOGS_CURSOR.decode(cursor)
-        try:
-            created_at = datetime.fromisoformat(key["created_at"])
-        except ValueError:
-            raise AppException(DashboardErrorCode.INVALID_DASHBOARD_LOG_CURSOR)
-        return (created_at, key["id"])
 
     @staticmethod
     def _encode(command) -> str:

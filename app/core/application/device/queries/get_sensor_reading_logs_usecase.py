@@ -6,9 +6,7 @@
 주요 협력자: `TelemetryRepository`(조회 뷰) · `CursorCodec`(토큰 규격).
 """
 
-from datetime import datetime
-
-from app.common.error import AppException, DashboardErrorCode
+from app.common.error import DashboardErrorCode
 from app.common.pagination import CursorCodec
 from app.core.ports.repositories.store_scope import UNSET
 from app.core.application.device.result import (
@@ -20,6 +18,7 @@ from app.core.ports.repositories.telemetry_repository import TelemetryRepository
 # 순서가 계약이다 — SQL 의 `ORDER BY measured_at DESC, id DESC` 와 같은 순서로 적는다.
 SENSOR_READING_LOGS_CURSOR = CursorCodec(
     fields=("measured_at", "id"),
+    temporal=("measured_at",),
     invalid=DashboardErrorCode.INVALID_DASHBOARD_LOG_CURSOR,
 )
 
@@ -47,7 +46,7 @@ class GetSensorReadingLogsUsecase:
         """
         # 1. 토큰을 정렬 키로 푼다 — 저장소는 토큰 형식을 모른다.
         # 커서가 없으면 술어를 안 건다 — `None` 은 SQL NULL 이라 뜻이 다르다(store_scope).
-        after = self._decode(cursor) if cursor else UNSET
+        after = SENSOR_READING_LOGS_CURSOR.decode_key(cursor) if cursor else UNSET
         # 2. **한 개 더** 읽는다. 그래야 다음 페이지가 있는지 알 수 있다.
         rows = self.sensor_repository.list_dashboard_sensor_reading_logs(store_id, limit + 1, after)
         has_more = len(rows) > limit
@@ -57,16 +56,6 @@ class GetSensorReadingLogsUsecase:
             items=[SensorReadingLogResult.of(view) for view in page],
             next_cursor=self._encode(page[-1]) if has_more and page else None,
         )
-
-    @staticmethod
-    def _decode(cursor: str) -> tuple[datetime, str]:
-        """토큰을 정렬 키로 푼다 — **시각으로 읽히는지는 여기서 본다.**"""
-        key = SENSOR_READING_LOGS_CURSOR.decode(cursor)
-        try:
-            measured_at = datetime.fromisoformat(key["measured_at"])
-        except ValueError:
-            raise AppException(DashboardErrorCode.INVALID_DASHBOARD_LOG_CURSOR)
-        return (measured_at, key["id"])
 
     @staticmethod
     def _encode(view) -> str:
