@@ -309,6 +309,33 @@ def test_member_must_be_usable(member):
     assert (membership_repo.find_by_calls, membership_repo.created) == ([], [])
 
 
+def test_store_state_is_decided_before_the_member_state():
+    """순서 계약의 **뒤쪽 경계** — 매장 → 회원.
+
+    위 `test_invitation_state_is_decided_before_the_store_and_member_state` 는 초대까지
+    나쁜 3중 불량이라 초대 vs {매장, 회원} 만 가른다. 매장과 회원 **사이**는 그 픽스처로는
+    안 재진다 — 초대에서 이미 던지기 때문이다.
+
+    그래서 여기는 **초대만 멀쩡하게** 두고 뒤 둘을 함께 나쁘게 만든다. 두 게이트의 순서를
+    바꾸면 같은 요청이 `AUTH_MEMBER_NOT_ALLOWED` 를 받는다. 둘 다 403 이라 상태코드로는
+    안 걸리고, "매장 문제"와 "내 계정 문제"를 갈라 안내하는 클라이언트 갈래가 조용히
+    뒤바뀐다.
+    """
+    usecase, repo, membership_repo, _uow = _usecase(
+        invitation=_invitation(),
+        store=_store(StoreStatus.ARCHIVED),
+        member=_member(status="suspended"),
+    )
+
+    with pytest.raises(AppException) as exc_info:
+        _run(usecase)
+
+    assert exc_info.value.error_code == AuthErrorCode.AUTH_STORE_NOT_ACTIVE
+    # 두 게이트 다 소진 표시보다 앞이다 — 어느 쪽에서 걸리든 키가 타지 않는다.
+    assert repo.updated == []
+    assert (membership_repo.find_by_calls, membership_repo.created) == ([], [])
+
+
 def test_missing_store_or_member_row_is_invalid_not_500():
     """FK 가 있어 도달은 사실상 없지만, 구 조인이 한쪽만 비어도 냈던 코드를 유지한다."""
     usecase, _repo, _membership, _uow = _usecase(invitation=_invitation(), store=None, member=_member())
