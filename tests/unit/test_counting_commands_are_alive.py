@@ -417,6 +417,8 @@ _COMMAND_CENSUS: dict[str, int] = {
     # 2026-08-05 `register_as_submitted` 를 걷으면서 그 안의 명령 둘이 함께 사라지고,
     # 대신 "매장을 세우는 자리가 이 팩토리뿐인가" 를 재는 명령 하나가 들어왔다.
     "app/core/domain/models/store/store.py": 1,
+    # 2026-08-05 D4 를 "안 가른다"로 닫으면서, 그 근거(수요 0)를 다시 잴 명령이 들어왔다.
+    "app/core/application/store/store/get_mobile_home_usecase.py": 1,
     "app/core/ports/queries/store_queries.py": 1,
     # 2026-08-02 원자 `decommission` → 정본 D `delete` 전환이 들여왔다. 이 레포에서
     # D 슬롯의 첫 점유자라 "어디가 D 를 열었나" 를 소스에서 다시 재는 명령이다.

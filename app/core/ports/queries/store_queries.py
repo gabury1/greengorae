@@ -7,7 +7,7 @@
   · 구현체 PostgresStoreQueries (outbound 어댑터) — 정본 구현(PostgresStoreRepository)과
     파일이 갈려 있다(import-linter 독립성 계약이 파일 단위라 서로 import 하지 않는다).
   · ListStoresUsecase / GetStoreDetailUsecase (대시보드 매장 목록·상세).
-  · GetStoreStatusSnapshotUsecase (모바일 홈 현황·존별 스냅샷).
+  · GetMobileHomeUsecase (모바일 홈 현황·존별 스냅샷).
   · app.core.ports.contracts.* (매장/대시보드 read model).
 
 여기 오는 기준은 반환 타입이 아니라 **메서드의 성격**이다 — 단일 엔티티(목록 포함)로

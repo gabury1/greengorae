@@ -1,6 +1,6 @@
 """application · Usecase — 모바일 홈 화면 한 장을 만든다.
 
-조회 셋(매장 스냅샷·에어컨별 리딩·절감 입력)을 모아 `StoreHomeResult` 로 낸다.
+조회 셋(매장 스냅샷·에어컨별 리딩·절감 입력)을 모아 `MobileHomeResult` 로 낸다.
 
 - 밟는 순서: 스냅샷 조회 → 부재 승격 → 존 리딩 조회 → 시각 한 번 읽기 →
   화면 규칙 판정 넷 → 절감 조각 → Result 조립
@@ -10,7 +10,27 @@
 - 트랜잭션 경계: 열지 않는다(읽기만)
 - NOTE 조회 셋이 각자 트랜잭션을 연다 — 한 응답 안에서 서로 다른 순간을 볼 수 있다.
   쟀고 안 고쳤다: `InsightsQueries` 가 다른 어댑터라 세션 공유가 선행 조건이다
-- NOTE 판정 넷이 비공개라 밖에서 못 부른다. 두 번째 소비자가 생기면 헬퍼로 가른다(08 D4)
+- NOTE **모바일 홈 전용이다.** 다른 채널이 이걸 부르면 안 된다 — 판정에 한국어 화면
+  문구가 붙어 나온다(`"자동제어 중지 요청 반영"` · `"쾌적함을 유지하며 운영 중입니다"`).
+  이름이 전에는 `GetStoreStatusSnapshotUsecase` 라 범용처럼 들렸는데, 배선·포트
+  docstring·라우트가 전부 "모바일 홈"이라 부르고 있었다. 이름만 거짓말하던 자리다
+  (2026-08-05 개명).
+
+- NOTE **판정 넷이 비공개라 밖에서 못 부른다. 지금은 그게 맞다.** 08 문서 D4 에서 가르는
+  안을 검토했고 **안 가르기로 했다**(2026-08-05 은수) — 실측으로 수요가 0이다:
+  같은 판정의 사본 0 · 소비자 1(이 라우트) · 대시보드에 자동제어·쾌적 화면 없음.
+  `Helper.md` §1 이 그 자리를 막는다("여러 usecase 가 나눠 쓸 때만 뽑는다. 미리 빼면
+  쓰는 곳 없는 공유물이 된다").
+
+  **가를 조건과 모양**(생기면 그때 한다):
+    조건 — 다른 소비자가 실제로 이 판정을 필요로 할 때
+    모양 — 판정은 **도메인 서비스**로(`Helper.md` §2 가 헬퍼에 규칙을 금지한다),
+           한국어 문구는 **여기 남긴다**(화면 계약은 usecase 몫 · `Usecase.md` §2).
+           어휘 셋(`AutomationStatus`·`FreshnessStatus`·`ComfortStatus`)이 이미
+           `Literal` 로 서 있어 StrEnum 으로 올리기 좋다.
+
+  수요를 다시 재는 법 — 판정에 쓰이는 입력이 이 파일 밖에서도 읽히는지 본다:
+  `grep -rn "pause_reflected_at" app/core --include=*.py`
 """
 
 from collections.abc import Callable
@@ -49,14 +69,14 @@ AlertLevel = Literal["info", "warning"]
 
 
 class StoreBriefResult(BaseModel):
-    """`StoreHomeResult.store` — 스냅샷 투영의 식별자·상호만 옮긴다."""
+    """`MobileHomeResult.store` — 스냅샷 투영의 식별자·상호만 옮긴다."""
 
     id: str
     name: str
 
 
 class AutomationResult(BaseModel):
-    """`StoreHomeResult.automation` — 스냅샷의 중지 시각·매장 상태·정책 유무로 판정한 결과."""
+    """`MobileHomeResult.automation` — 스냅샷의 중지 시각·매장 상태·정책 유무로 판정한 결과."""
 
     status: AutomationStatus
     # `paused` 중지 요청 반영됨 · `inactive` 매장이 ACTIVE 가 아니거나 활성 정책 없음 · `running` 도는 중.
@@ -65,7 +85,7 @@ class AutomationResult(BaseModel):
 
 
 class SensorStatusResult(BaseModel):
-    """`StoreHomeResult.sensor_status` — 온습도는 존 투영에서, 마지막 수신 시각은 매장 스냅샷에서 온다."""
+    """`MobileHomeResult.sensor_status` — 온습도는 존 투영에서, 마지막 수신 시각은 매장 스냅샷에서 온다."""
 
     temperature_c: Optional[float] = None  # 섭씨. 살아 있는 존이 하나도 없으면 없다.
     humidity_percent: Optional[float] = None  # 0~100. 없는 조건은 온도와 같다.
@@ -73,7 +93,7 @@ class SensorStatusResult(BaseModel):
 
 
 class ComfortResult(BaseModel):
-    """`StoreHomeResult.comfort` — 대표 온도와 스냅샷의 정책 범위를 견줘 판정한 결과."""
+    """`MobileHomeResult.comfort` — 대표 온도와 스냅샷의 정책 범위를 견줘 판정한 결과."""
 
     status: ComfortStatus
     # `unknown` 온도나 정책이 없음 · `warm` 상한 초과 · `cold` 하한 미만 · `comfortable` 범위 안.
@@ -81,13 +101,13 @@ class ComfortResult(BaseModel):
 
 
 class ControlResult(BaseModel):
-    """`StoreHomeResult.control` — 스냅샷의 `last_applied_at` 하나만 옮긴다."""
+    """`MobileHomeResult.control` — 스냅샷의 `last_applied_at` 하나만 옮긴다."""
 
     last_applied_at: Optional[str] = None  # ISO-8601. 한 번도 제어가 안 걸렸으면 없다.
 
 
 class FreshnessResult(BaseModel):
-    """`StoreHomeResult.freshness` — 스냅샷의 마지막 수신 시각과 서버 시각의 차로 판정한 결과."""
+    """`MobileHomeResult.freshness` — 스냅샷의 마지막 수신 시각과 서버 시각의 차로 판정한 결과."""
 
     status: FreshnessStatus
     # `fresh` 5분 이내 · `delayed` 15분 이내 · `stale` 그 밖 · `no_data` 수신 이력 없음.
@@ -97,7 +117,7 @@ class FreshnessResult(BaseModel):
 
 
 class SavingsEstimateResult(BaseModel):
-    """`StoreHomeResult.savings_estimate` — `SavingsEstimateService` 가 낸 추정을 옮긴다."""
+    """`MobileHomeResult.savings_estimate` — `SavingsEstimateService` 가 낸 추정을 옮긴다."""
 
     period: str  # 지금은 `today` 하나만 쓴다.
     estimated_kwh: Optional[float] = None  # 추정 절감 전력량. 근거가 부족하면 없다.
@@ -111,7 +131,7 @@ class SavingsEstimateResult(BaseModel):
 
 
 class QuickAlertResult(BaseModel):
-    """`StoreHomeResult.quick_alert` — 위 판정 셋을 우선순위로 훑어 고른 하나. 없으면 그 자리가 빈다."""
+    """`MobileHomeResult.quick_alert` — 위 판정 셋을 우선순위로 훑어 고른 하나. 없으면 그 자리가 빈다."""
 
     level: AlertLevel  # `warning` 조치가 필요 · `info` 알려만 준다.
     title: str
@@ -119,7 +139,7 @@ class QuickAlertResult(BaseModel):
 
 
 class ZoneResult(BaseModel):
-    """`StoreHomeResult.zones` 의 한 줄 — 존 투영에서 옮기고, 쾌적도·자동제어는 매장 판정을 나눠 쓴다."""
+    """`MobileHomeResult.zones` 의 한 줄 — 존 투영에서 옮기고, 쾌적도·자동제어는 매장 판정을 나눠 쓴다."""
 
     id: str
     name: str
@@ -131,10 +151,10 @@ class ZoneResult(BaseModel):
     last_sensor_seen_at: Optional[str] = None  # ISO-8601. 끊긴 존도 이 값은 그대로 낸다.
 
 
-class StoreHomeResult(BaseModel):
+class MobileHomeResult(BaseModel):
     """application · Result — 모바일 홈 화면의 응답 본문.
 
-    `GetStoreStatusSnapshotUsecase` 의 반환이며 그대로 응답 본문이 된다. 조회 투영 둘
+    `GetMobileHomeUsecase` 의 반환이며 그대로 응답 본문이 된다. 조회 투영 둘
     (`StoreStatusSnapshotView`·`StoreZoneSnapshotView`)과 절감 서비스 결과에서 필요한
     것만 골라 옮겨 담는다 — 통과물을 통째로 품지 않는다.
     """
@@ -151,7 +171,7 @@ class StoreHomeResult(BaseModel):
     server_time: str  # ISO-8601. 화면이 모든 경과 계산의 기준으로 쓴다.
 
 
-class GetStoreStatusSnapshotUsecase:
+class GetMobileHomeUsecase:
     def __init__(
         self,
         store_queries: StoreQueries,
@@ -166,7 +186,7 @@ class GetStoreStatusSnapshotUsecase:
         self.savings_estimate_service = savings_estimate_service
         self.clock = clock
 
-    def execute(self, *, session: MobileSession) -> StoreHomeResult:
+    def execute(self, *, session: MobileSession) -> MobileHomeResult:
         """모바일 홈 화면 한 장을 만든다.
 
         1. `StoreQueries.get_store_status_snapshot` 으로 매장 대표 스냅샷을 읽는다.
@@ -175,7 +195,7 @@ class GetStoreStatusSnapshotUsecase:
         4. 시각을 한 번만 읽어 아래 판정 전부에 같은 값을 내린다.
         5. 화면 규칙 넷을 판정한다 — 자동제어·신선도·쾌적도, 그리고 그 셋을 받아 알림 하나.
         6. `InsightsQueries` + `SavingsEstimateService` 로 절감 조각을 만든다.
-        7. `StoreHomeResult` 로 옮겨 담는다.
+        7. `MobileHomeResult` 로 옮겨 담는다.
 
         Args:
             session: 어느 매장 홈인지를 정한다. `store_id` 만 쓴다.
@@ -210,7 +230,7 @@ class GetStoreStatusSnapshotUsecase:
         )
 
         # 6·7 절감 조각을 만들고(세 번째 포트가 열리는 유일한 자리다) 조립해 낸다.
-        return StoreHomeResult(
+        return MobileHomeResult(
             store=StoreBriefResult(id=snapshot.store_id, name=snapshot.store_name),
             automation=automation,
             sensor_status=SensorStatusResult(

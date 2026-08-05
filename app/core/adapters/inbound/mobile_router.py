@@ -46,11 +46,11 @@ from app.core.adapters.inbound.dto.mobile_response import (
 )
 from app.core.application.feedback.create_feedback_usecase import FeedbackReceiptResult
 from app.core.application.insights.get_recent_events_usecase import RecentEventsPageResult
-from app.core.application.store.store.get_store_status_snapshot_usecase import StoreHomeResult
+from app.core.application.store.store.get_mobile_home_usecase import MobileHomeResult
 from app.core.application import (
     CreateFeedbackUsecase,
     MobileSession,
-    GetStoreStatusSnapshotUsecase,
+    GetMobileHomeUsecase,
     GetRecentEventsUsecase,
     GetStoreSettingsUsecase,
     UpdateStoreBusinessHoursUsecase,
@@ -60,10 +60,10 @@ from app.core.application import (
 mobile_router = APIRouter(prefix="/mobile", tags=["mobile"])
 
 
-@mobile_router.get("/home", response_model=SuccessResponse[StoreHomeResult])
+@mobile_router.get("/home", response_model=SuccessResponse[MobileHomeResult])
 def get_mobile_home(
     session: MobileSession = Depends(get_current_session),
-    usecase: GetStoreStatusSnapshotUsecase = Depends(get_mobile_home_usecase),
+    usecase: GetMobileHomeUsecase = Depends(get_mobile_home_usecase),
 ):
     return success(usecase.execute(session=session))
 

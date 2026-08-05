@@ -4,7 +4,7 @@ import pytest
 
 from app.common.error import AppException, MobileErrorCode, StoreErrorCode
 from app.core.application.auth import MobileSession
-from app.core.application.store import GetStoreStatusSnapshotUsecase
+from app.core.application.store import GetMobileHomeUsecase
 from app.core.domain.services import SavingsEstimateService
 from app.core.ports.contracts.dashboard import SavingsEstimateInputsView
 from app.core.ports.contracts.store import (
@@ -89,10 +89,10 @@ def make_usecase(
     zones: list[StoreZoneSnapshotView] | None = None,
     savings_inputs: SavingsEstimateInputsView | None = None,
     savings_error: AppException | None = None,
-) -> GetStoreStatusSnapshotUsecase:
+) -> GetMobileHomeUsecase:
     # 같은 가짜가 store 포트(스냅샷·존)와 절감 입력 조회를 함께 만족한다.
     repository = FakeMobileHomeRepository(home_snapshot, zones, savings_inputs, savings_error)
-    return GetStoreStatusSnapshotUsecase(
+    return GetMobileHomeUsecase(
         repository,
         repository,
         SavingsEstimateService(),

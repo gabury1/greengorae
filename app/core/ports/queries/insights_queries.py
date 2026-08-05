@@ -4,7 +4,7 @@
 내는 집계라, Aircon 엔티티 리스트로는 답할 수 없다 — 그래서 정본 포트가 아니라 여기 온다.
 
 - 구현체는 PostgresInsightsQueries (outbound 어댑터).
-- GetStoreStatusSnapshotUsecase(홈 화면 절감 조각) — 유일한 소비자.
+- GetMobileHomeUsecase(홈 화면 절감 조각) — 유일한 소비자.
 - app.core.ports.contracts.dashboard.SavingsEstimateInputsView (반환 read model).
 
 지금 `candidates`는 항상 비어 있다 — 근거를 대던 자동제어 판단 이력이 없다.

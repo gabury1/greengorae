@@ -21,14 +21,14 @@ from app.core.application.store.settings import (
 from app.core.application.store.store import (
     CreateStoreUsecase,
     GetStoreDetailUsecase,
-    GetStoreStatusSnapshotUsecase,
+    GetMobileHomeUsecase,
     ListStoresUsecase,
 )
 
 # __all__: 배럴의 공개 계약 — 여기 나열된 이름만 이 패키지의 안정 API로 보장한다.
 __all__ = [
     "CreateStoreUsecase",
-    "GetStoreStatusSnapshotUsecase",
+    "GetMobileHomeUsecase",
     "GetStoreSettingsUsecase",
     "GetStoreDetailUsecase",
     "GetStoreScheduleUsecase",

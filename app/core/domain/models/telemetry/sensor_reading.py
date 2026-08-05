@@ -110,7 +110,7 @@ class SensorReading(BaseModel):
         """원시 시각만으로 오래됐나를 판정한다 — **엔티티를 못 세우는 자리**를 위한 것이다.
 
         조회 View 가 이미 집계한 `latest_sensor_seen_at` 처럼 엔티티를 세울 수 없는 자리가
-        있다(`get_store_status_snapshot_usecase` 가 그렇다). 그 자리는 이쪽을 쓴다.
+        있다(`get_mobile_home_usecase` 가 그렇다). 그 자리는 이쪽을 쓴다.
 
         Args:
             seen_at: 마지막 수신 시각. 아예 없으면(`None`) 오래된 것으로 본다.

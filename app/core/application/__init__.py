@@ -71,7 +71,7 @@ from app.core.application.ops import (
 )
 from app.core.application.store import (
     CreateStoreUsecase,
-    GetStoreStatusSnapshotUsecase,
+    GetMobileHomeUsecase,
     GetStoreSettingsUsecase,
     GetStoreDetailUsecase,
     GetStoreScheduleUsecase,
@@ -114,7 +114,7 @@ __all__ = [
     "ListUnassignedNodesUsecase",
     "ListUnregisteredHubsUsecase",
     "ListWorkOrdersUsecase",
-    "GetStoreStatusSnapshotUsecase",
+    "GetMobileHomeUsecase",
     "GetRecentEventsUsecase",
     "GetStoreSettingsUsecase",
     "HubStatusUsecase",

@@ -27,7 +27,7 @@ from app.core.adapters.outbound.persistence.postgres_insights_queries import (
 )
 from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
 from app.core.application.auth import MobileSession
-from app.core.application.store import GetStoreStatusSnapshotUsecase
+from app.core.application.store import GetMobileHomeUsecase
 from app.core.domain.services import SavingsEstimateService
 
 from tests.integration.conftest import make_integration_engine
@@ -177,7 +177,7 @@ def _build_client() -> TestClient:
         store_id=str(STORE_ID),
         store_role="owner",
     )
-    app.dependency_overrides[get_mobile_home_usecase] = lambda: GetStoreStatusSnapshotUsecase(
+    app.dependency_overrides[get_mobile_home_usecase] = lambda: GetMobileHomeUsecase(
         PostgresStoreQueries(sessionmaker(_make_engine())),
         PostgresInsightsQueries(sessionmaker(_make_engine())),
         SavingsEstimateService(),
