@@ -21,9 +21,9 @@ import pytest
 
 from app.common.error import AppException, MemberErrorCode, StoreErrorCode
 from app.core.application.membership.create_store_invitation_usecase import (
-    _CONNECTION_KEY_ALPHABET,
     CreateStoreInvitationUsecase,
 )
+from app.core.application.membership.store_invitation_issuing import _CONNECTION_KEY_ALPHABET
 from app.core.application.membership.revoke_store_invitation_usecase import (
     RevokeStoreInvitationUsecase,
 )

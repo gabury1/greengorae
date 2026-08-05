@@ -559,7 +559,14 @@ def build_app_container(settings: Settings) -> AppContainer:
         get_control_status_usecase=GetControlStatusUsecase(
             zone_queries=control_zone_queries,
         ),
-        create_store_usecase=CreateStoreUsecase(store_repo),
+        # 매장 생성과 소유자 초대 발급이 한 트랜잭션이라 초대 저장소·UoW·시크릿을 함께
+        # 받는다(08 문서 7판). 시크릿은 단독 발급·소비 경로와 **같은 값**이어야 한다.
+        create_store_usecase=CreateStoreUsecase(
+            store_repo,
+            store_invitation_repository,
+            unit_of_work,
+            invite_code_hash_secret=settings.invite_code_hash_secret,
+        ),
         create_work_order_usecase=CreateWorkOrderUsecase(work_order_repo, hub_repo, node_repo, store_queries),
         list_work_orders_usecase=ListWorkOrdersUsecase(work_order_queries),
         get_work_order_detail_usecase=GetWorkOrderDetailUsecase(work_order_queries),

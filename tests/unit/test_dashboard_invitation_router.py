@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import FastAPI
@@ -14,7 +15,10 @@ from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.application.membership.create_store_invitation_usecase import StoreInvitationIssued
 from app.core.application.membership.revoke_store_invitation_usecase import StoreInvitationRevoked
-from app.core.application.store.store.create_store_usecase import StoreCreatedResult
+from app.core.application.store.store.create_store_usecase import (
+    OwnerInvitationResult,
+    StoreCreatedResult,
+)
 from app.core.ports.external.dashboard_auth import DashboardSession
 
 STORE_ID = UUID("22222222-2222-7222-8222-222222222222")
@@ -47,12 +51,30 @@ class FakeRevokeStoreInvitationUsecase:
 
 
 class FakeCreateStoreUsecase:
+    """초대 발급까지 이 유즈케이스가 진다 — 라우터는 플래그를 넘기고 Result 를 통과시킬 뿐."""
+
     def __init__(self):
         self.calls = []
 
-    def execute(self, *, name, store_type, address=""):
-        self.calls.append({"name": name, "store_type": store_type, "address": address})
-        return StoreCreatedResult(id=str(STORE_ID), name=name)
+    def execute(self, *, name, store_type, address="", issue_owner_invitation=False, created_by_member_id=None):
+        self.calls.append(
+            {
+                "name": name,
+                "store_type": store_type,
+                "address": address,
+                "issue_owner_invitation": issue_owner_invitation,
+                "created_by_member_id": created_by_member_id,
+            }
+        )
+        invitation = None
+        if issue_owner_invitation:
+            invitation = OwnerInvitationResult(
+                store_id=STORE_ID,
+                connection_key="ABCDEFGH",
+                invite_role="owner",
+                expires_at=datetime(2026, 7, 13, tzinfo=timezone.utc),
+            )
+        return StoreCreatedResult(id=str(STORE_ID), name=name, owner_invitation=invitation)
 
 
 def build_client(usecase, revoke_usecase=None, create_store_usecase=None) -> TestClient:
@@ -103,14 +125,8 @@ def test_issue_invitation_returns_connection_key_envelope():
 
 def test_create_store_can_issue_owner_invitation_in_same_response():
     create_store_usecase = FakeCreateStoreUsecase()
-    issue_usecase = FakeCreateStoreInvitationUsecase(
-        result=StoreInvitationIssued(
-            store_id=STORE_ID,
-            connection_key="ABCDEFGH",
-            invite_role="owner",
-            expires_at="2026-07-13T00:00:00+00:00",
-        )
-    )
+    # 라우터는 이제 초대 유즈케이스를 **안 부른다.** 대역을 세워 두고 호출 0을 잰다.
+    issue_usecase = FakeCreateStoreInvitationUsecase()
     client = build_client(issue_usecase, create_store_usecase=create_store_usecase)
 
     response = client.post(
@@ -133,8 +149,12 @@ def test_create_store_can_issue_owner_invitation_in_same_response():
             "expires_at": "2026-07-13T00:00:00Z",
         },
     }
+    # 라우터가 넘기는 것은 플래그와 행위자다 — 발급 조율은 유즈케이스 안이다.
     assert create_store_usecase.calls[0]["name"] == "신규 매장"
-    assert issue_usecase.calls == [(STORE_ID, "11111111-1111-7111-8111-111111111111")]
+    assert create_store_usecase.calls[0]["issue_owner_invitation"] is True
+    assert create_store_usecase.calls[0]["created_by_member_id"] == "11111111-1111-7111-8111-111111111111"
+    # 매장 생성과 초대 발급이 한 트랜잭션이 된 뒤로 라우터는 이 유즈케이스를 안 탄다.
+    assert issue_usecase.calls == []
 
 
 def test_create_store_without_invitation_keeps_legacy_response_shape():

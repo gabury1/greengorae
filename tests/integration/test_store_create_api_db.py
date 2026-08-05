@@ -95,7 +95,15 @@ def _cleanup(engine) -> None:
 def _build_client(engine) -> TestClient:
     store_repo = PostgresStoreRepository(sessionmaker(create_engine(DB_URL)))
     invitation_repo = PostgresStoreInvitationRepository(sessionmaker(create_engine(DB_URL)))
-    create_uc = CreateStoreUsecase(store_repo)
+    # 매장 생성이 초대 발급과 한 트랜잭션이라 UoW 를 함께 받는다(08 문서 7판).
+    # 저장소마다 sessionmaker 가 달라도 된다 — `write_tx` 가 UoW 가 세운 주변 세션에
+    # 합류하므로, 경계 안에서는 모두 같은 세션을 쓴다.
+    create_uc = CreateStoreUsecase(
+        store_repo,
+        invitation_repo,
+        SqlAlchemyUnitOfWork(sessionmaker(create_engine(DB_URL))),
+        invite_code_hash_secret=INVITE_SECRET,
+    )
     invitation_uc = CreateStoreInvitationUsecase(
         invitation_repo,
         store_repo,

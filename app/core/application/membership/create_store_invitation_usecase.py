@@ -33,34 +33,22 @@
   - domain.models.auth.read_models.StoreInvitationIssued (발급 결과 DTO)
 """
 
-import secrets
-from datetime import timedelta
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
 from app.common.clock import utc_now
+from app.core.application.membership.store_invitation_issuing import (
+    INVITE_ROLE,
+    generate_connection_key,
+    issue_owner_invitation_in_transaction,
+)
 from app.core.domain.models.member.enums.store_role import StoreRole
-from app.core.domain.models.member.store_invitation import StoreInvitation
 from app.core.domain.services.member.invite_code import hash_invite_code
 from app.core.domain.services.member_service import ensure_store_invitable
 from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository
 from app.core.ports.repositories.store_repository import StoreRepository
 from app.core.ports.unit_of_work import UnitOfWork
-
-# Crockford Base32에서 헷갈리는 문자(I·L·O·U)와 0·1을 뺀 30자.
-# 전화기로 받아치기 쉽고 대소문자/혼동 오타에 강하다.
-_CONNECTION_KEY_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"
-_CONNECTION_KEY_LENGTH = 8
-# owner 연결 키만 발급한다. 유스케이스가 고정 상수로 못박아, 호출측이 임의 역할을 넘겨
-# 다른 역할 초대를 만드는 실수를 원천 차단한다(`revoke` 쪽과 같은 규율).
-_INVITE_ROLE = StoreRole.OWNER
-_EXPIRES_IN = timedelta(days=7)
-
-
-def _generate_connection_key() -> str:
-    # secrets.choice = CSPRNG. 초대코드는 추측 시 매장 탈취로 이어지므로 random 대신 필수.
-    return "".join(secrets.choice(_CONNECTION_KEY_ALPHABET) for _ in range(_CONNECTION_KEY_LENGTH))
 
 
 @dataclass(frozen=True)
@@ -105,7 +93,7 @@ class CreateStoreInvitationUsecase:
         store_id: UUID,
         created_by_member_id: str | None,
     ) -> StoreInvitationIssued:
-        connection_key = _generate_connection_key()
+        connection_key = generate_connection_key()
         # 발급 주체가 없을 수도 있음(시스템/미인증 경로) → None 허용, 있으면 UUID로 정규화.
         created_by = UUID(created_by_member_id) if created_by_member_id else None
         # 한 번만 읽어 폐기 시각·발급 시각·만료 산정이 같은 값을 쓰게 한다.
@@ -120,38 +108,14 @@ class CreateStoreInvitationUsecase:
             store = self._store_repository.find(store_id)
             ensure_store_invitable(store.status.value if store is not None else None)
 
-            # (2) 지금 그 (매장, 역할) 자리를 차지한 열린 초대를 걷는다. 부분 UNIQUE
-            #     `uq_store_invitations_open_per_store_role` 상 0 아니면 1이다.
-            #     ⚠️ **만료를 거르지 않는다** — 만료된 열린 행도 그 자리를 차지하고 있어서,
-            #     안 걷으면 아래 INSERT 가 부분 UNIQUE 에 걸린다. 폐기(delete 엔드포인트)와
-            #     술어가 다른 자리이고, 그 차이가 SQL 두 문장이 아니라 여기 한 줄로 산다.
-            #     ⚠️ 이 읽기는 **잠그지 않는다.** 여기와 `update` 의 `FOR UPDATE` 사이에
-            #     그 키로 합류가 커밋되면 잠긴 행은 이미 쓰인 행인데, 그때 폐기를 찍으면
-            #     안 된다 — 판정은 엔티티가 진다(`StoreInvitation.revoke` 의 `is_open`
-            #     가드). 소비된 행은 이미 부분 UNIQUE 슬롯을 비웠으므로 아래 INSERT 는
-            #     그대로 지나간다.
-            for open_one in self._store_invitation_repository.find_all(
+            # (2) 선 초대 폐기 + 새 행. 매장 생성에 딸린 발급(`CreateStoreUsecase`)이 같은
+            #     조립을 자기 트랜잭션 안에서 쓰므로 경계를 안 여는 헬퍼로 갈라 뒀다.
+            created = issue_owner_invitation_in_transaction(
+                self._store_invitation_repository,
                 store_id=store_id,
-                invite_role=_INVITE_ROLE,
-                used_at=None,
-                revoked_at=None,
-            ):
-                self._store_invitation_repository.update(
-                    open_one.id, lambda invitation: invitation.revoke(now=now)
-                )
-
-            # (3) 만료 시각의 산정은 엔티티가 진다(판정 `is_expired` 와 같은 자리).
-            #     ⚠️ 엔티티가 들고 온 `created_at`(앱 시계)은 **저장되지 않는다** — 쿨다운
-            #     술어가 DB 시계와 비교하기 때문이다(어댑터 `.values()` 옆 주석 · 규약 §6).
-            created = self._store_invitation_repository.create(
-                StoreInvitation.issue(
-                    store_id=store_id,
-                    code_hash=hash_invite_code(connection_key, secret=self._invite_code_hash_secret),
-                    role=_INVITE_ROLE,
-                    now=now,
-                    ttl=_EXPIRES_IN,
-                    created_by_member_id=created_by,
-                )
+                code_hash=hash_invite_code(connection_key, secret=self._invite_code_hash_secret),
+                created_by_member_id=created_by,
+                now=now,
             )
 
         # 평문 connection_key는 이 반환에서만 노출된다(저장소엔 해시만 남음).
@@ -159,6 +123,6 @@ class CreateStoreInvitationUsecase:
         return StoreInvitationIssued(
             store_id=store_id,
             connection_key=connection_key,
-            invite_role=_INVITE_ROLE,
+            invite_role=INVITE_ROLE,
             expires_at=created.expires_at,
         )
