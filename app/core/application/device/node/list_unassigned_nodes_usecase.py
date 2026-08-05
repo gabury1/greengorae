@@ -2,7 +2,7 @@
 
 from uuid import UUID
 from app.core.domain.services.device.node_service import NodeService
-from app.core.domain.models.device.node import Node
+from app.core.application.device.result import NodeDetailResult
 
 
 class ListUnassignedNodesUsecase:
@@ -18,5 +18,7 @@ class ListUnassignedNodesUsecase:
         # 도메인 서비스를 생성자 주입 — 구체 저장소가 아닌 서비스에 의존해 결합 최소화.
         self._node_service = node_service
 
-    def execute(self, store_id: UUID) -> list[Node]:
-        return self._node_service.list_unassigned(store_id)
+    def execute(self, store_id: UUID) -> list[NodeDetailResult]:
+        # 엔티티를 그대로 내보내지 않는다 — `install_note`·`setpoint_offset` 같은 내부
+        # 필드가 늘 때 그것이 곧 API 계약이 된다(격자 §2).
+        return [NodeDetailResult.of(node) for node in self._node_service.list_unassigned(store_id)]

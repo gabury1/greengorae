@@ -505,11 +505,12 @@ def pair_nodes(
     store_id: UUID,
     aircon_id: UUID,
     req: PairNodesRequest,
-    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: PairNodesWithAirconUsecase = Depends(get_pair_nodes_with_aircon_usecase),
 ):
     # DTO 를 dict 로 되풀지 않는다 — 타입만 사라지고 결합은 그대로다(Usecase §2).
     usecase.execute(
+        admin=admin,
         aircon_id=aircon_id,
         pairings=[NodePairing(node_type=n.node_type, node_id=n.node_id) for n in req.nodes],
     )
@@ -521,10 +522,10 @@ def unpair_node(
     store_id: UUID,
     aircon_id: UUID,
     node_id: UUID,
-    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: UnpairNodeFromAirconUsecase = Depends(get_unpair_node_from_aircon_usecase),
 ):
-    usecase.execute(node_id, aircon_id)
+    usecase.execute(admin=admin, node_id=node_id, aircon_id=aircon_id)
     return success()
 
 

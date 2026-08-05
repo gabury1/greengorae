@@ -5,6 +5,8 @@
   - validate_for_pairing: 노드 존재·타입 일치·에어컨 존재·같은 매장 소속·중복 페어링 여부를
     순서대로 판정해 잘못된 페어링을 원천 차단.
   - pair/unpair: 저장소 상태(node.aircon_id) 변경을 포트 경유로 수행.
+    **감사는 여기서 안 남긴다** — 행위자를 실어야 하는데 도메인은 세션을 모른다
+    (응용의 `node_audit` 이 진다).
     (에어컨 폐기 시의 일괄 해제였던 `unpair_all` 은 `AirconRepository.delete`(정본 D)
      안으로, 슬롯 비우기였던 `unpair_slot` 은 원자 `NodeRepository.claim_slot` 안으로
      흡수됐다 — 조회·해제·점유가 갈리면 그 틈이 각각 FK 사고 창과 TOCTOU 창이다.)
@@ -12,7 +14,7 @@
   - 포트: NodeRepository (노드 조회 및 노드-에어컨 매핑 갱신) ·
     AirconRepository (페어링 대상 에어컨 존재 확인) · HubRepository (같은 매장 소속 확인).
   - 도메인: Node 모델.
-  - 크로스커팅: AppException/DeviceErrorCode(에러 규약), 감사 로깅(_obs audit).
+  - 크로스커팅: AppException/DeviceErrorCode(에러 규약).
 """
 
 import logging
@@ -74,20 +76,6 @@ class NodeService:
         # 매장 경계도 이 원자가 쓰는 문장의 WHERE 로 진다 — 위 검증은 좋은 에러 메시지를
         # 위한 것이고, "허브가 아직 이 매장 소속인가"의 최종 판정은 쓰기 시점에 있다.
         self.node_repository.claim_slot(aircon_id=aircon_id, node_id=node_id, now=now)
-        # 페어링은 되돌리기 어려운 매핑 변경이라 audit 로그그룹에 남긴다(누가 언제 어떤 매핑을 걸었나 추적용).
-        logger.info(
-            "노드 페어링",
-            extra={
-                "_obs": {
-                    "event": "node_paired",
-                    "log_group": "audit",
-                    "payload": {
-                        "node_id": str(node_id),
-                        "aircon_id": str(aircon_id),
-                    },
-                }
-            },
-        )
 
     def unpair(self, node_id: UUID, aircon_id: UUID, *, now: datetime) -> None:
         # 소속 판정이 U 의 락 안으로 들어왔다 — 전에는 `find_node` 로 읽어 판정한 뒤

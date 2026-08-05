@@ -163,6 +163,7 @@ class TestPairNodesWithAirconUsecase:
         fake_repo.nodes[ir.id] = ir
 
         pair_nodes_with_aircon_usecase.execute(
+            admin=DEVICE_ADMIN,
             aircon_id=aircon.id,
             pairings=[
                 NodePairing(node_type="SENSOR_NODE", node_id=sensor.id),
@@ -198,6 +199,7 @@ class TestPairNodesWithAirconUsecase:
 
         with pytest.raises(AppException) as exc_info:
             pair_nodes_with_aircon_usecase.execute(
+                admin=DEVICE_ADMIN,
                 aircon_id=target_aircon.id,
                 pairings=[NodePairing(node_type="SENSOR_NODE", node_id=already_paired.id)],
             )
@@ -222,7 +224,7 @@ class TestUnpairNodeFromAirconUsecase:
         node = make_node(hub.id, aircon_id=aircon.id, node_type="SENSOR_NODE")
         fake_repo.nodes[node.id] = node
 
-        unpair_node_from_aircon_usecase.execute(node.id, aircon.id)
+        unpair_node_from_aircon_usecase.execute(admin=DEVICE_ADMIN, node_id=node.id, aircon_id=aircon.id)
 
         assert fake_repo.nodes[node.id].aircon_id is None
 

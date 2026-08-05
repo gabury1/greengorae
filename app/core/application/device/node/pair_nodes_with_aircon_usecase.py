@@ -5,6 +5,8 @@ from typing import Callable
 from uuid import UUID
 
 from app.common.clock import utc_now
+from app.core.application.device.node.node_audit import emit_node_pairing_audit
+from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.values.node_pairing import NodePairing
 from app.core.domain.services.device.node_service import NodeService
 from app.core.domain.services.device.pairing_service import PairingService
@@ -34,10 +36,11 @@ class PairNodesWithAirconUsecase:
         self._node_service = node_service
         self._clock = clock
 
-    def execute(self, *, aircon_id: UUID, pairings: list[NodePairing]) -> None:
+    def execute(self, *, admin: DashboardSession, aircon_id: UUID, pairings: list[NodePairing]) -> None:
         """배치 규칙을 판정한 뒤 노드를 하나씩 에어컨에 배정한다.
 
         Args:
+            admin: 배정하는 관리자. `member_id` 가 감사에 실린다.
             aircon_id: 배정 대상 에어컨.
             pairings: 붙일 노드들. **타입으로 온다** — 전에는 `list[dict]` 이라 닫힌 어휘
                 밖 문자열이 도메인 서비스까지 그대로 갔다.
@@ -52,3 +55,11 @@ class PairNodesWithAirconUsecase:
         for pairing in pairings:
             self._node_service.validate_for_pairing(pairing.node_id, aircon_id, pairing.node_type)
             self._node_service.pair(pairing.node_id, aircon_id, now=self._clock())
+            # 붙인 것마다 한 줄 — 배치를 한 줄로 뭉치면 무엇이 붙었는지 사라진다.
+            emit_node_pairing_audit(
+                event="node_paired",
+                message="노드 페어링",
+                admin=admin,
+                aircon_id=aircon_id,
+                node_id=pairing.node_id,
+            )

@@ -16,6 +16,7 @@ from app.core.application.device.result.sensor_reading_log_result import (
     SensorReadingLogsPageResult,
 )
 from app.core.application.device.result.hub_detail_result import HubDetailResult
+from app.core.application.device.result.node_detail_result import NodeDetailResult
 
 __all__ = [
     "AirconDetailResult",
@@ -23,6 +24,7 @@ __all__ = [
     "CommandLogResult",
     "CommandLogsPageResult",
     "HubDetailResult",
+    "NodeDetailResult",
     "SensorReadingLogResult",
     "SensorReadingLogsPageResult",
 ]
