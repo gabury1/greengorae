@@ -1,4 +1,4 @@
-"""소속을 **부여**하는 두 조립 — 신규·멱등·재활성·승격의 갈래가 여기 있다.
+"""application · Helper — 소속을 **부여**하는 두 조립. 신규·멱등·재활성·승격의 갈래가 여기 있다.
 
 `membership_mutations.py`(PATCH 본문 → 엔티티 행위) · `read_membership.py`(쓰기 결과
 → 화면 계약)와 같은 자리다: 유스케이스 하나가 소유하기엔 둘 이상이 쓰고, 저장소가 소유하면
@@ -15,7 +15,7 @@
 `current_session`). 중첩은 거절되므로(RuntimeError) 호출자는 이 함수 밖에서 UoW 를 열지
 않는다 — 유스케이스 넷 중 이 둘만 UoW 를 받는 이유가 그것이다.
 
-⚠️ **화면 투영은 이 블록 밖에서 읽는다.** `read_membership` 은 조회 포트를 타고 그쪽은
+NOTE **화면 투영은 이 블록 밖에서 읽는다.** `read_membership` 은 조회 포트를 타고 그쪽은
 자기 세션을 연다 — 커밋 전에 부르면 방금 쓴 행이 안 보인다. 그 순서는 유스케이스가 진다.
 
 ## 두 조립이 갈리는 자리는 "이미 활성일 때" 하나뿐이다
@@ -26,7 +26,7 @@
   · `promote_to_owner` — **승격이다.** 지금 무슨 역할이든 owner 로 올린다. 이미
     owner·active 여도 U 슬롯을 그대로 태운다: 구 `transfer_store_owner` 가 조건 없이
     UPDATE 를 발행해 `updated_at` 을 올렸고, 그 계약을 바꾸지 않는다(U 는 mutate 가
-    no-op 이어도 통짜 UPDATE 를 발행한다 — 포트 docstring 의 ⚠️).
+    no-op 이어도 통짜 UPDATE 를 발행한다 — 포트 `update` 의 docstring 이 그 자리다).
   기존 owner 를 **강등하지 않는다.** 스키마가 매장당 다중 owner 를 허용하고 응답의
   `previous_owner` 는 오늘 항상 `null` 이다 — 강등하는 쪽을 원하면 그건 계약 변경이지
   리팩터가 아니다.
@@ -67,7 +67,7 @@ def _reach(role: StoreRole, *, now: datetime) -> Callable[[Membership], None]:
     구 어댑터의 재활성 갈래가 같은 순서였고(그쪽 주석이 그 이유를 적고 있었다), 그 앎이
     여기로 올라왔다. 이미 그 상태면 아무것도 안 부른다 — 엔티티는 멱등 재전이를
     `MEMBERSHIP_CONFLICT` 로 거부하므로, 부르면 구 계약이 조용히 바뀐다
-    (`membership_mutations` 의 ⚠️ 와 같은 판단).
+    (`membership_mutations` 의 NOTE 와 같은 판단).
     """
 
     def mutate(membership: Membership) -> None:
@@ -124,7 +124,7 @@ def grant_in_transaction(
     그쪽은 자기 `with unit_of_work:` 를 이미 쥐고 있으므로 `grant` 를 부르면 중첩 거절에
     걸린다.
 
-    ⚠️ **경계를 안 연다.** 이 함수를 트랜잭션 밖에서 부르면 세 슬롯이 각자 커밋한다 —
+    NOTE **경계를 안 연다.** 이 함수를 트랜잭션 밖에서 부르면 세 슬롯이 각자 커밋한다 —
     `find_by` 와 `update` 사이가 남에게 열리고, 위 "소진만 커밋" 과 같은 모양이 된다.
     부르는 쪽이 `UnitOfWork` 를 쥐고 있는지 확인해라.
 

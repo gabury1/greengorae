@@ -1,6 +1,5 @@
-"""매장 owner 초대(연결 키) 폐기 유스케이스.
+"""application · Usecase — 특정 매장의 **살아 있는** owner 초대(연결 키)를 무효화한다.
 
-목적: 특정 매장의 **살아 있는** owner 초대를 무효화한다.
 핵심 책임:
   - 매장 존재 판정(없으면 404) → 열린 초대 조회 → 만료 제외 → 폐기를 한 트랜잭션으로 조율.
   - **실제로 폐기된 건수**를 담은 결과 DTO 구성 — 후보 수가 아니라 잠근 뒤의 판정 결과다.
@@ -10,15 +9,15 @@
 `expires_at > now()` 라는 **도메인 판정을 SQL 술어로** 들고 있었다. 그 판정의 정본은
 `StoreInvitation.is_expired(now)` 다 — 경계(`<=`)도 거기 있다. 여기서 걷는 이유가 그것이다.
 
-⚠️ **404 계약을 유지한다.** 구 `revoke` 는 매장 행이 없으면 `STORE_NOT_FOUND` 를 냈다.
+NOTE **404 계약을 유지한다.** 구 `revoke` 는 매장 행이 없으면 `STORE_NOT_FOUND` 를 냈다.
 그 자리를 여기 (1)이 받는다 — 빼면 없는 매장에 대한 DELETE 가 `revoked_count=0` 인 **200**
 이 되어 wire 계약이 조용히 바뀐다(`tests/integration/test_dashboard_invitation_api_db.py`
 의 `test_i4g_delete_unknown_store_returns_404` · `tests/unit/test_dashboard_invitation_router.py`
 의 `test_delete_invitation_unknown_store_returns_404` 가 그 자리를 잡는다).
 
-⚠️ **존재 판정은 `StoreQueries.exists` 다.** 폐기는 매장 상태를 가리지 않으므로 행 내용이
+NOTE **존재 판정은 `StoreQueries.exists` 다.** 폐기는 매장 상태를 가리지 않으므로 행 내용이
 필요 없고, 엔티티로 읽으면 깨진 `schedule` JSONB 를 가진 매장에서 404 도 200 도 아닌 500 이
-된다(포트 `StoreRepository.find` 의 ⚠️ 와 같은 근거).
+된다(포트 `StoreRepository.find` 가 적은 것과 같은 근거).
 
 주의: **이제 `now` 를 쓴다.** 구 판본은 "그 문장은 `expires_at > now()` 로 거르고
 `revoked_at = now()` 로 찍는데 둘 다 DB 시계" 라 인자를 일부러 안 받았다. 그 근거는 이 판에서
