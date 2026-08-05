@@ -19,6 +19,7 @@ from typing import Any
 
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
+from app.common.error import AppException, StoreErrorCode
 from app.core.domain.models.store.store import Store
 
 _NOW = datetime(2026, 8, 1, 3, 0, tzinfo=timezone.utc)
@@ -152,3 +153,26 @@ def test_create_does_not_write_the_entity_timestamps():
     store_params = session_factory.statements[0].compile().params
     assert "created_at" not in store_params
     assert "updated_at" not in store_params
+
+
+def test_broken_schedule_json_is_translated_to_a_typed_error():
+    """저장된 `schedule` 이 지금 값객체를 못 통과하면 **번역 없는 500 이 아니라 409** 다.
+
+    관용으로 바꾸는 게 아니다 — 여전히 막는다. 바뀐 것은 막힌 이유가 읽히는 것뿐이고,
+    복구 경로는 아직 없다(08 문서 D2 · 정본 통일 PR 로 접었다).
+
+    이 한 자리(`_store`)가 슬롯 넷을 덮으므로, 막히는 다섯 경로(영업시간 저장 · 스케줄
+    저장 · 매장 커미셔닝 · 초대 발급 · 사장님 합류)가 **같은 코드**를 낸다.
+    """
+    store = _new_store()
+    row = _row_for(store)
+    # `hours` 는 목록이어야 한다 — 문자열이 들어앉은 행을 흉내 낸다. 마이그레이션·시드·
+    # 직접 SQL, 그리고 **값 규칙을 조이는 순간**에 실재할 수 있는 모양이다.
+    row["schedule"] = {"operating": {"hours": "깨진 값"}, "temperature": {"default_c": 24.0}}
+
+    try:
+        PostgresStoreRepository(FakeSessionFactory(row)).create(store)
+    except AppException as exc:
+        assert exc.error_code is StoreErrorCode.STORE_SCHEDULE_CORRUPTED
+    else:
+        raise AssertionError("깨진 schedule 인데 통과했다")

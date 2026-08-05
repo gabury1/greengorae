@@ -6,6 +6,7 @@ import json
 from typing import Callable, Optional
 from uuid import UUID
 
+from pydantic import ValidationError
 from sqlalchemy import func, insert, select, update
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session, sessionmaker
@@ -81,8 +82,23 @@ class PostgresStoreRepository(StoreRepository):
         `status`(문자열 → `StoreStatus`)와 `schedule`(dict → `StoreSchedule`) 변환은
         pydantic 이 한다. 표시 판정을 태우는 자리는 없다 — 매장에는 lazy 오프라인
         판정 같은 것이 없다.
+
+        **실패를 타입 있는 에러로 옮긴다.** 관용으로 바꾸는 것이 아니다 — 여전히 막고,
+        다만 막힌 이유가 읽히게 한다. 여기 한 자리에 두는 이유는 이 복원을 타는 슬롯이
+        넷(`find`·`find_all`·`create`·`update`)이고 그 위로 **막히는 경로가 다섯**이기
+        때문이다(영업시간 저장 · 스케줄 저장 · 매장 커미셔닝 · 초대 발급 · 사장님 합류).
+        슬롯마다 옮기면 그 다섯이 서로 다른 코드를 낸다.
+
+        TODO(정본 통일) **복구 경로는 아직 없다** — 이 코드가 뜨는 매장은 직접 SQL 말고
+          빠져나올 길이 없다. 08 문서 D2 의 ㉠(복원 없이 덮는 좁은 슬롯)을 지금 안 만든
+          이유는 `business_hours ↔ stores.schedule.operating` 정본 통일이 예정돼 있어
+          (spec §14 비범위) 곧 바뀔 구조 위에 짓게 되기 때문이다. **그 PR 의 선행 작업으로
+          접었다** — 마이그레이션이 옛 행을 훑는 순간이 곧 이 코드가 뜨는 순간이다.
         """
-        return Store(**dict(row))
+        try:
+            return Store(**dict(row))
+        except ValidationError as exc:
+            raise AppException(StoreErrorCode.STORE_SCHEDULE_CORRUPTED) from exc
 
     @staticmethod
     def _schedule_json(store: Store) -> dict:

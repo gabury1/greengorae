@@ -38,6 +38,16 @@ class StoreErrorCode(BaseErrorCode):
     # 갈 수 없는 상태 전이(예: 보관 종료된 매장을 되살리기, 이미 그 상태로 다시 전이).
     # 판정은 Store 엔티티가 진다 — 상태가 어디로 갈 수 있는지는 매장 자신만 보면 안다.
     # (Member 의 MEMBER_STATUS_TRANSITION_FORBIDDEN 과 같은 자리·같은 이유의 코드다)
+    # 저장된 `stores.schedule` JSONB 가 지금 값객체를 못 통과할 때. **500 을 409 로 바꾸는
+    # 것이 전부이고 낫게 하지는 않는다** — 복구 경로는 아직 없다(08 문서 D2).
+    # 409 인 이유: 요청이 틀린 게 아니라(400) 매장의 저장 상태가 요청과 충돌한다.
+    # TODO(정본 통일) 복구 경로는 `business_hours ↔ stores.schedule.operating` 정본 통일
+    #   PR 에서 함께 낸다(spec §14 비범위). 지금 만들면 곧 바뀔 구조 위에 짓는 것이라
+    #   미뤘다 — 그 PR 의 마이그레이션이 옛 행을 훑는 순간이 곧 이 코드가 뜨는 순간이다.
+    STORE_SCHEDULE_CORRUPTED = (
+        HTTPStatus.CONFLICT,
+        "매장 스케줄 데이터가 손상되어 있습니다",
+    )
     STORE_STATUS_TRANSITION_FORBIDDEN = (
         HTTPStatus.CONFLICT,
         "매장 상태를 그 상태로 바꿀 수 없습니다",

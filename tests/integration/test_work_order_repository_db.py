@@ -49,10 +49,9 @@ from functools import partial
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import ValidationError
 from sqlalchemy import text
 
-from app.common.error import AppException, DeviceErrorCode, OpsErrorCode
+from app.common.error import AppException, DeviceErrorCode, OpsErrorCode, StoreErrorCode
 from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
 from app.core.domain.models.ops.work_order import WorkOrder
 from app.core.ports.contracts.work_order import WorkOrderCloseResultView
@@ -833,8 +832,11 @@ def test_w22_a_failed_promotion_rolls_back_the_work_order_transition(engine, sto
             {"s": '{"operating": "부서진 값"}', "sid": str(store_fixture["store_id"])},
         )
 
-    with pytest.raises(ValidationError):
+    # 여기가 **매장 커미셔닝 경로**다 — 깨진 schedule 이 막는 다섯 중 하나이고,
+    # 2026-08-05 부터 다섯이 같은 코드를 낸다(`_store` 한 자리에서 번역한다).
+    with pytest.raises(AppException) as exc:
         _Closers(engine).complete.execute(created.id)
+    assert exc.value.error_code is StoreErrorCode.STORE_SCHEDULE_CORRUPTED
 
     with engine.connect() as conn:
         row = (

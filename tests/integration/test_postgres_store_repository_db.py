@@ -11,7 +11,6 @@ from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
@@ -158,8 +157,11 @@ def test_update_raises_on_a_broken_schedule_instead_of_overwriting_it(engine):
     poison = '{"operating": "이건 dict 가 아니다"}'
     _poison_schedule(engine, poison)
 
-    with pytest.raises(ValidationError):
+    # 2026-08-05 부터 **타입 있는 에러**다 — 전에는 번역 없는 pydantic ValidationError 라
+    # HTTP 500 으로 나갔다. 관용으로 바뀐 게 아니라 막힌 이유가 읽히게 된 것이다(08 D2).
+    with pytest.raises(AppException) as exc:
         repo.update(STORE_ID, lambda store: store.change_business_hours({"weekly": {}}, now=_NOW))
+    assert exc.value.error_code is StoreErrorCode.STORE_SCHEDULE_CORRUPTED
 
     # 깨진 값이 그대로 남아 있어야 한다 — 빈 스켈레톤으로 바뀌었으면 파괴가 일어난 것이다.
     assert _stored_schedule(engine) == {"operating": "이건 dict 가 아니다"}
