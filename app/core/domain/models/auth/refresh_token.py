@@ -155,9 +155,9 @@ class RefreshToken(BaseModel):
 
         조용히 흡수해도 세션이 새어 나가지는 않는다 — 뒤에서 부분 유니크가 두 번째 활성 행을
         막는다. 대신 거절이 **무번역 500** 으로 바뀌고, 방어가 이 전이에서 DB 인덱스 한 겹으로
-        준다. 재는 곳은 `test_postgres_auth_repository_db` 의 동시 회전 그물이다.
+        준다. 재는 곳은 `test_postgres_refresh_token_repository_db` 의 동시 회전 그물이다.
 
-        전에는 이 판정이 SQL 에 있었다 — 구 `AuthRepository.rotate` 의
+        전에는 이 판정이 SQL 에 있었다 — 구 `RefreshTokenRepository.rotate` 의
         `WHERE id = :old AND revoked_at IS NULL` 조건부 UPDATE 와 `rowcount != 1` 검사.
         그 CAS 가 준 보장은 둘로 쪼개진다:
           ① **이미 폐기됐으면 실패한다** — 그 판정이 여기로 왔다.

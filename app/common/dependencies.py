@@ -73,7 +73,7 @@ from app.core.application import (
 )
 from app.core.application.store import (
     CreateStoreUsecase,
-    GetStoreStatusSnapshotUsecase,
+    GetMobileHomeUsecase,
     GetStoreSettingsUsecase,
     GetStoreDetailUsecase,
     GetStoreScheduleUsecase,
@@ -165,7 +165,7 @@ def get_current_settings_session(
     )
 
 
-def get_mobile_home_usecase(request: Request) -> GetStoreStatusSnapshotUsecase:
+def get_mobile_home_usecase(request: Request) -> GetMobileHomeUsecase:
     return get_container(request).get_mobile_home_usecase
 
 

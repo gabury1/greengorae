@@ -5,8 +5,8 @@
 # 이관 배경: auth 포트 파일에 인라인으로 흩어져 있던 DTO를
 # ORM 전환(O3/O5)이 매퍼 출력타입으로 소비하기 전에 한 곳으로 모은다(O3-0, move-only).
 #
-# auth 포트 모듈(`ports/repositories/auth_repository.py`)은 여기서 재수출(re-export)하므로
-# 기존 `from app.core.ports.repositories.auth_repository import SessionMemberView`
+# auth 포트 모듈(`ports/repositories/refresh_token_repository.py`)은 여기서 재수출(re-export)하므로
+# 기존 `from app.core.ports.repositories.refresh_token_repository import SessionMemberView`
 # 같은 소비자 임포트는 변경 없이 그대로 동작한다.
 # 대시보드 회원·소속 계약(`DashboardMember`·`MembershipView` 등)은 여기 없다 —
 # `ports/contracts/member.py` 가 소유한다. (2026-08-01 이전에는

@@ -23,7 +23,7 @@ from app.core.application.auth.helpers.session_builder import session_issued
 from app.core.domain.services.auth.session_token_service import SessionTokenService
 from app.core.ports.contracts.session import SessionIssued, StoreJoinRequired
 from app.core.domain.models.member.member import Member
-from app.core.ports.queries.auth_queries import AuthQueries
+from app.core.ports.queries.session_queries import SessionQueries
 from app.core.ports.repositories.member_repository import MemberRepository
 from app.core.ports.external.social_auth import (
     OAuthCredentialType,
@@ -39,14 +39,14 @@ class SocialLoginUsecase:
     def __init__(
         self,
         member_repository: MemberRepository,
-        auth_queries: AuthQueries,
+        session_queries: SessionQueries,
         social_verifier: SocialProviderVerifier,
         session_token_service: SessionTokenService,
         *,
         clock: Callable[[], datetime] = utc_now,
     ):
         self.member_repository = member_repository
-        self.auth_queries = auth_queries
+        self.session_queries = session_queries
         self.social_verifier = social_verifier
         self.session_token_service = session_token_service
         # 시각만 주입한다 — TTL·id 팩토리는 발급 서비스의 정책이라 그쪽 생성자가 진다.
@@ -128,7 +128,7 @@ class SocialLoginUsecase:
 
         # 4 로그인은 어느 매장으로 들어올지 지정하지 않으므로 store_id 없이 조회한다 —
         #   활성 소속이 여럿이면 저장소가 **가장 먼저 소속된 매장**을 고른다(1108990).
-        context = self.auth_queries.find_first_store_session_context(member.id)
+        context = self.session_queries.find_first_store_session_context(member.id)
 
         # 5 소속이 없는 것은 실패가 아니라 갈림길이다 — 가입 토큰만 주고 여기서 끝낸다.
         if context is None:

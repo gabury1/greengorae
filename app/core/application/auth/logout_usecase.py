@@ -25,7 +25,7 @@ from pydantic import BaseModel
 from app.common.error import AppException, AuthErrorCode
 from app.common.clock import utc_now
 from app.core.application.auth.helpers.token_audit import token_id_hash
-from app.core.ports.repositories.auth_repository import AuthRepository
+from app.core.ports.repositories.refresh_token_repository import RefreshTokenRepository
 from app.core.ports.external.auth_token import TokenVerifier
 
 logger = logging.getLogger(__name__)
@@ -40,12 +40,12 @@ class LogoutResult(BaseModel):
 class LogoutUsecase:
     def __init__(
         self,
-        auth_repository: AuthRepository,
+        refresh_token_repository: RefreshTokenRepository,
         token_verifier: TokenVerifier,
         *,
         clock: Callable[[], datetime] = utc_now,
     ):
-        self.auth_repository = auth_repository
+        self.refresh_token_repository = refresh_token_repository
         self.token_verifier = token_verifier
         # 폐기 시각이 비결정적이라 주입받는다 — 테스트가 그 값을 고정할 손잡이다.
         self.clock = clock
@@ -69,18 +69,18 @@ class LogoutUsecase:
 
         # 1 위조·만료 판정은 토큰 어댑터 뒤에 있다. 여기는 환원된 클레임만 받는다.
         claims = self.token_verifier.verify_refresh_token(refresh_token)
-        row = self.auth_repository.find(claims.token_id)
+        row = self.refresh_token_repository.find(claims.token_id)
 
         # 2 사유를 가리지 않는 것은 정보 노출을 줄이려는 것이다 — "그 토큰은 있는데 주인이
         #   다르다"를 알려 주면 대조 자체가 탐색 도구가 된다.
         #   NOTE `token_id` 비교를 잉여로 읽지 마라 — 오늘 구현이 `WHERE id` 일 뿐,
-        #   포트 계약은 반환 행의 id 를 약속하지 않는다(`AuthRepository.find`).
+        #   포트 계약은 반환 행의 id 를 약속하지 않는다(`RefreshTokenRepository.find`).
         if row is None or not row.matches(token_id=claims.token_id, member_id=claims.member_id):
             raise AppException(AuthErrorCode.AUTH_TOKEN_INVALID)
 
         # 3 U 가 갱신된 엔티티를 돌려주지만 쓰지 않는다 — 응답이 고정이라 실을 자리가 없다.
         if not row.is_revoked():
-            self.auth_repository.update(claims.token_id, lambda token: token.revoke(now=now))
+            self.refresh_token_repository.update(claims.token_id, lambda token: token.revoke(now=now))
 
         # 4 **폐기를 건너뛴 호출도 남긴다**(은수 결정, 2026-08-05). 감사는 저장소가 무엇을
         #   바꿨나가 아니라 누가 무엇을 요구했나의 기록이다.

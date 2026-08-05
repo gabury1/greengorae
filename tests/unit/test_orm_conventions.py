@@ -458,7 +458,7 @@ _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str
     # `server_default now()` 가 있지만 엔티티의 발급 시각(앱 시계)을 명시하므로 DB 가 정하는
     # 자리가 아니다(clock 규약 §4, `_TIMESTAMP_WRITERS["refresh_tokens"]`).
     (
-        "postgres_auth_repository",
+        "postgres_refresh_token_repository",
         RefreshTokenRow.__table__,
         RefreshToken,
         frozenset({"create", "update"}),
@@ -1335,8 +1335,8 @@ _STORE_UNBOUND_FIND_ALL: dict[str, str | None] = {
     "app/core/adapters/outbound/persistence/postgres_store_repository.py": None,
     # `refresh_tokens` 에 매장 컬럼이 없다(실측 2026-08-02: `\d refresh_tokens` 의 컬럼은
     # id·member_id·expires_at·revoked_at·created_at). 경계는 회원이다.
-    "app/core/ports/repositories/auth_repository.py": "member_id",
-    "app/core/adapters/outbound/persistence/postgres_auth_repository.py": "member_id",
+    "app/core/ports/repositories/refresh_token_repository.py": "member_id",
+    "app/core/adapters/outbound/persistence/postgres_refresh_token_repository.py": "member_id",
 }
 
 # `app/` 안의 `find_all` 정의 재고. 지금 어느 파일이 점유자인지는 이 주석이 아니라
@@ -1725,13 +1725,13 @@ _ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
         WorkOrderRow.__table__,
         frozenset({"created_at", "updated_at", "completed_at", "canceled_at"}),
     ),
-    # ⚠️ 2026-08-02 로 `postgres_auth_repository._insert_refresh_token` 줄이 여기서
+    # ⚠️ 2026-08-02 로 `postgres_refresh_token_repository._insert_refresh_token` 줄이 여기서
     # 빠졌다 — **검사가 사라진 게 아니라 옮겨갔다.** 그 헬퍼는 원자 `issue`/`rotate` 가
     # 각각 "선행 행 폐기 UPDATE" 의 `.values()` 를 갖고 있어 `_sole_values_call_keys` 의
     # 전제("슬롯 하나 = `.values()` 하나")가 깨지는 것을 피하려고 INSERT 만 떼어 둔
     # 자리였다. 그 두 원자가 정본 슬롯으로 접히면서 폐기가 엔티티 전이(U 슬롯)로 가고
     # INSERT 문장 하나만 남아 `create` 가 됐다 — 이제 위 `_CANON_CRUD_ADAPTERS` 의
-    # `postgres_auth_repository` 줄이 `{"create", "update"}` 로 잰다.
+    # `postgres_refresh_token_repository` 줄이 `{"create", "update"}` 로 잰다.
     (
         "postgres_telemetry_repository",
         "issue",

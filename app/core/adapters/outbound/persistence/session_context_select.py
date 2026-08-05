@@ -1,14 +1,14 @@
 """auth 어댑터 여러 갈래가 함께 쓰는 활성 멤버십 컨텍스트 SELECT와 행→값객체 매퍼.
 
-원래 `postgres_auth_repository.py`의 모듈 함수(`_membership_context_select`)와
-저장소 staticmethod(`PostgresAuthRepository._context`)였다. 조회 구현
-(`postgres_auth_queries.py`)이 정본 저장소에서 파일 단위로 갈라지면서 서로를 import 할
+원래 `postgres_refresh_token_repository.py`의 모듈 함수(`_membership_context_select`)와
+저장소 staticmethod(`PostgresRefreshTokenRepository._context`)였다. 조회 구현
+(`postgres_session_queries.py`)이 정본 저장소에서 파일 단위로 갈라지면서 서로를 import 할
 수 없게 됐다 — import-linter 독립성 계약이 파일 단위라, 한쪽이 다른 쪽의 private 헬퍼를
 부르면 그 계약이 무의미해진다. 그래서 두 헬퍼를 여기로 끌어올린다 —
 `row_converters.py`·`membership_helpers.py`·`device_row_converters.py`와 같은 선례다.
 `postgres_` 접두사가 없는 파일이라 래칫·독립성 계약 어디에도 걸리지 않는다.
 
-지금 이 둘을 쓰는 쪽은 조회 구현(`postgres_auth_queries.py`)과 dev 전용 시드
+지금 이 둘을 쓰는 쪽은 조회 구현(`postgres_session_queries.py`)과 dev 전용 시드
 (`dev_seed.py`)다. dev 시드는 seed 후 컨텍스트를 확인하는 SELECT/매퍼로 이것을 재사용한다
 (전에는 저장소 모듈에서 직접 가져갔다 — 가져오는 자리만 바뀌고 쓰는 내용은 같다).
 

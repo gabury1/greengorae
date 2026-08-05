@@ -37,7 +37,7 @@ INSERT 가 한 트랜잭션이어야 하므로 생성 경로는 원자 `issue` �
 ② 그 판정과 폐기 사이의 창을 없앴다. ①은 `RefreshToken.revoke_for_rotation` 이,
 ②는 U 슬롯의 `SELECT … FOR UPDATE` 가 진다 — 잠근 **뒤에** 갱신된 행으로 복원하므로
 경쟁하는 회전 둘 중 나중 것은 폐기된 상태를 보고 거절한다(조회-후-검사가 아니다).
-그 등가성은 믿음이 아니라 측정 대상이다 — `tests/integration/test_postgres_auth_repository_db.py`
+그 등가성은 믿음이 아니라 측정 대상이다 — `tests/integration/test_postgres_refresh_token_repository_db.py`
 의 `test_concurrent_rotate_of_the_same_token_lets_exactly_one_win` 이 스레드 둘로 잰다.
 
 **`find_by` 는 계속 비운다.** 후보는 `uq_refresh_tokens_active_member` 인데 그것이
@@ -61,7 +61,7 @@ INSERT 가 한 트랜잭션이어야 하므로 생성 경로는 원자 `issue` �
 그 복제를 걷고 엔티티를 정본 자리로 돌려놨으며, 소비자가 0이 된 그 읽기 모델은
 2026-08-05 에 정의·재수출 표면까지 사라졌다.
 
-구현체는 `PostgresAuthRepository`(outbound 어댑터).
+구현체는 `PostgresRefreshTokenRepository`(outbound 어댑터).
 """
 
 from datetime import datetime
@@ -74,7 +74,7 @@ from app.core.ports.contracts.session import SessionContextView
 from app.core.ports.repositories.store_scope import UNSET, Unset
 
 # DTO 정의는 ports/dto/auth.py로 이관됨(O3-0, move-only, §4-2/§8 precondition 3).
-# 기존 소비자(`from app.core.ports.repositories.auth_repository import SessionMemberView` 등)가
+# 기존 소비자(`from app.core.ports.repositories.refresh_token_repository import SessionMemberView` 등)가
 # 그대로 동작하도록 여기서 재수출한다.
 from app.core.ports.dto.auth import (
     MemberStatus as MemberStatus,
@@ -85,7 +85,7 @@ from app.core.ports.dto.auth import (
 
 
 @runtime_checkable
-class AuthRepository(Protocol):
+class RefreshTokenRepository(Protocol):
     # ------------------------------------------------------------------ #
     # C                                                                    #
     # ------------------------------------------------------------------ #
@@ -186,19 +186,17 @@ class AuthRepository(Protocol):
     def ensure_dev_membership_context(self) -> SessionContextView:
         """DEVELOPMENT TEST ONLY. Remove this dev seed path before production deployment.
 
-        ⚠️ **이 자리는 미해결이다(설계문서 미해결 ④ · 배치표 `seed_dev_context`).**
-        이름부터 성격까지 이 포트의 다른 슬롯과 다르다: `refresh_tokens` 를 한 줄도 안 건드리면서
-        `members`·`memberships`·`stores` 등 여러 테이블을 upsert 하는 **dev 시드**다.
-        배치표가 `seed_dev_context()` 로 개명하되 "소속 포트 미정 → 미해결"로 남겨 뒀다.
-        **개명도 이전도 하지 않고 여기 그대로 둔다**(은수 지시 2026-08-02) — 옮길 곳이
-        정해지기 전에 옮기면 두 번 옮기게 되고, 개명만 먼저 하면 다음 사람이 "자리는
-        정해졌다"로 읽는다. 더 무거운 쪽은 위치가 아니라 **U 가 락으로 지키는 테이블을
-        auth 포트 뒤에서 쓴다**는 것이다.
+        TODO **자리가 미정인 슬롯이다.** 이 포트에서 유일하게 `refresh_tokens` 를 한 줄도
+        안 건드리고, `members`·`stores`·`memberships` 를 upsert 한다. 2026-08-05 에 포트
+        이름이 `AuthRepository` 에서 여기로 좁혀지면서 그 어긋남이 이름으로도 드러났다.
 
-        ⚠️ 이 문단의 옛 근거("Member/Membership 포트가 아직 전환 전이라 옮길 목적지가
-        없다")는 2026-08-02 기준 **거짓이다** — 그 둘은 이미 정본 슬롯으로 접혔다
-        (`ports/repositories/member_repository.py` · `…/membership_repository.py`).
-        목적지가 없어서가 아니라 **어느 목적지가 옳은지 판단이 안 서서** 남아 있다.
+        **옮기지 않고 둔다**(은수 결정 2026-08-02, 2026-08-05 재확인). 목적지가 없어서가
+        아니다 — Member·Membership 포트는 이미 정본 슬롯으로 접혔다. 어느 목적지가 옳은지
+        판단이 안 서고, 이것 하나를 위해 포트를 새로 파는 것도 과하다.
+
+        **여기 있는 대가**: 이 포트가 `SessionContextView` 를 알아야 하고, 어댑터 생성자가
+        `dev_seed_fn` 을 받는다. 정산 계획은 이전이 아니라 **제거**다 — 배포 전에
+        `DevAuthTokenUsecase` 와 함께 나가면 그 배관도 같이 사라진다.
 
         Raises:
             RuntimeError: `dev_seed_fn`이 주입되지 않은 채(container를 거치지 않고)
@@ -293,7 +291,7 @@ class AuthRepository(Protocol):
         COMMITTED 에서 `SELECT … FOR UPDATE` 는 락을 얻은 뒤 최신 커밋본을 다시 읽으므로,
         경쟁하는 회전 둘 중 나중 것은 폐기된 엔티티를 복원하고 (3)에서 거절된다. 그 등가성은
         믿은 것이 아니라 실 DB 동시성 테스트로 쟀다
-        (`tests/integration/test_postgres_auth_repository_db.py`).
+        (`tests/integration/test_postgres_refresh_token_repository_db.py`).
 
         ⚠️ **DB 레벨 멱등 백스톱이 사라졌다 — "좁혔다"까지만 주장한다.**
         구 `revoke_refresh_token` 은 `revoked_at = coalesce(revoked_at, now())` 한

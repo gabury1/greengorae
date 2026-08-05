@@ -1,6 +1,6 @@
 """DEVELOPMENT TEST ONLY. Dev/QA seed 경로 — 프로덕션 배포 전 제거 대상.
 
-`postgres_auth_repository.py`에 박혀 있던 개발 전용 seed 두 메서드
+`postgres_refresh_token_repository.py`에 박혀 있던 개발 전용 seed 두 메서드
 (`ensure_dev_membership_context` / `_ensure_dev_mobile_test_data`)의 실제
 구현을 이 모듈로 분리했다. 인증/매장연결 저장소는 이제 얇은 위임만 남기고,
 기능·동작·seed 데이터 값은 100% 그대로 유지한다(위치만 이동).
@@ -9,13 +9,13 @@
 `pg_insert(...).on_conflict_do_update(...)`(부분 유니크 인덱스 타깃은
 `index_where=`로) upsert + `func.jsonb_build_object/array` jsonb 시드 +
 `now() - literal(timedelta)` interval로 표현한다. 컨텍스트 확인 SELECT는
-`auth_membership_context`의 `_membership_context_select()`를, row→값객체 매핑은
-같은 모듈의 `_context()`를 재사용한다(둘 다 원래 `postgres_auth_repository`에 있었고,
+`session_context_select`의 `_membership_context_select()`를, row→값객체 매핑은
+같은 모듈의 `_context()`를 재사용한다(둘 다 원래 `postgres_refresh_token_repository`에 있었고,
 조회 구현이 파일 단위로 갈라지면서 접두사 없는 공유 모듈로 올라갔다 — 쓰는 내용은 그대로다).
 
 방향은 한쪽뿐이다: 이 모듈이 공유 모듈을 top-level import해 그 SELECT/매퍼를 재사용한다.
 저장소는 이 모듈을 (심지어 지연으로도) import하지 않는다 — dev 시드 실행 함수는
-container가 `PostgresAuthRepository` 생성자에 `dev_seed_fn`으로 주입하고, 저장소는 그 콜러블을
+container가 `PostgresRefreshTokenRepository` 생성자에 `dev_seed_fn`으로 주입하고, 저장소는 그 콜러블을
 호출만 한다. dev 전용 모듈이 프로덕션 코드를 아는 방향은 맞지만 그 반대는 아니므로, 두 모듈은
 서로를 부르는 고리 없이 한 방향으로만 의존한다.
 """
@@ -28,7 +28,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
-from app.core.adapters.outbound.persistence.auth_membership_context import (
+from app.core.adapters.outbound.persistence.session_context_select import (
     _context,
     _membership_context_select,
 )
@@ -53,7 +53,7 @@ from app.core.adapters.outbound.persistence.orm.telemetry import (
     SensorReadingRow,
 )
 from app.core.adapters.outbound.persistence.write_tx import write_tx
-from app.core.ports.repositories.auth_repository import AuthMembershipContext
+from app.core.ports.repositories.refresh_token_repository import SessionContextView
 
 
 DEV_MEMBER_ID = UUID("00000000-0000-7000-8000-000000000001")
@@ -72,7 +72,7 @@ DEV_DEVICE_COMMAND_ID = UUID("00000000-0000-7000-8000-000000000013")
 
 def ensure_dev_membership_context(
     session_factory: sessionmaker[Session],
-) -> AuthMembershipContext:
+) -> SessionContextView:
     """DEVELOPMENT TEST ONLY. Remove this dev seed path before production deployment."""
     membership_id = uuid7()
     members_t = MemberRow.__table__

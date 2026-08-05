@@ -89,8 +89,8 @@ def test_build_app_container_shares_single_engine_across_repositories(monkeypatc
         "store_queries": container.list_dashboard_stores_usecase.store_queries,
         # PostgresDeviceQueries — 도메인 서비스(AirconService) 경유.
         "device_queries": container.list_aircons_with_nodes_usecase._aircon_service.device_queries,
-        # PostgresAuthQueries
-        "auth_queries": container.resolve_mobile_session_usecase.auth_queries,
+        # PostgresSessionQueries
+        "session_queries": container.resolve_mobile_session_usecase.session_queries,
         # PostgresMemberQueries
         "member_queries": container.list_dashboard_users_usecase.member_queries,
         # PostgresWorkOrderQueries

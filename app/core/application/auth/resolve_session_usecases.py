@@ -27,7 +27,7 @@ from app.core.ports.external.dashboard_auth import (
     AdminTokenVerifier,
     DashboardSession,
 )
-from app.core.ports.queries.auth_queries import AuthQueries
+from app.core.ports.queries.session_queries import SessionQueries
 
 
 class ResolveMobileSessionUsecase:
@@ -35,10 +35,10 @@ class ResolveMobileSessionUsecase:
 
     def __init__(
         self,
-        auth_queries: AuthQueries,
+        session_queries: SessionQueries,
         token_verifier: TokenVerifier,
     ):
-        self.auth_queries = auth_queries
+        self.session_queries = session_queries
         self.token_verifier = token_verifier
 
     def execute(self, *, access_token: str, allow_inactive_store: bool = False) -> MobileSession:
@@ -64,7 +64,7 @@ class ResolveMobileSessionUsecase:
 
         # 2 토큰의 매장까지 좁혀 조회한다 — 다점포 회원이라 member_id 만으로는 못 고른다.
         context = ensure_session_context_allowed(
-            self.auth_queries.find_session_context(
+            self.session_queries.find_session_context(
                 claims.member_id,
                 claims.store_id,
             ),

@@ -55,7 +55,7 @@ clock 주입 규약 — P1-b. #5 · #6 · #7 이 이 규약을 따른다.
 
 근거는 하나다 — **점유자 1인의 철자를 규약으로 선언하지 않는다.** 두 철자가 실재할
 때 다수 쪽으로 맞췄지, "인라인 lambda 가 더 낫다/못하다"를 판정한 게 아니다.
-`get_store_status_snapshot_usecase` 가 혼자 `clock or (lambda:
+`get_mobile_home_usecase` 가 혼자 `clock or (lambda:
 datetime.now(timezone.utc))` 였던 것을 P1-b 에서 `= utc_now` 로 맞춘 것이 그 적용이다
 (동작 변화 없음 — `UTC` 는 `timezone.utc` 의 별칭이고, 이 usecase 에 `clock=None` 을
 넘기는 호출자가 없다). 속성 철자를 `self.clock` 으로 잡은 이유도 같다. 무엇보다 다음

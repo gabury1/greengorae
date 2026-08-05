@@ -216,7 +216,7 @@ class FakeUnitOfWork:
         return None
 
 
-class FakeAuthRepository:
+class FakeAuthPorts:
     def __init__(
         self,
         *,
@@ -361,7 +361,7 @@ def assert_error(exc_info, error_code):
 def test_social_login_with_active_membership_issues_session_tokens_and_persists_refresh_row():
     verifier = FakeSocialVerifier()
     tokens = FakeTokenService()
-    repo = FakeAuthRepository(context=membership_context())
+    repo = FakeAuthPorts(context=membership_context())
     usecase = SocialLoginUsecase(repo, repo, verifier, session_token_service(repo, tokens), clock=lambda: NOW)
 
     result = usecase.execute(provider="kakao", credential_type="access_token", credential="provider-token")
@@ -401,7 +401,7 @@ def test_social_login_with_active_membership_issues_session_tokens_and_persists_
 
 def test_social_login_passes_provider_client_id_to_verifier_for_platform_specific_oauth():
     verifier = FakeSocialVerifier()
-    repo = FakeAuthRepository(context=None)
+    repo = FakeAuthPorts(context=None)
     usecase = SocialLoginUsecase(
         repo,
         repo,
@@ -431,7 +431,7 @@ def test_social_login_passes_provider_client_id_to_verifier_for_platform_specifi
 
 def test_social_login_uses_configured_token_ttls():
     tokens = FakeTokenService()
-    repo = FakeAuthRepository(context=membership_context())
+    repo = FakeAuthPorts(context=membership_context())
     usecase = SocialLoginUsecase(
         repo,
         repo,
@@ -450,7 +450,7 @@ def test_social_login_uses_configured_token_ttls():
 
 def test_social_login_without_membership_returns_join_store_token_only():
     tokens = FakeTokenService()
-    repo = FakeAuthRepository(context=None)
+    repo = FakeAuthPorts(context=None)
     usecase = SocialLoginUsecase(
         repo,
         repo,
@@ -472,7 +472,7 @@ def test_social_login_without_membership_returns_join_store_token_only():
 
 def test_social_login_without_membership_uses_configured_join_store_token_ttl():
     tokens = FakeTokenService()
-    repo = FakeAuthRepository(context=None)
+    repo = FakeAuthPorts(context=None)
     usecase = SocialLoginUsecase(
         repo,
         repo,
@@ -494,7 +494,7 @@ def test_social_login_without_membership_uses_configured_join_store_token_ttl():
     ],
 )
 def test_social_login_rejects_suspended_or_withdrawn_member(member_record):
-    repo = FakeAuthRepository(member_record=member_record, context=None)
+    repo = FakeAuthPorts(member_record=member_record, context=None)
     usecase = SocialLoginUsecase(
         repo,
         repo,
@@ -511,7 +511,7 @@ def test_social_login_rejects_suspended_or_withdrawn_member(member_record):
 
 @pytest.mark.parametrize("store_status", ["INACTIVE", "ARCHIVED"])
 def test_social_login_rejects_existing_membership_on_non_active_store(store_status):
-    repo = FakeAuthRepository(context=membership_context(store_status=store_status))
+    repo = FakeAuthPorts(context=membership_context(store_status=store_status))
     usecase = SocialLoginUsecase(
         repo,
         repo,
@@ -528,7 +528,7 @@ def test_social_login_rejects_existing_membership_on_non_active_store(store_stat
 
 def test_social_login_allows_existing_membership_on_onboarding_store():
     # 연결 키 발급 시점(ONBOARDING)에도 소셜 로그인 세션은 살아 있어야 한다.
-    repo = FakeAuthRepository(context=membership_context(store_status="ONBOARDING"))
+    repo = FakeAuthPorts(context=membership_context(store_status="ONBOARDING"))
     usecase = SocialLoginUsecase(
         repo,
         repo,
@@ -545,7 +545,7 @@ def test_social_login_allows_existing_membership_on_onboarding_store():
 
 
 # ---------------------------------------------------------------------------
-# 발급 경로의 선행 토큰 걷기 — 옛 원자 `AuthRepository.issue` 가 갈린 자리
+# 발급 경로의 선행 토큰 걷기 — 옛 원자 `RefreshTokenRepository.issue` 가 갈린 자리
 # ---------------------------------------------------------------------------
 #
 # 구 `issue` 는 "선행 활성 토큰 일괄 폐기 UPDATE + INSERT" 를 한 저장소 메서드에 묶고
@@ -562,7 +562,7 @@ def test_social_login_revokes_the_prior_active_token_inside_one_transaction():
     활성 토큰이 둘이 되려다 `uq_refresh_tokens_active_member` 에서 터진다.
     """
     prior = refresh_row()
-    repo = FakeAuthRepository(context=membership_context(), stored_rows=(prior,))
+    repo = FakeAuthPorts(context=membership_context(), stored_rows=(prior,))
     usecase = SocialLoginUsecase(
         repo,
         repo,
@@ -590,7 +590,7 @@ def test_social_login_does_not_touch_an_already_revoked_token():
     새 로그인 때마다 덮여 감사 로그의 근거가 무너진다.
     """
     revoked_before = NOW - timedelta(days=1)
-    repo = FakeAuthRepository(
+    repo = FakeAuthPorts(
         context=membership_context(),
         stored_rows=(refresh_row(revoked_at=revoked_before),),
     )
@@ -612,7 +612,7 @@ def test_social_login_does_not_touch_an_already_revoked_token():
 def test_social_login_does_not_revoke_another_members_token():
     """걷는 축은 회원이다 — 경계가 없으면 남의 세션을 끊는다."""
     other_member = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a98")
-    repo = FakeAuthRepository(
+    repo = FakeAuthPorts(
         context=membership_context(),
         stored_rows=(refresh_row(member_id=other_member),),
     )
@@ -633,7 +633,7 @@ def test_social_login_does_not_revoke_another_members_token():
 class FakeRedeemStoreInvitationUsecase:
     """`RedeemStoreInvitationUsecase` 대역 — 소비 **트랜잭션**의 결과만 흉내 낸다.
 
-    2026-08-02 전에는 `FakeAuthRepository.redeem` 이 이 자리였다(원자 슬롯이 저장소에
+    2026-08-02 전에는 `FakeAuthPorts.redeem` 이 이 자리였다(원자 슬롯이 저장소에
     있었다). 소비 조율이 usecase 로 올라가면서 대역도 그 경계로 옮긴다 — `JoinStoreUsecase`
     가 보는 것은 "컨텍스트를 주는 협력자" 하나다.
 
@@ -653,7 +653,7 @@ class FakeRedeemStoreInvitationUsecase:
 
 def test_join_store_verifies_join_token_uses_invitation_transaction_and_issues_session():
     tokens = FakeTokenService()
-    repo = FakeAuthRepository()
+    repo = FakeAuthPorts()
     redeem = FakeRedeemStoreInvitationUsecase(membership_context())
     # 소비 트랜잭션은 `redeem` 이 자기 안에서 지고, 세션 발급의 경계는 저장소 슬롯
     # (`replace_active`)이 진다 — 유스케이스는 어느 쪽도 열지 않는다(2026-08-04).
@@ -681,7 +681,7 @@ def test_join_store_verifies_join_token_uses_invitation_transaction_and_issues_s
 
 @pytest.mark.parametrize("store_status", ["INACTIVE", "ARCHIVED"])
 def test_join_store_rejects_non_active_store_after_transaction_result(store_status):
-    repo = FakeAuthRepository()
+    repo = FakeAuthPorts()
     redeem = FakeRedeemStoreInvitationUsecase(membership_context(store_status=store_status))
     usecase = JoinStoreUsecase(redeem, FakeTokenService(), session_token_service(repo), clock=lambda: NOW)
 
@@ -693,7 +693,7 @@ def test_join_store_rejects_non_active_store_after_transaction_result(store_stat
 
 def test_join_store_allows_onboarding_store_and_issues_session():
     # 연결 키는 ONBOARDING 매장에서 발급되므로, 소비 직후 세션 발급까지 통과해야 한다.
-    repo = FakeAuthRepository()
+    repo = FakeAuthPorts()
     redeem = FakeRedeemStoreInvitationUsecase(membership_context(store_status="ONBOARDING"))
     usecase = JoinStoreUsecase(redeem, FakeTokenService(), session_token_service(repo), clock=lambda: NOW)
 
@@ -713,7 +713,7 @@ def test_join_store_staff_invite_on_onboarding_store_creates_active_staff_member
         "staff",
         NOW + timedelta(minutes=15),
     )
-    repo = FakeAuthRepository()
+    repo = FakeAuthPorts()
     redeem = FakeRedeemStoreInvitationUsecase(
         membership_context(store_status="ONBOARDING", store_role="staff")
     )
@@ -727,7 +727,7 @@ def test_join_store_staff_invite_on_onboarding_store_creates_active_staff_member
 
 
 def test_dev_auth_token_disabled_rejects_token_issuance():
-    repo = FakeAuthRepository(context=membership_context())
+    repo = FakeAuthPorts(context=membership_context())
     usecase = DevAuthTokenUsecase(
         repo,
         repo,
@@ -745,7 +745,7 @@ def test_dev_auth_token_disabled_rejects_token_issuance():
 
 def test_dev_auth_token_issues_session_for_existing_active_membership():
     tokens = FakeTokenService()
-    repo = FakeAuthRepository(context=membership_context())
+    repo = FakeAuthPorts(context=membership_context())
     usecase = DevAuthTokenUsecase(
         repo,
         repo,
@@ -780,7 +780,7 @@ def test_dev_auth_token_issues_session_for_existing_active_membership():
 
 def test_dev_auth_token_without_ids_creates_or_reuses_dev_membership_context():
     tokens = FakeTokenService()
-    repo = FakeAuthRepository(context=membership_context())
+    repo = FakeAuthPorts(context=membership_context())
     usecase = DevAuthTokenUsecase(
         repo, repo, session_token_service(repo, tokens), enabled=True, clock=lambda: NOW
     )
@@ -795,7 +795,7 @@ def test_dev_auth_token_without_ids_creates_or_reuses_dev_membership_context():
 
 def test_refresh_revalidates_refresh_row_context_and_rotates_refresh_token():
     tokens = FakeTokenService()
-    repo = FakeAuthRepository(context=membership_context(), refresh_row=refresh_row())
+    repo = FakeAuthPorts(context=membership_context(), refresh_row=refresh_row())
     usecase = RefreshTokenUsecase(
         repo,
         repo,
@@ -849,7 +849,7 @@ def test_refresh_of_a_row_revoked_after_the_precheck_is_rejected_and_commits_not
     실수로 `revoke`(조용히 멱등)를 쓰게 바뀌어도 초록이다 — 그 순간 훔친 refresh 로 새
     세션이 발급되고 새 행까지 커밋된다. 여기서는 그 둘이 다 빨개진다.
     """
-    repo = FakeAuthRepository(
+    repo = FakeAuthPorts(
         context=membership_context(),
         refresh_row=refresh_row(),
         stored_rows=(refresh_row(revoked_at=NOW - timedelta(seconds=1)),),
@@ -875,7 +875,7 @@ def test_refresh_of_a_row_revoked_after_the_precheck_is_rejected_and_commits_not
 
 def test_refresh_uses_configured_token_ttls():
     tokens = FakeTokenService()
-    repo = FakeAuthRepository(context=membership_context(), refresh_row=refresh_row())
+    repo = FakeAuthPorts(context=membership_context(), refresh_row=refresh_row())
     usecase = RefreshTokenUsecase(
         repo,
         repo,
@@ -909,7 +909,7 @@ def test_refresh_uses_configured_token_ttls():
     ],
 )
 def test_refresh_rejects_unknown_revoked_expired_or_member_mismatched_refresh_row(row, expected_error):
-    repo = FakeAuthRepository(context=membership_context(), refresh_row=row)
+    repo = FakeAuthPorts(context=membership_context(), refresh_row=row)
     usecase = RefreshTokenUsecase(
         repo, repo, FakeTokenService(), session_token_service(repo), clock=lambda: NOW
     )
@@ -931,7 +931,7 @@ def test_refresh_of_a_revoked_row_leaves_a_security_signal(caplog):
     에러 코드만 재면 이 `logger.warning` 을 통째로 지워도 초록이다 — 훔친 토큰이 쓰인 것을
     운영에서 볼 방법이 사라지는데 아무 데도 안 빨개진다.
     """
-    repo = FakeAuthRepository(context=membership_context(), refresh_row=refresh_row(revoked_at=NOW))
+    repo = FakeAuthPorts(context=membership_context(), refresh_row=refresh_row(revoked_at=NOW))
     usecase = RefreshTokenUsecase(
         repo, repo, FakeTokenService(), session_token_service(repo), clock=lambda: NOW
     )
@@ -948,7 +948,7 @@ def test_refresh_of_a_revoked_row_leaves_a_security_signal(caplog):
 
 def test_refresh_reuse_signal_carries_a_fingerprint_not_the_token_id(caplog):
     """로그가 토큰 재발급의 재료가 되면 안 된다 — 원문 대신 지문만 싣는다."""
-    repo = FakeAuthRepository(context=membership_context(), refresh_row=refresh_row(revoked_at=NOW))
+    repo = FakeAuthPorts(context=membership_context(), refresh_row=refresh_row(revoked_at=NOW))
     usecase = RefreshTokenUsecase(
         repo, repo, FakeTokenService(), session_token_service(repo), clock=lambda: NOW
     )
@@ -972,7 +972,7 @@ def test_refresh_of_an_expired_row_leaves_no_security_signal(caplog):
     둘을 `is_usable(now)` 하나로 접으면 에러 코드는 여전히 갈려 나가므로 다른 그물은 전부
     초록인데, 만료가 탈취로 둔갑해 security 로그가 잡음으로 채워진다.
     """
-    repo = FakeAuthRepository(
+    repo = FakeAuthPorts(
         context=membership_context(),
         refresh_row=refresh_row(expires_at=NOW - timedelta(seconds=1)),
     )
@@ -988,9 +988,7 @@ def test_refresh_of_an_expired_row_leaves_no_security_signal(caplog):
 
 @pytest.mark.parametrize("store_status", ["INACTIVE", "ARCHIVED"])
 def test_refresh_rejects_context_on_non_active_store(store_status):
-    repo = FakeAuthRepository(
-        context=membership_context(store_status=store_status), refresh_row=refresh_row()
-    )
+    repo = FakeAuthPorts(context=membership_context(store_status=store_status), refresh_row=refresh_row())
     usecase = RefreshTokenUsecase(
         repo, repo, FakeTokenService(), session_token_service(repo), clock=lambda: NOW
     )
@@ -1002,9 +1000,7 @@ def test_refresh_rejects_context_on_non_active_store(store_status):
 
 
 def test_refresh_allows_context_on_onboarding_store():
-    repo = FakeAuthRepository(
-        context=membership_context(store_status="ONBOARDING"), refresh_row=refresh_row()
-    )
+    repo = FakeAuthPorts(context=membership_context(store_status="ONBOARDING"), refresh_row=refresh_row())
     tokens = FakeTokenService()
     usecase = RefreshTokenUsecase(
         repo,
@@ -1020,12 +1016,12 @@ def test_refresh_allows_context_on_onboarding_store():
 
 
 def test_logout_revokes_refresh_token_and_treats_already_revoked_row_as_success():
-    active_repo = FakeAuthRepository(refresh_row=refresh_row())
+    active_repo = FakeAuthPorts(refresh_row=refresh_row())
     active_usecase = LogoutUsecase(active_repo, FakeTokenService(), clock=lambda: NOW)
 
     active_result = active_usecase.execute(refresh_token="refresh-token")
 
-    revoked_repo = FakeAuthRepository(refresh_row=refresh_row(revoked_at=NOW))
+    revoked_repo = FakeAuthPorts(refresh_row=refresh_row(revoked_at=NOW))
     revoked_usecase = LogoutUsecase(revoked_repo, FakeTokenService(), clock=lambda: NOW)
     revoked_result = revoked_usecase.execute(refresh_token="refresh-token")
 
@@ -1065,7 +1061,7 @@ def test_logout_rejects_unknown_or_mismatched_refresh_token_rows(row, expected_e
     그 인자를 재려고 더블에 어긋난 행을 심으면 U 슬롯의 부재 경로가 같은 코드를 던져
     **무엇이 잡았는지 구별이 안 된다**. 살아 있는 대조는 `member_id` 하나다.
     """
-    repo = FakeAuthRepository(refresh_row=row)
+    repo = FakeAuthPorts(refresh_row=row)
     usecase = LogoutUsecase(repo, FakeTokenService(), clock=lambda: NOW)
 
     with pytest.raises(AppException) as exc_info:
@@ -1085,7 +1081,7 @@ def test_logout_of_an_expired_row_succeeds_and_still_revokes_it():
     있으면 부분 유니크상 활성 슬롯을 차지한다. `revoke` 는 만료 여부를 안 보므로 검사를
     걷는 것만으로 이 동작이 나온다.
     """
-    repo = FakeAuthRepository(refresh_row=refresh_row(expires_at=NOW - timedelta(seconds=1)))
+    repo = FakeAuthPorts(refresh_row=refresh_row(expires_at=NOW - timedelta(seconds=1)))
     usecase = LogoutUsecase(repo, FakeTokenService(), clock=lambda: NOW)
 
     result = usecase.execute(refresh_token="refresh-token")
@@ -1097,7 +1093,7 @@ def test_logout_of_an_expired_row_succeeds_and_still_revokes_it():
 def test_logout_rejects_a_row_whose_id_is_not_the_submitted_one():
     """**조회가 엉뚱한 행을 줘도 걸러진다** — `matches` 의 `token_id` 비교가 그것을 진다.
 
-    포트 계약(`AuthRepository.find`)은 *"토큰 하나를 찾는다"* 까지만 말하고 **반환 행의 `id`
+    포트 계약(`RefreshTokenRepository.find`)은 *"토큰 하나를 찾는다"* 까지만 말하고 **반환 행의 `id`
     가 인자와 같다고 약속하지 않는다.** 오늘 Postgres 구현이 `WHERE id = :token_id` 인 것은
     그 구현의 성질이지 계약이 아니고, 실제로 이 파일의 더블은 인자를 무시한다.
 
@@ -1106,7 +1102,7 @@ def test_logout_rejects_a_row_whose_id_is_not_the_submitted_one():
     그래야 이 그물이 "다른 이유로 난 예외"에 속지 않는다.
     """
     other_id = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a98")
-    repo = FakeAuthRepository(
+    repo = FakeAuthPorts(
         refresh_row=refresh_row(token_id=other_id),
         stored_rows=(refresh_row(),),
     )
@@ -1121,7 +1117,7 @@ def test_logout_rejects_a_row_whose_id_is_not_the_submitted_one():
 
 def test_logout_leaves_an_audit_trail_with_a_fingerprint(caplog):
     """로그아웃은 감사 대상이다 — 누가 언제 세션을 끊었는지가 남아야 한다."""
-    repo = FakeAuthRepository(refresh_row=refresh_row())
+    repo = FakeAuthPorts(refresh_row=refresh_row())
     usecase = LogoutUsecase(repo, FakeTokenService(), clock=lambda: NOW)
 
     with caplog.at_level("INFO"):
@@ -1143,7 +1139,7 @@ def test_logout_of_an_already_revoked_row_still_leaves_an_audit_trail(caplog):
     무엇을 바꿨나가 아니라 누가 무엇을 요구했나의 기록이다. 짝인 테스트가 "남는다"만 재면
     이 갈래에서 감사가 사라져도 초록이라, 두 번째 호출을 따로 잰다.
     """
-    repo = FakeAuthRepository(refresh_row=refresh_row(revoked_at=NOW))
+    repo = FakeAuthPorts(refresh_row=refresh_row(revoked_at=NOW))
     usecase = LogoutUsecase(repo, FakeTokenService(), clock=lambda: NOW)
 
     with caplog.at_level("INFO"):
@@ -1156,7 +1152,7 @@ def test_logout_of_an_already_revoked_row_still_leaves_an_audit_trail(caplog):
 
 def test_logout_that_rejects_leaves_no_audit_trail(caplog):
     """안 끊었는데 끊었다고 남으면 감사가 거짓이 된다 — device 갈래의 같은 판례를 따른다."""
-    repo = FakeAuthRepository(refresh_row=None)
+    repo = FakeAuthPorts(refresh_row=None)
     usecase = LogoutUsecase(repo, FakeTokenService(), clock=lambda: NOW)
 
     with caplog.at_level("INFO"), pytest.raises(AppException):
@@ -1167,7 +1163,7 @@ def test_logout_that_rejects_leaves_no_audit_trail(caplog):
 
 
 def test_get_current_session_verifies_access_token_revalidates_db_and_returns_session_with_auth_me_data():
-    repo = FakeAuthRepository(context=membership_context())
+    repo = FakeAuthPorts(context=membership_context())
     usecase = ResolveMobileSessionUsecase(repo, FakeTokenService())
 
     result = usecase.execute(access_token="access-token")
@@ -1212,7 +1208,7 @@ def test_get_current_session_verifies_access_token_revalidates_db_and_returns_se
 def test_get_current_session_rejects_access_token_context_mismatch(claims):
     tokens = FakeTokenService()
     tokens.access_to_verify = claims
-    usecase = ResolveMobileSessionUsecase(FakeAuthRepository(context=membership_context()), tokens)
+    usecase = ResolveMobileSessionUsecase(FakeAuthPorts(context=membership_context()), tokens)
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(access_token="access-token")
@@ -1222,7 +1218,7 @@ def test_get_current_session_rejects_access_token_context_mismatch(claims):
 
 def test_get_current_session_rejects_invalid_token_and_non_active_store():
     usecase = ResolveMobileSessionUsecase(
-        FakeAuthRepository(context=membership_context(store_status="INACTIVE")),
+        FakeAuthPorts(context=membership_context(store_status="INACTIVE")),
         FakeTokenService(),
     )
 
@@ -1238,7 +1234,7 @@ def test_get_current_session_rejects_invalid_token_and_non_active_store():
 def test_get_current_session_allows_onboarding_store():
     # 온보딩 중 매장에 연결된 세션도 /auth/me·모바일 요청이 계속 동작해야 한다.
     usecase = ResolveMobileSessionUsecase(
-        FakeAuthRepository(context=membership_context(store_status="ONBOARDING")),
+        FakeAuthPorts(context=membership_context(store_status="ONBOARDING")),
         FakeTokenService(),
     )
 
@@ -1251,7 +1247,7 @@ def test_get_current_session_allows_onboarding_store():
 @pytest.mark.parametrize("store_status", ["INACTIVE", "ARCHIVED"])
 def test_get_current_session_can_skip_store_status_gate_for_settings(store_status):
     usecase = ResolveMobileSessionUsecase(
-        FakeAuthRepository(context=membership_context(store_status=store_status)),
+        FakeAuthPorts(context=membership_context(store_status=store_status)),
         FakeTokenService(),
     )
 
@@ -1267,7 +1263,7 @@ def test_get_current_session_rejects_when_member_has_no_membership_for_store():
     다른 매장을 가리키는 토큰(=그 매장 멤버가 아님)은 여기서 막힌다. 실 SQL 격리는
     tests/integration/test_mobile_store_isolation_db.py 에서 2매장으로 검증.
     """
-    usecase = ResolveMobileSessionUsecase(FakeAuthRepository(context=None), FakeTokenService())
+    usecase = ResolveMobileSessionUsecase(FakeAuthPorts(context=None), FakeTokenService())
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(access_token="access-token")
@@ -1277,7 +1273,7 @@ def test_get_current_session_rejects_when_member_has_no_membership_for_store():
 
 def test_get_current_session_rejects_archived_membership_context():
     usecase = ResolveMobileSessionUsecase(
-        FakeAuthRepository(context=membership_context(membership_status="archived")),
+        FakeAuthPorts(context=membership_context(membership_status="archived")),
         FakeTokenService(),
     )
 

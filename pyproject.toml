@@ -141,8 +141,6 @@ type = "independence"
 modules = [
     "app.core.adapters.outbound.persistence.postgres_admin_auth_repository",
     "app.core.adapters.outbound.persistence.postgres_aircon_repository",
-    "app.core.adapters.outbound.persistence.postgres_auth_queries",
-    "app.core.adapters.outbound.persistence.postgres_auth_repository",
     "app.core.adapters.outbound.persistence.postgres_control_policy_repository",
     "app.core.adapters.outbound.persistence.postgres_control_zone_queries",
     "app.core.adapters.outbound.persistence.postgres_device_command_queries",
@@ -157,7 +155,9 @@ modules = [
     "app.core.adapters.outbound.persistence.postgres_membership_queries",
     "app.core.adapters.outbound.persistence.postgres_membership_repository",
     "app.core.adapters.outbound.persistence.postgres_node_repository",
+    "app.core.adapters.outbound.persistence.postgres_refresh_token_repository",
     "app.core.adapters.outbound.persistence.postgres_schema_readiness",
+    "app.core.adapters.outbound.persistence.postgres_session_queries",
     "app.core.adapters.outbound.persistence.postgres_store_invitation_repository",
     "app.core.adapters.outbound.persistence.postgres_store_queries",
     "app.core.adapters.outbound.persistence.postgres_store_repository",
@@ -170,7 +170,7 @@ modules = [
 ignore_imports = [
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_admin_auth_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_aircon_repository",
-    "app.common.container -> app.core.adapters.outbound.persistence.postgres_auth_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.postgres_refresh_token_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_control_policy_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_control_zone_queries",
     "app.common.container -> app.core.adapters.outbound.persistence.postgres_device_command_repository",

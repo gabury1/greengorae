@@ -2,7 +2,7 @@
 
 `app/common/clock.py` 의 규약 §2·§3 을 AST 로 지킨다. 규약이 산문으로만 있으면
 다음 엔티티 전환(#5 RefreshToken · #6 Member/Membership · #7 Store)이 각자 다른
-철자를 들여올 수 있다 — 파일럿에서 실제로 그랬다(`get_store_status_snapshot_usecase`
+철자를 들여올 수 있다 — 파일럿에서 실제로 그랬다(`get_mobile_home_usecase`
 혼자 인라인 lambda 였다).
 
 **사정거리를 먼저 읽어라 — 세 구별을 함께 적는다(규약 §3 의 세 줄):**
@@ -202,10 +202,10 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
     "refresh_tokens": {
         # `created_at`·`revoked_at` 을 엔티티 값(앱 시계)으로 넣는 INSERT.
         # 컬럼 드리프트는 `test_orm_conventions.py` 의 `_CANON_CRUD_ADAPTERS` 가 잰다.
-        "app/core/adapters/outbound/persistence/postgres_auth_repository.py"
-        "::PostgresAuthRepository.create": "운영",
-        "app/core/adapters/outbound/persistence/postgres_auth_repository.py"
-        "::PostgresAuthRepository.update": "운영",
+        "app/core/adapters/outbound/persistence/postgres_refresh_token_repository.py"
+        "::PostgresRefreshTokenRepository.create": "운영",
+        "app/core/adapters/outbound/persistence/postgres_refresh_token_repository.py"
+        "::PostgresRefreshTokenRepository.update": "운영",
     },
     # 2026-08-01 항목 7(Store 정본화)이 들여왔다. 구
     # `postgres_store_repository.update_store_temperature_range` 는 `updated_at=func.now()`

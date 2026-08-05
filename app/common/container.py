@@ -51,7 +51,9 @@ from app.core.adapters.outbound.persistence.postgres_store_invitation_repository
     PostgresStoreInvitationRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_work_order_repository import PostgresWorkOrderRepository
-from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
+from app.core.adapters.outbound.persistence.postgres_refresh_token_repository import (
+    PostgresRefreshTokenRepository,
+)
 from app.core.domain.services.auth.session_token_service import SessionTokenService
 from app.core.domain.services.membership.store_invitation_issue_service import (
     StoreInvitationIssueService,
@@ -76,7 +78,7 @@ from app.core.adapters.outbound.persistence.postgres_schema_readiness import Pos
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 from app.core.adapters.outbound.persistence.postgres_member_queries import PostgresMemberQueries
 from app.core.adapters.outbound.persistence.postgres_membership_queries import PostgresMembershipQueries
-from app.core.adapters.outbound.persistence.postgres_auth_queries import PostgresAuthQueries
+from app.core.adapters.outbound.persistence.postgres_session_queries import PostgresSessionQueries
 from app.core.adapters.outbound.persistence.postgres_device_command_queries import (
     PostgresDeviceCommandQueries,
 )
@@ -140,7 +142,7 @@ from app.core.application import (
 )
 from app.core.application.store import (
     CreateStoreUsecase,
-    GetStoreStatusSnapshotUsecase,
+    GetMobileHomeUsecase,
     GetStoreSettingsUsecase,
     GetStoreDetailUsecase,
     GetStoreScheduleUsecase,
@@ -194,7 +196,7 @@ class AppContainer:
     refresh_token_usecase: RefreshTokenUsecase
     logout_usecase: LogoutUsecase
     resolve_mobile_session_usecase: ResolveMobileSessionUsecase
-    get_mobile_home_usecase: GetStoreStatusSnapshotUsecase
+    get_mobile_home_usecase: GetMobileHomeUsecase
     create_feedback_usecase: CreateFeedbackUsecase
     get_recent_events_usecase: GetRecentEventsUsecase
     get_mobile_settings_usecase: GetStoreSettingsUsecase
@@ -336,7 +338,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     work_order_queries = PostgresWorkOrderQueries(session_factory)
     member_queries = PostgresMemberQueries(session_factory)
     membership_queries = PostgresMembershipQueries(session_factory)
-    auth_queries = PostgresAuthQueries(session_factory)
+    session_queries = PostgresSessionQueries(session_factory)
     feedback_queries = PostgresFeedbackQueries(session_factory)
     control_zone_queries = PostgresControlZoneQueries(session_factory)
     insights_queries = PostgresInsightsQueries(session_factory)
@@ -371,9 +373,9 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 리프레시토큰은 auth 저장소가 담당한다. 전에는 앞 셋이 채널(모바일/대시보드) 기준으로
     # 넷으로 갈려 같은 `members`·`memberships` 행을 서로 다른 어휘로 읽고 썼다.
     member_repository = PostgresMemberRepository(session_factory)
-    # dev_seed_fn 주입: PostgresAuthRepository는 dev_seed 모듈을 모른다(어댑터가 다른
+    # dev_seed_fn 주입: PostgresRefreshTokenRepository는 dev_seed 모듈을 모른다(어댑터가 다른
     # 어댑터를 직접 부르지 않는다) — dev 전용 시드 실행 함수를 여기(조립기)에서만 배선한다.
-    auth_repository = PostgresAuthRepository(
+    refresh_token_repository = PostgresRefreshTokenRepository(
         session_factory, dev_seed_fn=dev_seed.ensure_dev_membership_context
     )
     auth_token_service = JwtAuthTokenService(
@@ -387,7 +389,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     # TTL 정책은 여기 한 번만 배선된다 — 전에는 유스케이스 넷이 각자 받아 도메인으로
     # 흘려보냈다(2026-08-05 에 발급 서비스가 흡수).
     session_token_service = SessionTokenService(
-        auth_repository,
+        refresh_token_repository,
         auth_token_service,
         access_token_ttl=access_token_ttl,
         refresh_token_ttl=refresh_token_ttl,
@@ -446,13 +448,13 @@ def build_app_container(settings: Settings) -> AppContainer:
         hub_status_usecase=HubStatusUsecase(command_service),
         social_login_usecase=SocialLoginUsecase(
             member_repository,
-            auth_queries,
+            session_queries,
             social_provider_verifier,
             session_token_service,
         ),
         dev_auth_token_usecase=DevAuthTokenUsecase(
-            auth_repository,
-            auth_queries,
+            refresh_token_repository,
+            session_queries,
             session_token_service,
             enabled=settings.enable_dev_auth_token,
         ),
@@ -462,14 +464,14 @@ def build_app_container(settings: Settings) -> AppContainer:
             session_token_service,
         ),
         refresh_token_usecase=RefreshTokenUsecase(
-            auth_repository,
-            auth_queries,
+            refresh_token_repository,
+            session_queries,
             auth_token_service,
             session_token_service,
         ),
-        logout_usecase=LogoutUsecase(auth_repository, auth_token_service),
-        resolve_mobile_session_usecase=ResolveMobileSessionUsecase(auth_queries, auth_token_service),
-        get_mobile_home_usecase=GetStoreStatusSnapshotUsecase(
+        logout_usecase=LogoutUsecase(refresh_token_repository, auth_token_service),
+        resolve_mobile_session_usecase=ResolveMobileSessionUsecase(session_queries, auth_token_service),
+        get_mobile_home_usecase=GetMobileHomeUsecase(
             store_queries,
             insights_queries,
             savings_estimate_service,

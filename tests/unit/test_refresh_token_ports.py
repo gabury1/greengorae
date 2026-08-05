@@ -6,10 +6,10 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.core.domain.models.auth.refresh_token import RefreshToken
-from app.core.ports.repositories.auth_repository import AuthRepository
+from app.core.ports.repositories.refresh_token_repository import RefreshTokenRepository
 from app.core.ports.contracts.session import SessionContextView, SessionMemberView, SessionStoreView
 
-from app.core.ports.queries.auth_queries import AuthQueries
+from app.core.ports.queries.session_queries import SessionQueries
 from app.core.ports.repositories.member_repository import MemberRepository
 from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository
 from app.core.ports.repositories.store_scope import UNSET, Unset
@@ -29,7 +29,7 @@ from app.core.ports.external.social_auth import SocialAccount, SocialCredential,
 NOW = datetime(2026, 7, 28, tzinfo=UTC)
 
 
-def test_auth_repository_port_models_are_frozen_and_match_auth_docs():
+def test_refresh_token_port_models_are_frozen_and_match_docs():
     member_id = uuid4()
     store_id = uuid4()
     membership_id = uuid4()
@@ -217,7 +217,7 @@ class FakeStoreInvitationRepository:
         raise NotImplementedError
 
 
-class FakeAuthRepository:
+class FakeAuthPorts:
     def find_first_store_session_context(
         self,
         member_id: UUID,
@@ -309,10 +309,10 @@ class FakeTokenService:
 def test_auth_protocols_accept_structural_implementations():
     assert isinstance(FakeMemberRepository(), MemberRepository)
     assert isinstance(FakeStoreInvitationRepository(), StoreInvitationRepository)
-    assert isinstance(FakeAuthRepository(), AuthRepository)
+    assert isinstance(FakeAuthPorts(), RefreshTokenRepository)
     # 정본(repositories)과 조회(queries)가 갈렸어도 같은 객체가 두 Protocol 을 모두 만족한다 —
     # 배선에서 같은 인스턴스를 두 번 넘길 수 있다는 사실을 여기서 고정한다.
-    assert isinstance(FakeAuthRepository(), AuthQueries)
+    assert isinstance(FakeAuthPorts(), SessionQueries)
     assert isinstance(FakeSocialProviderVerifier(), SocialProviderVerifier)
     assert isinstance(FakeTokenService(), TokenIssuer)
     assert isinstance(FakeTokenService(), TokenVerifier)

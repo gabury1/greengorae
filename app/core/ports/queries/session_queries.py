@@ -1,6 +1,6 @@
 """auth 도메인 조회 포트 계약 — 엔티티 하나로 답할 수 없는 투영만 진다.
 
-정본(`ports/repositories/auth_repository.py`)에서 갈라져 나왔다. 여기 있는 것들은
+정본(`ports/repositories/refresh_token_repository.py`)에서 갈라져 나왔다. 여기 있는 것들은
 member+membership+store 세 엔티티를 조인해 화면/세션용으로 조립한 투영이라
 어느 한 엔티티의 계약으로 되돌릴 수 없다. 반환 타입은 아직 read_model 그대로다 —
 이번 판은 이름과 자리만 가른다.
@@ -13,7 +13,7 @@ from app.core.ports.contracts.session import SessionContextView
 
 
 @runtime_checkable
-class AuthQueries(Protocol):
+class SessionQueries(Protocol):
     def find_first_store_session_context(
         self,
         member_id: UUID,

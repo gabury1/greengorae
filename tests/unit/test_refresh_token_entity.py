@@ -7,7 +7,7 @@
 ⚠️ **여기가 초록인 것으로 충분하지 않다.** `revoke_for_rotation` 의 거절 가드는 운영
 경로에서 재져야 의미가 있고, 그 그물은 `tests/unit/test_auth_usecases.py` 의
 `test_refresh_of_a_row_revoked_after_the_precheck_is_rejected_and_commits_nothing` 과
-`tests/integration/test_postgres_auth_repository_db.py` 의 동시 회전 테스트다. 가드를
+`tests/integration/test_postgres_refresh_token_repository_db.py` 의 동시 회전 테스트다. 가드를
 지웠을 때 그 둘이 빨개지는 것을 2026-08-02 에 뮤테이션으로 확인했다.
 """
 
@@ -80,7 +80,7 @@ class TestRevoke:
 
 
 class TestRevokeForRotation:
-    """구 원자 `AuthRepository.rotate` 의 CAS 판정이 내려온 자리.
+    """구 원자 `RefreshTokenRepository.rotate` 의 CAS 판정이 내려온 자리.
 
     `revoke` 와 갈리는 것은 멱등성 하나다 — 로그아웃은 중복 호출을 흡수해야 하고,
     회전은 흡수하면 훔친 토큰이 영원히 새 세션을 얻는다.

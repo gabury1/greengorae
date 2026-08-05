@@ -17,22 +17,22 @@ from app.core.adapters.outbound.persistence.orm.auth import (
 )
 from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.auth.refresh_token import RefreshToken
-from app.core.ports.repositories.auth_repository import (
+from app.core.ports.repositories.refresh_token_repository import (
     SessionContextView,
 )
 from app.core.ports.repositories.store_scope import UNSET, Unset
 
 
-class PostgresAuthRepository:
+class PostgresRefreshTokenRepository:
     """인증 저장소 어댑터 — refresh token 수명주기를 Postgres에 SQLAlchemy 표현식으로
-    구현한다(포트 `AuthRepository` 구현).
+    구현한다(포트 `RefreshTokenRepository` 구현).
 
     세션 컨텍스트 조회(`find_first_store_session_context`
-    ·`find_session_context`)는 조회 포트 `AuthQueries` 구현
-    (`postgres_auth_queries.PostgresAuthQueries`)으로 갈라져 나갔다 — 독립성 계약이
+    ·`find_session_context`)는 조회 포트 `SessionQueries` 구현
+    (`postgres_session_queries.PostgresSessionQueries`)으로 갈라져 나갔다 — 독립성 계약이
     파일 단위라 두 파일은 서로를 import 하지 않는다. 그때 함께 쓰던 조인 SELECT
     (`_membership_context_select`)와 행→값객체 매퍼(`_context`)는 접두사 없는 공유 모듈
-    `auth_membership_context`로 올라갔다.
+    `session_context_select`로 올라갔다.
 
     슬롯:
     - C `create` — 새 토큰 행 INSERT. 구 원자 `issue`/`rotate` 가 공유하던
@@ -45,7 +45,7 @@ class PostgresAuthRepository:
       모듈의 함수)은 이 저장소가 import하지 않는다 — container가 생성자로
       주입한 `dev_seed_fn` 콜러블을 호출만 한다. 이 저장소는 `dev_seed`가 무엇인지
       몰라도 되고(어댑터가 다른 어댑터를 아는 게 아니라 포트 뒤에서 협력하는 것), `dev_seed`
-      쪽은 `auth_membership_context`의 `_membership_context_select`/`_context`를 그대로
+      쪽은 `session_context_select`의 `_membership_context_select`/`_context`를 그대로
       재사용한다(dev 전용 코드가 프로덕션 코드를 아는 방향 — 반대는 아니다).
 
     메서드 하나 = `Session` 하나(open→flush→commit/rollback→close) — 메서드=트랜잭션

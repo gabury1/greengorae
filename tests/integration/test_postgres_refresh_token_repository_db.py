@@ -39,7 +39,9 @@ from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
 from app.common.error import AppException, AuthErrorCode
-from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
+from app.core.adapters.outbound.persistence.postgres_refresh_token_repository import (
+    PostgresRefreshTokenRepository,
+)
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
 from app.core.domain.models.auth.refresh_token import RefreshToken
 
@@ -76,8 +78,8 @@ def engine():
 
 
 @pytest.fixture()
-def repo(engine) -> PostgresAuthRepository:
-    return PostgresAuthRepository(sessionmaker(engine))
+def repo(engine) -> PostgresRefreshTokenRepository:
+    return PostgresRefreshTokenRepository(sessionmaker(engine))
 
 
 @pytest.fixture()
@@ -87,7 +89,7 @@ def uow(engine) -> SqlAlchemyUnitOfWork:
     return SqlAlchemyUnitOfWork(sessionmaker(engine))
 
 
-def _issue(repo: PostgresAuthRepository, uow: SqlAlchemyUnitOfWork, token: RefreshToken) -> None:
+def _issue(repo: PostgresRefreshTokenRepository, uow: SqlAlchemyUnitOfWork, token: RefreshToken) -> None:
     """구 원자 `issue` 와 같은 결과를 내는 **조립** — 프로덕션(`auth_service`)과 같은 순서.
 
     선행 활성 토큰을 걷을 때 만료 여부를 안 본다: 만료된 활성 행도 부분 유니크
@@ -100,7 +102,7 @@ def _issue(repo: PostgresAuthRepository, uow: SqlAlchemyUnitOfWork, token: Refre
 
 
 def _rotate(
-    repo: PostgresAuthRepository,
+    repo: PostgresRefreshTokenRepository,
     uow: SqlAlchemyUnitOfWork,
     old_id: UUID,
     new_token: RefreshToken,

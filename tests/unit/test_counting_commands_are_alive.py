@@ -385,7 +385,7 @@ _COMMAND_CENSUS: dict[str, int] = {
     # 쓰나" 를 재는 명령이 들어왔다(산문 명부를 대체한다). 개수는 우연히 같다.
     "app/core/adapters/outbound/persistence/membership_helpers.py": 1,
     "app/core/adapters/outbound/persistence/orm/store.py": 1,
-    "app/core/adapters/outbound/persistence/postgres_auth_repository.py": 1,
+    "app/core/adapters/outbound/persistence/postgres_refresh_token_repository.py": 1,
     # 2026-08-02 U 슬롯의 "무변경 PATCH 로도 `updated_at` 이 오른다" 대가가 안 드러나는
     # 근거를 다시 재는 명령이 들어왔다 — 전 판본은 "호출자가 하나뿐" 이라고 적었는데 해제
     # 경로가 두 번째 호출자로 들어오면서 그 근거가 거짓이 됐다.
@@ -423,7 +423,7 @@ _COMMAND_CENSUS: dict[str, int] = {
     "app/core/ports/repositories/aircon_repository.py": 1,
     # 2026-08-05 셋에서 둘로. `AuthRefreshToken` 을 세던 명령이 그 읽기 모델과 함께
     # 걷혔다(읽기 모델 자루 비우기) — 세는 대상이 없어진 명령은 남기지 않는다.
-    "app/core/ports/repositories/auth_repository.py": 2,
+    "app/core/ports/repositories/refresh_token_repository.py": 2,
     "app/core/ports/repositories/control_policy_repository.py": 1,
     "app/core/ports/repositories/device_command_repository.py": 1,
     "app/core/ports/repositories/feedback_repository.py": 1,

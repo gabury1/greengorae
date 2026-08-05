@@ -1,4 +1,4 @@
-"""PostgresAuthRepository — ORM 전환 후 SQL/Session 단언 유닛테스트 (O5).
+"""PostgresRefreshTokenRepository — ORM 전환 후 SQL/Session 단언 유닛테스트 (O5).
 
 전환 전 이 파일은 raw `engine.begin()`/`FakeEngine`+`FakeConnection` 기반으로
 전 메서드를 SQL 문자열 단언으로 커버했다. ORM 전환(§5-1 확장, §8 O5)으로
@@ -38,8 +38,10 @@ from sqlalchemy.dialects import postgresql
 
 from app.common.error import AppException, AuthErrorCode, MemberErrorCode
 from app.core.adapters.outbound.persistence import dev_seed
-from app.core.adapters.outbound.persistence.postgres_auth_queries import PostgresAuthQueries
-from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
+from app.core.adapters.outbound.persistence.postgres_session_queries import PostgresSessionQueries
+from app.core.adapters.outbound.persistence.postgres_refresh_token_repository import (
+    PostgresRefreshTokenRepository,
+)
 from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
 from app.core.adapters.outbound.persistence.postgres_store_invitation_repository import (
     PostgresStoreInvitationRepository,
@@ -300,13 +302,13 @@ def _issued(*, store_id=STORE_ID, role=StoreRole.OWNER, created_by=None) -> Stor
     )
 
 
-def _auth_repo(session: FakeSession) -> PostgresAuthRepository:
-    return PostgresAuthRepository(FakeSessionFactory(session))
+def _auth_repo(session: FakeSession) -> PostgresRefreshTokenRepository:
+    return PostgresRefreshTokenRepository(FakeSessionFactory(session))
 
 
-def _auth_queries(session: FakeSession) -> PostgresAuthQueries:
-    """조회 구현(`PostgresAuthQueries`) — 정본과 같은 session_factory 하나만 받는다."""
-    return PostgresAuthQueries(FakeSessionFactory(session))
+def _session_queries(session: FakeSession) -> PostgresSessionQueries:
+    """조회 구현(`PostgresSessionQueries`) — 정본과 같은 session_factory 하나만 받는다."""
+    return PostgresSessionQueries(FakeSessionFactory(session))
 
 
 def _registering(name, *, email, provider="kakao", subject="oauth-subject-1") -> Member:
@@ -375,7 +377,7 @@ class TestClaim:
 class TestFindActiveMembershipContext:
     def test_by_member_id_maps_row_to_context(self):
         session = FakeSession([FakeResult(value=membership_context_row(store_status="ONBOARDING"))])
-        repo = _auth_queries(session)
+        repo = _session_queries(session)
 
         context = repo.find_first_store_session_context(MEMBER_ID)
 
@@ -398,7 +400,7 @@ class TestFindActiveMembershipContext:
 
     def test_find_session_context_filters_by_store(self):
         session = FakeSession([FakeResult(value=membership_context_row(store_status="ACTIVE"))])
-        repo = _auth_queries(session)
+        repo = _session_queries(session)
 
         context = repo.find_session_context(MEMBER_ID, STORE_ID)
 
@@ -414,7 +416,7 @@ class TestFindActiveMembershipContext:
 
     def test_returns_none_when_no_active_membership(self):
         session = FakeSession([FakeResult(value=None)])
-        repo = _auth_queries(session)
+        repo = _session_queries(session)
 
         assert repo.find_first_store_session_context(MEMBER_ID) is None
 
@@ -423,7 +425,7 @@ def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context():
     results = [FakeResult() for _ in range(13)] + [FakeResult(value=membership_context_row())]
     session = FakeSession(results)
     # container와 동일하게 dev_seed_fn을 명시 주입 — 저장소는 dev_seed를 스스로 import하지 않는다.
-    repo = PostgresAuthRepository(
+    repo = PostgresRefreshTokenRepository(
         FakeSessionFactory(session), dev_seed_fn=dev_seed.ensure_dev_membership_context
     )
 
@@ -739,7 +741,7 @@ class TestRefreshTokenLifecycle:
 
     ⚠️ **여기는 그물의 절반이다.** FakeSession 은 SQL 을 발행하지 않으므로 술어가
     실제로 행을 고르는지·락이 걸리는지·부분 유니크가 지켜지는지를 재지 못한다. 그쪽은
-    `tests/integration/test_postgres_auth_repository_db.py`(실 DB)가 진다 — 전환 전에
+    `tests/integration/test_postgres_refresh_token_repository_db.py`(실 DB)가 진다 — 전환 전에
     그것부터 짠 이유가 이 구별이다("깨져도 초록"을 막는다).
     """
 
@@ -974,7 +976,7 @@ def test_membership_context_select_orders_by_first_joined_membership():
     것은 잡지만, 정렬을 통째로 지우면 운에 따라 통과한다 — 비결정이라 그렇다. 그래서 SQL 문자열
     자체를 여기서 못박는다. 둘이 짝이다.
     """
-    from app.core.adapters.outbound.persistence.auth_membership_context import (
+    from app.core.adapters.outbound.persistence.session_context_select import (
         _membership_context_select,
     )
 

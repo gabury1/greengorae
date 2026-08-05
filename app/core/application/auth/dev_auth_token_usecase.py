@@ -21,22 +21,22 @@ from app.common.error import AppException, AuthErrorCode
 from app.core.application.auth.helpers.session_builder import session_issued
 from app.core.domain.services.auth.session_token_service import SessionTokenService
 from app.core.ports.contracts.session import SessionIssued
-from app.core.ports.queries.auth_queries import AuthQueries
-from app.core.ports.repositories.auth_repository import AuthRepository
+from app.core.ports.queries.session_queries import SessionQueries
+from app.core.ports.repositories.refresh_token_repository import RefreshTokenRepository
 
 
 class DevAuthTokenUsecase:
     def __init__(
         self,
-        auth_repository: AuthRepository,
-        auth_queries: AuthQueries,
+        refresh_token_repository: RefreshTokenRepository,
+        session_queries: SessionQueries,
         session_token_service: SessionTokenService,
         *,
         enabled: bool = False,
         clock: Callable[[], datetime] = utc_now,
     ):
-        self.auth_repository = auth_repository
-        self.auth_queries = auth_queries
+        self.refresh_token_repository = refresh_token_repository
+        self.session_queries = session_queries
         self.session_token_service = session_token_service
         # 기본값을 `False` 로 둔다 — 배선이 빠뜨렸을 때 열리는 쪽이 아니라 닫히는 쪽이 안전하다.
         self.enabled = enabled
@@ -68,11 +68,11 @@ class DevAuthTokenUsecase:
         # 2 갈래 셋 — 둘 다 없으면 개발용 기본 멤버십(없으면 만든다), 한쪽만 있으면 반쪽짜리
         #   지정이라 거절, 둘 다 있으면 그 조합의 활성 소속을 조회한다.
         if member_id is None and store_id is None:
-            context = self.auth_repository.ensure_dev_membership_context()
+            context = self.refresh_token_repository.ensure_dev_membership_context()
         elif member_id is None or store_id is None:
             raise AppException(AuthErrorCode.AUTH_TOKEN_INVALID)
         else:
-            context = self.auth_queries.find_session_context(
+            context = self.session_queries.find_session_context(
                 member_id,
                 store_id,
             )

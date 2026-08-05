@@ -3,8 +3,8 @@
 목적: 허용된 컨텍스트에 세션 토큰쌍을 내주고, 소속이 아직 없는 회원에게는 가입 토큰을 준다.
 핵심 책임: 클레임을 세우고 refresh 행을 갈아 끼운 뒤 서명한다.
 경계: **트랜잭션을 열지 않는다**(Service 부품 §8). 폐기+삽입을 한 덩어리로 묶는 일은 저장
-      불변식이라 저장소가 진다(`AuthRepository.replace_active`).
-주요 협력자: AuthRepository(정본) · TokenIssuer(서명). 둘 다 포트라 JWT 도 DB 도 모른다.
+      불변식이라 저장소가 진다(`RefreshTokenRepository.replace_active`).
+주요 협력자: RefreshTokenRepository(정본) · TokenIssuer(서명). 둘 다 포트라 JWT 도 DB 도 모른다.
 
 **클래스인 이유**는 포트를 주입받기 때문이다(Service 부품 §1: *"포트를 주입받아야 하면
 클래스로 둔다. 주입 대상은 생성자에서 받는다"*). 2026-08-05 전에는 모듈 함수라 저장소·발급기·
@@ -30,7 +30,7 @@ from app.core.ports.external.auth_token import (
     RefreshTokenClaims,
     TokenIssuer,
 )
-from app.core.ports.repositories.auth_repository import AuthRepository
+from app.core.ports.repositories.refresh_token_repository import RefreshTokenRepository
 
 # access 는 짧게(탈취 노출 최소) · refresh 는 길게(재로그인 빈도) · 가입 토큰은 아주 짧게.
 ACCESS_TOKEN_TTL = timedelta(minutes=15)
@@ -41,7 +41,7 @@ JOIN_STORE_TOKEN_TTL = timedelta(minutes=10)
 class SessionTokenService:
     def __init__(
         self,
-        repository: AuthRepository,
+        repository: RefreshTokenRepository,
         token_issuer: TokenIssuer,
         *,
         access_token_ttl: timedelta = ACCESS_TOKEN_TTL,
