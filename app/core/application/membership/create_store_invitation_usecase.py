@@ -83,7 +83,7 @@ class CreateStoreInvitationUsecase:
         self._store_repository = store_repository
         self._unit_of_work = unit_of_work
         # 시크릿은 도메인이 아니다 — 소유자는 `Settings.invite_code_hash_secret` 이고
-        # 배선은 container 가 진다(`invite_code.py` 모듈 docstring).
+        # 배선은 container 가 진다(`InviteCode.hashed` docstring).
         self._invite_code_hash_secret = invite_code_hash_secret
         self.clock = clock
 
