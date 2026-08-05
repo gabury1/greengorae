@@ -104,16 +104,15 @@ class GetRecentEventsUsecase:
         page = sources[:limit]
         return RecentEventsPageResult(
             items=[self._result(source) for source in page],
-            next_cursor=self._encode_cursor(page[-1]) if has_more and page else None,
-        )
-
-    @staticmethod
-    def _encode_cursor(source: RecentEventSourceView) -> str:
-        """이번 페이지의 **마지막** 행을 다음 페이지의 시작 지점으로 싣는다."""
-        return RECENT_EVENTS_CURSOR.encode(
-            created_at=source.created_at.isoformat(),
-            source_type=source.source_type,
-            source_id=source.source_id,
+            next_cursor=(
+                RECENT_EVENTS_CURSOR.encode(
+                    created_at=page[-1].created_at.isoformat(),
+                    source_type=page[-1].source_type,
+                    source_id=page[-1].source_id,
+                )
+                if has_more and page
+                else None
+            ),
         )
 
     @staticmethod

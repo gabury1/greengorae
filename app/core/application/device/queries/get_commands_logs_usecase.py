@@ -72,10 +72,9 @@ class GetCommandsLogsUsecase:
             items=[CommandLogResult.of(command, now=now) for command in page],
             # 4. 더 볼 것이 있을 때만 지점을 싣는다 — 마지막 페이지에서 토큰을 주면
             #    클라이언트가 빈 페이지를 한 번 더 받는다.
-            next_cursor=self._encode(page[-1]) if has_more and page else None,
+            next_cursor=(
+                COMMAND_LOGS_CURSOR.encode(created_at=page[-1].created_at.isoformat(), id=str(page[-1].id))
+                if has_more and page
+                else None
+            ),
         )
-
-    @staticmethod
-    def _encode(command) -> str:
-        """이번 페이지의 **마지막** 행을 다음 페이지의 시작 지점으로 싣는다."""
-        return COMMAND_LOGS_CURSOR.encode(created_at=command.created_at.isoformat(), id=str(command.id))

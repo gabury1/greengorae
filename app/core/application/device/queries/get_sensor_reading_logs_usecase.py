@@ -54,13 +54,9 @@ class GetSensorReadingLogsUsecase:
         # 3. 화면 모양으로 옮기고, 더 볼 것이 있을 때만 지점을 싣는다.
         return SensorReadingLogsPageResult(
             items=[SensorReadingLogResult.of(view) for view in page],
-            next_cursor=self._encode(page[-1]) if has_more and page else None,
+            next_cursor=(
+                SENSOR_READING_LOGS_CURSOR.encode(measured_at=page[-1].measured_at, id=page[-1].id)
+                if has_more and page
+                else None
+            ),
         )
-
-    @staticmethod
-    def _encode(view) -> str:
-        """이번 페이지의 **마지막** 행을 다음 페이지의 시작 지점으로 싣는다.
-
-        `measured_at` 은 뷰에서 이미 ISO 문자열이라 그대로 싣는다.
-        """
-        return SENSOR_READING_LOGS_CURSOR.encode(measured_at=view.measured_at, id=view.id)
