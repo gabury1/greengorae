@@ -33,3 +33,15 @@ class SensorReadingLogResult(BaseModel):
             measured_at=view.measured_at,
             extra=view.extra,
         )
+
+
+class SensorReadingLogsPageResult(BaseModel):
+    """센서 측정 로그 한 페이지.
+
+    `next_cursor` 규약은 `CommandLogsPageResult` 와 같다 — 없으면 마지막 페이지다.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    items: list[SensorReadingLogResult]
+    next_cursor: str | None = None

@@ -46,6 +46,10 @@ from app.common.dependencies import (
     get_update_dashboard_member_usecase,
     get_work_order_detail_usecase,
 )
+from app.core.application.device.result import (
+    CommandLogsPageResult,
+    SensorReadingLogsPageResult,
+)
 from app.common.response import success
 from app.core.adapters.inbound.dto.dashboard_request import (
     CreateAirconRequest,
@@ -327,7 +331,7 @@ def get_store_detail(
 
 
 @dashboard_router.get(
-    "/stores/{store_id}/readings", response_model=SuccessResponse[SensorReadingLogsResponse]
+    "/stores/{store_id}/readings", response_model=SuccessResponse[SensorReadingLogsPageResult]
 )
 def get_sensor_reading_logs(
     store_id: str,
@@ -336,17 +340,10 @@ def get_sensor_reading_logs(
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetSensorReadingLogsUsecase = Depends(get_dashboard_sensor_reading_logs_usecase),
 ):
-    return SuccessResponse(
-        data=SensorReadingLogsResponse(
-            items=usecase.execute(store_id=store_id, limit=limit, cursor=cursor),
-            # 저장소가 `list` 만 줘서 다음 커서를 만들 재료가 없다 — 2페이지를 못 넘긴다.
-            # 고치려면 저장소 계약부터 바뀐다(별건).
-            next_cursor=None,
-        )
-    )
+    return SuccessResponse(data=usecase.execute(store_id=store_id, limit=limit, cursor=cursor))
 
 
-@dashboard_router.get("/stores/{store_id}/commands", response_model=SuccessResponse[CommandLogsResponse])
+@dashboard_router.get("/stores/{store_id}/commands", response_model=SuccessResponse[CommandLogsPageResult])
 def get_commands_logs(
     store_id: str,
     limit: int = Query(default=50, ge=1, le=200),
@@ -354,13 +351,7 @@ def get_commands_logs(
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetCommandsLogsUsecase = Depends(get_dashboard_commands_logs_usecase),
 ):
-    return SuccessResponse(
-        data=CommandLogsResponse(
-            # 만료 표시 판정은 유즈케이스가 태운다(`DeviceCommand.effective_status`).
-            items=usecase.execute(store_id=store_id, limit=limit, cursor=cursor),
-            next_cursor=None,  # 위 센서 로그와 같은 이유
-        )
-    )
+    return SuccessResponse(data=usecase.execute(store_id=store_id, limit=limit, cursor=cursor))
 
 
 @dashboard_router.post("/stores/{store_id}/commands", response_model=SuccessResponse[ManualControlResponse])

@@ -18,8 +18,9 @@
 from __future__ import annotations
 
 from datetime import datetime
+from uuid import UUID
 
-from sqlalchemy import Text, cast, exists, func, insert, select, update
+from sqlalchemy import Text, cast, exists, func, insert, literal, select, true, tuple_, update
 from sqlalchemy.engine import Engine
 
 from app.common.error import AppException, StoreErrorCode
@@ -37,6 +38,7 @@ from app.core.adapters.outbound.persistence.row_converters import (
 )
 from app.core.domain.models import CommandLog, SensorReading
 from app.core.ports.contracts.dashboard import SensorReadingLogView
+from app.core.ports.repositories.store_scope import UNSET, Unset
 from app.core.ports.repositories.telemetry_repository import (
     CommandLogOutcome,
     TelemetryRepository,
@@ -224,15 +226,12 @@ class PostgresTelemetryRepository(TelemetryRepository):
         self,
         store_id: str,
         limit: int = 100,
-        cursor: str | None = None,
+        after: tuple[datetime, str] | Unset = UNSET,
     ) -> list[SensorReadingLogView]:
-        # D-telemetry 발견(버그, 은수 판단 대기 — 판정 아님): `cursor` 인자가 시그니처엔
-        # 있지만 아래 쿼리 어디에서도 쓰이지 않는다. 호출부
-        # `get_sensor_reading_logs_usecase.py`는 자기 docstring에서 "커서 페이지네이션으로
-        # 조회"라 밝히고 실제로 `cursor`를 그대로 이 메서드에 전달하는데, 여기서 조용히
-        # 버려진다 — 매 호출이 항상 최신 `limit`건만 반환해 두 번째 페이지 요청도 첫
-        # 페이지와 같은 결과를 받는다. 동작 변경(실제 커서 필터 추가)은 응답 계약에
-        # 영향을 줄 수 있어 이번 작업 범위에서 고치지 않는다 — 사실만 남긴다.
+        # 2026-08-05: keyset 을 실제로 건다. 그전에는 `cursor` 를 받아 놓고 쿼리 어디에서도
+        # 안 써서 두 번째 페이지 요청이 첫 페이지를 받았다. 응답 계약이 움직일까 봐 미뤄
+        # 뒀던 것인데, 재보니 대시보드는 `next_cursor` 를 읽지도 보내지도 않는다
+        # (`{ items: … }` 로만 받는다) — 커서 없는 첫 페이지 동작은 그대로다.
         stores = StoreRow.__table__
         sensor_readings = SensorReadingRow.__table__
         nodes = NodeRow.__table__
@@ -279,6 +278,14 @@ class PostgresTelemetryRepository(TelemetryRepository):
                         )
                     )
                     .where(nodes.c.node_type == "SENSOR_NODE")
+                    # keyset — 지점보다 **과거**인 행만. 정렬이 둘 다 DESC 라 단일 튜플
+                    # 비교로 성립한다.
+                    .where(
+                        tuple_(sensor_readings.c.measured_at, sensor_readings.c.id)
+                        < tuple_(literal(after[0]), literal(UUID(after[1])))
+                        if after is not UNSET
+                        else true()
+                    )
                     .order_by(sensor_readings.c.measured_at.desc(), sensor_readings.c.id.desc())
                     .limit(limit)
                 )

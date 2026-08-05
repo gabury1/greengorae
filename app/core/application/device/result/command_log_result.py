@@ -64,3 +64,16 @@ def _maybe(value: UUID | None) -> str | None:
 
 def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
+
+
+class CommandLogsPageResult(BaseModel):
+    """명령 로그 한 페이지.
+
+    `next_cursor` 는 **다음 요청에 그대로 되돌려주는 불투명 토큰**이다. 없으면 마지막
+    페이지다 — 값이 있는데 다음이 없으면 클라이언트가 빈 페이지를 한 번 더 받는다.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    items: list[CommandLogResult]
+    next_cursor: str | None = None

@@ -9,12 +9,10 @@
 """
 
 from datetime import datetime
-from typing import Generic, Literal, Optional, TypeVar
+from typing import Generic, Literal, TypeVar
 from uuid import UUID
 
 from pydantic import BaseModel
-
-from app.core.application.device.result import CommandLogResult, SensorReadingLogResult
 
 
 DataT = TypeVar("DataT")
@@ -38,18 +36,6 @@ class StoreInvitationRevokedResponse(BaseModel):
     store_id: UUID
     invite_role: str
     revoked_count: int
-
-
-class SensorReadingLogsResponse(BaseModel):
-    # 항목은 응용이 조립한다(`SensorReadingLogResult`) — 이 봉투는 페이지 모양만 진다.
-    items: list[SensorReadingLogResult]
-    next_cursor: Optional[str] = None  # 커서 페이지네이션 — None이면 마지막 페이지
-
-
-class CommandLogsResponse(BaseModel):
-    # 항목은 응용이 조립한다(`CommandLogResult`) — 만료 표시 판정도 그쪽이 태운다.
-    items: list[CommandLogResult]
-    next_cursor: Optional[str] = None
 
 
 class ManualControlResponse(BaseModel):

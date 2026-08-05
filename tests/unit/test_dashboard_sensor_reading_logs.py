@@ -1,5 +1,6 @@
 import pytest
 
+from app.core.ports.repositories.store_scope import UNSET
 from app.common.error import AppException, StoreErrorCode
 from app.core.application.device import GetSensorReadingLogsUsecase
 from app.core.ports.contracts.dashboard import SensorReadingLogView
@@ -40,11 +41,14 @@ def test_get_sensor_reading_logs_returns_store_scoped_sensor_readings():
 
     result = usecase.execute(store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68", limit=100, cursor=None)
 
-    assert repo.calls == [("018ff6f2-7b4a-7000-8d84-54c93f5b8a68", 100, None)]
+    # `limit + 1` 로 읽는다 — 그래야 다음 페이지가 있는지 안다(2026-08-05 커서 복구).
+    # `UNSET` 은 "이 술어를 안 건다" 이고 `None`(SQL NULL)과 뜻이 다르다(store_scope).
+    assert repo.calls == [("018ff6f2-7b4a-7000-8d84-54c93f5b8a68", 101, UNSET)]
     # 2026-08-05 부터 유즈케이스가 **조회 뷰를 화면 모양으로 옮긴다** — 저장소가 준 것을
     # 그대로 흘리지 않는다(Usecase §3: 라우터는 이 반환을 응답 본문으로 그대로 통과시킨다).
-    assert [type(item).__name__ for item in result] == ["SensorReadingLogResult"]
-    assert [item.model_dump() for item in result] == [view.model_dump() for view in logs]
+    assert [type(item).__name__ for item in result.items] == ["SensorReadingLogResult"]
+    assert [item.model_dump() for item in result.items] == [view.model_dump() for view in logs]
+    assert result.next_cursor is None, "한 건뿐이라 다음 페이지가 없다"
 
 
 def test_get_sensor_reading_logs_propagates_store_not_found_from_repository():

@@ -17,9 +17,10 @@ postgres_device_command_queries.py 소관이며 그쪽과는 파일 단위로 �
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Callable, Optional
 
-from sqlalchemy import exists, func, insert, or_, select, update
+from sqlalchemy import literal, true, tuple_, exists, func, insert, or_, select, update
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
@@ -34,6 +35,7 @@ from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow,
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.models.device.device_command import DeviceCommand
+from app.core.ports.repositories.store_scope import UNSET, Unset
 from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
 
 
@@ -81,7 +83,7 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         *,
         store_id: str,
         limit: int = 50,
-        cursor: str | None = None,
+        after: tuple[datetime, str] | Unset = UNSET,
     ) -> list[DeviceCommand]:
         """매장의 명령을 최신순으로. **저장값 그대로** — 만료 표시 판정은 엔티티가 진다.
 
@@ -124,6 +126,14 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
                             node_aircon.c.store_id == store_id,
                             target_hub.c.store_id == store_id,
                         )
+                    )
+                    # keyset — 지점보다 **과거**인 행만. 정렬이 둘 다 DESC 라 단일 튜플
+                    # 비교로 성립한다(방향이 섞이면 OR 로 풀어야 한다).
+                    .where(
+                        tuple_(device_commands.c.created_at, device_commands.c.id)
+                        < tuple_(literal(after[0]), literal(UUID(after[1])))
+                        if after is not UNSET
+                        else true()
                     )
                     .order_by(device_commands.c.created_at.desc(), device_commands.c.id.desc())
                     .limit(limit)

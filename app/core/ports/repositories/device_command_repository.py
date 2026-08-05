@@ -16,9 +16,11 @@
   · GetCommandsLogsUsecase — 대시보드 명령 로그 커서 페이지네이션 조회.
 """
 
+from datetime import datetime
 from typing import Callable, Optional, Protocol
 from uuid import UUID
 
+from app.core.ports.repositories.store_scope import UNSET, Unset
 from app.core.domain.models.device.device_command import DeviceCommand
 
 
@@ -51,9 +53,18 @@ class DeviceCommandRepository(Protocol):
         *,
         store_id: str,
         limit: int = 50,
-        cursor: str | None = None,
+        after: tuple[datetime, str] | Unset = UNSET,
     ) -> list[DeviceCommand]:
         """매장의 명령을 최신순으로 준다. **저장값 그대로다.**
+
+        ⚠️ **`after` 는 정렬 키 한 지점이다**(`(created_at, id)`). 그 지점보다 **과거**인
+        행만 준다 — 정렬이 `created_at DESC, id DESC` 라 튜플 `<` 가 그 방향이다.
+        `offset` 이 아니라 keyset 인 이유: 그 사이 새 명령이 들어와도 지점이 안 움직여
+        페이지 경계에서 행이 겹치거나 빠지지 않는다. 클라이언트는 이 지점을 불투명 토큰으로
+        받아 되돌려준다(`common/pagination.CursorCodec`).
+
+        ⚠️ **정렬 튜플의 순서가 계약이다.** keyset 비교가 같은 순서를 쓰므로 한쪽만 바꾸면
+        페이지가 조용히 어긋난다. `id` 가 타이브레이커라 같은 시각의 행도 유일하게 갈린다.
 
         구 이름은 `list_command_logs` 였고 `CommandLogView`(조회 투영)를 돌려줬다.
         정본 포트가 View 를 돌려주면 "표시 판정을 태운 값"과 "저장값"이 같은 계약으로

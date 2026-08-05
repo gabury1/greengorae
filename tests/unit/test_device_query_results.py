@@ -14,8 +14,6 @@ NOTE 응답 바이트는 안 바뀐다. wire 스냅샷 `dashboard_commands_logs`
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-import pytest
-
 from app.core.application.device.result import CommandLogResult, SensorReadingLogResult
 from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums.command_status import CommandStatus
@@ -90,13 +88,14 @@ class TestUsecasesAssemble:
         )
 
         class _Repo:
-            def find_all(self, *, store_id, limit, cursor):
+            def find_all(self, *, store_id, limit, after=None):
                 return [_command()]
 
-        items = GetCommandsLogsUsecase(_Repo(), clock=lambda: NOW).execute(
+        page = GetCommandsLogsUsecase(_Repo(), clock=lambda: NOW).execute(
             store_id=str(uuid4()), limit=50, cursor=None
         )
 
+        items = page.items
         assert items and all(isinstance(i, CommandLogResult) for i in items)
         assert not any(isinstance(i, DeviceCommand) for i in items), "엔티티가 그대로 나간다"
 
@@ -111,12 +110,12 @@ class TestUsecasesAssemble:
         )
 
         class _Repo:
-            def list_dashboard_sensor_reading_logs(self, store_id, limit, cursor):
+            def list_dashboard_sensor_reading_logs(self, store_id, limit, after=None):
                 return [view]
 
-        items = GetSensorReadingLogsUsecase(_Repo()).execute(store_id=str(uuid4()), limit=100, cursor=None)
+        page = GetSensorReadingLogsUsecase(_Repo()).execute(store_id=str(uuid4()), limit=100, cursor=None)
 
-        assert items and all(isinstance(i, SensorReadingLogResult) for i in items)
+        assert page.items and all(isinstance(i, SensorReadingLogResult) for i in page.items)
 
     def test_목록_전체가_같은_시각으로_판정된다(self):
         """항목마다 시계를 읽으면 같은 페이지 안에서 만료 기준이 갈린다."""
@@ -128,17 +127,17 @@ class TestUsecasesAssemble:
         경계 = NOW + timedelta(seconds=1)
 
         class _Repo:
-            def find_all(self, *, store_id, limit, cursor):
+            def find_all(self, *, store_id, limit, after=None):
                 return [_command(expires_at=경계), _command(expires_at=경계)]
 
         # **부를 때마다 흐르는 시계.** 고정 시계로는 이 그물이 아무것도 못 잰다 —
         # 항목마다 따로 읽어도 같은 값이 나오기 때문이다(2026-08-05 뮤테이션으로 확인).
         시각들 = iter([NOW, NOW + timedelta(seconds=2)])
 
-        items = GetCommandsLogsUsecase(_Repo(), clock=lambda: next(시각들)).execute(
+        page = GetCommandsLogsUsecase(_Repo(), clock=lambda: next(시각들)).execute(
             store_id=str(uuid4()), limit=50, cursor=None
         )
 
-        assert len({i.status for i in items}) == 1, (
-            f"같은 페이지인데 판정이 갈렸다: {[i.status for i in items]}"
+        assert len({i.status for i in page.items}) == 1, (
+            f"같은 페이지인데 판정이 갈렸다: {[i.status for i in page.items]}"
         )

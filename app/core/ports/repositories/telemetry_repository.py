@@ -38,6 +38,7 @@
 from datetime import datetime
 from typing import Literal, Protocol
 
+from app.core.ports.repositories.store_scope import UNSET, Unset
 from app.core.domain.models import CommandLog, SensorReading
 from app.core.ports.contracts.dashboard import SensorReadingLogView
 
@@ -223,9 +224,15 @@ class TelemetryRepository(Protocol):
         self,
         store_id: str,
         limit: int = 100,
-        cursor: str | None = None,  # 커서 기반 페이지네이션 — None이면 최신부터
+        after: tuple[datetime, str] | Unset = UNSET,
     ) -> list[SensorReadingLogView]:
         """매장의 센서 측정 로그를 최신순으로 반환한다.
+
+        ⚠️ **`after` 는 정렬 키 한 지점이다**(`(measured_at, id)`). 그 지점보다 **과거**인
+        행만 준다 — 정렬이 `measured_at DESC, id DESC` 라 튜플 `<` 가 그 방향이다.
+        2026-08-05 까지 이 자리는 `cursor: str` 이었고 **쿼리 어디에서도 안 쓰였다** —
+        두 번째 페이지 요청도 첫 페이지를 받았다. 토큰을 푸는 일은 응용이 지고 저장소는
+        정렬 키만 받는다(저장소가 토큰 형식을 알 이유가 없다).
 
         Raises:
             AppException(StoreErrorCode.STORE_NOT_FOUND): store_id의
