@@ -13,6 +13,7 @@ from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.domain.models.device.hub import Hub
+from app.core.domain.models.device.values.node_pairing import NodePairing
 from tests.conftest import make_hub, make_node, make_aircon
 
 
@@ -162,10 +163,10 @@ class TestPairNodesWithAirconUsecase:
         fake_repo.nodes[ir.id] = ir
 
         pair_nodes_with_aircon_usecase.execute(
-            aircon.id,
-            [
-                {"node_type": "SENSOR_NODE", "node_id": sensor.id},
-                {"node_type": "IR_NODE", "node_id": ir.id},
+            aircon_id=aircon.id,
+            pairings=[
+                NodePairing(node_type="SENSOR_NODE", node_id=sensor.id),
+                NodePairing(node_type="IR_NODE", node_id=ir.id),
             ],
         )
 
@@ -197,8 +198,8 @@ class TestPairNodesWithAirconUsecase:
 
         with pytest.raises(AppException) as exc_info:
             pair_nodes_with_aircon_usecase.execute(
-                target_aircon.id,
-                [{"node_type": "SENSOR_NODE", "node_id": already_paired.id}],
+                aircon_id=target_aircon.id,
+                pairings=[NodePairing(node_type="SENSOR_NODE", node_id=already_paired.id)],
             )
 
         assert exc_info.value.error_code == DeviceErrorCode.NODE_ALREADY_PAIRED

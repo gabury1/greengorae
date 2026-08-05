@@ -5,6 +5,7 @@ from typing import Callable
 from uuid import UUID
 
 from app.common.clock import utc_now
+from app.core.domain.models.device.values.node_pairing import NodePairing
 from app.core.domain.services.device.node_service import NodeService
 from app.core.domain.services.device.pairing_service import PairingService
 
@@ -33,22 +34,21 @@ class PairNodesWithAirconUsecase:
         self._node_service = node_service
         self._clock = clock
 
-    def execute(self, aircon_id: UUID, nodes: list[dict]) -> None:
+    def execute(self, *, aircon_id: UUID, pairings: list[NodePairing]) -> None:
         """배치 규칙을 판정한 뒤 노드를 하나씩 에어컨에 배정한다.
 
         Args:
-            aircon_id: 배정 대상 에어컨 ID.
-            nodes: `{"node_type": str, "node_id": UUID}` 형태의 항목 목록.
+            aircon_id: 배정 대상 에어컨.
+            pairings: 붙일 노드들. **타입으로 온다** — 전에는 `list[dict]` 이라 닫힌 어휘
+                밖 문자열이 도메인 서비스까지 그대로 갔다.
         """
         # 1~2. 배치 규칙 판정(빈 요청 거부 + 동일 node_type 중복 거부)은 PairingService가 소유.
         #    유스케이스는 정책 판정 → 배정 조율만 한다.
-        PairingService.validate_batch(nodes)
+        PairingService.validate_batch(pairings)
         # 3. 각 노드에 대해 검증 → 배정
         #    순서가 계약: 반드시 validate(불가하면 여기서 중단) → pair.
         #    전에는 그 사이에 `unpair_slot`(기존 자리 비우기)이 별도 호출로 끼어 있었다 —
         #    같은 타입 슬롯의 교체는 이제 원자 `claim_slot` 안에서 한 트랜잭션으로 일어난다.
-        for item in nodes:
-            node_type = item["node_type"]
-            node_id = item["node_id"]
-            self._node_service.validate_for_pairing(node_id, aircon_id, node_type)
-            self._node_service.pair(node_id, aircon_id, now=self._clock())
+        for pairing in pairings:
+            self._node_service.validate_for_pairing(pairing.node_id, aircon_id, pairing.node_type)
+            self._node_service.pair(pairing.node_id, aircon_id, now=self._clock())

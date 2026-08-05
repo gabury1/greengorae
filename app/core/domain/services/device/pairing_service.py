@@ -14,6 +14,8 @@
 
 from uuid import UUID
 
+from app.core.domain.models.device.enums.node_type import NodeType
+from app.core.domain.models.device.values.node_pairing import NodePairing
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.node import Node
 
@@ -22,19 +24,19 @@ class PairingService:
     """페어링 가능 판정 규칙 (배치 + 단건). 순수 — I/O 없음."""
 
     @staticmethod
-    def validate_batch(nodes: list[dict]) -> None:
+    def validate_batch(pairings: list[NodePairing]) -> None:
         """배치 페어링 요청 규칙: 빈 요청 거부 + 동일 node_type 중복 거부.
 
-        nodes: list of {node_type: str, node_id: UUID}
+        같은 타입이 한 요청에 둘 오면 뒤엣것이 앞엣것을 밀어낸다 — 에어컨 한 대는 타입별로
+        슬롯이 하나씩이라, 그대로 두면 첫 배정이 조용히 풀린다.
         """
-        if not nodes:
+        if not pairings:
             raise AppException(DeviceErrorCode.PAIR_EMPTY_REQUEST)
-        seen_types: set[str] = set()
-        for item in nodes:
-            node_type = item["node_type"]
-            if node_type in seen_types:
+        seen_types: set[NodeType] = set()
+        for pairing in pairings:
+            if pairing.node_type in seen_types:
                 raise AppException(DeviceErrorCode.PAIR_DUPLICATE_NODE_TYPE)
-            seen_types.add(node_type)
+            seen_types.add(pairing.node_type)
 
     @staticmethod
     def check_node(node: Node | None, expected_type: str) -> None:

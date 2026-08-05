@@ -124,6 +124,7 @@ from app.core.application.member.result.member_detail_result import MemberDetail
 from app.core.application.member.list_members_usecase import MemberListResult
 from app.core.application.membership.result.membership_result import MembershipResult
 from app.core.application.membership.transfer_store_owner_usecase import OwnerTransferResult
+from app.core.domain.models.device.values.node_pairing import NodePairing
 from app.core.ports.external.dashboard_auth import DashboardSession
 
 dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
@@ -507,8 +508,11 @@ def pair_nodes(
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: PairNodesWithAirconUsecase = Depends(get_pair_nodes_with_aircon_usecase),
 ):
-    nodes = [{"node_type": n.node_type, "node_id": n.node_id} for n in req.nodes]
-    usecase.execute(aircon_id, nodes)
+    # DTO 를 dict 로 되풀지 않는다 — 타입만 사라지고 결합은 그대로다(Usecase §2).
+    usecase.execute(
+        aircon_id=aircon_id,
+        pairings=[NodePairing(node_type=n.node_type, node_id=n.node_id) for n in req.nodes],
+    )
     return success()
 
 
