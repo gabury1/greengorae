@@ -9,7 +9,10 @@
 **조율이 왜 여기로 왔나**(2026-08-02). 전에는 원자 `StoreInvitationRepository.issue` 가
 "매장 상태 판정 + 쿨다운 + 선행 폐기 + INSERT" 를 한 메서드에 묶고 있었다. 묶여 있던 이유는
 원자성이 아니라 **트랜잭션 경계가 어댑터에만 있어서**였고, `UnitOfWork` 가 그것을 푼다.
-그래서 판정은 도메인(`ensure_store_invitable`)이, 조율은 여기가, 저장은 어댑터가 진다.
+그래서 조건은 도메인(`StoreStatus.is_connectable`)이, 조율은 여기가, 저장은 어댑터가 진다.
+그 조건을 감싸 `STORE_NOT_FOUND`/`STORE_NOT_CONNECTABLE` 을 실어 던지는 두 줄은 아래
+`execute` (1) 에 편다 — 2026-08-06 전에는 `member_service.ensure_store_invitable` 이라는
+이름으로 도메인에 있었는데, 호출부가 여기 하나뿐이라 공유가 없었다.
 
 NOTE **쿨다운(30초)만 어댑터에 남았다.** 층이 아니라 **시계** 때문이다 — 술어가
 `created_at > now() - 30s` 로 DB 시계끼리 비교한다(어댑터 `_ensure_not_rate_limited`).
@@ -27,7 +30,7 @@ NOTE **쿨다운(30초)만 어댑터에 남았다.** 층이 아니라 **시계**
   - ports.unit_of_work.UnitOfWork (폐기 + 발급의 트랜잭션 경계)
   - ports.repositories.store_invitation_repository.StoreInvitationRepository (find_all·update·create)
   - ports.repositories.store_repository.StoreRepository (발급 대상 매장을 엔티티로 읽는다)
-  - domain.services.member_service.ensure_store_invitable (매장 존재·연결 가능 판정)
+  - domain.models.store.enums.store_status.StoreStatus.is_connectable (연결 가능 조건의 정본)
   - domain.models.member.store_invitation.StoreInvitation (발급 팩토리)
 
 반환 타입(`StoreInvitationIssuedResult`)은 이 파일 안에 산다 — 돌려주는 usecase 가 여기
@@ -39,12 +42,12 @@ from datetime import datetime
 from uuid import UUID
 
 from app.common.clock import utc_now
+from app.common.error import AppException, MemberErrorCode, StoreErrorCode
 from app.core.domain.models.member.store_invitation import InviteCode, StoreInvitation
 from app.core.domain.services.membership.store_invitation_issue_service import (
     StoreInvitationIssueService,
 )
 from app.core.domain.models.member.enums.store_role import StoreRole
-from app.core.domain.services.member_service import ensure_store_invitable
 from app.core.ports.repositories.store_repository import StoreRepository
 from app.core.ports.unit_of_work import UnitOfWork
 
@@ -118,13 +121,17 @@ class CreateStoreInvitationUsecase:
         now = self.clock()
 
         with self._unit_of_work:
-            # (1) 매장 존재·연결 가능 판정. **판정은 도메인이 진다** — 여기는 엔티티에서
-            #     읽은 상태 문자열(또는 매장이 없으면 None)을 넘길 뿐이다.
+            # (1) 매장 존재·연결 가능 판정. **조건은 도메인이 진다** —
+            #     `StoreStatus.is_connectable` 이 정본이고, 여기는 이 경로의 코드를 실을
+            #     뿐이다(발급 실패는 `STORE_NOT_CONNECTABLE`). 순서가 계약이다: 존재 → 상태.
             #     NOTE 이 읽기는 저장값 그대로의 엄격한 재구성이라, 깨진 `schedule` JSONB 를
             #     가진 매장에서는 409/404 대신 번역 없는 500 이 난다. 존재만 묻는 자리
             #     (`StoreQueries.exists`)와 달리 여기는 **상태**가 필요해 피할 수 없다.
             store = self._store_repository.find(store_id)
-            ensure_store_invitable(store.status.value if store is not None else None)
+            if store is None:
+                raise AppException(StoreErrorCode.STORE_NOT_FOUND)
+            if not store.status.is_connectable:
+                raise AppException(MemberErrorCode.STORE_NOT_CONNECTABLE)
 
             # (2) 재발급. "열린 것을 폐기하고 새로 낸다"는 규칙은 도메인 서비스가 진다 —
             #     부분 UNIQUE 는 "둘일 수 없다"까지만 말하고 그 다음은 업무 판단이다.

@@ -31,7 +31,7 @@ from app.core.adapters.outbound.persistence.postgres_membership_repository impor
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
 from app.core.adapters.outbound.persistence.postgres_member_queries import PostgresMemberQueries
 from app.core.adapters.outbound.persistence.postgres_membership_queries import PostgresMembershipQueries
-from app.core.adapters.outbound.persistence.postgres_auth_queries import PostgresAuthQueries
+from app.core.adapters.outbound.persistence.postgres_session_queries import PostgresSessionQueries
 from app.core.application.member import (
     GetMemberUsecase,
     ListMembersUsecase,
@@ -517,7 +517,7 @@ def test_suspend_then_reactivate_clears_withdrawn_at_and_restores_auth_context(d
     suspend_res = client.delete(f"/api/v1/dashboard/users/{MANAGER_ID}")
     assert suspend_res.status_code == 200, suspend_res.text
     _auth_engine = create_engine(DB_URL)
-    auth_repo = PostgresAuthQueries(sessionmaker(_auth_engine))
+    auth_repo = PostgresSessionQueries(sessionmaker(_auth_engine))
     try:
         assert auth_repo.find_first_store_session_context(MANAGER_ID) is None
 
@@ -1404,7 +1404,7 @@ def test_multi_store_member_gets_the_first_joined_store(db_client):
 
     auth_engine = create_engine(DB_URL)
     try:
-        repo = PostgresAuthQueries(sessionmaker(auth_engine))
+        repo = PostgresSessionQueries(sessionmaker(auth_engine))
         context = repo.find_first_store_session_context(EXTRA_ID)
     finally:
         auth_engine.dispose()
@@ -1512,6 +1512,96 @@ def test_reactivating_a_membership_of_a_non_operating_store_is_still_409(db_clie
             {"id": MANAGER_MEMBERSHIP_ID},
         ).scalar_one()
     assert status == "archived"
+
+
+# ---------------------------------------------------------------------------
+# 2026-08-06 — 매장 게이트가 도메인 서비스에서 어댑터로 인라인됐다
+# ---------------------------------------------------------------------------
+#
+# `membership_rules_service.ensure_store_connectable` 이 걷혔다. 조건의 정본은
+# `StoreStatus.is_connectable` 하나이고, 그것을 감싸 `STORE_NOT_FOUND`/`MEMBERSHIP_CONFLICT`
+# 를 싣던 두 줄은 유일한 호출부(`membership_helpers.ensure_member_and_store_connectable`)로
+# 들어갔다. 그 함수의 단위 테스트가 재던 4케이스가 **이 자리로 옮겨 온다** — 게이트가
+# 저장 시점 불변식이라 실 DB·실 트랜잭션 위에서 재는 것이 원래 제 자리다.
+#
+# 비운영(ARCHIVED)→409 는 위 `test_reactivating_a_membership_of_a_non_operating_store_is_still_409`
+# 가, 운영(ACTIVE)→통과는 파일 위쪽 성공 갈래들이 이미 잡고 있다. 아래 셋이 나머지다.
+
+
+def test_granting_a_membership_for_an_unknown_store_is_404(db_client):
+    """존재 판정이 상태 판정보다 **앞**이다 — 순서가 곧 404/409 계약이다.
+
+    FK 가 있어 INSERT 자체도 실패하겠지만, 그건 500(IntegrityError)이지 404 가 아니다.
+    이 어서션이 재는 것은 **게이트가 INSERT 앞에 선다**는 것이다.
+    """
+    client, engine = db_client
+    unknown_store_id = UUID("20000000-0000-7000-8000-0000000000ff")
+
+    res = client.post(
+        f"/api/v1/dashboard/users/{MANAGER_ID}/memberships",
+        json={"store_id": str(unknown_store_id), "store_role": "staff"},
+    )
+
+    assert res.status_code == 404, res.text
+    assert res.json()["code"] == "STORE_NOT_FOUND"
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("select count(*) from memberships where member_id = :id"),
+            {"id": MANAGER_ID},
+        ).scalar_one()
+    assert rows == 0
+
+
+def test_granting_a_new_membership_for_a_suspended_store_is_409(db_client):
+    """일시 중지(INACTIVE)도 비운영이다 — 보관 종료(ARCHIVED)만 막는 게 아니다."""
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(text("update stores set status = 'INACTIVE' where id = :id"), {"id": STORE_2_ID})
+
+    res = client.post(
+        f"/api/v1/dashboard/users/{MANAGER_ID}/memberships",
+        json={"store_id": str(STORE_2_ID), "store_role": "staff"},
+    )
+
+    assert res.status_code == 409, res.text
+    assert res.json()["code"] == "MEMBERSHIP_CONFLICT"
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("select count(*) from memberships where member_id = :id and store_id = :store"),
+            {"id": MANAGER_ID, "store": STORE_2_ID},
+        ).scalar_one()
+    assert rows == 0
+
+
+def test_granting_a_membership_for_an_onboarding_store_is_allowed(db_client):
+    """게이트의 **통과 쪽** — 준비 중(ONBOARDING) 매장에도 사람을 붙일 수 있다.
+
+    이 값이 없으면 조건을 뒤집거나 `False` 로 못 박아도 위 거부 갈래들은 그대로 초록이다.
+    준비 중 매장에 사람을 못 붙이면 매장 설치 자체가 막힌다
+    (`StoreStatus.is_connectable` 이 ONBOARDING 을 허용하는 이유).
+    """
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(text("update stores set status = 'ONBOARDING' where id = :id"), {"id": STORE_2_ID})
+
+    res = client.post(
+        f"/api/v1/dashboard/users/{MANAGER_ID}/memberships",
+        json={"store_id": str(STORE_2_ID), "store_role": "staff"},
+    )
+
+    assert res.status_code == 200, res.text
+    with engine.connect() as conn:
+        row = (
+            conn.execute(
+                text(
+                    "select store_role, status from memberships where member_id = :id and store_id = :store"
+                ),
+                {"id": MANAGER_ID, "store": STORE_2_ID},
+            )
+            .mappings()
+            .one()
+        )
+    assert (row["store_role"], row["status"]) == ("staff", "active")
 
 
 def test_owner_put_on_an_existing_owner_of_a_non_operating_store_still_writes(db_client):

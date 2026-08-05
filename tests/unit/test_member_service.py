@@ -10,6 +10,16 @@ member_service.py는 DB 조회(conn)를 전혀 받지 않고, 이미 조회된 �
 2026-08-02 전에는 같은 규칙의 사본이 member_service 에도 있어 이 파일이 그것을 붙들고
 있었는데, 사본을 부르던 프로덕션 경로가 사라진 뒤로는 **엔티티에서 경계를 고쳐도 이쪽은
 옛 규칙 그대로 초록**이었다. 사본과 함께 그 테스트도 걷었다 — 규칙 하나에 잣대 하나다.
+
+⚠️ **"연결 가능한 매장 상태" 판정도 여기서 안 잰다**(2026-08-06). `is_connectable_store_status`
+· `ensure_store_invitable` · `ensure_invitation_store_active` 가 함께 걷혔고, 그것들이 재던
+어서션은 사라지지 않고 **조건의 정본과 각 호출부로 나뉘어 옮겨졌다**:
+- 조건 4값(ACTIVE·ONBOARDING → True / INACTIVE·ARCHIVED → False)
+  → `tests/unit/test_store_entity.py::TestIsConnectable` (`StoreStatus.is_connectable` 이 정본)
+- 발급 경로의 존재→404 / 상태→`STORE_NOT_CONNECTABLE`
+  → `tests/unit/test_create_store_invitation_usecase.py`
+- 소비 경로의 상태→`AUTH_STORE_NOT_ACTIVE`
+  → `tests/unit/test_redeem_store_invitation_usecase.py`
 """
 
 from __future__ import annotations
@@ -18,50 +28,10 @@ from datetime import datetime, timezone
 
 import pytest
 
-from app.common.error import AppException, AuthErrorCode, MemberErrorCode, StoreErrorCode
-from app.core.domain.services.member_service import (
-    ensure_invitation_member_allowed,
-    ensure_invitation_store_active,
-    ensure_store_invitable,
-    is_connectable_store_status,
-)
+from app.common.error import AppException, AuthErrorCode
+from app.core.domain.services.member_service import ensure_invitation_member_allowed
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
-
-
-class TestIsConnectableStoreStatus:
-    def test_active_and_onboarding_are_connectable(self):
-        assert is_connectable_store_status("ACTIVE") is True
-        assert is_connectable_store_status("ONBOARDING") is True
-
-    def test_other_statuses_are_not_connectable(self):
-        assert is_connectable_store_status("ARCHIVED") is False
-        assert is_connectable_store_status("INACTIVE") is False
-
-
-class TestEnsureStoreInvitable:
-    def test_active_status_passes(self):
-        ensure_store_invitable("ACTIVE")  # raise 없이 통과
-
-    def test_missing_store_raises_store_not_found(self):
-        with pytest.raises(AppException) as exc_info:
-            ensure_store_invitable(None)
-        assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
-
-    def test_non_operating_status_raises_member_store_not_connectable(self):
-        with pytest.raises(AppException) as exc_info:
-            ensure_store_invitable("ARCHIVED")
-        assert exc_info.value.error_code == MemberErrorCode.STORE_NOT_CONNECTABLE
-
-
-class TestEnsureInvitationStoreActive:
-    def test_active_passes(self):
-        ensure_invitation_store_active("ONBOARDING")
-
-    def test_inactive_raises_auth_store_not_active(self):
-        with pytest.raises(AppException) as exc_info:
-            ensure_invitation_store_active("ARCHIVED")
-        assert exc_info.value.error_code == AuthErrorCode.AUTH_STORE_NOT_ACTIVE
 
 
 class TestEnsureInvitationMemberAllowed:

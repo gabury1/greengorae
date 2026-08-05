@@ -275,7 +275,14 @@ def test_execute_also_revokes_an_expired_open_invitation():
 
 @pytest.mark.parametrize("status", [StoreStatus.INACTIVE, StoreStatus.ARCHIVED])
 def test_execute_rejects_a_store_that_cannot_be_connected(status):
-    """소비 게이트에서 영원히 거부될 죽은 키를 발급하지 않는다."""
+    """소비 게이트에서 영원히 거부될 죽은 키를 발급하지 않는다.
+
+    코드는 **이 경로만의 것**이다(`STORE_NOT_CONNECTABLE`) — 같은 조건
+    (`StoreStatus.is_connectable`)이 소비 쪽에서는 `AUTH_STORE_NOT_ACTIVE`, 대시보드
+    소속 부여에서는 `MEMBERSHIP_CONFLICT` 로 나간다. 2026-08-06 에
+    `member_service.ensure_store_invitable` 이 인라인되면서 그 함수의 단위 테스트가 재던
+    것이 여기(와 아래 둘)로 왔다.
+    """
     usecase, repo, _store_repo, uow = _issue_usecase(store=_store(status))
 
     with pytest.raises(AppException) as exc_info:
@@ -288,7 +295,23 @@ def test_execute_rejects_a_store_that_cannot_be_connected(status):
     assert uow.exited_with_exception is AppException
 
 
+@pytest.mark.parametrize("status", [StoreStatus.ACTIVE, StoreStatus.ONBOARDING])
+def test_execute_issues_for_a_connectable_store(status):
+    """게이트의 **통과 쪽** — 운영 중이든 준비 중이든 키가 나온다.
+
+    이 값이 없으면 조건을 뒤집거나 `False` 로 못 박아도 위 거부 테스트는 그대로 초록이다.
+    ONBOARDING 이 특히 중요하다 — 첫 점주는 그 상태의 매장에 합류한다.
+    """
+    usecase, repo, _store_repo, _uow = _issue_usecase(store=_store(status))
+
+    result = usecase.execute(store_id=STORE_ID, created_by_member_id=MEMBER_ID)
+
+    assert result.store_id == STORE_ID
+    assert len(repo.created) == 1
+
+
 def test_execute_rejects_a_missing_store_with_404():
+    """존재 판정이 상태 판정보다 **앞**이다 — 순서가 곧 404/409 계약이다."""
     usecase, repo, _store_repo, _uow = _issue_usecase(store=None)
 
     with pytest.raises(AppException) as exc_info:

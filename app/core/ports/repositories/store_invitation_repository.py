@@ -24,7 +24,8 @@
 
     발급(재발급 포함) — `application/membership/create_store_invitation_usecase.py`
         with uow:
-            ensure_store_invitable(store_repository.find(store_id) 의 status)
+            store = store_repository.find(store_id)     # 없으면 404, 상태는 아래 한 줄이 본다
+            if not store.status.is_connectable: raise STORE_NOT_CONNECTABLE  # 조건은 enum
             open_ones = repo.find_all(store_id=…, invite_role=…, used_at=None, revoked_at=None)
             for open_one in open_ones:            # 부분 UNIQUE 상 0 또는 1
                 repo.update(open_one.id, lambda i: i.revoke(now=now))
@@ -46,7 +47,8 @@
         with uow:
             invitation = repo.find_by(code_hash=…)
             invitation.ensure_usable(now=now)          # 판정은 엔티티
-            ensure_invitation_store_active(…) / ensure_invitation_member_allowed(…)
+            if not store.status.is_connectable: raise AUTH_STORE_NOT_ACTIVE  # 조건은 enum
+            ensure_invitation_member_allowed(…)        # 회원 쪽은 도메인 서비스
             repo.update(invitation.id, lambda i: i.use(now=now))
             # 2026-08-02: `MembershipRepository.grant` 원자는 걷혔다. 같은 세 갈래
             # (신규·멱등·재활성)를 조립한 자리가 아래로 옮겨졌다. `grant` 는 자기가

@@ -4,8 +4,12 @@
 판정 순서다. 합류 뒤에 무엇을 하는지(세션 발급·감사 로그)는 여기 일이 아니다.
 
 - 해시 변환 → 초대 조회 → 엔티티 판정 → 매장·회원 판정 → 소진 → 소속 부여 → 컨텍스트 조립.
-- 판정은 짓지 않는다. 초대 한 행은 `StoreInvitation.ensure_usable`, 매장·회원은
-  `member_service` 의 게이트 둘, 소속 부여 규칙은 `membership_grants` 가 진다.
+- 판정은 짓지 않는다. 초대 한 행은 `StoreInvitation.ensure_usable`, 매장 상태는
+  `StoreStatus.is_connectable`, 회원은 `member_service.ensure_invitation_member_allowed`,
+  소속 부여 규칙은 `membership_grants` 가 진다. 매장 쪽은 조건을 묻고 이 경로의 코드를
+  싣는 것이 전부라 여기서 두 줄로 편다 — 2026-08-06 전에는 그 두 줄이
+  `member_service.ensure_invitation_store_active` 라는 이름으로 도메인에 있었는데,
+  호출부가 여기 하나뿐이라 공유가 없었다.
 - 트랜잭션은 **여기서 연다**(`UnitOfWork`). 그래서 소속 부여는 경계를 안 여는 쪽
   (`grant_in_transaction`)을 부른다 — `grant` 를 부르면 중첩 거절이다.
 - NOTE **판정 순서가 곧 에러 코드 계약이다**: 초대(폐기 → 사용 → 만료) → 매장 → 회원.
@@ -38,10 +42,7 @@ from app.core.ports.contracts.session import (
     SessionContextView,
     SessionStoreView,
 )
-from app.core.domain.services.member_service import (
-    ensure_invitation_member_allowed,
-    ensure_invitation_store_active,
-)
+from app.core.domain.services.member_service import ensure_invitation_member_allowed
 from app.core.ports.repositories.member_repository import MemberRepository
 from app.core.ports.repositories.membership_repository import MembershipRepository
 from app.core.domain.models.member.store_invitation import InviteCode
@@ -107,7 +108,8 @@ class RedeemStoreInvitationUsecase:
             # 3 초대 한 행으로 판정되는 것은 엔티티가 진다.
             invitation.ensure_usable(now=now)
 
-            # 4 매장·회원 상태는 다른 엔티티에 걸친 판정이라 도메인 서비스가 진다.
+            # 4 매장·회원 상태는 초대 한 행 밖의 판정이라 초대 엔티티가 지지 않는다 —
+            #   매장은 `StoreStatus.is_connectable`(조건의 정본), 회원은 도메인 서비스.
             #   행 자체가 없으면 "그런 초대는 못 쓴다" 로 접는다 — 구 판본도 조인이
             #   한쪽이라도 비면 AUTH_INVITE_INVALID 였다(FK 가 있어 도달은 사실상 없다).
             #   NOTE 이 읽기는 저장값 그대로의 **엄격한 재구성**이라, 깨진 `schedule`
@@ -118,7 +120,8 @@ class RedeemStoreInvitationUsecase:
             store = self._store_repository.find(invitation.store_id)
             if store is None:
                 raise AppException(AuthErrorCode.AUTH_INVITE_INVALID)
-            ensure_invitation_store_active(store.status.value)
+            if not store.status.is_connectable:
+                raise AppException(AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
 
             member = self._member_repository.find(member_id)
             if member is None:

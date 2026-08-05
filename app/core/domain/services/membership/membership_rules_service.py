@@ -1,7 +1,7 @@
 """domain · Service — 회원↔매장 소속의 "연결 가능·마지막 owner" 판정.
 
 어떤 판정을 소유하는가: 규칙들이 멤버십 한 행(엔티티)에 담기지 않는다 — 매장의 다른 소속
-전체를 함께 봐야 하거나(마지막 owner), 회원·매장 두 엔티티에 걸쳐 있다(연결
+전체를 함께 봐야 하거나(마지막 owner), 멤버십이 아직 없는 회원을 봐야 한다(연결
 가능). 그래서 이 판정은 Membership/Member 엔티티가 아니라 여기(도메인 서비스)가 진다.
 
 한 회원은 여러 매장에 동시에 active 일 수 있다 — 다점포 점주·겸직이 정상 운영이라 소속 개수를
@@ -19,21 +19,20 @@
   판정들이 나르는 실패(마지막 owner·중복 소속·회원/멤버십 상태 충돌)는 member 도메인이
   소유하므로 `MemberErrorCode`를 여기서 바로 실어도 무방하다 — 어댑터 경계
   (`app.common.error.error_handler`)에서 코드→HTTP로 번역하는 한 곳만 지키면 된다(Exception
-  부품 §7). 매장 존재 판정만 예외: 매장 부재는 이 파일만의 것이 아니라 여러
-  application/domain 호출자가 공유하는 실패라 member 카탈로그가 아니라 store
-  카탈로그(`StoreErrorCode.STORE_NOT_FOUND`)로 던진다(D-통일 — 초대 발급·폐기 경로가 내는
-  "그런 매장 없음"과 같은 코드다).
-- "연결 가능한 매장 상태(ACTIVE/ONBOARDING)"인지 판정하는 조건 자체는
-  `app.core.domain.services.member_service.is_connectable_store_status`를 그대로 가져다
-  쓴다 — 초대 발급/소비 판정과 같은 규칙이라 두 파일에 따로 베끼면 정책이 바뀔 때 한쪽만
-  고치는 사고가 난다. 조건은 하나로 공유하되, 실패 시 던지는 코드는 갈라 던진다: 여기(대시보드
-  소속 생성/재활성)는 `MemberErrorCode.MEMBERSHIP_CONFLICT`, 초대 쪽은
-  `MemberErrorCode.STORE_NOT_CONNECTABLE`/`AuthErrorCode.AUTH_STORE_NOT_ACTIVE` — 세 코드는
-  서로 다른 API 계약이라 하나로 합치면 그 중 한 경로의 응답이 바뀐다.
+  부품 §7). 매장 부재(`StoreErrorCode.STORE_NOT_FOUND`)만 예외인데, 그 판정은 아래대로
+  이 파일을 떠났다 — 매장 부재는 이 파일만의 것이 아니라 여러 application/domain 호출자가
+  공유하는 실패라 member 카탈로그가 아니라 store 카탈로그로 던진다(D-통일 — 초대 발급·폐기
+  경로가 내는 "그런 매장 없음"과 같은 코드다). 옮겨 간 자리도 그 코드를 그대로 쓴다.
+- NOTE **"연결 가능한 매장 상태(ACTIVE/ONBOARDING)"인지 판정하던 `ensure_store_connectable`
+  은 2026-08-06 에 걷혔다** — 조건의 정본은 `StoreStatus.is_connectable` 하나이고, 그것을
+  감싸던 `ensure_*` 셋은 몸이 같고 에러 코드만 달랐는데 호출부가 각각 하나뿐이라 공유가
+  없었다. 지금은 유일한 호출부(`adapters/outbound/persistence/membership_helpers.
+  ensure_member_and_store_connectable`)가 enum 에 직접 묻고 `MEMBERSHIP_CONFLICT` /
+  `STORE_NOT_FOUND` 를 그 자리에서 던진다. 되살리지 마라 — 다시 감싸면 같은 조건이
+  두 벌이 된다.
 """
 
-from app.common.error import AppException, MemberErrorCode, StoreErrorCode
-from app.core.domain.services.member_service import is_connectable_store_status
+from app.common.error import AppException, MemberErrorCode
 
 
 def ensure_active_membership_role_matches(*, current_role: str, requested_role: str) -> None:
@@ -79,9 +78,10 @@ def ensure_not_last_owner(*, has_no_remaining_active_owner: bool) -> None:
 def ensure_member_connectable(*, member_connectable: bool) -> None:
     """소속 부여/재활성화의 회원 쪽 선행조건 — active & 미탈퇴여야 한다.
 
-    매장 쪽 판정(`ensure_store_connectable`)과 나눠 둔 이유: 원래 SQL 헬퍼가 회원이 이
-    조건을 못 만족하면 매장 행을 조회(및 잠금)하지 않고 바로 실패했다(불필요한 `FOR UPDATE`
-    회피) — 두 판정을 하나로 합치면 호출자가 그 짧은 회로를 못 재현하고 매번 매장까지 조회하게 된다.
+    매장 쪽 판정(호출부가 `StoreStatus.is_connectable` 에 직접 묻는다)과 나눠 둔 이유: 원래
+    SQL 헬퍼가 회원이 이 조건을 못 만족하면 매장 행을 조회(및 잠금)하지 않고 바로 실패했다
+    (불필요한 `FOR UPDATE` 회피) — 두 판정을 하나로 합치면 호출자가 그 짧은 회로를 못
+    재현하고 매번 매장까지 조회하게 된다.
 
     Args:
         member_connectable: 회원이 존재하고 status가 active이며 withdrawn_at이 없는지(조회 결과).
@@ -90,19 +90,3 @@ def ensure_member_connectable(*, member_connectable: bool) -> None:
     """
     if not member_connectable:
         raise AppException(MemberErrorCode.MEMBER_NOT_FOUND)
-
-
-def ensure_store_connectable(*, store_status: str | None) -> None:
-    """소속 부여/재활성화의 매장 쪽 선행조건 — 존재하며 운영 상태(ACTIVE/ONBOARDING)여야 한다.
-
-    Args:
-        store_status: 매장의 status 문자열. 매장이 아예 없으면 None.
-    Raises:
-        AppException: 매장이 없으면 StoreErrorCode.STORE_NOT_FOUND(404)로. 있어도
-            ACTIVE/ONBOARDING이 아니면(폐점 등 비운영 매장에는 신규 소속 연결을 금지)
-            MemberErrorCode.MEMBERSHIP_CONFLICT(409)로 던진다.
-    """
-    if store_status is None:
-        raise AppException(StoreErrorCode.STORE_NOT_FOUND)
-    if not is_connectable_store_status(store_status):
-        raise AppException(MemberErrorCode.MEMBERSHIP_CONFLICT)

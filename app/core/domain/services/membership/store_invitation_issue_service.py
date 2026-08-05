@@ -28,8 +28,10 @@
   해서, 경계는 부르는 유즈케이스가 쥔다
 - 원본 키를 만들지도 해싱하지도 않는다 — 그 규칙은 값객체 `InviteCode` 가 지고, 대조
   형태만 인자로 받는다. 원본을 한 번만 노출하는 일이 이 타입 밖에서 일어나기 때문이다
-- **"이 매장이 초대를 낼 수 있는가"는 여기가 아니다.** 매장 엔티티에 걸친 판정이라
-  `member_service.ensure_store_invitable` 이 지고, 부르는 것은 유즈케이스 몫이다
+- **"이 매장이 초대를 낼 수 있는가"는 여기가 아니다.** 조건은 매장 어휘가 지고
+  (`StoreStatus.is_connectable`), 매장을 읽어 그 조건을 묻고 `STORE_NOT_FOUND` /
+  `STORE_NOT_CONNECTABLE` 을 던지는 것은 유즈케이스 몫이다
+  (`application/membership/create_store_invitation_usecase.py` 의 `execute` (1))
 """
 
 from datetime import datetime

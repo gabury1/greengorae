@@ -45,6 +45,7 @@ from uuid import UUID
 from sqlalchemy import literal, select
 from sqlalchemy.orm import aliased
 
+from app.common.error import AppException, MemberErrorCode, StoreErrorCode
 from app.core.adapters.outbound.persistence.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
@@ -52,6 +53,7 @@ from app.core.domain.models.member.member import is_usable_state
 from app.core.domain.services.membership import membership_rules_service
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
 from app.core.domain.models.member.enums.store_role import StoreRole
+from app.core.domain.models.store.enums.store_status import StoreStatus
 from app.core.ports.contracts.membership import MembershipView
 
 # 멤버십 조회 경로(fetch_memberships·fetch_memberships_for_members·fetch_membership)가
@@ -216,13 +218,25 @@ def _fetch_member_connectable(session, member_id: UUID) -> bool:
     return member is not None and is_usable_state(member["status"], member["withdrawn_at"])
 
 
-def _fetch_store_status_for_connect(session, store_id: UUID) -> str | None:
+def _fetch_store_status_for_connect(session, store_id: UUID) -> StoreStatus | None:
+    """저장 시점 게이트가 볼 매장 상태를 잠근 채 읽어 **도메인 어휘로 올려** 돌려준다.
+
+    Row 를 도메인 어휘로 번역하는 것이 어댑터 책임이라 여기서 `StoreStatus` 로 올린다 —
+    판정하는 쪽이 `("ACTIVE", "ONBOARDING")` 을 손으로 다시 적지 않게 하는 것이 목적이다.
+    `ck_stores_status` CHECK 가 초기 스키마(`20260606_0001_mvp_schema`)부터
+    `StoreStatus` 어휘 넷과 정확히 같아, 이 승격은 `ValueError` 를 낼 수 없다(그 방어를
+    2026-08-06 에 걷었다).
+
+    컬럼 하나만 읽는 이유: 이 판정은 **저장 시점 불변식**이라 쓰기와 같은 트랜잭션·같은
+    락 안이어야 하고, 매장을 엔티티로 재구성하면 깨진 `schedule` JSONB 라는 새 실패
+    모드를 물려받는다(`StoreQueries.exists` docstring 이 이름으로 거절한 방향).
+    """
     store = (
         session.execute(select(StoreRow.status).where(StoreRow.id == store_id).with_for_update())
         .mappings()
         .first()
     )
-    return store["status"] if store is not None else None
+    return StoreStatus(store["status"]) if store is not None else None
 
 
 def ensure_member_and_store_connectable(
@@ -248,5 +262,10 @@ def ensure_member_and_store_connectable(
     """
     member_connectable = _fetch_member_connectable(session, member_id)
     membership_rules_service.ensure_member_connectable(member_connectable=member_connectable)
+    # 매장 쪽은 조건(`StoreStatus.is_connectable`)을 묻고 이 경로의 코드를 실을 뿐이라
+    # 여기서 편다 — 순서가 계약이다(존재 → 상태).
     store_status = _fetch_store_status_for_connect(session, store_id)
-    membership_rules_service.ensure_store_connectable(store_status=store_status)
+    if store_status is None:
+        raise AppException(StoreErrorCode.STORE_NOT_FOUND)
+    if not store_status.is_connectable:
+        raise AppException(MemberErrorCode.MEMBERSHIP_CONFLICT)

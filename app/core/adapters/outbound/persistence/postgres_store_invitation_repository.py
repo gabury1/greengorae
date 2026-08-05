@@ -11,9 +11,10 @@
 (usecase)이 **같은 함수·같은 시크릿**을 쓰지 않으면 발급한 키로 합류가 안 된다 — 예외도
 로그도 없이 `AUTH_INVITE_INVALID` 만 나온다. 배선이 container 한 곳인 이유가 그것이다.
 
-**업무 판정이 여기 없다.** 매장 존재·연결 가능(`ensure_store_invitable`), 초대의
+**업무 판정이 여기 없다.** 매장 연결 가능(`StoreStatus.is_connectable`), 초대의
 폐기·사용·만료(`StoreInvitation.ensure_usable`), 회원 상태(`ensure_invitation_member_allowed`)는
-전부 엔티티·도메인 서비스가 지고 usecase 가 트랜잭션 안에서 태운다. 전 판본은 그 규칙이
+전부 엔티티·enum·도메인 서비스가 지고 usecase 가 트랜잭션 안에서 태운다(매장 존재는
+usecase 가 읽은 결과로 직접 `STORE_NOT_FOUND` 를 던진다). 전 판본은 그 규칙이
 **세 벌**이었다(엔티티 · SELECT WHERE · 실패 진단 헬퍼) — 그중 둘은 시계까지 갈려 있었다.
 
 ⚠️ **딱 하나 남았다: 30초 재발급 쿨다운**(`_ensure_not_rate_limited`). 이 판정만 여기

@@ -1,21 +1,29 @@
-"""app.core.domain.services.membership.membership_rules_service의 순수 판정 함수 4개 단위 테스트.
+"""app.core.domain.services.membership.membership_rules_service의 순수 판정 함수 3개 단위 테스트.
 
 이 파일이 스스로 "그래야 DB 없이 단위 테스트할 수 있고"라고 적어놓고 테스트가 하나도
-없었다(halt 처리 ② 이전). 이미 조회된 값(bool·str|None)만 인자로 받는 무상태 함수라 conn
-없이 바로 호출·단언할 수 있다. 각 판정이 실패 시 어느 MemberErrorCode/StoreErrorCode로
-나가는지를 계약으로 단언한다 — 코드가 곧 클라이언트가 보는 응답이므로(Exception 부품 §6).
+없었다(halt 처리 ② 이전). 이미 조회된 값(bool)만 인자로 받는 무상태 함수라 conn
+없이 바로 호출·단언할 수 있다. 각 판정이 실패 시 어느 MemberErrorCode로 나가는지를
+계약으로 단언한다 — 코드가 곧 클라이언트가 보는 응답이므로(Exception 부품 §6).
+
+⚠️ **매장 쪽 게이트(`ensure_store_connectable`)는 2026-08-06 에 걷혔다.** 조건의 정본은
+`StoreStatus.is_connectable` 이고, 그것을 감싸 코드를 싣던 두 줄은 유일한 호출부
+(`adapters/outbound/persistence/membership_helpers.ensure_member_and_store_connectable`)로
+인라인됐다. 그 4케이스를 재던 그물도 함께 옮겼다:
+- ACTIVE·ONBOARDING 통과 / INACTIVE·ARCHIVED 거부라는 조건 자체
+  → `tests/unit/test_store_entity.py::TestIsConnectable`
+- 매장 없음 → `STORE_NOT_FOUND`, 비운영 → `MEMBERSHIP_CONFLICT` 라는 이 경로의 코드
+  → `tests/integration/test_dashboard_member_api_db.py` (실 DB 로 게이트를 통째로 탄다)
 """
 
 from __future__ import annotations
 
 import pytest
 
-from app.common.error import AppException, MemberErrorCode, StoreErrorCode
+from app.common.error import AppException, MemberErrorCode
 from app.core.domain.services.membership.membership_rules_service import (
     ensure_active_membership_role_matches,
     ensure_member_connectable,
     ensure_not_last_owner,
-    ensure_store_connectable,
 )
 
 
@@ -58,24 +66,3 @@ class TestEnsureMemberConnectable:
         with pytest.raises(AppException) as exc_info:
             ensure_member_connectable(member_connectable=False)
         assert exc_info.value.error_code == MemberErrorCode.MEMBER_NOT_FOUND
-
-
-class TestEnsureStoreConnectable:
-    def test_active_status_passes(self):
-        ensure_store_connectable(store_status="ACTIVE")
-
-    def test_onboarding_status_passes(self):
-        ensure_store_connectable(store_status="ONBOARDING")
-
-    def test_missing_store_raises_store_not_found(self):
-        with pytest.raises(AppException) as exc_info:
-            ensure_store_connectable(store_status=None)
-        assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
-
-    def test_non_operating_status_raises_dashboard_membership_conflict(self):
-        # 매장은 있지만 폐점(ARCHIVED) — member_service.ensure_store_invitable이 같은 조건에
-        # MemberErrorCode.STORE_NOT_CONNECTABLE을 던지는 것과 달리, 이 경로(대시보드 소속
-        # 생성/재활성)는 MEMBERSHIP_CONFLICT 로 던진다(같은 조건, 다른 채널, 다른 코드).
-        with pytest.raises(AppException) as exc_info:
-            ensure_store_connectable(store_status="ARCHIVED")
-        assert exc_info.value.error_code == MemberErrorCode.MEMBERSHIP_CONFLICT

@@ -13,7 +13,7 @@
 - 부작용: `stores` + `control_policies` (+ 요청 시 `store_invitations`). 되돌릴 수 없는
   관리 이벤트라 감사 로그를 남긴다
 - NOTE **발급 가능한 매장인지 묻지 않는다.** 단독 발급 경로
-  (`CreateStoreInvitationUsecase`)는 `ensure_store_invitable` 을 태우는데 여기는 안
+  (`CreateStoreInvitationUsecase`)는 `StoreStatus.is_connectable` 을 묻는데 여기는 안
   태운다 — 방금 `Store.register` 가 세운 매장이고 그 팩토리가 `ONBOARDING` 을 못박으며
   그 상태는 연결 가능이다. 태워도 참일 수밖에 없어 죽은 방어가 된다.
 """

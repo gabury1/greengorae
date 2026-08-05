@@ -280,6 +280,14 @@ def test_invitation_state_is_decided_before_the_store_and_member_state():
 
 @pytest.mark.parametrize("status", [StoreStatus.INACTIVE, StoreStatus.ARCHIVED])
 def test_store_must_be_connectable(status):
+    """비운영 매장의 초대는 `AUTH_STORE_NOT_ACTIVE` 로 접힌다 — **이 경로만의 코드**다.
+
+    같은 조건(`StoreStatus.is_connectable`)이 발급 쪽에서는 `STORE_NOT_CONNECTABLE`,
+    대시보드 소속 부여에서는 `MEMBERSHIP_CONFLICT` 다. 셋은 서로 다른 API 계약이라
+    조건을 한 곳에 모아도 코드는 못 합친다 — 그 갈림을 잡는 그물이 여기다.
+    2026-08-06 에 `member_service.ensure_invitation_store_active` 가 인라인되면서 그
+    함수의 단위 테스트가 재던 것이 이 자리로 왔다(그쪽은 ARCHIVED 한 값만 쟀다).
+    """
     usecase, repo, membership_repo, _uow = _usecase(
         invitation=_invitation(), store=_store(status), member=_member()
     )
@@ -291,6 +299,28 @@ def test_store_must_be_connectable(status):
     # 매장 게이트가 소진 표시보다 **앞**이다 — 뒤면 못 쓰는 매장에서 키가 타 버린다.
     assert repo.updated == []
     assert (membership_repo.find_by_calls, membership_repo.created) == ([], [])
+
+
+@pytest.mark.parametrize("status", [StoreStatus.ACTIVE, StoreStatus.ONBOARDING])
+def test_a_connectable_store_lets_the_redeem_through(status):
+    """게이트의 **통과 쪽** — 준비 중(ONBOARDING) 매장에서도 합류가 된다.
+
+    이 값이 없으면 게이트를 `raise` 로 못 박아도(조건을 `False` 로 고정해도) 위
+    `test_store_must_be_connectable` 은 그대로 초록이다. ONBOARDING 을 빼는 정책 변경이
+    조용히 지나가면 **첫 점주가 매장에 합류할 수 없다** — 연결 키는 그 상태에서
+    발급·소비되기 때문이다(`StoreStatus.is_connectable` docstring).
+    """
+    invitation = _invitation()
+    usecase, repo, membership_repo, _uow = _usecase(
+        invitation=invitation, store=_store(status), member=_member()
+    )
+
+    context = _run(usecase)
+
+    assert invitation.used_at == NOW
+    assert repo.updated == [invitation]
+    assert [(m.member_id, m.store_id) for m in membership_repo.created] == [(MEMBER_ID, STORE_ID)]
+    assert context.store.id == STORE_ID
 
 
 @pytest.mark.parametrize(
