@@ -14,6 +14,8 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from app.core.application.device.result import CommandLogResult, SensorReadingLogResult
+
 
 DataT = TypeVar("DataT")
 
@@ -38,37 +40,15 @@ class StoreInvitationRevokedResponse(BaseModel):
     revoked_count: int
 
 
-class SensorReadingLogResponse(BaseModel):
-    id: str
-    node_id: str
-    temperature_c: float
-    humidity_percent: Optional[float] = None
-    measured_at: str
-    extra: Optional[dict] = None
-
-
 class SensorReadingLogsResponse(BaseModel):
-    items: list[SensorReadingLogResponse]
+    # 항목은 응용이 조립한다(`SensorReadingLogResult`) — 이 봉투는 페이지 모양만 진다.
+    items: list[SensorReadingLogResult]
     next_cursor: Optional[str] = None  # 커서 페이지네이션 — None이면 마지막 페이지
 
 
-class CommandLogResponse(BaseModel):
-    id: str
-    command_type: str
-    source: str
-    status: str
-    aircon_id: Optional[str] = None
-    node_id: Optional[str] = None
-    hub_id: Optional[str] = None
-    payload: dict
-    sent_at: Optional[str] = None  # 전송 전/미ACK 단계면 None (명령 수명주기의 미도달 상태 반영)
-    acked_at: Optional[str] = None
-    failure_reason: Optional[str] = None
-    created_at: str
-
-
 class CommandLogsResponse(BaseModel):
-    items: list[CommandLogResponse]
+    # 항목은 응용이 조립한다(`CommandLogResult`) — 만료 표시 판정도 그쪽이 태운다.
+    items: list[CommandLogResult]
     next_cursor: Optional[str] = None
 
 

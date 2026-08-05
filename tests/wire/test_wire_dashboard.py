@@ -84,6 +84,7 @@ from app.core.domain.models.store.values.schedule import (
     TemperatureSchedule,
 )
 from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
+from app.core.application.device.result import CommandLogResult, SensorReadingLogResult
 from app.core.ports.contracts.dashboard import (
     AirconView,
     CommandLogView,
@@ -574,13 +575,15 @@ def test_wire_dashboard_sensor_reading_logs(wire_app, client):
         wire_app,
         get_dashboard_sensor_reading_logs_usecase,
         [
-            SensorReadingLogView(
-                id="019700aa-0000-7000-8000-0000000000a1",
-                node_id=SENSOR_NODE_ID,
-                temperature_c=25.5,
-                humidity_percent=48.0,
-                measured_at=DT_ISO,
-                extra={"lux": 120.0},
+            SensorReadingLogResult.of(
+                SensorReadingLogView(
+                    id="019700aa-0000-7000-8000-0000000000a1",
+                    node_id=SENSOR_NODE_ID,
+                    temperature_c=25.5,
+                    humidity_percent=48.0,
+                    measured_at=DT_ISO,
+                    extra={"lux": 120.0},
+                )
             )
         ],
     )
@@ -592,25 +595,29 @@ def test_wire_dashboard_commands_logs(wire_app, client):
     stub(
         wire_app,
         get_dashboard_commands_logs_usecase,
-        # 저장소가 View 가 아니라 **엔티티**를 주고, 라우터가 wire 로 옮긴다.
-        # ⚠️ 구 스텁은 `source="DASHBOARD"` 를 썼는데 그런 어휘가 없다 —
+        # 유즈케이스가 **Result** 를 돌려준다 — 저장값을 읽어 만료를 판정하고 화면 모양으로
+        # 옮기는 것이 그쪽 몫이라, 대역도 그 계약을 그대로 흉내 낸다.
+        # NOTE 구 스텁은 `source="DASHBOARD"` 를 썼는데 그런 어휘가 없다 —
         #    `CommandSource` 는 AUTO·MANUAL·SYSTEM 셋이고 저장 제약
         #    `ck_device_commands_source` 도 같다. 즉 **운영이 만들 수 없는 값**이 스냅샷에
         #    박혀 있었다. 엔티티를 태우니 그 자리가 타입으로 막힌다.
         [
-            DeviceCommand(
-                id=UUID("019700aa-0000-7000-8000-0000000000b1"),
-                aircon_id=UUID(AIRCON_ID),
-                node_id=UUID(IR_NODE_ID),
-                hub_id=UUID(HUB_ID),
-                member_id=UUID(MEMBER_ID),
-                command_type=CommandType.IR_SEND,
-                payload={"power": True, "temp": 24, "mode": 1},
-                source=CommandSource.MANUAL,
-                status=CommandStatus.ACKED,
-                sent_at=DT,
-                acked_at=DT,
-                created_at=DT,
+            CommandLogResult.of(
+                DeviceCommand(
+                    id=UUID("019700aa-0000-7000-8000-0000000000b1"),
+                    aircon_id=UUID(AIRCON_ID),
+                    node_id=UUID(IR_NODE_ID),
+                    hub_id=UUID(HUB_ID),
+                    member_id=UUID(MEMBER_ID),
+                    command_type=CommandType.IR_SEND,
+                    payload={"power": True, "temp": 24, "mode": 1},
+                    source=CommandSource.MANUAL,
+                    status=CommandStatus.ACKED,
+                    sent_at=DT,
+                    acked_at=DT,
+                    created_at=DT,
+                ),
+                now=DT,
             )
         ],
     )

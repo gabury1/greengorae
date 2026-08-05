@@ -38,10 +38,13 @@ def test_get_sensor_reading_logs_returns_store_scoped_sensor_readings():
     repo = FakeDashboardSensorReadingRepository(logs)
     usecase = GetSensorReadingLogsUsecase(repo)
 
-    result = usecase.execute("018ff6f2-7b4a-7000-8d84-54c93f5b8a68", 100, None)
+    result = usecase.execute(store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68", limit=100, cursor=None)
 
     assert repo.calls == [("018ff6f2-7b4a-7000-8d84-54c93f5b8a68", 100, None)]
-    assert result == logs
+    # 2026-08-05 부터 유즈케이스가 **조회 뷰를 화면 모양으로 옮긴다** — 저장소가 준 것을
+    # 그대로 흘리지 않는다(Usecase §3: 라우터는 이 반환을 응답 본문으로 그대로 통과시킨다).
+    assert [type(item).__name__ for item in result] == ["SensorReadingLogResult"]
+    assert [item.model_dump() for item in result] == [view.model_dump() for view in logs]
 
 
 def test_get_sensor_reading_logs_propagates_store_not_found_from_repository():
@@ -49,6 +52,6 @@ def test_get_sensor_reading_logs_propagates_store_not_found_from_repository():
     usecase = GetSensorReadingLogsUsecase(FakeDashboardSensorReadingRepository(None))
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute("018ff6f2-7b4a-7000-8d84-54c93f5b8a68", 100, None)
+        usecase.execute(store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68", limit=100, cursor=None)
 
     assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND

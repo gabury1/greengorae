@@ -7,6 +7,16 @@
 
 from app.core.application.device.result.aircon_detail_result import AirconDetailResult
 from app.core.application.device.result.command_issued_result import CommandIssuedResult
+from app.core.application.device.result.command_log_result import CommandLogResult
+from app.core.application.device.result.sensor_reading_log_result import (
+    SensorReadingLogResult,
+)
 from app.core.application.device.result.hub_detail_result import HubDetailResult
 
-__all__ = ["AirconDetailResult", "CommandIssuedResult", "HubDetailResult"]
+__all__ = [
+    "AirconDetailResult",
+    "CommandIssuedResult",
+    "CommandLogResult",
+    "HubDetailResult",
+    "SensorReadingLogResult",
+]
