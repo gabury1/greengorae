@@ -36,7 +36,7 @@ class UpdateAirconUsecase:
         # 모르고 `now` 를 받기만 한다 — clock 이 두 레이어에 생기면 다음 엔티티가
         # 어느 쪽을 베낄지 모른다.
         self._aircon_service = aircon_service
-        self._clock = clock
+        self.clock = clock
 
     def execute(
         self,
@@ -51,6 +51,12 @@ class UpdateAirconUsecase:
     ) -> AirconDetailResult:
         """에어컨 필드 일부를 고친다.
 
+        1. 표식(`NOT_SENT`)이 아닌 키만 추린다 — 그것이 "이번에 보낸 키" 다.
+        2. 잠그고 복원한 엔티티에 `Aircon.change` 를 먹여 통짜로 되쓴다(저장소 U 슬롯).
+           어느 키가 어느 행위인가는 엔티티가 가른다.
+        3. 무엇을 바꿨는지까지 감사로 남긴다.
+        4. 화면 계약으로 옮겨 낸다.
+
         Args:
             admin: 고치는 관리자. `member_id` 가 감사에 실린다.
             store_id, aircon_id: 대상. 매장 경계는 저장소의 잠그는 SELECT 가 진다.
@@ -60,7 +66,7 @@ class UpdateAirconUsecase:
         Returns:
             수정된 에어컨의 화면 모양.
         """
-        now = self._clock()
+        now = self.clock()
         # 표식이 아닌 것만 추린다 — 이것이 곧 "이번에 보낸 키" 다.
         sent = {
             field: value

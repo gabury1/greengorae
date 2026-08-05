@@ -32,6 +32,10 @@ class GetSensorReadingLogsUsecase:
     def execute(self, *, store_id: str, limit: int, cursor: str | None) -> SensorReadingLogsPageResult:
         """센서 측정 로그 한 페이지와 다음 지점을 준다.
 
+        1. 커서 토큰을 정렬 키로 푼다 — 저장소는 토큰 형식을 모른다.
+        2. 저장소에서 `limit + 1` 건을 읽는다. 그 한 건이 "다음이 있다" 의 근거다.
+        3. 조회 뷰를 화면 모양으로 옮기고, 더 볼 것이 있을 때만 다음 지점을 싣는다.
+
         Args:
             store_id: 매장. 경계는 저장소가 조인으로 건다.
             limit: 한 페이지에 실을 최대 건수.
@@ -44,14 +48,16 @@ class GetSensorReadingLogsUsecase:
             AppException: 커서가 어긋나면 `INVALID_DASHBOARD_LOG_CURSOR`,
                 매장이 없으면 저장소가 도메인 에러를 던진다.
         """
-        # 1. 토큰을 정렬 키로 푼다 — 저장소는 토큰 형식을 모른다.
+        # 1 토큰을 정렬 키로 푼다 — 저장소는 토큰 형식을 모른다.
         # 커서가 없으면 술어를 안 건다 — `None` 은 SQL NULL 이라 뜻이 다르다(store_scope).
         after = SENSOR_READING_LOGS_CURSOR.decode_key(cursor) if cursor else UNSET
-        # 2. **한 개 더** 읽는다. 그래야 다음 페이지가 있는지 알 수 있다.
+
+        # 2 **한 개 더** 읽는다. 그래야 다음 페이지가 있는지 알 수 있다.
         rows = self.sensor_repository.find_sensor_readings(store_id, limit + 1, after)
         has_more = len(rows) > limit
         page = rows[:limit]
-        # 3. 화면 모양으로 옮기고, 더 볼 것이 있을 때만 지점을 싣는다.
+
+        # 3 화면 모양으로 옮기고, 더 볼 것이 있을 때만 지점을 싣는다.
         return SensorReadingLogsPageResult(
             items=[SensorReadingLogResult.of(view) for view in page],
             next_cursor=(

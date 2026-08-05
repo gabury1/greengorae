@@ -46,6 +46,11 @@ class GetCommandsLogsUsecase:
     def execute(self, *, store_id: str, limit: int, cursor: str | None) -> CommandLogsPageResult:
         """명령 로그 한 페이지와 다음 지점을 준다.
 
+        1. 커서 토큰을 정렬 키로 푼다 — 저장소는 토큰 형식을 모른다.
+        2. 저장소에서 `limit + 1` 건을 읽는다. 그 한 건이 "다음이 있다" 의 근거다.
+        3. 한 시각으로 만료를 판정해(`DeviceCommand.effective_status`) 화면 모양으로 옮긴다.
+        4. 더 볼 것이 있을 때만 다음 지점을 토큰으로 싣는다.
+
         Args:
             store_id: 매장. 경계는 저장소가 조인으로 건다.
             limit: 한 페이지에 실을 최대 건수.
@@ -59,18 +64,21 @@ class GetCommandsLogsUsecase:
                 매장이 없으면 저장소가 도메인 에러를 던진다. 로그가 하나도 없는 것은
                 오류가 아니라 빈 목록이다.
         """
-        # 1. 토큰을 정렬 키로 푼다 — 저장소는 토큰 형식을 모른다.
+        # 1 토큰을 정렬 키로 푼다 — 저장소는 토큰 형식을 모른다.
         # 커서가 없으면 술어를 안 건다 — `None` 은 SQL NULL 이라 뜻이 다르다(store_scope).
         after = COMMAND_LOGS_CURSOR.decode_key(cursor) if cursor else UNSET
-        # 2. **한 개 더** 읽는다. 그래야 다음 페이지가 있는지 알 수 있다.
+
+        # 2 **한 개 더** 읽는다. 그래야 다음 페이지가 있는지 알 수 있다.
         rows = self.device_command_repository.find_all(store_id=store_id, limit=limit + 1, after=after)
         has_more = len(rows) > limit
         page = rows[:limit]
-        # 3. 한 시각으로 만료를 판정해 화면 모양으로 옮긴다.
+
+        # 3 한 시각으로 만료를 판정해 화면 모양으로 옮긴다. 항목마다 스스로 읽으면
+        #   같은 목록 안에서 만료 기준이 미세하게 갈린다.
         now = self.clock()
         return CommandLogsPageResult(
             items=[CommandLogResult.of(command, now=now) for command in page],
-            # 4. 더 볼 것이 있을 때만 지점을 싣는다 — 마지막 페이지에서 토큰을 주면
+            # 4 더 볼 것이 있을 때만 지점을 싣는다 — 마지막 페이지에서 토큰을 주면
             #    클라이언트가 빈 페이지를 한 번 더 받는다.
             next_cursor=(
                 COMMAND_LOGS_CURSOR.encode(created_at=page[-1].created_at.isoformat(), id=str(page[-1].id))

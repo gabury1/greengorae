@@ -20,7 +20,7 @@ class DeleteAirconUsecase:
     이라 틈에 페어링이 끼면 DELETE 가 막혀 **번역 없는 500** 이 됐다. 조율로는 못 닫는
     창이라 순서를 저장소 한 문장 묶음으로 내렸다 — usecase 가 얇아진 것이 그 결과다.
 
-    ⚠️ `UnitOfWork`(2026-08-02) 가 생겨도 그 조율이 여기로 돌아오지 않는다. 이 순서를
+    NOTE `UnitOfWork`(2026-08-02) 가 생겨도 그 조율이 여기로 돌아오지 않는다. 이 순서를
     붙들고 있는 것은 트랜잭션 경계가 아니라 **락 순서**(잠근 뒤에 해제해야 한다)이고,
     "부모 행을 잠그고 쥔 채로 있다"를 말하는 포트가 아직 없다. 근거와 그 순서를 재는
     통합 테스트 이름은 `AirconRepository.delete` docstring 에 있다.
@@ -31,6 +31,10 @@ class DeleteAirconUsecase:
 
     def execute(self, admin: DashboardSession, store_id: UUID, aircon_id: UUID) -> int:
         """에어컨에 배정된 노드를 전부 해제하면서 에어컨을 삭제한다.
+
+        1. `AirconService.decommission` 한 번 — 매장 경계 확인·노드 해제·삭제가
+           저장소 D 슬롯의 한 트랜잭션 안에서 일어난다.
+        2. 딸려 해제된 노드 수까지 감사로 남긴다 — 그것이 이 사건의 크기다.
 
         Returns:
             해제된 노드 수. 라우터가 `{"unpaired_nodes": n}` 으로 내보낸다.

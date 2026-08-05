@@ -15,8 +15,8 @@ from app.common.dependencies import (
     get_set_protocol_usecase,
     get_test_usecase,
 )
+from app.core.application.device.result import CommandIssuedResult, CommandTestResult
 from app.core.domain.models.record import CommandLog
-from app.core.ports.contracts.command import Command
 
 from tests.wire.conftest import (
     DT_ISO,
@@ -114,16 +114,17 @@ def test_wire_device_command_history(wire_app, client):
 
 
 def test_wire_device_send_test(wire_app, client):
-    astub(wire_app, get_test_usecase, Command(target=NODE_MAC, type="TEST", payload={"led": True}, cmd_id=42))
+    astub(wire_app, get_test_usecase, CommandTestResult(cmd_id=42, target=NODE_MAC, led=True))
 
     response = client.post(f"/api/v1/devices/hubs/{HUB_MAC}/test?target={NODE_MAC}&led=true")
 
-    # 라우터가 손으로 조립하는 dict — cmd_id/target/led만 에코백한다(Command 전체가 아님).
+    # 유즈케이스가 조립한 세 키를 라우터가 그대로 통과시킨다 — 전에는 라우터가
+    # 손으로 dict 를 만들었고 대역은 `Command` 엔티티를 돌려줬다(2026-08-05).
     assert_wire("device_send_test", response)
 
 
 def test_wire_device_set_protocol(wire_app, client):
-    astub(wire_app, get_set_protocol_usecase, {"cmd_id": 42})
+    astub(wire_app, get_set_protocol_usecase, CommandIssuedResult(cmd_id=42))
 
     response = client.post(
         f"/api/v1/devices/hubs/{HUB_MAC}/nodes/{NODE_MAC}/set-protocol",
@@ -134,7 +135,7 @@ def test_wire_device_set_protocol(wire_app, client):
 
 
 def test_wire_device_set_interval(wire_app, client):
-    astub(wire_app, get_set_interval_usecase, {"cmd_id": 43})
+    astub(wire_app, get_set_interval_usecase, CommandIssuedResult(cmd_id=43))
 
     response = client.post(
         f"/api/v1/devices/hubs/{HUB_MAC}/nodes/{NODE_MAC}/set-interval",
@@ -145,7 +146,7 @@ def test_wire_device_set_interval(wire_app, client):
 
 
 def test_wire_device_reset_node(wire_app, client):
-    astub(wire_app, get_reset_node_usecase, {"cmd_id": 44})
+    astub(wire_app, get_reset_node_usecase, CommandIssuedResult(cmd_id=44))
 
     response = client.post(f"/api/v1/devices/hubs/{HUB_MAC}/nodes/{NODE_MAC}/reset")
 
@@ -153,7 +154,7 @@ def test_wire_device_reset_node(wire_app, client):
 
 
 def test_wire_device_reset_hub(wire_app, client):
-    astub(wire_app, get_reset_hub_usecase, {"cmd_id": 45})
+    astub(wire_app, get_reset_hub_usecase, CommandIssuedResult(cmd_id=45))
 
     response = client.post(f"/api/v1/devices/hubs/{HUB_MAC}/reset")
 
@@ -165,7 +166,7 @@ def test_wire_device_reset_hub(wire_app, client):
 
 def test_wire_device_set_interval_validation_error(wire_app, client):
     # interval_sec은 5~3600 — 범위 밖은 422 envelope으로 떨어진다.
-    astub(wire_app, get_set_interval_usecase, {"cmd_id": 46})
+    astub(wire_app, get_set_interval_usecase, CommandIssuedResult(cmd_id=46))
 
     response = client.post(
         f"/api/v1/devices/hubs/{HUB_ID}/nodes/{SENSOR_NODE_ID}/set-interval",

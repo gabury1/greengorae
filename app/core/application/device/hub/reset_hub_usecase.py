@@ -1,6 +1,7 @@
 """허브 하드 리셋 유스케이스."""
 
 from app.core.application.device.command_audit import emit_command_audit
+from app.core.application.device.result import CommandIssuedResult
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.services.device.node_config_service import NodeConfigService
 from app.core.domain.services.device.command_service import CommandService
@@ -28,14 +29,35 @@ class ResetHubUsecase:
         self._command_service = command_service
         self._hub_service = hub_service
 
-    async def execute(self, admin: DashboardSession, hub_id: str) -> dict:
-        # 1. 커맨드 target·MQTT 토픽 둘 다 MAC 기준 — build_hub_reset도 MAC을 받으므로 먼저 해석한다.
+    async def execute(self, admin: DashboardSession, hub_id: str) -> CommandIssuedResult:
+        """허브를 하드 리셋하는 명령을 발행한다.
+
+        1. 식별자를 MAC 으로 해석한다 — 명령 target 과 MQTT 토픽 둘 다 MAC 기준이다.
+        2. 리셋 명령을 빌드한다(`NodeConfigService`).
+        3. 허브로 발행한다. 여기서 `cmd_id` 가 채번된다.
+        4. **해석된 MAC** 으로 감사를 남긴다.
+
+        매장 하나의 장비 전체가 잠깐 끊기는 명령이라 행위자를 반드시 남긴다.
+
+        Args:
+            admin: 명령하는 관리자. `member_id` 가 감사에 실린다.
+            hub_id: 허브 식별자. UUID·MAC 둘 다 받는다.
+
+        Returns:
+            발행된 명령의 `cmd_id`.
+        """
+        # 1 커맨드 target·MQTT 토픽 둘 다 MAC 기준 — build_hub_reset 도 MAC 을 받으므로
+        #   먼저 해석한다.
         hub_mac = self._hub_service.resolve_mac(hub_id)
+
+        # 2 빌드 — 어휘의 정본은 도메인 서비스가 진다.
         cmd = self._node_config_service.build_hub_reset(hub_mac)
-        # 2. 발행. 위에서 이미 해석한 MAC을 그대로 넘긴다(재해석은 no-op).
+
+        # 3 발행. 위에서 이미 해석한 MAC 을 그대로 넘긴다(재해석은 no-op).
         await self._command_service.send_command(hub_mac, [cmd])
-        # 3. 감사 — 허브는 **해석된 MAC** 으로 남긴다. 호출자가 UUID 로 불렀어도 실제로 명령이
-        #    간 주소가 그것이라, 나중에 MQTT 로그와 맞춰볼 때 같은 키여야 한다.
+
+        # 4 감사 — 허브는 **해석된 MAC** 으로 남긴다. 호출자가 UUID 로 불렀어도 실제로
+        #   명령이 간 주소가 그것이라, 나중에 MQTT 로그와 맞춰볼 때 같은 키여야 한다.
         emit_command_audit(
             event="hub_reset_commanded",
             message="허브 리셋 명령",
@@ -43,4 +65,4 @@ class ResetHubUsecase:
             hub_id=hub_mac,
             cmd_id=cmd.cmd_id,
         )
-        return {"cmd_id": cmd.cmd_id}
+        return CommandIssuedResult.of(cmd)

@@ -11,13 +11,11 @@ from app.core.domain.services.device.node_service import NodeService
 
 
 class UnpairNodeFromAirconUsecase:
-    """노드 페어링 해제 유즈케이스.
+    """노드 하나를 에어컨에서 떼고, 누가 뗐는지 남긴다.
 
-    실행 흐름:
-        1. 대상 노드를 잠근다 — 없으면 NODE_NOT_FOUND 에러
-        2. 잠근 행에서 복원한 노드의 aircon_id가 요청과 불일치하면 NODE_NOT_FOUND (소속 검증)
-        3. 노드의 aircon_id를 NULL로 변경
-       (1~3이 U 슬롯 한 트랜잭션이다 — 전에는 2와 3이 갈려 그 사이가 창이었다.)
+    소속 판정(`Node.is_paired_with`)과 해제가 저장소 U 슬롯의 한 트랜잭션 안에 있다 —
+    전에는 읽어 판정한 뒤 별도 트랜잭션으로 풀었고, 그 사이에 노드가 다른 에어컨으로
+    옮겨가면 **엉뚱한 페어링을 푸는** 창이었다.
     """
 
     def __init__(
@@ -26,16 +24,33 @@ class UnpairNodeFromAirconUsecase:
         clock: Callable[[], datetime] = utc_now,
     ):
         # 시각은 usecase 가 읽어 도메인으로 내려보낸다(선례: RegisterHubUsecase).
-        # ⚠️ 아직 `nodes.updated_at` 에 닿지 않는다 — 그 컬럼은 DB 시계다(포트 docstring).
+        # NOTE 아직 `nodes.updated_at` 에 닿지 않는다 — 그 컬럼은 DB 시계다(포트 docstring).
         self._node_service = node_service
-        self._clock = clock
+        self.clock = clock
 
     def execute(self, *, admin: DashboardSession, node_id: UUID, aircon_id: UUID) -> None:
-        # 검증·해제 로직 일체를 도메인 서비스에 위임 — 유스케이스는 절차 순서만 소유하고
-        # 규칙(소속 불일치 시 NODE_NOT_FOUND로 은폐하는 판단)은 도메인에 둔다.
-        # 1. 검증·해제는 도메인 서비스가 한 트랜잭션으로 진다.
-        self._node_service.unpair(node_id, aircon_id, now=self._clock())
-        # 2. 감사 — 해제 뒤여야 "풀렸다" 가 거짓이 되지 않는다.
+        """노드를 에어컨에서 뗀다.
+
+        1. 잠금·소속 판정·해제를 `NodeService.unpair` 한 트랜잭션에 맡긴다.
+        2. 누가 뗐는지 감사로 남긴다 — 해제 뒤여야 "풀렸다" 가 거짓이 되지 않는다.
+
+        규칙(소속 불일치를 NODE_NOT_FOUND 로 은폐하는 판단)은 도메인이 진다 —
+        유스케이스는 절차 순서만 소유한다.
+
+        Args:
+            admin: 떼는 관리자. `member_id` 가 감사에 실린다.
+            node_id: 뗄 노드.
+            aircon_id: 그 노드가 물려 있어야 하는 에어컨. 불일치면 거절된다.
+
+        Raises:
+            AppException(DeviceErrorCode.NODE_NOT_FOUND): 노드가 없거나 그 에어컨에
+                물려 있지 않을 때. 둘을 같은 코드로 낸다 — 없는 관계를 푸는 것과
+                없는 노드를 푸는 것은 호출자에게 같은 뜻이다.
+        """
+        # 1 검증·해제는 도메인 서비스가 한 트랜잭션으로 진다.
+        self._node_service.unpair(node_id, aircon_id, now=self.clock())
+
+        # 2 감사 — 해제 뒤여야 "풀렸다" 가 거짓이 되지 않는다.
         emit_node_pairing_audit(
             event="node_unpaired",
             message="노드 페어링 해제",

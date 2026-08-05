@@ -7,6 +7,7 @@
 
 from app.core.application.device.result.aircon_detail_result import AirconDetailResult
 from app.core.application.device.result.command_issued_result import CommandIssuedResult
+from app.core.application.device.result.command_test_result import CommandTestResult
 from app.core.application.device.result.command_log_result import (
     CommandLogResult,
     CommandLogsPageResult,
@@ -28,6 +29,7 @@ __all__ = [
     "CommandIssuedResult",
     "CommandLogResult",
     "CommandLogsPageResult",
+    "CommandTestResult",
     "HubDetailResult",
     "HubWithNodesResult",
     "NodeDetailResult",

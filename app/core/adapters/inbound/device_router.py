@@ -130,9 +130,8 @@ async def send_test(
     admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: TestUsecase = Depends(get_test_usecase),
 ):
-    cmd = await usecase.execute(admin, hub_id, target, led)
-    # 발행된 명령 식별자(cmd_id)를 에코백해 호출자가 이후 결과를 추적할 수 있게 한다.
-    return success({"cmd_id": cmd.cmd_id, "target": target, "led": led})
+    # 에코백 세 키는 유즈케이스가 조립한다 — 라우터는 반환을 그대로 통과시킨다(규율 §3).
+    return success(await usecase.execute(admin, hub_id, target, led))
 
 
 @device_router.post("/hubs/{hub_id}/nodes/{mac_address}/set-protocol")

@@ -37,7 +37,7 @@ class CreateAirconUsecase:
         # 구체 저장소가 아니라 도메인 서비스에 의존한다 — 이 유즈케이스는 조율만 한다.
         self._aircon_service = aircon_service
         # 시각은 응용이 읽어 도메인으로 내려보낸다(`UpdateAirconUsecase` 와 같은 자리).
-        self._clock = clock
+        self.clock = clock
 
     def execute(
         self,
@@ -51,6 +51,10 @@ class CreateAirconUsecase:
         install_location: Optional[str] = None,
     ) -> AirconDetailResult:
         """에어컨 한 대를 등록한다.
+
+        1. 매장 실재를 확인하고 엔티티를 만들어 `AirconService` 로 저장한다.
+        2. 누가 등록했는지 감사로 남긴다 — 저장 뒤여야 거짓이 안 된다.
+        3. 화면 계약(`AirconDetailResult`)으로 옮겨 낸다.
 
         Args:
             admin: 등록하는 관리자. `member_id` 가 감사에 실린다.
@@ -76,7 +80,7 @@ class CreateAirconUsecase:
             rated_kw,
             model,
             install_location,
-            now=self._clock(),
+            now=self.clock(),
         )
         # 2. 감사. **저장 뒤여야 한다** — 실패하면 예외로 여기 못 오므로 "등록됐다" 가
         #    거짓이 되지 않는다.

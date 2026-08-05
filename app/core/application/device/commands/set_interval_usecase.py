@@ -29,14 +29,39 @@ class SetIntervalUsecase:
     async def execute(
         self, admin: DashboardSession, hub_id: str, mac_address: str, interval_sec: int
     ) -> CommandIssuedResult:
-        # 1. 대상 확인 — 그 허브에 실제로 붙어 있는 노드인가. **발행보다 먼저**여야
-        #    거절이 "이미 보낸 뒤" 가 되지 않는다.
+        """노드의 센서 보고 주기를 바꾸는 명령을 발행한다.
+
+        1. 그 허브에 실제로 붙어 있는 노드인지 확인한다(`NodeService`).
+        2. 명령을 빌드한다 — 범위 밖이면 여기서 거절된다(판정은 `Node` 가 진다).
+        3. 허브로 발행한다(`CommandService`). 여기서 `cmd_id` 가 채번된다.
+        4. 누가 무엇에 보냈는지 감사로 남긴다.
+
+        1이 3보다 먼저인 것이 계약이다 — 뒤집으면 거절이 "이미 보낸 뒤" 가 된다.
+
+        Args:
+            admin: 명령하는 관리자. `member_id` 가 감사에 실린다.
+            hub_id: 허브 식별자. UUID·MAC 둘 다 받는다(해석은 `send_command` 계약).
+            mac_address: 겨냥할 노드 MAC.
+            interval_sec: 새 보고 주기.
+
+        Returns:
+            발행된 명령의 `cmd_id`. ACK 가 이 값으로 돌아온다.
+
+        Raises:
+            AppException: 허브가 없거나 매장 미등록이면 HUB_NOT_FOUND, 노드가 없으면
+                NODE_NOT_FOUND, 다른 허브 것이면 NODE_NOT_CONNECTED,
+                주기가 범위 밖이면 엔티티가 거절한다.
+        """
+        # 1 대상 확인 — **발행보다 먼저**여야 거절이 "이미 보낸 뒤" 가 되지 않는다.
         self._node_service.resolve_node_on_hub(mac_address=mac_address, hub_id=hub_id)
-        # 2. 빌드 — 범위 밖이면 여기서 거절된다(판정은 엔티티가 진다).
+
+        # 2 빌드 — 범위 밖이면 여기서 거절된다(판정은 엔티티가 진다).
         cmd = self._node_config_service.build_set_interval(mac_address, interval_sec)
-        # 3. 발행. hub_id는 UUID·MAC 둘 다 가능(해석은 send_command 계약).
+
+        # 3 발행. hub_id 는 UUID·MAC 둘 다 가능(해석은 send_command 계약).
         await self._command_service.send_command(hub_id, [cmd])
-        # 4. 감사 — cmd_id 는 발행 뒤에야 채번돼 있다.
+
+        # 4 감사 — cmd_id 는 발행 뒤에야 채번돼 있다.
         emit_command_audit(
             event="node_interval_commanded",
             message="노드 보고 주기 변경 명령",

@@ -67,19 +67,15 @@ ADAPTERS_ROOT = APP_ROOT / "core" / "adapters"
 # 생성자 주입 예외. 파일 단위로 뺀다.
 _CLOCK_PARAM_EXEMPT_FILES = frozenset({"supabase_dashboard_token_verifier.py"})
 
-# `self._clock` 을 쓰는 파일 동결 인벤토리 (실측 2026-08-01). 정본 철자는
-# `self.clock`(규약 §2)이지만, 이 5개 파일은 주입 의존 전부를 `_` 접두사로 써서
-# 여기서만 `clock` 을 벗기면 그 파일 안의 철자가 오히려 갈린다. 그래서 현상 유지 —
-# **늘리지 마라.** 새 usecase 는 `self.clock` 이다.
-_UNDERSCORE_CLOCK_FILES = frozenset(
-    {
-        "app/core/application/device/aircon/create_aircon_usecase.py",
-        "app/core/application/device/aircon/update_aircon_usecase.py",
-        "app/core/application/device/hub/register_hub_usecase.py",
-        "app/core/application/device/node/pair_nodes_with_aircon_usecase.py",
-        "app/core/application/device/node/unpair_node_from_aircon_usecase.py",
-    }
-)
+# `self._clock` 을 쓰는 파일 동결 인벤토리. **2026-08-05 에 비었다** — 남아 있던
+# 다섯이 전부 device 유즈케이스였고, 그 갈래를 쓸면서 정본 철자(`self.clock`, 규약 §2)로
+# 옮겼다. 동결 사유였던 "그 파일 안의 철자가 오히려 갈린다" 는 재보니 레포에서 이미
+# 깨져 있었다 — `ops/complete_work_order_usecase` 와
+# `membership/revoke_store_invitation_usecase` 가 `self.clock` 에 `self._의존` 을 섞어
+# 쓰고 이 래칫이 통과시킨다. 갈리는 것은 `clock` 이 아니라 의존 이름 규약 쪽이었다.
+#
+# NOTE 이 집합이 비어도 테스트는 산다 — 새로 생기는 자리를 잡는 것이 목적이다.
+_UNDERSCORE_CLOCK_FILES = frozenset()
 
 # core 안에서 주입받은 clock 이 아니라 **벽시계를 직접** 읽는 자리 (실측 2026-08-01).
 # 규약 §3 이 금지하는 모양이지만 이미 있는 잔여다 — 줄이는 건 각 엔티티 항목의 몫이고,

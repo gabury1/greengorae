@@ -1,6 +1,7 @@
 """노드 하드 리셋 유스케이스."""
 
 from app.core.application.device.command_audit import emit_command_audit
+from app.core.application.device.result import CommandIssuedResult
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.services.device.node_config_service import NodeConfigService
 from app.core.domain.services.device.command_service import CommandService
@@ -25,13 +26,35 @@ class ResetNodeUsecase:
         self._node_config_service = node_config_service
         self._command_service = command_service
 
-    async def execute(self, admin: DashboardSession, hub_id: str, mac_address: str) -> dict:
-        # 1. 무엇을 보낼지 — 어휘의 정본은 도메인 서비스가 진다.
+    async def execute(
+        self, admin: DashboardSession, hub_id: str, mac_address: str
+    ) -> CommandIssuedResult:
+        """노드를 하드 리셋하는 명령을 발행한다.
+
+        1. 리셋 명령을 빌드한다 — 어휘의 정본은 `NodeConfigService` 가 진다.
+        2. 허브로 발행한다. 여기서 `cmd_id` 가 채번된다.
+        3. 누가 무엇을 리셋했는지 감사로 남긴다.
+
+        NOTE 대상이 그 허브 것인지 **묻지 않는다.** 형제인 `SetInterval`·`SetProtocol`
+           에는 그 문(`resolve_node_on_hub`)이 있다. 여기 없는 것은 호출 0건이라 손대지
+           않은 결과이고, 살릴 때 함께 다는 몫이다([[백로그]] J).
+
+        Args:
+            admin: 명령하는 관리자. `member_id` 가 감사에 실린다.
+            hub_id: 허브 식별자. UUID·MAC 둘 다 받는다.
+            mac_address: 리셋할 노드 MAC.
+
+        Returns:
+            발행된 명령의 `cmd_id`.
+        """
+        # 1 무엇을 보낼지 — 어휘의 정본은 도메인 서비스가 진다.
         cmd = self._node_config_service.build_reset(mac_address)
-        # 2. 발행. hub_id는 UUID·MAC 둘 다 가능(해석은 send_command 계약).
+
+        # 2 발행. hub_id 는 UUID·MAC 둘 다 가능(해석은 send_command 계약).
         await self._command_service.send_command(hub_id, [cmd])
-        # 3. 감사. **발행 뒤여야 한다** — cmd_id 채번이 send_command 안에서 일어나고,
-        #    실패하면 여기 못 오므로 "보냈다"의 진실성도 함께 지켜진다.
+
+        # 3 감사. **발행 뒤여야 한다** — cmd_id 채번이 send_command 안에서 일어나고,
+        #   실패하면 여기 못 오므로 "보냈다" 의 진실성도 함께 지켜진다.
         emit_command_audit(
             event="node_reset_commanded",
             message="노드 리셋 명령",
@@ -40,4 +63,4 @@ class ResetNodeUsecase:
             cmd_id=cmd.cmd_id,
             node_mac=mac_address,
         )
-        return {"cmd_id": cmd.cmd_id}
+        return CommandIssuedResult.of(cmd)
