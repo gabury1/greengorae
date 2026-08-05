@@ -1047,16 +1047,18 @@ def test_logout_revokes_refresh_token_and_treats_already_revoked_row_as_success(
             refresh_row(member_id=UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a99")),
             AuthErrorCode.AUTH_TOKEN_INVALID,
         ),
-        # 만료는 코드가 갈린다 — 폐기 대상이 아니라 거절이다.
-        (refresh_row(expires_at=NOW - timedelta(seconds=1)), AuthErrorCode.AUTH_TOKEN_EXPIRED),
     ],
 )
-def test_logout_rejects_unknown_mismatched_or_expired_refresh_token_rows(row, expected_error):
+def test_logout_rejects_unknown_or_mismatched_refresh_token_rows(row, expected_error):
     """**전 판본은 이름이 거짓말이었다**(2026-08-05).
 
-    `..._unknown_or_expired_...` 라고 해 놓고 본문은 `refresh_row=None` 하나만 쟀다. 만료도
-    소유주 대조도 사정거리 밖이었고, 회전 경로(`test_refresh_rejects_...`)는 같은 대조를
-    네 케이스로 재고 있었다 — 같은 판정이 한쪽만 무방비였다.
+    `..._unknown_or_expired_...` 라고 해 놓고 본문은 `refresh_row=None` 하나만 쟀다. 소유주
+    대조가 사정거리 밖이었고, 회전 경로(`test_refresh_rejects_...`)는 같은 대조를 네 케이스로
+    재고 있었다 — 같은 판정이 한쪽만 무방비였다.
+
+    이름에 있던 `expired` 는 뺐다. **만료는 이제 거절이 아니다**(은수 결정, 2026-08-05) —
+    그 갈래는 아래 짝인 테스트가 성공 쪽에서 잰다. id 불일치도 따로 뺐다: 여기서 재려면
+    조회가 줄 행과 U 슬롯이 찾을 행을 다르게 심어야 해서, 세팅이 다른 짝을 아래 뒀다.
 
     NOTE **`matches` 의 `token_id` 비교는 여기서 못 잰다 — 실물이 도달하지 못한다.**
     `find(claims.token_id)` 가 `WHERE id = :token_id` 라 반환 행의 `id` 는 언제나 그 값이다.
@@ -1071,6 +1073,50 @@ def test_logout_rejects_unknown_mismatched_or_expired_refresh_token_rows(row, ex
 
     assert_error(exc_info, expected_error)
     assert repo.revoke_calls == [], "거절했는데 폐기가 일어났다"
+
+
+def test_logout_of_an_expired_row_succeeds_and_still_revokes_it():
+    """**만료를 거절하지 않는다**(은수 결정, 2026-08-05).
+
+    전에는 `AUTH_TOKEN_EXPIRED` 로 막았다. 멱등을 내세우면서 만료만 실패로 돌려주는 것이
+    앞뒤가 안 맞았고, 사용자는 "로그아웃하려는데 못 한다"를 받는다.
+
+    그냥 성공시키는 데 그치지 않고 **폐기까지 한다** — 만료 행이라도 `revoked_at` 이 비어
+    있으면 부분 유니크상 활성 슬롯을 차지한다. `revoke` 는 만료 여부를 안 보므로 검사를
+    걷는 것만으로 이 동작이 나온다.
+    """
+    repo = FakeAuthRepository(refresh_row=refresh_row(expires_at=NOW - timedelta(seconds=1)))
+    usecase = LogoutUsecase(repo, FakeTokenService(), clock=lambda: NOW)
+
+    result = usecase.execute(refresh_token="refresh-token")
+
+    assert result.logged_out is True
+    assert repo.revoke_calls == [(OLD_REFRESH_ID, NOW)], "만료 행을 폐기하지 않았다"
+
+
+def test_logout_rejects_a_row_whose_id_is_not_the_submitted_one():
+    """**조회가 엉뚱한 행을 줘도 걸러진다** — `matches` 의 `token_id` 비교가 그것을 진다.
+
+    포트 계약(`AuthRepository.find`)은 *"토큰 하나를 찾는다"* 까지만 말하고 **반환 행의 `id`
+    가 인자와 같다고 약속하지 않는다.** 오늘 Postgres 구현이 `WHERE id = :token_id` 인 것은
+    그 구현의 성질이지 계약이 아니고, 실제로 이 파일의 더블은 인자를 무시한다.
+
+    세팅이 둘로 갈리는 이유: `refresh_row` 는 조회가 **돌려줄** 행이고, `stored_rows` 는 U
+    슬롯이 **찾을** 행이다. 둘을 다르게 두어야 대조를 걷었을 때 폐기가 실제로 성공하고,
+    그래야 이 그물이 "다른 이유로 난 예외"에 속지 않는다.
+    """
+    other_id = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a98")
+    repo = FakeAuthRepository(
+        refresh_row=refresh_row(token_id=other_id),
+        stored_rows=(refresh_row(),),
+    )
+    usecase = LogoutUsecase(repo, FakeTokenService(), clock=lambda: NOW)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase.execute(refresh_token="refresh-token")
+
+    assert_error(exc_info, AuthErrorCode.AUTH_TOKEN_INVALID)
+    assert repo.revoke_calls == [], "제출된 것과 다른 행인데 폐기가 일어났다"
 
 
 def test_logout_leaves_an_audit_trail_with_a_fingerprint(caplog):
@@ -1088,6 +1134,24 @@ def test_logout_leaves_an_audit_trail_with_a_fingerprint(caplog):
     # 회전 경로와 같은 규율 — 토큰 식별자는 지문으로만 나간다.
     assert str(OLD_REFRESH_ID) not in repr(payload), "token_id 원문이 로그에 실렸다"
     assert payload["token_id_hash"] == token_id_hash(OLD_REFRESH_ID)
+
+
+def test_logout_of_an_already_revoked_row_still_leaves_an_audit_trail(caplog):
+    """**폐기를 건너뛴 호출도 감사에 남는다**(은수 결정, 2026-08-05).
+
+    요청이 왔고 그 세션은 끝났다는 사실이 같으므로 로그아웃으로 센다 — 감사는 저장소가
+    무엇을 바꿨나가 아니라 누가 무엇을 요구했나의 기록이다. 짝인 테스트가 "남는다"만 재면
+    이 갈래에서 감사가 사라져도 초록이라, 두 번째 호출을 따로 잰다.
+    """
+    repo = FakeAuthRepository(refresh_row=refresh_row(revoked_at=NOW))
+    usecase = LogoutUsecase(repo, FakeTokenService(), clock=lambda: NOW)
+
+    with caplog.at_level("INFO"):
+        usecase.execute(refresh_token="refresh-token")
+
+    records = [r for r in caplog.records if getattr(r, "_obs", {}).get("event") == "auth_logout"]
+    assert len(records) == 1, "폐기를 건너뛰었다고 감사까지 건너뛰었다"
+    assert repo.revoke_calls == [], "이미 폐기된 행을 다시 폐기했다"
 
 
 def test_logout_that_rejects_leaves_no_audit_trail(caplog):
