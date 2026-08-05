@@ -175,7 +175,7 @@ def test_c1b_new_store_starts_with_an_empty_region_and_onboarding_status(client:
     """ "신규 매장의 지역은 빈 문자열" 업무 규칙이 **실 DB 행까지** 도달하는지.
 
     2026-08-01 전까지 이 규칙은 어댑터 SQL 의 `region=""` 리터럴이었고 **아무도 안 쟀다**
-    — 지워도 전건 초록이었다. 이제 정본은 `Store.register_as_submitted` 이고,
+    — 지워도 전건 초록이었다. 이제 정본은 `Store.register` 이고,
     엔티티 쪽 그물(`tests/unit/test_store_entity.py`)과 여기가 양끝을 잡는다:
     엔티티가 정한 값이 정말 그 컬럼에 실리는지는 실 DB 만 안다(컬럼이 NOT NULL 이다).
     """

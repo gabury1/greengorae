@@ -127,59 +127,42 @@ class TestIsControllable:
 # 초록이었다. 여기가 그 그물이다.
 
 
-class TestRegisterAsSubmitted:
-    """오늘의 생성 경로(`POST /dashboard/stores`)가 타는 팩토리."""
+class TestRegister:
+    """매장 생성의 유일한 팩토리 — 오늘의 생성 경로(`POST /dashboard/stores`)가 탄다."""
 
-    def test_지역은_빈_문자열로_시작한다(self):
-        s = Store.register_as_submitted(name="새 매장", address="주소", store_type="한식", now=NOW)
+    def test_지역을_생략하면_빈_문자열이다(self):
+        s = Store.register(name="새 매장", address="경기도 안양시", store_type="한식", now=NOW)
         # 대시보드 생성 폼이 지역을 안 받고 저장 컬럼이 NOT NULL 이다. 전에는 이 규칙이
         # 어댑터의 `region=""` SQL 리터럴에 있었다.
         assert s.region == ""
 
     def test_준비중_상태로_태어난다(self):
-        s = Store.register_as_submitted(name="새 매장", address="주소", store_type="한식", now=NOW)
+        s = Store.register(name="새 매장", address="경기도 안양시", store_type="한식", now=NOW)
         assert s.status is StoreStatus.ONBOARDING
         # 태어난 직후는 제어 대상이 아니다 — 상태 판정과 초기 상태가 같은 자리에서 맞물린다.
         assert s.is_controllable() is False
 
     def test_식별자는_엔티티가_발급한다(self):
-        first = Store.register_as_submitted(name="a", address="", store_type="한식", now=NOW)
-        second = Store.register_as_submitted(name="a", address="", store_type="한식", now=NOW)
+        first = Store.register(name="같은 이름", address="", store_type="한식", now=NOW)
+        second = Store.register(name="같은 이름", address="", store_type="한식", now=NOW)
         assert first.id != second.id
 
     def test_시각은_주입받은_것을_쓴다(self):
-        s = Store.register_as_submitted(name="새 매장", address="주소", store_type="한식", now=NOW)
+        s = Store.register(name="새 매장", address="경기도 안양시", store_type="한식", now=NOW)
         assert s.created_at == NOW
         assert s.updated_at == NOW
 
-    def test_값_규칙을_걸지_않는다(self):
-        """관대한 팩토리다 — 빈 주소·공백뿐인 상호가 **그대로** 통과한다.
+    def test_주소는_비워도_등록된다(self):
+        # 대시보드 생성 폼이 주소를 "(선택)"으로 받고 빈 문자열을 그대로 보낸다. 필수로
+        # 걸면 그 요청이 201 에서 400 으로 좁아진다 — 프로덕션 매장 셋 중 둘이 이렇게
+        # 태어났다(2026-08-05 실측). 규칙을 현실에 맞춘 자리다(전에는 거부했다).
+        store = Store.register(name="새 매장", address="", store_type="한식", now=NOW)
+        assert store.address == ""
 
-        채널 DTO `CreateStoreRequest.address` 의 기본값이 `""` 라 주소 없는 생성이
-        오늘의 계약이고, 리팩터가 그 계약을 조용히 좁히면 안 된다. 조이는 것은
-        `register` 를 다시 태우는 별건이다(백로그 F-15).
-        """
-        s = Store.register_as_submitted(name="  ", address="", store_type=" ", now=NOW)
-        assert s.address == ""
-        assert s.name == "  "
-        assert s.store_type == " "
-
-
-class TestRegister:
-    """엄격한 팩토리 — 오늘 프로덕션 호출부는 0이지만 규칙은 여기 산다."""
-
-    def test_지역을_생략하면_빈_문자열이다(self):
-        # `address` 하한이 3 이라 "주소"(2자)로는 못 부른다 — 값 규칙을 실제로 거는
-        # 팩토리라는 사실이 여기서도 드러난다.
-        s = Store.register(name="새 매장", address="경기도 안양시", store_type="한식", now=NOW)
-        assert s.region == ""
-        assert s.status is StoreStatus.ONBOARDING
-
-    def test_빈_주소를_거부한다(self):
-        # `register_as_submitted` 와 갈리는 지점이 여기다 — 이 차이가 없어지면
-        # 오늘의 생성 요청이 201 에서 400 으로 좁아진다.
+    def test_상호가_비면_거부한다(self):
+        # 주소와 갈리는 지점 — 상호·업종은 매장을 식별하는 최소 정보라 여전히 필수다.
         with pytest.raises(AppException) as exc:
-            Store.register(name="새 매장", address="", store_type="한식", now=NOW)
+            Store.register(name="  ", address="서울시", store_type="한식", now=NOW)
         assert exc.value.error_code is StoreErrorCode.STORE_PROFILE_FIELD_EMPTY
 
 

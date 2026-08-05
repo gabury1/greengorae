@@ -45,11 +45,12 @@ class Store(BaseModel):
     # 마이그레이션으로 맞춘다.
     LENGTH_LIMITS: ClassVar[dict[str, tuple[int, int]]] = {
         "name": (2, 40),  # 한 글자 상호는 사실상 오타. 위로는 프랜차이즈 긴 상호를 위해 여유
-        # 최소 3 은 "서울시" 같은 대략적 주소를 통과시키는 선이다. 5 로 잡았다가 테스트가
-        # 잡았다 — 어디까지가 주소인지는 우리가 정할 일이 아니고, 막아서 얻는 것보다
-        # 정상 입력을 막아 잃는 것이 크다.
-        "address": (3, 200),
-        "region": (2, 30),  # 짧은 라벨
+        # **선택 필드라 하한이 없다**(2026-08-05). 전에는 3이었고 근거가 "시·구 정도는 있어야
+        # 주소다" 였는데, 대시보드 생성 폼이 주소를 "(선택)"으로 받는다 — 안 채워도 되는 값에
+        # "이만큼은 써야 한다"를 거는 것이 모순이다. 하한을 5로 잡았다가 3으로 내린 이력도
+        # 같은 것을 말한다: 어디까지가 주소인지는 우리가 정할 일이 아니다. 상한만 남긴다.
+        "address": (1, 200),
+        "region": (2, 30),  # 짧은 라벨. 선택이지만 값을 주면 라벨 꼴이어야 한다
         "store_type": (2, 30),  # 짧은 라벨
     }
 
@@ -131,121 +132,66 @@ class Store(BaseModel):
         (`is_controllable()` 이 거짓). 다만 연결 키는 받을 수 있어야 첫 점주가 합류하므로
         `is_connectable()` 은 참이다.
 
-        값 규칙은 `change_profile` 과 같다 — 공백을 다듬고, 빈 값을 거부한다. 생성 경로만
-        느슨하면 규칙을 어긴 매장이 태어나고, 그 뒤 수정하려 할 때마다 걸린다.
+        값 규칙은 `change_profile` 과 같다 — 공백을 다듬고, **준 값이** 비었으면 거부한다.
+        생성 경로만 느슨하면 규칙을 어긴 매장이 태어나고, 그 뒤 수정하려 할 때마다 걸린다.
 
-        **지역만 예외로 생략할 수 있다.** 대시보드 생성 폼이 지역을 안 받아 실제로 빈 채로
-        태어난다("아직 안 채움"). 다만 한 번 채우면 `change_profile` 이 비우기를 막으므로
-        되돌릴 수 없는 방향이다.
+        **필수는 상호·업종 둘뿐이다.** 주소·지역은 생략할 수 있다 — 대시보드 생성 폼이
+        지역을 안 받고 주소는 "(선택)"으로 받는다("아직 안 채움"). 다만 한 번 채우면
+        `change_profile` 이 비우기를 막으므로 되돌릴 수 없는 방향이다.
 
         식별자는 여기서 만든다 — 내부 PK 라 밖에서 정해 줄 이유가 없다.
 
         Args:
             name: 상호.
-            address: 주소.
+            address: 주소. 아직 모르면 빈 값으로 둔다.
             store_type: 업종.
             now: 등록 시각.
             region: 지역. 아직 모르면 생략한다.
             floor_area_m2: 영업 면적. 실측 전이면 생략한다.
-        ⚠️ **`app/` 에서 이 팩토리를 부르는 곳은 지금 0이다. 그래도 지우지 마라.**
-        죽은 코드가 아니라 **아직 안 켠 엄격한 팩토리**다. 오늘의 생성 경로
-        (`POST /dashboard/stores` → `CreateStoreUsecase`)는 옆의 `register_as_submitted`
-        를 탄다 — 이유는 그 팩토리의 docstring 에 실측과 함께 적혀 있다(요지: 채널 DTO
-        `CreateStoreRequest.address` 의 기본값이 `""` 라 주소 없는 생성이 오늘의 계약이고,
-        여기를 태우면 그 요청이 201 에서 400 으로 좁아진다).
-        켜는 방법은 `CreateStoreUsecase.execute` 가 `register_as_submitted` 대신 이것을
-        타게 하는 것 하나다 — `Aircon.register` 와 같은 자리, 같은 판단(백로그 F-15).
-        세는 법: `grep -rn "Store\\.register" app --include=*.py` — `Aircon.register` 와 같은
-        이유로 부재를 직접 grep 하지 않는다(빈 출력은 "안 불린다"와 "명령이 썩었다"를
-        구별해 주지 않는다). 출력에서 오늘의 생산 호출이 `register_as_submitted` 쪽뿐임을
-        읽는다.
+
+        NOTE **매장 생성의 유일한 팩토리다**(2026-08-05). 전에는 값 규칙을 하나도 안 거는
+        쌍둥이(`register`)가 옆에 있었고 생성 경로는 그쪽을 탔다 — 엔티티를
+        생성에 끼워 넣던 전환(2026-08-02)에서 이 팩토리를 태우면 주소 없는 요청이 201 에서
+        400 으로 좁아졌기 때문이다. 그 쌍둥이를 걷은 근거는 **좁아지는 원인이 주소 하나**
+        였다는 실측이다(갈아끼우고 전건을 돌리니 실패가 전부 주소 미전송이었고,
+        상호·업종·다듬기는 하나도 안 걸렸다). 주소를 선택 필드로 바로잡으니 남는 차이가
+        없어졌다. `Aircon` 쪽은 아직 그 쌍둥이가 있다 — 거기는 프로덕션에 목록 밖 protocol
+        값이 실재해 성질이 다르다(백로그 F-15).
+
+        "유일하다"를 세는 법 — 매장 엔티티를 세우는 자리가 이 팩토리뿐인지 본다:
+        `grep -rn "Store(" app --include=*.py`
+        (`cls(` 로 도는 이 팩토리와, 저장소가 행에서 복원하는 `_store` 말고는 없어야 한다)
 
         Returns:
             준비 중 상태의 새 매장.
         Raises:
-            AppException: 상호·주소·업종이 공백뿐이면
+            AppException: 상호·업종이 공백뿐이면
                 StoreErrorCode.STORE_PROFILE_FIELD_EMPTY. 면적이 0 이하일 때도 같다.
+                주소·지역은 비워도 되지만, 값을 주면 길이 규칙이 걸린다.
         """
-        required = {"name": name, "address": address, "store_type": store_type}
+        # 매장을 식별하는 최소 정보 둘. 없으면 무엇을 만들었는지 말할 수 없다.
+        required = {"name": name, "store_type": store_type}
         trimmed = {field: cls._clean(field, value) for field, value in required.items()}
 
         if floor_area_m2 is not None and floor_area_m2 <= 0:
             raise AppException(StoreErrorCode.STORE_PROFILE_FIELD_EMPTY)
 
-        # 아직 안 채운 지역은 빈 문자열로 둔다 — 저장 컬럼이 NOT NULL 이고 옛 행들도 그렇다.
-        # 값을 주면 다른 필드와 같은 규칙을 건다.
+        # 아직 안 채운 선택 필드는 빈 문자열로 둔다 — 저장 컬럼이 NOT NULL 이고 옛 행들도
+        # 그렇다. 값을 주면 그때 다른 필드와 같은 규칙을 건다.
+        #
+        # **주소가 여기 있는 이유**: 대시보드 생성 폼이 주소를 "(선택)"으로 받고 빈 문자열을
+        # 그대로 보낸다(`store-create-modal.tsx`). 프로덕션 매장 셋 중 둘이 주소 없이
+        # 태어났다(2026-08-05 실측). 필수로 걸면 그 요청이 201 에서 400 으로 좁아진다.
+        cleaned_address = cls._clean("address", address) if address and address.strip() else ""
         cleaned_region = cls._clean("region", region) if region and region.strip() else ""
 
         return cls(
             id=uuid7(),
             **trimmed,
+            address=cleaned_address,
             region=cleaned_region,
             status=StoreStatus.ONBOARDING,
             floor_area_m2=floor_area_m2,
-            created_at=now,
-            updated_at=now,
-        )
-
-    @classmethod
-    def register_as_submitted(
-        cls,
-        *,
-        name: str,
-        address: str,
-        store_type: str,
-        now: datetime,
-    ) -> Store:
-        """매장을 **받은 값 그대로** 등록한다. 오늘의 생성 경로가 쓰는 팩토리다.
-
-        `register` 와 같은 매장을 만들되 값 규칙을 하나도 걸지 않는다 — 빈 주소, 공백뿐인
-        상호·업종, 앞뒤 공백이 손대지 않은 채로 저장된다. 식별자·초기 상태·시각·지역은
-        `register` 와 같은 규칙으로 여기서 정한다.
-
-        **왜 관대한가 (실측 근거).** 이 전환 전까지 매장 생성은 엔티티를 아예 안 거쳤고
-        (`store_repository.create_store(name, store_type, address)` 가 row 를 바로 INSERT),
-        채널 DTO `CreateStoreRequest.address` 의 기본값이 `""` 다
-        (`adapters/inbound/dto/dashboard_request.py`). 즉 **주소 없는 생성이 오늘의 계약**
-        이고 그 경로로 태어난 행이 프로덕션에 실재한다(위 `LENGTH_LIMITS` 주석의
-        2026-07-30 실측: 매장 3개 중 주소가 빈 값인 것이 2개). `register` 를 태우면
-        `_clean("address", "")` 가 `STORE_PROFILE_FIELD_EMPTY` 를 던져 그 요청이
-        201 → 400 으로 좁아진다. **리팩터가 계약을 조용히 바꾸면 안 된다** — 파일럿의
-        같은 사고(03 §파일럿 ⓐ, `Aircon.register_as_submitted`)와 같은 판단이다.
-        조일 때는 `register` 를 다시 태우고 DTO·FE·기존 행을 함께 판단한다(백로그 F-15).
-
-        엔티티를 건너뛰지 않는 이유: 관대한 것은 **값 규칙뿐**이고, 식별자·시각·초기
-        상태·"신규 매장의 지역은 빈 문자열"의 정본은 엔티티여야 하기 때문이다. 그 넷은
-        전까지 어댑터 SQL 안에 있었다(`id=str(uuid7())` 리터럴 발급 · `region=""` 리터럴 ·
-        `status`/시각은 컬럼 `server_default`).
-
-        ⚠️ **"유일한 생성 경로"가 아니다.** `stores` 행을 쓰는 자리가 이 팩토리 말고도
-        있고, 둘 다 엔티티를 안 거쳐 지역을 직접 박는다 — `dev_seed.py` 의
-        `pg_insert(StoreRow)`(`region="local"`)와 `scripts/seed-live.sh` 의 raw SQL
-        (`'서울 강남구'`). 전자는 dev 전용이고 후자는 셸이라 파이썬 검사기 사정거리
-        밖이다. 여기서 말하는 "정본" 은 **제품 생성 경로(`POST /dashboard/stores`)의
-        정본**이라는 뜻이다. 세는 법(개수를 여기 적지 않는 이유가 이것이다):
-            grep -rnE 'insert into stores|pg_insert\\(StoreRow\\)|insert\\(stores\\)' \\
-                 app scripts migrations --include=*.py --include=*.sh
-
-        Args:
-            name: 상호. 공백뿐이어도 그대로 받는다.
-            address: 주소. 빈 문자열이 정상 입력이다(위 참조).
-            store_type: 업종. 공백뿐이어도 그대로 받는다.
-            now: 등록 시각.
-        Returns:
-            준비 중(ONBOARDING) 상태로 태어난 매장. 아직 저장되지 않았다.
-        Raises:
-            없음. 값 때문에 여기서 실패하는 경우는 만들지 않는다.
-        """
-        return cls(
-            id=uuid7(),
-            name=name,
-            address=address,
-            store_type=store_type,
-            # 신규 매장의 지역은 빈 문자열로 시작한다 — 대시보드 생성 폼이 지역을 안 받고
-            # 저장 컬럼이 NOT NULL 이다. 전에는 이 업무 규칙이 어댑터의 `region=""`
-            # SQL 리터럴에 있었다. `register` 의 "값을 안 주면 빈 문자열" 과 같은 규칙이다.
-            region="",
-            status=StoreStatus.ONBOARDING,
             created_at=now,
             updated_at=now,
         )

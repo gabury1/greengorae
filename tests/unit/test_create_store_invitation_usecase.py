@@ -45,7 +45,7 @@ def clock() -> datetime:
 
 
 def _store(status: StoreStatus = StoreStatus.ONBOARDING) -> Store:
-    store = Store.register_as_submitted(
+    store = Store.register(
         name="카페 서늘",
         store_type="CAFE",
         address="서울시 강남구",

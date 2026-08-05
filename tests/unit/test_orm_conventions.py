@@ -137,7 +137,7 @@ def _text_call_offenders(paths: list[Path]) -> list[str]:
     """각 파일을 AST로 파싱해 실제 `text(...)` 호출(Call)만 찾는다.
 
     문자열 grep(`"text(" in line`)은 단어경계를 도구에 맡기는 것이라
-    `_context(`·`hashtext(`·`ensure_dev_membership_context(`·`AuthMembershipContext(`
+    `_context(`·`hashtext(`·`ensure_dev_membership_context(`·`SessionContextView(`
     같은 무관한 식별자까지 위반으로 부풀린다(착수 시 실측 — `grep -c "text("`가
     이런 오탐으로 부풀려진 수치를 냈다). AST는 실제 호출 노드만 보므로 식별자 접미사
     일치·주석·docstring 안의 `text()` 언급(예: dev_seed.py, postgres_aircon_repository.py의
@@ -481,7 +481,7 @@ _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str
     # 떼어져 `_ATOMIC_CREATE_SLOTS` 가 잰다 — `.values()` 대조가 "한 메서드 안의 유일한
     # `.values()`" 를 전제하기 때문이다.
     # ⚠️ 운영 밖의 `stores` INSERT 는 이 래칫이 **안 본다**(범주와 세는 명령은
-    # `domain/models/store/store.py` 의 `register_as_submitted` docstring):
+    # `domain/models/store/store.py` 의 `register` docstring):
     #   dev 전용 `dev_seed.ensure_dev_membership_context` 의 `pg_insert(StoreRow)` ·
     #   비-Python `scripts/seed-live.sh`. 둘 다 엔티티를 안 거치므로 컬럼↔필드 1:1 대조
     #   대상도 아니다. `stores` 에 `server_default` 없는 NOT NULL 컬럼을 더하면
@@ -497,7 +497,7 @@ _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str
         frozenset(),
         # `created_at`/`updated_at` — `server_default now()`(DB 시계). clock 규약 §6
         # 판정 (b): `postgres_store_queries.list_store_summaries` 가
-        # `order_by(stores.created_at desc)` 로 정렬한다. `Store.register_as_submitted`
+        # `order_by(stores.created_at desc)` 로 정렬한다. `Store.register`
         # 가 두 값을 세우지만 이 슬롯은 **저장을 지시하지 않는다** — 그 비대칭을 재는
         # 것이 이 칸이다.
         frozenset({"created_at", "updated_at"}),

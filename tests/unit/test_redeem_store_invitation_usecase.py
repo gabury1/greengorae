@@ -52,7 +52,7 @@ def _invitation(**overrides) -> StoreInvitation:
 
 
 def _store(status: StoreStatus = StoreStatus.ACTIVE) -> Store:
-    store = Store.register_as_submitted(name="카페 서늘", store_type="CAFE", address="서울시 강남구", now=NOW)
+    store = Store.register(name="카페 서늘", store_type="CAFE", address="서울시 강남구", now=NOW)
     store.id = STORE_ID
     store.status = status
     return store

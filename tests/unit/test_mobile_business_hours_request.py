@@ -66,7 +66,7 @@ def test_business_hours_request_models_normalize_through_usecase():
         ],
     )
     repo = FakeStoreRepository(
-        Store.register_as_submitted(
+        Store.register(
             name="테스트 매장",
             address="",
             store_type="한식",

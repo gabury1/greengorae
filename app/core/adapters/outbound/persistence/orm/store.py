@@ -26,12 +26,12 @@ from app.core.adapters.outbound.persistence.orm.base import Base
 # (`TemperatureSchedule.default_c` 등)이 정하고, 이 리터럴과 마이그레이션 DDL 은 그것을
 # **미러링**한다. 방향이 그렇게 정해진 이유는 신규 매장 schedule 을 쓰는 자리가 둘로
 # 갈려 있어서다:
-#   · `postgres_store_repository.create` — `Store.register_as_submitted()` 가 세운
+#   · `postgres_store_repository.create` — `Store.register()` 가 세운
 #     `StoreSchedule()` 을 `.values(schedule=…)` 로 **직접 쓴다.** 대시보드로 태어나는
 #     매장은 이 값을 받는다(구 `create_store` 는 `.values()` 에 안 넣어 아래
 #     server_default 를 받았다 — 2026-08-01 에 바뀌었다).
 #   · 앱을 안 거치는 쓰기 — 아래 `server_default`. 세는 명령은
-#     `app/core/domain/models/store/store.py` 의 `register_as_submitted` docstring 에 있다.
+#     `app/core/domain/models/store/store.py` 의 `register` docstring 에 있다.
 # 두 값이 갈리면 **같은 테이블에 두 기본값이 산다**(경로에 따라 24.0 과 25.0). 그래서
 # 도메인 기본값 == 이 리터럴 == 마이그레이션 DDL 리터럴을 **값으로** 맞대는 래칫을 둔다:
 # `tests/unit/test_orm_conventions.py::test_store_schedule_default_is_one_value_in_three_places`.

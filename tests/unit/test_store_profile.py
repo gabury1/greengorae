@@ -150,8 +150,10 @@ class TestRegister:
             s.change_profile(region="  ", now=LATER)
         assert exc.value.error_code is StoreErrorCode.STORE_PROFILE_FIELD_EMPTY
 
-    def test_상호_주소_업종은_비울_수_없다(self):
-        for field in ("name", "address", "store_type"):
+    def test_상호와_업종은_비울_수_없다(self):
+        # 주소는 여기 없다 — 선택 필드라 빈 값이 "아직 안 채움"으로 통과한다
+        # (`test_store_entity.py::test_주소는_비워도_등록된다`).
+        for field in ("name", "store_type"):
             kwargs = dict(name="새 매장", address="서울시", store_type="한식", now=NOW)
             kwargs[field] = "  "
             with pytest.raises(AppException) as exc:
@@ -249,11 +251,13 @@ class TestMinLengths:
         s.change_profile(name="본죽", now=LATER)
         assert s.name == "본죽"
 
-    def test_주소는_더_긴_최소를_요구한다(self):
-        # 시·구 정도는 있어야 주소다.
-        with pytest.raises(AppException) as exc:
-            _store().change_profile(address="서울", now=LATER)
-        assert exc.value.error_code is StoreErrorCode.STORE_PROFILE_FIELD_TOO_SHORT
+    def test_주소는_하한이_없다(self):
+        # 전에는 최소 3자였고 근거가 "시·구 정도는 있어야 주소다" 였다. 선택 필드에
+        # "이만큼은 써야 한다"를 거는 것이 모순이라 걷었다(2026-08-05) — 어디까지가
+        # 주소인지는 우리가 정할 일이 아니다. 상한만 남는다.
+        s = _store()
+        s.change_profile(address="서울", now=LATER)
+        assert s.address == "서울"
 
     def test_생성에도_같은_최소가_걸린다(self):
         with pytest.raises(AppException) as exc:

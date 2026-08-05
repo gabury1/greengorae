@@ -133,7 +133,7 @@ def _pg_params(statement) -> dict[str, Any]:
 
 def _store_row(**overrides: Any) -> dict[str, Any]:
     """잠긴 stores 행 대역 — 저장 컬럼 전부를 채운다(복원이 엄격하다)."""
-    store = Store.register_as_submitted(name="카페 서늘", address="", store_type="CAFE", now=_NOW)
+    store = Store.register(name="카페 서늘", address="", store_type="CAFE", now=_NOW)
     row = {name: getattr(store, name) for name in StoreRow.__table__.columns.keys()}
     row["id"] = _STORE_ID
     row["schedule"] = {}

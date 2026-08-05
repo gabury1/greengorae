@@ -102,7 +102,7 @@ class StoreRepository(Protocol):
         로 읽는다. 곁다리가 사라지는 날 이 슬롯은 이름을 안 바꾸고 그냥 한 행만 쓰게 된다.
 
         Args:
-            store: `Store.register_as_submitted` 가 세운 새 매장(식별자 포함).
+            store: `Store.register` 가 세운 새 매장(식별자 포함).
         Returns:
             INSERT 의 `RETURNING` 행으로 **재구성한** 매장. 입력 엔티티가 아니다 —
             `floor_area_m2` 가 `numeric(10,2)` 라 저장 시 반올림된 값이 응답 계약이다.

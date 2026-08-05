@@ -3,7 +3,7 @@
 2026-08-01 항목 7 전까지 이 슬롯은 `create_store(name, store_type, address) -> str` 이었고
 (2026-08-02 에 `provision` → `create` 로 개명됐다)
 **엔티티를 아예 안 거쳤다** — `id=str(uuid7())` 발급과 `region=""` 이 어댑터의 SQL
-리터럴이었다. 이제 그 셋의 정본은 `Store.register_as_submitted` 다. 그래서 이 파일이
+리터럴이었다. 이제 그 셋의 정본은 `Store.register` 다. 그래서 이 파일이
 재는 것도 둘로 갈린다:
   · 어댑터가 **엔티티가 준 값을 그대로 싣는지**(발급을 다시 하지 않는지).
   · 정책 INSERT 가 같은 세션·한 커밋 안에 있는지(정책 없는 매장이 남지 않는다).
@@ -77,7 +77,7 @@ def _row_for(store: Store) -> dict[str, Any]:
 
 
 def _new_store() -> Store:
-    return Store.register_as_submitted(
+    return Store.register(
         name="카페 서늘",
         store_type="CAFE",
         address="서울시 강남구",

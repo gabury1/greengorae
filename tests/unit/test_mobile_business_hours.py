@@ -41,7 +41,7 @@ def make_store() -> Store:
     ⚠️ `schedule` 을 기본값(`StoreSchedule()`)으로 두면 아래 "schedule 은 안 건드린다"
     검사가 공허해진다 — 덮어써도 같은 값이라 통과한다. 뮤테이션으로 확인한 구멍이다.
     """
-    store = Store.register_as_submitted(
+    store = Store.register(
         name="테스트 매장",
         address="",
         store_type="한식",

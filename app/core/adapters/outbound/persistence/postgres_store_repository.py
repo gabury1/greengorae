@@ -110,7 +110,7 @@ class PostgresStoreRepository(StoreRepository):
         with write_tx(self.session_factory) as session:
             # 식별자는 엔티티가 들고 온다 — 전에는 여기서 `str(uuid7())` 로 발급했다.
             # `region=""`(신규 매장의 지역) 도 여기 SQL 리터럴이었다. 둘 다 업무 규칙이라
-            # `Store.register_as_submitted` 로 갔다.
+            # `Store.register` 로 갔다.
             #
             # ⚠️ `created_at`/`updated_at` 은 `.values()` 에 **없다.** 컬럼
             #    `server_default now()`(DB 시계)를 받는다 — `list_store_summaries` 가
