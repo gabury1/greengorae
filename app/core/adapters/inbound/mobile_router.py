@@ -34,7 +34,7 @@ from app.core.adapters.inbound.dto.mobile_request import (
 )
 
 # Result 는 배럴로 재수출하지 않는다 — 그 usecase 곁의 라우터만 응답 모양으로 쓴다.
-from app.core.application.store.settings.get_store_settings_usecase import MobileSettingsResult
+from app.core.application.store.settings.get_store_settings_usecase import StoreSettingsResult
 from app.core.application.store.settings.update_store_business_hours_usecase import (
     BusinessHoursUpdateResult,
 )
@@ -88,7 +88,7 @@ def get_mobile_recent_events(
     return success(usecase.execute(session, limit, cursor))
 
 
-@mobile_router.get("/settings", response_model=SuccessResponse[MobileSettingsResult])
+@mobile_router.get("/settings", response_model=SuccessResponse[StoreSettingsResult])
 def get_mobile_settings(
     # 설정 계열은 일반 세션과 다른 권한 범위(get_current_settings_session)를 요구한다.
     session: MobileSession = Depends(get_current_settings_session),

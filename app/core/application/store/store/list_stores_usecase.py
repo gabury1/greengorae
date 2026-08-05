@@ -17,8 +17,12 @@ from app.core.ports.contracts.dashboard import StoreSummaryView
 from app.core.ports.queries.store_queries import StoreQueries
 
 
-class MetricResult(BaseModel):
-    """`StoreSummaryResult.latest_metric` — 대표 센서의 마지막 리딩에서 옮긴다."""
+class StoreSummaryMetricResult(BaseModel):
+    """`StoreSummaryResult.latest_metric` — 대표 센서의 마지막 리딩에서 옮긴다.
+
+    짝은 상세 쪽의 `StoreDetailMetricResult`(`get_store_detail_usecase`)다 — 그쪽 docstring 에
+    왜 안 합치는지가 있다.
+    """
 
     temperature_c: Optional[float] = None  # 섭씨. 센서가 아직 한 번도 보고하지 않았으면 없다.
     humidity_percent: Optional[float] = None  # 0~100. 습도를 안 재는 노드만 붙었으면 없다.
@@ -41,7 +45,7 @@ class StoreSummaryResult(BaseModel):
     name: str
     region: str
     status: str  # `ONBOARDING` · `ACTIVE` · `INACTIVE` · `ARCHIVED`.
-    latest_metric: Optional[MetricResult] = None  # 대표 센서의 마지막 측정값. 없으면 없다.
+    latest_metric: Optional[StoreSummaryMetricResult] = None  # 대표 센서의 마지막 측정값. 없으면 없다.
     devices: DeviceSummaryResult
     today_command_count: int  # 오늘(KST) 이 매장에 발행된 제어 명령 수.
     alert_count: int  # 지금 열려 있는 경고 수.
@@ -55,7 +59,7 @@ class StoreSummaryResult(BaseModel):
             region=view.region,
             status=view.status,
             latest_metric=(
-                MetricResult(
+                StoreSummaryMetricResult(
                     temperature_c=view.latest_metric.temperature_c,
                     humidity_percent=view.latest_metric.humidity_percent,
                     measured_at=view.latest_metric.measured_at,

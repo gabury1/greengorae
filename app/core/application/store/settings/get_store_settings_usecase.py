@@ -1,6 +1,6 @@
 """application · Usecase — 사장님 설정 화면(온도범위·영업시간)을 한 번에 답한다.
 
-조회 투영을 `MobileSettingsResult` 로 옮겨 담는다.
+조회 투영을 `StoreSettingsResult` 로 옮겨 담는다.
 
 - 밟는 순서: `StoreQueries.get_settings` 조회 → 부재 승격 → Result 조립
 - 규칙을 맡기는 도메인 서비스: 없다(판정이 부재 승격 하나뿐이다)
@@ -22,7 +22,7 @@ from app.core.domain.models.auth.values.session import MobileSession
 from app.core.ports.queries.store_queries import StoreQueries
 
 
-class MobileSettingsResult(BaseModel):
+class StoreSettingsResult(BaseModel):
     """application · Result — 사장님 설정 화면의 응답 본문.
 
     `GetStoreSettingsUsecase` 의 반환이며 그대로 응답 본문이 된다. 두 조각을 품는데 각각
@@ -41,13 +41,13 @@ class GetStoreSettingsUsecase:
         # 구체 저장소가 아닌 포트 타입으로 주입받아 인프라 교체에 열려 있음.
         self.store_queries = store_queries
 
-    def execute(self, *, session: MobileSession) -> MobileSettingsResult:
+    def execute(self, *, session: MobileSession) -> StoreSettingsResult:
         """세션이 가리키는 매장의 설정을 응답 본문 모양으로 만든다.
 
         1. `StoreQueries.get_settings` 로 설정 투영을 읽는다 — 깨진 `business_hours` JSONB 는
            어댑터가 빈 값으로 강하한다.
         2. 없으면 도메인 에러로 승격한다.
-        3. `MobileSettingsResult` 로 옮겨 담는다 — 요일 일곱을 채우는 정규화가 이때 일어난다.
+        3. `StoreSettingsResult` 로 옮겨 담는다 — 요일 일곱을 채우는 정규화가 이때 일어난다.
 
         Args:
             session: 어느 매장 설정인지를 정한다. `store_id` 만 쓴다.
@@ -59,7 +59,7 @@ class GetStoreSettingsUsecase:
         settings = self.store_queries.get_settings(session.store_id)
         if settings is None:
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND)
-        return MobileSettingsResult(
+        return StoreSettingsResult(
             temperature_range=(
                 TemperatureRangeResult.of(settings.temperature_range)
                 if settings.temperature_range is not None

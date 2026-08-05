@@ -31,13 +31,13 @@ class StoreOwnerResult(BaseModel):
     phone: Optional[str] = None  # 회원이 전화번호를 등록하지 않았으면 없다.
 
 
-class MetricResult(BaseModel):
+class StoreDetailMetricResult(BaseModel):
     """`StoreDetailResult.latest_metric` — 대표 센서의 마지막 리딩에서 옮긴다.
 
-    대표 센서의 마지막 리딩에서 옮겨 담는다.
-
-    NOTE 목록 쪽에도 같은 이름의 `MetricResult` 가 있다(`list_stores_usecase`). 두 화면이
-    각자 자기 Result 를 갖는 것이라 합치지 않는다 — 목록이 필드를 늘려도 상세가 안 흔들린다.
+    짝은 목록 쪽의 `StoreSummaryMetricResult`(`list_stores_usecase`)다. **오늘 필드가 같지만
+    합치지 않는다** — 변경 이유가 갈린다(목록 화면이 바뀔 때 vs 상세 화면이 바뀔 때). 전에는
+    둘 다 `MetricResult` 라 한 파일에서 둘이 필요해지는 순간 `as` 로 바꿔 불러야 했다
+    (`AirconResult` 둘을 가른 `8ffaa5f` 와 같은 자리).
     """
 
     # 섭씨. 센서가 아직 한 번도 보고하지 않았으면 없다(신규 매장·센서 미연결).
@@ -124,7 +124,7 @@ class StoreDetailResult(BaseModel):
     status: str  # `ONBOARDING` · `ACTIVE` · `INACTIVE` · `ARCHIVED`.
     owner: Optional[StoreOwnerResult] = None  # 소유자. 소유자 멤버십이 아직 없는 매장(초대 발급 전)이면 없다.
     # 대표 센서의 마지막 측정값. 센서가 한 번도 보고하지 않았으면 없다.
-    latest_metric: Optional[MetricResult] = None
+    latest_metric: Optional[StoreDetailMetricResult] = None
     aircons: list[StoreAirconSummaryResult] = []
     hubs: list[HubResult] = []
     nodes: list[NodeResult] = []
@@ -180,7 +180,7 @@ class GetStoreDetailUsecase:
                 else None
             ),
             latest_metric=(
-                MetricResult(
+                StoreDetailMetricResult(
                     temperature_c=detail.latest_metric.temperature_c,
                     humidity_percent=detail.latest_metric.humidity_percent,
                     measured_at=detail.latest_metric.measured_at,
