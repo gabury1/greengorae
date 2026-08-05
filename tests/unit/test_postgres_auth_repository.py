@@ -48,7 +48,7 @@ from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.member import Member
 from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.ports.contracts.session import SessionContextView
-from app.core.domain.models.member.store_invitation import StoreInvitation
+from app.core.domain.models.member.store_invitation import InviteCodeHash, StoreInvitation
 
 
 def _pg_sql(statement) -> str:
@@ -272,7 +272,7 @@ def _invitation_row(**overrides) -> dict[str, Any]:
     row: dict[str, Any] = {
         "id": INVITATION_ID,
         "store_id": STORE_ID,
-        "code_hash": "hash-of-connect-key",
+        "code_hash": "43766ba9d5c3fd6ae59e919e1d58e98aed61d1598a22b8b6bab2340521a9aaa9",
         "invite_role": "owner",
         "expires_at": NOW + timedelta(days=7),
         "revoked_at": None,
@@ -292,7 +292,7 @@ def _issued(*, store_id=STORE_ID, role=StoreRole.OWNER, created_by=None) -> Stor
     """
     return StoreInvitation.issue(
         store_id=store_id,
-        code_hash="hash-of-connect-key",
+        code_hash="43766ba9d5c3fd6ae59e919e1d58e98aed61d1598a22b8b6bab2340521a9aaa9",
         role=role,
         now=NOW,
         ttl=timedelta(days=7),
@@ -495,7 +495,8 @@ class TestInvitationCreate:
         assert params["id"] == invitation.id
         assert params["store_id"] == STORE_ID
         assert params["invite_role"] == "owner"
-        assert params["code_hash"] == invitation.code_hash
+        # 어댑터가 경계에서 Vo 를 푼다 — 컬럼에 실리는 것은 문자열이다.
+        assert params["code_hash"] == invitation.code_hash.value
         assert params["created_by_member_id"] is None
         # ⚠️ 엔티티는 `created_at`(앱 시계)을 들고 왔지만 저장 지시는 안 한다 — 30초 쿨다운이
         # `created_at > now() - 30s` 로 **DB 시계끼리** 비교하기 때문이다.
@@ -573,7 +574,9 @@ class TestInvitationRead:
         session = FakeSession([FakeResult(value=_invitation_row())])
         repo = _invitation_repo(session)
 
-        found = repo.find_by(code_hash="hash-of-connect-key")
+        found = repo.find_by(
+            code_hash=InviteCodeHash(value="43766ba9d5c3fd6ae59e919e1d58e98aed61d1598a22b8b6bab2340521a9aaa9")
+        )
 
         assert found is not None
         assert found.store_id == STORE_ID
@@ -585,7 +588,14 @@ class TestInvitationRead:
 
     def test_find_by_returns_none_when_absent(self):
         session = FakeSession([FakeResult(value=None)])
-        assert _invitation_repo(session).find_by(code_hash="nope") is None
+        assert (
+            _invitation_repo(session).find_by(
+                code_hash=InviteCodeHash(
+                    value="ca3704aa0b06f5954c79ee837faa152d84d6b2d42838f0637a15eda8337dbdce"
+                )
+            )
+            is None
+        )
 
     def test_find_by_does_not_filter_out_a_revoked_or_used_or_expired_invitation(self):
         """술어로 거르지 않는다 — 못 쓰는 이유마다 에러 코드가 다르고, 그 구별은 엔티티 몫이다."""
@@ -596,7 +606,9 @@ class TestInvitationRead:
         )
         session = FakeSession([FakeResult(value=dead)])
 
-        found = _invitation_repo(session).find_by(code_hash="hash-of-connect-key")
+        found = _invitation_repo(session).find_by(
+            code_hash=InviteCodeHash(value="43766ba9d5c3fd6ae59e919e1d58e98aed61d1598a22b8b6bab2340521a9aaa9")
+        )
 
         assert found is not None
         assert found.is_revoked() and found.is_used() and found.is_expired(NOW)

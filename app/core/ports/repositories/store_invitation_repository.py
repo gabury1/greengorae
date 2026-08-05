@@ -68,7 +68,7 @@ from typing import Callable, Optional, Protocol, runtime_checkable
 from uuid import UUID
 
 from app.core.domain.models.member.enums.store_role import StoreRole
-from app.core.domain.models.member.store_invitation import StoreInvitation
+from app.core.domain.models.member.store_invitation import InviteCodeHash, StoreInvitation
 from app.core.ports.repositories.store_scope import UNSET, Unset
 
 
@@ -124,7 +124,7 @@ class StoreInvitationRepository(Protocol):
     # R                                                                    #
     # ------------------------------------------------------------------ #
 
-    def find_by(self, *, code_hash: str) -> Optional[StoreInvitation]:
+    def find_by(self, *, code_hash: InviteCodeHash) -> Optional[StoreInvitation]:
         """해시로 초대를 찾는다. 없으면 `None`.
 
         `uq_store_invitations_code_hash` 가 단건을 보장한다 — 그래서 `find_by` 다.

@@ -29,7 +29,7 @@ from app.core.domain.models.member.membership import Membership
 from app.core.domain.models.member.store_invitation import StoreInvitation
 from app.core.domain.models.store.enums.store_status import StoreStatus
 from app.core.domain.models.store.store import Store
-from app.core.domain.services.member.invite_code import hash_invite_code
+from app.core.domain.models.member.store_invitation import InviteCode
 
 SECRET = "test-invite-secret"
 NOW = datetime(2026, 7, 9, tzinfo=timezone.utc)
@@ -42,7 +42,7 @@ def _invitation(**overrides) -> StoreInvitation:
     fields = {
         "id": uuid4(),
         "store_id": STORE_ID,
-        "code_hash": hash_invite_code(CODE, secret=SECRET),
+        "code_hash": InviteCode(value=CODE).hashed(secret=SECRET),
         "invite_role": StoreRole.OWNER,
         "expires_at": NOW + timedelta(days=1),
         "created_at": NOW - timedelta(days=1),
@@ -186,7 +186,7 @@ def test_happy_path_marks_used_grants_membership_and_returns_the_joined_store():
     context = _run(usecase)
 
     # 원본 키가 아니라 **해시**로 찾는다 — 시크릿 지식이 포트 계약에 안 샌다.
-    assert invitation_repo.find_by_calls == [hash_invite_code(CODE, secret=SECRET)]
+    assert invitation_repo.find_by_calls == [InviteCode(value=CODE).hashed(secret=SECRET)]
     assert CODE not in invitation_repo.find_by_calls[0]
     # 소진 시각은 엔티티가 정한 앱 시계 값이다(구 SQL 은 `func.now()` 였다).
     assert invitation.used_at == NOW

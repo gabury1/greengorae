@@ -7,7 +7,7 @@
 
 **초대코드 해싱 시크릿을 더 이상 소유하지 않는다.** 포트 `find_by` 가 원본 키가 아니라
 `code_hash` 를 받으므로 원본 → 해시 변환은 부르는 쪽 몫이고, 규칙 자체는 도메인이 쥔다
-(`domain.services.member.invite_code.hash_invite_code`). 발급 쪽(usecase)과 소비 쪽
+(`InviteCode.hashed`). 발급 쪽(usecase)과 소비 쪽
 (usecase)이 **같은 함수·같은 시크릿**을 쓰지 않으면 발급한 키로 합류가 안 된다 — 예외도
 로그도 없이 `AUTH_INVITE_INVALID` 만 나온다. 배선이 container 한 곳인 이유가 그것이다.
 
@@ -47,7 +47,7 @@ from app.core.adapters.outbound.persistence.orm.member import (
 )
 from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.member.enums.store_role import StoreRole
-from app.core.domain.models.member.store_invitation import StoreInvitation
+from app.core.domain.models.member.store_invitation import InviteCodeHash, StoreInvitation
 from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository
 from app.core.ports.repositories.store_scope import UNSET, Unset
 
@@ -181,7 +181,7 @@ class PostgresStoreInvitationRepository(StoreInvitationRepository):
                         .values(
                             id=invitation.id,
                             store_id=invitation.store_id,
-                            code_hash=invitation.code_hash,
+                            code_hash=invitation.code_hash.value,
                             invite_role=invitation.invite_role.value,
                             expires_at=invitation.expires_at,
                             revoked_at=invitation.revoked_at,
@@ -253,14 +253,18 @@ class PostgresStoreInvitationRepository(StoreInvitationRepository):
     # R                                                                    #
     # ------------------------------------------------------------------ #
 
-    def find_by(self, *, code_hash: str) -> Optional[StoreInvitation]:
+    def find_by(self, *, code_hash: InviteCodeHash) -> Optional[StoreInvitation]:
         """해시로 초대를 찾는다. 없으면 `None`. **원본 키가 아니라 해시를 받는다.**"""
         rows = StoreInvitationRow.__table__
         with read_tx(self.session_factory) as session:
             # `.one_or_none()` — `uq_store_invitations_code_hash`(조건 없는 전면 유니크,
             # NOT NULL 컬럼)가 단건을 보장한다. `.first()` 는 그 보장이 무너진 날 두 행 중
             # 아무거나 조용히 돌려주고 반환형의 `| None` 이 거짓말이 된다.
-            row = session.execute(select(rows).where(rows.c.code_hash == code_hash)).mappings().one_or_none()
+            row = (
+                session.execute(select(rows).where(rows.c.code_hash == code_hash.value))
+                .mappings()
+                .one_or_none()
+            )
         if row is None:
             return None
         return self._invitation(row)
@@ -359,7 +363,7 @@ class PostgresStoreInvitationRepository(StoreInvitationRepository):
                     .where(rows.c.id == invitation_id)
                     .values(
                         store_id=entity.store_id,
-                        code_hash=entity.code_hash,
+                        code_hash=entity.code_hash.value,
                         invite_role=entity.invite_role.value,
                         expires_at=entity.expires_at,
                         revoked_at=entity.revoked_at,

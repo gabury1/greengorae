@@ -20,7 +20,7 @@
 
 **해싱이 왜 여기인가.** 원본 키를 만들어 한 번만 노출하는 일이 여기서 일어나므로, 그것을
 저장 형태로 옮기는 일도 여기다. 규칙 자체(`strip().lower()` + HMAC)는 도메인이 소유한다 —
-`domain.services.member.invite_code.hash_invite_code`. 소비 쪽
+`InviteCode.hashed`. 소비 쪽
 (`application/auth/redeem_store_invitation_usecase.py`)이 **같은 함수·같은 시크릿**을 쓰고,
 한쪽만 고치면 발급한 키로 합류가 안 된다(예외도 로그도 없이 AUTH_INVITE_INVALID 만 나온다).
 
@@ -38,12 +38,11 @@ from datetime import datetime
 from uuid import UUID
 
 from app.common.clock import utc_now
-from app.core.domain.models.member.store_invitation import StoreInvitation
+from app.core.domain.models.member.store_invitation import InviteCode, StoreInvitation
 from app.core.domain.services.membership.store_invitation_issue_service import (
     StoreInvitationIssueService,
 )
 from app.core.domain.models.member.enums.store_role import StoreRole
-from app.core.domain.services.member.invite_code import generate_invite_code, hash_invite_code
 from app.core.domain.services.member_service import ensure_store_invitable
 from app.core.ports.repositories.store_repository import StoreRepository
 from app.core.ports.unit_of_work import UnitOfWork
@@ -91,7 +90,7 @@ class CreateStoreInvitationUsecase:
         store_id: UUID,
         created_by_member_id: str | None,
     ) -> StoreInvitationIssued:
-        connection_key = generate_invite_code()
+        connection_key = InviteCode.generate()
         # 발급 주체가 없을 수도 있음(시스템/미인증 경로) → None 허용, 있으면 UUID로 정규화.
         created_by = UUID(created_by_member_id) if created_by_member_id else None
         # 한 번만 읽어 폐기 시각·발급 시각·만료 산정이 같은 값을 쓰게 한다.
@@ -110,7 +109,7 @@ class CreateStoreInvitationUsecase:
             #     부분 UNIQUE 는 "둘일 수 없다"까지만 말하고 그 다음은 업무 판단이다.
             created = self._invitation_issue_service.reissue(
                 store_id=store_id,
-                code_hash=hash_invite_code(connection_key, secret=self._invite_code_hash_secret),
+                code_hash=connection_key.hashed(secret=self._invite_code_hash_secret),
                 created_by_member_id=created_by,
                 now=now,
             )
@@ -119,7 +118,7 @@ class CreateStoreInvitationUsecase:
         # 만료 시각은 **저장된 행**의 값이다 — C 슬롯이 RETURNING 으로 재구성해 준다.
         return StoreInvitationIssued(
             store_id=store_id,
-            connection_key=connection_key,
+            connection_key=connection_key.value,
             invite_role=StoreInvitation.ISSUABLE_ROLE,
             expires_at=created.expires_at,
         )

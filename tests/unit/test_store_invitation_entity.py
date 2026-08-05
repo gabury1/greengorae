@@ -12,7 +12,11 @@ import pytest
 
 from app.common.error import AppException, AuthErrorCode
 from app.core.domain.models.member.enums import StoreRole
-from app.core.domain.models.member.store_invitation import StoreInvitation
+from app.core.domain.models.member.store_invitation import (
+    InviteCode,
+    InviteCodeHash,
+    StoreInvitation,
+)
 
 
 NOW = datetime(2026, 7, 30, 0, 0, tzinfo=timezone.utc)
@@ -23,7 +27,7 @@ def _issued(**overrides) -> StoreInvitation:
     """기본 발급 상태의 초대. 개별 필드는 overrides 로 덮는다."""
     defaults = dict(
         store_id=uuid4(),
-        code_hash="hash-1",
+        code_hash="73a370509b33f7d64369bf097335b57c4021bd28e33a3f12c1b622fd62222374",
         role=StoreRole.OWNER,
         now=NOW,
         ttl=TTL,
@@ -147,3 +151,51 @@ class TestEnsureUsable:
         with pytest.raises(AppException) as exc:
             inv.ensure_usable(now=NOW)
         assert exc.value.error_code is AuthErrorCode.AUTH_INVITE_REVOKED
+
+
+class TestInviteCode:
+    """평문 연결 키의 값 규칙 — 이 값은 **전화로 오간다**."""
+
+    def test_대소문자와_공백이_달라도_같은_해시다(self):
+        # 이 파일이 재는 것 중 제일 중요한 자리다. 점주가 받아친 키가 발급된 것과
+        # 대소문자만 달라도 합류가 돼야 한다 — 안 접으면 증상이 "발급한 키로 합류가
+        # 안 된다" 하나뿐이고 예외도 로그도 없다.
+        assert InviteCode(value="AB7X").hashed(secret="s") == InviteCode(value="  ab7x  ").hashed(secret="s")
+
+    def test_시크릿이_다르면_다른_해시다(self):
+        # 발급 쪽과 소비 쪽이 같은 시크릿을 받아야 하는 이유가 이것이다.
+        assert InviteCode(value="AB7X").hashed(secret="s1") != InviteCode(value="AB7X").hashed(secret="s2")
+
+    def test_생성은_대문자_알파벳에서만_고른다(self):
+        # **wire 계약이다.** 필드에서 소문자로 접으면 발급 응답의 connection_key 가
+        # 조용히 소문자로 바뀐다 — 접는 자리는 `hashed()` 하나여야 한다.
+        code = InviteCode.generate()
+        assert len(code.value) == InviteCode.LENGTH
+        assert all(ch in InviteCode.ALPHABET for ch in code.value)
+
+    def test_혼동_문자를_알파벳에서_뺀다(self):
+        # I·L·O·U·0·1 은 전화로 불러 줄 때 서로 헷갈린다. 이 목록이 흔들리면
+        # `hashed()` 의 소문자 접기로는 못 막는 혼동(1↔l, 0↔O)이 생긴다.
+        assert not (set("ILOU01") & set(InviteCode.ALPHABET))
+
+    def test_형식은_검증하지_않는다(self):
+        # 소비 경로가 사람이 받아친 아무 문자열이나 받고, 못 찾으면
+        # AUTH_INVITE_INVALID 로 접는 것이 오늘의 계약이다. 여기서 조이면 그 요청이
+        # 401 이 아니라 400 이 된다.
+        assert InviteCode(value="아무거나!!").value == "아무거나!!"
+
+
+class TestInviteCodeHash:
+    """저장·대조 형태 — 평문과 타입이 갈리는 것이 이 Vo 의 존재 이유다."""
+
+    def test_소문자_16진_64자만_받는다(self):
+        with pytest.raises(ValueError):
+            InviteCodeHash(value="hash-1")
+
+    def test_대문자_16진도_거부한다(self):
+        # 저장된 값이 소문자라 대문자를 받아 주면 같은 해시가 두 모양으로 산다.
+        with pytest.raises(ValueError):
+            InviteCodeHash(value="A" * 64)
+
+    def test_해싱_결과는_그대로_통과한다(self):
+        assert InviteCode.generate().hashed(secret="s")  # 검증을 통과한다는 것 자체가 단언

@@ -7,7 +7,7 @@
 - 밟는 순서: `Store.register` 로 조립 → `StoreRepository.create` 저장 →
   (요청 시) `StoreInvitationIssueService.reissue` 발급 → 감사 로그 → Result 조립
 - 규칙을 맡기는 자리: `Store.register`(식별자·`region=""`·초기 상태) ·
-  `hash_invite_code`(평문 키 → 대조 형태) · `StoreInvitationIssueService`(재발급 규칙)
+  `InviteCode.hashed`(평문 키 → 대조 형태) · `StoreInvitationIssueService`(재발급 규칙)
 - 트랜잭션 경계: **이 유즈케이스가 연다**(`UnitOfWork`). 매장 INSERT 와 초대 INSERT 가
   한 덩어리여야 하기 때문이다 — 갈리면 초대가 실패해도 매장 행만 남는다
 - 부작용: `stores` + `control_policies` (+ 요청 시 `store_invitations`). 되돌릴 수 없는
@@ -27,9 +27,8 @@ from pydantic import BaseModel
 
 from app.common.clock import utc_now
 from app.core.domain.models.member.enums.store_role import StoreRole
-from app.core.domain.models.member.store_invitation import StoreInvitation
+from app.core.domain.models.member.store_invitation import InviteCode, StoreInvitation
 from app.core.domain.models.store.store import Store
-from app.core.domain.services.member.invite_code import generate_invite_code, hash_invite_code
 from app.core.domain.services.membership.store_invitation_issue_service import (
     StoreInvitationIssueService,
 )
@@ -130,7 +129,7 @@ class CreateStoreUsecase:
         now = self.clock()
         # 평문 키는 트랜잭션 밖에서 만든다 — CSPRNG 호출이라 경계 안에 둘 이유가 없고,
         # 저장되는 것은 아래 해시뿐이다.
-        connection_key = generate_invite_code() if issue_owner_invitation else None
+        connection_key = InviteCode.generate() if issue_owner_invitation else None
 
         # 2·3 경계를 열고 정본 C 로 저장한다. **되돌릴 수 없는 지점이다** — C 슬롯이
         #     매장 행과 기본 정책 행을 한 덩어리로 넣는다. 어댑터의 `write_tx` 가 이
@@ -151,13 +150,13 @@ class CreateStoreUsecase:
             if connection_key is not None:
                 created = self._invitation_issue_service.reissue(
                     store_id=store.id,
-                    code_hash=hash_invite_code(connection_key, secret=self._invite_code_hash_secret),
+                    code_hash=connection_key.hashed(secret=self._invite_code_hash_secret),
                     created_by_member_id=UUID(created_by_member_id) if created_by_member_id else None,
                     now=now,
                 )
                 invitation = OwnerInvitationResult(
                     store_id=store.id,
-                    connection_key=connection_key,
+                    connection_key=connection_key.value,
                     invite_role=StoreInvitation.ISSUABLE_ROLE,
                     # 저장된 행의 값이다 — C 슬롯이 RETURNING 으로 재구성해 준다.
                     expires_at=created.expires_at,

@@ -23,7 +23,7 @@ from app.common.error import AppException, MemberErrorCode, StoreErrorCode
 from app.core.application.membership.create_store_invitation_usecase import (
     CreateStoreInvitationUsecase,
 )
-from app.core.domain.services.member.invite_code import _ALPHABET as _CONNECTION_KEY_ALPHABET
+
 from app.core.domain.services.membership.store_invitation_issue_service import (
     StoreInvitationIssueService,
 )
@@ -34,7 +34,7 @@ from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.store_invitation import StoreInvitation
 from app.core.domain.models.store.enums.store_status import StoreStatus
 from app.core.domain.models.store.store import Store
-from app.core.domain.services.member.invite_code import hash_invite_code
+from app.core.domain.models.member.store_invitation import InviteCode
 from app.core.ports.repositories.store_scope import UNSET
 
 STORE_ID = UUID("22222222-2222-7222-8222-222222222222")
@@ -62,7 +62,7 @@ def _open_invitation(*, expires_at: datetime, role: StoreRole = StoreRole.OWNER)
     return StoreInvitation(
         id=uuid4(),
         store_id=STORE_ID,
-        code_hash="old-hash",
+        code_hash="9b307fa6b2060fb1ae4d7acc91996ba702242505f8b67fefb1c3b93c8df22488",
         invite_role=role,
         expires_at=expires_at,
         created_at=NOW - timedelta(days=1),
@@ -197,7 +197,7 @@ def test_execute_generates_typeable_key_and_stores_its_hash():
 
     # 반환 키: 8자, 헷갈리는 문자 없는 대문자/숫자만
     assert len(result.connection_key) == 8
-    assert all(ch in _CONNECTION_KEY_ALPHABET for ch in result.connection_key)
+    assert all(ch in InviteCode.ALPHABET for ch in result.connection_key)
     assert result.invite_role == "owner"
     assert result.store_id == STORE_ID
     assert result.expires_at.tzinfo is not None
@@ -210,7 +210,7 @@ def test_execute_generates_typeable_key_and_stores_its_hash():
     assert invitation.invite_role == "owner"
     assert invitation.expires_at == result.expires_at
     # 발급 쪽과 소비 쪽이 같은 함수를 쓰는지 — 여기가 갈리면 무증상으로 합류가 막힌다.
-    assert invitation.code_hash == hash_invite_code(result.connection_key, secret=SECRET)
+    assert invitation.code_hash == InviteCode(value=result.connection_key).hashed(secret=SECRET)
     assert result.connection_key not in invitation.code_hash
     # 엔티티는 앱 시계로 `created_at` 을 채워 온다. **어댑터가 그 값을 안 쓴다**는 것이 계약이고
     # (30초 쿨다운이 DB 시계와 비교한다), 그 사실은 `_CANON_CRUD_ADAPTERS` 여섯째 칸이 잰다.

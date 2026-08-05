@@ -31,13 +31,13 @@ from app.core.ports.contracts.session import (
     SessionContextView,
     SessionStoreView,
 )
-from app.core.domain.services.member.invite_code import hash_invite_code
 from app.core.domain.services.member_service import (
     ensure_invitation_member_allowed,
     ensure_invitation_store_active,
 )
 from app.core.ports.repositories.member_repository import MemberRepository
 from app.core.ports.repositories.membership_repository import MembershipRepository
+from app.core.domain.models.member.store_invitation import InviteCode
 from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository
 from app.core.ports.repositories.store_repository import StoreRepository
 from app.core.ports.unit_of_work import UnitOfWork
@@ -88,7 +88,7 @@ class RedeemStoreInvitationUsecase:
                 상태면 AUTH_MEMBER_NOT_ALLOWED.
         """
         # 1 원본 → 해시. 규칙(`strip().lower()` + HMAC)의 정본은 도메인 함수다.
-        code_hash = hash_invite_code(code, secret=self._invite_code_hash_secret)
+        code_hash = InviteCode(value=code).hashed(secret=self._invite_code_hash_secret)
 
         with self._unit_of_work:
             # 2 해시로 찾는다. **술어로 거르지 않은** 행이 온다 — 폐기·사용·만료를

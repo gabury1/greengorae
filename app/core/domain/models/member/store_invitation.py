@@ -25,15 +25,116 @@
 
 from __future__ import annotations
 
+import hmac
+import re
+import secrets
 from datetime import datetime, timedelta
 from typing import ClassVar, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from uuid6 import uuid7
 
 from app.common.error import AppException, AuthErrorCode
 from app.core.domain.models.member.enums.store_role import StoreRole
+
+
+class InviteCode(BaseModel):
+    """domain · Vo — 점주에게 전화로 불러 주는 원본 연결 키.
+
+    **저장되지 않는다.** 발급 응답에 한 번 실리고 버려지며, 서버가 붙드는 것은 이 값의
+    대조 형태(`InviteCodeHash`)뿐이다. 그래서 이 타입은 `StoreInvitation` 의 필드가
+    아니지만, 초대 없이는 뜻이 없는 값이라 같은 파일에 산다.
+
+    **불변식이 없다 — 정규화만 한다.** 그게 결정이다: 소비 경로(`POST /auth/join-store`)는
+    사람이 받아친 아무 문자열이나 받고, 대조에 실패하면 `AUTH_INVITE_INVALID` 로 접는 것이
+    오늘의 계약이다. 여기서 형식(알파벳·길이)을 조이면 같은 요청이 401 이 아니라 400 이
+    되고, 그건 리팩터가 조용히 바꿔서는 안 되는 계약이다.
+
+    정규화가 곧 업무 규칙인 이유는 이 값이 **전화로 오가기 때문**이다 — 대소문자와 앞뒤
+    공백이 흔들린다. 그 규칙이 발급 쪽과 소비 쪽에 따로 적히면 한쪽만 고치는 순간 발급한
+    키로 합류가 안 된다(예외도 로그도 없이 AUTH_INVITE_INVALID 만 나온다). 접는 자리는
+    `hashed()` 하나다 — 필드는 점주에게 보여 줄 원문을 그대로 든다.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    # Crockford Base32 에서 헷갈리는 문자(I·L·O·U)와 0·1 을 뺀 30자.
+    # 아래 정규화(`strip().lower()`)와 **짝이다** — I·O 를 넣으면 정규화로는 못 막는
+    # 혼동(1↔I, 0↔O)이 생긴다. 한쪽만 고치면 그 결합이 조용히 깨진다.
+    ALPHABET: ClassVar[str] = "ABCDEFGHJKMNPQRSTVWXYZ23456789"
+    LENGTH: ClassVar[int] = 8
+
+    value: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_plain_string(cls, data):
+        return {"value": data} if isinstance(data, str) else data
+
+    @field_validator("value")
+    @classmethod
+    def _trim(cls, value: str) -> str:
+        # 앞뒤 공백만 여기서 뗀다. **소문자화는 이 자리가 아니다** — 이 값은 점주에게
+        # 보여 주는 문자열이고 오늘의 계약은 대문자다(`ALPHABET`). 필드에서 접으면
+        # 발급 응답의 `connection_key` 가 조용히 소문자로 바뀐다.
+        return value.strip()
+
+    @classmethod
+    def generate(cls) -> "InviteCode":
+        """새 키를 만든다 — 위 알파벳에서 `LENGTH` 자를 고른다."""
+        # secrets.choice = CSPRNG. 초대코드는 추측 시 매장 탈취로 이어지므로 random 대신 필수.
+        return cls(value="".join(secrets.choice(cls.ALPHABET) for _ in range(cls.LENGTH)))
+
+    def hashed(self, *, secret: str) -> "InviteCodeHash":
+        """저장·대조 형태로 옮긴다.
+
+        Args:
+            secret: HMAC 키. **도메인이 아니라 설정 소유**라 값을 품지 않고 받는다 —
+                소유자는 `Settings.invite_code_hash_secret` 이고 배선은 container 가 진다.
+                발급 경로와 소비 경로가 **같은 값**을 받아야 한다.
+        """
+        # **대소문자를 여기서 접는다.** "같은 키인가"는 대조의 규칙이지 표시의 규칙이
+        # 아니다 — 그래서 필드는 원문(대문자)을 들고, 접는 일은 이 한 자리에서만 한다.
+        # 결과적으로 `InviteCode("ABC")` 와 `InviteCode("abc")` 는 다른 값이지만 같은
+        # 해시를 낸다. 동치를 정하는 것은 해시다.
+        normalized = self.value.lower()
+        return InviteCodeHash(
+            value=hmac.digest(secret.encode("utf-8"), normalized.encode("utf-8"), "sha256").hex()
+        )
+
+
+class InviteCodeHash(BaseModel):
+    """domain · Vo — 연결 키의 대조 형태. 저장되는 것은 이쪽뿐이다.
+
+    `store_invitations.code_hash` 의 UNIQUE 가 이 값으로 대조한다.
+
+    **평문과 타입을 가르는 것이 이 Vo 의 존재 이유다.** 둘 다 `str` 이던 시절에는 바꿔
+    넣어도 아무도 안 잡았고, 이중 해싱된 값으로 저장되면 증상이 "발급한 키로 합류가 안
+    된다" 하나뿐이었다(예외도 로그도 없다).
+
+    불변식은 모양 하나 — sha256 을 16진으로 편 64자다. 조여도 복원이 안 터진다:
+    2026-08-05 실측으로 저장된 17행이 **전부** 이 모양이었다
+    (`SELECT count(*) FILTER (WHERE code_hash ~ '^[0-9a-f]{64}$') FROM store_invitations`).
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    _PATTERN: ClassVar[re.Pattern] = re.compile(r"^[0-9a-f]{64}$")
+
+    value: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_plain_string(cls, data):
+        return {"value": data} if isinstance(data, str) else data
+
+    @field_validator("value")
+    @classmethod
+    def _check_shape(cls, value: str) -> str:
+        if not InviteCodeHash._PATTERN.match(value):
+            raise ValueError("연결 키 해시는 소문자 16진 64자여야 한다")
+        return value
 
 
 class StoreInvitation(BaseModel):
@@ -53,7 +154,7 @@ class StoreInvitation(BaseModel):
     id: UUID
     store_id: UUID
     # code_hash: 연결 키의 해시. 원본 키는 발급 시 한 번만 노출되고 저장하지 않는다.
-    code_hash: str
+    code_hash: InviteCodeHash
     invite_role: StoreRole
     expires_at: datetime
     # revoked_at / used_at: 둘 다 None 이어야 아직 열린 초대다. 저장소의 부분 UNIQUE 가
@@ -69,7 +170,7 @@ class StoreInvitation(BaseModel):
         cls,
         *,
         store_id: UUID,
-        code_hash: str,
+        code_hash: InviteCodeHash,
         role: StoreRole,
         now: datetime,
         ttl: timedelta | None = None,

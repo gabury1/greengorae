@@ -35,7 +35,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from app.core.domain.models.member.store_invitation import StoreInvitation
+from app.core.domain.models.member.store_invitation import InviteCodeHash, StoreInvitation
 from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository
 
 
@@ -48,7 +48,7 @@ class StoreInvitationIssueService:
         self,
         *,
         store_id: UUID,
-        code_hash: str,
+        code_hash: InviteCodeHash,
         created_by_member_id: UUID | None,
         now: datetime,
     ) -> StoreInvitation:
