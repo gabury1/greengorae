@@ -50,7 +50,7 @@ def test_verify_admin_returns_existing_platform_admin():
     usecase = ResolveDashboardSessionUsecase(verifier, repo)
 
     # 계약: 어댑터가 스킴을 벗겨 낸 access_token(순수 토큰)을 넘긴다.
-    result = usecase.execute("dashboard-token")
+    result = usecase.execute(access_token="dashboard-token")
 
     assert result == admin
     assert verifier.calls == ["dashboard-token"]
@@ -69,7 +69,7 @@ def test_verify_admin_rejects_when_no_platform_admin_row_exists():
     )
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute("dashboard-token")
+        usecase.execute(access_token="dashboard-token")
 
     assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_FORBIDDEN
 
@@ -87,7 +87,7 @@ def test_verify_admin_rejects_unverified_email():
     usecase = ResolveDashboardSessionUsecase(FakeAdminTokenVerifier(claims), repo)
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute("dashboard-token")
+        usecase.execute(access_token="dashboard-token")
 
     assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_FORBIDDEN
     # 조회/승격 경로에 아예 진입하지 않았음을 확인 — 미검증 이메일이 차단선을 넘지 못한다.
@@ -101,7 +101,7 @@ def test_verify_admin_requires_bearer_token():
     )
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(None)
+        usecase.execute(access_token=None)
 
     assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_UNAUTHORIZED
 
@@ -135,7 +135,7 @@ def test_dev_mode_bypasses_bearer_and_returns_seeded_admin():
         allow_dev_mode=True,
     )
 
-    result = usecase.execute(None)  # Authorization 헤더 없음
+    result = usecase.execute(access_token=None)  # Authorization 헤더 없음
 
     assert result == admin
     assert verifier.calls == []  # 토큰 검증 안 거침
@@ -150,7 +150,7 @@ def test_dev_mode_without_seeded_admin_raises_forbidden():
     )
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(None)
+        usecase.execute(access_token=None)
 
     assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_FORBIDDEN
 
@@ -170,6 +170,6 @@ def test_dev_mode_off_by_default_keeps_bearer_required():
     )
 
     with pytest.raises(AppException) as exc_info:
-        usecase.execute(None)
+        usecase.execute(access_token=None)
 
     assert exc_info.value.error_code == DashboardErrorCode.DASHBOARD_UNAUTHORIZED

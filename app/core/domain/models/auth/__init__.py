@@ -1,6 +1,6 @@
 """auth 도메인 배럴.
 
-NOTICE **세션 판정 입력(`SessionContextView` 등)은 여기 없다.** 어댑터가 만들어 위로 건네는
+NOTE **세션 판정 입력(`SessionContextView` 등)은 여기 없다.** 어댑터가 만들어 위로 건네는
 View 라 `ports/contracts/session.py` 에 산다 — 도메인 배럴이 그것을 재수출하면 도메인이 포트를
 참조하게 되어 방향이 뒤집힌다(2026-08-05).
 """

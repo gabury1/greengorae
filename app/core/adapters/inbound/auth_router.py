@@ -160,4 +160,4 @@ def get_me(
     usecase: ResolveMobileSessionUsecase = Depends(resolve_mobile_session_usecase),
 ):
     # MobileSession(도메인 값객체) 자체가 아니라 그 표현용 auth/me 페이로드를 응답으로.
-    return success(usecase.execute(access_token).auth_me_data)
+    return success(usecase.execute(access_token=access_token).auth_me_data)

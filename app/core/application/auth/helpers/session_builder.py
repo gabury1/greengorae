@@ -10,12 +10,17 @@ from app.core.ports.contracts.session import SessionIssued, SessionTokens
 from app.core.ports.repositories.auth_repository import SessionContextView
 
 
-# 멤버십 컨텍스트를 auth/me 응답용 dict(회원·매장·멤버십 3블록)로 직렬화한다.
-# 프론트가 로그인 직후 사용자·매장 정보를 한 번에 받도록 하는 화면용 페이로드이며,
-# null 대신 빈 문자열로 정규화해 프론트가 방어코드 없이 바로 렌더할 수 있게 한다.
 def auth_me_data(context: SessionContextView) -> dict:
-    """멤버십 컨텍스트를 auth/me 응답 dict(회원·매장·멤버십)로 직렬화한다(None→"" 정규화)."""
-    # None 을 빈 문자열로 정규화 — 프론트 auth/me 응답이 null 대신 안전한 기본값을 받도록.
+    """로그인 직후 화면이 한 번에 읽을 회원·매장·소속 3블록을 만든다.
+
+    `None` 을 빈 문자열로 정규화한다 — 이름·이메일·주소는 비어 있을 수 있고, 그대로 내보내면
+    받는 쪽이 블록마다 null 방어를 쓴다.
+
+    Args:
+        context: 세션 허용 판정을 이미 통과한 멤버십 컨텍스트.
+    Returns:
+        `member`·`store`·`membership` 세 키를 가진 dict. 값이 없던 자리는 `""` 다.
+    """
     return {
         "member": {
             "id": str(context.member.id),
@@ -35,9 +40,6 @@ def auth_me_data(context: SessionContextView) -> dict:
     }
 
 
-# 멤버십 컨텍스트로부터 MobileSession 값객체를 조립하는 팩토리.
-# 신원 필드(member_id/store_id/store_role)와 화면용 auth_me_data 를 한데 묶어,
-# 이후 유스케이스·라우터가 MobileSession 하나만 들고 다니면 되게 만든다.
 def session_issued(context: SessionContextView, tokens: SessionTokens) -> SessionIssued:
     """발행된 토큰쌍에 컨텍스트의 신원·매장을 얹어 채널 밖으로 나갈 결과를 만든다.
 
@@ -61,7 +63,16 @@ def session_issued(context: SessionContextView, tokens: SessionTokens) -> Sessio
 
 
 def build_current_session(context: SessionContextView) -> MobileSession:
-    """멤버십 컨텍스트에서 신원 필드 + auth/me 페이로드를 묶어 MobileSession 을 만든다."""
+    """신원 셋과 화면용 페이로드를 한 값으로 묶는다.
+
+    묶어 두는 이유는 이 뒤로 유스케이스·라우터가 컨텍스트를 다시 풀 일이 없게 하기 위해서다
+    — `MobileSession` 하나만 들고 다니면 된다.
+
+    Args:
+        context: 세션 허용 판정을 이미 통과한 멤버십 컨텍스트.
+    Returns:
+        신원(회원·매장·역할)과 `auth_me_data` 를 품은 모바일 세션 값.
+    """
     return MobileSession(
         member_id=str(context.member.id),
         store_id=str(context.store.id),

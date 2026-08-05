@@ -410,8 +410,6 @@ _COMMAND_CENSUS: dict[str, int] = {
     # 같은 명령이다 — 그 변수를 세우고 지우는 자리가 하나임을 다시 잴 수 있게 적었다.
     "app/core/adapters/outbound/persistence/sqlalchemy_unit_of_work.py": 1,
     "app/core/adapters/outbound/persistence/write_tx.py": 1,
-    "app/core/domain/models/auth/read_models.py": 1,
-    "app/core/domain/services/auth_service.py": 1,
     # 2026-08-03 `runtime.sensor_reports` 를 걷으면서 들여왔다. 로키 페이로드가 수신 원본의
     # 유일한 사본이 되어, "계약의 계측 필드를 다 싣고 있나" 를 다시 잴 수 있어야 한다.
     "app/core/domain/services/device/report_service.py": 1,
@@ -421,7 +419,9 @@ _COMMAND_CENSUS: dict[str, int] = {
     # 2026-08-02 원자 `decommission` → 정본 D `delete` 전환이 들여왔다. 이 레포에서
     # D 슬롯의 첫 점유자라 "어디가 D 를 열었나" 를 소스에서 다시 재는 명령이다.
     "app/core/ports/repositories/aircon_repository.py": 1,
-    "app/core/ports/repositories/auth_repository.py": 3,
+    # 2026-08-05 셋에서 둘로. `AuthRefreshToken` 을 세던 명령이 그 읽기 모델과 함께
+    # 걷혔다(읽기 모델 자루 비우기) — 세는 대상이 없어진 명령은 남기지 않는다.
+    "app/core/ports/repositories/auth_repository.py": 2,
     "app/core/ports/repositories/control_policy_repository.py": 1,
     "app/core/ports/repositories/device_command_repository.py": 1,
     "app/core/ports/repositories/feedback_repository.py": 1,

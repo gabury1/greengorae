@@ -109,7 +109,7 @@ class SessionStoreView:
 class SessionContextView:
     """세션 판정의 입력 — (회원, 매장, 소속) 삼중항.
 
-    NOTICE **소속만 엔티티다.** 읽기 모델(`AuthMembership`)이 `Membership` 엔티티와 필드가
+    NOTE **소속만 엔티티다.** 읽기 모델(`AuthMembership`)이 `Membership` 엔티티와 필드가
     사실상 같아(시각 둘 차이) 2026-08-05 에 걷었다 — 덤으로 `is_active()` 같은 술어를
     그대로 쓴다. 회원·매장은 위 두 이유로 View 로 남는다.
 

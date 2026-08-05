@@ -1,11 +1,26 @@
-"""DEVELOPMENT TEST ONLY. 개발/테스트 환경에서 임의 멤버십에 세션 토큰쌍(access/refresh)을 발급하는 유스케이스 — 프로덕션 배포 전 제거."""
+"""application · Usecase — 개발 전용. 소셜 로그인 없이 세션 토큰쌍을 받아 낸다.
 
+지정한 멤버십(또는 개발용 기본 멤버십)으로 곧장 세션을 연다. 자격증명 검증이 통째로
+빠지므로 **켜져 있으면 누구나 아무 매장의 세션을 얻는다** — 그래서 첫 문장이 게이트다.
+
+- enabled 게이트 → 인자 조합으로 컨텍스트 확보 → 발급 서비스에 넘긴다.
+- 판정은 짓지 않는다. 세션을 열어도 되는지는 `SessionTokenService` 가 부르는 게이트가 진다.
+- 트랜잭션을 열지 않는다. 쓰기는 전부 포트 뒤에서 일어난다.
+- NOTE **프로덕션 배포 전 제거 대상이다.** 지금은 `enabled` 기본값이 `False` 라 배선이
+  명시적으로 켜야만 살아난다.
+- NOTE `ensure_dev_membership_context` 는 이 포트에서 성격이 다른 슬롯이다 — 조회가 아니라
+  `members`·`memberships`·`stores` 를 건드리는 dev 시드고, 자리가 미정이다(그쪽 docstring).
+"""
+
+from datetime import datetime
+from typing import Callable
 from uuid import UUID
 
 from app.common.clock import utc_now
 from app.common.error import AppException, AuthErrorCode
 from app.core.application.auth.helpers.session_builder import session_issued
 from app.core.domain.services.auth.session_token_service import SessionTokenService
+from app.core.ports.contracts.session import SessionIssued
 from app.core.ports.queries.auth_queries import AuthQueries
 from app.core.ports.repositories.auth_repository import AuthRepository
 
@@ -15,31 +30,43 @@ class DevAuthTokenUsecase:
         self,
         auth_repository: AuthRepository,
         auth_queries: AuthQueries,
-        session_tokens: SessionTokenService,
+        session_token_service: SessionTokenService,
         *,
         enabled: bool = False,
-        # 시각만 주입한다 — TTL·id 팩토리는 발급 서비스의 정책이라 그쪽 생성자가 진다.
-        clock=utc_now,
+        clock: Callable[[], datetime] = utc_now,
     ):
-        """개발 토큰 발급에 필요한 포트와 enabled 게이트·시계를 주입받아 보관한다."""
         self.auth_repository = auth_repository
         self.auth_queries = auth_queries
-        self.session_tokens = session_tokens
+        self.session_token_service = session_token_service
+        # 기본값을 `False` 로 둔다 — 배선이 빠뜨렸을 때 열리는 쪽이 아니라 닫히는 쪽이 안전하다.
         self.enabled = enabled
+        # 시각만 주입한다 — TTL·id 팩토리는 발급 서비스의 정책이라 그쪽 생성자가 진다.
         self.clock = clock
 
-    # req 는 원시값으로 받는다(HTTP DTO 를 모른다) — 라우터가 request.member_id/store_id 를
-    # 풀어서 넘긴다. 덕분에 이 usecase 는 HTTP 외 채널(테스트/CLI)에서도 그대로 호출 가능.
-    def execute(self, *, member_id: UUID | None = None, store_id: UUID | None = None):
-        """요청 조합으로 멤버십 컨텍스트를 확보해 개발용 세션 토큰쌍을 발급한다(비활성 시 거부)."""
-        # 운영 안전장치: 명시적으로 켜지 않으면 개발 토큰 발급 경로를 차단.
+    def execute(self, *, member_id: UUID | None = None, store_id: UUID | None = None) -> SessionIssued:
+        """개발용 세션 토큰쌍 한 벌. 꺼져 있으면 아무것도 하지 않고 거절한다.
+
+        1. `enabled` 게이트. 여기서 막히면 조회도 발급도 일어나지 않는다.
+        2. 인자 조합으로 멤버십 컨텍스트를 확보한다 — 셋으로 갈린다(아래 주석).
+        3. `SessionTokenService.issue_session` 이 게이트·발급·refresh 행 교체를 진다.
+        4. 신원을 얹어 결과로 세운다(`session_issued` 헬퍼).
+
+        Args:
+            member_id: `store_id` 와 짝으로만 뜻이 있다. 둘 다 없으면 기본 멤버십을 쓴다.
+            store_id: 같은 규칙. 한쪽만 주는 것은 거절이다.
+        Returns:
+            토큰쌍에 신원(회원·매장·역할)을 얹은 결과.
+        Raises:
+            AppException: 꺼져 있으면 `AUTH_DEV_TOKEN_DISABLED`, 한쪽만 지정하면
+                `AUTH_TOKEN_INVALID`. 지정한 소속이 없거나 열 수 없는 상태면 발급 서비스의
+                게이트가 던진다.
+        """
+        # 1 운영 안전장치. 명시적으로 켜지 않으면 이 경로 자체가 없는 것과 같다.
         if not self.enabled:
             raise AppException(AuthErrorCode.AUTH_DEV_TOKEN_DISABLED)
 
-        # 멤버십 컨텍스트 확보 분기:
-        #  - 둘 다 없으면: 개발용 기본 멤버십을 만들어/찾아 사용(편의 경로).
-        #  - 하나만 있으면: 반쪽짜리 지정은 모호하므로 토큰 무효로 거절.
-        #  - 둘 다 있으면: 지정한 member/store의 활성 멤버십을 조회.
+        # 2 갈래 셋 — 둘 다 없으면 개발용 기본 멤버십(없으면 만든다), 한쪽만 있으면 반쪽짜리
+        #   지정이라 거절, 둘 다 있으면 그 조합의 활성 소속을 조회한다.
         if member_id is None and store_id is None:
             context = self.auth_repository.ensure_dev_membership_context()
         elif member_id is None or store_id is None:
@@ -49,8 +76,8 @@ class DevAuthTokenUsecase:
                 member_id,
                 store_id,
             )
-        # 개발용 발급은 seed 된 멤버십을 전제하므로 소속 없는 갈래가 없다 —
-        # `issue_session` 은 컨텍스트가 없거나 쓸 수 없으면 예외를 던진다.
-        #
-        tokens = self.session_tokens.issue_session(context, now=self.clock())
+        # 3 소속 없는 갈래가 없다 — 개발용 발급은 seed 된 멤버십을 전제하므로, 컨텍스트가
+        #   비면 가입 유도가 아니라 예외다(`issue_session` 의 게이트가 던진다).
+        tokens = self.session_token_service.issue_session(context, now=self.clock())
+        # 4 소셜 로그인·매장 합류와 같은 모양으로 낸다.
         return session_issued(context, tokens)
