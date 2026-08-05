@@ -25,6 +25,7 @@ from app.core.application.auth import (
     SocialLoginUsecase,
 )
 from app.core.application.auth import JoinStoreUsecase
+from app.core.application.auth.helpers.token_audit import token_id_hash
 from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.domain.services.auth.session_token_service import SessionTokenService
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
@@ -917,6 +918,72 @@ def test_refresh_rejects_unknown_revoked_expired_or_member_mismatched_refresh_ro
         usecase.execute(refresh_token="refresh-token")
 
     assert_error(exc_info, expected_error)
+
+
+def _security_records(caplog, event: str) -> list:
+    """`_obs` 네임스페이스에서 그 이벤트만 골라 낸다 — 판례는 device 갈래에 있다."""
+    return [r for r in caplog.records if getattr(r, "_obs", {}).get("event") == event]
+
+
+def test_refresh_of_a_revoked_row_leaves_a_security_signal(caplog):
+    """**탐지의 유일한 신호다.** `security` 그룹에 이벤트가 이것 하나뿐이다.
+
+    에러 코드만 재면 이 `logger.warning` 을 통째로 지워도 초록이다 — 훔친 토큰이 쓰인 것을
+    운영에서 볼 방법이 사라지는데 아무 데도 안 빨개진다.
+    """
+    repo = FakeAuthRepository(context=membership_context(), refresh_row=refresh_row(revoked_at=NOW))
+    usecase = RefreshTokenUsecase(
+        repo, repo, FakeTokenService(), session_token_service(repo), clock=lambda: NOW
+    )
+
+    with pytest.raises(AppException), caplog.at_level("WARNING"):
+        usecase.execute(refresh_token="refresh-token")
+
+    records = _security_records(caplog, "auth_token_reuse")
+    assert len(records) == 1, "폐기된 토큰의 재사용인데 탐지 신호가 없다"
+    assert records[0]._obs["log_group"] == "security", (
+        "그룹이 security 가 아니면 Loki 라벨이 갈려 탐지 질의에 안 걸린다"
+    )
+
+
+def test_refresh_reuse_signal_carries_a_fingerprint_not_the_token_id(caplog):
+    """로그가 토큰 재발급의 재료가 되면 안 된다 — 원문 대신 지문만 싣는다."""
+    repo = FakeAuthRepository(context=membership_context(), refresh_row=refresh_row(revoked_at=NOW))
+    usecase = RefreshTokenUsecase(
+        repo, repo, FakeTokenService(), session_token_service(repo), clock=lambda: NOW
+    )
+
+    with pytest.raises(AppException), caplog.at_level("WARNING"):
+        usecase.execute(refresh_token="refresh-token")
+
+    records = _security_records(caplog, "auth_token_reuse")
+    # 신호 자체의 부재는 짝인 테스트가 잰다. 여기서 IndexError 로 죽으면 "지문이 틀렸다"와
+    # "신호가 없다"가 한 실패로 뭉개져 무엇을 고쳐야 할지 안 보인다.
+    assert records, "재사용 신호가 없어 지문을 잴 수 없다 — 짝인 신호 테스트를 먼저 보라"
+    payload = records[0]._obs["payload"]
+    assert str(OLD_REFRESH_ID) not in repr(payload), "token_id 원문이 로그에 실렸다"
+    # 지문은 결정적이어야 한다 — 매번 다르면 같은 토큰을 이어 볼 수 없다.
+    assert payload["token_id_hash"] == token_id_hash(OLD_REFRESH_ID)
+
+
+def test_refresh_of_an_expired_row_leaves_no_security_signal(caplog):
+    """**폐기와 만료를 가른 이유가 이것이다.**
+
+    둘을 `is_usable(now)` 하나로 접으면 에러 코드는 여전히 갈려 나가므로 다른 그물은 전부
+    초록인데, 만료가 탈취로 둔갑해 security 로그가 잡음으로 채워진다.
+    """
+    repo = FakeAuthRepository(
+        context=membership_context(),
+        refresh_row=refresh_row(expires_at=NOW - timedelta(seconds=1)),
+    )
+    usecase = RefreshTokenUsecase(
+        repo, repo, FakeTokenService(), session_token_service(repo), clock=lambda: NOW
+    )
+
+    with pytest.raises(AppException), caplog.at_level("WARNING"):
+        usecase.execute(refresh_token="refresh-token")
+
+    assert _security_records(caplog, "auth_token_reuse") == [], "만료는 탈취가 아닌데 재사용 신호가 남았다"
 
 
 @pytest.mark.parametrize("store_status", ["INACTIVE", "ARCHIVED"])
