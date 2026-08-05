@@ -28,6 +28,9 @@ from app.core.adapters.outbound.persistence.postgres_store_invitation_repository
 from app.core.adapters.inbound.dashboard_router import dashboard_router
 from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
+from app.core.domain.services.membership.store_invitation_issue_service import (
+    StoreInvitationIssueService,
+)
 from app.core.application.membership.create_store_invitation_usecase import (
     CreateStoreInvitationUsecase,
 )
@@ -100,12 +103,12 @@ def _build_client(engine) -> TestClient:
     # 합류하므로, 경계 안에서는 모두 같은 세션을 쓴다.
     create_uc = CreateStoreUsecase(
         store_repo,
-        invitation_repo,
+        StoreInvitationIssueService(invitation_repo),
         SqlAlchemyUnitOfWork(sessionmaker(create_engine(DB_URL))),
         invite_code_hash_secret=INVITE_SECRET,
     )
     invitation_uc = CreateStoreInvitationUsecase(
-        invitation_repo,
+        StoreInvitationIssueService(invitation_repo),
         store_repo,
         SqlAlchemyUnitOfWork(sessionmaker(create_engine(DB_URL))),
         invite_code_hash_secret=INVITE_SECRET,

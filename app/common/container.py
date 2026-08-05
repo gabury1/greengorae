@@ -53,6 +53,9 @@ from app.core.adapters.outbound.persistence.postgres_store_invitation_repository
 from app.core.adapters.outbound.persistence.postgres_work_order_repository import PostgresWorkOrderRepository
 from app.core.adapters.outbound.persistence.postgres_auth_repository import PostgresAuthRepository
 from app.core.domain.services.auth.session_token_service import SessionTokenService
+from app.core.domain.services.membership.store_invitation_issue_service import (
+    StoreInvitationIssueService,
+)
 from app.core.adapters.outbound.persistence import dev_seed
 from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
 from app.core.adapters.outbound.persistence.postgres_admin_auth_repository import (
@@ -427,6 +430,10 @@ def build_app_container(settings: Settings) -> AppContainer:
 
     list_dashboard_stores_usecase = ListStoresUsecase(store_queries)
 
+    # 재발급 규칙은 도메인 서비스가 진다. 발급 경로 둘(단독·매장 생성에 딸림)이 같은
+    # 인스턴스를 나눠 쓴다 — 규칙이 한 벌이어야 하기 때문이다.
+    invitation_issue_service = StoreInvitationIssueService(store_invitation_repository)
+
     return AppContainer(
         settings=settings,
         engine=engine,
@@ -508,7 +515,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         create_aircon_usecase=CreateAirconUsecase(aircon_service),
         update_aircon_usecase=UpdateAirconUsecase(aircon_service),
         create_store_invitation_usecase=CreateStoreInvitationUsecase(
-            store_invitation_repository,
+            invitation_issue_service,
             store_repo,
             unit_of_work,
             # 시크릿 소유자는 설정이고, 발급(usecase)과 소비(usecase)가 **같은 값**을 받아야
@@ -561,7 +568,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         # 받는다(08 문서 7판). 시크릿은 단독 발급·소비 경로와 **같은 값**이어야 한다.
         create_store_usecase=CreateStoreUsecase(
             store_repo,
-            store_invitation_repository,
+            invitation_issue_service,
             unit_of_work,
             invite_code_hash_secret=settings.invite_code_hash_secret,
         ),

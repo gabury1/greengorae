@@ -24,6 +24,9 @@ from app.core.application.membership.create_store_invitation_usecase import (
     CreateStoreInvitationUsecase,
 )
 from app.core.domain.services.member.invite_code import _ALPHABET as _CONNECTION_KEY_ALPHABET
+from app.core.domain.services.membership.store_invitation_issue_service import (
+    StoreInvitationIssueService,
+)
 from app.core.application.membership.revoke_store_invitation_usecase import (
     RevokeStoreInvitationUsecase,
 )
@@ -161,8 +164,10 @@ class FakeStoreInvitationRepository:
 
 
 def _usecase(repo, store_repo, uow):
+    # 재발급 규칙은 도메인 서비스가 진다 — 이 테스트는 그 서비스를 **진짜로** 태운다.
+    # 대역으로 갈면 "선 초대를 폐기하고 새로 낸다"가 안 밟히고, 그게 이 파일이 재려는 것이다.
     return CreateStoreInvitationUsecase(
-        repo,
+        StoreInvitationIssueService(repo),
         store_repo,
         uow,
         invite_code_hash_secret=SECRET,

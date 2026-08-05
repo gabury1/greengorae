@@ -38,14 +38,13 @@ from datetime import datetime
 from uuid import UUID
 
 from app.common.clock import utc_now
-from app.core.application.membership.store_invitation_issuing import (
-    issue_owner_invitation_in_transaction,
-)
 from app.core.domain.models.member.store_invitation import StoreInvitation
+from app.core.domain.services.membership.store_invitation_issue_service import (
+    StoreInvitationIssueService,
+)
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.services.member.invite_code import generate_invite_code, hash_invite_code
 from app.core.domain.services.member_service import ensure_store_invitable
-from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository
 from app.core.ports.repositories.store_repository import StoreRepository
 from app.core.ports.unit_of_work import UnitOfWork
 
@@ -69,15 +68,15 @@ class CreateStoreInvitationUsecase:
 
     def __init__(
         self,
-        store_invitation_repository: StoreInvitationRepository,
+        invitation_issue_service: StoreInvitationIssueService,
         store_repository: StoreRepository,
         unit_of_work: UnitOfWork,
         *,
         invite_code_hash_secret: str,
         clock=utc_now,
     ):
-        # 구체 구현이 아닌 포트(Protocol)를 주입받아 의존성 역전을 유지.
-        self._store_invitation_repository = store_invitation_repository
+        # 재발급이 옛 초대를 어떻게 다루는지는 **도메인 서비스가 정한다** — 여기는 순서만 짠다.
+        self._invitation_issue_service = invitation_issue_service
         # 발급 대상 매장의 **상태**가 필요하다 — `StoreQueries.exists` 로는 답이 안 된다
         # (그쪽은 존재만 말한다). 그래서 R 슬롯으로 엔티티를 읽는다.
         self._store_repository = store_repository
@@ -107,10 +106,9 @@ class CreateStoreInvitationUsecase:
             store = self._store_repository.find(store_id)
             ensure_store_invitable(store.status.value if store is not None else None)
 
-            # (2) 선 초대 폐기 + 새 행. 매장 생성에 딸린 발급(`CreateStoreUsecase`)이 같은
-            #     조립을 자기 트랜잭션 안에서 쓰므로 경계를 안 여는 헬퍼로 갈라 뒀다.
-            created = issue_owner_invitation_in_transaction(
-                self._store_invitation_repository,
+            # (2) 재발급. "열린 것을 폐기하고 새로 낸다"는 규칙은 도메인 서비스가 진다 —
+            #     부분 UNIQUE 는 "둘일 수 없다"까지만 말하고 그 다음은 업무 판단이다.
+            created = self._invitation_issue_service.reissue(
                 store_id=store_id,
                 code_hash=hash_invite_code(connection_key, secret=self._invite_code_hash_secret),
                 created_by_member_id=created_by,

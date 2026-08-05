@@ -5,9 +5,9 @@
 정한다 — 여기서 짓지 않는다.
 
 - 밟는 순서: `Store.register` 로 조립 → `StoreRepository.create` 저장 →
-  (요청 시) `issue_owner_invitation_in_transaction` 발급 → 감사 로그 → Result 조립
+  (요청 시) `StoreInvitationIssueService.reissue` 발급 → 감사 로그 → Result 조립
 - 규칙을 맡기는 자리: `Store.register`(식별자·`region=""`·초기 상태) ·
-  `hash_invite_code`(평문 키 → 대조 형태)
+  `hash_invite_code`(평문 키 → 대조 형태) · `StoreInvitationIssueService`(재발급 규칙)
 - 트랜잭션 경계: **이 유즈케이스가 연다**(`UnitOfWork`). 매장 INSERT 와 초대 INSERT 가
   한 덩어리여야 하기 때문이다 — 갈리면 초대가 실패해도 매장 행만 남는다
 - 부작용: `stores` + `control_policies` (+ 요청 시 `store_invitations`). 되돌릴 수 없는
@@ -26,14 +26,13 @@ from uuid import UUID
 from pydantic import BaseModel
 
 from app.common.clock import utc_now
-from app.core.application.membership.store_invitation_issuing import (
-    issue_owner_invitation_in_transaction,
-)
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.store_invitation import StoreInvitation
 from app.core.domain.models.store.store import Store
 from app.core.domain.services.member.invite_code import generate_invite_code, hash_invite_code
-from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository
+from app.core.domain.services.membership.store_invitation_issue_service import (
+    StoreInvitationIssueService,
+)
 from app.core.ports.repositories.store_repository import StoreRepository
 from app.core.ports.unit_of_work import UnitOfWork
 
@@ -74,7 +73,7 @@ class CreateStoreUsecase:
     def __init__(
         self,
         store_repository: StoreRepository,
-        store_invitation_repository: StoreInvitationRepository,
+        invitation_issue_service: StoreInvitationIssueService,
         unit_of_work: UnitOfWork,
         *,
         invite_code_hash_secret: str,
@@ -82,7 +81,8 @@ class CreateStoreUsecase:
     ) -> None:
         # 구체 DB 클래스가 아니라 포트 타입을 받는다 → 의존성 역전 유지.
         self.store_repository = store_repository
-        self._store_invitation_repository = store_invitation_repository
+        # 재발급 규칙은 도메인 서비스가 진다 — 이 유즈케이스는 경계와 순서만 쥔다.
+        self._invitation_issue_service = invitation_issue_service
         self._unit_of_work = unit_of_work
         # 발급(여기·`CreateStoreInvitationUsecase`)과 소비(`RedeemStoreInvitationUsecase`)가
         # **같은 값**을 받아야 한다 — 갈리면 발급한 키로 합류가 안 되고, 예외도 로그도 없이
@@ -145,12 +145,11 @@ class CreateStoreUsecase:
                 )
             )
 
-            # 4 요청했으면 같은 덩어리 안에서 발급한다. 경계를 안 여는 짝을 부른다 —
-            #   `issue` 쪽을 부르면 `UnitOfWork` 가 중첩을 RuntimeError 로 거절한다.
+            # 4 요청했으면 같은 덩어리 안에서 발급한다. 도메인 서비스는 경계를 안 연다 —
+            #   여기가 이미 그 경계다.
             invitation = None
             if connection_key is not None:
-                created = issue_owner_invitation_in_transaction(
-                    self._store_invitation_repository,
+                created = self._invitation_issue_service.reissue(
                     store_id=store.id,
                     code_hash=hash_invite_code(connection_key, secret=self._invite_code_hash_secret),
                     created_by_member_id=UUID(created_by_member_id) if created_by_member_id else None,

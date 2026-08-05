@@ -57,6 +57,9 @@ from app.core.adapters.outbound.persistence.postgres_store_invitation_repository
 from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
+from app.core.domain.services.membership.store_invitation_issue_service import (
+    StoreInvitationIssueService,
+)
 from app.core.application.auth.redeem_store_invitation_usecase import (
     RedeemStoreInvitationUsecase,
 )
@@ -179,7 +182,7 @@ def _make_redeem() -> RedeemStoreInvitationUsecase:
 def _build_client(member_id):
     invitation_repo, store_repo, queries, _member_repo, _membership_repo, uow = _wiring()
     usecase = CreateStoreInvitationUsecase(
-        invitation_repo,
+        StoreInvitationIssueService(invitation_repo),
         store_repo,
         uow,
         invite_code_hash_secret=INVITE_SECRET,
@@ -567,7 +570,7 @@ def test_i5_onboarding_store_consumption_creates_membership(engine):
     # 소비 완화(ACTIVE→ACTIVE/ONBOARDING)를 실DB로: ONBOARDING 매장에서 사장 연결이 된다.
     invitation_repo, store_repo, _queries, _member_repo, _membership_repo, uow = _wiring()
     issued = CreateStoreInvitationUsecase(
-        invitation_repo,
+        StoreInvitationIssueService(invitation_repo),
         store_repo,
         uow,
         invite_code_hash_secret=INVITE_SECRET,
@@ -1051,7 +1054,7 @@ def test_i17_reissue_does_not_stamp_an_invitation_consumed_in_the_meantime(engin
     invitation_repo, store_repo, _queries, uow = _consuming_wiring(engine)
 
     issued = CreateStoreInvitationUsecase(
-        invitation_repo,
+        StoreInvitationIssueService(invitation_repo),
         store_repo,
         uow,
         invite_code_hash_secret=INVITE_SECRET,
@@ -1145,7 +1148,7 @@ def test_i18_issue_holds_one_connection_at_a_time(engine):
     """
     invitation_repo, store_repo, _queries, _members, _memberships, uow = _wiring_on(engine)
     usecase = CreateStoreInvitationUsecase(
-        invitation_repo,
+        StoreInvitationIssueService(invitation_repo),
         store_repo,
         uow,
         invite_code_hash_secret=INVITE_SECRET,
