@@ -222,7 +222,7 @@ class PostgresTelemetryRepository(TelemetryRepository):
             for row in rows
         ]
 
-    def list_dashboard_sensor_reading_logs(
+    def find_sensor_readings(
         self,
         store_id: str,
         limit: int = 100,

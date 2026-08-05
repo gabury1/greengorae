@@ -110,7 +110,7 @@ class TestUsecasesAssemble:
         )
 
         class _Repo:
-            def list_dashboard_sensor_reading_logs(self, store_id, limit, after=None):
+            def find_sensor_readings(self, store_id, limit, after=None):
                 return [view]
 
         page = GetSensorReadingLogsUsecase(_Repo()).execute(store_id=str(uuid4()), limit=100, cursor=None)

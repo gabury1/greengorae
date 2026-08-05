@@ -11,7 +11,7 @@ class FakeDashboardSensorReadingRepository:
         self.logs = logs
         self.calls = []
 
-    def list_dashboard_sensor_reading_logs(
+    def find_sensor_readings(
         self,
         store_id: str,
         limit: int = 100,

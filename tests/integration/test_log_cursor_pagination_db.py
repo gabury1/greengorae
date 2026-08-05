@@ -91,7 +91,7 @@ def _repo(engine) -> PostgresTelemetryRepository:
 
 
 def test_커서_없이_읽으면_최신부터다(engine):
-    rows = _repo(engine).list_dashboard_sensor_reading_logs(str(STORE_ID), 2)
+    rows = _repo(engine).find_sensor_readings(str(STORE_ID), 2)
 
     assert len(rows) == 2
     assert rows[0].measured_at > rows[1].measured_at
@@ -100,10 +100,10 @@ def test_커서_없이_읽으면_최신부터다(engine):
 def test_커서가_SQL_까지_가서_그_뒤부터_준다(engine):
     """이 그물의 존재 이유 — 어댑터가 `after` 를 버리면 여기서만 빨개진다."""
     repo = _repo(engine)
-    first = repo.list_dashboard_sensor_reading_logs(str(STORE_ID), 2)
+    first = repo.find_sensor_readings(str(STORE_ID), 2)
     after = (datetime.fromisoformat(first[-1].measured_at), first[-1].id)
 
-    second = repo.list_dashboard_sensor_reading_logs(str(STORE_ID), 2, after)
+    second = repo.find_sensor_readings(str(STORE_ID), 2, after)
 
     assert {r.id for r in first}.isdisjoint({r.id for r in second}), "페이지가 겹친다"
     assert second[0].measured_at < first[-1].measured_at
@@ -116,9 +116,9 @@ def test_끝까지_넘기면_다_읽고_멈춘다(engine):
     after = None
     for _ in range(10):  # 무한루프 방지 상한 — 뮤테이션이 멈춤으로 나타날 수 있다
         rows = (
-            repo.list_dashboard_sensor_reading_logs(str(STORE_ID), 2)
+            repo.find_sensor_readings(str(STORE_ID), 2)
             if after is None
-            else repo.list_dashboard_sensor_reading_logs(str(STORE_ID), 2, after)
+            else repo.find_sensor_readings(str(STORE_ID), 2, after)
         )
         if not rows:
             break
@@ -140,7 +140,7 @@ def test_커서의_시각은_datetime_으로_풀려야_SQL_이_받는다(engine)
     from app.common.error import AppException, DashboardErrorCode
 
     repo = _repo(engine)
-    first = repo.list_dashboard_sensor_reading_logs(str(STORE_ID), 2)
+    first = repo.find_sensor_readings(str(STORE_ID), 2)
 
     # `temporal` 을 안 준 규격 — 시각이 문자열로 남는다.
     문자열_코덱 = CursorCodec(
@@ -152,7 +152,7 @@ def test_커서의_시각은_datetime_으로_풀려야_SQL_이_받는다(engine)
     assert isinstance(문자열_키[0], str), "이 그물의 전제 — temporal 없이는 문자열이다"
 
     with pytest.raises(Exception) as caught:
-        repo.list_dashboard_sensor_reading_logs(str(STORE_ID), 2, 문자열_키)
+        repo.find_sensor_readings(str(STORE_ID), 2, 문자열_키)
 
     assert "timestamp" in str(caught.value).lower() or "operator" in str(caught.value).lower(), (
         f"SQL 이 문자열을 조용히 받아들였다 — temporal 규격이 무의미해진다: {caught.value}"

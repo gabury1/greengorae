@@ -157,7 +157,7 @@ def test_readings_survive_node_unpair(engine):
     _insert_reading(engine, SENSOR_NODE_ID, temperature=24.5)
     _pair_then_unpair(engine)
 
-    logs = repo.list_dashboard_sensor_reading_logs(str(STORE_ID))
+    logs = repo.find_sensor_readings(str(STORE_ID))
 
     assert logs is not None
     assert [log.node_id for log in logs] == [str(SENSOR_NODE_ID)]
@@ -170,7 +170,7 @@ def test_readings_exclude_other_store_hub_nodes(engine):
     _insert_reading(engine, SENSOR_NODE_ID, temperature=24.5)
     _insert_reading(engine, OTHER_SENSOR_NODE_ID, temperature=99.9)
 
-    logs = repo.list_dashboard_sensor_reading_logs(str(STORE_ID))
+    logs = repo.find_sensor_readings(str(STORE_ID))
 
     assert logs is not None
     assert {log.node_id for log in logs} == {str(SENSOR_NODE_ID)}
@@ -204,7 +204,7 @@ def test_dashboard_reads_raise_when_store_does_not_exist(engine):
     missing_store = str(uuid4())
 
     for call in (
-        lambda: telemetry_repo.list_dashboard_sensor_reading_logs(missing_store),
+        lambda: telemetry_repo.find_sensor_readings(missing_store),
         lambda: repo.find_all(store_id=missing_store),
         lambda: insights_repo.get_dashboard_savings_estimate_inputs(missing_store, "today"),
     ):

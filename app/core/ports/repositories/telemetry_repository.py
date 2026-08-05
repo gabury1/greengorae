@@ -8,7 +8,7 @@
   · ReportService — MQTT 리포트 수신 → 자동등록 → 시계열 적재 도메인 서비스.
   · CommandService — cmd_id 채번·명령 로그 발급·ACK 정착 도메인 서비스
     (device_commands ACK 갱신은 별도 계약이라 DeviceCommandRepository가 진다).
-  · GetSensorReadingLogsUsecase — 대시보드 센서 측정 로그 조회.
+  · GetSensorReadingLogsUsecase — 대시보드 센서 측정값 조회(커서 페이지네이션).
 
 **2026-08-03: `save_report`·`get_reports` 와 `runtime.sensor_reports` 를 걷었다.**
 전 판본은 수신 원본을 그 테이블에 통째로 남기고 이 포트가 그것을 읽는 슬롯도 가졌는데,
@@ -220,13 +220,18 @@ class TelemetryRepository(Protocol):
 
     def get_command_logs(self, hub_id: str, limit: int = 50) -> list[CommandLog]: ...
 
-    def list_dashboard_sensor_reading_logs(
+    def find_sensor_readings(
         self,
         store_id: str,
         limit: int = 100,
         after: tuple[datetime, str] | Unset = UNSET,
     ) -> list[SensorReadingLogView]:
-        """매장의 센서 측정 로그를 최신순으로 반환한다.
+        """매장의 센서 측정값을 최신순으로 준다.
+
+        2026-08-05 까지 이름이 `list_dashboard_sensor_reading_logs` 였다. 셋이 어긋나 있었다 —
+        접두가 저장소 정본 어휘(`find_`)와 달랐고, **채널(`dashboard`)이 포트에 박혀** 안쪽이
+        바깥을 아는 것처럼 읽혔고, `_logs` 는 화면 어휘였다(저장되는 것은 측정값이다).
+        같은 포트의 `get_command_logs` 와 나란히 서서 이 포트가 지는 둘이 이름으로 갈린다.
 
         ⚠️ **`after` 는 정렬 키 한 지점이다**(`(measured_at, id)`). 그 지점보다 **과거**인
         행만 준다 — 정렬이 `measured_at DESC, id DESC` 라 튜플 `<` 가 그 방향이다.

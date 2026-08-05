@@ -48,7 +48,7 @@ class GetSensorReadingLogsUsecase:
         # 커서가 없으면 술어를 안 건다 — `None` 은 SQL NULL 이라 뜻이 다르다(store_scope).
         after = SENSOR_READING_LOGS_CURSOR.decode_key(cursor) if cursor else UNSET
         # 2. **한 개 더** 읽는다. 그래야 다음 페이지가 있는지 알 수 있다.
-        rows = self.sensor_repository.list_dashboard_sensor_reading_logs(store_id, limit + 1, after)
+        rows = self.sensor_repository.find_sensor_readings(store_id, limit + 1, after)
         has_more = len(rows) > limit
         page = rows[:limit]
         # 3. 화면 모양으로 옮기고, 더 볼 것이 있을 때만 지점을 싣는다.
