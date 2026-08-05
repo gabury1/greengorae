@@ -25,7 +25,7 @@ class PostgresAuthQueries(AuthQueries):
 
     조인 SELECT(`_membership_context_select`)와 행→값객체 매퍼(`_context`)는
     `auth_membership_context`(접두사 없는 공유 모듈)에 있다 — 정본 구현과 조회 구현은
-    파일 단위 독립성 계약 때문에 서로를 import 할 수 없어서다. `_and_store_id` 변형은
+    파일 단위 독립성 계약 때문에 서로를 import 할 수 없어서다. `find_session_context` 는
     특정 매장으로 좁힌다.
     """
 
@@ -35,7 +35,7 @@ class PostgresAuthQueries(AuthQueries):
     ):
         self.session_factory = session_factory
 
-    def find_active_membership_context_by_member_id(
+    def find_first_store_session_context(
         self,
         member_id: UUID,
     ) -> SessionContextView | None:
@@ -43,7 +43,7 @@ class PostgresAuthQueries(AuthQueries):
             row = session.execute(_membership_context_select(member_id)).first()
         return _context(row) if row else None
 
-    def find_active_membership_context_by_member_id_and_store_id(
+    def find_session_context(
         self,
         member_id: UUID,
         store_id: UUID,

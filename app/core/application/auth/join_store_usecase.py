@@ -70,6 +70,7 @@ class JoinStoreUsecase:
         claims = self.token_verifier.verify_join_store_token(join_store_token)
         # 시각을 한 번만 읽어 초대 소진과 토큰 발급이 같은 값을 쓰게 한다.
         now = self.clock()
+
         # 2 **되돌릴 수 없는 지점이다.** 트랜잭션 경계는 저쪽의 `UnitOfWork` 가 진다.
         #   `now` 는 초대 소진 시각·소속 엔티티에 쓰이고, `memberships` 의 시각 두 컬럼은
         #   DB 시계를 받는다(그쪽 포트 docstring).
@@ -78,10 +79,12 @@ class JoinStoreUsecase:
             member_id=claims.member_id,
             now=now,
         )
+
         # 3 방금 만든 컨텍스트를 그대로 넘긴다. 재조회를 아끼는 것보다 **어느 매장인지 확정된
         #   상태**를 유지하는 것이 크다 — 활성 소속이 여럿일 수 있어 member_id 만으로 다시
         #   고르면 방금 가입한 매장이 아닐 수 있다(20260728_0001).
         tokens = self.session_token_service.issue_session(context, now=now)
+
         # 4 소셜 로그인·개발용 발급과 같은 모양으로 낸다.
         result = session_issued(context, tokens)
 

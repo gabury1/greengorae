@@ -61,17 +61,20 @@ class ResolveMobileSessionUsecase:
         """
         # 1 위조·만료 판정은 토큰 어댑터 뒤에 있다. 여기는 환원된 클레임만 받는다.
         claims = self.token_verifier.verify_access_token(access_token)
+
         # 2 토큰의 매장까지 좁혀 조회한다 — 다점포 회원이라 member_id 만으로는 못 고른다.
         context = ensure_session_context_allowed(
-            self.auth_queries.find_active_membership_context_by_member_id_and_store_id(
+            self.auth_queries.find_session_context(
                 claims.member_id,
                 claims.store_id,
             ),
             require_active_store=not allow_inactive_store,
         )
+
         # 3 토큰은 과거에 서명됐다. 그 사이 소속이 옮겨지거나 역할이 내려갔을 수 있다.
         ensure_access_claim_matches_context(claims, context)
-        # 4
+
+        # 4 화면이 컨텍스트를 다시 풀지 않도록 한 값으로 묶는다.
         return build_current_session(context)
 
 

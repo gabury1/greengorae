@@ -234,6 +234,7 @@ class FakeAuthRepository:
             self.rows.setdefault(refresh_row.id, refresh_row)
         self.uow = FakeUnitOfWork()
         self.replace_active_calls = []
+        self.rotate_active_calls = []
         self.claim_calls = []
         self.context_calls = []
         self.context_by_store_calls = []
@@ -254,11 +255,11 @@ class FakeAuthRepository:
         self.claim_calls.append(member)
         return self.member_record
 
-    def find_active_membership_context_by_member_id(self, member_id):
+    def find_first_store_session_context(self, member_id):
         self.context_calls.append(member_id)
         return self.context
 
-    def find_active_membership_context_by_member_id_and_store_id(
+    def find_session_context(
         self,
         member_id,
         store_id,
@@ -293,6 +294,19 @@ class FakeAuthRepository:
         with boundary:
             for prior in self.find_all(member_id=member_id, revoked_at=None):
                 self.update(prior.id, lambda entity: entity.revoke(now=now))
+            return self.create(token)
+
+    def rotate_active(self, old_token_id, token, *, now):
+        """회전 — 짝인 `replace_active` 와 **전이가 다르다**(`revoke_for_rotation`).
+
+        여기서 콜백을 실제로 태우는 것이 요점이다. 이미 폐기된 행이면 그 전이가 던지고,
+        그 예외가 `create` 앞에서 나므로 **새 토큰이 안 남는다** — 그게 재사용 거절의 값이고,
+        더블이 전이를 안 태우면 그 사실을 잴 방법이 없다.
+        """
+        self.rotate_active_calls.append((old_token_id, token.id))
+        boundary = nullcontext() if self.uow.open else self.uow
+        with boundary:
+            self.update(old_token_id, lambda entity: entity.revoke_for_rotation(now=now))
             return self.create(token)
 
     def find(self, token_id):
@@ -785,9 +799,8 @@ def test_refresh_revalidates_refresh_row_context_and_rotates_refresh_token():
         repo,
         repo,
         tokens,
-        repo.uow,
+        session_token_service(repo, tokens, token_id_factory=lambda: NEW_REFRESH_ID),
         clock=lambda: NOW,
-        token_id_factory=lambda: NEW_REFRESH_ID,
     )
 
     result = usecase.execute(refresh_token="refresh-token")
@@ -840,13 +853,13 @@ def test_refresh_of_a_row_revoked_after_the_precheck_is_rejected_and_commits_not
         refresh_row=refresh_row(),
         stored_rows=(refresh_row(revoked_at=NOW - timedelta(seconds=1)),),
     )
+    tokens = FakeTokenService()
     usecase = RefreshTokenUsecase(
         repo,
         repo,
-        FakeTokenService(),
-        repo.uow,
+        tokens,
+        session_token_service(repo, tokens, token_id_factory=lambda: NEW_REFRESH_ID),
         clock=lambda: NOW,
-        token_id_factory=lambda: NEW_REFRESH_ID,
     )
 
     with pytest.raises(AppException) as exc_info:
@@ -866,11 +879,14 @@ def test_refresh_uses_configured_token_ttls():
         repo,
         repo,
         tokens,
-        repo.uow,
+        session_token_service(
+            repo,
+            tokens,
+            token_id_factory=lambda: NEW_REFRESH_ID,
+            access_token_ttl=timedelta(minutes=4),
+            refresh_token_ttl=timedelta(days=9),
+        ),
         clock=lambda: NOW,
-        token_id_factory=lambda: NEW_REFRESH_ID,
-        access_token_ttl=timedelta(minutes=4),
-        refresh_token_ttl=timedelta(days=9),
     )
 
     usecase.execute(refresh_token="refresh-token")
@@ -893,7 +909,9 @@ def test_refresh_uses_configured_token_ttls():
 )
 def test_refresh_rejects_unknown_revoked_expired_or_member_mismatched_refresh_row(row, expected_error):
     repo = FakeAuthRepository(context=membership_context(), refresh_row=row)
-    usecase = RefreshTokenUsecase(repo, repo, FakeTokenService(), repo.uow, clock=lambda: NOW)
+    usecase = RefreshTokenUsecase(
+        repo, repo, FakeTokenService(), session_token_service(repo), clock=lambda: NOW
+    )
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(refresh_token="refresh-token")
@@ -906,7 +924,9 @@ def test_refresh_rejects_context_on_non_active_store(store_status):
     repo = FakeAuthRepository(
         context=membership_context(store_status=store_status), refresh_row=refresh_row()
     )
-    usecase = RefreshTokenUsecase(repo, repo, FakeTokenService(), repo.uow, clock=lambda: NOW)
+    usecase = RefreshTokenUsecase(
+        repo, repo, FakeTokenService(), session_token_service(repo), clock=lambda: NOW
+    )
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(refresh_token="refresh-token")
@@ -918,13 +938,13 @@ def test_refresh_allows_context_on_onboarding_store():
     repo = FakeAuthRepository(
         context=membership_context(store_status="ONBOARDING"), refresh_row=refresh_row()
     )
+    tokens = FakeTokenService()
     usecase = RefreshTokenUsecase(
         repo,
         repo,
-        FakeTokenService(),
-        repo.uow,
+        tokens,
+        session_token_service(repo, tokens, token_id_factory=lambda: NEW_REFRESH_ID),
         clock=lambda: NOW,
-        token_id_factory=lambda: NEW_REFRESH_ID,
     )
 
     result = usecase.execute(refresh_token="refresh-token")

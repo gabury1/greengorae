@@ -14,7 +14,7 @@ from app.core.ports.contracts.session import SessionContextView
 
 @runtime_checkable
 class AuthQueries(Protocol):
-    def find_active_membership_context_by_member_id(
+    def find_first_store_session_context(
         self,
         member_id: UUID,
     ) -> SessionContextView | None:
@@ -25,7 +25,7 @@ class AuthQueries(Protocol):
         """
         ...
 
-    def find_active_membership_context_by_member_id_and_store_id(
+    def find_session_context(
         self,
         member_id: UUID,
         store_id: UUID,

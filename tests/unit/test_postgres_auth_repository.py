@@ -14,7 +14,7 @@ refresh token 정본 슬롯(C `create` · R `find`/`find_all` · U `update` — 
 다시 검증한다(체크리스트 "SQL단언 유닛테스트 재작성").
 
 claim-or-upsert(원자 `claim`, 구 `find_or_create_member_by_oauth`), 조인 합성 read
-(`find_active_membership_context_by_member_id*`), dev seed
+(`find_first_store_session_context*`), dev seed
 (`ensure_dev_membership_context`), 초대 lock+검증 read는 §6 raw
 by necessity/policy로 그대로 raw `text()`라 SQL 문자열 단언이 여전히
 유효하다 — 그 부분만 옛 스타일을 유지한다.
@@ -377,7 +377,7 @@ class TestFindActiveMembershipContext:
         session = FakeSession([FakeResult(value=membership_context_row(store_status="ONBOARDING"))])
         repo = _auth_queries(session)
 
-        context = repo.find_active_membership_context_by_member_id(MEMBER_ID)
+        context = repo.find_first_store_session_context(MEMBER_ID)
 
         assert isinstance(context, SessionContextView)
         assert context.member.id == MEMBER_ID
@@ -396,15 +396,15 @@ class TestFindActiveMembershipContext:
         # 단일 member 조회이므로 store_id 제약은 없다.
         assert STORE_ID not in params.values()
 
-    def test_by_member_and_store_id_filters_store(self):
+    def test_find_session_context_filters_by_store(self):
         session = FakeSession([FakeResult(value=membership_context_row(store_status="ACTIVE"))])
         repo = _auth_queries(session)
 
-        context = repo.find_active_membership_context_by_member_id_and_store_id(MEMBER_ID, STORE_ID)
+        context = repo.find_session_context(MEMBER_ID, STORE_ID)
 
         assert context is not None
         assert context.store.id == STORE_ID
-        # _and_store_id 변형은 memberships.store_id 필터가 추가된다.
+        # 매장을 지정하는 쪽(`find_session_context`)은 memberships.store_id 필터가 추가된다.
         stmt = session.statements[0]
         sql = _pg_sql(stmt)
         assert "memberships.store_id = " in sql
@@ -416,7 +416,7 @@ class TestFindActiveMembershipContext:
         session = FakeSession([FakeResult(value=None)])
         repo = _auth_queries(session)
 
-        assert repo.find_active_membership_context_by_member_id(MEMBER_ID) is None
+        assert repo.find_first_store_session_context(MEMBER_ID) is None
 
 
 def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context():

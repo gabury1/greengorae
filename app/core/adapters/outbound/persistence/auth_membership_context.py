@@ -40,13 +40,13 @@ from app.core.ports.contracts.session import (
 def _membership_context_select(member_id: UUID, store_id: UUID | None = None):
     """활성 멤버십 컨텍스트 조인 read(members+stores+memberships)를 Core select로.
 
-    `find_active_membership_context_by_member_id(_and_store_id)`와
+    `find_first_store_session_context`·`find_session_context`와
     `ensure_dev_membership_context`의 컨텍스트 확인 SELECT가 공유한다 —
     구 raw SQL(`from memberships mship join members m ... join stores s ...`)과
     동일한 조인/필터를 표현식으로 낸다. 세 엔티티를 통째로 select 하므로
     컬럼 label(문자열)이 필요 없고, `_context()` 매퍼가 orm 객체 속성으로 읽어
     문자열 키 정합성 리스크가 없다.
-    `store_id`가 주어지면 특정 매장으로 좁힌다(구 `_and_store_id` 변형).
+    `store_id`가 주어지면 특정 매장으로 좁힌다 — 그 인자 유무가 두 슬롯을 가른다.
     """
     # 세 엔티티를 통째로 select 한다(컬럼 label 대신). 각 엔티티가 자기 네임스페이스를
     # 가지므로 id/store_id 이름 충돌이 없고, _context() 매퍼가 orm 객체 속성(member.id 등)으로
@@ -68,7 +68,7 @@ def _membership_context_select(member_id: UUID, store_id: UUID | None = None):
     # 하나 늘었다고 기존 사용자의 로그인 기본 화면이 옮겨가면 안 된다.
     # 전에는 order_by 자체가 없어 같은 회원이 로그인할 때마다 다른 매장을 받을 수 있었다.
     # "여러 매장 중 무엇을 기본으로 할지"를 사용자가 고르게 할지는 아직 미결이다. 그때는
-    # store_id 를 명시해 부르는 쪽(`..._and_store_id`)이 이미 있으니 그쪽으로 흐르면 된다.
+    # store_id 를 명시해 부르는 쪽(`find_session_context`)이 이미 있으니 그쪽으로 흐르면 된다.
     #
     # ② member.status == "active" + withdrawn_at IS NULL — 잔류(응답 계약),
     # "행 폭증" 근거는 틀렸다. 이 select는 `MemberRow.id == MembershipRow.member_id`로

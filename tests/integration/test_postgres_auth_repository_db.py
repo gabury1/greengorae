@@ -105,13 +105,17 @@ def _rotate(
     old_id: UUID,
     new_token: RefreshToken,
 ) -> None:
-    """구 원자 `rotate` 와 같은 결과를 내는 **조립** — 프로덕션(`refresh_token_usecase`)과 같은 순서.
+    """정본 슬롯을 그대로 태운다 — 프로덕션이 부르는 것과 같은 한 문장이다.
 
-    CAS 는 U 슬롯의 `FOR UPDATE` + `RefreshToken.revoke_for_rotation` 이 진다.
+    2026-08-05 전에는 여기가 `with uow: update + create` **조립 사본**이었고, docstring 이
+    스스로 "프로덕션과 같은 순서"라고 주장했다. 그 주장이 낡으면 이 그물은 아무도 안 도는
+    코드를 재게 된다. 지금은 슬롯이 그 조립을 지므로 사본이 필요 없다.
+
+    `uow` 인자는 남는다 — 이 슬롯은 `write_tx` 로 주변 트랜잭션에 **합류**하므로, 경쟁
+    시나리오가 워커마다 자기 경계를 쥐는 모양을 그대로 유지한다.
     """
     with uow:
-        repo.update(old_id, lambda entity: entity.revoke_for_rotation(now=new_token.created_at))
-        repo.create(new_token)
+        repo.rotate_active(old_id, new_token, now=new_token.created_at)
 
 
 def _seed_members(engine) -> None:

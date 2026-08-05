@@ -72,12 +72,14 @@ class DevAuthTokenUsecase:
         elif member_id is None or store_id is None:
             raise AppException(AuthErrorCode.AUTH_TOKEN_INVALID)
         else:
-            context = self.auth_queries.find_active_membership_context_by_member_id_and_store_id(
+            context = self.auth_queries.find_session_context(
                 member_id,
                 store_id,
             )
+
         # 3 소속 없는 갈래가 없다 — 개발용 발급은 seed 된 멤버십을 전제하므로, 컨텍스트가
         #   비면 가입 유도가 아니라 예외다(`issue_session` 의 게이트가 던진다).
         tokens = self.session_token_service.issue_session(context, now=self.clock())
+
         # 4 소셜 로그인·매장 합류와 같은 모양으로 낸다.
         return session_issued(context, tokens)

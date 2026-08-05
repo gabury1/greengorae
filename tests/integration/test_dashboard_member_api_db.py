@@ -154,7 +154,9 @@ def _build_client(engine) -> TestClient:
         is_platform_admin=True,
     )
     app.dependency_overrides[get_list_dashboard_members_usecase] = lambda: ListMembersUsecase(member_queries)
-    app.dependency_overrides[get_dashboard_user_usecase] = lambda: GetMemberUsecase(user_repo, membership_queries)
+    app.dependency_overrides[get_dashboard_user_usecase] = lambda: GetMemberUsecase(
+        user_repo, membership_queries
+    )
     app.dependency_overrides[get_update_dashboard_member_usecase] = lambda: UpdateMemberUsecase(
         user_repo, membership_queries
     )
@@ -517,7 +519,7 @@ def test_suspend_then_reactivate_clears_withdrawn_at_and_restores_auth_context(d
     _auth_engine = create_engine(DB_URL)
     auth_repo = PostgresAuthQueries(sessionmaker(_auth_engine))
     try:
-        assert auth_repo.find_active_membership_context_by_member_id(MANAGER_ID) is None
+        assert auth_repo.find_first_store_session_context(MANAGER_ID) is None
 
         reactivate_res = client.patch(
             f"/api/v1/dashboard/users/{MANAGER_ID}",
@@ -526,7 +528,7 @@ def test_suspend_then_reactivate_clears_withdrawn_at_and_restores_auth_context(d
         assert reactivate_res.status_code == 200, reactivate_res.text
         assert reactivate_res.json()["data"]["status"] == "active"
         assert reactivate_res.json()["data"]["withdrawn_at"] is None
-        context = auth_repo.find_active_membership_context_by_member_id(MANAGER_ID)
+        context = auth_repo.find_first_store_session_context(MANAGER_ID)
     finally:
         _auth_engine.dispose()
     assert context is not None
@@ -1403,7 +1405,7 @@ def test_multi_store_member_gets_the_first_joined_store(db_client):
     auth_engine = create_engine(DB_URL)
     try:
         repo = PostgresAuthQueries(sessionmaker(auth_engine))
-        context = repo.find_active_membership_context_by_member_id(EXTRA_ID)
+        context = repo.find_first_store_session_context(EXTRA_ID)
     finally:
         auth_engine.dispose()
 

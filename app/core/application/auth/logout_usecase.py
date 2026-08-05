@@ -63,16 +63,20 @@ class LogoutUsecase:
             AppException: 위조·불일치면 `AUTH_TOKEN_INVALID`, 만료면 `AUTH_TOKEN_EXPIRED`.
         """
         now = self.clock()
+
         # 1 위조·만료 판정은 토큰 어댑터 뒤에 있다. 여기는 환원된 클레임만 받는다.
         claims = self.token_verifier.verify_refresh_token(refresh_token)
         row = self.auth_repository.find(claims.token_id)
+
         # 2 사유를 가리지 않는 것은 정보 노출을 줄이려는 것이다 — "그 토큰은 있는데 주인이
         #   다르다"를 알려 주면 대조 자체가 탐색 도구가 된다.
         if row is None or not row.matches(token_id=claims.token_id, member_id=claims.member_id):
             raise AppException(AuthErrorCode.AUTH_TOKEN_INVALID)
-        # 3
+
+        # 3 만료된 토큰은 폐기 대상이 아니다 — 이미 못 쓰는 것을 또 못 쓰게 만들 이유가 없다.
         if row.is_expired(now):
             raise AppException(AuthErrorCode.AUTH_TOKEN_EXPIRED)
+
         # 4 U 슬롯이 갱신된 엔티티를 돌려주지만 여기서 그 반환을 쓰지 않는다 — 응답이 고정이라
         #   실을 자리가 없다. 포트가 `-> None` 이 아닌 이유는 U 반환형이 전 도메인 공통이라서다.
         if not row.is_revoked():

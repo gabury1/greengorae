@@ -101,6 +101,61 @@ class SessionTokenService:
             refresh_token=self.token_issuer.issue_refresh_token(refresh_claims),
         )
 
+    def rotate_session(
+        self,
+        context: SessionContextView | None,
+        *,
+        old_token_id: UUID,
+        now: datetime,
+    ) -> SessionTokens:
+        """제출된 refresh 를 새 토큰쌍으로 회전한다. 옛 행은 그 자리에서 폐기된다.
+
+        `issue_session` 과 순서가 같고 **저장 슬롯만 다르다** — 저쪽은 회원 기준으로 갈아
+        끼우고(`replace_active`), 여기는 제출된 토큰을 지목해 회전한다(`rotate_active`).
+        지목이 필요한 이유는 회전에서 "이미 폐기됨"이 탈취 정황이라 거절돼야 하기 때문이다.
+
+        1. 게이트를 태운다 — 토큰이 멀쩡해도 소속이 죽었으면 세션을 못 잇는다.
+        2. 클레임과 새 refresh 엔티티를 세운다.
+        3. 옛 행 폐기 + 새 행 삽입을 저장소가 한 덩어리로 진다.
+        4. **서명은 그 뒤다** — DB 를 쥔 채 서명하면 창만 길어진다.
+
+        Args:
+            context: 회전 대상 회원의 소속 컨텍스트. 없으면 게이트가 거절한다.
+            old_token_id: 폐기할 토큰. 호출자가 검증한 클레임의 식별자다.
+            now: 폐기·발급 기준 시각.
+        Returns:
+            새 access/refresh 쌍.
+        Raises:
+            AppException: 게이트가 거절하거나, 지목한 토큰이 이미 폐기됐으면
+                `AUTH_REFRESH_TOKEN_REVOKED`.
+        """
+        allowed = ensure_session_context_allowed(context)
+
+        access_claims = AccessTokenClaims(
+            member_id=allowed.member.id,
+            store_id=allowed.store.id,
+            store_role=allowed.membership.store_role,
+            expires_at=now + self.access_token_ttl,
+        )
+        token = RefreshToken.issue(
+            id=self.token_id_factory(),
+            member_id=allowed.member.id,
+            now=now,
+            ttl=self.refresh_token_ttl,
+        )
+        refresh_claims = RefreshTokenClaims(
+            token_id=token.id,
+            member_id=token.member_id,
+            expires_at=token.expires_at,
+        )
+
+        self.repository.rotate_active(old_token_id, token, now=now)
+
+        return SessionTokens(
+            access_token=self.token_issuer.issue_access_token(access_claims),
+            refresh_token=self.token_issuer.issue_refresh_token(refresh_claims),
+        )
+
     def issue_join_store(self, member_id: UUID, *, now: datetime) -> str:
         """매장 가입 토큰 한 장. **저장하지 않는다** — 서명만 하고 끝이다.
 

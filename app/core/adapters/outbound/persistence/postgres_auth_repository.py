@@ -27,8 +27,8 @@ class PostgresAuthRepository:
     """인증 저장소 어댑터 — refresh token 수명주기를 Postgres에 SQLAlchemy 표현식으로
     구현한다(포트 `AuthRepository` 구현).
 
-    활성 멤버십 컨텍스트 조회(`find_active_membership_context_by_member_id`
-    ·`..._and_store_id`)는 조회 포트 `AuthQueries` 구현
+    세션 컨텍스트 조회(`find_first_store_session_context`
+    ·`find_session_context`)는 조회 포트 `AuthQueries` 구현
     (`postgres_auth_queries.PostgresAuthQueries`)으로 갈라져 나갔다 — 독립성 계약이
     파일 단위라 두 파일은 서로를 import 하지 않는다. 그때 함께 쓰던 조인 SELECT
     (`_membership_context_select`)와 행→값객체 매퍼(`_context`)는 접두사 없는 공유 모듈
@@ -129,6 +129,17 @@ class PostgresAuthRepository:
         with write_tx(self.session_factory):
             for prior in self.find_all(member_id=member_id, revoked_at=None):
                 self.update(prior.id, lambda entity: entity.revoke(now=now))
+            return self.create(token)
+
+    def rotate_active(self, old_token_id: UUID, token: RefreshToken, *, now: datetime) -> RefreshToken:
+        """계약은 포트에 있다. 여기서는 두 문장을 **한 경계 안에** 둔다는 것만 적는다.
+
+        `replace_active` 와 짝인데 전이가 다르다 — 이쪽은 `revoke_for_rotation` 이라 이미
+        폐기된 행을 만나면 그 자리에서 던진다. 그 예외가 트랜잭션을 되감으므로 **새 행은
+        커밋되지 않는다**. 그것이 재사용 거절의 값이다.
+        """
+        with write_tx(self.session_factory):
+            self.update(old_token_id, lambda entity: entity.revoke_for_rotation(now=now))
             return self.create(token)
 
     def create(self, token: RefreshToken) -> RefreshToken:

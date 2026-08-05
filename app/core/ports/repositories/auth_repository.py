@@ -17,18 +17,15 @@ INSERT 가 한 트랜잭션이어야 하므로 생성 경로는 원자 `issue` �
 즉 "여러 행이라 못 쪼갠다"가 아니라 **트랜잭션 경계가 어댑터에만 있어서** 한 메서드에
 묶여 있었던 것이고, `UnitOfWork`(`ports/unit_of_work.py`)가 그 묶음을 진다.
 
-**그래서 조율은 서비스·usecase 로 올라간다.** 두 동작이 이렇게 조립된다:
+**무엇을 발급할지는 도메인이 정하고, 두 문장을 한 덩어리로 묶는 일은 여기가 진다.**
+2026-08-05 에 그 묶음이 슬롯 둘로 접혔다 — 전에는 조립이 위층에 흩어져 있었고, 발급은
+서비스가·회전은 유스케이스가 각자 `UnitOfWork` 를 열었다.
 
-    발급 (`domain/services/auth/session_token_service.SessionTokenService.issue_session`)
-        with uow:
-            for prior in repo.find_all(member_id=…, revoked_at=None):   # 0 또는 1
-                repo.update(prior.id, lambda t: t.revoke(now=now))
-            repo.create(RefreshToken.issue(…))
+    발급 (`SessionTokenService.issue_session`)   repo.replace_active(member_id, token, now=…)
+    회전 (`SessionTokenService.rotate_session`)  repo.rotate_active(old_id, token, now=…)
 
-    회전 (`application/auth/refresh_token_usecase`)
-        with uow:
-            repo.update(old_id, lambda t: t.revoke_for_rotation(now=now))
-            repo.create(next_token)
+둘을 한 슬롯으로 접지 않은 이유는 **전이가 반대**여서다(각 슬롯 docstring). 위층은 이제
+어느 쪽도 트랜잭션을 열지 않는다 — auth 에서 `UnitOfWork` 를 여는 자리는 초대 소비 하나다.
 
 ⚠️ **폐기가 SQL arm 이 아니라 엔티티 전이가 되는 것이 이 판의 이득이다.** 전에는
 `issue`·`rotate` 가 각각 `.values(revoked_at=…)` 를 직접 발행하면서 `RefreshToken.revoke`
@@ -79,8 +76,12 @@ from app.core.ports.repositories.store_scope import UNSET, Unset
 # DTO 정의는 ports/dto/auth.py로 이관됨(O3-0, move-only, §4-2/§8 precondition 3).
 # 기존 소비자(`from app.core.ports.repositories.auth_repository import SessionMemberView` 등)가
 # 그대로 동작하도록 여기서 재수출한다.
-from app.core.ports.dto.auth import MemberStatus as MemberStatus, MembershipStatus as MembershipStatus, StoreRole as StoreRole, StoreStatus as StoreStatus
-
+from app.core.ports.dto.auth import (
+    MemberStatus as MemberStatus,
+    MembershipStatus as MembershipStatus,
+    StoreRole as StoreRole,
+    StoreStatus as StoreStatus,
+)
 
 
 @runtime_checkable
@@ -112,6 +113,36 @@ class AuthRepository(Protocol):
             now: 선행 토큰의 폐기 시각.
         Returns:
             방금 남긴 토큰(저장된 행으로 재구성).
+        """
+        ...
+
+    def rotate_active(self, old_token_id: UUID, token: RefreshToken, *, now: datetime) -> RefreshToken:
+        """제출된 그 토큰을 이 토큰으로 **회전한다** — 폐기와 삽입이 한 덩어리다.
+
+        `replace_active` 와 원자성 이유는 같고(같은 부분 유니크), **두 가지가 다르다.**
+
+        ① **무엇을 폐기하나.** 저쪽은 회원 기준으로 활성 행을 걷고, 여기는 호출자가 손에 쥔
+           바로 그 토큰을 지목한다. 회전은 "제출된 것"이 폐기 대상이어야 한다.
+        ② **이미 폐기된 걸 만났을 때.** 저쪽은 `RefreshToken.revoke` 라 조용히 넘어가고,
+           여기는 `revoke_for_rotation` 이라 **거절한다**. 회전 경로에서 그 상황은 탈취
+           정황이고, 흡수하면 거절이 유니크 위반의 무번역 500 으로 바뀐다.
+
+        같은 "이미 폐기됨"이 한쪽에서는 정상(로그아웃 중복)이고 한쪽에서는 사고라, 두 슬롯을
+        한 시그니처로 접으면 어느 한쪽이 반드시 틀린다.
+
+        **판정과 폐기 사이에 창이 없다.** U 슬롯의 `SELECT … FOR UPDATE` 가 경쟁하는 회전을
+        직렬화하고, 뒤에 온 쪽은 락을 얻은 뒤 갱신된 행으로 복원되므로 폐기된 상태를 본다
+        (구 원자 `rotate` 의 CAS 가 주던 보장과 같다).
+
+        Args:
+            old_token_id: 폐기할 토큰. 호출자가 검증한 클레임의 식별자다.
+            token: 새로 남길 토큰. 식별자·만료까지 이미 정해져 있다.
+            now: 폐기·발급 기준 시각.
+        Returns:
+            방금 남긴 토큰(저장된 행으로 재구성).
+        Raises:
+            AppException: 지목한 토큰이 이미 폐기됐으면 `AUTH_REFRESH_TOKEN_REVOKED`
+                (엔티티 전이가 던진다). 행이 없으면 U 슬롯이 부재를 예외로 만든다.
         """
         ...
 

@@ -128,7 +128,7 @@ class SocialLoginUsecase:
 
         # 4 로그인은 어느 매장으로 들어올지 지정하지 않으므로 store_id 없이 조회한다 —
         #   활성 소속이 여럿이면 저장소가 **가장 먼저 소속된 매장**을 고른다(1108990).
-        context = self.auth_queries.find_active_membership_context_by_member_id(member.id)
+        context = self.auth_queries.find_first_store_session_context(member.id)
 
         # 5 소속이 없는 것은 실패가 아니라 갈림길이다 — 가입 토큰만 주고 여기서 끝낸다.
         if context is None:

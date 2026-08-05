@@ -218,13 +218,13 @@ class FakeStoreInvitationRepository:
 
 
 class FakeAuthRepository:
-    def find_active_membership_context_by_member_id(
+    def find_first_store_session_context(
         self,
         member_id: UUID,
     ) -> SessionContextView | None:
         return None
 
-    def find_active_membership_context_by_member_id_and_store_id(
+    def find_session_context(
         self,
         member_id: UUID,
         store_id: UUID,
@@ -238,6 +238,11 @@ class FakeAuthRepository:
     # 이 아니다(포트 docstring "정본은 `RefreshToken` 엔티티다").
     # 2026-08-02: 원자 `issue`/`rotate` 가 C(`create`) + R(`find_all`) + U(`update`) 로 접혔다.
     def replace_active(self, member_id: UUID, token: RefreshToken, *, now: datetime) -> RefreshToken:
+        return token
+
+    # 2026-08-05: 회전의 `with uow: update + create` 조립이 이 슬롯으로 접혔다. 짝인
+    # `replace_active` 와 전이가 반대라(거절 vs 멱등) 한 슬롯으로 합치지 않는다.
+    def rotate_active(self, old_token_id: UUID, token: RefreshToken, *, now: datetime) -> RefreshToken:
         return token
 
     def create(self, token: RefreshToken) -> RefreshToken:
