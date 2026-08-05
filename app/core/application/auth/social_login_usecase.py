@@ -82,7 +82,7 @@ class SocialLoginUsecase:
             같은 dict 8키를 공유하느라 `membership_status="none"` 이라는 없는 상태값을
             지어내야 했다. HTTP 응답 모양으로 옮기는 것은 라우터 몫이다.
         Raises:
-            AppException: 계정이 정지·탈퇴 상태면 `AUTH_MEMBER_NOT_ALLOWED`. 소속은 있는데
+            AppException: 계정이 정지·탈퇴 상태면 `MEMBER_NOT_ALLOWED`. 소속은 있는데
                 열 수 없는 상태(비활성 소속·연결 불가 매장)면 발급 서비스의 게이트가 던진다.
         """
         # 1 위조·만료 판정은 제공자 규격이라 어댑터 뒤에 있다. 여기는 결과만 받는다.
@@ -110,7 +110,7 @@ class SocialLoginUsecase:
 
         # 3 계정 수준 게이트. 소속·매장 수준은 아래 발급 서비스가 본다.
         if not member.is_usable():
-            raise AppException(AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)
+            raise AppException(AuthErrorCode.MEMBER_NOT_ALLOWED)
 
         logger.info(
             "소셜 계정 인증 완료",

@@ -64,7 +64,7 @@ class JoinStoreUsecase:
             토큰쌍에 방금 합류한 매장의 신원을 얹은 결과.
         Raises:
             AppException: 가입 토큰이 위조·만료면 `AUTH_TOKEN_INVALID`. 초대코드가 없거나
-                이미 쓰였거나 만료면 `AUTH_INVITE_INVALID`(소비 유스케이스가 던진다).
+                이미 쓰였거나 만료면 `INVITE_INVALID`(소비 유스케이스가 던진다).
         """
         # 1 위조·만료 판정은 토큰 어댑터 뒤에 있다. 여기는 환원된 클레임만 받는다.
         claims = self.token_verifier.verify_join_store_token(join_store_token)

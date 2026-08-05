@@ -52,7 +52,7 @@ def build_test_client(usecase: FakeGetStoreSettingsUsecase) -> TestClient:
     app = FastAPI()
     app.include_router(api_v1_router)
     app.dependency_overrides[get_current_session] = lambda: (_ for _ in ()).throw(
-        AppException(AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
+        AppException(AuthErrorCode.STORE_NOT_ACTIVE)
     )
     app.dependency_overrides[get_current_settings_session] = lambda: MobileSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",

@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from app.common.error import AppException, MemberErrorCode, StoreErrorCode
+from app.common.error import AppException, MembershipErrorCode, StoreErrorCode
 from app.core.application.membership.create_store_invitation_usecase import (
     CreateStoreInvitationUsecase,
 )
@@ -278,7 +278,7 @@ def test_execute_rejects_a_store_that_cannot_be_connected(status):
     """소비 게이트에서 영원히 거부될 죽은 키를 발급하지 않는다.
 
     코드는 **이 경로만의 것**이다(`STORE_NOT_CONNECTABLE`) — 같은 조건
-    (`StoreStatus.is_connectable`)이 소비 쪽에서는 `AUTH_STORE_NOT_ACTIVE`, 대시보드
+    (`StoreStatus.is_connectable`)이 소비 쪽에서는 `STORE_NOT_ACTIVE`, 대시보드
     소속 부여에서는 `MEMBERSHIP_CONFLICT` 로 나간다. 2026-08-06 에
     `member_service.ensure_store_invitable` 이 인라인되면서 그 함수의 단위 테스트가 재던
     것이 여기(와 아래 둘)로 왔다.
@@ -288,7 +288,7 @@ def test_execute_rejects_a_store_that_cannot_be_connected(status):
     with pytest.raises(AppException) as exc_info:
         usecase.execute(store_id=STORE_ID, created_by_member_id=MEMBER_ID)
 
-    assert exc_info.value.error_code == MemberErrorCode.STORE_NOT_CONNECTABLE
+    assert exc_info.value.error_code == MembershipErrorCode.STORE_NOT_CONNECTABLE
     assert repo.created == []
     # 게이트가 **제일 앞**이다 — 통과 못 하면 폐기 UPDATE 조차 발행되지 않는다.
     assert repo.calls_inside_uow == []
@@ -325,12 +325,12 @@ def test_execute_lets_the_rate_limit_out_of_the_unit_of_work():
     """쿨다운 429 는 `create` 안(어댑터·DB 시계)에서 나온다 — 그때 선행 폐기는 롤백된다."""
     open_one = _open_invitation(expires_at=NOW + timedelta(days=1))
     usecase, repo, _store_repo, uow = _issue_usecase(open_ones=[open_one])
-    repo.create_error = AppException(MemberErrorCode.INVITATION_RATE_LIMITED)
+    repo.create_error = AppException(MembershipErrorCode.INVITE_RATE_LIMITED)
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(store_id=STORE_ID, created_by_member_id=MEMBER_ID)
 
-    assert exc_info.value.error_code == MemberErrorCode.INVITATION_RATE_LIMITED
+    assert exc_info.value.error_code == MembershipErrorCode.INVITE_RATE_LIMITED
     # 예외가 블록을 빠져나간다 = 구현체가 롤백한다. 폐기가 커밋된 채 남지 않는다.
     assert uow.exited_with_exception is AppException
 
@@ -381,7 +381,7 @@ def test_revoke_execute_does_not_stamp_an_invitation_consumed_before_the_lock():
     이 경쟁이 0행으로 끝났다. 정본 U 로 접히면서 그 질문이 엔티티(`StoreInvitation.revoke`
     의 `is_open` 가드)로 올라왔다. 가드를 `revoked_at is None` 으로 되돌리면 여기가
     빨개진다 — used+revoked 라는 없는 상태가 남고, 그때부터 그 키의 소비 실패 코드가
-    `AUTH_INVITE_ALREADY_USED` 대신 `AUTH_INVITE_REVOKED` 가 된다.
+    `INVITE_ALREADY_USED` 대신 `INVITE_REVOKED` 가 된다.
 
     `revoked_count` 도 함께 잰다: 후보 수를 세면 살아 있는 키를 껐다고 거짓 보고한다.
     """

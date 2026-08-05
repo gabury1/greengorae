@@ -24,7 +24,7 @@ NOTE **읽기가 쓰기 트랜잭션 밖이다.** 전에는 저장소가 같은 
 
 from uuid import UUID
 
-from app.common.error import AppException, MemberErrorCode
+from app.common.error import AppException, MembershipErrorCode
 from app.core.application.membership.result.membership_result import MembershipResult
 from app.core.ports.queries.membership_queries import MembershipQueries
 
@@ -37,7 +37,7 @@ def read_membership(membership_queries: MembershipQueries, membership_id: UUID) 
         membership_id: 쓰기 슬롯이 돌려준 소속의 식별자.
     Raises:
         AppException: 커밋과 이 읽기 사이에 소속이 사라졌으면
-            MemberErrorCode.MEMBERSHIP_NOT_FOUND. `assert` 로 두지 않는 이유는
+            MembershipErrorCode.MEMBERSHIP_NOT_FOUND. `assert` 로 두지 않는 이유는
             실제로 열려 있는 창이기 때문이다 — `-O` 로 사라지는 단언에 타입 있는 응답을
             맡기지 않는다.
     Returns:
@@ -45,5 +45,5 @@ def read_membership(membership_queries: MembershipQueries, membership_id: UUID) 
     """
     view = membership_queries.find_membership(membership_id)
     if view is None:
-        raise AppException(MemberErrorCode.MEMBERSHIP_NOT_FOUND)
+        raise AppException(MembershipErrorCode.MEMBERSHIP_NOT_FOUND)
     return MembershipResult.of(view)

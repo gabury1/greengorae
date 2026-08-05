@@ -85,7 +85,7 @@ def _membership_context_select(member_id: UUID, store_id: UUID | None = None):
     # `_membership_context_select`가 None을 내고 `ensure_session_context_allowed`가
     # `AUTH_MEMBERSHIP_NOT_FOUND`를 던진다. 필터를 빼서 도메인 쪽
     # `ensure_member_allowed`가 대신 걸리게 하면 같은 케이스가
-    # `AUTH_MEMBER_NOT_ALLOWED`(403)로 바뀐다(실측:
+    # `MEMBER_NOT_ALLOWED`(403)로 바뀐다(실측:
     # 스크립트로 두 경로를 직접 실행해 두 error_code.name을 확인함) —
     # `error_handler.py`가 `error_code.name`을 응답 code 문자열로 그대로 실어
     # API 계약이 된다. 이 중복을 걷어내려면 응답 변경을 감수해야 하므로 이 작업

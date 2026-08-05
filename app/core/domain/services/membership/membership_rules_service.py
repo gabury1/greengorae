@@ -32,7 +32,7 @@
   두 벌이 된다.
 """
 
-from app.common.error import AppException, MemberErrorCode
+from app.common.error import AppException, MemberErrorCode, MembershipErrorCode
 
 
 def ensure_active_membership_role_matches(*, current_role: str, requested_role: str) -> None:
@@ -51,10 +51,10 @@ def ensure_active_membership_role_matches(*, current_role: str, requested_role: 
         requested_role: 이번 요청이 부여하려는 역할.
     Raises:
         AppException: 둘이 다르면
-            MemberErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT(409)로 던진다.
+            MembershipErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT(409)로 던진다.
     """
     if current_role != requested_role:
-        raise AppException(MemberErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT)
+        raise AppException(MembershipErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT)
 
 
 def ensure_not_last_owner(*, has_no_remaining_active_owner: bool) -> None:
@@ -69,10 +69,10 @@ def ensure_not_last_owner(*, has_no_remaining_active_owner: bool) -> None:
             남지 않는지(그 매장이 존재한다는 뜻으로 이미 조회됐는지) 여부.
     Raises:
         AppException: `has_no_remaining_active_owner`가 참이면
-            MemberErrorCode.LAST_OWNER_FORBIDDEN(409)으로 던진다.
+            MembershipErrorCode.LAST_OWNER_FORBIDDEN(409)으로 던진다.
     """
     if has_no_remaining_active_owner:
-        raise AppException(MemberErrorCode.LAST_OWNER_FORBIDDEN)
+        raise AppException(MembershipErrorCode.LAST_OWNER_FORBIDDEN)
 
 
 def ensure_member_connectable(*, member_connectable: bool) -> None:

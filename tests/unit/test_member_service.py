@@ -18,7 +18,7 @@ member_service.py는 DB 조회(conn)를 전혀 받지 않고, 이미 조회된 �
   → `tests/unit/test_store_entity.py::TestIsConnectable` (`StoreStatus.is_connectable` 이 정본)
 - 발급 경로의 존재→404 / 상태→`STORE_NOT_CONNECTABLE`
   → `tests/unit/test_create_store_invitation_usecase.py`
-- 소비 경로의 상태→`AUTH_STORE_NOT_ACTIVE`
+- 소비 경로의 상태→`STORE_NOT_ACTIVE`
   → `tests/unit/test_redeem_store_invitation_usecase.py`
 """
 
@@ -41,9 +41,9 @@ class TestEnsureInvitationMemberAllowed:
     def test_non_active_status_raises_auth_member_not_allowed(self):
         with pytest.raises(AppException) as exc_info:
             ensure_invitation_member_allowed("suspended", None)
-        assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED
+        assert exc_info.value.error_code == AuthErrorCode.MEMBER_NOT_ALLOWED
 
     def test_withdrawn_raises_auth_member_not_allowed(self):
         with pytest.raises(AppException) as exc_info:
             ensure_invitation_member_allowed("active", NOW)
-        assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED
+        assert exc_info.value.error_code == AuthErrorCode.MEMBER_NOT_ALLOWED

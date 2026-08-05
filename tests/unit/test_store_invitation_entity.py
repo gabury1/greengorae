@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.common.error import AppException, AuthErrorCode
+from app.common.error import AppException, MembershipErrorCode
 from app.core.domain.models.member.enums import StoreRole
 from app.core.domain.models.member.store_invitation import (
     InviteCode,
@@ -92,20 +92,20 @@ class TestUse:
         inv.use(now=NOW)
         with pytest.raises(AppException) as exc:
             inv.use(now=NOW)
-        assert exc.value.error_code is AuthErrorCode.AUTH_INVITE_ALREADY_USED
+        assert exc.value.error_code is MembershipErrorCode.INVITE_ALREADY_USED
 
     def test_폐기된_초대는_못_쓴다(self):
         inv = _issued()
         inv.revoke(now=NOW)
         with pytest.raises(AppException) as exc:
             inv.use(now=NOW)
-        assert exc.value.error_code is AuthErrorCode.AUTH_INVITE_REVOKED
+        assert exc.value.error_code is MembershipErrorCode.INVITE_REVOKED
 
     def test_만료된_초대는_못_쓴다(self):
         inv = _issued()
         with pytest.raises(AppException) as exc:
             inv.use(now=NOW + TTL + timedelta(seconds=1))
-        assert exc.value.error_code is AuthErrorCode.AUTH_INVITE_EXPIRED
+        assert exc.value.error_code is MembershipErrorCode.INVITE_EXPIRED
 
 
 class TestIsUsable:
@@ -135,9 +135,9 @@ class TestEnsureUsable:
         used.use(now=NOW)
 
         for inv, now, expected in (
-            (revoked, NOW, AuthErrorCode.AUTH_INVITE_REVOKED),
-            (used, NOW, AuthErrorCode.AUTH_INVITE_ALREADY_USED),
-            (_issued(), NOW + TTL + timedelta(seconds=1), AuthErrorCode.AUTH_INVITE_EXPIRED),
+            (revoked, NOW, MembershipErrorCode.INVITE_REVOKED),
+            (used, NOW, MembershipErrorCode.INVITE_ALREADY_USED),
+            (_issued(), NOW + TTL + timedelta(seconds=1), MembershipErrorCode.INVITE_EXPIRED),
         ):
             with pytest.raises(AppException) as exc:
                 inv.ensure_usable(now=now)
@@ -150,7 +150,7 @@ class TestEnsureUsable:
         object.__setattr__(inv, "used_at", NOW)
         with pytest.raises(AppException) as exc:
             inv.ensure_usable(now=NOW)
-        assert exc.value.error_code is AuthErrorCode.AUTH_INVITE_REVOKED
+        assert exc.value.error_code is MembershipErrorCode.INVITE_REVOKED
 
 
 class TestInviteCode:
@@ -180,7 +180,7 @@ class TestInviteCode:
 
     def test_형식은_검증하지_않는다(self):
         # 소비 경로가 사람이 받아친 아무 문자열이나 받고, 못 찾으면
-        # AUTH_INVITE_INVALID 로 접는 것이 오늘의 계약이다. 여기서 조이면 그 요청이
+        # INVITE_INVALID 로 접는 것이 오늘의 계약이다. 여기서 조이면 그 요청이
         # 401 이 아니라 400 이 된다.
         assert InviteCode(value="아무거나!!").value == "아무거나!!"
 

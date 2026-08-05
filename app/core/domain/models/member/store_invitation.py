@@ -35,7 +35,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from uuid6 import uuid7
 
-from app.common.error import AppException, AuthErrorCode
+from app.common.error import AppException, MembershipErrorCode
 from app.core.domain.models.member.enums.store_role import StoreRole
 
 
@@ -47,13 +47,13 @@ class InviteCode(BaseModel):
     아니지만, 초대 없이는 뜻이 없는 값이라 같은 파일에 산다.
 
     **불변식이 없다 — 정규화만 한다.** 그게 결정이다: 소비 경로(`POST /auth/join-store`)는
-    사람이 받아친 아무 문자열이나 받고, 대조에 실패하면 `AUTH_INVITE_INVALID` 로 접는 것이
+    사람이 받아친 아무 문자열이나 받고, 대조에 실패하면 `INVITE_INVALID` 로 접는 것이
     오늘의 계약이다. 여기서 형식(알파벳·길이)을 조이면 같은 요청이 401 이 아니라 400 이
     되고, 그건 리팩터가 조용히 바꿔서는 안 되는 계약이다.
 
     정규화가 곧 업무 규칙인 이유는 이 값이 **전화로 오가기 때문**이다 — 대소문자와 앞뒤
     공백이 흔들린다. 그 규칙이 발급 쪽과 소비 쪽에 따로 적히면 한쪽만 고치는 순간 발급한
-    키로 합류가 안 된다(예외도 로그도 없이 AUTH_INVITE_INVALID 만 나온다). 접는 자리는
+    키로 합류가 안 된다(예외도 로그도 없이 INVITE_INVALID 만 나온다). 접는 자리는
     `hashed()` 하나다 — 필드는 점주에게 보여 줄 원문을 그대로 든다.
     """
 
@@ -284,15 +284,15 @@ class StoreInvitation(BaseModel):
         Args:
             now: 판정 기준 시각.
         Raises:
-            AppException: 폐기됐으면 AuthErrorCode.AUTH_INVITE_REVOKED, 이미 쓰였으면
-                AUTH_INVITE_ALREADY_USED, 만료됐으면 AUTH_INVITE_EXPIRED.
+            AppException: 폐기됐으면 MembershipErrorCode.INVITE_REVOKED, 이미 쓰였으면
+                INVITE_ALREADY_USED, 만료됐으면 INVITE_EXPIRED.
         """
         if self.is_revoked():
-            raise AppException(AuthErrorCode.AUTH_INVITE_REVOKED)
+            raise AppException(MembershipErrorCode.INVITE_REVOKED)
         if self.is_used():
-            raise AppException(AuthErrorCode.AUTH_INVITE_ALREADY_USED)
+            raise AppException(MembershipErrorCode.INVITE_ALREADY_USED)
         if self.is_expired(now):
-            raise AppException(AuthErrorCode.AUTH_INVITE_EXPIRED)
+            raise AppException(MembershipErrorCode.INVITE_EXPIRED)
 
     def revoke(self, *, now: datetime) -> None:
         """이 초대를 폐기한다. **되돌릴 수 없다.**
@@ -308,7 +308,7 @@ class StoreInvitation(BaseModel):
             질문이 조건부 UPDATE 의 `WHERE used_at is null` 이었고, 정본 U 로 접히면서
             판정이 엔티티로 올라온 자리다.
             그 행에 폐기가 찍히면 다음 소비 시도의 에러 코드가
-            `AUTH_INVITE_ALREADY_USED` 에서 `AUTH_INVITE_REVOKED` 로 바뀐다
+            `INVITE_ALREADY_USED` 에서 `INVITE_REVOKED` 로 바뀐다
             (`ensure_usable` 이 폐기를 먼저 본다) — 소비 유스케이스가 "판정 순서가 곧 에러
             코드 계약" 이라고 못박은 그 계약이 경쟁에서만 어긋난다.
 

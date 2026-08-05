@@ -45,7 +45,7 @@ from uuid import UUID
 from sqlalchemy import literal, select
 from sqlalchemy.orm import aliased
 
-from app.common.error import AppException, MemberErrorCode, StoreErrorCode
+from app.common.error import AppException, MembershipErrorCode, StoreErrorCode
 from app.core.adapters.outbound.persistence.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
@@ -198,7 +198,7 @@ def ensure_member_not_last_owner(session, member_id: UUID) -> None:
         member_id: 정지/강등 대상 회원.
     Raises:
         AppException: 이 회원이 어느 매장에서든 마지막 남은 active owner면
-            MemberErrorCode.LAST_OWNER_FORBIDDEN(409).
+            MembershipErrorCode.LAST_OWNER_FORBIDDEN(409).
     """
     conflict = _fetch_has_last_owner_conflict(session, member_id)
     membership_rules_service.ensure_not_last_owner(has_no_remaining_active_owner=conflict)
@@ -258,7 +258,7 @@ def ensure_member_and_store_connectable(
         AppException: 회원이 없거나 active·미탈퇴 상태가 아니면
             MemberErrorCode.MEMBER_NOT_FOUND(404). 매장이 없으면
             StoreErrorCode.STORE_NOT_FOUND(404). 매장이 있어도 ACTIVE/ONBOARDING이 아닌
-            비운영 상태면 MemberErrorCode.MEMBERSHIP_CONFLICT(409).
+            비운영 상태면 MembershipErrorCode.MEMBERSHIP_CONFLICT(409).
     """
     member_connectable = _fetch_member_connectable(session, member_id)
     membership_rules_service.ensure_member_connectable(member_connectable=member_connectable)
@@ -268,4 +268,4 @@ def ensure_member_and_store_connectable(
     if store_status is None:
         raise AppException(StoreErrorCode.STORE_NOT_FOUND)
     if not store_status.is_connectable:
-        raise AppException(MemberErrorCode.MEMBERSHIP_CONFLICT)
+        raise AppException(MembershipErrorCode.MEMBERSHIP_CONFLICT)

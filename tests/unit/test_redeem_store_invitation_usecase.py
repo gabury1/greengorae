@@ -18,7 +18,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from app.common.error import AppException, AuthErrorCode
+from app.common.error import AppException, AuthErrorCode, MembershipErrorCode
 from app.core.application.membership.redeem_store_invitation_usecase import (
     RedeemStoreInvitationUsecase,
 )
@@ -230,16 +230,16 @@ def test_unknown_code_is_invalid():
     with pytest.raises(AppException) as exc_info:
         _run(usecase)
 
-    assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_INVALID
+    assert exc_info.value.error_code == MembershipErrorCode.INVITE_INVALID
     assert (membership_repo.find_by_calls, membership_repo.created) == ([], [])
 
 
 @pytest.mark.parametrize(
     ("overrides", "expected"),
     [
-        ({"revoked_at": NOW - timedelta(hours=1)}, AuthErrorCode.AUTH_INVITE_REVOKED),
-        ({"used_at": NOW - timedelta(hours=1)}, AuthErrorCode.AUTH_INVITE_ALREADY_USED),
-        ({"expires_at": NOW}, AuthErrorCode.AUTH_INVITE_EXPIRED),
+        ({"revoked_at": NOW - timedelta(hours=1)}, MembershipErrorCode.INVITE_REVOKED),
+        ({"used_at": NOW - timedelta(hours=1)}, MembershipErrorCode.INVITE_ALREADY_USED),
+        ({"expires_at": NOW}, MembershipErrorCode.INVITE_EXPIRED),
     ],
 )
 def test_invitation_state_decides_the_error_code(overrides, expected):
@@ -275,12 +275,12 @@ def test_invitation_state_is_decided_before_the_store_and_member_state():
     with pytest.raises(AppException) as exc_info:
         _run(usecase)
 
-    assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_REVOKED
+    assert exc_info.value.error_code == MembershipErrorCode.INVITE_REVOKED
 
 
 @pytest.mark.parametrize("status", [StoreStatus.INACTIVE, StoreStatus.ARCHIVED])
 def test_store_must_be_connectable(status):
-    """비운영 매장의 초대는 `AUTH_STORE_NOT_ACTIVE` 로 접힌다 — **이 경로만의 코드**다.
+    """비운영 매장의 초대는 `STORE_NOT_ACTIVE` 로 접힌다 — **이 경로만의 코드**다.
 
     같은 조건(`StoreStatus.is_connectable`)이 발급 쪽에서는 `STORE_NOT_CONNECTABLE`,
     대시보드 소속 부여에서는 `MEMBERSHIP_CONFLICT` 다. 셋은 서로 다른 API 계약이라
@@ -295,7 +295,7 @@ def test_store_must_be_connectable(status):
     with pytest.raises(AppException) as exc_info:
         _run(usecase)
 
-    assert exc_info.value.error_code == AuthErrorCode.AUTH_STORE_NOT_ACTIVE
+    assert exc_info.value.error_code == AuthErrorCode.STORE_NOT_ACTIVE
     # 매장 게이트가 소진 표시보다 **앞**이다 — 뒤면 못 쓰는 매장에서 키가 타 버린다.
     assert repo.updated == []
     assert (membership_repo.find_by_calls, membership_repo.created) == ([], [])
@@ -334,7 +334,7 @@ def test_member_must_be_usable(member):
     with pytest.raises(AppException) as exc_info:
         _run(usecase)
 
-    assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED
+    assert exc_info.value.error_code == AuthErrorCode.MEMBER_NOT_ALLOWED
     assert repo.updated == []
     assert (membership_repo.find_by_calls, membership_repo.created) == ([], [])
 
@@ -347,7 +347,7 @@ def test_store_state_is_decided_before_the_member_state():
     안 재진다 — 초대에서 이미 던지기 때문이다.
 
     그래서 여기는 **초대만 멀쩡하게** 두고 뒤 둘을 함께 나쁘게 만든다. 두 게이트의 순서를
-    바꾸면 같은 요청이 `AUTH_MEMBER_NOT_ALLOWED` 를 받는다. 둘 다 403 이라 상태코드로는
+    바꾸면 같은 요청이 `MEMBER_NOT_ALLOWED` 를 받는다. 둘 다 403 이라 상태코드로는
     안 걸리고, "매장 문제"와 "내 계정 문제"를 갈라 안내하는 클라이언트 갈래가 조용히
     뒤바뀐다.
     """
@@ -360,7 +360,7 @@ def test_store_state_is_decided_before_the_member_state():
     with pytest.raises(AppException) as exc_info:
         _run(usecase)
 
-    assert exc_info.value.error_code == AuthErrorCode.AUTH_STORE_NOT_ACTIVE
+    assert exc_info.value.error_code == AuthErrorCode.STORE_NOT_ACTIVE
     # 두 게이트 다 소진 표시보다 앞이다 — 어느 쪽에서 걸리든 키가 타지 않는다.
     assert repo.updated == []
     assert (membership_repo.find_by_calls, membership_repo.created) == ([], [])
@@ -371,9 +371,9 @@ def test_missing_store_or_member_row_is_invalid_not_500():
     usecase, _repo, _membership, _uow = _usecase(invitation=_invitation(), store=None, member=_member())
     with pytest.raises(AppException) as exc_info:
         _run(usecase)
-    assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_INVALID
+    assert exc_info.value.error_code == MembershipErrorCode.INVITE_INVALID
 
     usecase, _repo, _membership, _uow = _usecase(invitation=_invitation(), store=_store(), member=None)
     with pytest.raises(AppException) as exc_info:
         _run(usecase)
-    assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_INVALID
+    assert exc_info.value.error_code == MembershipErrorCode.INVITE_INVALID

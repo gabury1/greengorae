@@ -9,7 +9,7 @@
 `code_hash` 를 받으므로 원본 → 해시 변환은 부르는 쪽 몫이고, 규칙 자체는 도메인이 쥔다
 (`InviteCode.hashed`). 발급 쪽(usecase)과 소비 쪽
 (usecase)이 **같은 함수·같은 시크릿**을 쓰지 않으면 발급한 키로 합류가 안 된다 — 예외도
-로그도 없이 `AUTH_INVITE_INVALID` 만 나온다. 배선이 container 한 곳인 이유가 그것이다.
+로그도 없이 `INVITE_INVALID` 만 나온다. 배선이 container 한 곳인 이유가 그것이다.
 
 **업무 판정이 여기 없다.** 매장 연결 가능(`StoreStatus.is_connectable`), 초대의
 폐기·사용·만료(`StoreInvitation.ensure_usable`), 회원 상태(`ensure_invitation_member_allowed`)는
@@ -39,7 +39,7 @@ from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.common.error import AppException, AuthErrorCode, MemberErrorCode
+from app.common.error import AppException, MembershipErrorCode
 from app.core.adapters.outbound.persistence.orm.invitation import (
     StoreInvitationRow,
 )
@@ -146,7 +146,7 @@ class PostgresStoreInvitationRepository(StoreInvitationRepository):
         지워도 된다 — 대신 매장 단위 직렬화 비용이 돌아온다.
 
         Raises:
-            AppException: 30초 쿨다운 안이면 MemberErrorCode.INVITATION_RATE_LIMITED.
+            AppException: 30초 쿨다운 안이면 MembershipErrorCode.INVITE_RATE_LIMITED.
                 같은 (매장, 역할)에 열린 초대가 남아 부분 UNIQUE
                 `uq_store_invitations_open_per_store_role` 이 걸릴 때도 **같은 코드**다
                 (위 ⚠️). 부르는 쪽이 같은 트랜잭션에서 선행 폐기를 먼저 하면 도달하지
@@ -198,7 +198,7 @@ class PostgresStoreInvitationRepository(StoreInvitationRepository):
             # 동시 발급 경합 — 위 ⚠️. 구 `issue` 의 매장 행 락이 내던 429 를 되돌린다.
             # 다른 제약(전면 UNIQUE `code_hash` 등)은 번역하지 않는다.
             if "uq_store_invitations_open_per_store_role" in str(exc.orig):
-                raise AppException(MemberErrorCode.INVITATION_RATE_LIMITED) from exc
+                raise AppException(MembershipErrorCode.INVITE_RATE_LIMITED) from exc
             raise
         # 입력 엔티티가 아니라 RETURNING 행으로 재구성해 돌려준다 — `created_at` 이 DB 값이라
         # 그 차이가 실재하고, `created_by_member_id` 는 `_attributable` 이 낮췄을 수 있다.
@@ -229,7 +229,7 @@ class PostgresStoreInvitationRepository(StoreInvitationRepository):
             .limit(1)
         ).first()
         if recent is not None:
-            raise AppException(MemberErrorCode.INVITATION_RATE_LIMITED)
+            raise AppException(MembershipErrorCode.INVITE_RATE_LIMITED)
 
     @staticmethod
     def _attributable(session: Session, created_by_member_id: UUID | None) -> UUID | None:
@@ -327,7 +327,7 @@ class PostgresStoreInvitationRepository(StoreInvitationRepository):
                 .one_or_none()
             )
             if locked is None:
-                raise AppException(AuthErrorCode.AUTH_INVITE_INVALID)
+                raise AppException(MembershipErrorCode.INVITE_INVALID)
 
             # (2) 잠근 행 → 엔티티 복원. **저장값 그대로.**
             entity = self._invitation(locked)
@@ -382,6 +382,6 @@ class PostgresStoreInvitationRepository(StoreInvitationRepository):
             #     이 TypeError 로 터져 타입 있는 실패가 무번역 500 으로 열화하는 것을
             #     원치 않기 때문이다(Hub·Membership 선례).
             if row is None:
-                raise AppException(AuthErrorCode.AUTH_INVITE_INVALID)
+                raise AppException(MembershipErrorCode.INVITE_INVALID)
         # (5) 갱신된 행으로 재구성해 반환. 저장값 그대로다.
         return self._invitation(row)

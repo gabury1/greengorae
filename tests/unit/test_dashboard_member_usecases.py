@@ -26,7 +26,7 @@ from uuid import UUID
 
 import pytest
 
-from app.common.error import AppException, MemberErrorCode
+from app.common.error import AppException, MemberErrorCode, MembershipErrorCode
 from app.core.application.member import (
     GetMemberUsecase,
     ListMembersUsecase,
@@ -215,7 +215,7 @@ class FakeMembershipRepository:
             )
         )
         if self._locate(membership.member_id, membership.store_id) is not None:
-            raise AppException(MemberErrorCode.MEMBERSHIP_CONFLICT)
+            raise AppException(MembershipErrorCode.MEMBERSHIP_CONFLICT)
         self.rows[membership.id] = membership
         return membership
 
@@ -227,7 +227,7 @@ class FakeMembershipRepository:
         self.calls.append(("update", {"membership_id": membership_id, "member_id": member_id}))
         entity = self.rows.get(membership_id)
         if entity is None:
-            raise AppException(MemberErrorCode.MEMBERSHIP_NOT_FOUND)
+            raise AppException(MembershipErrorCode.MEMBERSHIP_NOT_FOUND)
         mutate(entity)
         return entity
 
@@ -462,7 +462,9 @@ def test_update_user_rejects_an_empty_payload_before_touching_the_repository():
     """
     fakes = Fakes()
     with pytest.raises(AppException) as exc:
-        UpdateMemberUsecase(fakes.members, fakes.queries, clock=clock).execute(member_id=MEMBER_ID, admin=ADMIN)
+        UpdateMemberUsecase(fakes.members, fakes.queries, clock=clock).execute(
+            member_id=MEMBER_ID, admin=ADMIN
+        )
 
     assert exc.value.error_code == MemberErrorCode.INVALID_MEMBER_PAYLOAD
     assert fakes.calls == []
@@ -514,7 +516,7 @@ def test_membership_usecases_map_not_found_errors():
             membership_id=MISSING_MEMBERSHIP_ID,
             fields={"store_role": "viewer"},
         )
-    assert exc.value.error_code == MemberErrorCode.MEMBERSHIP_NOT_FOUND
+    assert exc.value.error_code == MembershipErrorCode.MEMBERSHIP_NOT_FOUND
 
 
 def test_update_membership_rejects_an_empty_payload_before_touching_the_repository():
@@ -734,7 +736,7 @@ def test_grant_with_a_different_role_on_an_active_membership_is_a_conflict():
             fakes.memberships, fakes.queries, unit_of_work=fakes.uow, clock=clock
         ).execute(member_id=MEMBER_ID, store_id=STORE_ID, store_role="owner")
 
-    assert exc.value.error_code == MemberErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT
+    assert exc.value.error_code == MembershipErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT
     assert [name for name, _ in fakes.calls if name in {"create", "update"}] == []
     # 예외로 빠져나가도 블록은 닫힌다(롤백). 열어 둔 채 새면 다음 요청이 중첩으로 죽는다.
     assert fakes.uow.depth == 0
@@ -817,4 +819,4 @@ def test_membership_projection_maps_a_vanished_row_to_not_found():
     with pytest.raises(AppException) as exc:
         read_membership(fakes.queries, MISSING_MEMBERSHIP_ID)
 
-    assert exc.value.error_code == MemberErrorCode.MEMBERSHIP_NOT_FOUND
+    assert exc.value.error_code == MembershipErrorCode.MEMBERSHIP_NOT_FOUND

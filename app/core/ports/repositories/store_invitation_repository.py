@@ -47,7 +47,7 @@
         with uow:
             invitation = repo.find_by(code_hash=…)
             invitation.ensure_usable(now=now)          # 판정은 엔티티
-            if not store.status.is_connectable: raise AUTH_STORE_NOT_ACTIVE  # 조건은 enum
+            if not store.status.is_connectable: raise STORE_NOT_ACTIVE  # 조건은 enum
             ensure_invitation_member_allowed(…)        # 회원 쪽은 도메인 서비스
             repo.update(invitation.id, lambda i: i.use(now=now))
             # 2026-08-02: `MembershipRepository.grant` 원자는 걷혔다. 같은 세 갈래
@@ -104,7 +104,7 @@ class StoreInvitationRepository(Protocol):
         `select stores.status … FOR UPDATE` 라 매장 단위로 직렬화됐고, 뒤엣것은 락에서
         기다렸다 쿨다운에 걸려 429 를 받았다 — 유니크 위반에 닿을 수 없었다. 조율이
         usecase 로 올라가며 그 락이 잠그지 않는 R 슬롯이 되어 열린 경로다. 그래서 구현이
-        그 제약 위반만 `INVITATION_RATE_LIMITED` 로 번역해 계약을 되돌린다. 되살리는 다른
+        그 제약 위반만 `INVITE_RATE_LIMITED` 로 번역해 계약을 되돌린다. 되살리는 다른
         길(매장 행 락)은 R 슬롯에 락 인자를 다는 포트 계약 변경이라 열지 않았다
         (`AirconRepository.delete` 의 같은 판단 · 은수 판단 대기).
 
@@ -113,7 +113,7 @@ class StoreInvitationRepository(Protocol):
             아니다 — 위 `created_at` 이 DB 값이라 그 차이가 실재하고, 발급자 귀속은
             구현이 FK 를 피해 `None` 으로 낮췄을 수 있다.
         Raises:
-            AppException: 쿨다운 안이면 MemberErrorCode.INVITATION_RATE_LIMITED. 같은
+            AppException: 쿨다운 안이면 MembershipErrorCode.INVITE_RATE_LIMITED. 같은
                 (매장, 역할)에 열린 초대가 남아 `uq_store_invitations_open_per_store_role`
                 이 걸릴 때도 **같은 코드**다(위 ⚠️). 부르는 쪽이 같은 트랜잭션에서
                 `find_all`(열림 필터) → `update(revoke)` 를 먼저 하면 도달하지 않고, 남는
@@ -137,7 +137,7 @@ class StoreInvitationRepository(Protocol):
         ⚠️ **폐기·사용·만료된 초대도 그대로 돌려준다.** 술어로 거르지 않는다 —
         "쓸 수 있나"는 `StoreInvitation.ensure_usable(now)` 가 지는 도메인 판정이고,
         여기서 걸러 버리면 그 규칙이 SQL 에 두 벌째로 생긴다. 게다가 못 쓰는 이유마다
-        에러 코드가 다른데(`AUTH_INVITE_REVOKED`·`…_ALREADY_USED`·`…_EXPIRED`) 술어로
+        에러 코드가 다른데(`INVITE_REVOKED`·`…_ALREADY_USED`·`…_EXPIRED`) 술어로
         거르면 그 구별이 사라져 전부 "없는 초대"가 된다.
         """
         ...
@@ -217,9 +217,9 @@ class StoreInvitationRepository(Protocol):
         통과였고 (c)만 두 경로 때문에 막혀 있었다.
 
         Raises:
-            AppException: 대상이 없으면 `AUTH_INVITE_INVALID`(오늘은 도달 불가 — 이 슬롯이
+            AppException: 대상이 없으면 `INVITE_INVALID`(오늘은 도달 불가 — 이 슬롯이
                 받는 id 는 `find_by`/`find_all` 이 방금 준 값이다). 갈 수 없는 전이면
                 콜백이 던진 것을 그대로 올린다
-                (`AUTH_INVITE_REVOKED`·`…_ALREADY_USED`·`…_EXPIRED`).
+                (`INVITE_REVOKED`·`…_ALREADY_USED`·`…_EXPIRED`).
         """
         ...

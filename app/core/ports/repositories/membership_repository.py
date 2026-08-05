@@ -88,7 +88,7 @@ class MembershipRepository(Protocol):
                 MemberErrorCode.MEMBER_NOT_FOUND. 매장이 없으면
                 StoreErrorCode.STORE_NOT_FOUND. 매장이 연결 가능한 운영 상태
                 (ACTIVE/ONBOARDING)가 아니거나 DB 제약 충돌이면
-                MemberErrorCode.MEMBERSHIP_CONFLICT.
+                MembershipErrorCode.MEMBERSHIP_CONFLICT.
         """
         ...
 
@@ -155,12 +155,12 @@ class MembershipRepository(Protocol):
 
         Raises:
             AppException: 대상 소속을(`membership_id` + `member_id` 로 특정) 못 찾으면
-                MemberErrorCode.MEMBERSHIP_NOT_FOUND. 이 변경이 매장에 활성
-                owner 를 하나도 안 남기면 MemberErrorCode.LAST_OWNER_FORBIDDEN.
+                MembershipErrorCode.MEMBERSHIP_NOT_FOUND. 이 변경이 매장에 활성
+                owner 를 하나도 안 남기면 MembershipErrorCode.LAST_OWNER_FORBIDDEN.
                 재활성 시 회원이 active·미탈퇴가 아니면
                 MemberErrorCode.MEMBER_NOT_FOUND, 매장이 없으면
                 StoreErrorCode.STORE_NOT_FOUND, 매장이 비운영이거나 DB 제약 충돌이면
-                MemberErrorCode.MEMBERSHIP_CONFLICT.
+                MembershipErrorCode.MEMBERSHIP_CONFLICT.
         Returns:
             갱신된 행으로 재구성한 소속. `| None` 은 없다.
         """

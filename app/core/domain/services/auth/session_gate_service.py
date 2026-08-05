@@ -23,7 +23,7 @@ def ensure_member_allowed(member: SessionMemberView | Member) -> None:
     소속·매장 수준은 `ensure_session_context_allowed` 가 본다.
     """
     if not is_usable_state(member.status, member.withdrawn_at):
-        raise AppException(AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)
+        raise AppException(AuthErrorCode.MEMBER_NOT_ALLOWED)
 
 
 def ensure_session_context_allowed(
@@ -43,7 +43,7 @@ def ensure_session_context_allowed(
             아직 준비 중일 때 도는 흐름이 있다.
     Raises:
         AppException: 소속이 없거나 비활성이면 `AUTH_MEMBERSHIP_NOT_FOUND`,
-            매장이 쓸 수 없는 상태면 `AUTH_STORE_NOT_ACTIVE`.
+            매장이 쓸 수 없는 상태면 `STORE_NOT_ACTIVE`.
     """
     if context is None:
         raise AppException(AuthErrorCode.AUTH_MEMBERSHIP_NOT_FOUND)
@@ -53,7 +53,7 @@ def ensure_session_context_allowed(
     # 조건의 정본은 `StoreStatus.is_connectable` 이다 — 연결 키가 ONBOARDING 매장에서
     # 발급·소비되므로 세션도 거기까지 열린다.
     if require_active_store and not context.store.status.is_connectable:
-        raise AppException(AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
+        raise AppException(AuthErrorCode.STORE_NOT_ACTIVE)
     return context
 
 

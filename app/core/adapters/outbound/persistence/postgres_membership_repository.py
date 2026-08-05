@@ -29,7 +29,7 @@ container 소유의 단일 `sessionmaker` 를 주입받는다 — `write_tx()` �
 `select_from(alias).join(other_alias, on)` 으로 짠다(`aliased.__table__.join()` 은 missing
 FROM-clause 로 죽는다).
 
-DB 제약 위반(IntegrityError)·"마지막 owner" 불변식 위반은 `AppException(MemberErrorCode.*)`
+DB 제약 위반(IntegrityError)·"마지막 owner" 불변식 위반은 `AppException(MembershipErrorCode.*)`
 를 이 저장소가 직접 던진다(전용 도메인 예외 타입을 거치지 않는다) — membership 도메인이
 소유하는 실패라 저장소가 직접 실어도 무방하다. HTTP 로의 실제 번역은 여전히 어댑터 경계
 (`app.common.error.error_handler`) 한 곳의 몫이다(Exception 부품 §7).
@@ -72,7 +72,7 @@ from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased, sessionmaker
 
-from app.common.error import AppException, MemberErrorCode
+from app.common.error import AppException, MembershipErrorCode
 from app.core.adapters.outbound.persistence import membership_helpers
 from app.core.adapters.outbound.persistence.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
@@ -173,7 +173,7 @@ class PostgresMembershipRepository(MembershipRepository):
                 )
                 return self._reread(session, membership.id)
         except IntegrityError as exc:
-            raise AppException(MemberErrorCode.MEMBERSHIP_CONFLICT) from exc
+            raise AppException(MembershipErrorCode.MEMBERSHIP_CONFLICT) from exc
 
     # ------------------------------------------------------------------ #
     # R                                                                    #
@@ -230,7 +230,7 @@ class PostgresMembershipRepository(MembershipRepository):
                     .one_or_none()
                 )
                 if locked is None:
-                    raise AppException(MemberErrorCode.MEMBERSHIP_NOT_FOUND)
+                    raise AppException(MembershipErrorCode.MEMBERSHIP_NOT_FOUND)
 
                 # (2) 잠근 행 → 엔티티 복원. 저장값 그대로. **조립이 `find_by` 로 읽은 값을
                 #     되쓰지 않는다** — 그래서 그 읽기가 낡아도 통짜 UPDATE 가 남의 갱신을
@@ -276,9 +276,9 @@ class PostgresMembershipRepository(MembershipRepository):
                 #     때문이다. 그 순간 여기가 0행이 되고, 방어가 없으면 아래 복원이
                 #     TypeError 로 터져 타입 있는 404 가 무번역 500 으로 열화한다.
                 if row is None:
-                    raise AppException(MemberErrorCode.MEMBERSHIP_NOT_FOUND)
+                    raise AppException(MembershipErrorCode.MEMBERSHIP_NOT_FOUND)
         except IntegrityError as exc:
-            raise AppException(MemberErrorCode.MEMBERSHIP_CONFLICT) from exc
+            raise AppException(MembershipErrorCode.MEMBERSHIP_CONFLICT) from exc
         # (6) 갱신된 행으로 재구성해 반환.
         return self._membership(row)
 

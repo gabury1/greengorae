@@ -6,7 +6,7 @@
 주요 협력자:
   - error_code.BaseErrorCode: 모든 에러코드의 기반 계약.
   - app_exception.AppException: 도메인/애플리케이션이 던지는 공용 예외.
-  - errorcode.*: 인증·대시보드·디바이스·인프라·회원·모바일 등 영역별 에러코드 집합.
+  - errorcode.*: 인증·대시보드·디바이스·인프라·회원·멤버십·모바일 등 영역별 에러코드 집합.
 """
 
 # NOTE: 서브모듈 파일명이 error_code(BaseErrorCode 정의)와 errorcode(영역별 코드)로 갈려 있는데,
@@ -19,6 +19,7 @@ from app.common.error.errorcode import (
     DeviceErrorCode,
     InfraErrorCode,
     MemberErrorCode,
+    MembershipErrorCode,
     MobileErrorCode,
     OpsErrorCode,
     StoreErrorCode,
@@ -35,6 +36,7 @@ __all__ = [
     "DeviceErrorCode",
     "InfraErrorCode",
     "MemberErrorCode",
+    "MembershipErrorCode",
     "MobileErrorCode",
     "OpsErrorCode",
     "StoreErrorCode",

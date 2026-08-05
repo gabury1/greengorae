@@ -37,7 +37,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 
-from app.common.error import AppException, AuthErrorCode, MemberErrorCode
+from app.common.error import AppException, AuthErrorCode, MembershipErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.common.dependencies import (
     get_create_store_invitation_usecase,
@@ -271,7 +271,7 @@ def test_i2_immediate_reissue_is_rate_limited(engine):
 
     second = client.post(f"/api/v1/dashboard/stores/{_STORE_ID}/invitations")
     assert second.status_code == 429, second.text
-    assert second.json()["code"] == "INVITATION_RATE_LIMITED"
+    assert second.json()["code"] == "INVITE_RATE_LIMITED"
 
 
 def test_i2b_rate_limited_reissue_leaves_the_previous_key_alive(engine):
@@ -535,7 +535,7 @@ def test_i4e_deleted_invite_cannot_create_membership(engine):
     with pytest.raises(AppException) as exc_info:
         _make_redeem().execute(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
 
-    assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_REVOKED
+    assert exc_info.value.error_code == MembershipErrorCode.INVITE_REVOKED
     with engine.connect() as conn:
         count = conn.execute(
             text("select count(*) from memberships where member_id = :m"),
@@ -554,7 +554,7 @@ def test_i4f_delete_then_immediate_reissue_is_rate_limited(engine):
     reissue = client.post(f"/api/v1/dashboard/stores/{_STORE_ID}/invitations")
 
     assert reissue.status_code == 429, reissue.text
-    assert reissue.json()["code"] == "INVITATION_RATE_LIMITED"
+    assert reissue.json()["code"] == "INVITE_RATE_LIMITED"
 
 
 def test_i4g_delete_unknown_store_returns_404(engine):
@@ -675,7 +675,7 @@ def test_i9_used_invitation_maps_to_already_used(engine):
     with pytest.raises(AppException) as exc_info:
         _make_redeem().execute(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
 
-    assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_ALREADY_USED
+    assert exc_info.value.error_code == MembershipErrorCode.INVITE_ALREADY_USED
 
 
 def test_i10_expired_invitation_maps_to_expired(engine):
@@ -697,7 +697,7 @@ def test_i10_expired_invitation_maps_to_expired(engine):
     with pytest.raises(AppException) as exc_info:
         _make_redeem().execute(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
 
-    assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_EXPIRED
+    assert exc_info.value.error_code == MembershipErrorCode.INVITE_EXPIRED
 
 
 def test_i11_invitation_on_archived_store_maps_to_store_not_active(engine):
@@ -720,7 +720,7 @@ def test_i11_invitation_on_archived_store_maps_to_store_not_active(engine):
     with pytest.raises(AppException) as exc_info:
         _make_redeem().execute(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
 
-    assert exc_info.value.error_code == AuthErrorCode.AUTH_STORE_NOT_ACTIVE
+    assert exc_info.value.error_code == AuthErrorCode.STORE_NOT_ACTIVE
 
 
 def test_i12_suspended_member_maps_to_member_not_allowed(engine):
@@ -746,7 +746,7 @@ def test_i12_suspended_member_maps_to_member_not_allowed(engine):
     with pytest.raises(AppException) as exc_info:
         _make_redeem().execute(code=key, member_id=_SUSPENDED_MEMBER_ID, now=datetime.now(timezone.utc))
 
-    assert exc_info.value.error_code == AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED
+    assert exc_info.value.error_code == AuthErrorCode.MEMBER_NOT_ALLOWED
 
 
 def test_i13_member_with_active_store_can_join_another_store(engine):
@@ -799,10 +799,11 @@ def test_i13_member_with_active_store_can_join_another_store(engine):
 # `grant_in_transaction` 이 타는 재활성 분기(`_reach` → `MembershipRepository.update`)를
 # 봐야 한다 — 저장소 원자 `MembershipRepository.grant` 는 같은 판에 걷혔고 지금 없다.
 #
-# 남은 `AUTH_MEMBER_ALREADY_HAS_STORE` 는 이제 소비 경로에서 안 난다 — 그 코드를 내던
-# `_is_membership_uniqueness_integrity_error` 는 어댑터와 함께 걷혔다. 같은 유니크 위반은
-# 이제 정본 C 의 `except IntegrityError` 가 `MEMBERSHIP_CONFLICT` 로 옮긴다.
-# 그 코드를 카탈로그에 남겨 둔 이유는 `app/common/error/errorcode/auth_error_code.py` 에 적었다.
+# 그 코드는 2026-08-06 에 카탈로그에서도 걷혔다 — 그것을 내던
+# `_is_membership_uniqueness_integrity_error` 가 어댑터와 함께 사라져 던지는 자리가 0이었기
+# 때문이다. 같은 유니크 위반은 이제 정본 C 의 `except IntegrityError` 가
+# `MembershipErrorCode.MEMBERSHIP_CONFLICT` 로 옮긴다. 걷은 사정은
+# `app/common/error/errorcode/auth_error_code.py` 의 `AUTH_REFRESH_TOKEN_REVOKED` 위 NOTE 에 있다.
 
 
 def test_i14_rejoin_same_store_reactivates_the_archived_membership(engine):
@@ -951,7 +952,7 @@ def test_i15_concurrent_issue_on_the_same_store_is_rate_limited_not_500(engine):
 
     assert failures == [], f"경합이 번역 없는 예외로 샜다(프로덕션에서는 포괄 핸들러의 500 이다): {failures}"
     assert result["status"] == 429, f"동시 발급이 429 가 아니다: {result}"
-    assert result["body"]["code"] == "INVITATION_RATE_LIMITED"
+    assert result["body"]["code"] == "INVITE_RATE_LIMITED"
 
 
 class _ConsumingInvitationRepository(PostgresStoreInvitationRepository):
@@ -995,8 +996,8 @@ def test_i16_revoke_does_not_stamp_an_invitation_consumed_in_the_meantime(engine
     구 원자 `revoke` 는 한 문장 조건부 UPDATE 였고 `WHERE` 에 `used_at IS NULL` 이 있어서
     이 경쟁이 0행(= `revoked_count` 0)으로 끝났다. 정본 U 로 접히면서 그 질문이 엔티티로
     올라왔고, `revoke()` 가 `revoked_at is None` 만 보던 동안은 **이미 쓰인 행에 폐기가
-    찍혔다.** 그러면 다음 소비 시도의 에러 코드가 `AUTH_INVITE_ALREADY_USED` 가 아니라
-    `AUTH_INVITE_REVOKED` 로 바뀐다(`ensure_usable` 이 폐기를 먼저 본다) — 소비 유스케이스가
+    찍혔다.** 그러면 다음 소비 시도의 에러 코드가 `INVITE_ALREADY_USED` 가 아니라
+    `INVITE_REVOKED` 로 바뀐다(`ensure_usable` 이 폐기를 먼저 본다) — 소비 유스케이스가
     "판정 순서가 곧 에러 코드 계약" 이라고 못박은 그 계약이 경쟁에서만 어긋난다.
 
     `revoked_count` 도 함께 잰다. 후보 수(`len(live)`)를 세면 살아 있는 키를 껐다고
@@ -1223,7 +1224,7 @@ def test_i20_a_failed_grant_does_not_burn_the_invitation(engine):
             code=conflicting_key, member_id=_OWNER_MEMBER_ID, now=datetime.now(timezone.utc)
         )
 
-    assert exc_info.value.error_code == MemberErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT
+    assert exc_info.value.error_code == MembershipErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT
     with engine.connect() as conn:
         used_at = conn.execute(
             text("select used_at from store_invitations where code_hash = :h"),

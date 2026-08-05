@@ -506,7 +506,7 @@ def test_social_login_rejects_suspended_or_withdrawn_member(member_record):
     with pytest.raises(AppException) as exc_info:
         usecase.execute(provider="kakao", credential_type="access_token", credential="provider-token")
 
-    assert_error(exc_info, AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)
+    assert_error(exc_info, AuthErrorCode.MEMBER_NOT_ALLOWED)
 
 
 @pytest.mark.parametrize("store_status", ["INACTIVE", "ARCHIVED"])
@@ -523,7 +523,7 @@ def test_social_login_rejects_existing_membership_on_non_active_store(store_stat
     with pytest.raises(AppException) as exc_info:
         usecase.execute(provider="kakao", credential_type="access_token", credential="provider-token")
 
-    assert_error(exc_info, AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
+    assert_error(exc_info, AuthErrorCode.STORE_NOT_ACTIVE)
 
 
 def test_social_login_allows_existing_membership_on_onboarding_store():
@@ -688,7 +688,7 @@ def test_join_store_rejects_non_active_store_after_transaction_result(store_stat
     with pytest.raises(AppException) as exc_info:
         usecase.execute(join_store_token="join-store-token", invite_code="ABCD-1234")
 
-    assert_error(exc_info, AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
+    assert_error(exc_info, AuthErrorCode.STORE_NOT_ACTIVE)
 
 
 def test_join_store_allows_onboarding_store_and_issues_session():
@@ -996,7 +996,7 @@ def test_refresh_rejects_context_on_non_active_store(store_status):
     with pytest.raises(AppException) as exc_info:
         usecase.execute(refresh_token="refresh-token")
 
-    assert_error(exc_info, AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
+    assert_error(exc_info, AuthErrorCode.STORE_NOT_ACTIVE)
 
 
 def test_refresh_allows_context_on_onboarding_store():
@@ -1228,7 +1228,7 @@ def test_get_current_session_rejects_invalid_token_and_non_active_store():
         usecase.execute(access_token="access-token")
 
     assert_error(invalid_header, AuthErrorCode.AUTH_TOKEN_INVALID)
-    assert_error(inactive_store, AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
+    assert_error(inactive_store, AuthErrorCode.STORE_NOT_ACTIVE)
 
 
 def test_get_current_session_allows_onboarding_store():

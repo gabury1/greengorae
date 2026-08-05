@@ -9,7 +9,7 @@
 배경: 예외 도메인화를 병렬로 진행했을 때, `DashboardErrorCode`가 들고 있던 코드를
 도메인 카탈로그(StoreErrorCode·DeviceErrorCode·MemberErrorCode)로 옮기면서 원본을
 지우지 않아 STORE_NOT_FOUND·AIRCON_NOT_FOUND·HUB_NOT_FOUND·NODE_NOT_FOUND·
-STORE_NOT_CONNECTABLE·INVITATION_RATE_LIMITED 6종이 각각 2~4곳에 동시에 존재했다
+STORE_NOT_CONNECTABLE·INVITE_RATE_LIMITED 6종이 각각 2~4곳에 동시에 존재했다
 (D-통일). 이 테스트는 그 재발을 — 단, 아래 "잡는 것/못 잡는 것"에 정직하게 적은
 범위 안에서만 — 막는 래칫이다. 이름·값이 글자 그대로(literal) 겹치는 재발만 잡고,
 "이름/메시지에 채널 접두만 붙은" 근사 중복(구멍 3, 아래 참고)은 이 래칫의 능력

@@ -35,7 +35,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from app.common.error import AppException, AuthErrorCode
+from app.common.error import AppException, AuthErrorCode, MembershipErrorCode
 from app.core.application.membership.membership_grants import grant_in_transaction
 from app.core.ports.contracts.session import (
     SessionMemberView,
@@ -68,7 +68,7 @@ class RedeemStoreInvitationUsecase:
         self._membership_repository = membership_repository
         self._unit_of_work = unit_of_work
         # 발급 쪽(`CreateStoreInvitationUsecase`)과 **같은 값**이어야 한다 — 갈리면 발급한
-        # 키로 합류가 안 되고, 예외도 로그도 없이 AUTH_INVITE_INVALID 만 나온다.
+        # 키로 합류가 안 되고, 예외도 로그도 없이 INVITE_INVALID 만 나온다.
         self._invite_code_hash_secret = invite_code_hash_secret
 
     def execute(self, *, code: str, member_id: UUID, now: datetime) -> SessionContextView:
@@ -90,10 +90,10 @@ class RedeemStoreInvitationUsecase:
         Returns:
             방금 합류한 매장으로 확정된 컨텍스트.
         Raises:
-            AppException: 초대가 없거나 매장·회원 행이 없으면 AUTH_INVITE_INVALID.
-                폐기·사용·만료면 AUTH_INVITE_REVOKED / …_ALREADY_USED / …_EXPIRED.
-                매장이 연결 가능 상태가 아니면 AUTH_STORE_NOT_ACTIVE, 회원이 쓸 수 없는
-                상태면 AUTH_MEMBER_NOT_ALLOWED.
+            AppException: 초대가 없거나 매장·회원 행이 없으면 INVITE_INVALID.
+                폐기·사용·만료면 INVITE_REVOKED / …_ALREADY_USED / …_EXPIRED.
+                매장이 연결 가능 상태가 아니면 STORE_NOT_ACTIVE, 회원이 쓸 수 없는
+                상태면 MEMBER_NOT_ALLOWED.
         """
         # 1 원본 → 해시. 규칙(`strip().lower()` + HMAC)의 정본은 도메인 함수다.
         code_hash = InviteCode(value=code).hashed(secret=self._invite_code_hash_secret)
@@ -103,7 +103,7 @@ class RedeemStoreInvitationUsecase:
             #   구별해 다른 코드를 내려면 그 행이 필요하다(걸러 버리면 전부 "없는 초대").
             invitation = self._store_invitation_repository.find_by(code_hash=code_hash)
             if invitation is None:
-                raise AppException(AuthErrorCode.AUTH_INVITE_INVALID)
+                raise AppException(MembershipErrorCode.INVITE_INVALID)
 
             # 3 초대 한 행으로 판정되는 것은 엔티티가 진다.
             invitation.ensure_usable(now=now)
@@ -111,7 +111,7 @@ class RedeemStoreInvitationUsecase:
             # 4 매장·회원 상태는 초대 한 행 밖의 판정이라 초대 엔티티가 지지 않는다 —
             #   매장은 `StoreStatus.is_connectable`(조건의 정본), 회원은 도메인 서비스.
             #   행 자체가 없으면 "그런 초대는 못 쓴다" 로 접는다 — 구 판본도 조인이
-            #   한쪽이라도 비면 AUTH_INVITE_INVALID 였다(FK 가 있어 도달은 사실상 없다).
+            #   한쪽이라도 비면 INVITE_INVALID 였다(FK 가 있어 도달은 사실상 없다).
             #   NOTE 이 읽기는 저장값 그대로의 **엄격한 재구성**이라, 깨진 `schedule`
             #   JSONB 를 가진 매장에서는 번역 없는 500 이 난다 — 사장님이 합류 자체를
             #   못 한다. 여기는 **상태**가 필요해 `StoreQueries.exists` 로 피할 수 없다
@@ -119,13 +119,13 @@ class RedeemStoreInvitationUsecase:
             #   `PostgresStoreRepository._store` 이고 복구 경로가 없다 — 08 문서 §D2.
             store = self._store_repository.find(invitation.store_id)
             if store is None:
-                raise AppException(AuthErrorCode.AUTH_INVITE_INVALID)
+                raise AppException(MembershipErrorCode.INVITE_INVALID)
             if not store.status.is_connectable:
-                raise AppException(AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
+                raise AppException(AuthErrorCode.STORE_NOT_ACTIVE)
 
             member = self._member_repository.find(member_id)
             if member is None:
-                raise AppException(AuthErrorCode.AUTH_INVITE_INVALID)
+                raise AppException(MembershipErrorCode.INVITE_INVALID)
             ensure_invitation_member_allowed(member.status, member.withdrawn_at)
 
             # 5 소진 표시. **되돌릴 수 없는 지점이다.** 콜백 안의 `use` 가 **잠긴 행 위에서**

@@ -24,7 +24,7 @@ NOTE **쿨다운(30초)만 어댑터에 남았다.** 층이 아니라 **시계**
 저장 형태로 옮기는 일도 여기다. 규칙 자체(`strip().lower()` + HMAC)는 도메인이 소유한다 —
 `InviteCode.hashed`. 소비 쪽
 (`application/membership/redeem_store_invitation_usecase.py`)이 **같은 함수·같은 시크릿**을 쓰고,
-한쪽만 고치면 발급한 키로 합류가 안 된다(예외도 로그도 없이 AUTH_INVITE_INVALID 만 나온다).
+한쪽만 고치면 발급한 키로 합류가 안 된다(예외도 로그도 없이 INVITE_INVALID 만 나온다).
 
 주요 협력자:
   - ports.unit_of_work.UnitOfWork (폐기 + 발급의 트랜잭션 경계)
@@ -42,7 +42,7 @@ from datetime import datetime
 from uuid import UUID
 
 from app.common.clock import utc_now
-from app.common.error import AppException, MemberErrorCode, StoreErrorCode
+from app.common.error import AppException, MembershipErrorCode, StoreErrorCode
 from app.core.domain.models.member.store_invitation import InviteCode, StoreInvitation
 from app.core.domain.services.membership.store_invitation_issue_service import (
     StoreInvitationIssueService,
@@ -111,7 +111,7 @@ class CreateStoreInvitationUsecase:
         Raises:
             AppException: 매장이 없으면 `STORE_NOT_FOUND`, 연결 가능 상태가 아니면
                 `STORE_NOT_CONNECTABLE`. 쿨다운(30초) 안이면 어댑터가
-                `INVITATION_RATE_LIMITED`(429)를 던지고, 그때까지 발행된 폐기 UPDATE 는
+                `INVITE_RATE_LIMITED`(429)를 던지고, 그때까지 발행된 폐기 UPDATE 는
                 UoW 를 빠져나가며 롤백된다(모듈 docstring 의 NOTE).
         """
         connection_key = InviteCode.generate()
@@ -131,7 +131,7 @@ class CreateStoreInvitationUsecase:
             if store is None:
                 raise AppException(StoreErrorCode.STORE_NOT_FOUND)
             if not store.status.is_connectable:
-                raise AppException(MemberErrorCode.STORE_NOT_CONNECTABLE)
+                raise AppException(MembershipErrorCode.STORE_NOT_CONNECTABLE)
 
             # (2) 재발급. "열린 것을 폐기하고 새로 낸다"는 규칙은 도메인 서비스가 진다 —
             #     부분 UNIQUE 는 "둘일 수 없다"까지만 말하고 그 다음은 업무 판단이다.

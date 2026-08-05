@@ -10,7 +10,7 @@ from app.common.dependencies import (
     get_dashboard_admin_session,
     get_revoke_store_invitation_usecase,
 )
-from app.common.error import AppException, MemberErrorCode, StoreErrorCode
+from app.common.error import AppException, MembershipErrorCode, StoreErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.application.membership.create_store_invitation_usecase import StoreInvitationIssuedResult
@@ -193,7 +193,7 @@ def test_issue_invitation_non_uuid_store_id_returns_422():
 
 
 def test_issue_invitation_not_connectable_store_returns_409():
-    usecase = FakeCreateStoreInvitationUsecase(error=AppException(MemberErrorCode.STORE_NOT_CONNECTABLE))
+    usecase = FakeCreateStoreInvitationUsecase(error=AppException(MembershipErrorCode.STORE_NOT_CONNECTABLE))
     client = build_client(usecase)
 
     response = client.post(f"/api/v1/dashboard/stores/{STORE_ID}/invitations")
@@ -203,13 +203,13 @@ def test_issue_invitation_not_connectable_store_returns_409():
 
 
 def test_issue_invitation_rate_limited_returns_429():
-    usecase = FakeCreateStoreInvitationUsecase(error=AppException(MemberErrorCode.INVITATION_RATE_LIMITED))
+    usecase = FakeCreateStoreInvitationUsecase(error=AppException(MembershipErrorCode.INVITE_RATE_LIMITED))
     client = build_client(usecase)
 
     response = client.post(f"/api/v1/dashboard/stores/{STORE_ID}/invitations")
 
     assert response.status_code == 429
-    assert response.json()["code"] == "INVITATION_RATE_LIMITED"
+    assert response.json()["code"] == "INVITE_RATE_LIMITED"
 
 
 def test_delete_invitation_revokes_active_owner_key():

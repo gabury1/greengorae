@@ -372,10 +372,10 @@ def test_counting_commands_in_app_still_count_something() -> None:
 # 여기 수를 고치는 것이 "그 파일의 세는 명령을 내가 다시 셌다"는 서명이다.
 _COMMAND_CENSUS: dict[str, int] = {
     "app/common/clock.py": 2,
-    # 2026-08-02 생산자 0인 에러코드(`AUTH_MEMBER_ALREADY_HAS_STORE`)를 카탈로그에 남기기로
-    # 하면서 들어왔다. "남긴다" 는 판단의 전제가 "지금 던지는 자리가 없다" 라, 그 전제를
-    # 산문이 아니라 명령으로 적었다.
-    "app/common/error/errorcode/auth_error_code.py": 1,
+    # 2026-08-06 `auth_error_code.py` 의 명령 하나가 빠졌다(1 → 0, 등록 자체를 걷는다).
+    # 그 명령은 생산자 0인 `AUTH_MEMBER_ALREADY_HAS_STORE` 를 "남긴다" 는 판단의 전제
+    # ("지금 던지는 자리가 없다")를 다시 재는 것이었는데, 그 코드를 걷으면서 재는 대상이
+    # 없어졌다 — 세는 대상이 사라진 명령은 남기지 않는다.
     "app/core/adapters/inbound/dashboard_router.py": 1,
     # 2026-08-04 "여덟 라우트 중 무엇이 밟히나" 를 대시보드 레포에서 세는 명령이 들어왔다.
     # 산문으로 "안 쓰인다" 라고 적으면 낡아도 티가 안 나는데, 명령이면 다시 세진다.

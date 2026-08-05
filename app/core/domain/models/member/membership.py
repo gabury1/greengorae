@@ -28,7 +28,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 from uuid6 import uuid7
 
-from app.common.error import AppException, MemberErrorCode
+from app.common.error import AppException, MembershipErrorCode
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
 from app.core.domain.models.member.enums.store_role import StoreRole
 
@@ -110,11 +110,11 @@ class Membership(BaseModel):
         Args:
             now: 전이 시각.
         Raises:
-            AppException: 이미 보관됐으면 MemberErrorCode.MEMBERSHIP_CONFLICT.
+            AppException: 이미 보관됐으면 MembershipErrorCode.MEMBERSHIP_CONFLICT.
                 같은 상태로 다시 가는 것은 전이가 아니다.
         """
         if self.status is MembershipStatus.ARCHIVED:
-            raise AppException(MemberErrorCode.MEMBERSHIP_CONFLICT)
+            raise AppException(MembershipErrorCode.MEMBERSHIP_CONFLICT)
         self.status = MembershipStatus.ARCHIVED
         self.updated_at = now
 
@@ -127,10 +127,10 @@ class Membership(BaseModel):
         Args:
             now: 전이 시각.
         Raises:
-            AppException: 이미 활성이면 MemberErrorCode.MEMBERSHIP_CONFLICT.
+            AppException: 이미 활성이면 MembershipErrorCode.MEMBERSHIP_CONFLICT.
         """
         if self.status is MembershipStatus.ACTIVE:
-            raise AppException(MemberErrorCode.MEMBERSHIP_CONFLICT)
+            raise AppException(MembershipErrorCode.MEMBERSHIP_CONFLICT)
         self.status = MembershipStatus.ACTIVE
         self.updated_at = now
 
@@ -146,10 +146,10 @@ class Membership(BaseModel):
             now: 전이 시각.
         Raises:
             AppException: 보관된 소속이거나 이미 그 역할이면
-                MemberErrorCode.MEMBERSHIP_CONFLICT. 살아 있지 않은 소속의 역할을
+                MembershipErrorCode.MEMBERSHIP_CONFLICT. 살아 있지 않은 소속의 역할을
                 고치는 것은 뜻이 없고, 같은 역할로 바꾸는 것은 변경이 아니다.
         """
         if not self.is_active() or self.has_role(role):
-            raise AppException(MemberErrorCode.MEMBERSHIP_CONFLICT)
+            raise AppException(MembershipErrorCode.MEMBERSHIP_CONFLICT)
         self.store_role = role
         self.updated_at = now

@@ -95,7 +95,7 @@ def grant(
 
     Raises:
         AppException: 이미 활성인데 요청 역할이 다르면
-            MemberErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT. 그 밖의 실패
+            MembershipErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT. 그 밖의 실패
             (회원·매장 게이트, 유니크 충돌)는 `create`/`update` 슬롯이 던진다.
     """
     with unit_of_work:

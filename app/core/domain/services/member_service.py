@@ -26,7 +26,7 @@
    ensure_store_connectable` 셋이 감싸고 있었다. 셋 다 몸이 같고 에러 코드만 달랐으며
    호출부가 각각 하나뿐이라, 판정은 enum 프로퍼티 하나로 모으고 코드는 호출부가 직접
    던지게 인라인했다(`create_store_invitation_usecase` = STORE_NOT_CONNECTABLE ·
-   `redeem_store_invitation_usecase` = AUTH_STORE_NOT_ACTIVE · `membership_helpers` =
+   `redeem_store_invitation_usecase` = STORE_NOT_ACTIVE · `membership_helpers` =
    MEMBERSHIP_CONFLICT — 셋은 서로 다른 API 계약이라 합칠 수 없다). 문자열 방어도 함께
    걷혔다: `ck_stores_status` CHECK 가 초기 스키마부터 `StoreStatus` 어휘 넷과 정확히
    같아 `ValueError` 가 날 수 없다.
@@ -50,7 +50,7 @@ def ensure_invitation_member_allowed(member_status: str, member_withdrawn_at: da
         member_withdrawn_at: 회원의 탈퇴 시각. 없으면 None.
     Raises:
         AppException: active가 아니거나 탈퇴 흔적이 있으면
-            AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED.
+            AuthErrorCode.MEMBER_NOT_ALLOWED.
     """
     if not is_usable_state(member_status, member_withdrawn_at):
-        raise AppException(AuthErrorCode.AUTH_MEMBER_NOT_ALLOWED)
+        raise AppException(AuthErrorCode.MEMBER_NOT_ALLOWED)

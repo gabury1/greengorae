@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.common.error import AppException, MemberErrorCode
+from app.common.error import AppException, MemberErrorCode, MembershipErrorCode
 from app.core.domain.services.membership.membership_rules_service import (
     ensure_active_membership_role_matches,
     ensure_member_connectable,
@@ -39,13 +39,13 @@ class TestEnsureActiveMembershipRoleMatches:
     def test_different_role_raises_active_membership_role_conflict(self):
         with pytest.raises(AppException) as exc_info:
             ensure_active_membership_role_matches(current_role="staff", requested_role="manager")
-        assert exc_info.value.error_code == MemberErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT
+        assert exc_info.value.error_code == MembershipErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT
 
     def test_owner_to_staff_downgrade_also_conflicts(self):
         # 승격/강등 방향과 무관하게 "역할 변경"은 이 경로가 아니라 멤버십 수정/owner 이전을 쓴다.
         with pytest.raises(AppException) as exc_info:
             ensure_active_membership_role_matches(current_role="owner", requested_role="staff")
-        assert exc_info.value.error_code == MemberErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT
+        assert exc_info.value.error_code == MembershipErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT
 
 
 class TestEnsureNotLastOwner:
@@ -55,7 +55,7 @@ class TestEnsureNotLastOwner:
     def test_no_remaining_owner_raises_dashboard_last_owner_forbidden(self):
         with pytest.raises(AppException) as exc_info:
             ensure_not_last_owner(has_no_remaining_active_owner=True)
-        assert exc_info.value.error_code == MemberErrorCode.LAST_OWNER_FORBIDDEN
+        assert exc_info.value.error_code == MembershipErrorCode.LAST_OWNER_FORBIDDEN
 
 
 class TestEnsureMemberConnectable:

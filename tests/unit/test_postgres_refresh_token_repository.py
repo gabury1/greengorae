@@ -36,7 +36,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.common.error import AppException, AuthErrorCode, MemberErrorCode
+from app.common.error import AppException, AuthErrorCode, MembershipErrorCode
 from app.core.adapters.outbound.persistence import dev_seed
 from app.core.adapters.outbound.persistence.postgres_session_queries import PostgresSessionQueries
 from app.core.adapters.outbound.persistence.postgres_refresh_token_repository import (
@@ -550,7 +550,7 @@ class TestInvitationCreate:
         with pytest.raises(AppException) as exc_info:
             repo.create(_issued())
 
-        assert exc_info.value.error_code == MemberErrorCode.INVITATION_RATE_LIMITED
+        assert exc_info.value.error_code == MembershipErrorCode.INVITE_RATE_LIMITED
         # INSERT 가 안 나간다 — 게이트가 그 앞이다.
         assert len(session.calls) == 1
         assert session.committed is False
@@ -701,7 +701,7 @@ class TestInvitationUpdate:
         with pytest.raises(AppException) as exc_info:
             repo.update(INVITATION_ID, lambda invitation: invitation.use(now=NOW))
 
-        assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_ALREADY_USED
+        assert exc_info.value.error_code == MembershipErrorCode.INVITE_ALREADY_USED
         # 콜백이 던지면 UPDATE 는 발행되지 않고 커밋도 없다.
         assert len(session.calls) == 1
         assert session.committed is False
@@ -728,7 +728,7 @@ class TestInvitationUpdate:
         with pytest.raises(AppException) as exc_info:
             repo.update(INVITATION_ID, lambda invitation: invitation.revoke(now=NOW))
 
-        assert exc_info.value.error_code == AuthErrorCode.AUTH_INVITE_INVALID
+        assert exc_info.value.error_code == MembershipErrorCode.INVITE_INVALID
 
 
 class TestRefreshTokenLifecycle:

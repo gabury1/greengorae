@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.common.error import AppException, MemberErrorCode
+from app.common.error import AppException, MembershipErrorCode
 from app.core.domain.models.member.enums import MembershipStatus, StoreRole
 from app.core.domain.models.member.membership import Membership
 
@@ -66,7 +66,7 @@ class TestArchive:
         m.archive(now=LATER)
         with pytest.raises(AppException) as exc:
             m.archive(now=LATER)
-        assert exc.value.error_code is MemberErrorCode.MEMBERSHIP_CONFLICT
+        assert exc.value.error_code is MembershipErrorCode.MEMBERSHIP_CONFLICT
 
 
 class TestReactivate:
@@ -82,7 +82,7 @@ class TestReactivate:
         m = _granted()
         with pytest.raises(AppException) as exc:
             m.reactivate(now=LATER)
-        assert exc.value.error_code is MemberErrorCode.MEMBERSHIP_CONFLICT
+        assert exc.value.error_code is MembershipErrorCode.MEMBERSHIP_CONFLICT
 
 
 class TestChangeRole:
@@ -96,7 +96,7 @@ class TestChangeRole:
         m = _granted(role=StoreRole.STAFF)
         with pytest.raises(AppException) as exc:
             m.change_role(StoreRole.STAFF, now=LATER)
-        assert exc.value.error_code is MemberErrorCode.MEMBERSHIP_CONFLICT
+        assert exc.value.error_code is MembershipErrorCode.MEMBERSHIP_CONFLICT
 
     def test_보관된_소속의_역할은_못_바꾼다(self):
         # 살아 있지 않은 소속의 역할을 고치는 것은 뜻이 없다 — 되살린 뒤에 바꾼다.
@@ -104,7 +104,7 @@ class TestChangeRole:
         m.archive(now=LATER)
         with pytest.raises(AppException) as exc:
             m.change_role(StoreRole.OWNER, now=LATER)
-        assert exc.value.error_code is MemberErrorCode.MEMBERSHIP_CONFLICT
+        assert exc.value.error_code is MembershipErrorCode.MEMBERSHIP_CONFLICT
 
     def test_승격과_강등을_가리지_않는다(self):
         # 역할에 위계가 없다 — 방향으로 허용을 가르면 두 경로의 권한 검사가 갈린다.
