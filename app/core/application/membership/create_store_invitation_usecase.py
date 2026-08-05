@@ -1,6 +1,5 @@
-"""매장 연결 키(owner 초대코드) 발급 유스케이스.
+"""application · Usecase — 매장 소유자를 초대하기 위한 1회용 연결 키를 발급한다.
 
-목적: 매장 소유자를 초대하기 위한 1회용 연결 키를 발급한다.
 핵심 책임:
   - 사람이 전화로 받아치기 쉬운 평문 연결 키 생성(혼동 문자 제거 알파벳).
   - 그 키를 **대조 형태(해시)로 옮겨** 초대 엔티티를 세운다.
@@ -12,7 +11,7 @@
 원자성이 아니라 **트랜잭션 경계가 어댑터에만 있어서**였고, `UnitOfWork` 가 그것을 푼다.
 그래서 판정은 도메인(`ensure_store_invitable`)이, 조율은 여기가, 저장은 어댑터가 진다.
 
-⚠️ **쿨다운(30초)만 어댑터에 남았다.** 층이 아니라 **시계** 때문이다 — 술어가
+NOTE **쿨다운(30초)만 어댑터에 남았다.** 층이 아니라 **시계** 때문이다 — 술어가
 `created_at > now() - 30s` 로 DB 시계끼리 비교한다(어댑터 `_ensure_not_rate_limited`).
 그래서 429 는 아래 `create` 호출에서 나오고, 그 시점엔 선행 폐기 UPDATE 가 이미
 발행돼 있다 — 예외가 UoW 블록을 빠져나가며 **롤백**되므로 밖에서 본 결과는 전과 같다
@@ -54,7 +53,7 @@ from app.core.ports.unit_of_work import UnitOfWork
 class StoreInvitationIssuedResult:
     """발급된 연결 키 한 장 — 화면이 그대로 보여준다.
 
-    ⚠️ `connection_key` 는 **평문 그대로 나가는 유일한 순간**이다. 저장은 해시로 하므로
+    NOTE `connection_key` 는 **평문 그대로 나가는 유일한 순간**이다. 저장은 해시로 하므로
     이 응답을 놓치면 같은 키를 다시 볼 수 없다(재발급만 가능).
     """
 
@@ -110,7 +109,7 @@ class CreateStoreInvitationUsecase:
             AppException: 매장이 없으면 `STORE_NOT_FOUND`, 연결 가능 상태가 아니면
                 `STORE_NOT_CONNECTABLE`. 쿨다운(30초) 안이면 어댑터가
                 `INVITATION_RATE_LIMITED`(429)를 던지고, 그때까지 발행된 폐기 UPDATE 는
-                UoW 를 빠져나가며 롤백된다(모듈 ⚠️).
+                UoW 를 빠져나가며 롤백된다(모듈 docstring 의 NOTE).
         """
         connection_key = InviteCode.generate()
         # 발급 주체가 없을 수도 있음(시스템/미인증 경로) → None 허용, 있으면 UUID로 정규화.
@@ -121,7 +120,7 @@ class CreateStoreInvitationUsecase:
         with self._unit_of_work:
             # (1) 매장 존재·연결 가능 판정. **판정은 도메인이 진다** — 여기는 엔티티에서
             #     읽은 상태 문자열(또는 매장이 없으면 None)을 넘길 뿐이다.
-            #     ⚠️ 이 읽기는 저장값 그대로의 엄격한 재구성이라, 깨진 `schedule` JSONB 를
+            #     NOTE 이 읽기는 저장값 그대로의 엄격한 재구성이라, 깨진 `schedule` JSONB 를
             #     가진 매장에서는 409/404 대신 번역 없는 500 이 난다. 존재만 묻는 자리
             #     (`StoreQueries.exists`)와 달리 여기는 **상태**가 필요해 피할 수 없다.
             store = self._store_repository.find(store_id)

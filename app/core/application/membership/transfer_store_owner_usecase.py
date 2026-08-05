@@ -1,12 +1,11 @@
-"""매장 소유권 이전 유스케이스.
+"""application · Usecase — 관리자가 그 매장의 owner 자리를 지정한 회원에게 준다.
 
-목적: 관리자가 그 매장의 owner 자리를 지정한 회원에게 준다.
 핵심 책임: 조립(`membership_grants.promote_to_owner`)을 한 트랜잭션으로 돌리고, 결과를 이전
       결과 계약으로 조립한다.
 주의: **기존 owner 를 강등하지 않는다.** 스키마가 매장당 다중 owner 를 허용하고, 응답의
       `previous_owner` 는 오늘 항상 `null` 이다(아래 `OwnerTransferResult`). 그래서 조립에 `from_member_id` 인자가 없다 — 점유자 0인 파라미터를 미리 두면
       다음 사람이 그것을 채우려다 계약을 조용히 바꾼다.
-⚠️ 투영 읽기는 UoW 블록 **밖**이다(`create_membership_usecase` 와 같은 이유).
+NOTE 투영 읽기는 UoW 블록 **밖**이다(`create_membership_usecase` 와 같은 이유).
 주요 협력자: MembershipRepository(정본 C·R·U), UnitOfWork(트랜잭션 경계),
       membership_grants.promote_to_owner, MembershipQueries(소속 투영).
 """
