@@ -12,7 +12,7 @@
   `uq_memberships_member_id_store_id` 가 막는다.
 - **여러 행에 걸친 규칙은 여기서 지지 않는다.** "매장에 owner 가 하나는 남아야 한다"는
   다른 소속들을 세어야 알고, "회원·매장이 연결 가능한가"는 두 엔티티에 걸친다 — 둘 다
-  `domain/services/member/membership_rules_service.py` 가 진다.
+  `domain/services/membership/membership_rules_service.py` 가 진다.
 - **"누가 이 소속을 고쳐도 되나"도 여기서 지지 않는다.** 어겨도 데이터는 모순되지 않고
   사람만 곤란해지는 규칙이라 인가 층 몫이다(자기 자신을 대상으로 하는 것은
   `common/authorization.forbid_self_target`).

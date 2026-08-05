@@ -49,7 +49,7 @@ from app.core.adapters.outbound.persistence.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.domain.models.member.member import is_usable_state
-from app.core.domain.services.member import membership_rules_service
+from app.core.domain.services.membership import membership_rules_service
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.ports.contracts.membership import MembershipView

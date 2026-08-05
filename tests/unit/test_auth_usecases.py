@@ -1037,14 +1037,69 @@ def test_logout_revokes_refresh_token_and_treats_already_revoked_row_as_success(
     assert revoked_repo.revoke_calls == []
 
 
-def test_logout_rejects_unknown_or_expired_refresh_token_rows():
-    repo = FakeAuthRepository(refresh_row=None)
+@pytest.mark.parametrize(
+    "row, expected_error",
+    [
+        # 대조는 같은 코드로 나가는 것이 계약이다 — "그 토큰은 있는데 주인이 다르다"를
+        # 알려 주면 대조 자체가 탐색 도구가 된다.
+        (None, AuthErrorCode.AUTH_TOKEN_INVALID),
+        (
+            refresh_row(member_id=UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a99")),
+            AuthErrorCode.AUTH_TOKEN_INVALID,
+        ),
+        # 만료는 코드가 갈린다 — 폐기 대상이 아니라 거절이다.
+        (refresh_row(expires_at=NOW - timedelta(seconds=1)), AuthErrorCode.AUTH_TOKEN_EXPIRED),
+    ],
+)
+def test_logout_rejects_unknown_mismatched_or_expired_refresh_token_rows(row, expected_error):
+    """**전 판본은 이름이 거짓말이었다**(2026-08-05).
+
+    `..._unknown_or_expired_...` 라고 해 놓고 본문은 `refresh_row=None` 하나만 쟀다. 만료도
+    소유주 대조도 사정거리 밖이었고, 회전 경로(`test_refresh_rejects_...`)는 같은 대조를
+    네 케이스로 재고 있었다 — 같은 판정이 한쪽만 무방비였다.
+
+    NOTE **`matches` 의 `token_id` 비교는 여기서 못 잰다 — 실물이 도달하지 못한다.**
+    `find(claims.token_id)` 가 `WHERE id = :token_id` 라 반환 행의 `id` 는 언제나 그 값이다.
+    그 인자를 재려고 더블에 어긋난 행을 심으면 U 슬롯의 부재 경로가 같은 코드를 던져
+    **무엇이 잡았는지 구별이 안 된다**. 살아 있는 대조는 `member_id` 하나다.
+    """
+    repo = FakeAuthRepository(refresh_row=row)
     usecase = LogoutUsecase(repo, FakeTokenService(), clock=lambda: NOW)
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(refresh_token="refresh-token")
 
-    assert_error(exc_info, AuthErrorCode.AUTH_TOKEN_INVALID)
+    assert_error(exc_info, expected_error)
+    assert repo.revoke_calls == [], "거절했는데 폐기가 일어났다"
+
+
+def test_logout_leaves_an_audit_trail_with_a_fingerprint(caplog):
+    """로그아웃은 감사 대상이다 — 누가 언제 세션을 끊었는지가 남아야 한다."""
+    repo = FakeAuthRepository(refresh_row=refresh_row())
+    usecase = LogoutUsecase(repo, FakeTokenService(), clock=lambda: NOW)
+
+    with caplog.at_level("INFO"):
+        usecase.execute(refresh_token="refresh-token")
+
+    records = [r for r in caplog.records if getattr(r, "_obs", {}).get("event") == "auth_logout"]
+    assert len(records) == 1, "로그아웃했는데 감사가 안 남았다"
+    assert records[0]._obs["log_group"] == "audit"
+    payload = records[0]._obs["payload"]
+    # 회전 경로와 같은 규율 — 토큰 식별자는 지문으로만 나간다.
+    assert str(OLD_REFRESH_ID) not in repr(payload), "token_id 원문이 로그에 실렸다"
+    assert payload["token_id_hash"] == token_id_hash(OLD_REFRESH_ID)
+
+
+def test_logout_that_rejects_leaves_no_audit_trail(caplog):
+    """안 끊었는데 끊었다고 남으면 감사가 거짓이 된다 — device 갈래의 같은 판례를 따른다."""
+    repo = FakeAuthRepository(refresh_row=None)
+    usecase = LogoutUsecase(repo, FakeTokenService(), clock=lambda: NOW)
+
+    with caplog.at_level("INFO"), pytest.raises(AppException):
+        usecase.execute(refresh_token="refresh-token")
+
+    audits = [r for r in caplog.records if getattr(r, "_obs", {}).get("log_group") == "audit"]
+    assert audits == [], f"거절했는데 감사가 남았다: {[r._obs['event'] for r in audits]}"
 
 
 def test_get_current_session_verifies_access_token_revalidates_db_and_returns_session_with_auth_me_data():

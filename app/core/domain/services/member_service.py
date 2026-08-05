@@ -34,6 +34,7 @@ from app.core.domain.models.store.enums.store_status import StoreStatus
 
 from app.common.error import AppException, AuthErrorCode, MemberErrorCode, StoreErrorCode
 
+
 def is_connectable_store_status(store_status: str) -> bool:
     """매장이 신규/재활성 소속을 받아도 되는 상태인지만 판정한다.
 
@@ -43,7 +44,7 @@ def is_connectable_store_status(store_status: str) -> bool:
 
     매장 존재 여부는 여기서 판정하지 않는다(호출자가 이미 조회해 status 문자열을 쥐고
     있다는 전제) — 이 파일 안의 `ensure_store_invitable`·`ensure_invitation_store_active`뿐
-    아니라 `app.core.domain.services.member.membership_rules_service.ensure_store_connectable`
+    아니라 `app.core.domain.services.membership.membership_rules_service.ensure_store_connectable`
     (대시보드의 소속 생성/재활성 판정)도 이 함수를 그대로 가져다 쓴다. 같은 조건을 두 파일에
     따로 베껴두면 한쪽만 고치는 사고(정책 변경 시 드리프트)가 나므로 조건은 여기 하나로
     모으되, 실패 시 던지는 코드는 호출자별로 다르다(대시보드 소속 생성/재활성은

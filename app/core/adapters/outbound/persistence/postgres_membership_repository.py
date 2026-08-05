@@ -79,7 +79,7 @@ from app.core.adapters.outbound.persistence.orm.member import MemberRow, Members
 from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.membership import Membership
-from app.core.domain.services.member import membership_rules_service
+from app.core.domain.services.membership import membership_rules_service
 from app.core.ports.repositories.membership_repository import MembershipRepository
 
 

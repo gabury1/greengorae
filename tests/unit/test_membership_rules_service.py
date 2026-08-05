@@ -1,4 +1,4 @@
-"""app.core.domain.services.member.membership_rules_service의 순수 판정 함수 4개 단위 테스트.
+"""app.core.domain.services.membership.membership_rules_service의 순수 판정 함수 4개 단위 테스트.
 
 이 파일이 스스로 "그래야 DB 없이 단위 테스트할 수 있고"라고 적어놓고 테스트가 하나도
 없었다(halt 처리 ② 이전). 이미 조회된 값(bool·str|None)만 인자로 받는 무상태 함수라 conn
@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 
 from app.common.error import AppException, MemberErrorCode, StoreErrorCode
-from app.core.domain.services.member.membership_rules_service import (
+from app.core.domain.services.membership.membership_rules_service import (
     ensure_active_membership_role_matches,
     ensure_member_connectable,
     ensure_not_last_owner,
