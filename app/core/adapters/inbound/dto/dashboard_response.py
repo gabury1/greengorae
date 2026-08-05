@@ -32,12 +32,6 @@ class StoreInvitationResponse(BaseModel):
     expires_at: datetime
 
 
-class StoreCreatedResponse(BaseModel):
-    id: str
-    name: str
-    owner_invitation: Optional[StoreInvitationResponse] = None
-
-
 class StoreInvitationRevokedResponse(BaseModel):
     store_id: UUID
     invite_role: str

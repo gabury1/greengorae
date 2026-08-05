@@ -66,6 +66,10 @@ from app.core.adapters.inbound.dto.dashboard_request import (
 # Result 는 배럴로 재수출하지 않는다 — 그 usecase 곁의 라우터만 응답 모양으로 쓴다.
 from app.core.application.store.schedule.result.store_schedule_result import StoreScheduleResult
 from app.core.application.store.store.get_store_detail_usecase import StoreDetailResult
+from app.core.application.store.store.create_store_usecase import (
+    OwnerInvitationResult,
+    StoreCreatedResult,
+)
 from app.core.application.store.store.list_stores_usecase import StoreListResult
 from app.core.adapters.inbound.dto.dashboard_response import (
     CommandLogResponse,
@@ -73,7 +77,6 @@ from app.core.adapters.inbound.dto.dashboard_response import (
     ManualControlResponse,
     SensorReadingLogResponse,
     SensorReadingLogsResponse,
-    StoreCreatedResponse,
     StoreInvitationResponse,
     StoreInvitationRevokedResponse,
     SuccessResponse,
@@ -286,7 +289,7 @@ def transfer_store_owner(
 @dashboard_router.post(
     "/stores",
     status_code=201,
-    response_model=SuccessResponse[StoreCreatedResponse],
+    response_model=SuccessResponse[StoreCreatedResult],
     response_model_exclude_none=True,
 )
 def create_store(
@@ -301,22 +304,24 @@ def create_store(
         address=req.address,
     )
     if not req.issue_owner_invitation:
-        return SuccessResponse(data=StoreCreatedResponse(id=created.id, name=created.name))
+        return SuccessResponse(data=created)
 
-    # NOTE 유즈케이스 둘을 여기서 잇는다 — 초대 발급이 실패하면 매장 행은 남고 클라이언트는
-    # store_id 를 못 받는다(08 문서 7판). 응답 DTO 를 못 걷는 이유도 이것이다: 본문이 두
-    # 유즈케이스의 결과를 합친 모양이라 어느 한쪽의 Result 가 그대로 될 수 없다.
+    # NOTE **여기가 7판이다.** 유즈케이스 둘을 라우터가 잇는다 — 위 `execute` 는 이미
+    # 커밋됐으므로, 아래 발급이 터지면 HTTP 500 인데 매장 1행 + 기본 정책 1행은 남고
+    # 클라이언트는 store_id 를 못 받는다(실측). 조율은 라우터 몫이 아니다(`Router.md` —
+    # 통과만 시킨다). 응답 **모양**은 응용층으로 들였으니, 남은 것은 채우는 자리를
+    # 유즈케이스로 옮기는 것이고 그때 이 블록이 통째로 사라진다.
     invitation = invitation_usecase.execute(UUID(created.id), admin.member_id)
     return SuccessResponse(
-        data=StoreCreatedResponse(
-            id=created.id,
-            name=created.name,
-            owner_invitation=StoreInvitationResponse(
-                store_id=invitation.store_id,
-                connection_key=invitation.connection_key,
-                invite_role=invitation.invite_role,
-                expires_at=invitation.expires_at,
-            ),
+        data=created.model_copy(
+            update={
+                "owner_invitation": OwnerInvitationResult(
+                    store_id=invitation.store_id,
+                    connection_key=invitation.connection_key,
+                    invite_role=invitation.invite_role,
+                    expires_at=invitation.expires_at,
+                )
+            }
         )
     )
 

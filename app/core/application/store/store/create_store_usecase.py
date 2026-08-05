@@ -16,30 +16,53 @@
 
 import logging
 from datetime import datetime
-from typing import Callable
+from typing import Callable, Optional
+from uuid import UUID
 
 from pydantic import BaseModel
 
 from app.common.clock import utc_now
+from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.store.store import Store
 from app.core.ports.repositories.store_repository import StoreRepository
 
 logger = logging.getLogger(__name__)
 
 
+class OwnerInvitationResult(BaseModel):
+    """`StoreCreatedResult.owner_invitation` — 매장 생성에 딸려 발급된 연결 키 한 장.
+
+    품는 것이 `StoreCreatedResult` 하나뿐이라 `result/` 로 가르지 않고 여기 둔다.
+
+    NOTE 단독 발급 라우트(`POST /stores/{id}/invitations`)는 아직 어댑터 DTO
+    `StoreInvitationResponse` 를 쓴다. 필드가 같지만 **합치지 않았다** — 그쪽은
+    membership 갈래이고, 그 유즈케이스의 반환 타입(`StoreInvitationIssued`)부터
+    `Result` 로 세우는 것이 선행이다. 그 판이 오면 이 중첩이 그쪽으로 접힌다.
+    """
+
+    store_id: UUID  # 이 키가 붙은 매장. 위 `id` 와 같은 값이다.
+    connection_key: str  # 점주에게 전달할 평문 키. **다시 조회할 수 없다.**
+    invite_role: StoreRole  # 이 키로 합류하면 받는 역할. 오늘은 owner 뿐이다.
+    expires_at: datetime  # 만료 시각(UTC). 저장된 행의 값이다.
+
+
 class StoreCreatedResult(BaseModel):
-    """application · Result — 등록된 매장의 식별자와 상호.
+    """application · Result — 등록된 매장과, 요청했다면 함께 발급된 소유자 초대.
 
-    `CreateStoreUsecase` 하나만 돌려주므로 이 파일에 산다.
+    `CreateStoreUsecase` 하나만 돌려주므로 이 파일에 산다. 이 모양이 그대로 응답 본문이다.
 
-    NOTE 이 라우트의 응답 본문은 아직 이것이 **아니다.** 라우터가 초대 발급 유즈케이스를
-    이어 부르고 그 결과를 함께 실어 `StoreCreatedResponse` 로 조립한다 — 유즈케이스 둘을
-    라우터가 잇는 자리라 응답 DTO 를 걷으려면 그 잇는 방식부터 정해야 한다(08 문서 7판).
-    여기서는 규약이 답하는 것만 했다: **유즈케이스는 원시 `str` 이 아니라 Result 를 낸다.**
+    NOTE **`owner_invitation` 을 오늘 채우는 것은 라우터다.** 유즈케이스는 매장만 만들고,
+    초대 발급은 라우터가 다른 유즈케이스로 이어 부른다 — 그래서 두 트랜잭션이고, 초대가
+    실패하면 매장 행만 남는다(08 문서 7판). 그 잇는 방식을 정하면 이 필드를 채우는 자리도
+    유즈케이스로 들어온다. **모양을 먼저 응용층으로 들인 것은** 그때 라우터에서 걷어낼 것이
+    조립 한 덩어리로 모여 있게 하기 위해서다.
     """
 
     id: str  # 매장 식별자. UUID 의 문자열 표현이다 — 팩토리가 정한다.
     name: str  # 저장된 상호. 요청 값 그대로다(값 규칙을 안 걸기 때문 — 아래 NOTE).
+    # 요청에 `issue_owner_invitation` 이 없었으면 없다. 응답에서 키 자체가 빠진다
+    # (`response_model_exclude_none=True`).
+    owner_invitation: Optional[OwnerInvitationResult] = None
 
 
 class CreateStoreUsecase:
