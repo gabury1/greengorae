@@ -10,9 +10,30 @@
 
 시크릿은 도메인이 아니다. 그래서 값을 여기 두지 않고 **인자로 받는다** — 소유자는
 `Settings.invite_code_hash_secret` 이고 배선은 container 가 진다.
+
+**만드는 규칙과 대조하는 규칙이 같은 파일에 산다**(2026-08-05). 전에는 생성이 응용층
+(`store_invitation_issuing`)에, 대조가 여기에 있었다. 둘은 짝이다 — 알파벳에 `I`·`O` 를
+넣으면 아래 `strip().lower()` 로는 못 막는 혼동이 생긴다. 한쪽만 고치면 그 결합이 조용히
+깨지므로 같은 자리에 둔다.
 """
 
 import hmac
+import secrets
+
+# Crockford Base32 에서 헷갈리는 문자(I·L·O·U)와 0·1 을 뺀 30자.
+# 전화기로 받아치기 쉽고 대소문자·혼동 오타에 강하다 — 위 `strip().lower()` 와 짝이다.
+_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"
+_LENGTH = 8
+
+
+def generate_invite_code() -> str:
+    """점주에게 전화로 불러 줄 원본 연결 키를 만든다 — 저장은 이 값의 해시로 한다.
+
+    Returns:
+        혼동 문자를 뺀 30자 알파벳에서 고른 8자.
+    """
+    # secrets.choice = CSPRNG. 초대코드는 추측 시 매장 탈취로 이어지므로 random 대신 필수.
+    return "".join(secrets.choice(_ALPHABET) for _ in range(_LENGTH))
 
 
 def hash_invite_code(invite_code: str, *, secret: str) -> str:

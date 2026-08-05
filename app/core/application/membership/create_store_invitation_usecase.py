@@ -39,12 +39,11 @@ from uuid import UUID
 
 from app.common.clock import utc_now
 from app.core.application.membership.store_invitation_issuing import (
-    INVITE_ROLE,
-    generate_connection_key,
     issue_owner_invitation_in_transaction,
 )
+from app.core.domain.models.member.store_invitation import StoreInvitation
 from app.core.domain.models.member.enums.store_role import StoreRole
-from app.core.domain.services.member.invite_code import hash_invite_code
+from app.core.domain.services.member.invite_code import generate_invite_code, hash_invite_code
 from app.core.domain.services.member_service import ensure_store_invitable
 from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository
 from app.core.ports.repositories.store_repository import StoreRepository
@@ -93,7 +92,7 @@ class CreateStoreInvitationUsecase:
         store_id: UUID,
         created_by_member_id: str | None,
     ) -> StoreInvitationIssued:
-        connection_key = generate_connection_key()
+        connection_key = generate_invite_code()
         # 발급 주체가 없을 수도 있음(시스템/미인증 경로) → None 허용, 있으면 UUID로 정규화.
         created_by = UUID(created_by_member_id) if created_by_member_id else None
         # 한 번만 읽어 폐기 시각·발급 시각·만료 산정이 같은 값을 쓰게 한다.
@@ -123,6 +122,6 @@ class CreateStoreInvitationUsecase:
         return StoreInvitationIssued(
             store_id=store_id,
             connection_key=connection_key,
-            invite_role=INVITE_ROLE,
+            invite_role=StoreInvitation.ISSUABLE_ROLE,
             expires_at=created.expires_at,
         )

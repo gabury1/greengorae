@@ -113,7 +113,10 @@ from app.core.application.membership.transfer_store_owner_usecase import OwnerTr
 from app.core.application.member.result.member_detail_result import MemberDetailResult
 from app.core.application.member.list_members_usecase import MemberListResult
 from app.core.application.membership.result.membership_result import MembershipResult
-from app.core.application.store.store.create_store_usecase import StoreCreatedResult
+from app.core.application.store.store.create_store_usecase import (
+    OwnerInvitationResult,
+    StoreCreatedResult,
+)
 
 from tests.wire.conftest import (
     AIRCON_ID,
@@ -417,15 +420,20 @@ def test_wire_dashboard_create_store_without_invitation(wire_app, client):
 
 
 def test_wire_dashboard_create_store_with_invitation(wire_app, client):
-    stub(wire_app, get_create_store_usecase, StoreCreatedResult(id=STORE_ID, name="본죽 안양성원점"))
+    # 초대 발급이 매장 생성 유즈케이스 **안**으로 들어갔다(08 문서 7판) — 라우터는 더 이상
+    # 초대 유즈케이스를 안 부르므로 대역도 이 Result 하나로 끝난다.
     stub(
         wire_app,
-        get_create_store_invitation_usecase,
-        StoreInvitationIssued(
-            store_id=STORE_UUID,
-            connection_key="ABCD1234",
-            invite_role="owner",
-            expires_at=DT2,
+        get_create_store_usecase,
+        StoreCreatedResult(
+            id=STORE_ID,
+            name="본죽 안양성원점",
+            owner_invitation=OwnerInvitationResult(
+                store_id=STORE_UUID,
+                connection_key="ABCD1234",
+                invite_role="owner",
+                expires_at=DT2,
+            ),
         ),
     )
 

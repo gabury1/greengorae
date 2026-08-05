@@ -26,7 +26,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import ClassVar, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -39,6 +39,16 @@ from app.core.domain.models.member.enums.store_role import StoreRole
 class StoreInvitation(BaseModel):
     # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
     model_config = ConfigDict(validate_default=True, validate_assignment=True)
+
+    # 오늘 발급하는 역할은 owner 하나다. **어휘가 두 벌이면 폐기가 자기가 안 낸 초대를
+    # 못 찾는다** — 발급과 폐기가 같은 자리(부분 UNIQUE 슬롯)를 겨루기 때문이다. 실제로
+    # 2026-08-05 이전에는 발급 유즈케이스와 폐기 유즈케이스에 각각 한 벌씩 있었다.
+    ISSUABLE_ROLE: ClassVar[StoreRole] = StoreRole.OWNER
+
+    # 유효 기간. 만료 **판정**(`is_expired`)이 여기 있으므로 만료 **기간**도 여기 둔다.
+    # NOTE 언젠가 설정으로 옮긴다(은수 2026-08-05) — 매장·플랜별로 갈릴 값이다. 그때
+    # 이 상수는 기본값으로 남고 `Settings` 가 덮는다.
+    DEFAULT_TTL: ClassVar[timedelta] = timedelta(days=7)
 
     id: UUID
     store_id: UUID
@@ -62,7 +72,7 @@ class StoreInvitation(BaseModel):
         code_hash: str,
         role: StoreRole,
         now: datetime,
-        ttl: timedelta,
+        ttl: timedelta | None = None,
         created_by_member_id: UUID | None = None,
     ) -> StoreInvitation:
         """새 연결 키를 발급한다.
@@ -79,7 +89,8 @@ class StoreInvitation(BaseModel):
             code_hash: 연결 키의 해시. 원본은 호출자가 한 번만 노출하고 버린다.
             role: 이 초대로 부여될 역할.
             now: 발급 시각.
-            ttl: 유효 기간. 정책값이라 호출자가 쥔다.
+            ttl: 유효 기간. 생략하면 `DEFAULT_TTL` 이다 — 오늘 프로덕션 호출부는
+                생략한다. 만료 판정을 재는 테스트만 짧은 값을 넘긴다.
             created_by_member_id: 발급자. 시스템 발급이면 비운다.
         Returns:
             열린 상태의 새 초대.
@@ -89,7 +100,7 @@ class StoreInvitation(BaseModel):
             store_id=store_id,
             code_hash=code_hash,
             invite_role=role,
-            expires_at=now + ttl,
+            expires_at=now + (ttl if ttl is not None else cls.DEFAULT_TTL),
             created_by_member_id=created_by_member_id,
             created_at=now,
         )

@@ -45,7 +45,9 @@ from app.core.ports.unit_of_work import UnitOfWork
 
 # owner 역할 초대만 폐기 대상. 유스케이스가 고정 상수로 못박아, 호출측이 임의 역할을
 # 넘겨 다른 역할 초대를 건드리는 실수를 원천 차단한다.
-_INVITE_ROLE = StoreRole.OWNER
+# 발급과 **같은 어휘**를 써야 자기가 안 낸 초대를 폐기하지 않는다 —
+# 정본은 엔티티다(`StoreInvitation.ISSUABLE_ROLE`).
+_INVITE_ROLE = StoreInvitation.ISSUABLE_ROLE
 
 
 @dataclass(frozen=True)

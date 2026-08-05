@@ -14,33 +14,16 @@ INSERT 와 **한 트랜잭션**이어야 해서 경계를 자기가 쥐고, 그�
   판정이 걸리는지 알 수 없다(`Helper.md` §2)
 - 부작용: 인자로 받은 `StoreInvitationRepository` 로만 낸다
 - 트랜잭션을 열지 않는다. 부르는 usecase 가 연 경계 안에서 조립만 한다
-- NOTE 정책 상수 둘(`INVITE_ROLE`·`EXPIRES_IN`)이 여기 산다. 두 발급 경로가 같은 값을 써야
-  하기 때문이다 — 한쪽만 바꾸면 같은 화면이 다른 만료를 준다.
+- NOTE **정책값을 안 쥔다**(2026-08-05 은수 판단). 발급 역할과 유효 기간은 업무 규칙이라
+  엔티티가 든다 — `StoreInvitation.ISSUABLE_ROLE` · `DEFAULT_TTL`. 키를 만드는 규칙도
+  도메인이다(`invite_code.generate_invite_code`) — 대조 규칙과 짝이기 때문이다.
 """
 
-import secrets
-from datetime import datetime, timedelta
+from datetime import datetime
 from uuid import UUID
 
-from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.store_invitation import StoreInvitation
 from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository
-
-# Crockford Base32에서 헷갈리는 문자(I·L·O·U)와 0·1을 뺀 30자.
-# 전화기로 받아치기 쉽고 대소문자/혼동 오타에 강하다.
-_CONNECTION_KEY_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"
-_CONNECTION_KEY_LENGTH = 8
-
-# owner 연결 키만 발급한다. 조립이 고정 상수로 못박아, 부르는 쪽이 임의 역할을 넘겨
-# 다른 역할 초대를 만드는 실수를 원천 차단한다(`revoke` 쪽과 같은 규율).
-INVITE_ROLE = StoreRole.OWNER
-EXPIRES_IN = timedelta(days=7)
-
-
-def generate_connection_key() -> str:
-    """점주에게 전화로 불러 줄 평문 키를 만든다 — 저장은 이 값의 해시로 한다."""
-    # secrets.choice = CSPRNG. 초대코드는 추측 시 매장 탈취로 이어지므로 random 대신 필수.
-    return "".join(secrets.choice(_CONNECTION_KEY_ALPHABET) for _ in range(_CONNECTION_KEY_LENGTH))
 
 
 def issue_owner_invitation_in_transaction(
@@ -80,7 +63,7 @@ def issue_owner_invitation_in_transaction(
     #   UNIQUE 슬롯을 비웠으므로 아래 INSERT 는 그대로 지나간다.
     for open_one in store_invitation_repository.find_all(
         store_id=store_id,
-        invite_role=INVITE_ROLE,
+        invite_role=StoreInvitation.ISSUABLE_ROLE,
         used_at=None,
         revoked_at=None,
     ):
@@ -93,9 +76,8 @@ def issue_owner_invitation_in_transaction(
         StoreInvitation.issue(
             store_id=store_id,
             code_hash=code_hash,
-            role=INVITE_ROLE,
+            role=StoreInvitation.ISSUABLE_ROLE,
             now=now,
-            ttl=EXPIRES_IN,
             created_by_member_id=created_by_member_id,
         )
     )

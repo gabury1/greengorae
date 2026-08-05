@@ -27,13 +27,12 @@ from pydantic import BaseModel
 
 from app.common.clock import utc_now
 from app.core.application.membership.store_invitation_issuing import (
-    INVITE_ROLE,
-    generate_connection_key,
     issue_owner_invitation_in_transaction,
 )
 from app.core.domain.models.member.enums.store_role import StoreRole
+from app.core.domain.models.member.store_invitation import StoreInvitation
 from app.core.domain.models.store.store import Store
-from app.core.domain.services.member.invite_code import hash_invite_code
+from app.core.domain.services.member.invite_code import generate_invite_code, hash_invite_code
 from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository
 from app.core.ports.repositories.store_repository import StoreRepository
 from app.core.ports.unit_of_work import UnitOfWork
@@ -131,7 +130,7 @@ class CreateStoreUsecase:
         now = self.clock()
         # 평문 키는 트랜잭션 밖에서 만든다 — CSPRNG 호출이라 경계 안에 둘 이유가 없고,
         # 저장되는 것은 아래 해시뿐이다.
-        connection_key = generate_connection_key() if issue_owner_invitation else None
+        connection_key = generate_invite_code() if issue_owner_invitation else None
 
         # 2·3 경계를 열고 정본 C 로 저장한다. **되돌릴 수 없는 지점이다** — C 슬롯이
         #     매장 행과 기본 정책 행을 한 덩어리로 넣는다. 어댑터의 `write_tx` 가 이
@@ -160,7 +159,7 @@ class CreateStoreUsecase:
                 invitation = OwnerInvitationResult(
                     store_id=store.id,
                     connection_key=connection_key,
-                    invite_role=INVITE_ROLE,
+                    invite_role=StoreInvitation.ISSUABLE_ROLE,
                     # 저장된 행의 값이다 — C 슬롯이 RETURNING 으로 재구성해 준다.
                     expires_at=created.expires_at,
                 )
