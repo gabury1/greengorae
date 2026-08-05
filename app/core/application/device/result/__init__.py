@@ -11,6 +11,10 @@ from app.core.application.device.result.command_log_result import (
     CommandLogResult,
     CommandLogsPageResult,
 )
+from app.core.application.device.result.composite_result import (
+    AirconWithNodesResult,
+    HubWithNodesResult,
+)
 from app.core.application.device.result.sensor_reading_log_result import (
     SensorReadingLogResult,
     SensorReadingLogsPageResult,
@@ -20,10 +24,12 @@ from app.core.application.device.result.node_detail_result import NodeDetailResu
 
 __all__ = [
     "AirconDetailResult",
+    "AirconWithNodesResult",
     "CommandIssuedResult",
     "CommandLogResult",
     "CommandLogsPageResult",
     "HubDetailResult",
+    "HubWithNodesResult",
     "NodeDetailResult",
     "SensorReadingLogResult",
     "SensorReadingLogsPageResult",

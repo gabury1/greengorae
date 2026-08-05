@@ -1,23 +1,32 @@
 """허브 상세 조회 유스케이스."""
 
-from uuid import UUID
 from typing import Optional
+from uuid import UUID
+
+from app.core.application.device.result import HubWithNodesResult
 from app.core.domain.services.device.hub_service import HubService
-from app.core.ports.contracts.composite import HubWithNodesView
 
 
 class GetHubDetailUsecase:
-    """허브 상세 조회 유즈케이스.
-
-    실행 흐름:
-        1. store_id + hub_id로 허브 조회 (소속 노드 목록 포함)
-        2. 없으면 None 반환 (라우터에서 404 처리)
-    """
+    """허브 한 대와 그 밑 노드 목록을 화면 모양으로 낸다."""
 
     def __init__(self, hub_service: HubService):
         self._hub_service = hub_service
 
-    def execute(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodesView]:
-        # store_id를 함께 넘겨 매장 경계 밖 허브 조회를 원천 차단(테넌시 격리).
-        # 미존재는 예외 대신 None으로 흘려 상위에서 404로 변환하게 둔다.
-        return self._hub_service.get_detail(store_id, hub_id)
+    def execute(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodesResult]:
+        """1. 매장 경계 안에서 허브와 소속 노드를 조회한다.
+        2. 없으면 None 을 그대로 낸다 — 라우터가 404 로 옮긴다.
+        3. 있으면 결과 타입으로 옮긴다.
+
+        `store_id` 를 함께 넘기는 것이 테넌시 격리다 — 허브 id 만으로 조회하면
+        남의 매장 허브가 그대로 응답이 된다.
+
+        Args:
+            store_id: 매장 경계.
+            hub_id: 조회할 허브.
+
+        Returns:
+            허브 상세와 노드 목록. 그 매장에 없는 허브면 None.
+        """
+        view = self._hub_service.get_detail(store_id, hub_id)
+        return HubWithNodesResult.of(view) if view is not None else None
