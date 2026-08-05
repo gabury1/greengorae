@@ -57,6 +57,22 @@ class TransferStoreOwnerUsecase:
         self.clock = clock
 
     def execute(self, *, store_id: UUID, member_id: UUID) -> OwnerTransferResult:
+        """그 매장의 owner 자리를 이 회원에게 준다. 소속이 없으면 만들고, 있으면 승격한다.
+
+        1. 승격 조립을 한 트랜잭션으로 돌린다 — 신규·재활성·역할 변경의 갈래는 그 안이다.
+        2. 커밋 뒤 투영을 읽고, `previous_owner` 를 비운 채 결과로 세운다.
+
+        Args:
+            store_id: 소유권을 옮길 매장.
+            member_id: 새 owner 가 될 회원.
+        Returns:
+            새 owner 의 소속 투영. `previous_owner` 는 **오늘 항상 `None`** 이다
+                (기존 owner 를 강등하지 않는다 — 모듈 docstring).
+        Raises:
+            AppException: 회원·매장이 없거나 매장이 비운영이면 쓰는 갈래에서 저장 시점
+                불변식이 던진다. 이미 owner·active 인 승격은 전이가 없어 그 게이트를
+                안 지난다(`membership_grants` 의 "선행 게이트가 어디로 갔나").
+        """
         owner = promote_to_owner(
             self.unit_of_work,
             self.membership_repository,

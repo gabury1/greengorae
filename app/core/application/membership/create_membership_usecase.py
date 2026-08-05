@@ -49,6 +49,24 @@ class CreateMembershipUsecase:
         store_id: UUID,
         store_role: StoreRole,
     ) -> MembershipResult:
+        """회원을 매장에 붙인다. 보관된 소속이 있으면 되살리고, 활성이면 멱등이다.
+
+        1. 부여 조립을 한 트랜잭션으로 돌린다 — 신규·재활성·멱등의 갈래는 그 안에 있다.
+        2. **커밋 뒤** 투영을 읽어 결과로 옮긴다(모듈 docstring 의 순서).
+
+        Args:
+            member_id: 붙일 회원.
+            store_id: 붙일 매장.
+            store_role: 부여할 역할. 이미 활성인데 역할이 다르면 거절이다 — 역할 변경은
+                이 경로가 아니라 PATCH(`UpdateMembershipUsecase`)다.
+        Returns:
+            매장 이름·상태를 조인한 소속 결과.
+        Raises:
+            AppException: 이미 활성인데 요청 역할이 다르면
+                `ACTIVE_MEMBERSHIP_ROLE_CONFLICT`. 회원·매장이 없거나 매장이 비운영이면
+                쓰는 갈래에서 저장 시점 불변식이 던진다(`membership_grants` 의
+                "선행 게이트가 어디로 갔나").
+        """
         membership = grant_membership(
             self.unit_of_work,
             self.membership_repository,

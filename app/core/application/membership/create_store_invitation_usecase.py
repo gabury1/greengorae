@@ -21,7 +21,7 @@
 **해싱이 왜 여기인가.** 원본 키를 만들어 한 번만 노출하는 일이 여기서 일어나므로, 그것을
 저장 형태로 옮기는 일도 여기다. 규칙 자체(`strip().lower()` + HMAC)는 도메인이 소유한다 —
 `InviteCode.hashed`. 소비 쪽
-(`application/auth/redeem_store_invitation_usecase.py`)이 **같은 함수·같은 시크릿**을 쓰고,
+(`application/membership/redeem_store_invitation_usecase.py`)이 **같은 함수·같은 시크릿**을 쓰고,
 한쪽만 고치면 발급한 키로 합류가 안 된다(예외도 로그도 없이 AUTH_INVITE_INVALID 만 나온다).
 
 주요 협력자:
@@ -90,6 +90,25 @@ class CreateStoreInvitationUsecase:
         store_id: UUID,
         created_by_member_id: str | None,
     ) -> StoreInvitationIssued:
+        """평문 연결 키 한 장을 만들어 해시로 저장하고, 평문을 **한 번만** 돌려준다.
+
+        1. 평문 키를 만든다. 이 값이 프로세스 밖으로 나가는 곳은 아래 반환 하나뿐이다.
+        2. 시각을 한 번만 읽는다 — 폐기·발급·만료 산정이 같은 값을 써야 한다.
+        3. 매장 존재·연결 가능을 도메인 판정에 맡긴다.
+        4. 재발급 규칙(열린 초대 폐기 + 새 행)을 도메인 서비스가 한 덩어리로 돌린다.
+        5. **저장된 행**의 만료 시각을 실어 결과를 세운다.
+
+        Args:
+            store_id: 연결 키를 붙일 매장.
+            created_by_member_id: 발급 주체. 시스템·미인증 경로가 있어 `None` 을 받는다.
+        Returns:
+            평문 키 한 장. 저장은 해시라 이 응답을 놓치면 같은 키를 다시 볼 수 없다.
+        Raises:
+            AppException: 매장이 없으면 `STORE_NOT_FOUND`, 연결 가능 상태가 아니면
+                `STORE_NOT_CONNECTABLE`. 쿨다운(30초) 안이면 어댑터가
+                `INVITATION_RATE_LIMITED`(429)를 던지고, 그때까지 발행된 폐기 UPDATE 는
+                UoW 를 빠져나가며 롤백된다(모듈 ⚠️).
+        """
         connection_key = InviteCode.generate()
         # 발급 주체가 없을 수도 있음(시스템/미인증 경로) → None 허용, 있으면 UUID로 정규화.
         created_by = UUID(created_by_member_id) if created_by_member_id else None

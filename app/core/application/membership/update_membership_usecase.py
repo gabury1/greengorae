@@ -34,6 +34,27 @@ class UpdateMembershipUsecase:
         self.clock = clock
 
     def execute(self, *, member_id: UUID, membership_id: UUID, fields: dict) -> MembershipResult:
+        """한 소속의 역할·상태를 고친다. 둘을 함께 보내면 한 트랜잭션으로 간다.
+
+        1. 빈 본문을 **대상 행을 잠그기 전에** 거절한다.
+        2. PATCH 본문을 엔티티 행위(`mutate`)로 옮겨 정본 U 슬롯에 넘긴다.
+        3. 커밋 뒤 투영을 읽어 결과로 옮긴다.
+
+        Args:
+            member_id: 인가 경계. 저장소가 락 술어에 함께 걸어, 남의 소속을 오조작하는
+                요청이 프로세스 안까지 들어오지 않는다.
+            membership_id: 고칠 소속.
+            fields: `model_dump(exclude_unset=True)` 로 만든 PATCH 본문. 값이 `None` 인
+                키는 DTO 가 이미 422 로 막는다.
+        Returns:
+            매장 이름·상태를 조인한 소속 결과.
+        Raises:
+            AppException: 본문이 비었으면 `INVALID_MEMBER_PAYLOAD`. 그 (회원, 소속)
+                짝이 없으면 `MEMBERSHIP_NOT_FOUND`, 이 변경이 매장에 활성 owner 를
+                하나도 안 남기면 `LAST_OWNER_FORBIDDEN`, 되살리는 변경인데 회원·매장이
+                연결 가능 상태가 아니면 `MEMBER_NOT_FOUND`·`STORE_NOT_FOUND`·
+                `MEMBERSHIP_CONFLICT` — 뒤 셋은 U 의 저장 시점 불변식이 던진다.
+        """
         # 빈 요청 거부 — 구 어댑터가 대상 행을 잠그기 **전에** 하던 검사다. 순서를 옮기면
         # 없는 소속에 빈 본문을 보낼 때 400 이 404 로 바뀐다.
         if not fields:

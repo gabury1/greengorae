@@ -74,6 +74,20 @@ class RevokeStoreInvitationUsecase:
         self.clock = clock
 
     def execute(self, store_id: UUID) -> StoreInvitationRevoked:
+        """그 매장의 살아 있는 owner 연결 키를 무효화한다. 몇 장이 닫혔는지까지 답한다.
+
+        1. 매장 존재를 묻는다 — 구 원자가 내던 404 의 자리다.
+        2. 그 (매장, 역할) 자리의 열린 초대를 읽는다. 부분 UNIQUE 상 0 아니면 1이다.
+        3. 만료된 것을 걷는다 — 그 판정의 정본은 엔티티다.
+        4. 남은 것을 폐기하며 **잠근 뒤의 판정**을 센다.
+
+        Args:
+            store_id: 폐기 대상 매장.
+        Returns:
+            폐기 결과. `revoked_count` 는 **0 도 정상이다** — 이미 없거나 만료됐다는 뜻이다.
+        Raises:
+            AppException: 매장이 없으면 `STORE_NOT_FOUND`.
+        """
         now = self.clock()
         with self._unit_of_work:
             # (1) 매장 존재 판정 — 구 원자가 매장 행을 잠그고 내던 404 의 자리다.
