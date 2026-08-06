@@ -225,6 +225,54 @@ def test_create_archive_reactivate_membership_uses_same_row(db_client):
     assert count == 1
 
 
+def test_archiving_an_already_archived_membership_is_still_200(db_client):
+    """소속 DELETE 는 **멱등**이다 — 두 번 보내도 둘 다 200 이고, 두 번째는 전이가 없다.
+
+    `Membership.archive` 는 이미 보관된 소속을 MEMBERSHIP_CONFLICT 로 거부하는데, 구
+    구현(화이트리스트 UPDATE)은 200 이었다. `Membership.change` 가 값이 실제로 달라질 때만
+    전이 메서드를 부르는 것이 그 계약을 잇고, 그 필터를 걷으면 여기가 409 로 빨개진다.
+    2026-08-07 갈래를 엔티티로 옮기기 전까지 이 계약을 재는 그물이 아무 층에도 없었다.
+
+    남은 창도 함께 못박는다: 전이가 없어도 U 의 통짜 UPDATE 는 발행되므로 `updated_at` 은
+    오른다(구 동작 그대로, `updated_at=func.now()`).
+    """
+    client, engine = db_client
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into memberships (id, member_id, store_id, store_role, status)
+                values (:id, :member_id, :store_id, 'staff', 'active')
+                """
+            ),
+            {"id": MANAGER_MEMBERSHIP_ID, "member_id": MANAGER_ID, "store_id": STORE_ID},
+        )
+
+    def _row():
+        with engine.connect() as conn:
+            return (
+                conn.execute(
+                    text("select status, updated_at from memberships where id = :id"),
+                    {"id": MANAGER_MEMBERSHIP_ID},
+                )
+                .mappings()
+                .one()
+            )
+
+    first = client.delete(f"/api/v1/dashboard/users/{MANAGER_ID}/memberships/{MANAGER_MEMBERSHIP_ID}")
+    assert first.status_code == 200, first.text
+    assert first.json()["data"]["status"] == "archived"
+    after_first = _row()
+
+    second = client.delete(f"/api/v1/dashboard/users/{MANAGER_ID}/memberships/{MANAGER_MEMBERSHIP_ID}")
+    assert second.status_code == 200, second.text
+    assert second.json()["data"]["status"] == "archived"
+    after_second = _row()
+
+    assert (after_first["status"], after_second["status"]) == ("archived", "archived")
+    assert after_second["updated_at"] > after_first["updated_at"]
+
+
 def test_store_owner_put_adds_owner_without_demoting_existing_owner(db_client):
     client, engine = db_client
     with engine.begin() as conn:
@@ -877,8 +925,8 @@ def test_patch_archived_membership_still_changes_the_role(
     """보관된 소속의 **역할 변경은 200 이고 행이 실제로 바뀐다.**
 
     구현은 `store_role`·`status` 화이트리스트 UPDATE 라 상태를 보지 않고 역할을 찍었다.
-    엔티티 `Membership.change_role` 은 보관된 소속을 거부하므로, 응용 층 매핑
-    (`membership_mutations`)이 "살아 있는 동안 옮긴다"를 **최종 상태가 보관인 요청에도**
+    엔티티 `Membership.change_role` 은 보관된 소속을 거부하므로, PATCH 갈래
+    (`Membership.change`)가 "살아 있는 동안 옮긴다"를 **최종 상태가 보관인 요청에도**
     적용해야 그 계약이 남는다. 2026-08-01 라이브 Postgres 차분 스윕에서 이 네 조합만
     200 → 409 로 갈렸고, 그때 PATCH .../memberships/{id} 를 거는 통합 그물이 하나도
     없었다(이 파일에 DELETE·POST 만 있었다).

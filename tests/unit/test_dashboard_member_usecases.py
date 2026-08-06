@@ -654,7 +654,7 @@ def test_idempotent_patch_is_not_rejected():
     assert result.status == "active"
 
 
-def test_membership_mutations_delegate_to_repository():
+def test_membership_writes_delegate_to_repository():
     """네 유스케이스가 각각 어느 슬롯을 타는지 — 호출 순서 자체가 계약이다.
 
     부여만 `with uow:` 안에서 `find_by` 뒤에 C 나 U 를 붙인다. 수정·보관은 U 한 번이라
@@ -665,9 +665,7 @@ def test_membership_mutations_delegate_to_repository():
     """
     fakes = Fakes()
 
-    created = CreateMembershipUsecase(
-        fakes.grants, fakes.queries, clock=clock
-    ).execute(
+    created = CreateMembershipUsecase(fakes.grants, fakes.queries, clock=clock).execute(
         member_id=MEMBER_ID,
         store_id=STORE_ID,
         store_role="manager",
@@ -718,9 +716,9 @@ def test_grant_builds_the_entity_and_hands_it_to_create():
     fakes = Fakes()
     other_store = UUID("77777777-7777-7777-8777-777777777777")
 
-    result = CreateMembershipUsecase(
-        fakes.grants, fakes.queries, clock=clock
-    ).execute(member_id=MEMBER_ID, store_id=other_store, store_role="viewer")
+    result = CreateMembershipUsecase(fakes.grants, fakes.queries, clock=clock).execute(
+        member_id=MEMBER_ID, store_id=other_store, store_role="viewer"
+    )
 
     created = next(payload for name, payload in fakes.calls if name == "create")
     assert created["role"] is StoreRole.VIEWER
@@ -760,9 +758,9 @@ def test_grant_reactivates_an_archived_membership_and_moves_the_role():
     fakes = Fakes()
     fakes.rows[MEMBERSHIP_ID].archive(now=EARLIER)
 
-    result = CreateMembershipUsecase(
-        fakes.grants, fakes.queries, clock=clock
-    ).execute(member_id=MEMBER_ID, store_id=STORE_ID, store_role="viewer")
+    result = CreateMembershipUsecase(fakes.grants, fakes.queries, clock=clock).execute(
+        member_id=MEMBER_ID, store_id=STORE_ID, store_role="viewer"
+    )
 
     stored = fakes.rows[MEMBERSHIP_ID]
     assert stored.status.value == "active"

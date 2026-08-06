@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict
 from uuid6 import uuid7
 
 from app.common.error import AppException, MembershipErrorCode
+from app.common.partial_update import NOT_SENT
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
 from app.core.domain.models.member.enums.store_role import StoreRole
 
@@ -100,6 +101,92 @@ class Membership(BaseModel):
             같으면 True.
         """
         return self.store_role is role
+
+    # ── 수정 — PATCH 한 건은 전이 셋으로 풀린다 ──────────────────────
+    #
+    # **전이 순서가 계약이다.** 결합 PATCH(역할+상태)를 한 트랜잭션으로 남기는 것이 저장소
+    # U 슬롯을 여는 이유인데, 전이 메서드를 아무 순서로나 부르면 그 자체가 거절 사유를 만든다:
+    # `change_role` 은 **보관된 소속을 거부한다** → 되살리기가 먼저여야 한다. 그런데 보관으로
+    # 가는 결합 요청(`{store_role, status: archived}`)은 반대다 — 보관을 먼저 하면 그 다음
+    # 역할 변경이 거부된다. 그래서 **활성인 동안 역할을 옮긴다**: 되살리기 → 역할 → 보관.
+    # 구 어댑터는 두 컬럼을 한 `.values()` 로 동시에 찍어 순서가 없었고, 이 배치가 그 결과를
+    # 그대로 낸다.
+    #
+    # NOTE **보관된 채로 머무는 역할 변경도 같은 규율을 탄다.** `{store_role}` 만 보낸(또는
+    # `{store_role, status: archived}` 를 보낸) 보관된 소속은 최종 상태가 보관이지만 역할은
+    # 바뀌어야 한다 — 구현이 화이트리스트 UPDATE 라 `('staff','archived')` 에
+    # `{'store_role':'manager'}` 를 보내면 `('manager','archived')` 로 200 이었다(2026-08-01
+    # 라이브 Postgres 차분 스윕으로 네 조합 실측). 그래서 ①의 조건은 "요청이 활성화인가"가
+    # 아니라 "②가 살아 있는 동안 돌아야 하는가"다. 이때의 되살리기는 **임시**이고 ③이
+    # 되돌린다 — 트랜잭션 밖에서는 보이지 않는다(U 가 mutate 전/후 스냅샷만 보고 불변식을
+    # 세고, 저장은 통짜 UPDATE 한 번이다).
+    #
+    # NOTE **멱등 재전이는 전이 메서드에 닿기 전에 걸러진다** — 구 계약을 그대로 둔다.
+    # 이미 그 역할·상태인 소속에 같은 값을 보내도 화이트리스트 UPDATE 는 200 이었는데,
+    # `archive`·`change_role`·`reactivate` 셋은 그것을 `MEMBERSHIP_CONFLICT` 로 거부한다.
+    # 그 엄격함을 여기서 켜면 **리팩터가 응답 계약을 조용히 바꾼다**(Aircon 파일럿의 판정 ⓐ,
+    # "없애는 게 아니라 미룬다"와 같은 자리). 그래서 값이 실제로 달라질 때만 전이 메서드를
+    # 부르고, 아무것도 안 달라지면 `change` 는 no-op 이다. 남은 창: no-op 이어도 U 의 통짜
+    # UPDATE 는 발행되므로 `updated_at` 은 올라간다 — 이것도 구 동작 그대로다.
+
+    def change(
+        self,
+        *,
+        now: datetime,
+        store_role: StoreRole | str = NOT_SENT,
+        status: MembershipStatus | str = NOT_SENT,
+    ) -> None:
+        """PATCH 한 건을 적용한다 — **요청의 어느 키가 어느 전이인가**를 여기서 가른다.
+
+        전에는 이 갈래가 응용 층(`membership_mutations.membership_mutation`)에 있었고,
+        거기서 요청 dict 가 콜백을 낳고 그 콜백이 다시 엔티티를 부르는 층이 하나 더 있었다.
+        갈래를 이리 옮기면 유즈케이스가 저장소 U 슬롯에 넘기는 것은
+        `lambda membership: membership.change(now=now, **fields)` 한 줄이다(2026-08-07).
+
+        **인자 이름이 곧 요청 필드명이다** — 호출부가 `**fields` 로 언팩하기 때문이다. 모르는
+        키는 `TypeError` 가 되므로 채널(`UpdateDashboardMembershipRequest`, `extra="forbid"`)이
+        먼저 막아야 하고, 그 둘이 갈리지 않게 묶는 그물을 테스트가 진다.
+
+        아무 키도 안 온 요청의 거부는 여기가 아니라 유즈케이스가 진다 — **대상 행을 잠그기
+        전**에 400 이 나가야 구 순서가 보존된다. "매장에 활성 owner 가 남는가"도 여기가
+        아니다 — 다른 소속 전체를 봐야 아는 규칙이라 U 의 저장 시점 불변식이 센다.
+
+        Args:
+            now: 전이 시각. 벽시계를 여기서 읽지 않는다(clock 규약 §3).
+            store_role: 옮길 역할. 안 보내면 안 바꾼다. **비울 수 없다** — 소속에는 비울 수
+                있는 필드가 없어 회원의 `phone` 같은 explicit-null 갈래가 없고, `None` 인
+                키는 채널이 이미 422 로 막는다.
+            status: `"active"`(되살리기) · `"archived"`(보관). 안 보내면 상태를 요청하지
+                않은 것이고, 그래도 ①③이 역할 변경을 위해 임시로 오갈 수 있다.
+        Raises:
+            AppException: 각 전이의 거절 사유는 그 전이를 지는 메서드가 정한다.
+        """
+        wants_active = status is not NOT_SENT and MembershipStatus(status) is MembershipStatus.ACTIVE
+        wants_archived = status is not NOT_SENT and MembershipStatus(status) is MembershipStatus.ARCHIVED
+        # 요청 전 상태를 붙잡아 둔다 — ①이 임시로 되살리면 ③에서 `is_active()` 로는
+        # "원래 보관이었나"를 더 이상 못 읽는다.
+        was_archived = not self.is_active()
+        role = StoreRole(store_role) if store_role is not NOT_SENT else None
+        # 멱등 재전이는 전이 메서드에 닿기 전에 걸린다(위 NOTE).
+        role_changes = role is not None and not self.has_role(role)
+
+        # ① 되살리기가 먼저 — `change_role` 은 보관된 소속을 거부한다. 요청이 활성화일
+        #    때뿐 아니라 **보관된 채 역할만 옮기는 요청**에서도 돌아야 한다. 후자는
+        #    임시 되살리기이고 ③이 되돌린다.
+        if was_archived and (wants_active or role_changes):
+            self.reactivate(now=now)
+
+        # ② 역할은 살아 있는 동안 옮긴다.
+        if role is not None and role_changes:
+            self.change_role(role, now=now)
+
+        # ③ 보관은 마지막 — 여기서 비활성이 되면 위 ②가 이미 끝나 있다. 요청이 보관이거나,
+        #    ①이 임시로 되살린 것(원래 보관 + 활성화 요청 아님)을 되돌리는 두 갈래다.
+        #    임시 되살리기는 U 의 불변식(mutate 전/후 스냅샷)에 안 보이므로, 보관→보관
+        #    요청이 재활성 게이트(`ensure_member_and_store_connectable`)를 건드리지 않는
+        #    구 동작이 그대로 남는다.
+        if self.is_active() and (wants_archived or (was_archived and not wants_active)):
+            self.archive(now=now)
 
     def archive(self, *, now: datetime) -> None:
         """소속을 보관한다. 되돌릴 수 있다(`reactivate`).

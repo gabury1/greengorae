@@ -7,15 +7,14 @@
       `update_membership(fields={"status": "archived"})` 로 위임하고 있었다.
 
       보관이 별도 엔드포인트(DELETE)인 것은 채널 사정이고, 저장 계층까지 갈래를 만들 이유는
-      아니다. 같은 이유로 본문 매핑도 `membership_mutation` 을 공유한다 — 이미 보관된 소속에
+      아니다. 같은 이유로 전이 매핑도 `Membership.change` 를 공유한다 — 이미 보관된 소속에
       다시 보내도 200 인 멱등 계약이 두 경로에서 갈리지 않는다.
-주요 협력자: MembershipRepository(정본 U), MembershipQueries(소속 투영).
+주요 협력자: MembershipRepository(정본 U), MembershipQueries(소속 투영), Membership(전이).
 """
 
 from uuid import UUID
 
 from app.common.clock import utc_now
-from app.core.application.membership.membership_mutations import membership_mutation
 from app.core.application.membership.read_membership import read_membership
 from app.core.application.membership.result.membership_result import MembershipResult
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
@@ -42,9 +41,9 @@ class ArchiveMembershipUsecase:
         1. 보관 요청을 엔티티 행위로 옮겨 정본 U 슬롯에 넘긴다.
         2. 커밋 뒤 투영을 읽어 결과로 옮긴다.
 
-        본문을 직접 짓지 않고 `{"status": "archived"}` 를 `membership_mutation` 에
-        태우는 이유는 PATCH 경로와 **같은 매핑**을 지나게 하기 위해서다 — 이미 보관된
-        소속에 다시 보내도 200 인 멱등 계약이 두 경로에서 갈리지 않는다.
+        `archive()` 를 직접 부르지 않고 `change(status=...)` 를 지나는 이유는 PATCH 경로와
+        **같은 갈래**를 타게 하기 위해서다 — 이미 보관된 소속에 다시 보내도 200 인 멱등
+        계약이 `archive()` 에는 없다(그쪽은 `MEMBERSHIP_CONFLICT` 다).
 
         Args:
             member_id: 인가 경계. 저장소가 락 술어에 함께 걸어, 남의 소속을 오조작하는
@@ -57,9 +56,10 @@ class ArchiveMembershipUsecase:
                 매장에 활성 owner 를 하나도 안 남기면 `LAST_OWNER_FORBIDDEN` —
                 둘 다 U 의 저장 시점 불변식이 같은 트랜잭션에서 던진다.
         """
+        now = self.clock()
         membership = self.membership_repository.update(
             member_id=member_id,
             membership_id=membership_id,
-            mutate=membership_mutation({"status": MembershipStatus.ARCHIVED.value}, now=self.clock()),
+            mutate=lambda membership: membership.change(now=now, status=MembershipStatus.ARCHIVED.value),
         )
         return read_membership(self.membership_queries, membership.id)
