@@ -25,6 +25,7 @@ import pytest
 from app.common.error import AppException, AuthErrorCode, MembershipErrorCode
 from app.core.application.membership.redeem_store_invitation_usecase import (
     RedeemStoreInvitationUsecase,
+    StoreInvitationRedeemedResult,
 )
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
 from app.core.domain.models.member.enums.store_role import StoreRole
@@ -196,7 +197,7 @@ def test_happy_path_marks_used_grants_membership_and_returns_the_joined_store():
         invitation=invitation, store=_store(), member=_member()
     )
 
-    context = _run(usecase)
+    redeemed = _run(usecase)
 
     # 원본 키가 아니라 **해시**로 찾는다 — 시크릿 지식이 포트 계약에 안 샌다.
     assert invitation_repo.find_by_calls == [InviteCode(value=CODE).hashed(secret=SECRET)]
@@ -212,14 +213,17 @@ def test_happy_path_marks_used_grants_membership_and_returns_the_joined_store():
     assert [(m.member_id, m.store_id, m.store_role) for m in membership_repo.created] == [
         (MEMBER_ID, STORE_ID, StoreRole.OWNER)
     ]
+    # 반환은 **이 유스케이스가 소유하는 결과**다(2026-08-06). 포트 계약 `SessionContextView` 를
+    # 손으로 조립해 내던 자리라, 그 되돌아감을 여기서 잠근다.
+    assert isinstance(redeemed, StoreInvitationRedeemedResult)
     # 반환은 방금 읽은 매장·회원 + 방금 만든 소속으로 조립한다 — 재조회로 미루면 회원이
     # 여러 매장에 활성일 때 "어느 매장에 합류했나"가 흔들린다.
-    assert context.store.id == STORE_ID
-    assert context.member.id == MEMBER_ID
-    assert context.member.email == "member@example.com"
-    assert context.membership.store_id == STORE_ID
-    assert context.membership.store_role == StoreRole.OWNER
-    assert context.membership.status == MembershipStatus.ACTIVE
+    assert redeemed.store_id == STORE_ID
+    assert redeemed.member_id == MEMBER_ID
+    assert redeemed.member_email == "member@example.com"
+    assert redeemed.membership.store_id == STORE_ID
+    assert redeemed.membership.store_role == StoreRole.OWNER
+    assert redeemed.membership.status == MembershipStatus.ACTIVE
     # 소진 표시와 소속 부여가 한 트랜잭션이다.
     assert uow.entered == 1
     assert uow.exited_with_exception is None
@@ -231,10 +235,10 @@ def test_staff_invitation_grants_the_role_the_invitation_carries():
         invitation=invitation, store=_store(StoreStatus.ONBOARDING), member=_member()
     )
 
-    context = _run(usecase)
+    redeemed = _run(usecase)
 
     assert membership_repo.created[0].store_role == StoreRole.STAFF
-    assert context.membership.store_role == StoreRole.STAFF
+    assert redeemed.membership.store_role == StoreRole.STAFF
 
 
 def test_unknown_code_is_invalid():
@@ -331,12 +335,12 @@ def test_a_connectable_store_lets_the_redeem_through(status):
         invitation=invitation, store=_store(status), member=_member()
     )
 
-    context = _run(usecase)
+    redeemed = _run(usecase)
 
     assert invitation.used_at == NOW
     assert repo.updated == [invitation]
     assert [(m.member_id, m.store_id) for m in membership_repo.created] == [(MEMBER_ID, STORE_ID)]
-    assert context.store.id == STORE_ID
+    assert redeemed.store_id == STORE_ID
 
 
 @pytest.mark.parametrize(

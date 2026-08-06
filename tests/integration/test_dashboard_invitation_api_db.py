@@ -317,8 +317,8 @@ def test_i2b_rate_limited_reissue_leaves_the_previous_key_alive(engine):
     # (2) 사용자가 보는 것 — 그 키로 아직 합류할 수 있다. 저장 상태보다 이쪽이 계약이다.
     with engine.begin() as conn:
         _seed_member(conn, _CONSUMER_MEMBER_ID)
-    context = _make_redeem().execute(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
-    assert context.store.id == _STORE_ID
+    redeemed = _make_redeem().execute(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
+    assert redeemed.store_id == _STORE_ID
 
 
 def test_i3_existing_owner_can_issue_and_add_another_owner(engine):
@@ -332,11 +332,11 @@ def test_i3_existing_owner_can_issue_and_add_another_owner(engine):
     with engine.begin() as conn:
         _seed_member(conn, _CONSUMER_MEMBER_ID)
 
-    context = _make_redeem().execute(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
+    redeemed = _make_redeem().execute(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
 
-    assert context.store.id == _OWNER_STORE_ID
-    assert context.membership.member_id == _CONSUMER_MEMBER_ID
-    assert context.membership.store_role == "owner"
+    assert redeemed.store_id == _OWNER_STORE_ID
+    assert redeemed.membership.member_id == _CONSUMER_MEMBER_ID
+    assert redeemed.membership.store_role == "owner"
     with engine.connect() as conn:
         roles = (
             conn.execute(
@@ -580,14 +580,14 @@ def test_i5_onboarding_store_consumption_creates_membership(engine):
     with engine.begin() as conn:
         _seed_member(conn, _CONSUMER_MEMBER_ID)
 
-    context = _make_redeem().execute(
+    redeemed = _make_redeem().execute(
         code=issued.connection_key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc)
     )
 
-    assert context.store.id == _STORE_ID
-    assert context.store.status == "ONBOARDING"
-    assert context.membership.store_role == "owner"
-    assert context.membership.status == "active"
+    assert redeemed.store_id == _STORE_ID
+    assert redeemed.store_status == "ONBOARDING"
+    assert redeemed.membership.store_role == "owner"
+    assert redeemed.membership.status == "active"
 
 
 def test_i7_staff_invite_on_onboarding_store_is_consumable(engine):
@@ -607,14 +607,14 @@ def test_i7_staff_invite_on_onboarding_store_is_consumable(engine):
             {"id": uuid4(), "s": _STORE_ID, "h": _hash_key(staff_key)},
         )
 
-    context = _make_redeem().execute(
+    redeemed = _make_redeem().execute(
         code=staff_key, member_id=_STAFF_MEMBER_ID, now=datetime.now(timezone.utc)
     )
 
-    assert context.store.id == _STORE_ID
-    assert context.store.status == "ONBOARDING"
-    assert context.membership.store_role == "staff"
-    assert context.membership.status == "active"
+    assert redeemed.store_id == _STORE_ID
+    assert redeemed.store_status == "ONBOARDING"
+    assert redeemed.membership.store_role == "staff"
+    assert redeemed.membership.status == "active"
 
 
 def test_i8_archived_store_issuance_returns_409_not_connectable(engine):
@@ -769,10 +769,10 @@ def test_i13_member_with_active_store_can_join_another_store(engine):
             {"id": uuid4(), "s": _STORE_ID, "h": _hash_key(key)},
         )
 
-    context = _make_redeem().execute(code=key, member_id=_OWNER_MEMBER_ID, now=datetime.now(timezone.utc))
+    redeemed = _make_redeem().execute(code=key, member_id=_OWNER_MEMBER_ID, now=datetime.now(timezone.utc))
 
-    assert context.membership.store_id == _STORE_ID
-    assert context.membership.status == "active"
+    assert redeemed.membership.store_id == _STORE_ID
+    assert redeemed.membership.status == "active"
     # 기존 매장 소속이 밀려나지 않고 둘 다 active 로 남는지까지 확인한다.
     with engine.begin() as conn:
         active_store_ids = {
@@ -832,10 +832,10 @@ def test_i14_rejoin_same_store_reactivates_the_archived_membership(engine):
             {"id": uuid4(), "s": _STORE_ID, "h": _hash_key(key)},
         )
 
-    context = _make_redeem().execute(code=key, member_id=_REJOIN_MEMBER_ID, now=datetime.now(timezone.utc))
+    redeemed = _make_redeem().execute(code=key, member_id=_REJOIN_MEMBER_ID, now=datetime.now(timezone.utc))
 
-    assert context.membership.status == "active"
-    assert context.membership.store_role == "staff"
+    assert redeemed.membership.status == "active"
+    assert redeemed.membership.store_role == "staff"
     with engine.connect() as conn:
         rows = (
             conn.execute(
@@ -852,7 +852,7 @@ def test_i14_rejoin_same_store_reactivates_the_archived_membership(engine):
     # 새 행을 만들지 않고 **그 행을** 되살린다 — 같은 매장 중복 행이 쌓이지 않는다.
     assert len(rows) == 1
     assert rows[0]["status"] == "active"
-    assert rows[0]["id"] == context.membership.id
+    assert rows[0]["id"] == redeemed.membership.id
     # 소진 표시와 소속 부여가 같은 트랜잭션이다.
     assert used_at is not None
 
@@ -1250,7 +1250,7 @@ def test_i20_a_failed_grant_does_not_burn_the_invitation(engine):
     # 키가 안 탔다는 것의 의미: 역할 충돌이 없는 회원은 그 키로 지금도 합류할 수 있다.
     with engine.begin() as conn:
         _seed_member(conn, _STAFF_MEMBER_ID)
-    context = _make_redeem().execute(
+    redeemed = _make_redeem().execute(
         code=conflicting_key, member_id=_STAFF_MEMBER_ID, now=datetime.now(timezone.utc)
     )
-    assert context.membership.store_role == "staff"
+    assert redeemed.membership.store_role == "staff"

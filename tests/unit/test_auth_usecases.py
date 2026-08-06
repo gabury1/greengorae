@@ -26,6 +26,9 @@ from app.core.application.auth import (
 )
 from app.core.application.auth import JoinStoreUsecase
 from app.core.application.auth.helpers.token_audit import token_id_hash
+from app.core.application.membership.redeem_store_invitation_usecase import (
+    StoreInvitationRedeemedResult,
+)
 from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.domain.services.auth.session_token_service import SessionTokenService
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
@@ -112,6 +115,29 @@ def membership_context(
             created_at=NOW,
             updated_at=NOW,
         ),
+    )
+
+
+def redeemed_result(**kwargs) -> StoreInvitationRedeemedResult:
+    """초대 소비가 돌려주는 결과 — 같은 값의 **소비 쪽 모양**이다.
+
+    위 컨텍스트에서 값을 끌어와 세운다. 두 모양이 갈라진 것은 2026-08-06 이고, 소유가 다르다
+    — 소비 유스케이스는 자기 결과를 내고, 세션 입력(`SessionContextView`)은 `JoinStoreUsecase`
+    가 옮겨 담는다. 여기서 그 값을 다시 손으로 적으면 둘이 조용히 어긋난다.
+    """
+    context = membership_context(**kwargs)
+    return StoreInvitationRedeemedResult(
+        member_id=context.member.id,
+        member_email=context.member.email,
+        member_name=context.member.name,
+        member_oauth_provider=context.member.oauth_provider,
+        member_status=context.member.status,
+        member_withdrawn_at=context.member.withdrawn_at,
+        store_id=context.store.id,
+        store_name=context.store.name,
+        store_address=context.store.address,
+        store_status=context.store.status,
+        membership=context.membership,
     )
 
 
@@ -635,26 +661,26 @@ class FakeRedeemStoreInvitationUsecase:
 
     2026-08-02 전에는 `FakeAuthPorts.redeem` 이 이 자리였다(원자 슬롯이 저장소에
     있었다). 소비 조율이 usecase 로 올라가면서 대역도 그 경계로 옮긴다 — `JoinStoreUsecase`
-    가 보는 것은 "컨텍스트를 주는 협력자" 하나다.
+    가 보는 것은 "소비 결과를 주는 협력자" 하나다.
 
     ⚠️ 이 대역은 소비 **안쪽** 규칙(초대 폐기·사용·만료, 매장·회원 상태)을 하나도 안 잰다.
     그것을 재는 자리는 `tests/unit/test_redeem_store_invitation_usecase.py`(엔티티 콜백을
     실제로 먹이는 대역)와 실 DB 그물 `tests/integration/test_dashboard_invitation_api_db.py` 다.
     """
 
-    def __init__(self, context):
-        self.context = context
+    def __init__(self, redeemed):
+        self.redeemed = redeemed
         self.calls = []
 
     def execute(self, *, code, member_id, now):
         self.calls.append((member_id, code, now))
-        return self.context
+        return self.redeemed
 
 
 def test_join_store_verifies_join_token_uses_invitation_transaction_and_issues_session():
     tokens = FakeTokenService()
     repo = FakeAuthPorts()
-    redeem = FakeRedeemStoreInvitationUsecase(membership_context())
+    redeem = FakeRedeemStoreInvitationUsecase(redeemed_result())
     # 소비 트랜잭션은 `redeem` 이 자기 안에서 지고, 세션 발급의 경계는 저장소 슬롯
     # (`replace_active`)이 진다 — 유스케이스는 어느 쪽도 열지 않는다(2026-08-04).
     usecase = JoinStoreUsecase(redeem, tokens, session_token_service(repo, tokens), clock=lambda: NOW)
@@ -682,7 +708,7 @@ def test_join_store_verifies_join_token_uses_invitation_transaction_and_issues_s
 @pytest.mark.parametrize("store_status", ["INACTIVE", "ARCHIVED"])
 def test_join_store_rejects_non_active_store_after_transaction_result(store_status):
     repo = FakeAuthPorts()
-    redeem = FakeRedeemStoreInvitationUsecase(membership_context(store_status=store_status))
+    redeem = FakeRedeemStoreInvitationUsecase(redeemed_result(store_status=store_status))
     usecase = JoinStoreUsecase(redeem, FakeTokenService(), session_token_service(repo), clock=lambda: NOW)
 
     with pytest.raises(AppException) as exc_info:
@@ -694,7 +720,7 @@ def test_join_store_rejects_non_active_store_after_transaction_result(store_stat
 def test_join_store_allows_onboarding_store_and_issues_session():
     # 연결 키는 ONBOARDING 매장에서 발급되므로, 소비 직후 세션 발급까지 통과해야 한다.
     repo = FakeAuthPorts()
-    redeem = FakeRedeemStoreInvitationUsecase(membership_context(store_status="ONBOARDING"))
+    redeem = FakeRedeemStoreInvitationUsecase(redeemed_result(store_status="ONBOARDING"))
     usecase = JoinStoreUsecase(redeem, FakeTokenService(), session_token_service(repo), clock=lambda: NOW)
 
     result = usecase.execute(join_store_token="join-store-token", invite_code="ABCD-1234")
@@ -714,9 +740,7 @@ def test_join_store_staff_invite_on_onboarding_store_creates_active_staff_member
         NOW + timedelta(minutes=15),
     )
     repo = FakeAuthPorts()
-    redeem = FakeRedeemStoreInvitationUsecase(
-        membership_context(store_status="ONBOARDING", store_role="staff")
-    )
+    redeem = FakeRedeemStoreInvitationUsecase(redeemed_result(store_status="ONBOARDING", store_role="staff"))
     usecase = JoinStoreUsecase(redeem, tokens, session_token_service(repo, tokens), clock=lambda: NOW)
 
     result = usecase.execute(join_store_token="join-store-token", invite_code="ABCD-1234")
