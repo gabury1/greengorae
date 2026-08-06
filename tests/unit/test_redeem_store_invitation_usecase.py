@@ -269,7 +269,10 @@ def test_invitation_state_decides_the_error_code(overrides, expected):
 
     assert exc_info.value.error_code == expected
     assert (membership_repo.find_by_calls, membership_repo.created) == ([], [])
-    assert uow.exited_with_exception is AppException
+    # 판정은 경계 **밖**이라 트랜잭션이 열리지도 않는다(2026-08-06 좁힘). 전에는 이 줄이
+    # `exited_with_exception is AppException` 이었는데, 그건 "넓은 블록 안에서 던졌다"는
+    # 뜻이라 롤백할 쓰기가 애초에 없었다는 사실을 오히려 가렸다.
+    assert uow.entered == 0
 
 
 def test_invitation_state_is_decided_before_the_store_and_member_state():
