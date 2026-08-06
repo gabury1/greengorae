@@ -12,6 +12,10 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-tempio}
       POSTGRES_USER: ${POSTGRES_USER:-tempio}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tempio}
+    command: >
+      -c effective_cache_size=1GB
+      -c random_page_cost=1.2
+      -c effective_io_concurrency=200
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
