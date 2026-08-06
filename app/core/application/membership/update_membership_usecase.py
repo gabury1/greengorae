@@ -12,8 +12,7 @@
 from uuid import UUID
 
 from app.common.clock import utc_now
-from app.common.error import AppException, MemberErrorCode
-from app.core.application.membership.read_membership import read_membership
+from app.common.error import AppException, MemberErrorCode, MembershipErrorCode
 from app.core.application.membership.result.membership_result import MembershipResult
 
 from app.core.ports.queries.membership_queries import MembershipQueries
@@ -70,4 +69,7 @@ class UpdateMembershipUsecase:
             membership_id=membership_id,
             mutate=lambda membership: membership.change(now=now, **fields),
         )
-        return read_membership(self.membership_queries, membership.id)
+        view = self.membership_queries.find_membership(membership.id)
+        if view is None:
+            raise AppException(MembershipErrorCode.MEMBERSHIP_NOT_FOUND)
+        return MembershipResult.of(view)

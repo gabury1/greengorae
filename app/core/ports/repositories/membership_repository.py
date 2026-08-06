@@ -31,7 +31,7 @@
   · **find(id) — 점유자 0.** 화면이 쓰는 것은 매장을 조인한 투영(`store_name`·
     `store_status`)이라 `Membership` 엔티티로는 답이 안 된다 → 조회 포트
     (`MembershipQueries.find_membership`). 쓰기 뒤 재조회도 그 포트를 탄다
-    (`application/membership/read_membership.py`). 식별자로 엔티티를 되찾아야 하는
+    (각 유스케이스가 `MembershipQueries.find_membership` 으로). 식별자로 엔티티를 되찾아야 하는
     자리가 생기면 그때 연다.
   · **find_all — 점유자 0.** 소속 목록은 위와 같은 조인 투영이고 정렬까지 얹혀 있다
     (`MembershipQueries.list_memberships`). 그리고 이 포트가 실제로 쓰는 축

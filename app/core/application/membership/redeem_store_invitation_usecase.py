@@ -40,7 +40,7 @@ class StoreInvitationRedeemedResult:
 
     NOTE **2026-08-06 전에는 이 자리가 `SessionContextView`(포트 계약)였다.** 유스케이스가
     저장소 경계의 View 를 손으로 조립하고 있었다 — View 는 저장소가 만들어 응용에 건네는
-    모양이고, 응용이 내는 모양은 응용이 소유한다(`read_membership.py` 의 같은 NOTE,
+    모양이고, 응용이 내는 모양은 응용이 소유한다(`MembershipResult.of` 가 같은 선이다,
     은수 결정 2026-08-04). 지금은 세션 컨텍스트로 옮겨 담는 일을 세션 갈래의 주인인
     `JoinStoreUsecase` 가 진다.
 

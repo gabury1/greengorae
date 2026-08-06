@@ -14,7 +14,7 @@
 from uuid import UUID
 
 from app.common.clock import utc_now
-from app.core.application.membership.read_membership import read_membership
+from app.common.error import AppException, MembershipErrorCode
 from app.core.application.membership.result.membership_result import MembershipResult
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.services.membership.membership_grant_service import MembershipGrantService
@@ -66,4 +66,7 @@ class CreateMembershipUsecase:
         )
         # 블록 **밖**이다 — 조회 포트가 자기 세션을 여니 커밋 전에 읽으면 방금 쓴 행이
         # 안 보인다. 이 줄을 위 블록 안으로 들이지 마라(모듈 docstring 의 NOTE).
-        return read_membership(self.membership_queries, membership.id)
+        view = self.membership_queries.find_membership(membership.id)
+        if view is None:
+            raise AppException(MembershipErrorCode.MEMBERSHIP_NOT_FOUND)
+        return MembershipResult.of(view)

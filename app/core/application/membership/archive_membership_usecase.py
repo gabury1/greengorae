@@ -15,7 +15,7 @@
 from uuid import UUID
 
 from app.common.clock import utc_now
-from app.core.application.membership.read_membership import read_membership
+from app.common.error import AppException, MembershipErrorCode
 from app.core.application.membership.result.membership_result import MembershipResult
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
 
@@ -62,4 +62,7 @@ class ArchiveMembershipUsecase:
             membership_id=membership_id,
             mutate=lambda membership: membership.change(now=now, status=MembershipStatus.ARCHIVED.value),
         )
-        return read_membership(self.membership_queries, membership.id)
+        view = self.membership_queries.find_membership(membership.id)
+        if view is None:
+            raise AppException(MembershipErrorCode.MEMBERSHIP_NOT_FOUND)
+        return MembershipResult.of(view)

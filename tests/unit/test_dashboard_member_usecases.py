@@ -36,7 +36,6 @@ from app.core.application.member import (
     SuspendMemberUsecase,
     UpdateMemberUsecase,
 )
-from app.core.application.membership.read_membership import read_membership
 from app.core.application.membership import (
     ArchiveMembershipUsecase,
     CreateMembershipUsecase,
@@ -818,12 +817,42 @@ def test_membership_projection_maps_a_vanished_row_to_not_found():
     """쓰기 커밋과 투영 읽기 사이에 소속이 사라지면 타입 있는 404 다.
 
     투영이 **쓰기 트랜잭션 밖**이라 실제로 열려 있는 창이고, 그래서 `assert` 가 아니라
-    `AppException` 이다(`-O` 로 사라지는 단언에 응답 계약을 맡기지 않는다). 네 유스케이스
-    (부여·수정·보관·소유이관)가 이 한 함수를 공유하므로 여기 한 줄이 넷을 함께 잰다.
+    `AppException` 이다(`-O` 로 사라지는 단언에 응답 계약을 맡기지 않는다).
+
+    NOTE 2026-08-07 까지 네 유스케이스가 `read_membership` 헬퍼를 공유해 이 한 줄이 넷을
+    함께 쟀다. 그 3줄 래퍼를 인라인하면서 각자 지게 됐고, 그래서 넷을 다 태운다 —
+    한 곳만 재면 나머지 셋에서 이 창이 조용히 열린다.
     """
+
+    # 쓰기 슬롯은 성공하고 그 뒤 투영만 비는 상태를 만든다 — 대역이 `rows` 로 답하므로
+    # 쓰기가 담아 둔 행을 걷으면 "커밋과 읽기 사이에 사라졌다" 가 된다.
+    class _VanishingQueries:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+        def find_membership(self, membership_id):
+            return None
+
     fakes = Fakes()
+    fakes.queries = _VanishingQueries(fakes.queries)
 
-    with pytest.raises(AppException) as exc:
-        read_membership(fakes.queries, MISSING_MEMBERSHIP_ID)
-
-    assert exc.value.error_code == MembershipErrorCode.MEMBERSHIP_NOT_FOUND
+    for run in (
+        lambda: CreateMembershipUsecase(fakes.grants, fakes.queries, clock=clock).execute(
+            member_id=MEMBER_ID, store_id=STORE_ID, store_role="staff"
+        ),
+        lambda: UpdateMembershipUsecase(fakes.memberships, fakes.queries, clock=clock).execute(
+            member_id=MEMBER_ID, membership_id=MEMBERSHIP_ID, fields={"store_role": "manager"}
+        ),
+        lambda: ArchiveMembershipUsecase(fakes.memberships, fakes.queries, clock=clock).execute(
+            member_id=MEMBER_ID, membership_id=MEMBERSHIP_ID
+        ),
+        lambda: TransferStoreOwnerUsecase(fakes.grants, fakes.queries, clock=clock).execute(
+            store_id=STORE_ID, member_id=MEMBER_ID
+        ),
+    ):
+        with pytest.raises(AppException) as exc:
+            run()
+        assert exc.value.error_code == MembershipErrorCode.MEMBERSHIP_NOT_FOUND

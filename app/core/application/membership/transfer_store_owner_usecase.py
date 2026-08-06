@@ -25,7 +25,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from app.common.clock import utc_now
-from app.core.application.membership.read_membership import read_membership
+from app.common.error import AppException, MembershipErrorCode
 from app.core.application.membership.result.membership_result import MembershipResult
 from app.core.domain.services.membership.membership_grant_service import MembershipGrantService
 
@@ -85,11 +85,15 @@ class TransferStoreOwnerUsecase:
             store_id=store_id,
             now=self.clock(),
         )
+        view = self.membership_queries.find_membership(owner.id)
+        if view is None:
+            raise AppException(MembershipErrorCode.MEMBERSHIP_NOT_FOUND)
+
         return OwnerTransferResult(
             store_id=store_id,
             # 쓰기 슬롯이 자기 트랜잭션으로 이미 커밋한 뒤의 읽기다 — 조회 포트는 자기
             # 세션을 열어 합류하지 않으므로 순서가 뒤집히면 방금 쓴 행이 안 보인다.
-            owner=read_membership(self.membership_queries, owner.id),
+            owner=MembershipResult.of(view),
             # 기존 owner 강등은 이 연산 범위 밖(스키마상 다중 owner 허용) → 표기하지 않는다.
             previous_owner=None,
         )

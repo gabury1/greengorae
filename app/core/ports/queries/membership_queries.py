@@ -7,7 +7,7 @@
   · 구현체 `PostgresMembershipQueries` (outbound 어댑터) — 정본 저장소
     (`PostgresMembershipRepository`)와 파일 단위로 갈라져 있다.
   · `ListMembershipsUsecase`(목록) · 회원 셋(`GetMember`·`UpdateMember`·`SuspendMember`)의
-    응답 조립 · 소속 넷(부여·수정·보관·소유이관)의 쓰기 뒤 재조회(`read_membership`).
+    응답 조립 · 소속 넷(부여·수정·보관·소유이관)의 쓰기 뒤 재조회.
   · `app.core.ports.contracts.member` (소속 read model).
 
 여기 오는 기준은 반환 타입이 아니라 **성격**이다 — `Membership` 엔티티에 `store_name`·
