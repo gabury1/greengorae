@@ -68,6 +68,7 @@ from app.common.dependencies import (
 )
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.application.control.get_control_status_usecase import ControlStatusResult
+from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.application.membership.create_store_invitation_usecase import StoreInvitationIssuedResult
 from app.core.application.membership.revoke_store_invitation_usecase import StoreInvitationRevokedResult
 from app.core.application.control.manual_control_usecase import ManualControlResult
@@ -92,7 +93,6 @@ from app.core.application.device.result import (
 )
 from app.core.ports.contracts.dashboard import (
     AirconView,
-    CommandLogView,
     DeviceSummaryView,
     HubView,
     MetricView,
@@ -433,7 +433,7 @@ def test_wire_dashboard_create_store_with_invitation(wire_app, client):
             owner_invitation=OwnerInvitationResult(
                 store_id=STORE_UUID,
                 connection_key="ABCD1234",
-                invite_role="owner",
+                invite_role=StoreRole.OWNER,
                 expires_at=DT2,
             ),
         ),
@@ -773,7 +773,7 @@ def test_wire_dashboard_issue_store_invitation(wire_app, client):
         StoreInvitationIssuedResult(
             store_id=STORE_UUID,
             connection_key="ABCD1234",
-            invite_role="owner",
+            invite_role=StoreRole.OWNER,
             expires_at=DT2,
         ),
     )
@@ -787,7 +787,7 @@ def test_wire_dashboard_revoke_store_invitation(wire_app, client):
     stub(
         wire_app,
         get_revoke_store_invitation_usecase,
-        StoreInvitationRevokedResult(store_id=STORE_UUID, invite_role="owner", revoked_count=1),
+        StoreInvitationRevokedResult(store_id=STORE_UUID, invite_role=StoreRole.OWNER, revoked_count=1),
     )
 
     response = client.delete(f"{BASE}/stores/{STORE_ID}/invitations")

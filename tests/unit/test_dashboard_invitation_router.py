@@ -13,6 +13,7 @@ from app.common.dependencies import (
 from app.common.error import AppException, MembershipErrorCode, StoreErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
+from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.application.membership.create_store_invitation_usecase import StoreInvitationIssuedResult
 from app.core.application.membership.revoke_store_invitation_usecase import StoreInvitationRevokedResult
 from app.core.application.store.store.create_store_usecase import (
@@ -101,8 +102,8 @@ def test_issue_invitation_returns_connection_key_envelope():
         result=StoreInvitationIssuedResult(
             store_id=STORE_ID,
             connection_key="ABCDEFGHJKMNPQRS",
-            invite_role="owner",
-            expires_at="2026-07-13T00:00:00+00:00",
+            invite_role=StoreRole.OWNER,
+            expires_at=datetime(2026, 7, 13, tzinfo=timezone.utc),
         )
     )
     client = build_client(usecase)
@@ -217,7 +218,7 @@ def test_delete_invitation_revokes_active_owner_key():
     revoke_usecase = FakeRevokeStoreInvitationUsecase(
         result=StoreInvitationRevokedResult(
             store_id=STORE_ID,
-            invite_role="owner",
+            invite_role=StoreRole.OWNER,
             revoked_count=1,
         )
     )

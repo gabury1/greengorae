@@ -8,9 +8,7 @@
     외부 계약이라 fixture(wire snapshot)로 형태가 고정된다.
 """
 
-from datetime import datetime
 from typing import Generic, Literal, TypeVar
-from uuid import UUID
 
 from pydantic import BaseModel
 
@@ -23,19 +21,6 @@ class SuccessResponse(BaseModel, Generic[DataT]):
     status: Literal[200] = 200  # 리터럴 200으로 고정 — 성공 봉투임을 스키마 레벨에서 못박음
     data: DataT
     message: None = None
-
-
-class StoreInvitationResponse(BaseModel):
-    store_id: UUID
-    connection_key: str
-    invite_role: str
-    expires_at: datetime
-
-
-class StoreInvitationRevokedResponse(BaseModel):
-    store_id: UUID
-    invite_role: str
-    revoked_count: int
 
 
 class ManualControlResponse(BaseModel):

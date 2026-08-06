@@ -73,8 +73,6 @@ from app.core.application.store.store.create_store_usecase import StoreCreatedRe
 from app.core.application.store.store.list_stores_usecase import StoreListResult
 from app.core.adapters.inbound.dto.dashboard_response import (
     ManualControlResponse,
-    StoreInvitationResponse,
-    StoreInvitationRevokedResponse,
     SuccessResponse,
 )
 from app.core.application.control.get_control_status_usecase import ControlStatusResult
@@ -122,7 +120,9 @@ from app.core.application import (
 )
 from app.core.application.member.result.member_detail_result import MemberDetailResult
 from app.core.application.member.list_members_usecase import MemberListResult
+from app.core.application.membership.create_store_invitation_usecase import StoreInvitationIssuedResult
 from app.core.application.membership.result.membership_result import MembershipResult
+from app.core.application.membership.revoke_store_invitation_usecase import StoreInvitationRevokedResult
 from app.core.application.membership.transfer_store_owner_usecase import OwnerTransferResult
 from app.core.application.ops.result.work_order_detail_result import WorkOrderDetailResult
 from app.core.application.ops.result.work_order_close_result import WorkOrderCloseResult
@@ -421,41 +421,26 @@ def create_aircon(
 
 @dashboard_router.post(
     "/stores/{store_id}/invitations",
-    response_model=SuccessResponse[StoreInvitationResponse],
+    response_model=SuccessResponse[StoreInvitationIssuedResult],
 )
 def issue_store_invitation(
     store_id: UUID,
     admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CreateStoreInvitationUsecase = Depends(get_create_store_invitation_usecase),
 ):
-    result = usecase.execute(store_id=store_id, created_by_member_id=admin.member_id)
-    return SuccessResponse(
-        data=StoreInvitationResponse(
-            store_id=result.store_id,
-            connection_key=result.connection_key,
-            invite_role=result.invite_role,
-            expires_at=result.expires_at,
-        )
-    )
+    return SuccessResponse(data=usecase.execute(store_id=store_id, created_by_member_id=admin.member_id))
 
 
 @dashboard_router.delete(
     "/stores/{store_id}/invitations",
-    response_model=SuccessResponse[StoreInvitationRevokedResponse],
+    response_model=SuccessResponse[StoreInvitationRevokedResult],
 )
 def revoke_store_invitation(
     store_id: UUID,
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: RevokeStoreInvitationUsecase = Depends(get_revoke_store_invitation_usecase),
 ):
-    result = usecase.execute(store_id=store_id)
-    return SuccessResponse(
-        data=StoreInvitationRevokedResponse(
-            store_id=result.store_id,
-            invite_role=result.invite_role,
-            revoked_count=result.revoked_count,
-        )
-    )
+    return SuccessResponse(data=usecase.execute(store_id=store_id))
 
 
 @dashboard_router.get("/stores/{store_id}/aircons/{aircon_id}")
@@ -667,7 +652,7 @@ def get_work_order_detail(
 
     실패: 그런 작업서가 없으면 404.
     """
-    return success(usecase.execute(work_order_id))
+    return success(usecase.execute(work_order_id=work_order_id))
 
 
 @dashboard_router.post(
@@ -683,7 +668,7 @@ def complete_work_order(
 
     실패: 그런 작업서가 없으면 404, 이미 완료·취소된 작업서면 409.
     """
-    return success(usecase.execute(work_order_id))
+    return success(usecase.execute(work_order_id=work_order_id))
 
 
 @dashboard_router.post(
@@ -705,7 +690,7 @@ def cancel_work_order(
 
     실패: 그런 작업서가 없으면 404, 이미 완료·취소된 작업서면 409.
     """
-    return success(usecase.execute(work_order_id))
+    return success(usecase.execute(work_order_id=work_order_id))
 
 
 # ── 스케줄 / 오버라이드 엔드포인트 ──────────────────────────────────────────
