@@ -529,9 +529,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             invite_code_hash_secret=settings.invite_code_hash_secret,
         ),
         revoke_store_invitation_usecase=RevokeStoreInvitationUsecase(
-            store_invitation_repository,
-            store_queries,
-            unit_of_work,
+            store_invitation_repository, store_queries
         ),
         list_aircons_with_nodes_usecase=ListAirconsWithNodesUsecase(aircon_service),
         get_aircon_detail_usecase=GetAirconDetailUsecase(aircon_service),

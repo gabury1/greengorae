@@ -342,7 +342,7 @@ def _revoke_usecase(*, open_ones=None, store_exists: bool = True):
     uow = FakeUnitOfWork()
     repo = FakeStoreInvitationRepository(uow, open_ones)
     queries = FakeStoreQueries(store_exists=store_exists)
-    usecase = RevokeStoreInvitationUsecase(repo, queries, uow, clock=clock)
+    usecase = RevokeStoreInvitationUsecase(repo, queries, clock=clock)
     return usecase, repo, queries, uow
 
 
@@ -359,7 +359,8 @@ def test_revoke_execute_revokes_owner_key():
     assert open_one.revoked_at == NOW
     assert queries.exists_calls == [STORE_ID]
     assert repo.find_all_calls[0]["invite_role"] == StoreRole.OWNER
-    assert uow.entered == 1
+    # 경계를 안 연다 — 부분 UNIQUE 가 열린 초대를 1로 고정해 쓰기가 하나뿐이다(2026-08-06).
+    assert uow.entered == 0
 
 
 def test_revoke_execute_does_not_count_an_expired_open_invitation():
@@ -427,4 +428,5 @@ def test_revoke_execute_raises_404_for_an_unknown_store():
 
     assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
     assert repo.calls_inside_uow == []
-    assert uow.exited_with_exception is AppException
+    # 존재 판정이 경계 밖이라 트랜잭션이 열리지도 않는다 — 롤백할 쓰기가 애초에 없다.
+    assert uow.entered == 0

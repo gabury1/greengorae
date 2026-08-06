@@ -188,7 +188,7 @@ def _build_client(member_id):
         uow,
         invite_code_hash_secret=INVITE_SECRET,
     )
-    revoke_usecase = RevokeStoreInvitationUsecase(invitation_repo, queries, uow)
+    revoke_usecase = RevokeStoreInvitationUsecase(invitation_repo, queries)
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(dashboard_router, prefix="/api/v1")
@@ -1018,7 +1018,7 @@ def test_i16_revoke_does_not_stamp_an_invitation_consumed_in_the_meantime(engine
         )
     invitation_repo, _store_repo, queries, uow = _consuming_wiring(engine)
 
-    revoked = RevokeStoreInvitationUsecase(invitation_repo, queries, uow).execute(store_id=_STORE_ID)
+    revoked = RevokeStoreInvitationUsecase(invitation_repo, queries).execute(store_id=_STORE_ID)
 
     with engine.connect() as conn:
         row = (
