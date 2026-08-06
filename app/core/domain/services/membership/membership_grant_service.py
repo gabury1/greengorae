@@ -150,7 +150,7 @@ class MembershipGrantService:
         #   뜻은 "역할 변경은 PATCH 로 가라"는 **안내**였는데(`c26390d` 의 메시지가 그렇게
         #   적혀 있었다), 두 창구가 같은 권한(`get_dashboard_admin_session`)이라 막아서
         #   지키는 것이 없었다. 그래서 걷고 덮어쓰게 둔다.
-        #   ⚠️ 그 결과 **부여로도 owner 를 만들 수 있다.** 지금은 그것을 막을 근거가 어디에도
+        #   NOTE 그 결과 **부여로도 owner 를 만들 수 있다.** 지금은 그것을 막을 근거가 어디에도
         #   없어서(DB 제약 0개, 코드는 오히려 "최소 1"과 다중 owner 를 지킨다) 막지 않는다.
         #   owner 를 몇으로 할지가 정해지면 이 자리가 그 규칙을 받는다.
         return self._membership_repository.update(

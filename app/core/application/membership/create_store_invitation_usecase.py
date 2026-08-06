@@ -1,47 +1,17 @@
 """application · Usecase — 매장 소유자를 초대하기 위한 1회용 연결 키를 발급한다.
 
-핵심 책임:
-  - 사람이 전화로 받아치기 쉬운 평문 연결 키 생성(혼동 문자 제거 알파벳).
-  - 그 키를 **대조 형태(해시)로 옮겨** 초대 엔티티를 세운다.
-  - **재발급 조율** — 선행 열린 초대 폐기 + 새 행 생성을 `UnitOfWork` 로 한 트랜잭션에 둔다.
-  - 평문 키를 담은 결과 DTO를 호출측(inbound 어댑터)에 1회 반환.
+사람이 전화로 받아치기 쉬운 평문 키를 만들어 대조 형태(해시)로 옮기고, 매장 상태 게이트를
+태운 뒤 재발급(선행 폐기 + 새 행)을 한 덩어리로 돌린다. 평문 키가 프로세스 밖으로 나가는
+곳은 이 반환 하나뿐이다 — 저장에는 해시만 남는다.
 
-**조율이 왜 여기로 왔나**(2026-08-02). 전에는 원자 `StoreInvitationRepository.issue` 가
-"매장 상태 판정 + 쿨다운 + 선행 폐기 + INSERT" 를 한 메서드에 묶고 있었다. 묶여 있던 이유는
-원자성이 아니라 **트랜잭션 경계가 어댑터에만 있어서**였고, `UnitOfWork` 가 그것을 푼다.
-그래서 조건은 도메인(`StoreStatus.is_connectable`)이, 조율은 여기가, 저장은 어댑터가 진다.
-그 조건을 감싸 `STORE_NOT_FOUND`/`STORE_NOT_CONNECTABLE` 을 실어 던지는 두 줄은 아래
-`execute` 에 편다 — 2026-08-06 전에는 `member_service.ensure_store_invitable` 이라는
-이름으로 도메인에 있었는데, 호출부가 여기 하나뿐이라 공유가 없었다.
-
-NOTE **재발급 규칙은 도메인 서비스가 진다** — "열린 것을 폐기하고 새로 낸다"는 업무 판단이고,
-부분 UNIQUE 는 "둘일 수 없다"까지만 말한다.
-
-⚠️ 매장 읽기는 저장값 그대로의 엄격한 재구성이라, 깨진 `schedule` JSONB 를 가진 매장에서는
-409/404 대신 번역 없는 500 이 난다. 존재만 묻는 자리(`StoreQueries.exists`)와 달리 여기는
-**상태**가 필요해 피할 수 없다.
-
-NOTE **쿨다운(30초)만 어댑터에 남았다.** 층이 아니라 **시계** 때문이다 — 술어가
-`created_at > now() - 30s` 로 DB 시계끼리 비교한다(어댑터 `_ensure_not_rate_limited`).
-그래서 429 는 아래 `create` 호출에서 나오고, 그 시점엔 선행 폐기 UPDATE 가 이미
-발행돼 있다 — 예외가 UoW 블록을 빠져나가며 **롤백**되므로 밖에서 본 결과는 전과 같다
-(429 + 아무것도 안 바뀜).
-
-**해싱이 왜 여기인가.** 원본 키를 만들어 한 번만 노출하는 일이 여기서 일어나므로, 그것을
-저장 형태로 옮기는 일도 여기다. 규칙 자체(`strip().lower()` + HMAC)는 도메인이 소유한다 —
-`InviteCode.hashed`. 소비 쪽
-(`application/membership/redeem_store_invitation_usecase.py`)이 **같은 함수·같은 시크릿**을 쓰고,
-한쪽만 고치면 발급한 키로 합류가 안 된다(예외도 로그도 없이 INVITE_INVALID 만 나온다).
-
-주요 협력자:
-  - ports.unit_of_work.UnitOfWork (폐기 + 발급의 트랜잭션 경계)
-  - ports.repositories.store_invitation_repository.StoreInvitationRepository (find_all·update·create)
-  - ports.repositories.store_repository.StoreRepository (발급 대상 매장을 엔티티로 읽는다)
-  - domain.models.store.enums.store_status.StoreStatus.is_connectable (연결 가능 조건의 정본)
-  - domain.models.member.store_invitation.StoreInvitation (발급 팩토리)
-
-반환 타입(`StoreInvitationIssuedResult`)은 이 파일 안에 산다 — 돌려주는 usecase 가 여기
-하나뿐이라 `result/` 로 가르지 않는다(Result 부품 §자리).
+- 키 생성 → 시각 한 번 읽기 → 매장 존재·상태 판정 → 재발급 → 평문 키를 실은 결과 조립.
+- 판정은 짓지 않는다: 연결 가능 조건은 `StoreStatus.is_connectable`, 해싱 규칙은
+  `InviteCode.hashed`, "열린 것을 폐기하고 새로 낸다"는 `StoreInvitationIssueService.issue`.
+- 트랜잭션은 여기서 연다(`UnitOfWork`) — 매장 판정부터 선행 폐기·INSERT 까지가 한 덩어리다.
+- NOTE 소비 쪽(`RedeemStoreInvitationUsecase`)과 **같은 함수·같은 시크릿**을 써야 한다.
+  한쪽만 고치면 발급한 키로 합류가 안 된다(예외도 로그도 없이 INVITE_INVALID 만 나온다).
+- NOTE 쿨다운(30초)만 어댑터에 남아 있다 — 술어가 DB 시계끼리 비교해서다. 그래서 429 는 선행
+  폐기 UPDATE 가 이미 발행된 뒤에 나오지만, 예외가 UoW 를 빠져나가며 롤백된다.
 """
 
 from dataclasses import dataclass
@@ -122,7 +92,7 @@ class CreateStoreInvitationUsecase:
             AppException: 매장이 없으면 `STORE_NOT_FOUND`, 연결 가능 상태가 아니면
                 `STORE_NOT_CONNECTABLE`. 쿨다운(30초) 안이면 어댑터가
                 `INVITE_RATE_LIMITED`(429)를 던지고, 그때까지 발행된 폐기 UPDATE 는
-                UoW 를 빠져나가며 롤백된다(모듈 docstring 의 NOTE).
+                UoW 를 빠져나가며 롤백된다.
         """
         connection_key = InviteCode.generate()
         created_by = UUID(created_by_member_id) if created_by_member_id else None
