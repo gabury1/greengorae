@@ -46,9 +46,10 @@ NOTE **화면 투영은 그 블록 밖에서 읽는다.** `read_membership` 은 
 
 ## 두 메서드가 갈리는 자리는 "이미 활성일 때" 하나뿐이다
 
-  · `grant` — **멱등이거나 거절이다.** 같은 역할이면 그대로 돌려주고(쓰기 없음), 다른
-    역할이면 `ACTIVE_MEMBERSHIP_ROLE_CONFLICT`. 역할 변경은 이 경로가 아니라
-    PATCH(`UpdateMembershipUsecase`)다.
+  · `grant` — **같으면 멱등, 다르면 덮어쓴다.** 같은 역할이면 쓰지 않고 그대로 돌려주고,
+    다른 역할이면 `_reach` 로 옮긴다. 2026-08-06 까지는 다른 역할을 409 로 거절했는데,
+    그 뜻이 "역할 변경은 PATCH 로 가라"는 **안내**였고 두 창구가 같은 권한이라 막아서
+    지키는 것이 없었다(아래 `grant` 의 TODO · 백로그 Q).
   · `promote_to_owner` — **승격이다.** 지금 무슨 역할이든 owner 로 올린다. 이미
     owner·active 여도 U 슬롯을 그대로 태운다: 구 `transfer_store_owner` 가 조건 없이
     UPDATE 를 발행해 `updated_at` 을 올렸고, 그 계약을 바꾸지 않는다(U 는 mutate 가
@@ -81,7 +82,6 @@ from uuid import UUID
 
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.membership import Membership
-from app.core.domain.services.membership import membership_rules_service
 from app.core.ports.repositories.membership_repository import MembershipRepository
 
 
@@ -129,27 +129,30 @@ class MembershipGrantService:
         Args:
             member_id: 붙일 회원.
             store_id: 붙일 매장.
-            role: 부여할 역할. 이미 활성인데 다르면 거절이다(모듈 docstring 의 갈림).
+            role: 부여할 역할. 이미 활성이고 같으면 **쓰지 않고** 그대로 돌려준다.
             now: 팩토리·전이가 같은 값을 쓰도록 한 번 읽어 넘긴 시각.
         Returns:
             저장된(또는 멱등이면 이미 있던) 소속 엔티티.
         Raises:
-            AppException: 이미 활성인데 요청 역할이 다르면
-                MembershipErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT. 그 밖의 실패
-                (회원·매장 게이트, 유니크 충돌)는 `create`/`update` 슬롯이 던진다.
+            AppException: 회원·매장 게이트와 유니크 충돌은 `create`/`update` 슬롯이 던진다.
+                이 메서드가 직접 던지는 것은 없다.
         """
         existing = self._membership_repository.find_by(member_id=member_id, store_id=store_id)
         if existing is None:
             return self._membership_repository.create(
                 Membership.grant(member_id=member_id, store_id=store_id, role=role, now=now)
             )
-        if existing.is_active():
-            # 조회(위 find_by)와 판정(아래 규칙 함수)을 가른다. 멱등이면 쓰지 않는다.
-            membership_rules_service.ensure_active_membership_role_matches(
-                current_role=existing.store_role.value,
-                requested_role=role.value,
-            )
+        # 같은 역할이면 **쓰지 않는다** — 한 번 더 부르나 한 번 부르나 결과가 같다.
+        if existing.is_active() and existing.has_role(role):
             return existing
+        # TODO(은수, 2026-08-06): **매장의 owner 규칙을 정해야 한다** — 백로그 Q.
+        #   여기가 2026-08-06 까지 `ACTIVE_MEMBERSHIP_ROLE_CONFLICT`(409)를 던졌다.
+        #   뜻은 "역할 변경은 PATCH 로 가라"는 **안내**였는데(`c26390d` 의 메시지가 그렇게
+        #   적혀 있었다), 두 창구가 같은 권한(`get_dashboard_admin_session`)이라 막아서
+        #   지키는 것이 없었다. 그래서 걷고 덮어쓰게 둔다.
+        #   ⚠️ 그 결과 **부여로도 owner 를 만들 수 있다.** 지금은 그것을 막을 근거가 어디에도
+        #   없어서(DB 제약 0개, 코드는 오히려 "최소 1"과 다중 owner 를 지킨다) 막지 않는다.
+        #   owner 를 몇으로 할지가 정해지면 이 자리가 그 규칙을 받는다.
         return self._membership_repository.update(
             member_id=member_id, membership_id=existing.id, mutate=_reach(role, now=now)
         )

@@ -731,22 +731,23 @@ def test_grant_builds_the_entity_and_hands_it_to_create():
     assert fakes.uow.commits == 1
 
 
-def test_grant_with_a_different_role_on_an_active_membership_is_a_conflict():
-    """멱등 갈래의 반대편 — 활성 소속에 다른 역할을 부여하면 거절이다(변경은 PATCH 다).
+def test_grant_with_a_different_role_on_an_active_membership_overwrites_it():
+    """멱등 갈래의 반대편 — 활성 소속에 다른 역할을 부여하면 **덮어쓴다**.
 
-    판정은 `membership_rules_service` 의 순수 함수가 지고 조립이 그것을 부른다. 그 호출을
-    지우면 여기가 빨개진다 — 그리고 쓰기가 하나도 안 일어난 것도 함께 잰다.
+    2026-08-06 까지 여기가 `ACTIVE_MEMBERSHIP_ROLE_CONFLICT` 로 거절했다(백로그 Q ·
+    `MembershipGrantService.grant` 의 TODO). 지금은 `_reach` 가 역할을 옮긴다.
+
+    **`update` 를 타는지**를 잰다 — `create` 를 타면 (회원, 매장) 유니크에 걸릴 것이고,
+    아무것도 안 타면 멱등 갈래가 잘못 넓어진 것이다.
     """
     fakes = Fakes()
 
-    with pytest.raises(AppException) as exc:
-        CreateMembershipUsecase(
-            fakes.grants, fakes.queries, unit_of_work=fakes.uow, clock=clock
-        ).execute(member_id=MEMBER_ID, store_id=STORE_ID, store_role="owner")
+    CreateMembershipUsecase(fakes.grants, fakes.queries, unit_of_work=fakes.uow, clock=clock).execute(
+        member_id=MEMBER_ID, store_id=STORE_ID, store_role="owner"
+    )
 
-    assert exc.value.error_code == MembershipErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT
-    assert [name for name, _ in fakes.calls if name in {"create", "update"}] == []
-    # 예외로 빠져나가도 블록은 닫힌다(롤백). 열어 둔 채 새면 다음 요청이 중첩으로 죽는다.
+    assert [name for name, _ in fakes.calls if name in {"create", "update"}] == ["update"]
+    # 경계는 정상 종료로 닫힌다. 열어 둔 채 새면 다음 요청이 중첩으로 죽는다.
     assert fakes.uow.depth == 0
 
 

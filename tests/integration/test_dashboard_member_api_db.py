@@ -813,7 +813,15 @@ def test_active_member_can_be_added_to_second_store(db_client):
     assert active_store_ids == {str(STORE_ID), str(STORE_2_ID)}
 
 
-def test_active_membership_post_conflicting_role_returns_409(db_client):
+def test_active_membership_post_with_a_different_role_overwrites_it(db_client):
+    """같은 역할이면 멱등(쓰기 없음), 다른 역할이면 **덮어쓴다**.
+
+    2026-08-06 까지 뒤쪽은 `ACTIVE_MEMBERSHIP_ROLE_CONFLICT`(409)였다. 그 규칙의 뜻이
+    "역할 변경은 PATCH 로 가라"는 안내였는데 두 창구가 같은 권한이라 막아서 지키는 것이
+    없었다(백로그 Q · `MembershipGrantService.grant` 의 TODO).
+
+    멱등 쪽이 **쓰기를 안 한다**는 것은 반환된 id 가 같은 행이라는 것으로 잰다.
+    """
     client, engine = db_client
     with engine.begin() as conn:
         conn.execute(
@@ -837,14 +845,15 @@ def test_active_membership_post_conflicting_role_returns_409(db_client):
 
     assert same_role.status_code == 200, same_role.text
     assert same_role.json()["data"]["id"] == str(MANAGER_MEMBERSHIP_ID)
-    assert conflict.status_code == 409
-    assert conflict.json()["code"] == "ACTIVE_MEMBERSHIP_ROLE_CONFLICT"
+    assert conflict.status_code == 200, conflict.text
+    # 같은 행을 덮어쓴다 — 새 소속을 만들지 않는다((회원, 매장) 유니크가 그것도 막는다).
+    assert conflict.json()["data"]["id"] == str(MANAGER_MEMBERSHIP_ID)
     with engine.connect() as conn:
         role = conn.execute(
             text("select store_role from memberships where id = :id"),
             {"id": MANAGER_MEMBERSHIP_ID},
         ).scalar_one()
-    assert role == "staff"
+    assert role == "manager"
 
 
 @pytest.mark.parametrize(
@@ -1680,20 +1689,14 @@ def test_grant_assembly_is_one_lump_r_sees_it_and_a_failure_leaves_nothing(db_cl
 
     # (1) R 이 덩어리 안을 본다.
     with uow:
-        first = grant_service.grant(
-            member_id=EXTRA_ID, store_id=STORE_2_ID, role=StoreRole.STAFF, now=now
-        )
-        second = grant_service.grant(
-            member_id=EXTRA_ID, store_id=STORE_2_ID, role=StoreRole.STAFF, now=now
-        )
+        first = grant_service.grant(member_id=EXTRA_ID, store_id=STORE_2_ID, role=StoreRole.STAFF, now=now)
+        second = grant_service.grant(member_id=EXTRA_ID, store_id=STORE_2_ID, role=StoreRole.STAFF, now=now)
     assert second.id == first.id, "같은 블록의 두 번째 부여가 첫 번째를 못 봤다"
 
     # (2) 블록이 터지면 아무것도 안 남는다.
     with pytest.raises(_Boom):
         with uow:
-            grant_service.grant(
-                member_id=MANAGER_ID, store_id=STORE_2_ID, role=StoreRole.STAFF, now=now
-            )
+            grant_service.grant(member_id=MANAGER_ID, store_id=STORE_2_ID, role=StoreRole.STAFF, now=now)
             raise _Boom
 
     with engine.connect() as conn:

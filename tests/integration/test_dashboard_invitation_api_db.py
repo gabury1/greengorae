@@ -1195,12 +1195,18 @@ def test_i20_a_failed_grant_does_not_burn_the_invitation(engine):
     소비는 `update(use)`(소진 표시) → `MembershipGrantService.grant`(소속 부여) 순서다. 그 둘이
     갈리면 초대는 탔는데 소속이 없는 회원이 남고, 그 키는 두 번 다시 못 쓴다.
 
-    부여를 **자연스럽게** 실패시킨다: `_OWNER_MEMBER_ID` 는 `_OWNER_STORE_ID` 의 활성
-    owner 다. 거기에 staff 초대를 들이밀면 조립이
-    `ACTIVE_MEMBERSHIP_ROLE_CONFLICT`(409)로 거절한다 — 파이썬 예외라 DB
-    트랜잭션이 오염되지 않으므로, 경계가 커밋으로 바뀌면 소진 표시가 **실제로 커밋된다**
-    (PK 위반 같은 DB 오류로 실패시키면 그 갈래가 안 재진다 — 세션이 이미 죽어 커밋도
-    실패하므로 롤백을 지워도 결과가 같다).
+    부여를 **자연스럽게** 실패시킨다: `_OWNER_MEMBER_ID` 는 `_OWNER_STORE_ID` 의 **유일한**
+    활성 owner 다. 거기에 staff 초대를 들이밀면 부여가 그를 staff 로 덮어쓰려 하고, 그
+    순간 U 슬롯의 저장 시점 불변식 ①(마지막 owner 방어)이 `LAST_OWNER_FORBIDDEN`(409)로
+    막는다 — **UPDATE 문을 발행하기 전**의 파이썬 예외라 DB 트랜잭션이 오염되지 않으므로,
+    경계가 커밋으로 바뀌면 소진 표시가 **실제로 커밋된다**(PK 위반 같은 DB 오류로
+    실패시키면 그 갈래가 안 재진다 — 세션이 이미 죽어 커밋도 실패하므로 롤백을 지워도
+    결과가 같다).
+
+    NOTE **2026-08-06 에 실패 수단이 바뀌었다.** 전에는 같은 픽스처가
+    `ACTIVE_MEMBERSHIP_ROLE_CONFLICT` 로 걸렸는데, 그 규칙("부여로는 역할을 못 바꾼다")을
+    걷으면서(백로그 Q) 부여가 덮어쓰게 됐다. 재는 것은 그대로 원자성이고, 실패를 만드는
+    수단만 갈렸다 — 마침 같은 픽스처가 다른 불변식에 걸린다.
 
     **뮤테이션 실측(2026-08-02):** ① `write_tx` 합류 분기 제거 · ②
     `SqlAlchemyUnitOfWork.__exit__` 롤백→커밋 · ③ usecase 의 `with` 벗기기 —
@@ -1225,7 +1231,7 @@ def test_i20_a_failed_grant_does_not_burn_the_invitation(engine):
             code=conflicting_key, member_id=_OWNER_MEMBER_ID, now=datetime.now(timezone.utc)
         )
 
-    assert exc_info.value.error_code == MembershipErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT
+    assert exc_info.value.error_code == MembershipErrorCode.LAST_OWNER_FORBIDDEN
     with engine.connect() as conn:
         used_at = conn.execute(
             text("select used_at from store_invitations where code_hash = :h"),
