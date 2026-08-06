@@ -588,7 +588,8 @@ _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str
     ),
     # 2026-08-02: Membership 이 C 를 열었다. 구 원자 둘(`grant`·`transfer_owner`)이
     # `Membership.grant` 팩토리를 어댑터에서 부르고 있었고, 그 조립이 `UnitOfWork` 를 타고
-    # `application/membership/membership_grants.py` 로 올라가면서 저장만 남았다.
+    # 위로 올라가면서 저장만 남았다(2026-08-06 이후의 자리는
+    # `domain/services/membership/membership_grant_service.py`).
     # ⚠️ **`memberships` INSERT 를 이 등록부가 다 보지는 않는다.** dev 전용 `dev_seed` 의
     # `pg_insert(memberships_t)` 는 아무도 안 본다(Member·Store 행과 같은 유보). 범주별
     # 목록과 세는 명령은 `postgres_membership_repository.create` docstring 에 있다.
@@ -1115,7 +1116,8 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
 # `find_node_by_aircon_and_type` 은 슬롯이 아니라 원자 `claim_slot` 안으로 들어갔다.
 #
 # **2026-08-02 로 초대가 들어왔다** — `postgres_store_invitation_repository.find_by(*, code_hash)`
-# 와 그 호출부(`RedeemStoreInvitationUsecase.execute`). 근거: `uq_store_invitations_code_hash`
+# 와 그 호출부(`RedeemStoreInvitationUsecase.execute` (2)). 근거:
+# `uq_store_invitations_code_hash`
 # 는 `postgresql_where` 가 없는 **전면 유니크**이고 `code_hash` 컬럼도 NOT NULL 이다
 # (orm/invitation.py). 같은 테이블의 `uq_store_invitations_open_per_store_role` 은 부분
 # 유니크라 아래 `_CONDITIONAL_UNIQUE_INDEXES` 에 있고 후보가 아니다 — 그래서 "열린 초대

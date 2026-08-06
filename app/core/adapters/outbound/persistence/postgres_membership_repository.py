@@ -13,8 +13,9 @@ container 소유의 단일 `sessionmaker` 를 주입받는다 — `write_tx()` �
 `grant`·`transfer_owner` 가 이 파일에서 걷혔다. 둘은 `Membership.grant` **팩토리를 직접
 불렀고**(도메인 지식이 저장소 안에 있었다는 뜻), 그렇게 묶여 있던 이유는 원자성이 아니라
 트랜잭션 경계가 어댑터에만 있어서였다. 그 경계를 `UnitOfWork` 가 조율 층으로 올리면서
-조립은 `application/membership/membership_grants.py` 로, 저장은 이 파일의 정본 슬롯
-셋(`create`·`find_by`·`update`)으로 갈렸다.
+조립은 응용 헬퍼로, 저장은 이 파일의 정본 슬롯 셋(`create`·`find_by`·`update`)으로 갈렸다.
+그 조립은 2026-08-06 에 다시 도메인으로 올라갔다 —
+`domain/services/membership/membership_grant_service.py` 의 `MembershipGrantService`.
 
 ⚠️ **`memberships` 로 가는 운영 INSERT 는 이제 이 파일의 `create` 뿐이다.** 공유 헬퍼
 `membership_helpers.insert_membership` 이 두 번째 자리였는데, 그것을 부르던 원자 셋

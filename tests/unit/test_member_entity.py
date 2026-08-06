@@ -1,10 +1,12 @@
 """Member 엔티티가 스스로 답하는 판정들의 단위 테스트.
 
-"이 회원을 쓸 수 있나"는 지금 세 이름으로 흩어져 있다 —
+"이 회원을 쓸 수 있나"는 전에 세 이름으로 흩어져 있었다 —
 `member_service.ensure_invitation_member_allowed`(초대 수락 경로),
 `membership_rules_service.ensure_member_connectable`(대시보드 경로),
 `membership_helpers._fetch_member_connectable`(어댑터가 SQL로 직접).
 셋 다 조건은 `status == "active" and withdrawn_at is None` 하나인데, 각자 알고 있었다.
+첫째는 2026-08-06 에 걷혔다 — 유일한 호출부가 `Member.is_usable()` 을 직접 부르는
+두 줄이 됐다(`RedeemStoreInvitationUsecase.execute` (4)).
 
 그 조건을 엔티티로 되찾는다. 회원 자신의 필드만 보면 답이 나오므로 엔티티 몫이다
 (같은 잣대로, "이 회원이 어느 매장 owner인가"는 Membership 을 봐야 알기에 도메인 서비스에 남는다).

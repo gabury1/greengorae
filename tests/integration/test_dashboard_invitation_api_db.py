@@ -57,6 +57,7 @@ from app.core.adapters.outbound.persistence.postgres_store_invitation_repository
 from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
 from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
+from app.core.domain.services.membership.membership_grant_service import MembershipGrantService
 from app.core.domain.services.membership.store_invitation_issue_service import (
     StoreInvitationIssueService,
 )
@@ -173,7 +174,7 @@ def _make_redeem() -> RedeemStoreInvitationUsecase:
         invitation_repo,
         store_repo,
         member_repo,
-        membership_repo,
+        MembershipGrantService(membership_repo),
         uow,
         invite_code_hash_secret=INVITE_SECRET,
     )
@@ -791,12 +792,12 @@ def test_i13_member_with_active_store_can_join_another_store(engine):
 # `uq_memberships_member_id_store_id` 를 위반해 `AUTH_MEMBER_ALREADY_HAS_STORE`(409)가 나갔다.
 # 즉 **한 번 나간 매장에는 초대로 다시 못 들어왔다.**
 #
-# 소비 조율이 usecase 로 올라오면서 소속 부여는 대시보드 부여와 **같은 조립**
-# (`app/core/application/membership/membership_grants.py`)이 진다. 그 조립이 "보관된 행이
-# 있으면 되살리고 없으면 만든다" 는 재활성 분기를 들고 있어, 같은 요청이 이제
+# 소비 조율이 저장소 밖으로 올라오면서 소속 부여는 대시보드 부여와 **같은 조립**
+# (`app/core/domain/services/membership/membership_grant_service.py`)이 진다. 그 조립이
+# "보관된 행이 있으면 되살리고 없으면 만든다" 는 재활성 분기를 들고 있어, 같은 요청이 이제
 # **200 + active 소속**이 된다. 소속을 만드는 규칙이 경로마다 갈리지 않는다는 것이 이
-# 전환의 이득이고, 그 대가가 이 응답 변화다. 되돌리려면 여기가 아니라 그 모듈의
-# `grant_in_transaction` 이 타는 재활성 분기(`_reach` → `MembershipRepository.update`)를
+# 전환의 이득이고, 그 대가가 이 응답 변화다. 되돌리려면 여기가 아니라 그 서비스의
+# `grant` 가 타는 재활성 분기(`_reach` → `MembershipRepository.update`)를
 # 봐야 한다 — 저장소 원자 `MembershipRepository.grant` 는 같은 판에 걷혔고 지금 없다.
 #
 # 그 코드는 2026-08-06 에 카탈로그에서도 걷혔다 — 그것을 내던
@@ -1177,7 +1178,7 @@ def test_i19_redeem_holds_one_connection_at_a_time(engine):
         invitation_repo,
         store_repo,
         member_repo,
-        membership_repo,
+        MembershipGrantService(membership_repo),
         uow,
         invite_code_hash_secret=INVITE_SECRET,
     )
@@ -1191,7 +1192,7 @@ def test_i19_redeem_holds_one_connection_at_a_time(engine):
 def test_i20_a_failed_grant_does_not_burn_the_invitation(engine):
     """**소진만 커밋되고 소속이 안 생기는 창**을 닫았는지 잰다(소비 usecase docstring).
 
-    소비는 `update(use)`(소진 표시) → `grant_in_transaction`(소속 부여) 순서다. 그 둘이
+    소비는 `update(use)`(소진 표시) → `MembershipGrantService.grant`(소속 부여) 순서다. 그 둘이
     갈리면 초대는 탔는데 소속이 없는 회원이 남고, 그 키는 두 번 다시 못 쓴다.
 
     부여를 **자연스럽게** 실패시킨다: `_OWNER_MEMBER_ID` 는 `_OWNER_STORE_ID` 의 활성

@@ -44,17 +44,19 @@
                 repo.update(one.id, lambda i: i.revoke(now=now))
 
     소비 — `application/membership/redeem_store_invitation_usecase.py`
+        # 2026-08-06: 경계는 유스케이스가 쥔다.
         with uow:
             invitation = repo.find_by(code_hash=…)
             invitation.ensure_usable(now=now)          # 판정은 엔티티
             if not store.status.is_connectable: raise STORE_NOT_ACTIVE  # 조건은 enum
-            ensure_invitation_member_allowed(…)        # 회원 쪽은 도메인 서비스
+            if not member.is_usable(): raise MEMBER_NOT_ALLOWED         # 회원도 엔티티
+            # 아래 콜백의 `use` 가 **잠긴 행 위에서** `ensure_usable` 을 다시 건다 —
+            # 위 판정의 재판정이다.
             repo.update(invitation.id, lambda i: i.use(now=now))
             # 2026-08-02: `MembershipRepository.grant` 원자는 걷혔다. 같은 세 갈래
-            # (신규·멱등·재활성)를 조립한 자리가 아래로 옮겨졌다. `grant` 는 자기가
-            # `with uow:` 를 열므로 여기서 부르면 중첩 거절(RuntimeError)이다 —
-            # 경계를 안 여는 짝을 부른다.
-            membership_grants.grant_in_transaction(membership_repository, member_id=…, …)
+            # (신규·멱등·재활성)를 조립한 자리가 도메인 서비스로 옮겨졌다. 그쪽은
+            # 경계를 안 여므로 이 블록 안에서 그대로 부른다(열면 중첩 거절이다).
+            membership_grant_service.grant(member_id=…, …)
 
 ⚠️ **폐기 경로가 하나로 합쳐지는 것이 이 판의 핵심 이득이다.** 전에는 `revoke` 와
 `issue` 안의 `_revoke_open_for_reissue` 가 각각 `.values(revoked_at=func.now())` 를 발행했다.

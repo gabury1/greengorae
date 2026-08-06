@@ -5,13 +5,13 @@
 
 - 해시 변환 → 초대 조회 → 엔티티 판정 → 매장·회원 판정 → 소진 → 소속 부여 → 컨텍스트 조립.
 - 판정은 짓지 않는다. 초대 한 행은 `StoreInvitation.ensure_usable`, 매장 상태는
-  `StoreStatus.is_connectable`, 회원은 `member_service.ensure_invitation_member_allowed`,
-  소속 부여 규칙은 `membership_grants` 가 진다. 매장 쪽은 조건을 묻고 이 경로의 코드를
+  `StoreStatus.is_connectable`, 회원은 `Member.is_usable`, 소속 부여 규칙은
+  `MembershipGrantService.grant` 가 진다. 매장 쪽은 조건을 묻고 이 경로의 코드를
   싣는 것이 전부라 여기서 두 줄로 편다 — 2026-08-06 전에는 그 두 줄이
   `member_service.ensure_invitation_store_active` 라는 이름으로 도메인에 있었는데,
   호출부가 여기 하나뿐이라 공유가 없었다.
-- 트랜잭션은 **여기서 연다**(`UnitOfWork`). 그래서 소속 부여는 경계를 안 여는 쪽
-  (`grant_in_transaction`)을 부른다 — `grant` 를 부르면 중첩 거절이다.
+- 트랜잭션은 **여기서 연다**(`UnitOfWork`). 그래서 소속 부여는 경계를 안 여는
+  `MembershipGrantService.grant` 를 부른다.
 - NOTE **판정 순서가 곧 에러 코드 계약이다**: 초대(폐기 → 사용 → 만료) → 매장 → 회원.
   구 진단 헬퍼가 쓰던 순서를 그대로 지킨다. 바꾸면 같은 요청이 다른 코드를 받는다.
 - NOTE **반환은 방금 만든 값으로 조립한다.** 커밋 뒤 재조회로 미루면 "어느 매장에 합류했나"가
@@ -26,7 +26,7 @@
   무엇인지가 아니다. 같은 날 걷어낸 `Auth*` 접두와 같은 결함이다.
 - NOTE **아직 유스케이스가 유스케이스를 부른다** — `JoinStoreUsecase` 가 여기를 직접
   호출한다(`Usecase.md` §2 위반: *"공유할 조립은 헬퍼로 뺀다"*). 자리를 옮겼으니 다음은
-  그 형태다 — `membership_grants` 처럼 이 갈래의 조립 모듈로 접는 쪽이 후보다.
+  그 형태다 — 초대 소비 갈래의 조립 모듈로 접는 쪽이 후보다.
 - NOTE 구 원자 `StoreInvitationRepository.redeem` 이 있던 자리다(2026-08-02 전환). 그 슬롯은
   세 테이블을 조인해 `WHERE` 절에 도메인 판정을 통째로 싣고 있었고, 그 탓에 같은 규칙이
   **세 벌**로 살았다(엔티티 · WHERE 절 · 진단 헬퍼). 그중 둘은 시계까지 갈려 있었다.
@@ -36,16 +36,14 @@ from datetime import datetime
 from uuid import UUID
 
 from app.common.error import AppException, AuthErrorCode, MembershipErrorCode
-from app.core.application.membership.membership_grants import grant_in_transaction
+from app.core.domain.models.member.store_invitation import InviteCode
+from app.core.domain.services.membership.membership_grant_service import MembershipGrantService
 from app.core.ports.contracts.session import (
-    SessionMemberView,
     SessionContextView,
+    SessionMemberView,
     SessionStoreView,
 )
-from app.core.domain.services.member_service import ensure_invitation_member_allowed
 from app.core.ports.repositories.member_repository import MemberRepository
-from app.core.ports.repositories.membership_repository import MembershipRepository
-from app.core.domain.models.member.store_invitation import InviteCode
 from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository
 from app.core.ports.repositories.store_repository import StoreRepository
 from app.core.ports.unit_of_work import UnitOfWork
@@ -57,7 +55,7 @@ class RedeemStoreInvitationUsecase:
         store_invitation_repository: StoreInvitationRepository,
         store_repository: StoreRepository,
         member_repository: MemberRepository,
-        membership_repository: MembershipRepository,
+        membership_grant_service: MembershipGrantService,
         unit_of_work: UnitOfWork,
         *,
         invite_code_hash_secret: str,
@@ -65,7 +63,7 @@ class RedeemStoreInvitationUsecase:
         self._store_invitation_repository = store_invitation_repository
         self._store_repository = store_repository
         self._member_repository = member_repository
-        self._membership_repository = membership_repository
+        self._membership_grant_service = membership_grant_service
         self._unit_of_work = unit_of_work
         # 발급 쪽(`CreateStoreInvitationUsecase`)과 **같은 값**이어야 한다 — 갈리면 발급한
         # 키로 합류가 안 되고, 예외도 로그도 없이 INVITE_INVALID 만 나온다.
@@ -109,7 +107,7 @@ class RedeemStoreInvitationUsecase:
             invitation.ensure_usable(now=now)
 
             # 4 매장·회원 상태는 초대 한 행 밖의 판정이라 초대 엔티티가 지지 않는다 —
-            #   매장은 `StoreStatus.is_connectable`(조건의 정본), 회원은 도메인 서비스.
+            #   매장은 `StoreStatus.is_connectable`(조건의 정본), 회원은 `Member.is_usable`.
             #   행 자체가 없으면 "그런 초대는 못 쓴다" 로 접는다 — 구 판본도 조인이
             #   한쪽이라도 비면 INVITE_INVALID 였다(FK 가 있어 도달은 사실상 없다).
             #   NOTE 이 읽기는 저장값 그대로의 **엄격한 재구성**이라, 깨진 `schedule`
@@ -126,18 +124,18 @@ class RedeemStoreInvitationUsecase:
             member = self._member_repository.find(member_id)
             if member is None:
                 raise AppException(MembershipErrorCode.INVITE_INVALID)
-            ensure_invitation_member_allowed(member.status, member.withdrawn_at)
+            if not member.is_usable():
+                raise AppException(AuthErrorCode.MEMBER_NOT_ALLOWED)
 
             # 5 소진 표시. **되돌릴 수 없는 지점이다.** 콜백 안의 `use` 가 **잠긴 행 위에서**
             #   `ensure_usable` 을 다시 걸므로, 3 과 여기 사이에 다른 소비가 끼어들면 그쪽이
             #   거절된다 — 같은 키로 두 소속이 생기지 않는다.
             self._store_invitation_repository.update(invitation.id, lambda entity: entity.use(now=now))
 
-            # 6 소속 부여. **엔티티 팩토리도 재활성 분기도 그 조립이 쥔다** — 여기서
-            #   `Membership.grant` 를 직접 세우면 `membership_grants` 와 규칙이 갈린다.
-            #   경계를 안 여는 쪽을 부른다: 이 블록이 이미 그 경계다(모듈 docstring).
-            membership = grant_in_transaction(
-                self._membership_repository,
+            # 6 소속 부여. **엔티티 팩토리도 재활성 분기도 그 도메인 서비스가 쥔다** —
+            #   여기서 `Membership.grant` 를 직접 세우면 규칙이 두 벌로 갈린다.
+            #   경계를 안 여는 서비스다: 이 블록이 이미 그 경계다(모듈 docstring).
+            membership = self._membership_grant_service.grant(
                 member_id=member_id,
                 store_id=invitation.store_id,
                 role=invitation.invite_role,

@@ -55,7 +55,7 @@ class AuthErrorCode(BaseErrorCode):
     # `MembershipErrorCode.MEMBERSHIP_CONFLICT` 로 옮긴다. 같은 매장 재가입은 충돌이 아니라
     # 재활성(200)이 됐다 — `tests/integration/test_dashboard_invitation_api_db.py` 의 I-7 이
     # 그 계약 변경을 적는다. 던지는 자리가 0인 이름을 카탈로그에 두면 다음 사람이 그것을
-    # 채우려다 계약을 조용히 바꾼다(`membership_grants.promote_to_owner` 가 `from_member_id`
+    # 채우려다 계약을 조용히 바꾼다(`MembershipGrantService.promote_to_owner` 가 `from_member_id`
     # 를 안 두는 이유와 같다). 되살릴 일이 생기면 새로 세우는 쪽이 싸다.
     AUTH_REFRESH_TOKEN_REVOKED = (HTTPStatus.UNAUTHORIZED, "폐기된 refresh token입니다")
     # 클라이언트 잘못이 아닌 서버 측 설정 미비(예: 서명 키·provider 시크릿 누락)라 500.

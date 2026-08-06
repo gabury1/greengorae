@@ -2,8 +2,12 @@
 
 **왜 이 파일이 생겼나**(2026-08-02). 소비 규칙이 전에는 원자 `StoreInvitationRepository.redeem`
 의 SELECT `WHERE` 절에 있었고, 그래서 그것을 재는 그물이 어댑터 단위 테스트와 실 DB 통합
-테스트뿐이었다. 규칙이 usecase 로 올라온 지금 **그 층에 그물이 없으면**, 엔티티 가드
+테스트뿐이었다. 규칙이 위로 올라온 지금 **그 층에 그물이 없으면**, 엔티티 가드
 (`ensure_usable`)를 지웠을 때 엔티티 테스트만 빨개지고 운영 경로는 조용히 통과한다.
+
+2026-08-06 에 부여 갈래는 `MembershipGrantService.grant` 로 올라갔지만, 순서·조회·판정과
+**트랜잭션 경계**는 다시 이 유스케이스가 쥔다. `_usecase()` 는 그 부여 서비스를 진짜로
+세워 유스케이스에 물린다 — 재는 대상은 소비 경로의 순서와 경계 자체다.
 
 그래서 이 파일이 재는 것은 "어느 SQL 이 나갔나" 가 아니라 **판정의 순서와 코드**다:
 초대(폐기 → 사용 → 만료) → 매장 상태 → 회원 상태. 그 순서가 곧 에러 코드 계약이다.
@@ -30,6 +34,7 @@ from app.core.domain.models.member.store_invitation import StoreInvitation
 from app.core.domain.models.store.enums.store_status import StoreStatus
 from app.core.domain.models.store.store import Store
 from app.core.domain.models.member.store_invitation import InviteCode
+from app.core.domain.services.membership.membership_grant_service import MembershipGrantService
 
 SECRET = "test-invite-secret"
 NOW = datetime(2026, 7, 9, tzinfo=timezone.utc)
@@ -125,11 +130,11 @@ class FakeMemberRepository:
 
 
 class FakeMembershipRepository:
-    """정본 3슬롯 대역 — `membership_grants.grant_in_transaction` 을 **실제로 태운다**.
+    """정본 3슬롯 대역 — `MembershipGrantService.grant` 를 **실제로 태운다**.
 
     2026-08-02 전에는 이 자리가 저장소 원자 `grant` 하나였고, 대역도 인자를 받아쓰기만
-    했다. 그 원자가 걷히면서 조립(`find_by` → `create`/`update`)이 응용 층으로 올라갔으므로
-    대역도 세 슬롯을 갖는다 — **행을 실제로 들고 있어야** 신규·멱등·재활성 갈래가 갈린다.
+    했다. 그 원자가 걷히면서 조립(`find_by` → `create`/`update`)이 응용 헬퍼로, 다시
+    2026-08-06 에 도메인 서비스로 올라갔으므로 대역도 세 슬롯을 갖는다 — **행을 실제로 들고 있어야** 신규·멱등·재활성 갈래가 갈린다.
     인자만 담아 두면 이 파일의 테스트가 조립을 하나도 안 재게 된다(이 레포에서 두 번 난 사고).
     """
 
@@ -159,6 +164,14 @@ class FakeMembershipRepository:
 
 
 def _usecase(*, invitation=None, store=None, member=None):
+    """유스케이스를 실제 부여 서비스와 함께 세운다 — 대역으로 가르지 않는다.
+
+    부여 규칙을 대역으로 바꾸면 신규·멱등·재활성 갈래가 전부 사라진다. 그래서 진짜
+    `MembershipGrantService` 를 세우고 **저장소 네 개만** 대역으로 둔다.
+
+    `uow` 는 유스케이스가 받는다. 아래 테스트들이 쥐고 있는 것은 이 소비 유스케이스가
+    여는 경계다.
+    """
     uow = FakeUnitOfWork()
     invitation_repo = FakeStoreInvitationRepository(invitation)
     membership_repo = FakeMembershipRepository()
@@ -166,7 +179,7 @@ def _usecase(*, invitation=None, store=None, member=None):
         invitation_repo,
         FakeStoreRepository(store),
         FakeMemberRepository(member),
-        membership_repo,
+        MembershipGrantService(membership_repo),
         uow,
         invite_code_hash_secret=SECRET,
     )
@@ -191,7 +204,7 @@ def test_happy_path_marks_used_grants_membership_and_returns_the_joined_store():
     # 소진 시각은 엔티티가 정한 앱 시계 값이다(구 SQL 은 `func.now()` 였다).
     assert invitation.used_at == NOW
     assert invitation_repo.updated == [invitation]
-    # 소속 부여는 조립(`membership_grants.grant_in_transaction`)에 맡긴다 — 역할은
+    # 소속 부여는 `MembershipGrantService.grant` 에 맡긴다 — 역할은
     # **초대가** 정한다. 여기 대역은 행을 실제로 들고 있으므로 "없어서 새로 만들었다"
     # 갈래를 탄 것이 `created` 로 보인다.
     assert membership_repo.find_by_calls == [(MEMBER_ID, STORE_ID)]
@@ -262,7 +275,7 @@ def test_invitation_state_decides_the_error_code(overrides, expected):
 def test_invitation_state_is_decided_before_the_store_and_member_state():
     """판정 **순서**가 곧 에러 코드 계약이다 — 초대 → 매장 → 회원.
 
-    이 어서션이 usecase 의 `invitation.ensure_usable(now=now)` 한 줄을 잰다. 그 줄을 지워도
+    이 어서션이 소비 서비스의 `invitation.ensure_usable(now=now)` 한 줄을 잰다. 그 줄을 지워도
     `update` 안의 `use` 가 같은 코드를 던지므로 대부분의 케이스는 안 바뀌지만, **못 쓰는
     초대 + 못 쓰는 매장**이 겹치면 답이 바뀐다(폐기된 키인데 "활성 매장이 아닙니다"가 나간다).
     """

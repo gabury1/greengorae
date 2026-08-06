@@ -1,9 +1,10 @@
 """StoreInvitationRepository 포트의 Postgres 어댑터 — 매장 연결 키 한 행.
 
 **2026-08-02: 원자 셋(`issue`·`revoke`·`redeem`)이 정본 4슬롯(C/R/R/U)이 됐다.**
-조율(선행 폐기 → 발급 · 폐기 · 소비)은 여기 없다 — `UnitOfWork` 로 usecase 가 진다
+조율(선행 폐기 → 발급 · 폐기 · 소비)은 여기 없다 — `UnitOfWork` 로 위층이 진다
 (`application/membership/create_store_invitation_usecase.py` ·
-`.../revoke_store_invitation_usecase.py` · `application/membership/redeem_store_invitation_usecase.py`).
+`.../revoke_store_invitation_usecase.py` ·
+`application/membership/redeem_store_invitation_usecase.py`). 소비도 유즈케이스가 경계를 연다.
 
 **초대코드 해싱 시크릿을 더 이상 소유하지 않는다.** 포트 `find_by` 가 원본 키가 아니라
 `code_hash` 를 받으므로 원본 → 해시 변환은 부르는 쪽 몫이고, 규칙 자체는 도메인이 쥔다
@@ -12,9 +13,9 @@
 로그도 없이 `INVITE_INVALID` 만 나온다. 배선이 container 한 곳인 이유가 그것이다.
 
 **업무 판정이 여기 없다.** 매장 연결 가능(`StoreStatus.is_connectable`), 초대의
-폐기·사용·만료(`StoreInvitation.ensure_usable`), 회원 상태(`ensure_invitation_member_allowed`)는
-전부 엔티티·enum·도메인 서비스가 지고 usecase 가 트랜잭션 안에서 태운다(매장 존재는
-usecase 가 읽은 결과로 직접 `STORE_NOT_FOUND` 를 던진다). 전 판본은 그 규칙이
+폐기·사용·만료(`StoreInvitation.ensure_usable`), 회원 상태(`Member.is_usable`)는
+전부 엔티티·enum 이 지고 위층이 트랜잭션 안에서 태운다(매장 존재는 그 층이 읽은
+결과로 직접 `INVITE_INVALID` 를 던진다). 전 판본은 그 규칙이
 **세 벌**이었다(엔티티 · SELECT WHERE · 실패 진단 헬퍼) — 그중 둘은 시계까지 갈려 있었다.
 
 ⚠️ **딱 하나 남았다: 30초 재발급 쿨다운**(`_ensure_not_rate_limited`). 이 판정만 여기

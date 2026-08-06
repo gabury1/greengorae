@@ -144,8 +144,11 @@ class CreateStoreUsecase:
                 )
             )
 
-            # 4 요청했으면 같은 덩어리 안에서 발급한다. 도메인 서비스는 경계를 안 연다 —
-            #   여기가 이미 그 경계다.
+            # 4 요청했으면 같은 덩어리 안에서 발급한다.
+            #   **경계가 왜 여기 있나** — 규약상 여는 자리는 도메인 서비스다(`Service.md` §8).
+            #   여기가 예외인 이유 둘: 경계 안이 쓰기뿐이라(3·4) 내려보내도 도메인 서비스가
+            #   소유할 판정이 없고, store 와 membership **두 도메인에 걸쳐** 있어서 내리면
+            #   store 서비스가 membership 서비스를 부르게 된다.
             invitation = None
             if connection_key is not None:
                 created = self._invitation_issue_service.issue(

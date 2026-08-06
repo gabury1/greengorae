@@ -2,9 +2,11 @@
 
 `AdminMembershipRepository`(대시보드 채널 이름)에서 갈라져 나왔다. 같은 `memberships`
 테이블을 초대 소비 경로도 쓰는데, 채널로 포트를 가르면 같은 엔티티에 포트가 둘이 된다.
-2026-08-02 로 그 채널 구분이 실제로 사라졌다 — 소비 조율(`RedeemStoreInvitationUsecase`)이
-대시보드 부여와 **같은 조립**(`application/membership/membership_grants`)을 부르고, 그 조립이
-이 포트의 슬롯 셋을 탄다.
+2026-08-02 로 그 채널 구분이 실제로 사라졌다 — 소비 경로가 대시보드 부여와 **같은 조립**을
+부르고, 그 조립이 이 포트의 슬롯 셋을 탄다. 2026-08-06 에 그 조립은 응용 헬퍼에서
+도메인 서비스(`domain/services/membership/membership_grant_service.MembershipGrantService`)로
+올라갔고, 부르는 쪽은 셋이다 — `CreateMembershipUsecase` · `TransferStoreOwnerUsecase` ·
+`RedeemStoreInvitationUsecase`.
 
 ## 2026-08-02 — 원자 둘(`grant`·`transfer_owner`)이 정본 슬롯으로 접혔다
 
@@ -16,11 +18,13 @@
 원자로 묶여 있던 이유는 원자성이 아니라 **트랜잭션 경계가 어댑터에만 있어서**였다.
 `UnitOfWork`(`ports/unit_of_work.py`)가 그 경계를 조율 층으로 올리면서 셋으로 갈린다:
 
-    부여(신규 / 멱등 / 재활성)   `application/membership/membership_grants.grant`
-    owner 이전(신규 / 승격)      `application/membership/membership_grants.promote_to_owner`
+    부여(신규 / 멱등 / 재활성)   `MembershipGrantService.grant`
+    owner 이전(신규 / 승격)      `MembershipGrantService.promote_to_owner`
     조립에 쓰는 되찾기           이 포트의 `find_by`
 
-조립 모양은 그 모듈이 들고 있다. 이 포트가 지는 것은 슬롯 셋의 계약뿐이다.
+조립 모양은 그 서비스가 들고 있다(2026-08-06 에 `application/membership/membership_grants.py`
+에서 `domain/services/membership/membership_grant_service.py` 로 올라갔다). 이 포트가 지는
+것은 슬롯 셋의 계약뿐이다.
 
 ## 열린 슬롯은 C · find_by · U 셋이다. 나머지는 비운다
 
@@ -141,7 +145,7 @@ class MembershipRepository(Protocol):
         그리고 이 값은 엔티티에서 파생된 것이 아니라 **클라이언트가 따로 주는 값**이다 —
         라우트가 `/dashboard/users/{member_id}/memberships/{membership_id}` 라 둘이 각각
         오고, 경계를 안 걸면 `PATCH /users/{A}/memberships/{B의 소속 id}` 가 통한다.
-        `membership_grants` 처럼 바로 위에서 `find_by(member_id=…)` 로 찾은 행을 넘기는
+        `MembershipGrantService` 처럼 바로 위에서 `find_by(member_id=…)` 로 찾은 행을 넘기는
         호출부에서는 값이 겹치지만, 그 조회는 잠그지 않으므로 여기서 다시 거는 것이 재확인이다.
 
         **저장 시점 불변식 둘**을 mutate 전/후 스냅샷 비교로 같은 트랜잭션에서 건다:

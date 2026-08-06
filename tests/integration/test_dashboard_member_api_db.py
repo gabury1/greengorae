@@ -45,8 +45,8 @@ from app.core.application.membership import (
     TransferStoreOwnerUsecase,
     UpdateMembershipUsecase,
 )
-from app.core.application.membership.membership_grants import grant_in_transaction
 from app.core.domain.models.member.enums.store_role import StoreRole
+from app.core.domain.services.membership.membership_grant_service import MembershipGrantService
 from app.core.ports.external.dashboard_auth import DashboardSession
 
 from tests.integration.conftest import make_integration_engine
@@ -133,9 +133,11 @@ def _seed_base(engine):
 def _build_client(engine) -> TestClient:
     session_factory = sessionmaker(engine)
     membership_repo = PostgresMembershipRepository(session_factory)
+    # 부여 규칙(신규·멱등·재활성·승격)의 정본. 부여·owner 이전 둘이 같은 인스턴스를 나눠 쓴다.
+    grant_service = MembershipGrantService(membership_repo)
     # 부여·owner 이전 조립의 트랜잭션 경계. 진짜 UoW 를 쓴다.
     # ⚠️ **여기를 대역으로 바꿔도 아래 HTTP 갈래들은 전부 초록이다**(2026-08-02 실측 —
-    #    `membership_grants` 의 `with unit_of_work:` 를 벗겨도 이 파일은 안 빨개졌다).
+    #    부여 조립을 감싸는 `with unit_of_work:` 를 벗겨도 이 파일은 안 빨개졌다).
     #    전부 성공 경로이고 `grant`/`promote_to_owner` 는 호출당 쓰기가 하나뿐이라,
     #    경계가 있든 없든 결과가 같기 때문이다. "find_by 와 뒤따르는 create/update 가
     #    한 트랜잭션인가" 를 실제로 재는 것은 파일 맨 아래
@@ -167,7 +169,7 @@ def _build_client(engine) -> TestClient:
         user_repo, membership_queries
     )
     app.dependency_overrides[get_create_dashboard_membership_usecase] = lambda: CreateMembershipUsecase(
-        membership_repo, membership_queries, unit_of_work=unit_of_work
+        grant_service, membership_queries, unit_of_work=unit_of_work
     )
     app.dependency_overrides[get_update_dashboard_membership_usecase] = lambda: UpdateMembershipUsecase(
         membership_repo, membership_queries
@@ -176,7 +178,7 @@ def _build_client(engine) -> TestClient:
         membership_repo, membership_queries
     )
     app.dependency_overrides[get_transfer_store_owner_usecase] = lambda: TransferStoreOwnerUsecase(
-        membership_repo, membership_queries, unit_of_work=unit_of_work
+        grant_service, membership_queries, unit_of_work=unit_of_work
     )
     return TestClient(app)
 
@@ -280,7 +282,7 @@ def test_store_owner_put_creates_the_membership_when_the_target_has_none(db_clie
     그물이 없었다. 위 `..._without_demoting_existing_owner` 는 대상이 이미 활성 소속을
     들고 있는 갈래만 밟는다. 엔티티 팩토리가 여기서 안 불리면 식별자·초기 상태 규칙이
     부여 경로와 갈리므로, 팩토리 호출 자체가 계약이다.
-    (2026-08-02: 조립이 `application/membership/membership_grants` 로 올라가 부여·초대 소비가
+    (2026-08-02: 조립이 응용 헬퍼로, 2026-08-06 에 `MembershipGrantService` 로 올라가 부여·초대 소비가
      같은 코드를 타므로 그 드리프트 창 자체가 좁아졌다. 이 그물은 그대로 둔다 — 갈래는 남는다.)
     """
     client, engine = db_client
@@ -1421,7 +1423,7 @@ def test_multi_store_member_gets_the_first_joined_store(db_client):
 #
 # 구 원자 둘(`MembershipRepository.grant`·`transfer_owner`)은 **무조건 맨 앞에서**
 # `ensure_member_and_store_connectable`(회원 active·미탈퇴, 매장 존재·운영 상태)을 걸었다.
-# 조립이 `application/membership/membership_grants.py` 로 올라가면서 그 게이트는 저장 시점
+# 조립이 `domain/services/membership/membership_grant_service.py` 로 올라가면서 그 게이트는 저장 시점
 # 불변식으로 남았고(정본 C 와 U 의 재활성 갈래), **쓰지 않는 갈래에는 안 걸린다.**
 #
 # 아래 둘이 그 차이를 고정한다. 실패하면 "회귀" 가 아니라 "그 판단을 다시 하라" 는 뜻이다 —
@@ -1647,22 +1649,22 @@ class _Boom(RuntimeError):
 
 
 def test_grant_assembly_is_one_lump_r_sees_it_and_a_failure_leaves_nothing(db_client):
-    """**세 슬롯이 한 덩어리**인지 잰다(`membership_grants` 모듈 docstring).
+    """**세 슬롯이 한 덩어리**인지 잰다(`MembershipGrantService` 모듈 docstring).
 
-    ⚠️ **위의 HTTP 갈래들은 이걸 못 잰다.** 전부 성공 경로인데다, `grant_in_transaction`
+    ⚠️ **위의 HTTP 갈래들은 이걸 못 잰다.** 전부 성공 경로인데다, `grant`
     도 `promote_to_owner` 도 한 번 불릴 때 쓰기 슬롯을 **최대 하나만** 태운다(`create`
     아니면 `update`, 멱등이면 아무것도) — 쓰기가 하나면 그것이 자기 트랜잭션에서 커밋되든
     남의 것에 합류하든 밖에서 본 결과가 같다. 경계가 드러나는 자리는 둘뿐이고,
     ① 같은 블록에서 R 이 방금 쓴 것을 보는가 ② 블록이 터지면 C 가 안 남는가 —
     둘 다 조립을 직접 태워야 관측된다.
 
-    (1) `grant_in_transaction` 을 한 블록에서 두 번 부른다. 두 번째의 `find_by` 가
+    (1) `MembershipGrantService.grant` 를 한 블록에서 두 번 부른다. 두 번째의 `find_by` 가
         첫 번째의 **미커밋 INSERT** 를 봐야 멱등이 된다. `find_by` 가 자기 세션을 열면
         (지금 코드의 `current_session()` 분기를 지우면) 못 보고 `create` 를 또 불러
         `uq_memberships_member_id_store_id` 에 걸린다. 그 분기를 지워도 2026-08-02 시점의
         전건이 초록이었다 — 즉 이 어서션이 생기기 전까지 그 분기는 **점유자가 없었다.**
-    (2) 블록 안에서 남이 터지면 방금 만든 소속이 안 남는다. 초대 소비가
-        `grant_in_transaction` 을 쓰는 이유가 그것이다 — 그쪽 실 경로는
+    (2) 블록 안에서 남이 터지면 방금 만든 소속이 안 남는다. 초대 소비가 자기
+        `with unit_of_work:` 안에서 이 서비스를 부르는 이유가 그것이다 — 그쪽 실 경로는
         `tests/integration/test_dashboard_invitation_api_db.py::test_i15_…` 가 잰다.
 
     **뮤테이션 실측(2026-08-02):** (1)은 `find_by` 의 합류 분기 제거에서, (2)는
@@ -1672,24 +1674,25 @@ def test_grant_assembly_is_one_lump_r_sees_it_and_a_failure_leaves_nothing(db_cl
     _client, engine = db_client
     session_factory = sessionmaker(engine)
     repo = PostgresMembershipRepository(session_factory)
+    grant_service = MembershipGrantService(repo)
     uow = SqlAlchemyUnitOfWork(session_factory)
     now = datetime.now(timezone.utc)
 
     # (1) R 이 덩어리 안을 본다.
     with uow:
-        first = grant_in_transaction(
-            repo, member_id=EXTRA_ID, store_id=STORE_2_ID, role=StoreRole.STAFF, now=now
+        first = grant_service.grant(
+            member_id=EXTRA_ID, store_id=STORE_2_ID, role=StoreRole.STAFF, now=now
         )
-        second = grant_in_transaction(
-            repo, member_id=EXTRA_ID, store_id=STORE_2_ID, role=StoreRole.STAFF, now=now
+        second = grant_service.grant(
+            member_id=EXTRA_ID, store_id=STORE_2_ID, role=StoreRole.STAFF, now=now
         )
     assert second.id == first.id, "같은 블록의 두 번째 부여가 첫 번째를 못 봤다"
 
     # (2) 블록이 터지면 아무것도 안 남는다.
     with pytest.raises(_Boom):
         with uow:
-            grant_in_transaction(
-                repo, member_id=MANAGER_ID, store_id=STORE_2_ID, role=StoreRole.STAFF, now=now
+            grant_service.grant(
+                member_id=MANAGER_ID, store_id=STORE_2_ID, role=StoreRole.STAFF, now=now
             )
             raise _Boom
 

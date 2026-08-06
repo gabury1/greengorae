@@ -2,7 +2,7 @@
 
 이 엔티티가 소유하는 것은 **한 행으로 판정되는 것**뿐이다. "매장×역할당 열린 초대는 하나"는
 여러 행에 걸친 제약이라 저장소의 부분 UNIQUE 가 지고, "이 매장이 초대를 낼 수 있는 상태인가"는
-매장 엔티티에 걸쳐 있어 `member_service` 가 진다.
+매장 어휘가 진다(`StoreStatus.is_connectable`).
 """
 
 from datetime import datetime, timedelta, timezone

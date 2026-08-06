@@ -55,6 +55,7 @@ from app.core.adapters.outbound.persistence.postgres_refresh_token_repository im
     PostgresRefreshTokenRepository,
 )
 from app.core.domain.services.auth.session_token_service import SessionTokenService
+from app.core.domain.services.membership.membership_grant_service import MembershipGrantService
 from app.core.domain.services.membership.store_invitation_issue_service import (
     StoreInvitationIssueService,
 )
@@ -411,12 +412,17 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 초대코드 해싱 시크릿은 더 이상 어댑터가 쥐지 않는다 — 포트가 `code_hash` 를 받으므로
     # 원본 → 해시 변환은 발급·소비 두 usecase 몫이고, 둘이 같은 값을 받게 하는 것이 여기다.
     store_invitation_repository = PostgresStoreInvitationRepository(session_factory)
-    # 소비 트랜잭션(초대 소진 + 소속 부여). `JoinStoreUsecase` 가 이것을 감싸 세션을 낸다.
+    # 부여 규칙(신규·멱등·재활성·승격)은 도메인 서비스가 진다. 부여 경로 셋(대시보드 부여·
+    # owner 이전·초대 소비)이 같은 인스턴스를 나눠 쓴다 — 규칙이 한 벌이어야 하기 때문이다.
+    # 경계는 안 연다(그 서비스 docstring) — 부르는 셋이 각자 UoW 를 쥔다.
+    membership_grant_service = MembershipGrantService(membership_repository)
+    # 소비 트랜잭션(초대 소진 + 소속 부여). 순서·조회·판정과 UoW 경계는 유즈케이스가 쥔다.
+    # 소속 부여의 신규·멱등·재활성 갈래만 `MembershipGrantService.grant` 로 위임한다.
     redeem_store_invitation_usecase = RedeemStoreInvitationUsecase(
         store_invitation_repository,
         store_repo,
         member_repository,
-        membership_repository,
+        membership_grant_service,
         unit_of_work,
         invite_code_hash_secret=settings.invite_code_hash_secret,
     )
@@ -499,11 +505,11 @@ def build_app_container(settings: Settings) -> AppContainer:
         update_dashboard_user_usecase=UpdateMemberUsecase(member_repository, membership_queries),
         suspend_dashboard_user_usecase=SuspendMemberUsecase(member_repository, membership_queries),
         list_dashboard_memberships_usecase=ListMembershipsUsecase(member_repository, membership_queries),
-        # 부여·owner 이전 둘만 UoW 를 받는다 — 조립이 `find_by` 뒤에 `create`/`update` 를
-        # 붙이는 자리라 그 둘이 한 트랜잭션이어야 한다. 수정·보관은 U 슬롯 한 번이라
+        # 부여·owner 이전 둘만 UoW 를 받는다 — 부여 규칙이 `find_by` 뒤에 `create`/`update`
+        # 를 붙이는 자리라 그 둘이 한 트랜잭션이어야 한다. 수정·보관은 U 슬롯 한 번이라
         # 저장소 자신의 `write_tx` 가 이미 경계다(중첩은 UoW 가 거절한다).
         create_dashboard_membership_usecase=CreateMembershipUsecase(
-            membership_repository, membership_queries, unit_of_work=unit_of_work
+            membership_grant_service, membership_queries, unit_of_work=unit_of_work
         ),
         update_dashboard_membership_usecase=UpdateMembershipUsecase(
             membership_repository, membership_queries
@@ -512,7 +518,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             membership_repository, membership_queries
         ),
         transfer_store_owner_usecase=TransferStoreOwnerUsecase(
-            membership_repository, membership_queries, unit_of_work=unit_of_work
+            membership_grant_service, membership_queries, unit_of_work=unit_of_work
         ),
         create_aircon_usecase=CreateAirconUsecase(aircon_service),
         update_aircon_usecase=UpdateAirconUsecase(aircon_service),

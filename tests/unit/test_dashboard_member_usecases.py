@@ -11,7 +11,10 @@
     FakeUnitOfWork             부여·owner 이전 조립의 트랜잭션 경계
 
 2026-08-02 에 소속 저장소의 원자 둘(`grant`·`transfer_owner`)이 걷혔다. 그 조립은
-`application/membership/membership_grants.py` 로 올라갔고, 더블도 정본 슬롯 셋으로 바뀌었다.
+응용 헬퍼로 올라갔고, 더블도 정본 슬롯 셋으로 바뀌었다. 2026-08-06 에 그 조립이 다시
+`domain/services/membership/membership_grant_service.py` 로 올라가면서 **부여·owner 이전
+유스케이스가 저장소 대신 그 서비스를 받는다** — `Fakes.grants` 가 진짜 서비스에 위 더블을
+물린 것이라, 갈래(신규·멱등·재활성·승격)는 여전히 이 파일이 실제로 태운다.
 
 **더블 시그니처를 포트와 1:1로 맞춘다** — 포트 파라미터를 이름만 바꿔도 여기가 TypeError
 로 빨개져, keyword 계약 드리프트를 유스케이스 테스트가 잡는다(구 파일의 규율 그대로).
@@ -44,6 +47,7 @@ from app.core.application.membership import (
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.member import Member, MemberStatus
 from app.core.domain.models.member.membership import Membership
+from app.core.domain.services.membership.membership_grant_service import MembershipGrantService
 from app.core.ports.external.dashboard_auth import DashboardSession
 from app.core.application.member.result.member_detail_result import MemberDetailResult
 from app.core.ports.contracts.member import MemberListView, MemberView
@@ -302,6 +306,10 @@ class Fakes:
         self.rows: dict = {MEMBERSHIP_ID: membership_entity()}
         self.members = FakeMemberRepository(self.calls)
         self.memberships = FakeMembershipRepository(self.calls, self.rows)
+        # 부여·승격 유스케이스는 저장소를 직접 안 받는다 — 규칙을 쥔 도메인 서비스를
+        # 받는다(2026-08-06). 서비스는 **진짜 것**을 세운다: 여기를 더블로 바꾸면
+        # 신규·멱등·재활성·승격 갈래를 이 파일이 하나도 안 재게 된다.
+        self.grants = MembershipGrantService(self.memberships)
         self.users = {MEMBER_ID: member_entity()}
         # 조회 더블도 포트를 따라 갈린다(2026-08-04) — 한 더블이 둘을 겸하면 어느 포트가
         # 무엇을 지는지가 테스트에서 다시 뭉개진다.
@@ -656,7 +664,7 @@ def test_membership_mutations_delegate_to_repository():
     fakes = Fakes()
 
     created = CreateMembershipUsecase(
-        fakes.memberships, fakes.queries, unit_of_work=fakes.uow, clock=clock
+        fakes.grants, fakes.queries, unit_of_work=fakes.uow, clock=clock
     ).execute(
         member_id=MEMBER_ID,
         store_id=STORE_ID,
@@ -672,7 +680,7 @@ def test_membership_mutations_delegate_to_repository():
         membership_id=MEMBERSHIP_ID,
     )
     transferred = TransferStoreOwnerUsecase(
-        fakes.memberships, fakes.queries, unit_of_work=fakes.uow, clock=clock
+        fakes.grants, fakes.queries, unit_of_work=fakes.uow, clock=clock
     ).execute(store_id=STORE_ID, member_id=OTHER_MEMBER_ID)
 
     # 첫 부여는 같은 (회원, 매장) 에 이미 활성 소속이 있어 **멱등 반환**이다(쓰기 없음).
@@ -711,7 +719,7 @@ def test_grant_builds_the_entity_and_hands_it_to_create():
     other_store = UUID("77777777-7777-7777-8777-777777777777")
 
     result = CreateMembershipUsecase(
-        fakes.memberships, fakes.queries, unit_of_work=fakes.uow, clock=clock
+        fakes.grants, fakes.queries, unit_of_work=fakes.uow, clock=clock
     ).execute(member_id=MEMBER_ID, store_id=other_store, store_role="viewer")
 
     created = next(payload for name, payload in fakes.calls if name == "create")
@@ -733,7 +741,7 @@ def test_grant_with_a_different_role_on_an_active_membership_is_a_conflict():
 
     with pytest.raises(AppException) as exc:
         CreateMembershipUsecase(
-            fakes.memberships, fakes.queries, unit_of_work=fakes.uow, clock=clock
+            fakes.grants, fakes.queries, unit_of_work=fakes.uow, clock=clock
         ).execute(member_id=MEMBER_ID, store_id=STORE_ID, store_role="owner")
 
     assert exc.value.error_code == MembershipErrorCode.ACTIVE_MEMBERSHIP_ROLE_CONFLICT
@@ -752,7 +760,7 @@ def test_grant_reactivates_an_archived_membership_and_moves_the_role():
     fakes.rows[MEMBERSHIP_ID].archive(now=EARLIER)
 
     result = CreateMembershipUsecase(
-        fakes.memberships, fakes.queries, unit_of_work=fakes.uow, clock=clock
+        fakes.grants, fakes.queries, unit_of_work=fakes.uow, clock=clock
     ).execute(member_id=MEMBER_ID, store_id=STORE_ID, store_role="viewer")
 
     stored = fakes.rows[MEMBERSHIP_ID]
@@ -768,7 +776,7 @@ def test_transfer_owner_promotes_without_touching_the_other_owner():
     fakes = Fakes()
 
     result = TransferStoreOwnerUsecase(
-        fakes.memberships, fakes.queries, unit_of_work=fakes.uow, clock=clock
+        fakes.grants, fakes.queries, unit_of_work=fakes.uow, clock=clock
     ).execute(store_id=STORE_ID, member_id=MEMBER_ID)
 
     assert fakes.rows[MEMBERSHIP_ID].store_role is StoreRole.OWNER
@@ -786,7 +794,7 @@ def test_transfer_owner_still_writes_when_the_target_is_already_the_owner():
     fakes = Fakes()
     fakes.rows[MEMBERSHIP_ID].change_role(StoreRole.OWNER, now=EARLIER)
 
-    TransferStoreOwnerUsecase(fakes.memberships, fakes.queries, unit_of_work=fakes.uow, clock=clock).execute(
+    TransferStoreOwnerUsecase(fakes.grants, fakes.queries, unit_of_work=fakes.uow, clock=clock).execute(
         store_id=STORE_ID, member_id=MEMBER_ID
     )
 

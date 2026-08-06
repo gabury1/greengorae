@@ -79,7 +79,7 @@ class MemberErrorCode(BaseErrorCode):
     #
     # 같은 판에 `OWNER_TRANSFER_CONFLICT`(409 "owner 이전을 완료할 수 없습니다")를 걷었다
     # (은수 결정). 던지는 자리도 테스트 참조도 0이었다 — owner 이전은 실제로는
-    # `membership_grants` 조립을 타고, 그 실패는 `ACTIVE_MEMBERSHIP_ROLE_CONFLICT` ·
+    # `MembershipGrantService` 조립을 타고, 그 실패는 `ACTIVE_MEMBERSHIP_ROLE_CONFLICT` ·
     # `LAST_OWNER_FORBIDDEN` · `MEMBERSHIP_CONFLICT` 셋으로 이미 갈려 나간다. 점유자 0인
     # 이름을 남기면 다음 사람이 그것을 채우려다 계약을 조용히 바꾼다.
     # 관리자가 실수로 자신의 접근권을 끊어 잠기는(self-lockout) 것을 막는 안전장치.

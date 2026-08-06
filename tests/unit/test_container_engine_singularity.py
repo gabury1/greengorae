@@ -70,7 +70,11 @@ def test_build_app_container_shares_single_engine_across_repositories(monkeypatc
     # 각자 쓰는 유스케이스를 통해 꺼낸다.
     member_repo = container.get_dashboard_user_usecase.member_repository
     assert member_repo.session_factory is session_factory  # PostgresMemberRepository
-    membership_repo = container.create_dashboard_membership_usecase.membership_repository
+    # 2026-08-06: 부여 조립이 `MembershipGrantService` 로 올라가면서 소속 저장소는 그 서비스
+    # 안에 있다 — 유스케이스는 저장소를 직접 안 문다.
+    membership_repo = (
+        container.create_dashboard_membership_usecase.membership_grant_service._membership_repository
+    )
     assert membership_repo.session_factory is session_factory  # PostgresMembershipRepository
     # 2026-08-02: `JoinStoreUsecase` 는 초대 저장소를 직접 안 문다 — 소비 트랜잭션이
     # `RedeemStoreInvitationUsecase` 로 갈렸고, 저장소는 그쪽이 쥔다.
