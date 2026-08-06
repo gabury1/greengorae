@@ -11,8 +11,15 @@
 원자성이 아니라 **트랜잭션 경계가 어댑터에만 있어서**였고, `UnitOfWork` 가 그것을 푼다.
 그래서 조건은 도메인(`StoreStatus.is_connectable`)이, 조율은 여기가, 저장은 어댑터가 진다.
 그 조건을 감싸 `STORE_NOT_FOUND`/`STORE_NOT_CONNECTABLE` 을 실어 던지는 두 줄은 아래
-`execute` (1) 에 편다 — 2026-08-06 전에는 `member_service.ensure_store_invitable` 이라는
+`execute` 에 편다 — 2026-08-06 전에는 `member_service.ensure_store_invitable` 이라는
 이름으로 도메인에 있었는데, 호출부가 여기 하나뿐이라 공유가 없었다.
+
+NOTE **재발급 규칙은 도메인 서비스가 진다** — "열린 것을 폐기하고 새로 낸다"는 업무 판단이고,
+부분 UNIQUE 는 "둘일 수 없다"까지만 말한다.
+
+⚠️ 매장 읽기는 저장값 그대로의 엄격한 재구성이라, 깨진 `schedule` JSONB 를 가진 매장에서는
+409/404 대신 번역 없는 500 이 난다. 존재만 묻는 자리(`StoreQueries.exists`)와 달리 여기는
+**상태**가 필요해 피할 수 없다.
 
 NOTE **쿨다운(30초)만 어댑터에 남았다.** 층이 아니라 **시계** 때문이다 — 술어가
 `created_at > now() - 30s` 로 DB 시계끼리 비교한다(어댑터 `_ensure_not_rate_limited`).
@@ -97,11 +104,14 @@ class CreateStoreInvitationUsecase:
     ) -> StoreInvitationIssuedResult:
         """평문 연결 키 한 장을 만들어 해시로 저장하고, 평문을 **한 번만** 돌려준다.
 
-        1. 평문 키를 만든다. 이 값이 프로세스 밖으로 나가는 곳은 아래 반환 하나뿐이다.
+        1. 평문 키를 만든다. 이 값이 프로세스 밖으로 나가는 곳은 아래 반환 하나뿐이다
+           (저장소엔 해시만 남는다). 발급 주체는 시스템·미인증 경로가 있어 `None` 을 허용하고,
+           있으면 UUID 로 정규화한다.
         2. 시각을 한 번만 읽는다 — 폐기·발급·만료 산정이 같은 값을 써야 한다.
-        3. 매장 존재·연결 가능을 도메인 판정에 맡긴다.
+        3. 매장 존재·연결 가능을 도메인 판정에 맡긴다. **순서가 계약이다**: 존재 → 상태.
         4. 재발급 규칙(열린 초대 폐기 + 새 행)을 도메인 서비스가 한 덩어리로 돌린다.
-        5. **저장된 행**의 만료 시각을 실어 결과를 세운다.
+        5. **저장된 행**의 만료 시각을 실어 결과를 세운다 — C 슬롯이 `RETURNING` 으로
+           재구성해 준다.
 
         Args:
             store_id: 연결 키를 붙일 매장.
@@ -115,26 +125,17 @@ class CreateStoreInvitationUsecase:
                 UoW 를 빠져나가며 롤백된다(모듈 docstring 의 NOTE).
         """
         connection_key = InviteCode.generate()
-        # 발급 주체가 없을 수도 있음(시스템/미인증 경로) → None 허용, 있으면 UUID로 정규화.
         created_by = UUID(created_by_member_id) if created_by_member_id else None
-        # 한 번만 읽어 폐기 시각·발급 시각·만료 산정이 같은 값을 쓰게 한다.
         now = self.clock()
 
         with self._unit_of_work:
-            # (1) 매장 존재·연결 가능 판정. **조건은 도메인이 진다** —
-            #     `StoreStatus.is_connectable` 이 정본이고, 여기는 이 경로의 코드를 실을
-            #     뿐이다(발급 실패는 `STORE_NOT_CONNECTABLE`). 순서가 계약이다: 존재 → 상태.
-            #     NOTE 이 읽기는 저장값 그대로의 엄격한 재구성이라, 깨진 `schedule` JSONB 를
-            #     가진 매장에서는 409/404 대신 번역 없는 500 이 난다. 존재만 묻는 자리
-            #     (`StoreQueries.exists`)와 달리 여기는 **상태**가 필요해 피할 수 없다.
+            # 이 순서가 계약이다 — 존재(STORE_NOT_FOUND) → 상태(STORE_NOT_CONNECTABLE).
             store = self._store_repository.find(store_id)
             if store is None:
                 raise AppException(StoreErrorCode.STORE_NOT_FOUND)
             if not store.status.is_connectable:
                 raise AppException(MembershipErrorCode.STORE_NOT_CONNECTABLE)
 
-            # (2) 재발급. "열린 것을 폐기하고 새로 낸다"는 규칙은 도메인 서비스가 진다 —
-            #     부분 UNIQUE 는 "둘일 수 없다"까지만 말하고 그 다음은 업무 판단이다.
             created = self._invitation_issue_service.issue(
                 store_id=store_id,
                 code_hash=connection_key.hashed(secret=self._invite_code_hash_secret),
@@ -142,8 +143,6 @@ class CreateStoreInvitationUsecase:
                 now=now,
             )
 
-        # 평문 connection_key는 이 반환에서만 노출된다(저장소엔 해시만 남음).
-        # 만료 시각은 **저장된 행**의 값이다 — C 슬롯이 RETURNING 으로 재구성해 준다.
         return StoreInvitationIssuedResult(
             store_id=store_id,
             connection_key=connection_key.value,

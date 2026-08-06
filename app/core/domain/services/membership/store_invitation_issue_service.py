@@ -31,7 +31,7 @@
 - **"이 매장이 초대를 낼 수 있는가"는 여기가 아니다.** 조건은 매장 어휘가 지고
   (`StoreStatus.is_connectable`), 매장을 읽어 그 조건을 묻고 `STORE_NOT_FOUND` /
   `STORE_NOT_CONNECTABLE` 을 던지는 것은 유즈케이스 몫이다
-  (`application/membership/create_store_invitation_usecase.py` 의 `execute` (1))
+  (`application/membership/create_store_invitation_usecase.py` 의 `execute` 3)
 """
 
 from datetime import datetime
