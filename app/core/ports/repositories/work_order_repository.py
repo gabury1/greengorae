@@ -129,13 +129,14 @@ class WorkOrderRepository(Protocol):
             (`tests/wire/__snapshots__/dashboard_create_work_order.json`)에 바이트로
             얼어 있다. 커밋 뒤 `WorkOrderQueries.get_work_order_detail` 로 다시 읽어
             채우면 "행은 만들어졌는데 응답이 500" 경로가 열린다 — 같은 모양의 유지
-            근거가 `RedeemStoreInvitationUsecase` 의 `AuthMembershipContext` 조립이다
+            근거가 `RedeemStoreInvitationUsecase` 의 `SessionContextView` 조립이다
             (그쪽 모듈 docstring 의 ⚠️. 재조회하면 그 사이 다른 행을 고를 수 있다.
             2026-08-02 전에는 그 자리가 원자 `StoreInvitationRepository.redeem` 이었다).
-            ⚠️ 남은 창(닫았다고 쓰지 않는다): 그래서 이 슬롯은 쓰기 트랜잭션이 커밋된
-            **뒤** 별도 세션으로 투영을 읽는다. 그 사이 매장이 지워지면 조인이 끊겨
-            `assert` 로 죽는다. `update` 슬롯 쪽은 usecase 가 `UnitOfWork` 안에서 읽어
-            그 창이 없다.
+            ✅ 그 창은 닫혔다(2026-08-06). 전에는 커밋된 **뒤** 별도 세션으로 읽고
+            `assert` 로 막았고, 그러면 못 읽어도 작업서는 이미 만들어져 있었다. 지금은
+            같은 트랜잭션 안에서 읽고 비면 `WORK_ORDER_NOT_FOUND` 를 올려 INSERT 까지
+            함께 되돌린다 — `update` 슬롯 쪽(usecase 가 `UnitOfWork` 안에서 읽는)과 같은
+            모양이다.
 
         작업서와 대상 장치(허브/노드) 조인을 단일 트랜잭션으로 묶어,
         설치 대상 스냅샷이 부분 저장되어 반쪽 작업서가 생기는 걸 막는다.

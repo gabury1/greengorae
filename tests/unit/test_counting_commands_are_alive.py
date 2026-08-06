@@ -372,6 +372,12 @@ def test_counting_commands_in_app_still_count_something() -> None:
 # 여기 수를 고치는 것이 "그 파일의 세는 명령을 내가 다시 셌다"는 서명이다.
 _COMMAND_CENSUS: dict[str, int] = {
     "app/common/clock.py": 2,
+    # 2026-08-06 `ops_error_code.py` 에 명령 하나가 붙었다(0 → 1). 노드 소속 거절을 404 로
+    # 접으면서 `WORK_ORDER_DEVICE_NOT_IN_STORE` 의 생산자가 0이 됐는데, 그 코드를 지우지
+    # 않고 남긴 판단("wire 표면이고 FE 가 아직 분기한다")의 전제를 다시 재는 명령이다.
+    # 바로 아래 `auth_error_code.py` 항목과 같은 종류이고, 그쪽은 코드를 걷으면서 명령도
+    # 함께 사라졌다 — 이쪽도 FE 와 함께 걷는 날 같이 지운다.
+    "app/common/error/errorcode/ops_error_code.py": 1,
     # 2026-08-06 `auth_error_code.py` 의 명령 하나가 빠졌다(1 → 0, 등록 자체를 걷는다).
     # 그 명령은 생산자 0인 `AUTH_MEMBER_ALREADY_HAS_STORE` 를 "남긴다" 는 판단의 전제
     # ("지금 던지는 자리가 없다")를 다시 재는 것이었는데, 그 코드를 걷으면서 재는 대상이

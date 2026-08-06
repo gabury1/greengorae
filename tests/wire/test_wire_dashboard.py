@@ -104,11 +104,13 @@ from app.core.ports.contracts.dashboard import (
     StoreSummaryView,
 )
 from app.core.ports.contracts.work_order import (
-    WorkOrderCloseResultView,
     WorkOrderDetailView,
     WorkOrderDeviceView,
     WorkOrderSummaryView,
 )
+from app.core.application.ops.result.work_order_close_result import WorkOrderCloseResult
+from app.core.application.ops.result.work_order_detail_result import WorkOrderDetailResult
+from app.core.application.ops.list_work_orders_usecase import WorkOrderSummaryResult
 from app.core.application.membership.transfer_store_owner_usecase import OwnerTransferResult
 from app.core.application.member.result.member_detail_result import MemberDetailResult
 from app.core.application.member.list_members_usecase import MemberListResult
@@ -855,7 +857,7 @@ def test_wire_dashboard_list_unregistered_hubs(wire_app, client):
 
 
 def test_wire_dashboard_create_work_order(wire_app, client):
-    stub(wire_app, get_create_work_order_usecase, WORK_ORDER_DETAIL)
+    stub(wire_app, get_create_work_order_usecase, WorkOrderDetailResult.of(WORK_ORDER_DETAIL))
 
     response = client.post(
         f"{BASE}/stores/{STORE_ID}/work-orders",
@@ -877,19 +879,21 @@ def test_wire_dashboard_list_work_orders(wire_app, client):
         wire_app,
         get_list_work_orders_usecase,
         [
-            WorkOrderSummaryView(
-                id=WORK_ORDER_UUID,
-                store_id=STORE_UUID,
-                installer_name="김기사",
-                installer_phone="010-0000-0000",
-                scheduled_date=date(2026, 7, 10),
-                status="SCHEDULED",
-                note="1층 홀 설치",
-                completed_at=None,
-                canceled_at=None,
-                created_at=DT,
-                store_name="본죽 안양성원점",
-                device_count=1,
+            WorkOrderSummaryResult.of(
+                WorkOrderSummaryView(
+                    id=WORK_ORDER_UUID,
+                    store_id=STORE_UUID,
+                    installer_name="김기사",
+                    installer_phone="010-0000-0000",
+                    scheduled_date=date(2026, 7, 10),
+                    status="SCHEDULED",
+                    note="1층 홀 설치",
+                    completed_at=None,
+                    canceled_at=None,
+                    created_at=DT,
+                    store_name="본죽 안양성원점",
+                    device_count=1,
+                )
             )
         ],
     )
@@ -898,7 +902,7 @@ def test_wire_dashboard_list_work_orders(wire_app, client):
 
 
 def test_wire_dashboard_get_work_order_detail(wire_app, client):
-    stub(wire_app, get_work_order_detail_usecase, WORK_ORDER_DETAIL)
+    stub(wire_app, get_work_order_detail_usecase, WorkOrderDetailResult.of(WORK_ORDER_DETAIL))
 
     assert_wire("dashboard_get_work_order_detail", client.get(f"{BASE}/work-orders/{WORK_ORDER_ID}"))
 
@@ -908,7 +912,11 @@ def test_wire_dashboard_complete_work_order(wire_app, client):
     stub(
         wire_app,
         get_complete_work_order_usecase,
-        WorkOrderCloseResultView(outcome="OK", work_order=completed, store_status="ACTIVE"),
+        WorkOrderCloseResult(
+            outcome="OK",
+            work_order=WorkOrderDetailResult.of(completed),
+            store_status="ACTIVE",
+        ),
     )
 
     response = client.post(f"{BASE}/work-orders/{WORK_ORDER_ID}/complete")
@@ -922,7 +930,11 @@ def test_wire_dashboard_cancel_work_order(wire_app, client):
     stub(
         wire_app,
         get_cancel_work_order_usecase,
-        WorkOrderCloseResultView(outcome="OK", work_order=canceled, store_status=None),
+        WorkOrderCloseResult(
+            outcome="OK",
+            work_order=WorkOrderDetailResult.of(canceled),
+            store_status=None,
+        ),
     )
 
     response = client.post(f"{BASE}/work-orders/{WORK_ORDER_ID}/cancel")

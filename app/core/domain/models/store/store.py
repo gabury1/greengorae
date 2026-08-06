@@ -340,6 +340,17 @@ class Store(BaseModel):
         """운영 시작으로 갈 수 있나. 보관 종료된 매장은 되살리지 않는다."""
         return self.status in (StoreStatus.ONBOARDING, StoreStatus.INACTIVE)
 
+    def is_awaiting_first_open(self) -> bool:
+        """아직 한 번도 열지 않았나 — 준비 중(ONBOARDING)만 참이다.
+
+        `can_activate()` 보다 **좁다.** 그쪽은 중지된 매장(INACTIVE)도 되살릴 수 있다고
+        답하지만, 이 술어는 *처음 여는 것*만 가린다. 두 술어가 다른 것이 뜻을 갖는다 —
+        "되살리지 않는" 경로가 이것을 묻는다(설치 완료가 그 경로다).
+
+        판정만 하고 전이는 하지 않는다. 둘을 한 번에 하려면 `open_first_time()` 을 쓴다.
+        """
+        return self.status is StoreStatus.ONBOARDING
+
     def can_deactivate(self) -> bool:
         """일시 중지로 갈 수 있나. 운영 중인 매장만 중지한다 — 아직 열지 않았거나 이미
         종료된 매장을 "중지"하는 것은 뜻이 없다."""
@@ -379,6 +390,23 @@ class Store(BaseModel):
             raise AppException(StoreErrorCode.STORE_STATUS_TRANSITION_FORBIDDEN)
         self.status = StoreStatus.ACTIVE
         self.updated_at = now
+
+    def open_first_time(self, *, now: datetime) -> None:
+        """**처음** 연다 — 아직 안 열린 매장만, 이미 열렸으면 조용히 지나간다.
+
+        `activate()` 와 두 가지가 다르고 둘 다 뜻을 갖는다:
+        **① 대상이 좁다** — ONBOARDING 만이다. 중지된 매장(INACTIVE)을 되살리는 전이가
+        아니다. **② 대상이 아니면 예외 대신 무동작이다**(멱등) — 잠근 행 위에서 다시
+        물어야 하는 호출부가 그 성질을 필요로 한다. 그쪽은 락 없는 읽기로 한 번 걸렀고,
+        그 사이에 상태가 바뀌었을 수 있어 락 안에서 되물어야 하는데, 그때 예외가 오르면
+        정상 경합이 실패가 된다.
+
+        Args:
+            now: 전이 시각. 실제로 열릴 때만 `updated_at` 에 담긴다.
+        """
+        if not self.is_awaiting_first_open():
+            return
+        self.activate(now=now)
 
     def deactivate(self, *, now: datetime) -> None:
         """운영을 일시 중지한다. 되돌릴 수 있다(`activate`).

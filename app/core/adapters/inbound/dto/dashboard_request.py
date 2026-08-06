@@ -152,19 +152,72 @@ StoreScheduleRequest = StoreSchedule
 
 
 class CreateWorkOrderRequest(BaseModel):
-    """설치 작업서 생성 — 설치기사는 자유텍스트(계정 아님), 장치는 허브/노드 id 목록."""
+    """설치 작업서 생성 요청 — 설치기사(계정 아닌 자유텍스트)와 이 설치에 묶을 허브·노드 id 목록.
 
-    installer_name: str = Field(min_length=1, max_length=100)
-    installer_phone: Optional[str] = Field(default=None, max_length=32)
-    scheduled_date: date
-    note: Optional[str] = Field(default=None, max_length=500)
+    거는 것은 채널이 받아도 되는 모양(길이·형식·필수)뿐이고, 업무가 성립하는 값이냐는
+    안쪽이 판정한다 — 장치가 하나도 없는 작업서를 거절하는 것은 여기가 아니라
+    `CreateWorkOrderUsecase` 이고, 이름 trim 과 세 길이 상한의 정본은 엔티티
+    (`WorkOrder.INSTALLER_NAME_MAX_LENGTH`·`INSTALLER_PHONE_MAX_LENGTH`·`NOTE_MAX_LENGTH`)다.
+    여기 숫자는 그 사본이라 한쪽만 고치면 갈린다.
+
+    - 필드 이름·타입·필수 여부는 채널 밖 클라이언트와의 계약이다. 바꾸면 보내오던 쪽이 깨진다.
+    - 필드 `description` 은 인터페이스 명세에 그대로 실려 보내는 쪽이 읽는다.
+    - NOTE: 같은 상한 위반이라도 답이 경로마다 다르다 — 이 DTO 를 지나는 wire 요청은 422,
+      DTO 를 안 거치는 호출자가 엔티티 팩토리에 걸리면 400 이다.
+    """
+
+    installer_name: str = Field(
+        min_length=1,
+        max_length=100,
+        description=(
+            "설치 기사 이름. 보낸 문자열 기준 100자 이내여야 하며, 앞뒤 공백을 걷은 값이 기록된다. "
+            "공백뿐이면 거부한다."
+        ),
+    )
+    installer_phone: Optional[str] = Field(
+        default=None,
+        max_length=32,
+        description="설치 기사 연락처. 32자 이내. 생략하거나 null 이면 연락처 없는 작업서로 만들어진다.",
+    )
+    scheduled_date: date = Field(description="방문 예정일(YYYY-MM-DD). 지난 날짜도 받는다.")
+    note: Optional[str] = Field(
+        default=None,
+        max_length=500,
+        description="설치 메모. 500자 이내. 생략하거나 null 이면 메모 없는 작업서로 만들어진다.",
+    )
     # max_length=200: 한 작업서에 붙일 장치 수 상한 — 무제한 배열로 인한 페이로드 폭주 방지.
-    hub_ids: list[UUID] = Field(default_factory=list, max_length=200)
-    node_ids: list[UUID] = Field(default_factory=list, max_length=200)
+    hub_ids: list[UUID] = Field(
+        default_factory=list,
+        max_length=200,
+        description=(
+            "이 작업서에 묶을 허브 id 목록. 최대 200개이고 같은 id 를 두 번 보내면 한 번으로 접는다. "
+            "생략하면 빈 목록이며, node_ids 와 함께 비어 있으면 거부한다."
+        ),
+    )
+    node_ids: list[UUID] = Field(
+        default_factory=list,
+        max_length=200,
+        description=(
+            "이 작업서에 묶을 노드 id 목록. 최대 200개이고 같은 id 를 두 번 보내면 한 번으로 접는다. "
+            "생략하면 빈 목록이며, hub_ids 와 함께 비어 있으면 거부한다."
+        ),
+    )
 
     @field_validator("installer_name")
     @classmethod
     def strip_installer_name(cls, v: str) -> str:
+        """설치 기사 이름의 앞뒤 공백을 걷고, 공백뿐인 이름을 거절한다.
+
+        NOTE: 길이 상한(`max_length=100`)은 이 검사보다 **먼저**, 걷기 전 문자열에 걸린다 —
+        공백을 포함해 100자를 넘으면 걷어서 100자 이내가 되더라도 여기까지 오지 못한다.
+
+        Args:
+            v: 길이 제약을 통과한 이름 문자열.
+        Returns:
+            앞뒤 공백을 걷은 이름.
+        Raises:
+            ValueError: 걷고 나서 빈 문자열이면. pydantic 이 이 필드의 오류로 접어 422 로 낸다.
+        """
         stripped = v.strip()
         if not stripped:
             raise ValueError("installer_name은 공백일 수 없습니다")

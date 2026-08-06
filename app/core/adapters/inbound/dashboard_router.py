@@ -124,7 +124,13 @@ from app.core.application.member.result.member_detail_result import MemberDetail
 from app.core.application.member.list_members_usecase import MemberListResult
 from app.core.application.membership.result.membership_result import MembershipResult
 from app.core.application.membership.transfer_store_owner_usecase import OwnerTransferResult
+from app.core.application.ops.result.work_order_detail_result import WorkOrderDetailResult
+from app.core.application.ops.result.work_order_close_result import WorkOrderCloseResult
+
+# 목록 요약은 돌려주는 usecase 가 하나뿐이라 그 파일 안에 산다(Result 규율의 "자리").
+from app.core.application.ops.list_work_orders_usecase import WorkOrderSummaryResult
 from app.core.domain.models.device.values.node_pairing import NodePairing
+from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
 from app.core.ports.external.dashboard_auth import DashboardSession
 
 dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
@@ -601,13 +607,21 @@ def list_unregistered_hubs(
 # --- 설치 작업(work order) ---
 
 
-@dashboard_router.post("/stores/{store_id}/work-orders")
+@dashboard_router.post(
+    "/stores/{store_id}/work-orders",
+    response_model=SuccessResponse[WorkOrderDetailResult],
+)
 def create_work_order(
     store_id: UUID,
     req: CreateWorkOrderRequest,
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CreateWorkOrderUsecase = Depends(get_create_work_order_usecase),
 ):
+    """매장에 설치 작업서를 만든다 — 설치자·예정일과 이 설치에 묶을 허브/노드를 받아 작업서 상세를 돌려준다.
+
+    실패: 매장·허브·노드를 못 찾으면 404, 장치 목록이 비었거나 다른 매장 장치가 섞이면 422,
+    설치자 이름·전화번호·메모가 형식에 맞지 않으면 422.
+    """
     result = usecase.execute(
         store_id=store_id,
         installer_name=req.installer_name,
@@ -620,41 +634,77 @@ def create_work_order(
     return success(result)
 
 
-@dashboard_router.get("/work-orders")
+@dashboard_router.get(
+    "/work-orders",
+    response_model=SuccessResponse[list[WorkOrderSummaryResult]],
+)
 def list_work_orders(
-    status: Optional[Literal["SCHEDULED", "COMPLETED", "CANCELED"]] = Query(default=None),
+    # 어휘를 그대로 받는다 — usecase 가 `WorkOrderStatus` 를 받는다고 선언하므로,
+    # 여기서 문자열로 받으면 그 타입이 거짓이 된다. 허용 값은 셋 그대로다.
+    status: Optional[WorkOrderStatus] = Query(default=None),
     store_id: Optional[UUID] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ListWorkOrdersUsecase = Depends(get_list_work_orders_usecase),
 ):
+    """설치 작업서 목록 — 상태·매장으로 걸러 요약(매장명·장치 개수 포함)을 돌려준다.
+
+    걸리는 작업서가 없으면 빈 목록이다. 실패: 필터 값이나 `limit` 이 허용 범위를 벗어나면 422.
+    """
     return success(usecase.execute(status=status, store_id=store_id, limit=limit))
 
 
-@dashboard_router.get("/work-orders/{work_order_id}")
+@dashboard_router.get(
+    "/work-orders/{work_order_id}",
+    response_model=SuccessResponse[WorkOrderDetailResult],
+)
 def get_work_order_detail(
     work_order_id: UUID,
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetWorkOrderDetailUsecase = Depends(get_work_order_detail_usecase),
 ):
+    """설치 작업서 하나의 상세 — 배정된 허브·노드 목록을 함께 돌려준다.
+
+    실패: 그런 작업서가 없으면 404.
+    """
     return success(usecase.execute(work_order_id))
 
 
-@dashboard_router.post("/work-orders/{work_order_id}/complete")
+@dashboard_router.post(
+    "/work-orders/{work_order_id}/complete",
+    response_model=SuccessResponse[WorkOrderCloseResult],
+)
 def complete_work_order(
     work_order_id: UUID,
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CompleteWorkOrderUsecase = Depends(get_complete_work_order_usecase),
 ):
+    """설치 작업서를 완료 처리한다 — 완료된 작업서 상세와 그 뒤의 매장 상태(`store_status`)를 돌려준다.
+
+    실패: 그런 작업서가 없으면 404, 이미 완료·취소된 작업서면 409.
+    """
     return success(usecase.execute(work_order_id))
 
 
-@dashboard_router.post("/work-orders/{work_order_id}/cancel")
+@dashboard_router.post(
+    "/work-orders/{work_order_id}/cancel",
+    response_model=SuccessResponse[WorkOrderCloseResult],
+    # 위 완료와 달리 `store_status` 가 이 경로에서는 **항상** 빈다. 그래도
+    # `response_model_exclude_none=True`(위 `create_store` 가 쓰는 것)를 붙이지 않는다 —
+    # 오늘 wire 는 `"store_status": null` 을 싣고(`tests/wire/__snapshots__/
+    # dashboard_cancel_work_order.json`), 이 핸들러는 `success()` 로 Response 를 직접
+    # 돌려줘 필드 필터가 아예 돌지 않는다. 붙이면 명세만 "그 키가 없다"로 바뀌어
+    # wire 와 어긋난다.
+)
 def cancel_work_order(
     work_order_id: UUID,
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CancelWorkOrderUsecase = Depends(get_cancel_work_order_usecase),
 ):
+    """설치 작업서를 취소한다 — 취소된 작업서 상세를 돌려준다. 매장 상태는 바꾸지 않으므로 `store_status` 는 null 이다.
+
+    실패: 그런 작업서가 없으면 404, 이미 완료·취소된 작업서면 409.
+    """
     return success(usecase.execute(work_order_id))
 
 

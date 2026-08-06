@@ -1,13 +1,16 @@
-"""WorkOrderQueries 포트의 Postgres 구현 어댑터 (driven).
+"""adapters/outbound · PostgresRepository — `WorkOrderQueries` 의 Postgres 구현.
 
-작업서 조회 포트의 Postgres 구현체. 작업서 본체만으로는 답할 수 없는 투영 —
-매장명 조인, 장치 목록 조인, 장치 수 집계 — 만 raw SQL로 수행한다. 쓰기는 없다.
+작업서 본체만으로는 답할 수 없는 투영 — 매장명 조인, 장치 목록 조인, 장치 수 집계 —
+만 SQLAlchemy Core 문장으로 조립해 올린다(손으로 쓴 질의문을 쓰지 않는다). 쓰기는 없다.
+
+**업무 판정을 하지 않는다.** 필터 값도 상태 어휘도 위에서 정해져 내려오고, 여기는 그것을
+술어로 옮겨 걸고 행을 View 로 옮겨 담는 일만 한다.
 
 핵심 책임:
 - 목록: 상관 서브쿼리로 작업서별 장치 수를 세고 매장명을 조인해 요약(Summary)으로
 - 상세: 장치 스냅샷(mac/name) + 라이브 상태(live_status/node_type) 조인
 
-주요 협력자: read model(WorkOrderDetailView/SummaryView), 공유 투영 조립
+주요 협력자: 조회 투영(View — WorkOrderDetailView/SummaryView), 공유 투영 조립
 (work_order_projections.py), 외부 인프라(SQLAlchemy sessionmaker).
 """
 
@@ -28,6 +31,7 @@ from app.core.adapters.outbound.persistence.work_order_projections import (
     _work_order_fields,
 )
 from app.core.adapters.outbound.persistence.write_tx import read_tx
+from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
 from app.core.ports.contracts.work_order import (
     WorkOrderDetailView,
     WorkOrderSummaryView,
@@ -53,10 +57,24 @@ class PostgresWorkOrderQueries(WorkOrderQueries):
 
     def list_work_orders(
         self,
-        status: Optional[str] = None,
+        status: Optional[WorkOrderStatus] = None,
         store_id: Optional[UUID] = None,
         limit: int = 50,
     ) -> list[WorkOrderSummaryView]:
+        """작업서 요약 목록을 예정일·생성순으로 한 페이지 낸다.
+
+        상태 어휘는 도메인 것을 그대로 받는다 — `WorkOrderStatus` 는 `StrEnum` 이라
+        비교·바인드에 값이 그대로 실리고, 경계에서 문자열로 풀지 않는다. 전에는 이 자리가
+        `Optional[str]` 이라 포트(`WorkOrderQueries.list_work_orders`)가 `WorkOrderStatus`
+        를 약속한 것과 시그니처가 갈려 있었다.
+
+        Args:
+            status: 상태 필터. `None` 이면 전 상태.
+            store_id: 매장 필터. `None` 이면 전 매장.
+            limit: 최대 건수.
+        Returns:
+            요약 투영 목록. 걸리는 행이 없으면 빈 리스트.
+        """
         # 상관 서브쿼리로 작업서별 장치 수를 센다(WorkOrderRow를 자동 상관).
         device_count = (
             select(func.count())
@@ -100,6 +118,12 @@ class PostgresWorkOrderQueries(WorkOrderQueries):
         미루면 "상태는 바뀌었는데 응답이 500" 경로가 열린다(구 `close` 가 상세를 자기
         트랜잭션 안에서 읽던 이유와 같고, 그 이유만 이쪽으로 옮겨왔다).
         블록 밖에서 부르면 전과 같이 자기 세션을 열어 커밋 없이 닫는다.
+
+        Args:
+            work_order_id: 상세를 뽑을 작업서의 PK.
+        Returns:
+            매장명·장치 목록까지 채운 상세 투영. 그 PK 의 작업서가 없으면 `None` —
+            404 번역은 호출자 몫이다(포트 계약).
         """
         with read_tx(self.session_factory) as session:
             return _fetch_detail(session, work_order_id)

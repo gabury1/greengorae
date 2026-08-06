@@ -1,7 +1,9 @@
 """domain · Entity — 작업서(설치 오더).
 
-설치 SOP 2·3단계가 다루는 작업서 한 건. 식별자로 추적되고 예약→완료/취소로
-전이한다.
+설치 SOP 2·3단계가 다루는 작업서 한 건. 식별자로 추적되고 예약(`SCHEDULED`)에서
+완료·취소 중 하나로 전이한다. **되돌리는 전이는 없다** — 완료·취소는 둘 다 종착이고,
+닫힌 것을 다시 예약으로 여는 메서드를 두지 않는다. 그래서 이 엔티티의 판정은 하나뿐이다:
+"아직 예약 상태인가"(`can_complete`/`can_cancel` 이 같은 답을 내는 이유다).
 
 **판정도 실행도 여기다(2026-08-02).** 저장소 정본 U(`PostgresWorkOrderRepository.update`)
 가 `FOR UPDATE` 로 잠근 행에서 이 엔티티를 세우고 `complete()`/`cancel()` 을 콜백으로
@@ -14,7 +16,7 @@
 그때 실행이 저장소에 남은 근거로 "usecase 로 빼면 TOCTOU 가 되살아난다" 를 적었는데,
 그 근거가 겨냥한 것은 **트랜잭션이 갈리는 것**이지 실행의 위치가 아니었다.
 
-⚠️ 닫는 시각(`completed_at`/`canceled_at`)은 DB 시계(`func.now()`)이고 **그대로 둔다.**
+NOTE 닫는 시각(`completed_at`/`canceled_at`)은 DB 시계(`func.now()`)이고 **그대로 둔다.**
 `complete()`/`cancel()` 의 `now` 인자가 저장에 도달하지 않는 이유다 — 저장소
 (`PostgresWorkOrderRepository.update`)는 이 엔티티가 **어느 시각 컬럼을 채웠는지**만
 읽고(`_stamp`), 값은 `func.now()` 로 직접 찍는다. 즉 회수된 것은 "완료면 completed_at,
@@ -26,7 +28,7 @@ DB 시계 유지**다 — "규약이 서면 앱 시계로 옮긴다"가 아니�
 (둘 다 DB 시계)이 닫는 시각 하나와 갈린다(판정 (c)). `created_at` 은 목록 정렬 키라
 그쪽도 DB 시계로 못박혀 있다(판정 (b), 저장소 원자 `schedule` 주석).
 
-⚠️ **여는 시각도 같다(2026-08-01).** `schedule()` 은 `created_at`/`updated_at` 을
+NOTE **여는 시각도 같다(2026-08-01).** `schedule()` 은 `created_at`/`updated_at` 을
 채워 엔티티를 세우지만, 저장소는 그 둘을 `.values()` 에 **안 넣고**
 `server_default now()`(DB 시계)를 받는다. 즉 이 엔티티는 **시각을 들고 오되 저장을
 지시하지 않는다** — 시각이 필드인 이유는 그것이 엔티티의 불변식이기 때문이다.
@@ -40,7 +42,7 @@ clock`)에서 오고, 저장된 행의 `created_at` 과는 **다른 값일 수 �
 
 그 `.values()` 쪽은 이제 산문이 아니라 래칫이 스키마와 맞댄다 —
 `tests/unit/test_orm_conventions.py` 의 `_ATOMIC_CREATE_SLOTS` 등록부와
-`test_atomic_create_names_every_column_but_the_db_owned_ones`. ⚠️ **남은 창**: 그 래칫이
+`test_atomic_create_names_every_column_but_the_db_owned_ones`. NOTE **남은 창**: 그 래칫이
 재는 것은 `.values()` 키 집합이지 **위 산문 목록이 아니다.** 둘이 갈리면 래칫은 초록이고
 이 문단만 낡는다 — 컬럼을 더하거나 뺄 때 여기도 같이 고쳐라.
 """
@@ -98,11 +100,26 @@ class WorkOrder(BaseModel):
     ) -> WorkOrder:
         """작업서를 예약한다. **예약 상태로 태어난다.** 식별자는 여기서 만든다.
 
+        Args:
+            store_id: 이 작업서가 딸린 매장.
+            installer_name: 설치 기사 이름. 앞뒤 공백을 걷어내고 담으며, 걷어낸 뒤 비었거나
+                `INSTALLER_NAME_MAX_LENGTH` 를 넘으면 거절한다.
+            installer_phone: 설치 기사 연락처. 생략할 수 있고, 주면 `INSTALLER_PHONE_MAX_LENGTH`
+                이하여야 한다. 표기 형식은 보지 않는다.
+            scheduled_date: 설치 예정일. 과거·미래를 가리지 않는다.
+            note: 메모. 생략할 수 있고, 주면 `NOTE_MAX_LENGTH` 이하여야 한다.
+            now: 세우는 시각. `created_at`/`updated_at` 에 담기지만 **저장을 지시하지 않는다**
+                (파일 주석 참조) — 저장된 행의 값과 다를 수 있다.
+        Returns:
+            SCHEDULED 상태의 새 작업서. 닫는 시각 둘(`completed_at`/`canceled_at`)은 비어 있다.
         Raises:
             AppException: installer_name 이 공백뿐이거나 상한을 넘으면, 또는
                 installer_phone·note 가 상한을 넘으면
                 OpsErrorCode.WORK_ORDER_FIELD_INVALID.
         """
+        # 문자열이 아니면 `.strip()` 이 AttributeError(500) 를 낸다 — 업무 실패로 돌린다
+        # (`Aircon._clean_required` 와 같은 방어). 시그니처가 `str` 이라 wire 경로에는
+        # 안 오지만, DTO 를 안 거치는 호출자에게 답이 500 이면 원인을 못 가린다.
         cleaned_name = installer_name.strip() if isinstance(installer_name, str) else ""
         if not cleaned_name or len(cleaned_name) > cls.INSTALLER_NAME_MAX_LENGTH:
             raise AppException(OpsErrorCode.WORK_ORDER_FIELD_INVALID)
@@ -126,11 +143,20 @@ class WorkOrder(BaseModel):
     # ── 질문 ──────────────────────────────────────────────────────────────
 
     def can_complete(self) -> bool:
-        """완료로 갈 수 있나. 예약 상태만 닫을 수 있다."""
+        """완료로 갈 수 있나. 예약 상태만 닫을 수 있다.
+
+        Returns:
+            예약(SCHEDULED)이면 참. 되살리는 전이가 없으므로 한 번 거짓이 되면 다시 참이
+            되지 않는다.
+        """
         return self.status is WorkOrderStatus.SCHEDULED
 
     def can_cancel(self) -> bool:
-        """취소로 갈 수 있나(`can_complete` 와 같은 판정)."""
+        """취소로 갈 수 있나(`can_complete` 와 같은 판정).
+
+        Returns:
+            `can_complete` 와 언제나 같은 값. 두 종착이 같은 문 하나를 나눠 쓴다.
+        """
         return self.status is WorkOrderStatus.SCHEDULED
 
     # ── 상태 변경 ─────────────────────────────────────────────────────────
@@ -138,6 +164,13 @@ class WorkOrder(BaseModel):
     def complete(self, *, now: datetime) -> None:
         """완료로 닫는다.
 
+        `status`·`completed_at`·`updated_at` 을 제자리에서 바꾼다. **되돌릴 수 없다** —
+        닫힌 것을 다시 예약으로 여는 전이는 없다.
+
+        Args:
+            now: 닫는 시각. `completed_at`/`updated_at` 에 담기지만 저장에는 도달하지
+                않는다 — 저장소는 **어느 시각 컬럼을 채웠는지**만 읽고 값은 DB 시계로
+                찍는다(파일 주석 참조).
         Raises:
             AppException: 이미 닫힌 작업서면 OpsErrorCode.WORK_ORDER_ALREADY_CLOSED.
         """
@@ -150,6 +183,11 @@ class WorkOrder(BaseModel):
     def cancel(self, *, now: datetime) -> None:
         """취소로 닫는다(`complete` 와 같은 근거).
 
+        `status`·`canceled_at`·`updated_at` 을 제자리에서 바꾼다. **되돌릴 수 없다.**
+
+        Args:
+            now: 닫는 시각. `complete` 의 `now` 와 같은 대우다 — 채운 컬럼만 저장소가
+                읽고 값은 DB 시계로 찍힌다.
         Raises:
             AppException: 이미 닫힌 작업서면 OpsErrorCode.WORK_ORDER_ALREADY_CLOSED.
         """

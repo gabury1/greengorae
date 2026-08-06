@@ -17,8 +17,10 @@ from app.common.dependencies import (
 from app.common.error import AppException, OpsErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
+from app.core.application.ops.list_work_orders_usecase import WorkOrderSummaryResult
+from app.core.application.ops.result.work_order_close_result import WorkOrderCloseResult
+from app.core.application.ops.result.work_order_detail_result import WorkOrderDetailResult
 from app.core.ports.contracts.work_order import (
-    WorkOrderCloseResultView,
     WorkOrderDetailView,
     WorkOrderSummaryView,
 )
@@ -52,12 +54,14 @@ class FakeCreateUsecase:
             "node_ids": node_ids,
         }
         self.calls.append(kwargs)
-        return WorkOrderDetailView(
-            id=WO_ID,
-            store_id=store_id,
-            installer_name=installer_name,
-            scheduled_date=scheduled_date,
-            store_name="매장",
+        return WorkOrderDetailResult.of(
+            WorkOrderDetailView(
+                id=WO_ID,
+                store_id=store_id,
+                installer_name=installer_name,
+                scheduled_date=scheduled_date,
+                store_name="매장",
+            )
         )
 
 
@@ -68,26 +72,30 @@ class FakeListUsecase:
     def execute(self, status, store_id, limit):
         self.calls.append((status, store_id, limit))
         return [
-            WorkOrderSummaryView(
-                id=WO_ID,
-                store_id=STORE_ID,
-                installer_name="김기사",
-                scheduled_date=date(2026, 7, 10),
-                store_name="매장",
-                device_count=3,
+            WorkOrderSummaryResult.of(
+                WorkOrderSummaryView(
+                    id=WO_ID,
+                    store_id=STORE_ID,
+                    installer_name="김기사",
+                    scheduled_date=date(2026, 7, 10),
+                    store_name="매장",
+                    device_count=3,
+                )
             )
         ]
 
 
 class FakeDetailUsecase:
     def execute(self, work_order_id):
-        return WorkOrderDetailView(
-            id=work_order_id,
-            store_id=STORE_ID,
-            installer_name="김기사",
-            scheduled_date=date(2026, 7, 10),
-            store_name="매장",
-            devices=[],
+        return WorkOrderDetailResult.of(
+            WorkOrderDetailView(
+                id=work_order_id,
+                store_id=STORE_ID,
+                installer_name="김기사",
+                scheduled_date=date(2026, 7, 10),
+                store_name="매장",
+                devices=[],
+            )
         )
 
 
@@ -106,16 +114,18 @@ class FakeCloseUsecase:
         return self._result
 
 
-def _closed_result(status: str) -> WorkOrderCloseResultView:
-    return WorkOrderCloseResultView(
+def _closed_result(status: str) -> WorkOrderCloseResult:
+    return WorkOrderCloseResult(
         outcome="OK",
-        work_order=WorkOrderDetailView(
-            id=WO_ID,
-            store_id=STORE_ID,
-            installer_name="김기사",
-            scheduled_date=date(2026, 7, 10),
-            status=status,
-            store_name="매장",
+        work_order=WorkOrderDetailResult.of(
+            WorkOrderDetailView(
+                id=WO_ID,
+                store_id=STORE_ID,
+                installer_name="김기사",
+                scheduled_date=date(2026, 7, 10),
+                status=status,
+                store_name="매장",
+            )
         ),
         store_status="ACTIVE" if status == "COMPLETED" else None,
     )

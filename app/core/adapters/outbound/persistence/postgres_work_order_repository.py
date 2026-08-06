@@ -1,8 +1,12 @@
-"""설치 작업서(work order) 영속화 어댑터 (driven).
+"""adapters/outbound · PostgresRepository — `WorkOrderRepository` 의 Postgres 구현.
 
-작업서 저장소 포트의 Postgres 구현체. 예약 생성(원자)과 정본 R·U 슬롯을 raw SQL로
-수행한다. 목록·상세 조회 투영은 여기 없다 — postgres_work_order_queries.py 소관이며
-그쪽과는 파일 단위로 남남이다(import-linter 독립성 계약).
+설치 작업서(work order) 저장소 포트의 구현체. 예약 생성(원자)과 정본 R·U 슬롯을
+SQLAlchemy Core 문장으로 수행한다(손으로 쓴 질의문을 쓰지 않는다). 목록·상세 조회 투영은
+여기 없다 — postgres_work_order_queries.py 소관이며 그쪽과는 파일 단위로 남남이다
+(import-linter 독립성 계약).
+
+**업무 판정을 하지 않는다.** 값 규칙과 상태 전이는 `WorkOrder` 엔티티가, 조율은 usecase 가
+이미 걸었고 여기는 행↔엔티티 변환과 저장소 왕복만 진다.
 
 핵심 책임:
 - 예약 생성(`schedule`) 시 대상 장치(hub/node)의 mac·name 스냅샷을 같은 트랜잭션으로 복사
@@ -14,8 +18,8 @@
 전이시키는 자리였고, `Store.activate()`/`can_activate()` 와 `StoreStatus` 를 통째로
 건너뛰었다. 그 조율은 `CompleteWorkOrderUsecase` 가 `UnitOfWork` 안에서 진다.
 
-주요 협력자: 도메인 엔티티(WorkOrder — 생성 입력이자 전이 실행자), read model
-(WorkOrderDetailView), 공유 투영 조립(work_order_projections.py),
+주요 협력자: 도메인 엔티티(WorkOrder — 생성 입력이자 전이 실행자), 조회 투영
+(View — WorkOrderDetailView), 공유 투영 조립(work_order_projections.py),
 공통 에러(AppException·DeviceErrorCode·OpsErrorCode),
 외부 인프라(SQLAlchemy sessionmaker, uuid7).
 """
@@ -67,6 +71,12 @@ class PostgresWorkOrderRepository:
 
         `.first()` 가 아니라 `.one_or_none()` — 이 슬롯은 "단건"을 반환형(`| None`)으로
         주장하고 그 주장을 지지하는 것은 PK 유일성뿐이다.
+
+        Args:
+            work_order_id: 복원할 작업서의 PK.
+        Returns:
+            저장값 그대로 세운 작업서. 그 PK 의 행이 없으면 `None` — 부재는 예외가
+            아니고 404 번역은 호출자 몫이다(포트 계약).
         """
         work_orders = WorkOrderRow.__table__
         # 읽기 전용 — 커밋 없이 with 종료 시 Session.close()로 닫는다.
@@ -86,12 +96,30 @@ class PostgresWorkOrderRepository:
         hub_ids: list[UUID],
         node_ids: list[UUID],
     ) -> WorkOrderDetailView:
-        # 원자 `schedule` — 구 이름 `create_work_order` 의 개명이고 아래 문장들은
-        # **한 글자도 안 바뀌었다**(경쟁 조건·사고 이력의 기록이라 원문을 보존한다).
-        #
-        # 저장할 값은 전부 엔티티가 들고 온다 — `id` 도 여기서 `uuid7()` 을 따로 부르지
-        # 않는다(`WorkOrder.schedule` 이 만든 것을 그대로 쓴다). 매장 경계 술어의 근거도
-        # `order.store_id` 하나다.
+        """작업서 행 + 장치 스냅샷 자식 행을 한 트랜잭션으로 INSERT — 원자 `schedule`.
+
+        구 이름 `create_work_order` 의 개명이고 아래 문장들은 **한 글자도 안 바뀌었다**
+        (경쟁 조건·사고 이력의 기록이라 원문을 보존한다).
+
+        저장할 값은 전부 엔티티가 들고 온다 — `id` 도 여기서 `uuid7()` 을 따로 부르지
+        않는다(`WorkOrder.schedule` 이 만든 것을 그대로 쓴다). 매장 경계 술어의 근거도
+        `order.store_id` 하나다.
+
+        Args:
+            order: 저장할 작업서. 값 규칙·`id`·초기 상태는 엔티티가 이미 세웠다.
+            hub_ids: 스냅샷을 뜰 허브. `order.store_id` 소속인 것만 통과한다.
+            node_ids: 스냅샷을 뜰 노드. 소속 허브가 `order.store_id` 것이어야 통과한다.
+        Returns:
+            방금 만든 작업서의 상세 투영. **같은 트랜잭션 안에서** 읽으므로 못 읽으면
+            INSERT 까지 함께 롤백된다.
+        Raises:
+            AppException(DeviceErrorCode.HUB_NOT_FOUND): `hub_ids` 중 하나가 더 이상
+                없거나 그 매장 소속이 아닐 때 — 작업서까지 통째로 롤백된다.
+            AppException(OpsErrorCode.WORK_ORDER_NOT_FOUND): 방금 넣은 행의 상세를 못
+                읽을 때 — 오늘 도달 불가다(본문 주석).
+            AppException(DeviceErrorCode.NODE_NOT_FOUND): `node_ids` 중 하나가 같은
+                이유로 통과하지 못할 때 — 작업서까지 통째로 롤백된다.
+        """
         store_id = order.store_id
         with write_tx(self.session_factory) as session:
             session.execute(
@@ -181,10 +209,19 @@ class PostgresWorkOrderRepository:
                 if result.first() is None:
                     raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
 
-        # 읽기 전용 — 커밋 없이 with 종료 시 Session.close()로 닫는다.
-        with self.session_factory() as session:
+            # 상세를 **같은 트랜잭션 안에서** 읽는다. 전에는 블록이 닫힌 뒤 새 세션으로
+            # 읽고 `assert detail is not None` 으로 막았는데, 그 모양은 셋을 잃었다:
+            # ① 커밋 뒤라 못 읽어도 작업서는 이미 만들어져 있다(되돌릴 수 없다)
+            # ② `assert` 는 `-O` 로 뜨면 사라져 `None` 이 `-> WorkOrderDetailView` 자리로
+            #    나가고, 라우터가 `success(None)` 을 200 으로 내보낸다
+            # ③ `AssertionError` 는 예외 핸들러가 안 잡아 무번역 500 이 된다
+            # 종료 경로(`close_result`)가 같은 상황을 이미 이 모양으로 고쳤다.
             detail = _fetch_detail(session, order.id)
-        assert detail is not None  # 방금 커밋한 작업서
+            if detail is None:
+                # 오늘 도달 불가다 — 방금 이 트랜잭션에서 넣은 행이고, 매장 조인은
+                # FK `fk_work_orders_store_id_stores`(NO ACTION)가 지킨다. 그래도 남기는
+                # 이유는 도달하면 INSERT 까지 함께 롤백되어야 하기 때문이다.
+                raise AppException(OpsErrorCode.WORK_ORDER_NOT_FOUND)
         return detail
 
     @staticmethod
@@ -232,6 +269,18 @@ class PostgresWorkOrderRepository:
 
         매장 승격은 여기 없다 — `CompleteWorkOrderUsecase` 가 `UnitOfWork` 안에서
         `StoreRepository` 로 한다. 잠그는 순서(work_orders → stores)는 그 문장 순서다.
+
+        Args:
+            work_order_id: 잠그고 되쓸 작업서의 PK.
+            mutate: 잠근 행에서 복원한 엔티티를 제자리에서 바꾸는 콜백
+                (`WorkOrder.complete` · `WorkOrder.cancel`).
+        Returns:
+            되쓴 행으로 재구성한 작업서. `| None` 이 아니다 — 대상 부재는 예외다.
+        Raises:
+            AppException(OpsErrorCode.WORK_ORDER_NOT_FOUND): 그 PK 의 작업서가 없으면.
+            콜백이 올리는 예외는 그대로 전파된다 — 이미 닫힌 작업서면
+                `WorkOrder.complete`/`cancel` 이 OpsErrorCode.WORK_ORDER_ALREADY_CLOSED
+                를 던지고, 그때 UPDATE 는 발행되지 않는다.
         """
         work_orders = WorkOrderRow.__table__
         with write_tx(self.session_factory) as session:

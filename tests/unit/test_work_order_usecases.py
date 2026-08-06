@@ -221,10 +221,21 @@ def test_create_work_order_foreign_hub_raises_hub_not_found():
     assert exc.value.error_code.name == "HUB_NOT_FOUND"
 
 
-def test_create_work_order_foreign_node_raises_not_in_store():
+def test_create_work_order_foreign_node_raises_node_not_found():
+    """타 매장 노드도 **이 매장에서 안 보인다** — 위 허브 형제와 같은 접힘이다.
+
+    계약 변경(2026-08-06, 은수 결정): 전에는 이 자리만 422
+    (`WORK_ORDER_DEVICE_NOT_IN_STORE`)였다. 그런데 같은 판정이 어댑터 쓰기 술어에도 있고
+    (`postgres_work_order_repository.schedule` 의 `HubRow.store_id == store_id`) 그쪽 답은
+    404 라, **같은 요청이 경합 여부에 따라 뒤집혔다** — 응용층 검증과 쓰기 사이에 노드의
+    허브가 다른 매장으로 옮겨가면 어댑터가 잡아 404 를 냈다. 두 층을 404 하나로 맞췄다.
+
+    통합 쪽 짝은 `test_w15_cross_store_device_is_refused_by_the_write_predicate` 다 —
+    그쪽은 원래부터 404 를 고정하고 있었다.
+    """
     with pytest.raises(AppException) as exc:
         _create(hub_ids=[], node_ids=[FOREIGN_NODE_ID])
-    assert exc.value.error_code.name == "WORK_ORDER_DEVICE_NOT_IN_STORE"
+    assert exc.value.error_code.name == "NODE_NOT_FOUND"
 
 
 def test_create_work_order_duplicate_device_ids_deduped():
@@ -382,8 +393,9 @@ class FakeStoreRepo:
         self.find_calls = []
         self.update_calls = []
 
-    def find(self, store_id):
-        self.find_calls.append(store_id)
+    def find(self, store_id, *, for_update=False):
+        # 잠갔는지도 기록한다 — 승격은 "고칠 셈으로 읽는" 자리라 그것이 계약이다.
+        self.find_calls.append((store_id, for_update))
         if self.store is None or self.store.id != store_id:
             return None
         return self.store
@@ -505,11 +517,29 @@ def test_complete_runs_inside_one_unit_of_work_and_reads_the_view_there():
     assert queries.read_inside_block == [True]
 
 
+def test_complete_locks_the_store_row_it_reads_to_decide_promotion():
+    """승격을 판정하려고 읽는 매장 행은 **잠그고** 읽는다.
+
+    WHY 이 그물이 있는가: 이 읽기와 뒤따르는 U 슬롯의 `FOR UPDATE` 는 **같은 값을 봐야**
+    한다. 잠그지 않으면 두 문장 사이에 매장이 중지(INACTIVE)될 수 있고, 그러면 낡은
+    판정으로 전이를 태운다 — `Store.can_activate()` 가 INACTIVE 를 허용하므로
+    **설치 완료가 중지된 매장을 되살린다.**
+
+    2026-08-06 까지 이 읽기는 잠금이 없었고, 그 창을 막는 것이 `Store.open_first_time`
+    의 락 안 재판정뿐이었다(그쪽은 오늘도 그물이 없다 — 이제 도달 불가라 방어로 남는다).
+    """
+    repo, stores, uow, queries, work_order_id = _armed()
+
+    _complete_usecase(repo, stores, uow, queries).execute(work_order_id)
+
+    assert stores.find_calls == [(stores.store.id, True)]
+
+
 def test_complete_does_not_promote_a_store_that_is_not_onboarding():
     """이미 ACTIVE 면 조용한 무동작 + 현재 상태 반환(멱등 승격).
 
     `Store.activate()` 를 그대로 부르면 엔티티가 STORE_STATUS_TRANSITION_FORBIDDEN 을
-    올린다 — 그 어긋남을 `is_promoted_by_install` 이 접는다. U 슬롯을 안 부르는 것도
+    올린다 — 그 어긋남을 `Store.is_awaiting_first_open` 이 접는다. U 슬롯을 안 부르는 것도
     계약이다(통짜 UPDATE 라 부르는 것만으로 `updated_at` 이 움직인다).
     """
     repo, stores, uow, queries, work_order_id = _armed(StoreStatus.ACTIVE)
@@ -524,7 +554,7 @@ def test_complete_does_not_promote_an_inactive_store_even_though_the_entity_allo
     """어댑터가 엔티티보다 **좁다** — 그 좁힘이 스펙 결정이라 테스트로 고정한다.
 
     `Store.can_activate()` 는 INACTIVE 도 허용하지만 설치 완료는 중지된 매장을
-    되살리지 않는다. `is_promoted_by_install` 을 `can_activate()` 로 바꾸면 여기가
+    되살리지 않는다. `promote_store` 가 묻는 술어를 `can_activate()` 로 바꾸면 여기가
     빨개진다.
     """
     repo, stores, uow, queries, work_order_id = _armed(StoreStatus.INACTIVE)

@@ -54,7 +54,7 @@ from sqlalchemy import text
 from app.common.error import AppException, DeviceErrorCode, OpsErrorCode, StoreErrorCode
 from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
 from app.core.domain.models.ops.work_order import WorkOrder
-from app.core.ports.contracts.work_order import WorkOrderCloseResultView
+from app.core.application.ops.result.work_order_close_result import WorkOrderCloseResult
 from tests.integration.conftest import make_integration_engine
 
 
@@ -205,7 +205,10 @@ def _run_close(usecase, work_order_id):
     try:
         return usecase.execute(work_order_id)
     except AppException as exc:
-        return WorkOrderCloseResultView(outcome=_OUTCOME_BY_CODE[exc.error_code])
+        # 실패 갈래는 예외로 나가므로 상세도 매장 상태도 없다 — 코드만 담아 되돌린다.
+        return WorkOrderCloseResult(
+            outcome=_OUTCOME_BY_CODE[exc.error_code], work_order=None, store_status=None
+        )
 
 
 def _complete(closers, work_order_id):
@@ -353,9 +356,9 @@ def test_w9_cancel_records_canceled_at_and_keeps_store(engine, store_fixture):
 def test_w10_complete_does_not_promote_inactive_store(engine, store_fixture):
     """어댑터가 엔티티보다 좁다 — `Store.can_activate()` 는 INACTIVE 도 허용한다.
 
-    그 좁힘은 스펙 결정이고(설치 완료는 중지된 매장을 되살리지 않는다), 지금은
-    `work_order_close.is_promoted_by_install` 이 그 좁힘을 진다. 그 함수를
-    `can_activate()` 로 바꾸면 여기가 빨개진다.
+    그 좁힘은 스펙 결정이고(설치 완료는 중지된 매장을 되살리지 않는다), 그 판정은
+    `Store.is_awaiting_first_open` 이 진다 — `promote_store` 가 `can_activate()` 를
+    묻도록 바꾸면 여기가 빨개진다.
     """
     repo = _repo(engine)
     created = _create(repo, store_fixture)
@@ -731,6 +734,44 @@ def test_w19_promotion_moves_the_store_updated_at_and_a_no_op_does_not(engine, s
     assert _complete(_Closers(engine), second.id).store_status == "ACTIVE"
     assert _store_row(engine, store_id)["updated_at"] == promoted["updated_at"], (
         "승격이 없었는데 매장 updated_at 이 움직였다 — 대상 판정 없이 U 슬롯을 불렀다"
+    )
+
+
+def test_w19b_the_promotion_read_locks_the_store_row(store_fixture):
+    """승격 판정을 위해 읽는 매장 행이 **실제 SQL 에서** 잠기는지 — 대역이 아니라 구현을 잰다.
+
+    WHY 이 그물이 있는가: 유닛 쪽 짝
+    (`test_complete_locks_the_store_row_it_reads_to_decide_promotion`)은 **대역**이
+    `for_update=True` 를 받았는지만 잰다. 포트가 그 인자를 받고도 구현이 무시하면 —
+    `if for_update:` 가지를 지우거나 `.with_for_update()` 를 빠뜨리면 — 유닛은 그대로
+    초록이고 창만 열린다. 여기서는 발행된 문장을 직접 보고 그 갈림을 막는다.
+
+    잠그지 않으면 이 읽기와 U 슬롯의 락 SELECT 가 **다른 값을 볼 수 있고**, 그러면 낡은
+    판정으로 전이를 태운다 — `Store.can_activate()` 가 INACTIVE 도 허용하므로 설치
+    완료가 중지된 매장을 되살린다.
+
+    ⚠️ 공용 `engine` 픽스처를 안 쓴다. 리스너를 달아야 해서 이 테스트만 자기 엔진을 연다.
+    """
+    from sqlalchemy import create_engine, event
+
+    watched = create_engine(DB_URL)
+    store_reads: list[str] = []
+
+    @event.listens_for(watched, "after_cursor_execute")
+    def _capture_store_reads(conn, cursor, statement, params, context, executemany):
+        # Core select(stores) 는 컬럼을 테이블 접두로 렌더한다 — 매장을 **읽는** 문장만 고른다.
+        # UPDATE 는 `SET status=` 로 렌더돼 이 술어에 안 걸린다.
+        if statement.lstrip().upper().startswith("SELECT") and "stores.status" in statement:
+            store_reads.append(" ".join(statement.split()))
+
+    created = _create(_repo(watched), store_fixture)
+    assert _complete(_Closers(watched), created.id).store_status == "ACTIVE"
+
+    assert store_reads, "매장을 읽는 SELECT 가 하나도 안 잡혔다 — 술어가 낡았다"
+    unlocked = [q for q in store_reads if "FOR UPDATE" not in q.upper()]
+    assert not unlocked, (
+        "승격 경로가 매장을 잠그지 않고 읽었다 — `find(for_update=True)` 가 구현까지 안 닿는다:\n"
+        + "\n".join(unlocked)
     )
 
 

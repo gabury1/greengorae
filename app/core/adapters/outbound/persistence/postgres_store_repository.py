@@ -203,7 +203,7 @@ class PostgresStoreRepository(StoreRepository):
     # R                                                                    #
     # ------------------------------------------------------------------ #
 
-    def find(self, store_id: UUID) -> Optional[Store]:
+    def find(self, store_id: UUID, *, for_update: bool = False) -> Optional[Store]:
         """매장 하나를 엔티티로 되찾는다. 없으면 `None`. **경계 인자가 없다**(03 규칙 4).
 
         복원은 `_store` 가 한다 — **저장값 그대로, 엄격하게**. 깨진 `schedule` JSONB 는
@@ -220,13 +220,15 @@ class PostgresStoreRepository(StoreRepository):
         에러로 바꾸는 것은 별건이다.
         """
         stores = StoreRow.__table__
-        # 잠그지 않는다 — 이 읽기는 "승격할 값이 있나" 를 보는 자리고, 최종 판정은
-        # `update` 의 락 SELECT 뒤 `mutate` 안에서 다시 난다(호출부 주석).
+        statement = select(stores).where(stores.c.id == store_id)
+        if for_update:
+            # 고칠 셈으로 읽는 자리 — 커밋까지 이 행을 쥔다(포트 docstring).
+            statement = statement.with_for_update()
         with read_tx(self.session_factory) as session:
             # `.first()` 가 아니라 `.one_or_none()` — 이 슬롯은 "단건"을 반환형(`| None`)으로
             # 주장하고, 그 주장을 지지하는 것은 PK 유일성뿐이다. `.first()` 는 2행이 나와도
             # 첫 번째를 조용히 돌려주므로 주장이 깨져도 아무도 모른다.
-            row = session.execute(select(stores).where(stores.c.id == store_id)).mappings().one_or_none()
+            row = session.execute(statement).mappings().one_or_none()
         if row is None:
             return None
         return self._store(row)

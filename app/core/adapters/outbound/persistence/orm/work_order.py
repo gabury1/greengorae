@@ -1,5 +1,13 @@
-"""`work_orders`/`work_order_devices` declarative 모델 — 설치 작업서(ops).
+"""adapters/outbound · Row — `work_orders`/`work_order_devices` 두 테이블의 거울.
 
+설치 작업서 한 행과 그 작업서에 배정된 장치 스냅샷 한 행을 코드로 든다. 컬럼·인덱스·제약을
+스키마와 1:1로 지고, 그 밖의 것은 아무것도 지지 않는다 — 상태 전이나 값 규칙은 도메인
+(`WorkOrder`)이, 조회 조립은 저장소 어댑터가 진다.
+
+- 도메인 `WorkOrder` 와 두 벌인 것이 정상이다. 저쪽은 업무가 바뀔 때, 이쪽은 스키마가
+  바뀔 때 바뀐다 — 예컨대 `status` 가 저쪽에서는 `WorkOrderStatus` 고 여기서는 `Text` 다.
+- 포트 밖으로 나가지 않는다. 이 타입을 다루는 것은 `persistence/` 안의 어댑터뿐이고,
+  경계로는 엔티티나 View 로 옮겨 담아 내보낸다.
 - FK: `WorkOrderDeviceRow.work_order_id → work_orders.id`(ON DELETE CASCADE)는 WorkOrderRow가
   이 파일 안에서 함께 매핑돼 같은 Base.metadata에서 즉시 해소된다. `WorkOrderRow.store_id →
   stores.id`(orm/store.py), `WorkOrderDeviceRow.hub_id → hubs.id`·`node_id → nodes.id`

@@ -72,8 +72,11 @@ def _work_order_fields(row) -> dict:
 
 
 def _fetch_detail(session: Session, work_order_id: UUID) -> Optional[WorkOrderDetailView]:
-    # session을 인자로 받아 재사용 — 커밋 전 트랜잭션 안(UnitOfWork 에 합류한 조회)에서도,
-    # 독립 조회에서도 같은 경로. 세션을 어디서 얻는지는 부르는 쪽이 정한다.
+    """상세 투영 하나를 조립한다 — **세션을 인자로 받아** 두 어댑터가 같은 경로를 쓴다.
+
+    커밋 전 트랜잭션 안(`UnitOfWork` 에 합류한 조회)에서도 독립 조회에서도 같은 문장이
+    돌고, 세션을 어디서 얻는지는 부르는 쪽이 정한다. 그 작업서가 없으면 `None` 이다.
+    """
     row = session.execute(
         select(*_WORK_ORDER_SELECT_COLUMNS, StoreRow.name.label("store_name"))
         .join(StoreRow, StoreRow.id == WorkOrderRow.store_id)
