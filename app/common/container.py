@@ -517,9 +517,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         archive_dashboard_membership_usecase=ArchiveMembershipUsecase(
             membership_repository, membership_queries
         ),
-        transfer_store_owner_usecase=TransferStoreOwnerUsecase(
-            membership_grant_service, membership_queries, unit_of_work=unit_of_work
-        ),
+        transfer_store_owner_usecase=TransferStoreOwnerUsecase(membership_grant_service, membership_queries),
         create_aircon_usecase=CreateAirconUsecase(aircon_service),
         update_aircon_usecase=UpdateAirconUsecase(aircon_service),
         create_store_invitation_usecase=CreateStoreInvitationUsecase(

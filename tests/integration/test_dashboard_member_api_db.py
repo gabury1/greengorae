@@ -178,7 +178,7 @@ def _build_client(engine) -> TestClient:
         membership_repo, membership_queries
     )
     app.dependency_overrides[get_transfer_store_owner_usecase] = lambda: TransferStoreOwnerUsecase(
-        grant_service, membership_queries, unit_of_work=unit_of_work
+        grant_service, membership_queries
     )
     return TestClient(app)
 

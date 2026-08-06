@@ -898,6 +898,20 @@ def test_canon_crud_slot_declarations_match_the_adapter() -> None:
 
 _FIND_BY = "find_by"
 
+# 키가 아니라 **읽는 방식**을 정하는 인자. 키 집합에서 빼고 센다.
+#
+# 2026-08-06 에 생겼다 — R 정본이 `for_update` 로 락 여부를 받는다는 결정이 레포 전체로
+# 퍼지면서, 이 래칫이 그것을 **키 컬럼으로 오해**했다(`['for_update', 'member_id',
+# 'store_id']` 에 대응하는 UNIQUE 가 없다며 빨개졌다). 오해를 그대로 두면 규약을 따르는
+# 슬롯마다 빨개지고, 그러면 사람이 래칫을 끄게 된다.
+#
+# **명부를 닫아 두는 것이 이 완화의 안전장치다.** 아무 이름이나 빼 주면 진짜 키를
+# `for_update` 처럼 생긴 이름으로 감출 수 있다. 여기 적힌 이름만 빠지고, 그것도
+# `_modifier_violations` 가 **기본값 있는 bool** 인지 확인한 것만 빠진다 — 기본값이 없으면
+# 호출자가 반드시 넘겨야 하는 값이라 사실상 키 자리에 앉을 수 있고, bool 이 아니면
+# 애초에 "읽는 방식"이 아니다.
+_FIND_BY_MODIFIERS = frozenset({"for_update"})
+
 
 def _orm_metadata() -> MetaData:
     """`orm/` 의 모든 모듈을 실제로 import 해 채운 `Base.metadata`.
@@ -1005,6 +1019,46 @@ def _find_by_defs(path: Path) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
     return [node for node in ast.walk(tree) if isinstance(node, _INIT_DEF_TYPES) and node.name == _FIND_BY]
 
 
+def _params_with_defaults(node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    """기본값이 있는 파라미터 이름들.
+
+    위치 기본값(`defaults`)은 `posonlyargs + args` 의 **꼬리**에 붙고, 키워드 전용
+    기본값(`kw_defaults`)은 `kwonlyargs` 와 같은 길이로 정렬되며 없으면 `None` 이다.
+    """
+    positional = [*node.args.posonlyargs, *node.args.args]
+    names = {arg.arg for arg in positional[len(positional) - len(node.args.defaults) :]}
+    names |= {
+        arg.arg for arg, default in zip(node.args.kwonlyargs, node.args.kw_defaults) if default is not None
+    }
+    return names
+
+
+def _modifier_violations(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, params: list[ast.arg], where: str
+) -> list[str]:
+    """키 집합에서 빼 주는 인자가 **정말로 읽는 방식 인자인지** 확인한다.
+
+    빼 주는 순간 그 이름은 유니크 검사를 통과하지 않는다 — 그래서 아무 이름이나 빼 주면
+    래칫에 구멍이 난다. 명부(`_FIND_BY_MODIFIERS`)로 이름을 닫고, 여기서 모양을 닫는다.
+    """
+    defaulted = _params_with_defaults(node)
+    violations: list[str] = []
+    for arg in params:
+        if arg.arg not in _FIND_BY_MODIFIERS:
+            continue
+        if arg.arg not in defaulted:
+            violations.append(
+                f"{where}: find_by 의 `{arg.arg}` 에 기본값이 없다 — 호출자가 반드시 넘겨야 하는 "
+                "인자는 읽는 방식이 아니라 사실상 키 자리다. 키 집합에서 빼 주지 않는다"
+            )
+        if "bool" not in _annotation_names(arg.annotation):
+            violations.append(
+                f"{where}: find_by 의 `{arg.arg}` 가 bool 이 아니다 — 읽는 방식은 켜고 끄는 "
+                "것이라 그 밖의 타입이면 키나 필터로 자란 것이다"
+            )
+    return violations
+
+
 def _find_by_def_violations(paths: list[Path]) -> tuple[list[str], int]:
     """`find_by` 정의를 훑어 위반 목록과 **발견한 정의 수**를 함께 돌려준다.
 
@@ -1039,7 +1093,12 @@ def _find_by_def_violations(paths: list[Path]) -> tuple[list[str], int]:
                 continue
 
             params = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
-            keys = frozenset(arg.arg for arg in params if arg.arg not in {"self", "cls"})
+            keys = frozenset(
+                arg.arg
+                for arg in params
+                if arg.arg not in {"self", "cls"} and arg.arg not in _FIND_BY_MODIFIERS
+            )
+            violations.extend(_modifier_violations(node, params, where))
 
             scope_escapes = sorted(
                 arg.arg for arg in params if "AnyStore" in _annotation_names(arg.annotation)
@@ -1092,7 +1151,10 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
                     "AST 에 안 남아 유니크 검사가 무력해진다. 키워드로 나열하라"
                 )
                 continue
-            keys = frozenset(kw.arg for kw in node.keywords if kw.arg is not None)
+            # 읽는 방식 인자는 키가 아니다(`_FIND_BY_MODIFIERS`) — 정의 쪽과 같은 잣대다.
+            keys = frozenset(
+                kw.arg for kw in node.keywords if kw.arg is not None and kw.arg not in _FIND_BY_MODIFIERS
+            )
             if keys not in all_keys:
                 violations.append(
                     f"{where}: find_by({', '.join(sorted(keys))}) 의 키 집합과 정확히 같은 "

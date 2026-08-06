@@ -37,10 +37,13 @@ DB 제약 위반(IntegrityError)·"마지막 owner" 불변식 위반은 `AppExce
 
 ⚠️ **`except IntegrityError` 절 둘의 도달 가능성이 서로 다르다**(2026-08-02 재측정):
   · **`create` — 도달한다.** 같은 `(member_id, store_id)` 로 두 요청이 동시에 신규 삽입하면
-    `uq_memberships_member_id_store_id` 가 깨진다. 전 판본의 `grant` 는 그 쌍을 공유 헬퍼의
-    `SELECT … FOR UPDATE` 로 먼저 잠가 직렬화했지만, 조립이 위로 올라가면서 그 락이
-    없어졌다(포트 docstring 의 ⚠️ 가 그 판단을 적고 있다). 대신 이 슬롯의 선행
-    게이트가 `members` 행을 `FOR UPDATE` 로 잡으므로 **경쟁 창은 그 락 이후 구간**이다.
+    `uq_memberships_member_id_store_id` 가 깨진다. 여기 "전 판본은 그 쌍을 공유 헬퍼의
+    `SELECT … FOR UPDATE` 로 먼저 잠가 직렬화했다"고 적혀 있었는데 **그 설명이 틀렸다**
+    (2026-08-06 실측): 신규 삽입 갈래에서는 그 술어에 매치하는 행이 0개고, **0행을 매치한
+    `FOR UPDATE` 는 아무것도 잠그지 않는다.** 실제로 직렬화한 것은 구 원자가 맨 앞에서
+    걸던 선행 게이트의 **부모 행 락**(`members`·`stores`)이다. 그 게이트는 지금도 이
+    슬롯 안에 살아 있지만 자리가 **갈래를 고른 뒤**라 경쟁 창이 그 앞에 남는다 —
+    그래서 `find_by(for_update=True)` 로는 이 창이 안 닫힌다(포트 docstring 의 NOTE).
     자동 테스트로는 여전히 안 재고 있다(동시 커밋 두 개가 필요하다).
   · **`update` — 오늘 도달 불가다.** 락이 아니라 **쓰는 값** 때문이다 — 아래 (5)의
     `.values()` 가 `member_id`/`store_id` 를 잠근 행에서 복원한 값 그대로 되쓴다. 자기
@@ -180,7 +183,7 @@ class PostgresMembershipRepository(MembershipRepository):
     # R                                                                    #
     # ------------------------------------------------------------------ #
 
-    def find_by(self, *, member_id: UUID, store_id: UUID) -> Optional[Membership]:
+    def find_by(self, *, member_id: UUID, store_id: UUID, for_update: bool = False) -> Optional[Membership]:
         """자연키 `(member_id, store_id)` 로 한 건. 없으면 None. **상태로 거르지 않는다.**
 
         단건을 `| None` 으로 주장하는 근거는 `uq_memberships_member_id_store_id`(조건 없는
@@ -193,12 +196,18 @@ class PostgresMembershipRepository(MembershipRepository):
         구분") 은 그대로 지킨다 — 합류하는 읽기를 받으려고 이름을 나눠 둔 것이 `read_tx`
         다(그 파일 docstring). 전 판본은 `current_session()` 을 직접 보고 손으로 합류했는데,
         그러면 그 판정법이 이 한 자리에서 안 선다.
+
+        `for_update` 는 포트 docstring 이 계약을 진다 — 오늘 켜는 호출부는 없다.
         """
         memberships = MembershipRow.__table__
         statement = select(memberships).where(
             memberships.c.member_id == member_id,
             memberships.c.store_id == store_id,
         )
+        if for_update:
+            # 고칠 셈으로 읽는 자리 — 커밋까지 이 행을 쥔다(포트 docstring). 매치하는 행이
+            # 없으면 잠기는 것도 없다: 신규 삽입 경합은 이것으로 안 막힌다.
+            statement = statement.with_for_update()
         with read_tx(self.session_factory) as session:
             row = session.execute(statement).mappings().one_or_none()
         return None if row is None else self._membership(row)

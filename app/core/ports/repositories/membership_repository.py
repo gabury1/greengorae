@@ -48,16 +48,30 @@ CONSTRAINT** 다(부분 UNIQUE 가 아니다). 두 컬럼 다 NOT NULL 이다. �
 부분 UNIQUE 였다면 그 술어 밖 행이 여럿이라 `| None` 이 거짓말이 되고, 래칫
 (`tests/unit/test_orm_conventions.py::test_find_by_slot_keys_match_a_full_unique_constraint`)
 이 그 자리에서 막는다. 전 판본이 이 슬롯을 안 연 근거는 유니크 부재가 아니라 "읽기와 쓰기
-사이가 창이 된다" 였는데, **그 창을 닫는 것이 UoW 다** — 조립이 `with uow:` 안에서 돌면
-`find_by` 와 뒤따르는 `create`/`update` 가 한 트랜잭션·한 스냅샷이다.
+사이가 창이 된다" 였다.
 
-⚠️ **잠그지는 않는다.** `FOR UPDATE` 는 뒤따르는 `update` 가 자기 락 술어로 다시 건다
+NOTE **그 창을 닫는 것이 UoW 라고 여기 적혀 있었는데, 아니다**(2026-08-06 에 고친다).
+`with uow:` 는 한 트랜잭션을 만들 뿐 **한 스냅샷을 만들지 않는다** — 이 레포는 격리수준을
+따로 설정하지 않아 Postgres 기본 `READ COMMITTED` 이고, 거기서는 매 문장이 최신 커밋을
+새로 본다. 창을 닫는 것은 경계가 아니라 **락**이고, 그것이 이 슬롯이 `for_update` 를 받게
+된 이유다(아래 슬롯 docstring — 다만 오늘 켜는 자리는 없다).
+
+NOTE **기본값은 잠그지 않는다.** 2026-08-06 에 `for_update` 인자가 열렸지만(R 정본이
+락 여부를 인자로 받는다는 레포 전체 결정) 오늘 켜는 호출부는 없다 — 근거는 그 슬롯의
+docstring 이다. `FOR UPDATE` 는 뒤따르는 `update` 가 자기 락 술어로 다시 건다
 (그쪽이 잠근 행을 **다시 읽어** mutate 를 먹인다 — 이 슬롯이 읽은 값을 되쓰지 않는다).
 그래서 이 읽기가 낡아도 결과는 데이터 파손이 아니라 엔티티 전이 거절(409)이다.
 동시 실행에서 갈리는 자리는 하나뿐이다 — 같은 `(member_id, store_id)` 로 두 요청이
-**동시에 신규 삽입**하면 진 쪽이 유니크 위반을 만나 `MEMBERSHIP_CONFLICT` 를
-받는다(전 판본은 그 쌍을 `FOR UPDATE` 로 직렬화해 멱등 200 을 냈다). 그 갈래는 이제 실제로
-열려 있고, 어댑터의 `except IntegrityError` 가 그것을 받는다.
+**동시에 신규 삽입**하면 진 쪽이 유니크 위반을 만나 `MEMBERSHIP_CONFLICT` 를 받는다.
+그 갈래는 이제 실제로 열려 있고, 어댑터의 `except IntegrityError` 가 그것을 받는다.
+
+NOTE **전 판본이 그 쌍을 잠가서 멱등 200 을 냈다는 설명은 정확하지 않았다**(2026-08-06
+실측으로 고친다). 걷힌 헬퍼 `lock_member_store_membership` 은 이 슬롯과 같은 술어의
+`SELECT … FOR UPDATE` 였고, **신규 삽입 갈래에서는 매치하는 행이 0개라 아무것도 잠그지
+않는다.** 그때 실제로 직렬화한 것은 구 원자가 **맨 앞에서** 걸던
+`ensure_member_and_store_connectable` 의 **부모 행 락**(`members`·`stores` 를 `FOR UPDATE`)
+이다. 오늘도 같은 게이트가 살아 있지만 자리가 `create` **안**이라 갈래를 고른 뒤에 걸린다 —
+그래서 창이 남는다. 닫으려면 잠글 것이 이 행이 아니라 부모 행이고, 그건 별건이다.
 """
 
 from typing import Callable, Optional, Protocol, runtime_checkable
@@ -100,7 +114,7 @@ class MembershipRepository(Protocol):
     # R                                                                    #
     # ------------------------------------------------------------------ #
 
-    def find_by(self, *, member_id: UUID, store_id: UUID) -> Optional[Membership]:
+    def find_by(self, *, member_id: UUID, store_id: UUID, for_update: bool = False) -> Optional[Membership]:
         """자연키 `(member_id, store_id)` 로 소속 한 건을 되찾는다. 없으면 None.
 
         단건 보장의 근거는 `uq_memberships_member_id_store_id`(조건 없는 UNIQUE, 두 컬럼
@@ -110,8 +124,37 @@ class MembershipRepository(Protocol):
         "없으면 만들고, 보관돼 있으면 되살린다"를 가르는 자리라, 여기서 활성만 돌려주면
         조립이 보관된 행 위에 두 번째 행을 만들려다 유니크에 부딪힌다.
 
-        ⚠️ 주변 `UnitOfWork` 가 열려 있으면 **그 세션에 합류한다**(같은 스냅샷). 없으면
-        자기 읽기 세션을 연다. 잠그지 않는다 — 근거는 모듈 docstring.
+        NOTE 주변 `UnitOfWork` 가 열려 있으면 **그 세션에 합류한다**. 없으면 자기 읽기
+        세션을 연다.
+
+        `for_update` — 세 축은 `StoreRepository.find` 와 같다:
+          · **`True` 는 "고칠 셈으로 읽는다"는 뜻이다.** 읽은 값으로 판정해 곧 그 행을
+            고칠 자리라면 켠다. 끄고 읽으면 두 문장 사이에 남이 그 행을 바꿀 수 있다.
+          · **`UnitOfWork` 안에서만 뜻이 있다.** 밖에서 켜면 읽기 세션이 그 자리에서
+            끝나며 락이 풀려, 잠근 적 없는 것과 같아진다. 경계를 여는 것은 usecase 다.
+          · **켜면 안 고칠 행도 커밋까지 잠근다.** 판정이 거짓으로 나 쓰기를 안 해도 락은
+            남는다 — 읽고 끝낼 자리에는 켜지 마라.
+
+        NOTE **기본값이 `False` 이고, 오늘 켜는 호출부가 하나도 없다**(2026-08-06 실측).
+        점유자는 `MembershipGrantService` 의 `grant`·`promote_to_owner` 둘뿐이고 둘 다
+        이 읽기 뒤에 `create` 또는 `update` 를 붙이는데, 어느 갈래도 이 락으로는 닫히는
+        창이 없다:
+          · `update` 갈래 — 그쪽이 자기 락 술어(`id` + `member_id`)로 행을 **다시 읽어**
+            mutate 를 먹인다. 이 슬롯이 읽은 값을 되쓰지 않으므로 낡아도 결과가 안 갈린다.
+            그리고 소속에는 D 슬롯이 없어 그 사이에 행이 사라지지도 않는다.
+          · `create` 갈래 — 행이 **아직 없다**. 0행을 매치한 `SELECT … FOR UPDATE` 는
+            아무것도 잠그지 않으므로(다시 재는 법은 아래) 같은 쌍의 동시 신규 삽입은
+            그대로 유니크 위반으로 갈린다.
+          · `grant` 는 그 위에 **읽고 끝내는 갈래**까지 있다(활성·같은 역할이면 멱등
+            반환, 쓰기 0). 셋째 축이 그 자리에 켜지 말라고 말한다.
+        0행 락을 다시 재는 법 — 두 세션으로:
+
+            A: begin; select … where <없는 키> for update;   -- 0행
+            B: begin; insert <같은 키>;                       -- 막히지 않는다
+
+        그래서 이 인자는 오늘 **계약만 열어 둔 것**이다. 켜고 싶어지면 먼저 물을 것은
+        "그 창이 이 행의 락으로 닫히나" 이고, 신규 삽입 쪽 답은 아니다(모듈 docstring 의
+        부모 행 락).
         """
         ...
 

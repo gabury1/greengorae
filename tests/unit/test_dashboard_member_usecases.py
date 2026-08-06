@@ -657,9 +657,11 @@ def test_idempotent_patch_is_not_rejected():
 def test_membership_mutations_delegate_to_repository():
     """네 유스케이스가 각각 어느 슬롯을 타는지 — 호출 순서 자체가 계약이다.
 
-    부여·owner 이전은 `with uow:` 안에서 `find_by` 뒤에 C 나 U 를 붙이고, 수정·보관은 U
-    한 번이라 UoW 를 안 연다(중첩 거절이 그 배선을 강제한다). 투영 읽기는 **커밋 뒤**다 —
-    조회 포트가 자기 세션을 열므로 블록 안에서 읽으면 방금 쓴 행이 안 보인다.
+    부여만 `with uow:` 안에서 `find_by` 뒤에 C 나 U 를 붙인다. 수정·보관은 U 한 번이라
+    UoW 를 안 열고, **owner 이전도 2026-08-06 부터 안 연다** — 승격도 쓰기가 하나라 묶을
+    것이 없다(그 유스케이스 모듈 NOTE). 그래서 마지막 네 줄에 `uow_*` 가 없다.
+    투영 읽기는 늘 쓰기 **뒤**다 — 조회 포트가 자기 세션을 열어 합류하지 않으므로 순서가
+    뒤집히면 방금 쓴 행이 안 보인다.
     """
     fakes = Fakes()
 
@@ -679,9 +681,9 @@ def test_membership_mutations_delegate_to_repository():
         member_id=MEMBER_ID,
         membership_id=MEMBERSHIP_ID,
     )
-    transferred = TransferStoreOwnerUsecase(
-        fakes.grants, fakes.queries, unit_of_work=fakes.uow, clock=clock
-    ).execute(store_id=STORE_ID, member_id=OTHER_MEMBER_ID)
+    transferred = TransferStoreOwnerUsecase(fakes.grants, fakes.queries, clock=clock).execute(
+        store_id=STORE_ID, member_id=OTHER_MEMBER_ID
+    )
 
     # 첫 부여는 같은 (회원, 매장) 에 이미 활성 소속이 있어 **멱등 반환**이다(쓰기 없음).
     assert created.store_role == "manager"
@@ -700,10 +702,9 @@ def test_membership_mutations_delegate_to_repository():
         "find_membership",
         "update",
         "find_membership",
-        "uow_enter",
+        # owner 이전 — 경계 없이 `find_by` → `create` 하나다.
         "find_by",
         "create",
-        "uow_commit",
         "find_membership",
     ]
 
@@ -776,9 +777,9 @@ def test_transfer_owner_promotes_without_touching_the_other_owner():
     """승격 갈래 — 지금 무슨 역할이든 owner 로 올린다(멱등 거절이 아니다)."""
     fakes = Fakes()
 
-    result = TransferStoreOwnerUsecase(
-        fakes.grants, fakes.queries, unit_of_work=fakes.uow, clock=clock
-    ).execute(store_id=STORE_ID, member_id=MEMBER_ID)
+    result = TransferStoreOwnerUsecase(fakes.grants, fakes.queries, clock=clock).execute(
+        store_id=STORE_ID, member_id=MEMBER_ID
+    )
 
     assert fakes.rows[MEMBERSHIP_ID].store_role is StoreRole.OWNER
     assert result.owner.store_role == "owner"
@@ -795,7 +796,7 @@ def test_transfer_owner_still_writes_when_the_target_is_already_the_owner():
     fakes = Fakes()
     fakes.rows[MEMBERSHIP_ID].change_role(StoreRole.OWNER, now=EARLIER)
 
-    TransferStoreOwnerUsecase(fakes.grants, fakes.queries, unit_of_work=fakes.uow, clock=clock).execute(
+    TransferStoreOwnerUsecase(fakes.grants, fakes.queries, clock=clock).execute(
         store_id=STORE_ID, member_id=MEMBER_ID
     )
 

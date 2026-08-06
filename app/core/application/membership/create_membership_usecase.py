@@ -61,15 +61,12 @@ class CreateMembershipUsecase:
         Args:
             member_id: 붙일 회원.
             store_id: 붙일 매장.
-            store_role: 부여할 역할. 이미 활성인데 역할이 다르면 거절이다 — 역할 변경은
-                이 경로가 아니라 PATCH(`UpdateMembershipUsecase`)다.
+            store_role: 부여할 역할. 이미 활성이고 같으면 쓰지 않고, 다르면 덮어쓴다.
         Returns:
             매장 이름·상태를 조인한 소속 결과.
         Raises:
-            AppException: 이미 활성인데 요청 역할이 다르면
-                `ACTIVE_MEMBERSHIP_ROLE_CONFLICT`. 회원·매장이 없거나 매장이 비운영이면
-                쓰는 갈래에서 저장 시점 불변식이 던진다(`MembershipGrantService` 의
-                "선행 게이트가 어디로 갔나").
+            AppException: 회원·매장이 없거나 매장이 비운영이면 쓰는 갈래에서 저장 시점
+                불변식이 던진다. 쓰지 않는 갈래(멱등 반환)는 그 게이트를 안 지난다.
         """
         with self.unit_of_work:
             membership = self.membership_grant_service.grant(
