@@ -509,7 +509,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         # 를 붙이는 자리라 그 둘이 한 트랜잭션이어야 한다. 수정·보관은 U 슬롯 한 번이라
         # 저장소 자신의 `write_tx` 가 이미 경계다(중첩은 UoW 가 거절한다).
         create_dashboard_membership_usecase=CreateMembershipUsecase(
-            membership_grant_service, membership_queries, unit_of_work=unit_of_work
+            membership_grant_service, membership_queries
         ),
         update_dashboard_membership_usecase=UpdateMembershipUsecase(
             membership_repository, membership_queries

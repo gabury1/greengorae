@@ -169,7 +169,7 @@ def _build_client(engine) -> TestClient:
         user_repo, membership_queries
     )
     app.dependency_overrides[get_create_dashboard_membership_usecase] = lambda: CreateMembershipUsecase(
-        grant_service, membership_queries, unit_of_work=unit_of_work
+        grant_service, membership_queries
     )
     app.dependency_overrides[get_update_dashboard_membership_usecase] = lambda: UpdateMembershipUsecase(
         membership_repo, membership_queries

@@ -666,7 +666,7 @@ def test_membership_mutations_delegate_to_repository():
     fakes = Fakes()
 
     created = CreateMembershipUsecase(
-        fakes.grants, fakes.queries, unit_of_work=fakes.uow, clock=clock
+        fakes.grants, fakes.queries, clock=clock
     ).execute(
         member_id=MEMBER_ID,
         store_id=STORE_ID,
@@ -693,10 +693,9 @@ def test_membership_mutations_delegate_to_repository():
     assert stored.status.value == "archived"
     assert transferred.owner.store_role == "owner"
     assert transferred.previous_owner is None
+    # 넷 다 경계를 안 연다 — 각자 쓰기가 하나뿐이라 갈릴 것이 없다(2026-08-06).
     assert [call[0] for call in fakes.calls] == [
-        "uow_enter",
         "find_by",
-        "uow_commit",
         "find_membership",
         "update",
         "find_membership",
@@ -720,7 +719,7 @@ def test_grant_builds_the_entity_and_hands_it_to_create():
     other_store = UUID("77777777-7777-7777-8777-777777777777")
 
     result = CreateMembershipUsecase(
-        fakes.grants, fakes.queries, unit_of_work=fakes.uow, clock=clock
+        fakes.grants, fakes.queries, clock=clock
     ).execute(member_id=MEMBER_ID, store_id=other_store, store_role="viewer")
 
     created = next(payload for name, payload in fakes.calls if name == "create")
@@ -728,8 +727,8 @@ def test_grant_builds_the_entity_and_hands_it_to_create():
     assert created["status"].value == "active"
     assert created["store_id"] == other_store
     assert result.store_role == "viewer"
-    # 한 덩어리로 묶였다 — 열림 한 번, 커밋 한 번.
-    assert fakes.uow.commits == 1
+    # 경계를 안 연다 — 쓰기가 `create` 하나뿐이라 갈릴 것이 없다(2026-08-06).
+    assert fakes.uow.commits == 0
 
 
 def test_grant_with_a_different_role_on_an_active_membership_overwrites_it():
@@ -743,7 +742,7 @@ def test_grant_with_a_different_role_on_an_active_membership_overwrites_it():
     """
     fakes = Fakes()
 
-    CreateMembershipUsecase(fakes.grants, fakes.queries, unit_of_work=fakes.uow, clock=clock).execute(
+    CreateMembershipUsecase(fakes.grants, fakes.queries, clock=clock).execute(
         member_id=MEMBER_ID, store_id=STORE_ID, store_role="owner"
     )
 
@@ -762,7 +761,7 @@ def test_grant_reactivates_an_archived_membership_and_moves_the_role():
     fakes.rows[MEMBERSHIP_ID].archive(now=EARLIER)
 
     result = CreateMembershipUsecase(
-        fakes.grants, fakes.queries, unit_of_work=fakes.uow, clock=clock
+        fakes.grants, fakes.queries, clock=clock
     ).execute(member_id=MEMBER_ID, store_id=STORE_ID, store_role="viewer")
 
     stored = fakes.rows[MEMBERSHIP_ID]
