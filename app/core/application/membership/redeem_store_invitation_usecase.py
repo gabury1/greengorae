@@ -109,31 +109,35 @@ class RedeemStoreInvitationUsecase:
                 매장이 연결 가능 상태가 아니면 STORE_NOT_ACTIVE, 회원이 쓸 수 없는
                 상태면 MEMBER_NOT_ALLOWED.
         """
+
+        # 1 원본 → 대조 형태. 해싱 규칙의 정본은 도메인 값객체다.
         code_hash = InviteCode(value=code).hashed(secret=self._invite_code_hash_secret)
 
+        # 2 술어로 거르지 않은 행이 온다 — 폐기·사용·만료를 구별해야 코드가 갈린다.
         invitation = self._store_invitation_repository.find_by(code_hash=code_hash)
         if invitation is None:
             raise AppException(MembershipErrorCode.INVITE_INVALID)
 
+        # 3 한 행의 판정은 엔티티가 진다 — 폐기 → 사용 → 만료.
         invitation.ensure_usable(now=now)
 
-        # 이 순서가 에러 코드 계약이다 — 초대 → 매장 → 회원.
+        # 4 이 순서가 에러 코드 계약이다 — 초대 → 매장 → 회원.
         store = self._store_repository.find(invitation.store_id)
         if store is None:
             raise AppException(MembershipErrorCode.INVITE_INVALID)
         if not store.status.is_connectable:
             raise AppException(AuthErrorCode.STORE_NOT_ACTIVE)
-
         member = self._member_repository.find(member_id)
         if member is None:
             raise AppException(MembershipErrorCode.INVITE_INVALID)
         if not member.is_usable():
             raise AppException(AuthErrorCode.MEMBER_NOT_ALLOWED)
 
+        # 5 되돌릴 수 없는 지점이다 — 콜백의 `use` 가 잠긴 행 위에서 다시 판정한다.
         with self._unit_of_work:
-            # 되돌릴 수 없는 지점이다 — 콜백의 `use` 가 잠긴 행 위에서 다시 판정한다.
             self._store_invitation_repository.update(invitation.id, lambda entity: entity.use(now=now))
 
+            # 6 부여는 경계를 안 여는 도메인 서비스다 — 5 와 갈리면 데이터가 깨진다.
             membership = self._membership_grant_service.grant(
                 member_id=member_id,
                 store_id=invitation.store_id,
@@ -141,6 +145,7 @@ class RedeemStoreInvitationUsecase:
                 now=now,
             )
 
+        # 7 경계 밖에서, 방금 읽고 만든 값으로만 조립한다 — 재조회가 없다.
         return StoreInvitationRedeemedResult(
             member_id=member.id,
             member_email=member.email.value if member.email is not None else None,

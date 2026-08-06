@@ -94,18 +94,23 @@ class CreateStoreInvitationUsecase:
                 `INVITE_RATE_LIMITED`(429)를 던지고, 그때까지 발행된 폐기 UPDATE 는
                 UoW 를 빠져나가며 롤백된다.
         """
+
+        # 1 평문이 프로세스 밖으로 나가는 곳은 아래 반환 하나뿐이다 — 저장은 해시다.
         connection_key = InviteCode.generate()
         created_by = UUID(created_by_member_id) if created_by_member_id else None
+
+        # 2 시각은 한 번만 읽는다 — 폐기·발급·만료 산정이 같은 값을 써야 한다.
         now = self.clock()
 
         with self._unit_of_work:
-            # 이 순서가 계약이다 — 존재(STORE_NOT_FOUND) → 상태(STORE_NOT_CONNECTABLE).
+            # 3 이 순서가 계약이다 — 존재(STORE_NOT_FOUND) → 상태(STORE_NOT_CONNECTABLE).
             store = self._store_repository.find(store_id)
             if store is None:
                 raise AppException(StoreErrorCode.STORE_NOT_FOUND)
             if not store.status.is_connectable:
                 raise AppException(MembershipErrorCode.STORE_NOT_CONNECTABLE)
 
+            # 4 재발급 규칙(열린 초대 폐기 + 새 행)은 도메인 서비스가 한 덩어리로 돌린다.
             created = self._invitation_issue_service.issue(
                 store_id=store_id,
                 code_hash=connection_key.hashed(secret=self._invite_code_hash_secret),
@@ -113,6 +118,7 @@ class CreateStoreInvitationUsecase:
                 now=now,
             )
 
+        # 5 만료 시각은 저장된 행에서 온다 — C 슬롯이 RETURNING 으로 재구성해 준다.
         return StoreInvitationIssuedResult(
             store_id=store_id,
             connection_key=connection_key.value,

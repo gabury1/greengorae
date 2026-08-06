@@ -71,20 +71,25 @@ class RevokeStoreInvitationUsecase:
         Raises:
             AppException: 매장이 없으면 `STORE_NOT_FOUND`.
         """
+
         now = self.clock()
         with self._unit_of_work:
+            # 1 폐기는 매장 상태를 가리지 않는다 — 행 내용 없이 존재만 물으면 된다.
             if not self._store_queries.exists(store_id):
                 raise AppException(StoreErrorCode.STORE_NOT_FOUND)
 
-            # 잠그지 않는 읽기다 — 세는 값은 아래 update 가 잠근 행 위에서 다시 판정한다.
+            # 2 잠그지 않는 읽기다 — 세는 값은 아래 update 가 잠근 행 위에서 다시 판정한다.
             open_ones = self._store_invitation_repository.find_all(
                 store_id=store_id,
                 invite_role=_INVITE_ROLE,
                 used_at=None,
                 revoked_at=None,
             )
+
+            # 3 만료 판정의 정본은 엔티티다 — 같은 술어를 여기서 다시 짓지 않는다.
             live = [invitation for invitation in open_ones if not invitation.is_expired(now)]
 
+            # 4 세는 것은 후보 수가 아니라 잠근 뒤 엔티티가 답한 is_open 이다.
             closed_here: list[bool] = []
 
             def _revoke(entity: StoreInvitation) -> None:
