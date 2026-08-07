@@ -1,7 +1,7 @@
 """ports · Repository — 노드(`nodes`) 한 행의 알림·슬롯 점유·되찾기·전이 계약.
 
 몸통은 비어 있다. 이 파일이 지는 것은 슬롯의 계약뿐이고 SQL 은 구현 어댑터
-(`adapters/outbound/persistence/postgres_node_repository.py`)가 진다. 허브·에어컨은
+(`adapters/outbound/persistence/repositories/postgres_node_repository.py`)가 진다. 허브·에어컨은
 포트를 따로 진다 — 표준 CRUD 슬롯(find/find_by/find_all/create/update/delete)은 엔티티당
 한 세트라, 셋이 한 클래스에 있으면 이름이 충돌해 슬롯화 자체가 성립하지 않는다.
 

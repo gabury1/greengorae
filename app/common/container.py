@@ -38,8 +38,8 @@ from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import (
     SqlAlchemyUnitOfWork,
 )
 from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import PostgresAirconRepository
-from app.core.adapters.outbound.persistence.postgres_hub_repository import PostgresHubRepository
-from app.core.adapters.outbound.persistence.postgres_node_repository import PostgresNodeRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository import PostgresHubRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import PostgresNodeRepository
 from app.core.adapters.outbound.persistence.repositories.postgres_membership_repository import (
     PostgresMembershipRepository,
 )

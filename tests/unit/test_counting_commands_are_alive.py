@@ -395,7 +395,7 @@ _COMMAND_CENSUS: dict[str, int] = {
     # 2026-08-02 U 슬롯의 "무변경 PATCH 로도 `updated_at` 이 오른다" 대가가 안 드러나는
     # 근거를 다시 재는 명령이 들어왔다 — 전 판본은 "호출자가 하나뿐" 이라고 적었는데 해제
     # 경로가 두 번째 호출자로 들어오면서 그 근거가 거짓이 됐다.
-    "app/core/adapters/outbound/persistence/postgres_hub_repository.py": 1,
+    "app/core/adapters/outbound/persistence/repositories/postgres_hub_repository.py": 1,
     # 2026-08-03 죽은 파일:줄 인용(`postgres_store_repository.py:729`)을 심볼명으로 바꾸며
     # 둘이 들어왔다. 하나는 그 심볼(`last_applied_at_expr`)이 지금 어디 사는지, 다른 하나는
     # "도메인이 이 규칙을 쥐고 있나" 를 각각 다시 재게 한다 — 옛 인용은 심볼이 옮겨 간 뒤
@@ -407,7 +407,7 @@ _COMMAND_CENSUS: dict[str, int] = {
     "app/core/adapters/outbound/persistence/repositories/postgres_membership_repository.py": 3,
     # 2026-08-02 `claim_slot` 이 UoW 로 안 접히는 근거 — 허브 저장소의 어느 슬롯이
     # `write_tx`(합류)이고 어느 슬롯이 `session_factory()`(비합류)인지 다시 잰다.
-    "app/core/adapters/outbound/persistence/postgres_node_repository.py": 1,
+    "app/core/adapters/outbound/persistence/repositories/postgres_node_repository.py": 1,
     # 2026-08-02 StoreInvitation 정본화가 들여왔다. 정본 U 가 부분 UPDATE 를 통짜로 바꾸는
     # 자리라 "그 사이 남이 되감을 값이 있나" 를 다시 잴 수 있게 적었다.
     "app/core/adapters/outbound/persistence/repositories/postgres_store_invitation_repository.py": 1,

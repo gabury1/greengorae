@@ -23,8 +23,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
-from app.core.adapters.outbound.persistence.postgres_hub_repository import PostgresHubRepository
-from app.core.adapters.outbound.persistence.postgres_node_repository import PostgresNodeRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository import PostgresHubRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import PostgresNodeRepository
 from app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repository import (
     PostgresTelemetryRepository,
 )

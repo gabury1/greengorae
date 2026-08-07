@@ -225,7 +225,7 @@ class PostgresNodeRepository(NodeRepository):
         그래서 접는 대신 **(3)이 엔티티에 판정을 묻고**(위 `NODE_ALREADY_PAIRED`), 경계
         락은 원자 안에 남는다.
         허브 저장소의 어느 슬롯이 어느 쪽인지 재는 명령:
-        `grep -HnE "session_factory|write_tx" app/core/adapters/outbound/persistence/postgres_hub_repository.py`
+        `grep -HnE "session_factory|write_tx" app/core/adapters/outbound/persistence/repositories/postgres_hub_repository.py`
 
         Raises:
             AppException(DeviceErrorCode.NODE_ALREADY_PAIRED): 이미 **다른** 에어컨에

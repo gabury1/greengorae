@@ -22,8 +22,8 @@ from uuid import uuid4
 
 from sqlalchemy.exc import MultipleResultsFound
 
-from app.core.adapters.outbound.persistence.postgres_hub_repository import PostgresHubRepository
-from app.core.adapters.outbound.persistence.postgres_node_repository import PostgresNodeRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository import PostgresHubRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import PostgresNodeRepository
 from app.core.ports.repositories.store_scope import ANY_STORE
 
 

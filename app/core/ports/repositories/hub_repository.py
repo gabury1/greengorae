@@ -1,7 +1,7 @@
 """ports · Repository — 허브(`hubs`) 한 행의 알림·되찾기·전이 계약.
 
 몸통은 비어 있다. 이 파일이 지는 것은 슬롯 다섯의 계약뿐이고, SQL 은 구현 어댑터
-(`adapters/outbound/persistence/postgres_hub_repository.py`)가 진다.
+(`adapters/outbound/persistence/repositories/postgres_hub_repository.py`)가 진다.
 
     원자  announce(hub) -> Hub
     R     find(*, store_id, hub_id, for_update=False) -> Hub | None

@@ -17,7 +17,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.core.adapters.outbound.persistence.postgres_hub_repository import PostgresHubRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository import PostgresHubRepository
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.store_scope import ANY_STORE
 from tests.conftest import FakeDeviceRepository, FakeHubRepository, make_hub
@@ -188,7 +188,7 @@ class TestAdapterActuallyImplementsEverySlot:
         `clear_nodes_aircon_by_hub` 가 살아 있으면 "허브 노드 해제"가 두 벌이 되고,
         그중 하나는 hubs 소속 해제와 다른 트랜잭션이라 그 사이가 창이 된다.
         """
-        from app.core.adapters.outbound.persistence.postgres_node_repository import (
+        from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import (
             PostgresNodeRepository,
         )
         from app.core.ports.repositories.node_repository import NodeRepository
