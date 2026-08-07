@@ -21,7 +21,6 @@ class AuthErrorCode(BaseErrorCode):
     # 상태 충돌(이미 존재/사용됨)=409, 잘못된 요청=400. 소비 어댑터가
     # 이 값을 그대로 HTTP 응답에 실어 클라이언트 처리 분기를 가능케 함.
     INVALID_API_KEY = (HTTPStatus.UNAUTHORIZED, "유효하지 않은 API 키입니다")
-    AUTH_NOT_IMPLEMENTED = (HTTPStatus.NOT_IMPLEMENTED, "Auth 구현이 아직 연결되지 않았습니다")
     # 501이 아닌 404: 개발용 토큰 발급 API를 "존재하지 않는 것처럼" 숨겨
     # 운영 환경에서 비활성 엔드포인트의 노출을 막기 위함.
     AUTH_DEV_TOKEN_DISABLED = (HTTPStatus.NOT_FOUND, "개발용 토큰 발급 API가 비활성화되어 있습니다")

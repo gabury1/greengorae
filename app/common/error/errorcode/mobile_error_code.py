@@ -16,8 +16,6 @@ from app.common.error.error_code import BaseErrorCode
 
 
 class MobileErrorCode(BaseErrorCode):
-    # 501: 라우트는 존재하나 실제 처리 로직이 아직 미결선인 스텁 응답용 (개발 중 자리표시자).
-    MOBILE_NOT_IMPLEMENTED = (HTTPStatus.NOT_IMPLEMENTED, "Mobile API 구현이 아직 연결되지 않았습니다")
     # 이하 400군: 클라이언트 입력 계약 위반(허용값 밖의 타입/범위/시간/커서) → 요청 자체가 잘못됨.
     INVALID_MOBILE_TEMPERATURE_RANGE = (HTTPStatus.BAD_REQUEST, "유효하지 않은 모바일 목표 온도 범위입니다")
     INVALID_MOBILE_BUSINESS_HOURS = (HTTPStatus.BAD_REQUEST, "유효하지 않은 모바일 영업시간입니다")

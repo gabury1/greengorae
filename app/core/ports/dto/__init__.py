@@ -13,7 +13,6 @@
 # `ports/repositories/admin_repository.py` 가 자기 DTO를 인라인으로 들고 있었고, 그 파일은
 # 채널 이름을 단 포트 둘과 함께 걷혔다.)
 
-from app.core.ports.dto.auth import MemberStatus, MembershipStatus, OauthProvider, StoreRole, StoreStatus
 from app.core.ports.contracts.session import SessionContextView, SessionMemberView, SessionStoreView
 
 
@@ -21,9 +20,4 @@ __all__ = [
     "SessionMemberView",
     "SessionContextView",
     "SessionStoreView",
-    "MemberStatus",
-    "MembershipStatus",
-    "OauthProvider",
-    "StoreRole",
-    "StoreStatus",
 ]
