@@ -1,14 +1,17 @@
 """Member 정본 포트 — 회원 한 사람의 되찾기·고치기·자연키 확보.
 
-**엔티티 기준 포트다.** 전에는 같은 `members` 테이블을 채널 이름으로 나눈 포트가 둘이었다
-(`MemberRepository` = 모바일 소셜 로그인, `AdminMemberRepository` = 대시보드). 포트가 채널을
-알면 세 번째 채널이 같은 회원을 읽는 순간 세 번째 포트가 생긴다 — 포트는 "무엇을 하는가"를
-말하지 "누가 부르는가"를 말하지 않는다.
+**엔티티 기준 포트다.** `members` 를 읽고 고치는 계약은 이 포트 하나뿐이고, 부르는 채널
+(모바일 소셜 로그인·대시보드)이 갈라도 포트는 안 갈린다 — 포트는 "무엇을 하는가"를 말하지
+"누가 부르는가"를 말하지 않는다. 채널마다 포트를 세우면 같은 회원을 되살리는 방법이 채널
+수만큼 생긴다.
+
+몸통은 비어 있다 — 구현은 `adapters/outbound/persistence/postgres_member_repository.py` 가
+진다(의존성 역전). 조회 전용 계약은 이 포트가 아니라 `ports/queries/member_queries.py` 다.
 
 열린 슬롯은 R·U 둘과 원자 `claim` 하나다. **C/find_by/find_all/D 는 비운다**:
   · C   — 회원이 생기는 **운영** 경로가 `claim`(oauth 자연키 get-or-create) 뿐이다.
           대시보드 회원 생성 창구는 501 로 닫혀 있다(`dashboard_router.create_dashboard_user`).
-          ⚠️ **"유일한 생성 경로"는 아니다.** `members` 에 INSERT 하는 자리를 세는 명령:
+          NOTE **"유일한 생성 경로"는 아니다.** `members` 에 INSERT 하는 자리를 세는 명령:
 
               grep -rnE "insert into members|(pg_)?insert\\((members_t|members|MemberRow)\\)" \\
                    app/ scripts/ --include=*.py --include=*.sh
@@ -19,8 +22,7 @@
                          raw upsert 한다. container 가 무조건 배선한다(`dev_seed_fn=`).
               비-Python  `scripts/seed-live.sh` — 라이브 DB 에 psql 로 직접 INSERT 하고
                          어휘(`status`·`oauth_provider`)를 raw 문자열로 박는다.
-              dead       없다(호출자 0이던 `PostgresAdminMemberRepository._insert` 는
-                         2026-08-01 에 파일과 함께 사라졌다).
+              dead       없다.
           이 슬롯이 지는 것은 **운영 경로의 단일성**이고, 엔티티 팩토리(`Member.register`)가
           불리는 것도 그 범주 안에서만 참이다.
   · find_by — `members` 의 무조건 UNIQUE 는 `uq_members_oauth_identity`
@@ -65,15 +67,14 @@ class MemberRepository(Protocol):
         INSERT 해 `uq_members_oauth_identity` 위반으로 500 이 난다. 여기서는
         `on_conflict_do_nothing` + 재조회로 진 쪽이 이미 만들어진 행을 읽는다.
 
-        **엔티티를 받고 엔티티를 돌려준다.** 전에는 원시값 다섯 개를 받았는데, 그러려면 부르는
-        쪽이 "이름이 없으면 기본값", "이메일은 정규화해서" 같은 회원 생성 규칙을 미리 적용해야
-        했다 — 규칙이 응용 층과 저장소에 반씩 걸쳐 있었다. 이제 엔티티가 그 판정을 마친 상태로
-        건너오고, 저장소는 찾고 저장하는 일만 한다.
+        **엔티티를 받고 엔티티를 돌려준다.** 회원 생성 규칙("이름이 없으면 기본값", "이메일은
+        정규화해서")은 엔티티가 이미 판정한 뒤 건너온다 — 저장소는 찾고 저장하는 일만 한다.
+        원시값으로 받으면 그 규칙이 응용 층과 저장소에 반씩 걸친다.
 
         이미 아는 신원이면 **넘겨받은 엔티티는 버리고 저장된 회원을 돌려준다.** 그래서 호출측이
-        만든 id·생성시각은 신규일 때만 쓰인다. 아는 신원에는 **아무것도 쓰지 않는다** — 전에는
-        매 로그인마다 provider 가 준 이름·이메일을 `coalesce` 로 덮었고, 관리자가 대시보드에서
-        고친 이름이 그 사람의 다음 로그인에 되돌아갔다.
+        만든 id·생성시각은 신규일 때만 쓰인다. 아는 신원에는 **아무것도 쓰지 않는다** —
+        provider 가 준 이름·이메일로 덮으면 관리자가 대시보드에서 고친 이름이 그 사람의 다음
+        로그인에 되돌아간다. 회원 프로필은 우리 것이고 provider 는 신원 확인만 한다.
 
         Args:
             member: 신규일 때 저장할 회원. 식별자·시각까지 이미 정해져 있다.
@@ -86,11 +87,31 @@ class MemberRepository(Protocol):
     # R                                                                    #
     # ------------------------------------------------------------------ #
 
-    def find(self, member_id: UUID) -> Optional[Member]:
+    def find(self, member_id: UUID, *, for_update: bool = False) -> Optional[Member]:
         """회원 한 명을 저장값 그대로 되살린다.
 
         복원은 엄격하다 — 표시 판정이나 관용 강하를 섞지 않는다. 이 결과가 U 의 통짜 UPDATE
         입력이 되므로 읽기 전용 관용이 그대로 쓰기 파괴가 된다.
+
+        단건 보장의 근거는 PK 유일성뿐이다 — `members.id` 말고 이 슬롯을 지지하는 제약은 없다.
+
+        `for_update` — 세 축은 `StoreRepository.find` 와 같다:
+          · **`True` 는 "고칠 셈으로 읽는다"는 뜻이다.** 읽은 값으로 판정해 곧 그 행을 고칠
+            자리라면 켠다. 끄고 읽으면 두 문장 사이에 남이 그 행을 바꿀 수 있고 판정이 낡는다.
+          · **`UnitOfWork` 안에서만 뜻이 있다.** 밖에서 켜면 읽기 세션이 그 자리에서 끝나며
+            락이 풀려, 잠근 적 없는 것과 같아진다. 경계를 여는 것은 부르는 usecase 다.
+          · **켜면 안 고칠 행도 커밋까지 잠근다.** 판정이 거짓으로 나 쓰기를 안 해도 락은
+            남는다 — 읽고 끝낼 자리에는 켜지 마라.
+
+        NOTE **기본값은 잠그지 않고, 오늘 켜는 호출부가 하나도 없다.** 이 인자를 여는 것은
+        "R 정본이 락 여부를 인자로 받는다"는 레포 전체 결정을 이 포트에도 적용한 것이고,
+        켤지는 호출부 판단이다.
+
+        NOTE **없는 회원에게는 이 인자가 아무것도 안 한다.** 0행을 매치한
+        `SELECT … FOR UPDATE` 는 아무것도 잠그지 않는다(2026-08-06 실 DB 반증: 없는 키를
+        FOR UPDATE 로 잡은 뒤 다른 세션이 같은 키를 INSERT 해도 0.00초에 통과한다. 대조군인
+        기존 행 락은 5초 대기했다). 회원이 **생기는** 경로의 직렬화를 지는 것은 이 슬롯이
+        아니라 `claim` 안의 advisory lock 과 `uq_members_oauth_identity` 다.
 
         Returns:
             없으면 None(예외를 던지지 않는다).
@@ -104,9 +125,10 @@ class MemberRepository(Protocol):
     def update(self, member_id: UUID, mutate: Callable[[Member], None]) -> Member:
         """대상 행을 잠그고, 엔티티로 복원해 `mutate` 를 먹인 뒤, 통짜로 되쓴다.
 
-        구 `update_member(member_id, fields: dict)` · `claim_email` · `suspend` 세 자리를
-        하나로 모은다. "무엇을 바꿀 수 있나"는 이제 화이트리스트가 아니라 **엔티티 메서드의
-        존재**가 정한다.
+        회원을 고치는 자리는 이 슬롯 하나다 — 프로필 변경·이메일 확보·정지가 전부 여기로
+        온다. "무엇을 바꿀 수 있나"는 저장소의 화이트리스트가 아니라 **엔티티 메서드의
+        존재**가 정한다: 부르는 쪽이 엔티티 메서드로 `mutate` 를 짜고, 갈 수 없는 전이는
+        엔티티가 거부한다.
 
         **저장 시점 불변식 둘**을 mutate 전/후 스냅샷 비교로 같은 트랜잭션에서 건다. 둘 다
         한 행으로는 판정할 수 없어 엔티티가 질 수 없는 규칙이다:
@@ -119,8 +141,8 @@ class MemberRepository(Protocol):
 
         Raises:
             AppException: 대상 회원이 없으면 MemberErrorCode.MEMBER_NOT_FOUND.
-                (U 는 반드시 대상을 잠그므로 부재가 곧 실패다 — 구 계약의 `None` 반환이
-                여기서 예외로 바뀐다.) 바꾸려는 이메일을 다른 회원이 쓰고 있으면
+                (U 는 반드시 대상을 잠그므로 부재가 곧 실패다 — `| None` 반환이 없다.)
+                바꾸려는 이메일을 다른 회원이 쓰고 있으면
                 MemberErrorCode.MEMBER_EMAIL_TAKEN. 정지 전이가 어느 매장을 owner 0 으로
                 만들면 MembershipErrorCode.LAST_OWNER_FORBIDDEN. 그 밖에 `mutate` 가
                 던지는 도메인 예외는 그대로 올라온다(전이 금지·프로필 길이 등).

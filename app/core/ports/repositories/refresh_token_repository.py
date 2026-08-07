@@ -1,67 +1,49 @@
-"""리프레시 토큰(`refresh_tokens`) 영속화를 위한 저장소 포트(계약).
+r"""RefreshToken 정본 포트 — 리프레시 토큰(`refresh_tokens`) 한 행의 발급·되찾기·폐기 계약.
 
-**2026-08-02: 원자 둘(`issue`·`rotate`)을 걷고 정본 슬롯으로 접었다.**
+무엇을 할 수 있는가만 있고 어떻게는 없다. 몸통이 빈 것은 누락이 아니라 구현을 어댑터에
+위임한 것이다 — 구현체는 `PostgresRefreshTokenRepository`(outbound 어댑터). 우리 저장소를
+향하는 저장소 포트라 오가는 것은 엔티티 `RefreshToken` 이다: 만료·폐기·소유자 대조 판정이
+그 엔티티에 있고, 포트가 읽기 모델을 주고받으면 그 판정이 호출자마다 원시 비교로 복제된다.
 
-전 판본은 C 를 비운 근거로 *"토큰 행은 혼자 태어나지 않는다 — 선행 활성 토큰 폐기와
-INSERT 가 한 트랜잭션이어야 하므로 생성 경로는 원자 `issue` 하나다"* 를 적었다. 그
-전제가 실 DB 앞에서 무너진다. 실측(2026-08-02 라이브 Postgres, `\\d refresh_tokens`):
+## 저장 불변식 — 활성 토큰은 회원당 최대 1행
+
+실측(2026-08-02 라이브 Postgres). 다시 재는 명령은 `\d refresh_tokens` 다:
 
     PRIMARY KEY pk_refresh_tokens              (id)
     UNIQUE      uq_refresh_tokens_active_member (member_id) WHERE revoked_at IS NULL
 
-  · `issue` 의 "선행 활성 토큰 **일괄** 폐기" — 부분 유니크상 활성 행은 회원당 최대
-    1행이다. 일괄이 아니다(폐기 2행 + 활성 1행을 심고 활성 1행을 더 넣어 봤다 —
-    `duplicate key value violates unique constraint "uq_refresh_tokens_active_member"`).
-  · `rotate` 의 폐기 술어는 `WHERE id = :old_id` — **PK 술어**다. 애초에 단건이다.
+같은 회원에 활성 행을 하나 더 넣으면 그 인덱스가 거절한다(실측:
+`duplicate key value violates unique constraint "uq_refresh_tokens_active_member"`).
+**부분** 유니크라 술어 밖(폐기된 토큰)에서는 회원당 여러 행이다 — 같은 실측에서 한 회원의
+행을 세니 3이었고 그중 활성이 1이었다.
 
-즉 "여러 행이라 못 쪼갠다"가 아니라 **트랜잭션 경계가 어댑터에만 있어서** 한 메서드에
-묶여 있었던 것이고, `UnitOfWork`(`ports/unit_of_work.py`)가 그 묶음을 진다.
+그래서 **`find_by` 를 열지 않는다.** `(member_id)` 는 단건 주장(`| None`)을 지지받지
+못한다(`tests/unit/test_orm_conventions.py` 의 `_CONDITIONAL_UNIQUE_INDEXES` 가 이 인덱스를
+`find_by` 후보에서 빼는 것을 검사한다). "그 회원의 활성 토큰"은 새 슬롯이 아니라 `find_all`
+의 필터 조합이다 — `revoked_at=None` 이 그 부분 유니크의 `WHERE` 절과 글자 그대로 같다.
 
-**무엇을 발급할지는 도메인이 정하고, 두 문장을 한 덩어리로 묶는 일은 여기가 진다.**
-2026-08-05 에 그 묶음이 슬롯 둘로 접혔다 — 전에는 조립이 위층에 흩어져 있었고, 발급은
-서비스가·회전은 유스케이스가 각자 `UnitOfWork` 를 열었다.
+## 슬롯
 
-    발급 (`SessionTokenService.issue_session`)   repo.replace_active(member_id, token, now=…)
-    회전 (`SessionTokenService.rotate_session`)  repo.rotate_active(old_id, token, now=…)
+    발급  `replace_active(member_id, token, now=…)`  그 회원의 활성 토큰을 갈아 끼운다
+    회전  `rotate_active(old_id, token, now=…)`      제출된 그 토큰을 갈아 끼운다
+    C     `create(token)`                            한 행 INSERT
+    R     `find(id, for_update=…)` · `find_all(member_id=…, revoked_at=…)`
+    U     `update(id, mutate)`                       잠그고 → 복원 → 콜백 → 통짜 되쓰기
 
-둘을 한 슬롯으로 접지 않은 이유는 **전이가 반대**여서다(각 슬롯 docstring). 위층은 이제
-어느 쪽도 트랜잭션을 열지 않는다 — auth 에서 `UnitOfWork` 를 여는 자리는 초대 소비 하나다.
-
-⚠️ **폐기가 SQL arm 이 아니라 엔티티 전이가 되는 것이 이 판의 이득이다.** 전에는
-`issue`·`rotate` 가 각각 `.values(revoked_at=…)` 를 직접 발행하면서 `RefreshToken.revoke`
-의 멱등 가드(`if self.revoked_at is None`)와 회전의 재사용 거절을 **SQL 술어로 복제**했다.
-`revoke()` 에는 호출자가 있었는데(`logout_usecase`) 이 두 경로만 그것을 안 탔다.
-
-⚠️ **회전의 CAS 판정을 잃지 않았다 — 조각을 나눠 진다.** 구 `rotate` 는
-`WHERE id AND revoked_at IS NULL` + `rowcount != 1` 로 ① "이미 폐기됨"을 실패로 말하고
-② 그 판정과 폐기 사이의 창을 없앴다. ①은 `RefreshToken.revoke_for_rotation` 이,
-②는 U 슬롯의 `SELECT … FOR UPDATE` 가 진다 — 잠근 **뒤에** 갱신된 행으로 복원하므로
-경쟁하는 회전 둘 중 나중 것은 폐기된 상태를 보고 거절한다(조회-후-검사가 아니다).
-그 등가성은 믿음이 아니라 측정 대상이다 — `tests/integration/test_postgres_refresh_token_repository_db.py`
-의 `test_concurrent_rotate_of_the_same_token_lets_exactly_one_win` 이 스레드 둘로 잰다.
-
-**`find_by` 는 계속 비운다.** 후보는 `uq_refresh_tokens_active_member` 인데 그것이
-**부분** 유니크라 술어 밖(폐기된 토큰)에서는 member 당 여러 행이다 — 위 실측에서 한
-회원의 행을 세니 3이었고 그중 활성이 1이었다. 즉 `find_by(member_id=…)` 는 단건 주장을
-지지받지 못한다(`tests/unit/test_orm_conventions.py` 의 `_CONDITIONAL_UNIQUE_INDEXES` 가
-이 인덱스를 `find_by` 후보에서 빼는 것을 검사한다). "선행 활성 토큰 찾기"는 새 슬롯이
-아니라 **`find_all` 의 필터 조합**이다 — `revoked_at=None` 이 그 부분 유니크의 `WHERE`
-절과 글자 그대로 같다. StoreInvitation 이 같은 문제를 같은 방식으로 푼다.
-
-**D 비움** — 행을 지우는 코드가 없다. 폐기는 삭제가 아니라 `revoked_at` 상태 전이다.
-
-**매장 경계 인자가 없다.** `refresh_tokens` 는 매장에 안 매달린다(설계문서 규칙 4) —
-"계약 통일"을 이유로 죽은 `store_id` 를 두면 *이 엔티티에 매장 경계가 있다*는 거짓
-신호가 된다. `find_all` 의 경계는 `member_id` 이고, 그 비대칭을 래칫이 알게 고쳤다
-(`_STORE_UNBOUND_FIND_ALL`).
-
-**정본은 `RefreshToken` 엔티티다.** 한때 이 포트가 네 필드짜리 읽기 모델
-(`AuthRefreshToken`)을 주고받았고, 그동안 만료·폐기·소유자 대조 판정이
-`logout_usecase`·`refresh_token_usecase` 에 원시 비교로 복제돼 있었다. 2026-08-01 전환이
-그 복제를 걷고 엔티티를 정본 자리로 돌려놨으며, 소비자가 0이 된 그 읽기 모델은
-2026-08-05 에 정의·재수출 표면까지 사라졌다.
-
-구현체는 `PostgresRefreshTokenRepository`(outbound 어댑터).
+- **발급·회전을 한 슬롯으로 접지 않는다.** 전이가 반대다 — 이미 폐기된 행을 만났을 때
+  발급은 조용히 넘어가고 회전은 거절한다(각 슬롯 docstring). 한 시그니처로 접으면 어느
+  한쪽이 반드시 틀린다.
+- **D 가 없다.** 폐기는 삭제가 아니라 `revoked_at` 상태 전이다. `refresh_tokens` 에서 행을
+  지우는 코드가 오늘 없다(세는 명령은 `update` docstring).
+- **매장 경계 인자가 없다.** `refresh_tokens` 는 매장에 안 매달린다(설계문서 규칙 4).
+  "계약 통일"을 이유로 죽은 `store_id` 를 두면 *이 엔티티에 매장 경계가 있다*는 거짓 신호가
+  된다. `find_all` 의 경계는 `member_id` 이고, 그 비대칭은 래칫이 안다
+  (`tests/unit/test_orm_conventions.py` 의 `_STORE_UNBOUND_FIND_ALL`).
+- **트랜잭션은 위층, 락은 여기.** 어디부터 어디까지 함께 되돌릴지는 `UnitOfWork`
+  (`ports/unit_of_work.py`)가 정하고, 어느 행을 잠글지는 슬롯이 정한다. 발급·회전 두 슬롯은
+  주변 트랜잭션이 있으면 합류하므로 위층이 그것을 위해 경계를 따로 열 필요가 없다.
+- **미해결** — `ensure_dev_membership_context` 는 이 포트에서 유일하게 `refresh_tokens` 를
+  한 줄도 안 건드린다(그 슬롯 docstring).
 """
 
 from datetime import datetime
@@ -87,11 +69,11 @@ class RefreshTokenRepository(Protocol):
         가 "회원당 활성 토큰 1개"를 지킨다. 선행 폐기와 새 행 INSERT 가 갈리면 "폐기만 되고
         새 토큰은 없는" 반쪽이 남는다 — 그건 **저장 불변식**이라 경계도 저장소가 진다.
 
-        ⚠️ **2026-08-02 에 걷은 원자 `issue` 와 다르다.** 그쪽은 `RefreshToken` 을 **직접
-        만들고** 클레임·TTL 까지 알았다(도메인 지식이 어댑터에 있었다). 이 슬롯은 이미 세워진
-        엔티티를 **받아서 쓰기만** 한다 — 무엇을 발급할지는 여전히 도메인이 정한다.
-        걷은 근거였던 *"일괄 폐기가 아닌데 일괄인 척했다"* 도 여기서는 참이 아니다:
-        활성 행은 최대 1개이고 이 시그니처가 그것을 말한다(`find_all` 루프가 아니다).
+        **무엇을 발급할지는 도메인이 정한다.** 이 슬롯은 이미 세워진 엔티티를 **받아서
+        쓰기만** 한다 — 클레임·TTL·식별자를 여기서 만들지 않는다. 폐기는 SQL 술어가 아니라
+        엔티티 전이 `RefreshToken.revoke` 를 탄다(멱등: 이미 폐기된 행은 조용히 넘어간다).
+
+        걷을 활성 행은 **최대 1개**이고 이 시그니처가 그것을 말한다 — 일괄 폐기가 아니다.
 
         **주변 트랜잭션이 있으면 합류한다**(`write_tx` 의 ambient 세션). 그래서 초대 소비처럼
         더 큰 덩어리 안에서 불러도 중첩이 안 생긴다 — 거절되는 것은 `UnitOfWork` 를 두 번
@@ -122,7 +104,9 @@ class RefreshTokenRepository(Protocol):
 
         **판정과 폐기 사이에 창이 없다.** U 슬롯의 `SELECT … FOR UPDATE` 가 경쟁하는 회전을
         직렬화하고, 뒤에 온 쪽은 락을 얻은 뒤 갱신된 행으로 복원되므로 폐기된 상태를 본다
-        (구 원자 `rotate` 의 CAS 가 주던 보장과 같다).
+        (조회-후-검사가 아니다). 그 등가성은 믿음이 아니라 측정 대상이다 —
+        `tests/integration/test_postgres_refresh_token_repository_db.py` 의
+        `test_concurrent_rotate_of_the_same_token_lets_exactly_one_win` 이 스레드 둘로 잰다.
 
         Args:
             old_token_id: 폐기할 토큰. 호출자가 검증한 클레임의 식별자다.
@@ -137,12 +121,11 @@ class RefreshTokenRepository(Protocol):
         ...
 
     def create(self, token: RefreshToken) -> RefreshToken:
-        """리프레시 토큰 한 행을 만든다.
+        """리프레시 토큰 한 행을 만든다 — INSERT 한 문장이다.
 
-        구 원자 `issue`·`rotate` 의 INSERT 부분이다. 그 둘은 "선행 행 폐기 UPDATE +
-        새 행 INSERT" 를 한 메서드에 묶고 있었는데, 폐기는 이제 엔티티 전이
-        (`RefreshToken.revoke` / `.revoke_for_rotation`)를 U 슬롯이 태우고, 두 문장을 한
-        트랜잭션에 두는 것은 `UnitOfWork` 가 진다.
+        **선행 행 폐기가 여기 없다.** 그 판정은 엔티티 전이(`RefreshToken.revoke` /
+        `.revoke_for_rotation`)가 U 슬롯을 타고, 두 문장을 한 트랜잭션에 두는 것은
+        `UnitOfWork` 가 진다.
 
         **`id` 를 엔티티가 들고 온다 — 이 레포에서 예외인 자리다.** 다른 엔티티의 팩토리는
         식별자를 안에서 uuid7 로 만드는데 `RefreshToken.issue` 만 `id` 를 인자로 받고 그
@@ -150,7 +133,7 @@ class RefreshTokenRepository(Protocol):
         하기 때문이다 — 안에서 만들면 토큰에 실린 값과 저장된 값이 갈리고
         `RefreshToken.matches` 대조가 항상 실패한다(엔티티 docstring).
 
-        ⚠️ **시각 두 컬럼은 엔티티 값을 그대로 쓴다**(앱 시계). `created_at` 에
+        NOTE **시각 두 컬럼은 엔티티 값을 그대로 쓴다**(앱 시계). `created_at` 에
         `server_default now()` 가 붙어 있지만 여기서 발급 시각을 명시하므로 그 기본값에
         닿지 않는다 — clock 규약 §4 판정 (a)(b)(c) 를 전부 통과한 자리다. 쓰기 목록의
         정본은 `tests/unit/test_clock_injection_convention.py` 의
@@ -177,12 +160,11 @@ class RefreshTokenRepository(Protocol):
         """DEVELOPMENT TEST ONLY. Remove this dev seed path before production deployment.
 
         TODO **자리가 미정인 슬롯이다.** 이 포트에서 유일하게 `refresh_tokens` 를 한 줄도
-        안 건드리고, `members`·`stores`·`memberships` 를 upsert 한다. 2026-08-05 에 포트
-        이름이 `AuthRepository` 에서 여기로 좁혀지면서 그 어긋남이 이름으로도 드러났다.
+        안 건드리고, `members`·`stores`·`memberships` 를 upsert 한다 — 포트 이름과 어긋난다.
 
-        **옮기지 않고 둔다**(은수 결정 2026-08-02, 2026-08-05 재확인). 목적지가 없어서가
-        아니다 — Member·Membership 포트는 이미 정본 슬롯으로 접혔다. 어느 목적지가 옳은지
-        판단이 안 서고, 이것 하나를 위해 포트를 새로 파는 것도 과하다.
+        **옮기지 않고 둔다**(은수 결정). 목적지가 없어서가 아니다 — Member·Membership 포트는
+        이미 정본 슬롯으로 접혔다. 어느 목적지가 옳은지 판단이 안 서고, 이것 하나를 위해
+        포트를 새로 파는 것도 과하다.
 
         **여기 있는 대가**: 이 포트가 `SessionContextView` 를 알아야 하고, 어댑터 생성자가
         `dev_seed_fn` 을 받는다. 정산 계획은 이전이 아니라 **제거**다 — 배포 전에
@@ -198,10 +180,10 @@ class RefreshTokenRepository(Protocol):
     # R                                                                    #
     # ------------------------------------------------------------------ #
 
-    def find(self, token_id: UUID) -> Optional[RefreshToken]:
+    def find(self, token_id: UUID, *, for_update: bool = False) -> Optional[RefreshToken]:
         """토큰 하나를 찾는다. 매장 경계 인자는 없다(매장에 안 매달린 엔티티).
 
-        ⚠️ **폐기된 토큰도 그대로 반환한다.** `None` 은 "행 자체가 없다"만 뜻하고
+        NOTE **폐기된 토큰도 그대로 반환한다.** `None` 은 "행 자체가 없다"만 뜻하고
         폐기 여부와 무관하다. 이 계약에 **재사용 탐지가 매달려 있다** —
         `RefreshTokenUsecase` 는 폐기된 행을 읽어야 `auth_token_reuse` security 로그를
         남기고 `AUTH_REFRESH_TOKEN_REVOKED` 를 준다. 여기 `revoked_at IS NULL` 술어를
@@ -210,6 +192,24 @@ class RefreshTokenRepository(Protocol):
 
         복원은 **저장값 그대로**다. 표시 판정이나 관용 강하가 섞이면 U 의 통짜 UPDATE
         가 그 값을 DB 에 굳힌다.
+
+        `for_update` — 세 축은 `StoreRepository.find` · `MembershipRepository.find_by` 와
+        같다:
+          · **`True` 는 "고칠 셈으로 읽는다"는 뜻이다.** 읽은 값으로 판정해 곧 그 행을
+            고칠 자리라면 켠다. 끄고 읽으면 두 문장 사이에 남이 그 행을 바꿀 수 있다.
+          · **경계 안에서만 뜻이 있다.** 락은 트랜잭션이 끝나면 풀리므로, 읽기 세션이 그
+            자리에서 끝나면 잠근 적 없는 것과 같아진다. 경계를 여는 것은 usecase 다.
+          · **켜면 안 고칠 행도 커밋까지 잠근다.** 판정이 거짓으로 나 쓰기를 안 해도 락은
+            남는다 — 읽고 끝낼 자리에는 켜지 마라.
+
+        NOTE **기본값이 `False` 이고, 오늘 켜는 호출부가 하나도 없다.** 점유자는
+        `RefreshTokenUsecase`(회전 앞 조회)와 `LogoutUsecase`(폐기 앞 조회) 둘이고, 둘 다
+        이 읽기 뒤에 U 를 타는데 **U 가 자기 락 술어로 그 행을 다시 읽어** mutate 를
+        먹인다 — 이 슬롯이 읽은 값을 되쓰지 않으므로 낡아도 결과가 안 갈린다. 그래서 이
+        인자는 계약만 열어 둔 것이고, **이걸로 닫히는 창이 있다고 쓰지 않는다.**
+        NOTE 켜기 전에 확인할 것이 하나 더 있다 — 이 슬롯의 구현은 주변 트랜잭션에
+        **합류하지 않는다**(어댑터 docstring). 합류하지 않는 읽기에서 켜면 락이 그 호출을
+        넘기지 못한다.
         """
         ...
 
@@ -226,8 +226,8 @@ class RefreshTokenRepository(Protocol):
           · `None`  — SQL NULL(`IS NULL`). `revoked_at` 이 nullable 이라 성립한다
           · 경계(`member_id`)는 기본값이 없다 — 생략이 곧 fail-open 이다
 
-        ⚠️ **경계가 `store_id` 가 아니라 `member_id` 다.** `refresh_tokens` 에 매장 컬럼이
-        없다(설계문서 규칙 4). 래칫이 그 비대칭을 알게 고쳐 뒀다 — `test_orm_conventions.py`
+        NOTE **경계가 `store_id` 가 아니라 `member_id` 다.** `refresh_tokens` 에 매장 컬럼이
+        없다(설계문서 규칙 4). 래칫이 그 비대칭을 안다 — `test_orm_conventions.py`
         의 `_STORE_UNBOUND_FIND_ALL` 에 이 파일이 등록돼 있고, 그 등록이 "경계 인자가 뭔지"를
         말한다. 등록 없이 `store_id` 를 빼면 그 래칫이 fail-open 으로 잡는다.
 
@@ -237,18 +237,22 @@ class RefreshTokenRepository(Protocol):
 
         그 술어는 부분 유니크 `uq_refresh_tokens_active_member` 의 `WHERE` 절과 **글자
         그대로 같다.** 그래서 결과는 0 아니면 1이다 — 타입은 `list` 지만 그 사실은 DB 제약이
-        지고, 부르는 쪽이 그것에 기대도 된다(실측: 2026-08-02 라이브 Postgres에서 활성 행을
-        하나 더 넣자 그 인덱스가 거절했다).
+        지고, 부르는 쪽이 그것에 기대도 된다(모듈 docstring 의 실측).
 
-        ⚠️ **만료를 거르는 축은 일부러 안 연다.** `expires_at` 필터를 두면 "쓸 수 있나"의
+        NOTE **만료를 거르는 축은 일부러 안 연다.** `expires_at` 필터를 두면 "쓸 수 있나"의
         일부가 SQL 로 내려간다. 만료 판정은 `RefreshToken.is_expired(now)` 것이고 경계(`<=`)도
         거기 있다 — 필요한 쪽이 엔티티에게 묻는다. 발급 경로가 선행 토큰을 걷을 때 만료
         여부를 안 보는 것도 그래서다: 만료된 활성 행도 부분 유니크 슬롯을 차지하므로 걷어야
         한다.
 
-        ⚠️ **`revoked_at` 축은 `IS NULL` 만 말할 수 있다.** `UNSET`(안 봄)과 `None`(비었음)
+        NOTE **`revoked_at` 축은 `IS NULL` 만 말할 수 있다.** `UNSET`(안 봄)과 `None`(비었음)
         둘뿐이라 "폐기된 것만"은 표현 못 한다. 오늘 그걸 원하는 호출자가 없어서 안 열었다 —
         생기면 그때 어휘를 정해라(`store_scope.py` 의 3어휘가 정본이다).
+
+        NOTE **`for_update` 축도 없다.** 이 조합이 0행일 때(활성 토큰이 없는 회원) 잠글
+        대상이 아예 없고, **0행 락은 아무것도 안 잠근다**(2026-08-06 실 DB 반증: A 가 없는
+        키를 `FOR UPDATE` 로 잡아도 B 의 같은 키 INSERT 가 0.00s 로 통과했다. 대조군은 5초
+        대기). 1행일 때는 뒤따르는 U 가 자기 락 술어로 그 행을 다시 잡는다.
 
         복원은 `find` 와 같이 **저장값 그대로**다.
         """
@@ -275,22 +279,18 @@ class RefreshTokenRepository(Protocol):
         같은 철자도 함께 잡힌다 — 파일 이름으로 갈라 읽어라):
         `grep -rn "repository.update(" app/core/application/auth app/core/domain/services`
 
-        ⚠️ **회전의 CAS 가 이 락에 얹혀 있다.** 구 `rotate` 의
-        `WHERE id AND revoked_at IS NULL` + `rowcount != 1` 이 준 "판정과 폐기 사이에 창이
-        없다"는 보장을, (1)의 `FOR UPDATE` + (2)의 **잠근 뒤 복원**이 그대로 준다. READ
-        COMMITTED 에서 `SELECT … FOR UPDATE` 는 락을 얻은 뒤 최신 커밋본을 다시 읽으므로,
-        경쟁하는 회전 둘 중 나중 것은 폐기된 엔티티를 복원하고 (3)에서 거절된다. 그 등가성은
-        믿은 것이 아니라 실 DB 동시성 테스트로 쟀다
+        NOTE **회전의 CAS 가 이 락에 얹혀 있다.** "판정과 폐기 사이에 창이 없다"는 보장을
+        (1)의 `FOR UPDATE` + (2)의 **잠근 뒤 복원**이 진다. READ COMMITTED 에서
+        `SELECT … FOR UPDATE` 는 락을 얻은 뒤 최신 커밋본을 다시 읽으므로, 경쟁하는 회전 둘
+        중 나중 것은 폐기된 엔티티를 복원하고 (3)에서 거절된다. 믿은 것이 아니라 실 DB
+        동시성 테스트로 쟀다
         (`tests/integration/test_postgres_refresh_token_repository_db.py`).
 
-        ⚠️ **DB 레벨 멱등 백스톱이 사라졌다 — "좁혔다"까지만 주장한다.**
-        구 `revoke_refresh_token` 은 `revoked_at = coalesce(revoked_at, now())` 한
-        문장이라 **어떤 호출자가 무엇을 하든** 최초 폐기 시각이 보존됐다(감사 로그가 그
-        시각을 근거로 삼는다). U 로 오면서 그 보장은 두 겹으로 나뉜다:
+        NOTE **폐기 멱등의 보장은 두 겹이고, "좁혔다"까지만 주장한다.** 최초 폐기 시각이
+        보존돼야 한다(감사 로그가 그 시각을 근거로 삼는다):
           · **동시 폐기 경쟁은 (1)의 행 락이 닫는다.** 두 요청이 직렬화되고, 뒤에 온
             쪽은 (2)에서 `revoked_at` 이 이미 채워진 엔티티를 복원하므로
             `RefreshToken.revoke()` 의 `if self.revoked_at is None` 이 no-op 이 된다.
-            이 부분은 오히려 강해졌다(구 코드는 락 없이 `coalesce` 에 기댔다).
           · **남은 창은 콜백이다.** `mutate` 가 `entity.revoked_at = …` 로 직접 대입하면
             (4)의 통짜 UPDATE 가 그대로 덮어쓴다. `refresh_tokens` 에 그것을 막을
             **CHECK 도 트리거도 없다**(`migrations/…mvp_schema.py` 의 이 테이블에는 PK ·
@@ -303,15 +303,14 @@ class RefreshTokenRepository(Protocol):
         잡히고, 콜백이 자기 락을 더 잡으면 호출자별로 락 순서가 갈려 데드락이 난다.
 
         반환형은 `-> RefreshToken` 고정이다(`Optional` 금지) — 부재는 예외로 말한다.
-        ⚠️ **오늘 그 반환을 읽는 호출자는 0이다.** `LogoutUsecase` 는 `{"logged_out": True}`
+        NOTE **오늘 그 반환을 읽는 호출자는 0이다.** `LogoutUsecase` 는 `{"logged_out": True}`
         만 돌려주고 갱신된 행을 안 본다. 그래도 `-> None` 으로 두지 않는 이유는 U 슬롯의
         반환형이 전 도메인 공통 계약이기 때문이다(설계문서 "반환형" 표).
 
-        ⚠️ **0행 무음 계약의 소멸.** 구 `revoke_refresh_token` 은 rowcount 를 보지 않아
-        대상이 없어도 조용히 성공했다. U 는 대상을 잠그므로 부재가 곧 실패다. 로그아웃은
-        바로 앞에서 `find` 로 존재를 확인하고 이미 폐기된 토큰이면 아예 부르지 않고,
-        회전도 같은 `find` 를 먼저 태운다. 그래서 부재가 도달하는 것은 그 사이에 행이
-        사라지는 창뿐이다 —
+        NOTE **부재가 곧 실패다 — 0행 무음이 아니다.** 이 슬롯은 대상을 잠그므로 행이 없으면
+        예외를 던진다. 로그아웃은 바로 앞에서 `find` 로 존재를 확인하고 이미 폐기된 토큰이면
+        아예 부르지 않고, 회전도 같은 `find` 를 먼저 태운다. 그래서 부재가 도달하는 것은 그
+        사이에 행이 사라지는 창뿐이다 —
         **`refresh_tokens` 에서 행을 지우는 코드는 오늘 없다.** 세는 명령:
         `grep -rnE "RefreshTokenRow|refresh_tokens" app scripts migrations --include=*.py --include=*.sh`
         — 그 출력에 DELETE 가 있는지 본다. **부재를 직접
@@ -321,11 +320,9 @@ class RefreshTokenRepository(Protocol):
         그래서 이 예외는 도달 불가로 보되, 도달했을 때의 코드는 `find` 가 `None` 일 때와
         같은 `AUTH_TOKEN_INVALID` 로 맞춰 로그아웃의 wire 계약(401)을 보존한다.
 
-        ⚠️ **부재 코드가 회전 경로에서 갈렸다 — wire 는 그대로다.** 구 `rotate` 는 대상이
-        없어도 `AUTH_REFRESH_TOKEN_REVOKED` 를 줬는데(0행이면 이유를 구별 못 했다) 이 슬롯은
-        `AUTH_TOKEN_INVALID` 를 준다. `RefreshTokenUsecase` 가 바로 앞에서 `find` 로 부재를
-        걸러 같은 `AUTH_TOKEN_INVALID` 를 이미 주므로 밖으로 나가는 코드는 안 바뀐다 —
-        오히려 두 경로가 한 코드로 모였다.
+        NOTE **부재 코드는 회전 경로에서도 `AUTH_TOKEN_INVALID` 다.** `RefreshTokenUsecase`
+        가 바로 앞에서 `find` 로 부재를 걸러 같은 코드를 주므로 두 경로가 한 코드로 모인다 —
+        밖으로 나가는 wire 계약은 폐기(`AUTH_REFRESH_TOKEN_REVOKED`)와 부재를 구별한다.
 
         Raises:
             AppException(AuthErrorCode.AUTH_TOKEN_INVALID): 대상 행이 없을 때.
