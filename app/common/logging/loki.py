@@ -104,9 +104,8 @@ class _TempioLokiHandler(LokiHandler):
 
     def __init__(self, url: str, tags: dict, formatter: logging.Formatter) -> None:
         super().__init__(url=url, tags=tags, version=_LOKI_VERSION)
-        # 라이브러리가 만든 기본 emitter를 우리 것으로 교체.
         self.emitter = _TempioLokiEmitter(url, tags)
-        self._fallback_formatter = formatter
+        self.fallback_formatter = formatter
 
     def format(self, record: logging.LogRecord) -> str:
         # prepare()가 앱 스레드에서 미리 완성해 실어둔 JSON 라인을 그대로 사용.
@@ -114,7 +113,7 @@ class _TempioLokiHandler(LokiHandler):
         if line is not None:
             return line
         # 혹시 우리 QueueHandler를 안 거친 record면 폴백으로 직접 포맷.
-        return self._fallback_formatter.format(record)
+        return self.fallback_formatter.format(record)
 
     def close(self) -> None:
         # python-logging-loki 0.3.1 LokiHandler.close()는 emitter의 HTTP session을
@@ -136,6 +135,11 @@ class _LokiQueueHandler(QueueHandler):
          → 라벨(log_group/level/logger)은 record 속성으로 살아남아 emitter가 씀.
 
     큐가 꽉 차면 블로킹 대신 drop(제어 시스템 최우선) + stderr 간헐 경고.
+
+    NOTE 주입받은 포매터를 `self._formatter` 로 든다 — 밑줄이 붙어 있는 이유는 내부 상태라서가
+    아니라 `logging.Handler` 가 `self.formatter` 를 이미 쓰기 때문이다. 밑줄을 걷으면
+    `super().prepare()` 가 부르는 `Handler.format()` 이 기본 포매터 대신 이것을 타게 되고,
+    밖에서 `setFormatter()` 를 부르면 조용히 덮인다.
     """
 
     def __init__(self, queue: Queue, formatter: logging.Formatter) -> None:

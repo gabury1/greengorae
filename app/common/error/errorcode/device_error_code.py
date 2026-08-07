@@ -1,20 +1,17 @@
-"""디바이스 도메인 에러 카탈로그.
+"""common · Exception — device 도메인(허브·노드·에어컨·장치명령) 실패의 에러코드 카탈로그.
 
-목적: 허브/노드/에어컨/디바이스 명령 조작 중 발생하는 실패 상황을 단일 출처로 열거한다.
-핵심책임: 각 실패를 (HTTPStatus, 한국어 메시지) 쌍으로 고정해, 던지는 쪽과
-  HTTP로 변환하는 쪽이 같은 코드 이름을 공유하도록 한다.
-주요 협력자: 상위 클래스 BaseErrorCode(공통 에러코드 골격)와 stdlib http.HTTPStatus.
+허브/노드/에어컨의 존재·페어링·이름 유일성·제어 대상 가용성처럼 device 도메인이 소유하는
+업무 규칙의 실패를 (HTTPStatus, 한국어 메시지) 쌍으로 모은다. 어느 채널이 호출했는지와
+무관하다 — 같은 device 업무면 같은 실패가 난다. HTTP 로의 실제 번역은 인바운드 어댑터의
+예외 핸들러 몫이다.
 
-여기 소유하는 실패의 성질: 허브/노드/에어컨의 존재·페어링·이름 유일성·제어 대상 가용성처럼
-디바이스 도메인의 업무 규칙 — 다른 채널이 같은 디바이스 업무를 해도 같은 실패를 낸다.
-매장 존재 판정(STORE_NOT_FOUND)은 device 저장소·도메인서비스만의 것이 아니라 여러
-application/domain 호출자가 공유하는 실패라 이 카탈로그에 두지 않는다 —
-`errorcode.store_error_code.StoreErrorCode` 하나로만 모았다.
-
-주의: `DASHBOARD_` 접두가 붙은 이름들은 응답 `code` 값 그 자체다(error_handler.py가 enum
-멤버 이름을 그대로 싣는다) — 소유(어느 클래스가 이 멤버를 갖는가)는 여기로 옮겼지만
-이름은 바꾸지 않았다. 이름을 바꾸는 것은 API 계약 변경이라 별도 결정 사안이다(값은
-기존과 바이트 단위로 동일하게 유지했다 — 기존 wire 스냅샷 고정).
+- 매장 존재 판정(`STORE_NOT_FOUND`)은 여기 없다. device 만의 실패가 아니라 여러
+  application/domain 호출자가 공유하므로 `store_error_code.StoreErrorCode` 하나로 모았다.
+- NOTE **`DASHBOARD_` 접두가 붙은 이름이 남아 있다.** 이름이 곧 응답 `code` 값이라
+  (`error_handler.py` 가 enum 멤버 이름을 그대로 싣는다) 접두를 떼는 것은 API 계약
+  변경이고, 이 카탈로그가 그 멤버를 소유하는 것과는 별개 판단이다.
+- 상당수 멤버가 DB 제약과 짝이다(`ck_device_commands_*`·`uq_nodes_active_aircon_type`).
+  제약을 손대면 그 코드를 내는 자리도 함께 봐야 한다.
 """
 
 from http import HTTPStatus
@@ -39,8 +36,8 @@ class DeviceErrorCode(BaseErrorCode):
     HUB_ALREADY_REGISTERED = (HTTPStatus.CONFLICT, "이미 매장에 등록된 허브입니다")
     HUB_NOT_UNREGISTERED = (HTTPStatus.NOT_FOUND, "미등록 허브 목록에 없는 허브입니다")
     NODE_ALREADY_PAIRED = (HTTPStatus.CONFLICT, "다른 에어컨에 이미 배정된 노드입니다")
-    # 정본 U(`DeviceCommandRepository.update`)의 대상 부재. 구 `mark_failed` 는 없는 행을
-    # 조용한 0행 갱신으로 넘겼는데, U 규약이 `-> E` 고정이라 부재를 도메인 예외로 말한다.
+    # 정본 U(`DeviceCommandRepository.update`)의 대상 부재. U 규약이 `-> E` 고정이라
+    # 없는 행을 0행 갱신으로 삼키지 못하고 도메인 예외로 말한다.
     COMMAND_NOT_FOUND = (HTTPStatus.NOT_FOUND, "명령을 찾을 수 없습니다")
     # 갈 수 없는 명령 상태 전이(예: 보내지 않은 명령을 ACKED 로, 이미 끝난 명령을 다시).
     # 판정은 DeviceCommand 엔티티가 진다 — 어디로 갈 수 있는지는 명령 자신만 보면 안다.
@@ -73,8 +70,8 @@ class DeviceErrorCode(BaseErrorCode):
     AIRCON_PROFILE_FIELD_EMPTY = (HTTPStatus.BAD_REQUEST, "에어컨 정보에 빈 값을 넣을 수 없습니다")
     AIRCON_PROFILE_FIELD_TOO_SHORT = (HTTPStatus.BAD_REQUEST, "에어컨 정보가 너무 짧습니다")
     AIRCON_PROFILE_FIELD_TOO_LONG = (HTTPStatus.BAD_REQUEST, "에어컨 정보가 너무 깁니다")
-    # 발동처 0 — 은수 결정(2026-07-31)으로 무변경 PATCH 가 200 이 되면서 `Aircon.change_*`
-    # 의 거부 분기가 걷혔다. 에러코드 삭제는 카탈로그 계약 변경이라 별건으로 둔다.
+    # NOTE 발동처 0 — 무변경 PATCH 가 200 이라 `Aircon.change_*` 에 이것을 내는 거부 분기가
+    # 없다. 에러코드 삭제는 카탈로그 계약 변경이라 별건으로 둔다.
     AIRCON_PROFILE_NOT_CHANGED = (HTTPStatus.BAD_REQUEST, "바뀌는 에어컨 정보가 없습니다")
     # 정격 냉방출력이 저장 가능한 범위 밖. 저장 제약 `ck_aircons_rated_kw`(> 0) 와 짝이되
     # 컬럼이 `numeric(10, 2)` 라 반올림 뒤 0 이 되는 값도 여기서 막는다.

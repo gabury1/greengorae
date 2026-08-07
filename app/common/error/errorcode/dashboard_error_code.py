@@ -1,27 +1,16 @@
-"""대시보드(greengorae-dashboard) 채널 전용 실패의 에러코드 카탈로그.
+"""common · Exception — 대시보드(greengorae-dashboard) 채널 전용 실패의 에러코드 카탈로그.
 
-핵심 책임:
-- 각 실패 상황을 (HTTPStatus, 한글 메시지) 쌍으로 한 곳에 열거해, 유스케이스나
-  인바운드 어댑터가 예외를 던질 때 참조할 단일 출처(single source of truth)를 제공.
-- BaseErrorCode를 상속해 공통 에러 표현/직렬화 규약을 그대로 따른다.
+이 채널의 **전송·인증·프로토콜** 계층에서만 나는 실패를 (HTTPStatus, 한글 메시지) 쌍으로
+모은다. 업무 실패는 여기 없다 — 다른 채널(mobile·device)이 같은 업무를 하면 같은 실패가
+나므로 그것들은 도메인 카탈로그가 든다. HTTP 로의 실제 번역은 인바운드 어댑터의 예외
+핸들러 몫이다.
 
-주요 협력자:
-- app.common.error.error_code.BaseErrorCode — 에러코드 기반 클래스(값 구조·동작 계약).
-- http.HTTPStatus — 각 에러의 표준 HTTP 상태 매핑.
-
-여기 남은 코드의 기준: 전송·인증·프로토콜. `DASHBOARD_NOT_IMPLEMENTED`·
-`DASHBOARD_UNAUTHORIZED`·`DASHBOARD_FORBIDDEN`·`DASHBOARD_AUTH_NOT_CONFIGURED`는 이
-채널의 전송/인증 계층 문제라 다른 채널(mobile·device)이 같은 업무를 해도 같은 실패를
-낼 일이 없다.
-
-⚠️ `WORK_ORDER_*`는 여기 있었다가 `OpsErrorCode`(`ops_error_code.py`)로 옮겼다
-(2026-07-30) — `WorkOrder` 엔티티가 생기면서 소비자가 dashboard usecase 하나가 아니게
-됐고, `test_channel_catalog_isolation`이 domain 이 이 채널 카탈로그를 import하는 것을
-막는다. 이름은 그대로다(API 계약 무변경).
-
-멤버 이름은 응답 `code` 값 그 자체다(error_handler.py가 enum 멤버 이름을 그대로 싣는다) —
-이름을 바꾸면 그 순간 API 계약이 깨진다. 소유(어느 클래스에 두는가)를 옮기는 것과 이름을
-바꾸는 것은 다르다.
+- **채널 이름이 붙은 어휘다.** 도메인·저장소가 이 카탈로그를 던지면 안쪽이 바깥 채널을 아는
+  셈이 된다. `test_channel_catalog_isolation` 이 domain 의 import 를 막는다.
+- NOTE **멤버 이름이 곧 응답 `code` 값이다** — `error_handler.py` 가 enum 멤버 이름을 그대로
+  싣는다. 개명은 그 순간 API 계약 변경이고, 소유를 옮기는 것과는 다른 일이다.
+- 작업서 실패는 여기가 아니라 `ops_error_code.OpsErrorCode` 가 든다. `WorkOrder` 엔티티가
+  직접 던지므로 소비자가 대시보드 하나가 아니다.
 """
 
 from http import HTTPStatus

@@ -1,14 +1,18 @@
-"""앱 전역 설정 소스(single source of truth).
+"""common · Config — 환경에서 오는 값의 단일 진실원.
 
-목적: TEMPIO_* 환경변수 / .env를 pydantic BaseSettings로 읽어 타입 안전한 Settings로 굳힌다.
-핵심책임:
-  - 인프라 접속값(MQTT 브로커, database_url) 및 인증/토큰 정책(JWT·OAuth·Supabase) 보관
-  - 오프라인 판정 임계·ACK TTL 등 "조회 시 표시만" 하는 파생 임계값 정의(DB 불변)
-  - 콤마구분 문자열 → 리스트 파싱, 환경명 기반 부울 판정 등 파생 property 제공
-사용 규칙: 도메인이 Settings를 직접 import하면 도메인 순수성이 깨진다 — 설정은 어댑터·배선
-  지점(main/container)에서 읽어 안쪽으로 주입한다.
-주요 협력자: 값을 소비하는 모든 어댑터(MQTT/HTTP/DB)와 애플리케이션 배선 코드.
-  이 파일 자체는 아무 레이어도 import하지 않는 잎(leaf) 모듈이다.
+`TEMPIO_*` 환경변수와 `.env` 를 기동 시 한 번 읽어 타입이 굳은 `Settings` 로 만든다. 배선
+지점(`main`·`container`)이 이 값을 어댑터에 주입하고, 코드 어디도 환경을 직접 읽지 않는다 —
+읽는 자리가 둘이 되면 어느 쪽이 실제로 쓰였는지 알 수 없다. 이 파일은 아무 레이어도 import
+하지 않는 잎 모듈이고, 도메인은 이 타입을 알지 않는다(알면 도메인 순수성이 깨진다).
+
+- 새 값은 여기 더하고 주입받는다. 곳곳에서 직접 env 를 읽으면 진실원이 둘이 된다.
+- **비밀값이 섞여 있다** — `database_url`·`jwt_secret_key`·`invite_code_hash_secret`·
+  `apple_private_key`·`supabase_anon_key`. 설정 객체를 통째로 로그·에러에 싣지 않는다.
+- 임계·창 넷(`device_offline_threshold_seconds`·`hub_offline_threshold_seconds`·
+  `dashboard_command_ack_ttl_seconds`·`store_pause_automation_window_minutes`)은 **조회 시
+  표시에만** 쓰인다. 바꿔도 저장된 행은 그대로다.
+- 아무것도 게이팅하지 않는 값이 둘 있다(`rule_control_enabled`·`control_store_allowlist`).
+  회귀가드가 붙들고 있으니 지우기 전에 그 테스트를 본다.
 """
 
 from pydantic_settings import BaseSettings

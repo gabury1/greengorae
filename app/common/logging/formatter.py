@@ -60,7 +60,7 @@ OBS_KEY = "_obs"
 #   한곳에 모으면 로그 모듈이 온 도메인을 알아야 한다. 모을 것은 형태뿐이다.
 #   payload 키까지 강제하지는 않는다 — 이벤트마다 실을 것이 다른데 공통 키를 강제하면
 #   안 쓰는 필드를 채우게 된다(없는 값을 지어내는 그 패턴이 또 생긴다).
-#   은수 판단(2026-07-28): 방향은 합의, 착수는 다음으로.
+#   은수 판단: 방향은 합의, 착수는 다음으로.
 
 
 class JsonFormatter(logging.Formatter):
@@ -83,8 +83,8 @@ class JsonFormatter(logging.Formatter):
 
     def __init__(self, service: str = "tempio-server", env: str = "local") -> None:
         super().__init__()
-        self._service = service
-        self._env = env
+        self.service = service
+        self.env = env
 
     def format(self, record: logging.LogRecord) -> str:
         # 로그는 절대 유실 금지 — 직렬화가 어디서 터져도 안전 폴백 JSON을 낸다.
@@ -109,8 +109,8 @@ class JsonFormatter(logging.Formatter):
             "timestamp": self._format_ts(record.created),
             "level": record.levelname,
             "logger": record.name,
-            "service": self._service,
-            "env": self._env,
+            "service": self.service,
+            "env": self.env,
             "log_group": normalize_log_group(obs.get("log_group")),
             "event": obs.get("event"),
             "message": record.getMessage(),
@@ -146,8 +146,8 @@ class JsonFormatter(logging.Formatter):
             "timestamp": timestamp,
             "level": getattr(record, "levelname", "ERROR"),
             "logger": getattr(record, "name", "unknown"),
-            "service": self._service,
-            "env": self._env,
+            "service": self.service,
+            "env": self.env,
             "log_group": _DEFAULT_LOG_GROUP,
             "event": "log_serialization_error",
             "message": str(raw_message),
@@ -166,8 +166,8 @@ class JsonFormatter(logging.Formatter):
                     "timestamp": "",
                     "level": "ERROR",
                     "logger": getattr(record, "name", "unknown"),
-                    "service": self._service,
-                    "env": self._env,
+                    "service": self.service,
+                    "env": self.env,
                     "log_group": _DEFAULT_LOG_GROUP,
                     "event": "log_serialization_error",
                     "message": "unserializable log record",

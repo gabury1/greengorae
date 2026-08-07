@@ -1,28 +1,18 @@
-"""매장(Store) 관련 실패의 에러코드 카탈로그.
+"""common · Exception — store 도메인(매장) 실패의 에러코드 카탈로그.
 
-목적: 매장 존재를 스스로 확정하는 여러 application usecase·domain service·저장소가 공유하는
-"매장 없음" 실패, 그리고 매장 단위 조회 기능(절감 추정 등)의 업무 제약 실패를 던지는
-코드를 한 곳에 둔다. 채널 이름이 붙은 에러코드를 도메인/애플리케이션/저장소 계층이
-던지면 안쪽이 바깥 채널의 어휘를 아는 셈이 되므로, 이 카탈로그가 store 도메인이 소유하는
-실패를 모은다.
+여러 application usecase·domain service·저장소가 저마다 확정하는 "매장 없음", 그리고 매장
+상태전이·프로필 값 규칙·저장된 스케줄 손상 같은 store 도메인의 업무 제약 실패를 (HTTPStatus,
+한글 메시지) 쌍으로 모은다. 어느 채널이 호출했는지와 무관하다 — 채널 이름이 붙은 코드를
+도메인·저장소가 던지면 안쪽이 바깥 채널의 어휘를 아는 셈이 된다. HTTP 로의 실제 번역은
+인바운드 어댑터의 예외 핸들러 몫이다.
 
-핵심 책임:
-- 매장 부재·조회 제약을 (HTTPStatus, 한글 메시지) 쌍으로 고정해, application/domain
-  호출자들이 같은 실패를 같은 코드로 던지게 한다.
-
-주요 협력자:
-- app.common.error.error_code.BaseErrorCode — 에러코드 기반 클래스(값 구조·동작 계약).
-- http.HTTPStatus — 각 실패의 표준 HTTP 상태 매핑.
-
-`DASHBOARD_STORE_NOT_FOUND`는 걷혔다(은수 결정 2026-08-04). 같은 404 "매장 없음"을
-두 이름으로 들고 있던 것을 `STORE_NOT_FOUND` 하나로 합쳤다 — 안쪽 계층이 바깥 채널의
-어휘를 아는 셈이라는 이 파일 서두의 근거가 그 코드 자신에게도 걸렸기 때문이다.
-
-이름이 곧 응답 `code` 값이라(error_handler.py가 enum 멤버 이름을 그대로 싣는다) 개명은
-계약 변경이다. 다만 **프론트는 이 개명에 안 깨진다** — `greengorae-dashboard/src/lib/api/
-status.ts`가 `NOT_FOUND`로 끝나는지만 보는 부분일치이고(member 접두 제거 판의 실측),
-접두사 차이를 흡수하려고 그렇게 우회해 둔 것이 애초에 이 접두가 낸 버그의 흔적이다.
-wire 스냅샷 둘은 함께 갱신했다.
+- **"매장 없음"은 `STORE_NOT_FOUND` 하나다.** 같은 404 를 채널마다 다른 이름으로 들면
+  호출자가 어느 것을 던질지 매번 고르게 되고, 그 선택이 채널 지식이 된다.
+- NOTE **멤버 이름이 곧 응답 `code` 값이다** — `error_handler.py` 가 enum 멤버 이름을 그대로
+  싣는다. 다만 대시보드 FE 는 `greengorae-dashboard/src/lib/api/status.ts` 에서 `NOT_FOUND`
+  로 끝나는지만 보는 **부분일치**라 접두 변화에는 안 깨진다(실측). 정확일치 분기가 새로
+  생기면 그 전제가 무너지므로 개명 전에 다시 떠야 한다.
+- 채널 접두(`DASHBOARD_`)가 남은 자리가 하나 있다. 그 멤버의 주석에 근거를 적어 뒀다.
 """
 
 from http import HTTPStatus
@@ -52,10 +42,10 @@ class StoreErrorCode(BaseErrorCode):
         HTTPStatus.CONFLICT,
         "매장 상태를 그 상태로 바꿀 수 없습니다",
     )
-    # PROFILE_* 넷은 400 이다 — 은수 결정 2026-07-31: 같은 종류의 실패(사용자 입력이 값 규칙을
-    # 어김)가 도메인마다 다른 상태코드로 나가던 것(AIRCON 400 / MEMBER·STORE 422)을 400 으로
-    # 통일했다. FE 가 상태코드로 분기하면 도메인마다 갈리기 때문이다. 코드 이름(응답 `code`
-    # 값)은 그대로다 — 바뀐 것은 HTTP 상태코드뿐이다.
+    # PROFILE_* 넷은 400 이다 — 사용자 입력이 값 규칙을 어긴 실패는 도메인이 달라도 전부
+    # 400 이다. FE 가 상태코드로 분기하는데 도메인마다 갈리면 같은 종류의 실패가 다르게
+    # 처리된다. `DeviceErrorCode.AIRCON_PROFILE_*` · `MemberErrorCode.MEMBER_PROFILE_*` 과
+    # 같은 자리·같은 값이다.
     #
     # 부분수정 요청이 아무것도 바꾸지 않는 경우(빈 payload·같은 값으로 덮기).
     STORE_PROFILE_NOT_CHANGED = (

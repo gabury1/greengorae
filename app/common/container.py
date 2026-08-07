@@ -1,26 +1,22 @@
-"""애플리케이션 Composition Root — 의존성 주입 배선.
+"""common · Container — 프로세스 기동 시 앱 객체 그래프를 한 번 조립하는 루트.
 
-목적: 프로세스 기동 시 인프라 어댑터·도메인 서비스·유스케이스를 한 번 조립해
-    AppContainer(불변 dataclass)로 넘겨준다. 라우터/구독자는 이 컨테이너에서
-    이미 배선된 유스케이스만 꺼내 쓴다.
+구체 어댑터·도메인 서비스·유스케이스를 생성해 서로에게 주입하고, 결과를 불변
+`AppContainer` 로 넘긴다. MQTT 인바운드 콜백을 도메인 서비스 핸들러에 잇는 것도 여기다.
+라우터·구독자는 이미 배선된 것만 꺼내 쓰고 어떻게 조립됐는지는 묻지 않는다. 업무 판정은
+지지 않는다 — 무엇을 무엇에 꽂는가만 안다.
 
-핵심 책임:
-    - 구체 어댑터 생성(PostgresSchemaReadiness, MqttPublisher/Subscriber, JWT/OAuth 등)
-    - 도메인 서비스 조립 후 유스케이스 생성자에 포트/서비스 주입
-    - MQTT 인바운드 콜백을 도메인 서비스 핸들러에 연결(subscriber.on_*)
+- **구체는 여기서만 안다.** 받는 쪽은 포트 타입으로 선언되고(`store_repo` 는
+  `StoreRepository` 자리에 `PostgresStoreRepository` 를 받는다), 그 자리에 무엇이 꽂혔는지는
+  이 파일만 안다. 이것이 전 레이어를 import 해도 되는 근거다.
+- **DB 엔진은 프로세스당 하나다.** 이 파일이 만들어 소유하고 `AppContainer.engine` 으로
+  노출하며, `PostgresSchemaReadiness` 를 비롯한 모든 저장소가 엔진(또는 그 위의
+  sessionmaker)을 주입받아 재사용한다. lifespan 이 종료할 때 그 필드로 `dispose()` 해
+  커넥션 풀을 회수한다 — 소유는 만들 뿐 아니라 들고 있어야 성립한다.
+- 초대코드 해싱 시크릿처럼 **여러 자리가 같은 값을 받아야 하는 설정**이 있다. 갈리면
+  무증상으로 어긋나므로 배선을 한 곳에 모아 둔다.
 
-조립 규약:
-    - "구체는 여기서만 안다" — 구체 어댑터 타입 지식은 이 파일에 격리하고, 유스케이스·도메인은
-      포트 타입만 받는다(예: store_repo는 StoreRepository 포트로 선언 후
-      PostgresStoreRepository 주입). 그래서 이 파일만이 모든 레이어를 import 해도 되는
-      예외 지점이다.
-    - DB 엔진은 프로세스당 하나 — 이 파일이 만들어 소유하고, PostgresSchemaReadiness를
-      비롯한 모든 저장소는 엔진(또는 그 위의 sessionmaker)을 주입받아 재사용한다.
-      소유물은 AppContainer.engine 필드로 노출해, lifespan 종료 시 dispose()로
-      회수할 수 있게 한다(소유는 만들 뿐 아니라 들고 있어야 성립한다).
-
-주요 협력자: app.core.adapters(구체 구현), app.core.application(유스케이스),
-    app.core.domain.services(도메인 서비스), app.core.ports(계약 타입), Settings.
+주요 협력자: app.core.adapters(구체 구현) · app.core.application(유스케이스) ·
+app.core.domain.services(도메인 서비스) · app.core.ports(계약 타입) · `Settings`.
 """
 
 import logging
@@ -184,7 +180,7 @@ class AppContainer:
     schema_readiness: PostgresSchemaReadiness
     # 트랜잭션 경계 포트의 구현체. 여러 저장소 호출을 한 덩어리로 묶고 싶은 자리가
     # 주입받는다 — 블록 안의 저장소는 `write_tx` 를 거쳐 이 세션에 합류한다.
-    # ⚠️ `PostgresTelemetryRepository` 는 `engine.begin()`(Core) 이라 합류하지 않는다.
+    # NOTE `PostgresTelemetryRepository` 는 `engine.begin()`(Core) 이라 합류하지 않는다.
     unit_of_work: SqlAlchemyUnitOfWork
     publisher: MqttPublisher
     subscriber: MqttSubscriber
@@ -251,8 +247,6 @@ class AppContainer:
 
 
 def build_app_container(settings: Settings) -> AppContainer:
-    # 엔진은 프로세스당 하나 — 컨테이너가 만들어 소유하고, 저장소들은 받는다
-    # (부품 공통 규칙 §② 조립하기 전에 — Container: "자원은 컨테이너가 소유한다").
     engine = create_engine(settings.database_url, pool_pre_ping=True)
     schema_readiness = PostgresSchemaReadiness(engine)
     try:
@@ -304,10 +298,9 @@ def build_app_container(settings: Settings) -> AppContainer:
     )
     publisher = MqttPublisher(settings.mqtt_broker_host, settings.mqtt_broker_port)
     subscriber = MqttSubscriber(settings.mqtt_broker_host, settings.mqtt_broker_port)
-    # 구 PostgresDeviceRepository 를 엔티티 단위로 가른 셋. 오프라인 임계는 실제로
-    # 그 엔티티를 세우는 저장소에만 넘긴다 — 허브는 허브 임계, 노드는 노드 임계,
-    # 에어컨은 둘 다 안 쓴다(to_aircon 에 임계 인자가 없다). 안 쓰는 인자를 넘기면
-    # 여기서 TypeError 로 터진다(PostgresStoreRepository 때 실제로 겪은 사고).
+    # 오프라인 임계는 실제로 그 엔티티를 세우는 저장소에만 넘긴다 — 허브는 허브 임계,
+    # 노드는 노드 임계, 에어컨은 둘 다 안 쓴다(`to_aircon` 에 임계 인자가 없다).
+    # 안 쓰는 인자를 넘기면 여기서 TypeError 로 터진다(PostgresStoreRepository 때 실제로 겪었다).
     aircon_repo = PostgresAirconRepository(session_factory)
     hub_repo = PostgresHubRepository(
         session_factory,
@@ -318,7 +311,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         offline_threshold_seconds=settings.device_offline_threshold_seconds,
     )
     # 정본은 session_factory 하나만 받는다 — 오프라인 임계·중지 창은 전부 조회 쪽
-    # 판정에만 쓰여서 PostgresStoreQueries 로 함께 갔다(아래 store_queries 참조).
+    # 판정에만 쓰여 PostgresStoreQueries 가 받는다(아래 store_queries 참조).
     store_repo = PostgresStoreRepository(session_factory)
     # 매장 대표 제어정책(control_policies)의 쓰기는 별도 포트다 — 한 저장소가 엔티티
     # 둘을 이고 있으면 CRUD 슬롯이 두 벌 충돌한다(포트 docstring 참조). 그 정책 행의
@@ -350,9 +343,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     node_service = NodeService(node_repo, aircon_repo, hub_repo)
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
     # `node_repo`·`unit_of_work` 는 해제(unregister)가 쓴다 — 소속 해제(hubs 1행)와
-    # 자식 노드 해제(nodes N행)를 한 트랜잭션으로 묶는다. 한때 그 묶음은 원자
-    # `HubRepository.release` 안이었고, 묶여 있던 이유가 트랜잭션 경계가 어댑터에만
-    # 있어서였다(2026-08-02 에 UnitOfWork 가 그것을 진다).
+    # 자식 노드 해제(nodes N행)를 한 트랜잭션으로 묶는다. 그 경계를 지는 것은 UnitOfWork 다.
     hub_service = HubService(
         hub_repository=hub_repo,
         node_repository=node_repo,
@@ -370,9 +361,9 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 무상태 도메인 서비스 — 인스턴스 하나를 홈 화면·대시보드 절감 유스케이스가 공유한다.
     savings_estimate_service = SavingsEstimateService()
     # 엔티티 기준 분리: 회원 한 사람은 member 저장소, 회원↔매장 소속은 membership 저장소,
-    # 매장 연결 키는 초대 저장소(초대코드 해싱 시크릿 소유), 세션검증·컨텍스트조회·
-    # 리프레시토큰은 auth 저장소가 담당한다. 전에는 앞 셋이 채널(모바일/대시보드) 기준으로
-    # 넷으로 갈려 같은 `members`·`memberships` 행을 서로 다른 어휘로 읽고 썼다.
+    # 매장 연결 키는 초대 저장소, 세션검증·컨텍스트조회·리프레시토큰은 auth 저장소가
+    # 담당한다. 채널(모바일/대시보드) 기준이 아니다 — 같은 행을 채널마다 다른 어휘로
+    # 읽고 쓰게 되기 때문이다.
     member_repository = PostgresMemberRepository(session_factory)
     # dev_seed_fn 주입: PostgresRefreshTokenRepository는 dev_seed 모듈을 모른다(어댑터가 다른
     # 어댑터를 직접 부르지 않는다) — dev 전용 시드 실행 함수를 여기(조립기)에서만 배선한다.
@@ -387,8 +378,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     access_token_ttl = timedelta(minutes=settings.access_token_ttl_minutes)
     refresh_token_ttl = timedelta(days=settings.refresh_token_ttl_days)
     join_store_token_ttl = timedelta(minutes=settings.join_store_token_ttl_minutes)
-    # TTL 정책은 여기 한 번만 배선된다 — 전에는 유스케이스 넷이 각자 받아 도메인으로
-    # 흘려보냈다(2026-08-05 에 발급 서비스가 흡수).
+    # TTL 정책은 여기 한 번만 배선된다 — 발급 서비스가 셋을 다 쥐고, 유스케이스는 안 받는다.
     session_token_service = SessionTokenService(
         refresh_token_repository,
         auth_token_service,
@@ -409,7 +399,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     # `membership_helpers` 공유 모듈에서 가져다 쓴다(멤버십 SQL 단일 소유) — 서로를
     # 주입받을 필요가 없다(저장소 독립성 계약). 유스케이스는 엔티티별로 알맞은 어댑터를 받는다.
     membership_repository = PostgresMembershipRepository(session_factory)
-    # 초대코드 해싱 시크릿은 더 이상 어댑터가 쥐지 않는다 — 포트가 `code_hash` 를 받으므로
+    # 초대코드 해싱 시크릿은 어댑터가 쥐지 않는다 — 포트가 `code_hash` 를 받으므로
     # 원본 → 해시 변환은 발급·소비 두 usecase 몫이고, 둘이 같은 값을 받게 하는 것이 여기다.
     store_invitation_repository = PostgresStoreInvitationRepository(session_factory)
     # 부여 규칙(신규·멱등·재활성·승격)은 도메인 서비스가 진다. 부여 경로 셋(대시보드 부여·
@@ -569,7 +559,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             zone_queries=control_zone_queries,
         ),
         # 매장 생성과 소유자 초대 발급이 한 트랜잭션이라 초대 저장소·UoW·시크릿을 함께
-        # 받는다(08 문서 7판). 시크릿은 단독 발급·소비 경로와 **같은 값**이어야 한다.
+        # 받는다. 시크릿은 단독 발급·소비 경로와 **같은 값**이어야 한다.
         create_store_usecase=CreateStoreUsecase(
             store_repo,
             invitation_issue_service,

@@ -1,16 +1,16 @@
-"""FastAPI 전역 예외 핸들러 배선 모듈.
+"""common · Exception — 던져진 실패를 HTTP 응답으로 번역하는 경계.
 
-목적: 애플리케이션 전역에서 발생하는 예외를 단일 JSON 응답 규격
-(status/code/error/timestamp/message/path)으로 통일해 FE가 code 필드로 기계적 분기를 할 수 있게
-하고, 로깅 정책(4xx=warning, 5xx=error+traceback)을 한 곳에 모은다.
+안쪽이 프레임워크를 모른 채 던진 실패를 여기 한 곳에서만 HTTP 로 바꾼다. 네 종류
+(`AppException`·`HTTPException`·`RequestValidationError`·포괄 `Exception`)를 전부 같은
+실패 봉투(`status`/`code`/`error`/`timestamp`/`message`/`path`)로 내보내 FE 가 `code` 하나로
+기계적 분기를 할 수 있게 하고, 로깅 정책(4xx=warning, 5xx=error+traceback)도 함께 모은다.
 
-핵심 책임:
-- `_error_body`: 모든 에러 응답의 envelope 생성기(단일 포맷 소스).
-- `register_error_handlers`: AppException / HTTPException / RequestValidationError /
-  포괄 Exception 4종 핸들러를 앱에 등록.
-
-주요 협력자: FastAPI(app 인스턴스), 도메인/유스케이스가 던지는 `AppException`
-(error_code로 http_status·머신리더블 name 보유), pydantic의 RequestValidationError.
+- **응답 `code` 는 `AppException` 이 실은 enum 멤버 이름 그대로다.** 어느 카탈로그에서든 멤버
+  개명이 곧 API 계약 변경인 이유가 이 줄이다.
+- 번역이 한 곳이어야 같은 실패가 늘 같은 응답으로 나간다. 라우터가 따로 번역하기 시작하면
+  그 보장이 깨진다.
+- 요청 원문을 로그로 내보내지 않는다 — 검증 실패는 필드별 요약만 남기고(원문에 provider
+  크리덴셜이 섞인다), 예상 밖 예외는 클라이언트에 고정 메시지만 돌려준다.
 """
 
 import logging
@@ -54,6 +54,13 @@ def _validation_summary(exc: RequestValidationError) -> str:
 
 
 def register_error_handlers(app: FastAPI) -> None:
+    """예외 핸들러 네 종을 앱에 등록한다.
+
+    Args:
+        app: 핸들러를 붙일 FastAPI 인스턴스. 기동 시 한 번만 부른다.
+    Returns:
+        없음. 앱의 핸들러 표를 바꾸는 것이 이 함수의 전부다.
+    """
 
     @app.exception_handler(AppException)
     async def handle_app_exception(request: Request, exc: AppException) -> JSONResponse:
