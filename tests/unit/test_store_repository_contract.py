@@ -17,7 +17,7 @@ import inspect
 
 import pytest
 
-from app.core.adapters.outbound.persistence.postgres_store_repository import (
+from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import (
     PostgresStoreRepository,
 )
 from app.core.ports.repositories.store_repository import StoreRepository

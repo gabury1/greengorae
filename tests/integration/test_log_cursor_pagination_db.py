@@ -17,7 +17,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import text
 
-from app.core.adapters.outbound.persistence.postgres_telemetry_repository import (
+from app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repository import (
     PostgresTelemetryRepository,
 )
 from tests.integration.conftest import DB_URL, make_integration_engine

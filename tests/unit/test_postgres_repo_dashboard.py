@@ -5,11 +5,11 @@ from typing import Any
 
 from sqlalchemy.dialects import postgresql
 
-from app.core.adapters.outbound.persistence.postgres_device_command_repository import (
+from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
     PostgresDeviceCommandRepository,
 )
-from app.core.adapters.outbound.persistence.postgres_insights_queries import PostgresInsightsQueries
-from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
+from app.core.adapters.outbound.persistence.queries.postgres_insights_queries import PostgresInsightsQueries
+from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
 
 
 def _pg_literal_sql(statement) -> str:

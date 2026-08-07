@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.adapters.outbound.persistence.orm.device import AirconRow, NodeRow
 from app.core.adapters.outbound.persistence.orm.telemetry import SensorReadingRow
-from app.core.adapters.outbound.persistence.row_converters import _float_or_none
+from app.core.adapters.outbound.persistence.support.row_converters import _float_or_none
 from app.core.ports.contracts.control import ZoneTemperatureView
 from app.core.ports.queries.control_zone_queries import ControlZoneQueries
 

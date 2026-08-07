@@ -23,7 +23,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.core.adapters.outbound.persistence.postgres_store_invitation_repository import (
+from app.core.adapters.outbound.persistence.repositories.postgres_store_invitation_repository import (
     PostgresStoreInvitationRepository,
 )
 from app.core.domain.models.member.enums.store_role import StoreRole

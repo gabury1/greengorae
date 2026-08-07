@@ -18,7 +18,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from app.core.adapters.outbound.persistence.member_clauses import usable_member
+from app.core.adapters.outbound.persistence.support.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.member import (
     MemberRow,
     MembershipRow,

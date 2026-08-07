@@ -64,8 +64,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased, sessionmaker
 
 from app.common.error import AppException, MembershipErrorCode
-from app.core.adapters.outbound.persistence import membership_helpers
-from app.core.adapters.outbound.persistence.member_clauses import usable_member
+from app.core.adapters.outbound.persistence.support import membership_helpers
+from app.core.adapters.outbound.persistence.support.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.member.enums.store_role import StoreRole

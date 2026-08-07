@@ -25,11 +25,11 @@ from sqlalchemy.dialects import postgresql
 
 from app.core.ports.contracts.store import BusinessHoursView, WeeklyBusinessHoursView
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
-from app.core.adapters.outbound.persistence.postgres_control_policy_repository import (
+from app.core.adapters.outbound.persistence.repositories.postgres_control_policy_repository import (
     PostgresControlPolicyRepository,
 )
-from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
-from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
+from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
+from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import PostgresStoreRepository
 from app.core.domain.models.store.store import Store
 
 _STORE_ID = UUID("019700ff-0000-7000-8000-00000000c001")

@@ -38,7 +38,7 @@ from app.core.adapters.outbound.persistence.orm.work_order import (
     WorkOrderRow,
     WorkOrderDeviceRow,
 )
-from app.core.adapters.outbound.persistence.work_order_projections import _fetch_detail
+from app.core.adapters.outbound.persistence.support.work_order_projections import _fetch_detail
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.models.ops.work_order import WorkOrder
 from app.core.ports.contracts.work_order import WorkOrderDetailView

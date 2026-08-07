@@ -21,7 +21,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
-from app.core.adapters.outbound.persistence.postgres_admin_auth_repository import (
+from app.core.adapters.outbound.persistence.repositories.postgres_admin_auth_repository import (
     PostgresAdminAuthRepository,
 )
 

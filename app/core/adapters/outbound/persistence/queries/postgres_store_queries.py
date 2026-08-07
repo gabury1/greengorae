@@ -21,7 +21,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.adapters.outbound.persistence.member_clauses import usable_member
+from app.core.adapters.outbound.persistence.support.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.control import (
     ControlPolicyRow,
     DeviceCommandRow,
@@ -31,7 +31,7 @@ from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedbackR
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.orm.telemetry import SensorReadingRow
-from app.core.adapters.outbound.persistence.row_converters import (
+from app.core.adapters.outbound.persistence.support.row_converters import (
     _float_or_none,
     _iso_or_none,
 )

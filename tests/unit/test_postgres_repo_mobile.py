@@ -5,8 +5,8 @@ from typing import Any
 
 from sqlalchemy.dialects import postgresql
 
-from app.core.adapters.outbound.persistence.postgres_feedback_queries import PostgresFeedbackQueries
-from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
+from app.core.adapters.outbound.persistence.queries.postgres_feedback_queries import PostgresFeedbackQueries
+from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
 
 
 def _pg_literal_sql(statement) -> str:

@@ -22,16 +22,16 @@ from app.common.dependencies import (
 )
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.dashboard_router import dashboard_router
-from app.core.adapters.outbound.persistence.postgres_member_repository import (
+from app.core.adapters.outbound.persistence.repositories.postgres_member_repository import (
     PostgresMemberRepository,
 )
-from app.core.adapters.outbound.persistence.postgres_membership_repository import (
+from app.core.adapters.outbound.persistence.repositories.postgres_membership_repository import (
     PostgresMembershipRepository,
 )
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
-from app.core.adapters.outbound.persistence.postgres_member_queries import PostgresMemberQueries
-from app.core.adapters.outbound.persistence.postgres_membership_queries import PostgresMembershipQueries
-from app.core.adapters.outbound.persistence.postgres_session_queries import PostgresSessionQueries
+from app.core.adapters.outbound.persistence.queries.postgres_member_queries import PostgresMemberQueries
+from app.core.adapters.outbound.persistence.queries.postgres_membership_queries import PostgresMembershipQueries
+from app.core.adapters.outbound.persistence.queries.postgres_session_queries import PostgresSessionQueries
 from app.core.application.member import (
     GetMemberUsecase,
     ListMembersUsecase,

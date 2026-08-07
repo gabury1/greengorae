@@ -19,8 +19,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
 from app.common.error import AppException, DeviceErrorCode
-from app.core.adapters.outbound.persistence.postgres_device_queries import PostgresDeviceQueries
-from app.core.adapters.outbound.persistence.postgres_aircon_repository import PostgresAirconRepository
+from app.core.adapters.outbound.persistence.queries.postgres_device_queries import PostgresDeviceQueries
+from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import PostgresAirconRepository
 from app.core.adapters.outbound.persistence.postgres_hub_repository import PostgresHubRepository
 from app.core.adapters.outbound.persistence.postgres_node_repository import PostgresNodeRepository
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
@@ -186,7 +186,7 @@ def test_find_aircons_with_nodes_returns_paired_nodes(engine):
 
 def test_manual_control_target_carries_macs(engine):
     """타깃은 FK용 UUID와 MQTT용 MAC을 모두 가진다 — MAC 누락 시 발행 불가."""
-    from app.core.adapters.outbound.persistence.postgres_device_command_queries import (
+    from app.core.adapters.outbound.persistence.queries.postgres_device_command_queries import (
         PostgresDeviceCommandQueries,
     )
 
@@ -224,7 +224,7 @@ def test_manual_control_target_does_not_cross_store_boundary(engine):
     유즈케이스로 올라갔다). 그 하나마저 없으면 대시보드 관리자가 매장 경계를 넘어 남의
     에어컨에 명령을 쏠 수 있다 — 뮤테이션으로 재보니 그 자리에 그물이 없었다.
     """
-    from app.core.adapters.outbound.persistence.postgres_device_command_queries import (
+    from app.core.adapters.outbound.persistence.queries.postgres_device_command_queries import (
         PostgresDeviceCommandQueries,
     )
 
@@ -245,7 +245,7 @@ def test_manual_control_target_carries_status_instead_of_filtering_on_it(engine)
     IR 노드가 없는 에어컨도 행이 온다(전에는 안쪽조인이라 사라졌고, 그래서 "노드 미배정"이
     "에어컨 없음"과 구별되지 않았다). 2026-08-03 실측: 본죽&비빔밥 두 대가 이 상태다.
     """
-    from app.core.adapters.outbound.persistence.postgres_device_command_queries import (
+    from app.core.adapters.outbound.persistence.queries.postgres_device_command_queries import (
         PostgresDeviceCommandQueries,
     )
 
@@ -265,7 +265,7 @@ def test_manual_control_target_carries_status_instead_of_filtering_on_it(engine)
 def test_update_device_command_ack_matches_by_hub_mac(engine):
     """MQTT ACK는 허브 MAC으로 도착한다 — device_commands.hub_id(UUID)와
     직접 비교하면 영원히 매칭되지 않는다. MAC→UUID 변환 매칭 검증."""
-    from app.core.adapters.outbound.persistence.postgres_device_command_repository import (
+    from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
         PostgresDeviceCommandRepository,
     )
 

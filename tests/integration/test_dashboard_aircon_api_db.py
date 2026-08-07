@@ -28,11 +28,11 @@ from app.common.dependencies import (
 from app.common.error import DeviceErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.dashboard_router import dashboard_router
-from app.core.adapters.outbound.persistence.postgres_aircon_repository import (
+from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import (
     PostgresAirconRepository,
 )
-from app.core.adapters.outbound.persistence.postgres_device_queries import PostgresDeviceQueries
-from app.core.adapters.outbound.persistence.postgres_store_queries import (
+from app.core.adapters.outbound.persistence.queries.postgres_device_queries import PostgresDeviceQueries
+from app.core.adapters.outbound.persistence.queries.postgres_store_queries import (
     PostgresStoreQueries,
 )
 from app.core.application.device.aircon.create_aircon_usecase import CreateAirconUsecase

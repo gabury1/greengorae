@@ -31,7 +31,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.common.error import AppException, MemberErrorCode
-from app.core.adapters.outbound.persistence import membership_helpers
+from app.core.adapters.outbound.persistence.support import membership_helpers
 from app.core.adapters.outbound.persistence.orm.member import MemberRow
 from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.member.member import Member, MemberStatus

@@ -39,7 +39,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
 from app.common.error import AppException, AuthErrorCode
-from app.core.adapters.outbound.persistence.postgres_refresh_token_repository import (
+from app.core.adapters.outbound.persistence.repositories.postgres_refresh_token_repository import (
     PostgresRefreshTokenRepository,
 )
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork

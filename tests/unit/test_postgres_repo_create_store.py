@@ -18,7 +18,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
-from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import PostgresStoreRepository
 from app.common.error import AppException, StoreErrorCode
 from app.core.domain.models.store.store import Store
 
@@ -95,7 +95,7 @@ def test_create_writes_the_store_and_its_default_control_policy_in_one_commit(mo
     # `uuid7()` 를 부르면 `StopIteration` 으로 즉시 빨개진다.
     ids = iter([policy_id])
     monkeypatch.setattr(
-        "app.core.adapters.outbound.persistence.postgres_store_repository.uuid7",
+        "app.core.adapters.outbound.persistence.repositories.postgres_store_repository.uuid7",
         lambda: next(ids),
     )
 

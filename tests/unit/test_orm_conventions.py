@@ -59,6 +59,18 @@ PERSISTENCE_ROOT = APP_ROOT / "core" / "adapters" / "outbound" / "persistence"
 ORM_ROOT = PERSISTENCE_ROOT / "orm"
 
 
+def _persistence_module_path(module_stem: str) -> Path:
+    """`postgres_*` 모듈의 실제 파일을 찾는다 — 폴더가 갈렸어도 찾아낸다.
+
+    저장소는 `repositories/`, 조회는 `queries/` 로 갈렸고 `postgres_schema_readiness` 만
+    최상위에 남았다. 경로를 손으로 이어 붙이면 폴더가 바뀔 때마다 여기가 조용히
+    "파일이 없다"로 빠진다 — 그래서 찾아서 쓴다.
+    """
+    hits = list(PERSISTENCE_ROOT.rglob(f"{module_stem}.py"))
+    assert len(hits) == 1, f"{module_stem}: 파일이 {len(hits)}개다 — {hits}"
+    return hits[0]
+
+
 def _iter_py_files(root: Path) -> list[Path]:
     return sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts)
 
@@ -102,10 +114,16 @@ def test_persistence_repository_contract_nodes_match_files() -> None:
 
     `postgres_*_repository.py`가 아니라 `postgres_*.py`로 잡는다 — `postgres_schema_readiness.py`처럼
     `_repository` 접미사가 없는 저장소 파일도 있다(이미 계약 노드에 들어있다). `persistence/`
-    안에서 `postgres_` 접두사는 저장소 어댑터 파일에만 쓰인다(dev_seed·row_converters·orm/*
+    안에서 `postgres_` 접두사는 저장소 어댑터 파일에만 쓰인다(dev_seed·support/*·orm/*
     같은 공유 헬퍼는 접두사가 없다).
+
+    파일이 `repositories/`·`queries/` 하위로 갈렸어도 **계약 노드는 파일 단위 그대로**다 —
+    패키지 하나로 묶으면 그 안의 교차가 검출 불가가 되기 때문이다(계약 주석 참조).
     """
-    repo_files = sorted(p.stem for p in PERSISTENCE_ROOT.glob("postgres_*.py"))
+    # `rglob` 이다 — 저장소는 `repositories/`, 조회는 `queries/` 로 갈렸고
+    # `postgres_schema_readiness` 만 최상위에 남았다. 비재귀 `glob` 이면 0건이 되어
+    # 이 래칫이 조용히 통과한다.
+    repo_files = sorted(p.stem for p in PERSISTENCE_ROOT.rglob("postgres_*.py"))
 
     pyproject = tomllib.loads(PYPROJECT_PATH.read_text())
     contracts = pyproject["tool"]["importlinter"]["contracts"]
@@ -370,7 +388,7 @@ def test_engine_allowed_repositories_still_accept_engine() -> None:
     """
     if not _ENGINE_ALLOWED_REPOSITORIES:
         return
-    all_files = {p.stem: p for p in PERSISTENCE_ROOT.glob("postgres_*.py")}
+    all_files = {p.stem: p for p in PERSISTENCE_ROOT.rglob("postgres_*.py")}
     stale: list[str] = []
     for name in sorted(_ENGINE_ALLOWED_REPOSITORIES):
         path = all_files.get(name)
@@ -704,7 +722,7 @@ def _sole_values_call_keys(module_stem: str, method: str, *, statement: str | No
     잴 수 없다. 좁힌 뒤에도 그 종류가 2개 이상이면 여전히 빨개진다 —
     "어느 INSERT 가 계약인가"를 이 파일이 정하지 않는다는 규칙은 그대로다.
     """
-    path = PERSISTENCE_ROOT / f"{module_stem}.py"
+    path = _persistence_module_path(module_stem)
     tree = ast.parse(path.read_text(), filename=str(path))
     defs = [node for node in ast.walk(tree) if isinstance(node, _INIT_DEF_TYPES) and node.name == method]
     assert len(defs) == 1, f"{module_stem}.{method} 정의가 {len(defs)}개다 — 래칫이 어느 것을 볼지 모른다"
@@ -933,7 +951,7 @@ def test_canon_crud_slot_declarations_match_the_adapter() -> None:
     """
     mismatches: list[str] = []
     for module_stem, _table, _entity, slots, _derived, _db in _CANON_CRUD_ADAPTERS:
-        path = PERSISTENCE_ROOT / f"{module_stem}.py"
+        path = _persistence_module_path(module_stem)
         tree = ast.parse(path.read_text(), filename=str(path))
         defined = {
             node.name
@@ -1467,11 +1485,11 @@ _STORE_UNBOUND_FIND_ALL: dict[str, str | None] = {
     # 매장 자신은 매장 경계에 안 매달린다(포트 docstring 의 ⚠️) — 목록이 전역이다
     # (관리자 매장 목록). 경계 인자가 없다.
     "app/core/ports/repositories/store_repository.py": None,
-    "app/core/adapters/outbound/persistence/postgres_store_repository.py": None,
+    "app/core/adapters/outbound/persistence/repositories/postgres_store_repository.py": None,
     # `refresh_tokens` 에 매장 컬럼이 없다(실측 2026-08-02: `\d refresh_tokens` 의 컬럼은
     # id·member_id·expires_at·revoked_at·created_at). 경계는 회원이다.
     "app/core/ports/repositories/refresh_token_repository.py": "member_id",
-    "app/core/adapters/outbound/persistence/postgres_refresh_token_repository.py": "member_id",
+    "app/core/adapters/outbound/persistence/repositories/postgres_refresh_token_repository.py": "member_id",
 }
 
 # `app/` 안의 `find_all` 정의 재고. 지금 어느 파일이 점유자인지는 이 주석이 아니라

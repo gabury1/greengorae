@@ -43,7 +43,7 @@ from sqlalchemy import literal, select
 from sqlalchemy.orm import aliased
 
 from app.common.error import AppException, MembershipErrorCode, StoreErrorCode
-from app.core.adapters.outbound.persistence.member_clauses import usable_member
+from app.core.adapters.outbound.persistence.support.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.domain.models.member.member import is_usable_state

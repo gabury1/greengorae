@@ -155,9 +155,9 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
         # 호출자 0건이던 `_insert`(`dead`)는 파일과 함께 사라졌다 — 그래서 오늘
         # `dead` 범주의 점유자가 0이다(`test_dead_timestamp_writers_are_still_dead` 는
         # 그 상태에서도 돌지만 재는 대상이 없다는 뜻이다. "위반 0"이 아니라 "대상 0").
-        "app/core/adapters/outbound/persistence/postgres_member_repository.py"
+        "app/core/adapters/outbound/persistence/repositories/postgres_member_repository.py"
         "::PostgresMemberRepository.claim": "운영",
-        "app/core/adapters/outbound/persistence/postgres_member_repository.py"
+        "app/core/adapters/outbound/persistence/repositories/postgres_member_repository.py"
         "::PostgresMemberRepository.update": "운영",
         "app/core/adapters/outbound/persistence/dev_seed.py::ensure_dev_membership_context": "dev 전용",
         # ⚠️ dev 시드가 아니다. 헤더가 "대시보드 live 테스트용 seed" 이고
@@ -173,9 +173,9 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
         "migrations/versions/20260804_0001_normalize_member_phones.py": "마이그레이션",
     },
     "aircons": {
-        "app/core/adapters/outbound/persistence/postgres_aircon_repository.py"
+        "app/core/adapters/outbound/persistence/repositories/postgres_aircon_repository.py"
         "::PostgresAirconRepository.create": "운영",
-        "app/core/adapters/outbound/persistence/postgres_aircon_repository.py"
+        "app/core/adapters/outbound/persistence/repositories/postgres_aircon_repository.py"
         "::PostgresAirconRepository.update": "운영",
         "app/core/adapters/outbound/persistence/dev_seed.py::ensure_dev_mobile_test_data": "dev 전용",
     },
@@ -198,9 +198,9 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
     "refresh_tokens": {
         # `created_at`·`revoked_at` 을 엔티티 값(앱 시계)으로 넣는 INSERT.
         # 컬럼 드리프트는 `test_orm_conventions.py` 의 `_CANON_CRUD_ADAPTERS` 가 잰다.
-        "app/core/adapters/outbound/persistence/postgres_refresh_token_repository.py"
+        "app/core/adapters/outbound/persistence/repositories/postgres_refresh_token_repository.py"
         "::PostgresRefreshTokenRepository.create": "운영",
-        "app/core/adapters/outbound/persistence/postgres_refresh_token_repository.py"
+        "app/core/adapters/outbound/persistence/repositories/postgres_refresh_token_repository.py"
         "::PostgresRefreshTokenRepository.update": "운영",
     },
     # 2026-08-01 항목 7(Store 정본화)이 들여왔다. 구
@@ -209,12 +209,12 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
     # 시계로 옮겨졌다.** 그래서 `control_policies.updated_at` 이 §6 의 "이미 앱 시계"
     # 칸으로 들어왔고, (c)를 재려면 이 목록이 필요해졌다.
     "control_policies": {
-        "app/core/adapters/outbound/persistence/postgres_control_policy_repository.py"
+        "app/core/adapters/outbound/persistence/repositories/postgres_control_policy_repository.py"
         "::PostgresControlPolicyRepository.retune": "운영",
         # `updated_at` 을 안 준다 → `server_default now()`(DB 시계). 신규 매장의 기본
         # 정책이라 `retune` 이 덮어쓰기 전까지는 DB 시계 값이 산다 — 두 시계가 한 컬럼에
         # 섞이는 지점이 여기다. 감수 근거는 §6 판정 (b)·(c)(읽는 코드 0건)에 있다.
-        "app/core/adapters/outbound/persistence/postgres_store_repository.py"
+        "app/core/adapters/outbound/persistence/repositories/postgres_store_repository.py"
         "::PostgresStoreRepository._insert_default_control_policy": "운영",
         # upsert 의 `set_` 이 `"updated_at": func.now()` 다 — dev 시드라 판정에서 뺀다.
         "app/core/adapters/outbound/persistence/dev_seed.py::ensure_dev_mobile_test_data": "dev 전용",
@@ -236,7 +236,7 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
     # 찍는다. 감수 근거는 판정 (b) 다 — `created_at` 이 정렬 키도 커서도 아니라는 것.
     # 그 판정의 근거와 세는 명령은 포트 `telemetry_repository.create` docstring 에 있다.
     "sensor_readings": {
-        "app/core/adapters/outbound/persistence/postgres_telemetry_repository.py"
+        "app/core/adapters/outbound/persistence/repositories/postgres_telemetry_repository.py"
         "::PostgresTelemetryRepository.create": "운영",
         "app/core/adapters/outbound/persistence/dev_seed.py::ensure_dev_mobile_test_data": "dev 전용",
         "scripts/seed-live.sh": "비-Python",
@@ -257,9 +257,9 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
     # 그 비대칭을 재는 것은 이 등록부가 아니라 `test_orm_conventions.py` 의
     # `_CANON_CRUD_ADAPTERS` 여섯째 칸(`create` 의 db_owned = {"created_at"})이다.
     "store_invitations": {
-        "app/core/adapters/outbound/persistence/postgres_store_invitation_repository.py"
+        "app/core/adapters/outbound/persistence/repositories/postgres_store_invitation_repository.py"
         "::PostgresStoreInvitationRepository.create": "운영",
-        "app/core/adapters/outbound/persistence/postgres_store_invitation_repository.py"
+        "app/core/adapters/outbound/persistence/repositories/postgres_store_invitation_repository.py"
         "::PostgresStoreInvitationRepository.update": "운영",
         # Alembic `op.execute("… update store_invitations set revoked_at = now() …")` 원문 SQL.
         # 부분 UNIQUE 를 걸기 전에 (매장, 역할)당 열린 초대를 하나만 남기고 나머지를 폐기한

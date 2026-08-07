@@ -29,11 +29,11 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from app.core.ports.contracts.store import BusinessHoursView, WeeklyBusinessHoursView
-from app.core.adapters.outbound.persistence.postgres_control_policy_repository import (
+from app.core.adapters.outbound.persistence.repositories.postgres_control_policy_repository import (
     PostgresControlPolicyRepository,
 )
-from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
-from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
+from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
+from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import PostgresStoreRepository
 
 from tests.integration.conftest import make_integration_engine
 

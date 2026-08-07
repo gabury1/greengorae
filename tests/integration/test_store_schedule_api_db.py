@@ -34,11 +34,11 @@ from sqlalchemy.orm import sessionmaker
 
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.dashboard_router import dashboard_router
-from app.core.adapters.outbound.persistence.postgres_control_zone_queries import (
+from app.core.adapters.outbound.persistence.queries.postgres_control_zone_queries import (
     PostgresControlZoneQueries,
 )
-from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
-from app.core.adapters.outbound.persistence.postgres_store_repository import PostgresStoreRepository
+from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
+from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import PostgresStoreRepository
 from app.core.application.control.get_control_status_usecase import GetControlStatusUsecase
 from app.core.application.store import GetStoreScheduleUsecase
 from app.core.application.store import SaveStoreScheduleUsecase

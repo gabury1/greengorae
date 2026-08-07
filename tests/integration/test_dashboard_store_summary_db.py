@@ -20,7 +20,7 @@ from sqlalchemy import text
 
 from sqlalchemy.orm import sessionmaker
 
-from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
+from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
 
 from tests.integration.conftest import make_integration_engine
 

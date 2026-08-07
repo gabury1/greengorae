@@ -30,7 +30,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.common.error import AppException, DeviceErrorCode
-from app.core.adapters.outbound.persistence.device_row_converters import to_aircon
+from app.core.adapters.outbound.persistence.support.device_row_converters import to_aircon
 from app.core.adapters.outbound.persistence.orm.device import AirconRow, NodeRow
 from app.core.adapters.outbound.persistence.orm.control import (
     ControlPolicyRow,

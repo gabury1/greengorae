@@ -38,12 +38,12 @@ from sqlalchemy.dialects import postgresql
 
 from app.common.error import AppException, AuthErrorCode, MembershipErrorCode
 from app.core.adapters.outbound.persistence import dev_seed
-from app.core.adapters.outbound.persistence.postgres_session_queries import PostgresSessionQueries
-from app.core.adapters.outbound.persistence.postgres_refresh_token_repository import (
+from app.core.adapters.outbound.persistence.queries.postgres_session_queries import PostgresSessionQueries
+from app.core.adapters.outbound.persistence.repositories.postgres_refresh_token_repository import (
     PostgresRefreshTokenRepository,
 )
-from app.core.adapters.outbound.persistence.postgres_member_repository import PostgresMemberRepository
-from app.core.adapters.outbound.persistence.postgres_store_invitation_repository import (
+from app.core.adapters.outbound.persistence.repositories.postgres_member_repository import PostgresMemberRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_store_invitation_repository import (
     PostgresStoreInvitationRepository,
 )
 from app.core.domain.models.member.enums.store_role import StoreRole
@@ -976,7 +976,7 @@ def test_membership_context_select_orders_by_first_joined_membership():
     것은 잡지만, 정렬을 통째로 지우면 운에 따라 통과한다 — 비결정이라 그렇다. 그래서 SQL 문자열
     자체를 여기서 못박는다. 둘이 짝이다.
     """
-    from app.core.adapters.outbound.persistence.session_context_select import (
+    from app.core.adapters.outbound.persistence.support.session_context_select import (
         _membership_context_select,
     )
 

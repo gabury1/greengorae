@@ -18,7 +18,7 @@ from uuid import UUID
 from sqlalchemy import func, literal, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.adapters.outbound.persistence import membership_helpers
+from app.core.adapters.outbound.persistence.support import membership_helpers
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.domain.models.member.member import Member, MemberStatus
 from app.core.ports.contracts.member import MemberListView, MemberView

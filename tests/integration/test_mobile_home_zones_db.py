@@ -22,10 +22,10 @@ from sqlalchemy.orm import sessionmaker
 
 from app.common.dependencies import get_current_session, get_mobile_home_usecase
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.adapters.outbound.persistence.postgres_insights_queries import (
+from app.core.adapters.outbound.persistence.queries.postgres_insights_queries import (
     PostgresInsightsQueries,
 )
-from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
+from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
 from app.core.application.auth import MobileSession
 from app.core.application.store import GetMobileHomeUsecase
 from app.core.domain.services import SavingsEstimateService

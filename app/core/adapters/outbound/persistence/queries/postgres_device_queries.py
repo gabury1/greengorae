@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.adapters.outbound.persistence.device_row_converters import (
+from app.core.adapters.outbound.persistence.support.device_row_converters import (
     to_aircon,
     to_displayed_hub,
     to_displayed_node,

@@ -18,14 +18,14 @@ from sqlalchemy import text
 
 from sqlalchemy.orm import sessionmaker
 
-from app.core.adapters.outbound.persistence.postgres_device_command_repository import (
+from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
     PostgresDeviceCommandRepository,
 )
-from app.core.adapters.outbound.persistence.postgres_insights_queries import (
+from app.core.adapters.outbound.persistence.queries.postgres_insights_queries import (
     PostgresInsightsQueries,
 )
-from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
-from app.core.adapters.outbound.persistence.postgres_telemetry_repository import (
+from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
+from app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repository import (
     PostgresTelemetryRepository,
 )
 

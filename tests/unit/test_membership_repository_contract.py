@@ -23,7 +23,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.core.adapters.outbound.persistence.postgres_membership_repository import (
+from app.core.adapters.outbound.persistence.repositories.postgres_membership_repository import (
     PostgresMembershipRepository,
 )
 from app.core.ports.repositories.membership_repository import MembershipRepository

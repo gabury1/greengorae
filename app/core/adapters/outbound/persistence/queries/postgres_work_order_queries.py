@@ -25,7 +25,7 @@ from app.core.adapters.outbound.persistence.orm.work_order import (
     WorkOrderRow,
     WorkOrderDeviceRow,
 )
-from app.core.adapters.outbound.persistence.work_order_projections import (
+from app.core.adapters.outbound.persistence.support.work_order_projections import (
     _WORK_ORDER_SELECT_COLUMNS,
     _fetch_detail,
     _work_order_fields,

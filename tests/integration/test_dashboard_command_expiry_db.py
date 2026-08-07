@@ -20,7 +20,7 @@ from app.common.error import AppException, DeviceErrorCode
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
-from app.core.adapters.outbound.persistence.postgres_device_command_repository import (
+from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
     PostgresDeviceCommandRepository,
 )
 from app.core.domain.models.device.device_command import DeviceCommand

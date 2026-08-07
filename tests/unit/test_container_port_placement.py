@@ -107,7 +107,7 @@ def _assert_exactly(obj, expected, *, where: str) -> None:
 
 def test_device_ports_discriminate_each_other():
     """세 포트가 서로 배타적인지 먼저 확인한다 — 이 전제가 깨지면 아래 검사가 무의미하다."""
-    from app.core.adapters.outbound.persistence.postgres_aircon_repository import (
+    from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import (
         PostgresAirconRepository,
     )
     from app.core.adapters.outbound.persistence.postgres_hub_repository import PostgresHubRepository

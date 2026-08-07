@@ -21,8 +21,8 @@ from app.common.dependencies import get_create_aircon_usecase, get_dashboard_adm
 from app.common.error import AppException, DeviceErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.adapters.outbound.persistence.postgres_aircon_repository import PostgresAirconRepository
-from app.core.adapters.outbound.persistence.postgres_store_queries import PostgresStoreQueries
+from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import PostgresAirconRepository
+from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
 from app.core.application.device import CreateAirconUsecase
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.services.device.aircon_service import AirconService

@@ -28,7 +28,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, sessionmaker
 from uuid6 import uuid7
 
-from app.core.adapters.outbound.persistence.session_context_select import (
+from app.core.adapters.outbound.persistence.support.session_context_select import (
     _context,
     _membership_context_select,
 )

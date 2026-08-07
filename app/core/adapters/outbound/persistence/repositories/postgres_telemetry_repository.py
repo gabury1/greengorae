@@ -32,7 +32,7 @@ from app.core.adapters.outbound.persistence.orm.telemetry import (
     CommandLogRow,
     SensorReadingRow,
 )
-from app.core.adapters.outbound.persistence.row_converters import (
+from app.core.adapters.outbound.persistence.support.row_converters import (
     _float,
     _float_or_none,
     _iso_or_none,

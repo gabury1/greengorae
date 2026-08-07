@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from app.core.domain.models.device.aircon import Aircon
-from app.core.adapters.outbound.persistence.postgres_aircon_repository import (
+from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import (
     PostgresAirconRepository,
 )
 from app.core.ports.repositories.aircon_repository import AirconRepository

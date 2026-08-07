@@ -12,7 +12,7 @@
 from sqlalchemy import Text, cast, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.adapters.outbound.persistence.member_clauses import usable_member
+from app.core.adapters.outbound.persistence.support.member_clauses import usable_member
 from app.core.adapters.outbound.persistence.orm.member import MemberRow
 from app.core.ports.external.dashboard_auth import DashboardSession
 

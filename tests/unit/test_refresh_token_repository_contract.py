@@ -23,7 +23,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.core.adapters.outbound.persistence.postgres_refresh_token_repository import (
+from app.core.adapters.outbound.persistence.repositories.postgres_refresh_token_repository import (
     PostgresRefreshTokenRepository,
 )
 from app.core.ports.repositories.refresh_token_repository import RefreshTokenRepository

@@ -4,7 +4,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.adapters.outbound.persistence.session_context_select import (
+from app.core.adapters.outbound.persistence.support.session_context_select import (
     _context,
     _membership_context_select,
 )

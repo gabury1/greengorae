@@ -15,7 +15,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.adapters.outbound.persistence import membership_helpers
+from app.core.adapters.outbound.persistence.support import membership_helpers
 from app.core.ports.contracts.membership import MembershipView
 from app.core.ports.queries.membership_queries import MembershipQueries
 

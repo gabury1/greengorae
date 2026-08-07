@@ -24,7 +24,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.core.adapters.outbound.persistence.postgres_device_command_repository import (
+from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
     PostgresDeviceCommandRepository,
 )
 from app.core.ports.repositories.device_command_repository import DeviceCommandRepository

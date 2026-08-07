@@ -17,16 +17,16 @@ from app.common.error import AppException, StoreErrorCode
 from app.core.domain.models import ComfortFeedback
 from app.core.domain.models.feedback.enums import FeedbackType
 
-from app.core.adapters.outbound.persistence.postgres_control_zone_queries import (
+from app.core.adapters.outbound.persistence.queries.postgres_control_zone_queries import (
     PostgresControlZoneQueries,
 )
-from app.core.adapters.outbound.persistence.postgres_feedback_queries import (
+from app.core.adapters.outbound.persistence.queries.postgres_feedback_queries import (
     PostgresFeedbackQueries,
 )
-from app.core.adapters.outbound.persistence.postgres_feedback_repository import (
+from app.core.adapters.outbound.persistence.repositories.postgres_feedback_repository import (
     PostgresFeedbackRepository,
 )
-from app.core.adapters.outbound.persistence.postgres_insights_queries import (
+from app.core.adapters.outbound.persistence.queries.postgres_insights_queries import (
     PostgresInsightsQueries,
 )
 

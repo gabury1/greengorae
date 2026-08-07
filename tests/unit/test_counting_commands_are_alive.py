@@ -389,9 +389,9 @@ _COMMAND_CENSUS: dict[str, int] = {
     "app/core/adapters/inbound/device_router.py": 1,
     # 2026-08-02 걷힌 `insert_membership` 의 명령이 여기서 빠지고, 대신 "이 공유 모듈을 누가
     # 쓰나" 를 재는 명령이 들어왔다(산문 명부를 대체한다). 개수는 우연히 같다.
-    "app/core/adapters/outbound/persistence/membership_helpers.py": 1,
+    "app/core/adapters/outbound/persistence/support/membership_helpers.py": 1,
     "app/core/adapters/outbound/persistence/orm/store.py": 1,
-    "app/core/adapters/outbound/persistence/postgres_refresh_token_repository.py": 1,
+    "app/core/adapters/outbound/persistence/repositories/postgres_refresh_token_repository.py": 1,
     # 2026-08-02 U 슬롯의 "무변경 PATCH 로도 `updated_at` 이 오른다" 대가가 안 드러나는
     # 근거를 다시 재는 명령이 들어왔다 — 전 판본은 "호출자가 하나뿐" 이라고 적었는데 해제
     # 경로가 두 번째 호출자로 들어오면서 그 근거가 거짓이 됐다.
@@ -400,18 +400,18 @@ _COMMAND_CENSUS: dict[str, int] = {
     # 둘이 들어왔다. 하나는 그 심볼(`last_applied_at_expr`)이 지금 어디 사는지, 다른 하나는
     # "도메인이 이 규칙을 쥐고 있나" 를 각각 다시 재게 한다 — 옛 인용은 심볼이 옮겨 간 뒤
     # 아무것도 안 가리켰고, 그 사실을 아무도 못 봤다.
-    "app/core/adapters/outbound/persistence/postgres_feedback_queries.py": 2,
-    "app/core/adapters/outbound/persistence/postgres_member_repository.py": 3,
+    "app/core/adapters/outbound/persistence/queries/postgres_feedback_queries.py": 2,
+    "app/core/adapters/outbound/persistence/repositories/postgres_member_repository.py": 3,
     # 2026-08-02 걷힌 `membership_helpers.insert_membership` 이 들고 있던 "`memberships` 에
     # INSERT 하는 자리" 명령이 정본 C(`create`) 로 옮겨왔다(2 → 3).
-    "app/core/adapters/outbound/persistence/postgres_membership_repository.py": 3,
+    "app/core/adapters/outbound/persistence/repositories/postgres_membership_repository.py": 3,
     # 2026-08-02 `claim_slot` 이 UoW 로 안 접히는 근거 — 허브 저장소의 어느 슬롯이
     # `write_tx`(합류)이고 어느 슬롯이 `session_factory()`(비합류)인지 다시 잰다.
     "app/core/adapters/outbound/persistence/postgres_node_repository.py": 1,
     # 2026-08-02 StoreInvitation 정본화가 들여왔다. 정본 U 가 부분 UPDATE 를 통짜로 바꾸는
     # 자리라 "그 사이 남이 되감을 값이 있나" 를 다시 잴 수 있게 적었다.
-    "app/core/adapters/outbound/persistence/postgres_store_invitation_repository.py": 1,
-    "app/core/adapters/outbound/persistence/row_converters.py": 1,
+    "app/core/adapters/outbound/persistence/repositories/postgres_store_invitation_repository.py": 1,
+    "app/core/adapters/outbound/persistence/support/row_converters.py": 1,
     # 2026-08-01 UnitOfWork 포트 신설로 들어온 셋. 셋 다 `_ambient_session` 을 세는
     # 같은 명령이다 — 그 변수를 세우고 지우는 자리가 하나임을 다시 잴 수 있게 적었다.
     "app/core/adapters/outbound/persistence/sqlalchemy_unit_of_work.py": 1,
