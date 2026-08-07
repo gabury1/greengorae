@@ -29,7 +29,7 @@ from app.core.adapters.inbound.dto.auth_request import (
     RefreshTokenRequest,
     SocialLoginRequest,
 )
-from app.core.ports.contracts.session import SessionIssued, StoreJoinRequired, TokenIssueResult
+from app.core.application.auth.result import SessionIssued, StoreJoinRequired, TokenIssueResult
 from app.core.adapters.inbound.dto.auth_response import (
     AuthMeEnvelope,
     DevAuthTokenEnvelope,

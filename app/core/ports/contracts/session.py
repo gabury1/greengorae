@@ -1,35 +1,14 @@
-"""ports · Contract — 토큰 발급의 결과로 경계를 건너는 값.
-
-저장소 반환값(`contracts/member.py`)이나 토큰 클레임(`contracts/token.py`)과 같은 자리에 두는
-이유는 성격이 같아서다 — 안쪽이 만들고 바깥이 받아 가는 **경계 데이터**다.
+"""ports · Contract — 세션 판정에 쓰이는, 저장소·도메인이 만들어 응용에 건네는 값.
 
 `token.py` 와 파일을 가른 것은 방향이 반대이기 때문이다. 거기는 토큰을 **만들어 달라고 넣는**
-클레임이고, 여기는 **만들어져 나온** 결과다.
+클레임이고, 여기는 판정에 **필요해서 읽어 온** 값이다.
 
-## 두 층으로 갈려 있다
+- `SessionTokens` — 도메인 발급기가 만든 토큰쌍. 신원은 안 담는다(발행자가 컨텍스트를 안 쥔다).
+- `SessionMemberView` · `SessionStoreView` · `SessionContextView` — 세션 허용 판정의 입력.
 
-같은 "발급 결과"인데 **누가 만들고 누가 받는지**가 달라 층이 둘이다.
-
-    도메인 → 응용     SessionTokens                      발행된 토큰 문자열만
-    응용 → 채널 밖    SessionIssued · StoreJoinRequired  거기에 신원·매장을 얹은 것
-
-도메인 서비스는 **무엇을 줄지 정하고 그것을 만드는 일**만 한다 — 조회도 조립도 하지 않으므로
-`store_id`·`store_role` 같은 것을 실을 수 없다(그건 컨텍스트를 쥔 쪽이 안다). 응용층이 자기가
-쥔 컨텍스트와 합쳐 아래 층으로 옮겨 담는다.
-
-## 왜 하나가 아니라 둘인가
-
-각각은 필드만 든 봉투지만, **둘로 갈려 있다는 사실 자체가 규칙을 표현한다.**
-
-    SessionIssued        매장이 정해졌다  → store_id·store_role·membership_status 가 있다
-    StoreJoinRequired    아직 소속이 없다 → 그 필드들이 아예 없다
-
-하나로 합치면 소속이 없는 경우에 매장 필드를 뭐로든 채워야 한다. 형태를 가르면 지어낼
-자리 자체가 없어진다.
-
-즉 이 둘은 "둘 중 하나"라는 갈래를 타입으로 만든 것이고, 그래서 봉투이면서 규칙이다.
-바깥 응답이 요구하는 `null` 채움과 `requires_store_invite` 플래그는 라우터가 만든다 —
-안쪽은 없는 값을 모른다.
+NOTE **발급 결과는 여기 없다**(2026-08-07 에 옮겼다). `SessionIssued`·`StoreJoinRequired` 는
+유스케이스가 **만들어 채널 밖으로 내는** 모양이라 응용이 소유한다(부품 카탈로그 §2) —
+`app/core/application/auth/result/session_result.py`.
 """
 
 from dataclasses import dataclass
@@ -47,49 +26,6 @@ class SessionTokens:
 
     access_token: str
     refresh_token: str
-
-
-@dataclass(frozen=True)
-class SessionIssued:
-    """세션이 열렸다 — 매장이 정해진 상태의 결과."""
-
-    member_id: UUID
-    store_id: UUID
-    store_role: str
-    membership_status: str
-    access_token: str
-    refresh_token: str
-
-    @classmethod
-    def of(cls, context: "SessionContextView", tokens: "SessionTokens") -> "SessionIssued":
-        """통과한 컨텍스트와 발행된 토큰쌍을 한 결과로 합친다.
-
-        도메인 발급기는 컨텍스트를 쥐지 않아 토큰 문자열만 돌려준다. 그 두 조각을 합치는 일이
-        발급 흐름 셋(소셜 로그인·매장 합류·개발용 발급)에 똑같이 필요하다 — 각자 적으면
-        어느 필드를 싣는지가 갈린다. 합치는 자리가 **결과 자신**인 이유는 셋 다 이 파일 안에
-        있어 밖을 안 봐도 되기 때문이다.
-
-        판정은 없다 — "이 세션을 열어도 되는가"는 도메인 서비스가 이미 걸렀다.
-        """
-        return cls(
-            member_id=context.member.id,
-            store_id=context.store.id,
-            store_role=context.membership.store_role,
-            membership_status=context.membership.status,
-            access_token=tokens.access_token,
-            refresh_token=tokens.refresh_token,
-        )
-
-
-@dataclass(frozen=True)
-class StoreJoinRequired:
-    """아직 매장 소속이 없다 — 세션 대신 가입 토큰을 준다."""
-
-    member_id: UUID
-    join_store_token: str
-
-
-TokenIssueResult = SessionIssued | StoreJoinRequired
 
 
 @dataclass(frozen=True)

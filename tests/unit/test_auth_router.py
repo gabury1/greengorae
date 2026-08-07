@@ -4,7 +4,7 @@ from uuid import UUID
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.core.ports.contracts.session import SessionIssued, StoreJoinRequired
+from app.core.application.auth.result import SessionIssued, StoreJoinRequired
 from app.common.dependencies import (
     resolve_mobile_session_usecase,
     get_dev_auth_token_usecase,

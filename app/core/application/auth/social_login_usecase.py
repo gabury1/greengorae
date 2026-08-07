@@ -18,7 +18,7 @@ from app.common.clock import utc_now
 from app.common.error.app_exception import AppException
 from app.common.error.errorcode.auth_error_code import AuthErrorCode
 from app.core.domain.services.auth.session_token_service import SessionTokenService
-from app.core.ports.contracts.session import SessionIssued, StoreJoinRequired
+from app.core.application.auth.result import SessionIssued, StoreJoinRequired
 from app.core.domain.models.member.member import Member
 from app.core.ports.queries.session_queries import SessionQueries
 from app.core.ports.repositories.member_repository import MemberRepository
