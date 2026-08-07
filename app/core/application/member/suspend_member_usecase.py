@@ -5,14 +5,13 @@
 
 주의: 저장소에 `suspend` 전용 슬롯을 두지 않는다. 그 경로가 하는 일이 정본 U 와 **완전히
       같아졌다** — 같은 잠금, 같은 마지막 owner 방어(저장 시점 불변식), 같은 엔티티 호출,
-      같은 저장. 둘을 남겨두면 상태 규칙이 바뀔 때 한쪽만 고치는 사고가 난다(오늘 걷어낸
-      11겹이 그렇게 번졌다).
+      같은 저장. 둘을 남겨두면 상태 규칙이 바뀔 때 한쪽만 고치는 사고가 난다.
 
       정지가 별도 엔드포인트(DELETE)인 것은 채널 사정이고, 저장 계층까지 갈래를 만들 이유는
       아니다. 판정도 여기서 하지 않는다 — 전이는 Member 엔티티가, 마지막 owner 는 정본 U 의
       저장 시점 불변식이, 자기잠금은 라우트의 `forbid_self_target` 이 진다.
 
-      ⚠️ **그래서 `admin` 을 인자로 받지 않는다**(2026-08-04 에 걷었다). 본문에서 한 번도
+      NOTE **그래서 `admin` 을 인자로 받지 않는다.** 본문에서 한 번도
       안 읽히는데 시그니처에 있으면 *이 유스케이스가 인가를 진다*는 거짓 신호가 된다.
       `UpdateMemberUsecase` 는 반대로 받는데, 그쪽은 **본문의 값**으로 자기잠금을 판정해야
       해서다(대상만 보는 선언적 가드로는 못 막는다) — 그 비대칭이 뜻을 갖는다.
@@ -57,8 +56,11 @@ class SuspendMemberUsecase:
                 `LAST_OWNER_FORBIDDEN`.
         """
         now = self.clock()
-        # 대상 부재는 U 슬롯이 MEMBER_NOT_FOUND 로 던진다 — 구 계약의 `None` 반환이
-        # 정본 규약(`-> E`, 부재는 도메인 예외)으로 바뀌면서 이 자리의 가드가 사라졌다.
+
+        # 1 정본 U 로 대상을 잠그고 엔티티 전이(suspend)를 먹인다. 대상 부재는 U 슬롯이
+        #   MEMBER_NOT_FOUND 로 던진다(정본 규약 `-> E`) — 별도 None 가드를 두지 않는다.
         member = self.member_repository.update(member_id, lambda entity: entity.suspend(now=now))
+
+        # 2 소속 투영을 읽어 결과로 조립한다.
         memberships = self.membership_queries.list_memberships(member_id)
         return MemberDetailResult.of(member, memberships)

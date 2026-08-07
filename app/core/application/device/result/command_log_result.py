@@ -14,8 +14,8 @@ class CommandLogResult(BaseModel):
     NOTE `status` 는 저장값이 아니라 **판정**이다. 유효 시간이 지난 미종착 명령을 그때그때
     `EXPIRED` 로 보여줄 뿐 행은 그대로 둔다 — 늦은 ACK 가 도착하면 `ACKED` 로 돌아갈 수
     있어야 하기 때문이다. 판정 자체는 `DeviceCommand.effective_status` 가 소유하고 여기는
-    묻기만 한다. **이 판정을 SQL 로 다시 적지 마라** — 구 `list_command_logs` 가 같은 규칙을
-    SQL 에 두 벌째 적었고 경계가 갈렸다(`<` vs `<=`).
+    묻기만 한다. **이 판정을 SQL 로 다시 적지 마라** — SQL 에 같은 규칙을 두 벌 적으면
+    `<` 와 `<=` 처럼 경계가 갈린다.
     """
 
     model_config = ConfigDict(frozen=True)

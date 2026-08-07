@@ -39,8 +39,6 @@ class GetCommandsLogsUsecase:
         clock: Callable[[], datetime] = utc_now,
     ):
         self.device_command_repository = device_command_repository
-        # 시각은 응용이 읽어 내려보낸다. 항목마다 스스로 읽으면 같은 목록 안에서 만료
-        # 기준이 미세하게 달라진다.
         self.clock = clock
 
     def execute(self, *, store_id: str, limit: int, cursor: str | None) -> CommandLogsPageResult:
@@ -78,6 +76,7 @@ class GetCommandsLogsUsecase:
         now = self.clock()
         return CommandLogsPageResult(
             items=[CommandLogResult.of(command, now=now) for command in page],
+
             # 4 더 볼 것이 있을 때만 지점을 싣는다 — 마지막 페이지에서 토큰을 주면
             #    클라이언트가 빈 페이지를 한 번 더 받는다.
             next_cursor=(

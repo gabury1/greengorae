@@ -1,4 +1,9 @@
-"""미배정 노드 목록 조회 유스케이스."""
+"""application · Usecase — 매장 안에서 아직 에어컨에 안 붙은 노드 전부를 화면 모양으로 낸다.
+
+목적: 대시보드가 페어링 대상 노드를 고를 수 있게 미배정 목록을 화면 계약으로 옮긴다.
+핵심 책임: 없음 — "미배정" 의 정의(`aircon_id` 가 NULL)는 `NodeService` 가 소유한다.
+주요 협력자: `NodeService`(미배정 노드 조회).
+"""
 
 from uuid import UUID
 from app.core.domain.services.device.node_service import NodeService
@@ -6,14 +11,10 @@ from app.core.application.device.result import NodeDetailResult
 
 
 class ListUnassignedNodesUsecase:
-    """매장 안에서 아직 에어컨에 안 붙은 노드 전부를 화면 모양으로 낸다.
-
-    "미배정" 의 정의(`aircon_id` 가 NULL)는 `NodeService` 가 소유한다 — 여기서 판정하지 않는다.
-    """
+    """매장 안에서 아직 에어컨에 안 붙은 노드 전부를 화면 모양으로 낸다."""
 
     def __init__(self, node_service: NodeService):
-        # 도메인 서비스를 생성자 주입 — 구체 저장소가 아닌 서비스에 의존해 결합 최소화.
-        self._node_service = node_service
+        self.node_service = node_service
 
     def execute(self, store_id: UUID) -> list[NodeDetailResult]:
         """1. 매장 소속 허브의 노드 중 에어컨 미배정인 것만 조회한다(`NodeService`).
@@ -28,4 +29,4 @@ class ListUnassignedNodesUsecase:
         Returns:
             미배정 노드 상세의 목록. 전부 배정돼 있으면 빈 목록이며 정상이다.
         """
-        return [NodeDetailResult.of(node) for node in self._node_service.list_unassigned(store_id)]
+        return [NodeDetailResult.of(node) for node in self.node_service.list_unassigned(store_id)]

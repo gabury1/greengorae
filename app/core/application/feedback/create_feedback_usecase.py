@@ -9,7 +9,7 @@
 - 트랜잭션은 저장소 포트가 연다(`write_tx` 한 문장). 여기서 여는 경계가 없다.
 - NOTE **`PAUSE_AUTOMATION` 은 자동제어를 멈추지 않는다.** 제어 경로에 `comfort_feedback` 을
   읽는 자리가 없다 — 이 값은 화면 문구 둘로만 흐른다. 이름이 지키지 않는 약속을 하고 있고,
-  자동제어가 돌아오는 날 함께 볼 일이다(자동제어는 2026-07-12 에 철거됐다).
+  자동제어가 돌아오는 날 함께 볼 일이다.
 """
 
 import logging
@@ -46,8 +46,6 @@ class CreateFeedbackUsecase:
         clock: Callable[[], datetime] = utc_now,
     ):
         self.feedback_repository = feedback_repository
-        # 시각은 usecase 가 읽어 도메인으로 내려보낸다(clock 규약 §2·§3 — 엔티티·포트·어댑터는
-        # 시계를 주입받지 않는다).
         self.clock = clock
 
     def execute(self, session: MobileSession, feedback_type: FeedbackType) -> FeedbackReceiptResult:

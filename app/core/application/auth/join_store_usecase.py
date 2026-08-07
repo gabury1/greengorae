@@ -5,10 +5,10 @@
 클라이언트가 합류 직후 로그인을 한 번 더 태워야 한다.
 
 - 가입 토큰 검증 → 초대 소비(소속 생성) → 세션 입력으로 옮겨 담기 → 세션 발급 → 감사 로깅.
-- NOTE **소비 결과를 `SessionContextView` 로 세우는 자리가 여기다**(2026-08-06 전환). 전에는
-  소비 유스케이스가 그 포트 계약을 직접 조립해 돌려줬다 — 멤버십 갈래가 auth 의 입력 모양을
-  손으로 짓고 있었다. 지금은 소비가 자기 결과만 내고, 세션 흐름의 주인인 이 파일이 옮겨
-  담는다(`_session_context`).
+- NOTE **소비 결과를 `SessionContextView` 로 세우는 자리가 여기다.** 소비 유스케이스는 자기
+  결과(`StoreInvitationRedeemedResult`)만 소유하고, 세션 흐름의 주인인 이 파일이 그 결과를
+  옮겨 담는다(`_session_context`) — 소비 쪽에 두면 멤버십 갈래가 auth 의 입력 모양을 손으로
+  짓게 된다.
 - 판정은 짓지 않는다. 초대 한 장이 유효한지는 `RedeemStoreInvitationUsecase` 가, 세션을
   열어도 되는지는 `SessionTokenService` 가 부르는 게이트가 진다.
 - 트랜잭션을 열지 않는다. 초대 소진과 소속 생성을 한 덩어리로 묶는 일은 소비 유스케이스가
@@ -47,7 +47,7 @@ def _session_context(redeemed: StoreInvitationRedeemedResult) -> SessionContextV
     게이트·토큰 발급은 저장소가 만들어 올려 보내는 모양(`SessionContextView`)을 입력으로
     받으므로, 합류 직후처럼 **저장소를 안 거치고 온 값**은 여기서 그 모양으로 세워야 한다.
     조립이 이 파일에 있는 이유는 세션 흐름의 주인이 여기이기 때문이다 — 소비 쪽에 두면
-    멤버십 갈래가 auth 의 입력 모양을 손으로 짓게 된다(2026-08-06 전이 그랬다).
+    멤버십 갈래가 auth 의 입력 모양을 손으로 짓게 된다.
 
     NOTE **재조회하지 않는다.** 활성 소속이 여럿일 수 있어 `member_id` 로 다시 고르면 방금
     합류한 매장이 아닐 수 있다(20260728_0001). 값은 전부 소비 트랜잭션이 읽고 만든 것이다.
@@ -84,12 +84,9 @@ class JoinStoreUsecase:
         *,
         clock: Callable[[], datetime] = utc_now,
     ):
-        # 초대코드 소진·소속 생성은 소비 유스케이스, 세션 발급은 발급 서비스가 진다.
         self.redeem_store_invitation_usecase = redeem_store_invitation_usecase
-        # 검증만 받는다. 발급은 서비스가 지므로 `TokenIssuer` 는 여기 오지 않는다.
         self.token_verifier = token_verifier
         self.session_token_service = session_token_service
-        # 시각만 주입한다 — TTL·id 팩토리는 발급 서비스의 정책이라 그쪽 생성자가 진다.
         self.clock = clock
 
     def execute(self, *, join_store_token: str, invite_code: str) -> SessionIssued:
@@ -111,6 +108,7 @@ class JoinStoreUsecase:
             AppException: 가입 토큰이 위조·만료면 `AUTH_TOKEN_INVALID`. 초대코드가 없거나
                 이미 쓰였거나 만료면 `INVITE_INVALID`(소비 유스케이스가 던진다).
         """
+
         # 1 위조·만료 판정은 토큰 어댑터 뒤에 있다. 여기는 환원된 클레임만 받는다.
         claims = self.token_verifier.verify_join_store_token(join_store_token)
         # 시각을 한 번만 읽어 초대 소진과 토큰 발급이 같은 값을 쓰게 한다.

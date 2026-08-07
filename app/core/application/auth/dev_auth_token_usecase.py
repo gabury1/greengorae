@@ -38,9 +38,7 @@ class DevAuthTokenUsecase:
         self.refresh_token_repository = refresh_token_repository
         self.session_queries = session_queries
         self.session_token_service = session_token_service
-        # 기본값을 `False` 로 둔다 — 배선이 빠뜨렸을 때 열리는 쪽이 아니라 닫히는 쪽이 안전하다.
         self.enabled = enabled
-        # 시각만 주입한다 — TTL·id 팩토리는 발급 서비스의 정책이라 그쪽 생성자가 진다.
         self.clock = clock
 
     def execute(self, *, member_id: UUID | None = None, store_id: UUID | None = None) -> SessionIssued:
@@ -61,6 +59,7 @@ class DevAuthTokenUsecase:
                 `AUTH_TOKEN_INVALID`. 지정한 소속이 없거나 열 수 없는 상태면 발급 서비스의
                 게이트가 던진다.
         """
+
         # 1 운영 안전장치. 명시적으로 켜지 않으면 이 경로 자체가 없는 것과 같다.
         if not self.enabled:
             raise AppException(AuthErrorCode.AUTH_DEV_TOKEN_DISABLED)

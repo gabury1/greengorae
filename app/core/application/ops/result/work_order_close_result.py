@@ -2,8 +2,7 @@
 
 돌려주는 usecase 둘: `CompleteWorkOrderUsecase` · `CancelWorkOrderUsecase`. 어느 한쪽
 파일에 두면 다른 쪽이 타입 하나 때문에 형제를 import 하게 된다 — 그래서 이 폴더가 자리다.
-조립도 아래 `of` 가 진다. 전에는 응용층 조각(`work_order_close.close_result`)이 옮겨
-담았는데, 그러자 **하나만 쓰는 승격 조율까지 그 파일에 얹혀 공유물처럼 읽혔다.**
+조립도 아래 `of` 가 진다.
 
 담는 것은 셋이다: 판정 표시(`outcome`), 종료 직후의 작업서 상세, 그리고 완료에 딸린
 매장 승격 결과. 상세는 `WorkOrderDetailResult` 를 그대로 품는다 — 같은 것을 답하는

@@ -50,13 +50,10 @@ class RefreshTokenUsecase:
         *,
         clock: Callable[[], datetime] = utc_now,
     ):
-        # 사전 검사(폐기·만료 갈래)에만 쓴다. 회전 자체의 쓰기는 발급 서비스 뒤에 있다.
         self.refresh_token_repository = refresh_token_repository
         self.session_queries = session_queries
-        # 검증만 받는다. 발급은 서비스가 지므로 `TokenIssuer` 는 여기 오지 않는다.
         self.token_verifier = token_verifier
         self.session_token_service = session_token_service
-        # 시각만 주입한다 — TTL·id 팩토리는 발급 서비스의 정책이라 그쪽 생성자가 진다.
         self.clock = clock
 
     def execute(self, *, refresh_token: str) -> RefreshTokenResult:
@@ -78,6 +75,7 @@ class RefreshTokenUsecase:
                 `AUTH_REFRESH_TOKEN_REVOKED`, 만료면 `AUTH_TOKEN_EXPIRED`. 소속이 없거나
                 열 수 없는 상태면 게이트가 던진다.
         """
+
         now = self.clock()
 
         # 1 위조·만료 판정은 토큰 어댑터 뒤에 있다. 여기는 환원된 클레임만 받는다.

@@ -12,6 +12,9 @@
   한쪽만 고치면 발급한 키로 합류가 안 된다(예외도 로그도 없이 INVITE_INVALID 만 나온다).
 - NOTE 쿨다운(30초)만 어댑터에 남아 있다 — 술어가 DB 시계끼리 비교해서다. 그래서 429 는 선행
   폐기 UPDATE 가 이미 발행된 뒤에 나오지만, 예외가 UoW 를 빠져나가며 롤백된다.
+- 주요 협력자: `StoreRepository` 를 쓴다 — 발급 대상 매장의 **상태**가 필요해
+  `StoreQueries.exists`(존재만 답함)로는 안 된다. 시크릿(`invite_code_hash_secret`)의
+  소유자는 `Settings` 이고 배선은 container 가 진다(`InviteCode.hashed` docstring).
 """
 
 from dataclasses import dataclass
@@ -55,15 +58,10 @@ class CreateStoreInvitationUsecase:
         invite_code_hash_secret: str,
         clock=utc_now,
     ):
-        # 재발급이 옛 초대를 어떻게 다루는지는 **도메인 서비스가 정한다** — 여기는 순서만 짠다.
-        self._invitation_issue_service = invitation_issue_service
-        # 발급 대상 매장의 **상태**가 필요하다 — `StoreQueries.exists` 로는 답이 안 된다
-        # (그쪽은 존재만 말한다). 그래서 R 슬롯으로 엔티티를 읽는다.
-        self._store_repository = store_repository
-        self._unit_of_work = unit_of_work
-        # 시크릿은 도메인이 아니다 — 소유자는 `Settings.invite_code_hash_secret` 이고
-        # 배선은 container 가 진다(`InviteCode.hashed` docstring).
-        self._invite_code_hash_secret = invite_code_hash_secret
+        self.invitation_issue_service = invitation_issue_service
+        self.store_repository = store_repository
+        self.unit_of_work = unit_of_work
+        self.invite_code_hash_secret = invite_code_hash_secret
         self.clock = clock
 
     def execute(
@@ -102,18 +100,18 @@ class CreateStoreInvitationUsecase:
         # 2 시각은 한 번만 읽는다 — 폐기·발급·만료 산정이 같은 값을 써야 한다.
         now = self.clock()
 
-        with self._unit_of_work:
+        with self.unit_of_work:
             # 3 이 순서가 계약이다 — 존재(STORE_NOT_FOUND) → 상태(STORE_NOT_CONNECTABLE).
-            store = self._store_repository.find(store_id)
+            store = self.store_repository.find(store_id)
             if store is None:
                 raise AppException(StoreErrorCode.STORE_NOT_FOUND)
             if not store.status.is_connectable:
                 raise AppException(MembershipErrorCode.STORE_NOT_CONNECTABLE)
 
             # 4 재발급 규칙(열린 초대 폐기 + 새 행)은 도메인 서비스가 한 덩어리로 돌린다.
-            created = self._invitation_issue_service.issue(
+            created = self.invitation_issue_service.issue(
                 store_id=store_id,
-                code_hash=connection_key.hashed(secret=self._invite_code_hash_secret),
+                code_hash=connection_key.hashed(secret=self.invite_code_hash_secret),
                 created_by_member_id=created_by,
                 now=now,
             )

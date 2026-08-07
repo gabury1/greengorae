@@ -78,15 +78,13 @@ class CreateStoreUsecase:
         invite_code_hash_secret: str,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
-        # 구체 DB 클래스가 아니라 포트 타입을 받는다 → 의존성 역전 유지.
         self.store_repository = store_repository
-        # 재발급 규칙은 도메인 서비스가 진다 — 이 유즈케이스는 경계와 순서만 쥔다.
-        self._invitation_issue_service = invitation_issue_service
-        self._unit_of_work = unit_of_work
+        self.invitation_issue_service = invitation_issue_service
+        self.unit_of_work = unit_of_work
         # 발급(여기·`CreateStoreInvitationUsecase`)과 소비(`RedeemStoreInvitationUsecase`)가
         # **같은 값**을 받아야 한다 — 갈리면 발급한 키로 합류가 안 되고, 예외도 로그도 없이
         # INVITE_INVALID 만 나온다. 배선이 컨테이너 한 곳인 이유다.
-        self._invite_code_hash_secret = invite_code_hash_secret
+        self.invite_code_hash_secret = invite_code_hash_secret
         # NOTE 이 시각의 **매장 쪽 절반은 저장되지 않는다.** `Store.register` 가 요구하는
         # `created_at`/`updated_at` 을 채우지만 저장소는 그 값을 `.values()` 에 안 넣고
         # `server_default now()`(DB 시계)를 받는다 — 규약 §6 판정 (b), 매장 목록 정렬
@@ -134,7 +132,7 @@ class CreateStoreUsecase:
         # 2·3 경계를 열고 정본 C 로 저장한다. **되돌릴 수 없는 지점이다** — C 슬롯이
         #     매장 행과 기본 정책 행을 한 덩어리로 넣는다. 어댑터의 `write_tx` 가 이
         #     경계의 세션에 합류하므로 여기서 따로 커밋되지 않는다.
-        with self._unit_of_work:
+        with self.unit_of_work:
             store = self.store_repository.create(
                 Store.register(
                     name=name,
@@ -151,9 +149,9 @@ class CreateStoreUsecase:
             #   store 서비스가 membership 서비스를 부르게 된다.
             invitation = None
             if connection_key is not None:
-                created = self._invitation_issue_service.issue(
+                created = self.invitation_issue_service.issue(
                     store_id=store.id,
-                    code_hash=connection_key.hashed(secret=self._invite_code_hash_secret),
+                    code_hash=connection_key.hashed(secret=self.invite_code_hash_secret),
                     created_by_member_id=UUID(created_by_member_id) if created_by_member_id else None,
                     now=now,
                 )

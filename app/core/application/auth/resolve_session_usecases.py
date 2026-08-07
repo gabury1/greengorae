@@ -10,8 +10,6 @@
 - 검증 → 컨텍스트 조회 → 게이트 → 세션 조립. 대시보드판은 조회 대신 화이트리스트 대조다.
 - 판정은 짓지 않는다. 모바일판은 `session_gate_service` 의 게이트 둘에 맡긴다.
 - 트랜잭션을 열지 않는다. 둘 다 읽기뿐이다.
-- NOTE 이름의 축을 맞춘 자리다. 전에는 `GetCurrentSession`(Get + 시점)과
-  `VerifyDashboardAdmin`(Verify + 역할)이라 같은 일인 줄 몰랐다.
 """
 
 from app.common.error import AppException, DashboardErrorCode
@@ -59,6 +57,7 @@ class ResolveMobileSessionUsecase:
             AppException: 토큰이 위조·만료면 검증기가, 소속이 없거나 열 수 없는 상태면
                 게이트가 던진다. 클레임과 지금이 어긋나면 `AUTH_TOKEN_INVALID`.
         """
+
         # 1 위조·만료 판정은 토큰 어댑터 뒤에 있다. 여기는 환원된 클레임만 받는다.
         claims = self.token_verifier.verify_access_token(access_token)
 
@@ -97,7 +96,7 @@ class ResolveDashboardSessionUsecase:
     ac-control 스킬에 `X-API-Key` 헤더를 추가한다. 정적 공유키라 "누가 눌렀나"는 여전히
     모른다 — 그건 Supabase 연결 때 함께 푼다.
 
-    은수 판단(2026-07-28): 아직 정식 오픈 전이라 구조 개편에 집중하고 뒤로 미룬다.
+    아직 정식 오픈 전이라 구조 개편에 집중하고 이 문제는 뒤로 미룬다.
 
     FIXME 제공자 `"google"` 이 아래 조회에 하드코딩돼 있다.
     """
@@ -134,6 +133,7 @@ class ResolveDashboardSessionUsecase:
             AppException: 토큰이 없으면 `DASHBOARD_UNAUTHORIZED`. 이메일이 미검증이거나
                 등록된 관리자가 아니면 `DASHBOARD_FORBIDDEN` — 인증됨과 인가됨은 다르다.
         """
+
         # 1 이 분기가 401 판정보다 **앞**이어야 한다. 어댑터가 헤더 부재 시 `None` 을 그대로
         #   넘기므로, 401 을 앞으로 올리면 헤더 없는 dev 요청이 여기 닿기 전에 죽는다.
         #   seed 된 관리자조차 없으면 우회여도 통과시키지 않는다.
@@ -156,11 +156,8 @@ class ResolveDashboardSessionUsecase:
 
         # 4 화이트리스트다. 유효한 토큰이라도 등록돼 있지 않으면 거부한다.
         #
-        #   전에는 2차로 "pending admin 을 이메일로 찾아 이번 subject 에 바인딩(최초 로그인
-        #   승격)"이 있었다. 그 승격이 찾던 `pending:<email>` 행을 만드는 경로가 사라졌고
-        #   (`POST /dashboard/users` 폐쇄, 2026-07-28), 위 dev 우회 때문에 프로덕션에서 이 줄까지
-        #   도달한 적도 없어 함께 걷었다. 관리자 등록 방식은 Supabase 를 붙일 때 새로 정한다 —
-        #   회원 행을 미리 만들어 가짜 신원을 심는 대신 이메일 allowlist 쪽이 위조가 없다.
+        #   관리자 등록 방식은 Supabase 를 붙일 때 새로 정한다 — 회원 행을 미리 만들어
+        #   가짜 신원을 심는 대신 이메일 allowlist 쪽이 위조가 없다.
         admin = self.admin_repository.find_active_dashboard_admin_by_subject(
             "google",
             claims.oauth_subject,

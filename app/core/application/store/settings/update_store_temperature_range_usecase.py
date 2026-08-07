@@ -47,8 +47,6 @@ class UpdateStoreTemperatureRangeUsecase:
         clock: Callable[[], datetime] = utc_now,
     ):
         # 온도범위는 `stores` 가 아니라 `control_policies`(매장 대표 정책)에 산다.
-        # 전에는 그 UPDATE 가 StoreRepository 에 얹혀 있었다 — 포트 분리 근거는
-        # `ports/repositories/control_policy_repository.py` 모듈 docstring.
         self.control_policy_repository = control_policy_repository
         # clock 규약 §2 — `control_policies.updated_at` 에 찍히는 앱 시계.
         self.clock = clock

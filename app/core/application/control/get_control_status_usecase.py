@@ -7,7 +7,9 @@
 - 조회 포트에서 존별 최신 온도를 받아, 묵은 것을 걸러 응답으로 세운다.
 - 맡길 도메인 서비스가 없다. 신선도 판정은 `SensorReading` 이 쥔 규칙을 부르는 것뿐이다.
 - 트랜잭션을 열지 않는다. 조회뿐이다.
-- NOTE `phase` 는 상수다. probe·자동제어가 철거돼(2026-07-27) 다른 값이 존재하지 않는데,
+- 주요 협력자: `ControlZoneQueries`(존별 최신 온도 조회), `clock`(신선도 판정 기준
+  시각 — 테스트가 묵은 값을 재현하려면 주입 지점이 있어야 한다).
+- NOTE `phase` 는 상수다. probe·자동제어가 철거되어 다른 값이 존재하지 않지만,
   wire 계약이라 필드는 남겨 둔다 — 앱·대시보드가 이 키를 보고 있을 수 있다.
 """
 
@@ -55,8 +57,6 @@ class GetControlStatusUsecase:
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self.zone_queries = zone_queries
-        # 신선도는 "지금"과의 거리라 시계가 필요하다. 주입받는 이유는 그것이 비결정적이기
-        # 때문이고, 테스트가 묵은 값을 재현하려면 이 손잡이가 있어야 한다.
         self.clock = clock
 
     def execute(self, store_id: str) -> ControlStatusResult:

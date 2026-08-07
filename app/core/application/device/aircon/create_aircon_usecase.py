@@ -34,9 +34,7 @@ class CreateAirconUsecase:
         aircon_service: AirconService,
         clock: Callable[[], datetime] = utc_now,
     ):
-        # 구체 저장소가 아니라 도메인 서비스에 의존한다 — 이 유즈케이스는 조율만 한다.
         self._aircon_service = aircon_service
-        # 시각은 응용이 읽어 도메인으로 내려보낸다(`UpdateAirconUsecase` 와 같은 자리).
         self.clock = clock
 
     def execute(
@@ -70,8 +68,9 @@ class CreateAirconUsecase:
                 같은 매장에 같은 이름이 있으면 DASHBOARD_AIRCON_NAME_TAKEN
                 (저장소가 유니크 위반을 번역한다).
         """
-        # 1. 매장 실재 확인 · 엔티티 생성 · 저장. 셋이 한 자리인 것은 저장소가
-        #    유니크 위반을 409 로 번역해야 해서다 — 가르면 그 번역이 갈 곳이 없다.
+
+        # 1 매장 실재 확인 · 엔티티 생성 · 저장. 셋이 한 자리인 것은 저장소가
+        #   유니크 위반을 409 로 번역해야 해서다 — 가르면 그 번역이 갈 곳이 없다.
         aircon = self._aircon_service.create(
             store_id,
             name,
@@ -82,8 +81,9 @@ class CreateAirconUsecase:
             install_location,
             now=self.clock(),
         )
-        # 2. 감사. **저장 뒤여야 한다** — 실패하면 예외로 여기 못 오므로 "등록됐다" 가
-        #    거짓이 되지 않는다.
+
+        # 2 감사. **저장 뒤여야 한다** — 실패하면 예외로 여기 못 오므로 "등록됐다" 가
+        #   거짓이 되지 않는다.
         logger.info(
             "에어컨 등록",
             extra={
@@ -100,5 +100,6 @@ class CreateAirconUsecase:
                 }
             },
         )
-        # 3. 화면 모양으로 옮긴다 — 엔티티를 그대로 내보내지 않는다.
+
+        # 3 화면 모양으로 옮긴다 — 엔티티를 그대로 내보내지 않는다.
         return AirconDetailResult.of(aircon)

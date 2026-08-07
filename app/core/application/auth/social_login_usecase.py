@@ -7,8 +7,6 @@
 - 판정은 짓지 않는다. 계정이 쓸 수 있는 상태인지는 `Member.is_usable()` 이, 세션을 열어도
   되는지는 `SessionTokenService` 가 부르는 게이트가 진다.
 - 트랜잭션을 열지 않는다. 회원 확정도 refresh 행 교체도 각자의 포트가 한 덩어리로 진다.
-- NOTE **갈래를 여기가 지는 것은 2026-08-04 부터다.** 전에는 도메인의 `grant_tokens` 가
-  들고 있었는데 호출부가 여기 하나뿐이라 올리고 걷었다(위임 껍데기 둘이 함께 사라졌다).
 """
 
 import logging
@@ -49,7 +47,6 @@ class SocialLoginUsecase:
         self.session_queries = session_queries
         self.social_verifier = social_verifier
         self.session_token_service = session_token_service
-        # 시각만 주입한다 — TTL·id 팩토리는 발급 서비스의 정책이라 그쪽 생성자가 진다.
         self.clock = clock
 
     def execute(
@@ -78,13 +75,14 @@ class SocialLoginUsecase:
             provider_client_id: 제공자가 aud 대조를 요구할 때만 있다.
         Returns:
             소속이 있으면 `SessionIssued`(토큰쌍 + 신원), 없으면 `StoreJoinRequired`
-            (회원 id + 가입 토큰). 둘은 담는 값이 달라 한 형태로 합치지 않는다 — 전에는
-            같은 dict 8키를 공유하느라 `membership_status="none"` 이라는 없는 상태값을
-            지어내야 했다. HTTP 응답 모양으로 옮기는 것은 라우터 몫이다.
+            (회원 id + 가입 토큰). 둘은 담는 값이 달라 한 형태로 합치지 않는다 — 합치면
+            같은 dict 키를 공유하느라 `membership_status="none"` 같은 없는 상태값을
+            지어내야 한다. HTTP 응답 모양으로 옮기는 것은 라우터 몫이다.
         Raises:
             AppException: 계정이 정지·탈퇴 상태면 `MEMBER_NOT_ALLOWED`. 소속은 있는데
                 열 수 없는 상태(비활성 소속·연결 불가 매장)면 발급 서비스의 게이트가 던진다.
         """
+
         # 1 위조·만료 판정은 제공자 규격이라 어댑터 뒤에 있다. 여기는 결과만 받는다.
         account = self.social_verifier.verify(
             SocialCredential(

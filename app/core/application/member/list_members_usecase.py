@@ -4,10 +4,9 @@
 핵심 책임: 조건을 조회 포트로 넘기고, 돌아온 View 를 Result 로 옮긴다.
 주요 협력자: MemberQueries(조인·집계가 실린 목록 View 라 정본 포트가 아니다).
 
-⚠️ 옛 docstring 은 *"목록은 조회 투영으로 바로 간다 — 건마다 엔티티를 세우면 얻는 것 없이
-   비용만 늘고"* 라고 적고 있었는데, **어댑터는 행마다 `Member.model_validate` 로 엔티티를
-   세운다.** 그래야 값객체가 표기를 한 벌로 모으고, 저장된 전화번호가 `010-1234-5678` 과
-   `01012345678` 로 갈린 채 나가지 않는다. 주석이 실제와 반대였다(2026-08-04 에 고쳤다).
+NOTE 어댑터는 행마다 `Member.model_validate` 로 엔티티를 세운다 — 그래야 값객체가 표기를
+     한 벌로 모으고, 저장된 전화번호가 `010-1234-5678` 과 `01012345678` 로 갈린 채 나가지
+     않는다.
 """
 
 from uuid import UUID
@@ -56,6 +55,7 @@ class ListMembersUsecase:
         Returns:
             잘라낸 페이지와 필터 적용 후 전체 건수.
         """
+        # 1 조건을 조회 포트로 넘긴다. 필터·정렬·페이지네이션은 그쪽 SQL 이 진다.
         view = self.member_queries.list_members(
             query=query,
             phone_query=_as_phone(query),
@@ -63,6 +63,8 @@ class ListMembersUsecase:
             store_id=store_id,
             limit=limit,
         )
+
+        # 2 돌아온 View 를 Result 로 옮긴다 — 화면에 무엇을 실을지는 응용이 정한다.
         return MemberListResult(
             items=[MemberDetailResult.of(item.member, item.memberships) for item in view.items],
             total=view.total,
@@ -74,7 +76,7 @@ def _as_phone(query: str | None) -> str | None:
 
     **정규화의 소유자는 `Phone` 값객체 하나다.** 여기서 규칙을 다시 적거나 SQL 로 컬럼을
     접으면 같은 규칙이 두 벌이 되고, 그 둘이 갈리는 날 화면과 검색이 어긋난다 — 저장된
-    번호가 두 표기로 갈려 목록 검색이 그걸 못 찾던 것이 정확히 그 사고였다.
+    번호가 두 표기로 갈려 있으면 목록 검색이 그걸 못 찾는다.
 
     이름·이메일 검색어는 값객체가 거절하므로 `None` 이 되어 이 항이 안 걸린다.
     """

@@ -1,4 +1,9 @@
-"""허브 하드 리셋 유스케이스."""
+"""application · Usecase — 허브를 하드 리셋하는 명령을 발행한다.
+
+목적: 매장 하나의 장비 전체가 잠깐 끊기는 되돌릴 수 없는 명령이라 행위자를 반드시 남긴다.
+핵심 책임: 없음 — 리셋 명령의 어휘는 `NodeConfigService` 가, 발행은 `CommandService` 가 진다.
+주요 협력자: `HubService`(MAC 해석) · `NodeConfigService`(명령 빌드) · `CommandService`(발행).
+"""
 
 from app.core.application.device.command_audit import emit_command_audit
 from app.core.application.device.result import CommandIssuedResult
@@ -24,10 +29,9 @@ class ResetHubUsecase:
         command_service: CommandService,
         hub_service: HubService,
     ):
-        # 세 도메인 서비스를 생성자 주입 — 유스케이스는 구체 구현이 아닌 협력자만 받아 조율에 집중
-        self._node_config_service = node_config_service
-        self._command_service = command_service
-        self._hub_service = hub_service
+        self.node_config_service = node_config_service
+        self.command_service = command_service
+        self.hub_service = hub_service
 
     async def execute(self, admin: DashboardSession, hub_id: str) -> CommandIssuedResult:
         """허브를 하드 리셋하는 명령을 발행한다.
@@ -48,13 +52,13 @@ class ResetHubUsecase:
         """
         # 1 커맨드 target·MQTT 토픽 둘 다 MAC 기준 — build_hub_reset 도 MAC 을 받으므로
         #   먼저 해석한다.
-        hub_mac = self._hub_service.resolve_mac(hub_id)
+        hub_mac = self.hub_service.resolve_mac(hub_id)
 
         # 2 빌드 — 어휘의 정본은 도메인 서비스가 진다.
-        cmd = self._node_config_service.build_hub_reset(hub_mac)
+        cmd = self.node_config_service.build_hub_reset(hub_mac)
 
         # 3 발행. 위에서 이미 해석한 MAC 을 그대로 넘긴다(재해석은 no-op).
-        await self._command_service.send_command(hub_mac, [cmd])
+        await self.command_service.send_command(hub_mac, [cmd])
 
         # 4 감사 — 허브는 **해석된 MAC** 으로 남긴다. 호출자가 UUID 로 불렀어도 실제로
         #   명령이 간 주소가 그것이라, 나중에 MQTT 로그와 맞춰볼 때 같은 키여야 한다.

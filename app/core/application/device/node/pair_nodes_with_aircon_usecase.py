@@ -1,4 +1,12 @@
-"""노드-에어컨 페어링 유스케이스 오케스트레이터."""
+"""application · Usecase — 노드 여러 개를 한 에어컨의 슬롯에 붙인다.
+
+목적: 대시보드가 고른 노드들을 한 에어컨에 배정하고, 붙인 것마다 누가 붙였는지 남긴다.
+핵심 책임: 없음 — 배치 규칙(빈 요청 거부·같은 타입 중복 거부)은 `PairingService` 가 소유한다.
+주요 협력자: `NodeService`(개별 검증·배정) · `PairingService`(배치 규칙 판정).
+주의: `clock` 은 도메인으로 내려가지만 `nodes.updated_at` 에는 닿지 않는다 — 그 컬럼은
+      리포트 경로(`announce`)와 같은 DB 시계를 유지한다
+      (`ports/repositories/node_repository.py` 의 `claim_slot`·`update` docstring).
+"""
 
 from datetime import datetime
 from typing import Callable
@@ -24,11 +32,7 @@ class PairNodesWithAirconUsecase:
         node_service: NodeService,
         clock: Callable[[], datetime] = utc_now,
     ):
-        # 시각은 usecase 가 읽어 도메인으로 내려보낸다(선례: RegisterHubUsecase ·
-        # CreateAirconUsecase). 도메인 서비스·엔티티는 시계를 모르고 `now` 를 받기만 한다.
-        # NOTE 이 값은 아직 `nodes.updated_at` 에 **닿지 않는다** — 그 컬럼은 리포트
-        # 경로(`announce`)와 같은 DB 시계여야 해서 저장소가 `now()` 를 찍는다
-        # (`ports/repositories/node_repository.py` 의 `claim_slot`·`update` docstring).
+        # 시각은 usecase 가 읽어 도메인으로 내려보낸다(선례: RegisterHubUsecase).
         self._node_service = node_service
         self.clock = clock
 
@@ -47,8 +51,8 @@ class PairNodesWithAirconUsecase:
         Args:
             admin: 배정하는 관리자. `member_id` 가 감사에 실린다.
             aircon_id: 배정 대상 에어컨.
-            pairings: 붙일 노드들. **타입으로 온다** — 전에는 `list[dict]` 이라 닫힌 어휘
-                밖 문자열이 도메인 서비스까지 그대로 갔다.
+            pairings: 붙일 노드들. **타입으로 온다** — 닫힌 어휘 밖 문자열이 도메인
+                서비스까지 새지 않는다.
         """
         # 1 배치 규칙 판정(빈 요청 거부 + 동일 node_type 중복 거부)은 PairingService 가
         #   소유한다. 유스케이스는 정책 판정 → 배정 조율만 한다.
@@ -56,8 +60,7 @@ class PairNodesWithAirconUsecase:
 
         # 2~4 노드마다 검증 → 배정 → 감사.
         #     순서가 계약이다: 반드시 validate(불가하면 여기서 중단) → pair.
-        #     전에는 그 사이에 `unpair_slot`(기존 자리 비우기)이 별도 호출로 끼어 있었다 —
-        #     같은 타입 슬롯의 교체는 이제 원자 `claim_slot` 안에서 한 트랜잭션이다.
+        #     같은 타입 슬롯의 교체는 원자 `claim_slot` 안에서 한 트랜잭션이다.
         for pairing in pairings:
             self._node_service.validate_for_pairing(pairing.node_id, aircon_id, pairing.node_type)
             self._node_service.pair(pairing.node_id, aircon_id, now=self.clock())

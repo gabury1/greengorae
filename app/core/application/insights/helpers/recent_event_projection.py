@@ -207,7 +207,7 @@ def project(source: RecentEventSourceView) -> ProjectedEvent:
 def _project_feedback(source: RecentEventSourceView) -> ProjectedEvent:
     """문구가 종류마다 고정이라 고를 것이 없다. `location` 은 없다 — 피드백은 매장 단위다.
 
-    ⚠️ 모르는 `feedback_type` 이면 `KeyError` 다. 조회 필터를 이 표의 키에서 파생하므로
+    NOTE 모르는 `feedback_type` 이면 `KeyError` 다. 조회 필터를 이 표의 키에서 파생하므로
     정상 흐름에서는 안 오고, 오면 필터와 표가 갈린 것이다.
     """
     phrase = FEEDBACK_PROJECTIONS[source.feedback_type or ""]

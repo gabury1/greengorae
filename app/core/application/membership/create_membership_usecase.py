@@ -30,10 +30,8 @@ class CreateMembershipUsecase:
         *,
         clock=utc_now,
     ):
-        # 저장소를 직접 안 쥔다 — 이 유스케이스가 쓰는 슬롯은 전부 부여 규칙 안이다.
         self.membership_grant_service = membership_grant_service
         self.membership_queries = membership_queries
-        # 시각은 주입한다 — 저장소가 `utc_now()` 를 직접 읽던 자리를 걷었다(clock 규약 §3·§4).
         self.clock = clock
 
     def execute(

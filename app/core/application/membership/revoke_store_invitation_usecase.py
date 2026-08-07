@@ -49,14 +49,14 @@ class RevokeStoreInvitationUsecase:
         *,
         clock=utc_now,
     ):
-        self._store_invitation_repository = store_invitation_repository
-        self._store_queries = store_queries
+        self.store_invitation_repository = store_invitation_repository
+        self.store_queries = store_queries
         self.clock = clock
 
     def execute(self, *, store_id: UUID) -> StoreInvitationRevokedResult:
         """그 매장의 살아 있는 owner 연결 키를 무효화한다. 몇 장이 닫혔는지까지 답한다.
 
-        1. 매장 존재를 묻는다 — 구 원자가 내던 404 의 자리다.
+        1. 매장 존재를 묻는다.
         2. 그 (매장, 역할) 자리의 열린 초대를 읽는다. 부분 UNIQUE 상 0 아니면 1이다.
         3. 만료된 것을 걷는다 — 그 판정의 정본은 엔티티다.
         4. 남은 것을 폐기하며 **잠근 뒤의 판정**을 센다.
@@ -72,11 +72,11 @@ class RevokeStoreInvitationUsecase:
 
         now = self.clock()
         # 1 폐기는 매장 상태를 가리지 않는다 — 행 내용 없이 존재만 물으면 된다.
-        if not self._store_queries.exists(store_id):
+        if not self.store_queries.exists(store_id):
             raise AppException(StoreErrorCode.STORE_NOT_FOUND)
 
         # 2 잠그지 않는 읽기다 — 세는 값은 아래 update 가 잠근 행 위에서 다시 판정한다.
-        open_ones = self._store_invitation_repository.find_all(
+        open_ones = self.store_invitation_repository.find_all(
             store_id=store_id,
             invite_role=_INVITE_ROLE,
             used_at=None,
@@ -94,7 +94,7 @@ class RevokeStoreInvitationUsecase:
             entity.revoke(now=now)
 
         for invitation in live:
-            self._store_invitation_repository.update(invitation.id, _revoke)
+            self.store_invitation_repository.update(invitation.id, _revoke)
 
         return StoreInvitationRevokedResult(
             store_id=store_id,

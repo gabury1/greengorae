@@ -36,18 +36,15 @@ class StoreInvitationRedeemedResult:
 
     `RedeemStoreInvitationUsecase.execute` 의 반환이다. 값은 전부 **그 트랜잭션이 방금 읽고
     만든 것**이고 재조회가 없다 — 한 회원이 여러 매장에 동시에 활성일 수 있어, `member_id` 로
-    다시 고르면 방금 합류한 매장이 아닐 수 있다(20260728_0001 이후 다점포·겸직).
+    다시 고르면 방금 합류한 매장이 아닐 수 있다(다점포·겸직 허용).
 
-    NOTE **2026-08-06 전에는 이 자리가 `SessionContextView`(포트 계약)였다.** 유스케이스가
-    저장소 경계의 View 를 손으로 조립하고 있었다 — View 는 저장소가 만들어 응용에 건네는
-    모양이고, 응용이 내는 모양은 응용이 소유한다(`MembershipResult.of` 가 같은 선이다,
-    은수 결정 2026-08-04). 지금은 세션 컨텍스트로 옮겨 담는 일을 세션 갈래의 주인인
-    `JoinStoreUsecase` 가 진다.
+    NOTE **View 가 아니라 이 전용 결과다.** View 는 저장소가 만들어 응용에 건네는 모양이고,
+    응용이 내는 모양은 응용이 소유한다(`MembershipResult.of` 가 같은 선이다). 세션 컨텍스트로
+    옮겨 담는 일은 세션 갈래의 주인인 `JoinStoreUsecase` 가 진다.
 
     NOTE **`membership` 만 도메인 엔티티다** — Result 부품이 금하는 *"Entity 통째로"* 에서 벗어난다.
     이것은 채널로 나가는 응답 본문이 아니라 유스케이스 하나(`JoinStoreUsecase`)가 받는
-    결과이고, 그쪽이 세우는 `SessionContextView.membership` 이 **엔티티를 요구한다**
-    (2026-08-05 에 읽기 모델 `AuthMembership` 을 걷고 엔티티로 통일한 자리다). 스칼라로
+    결과이고, 그쪽이 세우는 `SessionContextView.membership` 이 **엔티티를 요구한다**. 스칼라로
     풀면 응용층이 도메인 엔티티를 다시 지어야 한다 — 그게 더 나쁘다.
     """
 
@@ -76,13 +73,13 @@ class RedeemStoreInvitationUsecase:
         invite_code_hash_secret: str,
     ):
         self._store_invitation_repository = store_invitation_repository
-        self._store_repository = store_repository
-        self._member_repository = member_repository
-        self._membership_grant_service = membership_grant_service
-        self._unit_of_work = unit_of_work
+        self.store_repository = store_repository
+        self.member_repository = member_repository
+        self.membership_grant_service = membership_grant_service
+        self.unit_of_work = unit_of_work
         # 발급 쪽(`CreateStoreInvitationUsecase`)과 **같은 값**이어야 한다 — 갈리면 발급한
         # 키로 합류가 안 되고, 예외도 로그도 없이 INVITE_INVALID 만 나온다.
-        self._invite_code_hash_secret = invite_code_hash_secret
+        self.invite_code_hash_secret = invite_code_hash_secret
 
     def execute(self, *, code: str, member_id: UUID, now: datetime) -> StoreInvitationRedeemedResult:
         """연결 키를 소비해 소속을 만든다. 같은 키로 두 소속이 생기지 않는다.
@@ -111,7 +108,7 @@ class RedeemStoreInvitationUsecase:
         """
 
         # 1 원본 → 대조 형태. 해싱 규칙의 정본은 도메인 값객체다.
-        code_hash = InviteCode(value=code).hashed(secret=self._invite_code_hash_secret)
+        code_hash = InviteCode(value=code).hashed(secret=self.invite_code_hash_secret)
 
         # 2 술어로 거르지 않은 행이 온다 — 폐기·사용·만료를 구별해야 코드가 갈린다.
         invitation = self._store_invitation_repository.find_by(code_hash=code_hash)
@@ -122,23 +119,23 @@ class RedeemStoreInvitationUsecase:
         invitation.ensure_usable(now=now)
 
         # 4 이 순서가 에러 코드 계약이다 — 초대 → 매장 → 회원.
-        store = self._store_repository.find(invitation.store_id)
+        store = self.store_repository.find(invitation.store_id)
         if store is None:
             raise AppException(MembershipErrorCode.INVITE_INVALID)
         if not store.status.is_connectable:
             raise AppException(AuthErrorCode.STORE_NOT_ACTIVE)
-        member = self._member_repository.find(member_id)
+        member = self.member_repository.find(member_id)
         if member is None:
             raise AppException(MembershipErrorCode.INVITE_INVALID)
         if not member.is_usable():
             raise AppException(AuthErrorCode.MEMBER_NOT_ALLOWED)
 
         # 5 되돌릴 수 없는 지점이다 — 콜백의 `use` 가 잠긴 행 위에서 다시 판정한다.
-        with self._unit_of_work:
+        with self.unit_of_work:
             self._store_invitation_repository.update(invitation.id, lambda entity: entity.use(now=now))
 
             # 6 부여는 경계를 안 여는 도메인 서비스다 — 5 와 갈리면 데이터가 깨진다.
-            membership = self._membership_grant_service.grant(
+            membership = self.membership_grant_service.grant(
                 member_id=member_id,
                 store_id=invitation.store_id,
                 role=invitation.invite_role,

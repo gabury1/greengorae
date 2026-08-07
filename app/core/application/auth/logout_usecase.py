@@ -7,7 +7,7 @@
 - 판정은 짓지 않는다. 대조는 `RefreshToken.matches`, 멱등은 `revoke` 의 가드가 진다 —
   중복 호출이 실패로 보이면 클라이언트가 로그아웃을 못 끝낸다.
 - 트랜잭션을 열지 않는다. 쓰기가 U 슬롯 하나뿐이라 그 슬롯이 곧 경계다.
-- NOTE **만료를 거절하지 않는다**(은수 결정, 2026-08-05). 멱등을 내세우면서 만료만 실패로
+- NOTE **만료를 거절하지 않는다.** 멱등을 내세우면서 만료만 실패로
   돌려주면 사용자는 "로그아웃하려는데 못 한다"를 받는다. 만료 행도 `revoked_at` 이 비어
   있으면 활성 슬롯을 차지하므로 그냥 폐기한다.
   그런 행이 있나: `SELECT count(*) FROM refresh_tokens WHERE revoked_at IS NULL AND expires_at <= now();`
@@ -47,7 +47,6 @@ class LogoutUsecase:
     ):
         self.refresh_token_repository = refresh_token_repository
         self.token_verifier = token_verifier
-        # 폐기 시각이 비결정적이라 주입받는다 — 테스트가 그 값을 고정할 손잡이다.
         self.clock = clock
 
     def execute(self, *, refresh_token: str) -> LogoutResult:
@@ -65,6 +64,7 @@ class LogoutUsecase:
         Raises:
             AppException: 위조·불일치면 `AUTH_TOKEN_INVALID`.
         """
+
         now = self.clock()
 
         # 1 위조·만료 판정은 토큰 어댑터 뒤에 있다. 여기는 환원된 클레임만 받는다.
@@ -82,7 +82,7 @@ class LogoutUsecase:
         if not row.is_revoked():
             self.refresh_token_repository.update(claims.token_id, lambda token: token.revoke(now=now))
 
-        # 4 **폐기를 건너뛴 호출도 남긴다**(은수 결정, 2026-08-05). 감사는 저장소가 무엇을
+        # 4 **폐기를 건너뛴 호출도 남긴다.** 감사는 저장소가 무엇을
         #   바꿨나가 아니라 누가 무엇을 요구했나의 기록이다.
         logger.info(
             "로그아웃",

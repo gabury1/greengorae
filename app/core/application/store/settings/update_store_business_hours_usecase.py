@@ -68,8 +68,8 @@ class UpdateStoreBusinessHoursUsecase:
         self.store_repository = store_repository
         # clock 규약 §2. NOTE 이 시각은 **저장되지 않는다** — `Store.change_business_hours`
         # 가 엔티티의 `updated_at` 을 세우지만 U 슬롯의 통짜 UPDATE 는 그 컬럼만
-        # `func.now()`(DB 시계)로 덮는다. 구 SQL 이 그랬고 이 슬롯화는 안 건드린다
-        # (어댑터 `update` 의 (4) 주석 · `PostgresHubRepository.update` 선례).
+        # `func.now()`(DB 시계)로 덮는다(어댑터 `update` 의 (4) 주석 ·
+        # `PostgresHubRepository.update` 선례).
         self.clock = clock
 
     def execute(

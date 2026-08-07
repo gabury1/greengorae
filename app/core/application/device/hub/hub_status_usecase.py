@@ -1,4 +1,10 @@
-"""허브 상태 조회 유스케이스."""
+"""application · Usecase — 허브에게 지금 상태를 보고하라고 요청한다.
+
+목적: HUB_STATUS 명령을 발행해 허브의 현재 상태를 요청한다.
+핵심 책임: 없음 — 규칙을 짓지 않고 명령 발행과 감사만 조율한다. 응답은 이 흐름이 아니라
+      MQTT 리포트로 별도 경로에 올라온다.
+주요 협력자: `CommandService`(발행 · `cmd_id` 채번).
+"""
 
 from app.core.application.device.command_audit import emit_command_audit
 from app.core.domain.models.auth.values.session import DashboardSession
@@ -7,7 +13,7 @@ from app.core.domain.services import CommandService
 
 
 class HubStatusUsecase:
-    """허브 상태 조회 유스케이스. HUB_STATUS 명령을 발행하여 허브의 현재 상태를 요청한다.
+    """허브 상태 조회 유즈케이스.
 
     NOTE **부르는 데가 없다.** 대시보드 레포에 이 경로를 치는 코드도, 브라우저가 지나갈
     Next 프록시 route(`app/api/devices/…`)도 없다(2026-08-04 전수). 프로덕션 호출도 최근

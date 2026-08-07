@@ -1,12 +1,13 @@
 """application · Usecase — 관리자가 한 소속의 역할·상태를 고친다.
 
-역할과 상태를 둘 다 보내면 **한 트랜잭션**으로 간다.
+빈 본문을 저장소에 닿기 전에 거절하고, PATCH 본문을 엔티티 행위(`Membership.change`)로
+옮겨 정본 U 슬롯에 넘긴 뒤, 결과를 화면 계약으로 조립한다. 역할과 상태를 둘 다 보내면
+**한 트랜잭션**으로 간다.
 
-핵심 책임: 빈 본문을 저장소에 닿기 전에 거절하고, PATCH 본문을 엔티티 행위(`Membership.change`)로
-      옮겨 정본 U 슬롯에 넘긴 뒤, 결과를 화면 계약으로 조립한다.
-주의: 마지막 owner 방어와 재활성 시 연결 가능성 검사는 U 의 **저장 시점 불변식**이 진다 —
-      다른 소속 전체를 세야 아는 규칙이라 엔티티도 이 유스케이스도 못 진다.
-주요 협력자: MembershipRepository(정본 U), MembershipQueries(소속 투영), Membership(전이).
+- 마지막 owner 방어와 재활성 시 연결 가능성 검사는 U 의 **저장 시점 불변식**이 진다 —
+  다른 소속 전체를 세야 아는 규칙이라 엔티티도 이 유스케이스도 못 진다.
+- 주요 협력자: `MembershipRepository`(정본 U), `MembershipQueries`(소속 투영),
+  `Membership`(전이).
 """
 
 from uuid import UUID
@@ -53,16 +54,13 @@ class UpdateMembershipUsecase:
                 연결 가능 상태가 아니면 `MEMBER_NOT_FOUND`·`STORE_NOT_FOUND`·
                 `MEMBERSHIP_CONFLICT` — 뒤 셋은 U 의 저장 시점 불변식이 던진다.
         """
-        # 빈 요청 거부 — 구 어댑터가 대상 행을 잠그기 **전에** 하던 검사다. 순서를 옮기면
-        # 없는 소속에 빈 본문을 보낼 때 400 이 404 로 바뀐다.
+        # 빈 요청 거부 — 대상 행을 잠그기 **전에** 걸어야 한다. 순서를 옮기면 없는 소속에
+        # 빈 본문을 보낼 때 400 이 404 로 바뀐다.
         if not fields:
             raise AppException(MemberErrorCode.INVALID_MEMBER_PAYLOAD)
 
-        # `member_id` 는 인가 경계다 — 저장소가 락 술어에 함께 걸어, 남의 소속을 오조작하는
-        # 요청이 프로세스 안까지 들어오지 않는다. 부재는 U 가 404 로 던진다(구 계약의
-        # `None` 반환이 정본 규약 `-> E` 로 바뀌면서 이 자리의 가드가 사라졌다).
-        # 본문 키가 곧 `change` 의 인자다 — 갈리면 `TypeError` 이므로 채널 DTO
-        # (`extra="forbid"`)가 먼저 막고, 그 둘을 묶는 그물은 엔티티 테스트가 진다.
+        # 부재는 U 가 404 로 던진다. 본문 키가 곧 `change` 의 인자다 — 갈리면 `TypeError`
+        # 이므로 채널 DTO(`extra="forbid"`)가 먼저 막고, 그 둘을 묶는 그물은 엔티티 테스트가 진다.
         now = self.clock()
         membership = self.membership_repository.update(
             member_id=member_id,

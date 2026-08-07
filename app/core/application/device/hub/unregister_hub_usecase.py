@@ -1,4 +1,13 @@
-"""허브 등록 해제 유스케이스 (매장에서 허브를 분리)."""
+"""application · Usecase — 허브 한 대를 매장에서 떼고 하위 노드를 놓아 준다.
+
+목적: 대시보드 요청으로 허브 소속을 해제하고, 딸려 있던 노드의 에어컨 배정까지 함께 푼다.
+핵심 책임: 없음 — 소속 해제와 하위 노드 매핑 해제는 `HubService.unregister` 한 트랜잭션이 진다.
+주요 협력자: `HubService`(해제 판정·트랜잭션).
+주의: `clock` 은 도메인으로 내려가지만 `hubs.updated_at` 에는 닿지 않는다 — 그 컬럼은
+      DB 시계를 유지한다(`app/common/clock.py` §6). `Hub.release_from_store` 가 요구하는
+      인자라 여기서 읽지만, 저장 시점 값은 저장소가 `now()` 로 따로 찍는다
+      (RegisterHubUsecase 와 같은 판정).
+"""
 
 from datetime import datetime
 from typing import Callable
@@ -19,15 +28,8 @@ class UnregisterHubUsecase:
         hub_service: HubService,
         clock: Callable[[], datetime] = utc_now,
     ):
-        # 도메인 서비스를 주입받는다(구체 인프라가 아님) → 의존성 역전 유지
         # 시각은 usecase 가 읽어 도메인으로 내려보낸다(선례: RegisterHubUsecase).
-        # 도메인 서비스·엔티티는 시계를 모르고 `now` 를 받기만 한다.
-        #
-        # NOTE 이 값은 `hubs.updated_at` 에 **닿지 않는다** — `Hub.release_from_store` 가
-        # 요구하는 인자라 여기서 읽지만, 저장소 U 슬롯은 그 컬럼에 `now()`(DB 시계)를
-        # 찍는다(하트비트와 같은 시계여야 한다는 clock 규약 §6 판정). RegisterHubUsecase
-        # 의 같은 주석과 한 문장이다.
-        self._hub_service = hub_service
+        self.hub_service = hub_service
         self.clock = clock
 
     def execute(self, admin: DashboardSession, hub_id: UUID, store_id: UUID) -> int:
@@ -50,13 +52,13 @@ class UnregisterHubUsecase:
         """
         # 1. 지우기 전에 읽는다 — 감사에 실을 MAC 은 해제 뒤에는 이 매장에서 못 찾는다.
         #    없거나 남의 매장 것이면 서비스도 같은 코드로 거절하므로 판정이 갈리지 않는다.
-        hub = self._hub_service.get_by_id(hub_id)
+        hub = self.hub_service.get_by_id(hub_id)
         if hub is None or not hub.belongs_to_store(store_id):
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
 
         # 2. 소속 해제와 하위 노드 매핑 해제가 한 트랜잭션이다(도메인 서비스가 진다).
         #    유스케이스는 조율만 하고 규칙을 재구현하지 않는다.
-        unpaired = self._hub_service.unregister(hub_id, store_id, now=self.clock())
+        unpaired = self.hub_service.unregister(hub_id, store_id, now=self.clock())
 
         # 3. 감사. **딸려 해제된 노드 수**가 이 사건의 크기다.
         emit_hub_audit(

@@ -35,9 +35,7 @@ class StoreDetailMetricResult(BaseModel):
     """`StoreDetailResult.latest_metric` — 대표 센서의 마지막 리딩에서 옮긴다.
 
     짝은 목록 쪽의 `StoreSummaryMetricResult`(`list_stores_usecase`)다. **오늘 필드가 같지만
-    합치지 않는다** — 변경 이유가 갈린다(목록 화면이 바뀔 때 vs 상세 화면이 바뀔 때). 전에는
-    둘 다 `MetricResult` 라 한 파일에서 둘이 필요해지는 순간 `as` 로 바꿔 불러야 했다
-    (`AirconResult` 둘을 가른 `8ffaa5f` 와 같은 자리).
+    합치지 않는다** — 변경 이유가 갈린다(목록 화면이 바뀔 때 vs 상세 화면이 바뀔 때).
     """
 
     # 섭씨. 센서가 아직 한 번도 보고하지 않았으면 없다(신규 매장·센서 미연결).
@@ -52,7 +50,6 @@ class StoreAirconSummaryResult(BaseModel):
     이름에 `StoreAircon…Summary` 를 쓰는 이유: 에어컨 자체의 상세 응답
     (`device/result/AirconDetailResult`)과 **다른 것**이다. 저쪽은 등록·수정이 돌려주는
     전체 모양이고 이쪽은 매장 화면에 딸려 나가는 요약이라, 변경 이유가 갈린다.
-    한때 둘 다 `StoreAirconSummaryResult` 라 이름만으로는 구별이 안 됐다.
 
     기기 식별·표시에 필요한 것만 담는다 —
     제어 상태·명령 이력은 이 응답의 관심이 아니다.

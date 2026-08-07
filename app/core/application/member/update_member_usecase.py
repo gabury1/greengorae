@@ -29,7 +29,6 @@ class UpdateMemberUsecase:
     ):
         self.member_repository = member_repository
         self.membership_queries = membership_queries
-        # 시각은 주입한다 — 어댑터가 `utc_now()` 를 직접 읽던 자리를 걷었다(clock 규약 §3·§4).
         self.clock = clock
 
     def execute(
@@ -64,15 +63,15 @@ class UpdateMemberUsecase:
             AppException: 자기잠금이면 `SELF_LOCKOUT_FORBIDDEN`, 빈 요청이면
                 `INVALID_MEMBER_PAYLOAD`, 회원이 없으면 `MEMBER_NOT_FOUND`.
         """
-        # 1. 요청자가 자기 손목을 자르는가
+        # 1 요청자가 자기 손목을 자르는가
         if _would_self_lockout(member_id, admin, status=status, is_platform_admin=is_platform_admin):
             raise AppException(MemberErrorCode.SELF_LOCKOUT_FORBIDDEN)
 
-        # 2. 아무것도 안 왔으면 저장소에 가지 않는다
+        # 2 아무것도 안 왔으면 저장소에 가지 않는다
         if all(value is NOT_SENT for value in (name, email, phone, status, is_platform_admin)):
             raise AppException(MemberErrorCode.INVALID_MEMBER_PAYLOAD)
 
-        # 3. 잠그고 먹인다 — 갈래를 여기서 다시 트면 값이 메서드를 거쳐 값으로 돌아온다
+        # 3 잠그고 먹인다 — 갈래를 여기서 다시 트면 값이 메서드를 거쳐 값으로 돌아온다
         now: datetime = self.clock()
         member = self.member_repository.update(
             member_id,
@@ -85,10 +84,12 @@ class UpdateMemberUsecase:
                 is_platform_admin=is_platform_admin,
             ),
         )
-        # 응답의 `memberships` 배열은 매장을 조인한 투영이라 `Member` 엔티티로는 답이 안 된다.
-        # ⚠️ 구현은 쓰기 트랜잭션이 커밋된 **뒤** 읽는다(전에는 같은 write_tx 안이었다) —
-        # 그 사이 소속이 바뀌면 응답의 회원과 소속이 서로 다른 시점을 본다. 표시값이고 뒤에
-        # 쓰기가 붙지 않아 감수한다(설계문서 "감수한 비용 — 원자성").
+
+        # 4 소속 투영을 읽어 화면 계약으로 조립한다. 응답의 `memberships` 배열은 매장을
+        #   조인한 투영이라 `Member` 엔티티로는 답이 안 된다.
+        # NOTE 구현은 쓰기 트랜잭션이 커밋된 **뒤** 읽는다 — 그 사이 소속이 바뀌면 응답의
+        # 회원과 소속이 서로 다른 시점을 본다. 표시값이고 뒤에 쓰기가 붙지 않아 감수한다
+        # (설계문서 "감수한 비용 — 원자성").
         memberships = self.membership_queries.list_memberships(member_id)
         return MemberDetailResult.of(member, memberships)
 
@@ -102,8 +103,7 @@ def _would_self_lockout(
 ) -> bool:
     """이 수정이 요청자 자신의 대시보드 접근을 끊는지 판정한다.
 
-    **여기가 이 판정의 종착지다**(구 docstring 의 "화이트리스트 배선이 끝나면 이 헬퍼도
-    인가 층으로 합류한다"는 전방 포인터를 걷는다). 근거 셋:
+    **여기가 이 판정의 종착지다.** 근거 셋:
 
     ① **판정 입력이 요청이다.** 엔티티 변화(mutate 뒤)로는 못 판정한다 —
        `is_platform_admin` 이 이미 False 인 자기 자신을 False 로 다시 보내면 엔티티는 안
