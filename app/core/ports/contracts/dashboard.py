@@ -102,22 +102,6 @@ class StoreDetailView(BaseModel):
     control_policy: Optional[PolicySummaryView] = None
 
 
-class CommandLogView(BaseModel):
-    id: str
-    command_type: str
-    source: str
-    status: str
-    # 명령 대상은 셋 중 무엇으로도 걸릴 수 있어(에어컨/노드/허브 단위) 각각 Optional.
-    aircon_id: Optional[str] = None
-    node_id: Optional[str] = None
-    hub_id: Optional[str] = None
-    payload: dict
-    # 발송 전/미ACK/실패 단계에선 해당 타임스탬프·사유가 비어 있으므로 Optional.
-    sent_at: Optional[str] = None
-    acked_at: Optional[str] = None
-    failure_reason: Optional[str] = None
-    created_at: str
-
 
 class SensorReadingLogView(BaseModel):
     id: str

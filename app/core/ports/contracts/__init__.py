@@ -13,7 +13,6 @@ from app.core.ports.contracts.composite import (
 )
 from app.core.ports.contracts.dashboard import (
     AirconView,
-    CommandLogView,
     DeviceSummaryView,
     HubView,
     ManualControlTargetView,
@@ -43,7 +42,6 @@ from app.core.ports.contracts.work_order import (
 __all__ = [
     "AirconView",
     "AirconWithNodesView",
-    "CommandLogView",
     "DeviceSummaryView",
     "HubView",
     "HubWithNodesView",
