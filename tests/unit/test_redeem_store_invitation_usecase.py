@@ -126,7 +126,7 @@ class FakeMemberRepository:
     def __init__(self, member):
         self._member = member
 
-    def find(self, member_id):
+    def find(self, member_id, *, for_update: bool = False):
         return self._member
 
 

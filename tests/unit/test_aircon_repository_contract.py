@@ -9,16 +9,81 @@ CI 에 정적 타입체커가 없다(dev 의존성 = pytest·pytest-asyncio·imp
 """
 
 import inspect
+from typing import Any
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from app.core.domain.models.device.aircon import Aircon
 from app.core.adapters.outbound.persistence.postgres_aircon_repository import (
     PostgresAirconRepository,
 )
 from app.core.ports.repositories.aircon_repository import AirconRepository
+from app.core.ports.repositories.store_scope import ANY_STORE
 from tests.conftest import FakeDeviceRepository, make_aircon
+
+
+# ---------------------------------------------------------------------------
+# 발행 SQL 을 기록하는 대역 — 거울: tests/unit/test_node_repository_contract.py
+# ---------------------------------------------------------------------------
+
+
+class _Result:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def mappings(self):
+        return self
+
+    def first(self):
+        return self.rows[0] if self.rows else None
+
+    def one_or_none(self):
+        return self.rows[0] if self.rows else None
+
+
+class _RecordingSession:
+    """발행된 statement 를 순서대로 모으고, 미리 정한 행을 돌려주는 Session 대역."""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.statements: list[Any] = []
+
+    def execute(self, statement, params=None):
+        self.statements.append(statement)
+        index = len(self.statements) - 1
+        return _Result(self.script[index] if index < len(self.script) else [])
+
+    def commit(self):
+        return None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        return None
+
+
+class _SessionFactory:
+    def __init__(self, session):
+        self.session = session
+
+    def __call__(self):
+        return self.session
+
+
+def _sql(statement) -> str:
+    return str(statement.compile(dialect=postgresql.dialect()))
+
+
+def _find_statement(**kwargs) -> str:
+    """`find` 이 실제로 발행한 SELECT 를 문자열로 돌려준다(행은 0행 대본)."""
+    session = _RecordingSession([[]])
+    repo = PostgresAirconRepository(_SessionFactory(session))
+    repo.find(**kwargs)
+    assert len(session.statements) == 1, "R 슬롯이 한 문장이 아니다"
+    return _sql(session.statements[0])
 
 
 class TestStoreScopeIsNotFailOpen:
@@ -81,6 +146,53 @@ class TestStoreScopeIsNotFailOpen:
         """쓰기에는 `AnyStore` arm 이 없다 — 경계 없는 갱신을 필요로 하는 호출자가 0건이다."""
         annotation = inspect.signature(AirconRepository.update).parameters["store_id"].annotation
         assert "AnyStore" not in str(annotation)
+
+
+class TestFindTakesTheLockAsAnArgument:
+    """R 정본이 락 여부를 인자로 받는다 — 락은 SQL 을 아는 쪽만 정할 수 있어서다.
+
+    포트가 인자를 받고도 구현이 무시하면(`if for_update:` 가지를 지우거나
+    `.with_for_update()` 를 빠뜨리면) 시그니처 검사만으로는 안 잡힌다. 그래서 여기서는
+    **발행되는 문장**을 본다.
+    """
+
+    @pytest.mark.parametrize("owner", [AirconRepository, PostgresAirconRepository])
+    def test_the_lock_is_off_by_default(self, owner):
+        """기본값이 `False` 라 호출부 계약이 안 바뀐다 — 켜는 것은 부르는 쪽 판단이다."""
+        param = inspect.signature(owner.find).parameters["for_update"]
+        assert param.default is False
+        assert param.kind is inspect.Parameter.KEYWORD_ONLY
+
+    def test_the_default_read_does_not_lock(self):
+        statement = _find_statement(store_id=uuid4(), aircon_id=uuid4())
+        assert "FOR UPDATE" not in statement, "안 켰는데 잠갔다 — 읽고 끝낼 자리가 행을 쥔다"
+
+    def test_turning_it_on_emits_for_update(self):
+        statement = _find_statement(store_id=uuid4(), aircon_id=uuid4(), for_update=True)
+        assert "FOR UPDATE" in statement, (
+            "포트가 인자를 받고도 구현이 안 잠근다 — 켠 호출자는 잠근 줄 안다"
+        )
+
+    def test_the_lock_is_orthogonal_to_the_store_scope(self):
+        """`ANY_STORE` 와 함께 켜도 잠긴다 — 경계 인자와 락 인자는 서로 다른 축이다."""
+        statement = _find_statement(store_id=ANY_STORE, aircon_id=uuid4(), for_update=True)
+        assert "FOR UPDATE" in statement
+        # 반환 컬럼 목록에도 store_id 가 있으므로 술어만 본다.
+        assert "store_id" not in statement.split("WHERE", 1)[1], "ANY_STORE 인데 매장 술어가 걸렸다"
+
+    def test_the_write_slots_do_not_take_it(self):
+        """락 여부를 고를 수 있는 것은 R 뿐이다 — U·D 는 자기 락을 항상 건다.
+
+        쓰기 슬롯에 이 인자가 생기면 "안 잠그고 고치는" 호출이 문법적으로 가능해지고,
+        그 순간 두 슬롯이 지키던 TOCTOU 없음이 호출부 선택으로 내려간다.
+        """
+        for slot in ("update", "delete"):
+            assert "for_update" not in inspect.signature(getattr(AirconRepository, slot)).parameters
+
+    def test_the_fake_takes_it_too(self):
+        """대역이 시그니처에서 빠지면 켜는 호출부가 생기는 날 대역 밑에서만 터진다."""
+        param = inspect.signature(FakeDeviceRepository.find).parameters["for_update"]
+        assert param.default is False
 
 
 class TestSlotsWithNoOccupantAreNotDeclared:

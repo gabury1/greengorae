@@ -171,7 +171,7 @@ class FakeMemberRepository:
     def claim(self, member: Member) -> Member:
         return member
 
-    def find(self, member_id: UUID) -> Member | None:
+    def find(self, member_id: UUID, *, for_update: bool = False) -> Member | None:
         return None
 
     def update(self, member_id: UUID, mutate) -> Member:
@@ -234,21 +234,21 @@ class FakeAuthPorts:
     def ensure_dev_membership_context(self) -> SessionContextView:
         raise NotImplementedError
 
-    # 정본 슬롯은 엔티티(`RefreshToken`)를 주고받는다 — 읽기 모델 `AuthRefreshToken`
-    # 이 아니다(포트 docstring "정본은 `RefreshToken` 엔티티다").
-    # 2026-08-02: 원자 `issue`/`rotate` 가 C(`create`) + R(`find_all`) + U(`update`) 로 접혔다.
+    # 정본 슬롯은 엔티티(`RefreshToken`)를 주고받는다 — 포트가 읽기 모델을 주고받으면
+    # 만료·폐기·소유자 대조 판정이 호출자마다 원시 비교로 복제된다(포트 docstring).
     def replace_active(self, member_id: UUID, token: RefreshToken, *, now: datetime) -> RefreshToken:
         return token
 
-    # 2026-08-05: 회전의 `with uow: update + create` 조립이 이 슬롯으로 접혔다. 짝인
-    # `replace_active` 와 전이가 반대라(거절 vs 멱등) 한 슬롯으로 합치지 않는다.
+    # 짝인 `replace_active` 와 전이가 반대라(거절 vs 멱등) 한 슬롯으로 합치지 않는다.
     def rotate_active(self, old_token_id: UUID, token: RefreshToken, *, now: datetime) -> RefreshToken:
         return token
 
     def create(self, token: RefreshToken) -> RefreshToken:
         return token
 
-    def find(self, token_id: UUID) -> RefreshToken | None:
+    # `for_update` 는 R 정본의 계약이다 — 대역이 그 인자를 안 받으면 켠 호출이 여기서만
+    # TypeError 로 갈린다(대역이 실물보다 좁아진다).
+    def find(self, token_id: UUID, *, for_update: bool = False) -> RefreshToken | None:
         return None
 
     def find_all(

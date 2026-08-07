@@ -104,7 +104,16 @@ class FakeDeviceRepository(AirconRepository):
         del self.aircons[aircon_id]
         return unpaired
 
-    def find(self, *, store_id: UUID | AnyStore, aircon_id: UUID) -> Optional[Aircon]:
+    def find(
+        self,
+        *,
+        store_id: UUID | AnyStore,
+        aircon_id: UUID,
+        for_update: bool = False,
+    ) -> Optional[Aircon]:
+        # `for_update` 는 받기만 하고 아무것도 안 한다 — 대역에는 잠글 행이 없다. 그래도
+        # 시그니처에 있어야 한다: 없으면 켜는 호출부가 생기는 날 대역 밑에서만 TypeError 가
+        # 난다.
         aircon = self.aircons.get(aircon_id)
         if aircon is None:
             return None
@@ -165,17 +174,16 @@ class FakeNodeRepository(NodeRepository):
     참조만 한다. 사본을 쥐면 "하나에 심고 다른 쪽으로 읽는" 기존 테스트가 조용히
     통과하거나 조용히 깨진다.
 
-    실 어댑터와 **같은 시점에** 실패를 낸다: U 는 부재를 404 로 만들고(구
-    `update_node_aircon` 의 0행 무음이 여기서 끝났다), `claim_slot` 은 매장 경계를
-    **쓰기 직전에** 다시 묻는다.
+    실 어댑터와 **같은 시점에** 실패를 낸다: U 는 부재를 404 로 만들고, `claim_slot` 은
+    매장 경계를 **쓰기 직전에** 다시 묻는다.
     """
 
     def __init__(self, state: FakeDeviceRepository):
-        self._state = state
+        self.state = state
 
     @property
     def nodes(self) -> dict[UUID, Node]:
-        return self._state.nodes
+        return self.state.nodes
 
     # -- 원자 --
 
@@ -183,7 +191,7 @@ class FakeNodeRepository(NodeRepository):
         # 시각 셋은 엔티티 값이 아니라 저장소 시계다(실 어댑터의 `now()` 자리).
         now = datetime.now(timezone.utc)
         # mac 자연키로 get-or-create — 실 어댑터의 `ON CONFLICT (mac_address)` 자리다.
-        # ⚠️ 갱신 집합을 늘리지 마라 — `aircon_id`·`install_location` 등은 운영자 값이라
+        # NOTE 갱신 집합을 늘리지 마라 — `aircon_id`·`install_location` 등은 운영자 값이라
         #    하트비트가 덮으면 안 된다(실 어댑터 `set_` 과 같은 키만 둔다).
         for existing in self.nodes.values():
             if existing.mac_address == node.mac_address:
@@ -207,13 +215,13 @@ class FakeNodeRepository(NodeRepository):
         node = self.nodes.get(node_id)
         # 경계 판정이 "잠그는 SELECT" 자리다 — 실 어댑터는 이 질문을 쓰는 문장의 WHERE 로
         # 던진다("이 노드의 허브가 그 에어컨의 매장에 있나"). 못 찾는 것이 곧 거절이다.
-        aircon = self._state.aircons.get(aircon_id) if node is not None else None
-        hub = self._state.hubs.get(node.hub_id) if node is not None else None
+        aircon = self.state.aircons.get(aircon_id) if node is not None else None
+        hub = self.state.hubs.get(node.hub_id) if node is not None else None
         if aircon is None or hub is None or hub.store_id is None or hub.store_id != aircon.store_id:
             raise AppException(DeviceErrorCode.NODE_NOT_IN_STORE)
-        # ⭐ 점유 판정은 **엔티티가** 진다 — 실 어댑터가 대상 행을 `FOR UPDATE` 로 잡고
-        # `Node.pair_with` 에 묻는 자리다(2026-08-02). 대역이 인자만 담고 판정을 안
-        # 태우면 `NODE_ALREADY_PAIRED` 가 fake 밑에서 영영 안 걸려, 어댑터에서 그 판정을
+        # 점유 판정은 **엔티티가** 진다 — 실 어댑터가 대상 행을 `FOR UPDATE` 로 잡고
+        # `Node.pair_with` 에 묻는 자리다. 대역이 인자만 담고 판정을 안 태우면
+        # `NODE_ALREADY_PAIRED` 가 fake 밑에서 영영 안 걸려, 어댑터에서 그 판정을
         # 지워도 usecase 테스트가 초록이 된다(그 사고가 이 레포에서 실제로 났다).
         # 판정을 **먼저** 태운다 — 실패하면 실 어댑터는 트랜잭션이 롤백돼 아래 축출도
         # 함께 사라지므로, 대역도 아무것도 안 바꾼 채 나가야 한다.
@@ -248,10 +256,12 @@ class FakeNodeRepository(NodeRepository):
 
     # -- R --
 
-    def find(self, node_id: UUID) -> Optional[Node]:
+    def find(self, node_id: UUID, *, for_update: bool = False) -> Optional[Node]:
+        # `for_update` 는 시그니처만 맞춘다 — 대역에는 잠글 행이 없다. 그 인자가 실제로
+        # `FOR UPDATE` 를 발행하는지는 어댑터 계약 테스트가 잰다.
         return self.nodes.get(node_id)
 
-    def find_by(self, *, mac_address: str) -> Optional[Node]:
+    def find_by(self, *, mac_address: str, for_update: bool = False) -> Optional[Node]:
         for node in self.nodes.values():
             if node.mac_address == mac_address:
                 return node
@@ -265,7 +275,7 @@ class FakeNodeRepository(NodeRepository):
         aircon_id: UUID | None | Unset = UNSET,
         node_type: NodeType | Unset = UNSET,
     ) -> list[Node]:
-        store_hub_ids = {h.id for h in self._state.hubs.values() if h.store_id == store_id}
+        store_hub_ids = {h.id for h in self.state.hubs.values() if h.store_id == store_id}
         found = [n for n in self.nodes.values() if n.hub_id in store_hub_ids]
         # `UNSET` 은 술어 없음, `None` 은 aircon_id IS NULL(= 미배정 풀)이다.
         if aircon_id is not UNSET:
@@ -305,33 +315,35 @@ class FakeHubRepository(HubRepository):
     `fake_repo.hubs[hub.id] = hub` 로 심고 서비스는 이 포트로 읽으므로, 사본을 쥐면
     그 둘이 갈려 테스트가 조용히 통과하거나 조용히 깨진다.
 
-    실 어댑터와 **같은 시점에** 404 를 낸다(경계 판정 = 잠그는 SELECT 자리). 그래야
-    "부재를 조용히 넘긴다"는 옛 계약이 fake 밑에서만 살아남는 일이 없다.
+    실 어댑터와 **같은 시점에** 404 를 낸다(경계 판정 = 잠그는 SELECT 자리). 부재를
+    조용히 넘기면 그 계약이 fake 밑에서만 다르게 산다.
+
+    주요 협력자: `FakeDeviceRepository`(상태 보유 — 주입받아 참조만 한다).
     """
 
     def __init__(self, state: FakeDeviceRepository):
-        self._state = state
+        self.state = state
 
     @property
     def hubs(self) -> dict[UUID, Hub]:
-        return self._state.hubs
+        return self.state.hubs
 
     @property
     def nodes(self) -> dict[UUID, Node]:
-        return self._state.nodes
+        return self.state.nodes
 
     # -- 원자 --
 
     def announce(self, hub: Hub) -> Hub:
         # 시각 셋은 엔티티 값이 아니라 저장소 시계다(실 어댑터의 `now()` 자리).
         now = datetime.now(timezone.utc)
-        index = self._state._hub_mac_index
+        index = self.state._hub_mac_index
         if hub.mac_address in index:
             hub_id = index[hub.mac_address]
             existing = self.hubs[hub_id]
             # 저장소는 도메인이 결정한 status를 반영만 한다(실 repo와 동형).
-            # ⚠️ `store_id`·`name`·`created_at` 을 되쓰지 마라 — 등록된 허브가 하트비트
-            #    한 번에 매장에서 떨어지거나 이름이 MAC 으로 되돌아간다.
+            # NOTE `store_id`·`name`·`created_at` 을 되쓰지 마라 — 등록된 허브가 하트비트
+            #      한 번에 매장에서 떨어지거나 이름이 MAC 으로 되돌아간다.
             existing = existing.model_copy(
                 update={"status": hub.status, "last_seen_at": now, "updated_at": now}
             )
@@ -342,13 +354,21 @@ class FakeHubRepository(HubRepository):
         index[hub.mac_address] = hub.id
         return hub
 
-    # `release` 는 없다(2026-08-02) — 소속 해제는 U(`Hub.release_from_store` 콜백)이고
+    # `release` 슬롯은 없다 — 소속 해제는 U(`Hub.release_from_store` 콜백)이고
     # 자식 노드 해제는 `FakeNodeRepository.unpair_all` 이다. 둘을 묶는 것은
     # `HubService.unregister` 의 `UnitOfWork` 블록이고, 그 대역이 `FakeUnitOfWork` 다.
 
     # -- R --
 
-    def find(self, *, store_id: UUID | AnyStore, hub_id: UUID) -> Optional[Hub]:
+    def find(
+        self,
+        *,
+        store_id: UUID | AnyStore,
+        hub_id: UUID,
+        for_update: bool = False,
+    ) -> Optional[Hub]:
+        # `for_update` 는 dict 대역에 잠글 것이 없어 무시한다 — 받는 것 자체가 계약이라
+        # 시그니처만 맞춘다(실 어댑터의 `with_for_update()` 자리).
         hub = self.hubs.get(hub_id)
         if hub is None:
             return None
@@ -356,8 +376,8 @@ class FakeHubRepository(HubRepository):
             return hub
         return None
 
-    def find_by(self, *, mac_address: str) -> Optional[Hub]:
-        hub_id = self._state._hub_mac_index.get(mac_address)
+    def find_by(self, *, mac_address: str, for_update: bool = False) -> Optional[Hub]:
+        hub_id = self.state._hub_mac_index.get(mac_address)
         if hub_id is None:
             return None
         return self.hubs.get(hub_id)

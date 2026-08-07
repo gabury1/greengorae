@@ -138,7 +138,7 @@ class FakeMemberRepository:
         self.calls = calls
         self.members = {MEMBER_ID: member_entity()}
 
-    def find(self, member_id):
+    def find(self, member_id, *, for_update: bool = False):
         self.calls.append(("find", member_id))
         return self.members.get(member_id)
 
@@ -222,7 +222,10 @@ class FakeMembershipRepository:
         self.rows[membership.id] = membership
         return membership
 
-    def find_by(self, *, member_id, store_id):
+    def find_by(self, *, member_id, store_id, for_update: bool = False):
+        # `for_update` 는 읽는 방식만 정한다 — 대역에는 잠글 행이 없으니 결과가 안 갈린다.
+        # 그래도 받아 두는 이유는 이 파일의 규율("더블 시그니처를 포트와 1:1로 맞춘다")이고,
+        # 켜는 호출부가 생기면 여기가 TypeError 없이 그대로 통과해야 한다.
         self.calls.append(("find_by", {"member_id": member_id, "store_id": store_id}))
         return self._locate(member_id, store_id)
 

@@ -5,10 +5,10 @@
 Node 에만 있는 항목이 하나 있고 그게 이 파일의 존재 이유다 — **경계 술어가 읽는 문장이
 아니라 쓰는 문장에 있는지**. 실 DB 통합 테스트는 그 둘을 구별하지 못한다: 잠그는
 SELECT 와 쓰는 UPDATE 가 같은 트랜잭션·같은 술어라 한쪽만 지워도 다른 쪽이 대신 잡아
-초록이 나온다. 2026-07-31 WorkOrder 전환의 사고가 정확히 그 형태였다(usecase 의 읽기만
-술어로 고치고 저장소의 쓰기는 안 고친 채 주석에 "닫혔다"고 적었다). 그래서 여기서는
-발행되는 문장을 **구조로** 본다 — 설계문서가 "주석에 '닫혔다'를 적기 전에 실제 쓰기
-문장의 WHERE 를 눈으로 확인한다"고 적어 둔 것을 자동화한 것이다.
+초록이 나온다. 이 레포에서 실제로 난 사고가 정확히 그 형태다(usecase 의 읽기만 술어로
+고치고 저장소의 쓰기는 안 고친 채 주석에 "닫혔다"고 적었다). 그래서 여기서는 발행되는
+문장을 **구조로** 본다 — 설계문서가 "주석에 '닫혔다'를 적기 전에 실제 쓰기 문장의
+WHERE 를 눈으로 확인한다"고 적어 둔 것을 자동화한 것이다.
 """
 
 from __future__ import annotations
@@ -38,9 +38,9 @@ from tests.conftest import FakeDeviceRepository, FakeNodeRepository, make_hub, m
 def _node_row(aircon_id: Any = None) -> dict[str, Any]:
     """기본은 **미배정** 행이다 — `claim_slot` (3)이 `Node.pair_with` 를 태우기 때문이다.
 
-    2026-08-02 전에는 이 자리가 늘 `uuid4()` 였고 그래도 통과했다. 그때는 점유가
-    `UPDATE … SET aircon_id=:a` 한 문장이라 "이미 다른 에어컨에 물렸나"를 **아무도 안
-    물었기** 때문이다. 지금 그 기본값을 되돌리면 `NODE_ALREADY_PAIRED` 가 나며 빨개진다.
+    이 기본값을 `uuid4()`(= 이미 다른 에어컨에 물린 행)로 바꾸면 `NODE_ALREADY_PAIRED` 가
+    나며 빨개진다. 점유가 `UPDATE … SET aircon_id=:a` 한 문장이면 "이미 다른 에어컨에
+    물렸나"를 **아무도 안 묻기** 때문에 그 자리가 조용히 통과한다.
     """
     now = datetime.now(timezone.utc)
     return {
@@ -131,9 +131,8 @@ def _sql(statement) -> str:
 #   2 선점자 축출(UPDATE nodes)
 #   3 대상 노드 락(SELECT … FOR UPDATE)
 #   4 점유(UPDATE nodes … RETURNING)
-# 3번이 2026-08-02 에 생겼다 — (3)이 엔티티에 판정을 묻게 되면서다.
-# 0번은 같은 날 늦게 생겼다 — 그게 없으면 이 원자가 nodes 를 먼저 잡고 aircons 를
-# 나중에(점유 UPDATE 의 FK) 잡아 `AirconRepository.delete` 와 AB-BA 였다.
+# 3번은 (3)이 엔티티에 판정을 묻기 위한 락이고, 0번이 없으면 이 원자가 nodes 를 먼저
+# 잡고 aircons 를 나중에(점유 UPDATE 의 FK) 잡아 `AirconRepository.delete` 와 AB-BA 다.
 _CLAIM_SLOT_SCRIPT: list[list[Any]] = [
     [{"id": uuid4()}],
     [{"node_type": "SENSOR_NODE"}],
@@ -154,7 +153,7 @@ def _claim_slot_statements(*, raise_on: int | None = None) -> list[Any]:
 
 
 class TestTheBoundaryIsInTheWritingStatement:
-    """⭐ S4 적대검수가 넘긴 숙제 — 페어링 쓰기의 WHERE 를 구조로 확인한다."""
+    """페어링 **쓰기**의 WHERE 를 구조로 확인한다 — 읽기만 좁히고 쓰기를 놓치는 사고 방지."""
 
     def test_the_claiming_update_carries_the_store_predicate(self):
         """신규 점유 UPDATE 의 WHERE 에 hubs 조인 + 그 에어컨의 매장 술어가 있다.
@@ -185,7 +184,7 @@ class TestTheBoundaryIsInTheWritingStatement:
         assert "JOIN nodes" in locking, "노드→허브 조인이 없다"
 
     def test_the_claiming_path_locks_the_node_row_before_deciding(self):
-        """⭐ 판정 앞에 **노드 행 락**이 있다 — (1)의 락은 `of=hubs` 라 노드를 안 잡는다.
+        """판정 앞에 **노드 행 락**이 있다 — (1)의 락은 `of=hubs` 라 노드를 안 잡는다.
 
         이 SELECT 가 없으면 `Node.pair_with` 가 보는 `aircon_id` 는 잠기지 않은 값이라,
         판정과 되쓰기 사이에 다른 세션의 페어링이 낄 수 있다 — 매장 축에 대해 닫아 둔
@@ -203,11 +202,11 @@ class TestTheBoundaryIsInTheWritingStatement:
         assert "EXISTS" in locking_the_node and "hubs.store_id" in locking_the_node
 
     def test_an_already_paired_node_is_refused_by_the_entity(self):
-        """⭐ 이 판이 닫은 결함 — `NODE_ALREADY_PAIRED` 가 **운영 경로에서** 걸린다.
+        """**`NODE_ALREADY_PAIRED` 가 운영 경로에서 걸린다.**
 
-        전에는 점유가 `UPDATE … SET aircon_id=:a` 한 문장이라 이 판정을 아무도 안 물었다
-        (판정을 하던 `validate_for_pairing` 은 락 없는 별도 트랜잭션이라 그 사이 값이
-        바뀌면 그대로 덮어썼다). `Node.pair_with` 를 태우는 줄을 지우면 여기가 빨개진다.
+        점유가 `UPDATE … SET aircon_id=:a` 한 문장이면 이 판정을 아무도 안 묻는다 —
+        판정을 하는 `validate_for_pairing` 은 락 없는 별도 트랜잭션이라 그 사이 값이
+        바뀌면 그대로 덮어쓴다. `Node.pair_with` 를 태우는 줄을 지우면 여기가 빨개진다.
         """
         script = list(_CLAIM_SLOT_SCRIPT)
         # 잠근 노드가 **다른** 에어컨에 이미 물려 있다.
@@ -285,7 +284,7 @@ class TestTheBoundaryIsInTheWritingStatement:
 
 
 class TestTheLockOrderIsAircronsThenHubsThenNodes:
-    """⚠️ AB-BA 교착 방지 — `aircons → hubs → nodes` 순서를 **구조로** 못박는다.
+    """NOTE AB-BA 교착 방지 — `aircons → hubs → nodes` 순서를 **구조로** 못박는다.
 
     실 DB 그물(`tests/integration/test_postgres_device_repositories_db.py` 의
     `::test_pairing_and_delete_do_not_deadlock_on_aircons_and_nodes`)은 결과를 재지만,
@@ -364,6 +363,48 @@ class TestUnpairAllOnlyCountsWhatItUnpaired:
         assert params["hub_id"].default is inspect.Parameter.empty
 
 
+class TestTheSingleRowReadsCanBeTakenForUpdate:
+    """R 단건 슬롯의 `for_update` — 켰을 때 **실제로 `FOR UPDATE` 가 나가는가**.
+
+    기본값이 `False` 라 호출부 계약은 안 바뀐다. 켜는 자리는 오늘 없고, 이 슬롯들은
+    주변 `UnitOfWork` 세션에 합류하지 않아 락이 슬롯 밖으로 못 넘어간다 — 그 계약은
+    포트 `find` docstring 이 진다. 여기서 재는 것은 **인자가 문장에 도달하는가** 하나다.
+    """
+
+    def _statement(self, slot: str, **kwargs) -> str:
+        session = _RecordingSession([[_node_row()]])
+        repo = PostgresNodeRepository(_SessionFactory(session))
+        getattr(repo, slot)(**kwargs)
+        return _sql(session.statements[0])
+
+    def test_find_does_not_lock_by_default(self):
+        assert "FOR UPDATE" not in self._statement("find", node_id=uuid4())
+
+    def test_find_locks_when_asked(self):
+        assert "FOR UPDATE" in self._statement("find", node_id=uuid4(), for_update=True)
+
+    def test_find_by_does_not_lock_by_default(self):
+        assert "FOR UPDATE" not in self._statement("find_by", mac_address="AA:BB:CC:DD:EE:01")
+
+    def test_find_by_locks_when_asked(self):
+        assert "FOR UPDATE" in self._statement(
+            "find_by", mac_address="AA:BB:CC:DD:EE:01", for_update=True
+        )
+
+    @pytest.mark.parametrize("owner", [NodeRepository, PostgresNodeRepository, FakeNodeRepository])
+    @pytest.mark.parametrize("slot", ["find", "find_by"])
+    def test_the_argument_is_keyword_only_and_defaults_to_false(self, owner, slot):
+        """기본값이 뒤집히면 읽고 끝낼 자리까지 커밋 시점 락을 쥔다."""
+        param = inspect.signature(getattr(owner, slot)).parameters["for_update"]
+        assert param.default is False
+        assert param.kind is inspect.Parameter.KEYWORD_ONLY
+
+    @pytest.mark.parametrize("owner", [NodeRepository, PostgresNodeRepository, FakeNodeRepository])
+    def test_find_all_has_no_such_argument(self, owner):
+        """목록은 표시용이고 잠글 대상이 아니다 — 단건 R 둘만 받는다."""
+        assert "for_update" not in inspect.signature(getattr(owner, "find_all")).parameters
+
+
 class TestSlotsWithNoOccupantAreNotDeclared:
     """점유자 0인 슬롯은 다음 사람이 집어드는 함정이다 — 선언하지 않는다."""
 
@@ -397,10 +438,9 @@ class TestAdapterActuallyImplementsEverySlot:
             "find_unassigned_nodes",
             # 부분 유니크라 `find_by` 후보가 아니었다 — 원자 `claim_slot` 안으로 들어갔다.
             "find_node_by_aircon_and_type",
-            # 경계 술어 없는 페어링 쓰기. 남겨두면 이 판이 닫은 창이 그대로 다시 열린다.
+            # 경계 술어 없는 페어링 쓰기. 되살리면 `claim_slot` 이 닫는 창이 다시 열린다.
             "update_node_aircon",
-            # 부모 쪽(`AirconRepository.delete` · 구 `HubRepository.release`)이 흡수한
-            # 자식 정리 문장 둘.
+            # 부모 쪽(`AirconRepository.delete` · 허브 해제)이 흡수한 자식 정리 문장 둘.
             "clear_nodes_by_aircon",
             "clear_nodes_aircon_by_hub",
         ):
@@ -456,9 +496,8 @@ class TestSignaturesEncodeTheContract:
     def test_optional_filters_default_to_unset_not_none(self, owner, filter_name):
         """선택 필터의 기본값은 `UNSET`(술어 없음)이다 — `None` 은 SQL NULL 이라 뜻이 다르다.
 
-        2026-08-01 이전에는 `aircon_id` 의 기본값이 `None` 이었고 그게 곧 `IS NULL`
-        (미배정 풀)이었다. 필터를 셋으로 늘리면서 그 이중 의미가 갈렸다 — 되돌아가면
-        `find_all(store_id=s)` 가 조용히 "미배정만"으로 좁아진다.
+        기본값을 `None` 으로 두면 그것이 곧 `IS NULL`(미배정 풀)이라 두 뜻이 한 값에
+        겹친다 — `find_all(store_id=s)` 가 조용히 "미배정만"으로 좁아진다.
         """
         param = inspect.signature(getattr(owner, "find_all")).parameters[filter_name]
         assert param.default is UNSET, f"find_all: {filter_name} 기본값은 UNSET 이어야 한다"
