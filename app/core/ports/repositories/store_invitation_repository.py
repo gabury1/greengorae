@@ -201,6 +201,14 @@ class StoreInvitationRepository(Protocol):
         NOTE **`used_at`/`revoked_at` 축은 `IS NULL` 만 말할 수 있다.** `UNSET`(안 봄)과
         `None`(비었음) 둘뿐이라 "값이 있는 것만"은 표현 못 한다. 오늘 그걸 원하는 호출자가
         없어서 안 열었다 — 생기면 그때 어휘를 정해라(`store_scope.py` 의 3어휘가 정본이다).
+
+        NOTE **`for_update` 축은 안 연다.** 이 슬롯이 세는 것은 부분 UNIQUE
+        (`uq_store_invitations_open_per_store_role`)를 여러 행 걸쳐 훑는 목록이라, 잠글
+        대상이 "이 술어에 맞는 행 전부"가 된다 — 그중 실제로 고칠 행은 뒤따르는 `update`
+        호출마다 하나씩이고, 그 슬롯이 자기 락 술어(`id`)로 그 한 행만 다시 잡는다(위
+        NOTE). 여러 행을 미리 다 잠그는 것은 그 셋 중 나중 것들이 확정되기도 전에 앞의
+        것들을 커밋까지 묶어 두는 셈이라, 오늘 이 슬롯을 부르는 세 조립(발급·폐기·소비)
+        어디에도 그런 요구가 없다. 단건 R(`find_by`)만 이 인자를 받는다.
         """
         ...
 

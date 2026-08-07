@@ -62,6 +62,19 @@ class TestLockingIsAskedForExplicitly:
         assert "with_for_update()" in inspect.getsource(PostgresStoreRepository.update)
 
 
+class TestTheListSlotHasNoLockAxis:
+    """`find_all` 에는 `for_update` 를 안 판다 — 목록 전체를 미리 잠그는 요구가 없다.
+
+    고칠 자리는 단건 `find` 가 이미 `for_update` 로 연다. 목록이 같은 인자를 받으면 그
+    술어(`status`)에 걸리는 매장 전부를 한 호출로 커밋까지 묶는 셈이라, 점유자 없이 계약만
+    넓히는 함정이다(포트 docstring 의 NOTE).
+    """
+
+    @pytest.mark.parametrize("owner", _OWNERS)
+    def test_find_all_does_not_open_a_lock_axis(self, owner):
+        assert "for_update" not in inspect.signature(owner.find_all).parameters
+
+
 class TestStoreIsNotBoundToAStoreScope:
     """매장 자신은 매장 경계에 안 매달린다(03 규칙 4).
 

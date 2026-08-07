@@ -214,6 +214,25 @@ class TestTheLockArgumentReachesTheSql:
         assert repo.find_by(code_hash=CODE_HASH, for_update=True) is None
 
 
+class TestTheListSlotHasNoLockAxis:
+    """`find_all` 에는 `for_update` 를 안 판다 — 여러 행을 미리 잠그는 요구가 없다.
+
+    잠글 대상이 있는 것은 뒤따르는 `update` 호출 하나마다 그 락 술어(`id`)로 다시 잡는
+    한 행뿐이다(포트 docstring 의 NOTE). 이 목록이 미리 다 잠그면 나중 행이 확정되기도
+    전에 앞 행들을 커밋까지 묶어 둔다.
+    """
+
+    @pytest.mark.parametrize("owner", [StoreInvitationRepository, PostgresStoreInvitationRepository])
+    def test_find_all_does_not_open_a_lock_axis(self, owner):
+        assert "for_update" not in inspect.signature(owner.find_all).parameters
+
+    def test_calling_find_all_with_a_lock_axis_is_a_runtime_error(self):
+        session = _RecordingSession([[]])
+        repo = PostgresStoreInvitationRepository(_SessionFactory(session))
+        with pytest.raises(TypeError):
+            repo.find_all(store_id=uuid4(), for_update=True)
+
+
 class TestTheUpdateSlotLocksTheRowItRewrites:
     """U 슬롯의 락은 인자가 아니라 **슬롯이 진다** — read-modify-write 가 한 원자라서다."""
 

@@ -143,7 +143,11 @@ class TelemetryRepository(Protocol):
         ...
 
     def get_max_cmd_id(self) -> int:
-        """runtime.command_logs의 마지막 cmd_id (재시작 시 채번 이어가기용)."""
+        """runtime.command_logs의 마지막 cmd_id (재시작 시 채번 이어가기용).
+
+        NOTE **`for_update` 를 받지 않는다.** 집계(`MAX`)라 결과는 스칼라 하나고 잠글
+        대상 행이 없다 — 이 값으로 판정해 곧 되쓸 행이 이 슬롯 안에 없다.
+        """
         ...
 
     def settle(
@@ -190,7 +194,13 @@ class TelemetryRepository(Protocol):
         """
         ...
 
-    def get_command_logs(self, hub_id: str, limit: int = 50) -> list[CommandLog]: ...
+    def get_command_logs(self, hub_id: str, limit: int = 50) -> list[CommandLog]:
+        """그 허브의 명령 로그를 최신순으로 준다.
+
+        NOTE **`for_update` 를 받지 않는다.** 목록 조회다 — 잠글 대상이 "이 행"이 아니라
+        페이지 한 장이고, 읽고 버리는 자리라 이 값으로 곧 되쓰는 호출부가 없다.
+        """
+        ...
 
     def find_sensor_readings(
         self,
@@ -204,6 +214,9 @@ class TelemetryRepository(Protocol):
         행만 준다 — 정렬이 `measured_at DESC, id DESC` 라 튜플 `<` 가 그 방향이다.
         토큰을 푸는 일은 응용이 지고 저장소는 정렬 키만 받는다(저장소가 토큰 형식을 알
         이유가 없다).
+
+        NOTE **`for_update` 를 받지 않는다.** 목록 조회다 — 잠글 대상이 "이 행"이 아니라
+        페이지 한 장이고, 결과는 표시용이라 읽고 버리는 자리다.
 
         Raises:
             AppException(StoreErrorCode.STORE_NOT_FOUND): store_id의
