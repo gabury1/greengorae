@@ -8,10 +8,10 @@
   열리는데, 그 순서를 강제하는 것은 `execute` 의 문장 순서뿐이라 2·3 단계를 뒤집지 마라.
 - **상세를 커밋 전에 읽는다.** 커밋 뒤로 미루면 "상태는 바뀌었는데 응답이 500" 경로가
   열린다. 그 읽기가 안에 있어도 되는 것은 조회 슬롯이 주변 세션에 합류하기 때문이다.
-- 전에는 이 셋이 저장소 원자 하나(`WorkOrderRepository.close`) 안에 있었다. 묶인 이유가
-  원자성이 아니라 **트랜잭션 경계가 어댑터에만 있어서**였고, 그 결과 저장소가 남의
-  애그리거트(`stores`)를 잠그고 리터럴과 비교한 뒤 상태를 직접 썼다 — 엔티티도 어휘도
-  안 거쳤다. `UnitOfWork` 가 그 조율을 제자리로 돌렸다.
+- **이 시각(`clock`)은 저장되지 않는다** — `WorkOrder.complete` 가 요구하는 `now` 를
+  채우지만 저장소는 그 값을 `.values()` 에 안 넣고 `func.now()`(DB 시계)를 찍는다
+  (규약 §6 판정 (c)). `Store.activate` 쪽도 같다 — 매장 U 슬롯이 `updated_at=func.now()`
+  다.
 """
 
 from datetime import datetime
@@ -41,13 +41,9 @@ class CompleteWorkOrderUsecase:
         self.store_repository = store_repository
         self.work_order_queries = work_order_queries
         self.unit_of_work = unit_of_work
-        # NOTE 이 시각은 **저장되지 않는다.** `WorkOrder.complete` 가 요구하는 `now` 를
-        # 채우지만 저장소는 그 값을 `.values()` 에 안 넣고 `func.now()`(DB 시계)를 찍는다
-        # (규약 §6 판정 (c)). `Store.activate` 쪽도 같다 — 매장 U 슬롯이
-        # `updated_at=func.now()` 다.
         self.clock = clock
 
-    def execute(self, work_order_id: UUID) -> WorkOrderCloseResult:
+    def execute(self, *, work_order_id: UUID) -> WorkOrderCloseResult:
         """작업서를 완료로 닫고, 딸린 매장 승격까지 한 트랜잭션으로 끝낸다.
 
         1. `UnitOfWork` 로 트랜잭션을 연다 — 잠그는 순서는 work_orders → stores
@@ -69,10 +65,12 @@ class CompleteWorkOrderUsecase:
             AppException(OpsErrorCode.WORK_ORDER_ALREADY_CLOSED): 이미 닫힌 작업서일 때(409).
                 둘 다 블록을 롤백시킨다 — 전이도 승격도 되돌아간다.
         """
+
         now = self.clock()
 
         # 1 트랜잭션을 연다 — 이 안에서 전이·승격·재조회가 한 덩어리로 돈다.
         with self.unit_of_work:
+
             # 2 작업서를 닫는다 — 닫을 수 있나는 엔티티가 판정한다.
             order = self.work_order_repository.update(work_order_id, lambda o: o.complete(now=now))
 
@@ -102,13 +100,10 @@ class CompleteWorkOrderUsecase:
         work_orders → stores 다(클래스 docstring).
 
         승격 대상이 아니면 U 슬롯을 **아예 안 부른다.** 그 슬롯이 통짜 UPDATE 라 부르는
-        것만으로 `stores.updated_at` 이 움직이기 때문이다. 전에는 `values(status="ACTIVE")`
-        한 컬럼만 써서 **승격이 일어나도 `updated_at` 이 안 움직였다.**
+        것만으로 `stores.updated_at` 이 움직이기 때문이다.
 
         읽기부터 잠근다(`for_update=True`). 승격을 건너뛰는 갈래도 커밋까지 그 행을 쥐는
         대가를 치르지만, 그래야 이 판정과 U 슬롯의 락 SELECT 가 **같은 값을 본다.**
-        전에는 잠그지 않아 두 문장 사이에 매장이 중지될 수 있었고, 그 창을 막는 것은
-        `Store.open_first_time` 의 재판정뿐이었다.
 
         Args:
             store_id: 방금 닫은 작업서가 가리키는 매장.

@@ -1,4 +1,24 @@
-"""HubRepository 포트의 Postgres 구현 어댑터."""
+"""adapters/outbound · PostgresRepository — `HubRepository` 의 Postgres 구현.
+
+`hubs` 한 행을 MAC 자연키로 upsert 하고(`announce`), 매장 경계 안/밖에서 되찾고
+(`find`·`find_by`·`find_all`), 잠가서 전이시킨다(`update`). 돌려주는 것은 `Hub`
+**엔티티**이고, 화면이 쓰는 조인 투영은 이 파일이 아니라 조회 구현이 진다.
+
+- `HubRepository`(`ports/repositories/hub_repository.py`)의 유일한 구현이다.
+- **업무 판정을 하지 않는다.** 규칙은 위층이 이미 걸었고 여기는 Row ↔ 엔티티 변환과
+  왕복만 한다. 예외처럼 보이는 lazy 오프라인 판정도 규칙 자체는 도메인
+  `OfflineStatusService` 가 소유하고, 이 파일은 그것을 표시 갈래에만 태운다
+  (`_displayed_hub`).
+- 주요 협력자: container 소유의 단일 `sessionmaker`(주입) · `OfflineStatusService`
+  (오프라인 임계의 기본값과 판정 규칙 소유 — 이 어댑터는 임계 초 수만 주입받아 운영
+  튜닝을 연다) · `device_row_converters`(Row → 엔티티) · `HubRow`/`NodeRow`(저장 매핑).
+
+NOTE **R 슬롯은 `read_tx()` 로 합류하지 않는다.** 읽기는 `session_factory()` 를 직접
+열므로 주변 `UnitOfWork` 세션 밖에서 돈다 — 그래서 `find`/`find_by` 의
+`for_update=True` 는 그 세션이 닫히며 락이 풀려 **오늘은 아무것도 안 잠근다**(포트
+docstring 의 NOTE). 실제로 잠그려면 이 배선부터 바꿔야 하고, 그것은 "어느 헬퍼를
+쓰는지가 곧 읽기/쓰기 구분" 이라는 아래 규율과 함께 판단할 일이다.
+"""
 
 from __future__ import annotations
 
@@ -11,7 +31,7 @@ from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.common.error import AppException, DeviceErrorCode
-from app.core.adapters.outbound.persistence.device_row_converters import (
+from app.core.adapters.outbound.persistence.support.device_row_converters import (
     to_displayed_hub,
     to_hub,
 )
@@ -22,7 +42,6 @@ from app.core.adapters.outbound.persistence.orm.device import (
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.store_scope import ANY_STORE, AnyStore
-from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.services.device.offline_status_service import OfflineStatusService
 
@@ -30,30 +49,27 @@ from app.core.domain.services.device.offline_status_service import OfflineStatus
 class PostgresHubRepository(HubRepository):
     """엔진 대신 container 소유의 단일 `sessionmaker`를 주입받는다(auth 저장소와 동형).
 
-    메서드 하나 = `Session` 하나(open → commit/rollback → close) — 구 "메서드=
-    트랜잭션"(`engine.begin()`/`engine.connect()`) 경계를 그대로 보존한다. 쓰기
-    메서드는 `write_tx()`(persistence/write_tx.py)로 열어 정상 종료 시 커밋하고,
-    읽기 메서드는 `session_factory()`를 직접 열어 커밋 없이 `with` 종료 시
-    Session.close()의 암묵적 rollback으로 닫힌다 — 메서드가 어느 헬퍼를 쓰는지가
-    곧 그 메서드의 읽기/쓰기 구분이다.
+    메서드 하나 = `Session` 하나(open → commit/rollback → close). 쓰기 메서드는
+    `write_tx()`(persistence/write_tx.py)로 열어 정상 종료 시 커밋하고, 읽기 메서드는
+    `session_factory()`를 직접 열어 커밋 없이 `with` 종료 시 Session.close()의 암묵적
+    rollback으로 닫힌다 — 메서드가 어느 헬퍼를 쓰는지가 곧 그 메서드의 읽기/쓰기
+    구분이다.
     순수 CRUD·단건 SELECT는 SQLAlchemy Core `select()`/`insert()`/`update()`
     표현식(ORM 엔티티 `__table__`)으로 수행한다. upsert는 Postgres dialect
     `pg_insert().on_conflict_do_update()` 표현식으로 수행한다 — raw `text()`는 없다.
     예외는 `update`(U 슬롯) 하나로, 대상 행을 먼저 `SELECT … FOR UPDATE` 로 잠근 뒤
     같은 `write_tx` 안에서 후속 문장을 발행한다.
 
-    `NodeRow.__table__`을 **읽기용으로만** 쓴다(node_count 상관 서브쿼리). 한때는
-    쓰기용이기도 했다 — 원자 `release` 가 자식 노드의 `aircon_id` 를 여기서 풀었고,
-    그 근거는 "원자성이 컬럼 소유권보다 위"였다("메서드 하나 = Session 하나"라 두
-    포트로 가르면 트랜잭션이 갈렸다). **그 전제가 2026-08-02 에 사라졌다** —
-    `UnitOfWork`(`ports/unit_of_work.py`)가 트랜잭션 경계를 지므로 두 포트로 갈라도
-    한 트랜잭션이다. 그래서 nodes 쓰기는 `NodeRepository.unpair_all` 로 돌아갔고
-    조율은 `HubService.unregister` 가 진다. (`AirconRepository.delete` 는 같은 재측정을
-    받고도 안 갈렸다 — 그쪽은 락 순서 때문이다. 그 docstring 참조.)
-    ORM 테이블은 독립성 계약 노드가 아니므로 남은 읽기는 저장소 교차가 아니다 —
-    나열된 것은 `postgres_*` 모듈이고 `orm/*` 은 공유 헬퍼라 명시적으로 빠져 있다.
-    선례는 `postgres_node_repository` 의
-    `HubRow` 읽기다.
+    `NodeRow.__table__`을 **읽기용으로만** 쓴다(node_count 상관 서브쿼리). nodes 쓰기는
+    `NodeRepository.unpair_all` 이 지고 그 조율은 `HubService.unregister` 의
+    `UnitOfWork` 블록이 진다 — 여기서 nodes 를 쓰면 트랜잭션 경계가 어댑터 안으로
+    내려온 것이고, `tests/unit/test_hub_repository_contract.py` 가 nodes 테이블을 향한
+    UPDATE 구문이 이 파일에 없음을 확인해 그것을 잰다.
+    (그 검사가 소스 문자열을 훑으므로 여기에 그 구문을 **글자 그대로 적으면 안 된다** —
+    주석이 검사를 깨뜨린다.)
+    ORM 테이블은 독립성 계약 노드가 아니므로 이 읽기는 저장소 교차가 아니다 —
+    import-linter 에 나열된 것은 `postgres_*` 모듈이고 `orm/*` 은 공유 헬퍼라 명시적으로
+    빠져 있다. 선례는 `postgres_node_repository` 의 `HubRow` 읽기다.
 
     노드 임계(`offline_threshold_seconds`)는 받지 않는다 — 여기서 세우는 엔티티는 Hub
     뿐이라 `hub_offline_threshold_seconds` 하나만 쓴다. 안 쓰는 인자를 계속 받으면
@@ -66,8 +82,6 @@ class PostgresHubRepository(HubRepository):
         hub_offline_threshold_seconds: int = OfflineStatusService.HUB_OFFLINE_THRESHOLD_SECONDS,
     ):
         self.session_factory = session_factory
-        # 오프라인 판정 임계 — 운영 튜닝용 주입값(기본값·판정 규칙은 도메인
-        # OfflineStatusService 소유). 허브=heartbeat 주기.
         self.hub_offline_threshold_seconds = hub_offline_threshold_seconds
 
     # ------------------------------------------------------------------ #
@@ -85,8 +99,7 @@ class PostgresHubRepository(HubRepository):
         그대로 응답 본문이 된다(`find_all` → `GET /stores/{id}/hubs` ·
         `GET /hubs/unregistered`, `find_by` → `POST /stores/{id}/hubs` — `hub_service.
         register` 가 이 엔티티의 사본을 그대로 싣는다). 여기서 표시 판정을 걷으면 화면의
-        오프라인 표시가 사라진다 — 그건 이 항목의 범위가 아니다(표시 갈래를 조회 포트로
-        옮기는 것은 별건이다).
+        오프라인 표시가 사라진다 — 표시 갈래를 조회 포트로 옮기는 것은 별건이다.
         쓰기로 되돌아가는 경로(U 의 복원)와 판정 입력이 되는 `find` 는 `_hub` 를 쓴다.
         `find_by` 는 소비자가 둘이라 갈래가 섞인다 — `register`(표시, 위)와
         `DeviceRegistrationService.upsert_node`(판정: 허브 존재 확인 후 `hub.id` 만 쓴다).
@@ -98,7 +111,7 @@ class PostgresHubRepository(HubRepository):
     def _node_count() -> object:
         # node_count 상관 스칼라 서브쿼리: (SELECT count(*) FROM nodes n WHERE n.hub_id = h.id).
         # nodes만 FROM에 두면 바깥 hubs.c.id 참조가 자동 correlate 되어 허브당 노드 수를
-        # 계산한다(구 raw text와 동일 SQL). 허브 목록·단건·미등록 3곳이 공유.
+        # 계산한다. 허브 목록·단건·미등록 3곳이 공유.
         nodes = NodeRow.__table__
         hubs = HubRow.__table__
         return (
@@ -120,9 +133,9 @@ class PostgresHubRepository(HubRepository):
         # 도입해도 저장소는 손대지 않는다.
         hubs = HubRow.__table__
         nodes = NodeRow.__table__
-        # `id` 는 엔티티 값(`uuid7()`)이다 — 전에는 여기만 DB `gen_random_uuid()`(uuid4)라
-        # 다른 11개 엔티티와 PK 생성 규칙이 갈려 있었다.
-        # 시각 셋은 엔티티 값이 아니라 `now()` 다 — 포트 docstring 의 ⚠️ 참조(§6 판정).
+        # `id` 는 엔티티 값(`uuid7()`)이다 — DB 기본값(`gen_random_uuid()`)에 맡기면 이
+        # 테이블만 PK 생성 규칙이 갈린다.
+        # 시각 셋은 엔티티 값이 아니라 `now()` 다 — 포트 docstring 의 NOTE 참조(§6 판정).
         stmt = pg_insert(hubs).values(
             id=hub.id,
             name=hub.name,
@@ -133,10 +146,10 @@ class PostgresHubRepository(HubRepository):
             created_at=func.now(),
             updated_at=func.now(),
         )
-        # ⚠️ 여기에 엔티티 필드를 더 넣지 마라. 이미 등록된 허브가 하트비트를 보냈을 때
-        #    `store_id`(엔티티는 없다)·`name`(운영자가 바꾼 것)·`created_at` 을 되쓰면
-        #    **매장에서 떨어지거나 이름이 MAC 으로 되돌아간다.** 갱신하는 것은
-        #    "살아 있음이 바꾸는 것"뿐이다.
+        # NOTE 여기에 엔티티 필드를 더 넣지 마라. 이미 등록된 허브가 하트비트를 보냈을 때
+        #      `store_id`(엔티티는 없다)·`name`(운영자가 바꾼 것)·`created_at` 을 되쓰면
+        #      **매장에서 떨어지거나 이름이 MAC 으로 되돌아간다.** 갱신하는 것은
+        #      "살아 있음이 바꾸는 것"뿐이다.
         stmt = stmt.on_conflict_do_update(
             index_elements=[hubs.c.mac_address],
             set_={
@@ -149,7 +162,7 @@ class PostgresHubRepository(HubRepository):
             row = session.execute(stmt).mappings().first()
             # node_count 상관 서브쿼리는 RETURNING에서 대상 행에 correlate되지 않으므로
             # (SQLAlchemy가 hubs를 서브쿼리 FROM에 끌어와 cartesian) 동일 트랜잭션에서
-            # 값 동일한 count를 별도 조회해 채운다(구 RETURNING 서브쿼리와 결과 동일).
+            # 값 동일한 count를 별도 조회해 채운다.
             node_count = session.execute(
                 select(func.count()).select_from(nodes).where(nodes.c.hub_id == row["id"])
             ).scalar_one()
@@ -161,7 +174,13 @@ class PostgresHubRepository(HubRepository):
     # R                                                                    #
     # ------------------------------------------------------------------ #
 
-    def find(self, *, store_id: UUID | AnyStore, hub_id: UUID) -> Optional[Hub]:
+    def find(
+        self,
+        *,
+        store_id: UUID | AnyStore,
+        hub_id: UUID,
+        for_update: bool = False,
+    ) -> Optional[Hub]:
         # store_id=UUID  : 테넌트(매장) 경계 안에서만 조회 → 타 매장 자원 접근 차단.
         # store_id=ANY_STORE: 매장 경계 없이 전역 조회 — MQTT 발행 토픽을 위한
         #   hub_id→MAC 해석(HubService.resolve_mac)용. 기본값이 없어서 "경계 없음"을
@@ -170,31 +189,40 @@ class PostgresHubRepository(HubRepository):
         criteria = [hubs.c.id == hub_id]
         if store_id is not ANY_STORE:
             criteria.append(hubs.c.store_id == store_id)
+        statement = select(hubs, self._node_count()).where(*criteria)
+        if for_update:
+            # 고칠 셈으로 읽는 자리 — 커밋까지 이 행을 쥔다는 것이 포트 계약이다.
+            # NOTE 아래는 `read_tx()` 가 아니라 자기 읽기 세션이라 주변 `UnitOfWork` 밖에서
+            #      열린다 — `with` 가 끝나며 락이 풀리므로 오늘 이 켜기는 무효다
+            #      (모듈 docstring 의 NOTE).
+            statement = statement.with_for_update()
         with self.session_factory() as session:
             # `.first()` 가 아니라 `.one_or_none()` — 이 슬롯은 "단건"을 반환형(`| None`)으로
             # 주장하고, 그 주장을 지지하는 것은 PK 유일성뿐이다. `.first()` 는 2행이 나와도
             # 첫 번째를 조용히 돌려주므로 주장이 깨져도 아무도 모른다.
-            row = session.execute(select(hubs, self._node_count()).where(*criteria)).mappings().one_or_none()
+            row = session.execute(statement).mappings().one_or_none()
         if row is None:
             return None
         # 저장값 그대로 — 이 결과가 페어링·작업서 검증의 판정 입력이다.
         return self._hub(row)
 
-    def find_by(self, *, mac_address: str) -> Optional[Hub]:
+    def find_by(self, *, mac_address: str, for_update: bool = False) -> Optional[Hub]:
         hubs = HubRow.__table__
+        statement = select(hubs).where(hubs.c.mac_address == mac_address)
+        if for_update:
+            # 고칠 셈으로 읽는 자리 — 커밋까지 이 행을 쥔다는 것이 포트 계약이다.
+            # NOTE 행이 없으면 잠기는 것도 없다(0행 락 반증, 포트 docstring). 그리고
+            #      아래 세션은 주변 `UnitOfWork` 밖이라 오늘은 켜도 무효다.
+            statement = statement.with_for_update()
         with self.session_factory() as session:
             # `.one_or_none()` — `uq_hubs_mac_address`(조건 없는 전면 유니크, NOT NULL
             # 컬럼)가 단건을 보장한다. 그 보장이 무너지는 날 `.first()` 는 두 행 중
             # 아무거나 조용히 돌려주고, 반환형의 `| None` 이 거짓말이 된다.
-            row = (
-                session.execute(select(hubs).where(hubs.c.mac_address == mac_address))
-                .mappings()
-                .one_or_none()
-            )
+            row = session.execute(statement).mappings().one_or_none()
         if row is None:
             return None
         # 표시 변환 — `hub_service.register` 가 이 엔티티를 읽어 화면에 보이던 상태를
-        # 그대로 판정에 쓴다(node_count 는 채우지 않는다 — 구 `find_hub_by_mac` 과 동일).
+        # 그대로 판정에 쓴다(node_count 는 채우지 않는다).
         return self._displayed_hub(row)
 
     def find_all(self, *, store_id: UUID | None | AnyStore) -> list[Hub]:
@@ -260,26 +288,21 @@ class PostgresHubRepository(HubRepository):
             #     **키만** 읽는다 — 값 표현식은 안 본다. 아래 `updated_at` 의 예외가
             #     래칫에 안 걸리는 이유다).
             #
-            #     ⚠️ `updated_at` 만 엔티티 값이 아니라 **DB 시계**(`func.now()`)다.
+            #     NOTE `updated_at` 만 엔티티 값이 아니라 **DB 시계**(`func.now()`)다.
             #     같은 컬럼을 하트비트 경로(`announce`)가 `now()` 로 찍고 있고,
             #     `hubs.updated_at` 은 DTO 없이 그대로 나가는 wire 값이라 여기서 앱 시계를
             #     쓰면 **한 컬럼이 두 시계로 갈린다**(포트 `announce` docstring 이 그것을
-            #     금지한다). 구 `update_hub_store`/`update_hub_name` 도 둘 다
-            #     `updated_at=func.now()` 였다 — 이 슬롯화는 그 값을 안 건드린다.
-            #     clock 주입 방식은 P1-b 에서 정해졌고(`app/common/clock.py`), 그 §6 의
-            #     판정은 **`hubs.updated_at` 은 DB 시계 유지**다((c) 위반). 즉 "나중에 앱
-            #     시계로 통일한다"가 아니라 여기가 종착지다 — 옮기려면 announce 경로와
-            #     wire 노출을 먼저 없애야 한다.
+            #     금지한다). clock 규약(`app/common/clock.py`) §6 의 판정도 **`hubs.updated_at`
+            #     은 DB 시계 유지**다((c) 위반). 즉 "나중에 앱 시계로 통일한다"가 아니라
+            #     여기가 종착지다 — 옮기려면 announce 경로와 wire 노출을 먼저 없애야 한다.
             #     대가: mutate 가 아무것도 안 바꿔도 `updated_at` 이 움직인다(파일럿이
             #     Aircon 에서 정지시킨 "무변경 PATCH" 성질이 Hub 엔 아직 없다).
-            #     ⚠️ **"호출자가 하나뿐이라 도달 경로가 없다"는 근거는 2026-08-02 에 거짓이
-            #     됐다** — 해제(`HubService.unregister`)가 두 번째 호출자로 들어왔다. 지금
-            #     이 대가가 안 드러나는 근거는 개수가 아니라 **락 술어**다: 두 호출자 다
-            #     `store_id` 경계를 락 술어에 함께 걸어(등록은 `IS NULL`, 해제는 그 매장),
-            #     콜백이 그 컬럼을 반드시 바꾸는 행만 잠근다. 이미 그 상태인 행은 (1)에서
-            #     0행이라 404 로 끝나고 UPDATE 까지 못 온다. 그래서 경계 없는 arm 을 여는
-            #     순간(예: `store_id=ANY_STORE` 로 잠그는 mutate) 이 대가가 살아난다.
-            #     U 의 호출자를 다시 세는 명령:
+            #     NOTE 그 대가가 오늘 안 드러나는 근거는 **호출자 수가 아니라 락 술어**다:
+            #     등록·해제 두 호출자 다 `store_id` 경계를 락 술어에 함께 걸어(등록은
+            #     `IS NULL`, 해제는 그 매장), 콜백이 그 컬럼을 반드시 바꾸는 행만 잠근다.
+            #     이미 그 상태인 행은 (1)에서 0행이라 404 로 끝나고 UPDATE 까지 못 온다.
+            #     그래서 경계 없는 arm 을 여는 순간(예: `store_id=ANY_STORE` 로 잠그는
+            #     mutate) 이 대가가 살아난다. U 의 호출자를 다시 세는 명령:
             #         grep -rn "hub_repository\.update(" app/ --include=*.py
             row = (
                 session.execute(

@@ -131,7 +131,7 @@ def store_fixture(engine):
 def _repo(engine):
     from sqlalchemy.orm import sessionmaker
 
-    from app.core.adapters.outbound.persistence.postgres_work_order_repository import (
+    from app.core.adapters.outbound.persistence.repositories.postgres_work_order_repository import (
         PostgresWorkOrderRepository,
     )
 
@@ -145,7 +145,7 @@ def _queries(engine):
     """
     from sqlalchemy.orm import sessionmaker
 
-    from app.core.adapters.outbound.persistence.postgres_work_order_queries import (
+    from app.core.adapters.outbound.persistence.queries.postgres_work_order_queries import (
         PostgresWorkOrderQueries,
     )
 
@@ -167,13 +167,13 @@ class _Closers:
     def __init__(self, engine, clock=None):
         from sqlalchemy.orm import sessionmaker
 
-        from app.core.adapters.outbound.persistence.postgres_store_repository import (
+        from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import (
             PostgresStoreRepository,
         )
-        from app.core.adapters.outbound.persistence.postgres_work_order_queries import (
+        from app.core.adapters.outbound.persistence.queries.postgres_work_order_queries import (
             PostgresWorkOrderQueries,
         )
-        from app.core.adapters.outbound.persistence.postgres_work_order_repository import (
+        from app.core.adapters.outbound.persistence.repositories.postgres_work_order_repository import (
             PostgresWorkOrderRepository,
         )
         from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import (
@@ -203,7 +203,7 @@ _OUTCOME_BY_CODE = {
 
 def _run_close(usecase, work_order_id):
     try:
-        return usecase.execute(work_order_id)
+        return usecase.execute(work_order_id=work_order_id)
     except AppException as exc:
         # 실패 갈래는 예외로 나가므로 상세도 매장 상태도 없다 — 코드만 담아 되돌린다.
         return WorkOrderCloseResult(
@@ -656,7 +656,7 @@ def test_w17_find_restores_the_whole_entity_including_updated_at(engine, store_f
     그리고 View 가 아니라 **엔티티**라야 판정 메서드를 부를 수 있다 — 마지막 두 줄이
     그것을 잰다(View 는 `status` 를 문자열로 실어 `can_complete()` 가 없다).
     """
-    from app.core.adapters.outbound.persistence.work_order_projections import (
+    from app.core.adapters.outbound.persistence.support.work_order_projections import (
         _WORK_ORDER_SELECT_COLUMNS,
     )
 
@@ -876,7 +876,7 @@ def test_w22_a_failed_promotion_rolls_back_the_work_order_transition(engine, sto
     # 여기가 **매장 커미셔닝 경로**다 — 깨진 schedule 이 막는 다섯 중 하나이고,
     # 2026-08-05 부터 다섯이 같은 코드를 낸다(`_store` 한 자리에서 번역한다).
     with pytest.raises(AppException) as exc:
-        _Closers(engine).complete.execute(created.id)
+        _Closers(engine).complete.execute(work_order_id=created.id)
     assert exc.value.error_code is StoreErrorCode.STORE_SCHEDULE_CORRUPTED
 
     with engine.connect() as conn:

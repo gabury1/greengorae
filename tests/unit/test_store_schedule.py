@@ -683,5 +683,3 @@ def test_P2_24h_close_always_occupied() -> None:
     now = datetime(2026, 7, 8, 23, 59, tzinfo=KST)  # 수요일 23:59
     state = resolve_schedule_state(schedule, [], now)
     assert state.occupied is True
-
-

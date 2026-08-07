@@ -17,7 +17,7 @@ from app.common.dependencies import (
     get_update_dashboard_membership_usecase,
     get_update_dashboard_member_usecase,
 )
-from app.common.error import AppException, MemberErrorCode
+from app.common.error import AppException, MemberErrorCode, MembershipErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.ports.external.dashboard_auth import DashboardSession
@@ -229,9 +229,7 @@ def test_user_detail_patch_and_delete_routes():
 
 
 def test_self_lockout_error_returns_403_envelope():
-    client = build_client(
-        update_member=FakeUpdateUser(error=MemberErrorCode.SELF_LOCKOUT_FORBIDDEN)
-    )
+    client = build_client(update_member=FakeUpdateUser(error=MemberErrorCode.SELF_LOCKOUT_FORBIDDEN))
 
     response = client.patch(f"/api/v1/dashboard/users/{MEMBER_ID}", json={"is_platform_admin": False})
 
@@ -272,7 +270,7 @@ def test_membership_routes_and_owner_transfer():
 
 def test_last_owner_archive_error_returns_409_envelope():
     client = build_client(
-        update_membership=FakeUpdateMembership(error=MemberErrorCode.LAST_OWNER_FORBIDDEN)
+        update_membership=FakeUpdateMembership(error=MembershipErrorCode.LAST_OWNER_FORBIDDEN)
     )
 
     response = client.patch(

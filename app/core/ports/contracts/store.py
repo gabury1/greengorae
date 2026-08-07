@@ -53,7 +53,7 @@ class BusinessHoursOverrideView(BaseModel):
 class BusinessHoursView(BaseModel):
     """`stores.business_hours` JSONB 투영.
 
-    ⚠️ **검증기를 두지 않고 전 필드에 기본값을 둔다.** 이 컬럼은 스키마 없는 JSONB 라
+    NOTE **검증기를 두지 않고 전 필드에 기본값을 둔다.** 이 컬럼은 스키마 없는 JSONB 라
     `{}`·`weekly: null`·키가 빠진 요일 같은 모양이 저장돼 있을 수 있다. 규칙을 조이면
     그 옛 값을 읽는 순간 조회가 통째로 터진다 — 전에 실제로 그랬다(`{}` 를 넣으면
     `GET /mobile/settings` 가 500 이었고, 방어라고 적힌 상수는 반대편 쓰기 경로에
@@ -80,7 +80,7 @@ class StoreStatusSnapshotView(BaseModel):
     store_name: str
     # 어휘로 든다 — DB 가 `ck_stores_status` CHECK 로 이 넷을 강제하므로 저장된 옛 값이
     # 어휘 밖일 수 없다(`View.md` §7 이 경계하는 상황이 성립하지 않는다). 읽기 모델
-    # `AuthStore.status` 가 이미 같은 모양이다.
+    # `SessionStoreView.status` 가 이미 같은 모양이다.
     store_status: StoreStatus
     active_policy_exists: bool
     policy_min_c: Optional[float] = None
@@ -108,7 +108,7 @@ class RecentEventSourceView(BaseModel):
 
     NOTE 명령의 종류·상태·화자(`command_type`·`command_status`·`command_source`)는 **일부러
     안 싣는다.** 앞의 둘은 조회가 이미 `WHERE` 로 걸러 실어 봐야 상수이고, 화자는 매장에
-    안 드러내기로 했다(2026-08-03) — 피드는 명령을 누가 냈든 "자동제어가" 로 쓴다.
+    안 드러내기로 했다 — 피드는 명령을 누가 냈든 "자동제어가" 로 쓴다.
     프로덕션 실측으로는 표시 대상 674건 중 639건이 우리 쪽 원격 조작(`MANUAL`)이다.
     화자를 가르기로 하면 이 셋이 아니라 `command_source` 하나만 되살리면 된다.
     """

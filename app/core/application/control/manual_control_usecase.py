@@ -7,6 +7,10 @@
 - 대상 조회 → 페이로드 확정 → 레코드 생성 → 허브 발행 → 상태 확정 순으로 간다.
 - 상태 전이 판정은 `DeviceCommand` 엔티티가 진다. 여기서는 그 거절을 받아 화면에 뭐라고
   답할지만 정한다.
+- 주요 협력자: `DeviceCommandRepository`(정본 — 상태를 바꾸는 쓰기), `DeviceCommandQueries`
+  (조회 — 조인 투영. 한 어댑터가 둘 다 만족해도 계약은 갈라 받는다), `CommandService`
+  (허브 발행), `clock`(발행·확정에 쓸 시각 — `device_commands` 컬럼엔 저장되지 않고
+  `DeviceCommand.issue` 팩토리가 요구해서만 읽는다).
 - NOTE **트랜잭션을 열지 않는데 쓰기가 둘이다**(생성 · 확정). 그래서 "명령은 나갔는데
   기록은 PENDING" 창이 실재한다 — 발행이 그 사이에 있어 한 트랜잭션으로 묶을 수도 없다
   (외부로 나간 것은 롤백되지 않는다). 하나로 묶는 판은 별건이다.
@@ -60,14 +64,9 @@ class ManualControlUsecase:
         command_service: CommandService,
         clock: Callable[[], datetime] = utc_now,
     ):
-        # 정본(상태를 바꾸는 것)과 조회(조인 투영)를 서로 다른 포트로 받는다 — 한 어댑터가
-        # 둘을 함께 만족해도 계약은 갈라 둔다.
         self.device_command_repository = device_command_repository
         self.device_command_queries = device_command_queries
         self.command_service = command_service
-        # NOTE 여기서 읽은 값은 `device_commands` 의 어느 컬럼에도 저장되지 않는다 —
-        # `created_at` 은 `server_default now()`, `expires_at` 은 어댑터의 `now() + TTL` 로
-        # 둘 다 DB 시계다. `DeviceCommand.issue` 가 `now` 를 요구해 읽을 뿐이다.
         self.clock = clock
 
     async def execute(
@@ -206,5 +205,3 @@ class ManualControlUsecase:
     def _observe(event: str, message: str, **payload) -> None:
         """관측 payload 를 한 모양으로 싣는다 — 흐름 한가운데서 18줄을 먹던 것을 한 줄로."""
         logger.info(message, extra={"_obs": {"event": event, "log_group": "control", "payload": payload}})
-
-

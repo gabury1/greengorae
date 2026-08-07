@@ -1,6 +1,13 @@
-"""domain/models — store 도메인의 어휘: 매장 생애주기 상태.
+"""domain · Enum — 매장 생애주기 상태.
 
-`stores.status` 컬럼이 담는 값의 정본. 저장소·응답 어디서 읽든 이 어휘를 거친다.
+매장 한 곳이 지금 어느 단계에 있는지를 가르는 어휘. `stores.status` 컬럼이 담는 값의
+정본이고, 저장소·응답 어디서 읽든 이 어휘를 거친다.
+
+- 준비 중(ONBOARDING)에서 출발해 운영 중·중지를 오가고, 보관 종료(ARCHIVED)가 종착이다.
+  "이 상태에서 저 상태로 갈 수 있나"는 여기가 아니라 엔티티(`Store.can_activate` 등)가 진다.
+- 저장 제약과 짝이다 — `ck_stores_status`(어댑터 `persistence/orm/store.py`)가 같은 네 값을
+  들고 있다. 값을 더하거나 빼면 두 곳을 함께 고친다.
+- 두 술어(`is_controllable`·`is_connectable`)를 어휘가 진다. 이유는 각 술어 docstring에 있다.
 """
 
 from enum import StrEnum
@@ -35,9 +42,9 @@ class StoreStatus(StrEnum):
         점주가 합류할 수 있다. 중지·보관 종료된 매장에는 새 사람을 붙이지 않는다.
 
         **술어가 enum 에 있는 이유**: 같은 판정을 엔티티(`Store`)와 읽기 모델
-        (`AuthStore`) 둘 다 해야 한다. 읽기 모델에는 메서드가 없고 enum 만 있어서, 술어를
+        (`SessionStoreView`) 둘 다 해야 한다. 읽기 모델에는 메서드가 없고 enum 만 있어서, 술어를
         엔티티에만 두면 읽는 쪽이 `("ACTIVE", "ONBOARDING")` 을 손으로 다시 적는다 —
-        실제로 그렇게 두 벌이 됐다(2026-08-04 에 모았다).
+        실제로 그렇게 두 벌이 났던 자리다.
         `AirconStatus.is_operable` · `DeviceStatus.can_receive_command` 가 같은 판례다.
         """
         return self in (StoreStatus.ACTIVE, StoreStatus.ONBOARDING)

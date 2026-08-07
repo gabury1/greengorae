@@ -23,4 +23,3 @@ class DashboardSavingsEstimate(BaseModel):
     basis: str
     # 실계량 여부: True면 실측 전력, False면 정격기반 추정 — 신뢰도 해석의 분기점.
     is_metered: bool
-

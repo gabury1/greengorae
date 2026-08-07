@@ -24,7 +24,7 @@ from app.common.dependencies import resolve_mobile_session_usecase
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.adapters.outbound.auth.jwt_auth_token_service import JwtAuthTokenService
-from app.core.adapters.outbound.persistence.postgres_auth_queries import PostgresAuthQueries
+from app.core.adapters.outbound.persistence.queries.postgres_session_queries import PostgresSessionQueries
 from app.core.application.auth import ResolveMobileSessionUsecase
 from app.core.ports.external.auth_token import AccessTokenClaims
 
@@ -104,7 +104,7 @@ def client():
         _seed(conn, MEMBER_B, STORE_B, MEMBERSHIP_B, "사장B")
 
     usecase = ResolveMobileSessionUsecase(
-        PostgresAuthQueries(sessionmaker(create_engine(DB_URL))),
+        PostgresSessionQueries(sessionmaker(create_engine(DB_URL))),
         _tokens,
     )
     app = FastAPI()

@@ -327,12 +327,19 @@ class TestWhyUnreachable:
                 "그런 에어컨이 없거나 남의 매장 것이다",
             ),
             (
-                dict(aircon_found=True, aircon_status="INACTIVE", ir_node_status="ONLINE", hub_status="ONLINE"),
+                dict(
+                    aircon_found=True, aircon_status="INACTIVE", ir_node_status="ONLINE", hub_status="ONLINE"
+                ),
                 CommandUnreachableReason.AIRCON_INACTIVE,
                 "철거된 에어컨",
             ),
             (
-                dict(aircon_found=True, aircon_status="MAINTENANCE", ir_node_status="ONLINE", hub_status="ONLINE"),
+                dict(
+                    aircon_found=True,
+                    aircon_status="MAINTENANCE",
+                    ir_node_status="ONLINE",
+                    hub_status="ONLINE",
+                ),
                 CommandUnreachableReason.AIRCON_INACTIVE,
                 "점검 중인 에어컨도 가동 대상이 아니다",
             ),
@@ -342,12 +349,16 @@ class TestWhyUnreachable:
                 "에어컨은 있는데 IR 노드가 안 붙었다 — 본죽 두 대가 이 상태",
             ),
             (
-                dict(aircon_found=True, aircon_status="ACTIVE", ir_node_status="OFFLINE", hub_status="ONLINE"),
+                dict(
+                    aircon_found=True, aircon_status="ACTIVE", ir_node_status="OFFLINE", hub_status="ONLINE"
+                ),
                 CommandUnreachableReason.IR_NODE_UNREACHABLE,
                 "노드가 응답을 끊었다",
             ),
             (
-                dict(aircon_found=True, aircon_status="ACTIVE", ir_node_status="ONLINE", hub_status="OFFLINE"),
+                dict(
+                    aircon_found=True, aircon_status="ACTIVE", ir_node_status="ONLINE", hub_status="OFFLINE"
+                ),
                 CommandUnreachableReason.HUB_UNREACHABLE,
                 "허브가 죽어 명령이 나갈 길이 없다",
             ),

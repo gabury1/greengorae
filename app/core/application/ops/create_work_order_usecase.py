@@ -5,16 +5,21 @@
 값 규칙은 `WorkOrder.schedule` 이, 소속 경계는 조회 술어가 진다.
 
 - **엔티티를 장치 검증 뒤에 세운다.** 앞으로 당기면 매장이 없고 이름도 빈 요청의 답이
-  STORE_NOT_FOUND 에서 WORK_ORDER_FIELD_INVALID 로 조용히 바뀐다(2026-07-31 판단 ⓐ).
+  STORE_NOT_FOUND 에서 WORK_ORDER_FIELD_INVALID 로 조용히 바뀐다.
 - **"없다"와 "남의 것이다"는 한 답이다** — 허브·노드 모두 404 다. 남의 매장 장치가 존재한다는
-  사실 자체를 상태 코드로 흘리지 않는다(cross-tenant 404). 노드 쪽은 2026-08-06 까지 422
-  였고, 그래서 같은 요청이 경합 여부에 따라 뒤집혔다 — 어댑터 쓰기 술어는 404 를 냈다.
+  사실 자체를 상태 코드로 흘리지 않는다(cross-tenant 404).
 - **매장 경계는 조회 술어로 친다.** 무경계로 읽고 파이썬에서 비교하던 것을 걷었다. 그 형태는
   셋을 잃는다: 비교를 빠뜨리면 조용히 통과하고, 남의 매장 허브가 프로세스에 들어오고,
   읽기와 쓰기 사이에 소속이 바뀌면 판정이 낡는다.
 - **엔티티가 장치 id 를 안 들고 간다.** 저장되는 자식 행은 장치 행에서 복사한 스냅샷이고,
   그 복사 SELECT 의 WHERE 에 매장 경계 술어가 있다 — 엔티티가 들고 오면 그 술어가 파이썬으로
   올라온다.
+- **`StoreQueries` 로 존재 판정만 한다** — 엔티티를 세우면 재구성 실패가 새 실패 모드로
+  붙는다(`ports/queries/store_queries.py` 의 `exists` docstring 참조).
+- **이 시각(`clock`)은 저장되지 않는다** — `WorkOrder.schedule` 이 요구하는
+  `created_at`/`updated_at` 을 채우지만 저장소는 그 값을 `.values()` 에 안 넣고
+  `server_default now()`(DB 시계)를 받는다(규약 §6 판정 (b), 목록 정렬 키라 두 시계가
+  섞이면 안 된다). 포트 `schedule` docstring 이 같은 것을 적는다.
 - NOTE **같은 거절이 경로에 따라 상태가 갈린다.** 이름·연락처·메모 상한을 DTO(pydantic)가
   걸면 422, 엔티티 팩토리가 걸면 400 이다. wire 경로는 DTO 가 먼저 걸러서 팩토리 거절이
   안 나오고, 팩토리를 그래도 태우는 것은 DTO 를 안 거치는 호출자 때문이다(그쪽의 오늘 답은
@@ -47,17 +52,12 @@ class CreateWorkOrderUsecase:
         self.work_order_repository = work_order_repository
         self.hub_repository = hub_repository
         self.node_repository = node_repository
-        # 존재 판정만 쓴다 — 엔티티를 세우면 재구성 실패가 새 실패 모드로 붙는다
-        # (`ports/queries/store_queries.py` 의 `exists` docstring).
         self.store_queries = store_queries
-        # NOTE 이 시각은 **저장되지 않는다.** `WorkOrder.schedule` 이 요구하는
-        # `created_at`/`updated_at` 을 채우지만 저장소는 그 값을 `.values()` 에 안 넣고
-        # `server_default now()`(DB 시계)를 받는다 — 규약 §6 판정 (b), 목록 정렬 키라
-        # 두 시계가 섞이면 안 된다. 포트 `schedule` docstring 이 같은 것을 적는다.
         self.clock = clock
 
     def execute(
         self,
+        *,
         store_id: UUID,
         installer_name: str,
         installer_phone: Optional[str],

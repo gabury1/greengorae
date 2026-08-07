@@ -5,7 +5,7 @@
   - SocialCredential: 애플리케이션→verifier로 넘기는 입력 값객체(코드/access/id 토큰 등).
   - SocialAccount: 검증 성공 시 돌려받는 신원 값객체(subject, email, 검증여부).
   - SocialProviderVerifier: verify(credential)->account 계약(Protocol).
-주요 협력자: ports.auth_repository.OauthProvider(provider 열거)를 재사용하고, 실제 구현은
+주요 협력자: ports.refresh_token_repository.OauthProvider(provider 열거)를 재사용하고, 실제 구현은
   provider별 outbound 어댑터가 담당한다. 유스케이스는 이 Protocol에만 의존한다.
 """
 

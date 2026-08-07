@@ -338,7 +338,7 @@ def test_get_work_order_detail_not_found_raises_404():
     from app.core.application.ops.get_work_order_detail_usecase import GetWorkOrderDetailUsecase
 
     with pytest.raises(AppException) as exc:
-        GetWorkOrderDetailUsecase(FakeWorkOrderRepo()).execute(uuid4())
+        GetWorkOrderDetailUsecase(FakeWorkOrderRepo()).execute(work_order_id=uuid4())
     assert exc.value.error_code.name == "WORK_ORDER_NOT_FOUND"
 
 
@@ -492,7 +492,7 @@ def test_complete_transitions_the_entity_and_promotes_an_onboarding_store():
     """
     repo, stores, uow, queries, work_order_id = _armed()
 
-    result = _complete_usecase(repo, stores, uow, queries).execute(work_order_id)
+    result = _complete_usecase(repo, stores, uow, queries).execute(work_order_id=work_order_id)
 
     assert result.outcome == "OK"
     assert result.store_status == "ACTIVE"
@@ -511,7 +511,7 @@ def test_complete_runs_inside_one_unit_of_work_and_reads_the_view_there():
     """
     repo, stores, uow, queries, work_order_id = _armed()
 
-    _complete_usecase(repo, stores, uow, queries).execute(work_order_id)
+    _complete_usecase(repo, stores, uow, queries).execute(work_order_id=work_order_id)
 
     assert (uow.entered, uow.committed, uow.rolled_back) == (1, 1, 0)
     assert queries.read_inside_block == [True]
@@ -530,7 +530,7 @@ def test_complete_locks_the_store_row_it_reads_to_decide_promotion():
     """
     repo, stores, uow, queries, work_order_id = _armed()
 
-    _complete_usecase(repo, stores, uow, queries).execute(work_order_id)
+    _complete_usecase(repo, stores, uow, queries).execute(work_order_id=work_order_id)
 
     assert stores.find_calls == [(stores.store.id, True)]
 
@@ -544,7 +544,7 @@ def test_complete_does_not_promote_a_store_that_is_not_onboarding():
     """
     repo, stores, uow, queries, work_order_id = _armed(StoreStatus.ACTIVE)
 
-    result = _complete_usecase(repo, stores, uow, queries).execute(work_order_id)
+    result = _complete_usecase(repo, stores, uow, queries).execute(work_order_id=work_order_id)
 
     assert result.store_status == "ACTIVE"
     assert stores.update_calls == []
@@ -559,7 +559,7 @@ def test_complete_does_not_promote_an_inactive_store_even_though_the_entity_allo
     """
     repo, stores, uow, queries, work_order_id = _armed(StoreStatus.INACTIVE)
 
-    result = _complete_usecase(repo, stores, uow, queries).execute(work_order_id)
+    result = _complete_usecase(repo, stores, uow, queries).execute(work_order_id=work_order_id)
 
     assert result.store_status == "INACTIVE"
     assert stores.store.status is StoreStatus.INACTIVE
@@ -570,7 +570,7 @@ def test_complete_reports_no_store_status_when_the_store_is_gone():
     """매장이 없으면 `store_status` 는 None — 구 `close` 의 `scalar()` 와 같은 답."""
     repo, stores, uow, queries, work_order_id = _armed(missing_store=True)
 
-    result = _complete_usecase(repo, stores, uow, queries).execute(work_order_id)
+    result = _complete_usecase(repo, stores, uow, queries).execute(work_order_id=work_order_id)
 
     assert result.store_status is None
 
@@ -587,7 +587,7 @@ def test_cancel_closes_the_entity_and_never_touches_the_store():
     repo, _stores, uow, queries, work_order_id = _armed()
     queries._status = "CANCELED"
 
-    result = _cancel_usecase(repo, uow, queries).execute(work_order_id)
+    result = _cancel_usecase(repo, uow, queries).execute(work_order_id=work_order_id)
 
     assert result.outcome == "OK"
     assert result.store_status is None
@@ -603,12 +603,12 @@ def test_close_usecases_pass_the_injected_clock_to_the_entity():
     fixed = datetime(2026, 8, 2, 3, 4, 5, tzinfo=timezone.utc)
 
     repo, stores, uow, queries, work_order_id = _armed()
-    _complete_usecase(repo, stores, uow, queries, clock=lambda: fixed).execute(work_order_id)
+    _complete_usecase(repo, stores, uow, queries, clock=lambda: fixed).execute(work_order_id=work_order_id)
     assert repo.orders[work_order_id].completed_at == fixed
     assert stores.store.updated_at == fixed
 
     repo, _stores, uow, queries, work_order_id = _armed()
-    _cancel_usecase(repo, uow, queries, clock=lambda: fixed).execute(work_order_id)
+    _cancel_usecase(repo, uow, queries, clock=lambda: fixed).execute(work_order_id=work_order_id)
     assert repo.orders[work_order_id].canceled_at == fixed
 
 
@@ -622,7 +622,7 @@ def test_close_usecase_not_found_raises_404_and_rolls_back(kind):
         else _cancel_usecase(repo, uow, queries)
     )
     with pytest.raises(AppException) as exc:
-        usecase.execute(uuid4())
+        usecase.execute(work_order_id=uuid4())
 
     assert exc.value.error_code.name == "WORK_ORDER_NOT_FOUND"
     assert (uow.committed, uow.rolled_back) == (0, 1)
@@ -643,7 +643,7 @@ def test_close_usecase_already_closed_raises_409_and_rolls_back(kind):
         else _cancel_usecase(repo, uow, queries)
     )
     with pytest.raises(AppException) as exc:
-        usecase.execute(work_order_id)
+        usecase.execute(work_order_id=work_order_id)
 
     assert exc.value.error_code.name == "WORK_ORDER_ALREADY_CLOSED"
     assert (uow.committed, uow.rolled_back) == (0, 1)

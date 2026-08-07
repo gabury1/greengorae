@@ -18,7 +18,7 @@ class GetWorkOrderDetailUsecase:
     def __init__(self, work_order_queries: WorkOrderQueries):
         self.work_order_queries = work_order_queries
 
-    def execute(self, work_order_id: UUID) -> WorkOrderDetailResult:
+    def execute(self, *, work_order_id: UUID) -> WorkOrderDetailResult:
         """작업서 한 건의 상세를 채널 밖 모양으로 낸다.
 
         1. `WorkOrderQueries.get_work_order_detail` 로 상세 투영을 읽는다
@@ -32,6 +32,7 @@ class GetWorkOrderDetailUsecase:
         Raises:
             AppException(OpsErrorCode.WORK_ORDER_NOT_FOUND): 그 id 의 작업서가 없을 때.
         """
+
         # 1 상세 투영을 읽는다.
         detail = self.work_order_queries.get_work_order_detail(work_order_id)
 
