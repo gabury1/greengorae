@@ -48,7 +48,7 @@ class FakeRepo:
         return 1
 
     # device_commands 쪽은 정본 R(`find_latest`) + U(`update`) 를 탄다.
-    # ⚠️ **대역이 엔티티에 콜백을 실제로 먹인다.** 인자만 담아 두면 어댑터가 종착 방어를
+    # NOTE **대역이 엔티티에 콜백을 실제로 먹인다.** 인자만 담아 두면 어댑터가 종착 방어를
     #    안 걸어도 테스트가 초록이 된다 — 오늘 `mark_failed` 대역이 실제로 그랬다.
     def find_latest(self, *, hub_mac, mqtt_cmd_id):
         return self.commands.get((hub_mac, mqtt_cmd_id))
@@ -226,7 +226,7 @@ def test_process_ack_supplies_the_ack_time_from_the_app_clock():
 
     전에는 어댑터가 `func.now()` 로 직접 찍었다. 어댑터·포트는 시계를 주입받지 않으므로
     그 값이 문장 밖에서 와야 하고, 이 경로는 MQTT 콜백이라 usecase 주입점이 없다.
-    ⚠️ 이 테스트는 "시각이 실려 온다"까지만 잰다 — 그 값이 DB 에 그대로 찍히는지는
+    NOTE 이 테스트는 "시각이 실려 온다"까지만 잰다 — 그 값이 DB 에 그대로 찍히는지는
     실 DB 쪽(`test_seam_repositories_db` 의 command_logs 그물)이 잰다.
     """
     repo = FakeRepo()

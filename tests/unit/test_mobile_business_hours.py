@@ -38,7 +38,7 @@ class FakeStoreRepository:
 def make_store() -> Store:
     """영업시간이 아직 없는 매장. **제어 스케줄은 이미 들어 있다.**
 
-    ⚠️ `schedule` 을 기본값(`StoreSchedule()`)으로 두면 아래 "schedule 은 안 건드린다"
+    NOTE `schedule` 을 기본값(`StoreSchedule()`)으로 두면 아래 "schedule 은 안 건드린다"
     검사가 공허해진다 — 덮어써도 같은 값이라 통과한다. 뮤테이션으로 확인한 구멍이다.
     """
     store = Store.register(

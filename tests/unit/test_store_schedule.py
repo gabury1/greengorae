@@ -155,9 +155,9 @@ def _schedule_with_extra_special_day(
         (datetime(2026, 7, 8, 15, 0, tzinfo=KST), True),
         # A2 — 평일(수) 09:59 영업 전
         (datetime(2026, 7, 8, 9, 59, tzinfo=KST), False),
-        # A3 ⭐ — 평일(수) 10:00 정각: 반개구간 [open, close) → 경계 포함
+        # A3 — 평일(수) 10:00 정각: 반개구간 [open, close) → 경계 포함
         (datetime(2026, 7, 8, 10, 0, tzinfo=KST), True),
-        # A4 ⭐ — 평일(수) 22:00 정각: close는 미포함
+        # A4 — 평일(수) 22:00 정각: close는 미포함
         (datetime(2026, 7, 8, 22, 0, tzinfo=KST), False),
         # A5 — 토(7/4) 10:30: 토는 11시 오픈
         (datetime(2026, 7, 4, 10, 30, tzinfo=KST), False),
@@ -220,7 +220,7 @@ def test_A12_closed_on_holidays_policy() -> None:
 
 
 def test_A13_special_day_beats_holiday_policy() -> None:
-    """A13 ⭐: 어린이날(5/5)인데 special_day custom 10~22 등록 → 명시가 정책을 이김."""
+    """A13 : 어린이날(5/5)인데 special_day custom 10~22 등록 → 명시가 정책을 이김."""
     schedule = _schedule_with_extra_special_day(
         date="2026-05-05",
         kind="custom",
@@ -264,9 +264,9 @@ def test_A15_substitute_holiday_recognized() -> None:
         (datetime(2026, 7, 8, 11, 0, tzinfo=KST), 24.0),
         # B2 — 피크 구간 안 (14~17)
         (datetime(2026, 7, 8, 15, 0, tzinfo=KST), 23.0),
-        # B3 ⭐ — 14:00 정각: 피크 시작 경계 포함 [start, end)
+        # B3 — 14:00 정각: 피크 시작 경계 포함 [start, end)
         (datetime(2026, 7, 8, 14, 0, tzinfo=KST), 23.0),
-        # B4 ⭐ — 17:00 정각: 피크 끝 경계 미포함 → 기본 복귀
+        # B4 — 17:00 정각: 피크 끝 경계 미포함 → 기본 복귀
         (datetime(2026, 7, 8, 17, 0, tzinfo=KST), 24.0),
     ],
 )
@@ -290,7 +290,7 @@ def test_B5_setpoint_override_beats_peak() -> None:
 
 
 def test_B6_setpoint_override_expired_at_boundary() -> None:
-    """B6 ⭐: override expires 17:00, now=17:00 정각 → override 만료(반개구간) → 스케줄 복귀."""
+    """B6 : override expires 17:00, now=17:00 정각 → override 만료(반개구간) → 스케줄 복귀."""
     schedule = _make_schedule()
     ov = _make_setpoint_override(
         22.0,
@@ -328,7 +328,7 @@ def test_B8_setpoint_override_outside_peak() -> None:
 
 
 def test_B9_setpoint_gate_on_occupied_false() -> None:
-    """B9 ⭐: occupied=False 시각(일요일)에 유효한 setpoint override → setpoint 무의미(None)."""
+    """B9 : occupied=False 시각(일요일)에 유효한 setpoint override → setpoint 무의미(None)."""
     schedule = _make_schedule()
     ov = _make_setpoint_override(
         22.0,

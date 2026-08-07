@@ -169,7 +169,7 @@ class TestRegister:
 def _nonempty_schedule() -> StoreSchedule:
     """**기본값이 아닌** 스케줄.
 
-    ⚠️ 여기서 `StoreSchedule()`(기본값)을 쓰면 아래 격리 검사가 공허해진다 — 덮어써도
+    NOTE 여기서 `StoreSchedule()`(기본값)을 쓰면 아래 격리 검사가 공허해진다 — 덮어써도
     같은 값이라 통과한다. 실제로 그 구멍을 뮤테이션으로 확인했다: `change_business_hours`
     가 `schedule` 을 빈 값으로 덮게 만들어도 기본값 버전은 전건 초록이었다.
     """

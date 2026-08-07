@@ -188,7 +188,7 @@ class FakeTokenService:
 class FakeUnitOfWork:
     """`UnitOfWork` 포트의 대역.
 
-    ⚠️ **대역이 검사기의 사정거리를 줄이지 않게** 실물의 계약을 그대로 흉내 낸다:
+    NOTE **대역이 검사기의 사정거리를 줄이지 않게** 실물의 계약을 그대로 흉내 낸다:
       · 중첩을 `RuntimeError` 로 거절한다(실물은 `ContextVar` 로 그렇게 한다).
       · 예외를 삼키지 않는다(`__exit__` 이 falsy 를 돌려준다).
     그리고 `open` 을 노출해서, 저장소 호출이 **블록 안에서** 일어났는지를 테스트가 잴 수
@@ -748,7 +748,7 @@ def test_refresh_of_a_row_revoked_after_the_precheck_is_rejected_and_commits_not
     상태 그대로다. 구 원자 `rotate` 는 이것을 `WHERE … revoked_at IS NULL` + `rowcount != 1`
     로 잡았고, 지금은 `RefreshToken.revoke_for_rotation` 이 잡는다.
 
-    ⚠️ **이 그물이 usecase 레벨에 있어야 한다.** 가드를 엔티티 테스트로만 재면, 회전 경로가
+    NOTE **이 그물이 usecase 레벨에 있어야 한다.** 가드를 엔티티 테스트로만 재면, 회전 경로가
     실수로 `revoke`(조용히 멱등)를 쓰게 바뀌어도 초록이다 — 그 순간 훔친 refresh 로 새
     세션이 발급되고 새 행까지 커밋된다. 여기서는 그 둘이 다 빨개진다.
     """

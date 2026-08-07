@@ -186,7 +186,7 @@ class FakeStoreInvitationRepository:
     이 더블은 포트가 무엇을 요구하는지(시그니처)만 고정한다 — 조립(열린 초대 폐기 후
     발급 등)은 서비스·usecase 가 진다.
 
-    ⚠️ **행동을 재는 대역은 여기가 아니다.** `update` 가 여기서 `NotImplementedError` 인
+    NOTE **행동을 재는 대역은 여기가 아니다.** `update` 가 여기서 `NotImplementedError` 인
     것은 이 테스트가 Protocol 만족만 재기 때문이고, 콜백을 **실제로 먹이는** 대역은
     `tests/unit/test_redeem_store_invitation_usecase.py` 에 있다. 그쪽에서 인자만 리스트에
     담아 두면 엔티티의 전이 가드(`revoke` 의 멱등, `use` 의 `ensure_usable`)가 한 번도 안

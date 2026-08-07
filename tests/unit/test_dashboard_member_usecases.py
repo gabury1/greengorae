@@ -371,7 +371,7 @@ def test_get_user_not_found_maps_to_dashboard_error():
 def test_update_user_stores_the_email_normalized_by_the_value_object():
     """저장된 이메일은 정규화돼 있다 — 그 일을 하는 것은 `Email` 값객체다.
 
-    ⚠️ 이 테스트의 옛 이름은 `..._normalizes_email_before_the_entity_sees_it` 이었는데,
+    NOTE 이 테스트의 옛 이름은 `..._normalizes_email_before_the_entity_sees_it` 이었는데,
     **유즈케이스의 정규화를 잰 적이 없다.** 그 줄(`normalize_email`)을 지워도 값객체가 같은
     일을 해서 초록이었다 — 이름이 없는 그물을 있다고 말하고 있었다(2026-08-04 에 걷었다).
 
@@ -428,7 +428,7 @@ def test_the_request_dto_admits_exactly_the_statuses_the_mutation_can_apply():
 def test_omitting_phone_and_sending_null_are_different_things():
     """`{"phone": null}` 은 **지움**이고, 키를 안 보낸 것은 "안 바꿈"이다.
 
-    ⚠️ 이 구분은 라우터(`exclude_unset`) → 유스케이스(기본값 `NOT_SENT`) → 엔티티까지
+    NOTE 이 구분은 라우터(`exclude_unset`) → 유스케이스(기본값 `NOT_SENT`) → 엔티티까지
     **세 층을 관통해야** 산다. 중간 한 층이라도 기본값을 `None` 으로 두면 거기서 두 뜻이
     합쳐지고, 그 뒤로는 아무도 되살릴 수 없다 — 지우기가 거부도 반영도 아닌 조용한
     no-op 이 되어 화면은 지운 줄 알고 200 을 받는다.

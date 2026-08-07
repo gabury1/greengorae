@@ -33,7 +33,7 @@ class PairNodesWithAirconUsecase:
         clock: Callable[[], datetime] = utc_now,
     ):
         # 시각은 usecase 가 읽어 도메인으로 내려보낸다(선례: RegisterHubUsecase).
-        self._node_service = node_service
+        self.node_service = node_service
         self.clock = clock
 
     def execute(self, *, admin: DashboardSession, aircon_id: UUID, pairings: list[NodePairing]) -> None:
@@ -62,8 +62,8 @@ class PairNodesWithAirconUsecase:
         #     순서가 계약이다: 반드시 validate(불가하면 여기서 중단) → pair.
         #     같은 타입 슬롯의 교체는 원자 `claim_slot` 안에서 한 트랜잭션이다.
         for pairing in pairings:
-            self._node_service.validate_for_pairing(pairing.node_id, aircon_id, pairing.node_type)
-            self._node_service.pair(pairing.node_id, aircon_id, now=self.clock())
+            self.node_service.validate_for_pairing(pairing.node_id, aircon_id, pairing.node_type)
+            self.node_service.pair(pairing.node_id, aircon_id, now=self.clock())
             # 붙인 것마다 한 줄 — 배치를 한 줄로 뭉치면 무엇이 붙었는지 사라진다.
             emit_node_pairing_audit(
                 event="node_paired",

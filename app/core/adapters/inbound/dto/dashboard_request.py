@@ -42,8 +42,8 @@ class ManualControlRequest(BaseModel):
 
 class CreateAirconRequest(BaseModel):
     # 상한·범위의 정본은 엔티티다(`Aircon.LENGTH_LIMITS`·`RATED_KW_LIMITS`).
-    # 전에는 생성 쪽에만 길이 제한이 없어, POST 로 만든 긴 이름이 PATCH 에서는 422 로
-    # 막히는 비대칭이 있었다(저장 컬럼이 `text` 라 DB 도 안 막는다).
+    # **생성·수정 양쪽에 같은 상한을 건다.** 한쪽만 걸면 POST 로 만든 긴 이름이 PATCH 에서
+    # 422 로 막히는 비대칭이 생긴다 — 저장 컬럼이 `text` 라 DB 도 안 막는다.
     name: str = Field(max_length=Aircon.LENGTH_LIMITS["name"][1])
     brand: str = Field(max_length=Aircon.LENGTH_LIMITS["brand"][1])
     # 목록 밖 값도 받는다(F-15) — 여기서 거르는 것은 **길이뿐**이다.
@@ -119,9 +119,9 @@ class UpdateAirconRequest(BaseModel):
         if not provided:
             raise ValueError("수정할 필드가 최소 하나 있어야 합니다.")
         # name/brand는 값을 비울 수 없음 (null 금지). model/install_location만 clear 허용.
-        # **비우기 금지 목록의 정본이 여기다.** 전에는 도메인이
-        # `Aircon.NON_CLEARABLE_FIELDS` 로 들고 있었지만, 엔티티의 `change_profile(name=None)`
-        # 에서 `None` 은 "이번에 안 바꿈"이라 뜻이 정면충돌한다 — 여기서 422 로 안 거르면
+        # **비우기 금지 목록의 정본이 여기다.** 도메인이 들 수 없는 이유는 엔티티의
+        # `change_profile(name=None)` 에서 `None` 이 "이번에 안 바꿈"이라 뜻이 정면충돌하기
+        # 때문이다 — 여기서 422 로 안 거르면
         # 명시적 null 이 거부 대신 **조용한 no-op** 이 된다. 채널이 자기 계약으로 진다.
         # → explicit-null로 왔는지(provided에 포함 + 값 None)를 체크해 구분.
         for non_nullable in _NON_CLEARABLE_AIRCON_FIELDS:
@@ -229,7 +229,7 @@ class CreateWorkOrderRequest(BaseModel):
 # `MemberDetailResult.status` 는 enum 을 그대로 쓴다 — 여기만 좁다.
 SettableMemberStatus = Literal["active", "suspended"]
 # 역할·상태는 도메인 enum 을 그대로 쓴다 — pydantic 이 값을 검증하고 모르는 값은 422 다.
-# 전에는 같은 값을 여기서 한 벌 더 적었고, enum 이 늘면 조용히 갈렸다.
+# **여기 값을 손으로 한 벌 더 적지 마라.** enum 이 늘면 조용히 갈린다.
 
 
 def _strip_text(v: Any) -> Any:
@@ -241,8 +241,7 @@ def _strip_text(v: Any) -> Any:
 def _validate_email(v: Any) -> Any:
     """판정을 `Email` 값객체에 넘기고 그 거절을 422 로 번역한다.
 
-    무엇이 이메일인가의 소유자는 값객체 하나다. 전에는 그 규칙이 **세 벌**이었다 —
-    여기 형식 검사, 유즈케이스의 `normalize_email`, 값객체의 `_normalize`. 상한이 320(여기)과
+    무엇이 이메일인가의 소유자는 값객체 하나다. 규칙이 갈리면 상한이 320(DTO)과
     254(값객체)로 갈려 그 사이 길이는 DTO 를 통과한 뒤 엔티티에서 raw pydantic
     `ValidationError` 로 터졌고, 그건 핸들러 셋 어디에도 안 걸려 **500** 이 됐다(2026-08-04).
     """

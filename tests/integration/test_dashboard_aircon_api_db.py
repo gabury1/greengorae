@@ -165,7 +165,7 @@ def _stored(engine, aircon_id: str) -> dict:
 def test_create_accepts_a_protocol_outside_the_supported_list(db_client):
     """목록 밖 protocol 로 생성이 성공하고, 그 값이 **그대로** 저장된다.
 
-    ⚠️ **이건 바람직한 상태가 아니라 현행 계약이다.** 조이려면 별건으로 —
+    NOTE **이건 바람직한 상태가 아니라 현행 계약이다.** 조이려면 별건으로 —
     FE 영향과 프로덕션에 이미 저장된 값을 함께 판단해야 한다(백로그 F-15).
     프로덕션에 `TCL112AC123231312123` 이 실재하므로(2026-07-30 실측), 여기를 막으면
     그 에어컨을 지웠다 다시 만드는 경로가 죽는다.
@@ -185,7 +185,7 @@ def test_create_accepts_a_protocol_outside_the_supported_list(db_client):
 def test_create_accepts_a_blank_name_and_stores_the_blanks_verbatim(db_client):
     """공백뿐인 name 으로 생성이 성공하고, 공백이 **그대로** 저장된다.
 
-    ⚠️ **이건 바람직한 상태가 아니라 현행 계약이다.** 조이려면 별건으로 —
+    NOTE **이건 바람직한 상태가 아니라 현행 계약이다.** 조이려면 별건으로 —
     FE 영향과 프로덕션에 이미 저장된 값을 함께 판단해야 한다(백로그 F-15).
 
     `brand` 도 같은 계약이라 한 요청에서 함께 잰다. 상한(100자)은 여기 없다 —
@@ -204,7 +204,7 @@ def test_create_accepts_a_blank_name_and_stores_the_blanks_verbatim(db_client):
 def test_create_does_not_trim_surrounding_whitespace(db_client):
     """앞뒤 공백이 다듬어지지 않는다 — 보낸 문자열이 그대로 저장된다.
 
-    ⚠️ **이건 바람직한 상태가 아니라 현행 계약이다.** 조이려면 별건으로 —
+    NOTE **이건 바람직한 상태가 아니라 현행 계약이다.** 조이려면 별건으로 —
     FE 영향과 프로덕션에 이미 저장된 값을 함께 판단해야 한다(백로그 F-15).
 
     trim 은 "값을 안 막으니 안전하다"고 넘기기 쉽지만 **저장값을 바꾸는 변경**이다.

@@ -220,7 +220,7 @@ def test_manual_control_target_carries_macs(engine):
 def test_manual_control_target_does_not_cross_store_boundary(engine):
     """남의 매장 에어컨은 답하지 않는다.
 
-    ⚠️ 조회가 거르는 것은 이제 **매장 경계 하나뿐**이다(상태 판정은 2026-08-04 에
+    NOTE 조회가 거르는 것은 이제 **매장 경계 하나뿐**이다(상태 판정은 2026-08-04 에
     유즈케이스로 올라갔다). 그 하나마저 없으면 대시보드 관리자가 매장 경계를 넘어 남의
     에어컨에 명령을 쏠 수 있다 — 뮤테이션으로 재보니 그 자리에 그물이 없었다.
     """
@@ -780,7 +780,7 @@ def test_delete_of_another_store_is_not_found_and_touches_nothing(engine):
 
     남의 매장 에어컨을 지목하면 잠그는 SELECT 가 0행이라 거기서 끝난다. 에어컨도
     페어링도 그대로다.
-    ⚠️ 뒤 두 어서션은 술어를 지운 구현에서 빨개진다(그때는 실제로 지워진다). 반대로
+    NOTE 뒤 두 어서션은 술어를 지운 구현에서 빨개진다(그때는 실제로 지워진다). 반대로
     "판정보다 노드 해제를 먼저 발행" 하는 구현에서는 write_tx 롤백이 대신 막아주므로
     안 빨개진다 — 그 순서를 재는 것은 Fake 쪽 짝 테스트다
     (tests/test_aircon_service.py::…::test_decommission_of_another_store_keeps_the_rows).
@@ -825,7 +825,7 @@ def test_delete_wins_the_race_against_a_concurrent_pairing(engine):
         락 있음 → 해제 1건 + 에어컨 삭제 성공(경쟁이 흡수됐다)
         락 없음 → 해제 UPDATE 가 페어링 전에 지나가고 DELETE 가 FK 로 터진다(IntegrityError)
 
-    ⚠️ 배리어는 **락을 잡는 호출 직전**에 둔다 — 락 안(트랜잭션 안)에 두면 상대가 배리어에
+    NOTE 배리어는 **락을 잡는 호출 직전**에 둔다 — 락 안(트랜잭션 안)에 두면 상대가 배리어에
        도달하지 못해 교착한다. A 가 실제로 락을 쥔 시점은 배리어가 아니라 `paired` 이벤트가
        말한다(배리어만으로는 B 가 먼저 지나갈 수 있어 판정이 비결정적이 된다).
     """
@@ -936,7 +936,7 @@ def test_pairing_and_delete_do_not_deadlock_on_aircons_and_nodes(engine):
     에어컨 삭제와 노드 페어링은 설치 SOP 에서 흔히 겹친다). 지금은 `claim_slot` 이 (0)에서
     aircons 를 `FOR KEY SHARE` 로 먼저 잡아 순서가 `aircons → hubs → nodes` 로 통일돼 있다.
 
-    ⚠️ **이 그물은 seam 이 있어야만 재진다.** 교착은 두 트랜잭션이 서로를 기다리는 찰나에만
+    NOTE **이 그물은 seam 이 있어야만 재진다.** 교착은 두 트랜잭션이 서로를 기다리는 찰나에만
     성립해서, 순서를 되돌려도 그냥 실행하면 대개 한쪽이 먼저 끝나고 초록이 된다. 그래서
     `_PausingNodeRepository` 로 (3-1)에서 멈춰 세우고, 상대가 **실제로 막힌 것을 확인한 뒤**
     (`_blocked_backends`) 풀어 준다. 두 판본에서 막히는 자리는 다르다(고치기 전에는 `delete`
@@ -1048,7 +1048,7 @@ def test_announce_returns_node_count(engine):
 
 
 def test_heartbeat_does_not_detach_a_registered_hub(engine):
-    """⭐ `announce` 가 엔티티를 받게 되면서 생긴 **유일한 치명 위험**을 못박는다.
+    """`announce` 가 엔티티를 받게 되면서 생긴 **유일한 치명 위험**을 못박는다.
 
     `Hub.provision` 이 만든 엔티티는 갓 태어난 허브라 `store_id` 가 없다(`None`).
     그 엔티티를 `ON CONFLICT DO UPDATE` 의 `set_` 에 통째로 넣으면 **이미 매장에 등록된
@@ -1463,7 +1463,7 @@ def test_unregister_of_another_store_is_not_found_and_touches_nothing(engine):
 
 
 def test_unregister_rolls_back_the_hub_when_unpairing_fails(engine):
-    """⭐ **한 트랜잭션인가**를 결과로 잰다 — 뒤 문장이 터지면 앞 문장도 남지 않는다.
+    """**한 트랜잭션인가**를 결과로 잰다 — 뒤 문장이 터지면 앞 문장도 남지 않는다.
 
     U 와 `unpair_all` 이 각자 커밋하면(= `UnitOfWork` 블록이 사라지면) 허브만 미등록으로
     떨어지고 자식 노드는 옛 매장 에어컨을 계속 가리킨다 — 조회가 hubs 를 조인하므로
@@ -1489,7 +1489,7 @@ def test_unregister_rolls_back_the_hub_when_unpairing_fails(engine):
 
 
 def test_announce_waits_for_the_hub_row_locked_by_unregister(engine):
-    """⭐ 통짜 UPDATE 가 하트비트를 되감지 않는 근거 — **막힌다**를 실물로 잰다.
+    """통짜 UPDATE 가 하트비트를 되감지 않는 근거 — **막힌다**를 실물로 잰다.
 
     해제가 U 슬롯을 타면서 되쓰기가 두 컬럼에서 아홉 컬럼으로 넓어졌다. 그 사이
     하트비트(`announce`)가 `status`·`last_seen_at` 을 바꾸면 U 가 (2)에서 읽은 옛 값으로
@@ -1719,7 +1719,7 @@ def test_concurrent_node_updates_do_not_lose_each_others_writes(engine):
 def test_find_all_arms_and_find_by_mac(engine):
     """R 슬롯 셋 — 미배정 풀(`aircon_id=None`), 에어컨별(`aircon_id=UUID`), MAC 자연키.
 
-    ⚠️ `aircon_id` 를 **생략하면 매장 전체**다(2026-08-01). 전에는 생략이 곧 `IS NULL`
+    NOTE `aircon_id` 를 **생략하면 매장 전체**다(2026-08-01). 전에는 생략이 곧 `IS NULL`
     (미배정 풀)이었다 — 그래서 아래 미배정 단언은 `aircon_id=None` 을 명시한다.
     """
     repo = _node_repo(engine)
@@ -1845,7 +1845,7 @@ def test_claim_slot_evicts_the_previous_occupant(engine):
 
 
 def test_claim_slot_refuses_a_node_paired_elsewhere_after_validation(engine):
-    """⭐ 이 판이 닫은 결함 — 페어링 축의 TOCTOU.
+    """이 판이 닫은 결함 — 페어링 축의 TOCTOU.
 
     매장 축(`hubs.store_id`)은 2026-07-31 에 닫혔는데 같은 모양의 창이 페어링 축에
     그대로 남아 있었다. (1)의 락은 `of=hubs` 라 **노드 행을 안 잡고**, 점유는
@@ -1928,7 +1928,7 @@ def test_claim_slot_refuses_when_the_aircon_is_gone(engine):
 
 
 def test_claim_slot_refuses_a_node_whose_hub_already_left_the_store(engine):
-    """⭐ S4 적대검수가 넘긴 숙제 — 페어링 쓰기에 경계 술어가 없던 자리.
+    """S4 적대검수가 넘긴 숙제 — 페어링 쓰기에 경계 술어가 없던 자리.
 
     설계문서·포트 docstring 이 적어 둔 사고 순서를 그대로 재현한다:
 
@@ -1982,7 +1982,7 @@ def test_claim_slot_that_wins_the_race_is_seen_by_the_following_unregister(engin
 
 
 def test_claim_slot_waits_for_a_concurrent_release_and_then_refuses(engine):
-    """⭐ 술어만으로는 안 닫힌다 — hubs 행 락이 있어야 겹친 트랜잭션이 막힌다.
+    """술어만으로는 안 닫힌다 — hubs 행 락이 있어야 겹친 트랜잭션이 막힌다.
 
     위 순차 테스트는 **해제가 이미 커밋된 뒤**를 잰다. 진짜 창은 두 트랜잭션이 겹칠
     때다: 술어는 문장 시작 시점의 커밋된 값만 보므로, 락이 없으면 페어링이 옛 소속을
@@ -1998,7 +1998,7 @@ def test_claim_slot_waits_for_a_concurrent_release_and_then_refuses(engine):
                   (READ COMMITTED) → 0행 → NODE_NOT_IN_STORE
         락 없음 → B 가 옛 소속을 읽고 통과 → A 다음에 커밋 → dangling 행
 
-    ⚠️ 배리어는 **락을 잡는 문장 바로 앞**에 둔다 — 트랜잭션 안에 두면 상대가 배리어에
+    NOTE 배리어는 **락을 잡는 문장 바로 앞**에 둔다 — 트랜잭션 안에 두면 상대가 배리어에
        도달하지 못해 교착한다. A 가 실제로 락을 쥔 시점은 배리어가 아니라 `held`
        이벤트가 말한다.
     """

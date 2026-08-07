@@ -9,9 +9,7 @@
 # 가 이 네 어휘를 다시 내보내고 있었고, 그 우회 경로에 다른 타입들이 편승했다 —
 # 저장소 포트에서 계약 타입을 꺼내는 import 가 셋 생겼다. 이제 전부 정본에서 가져간다.
 # 대시보드 회원·소속 계약(`DashboardMember`·`MembershipView` 등)은 여기 없다 —
-# `ports/contracts/member.py` 가 소유한다. (2026-08-01 이전에는
-# `ports/repositories/admin_repository.py` 가 자기 DTO를 인라인으로 들고 있었고, 그 파일은
-# 채널 이름을 단 포트 둘과 함께 걷혔다.)
+# `ports/contracts/member.py` 가 소유한다.
 
 from app.core.ports.contracts.session import SessionContextView, SessionMemberView, SessionStoreView
 

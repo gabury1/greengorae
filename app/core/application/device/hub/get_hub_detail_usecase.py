@@ -11,7 +11,7 @@ class GetHubDetailUsecase:
     """허브 한 대와 그 밑 노드 목록을 화면 모양으로 낸다."""
 
     def __init__(self, hub_service: HubService):
-        self._hub_service = hub_service
+        self.hub_service = hub_service
 
     def execute(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodesResult]:
         """1. 매장 경계 안에서 허브와 소속 노드를 조회한다.
@@ -28,5 +28,5 @@ class GetHubDetailUsecase:
         Returns:
             허브 상세와 노드 목록. 그 매장에 없는 허브면 None.
         """
-        view = self._hub_service.get_detail(store_id, hub_id)
+        view = self.hub_service.get_detail(store_id, hub_id)
         return HubWithNodesResult.of(view) if view is not None else None

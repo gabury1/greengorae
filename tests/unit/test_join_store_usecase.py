@@ -12,7 +12,7 @@
 그래서 이 파일이 재는 것은 "어느 SQL 이 나갔나" 가 아니라 **판정의 순서와 코드**다:
 초대(폐기 → 사용 → 만료) → 매장 상태 → 회원 상태. 그 순서가 곧 에러 코드 계약이다.
 
-⚠️ 대역 `FakeStoreInvitationRepository.update` 는 **엔티티에 콜백을 실제로 먹인다.** 인자만
+NOTE 대역 `FakeStoreInvitationRepository.update` 는 **엔티티에 콜백을 실제로 먹인다.** 인자만
 담아 두면 `StoreInvitation.use` 안의 `ensure_usable` 재확인이 한 번도 안 돌아, 그 가드를
 지워도 이 파일이 초록이 된다(이 레포에서 실제로 두 번 난 사고의 모양).
 """

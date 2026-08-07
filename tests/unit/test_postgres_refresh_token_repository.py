@@ -129,7 +129,7 @@ class FakeResult:
     def one_or_none(self):
         # 실물은 2행 이상이면 예외지만, 대역은 준 값을 그대로 돌려준다 — 이 파일이 재는 것은
         # "어느 접근자를 쓰는가"(`.first()` 가 아니라 `.one_or_none()`)이지 다중행 방어가 아니다.
-        # ⚠️ 이 메서드가 한때 **두 번 정의**돼 있었다(2026-08-01 Member 합류). 뒤엣것이
+        # NOTE 이 메서드가 한때 **두 번 정의**돼 있었다(2026-08-01 Member 합류). 뒤엣것이
         #    `terminals` 에 안 적어서 `mapping_terminals` 가 조용히 비었고, "단건 슬롯이
         #    `.one_or_none()` 인가"를 재는 어서션이 못 재게 됐다. 중복 정의는 파이썬이
         #    경고하지 않는다 — 합칠 때 대역 클래스를 눈으로 세라.
@@ -500,7 +500,7 @@ class TestInvitationCreate:
         # 어댑터가 경계에서 Vo 를 푼다 — 컬럼에 실리는 것은 문자열이다.
         assert params["code_hash"] == invitation.code_hash.value
         assert params["created_by_member_id"] is None
-        # ⚠️ 엔티티는 `created_at`(앱 시계)을 들고 왔지만 저장 지시는 안 한다 — 30초 쿨다운이
+        # NOTE 엔티티는 `created_at`(앱 시계)을 들고 왔지만 저장 지시는 안 한다 — 30초 쿨다운이
         # `created_at > now() - 30s` 로 **DB 시계끼리** 비교하기 때문이다.
         assert "created_at" not in params
         # 반환은 입력 엔티티가 아니라 RETURNING 행으로 **재구성한** 초대다 — `created_at` 이
@@ -678,7 +678,7 @@ class TestInvitationUpdate:
         # 통짜 UPDATE — 식별자를 뺀 저장 컬럼 전부. 빠진 컬럼은 지워지는 게 아니라
         # **갱신이 조용히 유실**된다(드리프트 래칫이 컬럼 집합으로 함께 잰다).
         assert "id" not in params
-        # ⚠️ `revoked_at` 이 **앱 시계**다 — 엔티티가 정한 값이 실린다(구 SQL 은 `func.now()`).
+        # NOTE `revoked_at` 이 **앱 시계**다 — 엔티티가 정한 값이 실린다(구 SQL 은 `func.now()`).
         assert params["revoked_at"] == NOW
         # `created_at` 은 복원한 저장값을 그대로 되쓴다 — 쿨다운이 비교하는 DB 시계 값이
         # 앱 시계로 갈리면 안 된다.
@@ -739,7 +739,7 @@ class TestRefreshTokenLifecycle:
     올라갔고, 두 문장을 한 트랜잭션에 두는 일은 `UnitOfWork` 가 진다 — 그 조립은 이
     파일이 아니라 `tests/unit/test_auth_usecases.py`(usecase 레벨)와 실 DB 그물이 잰다.
 
-    ⚠️ **여기는 그물의 절반이다.** FakeSession 은 SQL 을 발행하지 않으므로 술어가
+    NOTE **여기는 그물의 절반이다.** FakeSession 은 SQL 을 발행하지 않으므로 술어가
     실제로 행을 고르는지·락이 걸리는지·부분 유니크가 지켜지는지를 재지 못한다. 그쪽은
     `tests/integration/test_postgres_refresh_token_repository_db.py`(실 DB)가 진다 — 전환 전에
     그것부터 짠 이유가 이 구별이다("깨져도 초록"을 막는다).
@@ -772,7 +772,7 @@ class TestRefreshTokenLifecycle:
 
         insert_sql = _pg_sql(session.statements[0])
         assert insert_sql.startswith("insert into refresh_tokens")
-        # ⚠️ **선행 폐기 UPDATE 가 여기 있으면 안 된다.** 그 판정은 엔티티 전이가 지고
+        # NOTE **선행 폐기 UPDATE 가 여기 있으면 안 된다.** 그 판정은 엔티티 전이가 지고
         #    (U 슬롯), 이 슬롯은 INSERT 한 문장이다. 문장 수를 재는 이유가 그것이다 —
         #    되돌아오면 `revoked_at` 을 SQL 로 찍는 두 번째 쓰기 경로가 다시 생긴다.
         assert len(session.statements) == 1

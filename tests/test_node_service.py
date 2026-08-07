@@ -106,7 +106,7 @@ class TestNodeServiceValidateForPairing:
 
 
 class TestPairRejudgesAtWriteTime:
-    """⭐ 위 검증은 **락 없는 별도 트랜잭션**이다 — 판정이 쓰기 시점에도 있어야 한다.
+    """위 검증은 **락 없는 별도 트랜잭션**이다 — 판정이 쓰기 시점에도 있어야 한다.
 
     `validate_for_pairing` 과 `pair` 사이에 다른 요청이 그 노드를 물면, 검증은 이미
     통과한 뒤라 아무 말도 안 한다. 그 창을 닫는 것은 저장소가 대상 행을 잡고

@@ -1,8 +1,9 @@
 """매장 경계·선택 필터 어휘 — 정본 저장소 포트가 공유하는 센티널 둘.
 
 표준 CRUD 의 R 슬롯은 `find(*, store_id: UUID | AnyStore, id)` 하나로 합쳐진다.
-합치기 전에는 `find_aircon(store_id, id)` 와 `find_aircon_by_id(id)` 가 **다른
-메서드**라, 매장 경계를 빠뜨리는 것이 문법적으로 불가능했다.
+한 슬롯으로 합치면 매장 경계가 **인자**가 되어, 빼먹는 것이 문법적으로 가능해진다.
+그래서 경계 없는 조회는 `AnyStore` 라는 **이름 있는 값**으로만 표현한다 — 생략이 아니라
+선언이라야 리뷰에서 보인다.
 
 **`store_id` 에 기본값을 주지 않는 이유가 여기 있다.** `store_id: UUID | None = None`
 로 합치면 `find(id)` 가 조용히 전역 조회가 된다 — fail-closed 가 fail-open 으로

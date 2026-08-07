@@ -53,7 +53,7 @@ def _reach(role: StoreRole, *, now: datetime) -> Callable[[Membership], None]:
 
 class MembershipGrantService:
     def __init__(self, membership_repository: MembershipRepository):
-        self._membership_repository = membership_repository
+        self.membership_repository = membership_repository
 
     def grant(
         self,
@@ -78,9 +78,9 @@ class MembershipGrantService:
         """
         # 갈래를 고르는 조회다 — **잠그지 않는다**(`for_update` 기본값 `False`). 아래 멱등
         # 갈래는 쓰기가 0이라, 켜면 안 고칠 행을 커밋까지 쥔다(포트 docstring 셋째 축).
-        existing = self._membership_repository.find_by(member_id=member_id, store_id=store_id)
+        existing = self.membership_repository.find_by(member_id=member_id, store_id=store_id)
         if existing is None:
-            return self._membership_repository.create(
+            return self.membership_repository.create(
                 Membership.grant(member_id=member_id, store_id=store_id, role=role, now=now)
             )
         # 같은 역할이면 **쓰지 않는다** — 한 번 더 부르나 한 번 부르나 결과가 같다.
@@ -93,7 +93,7 @@ class MembershipGrantService:
         #   NOTE 그 결과 **부여로도 owner 를 만들 수 있다.** 지금은 그것을 막을 근거가 어디에도
         #   없어서(DB 제약 0개, 코드는 오히려 "최소 1"과 다중 owner 를 지킨다) 막지 않는다.
         #   owner 를 몇으로 할지가 정해지면 이 자리가 그 규칙을 받는다.
-        return self._membership_repository.update(
+        return self.membership_repository.update(
             member_id=member_id, membership_id=existing.id, mutate=_reach(role, now=now)
         )
 
@@ -111,9 +111,9 @@ class MembershipGrantService:
         """
         # 갈래를 고르는 조회다 — **잠그지 않는다**. 아래 U 가 자기 락 술어로 행을 다시 읽어
         # mutate 를 먹이므로 이 읽기가 낡아도 결과가 안 갈리고, C 갈래는 잠글 행이 없다.
-        existing = self._membership_repository.find_by(member_id=member_id, store_id=store_id)
+        existing = self.membership_repository.find_by(member_id=member_id, store_id=store_id)
         if existing is None:
-            return self._membership_repository.create(
+            return self.membership_repository.create(
                 Membership.grant(
                     member_id=member_id,
                     store_id=store_id,
@@ -122,7 +122,7 @@ class MembershipGrantService:
                 )
             )
         # 이미 owner·active 여도 U 를 태운다 — `updated_at` 을 올리는 무조건 UPDATE 다.
-        return self._membership_repository.update(
+        return self.membership_repository.update(
             member_id=member_id,
             membership_id=existing.id,
             mutate=_reach(StoreRole.OWNER, now=now),

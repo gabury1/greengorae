@@ -232,7 +232,7 @@ def test_get_settings_treats_nan_stored_temps_as_no_policy():
 
 def test_mobile_temperature_range_helper_blocks_nonfinite_preserves_finite():
     # finite 범위 밖 값은 보존, 비유한 값은 None.
-    # ⚠️ 이 헬퍼는 이제 **조회 쪽 한 벌**이다. 쓰기 경로(retune 의 RETURNING 되읽기)는
+    # NOTE 이 헬퍼는 이제 **조회 쪽 한 벌**이다. 쓰기 경로(retune 의 RETURNING 되읽기)는
     # 독립성 계약이 파일 단위라 자기 사본
     # (`PostgresControlPolicyRepository._temperature_range_or_none`)을 쓴다 — 그쪽 짝은
     # tests/unit/test_postgres_repo_temperature_range.py 가 잰다. 한쪽만 고치면

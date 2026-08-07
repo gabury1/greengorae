@@ -29,7 +29,7 @@ class RegisterHubUsecase:
         clock: Callable[[], datetime] = utc_now,
     ):
         # 시각은 usecase 가 읽어 도메인으로 내려보낸다(선례: CreateAirconUsecase).
-        self._hub_service = hub_service
+        self.hub_service = hub_service
         self.clock = clock
 
     def execute(
@@ -56,7 +56,7 @@ class RegisterHubUsecase:
                 이미 다른 매장에 붙어 있으면 HUB_ALREADY_REGISTERED.
         """
         # 1 판정과 배정이 한 도메인 호출이다 — 트랜잭션 경계와 규칙이 한 곳에 모인다.
-        hub = self._hub_service.register(mac_address, store_id, name, now=self.clock())
+        hub = self.hub_service.register(mac_address, store_id, name, now=self.clock())
 
         # 2 감사. 배정 뒤여야 "붙었다" 가 거짓이 되지 않는다.
         emit_hub_audit(

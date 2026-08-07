@@ -4,7 +4,7 @@
 여러 행에 걸친 주장이라 부분 유니크 `uq_refresh_tokens_active_member` 가 지고,
 동시 요청의 직렬화는 U 슬롯의 `SELECT … FOR UPDATE` 가 진다 — 여기서는 다루지 않는다.
 
-⚠️ **여기가 초록인 것으로 충분하지 않다.** `revoke_for_rotation` 의 거절 가드는 운영
+NOTE **여기가 초록인 것으로 충분하지 않다.** `revoke_for_rotation` 의 거절 가드는 운영
 경로에서 재져야 의미가 있고, 그 그물은 `tests/unit/test_auth_usecases.py` 의
 `test_refresh_of_a_row_revoked_after_the_precheck_is_rejected_and_commits_nothing` 과
 `tests/integration/test_postgres_refresh_token_repository_db.py` 의 동시 회전 테스트다. 가드를

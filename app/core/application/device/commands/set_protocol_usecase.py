@@ -20,11 +20,11 @@ class SetProtocolUsecase:
         command_service: CommandService,
         node_service: NodeService,
     ):
-        self._node_config_service = node_config_service
-        self._command_service = command_service
+        self.node_config_service = node_config_service
+        self.command_service = command_service
         # 명령을 **보내기 전에** 대상이 실재하는지 묻는 문. 이게 없으면 경로의 MAC 이
         # 아무 검증 없이 `Command.target` 으로 나간다.
-        self._node_service = node_service
+        self.node_service = node_service
 
     async def execute(
         self, admin: DashboardSession, hub_id: str, mac_address: str, protocol: str
@@ -53,13 +53,13 @@ class SetProtocolUsecase:
                 목록 밖 프로토콜이면 에어컨이 거절한다.
         """
         # 1 대상 확인 — **발행보다 먼저**여야 거절이 "이미 보낸 뒤" 가 되지 않는다.
-        self._node_service.resolve_node_on_hub(mac_address=mac_address, hub_id=hub_id)
+        self.node_service.resolve_node_on_hub(mac_address=mac_address, hub_id=hub_id)
 
         # 2 빌드 — 목록 밖 프로토콜이면 여기서 거절된다(판정은 에어컨이 진다).
-        cmd = self._node_config_service.build_set_protocol(mac_address, protocol)
+        cmd = self.node_config_service.build_set_protocol(mac_address, protocol)
 
         # 3 발행. hub_id 는 UUID·MAC 둘 다 가능(해석은 send_command 계약).
-        await self._command_service.send_command(hub_id, [cmd])
+        await self.command_service.send_command(hub_id, [cmd])
 
         # 4 감사 — cmd_id 는 발행 뒤에야 채번돼 있다.
         emit_command_audit(

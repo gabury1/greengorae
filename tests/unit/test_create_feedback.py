@@ -53,7 +53,7 @@ def usecase(repository) -> CreateFeedbackUsecase:
 def test_feedback_is_recorded_under_the_session_store_and_member():
     """귀속은 **세션에서만** 온다 — 요청이 매장·회원을 실어 보내지 않는다.
 
-    ⚠️ 이 자리에 그물이 없으면 남의 매장으로 적히는 고장이 안 잡힌다. 같은 종류의 구멍이
+    NOTE 이 자리에 그물이 없으면 남의 매장으로 적히는 고장이 안 잡힌다. 같은 종류의 구멍이
     최근 이벤트 조회에 실제로 있었다(2026-08-03: `session.store_id` 를 상수로 바꿔도 초록).
     """
     repository = FakeFeedbackRepository()
@@ -100,7 +100,7 @@ def test_receipt_carries_the_stored_identifier():
 def test_receipt_does_not_leak_the_entity():
     """접수증은 **좁힌 모양**이다 — 엔티티를 그대로 돌려주면 매장·회원 식별자가 앱으로 샌다.
 
-    ⚠️ 이것이 실제로 새는 것을 2026-08-03 에 봤다. 라우터의 `response_model` 은 명세용이라
+    NOTE 이것이 실제로 새는 것을 2026-08-03 에 봤다. 라우터의 `response_model` 은 명세용이라
     거르지 않는다(`success()` 가 JSONResponse 를 직접 돌려준다) — 좁히는 책임이 여기 있다.
     """
     result = usecase(FakeFeedbackRepository()).execute(session(), FeedbackType.TOO_HOT)

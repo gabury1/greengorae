@@ -20,7 +20,7 @@ WHY 이 파일이 있는가: `DeviceRepository` 를 `Aircon`/`Hub`/`Node` 셋으
 무엇으로 잡나: 세 포트가 전부 `@runtime_checkable` 이라 `isinstance` 로 "만족하는가"를
     묻는다. 포트 파일들 자신이 docstring 에 "DI 배선 시 계약 위반 조기 발견용"이라 적어
     뒀는데 레포에 `isinstance` 호출이 0건이었다 — 그 의도를 여기서 처음 쓴다.
-    ⚠️ **배타성은 `isinstance` 로 못 잰다(2026-08-02).** `HubRepository` 가 `release` 를
+    NOTE **배타성은 `isinstance` 로 못 잰다(2026-08-02).** `HubRepository` 가 `release` 를
     잃으면서 그 슬롯 집합이 `NodeRepository` 의 부분집합이 됐고, 구조적 타이핑은 여분
     메서드를 안 보므로 노드 어댑터가 허브 포트도 만족한다. 그래서 배타성 판정만
     **슬롯 집합 등식**으로 올렸다(`_assert_exactly` docstring).
@@ -77,7 +77,7 @@ def _assert_exactly(obj, expected, *, where: str) -> None:
     (fake 가 그렇다) 이 테스트가 조용히 무력해진다. **배타성까지** 못박아야
     자리를 뒤섞는 뮤테이션이 빨개진다.
 
-    ⚠️ **그 배타성을 `isinstance` 만으로는 더 못 잰다(2026-08-02).** `HubRepository` 가
+    NOTE **그 배타성을 `isinstance` 만으로는 더 못 잰다(2026-08-02).** `HubRepository` 가
     `release` 를 잃으면서 그 슬롯 집합이 `NodeRepository` 의 **부분집합**이 됐고
     (`announce`·`find`·`find_by`·`find_all`·`update`), 구조적 타이핑은 여분 메서드를
     안 보므로 노드 어댑터가 허브 포트도 만족한다. 그 상태로 두면 `HubService` 에
@@ -126,9 +126,9 @@ def test_domain_services_receive_the_right_device_ports(container):
     그래서 그것을 감싼 usecase 를 통해 닿는다 — 배선을 실제로 태워 확인한다는 뜻이라
     직접 노출보다 오히려 계약에 가깝다.
     """
-    aircon_service = container.create_aircon_usecase._aircon_service
-    hub_service = container.register_hub_usecase._hub_service
-    node_service = container.pair_nodes_with_aircon_usecase._node_service
+    aircon_service = container.create_aircon_usecase.aircon_service
+    hub_service = container.register_hub_usecase.hub_service
+    node_service = container.pair_nodes_with_aircon_usecase.node_service
 
     checks = [
         (aircon_service.aircon_repository, AirconRepository, "AirconService.aircon_repository"),
@@ -152,7 +152,7 @@ def test_device_registration_service_receives_the_right_ports(container):
     이 경로는 HTTP 테스트가 안 덮는다 — 잘못 꽂히면 첫 리포트에서 죽고,
     `report_service` 가 예외를 삼키므로 **센서 리딩이 조용히 유실**된다.
     """
-    registration = container.report_service._device_registration
+    registration = container.report_service.device_registration
     _assert_exactly(
         registration.hub_repository, HubRepository, where="DeviceRegistrationService.hub_repository"
     )

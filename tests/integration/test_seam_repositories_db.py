@@ -463,7 +463,7 @@ def test_create_feedback_stamps_created_at_with_the_db_clock(engine):
 # 않은 500칸을 비표시 행이 먹어 한 매장에서 표시 가능한 549건 중 481건이 어떤 페이지로도
 # 안 보였다). 아래 `..._do_not_consume_page_slots` 가 그 자리다.
 #
-# ⚠️ 아래 값은 **이 파일 것**이다 — 유즈케이스 상수를 import 하지 않는다. 그러면 판정이
+# NOTE 아래 값은 **이 파일 것**이다 — 유즈케이스 상수를 import 하지 않는다. 그러면 판정이
 #    바뀔 때 이 테스트가 조용히 따라가서, 어댑터가 *무엇을 받든* 초록이 된다.
 _DISPLAYABLE_STATUSES = ("ACKED",)
 _DISPLAYABLE_TYPES = ("IR_SEND",)
@@ -633,7 +633,7 @@ def test_recent_event_pages_do_not_overlap_when_timestamps_tie(engine):
 
     paged = []
     after = None
-    # ⚠️ 상한이 있어야 한다. 커서 술어가 죽으면 같은 페이지가 영원히 오고, 그러면 이 그물이
+    # NOTE 상한이 있어야 한다. 커서 술어가 죽으면 같은 페이지가 영원히 오고, 그러면 이 그물이
     # **실패가 아니라 멈춤**으로 잡힌다(CI 가 타임아웃까지 간다). 실측: keyset 술어를
     # 걷어내는 뮤테이션이 이 루프를 무한히 돌렸다(2026-08-03).
     for _ in range(len(tied) + 2):
@@ -686,7 +686,7 @@ def test_get_store_zone_temperatures_returns_one_row_per_aircon(engine):
 def test_get_store_zone_temperatures_skips_inactive_aircons(engine):
     """철거·교체된 에어컨은 리딩이 있어도 존으로 안 샌다.
 
-    ⚠️ 이 필터가 형제 조회 넷에는 있고 여기만 빠져 있었다(2026-08-03). 그물도 없어서
+    NOTE 이 필터가 형제 조회 넷에는 있고 여기만 빠져 있었다(2026-08-03). 그물도 없어서
     지워도 전 스위트가 초록이었다 — 뮤테이션 M4 가 그것을 드러냈다.
     """
     repo = PostgresControlZoneQueries(sessionmaker(engine))

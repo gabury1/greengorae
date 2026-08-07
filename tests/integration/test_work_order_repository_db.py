@@ -9,7 +9,7 @@
   W3  없는 id 상세 → None
   W4  장치 삭제 후에도 detail에 스냅샷(mac) 유지, live 필드는 None (FK SET NULL)
 
-⚠️ **W5~W12 는 어댑터가 아니라 유스케이스를 친다(2026-08-02).** 종료가 저장소 원자
+NOTE **W5~W12 는 어댑터가 아니라 유스케이스를 친다(2026-08-02).** 종료가 저장소 원자
 (`close`)에서 `UnitOfWork` + 정본 U + 매장 U 조합으로 접혔고, 매장 승격은 이제 어댑터를
 직접 불러서는 아예 안 타는 경로다. `_Closers` 가 그 조립을 한 자리에 모은다.
 
@@ -155,7 +155,7 @@ def _queries(engine):
 class _Closers:
     """완료·취소 유스케이스 한 벌 — 실물 저장소 · 조회 · `UnitOfWork` 로 조립한다.
 
-    ⚠️ **이 파일의 W5~W12 는 이제 어댑터가 아니라 유스케이스를 친다.** 구 계약에서는
+    NOTE **이 파일의 W5~W12 는 이제 어댑터가 아니라 유스케이스를 친다.** 구 계약에서는
     종료가 저장소 원자(`close`) 하나였지만, 지금은 조율이 유스케이스에 있고 트랜잭션
     경계가 `UnitOfWork` 다 — 어댑터만 부르면 매장 승격 경로가 **아무 테스트도 안 태우는**
     상태가 된다. 시나리오 이름과 검증 내용은 그대로 두고 부르는 문장만 옮겼다.
@@ -222,7 +222,7 @@ def _cancel(closers, work_order_id):
 def _order(fx, **overrides):
     """저장소에 넘길 엔티티 한 벌 — 생성 슬롯이 엔티티를 받는다(2026-08-01).
 
-    `now` 는 엔티티 불변식을 채울 뿐 저장되지 않는다(포트 docstring 의 ⚠️).
+    `now` 는 엔티티 불변식을 채울 뿐 저장되지 않는다(포트 docstring 의 NOTE ).
     그 사실 자체를 재는 것이 `test_w16_entity_supplies_the_row_but_not_the_timestamps` 다.
     """
     kwargs = dict(
@@ -541,7 +541,7 @@ def test_w12_for_update_serializes_concurrent_close_deterministic(engine, store_
         # U 슬롯의 상태 SELECT 직후에 지연(FOR UPDATE 유무 무관하게 매칭 — 뮤턴트도 잡히게).
         # Core select(work_orders)는 컬럼을 테이블 접두로 렌더하므로 "work_orders.status"가
         # 작업서 행을 **읽는** 문장을 특정한다(잠그는 SELECT + _fetch_detail 투영 둘 다).
-        # ⚠️ 2026-08-02: U 슬롯의 UPDATE 가 `.returning(*work_orders.c)` 라 그 문장에도
+        # NOTE 2026-08-02: U 슬롯의 UPDATE 가 `.returning(*work_orders.c)` 라 그 문장에도
         # "work_orders.status" 가 렌더된다 — 전 판본의 "쓰기 쪽은 안 걸린다" 는 이제
         # 거짓이다(매장 잠금만 여전히 stores.status 라 안 걸린다). 방향은 그대로다:
         # 지연이 어디에 붙든 두 트랜잭션의 read 창을 겹치게 만들 뿐이고, `.with_for_update()`
@@ -615,7 +615,7 @@ def test_w16_entity_supplies_the_row_but_not_the_timestamps(engine, store_fixtur
     assert detail.id == order.id
     row = _work_order_row(engine, order.id)
     assert row["id"] == order.id
-    # ⚠️ `work_orders.id` 엔 DB 기본값이 **없다**(마이그레이션 20260706_0001 · 실측
+    # NOTE `work_orders.id` 엔 DB 기본값이 **없다**(마이그레이션 20260706_0001 · 실측
     # `information_schema.columns.column_default IS NULL`). 즉 Hub/Node 와 달리
     # `gen_random_uuid()` 와 겨루던 자리가 아니다 — 전에는 **어댑터가 따로 `uuid7()` 을
     # 불렀고**, 엔티티 id 와 저장 id 가 같다는 보장이 계약에 없었다. 위 `row["id"] ==
@@ -650,7 +650,7 @@ def test_w17_find_restores_the_whole_entity_including_updated_at(engine, store_f
     목록을 재사용하면 복원이 ValidationError 로 터진다 — 그래서 이 슬롯은
     `select(work_orders)` 로 전량을 고른다. 아래 첫 단언이 그 전제를 실물로 못박는다.
 
-    ⚠️ 뮤테이션으로 확인했다: `find` 의 SELECT 를 `_WORK_ORDER_SELECT_COLUMNS` 로 바꾸면
+    NOTE 뮤테이션으로 확인했다: `find` 의 SELECT 를 `_WORK_ORDER_SELECT_COLUMNS` 로 바꾸면
     `updated_at` 이 빠져 `WorkOrder(**row)` 가 ValidationError 로 터진다.
 
     그리고 View 가 아니라 **엔티티**라야 판정 메서드를 부를 수 있다 — 마지막 두 줄이
@@ -750,7 +750,7 @@ def test_w19b_the_promotion_read_locks_the_store_row(store_fixture):
     판정으로 전이를 태운다 — `Store.can_activate()` 가 INACTIVE 도 허용하므로 설치
     완료가 중지된 매장을 되살린다.
 
-    ⚠️ 공용 `engine` 픽스처를 안 쓴다. 리스너를 달아야 해서 이 테스트만 자기 엔진을 연다.
+    NOTE 공용 `engine` 픽스처를 안 쓴다. 리스너를 달아야 해서 이 테스트만 자기 엔진을 연다.
     """
     from sqlalchemy import create_engine, event
 

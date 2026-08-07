@@ -4,7 +4,7 @@
 그 테이블을 걷으면서 **원본의 유일한 사본이 구조화 로그(로키)** 가 됐다 — 그래서 여기서
 재는 것도 "runtime 에 남았나" 에서 **"로그 페이로드에 실렸나"** 로 옮겼다.
 
-⚠️ 이 그물이 없으면 페이로드에서 필드를 하나 빼도 아무도 모르고, 그 순간 그 값은
+NOTE 이 그물이 없으면 페이로드에서 필드를 하나 빼도 아무도 모르고, 그 순간 그 값은
 **어디에도 안 남는다**(백로그 I·H). 계약(`SensorReport`)의 계측 필드가 전부 실리는지를
 `test_every_measured_field_reaches_the_log_payload` 가 계약에서 직접 읽어 잰다 —
 새 필드가 계약에 생기면 그 테스트가 먼저 빨개진다.
@@ -119,7 +119,7 @@ def test_public_reading_carries_the_entitys_own_identity_and_created_at():
     전 계약(`save_sensor_reading(node_id, temperature, humidity, extra, measured_at)`)
     에서는 이 둘이 경계에서 사라져 어댑터가 `uuid7()` 을 한 번 더 불렀다. 저장된 id 가
     엔티티의 id 와 같다는 보장이 계약 어디에도 없었다.
-    ⚠️ 여기서 재는 것은 "경계를 넘어온다"까지다 — 그 값이 실제로 INSERT 되는지는
+    NOTE 여기서 재는 것은 "경계를 넘어온다"까지다 — 그 값이 실제로 INSERT 되는지는
     래칫(`_CANON_CRUD_ADAPTERS` 의 C 대조)과 실 DB 쪽이 잰다.
     """
     repo = FakeRepo()
@@ -291,7 +291,7 @@ def test_every_measured_field_reaches_the_log_payload(caplog):
     계약에 필드가 늘 때 이 테스트가 조용히 그것을 안 보게 되고, 그 필드는 어디에도 안 남는다
     (2026-08-03 `runtime.sensor_reports` 를 걷은 뒤로 로그가 원본의 유일한 사본이다).
 
-    ⚠️ 여기서 재는 것은 **도달**이지 이름이 아니다. 페이로드 키 이름은 계약 필드명과 다를 수
+    NOTE 여기서 재는 것은 **도달**이지 이름이 아니다. 페이로드 키 이름은 계약 필드명과 다를 수
     있어(`temperature` → `temperature_c` · `humidity` → `humidity_pct`) 아래 지도가 그 차이를
     적는다. 지도에 없는 새 계약 필드가 생기면 이 테스트가 `KeyError` 로 먼저 터진다.
     """

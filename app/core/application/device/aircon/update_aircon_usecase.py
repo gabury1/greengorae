@@ -35,7 +35,7 @@ class UpdateAirconUsecase:
         # 시각은 여기서 읽는다(선례: logout_usecase). 도메인 서비스·엔티티는 시계를
         # 모르고 `now` 를 받기만 한다 — clock 이 두 레이어에 생기면 다음 엔티티가
         # 어느 쪽을 베낄지 모른다.
-        self._aircon_service = aircon_service
+        self.aircon_service = aircon_service
         self.clock = clock
 
     def execute(
@@ -82,7 +82,7 @@ class UpdateAirconUsecase:
         # 1. 잠그고 → 엔티티로 복원하고 → `change` 를 먹이고 → 통짜로 되쓴다(저장소 U 슬롯).
         #    **어느 키가 어느 행위인가는 엔티티가 가른다** — 여기서 풀면 비울 수 있는
         #    필드와 없는 필드가 같은 모양이 되어 그 차이가 안 보인다.
-        aircon = self._aircon_service.update(
+        aircon = self.aircon_service.update(
             store_id, aircon_id, lambda aircon: aircon.change(now=now, **sent)
         )
         # 2. 감사. **무엇을 바꿨는지**까지 남긴다 — "수정됨" 만으로는 사후 추적이 안 된다.

@@ -20,7 +20,7 @@
 `application/auth/refresh_token_usecase`)와 같은 순서를 적는다 — 실 DB 가 필요한 것은
 **락과 술어와 제약**이고, 그 위의 배선은 usecase 단위 테스트가 잰다.
 
-⚠️ 조립을 여기서 다시 적는 대가가 있다: 프로덕션 순서가 바뀌어도 이 파일은 안 빨개진다.
+NOTE 조립을 여기서 다시 적는 대가가 있다: 프로덕션 순서가 바뀌어도 이 파일은 안 빨개진다.
 그 어긋남을 잡는 것은 `tests/unit/test_auth_usecases.py` 의 `*_in_transaction` 어서션이다.
 
 로컬 Postgres(compose)가 떠 있을 때만 실행 — 없으면 skip.
@@ -50,7 +50,7 @@ from tests.integration.conftest import DB_URL, make_integration_engine
 MEMBER_ID = UUID("019710aa-0000-7000-8000-0000000000a1")
 OTHER_MEMBER_ID = UUID("019710aa-0000-7000-8000-0000000000a2")
 
-# ⚠️ `refresh_tokens.id` 는 **uuid4** 다 — 다른 11개 엔티티의 PK(uuid7)와 다르다.
+# NOTE `refresh_tokens.id` 는 **uuid4** 다 — 다른 11개 엔티티의 PK(uuid7)와 다르다.
 # 그 값이 JWT 페이로드의 `jti` 로 나가 저장된 행과 같아야 하기 때문이고, 그래서
 # `RefreshToken.issue` 만 식별자를 인자로 받는다(엔티티 docstring). 아래 상수도 uuid4
 # 모양으로 둔다 — uuid7 로 바꿔 적으면 다음 사람이 그 예외를 못 본다.
@@ -313,7 +313,7 @@ def test_find_returns_the_stored_row_as_an_entity(engine, repo):
 
 
 def test_find_returns_revoked_tokens_too_because_reuse_detection_depends_on_it(engine, repo, uow):
-    """⚠️ 계약이다. 여기에 `revoked_at IS NULL` 술어가 붙으면 재사용 탐지가 죽는다.
+    """NOTE 계약이다. 여기에 `revoked_at IS NULL` 술어가 붙으면 재사용 탐지가 죽는다.
 
     `RefreshTokenUsecase` 는 폐기된 행을 **읽어야** `auth_token_reuse` security 로그를
     남기고 `AUTH_REFRESH_TOKEN_REVOKED` 를 준다. 술어가 붙으면 그 경로가 조용히
@@ -390,7 +390,7 @@ def test_concurrent_rotate_of_the_same_token_lets_exactly_one_win(engine, repo, 
     부분 유니크(`uq_refresh_tokens_active_member`)도 함께 걸린다: 둘 다 성공하면 회원에게
     활성 토큰이 2개가 되어 인덱스가 터진다. 즉 이 판정은 결정적이다.
 
-    ⚠️ 스레드마다 **자기 `UnitOfWork`** 를 쓴다. 경계 상태는 `ContextVar` 라 스레드마다
+    NOTE 스레드마다 **자기 `UnitOfWork`** 를 쓴다. 경계 상태는 `ContextVar` 라 스레드마다
     갈리지만, 같은 인스턴스를 공유하면 `__exit__` 의 `self._session` 이 서로를 덮는다.
     """
     _issue(repo, uow, _token(TOKEN_A))

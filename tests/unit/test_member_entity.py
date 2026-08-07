@@ -249,7 +249,7 @@ class TestChange:
     def test_the_email_limit_is_the_rfc_value_not_a_number_we_picked(self):
         """이메일 상한은 254 자다 — RFC 5321 이 정한 값이고 우리가 고른 값이 아니다.
 
-        ⚠️ 이 테스트가 없으면 상한을 아무 값으로 바꿔도 초록이다. 형제 테스트
+        NOTE 이 테스트가 없으면 상한을 아무 값으로 바꿔도 초록이다. 형제 테스트
         (`test_every_email_the_dto_accepts_the_entity_can_hold`)는 채널과 값객체가
         **갈리지 않는가**를 재는데, 소유자가 하나가 된 뒤로는 상한을 바꿔도 둘이 함께
         움직여 갈라지지 않는다 — 그래서 값 자체는 여기서 못박는다(2026-08-04 뮤테이션에서
@@ -272,7 +272,7 @@ class TestChange:
         "비우기" 두 뜻을 겸하지 못하게 메서드를 갈라 뒀기 때문이다. 지금은 `change` 가 넷을
         다 받고 **표식(`_NOT_SENT`)** 이 그 둘을 가른다(2026-08-04).
 
-        ⚠️ 그래서 갈리면 안 되는 짝이 생겼다 — 채널에만 있는 키는 `TypeError` 가 되어 500 이
+        NOTE 그래서 갈리면 안 되는 짝이 생겼다 — 채널에만 있는 키는 `TypeError` 가 되어 500 이
         되고, 엔티티에만 있는 인자는 영영 안 불린다. 여기서 둘을 묶는다.
         """
         import inspect
@@ -350,7 +350,7 @@ class TestChange:
     def test_withdrawing_is_not_a_transition_anyone_can_ask_for(self):
         """`status="withdrawn"` 은 거절한다 — 걷어낸 `withdraw()` 의 뒷문이다.
 
-        ⚠️ 전에는 이 문을 응용 층이 막았다. `member_mutation` 이 `"suspended"`·`"active"`
+        NOTE 전에는 이 문을 응용 층이 막았다. `member_mutation` 이 `"suspended"`·`"active"`
         두 값만 갈래로 두어 나머지가 아무 데도 못 가게 했고, 그래서 **막는 이유가 도메인
         밖에** 있었다. 지금은 `_transition_to` 가 target 을 보고 막는다(2026-08-04).
         """

@@ -2,7 +2,7 @@
 
 이 계약이 지는 것 둘: 펌웨어가 읽는 **모양**(bool/uint)과 **무엇을 받아들이나**(어휘·범위).
 
-⚠️ 어휘 목록은 2026-08-04 이전에 두 벌이었다 — 수동 제어 usecase 가 같은 허용 집합을 손으로
+NOTE 어휘 목록은 2026-08-04 이전에 두 벌이었다 — 수동 제어 usecase 가 같은 허용 집합을 손으로
 들고 있었고, 그 주석이 스스로 *"한쪽만 늘리면 여기서 통과한 값이 거기서 KeyError 로 500 이
 된다"* 고 적어 뒀다. 정본이 이쪽 매핑이므로 검증도 여기로 모았다.
 """
@@ -52,7 +52,7 @@ def test_absent_fields_are_omitted_not_defaulted():
 def test_words_outside_the_contract_are_refused(field, value, 왜):
     """어휘 밖은 거절한다. {왜}
 
-    ⚠️ `power` 를 특히 재는 이유 — `_coerce_bool` 이 `"ON"` 아닌 것을 **전부 거짓**으로
+    NOTE `power` 를 특히 재는 이유 — `_coerce_bool` 이 `"ON"` 아닌 것을 **전부 거짓**으로
     접는다. 검증이 없으면 오타 하나가 전원 끄기 명령이 되어 나간다.
     """
     with pytest.raises(AppException) as exc_info:
@@ -75,7 +75,7 @@ def test_words_outside_the_contract_are_refused(field, value, 왜):
 def test_temperature_outside_the_safe_range_is_refused_not_adjusted(temp, 왜):
     """범위 밖 온도는 **거절한다** — 조정하지 않는다. {왜}
 
-    ⚠️ 전에는 16~30 으로 clamp 했다. 35도를 요청하면 30도가 나가는데 화면은 성공이라고
+    NOTE 전에는 16~30 으로 clamp 했다. 35도를 요청하면 30도가 나가는데 화면은 성공이라고
     답했다 — 요청한 값과 나간 값이 다른데 아무도 안 알려주는 자리였다.
     """
     with pytest.raises(AppException) as exc_info:

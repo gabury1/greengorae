@@ -146,7 +146,7 @@ class _FakeRecentEventSources:
 def test_wire_mobile_recent_events(wire_app, client):
     """**실제 유즈케이스**를 태운 wire 스냅샷.
 
-    ⚠️ 2026-08-03 까지 이 자리는 유즈케이스를 통째로 stub 하고 손으로 만든 dict 를
+    NOTE 2026-08-03 까지 이 자리는 유즈케이스를 통째로 stub 하고 손으로 만든 dict 를
     스냅샷했다. 그 dict 는 실제 출력과 네 군데가 달랐다(`24℃` vs `24도` · `자동제어 적용` vs
     `자동제어 설정이 적용됐습니다` · `reflected` vs `applied` · `detail_rows` 첫 칸의
     `발생 시각` 누락). 즉 이 엔드포인트의 wire 계약을 재는 유일한 테스트가 투영 로직을 한 줄도
@@ -155,7 +155,7 @@ def test_wire_mobile_recent_events(wire_app, client):
     IR payload 를 손으로 안 적고 실 생산자(`Command.build_ir_command`)에서 받는 것도 같은
     이유다 — 저장되는 `mode` 는 펌웨어 uint 라, 손으로 적으면 그 순간 계약과 갈린다.
 
-    ⚠️ **`mode` 는 `COOL` 이면 안 된다.** 구 버그의 기본값이 '냉방' 이라, 냉방으로 스냅샷을
+    NOTE **`mode` 는 `COOL` 이면 안 된다.** 구 버그의 기본값이 '냉방' 이라, 냉방으로 스냅샷을
     뜨면 라벨표를 통째로 무력화해도 바이트가 그대로다(2026-08-03 뮤테이션으로 실증 —
     `COOL` 로 잡았더니 wire 78건이 전부 초록이었다). 기본값과 안 겹치는 모드를 골라야 이
     스냅샷이 모드 매핑을 실제로 잰다.

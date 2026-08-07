@@ -581,7 +581,7 @@ class _AirconWithInternal(Aircon):
 
 
 class _StubUpdateUsecase:
-    # ⚠️ **엔티티가 아니라 `AirconDetailResult` 를 돌려준다** — 실제 유즈케이스가 그렇다.
+    # NOTE **엔티티가 아니라 `AirconDetailResult` 를 돌려준다** — 실제 유즈케이스가 그렇다.
     # 대역이 엔티티를 그대로 주면 "유출을 무엇이 막나" 를 엉뚱한 자리에서 재게 된다
     # (2026-08-04 에 응답 DTO 를 걷고 Result 가 그 자리를 졌다).
     def __init__(self, aircon):

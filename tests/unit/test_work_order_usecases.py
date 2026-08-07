@@ -65,7 +65,7 @@ class FakeStoreQueries:
 class FakeHubRepo:
     """매장 1개(STORE_ID) 소속 허브, 다른 매장 소속 허브 각 1개.
 
-    ⚠️ 무경계 조회(`store_id=ANY_STORE`)를 **일부러 거부한다.** 매장 경계는 술어로 치는
+    NOTE 무경계 조회(`store_id=ANY_STORE`)를 **일부러 거부한다.** 매장 경계는 술어로 치는
     것이 계약이라, 유스케이스가 무경계로 읽고 파이썬에서 비교하는 형태로 되돌아가면
     여기서 터진다 — "빠뜨리면 호출 자체가 안 된다"를 fake 가 강제한다. 슬롯이 하나로
     합쳐지면서(`find_hub`/`find_hub_by_id` → `find`) 그 강제가 "메서드가 없다"에서
@@ -263,7 +263,7 @@ def test_create_work_order_passes_an_entity_built_by_schedule():
     assert order.installer_name == "김기사"  # 팩토리가 trim 한 값 그대로
     assert order.store_id == STORE_ID
     assert order.status is WorkOrderStatus.SCHEDULED
-    # 식별자를 만드는 것이 팩토리다(uuid7). ⚠️ `work_orders.id` 엔 DB 기본값이 **없다** —
+    # 식별자를 만드는 것이 팩토리다(uuid7). NOTE `work_orders.id` 엔 DB 기본값이 **없다** —
     # Hub/Node 처럼 `gen_random_uuid()` 와 경쟁하던 자리가 아니라, 전에는 **어댑터가
     # 따로 `uuid7()` 을 부르던** 자리다(그래서 엔티티 id 와 저장 id 가 같다는 보장이 계약에
     # 없었다). 저장 쪽이 엔티티 것을 쓰는지는 실 DB 가 잰다(integration `test_w16_…`).

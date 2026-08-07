@@ -5,7 +5,7 @@
 없이 바로 호출·단언할 수 있다. 각 판정이 실패 시 어느 MemberErrorCode로 나가는지를
 계약으로 단언한다 — 코드가 곧 클라이언트가 보는 응답이므로(Exception 부품 §6).
 
-⚠️ **매장 쪽 게이트(`ensure_store_connectable`)는 2026-08-06 에 걷혔다.** 조건의 정본은
+NOTE **매장 쪽 게이트(`ensure_store_connectable`)는 2026-08-06 에 걷혔다.** 조건의 정본은
 `StoreStatus.is_connectable` 이고, 그것을 감싸 코드를 싣던 두 줄은 유일한 호출부
 (`adapters/outbound/persistence/membership_helpers.ensure_member_and_store_connectable`)로
 인라인됐다. 그 4케이스를 재던 그물도 함께 옮겼다:

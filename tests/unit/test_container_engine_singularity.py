@@ -73,7 +73,7 @@ def test_build_app_container_shares_single_engine_across_repositories(monkeypatc
     # 2026-08-06: 부여 조립이 `MembershipGrantService` 로 올라가면서 소속 저장소는 그 서비스
     # 안에 있다 — 유스케이스는 저장소를 직접 안 문다.
     membership_repo = (
-        container.create_dashboard_membership_usecase.membership_grant_service._membership_repository
+        container.create_dashboard_membership_usecase.membership_grant_service.membership_repository
     )
     assert membership_repo.session_factory is session_factory  # PostgresMembershipRepository
     # `JoinStoreUsecase` 가 초대 저장소를 직접 문다 — 소비와 세션 발급이 한 유스케이스이고
@@ -90,7 +90,7 @@ def test_build_app_container_shares_single_engine_across_repositories(monkeypatc
         # 아래 목록에 함께 둬 "조회 9종 전원"이라는 검사 범위를 문서화한다.
         "store_queries": container.list_dashboard_stores_usecase.store_queries,
         # PostgresDeviceQueries — 도메인 서비스(AirconService) 경유.
-        "device_queries": container.list_aircons_with_nodes_usecase._aircon_service.device_queries,
+        "device_queries": container.list_aircons_with_nodes_usecase.aircon_service.device_queries,
         # PostgresSessionQueries
         "session_queries": container.resolve_mobile_session_usecase.session_queries,
         # PostgresMemberQueries

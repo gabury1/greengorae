@@ -312,7 +312,7 @@ def test_retune_returns_none_when_policy_missing():
 def test_retune_helper_blocks_nonfinite_preserves_finite():
     """쓰기 경로의 RETURNING 되읽기도 읽기다 — finite 는 보존, 비유한은 None.
 
-    ⚠️ 이 헬퍼는 `PostgresStoreQueries._mobile_temperature_range_or_none` 의 **쌍둥이**다
+    NOTE 이 헬퍼는 `PostgresStoreQueries._mobile_temperature_range_or_none` 의 **쌍둥이**다
     (독립성 계약이 파일 단위라 서로 import 할 수 없다). 조회 쪽 짝은
     tests/unit/test_postgres_repo_mobile.py 가 잰다 — 한쪽만 고치면 읽기와 쓰기의
     방어가 갈린다. 두 파일이 같은 성질을 각자 재는 이유가 그것이다.

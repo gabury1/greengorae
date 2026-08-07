@@ -382,7 +382,7 @@ async def test_manual_control_rejects_invalid_fan_or_swing_values(control_reques
 async def test_temperature_outside_the_safe_range_is_refused_not_adjusted(target_temp_c, 왜):
     """범위 밖 온도는 **거절한다.** {왜}
 
-    ⚠️ 펌웨어는 16~30 만 받아 그 밖은 `Command` 가 조용히 clamp 한다. 전에는 이 경계가
+    NOTE 펌웨어는 16~30 만 받아 그 밖은 `Command` 가 조용히 clamp 한다. 전에는 이 경계가
     `0 < temp < 40` 이라 35도 요청이 통과한 뒤 30도로 바뀌어 나갔다 — 요청한 값과 나간 값이
     다른데 화면은 성공이라고 답했다. 2026-08-03 뮤테이션 실측: 경계를 되돌려도 전 스위트가
     초록이었다(가드에 그물이 없었다).
@@ -441,7 +441,7 @@ async def test_temperature_on_the_safe_boundary_is_accepted(target_temp_c):
 async def test_an_unreachable_target_is_refused_before_anything_is_written(target, 왜):
     """보낼 수 없으면 **레코드도 발행도 시작하지 않는다.** {왜}
 
-    ⚠️ 조회는 매장 경계만 걸고 상태를 값으로 실어 온다(2026-08-04). 그래서 이 판정이
+    NOTE 조회는 매장 경계만 걸고 상태를 값으로 실어 온다(2026-08-04). 그래서 이 판정이
     유즈케이스에 있고, 지우면 못 쏘는 대상에 명령을 만들어 발행까지 간다.
     """
     repo = FakeDashboardManualControlRepository(target)

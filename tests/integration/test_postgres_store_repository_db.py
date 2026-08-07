@@ -241,7 +241,7 @@ def test_update_keeps_unset_business_hours_as_sql_null(engine):
     있고, 로드맵의 `business_hours ↔ stores.schedule.operating` 통일 마이그레이션이 바로
     그 술어로 대상을 고른다.
 
-    ⚠️ 응답으로는 안 보인다 — psycopg 가 JSON null 을 `None` 으로 돌려줘 wire 스냅샷도
+    NOTE 응답으로는 안 보인다 — psycopg 가 JSON null 을 `None` 으로 돌려줘 wire 스냅샷도
     조회 테스트도 그대로다. 그래서 여기서 SQL 로 잰다. 선언 쪽 정본은
     `tests/unit/test_orm_conventions.py` 의 `_NULLABLE_JSONB_NULL_SPELLING` 이다.
     """

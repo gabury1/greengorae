@@ -8,7 +8,7 @@
   I2  즉시 재발급 → 429 (owner 초대 쿨다운)
   I3  활성 owner 멤버십 존재 매장 → 발급 가능, 소비 시 owner 추가
 
-⚠️ **이 파일에서 트랜잭션 경계를 재는 것은 둘뿐이다**(2026-08-02, 검수 #12): `I2b`(발급이
+NOTE **이 파일에서 트랜잭션 경계를 재는 것은 둘뿐이다**(2026-08-02, 검수 #12): `I2b`(발급이
 실패했을 때 선행 폐기가 안 남는가) · `I20`(부여가 실패했을 때 소진 표시가 안 남는가).
 나머지는 전부 성공 경로라 경계가 있든 없든 결과가 같다 — 원자성은 실패 경로에서만 보인다.
 
@@ -19,7 +19,7 @@
 `.../test_redeem_store_invitation_usecase.py` 의 `uow.entered`), 합류·롤백이 실제로 사는지는
 커밋 경계가 실재하는 여기서만 관측된다.
 
-⚠️ 동시성 회귀 그물(`I15`~`I19`)은 그 아래 별도 구획에 있다 — 원자를 `UnitOfWork` 로
+NOTE 동시성 회귀 그물(`I15`~`I19`)은 그 아래 별도 구획에 있다 — 원자를 `UnitOfWork` 로
 가르며 잃은 락·경계 보장을 재는 자리다.
 """
 
@@ -796,7 +796,7 @@ def test_i13_member_with_active_store_can_join_another_store(engine):
 
 # ── I-7: 같은 매장 재합류 — 보관된 소속을 **되살린다** ────────────────────────
 #
-# ⚠️ **2026-08-02 에 이 자리의 계약이 바뀌었다.** 전에는 원자 `redeem` 이 `memberships` 로
+# NOTE **2026-08-02 에 이 자리의 계약이 바뀌었다.** 전에는 원자 `redeem` 이 `memberships` 로
 # 새 행을 **무조건 INSERT** 했고, 같은 매장에 보관(archived)된 소속이 이미 있으면
 # `uq_memberships_member_id_store_id` 를 위반해 `AUTH_MEMBER_ALREADY_HAS_STORE`(409)가 나갔다.
 # 즉 **한 번 나간 매장에는 초대로 다시 못 들어왔다.**
@@ -1147,7 +1147,7 @@ def test_i18_issue_holds_one_connection_at_a_time(engine):
     30초 뒤 `TimeoutError: QueuePool limit … reached` → 500 이 된다. 부하가 사라져도 대기가
     서로를 먹여 회복이 늦다.
 
-    ⚠️ **읽기가 UoW 커넥션보다 앞서면 이 그물에 안 걸린다.** 빌렸다 돌려준 뒤에 UoW 가
+    NOTE **읽기가 UoW 커넥션보다 앞서면 이 그물에 안 걸린다.** 빌렸다 돌려준 뒤에 UoW 가
     잡으면 동시 보유는 1이다. 발급이 걸리는 이유는 **첫 문장이 이미 합류하는 읽기**
     (`StoreRepository.find` — `read_tx`)여서, 그 순간 UoW 세션이 커넥션을 쥐고 그 뒤의
     `find_all` 이 두 번째를 잡기 때문이다. 그래서 이 그물은 "합류 안 하는 읽기가 하나라도

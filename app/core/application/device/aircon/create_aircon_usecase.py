@@ -34,7 +34,7 @@ class CreateAirconUsecase:
         aircon_service: AirconService,
         clock: Callable[[], datetime] = utc_now,
     ):
-        self._aircon_service = aircon_service
+        self.aircon_service = aircon_service
         self.clock = clock
 
     def execute(
@@ -71,7 +71,7 @@ class CreateAirconUsecase:
 
         # 1 매장 실재 확인 · 엔티티 생성 · 저장. 셋이 한 자리인 것은 저장소가
         #   유니크 위반을 409 로 번역해야 해서다 — 가르면 그 번역이 갈 곳이 없다.
-        aircon = self._aircon_service.create(
+        aircon = self.aircon_service.create(
             store_id,
             name,
             brand,

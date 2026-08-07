@@ -9,7 +9,7 @@ UPDATE" 를 어댑터 SQL 로 지고 있었다. 이제 usecase 가 `UnitOfWork` 
     만료 여부와 무관하게 걷는다는 것(부분 UNIQUE 슬롯을 비워야 하므로) · UoW 로 묶인다는 것.
   · 폐기 — 매장 부재 404 · **만료된 열린 초대는 안 센다** · `revoked_count` 가 무엇을 세는가.
 
-⚠️ 대역 `FakeStoreInvitationRepository.update` 는 **콜백을 엔티티에 실제로 먹인다.** 인자만
+NOTE 대역 `FakeStoreInvitationRepository.update` 는 **콜백을 엔티티에 실제로 먹인다.** 인자만
 담아 두면 `StoreInvitation.revoke` 의 멱등 가드가 여기서 한 번도 안 돌아, 그 가드를 지워도
 이 파일이 초록이 된다(이 레포에서 실제로 두 번 난 사고의 모양).
 """

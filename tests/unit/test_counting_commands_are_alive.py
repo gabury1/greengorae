@@ -305,7 +305,7 @@ def test_counting_commands_in_app_still_count_something() -> None:
     명령으로 바꾸고, 없다는 사실은 그 출력에서 읽게 적어라 — 빈 출력은 "없다" 와
     "명령이 썩었다" 를 구별해 주지 않는다(모듈 docstring 의 사고 둘).
 
-    ⚠️ 이 테스트는 명령이 **살아 있는지**만 잰다. 뱉는 줄이 옳은 줄인지는 안 본다.
+    NOTE 이 테스트는 명령이 **살아 있는지**만 잰다. 뱉는 줄이 옳은 줄인지는 안 본다.
     """
     collected = _collect()
     assert collected, (
@@ -476,7 +476,7 @@ def test_counting_commands_are_not_summarized_in_prose() -> None:
     반복해서 났다(모듈 docstring). 요약을 지우거나, 요약이 아니라고 판단했으면
     `_MEASURED_SUMMARIES` 에 등록해라.
 
-    ⚠️ 이 검사는 **어휘**를 볼 뿐 그 문장이 참인지는 모른다. 등록은 "이 문장이 참이다"가
+    NOTE 이 검사는 **어휘**를 볼 뿐 그 문장이 참인지는 모른다. 등록은 "이 문장이 참이다"가
     아니라 "이 문장이 위 명령의 출력 사본이 아니다"에 대한 서명이다.
     """
     offenders: list[str] = []

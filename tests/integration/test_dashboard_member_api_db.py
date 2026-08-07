@@ -136,7 +136,7 @@ def _build_client(engine) -> TestClient:
     # 부여 규칙(신규·멱등·재활성·승격)의 정본. 부여·owner 이전 둘이 같은 인스턴스를 나눠 쓴다.
     grant_service = MembershipGrantService(membership_repo)
     # 부여·owner 이전 조립의 트랜잭션 경계. 진짜 UoW 를 쓴다.
-    # ⚠️ **여기를 대역으로 바꿔도 아래 HTTP 갈래들은 전부 초록이다**(2026-08-02 실측 —
+    # NOTE **여기를 대역으로 바꿔도 아래 HTTP 갈래들은 전부 초록이다**(2026-08-02 실측 —
     #    부여 조립을 감싸는 `with unit_of_work:` 를 벗겨도 이 파일은 안 빨개졌다).
     #    전부 성공 경로이고 `grant`/`promote_to_owner` 는 호출당 쓰기가 하나뿐이라,
     #    경계가 있든 없든 결과가 같기 때문이다. "find_by 와 뒤따르는 create/update 가
@@ -1086,7 +1086,7 @@ def test_search_finds_a_member_by_the_phone_number_as_typed(db_client):
     저장은 `Phone` 값객체 표기(숫자만)이고 화면도 그 표기를 보여준다. 그런데 사람은
     `010-5555-1996` 처럼 친다 — 검색어를 값객체로 접지 않으면 `LIKE` 가 안 맞아 0건이다.
 
-    ⚠️ 정규화의 소유자는 값객체 하나여야 한다. 여기서 SQL 로 컬럼을 접으면 같은 규칙이
+    NOTE 정규화의 소유자는 값객체 하나여야 한다. 여기서 SQL 로 컬럼을 접으면 같은 규칙이
     두 벌이 되고, 그 둘이 갈리는 날 화면과 검색이 다시 어긋난다.
 
     **값객체 이전에 저장된 유물(`+82…`)은 이 테스트가 못 잡는다** — 그건 배포 시점에
@@ -1111,7 +1111,7 @@ def test_search_finds_a_member_by_the_phone_number_as_typed(db_client):
 def test_get_unknown_member_returns_404_through_http(db_client):
     """없는 회원 단건 조회는 **HTTP 404** 다.
 
-    ⚠️ 이 그물이 없던 시절엔 유스케이스의 404 승격을 지워도 단위 1건만 빨개졌다 — 형제
+    NOTE 이 그물이 없던 시절엔 유스케이스의 404 승격을 지워도 단위 1건만 빨개졌다 — 형제
     라우트(`/users/{id}/memberships`)에는 HTTP 404 테스트가 있는데 이쪽만 없었다.
     승격이 사라지면 `None` 이 결과 조립으로 흘러 500 이 되고, 화면은 "서버 오류"를 본다.
     """
@@ -1126,7 +1126,7 @@ def test_get_unknown_member_returns_404_through_http(db_client):
 def test_get_member_does_not_ask_twice_whether_the_member_exists(db_client):
     """GET 단건이 회원 존재를 **한 번만** 묻는다.
 
-    ⚠️ 전에는 두 벌이었다 — 유스케이스가 정본 `find` 로 확인해 404 를 올리고, 조회 어댑터가
+    NOTE 전에는 두 벌이었다 — 유스케이스가 정본 `find` 로 확인해 404 를 올리고, 조회 어댑터가
     `list_memberships` 안에서 `select 1 from members` 로 또 확인해 `None` 을 돌려줬다.
     그런데 그 두 번째 답은 호출부에서 `or []` 로 **버려진다**(이미 회원을 손에 들고 있으므로).
     답을 안 쓰는 질문이 매 요청 SQL 한 문장이었다.
@@ -1148,7 +1148,7 @@ def test_get_member_does_not_ask_twice_whether_the_member_exists(db_client):
     assert response.status_code == 200, response.text
     # 회원 표를 훑는 문장 중 컬럼을 하나도 안 가져오는 것 = 존재만 묻는 탐침.
     # (`select(literal(1))` 은 바인드 파라미터로 컴파일돼 `SELECT %(param_1)s ... FROM members` 가 된다.)
-    # ⚠️ `FROM members` 로 찾으면 `FROM memberships` 가 부분문자열로 걸린다 — 뒤 공백까지 본다.
+    # NOTE `FROM members` 로 찾으면 `FROM memberships` 가 부분문자열로 걸린다 — 뒤 공백까지 본다.
     normalized = [" ".join(st.split()) for st in statements]
     probes = [st for st in normalized if "FROM members " in st and "members.id," not in st]
     assert probes == [], f"존재를 또 묻는다({len(probes)}문장): {probes}"
@@ -1708,7 +1708,7 @@ class _Boom(RuntimeError):
 def test_grant_assembly_is_one_lump_r_sees_it_and_a_failure_leaves_nothing(db_client):
     """**세 슬롯이 한 덩어리**인지 잰다(`MembershipGrantService` 모듈 docstring).
 
-    ⚠️ **위의 HTTP 갈래들은 이걸 못 잰다.** 전부 성공 경로인데다, `grant`
+    NOTE **위의 HTTP 갈래들은 이걸 못 잰다.** 전부 성공 경로인데다, `grant`
     도 `promote_to_owner` 도 한 번 불릴 때 쓰기 슬롯을 **최대 하나만** 태운다(`create`
     아니면 `update`, 멱등이면 아무것도) — 쓰기가 하나면 그것이 자기 트랜잭션에서 커밋되든
     남의 것에 합류하든 밖에서 본 결과가 같다. 경계가 드러나는 자리는 둘뿐이고,

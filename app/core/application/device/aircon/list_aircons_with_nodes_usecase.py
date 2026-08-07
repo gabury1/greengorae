@@ -11,7 +11,7 @@ class ListAirconsWithNodesUsecase:
 
     def __init__(self, aircon_service: AirconService):
         # 도메인 서비스를 주입받아 보관(직접 저장소를 만들지 않음) — 의존성 역전 유지.
-        self._aircon_service = aircon_service
+        self.aircon_service = aircon_service
 
     def execute(self, store_id: UUID) -> list[AirconWithNodesResult]:
         """1. 매장의 에어컨을 연결 노드까지 묶어 조회한다.
@@ -27,5 +27,5 @@ class ListAirconsWithNodesUsecase:
         """
         return [
             AirconWithNodesResult.of(view)
-            for view in self._aircon_service.list_by_store(store_id)
+            for view in self.aircon_service.list_by_store(store_id)
         ]

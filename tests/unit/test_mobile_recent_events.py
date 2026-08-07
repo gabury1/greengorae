@@ -16,7 +16,7 @@ from app.core.ports.contracts.store import RecentEventSourceView
 class FakeRecentEventsRepository:
     """조회 포트 대역 — **SQL 이 지는 일을 실제로 흉내 낸다**(스코프·필터·정렬·페이지).
 
-    ⚠️ 전 판본은 `store_id` 를 리스트에 담기만 하고 `self.sources` 를 통째로 돌려줬다.
+    NOTE 전 판본은 `store_id` 를 리스트에 담기만 하고 `self.sources` 를 통째로 돌려줬다.
     그래서 유즈케이스가 세션 대신 **아무 store_id 나 넘겨도 전 스위트가 초록**이었다
     (2026-08-03 뮤테이션 실측: `session.store_id` → 상수로 바꿔도 1542 passed).
     "남의 매장 이벤트가 새지 않도록" 이라는 주석이 붙은 한 줄인데 그물이 없었다.
@@ -398,7 +398,7 @@ def test_power_off_does_not_borrow_the_mode_sentence():
 def test_scope_comes_from_the_session_not_from_anywhere_else():
     """남의 매장 이벤트가 새지 않는다 — 스코프는 세션이 정한다.
 
-    ⚠️ 이 그물이 2026-08-03 까지 **없었다.** 유즈케이스의 `session.store_id` 를 상수로 바꾸는
+    NOTE 이 그물이 2026-08-03 까지 **없었다.** 유즈케이스의 `session.store_id` 를 상수로 바꾸는
     뮤테이션이 전 스위트를 통과했다(1542 passed). 대역이 `store_id` 를 리스트에 담기만 하고
     `sources` 를 통째로 돌려줬기 때문이다 — 인자만 받아쓰는 대역이 검사기의 사정거리를
     줄인 자리다(이 레포에서 세 번째 사례).

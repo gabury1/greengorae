@@ -97,7 +97,7 @@ _WALL_CLOCK_READS = {
     # 전부 걷혔다 — Store 전환이 스케줄 둘을, Member/Membership 전환이 초대 하나를
     # 각각 생성자 `clock` 키워드 기본값으로 올렸다. 두 갈래가 병렬로 걷어서 합칠 때
     # 양쪽 목록이 서로를 남기고 있었다(둘 다 자기가 안 걷은 쪽만 적었다).
-    # ⚠️ 이 dict 가 비어도 테스트는 산다 — 새로 생기는 자리를 잡는 것이 목적이다.
+    # NOTE 이 dict 가 비어도 테스트는 산다 — 새로 생기는 자리를 잡는 것이 목적이다.
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -107,7 +107,7 @@ _WALL_CLOCK_READS = {
 # 값을 명시로 주든 `server_default now()` 에 맡기든 둘 다 "닿는" 것으로 센다 —
 # 두 시계가 섞이는지를 재는 목록이라 후자가 오히려 핵심이다.
 #
-# ⚠️ **"모든 쓰기" 라고 읽지 마라 — 이 파일 안에 검사되지 않는 전칭 주장을 두지 않는다.**
+# NOTE **"모든 쓰기" 라고 읽지 마라 — 이 파일 안에 검사되지 않는 전칭 주장을 두지 않는다.**
 # 아래 테스트가 강제하는 것은 한 방향뿐이다: *여기 적힌 줄은 검출기가 실제로 다시 잰다,
 # 그리고 검출기가 잰 것 중 여기 없는 줄은 없다.* 검출기 **사정거리 밖**의 쓰기는
 # 원리적으로 이 등식에 안 들어온다(모듈 docstring 의 "못 보는 파이썬 idiom" 세 가지).
@@ -119,7 +119,7 @@ _WALL_CLOCK_READS = {
 # 목록이 정확해야 한다. §6 이 "DB 시계 유지"로 판정한 컬럼은 쓰기가 몇이든 판정이 안
 # 바뀌므로 여기 없다.
 #
-# ⚠️ **테이블 칸을 통째로 지우면 이 래칫은 조용히 통과한다.** 검출기는 이 dict 의 키만
+# NOTE **테이블 칸을 통째로 지우면 이 래칫은 조용히 통과한다.** 검출기는 이 dict 의 키만
 # 훑기 때문에(`_scan_*` 의 `found = {table: {} for table in _TIMESTAMP_WRITERS}`), 키가
 # 사라지면 그 테이블의 쓰기도 함께 안 보이게 된다. 2026-08-01 에 뮤테이션으로 실측했다 —
 # 줄 하나를 빼면 넷 다 빨개지는데(운영 둘 · dev 하나 · 비-Python 하나), **키를 빼면
@@ -127,7 +127,7 @@ _WALL_CLOCK_READS = {
 # 통째로 빠지는 것"은 못 잡는다. 후자를 막는 것은 §6 표와 이 주석뿐이다 — 어느 컬럼을
 # 앱 시계로 옮겼다면 그 테이블 키를 지우지 마라.
 #
-# ⚠️ **개수를 세지 마라 — 목록은 늘어난다.** 2026-08-01 항목 7(Store 정본화)이
+# NOTE **개수를 세지 마라 — 목록은 늘어난다.** 2026-08-01 항목 7(Store 정본화)이
 # `control_policies` 를, 같은 날 배치표 §8(Telemetry)이 `sensor_readings` 를 들여왔다.
 # 그 전 판본의 이 주석은 "쓰기 목록이 정확해야 하는 **유일한 두 테이블**" 이라고 적었고,
 # 그 전칭이 한 판 만에 거짓이 됐다. 그 뒤 판본은 "세 번째" 라는 서수를 적었는데,
@@ -160,13 +160,13 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
         "app/core/adapters/outbound/persistence/repositories/postgres_member_repository.py"
         "::PostgresMemberRepository.update": "운영",
         "app/core/adapters/outbound/persistence/dev_seed.py::ensure_dev_membership_context": "dev 전용",
-        # ⚠️ dev 시드가 아니다. 헤더가 "대시보드 live 테스트용 seed" 이고
+        # NOTE dev 시드가 아니다. 헤더가 "대시보드 live 테스트용 seed" 이고
         # `sudo docker exec -i tempio-postgres psql` 로 **라이브 DB** 에 붙어 플랫폼
         # admin 행을 `created_at` 없이 INSERT 한다 → `server_default now()`(DB 시계).
         # 즉 운영 DB 에 DB 시계로 찍힌 members 행이 실재하고,
         # `postgres_member_queries.list_members` 의 정렬이 거기서 두 시계를 섞는다.
         "scripts/seed-live.sh": "비-Python",
-        # ⚠️ **타임스탬프를 안 쓴다.** 검출기가 `members` 를 UPDATE 한다는 이유로 잡은
+        # NOTE **타임스탬프를 안 쓴다.** 검출기가 `members` 를 UPDATE 한다는 이유로 잡은
         # 자리다. `phone` 표기만 값객체 표기로 접고 `updated_at` 은 일부러 안 건드린다 —
         # 같은 번호를 다르게 적어 둔 것을 고친 것이라 "이 회원이 수정됐다"가 아니다.
         # 움직이면 "언제 바뀐 회원인가"가 흐려진다(엔티티가 무변경을 no-op 으로 두는 근거와 같다).
@@ -185,12 +185,12 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
     # 여기 있다. `refresh_tokens` 의 `created_at`·`revoked_at` 은 아래 넷이 전부
     # 앱 시계로 쓴다. 하나라도 `func.now()` 로 되돌리면 한 컬럼이 두 시계로 갈린다.
     #
-    # ⚠️ `revoked_at` 이 (c) 를 강제하는 실물 사례다. U 슬롯(`update`)은 통짜 UPDATE 라
+    # NOTE `revoked_at` 이 (c) 를 강제하는 실물 사례다. U 슬롯(`update`)은 통짜 UPDATE 라
     # `mutate` 가 엔티티에 박은 값(= usecase 의 `self.clock()`)을 쓸 수밖에 없는데,
     # 구 코드의 선행 폐기 두 문장은 `func.now()` 였다 — 그대로 뒀으면 한 컬럼이 두
     # 시계로 갈렸을 자리다.
     #
-    # ⚠️ **2026-08-02 로 목록이 줄었다 — 쓰기가 사라진 것이지 검사가 빠진 게 아니다.**
+    # NOTE **2026-08-02 로 목록이 줄었다 — 쓰기가 사라진 것이지 검사가 빠진 게 아니다.**
     # 원자 `issue`/`rotate` 와 그 둘이 공유하던 `_insert_refresh_token` 이 정본 슬롯
     # (`create` · `update`)으로 접혔다. 두 원자가 갖고 있던 `.values(revoked_at=…)` 는
     # 엔티티 전이(`RefreshToken.revoke` / `.revoke_for_rotation`)로 올라가 U 슬롯의
@@ -231,7 +231,7 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
     # 쓰기 목록이 필요해진다. 합류 검수 전까지 이 키가 없어서, `sensor_readings` 로 가는
     # 새 쓰기는 이 래칫에 조용히 안 걸렸다(같은 편집이 `members` 에서는 빨개졌다).
     #
-    # ⚠️ (c) 는 **운영 범주 안에서만 통과**한다 — `members` 와 같은 모양이다. dev 시드와
+    # NOTE (c) 는 **운영 범주 안에서만 통과**한다 — `members` 와 같은 모양이다. dev 시드와
     # `scripts/seed-live.sh`(라이브 DB 에 psql 로 붙는다)가 `created_at` 을 안 줘 DB 시계로
     # 찍는다. 감수 근거는 판정 (b) 다 — `created_at` 이 정렬 키도 커서도 아니라는 것.
     # 그 판정의 근거와 세는 명령은 포트 `telemetry_repository.create` docstring 에 있다.
@@ -251,7 +251,7 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
     # 없고, 같은 컬럼을 DB 시계로 찍는 다른 경로가 이제 없다. 그래서 이 테이블 키가 여기
     # 들어왔다 — (c) 를 재려면 쓰기 목록이 정확해야 한다.
     #
-    # ⚠️ **`created_at` 은 여전히 DB 시계다**(§6 표에 그대로 남는다). 30초 재발급 쿨다운이
+    # NOTE **`created_at` 은 여전히 DB 시계다**(§6 표에 그대로 남는다). 30초 재발급 쿨다운이
     # `created_at > now() - 30s` 로 DB 시계끼리 비교하기 때문이고, 아래 두 쓰기는 그 컬럼을
     # `.values()` 에 **안 적는다** — 한 테이블 안에서 컬럼마다 시계가 갈리는 자리다.
     # 그 비대칭을 재는 것은 이 등록부가 아니라 `test_orm_conventions.py` 의
@@ -505,11 +505,11 @@ def test_timestamp_write_paths_inventory_is_frozen() -> None:
     못 썩는다. 새 쓰기가 생기면 여기가 빨개지고, 한 줄을 추가하며 **범주를 고르는
     행위**가 "이게 운영인지 dev 인지 dead 인지 봤다"는 서명이 된다.
 
-    ⚠️ 검출을 AST 로만 하지 않는다. `scripts/**`·`migrations/**` 의 원문 SQL 도 센다 —
+    NOTE 검출을 AST 로만 하지 않는다. `scripts/**`·`migrations/**` 의 원문 SQL 도 센다 —
     `scripts/seed-live.sh` 가 라이브 DB 에 members 를 넣는데 AST 로는 원리적으로 안
     보였고, 그게 3차 반증이었다.
 
-    ⚠️ 사정거리를 먼저 읽어라. AST 가 보는 idiom 은 `_scan_python_timestamp_writers`
+    NOTE 사정거리를 먼저 읽어라. AST 가 보는 idiom 은 `_scan_python_timestamp_writers`
     의 docstring 에, **못 보는** idiom 은 모듈 docstring 에 있다. 사정거리 밖에서
     타임스탬프를 쓰면 이 테스트는 조용히 통과한다 — 그때는 사람이 여기 한 줄을 넣어야
     한다.
@@ -536,7 +536,7 @@ def test_dead_timestamp_writers_are_still_dead() -> None:
     범주를 산문으로만 적으면 그것도 썩는다. 누가 dead 심볼을 배선하면 여기가 빨개져서,
     규약 문서와 그 포트 docstring 을 함께 고치게 만든다.
 
-    ⚠️ **범주별 인벤토리를 알고 싶으면 여기서 읽지 말고 등록부에서 세라.** 이 자리에는
+    NOTE **범주별 인벤토리를 알고 싶으면 여기서 읽지 말고 등록부에서 세라.** 이 자리에는
     답을 적지 않는다 — 전 판본은 세는 명령과 **그 답까지** 적었고, 그 답은 **쓰인 그 순간
     이미 거짓이었다**(적힌 값 4·2·1·0, 그 커밋에서 같은 명령을 돌린 실제 값 10·3·2·0).
     합류가 깨뜨린 것이 아니라 **명령을 안 돌리고 손으로 센 것**이다. 세려면
@@ -551,7 +551,7 @@ def test_dead_timestamp_writers_are_still_dead() -> None:
     아니라 "대상 0" 이다(규약 §3 의 첫 번째 구별). 지우지 않고 두는 이유는 다음에 dead
     쓰기를 등록하는 사람이 검사기를 새로 짜지 않게 하기 위해서다.
 
-    ⚠️ **이름 일치로 잰다.** `location` 에서 메서드 이름만 뽑아 `app/` 전체에서 같은
+    NOTE **이름 일치로 잰다.** `location` 에서 메서드 이름만 뽑아 `app/` 전체에서 같은
     이름의 호출을 찾는다 — 수신자 타입을 안 본다. 그래서 동명의 다른 메서드를 부르는
     코드가 생기면 오탐이 나고, 이름 대신 별칭(`getattr` · 딕셔너리 디스패치)으로 부르면
     미탐이 난다. dead 심볼을 새로 넣을 때 그 이름이 흔한 이름이면 이 방식부터 보라.
@@ -612,7 +612,7 @@ def test_clock_injection_lives_only_in_application_layer() -> None:
     clock 이 두 레이어에 생기면 다음 엔티티가 어느 쪽을 베낄지 모른다
     (`register_hub_usecase`·`update_aircon_usecase` 생성자 주석이 그 근거다).
 
-    ⚠️ 이건 **생성자 주입 형태**만 잰다. 어댑터가 `datetime.now()` 를 직접 부르는
+    NOTE 이건 **생성자 주입 형태**만 잰다. 어댑터가 `datetime.now()` 를 직접 부르는
     자리는 여기 안 걸린다(규약 §3 의 사정거리 문단 참조) — 그쪽은 사람이 봐야 한다.
     """
     offenders: list[str] = []
@@ -636,7 +636,7 @@ def test_clock_attribute_spelling_does_not_spread() -> None:
     #5·#6 이 만질 파일들이 그쪽이라 정본으로 세웠다. `_clock` 쪽은 그 파일 자체가 주입
     의존 전부에 `_` 를 붙이는 스타일이라 현상 유지한다 — 늘리지는 않는다.
 
-    ⚠️ **어느 쪽이 몇 개인지는 여기 안 적는다.** 이 테스트가 재는 것은 개수가 아니라
+    NOTE **어느 쪽이 몇 개인지는 여기 안 적는다.** 이 테스트가 재는 것은 개수가 아니라
     두 규칙(`_clock` 이 인벤토리 밖으로 안 번진다 · 한 파일에 두 철자를 안 섞는다)이라,
     산문에 적은 숫자는 아무도 안 재는 채로 썩는다. `_clock` 쪽 목록의 정본은 아래
     `_UNDERSCORE_CLOCK_FILES` 다(동결 인벤토리 — 달라지면 이 테스트가 빨개진다).
@@ -662,7 +662,7 @@ def test_wall_clock_reads_outside_injection_do_not_grow() -> None:
     시각을 고정할 수 없고 "시각을 어디서 읽나"의 답이 또 갈린다. 아래 인벤토리에 든
     자리는 각 엔티티 항목이 정리한다 — 이 래칫은 **새로 생기는 것**을 막는다.
 
-    ⚠️ adapters·common 은 이 인벤토리 밖이다. 여기 개수를 적어 두면 그 숫자는 아무도
+    NOTE adapters·common 은 이 인벤토리 밖이다. 여기 개수를 적어 두면 그 숫자는 아무도
     안 재는 채로 썩는다 — 세려면 규약 §3 의 사정거리 문단에 있는 grep 을 그때그때
     돌려라.
     """

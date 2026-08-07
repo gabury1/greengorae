@@ -314,7 +314,7 @@ def test_dashboard_member_dto_rejects_trailing_control_chars_in_email():
 def test_every_email_the_dto_accepts_the_entity_can_hold(addr, 왜):
     """DTO 가 통과시킨 이메일은 엔티티가 반드시 받을 수 있어야 한다. {왜}
 
-    ⚠️ 두 상한이 갈리면 그 사이 값은 422 가 아니라 **500** 이 된다. 엔티티가 던지는 것은
+    NOTE 두 상한이 갈리면 그 사이 값은 422 가 아니라 **500** 이 된다. 엔티티가 던지는 것은
     `AppException` 이 아니라 raw pydantic `ValidationError` 이고, 그건 핸들러 셋
     (`AppException`·`HTTPException`·`RequestValidationError`) 어디에도 안 걸려
     `Exception` 핸들러로 떨어진다 — 사용자 입력 오류가 서버 오류로 보고된다.

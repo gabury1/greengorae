@@ -118,7 +118,7 @@ class TestHubService:
         fake_store_queries,
         fake_unit_of_work,
     ):
-        """⭐ 소속 해제와 자식 해제가 **한 경계 안**이다 — 갈리면 dangling 행이 남는다.
+        """소속 해제와 자식 해제가 **한 경계 안**이다 — 갈리면 dangling 행이 남는다.
 
         한때 그 묶음은 원자 `HubRepository.release` 였고 트랜잭션 경계가 어댑터에만
         있었다. 지금은 조율이 여기 있으므로 "블록을 열었나"가 곧 그 계약이다.

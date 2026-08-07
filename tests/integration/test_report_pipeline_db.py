@@ -9,7 +9,7 @@
 
 여기가 `PostgresTelemetryRepository` 의 실 DB 그물 집이다 — 파이프라인 적재(위)뿐
 아니라 배치표 §8 이 옮긴 세 슬롯(C `create` · 원자 `issue`/`settle`)의 계약도 잰다.
-⚠️ 이 저장소는 MQTT 고빈도 경로이고 유일한 쓰기 호출부(`ReportService.process_report`)가
+NOTE 이 저장소는 MQTT 고빈도 경로이고 유일한 쓰기 호출부(`ReportService.process_report`)가
 예외를 **삼킨다** — 실패가 곧 센서 리딩 유실인데 아무도 안 본다. 그래서 unit 만으로는
 "저장됐다"를 주장할 수 없고, 여기서 행을 되읽는다.
 """
@@ -162,7 +162,7 @@ def test_create_persists_the_entity_identity_and_the_app_clock_created_at(engine
     `work_orders.created_at`(둘 다 DB 시계 유지)과 **반대**라 여기가 그 비대칭을 잰다.
     판정 근거(clock 규약 §4 (a)(b)(c))는 포트 `create` docstring 에 있다.
 
-    ⚠️ 뮤테이션으로 확인했다: `.values()` 에서 `created_at` 을 빼면 `server_default now()`
+    NOTE 뮤테이션으로 확인했다: `.values()` 에서 `created_at` 을 빼면 `server_default now()`
     가 채워 아래 두 단언이 빨개진다. `id` 를 빼면 그 컬럼에 DB 기본값이 없어 INSERT 가
     NotNullViolation 으로 터진다.
     """
@@ -246,7 +246,7 @@ def test_issue_sweeps_the_dead_pending_and_inserts_in_one_transaction(engine):
     있으면 재사용 번호 INSERT 가 충돌해 **발행이 전멸한다**(라이브 실증: 6/10부터 155건
     잔존). 그래서 `issue` 는 스윕 UPDATE + INSERT 를 한 트랜잭션으로 묶는다.
 
-    ⚠️ 이 테스트는 "두 문장이 같은 트랜잭션인가"를 직접 못 잰다 — 재는 것은 **결과**다
+    NOTE 이 테스트는 "두 문장이 같은 트랜잭션인가"를 직접 못 잰다 — 재는 것은 **결과**다
     (충돌 없이 옛 행이 timeout 으로 밀려나고 새 pending 이 선다). 두 문장을 나눠도 단일
     스레드에서는 여기가 초록일 수 있다. 남은 창은 그 동시성이고, 이 그물은 스윕 자체를
     지운 경우를 잡는다(그때는 IntegrityError 로 빨개진다).
@@ -278,7 +278,7 @@ def test_settle_stamps_the_outcome_and_the_app_clock_acked_at(engine, outcome):
 
     같은 행의 `created_at` 이 이미 앱 시계라 이 변경이 한 행 안에서 갈려 있던 두 시각을
     합친다. 판정 (a)(b)(c) 는 포트 `settle` docstring 에 있다.
-    ⚠️ 뮤테이션으로 확인했다: `.values(acked_at=func.now())` 로 되돌리면 아래 동등 단언이
+    NOTE 뮤테이션으로 확인했다: `.values(acked_at=func.now())` 로 되돌리면 아래 동등 단언이
     빨개진다(2020년 값이 절대 안 나온다).
     """
     repo = PostgresTelemetryRepository(engine)

@@ -437,7 +437,7 @@ def test_engine_allowed_repositories_still_accept_engine() -> None:
 # 버려진다. Hub 는 C 를 안 연다 — 생성 경로가 원자 `announce`(upsert) 하나뿐이다.
 # 빈 집합은 "빠뜨렸다"가 아니라 "안 열었다"는 선언이며,
 # test_canon_crud_slot_declarations_match_the_adapter 가 그 선언을 실물과 맞댄다.
-# ⚠️ **빈 집합은 곧 `.values()` 대조의 검사 범위 밖**이라는 뜻이기도 하다. WorkOrder 의
+# NOTE **빈 집합은 곧 `.values()` 대조의 검사 범위 밖**이라는 뜻이기도 하다. WorkOrder 의
 # 원자 `schedule` 이 2026-08-01 에 엔티티를 받게 되면서 그 `.values()` 도 계약을
 # 지게 됐는데, 이 등록부로는 못 잰다(정본 C 는 컬럼 전부를 요구하고 저 자리는 시각 넷을
 # 일부러 뺀다). 그래서 파일 맨 끝에 `_ATOMIC_CREATE_SLOTS` 등록부를 따로 두고 잰다 —
@@ -459,7 +459,7 @@ def test_engine_allowed_repositories_still_accept_engine() -> None:
 # 전부를 요구하는데 `created_at` 은 DB 시계(clock 규약 §6)라 넣으면 안 된다.
 # 그래서 "무엇을 왜 뺐는지"를 이름으로 선언하게 하고 **그 선언 자체도 스키마에 맞댄다**
 # (`_ATOMIC_CREATE_SLOTS` 의 db_owned 칸과 같은 두 방향 검사).
-# ⚠️ `frozenset()` 이 기본이다 — 빼는 자리가 없으면 C 는 여전히 컬럼 전부를 요구한다.
+# NOTE `frozenset()` 이 기본이다 — 빼는 자리가 없으면 C 는 여전히 컬럼 전부를 요구한다.
 _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str], frozenset[str]]] = [
     (
         "postgres_aircon_repository",
@@ -499,7 +499,7 @@ _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str
     # 두 번째 INSERT(기본 control_policies)는 여전히 `_insert_default_control_policy` 로
     # 떼어져 `_ATOMIC_CREATE_SLOTS` 가 잰다 — `.values()` 대조가 "한 메서드 안의 유일한
     # `.values()`" 를 전제하기 때문이다.
-    # ⚠️ 운영 밖의 `stores` INSERT 는 이 래칫이 **안 본다**(범주와 세는 명령은
+    # NOTE 운영 밖의 `stores` INSERT 는 이 래칫이 **안 본다**(범주와 세는 명령은
     # `domain/models/store/store.py` 의 `register` docstring):
     #   dev 전용 `dev_seed.ensure_dev_membership_context` 의 `pg_insert(StoreRow)` ·
     #   비-Python `scripts/seed-live.sh`. 둘 다 엔티티를 안 거치므로 컬럼↔필드 1:1 대조
@@ -592,7 +592,7 @@ _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str
     ),
     # Member 는 C 를 안 연다 — 회원이 생기는 **운영** 경로가 원자 `claim`(oauth 자연키
     # get-or-create) 뿐이고, 그 `.values()` 는 아래 `_ATOMIC_CREATE_SLOTS` 가 잰다.
-    # ⚠️ 운영 밖의 `members` INSERT 는 이 래칫이 **안 본다**(범주와 세는 명령은
+    # NOTE 운영 밖의 `members` INSERT 는 이 래칫이 **안 본다**(범주와 세는 명령은
     # `ports/repositories/member_repository.py` 모듈 docstring 의 C 항목):
     #   dev 전용 `dev_seed.ensure_dev_membership_context` · 비-Python `scripts/seed-live.sh`.
     #   둘 다 엔티티를 안 거치므로 컬럼↔필드 1:1 대조 대상이 아니다.
@@ -609,7 +609,7 @@ _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str
     # `Membership.grant` 팩토리를 어댑터에서 부르고 있었고, 그 조립이 `UnitOfWork` 를 타고
     # 위로 올라가면서 저장만 남았다(2026-08-06 이후의 자리는
     # `domain/services/membership/membership_grant_service.py`).
-    # ⚠️ **`memberships` INSERT 를 이 등록부가 다 보지는 않는다.** dev 전용 `dev_seed` 의
+    # NOTE **`memberships` INSERT 를 이 등록부가 다 보지는 않는다.** dev 전용 `dev_seed` 의
     # `pg_insert(memberships_t)` 는 아무도 안 본다(Member·Store 행과 같은 유보). 범주별
     # 목록과 세는 명령은 `postgres_membership_repository.create` docstring 에 있다.
     # (2026-08-02 전에는 `membership_helpers.insert_membership` 도 있었고 아래
@@ -1274,7 +1274,7 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
 # 유니크라 아래 `_CONDITIONAL_UNIQUE_INDEXES` 에 있고 후보가 아니다 — 그래서 "열린 초대
 # 찾기" 는 `find_by` 가 아니라 `find_all` 의 필터 조합이 진다.
 #
-# ⚠️ 노드 쪽 정의는 **호출부가 아직 0이다**(그래서 호출 수는 2 그대로다). mac 이 이
+# NOTE 노드 쪽 정의는 **호출부가 아직 0이다**(그래서 호출 수는 2 그대로다). mac 이 이
 # 테이블의 유일한 자연키이고 `announce` 의 충돌 대상(`index_elements=[mac_address]`)이
 # 바로 그 키라 슬롯을 열었다 — 근거는 위 문단이 그 서명이다.
 #
@@ -1457,7 +1457,7 @@ def test_conditional_unique_constraints_are_not_find_by_candidates() -> None:
 _FIND_ALL = "find_all"
 _SCOPE_PARAM = "store_id"
 
-# ⚠️ 매장에 **안 매달린** 엔티티의 `find_all` — 여기서는 위 ② 가 **뒤집힌다.**
+# NOTE 매장에 **안 매달린** 엔티티의 `find_all` — 여기서는 위 ② 가 **뒤집힌다.**
 #
 # 위 ②("경계 `store_id` 는 반드시 있고 기본값은 없다")는 *모든* `find_all` 이 매장에
 # 매달린다는 전제 위에 서 있는데, 03 설계문서 규칙 4 가 그 전제를 깨는 부류를 이미 이름으로
@@ -1476,13 +1476,13 @@ _SCOPE_PARAM = "store_id"
 #
 # 키는 **모듈의 레포 상대경로**다(파일 하나 = 저장소 하나 · 포트 하나). 여기 한 줄을 더하는
 # 행위가 "이 엔티티가 매장에 안 매달린다는 것을 03 규칙 4 로 확인했다"는 서명이다.
-# ⚠️ 좁게 유지하라. 여기 파일을 더하는 것은 "이 테이블에 매장 컬럼이 없다"는 주장이고,
+# NOTE 좁게 유지하라. 여기 파일을 더하는 것은 "이 테이블에 매장 컬럼이 없다"는 주장이고,
 #    틀리면 매장 경계 없는 목록 조회가 조용히 열린다.
-# ⚠️ 아무 파일이나 적어 ② 를 끄는 것을 막기 위해, 아래 `test_find_all_slot_inventory_is_registered`
+# NOTE 아무 파일이나 적어 ② 를 끄는 것을 막기 위해, 아래 `test_find_all_slot_inventory_is_registered`
 #    가 **등록된 파일이 실제로 `find_all` 을 정의하는지**까지 함께 잰다 — 낡은 등록은 그
 #    자리에서 빨개진다.
 _STORE_UNBOUND_FIND_ALL: dict[str, str | None] = {
-    # 매장 자신은 매장 경계에 안 매달린다(포트 docstring 의 ⚠️) — 목록이 전역이다
+    # 매장 자신은 매장 경계에 안 매달린다(포트 docstring 의 NOTE ) — 목록이 전역이다
     # (관리자 매장 목록). 경계 인자가 없다.
     "app/core/ports/repositories/store_repository.py": None,
     "app/core/adapters/outbound/persistence/repositories/postgres_store_repository.py": None,
@@ -1508,7 +1508,7 @@ _STORE_UNBOUND_FIND_ALL: dict[str, str | None] = {
 # 페이지네이션 인자 — **필터가 아니다.** 아래 ③ 규약(선택 필터 기본값은 `UNSET`)에서 뺀다.
 # `UNSET` 이 뜻하는 것은 "술어를 안 건다"인데 `limit` 은 애초에 술어가 아니라 `LIMIT` 절이고,
 # 생략하면 술어가 없어지는 게 아니라 **행 수 상한이 없어진다** — 뜻이 정반대다.
-# ⚠️ 좁게 유지하라. 여기 이름을 더하는 것은 그 인자가 WHERE 에 안 들어간다는 주장이고,
+# NOTE 좁게 유지하라. 여기 이름을 더하는 것은 그 인자가 WHERE 에 안 들어간다는 주장이고,
 #    틀리면 "생략 = 전체 반환"이 조용히 열린다. 지금 점유자는 `DeviceCommandRepository.find_all`
 #    하나이고, 그중 `cursor` 는 본문이 아직 안 쓴다(포트 docstring 에 적혀 있다).
 _PAGINATION_PARAMS = frozenset({"limit", "cursor"})
@@ -1663,19 +1663,19 @@ def test_find_all_slot_inventory_is_registered() -> None:
 # 저장소별 계약 파일의 같은 검사는 지우지 않는다 — 그쪽은 타입(`AnyStore` arm 유무)까지
 # 재고 여기는 순서만 잰다.
 #
-# ⚠️ **기본값이 있으면 경계가 아니다.** `find_all(*, store_id, hub_id=UNSET, …)` 의
+# NOTE **기본값이 있으면 경계가 아니다.** `find_all(*, store_id, hub_id=UNSET, …)` 의
 #    `hub_id`·`aircon_id` 는 필터라 여기 안 걸린다. 그 구별이 곧 3어휘 규약이다.
-# ⚠️ **위치 인자로 받으면 여기 안 걸린다.** 이 레포에서 "경계" 의 정의가 *키워드 전용 +
+# NOTE **위치 인자로 받으면 여기 안 걸린다.** 이 레포에서 "경계" 의 정의가 *키워드 전용 +
 #    기본값 없음* 이고(`test_scope_is_keyword_only_and_has_no_default`), 위치 인자인
 #    `store_id` 는 그 정의상 경계가 아니다(오늘은 `TelemetryRepository` 의 조회 슬롯 하나).
 #    그 자리를 경계로 삼고 싶으면 먼저 키워드 전용으로 옮겨라 — 그러면 여기 걸린다.
-# ⚠️ **저장소 슬롯만 본다.** 경계는 *저장 계층이 무엇을 좁히나* 라는 개념이라, 같은 이름이
+# NOTE **저장소 슬롯만 본다.** 경계는 *저장 계층이 무엇을 좁히나* 라는 개념이라, 같은 이름이
 #    나와도 도메인 쪽은 뜻이 다르다 — `Membership.grant(*, member_id, store_id, …)` 의 둘은
 #    좁히는 술어가 아니라 **그 엔티티를 세우는 데 필요한 값**이고, 순서를 강제할 근거가 없다.
 #    사정거리를 넓히려면 그 자리의 "경계" 가 무슨 뜻인지부터 정해야 한다.
 _BOUNDARY_PARAMS = ("store_id", "member_id", "aircon_id", "hub_id")
 # 저장소 포트와 그 Postgres 어댑터. 조회 포트(`ports/queries/`)는 안 본다 — 그쪽은 아직
-# 경계를 키워드 전용으로 옮기지 않았고(위 ⚠️), 옮기는 것은 별건이다.
+# 경계를 키워드 전용으로 옮기지 않았고(위 NOTE ), 옮기는 것은 별건이다.
 _BOUNDARY_SCAN_ROOTS = (
     APP_ROOT / "core" / "ports" / "repositories",
     APP_ROOT / "core" / "adapters" / "outbound" / "persistence",
@@ -1718,7 +1718,7 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # 오늘 경계를 받는 슬롯 수. 이 수를 고치는 행위가 "새 경계 슬롯을 보고 순서를 확인했다"는
 # 서명이다. 어디인지는 이 주석이 아니라 위 스캐너가 안다 — 이름을 여기 나열하면 낡는다.
 #
-# ⚠️ **"포트와 어댑터가 짝이라 짝수여야 한다" 는 옛 주장이고, 틀렸다 — 2026-08-03 에 걷었다.**
+# NOTE **"포트와 어댑터가 짝이라 짝수여야 한다" 는 옛 주장이고, 틀렸다 — 2026-08-03 에 걷었다.**
 # 그 근거가 이 스캐너에서 성립하지 않는다: 뿌리 둘이 비대칭이다(위 `_BOUNDARY_SCAN_ROOTS`).
 # 포트 쪽은 `ports/repositories/` 만 보는데 어댑터 쪽은 `persistence/postgres_*.py` 를 전부
 # 본다. 그래서 **조회 포트(`ports/queries/`)를 구현한 어댑터 슬롯은 짝 없이 혼자 잡힌다** —
@@ -1728,7 +1728,7 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # 즉 홀짝은 더 이상 아무것도 안 말해 준다. 홀짝으로 포트↔구현 어긋남(이 판에서 실제로 났던
 # `HubRepository.release` 가 포트에서만 걷힌 사고)을 잡고 싶으면, 조회 포트를 스캔 뿌리에
 # 넣어 **양쪽을 대칭으로** 만들어야 한다. 그때는 `ports/queries/` 의 경계도 키워드 전용이라야
-# 하므로(위 ⚠️) 이 수만 고치는 일이 아니고, 별건이다.
+# 하므로(위 NOTE ) 이 수만 고치는 일이 아니고, 별건이다.
 _EXPECTED_BOUNDARY_SLOTS = 33
 
 
@@ -1755,7 +1755,7 @@ def test_the_boundary_argument_comes_first() -> None:
 # 이름이 `create` 가 아닌 생성 슬롯은 그 사정거리 밖이라, 같은 대조를 **이름을 받아서**
 # 한 번 더 한다 — 사정거리 밖을 "위반 0" 으로 접지 않기 위해서다.
 #
-# ⚠️ **2026-08-01 로 점유자가 하나 줄었다.** `postgres_feedback_repository` 의 생성 슬롯이
+# NOTE **2026-08-01 로 점유자가 하나 줄었다.** `postgres_feedback_repository` 의 생성 슬롯이
 # 배치표 §8 개명으로 `create` 가 되면서 위 C 대조의 사정거리 **안**으로 들어갔고, 그쪽
 # 등록부에 `db_owned` 칸이 생겨 같은 "빼는 컬럼" 선언을 그 자리에서 한다. 같은 대조를 두
 # 곳에서 하면 한쪽만 고쳐지는 자리가 되므로 여기서 뺐다 — 검사 범위가 준 것이 아니다.
@@ -1765,7 +1765,7 @@ def test_the_boundary_argument_comes_first() -> None:
 # `create_dashboard_manual_control_records` 에서 개명했고, 그때 `dashboard` 채널 이름과
 # 이미 걷힌 테이블을 가리키던 `records` 를 함께 걷었다).
 #
-# ⚠️ 아래 등록부의 슬롯 이름은 **문자열**이라 개명이 자동으로 따라오지 않는다. 개명할 때
+# NOTE 아래 등록부의 슬롯 이름은 **문자열**이라 개명이 자동으로 따라오지 않는다. 개명할 때
 # 여기부터 고쳐라. (이름이 어긋나면 `_sole_values_call_keys` 의 `len(defs) == 1` 이 그
 # 자리에서 빨개진다 — 조용히 0건이 되지는 않는다. 그 assert 가 이 등록부를 낡은 채로 두지
 # 못하게 하는 장치다. 2026-08-01 뮤테이션으로 실증.)
@@ -1777,7 +1777,7 @@ def test_the_boundary_argument_comes_first() -> None:
 # `_CANON_CRUD_ADAPTERS` 의 C 칸이 그 자리를 받았다(이름 규약 create/update 에 걸리므로
 # 그쪽 대조가 먼저 잡는다). 등록부를 지우지 않고 남기는 이유는, 이름 규약 밖에서 엔티티를
 # 받아 INSERT 하는 슬롯이 다시 생길 때 갈 곳이 있어야 해서다.
-# ⚠️ **비어 있으면 아래 parametrize 가 0건이라 이 파일이 그만큼 덜 잰다.** "위반 0" 이
+# NOTE **비어 있으면 아래 parametrize 가 0건이라 이 파일이 그만큼 덜 잰다.** "위반 0" 이
 #    아니라 "볼 게 없다" 다 — 그 둘을 헷갈리지 마라.
 _ENTITY_INSERT_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = []
 
@@ -1863,7 +1863,7 @@ def test_entity_insert_names_every_column_but_the_declared_omissions(
 # `statement="insert"` 로 좁혀 읽는다. 문장을 나누는 것이 금지된 자리라(2026-07-04 발행
 # 전멸) 슬롯을 한 문장으로 만들어 맞추는 것은 답이 아니고, 읽는 쪽이 좁히는 것이 맞다.
 #
-# ⚠️ **같은 판의 원자 `settle` 은 여기 없다 — 올릴 등록부가 없어서다.** 그 슬롯은
+# NOTE **같은 판의 원자 `settle` 은 여기 없다 — 올릴 등록부가 없어서다.** 그 슬롯은
 # 조건부 UPDATE 로 두 컬럼(`status`·`acked_at`)만 찍는 CAS 라, "전 컬럼을 쓴다"는 주장을
 # 애초에 하지 않는다(정본 U 의 통짜 UPDATE 와 다르다). 컬럼이 하나 늘어도 `settle` 이
 # 값을 버리는 일이 없으므로 이 래칫이 잴 대상이 아니다. 그 슬롯의 계약(0행 무음 ·
@@ -1878,7 +1878,7 @@ _ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
         WorkOrderRow.__table__,
         frozenset({"created_at", "updated_at", "completed_at", "canceled_at"}),
     ),
-    # ⚠️ 2026-08-02 로 `postgres_refresh_token_repository._insert_refresh_token` 줄이 여기서
+    # NOTE 2026-08-02 로 `postgres_refresh_token_repository._insert_refresh_token` 줄이 여기서
     # 빠졌다 — **검사가 사라진 게 아니라 옮겨갔다.** 그 헬퍼는 원자 `issue`/`rotate` 가
     # 각각 "선행 행 폐기 UPDATE" 의 `.values()` 를 갖고 있어 `_sole_values_call_keys` 의
     # 전제("슬롯 하나 = `.values()` 하나")가 깨지는 것을 피하려고 INSERT 만 떼어 둔
@@ -1922,7 +1922,7 @@ _ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
         MemberRow.__table__,
         frozenset(),
     ),
-    # ⚠️ 2026-08-02 로 `membership_helpers.insert_membership` 줄이 여기서 빠졌다 —
+    # NOTE 2026-08-02 로 `membership_helpers.insert_membership` 줄이 여기서 빠졌다 —
     # **검사가 사라진 게 아니라 잴 대상이 사라졌다.** 그 헬퍼를 부르던 원자 셋
     # (`MembershipRepository.grant`·`transfer_owner` · `StoreInvitationRepository.redeem`)이
     # 같은 판에서 정본 슬롯으로 접히며 호출부가 0이 됐고, 함수도 함께 지웠다(`_TIMESTAMP_WRITERS`
@@ -1957,11 +1957,11 @@ _ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
 #     — SET 대상 컬럼 · 클램프 수식 · WHERE 안의 술어 셋 · `updated_at` 이 앱 시계라는 것.
 #   · `tests/integration/test_postgres_repo_temperature_range_db.py` 의 클램프 3건 —
 #     실 DB 에서 같은 등식.
-# ⚠️ 이건 래칫이 아니다. 컬럼을 하나 **빼도** 위 테스트가 그 컬럼을 보고 있지 않으면
+# NOTE 이건 래칫이 아니다. 컬럼을 하나 **빼도** 위 테스트가 그 컬럼을 보고 있지 않으면
 # 초록이다(래칫만이 "안 한 것"을 잡는다). `control_policies` 에 마이그레이션이 컬럼을
 # 더할 때 `retune` 이 그것을 SET 해야 하는지는 **사람이 판단**해야 한다.
 #
-# ⚠️ **이 절이 비어 보이는 것을 "밖에 아무것도 없다"로 읽지 마라.** 이 절은 사람이 손으로
+# NOTE **이 절이 비어 보이는 것을 "밖에 아무것도 없다"로 읽지 마라.** 이 절은 사람이 손으로
 # 적는 목록이고, 여기 안 적힌 채 등록부에도 없는 슬롯이 실제로 있었다 —
 # `postgres_store_repository._insert_default_control_policy` 는 `retune` 과 같은 판이
 # 만들었는데 이 절도 등록부도 언급하지 않았고, 원인은 판단이 아니라 **검출기 사각지대**
@@ -1984,7 +1984,7 @@ def test_atomic_create_names_every_column_but_the_db_owned_ones(module_stem, met
        IDENTITY 도 아니다) 빨개진다. 그런 컬럼을 빼면 INSERT 자체가 터지므로
        "일부러 뺐다"가 성립하지 않는다.
 
-    ⚠️ `statement="insert"` 로 좁혀 읽는다. 원자 슬롯은 태생적으로 문장이 여럿이라
+    NOTE `statement="insert"` 로 좁혀 읽는다. 원자 슬롯은 태생적으로 문장이 여럿이라
     (`issue` 의 스윕 UPDATE + INSERT — 나누면 2026-07-04 발행 전멸이 재현된다)
     "유일한 `.values()`" 전제를 그대로 쓸 수 없다. 좁힌 뒤에도 INSERT 가 둘 이상이면
     여전히 빨개진다.
@@ -2084,7 +2084,7 @@ def test_store_schedule_default_is_one_value_in_three_places() -> None:
     태어난 매장만 새 값을 받고 다른 생성 경로는 옛 값을 받아, 같은 컬럼에 기본값이 둘
     산다. 이 등식이 그 갈림을 그 자리에서 빨갛게 만든다(2026-08-01 뮤테이션으로 실증).
 
-    ⚠️ 재는 것은 **세 리터럴의 값이 같은가**이지, 그 값이 옳은가가 아니다. 셋을 함께
+    NOTE 재는 것은 **세 리터럴의 값이 같은가**이지, 그 값이 옳은가가 아니다. 셋을 함께
     바꾸면 초록이고, 그때 바꿔도 되는지는 사람이 판단한다.
     """
     domain_default = json.loads(StoreSchedule().model_dump_json())
@@ -2122,7 +2122,7 @@ _NULLABLE_JSONB_NULL_SPELLING: dict[str, bool] = {
     # nullable 이지만 `None` 을 쓰는 슬롯이 오늘 없다 —
     # `_insert_default_control_policy` 는 dict 리터럴을 넣고 `retune` 은 이 칸을 안 SET 한다.
     "control_policies.parameters": False,
-    # ⚠️ nullable 이고 `None` 이 실제로 들어온다(`SensorReading.record` 가 빈 dict → None).
+    # NOTE nullable 이고 `None` 이 실제로 들어온다(`SensorReading.record` 가 빈 dict → None).
     # 즉 이 컬럼에는 JSONB `null` 리터럴 행이 실재한다 — `where extra is null` 은 그 행을
     # 안 센다. **2026-08-01 합류가 만든 자리가 아니라 그 전부터 양쪽 트리에 있던 표현이라
     # 그대로 둔다**(바꾸면 기존 행과 새 행의 표현이 갈린다). 바꾸려면 백필이 함께 간다.
@@ -2142,7 +2142,7 @@ def test_jsonb_null_spelling_is_declared_for_every_jsonb_column() -> None:
     - JSONB 컬럼이 새로 생겼는데 선언이 없다 → 표현을 **고르는 행위**를 강제한다.
     - 선언과 실물 `none_as_null` 이 다르다 → 한쪽만 고친 편집.
 
-    ⚠️ 재는 것은 선언과 ORM 실물의 일치뿐이다. **이미 저장된 행의 표현은 안 본다** —
+    NOTE 재는 것은 선언과 ORM 실물의 일치뿐이다. **이미 저장된 행의 표현은 안 본다** —
     선언을 뒤집으면 그 뒤에 쓰인 행만 바뀌고 옛 행은 남는다(백필은 사람 몫이다).
     """
     actual = {

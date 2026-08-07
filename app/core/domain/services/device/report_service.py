@@ -45,7 +45,7 @@ class ReportService:
         device_registration: DeviceRegistrationService,
     ):
         self.repo = repo
-        self._device_registration = device_registration
+        self.device_registration = device_registration
 
     def process_report(self, report: SensorReport):
         """MQTT에서 수신한 센서 리포트를 DB에 저장한다.
@@ -108,8 +108,8 @@ class ReportService:
         now = datetime.now(timezone.utc)
         node = None
         try:
-            self._device_registration.upsert_hub(report.hub_id, now=now)
-            node = self._device_registration.upsert_node(
+            self.device_registration.upsert_hub(report.hub_id, now=now)
+            node = self.device_registration.upsert_node(
                 report.hub_id,
                 report.node_id,
                 report.node_type,
