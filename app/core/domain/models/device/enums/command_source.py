@@ -1,6 +1,7 @@
-"""domain/models — device 도메인의 어휘: 명령이 어디서 왔나.
+"""domain · Enum — 명령 출처.
 
-`device_commands.source` 컬럼이 담는 값의 정본.
+장치 명령 한 건이 어디서 나왔는지를 가르는 어휘. `device_commands.source` 컬럼이 담는
+값의 정본이다.
 
 - **수동 명령은 지시한 사람이 있어야 한다.** 저장 제약
   (`ck_device_commands_manual_source`)이 `MANUAL` 에 `member_id` 를 요구하고,

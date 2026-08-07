@@ -1,20 +1,27 @@
-"""노드 페어링 서비스.
+"""domain · Service — 어느 노드를 어느 에어컨에 붙여도 되는가, 그리고 무엇을 떼는가.
 
-목적: 센서/제어 노드를 에어컨 슬롯에 붙이고(pair) 떼는(unpair) 동작을 담당.
-핵심 책임:
-  - validate_for_pairing: 노드 존재·타입 일치·에어컨 존재·같은 매장 소속·중복 페어링 여부를
-    순서대로 판정해 잘못된 페어링을 원천 차단.
-  - pair/unpair: 저장소 상태(node.aircon_id) 변경을 포트 경유로 수행.
-    **감사는 여기서 안 남긴다** — 행위자를 실어야 하는데 도메인은 세션을 모른다
-    (응용의 `node_audit` 이 진다).
-    (에어컨 폐기 시의 일괄 해제였던 `unpair_all` 은 `AirconRepository.delete`(정본 D)
-     안으로, 슬롯 비우기였던 `unpair_slot` 은 원자 `NodeRepository.claim_slot` 안으로
-     흡수됐다 — 조회·해제·점유가 갈리면 그 틈이 각각 FK 사고 창과 TOCTOU 창이다.)
-주요 협력자:
-  - 포트: NodeRepository (노드 조회 및 노드-에어컨 매핑 갱신) ·
-    AirconRepository (페어링 대상 에어컨 존재 확인) · HubRepository (같은 매장 소속 확인).
-  - 도메인: Node 모델.
-  - 크로스커팅: AppException/DeviceErrorCode(에러 규약).
+센서·제어 노드를 에어컨 슬롯에 붙이고(pair) 떼는(unpair) 자리다. 판정에 노드·에어컨·허브
+**세 엔티티**가 함께 필요해서(노드→에어컨 역참조로 매장을 알아내고, 그 매장으로 허브를 다시
+조회해 경계를 친다) 어느 하나에 담기지 않는다. 순수 판정 규칙 자체는 `PairingService` 가
+소유하고, 여기서는 조회(I/O)와 그 조회↔판정의 **순서**를 진다.
+
+- validate_for_pairing: 노드 존재 → 타입 일치 → 에어컨 존재 → 같은 매장 소속 → 중복 페어링.
+  순서가 계약이다 — 앞 단계를 통과해야 다음 조회가 성립한다.
+- pair / unpair: 노드-에어컨 매핑을 포트 경유로 바꾼다. 최종 판정은 잠근 행 위에서 다시
+  걸린다(각 메서드 본문 참조). **감사는 여기서 안 남긴다** — 행위자를 실어야 하는데 도메인은
+  세션을 모른다(응용의 `node_audit` 이 진다).
+- resolve_node_on_hub: 명령을 보내기 전 "그 노드가 그 허브 것인가"를 묻는 게이트.
+- 일괄 해제는 여기 없다 — 에어컨 폐기 시의 해제는 `AirconRepository.delete`(정본 D) 안에,
+  슬롯 비우기는 원자 `NodeRepository.claim_slot` 안에 있다. 조회·해제·점유가 갈리면 그 틈이
+  각각 FK 사고 창과 TOCTOU 창이 된다.
+
+주요 협력자
+- `NodeRepository`(포트): 노드 조회 및 노드-에어컨 매핑 갱신(`claim_slot`·`update`).
+- `AirconRepository`(포트): 페어링 대상 에어컨 존재 확인.
+- `HubRepository`(포트): 같은 매장 소속 확인, 허브 식별자 해석.
+- `PairingService`(동레이어 서비스): 순수 판정 규칙의 정본.
+- `Node` / `Hub`(엔티티): 소속·타입·페어링 여부 판정의 정본(`is_paired_with`·
+  `belongs_to_hub`·`is_registered`).
 """
 
 import logging
@@ -71,26 +78,24 @@ class NodeService:
         return node
 
     def pair(self, node_id: UUID, aircon_id: UUID, *, now: datetime) -> None:
-        # 슬롯 비우기(구 `unpair_slot`)와 점유가 한 원자 안이다 — 그 둘이 갈려 있으면
-        # 사이에 낀 요청이 같은 슬롯을 채워 부분 유니크가 걸린다(구 어댑터 주석의 TOCTOU).
+        # 슬롯 비우기와 점유가 한 원자 안이다 — 그 둘이 갈리면 사이에 낀 요청이 같은
+        # 슬롯을 채워 부분 유니크가 걸린다(TOCTOU).
         # 매장 경계도 이 원자가 쓰는 문장의 WHERE 로 진다 — 위 검증은 좋은 에러 메시지를
         # 위한 것이고, "허브가 아직 이 매장 소속인가"의 최종 판정은 쓰기 시점에 있다.
         self.node_repository.claim_slot(aircon_id=aircon_id, node_id=node_id, now=now)
 
     def unpair(self, node_id: UUID, aircon_id: UUID, *, now: datetime) -> None:
-        # 소속 판정이 U 의 락 안으로 들어왔다 — 전에는 `find_node` 로 읽어 판정한 뒤
-        # 별도 트랜잭션으로 풀었고, 그 사이에 노드가 다른 에어컨으로 옮겨가면 **엉뚱한
-        # 페어링을 푸는** 창이었다. 콜백은 잠근 행에서 복원한 엔티티를 받으므로
-        # 판정과 쓰기 사이에 낄 틈이 없다. 대상 행 자체가 없으면 U 가 NODE_NOT_FOUND 를
-        # 낸다(구 흐름의 선조회와 같은 코드다).
+        # 소속 판정이 U 의 락 **안**이다 — 콜백은 잠근 행에서 복원한 엔티티를 받으므로
+        # 판정과 쓰기 사이에 낄 틈이 없다. 밖에서 읽어 판정하면 그 사이에 노드가 다른
+        # 에어컨으로 옮겨갔을 때 **엉뚱한 페어링을 푼다.** 대상 행 자체가 없으면 U 가
+        # NODE_NOT_FOUND 를 낸다.
         def _release(node: Node) -> None:
             # '이 에어컨에 물려있지 않은' 노드를 떼려는 요청도 NOT_FOUND로 통일 처리.
             # (관계가 없으면 "떼어낼 대상 자체가 없다"고 보아 별도 에러코드를 두지 않음)
-            # 판정은 노드가 진다 — 전에는 `pairing_service` 와 두 벌이었다(격자 §4).
-            # `aircon_id=None` 이면 이전 코드(`node.aircon_id != aircon_id`)와 갈린다:
-            # 미배정 노드를 None 으로 떼려는 호출이 전에는 통과했고 지금은 거부한다.
-            # 지금 도달 불가다(유일 호출부인 라우터가 `aircon_id: UUID` 경로 파라미터를
-            # 넘긴다). 거부하는 쪽이 옳다 — "아무 데도 안 물린 노드를 뗀다"는 뜻이 없다.
+            # 판정은 노드가 진다 — `PairingService` 와 두 벌로 갈리지 않게.
+            # `aircon_id=None` 도 거부한다 — "아무 데도 안 물린 노드를 뗀다"는 뜻이 없다.
+            # 오늘은 도달 불가다: 유일 호출부인 라우터가 `aircon_id: UUID` 경로 파라미터를
+            # 넘긴다.
             if not node.is_paired_with(aircon_id):
                 raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
             node.unpair(now=now)
@@ -150,7 +155,7 @@ class NodeService:
         return self.hub_repository.find(store_id=ANY_STORE, hub_id=hub_uuid)
 
     def list_unassigned(self, store_id: UUID) -> list[Node]:
-        # `aircon_id=None` 은 SQL NULL(= 미배정 풀)이다. **명시가 필수다** — 2026-08-01
-        # 에 기본값이 `None`(IS NULL) 에서 `UNSET`(술어 없음)으로 바뀌었고, 생략하면
-        # 이 자리가 조용히 "매장의 노드 전부"가 된다(그대로 응답 본문이 되는 목록이다).
+        # `aircon_id=None` 은 SQL NULL(= 미배정 풀)이다. **명시가 필수다** — 포트 기본값이
+        # `UNSET`(술어 없음)이라 생략하면 이 자리가 조용히 "매장의 노드 전부"가 된다
+        # (그대로 응답 본문이 되는 목록이다).
         return self.node_repository.find_all(store_id=store_id, aircon_id=None)

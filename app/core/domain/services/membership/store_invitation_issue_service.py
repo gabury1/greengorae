@@ -21,7 +21,7 @@
 
 **소속(membership) 갈래다.** 초대는 "누가 이 매장에 붙는가"를 정하는 수단이라 회원 한 명의
 규칙이 아니다 — `ports/contracts` 와 `application` 이 이미 member/membership 을 가른 것과
-같은 선이다(`ea9b6fc`).
+같은 선이다.
 
 - 포트를 주입받으므로 클래스다(`Service.md` §1). 저장이든 조회든 어댑터를 직접 모른다
 - **트랜잭션을 열지 않는다**(§8). 매장 생성에 딸린 발급은 매장 INSERT 와 한 덩어리여야
@@ -43,8 +43,7 @@ from app.core.ports.repositories.store_invitation_repository import StoreInvitat
 
 class StoreInvitationIssueService:
     def __init__(self, store_invitation_repository: StoreInvitationRepository):
-        # 구체 DB 클래스가 아닌 포트 추상만 주입받아 의존성 역전을 유지.
-        self._store_invitation_repository = store_invitation_repository
+        self.store_invitation_repository = store_invitation_repository
 
     def issue(
         self,
@@ -83,20 +82,20 @@ class StoreInvitationIssueService:
         #   키로 합류가 커밋되면 잠긴 행은 이미 쓰인 행인데, 그때 폐기를 찍으면 안 된다 —
         #   판정은 엔티티가 진다(`StoreInvitation.revoke` 의 `is_open` 가드). 소비된 행은
         #   이미 부분 UNIQUE 슬롯을 비웠으므로 아래 INSERT 는 그대로 지나간다.
-        for open_one in self._store_invitation_repository.find_all(
+        for open_one in self.store_invitation_repository.find_all(
             store_id=store_id,
             invite_role=StoreInvitation.ISSUABLE_ROLE,
             used_at=None,
             revoked_at=None,
         ):
-            self._store_invitation_repository.update(
+            self.store_invitation_repository.update(
                 open_one.id, lambda invitation: invitation.revoke(now=now)
             )
 
         # 2 새 한 장. 만료 시각의 산정은 엔티티가 진다(판정 `is_expired` 와 같은 자리).
         #   NOTE 엔티티가 들고 온 `created_at`(앱 시계)은 **저장되지 않는다** — 쿨다운
         #   술어가 DB 시계와 비교하기 때문이다(어댑터 `.values()` 옆 주석 · clock 규약 §6).
-        return self._store_invitation_repository.create(
+        return self.store_invitation_repository.create(
             StoreInvitation.issue(
                 store_id=store_id,
                 code_hash=code_hash,

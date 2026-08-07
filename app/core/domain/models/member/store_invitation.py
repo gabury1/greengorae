@@ -9,18 +9,15 @@
 - 폐기는 멱등이지만 **사용은 아니다.** 연결 키는 한 번만 소비된다 — 두 번째 사용 시도는
   거부해야 같은 키로 두 소속이 생기지 않는다.
 - **만료 시각 정각은 만료로 친다**(`<=`). `RefreshToken` 과 같은 경계다 — 경계에서 유효하다고
-  보면 발급·검증의 시계가 조금만 어긋나도 이미 죽은 키가 통과한다. (2026-07-30 이전에는 `<` 라
-  정각이 유효했다. 그때 도메인 서비스에 있던 사본은 2026-08-02 에 걷혔다 — **이 경계의 정본은
-  여기 하나뿐이고, 바꾸면 `tests/unit/test_store_invitation_entity.py` 가 잰다.**)
+  보면 발급·검증의 시계가 조금만 어긋나도 이미 죽은 키가 통과한다. **이 경계의 정본은 여기
+  하나뿐이고, 바꾸면 `tests/unit/test_store_invitation_entity.py` 가 잰다.**
 - **"매장×역할당 열린 초대는 하나"는 여기서 지지 않는다.** 여러 행에 걸친 제약이라 한
   인스턴스로 판정할 수 없고, 저장소의 부분 UNIQUE(`uq_store_invitations_open_per_store_role`,
   `WHERE used_at is null and revoked_at is null`)가 지킨다.
 - **"이 매장이 초대를 낼 수 있는가"·"이 회원이 초대를 쓸 수 있는가"도 여기가 아니다.**
   둘 다 각자의 어휘가 진다 — 매장은 `StoreStatus.is_connectable`, 회원은
   `Member.is_usable()`. 소비 경로(`RedeemStoreInvitationUsecase.execute`)가 이 셋을
-  순서대로 건다 — 여기 셋(한 행) → 매장 상태 → 회원 상태. (2026-08-06 전에는 그 둘을
-  감싼 `member_service` 가 도메인 서비스로 한 겹 더 있었는데, 호출부가 각각 하나뿐이라
-  코드를 싣는 두 줄만 남기고 걷혔다.)
+  순서대로 건다 — 여기 셋(한 행) → 매장 상태 → 회원 상태.
 - `code_hash` 는 들고만 있고 판정하지 않는다. 키 대조는 저장소가 유니크 인덱스로 한다.
 - 저장 매핑(`StoreInvitationRow`)과 짝이다. `invite_role` 어휘는
   `ck_store_invitations_invite_role` CheckConstraint 와 같은 목록을 들고 있다.
@@ -122,10 +119,9 @@ class InviteCodeHash(BaseModel):
     `StoreInvitation.code_hash` 가 이 타입으로 선언된 것이 방어의 전부다.
 
     그래서 짝과 비대칭인 것이 뜻을 갖는다 — `InviteCode` 는 검증이 없고(합류 계약이
-    아무 문자열이나 받는다) 이쪽만 조인다. 둘을 하나로 합치자는 안을 검토했고
-    (2026-08-05 은수와) 어느 방향으로 합쳐도 하나를 잃어 **둘 다 두기로 했다**:
-    평문을 정본으로 두면 이 슬롯이 무방비가 되고, 해시를 정본으로 두면 비밀이 `str` 로
-    떠다닌다.
+    아무 문자열이나 받는다) 이쪽만 조인다. **둘을 하나로 합치지 않는다** — 어느 방향으로
+    합쳐도 하나를 잃는다: 평문을 정본으로 두면 이 슬롯이 무방비가 되고, 해시를 정본으로
+    두면 비밀이 `str` 로 떠다닌다.
 
     불변식은 모양 하나 — sha256 을 16진으로 편 64자다. 조여도 복원이 안 터진다:
     2026-08-05 실측으로 저장된 17행이 **전부** 이 모양이었다
@@ -156,13 +152,13 @@ class StoreInvitation(BaseModel):
     model_config = ConfigDict(validate_default=True, validate_assignment=True)
 
     # 오늘 발급하는 역할은 owner 하나다. **어휘가 두 벌이면 폐기가 자기가 안 낸 초대를
-    # 못 찾는다** — 발급과 폐기가 같은 자리(부분 UNIQUE 슬롯)를 겨루기 때문이다. 실제로
-    # 2026-08-05 이전에는 발급 유즈케이스와 폐기 유즈케이스에 각각 한 벌씩 있었다.
+    # 못 찾는다** — 발급과 폐기가 같은 자리(부분 UNIQUE 슬롯)를 겨루기 때문이다. 그래서
+    # 발급 유즈케이스·폐기 유즈케이스가 각자 들지 않고 여기 한 벌만 둔다.
     ISSUABLE_ROLE: ClassVar[StoreRole] = StoreRole.OWNER
 
     # 유효 기간. 만료 **판정**(`is_expired`)이 여기 있으므로 만료 **기간**도 여기 둔다.
-    # NOTE 언젠가 설정으로 옮긴다(은수 2026-08-05) — 매장·플랜별로 갈릴 값이다. 그때
-    # 이 상수는 기본값으로 남고 `Settings` 가 덮는다.
+    # NOTE 언젠가 설정으로 옮긴다 — 매장·플랜별로 갈릴 값이다. 그때 이 상수는 기본값으로
+    # 남고 `Settings` 가 덮는다.
     DEFAULT_TTL: ClassVar[timedelta] = timedelta(days=7)
 
     id: UUID
@@ -307,18 +303,16 @@ class StoreInvitation(BaseModel):
             **또는** 사용" 이라고 적는데, `revoked_at is None` 만 보면 used+revoked 인 행이
             만들어져 그 문장이 깨진다. 실제 경로가 있다: 폐기 유스케이스가 열린 초대를
             읽고(잠그지 않는다) `update` 의 `FOR UPDATE` 를 잡기까지의 사이에 그 키로
-            합류가 커밋되면, 복원되는 엔티티는 **이미 쓰인 행**이다. 구 판본에서는 이
-            질문이 조건부 UPDATE 의 `WHERE used_at is null` 이었고, 정본 U 로 접히면서
-            판정이 엔티티로 올라온 자리다.
-            그 행에 폐기가 찍히면 다음 소비 시도의 에러 코드가
-            `INVITE_ALREADY_USED` 에서 `INVITE_REVOKED` 로 바뀐다
+            합류가 커밋되면, 복원되는 엔티티는 **이미 쓰인 행**이다. 그 행에 폐기가
+            찍히면 다음 소비 시도의 에러 코드가 `INVITE_ALREADY_USED` 에서
+            `INVITE_REVOKED` 로 바뀐다
             (`ensure_usable` 이 폐기를 먼저 본다) — 소비 유스케이스가 "판정 순서가 곧 에러
             코드 계약" 이라고 못박은 그 계약이 경쟁에서만 어긋난다.
 
         **거절이 아니라 no-op 인 이유.** 부르는 자리 둘 다 이것을 실패로 볼 근거가 없다.
-        폐기 엔드포인트는 구 조건부 UPDATE 가 0행(=200, `revoked_count=0`)이었고,
-        재발급은 그 행이 이미 부분 UNIQUE 슬롯을 비운 뒤라 그대로 진행하면 된다. 예외로
-        바꾸면 둘 다 경쟁에서만 4xx/5xx 가 된다.
+        폐기 엔드포인트는 0건을 닫아도 200(`revoked_count=0`)이고, 재발급은 그 행이 이미
+        부분 UNIQUE 슬롯을 비운 뒤라 그대로 진행하면 된다. 예외로 바꾸면 둘 다 경쟁에서만
+        4xx/5xx 가 된다.
 
         Args:
             now: 폐기 시각. 열려 있지 않은 초대에는 반영되지 않는다.

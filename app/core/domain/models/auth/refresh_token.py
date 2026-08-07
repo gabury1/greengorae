@@ -157,10 +157,8 @@ class RefreshToken(BaseModel):
         막는다. 대신 거절이 **무번역 500** 으로 바뀌고, 방어가 이 전이에서 DB 인덱스 한 겹으로
         준다. 재는 곳은 `test_postgres_refresh_token_repository_db` 의 동시 회전 그물이다.
 
-        전에는 이 판정이 SQL 에 있었다 — 구 `RefreshTokenRepository.rotate` 의
-        `WHERE id = :old AND revoked_at IS NULL` 조건부 UPDATE 와 `rowcount != 1` 검사.
-        그 CAS 가 준 보장은 둘로 쪼개진다:
-          ① **이미 폐기됐으면 실패한다** — 그 판정이 여기로 왔다.
+        이 거절을 실제 보장으로 만드는 것은 둘이고, 자리가 갈려 있다:
+          ① **이미 폐기됐으면 실패한다** — 그 판정을 이 메서드가 진다.
           ② **판정과 폐기 사이에 창이 없다** — U 슬롯의 `SELECT … FOR UPDATE` 가 진다.
              경쟁하는 회전 둘은 그 락에서 직렬화되고, 뒤에 온 쪽은 락을 얻은 뒤 갱신된
              행으로 복원되므로 여기서 폐기된 상태를 본다. 조회-후-검사가 아니다.

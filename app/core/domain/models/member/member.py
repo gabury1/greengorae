@@ -1,4 +1,21 @@
-"""회원 도메인 모델 — Member."""
+"""domain · Entity — 회원.
+
+한 사람의 소셜 신원을 추적한다. 같은 provider·subject 로 돌아온 사람은 프로필이 바뀌어도
+같은 회원이므로 식별자로 추적하며, 이 타입은 **자기 한 행으로 판정되는 것만** 진다 — 지금
+쓸 수 있는 상태인가, 프로필을 고칠 수 있는가, 어느 상태로 전이할 수 있는가.
+
+- 상태는 `active` ⇄ `suspended` 로 **오간다**. `withdrawn` 은 종착역이고, 그 뒤의 모든
+  수정은 되살리기의 뒷문이 되므로 막는다.
+- **값 제약은 품은 값이 진다** — `email` 은 `Email`, `phone` 은 `Phone`. 엔티티가 직접 재는
+  것은 값객체가 없는 `name` 의 길이(`LENGTH_LIMITS`)뿐이다.
+- **기본 이름(`DEFAULT_MEMBER_NAME`)이 여기 있는 이유**는 "이름이 어떻게 정해지는가"가
+  회원이 생기는 방식의 일부이기 때문이다. 이름 없는 회원은 만들지 않는다.
+- 엔티티를 못 세우는 자리를 위해 `is_usable_state` 를 같은 파일에 둔다 — 읽기 투영이나
+  원시값 두 개만 쥔 자리가 같은 조건을 각자 적으면 정책이 갈린다.
+- **"누가 이 회원을 고쳐도 되나"는 여기서 지지 않는다.** 어겨도 데이터는 모순되지 않고
+  사람만 곤란해지는 규칙이라 인가 층 몫이다.
+- 저장 매핑과 짝이다. `status` 어휘는 DB CHECK(20260728_0002)와 같은 목록을 들고 있다.
+"""
 
 from __future__ import annotations
 
@@ -16,8 +33,9 @@ from app.common.partial_update import NOT_SENT
 
 
 # provider 가 표시 이름을 안 줄 때 쓰는 기본 이름. 회원에게 이름이 없는 상태를 만들지 않는
-# 것이 규칙이라(컬럼도 NOT NULL) 이 값은 엔티티가 쥔다 — 전에는 도메인 서비스가 미리 계산해
-# 넘겼고, 그래서 "이름이 어떻게 정해지는가"가 회원 밖에 있었다.
+# 것이 규칙이라(컬럼도 NOT NULL) 이 값은 엔티티가 쥔다 — 밖에서 미리 계산해 넘기면
+# "이름이 어떻게 정해지는가"가 회원 밖으로 흩어지고, 저장소를 부르는 쪽마다 같은 규칙을
+# 기억해야 한다.
 DEFAULT_MEMBER_NAME = "사용자"
 
 # 부분 수정 표식은 `app/common/partial_update` 가 소유한다 — device 도 같은 것을 쓰므로
@@ -90,9 +108,8 @@ class Member(BaseModel):
         """소셜 신원으로 회원을 세운다.
 
         `name` 이 없으면 기본 이름으로 채운다 — provider 가 표시 이름을 안 주는 경우가 있고,
-        이름 없는 회원은 만들지 않는다. 이 판정이 엔티티에 있는 이유는 "회원이 어떻게 생기는가"의
-        일부이기 때문이다(전에는 도메인 서비스가 미리 계산해 넘겨서, 저장소를 부르는 쪽마다
-        같은 규칙을 기억해야 했다).
+        이름 없는 회원은 만들지 않는다. 이 판정이 엔티티에 있는 이유는 "회원이 어떻게
+        생기는가"의 일부이기 때문이다.
 
         식별자는 여기서 만든다 — 내부 PK 라 밖에서 정해 줄 이유가 없고, 인자로 받으면 엉뚱한
         id 를 넣는 사고를 타입이 막지 못한다. `RefreshToken` 만 예외로 id 를 받는데, 그 값이
@@ -145,10 +162,9 @@ class Member(BaseModel):
     # (`UpdateDashboardMemberRequest.validate_partial`)에 phone 만 빠져 있고, 저장 컬럼
     # `members.phone` 도 nullable 이다. `name` 은 NOT NULL 이고 `email` 은 로그인 신원이다.
     #
-    # **값이 그대로면 조용한 no-op 이다** — 예외가 아니다(은수 결정, 2026-07-31.
-    # `Aircon.change_profile` 과 같은 근거: "보냈는데 값이 같다"는 정상 사용이고, 부분 PATCH 가
-    # 200 이어야 한다). `updated_at` 도 안 움직인다. 아무 키도 안 온 요청의 거부는 `change` 가
-    # `touched` 로 센다(2026-08-01 전에는 저장소 안, 그 뒤 응용 층에 있었다).
+    # **값이 그대로면 조용한 no-op 이다** — 예외가 아니다. "보냈는데 값이 같다"는 정상
+    # 사용이고 부분 PATCH 는 200 이어야 한다(`Aircon.change_profile` 과 같은 근거).
+    # `updated_at` 도 안 움직인다. 아무 키도 안 온 요청의 거부는 `change` 가 `touched` 로 센다.
 
     def change(
         self,
@@ -162,12 +178,10 @@ class Member(BaseModel):
     ) -> None:
         """PATCH 한 건을 적용한다 — **요청의 어느 키가 어느 행위인가**를 여기서 가른다.
 
-        전에는 이 갈래가 응용 층(`member_mutations.member_mutation`)에 있었고, 거기서 값이
-        메서드를 거쳐 다시 값으로 돌아오는 **왕복**이 생겼다 — `"suspended"` → `suspend()` →
-        `_transition_to(SUSPENDED)`. `is_platform_admin` 은 더해서, bool 하나를 껍데기 둘로
-        흩었다가 `_set_platform_admin` 에서 도로 bool 로 모았다. 갈래를 이리 옮기면 유즈케이스가
-        저장소 U 슬롯에 넘기는 것은 `lambda member: member.change(now=now, **fields)` 한 줄이다
-        (2026-08-04).
+        갈래가 여기 있으므로 유즈케이스가 저장소 U 슬롯에 넘기는 것은
+        `lambda member: member.change(now=now, **fields)` 한 줄이다. 이 갈래를 응용 층으로
+        올리면 요청 값이 메서드를 거쳐 다시 값으로 돌아오는 **왕복**이 생긴다 —
+        `"suspended"` → `suspend()` → `_transition_to(SUSPENDED)`.
 
         **인자 이름이 곧 요청 필드명이다** — 호출부가 `**fields` 로 언팩하기 때문이다. 모르는
         키는 `TypeError` 가 되므로 채널(`UpdateDashboardMemberRequest`, `extra="forbid"`)이
@@ -286,9 +300,9 @@ class Member(BaseModel):
 
     def _transition_to(self, target: MemberStatus, *, now: datetime) -> None:
         # 탈퇴는 종착역이고, 같은 상태로 다시 가는 것은 전이가 아니다.
-        # 탈퇴로 **가는** 전이도 없다 — `withdraw()` 를 걷었으므로(2026-07-28) 이 문이 열려
-        # 있으면 그것이 뒷문이 된다. 전에는 응용 층이 `"suspended"`·`"active"` 두 값만
-        # 통과시켜 막았고, 그래서 막는 이유가 도메인 밖에 있었다(2026-08-04).
+        # 탈퇴로 **가는** 전이도 없다 — 탈퇴 전이 메서드가 없는데 이 문이 열려 있으면
+        # 그것이 뒷문이 된다. 막는 자리가 여기인 이유는, 응용 층이 통과 값을 세는 방식으로
+        # 막으면 막는 이유가 도메인 밖에 있게 되기 때문이다.
         if self.status is MemberStatus.WITHDRAWN or target is MemberStatus.WITHDRAWN or target is self.status:
             raise AppException(MemberErrorCode.MEMBER_STATUS_TRANSITION_FORBIDDEN)
         self.status = target
@@ -332,7 +346,7 @@ class Email(BaseModel):
     @classmethod
     def _normalize(cls, value: str) -> str:
         # 제어문자는 **strip 전 원문**에서 본다 — 양끝 CRLF 를 strip 이 먼저 떼어내면 검사가
-        # 통과해 버리고, 그 값이 에러 detail·로그로 echo 될 때 로그 인젝션 방벽이 뚫린다(B-2).
+        # 통과해 버리고, 그 값이 에러 detail·로그로 echo 될 때 로그 인젝션 방벽이 뚫린다.
         if any(ord(char) < 0x20 or ord(char) == 0x7F for char in value):
             raise ValueError("이메일에 제어 문자를 쓸 수 없다")
         normalized = value.strip().lower()
@@ -370,14 +384,9 @@ class Phone(BaseModel):
 class MemberStatus(StrEnum):
     ACTIVE = "active"  # 기본값. 회원이 정상적으로 이용 가능한 상태.
     SUSPENDED = "suspended"  # 운영자가 정지시킨 상태. 로그인은 되지만 서비스 이용이 제한된다.
-    # 도달 경로가 아직 없다 — 탈퇴 엔드포인트가 없어 `withdraw()` 전이 메서드를 걷었다
-    # (2026-07-28). 상태를 남기는 이유는 DB CHECK(20260728_0002)가 이 값을 허용하고,
-    # `is_usable_state` 가 "탈퇴한 회원은 못 쓴다"를 이 값으로 판정하기 때문이다.
-    # 탈퇴를 만들 때 전이 메서드부터 되살린다.
-    # 이 상태로 가는 길이 지금은 없다 — 탈퇴 엔드포인트가 없어 `withdraw()` 전이 메서드를
-    # 걷었다(2026-07-28). 값을 남기는 이유는 DB CHECK(20260728_0002)가 허용하고
-    # `is_usable_state` 가 "탈퇴한 회원은 못 쓴다"를 이 값으로 판정하기 때문이다.
-    # 탈퇴를 만들 때 전이 메서드부터 되살린다.
+    # 이 값으로 가는 길이 없다 — 탈퇴 엔드포인트도 전이 메서드도 없다. 그래도 어휘에 남기는
+    # 이유는 DB CHECK(20260728_0002)가 이 값을 허용하고, `is_usable_state` 가 "탈퇴한 회원은
+    # 못 쓴다"를 이 값으로 판정하기 때문이다. 탈퇴를 만들 때 전이 메서드부터 되살린다.
     WITHDRAWN = "withdrawn"  # 회원이 스스로 탈퇴한 상태. 로그인·서비스 이용 모두 불가. 탈퇴 후 재가입 시 새 회원으로 취급한다.
 
 

@@ -7,7 +7,7 @@
   `EXPIRED` 로 끝날 수 있고, **끝난 것은 되돌아오지 않는다**(`is_settled()` 가 참이면 어떤
   전이도 거부한다).
 - **전이에 시각이 딸려 있다.** 보내면 `sent_at`, 확인받으면 `acked_at` 이 함께 찍힌다.
-  저장 제약이 그걸 강제하고 있었다(`SENT`/`ACKED` 면 `sent_at` 필수, `ACKED` 면 `acked_at`
+  저장 제약이 그것을 강제한다(`SENT`/`ACKED` 면 `sent_at` 필수, `ACKED` 면 `acked_at`
   필수) — 엔티티가 같은 규칙을 저장 전에 건다.
 - **유효 시간은 선택이다.** `ttl` 을 주지 않은 명령은 스스로 늙지 않으며, 응답이 없으면
   실패로 끝내야 한다. 만료 경계는 `<=` 로 `RefreshToken`·`StoreInvitation` 과 같다.
@@ -49,7 +49,7 @@ class DeviceCommand(BaseModel):
         CommandStatus.EXPIRED,
     )
 
-    # 명령 종류가 요구하는 타겟 — 저장 제약 셋이 지고 있던 규칙을 여기로 가져온다.
+    # 명령 종류가 요구하는 타겟 — 저장 제약 셋과 같은 규칙을 저장 전에 건다.
     # 종류마다 나가는 곳이 다르므로, 엉뚱한 타겟만 채운 명령은 애초에 세워지지 않는다.
     TARGET_BY_TYPE: ClassVar[dict[CommandType, str]] = {
         CommandType.IR_SEND: "aircon_id",
@@ -61,8 +61,6 @@ class DeviceCommand(BaseModel):
     }
 
     id: UUID
-    # 출처가 다양(제어 판단발/대시보드 수동/기타)해서 연결 FK들이 모두 Optional —
-    # 어떤 명령은 decision에서, 어떤 명령은 특정 노드/허브/멤버에서만 유래한다.
     decision_id: Optional[UUID] = None
     aircon_id: Optional[UUID] = None
     node_id: Optional[UUID] = None
@@ -115,7 +113,7 @@ class DeviceCommand(BaseModel):
         Raises:
             AppException: 명령 종류에 맞는 타겟이 없으면
                 DeviceErrorCode.COMMAND_TARGET_MISSING. 수동 명령인데 지시한 회원이 없으면
-                COMMAND_ACTOR_MISSING. 둘 다 저장 제약이 지고 있던 규칙을 저장 전에 거는 것이다.
+                COMMAND_ACTOR_MISSING. 둘 다 저장 제약과 같은 규칙을 저장 전에 거는 것이다.
         """
         targets = {"aircon_id": aircon_id, "node_id": node_id, "hub_id": hub_id}
         if targets[cls.TARGET_BY_TYPE[command_type]] is None:
@@ -180,7 +178,7 @@ class DeviceCommand(BaseModel):
         **엔티티를 못 세우는 자리를 위해 원시값으로 받는다** — `SensorReading.judge_stale` 과
         같은 모양이다. 대상 조회는 에어컨·노드·허브를 조인한 투영이라 어느 엔티티도 세울 수
         없고, 그렇다고 판정을 그 조회의 `WHERE` 에 두면 못 보내는 이유 다섯이 행 부재 하나로
-        뭉개진다(2026-08-04 이전이 그랬다).
+        뭉개진다.
 
         순서가 뜻을 가진다 — 먼저 걸리는 것이 더 근본적인 이유다. 노드가 안 붙었으면 허브
         상태를 물어봐야 소용이 없다.
@@ -211,11 +209,11 @@ class DeviceCommand(BaseModel):
 
         `mqtt_cmd_id` 는 발행 시점에 브로커가 이 명령에 매긴 1~65535 순환 번호이고,
         **ACK 가 돌아올 때 이 명령을 되찾는 열쇠**다(`payload->>'mqtt_cmd_id'` 로 찾는다).
-        전에는 저장소가 `jsonb_set(payload, '{mqtt_cmd_id}', …)` 으로 SQL 에서 얹었다 —
-        "나갈 때 브로커가 준 번호를 기록한다"는 도메인 사실이 SQL 한 줄에만 있었고,
-        그래서 정본 U 의 통짜 UPDATE 로는 표현할 수가 없었다.
+        이 번호를 저장소가 `jsonb_set(payload, '{mqtt_cmd_id}', …)` 으로 SQL 에서 얹으면
+        "나갈 때 브로커가 준 번호를 기록한다"는 도메인 사실이 SQL 한 줄에만 남고, 정본 U 의
+        통짜 UPDATE 로는 표현할 수 없게 된다. 그래서 여기서 얹는다.
 
-        ⚠️ **전용 필드가 아니라 `payload` 안의 키 하나다.** IR 명령 내용(무엇을 시킬까)과
+        NOTE **전용 필드가 아니라 `payload` 안의 키 하나다.** IR 명령 내용(무엇을 시킬까)과
         전송 식별자(어떻게 되찾을까)가 같은 dict 에 섞여 있다는 뜻이다. 컬럼으로 빼면
         ACK 조회가 JSON 을 안 뒤져도 되지만 마이그레이션이 붙는 별건이다 — 그때
         옮길 값이 이미 엔티티 안에 있게 하려고 이 자리를 엔티티로 올렸다.
@@ -240,14 +238,14 @@ class DeviceCommand(BaseModel):
     def mark_acked(self, *, now: datetime) -> None:
         """장치가 수신을 확인했음을 기록한다. **성공 종착이다.**
 
-        **대기 상태에서 확인이 와도 받는다.** 처음에는 "보낸 적 없는 명령은 확인받을 수
-        없다"로 막았는데 현실과 안 맞았다 — 발행 직후 전송 마킹이 끝나기 전에 확인이 먼저
+        **대기 상태에서 확인이 와도 받는다.** 발행 직후 전송 마킹이 끝나기 전에 확인이 먼저
         도착할 수 있고(`postgres_device_command_repository` 가 `PENDING`·`SENT` 를 모두
-        받아 왔다), 거기서 거부하면 그 명령은 영원히 대기로 남는다.
+        받는다), 거기서 거부하면 그 명령은 영원히 대기로 남는다. "보낸 적 없는 명령은
+        확인받을 수 없다"로 막으면 현실과 어긋난다.
 
         **확인이 왔다는 것 자체가 나갔다는 증거**이므로, 전송 시각이 비어 있으면 이때 채운다.
-        저장 제약(`ACKED` 면 `sent_at` 필수)도 그렇게 해야 지켜진다 — 그 위반이 실제 500
-        경로였다(격자 G-1).
+        저장 제약(`ACKED` 면 `sent_at` 필수)도 그렇게 해야 지켜진다 — 그 위반이 실제 500 을
+        내는 경로다(격자 G-1).
 
         Args:
             now: 확인 시각. 전송 시각이 비어 있으면 같은 값으로 채운다.
@@ -318,10 +316,10 @@ class DeviceCommand(BaseModel):
         미종착 명령을 그때그때 만료로 **보여줄** 뿐, 행은 그대로 둔다(늦은 ACK 가 도착하면
         `ACKED` 로 돌아갈 수 있어야 한다). 실제로 행을 옮기는 것은 `expire()` 다.
 
-        **이 판정을 SQL 로 다시 적지 마라.** 구 `list_command_logs` 가
-        `case(status in ('PENDING','SENT') and expires_at < now() → 'EXPIRED')` 로 같은
-        규칙을 SQL 에 두 벌째 적었고, 경계가 이미 갈려 있었다 — 여기는 `<=`(`is_expired`),
-        그쪽은 `<` 였다. 2026-07-30 에 레포 전체를 `<` → `<=` 로 옮겼는데 그 SQL 만 남았다.
+        **이 판정을 SQL 로 다시 적지 마라.** `list_command_logs` 가
+        `case(status in ('PENDING','SENT') and expires_at < now() → 'EXPIRED')` 로 두 벌째를
+        들었을 때 경계가 갈렸다 — 이 레포의 만료 경계는 `<=`(`is_expired`) 하나인데 그 SQL 만
+        `<` 였다. SQL 로 옮겨 적으면 같은 갈림이 다시 난다.
         `Hub`/`Node` 의 `ReportingDevice.effective_status` 와 같은 자리이고, 그쪽 규율도
         같다 — **물어보되 담지 않는다**(조회가 엔티티에게 묻고 View 에 싣는다).
 

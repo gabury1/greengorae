@@ -4,9 +4,8 @@
 식별자로 추적되고 연결 상태·에어컨 귀속이 전이하므로 엔티티다.
 
 **에어컨 하나에 살아있는 노드는 타입별 하나다** — `uq_nodes_active_aircon_type`
-(부분 UNIQUE). 여러 행에 걸치고 경쟁 조건이라 DB 가 지는 것이 맞다. 다만 앱 어디에도
-서술이 없어 위반이 500 으로 나가고 있었다(격자 G-2) — 지금은 저장소가
-`AIRCON_NODE_SLOT_TAKEN` 으로 번역한다.
+(부분 UNIQUE). 여러 행에 걸치고 경쟁 조건이라 DB 가 진다. 그 위반을 앱이 서술하지 않으면
+500 으로 새어 나가므로, 저장소가 `AIRCON_NODE_SLOT_TAKEN` 으로 번역한다(격자 G-2).
 
 **DTO 없이 응답으로 나간다** — `setpoint_offset`·`install_note` 같은 내부 필드까지
 함께. 필드를 더하는 것은 안전하지만 이름 변경·삭제는 API 파괴다(격자 §2).
@@ -38,8 +37,8 @@ class Node(ReportingDevice, BaseModel):
 
     # 센서 보고 주기의 허용 범위 (최소, 최대) 초.
     # 아래는 노드·네트워크 과부하, 위는 제어에 쓸 만큼 신선하지 않은 선이다.
-    # 이 범위가 DTO 와 `node_config_service` 에 **2벌**로 있었다(격자 §4) — 한쪽만 고치면
-    # 같은 위반이 422 와 AppException 으로 갈린다.
+    # 이 범위는 DTO·`node_config_service` 와 짝이다(격자 §4) — 한쪽만 고치면 같은 위반이
+    # 422 와 AppException 으로 갈린다.
     REPORT_INTERVAL_LIMITS: ClassVar[tuple[int, int]] = (5, 3600)
 
     id: UUID
@@ -51,7 +50,7 @@ class Node(ReportingDevice, BaseModel):
     firmware_version: str
     install_location: Optional[str] = None
     install_note: Optional[str] = None
-    setpoint_offset: float = 0.0  # TG-159: 존(센서)별 목표온도 오프셋(℃). base setpoint에 가산. 기본 0=무회귀
+    setpoint_offset: float = 0.0  # 존(센서)별 목표온도 오프셋(℃). base setpoint 에 가산. 기본 0 = 무회귀
     status: DeviceStatus = DeviceStatus.PROVISIONING  # Hub와 동일하게 등록 초기 상태
     last_seen_at: Optional[datetime] = None
     created_at: datetime

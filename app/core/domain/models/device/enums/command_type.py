@@ -1,6 +1,7 @@
-"""domain/models — device 도메인의 어휘: 저장되는 장치 명령의 종류.
+"""domain · Enum — 장치 명령 종류.
 
-`device_commands.command_type` 컬럼이 담는 값의 정본.
+우리가 **기록하는** 명령이 무엇을 시키는 것인지 가르는 어휘. `device_commands.command_type`
+컬럼이 담는 값의 정본이다.
 
 **MQTT 로 나가는 `Command.type` 과 다른 어휘다.** 겹쳐 보이지만 변경 이유가 다르다 —
 저쪽은 펌웨어와의 약속이라 펌웨어가 바뀌면 바뀌고(`ports/contracts/command.py`), 이쪽은

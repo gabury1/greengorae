@@ -4,7 +4,7 @@
 전이 메서드는 없다. 장치(`Node`)와는 관심사가 갈린다 — 센서 종류가 늘면 이 타입이 바뀌고,
 노드 생애주기가 바뀌면 저쪽이 바뀐다.
 
-⚠️ **`measured_at` 은 "디바이스가 잰 시각"이 아니다.** 노드 시계를 신뢰하지 않는다는 설계
+NOTE **`measured_at` 은 "디바이스가 잰 시각"이 아니다.** 노드 시계를 신뢰하지 않는다는 설계
 결정(`SensorReport.from_mqtt_payload`)에 따라 서버가 수신 시각으로 확정해 넣는다 — 그래서
 지금은 `created_at` 과 사실상 항상 같다. 필드를 나눠 둔 이유는 언젠가 펌웨어가 진짜 측정
 시각을 실어 보내는 날 그 값을 받을 자리를 미리 두기 위해서다.
@@ -31,10 +31,10 @@ class SensorReading(BaseModel):
     # 정상 측정값을 거부할 수 있다(`rated_kw` 가 같은 이유로 실측 뒤에야 범위를 잡았다).
     HUMIDITY_LIMITS: ClassVar[tuple[Decimal, Decimal]] = (Decimal("0"), Decimal("100"))
 
-    # 이보다 오래 안 들어오면 오래된 것으로 본다. 전에는 usecase 상수(`ZONE_READING_STALE_
-    # AFTER`)와 삭제된 `zone_rule_service.py` 에 각자 있었다(격자 §4) — 지금은 파이썬 사본이
-    # 하나뿐이지만 소유자를 여기로 못박아 둔다. `common/config.py` 의 5분/15분(freshness
-    # 배너)과는 다른 임계다 — 그건 "지연 배너를 언제 띄우나"라는 화면 규칙이라 옮기지 않는다.
+    # 이보다 오래 안 들어오면 오래된 것으로 본다. **이 임계의 소유자는 여기다** — 파이썬
+    # 사본을 다른 층에 두면 같은 판정이 자리마다 갈린다. `common/config.py` 의 5분/15분
+    # (freshness 배너)과는 다른 임계다 — 그건 "지연 배너를 언제 띄우나"라는 화면 규칙이라
+    # 여기로 옮기지 않는다.
     STALE_AFTER: ClassVar[timedelta] = timedelta(minutes=10)
 
     id: UUID

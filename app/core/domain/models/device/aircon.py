@@ -67,9 +67,8 @@ class Aircon(BaseModel):
         None  # 정격 냉방출력(kW). 금전 정밀도가 아니라도 반올림 오차 회피 위해 Decimal
     )
     install_location: Optional[str] = None
-    # 신규 에어컨 초기 상태의 단일 진실원 — `register` 가 이 값으로 태어나게 하고,
-    # 어댑터는 엔티티가 든 status 를 그대로 저장한다(전에는 어댑터가 이 default 를
-    # 직접 읽었다).
+    # 신규 에어컨 초기 상태의 단일 진실원 — 두 팩토리가 이 값으로 태어나게 하고,
+    # 어댑터는 엔티티가 든 status 를 그대로 저장한다.
     status: AirconStatus = AirconStatus.ACTIVE
     created_at: datetime
     updated_at: datetime
@@ -96,12 +95,11 @@ class Aircon(BaseModel):
 
         매장 실재·이름 중복은 묻지 않는다 — 조회가 필요하거나 여러 행에 걸친다.
 
-        ⚠️ **`app/` 에서 이 팩토리를 부르는 곳은 지금 0이다. 그래도 지우지 마라.**
+        NOTE **`app/` 에서 이 팩토리를 부르는 곳은 지금 0이다. 그래도 지우지 마라.**
         죽은 코드가 아니라 **아직 안 켠 엄격한 팩토리**다. 오늘의 생성 경로는 옆의
-        `register_as_submitted` 를 탄다 — 2026-07-30 검수가 "생성이 아무것도 안 막는다"를
-        치명으로 올렸고 그것을 닫은 것이 이 팩토리인데, 프로덕션에 목록 밖 값이 실재해
-        (`aircons.protocol = 'TCL112AC123231312123'`, 2026-07-30 실측) **은수가 2026-07-31 에
-        "켤지 말지는 별건으로 판단한다"로 미뤘다**. 켜는 방법은 `AirconService.create` 가
+        `register_as_submitted` 를 탄다 — 프로덕션에 목록 밖 값이 실재해
+        (`aircons.protocol = 'TCL112AC123231312123'`, 2026-07-30 실측) 켤지 말지가
+        별건으로 미뤄져 있다. 켜는 방법은 `AirconService.create` 가
         `register_as_submitted` 대신 이것을 다시 타게 하는 것 하나다(백로그 F-15).
         세는 법: `grep -rn "Aircon\\.register" app --include=*.py`. **부재를 직접 grep 하지
         않는다** — `Aircon\\.register\\(` 로 좁히면 빈 출력이 돌아오는데, 그것이 "안 불린다"
@@ -149,13 +147,10 @@ class Aircon(BaseModel):
         `install_location` 이 전부 손대지 않은 채로 저장된다. 식별자·초기 상태·시각은
         `register` 와 같다(여기서 만들고, 저장소는 엔티티가 든 값을 그대로 쓴다).
 
-        **왜 관대한가**: 생성 경로 검증은 이 레포에 원래 없었고, 2026-07-31 리팩터가
-        C 슬롯을 `create(aircon)` 으로 바꾸면서 의도치 않게 생겼다. 실 DB·실 라우터로
-        재 보니 `POST /dashboard/stores/{id}/aircons` 가 목록 밖 protocol 을 200 → 400 으로,
-        공백 이름을 200 → 400 으로 좁혔고 name/brand 를 trim 하기 시작했다. 그런데
-        프로덕션에 목록 밖 protocol 이 실재한다(`TCL112AC123231312123`, 2026-07-30 실측)
-        — FE 가 그 값으로 재등록하면 막힌다. 은수는 2026-07-31 에 **"리팩터가 계약을
-        조용히 바꾸면 안 된다, 검증을 켤지는 별건으로 판단한다"** 로 되돌리기를 결정했다.
+        **왜 관대한가**: `POST /dashboard/stores/{id}/aircons` 가 목록 밖 protocol·공백
+        이름을 200 으로 받고 name/brand 를 trim 하지 않는 것이 오늘의 계약이기 때문이다.
+        프로덕션에 목록 밖 protocol 이 실재해서(`TCL112AC123231312123`, 2026-07-30 실측)
+        검증을 켜면 FE 가 그 값으로 재등록하는 길이 막힌다.
         **이건 바람직한 상태가 아니라 현행 계약이다** — 조일 때는 `register` 를 다시
         태우고 FE 영향과 기존 값을 함께 판단한다(백로그 F-15).
 
@@ -208,15 +203,15 @@ class Aircon(BaseModel):
     # 말하지 못한다. 대신 한 PATCH 가 여러 호출로 갈리므로, 부르는 쪽이 "하나라도
     # 바뀌었나"를 센다(member 쪽 실물: `Member.change` 의 `touched`).
     #
-    # 전에는 `MUTABLE_FIELDS`·`NON_CLEARABLE_FIELDS` 라는 문자열 튜플이 그 목록을 들고
-    # 있었고, 저장소가 그것을 읽어 밖에서 온 dict 를 걸렀다 — 엔티티를 세우지 않은 채로.
-    # 목록을 따로 들면 그 목록만 읽고 이 타입을 우회할 수 있다. 파라미터로 두면 우회할
-    # 자리가 없다. (`Store.change_profile` 이 같은 전환을 먼저 했다)
-    # `NON_CLEARABLE_FIELDS` 는 인바운드 DTO(`UpdateAirconRequest`)가 자기 계약으로
-    # 가져갔다 — 거기서 걸러야 `{"name": null}` 이 조용한 no-op 대신 422 로 남는다.
+    # **바꿀 수 있는 필드 목록을 문자열 튜플로 따로 들지 않는다.** 목록을 따로 들면 그
+    # 목록만 읽고 이 타입을 우회할 수 있다. 파라미터로 두면 우회할 자리가 없다
+    # (`Store.change_profile` 이 같은 모양이다).
+    # "비울 수 없는 필드를 비우기"(`{"name": null}`) 거부는 인바운드 DTO
+    # (`UpdateAirconRequest`)가 자기 계약으로 진다 — 거기서 걸러야 조용한 no-op 대신
+    # 422 로 남는다.
     #
-    # **값이 그대로면 조용한 no-op 이다** — 예외가 아니다(은수 결정, 2026-07-31).
-    # `{"name": 기존값, "model": "새값"}` 같은 부분 PATCH 가 오늘처럼 200 이어야 하고,
+    # **값이 그대로면 조용한 no-op 이다** — 예외가 아니다.
+    # `{"name": 기존값, "model": "새값"}` 같은 부분 PATCH 가 200 이어야 하고,
     # 이 레포의 정본 PATCH 예제(wire 스냅샷 `dashboard_update_aircon`)가 무변경
     # rename 이다. "보냈는데 값이 같다"는 오류가 아니라 정상 사용이다.
     # 빈 PATCH 거부는 DTO(`extra="forbid"` + `model_fields_set`, 이미 422)가 진다.
@@ -237,9 +232,8 @@ class Aircon(BaseModel):
             name · brand              비울 수 없다. 공백은 거부
             model · install_location  비울 수 있다. `None` 은 "모름으로 되돌림"
 
-        전에는 이 갈래가 응용 층(`UpdateAirconUsecase._mutate`)에 있었고, 거기서는 두 규칙이
-        같은 모양으로 보였다 — 정반대 계약인데 호출부가 둘 다 `if "x" in fields:` 였다.
-        어느 것이 잉여이고 어느 것이 안전장치인지 코드만 봐서는 구별할 수 없었다.
+        이 갈래를 응용 층에 두면 두 규칙이 `if "x" in fields:` 라는 같은 모양으로 보여,
+        어느 것이 잉여이고 어느 것이 안전장치인지 코드만 봐서는 구별할 수 없다.
 
         **인자 이름이 곧 요청 필드명이다** — 호출부가 `**fields` 로 언팩한다. 모르는 키는
         `TypeError` 가 되므로 채널(`UpdateAirconRequest`, `extra="forbid"`)이 먼저 막아야 한다.

@@ -1,27 +1,21 @@
-"""매장 스케줄·온도 도메인 모델.
+"""domain · Vo — 매장 스케줄(언제·몇 도로 운영하나).
 
-목적: 그린고래 매장 에어컨 제어가 참조하는 "언제·몇 도로 운영하나"를 표현하는
-값객체/엔티티 정의. 영업시간(OperatingSchedule), 온도 스케줄(TemperatureSchedule),
-특정일(SpecialDay), 피크 구간(PeakPeriod),
-그리고 특정 시점의 판정 결과(ScheduleState)를 담는다.
+매장 에어컨 제어가 참조하는 운영 일정을 표현한다. 정체성이 없고 값이 같으면 같은 것이라
+값객체다 — 바꾸려면 새로 만들어 통째로 교체한다(`Store.change_schedule`). 각 모델이
+자기 층의 불변식을 pydantic `model_validator` 로 생성 시점에 한 번 강제하고, 이 타입을
+들고 있다는 사실이 곧 유효하다는 증명이 된다.
 
-핵심 책임: 각 모델이 스스로의 불변식을 pydantic model_validator로 강제한다 —
-날짜 표기(YYYY-MM-DD), 시각 포맷/범위, open<close 역전 금지, 요일 코드 범위,
-구간 겹침 금지, 특정일 날짜 중복 금지, 온도 허용범위.
-잘못된 값이 도메인 안으로 들어오지 못하게 하는 1차 방어선인데, **방벽 겹 수는
-모델마다 다르다** — 저장처가 다르기 때문이다:
-  - 스케줄 계열은 `stores.schedule` JSONB에 통째로
-    들어간다. JSONB 내부는 CHECK로 못 거는 데다 stores의 CHECK는
-    status·floor_area_m2·aircon_count 셋뿐이라(2026-07-22 `pg_constraint` 실조회),
-    **여기가 유일한 겹이다.**
-
-비고: 이 7개 값객체는 한 합성 트리(StoreSchedule → OperatingSchedule/TemperatureSchedule
-→ OperatingHourGroup/SpecialDay/PeakPeriod)라 한 파일에 유지한다 — 쪼개면
-"부모가 자식들 사이 겹침을 검사"하는 구조가 흩어진다.
-
-주요 협력자: 이 모델들을 조합해 "지금 시점의 목표온도"를 계산하는 도메인 서비스나
-이를 로드/저장하는 아웃바운드 어댑터가 바깥에서 이 파일을 import한다(역방향 아님).
-이 파일 자신은 아무 포트/어댑터도 알지 못한다.
+- 층이 진다. **자식은 자기 안의 규칙만, 부모는 자식들 *사이*의 관계 규칙을 진다** —
+  `OperatingHourGroup`/`PeakPeriod` 는 자기 구간의 포맷·역전을, `OperatingSchedule`/
+  `TemperatureSchedule` 은 구간 겹침과 특정일 날짜 중복을 본다. 자식은 형제를 못 본다.
+- **저장 쪽에 겹이 없다.** 이 트리는 `stores.schedule` JSONB 에 통째로 들어가는데 JSONB
+  내부는 CHECK 로 못 걸고, `stores` 의 CHECK 는 status·floor_area_m2·aircon_count
+  셋뿐이다(2026-07-22 `pg_constraint` 실조회). 규칙을 여기서 늦추면 막는 곳이 없다.
+- 일곱 모델을 한 파일에 둔다 — 한 합성 트리(StoreSchedule → OperatingSchedule/
+  TemperatureSchedule → OperatingHourGroup/SpecialDay/PeakPeriod)라, 쪼개면 "부모가
+  자식들 사이 겹침을 검사"하는 구조가 흩어진다.
+- 이 파일은 포트도 어댑터도 모른다. 값을 조합해 "지금 시점의 목표온도"를 내는 도메인
+  서비스와, 로드·저장하는 아웃바운드 어댑터가 바깥에서 이쪽을 import 한다.
 """
 
 from collections import Counter, defaultdict
@@ -53,20 +47,14 @@ def _parse_iso_date(s: str) -> date_type:
     except (ValueError, TypeError) as exc:
         raise ValueError(f"날짜 포맷 오류: {s!r} (YYYY-MM-DD 이어야 함)") from exc
     # fromisoformat은 구분자 없는 기본표기('20260705')도 받는다. 소비처는 이 문자열을
-    # date.isoformat() 결과와 == 로 맞추거나 >= 로 렉시컬 정렬하므로 확장표기만
-    # 허용해야 비교가 성립한다. 소비처 전수(2026-07-22 grep):
-    #   store_schedule_service — _occupied_from_schedule(==) · compute_setpoint_until(==)
-    #   ~~store_schedule_service — strip_past_special_days(>=)~~
-    #     → 2026-08-04 삭제됨. 걷은 근거 셋(제어 영향·JSONB 비대·화면 노이즈)이 실측에서
-    #     전부 무너졌다. **이 소비처만 `>=`(렉시컬 정렬 비교)였다** — 남은 둘은 `==` 다.
-    #   ~~control_phase_service — _today_intervals(==)~~
-    #     → 2026-07-27 삭제됨(작업 L, 죽은 control 규칙엔진 11파일 철거). 소비처에서 빠진다.
-    #     위 store_schedule_service 세 함수도 지금은 프로덕션 호출자가 0이다
-    #     (호출자였던 ManageOverrideUsecase가 작업 R로 철거됐다 — 그 철거의 상세는
-    #     app/core/application/control/__init__.py 모듈 docstring).
-    #        그래도 이 검증을 완화하지 마라 — 아래 가 말하는 오판이 바로 그것이다.
-    # compute_setpoint_until이 렌즈 J 「증상 A」의 도달 가능한 500을 만든 함수다.
-    # 목록에서 빠뜨리면 "소비처 사라졌으니 이 검증 완화해도 된다"는 오판을 부른다.
+    # date.isoformat() 결과와 == 로 맞추므로 확장표기만 허용해야 비교가 성립한다.
+    # 소비처: store_schedule_service 의 _occupied_from_schedule · compute_setpoint_until
+    # 둘 다 date.isoformat() 결과와 == 로 맞춘다.
+    #
+    # NOTE **소비처가 0이 되어도 이 검증을 완화하지 마라.** 위 둘은 지금 프로덕션 호출자가
+    # 없는데(도메인 서비스 배럴에서만 노출된다), 그 사실이 "소비처 사라졌으니 완화해도
+    # 된다"는 오판을 부른다. compute_setpoint_until 이 렌즈 J 「증상 A」의 도달 가능한
+    # 500 을 만든 함수다 — 느슨한 표기가 들어오면 그 500 이 되살아난다.
     if parsed.isoformat() != s:
         raise ValueError(f"날짜 포맷 오류: {s!r} (YYYY-MM-DD 이어야 함)")
     return parsed
@@ -164,7 +152,7 @@ class TemperatureSchedule(BaseModel):
 
 
 # FIXME(정본 통일): 이 모델이 담는 게 곧 "매장 영업시간"인데, 같은 개념이 앱에 두 벌 있다.
-#   **정본은 ①(이 모델)로 확정됐다**(은수 결정 2026-07-30). 가르는 근거는 "무엇이 판정에
+#   **정본은 ①(이 모델)로 확정됐다**(은수 결정). 가르는 근거는 "무엇이 판정에
 #      쓰이는가"다 — 영업 중 판정·특별일·공휴일은 전부 이 구조만 읽는다. ②는 판정에 들어가지
 #      않으므로 통합 시 표현 계층(모바일 DTO)으로 내려간다. **다만 지우지 않는다** — 모바일
 #      설정 경로가 아직 그 값을 읽고 쓰므로, 그 경로가 옮겨간 뒤에 걷는다.

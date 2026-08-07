@@ -5,16 +5,12 @@
 닫힌 것을 다시 예약으로 여는 메서드를 두지 않는다. 그래서 이 엔티티의 판정은 하나뿐이다:
 "아직 예약 상태인가"(`can_complete`/`can_cancel` 이 같은 답을 내는 이유다).
 
-**판정도 실행도 여기다(2026-08-02).** 저장소 정본 U(`PostgresWorkOrderRepository.update`)
-가 `FOR UPDATE` 로 잠근 행에서 이 엔티티를 세우고 `complete()`/`cancel()` 을 콜백으로
+**판정도 실행도 여기다.** 저장소 정본 U(`PostgresWorkOrderRepository.update`)가
+`FOR UPDATE` 로 잠근 행에서 이 엔티티를 세우고 `complete()`/`cancel()` 을 콜백으로
 태운다 — 상태 전이는 그 메서드 안에서 일어나고, 저장소는 그 결과를 통짜로 되쓴다.
-잠금을 쥔 채 전이한다는 제약(`Store` 의 F-3 과 같은 자리)은 그대로다. 달라진 것은
-그 잠금을 여는 자리가 저장소 메서드가 아니라 `UnitOfWork` 라는 것이고, 그래서 매장 승격
-(ONBOARDING→ACTIVE)이 usecase 로 나가면서도 같은 트랜잭션 안에 남는다.
-
-전 판본은 판정만 회수돼 있었다(2026-07-31, `row.status != "SCHEDULED"` 를 걷은 판).
-그때 실행이 저장소에 남은 근거로 "usecase 로 빼면 TOCTOU 가 되살아난다" 를 적었는데,
-그 근거가 겨냥한 것은 **트랜잭션이 갈리는 것**이지 실행의 위치가 아니었다.
+**전이는 잠금을 쥔 채 일어난다**(`Store` 의 F-3 과 같은 자리). 그 잠금을 여는 자리는
+저장소 메서드가 아니라 `UnitOfWork` 라서, 매장 승격(ONBOARDING→ACTIVE)이 usecase 에
+있으면서도 같은 트랜잭션 안에 남는다.
 
 NOTE 닫는 시각(`completed_at`/`canceled_at`)은 DB 시계(`func.now()`)이고 **그대로 둔다.**
 `complete()`/`cancel()` 의 `now` 인자가 저장에 도달하지 않는 이유다 — 저장소
@@ -28,7 +24,7 @@ DB 시계 유지**다 — "규약이 서면 앱 시계로 옮긴다"가 아니�
 (둘 다 DB 시계)이 닫는 시각 하나와 갈린다(판정 (c)). `created_at` 은 목록 정렬 키라
 그쪽도 DB 시계로 못박혀 있다(판정 (b), 저장소 원자 `schedule` 주석).
 
-NOTE **여는 시각도 같다(2026-08-01).** `schedule()` 은 `created_at`/`updated_at` 을
+NOTE **여는 시각도 같다.** `schedule()` 은 `created_at`/`updated_at` 을
 채워 엔티티를 세우지만, 저장소는 그 둘을 `.values()` 에 **안 넣고**
 `server_default now()`(DB 시계)를 받는다. 즉 이 엔티티는 **시각을 들고 오되 저장을
 지시하지 않는다** — 시각이 필드인 이유는 그것이 엔티티의 불변식이기 때문이다.
@@ -65,7 +61,7 @@ class WorkOrder(BaseModel):
 
     # 저장 제약과 짝 — `ck_work_orders_installer_name`(공백 금지·100자) ·
     # `_installer_phone_len`(32자) · `_note_len`(500자).
-    # 2026-08-01: 생성 경로가 `schedule` 을 타면서 **앱을 거치는 쓰기는 여기를 지난다.**
+    # 생성 경로가 `schedule` 을 타므로 **앱을 거치는 쓰기는 여기를 지난다.**
     # 다만 채널 DTO(`CreateWorkOrderRequest`)가 같은 세 상한을 먼저 걸고 있어, wire
     # 경로에서 이 세 상수가 실제로 거절을 내는 일은 오늘 없다 — 정본은 여기고 DTO 가
     # 사본이다. 앱 밖 쓰기(마이그레이션·psql)는 여전히 DB CHECK 만이 막는다.

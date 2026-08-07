@@ -1,20 +1,28 @@
-"""허브(Hub) 등록·해제·조회 서비스.
+"""domain · Service — 허브가 어느 매장 것이 되고, 떨어질 때 무엇이 함께 끊기는가.
 
-핵심 책임:
-  - register/unregister: 허브를 매장에 귀속/해제한다. **감사는 여기서 안 남긴다** —
-    행위자를 실어야 하는데 도메인은 세션을 모른다(응용의 `hub_audit` 이 진다).
-  - get_detail/list_by_store/get_by_id/list_unregistered: 조회 위임(read-through).
-주요 협력자:
-  - HubRepository(포트): 허브 영속성 I/O의 유일한 출구.
-  - NodeRepository(포트): 해제 시 하위 노드↔에어컨 매핑을 끊는다(`unpair_all`).
-    2026-08-02 에 돌아왔다 — 그 문장은 한때 원자 `HubRepository.release` 안에 있었고,
-    그 이유는 원자성이 아니라 **트랜잭션 경계가 어댑터에만 있어서**였다.
-  - UnitOfWork(포트): 위 둘을 한 트랜잭션으로 묶는 경계. 갈려 있으면 그 사이에 낀
-    페어링이 "매장 밖 허브의 노드가 옛 매장 에어컨을 가리키는" 행을 남긴다.
-  - StoreQueries(조회 포트): 등록 대상 매장의 존재 확인(`exists`). 정본이 아니라
-    조회 갈래인 근거는 `ports/queries/store_queries.py` 의 `exists` docstring.
-  - Hub / HubWithNodesView(도메인 모델): 반환 타입.
-  - AppException/DeviceErrorCode/StoreErrorCode(크로스커팅): 동작 실패를 표준 에러로 표현.
+허브의 매장 귀속·해제 판정과, 해제가 하위 노드의 에어컨 매핑까지 끌고 가야 한다는 규칙을
+소유한다. 귀속은 허브 하나의 상태로 끝나지만 해제는 **허브와 그 하위 노드들**에 걸쳐 있어
+한 엔티티에 담기지 않는다. 허브 식별자 해석(UUID|MAC)도 여기 있다 — 저장된 매핑을 봐야
+답이 나오는 판정이라 값만으로는 풀 수 없다.
+
+- register: 미등록 허브가 없으면 HUB_NOT_UNREGISTERED, 이미 선점됐으면 HUB_ALREADY_REGISTERED,
+  매장이 없으면 STORE_NOT_FOUND. 통과하면 소속 배정과 이름 붙이기가 **한 콜백**이다.
+- unregister: 소속 해제와 하위 노드↔에어컨 매핑 해제가 **한 트랜잭션**이다. 잠그는 순서는
+  hubs → nodes 로 고정이다(`unregister` 본문의 데드락 주의 참조). 반환은 끊은 매핑 수.
+- **감사는 여기서 안 남긴다** — 행위자를 실어야 하는데 도메인은 세션을 모른다
+  (응용의 `hub_audit` 이 진다).
+- 조회 메서드들은 판정 없이 그대로 흘린다.
+
+주요 협력자
+- `HubRepository`(포트): 허브 영속성의 유일한 출구.
+- `NodeRepository`(포트): 해제 시 하위 노드↔에어컨 매핑을 끊는다(`unpair_all`).
+- `UnitOfWork`(포트): 위 둘을 한 트랜잭션으로 묶는 경계. 갈리면 그 사이에 낀 페어링이
+  "매장 밖 허브의 노드가 옛 매장 에어컨을 가리키는" 행을 남긴다.
+- `StoreQueries`(조회 포트): 등록 대상 매장의 존재 확인(`exists`). 정본이 아니라 조회
+  갈래인 근거는 `ports/queries/store_queries.py` 의 `exists` docstring.
+- `DeviceQueries`(조회 포트): 노드까지 조인한 투영(`HubWithNodesView`).
+- `Hub`(엔티티): 소속 배정·해제·등록 여부 판정의 정본(`assign_to_store`·`release_from_store`·
+  `is_registered`).
 """
 
 import logging
@@ -66,9 +74,8 @@ class HubService:
         # IntegrityError(500) 대신 STORE_NOT_FOUND(404)를 주기 위해서다(aircon_service.create와 동일).
         if not self.store_queries.exists(store_id):
             raise AppException(StoreErrorCode.STORE_NOT_FOUND)
-        # 소속 배정과 이름 붙이기가 **한 콜백·한 트랜잭션**이다. 전에는
-        # update_hub_store → update_hub_name 두 트랜잭션이라 그 사이에서 죽으면
-        # 이름 없는(=MAC 이 이름인) 등록 상태가 커밋된 채 남았다.
+        # 소속 배정과 이름 붙이기가 **한 콜백·한 트랜잭션**이다 — 둘로 갈리면 그 사이에서
+        # 죽었을 때 이름 없는(=MAC 이 이름인) 등록 상태가 커밋된 채 남는다.
         # 잠그는 술어가 `store_id IS NULL` 이라 "미등록인 것만 등록한다"가 SQL 에 있다.
         self.hub_repository.update(
             store_id=None,
@@ -77,13 +84,13 @@ class HubService:
         )
         # DB를 다시 읽지 않고, 방금 적용한 값으로 in-memory 사본을 만들어 반환(왕복 절약).
         #
-        # ⚠️ U 가 돌려준 저장값(`RETURNING *`)으로 바꾸지 말 것 — **이 반환값은 DTO 없이
+        # NOTE U 가 돌려준 저장값(`RETURNING *`)으로 바꾸지 말 것 — **이 반환값은 DTO 없이
         # 그대로 `POST /dashboard/stores/{store_id}/hubs` 의 응답 본문**이고, 위
         # `find_by` 가 담아 준 `status` 는 표시 판정(`effective_status`)이다. 저장값으로
         # 바꾸면 40분 전에 죽은 허브를 등록했을 때 화면에 나가던 `"OFFLINE"` 이 조용히
         # `"ONLINE"` 으로 바뀐다(저장 컬럼은 `ONLINE` 인 채고 임계만 넘긴 상태라서다).
-        # 표시 갈래를 조회 포트로 옮기는 것은 이 항목의 범위가 아니다 — b05df23 이 같은
-        # 자리를 명시적으로 유예해 뒀다. 그때 이 줄도 함께 걷힌다.
+        # 표시 갈래를 조회 포트로 옮기는 것은 이 자리의 범위 밖이라 유예돼 있다 —
+        # 그때 이 줄도 함께 걷힌다.
         return hub.model_copy(update={"store_id": store_id, "name": name})
 
     def unregister(self, hub_id: UUID, store_id: UUID, *, now: datetime) -> int:
@@ -97,20 +104,16 @@ class HubService:
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
         # 소속 해제와 하위 노드↔에어컨 매핑 해제가 한 트랜잭션이다 — 갈려 있으면
         # 그 사이에 낀 페어링이 "매장 밖 허브의 노드가 옛 매장 에어컨을 가리키는" 행을 남긴다.
-        # 한때 이 묶음은 원자 `HubRepository.release` 였다. 묶여 있던 이유가 원자성이
-        # 아니라 트랜잭션 경계가 어댑터에만 있어서였고, `UnitOfWork` 가 그것을 지므로
-        # 조율이 이 자리로 올라왔다(2026-08-02).
         #
-        # ⚠️ **잠그는 순서 hubs → nodes 를 뒤집지 마라.** U 가 hubs 행을 `FOR UPDATE` 로
+        # NOTE **잠그는 순서 hubs → nodes 를 뒤집지 마라.** U 가 hubs 행을 `FOR UPDATE` 로
         # 잡은 뒤에 nodes 를 쓴다. `NodeRepository.claim_slot` 이 hubs 를 `FOR SHARE` 로
         # 먼저 잡으므로 뒤집으면 그 둘이 데드락한다.
-        # ✅ 반대편 쓰기도 닫혀 있다(2026-07-31) — `claim_slot` 이 페어링 UPDATE 의
-        # WHERE 에 hubs 조인 + 매장 술어를 넣고 hubs 행을 먼저 잠근다. 전에는 페어링
-        # 검증 통과 직후 이 해제가 커밋되면 뒤이은 그 UPDATE 가 같은 행을 만들었다
-        # (포트 `claim_slot` docstring 에 두 방향의 결말).
+        # 반대편 쓰기도 닫혀 있다 — `claim_slot` 이 페어링 UPDATE 의 WHERE 에 hubs 조인 +
+        # 매장 술어를 넣고 hubs 행을 먼저 잠그므로, 페어링 검증 통과 직후 이 해제가
+        # 커밋돼도 그 UPDATE 가 같은 행을 만들지 못한다(포트 `claim_slot` docstring 에
+        # 두 방향의 결말).
         with self.unit_of_work:
             # 소속 해제 판정·대입은 엔티티가 진다(`Hub.release_from_store` — 멱등).
-            # 전에는 같은 규칙이 어댑터 SQL 에 따로 살았고 그 메서드는 호출자가 0이었다.
             self.hub_repository.update(
                 store_id=store_id,
                 hub_id=hub_id,

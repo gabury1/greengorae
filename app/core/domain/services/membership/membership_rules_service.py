@@ -10,8 +10,8 @@
 - 판정에 필요한 사실은 이미 조회된 값(bool·str|None)으로 인자를 받는다 — DB 조회(session)는
   이 파일에 없다. "마지막 owner인가"를 세려면 실제로는 DB를 봐야 하지만, 그 조회 자체는
   `membership_helpers`(session을 받는 SQL 헬퍼)의 몫이고, 여기는 조회 *결과*를 받아 그것만으로
-  판정한다 — 그래야 이 판정을 DB 없이 단위 테스트할 수 있고, membership_helpers가 호출 경로별로
-  두 번 구현하던 "만약 있으면 던진다"를 하나로 합친다.
+  판정한다 — 그래야 이 판정을 DB 없이 단위 테스트할 수 있고, 호출 경로가 여럿이어도
+  "만약 있으면 던진다"가 한 벌로 남는다.
 - 부작용은 예외를 던지는 것과 실패 시 즉시 반환하는 것뿐 — 아무것도 쓰지 않는다(조회·저장은
   호출자 몫).
 - 상태 없음 — 포트를 주입받지 않으므로 클래스가 아니라 모듈 함수로 둔다.
@@ -19,17 +19,16 @@
   판정들이 나르는 실패(마지막 owner·중복 소속·회원/멤버십 상태 충돌)는 member 도메인이
   소유하므로 `MemberErrorCode`를 여기서 바로 실어도 무방하다 — 어댑터 경계
   (`app.common.error.error_handler`)에서 코드→HTTP로 번역하는 한 곳만 지키면 된다(Exception
-  부품 §7). 매장 부재(`StoreErrorCode.STORE_NOT_FOUND`)만 예외인데, 그 판정은 아래대로
-  이 파일을 떠났다 — 매장 부재는 이 파일만의 것이 아니라 여러 application/domain 호출자가
-  공유하는 실패라 member 카탈로그가 아니라 store 카탈로그로 던진다(D-통일 — 초대 발급·폐기
-  경로가 내는 "그런 매장 없음"과 같은 코드다). 옮겨 간 자리도 그 코드를 그대로 쓴다.
-- NOTE **"연결 가능한 매장 상태(ACTIVE/ONBOARDING)"인지 판정하던 `ensure_store_connectable`
-  은 2026-08-06 에 걷혔다** — 조건의 정본은 `StoreStatus.is_connectable` 하나이고, 그것을
-  감싸던 `ensure_*` 셋은 몸이 같고 에러 코드만 달랐는데 호출부가 각각 하나뿐이라 공유가
-  없었다. 지금은 유일한 호출부(`adapters/outbound/persistence/membership_helpers.
-  ensure_member_and_store_connectable`)가 enum 에 직접 묻고 `MEMBERSHIP_CONFLICT` /
-  `STORE_NOT_FOUND` 를 그 자리에서 던진다. 되살리지 마라 — 다시 감싸면 같은 조건이
-  두 벌이 된다.
+  부품 §7). 매장 부재만 이 카탈로그를 쓰지 않는다 — 이 파일만의 실패가 아니라 여러
+  application/domain 호출자가 공유하는 실패라 store 카탈로그의
+  `StoreErrorCode.STORE_NOT_FOUND` 로 던진다(D-통일 — 초대 발급·폐기 경로가 내는
+  "그런 매장 없음"과 같은 코드다).
+- NOTE **"연결 가능한 매장 상태(ACTIVE/ONBOARDING)"인지 묻는 `ensure_*` 를 여기 두지 마라.**
+  조건의 정본은 `StoreStatus.is_connectable` 하나이고, 그것을 감싸는 함수는 몸이 같고
+  에러 코드만 달라지는데 호출부가 각각 하나뿐이라 공유가 없다. 유일한 호출부
+  (`adapters/outbound/persistence/membership_helpers.ensure_member_and_store_connectable`)
+  가 enum 에 직접 묻고 `MEMBERSHIP_CONFLICT` / `STORE_NOT_FOUND` 를 그 자리에서 던진다.
+  다시 감싸면 같은 조건이 두 벌이 된다.
 """
 
 from app.common.error import AppException, MemberErrorCode, MembershipErrorCode

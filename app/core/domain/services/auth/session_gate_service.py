@@ -6,8 +6,8 @@
       아니라 모듈 함수다(Service 부품 §1: *"상태가 없으면 모듈 함수로 둔다"*).
 주요 협력자: 없음. 값과 어휘만 본다.
 
-발급(부작용)은 짝인 `session_token_service.SessionTokenService` 가 진다 — 성질이 달라
-2026-08-05 에 파일을 갈랐다. 하나는 "되나?"를 답하고 하나는 "만들어 낸다".
+발급(부작용)은 짝인 `session_token_service.SessionTokenService` 가 진다 — 판정과 발급은
+성질이 달라 파일을 가른다. 하나는 "되나?"를 답하고 하나는 "만들어 낸다".
 """
 
 from app.common.error import AppException, AuthErrorCode

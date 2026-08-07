@@ -1,16 +1,23 @@
-"""센서 리포트 처리 서비스.
+"""domain · Service — 들어온 센서 리포트에서 무엇을 남기고 무엇을 버릴 것인가.
 
-목적: MQTT로 수신한 센서 리포트를 받아 DB에 영속화하는 인바운드 처리를 조율한다.
-핵심 책임:
-  - 허브/노드 자동등록(upsert) 위임 → 최초 수신 시 디바이스 레코드 생성.
-  - 측정값이 있으면 도메인 시계열 public.sensor_readings에 저장.
-    IR 헬스 리포트(온도 없음)는 시계열 스킵.
-  - 수신 원본은 **구조화 로그(로키)로만 남는다** — 2026-08-03 에 `runtime.sensor_reports`
-    테이블과 그 조회 슬롯을 걷었다. 걷은 근거는 세 층 실측이었다: 컨테이너 stdout 7일에서
-    `GET /` 63,738건 중 `/devices/reports` 0건 · `greengorae-dashboard` 레포에 참조 없음 ·
-    앱 안 다른 소비자 없음. 그 자리를 정본으로 다시 세우는 것은 백로그 I 다.
-주요 협력자: TelemetryRepository(driven 포트, 시계열 저장), DeviceRegistrationService(동레이어
-  서비스, 허브/노드 upsert), SensorReport(수신 계약). 실제 인프라는 전부 포트 뒤에 있다.
+MQTT 로 수신한 리포트를 받아 남길 곳을 가른다. 판정에 리포트·허브·노드가 함께 걸리고(노드
+UUID 를 모르면 시계열을 못 쓴다) 실패를 어디까지 삼킬지가 파이프라인 전체의 규칙이라, 어느 한
+엔티티에도 담기지 않는다.
+
+- 측정값(temperature)이 있는 리포트만 `public.sensor_readings` 로 간다. IR 헬스 리포트는
+  노드 생존신호일 뿐이라 시계열을 남기지 않는다.
+- 자동등록 실패도, 시계열 쓰기 실패도 **삼킨다** — 리포트 수신 파이프라인을 멈추지 않는다.
+  대신 그 대가가 무엇인지는 `process_report` 본문의 NOTE 에 적혀 있다.
+- 수신 원본은 **구조화 로그(로키)로만 남는다.** `runtime.sensor_reports` 테이블과 그 조회
+  슬롯은 없다. 걷은 근거는 2026-08-03 세 층 실측이다: 컨테이너 stdout 7일에서 `GET /`
+  63,738건 중 `/devices/reports` 0건 · `greengorae-dashboard` 레포에 참조 없음 · 앱 안 다른
+  소비자 없음. 그 자리를 정본으로 다시 세우는 것은 백로그 I 다.
+
+주요 협력자
+- `TelemetryRepository`(포트): 시계열 정본 C 슬롯(`create`).
+- `DeviceRegistrationService`(동레이어 서비스): 허브/노드 자동등록(upsert).
+- `SensorReport`(포트 계약): 수신 형태. 계측 필드가 늘면 아래 로그 페이로드도 늘려야 한다.
+- `SensorReading`(엔티티): 값 규칙(습도 범위·extra 정규화)과 id·created_at 의 정본.
 """
 
 from __future__ import annotations
@@ -44,7 +51,7 @@ class ReportService:
         """MQTT에서 수신한 센서 리포트를 DB에 저장한다.
 
         실행 흐름:
-            0. 수신 원본을 구조화 로그로 남긴다 (로키 — DB 원장은 2026-08-03 에 걷었다)
+            0. 수신 원본을 구조화 로그로 남긴다 (로키 — DB 원장은 없다)
             1. 허브/노드 자동등록 (upsert — 없으면 생성, 있으면 last_seen 갱신)
             2. public.sensor_readings 저장 (대시보드/알고리즘이 읽는 도메인 테이블)
                — 측정값(temperature) 있는 리포트만. IR 헬스 리포트는 스킵.
@@ -56,10 +63,9 @@ class ReportService:
         }
         # 필드별 None 가드: 센서마다 실을 수 있는 측정치가 달라 있는 값만 페이로드에 넣는다.
         #
-        # ⚠️ **이 페이로드가 이제 수신 원본의 유일한 사본이다**(2026-08-03). 전에는 같은
-        # 리포트가 `runtime.sensor_reports` 에도 통째로 들어갔고 여기엔 일부만 실었는데,
-        # 그 테이블을 걷으면서 여기 없는 필드는 **어디에도 안 남는다.** 그래서 계약의
-        # 계측 필드를 전부 싣는다 — 새 필드가 `SensorReport` 에 생기면 여기도 늘려라.
+        # NOTE **이 페이로드가 수신 원본의 유일한 사본이다.** 여기 없는 필드는 **어디에도
+        # 안 남는다.** 그래서 계약의 계측 필드를 전부 싣는다 — 새 필드가 `SensorReport` 에
+        # 생기면 여기도 늘려라.
         # 세는 명령(레포 루트에서): `grep -Hn "Optional" app/core/ports/contracts/sensor_report.py`
         if report.temperature is not None:
             _reading["temperature_c"] = report.temperature
@@ -69,10 +75,9 @@ class ReportService:
             _reading["lux"] = report.lux
         if report.battery_voltage is not None:
             _reading["battery_voltage"] = report.battery_voltage
-        # ⚠️ 전 판본은 BLE 값을 `rssi` 라는 이름으로 실었다. WiFi 도 함께 싣게 되면서 그
-        # 이름이 거짓이 되므로 갈랐다 — 그 키를 프로그램으로 쿼리하는 곳이 없음을 확인하고
-        # 골랐다(`greengorae-dashboard` 레포 · `tm-loki-logs` 스킬 프리셋 · `docs/` 실측
-        # 2026-08-03. `docs/database/*` 의 `rssi` 는 DB 컬럼이라 이 키와 무관하다).
+        # NOTE BLE 와 WiFi 를 `ble_rssi`/`wifi_rssi` 로 갈라 싣는다. 둘을 `rssi` 한 이름에
+        # 합치면 그 이름이 거짓이 된다. 이 키들은 로그 페이로드 키라서 `docs/database/*` 의
+        # `rssi` 컬럼과는 무관하다 — 이름을 다시 손댈 때 그 둘을 같은 것으로 세지 마라.
         if report.ble_rssi is not None:
             _reading["ble_rssi"] = report.ble_rssi
         if report.wifi_rssi is not None:
@@ -98,8 +103,8 @@ class ReportService:
             },
         )
         # 1. 디바이스 자동등록 (MQTT 최초 수신 시 DB에 허브/노드 레코드 생성)
-        #    시각은 이 execute 에서 **한 번만** 읽어 아래까지 내린다(clock 규약 §2).
-        #    전에는 자동등록이 시각을 안 받고 센서리딩만 따로 벽시계를 읽었다.
+        #    시각은 여기서 **한 번만** 읽어 아래까지 내린다(clock 규약 §2) — 자동등록과
+        #    센서리딩이 각자 벽시계를 읽으면 같은 리포트가 두 시각으로 갈린다.
         now = datetime.now(timezone.utc)
         node = None
         try:
@@ -126,8 +131,8 @@ class ReportService:
             try:
                 # 값 규칙(습도 범위·extra 정규화)은 엔티티가 진다 — 여기서는 조립만 한다.
                 # 포트가 엔티티를 그대로 받으므로(C 슬롯 `create`) 원시값으로 되돌리는
-                # 변환은 없다. 전에는 다섯 스칼라로 풀어 넘겨 엔티티가 만든 `id`·
-                # `created_at` 이 버려졌다.
+                # 변환은 없다. 스칼라로 풀어 넘기면 엔티티가 만든 `id`·`created_at` 이
+                # 버려진다.
                 reading = SensorReading.record(
                     node_id=node.id,
                     temperature=report.temperature,
@@ -142,10 +147,9 @@ class ReportService:
             except Exception:
                 # public 쓰기 실패를 삼킨다: 시계열 유실이 리포트 수신 파이프라인 전체를
                 # 멈추게 하면 안 된다.
-                # ⚠️ **삼킴의 대가가 2026-08-03 에 커졌다.** 전에는 "원본이 runtime 에 이미
-                # 저장됐다"가 근거였는데 그 테이블을 걷었다. 이제 되찾을 원장은 **로키뿐**이고
-                # 보존이 30일이다(백로그 H). 즉 30일이 지나면 이 삼킴은 되찾을 수 없는
-                # 유실이다. 여기 새 실패 모드를 더할 때 그 값이 이 유실을 넘는지 다시 재라.
+                # NOTE **삼킴의 대가를 재고 있어라.** 되찾을 원장은 **로키뿐**이고 보존이
+                # 30일이다(백로그 H). 즉 30일이 지나면 이 삼킴은 되찾을 수 없는 유실이다.
+                # 여기 새 실패 모드를 더할 때 그 값이 이 유실을 넘는지 다시 재라.
                 logger.exception(
                     "public sensor_readings write failed",
                     extra={

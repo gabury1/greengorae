@@ -1,15 +1,22 @@
-"""에어컨(Aircon) 관리 서비스.
+"""domain · Service — 에어컨을 매장에 세우고 매장 경계 안에서만 만지게 가른다.
 
-목적: 대시보드에서 오는 에어컨 등록/수정/삭제/조회 요청을 처리한다.
-핵심책임: 상위 존재조건(매장·에어컨 존재) 검증 후 영속화를 저장소 포트에 위임.
-협력자:
-  - ports.AirconRepository : 에어컨 영속화·조회 통로(구현은 outbound 어댑터가 주입).
-  - queries.StoreQueries : 매장 존재 확인 전용 통로(`exists`). 정본이 아니라 조회 갈래다 —
-    존재 판정에 행 내용이 필요 없고, 엔티티를 세우면 아래 create 가 재구성 실패라는
-    새 실패 모드를 얻는다(`ports/queries/store_queries.py` 의 `exists` docstring).
-  - domain.models.device.aircon.Aircon / composite.AirconWithNodesView : 반환 도메인 타입.
-  - common.error.AppException/StoreErrorCode : 검증 실패를 도메인 에러코드로 표현
-    (AIRCON_NOT_FOUND 는 이제 저장소가 술어 0행 시점에 직접 던진다).
+에어컨 등록·수정·폐기·조회의 상위 존재조건을 판정하고, 통과한 것만 저장소 포트로 내린다.
+매장 존재 판정은 에어컨을 아직 세우기 전이라 붙일 인스턴스가 없고, 수정·폐기의 매장 경계
+판정은 저장소의 잠그는 문장 안에서 다시 걸리므로, 어느 한 엔티티에도 담기지 않는다.
+
+- create: 매장이 없으면 STORE_NOT_FOUND. 값 규칙은 걸지 않는다(`create` 본문 참조).
+- update / decommission: 매장 경계 술어가 저장소의 잠그는 SELECT 안에 있어 판정과 쓰기가
+  한 트랜잭션이다. 대상이 없거나 타 매장 것이면 저장소가 AIRCON_NOT_FOUND 를 던진다.
+- get_detail / list_by_store: 조회 갈래를 그대로 흘린다 — 존재판정 없이 None·빈 목록.
+
+주요 협력자
+- `AirconRepository`(포트): 에어컨 정본 C·U·D. 술어 0행 시점에 AIRCON_NOT_FOUND 를 던진다.
+- `DeviceQueries`(조회 포트): 노드까지 조인한 투영(`AirconWithNodesView`).
+- `StoreQueries`(조회 포트): 매장 존재 확인(`exists`). 정본이 아니라 조회 갈래인 근거는
+  `ports/queries/store_queries.py` 의 `exists` docstring — 존재 판정에 행 내용이 필요 없고,
+  엔티티를 세우면 `create` 가 재구성 실패라는 새 실패 모드를 얻는다.
+- 정본과 조회를 따로 받는다. 같은 어댑터가 둘 다 만족하지만, 시그니처가 "이 서비스가 어느
+  계약을 쓰는가"를 말하게 둔다.
 """
 
 from datetime import datetime
@@ -32,9 +39,6 @@ class AirconService:
         device_queries: DeviceQueries,
         store_queries: StoreQueries,
     ):
-        # 구체 DB 클래스가 아닌 포트 추상만 주입받아 의존성 역전을 유지.
-        # 정본(엔티티 계약)과 조회(조인 투영)를 따로 받는다 — 같은 어댑터가 둘 다 만족하지만
-        # 시그니처가 "이 서비스가 어느 계약을 쓰는가"를 말하게 둔다.
         self.aircon_repository = aircon_repository
         self.device_queries = device_queries
         self.store_queries = store_queries
@@ -57,9 +61,9 @@ class AirconService:
             raise AppException(StoreErrorCode.STORE_NOT_FOUND)
         # 엔티티가 자기를 만든다 — 식별자·시각·초기 상태가 여기서 선다.
         # **값 규칙은 안 건다**(`register` 가 아니라 `register_as_submitted`). 목록 밖
-        # protocol·공백 이름이 통과하고 앞뒤 공백도 안 다듬어진다. 그게 이 API 의 오늘
-        # 계약이고, 조이는 판단은 별건으로 미뤄져 있다 — 근거와 켜는 법은 그 팩토리의
-        # docstring 과 백로그 F-15 에 있다(은수 결정 2026-07-31).
+        # protocol·공백 이름이 통과하고 앞뒤 공백도 안 다듬어진다. 그게 이 API 의 계약이고,
+        # 조이는 판단은 별건으로 미뤄져 있다 — 근거와 켜는 법은 그 팩토리의 docstring 과
+        # 백로그 F-15 에 있다.
         aircon = Aircon.register_as_submitted(
             store_id=store_id,
             name=name,
@@ -78,16 +82,15 @@ class AirconService:
         aircon_id: UUID,
         mutate: Callable[[Aircon], None],
     ) -> Aircon:
-        # 사전 존재확인이 없어졌다 — 매장 경계 술어가 저장소의 잠그는 SELECT 로 들어가
-        # 판정과 갱신이 한 트랜잭션에서 원자적으로 일어난다(TOCTOU 창 소멸).
+        # 여기서 사전 존재확인을 하지 않는다 — 매장 경계 술어가 저장소의 잠그는 SELECT
+        # 안에 있어 판정과 갱신이 한 트랜잭션에서 원자적으로 일어난다(TOCTOU 창 없음).
         # 대상이 없거나 타 매장 것이면 저장소가 AIRCON_NOT_FOUND 를 던진다.
         return self.aircon_repository.update(store_id=store_id, aircon_id=aircon_id, mutate=mutate)
 
     def decommission(self, store_id: UUID, aircon_id: UUID) -> int:
-        # update 와 같은 이유로 사전 존재확인이 없어졌다 — 매장 경계 술어가 저장소의
-        # 잠그는 SELECT 와 삭제 문장 안으로 들어가, 경계 판정과 삭제가 한 트랜잭션에서
-        # 원자적으로 일어난다. 전에는 여기서 find 로 확인하고 매장 술어 없는
-        # delete_aircon 을 다른 세션으로 불러 TOCTOU 창이 있었다.
+        # update 와 같은 이유로 사전 존재확인을 하지 않는다 — 매장 경계 술어가 저장소의
+        # 잠그는 SELECT 와 삭제 문장 안에 있어, 경계 판정과 삭제가 한 트랜잭션에서
+        # 원자적으로 일어난다.
         # 대상이 없거나 타 매장 것이면 저장소가 AIRCON_NOT_FOUND 를 던진다.
         # 반환은 함께 해제된 노드 수 — 라우터가 {"unpaired_nodes": n} 으로 내보낸다.
         #

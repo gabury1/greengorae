@@ -1,6 +1,7 @@
-"""domain/models — device 도메인의 어휘: 장치 명령의 생애주기 상태.
+"""domain · Enum — 장치 명령 상태.
 
-`device_commands.status` 컬럼이 담는 값의 정본.
+명령 한 건이 생애의 어디까지 왔는지를 가르는 어휘. `device_commands.status` 컬럼이 담는
+값의 정본이다.
 
 - 상태는 한 방향으로만 흐른다: `PENDING` → `SENT` → `ACKED`. 어느 지점에서든 `FAILED` ·
   `EXPIRED` 로 끝날 수 있고, 끝난 것은 되돌아오지 않는다.

@@ -1,16 +1,21 @@
-"""디바이스 명령 전송 서비스.
+"""domain · Service — 명령이 어느 번호·어느 허브로 나가고, ACK 가 무엇을 종착시키는가.
 
-핵심 책임:
-- send_command: cmd_id 채번 → CommandLog 발급(원자 `issue`) → MQTT 발행을 한 흐름으로 조율.
-- _next_cmd_id: 1~65535 순환 채번을 thread-safe하게 수행(재시작 후 DB max에서 이어감).
-- process_ack / get_command_logs: ACK 정착(원자 `settle`)·이력 조회를 포트로 위임.
+허브로 나가는 명령의 신원(cmd_id 채번 · 허브 식별자 해석)과 그 명령이 남기는 흔적(발행 전
+로그 · ACK 정착)을 소유한다. cmd_id 는 허브 하나에 매인 값이 아니라 전 프로세스가 나눠 쓰는
+순환 번호라 어느 한 엔티티의 상태로 답할 수 없고, ACK 한 건은 두 테이블(command_logs ·
+device_commands)에 걸쳐 정착하므로 한 엔티티에 담기지 않는다.
 
-주요 협력자:
-- TelemetryRepository(포트): cmd_id seed, CommandLog 발급(`issue`)/조회, ACK 정착(`settle`).
-- DeviceCommandRepository(포트): device_commands ACK 상태 갱신(별도 계약, 다른 테이블).
-- CommandPublisher(포트): CommandEnvelope를 MQTT로 발행.
-- HubService(도메인 서비스): 허브 식별자(UUID|MAC)를 발행용 MAC으로 해석.
-- Command·CommandEnvelope·CommandLog(domain.models): 주고받는 데이터 형태.
+- cmd_id 는 1~65535 순환이고 0 은 "미채번" 센티널이라 절대 내지 않는다.
+- 로그 발급이 MQTT 발행보다 **먼저**다 — ACK 가 참조할 pending 행이 있어야 한다.
+- ACK 의 성공/실패는 이 서비스 경계에서 어휘로 번역돼 내려간다(bool 은 밖으로 안 나간다).
+
+주요 협력자
+- `TelemetryRepository`(포트): cmd_id seed, CommandLog 발급(`issue`)·조회, ACK 정착(`settle`).
+- `DeviceCommandRepository`(포트): device_commands 정본 R+U. command_logs 와 다른 테이블·
+  다른 계약이라 따로 받는다 — cmd_id 채번은 telemetry 쪽이 진다.
+- `CommandPublisher`(포트): CommandEnvelope 를 MQTT 로 발행.
+- `HubService`(동레이어 서비스): 허브 식별자(UUID|MAC)를 발행용 MAC 으로 해석.
+- `Command`·`CommandEnvelope`·`CommandLog`: 주고받는 데이터 형태.
 """
 
 import asyncio
@@ -35,7 +40,7 @@ _ACK_FAILURE_REASON = "MQTT ACK reported failure"
 
 
 class CommandService:
-    """디바이스 명령 도메인 서비스. cmd_id 채번, DB 저장, MQTT 발행을 원자적으로 처리한다."""
+    """디바이스 명령 도메인 서비스. cmd_id 채번, 로그 발급, MQTT 발행, ACK 정착을 진다."""
 
     def __init__(
         self,
@@ -44,11 +49,9 @@ class CommandService:
         publisher: CommandPublisher,
         hub_service: HubService,
     ):
-        # device_commands ACK 갱신 전용 — command_logs/cmd_id 채번은 telemetry_repo가 진다.
         self.repo = repo
         self.telemetry_repo = telemetry_repo
         self.publisher = publisher
-        # 허브 식별자 해석을 이 서비스가 직접 소유한다 — 호출자 규율에 맡기지 않기 위함.
         self.hub_service = hub_service
         self._cmd_id_counter: int | None = None  # lazy — 첫 채번 때 DB max에서 이어간다
         self._cmd_id_lock = threading.Lock()
@@ -129,10 +132,9 @@ class CommandService:
         모양이라 여기 계약은 그대로 두고(`container` 가 `subscriber.on_ack` 로 배선한다),
         저장소 포트에는 어휘(`CommandLogOutcome`)로 번역해 내린다 — bool 플래그가 두 업무
         전이를 가르던 것을 없애는 것이 원자 `settle` 의 취지다.
-        `device_commands` 쪽은 이제 정본 R+U 를 탄다 — bool 을 여기서 두 엔티티 행위
-        (`mark_acked` / `fail`)로 갈라 내린다. 구 `update_device_command_ack` 은 그 갈래를
-        SQL SET 절에서 만들었고, 끝난 명령을 되돌리는 것도 `status IN ('PENDING','SENT')`
-        술어로 막았다 — 둘 다 도메인 규칙이라 엔티티로 옮겼다.
+        `device_commands` 쪽은 정본 R+U 를 탄다 — bool 을 여기서 두 엔티티 행위
+        (`mark_acked` / `fail`)로 갈라 내린다. 갈래도, 끝난 명령을 되돌리지 못하게 막는
+        가드도 SQL 이 아니라 엔티티가 진다.
         """
         # 시각은 여기서 한 번 읽어 포트로 내린다 — 어댑터·포트는 시계를 주입받지 않는다
         # (clock 규약 §3). 이 경로는 MQTT 구독 콜백이라 usecase 를 안 거치므로 §2 의
@@ -147,12 +149,12 @@ class CommandService:
             now=now,
         )
         # 정본 R → U. ACK 는 우리 uuid 를 모르고 브로커 번호만 들고 오므로 먼저 되찾는다.
-        # ⚠️ 조회와 갱신이 **두 트랜잭션**이다. 그 사이에 명령이 종착해도 U 의 `FOR UPDATE`
-        #    와 엔티티 가드가 다시 판정하므로 잘못된 쓰기는 없다 — 한 트랜잭션으로 묶으려면
-        #    `UnitOfWork` 를 이 서비스에 주입하면 된다(`app/core/ports/unit_of_work.py`).
+        # NOTE 조회와 갱신이 **두 트랜잭션**이다. 그 사이에 명령이 종착해도 U 의 `FOR UPDATE`
+        #      와 엔티티 가드가 다시 판정하므로 잘못된 쓰기는 없다 — 한 트랜잭션으로 묶으려면
+        #      `UnitOfWork` 를 이 서비스에 주입하면 된다(`app/core/ports/unit_of_work.py`).
         command = self.repo.find_latest(hub_mac=hub_id, mqtt_cmd_id=cmd_id)
         if command is None:
-            # 구 슬롯도 여기서 조용히 0행으로 끝났다 — MQTT 콜백이라 올려도 받을 곳이 없다.
+            # 로그로만 끝낸다 — MQTT 콜백이라 예외를 올려도 받을 곳이 없다.
             logger.warning("ack for an unknown command: hub=%s cmd_id=%s", hub_id, cmd_id)
             return
         try:
@@ -165,8 +167,8 @@ class CommandService:
         except AppException as transition:
             if transition.error_code is not DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN:
                 raise
-            # 이미 끝난 명령에 ACK 가 또 왔다(재전송·중복 배달). 구 슬롯은 술어로 걸러
-            # **조용히** 0행이었다 — 아무도 몰랐다. 이제 엔티티가 거절하고 여기 남는다.
+            # 이미 끝난 명령에 ACK 가 또 왔다(재전송·중복 배달). 엔티티가 거절하고
+            # 여기 로그로 남는다 — 술어로 걸러 0행으로 삼키면 아무도 모른다.
             logger.warning(
                 "ack arrived for a command that had already settled: hub=%s cmd_id=%s status=%s",
                 hub_id,
