@@ -21,6 +21,7 @@ import ast
 import importlib
 import json
 import tomllib
+import typing
 from pathlib import Path
 
 import pytest
@@ -775,6 +776,76 @@ def test_stored_columns_and_entity_fields_are_one_to_one(module_stem, table, ent
         f"컬럼에만 있음(엔티티에 없음): {sorted(columns - fields)}\n"
         f"엔티티에만 있음(컬럼 없음, 파생 선언도 없음): {sorted(fields - derived - columns)}"
     )
+
+
+def _accepts_none(annotation) -> bool:
+    """이 타입이 None을 값으로 받아들이는가(`Optional[X]` 여부)."""
+    return type(None) in typing.get_args(annotation)
+
+
+@pytest.mark.parametrize(
+    ("module_stem", "table", "entity", "derived"),
+    [
+        pytest.param(
+            *row,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="Hub.firmware_version 은 Optional 인데 컬럼은 NOT NULL — 계약 결정 대기(docstring NOTE)",
+            ),
+        )
+        if row[0] == "postgres_hub_repository"
+        else pytest.param(*row)
+        for row in _CANON_1TO1_ADAPTERS
+    ],
+    ids=_CANON_CRUD_IDS,
+)
+def test_optional_fields_match_nullable_columns(module_stem, table, entity, derived) -> None:
+    """엔티티가 None을 허용하는 필드와 DB가 null을 허용하는 컬럼이 정확히 같아야 한다.
+
+    위 `test_stored_columns_and_entity_fields_are_one_to_one` 이 "필드 집합과 컬럼 집합이
+    같은가"를 재는 것과 짝이다 — 이쪽은 그 교집합 위에서 "각 필드의 None 허용이 그 컬럼의
+    NULL 허용과 같은가"를 잰다. 둘 다 정적으로는 안 보이고 데이터를 만나야 런타임에
+    터진다:
+
+        엔티티 Optional · DB NOT NULL  →  저장할 때 IntegrityError
+        엔티티 필수     · DB nullable  →  옛 행에 null이 있으면 복원 시 ValidationError
+
+    CHECK 제약은 도메인 enum에서 만들어 정의를 하나로 모을 수 있지만, null 허용은 그렇게
+    못 한다 — 도메인이 "이 값은 없을 수 있다"를 정하고 스키마는 그걸 따르는 별개의 두
+    선언이기 때문이다. 그래서 합치는 대신 어긋나면 실패하게 한다.
+
+    파생 필드(등록부 네 번째 칸)는 저장 컬럼이 없으니 여기서도 뺀다 — 위 1:1 테스트가
+    이미 "파생 필드는 컬럼이 없다"를 검증하므로, 여기서 또 없는 컬럼을 찾는 건 같은
+    사실의 재확인일 뿐이다.
+
+    이 테스트가 깨졌다면 둘 중 하나만 고쳐선 안 된다. 어느 쪽이 옳은지 먼저 정하고
+    양쪽을 맞춘다.
+
+    NOTE **`postgres_hub_repository` 는 실제로 어긋나 있어 `xfail(strict)` 로 표시했다.**
+        `Hub.firmware_version` 이 `Optional[str] = None` 인데 `hubs.firmware_version` 은
+        NOT NULL 이고 default 도 server_default 도 없다. 형제 `Node` 는 같은 필드를
+        `str`(필수)로 두고 컬럼도 NOT NULL 이라 **둘이 비대칭**이고, 두 엔티티 다
+        `provision()` 이 항상 `"unknown"` 을 채운다. 오늘 실행 경로에서는 None 이 되는
+        자리가 없어 보이지만, 타입이 열려 있는 한 `Hub(...)` 를 직접 세워 이 필드를
+        생략하면 저장 시 `IntegrityError` 로 **런타임에만** 터진다.
+
+        어느 쪽으로 맞출지는 계약 결정이라 은수 몫이다. 고친 뒤에는 이 `xfail` 을
+        **떼야 한다** — `strict=True` 라 고쳐지면 이 테스트가 XPASS 로 빨개져 알려준다.
+    """
+    entity_optionality = {
+        name: _accepts_none(field.annotation)
+        for name, field in entity.model_fields.items()
+        if name not in derived
+    }
+    column_nullability = {column.name: column.nullable for column in table.columns}
+
+    mismatched = {
+        name: {"엔티티_None허용": entity_optionality[name], "DB_nullable": column_nullability[name]}
+        for name in entity_optionality.keys() & column_nullability.keys()
+        if entity_optionality[name] != column_nullability[name]
+    }
+
+    assert mismatched == {}, f"{module_stem}: null 허용이 어긋난 필드: {mismatched}"
 
 
 @pytest.mark.parametrize(("module_stem", "table", "entity"), _CANON_UPDATE_ADAPTERS, ids=_CANON_UPDATE_IDS)
