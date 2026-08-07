@@ -13,8 +13,7 @@
 여기 오는 기준은 반환 타입이 아니라 **메서드의 성격**이다 — 단일 엔티티(목록 포함)로
 답할 수 있으면 정본(`ports/repositories/store_repository.py`)에 남는다.
 
-2026-08-01(항목 7 Store/ControlPolicy 전환)에 정본에서 셋이 넘어왔다. 셋 다 "엔티티를
-세우면 손해가 나는 읽기" 다:
+셋 다 "엔티티를 세우면 손해가 나는 읽기" 다:
   · `exists`      — 존재 판정에 행 내용이 필요 없다. 엔티티로 답하면 `Store` 재구성이
                     끼어들어, 오늘 500 이 날 수 없는 세 선행검증 경로가 새 실패 모드를
                     물려받는다(정본 포트 모듈 docstring 에 좌표).
@@ -24,7 +23,7 @@
                     그 빈 값을 영구 저장한다(04 §I). 그래서 엄격한 짝이 정본 U 에,
                     관용이 여기에 있다.
 
-⚠️ **`store_id` 타입이 이 포트 안에서 갈려 있다 — 닫지 않았다.** `exists` 만 `UUID` 이고
+NOTE **`store_id` 타입이 이 포트 안에서 갈려 있다 — 닫지 않았다.** `exists` 만 `UUID` 이고
 나머지는 `str` 이다. 세는 법:
 `grep -HnE 'def .*store_id' app/core/ports/queries/store_queries.py`
 (`-H` 는 장식이 아니다 — 단일 파일을 훑는 grep 은 파일명을 안 붙이고, 그러면
@@ -38,8 +37,8 @@
     `MobileSession.store_id` 가 `str` 이다. 여기를 `UUID` 로 바꾸면 그 경계마다
     `UUID(...)` 가 생기는데, **라우터 쪽은 사용자 입력이라 도달 가능한 `ValueError`**
     가 된다. 오늘 그 라우트의 비-UUID 입력은 번역 없는 500 이고, 그 창은 **안 닫혔다**
-    (라우트 선언을 `UUID` 로 바꿔 422 로 거르는 것이 닫는 방법이고, 쓰기 쪽
-    `PUT /schedule` 은 이 판에서 그렇게 닫았다).
+    (라우트 선언을 `UUID` 로 바꿔 422 로 거르는 것이 닫는 방법이다 — 쓰기 쪽
+    `PUT /schedule` 은 이미 그렇게 닫혀 있다).
 
 정본 쪽(`StoreRepository`·`ControlPolicyRepository`)은 `UUID` 로 통일돼 있다 — 갈린 것은
 이 조회 포트 안이다.
@@ -101,7 +100,7 @@ class StoreQueries(Protocol):
         에러 로그를 남긴다.** 그 관용은 **여기서만** 정당하다 — 조회를 500 으로 죽이는
         대신 화면을 띄우는 쪽을 고른 것이고, 되쓰지 않으므로 저장값이 안 다친다.
 
-        ⚠️ 같은 관용을 쓰기 경로에 복사하지 마라. 정본 U(`StoreRepository.update`)의
+        NOTE 같은 관용을 쓰기 경로에 복사하지 마라. 정본 U(`StoreRepository.update`)의
         복원은 **엄격**하다 — 통짜 UPDATE 라 관용이 곧 데이터 파괴가 된다(04 §I).
         """
         ...

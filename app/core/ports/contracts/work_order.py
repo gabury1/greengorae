@@ -7,9 +7,8 @@ domain.models.ops.enums.work_order_status에 있다.
 
 - 장치 뷰는 스냅샷과 라이브가 섞인다: mac_address/name은 배정 시점 스냅샷이라 장치가
   삭제돼도 남고, node_type/device_status는 조회 시 라이브 조인이라 삭제되면 None이다.
-- NOTE 여기 있던 `WorkOrderCloseResultView` 는 2026-08-06 에 지웠다. 저장소가 채우는
-  투영이 아니라 usecase가 조립하던 응답 본문이었고(한 이름에 Result 와 View 가 같이
-  붙어 있었다), 그 자리는 `application/ops/result/work_order_close_result.py` 다.
+- NOTE `WorkOrderCloseResultView` 는 여기 없다 — 저장소가 채우는 투영이 아니라 usecase가
+  조립하는 응답 본문이라 `application/ops/result/work_order_close_result.py` 에 있다.
 """
 
 from datetime import date, datetime

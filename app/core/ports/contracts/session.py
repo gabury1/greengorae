@@ -24,10 +24,8 @@
     SessionIssued        매장이 정해졌다  → store_id·store_role·membership_status 가 있다
     StoreJoinRequired    아직 소속이 없다 → 그 필드들이 아예 없다
 
-하나로 합치면 소속이 없는 경우에 매장 필드를 뭐로든 채워야 한다. 실제로 전에는 두 결과가 같은
-dict 8키를 공유해서 `membership_status="none"` 이라는 **없는 상태값을 만들어 썼고**, 그 값이
-어휘를 갈라놓기까지 했다(`auth_response.py` 만 `Literal["active","none"]`, 나머지 세 곳은
-`["active","archived"]`). 형태를 가르면 지어낼 자리 자체가 없어진다.
+하나로 합치면 소속이 없는 경우에 매장 필드를 뭐로든 채워야 한다. 형태를 가르면 지어낼
+자리 자체가 없어진다.
 
 즉 이 둘은 "둘 중 하나"라는 갈래를 타입으로 만든 것이고, 그래서 봉투이면서 규칙이다.
 바깥 응답이 요구하는 `null` 채움과 `requires_store_invite` 플래그는 라우터가 만든다 —
@@ -109,12 +107,11 @@ class SessionStoreView:
 class SessionContextView:
     """세션 판정의 입력 — (회원, 매장, 소속) 삼중항.
 
-    NOTE **소속만 엔티티다.** 읽기 모델(`AuthMembership`)이 `Membership` 엔티티와 필드가
-    사실상 같아(시각 둘 차이) 2026-08-05 에 걷었다 — 덤으로 `is_active()` 같은 술어를
-    그대로 쓴다. 회원·매장은 위 두 이유로 View 로 남는다.
+    NOTE **소속만 엔티티다.** `Membership` 엔티티를 그대로 써 `is_active()` 같은 술어를
+    재사용한다. 회원·매장은 위 두 이유로 View 로 남는다.
 
-    이름에서 `Auth` 접두를 걷은 것도 같은 날이다 — 그건 **누가 쓰는지**를 말하지 무엇인지를
-    말하지 않았다(`AdminQueries`·`DashboardMember` 와 같은 결함).
+    이름에 `Auth` 접두를 넣지 않는다 — 그건 **누가 쓰는지**를 말하지 무엇인지를 말하지
+    않는다(`AdminQueries`·`DashboardMember` 와 같은 결함).
     """
 
     member: SessionMemberView
