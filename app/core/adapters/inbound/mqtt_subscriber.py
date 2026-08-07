@@ -23,6 +23,13 @@ payload 라우팅 (전부 같은 토픽, JSON의 "type" 필드로 구분 — 펌
 헥사고날 경계: 이 어댑터는 "받아서 파싱해 콜백에 넘기기"까지만 한다.
 저장·비즈니스 로직은 콜백 너머(application/domain 레이어)에 있고, 콜백 조립은
 container.py(build_app_container)가 담당한다.
+
+주요 협력자: 콜백 3개(on_report/on_ack/on_hub_status)는 생성 시점엔 비어 있고
+container.py가 조립 단계에서 꽂는다 — subscriber는 저장 로직을 몰라야 하므로.
+hub_status 콜백의 반환형을 `object`로 둔 것도 같은 이유다 — 실제 배선은
+`device_registration.upsert_hub(str) -> Hub`를 꽂지만, 이 어댑터가 도메인 모델
+(`Hub`)을 import하지 않으면서 반환값 있는 함수도 받으려면 `None` 대신 `object`여야
+한다(`Callable` 반환형은 공변이라 `Hub`도 허용된다).
 """
 
 import asyncio
@@ -43,14 +50,8 @@ class MqttSubscriber:
     def __init__(self, broker_host: str = "localhost", broker_port: int = 1883) -> None:
         self.broker_host = broker_host
         self.broker_port = broker_port
-        # 콜백 3개는 생성 시점엔 비어 있고 container.py가 조립 단계에서 꽂아준다.
-        # (subscriber는 저장 로직을 몰라야 하므로 — ports & adapters)
         self._callback: Callable[[SensorReport], None] | None = None
         self._ack_callback: Callable[[str, int, bool], None] | None = None
-        # 반환형 object = "반환값 무시" 의도. 실제 배선(container.py)은
-        # device_registration.upsert_hub(str) -> Hub를 꽂는데, 어댑터가
-        # 도메인 모델(Hub)을 import하지 않으면서 반환 있는 함수도 받도록
-        # None 대신 object로 둔다 (Callable 반환형은 공변이라 Hub도 OK).
         self._hub_status_callback: Callable[[str], object] | None = None
 
     def on_report(self, callback: Callable[[SensorReport], None]) -> None:

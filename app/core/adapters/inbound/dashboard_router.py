@@ -1,3 +1,14 @@
+"""대시보드(관리자) HTTP 인바운드 어댑터 (/dashboard/*).
+
+목적: 관리자 콘솔이 쓰는 회원·매장·에어컨·허브·노드·설치작업·스케줄·제어 상태
+API 를 받아 해당 유스케이스 호출로 번역한다.
+핵심 책임: 라우팅·요청 파싱·경로 파라미터 형식 검증만 담당한다. 유스케이스가
+낸 Result 를 응답 모양으로 선언해 통과시키며, 업무 판정은 하나도 지지 않는다.
+주요 협력자: app.core.application 의 대시보드 유스케이스 전반, inbound DTO
+(dto.dashboard_request/dto.dashboard_response), app.common.dependencies 의
+DI 팩토리, DashboardSession(관리자 인가).
+"""
+
 from typing import Literal, Optional
 from uuid import UUID
 
@@ -300,9 +311,8 @@ def create_store(
     admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CreateStoreUsecase = Depends(get_create_store_usecase),
 ):
-    # 매장 생성과 소유자 초대 발급이 **한 유즈케이스·한 트랜잭션**이다(08 문서 7판).
-    # 전에는 여기서 유즈케이스 둘을 이어 불렀고, 뒤엣것이 터지면 앞엣것은 이미 커밋돼
-    # 매장 행만 남았다.
+    # 매장 생성과 소유자 초대 발급이 **한 유즈케이스·한 트랜잭션**이다(08 문서 7판) —
+    # 실패해도 매장 행만 남는 부분 커밋이 생기지 않는다.
     return SuccessResponse(
         data=usecase.execute(
             name=req.name,
@@ -326,8 +336,8 @@ def list_stores(
 def get_store_detail(
     # `UUID` 로 받고 아래에서 `str()` 로 접는다 — 조회 포트
     # (`StoreQueries.get_store_detail(store_id: str)`)는 `str` 계약을 유지한다.
-    # **계약 변경이다(실측)**: 전에는 `not-a-uuid` 가 그대로 SQL 에 실려
-    # `psycopg.errors.InvalidTextRepresentation` → 번역 없는 500 이었다. 이제 422 다.
+    # `UUID` 로 선언해야 비-`UUID` 입력이 FastAPI 검증에서 422 로 걸린다 — 핸들러
+    # 안에서 직접 `UUID(store_id)` 를 부르면 `ValueError` 가 새어나가 500 이 된다.
     store_id: UUID,
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetStoreDetailUsecase = Depends(get_dashboard_store_detail_usecase),
@@ -702,7 +712,7 @@ def cancel_work_order(
 )
 def get_store_schedule(
     # 바로 아래 PUT 과 같은 이유로 `UUID` 다 — 조회 포트가 `str` 계약이라
-    # 경계에서 `str()` 로 접는다. 전에는 비-UUID 가 번역 없는 500 이었다.
+    # 경계에서 `str()` 로 접는다. `UUID` 로 선언해야 비-`UUID` 입력이 422 로 걸린다.
     store_id: UUID,
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetStoreScheduleUsecase = Depends(get_get_store_schedule_usecase),
@@ -719,10 +729,8 @@ def save_store_schedule(
     # 일어나야 하는데, 핸들러 안에서 `UUID(store_id)` 를 부르면 비-UUID 입력이
     # ValueError 로 새어나가 500 이 된다(`tests/unit/test_dashboard_router_path_validation.py`
     # 의 모듈 docstring 이 그 패턴을 금지한다). 여기 선언하면 FastAPI 가 422 로 거른다.
-    # **계약 변경이다(실측)**: 전에는 `not-a-uuid` 가 그대로 SQL 에 실려
-    # `psycopg.errors.InvalidTextRepresentation` → 번역 없는 500 이었다. 이제 422 다.
     #
-    # **이 라우트를 닫았다.** 이 파일에 `store_id: str` 로 남은 자리는 아직 여럿이고,
+    # **이 라우트는 처리됐다.** 이 파일에 `store_id: str` 로 남은 자리는 아직 여럿이고,
     # 개수는 여기 적지 않는다(적는 순간 낡는다) — 세려면:
     #     grep -HnE '^ +store_id: str,' app/core/adapters/inbound/dashboard_router.py
     # (앞 공백 + 끝 쉼표로 앵커한다 — 안 그러면 이 주석 자신이 함께 잡힌다.

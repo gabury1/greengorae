@@ -21,9 +21,8 @@ route 가 있나 ③ 프로덕션 로그에 흔적이 있나. ③만 보면 "화
 그래서 **고치는 대신 닫아만 뒀다** — 자격과 감사는 세웠고, 소속 검증·Result·MAC 값객체는
 백로그 J 로 미뤘다.
 
-NOTE `GET /protocols` 는 2026-08-04 에 **없던 길을 낸 것**이다(백로그 L). 대시보드가 프록시
-route 까지 갖춰 놓고 부르는데 서버에 짝이 없어 늘 404 였고, 그래서 화면은 프로토콜 목록을
-손으로 베낀 폴백으로 버텼다. 이제 정본(`AirconProtocol`)에서 바로 나간다.
+NOTE `GET /protocols` 가 화면 드롭다운의 정본 출처다(백로그 L) — 배경은 그 핸들러의
+docstring 참고.
 
 다시 재는 법:
     ssh -i ~/.claude/skills/tm-db/tempio-deploy.pem ubuntu@15.164.32.197 \\
@@ -59,11 +58,10 @@ from app.core.ports.external.dashboard_auth import DashboardSession
 device_router = APIRouter(prefix="/devices", tags=["devices"])
 
 
-# NOTE **자격은 대시보드 관리자 세션이다**(2026-08-04). 전에는 전역 `X-API-Key` 하나로
-# 막았는데 그 키에는 **누가 눌렀는지가 없다** — 허브·노드 리셋처럼 되돌릴 수 없는 동작에
-# 감사가 없다는 뜻이다. 이 경로의 유일한 호출자가 대시보드인 것은 실측으로 확인했다
-# (펌웨어 소스에 `/devices` 문자열 0건, 허브는 MQTT 로만 말한다). 프론트는 이미 모든
-# 요청에 Bearer 를 싣고 있어(`tempioFetch`) 서버만 옮기면 된다.
+# NOTE **자격은 대시보드 관리자 세션이다.** 되돌릴 수 없는 동작(허브·노드 리셋)에는
+# 누가 눌렀는지가 남아야 하는데, 전역 API 키 한 개로는 그 식별이 안 된다. 이 경로의
+# 유일한 호출자가 대시보드인 것은 실측으로 확인했다(펌웨어 소스에 `/devices` 문자열
+# 0건, 허브는 MQTT 로만 말한다). 프론트는 이미 모든 요청에 Bearer 를 싣는다(`tempioFetch`).
 #
 # `Security(...)` 를 쓰는 이유는 `dashboard_router` 와 같다 — OpenAPI 에 보안 요구가
 # 선언되어 Swagger 에 자물쇠가 붙는다. 재는 그물: `tests/unit/test_device_router_auth_gate.py`.
@@ -75,10 +73,7 @@ def supported_protocols(
 
     화면의 SET_PROTOCOL 드롭다운이 이걸 소스로 쓴다. **정본에서 바로 낸다** —
     여기서 목록을 다시 나열하면 `AirconProtocol` 에 하나를 더할 때 이 자리가 안 따라오고,
-    그러면 서버는 지원하는데 화면에서는 고를 수 없는 프로토콜이 생긴다.
-
-    2026-08-04 이전에는 이 라우트가 **없었다.** 대시보드는 Next 프록시 route 까지 갖춰
-    놓고 부르고 있었고, 404 를 받아 손으로 베낀 폴백 목록으로 버텼다(백로그 L).
+    그러면 서버는 지원하는데 화면에서는 고를 수 없는 프로토콜이 생긴다(백로그 L).
 
     `decode_type` 은 싣지 않는다 — 펌웨어(`handleSetProtocol`)와의 약속이지 화면이 알
     값이 아니다. 대시보드는 `string[]` 로 받는다.
@@ -95,7 +90,7 @@ async def send_command(
     command_service: CommandService = Depends(get_command_service),
 ):
     # hub_id는 UUID·MAC 둘 다 허용 — 발행용 MAC 해석은 send_command가 소유한다.
-    # (한때 이 엔드포인트만 해석을 안 태워 UUID로 부르면 명령이 조용히 유실됐다.)
+    # (이 해석을 건너뛰면 UUID로 부른 요청의 명령이 조용히 유실된다.)
     await command_service.send_command(hub_id, commands)
     return success()
 
@@ -117,8 +112,8 @@ def command_history(
     _admin: DashboardSession = Security(get_dashboard_admin_session),
     command_service: CommandService = Depends(get_command_service),
 ):
-    # 이 조회에는 전에 게이트가 **아예 없었다**(쓰기 쪽은 선택적 API 키라도 있었다).
-    # 어느 허브에 무슨 명령이 오갔는지는 그 자체로 운영 정보라 같은 자격으로 닫는다.
+    # 어느 허브에 무슨 명령이 오갔는지는 그 자체로 운영 정보라, 쓰기 경로와 같은
+    # 자격(대시보드 관리자 세션)으로 닫는다.
     return success(command_service.get_command_logs(hub_id, limit))
 
 
