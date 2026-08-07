@@ -1,4 +1,9 @@
-"""ControlPolicyRepository 포트의 Postgres 구현 어댑터."""
+"""ControlPolicyRepository 포트의 Postgres 구현 어댑터.
+
+매장 대표 제어정책 한 행의 목표 온도범위를 갱신하고 반영값을 되읽는다. 업무 판정은 여기
+없다 — 값 검증은 usecase 가 `TemperatureRange` 로 이미 걸었고, 이 파일이 지는 것은
+`ControlPolicyRow` 매핑과 경계 타입 사이의 왕복뿐이다.
+"""
 
 from __future__ import annotations
 
@@ -27,8 +32,8 @@ class PostgresControlPolicyRepository(ControlPolicyRepository):
     `write_tx()`로 연다.
 
     **매장 대표 정책 슬라이스(`store_id` + `aircon_id IS NULL` + `status='ACTIVE'`)만
-    만진다.** 같은 슬라이스의 생성은 `postgres_store_repository.create`(곁다리 쓰기라
-    거기 남는다), 조회는 `postgres_store_queries.get_settings` 다. 이 셋이 갈린 근거는
+    만진다.** 같은 슬라이스의 생성은 `postgres_store_repository.create`(매장 생성의
+    곁다리 쓰기), 조회는 `postgres_store_queries.get_settings` 다. 이 셋이 갈린 근거는
     각 포트 docstring 에 있다 — 여기서 다시 세지 않는다.
     """
 
@@ -44,13 +49,13 @@ class PostgresControlPolicyRepository(ControlPolicyRepository):
         now: datetime,
     ) -> Optional[TemperatureRange]:
         """매장 대표 제어정책의 목표 온도범위를 재조정하고 반영된 값을 반환한다."""
-        # 잔류(원자성, D-store): default_target_temp의 greatest(min, least(default, max))
-        # 클램프는 업무 규칙("목표 온도는 항상 새 범위 안에 있어야 한다")이지만 SQL 밖으로
-        # 빼지 않는다 — 클램프가 현재 저장된 default_target_temp를 입력으로 쓰는데, 그
-        # 값을 먼저 SELECT한 뒤 Python에서 계산해 다시 UPDATE하면 두 스텝 사이에 동시
-        # 갱신이 끼어들 수 있다(행 잠금 없이 read-then-write). 한 UPDATE 문 안에서
-        # DB가 현재 값을 읽고 계산하고 쓰는 걸 한 번에 하면 그 경쟁이 없다.
-        # (이 문단이 `ControlPolicy` 엔티티를 이번 판에 안 세운 근거 ① 이다 — 포트 참조.)
+        # default_target_temp의 greatest(min, least(default, max)) 클램프는 업무 규칙
+        # ("목표 온도는 항상 새 범위 안에 있어야 한다")이지만 SQL 밖으로 빼지 않는다 —
+        # 클램프가 현재 저장된 default_target_temp를 입력으로 쓰는데, 그 값을 먼저
+        # SELECT한 뒤 Python에서 계산해 다시 UPDATE하면 두 스텝 사이에 동시 갱신이
+        # 끼어들 수 있다(행 잠금 없이 read-then-write). 한 UPDATE 문 안에서 DB가 현재
+        # 값을 읽고 계산하고 쓰는 걸 한 번에 하면 그 경쟁이 없다.
+        # (포트 docstring 이 `ControlPolicy` 엔티티를 안 세우는 근거로 이 문단을 든다.)
         #
         # 대상 술어 셋이 UPDATE 의 WHERE 안에 있다는 것이 이 원자의 두 번째 축이다.
         # 술어가 문장 밖으로 나가면(먼저 SELECT 해서 id 를 찾고 그 id 로 UPDATE) 그 사이에
@@ -71,8 +76,8 @@ class PostgresControlPolicyRepository(ControlPolicyRepository):
                         default_target_temp=func.greatest(
                             min_temp, func.least(control_policies.c.default_target_temp, max_temp)
                         ),
-                        # 앱 시계다 — 포트 docstring 의 ⚠️(dev 시드가 같은 컬럼을
-                        # func.now() 로 찍는 비대칭과 그것을 감수한 근거).
+                        # 앱 시계다 — 한 컬럼에 두 시계가 섞이는 비대칭(dev 시드는 같은
+                        # 칸을 func.now() 로 찍는다)과 감수 근거는 포트 docstring 의 NOTE.
                         updated_at=now,
                     )
                     .returning(control_policies.c.min_target_temp, control_policies.c.max_target_temp)
@@ -111,10 +116,9 @@ class PostgresControlPolicyRepository(ControlPolicyRepository):
         `Out of range float values are not JSON compliant`로 500을 유발하는 쓰레기다.
         보존 의미가 없으므로 repo 경계에서 정책 없음(None)으로 차단하고 에러 로그를 남긴다.
 
-        ⚠️ 같은 헬퍼가 `postgres_store_queries` 에도 있다. **공유하지 않는다** —
-        import-linter 독립성 계약이 파일 단위라 두 저장소가 서로를 import 할 수 없고,
-        접두사 없는 공유 모듈(`row_converters.py`)로 올리는 것은 이 판의 범위 밖이다.
-        (두 벌인 사실을 숨기지 않는다. 한쪽만 고치면 읽기와 쓰기의 방어가 갈린다.)
+        NOTE **같은 헬퍼가 `postgres_store_queries` 에도 한 벌 더 있다.** 공유하지
+        않는다 — import-linter 독립성 계약이 파일 단위라 두 저장소가 서로를 import 할 수
+        없다. 두 벌인 사실을 숨기지 않는다: 한쪽만 고치면 읽기와 쓰기의 방어가 갈린다.
         """
         min_c = _float_or_none(min_raw)
         max_c = _float_or_none(max_raw)

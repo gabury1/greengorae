@@ -9,8 +9,7 @@
 `postgres_` 접두사가 없는 파일이라 래칫·독립성 계약 어디에도 걸리지 않는다.
 
 지금 이 둘을 쓰는 쪽은 조회 구현(`postgres_session_queries.py`)과 dev 전용 시드
-(`dev_seed.py`)다. dev 시드는 seed 후 컨텍스트를 확인하는 SELECT/매퍼로 이것을 재사용한다
-(전에는 저장소 모듈에서 직접 가져갔다 — 가져오는 자리만 바뀌고 쓰는 내용은 같다).
+(`dev_seed.py`)다. dev 시드는 seed 후 컨텍스트를 확인하는 SELECT/매퍼로 이것을 재사용한다.
 
 SQL·주석은 옮기기 전 그대로다(질의 표현·필터 근거·판정 이력 보존).
 """
@@ -52,9 +51,8 @@ def _membership_context_select(member_id: UUID, store_id: UUID | None = None):
     # 가지므로 id/store_id 이름 충돌이 없고, _context() 매퍼가 orm 객체 속성(member.id 등)으로
     # 읽어 문자열 키(row["member_id"]) 정합성 리스크를 제거한다.
     #
-    # D-auth 판정 — 두 필터를 분리해서 근거를 따로 적는다(이전엔 뭉뚱그려
-    # "행 폭증"이라 썼는데, 그건 membership 쪽에만 성립하고 member 쪽엔 성립하지
-    # 않는다 — 아래에서 정정).
+    # D-auth 판정 — 두 필터의 근거가 다르므로 따로 적는다. "행 폭증"은 membership
+    # 쪽에만 성립하고 member 쪽엔 성립하지 않는다 — 아래에서 나눠 적는다.
     #
     # ① membership.status == "active" — 잔류(질의조건, 행 폭증 실제로 성립).
     # 이 WHERE는 이미 `MembershipRow.member_id == member_id`로 특정 회원 한 명에
@@ -64,9 +62,8 @@ def _membership_context_select(member_id: UUID, store_id: UUID | None = None):
     # 그래서 이 필터를 빼고 order_by 없는 limit(1)에 맡기면 어느 row(활성인지 archived인지)가
     # 뽑힐지 결정 불능이다 — 도메인에서 다시 고르려면 그 이력 전체를 끌어와야 한다.
     # 활성이 둘 이상일 때 "어느 매장 세션인가"는 아래 order_by 가 정한다 — **가장 먼저 소속된
-    # 매장**이다(은수 결정, 2026-07-28). 처음 들어간 곳이 그 사람의 주 매장이고, 겸직으로 매장이
+    # 매장**이다. 처음 들어간 곳이 그 사람의 주 매장이고, 겸직으로 매장이
     # 하나 늘었다고 기존 사용자의 로그인 기본 화면이 옮겨가면 안 된다.
-    # 전에는 order_by 자체가 없어 같은 회원이 로그인할 때마다 다른 매장을 받을 수 있었다.
     # "여러 매장 중 무엇을 기본으로 할지"를 사용자가 고르게 할지는 아직 미결이다. 그때는
     # store_id 를 명시해 부르는 쪽(`find_session_context`)이 이미 있으니 그쪽으로 흐르면 된다.
     #

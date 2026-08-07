@@ -1,4 +1,7 @@
-"""FeedbackRepository 포트의 Postgres 구현 어댑터.
+"""FeedbackRepository 포트의 Postgres 구현 어댑터 — comfort_feedback 한 행의 저장.
+
+업무 판정은 하지 않는다. 어휘와 식별자는 엔티티가 이미 정했고, 여기는 Row 로 옮겨
+INSERT 하고 되읽은 행으로 엔티티를 다시 세우는 변환·왕복만 한다.
 
 최근 이벤트 원천 조회 투영(`list_recent_event_sources`)은 여기 없다 —
 postgres_feedback_queries.py 소관이며 그쪽과는 파일 단위로 남남이다(import-linter
@@ -20,23 +23,21 @@ class PostgresFeedbackRepository(FeedbackRepository):
     """엔진 대신 container 소유의 단일 `sessionmaker`를 주입받는다(store 저장소와 동형).
 
     메서드 하나 = `Session` 하나. 쓰기 메서드는 `write_tx()`(persistence/write_tx.py)로
-    열어 정상 종료 시 커밋한다 — 조회 투영이 갈라져 나가면서 읽기 메서드는 남지 않았다.
+    열어 정상 종료 시 커밋한다 — 조회 투영이 이 파일 밖에 살아 읽기 메서드는 없다.
     """
 
     def __init__(self, session_factory: sessionmaker[Session]):
         self.session_factory = session_factory
 
     def create(self, feedback: ComfortFeedback) -> ComfortFeedback:
-        # 배치표 §8 의 C 슬롯 — 구 이름 `create_comfort_feedback` 의 **개명이고 로직은
-        # 그대로다**(아래 INSERT 는 한 글자도 안 바뀌었다).
-        # 식별자는 엔티티가 들고 온다(`ComfortFeedback.record` 의 uuid7) — 전에는 여기서
-        # 만들었다. 어휘(`FeedbackType`)도 엔티티가 이미 걸렀다. 여기서는 옮기기만 한다.
+        # 정본 C 슬롯. 식별자는 엔티티가 들고 오고(`ComfortFeedback.record` 의 uuid7)
+        # 어휘(`FeedbackType`)도 엔티티가 이미 걸렀다 — 여기서는 옮기기만 한다.
         comfort_feedback = ComfortFeedbackRow.__table__
         with write_tx(self.session_factory) as session:
             row = (
                 session.execute(
                     insert(comfort_feedback)
-                    # ⚠️ `created_at` 을 **일부러 안 넣는다** — `server_default now()`
+                    # NOTE `created_at` 을 **일부러 안 넣는다** — `server_default now()`
                     # (DB 시계)를 받는다. **엔티티가 `created_at` 을 들고 와도 그 값을
                     # 쓰지 않는다**(`record(now=…)` 의 앱 시계 값은 여기서 버려진다).
                     # 아래 RETURNING 이 DB 가 찍은 값을 되읽어 반환 엔티티를 세우므로,

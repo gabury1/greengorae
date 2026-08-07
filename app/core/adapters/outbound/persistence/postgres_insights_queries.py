@@ -1,4 +1,4 @@
-"""InsightsQueries 포트의 Postgres 구현 어댑터."""
+"""adapters/outbound · PostgresRepository — `InsightsQueries` 의 Postgres 구현."""
 
 from __future__ import annotations
 
@@ -28,11 +28,9 @@ class PostgresInsightsQueries(InsightsQueries):
     ) -> SavingsEstimateInputsView:
         """활성 에어컨 수만 세어 반환한다 — 절감 후보는 항상 비어 있다.
 
-        예전에는 `control_decisions`에서 "오늘 ACK된 자동제어 판단"을 후보로 뽑고,
-        각 판단의 `reasoning.avoided_runtime_min`을 절감 근거로 썼다. 그 테이블에
-        쓰는 주체(자동제어)가 TG-222에서 철거되면서 후보는 항상 0건이 됐고,
-        2026-06-10 실캡처 응답이 이미 `insufficient_data`였다. 조인만 남겨두면
-        "빈 결과"와 "근거 없음"이 코드에서 구분되지 않으므로 조회 자체를 걷는다.
+        `control_decisions`에 쓰는 주체(자동제어)가 철거되어 후보는 항상 0건이다.
+        조인만 남겨두면 "빈 결과"와 "근거 없음"이 코드에서 구분되지 않으므로 조회
+        자체를 걷는다.
 
         `period`는 계약 호환을 위해 받기만 한다 — 유일한 호출자가 "today" 리터럴만
         넘기고, 후보가 없는 이상 기간이 결과를 바꾸지 않는다.

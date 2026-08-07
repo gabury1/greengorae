@@ -13,10 +13,9 @@ SQLAlchemy Core 문장으로 수행한다(손으로 쓴 질의문을 쓰지 않�
 - 단건 복원(`find`) — 정본 R 슬롯. 저장값 그대로, 컬럼 전량 SELECT
 - 잠금 뒤 복원 → 콜백 → 통짜 되쓰기(`update`) — 정본 U 슬롯
 
-⚠️ **`stores` 를 안 만진다(2026-08-02).** 구 `close` 는 여기서 `stores` 행을 잠그고
-`"ONBOARDING"` 리터럴과 비교한 뒤 `"ACTIVE"` 를 직접 썼다 — 남의 애그리거트를 저장소가
-전이시키는 자리였고, `Store.activate()`/`can_activate()` 와 `StoreStatus` 를 통째로
-건너뛰었다. 그 조율은 `CompleteWorkOrderUsecase` 가 `UnitOfWork` 안에서 진다.
+NOTE **`stores` 를 안 만진다.** 매장 승격은 남의 애그리거트라 여기서 상태 리터럴을
+비교하거나 쓰지 않는다 — `Store.activate()`/`can_activate()` 와 `StoreStatus` 를 건너뛰는
+경로가 되기 때문이다. 그 조율은 `CompleteWorkOrderUsecase` 가 `UnitOfWork` 안에서 진다.
 
 주요 협력자: 도메인 엔티티(WorkOrder — 생성 입력이자 전이 실행자), 조회 투영
 (View — WorkOrderDetailView), 공유 투영 조립(work_order_projections.py),
@@ -54,15 +53,20 @@ class PostgresWorkOrderRepository:
     조회는 `session_factory()`를 직접 열어 커밋 없이 `with` 종료 시
     Session.close()의 암묵적 rollback으로 닫힌다.
 
-    ⚠️ `write_tx()` 는 **주변 `UnitOfWork` 가 있으면 그 트랜잭션에 합류하고 커밋하지
+    NOTE `write_tx()` 는 **주변 `UnitOfWork` 가 있으면 그 트랜잭션에 합류하고 커밋하지
     않는다.** `update` 가 매장 승격과 한 덩어리로 묶이는 것이 그 합류다 — 이 파일은
-    그 사실을 몰라도 되고, 실제로 한 줄도 안 고쳐서 합류한다.
+    그 사실을 몰라도 된다.
+
+    NOTE **읽기 슬롯(`find`)은 합류하지 않는다.** `session_factory()` 를 직접 열므로
+    `UnitOfWork` 블록 안에서 불러도 별도 트랜잭션이다. 합류하는 읽기가 필요해지면
+    `read_tx()` 로 바꿔야 하고, 그때까지 `for_update=True` 는 이 호출이 끝나면 풀리는
+    락이다(포트 docstring 의 NOTE).
     """
 
     def __init__(self, session_factory: sessionmaker[Session]):
         self.session_factory = session_factory
 
-    def find(self, work_order_id: UUID) -> WorkOrder | None:
+    def find(self, work_order_id: UUID, *, for_update: bool = False) -> WorkOrder | None:
         """R 슬롯 — 저장값 그대로 복원. 경계 인자가 없는 이유는 포트 docstring 에 있다.
 
         `select(work_orders)` 로 **컬럼 전량**을 고른다. 옆집 조회 어댑터가 쓰는
@@ -74,18 +78,21 @@ class PostgresWorkOrderRepository:
 
         Args:
             work_order_id: 복원할 작업서의 PK.
+            for_update: 켜면 `SELECT … FOR UPDATE` 로 그 행을 잠근 채 읽는다. 계약은
+                포트 docstring 이 진다 — 오늘 켜는 호출부는 없다.
         Returns:
             저장값 그대로 세운 작업서. 그 PK 의 행이 없으면 `None` — 부재는 예외가
             아니고 404 번역은 호출자 몫이다(포트 계약).
         """
         work_orders = WorkOrderRow.__table__
+        statement = select(work_orders).where(work_orders.c.id == work_order_id)
+        if for_update:
+            # 고칠 셈으로 읽는 자리 — 커밋까지 이 행을 쥔다(포트 docstring). 매치하는
+            # 행이 없으면 잠기는 것도 없다: 신규 삽입 경합은 이것으로 안 막힌다.
+            statement = statement.with_for_update()
         # 읽기 전용 — 커밋 없이 with 종료 시 Session.close()로 닫는다.
         with self.session_factory() as session:
-            row = (
-                session.execute(select(work_orders).where(work_orders.c.id == work_order_id))
-                .mappings()
-                .one_or_none()
-            )
+            row = session.execute(statement).mappings().one_or_none()
         if row is None:
             return None
         return self._work_order(row)
@@ -97,9 +104,6 @@ class PostgresWorkOrderRepository:
         node_ids: list[UUID],
     ) -> WorkOrderDetailView:
         """작업서 행 + 장치 스냅샷 자식 행을 한 트랜잭션으로 INSERT — 원자 `schedule`.
-
-        구 이름 `create_work_order` 의 개명이고 아래 문장들은 **한 글자도 안 바뀌었다**
-        (경쟁 조건·사고 이력의 기록이라 원문을 보존한다).
 
         저장할 값은 전부 엔티티가 들고 온다 — `id` 도 여기서 `uuid7()` 을 따로 부르지
         않는다(`WorkOrder.schedule` 이 만든 것을 그대로 쓴다). 매장 경계 술어의 근거도
@@ -123,7 +127,7 @@ class PostgresWorkOrderRepository:
         store_id = order.store_id
         with write_tx(self.session_factory) as session:
             session.execute(
-                # ⚠️ **엔티티가 `created_at`/`updated_at` 을 들고 오지만 여기서 안 쓴다.**
+                # NOTE **엔티티가 `created_at`/`updated_at` 을 들고 오지만 여기서 안 쓴다.**
                 # `.values()` 에 안 넣어 `server_default now()`(DB 시계)를 받는다 —
                 # 엔티티가 시각을 들고 오는 것은 그것이 엔티티의 불변식이기 때문이지
                 # 저장을 지시하기 위해서가 아니다. 이 비대칭은 clock 규약 §6 판정이고
@@ -134,8 +138,7 @@ class PostgresWorkOrderRepository:
                 # 뒤집힌다(판정 (b)). 규약 정본: app/common/clock.py
                 #
                 # `status` 는 반대로 엔티티 값을 쓴다 — "예약 상태로 태어난다"는 판단은
-                # `WorkOrder.schedule` 것이다. 전에는 이 키가 없어 DB `server_default
-                # 'SCHEDULED'` 가 그 판단의 실제 주인이었다. `server_default` 는 그대로
+                # `WorkOrder.schedule` 것이다. DB `server_default 'SCHEDULED'` 는 그대로
                 # 둔다 — 앱을 안 거치는 쓰기(마이그레이션·psql)의 백스톱이다.
                 #
                 # 아래 `.values()` 키 집합은 산문이 아니라 래칫이 스키마와 맞댄다 —
@@ -209,13 +212,12 @@ class PostgresWorkOrderRepository:
                 if result.first() is None:
                     raise AppException(DeviceErrorCode.NODE_NOT_FOUND)
 
-            # 상세를 **같은 트랜잭션 안에서** 읽는다. 전에는 블록이 닫힌 뒤 새 세션으로
-            # 읽고 `assert detail is not None` 으로 막았는데, 그 모양은 셋을 잃었다:
+            # 상세를 **같은 트랜잭션 안에서** 읽는다. 블록이 닫힌 뒤 새 세션으로 읽고
+            # `assert` 로 막는 모양으로 되돌리면 셋을 잃는다:
             # ① 커밋 뒤라 못 읽어도 작업서는 이미 만들어져 있다(되돌릴 수 없다)
             # ② `assert` 는 `-O` 로 뜨면 사라져 `None` 이 `-> WorkOrderDetailView` 자리로
             #    나가고, 라우터가 `success(None)` 을 200 으로 내보낸다
             # ③ `AssertionError` 는 예외 핸들러가 안 잡아 무번역 500 이 된다
-            # 종료 경로(`close_result`)가 같은 상황을 이미 이 모양으로 고쳤다.
             detail = _fetch_detail(session, order.id)
             if detail is None:
                 # 오늘 도달 불가다 — 방금 이 트랜잭션에서 넣은 행이고, 매장 조인은
@@ -241,9 +243,8 @@ class PostgresWorkOrderRepository:
         """시각 컬럼 하나의 저장값 — **엔티티가 그 자리를 채웠는지 여부만** 읽는다.
 
         "완료면 `completed_at`, 취소면 `canceled_at`" 이라는 짝짓기의 정본은 엔티티다
-        (`WorkOrder.complete`/`cancel`). 전에는 어댑터가
-        `"completed_at" if target is COMPLETED else "canceled_at"` 으로 같은 판단을
-        두 벌째 갖고 있었다 — 이 함수가 그 사본을 걷는다.
+        (`WorkOrder.complete`/`cancel`). 그 짝짓기를 어댑터가 다시 쓰면 판단이 두 벌이
+        되므로, 이 함수는 **어느 컬럼인지를 고르지 않는다** — 호출부가 컬럼별로 부른다.
 
         **값은 엔티티 것을 안 쓴다.** `work_orders` 의 시각은 DB 시계가 종착지다
         (clock 규약 §6 판정 (c) — 같은 행의 `created_at` 이 목록 정렬 키라 (b) 로
@@ -261,11 +262,10 @@ class PostgresWorkOrderRepository:
     def update(self, work_order_id: UUID, mutate: Callable[[WorkOrder], None]) -> WorkOrder:
         """U 슬롯 — 잠그고 → 복원 → `mutate` → 통짜 UPDATE → 재구성해 반환.
 
-        구 `close(id, outcome=…)` 가 여기로 접혔다. 잠금·복원 문장은 그쪽에서 **그대로
-        옮긴 것**이다(경쟁 조건과 사고 이력의 기록이라 원문을 보존한다). 바뀐 것은
-        전이 실행이다 — 전에는 판정만 엔티티에 묻고(`can_complete`) 상태 문자열은
-        어댑터가 `.values({"status": target.value, …})` 로 직접 썼다. 이제 상태도
-        시각 컬럼 선택도 콜백(= `WorkOrder.complete`/`cancel`)이 정한다.
+        **전이 실행은 콜백이 진다.** 상태 문자열도 시각 컬럼 선택도
+        `WorkOrder.complete`/`cancel` 이 정하고, 어댑터는 `.values({"status": …})` 로
+        상태를 직접 쓰지 않는다 — 판정만 엔티티에 묻고 쓰기는 어댑터가 하면 같은 규칙이
+        두 곳에 살게 된다.
 
         매장 승격은 여기 없다 — `CompleteWorkOrderUsecase` 가 `UnitOfWork` 안에서
         `StoreRepository` 로 한다. 잠그는 순서(work_orders → stores)는 그 문장 순서다.
@@ -312,12 +312,12 @@ class PostgresWorkOrderRepository:
             #     tests/unit/test_orm_conventions.py 의
             #     `test_whole_row_update_names_every_column_but_the_identifier` 가 잰다.
             #
-            #     구 `close` 는 전이 3컬럼만 찍는 부분 UPDATE 였다. 통짜로 바꿔도 다른
-            #     경로의 쓰기를 되감지 않는 근거는 (1)의 `FOR UPDATE` 다 — 그 행을 잡은
-            #     뒤 커밋까지 다른 트랜잭션의 쓰기는 대기하므로, (2)에서 읽은 값이
-            #     여기서 낡아 있을 수 없다. (그 직렬화 자체를 재는 것이 test_w11·test_w12.)
+            #     통짜로 되쓰면서도 다른 경로의 쓰기를 되감지 않는 근거는 (1)의
+            #     `FOR UPDATE` 다 — 그 행을 잡은 뒤 커밋까지 다른 트랜잭션의 쓰기는
+            #     대기하므로, (2)에서 읽은 값이 여기서 낡아 있을 수 없다.
+            #     (그 직렬화 자체를 재는 것이 test_w11·test_w12.)
             #
-            #     ⚠️ 시각 셋은 **엔티티 값이 아니라 DB 시계**다(clock 규약 §6 (b)(c)).
+            #     NOTE 시각 셋은 **엔티티 값이 아니라 DB 시계**다(clock 규약 §6 (b)(c)).
             #     `completed_at`/`canceled_at` 은 `_stamp` 가 "엔티티가 채웠나" 만 읽어
             #     `func.now()` 로 옮기고, `updated_at` 은 항상 `func.now()` 다.
             #     `created_at` 은 (2)에서 복원한 저장값을 그대로 되쓴다 — 값이 안 바뀐다.

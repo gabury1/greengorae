@@ -22,13 +22,12 @@ class SqlAlchemyUnitOfWork:
     상태를 하나도 안 들고 있다** — 열린 세션이 어디 있는지는 `_ambient_session`
     (ContextVar) 만이 안다. 스레드·task 마다 값이 갈리므로 공유해도 안전하다.
 
-    ⚠️ **2026-08-02 에 그 주장이 거짓인 채로 있었다.** 전 판본은 같은 문장을 적어 두고도
-    `self._session` · `self._token` 을 인스턴스에 달았다. 두 요청이 겹치면 나중에 들어온
-    쪽이 앞 요청의 `_session` 을 덮어써서, 앞 요청의 `__exit__` 가 **남의 세션을 커밋하고
-    자기 것은 열린 채 버린다**(그 세션이 쥔 행 잠금은 커넥션이 풀에서 재활용될 때까지
-    산다). 그 상태를 처음 실제로 밟은 것이 작업서 동시 완료/취소 통합 테스트다
-    (`test_w11_…` · `test_w12_…`) — 그때까지 프로덕션 호출부가 0이었다.
-    지금은 `__exit__` 가 인스턴스가 아니라 ContextVar 에서 세션을 되읽는다.
+    NOTE **여기 상태를 두면 안 된다.** `self._session`·`self._token` 처럼 인스턴스에
+    세션을 달면, 같은 인스턴스를 나눠 쓰는 두 요청이 겹칠 때 나중 요청이 앞 요청의
+    세션을 덮어써서 앞 요청의 `__exit__` 가 **남의 세션을 커밋하고 자기 것은 열린 채
+    버린다**(그 세션이 쥔 행 잠금은 커넥션이 풀에서 재활용될 때까지 산다). 이 회귀는
+    작업서 동시 완료/취소 통합 테스트(`test_w11_…` · `test_w12_…`)가 잡는다.
+    `__exit__` 는 인스턴스가 아니라 ContextVar 에서 세션을 되읽어야 한다.
     """
 
     def __init__(self, session_factory: sessionmaker[Session]):
@@ -46,7 +45,7 @@ class SqlAlchemyUnitOfWork:
 
     def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
         # 인스턴스가 아니라 ContextVar 에서 되읽는다 — 이 블록을 연 것이 **이 실행 흐름**
-        # 이라는 보장이 거기에만 있다(위 ⚠️).
+        # 이라는 보장이 거기에만 있다(위 NOTE).
         session = _ambient_session.get()
         if session is None:
             raise RuntimeError("UnitOfWork 가 열려 있지 않다 — `__enter__` 없이 나갈 수 없다.")
@@ -62,6 +61,6 @@ class SqlAlchemyUnitOfWork:
             # 세운 사람이 지운다. 예외로 빠져나가도 반드시 복원된다.
             # `reset(token)` 이 아니라 `set(None)` 인 이유: 위 `__enter__` 가 중첩을
             # 거절하므로 들어올 때의 값은 항상 `None` 이고, 토큰을 어딘가 보관하면 그
-            # 보관처가 다시 인스턴스 상태가 된다(= 위 ⚠️ 의 병이 형태만 바꿔 돌아온다).
+            # 보관처가 다시 인스턴스 상태가 된다(= 위 NOTE 의 병이 형태만 바꿔 돌아온다).
             _ambient_session.set(None)
         # 예외를 삼키지 않는다 — None 반환.

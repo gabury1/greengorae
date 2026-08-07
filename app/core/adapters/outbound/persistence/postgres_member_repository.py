@@ -1,22 +1,24 @@
 """MemberRepository 포트의 Postgres 어댑터 — 회원 한 사람.
 
-채널로 갈라져 있던 두 어댑터(`PostgresMemberRepository` = 모바일 소셜 로그인,
-`PostgresAdminMemberRepository` = 대시보드)를 **엔티티 기준 하나**로 합쳤다. 같은
-`members` 행을 두 클래스가 각자의 어휘로 읽고 쓰던 것이 원인이었다 — 한쪽은 엔티티를,
-한쪽은 `DashboardMember` 투영을 돌려줘 "회원을 되살리는 방법"이 두 벌이었다.
+`MemberRepository` 계약의 유일한 구현이다 — `members` 행을 엔티티로 되살리고 되쓰는 방법은
+이 파일 하나뿐이다. 업무 판정은 하지 않는다: 무엇이 옳은지는 엔티티가, 여러 행에 걸친 규칙은
+`_ensure_save_invariants` 가 같은 트랜잭션에서 검사하고, 나머지는 행↔엔티티 변환과 왕복이다.
 
-container 소유의 단일 `sessionmaker` 를 주입받는다. 메서드 하나 = `Session` 하나
-(open → commit/rollback → close). 쓰기는 `write_tx()`, 읽기는 `read_tx()`/`session_factory()`
-를 연다 — 어느 헬퍼를 쓰는지가 곧 그 메서드의 읽기/쓰기 구분이다(`read_tx` 는 커밋하지
-않는다). R 슬롯 `find` 만 `read_tx()` 인 이유는 그 슬롯 docstring 에 있다 — `UnitOfWork`
-블록 안에서 불리는 유일한 읽기라 커넥션을 두 번째로 잡지 않아야 한다.
+주요 협력자
+  · `session_factory` — container 소유의 단일 `sessionmaker`. 생성자가 받는 유일한 값이다.
+  · `MemberRow` — `members` 저장 매핑. 이 파일 밖으로 나가지 않는다.
+  · `membership_helpers` — 소속 조회·"마지막 owner" 방어. 멤버십 SQL 을 복제하지 않으려고
+    같은 트랜잭션(session) 안에서 그쪽 함수를 쓴다. 저장소끼리는 서로 모른다(독립성 계약).
+
+메서드 하나 = `Session` 하나(open → commit/rollback → close). 쓰기는 `write_tx()`, 읽기는
+`read_tx()`/`session_factory()` 를 연다 — 어느 헬퍼를 쓰는지가 곧 그 메서드의 읽기/쓰기
+구분이다(`read_tx` 는 커밋하지 않는다). R 슬롯 `find` 만 `read_tx()` 인 이유는 그 슬롯
+docstring 에 있다 — `UnitOfWork` 블록 안에서 불리는 유일한 읽기라 커넥션을 두 번째로 잡지
+않아야 한다.
 
 이메일 중복은 `AppException(MemberErrorCode.*)` 를 이 저장소가 직접 던진다(전용 도메인
 예외 타입을 거치지 않는다) — member 도메인이 소유하는 실패라 저장소가 직접 실어도 무방하다.
 HTTP 로의 번역은 어댑터 경계(`app.common.error.error_handler`) 한 곳의 몫이다(Exception 부품 §7).
-
-소속 조회·"마지막 owner" 방어는 `membership_helpers` 공유 모듈의 함수로 같은 트랜잭션
-(session) 안에서 쓴다 — 멤버십 SQL 을 복제하지 않는다. 저장소끼리는 서로 모른다(독립성 계약).
 """
 
 from typing import Callable, Optional
@@ -60,11 +62,11 @@ class PostgresMemberRepository(MemberRepository):
     def claim(self, member: Member) -> Member:
         """소셜 신원으로 회원을 확보한다 — 없으면 넘겨받은 엔티티를 저장한다.
 
-        **아는 신원이면 아무것도 쓰지 않는다.** 전에는 `ON CONFLICT DO UPDATE` 로 매 로그인마다
-        provider 가 준 이름·이메일을 `coalesce` 로 덮었는데, 그 갱신은 값보다 위험이 컸다 —
-        관리자가 대시보드에서 고친 이름이 그 사람의 다음 로그인에 되돌아갔고, 이 경로엔
-        대시보드 경로(`_ensure_email_available`)와 달리 이메일 중복 검사가 없어 남의 이메일과
-        같은 값을 조용히 써넣을 수 있었다(`members.email` 에 UNIQUE 인덱스가 없다).
+        **아는 신원이면 아무것도 쓰지 않는다** — `on_conflict_do_nothing` 이지
+        `do_update` 가 아니다. 매 로그인마다 provider 값으로 이름·이메일을 덮으면 둘이 깨진다:
+        관리자가 대시보드에서 고친 이름이 그 사람의 다음 로그인에 되돌아가고, 이 경로에는
+        U 갈래(`_ensure_email_available`)와 달리 이메일 중복 검사가 없어 남의 이메일과 같은
+        값이 조용히 들어간다(`members.email` 에 UNIQUE 인덱스가 없어 DB 도 안 막는다).
         회원 프로필은 우리 것이고, provider 는 신원 확인만 한다.
         """
         members = MemberRow.__table__
@@ -148,8 +150,10 @@ class PostgresMemberRepository(MemberRepository):
     # R                                                                    #
     # ------------------------------------------------------------------ #
 
-    def find(self, member_id: UUID) -> Optional[Member]:
-        """⚠️ **`read_tx()` 다** — 초대 소비 유스케이스가 `UnitOfWork` 블록 **안에서**
+    def find(self, member_id: UUID, *, for_update: bool = False) -> Optional[Member]:
+        """회원 한 명을 저장값 그대로 되살린다. 없으면 `None`.
+
+        NOTE **`read_tx()` 다** — 초대 소비 유스케이스가 `UnitOfWork` 블록 **안에서**
         이 슬롯을 부른다. 그 블록에서는 앞선 `StoreRepository.find` 가 이미 합류해 UoW
         세션이 커넥션을 쥔 뒤라, 여기서 자기 세션을 열면 요청 하나가 커넥션을 **둘 동시에**
         쥔다(2026-08-02 실측: 소비 한 번의 peak checkout 2 → 1). 동시 15요청이 각자
@@ -157,11 +161,19 @@ class PostgresMemberRepository(MemberRepository):
         재는 자리는 `tests/integration/test_dashboard_invitation_api_db.py` 의 i19 다.
         커밋은 어차피 없다. 같은 트랜잭션의 미커밋 값을 보게 되지만 그 자리에는 앞선
         쓰기가 없다(소비 유스케이스는 읽기 셋을 전부 쓰기 앞에 둔다).
+
+        `for_update` 의 계약은 포트 docstring 이 진다 — 기본값은 잠그지 않고, 오늘 켜는
+        호출부는 없다. 합류가 이 인자의 전제이기도 하다: 주변 `UnitOfWork` 가 없으면
+        `read_tx` 가 자기 세션을 열고 그 자리에서 닫으므로 락이 곧바로 풀린다.
         """
         members = MemberRow.__table__
+        statement = select(members).where(members.c.id == member_id)
+        if for_update:
+            # 고칠 셈으로 읽는 자리 — 커밋까지 이 행을 쥔다(포트 docstring).
+            statement = statement.with_for_update()
         with read_tx(self.session_factory) as session:
             row = (
-                session.execute(select(members).where(members.c.id == member_id))
+                session.execute(statement)
                 .mappings()
                 # 단건을 반환형(`| None`)으로 주장하는 슬롯이고, 그 주장을 지지하는 것은
                 # PK 유일성뿐이다.
@@ -178,10 +190,11 @@ class PostgresMemberRepository(MemberRepository):
     def update(self, member_id: UUID, mutate: Callable[[Member], None]) -> Member:
         """비관적 락 5단계. 무엇이 옳은지는 엔티티가, 여러 행에 걸친 규칙은 (4)가 판정한다.
 
-        전에는 화이트리스트로 컬럼을 걸러 그대로 UPDATE 했다. 그 탓에 `status="active"` 를
-        넣으면 `withdrawn_at` 이 지워져 **탈퇴가 되돌려졌고**, "무엇을 바꿀 수 있나"가 도메인이
-        아니라 이 파일의 집합 리터럴에 적혀 있었다. 이제 그 매핑은 호출자(usecase)가 엔티티
-        메서드로 짜서 `mutate` 로 건네고, 갈 수 없는 전이는 엔티티가 거부한다.
+        **"무엇을 바꿀 수 있나"가 이 파일에 없는 것이 계약이다.** 요청 필드를 화이트리스트로
+        걸러 그대로 UPDATE 하면 필드 사이의 짝(`status`·`withdrawn_at` 처럼 함께 움직여야
+        하는 둘)을 아무도 안 보게 되고, 한쪽만 들어온 요청이 다른 쪽을 조용히 어긋내
+        **탈퇴가 되돌려지는** 모양이 된다. 그 매핑은 호출자(usecase)가 엔티티 메서드로 짜서
+        `mutate` 로 건네고, 갈 수 없는 전이는 엔티티가 거부한다.
         """
         members = MemberRow.__table__
         try:
@@ -218,7 +231,7 @@ class PostgresMemberRepository(MemberRepository):
                 #     시각 둘은 **엔티티 값**이다 — `members.created_at/updated_at` 은 이미
                 #     앱 시계이고(`Member.register(now=…)` ← `SocialLoginUsecase`), 같은
                 #     컬럼을 `claim` 도 엔티티 값으로 찍는다(clock 규약 §5).
-                #     ⚠️ 위 드리프트 래칫은 **컬럼 유무만 본다** — `created_at=func.now()` 로
+                #     NOTE 위 드리프트 래칫은 **컬럼 유무만 본다** — `created_at=func.now()` 로
                 #     바꿔도 키가 그대로라 래칫은 초록이다(2026-08-01 뮤테이션 실측: 전건
                 #     초록이었다). *값이 어느 시계에서 왔는가*를 재는 그물을 세는 명령:
                 #         grep -rn "keeps_created_at" tests/
@@ -282,7 +295,7 @@ class PostgresMemberRepository(MemberRepository):
         # ① 이메일이 실제로 바뀔 때만 유일성을 확인한다. `members.email` 에는 UNIQUE 인덱스가
         #    **없어서**(2026-07-30 실측) DB 백스톱이 없고, 이 advisory lock + 검사가 직렬화를
         #    진다.
-        #    ⚠️ **좁힌 것이지 닫은 것이 아니다.** 이 락은 같은 락 키를 잡는 쓰기들끼리만
+        #    NOTE **좁힌 것이지 닫은 것이 아니다.** 이 락은 같은 락 키를 잡는 쓰기들끼리만
         #    직렬화한다 — `members.email` 을 이 경로 밖에서 쓰는 자리를 세는 명령:
         #        grep -rnE "insert into members|(pg_)?insert\((members_t|members|MemberRow)\)" \
         #             app/ scripts/ --include=*.py --include=*.sh
@@ -296,35 +309,31 @@ class PostgresMemberRepository(MemberRepository):
 
         # ② 정지 전이가 어느 매장을 owner 0 으로 만드는지 — 다른 소속 전체를 세야 아는 규칙.
         #
-        #    ⚠️ **wire code 가 바뀐 자리다. 한 입력에서 응답 `code` 가 달라진다.**
-        #    대상이 `status='suspended'` 이면서 어느 매장의 유일한 활성 owner 소속을 가진
-        #    회원일 때, `PATCH /dashboard/users/{id}` `{"status":"suspended"}` 와
-        #    `DELETE /dashboard/users/{id}` 두 경로 모두:
-        #        구  409 LAST_OWNER_FORBIDDEN
-        #        새  409 MEMBER_STATUS_TRANSITION_FORBIDDEN
-        #    (HTTP 상태는 둘 다 409. 바뀐 것은 본문의 `code` 다 — 클라이언트가 그걸로
-        #     분기하므로 무언(無言)으로 바꾸지 않는다.)
+        #    NOTE **wire code 가 걸린 자리다.** 이미 `status='suspended'` 이면서 어느 매장의
+        #    유일한 활성 owner 소속을 가진 회원에게 `PATCH /dashboard/users/{id}`
+        #    `{"status":"suspended"}` 나 `DELETE /dashboard/users/{id}` 를 걸면, 응답은
+        #    409 `LAST_OWNER_FORBIDDEN` 이 아니라 409 `MEMBER_STATUS_TRANSITION_FORBIDDEN`
+        #    이다. HTTP 상태는 같고 본문의 `code` 가 갈리며, 클라이언트가 그걸로 분기한다 —
+        #    아래 술어를 손대면 무언(無言)으로 바뀌는 것이 이것이다.
         #
-        #    **왜 새 code 가 정본인가.**
+        #    **왜 전이 쪽 code 가 정본인가.**
         #    ⓐ LAST_OWNER 는 이 입력에서 **사실이 아니다.** 그 회원은 이미 정지 상태고,
         #       다시 정지해도 매장의 활성 owner 수는 한 명도 줄지 않는다 — 매장은 이미
         #       owner 를 잃은 뒤다. 그 code 의 뜻("이 조치가 매장을 owner 0 으로 만든다")이
         #       여기서는 거짓이다.
         #    ⓑ 마지막-owner 불변식은 *상태* 가 아니라 **전이** 에 관한 규칙이다. 아래 술어
         #       (`after is SUSPENDED and before is not SUSPENDED`)가 그 뜻을 그대로 쓴다.
-        #       구 `postgres_admin_member_repository.update_member` 는 "이 회원이 마지막
-        #       owner 인가"와 "이 조치가 마지막 owner 를 없애는가"를 한 검사로 뭉쳐,
-        #       현재 상태와 무관하게 발동했다.
+        #       "이 회원이 마지막 owner 인가"와 "이 조치가 마지막 owner 를 없애는가"를 한
+        #       검사로 뭉치면 현재 상태와 무관하게 발동해 ⓐ의 거짓말을 내보낸다.
         #    ⓒ 진짜 거절 사유는 전이 쪽이다. suspended → suspended 는 전이가 아니고
         #       (`Member._transition_to`: `target is self.status`), 그 판정의 소유자는
-        #       엔티티다. 소유권과 무관하게 이 요청은 거절된다 — 바뀐 것은 거절 이유의
+        #       엔티티다. 소유권과 무관하게 이 요청은 거절된다 — 갈리는 것은 거절 이유의
         #       이름이지 거절 여부가 아니다.
         #
-        #    **순서는 슬롯화가 강제한다 — 되돌릴 수 없다.** 구 어댑터는
-        #    `ensure_member_not_last_owner` 를 `member.suspend()` **앞에서** 불렀다. 정본 U 는
-        #    (3) `mutate(entity)` → (4) 이 함수 순서고, ④는 before/after 스냅샷을 **비교해야**
-        #    판정하므로 구조상 mutate 뒤일 수밖에 없다. 그래서 mutate 안의 `member.suspend()`
-        #    가 먼저 터진다. ④를 mutate 앞으로 끌면 비교할 after 가 없다.
+        #    **순서는 슬롯 구조가 강제한다.** U 는 (3) `mutate(entity)` → (4) 이 함수 순서고,
+        #    ④는 before/after 스냅샷을 **비교해야** 판정하므로 구조상 mutate 뒤일 수밖에
+        #    없다. 그래서 mutate 안의 `member.suspend()` 가 먼저 터진다. ④를 mutate 앞으로
+        #    끌면 비교할 after 가 없다.
         #
         #    **이미 정지된 회원에게 이 검사가 안 도는 것은 의도다.** 아래 술어의
         #    `before.status is not SUSPENDED` 가 그 뜻이다 — 정지→정지는 활성 owner 수를

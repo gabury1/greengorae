@@ -1,4 +1,4 @@
-"""StoreQueries 포트의 Postgres 구현 어댑터."""
+"""adapters/outbound · PostgresRepository — `StoreQueries` 의 Postgres 구현."""
 
 from __future__ import annotations
 
@@ -68,7 +68,7 @@ class PostgresStoreQueries(StoreQueries):
     `session_factory()`를 직접 열어 커밋 없이 `with` 종료 시 Session.close()의
     암묵적 rollback으로 닫힌다.
 
-    ⚠️ **예외가 하나다: `exists` 는 `read_tx()` 로 연다.** 그 슬롯만 `UnitOfWork` 블록
+    NOTE **예외가 하나다: `exists` 는 `read_tx()` 로 연다.** 그 슬롯만 `UnitOfWork` 블록
     안에서 불리기 때문이다(초대 폐기 유스케이스의 404 판정). 조회 포트라고 면제되지
     않는다 — UoW 가 커넥션 하나를 쥔 채 그 안에서 자기 세션을 새로 열면 요청 하나가
     커넥션을 둘 잡고, 그것이 풀 소진의 원인이다. 나머지 조회는 UoW 밖에서만 불리므로
@@ -78,6 +78,13 @@ class PostgresStoreQueries(StoreQueries):
     정본(postgres_store_repository.py)과는 **파일 단위로 남남**이다 — import-linter
     독립성 계약이 파일 단위라 서로 import 하지 않는다. 두 쪽이 함께 쓰는 헬퍼는
     접두사 없는 공유 모듈에 있다(row_converters.py · member_clauses.py).
+
+    주요 협력자: 오프라인 판정 임계 둘(운영 튜닝용 주입값 — 기본값·판정 규칙은 도메인
+    `OfflineStatusService` 소유, device 저장소와 동형. 노드=센서 리포트 주기, 허브=
+    heartbeat 주기), `pause_automation_window_minutes`(자동제어 중지 요청이 "최근
+    중지"로 반영되는 유효 창(분) — `TEMPIO_STORE_PAUSE_AUTOMATION_WINDOW_MINUTES`로
+    운영 조정 가능. 기본값 30 은 근거 문서 없는 매직넘버였고(FIXME 참조) 값 자체의
+    타당성은 아직 미해결이다 — 여기서는 "환경변수로 뺀다"는 이미 결정된 조치만 반영한다).
     """
 
     def __init__(
@@ -88,21 +95,14 @@ class PostgresStoreQueries(StoreQueries):
         pause_automation_window_minutes: int = 30,
     ):
         self.session_factory = session_factory
-        # 오프라인 판정 임계 — 운영 튜닝용 주입값(기본값·판정 규칙은 도메인
-        # OfflineStatusService 소유, device 저장소와 동형). 노드=센서 리포트 주기,
-        # 허브=heartbeat 주기.
         self.device_offline_threshold_seconds = device_offline_threshold_seconds
         self.hub_offline_threshold_seconds = hub_offline_threshold_seconds
-        # 자동제어 중지 요청(PAUSE_AUTOMATION)이 "최근 중지"로 반영되는 유효 창(분).
-        # TEMPIO_STORE_PAUSE_AUTOMATION_WINDOW_MINUTES로 운영 조정 가능 — 기본값 30은
-        # 근거 문서가 없는 채로 굳어 있던 매직넘버였다(FIXME 참조). 값 자체의 타당성은
-        # 미해결이고, 여기서는 "환경변수로 뺀다"는 이미 결정된 조치만 반영한다.
         self.pause_automation_window_minutes = pause_automation_window_minutes
 
     def exists(self, store_id: UUID) -> bool:
         """매장 존재 여부만 판정한다(행 내용을 안 읽는다).
 
-        ⚠️ **`read_tx()` 다** — 이 클래스에서 유일하다. 초대 폐기 유스케이스가
+        NOTE **`read_tx()` 다** — 이 클래스에서 유일하다. 초대 폐기 유스케이스가
         `UnitOfWork` 블록 **안에서** 이 슬롯을 부르기 때문이다. 합류하면 커넥션을 새로
         안 잡는다. 커밋은 어차피 없다.
 
@@ -189,8 +189,7 @@ class PostgresStoreQueries(StoreQueries):
 
         get_schedule 과 같은 원칙이다(strict write / lenient read) — 이 컬럼은 스키마 없는
         JSONB 라 `{}`·`weekly: null`·키가 빠진 요일 같은 모양이 저장돼 있을 수 있고, 거기서
-        조회를 500 으로 죽이지 않는다. 전에는 이 관용이 어디에도 없어서 `{}` 하나로
-        `GET /mobile/settings` 가 500 이었다.
+        조회를 500 으로 죽이지 않는다.
 
         버리는 것은 하나뿐이다 — `date` 없는 override. 그 항목은 어느 날짜의 예외인지
         식별할 수 없어 실어 보낼 수가 없다. 버린 개수는 경고 로그에 남긴다.
@@ -229,7 +228,7 @@ class PostgresStoreQueries(StoreQueries):
         # 아니다. null·비dict·검증 실패는 전부 레거시/외부 변조 방어용이라, 조회를
         # 500으로 죽이는 대신 에러 로그를 남기고 빈 StoreSchedule()로 내려간다.
         #
-        # ⚠️ **이 관용은 여기(조회)에만 있어야 한다.** 정본 U 의 복원
+        # NOTE **이 관용은 여기(조회)에만 있어야 한다.** 정본 U 의 복원
         # (`postgres_store_repository._store`)은 엄격하다 — 거기 같은 관용을 두면 통짜
         # UPDATE 가 빈 값을 저장해 제어 스케줄이 영구 소실된다(04 §I). 정상 경로에서
         # 깨진 JSONB 가 새로 생기지 않는 이유도 그 엄격함이다: 쓰기는 검증된
@@ -279,7 +278,7 @@ class PostgresStoreQueries(StoreQueries):
         `Out of range float values are not JSON compliant`로 500을 유발하는 쓰레기다.
         보존 의미가 없으므로 repo 경계에서 정책 없음(None)으로 차단하고 에러 로그를 남긴다.
 
-        ⚠️ 쌍둥이가 `postgres_control_policy_repository._temperature_range_or_none` 에
+        NOTE 쌍둥이가 `postgres_control_policy_repository._temperature_range_or_none` 에
         있다(쓰기 경로의 RETURNING 되읽기용). 독립성 계약이 파일 단위라 서로 import 할
         수 없어 두 벌이다 — 한쪽만 고치면 읽기와 쓰기의 방어가 갈린다.
         """
@@ -682,9 +681,7 @@ class PostgresStoreQueries(StoreQueries):
         # 읽어 보여줄 뿐이다. LATERAL은 작업 C-1이 여기서 SQLAlchemy `.lateral()`로
         # 재작성했다(아래 각 서브쿼리 주석 참조).
         #
-        # 절감 LATERAL 은 걷었다 — 근거였던 자동제어 판단 이력이 사라져 항상 빈 합계였고,
-        # 채우던 필드(rated_power_kw·avoided_runtime_min)를 읽는 곳도 0건이었다.
-        # 모바일 홈의 절감 조각은 insights_repository + SavingsEstimateService 경로가 낸다.
+        # 절감 조각은 여기 없다 — insights_repository + SavingsEstimateService 경로가 낸다.
         stores = StoreRow.__table__
         control_policies = ControlPolicyRow.__table__
         sensor_readings = SensorReadingRow.__table__

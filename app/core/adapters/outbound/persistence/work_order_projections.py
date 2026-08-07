@@ -6,21 +6,18 @@
 (`WorkOrderDetailView`)은 양쪽이 다 필요하다: 조회 쪽은 상세 조회 자체로, 정본 쪽은
 원자 `schedule` 의 **반환값**으로 쓴다.
 
-⚠️ **완료/취소 쪽 사정은 2026-08-02 에 달라졌다.** 전에는 저장소 원자 `close` 가 커밋 전
-같은 트랜잭션 안에서 이 투영을 읽어야 했고("상태는 바뀌었는데 500" 경로 차단 — codex
-Phase B 지적) 그래서 조회 구현을 부르는 것으로 대체할 수 없었다. 지금은 그 조율이
-유스케이스로 나갔고, 조회 구현(`PostgresWorkOrderQueries.get_work_order_detail`)이
-`read_tx()` 로 주변 `UnitOfWork` 세션에 합류해 같은 요구를 만족한다. 남은 공유 사유는
-원자 `schedule` 하나다 — 그쪽은 커밋 **뒤** 별도 세션으로 읽지만, 파일 단위 독립성
-계약 때문에 조회 구현을 import 할 수 없다.
+NOTE 완료/취소 쪽은 이제 이 모듈을 공유할 이유가 없다 — 그 조율이 유스케이스로 나갔고,
+조회 구현(`PostgresWorkOrderQueries.get_work_order_detail`)이 `read_tx()` 로 주변
+`UnitOfWork` 세션에 합류해 같은 요구를 만족한다. 남은 공유 사유는 원자 `schedule`
+하나다 — 그쪽은 커밋 **뒤** 별도 세션으로 읽지만, 파일 단위 독립성 계약 때문에 조회
+구현을 import 할 수 없다.
 
 그래서 그 투영 조립만 여기로 끌어올린다 — `row_converters.py`·
 `membership_helpers.py`·`device_row_converters.py`와 같은 선례다. `postgres_` 접두사가 없는
 파일이라 래칫·독립성 계약 어디에도 걸리지 않는다.
 
-`_fetch_detail`은 원래 저장소 메서드였지만 인스턴스 상태를 하나도 안 쓰고 `session`을 인자로
-받고 있었으므로 모듈 함수로 이름 그대로 옮겼다 — 호출자가 세션을 열어(쓰기 트랜잭션 안이든
-읽기 전용 세션이든) 넘기는 구조는 그대로다.
+`_fetch_detail`은 인스턴스 상태를 하나도 안 쓰고 `session`을 인자로 받는 모듈 함수다 —
+호출자가 세션을 열어(쓰기 트랜잭션 안이든 읽기 전용 세션이든) 넘기는 구조 그대로 쓴다.
 """
 
 from typing import Optional

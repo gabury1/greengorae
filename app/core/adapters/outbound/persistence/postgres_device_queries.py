@@ -1,4 +1,4 @@
-"""DeviceQueries 포트의 Postgres 구현 어댑터."""
+"""adapters/outbound · PostgresRepository — `DeviceQueries` 의 Postgres 구현."""
 
 from __future__ import annotations
 
@@ -31,7 +31,9 @@ class PostgresDeviceQueries(DeviceQueries):
     """정본 저장소 셋(`PostgresAirconRepository`·`PostgresHubRepository`·
     `PostgresNodeRepository`)과 같은 `sessionmaker`를 받는다. 임계는 여기만 둘 다 받는다 —
     이 구현은 허브+노드를 한 투영에 함께 세우기 때문이고, 정본 쪽은 갈린 뒤 각자 자기
-    엔티티 임계 하나씩만 받는다(에어컨은 아예 안 받는다).
+    엔티티 임계 하나씩만 받는다(에어컨은 아예 안 받는다). 두 임계 모두 운영 튜닝용
+    주입값이다 — 기본값·판정 규칙은 도메인 `OfflineStatusService` 소유(노드=센서 리포트
+    주기, 허브=heartbeat 주기).
 
     전부 읽기 메서드라 `write_tx()`를 쓰지 않는다 — `session_factory()`를 직접 열어
     커밋 없이 `with` 종료 시 Session.close()의 암묵적 rollback으로 닫힌다(정본 쪽
@@ -48,8 +50,6 @@ class PostgresDeviceQueries(DeviceQueries):
         hub_offline_threshold_seconds: int = OfflineStatusService.HUB_OFFLINE_THRESHOLD_SECONDS,
     ):
         self.session_factory = session_factory
-        # 오프라인 판정 임계 — 운영 튜닝용 주입값(기본값·판정 규칙은 도메인
-        # OfflineStatusService 소유). 노드=센서 리포트 주기, 허브=heartbeat 주기.
         self.offline_threshold_seconds = offline_threshold_seconds
         self.hub_offline_threshold_seconds = hub_offline_threshold_seconds
 

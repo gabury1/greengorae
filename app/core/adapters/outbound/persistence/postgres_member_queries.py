@@ -8,12 +8,9 @@
 않는다 — `session_factory()` 를 직접 열어 커밋 없이 `with` 종료 시 `Session.close()` 의 암묵
 rollback 으로 닫는다(정본 쪽 "메서드 하나 = Session 하나" 경계 그대로).
 
-NOTE 컬럼 목록(`_MEMBER_COLUMNS`)은 한동안 `member_row_converters.py` 라는 공유 모듈에
-행→투영 매퍼와 함께 있었다. 정본 저장소도 같은 것을 쓰던 시절에 두 어댑터가 서로를 import 할
-수 없어 밖으로 뺐던 것인데, 정본 R/U 가 투영이 아니라 엔티티를 돌려주게 되면서(2026-08-01)
-**공유할 상대가 사라졌다.** 2026-08-04 에 여기로 되돌렸고, 같은 날 매퍼는 아예 사라졌다 —
-화면 모양을 만드는 일이 응용의 Result 로 갔기 때문이다(`MemberDetailResult.of`). 여기 남은 것은
-"행에서 엔티티를 세운다"뿐이다.
+NOTE 컬럼 목록(`_MEMBER_COLUMNS`)은 공유하지 않는다 — 정본 R/U 가 투영이 아니라 엔티티를
+돌려주므로 공유할 상대가 없다. 화면 모양을 만드는 일은 응용의 Result 가 진다
+(`MemberDetailResult.of`). 여기 남은 것은 "행에서 엔티티를 세운다"뿐이다.
 """
 
 from uuid import UUID
@@ -78,8 +75,8 @@ class PostgresMemberQueries(MemberQueries):
                 session, [row["id"] for row in rows]
             )
             # 행 → 엔티티. 읽기도 도메인을 거치는 이유는 값 규칙이 응답에 걸리게 하기
-            # 위해서다 — 전에는 행 값을 그대로 실어 저장된 전화번호가 `010-1234-5678` 과
-            # `01012345678` 로 갈린 채 나갔고 목록 검색이 그걸 못 찾았다.
+            # 위해서다 — 그러지 않으면 저장된 전화번호가 `010-1234-5678` 과
+            # `01012345678` 로 갈린 채 나가 목록 검색이 그 값을 못 찾는다.
             #
             # **화면 모양으로 옮기지는 않는다.** 여기가 만드는 것은 View 고, 무엇을 실어
             # 보낼지는 응용의 Result 가 정한다(`MemberDetailResult.of`).

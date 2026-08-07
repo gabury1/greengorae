@@ -1,4 +1,4 @@
-"""FeedbackQueries 포트의 Postgres 구현 어댑터."""
+"""adapters/outbound · PostgresRepository — `FeedbackQueries` 의 Postgres 구현."""
 
 from __future__ import annotations
 
@@ -82,10 +82,9 @@ class PostgresFeedbackQueries(FeedbackQueries):
                 # `last_applied_at_expr` 라는 이름으로 한 벌 더 있다. 그 자리를 뽑는 명령:
                 #     grep -rHn "last_applied_at_expr" app/ --include=*.py
                 #
-                # ⚠️ **파일:줄로 인용하지 마라 — 심볼명으로 적어라.** 전 판본이 가리킨
-                # `postgres_store_repository.py:729` 는 정본 포트 전환 때 심볼이 옮겨 가면서
-                # 죽었다(2026-08-03 재측정: 그 파일의 `acked_at` 히트가 0). 죽은 포인터는
-                # "중복이 있다" 는 살아 있는 주장을 확인 불가로 만든다.
+                # NOTE **파일:줄로 인용하지 마라 — 심볼명으로 적어라.** 파일:줄 참조는
+                # 코드가 옮겨 가면 죽은 채로 남는다 — 죽은 포인터는 "중복이 있다"는
+                # 살아 있는 주장을 확인 불가로 만든다.
                 #
                 # 도메인에 이 규칙을 쥔 공용 함수가 있는지는 이 명령으로 봐라:
                 #     grep -rHn "acked_at" app/core/domain/
@@ -134,21 +133,19 @@ class PostgresFeedbackQueries(FeedbackQueries):
         # UNION 을 서브쿼리로 한 번만 세우고 그 위에서 거른다 — 정렬·keyset 술어가 같은
         # 컬럼 객체를 가리켜야 둘이 갈리지 않는다.
         page = union_all(feedback_select, command_select).subquery()
-        # ⚠️ **정렬 튜플과 keyset 튜플은 같아야 한다.** `created_at` 만으로 정렬하면 같은 시각
+        # NOTE **정렬 튜플과 keyset 튜플은 같아야 한다.** `created_at` 만으로 정렬하면 같은 시각
         # 행들의 순서를 Postgres 가 약속하지 않아 페이지 경계에서 행이 겹치거나 빠진다.
-        # 구 판본은 파이썬에서 `(-timestamp, source_type, source_id)` 로 못박고 있었고 그
-        # 성질을 여기로 옮긴다. 둘 중 하나만 바꾸면 조용히 어긋난다.
+        # 둘 중 하나만 바꾸면 조용히 어긋난다.
         sort_key = (page.c.created_at, page.c.source_type, page.c.source_id)
 
         stmt = select(page)
         if after is not None:
             after_created_at, after_source_type, after_source_id = after
-            # ⚠️ **단일 튜플 비교로는 안 된다.** 정렬이 혼합 방향이라
+            # NOTE **단일 튜플 비교로는 안 된다.** 정렬이 혼합 방향이라
             # (`created_at` 은 DESC, 동점 처리 두 칸은 ASC) `(a, b, c) < (:a, :b, :c)` 가
             # 동점 구간에서 반대로 판정한다 — 같은 시각에서는 `source_id` 가 **더 큰** 것이
             # 뒤에 오는데 튜플 비교는 더 작은 것을 요구한다.
-            # 그래서 "시각이 더 과거" 이거나 "시각이 같고 동점 키가 뒤" 로 푼다. 구 파이썬이
-            # `-timestamp` 로 부호를 뒤집어 한 방향으로 만들었던 것을 SQL 에서는 이렇게 쓴다.
+            # 그래서 "시각이 더 과거" 이거나 "시각이 같고 동점 키가 뒤" 로 푼다.
             stmt = stmt.where(
                 or_(
                     page.c.created_at < after_created_at,

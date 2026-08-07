@@ -33,19 +33,17 @@ class PostgresSchemaReadiness:
     어느 저장소 포트도 구현하지 않는다 — 여러 도메인에 걸친 필요한 테이블들을 한 번에 훑어
     container가 다른 저장소를 만들기 전에 존재 여부만 확인하는 것이 유일한 책임이다
     (도메인별 저장소로 쪼개면 그 각각이 자기 테이블만 보게 되어 기동 순서가 꼬인다).
+
+    주요 협력자: `engine`(container 소유의 프로세스 단일 인스턴스, 부품 공통 규칙 §②
+    Container). 여기서 엔진을 새로 만들면 `test_orm_conventions.py` 의
+    `test_create_engine_only_in_container` 래칫이 잡는다 — 그 래칫은 adapters/ 안의
+    주석까지 줄 단위로 스캔하므로, 그 함수명을 여는괄호까지 붙여 주석에 적지 마라.
     """
 
     def __init__(
         self,
         engine: Engine,
     ):
-        # 엔진은 container.py가 프로세스 단일 인스턴스로 만들어 주입한다 — 자원은
-        # 컨테이너가 소유한다(부품 공통 규칙 §② 조립하기 전에 — Container).
-        # 여기서 엔진을 새로 만들면 test_orm_conventions.py의
-        # test_create_engine_only_in_container 래칫이 잡는다.
-        # 이 주석에 그 함수명을 여는괄호까지 붙여 쓰지 마라 — 래칫이 adapters/
-        # 안에서 그 문자열을 줄 단위로 스캔하므로 주석도 위반으로 센다.
-        # (이 경고를 처음 쓸 때 예시를 그대로 적었다가 실제로 걸렸다.)
         self.engine = engine
 
     def verify_ready(self) -> None:

@@ -1,3 +1,45 @@
+"""RefreshTokenRepository 포트의 Postgres 어댑터 — 리프레시 토큰 한 행.
+
+포트가 정한 계약을 SQLAlchemy 표현식으로 이행한다. 업무 판정은 여기서 하지 않는다 —
+무엇을 발급할지·폐기가 정당한지는 도메인(`RefreshToken` 전이)과 usecase 가 이미 걸었고,
+이 파일이 하는 것은 행과 엔티티 사이의 변환·왕복, 그리고 슬롯 하나가 한 원자가 되게
+잠그는 일뿐이다.
+
+슬롯:
+- 발급 `replace_active` · 회전 `rotate_active` — 폐기(U)와 삽입(C)을 한 경계 안에 둔다.
+- C `create` — 새 토큰 행 INSERT 한 문장.
+- R `find` · `find_all` — 단건 조회 · 회원 축 목록. 후자의 `revoked_at=None` 필터가
+  발급 경로의 선행 폐기 대상을 고른다.
+- U `update` — 폐기 전이. 회전의 CAS 도 이 슬롯의 락에 얹혀 있다(포트 docstring).
+- `ensure_dev_membership_context` — dev 전용 시드 경로. `refresh_tokens` 를 한 줄도 안
+  건드린다(포트 docstring 의 미해결).
+
+주요 협력자:
+- `session_factory` — container 소유의 단일 `sessionmaker`. 저장소가 세션을 스스로 만들면
+  한 트랜잭션 안에서 여러 저장소가 따로 논다.
+- `dev_seed_fn` — dev 전용 시드 구현(`dev_seed.ensure_dev_membership_context`)을 container
+  가 콜러블로 주입한다. 이 저장소가 `dev_seed` 모듈을 top-level/지연 어느 쪽으로도 import
+  하지 않게 하려는 것이다(어댑터가 다른 어댑터를 직접 부르지 않는다는 규율). 반대 방향은
+  열려 있다 — `dev_seed` 쪽이 `session_context_select` 의 조인 SELECT·매퍼를 재사용한다.
+
+세션 컨텍스트 조회(`find_first_store_session_context`·`find_session_context`)는 조회 포트
+`SessionQueries` 의 구현(`postgres_session_queries.PostgresSessionQueries`)이 진다 —
+독립성 계약이 파일 단위라 두 파일은 서로를 import 하지 않는다. 둘이 함께 쓰는 조인 SELECT
+(`_membership_context_select`)와 행→값객체 매퍼(`_context`)는 접두사 없는 공유 모듈
+`session_context_select` 에 산다.
+
+메서드 하나 = `Session` 하나(open→flush→commit/rollback→close) — 메서드=트랜잭션 경계를
+유지한다. 쓰기 메서드는 `write_tx()` 로 열고 읽기 메서드는 `read_tx()`/`session_factory()`
+로 연다 — 어느 헬퍼를 쓰는지가 곧 그 메서드의 읽기/쓰기 구분이다(`read_tx` 는 커밋하지
+않는다). R 슬롯 중 `find_all` 만 `read_tx()` 인 이유는 그 슬롯 docstring 에 있다.
+
+NOTE **`refresh_tokens` 의 시각 두 컬럼은 앱 시계다**(clock 규약 §4 판정 (a)(b)(c) 전부
+통과). `created_at` 은 C 가 엔티티의 발급 시각을 그대로 넣고, `revoked_at` 은 U 가 `mutate`
+로 엔티티에 박힌 값을 되쓴다. 그 둘이 이 테이블의 시각 쓰기 자리 전부다. `func.now()` 로
+되돌리면 한 컬럼이 두 시계로 갈린다((c) 위반). 쓰기 경로 목록의 정본은
+`tests/unit/test_clock_injection_convention.py` 의 `_TIMESTAMP_WRITERS` 다.
+"""
+
 from datetime import datetime
 from collections.abc import Callable
 from typing import Optional
@@ -22,57 +64,13 @@ from app.core.ports.repositories.store_scope import UNSET, Unset
 
 
 class PostgresRefreshTokenRepository:
-    """인증 저장소 어댑터 — refresh token 수명주기를 Postgres에 SQLAlchemy 표현식으로
-    구현한다(포트 `RefreshTokenRepository` 구현).
-
-    세션 컨텍스트 조회(`find_first_store_session_context`
-    ·`find_session_context`)는 조회 포트 `SessionQueries` 구현
-    (`postgres_session_queries.PostgresSessionQueries`)으로 갈라져 나갔다 — 독립성 계약이
-    파일 단위라 두 파일은 서로를 import 하지 않는다. 그때 함께 쓰던 조인 SELECT
-    (`_membership_context_select`)와 행→값객체 매퍼(`_context`)는 접두사 없는 공유 모듈
-    `session_context_select`로 올라갔다.
-
-    슬롯:
-    - C `create` — 새 토큰 행 INSERT. 구 원자 `issue`/`rotate` 가 공유하던
-      `_insert_refresh_token` 이 슬롯 이름을 얻은 것이다.
-    - R `find` · `find_all` — 단건 조회 · 회원 축 목록. 후자의 `revoked_at=None` 필터가
-      구 `issue` 의 선행 폐기 술어를 대신한다.
-    - U `update` — 폐기 전이. `revoke_refresh_token` 이 U 로 내려온 자리이고, 이제
-      회전의 CAS 도 여기 락에 얹혀 있다(포트 docstring).
-    - `ensure_dev_membership_context` — dev 전용 시드 경로. 실제 구현(`dev_seed`
-      모듈의 함수)은 이 저장소가 import하지 않는다 — container가 생성자로
-      주입한 `dev_seed_fn` 콜러블을 호출만 한다. 이 저장소는 `dev_seed`가 무엇인지
-      몰라도 되고(어댑터가 다른 어댑터를 아는 게 아니라 포트 뒤에서 협력하는 것), `dev_seed`
-      쪽은 `session_context_select`의 `_membership_context_select`/`_context`를 그대로
-      재사용한다(dev 전용 코드가 프로덕션 코드를 아는 방향 — 반대는 아니다).
-
-    메서드 하나 = `Session` 하나(open→flush→commit/rollback→close) — 메서드=트랜잭션
-    경계를 유지한다. 생성자로 주입받은 `sessionmaker`를 사용한다. 쓰기 메서드는
-    `write_tx()`로 열고 읽기 메서드는 `read_tx()`/`session_factory()`로 연다 — 어느 헬퍼를
-    쓰는지가 곧 그 메서드의 읽기/쓰기 구분이다(`read_tx`는 커밋하지 않는다).
-    R 슬롯 중 `find_all`만 `read_tx()`인 이유는 그 슬롯 docstring에 있다 — 세션 발급
-    (`SessionTokenService.issue_session`)이 부르는
-    유일한 읽기라, 자기 세션을 새로 열면 그 요청이 커넥션을 둘 동시에 쥔다.
-
-    ⚠️ **`refresh_tokens` 의 시각 두 컬럼은 앱 시계다**(clock 규약 §4 판정 (a)(b)(c)
-    전부 통과). `created_at` 은 C 가 엔티티의 발급 시각을 그대로 넣고, `revoked_at` 은
-    U 가 `mutate` 로 엔티티에 박힌 값을 되쓴다. 2026-08-02 전환으로 그 쓰기 자리가
-    **둘로 줄었다** — 구 `issue`/`rotate` 의 선행 폐기 `.values(revoked_at=…)` 가 사라지고
-    엔티티 전이가 그 자리를 받았다. `func.now()` 로 되돌리면 한 컬럼이 두 시계로 갈린다
-    ((c) 위반). 쓰기 경로 목록의 정본은
-    `tests/unit/test_clock_injection_convention.py` 의 `_TIMESTAMP_WRITERS` 다.
-    """
-
     def __init__(
         self,
         session_factory: sessionmaker[Session],
         dev_seed_fn: Callable[[sessionmaker[Session]], SessionContextView] | None = None,
     ):
         self.session_factory = session_factory
-        # dev 전용 시드 구현(`dev_seed.ensure_dev_membership_context`)은 container가
-        # 주입한다 — 이 저장소가 `dev_seed` 모듈을 top-level/지연 어느 쪽으로도 import하지
-        # 않게 하기 위함(어댑터가 다른 어댑터를 직접 부르지 않는다는 규율).
-        self._dev_seed_fn = dev_seed_fn
+        self.dev_seed_fn = dev_seed_fn
 
     # ------------------------------------------------------------------ #
     # Helpers                                                              #
@@ -92,23 +90,22 @@ class PostgresRefreshTokenRepository:
     def ensure_dev_membership_context(self) -> SessionContextView:
         """DEVELOPMENT TEST ONLY. Remove this dev seed path before production deployment.
 
-        dev 전용 seed 구현은 `dev_seed` 모듈에 있다(위치만 이동, 동작 동일). 저장소는
-        포트 계약(시그니처)만 유지한 채 생성자로 주입받은 `dev_seed_fn`을 호출만 한다 —
-        `dev_seed` 모듈 자체를 import하지 않는다(어댑터가 다른 어댑터를 직접 부르지
-        않는다는 규율. 배선은 container가 한다).
+        dev 전용 seed 구현은 `dev_seed` 모듈에 있고, 저장소는 포트 계약(시그니처)만 유지한 채
+        주입받은 `dev_seed_fn` 을 호출만 한다 — 그 모듈 자체를 import 하지 않는다(모듈
+        docstring 의 주요 협력자).
 
-        ⚠️ 이 메서드는 `refresh_tokens` 를 한 줄도 안 건드린다 — 소속 포트가 미정이라
-        여기 남아 있는 것이다(포트 docstring 의 미해결 ④).
+        NOTE 이 메서드는 `refresh_tokens` 를 한 줄도 안 건드린다 — 소속 포트가 미정이라
+        여기 남아 있는 것이다(포트 docstring 의 미해결).
 
         Raises:
             RuntimeError: `dev_seed_fn`이 주입되지 않은 채(container를 거치지 않고)
                 호출되면.
         """
-        if self._dev_seed_fn is None:
+        if self.dev_seed_fn is None:
             raise RuntimeError(
                 "ensure_dev_membership_context requires dev_seed_fn to be injected (see container.py)"
             )
-        return self._dev_seed_fn(self.session_factory)
+        return self.dev_seed_fn(self.session_factory)
 
     # ------------------------------------------------------------------ #
     # C                                                                    #
@@ -118,8 +115,7 @@ class PostgresRefreshTokenRepository:
         """계약은 포트에 있다. 여기서는 두 문장을 **한 경계 안에** 둔다는 것만 적는다.
 
         폐기는 엔티티 전이를 탄다(`RefreshToken.revoke` 의 멱등 가드) — `.values(revoked_at=…)`
-        를 직접 발행하면 그 가드를 SQL 술어로 복제하게 되고, 구 원자 `issue` 가 정확히
-        그 자리였다.
+        를 직접 발행하면 그 가드를 SQL 술어로 복제하게 된다.
 
         `write_tx` 는 주변 트랜잭션이 있으면 합류하므로, 이 슬롯이 경계를 **만들지** 여부는
         부르는 쪽 사정이다 — 없으면 여기가 경계고, 있으면 그 안의 한 구간이다.
@@ -143,10 +139,9 @@ class PostgresRefreshTokenRepository:
     def create(self, token: RefreshToken) -> RefreshToken:
         """새 토큰 행 INSERT + RETURNING → 그 행으로 재구성.
 
-        구 원자 `issue`/`rotate` 가 공유하던 `_insert_refresh_token` 이 슬롯 이름을 얻은
-        자리다. **선행 폐기 UPDATE 가 여기 없다** — 그 판정은 엔티티 전이가 지고
+        **선행 폐기 UPDATE 가 여기 없다** — 그 판정은 엔티티 전이가 지고
         (`RefreshToken.revoke` / `.revoke_for_rotation`), 폐기와 이 INSERT 를 한 트랜잭션에
-        두는 것은 `UnitOfWork` 가 진다(포트 docstring 의 조립 그림).
+        두는 것은 `UnitOfWork` 가 진다(포트 docstring 의 슬롯 표).
 
         `.values()` 는 `refresh_tokens` 의 컬럼을 **전부** 적는다 — DB 가 정하는 컬럼이
         없다는 뜻이다. `created_at` 은 `server_default now()` 가 붙어 있지만 여기서 앱 시계
@@ -154,7 +149,7 @@ class PostgresRefreshTokenRepository:
         비교되지 않고 (b) 정렬·커서에 안 얹히며 (c) 다른 쓰기 경로도 앱 시계다 — 읽는
         소비자를 찾지 못했다. 세는 명령:
         `grep -rn "refresh_tokens" --include=*.py app | grep -i created_at`).
-        ⚠️ `server_default` 자체는 지우지 마라 — 그 컬럼은 NOT NULL 이고, 이 문장 밖에서
+        NOTE `server_default` 자체는 지우지 마라 — 그 컬럼은 NOT NULL 이고, 이 문장 밖에서
         행을 넣는 경로(psql·수동 시드)가 생기면 그때 필요하다.
         """
         tokens = RefreshTokenRow.__table__
@@ -180,16 +175,27 @@ class PostgresRefreshTokenRepository:
     # R                                                                    #
     # ------------------------------------------------------------------ #
 
-    def find(self, token_id: UUID) -> Optional[RefreshToken]:
-        # ⚠️ `revoked_at IS NULL` 술어를 여기 더하지 마라 — 폐기된 토큰을 그대로
-        #    돌려주는 것이 계약이고, 재사용 탐지(`RefreshTokenUsecase` 의
-        #    `auth_token_reuse` security 로그)가 그것에 매달려 있다(포트 docstring).
+    def find(self, token_id: UUID, *, for_update: bool = False) -> Optional[RefreshToken]:
+        """토큰 하나를 엔티티로 되찾는다. 없으면 `None`. 계약은 포트에 있다.
+
+        NOTE **이 슬롯은 주변 트랜잭션에 합류하지 않는다** — `read_tx()` 가 아니라
+        `session_factory()` 를 직접 연다. 그래서 `for_update=True` 로 잡은 락은 이 호출이
+        끝나며 세션과 함께 풀린다. 오늘 켜는 호출부가 0이라 그 차이가 드러나는 자리는
+        없지만, 켜려는 사람은 합류부터 봐야 한다(포트 docstring 의 두 번째 NOTE).
+        """
+        # NOTE `revoked_at IS NULL` 술어를 여기 더하지 마라 — 폐기된 토큰을 그대로
+        #      돌려주는 것이 계약이고, 재사용 탐지(`RefreshTokenUsecase` 의
+        #      `auth_token_reuse` security 로그)가 그것에 매달려 있다(포트 docstring).
         tokens = RefreshTokenRow.__table__
+        statement = select(tokens).where(tokens.c.id == token_id)
+        if for_update:
+            # 고칠 셈으로 읽는 자리 — 이 세션이 끝날 때까지 그 행을 쥔다(포트 docstring).
+            statement = statement.with_for_update()
         with self.session_factory() as session:
             # `.first()` 가 아니라 `.one_or_none()` — 이 슬롯은 "단건"을 반환형(`| None`)
             # 으로 주장하고, 그 주장을 지지하는 것은 PK 유일성뿐이다. `.first()` 는 2행이
             # 나와도 첫 번째를 조용히 돌려주므로 주장이 깨져도 아무도 모른다.
-            row = session.execute(select(tokens).where(tokens.c.id == token_id)).mappings().one_or_none()
+            row = session.execute(statement).mappings().one_or_none()
         if row is None:
             return None
         return self._refresh_token(row)
@@ -200,19 +206,19 @@ class PostgresRefreshTokenRepository:
         member_id: UUID,
         revoked_at: None | Unset = UNSET,
     ) -> list[RefreshToken]:
-        """⚠️ **`read_tx()` 다** — 세션 발급이 `UnitOfWork` 블록 안에서 이 슬롯을 부른다.
+        """NOTE **`read_tx()` 다** — 세션 발급이 `UnitOfWork` 블록 안에서 이 슬롯을 부른다.
 
         UoW 세션이 커넥션을 쥔 뒤에 이 슬롯이 자기 세션을 열면 요청 하나가 커넥션을 둘
         동시에 쥐고, 동시 15요청이 각자 그러면 두 번째를 아무도 못 얻는다
         (풀 size 5 + overflow 10 · `pool_timeout` 30초). 합류하면 안 잡는다.
 
         정직하게 재둔다: **오늘 이 슬롯이 둘로 만들지는 않는다.** 그 블록의 첫 문장이라
-        UoW 세션이 아직 커넥션을 안 쥐었고, 2026-08-02 실측에서 세션 발급의 peak checkout
-        은 바꾸기 전후 모두 1이었다. 합류시키는 이유는 그 성질이 **문장 순서에 매달리기**
-        때문이다 — 앞에 합류하는 읽기를 하나 끼우면 조용히 둘이 된다. 실제로 그 모양인
-        자리가 초대 발급·소비 둘이고, 재는 자리는
-        `tests/integration/test_dashboard_invitation_api_db.py` 의 i18·i19 다.
-        형제 슬롯 `find` 는 그대로다 — 재발급 유스케이스가 UoW 밖에서 부른다.
+        UoW 세션이 아직 커넥션을 안 쥐었고, 실측(2026-08-02)에서 세션 발급의 peak checkout
+        은 1이었다. 합류시키는 이유는 그 성질이 **문장 순서에 매달리기** 때문이다 — 앞에
+        합류하는 읽기를 하나 끼우면 조용히 둘이 된다. 실제로 그 모양인 자리가 초대 발급·소비
+        둘이고, 재는 자리는 `tests/integration/test_dashboard_invitation_api_db.py` 의
+        i18·i19 다. 형제 슬롯 `find` 는 합류하지 않는다 — 재발급 유스케이스가 UoW 밖에서
+        부른다.
         """
         # 3어휘 규약(`store_scope.py`): `UNSET` = 술어 없음, `None` = `IS NULL`.
         # 경계는 `member_id` 다 — 이 테이블에 매장 컬럼이 없다(포트 docstring).
@@ -249,17 +255,15 @@ class PostgresRefreshTokenRepository:
                 raise AppException(AuthErrorCode.AUTH_TOKEN_INVALID)
 
             # (2) 잠근 행 → 엔티티 복원. **저장값 그대로.**
-            #     이 락이 구 `coalesce(revoked_at, now())` 가 지던 경쟁을 대신 닫는다:
-            #     동시 폐기 두 요청이 직렬화되고, 뒤에 온 쪽은 여기서 `revoked_at` 이
-            #     이미 채워진 엔티티를 복원하므로 `RefreshToken.revoke()` 의
-            #     `if self.revoked_at is None` 이 no-op 이 된다 → 최초 시각이 보존된다.
-            #     같은 락이 회전의 CAS 도 대신 진다: 구 `rotate` 의
-            #     `WHERE id AND revoked_at IS NULL` + rowcount 검사가 주던 "판정과 폐기
-            #     사이에 창이 없다"를, 잠근 **뒤** 최신 커밋본으로 복원하는 이 순서가 준다
-            #     (READ COMMITTED 에서 `FOR UPDATE` 는 락을 얻은 뒤 다시 읽는다). 그래서
-            #     경쟁하는 회전 둘 중 나중 것은 폐기된 엔티티를 보고 `revoke_for_rotation`
-            #     이 거절한다.
-            #     ⚠️ 남은 창은 콜백이다(포트 docstring "좁혔다" 절). DB 에 CHECK 도
+            #     이 락이 폐기 멱등을 진다: 동시 폐기 두 요청이 직렬화되고, 뒤에 온 쪽은
+            #     여기서 `revoked_at` 이 이미 채워진 엔티티를 복원하므로
+            #     `RefreshToken.revoke()` 의 `if self.revoked_at is None` 이 no-op 이 된다
+            #     → 최초 시각이 보존된다.
+            #     같은 락이 회전의 CAS 도 진다 — "판정과 폐기 사이에 창이 없다"를, 잠근
+            #     **뒤** 최신 커밋본으로 복원하는 이 순서가 준다(READ COMMITTED 에서
+            #     `FOR UPDATE` 는 락을 얻은 뒤 다시 읽는다). 그래서 경쟁하는 회전 둘 중
+            #     나중 것은 폐기된 엔티티를 보고 `revoke_for_rotation` 이 거절한다.
+            #     NOTE 남은 창은 콜백이다(포트 docstring "좁혔다" 절). DB 에 CHECK 도
             #     트리거도 없다 — 확인하고 감수한 사실이다.
             entity = self._refresh_token(locked)
             # (3) 호출자가 준 콜백(= 엔티티 메서드). 예외를 내면 아래 UPDATE 는
@@ -273,7 +277,7 @@ class PostgresRefreshTokenRepository:
             #     tests/unit/test_orm_conventions.py 의 드리프트 래칫이 잡는다.
             #
             #     이 테이블엔 `updated_at` 이 없다 — Hub/Node 의 U 가 그 한 컬럼만
-            #     `func.now()` 로 예외 처리하던 자리가 여기엔 아예 없고, 네 컬럼 전부
+            #     `func.now()` 로 예외 처리하는 자리가 여기엔 아예 없고, 네 컬럼 전부
             #     엔티티 값이다.
             row = (
                 session.execute(

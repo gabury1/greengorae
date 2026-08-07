@@ -34,8 +34,12 @@ from app.core.ports.repositories.store_scope import UNSET, Unset
 
 
 class PostgresStoreRepository(StoreRepository):
-    """엔진 대신 container 소유의 단일 `sessionmaker`를 주입받는다(device 저장소와 동형).
+    """`StoreRepository` 정본 네 슬롯의 Postgres 구현 — 변환과 왕복만 한다.
 
+    업무 판정은 여기 없다. 규칙은 위층(usecase·엔티티)이 이미 걸었고, 이 클래스가
+    소유하는 것은 `StoreRow` 와 `Store` 사이의 기술 매핑뿐이다.
+
+    엔진 대신 container 소유의 단일 `sessionmaker`를 주입받는다(device 저장소와 동형).
     메서드 하나 = `Session` 하나(open → commit/rollback → close). 쓰기 메서드는
     `write_tx()`(persistence/write_tx.py)로 열어 정상 종료 시 커밋하고, 읽기 메서드
     (R 슬롯 `find`·`find_all`)는 `read_tx()` 로 연다 — 메서드가 어느 헬퍼를 쓰는지가 곧
@@ -48,19 +52,18 @@ class PostgresStoreRepository(StoreRepository):
 
     조회(투영·집계·존재 판정·관용 파싱) 계약은 여기 없다 —
     `postgres_store_queries.PostgresStoreQueries`가 가진다. import-linter 독립성 계약이
-    파일 단위라 두 구현은 서로 import 하지 않는다. R 슬롯이 열렸다고 그쪽이 줄지 않는다:
-    여기가 주는 것은 **저장값 그대로의 엔티티**뿐이고, 존재 판정은 계속 `StoreQueries.exists`
-    가 진다(포트 `find` docstring 의 ⚠️).
+    파일 단위라 두 구현은 서로 import 하지 않는다. R 슬롯이 있다고 그쪽이 줄지 않는다:
+    여기가 주는 것은 **저장값 그대로의 엔티티**뿐이고, 존재 판정은 `StoreQueries.exists`
+    가 진다(포트 `find` docstring 의 NOTE).
 
     `ControlPolicyRow.__table__`을 **쓰기**에 쓴다(`create`의 기본 정책 INSERT).
     남의 테이블이지만 원자성이 컬럼 소유권보다 위다 — 별도 저장소로 쪼개면 두 커밋이
     갈려 "정책 없는 매장"이 커밋된 채 남는다(백필 마이그레이션
     `20260710_0001` 의 존재 자체가 그 상태가 실재했다는 증거다). 같은 근거로
-    `AirconRepository.delete`(정본 D)가 노드 해제를 자기 안에 두고 있다(Hub 쪽의 같은
-    자리였던 `release` 는 2026-08-02 에 `UnitOfWork` 로 갈렸다). ORM 테이블은 독립성
-    계약 노드가 아니므로 저장소 교차가 아니다.
+    `AirconRepository.delete`(정본 D)가 노드 해제를 자기 안에 두고 있다. ORM 테이블은
+    독립성 계약 노드가 아니므로 저장소 교차가 아니다.
     **온도범위 갱신(`retune`)은 여기 없다** — `postgres_control_policy_repository.py`
-    로 갈렸다(포트 docstring 에 근거).
+    가 진다(그쪽 포트 docstring 에 근거).
     """
 
     def __init__(self, session_factory: sessionmaker[Session]):
@@ -76,15 +79,15 @@ class PostgresStoreRepository(StoreRepository):
 
         관용(깨진 `schedule` JSONB → 빈 값 강하)을 여기 두면 안 된다. U 가 통짜 UPDATE
         라 그 빈 값이 (4)에서 되쓰여 **제어 스케줄이 영구 소실**된다(04 §I). 파싱
-        실패는 `StoreSchedule` 의 validator 가 그대로 올린다 — 관용은
-        `PostgresStoreQueries.get_schedule` 에만 있다.
+        실패는 `StoreSchedule` 의 validator 가 막고, 아래에서 타입 있는 에러로 번역된다
+        — 관용은 `PostgresStoreQueries.get_schedule` 에만 있다.
 
         `status`(문자열 → `StoreStatus`)와 `schedule`(dict → `StoreSchedule`) 변환은
         pydantic 이 한다. 표시 판정을 태우는 자리는 없다 — 매장에는 lazy 오프라인
         판정 같은 것이 없다.
 
-        **실패를 타입 있는 에러로 옮긴다.** 관용으로 바꾸는 것이 아니다 — 여전히 막고,
-        다만 막힌 이유가 읽히게 한다. 여기 한 자리에 두는 이유는 이 복원을 타는 슬롯이
+        **실패는 타입 있는 에러다**(`STORE_SCHEDULE_CORRUPTED`, 409). 관용이 아니다 —
+        여전히 막고, 다만 막힌 이유가 읽힌다. 여기 한 자리에 두는 이유는 이 복원을 타는 슬롯이
         넷(`find`·`find_all`·`create`·`update`)이고 그 위로 **막히는 경로가 다섯**이기
         때문이다(영업시간 저장 · 스케줄 저장 · 매장 커미셔닝 · 초대 발급 · 사장님 합류).
         슬롯마다 옮기면 그 다섯이 서로 다른 코드를 낸다.
@@ -104,9 +107,9 @@ class PostgresStoreRepository(StoreRepository):
     def _schedule_json(store: Store) -> dict:
         """`StoreSchedule` → JSONB 로 넣을 순수 dict.
 
-        `model_dump()` 가 아니라 `model_dump_json()` 을 거치는 이유는 구
-        `save_store_schedule` 과 **한 글자도 다르지 않게** 두기 위해서다(중첩 값의
-        JSON 표현을 pydantic 이 정한다).
+        `model_dump()` 가 아니라 `model_dump_json()` 을 거친다 — 중첩 값(시각·소수)의
+        JSON 표현을 pydantic 이 정하게 두려는 것이고, 저장 표현이 그 규칙에 고정된다.
+        `model_dump()` 로 바꾸면 같은 엔티티가 다른 JSONB 로 저장된다.
         """
         return json.loads(store.schedule.model_dump_json())
 
@@ -117,28 +120,25 @@ class PostgresStoreRepository(StoreRepository):
     def create(self, store: Store) -> Store:
         """매장 행 + 그 매장의 기본 제어정책 행을 한 트랜잭션으로 쓴다.
 
-        **이름이 `provision` 이었다**(2026-08-02 개명 — 포트 docstring 이 근거를 든다).
-        곁다리 쓰기(기본 `control_policies` 한 행)는 그대로다. 원자 동사를 뗀 것은
-        "쪼갤 수 없어서"가 아니라 **"쪼갤 값이 없어서"** 남는 곁다리이기 때문이고,
-        이름이 원자라고 말하면 다음 사람이 "못 건드린다"로 읽는다.
+        곁다리 쓰기(기본 `control_policies` 한 행)가 같은 트랜잭션에 붙어 있다. 이름이
+        원자 동사가 아닌 것은 의도다 — 그 곁다리는 **"쪼갤 수 없어서"가 아니라 "쪼갤 값이
+        없어서"** 남아 있고(포트 docstring 의 근거 문단), 이름이 원자라고 말하면 다음
+        사람이 "못 건드린다"로 읽는다.
         """
         stores = StoreRow.__table__
         with write_tx(self.session_factory) as session:
-            # 식별자는 엔티티가 들고 온다 — 전에는 여기서 `str(uuid7())` 로 발급했다.
-            # `region=""`(신규 매장의 지역) 도 여기 SQL 리터럴이었다. 둘 다 업무 규칙이라
-            # `Store.register` 로 갔다.
+            # 식별자와 `region` 은 엔티티가 들고 온다 — 둘 다 업무 규칙이라
+            # `Store.register` 가 정한다. 여기서 발급하거나 리터럴로 넣지 않는다.
             #
-            # ⚠️ `created_at`/`updated_at` 은 `.values()` 에 **없다.** 컬럼
+            # NOTE `created_at`/`updated_at` 은 `.values()` 에 **없다.** 컬럼
             #    `server_default now()`(DB 시계)를 받는다 — `list_store_summaries` 가
             #    `order_by(created_at desc)` 로 정렬하므로 두 시계가 섞이면 안 된다
             #    (clock 규약 §6 판정 (b)). 엔티티가 값을 들고 오지만 저장을 지시하지
             #    않는다. 그 비대칭의 정본은 이 주석이 아니라
             #    tests/unit/test_orm_conventions.py 의 `_CANON_CRUD_ADAPTERS` 여섯째 칸이다.
-            #    나머지 컬럼은 전부 적는다 — 전에는 DB/파이썬 기본값에 맡겼는데
-            #    (`status`·`schedule`·`aircon_count` 는 server_default,
-            #     `floor_area_m2`·`business_hours`·`last_occupied` 는 NULL),
-            #    엔티티가 같은 값을 들고 오므로 저장되는 행은 같다. 명시해야
-            #    래칫이 "컬럼이 늘었는데 안 따라왔다"를 잡는다.
+            #    나머지 컬럼은 DB/파이썬 기본값에 맡기지 않고 전부 적는다 — 엔티티가
+            #    같은 값을 들고 오므로 저장되는 행은 같지만, 명시해야 래칫이 "컬럼이
+            #    늘었는데 안 따라왔다"를 잡는다.
             row = (
                 session.execute(
                     insert(stores)
@@ -207,17 +207,19 @@ class PostgresStoreRepository(StoreRepository):
         """매장 하나를 엔티티로 되찾는다. 없으면 `None`. **경계 인자가 없다**(03 규칙 4).
 
         복원은 `_store` 가 한다 — **저장값 그대로, 엄격하게**. 깨진 `schedule` JSONB 는
-        여기서 예외로 올라간다(관용은 `PostgresStoreQueries.get_schedule` 에만 있다).
-        그 비대칭의 근거는 `update` 가 통짜 UPDATE 라는 것이다.
+        여기서 `STORE_SCHEDULE_CORRUPTED`(409) 로 막힌다(관용은
+        `PostgresStoreQueries.get_schedule` 에만 있다). 그 비대칭의 근거는 `update` 가
+        통짜 UPDATE 라는 것이다.
 
-        ⚠️ **존재 판정에 쓰지 마라.** "이 매장이 있나"만 묻는 자리는 `StoreQueries.exists`
+        `for_update=True` 면 `SELECT … FOR UPDATE` 로 나간다. 락 술어는 `id` 하나다.
+
+        NOTE **존재 판정에 쓰지 마라.** "이 매장이 있나"만 묻는 자리는 `StoreQueries.exists`
         다 — 그쪽 목적이 "FK 위반 500 대신 404" 인데 여기로 바꾸면 깨진 `schedule` 을 가진
-        매장에서 재구성이 터져 404 도 201 도 아닌 500 이 된다(포트 docstring).
-        ⚠️ **남은 창(닫았다고 쓰지 않는다):** 그 실패 모드는 이 슬롯의 호출자에게도 그대로
+        매장에서 재구성이 막혀 404 도 201 도 아닌 409 가 된다(포트 docstring).
+        NOTE **남은 창(닫았다고 쓰지 않는다):** 그 실패 모드는 이 슬롯의 호출자에게도 그대로
         붙는다. 작업서 완료가 승격 대상을 보려고 이 슬롯을 타므로, 깨진 행을 가진 매장이면
-        완료 자체가 500 이 된다 — 전에는 `select(stores.status)` 한 컬럼만 읽어 그 창이
-        없었다. 고른 이유는 "매장을 엔티티로 읽어야 전이를 엔티티가 진다" 이고, 타입 있는
-        에러로 바꾸는 것은 별건이다.
+        완료 자체가 409 로 막힌다. 그걸 감수한 이유는 "매장을 엔티티로 읽어야 전이를
+        엔티티가 진다" 이고, 복구 경로는 아직 없다(`_store` 의 TODO).
         """
         stores = StoreRow.__table__
         statement = select(stores).where(stores.c.id == store_id)
@@ -270,10 +272,9 @@ class PostgresStoreRepository(StoreRepository):
             #     술어에 함께 걸리는 자리가 여기서는 `id` 하나로 접힌다.
             #     이 락이 stores 행에 대한 동시 쓰기(dev 시드 upsert 등)와 직렬화된다 —
             #     아래 (4)가 통짜 UPDATE 라 락 없이는 그 쓰기가 조용히 되감긴다.
-            #     ⚠️ 작업서 완료의 ONBOARDING→ACTIVE 승격도 **이제 이 슬롯을 탄다**
-            #     (2026-08-02). 전에는 `postgres_work_order_repository.close` 가
-            #     `stores` 를 직접 `values(status="ACTIVE")` 로 썼다 — 그때는 서로 다른
-            #     두 문장이 같은 행을 겨뤘고, 지금은 같은 문장이 두 번 불린다.
+            #     NOTE 작업서 완료의 ONBOARDING→ACTIVE 승격도 **이 슬롯을 탄다.**
+            #     `stores.status` 를 쓰는 문장은 이것 하나이고, 그래서 승격과 설정
+            #     저장이 서로 다른 문장이 아니라 같은 문장을 두 번 부르는 모양이 된다.
             locked = (
                 session.execute(select(stores).where(stores.c.id == store_id).with_for_update())
                 .mappings()
@@ -297,20 +298,15 @@ class PostgresStoreRepository(StoreRepository):
             #     순간은 tests/unit/test_orm_conventions.py 의 드리프트 래칫이 잡는다
             #     (`test_whole_row_update_names_every_column_but_the_identifier`).
             #
-            #     ⚠️ `updated_at` 만 엔티티 값이 아니라 **DB 시계**(`func.now()`)다.
-            #     구 `update_store_business_hours`·`save_store_schedule` 이 둘 다
-            #     `updated_at=func.now()` 였고, 이 슬롯화는 그 값을 안 건드린다
-            #     (커밋 규율: SQL 을 옮길 때 한 글자도 바꾸지 않는다). 엔티티의
-            #     `change_*` 가 세운 `updated_at` 은 그래서 저장되지 않는다 —
-            #     `PostgresHubRepository.update` 와 같은 모양이다.
+            #     NOTE `updated_at` 만 엔티티 값이 아니라 **DB 시계**(`func.now()`)다.
+            #     엔티티의 `change_*` 가 세운 `updated_at` 은 그래서 저장되지 않는다 —
+            #     `PostgresHubRepository.update` 와 같은 모양이다. 이 슬롯을 타는 쓰기는
+            #     승격까지 포함해 전부 `stores.updated_at` 을 움직인다.
             #     대가: mutate 가 아무것도 안 바꿔도 `updated_at` 이 움직인다. 그래서
             #     이 슬롯을 부르는 쪽이 "바꿀 것이 있을 때만 부른다" 를 지켜야 한다 —
             #     영업시간·스케줄 저장은 PUT semantics 라 "무변경 PATCH" 라는 상태
             #     자체가 없고, 작업서 완료의 매장 승격은 `find` 로 대상인지 먼저 보고
             #     아닐 때 이 슬롯을 아예 안 부른다(`CompleteWorkOrderUsecase`).
-            #     ⚠️ 그 대가의 반대편이 이 판의 수확이다: 전에는 승격이
-            #     `values(status="ACTIVE")` 한 컬럼만 써서 **승격이 일어나도
-            #     `stores.updated_at` 이 안 움직였다.** 이제 움직인다.
             #     `created_at` 은 (2)에서 복원한 저장값을 그대로 되쓴다 — 값이 안 바뀐다.
             row = (
                 session.execute(

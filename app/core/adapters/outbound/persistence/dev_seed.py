@@ -78,7 +78,7 @@ def ensure_dev_membership_context(
     members_t = MemberRow.__table__
     memberships_t = MembershipRow.__table__
     with write_tx(session_factory) as session:
-        # ⚠️ `created_at`/`updated_at` 을 안 준다 — `orm/member.py` 의
+        # NOTE `created_at`/`updated_at` 을 안 준다 — `orm/member.py` 의
         # `server_default now()`(DB 시계)를 받는다. **`server_default` 를 잉여로 보고
         # 지우지 마라**: 지우면 이 INSERT 가 NotNullViolation 이 되어
         # `POST /auth/dev-token` 이 500 이 된다(dev 로그인 전 경로 사망).
@@ -196,7 +196,7 @@ def ensure_dev_mobile_test_data(session: Session) -> None:
     원본과 등가. 런타임 테이블은 declarative 엔티티(`orm/` 패키지)로 매핑돼
     각 엔티티에 `pg_insert`한다.
     """
-    # ⚠️ `created_at`/`updated_at` 을 안 준다 — `orm/device.py` 의
+    # NOTE `created_at`/`updated_at` 을 안 준다 — `orm/device.py` 의
     # `server_default now()`(DB 시계)를 받는다. 운영 쓰기
     # (`postgres_aircon_repository.create`·`.update`)는 엔티티 값(앱 시계)이라 그쪽만
     # 보고 `server_default` 를 지우면 이 INSERT 가 NotNullViolation 이 된다.
@@ -375,11 +375,10 @@ def ensure_dev_mobile_test_data(session: Session) -> None:
         hub_id=DEV_HUB_ID,
         member_id=None,
         command_type="IR_SEND",
-        # ⚠️ **실 계약 모양이어야 한다.** `mode` 는 펌웨어 uint 다(protocol.h:96, 정본은
-        # `Command._IR_MODE_MAP`) — 1 = COOL. 전 판본은 소문자 `"cool"` 을 심었고, 그 모양이
-        # **계약인 척하며 화면 라벨표와 테스트 대역 양쪽에 박혔다**(2026-08-03). 시드가 계약을
-        # 흉내 내면 그 거짓말이 코드로 굳는다 — 여기 값을 바꿀 때는 실 생산자
-        # (`Command.build_ir_command`)가 만드는 payload 와 대조해라.
+        # NOTE **실 계약 모양이어야 한다.** `mode` 는 펌웨어 uint 다(protocol.h:96, 정본은
+        # `Command._IR_MODE_MAP`) — 1 = COOL. 시드가 계약을 흉내 내면 어긋난 값이 코드로
+        # 굳는다 — 여기 값을 바꿀 때는 실 생산자(`Command.build_ir_command`)가 만드는
+        # payload 와 대조해라.
         payload=func.jsonb_build_object("mode", 1, "temp", 25, "seed", "dev-token"),
         source="SYSTEM",
         status="ACKED",

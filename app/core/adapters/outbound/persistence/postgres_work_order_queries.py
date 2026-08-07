@@ -64,9 +64,7 @@ class PostgresWorkOrderQueries(WorkOrderQueries):
         """작업서 요약 목록을 예정일·생성순으로 한 페이지 낸다.
 
         상태 어휘는 도메인 것을 그대로 받는다 — `WorkOrderStatus` 는 `StrEnum` 이라
-        비교·바인드에 값이 그대로 실리고, 경계에서 문자열로 풀지 않는다. 전에는 이 자리가
-        `Optional[str]` 이라 포트(`WorkOrderQueries.list_work_orders`)가 `WorkOrderStatus`
-        를 약속한 것과 시그니처가 갈려 있었다.
+        비교·바인드에 값이 그대로 실리고, 경계에서 문자열로 풀지 않는다.
 
         Args:
             status: 상태 필터. `None` 이면 전 상태.
@@ -115,8 +113,7 @@ class PostgresWorkOrderQueries(WorkOrderQueries):
         `read_tx()` 를 쓰는 이유가 그것이다(목록 쪽은 `session_factory()` 를 직접 연다).
         작업서 종료(`CompleteWorkOrderUsecase`/`CancelWorkOrderUsecase`)는 정본 U 로
         상태를 바꾼 뒤 **같은 덩어리 안에서** 이 투영을 읽어 응답에 싣는다 — 커밋 뒤로
-        미루면 "상태는 바뀌었는데 응답이 500" 경로가 열린다(구 `close` 가 상세를 자기
-        트랜잭션 안에서 읽던 이유와 같고, 그 이유만 이쪽으로 옮겨왔다).
+        미루면 "상태는 바뀌었는데 응답이 500" 경로가 열린다.
         블록 밖에서 부르면 전과 같이 자기 세션을 열어 커밋 없이 닫는다.
 
         Args:

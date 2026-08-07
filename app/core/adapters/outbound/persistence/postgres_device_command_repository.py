@@ -11,8 +11,15 @@ postgres_device_command_queries.py 소관이며 그쪽과는 파일 단위로 �
 - Row 매핑은 postgres_telemetry_repository.py와 이 파일이 함께 쓰는 row_converters를 그대로 import한다
   (사본 금지 — 저장소마다 타임존 처리가 갈리는 것을 막기 위함, row_converters.py 상단 경고 참조).
 - 명령 INSERT 전에 대상을 재조회하지 않는다. 엔티티가 들고 온 node_id·hub_id 를 그대로
-  넣고, 낡은 값이면 FK 제약이 걸려 도메인 예외가 된다(구 `issue_manual_control` 의 재조회는
-  다른 세션이라 TOCTOU 를 닫지도 못했다 — 조용한 재라우팅이 시끄러운 거절로 바뀌었다).
+  넣고, 낡은 값이면 FK 제약이 걸려 도메인 예외가 된다 — 잘못된 대상으로의 조용한
+  재라우팅 대신 시끄러운 거절이다.
+
+주요 협력자:
+  · session_factory — 주입받은 세션 공급자. 쓰기 슬롯은 write_tx 로 주변 UnitOfWork 에
+    합류하고, 읽기 슬롯은 자기 세션을 연다.
+  · command_ack_ttl_seconds — create 가 expires_at = now() + TTL 로 쓸 때의 폭. 그 now()
+    는 **DB 시계**다(clock 규약 §6): 만료 판정의 비교 상대가 DB 시계라 발행도 같은
+    시계로 찍는다.
 """
 
 from __future__ import annotations
@@ -46,34 +53,38 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
         command_ack_ttl_seconds: int = 30,
     ):
         self.session_factory = session_factory
-        # 수동 제어 명령 ACK 대기 TTL — INSERT 시 expires_at = now() + TTL 기록
         self.command_ack_ttl_seconds = command_ack_ttl_seconds
 
-    def find_latest(self, *, hub_mac: str, mqtt_cmd_id: int) -> Optional[DeviceCommand]:
+    def find_latest(
+        self, *, hub_mac: str, mqtt_cmd_id: int, for_update: bool = False
+    ) -> Optional[DeviceCommand]:
         """(허브 MAC, 브로커 발행번호) → 살아 있는 명령 하나. 없으면 `None`.
 
         `mqtt_cmd_id` 가 1~65535 순환이라 같은 짝의 옛 행이 남아 있다 — `.one_or_none()` 이
-        아니라 **최신순 첫 행**을 준다. 구 `update_device_command_ack` 은 그 유일성을
-        `status IN ('PENDING','SENT')` 로 만들었는데, 그건 도메인 규칙(끝난 명령은 못 바꾼다)
-        이라 이제 엔티티가 진다(포트 docstring).
+        아니라 **최신순 첫 행**을 준다. "끝난 명령은 못 바꾼다"를 여기 술어로 만들지
+        않는다: 그건 도메인 규칙이라 엔티티가 진다(포트 docstring).
+
+        `for_update` 는 포트 docstring 이 계약을 진다. 잠기는 것은 **`device_commands` 의
+        그 한 행뿐**이다 — 허브는 WHERE 안의 스칼라 서브쿼리라 락 대상이 아니다.
         """
         device_commands = DeviceCommandRow.__table__
         hubs = HubRow.__table__
-        with self.session_factory() as session:
-            row = (
-                session.execute(
-                    select(device_commands)
-                    .where(
-                        device_commands.c.hub_id
-                        == select(hubs.c.id).where(hubs.c.mac_address == hub_mac).scalar_subquery(),
-                        device_commands.c.payload["mqtt_cmd_id"].astext == str(mqtt_cmd_id),
-                    )
-                    .order_by(device_commands.c.created_at.desc())
-                    .limit(1)
-                )
-                .mappings()
-                .first()
+        statement = (
+            select(device_commands)
+            .where(
+                device_commands.c.hub_id
+                == select(hubs.c.id).where(hubs.c.mac_address == hub_mac).scalar_subquery(),
+                device_commands.c.payload["mqtt_cmd_id"].astext == str(mqtt_cmd_id),
             )
+            .order_by(device_commands.c.created_at.desc())
+            .limit(1)
+        )
+        if for_update:
+            # 고칠 셈으로 읽는 자리 — 커밋까지 이 행을 쥔다(포트 docstring). 매치하는 행이
+            # 없으면 잠기는 것도 없다: 아직 없는 명령의 발행 경합은 이것으로 안 막힌다.
+            statement = statement.with_for_update()
+        with self.session_factory() as session:
+            row = session.execute(statement).mappings().first()
         if row is None:
             return None
         return self._command(row)
@@ -87,9 +98,8 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
     ) -> list[DeviceCommand]:
         """매장의 명령을 최신순으로. **저장값 그대로** — 만료 표시 판정은 엔티티가 진다.
 
-        구 `list_command_logs` 는 여기서 `case(… expires_at < now() → 'EXPIRED')` 로
-        표시 상태를 만들어 View 에 담았다. 그 판정은 `DeviceCommand.effective_status` 것이고,
-        경계도 갈려 있었다(엔티티 `<=`, 이 SQL `<`). 이제 SQL 은 행만 뽑는다.
+        SQL 은 행만 뽑는다. 여기서 `case(… expires_at < now() → 'EXPIRED')` 로 표시 상태를
+        만들면 만료 경계가 `DeviceCommand.effective_status` 와 이 문장 두 곳에 생긴다.
         """
         stores = StoreRow.__table__
         device_commands = DeviceCommandRow.__table__
@@ -147,23 +157,15 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
     def create(self, command: DeviceCommand) -> DeviceCommand:
         """명령 한 행을 만든다 — **엔티티가 정한 값을 그대로 넣는다.**
 
-        구 이름은 `issue_manual_control(store_id, command)` 였고 네 가지가 겹쳐 있었다:
-          · `manual_control` 은 **인바운드 채널 이름**이다(대시보드 수동 제어). 포트가
-            그것을 알면 같은 저장소를 다른 경로가 부르는 순간 이름이 거짓이 된다.
-          · `store_id` 를 받는데 `device_commands` 에 그 컬럼이 없다 — 저장에 안 쓰이고
-            오직 재조회 인자였다.
-          · 엔티티가 들고 온 `node_id`·`hub_id` 를 **버리고** 재조회 값으로 덮었다.
-            엔티티를 받으면서 그 필드를 안 믿는 모양이다(`announce` 가 경고하는 그 함정의
-            반대편).
-          · 그 재조회가 **다른 세션**이라 원자가 아니었다. 구 주석이 그 사실을 적어 뒀다 —
-            "재조회는 위의 다른 세션이라 이 트랜잭션과 원자적이지 않다". 창을 좁혔을 뿐
-            TOCTOU 를 닫지 못했고, 실제로 잘못된 쓰기를 막는 것은 FK 제약이다.
-            비용만 내고 보장은 안 주는 코드라 걷었다.
+        `node_id`·`hub_id` 를 재조회 값으로 덮지 않는다. 엔티티를 받으면서 그 필드를 안
+        믿으면 저장소가 대상을 조용히 재라우팅하게 된다.
 
         대상이 없거나 방금 사라졌으면 FK 위반이 나고 그것을 도메인 예외로 번역한다 —
         호출자(`ManualControlUsecase`)는 그 앞에서 이미 같은 코드로 존재를 확인한다.
+        INSERT 앞의 재조회로는 그 창이 안 닫힌다(별도 세션이라 원자가 아니다). 실제로
+        잘못된 쓰기를 막는 것은 FK 제약이다.
 
-        ⚠️ `expires_at` 은 **DB 시계 기준 TTL** 이라 엔티티 값을 안 쓴다(clock 규약 §6).
+        NOTE `expires_at` 은 **DB 시계 기준 TTL** 이라 엔티티 값을 안 쓴다(clock 규약 §6).
         `created_at` 도 `server_default now()` 를 받는다. 그 둘이 이 슬롯이 일부러 안 넣는
         컬럼이고, 등록부(`_CANON_CRUD_ADAPTERS` 의 여섯째 칸)가 그 선언을 스키마에 맞댄다.
         """
@@ -189,7 +191,7 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
                         sent_at=command.sent_at,
                         acked_at=command.acked_at,
                         error_message=command.error_message,
-                        # ⚠️ **DB 시계다.** 만료 표시가 조회 시점에 `expires_at` 으로
+                        # NOTE **DB 시계다.** 만료 표시가 조회 시점에 `expires_at` 으로
                         # 판정되는데 그 비교 상대가 DB 시계라, 발행을 앱 시계로 찍으면
                         # skew 만큼 TTL 이 늘거나 준다. 같은 행의 `created_at` 도
                         # `server_default now()` 라 한 행 안에서 두 시계가 갈린다.
@@ -203,9 +205,8 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
                 row = inserted.mappings().first()
                 assert row is not None, "방금 넣은 명령 행을 같은 트랜잭션에서 못 읽었다"
         except IntegrityError as exc:
-            # 타겟(에어컨/노드/허브)이 방금 사라졌다 — 구 판은 INSERT 앞에 재조회를 두어
-            # 이 자리를 좁혔는데, 그 조회가 다른 세션이라 창이 남아 있었다. 이제 DB 가
-            # 막고 여기서 번역만 한다.
+            # 타겟(에어컨/노드/허브)이 없거나 방금 사라졌다 — 막는 것은 DB(FK)이고
+            # 여기서는 번역만 한다.
             raise AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND) from exc
 
         # 저장된 행으로 재구성한다 — DB 가 정한 값(`expires_at`·`created_at`)이 실려 온다.
@@ -226,17 +227,16 @@ class PostgresDeviceCommandRepository(DeviceCommandRepository):
     def update(self, command_id: UUID, mutate: Callable[[DeviceCommand], None]) -> DeviceCommand:
         """비관적 락 5단계. 무엇이 옳은지는 엔티티가 판정한다.
 
-        구 `mark_failed` 는 `WHERE id` 하나로 `.values(status="FAILED", …)` 를 발행해
-        **엔티티가 지는 종착 방어를 아예 안 걸었다** — 이미 `ACKED` 인 명령도 `FAILED` 로
-        되돌렸고 DB 도 안 막았다(`ck_device_commands_acked_at` 은 `status != 'ACKED'` 면
-        무조건 통과라 `acked_at` 이 남은 `FAILED` 행이 조용히 생겼다). 이제 그 판정은
-        `DeviceCommand.fail`/`mark_sent`/`mark_acked` 가 진다.
+        상태를 `.values(status="FAILED", …)` 로 직접 덮지 않는다 — 갈 수 있는 전이인지는
+        `DeviceCommand.fail`/`mark_sent`/`mark_acked` 가 판정하고, 거절하면 아래 UPDATE 가
+        발행되지 않는다. DB 는 그 방어를 대신 안 걸어 준다: `ck_device_commands_acked_at`
+        은 `status != 'ACKED'` 면 무조건 통과라 `acked_at` 이 남은 `FAILED` 행도 통과한다.
         """
         device_commands = DeviceCommandRow.__table__
         with write_tx(self.session_factory) as session:
             # (1) 대상 행을 잠근다. 매장 경계 arm 은 없다 — `device_commands` 는 매장에
             #     매달린 테이블이 아니고(`store_id` 컬럼이 없다) 경계는 발행 시점에
-            #     `issue_manual_control` 이 이미 쳤다.
+            #     호출부가 이미 쳤다.
             locked = (
                 session.execute(
                     select(device_commands).where(device_commands.c.id == command_id).with_for_update()

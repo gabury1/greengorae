@@ -1,4 +1,4 @@
-"""SessionQueries 포트의 Postgres 구현 어댑터."""
+"""adapters/outbound · PostgresRepository — `SessionQueries` 의 Postgres 구현."""
 
 from uuid import UUID
 

@@ -7,14 +7,11 @@
 점유자 명부는 여기 안 적는다(산문 명부는 낡아도 아무도 안 잡는다) — 누가 쓰는지 재는 명령은
 이 docstring 끝에 있다.
 
-**이 파일은 `memberships` 에 쓰지 않는다**(2026-08-02 부터). 전에는 `insert_membership` ·
-`lock_member_store_membership` · `restore_membership` 이 여기 있었고, 그것을 부르던 저장소
-원자들(`MembershipRepository.grant`·`transfer_owner` · `StoreInvitationRepository.redeem`)이
-같은 판에서 정본 슬롯으로 접히면서 호출부가 0이 됐다 — 함께 걷었다. 남은 것은 조회(및
-`FOR UPDATE` 락)와 판정 위임이다. `memberships` 로 가는 INSERT 의 범주별 목록과 세는
-명령은 `PostgresMembershipRepository.create` docstring 에 있다.
+**이 파일은 `memberships` 에 쓰지 않는다.** 남은 것은 조회(및 `FOR UPDATE` 락)와 판정
+위임뿐이다. `memberships` 로 가는 INSERT 의 범주별 목록과 세는 명령은
+`PostgresMembershipRepository.create` docstring 에 있다.
 
-⚠️ **걷은 것을 되살리지 마라.** `insert_membership` 은 정본 C 와 달리 저장 시점 게이트
+NOTE **걷은 것을 되살리지 마라.** `insert_membership` 은 정본 C 와 달리 저장 시점 게이트
 (`ensure_member_and_store_connectable`)를 안 태웠다 — 다시 배선하면 그 게이트를 우회하는
 두 번째 생성 경로가 열린다. 소속을 만들어야 하면 `PostgresMembershipRepository.create` 를,
 잠그고 고쳐야 하면 같은 파일의 정본 U 를 불러라(락·복원·불변식·통짜 UPDATE 가 그 안에 있다).
@@ -224,8 +221,7 @@ def _fetch_store_status_for_connect(session, store_id: UUID) -> StoreStatus | No
     Row 를 도메인 어휘로 번역하는 것이 어댑터 책임이라 여기서 `StoreStatus` 로 올린다 —
     판정하는 쪽이 `("ACTIVE", "ONBOARDING")` 을 손으로 다시 적지 않게 하는 것이 목적이다.
     `ck_stores_status` CHECK 가 초기 스키마(`20260606_0001_mvp_schema`)부터
-    `StoreStatus` 어휘 넷과 정확히 같아, 이 승격은 `ValueError` 를 낼 수 없다(그 방어를
-    2026-08-06 에 걷었다).
+    `StoreStatus` 어휘 넷과 정확히 같아, 이 승격은 `ValueError` 를 낼 수 없다.
 
     컬럼 하나만 읽는 이유: 이 판정은 **저장 시점 불변식**이라 쓰기와 같은 트랜잭션·같은
     락 안이어야 하고, 매장을 엔티티로 재구성하면 깨진 `schedule` JSONB 라는 새 실패
