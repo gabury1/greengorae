@@ -1,4 +1,10 @@
-"""AirconService 단위 테스트 — 서비스 미구현(NotImplementedError) 상태에서 실패해야 함."""
+"""AirconService 의 생성·검증 규칙 11건 — 매장 존재 · 허브 소속 · 모델/프로토콜.
+
+사라지면 에어컨을 남의 매장 허브에 붙이거나 지원 안 하는 프로토콜로 만들어도 통과한다.
+
+NOTE 표제가 한동안 거짓이었다 — "미구현 상태에서 실패해야 함"은 착수 시점 문구이고,
+      `domain/services/device/aircon_service.py` 는 구현돼 있다(2026-08-07 감사).
+"""
 
 import pytest
 from datetime import datetime, timezone

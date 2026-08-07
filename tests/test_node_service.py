@@ -1,4 +1,10 @@
-"""NodeService 단위 테스트 — 서비스 미구현(NotImplementedError) 상태에서 실패해야 함."""
+"""NodeService 의 페어링 자격 판정 9건 — 존재 · 미배정 · 타입 일치 · 같은 매장.
+
+사라지면 이미 물린 노드를 다시 물리거나 타 매장 노드를 붙여도 통과한다.
+
+NOTE 표제가 한동안 거짓이었다 — "미구현 상태에서 실패해야 함"은 착수 시점 문구이고,
+      `domain/services/device/node_service.py` 는 구현돼 있다(2026-08-07 감사).
+"""
 
 import pytest
 from datetime import datetime, timezone

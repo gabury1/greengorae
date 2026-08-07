@@ -1,7 +1,12 @@
-"""추가 서비스 단위 테스트 — 서비스 미구현(NotImplementedError) 상태에서 실패해야 함.
+"""aircon·node·hub 서비스 테스트 셋이 안 덮는 메서드 9건.
 
-기존 test_aircon_service.py / test_node_service.py / test_hub_service.py에서
-다루지 않은 메서드를 보완하는 테스트.
+형제 셋(`test_aircon_service` · `test_node_service` · `test_hub_service`)의 빈틈을
+메우는 자리다. 사라지면 그 메서드들이 어디서도 안 재진다.
+
+NOTE **파일명이 "나머지"라 무엇을 지키는지 이름으로 안 보인다.** 어느 메서드가 여기에만
+      있는지는 파일을 열어야만 안다 — 형제 파일로 나눠 넣는 것이 옳지만 별건이다.
+NOTE 표제가 한동안 거짓이었다 — "미구현 상태에서 실패해야 함"은 착수 시점 문구다
+      (2026-08-07 감사).
 """
 
 import pytest
