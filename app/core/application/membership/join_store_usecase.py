@@ -30,7 +30,7 @@ from app.core.domain.models.member.store_invitation import InviteCode
 from app.core.domain.services.auth.session_token_service import SessionTokenService
 from app.core.domain.services.membership.membership_grant_service import MembershipGrantService
 from app.core.ports.contracts.session import SessionContextView, SessionMemberView, SessionStoreView
-from app.core.application.auth.result import SessionIssued
+from app.core.application.auth.result import SessionIssuedResult
 from app.core.ports.external.auth_token import TokenVerifier
 from app.core.ports.repositories.member_repository import MemberRepository
 from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository
@@ -66,7 +66,7 @@ class JoinStoreUsecase:
         self.invite_code_hash_secret = invite_code_hash_secret
         self.clock = clock
 
-    def execute(self, *, join_store_token: str, invite_code: str) -> SessionIssued:
+    def execute(self, *, join_store_token: str, invite_code: str) -> SessionIssuedResult:
         """연결 키를 소비해 매장에 합류하고, 그 소속으로 세션을 연다.
 
         1. 가입 토큰을 검증해 신뢰할 수 있는 회원 id 로 환원한다.
@@ -154,7 +154,7 @@ class JoinStoreUsecase:
 
         # 7 소셜 로그인·개발용 발급과 같은 모양으로 낸다.
         tokens = self.session_token_service.issue_session(context, now=now)
-        result = SessionIssued.of(context, tokens)
+        result = SessionIssuedResult.of(context, tokens)
 
         logger.info(
             "초대코드로 매장 합류",

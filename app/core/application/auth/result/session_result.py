@@ -3,8 +3,8 @@
 발급 흐름 셋(소셜 로그인 · 매장 합류 · 개발용 발급)이 같은 모양으로 낸다. 셋이 나눠 쓰므로
 한 유스케이스 파일 안이 아니라 이 갈래의 `result/` 에 둔다(`membership/result` 와 같은 선).
 
-- `SessionIssued` — 매장이 정해졌다. 토큰쌍 + 신원.
-- `StoreJoinRequired` — 아직 소속이 없다. 세션 대신 가입 토큰.
+- `SessionIssuedResult` — 매장이 정해졌다. 토큰쌍 + 신원.
+- `StoreJoinRequiredResult` — 아직 소속이 없다. 세션 대신 가입 토큰.
 - `TokenIssueResult` — 라우터가 둘을 갈라 다른 응답을 내기 위한 합.
 
 NOTE **여기는 `ports/contracts/session.py` 가 아니다**(2026-08-07 에 옮겼다). 그 파일은
@@ -19,7 +19,7 @@ from app.core.ports.contracts.session import SessionContextView, SessionTokens
 
 
 @dataclass(frozen=True)
-class SessionIssued:
+class SessionIssuedResult:
     """세션이 열렸다 — 매장이 정해진 상태의 결과."""
 
     member_id: UUID
@@ -30,7 +30,7 @@ class SessionIssued:
     refresh_token: str
 
     @classmethod
-    def of(cls, context: SessionContextView, tokens: SessionTokens) -> "SessionIssued":
+    def of(cls, context: SessionContextView, tokens: SessionTokens) -> "SessionIssuedResult":
         """통과한 컨텍스트와 발행된 토큰쌍을 한 결과로 합친다.
 
         도메인 발급기는 컨텍스트를 쥐지 않아 토큰 문자열만 돌려준다. 그 두 조각을 합치는 일이
@@ -49,11 +49,11 @@ class SessionIssued:
 
 
 @dataclass(frozen=True)
-class StoreJoinRequired:
+class StoreJoinRequiredResult:
     """아직 매장 소속이 없다 — 세션 대신 가입 토큰을 준다."""
 
     member_id: UUID
     join_store_token: str
 
 
-TokenIssueResult = SessionIssued | StoreJoinRequired
+TokenIssueResult = SessionIssuedResult | StoreJoinRequiredResult

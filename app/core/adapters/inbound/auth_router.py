@@ -2,8 +2,8 @@
 
 목적: 소셜 로그인·개발용 토큰 발급·매장 조인·토큰 리프레시·로그아웃·세션 조회를
 HTTP 요청으로 받아 해당 유스케이스 호출로 번역한다.
-핵심 책임: 라우팅·요청 파싱만 담당한다. 유스케이스가 낸 SessionIssued·
-StoreJoinRequired 같은 타입 결과를 응답 페이로드 모양으로 선언해 통과시키며,
+핵심 책임: 라우팅·요청 파싱만 담당한다. 유스케이스가 낸 SessionIssuedResult·
+StoreJoinRequiredResult 같은 타입 결과를 응답 페이로드 모양으로 선언해 통과시키며,
 업무 판정은 하나도 지지 않는다.
 주요 협력자: app.core.application 의 인증 유스케이스, inbound DTO
 (dto.auth_request/dto.auth_response), app.common.dependencies 의 DI 팩토리.
@@ -29,7 +29,7 @@ from app.core.adapters.inbound.dto.auth_request import (
     RefreshTokenRequest,
     SocialLoginRequest,
 )
-from app.core.application.auth.result import SessionIssued, StoreJoinRequired, TokenIssueResult
+from app.core.application.auth.result import SessionIssuedResult, StoreJoinRequiredResult, TokenIssueResult
 from app.core.adapters.inbound.dto.auth_response import (
     AuthMeEnvelope,
     DevAuthTokenEnvelope,
@@ -51,11 +51,11 @@ from app.core.application import (
 auth_router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-# 유스케이스는 이제 타입으로 결과를 돌려준다(SessionIssued / StoreJoinRequired).
+# 유스케이스는 이제 타입으로 결과를 돌려준다(SessionIssuedResult / StoreJoinRequiredResult).
 # 응답 JSON 모양은 그대로 유지하되, 그 변환을 여기서 한다 — 안쪽은 "없는 매장"의 값을
 # 지어내지 않고, 바깥 계약이 요구하는 None 채움은 경계에서 처리한다.
 def _social_login_payload(result: TokenIssueResult) -> SocialLoginResponse:
-    if isinstance(result, StoreJoinRequired):
+    if isinstance(result, StoreJoinRequiredResult):
         return SocialLoginResponse(
             member_id=str(result.member_id),
             store_id=None,
@@ -78,7 +78,7 @@ def _social_login_payload(result: TokenIssueResult) -> SocialLoginResponse:
     )
 
 
-def _session_payload(result: SessionIssued) -> dict:
+def _session_payload(result: SessionIssuedResult) -> dict:
     return {
         "member_id": str(result.member_id),
         "store_id": str(result.store_id),

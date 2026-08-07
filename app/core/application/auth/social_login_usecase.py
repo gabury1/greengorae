@@ -18,7 +18,7 @@ from app.common.clock import utc_now
 from app.common.error.app_exception import AppException
 from app.common.error.errorcode.auth_error_code import AuthErrorCode
 from app.core.domain.services.auth.session_token_service import SessionTokenService
-from app.core.application.auth.result import SessionIssued, StoreJoinRequired
+from app.core.application.auth.result import SessionIssuedResult, StoreJoinRequiredResult
 from app.core.domain.models.member.member import Member
 from app.core.ports.queries.session_queries import SessionQueries
 from app.core.ports.repositories.member_repository import MemberRepository
@@ -56,7 +56,7 @@ class SocialLoginUsecase:
         credential: str,
         raw_nonce: str | None = None,
         provider_client_id: str | None = None,
-    ) -> SessionIssued | StoreJoinRequired:
+    ) -> SessionIssuedResult | StoreJoinRequiredResult:
         """소셜 자격증명 한 장으로 로그인을 끝낸다 — 소속이 있으면 세션, 없으면 가입 토큰.
 
         1. 소셜 검증기 포트로 자격증명을 제공자 계정으로 환원한다.
@@ -73,7 +73,7 @@ class SocialLoginUsecase:
             raw_nonce: 제공자가 nonce 를 요구할 때만 있다. 없으면 검증기가 건너뛴다.
             provider_client_id: 제공자가 aud 대조를 요구할 때만 있다.
         Returns:
-            소속이 있으면 `SessionIssued`(토큰쌍 + 신원), 없으면 `StoreJoinRequired`
+            소속이 있으면 `SessionIssuedResult`(토큰쌍 + 신원), 없으면 `StoreJoinRequiredResult`
             (회원 id + 가입 토큰). 둘은 담는 값이 달라 한 형태로 합치지 않는다 — 합치면
             같은 dict 키를 공유하느라 `membership_status="none"` 같은 없는 상태값을
             지어내야 한다. HTTP 응답 모양으로 옮기는 것은 라우터 몫이다.
@@ -129,14 +129,14 @@ class SocialLoginUsecase:
 
         # 5 소속이 없는 것은 실패가 아니라 갈림길이다 — 가입 토큰만 주고 여기서 끝낸다.
         if context is None:
-            return StoreJoinRequired(
+            return StoreJoinRequiredResult(
                 member_id=member.id,
                 join_store_token=self.session_token_service.issue_join_store(member.id, now=self.clock()),
             )
 
         # 6 게이트·발급·refresh 행 교체가 이 한 문장 뒤에 있다(`SessionTokenService`).
         tokens = self.session_token_service.issue_session(context, now=self.clock())
-        result = SessionIssued.of(context, tokens)
+        result = SessionIssuedResult.of(context, tokens)
 
         logger.info(
             "로그인 성공",

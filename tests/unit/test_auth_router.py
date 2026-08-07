@@ -4,7 +4,7 @@ from uuid import UUID
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.core.application.auth.result import SessionIssued, StoreJoinRequired
+from app.core.application.auth.result import SessionIssuedResult, StoreJoinRequiredResult
 from app.common.dependencies import (
     resolve_mobile_session_usecase,
     get_dev_auth_token_usecase,
@@ -46,7 +46,7 @@ class FakeSocialLoginUsecase:
                 provider_client_id=provider_client_id,
             )
         )
-        return StoreJoinRequired(member_id=MEMBER_ID, join_store_token="join-token")
+        return StoreJoinRequiredResult(member_id=MEMBER_ID, join_store_token="join-token")
 
 
 class FailingSocialLoginUsecase:
@@ -80,7 +80,7 @@ class FakeJoinStoreUsecase:
 
     def execute(self, join_store_token, invite_code):
         self.calls.append(SimpleNamespace(join_store_token=join_store_token, invite_code=invite_code))
-        return SessionIssued(
+        return SessionIssuedResult(
             member_id=MEMBER_ID,
             store_id=STORE_ID,
             store_role="owner",
@@ -146,7 +146,7 @@ class FakeDevAuthTokenUsecase:
 
     def execute(self, member_id=None, store_id=None):
         self.calls.append(SimpleNamespace(member_id=member_id, store_id=store_id))
-        return SessionIssued(
+        return SessionIssuedResult(
             member_id=MEMBER_ID,
             store_id=STORE_ID,
             store_role="owner",

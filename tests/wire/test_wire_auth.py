@@ -1,7 +1,7 @@
 """auth_router 6개 엔드포인트의 wire 스냅샷.
 
 토큰을 발급하는 유스케이스 셋(소셜 로그인·개발용 발급·매장 가입)은 이제 **타입**으로 결과를
-돌려주고(`SessionIssued` / `StoreJoinRequired`), 라우터가 응답 모양으로 옮긴 뒤 success()로 감싼다.
+돌려주고(`SessionIssuedResult` / `StoreJoinRequiredResult`), 라우터가 응답 모양으로 옮긴 뒤 success()로 감싼다.
 나머지는 여전히 plain dict다.
 `response_model=SocialLoginEnvelope` 같은 선언이 붙어 있지만 success()가 JSONResponse를
 직접 반환하므로 그 스키마는 런타임에 돌지 않는다 — 그래서 실제 나가는 키 순서는
@@ -19,7 +19,7 @@ from app.common.dependencies import (
     get_social_login_usecase,
 )
 from app.common.error import AppException, AuthErrorCode
-from app.core.application.auth.result import SessionIssued, StoreJoinRequired
+from app.core.application.auth.result import SessionIssuedResult, StoreJoinRequiredResult
 
 from tests.wire.conftest import MEMBER_ID, MOBILE_SESSION, STORE_ID, assert_wire, stub
 
@@ -29,7 +29,7 @@ def test_wire_auth_social_login_requires_store_invite(wire_app, client):
     stub(
         wire_app,
         get_social_login_usecase,
-        StoreJoinRequired(member_id=MEMBER_ID, join_store_token="join-store-token"),
+        StoreJoinRequiredResult(member_id=MEMBER_ID, join_store_token="join-store-token"),
     )
 
     response = client.post(
@@ -44,7 +44,7 @@ def test_wire_auth_social_login_logged_in(wire_app, client):
     stub(
         wire_app,
         get_social_login_usecase,
-        SessionIssued(
+        SessionIssuedResult(
             member_id=MEMBER_ID,
             store_id=STORE_ID,
             store_role="owner",
@@ -66,7 +66,7 @@ def test_wire_auth_dev_token(wire_app, client):
     stub(
         wire_app,
         get_dev_auth_token_usecase,
-        SessionIssued(
+        SessionIssuedResult(
             member_id=MEMBER_ID,
             store_id=STORE_ID,
             store_role="owner",
@@ -85,7 +85,7 @@ def test_wire_auth_join_store(wire_app, client):
     stub(
         wire_app,
         get_join_store_usecase,
-        SessionIssued(
+        SessionIssuedResult(
             member_id=MEMBER_ID,
             store_id=STORE_ID,
             store_role="owner",

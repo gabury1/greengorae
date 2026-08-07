@@ -1,11 +1,11 @@
 from app.core.application.auth.result.session_result import (
-    SessionIssued,
-    StoreJoinRequired,
+    SessionIssuedResult,
+    StoreJoinRequiredResult,
     TokenIssueResult,
 )
 
 __all__ = [
-    "SessionIssued",
-    "StoreJoinRequired",
+    "SessionIssuedResult",
+    "StoreJoinRequiredResult",
     "TokenIssueResult",
 ]

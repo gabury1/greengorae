@@ -37,7 +37,7 @@ from app.core.ports.external.auth_token import (
     JoinStoreTokenClaims,
     RefreshTokenClaims,
 )
-from app.core.application.auth.result import SessionIssued, StoreJoinRequired
+from app.core.application.auth.result import SessionIssuedResult, StoreJoinRequiredResult
 from app.core.domain.models.member.member import Member, OauthProvider
 from app.core.domain.models.member.membership import Membership
 from app.core.ports.external.social_auth import SocialAccount, SocialCredential
@@ -382,7 +382,7 @@ def test_social_login_with_active_membership_issues_session_tokens_and_persists_
     assert registered.name == "Tempio Member"
     assert registered.created_at == NOW
     assert repo.context_calls == [MEMBER_ID]
-    assert result == SessionIssued(
+    assert result == SessionIssuedResult(
         member_id=MEMBER_ID,
         store_id=STORE_ID,
         store_role="owner",
@@ -462,7 +462,7 @@ def test_social_login_without_membership_returns_join_store_token_only():
 
     # 매장 소속이 없으면 세션이 아니라 가입 토큰 — 타입이 그 사실을 담는다.
     # 전에는 두 결과가 같은 dict 를 공유해 `membership_status="none"` 을 지어내야 했다.
-    assert result == StoreJoinRequired(member_id=MEMBER_ID, join_store_token="join-1")
+    assert result == StoreJoinRequiredResult(member_id=MEMBER_ID, join_store_token="join-1")
     assert tokens.join_store_claims == [JoinStoreTokenClaims(MEMBER_ID, NOW + timedelta(minutes=10))]
     assert tokens.access_claims == []
     assert tokens.refresh_claims == []
@@ -660,7 +660,7 @@ def test_dev_auth_token_issues_session_for_existing_active_membership():
     result = usecase.execute(member_id=MEMBER_ID, store_id=STORE_ID)
 
     assert repo.context_by_store_calls == [(MEMBER_ID, STORE_ID)]
-    assert result == SessionIssued(
+    assert result == SessionIssuedResult(
         member_id=MEMBER_ID,
         store_id=STORE_ID,
         store_role="owner",

@@ -25,7 +25,7 @@ import pytest
 from app.common.error import AppException, AuthErrorCode, MembershipErrorCode
 from app.core.application.membership.join_store_usecase import JoinStoreUsecase
 from app.core.ports.contracts.session import SessionTokens
-from app.core.application.auth.result import SessionIssued
+from app.core.application.auth.result import SessionIssuedResult
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.member import Member
@@ -244,7 +244,7 @@ def test_happy_path_marks_used_grants_membership_and_returns_the_joined_store():
     ]
     # 반환은 **이 유스케이스가 소유하는 결과**다(2026-08-06). 포트 계약 `SessionContextView` 를
     # 손으로 조립해 내던 자리라, 그 되돌아감을 여기서 잠근다.
-    assert isinstance(redeemed, SessionIssued)
+    assert isinstance(redeemed, SessionIssuedResult)
     # 반환은 방금 읽은 매장·회원 + 방금 만든 소속으로 조립한다 — 재조회로 미루면 회원이
     # 여러 매장에 활성일 때 "어느 매장에 합류했나"가 흔들린다.
     assert redeemed.store_id == STORE_ID

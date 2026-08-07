@@ -6,7 +6,7 @@
 - `SessionTokens` — 도메인 발급기가 만든 토큰쌍. 신원은 안 담는다(발행자가 컨텍스트를 안 쥔다).
 - `SessionMemberView` · `SessionStoreView` · `SessionContextView` — 세션 허용 판정의 입력.
 
-NOTE **발급 결과는 여기 없다**(2026-08-07 에 옮겼다). `SessionIssued`·`StoreJoinRequired` 는
+NOTE **발급 결과는 여기 없다**(2026-08-07 에 옮겼다). `SessionIssuedResult`·`StoreJoinRequiredResult` 는
 유스케이스가 **만들어 채널 밖으로 내는** 모양이라 응용이 소유한다(부품 카탈로그 §2) —
 `app/core/application/auth/result/session_result.py`.
 """
