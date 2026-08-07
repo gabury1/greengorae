@@ -108,65 +108,13 @@ class TestSensorReportFromMqttPayload:
 
 
 # ---------------------------------------------------------------------------
-# mqtt_subscriber 수신 시 hub_id / node_id 정규화
+# mqtt_subscriber 수신 시 hub_id / node_id 정규화, MQTT publisher 발행 토픽 형식
+#
+# 실물(MqttSubscriber._handle_message / MqttPublisher.publish_commands)을 태우는
+# 테스트로 옮겼다:
+#   - tests/unit/test_mqtt_subscriber_hub_status.py
+#       test_firmware_hub_id_normalized_via_report_callback
+#       test_firmware_node_id_normalized_via_report_callback
+#   - tests/unit/test_mqtt_publisher_topic_format.py
+#       TestMqttPublisherTopicFormat.test_publish_topic_uses_firmware_format
 # ---------------------------------------------------------------------------
-
-
-class TestMqttSubscriberNormalization:
-    """MqttSubscriber가 토픽에서 추출한 hub_id와 payload의 node_id를 canonical MAC으로
-    정규화한 후 SensorReport를 생성하는지 검증한다.
-
-    실제 MQTT 연결 없이 SensorReport.from_mqtt_payload 경계에서 확인한다 —
-    subscriber의 정규화 로직은 from_mqtt_payload를 호출하기 전에 canonical_mac을
-    적용하도록 구현되어야 한다.
-    """
-
-    def test_firmware_hub_id_normalized_in_report(self):
-        """토픽에서 나온 펌웨어 형식 hub_id 'aabbccddee01' → canonical 'AA:BB:CC:DD:EE:01'"""
-        # subscriber는 canonical_mac(hub_id_from_topic)을 from_mqtt_payload에 넘겨야 한다.
-        # 여기서는 SensorReport 필드가 canonical임을 직접 확인한다.
-        hub_id_from_topic = "aabbccddee01"  # 펌웨어 토픽 형식
-        payload = {
-            "node_id": "aa:bb:cc:dd:ee:11",
-            "node_type": "sensor",
-            "temperature": 25.0,
-        }
-        # canonical_mac을 적용한 후 from_mqtt_payload 호출 (subscriber 내부 흐름)
-        canonical = canonical_mac(hub_id_from_topic)
-        report = SensorReport.from_mqtt_payload(canonical, payload)
-        assert report.hub_id == "AA:BB:CC:DD:EE:01"
-
-    def test_firmware_node_id_normalized_in_report(self):
-        """payload의 node_id 'aa:bb:cc:dd:ee:11' → canonical 'AA:BB:CC:DD:EE:11'"""
-        payload = {
-            "node_id": "aa:bb:cc:dd:ee:11",
-            "node_type": "sensor",
-            "temperature": 25.0,
-        }
-        # subscriber는 payload의 node_id도 canonical_mac으로 정규화해야 한다.
-        if "node_id" in payload:
-            payload = {**payload, "node_id": canonical_mac(payload["node_id"])}
-        report = SensorReport.from_mqtt_payload("AA:BB:CC:DD:EE:01", payload)
-        assert report.node_id == "AA:BB:CC:DD:EE:11"
-
-
-# ---------------------------------------------------------------------------
-# MQTT publisher — 발행 토픽이 펌웨어 형식인지 검증
-# ---------------------------------------------------------------------------
-
-
-class TestMqttPublisherTopicFormat:
-    """CommandEnvelope.hub_id가 canonical MAC일 때 발행 토픽이
-    tempio/{topic_hub_id}/commands 형식이 되어야 한다.
-    """
-
-    def test_publish_topic_uses_firmware_format(self):
-        """canonical MAC 'AA:BB:CC:DD:EE:01' → 토픽 'tempio/aabbccddee01/commands'"""
-        from app.common.constants import MQTT_TOPIC_COMMANDS_TEMPLATE
-
-        hub_id_canonical = "AA:BB:CC:DD:EE:01"
-        # publisher가 topic_hub_id를 사용해야 하므로, 기대 토픽을 검증한다.
-        expected_topic = f"tempio/{topic_hub_id(hub_id_canonical)}/commands"
-        assert expected_topic == "tempio/aabbccddee01/commands"
-        # MQTT_TOPIC_COMMANDS_TEMPLATE 상수가 아직 {hub_id} placeholder인지 확인
-        assert "{hub_id}" in MQTT_TOPIC_COMMANDS_TEMPLATE

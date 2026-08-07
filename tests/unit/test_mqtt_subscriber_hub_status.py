@@ -147,6 +147,42 @@ async def test_sensor_report_still_delegates_to_report_callback():
 
 
 @pytest.mark.asyncio
+async def test_firmware_hub_id_normalized_via_report_callback():
+    """토픽의 펌웨어 형식 hub_id('aabbccddee01')가 콜백에 도달한 SensorReport에서는
+    canonical('AA:BB:CC:DD:EE:01')이어야 한다 — _handle_message를 실제로 태워 확인한다.
+    """
+    sub = MqttSubscriber()
+    reports: list = []
+    sub.on_report(reports.append)
+
+    msg = _message(
+        "tempio/aabbccddee01/report",
+        {"node_id": "AA:BB:CC:DD:EE:11", "node_type": "sensor", "temperature": 25.0},
+    )
+    await sub._handle_message(msg)
+
+    assert reports[0].hub_id == "AA:BB:CC:DD:EE:01"
+
+
+@pytest.mark.asyncio
+async def test_firmware_node_id_normalized_via_report_callback():
+    """payload의 펌웨어 형식 node_id('aa:bb:cc:dd:ee:12')가 콜백에 도달한 SensorReport에서는
+    canonical('AA:BB:CC:DD:EE:12')이어야 한다 — _handle_message를 실제로 태워 확인한다.
+    """
+    sub = MqttSubscriber()
+    reports: list = []
+    sub.on_report(reports.append)
+
+    msg = _message(
+        "tempio/aabbccddee01/report",
+        {"node_id": "aa:bb:cc:dd:ee:12", "node_type": "sensor", "temperature": 25.0},
+    )
+    await sub._handle_message(msg)
+
+    assert reports[0].node_id == "AA:BB:CC:DD:EE:12"
+
+
+@pytest.mark.asyncio
 async def test_malformed_json_does_not_raise():
     """깨진 payload는 ERROR 로그로 흡수되고 루프는 계속된다."""
     sub = MqttSubscriber()
