@@ -3,7 +3,6 @@
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.application.auth.dev_auth_token_usecase import DevAuthTokenUsecase
 from app.core.application.auth.resolve_session_usecases import ResolveMobileSessionUsecase
-from app.core.application.auth.join_store_usecase import JoinStoreUsecase
 from app.core.application.auth.logout_usecase import LogoutUsecase
 from app.core.application.auth.refresh_token_usecase import RefreshTokenUsecase
 from app.core.application.auth.social_login_usecase import SocialLoginUsecase
@@ -14,7 +13,6 @@ __all__ = [
     "MobileSession",
     "DevAuthTokenUsecase",
     "ResolveMobileSessionUsecase",
-    "JoinStoreUsecase",
     "LogoutUsecase",
     "RefreshTokenUsecase",
     "SocialLoginUsecase",

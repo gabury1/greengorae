@@ -122,7 +122,6 @@ from app.core.application import (
     LogoutUsecase,
     ManualControlUsecase,
     PairNodesWithAirconUsecase,
-    RedeemStoreInvitationUsecase,
     RefreshTokenUsecase,
     RegisterHubUsecase,
     RevokeStoreInvitationUsecase,
@@ -406,16 +405,6 @@ def build_app_container(settings: Settings) -> AppContainer:
     # owner 이전·초대 소비)이 같은 인스턴스를 나눠 쓴다 — 규칙이 한 벌이어야 하기 때문이다.
     # 경계는 안 연다(그 서비스 docstring) — 부르는 셋이 각자 UoW 를 쥔다.
     membership_grant_service = MembershipGrantService(membership_repository)
-    # 소비 트랜잭션(초대 소진 + 소속 부여). 순서·조회·판정과 UoW 경계는 유즈케이스가 쥔다.
-    # 소속 부여의 신규·멱등·재활성 갈래만 `MembershipGrantService.grant` 로 위임한다.
-    redeem_store_invitation_usecase = RedeemStoreInvitationUsecase(
-        store_invitation_repository,
-        store_repo,
-        member_repository,
-        membership_grant_service,
-        unit_of_work,
-        invite_code_hash_secret=settings.invite_code_hash_secret,
-    )
 
     subscriber.on_report(report_service.process_report)
     subscriber.on_ack(command_service.process_ack)
@@ -454,10 +443,16 @@ def build_app_container(settings: Settings) -> AppContainer:
             session_token_service,
             enabled=settings.enable_dev_auth_token,
         ),
+        # 연결 키 소비(소진 + 소속 부여)와 세션 발급이 한 유스케이스다. UoW 경계는 여기가 쥔다.
         join_store_usecase=JoinStoreUsecase(
-            redeem_store_invitation_usecase,
+            store_invitation_repository,
+            store_repo,
+            member_repository,
+            membership_grant_service,
+            unit_of_work,
             auth_token_service,
             session_token_service,
+            invite_code_hash_secret=settings.invite_code_hash_secret,
         ),
         refresh_token_usecase=RefreshTokenUsecase(
             refresh_token_repository,

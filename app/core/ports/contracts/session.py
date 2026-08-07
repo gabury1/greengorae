@@ -60,6 +60,26 @@ class SessionIssued:
     access_token: str
     refresh_token: str
 
+    @classmethod
+    def of(cls, context: "SessionContextView", tokens: "SessionTokens") -> "SessionIssued":
+        """통과한 컨텍스트와 발행된 토큰쌍을 한 결과로 합친다.
+
+        도메인 발급기는 컨텍스트를 쥐지 않아 토큰 문자열만 돌려준다. 그 두 조각을 합치는 일이
+        발급 흐름 셋(소셜 로그인·매장 합류·개발용 발급)에 똑같이 필요하다 — 각자 적으면
+        어느 필드를 싣는지가 갈린다. 합치는 자리가 **결과 자신**인 이유는 셋 다 이 파일 안에
+        있어 밖을 안 봐도 되기 때문이다.
+
+        판정은 없다 — "이 세션을 열어도 되는가"는 도메인 서비스가 이미 걸렀다.
+        """
+        return cls(
+            member_id=context.member.id,
+            store_id=context.store.id,
+            store_role=context.membership.store_role,
+            membership_status=context.membership.status,
+            access_token=tokens.access_token,
+            refresh_token=tokens.refresh_token,
+        )
+
 
 @dataclass(frozen=True)
 class StoreJoinRequired:

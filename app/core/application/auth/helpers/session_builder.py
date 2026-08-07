@@ -6,7 +6,6 @@
 """
 
 from app.core.domain.models.auth.values.session import MobileSession
-from app.core.ports.contracts.session import SessionIssued, SessionTokens
 from app.core.ports.contracts.session import SessionContextView
 
 
@@ -40,26 +39,6 @@ def auth_me_data(context: SessionContextView) -> dict:
     }
 
 
-def session_issued(context: SessionContextView, tokens: SessionTokens) -> SessionIssued:
-    """발행된 토큰쌍에 컨텍스트의 신원·매장을 얹어 채널 밖으로 나갈 결과를 만든다.
-
-    도메인 발급기는 컨텍스트를 쥐지 않아 토큰 문자열만 돌려준다. 그 두 조각을 합치는 일이
-    발급 흐름 셋에 똑같이 필요해서 여기 모았다 — 각자 적으면 어느 필드를 싣는지가 갈린다.
-
-    Args:
-        context: 세션 허용 판정을 이미 통과한 멤버십 컨텍스트.
-        tokens: 도메인 발급기가 만든 access/refresh 토큰쌍.
-    Returns:
-        라우터가 응답 본문으로 옮길 결과.
-    """
-    return SessionIssued(
-        member_id=context.member.id,
-        store_id=context.store.id,
-        store_role=context.membership.store_role,
-        membership_status=context.membership.status,
-        access_token=tokens.access_token,
-        refresh_token=tokens.refresh_token,
-    )
 
 
 def build_current_session(context: SessionContextView) -> MobileSession:

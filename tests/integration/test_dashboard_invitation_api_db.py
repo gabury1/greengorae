@@ -28,7 +28,6 @@ from __future__ import annotations
 import hmac
 import threading
 import time
-from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
@@ -61,9 +60,8 @@ from app.core.domain.services.membership.membership_grant_service import Members
 from app.core.domain.services.membership.store_invitation_issue_service import (
     StoreInvitationIssueService,
 )
-from app.core.application.membership.redeem_store_invitation_usecase import (
-    RedeemStoreInvitationUsecase,
-)
+from app.core.application.membership.join_store_usecase import JoinStoreUsecase
+from app.core.ports.contracts.session import SessionTokens
 from app.core.application.membership.create_store_invitation_usecase import (
     CreateStoreInvitationUsecase,
 )
@@ -163,19 +161,34 @@ def _wiring():
     )
 
 
-def _make_redeem() -> RedeemStoreInvitationUsecase:
-    """연결 키 **소비** 트랜잭션. 구 `PostgresStoreInvitationRepository.redeem` 의 자리다.
+class _FixedClaims:
+    """가입 토큰 대역 — 위조·만료 판정은 어댑터 뒤 일이라 이 그물이 재는 것이 아니다."""
 
-    조인 토큰·토큰 서비스는 `JoinStoreUsecase` 의 일이고 여기서는 안 쓴다 — 그래서 소비만
-    직접 태울 수 있다(그 분리가 이 usecase 를 따로 둔 이유이기도 하다).
-    """
+    def __init__(self, member_id):
+        self.member_id = member_id
+
+    def verify_join_store_token(self, token):
+        return self
+
+
+class _StubSessionTokens:
+    """세션 발급 대역 — 이 파일이 재는 것은 실 DB 위의 **소비 트랜잭션**이다."""
+
+    def issue_session(self, context, *, now):
+        return SessionTokens(access_token="access", refresh_token="refresh")
+
+
+def _make_redeem(member_id=None) -> JoinStoreUsecase:
+    """연결 키 소비 + 세션 발급. 소비 트랜잭션이 실 DB 위에서 도는지가 이 그물의 대상이다."""
     invitation_repo, store_repo, _queries, member_repo, membership_repo, uow = _wiring()
-    return RedeemStoreInvitationUsecase(
+    return JoinStoreUsecase(
         invitation_repo,
         store_repo,
         member_repo,
         MembershipGrantService(membership_repo),
         uow,
+        _FixedClaims(member_id if member_id is not None else _CONSUMER_MEMBER_ID),
+        _StubSessionTokens(),
         invite_code_hash_secret=INVITE_SECRET,
     )
 
@@ -317,7 +330,7 @@ def test_i2b_rate_limited_reissue_leaves_the_previous_key_alive(engine):
     # (2) 사용자가 보는 것 — 그 키로 아직 합류할 수 있다. 저장 상태보다 이쪽이 계약이다.
     with engine.begin() as conn:
         _seed_member(conn, _CONSUMER_MEMBER_ID)
-    redeemed = _make_redeem().execute(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
+    redeemed = _make_redeem(_CONSUMER_MEMBER_ID).execute(join_store_token="t", invite_code=key)
     assert redeemed.store_id == _STORE_ID
 
 
@@ -332,11 +345,11 @@ def test_i3_existing_owner_can_issue_and_add_another_owner(engine):
     with engine.begin() as conn:
         _seed_member(conn, _CONSUMER_MEMBER_ID)
 
-    redeemed = _make_redeem().execute(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
+    redeemed = _make_redeem(_CONSUMER_MEMBER_ID).execute(join_store_token="t", invite_code=key)
 
     assert redeemed.store_id == _OWNER_STORE_ID
-    assert redeemed.membership.member_id == _CONSUMER_MEMBER_ID
-    assert redeemed.membership.store_role == "owner"
+    assert redeemed.member_id == _CONSUMER_MEMBER_ID
+    assert redeemed.store_role == "owner"
     with engine.connect() as conn:
         roles = (
             conn.execute(
@@ -534,7 +547,7 @@ def test_i4e_deleted_invite_cannot_create_membership(engine):
         _seed_member(conn, _CONSUMER_MEMBER_ID)
 
     with pytest.raises(AppException) as exc_info:
-        _make_redeem().execute(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
+        _make_redeem(_CONSUMER_MEMBER_ID).execute(join_store_token="t", invite_code=key)
 
     assert exc_info.value.error_code == MembershipErrorCode.INVITE_REVOKED
     with engine.connect() as conn:
@@ -580,14 +593,13 @@ def test_i5_onboarding_store_consumption_creates_membership(engine):
     with engine.begin() as conn:
         _seed_member(conn, _CONSUMER_MEMBER_ID)
 
-    redeemed = _make_redeem().execute(
-        code=issued.connection_key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc)
+    redeemed = _make_redeem(_CONSUMER_MEMBER_ID).execute(
+        join_store_token="t", invite_code=issued.connection_key
     )
 
     assert redeemed.store_id == _STORE_ID
-    assert redeemed.store_status == "ONBOARDING"
-    assert redeemed.membership.store_role == "owner"
-    assert redeemed.membership.status == "active"
+    assert redeemed.store_role == "owner"
+    assert redeemed.membership_status == "active"
 
 
 def test_i7_staff_invite_on_onboarding_store_is_consumable(engine):
@@ -607,14 +619,11 @@ def test_i7_staff_invite_on_onboarding_store_is_consumable(engine):
             {"id": uuid4(), "s": _STORE_ID, "h": _hash_key(staff_key)},
         )
 
-    redeemed = _make_redeem().execute(
-        code=staff_key, member_id=_STAFF_MEMBER_ID, now=datetime.now(timezone.utc)
-    )
+    redeemed = _make_redeem(_STAFF_MEMBER_ID).execute(join_store_token="t", invite_code=staff_key)
 
     assert redeemed.store_id == _STORE_ID
-    assert redeemed.store_status == "ONBOARDING"
-    assert redeemed.membership.store_role == "staff"
-    assert redeemed.membership.status == "active"
+    assert redeemed.store_role == "staff"
+    assert redeemed.membership_status == "active"
 
 
 def test_i8_archived_store_issuance_returns_409_not_connectable(engine):
@@ -674,7 +683,7 @@ def test_i9_used_invitation_maps_to_already_used(engine):
         )
 
     with pytest.raises(AppException) as exc_info:
-        _make_redeem().execute(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
+        _make_redeem(_CONSUMER_MEMBER_ID).execute(join_store_token="t", invite_code=key)
 
     assert exc_info.value.error_code == MembershipErrorCode.INVITE_ALREADY_USED
 
@@ -696,7 +705,7 @@ def test_i10_expired_invitation_maps_to_expired(engine):
         )
 
     with pytest.raises(AppException) as exc_info:
-        _make_redeem().execute(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
+        _make_redeem(_CONSUMER_MEMBER_ID).execute(join_store_token="t", invite_code=key)
 
     assert exc_info.value.error_code == MembershipErrorCode.INVITE_EXPIRED
 
@@ -719,7 +728,7 @@ def test_i11_invitation_on_archived_store_maps_to_store_not_active(engine):
         )
 
     with pytest.raises(AppException) as exc_info:
-        _make_redeem().execute(code=key, member_id=_CONSUMER_MEMBER_ID, now=datetime.now(timezone.utc))
+        _make_redeem(_CONSUMER_MEMBER_ID).execute(join_store_token="t", invite_code=key)
 
     assert exc_info.value.error_code == AuthErrorCode.STORE_NOT_ACTIVE
 
@@ -745,7 +754,7 @@ def test_i12_suspended_member_maps_to_member_not_allowed(engine):
         )
 
     with pytest.raises(AppException) as exc_info:
-        _make_redeem().execute(code=key, member_id=_SUSPENDED_MEMBER_ID, now=datetime.now(timezone.utc))
+        _make_redeem(_SUSPENDED_MEMBER_ID).execute(join_store_token="t", invite_code=key)
 
     assert exc_info.value.error_code == AuthErrorCode.MEMBER_NOT_ALLOWED
 
@@ -769,10 +778,10 @@ def test_i13_member_with_active_store_can_join_another_store(engine):
             {"id": uuid4(), "s": _STORE_ID, "h": _hash_key(key)},
         )
 
-    redeemed = _make_redeem().execute(code=key, member_id=_OWNER_MEMBER_ID, now=datetime.now(timezone.utc))
+    redeemed = _make_redeem(_OWNER_MEMBER_ID).execute(join_store_token="t", invite_code=key)
 
     assert redeemed.membership.store_id == _STORE_ID
-    assert redeemed.membership.status == "active"
+    assert redeemed.membership_status == "active"
     # 기존 매장 소속이 밀려나지 않고 둘 다 active 로 남는지까지 확인한다.
     with engine.begin() as conn:
         active_store_ids = {
@@ -832,10 +841,10 @@ def test_i14_rejoin_same_store_reactivates_the_archived_membership(engine):
             {"id": uuid4(), "s": _STORE_ID, "h": _hash_key(key)},
         )
 
-    redeemed = _make_redeem().execute(code=key, member_id=_REJOIN_MEMBER_ID, now=datetime.now(timezone.utc))
+    redeemed = _make_redeem(_REJOIN_MEMBER_ID).execute(join_store_token="t", invite_code=key)
 
-    assert redeemed.membership.status == "active"
-    assert redeemed.membership.store_role == "staff"
+    assert redeemed.membership_status == "active"
+    assert redeemed.store_role == "staff"
     with engine.connect() as conn:
         rows = (
             conn.execute(
@@ -1174,17 +1183,19 @@ def test_i19_redeem_holds_one_connection_at_a_time(engine):
     key = issue_res.json()["data"]["connection_key"]
 
     invitation_repo, store_repo, _queries, member_repo, membership_repo, uow = _wiring_on(engine)
-    usecase = RedeemStoreInvitationUsecase(
+    usecase = JoinStoreUsecase(
         invitation_repo,
         store_repo,
         member_repo,
         MembershipGrantService(membership_repo),
         uow,
+        _FixedClaims(_MEMBER_ID),
+        _StubSessionTokens(),
         invite_code_hash_secret=INVITE_SECRET,
     )
 
     with _PeakCheckouts(engine) as peak:
-        usecase.execute(code=key, member_id=_MEMBER_ID, now=datetime.now(timezone.utc))
+        usecase.execute(join_store_token="t", invite_code=key)
 
     assert peak.peak == 1, f"소비 하나가 커넥션을 {peak.peak}개 동시에 쥐었다"
 
@@ -1227,9 +1238,7 @@ def test_i20_a_failed_grant_does_not_burn_the_invitation(engine):
         )
 
     with pytest.raises(AppException) as exc_info:
-        _make_redeem().execute(
-            code=conflicting_key, member_id=_OWNER_MEMBER_ID, now=datetime.now(timezone.utc)
-        )
+        _make_redeem(_OWNER_MEMBER_ID).execute(join_store_token="t", invite_code=conflicting_key)
 
     assert exc_info.value.error_code == MembershipErrorCode.LAST_OWNER_FORBIDDEN
     with engine.connect() as conn:
@@ -1250,7 +1259,5 @@ def test_i20_a_failed_grant_does_not_burn_the_invitation(engine):
     # 키가 안 탔다는 것의 의미: 역할 충돌이 없는 회원은 그 키로 지금도 합류할 수 있다.
     with engine.begin() as conn:
         _seed_member(conn, _STAFF_MEMBER_ID)
-    redeemed = _make_redeem().execute(
-        code=conflicting_key, member_id=_STAFF_MEMBER_ID, now=datetime.now(timezone.utc)
-    )
-    assert redeemed.membership.store_role == "staff"
+    redeemed = _make_redeem(_STAFF_MEMBER_ID).execute(join_store_token="t", invite_code=conflicting_key)
+    assert redeemed.store_role == "staff"

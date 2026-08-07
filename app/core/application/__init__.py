@@ -11,7 +11,6 @@ from app.core.application.auth import (
     MobileSession,
     DevAuthTokenUsecase,
     ResolveMobileSessionUsecase,
-    JoinStoreUsecase,
     LogoutUsecase,
     RefreshTokenUsecase,
     SocialLoginUsecase,
@@ -53,11 +52,11 @@ from app.core.application.member import (
     UpdateMemberUsecase,
 )
 from app.core.application.membership import (
+    JoinStoreUsecase,
     ArchiveMembershipUsecase,
     CreateMembershipUsecase,
     CreateStoreInvitationUsecase,
     ListMembershipsUsecase,
-    RedeemStoreInvitationUsecase,
     RevokeStoreInvitationUsecase,
     TransferStoreOwnerUsecase,
     UpdateMembershipUsecase,
@@ -119,7 +118,6 @@ __all__ = [
     "GetStoreSettingsUsecase",
     "HubStatusUsecase",
     "JoinStoreUsecase",
-    "RedeemStoreInvitationUsecase",
     "LogoutUsecase",
     "ManualControlUsecase",
     "PairNodesWithAirconUsecase",

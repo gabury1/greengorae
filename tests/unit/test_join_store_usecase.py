@@ -1,4 +1,4 @@
-"""연결 키 **소비** 유스케이스 단위 테스트.
+"""매장 합류 유스케이스 단위 테스트 — 연결 키 소비 + 세션 발급.
 
 **왜 이 파일이 생겼나**(2026-08-02). 소비 규칙이 전에는 원자 `StoreInvitationRepository.redeem`
 의 SELECT `WHERE` 절에 있었고, 그래서 그것을 재는 그물이 어댑터 단위 테스트와 실 DB 통합
@@ -23,10 +23,8 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.common.error import AppException, AuthErrorCode, MembershipErrorCode
-from app.core.application.membership.redeem_store_invitation_usecase import (
-    RedeemStoreInvitationUsecase,
-    StoreInvitationRedeemedResult,
-)
+from app.core.application.membership.join_store_usecase import JoinStoreUsecase
+from app.core.ports.contracts.session import SessionIssued, SessionTokens
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.member import Member
@@ -40,6 +38,7 @@ from app.core.domain.services.membership.membership_grant_service import Members
 SECRET = "test-invite-secret"
 NOW = datetime(2026, 7, 9, tzinfo=timezone.utc)
 CODE = "ABCD1234"
+JOIN_TOKEN = "join-store-token"
 MEMBER_ID = UUID("33333333-3333-7333-8333-333333333333")
 STORE_ID = UUID("22222222-2222-7222-8222-222222222222")
 
@@ -164,6 +163,32 @@ class FakeMembershipRepository:
         return entity
 
 
+class FakeTokenVerifier:
+    """가입 토큰 대역 — 위조·만료 판정은 어댑터 뒤 일이라 여기서 재지 않는다."""
+
+    def __init__(self, member_id=MEMBER_ID):
+        self.member_id = member_id
+        self.calls = []
+
+    def verify_join_store_token(self, token):
+        self.calls.append(token)
+        return type("Claims", (), {"member_id": self.member_id})()
+
+
+class FakeSessionTokenService:
+    """세션 발급 대역 — 발급 게이트는 `SessionTokenService` 단위 테스트가 잰다.
+
+    여기서 재는 것은 **합류가 끝난 컨텍스트가 그대로 발급기에 넘어가는가** 하나다.
+    """
+
+    def __init__(self):
+        self.calls = []
+
+    def issue_session(self, context, *, now):
+        self.calls.append((context, now))
+        return SessionTokens(access_token="access", refresh_token="refresh")
+
+
 def _usecase(*, invitation=None, store=None, member=None):
     """유스케이스를 실제 부여 서비스와 함께 세운다 — 대역으로 가르지 않는다.
 
@@ -176,19 +201,22 @@ def _usecase(*, invitation=None, store=None, member=None):
     uow = FakeUnitOfWork()
     invitation_repo = FakeStoreInvitationRepository(invitation)
     membership_repo = FakeMembershipRepository()
-    usecase = RedeemStoreInvitationUsecase(
+    usecase = JoinStoreUsecase(
         invitation_repo,
         FakeStoreRepository(store),
         FakeMemberRepository(member),
         MembershipGrantService(membership_repo),
         uow,
+        FakeTokenVerifier(),
+        FakeSessionTokenService(),
         invite_code_hash_secret=SECRET,
+        clock=lambda: NOW,
     )
     return usecase, invitation_repo, membership_repo, uow
 
 
 def _run(usecase):
-    return usecase.execute(code=CODE, member_id=MEMBER_ID, now=NOW)
+    return usecase.execute(join_store_token=JOIN_TOKEN, invite_code=CODE)
 
 
 def test_happy_path_marks_used_grants_membership_and_returns_the_joined_store():
@@ -215,15 +243,14 @@ def test_happy_path_marks_used_grants_membership_and_returns_the_joined_store():
     ]
     # 반환은 **이 유스케이스가 소유하는 결과**다(2026-08-06). 포트 계약 `SessionContextView` 를
     # 손으로 조립해 내던 자리라, 그 되돌아감을 여기서 잠근다.
-    assert isinstance(redeemed, StoreInvitationRedeemedResult)
+    assert isinstance(redeemed, SessionIssued)
     # 반환은 방금 읽은 매장·회원 + 방금 만든 소속으로 조립한다 — 재조회로 미루면 회원이
     # 여러 매장에 활성일 때 "어느 매장에 합류했나"가 흔들린다.
     assert redeemed.store_id == STORE_ID
     assert redeemed.member_id == MEMBER_ID
-    assert redeemed.member_email == "member@example.com"
-    assert redeemed.membership.store_id == STORE_ID
-    assert redeemed.membership.store_role == StoreRole.OWNER
-    assert redeemed.membership.status == MembershipStatus.ACTIVE
+    assert redeemed.store_role == StoreRole.OWNER
+    assert redeemed.membership_status == MembershipStatus.ACTIVE
+    assert (redeemed.access_token, redeemed.refresh_token) == ("access", "refresh")
     # 소진 표시와 소속 부여가 한 트랜잭션이다.
     assert uow.entered == 1
     assert uow.exited_with_exception is None
@@ -238,7 +265,7 @@ def test_staff_invitation_grants_the_role_the_invitation_carries():
     redeemed = _run(usecase)
 
     assert membership_repo.created[0].store_role == StoreRole.STAFF
-    assert redeemed.membership.store_role == StoreRole.STAFF
+    assert redeemed.store_role == StoreRole.STAFF
 
 
 def test_unknown_code_is_invalid():

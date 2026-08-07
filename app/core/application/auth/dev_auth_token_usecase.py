@@ -18,7 +18,6 @@ from uuid import UUID
 
 from app.common.clock import utc_now
 from app.common.error import AppException, AuthErrorCode
-from app.core.application.auth.helpers.session_builder import session_issued
 from app.core.domain.services.auth.session_token_service import SessionTokenService
 from app.core.ports.contracts.session import SessionIssued
 from app.core.ports.queries.session_queries import SessionQueries
@@ -47,7 +46,7 @@ class DevAuthTokenUsecase:
         1. `enabled` 게이트. 여기서 막히면 조회도 발급도 일어나지 않는다.
         2. 인자 조합으로 멤버십 컨텍스트를 확보한다 — 셋으로 갈린다(아래 주석).
         3. `SessionTokenService.issue_session` 이 게이트·발급·refresh 행 교체를 진다.
-        4. 신원을 얹어 결과로 세운다(`session_issued` 헬퍼).
+        4. 신원을 얹어 결과로 세운다(`SessionIssued.of`).
 
         Args:
             member_id: `store_id` 와 짝으로만 뜻이 있다. 둘 다 없으면 기본 멤버십을 쓴다.
@@ -81,4 +80,4 @@ class DevAuthTokenUsecase:
         tokens = self.session_token_service.issue_session(context, now=self.clock())
 
         # 4 소셜 로그인·매장 합류와 같은 모양으로 낸다.
-        return session_issued(context, tokens)
+        return SessionIssued.of(context, tokens)

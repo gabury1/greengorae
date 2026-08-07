@@ -17,7 +17,6 @@ from typing import Callable
 from app.common.clock import utc_now
 from app.common.error.app_exception import AppException
 from app.common.error.errorcode.auth_error_code import AuthErrorCode
-from app.core.application.auth.helpers.session_builder import session_issued
 from app.core.domain.services.auth.session_token_service import SessionTokenService
 from app.core.ports.contracts.session import SessionIssued, StoreJoinRequired
 from app.core.domain.models.member.member import Member
@@ -137,7 +136,7 @@ class SocialLoginUsecase:
 
         # 6 게이트·발급·refresh 행 교체가 이 한 문장 뒤에 있다(`SessionTokenService`).
         tokens = self.session_token_service.issue_session(context, now=self.clock())
-        result = session_issued(context, tokens)
+        result = SessionIssued.of(context, tokens)
 
         logger.info(
             "로그인 성공",

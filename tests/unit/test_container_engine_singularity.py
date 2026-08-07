@@ -76,11 +76,9 @@ def test_build_app_container_shares_single_engine_across_repositories(monkeypatc
         container.create_dashboard_membership_usecase.membership_grant_service._membership_repository
     )
     assert membership_repo.session_factory is session_factory  # PostgresMembershipRepository
-    # 2026-08-02: `JoinStoreUsecase` 는 초대 저장소를 직접 안 문다 — 소비 트랜잭션이
-    # `RedeemStoreInvitationUsecase` 로 갈렸고, 저장소는 그쪽이 쥔다.
-    invitation_repo = (
-        container.join_store_usecase.redeem_store_invitation_usecase._store_invitation_repository
-    )
+    # `JoinStoreUsecase` 가 초대 저장소를 직접 문다 — 소비와 세션 발급이 한 유스케이스이고
+    # 트랜잭션 경계도 거기가 쥔다.
+    invitation_repo = container.join_store_usecase.store_invitation_repository
     assert invitation_repo.session_factory is session_factory  # PostgresStoreInvitationRepository
 
     # 조회 구현체 9종(정본과 파일 단위로 갈라진 read 어댑터)도 같은 계약 아래 있다 —
