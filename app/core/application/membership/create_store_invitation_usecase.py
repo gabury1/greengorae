@@ -8,7 +8,7 @@
 - 판정은 짓지 않는다: 연결 가능 조건은 `StoreStatus.is_connectable`, 해싱 규칙은
   `InviteCode.hashed`, "열린 것을 폐기하고 새로 낸다"는 `StoreInvitationIssueService.issue`.
 - 트랜잭션은 여기서 연다(`UnitOfWork`) — 매장 판정부터 선행 폐기·INSERT 까지가 한 덩어리다.
-- NOTE 소비 쪽(`RedeemStoreInvitationUsecase`)과 **같은 함수·같은 시크릿**을 써야 한다.
+- NOTE 소비 쪽(`JoinStoreUsecase`)과 **같은 함수·같은 시크릿**을 써야 한다.
   한쪽만 고치면 발급한 키로 합류가 안 된다(예외도 로그도 없이 INVITE_INVALID 만 나온다).
 - NOTE 쿨다운(30초)만 어댑터에 남아 있다 — 술어가 DB 시계끼리 비교해서다. 그래서 429 는 선행
   폐기 UPDATE 가 이미 발행된 뒤에 나오지만, 예외가 UoW 를 빠져나가며 롤백된다.

@@ -16,7 +16,7 @@ NOTE **이 파일에서 트랜잭션 경계를 재는 것은 둘뿐이다**(2026
 `tests/unit/test_unit_of_work.py` 는 `write_tx`/`UnitOfWork` 를 손으로 배선해 **헬퍼 자체**만
 잰다("이 usecase 가 그 헬퍼를 옳게 쓰나"는 안 잰다). 대역이 잡는 것은 usecase 가 블록을
 아예 안 여는 갈래 하나뿐이고(`tests/unit/test_create_store_invitation_usecase.py` ·
-`.../test_redeem_store_invitation_usecase.py` 의 `uow.entered`), 합류·롤백이 실제로 사는지는
+`.../test_join_store_usecase.py` 의 `uow.entered`), 합류·롤백이 실제로 사는지는
 커밋 경계가 실재하는 여기서만 관측된다.
 
 NOTE 동시성 회귀 그물(`I15`~`I19`)은 그 아래 별도 구획에 있다 — 원자를 `UnitOfWork` 로
@@ -1152,7 +1152,7 @@ def test_i18_issue_holds_one_connection_at_a_time(engine):
     (`StoreRepository.find` — `read_tx`)여서, 그 순간 UoW 세션이 커넥션을 쥐고 그 뒤의
     `find_all` 이 두 번째를 잡기 때문이다. 그래서 이 그물은 "합류 안 하는 읽기가 하나라도
     남으면" 이 아니라 "합류하는 읽기 **뒤에** 안 하는 읽기가 오면" 을 잰다 — 오늘 그 모양인
-    운영 경로가 발급과 소비 둘이다(소비는 `RedeemStoreInvitationUsecase`, 아래 i19).
+    운영 경로가 발급과 소비 둘이다(소비는 `JoinStoreUsecase`, 아래 i19).
 
     풀을 실제로 말리는 재현(15스레드 × 30초)은 안 한다 — 느리고, 원인은 "동시에 둘을 쥔다"
     한 줄이다. 그 한 줄을 직접 잰다.

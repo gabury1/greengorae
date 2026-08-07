@@ -3,7 +3,7 @@
 포트가 연 정본 4슬롯(C `create` · R `find_by` · R `find_all` · U `update`)을 이행한다.
 하는 일은 행↔엔티티 변환과 왕복뿐이다. 조율(선행 폐기 → 발급 · 폐기 · 소비)은 여기 없다 —
 `UnitOfWork` 로 위층이 진다(`application/membership/create_store_invitation_usecase.py` ·
-`.../revoke_store_invitation_usecase.py` · `.../redeem_store_invitation_usecase.py`).
+`.../revoke_store_invitation_usecase.py` · `.../join_store_usecase.py`).
 
 **초대코드 해싱 시크릿을 소유하지 않는다.** 포트 `find_by` 가 원본 키가 아니라 `code_hash`
 를 받으므로 원본 → 해시 변환은 부르는 쪽 몫이고, 규칙 자체는 도메인이 쥔다
@@ -77,7 +77,7 @@ class PostgresStoreInvitationRepository(StoreInvitationRepository):
     1이다. 실제로 겹치는 것은 **합류하는 읽기·쓰기 뒤에 안 합류하는 읽기가 올 때**다.
     2026-08-02 실측(peak checkout — 합류 없음 → 합류):
         발급 `CreateStoreInvitationUsecase`  2 → 1   (`StoreRepository.find` 가 먼저 합류)
-        소비 `RedeemStoreInvitationUsecase`  2 → 1   (같은 이유, `MemberRepository.find`)
+        소비 `JoinStoreUsecase`  2 → 1   (같은 이유, `MemberRepository.find`)
         폐기 `RevokeStoreInvitationUsecase`  1 → 1   (읽기가 앞이라 겹치지 않는다)
     그래도 두 슬롯 모두 합류시키는 이유는, 그 성질이 **문장 순서에 매달리면 안 되기**
     때문이다 — 읽기 하나를 뒤로 옮기는 변경이 조용히 커넥션을 둘로 만든다.

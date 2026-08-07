@@ -1267,7 +1267,7 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
 # `find_node_by_aircon_and_type` 은 슬롯이 아니라 원자 `claim_slot` 안으로 들어갔다.
 #
 # **2026-08-02 로 초대가 들어왔다** — `postgres_store_invitation_repository.find_by(*, code_hash)`
-# 와 그 호출부(`RedeemStoreInvitationUsecase.execute` (2)). 근거:
+# 와 그 호출부(`JoinStoreUsecase.execute` (2)). 근거:
 # `uq_store_invitations_code_hash`
 # 는 `postgresql_where` 가 없는 **전면 유니크**이고 `code_hash` 컬럼도 NOT NULL 이다
 # (orm/invitation.py). 같은 테이블의 `uq_store_invitations_open_per_store_role` 은 부분

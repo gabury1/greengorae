@@ -46,7 +46,7 @@ R `find_all` · U `update`)뿐이고 몸통은 비어 있다 — SQL 은 구현 
                 # 그때 `revoke` 는 no-op 이다 — `len(live)` 를 세면 거짓 보고가 된다.
                 repo.update(one.id, lambda i: i.revoke(now=now))
 
-    소비 — `application/membership/redeem_store_invitation_usecase.py`
+    소비 — `application/membership/join_store_usecase.py`
         with uow:                                      # 경계는 유스케이스가 쥔다
             invitation = repo.find_by(code_hash=…)
             invitation.ensure_usable(now=now)          # 판정은 엔티티

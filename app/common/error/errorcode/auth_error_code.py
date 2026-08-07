@@ -31,7 +31,7 @@ class AuthErrorCode(BaseErrorCode):
     PROVIDER_CREDENTIAL_INVALID = (HTTPStatus.UNAUTHORIZED, "소셜 로그인 인증 정보 검증에 실패했습니다")
     # 아래 셋 중 둘에는 `AUTH_` 접두가 없다. auth 와 membership 이 진짜로 나눠 쓰는 코드이기
     # 때문이다 — 회원 사용 가능 여부는 세션 개통(`session_gate_service`)과 초대 소비
-    # (`redeem_store_invitation_usecase`)가 같이 묻고, 매장 활성 여부도 마찬가지다.
+    # (`join_store_usecase`)가 같이 묻고, 매장 활성 여부도 마찬가지다.
     # `AuthErrorCode` 에 두되 이름이 갈래를 거짓말하지 않게 한 자리다.
     # NOTE 복제해서 갈래를 가르지 마라 — 같은 조건이 여러 이름으로 나가면 소비자가 전부
     # 처리해야 한다.

@@ -16,7 +16,7 @@
   `WHERE used_at is null and revoked_at is null`)가 지킨다.
 - **"이 매장이 초대를 낼 수 있는가"·"이 회원이 초대를 쓸 수 있는가"도 여기가 아니다.**
   둘 다 각자의 어휘가 진다 — 매장은 `StoreStatus.is_connectable`, 회원은
-  `Member.is_usable()`. 소비 경로(`RedeemStoreInvitationUsecase.execute`)가 이 셋을
+  `Member.is_usable()`. 소비 경로(`JoinStoreUsecase.execute`)가 이 셋을
   순서대로 건다 — 여기 셋(한 행) → 매장 상태 → 회원 상태.
 - `code_hash` 는 들고만 있고 판정하지 않는다. 키 대조는 저장소가 유니크 인덱스로 한다.
 - 저장 매핑(`StoreInvitationRow`)과 짝이다. `invite_role` 어휘는

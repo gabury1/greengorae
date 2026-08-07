@@ -241,8 +241,8 @@ class FakeAuthPorts:
         self.created_refresh_tokens = []
         self.create_in_transaction = []
         # 2026-08-02: `redeem_calls` 는 걷혔다. 초대 소비는 더 이상 이 저장소의 원자가
-        # 아니라 `RedeemStoreInvitationUsecase` 의 트랜잭션이라, 그 기록은 아래
-        # `FakeRedeemStoreInvitationUsecase.calls` 로 옮겨졌다.
+        # 아니라 `JoinStoreUsecase` 의 트랜잭션이라, 그 기록은 아래
+        # `FakeJoinStore.calls` 로 옮겨졌다.
         self.find_refresh_calls = []
         self.find_all_calls = []
         self.revoke_calls = []

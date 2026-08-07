@@ -81,7 +81,7 @@ class CreateStoreUsecase:
         self.store_repository = store_repository
         self.invitation_issue_service = invitation_issue_service
         self.unit_of_work = unit_of_work
-        # 발급(여기·`CreateStoreInvitationUsecase`)과 소비(`RedeemStoreInvitationUsecase`)가
+        # 발급(여기·`CreateStoreInvitationUsecase`)과 소비(`JoinStoreUsecase`)가
         # **같은 값**을 받아야 한다 — 갈리면 발급한 키로 합류가 안 되고, 예외도 로그도 없이
         # INVITE_INVALID 만 나온다. 배선이 컨테이너 한 곳인 이유다.
         self.invite_code_hash_secret = invite_code_hash_secret

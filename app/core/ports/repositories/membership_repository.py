@@ -9,7 +9,7 @@ SQL 은 구현 어댑터(`adapters/outbound/persistence/postgres_membership_repo
     조립에 쓰는 되찾기           이 포트의 `find_by`
 
 그 서비스(`domain/services/membership/membership_grant_service.py`)를 부르는 쪽은 셋이다 —
-`CreateMembershipUsecase` · `TransferStoreOwnerUsecase` · `RedeemStoreInvitationUsecase`.
+`CreateMembershipUsecase` · `TransferStoreOwnerUsecase` · `JoinStoreUsecase`.
 
 - 향하는 상대는 우리 저장소다. 초대 소비 경로도 같은 `memberships` 테이블을 쓰므로 채널로
   포트를 가르지 않는다 — 가르면 같은 엔티티에 포트가 둘이 된다.

@@ -148,7 +148,7 @@ class WorkOrderRepository(Protocol):
             (`tests/wire/__snapshots__/dashboard_create_work_order.json`)에 바이트로
             얼어 있다. 커밋 뒤 `WorkOrderQueries.get_work_order_detail` 로 다시 읽어
             채우면 "행은 만들어졌는데 응답이 500" 경로가 열린다 — 같은 모양의 유지
-            근거가 `RedeemStoreInvitationUsecase` 의 `SessionContextView` 조립이다
+            근거가 `JoinStoreUsecase` 의 `SessionContextView` 조립이다
             (그쪽 모듈 docstring 의 NOTE. 재조회하면 그 사이 다른 행을 고를 수 있다).
             그래서 이 투영은 **같은 트랜잭션 안에서** 읽고, 비면
             `WORK_ORDER_NOT_FOUND` 를 올려 INSERT 까지 함께 되돌린다 — `update` 슬롯

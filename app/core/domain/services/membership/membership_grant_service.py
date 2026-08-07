@@ -17,7 +17,7 @@
   그 락은 `update` 슬롯 **안**에 있다(`with_for_update` + 저장 시점 불변식). 신규 삽입
   갈래의 창은 어떤 락도 안 닫아 유니크가 409 로 받는다 — `find_by(for_update=True)` 로도
   안 닫힌다(`MembershipRepository.find_by` docstring 의 실측)
-- 경계를 쥐고 부르는 쪽은 둘이다 — `RedeemStoreInvitationUsecase` 는 초대 소진과 부여가
+- 경계를 쥐고 부르는 쪽은 둘이다 — `JoinStoreUsecase` 는 초대 소진과 부여가
   **정말로 갈리면 안 되는** 쓰기 둘이라 자기 때문에 연다. `CreateMembershipUsecase` 도
   쥐는데, 같은 잣대를 대면 그쪽은 쓰기 하나다(은수 판단 대기)
 - 회원·매장 선행 게이트는 **쓰는 갈래에만** 걸린다 — 게이트가 `create`/`update` 의 저장
