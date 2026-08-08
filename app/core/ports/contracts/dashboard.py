@@ -1,9 +1,13 @@
-"""ports · View — 운영 대시보드가 읽는 조회 투영 모음.
+"""ports · View — 운영 대시보드의 **매장** 조회 투영.
 
-대시보드가 보여주는 개념 — 매장 요약/상세, 에어컨·허브·노드, 제어정책, 명령 로그,
-센서 로그, 절감량 추정 입력, 수동제어 대상/기록 — 의 필드·타입·기본값만 규정한다.
-채우는 쪽은 outbound 어댑터, 읽어서 응답으로 옮기는 쪽은 application usecase이며
-여기서는 그들을 알지 못한다. 계산·판정·I/O는 전혀 하지 않는다.
+매장 요약/상세와 거기 딸린 것들 — 최신 계측, 에어컨·허브·노드, 제어정책, 소유주 — 의
+필드·타입·기본값만 규정한다. **전부 `StoreQueries` 한 포트가 만든다**(구현은
+`postgres_store_queries`). 읽어서 응답으로 옮기는 쪽은 application usecase 이며 여기서는
+그들을 알지 못한다. 계산·판정·I/O는 전혀 하지 않는다.
+
+경계: **한 포트가 만드는 것만 여기 둔다.** 다른 포트가 만드는 투영은 그 포트를 따라
+간다 — 센서 로그는 `telemetry.py`, 절감 추정 입력은 `insights.py`, 수동제어 대상은
+`control.py` 다.
 
 - 순수 투영이다. 도메인 불변식을 검사하지 않으며 validator를 두지 않는다.
 - 결측이 정상이다: 신규 매장·센서 미연결·미ACK 명령 등에서 비는 필드는 Optional로 둔다.
@@ -100,48 +104,3 @@ class StoreDetailView(BaseModel):
     hubs: list[HubView] = []
     nodes: list[NodeView] = []
     control_policy: Optional[PolicySummaryView] = None
-
-
-
-class SensorReadingLogView(BaseModel):
-    id: str
-    node_id: str
-    temperature_c: float
-    humidity_percent: Optional[float] = None
-    measured_at: str
-    extra: Optional[dict] = None
-
-
-class SavingsCandidateView(BaseModel):
-    aircon_id: str
-    decided_action: str
-    avoided_runtime_min: Optional[int] = None
-    rated_kw: Optional[float] = None
-
-
-class SavingsEstimateInputsView(BaseModel):
-    active_ac_count: int
-    candidates: list[SavingsCandidateView] = []
-
-
-class ManualControlTargetView(BaseModel):
-    """에어컨 하나로 명령을 보내는 경로 — **쏠 수 있는지는 판정하지 않는다.**
-
-    NOTE 상태 필드를 실어 나르되 그 값이 쓸 만한지는 안 본다. "어느 상태면 보낼 수 있나"는
-    업무 판단이라 응용층이 진다.
-
-    노드가 여럿이면 조회가 하나를 고른다(ONLINE 우선 → 오래된 것). 그건 행 선택이라 SQL 몫이다.
-    """
-
-    # 수동제어 1건을 실제로 쏘려면 4종 식별자가 다 필요하다: DB 기록용 UUID 2개 +
-    # 물리 라우팅용 MAC 2개. UUID와 MAC을 섞지 말 것 — 용도가 다르다.
-    aircon_id: str
-    aircon_status: str  # ACTIVE 가 아니면 철거·교체된 에어컨이다
-    # 아래 넷은 **IR 노드가 아직 안 붙었으면 전부 None** 이다. 노드 없이 에어컨만 등록된
-    # 상태가 실재한다(2026-08-03 실측: 본죽&비빔밥 안양성원점 두 대).
-    ir_node_id: Optional[str] = None  # FK용 UUID (device_commands 기록)
-    ir_node_status: Optional[str] = None
-    ir_node_mac: Optional[str] = None  # BLE target용 — 허브가 MAC으로 노드를 찾는다
-    hub_id: Optional[str] = None  # FK용 UUID (device_commands 기록)
-    hub_status: Optional[str] = None
-    hub_mac: Optional[str] = None  # MQTT topic용 — 허브는 자기 MAC 토픽을 구독한다

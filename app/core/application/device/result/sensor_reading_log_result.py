@@ -2,7 +2,7 @@
 
 from pydantic import BaseModel, ConfigDict
 
-from app.core.ports.contracts.dashboard import SensorReadingLogView
+from app.core.ports.contracts.telemetry import SensorReadingLogView
 
 
 class SensorReadingLogResult(BaseModel):

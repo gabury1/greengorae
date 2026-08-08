@@ -11,7 +11,7 @@ period·method·basis 같은 표시용 메타는 호출자가 정한 값을 그�
 """
 
 from app.core.domain.models import DashboardSavingsEstimate
-from app.core.ports.contracts.dashboard import SavingsEstimateInputsView
+from app.core.ports.contracts.insights import SavingsEstimateInputsView
 
 SAVING_ACTIONS = {"COOL_OFF", "FAN_ONLY"}
 

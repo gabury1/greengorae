@@ -3,7 +3,7 @@ import pytest
 from app.core.ports.repositories.store_scope import UNSET
 from app.common.error import AppException, StoreErrorCode
 from app.core.application.device import GetSensorReadingLogsUsecase
-from app.core.ports.contracts.dashboard import SensorReadingLogView
+from app.core.ports.contracts.telemetry import SensorReadingLogView
 
 
 class FakeDashboardSensorReadingRepository:

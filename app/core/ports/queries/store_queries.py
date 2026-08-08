@@ -48,10 +48,7 @@ from typing import Optional, Protocol, runtime_checkable
 from uuid import UUID
 
 from app.core.domain.models.store.values.schedule import StoreSchedule
-from app.core.ports.contracts.dashboard import (
-    StoreDetailView,
-    StoreSummaryView,
-)
+from app.core.ports.contracts.dashboard import StoreDetailView, StoreSummaryView
 from app.core.ports.contracts.store import (
     StoreSettingsView,
     StoreStatusSnapshotView,

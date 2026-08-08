@@ -21,7 +21,7 @@ from sqlalchemy import Text, and_, case, cast, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow, NodeRow
-from app.core.ports.contracts.dashboard import ManualControlTargetView
+from app.core.ports.contracts.control import ManualControlTargetView
 from app.core.ports.queries.device_command_queries import DeviceCommandQueries
 
 

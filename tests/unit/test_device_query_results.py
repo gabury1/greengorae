@@ -64,7 +64,7 @@ class TestCommandLogResult:
 
 class TestSensorReadingLogResult:
     def test_뷰에서_화면_모양으로_옮긴다(self):
-        from app.core.ports.contracts.dashboard import SensorReadingLogView
+        from app.core.ports.contracts.telemetry import SensorReadingLogView
 
         view = SensorReadingLogView(
             id="r-1",
@@ -104,7 +104,7 @@ class TestUsecasesAssemble:
         from app.core.application.device.queries.get_sensor_reading_logs_usecase import (
             GetSensorReadingLogsUsecase,
         )
-        from app.core.ports.contracts.dashboard import SensorReadingLogView
+        from app.core.ports.contracts.telemetry import SensorReadingLogView
 
         view = SensorReadingLogView(
             id="r-1", node_id="n-1", temperature_c=24.0, measured_at="2026-08-05T12:00:00Z"

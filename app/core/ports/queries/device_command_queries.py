@@ -13,7 +13,7 @@
 
 from typing import Optional, Protocol, runtime_checkable
 
-from app.core.ports.contracts.dashboard import ManualControlTargetView
+from app.core.ports.contracts.control import ManualControlTargetView
 
 
 # runtime_checkable: 구조적 타이핑(덕 타이핑)이라 어댑터가 명시적 상속 없이도

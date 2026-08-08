@@ -15,17 +15,18 @@ from app.core.ports.contracts.dashboard import (
     AirconView,
     DeviceSummaryView,
     HubView,
-    ManualControlTargetView,
     MetricView,
     NodeView,
     PolicySummaryView,
-    SavingsCandidateView,
-    SavingsEstimateInputsView,
-    SensorReadingLogView,
     StoreDetailView,
     StoreOwnerView,
     StoreSummaryView,
 )
+from app.core.ports.contracts.insights import (
+    SavingsCandidateView,
+    SavingsEstimateInputsView,
+)
+from app.core.ports.contracts.telemetry import SensorReadingLogView
 from app.core.ports.contracts.store import (
     RecentEventSourceView,
     StoreSettingsView,

@@ -11,9 +11,7 @@ from app.core.domain.models.device.enums.command_source import CommandSource
 from app.core.domain.models.device.enums.command_status import CommandStatus
 from app.core.domain.models.device.enums.command_type import CommandType
 from app.core.ports.external.dashboard_auth import DashboardSession
-from app.core.ports.contracts.dashboard import (
-    ManualControlTargetView,
-)
+from app.core.ports.contracts.control import ManualControlTargetView
 
 # 식별자는 진짜 UUID 다 — 정본 포트가 엔티티(`DeviceCommand`, UUID 필드)를 받으므로
 # "aircon-1" 같은 임의 문자열은 애초에 엔티티가 안 받는다. 그게 이번 전환이 산 타입 안전이다.

@@ -15,7 +15,7 @@
 
 from typing import Protocol, runtime_checkable
 
-from app.core.ports.contracts.dashboard import SavingsEstimateInputsView
+from app.core.ports.contracts.insights import SavingsEstimateInputsView
 
 
 # runtime_checkable: 구조적 타이핑(덕 타이핑)이라 어댑터가 명시적 상속 없이도

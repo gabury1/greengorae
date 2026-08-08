@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.common.error import AppException, StoreErrorCode
 from app.core.adapters.outbound.persistence.orm.device import AirconRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
-from app.core.ports.contracts.dashboard import SavingsEstimateInputsView
+from app.core.ports.contracts.insights import SavingsEstimateInputsView
 from app.core.ports.queries.insights_queries import InsightsQueries
 
 

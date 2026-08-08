@@ -97,11 +97,11 @@ from app.core.ports.contracts.dashboard import (
     MetricView,
     NodeView,
     PolicySummaryView,
-    SensorReadingLogView,
     StoreDetailView,
     StoreOwnerView,
     StoreSummaryView,
 )
+from app.core.ports.contracts.telemetry import SensorReadingLogView
 from app.core.ports.contracts.work_order import (
     WorkOrderDetailView,
     WorkOrderDeviceView,

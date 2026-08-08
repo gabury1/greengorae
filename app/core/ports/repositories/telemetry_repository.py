@@ -37,7 +37,7 @@ from typing import Literal, Protocol
 
 from app.core.ports.repositories.store_scope import UNSET, Unset
 from app.core.domain.models import CommandLog, SensorReading
-from app.core.ports.contracts.dashboard import SensorReadingLogView
+from app.core.ports.contracts.telemetry import SensorReadingLogView
 
 
 # `settle` 이 찍을 수 있는 종료 상태. `runtime.command_logs` 의 status CHECK

@@ -39,7 +39,7 @@ from app.core.adapters.outbound.persistence.support.row_converters import (
     _to_utc,
 )
 from app.core.domain.models import CommandLog, SensorReading
-from app.core.ports.contracts.dashboard import SensorReadingLogView
+from app.core.ports.contracts.telemetry import SensorReadingLogView
 from app.core.ports.repositories.store_scope import UNSET, Unset
 from app.core.ports.repositories.telemetry_repository import (
     CommandLogOutcome,

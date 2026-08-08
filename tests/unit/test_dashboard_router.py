@@ -78,11 +78,7 @@ def test_dashboard_store_list_passes_latest_metric_through():
         StoreListResult,
         StoreSummaryResult,
     )
-    from app.core.ports.contracts.dashboard import (
-        DeviceSummaryView,
-        MetricView,
-        StoreSummaryView,
-    )
+    from app.core.ports.contracts.dashboard import DeviceSummaryView, MetricView, StoreSummaryView
 
     class FakeListStoresUsecase:
         def execute(self):

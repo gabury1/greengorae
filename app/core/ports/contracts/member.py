@@ -1,7 +1,8 @@
-"""ports · Contract — 회원(member) 포트의 입출력 계약.
+"""ports · View — 회원(member) 조회 투영.
 
-`MemberRepository`(정본)와 `MemberQueries`(조회)가 회원을 읽고 고칠 때 오가는 값객체를
-규정한다. 둘 다 저장소 → 응용 방향이다.
+`MemberRepository`(정본)와 `MemberQueries`(조회)가 회원을 읽고 고칠 때 올려 보내는 값객체를
+규정한다. **둘 다 저장소 → 응용 한 방향**이라 Contract 의 좁혀진 갈래인 View 다 — 어댑터가
+만들고 유스케이스가 받는다.
 
   MemberView       회원 한 명 — 엔티티 + 엔티티로는 답 못 하는 소속 투영
   MemberListView   그 목록 한 페이지 + 필터 적용 후 전체 건수
