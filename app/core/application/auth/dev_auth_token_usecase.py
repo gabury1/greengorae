@@ -19,7 +19,7 @@ from uuid import UUID
 from app.common.clock import utc_now
 from app.common.error import AppException, AuthErrorCode
 from app.core.domain.services.auth.session_token_service import SessionTokenService
-from app.core.application.auth.result import SessionIssuedResult
+from app.core.application.auth.result.session_result import SessionIssuedResult
 from app.core.ports.queries.session_queries import SessionQueries
 from app.core.ports.repositories.refresh_token_repository import RefreshTokenRepository
 

@@ -8,7 +8,7 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from app.core.application.device.result import HubDetailResult
+from app.core.application.device.result.hub_detail_result import HubDetailResult
 from app.core.domain.models.device.hub import Hub
 
 NOW = datetime(2026, 8, 5, 12, 0, tzinfo=timezone.utc)

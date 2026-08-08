@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from app.core.application.device.result import AirconWithNodesResult
+from app.core.application.device.result.composite_result import AirconWithNodesResult
 from app.core.domain.services.device.aircon_service import AirconService
 
 

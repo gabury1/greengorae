@@ -57,10 +57,8 @@ from app.common.dependencies import (
     get_update_dashboard_member_usecase,
     get_work_order_detail_usecase,
 )
-from app.core.application.device.result import (
-    CommandLogsPageResult,
-    SensorReadingLogsPageResult,
-)
+from app.core.application.device.result.command_log_result import CommandLogsPageResult
+from app.core.application.device.result.sensor_reading_log_result import SensorReadingLogsPageResult
 from app.common.response import success
 from app.core.adapters.inbound.dto.dashboard_request import (
     CreateAirconRequest,

@@ -85,9 +85,8 @@ from app.core.domain.models.store.values.schedule import (
     TemperatureSchedule,
 )
 from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
-from app.core.application.device.result import (
-    CommandLogResult,
-    CommandLogsPageResult,
+from app.core.application.device.result.command_log_result import CommandLogResult, CommandLogsPageResult
+from app.core.application.device.result.sensor_reading_log_result import (
     SensorReadingLogResult,
     SensorReadingLogsPageResult,
 )

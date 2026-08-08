@@ -14,7 +14,7 @@ from app.common.clock import utc_now
 from app.common.error import DashboardErrorCode
 from app.common.pagination import CursorCodec
 from app.core.ports.repositories.store_scope import UNSET
-from app.core.application.device.result import CommandLogResult, CommandLogsPageResult
+from app.core.application.device.result.command_log_result import CommandLogResult, CommandLogsPageResult
 from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
 
 # 순서가 계약이다 — SQL 의 `ORDER BY created_at DESC, id DESC` 와 같은 순서로 적는다.

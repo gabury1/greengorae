@@ -1,7 +1,7 @@
 """노드 IR 프로토콜 설정 유스케이스."""
 
 from app.core.application.device.command_audit import emit_command_audit
-from app.core.application.device.result import CommandIssuedResult
+from app.core.application.device.result.command_issued_result import CommandIssuedResult
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.services.device.node_config_service import NodeConfigService
 from app.core.domain.services.device.command_service import CommandService

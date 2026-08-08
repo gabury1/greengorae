@@ -15,7 +15,8 @@ from app.common.dependencies import (
     get_set_protocol_usecase,
     get_test_usecase,
 )
-from app.core.application.device.result import CommandIssuedResult, CommandTestResult
+from app.core.application.device.result.command_issued_result import CommandIssuedResult
+from app.core.application.device.result.command_test_result import CommandTestResult
 from app.core.domain.models.record import CommandLog
 
 from tests.wire.conftest import (

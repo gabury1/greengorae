@@ -12,13 +12,10 @@ NOTE 응답 바이트는 안 바뀐다. wire 스냅샷 셋이 그것을 잡는�
 
 from uuid import uuid4
 
-from app.core.application.device.result import (
-    AirconDetailResult,
-    AirconWithNodesResult,
-    HubDetailResult,
-    HubWithNodesResult,
-    NodeDetailResult,
-)
+from app.core.application.device.result.aircon_detail_result import AirconDetailResult
+from app.core.application.device.result.composite_result import AirconWithNodesResult, HubWithNodesResult
+from app.core.application.device.result.hub_detail_result import HubDetailResult
+from app.core.application.device.result.node_detail_result import NodeDetailResult
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node

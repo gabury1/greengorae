@@ -19,7 +19,7 @@ from app.common.dependencies import (
     get_social_login_usecase,
 )
 from app.common.error import AppException, AuthErrorCode
-from app.core.application.auth.result import SessionIssuedResult, StoreJoinRequiredResult
+from app.core.application.auth.result.session_result import SessionIssuedResult, StoreJoinRequiredResult
 
 from tests.wire.conftest import MEMBER_ID, MOBILE_SESSION, STORE_ID, assert_wire, stub
 

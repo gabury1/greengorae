@@ -14,7 +14,8 @@ from app.core.application.device.commands.test_usecase import TestUsecase as _Te
 from app.core.application.device.hub.hub_status_usecase import HubStatusUsecase
 from app.core.application.device.hub.reset_hub_usecase import ResetHubUsecase
 from app.core.application.device.node.reset_node_usecase import ResetNodeUsecase
-from app.core.application.device.result import CommandIssuedResult, CommandTestResult
+from app.core.application.device.result.command_issued_result import CommandIssuedResult
+from app.core.application.device.result.command_test_result import CommandTestResult
 
 
 class TestReturnAnnotations:

@@ -7,7 +7,7 @@
 
 from uuid import UUID
 from app.core.domain.services.device.node_service import NodeService
-from app.core.application.device.result import NodeDetailResult
+from app.core.application.device.result.node_detail_result import NodeDetailResult
 
 
 class ListUnassignedNodesUsecase:

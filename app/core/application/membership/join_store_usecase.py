@@ -30,7 +30,7 @@ from app.core.domain.models.member.store_invitation import InviteCode
 from app.core.domain.services.auth.session_token_service import SessionTokenService
 from app.core.domain.services.membership.membership_grant_service import MembershipGrantService
 from app.core.ports.contracts.session import SessionContextView, SessionMemberView, SessionStoreView
-from app.core.application.auth.result import SessionIssuedResult
+from app.core.application.auth.result.session_result import SessionIssuedResult
 from app.core.ports.external.auth_token import TokenVerifier
 from app.core.ports.repositories.member_repository import MemberRepository
 from app.core.ports.repositories.store_invitation_repository import StoreInvitationRepository

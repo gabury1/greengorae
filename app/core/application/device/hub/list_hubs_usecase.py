@@ -8,7 +8,7 @@
 
 from uuid import UUID
 from app.core.domain.services.device.hub_service import HubService
-from app.core.application.device.result import HubDetailResult
+from app.core.application.device.result.hub_detail_result import HubDetailResult
 
 
 class ListHubsUsecase:

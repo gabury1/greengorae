@@ -17,7 +17,7 @@ from app.common.clock import utc_now
 from app.core.application.device.hub.hub_audit import emit_hub_audit
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.services.device.hub_service import HubService
-from app.core.application.device.result import HubDetailResult
+from app.core.application.device.result.hub_detail_result import HubDetailResult
 
 
 class RegisterHubUsecase:

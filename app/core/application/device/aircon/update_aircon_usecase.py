@@ -8,7 +8,7 @@ from app.common.clock import utc_now
 from app.common.partial_update import NOT_SENT
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.application.device.aircon.aircon_audit import emit_aircon_audit
-from app.core.application.device.result import AirconDetailResult
+from app.core.application.device.result.aircon_detail_result import AirconDetailResult
 from app.core.domain.models.auth.values.session import DashboardSession
 
 

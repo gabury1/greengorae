@@ -25,7 +25,7 @@ import pytest
 from app.common.error import AppException, AuthErrorCode, MembershipErrorCode
 from app.core.application.membership.join_store_usecase import JoinStoreUsecase
 from app.core.ports.contracts.session import SessionTokens
-from app.core.application.auth.result import SessionIssuedResult
+from app.core.application.auth.result.session_result import SessionIssuedResult
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.member import Member

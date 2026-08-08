@@ -7,7 +7,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.core.application.device.result import CommandIssuedResult
+from app.core.application.device.result.command_issued_result import CommandIssuedResult
 from app.core.ports.contracts.command import Command
 
 

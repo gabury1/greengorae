@@ -13,12 +13,12 @@
 """
 
 from app.common.error import AppException, DashboardErrorCode
-from app.core.application.auth.helpers.session_builder import build_current_session
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.services.auth.session_gate_service import (
     ensure_access_claim_matches_context,
     ensure_session_context_allowed,
 )
+from app.core.ports.contracts.session import SessionContextView
 from app.core.ports.external.auth_token import TokenVerifier
 from app.core.ports.external.dashboard_auth import (
     AdminAuthRepository,
@@ -26,6 +26,45 @@ from app.core.ports.external.dashboard_auth import (
     DashboardSession,
 )
 from app.core.ports.queries.session_queries import SessionQueries
+
+
+def _auth_me_data(context: SessionContextView) -> dict:
+    """로그인 직후 화면이 한 번에 읽을 회원·매장·소속 3블록.
+
+    `None` 을 빈 문자열로 정규화한다 — 이름·이메일·주소는 비어 있을 수 있고, 그대로
+    내보내면 받는 쪽이 블록마다 null 방어를 쓴다.
+    """
+    return {
+        "member": {
+            "id": str(context.member.id),
+            "email": context.member.email or "",
+            "display_name": context.member.name or "",
+            "provider": context.member.oauth_provider,
+        },
+        "store": {
+            "id": str(context.store.id),
+            "name": context.store.name,
+            "address": context.store.address,
+        },
+        "membership": {
+            "role": context.membership.store_role,
+            "status": context.membership.status,
+        },
+    }
+
+
+def _build_current_session(context: SessionContextView) -> MobileSession:
+    """신원 셋과 화면용 페이로드를 한 값으로 묶는다.
+
+    묶어 두는 이유는 이 뒤로 라우터가 컨텍스트를 다시 풀 일이 없게 하기 위해서다 —
+    `MobileSession` 하나만 들고 다니면 된다.
+    """
+    return MobileSession(
+        member_id=str(context.member.id),
+        store_id=str(context.store.id),
+        store_role=context.membership.store_role,
+        auth_me_data=_auth_me_data(context),
+    )
 
 
 class ResolveMobileSessionUsecase:
@@ -74,7 +113,7 @@ class ResolveMobileSessionUsecase:
         ensure_access_claim_matches_context(claims, context)
 
         # 4 화면이 컨텍스트를 다시 풀지 않도록 한 값으로 묶는다.
-        return build_current_session(context)
+        return _build_current_session(context)
 
 
 class ResolveDashboardSessionUsecase:

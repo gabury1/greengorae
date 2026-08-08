@@ -9,7 +9,7 @@
 from app.common.error import DashboardErrorCode
 from app.common.pagination import CursorCodec
 from app.core.ports.repositories.store_scope import UNSET
-from app.core.application.device.result import (
+from app.core.application.device.result.sensor_reading_log_result import (
     SensorReadingLogResult,
     SensorReadingLogsPageResult,
 )

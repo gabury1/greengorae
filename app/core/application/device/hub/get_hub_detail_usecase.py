@@ -3,7 +3,7 @@
 from typing import Optional
 from uuid import UUID
 
-from app.core.application.device.result import HubWithNodesResult
+from app.core.application.device.result.composite_result import HubWithNodesResult
 from app.core.domain.services.device.hub_service import HubService
 
 

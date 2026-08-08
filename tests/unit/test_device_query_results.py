@@ -14,7 +14,8 @@ NOTE 응답 바이트는 안 바뀐다. wire 스냅샷 `dashboard_commands_logs`
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from app.core.application.device.result import CommandLogResult, SensorReadingLogResult
+from app.core.application.device.result.command_log_result import CommandLogResult
+from app.core.application.device.result.sensor_reading_log_result import SensorReadingLogResult
 from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums.command_status import CommandStatus
 from app.core.domain.models.device.enums.command_source import CommandSource

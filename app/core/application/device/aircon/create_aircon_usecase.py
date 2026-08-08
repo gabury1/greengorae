@@ -13,7 +13,7 @@ from typing import Callable, Optional
 from uuid import UUID
 
 from app.common.clock import utc_now
-from app.core.application.device.result import AirconDetailResult
+from app.core.application.device.result.aircon_detail_result import AirconDetailResult
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.services.device.aircon_service import AirconService
 
