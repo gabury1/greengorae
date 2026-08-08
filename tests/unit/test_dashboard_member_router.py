@@ -127,7 +127,7 @@ class FakeUpdateMembership:
     def execute(self, **kwargs):
         if self.error is not None:
             raise AppException(self.error)
-        return _membership(member_id=kwargs["member_id"], role=kwargs["fields"].get("store_role", "manager"))
+        return _membership(member_id=kwargs["member_id"], role=kwargs.get("store_role", "manager"))
 
 
 class FakeArchiveMembership:

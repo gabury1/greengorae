@@ -14,7 +14,10 @@ from uuid import UUID
 
 from app.common.clock import utc_now
 from app.common.error import AppException, MemberErrorCode, MembershipErrorCode
+from app.common.partial_update import NOT_SENT
 from app.core.application.membership.result.membership_result import MembershipResult
+from app.core.domain.models.member.enums.membership_status import MembershipStatus
+from app.core.domain.models.member.enums.store_role import StoreRole
 
 from app.core.ports.queries.membership_queries import MembershipQueries
 from app.core.ports.repositories.membership_repository import MembershipRepository
@@ -32,7 +35,14 @@ class UpdateMembershipUsecase:
         self.membership_queries = membership_queries
         self.clock = clock
 
-    def execute(self, *, member_id: UUID, membership_id: UUID, fields: dict) -> MembershipResult:
+    def execute(
+        self,
+        *,
+        member_id: UUID,
+        membership_id: UUID,
+        store_role: StoreRole | str = NOT_SENT,
+        status: MembershipStatus | str = NOT_SENT,
+    ) -> MembershipResult:
         """한 소속의 역할·상태를 고친다. 둘을 함께 보내면 한 트랜잭션으로 간다.
 
         1. 빈 본문을 **대상 행을 잠그기 전에** 거절한다.
@@ -43,8 +53,8 @@ class UpdateMembershipUsecase:
             member_id: 인가 경계. 저장소가 락 술어에 함께 걸어, 남의 소속을 오조작하는
                 요청이 프로세스 안까지 들어오지 않는다.
             membership_id: 고칠 소속.
-            fields: `model_dump(exclude_unset=True)` 로 만든 PATCH 본문. 값이 `None` 인
-                키는 DTO 가 이미 422 로 막는다.
+            store_role: 안 보내면 `NOT_SENT` 가 남아 "안 바꿈"이 된다.
+            status: 같음.
         Returns:
             매장 이름·상태를 조인한 소속 결과.
         Raises:
@@ -56,16 +66,20 @@ class UpdateMembershipUsecase:
         """
         # 빈 요청 거부 — 대상 행을 잠그기 **전에** 걸어야 한다. 순서를 옮기면 없는 소속에
         # 빈 본문을 보낼 때 400 이 404 로 바뀐다.
-        if not fields:
+        sent = {
+            key: value
+            for key, value in (("store_role", store_role), ("status", status))
+            if value is not NOT_SENT
+        }
+        if not sent:
             raise AppException(MemberErrorCode.INVALID_MEMBER_PAYLOAD)
 
-        # 부재는 U 가 404 로 던진다. 본문 키가 곧 `change` 의 인자다 — 갈리면 `TypeError`
-        # 이므로 채널 DTO(`extra="forbid"`)가 먼저 막고, 그 둘을 묶는 그물은 엔티티 테스트가 진다.
+        # 부재는 U 가 404 로 던진다.
         now = self.clock()
         membership = self.membership_repository.update(
             member_id=member_id,
             membership_id=membership_id,
-            mutate=lambda membership: membership.change(now=now, **fields),
+            mutate=lambda membership: membership.change(now=now, **sent),
         )
         view = self.membership_queries.find_membership(membership.id)
         if view is None:
