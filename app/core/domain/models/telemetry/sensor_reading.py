@@ -64,6 +64,8 @@ class SensorReading(BaseModel):
         measured_at: datetime,
         now: datetime,
         humidity: float | Decimal | None = None,
+        # 노드가 실어 보낸 부속 계측. **도메인이 안을 안 깐다**(키를 읽는 코드가 0) 이라
+        # Vo 로 세우지 않는다 — Entity.md §2 의 예외.
         extra: dict | None = None,
     ) -> SensorReading:
         """센서 리딩 한 건을 기록한다.

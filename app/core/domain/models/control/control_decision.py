@@ -37,6 +37,8 @@ class ControlDecision(BaseModel):
     decided_action: str
     # 송풍/정지처럼 온도가 무의미한 액션이 있어 결정온도는 Optional.
     decided_temp: Optional[Decimal] = None
-    reasoning: dict  # 판단 근거 스냅샷(자유형 dict) — 사후 감사/디버깅용.
+    # 판단 근거 스냅샷(자유형 dict) — 사후 감사/디버깅용. **도메인이 안을 안 깐다**(키를 읽는
+    # 코드가 0) 이라 Vo 로 세우지 않는다 — Entity.md §2 의 예외.
+    reasoning: dict
     command_issued: bool = False  # 판단이 실제 명령 발행으로 이어졌는지 표시.
     created_at: datetime

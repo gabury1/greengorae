@@ -67,6 +67,12 @@ class DeviceCommand(BaseModel):
     hub_id: Optional[UUID] = None
     member_id: Optional[UUID] = None
     command_type: CommandType
+    # HACK **jsonb 를 그대로 받은 dict 다. 제 모양은 `command_type` 별 Vo 와 그 판별 유니온이다**
+    #   (Entity.md §2). 지금 shape 이 여섯이다 — SET_PROTOCOL{protocol,decode_type} ·
+    #   SET_INTERVAL{interval_sec} · TEST{led} · HUB_STATUS{} · IR_SEND · IR_TIMING.
+    #   **지금 두는 이유**: 도메인이 이 안을 한 번도 안 깐다(까는 곳은 어댑터 SQL 한 줄뿐 —
+    #   `payload["mqtt_cmd_id"]`). 세우려면 펌웨어와의 계약인 `ports/contracts/command.py`
+    #   까지 함께 가야 해서, 명령 계약을 타입으로 세우는 별개 판에서 한다.
     payload: dict[str, Any]
     source: CommandSource
     status: CommandStatus = CommandStatus.PENDING

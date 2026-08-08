@@ -84,6 +84,10 @@ class Store(BaseModel):
     #
     #    지우지 않는다 — 모바일 설정 경로(`GET/PUT /mobile/settings`)가 아직 이 값을
     #    읽고 쓴다. 새 코드는 `schedule` 을 쓰고, 이 필드는 그 경로가 옮겨간 뒤에 걷는다.
+    # HACK **jsonb 를 그대로 받은 dict 다.** 바로 아래 `schedule` 이 같은 개념을 `StoreSchedule`
+    #   Vo 로 이미 세웠으므로, 이 필드는 그 처리를 못 받은 쪽이다(Entity.md §2).
+    #   **지금 두는 이유**: 이 필드는 걷을 대상이지 Vo 로 세울 대상이 아니다. 모바일 설정
+    #   경로가 옮겨가면 함께 사라진다 — 영업시간 스펙 판에서 처리한다(감사 H1·M11).
     business_hours: Optional[dict[str, Any]] = None
 
     # 영업·제어 일정의 **정본**. 위 `business_hours` 와 겹치지만 판정이 읽는 것은 이쪽이다.

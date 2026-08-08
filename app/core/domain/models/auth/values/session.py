@@ -24,6 +24,7 @@ class MobileSession:
     store_role: str  # TODO : 다중 매장을 고려한 설계로 바꿔야함. 심각도 : LOW
     # auth/me 화면 페이로드(회원·매장·멤버십 3블록). 신원 3필드와 달리 표현 계층 관심사라
     # 부속으로만 실어 나른다 — /me 라우터가 이 필드를 응답으로 쓴다. 없으면 빈 dict.
+    # **도메인이 안을 안 깐다**(키를 읽는 코드가 0) 이라 dict 로 둔다 — Entity.md §2 의 예외.
     auth_me_data: dict = field(default_factory=dict)
 
 
