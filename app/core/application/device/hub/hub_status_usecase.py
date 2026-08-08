@@ -1,9 +1,12 @@
 """application · Usecase — 허브에게 지금 상태를 보고하라고 요청한다.
 
-목적: HUB_STATUS 명령을 발행해 허브의 현재 상태를 요청한다.
-핵심 책임: 없음 — 규칙을 짓지 않고 명령 발행과 감사만 조율한다. 응답은 이 흐름이 아니라
-      MQTT 리포트로 별도 경로에 올라온다.
-주요 협력자: `CommandService`(발행 · `cmd_id` 채번).
+HUB_STATUS 명령을 발행해 허브의 현재 상태를 요청한다. 규칙을 짓지 않고 명령 발행과 감사만
+조율한다.
+
+- `CommandService` 로 명령을 발행하고(`cmd_id` 채번), 감사를 남긴다.
+- 맡길 도메인 서비스가 없다 — 규칙을 짓지 않는다.
+- 트랜잭션을 열지 않는다.
+- 응답은 이 흐름이 아니라 MQTT 리포트로 별도 경로에 올라온다 — 여기서 기다릴 대상이 없다.
 """
 
 from app.core.application.device.command_audit import emit_command_audit

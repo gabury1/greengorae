@@ -90,6 +90,8 @@ class StoreListResult(BaseModel):
 
 
 class ListStoresUsecase:
+    """대시보드 매장 목록 조회 투영을 응답 본문 모양으로 옮긴다."""
+
     def __init__(self, store_queries: StoreQueries):
         self.store_queries = store_queries
 

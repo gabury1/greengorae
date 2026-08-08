@@ -169,6 +169,8 @@ class MobileHomeResult(BaseModel):
 
 
 class GetMobileHomeUsecase:
+    """모바일 홈 화면 한 장을 만든다."""
+
     def __init__(
         self,
         store_queries: StoreQueries,

@@ -53,6 +53,8 @@ class OwnerTransferResult(BaseModel):
 
 
 class TransferStoreOwnerUsecase:
+    """지정한 회원에게 매장 owner 자리를 준다."""
+
     def __init__(
         self,
         membership_grant_service: MembershipGrantService,

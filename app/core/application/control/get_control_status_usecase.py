@@ -51,6 +51,8 @@ class ControlStatusResult(BaseModel):
 
 
 class GetControlStatusUsecase:
+    """매장의 존별 최신 온도를 모아 제어 화면 한 벌(`ControlStatusResult`)을 완성한다."""
+
     def __init__(
         self,
         zone_queries: ControlZoneQueries,

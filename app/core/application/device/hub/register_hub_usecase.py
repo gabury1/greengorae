@@ -1,12 +1,14 @@
 """application · Usecase — 미등록 허브 한 대를 매장에 배정한다.
 
-목적: 대시보드가 지정한 허브를 매장에 붙이고, 누가 붙였는지를 감사로 남긴다.
-핵심 책임: 없음 — 존재·미등록 판정과 배정은 `HubService.register` 가 원자적으로 진다.
-주요 협력자: `HubService`(등록 판정·배정).
-주의: `clock` 은 도메인으로 내려가지만 `hubs.updated_at` 에는 닿지 않는다 — 그 컬럼은
-      DB 시계를 유지한다(`app/common/clock.py` §6). `Hub.assign_to_store` 가 요구하는
-      인자라 여기서 읽지만, 저장 시점 값은 저장소가 `now()` 로 따로 찍는다
-      (`ports/repositories/hub_repository.py` 의 `announce`·`update` docstring).
+대시보드가 지정한 허브를 매장에 붙이고, 누가 붙였는지를 감사로 남긴다.
+
+- 존재·미등록 판정과 배정을 `HubService.register` 한 번으로 맡긴다 — 원자적으로 진다.
+- 규칙을 짓지 않는다. 등록 판정·배정은 `HubService` 가 쥔다.
+- 트랜잭션을 열지 않는다. 판정·배정을 `HubService.register` 한 호출에 맡긴다.
+- `clock` 은 도메인으로 내려가지만 `hubs.updated_at` 에는 닿지 않는다 — 그 컬럼은 DB
+  시계를 유지한다(`app/common/clock.py` §6). `Hub.assign_to_store` 가 요구하는 인자라
+  여기서 읽지만, 저장 시점 값은 저장소가 `now()` 로 따로 찍는다
+  (`ports/repositories/hub_repository.py` 의 `announce`·`update` docstring).
 """
 
 from datetime import datetime

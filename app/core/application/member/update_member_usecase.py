@@ -1,10 +1,13 @@
 """application · Usecase — 관리자가 회원의 프로필·상태·권한을 고친다.
 
-목적: 관리자가 회원의 프로필·상태·권한을 고친다.
-핵심 책임: 요청자가 자기 자신의 관리 접근을 스스로 끊는지 선차단하고, 요청 필드를 엔티티
-      행위(`Member.change`)로 옮겨 정본 U 슬롯에 넘긴 뒤, 결과를 Result 로 조립한다.
-      **값의 정규화는 하지 않는다** — 이메일은 `Email` 값객체가 지고 DTO 가 이미 거쳤다.
-주요 협력자: MemberRepository(정본 U), MembershipQueries(소속 투영), Member.change(요청→행위 갈래).
+요청자가 자기 자신의 관리 접근을 스스로 끊는지 선차단하고, 요청 필드를 엔티티 행위
+(`Member.change`)로 옮겨 정본 U 슬롯에 넘긴 뒤 결과를 Result 로 조립한다. 값의 정규화는
+하지 않는다 — 이메일은 `Email` 값객체가 지고 DTO 가 이미 거쳤다.
+
+- 밟는 순서: 자기잠금 선차단 → 빈 요청 거절 → `MemberRepository.update` 로 잠그고
+  `Member.change` 를 먹임 → `MembershipQueries` 로 소속 투영을 읽어 조립.
+- 규칙을 맡기는 곳: 어느 키가 어느 행위인지, 전이 가능한지는 `Member.change` 가 가른다.
+- 트랜잭션 경계: `MemberRepository.update` 의 U 슬롯이다 — 이 유즈케이스는 따로 열지 않는다.
 """
 
 from datetime import datetime

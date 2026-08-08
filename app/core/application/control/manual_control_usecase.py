@@ -57,6 +57,8 @@ class ManualControlResult(BaseModel):
 
 
 class ManualControlUsecase:
+    """요청을 검증해 명령 레코드를 남기고, 허브로 발행한 뒤 그 결과를 레코드에 확정한다."""
+
     def __init__(
         self,
         device_command_repository: DeviceCommandRepository,

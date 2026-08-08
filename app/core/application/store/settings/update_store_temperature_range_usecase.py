@@ -41,6 +41,8 @@ class TemperatureRangeUpdateResult(BaseModel):
 
 
 class UpdateStoreTemperatureRangeUsecase:
+    """제출된 목표 온도범위를 검증해 매장 정책에 반영한다."""
+
     def __init__(
         self,
         control_policy_repository: ControlPolicyRepository,

@@ -60,6 +60,8 @@ class BusinessHoursUpdateResult(BaseModel):
 
 
 class UpdateStoreBusinessHoursUsecase:
+    """형식·무결성을 통과한 영업시간만 정본 U 슬롯에 저장한다."""
+
     def __init__(
         self,
         store_repository: StoreRepository,

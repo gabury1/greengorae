@@ -1,8 +1,9 @@
 """application · Usecase — 아직 어느 매장에도 안 붙은 허브 전부를 화면 모양으로 낸다.
 
-목적: MQTT 로 자기를 알렸지만 매장 배정 전인 허브의 대기열을 화면 계약으로 옮긴다.
-핵심 책임: 없음 — "미등록" 의 정의(`store_id` 가 NULL)는 `HubService` 가 소유한다.
-주요 협력자: `HubService`(미등록 허브 조회).
+MQTT 로 자기를 알렸지만 매장 배정 전인 허브의 대기열을 화면 계약으로 옮긴다.
+
+- `HubService`(미등록 허브 조회)를 한 번 불러 화면 모양으로 옮긴다.
+- 규칙은 짓지 않는다 — "미등록"의 정의(`store_id`가 NULL)는 `HubService`가 소유한다.
 """
 
 from app.core.domain.services.device.hub_service import HubService

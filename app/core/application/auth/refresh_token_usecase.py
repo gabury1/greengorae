@@ -41,6 +41,8 @@ class RefreshTokenResult(BaseModel):
 
 
 class RefreshTokenUsecase:
+    """제출된 refresh 토큰을 검증·대조해 회전하고, 새 토큰쌍을 발급한다."""
+
     def __init__(
         self,
         refresh_token_repository: RefreshTokenRepository,

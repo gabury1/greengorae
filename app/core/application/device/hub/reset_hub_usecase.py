@@ -1,8 +1,11 @@
 """application · Usecase — 허브를 하드 리셋하는 명령을 발행한다.
 
-목적: 매장 하나의 장비 전체가 잠깐 끊기는 되돌릴 수 없는 명령이라 행위자를 반드시 남긴다.
-핵심 책임: 없음 — 리셋 명령의 어휘는 `node_config_service` 가, 발행은 `CommandService` 가 진다.
-주요 협력자: `HubService`(MAC 해석) · `node_config_service`(명령 빌드) · `CommandService`(발행).
+매장 하나의 장비 전체가 잠깐 끊기는 되돌릴 수 없는 명령이라 행위자를 반드시 남긴다.
+
+- `HubService` 로 식별자를 MAC 으로 해석하고, `node_config_service` 로 리셋 명령을 빌드해
+  `CommandService` 로 발행한 뒤 감사를 남긴다.
+- 리셋 명령의 어휘는 `node_config_service` 가 진다 — 여기서 규칙을 짓지 않는다.
+- 트랜잭션을 열지 않는다.
 """
 
 from app.core.application.device.command_audit import emit_command_audit

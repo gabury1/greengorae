@@ -129,6 +129,8 @@ class StoreDetailResult(BaseModel):
 
 
 class GetStoreDetailUsecase:
+    """`StoreQueries` 조회 투영을 읽어 필요한 필드만 화면 계약으로 옮긴다."""
+
     def __init__(self, store_queries: StoreQueries):
         self.store_queries = store_queries
 

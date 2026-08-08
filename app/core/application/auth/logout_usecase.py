@@ -38,6 +38,8 @@ class LogoutResult(BaseModel):
 
 
 class LogoutUsecase:
+    """제출된 refresh 토큰의 서버측 행을 폐기해 로그아웃을 확정한다."""
+
     def __init__(
         self,
         refresh_token_repository: RefreshTokenRepository,

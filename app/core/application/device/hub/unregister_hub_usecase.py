@@ -1,12 +1,16 @@
 """application · Usecase — 허브 한 대를 매장에서 떼고 하위 노드를 놓아 준다.
 
-목적: 대시보드 요청으로 허브 소속을 해제하고, 딸려 있던 노드의 에어컨 배정까지 함께 푼다.
-핵심 책임: 없음 — 소속 해제와 하위 노드 매핑 해제는 `HubService.unregister` 한 트랜잭션이 진다.
-주요 협력자: `HubService`(해제 판정·트랜잭션).
-주의: `clock` 은 도메인으로 내려가지만 `hubs.updated_at` 에는 닿지 않는다 — 그 컬럼은
-      DB 시계를 유지한다(`app/common/clock.py` §6). `Hub.release_from_store` 가 요구하는
-      인자라 여기서 읽지만, 저장 시점 값은 저장소가 `now()` 로 따로 찍는다
-      (RegisterHubUsecase 와 같은 판정).
+대시보드 요청으로 허브 소속을 해제하고, 딸려 있던 노드의 에어컨 배정까지 함께 푼다.
+
+- 밟는 순서: 지우기 전에 허브를 읽어 감사용 MAC 확보 → `HubService.unregister` 로 소속
+  해제·하위 노드 매핑 해제 → 딸려 해제된 노드 수까지 감사.
+- 규칙을 맡기는 도메인 서비스: `HubService.unregister`(해제 판정·소속 해제·하위 노드
+  매핑 해제를 한 트랜잭션으로).
+- 트랜잭션 경계: `HubService.unregister` 안이다 — 이 유즈케이스는 따로 열지 않는다.
+- `clock` 은 도메인으로 내려가지만 `hubs.updated_at` 에는 닿지 않는다 — 그 컬럼은 DB
+  시계를 유지한다(`app/common/clock.py` §6). `Hub.release_from_store` 가 요구하는 인자라
+  여기서 읽지만, 저장 시점 값은 저장소가 `now()` 로 따로 찍는다(RegisterHubUsecase 와
+  같은 판정).
 """
 
 from datetime import datetime

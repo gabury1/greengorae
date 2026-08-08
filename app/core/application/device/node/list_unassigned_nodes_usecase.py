@@ -1,8 +1,9 @@
 """application · Usecase — 매장 안에서 아직 에어컨에 안 붙은 노드 전부를 화면 모양으로 낸다.
 
-목적: 대시보드가 페어링 대상 노드를 고를 수 있게 미배정 목록을 화면 계약으로 옮긴다.
-핵심 책임: 없음 — "미배정" 의 정의(`aircon_id` 가 NULL)는 `NodeService` 가 소유한다.
-주요 협력자: `NodeService`(미배정 노드 조회).
+대시보드가 페어링 대상 노드를 고를 수 있게 미배정 목록을 화면 계약으로 옮긴다.
+
+- `NodeService`(미배정 노드 조회)를 매장 경계로 불러 화면 모양으로 옮긴다.
+- 규칙은 짓지 않는다 — "미배정"의 정의(`aircon_id`가 NULL)는 `NodeService`가 소유한다.
 """
 
 from uuid import UUID

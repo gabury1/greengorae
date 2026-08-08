@@ -69,6 +69,8 @@ class StoreCreatedResult(BaseModel):
 
 
 class CreateStoreUsecase:
+    """매장을 등록하고, 요청했으면 소유자 연결 키를 같은 트랜잭션에서 발급한다."""
+
     def __init__(
         self,
         store_repository: StoreRepository,

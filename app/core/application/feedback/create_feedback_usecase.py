@@ -40,6 +40,8 @@ class FeedbackReceiptResult(BaseModel):
 
 
 class CreateFeedbackUsecase:
+    """손님이 누른 쾌적도 피드백 한 건을 접수한다."""
+
     def __init__(
         self,
         feedback_repository: FeedbackRepository,

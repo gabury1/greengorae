@@ -71,6 +71,8 @@ class RecentEventsPageResult(BaseModel):
 
 
 class GetRecentEventsUsecase:
+    """쾌적도 피드백과 자동제어 명령을 한 줄기로 합쳐, 모바일 '최근 이벤트' 피드 한 페이지를 만든다."""
+
     def __init__(self, feedback_repository: FeedbackQueries):
         self.feedback_repository = feedback_repository
 

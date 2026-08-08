@@ -37,6 +37,8 @@ class StoreSettingsResult(BaseModel):
 
 # TODO : 현재는 매장 하나를 가정하고 짜여진 코드
 class GetStoreSettingsUsecase:
+    """세션이 가리키는 매장의 설정을 응답 본문 모양으로 만든다."""
+
     def __init__(self, store_queries: StoreQueries):
         self.store_queries = store_queries
 

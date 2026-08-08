@@ -42,6 +42,8 @@ class StoreInvitationRevokedResult:
 
 
 class RevokeStoreInvitationUsecase:
+    """매장의 살아 있는 owner 초대를 폐기하며, 실제로 닫힌 수를 센다."""
+
     def __init__(
         self,
         store_invitation_repository: StoreInvitationRepository,
