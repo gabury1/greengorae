@@ -44,6 +44,11 @@ class ReportingDevice:
         "updated_at",
     )
 
+    # 임계도 같은 계약인데 **pydantic 필드가 아니라 클래스 상수**라 `model_fields` 에 안
+    # 잡힌다 — 위 목록과 따로 세야 한다. 빠뜨리면 `effective_status` 의 기본 인자를
+    # 계산할 때 터지고, 그 자리는 조회 경로라 평소엔 안 밟힌다.
+    REQUIRED_CLASS_ATTRS: ClassVar[tuple[str, ...]] = ("OFFLINE_THRESHOLD_SECONDS",)
+
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs: object) -> None:
         """pydantic 이 자식 모델을 다 세운 뒤 부르는 훅 — 여기서 계약을 확인한다."""
@@ -53,6 +58,12 @@ class ReportingDevice:
             raise TypeError(
                 f"{cls.__name__} 이 ReportingDevice 를 상속했지만 {missing} 이 없다 — "
                 "그 이름으로 읽는 판정(effective_status·mark_seen)이 런타임에 터진다."
+            )
+        missing_attrs = [a for a in ReportingDevice.REQUIRED_CLASS_ATTRS if not hasattr(cls, a)]
+        if missing_attrs:
+            raise TypeError(
+                f"{cls.__name__} 이 ReportingDevice 를 상속했지만 {missing_attrs} 를 안 정했다 — "
+                "임계 없이는 '얼마나 조용하면 끊긴 것인가'에 답할 수 없다."
             )
 
     # 이보다 오래 조용하면 끊긴 것으로 본다. 상속하는 쪽이 자기 보고 주기에 맞춰 덮는다.
