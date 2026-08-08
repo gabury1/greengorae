@@ -419,14 +419,14 @@ def create_aircon(
     usecase: CreateAirconUsecase = Depends(get_create_aircon_usecase),
 ):
     result = usecase.execute(
-        admin,
-        store_id,
-        req.name,
-        req.brand,
-        req.protocol,
-        req.rated_kw,
-        req.model,
-        req.install_location,
+        admin=admin,
+        store_id=store_id,
+        name=req.name,
+        brand=req.brand,
+        protocol=req.protocol,
+        rated_kw=req.rated_kw,
+        model=req.model,
+        install_location=req.install_location,
     )
     return success(result)
 

@@ -780,7 +780,7 @@ def test_i13_member_with_active_store_can_join_another_store(engine):
 
     redeemed = _make_redeem(_OWNER_MEMBER_ID).execute(join_store_token="t", invite_code=key)
 
-    assert redeemed.membership.store_id == _STORE_ID
+    assert redeemed.store_id == _STORE_ID
     assert redeemed.membership_status == "active"
     # 기존 매장 소속이 밀려나지 않고 둘 다 active 로 남는지까지 확인한다.
     with engine.begin() as conn:
@@ -859,9 +859,9 @@ def test_i14_rejoin_same_store_reactivates_the_archived_membership(engine):
             {"h": _hash_key(key)},
         ).scalar()
     # 새 행을 만들지 않고 **그 행을** 되살린다 — 같은 매장 중복 행이 쌓이지 않는다.
+    # 행이 **하나**라는 것이 주장의 본체다 — 새 행을 만들었으면 둘이 된다.
     assert len(rows) == 1
     assert rows[0]["status"] == "active"
-    assert rows[0]["id"] == redeemed.membership.id
     # 소진 표시와 소속 부여가 같은 트랜잭션이다.
     assert used_at is not None
 

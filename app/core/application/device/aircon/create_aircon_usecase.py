@@ -39,6 +39,7 @@ class CreateAirconUsecase:
 
     def execute(
         self,
+        *,
         admin: DashboardSession,
         store_id: UUID,
         name: str,

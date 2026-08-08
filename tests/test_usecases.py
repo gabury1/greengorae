@@ -16,7 +16,6 @@ from decimal import Decimal
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.auth.values.session import DashboardSession
-from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.values.node_pairing import NodePairing
 from tests.conftest import make_hub, make_node, make_aircon
@@ -34,12 +33,12 @@ class TestCreateAirconUsecase:
         fake_store_queries.stores.add(store_id)
 
         result = create_aircon_usecase.execute(
-            DEVICE_ADMIN,
-            store_id,
-            "홀 에어컨",
-            "WINIA",
-            "TCL112AC",
-            Decimal("2.5"),
+            admin=DEVICE_ADMIN,
+            store_id=store_id,
+            name="홀 에어컨",
+            brand="WINIA",
+            protocol="TCL112AC",
+            rated_kw=Decimal("2.5"),
         )
 
         assert result.store_id == store_id

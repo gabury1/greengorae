@@ -33,7 +33,10 @@ def seeded(create_aircon_usecase, fake_store_queries, caplog):
     """감사를 재기 전에 에어컨 한 대를 만들어 둔다."""
     store_id = uuid4()
     fake_store_queries.stores.add(store_id)
-    aircon = create_aircon_usecase.execute(ADMIN, store_id, "홀 에어컨", "WINIA", "TCL112AC", Decimal("2.5"))
+    aircon = create_aircon_usecase.execute(
+        admin=ADMIN, store_id=store_id, name="홀 에어컨",
+        brand="WINIA", protocol="TCL112AC", rated_kw=Decimal("2.5"),
+    )
     caplog.clear()  # 등록 감사는 여기 관심이 아니다
     return store_id, aircon.id
 
