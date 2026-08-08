@@ -76,7 +76,7 @@ def test_report_flows_into_registration_and_public(engine):
     registration = DeviceRegistrationService(
         PostgresHubRepository(session_factory), PostgresNodeRepository(session_factory)
     )
-    service = ReportService(repo=repo, device_registration=registration)
+    service = ReportService(telemetry_repository=repo, device_registration=registration)
 
     report = SensorReport(
         hub_id=HUB_MAC,
@@ -131,7 +131,7 @@ def _register_sensor_node(engine):
     """리포트 한 건을 흘려 hub/node 를 만들고 노드 id 를 돌려준다(FK 충족용)."""
     session_factory = sessionmaker(engine)
     ReportService(
-        repo=PostgresTelemetryRepository(engine),
+        telemetry_repository=PostgresTelemetryRepository(engine),
         device_registration=DeviceRegistrationService(
             PostgresHubRepository(session_factory), PostgresNodeRepository(session_factory)
         ),

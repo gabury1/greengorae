@@ -1,4 +1,4 @@
-r"""RefreshToken 정본 포트 — 리프레시 토큰(`refresh_tokens`) 한 행의 발급·되찾기·폐기 계약.
+r"""ports · Repository — 리프레시 토큰(`refresh_tokens`) 한 행의 발급·되찾기·폐기 계약(정본).
 
 무엇을 할 수 있는가만 있고 어떻게는 없다. 몸통이 빈 것은 누락이 아니라 구현을 어댑터에
 위임한 것이다 — 구현체는 `PostgresRefreshTokenRepository`(outbound 어댑터). 우리 저장소를

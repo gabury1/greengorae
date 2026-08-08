@@ -199,12 +199,12 @@ def test_dashboard_reads_raise_when_store_does_not_exist(engine):
     from app.common.error import AppException, StoreErrorCode
 
     repo = PostgresDeviceCommandRepository(sessionmaker(engine))
-    telemetry_repo = PostgresTelemetryRepository(engine)
+    telemetry_repository = PostgresTelemetryRepository(engine)
     insights_repo = PostgresInsightsQueries(sessionmaker(_make_engine()))
     missing_store = str(uuid4())
 
     for call in (
-        lambda: telemetry_repo.find_sensor_readings(missing_store),
+        lambda: telemetry_repository.find_sensor_readings(missing_store),
         lambda: repo.find_all(store_id=missing_store),
         lambda: insights_repo.get_dashboard_savings_estimate_inputs(missing_store, "today"),
     ):

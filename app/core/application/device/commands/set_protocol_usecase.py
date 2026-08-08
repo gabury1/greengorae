@@ -1,4 +1,4 @@
-"""노드 IR 프로토콜 설정 유스케이스."""
+"""application · Usecase — 노드의 IR 프로토콜을 설정한다."""
 
 from app.core.application.device.command_audit import emit_command_audit
 from app.core.application.device.result.command_issued_result import CommandIssuedResult

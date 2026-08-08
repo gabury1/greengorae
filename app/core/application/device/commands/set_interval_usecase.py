@@ -1,4 +1,4 @@
-"""센서 보고 주기 설정 유스케이스."""
+"""application · Usecase — 센서 보고 주기를 설정한다."""
 
 from app.core.application.device.command_audit import emit_command_audit
 from app.core.application.device.result.command_issued_result import CommandIssuedResult

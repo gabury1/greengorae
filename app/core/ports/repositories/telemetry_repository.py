@@ -1,4 +1,4 @@
-"""TelemetryRepository 포트 — 센서 시계열·명령 로그 영속 계약.
+"""ports · Repository — 센서 시계열·명령 로그 영속 계약.
 
 도메인 시계열(public.sensor_readings) 쓰기·조회와 명령 로그(runtime.command_logs)
 쓰기·조회·ACK 정착을 telemetry 가 자기 계약으로 소유하는 독립 driven 포트다. 몸통은

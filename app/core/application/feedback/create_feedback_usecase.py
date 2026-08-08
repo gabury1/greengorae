@@ -51,10 +51,9 @@ class CreateFeedbackUsecase:
     def execute(self, session: MobileSession, feedback_type: FeedbackType) -> FeedbackReceiptResult:
         """피드백 한 건을 접수한다.
 
-        1. 세션의 매장·회원 식별자로 `ComfortFeedback` 을 세운다. 어휘 검증과 uuid7 발급은
-           그 팩토리가 진다.
-        2. 저장소 포트에 넘겨 저장하고, 저장된 행을 되받는다.
-        3. 접수 사실을 audit 로그로 남긴다.
+        1. 세션의 매장·회원 식별자로 `ComfortFeedback` 을 세워 저장소 포트에 넘기고,
+           저장된 행을 되받는다. 어휘 검증과 uuid7 발급은 그 팩토리가 진다.
+        2. 접수 사실을 audit 로그로 남긴다.
 
         Args:
             session: 모바일 세션. 매장·회원 귀속은 여기 담긴 값으로만 정해진다.
@@ -68,6 +67,9 @@ class CreateFeedbackUsecase:
         # 그 컬럼은 DB 시계를 유지한다(30분 창 비교·커서 정렬이 그 값을 쓴다). `record` 가 `now` 를
         # 요구하므로 엔티티를 세우려면 읽어야 할 뿐이고, 저장된 시각은 저장소가 RETURNING 으로
         # 되읽어 준다 — 아래 `feedback.created_at` 이 그것이다.
+
+        # 1 필드를 여기서 만지지 않는다(검증·uuid7 은 `record` 책임). 저장된 시각은
+        #   로컬 clock 이 아니라 저장소가 되읽은 값만 진짜다(위 NOTE).
         feedback = self.feedback_repository.create(
             ComfortFeedback.record(
                 store_id=UUID(session.store_id),
@@ -76,6 +78,8 @@ class CreateFeedbackUsecase:
                 now=self.clock(),
             )
         )
+
+        # 2 응답엔 무엇을 접수했는지 안 실린다 — 되짚을 유일한 자리가 이 로그다
         logger.info(
             "모바일 피드백 접수",
             extra={

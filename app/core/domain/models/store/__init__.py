@@ -1,5 +1,6 @@
 """store 도메인 배럴."""
 
+from app.core.domain.models.store.store import Store
 from app.core.domain.models.store.values.schedule import (
     OperatingHourGroup,
     OperatingSchedule,
@@ -16,6 +17,7 @@ __all__ = [
     "PeakPeriod",
     "ScheduleState",
     "SpecialDay",
+    "Store",
     "StoreSchedule",
     "TemperatureSchedule",
 ]

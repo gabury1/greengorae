@@ -1,4 +1,4 @@
-r"""StoreRepository 포트 — 매장(stores) 도메인의 **정본** 영속화 계약.
+r"""ports · Repository — 매장(stores) 도메인의 정본 영속화 계약.
 
 정본 6슬롯 중 넷을 연다. `find_by`·`delete` 는 비운다 — 이유는 아래. 우리 저장소를 향한
 계약이고, **몸통은 비어 있다** — SQL 은 구현 어댑터가 진다(의존성 역전).

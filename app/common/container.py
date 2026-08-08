@@ -281,7 +281,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 규모에서는 무시할 수준이다. 그럼에도 엔진을 유지하는 건 속도 우위 때문이 아니라,
     # 이 저장소가 배치나 요청 스코프 없이 메시지마다 단건 INSERT를 실행하는 유일한
     # 경로라 세션 도입의 실익이 없기 때문이다.
-    telemetry_repo = PostgresTelemetryRepository(engine)
+    telemetry_repository = PostgresTelemetryRepository(engine)
     # ORM(Session) 기반 저장소는 sessionmaker 를 주입받는다. 별도 엔진을 또 만들지
     # 않고 위에서 만든 프로세스 단일 엔진을 재사용해 sessionmaker 하나를 만든다 —
     # 아래 모든 session_factory 기반 저장소가 이 팩토리를 공유한다.
@@ -337,7 +337,9 @@ def build_app_container(settings: Settings) -> AppContainer:
     insights_queries = PostgresInsightsQueries(session_factory)
     feedback_repository = PostgresFeedbackRepository(session_factory)
     device_registration = DeviceRegistrationService(hub_repo, node_repo)
-    report_service = ReportService(repo=telemetry_repo, device_registration=device_registration)
+    report_service = ReportService(
+        telemetry_repository=telemetry_repository, device_registration=device_registration
+    )
     aircon_service = AirconService(aircon_repo, device_queries, store_queries)
     node_service = NodeService(node_repo, aircon_repo, hub_repo)
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
@@ -351,8 +353,8 @@ def build_app_container(settings: Settings) -> AppContainer:
         unit_of_work=unit_of_work,
     )
     command_service = CommandService(
-        repo=device_command_repo,
-        telemetry_repo=telemetry_repo,
+        device_command_repository=device_command_repo,
+        telemetry_repository=telemetry_repository,
         publisher=publisher,
         hub_service=hub_service,
     )
@@ -474,7 +476,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         update_mobile_temperature_range_usecase=UpdateStoreTemperatureRangeUsecase(control_policy_repo),
         list_dashboard_stores_usecase=list_dashboard_stores_usecase,
         get_dashboard_store_detail_usecase=GetStoreDetailUsecase(store_queries),
-        get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(telemetry_repo),
+        get_dashboard_sensor_reading_logs_usecase=GetSensorReadingLogsUsecase(telemetry_repository),
         get_dashboard_commands_logs_usecase=GetCommandsLogsUsecase(device_command_repo),
         manual_control_usecase=ManualControlUsecase(
             device_command_repo, device_command_queries, command_service

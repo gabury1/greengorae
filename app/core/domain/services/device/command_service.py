@@ -44,13 +44,13 @@ class CommandService:
 
     def __init__(
         self,
-        repo: DeviceCommandRepository,
-        telemetry_repo: TelemetryRepository,
+        device_command_repository: DeviceCommandRepository,
+        telemetry_repository: TelemetryRepository,
         publisher: CommandPublisher,
         hub_service: HubService,
     ):
-        self.repo = repo
-        self.telemetry_repo = telemetry_repo
+        self.device_command_repository = device_command_repository
+        self.telemetry_repository = telemetry_repository
         self.publisher = publisher
         self.hub_service = hub_service
         self._cmd_id_counter: int | None = None  # lazy — 첫 채번 때 DB max에서 이어간다
@@ -67,7 +67,7 @@ class CommandService:
         with self._cmd_id_lock:
             if self._cmd_id_counter is None:
                 try:
-                    self._cmd_id_counter = int(self.telemetry_repo.get_max_cmd_id() or 0)
+                    self._cmd_id_counter = int(self.telemetry_repository.get_max_cmd_id() or 0)
                 except Exception:
                     # seed 실패해도 0 폴백으로 서비스 지속 — 최악의 경우만 pending 충돌 가능.
                     logger.error(
@@ -123,7 +123,7 @@ class CommandService:
     def _issue_command_logs(self, logs: list[CommandLog]) -> None:
         for log in logs:
             # 원자 `issue` — 죽은 pending 스윕 + INSERT 가 저 뒤에서 한 트랜잭션이다.
-            self.telemetry_repo.issue(log)
+            self.telemetry_repository.issue(log)
 
     def process_ack(self, hub_id: str, cmd_id: int, success: bool):
         """MQTT ACK 수신 시 명령 상태를 업데이트한다 (pending → success/fail).
@@ -142,7 +142,7 @@ class CommandService:
         # 같은 이유로 벽시계를 직접 읽는다(래칫 `_WALL_CLOCK_READS` 가 그 수를 동결한다).
         now = datetime.now(timezone.utc)
         # 두 테이블(command_logs / device 상태) 모두 반영 — 이력과 현재상태를 함께 맞춘다.
-        self.telemetry_repo.settle(
+        self.telemetry_repository.settle(
             hub_id=hub_id,
             cmd_id=cmd_id,
             outcome="success" if success else "fail",
@@ -152,13 +152,13 @@ class CommandService:
         # NOTE 조회와 갱신이 **두 트랜잭션**이다. 그 사이에 명령이 종착해도 U 의 `FOR UPDATE`
         #      와 엔티티 가드가 다시 판정하므로 잘못된 쓰기는 없다 — 한 트랜잭션으로 묶으려면
         #      `UnitOfWork` 를 이 서비스에 주입하면 된다(`app/core/ports/unit_of_work.py`).
-        command = self.repo.find_latest(hub_mac=hub_id, mqtt_cmd_id=cmd_id)
+        command = self.device_command_repository.find_latest(hub_mac=hub_id, mqtt_cmd_id=cmd_id)
         if command is None:
             # 로그로만 끝낸다 — MQTT 콜백이라 예외를 올려도 받을 곳이 없다.
             logger.warning("ack for an unknown command: hub=%s cmd_id=%s", hub_id, cmd_id)
             return
         try:
-            self.repo.update(
+            self.device_command_repository.update(
                 command.id,
                 lambda acked: (
                     acked.mark_acked(now=now) if success else acked.fail(_ACK_FAILURE_REASON, now=now)
@@ -178,4 +178,4 @@ class CommandService:
 
     def get_command_logs(self, hub_id: str, limit: int = 50):
         """허브의 명령 이력을 조회한다."""
-        return self.telemetry_repo.get_command_logs(hub_id, limit)
+        return self.telemetry_repository.get_command_logs(hub_id, limit)

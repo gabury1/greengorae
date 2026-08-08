@@ -91,7 +91,10 @@ class GetRecentEventsUsecase:
         Raises:
             AppException: 커서가 어긋날 때(`INVALID_MOBILE_RECENT_EVENTS_CURSOR`).
         """
+        # 1 첫 페이지엔 커서가 없다 — 없는 값을 디코드하면 여기서 바로 터진다
         after = RECENT_EVENTS_CURSOR.decode_key(cursor) if cursor else None
+
+        # 2 `limit`+1 개를 청해야 다음 페이지 유무를 별도 조회 없이 알 수 있다
         sources = self.feedback_repository.list_recent_event_sources(
             store_id=session.store_id,
             command_statuses=DISPLAYABLE_COMMAND_STATUSES,
@@ -100,8 +103,12 @@ class GetRecentEventsUsecase:
             limit=limit + 1,
             after=after,
         )
+
+        # 3 여분 행을 그대로 두면 응답이 `limit` 을 넘어 앱의 페이지 크기 가정이 깨진다
         has_more = len(sources) > limit
         page = sources[:limit]
+
+        # 4 `next_cursor` 를 항상 실으면 앱이 끝난 뒤에도 다음 페이지를 계속 청한다
         return RecentEventsPageResult(
             items=[self._result(source) for source in page],
             next_cursor=(

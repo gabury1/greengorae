@@ -1,4 +1,4 @@
-"""DeviceCommandRepository 포트 — 기기 명령(device_commands) 발행·조회·수동 제어 계약. 정본.
+"""ports · Repository — 기기 명령(device_commands) 발행·조회·수동 제어 계약. 정본.
 
 목적: 대시보드 수동 제어(명령 레코드 생성→SENT/FAILED 마킹)와 ACK 상태 갱신·
       명령 로그 조회를 God 저장소(SensorRepository)에서 떼어내, device_commands가 자기

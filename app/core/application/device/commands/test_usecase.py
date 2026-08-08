@@ -1,4 +1,4 @@
-"""장치 E2E 테스트 유스케이스."""
+"""application · Usecase — 장치 E2E 테스트를 실행한다."""
 
 from app.core.application.device.command_audit import emit_command_audit
 from app.core.application.device.result.command_test_result import CommandTestResult

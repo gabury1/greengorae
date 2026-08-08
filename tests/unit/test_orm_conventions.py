@@ -220,7 +220,7 @@ _ENGINE_ALLOWED_REPOSITORIES: frozenset[str] = frozenset(
         # 측정(engine/session 순서를 번갈아 arm당 12표본)한 결과 engine.begin
         # 1.913ms/op vs session+commit 2.110ms/op — 세션 경유가 +10.3%(+197µs/op)
         # 느리다(A/B를 교차하지 않은 원 벤치는 10~33% 범위를 구별하지 못했다 —
-        # 자세한 재현·자기모순 근거는 container.py의 telemetry_repo 조립부 주석 참조).
+        # 자세한 재현·자기모순 근거는 container.py의 telemetry_repository 조립부 주석 참조).
         # 실측 트래픽(리포트 주기 30초 → 노드당 0.0333건/s) 환산 시 노드당 6.6µs/s
         # (≈0.0007% CPU)로 부하 자체는 무시할 수준이지만, 배치·요청 스코프 없이
         # 메시지마다 단건 INSERT 하는 유일한 경로라 세션 도입 실익이 없어 엔진을

@@ -62,9 +62,9 @@ class GetControlStatusUsecase:
     def execute(self, store_id: str) -> ControlStatusResult:
         """제어 화면 한 벌을 만든다.
 
-        1. 조회 포트에서 존별 최신 온도를 받는다. 묵은 값도 섞여 온다.
-        2. 존마다 `SensorReading.STALE_AFTER` 를 넘겼는지 판정해 표시한다.
-        3. 판정 결과를 붙여 존 목록으로 세운다.
+        1. 조회 포트에서 존별 최신 온도를 받아, 존마다 `SensorReading.STALE_AFTER` 를
+           넘겼는지 판정해 붙인 목록으로 세운다. 묵은 값도 섞여 오고, 빼지 않는다.
+        2. `phase` 를 붙여 화면 한 벌로 낸다.
 
         Args:
             store_id: 매장 식별자. uuid 가 아니거나 없는 매장이면 존 목록이 빈다.
@@ -74,13 +74,18 @@ class GetControlStatusUsecase:
             '현재 온도'로 화면에 걸린다(2026-08-03 실측: 25일 묵은 값이 그렇게 나가고 있었다).
         """
         now = self.clock()
+
+        # 1 조회가 묵은 값도 함께 준다 — 여기서 걸러 빼면 화면은 그 존이 아예 없다고 읽는다
         zones = [
             ZoneSummaryResult(
                 name=zone.aircon_name,
                 temp=zone.temperature_c,
+                # 임계 정본은 `SensorReading` 하나뿐이다 — 화면마다 다시 재면 값이 어긋난다
                 stale=SensorReading.judge_stale(zone.measured_at, now),
                 measured_at=zone.measured_at.isoformat(),
             )
             for zone in self.zone_queries.get_store_zone_temperatures(store_id)
         ]
+
+        # 2 phase 는 상수뿐이지만 앱·대시보드가 이 키를 볼 수 있어 필드째로 남긴다
         return ControlStatusResult(phase=CONTROLLING, zones=zones)

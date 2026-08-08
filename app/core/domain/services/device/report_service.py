@@ -41,10 +41,10 @@ class ReportService:
 
     def __init__(
         self,
-        repo: TelemetryRepository,
+        telemetry_repository: TelemetryRepository,
         device_registration: DeviceRegistrationService,
     ):
-        self.repo = repo
+        self.telemetry_repository = telemetry_repository
         self.device_registration = device_registration
 
     def process_report(self, report: SensorReport):
@@ -143,7 +143,7 @@ class ReportService:
                 )
                 # 반환되는 "저장된 엔티티"를 쓰는 자리는 오늘 없다 — 이 경로는 적재만
                 # 하고 끝난다. 계약이 반환하는 이유는 정본 C 슬롯이라서다(포트 참조).
-                self.repo.create(reading)
+                self.telemetry_repository.create(reading)
             except Exception:
                 # public 쓰기 실패를 삼킨다: 시계열 유실이 리포트 수신 파이프라인 전체를
                 # 멈추게 하면 안 된다.

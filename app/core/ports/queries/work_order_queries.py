@@ -5,7 +5,7 @@
           작업서의 생성·완료·취소 같은 상태 변경을 지는 자리라면, 여기는 작업서 본체만으로는
           답할 수 없는 것만 진다 — 매장명 조인, 장치 목록 조인, 장치 수 집계.
 주요 협력자:
-  - ports.read_models.work_order (WorkOrderDetailView/SummaryView) — 반환 read model.
+  - app.core.ports.contracts.work_order (WorkOrderDetailView/SummaryView) — 반환 read model.
   - domain.models.ops.enums.work_order_status (WorkOrderStatus) — 상태 필터 입력 값.
   - 구현체는 PostgresWorkOrderQueries(outbound 어댑터) — 정본 구현(PostgresWorkOrderRepository)과
     파일이 갈려 있다(import-linter 독립성 계약이 파일 단위라 서로 import 하지 않는다).

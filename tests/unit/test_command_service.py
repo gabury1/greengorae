@@ -97,7 +97,10 @@ async def test_cmd_id_resumes_from_db_max_after_restart():
     """재시작(새 인스턴스)이어도 DB max 다음 번호부터 채번한다."""
     repo = FakeRepo(max_cmd_id=41)
     service = CommandService(
-        repo=repo, telemetry_repo=repo, publisher=FakePublisher(), hub_service=FakeHubService()
+        device_command_repository=repo,
+        telemetry_repository=repo,
+        publisher=FakePublisher(),
+        hub_service=FakeHubService(),
     )
 
     cmd = Command(target="AA:BB:CC:DD:EE:12", type="IR_SEND", payload={"power": "ON"})
@@ -110,7 +113,10 @@ async def test_cmd_id_resumes_from_db_max_after_restart():
 async def test_cmd_id_starts_from_one_on_empty_db():
     repo = FakeRepo(max_cmd_id=0)
     service = CommandService(
-        repo=repo, telemetry_repo=repo, publisher=FakePublisher(), hub_service=FakeHubService()
+        device_command_repository=repo,
+        telemetry_repository=repo,
+        publisher=FakePublisher(),
+        hub_service=FakeHubService(),
     )
 
     cmd = Command(target="AA:BB:CC:DD:EE:12", type="IR_SEND", payload={})
@@ -129,7 +135,10 @@ async def test_send_command_resolves_uuid_to_mac_before_publishing():
     repo = FakeRepo()
     publisher = FakePublisher()
     service = CommandService(
-        repo=repo, telemetry_repo=repo, publisher=publisher, hub_service=FakeHubService()
+        device_command_repository=repo,
+        telemetry_repository=repo,
+        publisher=publisher,
+        hub_service=FakeHubService(),
     )
 
     cmd = Command(target="AA:BB:CC:DD:EE:12", type="TEST", payload={})
@@ -147,7 +156,10 @@ async def test_send_command_passes_mac_through_unchanged():
     repo = FakeRepo()
     publisher = FakePublisher()
     service = CommandService(
-        repo=repo, telemetry_repo=repo, publisher=publisher, hub_service=FakeHubService()
+        device_command_repository=repo,
+        telemetry_repository=repo,
+        publisher=publisher,
+        hub_service=FakeHubService(),
     )
 
     cmd = Command(target="AA:BB:CC:DD:EE:12", type="TEST", payload={})
@@ -169,7 +181,10 @@ def test_process_ack_translates_the_bool_into_the_settle_vocabulary(success, out
     command = _pending_command()
     repo.commands[(_HUB_MAC, 42)] = command
     service = CommandService(
-        repo=repo, telemetry_repo=repo, publisher=FakePublisher(), hub_service=FakeHubService()
+        device_command_repository=repo,
+        telemetry_repository=repo,
+        publisher=FakePublisher(),
+        hub_service=FakeHubService(),
     )
 
     service.process_ack(_HUB_MAC, 42, success)
@@ -194,7 +209,10 @@ def test_an_ack_for_a_command_that_already_settled_is_refused_and_logged(caplog)
     command.fail("먼저 실패로 끝났다", now=datetime(2026, 8, 1, tzinfo=timezone.utc))
     repo.commands[(_HUB_MAC, 9)] = command
     service = CommandService(
-        repo=repo, telemetry_repo=repo, publisher=FakePublisher(), hub_service=FakeHubService()
+        device_command_repository=repo,
+        telemetry_repository=repo,
+        publisher=FakePublisher(),
+        hub_service=FakeHubService(),
     )
 
     with caplog.at_level(logging.WARNING):
@@ -213,7 +231,10 @@ def test_an_ack_for_an_unknown_command_is_logged_and_does_not_raise():
 
     repo = FakeRepo()
     service = CommandService(
-        repo=repo, telemetry_repo=repo, publisher=FakePublisher(), hub_service=FakeHubService()
+        device_command_repository=repo,
+        telemetry_repository=repo,
+        publisher=FakePublisher(),
+        hub_service=FakeHubService(),
     )
 
     service.process_ack(_HUB_MAC, 404, True)
@@ -233,7 +254,10 @@ def test_process_ack_supplies_the_ack_time_from_the_app_clock():
     command = _pending_command(mqtt_cmd_id=7)
     repo.commands[(_HUB_MAC, 7)] = command
     service = CommandService(
-        repo=repo, telemetry_repo=repo, publisher=FakePublisher(), hub_service=FakeHubService()
+        device_command_repository=repo,
+        telemetry_repository=repo,
+        publisher=FakePublisher(),
+        hub_service=FakeHubService(),
     )
     before = datetime.now(timezone.utc)
 

@@ -1,4 +1,4 @@
-"""허브 상세 조회 유스케이스."""
+"""application · Usecase — 허브 상세를 조회한다."""
 
 from typing import Optional
 from uuid import UUID

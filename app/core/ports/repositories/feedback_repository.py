@@ -1,4 +1,4 @@
-"""FeedbackRepository 포트 — 손님 쾌적도 피드백 기록 계약(정본).
+"""ports · Repository — 손님 쾌적도 피드백 기록 계약(정본).
 
 comfort_feedback 쓰기를 feedback 도메인이 자기 계약으로 소유하는 driven 포트다. 몸통은
 비어 있다 — 어느 SQL 로 넣을지는 구현 어댑터가 진다.

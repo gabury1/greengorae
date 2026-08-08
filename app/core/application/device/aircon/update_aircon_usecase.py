@@ -1,4 +1,4 @@
-"""에어컨 필드 수정 유스케이스."""
+"""application · Usecase — 에어컨 필드를 수정한다."""
 
 from datetime import datetime
 from typing import Callable
@@ -67,6 +67,8 @@ class UpdateAirconUsecase:
             수정된 에어컨의 화면 모양.
         """
         now = self.clock()
+
+        # 1 `None` 도 유효값(비움 요청)이라 생략은 표식으로만 구별된다
         # 표식이 아닌 것만 추린다 — 이것이 곧 "이번에 보낸 키" 다.
         sent = {
             field: value
@@ -79,13 +81,14 @@ class UpdateAirconUsecase:
             if value is not NOT_SENT
         }
 
-        # 1. 잠그고 → 엔티티로 복원하고 → `change` 를 먹이고 → 통짜로 되쓴다(저장소 U 슬롯).
-        #    **어느 키가 어느 행위인가는 엔티티가 가른다** — 여기서 풀면 비울 수 있는
-        #    필드와 없는 필드가 같은 모양이 되어 그 차이가 안 보인다.
+        # 2 잠그고 → 엔티티로 복원하고 → `change` 를 먹이고 → 통짜로 되쓴다(저장소 U 슬롯).
+        #   **어느 키가 어느 행위인가는 엔티티가 가른다** — 여기서 풀면 비울 수 있는
+        #   필드와 없는 필드가 같은 모양이 되어 그 차이가 안 보인다.
         aircon = self.aircon_service.update(
             store_id, aircon_id, lambda aircon: aircon.change(now=now, **sent)
         )
-        # 2. 감사. **무엇을 바꿨는지**까지 남긴다 — "수정됨" 만으로는 사후 추적이 안 된다.
+
+        # 3 감사. **무엇을 바꿨는지**까지 남긴다 — "수정됨" 만으로는 사후 추적이 안 된다.
         emit_aircon_audit(
             event="aircon_updated",
             message="에어컨 수정",
@@ -94,4 +97,6 @@ class UpdateAirconUsecase:
             aircon_id=aircon_id,
             changed=sorted(sent),
         )
+
+        # 4 라우터가 엔티티를 직접 안 보게 화면 계약으로만 감싼다
         return AirconDetailResult.of(aircon)

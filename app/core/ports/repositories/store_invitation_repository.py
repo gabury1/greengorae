@@ -1,4 +1,4 @@
-"""StoreInvitation 정본 포트 — 매장 연결 키 한 행의 생성·되찾기·전이.
+"""ports · Repository — 매장 연결 키 한 행의 생성·되찾기·전이 계약(정본).
 
 저장 단위는 `store_invitations` 한 행이다. 열린 슬롯은 정본 4개(C `create` · R `find_by` ·
 R `find_all` · U `update`)뿐이고 몸통은 비어 있다 — SQL 은 구현 어댑터

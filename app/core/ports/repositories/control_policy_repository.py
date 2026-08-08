@@ -1,4 +1,4 @@
-"""ControlPolicyRepository 포트 — 매장 대표 제어정책(control_policies)의 쓰기 계약.
+"""ports · Repository — 매장 대표 제어정책(control_policies)의 쓰기 계약.
 
 정본 6슬롯 중 점유자가 **하나도 없다** — 이 포트가 여는 것은 원자 `retune` 하나뿐이고,
 빈 슬롯은 선언하지 않는다. 몸통은 비어 있다: SQL 은 구현 어댑터가 진다.
