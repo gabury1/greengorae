@@ -4,7 +4,7 @@
       (DashboardSavingsEstimate).
 핵심책임: 필드·타입·기본값만 규정. 계산·판정·I/O는 전혀 하지 않는다(순수 데이터).
 주요 협력자: 없음(도메인 최심부). 조회 전용 read model(StoreDetailView 등)은
-      ports/read_models/dashboard.py에 있다.
+      `ports/contracts/dashboard.py` 에 있다.
 """
 
 from typing import Optional

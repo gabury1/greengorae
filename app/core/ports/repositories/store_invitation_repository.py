@@ -2,7 +2,7 @@
 
 저장 단위는 `store_invitations` 한 행이다. 열린 슬롯은 정본 4개(C `create` · R `find_by` ·
 R `find_all` · U `update`)뿐이고 몸통은 비어 있다 — SQL 은 구현 어댑터
-(`adapters/outbound/persistence/postgres_store_invitation_repository.py`)가 진다. 발급·폐기·
+(`adapters/outbound/persistence/repositories/postgres_store_invitation_repository.py`)가 진다. 발급·폐기·
 소비는 이 포트의 슬롯이 아니라 **슬롯 조합**이고, 그 조립과 트랜잭션 경계는 usecase 가
 `UnitOfWork`(`ports/unit_of_work.py`)로 진다.
 

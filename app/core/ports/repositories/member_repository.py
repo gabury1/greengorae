@@ -5,7 +5,7 @@
 "누가 부르는가"를 말하지 않는다. 채널마다 포트를 세우면 같은 회원을 되살리는 방법이 채널
 수만큼 생긴다.
 
-몸통은 비어 있다 — 구현은 `adapters/outbound/persistence/postgres_member_repository.py` 가
+몸통은 비어 있다 — 구현은 `adapters/outbound/persistence/repositories/postgres_member_repository.py` 가
 진다(의존성 역전). 조회 전용 계약은 이 포트가 아니라 `ports/queries/member_queries.py` 다.
 
 열린 슬롯은 R·U 둘과 원자 `claim` 하나다. **C/find_by/find_all/D 는 비운다**:

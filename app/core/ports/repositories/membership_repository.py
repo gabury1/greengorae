@@ -1,7 +1,7 @@
 """ports · Repository — 회원↔매장 소속(`memberships`) 한 행의 생성·되찾기·전이 계약.
 
 몸통은 비어 있다. 이 파일이 지는 것은 슬롯 셋(`create` · `find_by` · `update`)의 계약뿐이고,
-SQL 은 구현 어댑터(`adapters/outbound/persistence/postgres_membership_repository.py`)가 진다.
+SQL 은 구현 어댑터(`adapters/outbound/persistence/repositories/postgres_membership_repository.py`)가 진다.
 조립은 이 포트가 아니라 도메인 서비스가 든다:
 
     부여(신규 / 멱등 / 재활성)   `MembershipGrantService.grant`
