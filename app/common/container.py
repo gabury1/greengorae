@@ -158,10 +158,8 @@ from app.core.domain.services import (
     CommandService,
     DeviceRegistrationService,
     HubService,
-    NodeConfigService,
     NodeService,
     ReportService,
-    SavingsEstimateService,
 )
 
 
@@ -358,9 +356,6 @@ def build_app_container(settings: Settings) -> AppContainer:
         publisher=publisher,
         hub_service=hub_service,
     )
-    node_config_service = NodeConfigService()
-    # 무상태 도메인 서비스 — 인스턴스 하나를 홈 화면·대시보드 절감 유스케이스가 공유한다.
-    savings_estimate_service = SavingsEstimateService()
     # 엔티티 기준 분리: 회원 한 사람은 member 저장소, 회원↔매장 소속은 membership 저장소,
     # 매장 연결 키는 초대 저장소, 세션검증·컨텍스트조회·리프레시토큰은 auth 저장소가
     # 담당한다. 채널(모바일/대시보드) 기준이 아니다 — 같은 행을 채널마다 다른 어휘로
@@ -467,7 +462,6 @@ def build_app_container(settings: Settings) -> AppContainer:
         get_mobile_home_usecase=GetMobileHomeUsecase(
             store_queries,
             insights_queries,
-            savings_estimate_service,
         ),
         create_feedback_usecase=CreateFeedbackUsecase(feedback_repository),
         get_recent_events_usecase=GetRecentEventsUsecase(feedback_queries),
@@ -530,21 +524,17 @@ def build_app_container(settings: Settings) -> AppContainer:
         list_unassigned_nodes_usecase=ListUnassignedNodesUsecase(node_service),
         list_unregistered_hubs_usecase=ListUnregisteredHubsUsecase(hub_service),
         set_protocol_usecase=SetProtocolUsecase(
-            node_config_service,
             command_service,
             node_service,
         ),
         set_interval_usecase=SetIntervalUsecase(
-            node_config_service,
             command_service,
             node_service,
         ),
         reset_node_usecase=ResetNodeUsecase(
-            node_config_service,
             command_service,
         ),
         reset_hub_usecase=ResetHubUsecase(
-            node_config_service,
             command_service,
             hub_service,
         ),

@@ -22,7 +22,7 @@ from app.core.adapters.outbound.persistence.orm.base import Base
 
 # 20260703_0001의 stores.schedule 기본값(JSONB) — 손작성 마이그레이션과 lockstep(R1).
 #
-# ⚠️ **이 값의 정본은 여기가 아니라 도메인이다** — `StoreSchedule()` 의 필드 기본값
+# NOTE **이 값의 정본은 여기가 아니라 도메인이다** — `StoreSchedule()` 의 필드 기본값
 # (`TemperatureSchedule.default_c` 등)이 정하고, 이 리터럴과 마이그레이션 DDL 은 그것을
 # **미러링**한다. 방향이 그렇게 정해진 이유는 신규 매장 schedule 을 쓰는 자리가 둘로
 # 갈려 있어서다:
@@ -72,7 +72,7 @@ class StoreRow(Base):
     # 이 SQL 층에서만 조용히 깨진다. NULL 표현 선언의 정본은
     # `tests/unit/test_orm_conventions.py` 의 `_NULLABLE_JSONB_NULL_SPELLING` 이다.
     #
-    # ⚠️ **오늘 이 선언에 소비자가 없다 — "지금 깨져 있다"가 아니라 "지금은 안 드러난다"다.**
+    # NOTE **오늘 이 선언에 소비자가 없다 — "지금 깨져 있다"가 아니라 "지금은 안 드러난다"다.**
     # 앱은 이 칸을 psycopg 로 읽는데 JSONB `null` 도 파이썬 `None` 으로 돌아오므로
     # `mobile_router` 의 `is not None` 가드와 wire 응답은 어느 표현에서도 같다. 차이는
     # **SQL 로 세는 쪽에서만** 난다. 그 술어를 쓰는 자리를 세는 명령:

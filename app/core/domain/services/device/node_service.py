@@ -2,7 +2,7 @@
 
 센서·제어 노드를 에어컨 슬롯에 붙이고(pair) 떼는(unpair) 자리다. 판정에 노드·에어컨·허브
 **세 엔티티**가 함께 필요해서(노드→에어컨 역참조로 매장을 알아내고, 그 매장으로 허브를 다시
-조회해 경계를 친다) 어느 하나에 담기지 않는다. 순수 판정 규칙 자체는 `PairingService` 가
+조회해 경계를 친다) 어느 하나에 담기지 않는다. 순수 판정 규칙 자체는 `pairing_service` 가
 소유하고, 여기서는 조회(I/O)와 그 조회↔판정의 **순서**를 진다.
 
 - validate_for_pairing: 노드 존재 → 타입 일치 → 에어컨 존재 → 같은 매장 소속 → 중복 페어링.
@@ -19,7 +19,7 @@
 - `NodeRepository`(포트): 노드 조회 및 노드-에어컨 매핑 갱신(`claim_slot`·`update`).
 - `AirconRepository`(포트): 페어링 대상 에어컨 존재 확인.
 - `HubRepository`(포트): 같은 매장 소속 확인, 허브 식별자 해석.
-- `PairingService`(동레이어 서비스): 순수 판정 규칙의 정본.
+- `pairing_service`(동레이어 서비스): 순수 판정 규칙의 정본.
 - `Node` / `Hub`(엔티티): 소속·타입·페어링 여부 판정의 정본(`is_paired_with`·
   `belongs_to_hub`·`is_registered`).
 """
@@ -31,7 +31,7 @@ from uuid import UUID
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
-from app.core.domain.services.device.pairing_service import PairingService
+from app.core.domain.services.device.pairing_service import check_node, check_placement
 from app.core.ports.repositories.aircon_repository import AirconRepository
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.node_repository import NodeRepository
@@ -57,11 +57,11 @@ class NodeService:
         aircon_id: UUID,
         expected_type: str,
     ) -> Node:
-        # 페어링 사전검증. 판정 규칙 자체는 PairingService(순수 도메인)가 소유하고,
+        # 페어링 사전검증. 판정 규칙 자체는 pairing_service(순수 도메인)가 소유하고,
         # 여기서는 저장소 조회(I/O)만 하며 조회 결과를 정책에 넘겨 판정시킨다.
         # 조회↔판정 인터리브 순서가 계약: 노드 존재/타입 확인 뒤라야 hub 조회가 안전하다.
         node = self.node_repository.find(node_id)
-        PairingService.check_node(node, expected_type)
+        check_node(node, expected_type)
 
         # 레포 전체에서 유일한 정당 전역 조회다 — 노드→에어컨 역참조라 매장을 아직 모른다.
         # 경계는 바로 아래에서 친다: 찾은 aircon.store_id 로 hub 를 다시 조회한다.
@@ -73,7 +73,7 @@ class NodeService:
             if aircon is not None
             else None
         )
-        PairingService.check_placement(node, aircon, hub, aircon_id)
+        check_placement(node, aircon, hub, aircon_id)
 
         return node
 
@@ -92,7 +92,7 @@ class NodeService:
         def _release(node: Node) -> None:
             # '이 에어컨에 물려있지 않은' 노드를 떼려는 요청도 NOT_FOUND로 통일 처리.
             # (관계가 없으면 "떼어낼 대상 자체가 없다"고 보아 별도 에러코드를 두지 않음)
-            # 판정은 노드가 진다 — `PairingService` 와 두 벌로 갈리지 않게.
+            # 판정은 노드가 진다 — `pairing_service` 와 두 벌로 갈리지 않게.
             # `aircon_id=None` 도 거부한다 — "아무 데도 안 물린 노드를 뗀다"는 뜻이 없다.
             # 오늘은 도달 불가다: 유일 호출부인 라우터가 `aircon_id: UUID` 경로 파라미터를
             # 넘긴다.

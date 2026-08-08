@@ -1,4 +1,4 @@
-"""ports/contracts · View — 제어 화면이 읽는 조회 투영.
+"""ports · View — 제어 화면이 읽는 조회 투영.
 
 경계: `저장소 → 응용`. 두 엔티티에서 한 필드씩 뽑아 붙이므로 `Aircon` 리스트로도
 `SensorReading` 리스트로도 답할 수 없는 모양이다.

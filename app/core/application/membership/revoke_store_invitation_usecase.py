@@ -71,6 +71,7 @@ class RevokeStoreInvitationUsecase:
         """
 
         now = self.clock()
+
         # 1 폐기는 매장 상태를 가리지 않는다 — 행 내용 없이 존재만 물으면 된다.
         if not self.store_queries.exists(store_id):
             raise AppException(StoreErrorCode.STORE_NOT_FOUND)

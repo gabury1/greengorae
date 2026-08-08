@@ -19,7 +19,7 @@ class NodePairing(BaseModel):
     막는 것은 여기가 아니다(아래).
 
     `node_type` 이 슬롯을 가른다 — 에어컨 한 대는 타입별로 슬롯이 하나씩이라, 같은 타입이
-    한 요청에 둘 오면 뒤엣것이 앞엣것을 밀어낸다. 그 판정은 `PairingService` 가 진다.
+    한 요청에 둘 오면 뒤엣것이 앞엣것을 밀어낸다. 그 판정은 `pairing_service` 가 진다.
     """
 
     model_config = ConfigDict(frozen=True)

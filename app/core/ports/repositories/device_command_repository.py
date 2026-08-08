@@ -30,8 +30,6 @@ from app.core.domain.models.device.device_command import DeviceCommand
 
 
 class DeviceCommandRepository(Protocol):
-    """device_commands 갱신·조회 + 수동 제어 기록 생성 계약."""
-
     def find_latest(
         self, *, hub_mac: str, mqtt_cmd_id: int, for_update: bool = False
     ) -> Optional[DeviceCommand]:

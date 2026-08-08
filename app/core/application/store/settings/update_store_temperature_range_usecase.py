@@ -86,6 +86,7 @@ class UpdateStoreTemperatureRangeUsecase:
             max_temp=requested_range.max_c,
             now=self.clock(),
         )
+
         # 3 갱신 대상이 없었다는 뜻이라 부재로 승격한다(대표 정책이 없는 매장).
         if updated_range is None:
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND)
@@ -106,6 +107,7 @@ class UpdateStoreTemperatureRangeUsecase:
                 }
             },
         )
+
         # 5 반영된 값을 되비춘다 — 값객체를 그대로 흘리지 않는다.
         return TemperatureRangeUpdateResult(
             temperature_range=TemperatureRangeResult.of(updated_range),

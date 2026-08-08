@@ -57,6 +57,7 @@ class SaveStoreScheduleUsecase:
             store_id,
             lambda store: store.change_schedule(schedule, now=now),
         )
+
         # 2 되돌릴 수 없는 관리 이벤트라 audit 그룹에 남긴다.
         logger.info(
             "매장 스케줄 저장",
@@ -70,5 +71,6 @@ class SaveStoreScheduleUsecase:
                 }
             },
         )
+
         # 3 저장된 것을 조회와 같은 본문으로 되비춘다.
         return StoreScheduleResult.of(saved.schedule)

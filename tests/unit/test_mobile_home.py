@@ -5,7 +5,6 @@ import pytest
 from app.common.error import AppException, MobileErrorCode, StoreErrorCode
 from app.core.application.auth import MobileSession
 from app.core.application.store import GetMobileHomeUsecase
-from app.core.domain.services import SavingsEstimateService
 from app.core.ports.contracts.dashboard import SavingsEstimateInputsView
 from app.core.ports.contracts.store import (
     StoreStatusSnapshotView,
@@ -95,7 +94,6 @@ def make_usecase(
     return GetMobileHomeUsecase(
         repository,
         repository,
-        SavingsEstimateService(),
         clock=lambda: NOW,
     )
 
@@ -312,7 +310,7 @@ def test_mobile_home_returns_insufficient_savings_estimate_without_metered_basis
 
 
 def test_mobile_home_calculates_precise_sum_savings_estimate_via_shared_service():
-    """D1: get_mobile_home도 SavingsEstimateService의 후보별 정밀합산을 쓴다 —
+    """D1: get_mobile_home도 savings_estimate_service의 후보별 정밀합산을 쓴다 —
     균일 rated_power_kw 합 × ac_count의 단순곱(구 버그)이 아니다."""
     from app.core.ports.contracts.dashboard import SavingsCandidateView
 

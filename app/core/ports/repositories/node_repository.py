@@ -179,7 +179,7 @@ class NodeRepository(Protocol):
 
         **슬롯 타입은 노드 자신이 정한다.** 요청이 준 `node_type` 으로 슬롯을 비우면 그
         값이 노드의 실제 타입과 같다는 것을 앞선 검증
-        (`PairingService.check_node` → NODE_TYPE_MISMATCH)에 기대게 된다. 여기서는 잠근
+        (`pairing_service.check_node` → NODE_TYPE_MISMATCH)에 기대게 된다. 여기서는 잠근
         노드 행의 `node_type` 을 그대로 쓰므로 그 보장이 필요 없다.
 
         **왜 이 원자는 `UnitOfWork` 로 안 접히나.** 접으려면 위 (1)

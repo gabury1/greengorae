@@ -130,6 +130,7 @@ class ManualControlUsecase:
             fan=fan,
             swing=swing,
         )
+
         # 3. 발행 전에 원장에 남긴다
         #    시각을 한 번만 읽는 이유: 발행과 (실패 시) 실패 마킹이 같은 값을 써야 한다.
         now = self.clock()

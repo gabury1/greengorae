@@ -14,7 +14,9 @@ class GetHubDetailUsecase:
         self.hub_service = hub_service
 
     def execute(self, store_id: UUID, hub_id: UUID) -> Optional[HubWithNodesResult]:
-        """1. 매장 경계 안에서 허브와 소속 노드를 조회한다.
+        """허브 한 대의 상세를 소속 노드 목록과 함께 화면 모양으로 낸다.
+
+        1. 매장 경계 안에서 허브와 소속 노드를 조회한다.
         2. 없으면 None 을 그대로 낸다 — 라우터가 404 로 옮긴다.
         3. 있으면 결과 타입으로 옮긴다.
 

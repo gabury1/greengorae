@@ -19,8 +19,6 @@ from app.core.domain.models import ComfortFeedback
 
 
 class FeedbackRepository(Protocol):
-    """쾌적도 피드백 저장 계약."""
-
     def create(self, feedback: ComfortFeedback) -> ComfortFeedback:
         """쾌적도 피드백 1건을 저장하고 **저장된 값**을 반환한다 — 정본 C 슬롯.
 

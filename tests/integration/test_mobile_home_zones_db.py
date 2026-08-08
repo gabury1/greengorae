@@ -28,7 +28,6 @@ from app.core.adapters.outbound.persistence.queries.postgres_insights_queries im
 from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
 from app.core.application.auth import MobileSession
 from app.core.application.store import GetMobileHomeUsecase
-from app.core.domain.services import SavingsEstimateService
 
 from tests.integration.conftest import make_integration_engine
 
@@ -180,7 +179,6 @@ def _build_client() -> TestClient:
     app.dependency_overrides[get_mobile_home_usecase] = lambda: GetMobileHomeUsecase(
         PostgresStoreQueries(sessionmaker(_make_engine())),
         PostgresInsightsQueries(sessionmaker(_make_engine())),
-        SavingsEstimateService(),
     )
     return TestClient(app)
 

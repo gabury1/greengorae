@@ -28,7 +28,7 @@
         count = self.node_repository.unpair_all(hub_id=hub_id)
     # 블록이 정상 종료하면 커밋, 예외가 나면 롤백
 
-⚠️ 엔티티 전이를 콜백 **밖에서** 한 번 더 부르지 마라. U 슬롯은 잠근 행을 저장값 그대로
+NOTE 엔티티 전이를 콜백 **밖에서** 한 번 더 부르지 마라. U 슬롯은 잠근 행을 저장값 그대로
 복원해 `mutate` 를 먹이므로, 블록 밖 인스턴스에 건 전이는 저장되지 않는다(그리고 `now` 를
 두 번 읽는 코드로 읽힌다). 조회는 반대다 — R 슬롯은 이 세션에 합류하지 않는 것이 있어
 (`hub_repository.find`), 읽어야 하면 블록 밖에서 읽고 값만 들고 들어온다.
@@ -41,7 +41,7 @@
 가 존재하는 이유가 "`session.commit()` 을 빠뜨리면 쓴 값이 조용히 사라지고 에러도 안 난다"
 였는데, 커밋을 손에 쥐여 주면 그 함정이 한 층 위로 올라올 뿐이다. 정상 종료 = 커밋이다.
 
-⚠️ **못 묶는 것이 있다.** `PostgresTelemetryRepository` 는 `Session` 이 아니라
+NOTE **못 묶는 것이 있다.** `PostgresTelemetryRepository` 는 `Session` 이 아니라
 `engine.begin()`(Core Connection)으로 자기 트랜잭션을 연다. 이 경계는 `Session` 을 공유하는
 방식이라 그쪽은 **합류하지 않는다** — 같은 `with` 안에 있어도 별도 트랜잭션이다.
 세는 명령: `grep -rn "engine.begin()" app/core/adapters/outbound/persistence/*.py`
@@ -60,7 +60,7 @@ class UnitOfWork(Protocol):
     구현체는 블록 진입에서 트랜잭션을 열고, **정상 종료에서 커밋 · 예외에서 롤백**한다.
     """
 
-    def __enter__(self) -> "UnitOfWork":
+    def __enter__(self) -> UnitOfWork:
         """트랜잭션을 연다.
 
         Raises:

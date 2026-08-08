@@ -182,5 +182,6 @@ class CreateStoreUsecase:
                 }
             },
         )
+
         # 6 평문 키는 이 반환에서만 노출된다(저장소엔 해시만 남는다).
         return StoreCreatedResult(id=store_id, name=store.name, owner_invitation=invitation)

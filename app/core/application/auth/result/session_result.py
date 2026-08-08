@@ -7,7 +7,7 @@
 - `StoreJoinRequiredResult` — 아직 소속이 없다. 세션 대신 가입 토큰.
 - `TokenIssueResult` — 라우터가 둘을 갈라 다른 응답을 내기 위한 합.
 
-NOTE **여기는 `ports/contracts/session.py` 가 아니다**(2026-08-07 에 옮겼다). 그 파일은
+NOTE **여기는 `ports/contracts/session.py` 가 아니다.** 그 파일은
 저장소·도메인이 **만들어 응용에 건네는** 모양(`SessionContextView`·`SessionTokens`)의
 자리이고, 유스케이스가 **만들어 밖으로 내는** 모양은 응용이 소유한다(부품 카탈로그 §2).
 """
@@ -22,12 +22,12 @@ from app.core.ports.contracts.session import SessionContextView, SessionTokens
 class SessionIssuedResult:
     """세션이 열렸다 — 매장이 정해진 상태의 결과."""
 
-    member_id: UUID
-    store_id: UUID
-    store_role: str
-    membership_status: str
-    access_token: str
-    refresh_token: str
+    member_id: UUID  # 세션이 열린 회원의 식별자
+    store_id: UUID  # 소속이 정해진 매장의 식별자
+    store_role: str  # 그 매장에서의 역할 — StoreRole 어휘: owner/manager/staff/viewer
+    membership_status: str  # 소속 상태 — MembershipStatus 어휘: active(살아있음)/archived(보관됨)
+    access_token: str  # 15분. 매장·역할이 클레임에 박혀 있다
+    refresh_token: str  # 60일. 다음 회전까지 클라이언트가 보관하는 값
 
     @classmethod
     def of(cls, context: SessionContextView, tokens: SessionTokens) -> "SessionIssuedResult":
@@ -52,8 +52,8 @@ class SessionIssuedResult:
 class StoreJoinRequiredResult:
     """아직 매장 소속이 없다 — 세션 대신 가입 토큰을 준다."""
 
-    member_id: UUID
-    join_store_token: str
+    member_id: UUID  # 가입 토큰을 받은 회원의 식별자
+    join_store_token: str  # 매장 합류(초대 코드 소비)에 쓰는 가입 토큰. 10분 유효
 
 
 TokenIssueResult = SessionIssuedResult | StoreJoinRequiredResult

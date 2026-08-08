@@ -111,6 +111,7 @@ class UpdateStoreBusinessHoursUsecase:
                 UUID(session.store_id),
                 lambda store: store.change_business_hours(normalized, now=now),
             )
+
         # 3 U 슬롯은 부재를 `STORE_NOT_FOUND` 로 올리는데 이 채널의 wire 계약은
         #   `MOBILE_SETTINGS_NOT_FOUND` 다(스냅샷 `mobile_settings_not_found.json`).
         #   다른 코드는 그대로 통과시킨다.
@@ -118,6 +119,7 @@ class UpdateStoreBusinessHoursUsecase:
             if exc.error_code is not StoreErrorCode.STORE_NOT_FOUND:
                 raise
             raise AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND) from exc
+
         # 4 되돌릴 수 없는 변경이라 누가 바꿨는지 audit 그룹에 남긴다.
         logger.info(
             "모바일 영업시간 변경",
@@ -132,6 +134,7 @@ class UpdateStoreBusinessHoursUsecase:
                 }
             },
         )
+
         # 5 저장된 것을 조회와 같은 모양으로 되비춘다 — 두 경로가 갈리면 계약이 갈린다.
         return BusinessHoursUpdateResult(
             business_hours=BusinessHoursResult.of_stored_dict(updated.business_hours or {}),
@@ -140,6 +143,7 @@ class UpdateStoreBusinessHoursUsecase:
     def _normalize_weekly(self, weekly: Any) -> dict:
         """7요일 키를 강제하고 각 요일을 정규화한다 — 키가 모자라거나 남으면 거절한다."""
         weekly_data = self._model_to_dict(weekly)
+
         # 7요일 전부가 정확히 있어야 함 — 누락/오타/추가 키는 곧바로 무효 처리
         if set(weekly_data.keys()) != set(WEEKDAYS):
             self._raise_invalid()
@@ -223,6 +227,7 @@ class UpdateStoreBusinessHoursUsecase:
         minute = int(match.group("minute"))
         if minute > 59:
             self._raise_invalid()
+
         # 24:00만 특례 통과(닫는 시각 한정), 24:30 등은 무효
         if hour == 24:
             if not allow_24 or minute != 0:

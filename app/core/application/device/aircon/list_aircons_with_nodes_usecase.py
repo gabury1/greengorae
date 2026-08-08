@@ -14,7 +14,9 @@ class ListAirconsWithNodesUsecase:
         self.aircon_service = aircon_service
 
     def execute(self, store_id: UUID) -> list[AirconWithNodesResult]:
-        """1. 매장의 에어컨을 연결 노드까지 묶어 조회한다.
+        """매장의 에어컨 전부를 각자의 연결 노드와 함께 화면 모양으로 낸다.
+
+        1. 매장의 에어컨을 연결 노드까지 묶어 조회한다.
         2. 한 대씩 결과 타입으로 옮긴다.
 
         에어컨이 없는 매장은 빈 목록이다 — 정상이라 예외로 올리지 않는다.

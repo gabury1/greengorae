@@ -19,7 +19,7 @@ now 인자와 순수 계산 라이브러리(holidays)로만 반영한다.
 - 우선순위 A(occupied): on 오버라이드 > special_days > closed_on_holidays > operating.hours.
 - 우선순위 B(setpoint): setpoint 오버라이드 > peaks > default_c.
 
-⚠️ `strip_past_special_days` 는 2026-08-04 에 걷혔다(은수 결정). 조회·저장 양쪽에서
+NOTE `strip_past_special_days` 는 2026-08-04 에 걷혔다(은수 결정). 조회·저장 양쪽에서
 지난 `special_days` 를 지우던 함수인데, 그 근거 셋이 재보니 전부 무너졌다:
 
   제어 영향   `resolve_schedule_state` 프로덕션 호출부 0 (호출자였던 ManageOverrideUsecase

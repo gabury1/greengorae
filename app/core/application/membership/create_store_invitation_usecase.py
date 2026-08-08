@@ -101,6 +101,7 @@ class CreateStoreInvitationUsecase:
         now = self.clock()
 
         with self.unit_of_work:
+
             # 3 이 순서가 계약이다 — 존재(STORE_NOT_FOUND) → 상태(STORE_NOT_CONNECTABLE).
             store = self.store_repository.find(store_id)
             if store is None:

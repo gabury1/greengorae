@@ -37,8 +37,6 @@ from app.core.domain.models import TemperatureRange
 
 
 class ControlPolicyRepository(Protocol):
-    """매장 대표 제어정책의 원자 갱신 계약."""
-
     def retune(
         self,
         *,

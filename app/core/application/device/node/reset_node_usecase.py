@@ -1,14 +1,14 @@
 """application · Usecase — 노드를 하드 리셋하는 명령을 발행한다.
 
 목적: 되돌릴 수 없는 물리 동작이라 누가 시켰는지를 반드시 남긴다.
-핵심 책임: 없음 — 리셋 명령의 어휘는 `NodeConfigService` 가, 발행은 `CommandService` 가 진다.
-주요 협력자: `NodeConfigService`(명령 빌드) · `CommandService`(발행).
+핵심 책임: 없음 — 리셋 명령의 어휘는 `node_config_service` 가, 발행은 `CommandService` 가 진다.
+주요 협력자: `node_config_service`(명령 빌드) · `CommandService`(발행).
 """
 
 from app.core.application.device.command_audit import emit_command_audit
 from app.core.application.device.result.command_issued_result import CommandIssuedResult
 from app.core.domain.models.auth.values.session import DashboardSession
-from app.core.domain.services.device.node_config_service import NodeConfigService
+from app.core.domain.services.device.node_config_service import build_reset
 from app.core.domain.services.device.command_service import CommandService
 
 
@@ -25,10 +25,8 @@ class ResetNodeUsecase:
 
     def __init__(
         self,
-        node_config_service: NodeConfigService,
         command_service: CommandService,
     ):
-        self.node_config_service = node_config_service
         self.command_service = command_service
 
     async def execute(
@@ -36,7 +34,7 @@ class ResetNodeUsecase:
     ) -> CommandIssuedResult:
         """노드를 하드 리셋하는 명령을 발행한다.
 
-        1. 리셋 명령을 빌드한다 — 어휘의 정본은 `NodeConfigService` 가 진다.
+        1. 리셋 명령을 빌드한다 — 어휘의 정본은 `node_config_service` 가 진다.
         2. 허브로 발행한다. 여기서 `cmd_id` 가 채번된다.
         3. 누가 무엇을 리셋했는지 감사로 남긴다.
 
@@ -53,7 +51,7 @@ class ResetNodeUsecase:
             발행된 명령의 `cmd_id`.
         """
         # 1 무엇을 보낼지 — 어휘의 정본은 도메인 서비스가 진다.
-        cmd = self.node_config_service.build_reset(mac_address)
+        cmd = build_reset(mac_address)
 
         # 2 발행. hub_id 는 UUID·MAC 둘 다 가능(해석은 send_command 계약).
         await self.command_service.send_command(hub_id, [cmd])

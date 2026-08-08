@@ -683,7 +683,7 @@ class PostgresStoreQueries(StoreQueries):
         # 읽어 보여줄 뿐이다. LATERAL은 작업 C-1이 여기서 SQLAlchemy `.lateral()`로
         # 재작성했다(아래 각 서브쿼리 주석 참조).
         #
-        # 절감 조각은 여기 없다 — insights_repository + SavingsEstimateService 경로가 낸다.
+        # 절감 조각은 여기 없다 — insights_repository + savings_estimate_service 경로가 낸다.
         stores = StoreRow.__table__
         control_policies = ControlPolicyRow.__table__
         sensor_readings = SensorReadingRow.__table__
