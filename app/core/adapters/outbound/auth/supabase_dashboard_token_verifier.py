@@ -1,6 +1,7 @@
-from __future__ import annotations
+"""Supabase Auth(/auth/v1/user)와 JWT 클레임 검증으로 대시보드 access_token을 확인해
+DashboardTokenClaims로 번역하는 outbound 어댑터."""
 
-"""Supabase Auth(/auth/v1/user)와 JWT 클레임 검증으로 대시보드 access_token을 확인해 DashboardTokenClaims로 번역하는 outbound 어댑터."""
+from __future__ import annotations
 
 import time
 from typing import Any

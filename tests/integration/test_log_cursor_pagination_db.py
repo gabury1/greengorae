@@ -137,7 +137,7 @@ def test_커서의_시각은_datetime_으로_풀려야_SQL_이_받는다(engine)
     실제로 터지는 곳은 SQL 이다: `timestamptz` 컬럼과 문자열을 튜플로 비교하려 든다.
     """
     from app.common.pagination import CursorCodec
-    from app.common.error import AppException, DashboardErrorCode
+    from app.common.error import DashboardErrorCode
 
     repo = _repo(engine)
     first = repo.find_sensor_readings(str(STORE_ID), 2)

@@ -227,7 +227,6 @@ def test_an_ack_for_a_command_that_already_settled_is_refused_and_logged(caplog)
 
 def test_an_ack_for_an_unknown_command_is_logged_and_does_not_raise():
     """MQTT 콜백이라 올려도 받을 곳이 없다 — 구 슬롯의 0행 무음과 같은 결말이되, 로그가 남는다."""
-    import logging
 
     repo = FakeRepo()
     service = CommandService(

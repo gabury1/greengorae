@@ -17,7 +17,6 @@ from app.core.application.device.result.composite_result import AirconWithNodesR
 from app.core.application.device.result.hub_detail_result import HubDetailResult
 from app.core.application.device.result.node_detail_result import NodeDetailResult
 from app.core.domain.models.device.aircon import Aircon
-from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
 from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
 from tests.conftest import make_aircon, make_hub, make_node

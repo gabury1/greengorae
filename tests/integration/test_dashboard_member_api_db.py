@@ -135,14 +135,11 @@ def _build_client(engine) -> TestClient:
     membership_repo = PostgresMembershipRepository(session_factory)
     # 부여 규칙(신규·멱등·재활성·승격)의 정본. 부여·owner 이전 둘이 같은 인스턴스를 나눠 쓴다.
     grant_service = MembershipGrantService(membership_repo)
-    # 부여·owner 이전 조립의 트랜잭션 경계. 진짜 UoW 를 쓴다.
-    # NOTE **여기를 대역으로 바꿔도 아래 HTTP 갈래들은 전부 초록이다**(2026-08-02 실측 —
-    #    부여 조립을 감싸는 `with unit_of_work:` 를 벗겨도 이 파일은 안 빨개졌다).
-    #    전부 성공 경로이고 `grant`/`promote_to_owner` 는 호출당 쓰기가 하나뿐이라,
-    #    경계가 있든 없든 결과가 같기 때문이다. "find_by 와 뒤따르는 create/update 가
-    #    한 트랜잭션인가" 를 실제로 재는 것은 파일 맨 아래
-    #    `test_grant_assembly_is_one_lump_…` 하나이고, 그쪽은 조립을 직접 태운다.
-    unit_of_work = SqlAlchemyUnitOfWork(session_factory)
+    # NOTE **아래 유즈케이스들은 `UnitOfWork` 를 받지 않는다.** 부여·owner 이전은 호출당
+    #    쓰기가 하나뿐이라 경계를 걷었다. 여기 HTTP 갈래도 전부 성공 경로여서, 경계가
+    #    있든 없든 결과가 같다 — 그래서 이 파일은 원자성을 재지 못한다.
+    #    "find_by 와 뒤따르는 create/update 가 한 트랜잭션인가" 를 실제로 재는 것은 파일
+    #    맨 아래 `test_grant_assembly_is_one_lump_…` 하나이고, 그쪽은 조립을 직접 태운다.
     user_repo = PostgresMemberRepository(session_factory)
     # 매장을 조인한 투영(목록·소속)은 조회 구현이 가진다 — 정본과 같은 session_factory를 공유한다.
     member_queries = PostgresMemberQueries(session_factory)
