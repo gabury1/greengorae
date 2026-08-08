@@ -11,6 +11,9 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 
@@ -111,3 +114,37 @@ def test_wire_route_count_is_60():
     # 2026-08-04 59 → 60: `GET /devices/protocols` 를 냈다. 대시보드가 프록시 route 까지
     #   갖춰 놓고 부르는데 서버에 짝이 없어 늘 404 였다(백로그 L).
     assert len(_actual_routes()) == 60
+
+
+def test_no_orphan_or_missing_snapshot_files():
+    """스냅샷 **파일**과 `assert_wire` 호출이 1:1 인가.
+
+    위 두 테스트는 라우트 목록만 본다 — 그래서 **라우트가 닫혀도 그 스냅샷 파일은 남는다.**
+    실제로 그렇게 11일을 버틴 자리가 있었다: `POST /dashboard/users` 가 2026-07-28 에 501 로
+    닫히면서 테스트가 `assert_wire` 대신 상태코드 단언으로 바뀌었는데,
+    `dashboard_create_user.json`(200 + 회원 전체 페이로드)만 안 지워졌다. 아무도 안 읽으니
+    깨지지도 않았고, 지금 API 가 안 내는 응답을 계약처럼 보이게 두고 있었다.
+
+    `UPDATE_WIRE_SNAPSHOTS=1` 로 다시 구워도 안 밟히는 파일은 안 바뀌므로 그 방법으로도
+    안 걸린다. 여기서 파일 이름을 직접 센다.
+    """
+    snapshot_dir = Path(__file__).parent / "__snapshots__"
+    files = {p.stem for p in snapshot_dir.glob("*.json")}
+
+    used: set[str] = set()
+    for path in Path(__file__).parent.glob("test_wire_*.py"):
+        used |= set(re.findall(r'assert_wire\(\s*"([^"]+)"', path.read_text(encoding="utf-8")))
+
+    orphan = sorted(files - used)
+    missing = sorted(used - files)
+
+    assert not orphan, (
+        "아무도 안 읽는 스냅샷 파일: "
+        + ", ".join(orphan)
+        + " — 라우트가 닫혔거나 단언 방식이 바뀐 자리다. 파일을 지워라."
+    )
+    assert not missing, (
+        "파일 없는 assert_wire: "
+        + ", ".join(missing)
+        + " — UPDATE_WIRE_SNAPSHOTS=1 uv run pytest tests/wire 로 최초 기록하라."
+    )
