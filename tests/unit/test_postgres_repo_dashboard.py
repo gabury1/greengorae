@@ -131,7 +131,7 @@ def test_store_detail_uses_hub_threshold_for_hub_and_node_threshold_for_node():
     """매장 상세도 목록과 동일 — 허브 status는 heartbeat 기준 허브 임계로, 노드
     status는 센서 리포트 기준 노드 임계로 각각 판정해야 한다.
 
-    D-store 회수: 판정이 SQL CASE에서 OfflineStatusService(선례: postgres_hub_
+    D-store 회수: 판정이 SQL CASE에서 `ReportingDevice.judge_status`(선례: postgres_hub_
     repository.py의 _hub, postgres_node_repository.py의 _node)로 옮겨갔다 — get_store_detail은 매장
     하나의 허브·노드 개별 행만 가져오므로(목록의 COUNT...FILTER 집계와 달리)
     판정을 밖으로 빼도 가져오는 행 수가 그대로다. 그래서 이 테스트도 SQL 문자열

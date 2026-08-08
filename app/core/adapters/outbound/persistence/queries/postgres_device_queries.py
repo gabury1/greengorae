@@ -24,7 +24,6 @@ from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
 from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
-from app.core.domain.services.device.offline_status_service import OfflineStatusService
 
 
 class PostgresDeviceQueries(DeviceQueries):
@@ -32,7 +31,7 @@ class PostgresDeviceQueries(DeviceQueries):
     `PostgresNodeRepository`)과 같은 `sessionmaker`를 받는다. 임계는 여기만 둘 다 받는다 —
     이 구현은 허브+노드를 한 투영에 함께 세우기 때문이고, 정본 쪽은 갈린 뒤 각자 자기
     엔티티 임계 하나씩만 받는다(에어컨은 아예 안 받는다). 두 임계 모두 운영 튜닝용
-    주입값이다 — 기본값·판정 규칙은 도메인 `OfflineStatusService` 소유(노드=센서 리포트
+    주입값이다 — 기본값·판정 규칙은 도메인 `Hub`·`Node` 엔티티 소유(노드=센서 리포트
     주기, 허브=heartbeat 주기).
 
     전부 읽기 메서드라 `write_tx()`를 쓰지 않는다 — `session_factory()`를 직접 열어
@@ -46,8 +45,8 @@ class PostgresDeviceQueries(DeviceQueries):
     def __init__(
         self,
         session_factory: sessionmaker[Session],
-        offline_threshold_seconds: int = OfflineStatusService.NODE_OFFLINE_THRESHOLD_SECONDS,
-        hub_offline_threshold_seconds: int = OfflineStatusService.HUB_OFFLINE_THRESHOLD_SECONDS,
+        offline_threshold_seconds: int = Node.OFFLINE_THRESHOLD_SECONDS,
+        hub_offline_threshold_seconds: int = Hub.OFFLINE_THRESHOLD_SECONDS,
     ):
         self.session_factory = session_factory
         self.offline_threshold_seconds = offline_threshold_seconds

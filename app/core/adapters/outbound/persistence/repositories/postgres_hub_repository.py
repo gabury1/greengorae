@@ -7,9 +7,9 @@
 - `HubRepository`(`ports/repositories/hub_repository.py`)의 유일한 구현이다.
 - **업무 판정을 하지 않는다.** 규칙은 위층이 이미 걸었고 여기는 Row ↔ 엔티티 변환과
   왕복만 한다. 예외처럼 보이는 lazy 오프라인 판정도 규칙 자체는 도메인
-  `OfflineStatusService` 가 소유하고, 이 파일은 그것을 표시 갈래에만 태운다
+  `ReportingDevice` 가 소유하고, 이 파일은 그것을 표시 갈래에만 태운다
   (`_displayed_hub`).
-- 주요 협력자: container 소유의 단일 `sessionmaker`(주입) · `OfflineStatusService`
+- 주요 협력자: container 소유의 단일 `sessionmaker`(주입) · `Hub`
   (오프라인 임계의 기본값과 판정 규칙 소유 — 이 어댑터는 임계 초 수만 주입받아 운영
   튜닝을 연다) · `device_row_converters`(Row → 엔티티) · `HubRow`/`NodeRow`(저장 매핑).
 
@@ -43,7 +43,6 @@ from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.store_scope import ANY_STORE, AnyStore
 from app.core.domain.models.device.hub import Hub
-from app.core.domain.services.device.offline_status_service import OfflineStatusService
 
 
 class PostgresHubRepository(HubRepository):
@@ -79,7 +78,7 @@ class PostgresHubRepository(HubRepository):
     def __init__(
         self,
         session_factory: sessionmaker[Session],
-        hub_offline_threshold_seconds: int = OfflineStatusService.HUB_OFFLINE_THRESHOLD_SECONDS,
+        hub_offline_threshold_seconds: int = Hub.OFFLINE_THRESHOLD_SECONDS,
     ):
         self.session_factory = session_factory
         self.hub_offline_threshold_seconds = hub_offline_threshold_seconds

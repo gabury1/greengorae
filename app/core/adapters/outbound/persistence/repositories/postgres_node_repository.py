@@ -11,7 +11,7 @@ Postgres dialect `pg_insert().on_conflict_do_update()`)이고 손으로 쓴 `tex
   정상 종료 시 커밋하고, 읽기는 `session_factory()` 를 직접 연다. **어느 헬퍼를 쓰는지가
   곧 그 메서드의 읽기/쓰기 구분이다.**
 - `offline_threshold_seconds` — 오프라인 표시 판정의 임계. 운영 튜닝용 주입값이고,
-  기본값과 판정 규칙 자체는 도메인 `OfflineStatusService` 가 소유한다. 노드=센서 리포트
+  기본값과 판정 규칙 자체는 도메인 `Node` 엔티티가 소유한다. 노드=센서 리포트
   주기라 허브 임계(`hub_offline_threshold_seconds`)는 **받지 않는다** — 여기서 세우는
   엔티티는 `Node` 뿐이다. 안 쓰는 인자를 계속 받으면 조립기가 그걸 넘기다 TypeError 로
   터진다(`PostgresStoreRepository` 선례).
@@ -55,7 +55,6 @@ from app.core.ports.repositories.node_repository import NodeRepository
 from app.core.ports.repositories.store_scope import UNSET, Unset
 from app.core.domain.models.device.enums.node_type import NodeType
 from app.core.domain.models.device.node import Node
-from app.core.domain.services.device.offline_status_service import OfflineStatusService
 
 
 class PostgresNodeRepository(NodeRepository):
@@ -72,7 +71,7 @@ class PostgresNodeRepository(NodeRepository):
     def __init__(
         self,
         session_factory: sessionmaker[Session],
-        offline_threshold_seconds: int = OfflineStatusService.NODE_OFFLINE_THRESHOLD_SECONDS,
+        offline_threshold_seconds: int = Node.OFFLINE_THRESHOLD_SECONDS,
     ):
         self.session_factory = session_factory
         self.offline_threshold_seconds = offline_threshold_seconds

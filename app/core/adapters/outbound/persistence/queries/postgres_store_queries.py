@@ -38,7 +38,9 @@ from app.core.adapters.outbound.persistence.support.row_converters import (
 from app.core.adapters.outbound.persistence.write_tx import read_tx
 from app.core.domain.models import TemperatureRange
 from app.core.domain.models.store.values.schedule import StoreSchedule
-from app.core.domain.services.device.offline_status_service import OfflineStatusService
+from app.core.domain.models.device.hub import Hub
+from app.core.domain.models.device.node import Node
+from app.core.domain.models.device.reporting_device import ReportingDevice
 from app.core.ports.contracts.dashboard import (
     AirconView,
     DeviceSummaryView,
@@ -80,7 +82,7 @@ class PostgresStoreQueries(StoreQueries):
     접두사 없는 공유 모듈에 있다(row_converters.py · member_clauses.py).
 
     주요 협력자: 오프라인 판정 임계 둘(운영 튜닝용 주입값 — 기본값·판정 규칙은 도메인
-    `OfflineStatusService` 소유, device 저장소와 동형. 노드=센서 리포트 주기, 허브=
+    `Hub`·`Node` 엔티티 소유, device 저장소와 동형. 노드=센서 리포트 주기, 허브=
     heartbeat 주기), `pause_automation_window_minutes`(자동제어 중지 요청이 "최근
     중지"로 반영되는 유효 창(분) — `TEMPIO_STORE_PAUSE_AUTOMATION_WINDOW_MINUTES`로
     운영 조정 가능. 기본값 30 은 근거 문서 없는 매직넘버였고(FIXME 참조) 값 자체의
@@ -90,8 +92,8 @@ class PostgresStoreQueries(StoreQueries):
     def __init__(
         self,
         session_factory: sessionmaker[Session],
-        device_offline_threshold_seconds: int = OfflineStatusService.NODE_OFFLINE_THRESHOLD_SECONDS,
-        hub_offline_threshold_seconds: int = OfflineStatusService.HUB_OFFLINE_THRESHOLD_SECONDS,
+        device_offline_threshold_seconds: int = Node.OFFLINE_THRESHOLD_SECONDS,
+        hub_offline_threshold_seconds: int = Hub.OFFLINE_THRESHOLD_SECONDS,
         pause_automation_window_minutes: int = 30,
     ):
         self.session_factory = session_factory
@@ -338,7 +340,7 @@ class PostgresStoreQueries(StoreQueries):
                 # 허브는 heartbeat(5분 주기) 기준 임계, 노드는 센서 리포트 기준 임계
                 #
                 # 잔류(질의 조건, D-store): 판정 자체(threshold 비교)는 get_store_detail처럼
-                # OfflineStatusService로 옮기지 않는다 — 이건 매장 "목록" 전체에 대한
+                # `ReportingDevice.judge_status` 로 옮기지 않는다 — 이건 매장 "목록" 전체에 대한
                 # COUNT...FILTER 집계라, 판정을 Python으로 빼려면 전 매장의 허브·노드
                 # 행을 전부 읽어와 앱에서 세야 한다(지금은 매장당 집계 두 숫자만 온다).
                 # 가져오는 행 수가 매장 수 × 평균 허브/노드 수만큼 폭증한다.
@@ -516,7 +518,7 @@ class PostgresStoreQueries(StoreQueries):
             # get_store_detail은 이미 매장 하나의 허브·노드만(행 수가 SQL 조건과 무관하게
             # 고정) 개별 행으로 가져오므로 — list_store_summaries의 집계 COUNT...FILTER와
             # 달리 — 판정을 밖으로 빼도 가져오는 행 수가 그대로다. 그래서 raw status·
-            # created_at만 select하고, 표시용 상태는 아래에서 OfflineStatusService(선례:
+            # created_at만 select하고, 표시용 상태는 아래에서 `ReportingDevice.judge_status`(선례:
             # postgres_hub_repository.py의 _hub, postgres_node_repository.py의 _node)로
             # 판정한다. DB status는 여전히
             # 불변 — 이 값은 응답 조립용 파생값일 뿐 UPDATE하지 않는다.
@@ -627,12 +629,12 @@ class PostgresStoreQueries(StoreQueries):
                 HubView(
                     id=row["id"],
                     name=row["name"],
-                    status=OfflineStatusService.effective_status(
-                        row["status"],
-                        row["last_seen_at"],
-                        row["created_at"],
-                        now,
-                        self.hub_offline_threshold_seconds,
+                    status=ReportingDevice.judge_status(
+                        status=row["status"],
+                        last_seen_at=row["last_seen_at"],
+                        created_at=row["created_at"],
+                        now=now,
+                        threshold_seconds=self.hub_offline_threshold_seconds,
                     ),
                     firmware_version=row["firmware_version"],
                     last_seen_at=_iso_or_none(row["last_seen_at"]),
@@ -646,12 +648,12 @@ class PostgresStoreQueries(StoreQueries):
                     hub_id=row["hub_id"],
                     name=row["name"],
                     node_type=row["node_type"],
-                    status=OfflineStatusService.effective_status(
-                        row["status"],
-                        row["last_seen_at"],
-                        row["created_at"],
-                        now,
-                        self.device_offline_threshold_seconds,
+                    status=ReportingDevice.judge_status(
+                        status=row["status"],
+                        last_seen_at=row["last_seen_at"],
+                        created_at=row["created_at"],
+                        now=now,
+                        threshold_seconds=self.device_offline_threshold_seconds,
                     ),
                     firmware_version=row["firmware_version"],
                     last_seen_at=_iso_or_none(row["last_seen_at"]),
