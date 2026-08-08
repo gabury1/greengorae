@@ -72,6 +72,14 @@ class UpdateStoreBusinessHoursUsecase:
         # `PostgresHubRepository.update` 선례).
         self.clock = clock
 
+    # TODO(영업시간 스펙) `weekly: Any` · `overrides: list[Any]` 는 타입이 아니다.
+    #   `_model_to_dict` 가 pydantic 모델과 dict 를 둘 다 받게 짜여 있어 채널 DTO 가 그대로
+    #   여기까지 통과한다 — 시그니처만 보고는 무엇을 받는지 알 수 없다(Usecase.md §2).
+    #   같은 뿌리에서 나온 문제가 하나 더 있다: 아래 `_normalize_weekly` 부터
+    #   `_raise_invalid` 까지 사설 함수가 여섯 겹이다(공통 규칙 "함수는 한 겹까지만 판다").
+    #   시간 문자열 파싱을 값객체로 빼면 **둘이 함께 풀린다.**
+    #   따로 고치면 같은 파일을 두 번 뜯으므로, 영업시간 스펙을 바꿀 때 한 판으로 민다.
+    #   (부품 규약 감사 2026-08-08 의 H1·M11)
     def execute(
         self, *, session: MobileSession, weekly: Any, overrides: list[Any]
     ) -> BusinessHoursUpdateResult:
