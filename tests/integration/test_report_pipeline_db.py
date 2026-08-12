@@ -29,7 +29,7 @@ from app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repo
     PostgresTelemetryRepository,
 )
 from app.core.domain.models import CommandLog, SensorReading
-from app.core.domain.services.device.device_registration_service import DeviceRegistrationService
+from app.core.domain.services.device.device_assignment_service import DeviceAssignmentService
 from app.core.domain.services.device.report_service import ReportService
 from app.core.ports.contracts.sensor_report import SensorReport
 
@@ -81,10 +81,10 @@ def _cleanup(engine) -> None:
 def test_report_flows_into_registration_and_public(engine):
     repo = PostgresTelemetryRepository(engine)
     session_factory = sessionmaker(engine)
-    registration = DeviceRegistrationService(
+    registration = DeviceAssignmentService(
         PostgresHubRepository(session_factory), PostgresNodeRepository(session_factory)
     )
-    service = ReportService(telemetry_repository=repo, device_registration=registration)
+    service = ReportService(telemetry_repository=repo, device_assignment=registration)
 
     report = SensorReport(
         hub_id=HUB_MAC,
@@ -140,7 +140,7 @@ def _register_sensor_node(engine):
     session_factory = sessionmaker(engine)
     ReportService(
         telemetry_repository=PostgresTelemetryRepository(engine),
-        device_registration=DeviceRegistrationService(
+        device_assignment=DeviceAssignmentService(
             PostgresHubRepository(session_factory), PostgresNodeRepository(session_factory)
         ),
     ).process_report(

@@ -1,8 +1,13 @@
-"""domain · Service — 스스로 보고해 온 기기를 등록해도 되는가를 가른다.
+"""domain · Service — 스스로 보고해 온 기기의 배치 줄(`hubs`/`nodes`)을 존재 보장한다.
 
 허브·노드가 최초 접속하거나 재보고할 때 그 레코드를 존재 보장(upsert)한다. 이 판정은 기기를
 아직 세우기 전이라 붙일 인스턴스가 없고, 노드 쪽은 **상위 허브라는 다른 엔티티**를 봐야
 답이 나오므로 어느 한 엔티티에도 담기지 않는다.
+
+⚠️ **`DeviceRegistrationService` 라는 이름은 비워 둔 자리다.** 이 서비스는 기기 대장이
+아니라 배치(소속)를 만든다 — `register`(대장 등록) / `assign`(배치·매장 할당) 을 가르면서
+전 이름을 내주고 `DeviceAssignmentService` 가 됐다. 앞으로 들어올 **대장 등록 서비스**가
+그 이름을 물려받는다. 그때까지 이 자리에 대장 어휘를 다시 들이지 마라.
 
 - upsert_hub: MAC 하나로 멱등 생성/갱신. 이름·펌웨어·상태·id 는 `Hub.provision` 이 정한다.
 - upsert_node: 상위 허브가 없으면 HUB_NOT_FOUND 로 거부한다 — 소속 없는 고아 노드를 막는다.
@@ -23,7 +28,7 @@ from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.node_repository import NodeRepository
 
 
-class DeviceRegistrationService:
+class DeviceAssignmentService:
     def __init__(self, hub_repository: HubRepository, node_repository: NodeRepository):
         self.hub_repository = hub_repository
         self.node_repository = node_repository

@@ -44,7 +44,7 @@ def to_hub(row: RowMapping) -> Hub:
         firmware_version=row["firmware_version"],
         ip_address=row["ip_address"],
         status=row["status"],
-        node_count=row.get("node_count", 0) or 0,  # 목록·단건·미등록·upsert에서 채워진다
+        node_count=row.get("node_count", 0) or 0,  # 목록·단건·미할당·upsert에서 채워진다
         last_seen_at=row["last_seen_at"],
         created_at=row["created_at"],
         updated_at=row["updated_at"],

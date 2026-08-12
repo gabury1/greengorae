@@ -16,7 +16,7 @@
 셋은 증상이 다르지만 뿌리가 하나다. 이 포트가 그 뿌리를 옮긴다 — 조율이 있어야 할 자리
 (도메인 서비스·usecase)에서 트랜잭션을 열 수 있게 되면, 위 셋을 각각 제자리로 돌릴 수 있다.
 
-**쓰는 법.** 실물은 `domain/services/device/hub_service.py` 의 `unregister` 다 — 아래는 그
+**쓰는 법.** 실물은 `domain/services/device/hub_service.py` 의 `unassign` 이다 — 아래는 그
 자리를 그대로 줄인 것이라, 베껴 쓰기 전에 그쪽을 읽어라.
 
     with self.unit_of_work:

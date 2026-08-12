@@ -8,7 +8,7 @@
 무엇을 재나 — 거절할 때 **명령이 안 나가는 것**까지 잰다. 예외만 재면 "거절했지만 이미
       보낸 뒤" 를 못 잡는다.
 
-NOTE 매장 축: `Hub.store_id` 는 Optional 이고 `hub_service.unregister` 는 허브를 매장에서
+NOTE 매장 축: `Hub.store_id` 는 Optional 이고 `hub_service.unassign` 은 허브를 매장에서
    뺄 때 노드의 `hub_id` 를 그대로 둔다 — **매장 없는 허브의 노드**가 실제로 생긴다.
    그 상태에 명령이 나가면 안 된다.
 """
@@ -64,7 +64,7 @@ class TestResolveNodeOnHub:
         assert caught.value.error_code is DeviceErrorCode.HUB_NOT_FOUND
 
     def test_매장에서_뺀_허브면_거절한다(self, node_service, fake_repo):
-        # `unregister` 는 노드의 hub_id 를 안 건드린다 — 이 상태가 실제로 생긴다.
+        # `unassign` 은 노드의 hub_id 를 안 건드린다 — 이 상태가 실제로 생긴다.
         hub = make_hub(store_id=None)
         node = make_node(hub_id=hub.id, mac_address=MAC)
         _register(fake_repo, hub=hub, node=node)

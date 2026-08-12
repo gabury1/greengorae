@@ -139,7 +139,7 @@ class PairNodesRequest(BaseModel):
     nodes: list[PairNodeItem]
 
 
-class RegisterHubRequest(BaseModel):
+class AssignHubRequest(BaseModel):
     mac_address: str
     name: str
 

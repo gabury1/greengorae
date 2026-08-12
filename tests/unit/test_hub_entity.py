@@ -41,7 +41,7 @@ class TestProvision:
     def test_아직_매장이_없다(self):
         hub = Hub.provision(mac_address=MAC, now=NOW)
         assert hub.store_id is None
-        assert hub.is_registered() is False
+        assert hub.is_assigned() is False
 
     def test_식별자는_스스로_만든다(self):
         assert Hub.provision(mac_address=MAC, now=NOW).id != Hub.provision(mac_address=MAC, now=NOW).id
@@ -94,14 +94,14 @@ class TestMarkSeen:
         assert hub.updated_at == later
 
 
-class TestRegistration:
-    def test_매장에_붙이면_등록된_것이다(self):
+class TestStoreAssignment:
+    def test_매장에_붙이면_할당된_것이다(self):
         store_id, later = uuid4(), NOW + timedelta(minutes=1)
         hub = _hub()
         hub.assign_to_store(store_id, name="본죽 안양성원점 허브", now=later)
         assert hub.store_id == store_id
         assert hub.name == "본죽 안양성원점 허브"
-        assert hub.is_registered() is True
+        assert hub.is_assigned() is True
         assert hub.updated_at == later
 
     def test_이미_다른_매장이_선점했으면_거부한다(self):
@@ -124,7 +124,7 @@ class TestRegistration:
         hub = _hub(store_id=uuid4())
         hub.release_from_store(now=later)
         assert hub.store_id is None
-        assert hub.is_registered() is False
+        assert hub.is_assigned() is False
         assert hub.updated_at == later
 
     def test_해제는_멱등이다(self):
@@ -158,7 +158,7 @@ class TestRename:
         hub = _hub()
         hub.rename("새 이름", now=NOW)
         assert hub.name == "새 이름"
-        assert hub.is_registered() is False
+        assert hub.is_assigned() is False
 
 
 class TestReportingDeviceContract:

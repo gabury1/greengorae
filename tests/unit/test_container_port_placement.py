@@ -127,7 +127,7 @@ def test_domain_services_receive_the_right_device_ports(container):
     직접 노출보다 오히려 계약에 가깝다.
     """
     aircon_service = container.create_aircon_usecase.aircon_service
-    hub_service = container.register_hub_usecase.hub_service
+    hub_service = container.assign_hub_usecase.hub_service
     node_service = container.pair_nodes_with_aircon_usecase.node_service
 
     checks = [
@@ -146,16 +146,16 @@ def test_domain_services_receive_the_right_device_ports(container):
         _assert_exactly(obj, port, where=where)
 
 
-def test_device_registration_service_receives_the_right_ports(container):
+def test_device_assignment_service_receives_the_right_ports(container):
     """MQTT 인바운드 경로(허브·노드 자동 등록)의 포트 배치.
 
     이 경로는 HTTP 테스트가 안 덮는다 — 잘못 꽂히면 첫 리포트에서 죽고,
     `report_service` 가 예외를 삼키므로 **센서 리딩이 조용히 유실**된다.
     """
-    registration = container.report_service.device_registration
+    registration = container.report_service.device_assignment
     _assert_exactly(
-        registration.hub_repository, HubRepository, where="DeviceRegistrationService.hub_repository"
+        registration.hub_repository, HubRepository, where="DeviceAssignmentService.hub_repository"
     )
     _assert_exactly(
-        registration.node_repository, NodeRepository, where="DeviceRegistrationService.node_repository"
+        registration.node_repository, NodeRepository, where="DeviceAssignmentService.node_repository"
     )

@@ -46,7 +46,7 @@ class SetProtocolUsecase:
             발행된 명령의 `cmd_id`.
 
         Raises:
-            AppException: 허브가 없거나 매장 미등록이면 HUB_NOT_FOUND, 노드가 없으면
+            AppException: 허브가 없거나 매장 미할당이면 HUB_NOT_FOUND, 노드가 없으면
                 NODE_NOT_FOUND, 다른 허브 것이면 NODE_NOT_CONNECTED,
                 목록 밖 프로토콜이면 에어컨이 거절한다.
         """

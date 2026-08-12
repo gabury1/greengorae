@@ -20,7 +20,7 @@ from app.core.ports.contracts.command import Command, CommandEnvelope
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.domain.services.device.node_service import NodeService
 from app.core.domain.services.device.hub_service import HubService
-from app.core.domain.services.device.device_registration_service import DeviceRegistrationService
+from app.core.domain.services.device.device_assignment_service import DeviceAssignmentService
 
 
 # ---------------------------------------------------------------------------
@@ -354,7 +354,7 @@ class FakeHubRepository(HubRepository):
 
     # `release` 슬롯은 없다 — 소속 해제는 U(`Hub.release_from_store` 콜백)이고
     # 자식 노드 해제는 `FakeNodeRepository.unpair_all` 이다. 둘을 묶는 것은
-    # `HubService.unregister` 의 `UnitOfWork` 블록이고, 그 대역이 `FakeUnitOfWork` 다.
+    # `HubService.unassign` 의 `UnitOfWork` 블록이고, 그 대역이 `FakeUnitOfWork` 다.
 
     # -- R --
 
@@ -593,8 +593,8 @@ def hub_service(
 
 
 @pytest.fixture
-def device_registration_service(fake_node_repo, fake_hub_repo) -> DeviceRegistrationService:
-    return DeviceRegistrationService(hub_repository=fake_hub_repo, node_repository=fake_node_repo)
+def device_assignment_service(fake_node_repo, fake_hub_repo) -> DeviceAssignmentService:
+    return DeviceAssignmentService(hub_repository=fake_hub_repo, node_repository=fake_node_repo)
 
 
 # ---------------------------------------------------------------------------
@@ -693,10 +693,10 @@ def list_hubs_usecase(hub_service):
 
 
 @pytest.fixture
-def register_hub_usecase(hub_service):
-    from app.core.application.device import RegisterHubUsecase
+def assign_hub_usecase(hub_service):
+    from app.core.application.device import AssignHubUsecase
 
-    return RegisterHubUsecase(hub_service)
+    return AssignHubUsecase(hub_service)
 
 
 @pytest.fixture
@@ -707,10 +707,10 @@ def get_hub_detail_usecase(hub_service):
 
 
 @pytest.fixture
-def unregister_hub_usecase(hub_service):
-    from app.core.application.device import UnregisterHubUsecase
+def unassign_hub_usecase(hub_service):
+    from app.core.application.device import UnassignHubUsecase
 
-    return UnregisterHubUsecase(hub_service)
+    return UnassignHubUsecase(hub_service)
 
 
 @pytest.fixture
@@ -721,10 +721,10 @@ def list_unassigned_nodes_usecase(node_service):
 
 
 @pytest.fixture
-def list_unregistered_hubs_usecase(hub_service):
-    from app.core.application.device import ListUnregisteredHubsUsecase
+def list_unassigned_hubs_usecase(hub_service):
+    from app.core.application.device import ListUnassignedHubsUsecase
 
-    return ListUnregisteredHubsUsecase(hub_service)
+    return ListUnassignedHubsUsecase(hub_service)
 
 
 @pytest.fixture

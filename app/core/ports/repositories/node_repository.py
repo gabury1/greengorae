@@ -35,7 +35,7 @@
 틈에 페어링이 껴서, 에어컨 쪽은 FK(NO ACTION)가 DELETE 를 막고(번역 없는 500) 허브 쪽은
 "매장에서 떨어진 허브의 노드가 옛 매장 에어컨을 가리키는" 행이 남는다(조회가 전부 hubs
 를 조인하므로 화면에는 안 보인다). 그 트랜잭션을 지는 자리는 둘로 갈린다 — 허브 쪽은
-`HubService.unregister` 의 `UnitOfWork` 블록이 지고 노드 문장이 이 포트의 `unpair_all`
+`HubService.unassign` 의 `UnitOfWork` 블록이 지고 노드 문장이 이 포트의 `unpair_all`
 이며(그래서 `HubService` 가 이 포트를 받는다), 에어컨 쪽은 `AirconRepository.delete` 가
 자기 안에 들고 있다. 그 비대칭의 근거는 그쪽 docstring 의 락 순서 문단이다.
 
@@ -128,7 +128,7 @@ class NodeRepository(Protocol):
         락도 없어 이 순서가 성립한다:
 
             ① 페어링 검증 통과 (노드 N · 허브 H · 에어컨 A, 모두 매장 S)
-            ② 허브 해제(`HubService.unregister`) 커밋 → `hubs.store_id = NULL`
+            ② 허브 해제(`HubService.unassign`) 커밋 → `hubs.store_id = NULL`
                (N 은 아직 안 물렸으니 `unpair_all` 의 `aircon_id IS NOT NULL` 술어에
                 안 걸린다)
             ③ 페어링 커밋 → **매장 없는 허브의 노드가 옛 매장 에어컨을 가리키는 행**
@@ -206,7 +206,7 @@ class NodeRepository(Protocol):
 
         Raises:
             AppException(DeviceErrorCode.NODE_NOT_IN_STORE): 노드가 없거나, 그 허브가
-                이 에어컨의 매장 소속이 아닐 때(허브가 미등록 상태로 돌아간 경우 포함).
+                이 에어컨의 매장 소속이 아닐 때(허브가 미할당 상태로 돌아간 경우 포함).
                 에어컨이 없을 때도 같다 — 술어의 스칼라 서브쿼리가 NULL 이 되어 아무 행도
                 안 맞는다. 셋을 코드로 가르려면 경계를 읽고 비교해야 하는데, 그러면 이
                 원자가 없애려는 창이 다시 열린다.
@@ -224,7 +224,7 @@ class NodeRepository(Protocol):
 
         허브 해제의 노드 쪽 문장이다. 허브 한 행의 소속 해제는
         `HubRepository.update` + `Hub.release_from_store` 가 지고, 둘을 한 트랜잭션으로
-        묶는 것은 `HubService.unregister` 의 `UnitOfWork` 블록이다 — 저장소가 두 테이블을
+        묶는 것은 `HubService.unassign` 의 `UnitOfWork` 블록이다 — 저장소가 두 테이블을
         한 메서드에 들지 않아도 되는 이유다.
 
         **왜 `Node.unpair` 를 행마다 태우지 않나.** 그 메서드에 **판정이 없어서**다 —
@@ -372,7 +372,7 @@ class NodeRepository(Protocol):
         것은 별건이다. 잠글 대상도 아니라 `for_update` 를 받지 않는다(단건 R 둘만 받는다).
 
         **`store_id` 는 `UUID` 한 arm 뿐이다.** 경계 arm(`None`/`ANY_STORE`)은 미해결 ③ 의
-        결정 사항이다. 남은 창: 이 포트로는 "미등록 허브 아래 노드"
+        결정 사항이다. 남은 창: 이 포트로는 "미할당 허브 아래 노드"
         (`hubs.store_id IS NULL`)를 볼 수 없다.
         """
         ...

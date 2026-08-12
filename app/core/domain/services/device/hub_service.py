@@ -5,10 +5,10 @@
 한 엔티티에 담기지 않는다. 허브 식별자 해석(UUID|MAC)도 여기 있다 — 저장된 매핑을 봐야
 답이 나오는 판정이라 값만으로는 풀 수 없다.
 
-- register: 미등록 허브가 없으면 HUB_NOT_UNREGISTERED, 이미 선점됐으면 HUB_ALREADY_REGISTERED,
+- assign: 미할당 허브가 없으면 HUB_NOT_UNREGISTERED, 이미 선점됐으면 HUB_ALREADY_REGISTERED,
   매장이 없으면 STORE_NOT_FOUND. 통과하면 소속 배정과 이름 붙이기가 **한 콜백**이다.
-- unregister: 소속 해제와 하위 노드↔에어컨 매핑 해제가 **한 트랜잭션**이다. 잠그는 순서는
-  hubs → nodes 로 고정이다(`unregister` 본문의 데드락 주의 참조). 반환은 끊은 매핑 수.
+- unassign: 소속 해제와 하위 노드↔에어컨 매핑 해제가 **한 트랜잭션**이다. 잠그는 순서는
+  hubs → nodes 로 고정이다(`unassign` 본문의 데드락 주의 참조). 반환은 끊은 매핑 수.
 - **감사는 여기서 안 남긴다** — 행위자를 실어야 하는데 도메인은 세션을 모른다
   (응용의 `hub_audit` 이 진다).
 - 조회 메서드들은 판정 없이 그대로 흘린다.
@@ -18,11 +18,11 @@
 - `NodeRepository`(포트): 해제 시 하위 노드↔에어컨 매핑을 끊는다(`unpair_all`).
 - `UnitOfWork`(포트): 위 둘을 한 트랜잭션으로 묶는 경계. 갈리면 그 사이에 낀 페어링이
   "매장 밖 허브의 노드가 옛 매장 에어컨을 가리키는" 행을 남긴다.
-- `StoreQueries`(조회 포트): 등록 대상 매장의 존재 확인(`exists`). 정본이 아니라 조회
+- `StoreQueries`(조회 포트): 할당 대상 매장의 존재 확인(`exists`). 정본이 아니라 조회
   갈래인 근거는 `ports/queries/store_queries.py` 의 `exists` docstring.
 - `DeviceQueries`(조회 포트): 노드까지 조인한 투영(`HubWithNodesView`).
-- `Hub`(엔티티): 소속 배정·해제·등록 여부 판정의 정본(`assign_to_store`·`release_from_store`·
-  `is_registered`).
+- `Hub`(엔티티): 소속 배정·해제·할당 여부 판정의 정본(`assign_to_store`·`release_from_store`·
+  `is_assigned`).
 """
 
 import logging
@@ -58,13 +58,13 @@ class HubService:
         self.store_queries = store_queries
         self.unit_of_work = unit_of_work
 
-    def register(self, mac_address: str, store_id: UUID, name: str, *, now: datetime) -> Hub:
+    def assign(self, mac_address: str, store_id: UUID, name: str, *, now: datetime) -> Hub:
         hub = self.hub_repository.find_by(mac_address=mac_address)
         # MAC로 못 찾음 = 애초에 공장/부트스트랩 등록 자체가 안 된 허브.
-        # (이미 등록됨이 아니라 '미등록 허브가 없다'는 의미의 에러코드)
+        # (이미 할당됨이 아니라 '미할당 허브가 없다'는 의미의 에러코드)
         if hub is None:
             raise AppException(DeviceErrorCode.HUB_NOT_UNREGISTERED)
-        # store_id가 이미 박혀 있으면 다른 매장이 선점한 상태 → 중복 등록 차단.
+        # store_id가 이미 박혀 있으면 다른 매장이 선점한 상태 → 중복 할당 차단.
         # (이 판정은 아래 U 의 락 술어 `store_id IS NULL` 로도 한 번 더 걸린다 —
         #  여기 있는 이유는 409 라는 에러코드를 주기 위해서다. 이 읽기와 락 사이에
         #  다른 매장이 채가는 경쟁에서는 저장소가 404 를 낸다.)
@@ -75,8 +75,8 @@ class HubService:
         if not self.store_queries.exists(store_id):
             raise AppException(StoreErrorCode.STORE_NOT_FOUND)
         # 소속 배정과 이름 붙이기가 **한 콜백·한 트랜잭션**이다 — 둘로 갈리면 그 사이에서
-        # 죽었을 때 이름 없는(=MAC 이 이름인) 등록 상태가 커밋된 채 남는다.
-        # 잠그는 술어가 `store_id IS NULL` 이라 "미등록인 것만 등록한다"가 SQL 에 있다.
+        # 죽었을 때 이름 없는(=MAC 이 이름인) 할당 상태가 커밋된 채 남는다.
+        # 잠그는 술어가 `store_id IS NULL` 이라 "미할당인 것만 할당한다"가 SQL 에 있다.
         self.hub_repository.update(
             store_id=None,
             hub_id=hub.id,
@@ -87,13 +87,13 @@ class HubService:
         # NOTE U 가 돌려준 저장값(`RETURNING *`)으로 바꾸지 말 것 — **이 반환값은 DTO 없이
         # 그대로 `POST /dashboard/stores/{store_id}/hubs` 의 응답 본문**이고, 위
         # `find_by` 가 담아 준 `status` 는 표시 판정(`effective_status`)이다. 저장값으로
-        # 바꾸면 40분 전에 죽은 허브를 등록했을 때 화면에 나가던 `"OFFLINE"` 이 조용히
+        # 바꾸면 40분 전에 죽은 허브를 할당했을 때 화면에 나가던 `"OFFLINE"` 이 조용히
         # `"ONLINE"` 으로 바뀐다(저장 컬럼은 `ONLINE` 인 채고 임계만 넘긴 상태라서다).
         # 표시 갈래를 조회 포트로 옮기는 것은 이 자리의 범위 밖이라 유예돼 있다 —
         # 그때 이 줄도 함께 걷힌다.
         return hub.model_copy(update={"store_id": store_id, "name": name})
 
-    def unregister(self, hub_id: UUID, store_id: UUID, *, now: datetime) -> int:
+    def unassign(self, hub_id: UUID, store_id: UUID, *, now: datetime) -> int:
         # store_id까지 매칭해 조회 = 남의 매장 허브를 해제하지 못하게 하는 소유권 가드.
         # (경계는 아래 U 의 락 술어에도 함께 걸린다 — 여기서 읽는 이유는 없는 허브를
         #  HUB_NOT_FOUND 로 거절하기 위해서다. U 는 갱신된 허브를, `unpair_all` 은 rowcount 만
@@ -154,6 +154,6 @@ class HubService:
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
         return hub.mac_address
 
-    def list_unregistered(self) -> list[Hub]:
-        # `None` = `store_id IS NULL`(미등록 풀). "필터 없음"이 아니다 — 전역은 ANY_STORE 다.
+    def list_unassigned(self) -> list[Hub]:
+        # `None` = `store_id IS NULL`(미할당 풀). "필터 없음"이 아니다 — 전역은 ANY_STORE 다.
         return self.hub_repository.find_all(store_id=None)

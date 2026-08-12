@@ -28,7 +28,7 @@ EXPECTED_ROUTES = [
     "DELETE /api/v1/dashboard/users/{member_id}",
     "DELETE /api/v1/dashboard/users/{member_id}/memberships/{membership_id}",
     "GET /api/v1/auth/me",
-    "GET /api/v1/dashboard/hubs/unregistered",
+    "GET /api/v1/dashboard/hubs/unassigned",
     "GET /api/v1/dashboard/stores",
     "GET /api/v1/dashboard/stores/{store_id}",
     "GET /api/v1/dashboard/stores/{store_id}/aircons",

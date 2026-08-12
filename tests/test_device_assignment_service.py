@@ -1,6 +1,6 @@
 from uuid import uuid4
 
-from app.core.domain.services.device.device_registration_service import DeviceRegistrationService
+from app.core.domain.services.device.device_assignment_service import DeviceAssignmentService
 from tests.conftest import make_hub
 
 from datetime import datetime, timezone
@@ -8,14 +8,14 @@ from datetime import datetime, timezone
 _NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
-class TestDeviceRegistrationService:
+class TestDeviceAssignmentService:
     def test_upsert_hub_new(
         self,
-        device_registration_service: DeviceRegistrationService,
+        device_assignment_service: DeviceAssignmentService,
         fake_repo,
     ):
         """새 MAC 주소의 허브는 생성되며 name=MAC, firmware='unknown', store_id=None."""
-        result = device_registration_service.upsert_hub("AA:BB:CC:DD:EE:00", now=_NOW)
+        result = device_assignment_service.upsert_hub("AA:BB:CC:DD:EE:00", now=_NOW)
 
         assert result.mac_address == "AA:BB:CC:DD:EE:00"
         assert result.name == "AA:BB:CC:DD:EE:00"
@@ -26,7 +26,7 @@ class TestDeviceRegistrationService:
 
     def test_upsert_hub_existing(
         self,
-        device_registration_service: DeviceRegistrationService,
+        device_assignment_service: DeviceAssignmentService,
         fake_repo,
     ):
         """이미 존재하는 MAC의 허브는 store_id와 name이 변경되지 않고 last_seen_at만 갱신된다."""
@@ -36,7 +36,7 @@ class TestDeviceRegistrationService:
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
         original_last_seen = hub.last_seen_at
 
-        result = device_registration_service.upsert_hub("AA:BB:CC:DD:EE:00", now=_NOW)
+        result = device_assignment_service.upsert_hub("AA:BB:CC:DD:EE:00", now=_NOW)
 
         assert result.store_id == store_id
         assert result.name == "커스텀 이름"
@@ -45,7 +45,7 @@ class TestDeviceRegistrationService:
 
     def test_upsert_node_new(
         self,
-        device_registration_service: DeviceRegistrationService,
+        device_assignment_service: DeviceAssignmentService,
         fake_repo,
     ):
         """새 노드 MAC이면 생성되며 hub_id가 매칭되고 aircon_id=None, firmware='unknown'."""
@@ -53,7 +53,7 @@ class TestDeviceRegistrationService:
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
 
-        result = device_registration_service.upsert_node(
+        result = device_assignment_service.upsert_node(
             "HH:HH:HH:HH:HH:HH",
             "NN:NN:NN:NN:NN:NN",
             "SENSOR_NODE",
@@ -69,7 +69,7 @@ class TestDeviceRegistrationService:
 
     def test_upsert_node_existing(
         self,
-        device_registration_service: DeviceRegistrationService,
+        device_assignment_service: DeviceAssignmentService,
         fake_repo,
     ):
         """이미 존재하는 노드 MAC이면 aircon_id가 유지되고 last_seen_at만 갱신된다."""
@@ -90,7 +90,7 @@ class TestDeviceRegistrationService:
         fake_repo.nodes[node.id] = node
         original_last_seen = node.last_seen_at
 
-        result = device_registration_service.upsert_node(
+        result = device_assignment_service.upsert_node(
             "HH:HH:HH:HH:HH:HH",
             "NN:NN:NN:NN:NN:NN",
             "SENSOR_NODE",

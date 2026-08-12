@@ -42,16 +42,16 @@ from app.common.dependencies import (
     get_list_dashboard_members_usecase,
     get_list_hubs_usecase,
     get_list_unassigned_nodes_usecase,
-    get_list_unregistered_hubs_usecase,
+    get_list_unassigned_hubs_usecase,
     get_list_work_orders_usecase,
     get_pair_nodes_with_aircon_usecase,
-    get_register_hub_usecase,
+    get_assign_hub_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
     get_suspend_dashboard_member_usecase,
     get_transfer_store_owner_usecase,
     get_unpair_node_from_aircon_usecase,
-    get_unregister_hub_usecase,
+    get_unassign_hub_usecase,
     get_update_aircon_usecase,
     get_update_dashboard_membership_usecase,
     get_update_dashboard_member_usecase,
@@ -67,7 +67,7 @@ from app.core.adapters.inbound.dto.dashboard_request import (
     CreateWorkOrderRequest,
     ManualControlRequest,
     PairNodesRequest,
-    RegisterHubRequest,
+    AssignHubRequest,
     StoreScheduleRequest,
     TransferStoreOwnerRequest,
     UpdateAirconRequest,
@@ -115,14 +115,14 @@ from app.core.application import (
     ListMembersUsecase,
     ListHubsUsecase,
     ListUnassignedNodesUsecase,
-    ListUnregisteredHubsUsecase,
+    ListUnassignedHubsUsecase,
     PairNodesWithAirconUsecase,
-    RegisterHubUsecase,
+    AssignHubUsecase,
     RevokeStoreInvitationUsecase,
     SuspendMemberUsecase,
     TransferStoreOwnerUsecase,
     UnpairNodeFromAirconUsecase,
-    UnregisterHubUsecase,
+    UnassignHubUsecase,
     UpdateAirconUsecase,
     UpdateMembershipUsecase,
     UpdateMemberUsecase,
@@ -547,11 +547,11 @@ def list_hubs(
 
 
 @dashboard_router.post("/stores/{store_id}/hubs")
-def register_hub(
+def assign_hub(
     store_id: UUID,
-    req: RegisterHubRequest,
+    req: AssignHubRequest,
     admin: DashboardSession = Security(get_dashboard_admin_session),
-    usecase: RegisterHubUsecase = Depends(get_register_hub_usecase),
+    usecase: AssignHubUsecase = Depends(get_assign_hub_usecase),
 ):
     result = usecase.execute(admin, req.mac_address, store_id, req.name)
     return success(result)
@@ -573,17 +573,17 @@ def get_hub_detail(
 
 
 @dashboard_router.delete("/stores/{store_id}/hubs/{hub_id}")
-def unregister_hub(
+def unassign_hub(
     store_id: UUID,
     hub_id: UUID,
     admin: DashboardSession = Security(get_dashboard_admin_session),
-    usecase: UnregisterHubUsecase = Depends(get_unregister_hub_usecase),
+    usecase: UnassignHubUsecase = Depends(get_unassign_hub_usecase),
 ):
     count = usecase.execute(admin, hub_id, store_id)
     return success({"unpaired_nodes": count})
 
 
-# --- 미배정/미등록 ---
+# --- 미배정/미할당 ---
 
 
 @dashboard_router.get("/stores/{store_id}/nodes/unassigned")
@@ -595,10 +595,10 @@ def list_unassigned_nodes(
     return success(usecase.execute(store_id))
 
 
-@dashboard_router.get("/hubs/unregistered")
-def list_unregistered_hubs(
+@dashboard_router.get("/hubs/unassigned")
+def list_unassigned_hubs(
     _admin: DashboardSession = Security(get_dashboard_admin_session),
-    usecase: ListUnregisteredHubsUsecase = Depends(get_list_unregistered_hubs_usecase),
+    usecase: ListUnassignedHubsUsecase = Depends(get_list_unassigned_hubs_usecase),
 ):
     return success(usecase.execute())
 

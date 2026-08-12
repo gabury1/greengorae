@@ -27,7 +27,7 @@ container.py(build_app_container)가 담당한다.
 주요 협력자: 콜백 3개(on_report/on_ack/on_hub_status)는 생성 시점엔 비어 있고
 container.py가 조립 단계에서 꽂는다 — subscriber는 저장 로직을 몰라야 하므로.
 hub_status 콜백의 반환형을 `object`로 둔 것도 같은 이유다 — 실제 배선은
-`device_registration.upsert_hub(str) -> Hub`를 꽂지만, 이 어댑터가 도메인 모델
+`device_assignment.upsert_hub(str) -> Hub`를 꽂지만, 이 어댑터가 도메인 모델
 (`Hub`)을 import하지 않으면서 반환값 있는 함수도 받으려면 `None` 대신 `object`여야
 한다(`Callable` 반환형은 공변이라 `Hub`도 허용된다).
 """

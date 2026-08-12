@@ -1155,7 +1155,7 @@ def test_announce_of_a_new_hub_carries_the_entitys_uuid7(engine):
             conn.execute(text("delete from hubs where mac_address = :mac"), {"mac": mac})
 
 
-def test_find_all_unregistered_counts_owned_nodes(engine):
+def test_find_all_unassigned_counts_owned_nodes(engine):
     """B-c: 미등록 허브 목록에도 node_count 실값 (노드는 등록 전에도 리포트한다)."""
     from uuid import uuid4 as _uuid4
 
@@ -1284,7 +1284,7 @@ def test_hub_update_wrong_store_scope_raises_404_and_touches_nothing(engine):
     assert _stored_hub_row(engine, HUB_ID) == before
 
 
-def test_hub_update_registration_arm_locks_the_unregistered_row(engine):
+def test_hub_update_assignment_arm_locks_the_unassigned_row(engine):
     """U 의 `store_id=None` arm — "미등록인 것만 등록한다"가 락 술어로 들어갔다.
 
     등록 뒤 같은 호출을 반복하면 그 술어가 0행이 되어 404 다. 전에는 매장 술어가 없는
@@ -1438,10 +1438,10 @@ def _paired_node_ids(engine) -> set[UUID]:
         return {UUID(str(r)) for r in rows}
 
 
-def _unregistering_hub_service(engine) -> HubService:
+def _unassigning_hub_service(engine) -> HubService:
     """해제 조율을 **실물 배선 그대로** 세운다 — 실 저장소 둘 + 실 UnitOfWork.
 
-    한때 이 조율은 원자 `HubRepository.release` 안이었다. 지금은 `HubService.unregister`
+    한때 이 조율은 원자 `HubRepository.release` 안이었다. 지금은 `HubService.unassign`
     가 `UnitOfWork` 블록에서 U 와 `unpair_all` 을 부르므로, "한 트랜잭션인가"를 재려면
     저장소 하나가 아니라 그 조율을 태워야 한다. `device_queries`·`store_queries` 는
     해제 경로가 안 쓰므로 `None` 이다 — 쓰기 시작하면 여기서 AttributeError 로 터진다.
@@ -1456,7 +1456,7 @@ def _unregistering_hub_service(engine) -> HubService:
     )
 
 
-def test_unregister_returns_only_the_nodes_it_actually_unpaired(engine):
+def test_unassign_returns_only_the_nodes_it_actually_unpaired(engine):
     """`unpair_all` 의 반환 rowcount 가 그대로 HTTP 본문의 `unpaired_nodes` 다.
 
     `aircon_id IS NOT NULL` 술어가 빠지면 이미 풀려 있던 노드까지 세어 응답 숫자가
@@ -1467,7 +1467,7 @@ def test_unregister_returns_only_the_nodes_it_actually_unpaired(engine):
     _pair_nodes_to_a_new_aircon(engine, aircon_repo)
     assert len(_paired_node_ids(engine)) == 2
 
-    unpaired = _unregistering_hub_service(engine).unregister(HUB_ID, STORE_ID, now=datetime.now(timezone.utc))
+    unpaired = _unassigning_hub_service(engine).unassign(HUB_ID, STORE_ID, now=datetime.now(timezone.utc))
 
     assert unpaired == 2, "허브의 전체 노드 수(3)가 아니라 실제로 푼 수(2)여야 한다"
     assert _paired_node_ids(engine) == set()
@@ -1477,7 +1477,7 @@ def test_unregister_returns_only_the_nodes_it_actually_unpaired(engine):
     assert [h.id for h in hub_repo.find_all(store_id=None) if h.id == HUB_ID] == [HUB_ID]
 
 
-def test_unregister_of_another_store_is_not_found_and_touches_nothing(engine):
+def test_unassign_of_another_store_is_not_found_and_touches_nothing(engine):
     """경계 술어가 U 의 잠그는 SELECT 안에 있다 — 타 매장 해제는 노드를 **한 개도** 안 푼다.
 
     U 가 먼저 터지므로 `unpair_all`(매장 경계가 없는 문장)은 아예 발행되지 않는다.
@@ -1489,14 +1489,14 @@ def test_unregister_of_another_store_is_not_found_and_touches_nothing(engine):
     before_paired = _paired_node_ids(engine)
 
     with pytest.raises(AppException) as exc:
-        _unregistering_hub_service(engine).unregister(HUB_ID, uuid4(), now=datetime.now(timezone.utc))
+        _unassigning_hub_service(engine).unassign(HUB_ID, uuid4(), now=datetime.now(timezone.utc))
 
     assert exc.value.error_code is DeviceErrorCode.HUB_NOT_FOUND
     assert _paired_node_ids(engine) == before_paired
     assert _stored_hub_row(engine, HUB_ID)["store_id"] == STORE_ID
 
 
-def test_unregister_rolls_back_the_hub_when_unpairing_fails(engine):
+def test_unassign_rolls_back_the_hub_when_unpairing_fails(engine):
     """**한 트랜잭션인가**를 결과로 잰다 — 뒤 문장이 터지면 앞 문장도 남지 않는다.
 
     U 와 `unpair_all` 이 각자 커밋하면(= `UnitOfWork` 블록이 사라지면) 허브만 미등록으로
@@ -1506,7 +1506,7 @@ def test_unregister_rolls_back_the_hub_when_unpairing_fails(engine):
     aircon_repo = PostgresAirconRepository(sessionmaker(engine))
     _pair_nodes_to_a_new_aircon(engine, aircon_repo)
     before_paired = _paired_node_ids(engine)
-    service = _unregistering_hub_service(engine)
+    service = _unassigning_hub_service(engine)
 
     def _boom(*, hub_id):
         raise RuntimeError("자식 해제가 실패했다")
@@ -1514,7 +1514,7 @@ def test_unregister_rolls_back_the_hub_when_unpairing_fails(engine):
     service.node_repository.unpair_all = _boom
 
     with pytest.raises(RuntimeError):
-        service.unregister(HUB_ID, STORE_ID, now=datetime.now(timezone.utc))
+        service.unassign(HUB_ID, STORE_ID, now=datetime.now(timezone.utc))
 
     assert _stored_hub_row(engine, HUB_ID)["store_id"] == STORE_ID, (
         "자식 해제가 실패했는데 허브 소속 해제가 커밋됐다 — 두 문장이 다른 트랜잭션이다"
@@ -1522,7 +1522,7 @@ def test_unregister_rolls_back_the_hub_when_unpairing_fails(engine):
     assert _paired_node_ids(engine) == before_paired
 
 
-def test_announce_waits_for_the_hub_row_locked_by_unregister(engine):
+def test_announce_waits_for_the_hub_row_locked_by_unassign(engine):
     """통짜 UPDATE 가 하트비트를 되감지 않는 근거 — **막힌다**를 실물로 잰다.
 
     해제가 U 슬롯을 타면서 되쓰기가 두 컬럼에서 아홉 컬럼으로 넓어졌다. 그 사이
@@ -1973,7 +1973,7 @@ def test_claim_slot_refuses_a_node_whose_hub_already_left_the_store(engine):
     설계문서·포트 docstring 이 적어 둔 사고 순서를 그대로 재현한다:
 
         ① 페어링 검증 통과 (노드 N · 허브 H · 에어컨 A, 모두 매장 S)
-        ② 허브 해제(`HubService.unregister`) 커밋 → `hubs.store_id = NULL`
+        ② 허브 해제(`HubService.unassign`) 커밋 → `hubs.store_id = NULL`
            (N 은 아직 안 물렸으니 `unpair_all` 의 `aircon_id IS NOT NULL` 술어에 안 걸려
             반환 수 0 이다 — 그 0 이 "아무 일도 안 일어났다"처럼 보이던 부분이다)
         ③ 뒤늦게 도착한 페어링 쓰기
@@ -1991,8 +1991,8 @@ def test_claim_slot_refuses_a_node_whose_hub_already_left_the_store(engine):
     # ① 검증 시점에는 통과하는 배치다(허브가 그 에어컨의 매장 소속).
     assert hub_repo.find(store_id=STORE_ID, hub_id=HUB_ID) is not None
     # ② 해제가 먼저 커밋된다. 아직 안 물린 노드라 해제 수에 안 들어간다.
-    unregister = _unregistering_hub_service(engine).unregister
-    assert unregister(HUB_ID, STORE_ID, now=datetime.now(timezone.utc)) == 0
+    unassign = _unassigning_hub_service(engine).unassign
+    assert unassign(HUB_ID, STORE_ID, now=datetime.now(timezone.utc)) == 0
 
     # ③ 뒤늦은 페어링 쓰기.
     with pytest.raises(AppException) as exc:
@@ -2004,7 +2004,7 @@ def test_claim_slot_refuses_a_node_whose_hub_already_left_the_store(engine):
     )
 
 
-def test_claim_slot_that_wins_the_race_is_seen_by_the_following_unregister(engine):
+def test_claim_slot_that_wins_the_race_is_seen_by_the_following_unassign(engine):
     """반대 방향 — 페어링이 먼저 커밋되면 뒤이은 해제가 그 행까지 보고 푼다.
 
     술어만 있고 락이 없으면 이 방향은 맞는데 위 동시 실행 테스트가 깨진다. 두 방향을 다
@@ -2016,8 +2016,8 @@ def test_claim_slot_that_wins_the_race_is_seen_by_the_following_unregister(engin
 
     node_repo.claim_slot(aircon_id=aircon_id, node_id=SENSOR_NODE_ID, now=datetime.now(timezone.utc))
 
-    unregister = _unregistering_hub_service(engine).unregister
-    assert unregister(HUB_ID, STORE_ID, now=datetime.now(timezone.utc)) == 1
+    unassign = _unassigning_hub_service(engine).unassign
+    assert unassign(HUB_ID, STORE_ID, now=datetime.now(timezone.utc)) == 1
     assert _stored_node_row(engine, SENSOR_NODE_ID)["aircon_id"] is None
 
 
@@ -2031,7 +2031,7 @@ def test_claim_slot_waits_for_a_concurrent_release_and_then_refuses(engine):
     재현 방식(락의 SQL 문자열이 아니라 **결과**를 잰다):
       스레드 A  다른 세션에서 허브 해제의 hubs 쪽 문장을 손으로 편다 —
                hubs 행을 `FOR UPDATE` 로 잡고 `store_id=NULL` 로 바꾼 뒤 `_HOLD` 만큼
-               커밋을 늦춘다. (`HubService.unregister` 는 안에서 멈출 훅이 없다.)
+               커밋을 늦춘다. (`HubService.unassign` 는 안에서 멈출 훅이 없다.)
       스레드 B  A 가 락을 쥔 것을 확인한 뒤 `claim_slot` 을 부른다.
 
         락 있음 → B 가 `FOR SHARE` 에서 막혔다가 **갱신된 행**으로 술어를 재평가한다

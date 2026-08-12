@@ -99,7 +99,7 @@ def _report(**overrides) -> SensorReport:
 def test_sensor_report_writes_public_reading(caplog):
     node_id = uuid4()
     repo = FakeRepo()
-    service = ReportService(telemetry_repository=repo, device_registration=FakeRegistration(_node(node_id)))
+    service = ReportService(telemetry_repository=repo, device_assignment=FakeRegistration(_node(node_id)))
 
     with caplog.at_level("INFO"):
         service.process_report(_report())
@@ -123,7 +123,7 @@ def test_public_reading_carries_the_entitys_own_identity_and_created_at():
     래칫(`_CANON_CRUD_ADAPTERS` 의 C 대조)과 실 DB 쪽이 잰다.
     """
     repo = FakeRepo()
-    service = ReportService(telemetry_repository=repo, device_registration=FakeRegistration(_node(uuid4())))
+    service = ReportService(telemetry_repository=repo, device_assignment=FakeRegistration(_node(uuid4())))
 
     service.process_report(_report())
 
@@ -137,7 +137,7 @@ def test_public_reading_carries_the_entitys_own_identity_and_created_at():
 def test_health_report_without_temperature_skips_public_reading():
     """IR 노드 헬스 리포트(측정값 없음)는 public에 기록하지 않는다."""
     repo = FakeRepo()
-    service = ReportService(telemetry_repository=repo, device_registration=FakeRegistration(_node(uuid4())))
+    service = ReportService(telemetry_repository=repo, device_assignment=FakeRegistration(_node(uuid4())))
 
     service.process_report(
         _report(
@@ -159,7 +159,7 @@ def test_humidity_out_of_range_skips_public_reading_but_keeps_the_log(caplog):
     되찾을 곳이 이제 그것뿐이라 이 어서션이 전보다 무겁다.
     """
     repo = FakeRepo()
-    service = ReportService(telemetry_repository=repo, device_registration=FakeRegistration(_node(uuid4())))
+    service = ReportService(telemetry_repository=repo, device_assignment=FakeRegistration(_node(uuid4())))
 
     with caplog.at_level("INFO"):
         service.process_report(_report(humidity=150.0))
@@ -177,7 +177,7 @@ def test_valid_reading_round_trips_through_entity_without_precision_loss():
     (`Decimal(25.3)` 이었다면 `25.30000000000000071...` 이 된다).
     """
     repo = FakeRepo()
-    service = ReportService(telemetry_repository=repo, device_registration=FakeRegistration(_node(uuid4())))
+    service = ReportService(telemetry_repository=repo, device_assignment=FakeRegistration(_node(uuid4())))
 
     service.process_report(_report(temperature=25.3, humidity=47.0))
 
@@ -195,7 +195,7 @@ def test_registration_failure_still_logs_the_raw_report(caplog):
     """
     repo = FakeRepo()
     service = ReportService(
-        telemetry_repository=repo, device_registration=FakeRegistration(_node(uuid4()), fail=True)
+        telemetry_repository=repo, device_assignment=FakeRegistration(_node(uuid4()), fail=True)
     )
 
     with caplog.at_level("INFO"):
@@ -209,7 +209,7 @@ def test_seq_and_reset_anomaly_stored_in_extra():
     """TG-162: 노드 계측 메타(seq·reset_anomaly)가 sensor_readings.extra에 저장된다."""
     node_id = uuid4()
     repo = FakeRepo()
-    service = ReportService(telemetry_repository=repo, device_registration=FakeRegistration(_node(node_id)))
+    service = ReportService(telemetry_repository=repo, device_assignment=FakeRegistration(_node(node_id)))
 
     service.process_report(_report(seq=42, reset_anomaly=True))
 
@@ -222,7 +222,7 @@ def test_seq_and_reset_anomaly_stored_in_extra():
 def test_seq_anomaly_absent_when_not_reported():
     """seq/reset_anomaly 미보고 시 extra에 안 들어간다(하위호환)."""
     repo = FakeRepo()
-    service = ReportService(telemetry_repository=repo, device_registration=FakeRegistration(_node(uuid4())))
+    service = ReportService(telemetry_repository=repo, device_assignment=FakeRegistration(_node(uuid4())))
 
     service.process_report(_report())
 
@@ -239,7 +239,7 @@ def test_sensor_node_report_logs_sensor_reading_event(caplog):
     import logging
 
     repo = FakeRepo()
-    service = ReportService(telemetry_repository=repo, device_registration=FakeRegistration(_node(uuid4())))
+    service = ReportService(telemetry_repository=repo, device_assignment=FakeRegistration(_node(uuid4())))
 
     with caplog.at_level(logging.INFO):
         service.process_report(_report())
@@ -254,7 +254,7 @@ def test_ir_node_health_report_logs_node_status_event(caplog):
     import logging
 
     repo = FakeRepo()
-    service = ReportService(telemetry_repository=repo, device_registration=FakeRegistration(_node(uuid4())))
+    service = ReportService(telemetry_repository=repo, device_assignment=FakeRegistration(_node(uuid4())))
 
     with caplog.at_level(logging.INFO):
         service.process_report(
@@ -334,7 +334,7 @@ def test_every_measured_field_reaches_the_log_payload(caplog):
         reset_anomaly=True,
     )
     repo = FakeRepo()
-    service = ReportService(telemetry_repository=repo, device_registration=FakeRegistration(_node(uuid4())))
+    service = ReportService(telemetry_repository=repo, device_assignment=FakeRegistration(_node(uuid4())))
 
     with caplog.at_level("INFO"):
         service.process_report(full)

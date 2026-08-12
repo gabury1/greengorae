@@ -15,7 +15,7 @@ UUID 를 모르면 시계열을 못 쓴다) 실패를 어디까지 삼킬지가 
 
 주요 협력자
 - `TelemetryRepository`(포트): 시계열 정본 C 슬롯(`create`).
-- `DeviceRegistrationService`(동레이어 서비스): 허브/노드 자동등록(upsert).
+- `DeviceAssignmentService`(동레이어 서비스): 허브/노드 자동등록(upsert).
 - `SensorReport`(포트 계약): 수신 형태. 계측 필드가 늘면 아래 로그 페이로드도 늘려야 한다.
 - `SensorReading`(엔티티): 값 규칙(습도 범위·extra 정규화)과 id·created_at 의 정본.
 """
@@ -31,7 +31,7 @@ from app.core.ports.contracts.sensor_report import SensorReport
 from app.core.ports.repositories.telemetry_repository import TelemetryRepository
 
 if TYPE_CHECKING:
-    from app.core.domain.services.device.device_registration_service import DeviceRegistrationService
+    from app.core.domain.services.device.device_assignment_service import DeviceAssignmentService
 
 logger = logging.getLogger(__name__)
 
@@ -42,10 +42,10 @@ class ReportService:
     def __init__(
         self,
         telemetry_repository: TelemetryRepository,
-        device_registration: DeviceRegistrationService,
+        device_assignment: DeviceAssignmentService,
     ):
         self.telemetry_repository = telemetry_repository
-        self.device_registration = device_registration
+        self.device_assignment = device_assignment
 
     def process_report(self, report: SensorReport):
         """MQTT에서 수신한 센서 리포트를 DB에 저장한다.
@@ -108,8 +108,8 @@ class ReportService:
         now = datetime.now(timezone.utc)
         node = None
         try:
-            self.device_registration.upsert_hub(report.hub_id, now=now)
-            node = self.device_registration.upsert_node(
+            self.device_assignment.upsert_hub(report.hub_id, now=now)
+            node = self.device_assignment.upsert_node(
                 report.hub_id,
                 report.node_id,
                 report.node_type,

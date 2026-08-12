@@ -51,16 +51,16 @@ from app.common.dependencies import (
     get_list_dashboard_members_usecase,
     get_list_hubs_usecase,
     get_list_unassigned_nodes_usecase,
-    get_list_unregistered_hubs_usecase,
+    get_list_unassigned_hubs_usecase,
     get_list_work_orders_usecase,
     get_pair_nodes_with_aircon_usecase,
-    get_register_hub_usecase,
+    get_assign_hub_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
     get_suspend_dashboard_member_usecase,
     get_transfer_store_owner_usecase,
     get_unpair_node_from_aircon_usecase,
-    get_unregister_hub_usecase,
+    get_unassign_hub_usecase,
     get_update_aircon_usecase,
     get_update_dashboard_membership_usecase,
     get_update_dashboard_member_usecase,
@@ -805,15 +805,15 @@ def test_wire_dashboard_list_hubs(wire_app, client):
     assert_wire("dashboard_list_hubs", client.get(f"{BASE}/stores/{STORE_ID}/hubs"))
 
 
-def test_wire_dashboard_register_hub(wire_app, client):
-    stub(wire_app, get_register_hub_usecase, HUB)
+def test_wire_dashboard_assign_hub(wire_app, client):
+    stub(wire_app, get_assign_hub_usecase, HUB)
 
     response = client.post(
         f"{BASE}/stores/{STORE_ID}/hubs",
         json={"mac_address": "AA:BB:CC:DD:EE:01", "name": "데모 허브"},
     )
 
-    assert_wire("dashboard_register_hub", response)
+    assert_wire("dashboard_assign_hub", response)
 
 
 def test_wire_dashboard_get_hub_detail(wire_app, client):
@@ -824,12 +824,12 @@ def test_wire_dashboard_get_hub_detail(wire_app, client):
     assert_wire("dashboard_get_hub_detail", response)
 
 
-def test_wire_dashboard_unregister_hub(wire_app, client):
-    stub(wire_app, get_unregister_hub_usecase, 2)
+def test_wire_dashboard_unassign_hub(wire_app, client):
+    stub(wire_app, get_unassign_hub_usecase, 2)
 
     response = client.delete(f"{BASE}/stores/{STORE_ID}/hubs/{HUB_ID}")
 
-    assert_wire("dashboard_unregister_hub", response)
+    assert_wire("dashboard_unassign_hub", response)
 
 
 def test_wire_dashboard_list_unassigned_nodes(wire_app, client):
@@ -841,13 +841,13 @@ def test_wire_dashboard_list_unassigned_nodes(wire_app, client):
     assert_wire("dashboard_list_unassigned_nodes", response)
 
 
-def test_wire_dashboard_list_unregistered_hubs(wire_app, client):
-    unregistered = HUB.model_copy(
+def test_wire_dashboard_list_unassigned_hubs(wire_app, client):
+    unassigned = HUB.model_copy(
         update={"store_id": None, "status": DeviceStatus.PROVISIONING, "node_count": 0}
     )
-    stub(wire_app, get_list_unregistered_hubs_usecase, [unregistered])
+    stub(wire_app, get_list_unassigned_hubs_usecase, [unassigned])
 
-    assert_wire("dashboard_list_unregistered_hubs", client.get(f"{BASE}/hubs/unregistered"))
+    assert_wire("dashboard_list_unassigned_hubs", client.get(f"{BASE}/hubs/unassigned"))
 
 
 # ---------------------------------------------------------------------------

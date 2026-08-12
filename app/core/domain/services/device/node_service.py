@@ -21,7 +21,7 @@
 - `HubRepository`(포트): 같은 매장 소속 확인, 허브 식별자 해석.
 - `pairing_service`(동레이어 서비스): 순수 판정 규칙의 정본.
 - `Node` / `Hub`(엔티티): 소속·타입·페어링 여부 판정의 정본(`is_paired_with`·
-  `belongs_to_hub`·`is_registered`).
+  `belongs_to_hub`·`is_assigned`).
 """
 
 import logging
@@ -126,10 +126,10 @@ class NodeService:
                 NODE_NOT_CONNECTED.
         """
         hub = self._find_hub(hub_id)
-        # 매장에서 뺀 허브는 서비스 대상이 아니다. `unregister` 가 노드의 `hub_id` 를
+        # 매장에서 뺀 허브는 서비스 대상이 아니다. `unassign` 이 노드의 `hub_id` 를
         # 그대로 두므로 "매장 없는 허브의 노드" 가 실제로 남는다 — 그쪽으로 명령이 새는 것을
-        # 여기서 막는다. 판정은 허브가 진다(`Hub.is_registered`).
-        if hub is None or not hub.is_registered():
+        # 여기서 막는다. 판정은 허브가 진다(`Hub.is_assigned`).
+        if hub is None or not hub.is_assigned():
             raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
 
         node = self.node_repository.find_by(mac_address=mac_address)
@@ -151,7 +151,7 @@ class NodeService:
         except ValueError:
             return self.hub_repository.find_by(mac_address=hub_id)
         # 매장 스코프를 안 좁힌다 — 요청자가 플랫폼 관리자라 전 매장이 대상이고,
-        # 매장 소속 여부는 위에서 `is_registered()` 로 따로 본다.
+        # 매장 소속 여부는 위에서 `is_assigned()` 로 따로 본다.
         return self.hub_repository.find(store_id=ANY_STORE, hub_id=hub_uuid)
 
     def list_unassigned(self, store_id: UUID) -> list[Node]:

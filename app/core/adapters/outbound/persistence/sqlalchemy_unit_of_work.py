@@ -9,7 +9,7 @@
 
 **중첩은 합류한다.** 전에는 `__enter__` 가 `RuntimeError` 로 거절했다 — 안쪽이 조용히
 no-op 이 되는 것을 막으려는 것이었는데, 그 대가로 경계를 여는 함수를 다른 경계 안에서
-재사용할 수 없었다(`hub_service.unregister` 가 그 모양이라 오늘도 호출자가 하나뿐이다).
+재사용할 수 없었다(`hub_service.unassign` 이 그 모양이라 오늘도 호출자가 하나뿐이다).
 지금은 합류하고, 그 대가는 `write_tx` 의 rollback-only 딱지가 갚는다: 안쪽이 실패하면
 예외가 중간에서 삼켜져도 최상위가 커밋을 거부하고 `TransactionRolledBack` 을 던진다.
 """

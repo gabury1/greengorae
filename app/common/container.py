@@ -101,6 +101,7 @@ from app.core.application import (
     CompleteWorkOrderUsecase,
     CreateWorkOrderUsecase,
     DevAuthTokenUsecase,
+    AssignHubUsecase,
     CreateAirconUsecase,
     CreateStoreInvitationUsecase,
     DeleteAirconUsecase,
@@ -118,22 +119,21 @@ from app.core.application import (
     ListMembershipsUsecase,
     ListMembersUsecase,
     ListHubsUsecase,
+    ListUnassignedHubsUsecase,
     ListUnassignedNodesUsecase,
-    ListUnregisteredHubsUsecase,
     ListWorkOrdersUsecase,
     GetWorkOrderDetailUsecase,
     LogoutUsecase,
     ManualControlUsecase,
     PairNodesWithAirconUsecase,
     RefreshTokenUsecase,
-    RegisterHubUsecase,
     RevokeStoreInvitationUsecase,
     SocialLoginUsecase,
     SuspendMemberUsecase,
     TestUsecase,
     TransferStoreOwnerUsecase,
+    UnassignHubUsecase,
     UnpairNodeFromAirconUsecase,
-    UnregisterHubUsecase,
     UpdateAirconUsecase,
     UpdateMembershipUsecase,
     UpdateMemberUsecase,
@@ -159,7 +159,7 @@ from app.core.application.device import (
 from app.core.domain.services import (
     AirconService,
     CommandService,
-    DeviceRegistrationService,
+    DeviceAssignmentService,
     HubService,
     NodeService,
     ReportService,
@@ -224,11 +224,11 @@ class AppContainer:
     unpair_node_from_aircon_usecase: UnpairNodeFromAirconUsecase
     update_aircon_usecase: UpdateAirconUsecase
     list_hubs_usecase: ListHubsUsecase
-    register_hub_usecase: RegisterHubUsecase
+    assign_hub_usecase: AssignHubUsecase
     get_hub_detail_usecase: GetHubDetailUsecase
-    unregister_hub_usecase: UnregisterHubUsecase
+    unassign_hub_usecase: UnassignHubUsecase
     list_unassigned_nodes_usecase: ListUnassignedNodesUsecase
-    list_unregistered_hubs_usecase: ListUnregisteredHubsUsecase
+    list_unassigned_hubs_usecase: ListUnassignedHubsUsecase
     create_work_order_usecase: CreateWorkOrderUsecase
     list_work_orders_usecase: ListWorkOrdersUsecase
     get_work_order_detail_usecase: GetWorkOrderDetailUsecase
@@ -346,14 +346,14 @@ def build_app_container(settings: Settings) -> AppContainer:
     control_zone_queries = PostgresControlZoneQueries(session_factory)
     insights_queries = PostgresInsightsQueries(session_factory)
     feedback_repository = PostgresFeedbackRepository(session_factory)
-    device_registration = DeviceRegistrationService(hub_repo, node_repo)
+    device_assignment = DeviceAssignmentService(hub_repo, node_repo)
     report_service = ReportService(
-        telemetry_repository=telemetry_repository, device_registration=device_registration
+        telemetry_repository=telemetry_repository, device_assignment=device_assignment
     )
     aircon_service = AirconService(aircon_repo, device_queries, store_queries)
     node_service = NodeService(node_repo, aircon_repo, hub_repo)
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
-    # `node_repo`·`unit_of_work` 는 해제(unregister)가 쓴다 — 소속 해제(hubs 1행)와
+    # `node_repo`·`unit_of_work` 는 해제(unassign)가 쓴다 — 소속 해제(hubs 1행)와
     # 자식 노드 해제(nodes N행)를 한 트랜잭션으로 묶는다. 그 경계를 지는 것은 UnitOfWork 다.
     hub_service = HubService(
         hub_repository=hub_repo,
@@ -422,7 +422,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 기존 name·firmware를 덮지 않고, 미등록 허브는 자동 등록되어 안 터진다.
     # 시각은 조립부에서 주입한다 — 도메인 서비스는 벽시계를 직접 읽지 않는다(clock 규약 §3).
     # 이 경로는 usecase 를 거치지 않는 유일한 자동등록 진입점이라 여기가 주입 지점이다.
-    subscriber.on_hub_status(lambda mac: device_registration.upsert_hub(mac, now=utc_now()))
+    subscriber.on_hub_status(lambda mac: device_assignment.upsert_hub(mac, now=utc_now()))
 
     list_dashboard_stores_usecase = ListStoresUsecase(store_queries)
 
@@ -530,11 +530,11 @@ def build_app_container(settings: Settings) -> AppContainer:
         pair_nodes_with_aircon_usecase=PairNodesWithAirconUsecase(node_service),
         unpair_node_from_aircon_usecase=UnpairNodeFromAirconUsecase(node_service),
         list_hubs_usecase=ListHubsUsecase(hub_service),
-        register_hub_usecase=RegisterHubUsecase(hub_service),
+        assign_hub_usecase=AssignHubUsecase(hub_service),
         get_hub_detail_usecase=GetHubDetailUsecase(hub_service),
-        unregister_hub_usecase=UnregisterHubUsecase(hub_service),
+        unassign_hub_usecase=UnassignHubUsecase(hub_service),
         list_unassigned_nodes_usecase=ListUnassignedNodesUsecase(node_service),
-        list_unregistered_hubs_usecase=ListUnregisteredHubsUsecase(hub_service),
+        list_unassigned_hubs_usecase=ListUnassignedHubsUsecase(hub_service),
         set_protocol_usecase=SetProtocolUsecase(
             command_service,
             node_service,

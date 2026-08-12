@@ -12,11 +12,11 @@ from app.core.application.device.aircon.list_aircons_with_nodes_usecase import L
 from app.core.application.device.node.pair_nodes_with_aircon_usecase import PairNodesWithAirconUsecase
 from app.core.application.device.node.unpair_node_from_aircon_usecase import UnpairNodeFromAirconUsecase
 from app.core.application.device.hub.list_hubs_usecase import ListHubsUsecase
-from app.core.application.device.hub.register_hub_usecase import RegisterHubUsecase
+from app.core.application.device.hub.assign_hub_usecase import AssignHubUsecase
 from app.core.application.device.hub.get_hub_detail_usecase import GetHubDetailUsecase
-from app.core.application.device.hub.unregister_hub_usecase import UnregisterHubUsecase
+from app.core.application.device.hub.unassign_hub_usecase import UnassignHubUsecase
 from app.core.application.device.node.list_unassigned_nodes_usecase import ListUnassignedNodesUsecase
-from app.core.application.device.hub.list_unregistered_hubs_usecase import ListUnregisteredHubsUsecase
+from app.core.application.device.hub.list_unassigned_hubs_usecase import ListUnassignedHubsUsecase
 from app.core.application.device.queries.get_sensor_reading_logs_usecase import GetSensorReadingLogsUsecase
 from app.core.application.device.queries.get_commands_logs_usecase import GetCommandsLogsUsecase
 from app.core.application.device.hub.hub_status_usecase import HubStatusUsecase
@@ -36,11 +36,11 @@ __all__ = [
     "PairNodesWithAirconUsecase",
     "UnpairNodeFromAirconUsecase",
     "ListHubsUsecase",
-    "RegisterHubUsecase",
+    "AssignHubUsecase",
     "GetHubDetailUsecase",
-    "UnregisterHubUsecase",
+    "UnassignHubUsecase",
     "ListUnassignedNodesUsecase",
-    "ListUnregisteredHubsUsecase",
+    "ListUnassignedHubsUsecase",
     "GetSensorReadingLogsUsecase",
     "GetCommandsLogsUsecase",
     "HubStatusUsecase",

@@ -77,7 +77,7 @@ class TestUsecasesReturnResultNotEntity:
     (2026-08-05 뮤테이션). 타입 자체를 물어야 한다.
     """
 
-    def test_등록이_Result_를_돌려준다(self, register_hub_usecase, fake_repo, fake_store_queries):
+    def test_할당이_Result_를_돌려준다(self, assign_hub_usecase, fake_repo, fake_store_queries):
         from uuid import uuid4
         from app.core.domain.models.auth.values.session import DashboardSession
         from tests.conftest import make_hub
@@ -89,7 +89,7 @@ class TestUsecasesReturnResultNotEntity:
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index[hub.mac_address] = hub.id
 
-        result = register_hub_usecase.execute(admin, hub.mac_address, store_id, "카운터")
+        result = assign_hub_usecase.execute(admin, hub.mac_address, store_id, "카운터")
 
         assert isinstance(result, HubDetailResult)
         assert not isinstance(result, Hub), "엔티티가 그대로 나간다"

@@ -1,6 +1,6 @@
 """device 유스케이스 22종의 happy·에러 경로 — 라우터·DB 없이 가짜 저장소로.
 
-에어컨 CRUD · 허브 등록/해제 · 노드 페어링 · 명령 6종을 단순 위임과 복합 오케스트레이션
+에어컨 CRUD · 허브 할당/해제 · 노드 페어링 · 명령 6종을 단순 위임과 복합 오케스트레이션
 양쪽으로 잰다. 사라지면 유스케이스가 저장소·서비스를 어떤 순서로 부르는지 아무도 안 잰다.
 
 NOTE 표제가 한동안 거짓이었다 — "미구현 상태에서 실패해야 함"은 TDD 착수 시점 문구인데
@@ -248,16 +248,16 @@ class TestListHubsUsecase:
         assert len(result) == 2
 
 
-class TestRegisterHubUsecase:
-    def test_register_hub_usecase_success(self, register_hub_usecase, fake_repo, fake_store_queries):
-        """미등록 허브에 store_id와 name을 등록하면 hub.store_id가 설정되어야 한다."""
+class TestAssignHubUsecase:
+    def test_assign_hub_usecase_success(self, assign_hub_usecase, fake_repo, fake_store_queries):
+        """미할당 허브에 store_id와 name을 할당하면 hub.store_id가 설정되어야 한다."""
         store_id = uuid4()
         fake_store_queries.stores.add(store_id)
         hub = make_hub(store_id=None, mac_address="AA:BB:CC:DD:EE:00")
         fake_repo.hubs[hub.id] = hub
         fake_repo._hub_mac_index["AA:BB:CC:DD:EE:00"] = hub.id
 
-        register_hub_usecase.execute(DEVICE_ADMIN, "AA:BB:CC:DD:EE:00", store_id, "매장 허브")
+        assign_hub_usecase.execute(DEVICE_ADMIN, "AA:BB:CC:DD:EE:00", store_id, "매장 허브")
 
         assert fake_repo.hubs[hub.id].store_id == store_id
 
@@ -286,9 +286,9 @@ class TestGetHubDetailUsecase:
         assert len(result.nodes) == 2
 
 
-class TestUnregisterHubUsecase:
-    def test_unregister_hub_usecase_success(self, unregister_hub_usecase, fake_repo, fake_store_queries):
-        """허브 등록 해제 시 hub.store_id가 None이 되고, 노드 unpair 수를 반환해야 한다."""
+class TestUnassignHubUsecase:
+    def test_unassign_hub_usecase_success(self, unassign_hub_usecase, fake_repo, fake_store_queries):
+        """허브 할당 해제 시 hub.store_id가 None이 되고, 노드 unpair 수를 반환해야 한다."""
         store_id = uuid4()
         fake_store_queries.stores.add(store_id)
         hub = make_hub(store_id=store_id)
@@ -311,7 +311,7 @@ class TestUnregisterHubUsecase:
         fake_repo.nodes[node1.id] = node1
         fake_repo.nodes[node2.id] = node2
 
-        unpaired_count = unregister_hub_usecase.execute(DEVICE_ADMIN, hub.id, store_id)
+        unpaired_count = unassign_hub_usecase.execute(DEVICE_ADMIN, hub.id, store_id)
 
         assert fake_repo.hubs[hub.id].store_id is None
         assert unpaired_count == 2
@@ -340,19 +340,19 @@ class TestListUnassignedNodesUsecase:
         assert result[0].id == node.id
 
 
-class TestListUnregisteredHubsUsecase:
-    def test_list_unregistered_hubs_usecase(
+class TestListUnassignedHubsUsecase:
+    def test_list_unassigned_hubs_usecase(
         self,
-        list_unregistered_hubs_usecase,
+        list_unassigned_hubs_usecase,
         fake_repo,
     ):
-        """미등록 허브 2개가 있으면 2개를 반환해야 한다."""
+        """미할당 허브 2개가 있으면 2개를 반환해야 한다."""
         hub1 = make_hub(store_id=None, mac_address="AA:BB:CC:DD:EE:01")
         hub2 = make_hub(store_id=None, mac_address="AA:BB:CC:DD:EE:02")
         fake_repo.hubs[hub1.id] = hub1
         fake_repo.hubs[hub2.id] = hub2
 
-        result = list_unregistered_hubs_usecase.execute()
+        result = list_unassigned_hubs_usecase.execute()
 
         assert len(result) == 2
 
