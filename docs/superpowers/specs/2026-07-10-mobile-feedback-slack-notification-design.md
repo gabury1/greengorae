@@ -46,6 +46,8 @@ mobile_router
 
 기존 저장 경로와 응답 계약은 유지한다.
 
+> **추기(2026-07-22)**: 위 그림의 `SensorRepository.create_comfort_feedback`은 **현재 코드와 다르다.** 그 계약은 `FeedbackRepository.create_comfort_feedback`(구현체 `PostgresFeedbackRepository`)로 옮겨졌고, `CreateMobileFeedbackUsecase`는 이제 그 포트를 주입받는다. INSERT 되는 테이블(`comfort_feedback`)과 응답 계약은 그대로다. **위 그림은 그 시점의 설계 기록이므로 고쳐 쓰지 않고 여기 추기로 남긴다.**
+
 ### 추가 알림 경로
 
 ```text

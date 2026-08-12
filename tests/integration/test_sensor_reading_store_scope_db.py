@@ -5,7 +5,8 @@
 리포트)이라 aircon 조인 경로면 리딩이 누락된다 — 허브 경로(h.store_id)로
 귀속을 판단한다. 타 매장 허브의 노드 리딩은 섞이면 안 된다.
 
-로컬 Postgres(compose)가 떠 있을 때만 실행, 없으면 skip.
+로컬 Postgres(compose)가 떠 있을 때만 실행 — 없으면 skip.
+가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 """
 
 from __future__ import annotations
@@ -13,11 +14,25 @@ from __future__ import annotations
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
-from app.core.adapters.outbound.postgres_repo import PostgresRepository
+from sqlalchemy.orm import sessionmaker
 
-DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
+from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
+    PostgresDeviceCommandRepository,
+)
+from app.core.adapters.outbound.persistence.queries.postgres_insights_queries import (
+    PostgresInsightsQueries,
+)
+from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
+from app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repository import (
+    PostgresTelemetryRepository,
+)
+
+from tests.integration.conftest import make_integration_engine
+
+
+from tests.integration.conftest import DB_URL
 
 STORE_ID = UUID("019700ff-0000-7000-8000-0000000000a7")
 OTHER_STORE_ID = UUID("019700ff-0000-7000-8000-0000000000a8")
@@ -28,13 +43,7 @@ OTHER_SENSOR_NODE_ID = UUID("019700ff-0000-7000-8000-0000000000c8")
 
 
 def _make_engine():
-    engine = create_engine(DB_URL)
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("select 1"))
-    except Exception:
-        pytest.skip("local postgres unavailable")
-    return engine
+    return make_integration_engine(DB_URL)
 
 
 @pytest.fixture()
@@ -96,7 +105,12 @@ def _cleanup(engine) -> None:
             conn.execute(text("delete from stores where id = :id"), {"id": str(store_id)})
 
 
-def _insert_reading(engine, node_id: UUID, temperature: float, minutes_ago: int = 1) -> None:
+def _insert_reading(
+    engine,
+    node_id: UUID,
+    temperature: float,
+    minutes_ago: int = 1,
+) -> None:
     with engine.begin() as conn:
         conn.execute(
             text(
@@ -139,11 +153,11 @@ def _pair_then_unpair(engine) -> None:
 
 def test_readings_survive_node_unpair(engine):
     """노드 언페어(aircon_id null) 후에도 매장 readings 조회에 리딩 잔존."""
-    repo = PostgresRepository(DB_URL)
+    repo = PostgresTelemetryRepository(engine)
     _insert_reading(engine, SENSOR_NODE_ID, temperature=24.5)
     _pair_then_unpair(engine)
 
-    logs = repo.list_dashboard_sensor_reading_logs(str(STORE_ID))
+    logs = repo.find_sensor_readings(str(STORE_ID))
 
     assert logs is not None
     assert [log.node_id for log in logs] == [str(SENSOR_NODE_ID)]
@@ -152,11 +166,11 @@ def test_readings_survive_node_unpair(engine):
 
 def test_readings_exclude_other_store_hub_nodes(engine):
     """타 매장 허브 소속 노드의 리딩은 혼입되지 않는다."""
-    repo = PostgresRepository(DB_URL)
+    repo = PostgresTelemetryRepository(engine)
     _insert_reading(engine, SENSOR_NODE_ID, temperature=24.5)
     _insert_reading(engine, OTHER_SENSOR_NODE_ID, temperature=99.9)
 
-    logs = repo.list_dashboard_sensor_reading_logs(str(STORE_ID))
+    logs = repo.find_sensor_readings(str(STORE_ID))
 
     assert logs is not None
     assert {log.node_id for log in logs} == {str(SENSOR_NODE_ID)}
@@ -164,11 +178,43 @@ def test_readings_exclude_other_store_hub_nodes(engine):
 
 def test_mobile_home_snapshot_latest_sensor_survives_unpair(engine):
     """모바일 홈 스냅샷의 최신 리딩도 허브 귀속 기준 — 언페어 노드 리딩 유지."""
-    repo = PostgresRepository(DB_URL)
+    queries = PostgresStoreQueries(sessionmaker(_make_engine()))
     _insert_reading(engine, SENSOR_NODE_ID, temperature=26.0)
     _pair_then_unpair(engine)
 
-    snapshot = repo.get_mobile_home_snapshot(str(STORE_ID))
+    snapshot = queries.get_store_status_snapshot(str(STORE_ID))
 
     assert snapshot is not None
     assert snapshot.latest_temperature_c == 26.0
+
+
+def test_dashboard_reads_raise_when_store_does_not_exist(engine):
+    """존재하지 않는 매장이면 저장소가 도메인 에러로 확정한다(반환값에 싣지 않는다).
+
+    한때 '매장 없음'을 None으로 돌려주고 호출자가 디코딩했다. 그 신호를 소비처마다
+    다르게(에러로 승격 / 빈 값으로 대체) 다뤄 같은 상황에서 응답이 갈렸다.
+    이제 저장소가 확정하므로 세 조회 모두 같은 도메인 에러를 낸다.
+    절감 입력 조회는 저장소가 갈렸어도(insights) 같은 에러를 내야 한다.
+    """
+    from app.common.error import AppException, StoreErrorCode
+
+    repo = PostgresDeviceCommandRepository(sessionmaker(engine))
+    telemetry_repository = PostgresTelemetryRepository(engine)
+    insights_repo = PostgresInsightsQueries(sessionmaker(_make_engine()))
+    missing_store = str(uuid4())
+
+    for call in (
+        lambda: telemetry_repository.find_sensor_readings(missing_store),
+        lambda: repo.find_all(store_id=missing_store),
+        lambda: insights_repo.get_dashboard_savings_estimate_inputs(missing_store, "today"),
+    ):
+        with pytest.raises(AppException) as exc_info:
+            call()
+        assert exc_info.value.error_code == StoreErrorCode.STORE_NOT_FOUND
+
+
+def test_dashboard_reads_return_empty_for_existing_store_without_rows(engine):
+    """매장은 있는데 데이터가 없으면 빈 목록이다 — '없음'과 '매장 없음'은 다른 상황이다."""
+    repo = PostgresDeviceCommandRepository(sessionmaker(engine))
+
+    assert repo.find_all(store_id=str(OTHER_STORE_ID)) == []

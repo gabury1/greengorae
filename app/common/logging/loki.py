@@ -1,3 +1,14 @@
+"""Loki 로그 전송 파이프라인 조립 모듈.
+
+목적: 앱 로그를 논블로킹 큐에 담아 백그라운드 스레드에서 Grafana Loki로 push한다.
+핵심 책임:
+  - 앱 스레드에서 envelope JSON을 미리 렌더(contextvar/exc_info가 살아있는 시점)해 리스너 유실 방지.
+  - 스트림 라벨을 우리 체계(service/level/logger/env/log_group 5종)로 고정.
+  - 큐 포화 시 blocking 대신 drop, shutdown 시 hang 대신 bounded 재시도 — 제어 시스템 가용성 최우선.
+주요 협력자: python-logging-loki(LokiHandler/Emitter), requests(HTTP), 그리고 같은 common의
+  context(get_request_id)·formatter(normalize_log_group/envelope 포맷). 포트/도메인은 쓰지 않는다.
+"""
+
 import logging
 import sys
 import time
@@ -37,6 +48,7 @@ class _TimeoutSession(requests.Session):
     """
 
     def request(self, *args, **kwargs):
+        # setdefault라 호출측이 명시 timeout을 줬으면 존중, 없을 때만 강제 주입.
         kwargs.setdefault("timeout", _LOKI_TIMEOUT)
         return super().request(*args, **kwargs)
 
@@ -71,7 +83,11 @@ class _TempioLokiEmitter(LokiEmitterV1):
             "logger": record.name,
             # record에 log_group이 없어도 정규화가 system을 채운다 → 항상 발행.
             _LABEL_LOG_GROUP: normalize_log_group(
-                getattr(record, _LABEL_LOG_GROUP, None)
+                getattr(
+                    record,
+                    _LABEL_LOG_GROUP,
+                    None,
+                )
             ),
         }
         # 라벨은 정확히 5종만. base에 섞였을 수 있는 잉여 키를 방어적으로 배제.
@@ -88,9 +104,8 @@ class _TempioLokiHandler(LokiHandler):
 
     def __init__(self, url: str, tags: dict, formatter: logging.Formatter) -> None:
         super().__init__(url=url, tags=tags, version=_LOKI_VERSION)
-        # 라이브러리가 만든 기본 emitter를 우리 것으로 교체.
         self.emitter = _TempioLokiEmitter(url, tags)
-        self._fallback_formatter = formatter
+        self.fallback_formatter = formatter
 
     def format(self, record: logging.LogRecord) -> str:
         # prepare()가 앱 스레드에서 미리 완성해 실어둔 JSON 라인을 그대로 사용.
@@ -98,7 +113,7 @@ class _TempioLokiHandler(LokiHandler):
         if line is not None:
             return line
         # 혹시 우리 QueueHandler를 안 거친 record면 폴백으로 직접 포맷.
-        return self._fallback_formatter.format(record)
+        return self.fallback_formatter.format(record)
 
     def close(self) -> None:
         # python-logging-loki 0.3.1 LokiHandler.close()는 emitter의 HTTP session을
@@ -106,6 +121,7 @@ class _TempioLokiHandler(LokiHandler):
         try:
             self.emitter.close()  # LokiEmitter.close() → _session.close()
         finally:
+            # emitter.close()가 실패해도 표준 handler 정리는 반드시 수행.
             super().close()
 
 
@@ -119,6 +135,11 @@ class _LokiQueueHandler(QueueHandler):
          → 라벨(log_group/level/logger)은 record 속성으로 살아남아 emitter가 씀.
 
     큐가 꽉 차면 블로킹 대신 drop(제어 시스템 최우선) + stderr 간헐 경고.
+
+    NOTE 주입받은 포매터를 `self._formatter` 로 든다 — 밑줄이 붙어 있는 이유는 내부 상태라서가
+    아니라 `logging.Handler` 가 `self.formatter` 를 이미 쓰기 때문이다. 밑줄을 걷으면
+    `super().prepare()` 가 부르는 `Handler.format()` 이 기본 포매터 대신 이것을 타게 되고,
+    밖에서 `setFormatter()` 를 부르면 조용히 덮인다.
     """
 
     def __init__(self, queue: Queue, formatter: logging.Formatter) -> None:
@@ -127,8 +148,9 @@ class _LokiQueueHandler(QueueHandler):
         self.dropped = 0
 
     def prepare(self, record: logging.LogRecord) -> logging.LogRecord:
-        # ★ 앱 스레드에서 실행됨 — contextvar/exc_info가 아직 살아있는 유일한 시점.
+        # 앱 스레드에서 실행됨 — contextvar/exc_info가 아직 살아있는 유일한 시점.
         # request_id를 record에 고정(리스너 스레드는 get_request_id()가 None).
+        # 이미 박혀있으면(상위 handler가 세팅) 덮지 않는다.
         if getattr(record, "request_id", None) is None:
             record.request_id = get_request_id()
         # log_group을 _obs 네임스페이스에서 꺼내 record 최상위로 승격 → emitter가 라벨로 씀.
@@ -144,6 +166,7 @@ class _LokiQueueHandler(QueueHandler):
 
     def enqueue(self, record: logging.LogRecord) -> None:
         try:
+            # put_nowait: 큐가 차 있으면 즉시 Full 예외 — 앱 스레드를 절대 블로킹하지 않는다.
             self.queue.put_nowait(record)
         except Full:
             self.dropped += 1
@@ -184,6 +207,7 @@ class _GracefulQueueListener(QueueListener):
                 f"{self._JOIN_TIMEOUT}s; abandoning (leak over hang)",
                 file=sys.stderr,
             )
+        # _thread를 None으로 비워 다음 stop() 호출이 ①에서 즉시 빠지게(멱등 유지).
         self._thread = None
 
     def _insert_sentinel(self) -> None:
@@ -201,6 +225,7 @@ class _GracefulQueueListener(QueueListener):
         try:
             self.queue.get_nowait()
         except Empty:
+            # 그 사이 리스너가 비웠을 수도 — Empty면 그냥 아래 재삽입 시도로 진행.
             pass
         try:
             self.queue.put_nowait(self._sentinel)

@@ -1,8 +1,21 @@
+"""대시보드(관리자) HTTP 인바운드 어댑터 (/dashboard/*).
+
+목적: 관리자 콘솔이 쓰는 회원·매장·에어컨·허브·노드·설치작업·스케줄·제어 상태
+API 를 받아 해당 유스케이스 호출로 번역한다.
+핵심 책임: 라우팅·요청 파싱·경로 파라미터 형식 검증만 담당한다. 유스케이스가
+낸 Result 를 응답 모양으로 선언해 통과시키며, 업무 판정은 하나도 지지 않는다.
+주요 협력자: app.core.application 의 대시보드 유스케이스 전반, inbound DTO
+(dto.dashboard_request/dto.dashboard_response), app.common.dependencies 의
+DI 팩토리, DashboardSession(관리자 인가).
+"""
+
 from typing import Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Security
 
+from app.common.authorization import forbid_self_target
+from app.common.error import AppException, MemberErrorCode
 from app.common.dependencies import (
     get_archive_dashboard_membership_usecase,
     get_aircon_detail_usecase,
@@ -10,15 +23,13 @@ from app.common.dependencies import (
     get_complete_work_order_usecase,
     get_create_aircon_usecase,
     get_create_dashboard_membership_usecase,
-    get_create_dashboard_user_usecase,
     get_create_store_invitation_usecase,
     get_create_store_usecase,
     get_create_work_order_usecase,
     get_dashboard_admin_session,
     get_dashboard_commands_logs_usecase,
     get_dashboard_list_stores_usecase,
-    get_dashboard_manual_control_usecase,
-    get_dashboard_savings_estimate_usecase,
+    get_manual_control_usecase,
     get_dashboard_sensor_reading_logs_usecase,
     get_dashboard_store_detail_usecase,
     get_dashboard_user_usecase,
@@ -28,31 +39,30 @@ from app.common.dependencies import (
     get_hub_detail_usecase,
     get_list_aircons_with_nodes_usecase,
     get_list_dashboard_memberships_usecase,
-    get_list_dashboard_users_usecase,
+    get_list_dashboard_members_usecase,
     get_list_hubs_usecase,
     get_list_unassigned_nodes_usecase,
     get_list_unregistered_hubs_usecase,
     get_list_work_orders_usecase,
-    get_manage_override_usecase,
     get_pair_nodes_with_aircon_usecase,
     get_register_hub_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
-    get_suspend_dashboard_user_usecase,
+    get_suspend_dashboard_member_usecase,
     get_transfer_store_owner_usecase,
     get_unpair_node_from_aircon_usecase,
     get_unregister_hub_usecase,
     get_update_aircon_usecase,
     get_update_dashboard_membership_usecase,
-    get_update_dashboard_user_usecase,
+    get_update_dashboard_member_usecase,
     get_work_order_detail_usecase,
 )
+from app.core.application.device.result.command_log_result import CommandLogsPageResult
+from app.core.application.device.result.sensor_reading_log_result import SensorReadingLogsPageResult
 from app.common.response import success
 from app.core.adapters.inbound.dto.dashboard_request import (
     CreateAirconRequest,
     CreateDashboardMembershipRequest,
-    CreateDashboardUserRequest,
-    CreateOverrideRequest,
     CreateStoreRequest,
     CreateWorkOrderRequest,
     ManualControlRequest,
@@ -62,525 +72,326 @@ from app.core.adapters.inbound.dto.dashboard_request import (
     TransferStoreOwnerRequest,
     UpdateAirconRequest,
     UpdateDashboardMembershipRequest,
-    UpdateDashboardUserRequest,
+    UpdateDashboardMemberRequest,
 )
+
+# Result 는 배럴로 재수출하지 않는다 — 그 usecase 곁의 라우터만 응답 모양으로 쓴다.
+from app.core.application.store.schedule.result.store_schedule_result import StoreScheduleResult
+from app.core.application.store.store.get_store_detail_usecase import StoreDetailResult
+from app.core.application.store.store.create_store_usecase import StoreCreatedResult
+from app.core.application.store.store.list_stores_usecase import StoreListResult
 from app.core.adapters.inbound.dto.dashboard_response import (
-    AirconResponse,
-    CommandLogResponse,
-    CommandLogsResponse,
-    ControlOverrideResponse,
-    ControlStatusResponse,
-    DashboardAirconResponse,
-    DashboardDeviceSummaryResponse,
-    DashboardHubResponse,
-    DashboardMembershipResponse,
-    DashboardMetricResponse,
-    DashboardNodeResponse,
-    DashboardPolicySummaryResponse,
-    DashboardStoreDetailResponse,
-    DashboardStoreListsResponse,
-    DashboardStoreOwnerResponse,
-    DashboardStoreSummaryResponse,
-    DashboardOwnerTransferResponse,
-    DashboardUserListsResponse,
-    DashboardUserResponse,
     ManualControlResponse,
-    OperatingHourGroupResponse,
-    OperatingScheduleResponse,
-    PeakPeriodResponse,
-    SavingsEstimateResponse,
-    SensorReadingLogResponse,
-    SensorReadingLogsResponse,
-    SpecialDayResponse,
-    StoreCreatedResponse,
-    StoreInvitationResponse,
-    StoreInvitationRevokedResponse,
-    StoreScheduleResponse,
     SuccessResponse,
-    TemperatureScheduleResponse,
-    ZoneSummaryResponse,
 )
+from app.core.application.control.get_control_status_usecase import ControlStatusResult
 from app.core.application import (
+    CreateStoreUsecase,
     GetCommandsLogsUsecase,
     GetControlStatusUsecase,
-    GetSavingsEstimateUsecase,
     GetSensorReadingLogsUsecase,
     GetStoreDetailUsecase,
     GetStoreScheduleUsecase,
     ListStoresUsecase,
-    ManageOverrideUsecase,
     ManualControlUsecase,
     SaveStoreScheduleUsecase,
 )
-from app.core.application.dashboard import (
-    ArchiveDashboardMembershipUsecase,
+from app.core.application import (
+    ArchiveMembershipUsecase,
     CancelWorkOrderUsecase,
     CompleteWorkOrderUsecase,
     CreateAirconUsecase,
-    CreateDashboardMembershipUsecase,
-    CreateDashboardUserUsecase,
+    CreateMembershipUsecase,
     CreateStoreInvitationUsecase,
-    CreateStoreUsecase,
     CreateWorkOrderUsecase,
     GetWorkOrderDetailUsecase,
     ListWorkOrdersUsecase,
     DeleteAirconUsecase,
     GetAirconDetailUsecase,
-    GetDashboardUserUsecase,
+    GetMemberUsecase,
     GetHubDetailUsecase,
     ListAirconsWithNodesUsecase,
-    ListDashboardMembershipsUsecase,
-    ListDashboardUsersUsecase,
+    ListMembershipsUsecase,
+    ListMembersUsecase,
     ListHubsUsecase,
     ListUnassignedNodesUsecase,
     ListUnregisteredHubsUsecase,
     PairNodesWithAirconUsecase,
     RegisterHubUsecase,
     RevokeStoreInvitationUsecase,
-    SuspendDashboardUserUsecase,
+    SuspendMemberUsecase,
     TransferStoreOwnerUsecase,
     UnpairNodeFromAirconUsecase,
     UnregisterHubUsecase,
     UpdateAirconUsecase,
-    UpdateDashboardMembershipUsecase,
-    UpdateDashboardUserUsecase,
+    UpdateMembershipUsecase,
+    UpdateMemberUsecase,
 )
-from app.core.ports.dashboard_user_repository import (
-    DashboardInitialMembership,
-    DashboardUser,
-    DashboardUserMembership,
-)
-from app.core.domain.models.schedule import StoreSchedule
-from app.core.ports.dashboard_auth import DashboardAdminSession
+from app.core.application.member.result.member_detail_result import MemberDetailResult
+from app.core.application.member.list_members_usecase import MemberListResult
+from app.core.application.membership.create_store_invitation_usecase import StoreInvitationIssuedResult
+from app.core.application.membership.result.membership_result import MembershipResult
+from app.core.application.membership.revoke_store_invitation_usecase import StoreInvitationRevokedResult
+from app.core.application.membership.transfer_store_owner_usecase import OwnerTransferResult
+from app.core.application.ops.result.work_order_detail_result import WorkOrderDetailResult
+from app.core.application.ops.result.work_order_close_result import WorkOrderCloseResult
+
+# 목록 요약은 돌려주는 usecase 가 하나뿐이라 그 파일 안에 산다(Result 규율의 "자리").
+from app.core.application.ops.list_work_orders_usecase import WorkOrderSummaryResult
+from app.core.domain.models.device.values.node_pairing import NodePairing
+from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
+from app.core.ports.external.dashboard_auth import DashboardSession
 
 dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 
-def _membership_response(membership: DashboardUserMembership) -> DashboardMembershipResponse:
-    return DashboardMembershipResponse(
-        id=membership.id,
-        member_id=membership.member_id,
-        store_id=membership.store_id,
-        store_name=membership.store_name,
-        store_status=membership.store_status,
-        store_role=membership.store_role,
-        status=membership.status,
-        created_at=membership.created_at,
-        updated_at=membership.updated_at,
-    )
-
-
-def _user_response(user: DashboardUser) -> DashboardUserResponse:
-    return DashboardUserResponse(
-        id=user.id,
-        email=user.email,
-        name=user.name,
-        phone=user.phone,
-        oauth_provider=user.oauth_provider,
-        is_platform_admin=user.is_platform_admin,
-        status=user.status,
-        withdrawn_at=user.withdrawn_at,
-        created_at=user.created_at,
-        updated_at=user.updated_at,
-        memberships=[_membership_response(m) for m in user.memberships],
-    )
-
-
-@dashboard_router.get("/users", response_model=SuccessResponse[DashboardUserListsResponse])
+@dashboard_router.get("/users", response_model=SuccessResponse[MemberListResult])
 def list_dashboard_users(
     q: Optional[str] = Query(default=None, max_length=200),
     status: Optional[Literal["active", "suspended"]] = Query(default=None),
     store_id: Optional[UUID] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: ListDashboardUsersUsecase = Depends(get_list_dashboard_users_usecase),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: ListMembersUsecase = Depends(get_list_dashboard_members_usecase),
 ):
-    result = usecase.execute(query=q, status=status, store_id=store_id, limit=limit)
-    return SuccessResponse(
-        data=DashboardUserListsResponse(
-            items=[_user_response(user) for user in result.items],
-            total=result.total,
-        )
-    )
+    # 유즈케이스가 낸 Result 를 옮겨 담지 않고 그대로 통과시킨다 — 어댑터에 따로 응답
+    # 타입을 두면 같은 모양이 두 벌이 되고 여기가 필드를 베끼는 일만 하게 된다.
+    return SuccessResponse(data=usecase.execute(query=q, status=status, store_id=store_id, limit=limit))
 
 
-@dashboard_router.post(
-    "/users",
-    status_code=201,
-    response_model=SuccessResponse[DashboardUserResponse],
-)
+@dashboard_router.post("/users", status_code=501, include_in_schema=False)
 def create_dashboard_user(
-    req: CreateDashboardUserRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: CreateDashboardUserUsecase = Depends(get_create_dashboard_user_usecase),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
 ):
-    membership = (
-        DashboardInitialMembership(
-            store_id=req.membership.store_id,
-            store_role=req.membership.store_role,
-        )
-        if req.membership is not None
-        else None
-    )
-    user = usecase.execute(
-        email=req.email,
-        name=req.name,
-        phone=req.phone,
-        is_platform_admin=req.is_platform_admin,
-        membership=membership,
-    )
-    return SuccessResponse(data=_user_response(user))
+    """회원 생성 창구 — 닫혀 있다. 모든 요청을 501 로 거절한다.
+
+    TODO **관리자 계정 등록 방식을 정하고 이 창구를 다시 연다.** 선행 결정이 있어 지금
+    막아 두었을 뿐, 없애기로 한 기능이 아니다. 결정이 나면 아래 "다시 열 때"를 따른다.
+
+    **서비스는 회원을 만들어주지 않는다.** 정식 경로는 모바일 소셜 로그인(자가 가입)과
+    초대 코드 합류다. 이 창구는 사실상 관리자 계정 seed 용으로만 쓰였는데(프로덕션에서
+    이 경로로 만들어진 일반 회원 0명, 2026-07-28 실측), 그 설계가 정해지기 전까지 안 쓰는
+    기능에 힘을 쓰지 않기로 했다(은수 판단).
+
+    라우트를 지우지 않고 남겨 둔 이유는 **404 와 구별하기 위해서다.** 404 는 "경로가 틀렸나"를
+    의심하게 만들지만 501 은 "서버가 아직 이 기능을 안 만들었다"를 분명히 말한다. 요청 본문도
+    받지 않는다 — 받으면 잘못된 페이로드가 422 로 먼저 떨어져 닫혔다는 사실이 가려진다.
+
+    다시 열 때: 관리자 계정 등록 방식을 먼저 정한다. 지금처럼 회원 행을 미리 만들어 가짜
+    신원(`pending:<email>`)을 심는 대신, 관리자 이메일 allowlist 를 두고 첫 로그인 때 진짜
+    신원으로 세우는 쪽이 위조가 없다. **wire 스냅샷도 함께 되살려야 한다** — 닫으면서
+    `assert_wire` 를 상태코드 단언으로 바꿨고 스냅샷 파일은 지웠다.
+    """
+    raise AppException(MemberErrorCode.MEMBER_CREATE_NOT_IMPLEMENTED)
 
 
-@dashboard_router.get("/users/{member_id}", response_model=SuccessResponse[DashboardUserResponse])
+@dashboard_router.get("/users/{member_id}", response_model=SuccessResponse[MemberDetailResult])
 def get_dashboard_user(
     member_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: GetDashboardUserUsecase = Depends(get_dashboard_user_usecase),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: GetMemberUsecase = Depends(get_dashboard_user_usecase),
 ):
-    return SuccessResponse(data=_user_response(usecase.execute(member_id)))
+    return SuccessResponse(data=usecase.execute(member_id=member_id))
 
 
-@dashboard_router.patch("/users/{member_id}", response_model=SuccessResponse[DashboardUserResponse])
+@dashboard_router.patch("/users/{member_id}", response_model=SuccessResponse[MemberDetailResult])
 def update_dashboard_user(
     member_id: UUID,
-    req: UpdateDashboardUserRequest,
-    admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: UpdateDashboardUserUsecase = Depends(get_update_dashboard_user_usecase),
+    req: UpdateDashboardMemberRequest,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: UpdateMemberUsecase = Depends(get_update_dashboard_member_usecase),
 ):
-    user = usecase.execute(member_id, req.model_dump(exclude_unset=True), admin)
-    return SuccessResponse(data=_user_response(user))
+    # `exclude_unset` 이라 **안 보낸 키는 아예 없다** — 유스케이스 기본값(`NOT_SENT`)이 그대로
+    # 남아 "안 바꿈"이 되고, 명시적으로 보낸 `null` 만 `None` 으로 들어간다. 전화번호에서
+    # 그 둘은 "안 바꿈"과 "지움"으로 갈린다.
+    return SuccessResponse(
+        data=usecase.execute(member_id=member_id, admin=admin, **req.model_dump(exclude_unset=True))
+    )
 
 
-@dashboard_router.delete("/users/{member_id}", response_model=SuccessResponse[DashboardUserResponse])
+@dashboard_router.delete(
+    "/users/{member_id}",
+    response_model=SuccessResponse[MemberDetailResult],
+    # 자기 자신 정지 = 즉시 자기잠금. 인가 규칙이라 도메인이 아니라 여기서 막는다.
+    dependencies=[Depends(forbid_self_target)],
+)
 def suspend_dashboard_user(
     member_id: UUID,
-    admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: SuspendDashboardUserUsecase = Depends(get_suspend_dashboard_user_usecase),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: SuspendMemberUsecase = Depends(get_suspend_dashboard_member_usecase),
 ):
-    user = usecase.execute(member_id, admin)
-    return SuccessResponse(data=_user_response(user))
+    # 세션은 인증을 걸기 위해 선언만 한다 — 자기잠금은 위 `forbid_self_target` 이 막고,
+    # 유스케이스는 누가 눌렀는지를 쓰지 않는다(감사 컬럼이 없다).
+    return SuccessResponse(data=usecase.execute(member_id=member_id))
 
 
 @dashboard_router.get(
     "/users/{member_id}/memberships",
-    response_model=SuccessResponse[list[DashboardMembershipResponse]],
+    response_model=SuccessResponse[list[MembershipResult]],
 )
 def list_dashboard_memberships(
     member_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: ListDashboardMembershipsUsecase = Depends(get_list_dashboard_memberships_usecase),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: ListMembershipsUsecase = Depends(get_list_dashboard_memberships_usecase),
 ):
-    memberships = usecase.execute(member_id)
-    return SuccessResponse(data=[_membership_response(m) for m in memberships])
+    return SuccessResponse(data=usecase.execute(member_id=member_id))
 
 
 @dashboard_router.post(
     "/users/{member_id}/memberships",
-    response_model=SuccessResponse[DashboardMembershipResponse],
+    response_model=SuccessResponse[MembershipResult],
 )
 def create_dashboard_membership(
     member_id: UUID,
     req: CreateDashboardMembershipRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: CreateDashboardMembershipUsecase = Depends(get_create_dashboard_membership_usecase),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: CreateMembershipUsecase = Depends(get_create_dashboard_membership_usecase),
 ):
-    membership = usecase.execute(
-        member_id=member_id,
-        store_id=req.store_id,
-        store_role=req.store_role,
+    return SuccessResponse(
+        data=usecase.execute(
+            member_id=member_id,
+            store_id=req.store_id,
+            store_role=req.store_role,
+        )
     )
-    return SuccessResponse(data=_membership_response(membership))
 
 
 @dashboard_router.patch(
     "/users/{member_id}/memberships/{membership_id}",
-    response_model=SuccessResponse[DashboardMembershipResponse],
+    response_model=SuccessResponse[MembershipResult],
 )
 def update_dashboard_membership(
     member_id: UUID,
     membership_id: UUID,
     req: UpdateDashboardMembershipRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: UpdateDashboardMembershipUsecase = Depends(get_update_dashboard_membership_usecase),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: UpdateMembershipUsecase = Depends(get_update_dashboard_membership_usecase),
 ):
-    membership = usecase.execute(
-        member_id=member_id,
-        membership_id=membership_id,
-        fields=req.model_dump(exclude_unset=True),
+    # `exclude_unset` 이라 **안 보낸 키는 아예 없다** — 유스케이스 기본값(`NOT_SENT`)이 그대로
+    # 남아 "안 바꿈"이 된다. 회원 수정 라우터와 같은 모양이다.
+    return SuccessResponse(
+        data=usecase.execute(
+            member_id=member_id,
+            membership_id=membership_id,
+            **req.model_dump(exclude_unset=True),
+        )
     )
-    return SuccessResponse(data=_membership_response(membership))
 
 
 @dashboard_router.delete(
     "/users/{member_id}/memberships/{membership_id}",
-    response_model=SuccessResponse[DashboardMembershipResponse],
+    response_model=SuccessResponse[MembershipResult],
 )
 def archive_dashboard_membership(
     member_id: UUID,
     membership_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: ArchiveDashboardMembershipUsecase = Depends(get_archive_dashboard_membership_usecase),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: ArchiveMembershipUsecase = Depends(get_archive_dashboard_membership_usecase),
 ):
-    membership = usecase.execute(member_id=member_id, membership_id=membership_id)
-    return SuccessResponse(data=_membership_response(membership))
+    return SuccessResponse(data=usecase.execute(member_id=member_id, membership_id=membership_id))
 
 
 @dashboard_router.put(
     "/stores/{store_id}/owner",
-    response_model=SuccessResponse[DashboardOwnerTransferResponse],
+    response_model=SuccessResponse[OwnerTransferResult],
 )
 def transfer_store_owner(
     store_id: UUID,
     req: TransferStoreOwnerRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: TransferStoreOwnerUsecase = Depends(get_transfer_store_owner_usecase),
 ):
-    result = usecase.execute(store_id=store_id, member_id=req.member_id)
-    return SuccessResponse(
-        data=DashboardOwnerTransferResponse(
-            store_id=result.store_id,
-            owner=_membership_response(result.owner),
-            previous_owner=(
-                _membership_response(result.previous_owner)
-                if result.previous_owner is not None
-                else None
-            ),
-        )
-    )
+    return SuccessResponse(data=usecase.execute(store_id=store_id, member_id=req.member_id))
 
 
 @dashboard_router.post(
     "/stores",
     status_code=201,
-    response_model=SuccessResponse[StoreCreatedResponse],
+    response_model=SuccessResponse[StoreCreatedResult],
     response_model_exclude_none=True,
 )
 def create_store(
     req: CreateStoreRequest,
-    admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CreateStoreUsecase = Depends(get_create_store_usecase),
-    invitation_usecase: CreateStoreInvitationUsecase = Depends(get_create_store_invitation_usecase),
 ):
-    result = usecase.execute(req)
-    if not req.issue_owner_invitation:
-        return SuccessResponse(data=result)
-
-    invitation = invitation_usecase.execute(UUID(result.id), admin.member_id)
+    # 매장 생성과 소유자 초대 발급이 **한 유즈케이스·한 트랜잭션**이다(08 문서 7판) —
+    # 실패해도 매장 행만 남는 부분 커밋이 생기지 않는다.
     return SuccessResponse(
-        data=StoreCreatedResponse(
-            id=result.id,
-            name=result.name,
-            owner_invitation=StoreInvitationResponse(
-                store_id=invitation.store_id,
-                connection_key=invitation.connection_key,
-                invite_role=invitation.invite_role,
-                expires_at=invitation.expires_at,
-            ),
+        data=usecase.execute(
+            name=req.name,
+            store_type=req.store_type,
+            address=req.address,
+            issue_owner_invitation=req.issue_owner_invitation,
+            created_by_member_id=admin.member_id,
         )
     )
 
 
-@dashboard_router.get("/stores", response_model=SuccessResponse[DashboardStoreListsResponse])
+@dashboard_router.get("/stores", response_model=SuccessResponse[StoreListResult])
 def list_stores(
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ListStoresUsecase = Depends(get_dashboard_list_stores_usecase),
 ):
-    stores = usecase.execute()
-    return SuccessResponse(
-        data=DashboardStoreListsResponse(
-            items=[
-                DashboardStoreSummaryResponse(
-                    id=store.id,
-                    name=store.name,
-                    region=store.region,
-                    status=store.status,
-                    latest_metric=(
-                        DashboardMetricResponse(
-                            temperature_c=store.latest_metric.temperature_c,
-                            humidity_percent=store.latest_metric.humidity_percent,
-                            measured_at=store.latest_metric.measured_at,
-                        )
-                        if store.latest_metric is not None
-                        else None
-                    ),
-                    devices=DashboardDeviceSummaryResponse(
-                        online_hub_count=store.devices.online_hub_count,
-                        total_hub_count=store.devices.total_hub_count,
-                        online_node_count=store.devices.online_node_count,
-                        total_node_count=store.devices.total_node_count,
-                    ),
-                    today_command_count=store.today_command_count,
-                    alert_count=store.alert_count,
-                )
-                for store in stores
-            ]
-        )
-    )
+    return SuccessResponse(data=usecase.execute())
 
 
-@dashboard_router.get("/stores/{store_id}", response_model=SuccessResponse[DashboardStoreDetailResponse])
+@dashboard_router.get("/stores/{store_id}", response_model=SuccessResponse[StoreDetailResult])
 def get_store_detail(
-    store_id: str,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    # `UUID` 로 받고 아래에서 `str()` 로 접는다 — 조회 포트
+    # (`StoreQueries.get_store_detail(store_id: str)`)는 `str` 계약을 유지한다.
+    # `UUID` 로 선언해야 비-`UUID` 입력이 FastAPI 검증에서 422 로 걸린다 — 핸들러
+    # 안에서 직접 `UUID(store_id)` 를 부르면 `ValueError` 가 새어나가 500 이 된다.
+    store_id: UUID,
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetStoreDetailUsecase = Depends(get_dashboard_store_detail_usecase),
 ):
-    detail = usecase.execute(store_id)
-    return SuccessResponse(
-        data=DashboardStoreDetailResponse(
-            id=detail.id,
-            name=detail.name,
-            address=detail.address,
-            region=detail.region,
-            store_type=detail.store_type,
-            status=detail.status,
-            owner=(
-                DashboardStoreOwnerResponse(
-                    member_id=detail.owner.member_id,
-                    name=detail.owner.name,
-                    email=detail.owner.email,
-                    phone=detail.owner.phone,
-                )
-                if detail.owner is not None
-                else None
-            ),
-            owners=[
-                DashboardStoreOwnerResponse(
-                    member_id=owner.member_id,
-                    name=owner.name,
-                    email=owner.email,
-                    phone=owner.phone,
-                )
-                for owner in detail.owners
-            ],
-            latest_metric=(
-                DashboardMetricResponse(
-                    temperature_c=detail.latest_metric.temperature_c,
-                    humidity_percent=detail.latest_metric.humidity_percent,
-                    measured_at=detail.latest_metric.measured_at,
-                )
-                if detail.latest_metric is not None
-                else None
-            ),
-            aircons=[
-                DashboardAirconResponse(
-                    id=aircon.id,
-                    name=aircon.name,
-                    brand=aircon.brand,
-                    protocol=aircon.protocol,
-                    status=aircon.status,
-                    model=aircon.model,
-                    install_location=aircon.install_location,
-                )
-                for aircon in detail.aircons
-            ],
-            hubs=[
-                DashboardHubResponse(
-                    id=hub.id,
-                    name=hub.name,
-                    status=hub.status,
-                    firmware_version=hub.firmware_version,
-                    last_seen_at=hub.last_seen_at,
-                )
-                for hub in detail.hubs
-            ],
-            nodes=[
-                DashboardNodeResponse(
-                    id=node.id,
-                    aircon_id=node.aircon_id,
-                    hub_id=node.hub_id,
-                    name=node.name,
-                    node_type=node.node_type,
-                    status=node.status,
-                    firmware_version=node.firmware_version,
-                    last_seen_at=node.last_seen_at,
-                )
-                for node in detail.nodes
-            ],
-            control_policy=(
-                DashboardPolicySummaryResponse(
-                    id=detail.control_policy.id,
-                    mode=detail.control_policy.mode,
-                    status=detail.control_policy.status,
-                    min_target_temp=detail.control_policy.min_target_temp,
-                    max_target_temp=detail.control_policy.max_target_temp,
-                    default_target_temp=detail.control_policy.default_target_temp,
-                )
-                if detail.control_policy is not None
-                else None
-            ),
-        )
-    )
+    # 유즈케이스가 낸 Result 를 옮겨 담지 않고 그대로 통과시킨다 — 어댑터에 따로 응답
+    # 타입을 두면 같은 모양이 두 벌이 되고 여기가 필드를 베끼는 일만 하게 된다.
+    return SuccessResponse(data=usecase.execute(store_id=str(store_id)))
 
 
-@dashboard_router.get("/stores/{store_id}/readings", response_model=SuccessResponse[SensorReadingLogsResponse])
+@dashboard_router.get(
+    "/stores/{store_id}/readings", response_model=SuccessResponse[SensorReadingLogsPageResult]
+)
 def get_sensor_reading_logs(
     store_id: str,
     limit: int = Query(default=100, ge=1, le=500),
     cursor: Optional[str] = None,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetSensorReadingLogsUsecase = Depends(get_dashboard_sensor_reading_logs_usecase),
 ):
-    logs = usecase.execute(store_id, limit, cursor)
-    return SuccessResponse(
-        data=SensorReadingLogsResponse(
-            items=[
-                SensorReadingLogResponse(
-                    id=log.id,
-                    node_id=log.node_id,
-                    temperature_c=log.temperature_c,
-                    humidity_percent=log.humidity_percent,
-                    measured_at=log.measured_at,
-                    extra=log.extra,
-                )
-                for log in logs
-            ],
-            next_cursor=None,
-        )
-    )
+    return SuccessResponse(data=usecase.execute(store_id=store_id, limit=limit, cursor=cursor))
 
 
-@dashboard_router.get("/stores/{store_id}/commands", response_model=SuccessResponse[CommandLogsResponse])
+@dashboard_router.get("/stores/{store_id}/commands", response_model=SuccessResponse[CommandLogsPageResult])
 def get_commands_logs(
     store_id: str,
     limit: int = Query(default=50, ge=1, le=200),
     cursor: Optional[str] = None,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetCommandsLogsUsecase = Depends(get_dashboard_commands_logs_usecase),
 ):
-    logs = usecase.execute(store_id, limit, cursor)
-    return SuccessResponse(
-        data=CommandLogsResponse(
-            items=[
-                CommandLogResponse(
-                    id=log.id,
-                    command_type=log.command_type,
-                    source=log.source,
-                    status=log.status,
-                    aircon_id=log.aircon_id,
-                    node_id=log.node_id,
-                    hub_id=log.hub_id,
-                    payload=log.payload,
-                    sent_at=log.sent_at,
-                    acked_at=log.acked_at,
-                    failure_reason=log.failure_reason,
-                    created_at=log.created_at,
-                )
-                for log in logs
-            ],
-            next_cursor=None,
-        )
-    )
+    return SuccessResponse(data=usecase.execute(store_id=store_id, limit=limit, cursor=cursor))
 
 
 @dashboard_router.post("/stores/{store_id}/commands", response_model=SuccessResponse[ManualControlResponse])
 async def manual_control(
     store_id: str,
     request: ManualControlRequest,
-    admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: ManualControlUsecase = Depends(get_dashboard_manual_control_usecase),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: ManualControlUsecase = Depends(get_manual_control_usecase),
 ):
-    result = await usecase.execute(store_id, request, admin)
+    result = await usecase.execute(
+        store_id=store_id,
+        aircon_id=request.aircon_id,
+        admin=admin,
+        power=request.power,
+        target_temp_c=request.target_temp_c,
+        mode=request.mode,
+        fan=request.fan,
+        swing=request.swing,
+    )
     return SuccessResponse(
         data=ManualControlResponse(
             control_request_id=result.control_request_id,
@@ -590,38 +401,13 @@ async def manual_control(
     )
 
 
-@dashboard_router.get(
-    "/stores/{store_id}/savings-estimate",
-    response_model=SuccessResponse[SavingsEstimateResponse],
-)
-def get_savings_estimate(
-    store_id: str,
-    period: str = Query(default="today"),
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: GetSavingsEstimateUsecase = Depends(get_dashboard_savings_estimate_usecase),
-):
-    estimate = usecase.execute(store_id, period)
-    return SuccessResponse(
-        data=SavingsEstimateResponse(
-            period=estimate.period,
-            estimated_kwh=estimate.estimated_kwh,
-            avoided_runtime_min=estimate.avoided_runtime_min,
-            assumed_power_kw=estimate.assumed_power_kw,
-            ac_count=estimate.ac_count,
-            confidence=estimate.confidence,
-            method=estimate.method,
-            basis=estimate.basis,
-            is_metered=estimate.is_metered,
-        )
-    )
-
-
 # --- 에어컨 CRUD ---
+
 
 @dashboard_router.get("/stores/{store_id}/aircons")
 def list_aircons(
     store_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ListAirconsWithNodesUsecase = Depends(get_list_aircons_with_nodes_usecase),
 ):
     return success(usecase.execute(store_id))
@@ -631,63 +417,58 @@ def list_aircons(
 def create_aircon(
     store_id: UUID,
     req: CreateAirconRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CreateAirconUsecase = Depends(get_create_aircon_usecase),
 ):
-    result = usecase.execute(store_id, req.name, req.brand, req.protocol, req.rated_kw, req.model, req.install_location)
-    return success(AirconResponse.model_validate(result.model_dump()))
+    result = usecase.execute(
+        admin=admin,
+        store_id=store_id,
+        name=req.name,
+        brand=req.brand,
+        protocol=req.protocol,
+        rated_kw=req.rated_kw,
+        model=req.model,
+        install_location=req.install_location,
+    )
+    return success(result)
 
 
 @dashboard_router.post(
     "/stores/{store_id}/invitations",
-    response_model=SuccessResponse[StoreInvitationResponse],
+    response_model=SuccessResponse[StoreInvitationIssuedResult],
 )
 def issue_store_invitation(
     store_id: UUID,
-    admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CreateStoreInvitationUsecase = Depends(get_create_store_invitation_usecase),
 ):
-    result = usecase.execute(store_id, admin.member_id)
-    return SuccessResponse(
-        data=StoreInvitationResponse(
-            store_id=result.store_id,
-            connection_key=result.connection_key,
-            invite_role=result.invite_role,
-            expires_at=result.expires_at,
-        )
-    )
+    return SuccessResponse(data=usecase.execute(store_id=store_id, created_by_member_id=admin.member_id))
 
 
 @dashboard_router.delete(
     "/stores/{store_id}/invitations",
-    response_model=SuccessResponse[StoreInvitationRevokedResponse],
+    response_model=SuccessResponse[StoreInvitationRevokedResult],
 )
 def revoke_store_invitation(
     store_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: RevokeStoreInvitationUsecase = Depends(get_revoke_store_invitation_usecase),
 ):
-    result = usecase.execute(store_id)
-    return SuccessResponse(
-        data=StoreInvitationRevokedResponse(
-            store_id=result.store_id,
-            invite_role=result.invite_role,
-            revoked_count=result.revoked_count,
-        )
-    )
+    return SuccessResponse(data=usecase.execute(store_id=store_id))
 
 
 @dashboard_router.get("/stores/{store_id}/aircons/{aircon_id}")
 def get_aircon_detail(
     store_id: UUID,
     aircon_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetAirconDetailUsecase = Depends(get_aircon_detail_usecase),
 ):
     result = usecase.execute(store_id, aircon_id)
     if result is None:
-        from app.common.error import AppException, DashboardErrorCode
-        raise AppException(DashboardErrorCode.AIRCON_NOT_FOUND)
+        from app.common.error import AppException, DeviceErrorCode
+
+        raise AppException(DeviceErrorCode.AIRCON_NOT_FOUND)
     return success(result)
 
 
@@ -695,10 +476,10 @@ def get_aircon_detail(
 def delete_aircon(
     store_id: UUID,
     aircon_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: DeleteAirconUsecase = Depends(get_delete_aircon_usecase),
 ):
-    count = usecase.execute(store_id, aircon_id)
+    count = usecase.execute(admin, store_id, aircon_id)
     return success({"unpaired_nodes": count})
 
 
@@ -707,26 +488,37 @@ def update_aircon(
     store_id: UUID,
     aircon_id: UUID,
     req: UpdateAirconRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: UpdateAirconUsecase = Depends(get_update_aircon_usecase),
 ):
-    fields = req.model_dump(exclude_unset=True)
-    result = usecase.execute(store_id, aircon_id, fields)
-    return success(AirconResponse.model_validate(result.model_dump()))
+    # `exclude_unset` 이라 **안 보낸 키는 아예 없다** — 유스케이스 기본값(`NOT_SENT`)이
+    # 그대로 남아 "안 보냄" 이 된다. dict 를 만들어 넘기면 그 구분이 시그니처에서 사라진다.
+    result = usecase.execute(
+        admin=admin,
+        store_id=store_id,
+        aircon_id=aircon_id,
+        **req.model_dump(exclude_unset=True),
+    )
+    return success(result)
 
 
 # --- 노드 페어링 ---
+
 
 @dashboard_router.patch("/stores/{store_id}/aircons/{aircon_id}/nodes")
 def pair_nodes(
     store_id: UUID,
     aircon_id: UUID,
     req: PairNodesRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: PairNodesWithAirconUsecase = Depends(get_pair_nodes_with_aircon_usecase),
 ):
-    nodes = [{"node_type": n.node_type, "node_id": n.node_id} for n in req.nodes]
-    usecase.execute(aircon_id, nodes)
+    # DTO 를 dict 로 되풀지 않는다 — 타입만 사라지고 결합은 그대로다(Usecase §2).
+    usecase.execute(
+        admin=admin,
+        aircon_id=aircon_id,
+        pairings=[NodePairing(node_type=n.node_type, node_id=n.node_id) for n in req.nodes],
+    )
     return success()
 
 
@@ -735,19 +527,20 @@ def unpair_node(
     store_id: UUID,
     aircon_id: UUID,
     node_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: UnpairNodeFromAirconUsecase = Depends(get_unpair_node_from_aircon_usecase),
 ):
-    usecase.execute(node_id, aircon_id)
+    usecase.execute(admin=admin, node_id=node_id, aircon_id=aircon_id)
     return success()
 
 
 # --- 허브 관리 ---
 
+
 @dashboard_router.get("/stores/{store_id}/hubs")
 def list_hubs(
     store_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ListHubsUsecase = Depends(get_list_hubs_usecase),
 ):
     return success(usecase.execute(store_id))
@@ -757,10 +550,10 @@ def list_hubs(
 def register_hub(
     store_id: UUID,
     req: RegisterHubRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: RegisterHubUsecase = Depends(get_register_hub_usecase),
 ):
-    result = usecase.execute(req.mac_address, store_id, req.name)
+    result = usecase.execute(admin, req.mac_address, store_id, req.name)
     return success(result)
 
 
@@ -768,13 +561,14 @@ def register_hub(
 def get_hub_detail(
     store_id: UUID,
     hub_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetHubDetailUsecase = Depends(get_hub_detail_usecase),
 ):
     result = usecase.execute(store_id, hub_id)
     if result is None:
-        from app.common.error import AppException, DashboardErrorCode
-        raise AppException(DashboardErrorCode.HUB_NOT_FOUND)
+        from app.common.error import AppException, DeviceErrorCode
+
+        raise AppException(DeviceErrorCode.HUB_NOT_FOUND)
     return success(result)
 
 
@@ -782,19 +576,20 @@ def get_hub_detail(
 def unregister_hub(
     store_id: UUID,
     hub_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: UnregisterHubUsecase = Depends(get_unregister_hub_usecase),
 ):
-    count = usecase.execute(hub_id, store_id)
+    count = usecase.execute(admin, hub_id, store_id)
     return success({"unpaired_nodes": count})
 
 
 # --- 미배정/미등록 ---
 
+
 @dashboard_router.get("/stores/{store_id}/nodes/unassigned")
 def list_unassigned_nodes(
     store_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ListUnassignedNodesUsecase = Depends(get_list_unassigned_nodes_usecase),
 ):
     return success(usecase.execute(store_id))
@@ -802,7 +597,7 @@ def list_unassigned_nodes(
 
 @dashboard_router.get("/hubs/unregistered")
 def list_unregistered_hubs(
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ListUnregisteredHubsUsecase = Depends(get_list_unregistered_hubs_usecase),
 ):
     return success(usecase.execute())
@@ -810,13 +605,22 @@ def list_unregistered_hubs(
 
 # --- 설치 작업(work order) ---
 
-@dashboard_router.post("/stores/{store_id}/work-orders")
+
+@dashboard_router.post(
+    "/stores/{store_id}/work-orders",
+    response_model=SuccessResponse[WorkOrderDetailResult],
+)
 def create_work_order(
     store_id: UUID,
     req: CreateWorkOrderRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CreateWorkOrderUsecase = Depends(get_create_work_order_usecase),
 ):
+    """매장에 설치 작업서를 만든다 — 설치자·예정일과 이 설치에 묶을 허브/노드를 받아 작업서 상세를 돌려준다.
+
+    실패: 매장·허브·노드를 못 찾으면 404, 장치 목록이 비었거나 다른 매장 장치가 섞이면 422,
+    설치자 이름·전화번호·메모가 형식에 맞지 않으면 422.
+    """
     result = usecase.execute(
         store_id=store_id,
         installer_name=req.installer_name,
@@ -829,180 +633,133 @@ def create_work_order(
     return success(result)
 
 
-@dashboard_router.get("/work-orders")
+@dashboard_router.get(
+    "/work-orders",
+    response_model=SuccessResponse[list[WorkOrderSummaryResult]],
+)
 def list_work_orders(
-    status: Optional[Literal["SCHEDULED", "COMPLETED", "CANCELED"]] = Query(default=None),
+    # 어휘를 그대로 받는다 — usecase 가 `WorkOrderStatus` 를 받는다고 선언하므로,
+    # 여기서 문자열로 받으면 그 타입이 거짓이 된다. 허용 값은 셋 그대로다.
+    status: Optional[WorkOrderStatus] = Query(default=None),
     store_id: Optional[UUID] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: ListWorkOrdersUsecase = Depends(get_list_work_orders_usecase),
 ):
+    """설치 작업서 목록 — 상태·매장으로 걸러 요약(매장명·장치 개수 포함)을 돌려준다.
+
+    걸리는 작업서가 없으면 빈 목록이다. 실패: 필터 값이나 `limit` 이 허용 범위를 벗어나면 422.
+    """
     return success(usecase.execute(status=status, store_id=store_id, limit=limit))
 
 
-@dashboard_router.get("/work-orders/{work_order_id}")
+@dashboard_router.get(
+    "/work-orders/{work_order_id}",
+    response_model=SuccessResponse[WorkOrderDetailResult],
+)
 def get_work_order_detail(
     work_order_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetWorkOrderDetailUsecase = Depends(get_work_order_detail_usecase),
 ):
-    return success(usecase.execute(work_order_id))
+    """설치 작업서 하나의 상세 — 배정된 허브·노드 목록을 함께 돌려준다.
+
+    실패: 그런 작업서가 없으면 404.
+    """
+    return success(usecase.execute(work_order_id=work_order_id))
 
 
-@dashboard_router.post("/work-orders/{work_order_id}/complete")
+@dashboard_router.post(
+    "/work-orders/{work_order_id}/complete",
+    response_model=SuccessResponse[WorkOrderCloseResult],
+)
 def complete_work_order(
     work_order_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CompleteWorkOrderUsecase = Depends(get_complete_work_order_usecase),
 ):
-    return success(usecase.execute(work_order_id))
+    """설치 작업서를 완료 처리한다 — 완료된 작업서 상세와 그 뒤의 매장 상태(`store_status`)를 돌려준다.
+
+    실패: 그런 작업서가 없으면 404, 이미 완료·취소된 작업서면 409.
+    """
+    return success(usecase.execute(work_order_id=work_order_id))
 
 
-@dashboard_router.post("/work-orders/{work_order_id}/cancel")
+@dashboard_router.post(
+    "/work-orders/{work_order_id}/cancel",
+    response_model=SuccessResponse[WorkOrderCloseResult],
+    # 위 완료와 달리 `store_status` 가 이 경로에서는 **항상** 빈다. 그래도
+    # `response_model_exclude_none=True`(위 `create_store` 가 쓰는 것)를 붙이지 않는다 —
+    # 오늘 wire 는 `"store_status": null` 을 싣고(`tests/wire/__snapshots__/
+    # dashboard_cancel_work_order.json`), 이 핸들러는 `success()` 로 Response 를 직접
+    # 돌려줘 필드 필터가 아예 돌지 않는다. 붙이면 명세만 "그 키가 없다"로 바뀌어
+    # wire 와 어긋난다.
+)
 def cancel_work_order(
     work_order_id: UUID,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: CancelWorkOrderUsecase = Depends(get_cancel_work_order_usecase),
 ):
-    return success(usecase.execute(work_order_id))
+    """설치 작업서를 취소한다 — 취소된 작업서 상세를 돌려준다. 매장 상태는 바꾸지 않으므로 `store_status` 는 null 이다.
+
+    실패: 그런 작업서가 없으면 404, 이미 완료·취소된 작업서면 409.
+    """
+    return success(usecase.execute(work_order_id=work_order_id))
 
 
 # ── 스케줄 / 오버라이드 엔드포인트 ──────────────────────────────────────────
 
-def _schedule_to_response(schedule: StoreSchedule) -> StoreScheduleResponse:
-    return StoreScheduleResponse(
-        operating=OperatingScheduleResponse(
-            hours=[
-                OperatingHourGroupResponse(
-                    days=g.days,
-                    open=g.open,
-                    close=g.close,
-                )
-                for g in schedule.operating.hours
-            ],
-            special_days=[
-                SpecialDayResponse(
-                    date=sd.date,
-                    kind=sd.kind,
-                    open=sd.open,
-                    close=sd.close,
-                    label=sd.label,
-                )
-                for sd in schedule.operating.special_days
-            ],
-            closed_on_holidays=schedule.operating.closed_on_holidays,
-        ),
-        temperature=TemperatureScheduleResponse(
-            default_c=schedule.temperature.default_c,
-            peaks=[
-                PeakPeriodResponse(
-                    start=p.start,
-                    end=p.end,
-                    target_c=p.target_c,
-                )
-                for p in schedule.temperature.peaks
-            ],
-        ),
-    )
-
-
-def _override_to_response(override) -> ControlOverrideResponse:
-    return ControlOverrideResponse(
-        id=override.id,
-        store_id=override.store_id,
-        kind=override.kind,
-        payload=override.payload,
-        effective_from=override.effective_from,
-        effective_until=override.effective_until,
-        status=override.status,
-    )
-
 
 @dashboard_router.get(
     "/stores/{store_id}/schedule",
-    response_model=SuccessResponse[StoreScheduleResponse],
+    response_model=SuccessResponse[StoreScheduleResult],
 )
 def get_store_schedule(
-    store_id: str,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    # 바로 아래 PUT 과 같은 이유로 `UUID` 다 — 조회 포트가 `str` 계약이라
+    # 경계에서 `str()` 로 접는다. `UUID` 로 선언해야 비-`UUID` 입력이 422 로 걸린다.
+    store_id: UUID,
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetStoreScheduleUsecase = Depends(get_get_store_schedule_usecase),
 ):
-    schedule = usecase.execute(store_id)
-    return success(_schedule_to_response(schedule))
+    return success(usecase.execute(store_id=str(store_id)))
 
 
 @dashboard_router.put(
     "/stores/{store_id}/schedule",
-    response_model=SuccessResponse[StoreScheduleResponse],
+    response_model=SuccessResponse[StoreScheduleResult],
 )
 def save_store_schedule(
-    store_id: str,
+    # `str` 이 아니라 `UUID` 다 — 정본 U 슬롯이 `UUID` 를 받으므로 변환이 어딘가에서
+    # 일어나야 하는데, 핸들러 안에서 `UUID(store_id)` 를 부르면 비-UUID 입력이
+    # ValueError 로 새어나가 500 이 된다(`tests/unit/test_dashboard_router_path_validation.py`
+    # 의 모듈 docstring 이 그 패턴을 금지한다). 여기 선언하면 FastAPI 가 422 로 거른다.
+    #
+    # **이 라우트는 처리됐다.** 이 파일에 `store_id: str` 로 남은 자리는 아직 여럿이고,
+    # 개수는 여기 적지 않는다(적는 순간 낡는다) — 세려면:
+    #     grep -HnE '^ +store_id: str,' app/core/adapters/inbound/dashboard_router.py
+    # (앞 공백 + 끝 쉼표로 앵커한다 — 안 그러면 이 주석 자신이 함께 잡힌다.
+    #  `-H` 는 단일 파일 grep 이 파일명을 안 붙이는 것을 막는다 —
+    #  `tests/unit/test_counting_commands_are_alive.py` 가 그 접두사로 자기참조를 잰다.)
+    #
+    # 여기서 이름으로 지목했던 매장 조회 둘(GET `/stores/{store_id}` ·
+    # GET `/stores/{store_id}/schedule`)은 **닫혔다** — 조회 포트의 `str` 계약은
+    # 그대로 두고 핸들러가 `str(store_id)` 로 접는 모양이다.
+    # 나머지 `str` 자리가 500 인지 아닌지는 **각자 재라** — 여기서 전칭으로 주장하지 않는다.
+    store_id: UUID,
     req: StoreScheduleRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: SaveStoreScheduleUsecase = Depends(get_save_store_schedule_usecase),
 ):
-    saved = usecase.execute(store_id, req)
-    return success(_schedule_to_response(saved))
+    return success(usecase.execute(store_id=store_id, schedule=req))
 
 
 @dashboard_router.get(
     "/stores/{store_id}/control",
-    response_model=SuccessResponse[ControlStatusResponse],
+    response_model=SuccessResponse[ControlStatusResult],
 )
 def get_control_status(
     store_id: str,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
     usecase: GetControlStatusUsecase = Depends(get_get_control_status_usecase),
 ):
-    result = usecase.execute(store_id)
-    return success(
-        ControlStatusResponse(
-            phase=result.phase,
-            active_overrides=[_override_to_response(o) for o in result.active_overrides],
-            scheduled_overrides=[_override_to_response(o) for o in result.scheduled_overrides],
-            zones=[ZoneSummaryResponse(name=z["name"], temp=z["temp"]) for z in result.zones],
-        )
-    )
-
-
-@dashboard_router.get(
-    "/stores/{store_id}/control/overrides",
-    response_model=SuccessResponse[list[ControlOverrideResponse]],
-)
-def list_overrides(
-    store_id: str,
-    status: Optional[str] = None,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: ManageOverrideUsecase = Depends(get_manage_override_usecase),
-):
-    statuses = [status] if status else []
-    overrides = usecase.list_overrides(store_id, statuses)
-    return success([_override_to_response(o) for o in overrides])
-
-
-@dashboard_router.post(
-    "/stores/{store_id}/control/overrides",
-    response_model=SuccessResponse[ControlOverrideResponse],
-)
-def create_override(
-    store_id: str,
-    req: CreateOverrideRequest,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: ManageOverrideUsecase = Depends(get_manage_override_usecase),
-):
-    override = usecase.create(store_id, req)
-    return success(_override_to_response(override))
-
-
-@dashboard_router.delete(
-    "/stores/{store_id}/control/overrides/{override_id}",
-    response_model=SuccessResponse[ControlOverrideResponse],
-)
-def cancel_override(
-    store_id: str,
-    override_id: str,
-    _admin: DashboardAdminSession = Security(get_dashboard_admin_session),
-    usecase: ManageOverrideUsecase = Depends(get_manage_override_usecase),
-):
-    override = usecase.cancel(store_id, override_id)
-    return success(_override_to_response(override))
+    return success(usecase.execute(store_id))

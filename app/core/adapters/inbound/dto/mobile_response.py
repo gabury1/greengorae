@@ -1,164 +1,22 @@
-from typing import Generic, Literal, Optional, TypeVar
+"""모바일 앱 API의 아웃바운드 응답 스키마(Pydantic DTO) 모음.
 
-from pydantic import BaseModel, Field
+목적: FastAPI 라우터가 유스케이스 결과를 클라이언트로 직렬화할 때 쓰는 응답 계약을 한곳에 정의.
+핵심책임: 홈 대시보드(MobileHomeResponse)·존별 상태·최근 이벤트·영업시간/온도 설정·절감 추정 등
+    각 엔드포인트가 내보내는 필드 형태와 옵셔널/기본값을 고정한다.
+주요 협력자: inbound 라우터(이 DTO로 응답을 감싼다)와 SuccessResponse[Generic] 래퍼.
+    도메인 모델이나 포트는 여기 등장하지 않는다 — 순전히 바깥 표현.
+"""
+
+from typing import Generic, Literal, TypeVar
+
+from pydantic import BaseModel
 
 
 DataT = TypeVar("DataT")
 
 
+# 성공 응답 공통 봉투: status=200 고정, data만 제네릭으로 갈아끼워 재사용.
 class SuccessResponse(BaseModel, Generic[DataT]):
     status: Literal[200] = 200
     data: DataT
     message: None = None
-
-
-class StoreSummaryResponse(BaseModel):
-    id: str
-    name: str
-
-
-class AutomationResponse(BaseModel):
-    status: str
-    label: str
-    pause_reflected_at: Optional[str] = None
-
-
-class SensorStatusResponse(BaseModel):
-    temperature_c: Optional[float] = None
-    humidity_percent: Optional[float] = None
-    last_sensor_seen_at: Optional[str] = None
-
-
-class ComfortResponse(BaseModel):
-    status: str
-    message: Optional[str] = None
-
-
-class ControlResponse(BaseModel):
-    last_applied_at: Optional[str] = None
-
-
-class FreshnessResponse(BaseModel):
-    status: str
-    last_sensor_seen_at: Optional[str] = None
-    server_time: str
-    message: Optional[str] = None
-
-
-class SavingsEstimateResponse(BaseModel):
-    period: str
-    estimated_kwh: Optional[float] = None
-    avoided_runtime_min: Optional[int] = None
-    rated_power_kw: Optional[float] = None
-    ac_count: int
-    confidence: str
-    method: str
-    basis: str
-    is_metered: bool
-
-
-class QuickAlertResponse(BaseModel):
-    level: str
-    title: str
-    message: str
-
-
-class ZoneStatusResponse(BaseModel):
-    """TG-193: 에어컨(zone)별 상태. co2_ppm은 v1 센서 미지원 — 항상 None."""
-
-    id: str
-    name: str
-    temperature_c: Optional[float] = None
-    humidity_percent: Optional[float] = None
-    co2_ppm: Optional[int] = None
-    comfort_status: str
-    automation_status: str
-    last_sensor_seen_at: Optional[str] = None
-
-
-class MobileHomeResponse(BaseModel):
-    store: StoreSummaryResponse
-    automation: AutomationResponse
-    sensor_status: SensorStatusResponse
-    comfort: ComfortResponse
-    control: ControlResponse
-    freshness: FreshnessResponse
-    savings_estimate: SavingsEstimateResponse
-    quick_alert: Optional[QuickAlertResponse] = None
-    zones: list[ZoneStatusResponse] = Field(default_factory=list)
-    server_time: str
-
-
-class FeedbackResponse(BaseModel):
-    feedback_id: str
-    created_at: str
-
-
-class RecentEventDetailRowResponse(BaseModel):
-    label: str
-    value: str
-
-
-class RecentEventResponse(BaseModel):
-    id: str
-    event_type: str
-    created_at: str
-    location: Optional[str] = None
-    action: str
-    status: str
-    title: str
-    body: Optional[str] = None
-    detail_rows: list[RecentEventDetailRowResponse] = Field(default_factory=list)
-
-
-class RecentEventsResponse(BaseModel):
-    items: list[RecentEventResponse]
-    next_cursor: Optional[str] = None
-
-
-class BusinessDayHoursResponse(BaseModel):
-    open: Optional[str] = None
-    close: Optional[str] = None
-
-
-class WeeklyBusinessHoursResponse(BaseModel):
-    mon: Optional[BusinessDayHoursResponse]
-    tue: Optional[BusinessDayHoursResponse]
-    wed: Optional[BusinessDayHoursResponse]
-    thu: Optional[BusinessDayHoursResponse]
-    fri: Optional[BusinessDayHoursResponse]
-    sat: Optional[BusinessDayHoursResponse]
-    sun: Optional[BusinessDayHoursResponse]
-
-
-class BusinessHoursOverrideResponse(BaseModel):
-    date: str
-    closed: Optional[bool] = None
-    reason: Optional[str] = None
-    open: Optional[str] = None
-    close: Optional[str] = None
-
-
-class BusinessHoursResponse(BaseModel):
-    weekly: WeeklyBusinessHoursResponse
-    overrides: list[BusinessHoursOverrideResponse] = Field(default_factory=list)
-
-
-class TemperatureRangeResponse(BaseModel):
-    min_c: float
-    max_c: float
-
-
-class MobileSettingsResponse(BaseModel):
-    temperature_range: Optional[TemperatureRangeResponse] = None
-    business_hours: Optional[BusinessHoursResponse] = None
-
-
-class TemperatureRangeUpdateResponse(BaseModel):
-    temperature_range: TemperatureRangeResponse
-    message: str
-
-
-class BusinessHoursUpdateResponse(BaseModel):
-    business_hours: BusinessHoursResponse
-    message: str

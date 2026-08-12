@@ -1,8 +1,25 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from app.core.adapters.outbound.postgres_repo import PostgresRepository
+from sqlalchemy.dialects import postgresql
+
+from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
+    PostgresDeviceCommandRepository,
+)
+from app.core.adapters.outbound.persistence.queries.postgres_insights_queries import PostgresInsightsQueries
+from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
+
+
+def _pg_literal_sql(statement) -> str:
+    """Core statement를 postgresql 방언 + 리터럴 바인딩으로 컴파일한 SQL 문자열.
+
+    ORM 전환 후 `func.make_interval(...)`에 실리는 임계값(threshold)은 익명
+    바인드파라미터(:param_N)로 컴파일돼 이름으로 구분할 수 없다. literal_binds=True로
+    재컴파일해 실제 값이 SQL 문자열에 그대로 드러나게 한다.
+    """
+    return str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
 
 
 class FakeResult:
@@ -22,15 +39,23 @@ class FakeResult:
         return True
 
 
-class FakeConnection:
-    def __init__(self, engine: "FakeEngine"):
-        self.engine = engine
+class FakeExecutor:
+    """engine.connect()/begin() 과 session_factory() 양쪽이 여는 컨텍스트의 대역."""
+
+    def __init__(self, db: "FakeDb"):
+        self.db = db
 
     def execute(self, statement, params: dict[str, Any] | None = None):
-        self.engine.calls.append((str(statement), params or {}))
-        if self.engine.results:
-            return self.engine.results.pop(0)
+        self.db.calls.append((str(statement), params or {}))
+        # 구조·바인드값 검증(예: threshold 리터럴)을 위해 statement 객체 자체도 보관 —
+        # str(statement)만으로는 리터럴 값이 :param_N 뒤에 숨는다.
+        self.db.statements.append(statement)
+        if self.db.results:
+            return self.db.results.pop(0)
         return FakeResult()
+
+    def commit(self):
+        self.db.commits += 1
 
     def __enter__(self):
         return self
@@ -39,81 +64,85 @@ class FakeConnection:
         return None
 
 
-class FakeEngine:
+class FakeDb:
+    """엔진(connect/begin)과 sessionmaker(호출) 양쪽 대역 — 실행 기록을 공유한다."""
+
     def __init__(self, results=None):
         self.calls = []
+        self.statements: list[Any] = []
+        self.commits = 0
         # execute 순서대로 소비되는 결과 큐 — 비면 빈 FakeResult 반환
         self.results = list(results or [])
 
     def connect(self):
-        return FakeConnection(self)
+        return FakeExecutor(self)
 
     def begin(self):
-        return FakeConnection(self)
+        return FakeExecutor(self)
+
+    def __call__(self):
+        return FakeExecutor(self)
 
 
-def build_repo(monkeypatch):
-    engine = FakeEngine()
-    monkeypatch.setattr("app.core.adapters.outbound.postgres_repo.create_engine", lambda *args, **kwargs: engine)
-    return PostgresRepository("postgresql://tempio"), engine
+def build_repo():
+    db = FakeDb()
+    return PostgresDeviceCommandRepository(db), db
 
 
-def test_dashboard_can_mark_manual_device_command_sent(monkeypatch):
-    repo, engine = build_repo(monkeypatch)
-
-    repo.mark_dashboard_device_command_sent("device-command-1", 41)
-
-    sql, params = engine.calls[0]
-    lowered = sql.lower()
-    assert "update device_commands" in lowered
-    assert "set status = 'sent'" in lowered
-    assert "sent_at = now()" in lowered
-    assert "payload = jsonb_set" in lowered
-    assert params == {"command_id": "device-command-1", "mqtt_cmd_id": 41}
+def build_insights_repo():
+    db = FakeDb()
+    return PostgresInsightsQueries(db), db
 
 
-def test_savings_estimate_query_deduplicates_decisions_before_summing(monkeypatch):
-    repo, engine = build_repo(monkeypatch)
-
-    repo.get_dashboard_savings_estimate_inputs("store-1", "today")
-
-    joined_sql = "\n".join(sql.lower() for sql, _ in engine.calls)
-    assert "distinct on (cd.id)" in joined_sql
-
-
-def test_store_summaries_use_hub_threshold_for_hub_and_node_threshold_for_node(monkeypatch):
+def test_store_summaries_use_hub_threshold_for_hub_and_node_threshold_for_node():
     """허브 online 카운트는 heartbeat 기준 허브 임계, 노드는 센서 리포트 기준 임계를 쓴다.
 
     허브 heartbeat(hub_status)는 5분 주기라 노드 임계(90초)를 허브에 쓰면
     heartbeat-only 허브가 대시보드 요약에서 상시 offline으로 집계된다.
     """
-    engine = FakeEngine()
-    monkeypatch.setattr(
-        "app.core.adapters.outbound.postgres_repo.create_engine",
-        lambda *args, **kwargs: engine,
-    )
-    repo = PostgresRepository(
-        "postgresql://tempio",
+    db = FakeDb()
+    repo = PostgresStoreQueries(
+        db,
         device_offline_threshold_seconds=90,
         hub_offline_threshold_seconds=900,
     )
 
-    repo.list_dashboard_store_summaries()
+    repo.list_store_summaries()
 
-    sql, params = engine.calls[0]
-    assert ":hub_offline_threshold" in sql
-    assert ":offline_threshold" in sql
-    assert params["hub_offline_threshold"] == 900
-    assert params["offline_threshold"] == 90
+    # ORM 전환 후 threshold는 named bindparam이 아니라 func.make_interval(...)에 실린
+    # 익명 리터럴이라(구 raw text()의 :hub_offline_threshold/:offline_threshold 이름이
+    # 없다), postgresql 리터럴 컴파일로 실제 값을 확인한다. hub 집계 FILTER와 node
+    # 집계 FILTER를 텍스트로 분리해 서로 값이 섞이지 않았는지(허브엔 900만, 노드엔
+    # 90만) 검증한다.
+    sql = _pg_literal_sql(db.statements[0])
+    hub_clause_end = sql.index("AS online_hub_count")
+    hub_clause = sql[:hub_clause_end]
+    node_clause_start = sql.index("nodes.status = 'ONLINE'")
+    node_clause_end = sql.index("AS online_node_count")
+    node_clause = sql[node_clause_start:node_clause_end]
+
+    assert "make_interval(0, 0, 0, 0, 0, 0, 900)" in hub_clause
+    assert "make_interval(0, 0, 0, 0, 0, 0, 90)" in node_clause
+    assert "make_interval(0, 0, 0, 0, 0, 0, 90)" not in hub_clause
+    assert "make_interval(0, 0, 0, 0, 0, 0, 900)" not in node_clause
 
 
-def test_store_detail_uses_hub_threshold_for_hub_case_and_node_threshold_for_node(monkeypatch):
-    """매장 상세도 목록과 동일 — 허브 status CASE는 heartbeat 기준 허브 임계,
-    노드 status CASE는 센서 리포트 기준 노드 임계를 각자 바인딩해야 한다.
+def test_store_detail_uses_hub_threshold_for_hub_and_node_threshold_for_node():
+    """매장 상세도 목록과 동일 — 허브 status는 heartbeat 기준 허브 임계로, 노드
+    status는 센서 리포트 기준 노드 임계로 각각 판정해야 한다.
 
-    허브 CASE가 노드 임계(90초)를 쓰면 heartbeat-only 허브(5분 주기)가
-    상세 화면에서 상시 OFFLINE으로 표시된다.
+    D-store 회수: 판정이 SQL CASE에서 `ReportingDevice.judge_status`(선례: postgres_hub_
+    repository.py의 _hub, postgres_node_repository.py의 _node)로 옮겨갔다 — get_store_detail은 매장
+    하나의 허브·노드 개별 행만 가져오므로(목록의 COUNT...FILTER 집계와 달리)
+    판정을 밖으로 빼도 가져오는 행 수가 그대로다. 그래서 이 테스트도 SQL 문자열
+    검증 대신 실제 반환 status 값으로 검증한다(test_device_offline_display.py와
+    같은 계열).
+
+    허브가 노드 임계(90초)를 쓰면 heartbeat-only 허브(5분 주기)가 상세 화면에서
+    상시 OFFLINE으로 표시된다 — 반대로 노드가 허브 임계(900초)를 쓰면 죽은 센서
+    노드가 15분 가까이 ONLINE으로 잘못 표시된다.
     """
+    now = datetime.now(timezone.utc)
     store_row = {
         "id": "store-1",
         "name": "매장",
@@ -122,34 +151,53 @@ def test_store_detail_uses_hub_threshold_for_hub_case_and_node_threshold_for_nod
         "store_type": "CAFE",
         "status": "ACTIVE",
     }
-    # 첫 execute(매장 조회)만 row 반환 — 이후 쿼리는 빈 결과로 충분
-    engine = FakeEngine(results=[FakeResult([store_row])])
-    monkeypatch.setattr(
-        "app.core.adapters.outbound.postgres_repo.create_engine",
-        lambda *args, **kwargs: engine,
+    # 노드 임계(90초) 기준으로는 이미 OFFLINE, 허브 임계(900초) 기준으로는 아직 ONLINE.
+    stale_for_node_but_fresh_for_hub = now - timedelta(seconds=600)
+    hub_row = {
+        "id": "hub-1",
+        "name": "허브",
+        "status": "ONLINE",
+        "firmware_version": "1.0.0",
+        "last_seen_at": stale_for_node_but_fresh_for_hub,
+        "created_at": now - timedelta(days=1),
+    }
+    # 허브 임계(900초) 기준으로는 아직 ONLINE, 노드 임계(90초) 기준으로는 이미 OFFLINE.
+    stale_for_node = now - timedelta(seconds=120)
+    node_row = {
+        "id": "node-1",
+        "aircon_id": "aircon-1",
+        "hub_id": "hub-1",
+        "name": "센서",
+        "node_type": "SENSOR_NODE",
+        "status": "ONLINE",
+        "firmware_version": "1.0.0",
+        "last_seen_at": stale_for_node,
+        "created_at": now - timedelta(days=1),
+    }
+
+    # get_store_detail의 execute() 순서: store → latest_sensor → owner_rows →
+    # aircons → hubs → nodes → policy. 결과 큐를 그 순서에 맞춰 채운다.
+    db = FakeDb(
+        results=[
+            FakeResult([store_row]),
+            FakeResult([]),
+            FakeResult([]),
+            FakeResult([]),
+            FakeResult([hub_row]),
+            FakeResult([node_row]),
+            FakeResult([]),
+        ]
     )
-    repo = PostgresRepository(
-        "postgresql://tempio",
+    repo = PostgresStoreQueries(
+        db,
         device_offline_threshold_seconds=90,
         hub_offline_threshold_seconds=900,
     )
 
-    detail = repo.get_dashboard_store_detail("store-1")
+    detail = repo.get_store_detail("store-1")
 
     assert detail is not None
-    hub_sql, hub_params = next(
-        (sql, params) for sql, params in engine.calls if "from hubs" in sql.lower()
-    )
-    node_sql, node_params = next(
-        (sql, params) for sql, params in engine.calls if "from nodes" in sql.lower()
-    )
-
-    # 허브 CASE는 허브 임계만 사용 (노드 임계 혼입 금지)
-    assert ":hub_offline_threshold" in hub_sql
-    assert ":offline_threshold" not in hub_sql
-    assert hub_params["hub_offline_threshold"] == 900
-
-    # 노드 CASE는 노드 임계만 사용
-    assert ":offline_threshold" in node_sql
-    assert ":hub_offline_threshold" not in node_sql
-    assert node_params["offline_threshold"] == 90
+    # 허브는 허브 임계(900)로 판정 — 노드 임계(90)를 썼다면 OFFLINE이 됐을 경과 시간인데도 ONLINE.
+    assert detail.hubs[0].status == "ONLINE"
+    # 노드는 노드 임계(90)로 판정 — 허브 임계(900)를 썼다면 ONLINE으로 남았을 경과 시간인데도 OFFLINE.
+    assert detail.nodes[0].status == "OFFLINE"

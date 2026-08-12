@@ -24,7 +24,170 @@ dependencies = [
 dev = [
     "pytest>=9.0",
     "pytest-asyncio>=1.3",
+    "import-linter>=2.0",
+    # 아래 [tool.ruff]/[tool.ruff.format] 설정이 이미 커밋돼 있는데도 도구 자체는
+    # 선언돼 있지 않아, `uv sync`가 미선언 패키지로 보고 지워버린 사고가 있었다.
+    # 설정만 있고 의존성이 없으면 "각자 알아서 깔아 쓰는 도구"라 CI에서도 안 돈다.
+    "ruff>=0.15",
 ]
 
 [tool.uv]
 package = false
+
+[tool.ruff]
+# 한국어 주석·설명이 많은 코드베이스 — 88자는 빡빡, 120자는 헐렁해서 110으로.
+line-length = 110
+
+# 헥사고날 화살표를 리뷰가 아니라 CI가 지키게 한다.
+# 여기 적힌 계약은 전부 "지금 이미 참인 사실"이다 — 도입 시점 위반 0으로 시작해,
+# 앞으로 화살표가 거꾸로 그어지는 순간에만 깨진다(래칫).
+[tool.importlinter]
+root_package = "app"
+# forbidden 계약이 fastapi·sqlalchemy 같은 외부 패키지를 가리키므로 필수.
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "헥사고날 레이어 (위 → 아래만 허용)"
+type = "layers"
+# domain.services → ports(의존성 역전)와 ports → domain.models(시그니처)가 둘 다 있어
+# domain을 한 덩이로 두면 순환으로 보인다. 실제 화살표대로 잘게 쪼개야 성립한다.
+layers = [
+    "app.core.adapters",
+    "app.core.application",
+    "app.core.domain.services",
+    "app.core.ports",
+    "app.core.domain.models",
+]
+# 도메인이 포트를 아는 것은 헥사고날의 정의다(포트는 도메인이 소유한 계약). 다만 위 층 목록은
+# ports → domain.models(시그니처)가 실재해서 models를 맨 아래 둔 것이라, 반대 방향이 형식상
+# 위반으로 잡힌다 — 규율이 금지해서가 아니라 층을 한 줄로 세웠기 때문이다.
+#
+# 아래는 그 형식 위반을 예외로 둔 자리다. **필드로 품는 것이 아니라 반환 타입일 때만** 허용한다
+# (경계 데이터를 엔티티가 소유하면 그건 Entity 규율 §2 위반이 맞다).
+# 늘리기 전에 "도메인 서비스가 감쌀 수 없나"를 먼저 본다 — 대개 그쪽이 자리다.
+ignore_imports = [
+    # DeviceCommand.to_command(): 명령 엔티티가 자기 발행 형태를 스스로 만든다.
+    # 조립에 필요한 값 대부분(command_type·payload)을 이 타입이 이미 쥐고 있어, 밖에서
+    # 감싸면 같은 명령이 경로마다 다른 모양으로 나갈 수 있다.
+    "app.core.domain.models.device.device_command -> app.core.ports.contracts.command",
+]
+
+
+[[tool.importlinter.contracts]]
+name = "공용 순수 유틸은 core 전체보다 아래다"
+type = "layers"
+# app.common이 위 레이어 목록에 아예 없으면, 도메인이 app.common.response(HTTP 봉투)를
+# 불러도 저장소가 채널 에러코드를 던져도 아무도 안 막는다. 실측 3안 중 위반 0인 안만 채택:
+# 조립기(container·dependencies)와 HTTP 표현(response)은 최하층이 아니라 빼고,
+# 프레임워크·의존성 없는 순수 공용만 core 전체보다 아래에 둔다.
+layers = [
+    "app.core",
+    "app.common.error | app.common.clock | app.common.constants | app.common.mac | app.common.config",
+]
+
+[[tool.importlinter.contracts]]
+name = "안쪽은 HTTP 봉투를 모른다"
+type = "forbidden"
+# 위 layers 계약만으로는 이게 안 잡힌다 — response 를 최하층에서 뺐기 때문에
+# 「목록에 없는 모듈」이 되어 아무 제약도 안 받는다(실측: domain/services 가
+# app.common.response 를 import 해도 6 kept 0 broken).
+# 기존 「도메인 모델은 프레임워크·DB를 모른다」는 source 가 domain.models 뿐이라
+# services·application·ports·outbound 는 전부 뚫려 있었다.
+# response 는 HTTP 봉투이므로 인바운드 라우터만 쓴다.
+source_modules = [
+    "app.core.domain",
+    "app.core.application",
+    "app.core.ports",
+    "app.core.adapters.outbound",
+]
+forbidden_modules = ["app.common.response"]
+
+[[tool.importlinter.contracts]]
+name = "라우터 밖의 core는 조립기를 모른다"
+type = "forbidden"
+# inbound 라우터는 제외한다 — FastAPI Depends() 배선이 거기서 일어나는 게 정상이고,
+# 라우터가 조립 경계 그 자체다.
+source_modules = [
+    "app.core.application",
+    "app.core.domain",
+    "app.core.ports",
+    "app.core.adapters.outbound",
+]
+forbidden_modules = ["app.common.container", "app.common.dependencies", "app.main"]
+
+[[tool.importlinter.contracts]]
+name = "도메인 모델은 프레임워크·DB를 모른다"
+type = "forbidden"
+source_modules = ["app.core.domain.models"]
+forbidden_modules = ["fastapi", "sqlalchemy", "psycopg", "app.core.adapters"]
+
+[[tool.importlinter.contracts]]
+name = "포트는 구현 기술을 모른다"
+type = "forbidden"
+source_modules = ["app.core.ports"]
+forbidden_modules = ["sqlalchemy", "fastapi", "paho"]
+
+[[tool.importlinter.contracts]]
+name = "Postgres 저장소 어댑터는 서로 무관하다 (파일 단위)"
+type = "independence"
+# outbound.persistence 패키지 하나로 묶으면 그 안 저장소 14개 사이 교차가
+# 구조적으로 검출 불가하다(패키지 내부 임포트로 뭉개짐 → 0건으로 위장). 그래서
+# 저장소 "파일"(모듈)을 개별 노드로 나열한다 — 이래야 실제 교차(예: 회원 어댑터가
+# 소속 어댑터를 직접 import)가 잡힌다. dev_seed·membership_helpers·row_converters·orm/*은
+# 저장소(포트 구현) 자체가 아니라 공유 헬퍼라 노드에서 뺐다(다수 저장소가 함께 쓰는 것이
+# 설계 의도).
+# 노드 수는 tests/unit/test_orm_conventions.py의 드리프트 래칫이 persistence/의
+# postgres_*_repository.py 파일 수와 항상 맞는지 검사한다.
+modules = [
+    "app.core.adapters.outbound.persistence.repositories.postgres_admin_auth_repository",
+    "app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository",
+    "app.core.adapters.outbound.persistence.repositories.postgres_control_policy_repository",
+    "app.core.adapters.outbound.persistence.queries.postgres_control_zone_queries",
+    "app.core.adapters.outbound.persistence.queries.postgres_device_command_queries",
+    "app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository",
+    "app.core.adapters.outbound.persistence.queries.postgres_device_queries",
+    "app.core.adapters.outbound.persistence.queries.postgres_feedback_queries",
+    "app.core.adapters.outbound.persistence.repositories.postgres_feedback_repository",
+    "app.core.adapters.outbound.persistence.repositories.postgres_hub_repository",
+    "app.core.adapters.outbound.persistence.queries.postgres_insights_queries",
+    "app.core.adapters.outbound.persistence.queries.postgres_member_queries",
+    "app.core.adapters.outbound.persistence.repositories.postgres_member_repository",
+    "app.core.adapters.outbound.persistence.queries.postgres_membership_queries",
+    "app.core.adapters.outbound.persistence.repositories.postgres_membership_repository",
+    "app.core.adapters.outbound.persistence.repositories.postgres_node_repository",
+    "app.core.adapters.outbound.persistence.repositories.postgres_refresh_token_repository",
+    "app.core.adapters.outbound.persistence.postgres_schema_readiness",
+    "app.core.adapters.outbound.persistence.queries.postgres_session_queries",
+    "app.core.adapters.outbound.persistence.repositories.postgres_store_invitation_repository",
+    "app.core.adapters.outbound.persistence.queries.postgres_store_queries",
+    "app.core.adapters.outbound.persistence.repositories.postgres_store_repository",
+    "app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repository",
+    "app.core.adapters.outbound.persistence.queries.postgres_work_order_queries",
+    "app.core.adapters.outbound.persistence.repositories.postgres_work_order_repository",
+]
+# 조립기 경로는 설계상 정상 배선(라우터→dependencies→container→모든 어댑터) — 조립기가
+# 여러 저장소를 동시에 아는 것은 교차가 아니라 배선이므로 예외 처리한다.
+ignore_imports = [
+    "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_admin_auth_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_refresh_token_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_control_policy_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.queries.postgres_control_zone_queries",
+    "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_feedback_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_hub_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.queries.postgres_insights_queries",
+    "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_member_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_membership_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_node_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.postgres_schema_readiness",
+    "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_store_invitation_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_store_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_work_order_repository",
+]
+
+[tool.ruff.format]
+# 마지막 인자 뒤 콤마(magic trailing comma)를 남기면 길이와 무관하게 인자를 한 줄씩 편다.
+# 긴 다인자 호출을 개별적으로 강제 전개하는 수동 제어 수단.
+skip-magic-trailing-comma = false

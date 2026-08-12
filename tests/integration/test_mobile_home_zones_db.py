@@ -6,7 +6,8 @@
   언페어 노드 리딩이 계속 잡힐 수 있다 — 의도된 차이.
 - zone comfort는 매장 대표 정책(target range)으로 계산, automation_status는 매장 대표 값 공유.
 
-로컬 Postgres(compose)가 떠 있을 때만 실행, 없으면 skip.
+로컬 Postgres(compose)가 떠 있을 때만 실행 — 없으면 skip.
+가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 """
 
 from __future__ import annotations
@@ -16,15 +17,22 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
+from sqlalchemy.orm import sessionmaker
 
 from app.common.dependencies import get_current_session, get_mobile_home_usecase
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.adapters.outbound.postgres_repo import PostgresRepository
-from app.core.application.auth import CurrentSession
-from app.core.application.mobile import GetMobileHomeUsecase
+from app.core.adapters.outbound.persistence.queries.postgres_insights_queries import (
+    PostgresInsightsQueries,
+)
+from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
+from app.core.application.auth import MobileSession
+from app.core.application.store import GetMobileHomeUsecase
 
-DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
+from tests.integration.conftest import make_integration_engine
+
+
+from tests.integration.conftest import DB_URL
 
 STORE_ID = UUID("019701aa-0000-7000-8000-0000000000a1")
 HUB_ID = UUID("019701aa-0000-7000-8000-0000000000b1")
@@ -37,13 +45,7 @@ POLICY_ID = UUID("019701aa-0000-7000-8000-0000000000e1")
 
 
 def _make_engine():
-    engine = create_engine(DB_URL)
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("select 1"))
-    except Exception:
-        pytest.skip("local postgres unavailable")
-    return engine
+    return make_integration_engine(DB_URL)
 
 
 @pytest.fixture()
@@ -142,7 +144,12 @@ def _cleanup(engine) -> None:
         conn.execute(text("delete from stores where id = :id"), {"id": str(STORE_ID)})
 
 
-def _insert_reading(engine, node_id: UUID, temperature: float, minutes_ago: int = 1) -> None:
+def _insert_reading(
+    engine,
+    node_id: UUID,
+    temperature: float,
+    minutes_ago: int = 1,
+) -> None:
     with engine.begin() as conn:
         conn.execute(
             text(
@@ -161,16 +168,17 @@ def _insert_reading(engine, node_id: UUID, temperature: float, minutes_ago: int 
 
 
 def _build_client() -> TestClient:
-    """실 Postgres repo + 실 usecase, 인증만 오버라이드 — 라우터/DTO 경로 그대로 검증."""
+    """실 Postgres 조회 구현 + 실 usecase, 인증만 오버라이드 — 라우터/DTO 경로 그대로 검증."""
     app = FastAPI()
     app.include_router(api_v1_router)
-    app.dependency_overrides[get_current_session] = lambda: CurrentSession(
+    app.dependency_overrides[get_current_session] = lambda: MobileSession(
         member_id=str(uuid4()),
         store_id=str(STORE_ID),
         store_role="owner",
     )
     app.dependency_overrides[get_mobile_home_usecase] = lambda: GetMobileHomeUsecase(
-        PostgresRepository(DB_URL)
+        PostgresStoreQueries(sessionmaker(_make_engine())),
+        PostgresInsightsQueries(sessionmaker(_make_engine())),
     )
     return TestClient(app)
 
@@ -202,7 +210,12 @@ def test_mobile_home_headline_uses_zone_reading_not_newer_unpaired(engine):
     단 freshness/last_seen 은 hub-path라 '센서가 살아있다'는 신호는 언페어 리딩으로도 유지된다.
     """
     _insert_reading(engine, NODE_1_ID, temperature=25.5, minutes_ago=5)
-    _insert_reading(engine, UNPAIRED_NODE_ID, temperature=99.9, minutes_ago=1)  # 더 신선하지만 언페어
+    _insert_reading(
+        engine,
+        UNPAIRED_NODE_ID,
+        temperature=99.9,
+        minutes_ago=1,
+    )  # 더 신선하지만 언페어
 
     data = _build_client().get("/api/v1/mobile/home").json()["data"]
 

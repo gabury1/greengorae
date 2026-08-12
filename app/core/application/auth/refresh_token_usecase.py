@@ -1,95 +1,128 @@
-import hashlib
-import logging
-from uuid import uuid4
+"""application · Usecase — 제출된 refresh 토큰을 회전해 새 세션 토큰쌍을 낸다.
 
+이 파일이 지는 것은 **어느 실패에 무엇을 던지고 무엇을 남기나**의 순서다. 발급도 저장도
+여기 없다 — 회전 자체는 발급 서비스가, 폐기와 삽입을 한 덩어리로 묶는 일은 저장소가 진다.
+
+- 검증 → 대조 → 폐기·만료 갈래 → 소속 조회 → 회전 위임.
+- 판정은 짓지 않는다. 위조 대조는 `RefreshToken.matches`, 폐기·만료는 그 엔티티의 술어,
+  세션 허용은 `SessionTokenService` 가 부르는 게이트가 진다.
+- 트랜잭션을 열지 않는다. 폐기+삽입은 저장 불변식이라 `RefreshTokenRepository.rotate_active` 가 진다.
+- NOTE **폐기와 만료를 `is_usable(now)` 하나로 접지 마라.** 폐기는 탈취 정황이라 security
+  로그를 남기고 `AUTH_REFRESH_TOKEN_REVOKED` 를, 만료는 그냥 `AUTH_TOKEN_EXPIRED` 를 준다.
+  접으면 재사용 탐지 로그가 사라진다.
+- NOTE **사전 검사는 저장소의 거절과 두 벌이 아니다.** 여기 `is_revoked()` 는 순차 재사용을
+  잡아 **로그를 남기려고** 있고, 저장소의 `revoke_for_rotation` 은 동시 경쟁을 잡는다.
+  둘의 사정거리가 다르다 — 앞의 것만 있으면 경쟁에서 새고, 뒤의 것만 있으면 탈취가 로그에
+  안 남는다.
+"""
+
+import logging
+from datetime import datetime
+from typing import Callable
+
+from pydantic import BaseModel
+
+from app.common.clock import utc_now
 from app.common.error import AppException, AuthErrorCode
-from app.core.application.auth.current_session import (
-    ACCESS_TOKEN_TTL,
-    REFRESH_TOKEN_TTL,
-    ensure_session_context_allowed,
-    require_dependencies,
-    utc_now,
-)
-from app.core.ports.auth_repository import AuthRepository
-from app.core.ports.auth_token import (
-    AccessTokenClaims,
-    RefreshTokenClaims,
-    TokenIssuer,
-    TokenVerifier,
-)
+from app.core.application.auth.helpers.token_audit import token_id_hash
+from app.core.domain.services.auth.session_token_service import SessionTokenService
+from app.core.ports.queries.session_queries import SessionQueries
+from app.core.ports.repositories.refresh_token_repository import RefreshTokenRepository
+from app.core.ports.external.auth_token import TokenVerifier
 
 logger = logging.getLogger(__name__)
 
 
-def _token_id_hash(token_id) -> str:
-    """token_id 원문 대신 SHA-256 앞 16자리만 남긴다(감사 상관관계용, 역추적 불가)."""
-    return hashlib.sha256(str(token_id).encode()).hexdigest()[:16]
+class RefreshTokenResult(BaseModel):
+    """회전으로 새로 나온 토큰쌍. 옛 refresh 는 이 응답이 나가는 시점에 이미 폐기됐다."""
+
+    access_token: str  # 15분. 매장·역할이 클레임에 박혀 있다
+    refresh_token: str  # 60일. 다음 회전까지 클라이언트가 보관하는 값
 
 
 class RefreshTokenUsecase:
+    """제출된 refresh 토큰을 검증·대조해 회전하고, 새 토큰쌍을 발급한다."""
+
     def __init__(
         self,
-        repository: AuthRepository | None = None,
-        token_service: TokenIssuer | TokenVerifier | None = None,
+        refresh_token_repository: RefreshTokenRepository,
+        session_queries: SessionQueries,
+        token_verifier: TokenVerifier,
+        session_token_service: SessionTokenService,
         *,
-        clock=utc_now,
-        token_id_factory=uuid4,
-        access_token_ttl=ACCESS_TOKEN_TTL,
-        refresh_token_ttl=REFRESH_TOKEN_TTL,
+        clock: Callable[[], datetime] = utc_now,
     ):
-        self.repository = repository
-        self.token_service = token_service
+        self.refresh_token_repository = refresh_token_repository
+        self.session_queries = session_queries
+        self.token_verifier = token_verifier
+        self.session_token_service = session_token_service
         self.clock = clock
-        self.token_id_factory = token_id_factory
-        self.access_token_ttl = access_token_ttl
-        self.refresh_token_ttl = refresh_token_ttl
 
-    def execute(self, request):
-        require_dependencies(self.repository, self.token_service)
+    def execute(self, *, refresh_token: str) -> RefreshTokenResult:
+        """제출된 refresh 토큰을 회전해 새 토큰쌍을 낸다. 옛 토큰은 그 자리에서 폐기된다.
+
+        1. 토큰을 검증해 클레임으로 환원하고, 그 id 로 저장된 행을 읽는다.
+        2. 행이 없거나 id·소유주가 클레임과 어긋나면 위조로 보고 거절한다.
+        3. 폐기됐으면 탈취 정황이라 security 로그를 남기고 거절한다.
+        4. 만료됐으면 로그 없이 거절한다 — 수명이 다한 것과 탈취는 다르다.
+        5. 그 회원의 소속을 조회한다.
+        6. 회전을 발급 서비스에 맡긴다 — 게이트·발급·저장이 그 뒤에 있다.
+
+        Args:
+            refresh_token: 클라이언트가 보관하던 refresh 토큰 원문.
+        Returns:
+            새 access/refresh 쌍. 옛 refresh 는 이미 못 쓴다.
+        Raises:
+            AppException: 위조·불일치면 `AUTH_TOKEN_INVALID`, 이미 폐기됐으면
+                `AUTH_REFRESH_TOKEN_REVOKED`, 만료면 `AUTH_TOKEN_EXPIRED`. 소속이 없거나
+                열 수 없는 상태면 게이트가 던진다.
+        """
 
         now = self.clock()
-        claims = self.token_service.verify_refresh_token(request.refresh_token)
-        row = self.repository.find_refresh_token(claims.token_id)
-        if row is None or row.id != claims.token_id or row.member_id != claims.member_id:
+
+        # 1 위조·만료 판정은 토큰 어댑터 뒤에 있다. 여기는 환원된 클레임만 받는다.
+        claims = self.token_verifier.verify_refresh_token(refresh_token)
+        row = self.refresh_token_repository.find(claims.token_id)
+
+        # 2 대조는 엔티티가 진다(`RefreshToken.matches`) — 로그아웃 경로와 같은 판정이라
+        #   원시 비교로 두 벌 적으면 한쪽만 느슨해진다.
+        if row is None or not row.matches(token_id=claims.token_id, member_id=claims.member_id):
             raise AppException(AuthErrorCode.AUTH_TOKEN_INVALID)
-        if row.revoked_at is not None:
+
+        # 3 폐기된 토큰의 재사용은 탈취 정황이다. token_id 는 지문으로만 남긴다 —
+        #   로그가 토큰 재발급의 재료가 되면 안 된다.
+        if row.is_revoked():
             logger.warning(
                 "폐기된 refresh 토큰 재사용 감지",
-                extra={"_obs": {
-                    "event": "auth_token_reuse",
-                    "log_group": "security",
-                    "payload": {
-                        "member_id": str(claims.member_id),
-                        "token_id_hash": _token_id_hash(claims.token_id),
-                    },
-                }},
+                extra={
+                    "_obs": {
+                        "event": "auth_token_reuse",
+                        "log_group": "security",
+                        "payload": {
+                            "member_id": str(claims.member_id),
+                            "token_id_hash": token_id_hash(claims.token_id),
+                        },
+                    }
+                },
             )
             raise AppException(AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED)
-        if row.expires_at <= now:
+
+        # 4 만료는 탈취가 아니라 그냥 수명이 다한 것이다. 로그를 남기지 않는다.
+        if row.is_expired(now):
             raise AppException(AuthErrorCode.AUTH_TOKEN_EXPIRED)
 
-        context = ensure_session_context_allowed(
-            self.repository.find_active_membership_context_by_member_id(claims.member_id)
+        # 5 소속 조회는 여기서 하고, 그것을 열어도 되는지는 서비스의 게이트가 본다.
+        context = self.session_queries.find_first_store_session_context(claims.member_id)
+
+        # 6 **되돌릴 수 없는 지점이다.** 옛 행 폐기와 새 행 삽입이 저장소 안에서 한 덩어리로
+        #   돌고, 3 의 사전 검사와 여기 사이의 창은 U 슬롯의 `FOR UPDATE` 가 닫는다.
+        tokens = self.session_token_service.rotate_session(
+            context,
+            old_token_id=claims.token_id,
+            now=now,
         )
-        next_token_id = self.token_id_factory()
-        access_claims = AccessTokenClaims(
-            member_id=context.member.id,
-            store_id=context.store.id,
-            store_role=context.membership.store_role,
-            expires_at=now + self.access_token_ttl,
+
+        return RefreshTokenResult(
+            access_token=tokens.access_token,
+            refresh_token=tokens.refresh_token,
         )
-        refresh_claims = RefreshTokenClaims(
-            token_id=next_token_id,
-            member_id=context.member.id,
-            expires_at=now + self.refresh_token_ttl,
-        )
-        self.repository.rotate_refresh_token(
-            claims.token_id,
-            refresh_claims.token_id,
-            refresh_claims.member_id,
-            refresh_claims.expires_at,
-        )
-        return {
-            "access_token": self.token_service.issue_access_token(access_claims),
-            "refresh_token": self.token_service.issue_refresh_token(refresh_claims),
-        }

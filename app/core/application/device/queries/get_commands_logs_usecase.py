@@ -1,0 +1,89 @@
+"""application · Usecase — 대시보드가 매장의 명령 로그 한 페이지를 읽는다.
+
+저장된 명령을 화면 모양으로 옮기며 만료를 판정해 보여준다. 커서를 정렬 키로 풀어
+`DeviceCommandRepository` 에 넘기고, 시각을 읽어 도메인에 내려보내고, 다음 페이지 지점을
+`CursorCodec` 토큰으로 실어 준다.
+
+- 커서 디코딩(`CursorCodec`) → `DeviceCommandRepository.find_all` 조회 → 만료 판정 →
+  다음 페이지 토큰 조립.
+- 판정을 짓지 않는다 — 만료 여부는 `DeviceCommand.effective_status` 가 소유한다.
+"""
+
+from datetime import datetime
+from typing import Callable
+
+from app.common.clock import utc_now
+from app.common.error import DashboardErrorCode
+from app.common.pagination import CursorCodec
+from app.core.ports.repositories.store_scope import UNSET
+from app.core.application.device.result.command_log_result import CommandLogResult, CommandLogsPageResult
+from app.core.ports.repositories.device_command_repository import DeviceCommandRepository
+
+# 순서가 계약이다 — SQL 의 `ORDER BY created_at DESC, id DESC` 와 같은 순서로 적는다.
+COMMAND_LOGS_CURSOR = CursorCodec(
+    fields=("created_at", "id"),
+    temporal=("created_at",),
+    invalid=DashboardErrorCode.INVALID_DASHBOARD_LOG_CURSOR,
+)
+
+
+class GetCommandsLogsUsecase:
+    """매장의 명령 로그를 커서 페이지네이션으로 조회한다.
+
+    NOTE 만료는 **보여주기만** 하고 행은 안 바꾼다. 늦은 ACK 가 도착하면 `ACKED` 로
+    돌아갈 수 있어야 하기 때문이다. 실제로 행을 옮기는 `DeviceCommand.expire` 는 아직
+    부르는 데가 없다(만료 스윕 경로 없음 — 백로그).
+    """
+
+    def __init__(
+        self,
+        device_command_repository: DeviceCommandRepository,
+        clock: Callable[[], datetime] = utc_now,
+    ):
+        self.device_command_repository = device_command_repository
+        self.clock = clock
+
+    def execute(self, *, store_id: str, limit: int, cursor: str | None) -> CommandLogsPageResult:
+        """명령 로그 한 페이지와 다음 지점을 준다.
+
+        1. 커서 토큰을 정렬 키로 푼다 — 저장소는 토큰 형식을 모른다.
+        2. 저장소에서 `limit + 1` 건을 읽는다. 그 한 건이 "다음이 있다" 의 근거다.
+        3. 한 시각으로 만료를 판정해(`DeviceCommand.effective_status`) 화면 모양으로 옮긴다.
+        4. 더 볼 것이 있을 때만 다음 지점을 토큰으로 싣는다.
+
+        Args:
+            store_id: 매장. 경계는 저장소가 조인으로 건다.
+            limit: 한 페이지에 실을 최대 건수.
+            cursor: 직전 페이지가 준 `next_cursor`. 첫 페이지면 `None`.
+
+        Returns:
+            이 페이지의 항목과 다음 커서. 더 볼 것이 없으면 `next_cursor` 가 `None` 이다.
+
+        Raises:
+            AppException: 커서가 어긋나면 `INVALID_DASHBOARD_LOG_CURSOR`,
+                매장이 없으면 저장소가 도메인 에러를 던진다. 로그가 하나도 없는 것은
+                오류가 아니라 빈 목록이다.
+        """
+        # 1 토큰을 정렬 키로 푼다 — 저장소는 토큰 형식을 모른다.
+        # 커서가 없으면 술어를 안 건다 — `None` 은 SQL NULL 이라 뜻이 다르다(store_scope).
+        after = COMMAND_LOGS_CURSOR.decode_key(cursor) if cursor else UNSET
+
+        # 2 **한 개 더** 읽는다. 그래야 다음 페이지가 있는지 알 수 있다.
+        rows = self.device_command_repository.find_all(store_id=store_id, limit=limit + 1, after=after)
+        has_more = len(rows) > limit
+        page = rows[:limit]
+
+        # 3 한 시각으로 만료를 판정해 화면 모양으로 옮긴다. 항목마다 스스로 읽으면
+        #   같은 목록 안에서 만료 기준이 미세하게 갈린다.
+        now = self.clock()
+        return CommandLogsPageResult(
+            items=[CommandLogResult.of(command, now=now) for command in page],
+
+            # 4 더 볼 것이 있을 때만 지점을 싣는다 — 마지막 페이지에서 토큰을 주면
+            #    클라이언트가 빈 페이지를 한 번 더 받는다.
+            next_cursor=(
+                COMMAND_LOGS_CURSOR.encode(created_at=page[-1].created_at.isoformat(), id=str(page[-1].id))
+                if has_more and page
+                else None
+            ),
+        )

@@ -1,0 +1,1 @@
+{"status":200,"data":{"operating":{"hours":[{"days":[1,2,3,4,5],"open":"09:00","close":"22:00"}],"special_days":[{"date":"2026-07-15","kind":"closed","open":null,"close":null,"label":"정기휴무"}],"closed_on_holidays":true},"temperature":{"default_c":24.0,"peaks":[{"start":"12:00","end":"14:00","target_c":23.0}]}},"message":null}

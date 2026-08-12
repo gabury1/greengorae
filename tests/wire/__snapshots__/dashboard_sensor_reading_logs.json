@@ -1,0 +1,1 @@
+{"status":200,"data":{"items":[{"id":"019700aa-0000-7000-8000-0000000000a1","node_id":"019700aa-0000-7000-8000-000000000021","temperature_c":25.5,"humidity_percent":48.0,"measured_at":"2026-07-01T12:00:00+00:00","extra":{"lux":120.0}}],"next_cursor":null},"message":null}

@@ -645,16 +645,23 @@ Auth error code matrix:
 | `AUTH_TOKEN_EXPIRED` | 401 | access/refresh/join_store token 만료 |
 | `AUTH_PROVIDER_UNSUPPORTED` | 400 | 지원하지 않는 OAuth provider |
 | `PROVIDER_CREDENTIAL_INVALID` | 401 | provider credential 검증 실패 |
-| `AUTH_MEMBER_NOT_ALLOWED` | 403 | member suspended 또는 withdrawn |
-| `AUTH_MEMBER_ALREADY_HAS_STORE` | 409 | MVP 1명 1store 정책에서 이미 active membership이 있음 |
+| `MEMBER_NOT_ALLOWED` | 403 | member suspended 또는 withdrawn |
 | `AUTH_MEMBERSHIP_NOT_FOUND` | 403 | active membership 없음 |
-| `AUTH_STORE_NOT_ACTIVE` | 403 | store status가 ACTIVE 또는 ONBOARDING이 아님 |
-| `AUTH_INVITE_INVALID` | 400 | 초대코드 hash 매칭 실패 또는 형식 오류 |
-| `AUTH_INVITE_EXPIRED` | 400 | 초대코드 만료 |
-| `AUTH_INVITE_REVOKED` | 400 | 초대코드 revoked |
-| `AUTH_INVITE_ALREADY_USED` | 409 | 이미 사용된 초대코드 |
+| `STORE_NOT_ACTIVE` | 403 | store status가 ACTIVE 또는 ONBOARDING이 아님 |
+| `INVITE_INVALID` | 400 | 초대코드 hash 매칭 실패 또는 형식 오류 |
+| `INVITE_EXPIRED` | 400 | 초대코드 만료 |
+| `INVITE_REVOKED` | 400 | 초대코드 revoked |
+| `INVITE_ALREADY_USED` | 409 | 이미 사용된 초대코드 |
 | `AUTH_REFRESH_TOKEN_REVOKED` | 401 | refresh에서 revoked token 사용 |
 | `AUTH_CONFIG_NOT_READY` | 500 | JWT secret 또는 invite hash secret 미설정 |
+
+⚠️ **2026-08-06 에 이 표가 바뀌었다** — 위 이름들은 응답 `code` 값 그 자체다. 초대 4종은
+`AuthErrorCode` 에서 `MembershipErrorCode` 로 옮기며 `AUTH_` 접두를 걷었고
+(`INVITE_*`), `MEMBER_NOT_ALLOWED`·`STORE_NOT_ACTIVE` 는 `AuthErrorCode` 에 남되 접두만
+걷었다. 던지는 자리 0이던 `AUTH_MEMBER_ALREADY_HAS_STORE`(409) 는 카탈로그에서 걷혀
+이 표에서도 빠졌다 — 같은 유니크 위반은 이제 `MEMBERSHIP_CONFLICT`(409) 로 나가고,
+같은 매장 재합류는 애초에 충돌이 아니라 재활성(200)이 됐다. 정본은
+`app/common/error/errorcode/{auth,membership}_error_code.py` 다.
 
 완료 기준:
 

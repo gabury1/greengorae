@@ -24,7 +24,7 @@ tempio-server는 매장 에어컨 온도 최적화(서늘/그린고래)의 **백
  │                                                                            │
  │  inbound adapters          application/domain            outbound adapters │
  │  ┌─────────────────┐      ┌──────────────────┐      ┌───────────────────┐  │
- │  │ mqtt_subscriber  │────>│ ReportService     │────>│ postgres_repo      │  │
+ │  │ mqtt_subscriber  │────>│ ReportService     │────>│ telemetry_repo     │  │
  │  │ auth_router      │     │ CommandService    │     │ (raw SQL)          │  │
  │  │ mobile_router    │────>│ usecase ~54개     │────>│ mqtt_publisher     │  │
  │  │ dashboard_router │     │                   │     │ jwt/supabase/oauth │  │
@@ -58,7 +58,7 @@ HTTP 외의 입력은 **MQTT subscriber**(`app/core/adapters/inbound/mqtt_subscr
 
 **① 제어 알고리즘 교체.** 제어 두뇌는 갈아끼우는 게 전제다. 실제로 QP 기반 엔진과 규칙 기반 엔진(+병렬 실험 구현) 세 벌이 같은 `run_cycle(store_id, *, now)` 계약 위에서 오갔다. 판단 로직이 라우터·DB에 눌어붙어 있었다면 이 교체는 불가능했다. 그 세 벌은 TG-222에서 전부 삭제됐지만(§4), 판단이 도메인 서비스로 분리돼 있었기 때문에 **판정 순수함수만 재작성 자산으로 보존**하고 상태저장·오케스트레이션만 걷어내는 정리가 가능했다 — 포트-어댑터 분리가 "삭제도 쉽게" 만든 사례다.
 
-**② 하드웨어 없이 테스트.** 허브는 매장에 있다. `MqttSubscriber`는 "받아서 파싱해 콜백에 넘기기"까지만 하고, 저장·비즈니스 로직은 콜백 너머에 있다(`mqtt_subscriber.py:23-25` 모듈 docstring, 콜백 배선은 `app/common/container.py:235-240`). 덕분에 메시지 라우팅은 MQTT 연결 없이 단위 테스트가 되고(`mqtt_subscriber.py:104-106`), 유즈케이스는 fake repo로 테스트한다. 테스트가 unit ~600개 / integration 131개(DB 필요, `tests/integration/` 16파일)로 유지되는 기반이다.
+**② 하드웨어 없이 테스트.** 허브는 매장에 있다. `MqttSubscriber`는 "받아서 파싱해 콜백에 넘기기"까지만 하고, 저장·비즈니스 로직은 콜백 너머에 있다(`mqtt_subscriber.py:23-25` 모듈 docstring, 콜백 배선은 `app/common/container.py:235-240`). 덕분에 메시지 라우팅은 MQTT 연결 없이 단위 테스트가 되고(`mqtt_subscriber.py:104-106`), 유즈케이스는 fake repo로 테스트한다. 테스트가 unit ~600개 / integration 108개(DB 필요, `tests/integration/` 14파일 — 2026-07-22 실측)로 유지되는 기반이다.
 
 **③ 조립 지점이 한 곳.** 객체 그래프는 전부 `app/common/container.py`의 `build_app_container()`(185행~)에서 조립되고, `app/main.py:30-31`이 `app.state.container`에 싣는다. 라우터는 `app/common/dependencies.py:77-78`의 `get_container()`로 꺼내 쓴다. "이 유즈케이스에 뭐가 주입되는지"를 알고 싶으면 container.py 한 파일만 보면 된다. dev/prod 스위치(대시보드 인증 verifier 택1, controller state 백엔드 택1 — `container.py:226-230, 242-247`)도 전부 여기서 갈린다.
 
@@ -78,11 +78,11 @@ HTTP 외의 입력은 **MQTT subscriber**(`app/core/adapters/inbound/mqtt_subscr
       토픽 가운데 세그먼트 = hub_id (payload 아님, :113-120)
       JSON "type" 필드로 3분기: hub_status / cmd_ack / 센서 report (:134, :164, :191)
   → report_callback = ReportService.process_report   (배선: common/container.py:235)
-  → ReportService.process_report          (domain/services/report_service.py:22)
+  → ReportService.process_report          (domain/services/device/report_service.py:22)
       1. 허브/노드 자동등록 upsert (없으면 생성, 있으면 last_seen 갱신)
       2. runtime.sensor_reports 저장 (수신 원본)
       3. public.sensor_readings 저장 (대시보드·알고리즘이 읽는 도메인 테이블)
-  → PostgresRepository                    (adapters/outbound/postgres_repo.py)
+  → PostgresTelemetryRepository            (adapters/outbound/persistence/postgres_telemetry_repository.py)
 ```
 
 여기 박힌 결정들:
@@ -92,7 +92,7 @@ HTTP 외의 입력은 **MQTT subscriber**(`app/core/adapters/inbound/mqtt_subscr
 - **동기 콜백은 `asyncio.to_thread`로.** DB 저장은 동기(blocking)라 이벤트 루프를 막지 않게 스레드로 넘긴다 (`mqtt_subscriber.py:151-156, 172-178, 195-198`).
 - **메시지 1건 실패가 루프를 못 죽인다.** `_handle_message`가 예외를 전부 흡수하고 Loki `event=mqtt_message_error`로 남긴다 (`mqtt_subscriber.py:199-212`). 브로커 연결이 끊기면 5초 백오프 후 재접속 (`:91-99`). clean session이라 끊긴 동안의 QoS0 report는 유실되는데, report는 "최신값만 의미 있는" 데이터라 의도적으로 감수한 트레이드오프다 (`:86-90`).
 - **자동등록(upsert).** 매장 설치 시 허브를 미리 등록 안 해도 첫 report에 DB 레코드가 생긴다. 설치 절차를 단순하게 만들기 위한 선택.
-- **raw SQL, ORM 없음.** `postgres_repo.py:10`의 `create_engine` + `text()`. 스키마는 Alembic 리비전 15개(`migrations/versions/`)로 관리하고 테이블은 24개. 조회가 대시보드용 집계·조인 위주라 ORM 추상화보다 SQL을 그대로 보는 쪽이 디버깅이 빨랐다. 수신 원본(`runtime` 스키마)과 도메인 테이블(`public`)을 분리해서, 파싱·매핑이 실패해도 원본은 남는다.
+- **raw SQL, ORM 없음.** `container.py`가 만든 단일 엔진 + 저장소들의 `text()`. 스키마는 Alembic 리비전 15개(`migrations/versions/`)로 관리하고 테이블은 24개. 조회가 대시보드용 집계·조인 위주라 ORM 추상화보다 SQL을 그대로 보는 쪽이 디버깅이 빨랐다. 수신 원본(`runtime` 스키마)과 도메인 테이블(`public`)을 분리해서, 파싱·매핑이 실패해도 원본은 남는다.
 
 ### 3.2 수동 제어: 대시보드 클릭 → IR 발행
 
@@ -105,7 +105,7 @@ POST /api/v1/dashboard/... (manual control)
       2. 요청 검증: power/mode/fan/swing/온도 화이트리스트 (:86-97)
       3. DB에 제어요청 레코드 먼저 생성 (감사 추적, :35-40)
       4. Command(type="IR_SEND", target=ir_node_mac) 빌드 (:59-63)
-  → CommandService.send_command           (domain/services/command_service.py:43)
+  → CommandService.send_command           (domain/services/device/command_service.py:43)
       cmd_id 채번 → CommandLog DB 저장 → MQTT 발행
   → MqttPublisher → "tempio/<hub_mac>/commands"   (common/constants.py:2)
   → (나중에) 허브가 cmd_ack 발행 → subscriber 분기 2 → CommandService.process_ack (:66)
@@ -172,13 +172,22 @@ TG-222 리팩토링이 존재하는 이유다. 새로 합류했다면 "왜 이�
 
 ### 6.2 God 파일 두 개
 
-- **`adapters/outbound/postgres_repo.py` — 1,640 LOC.** `SensorRepository` 단일 포트(`app/core/ports/repository.py:25`, 추상 메서드 33개)가 센서 저장·mobile 홈·dashboard 집계·수동제어·스케줄까지 전부 물고 있다. 포트가 크니 fake도 크고, 어떤 유즈케이스가 실제로 뭘 쓰는지 시그니처만으로 알 수 없다. 후발 기능들은 이미 분리된 repo를 쓰기 시작했고(`postgres_device_repository.py`, `postgres_work_order_repository.py` 등 outbound에 12개+), 기존 덩어리를 같은 방식으로 쪼개는 게 남은 일이다.
+- ~~**`adapters/outbound/persistence/postgres_repo.py` — God 저장소.**~~ → **✅ 2026-07-27 해체 완료. 그 파일은 이제 없다.**
+  마지막까지 `SensorRepository` 포트가 센서 저장·명령 로그·dashboard 조회 로그·수동제어를 함께 물고 있었다. 포트가 크니 fake도 크고, 어떤 유즈케이스가 실제로 뭘 쓰는지 시그니처만으로 알 수 없었다.
+  - **telemetry** (`sensor_readings`·`runtime.sensor_reports`·`runtime.command_logs`) → `TelemetryRepository` / `PostgresTelemetryRepository`
+  - **명령·수동제어** (`device_commands`·`dashboard_ac_control_requests` 중심 6메서드) → `DeviceCommandRepository` / `PostgresDeviceCommandRepository`
+  - `record_rule_device_command` — 호출자 0(자동제어 루프 철거로 소멸)이라 **삭제**
+  - 남은 `verify_ready` 하나는 저장소가 아니라 **전역 스키마 점검 프로브**라 `postgres_schema_readiness.py`(`PostgresSchemaReadiness`)로 개명. `container`가 다른 저장소를 만들기 전에 fail-fast로 돌린다
+  - `SensorRepository` 포트는 추상 메서드가 전부 재배치돼 **삭제**
+  이전에 떼어낸 계약들: 매장(stores)은 `StoreRepository`, 존별 온도는 `ControlZoneRepository`, 절감 추정 입력은 `InsightsRepository`, 쾌적 피드백 저장과 최근 이벤트 원천 조회는 `FeedbackRepository`(각각 `Postgres*Repository` 어댑터).
+  ⚠️ 위 옛 서술의 수치("663 LOC", "추상 메서드 14개")는 **해체 전에도 이미 틀렸었다** — 실측 시 CRUD가 접근하는 distinct 테이블은 10이었고, 문서의 14/11은 `verify_ready()`의 스키마 점검 문자열 목록까지 세어 부풀려진 값이었다.
+  🔒 재발 방지: `pyproject.toml`의 「Postgres 저장소 어댑터는 서로 무관하다 (파일 단위)」 계약이 저장소끼리의 직접 import를 막고, `test_orm_conventions.py::test_persistence_repository_contract_nodes_match_files`가 **계약 노드 목록과 실제 파일 목록의 드리프트**를 잡는다(저장소를 신설하고 노드에 안 넣으면 빨개진다).
 - **`adapters/inbound/dashboard_router.py` — 1,008 LOC, 43라우트.** 매장·에어컨·허브·유저·멤버십·작업지시·스케줄·제어가 한 파일이다. 도메인별 서브라우터로 분리 대상.
 
 ### 6.3 레이어 경계 위반
 
 - `application/dashboard/create_store_usecase.py:3-4`와 `application/dashboard/manage_override_usecase.py:22`가 `adapters/inbound/dto`를 import한다 — **application→inbound 역의존**. 유즈케이스가 HTTP 요청 DTO 타입을 알아버려서, 그 유즈케이스를 스케줄러나 CLI에서 재사용하려면 HTTP DTO를 만들어 넘겨야 하는 모순이 생긴다. 입력 모델을 application 쪽에 정의하고 라우터가 변환해 넘기는 게 원칙.
-- `domain/services/command_service.py:18-20` — 도메인 서비스가 repo와 MQTT publisher를 **직접** 보유한다. 포트 타입이긴 하지만 "도메인 서비스가 I/O를 오케스트레이션"하는 것 자체가 application 책임과 섞인 상태다. 동작은 문제없으나 레이어 정의가 흐려지는 지점.
+- `domain/services/device/command_service.py:18-20` — 도메인 서비스가 repo와 MQTT publisher를 **직접** 보유한다. 포트 타입이긴 하지만 "도메인 서비스가 I/O를 오케스트레이션"하는 것 자체가 application 책임과 섞인 상태다. 동작은 문제없으나 레이어 정의가 흐려지는 지점.
 
 ### 6.4 병렬 구현 혼재 — ✅ 해소됨 (TG-222)
 
@@ -191,7 +200,7 @@ TG-222 리팩토링이 존재하는 이유다. 새로 합류했다면 "왜 이�
 | qp/probe/자동제어 스케줄러/junhy 전체 | ✅ 삭제 완료 (§4) — rule 판정 순수함수만 재작성 자산으로 보존 |
 | junhy_* 병렬 구현 | ✅ 삭제 완료 (§6.4) |
 | 위임-only 래퍼 | 남음 — 순수 위임 통폐합 |
-| `postgres_repo.py` 1,640 LOC | 남음 — 도메인별 repo 분리 (기존 분리 repo 패턴 따라) |
+| ~~`postgres_repo.py` God 저장소~~ | ✅ **해체 완료 (2026-07-27)** — telemetry·명령 저장소로 분리, 남은 스키마 프로브는 개명, `SensorRepository` 포트 삭제 |
 | `dashboard_router.py` 43라우트 | 남음 — 도메인별 서브라우터 분리 |
 | application→inbound DTO 역의존 | 남음 — 입력 모델을 application으로 이동 |
 

@@ -1,0 +1,150 @@
+"""wire 스냅샷 커버리지 가드.
+
+`tests/wire/`의 나머지 파일들이 아래 60개 엔드포인트를 **전부** 박제하고 있다
+(2026-07-27 계측 확인: 61/61 — control/overrides 3종은 「사용처 0 경로 정리」
+작업 R로 철거되어 64에서 줄었다). 이 테스트는 그 사실을 유지시키는 래칫이다 —
+라우터에 엔드포인트를 추가·삭제·경로변경 하면 여기서 먼저 빨개지고, 그때
+`tests/wire/test_wire_<도메인>.py`에 스냅샷을 같이 추가하라는 신호가 된다.
+
+경로 목록만 검사한다(응답 본문은 각 test_wire_* 파일의 스냅샷이 본다).
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.routing import APIRoute
+
+from app.core.adapters.inbound.api_v1_router import api_v1_router
+
+# 스냅샷이 덮고 있는 wire 표면 전체. 정렬 상태 유지.
+EXPECTED_ROUTES = [
+    "DELETE /api/v1/dashboard/stores/{store_id}/aircons/{aircon_id}",
+    "DELETE /api/v1/dashboard/stores/{store_id}/aircons/{aircon_id}/nodes/{node_id}",
+    "DELETE /api/v1/dashboard/stores/{store_id}/hubs/{hub_id}",
+    "DELETE /api/v1/dashboard/stores/{store_id}/invitations",
+    "DELETE /api/v1/dashboard/users/{member_id}",
+    "DELETE /api/v1/dashboard/users/{member_id}/memberships/{membership_id}",
+    "GET /api/v1/auth/me",
+    "GET /api/v1/dashboard/hubs/unregistered",
+    "GET /api/v1/dashboard/stores",
+    "GET /api/v1/dashboard/stores/{store_id}",
+    "GET /api/v1/dashboard/stores/{store_id}/aircons",
+    "GET /api/v1/dashboard/stores/{store_id}/aircons/{aircon_id}",
+    "GET /api/v1/dashboard/stores/{store_id}/commands",
+    "GET /api/v1/dashboard/stores/{store_id}/control",
+    "GET /api/v1/dashboard/stores/{store_id}/hubs",
+    "GET /api/v1/dashboard/stores/{store_id}/hubs/{hub_id}",
+    "GET /api/v1/dashboard/stores/{store_id}/nodes/unassigned",
+    "GET /api/v1/dashboard/stores/{store_id}/readings",
+    "GET /api/v1/dashboard/stores/{store_id}/schedule",
+    "GET /api/v1/dashboard/users",
+    "GET /api/v1/dashboard/users/{member_id}",
+    "GET /api/v1/dashboard/users/{member_id}/memberships",
+    "GET /api/v1/dashboard/work-orders",
+    "GET /api/v1/dashboard/work-orders/{work_order_id}",
+    "GET /api/v1/devices/hubs/{hub_id}/commands",
+    "GET /api/v1/devices/protocols",
+    "GET /api/v1/mobile/home",
+    "GET /api/v1/mobile/recent-events",
+    "GET /api/v1/mobile/settings",
+    "PATCH /api/v1/dashboard/stores/{store_id}/aircons/{aircon_id}",
+    "PATCH /api/v1/dashboard/stores/{store_id}/aircons/{aircon_id}/nodes",
+    "PATCH /api/v1/dashboard/users/{member_id}",
+    "PATCH /api/v1/dashboard/users/{member_id}/memberships/{membership_id}",
+    "POST /api/v1/auth/dev-token",
+    "POST /api/v1/auth/join-store",
+    "POST /api/v1/auth/logout",
+    "POST /api/v1/auth/refresh",
+    "POST /api/v1/auth/social-login",
+    "POST /api/v1/dashboard/stores",
+    "POST /api/v1/dashboard/stores/{store_id}/aircons",
+    "POST /api/v1/dashboard/stores/{store_id}/commands",
+    "POST /api/v1/dashboard/stores/{store_id}/hubs",
+    "POST /api/v1/dashboard/stores/{store_id}/invitations",
+    "POST /api/v1/dashboard/stores/{store_id}/work-orders",
+    "POST /api/v1/dashboard/users",
+    "POST /api/v1/dashboard/users/{member_id}/memberships",
+    "POST /api/v1/dashboard/work-orders/{work_order_id}/cancel",
+    "POST /api/v1/dashboard/work-orders/{work_order_id}/complete",
+    "POST /api/v1/devices/hubs/{hub_id}/command",
+    "POST /api/v1/devices/hubs/{hub_id}/nodes/{mac_address}/reset",
+    "POST /api/v1/devices/hubs/{hub_id}/nodes/{mac_address}/set-interval",
+    "POST /api/v1/devices/hubs/{hub_id}/nodes/{mac_address}/set-protocol",
+    "POST /api/v1/devices/hubs/{hub_id}/reset",
+    "POST /api/v1/devices/hubs/{hub_id}/status",
+    "POST /api/v1/devices/hubs/{hub_id}/test",
+    "POST /api/v1/mobile/feedback",
+    "PUT /api/v1/dashboard/stores/{store_id}/owner",
+    "PUT /api/v1/dashboard/stores/{store_id}/schedule",
+    "PUT /api/v1/mobile/settings/business-hours",
+    "PUT /api/v1/mobile/settings/temperature-range",
+]
+
+
+def _actual_routes() -> list[str]:
+    app = FastAPI()
+    app.include_router(api_v1_router)
+    return sorted(
+        f"{method} {route.path}"
+        for route in app.routes
+        if isinstance(route, APIRoute)
+        for method in route.methods
+    )
+
+
+def test_wire_snapshots_cover_every_api_v1_route():
+    actual = _actual_routes()
+    added = sorted(set(actual) - set(EXPECTED_ROUTES))
+    removed = sorted(set(EXPECTED_ROUTES) - set(actual))
+
+    assert not added, (
+        "wire 스냅샷 없는 새 엔드포인트: "
+        + ", ".join(added)
+        + " — tests/wire/test_wire_<도메인>.py에 스냅샷을 추가하고 이 목록을 갱신하라."
+    )
+    assert not removed, "사라진 엔드포인트: " + ", ".join(removed) + " — 스냅샷과 이 목록을 함께 지워라."
+
+
+def test_wire_route_count_is_60():
+    # 목록 갱신을 잊고 개수만 바뀌는 경우를 위한 이중 확인.
+    # 2026-08-03 60 → 59: `GET /devices/reports` 를 걷었다(소비자 0, 백로그 I).
+    # 2026-08-04 59 → 60: `GET /devices/protocols` 를 냈다. 대시보드가 프록시 route 까지
+    #   갖춰 놓고 부르는데 서버에 짝이 없어 늘 404 였다(백로그 L).
+    assert len(_actual_routes()) == 60
+
+
+def test_no_orphan_or_missing_snapshot_files():
+    """스냅샷 **파일**과 `assert_wire` 호출이 1:1 인가.
+
+    위 두 테스트는 라우트 목록만 본다 — 그래서 **라우트가 닫혀도 그 스냅샷 파일은 남는다.**
+    실제로 그렇게 11일을 버틴 자리가 있었다: `POST /dashboard/users` 가 2026-07-28 에 501 로
+    닫히면서 테스트가 `assert_wire` 대신 상태코드 단언으로 바뀌었는데,
+    `dashboard_create_user.json`(200 + 회원 전체 페이로드)만 안 지워졌다. 아무도 안 읽으니
+    깨지지도 않았고, 지금 API 가 안 내는 응답을 계약처럼 보이게 두고 있었다.
+
+    `UPDATE_WIRE_SNAPSHOTS=1` 로 다시 구워도 안 밟히는 파일은 안 바뀌므로 그 방법으로도
+    안 걸린다. 여기서 파일 이름을 직접 센다.
+    """
+    snapshot_dir = Path(__file__).parent / "__snapshots__"
+    files = {p.stem for p in snapshot_dir.glob("*.json")}
+
+    used: set[str] = set()
+    for path in Path(__file__).parent.glob("test_wire_*.py"):
+        used |= set(re.findall(r'assert_wire\(\s*"([^"]+)"', path.read_text(encoding="utf-8")))
+
+    orphan = sorted(files - used)
+    missing = sorted(used - files)
+
+    assert not orphan, (
+        "아무도 안 읽는 스냅샷 파일: "
+        + ", ".join(orphan)
+        + " — 라우트가 닫혔거나 단언 방식이 바뀐 자리다. 파일을 지워라."
+    )
+    assert not missing, (
+        "파일 없는 assert_wire: "
+        + ", ".join(missing)
+        + " — UPDATE_WIRE_SNAPSHOTS=1 uv run pytest tests/wire 로 최초 기록하라."
+    )

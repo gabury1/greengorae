@@ -2,6 +2,11 @@
 
 앱→Loki 직접 push 파이프라인의 인프라 토대. 로그 1줄 = envelope+payload JSON.
 
+이 파일(패키지 파사드)의 책임: 로깅 하위 모듈(context·formatter·setup)의 핵심 심볼을
+단일 진입점으로 모아 재수출해 호출부의 import 경로를 안정화한다. 실제 구현은 하위 모듈에 있고
+여기서는 조립·노출만 한다. 주요 협력자는 setup(핸들러 부착·Loki listener), context(요청 ID 전파
+미들웨어), formatter(JSON 직렬화)이며 표준 logging 모듈 위에 얇게 얹혀 있다.
+
 사용:
     from app.common.config import Settings
     from app.common.logging import setup_logging, RequestIdMiddleware
@@ -35,6 +40,8 @@ from app.common.logging.setup import LoggingHandle, setup_logging
 
 def get_logger(name: str) -> logging.Logger:
     """logging.getLogger(name) 얇은 래퍼 — import 일관성용."""
+    # WHY: getLogger를 직접 부르는 대신 이 파사드를 거치게 해 호출부가 stdlib 대신
+    #      app.common.logging 하나만 바라보게 한다(향후 로거 구현 교체 시 여기만 손봄).
     return logging.getLogger(name)
 
 

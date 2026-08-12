@@ -13,10 +13,10 @@ from __future__ import annotations
 
 import pytest
 
-import app.core.adapters.outbound.mqtt_publisher as mqtt_publisher_module
+import app.core.adapters.outbound.messaging.mqtt_publisher as mqtt_publisher_module
 from app.common.error import AppException, InfraErrorCode
-from app.core.adapters.outbound.mqtt_publisher import MqttPublisher
-from app.core.ports.models import Command, CommandEnvelope
+from app.core.adapters.outbound.messaging.mqtt_publisher import MqttPublisher
+from app.core.ports.contracts.command import Command, CommandEnvelope
 
 
 class FakeMqttError(Exception):
@@ -72,7 +72,14 @@ def broker(monkeypatch) -> FakeBroker:
 def _envelope() -> CommandEnvelope:
     return CommandEnvelope(
         hub_id="AA:BB:CC:DD:EE:01",
-        commands=[Command(cmd_id=1, target="AA:BB:CC:DD:EE:02", type="IR_SEND", payload={"power": "ON"})],
+        commands=[
+            Command(
+                cmd_id=1,
+                target="AA:BB:CC:DD:EE:02",
+                type="IR_SEND",
+                payload={"power": "ON"},
+            )
+        ],
     )
 
 
