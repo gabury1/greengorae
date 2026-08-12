@@ -23,6 +23,9 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
+from app.core.adapters.outbound.persistence.repositories.postgres_device_repository import (
+    PostgresDeviceRepository,
+)
 from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository import PostgresHubRepository
 from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import PostgresNodeRepository
 from app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repository import (
@@ -38,8 +41,12 @@ from tests.integration.conftest import make_integration_engine, purge_devices, s
 
 from tests.integration.conftest import DB_URL
 
-HUB_MAC = "IT:PIPE:HUB:01"
-SENSOR_MAC = "IT:PIPE:SENS:01"
+# 🔴 **canonical 표기여야 한다.** 이 파일은 `announce` 게이트를 지나는 유일한 통합
+# 픽스처이고, 게이트는 MAC 을 `MacAddress` 값객체로 접어 대장을 조회한다 — `IT:PIPE:…`
+# 같은 임의 식별자는 그 값객체가 거부하므로 게이트에서 통째로 막힌다. 다른 통합 파일이
+# 쓰는 비-MAC 표기는 배치 줄을 raw SQL 로 직접 심어 게이트를 안 타는 자리들이다.
+HUB_MAC = "9E:1F:00:00:01:01"
+SENSOR_MAC = "9E:1F:00:00:01:02"
 # `runtime.command_logs.hub_id` 는 FK 가 없는 Text 라 위 허브와 별개로 둔다 —
 # 명령 로그 그물이 센서 픽스처의 생사에 묶이지 않게 한다.
 CMD_HUB_MAC = "IT:PIPE:HUB:CMD"
@@ -51,8 +58,9 @@ def engine():
     _cleanup(engine)
     # 물건이 먼저다 — 20260813_0001 이후 대장(`devices`)에 없는 MAC 은 배치 줄이 안 생긴다.
     # 이 파일은 `announce`(리포트 자동등록) 경로를 타므로, 그 경로가 만드는 두 MAC 을
-    # 대장에 미리 올려 둔다. 등록 안 된 MAC 을 **거부**하는 것은 S6 게이트의 몫이고
-    # 지금은 FK 가 그 자리를 대신한다.
+    # 대장에 미리 올려 둔다. 이제 그 거부는 FK 가 아니라 **게이트**가 앞에서 낸다
+    # (`DeviceAssignmentService._require_in_registry`) — 그 거부 갈래를 재는 곳은
+    # `test_announce_gate_db.py` 고, 여기는 **통과 갈래**(회귀 0)를 진다.
     with engine.begin() as conn:
         seed_devices(conn, (HUB_MAC, "HUB"), (SENSOR_MAC, "SENSOR_NODE"))
     yield engine
@@ -82,7 +90,9 @@ def test_report_flows_into_registration_and_public(engine):
     repo = PostgresTelemetryRepository(engine)
     session_factory = sessionmaker(engine)
     registration = DeviceAssignmentService(
-        PostgresHubRepository(session_factory), PostgresNodeRepository(session_factory)
+        PostgresHubRepository(session_factory),
+        PostgresNodeRepository(session_factory),
+        PostgresDeviceRepository(session_factory),
     )
     service = ReportService(telemetry_repository=repo, device_assignment=registration)
 
@@ -141,7 +151,9 @@ def _register_sensor_node(engine):
     ReportService(
         telemetry_repository=PostgresTelemetryRepository(engine),
         device_assignment=DeviceAssignmentService(
-            PostgresHubRepository(session_factory), PostgresNodeRepository(session_factory)
+            PostgresHubRepository(session_factory),
+            PostgresNodeRepository(session_factory),
+            PostgresDeviceRepository(session_factory),
         ),
     ).process_report(
         SensorReport(

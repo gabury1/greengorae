@@ -130,7 +130,10 @@ class MqttSubscriber:
             # 서버가 HUB_STATUS 명령을 내렸을 때 오는 요청-응답(pull)과,
             # 허브가 5분 주기로 자발 발행하는 heartbeat 두 경로가 있다.
             # 처리: Loki 로깅 + hub_status_callback 위임 → 허브 last_seen_at
-            # 갱신 (upsert라 미등록 허브도 자동 등록되어 터지지 않는다).
+            # 갱신. ⚠️ **대장(`devices`)에 없는 MAC 은 그 콜백이 거부한다** —
+            # 예전엔 upsert 라 미등록 허브가 자동 생성됐지만 이제 게이트가 앞에 선다.
+            # 거부는 아래 except 가 흡수하고(루프는 안 죽는다) 사유는 도메인 서비스가
+            # `device_announce_rejected` 로 남긴다.
             # 센서 리포트 경로(분기 3)와 별개로 허브 liveness를 추적한다 —
             # 노드가 하나도 안 붙은 허브도 heartbeat만으로 ONLINE 유지.
             if data.get("type") == "hub_status":

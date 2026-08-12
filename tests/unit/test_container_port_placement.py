@@ -41,6 +41,7 @@ from app.common.config import Settings
 from app.common.container import build_app_container
 from app.core.adapters.outbound.persistence.postgres_schema_readiness import PostgresSchemaReadiness
 from app.core.ports.repositories.aircon_repository import AirconRepository
+from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.node_repository import NodeRepository
 
@@ -158,4 +159,15 @@ def test_device_assignment_service_receives_the_right_ports(container):
     )
     _assert_exactly(
         registration.node_repository, NodeRepository, where="DeviceAssignmentService.node_repository"
+    )
+    # 대장 포트는 `announce` 게이트가 쓴다 — 잘못 꽂히면 게이트가 첫 리포트에서 죽고,
+    # 그 죽음도 `report_service` 가 삼켜 **등록된 기기까지 통째로 안 올라온다.**
+    #
+    # `_assert_exactly` 를 안 쓰는 이유: 그 함수의 배타성 축은 `ALL_DEVICE_PORTS`(배치
+    # 포트 셋)이고, 대장 포트는 그 축의 원소가 아니다 — 넣으면 세 배치 포트의 등식 판정이
+    # 함께 흔들린다. 여기서 실제로 막아야 하는 혼동(허브·노드 저장소를 이 자리에 꽂기)은
+    # 슬롯 집합이 갈려 있어(`create`·`delete` 유무) `isinstance` 만으로 걸린다.
+    assert isinstance(registration.device_repository, DeviceRepository), (
+        "DeviceAssignmentService.device_repository: "
+        f"{type(registration.device_repository).__name__} 이 DeviceRepository 를 만족하지 않는다"
     )

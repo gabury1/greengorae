@@ -62,6 +62,17 @@ class DeviceErrorCode(BaseErrorCode):
     # 409: 다른 물건이 이미 그 일련번호를 쓰고 있다. 저장 제약 `uq_devices_serial_no` 와
     # 짝이고, 판정은 수정 유즈케이스가 UPDATE 앞에서 진다.
     DEVICE_SERIAL_NO_TAKEN = (HTTPStatus.CONFLICT, "이미 다른 기기가 쓰고 있는 일련번호입니다")
+    # 404: 스스로 보고해 온 MAC 이 기기 대장(`devices`)에 없다 — `announce` 게이트의 거부다.
+    # **`DEVICE_NOT_FOUND` 를 재활용하지 않는다.** 글자로는 같은 사실(대장 줄이 없다)이지만
+    # 주어가 다르다 — 저쪽은 *사람이 지목한* 대장 줄이 없다는 말이고(수정·삭제 창구),
+    # 이쪽은 *기기가 스스로* 문을 두드렸는데 모르는 물건이라는 말이다. 둘을 한 코드로
+    # 접으면 "모르는 기기가 매장에 꽂혔다"를 로그·알림에서 셀 수 없게 된다.
+    DEVICE_NOT_REGISTERED = (HTTPStatus.NOT_FOUND, "대장에 등록되지 않은 기기입니다")
+    # 409: 폐기 표시(`devices.retired_at`)가 찍힌 물건이 다시 보고해 왔다. 존재만 보고
+    # 통과시키면 폐기한 기기가 전원만 꽂으면 조용히 살아난다(설계 결정 Q3).
+    # 대장에 줄은 **있으므로** 위 코드와 갈린다 — 사람이 할 다음 행동이 다르다
+    # (등록 vs 되살림).
+    DEVICE_RETIRED = (HTTPStatus.CONFLICT, "폐기된 기기입니다")
     # 409: 배치 줄(`hubs`/`nodes`)이 있는 물건을 지우거나 폐기하려 했다(설계 결정 Q3).
     # 폐기를 되돌릴 수 있게 만들어 놨는데(`DELETE /{mac}/retire`) 배치까지 지우면 그
     # 되돌림이 반쪽이 된다 — 오폭 한 번에 "어느 매장 어느 허브였나"가 사라진다.
