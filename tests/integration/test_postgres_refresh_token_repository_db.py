@@ -255,6 +255,30 @@ def test_issue_assembly_is_one_transaction_so_a_failed_insert_leaves_no_revocati
     assert _row(engine, TOKEN_A) == before, "INSERT 실패인데 선행 폐기가 커밋됐다"
 
 
+def test_replace_active_is_atomic_without_an_outer_unit_of_work(engine, repo):
+    """**운영 경로 모양이다 — `UnitOfWork` 없이 슬롯을 직접 부른다.**
+
+    발급 경로 넷(`social_login_usecase` · `dev_auth_token_usecase` · `join_store_usecase` ·
+    `refresh_token_usecase`)은 전부 UoW 밖에서 이 슬롯을 부른다. 그래서 위의 `_issue`
+    조립(`with uow:` 로 감싼)은 이 경로를 **원리적으로 못 잰다** — 감싸는 순간 안쪽 세 문장이
+    같은 세션에 합류하므로, 슬롯이 스스로 경계를 지는지는 재지지 않는다.
+
+    슬롯이 경계를 안 지면 폐기 UPDATE 가 먼저 커밋되고 INSERT 만 실패해서, 요청은 실패하는데
+    회원의 기존 refresh 세션만 끊긴다.
+    """
+    first_now = _now() - timedelta(days=1)
+    repo.replace_active(MEMBER_ID, _token(TOKEN_A, now=first_now), now=first_now)
+    before = _row(engine, TOKEN_A)
+    assert before["revoked_at"] is None  # 폐기 대상이 실제로 활성인지 먼저 확인
+
+    with pytest.raises(Exception):
+        # 같은 id 를 다시 발급 → 선행 폐기 UPDATE 는 성공하지만 INSERT 가 PK 위반이다
+        # (위 `test_issue_assembly_is_one_transaction_…` 과 같은 주입 방식).
+        repo.replace_active(MEMBER_ID, _token(TOKEN_A), now=_now())
+
+    assert _row(engine, TOKEN_A) == before, "INSERT 실패인데 선행 폐기가 커밋됐다"
+
+
 def test_issue_assembly_leaves_revoked_rows_alone(engine, repo, uow):
     """폐기는 삭제가 아니라 상태 전이다 — 걷기 필터가 `revoked_at IS NULL` 이어야 한다.
 
@@ -364,6 +388,28 @@ def test_rotate_assembly_of_an_already_revoked_token_raises_and_commits_nothing(
 
     assert exc_info.value.error_code == AuthErrorCode.AUTH_REFRESH_TOKEN_REVOKED
     assert _row(engine, TOKEN_C) is None, "실패한 회전의 새 행이 커밋됐다"
+
+
+def test_rotate_active_is_atomic_without_an_outer_unit_of_work(engine, repo):
+    """짝인 `replace_active` 와 같은 이유로 UoW 없이 잰다 — 회전도 운영 경로가 UoW 밖이다.
+
+    `refresh_token_usecase` docstring 이 *"트랜잭션을 열지 않는다. 폐기+삽입은 저장 불변식이라
+    `rotate_active` 가 진다"* 고 적어놨다. 그 주장을 여기서 잰다.
+
+    실패 지점이 위 재사용 거절 테스트와 다르다: 저쪽은 **폐기 단계**가 거절되므로 삽입이
+    아예 발행되지 않아, 슬롯이 경계를 안 져도 초록이 난다. 여기는 폐기가 성공한 **뒤** 삽입이
+    터지는 순서라, 두 문장이 한 경계 안에 있는지가 그대로 드러난다.
+    """
+    first_now = _now() - timedelta(days=1)
+    repo.replace_active(MEMBER_ID, _token(TOKEN_A, now=first_now), now=first_now)
+    before = _row(engine, TOKEN_A)
+    assert before["revoked_at"] is None
+
+    with pytest.raises(Exception):
+        # 새 토큰의 id 를 회전 대상과 같게 준다 → 폐기 UPDATE 성공 후 INSERT 가 PK 위반.
+        repo.rotate_active(TOKEN_A, _token(TOKEN_A), now=_now())
+
+    assert _row(engine, TOKEN_A) == before, "INSERT 실패인데 회전 폐기가 커밋됐다"
 
 
 def test_rotate_assembly_of_an_unknown_token_raises_token_invalid(repo, uow):
