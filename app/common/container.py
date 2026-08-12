@@ -38,6 +38,9 @@ from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import (
     SqlAlchemyUnitOfWork,
 )
 from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import PostgresAirconRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_device_repository import (
+    PostgresDeviceRepository,
+)
 from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository import PostgresHubRepository
 from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import PostgresNodeRepository
 from app.core.adapters.outbound.persistence.repositories.postgres_membership_repository import (
@@ -299,6 +302,15 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 노드는 노드 임계, 에어컨은 둘 다 안 쓴다(`to_aircon` 에 임계 인자가 없다).
     # 안 쓰는 인자를 넘기면 여기서 TypeError 로 터진다(PostgresStoreRepository 때 실제로 겪었다).
     aircon_repo = PostgresAirconRepository(session_factory)
+    # 물건(대장) 저장소 — 배치 저장소 셋(aircon·hub·node)과 달리 오프라인 임계를 안 받는다.
+    # `devices` 에 `last_seen_at` 이 없어 세우는 엔티티에 그 판정이 아예 없다.
+    # NOTE **아직 소비자가 없다.** 대장 창구(등록·목록·수정·삭제 유즈케이스)와
+    # `announce` 게이트가 다음 슬라이스에서 이것을 받는다. 그때까지 이 줄이 하는 일은
+    # "이 어댑터가 조립기의 단일 `sessionmaker` 로 실제로 세워진다"를 기동 시점에
+    # 확인시키는 것이다 — 배선을 창구와 같은 판에 미루면 그 판이 신설과 배선을 함께
+    # 지게 된다. `AppContainer` 필드가 아닌 것은 이 레포에서 저장소가 전부 지역변수로만
+    # 살고 유즈케이스·도메인 서비스에 주입된 뒤 사라지기 때문이다.
+    device_repo = PostgresDeviceRepository(session_factory)  # noqa: F841
     hub_repo = PostgresHubRepository(
         session_factory,
         hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
