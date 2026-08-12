@@ -28,8 +28,11 @@ class FakeSession:
 
     def __init__(self) -> None:
         self.committed = False
+        self.rolled_back = False
         self.closed = False
         self.exc_type: type[BaseException] | None = None
+        # 실물 `Session.info` — 경계가 깊이와 rollback-only 딱지를 여기 둔다.
+        self.info: dict[str, object] = {}
 
     def __enter__(self) -> "FakeSession":
         return self
@@ -41,6 +44,9 @@ class FakeSession:
 
     def commit(self) -> None:
         self.committed = True
+
+    def rollback(self) -> None:
+        self.rolled_back = True
 
 
 class FakeSessionFactory:

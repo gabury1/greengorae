@@ -34,18 +34,9 @@
 않는다). R 슬롯 중 `find_all` 만 `read_tx()` 인 이유는 그 슬롯 docstring 에 있다.
 
 조립 슬롯(`replace_active`·`rotate_active`)은 그 규칙의 **예외**다: 경계를 한 번만 열고
-그 `Session` 을 `update`·`create` 에 `session=` 으로 물려준다. 그냥 부르면 둘이 각자 경계를
-열어 **따로 커밋하고**, 그러면 폐기와 삽입이 갈려 INSERT 실패가 "선행 토큰은 폐기됐는데 새
-토큰은 없는" 로그아웃으로 남는다. 합류가 저절로 안 되는 이유: `write_tx` 는 주변 세션이
-있으면 얹히지만 **자기가 만든 세션은 `_ambient_session` 에 올리지 않는다**(세우는 것은
-`SqlAlchemyUnitOfWork` 뿐이다) — 즉 자기 밑으로 경계를 전파하지 못한다. 그리고 운영
-호출부는 `UnitOfWork` 밖이라 그 합류를 기대할 수도 없다.
-
-그래서 그 둘은 `session: Optional[Session] = None` 을 받는다 — **포트에는 없는 인자다**
-(`Session` 은 SQLAlchemy 타입이라 포트에 얹으면 코어로 샌다). 받으면 그 경계에 얹히고
-커밋하지 않으며, 안 받으면 종전대로 자기 경계를 연다. 그 분기는 `_boundary()` 한 곳이 진다.
-`find_all` 은 그 인자를 안 받는다 — 이유는 그 슬롯 docstring 의 NOTE 에 있다(후보 선정이라
-합류가 필요 없고, 그 슬롯의 키워드 인자는 규약상 필터 어휘 전용이다).
+그 안에서 형제 슬롯을 부른다. 안쪽 슬롯들은 `write_tx` 가 전파한 그 경계에 합류하므로
+자기 세션을 열지도, 커밋하지도 않는다 — 그래서 폐기(U)와 삽입(C)이 한 원자가 된다.
+INSERT 가 실패하면 선행 폐기도 함께 되감긴다.
 
 NOTE **`refresh_tokens` 의 시각 두 컬럼은 앱 시계다**(clock 규약 §4 판정 (a)(b)(c) 전부
 통과). `created_at` 은 C 가 엔티티의 발급 시각을 그대로 넣고, `revoked_at` 은 U 가 `mutate`
@@ -54,7 +45,6 @@ NOTE **`refresh_tokens` 의 시각 두 컬럼은 앱 시계다**(clock 규약 §
 `tests/unit/test_clock_injection_convention.py` 의 `_TIMESTAMP_WRITERS` 다.
 """
 
-from contextlib import AbstractContextManager, nullcontext
 from datetime import datetime
 from collections.abc import Callable
 from typing import Optional
@@ -102,21 +92,6 @@ class PostgresRefreshTokenRepository:
         """
         return RefreshToken(**row)
 
-    def _boundary(
-        self,
-        session: Optional[Session],
-        opener: Callable[[sessionmaker[Session]], AbstractContextManager[Session]],
-    ) -> AbstractContextManager[Session]:
-        """조립이 넘긴 세션이 있으면 **그 경계에 얹히고**, 없으면 `opener` 로 자기 경계를 연다.
-
-        얹히는 쪽은 `nullcontext` 다 — 커밋도 close 도 하지 않는다. 그 둘은 경계를 연 쪽,
-        즉 조립 슬롯의 `write_tx` 가 진다. `opener` 를 인자로 받는 이유는 쓰기 슬롯과 읽기
-        슬롯이 각각 `write_tx`·`read_tx` 를 써야 하기 때문이다(모듈 docstring).
-        """
-        if session is not None:
-            return nullcontext(session)
-        return opener(self.session_factory)
-
     def ensure_dev_membership_context(self) -> SessionContextView:
         """DEVELOPMENT TEST ONLY. Remove this dev seed path before production deployment.
 
@@ -147,18 +122,17 @@ class PostgresRefreshTokenRepository:
         폐기는 엔티티 전이를 탄다(`RefreshToken.revoke` 의 멱등 가드) — `.values(revoked_at=…)`
         를 직접 발행하면 그 가드를 SQL 술어로 복제하게 된다.
 
-        NOTE **원자성은 세션을 물려주는 것이 진다.** `write_tx` 를 한 번만 열고 그 세션을
-        세 슬롯에 `session=` 으로 넘긴다. 그 인자를 빼면 셋이 각자 경계를 열어 따로 커밋하고,
-        INSERT 실패가 "선행 토큰은 폐기됐는데 새 토큰은 없는" 로그아웃으로 남는다. 왜 합류가
-        저절로 안 되는지는 모듈 docstring 에 있다.
+        NOTE **원자성은 `write_tx` 의 경계 전파가 진다.** 여기서 경계를 한 번 열면 안쪽
+        세 슬롯이 그 세션에 합류해 자기 커밋을 하지 않는다. 전파가 없으면 셋이 각자 커밋하고,
+        INSERT 실패가 "선행 토큰은 폐기됐는데 새 토큰은 없는" 로그아웃으로 남는다.
 
-        `write_tx` 는 주변 트랜잭션이 있으면 합류하므로, 이 슬롯이 경계를 **만들지** 여부는
-        부르는 쪽 사정이다 — 없으면 여기가 경계고, 있으면 그 안의 한 구간이다.
+        `write_tx` 는 주변 트랜잭션이 있으면 그쪽에 합류하므로, 이 슬롯이 경계를 **만들지**
+        여부는 부르는 쪽 사정이다 — 없으면 여기가 경계고, 있으면 그 안의 한 구간이다.
         """
-        with write_tx(self.session_factory) as session:
+        with write_tx(self.session_factory):
             for prior in self.find_all(member_id=member_id, revoked_at=None):
-                self.update(prior.id, lambda entity: entity.revoke(now=now), session=session)
-            return self.create(token, session=session)
+                self.update(prior.id, lambda entity: entity.revoke(now=now))
+            return self.create(token)
 
     def rotate_active(self, old_token_id: UUID, token: RefreshToken, *, now: datetime) -> RefreshToken:
         """계약은 포트에 있다. 여기서는 두 문장을 **한 경계 안에** 둔다는 것만 적는다.
@@ -167,21 +141,20 @@ class PostgresRefreshTokenRepository:
         폐기된 행을 만나면 그 자리에서 던진다. 그 예외가 **이 슬롯이 연 경계**를 되감으므로
         새 행은 커밋되지 않는다. 그것이 재사용 거절의 값이다.
 
-        세션을 물려주는 이유는 `replace_active` 의 NOTE 에 있다 — 이쪽은 폐기가 성공한
-        **뒤** 삽입이 터지는 순서가 있어 그 대가가 그대로 드러난다.
+        경계를 여기서 한 번만 여는 이유는 `replace_active` 의 NOTE 에 있다 — 이쪽은 폐기가
+        성공한 **뒤** 삽입이 터지는 순서가 있어 그 대가가 그대로 드러난다.
         """
-        with write_tx(self.session_factory) as session:
-            self.update(old_token_id, lambda entity: entity.revoke_for_rotation(now=now), session=session)
-            return self.create(token, session=session)
+        with write_tx(self.session_factory):
+            self.update(old_token_id, lambda entity: entity.revoke_for_rotation(now=now))
+            return self.create(token)
 
-    def create(self, token: RefreshToken, *, session: Optional[Session] = None) -> RefreshToken:
+    def create(self, token: RefreshToken) -> RefreshToken:
         """새 토큰 행 INSERT + RETURNING → 그 행으로 재구성.
 
         **선행 폐기 UPDATE 가 여기 없다** — 그 판정은 엔티티 전이가 지고
         (`RefreshToken.revoke` / `.revoke_for_rotation`), 폐기와 이 INSERT 를 한 경계에 두는
-        것은 조립 슬롯(`replace_active`·`rotate_active`)이 `session=` 으로 진다.
-
-        `session=` 은 포트에 없는 인자다 — 근거는 모듈 docstring 에 있다.
+        것은 조립 슬롯(`replace_active`·`rotate_active`)이 진다 — 이 슬롯은 그 안에서 불리면
+        `write_tx` 를 거쳐 그 경계에 합류한다.
 
         `.values()` 는 `refresh_tokens` 의 컬럼을 **전부** 적는다 — DB 가 정하는 컬럼이
         없다는 뜻이다. `created_at` 은 `server_default now()` 가 붙어 있지만 여기서 앱 시계
@@ -193,9 +166,9 @@ class PostgresRefreshTokenRepository:
         행을 넣는 경로(psql·수동 시드)가 생기면 그때 필요하다.
         """
         tokens = RefreshTokenRow.__table__
-        with self._boundary(session, write_tx) as active:
+        with write_tx(self.session_factory) as session:
             row = (
-                active.execute(
+                session.execute(
                     insert(tokens)
                     .values(
                         id=token.id,
@@ -260,13 +233,8 @@ class PostgresRefreshTokenRepository:
         i18·i19 다. 형제 슬롯 `find` 는 합류하지 않는다 — 재발급 유스케이스가 UoW 밖에서
         부른다.
 
-        NOTE **발급 조립(`replace_active`)은 이 슬롯을 자기 경계 안에서 부르지만 합류시키지
-        않는다** — 형제 `create`·`update` 와 달리 `session=` 을 받지 않는다. 이 읽기는 폐기
-        **후보**를 고르는 것이고, "회원당 활성 하나"를 실제로 지는 것은 부분 유니크 인덱스다
-        (아래 술어 주석). 읽기와 쓰기 사이에 남이 활성 토큰을 끼워 넣으면 이 슬롯이 그것을
-        놓치지만, 그때는 INSERT 가 그 인덱스에 걸려 조립 전체가 롤백된다 — 조용히 틀리지
-        않는다. 커넥션도 둘이 되지 않는다: 이 호출이 조립의 첫 문장이라 조립의 세션이 아직
-        커넥션을 안 쥐었다(위 계산과 같은 자리다).
+        발급 조립(`replace_active`)도 이 슬롯으로 폐기 대상을 고른다 — `read_tx` 라 그
+        경계에 합류하고, 잠근 뒤 갱신하기까지가 한 트랜잭션이 된다.
         """
         # 3어휘 규약(`store_scope.py`): `UNSET` = 술어 없음, `None` = `IS NULL`.
         # 경계는 `member_id` 다 — 이 테이블에 매장 컬럼이 없다(포트 docstring).
@@ -289,22 +257,16 @@ class PostgresRefreshTokenRepository:
     # U                                                                    #
     # ------------------------------------------------------------------ #
 
-    def update(
-        self,
-        token_id: UUID,
-        mutate: Callable[[RefreshToken], None],
-        *,
-        session: Optional[Session] = None,
-    ) -> RefreshToken:
-        """NOTE 조립이 `session=` 을 넘기는 이유가 (1)의 락에도 있다 — 이 슬롯이 자기 경계를
-        열면 그 락이 경계와 함께 풀려, 폐기와 뒤이은 삽입 사이에 남이 끼어들 창이 생긴다.
+    def update(self, token_id: UUID, mutate: Callable[[RefreshToken], None]) -> RefreshToken:
+        """NOTE 조립이 경계를 하나만 여는 이유가 (1)의 락에도 있다 — 이 슬롯이 자기 경계를
+        열면 그 락이 그 경계와 함께 풀려, 폐기와 뒤이은 삽입 사이에 남이 끼어들 창이 생긴다.
         """
         tokens = RefreshTokenRow.__table__
-        with self._boundary(session, write_tx) as active:
+        with write_tx(self.session_factory) as session:
             # (1) 대상 행을 잠근다. 매장 경계 arm 은 없다 — 이 테이블에 그 컬럼이 없고,
             #     refresh token 은 매장에 안 매달린다(설계문서 규칙 4).
             locked = (
-                active.execute(select(tokens).where(tokens.c.id == token_id).with_for_update())
+                session.execute(select(tokens).where(tokens.c.id == token_id).with_for_update())
                 .mappings()
                 .one_or_none()
             )
@@ -337,7 +299,7 @@ class PostgresRefreshTokenRepository:
             #     `func.now()` 로 예외 처리하는 자리가 여기엔 아예 없고, 네 컬럼 전부
             #     엔티티 값이다.
             row = (
-                active.execute(
+                session.execute(
                     update(tokens)
                     .where(tokens.c.id == token_id)
                     .values(

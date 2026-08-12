@@ -3,16 +3,27 @@
 포트 계약(`app/core/ports/unit_of_work.py`)이 말하는 "한 덩어리"를 `Session` 하나로 옮긴다.
 블록 안에서 불린 저장소들은 `write_tx()` 를 거쳐 이 세션에 합류한다 — 그 연결은
 `write_tx._ambient_session`(ContextVar) 하나로 이뤄지고, 그 변수를 세우고 지우는 곳은
-**이 클래스뿐이다.**
+**최상위 경계 둘뿐이다**: 이 클래스와 `write_tx()`.
 
 세는 명령: `grep -rn "_ambient_session" app --include=*.py`
+
+**중첩은 합류한다.** 전에는 `__enter__` 가 `RuntimeError` 로 거절했다 — 안쪽이 조용히
+no-op 이 되는 것을 막으려는 것이었는데, 그 대가로 경계를 여는 함수를 다른 경계 안에서
+재사용할 수 없었다(`hub_service.unregister` 가 그 모양이라 오늘도 호출자가 하나뿐이다).
+지금은 합류하고, 그 대가는 `write_tx` 의 rollback-only 딱지가 갚는다: 안쪽이 실패하면
+예외가 중간에서 삼켜져도 최상위가 커밋을 거부하고 `TransactionRolledBack` 을 던진다.
 """
 
 from __future__ import annotations
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.adapters.outbound.persistence.write_tx import _ambient_session
+from app.core.adapters.outbound.persistence.write_tx import (
+    TransactionRolledBack,
+    _ambient_session,
+    _tx_depth,
+    _tx_rollback_only,
+)
 
 
 class SqlAlchemyUnitOfWork:
@@ -35,12 +46,15 @@ class SqlAlchemyUnitOfWork:
 
     def __enter__(self) -> "SqlAlchemyUnitOfWork":
         if _ambient_session.get() is not None:
-            raise RuntimeError(
-                "UnitOfWork 가 이미 열려 있다. 중첩은 허용하지 않는다 — 안쪽이 조용히 "
-                "no-op 이 되면 '여기서 커밋된다'는 기대가 깨지고, 바깥이 롤백될 때 안쪽이 "
-                "쓴 것도 함께 사라지는 것이 안 보인다. 한 덩어리로 묶으려면 바깥 하나만 열어라."
-            )
+            # 이미 열린 경계가 있다 — 합류한다. 세션도 안 만들고 커밋도 안 한다.
+            # 깊이를 세는 이유는 `__exit__` 가 **자기가 최상위였는지** 알아야 하는데,
+            # `__enter__` 와 별개 호출이고 인스턴스에 상태를 둘 수 없기 때문이다(위 NOTE).
+            # `write_tx` 는 같은 판정을 지역 변수로 하므로 이 카운터를 안 쓴다.
+            _tx_depth.set(_tx_depth.get() + 1)
+            return self
         _ambient_session.set(self.session_factory())
+        _tx_depth.set(1)
+        _tx_rollback_only.set(False)
         return self
 
     def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
@@ -49,18 +63,31 @@ class SqlAlchemyUnitOfWork:
         session = _ambient_session.get()
         if session is None:
             raise RuntimeError("UnitOfWork 가 열려 있지 않다 — `__enter__` 없이 나갈 수 없다.")
+        if exc_type is not None:
+            # 딱지는 깊이와 무관하게 남긴다. 최상위면 바로 아래에서 쓰이고, 합류 중이면
+            # 예외가 삼켜져도 바깥이 이 값을 보고 커밋을 거부한다.
+            _tx_rollback_only.set(True)
+        _tx_depth.set(_tx_depth.get() - 1)
+        if _tx_depth.get() > 0:
+            # 합류 중이었다 — 커밋도 롤백도 close 도 하지 않는다. 전부 최상위 몫이다.
+            return
         try:
-            if exc_type is None:
-                session.commit()
-            else:
+            if _tx_rollback_only.get():
                 # 명시적으로 되돌린다. `close()` 의 암묵적 rollback 에 기대지 않는 것은,
-                # 이 자리에서 "예외 = 롤백"이 코드로 읽혀야 하기 때문이다.
+                # 이 자리에서 "실패 = 롤백"이 코드로 읽혀야 하기 때문이다.
                 session.rollback()
+                if exc_type is None:
+                    raise TransactionRolledBack(
+                        "안쪽 트랜잭션 구간이 실패했는데 그 예외가 삼켜졌다 — 커밋하지 않고 전부 되감았다."
+                    )
+            else:
+                session.commit()
         finally:
             session.close()
             # 세운 사람이 지운다. 예외로 빠져나가도 반드시 복원된다.
-            # `reset(token)` 이 아니라 `set(None)` 인 이유: 위 `__enter__` 가 중첩을
-            # 거절하므로 들어올 때의 값은 항상 `None` 이고, 토큰을 어딘가 보관하면 그
-            # 보관처가 다시 인스턴스 상태가 된다(= 위 NOTE 의 병이 형태만 바꿔 돌아온다).
+            # `set(...)` 로 충분한 근거는 `write_tx` 모듈 docstring 에 있다 —
+            # 세우는 것은 최상위뿐이라 들어올 때의 값이 항상 기본값이다.
             _ambient_session.set(None)
+            _tx_depth.set(0)
+            _tx_rollback_only.set(False)
         # 예외를 삼키지 않는다 — None 반환.

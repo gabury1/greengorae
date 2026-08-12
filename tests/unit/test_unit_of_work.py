@@ -1,9 +1,10 @@
 """`UnitOfWork` 경계가 실제로 무엇을 하는지 재는 테스트.
 
-여기서 재는 것은 셋이다:
+여기서 재는 것은 넷이다:
   1. 블록 안의 저장소가 **자기 세션을 새로 열지 않고 합류**하는가
   2. 정상 종료 = 커밋 · 예외 = 롤백 인가
-  3. 중첩이 거절되는가
+  3. 중첩이 합류하는가 — `UnitOfWork` 끼리도, `write_tx` 끼리도
+  4. 안쪽 실패를 호출자가 **삼켜도** 최상위가 커밋을 거부하는가(rollback-only 딱지)
 
 NOTE **여기서 안 재는 것**: 진짜 Postgres 에서 두 저장소의 쓰기가 함께 커밋/롤백되는지.
 그건 실 DB 통합 테스트 몫이다(`tests/integration/`). 이 파일은 `sessionmaker` 를 대역으로
@@ -17,7 +18,11 @@ import threading
 import pytest
 
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
-from app.core.adapters.outbound.persistence.write_tx import current_session, write_tx
+from app.core.adapters.outbound.persistence.write_tx import (
+    TransactionRolledBack,
+    current_session,
+    write_tx,
+)
 
 
 class FakeSession:
@@ -28,6 +33,9 @@ class FakeSession:
         self.committed = 0
         self.rolled_back = 0
         self.closed = 0
+        # 실물 `Session.info` 와 같은 자리 — 깊이와 rollback-only 딱지가 여기 산다.
+        # 경계가 상태를 **세션에** 두는 것이 이 설계의 요점이라 대역도 갖춰야 한다.
+        self.info: dict[str, object] = {}
 
     def commit(self) -> None:
         self.committed += 1
@@ -120,15 +128,84 @@ def test_a_failure_inside_the_block_does_not_leave_a_half_written_transaction() 
     assert session.rolled_back == 1
 
 
-def test_nesting_is_refused() -> None:
-    """중첩을 허용하면 안쪽이 조용히 no-op 이 되고, 커밋 지점이 안 읽힌다."""
+def test_nesting_joins_the_outermost_boundary() -> None:
+    """중첩은 **합류**다 — 안쪽은 세션을 새로 열지도, 커밋하지도 않는다.
+
+    부르는 쪽이 자기가 중첩인지 알 필요가 없어야 한다는 것이 이 계약의 요점이다. 그래야
+    경계를 여는 함수를 다른 경계 안에서 재사용할 수 있다(`hub_service.unregister` 가 그
+    모양이다). 안쪽이 조용히 no-op 이 되는 대가는 아래 rollback-only 딱지가 갚는다.
+    """
     factory = FakeSessionFactory()
     uow = SqlAlchemyUnitOfWork(factory)  # type: ignore[arg-type]
 
     with uow:
-        with pytest.raises(RuntimeError, match="중첩"):
-            with SqlAlchemyUnitOfWork(factory):  # type: ignore[arg-type]
+        outer_session = factory.made[0]
+        with SqlAlchemyUnitOfWork(factory):  # type: ignore[arg-type]
+            assert current_session() is outer_session
+            assert len(factory.made) == 1, "안쪽이 세션을 새로 열었다"
+        assert outer_session.committed == 0, "안쪽이 커밋했다 — 커밋은 최상위 몫이다"
+
+    assert outer_session.committed == 1
+    assert outer_session.closed == 1
+
+
+def test_nested_write_tx_joins_and_only_the_outermost_commits() -> None:
+    """`write_tx` 도 자기 밑으로 경계를 전파한다 — 저장소 조립이 원자가 되는 근거다.
+
+    전에는 `write_tx` 가 `_ambient_session` 을 읽기만 하고 자기가 만든 세션은 올리지 않아,
+    `with write_tx(...)` 로 감싼 저장소 조립이 런타임에 아무 효과가 없었다(안쪽 슬롯들이
+    각자 커밋했다).
+    """
+    factory = FakeSessionFactory()
+
+    with write_tx(factory) as outer:  # type: ignore[arg-type]
+        with write_tx(factory) as inner:  # type: ignore[arg-type]
+            assert inner is outer
+        assert outer.committed == 0, "안쪽 write_tx 가 커밋했다"
+
+    assert len(factory.made) == 1
+    assert factory.made[0].committed == 1
+
+
+def test_a_swallowed_failure_inside_a_nested_boundary_refuses_the_commit() -> None:
+    """안쪽 실패를 호출자가 삼켜도 최상위는 커밋하지 않는다 — 딱지가 두 번째 통로다.
+
+    **이것이 중첩을 허용하면서 안전을 유지하는 장치다.** 안쪽 블록은 롤백을 실행할 권한이
+    없다(자기 세션이 아니다). 그래서 실패 사실이 위로 전달되는 통로가 예외 하나뿐인데,
+    호출자가 `except` 로 삼키면 그 통로가 막히고 최상위는 "잘 끝났다"로 읽어 커밋한다.
+    딱지는 예외와 **별개로** 세션에 남아 그 커밋을 막는다.
+    """
+    factory = FakeSessionFactory()
+    uow = SqlAlchemyUnitOfWork(factory)  # type: ignore[arg-type]
+
+    with pytest.raises(TransactionRolledBack):
+        with uow:
+            try:
+                with SqlAlchemyUnitOfWork(factory):  # type: ignore[arg-type]
+                    raise ValueError("안쪽이 죽었다")
+            except ValueError:
+                pass  # 호출자가 삼킨다 — 예외 통로가 여기서 끊긴다
+
+    session = factory.made[0]
+    assert session.committed == 0, "안쪽이 죽었는데 최상위가 커밋했다"
+    assert session.rolled_back == 1
+    assert session.closed == 1
+
+
+def test_a_swallowed_failure_inside_a_nested_write_tx_also_refuses_the_commit() -> None:
+    """딱지는 `write_tx` 에도 같은 규칙으로 붙는다 — 두 부품의 계약이 갈리면 안 된다."""
+    factory = FakeSessionFactory()
+
+    with pytest.raises(TransactionRolledBack):
+        with write_tx(factory):  # type: ignore[arg-type]
+            try:
+                with write_tx(factory):  # type: ignore[arg-type]
+                    raise ValueError("안쪽이 죽었다")
+            except ValueError:
                 pass
+
+    assert factory.made[0].committed == 0
+    assert factory.made[0].rolled_back == 1
 
 
 def test_the_ambient_marker_is_restored_even_when_the_block_raises() -> None:
