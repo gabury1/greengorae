@@ -50,6 +50,7 @@ from app.core.application import (
     HubStatusUsecase,
     JoinStoreUsecase,
     ListAirconsWithNodesUsecase,
+    DeleteDeviceUsecase,
     ListDevicesUsecase,
     ListMembershipsUsecase,
     ListMembersUsecase,
@@ -62,6 +63,8 @@ from app.core.application import (
     PairNodesWithAirconUsecase,
     RefreshTokenUsecase,
     RegisterDeviceUsecase,
+    RestoreDeviceUsecase,
+    RetireDeviceUsecase,
     RevokeStoreInvitationUsecase,
     SocialLoginUsecase,
     SuspendMemberUsecase,
@@ -70,6 +73,7 @@ from app.core.application import (
     UnassignHubUsecase,
     UnpairNodeFromAirconUsecase,
     UpdateAirconUsecase,
+    UpdateDeviceUsecase,
     UpdateMembershipUsecase,
     UpdateMemberUsecase,
 )
@@ -303,6 +307,22 @@ def get_register_device_usecase(request: Request) -> RegisterDeviceUsecase:
 
 def get_list_devices_usecase(request: Request) -> ListDevicesUsecase:
     return get_container(request).list_devices_usecase
+
+
+def get_update_device_usecase(request: Request) -> UpdateDeviceUsecase:
+    return get_container(request).update_device_usecase
+
+
+def get_delete_device_usecase(request: Request) -> DeleteDeviceUsecase:
+    return get_container(request).delete_device_usecase
+
+
+def get_retire_device_usecase(request: Request) -> RetireDeviceUsecase:
+    return get_container(request).retire_device_usecase
+
+
+def get_restore_device_usecase(request: Request) -> RestoreDeviceUsecase:
+    return get_container(request).restore_device_usecase
 
 
 def get_create_aircon_usecase(request: Request) -> CreateAirconUsecase:

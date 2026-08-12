@@ -1337,8 +1337,16 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
 # 그래서 `| None` 이 거짓말이 되지는 않는다(포트 docstring 이 그 단서를 진다).
 # 대장의 PK(`mac_address`)는 이 슬롯이 아니라 `find` 가 진다 — 허브·노드에서 MAC 이
 # `find_by` 자리인 것은 거기 PK 가 uuid 라서고, 여기서는 MAC 이 곧 PK 다.
+#
+# **2026-08-13 — 호출부가 둘 늘었다(정의는 그대로).** 대장 수정 창구
+# (`UpdateDeviceUsecase`)가 둘을 처음 부른다. 근거:
+#   · `device_repository.find_by(serial_no=)` — 바로 위 문단의 `uq_devices_serial_no`.
+#     그 슬롯의 첫 소비자이고, 미기재(`None`)는 아예 안 넘긴다(그 문단의 단서).
+#   · `node_repository.find_by(mac_address=)` — `uq_nodes_mac_address`(조건 없는 전면
+#     UNIQUE). 용도 전환이 대장 줄의 짝인 배치 줄 **한 개**를 찾는 자리라 단건 보장이
+#     그대로 필요하다.
 _EXPECTED_FIND_BY_DEFS = 5
-_EXPECTED_FIND_BY_CALLS = 7
+_EXPECTED_FIND_BY_CALLS = 9
 
 
 def test_find_by_slot_keys_match_a_full_unique_constraint() -> None:

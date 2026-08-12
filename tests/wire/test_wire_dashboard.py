@@ -1,4 +1,4 @@
-"""dashboard_router 45개 엔드포인트의 wire 스냅샷.
+"""dashboard_router 49개 엔드포인트의 wire 스냅샷.
 
 이 라우터는 응답을 만드는 **경로가 두 가지로 갈려 있다**:
 
@@ -55,7 +55,11 @@ from app.common.dependencies import (
     get_list_unassigned_hubs_usecase,
     get_list_work_orders_usecase,
     get_pair_nodes_with_aircon_usecase,
+    get_delete_device_usecase,
     get_register_device_usecase,
+    get_restore_device_usecase,
+    get_retire_device_usecase,
+    get_update_device_usecase,
     get_assign_hub_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
@@ -90,6 +94,7 @@ from app.core.domain.models.store.values.schedule import (
 )
 from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
 from app.core.application.device.device.list_devices_usecase import DeviceListResult
+from app.core.application.device.device.update_device_usecase import DeviceUpdatedResult
 from app.core.application.device.result.command_log_result import CommandLogResult, CommandLogsPageResult
 from app.core.application.device.result.device_result import DeviceResult
 from app.core.application.device.result.sensor_reading_log_result import (
@@ -180,6 +185,21 @@ USER = MemberDetailResult(
     created_at=DT,
     updated_at=DT2,
     memberships=[MEMBERSHIP],
+)
+
+# 전환 스냅샷 전용 — 대장 줄이 **노드**여야 한다. 허브는 용도 전환 자체가 막혀 있어
+# (`hubs`/`nodes` 는 테이블이 다르다) 그 종류로 전환 응답을 박제하면 실제로는 못 나오는
+# 모양을 계약처럼 보이게 둔다.
+NODE_DEVICE = Device(
+    mac_address="AA:BB:CC:DD:EE:02",
+    device_type=DeviceType.IR_NODE,
+    serial_no=None,
+    model="TEMPIO-N1",
+    firmware_version=None,
+    note=None,
+    retired_at=None,
+    created_at=DT,
+    updated_at=DT2,
 )
 
 DEVICE = Device(
@@ -904,6 +924,52 @@ def test_wire_dashboard_list_devices(wire_app, client):
 
     # 배열이 아니라 `{items, total}` 봉투로 나가는 것이 계약이다(설계 결정 D8).
     assert_wire("dashboard_list_devices", client.get(f"{BASE}/devices"))
+
+
+def test_wire_dashboard_update_device(wire_app, client):
+    stub(
+        wire_app,
+        get_update_device_usecase,
+        DeviceUpdatedResult(device=DeviceResult.of(DEVICE.model_copy(update={"note": "2026-08 회수"}))),
+    )
+
+    response = client.patch(f"{BASE}/devices/aabbccddee01", json={"note": "2026-08 회수"})
+
+    # 메모 수정에는 끊긴 페어링이 없다 — `unpaired_from` 이 null 로 나가는 것을 박제한다.
+    assert_wire("dashboard_update_device", response)
+
+
+def test_wire_dashboard_convert_device(wire_app, client):
+    stub(
+        wire_app,
+        get_update_device_usecase,
+        DeviceUpdatedResult(device=DeviceResult.of(NODE_DEVICE), unpaired_from=AIRCON_UUID),
+    )
+
+    response = client.patch(f"{BASE}/devices/aabbccddee02", json={"device_type": "IR_NODE"})
+
+    # 전환은 페어링을 끊는다 — 그 사실이 응답에 실리는 것이 계약이다(설계 제약 C6).
+    assert_wire("dashboard_convert_device", response)
+
+
+def test_wire_dashboard_delete_device(wire_app, client):
+    stub(wire_app, get_delete_device_usecase, None)
+
+    # 지운 물건의 값을 안 싣는다 — `data` 가 null 인 봉투를 박제한다.
+    assert_wire("dashboard_delete_device", client.delete(f"{BASE}/devices/aabbccddee01"))
+
+
+def test_wire_dashboard_retire_device(wire_app, client):
+    stub(wire_app, get_retire_device_usecase, DeviceResult.of(DEVICE.model_copy(update={"retired_at": DT2})))
+
+    assert_wire("dashboard_retire_device", client.post(f"{BASE}/devices/aabbccddee01/retire"))
+
+
+def test_wire_dashboard_restore_device(wire_app, client):
+    stub(wire_app, get_restore_device_usecase, DeviceResult.of(DEVICE))
+
+    # 되살림은 `retired_at` 만 지운다 — 배치 자리 둘은 그대로 null 이다.
+    assert_wire("dashboard_restore_device", client.delete(f"{BASE}/devices/aabbccddee01/retire"))
 
 
 # ---------------------------------------------------------------------------

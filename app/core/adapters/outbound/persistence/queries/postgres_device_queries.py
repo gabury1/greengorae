@@ -27,8 +27,13 @@ from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.enums.device_type import DeviceType
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
+from app.core.domain.models.device.values.mac_address import MacAddress
 from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
-from app.core.ports.contracts.device import DeviceInventoryPageView, DeviceInventoryView
+from app.core.ports.contracts.device import (
+    DeviceInventoryPageView,
+    DeviceInventoryView,
+    DevicePlacementView,
+)
 
 
 class PostgresDeviceQueries(DeviceQueries):
@@ -260,4 +265,59 @@ class PostgresDeviceQueries(DeviceQueries):
                 for row in rows
             ],
             total=total,
+        )
+
+    # ------------------------------------------------------------------ #
+    # 물건 하나의 배치 줄                                                   #
+    # ------------------------------------------------------------------ #
+
+    def find_device_placement(self, *, mac_address: MacAddress) -> Optional[DevicePlacementView]:
+        hubs = HubRow.__table__
+        nodes = NodeRow.__table__
+        stores = StoreRow.__table__
+
+        # 두 갈래를 한 번에 묻는다 — 물건이 허브면 자기 배치 줄이 `hubs` 에 있고, 노드면
+        # `nodes` 에 있고 허브는 그 위에 있다. 한 MAC 이 양쪽에 못 들어가므로(복합 FK,
+        # 설계 제약 C2) 이 UNION 은 최대 한 줄이다.
+        #
+        # 값객체를 저장 표기(text)로 푼다 — 바인딩되는 것은 언제나 canonical 문자열이다.
+        mac = mac_address.value
+        as_hub = select(
+            hubs.c.id.label("hub_id"),
+            hubs.c.name.label("hub_name"),
+            hubs.c.store_id.label("store_id"),
+        ).where(hubs.c.mac_address == mac)
+        as_node = (
+            select(
+                hubs.c.id.label("hub_id"),
+                hubs.c.name.label("hub_name"),
+                hubs.c.store_id.label("store_id"),
+            )
+            .select_from(nodes.join(hubs, hubs.c.id == nodes.c.hub_id))
+            .where(nodes.c.mac_address == mac)
+        )
+        placement = as_hub.union_all(as_node).subquery("placement")
+
+        # 매장 이름은 또 한 겹 밖이다 — 허브가 어느 매장에도 안 붙어 있을 수 있어
+        # (`hubs.store_id` 가 nullable) outer join 이다. 그때도 배치는 배치다.
+        statement = select(
+            placement.c.hub_id,
+            placement.c.hub_name,
+            placement.c.store_id,
+            stores.c.name.label("store_name"),
+        ).select_from(placement.outerjoin(stores, stores.c.id == placement.c.store_id))
+
+        with self.session_factory() as session:
+            # `.first()` 가 아니라 `.one_or_none()` — 이 슬롯은 "최대 한 줄"을 반환형
+            # (`| None`)으로 주장하고, 그 주장을 지지하는 것이 복합 FK 다. 두 줄이 나오면
+            # 그 제약이 무너진 날이므로 조용히 첫 줄을 돌려주면 안 된다.
+            row = session.execute(statement).mappings().one_or_none()
+
+        if row is None:
+            return None
+        return DevicePlacementView(
+            hub_id=row["hub_id"],
+            hub_name=row["hub_name"],
+            store_id=row["store_id"],
+            store_name=row["store_name"],
         )

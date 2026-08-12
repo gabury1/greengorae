@@ -57,6 +57,32 @@ class SqlAlchemyUnitOfWork:
         _tx_rollback_only.set(False)
         return self
 
+    def defer_constraints(self) -> None:
+        """포트의 `defer_constraints` 를 Postgres 의 `SET CONSTRAINTS ALL DEFERRED` 로 옮긴다.
+
+        NOTE **이 레포에서 SQL 문자열을 직접 쓰는 유일한 persistence 자리다 — 의도적 예외다.**
+        `SET CONSTRAINTS` 는 DML 이 아니라 트랜잭션 제어 문장이라 SQLAlchemy Core 에 대응
+        표현이 없다(`select()`/`insert()`/`update()`/`delete()` 어디에도 없다). 그래서 이
+        한 줄만은 드라이버로 내려보낸다.
+
+        그 대가를 두 가지로 갚는다:
+          · **바인딩할 값이 없다.** 고정 리터럴 한 줄이고 사용자 입력이 한 글자도 안 섞인다
+            — raw SQL 금지 규율이 막는 위험(문자열 조립·주입·SQL 이 코드 밖으로 새기)이
+            여기엔 성립하지 않는다.
+          · **`text()` 를 안 쓴다.** persistence/ 의 `text()` 0 래칫
+            (`test_orm_conventions.py::test_no_raw_text_calls_in_persistence_repositories`)
+            을 우회하려는 것이 아니라, 그 래칫이 지키려는 것(왕복하는 질의는 Core 표현으로
+            쓴다)과 이 문장이 다른 종류이기 때문이다. 이 문장은 결과 집합도 파라미터도
+            없다.
+
+        **자기 세션이 없으면 부를 수 없다.** 합류 중이어도 상관없다 — 미루기는 트랜잭션
+        전체의 성질이라 어느 블록에서 켜든 같은 트랜잭션에 걸린다.
+        """
+        session = _ambient_session.get()
+        if session is None:
+            raise RuntimeError("UnitOfWork 가 열려 있지 않다 — 미룰 트랜잭션이 없다.")
+        session.connection().exec_driver_sql("SET CONSTRAINTS ALL DEFERRED")
+
     def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
         # 인스턴스가 아니라 ContextVar 에서 되읽는다 — 이 블록을 연 것이 **이 실행 흐름**
         # 이라는 보장이 거기에만 있다(위 NOTE).

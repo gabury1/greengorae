@@ -40,6 +40,33 @@ class DeviceErrorCode(BaseErrorCode):
     # 이쪽은 **대장**(그 물건이 이미 등록돼 있다)이다. 둘을 겹쳐 쓰면 창고에 물건을
     # 올리려던 사람에게 "매장에 등록됐다"고 답하게 된다.
     DEVICE_ALREADY_REGISTERED = (HTTPStatus.CONFLICT, "이미 대장에 등록된 기기입니다")
+    # 400: 대장 수정 요청의 본문이 비었다. **거절하는 쪽을 골랐다**(설계 결정 D7) — 레포에
+    # 두 선례가 공존하는데(`update_aircon` 통과 / `update_membership` 거절) 대장은 사람이
+    # 손으로 치는 창구라 빈 요청이 오타·연결 사고의 신호다. 조용히 200 을 주면 그 신호가
+    # 사라진다.
+    INVALID_DEVICE_PAYLOAD = (HTTPStatus.BAD_REQUEST, "수정할 기기 정보가 없습니다")
+    # 400: 용도 전환(`device_type`)을 메모 수정과 같은 요청에 섞어 보냈다. 전환은 배치
+    # 줄까지 건드리는데 PATCH 의 부분 수정 의미상 그 파장이 안 보인다 — 단독 전송을
+    # 강제해 사람이 "지금 전환을 시킨다"를 알고 누르게 한다(설계 제약 C6).
+    DEVICE_TYPE_CHANGE_NOT_ALONE = (
+        HTTPStatus.BAD_REQUEST,
+        "기기 종류 변경은 다른 항목과 함께 보낼 수 없습니다",
+    )
+    # 400: 허브가 얽힌 용도 전환. `hubs`/`nodes` 는 테이블이 다르고 `hubs.device_kind` 가
+    # 상수 생성 컬럼이라 UPDATE 로 못 옮긴다 — 필요하면 삭제 후 재등록이다(C6).
+    # 판정은 `Device.change_type` 이 진다.
+    DEVICE_TYPE_CHANGE_FORBIDDEN = (
+        HTTPStatus.BAD_REQUEST,
+        "허브와 노드 사이로는 기기 종류를 바꿀 수 없습니다",
+    )
+    # 409: 다른 물건이 이미 그 일련번호를 쓰고 있다. 저장 제약 `uq_devices_serial_no` 와
+    # 짝이고, 판정은 수정 유즈케이스가 UPDATE 앞에서 진다.
+    DEVICE_SERIAL_NO_TAKEN = (HTTPStatus.CONFLICT, "이미 다른 기기가 쓰고 있는 일련번호입니다")
+    # 409: 배치 줄(`hubs`/`nodes`)이 있는 물건을 지우거나 폐기하려 했다(설계 결정 Q3).
+    # 폐기를 되돌릴 수 있게 만들어 놨는데(`DELETE /{mac}/retire`) 배치까지 지우면 그
+    # 되돌림이 반쪽이 된다 — 오폭 한 번에 "어느 매장 어느 허브였나"가 사라진다.
+    # 어느 매장·허브인지는 `AppException.detail` 이 실어 다음 행동을 알린다.
+    DEVICE_DEPLOYED = (HTTPStatus.CONFLICT, "매장에 배치돼 있는 기기입니다")
     HUB_ALREADY_REGISTERED = (HTTPStatus.CONFLICT, "이미 매장에 등록된 허브입니다")
     HUB_NOT_UNREGISTERED = (HTTPStatus.NOT_FOUND, "미등록 허브 목록에 없는 허브입니다")
     NODE_ALREADY_PAIRED = (HTTPStatus.CONFLICT, "다른 에어컨에 이미 배정된 노드입니다")

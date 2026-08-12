@@ -7,8 +7,10 @@
 - **PK 가 자연키(MAC)다 — 이 레포에서 uuid7 채번을 안 하는 첫 엔티티다.** 그래서 다른
   엔티티가 다 가진 `provision()` 류 팩토리가 여기엔 **없다**(그 자리 설명은 아래 클래스
   docstring). 없는 것이 누락이 아니라 결정이다.
-- 상태는 보유 중(`retired_at is None`) → 폐기(`retired_at` 이 찍힘) 한 방향뿐이다. 되돌림은
-  값을 지우는 것이라 전이가 아니고, 그 창구는 응용층이 진다.
+- 상태는 보유 중(`retired_at is None`) ↔ 폐기(`retired_at` 이 찍힘) 두 방향이다. 되돌림
+  (`restore`)이 값을 지우는 것뿐이라 전이라 부르기 애매하지만, 그 지움도 시각을 받아야
+  하고 멱등이라야 해서 여기 함께 둔다 — 응용층이 `retired_at = None` 을 직접 대입하면
+  `updated_at` 을 같이 미는 것을 잊는 날이 온다.
 - **값 제약은 품은 값이 진다** — `mac_address` 는 `MacAddress`(표기 정규화·거부),
   `device_type` 은 `DeviceType`(어휘). 이 타입이 직접 재는 것은 없다.
 - 길이 상한을 필드 제약이 아니라 상수로만 두는 이유는 `MAX_LENGTHS` 주석에 있다.
@@ -26,8 +28,16 @@ from typing import ClassVar, Optional
 
 from pydantic import BaseModel, ConfigDict
 
+from app.common.error import AppException, DeviceErrorCode
+from app.common.partial_update import NOT_SENT
 from app.core.domain.models.device.enums.device_type import DeviceType
 from app.core.domain.models.device.values.mac_address import MacAddress
+
+# 용도 전환이 오갈 수 있는 어휘. 허브가 여기 없는 것이 이 상수의 요점이다 —
+# `hubs`/`nodes` 는 테이블이 다르고 `hubs.device_kind` 가 `'HUB'` 상수 생성 컬럼이라
+# UPDATE 로 옮길 수 없다(설계 제약 C6). 허브가 되거나 허브를 그만두는 길은 삭제 후
+# 재등록뿐이다.
+_CONVERTIBLE_TYPES: frozenset[DeviceType] = frozenset({DeviceType.SENSOR_NODE, DeviceType.IR_NODE})
 
 
 class Device(BaseModel):
@@ -109,6 +119,107 @@ class Device(BaseModel):
         if not self.can_retire():
             return
         self.retired_at = now
+        self.updated_at = now
+
+    def restore(self, *, now: datetime) -> None:
+        """폐기 표시를 지운다 — 되돌림. **멱등이다**(`retire` 와 같은 근거).
+
+        **지우는 것은 `retired_at` 하나뿐이다.** 폐기가 배치 줄을 안 건드렸으므로 되살림도
+        안 건드린다(설계 결정 Q3) — 그 대칭이 깨지면 "폐기했다 되살렸더니 매장이 사라졌다"
+        가 된다.
+
+        Args:
+            now: 되살린 시각. 실제로 되살아날 때만 `updated_at` 에 담긴다.
+        """
+        if not self.is_retired():
+            return
+        self.retired_at = None
+        self.updated_at = now
+
+    # ── 부분 수정 ─────────────────────────────────────────────────────────
+
+    def change(
+        self,
+        *,
+        now: datetime,
+        serial_no: str | None = NOT_SENT,
+        model: str | None = NOT_SENT,
+        firmware_version: str | None = NOT_SENT,
+        note: str | None = NOT_SENT,
+    ) -> None:
+        """PATCH 한 건을 적용한다 — 메모 넷은 **전부 같은 규칙**이다.
+
+        `Aircon.change` 와 모양이 같지만 그쪽이 존재하는 이유(비울 수 있는 필드와 없는
+        필드가 섞여 있다)는 여기 없다. 넷 다 nullable 이고 `None` 이 "모름으로 되돌림"이라
+        갈래가 하나다 — 그래서 필드별 전용 메서드를 파지 않았다. 갈래가 생기는 날
+        (예: `serial_no` 를 한 번 적으면 못 지우게 하는 날) 그때 가른다.
+
+        **인자 이름이 곧 요청 필드명이다** — 호출부가 `**sent` 로 언팩한다. 모르는 키는
+        `TypeError` 로 즉시 터지므로 채널 DTO(`extra="forbid"`)가 먼저 막아야 한다.
+
+        ⛔ **`device_type` 은 여기 없다.** 그것은 메모 수정이 아니라 용도 전환이고
+        (`change_type`), 다른 테이블 한 줄이 함께 움직여야 끝난다.
+        ⛔ **`mac_address`·`retired_at` 도 없다.** 앞은 PK 이자 배치 줄의 FK 대상이라
+        전이 자체가 없고, 뒤는 필드 갱신이 아니라 사건이다(`retire`/`restore`).
+
+        **길이 상한을 여기서 재지 않는다.** 등록 경로(`DeviceRegistrationService.register`)
+        도 안 재고 채널 DTO 가 `MAX_LENGTHS` 를 빌려 재는데, 수정만 두 번 재면 같은 규칙이
+        두 자리에 생긴다. 정본이 이 클래스의 상수라는 사실은 그대로다.
+
+        Args:
+            now: 수정 시각. **실제로 바뀐 값이 있을 때만** `updated_at` 에 담긴다.
+            serial_no, model, firmware_version, note: 안 보내면 표식이 남아 건너뛴다.
+                `None` 을 보내면 비운다.
+        """
+        changed = {
+            field: value
+            for field, value in (
+                ("serial_no", serial_no),
+                ("model", model),
+                ("firmware_version", firmware_version),
+                ("note", note),
+            )
+            if value is not NOT_SENT and value != getattr(self, field)
+        }
+        # 값이 지금과 같으면 조용한 no-op — `updated_at` 도 안 민다. 안 바뀐 행의 수정
+        # 시각이 흐려지면 "언제 바뀐 물건인가"를 못 읽는다(`Aircon.change_profile` 계약).
+        if not changed:
+            return
+        for field, value in changed.items():
+            setattr(self, field, value)
+        self.updated_at = now
+
+    # ── 용도 전환 ─────────────────────────────────────────────────────────
+
+    def change_type(self, device_type: DeviceType, *, now: datetime) -> None:
+        """용도를 바꾼다 — 같은 보드에 펌웨어만 다르게 구우면 센서 ↔ IR 전환이 실제로 있다.
+
+        **이 메서드가 지는 것은 대장 한 줄뿐이다.** 배치 줄(`nodes.node_type`)이 복합 FK 로
+        같은 값을 들고 있어 실제 전환은 두 테이블이 한 트랜잭션에서 함께 움직여야 끝나는데,
+        그 조율은 트랜잭션을 여는 응용층 몫이고 `nodes` 쪽 전이와 페어링 해제는
+        `Node.change_type` 이 진다. 여기서 남의 테이블을 서술하지 않는다.
+
+        **허브가 얽힌 전환은 거부한다.** `hubs`/`nodes` 는 테이블이 다르고 `hubs.device_kind`
+        가 `'HUB'` 상수 생성 컬럼이라 UPDATE 로 옮길 수 없다(설계 제약 C6) — 조용히
+        `devices` 만 바꾸면 복합 FK 위반이 커밋 시점에 무번역 500 으로 터진다. 그래서
+        판정을 엔티티가 미리 진다: 대장 한 줄만 보면 답이 나오는 규칙이다.
+
+        같은 종류로의 전환은 **멱등 허용**이다(`Node.change_type` 과 같은 판단) — 아무것도
+        하지 않고 통과한다. 재시도가 에러가 되지 않게, 그리고 멀쩡한 페어링을 끊지 않게.
+
+        Args:
+            device_type: 바꿔 갈 종류.
+            now: 전환 시각. 실제로 바뀔 때만 `updated_at` 에 담긴다.
+
+        Raises:
+            AppException: 허브가 출발지든 도착지든이면
+                DEVICE_TYPE_CHANGE_FORBIDDEN(400).
+        """
+        if device_type not in _CONVERTIBLE_TYPES or self.device_type not in _CONVERTIBLE_TYPES:
+            raise AppException(DeviceErrorCode.DEVICE_TYPE_CHANGE_FORBIDDEN)
+        if self.device_type is device_type:
+            return
+        self.device_type = device_type
         self.updated_at = now
 
 

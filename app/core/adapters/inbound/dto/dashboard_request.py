@@ -12,10 +12,18 @@
 
 from datetime import date
 from decimal import Decimal
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.device import Device
@@ -207,6 +215,61 @@ class RegisterDeviceRequest(BaseModel):
         if stripped == "":
             return None
         return stripped
+
+
+# 대장 창구의 경로 인자(`/devices/{mac}`) 타입. **본문 MAC 과 같은 규칙을 쓴다** — 경로에서만
+# 표기가 안 접히면 `aabbccddee01` 로 부른 수정·삭제가 조용히 0행이 되고(자연키 PK 의 대가,
+# 설계 제약 C1), 형식이 깨진 값은 안쪽 값객체에서 raw `ValidationError` 로 터져 500 이 된다.
+# `Annotated` 로 다는 것은 FastAPI 가 경로 인자에도 pydantic 검증을 걸기 때문이고, 그래서
+# 거절이 422 로 나간다.
+MacPath = Annotated[str, BeforeValidator(_validate_mac)]
+
+
+class UpdateDeviceRequest(BaseModel):
+    """기기 대장 부분 수정 요청 — 메모 넷을 고치거나, **단독으로** 용도를 전환한다.
+
+    ⛔ **`mac_address`·`retired_at` 은 이 스키마에 없고, 그것이 계약이다.** 앞은 PK 이자
+    배치 줄의 FK 대상이라 바꿀 수 없고(고치는 길은 삭제 후 재등록이다), 뒤는 필드 갱신이
+    아니라 사건이라 전용 창구(`POST`/`DELETE /{mac}/retire`)를 지난다 —
+    `{"retired_at": null}` 오타 한 번에 폐기가 되살아나면 안 된다. `extra="forbid"` 라
+    본문에 실어 보내면 **조용히 무시되지 않고 422 로 거절**된다(설계문서 "조용히 무시 ⛔").
+
+    ⚠️ **`device_type` 은 단독 전송만이다.** 그 판정은 여기가 아니라 유즈케이스가 진다 —
+    다른 채널이 유즈케이스를 직접 불러도 같은 규칙이 걸려야 하고, 400 이라는 답도
+    도메인 실패 카탈로그(`DEVICE_TYPE_CHANGE_NOT_ALONE`)가 소유한다.
+
+    **빈 본문도 여기서 안 막는다.** 같은 이유이고, `{}` 는 스키마상 유효하다 —
+    "안 보냄"과 "null 을 보냄"을 `model_fields_set` 으로 가르는 것이 이 DTO 의 일이다.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    # 넷 다 기본이 None 이고, 생략과 명시적 null 은 `model_fields_set`(라우터의
+    # `exclude_unset=True`)이 가른다. 여기서 `None` 은 "비워라" 다.
+    device_type: Optional[DeviceType] = None
+    model: Optional[str] = Field(default=None, max_length=Device.MAX_LENGTHS["model"])
+    note: Optional[str] = Field(default=None, max_length=Device.MAX_LENGTHS["note"])
+    # 상한을 안 거는 둘 — 근거는 `RegisterDeviceRequest` 의 같은 자리.
+    serial_no: Optional[str] = None
+    firmware_version: Optional[str] = None
+
+    @field_validator("serial_no", "model", "firmware_version", "note", mode="before")
+    @classmethod
+    def strip_optional_strings(cls, v: Any) -> Any:
+        # 공백만 친 칸은 비우기와 같다 — 안 그러면 `serial_no=" "` 가 UNIQUE 한 자리를 먹는다.
+        stripped = _strip_text(v)
+        if stripped == "":
+            return None
+        return stripped
+
+    @field_validator("device_type", mode="before")
+    @classmethod
+    def reject_null_device_type(cls, v: Any) -> Any:
+        # `{"device_type": null}` 은 "종류를 비워라" 인데 그런 상태가 없다(NOT NULL 컬럼이다).
+        # 기본값과 같은 모양이라 안 막으면 **빈 본문과 구별되지 않는 no-op** 이 된다.
+        if v is None:
+            raise ValueError("device_type은 비울 수 없습니다.")
+        return v
 
 
 # ── 스케줄 / 오버라이드 요청 DTO ──────────────────────────────────────────

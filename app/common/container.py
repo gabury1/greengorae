@@ -116,6 +116,7 @@ from app.core.application import (
     HubStatusUsecase,
     JoinStoreUsecase,
     ListAirconsWithNodesUsecase,
+    DeleteDeviceUsecase,
     ListDevicesUsecase,
     ListMembershipsUsecase,
     ListMembersUsecase,
@@ -129,6 +130,8 @@ from app.core.application import (
     PairNodesWithAirconUsecase,
     RefreshTokenUsecase,
     RegisterDeviceUsecase,
+    RestoreDeviceUsecase,
+    RetireDeviceUsecase,
     RevokeStoreInvitationUsecase,
     SocialLoginUsecase,
     SuspendMemberUsecase,
@@ -137,6 +140,7 @@ from app.core.application import (
     UnassignHubUsecase,
     UnpairNodeFromAirconUsecase,
     UpdateAirconUsecase,
+    UpdateDeviceUsecase,
     UpdateMembershipUsecase,
     UpdateMemberUsecase,
     ResolveDashboardSessionUsecase,
@@ -219,6 +223,10 @@ class AppContainer:
     transfer_store_owner_usecase: TransferStoreOwnerUsecase
     register_device_usecase: RegisterDeviceUsecase
     list_devices_usecase: ListDevicesUsecase
+    update_device_usecase: UpdateDeviceUsecase
+    delete_device_usecase: DeleteDeviceUsecase
+    retire_device_usecase: RetireDeviceUsecase
+    restore_device_usecase: RestoreDeviceUsecase
     create_aircon_usecase: CreateAirconUsecase
     create_store_invitation_usecase: CreateStoreInvitationUsecase
     revoke_store_invitation_usecase: RevokeStoreInvitationUsecase
@@ -519,6 +527,14 @@ def build_app_container(settings: Settings) -> AppContainer:
         transfer_store_owner_usecase=TransferStoreOwnerUsecase(membership_grant_service, membership_queries),
         register_device_usecase=RegisterDeviceUsecase(device_registration),
         list_devices_usecase=ListDevicesUsecase(device_queries),
+        # 수정만 `node_repo`·`unit_of_work` 를 함께 받는다 — 용도 전환이 `devices` 와
+        # `nodes` 를 한 트랜잭션에서 바꾸고, 그 경계에서 복합 FK 검사를 커밋 시점으로
+        # 미뤄야 하기 때문이다(설계 제약 C6). 나머지 셋은 대장 한 줄만 만진다.
+        update_device_usecase=UpdateDeviceUsecase(device_repo, node_repo, unit_of_work),
+        delete_device_usecase=DeleteDeviceUsecase(device_repo, device_queries),
+        retire_device_usecase=RetireDeviceUsecase(device_repo, device_queries),
+        # 되살림은 조회 포트를 안 받는다 — 막을 것이 없어 배치를 물을 이유가 없다.
+        restore_device_usecase=RestoreDeviceUsecase(device_repo),
         create_aircon_usecase=CreateAirconUsecase(aircon_service),
         update_aircon_usecase=UpdateAirconUsecase(aircon_service),
         create_store_invitation_usecase=CreateStoreInvitationUsecase(

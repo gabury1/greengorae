@@ -46,7 +46,11 @@ from app.common.dependencies import (
     get_list_unassigned_hubs_usecase,
     get_list_work_orders_usecase,
     get_pair_nodes_with_aircon_usecase,
+    get_delete_device_usecase,
     get_register_device_usecase,
+    get_restore_device_usecase,
+    get_retire_device_usecase,
+    get_update_device_usecase,
     get_assign_hub_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
@@ -60,6 +64,7 @@ from app.common.dependencies import (
     get_work_order_detail_usecase,
 )
 from app.core.application.device.device.list_devices_usecase import DeviceListResult
+from app.core.application.device.device.update_device_usecase import DeviceUpdatedResult
 from app.core.application.device.result.command_log_result import CommandLogsPageResult
 from app.core.application.device.result.device_result import DeviceResult
 from app.core.application.device.result.sensor_reading_log_result import SensorReadingLogsPageResult
@@ -71,7 +76,9 @@ from app.core.adapters.inbound.dto.dashboard_request import (
     CreateWorkOrderRequest,
     ManualControlRequest,
     PairNodesRequest,
+    MacPath,
     RegisterDeviceRequest,
+    UpdateDeviceRequest,
     AssignHubRequest,
     StoreScheduleRequest,
     TransferStoreOwnerRequest,
@@ -123,7 +130,11 @@ from app.core.application import (
     ListUnassignedNodesUsecase,
     ListUnassignedHubsUsecase,
     PairNodesWithAirconUsecase,
+    DeleteDeviceUsecase,
     RegisterDeviceUsecase,
+    RestoreDeviceUsecase,
+    RetireDeviceUsecase,
+    UpdateDeviceUsecase,
     AssignHubUsecase,
     RevokeStoreInvitationUsecase,
     SuspendMemberUsecase,
@@ -669,6 +680,77 @@ def list_devices(
             limit=limit,
         )
     )
+
+
+@dashboard_router.patch("/devices/{mac}", response_model=SuccessResponse[DeviceUpdatedResult])
+def update_device(
+    mac: MacPath,
+    req: UpdateDeviceRequest,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: UpdateDeviceUsecase = Depends(get_update_device_usecase),
+):
+    """대장 한 줄의 메모를 고치거나, **단독 전송으로** 용도를 전환한다.
+
+    보낸 키만 바뀐다 — 안 보낸 것은 안 건드리고, `null` 을 보낸 것은 비운다.
+    `device_type` 을 보내면 그것은 용도 전환이라 배치 줄(`nodes`)까지 함께 움직이고,
+    에어컨 페어링이 끊긴다 — 끊긴 상대는 응답의 `unpaired_from` 에 실린다.
+
+    실패: 본문이 비거나 전환을 다른 항목과 섞어 보내거나 허브가 얽힌 전환이면 400,
+    없는 MAC 이면 404, 다른 기기가 쓰는 일련번호면 409, 스키마 밖 필드
+    (`mac_address`·`retired_at` 포함)를 실으면 422.
+    """
+    # 보낸 키만 넘긴다 — `exclude_unset=True` 가 "안 보냄"과 "null 을 보냄"을 가르는 유일한
+    # 자리다. 통째로 넘기면 안 보낸 칸의 기본 `None` 이 "비워라"로 읽혀 메모가 지워진다.
+    return success(usecase.execute(admin=admin, mac_address=mac, **req.model_dump(exclude_unset=True)))
+
+
+@dashboard_router.delete("/devices/{mac}", response_model=SuccessResponse[None])
+def delete_device(
+    mac: MacPath,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: DeleteDeviceUsecase = Depends(get_delete_device_usecase),
+):
+    """대장 한 줄을 지운다 — 잘못 올린 물건의 회수 경로다.
+
+    폐기(`POST /{mac}/retire`)와 다르다. 폐기는 이력이 남고 되돌릴 수 있지만 삭제는
+    *"애초에 잘못 적었다"* 라 남을 것이 없다. MAC 은 PK 라 못 고치므로 오타 등록을
+    바로잡는 길이 이것뿐이다.
+
+    실패: 없는 MAC 이면 404, 배치 줄이 있으면 409(어느 매장·허브인지가 메시지에 실린다).
+    """
+    usecase.execute(admin=admin, mac_address=mac)
+    # 지운 물건의 값을 안 싣는다 — 그 모양이 "아직 있다"로 읽힌다.
+    return success()
+
+
+@dashboard_router.post("/devices/{mac}/retire", response_model=SuccessResponse[DeviceResult])
+def retire_device(
+    mac: MacPath,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: RetireDeviceUsecase = Depends(get_retire_device_usecase),
+):
+    """물건을 폐기로 표시한다. 이미 폐기된 것을 다시 보내도 200 이다(멱등).
+
+    실패: 배치 줄이 있으면 409 — 절차는 **해제 후 폐기**다. 배치까지 함께 지우면
+    되살림이 반쪽이 되어 "어느 매장 어느 허브였나"가 사라진다(설계 결정 Q3).
+    없는 MAC 이면 404.
+    """
+    return success(usecase.execute(admin=admin, mac_address=mac))
+
+
+@dashboard_router.delete("/devices/{mac}/retire", response_model=SuccessResponse[DeviceResult])
+def restore_device(
+    mac: MacPath,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: RestoreDeviceUsecase = Depends(get_restore_device_usecase),
+):
+    """폐기 표시를 지운다 — 오폭의 되돌림. 폐기 아닌 것에 보내도 200 이다(멱등).
+
+    **배치는 안 건드린다** — 폐기가 배치를 안 건드렸으므로 대칭이다.
+
+    실패: 없는 MAC 이면 404.
+    """
+    return success(usecase.execute(admin=admin, mac_address=mac))
 
 
 # --- 설치 작업(work order) ---

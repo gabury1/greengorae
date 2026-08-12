@@ -6,6 +6,12 @@ from app.core.application.device.node.reset_node_usecase import ResetNodeUsecase
 from app.core.application.device.hub.reset_hub_usecase import ResetHubUsecase
 from app.core.application.device.device.register_device_usecase import RegisterDeviceUsecase
 from app.core.application.device.device.list_devices_usecase import ListDevicesUsecase
+from app.core.application.device.device.update_device_usecase import UpdateDeviceUsecase
+from app.core.application.device.device.delete_device_usecase import DeleteDeviceUsecase
+from app.core.application.device.device.retire_device_usecase import (
+    RestoreDeviceUsecase,
+    RetireDeviceUsecase,
+)
 from app.core.application.device.aircon.create_aircon_usecase import CreateAirconUsecase
 from app.core.application.device.aircon.update_aircon_usecase import UpdateAirconUsecase
 from app.core.application.device.aircon.delete_aircon_usecase import DeleteAirconUsecase
@@ -32,6 +38,10 @@ __all__ = [
     "ResetHubUsecase",
     "RegisterDeviceUsecase",
     "ListDevicesUsecase",
+    "UpdateDeviceUsecase",
+    "DeleteDeviceUsecase",
+    "RetireDeviceUsecase",
+    "RestoreDeviceUsecase",
     "CreateAirconUsecase",
     "UpdateAirconUsecase",
     "DeleteAirconUsecase",
