@@ -38,7 +38,9 @@ from app.core.adapters.outbound.persistence.queries.postgres_control_zone_querie
     PostgresControlZoneQueries,
 )
 from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
-from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import PostgresStoreRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import (
+    PostgresStoreRepository,
+)
 from app.core.application.control.get_control_status_usecase import GetControlStatusUsecase
 from app.core.application.store import GetStoreScheduleUsecase
 from app.core.application.store import SaveStoreScheduleUsecase

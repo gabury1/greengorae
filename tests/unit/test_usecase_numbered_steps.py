@@ -34,8 +34,7 @@ def _execute_docstrings() -> list[tuple[str, str, str | None]]:
                         for n in cls.body
                         # `async def execute` 도 같다 — 처음엔 `FunctionDef` 만 봐서
                         # 명령 갈래 여섯이 통째로 안 걸렸다(2026-08-05).
-                        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-                        and n.name == "execute"
+                        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "execute"
                     ),
                     None,
                 )
@@ -53,9 +52,7 @@ def test_강제_갈래에_실제로_유즈케이스가_있다():
 
 def test_execute_에_번호_절차가_달려_있다():
     missing = [
-        f"{path}::{cls}"
-        for path, cls, doc in _execute_docstrings()
-        if not doc or not _NUMBERED.search(doc)
+        f"{path}::{cls}" for path, cls, doc in _execute_docstrings() if not doc or not _NUMBERED.search(doc)
     ]
     assert not missing, (
         "`execute` 에 번호 붙인 절차가 없다(규율 §5). "

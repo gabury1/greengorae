@@ -23,7 +23,9 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 
 from app.common.error import AppException, DeviceErrorCode
-from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import PostgresNodeRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import (
+    PostgresNodeRepository,
+)
 from app.core.domain.models.device.enums.node_type import NodeType
 from app.core.ports.repositories.node_repository import NodeRepository
 from app.core.ports.repositories.store_scope import UNSET
@@ -387,9 +389,7 @@ class TestTheSingleRowReadsCanBeTakenForUpdate:
         assert "FOR UPDATE" not in self._statement("find_by", mac_address="AA:BB:CC:DD:EE:01")
 
     def test_find_by_locks_when_asked(self):
-        assert "FOR UPDATE" in self._statement(
-            "find_by", mac_address="AA:BB:CC:DD:EE:01", for_update=True
-        )
+        assert "FOR UPDATE" in self._statement("find_by", mac_address="AA:BB:CC:DD:EE:01", for_update=True)
 
     @pytest.mark.parametrize("owner", [NodeRepository, PostgresNodeRepository, FakeNodeRepository])
     @pytest.mark.parametrize("slot", ["find", "find_by"])

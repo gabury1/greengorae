@@ -78,7 +78,6 @@ class GetCommandsLogsUsecase:
         now = self.clock()
         return CommandLogsPageResult(
             items=[CommandLogResult.of(command, now=now) for command in page],
-
             # 4 더 볼 것이 있을 때만 지점을 싣는다 — 마지막 페이지에서 토큰을 주면
             #    클라이언트가 빈 페이지를 한 번 더 받는다.
             next_cursor=(

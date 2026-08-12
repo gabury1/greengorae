@@ -35,8 +35,12 @@ def test_등록_감사가_행위자를_이름으로_댄다(caplog, create_aircon
 
     with caplog.at_level("INFO"):
         create_aircon_usecase.execute(
-            admin=ADMIN, store_id=store_id, name="홀 에어컨",
-            brand="WINIA", protocol="TCL112AC", rated_kw=Decimal("2.5"),
+            admin=ADMIN,
+            store_id=store_id,
+            name="홀 에어컨",
+            brand="WINIA",
+            protocol="TCL112AC",
+            rated_kw=Decimal("2.5"),
         )
 
     records = audit_records(caplog, "aircon_created")

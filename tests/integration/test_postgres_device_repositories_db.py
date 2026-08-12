@@ -20,9 +20,13 @@ from sqlalchemy.orm import sessionmaker
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.adapters.outbound.persistence.queries.postgres_device_queries import PostgresDeviceQueries
-from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import PostgresAirconRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import (
+    PostgresAirconRepository,
+)
 from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository import PostgresHubRepository
-from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import PostgresNodeRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import (
+    PostgresNodeRepository,
+)
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
 from app.core.domain.services.device.hub_service import HubService
 from app.core.domain.models.device.hub import Hub
