@@ -15,6 +15,7 @@ EXPECTED_TABLES = {
     "members",
     "stores",
     "aircons",
+    "devices",
     "hubs",
     "nodes",
     "memberships",
@@ -32,8 +33,14 @@ EXPECTED_RUNTIME_TABLES = {
 
 EXPECTED_INDEXES = {
     "nodes": {"uq_nodes_active_aircon_type"},
+    "devices": {
+        # 지금 값이 없는 칸이지만 UNIQUE 는 건다 — 대장의 시리얼은 물건마다 하나다.
+        "uq_devices_serial_no",
+        # 복합 FK(`nodes`·`hubs` → devices)의 참조 대상. 이게 없으면 "종류 일치"를
+        # DB 가 강제하던 FK 둘이 통째로 못 선다.
+        "uq_devices_mac_address_device_type",
+    },
     "memberships": {
-        "uq_memberships_active_member_one_store",
         "uq_memberships_member_id_store_id",
     },
     "refresh_tokens": {"uq_refresh_tokens_active_member"},
@@ -66,6 +73,22 @@ EXPECTED_PRIMARY_KEYS = {
 }
 
 EXPECTED_NULLABILITY = {
+    # 대장은 아홉 칸을 전부 못박는다 — 어느 칸이 "사람이 나중에 채우는 메모"이고 어느
+    # 칸이 "물건을 물건이게 하는 값"인지가 이 표에 있다. `mac_address` 는 PK 라 NOT NULL
+    # 이 자동이지만 같이 적는다(자연키라 이 칸이 흔들리면 참조 넷이 함께 무너진다).
+    ("devices", "mac_address"): False,
+    ("devices", "device_type"): False,
+    ("devices", "serial_no"): True,
+    ("devices", "model"): True,
+    ("devices", "firmware_version"): True,
+    ("devices", "note"): True,
+    # NULL = 보유 중. 폐기가 "값이 있음"이라 NOT NULL 로 못 만든다.
+    ("devices", "retired_at"): True,
+    ("devices", "created_at"): False,
+    ("devices", "updated_at"): False,
+    # 상수 생성 컬럼(`'HUB'`). NOT NULL 이 풀리면 복합 FK 가 NULL 행을 통과시켜
+    # "한 MAC 이 hubs·nodes 양쪽에 앉는 것"을 막던 장치가 조용히 열린다.
+    ("hubs", "device_kind"): False,
     ("nodes", "name"): True,
     ("store_invitations", "created_by_member_id"): True,
     ("members", "withdrawn_at"): True,
@@ -73,6 +96,11 @@ EXPECTED_NULLABILITY = {
 }
 
 ALLOWED_NON_NO_ACTION_FKS = {
+    # devices 를 가리키는 FK 넷(`fk_hubs_mac_address_devices` ·
+    # `fk_nodes_mac_address_devices` · 복합 둘)은 여기 없다 — 전부 ON DELETE NO ACTION
+    # 이라 예외 등록이 필요 없다(20260813_0001 적용 후 information_schema.
+    # referential_constraints 로 확인). 배치 줄이 남은 물건은 지워지면 안 되고, 그
+    # 판정은 유즈케이스가 409 로 내는 것이지 DB 가 연쇄로 지울 일이 아니다.
     "fk_work_order_devices_hub_id_hubs",
     "fk_work_order_devices_node_id_nodes",
     "fk_work_order_devices_work_order_id",
