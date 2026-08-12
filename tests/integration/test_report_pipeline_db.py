@@ -33,7 +33,7 @@ from app.core.domain.services.device.device_registration_service import DeviceRe
 from app.core.domain.services.device.report_service import ReportService
 from app.core.ports.contracts.sensor_report import SensorReport
 
-from tests.integration.conftest import make_integration_engine
+from tests.integration.conftest import make_integration_engine, purge_devices, seed_devices
 
 
 from tests.integration.conftest import DB_URL
@@ -49,6 +49,12 @@ CMD_HUB_MAC = "IT:PIPE:HUB:CMD"
 def engine():
     engine = make_integration_engine(DB_URL)
     _cleanup(engine)
+    # 물건이 먼저다 — 20260813_0001 이후 대장(`devices`)에 없는 MAC 은 배치 줄이 안 생긴다.
+    # 이 파일은 `announce`(리포트 자동등록) 경로를 타므로, 그 경로가 만드는 두 MAC 을
+    # 대장에 미리 올려 둔다. 등록 안 된 MAC 을 **거부**하는 것은 S6 게이트의 몫이고
+    # 지금은 FK 가 그 자리를 대신한다.
+    with engine.begin() as conn:
+        seed_devices(conn, (HUB_MAC, "HUB"), (SENSOR_MAC, "SENSOR_NODE"))
     yield engine
     _cleanup(engine)
     engine.dispose()
@@ -68,6 +74,8 @@ def _cleanup(engine) -> None:
         conn.execute(text("delete from runtime.command_logs where hub_id = :mac"), {"mac": CMD_HUB_MAC})
         conn.execute(text("delete from nodes where mac_address = :mac"), {"mac": SENSOR_MAC})
         conn.execute(text("delete from hubs where mac_address = :mac"), {"mac": HUB_MAC})
+        # 배치 줄을 지운 뒤 대장 줄 — FK 방향이 그렇다.
+        purge_devices(conn, HUB_MAC, SENSOR_MAC)
 
 
 def test_report_flows_into_registration_and_public(engine):

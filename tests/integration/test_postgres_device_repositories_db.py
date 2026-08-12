@@ -32,7 +32,7 @@ from app.core.domain.models.device.enums.aircon_status import AirconStatus
 from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.domain.models.device.enums.node_type import NodeType
 
-from tests.integration.conftest import make_integration_engine
+from tests.integration.conftest import make_integration_engine, seed_devices
 
 
 from tests.integration.conftest import DB_URL
@@ -76,6 +76,12 @@ def _seed_base(engine) -> None:
                 """
             ),
             {"id": str(MEMBER_ID), "subject": f"it-{MEMBER_ID}"},
+        )
+        # 물건이 먼저다 — 20260813_0001 이후 대장(`devices`)에 없는 MAC 은 배치 줄을 못 만든다.
+        seed_devices(
+            conn,
+            (f"IT:{str(HUB_ID)[-8:]}", "HUB"),
+            (f"IT:{str(SENSOR_NODE_ID)[-8:]}", "SENSOR_NODE"),
         )
         conn.execute(
             text(
@@ -129,6 +135,19 @@ def _cleanup(engine) -> None:
             {"hub_id": str(HUB_ID), "node_id": str(SENSOR_NODE_ID)},
         )
         conn.execute(text("delete from hubs where id = :id"), {"id": str(HUB_ID)})
+        # 대장 잔재 — 이 파일이 심는 MAC 은 전부 `IT:` 로 시작한다. 배치 줄을 지운 뒤
+        # **참조가 끊긴 것만** 지운다(물건은 배치보다 오래 살지만, 테스트 DB 에서 그
+        # '오래 삶' 은 곧 다음 실행의 오염이다).
+        conn.execute(
+            text(
+                """
+                delete from devices d
+                where d.mac_address like 'IT:%'
+                  and not exists (select 1 from hubs h where h.mac_address = d.mac_address)
+                  and not exists (select 1 from nodes n where n.mac_address = d.mac_address)
+                """
+            )
+        )
         conn.execute(text("delete from members where id = :id"), {"id": str(MEMBER_ID)})
         conn.execute(text("delete from stores where id = :id"), {"id": str(STORE_ID)})
 
@@ -195,6 +214,7 @@ def test_manual_control_target_carries_macs(engine):
     ir_node_id = uuid4()
     ir_mac = f"IT:IR:{str(ir_node_id)[-6:]}"
     with engine.begin() as conn:
+        seed_devices(conn, (ir_mac, "IR_NODE"))
         conn.execute(
             text(
                 """
@@ -598,7 +618,9 @@ def test_find_all_by_store_counts_owned_nodes(engine):
     """BE6: 허브 목록의 node_count가 항상 0이던 문제 — 노드 2개 소유 허브는 2."""
     repo = PostgresHubRepository(sessionmaker(engine))
     second_node_id = uuid4()
+    second_node_mac = f"IT:N2:{str(second_node_id)[-6:]}"
     with engine.begin() as conn:
+        seed_devices(conn, (second_node_mac, "IR_NODE"))
         conn.execute(
             text(
                 """
@@ -606,7 +628,7 @@ def test_find_all_by_store_counts_owned_nodes(engine):
                 values (:id, null, :hub_id, :mac, 'IR_NODE', '1.0.0', 'ONLINE')
                 """
             ),
-            {"id": str(second_node_id), "hub_id": str(HUB_ID), "mac": f"IT:N2:{str(second_node_id)[-6:]}"},
+            {"id": str(second_node_id), "hub_id": str(HUB_ID), "mac": second_node_mac},
         )
 
     try:
@@ -741,6 +763,7 @@ def test_delete_returns_the_number_of_unpaired_nodes(engine):
             text("update nodes set aircon_id = :aircon_id where id = :id"),
             {"aircon_id": str(aircon_id), "id": str(SENSOR_NODE_ID)},
         )
+        seed_devices(conn, (f"IT:IR:{str(ir_node_id)[-6:]}", "IR_NODE"))
         conn.execute(
             text(
                 """
@@ -951,6 +974,7 @@ def test_pairing_and_delete_do_not_deadlock_on_aircons_and_nodes(engine):
     aircon_repo = PostgresAirconRepository(sessionmaker(engine))
     aircon_id = _create_aircon(aircon_repo)
     with engine.begin() as conn:
+        seed_devices(conn, (f"IT:{str(_SECOND_NODE_ID)[-8:]}", "SENSOR_NODE"))
         conn.execute(
             text(
                 """
@@ -1113,6 +1137,9 @@ def test_announce_of_a_new_hub_carries_the_entitys_uuid7(engine):
     hubs_repo = PostgresHubRepository(sessionmaker(engine))
     mac = f"IT:NEW:{str(HUB_ID)[-4:]}"
     fresh = Hub.provision(mac_address=mac, now=datetime.now(timezone.utc))
+    # `announce` 는 배치 줄을 만든다 — 물건이 대장에 먼저 있어야 한다(20260813_0001).
+    with engine.begin() as conn:
+        seed_devices(conn, (mac, "HUB"))
 
     # 이 MAC 은 `_seed_base` 가 심지 않아 `_cleanup` 의 id 목록에도 없다. 스스로 치운다 —
     # 안 치우면 다음 실행이 ON CONFLICT 를 타 "DB 가 id 를 만들었다"는 **거짓 빨간불**이 난다
@@ -1136,6 +1163,11 @@ def test_find_all_unregistered_counts_owned_nodes(engine):
     unreg_hub_id = _uuid4()
     unreg_node_id = _uuid4()
     with engine.begin() as conn:
+        seed_devices(
+            conn,
+            (f"IT:U:{str(unreg_hub_id)[-6:]}", "HUB"),
+            (f"IT:UN:{str(unreg_node_id)[-6:]}", "SENSOR_NODE"),
+        )
         conn.execute(
             text(
                 """
@@ -1261,6 +1293,7 @@ def test_hub_update_registration_arm_locks_the_unregistered_row(engine):
     repo = PostgresHubRepository(sessionmaker(engine))
     unreg_hub_id = uuid4()
     with engine.begin() as conn:
+        seed_devices(conn, (f"IT:R:{str(unreg_hub_id)[-6:]}", "HUB"))
         conn.execute(
             text(
                 """
@@ -1373,6 +1406,7 @@ def _pair_nodes_to_a_new_aircon(engine, aircon_repo) -> tuple[UUID, UUID, UUID]:
     ir_node_id, unpaired_node_id = uuid4(), uuid4()
     with engine.begin() as conn:
         for node_id, node_type in ((ir_node_id, "IR_NODE"), (unpaired_node_id, "SENSOR_NODE")):
+            seed_devices(conn, (f"IT:RL:{str(node_id)[-6:]}", node_type))
             conn.execute(
                 text(
                     """
@@ -1752,7 +1786,9 @@ def test_find_all_unset_is_no_predicate_and_none_is_sql_null(engine):
     repo = _node_repo(engine)
     aircon_id = _create_aircon(PostgresAirconRepository(sessionmaker(engine)))
     paired_id = uuid4()
+    paired_mac = f"IT:IR:{str(paired_id)[-6:]}"
     with engine.begin() as conn:
+        seed_devices(conn, (paired_mac, "IR_NODE"))
         conn.execute(
             text(
                 """
@@ -1764,7 +1800,7 @@ def test_find_all_unset_is_no_predicate_and_none_is_sql_null(engine):
                 "id": str(paired_id),
                 "aircon_id": str(aircon_id),
                 "hub_id": str(HUB_ID),
-                "mac": f"IT:IR:{str(paired_id)[-6:]}",
+                "mac": paired_mac,
             },
         )
 
@@ -1784,6 +1820,7 @@ def test_find_all_opens_hub_and_node_type_axes(engine):
     repo = _node_repo(engine)
     ir_node_id = uuid4()
     with engine.begin() as conn:
+        seed_devices(conn, (f"IT:IR:{str(ir_node_id)[-6:]}", "IR_NODE"))
         conn.execute(
             text(
                 """
@@ -1819,7 +1856,9 @@ def test_claim_slot_evicts_the_previous_occupant(engine):
     aircon_repo = PostgresAirconRepository(sessionmaker(engine))
     aircon_id = _create_aircon(aircon_repo)
     newcomer_id = uuid4()
+    newcomer_mac = f"IT:CS:{str(newcomer_id)[-6:]}"
     with engine.begin() as conn:
+        seed_devices(conn, (newcomer_mac, "SENSOR_NODE"))
         conn.execute(
             text(
                 """
@@ -1827,7 +1866,7 @@ def test_claim_slot_evicts_the_previous_occupant(engine):
                 values (:id, null, :hub_id, :mac, 'SENSOR_NODE', '1.0.0', 'ONLINE')
                 """
             ),
-            {"id": str(newcomer_id), "hub_id": str(HUB_ID), "mac": f"IT:CS:{str(newcomer_id)[-6:]}"},
+            {"id": str(newcomer_id), "hub_id": str(HUB_ID), "mac": newcomer_mac},
         )
 
     repo.claim_slot(aircon_id=aircon_id, node_id=SENSOR_NODE_ID, now=datetime.now(timezone.utc))
@@ -1891,6 +1930,7 @@ def test_claim_slot_rolls_back_the_eviction_when_the_entity_refuses(engine):
     aircon_b = _create_aircon(aircon_repo)
     newcomer_id = uuid4()
     with engine.begin() as conn:
+        seed_devices(conn, (f"IT:TO:{str(newcomer_id)[-6:]}", "SENSOR_NODE"))
         conn.execute(
             text(
                 """

@@ -27,7 +27,7 @@ from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.enums.command_source import CommandSource
 from app.core.domain.models.device.enums.command_type import CommandType
 
-from tests.integration.conftest import make_integration_engine
+from tests.integration.conftest import make_integration_engine, purge_devices, seed_devices
 
 
 from tests.integration.conftest import DB_URL
@@ -75,6 +75,12 @@ def _seed_base(engine) -> None:
             ),
             {"id": str(MEMBER_ID), "subject": f"be3-{MEMBER_ID}"},
         )
+        # 물건이 먼저다 — 대장(`devices`)에 없는 MAC 은 배치 줄을 못 만든다(20260813_0001).
+        seed_devices(
+            conn,
+            (f"B3:{str(HUB_ID)[-8:]}", "HUB"),
+            (f"B3:{str(IR_NODE_ID)[-8:]}", "IR_NODE"),
+        )
         conn.execute(
             text(
                 """
@@ -118,6 +124,8 @@ def _cleanup(engine) -> None:
         conn.execute(text("delete from nodes where id = :id"), {"id": str(IR_NODE_ID)})
         conn.execute(text("delete from aircons where id = :id"), {"id": str(AIRCON_ID)})
         conn.execute(text("delete from hubs where id = :id"), {"id": str(HUB_ID)})
+        # 배치 줄을 지운 뒤 대장 줄 — FK 방향이 그렇다.
+        purge_devices(conn, f"B3:{str(HUB_ID)[-8:]}", f"B3:{str(IR_NODE_ID)[-8:]}")
         conn.execute(text("delete from members where id = :id"), {"id": str(MEMBER_ID)})
         conn.execute(text("delete from stores where id = :id"), {"id": str(STORE_ID)})
 
