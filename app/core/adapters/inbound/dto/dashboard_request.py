@@ -18,6 +18,9 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.device.device import Device
+from app.core.domain.models.device.enums.device_type import DeviceType
+from app.core.domain.models.device.values.mac_address import MacAddress
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.member import Email
@@ -142,6 +145,68 @@ class PairNodesRequest(BaseModel):
 class AssignHubRequest(BaseModel):
     mac_address: str
     name: str
+
+
+def _validate_mac(v: Any) -> Any:
+    """판정을 `MacAddress` 값객체에 넘기고 그 거절을 422 로 번역한다.
+
+    무엇이 MAC 인가의 소유자는 값객체 하나다(`_validate_email` 과 같은 근거). 여기서 정규식을
+    다시 적으면 규칙이 두 벌이 되고, 그 사이 값은 DTO 를 통과한 뒤 엔티티에서 raw pydantic
+    `ValidationError` 로 터진다 — 그건 핸들러 셋 어디에도 안 걸려 **500** 이 된다.
+
+    돌려주는 것은 **canonical 로 접힌 표기**다. 대장의 PK 라 표기가 흔들리면 같은 물건이 두
+    줄로 갈리므로, 채널에서 이미 접어 안쪽으로 보낸다.
+    """
+    if not isinstance(v, str):
+        return v
+    try:
+        return MacAddress.model_validate(v).value
+    except ValidationError as invalid:
+        # 값객체의 사유를 그대로 쓴다. `ValueError` 로 다시 던져야 pydantic 이 이 필드의
+        # 오류로 접어 422 로 나간다 — 중첩 `ValidationError` 를 그대로 올리면 FastAPI 의
+        # 본문 검증 밖이라 500 이 된다.
+        raise ValueError(invalid.errors()[0]["msg"].removeprefix("Value error, ")) from invalid
+
+
+class RegisterDeviceRequest(BaseModel):
+    """기기 대장 등록 요청 — 창고에 들어온 물건 한 대를 서버가 아는 것으로 만든다.
+
+    ⚠️ **여기서 걸러도 대장 등록의 창구는 여전히 사람이다.** 종류를 기기가 자기신고하지 않고
+    조립한 사람이 정하는 것이 이 API 의 설계다(부록 3.1) — 그래서 `device_type` 이 필수다.
+
+    이 DTO 가 `dashboard_request.py` 에 사는 것은 라우터를 따라간 것이다. 짝인
+    `device_request.py` 는 `/devices` 라우터(기기로 나가는 **명령**)의 입력 계약이고,
+    이 창구는 `dashboard_router` 에 선다.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    # 형식 판정의 정본은 `MacAddress` 값객체다 — 여기서는 그것을 빌려 쓰고 422 로 번역만 한다.
+    mac_address: str
+    # 어휘를 그대로 받는다 — 문자열로 받으면 목록 밖 값이 유즈케이스까지 내려간다.
+    device_type: DeviceType
+    # 상한의 정본은 엔티티다(`Device.MAX_LENGTHS`). 재는 것은 쓰기 경로의 몫이라 여기서 건다.
+    model: Optional[str] = Field(default=None, max_length=Device.MAX_LENGTHS["model"])
+    note: Optional[str] = Field(default=None, max_length=Device.MAX_LENGTHS["note"])
+    # 상한을 안 거는 둘이다 — 일련번호는 제조사가 정하는 표기라 우리가 아는 길이가 없고,
+    # 펌웨어 버전은 체계 자체가 아직 없다(설계 결정 D3). 엔티티에도 그 상수가 없어서,
+    # 여기 숫자를 지어내면 정본 없는 제약이 채널에만 생긴다.
+    serial_no: Optional[str] = None
+    firmware_version: Optional[str] = None
+
+    @field_validator("mac_address", mode="before")
+    @classmethod
+    def validate_mac_address(cls, v: Any) -> Any:
+        return _validate_mac(v)
+
+    @field_validator("serial_no", "model", "firmware_version", "note", mode="before")
+    @classmethod
+    def strip_optional_strings(cls, v: Any) -> Any:
+        # 공백만 친 칸은 미입력과 같다 — 안 그러면 `serial_no=" "` 가 UNIQUE 한 자리를 먹는다.
+        stripped = _strip_text(v)
+        if stripped == "":
+            return None
+        return stripped
 
 
 # ── 스케줄 / 오버라이드 요청 DTO ──────────────────────────────────────────

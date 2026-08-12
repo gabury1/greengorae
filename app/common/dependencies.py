@@ -50,6 +50,7 @@ from app.core.application import (
     HubStatusUsecase,
     JoinStoreUsecase,
     ListAirconsWithNodesUsecase,
+    ListDevicesUsecase,
     ListMembershipsUsecase,
     ListMembersUsecase,
     ListHubsUsecase,
@@ -60,6 +61,7 @@ from app.core.application import (
     ManualControlUsecase,
     PairNodesWithAirconUsecase,
     RefreshTokenUsecase,
+    RegisterDeviceUsecase,
     RevokeStoreInvitationUsecase,
     SocialLoginUsecase,
     SuspendMemberUsecase,
@@ -293,6 +295,14 @@ def get_required_api_key_verifier(request: Request, x_api_key: str = Header(None
         raise AppException(AuthErrorCode.AUTH_CONFIG_NOT_READY)
     if not x_api_key or not hmac.compare_digest(x_api_key, api_key):
         raise AppException(AuthErrorCode.INVALID_API_KEY)
+
+
+def get_register_device_usecase(request: Request) -> RegisterDeviceUsecase:
+    return get_container(request).register_device_usecase
+
+
+def get_list_devices_usecase(request: Request) -> ListDevicesUsecase:
+    return get_container(request).list_devices_usecase
 
 
 def get_create_aircon_usecase(request: Request) -> CreateAirconUsecase:

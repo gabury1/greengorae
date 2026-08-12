@@ -22,6 +22,10 @@ from app.core.ports.contracts.dashboard import (
     StoreOwnerView,
     StoreSummaryView,
 )
+from app.core.ports.contracts.device import (
+    DeviceInventoryPageView,
+    DeviceInventoryView,
+)
 from app.core.ports.contracts.insights import (
     SavingsCandidateView,
     SavingsEstimateInputsView,
@@ -43,6 +47,8 @@ from app.core.ports.contracts.work_order import (
 __all__ = [
     "AirconView",
     "AirconWithNodesView",
+    "DeviceInventoryPageView",
+    "DeviceInventoryView",
     "DeviceSummaryView",
     "HubView",
     "HubWithNodesView",

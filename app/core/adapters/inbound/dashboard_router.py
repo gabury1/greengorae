@@ -40,11 +40,13 @@ from app.common.dependencies import (
     get_list_aircons_with_nodes_usecase,
     get_list_dashboard_memberships_usecase,
     get_list_dashboard_members_usecase,
+    get_list_devices_usecase,
     get_list_hubs_usecase,
     get_list_unassigned_nodes_usecase,
     get_list_unassigned_hubs_usecase,
     get_list_work_orders_usecase,
     get_pair_nodes_with_aircon_usecase,
+    get_register_device_usecase,
     get_assign_hub_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
@@ -57,7 +59,9 @@ from app.common.dependencies import (
     get_update_dashboard_member_usecase,
     get_work_order_detail_usecase,
 )
+from app.core.application.device.device.list_devices_usecase import DeviceListResult
 from app.core.application.device.result.command_log_result import CommandLogsPageResult
+from app.core.application.device.result.device_result import DeviceResult
 from app.core.application.device.result.sensor_reading_log_result import SensorReadingLogsPageResult
 from app.common.response import success
 from app.core.adapters.inbound.dto.dashboard_request import (
@@ -67,6 +71,7 @@ from app.core.adapters.inbound.dto.dashboard_request import (
     CreateWorkOrderRequest,
     ManualControlRequest,
     PairNodesRequest,
+    RegisterDeviceRequest,
     AssignHubRequest,
     StoreScheduleRequest,
     TransferStoreOwnerRequest,
@@ -113,10 +118,12 @@ from app.core.application import (
     ListAirconsWithNodesUsecase,
     ListMembershipsUsecase,
     ListMembersUsecase,
+    ListDevicesUsecase,
     ListHubsUsecase,
     ListUnassignedNodesUsecase,
     ListUnassignedHubsUsecase,
     PairNodesWithAirconUsecase,
+    RegisterDeviceUsecase,
     AssignHubUsecase,
     RevokeStoreInvitationUsecase,
     SuspendMemberUsecase,
@@ -138,6 +145,7 @@ from app.core.application.ops.result.work_order_close_result import WorkOrderClo
 
 # 목록 요약은 돌려주는 usecase 가 하나뿐이라 그 파일 안에 산다(Result 규율의 "자리").
 from app.core.application.ops.list_work_orders_usecase import WorkOrderSummaryResult
+from app.core.domain.models.device.enums.device_type import DeviceType
 from app.core.domain.models.device.values.node_pairing import NodePairing
 from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
 from app.core.ports.external.dashboard_auth import DashboardSession
@@ -601,6 +609,66 @@ def list_unassigned_hubs(
     usecase: ListUnassignedHubsUsecase = Depends(get_list_unassigned_hubs_usecase),
 ):
     return success(usecase.execute())
+
+
+# --- 기기 대장(devices) ---
+#
+# `/api/v1/devices` 는 이미 **기기로 나가는 명령**이 점유하고 있어서 대장이 그 이름을 못
+# 쓴다(설계문서 API 절). `/dashboard` 아래 두는 근거는 호출자가 같다는 것이다 — 관리
+# 리소스 대부분이 이미 여기 살고, 재고는 관리자 전용이라 모바일이 부를 일이 없다.
+
+
+@dashboard_router.post("/devices", response_model=SuccessResponse[DeviceResult])
+def register_device(
+    req: RegisterDeviceRequest,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: RegisterDeviceUsecase = Depends(get_register_device_usecase),
+):
+    """물건 한 대를 기기 대장에 올린다 — MAC·종류와 메모를 받아 대장 한 줄을 돌려준다.
+
+    등록은 배치를 만들지 않는다. 응답의 `store_id`·`store_name` 은 언제나 비어 있고, 그
+    물건이 매장에 서는 것은 실제로 켜져서 `announce` 를 보낼 때다.
+
+    실패: MAC 형식이나 종류 어휘가 틀리면 422, 같은 MAC 이 이미 대장에 있으면 409.
+    """
+    # DTO 를 통째로 넘기지 않는다 — 넘기면 유즈케이스가 채널의 입력 모양에 묶인다.
+    result = usecase.execute(
+        admin=admin,
+        mac_address=req.mac_address,
+        device_type=req.device_type,
+        serial_no=req.serial_no,
+        model=req.model,
+        firmware_version=req.firmware_version,
+        note=req.note,
+    )
+    return success(result)
+
+
+@dashboard_router.get("/devices", response_model=SuccessResponse[DeviceListResult])
+def list_devices(
+    # 어휘를 그대로 받는다 — usecase 가 `DeviceType` 을 받는다고 선언하므로, 여기서
+    # 문자열로 받으면 그 타입이 거짓이 된다. 허용 값은 셋 그대로다.
+    device_type: Optional[DeviceType] = Query(default=None),
+    deployed: Optional[bool] = Query(default=None),
+    # 기본은 보유 중만이다 — 폐기한 물건이 재고 화면을 채우면 "지금 몇 대 있나" 가 흐려진다.
+    retired: bool = Query(default=False),
+    limit: int = Query(default=50, ge=1, le=200),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: ListDevicesUsecase = Depends(get_list_devices_usecase),
+):
+    """기기 대장 재고 목록 — 종류·배치 여부·폐기로 걸러 한 페이지와 전체 건수를 돌려준다.
+
+    걸리는 물건이 없으면 빈 목록과 0 이다. 실패: 필터 값이나 `limit` 이 허용 범위를
+    벗어나면 422.
+    """
+    return success(
+        usecase.execute(
+            device_type=device_type,
+            deployed=deployed,
+            retired=retired,
+            limit=limit,
+        )
+    )
 
 
 # --- 설치 작업(work order) ---

@@ -33,6 +33,13 @@ class DeviceErrorCode(BaseErrorCode):
     AIRCON_NOT_FOUND = (HTTPStatus.NOT_FOUND, "에어컨을 찾을 수 없습니다")
     # 404: 작업서 대상 노드 row가 없음(검증-INSERT 사이 TOCTOU 포함).
     NODE_NOT_FOUND = (HTTPStatus.NOT_FOUND, "노드를 찾을 수 없습니다")
+    # 409: 같은 MAC 이 기기 대장(`devices`)에 이미 있다. 저장 제약 `pk_devices` 와 짝이고,
+    # 판정은 `DeviceRegistrationService.register` 가 INSERT 앞에서 진다.
+    # **기존 코드를 재활용하지 않는다**(설계 결정 Q1). 바로 아래 `HUB_ALREADY_REGISTERED` 는
+    # 이름이 비슷하지만 뜻이 다르다 — 저쪽은 **배치**(허브가 이미 어느 매장에 붙어 있다),
+    # 이쪽은 **대장**(그 물건이 이미 등록돼 있다)이다. 둘을 겹쳐 쓰면 창고에 물건을
+    # 올리려던 사람에게 "매장에 등록됐다"고 답하게 된다.
+    DEVICE_ALREADY_REGISTERED = (HTTPStatus.CONFLICT, "이미 대장에 등록된 기기입니다")
     HUB_ALREADY_REGISTERED = (HTTPStatus.CONFLICT, "이미 매장에 등록된 허브입니다")
     HUB_NOT_UNREGISTERED = (HTTPStatus.NOT_FOUND, "미등록 허브 목록에 없는 허브입니다")
     NODE_ALREADY_PAIRED = (HTTPStatus.CONFLICT, "다른 에어컨에 이미 배정된 노드입니다")

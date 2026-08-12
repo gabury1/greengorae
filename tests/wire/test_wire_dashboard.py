@@ -1,4 +1,4 @@
-"""dashboard_router 43개 엔드포인트의 wire 스냅샷.
+"""dashboard_router 45개 엔드포인트의 wire 스냅샷.
 
 이 라우터는 응답을 만드는 **경로가 두 가지로 갈려 있다**:
 
@@ -49,11 +49,13 @@ from app.common.dependencies import (
     get_list_aircons_with_nodes_usecase,
     get_list_dashboard_memberships_usecase,
     get_list_dashboard_members_usecase,
+    get_list_devices_usecase,
     get_list_hubs_usecase,
     get_list_unassigned_nodes_usecase,
     get_list_unassigned_hubs_usecase,
     get_list_work_orders_usecase,
     get_pair_nodes_with_aircon_usecase,
+    get_register_device_usecase,
     get_assign_hub_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
@@ -73,6 +75,8 @@ from app.core.application.membership.create_store_invitation_usecase import Stor
 from app.core.application.membership.revoke_store_invitation_usecase import StoreInvitationRevokedResult
 from app.core.application.control.manual_control_usecase import ManualControlResult
 from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.device.device import Device
+from app.core.domain.models.device.enums.device_type import DeviceType
 from app.core.domain.models.device.enums.device_status import DeviceStatus
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
@@ -85,7 +89,9 @@ from app.core.domain.models.store.values.schedule import (
     TemperatureSchedule,
 )
 from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
+from app.core.application.device.device.list_devices_usecase import DeviceListResult
 from app.core.application.device.result.command_log_result import CommandLogResult, CommandLogsPageResult
+from app.core.application.device.result.device_result import DeviceResult
 from app.core.application.device.result.sensor_reading_log_result import (
     SensorReadingLogResult,
     SensorReadingLogsPageResult,
@@ -174,6 +180,18 @@ USER = MemberDetailResult(
     created_at=DT,
     updated_at=DT2,
     memberships=[MEMBERSHIP],
+)
+
+DEVICE = Device(
+    mac_address="AA:BB:CC:DD:EE:01",
+    device_type=DeviceType.HUB,
+    serial_no=None,
+    model="TEMPIO-H1",
+    firmware_version=None,
+    note="창고 3번 선반",
+    retired_at=None,
+    created_at=DT,
+    updated_at=DT2,
 )
 
 AIRCON = Aircon(
@@ -848,6 +866,44 @@ def test_wire_dashboard_list_unassigned_hubs(wire_app, client):
     stub(wire_app, get_list_unassigned_hubs_usecase, [unassigned])
 
     assert_wire("dashboard_list_unassigned_hubs", client.get(f"{BASE}/hubs/unassigned"))
+
+
+# ---------------------------------------------------------------------------
+# 기기 대장(devices)
+# ---------------------------------------------------------------------------
+
+
+def test_wire_dashboard_register_device(wire_app, client):
+    stub(wire_app, get_register_device_usecase, DeviceResult.of(DEVICE))
+
+    response = client.post(
+        f"{BASE}/devices",
+        json={
+            "mac_address": "aabbccddee01",
+            "device_type": "HUB",
+            "serial_no": None,
+            "model": "TEMPIO-H1",
+            "firmware_version": None,
+            "note": "창고 3번 선반",
+        },
+    )
+
+    # 등록 직후엔 배치가 없다 — `store_id`·`store_name` 이 null 로 나가는 것을 박제한다.
+    assert_wire("dashboard_register_device", response)
+
+
+def test_wire_dashboard_list_devices(wire_app, client):
+    stub(
+        wire_app,
+        get_list_devices_usecase,
+        DeviceListResult(
+            items=[DeviceResult.of(DEVICE, store_id=STORE_UUID, store_name="본죽 안양성원점")],
+            total=1,
+        ),
+    )
+
+    # 배열이 아니라 `{items, total}` 봉투로 나가는 것이 계약이다(설계 결정 D8).
+    assert_wire("dashboard_list_devices", client.get(f"{BASE}/devices"))
 
 
 # ---------------------------------------------------------------------------

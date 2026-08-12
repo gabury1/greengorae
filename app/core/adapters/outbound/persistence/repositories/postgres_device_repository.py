@@ -23,11 +23,12 @@ NOTE **R 슬롯이 `read_tx()` 로 주변 `UnitOfWork` 에 합류한다.** 허�
 않으면 그 판정이 남의 트랜잭션 밖에서 낡은 값을 읽는다. 읽기/쓰기 구분은 여전히 헬퍼
 철자로 드러난다(`read_tx` 는 커밋하지 않는다).
 
-NOTE **행 변환기를 `support/device_row_converters.py` 에 두지 않았다.** 그 모듈이 생긴
-이유는 정본 저장소와 조회 구현이 파일 단위 독립성 계약 때문에 서로를 import 못 하는데
-같은 행 모양을 같은 엔티티로 세우기 때문인데, `devices` 행을 세우는 자리는 오늘 이
-파일 하나뿐이다. 공유가 없는 변환을 공유 모듈에 올리면 그 모듈이 "device 도메인 잡동사니"
-가 된다 — 두 번째 소비자가 생기는 날 옮긴다.
+NOTE **행 변환기가 `support/device_row_converters.py` 에 있다(2026-08-13 옮김).** 처음에는
+이 파일 안의 private 헬퍼였다 — `devices` 행을 세우는 자리가 여기 하나뿐이라 공유가 없는
+변환을 공유 모듈에 올리면 그 모듈이 "device 도메인 잡동사니"가 되기 때문이었고, 그때
+*"두 번째 소비자가 생기는 날 옮긴다"* 고 적어 뒀다. 재고 목록 투영
+(`postgres_device_queries.list_devices`)이 그 두 번째다 — 파일 단위 독립성 계약 때문에
+그쪽에서 이 파일의 헬퍼를 부를 수 없으므로, 안 옮기면 같은 변환이 두 벌이 된다.
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.adapters.outbound.persistence.orm.device import DeviceRow
+from app.core.adapters.outbound.persistence.support.device_row_converters import to_device
 from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.device.device import Device
 from app.core.domain.models.device.values.mac_address import MacAddress
@@ -71,24 +73,13 @@ class PostgresDeviceRepository(DeviceRepository):
 
     @staticmethod
     def _device(row: RowMapping) -> Device:
-        """행 → `Device` 정본 복원 — **저장값 그대로.**
+        """행 → `Device` 정본 복원 — 규칙의 정본은 `to_device` 다(모듈 docstring 의 NOTE).
 
-        `mac_address`(text) 와 `device_type`(text) 은 값객체·어휘로 되접힌다. 그 접기가
-        복원 경로에서 터지는 것은 **저장된 값이 계약을 벗어났다**는 뜻이라 막지 않는다 —
-        관용으로 강하시키면 U 의 통짜 UPDATE 가 그 강하값을 되쓴다(`to_hub`/`to_node` 가
-        표시 판정을 안 태우는 것과 같은 근거).
+        이 자리를 남겨 두는 것은 이 파일 안의 여섯 슬롯이 전부 한 이름을 부르게 하기
+        위해서다 — 슬롯마다 공유 모듈을 직접 부르면 변환기를 갈아 끼울 때 여섯 자리를
+        고치게 된다.
         """
-        return Device(
-            mac_address=row["mac_address"],
-            device_type=row["device_type"],
-            serial_no=row["serial_no"],
-            model=row["model"],
-            firmware_version=row["firmware_version"],
-            note=row["note"],
-            retired_at=row["retired_at"],
-            created_at=row["created_at"],
-            updated_at=row["updated_at"],
-        )
+        return to_device(row)
 
     # ------------------------------------------------------------------ #
     # C                                                                    #

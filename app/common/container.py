@@ -116,6 +116,7 @@ from app.core.application import (
     HubStatusUsecase,
     JoinStoreUsecase,
     ListAirconsWithNodesUsecase,
+    ListDevicesUsecase,
     ListMembershipsUsecase,
     ListMembersUsecase,
     ListHubsUsecase,
@@ -127,6 +128,7 @@ from app.core.application import (
     ManualControlUsecase,
     PairNodesWithAirconUsecase,
     RefreshTokenUsecase,
+    RegisterDeviceUsecase,
     RevokeStoreInvitationUsecase,
     SocialLoginUsecase,
     SuspendMemberUsecase,
@@ -160,6 +162,7 @@ from app.core.domain.services import (
     AirconService,
     CommandService,
     DeviceAssignmentService,
+    DeviceRegistrationService,
     HubService,
     NodeService,
     ReportService,
@@ -214,6 +217,8 @@ class AppContainer:
     update_dashboard_membership_usecase: UpdateMembershipUsecase
     archive_dashboard_membership_usecase: ArchiveMembershipUsecase
     transfer_store_owner_usecase: TransferStoreOwnerUsecase
+    register_device_usecase: RegisterDeviceUsecase
+    list_devices_usecase: ListDevicesUsecase
     create_aircon_usecase: CreateAirconUsecase
     create_store_invitation_usecase: CreateStoreInvitationUsecase
     revoke_store_invitation_usecase: RevokeStoreInvitationUsecase
@@ -304,13 +309,11 @@ def build_app_container(settings: Settings) -> AppContainer:
     aircon_repo = PostgresAirconRepository(session_factory)
     # 물건(대장) 저장소 — 배치 저장소 셋(aircon·hub·node)과 달리 오프라인 임계를 안 받는다.
     # `devices` 에 `last_seen_at` 이 없어 세우는 엔티티에 그 판정이 아예 없다.
-    # NOTE **아직 소비자가 없다.** 대장 창구(등록·목록·수정·삭제 유즈케이스)와
-    # `announce` 게이트가 다음 슬라이스에서 이것을 받는다. 그때까지 이 줄이 하는 일은
-    # "이 어댑터가 조립기의 단일 `sessionmaker` 로 실제로 세워진다"를 기동 시점에
-    # 확인시키는 것이다 — 배선을 창구와 같은 판에 미루면 그 판이 신설과 배선을 함께
-    # 지게 된다. `AppContainer` 필드가 아닌 것은 이 레포에서 저장소가 전부 지역변수로만
-    # 살고 유즈케이스·도메인 서비스에 주입된 뒤 사라지기 때문이다.
-    device_repo = PostgresDeviceRepository(session_factory)  # noqa: F841
+    # 소비자는 `DeviceRegistrationService`(아래) 하나다 — 대장 등록이 이 저장소의 첫 창구다.
+    # 목록은 여기로 안 온다: 배치·매장을 조인한 투영이라 조회 쪽(`device_queries`)이 진다.
+    # `AppContainer` 필드가 아닌 것은 이 레포에서 저장소가 전부 지역변수로만 살고
+    # 유즈케이스·도메인 서비스에 주입된 뒤 사라지기 때문이다.
+    device_repo = PostgresDeviceRepository(session_factory)
     hub_repo = PostgresHubRepository(
         session_factory,
         hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
@@ -347,6 +350,9 @@ def build_app_container(settings: Settings) -> AppContainer:
     insights_queries = PostgresInsightsQueries(session_factory)
     feedback_repository = PostgresFeedbackRepository(session_factory)
     device_assignment = DeviceAssignmentService(hub_repo, node_repo)
+    # 대장 등록 서비스. 이름이 배치 서비스에서 넘어온 자리다(설계 결정 D5) —
+    # `register`(대장) / `assign`(배치) 를 가르면서 위 줄이 전 이름을 내줬다.
+    device_registration = DeviceRegistrationService(device_repo)
     report_service = ReportService(
         telemetry_repository=telemetry_repository, device_assignment=device_assignment
     )
@@ -511,6 +517,8 @@ def build_app_container(settings: Settings) -> AppContainer:
             membership_repository, membership_queries
         ),
         transfer_store_owner_usecase=TransferStoreOwnerUsecase(membership_grant_service, membership_queries),
+        register_device_usecase=RegisterDeviceUsecase(device_registration),
+        list_devices_usecase=ListDevicesUsecase(device_queries),
         create_aircon_usecase=CreateAirconUsecase(aircon_service),
         update_aircon_usecase=UpdateAirconUsecase(aircon_service),
         create_store_invitation_usecase=CreateStoreInvitationUsecase(

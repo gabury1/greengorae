@@ -4,6 +4,8 @@ from app.core.application.device.commands.set_protocol_usecase import SetProtoco
 from app.core.application.device.commands.set_interval_usecase import SetIntervalUsecase
 from app.core.application.device.node.reset_node_usecase import ResetNodeUsecase
 from app.core.application.device.hub.reset_hub_usecase import ResetHubUsecase
+from app.core.application.device.device.register_device_usecase import RegisterDeviceUsecase
+from app.core.application.device.device.list_devices_usecase import ListDevicesUsecase
 from app.core.application.device.aircon.create_aircon_usecase import CreateAirconUsecase
 from app.core.application.device.aircon.update_aircon_usecase import UpdateAirconUsecase
 from app.core.application.device.aircon.delete_aircon_usecase import DeleteAirconUsecase
@@ -28,6 +30,8 @@ __all__ = [
     "SetIntervalUsecase",
     "ResetNodeUsecase",
     "ResetHubUsecase",
+    "RegisterDeviceUsecase",
+    "ListDevicesUsecase",
     "CreateAirconUsecase",
     "UpdateAirconUsecase",
     "DeleteAirconUsecase",
