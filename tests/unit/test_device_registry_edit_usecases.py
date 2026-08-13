@@ -135,9 +135,15 @@ class ExplodingUnitOfWork:
         return None
 
 
-def _update(repository: FakeDeviceRepository) -> UpdateDeviceUsecase:
+def _update(
+    repository: FakeDeviceRepository, placement: Optional[DevicePlacementView] = None
+) -> UpdateDeviceUsecase:
     return UpdateDeviceUsecase(
-        repository, ExplodingNodeRepository(), ExplodingUnitOfWork(), clock=lambda: LATER
+        repository,
+        ExplodingNodeRepository(),
+        FakeDeviceQueries(placement),
+        ExplodingUnitOfWork(),
+        clock=lambda: LATER,
     )
 
 
@@ -275,9 +281,9 @@ def test_전환_감사는_수정_감사와_다른_이벤트다(caplog):
     unit_of_work = FakeUnitOfWork()
 
     with caplog.at_level("INFO"):
-        result = UpdateDeviceUsecase(repository, nodes, unit_of_work, clock=lambda: LATER).execute(
-            admin=ADMIN, mac_address=MAC, device_type=DeviceType.IR_NODE
-        )
+        result = UpdateDeviceUsecase(
+            repository, nodes, FakeDeviceQueries(), unit_of_work, clock=lambda: LATER
+        ).execute(admin=ADMIN, mac_address=MAC, device_type=DeviceType.IR_NODE)
 
     assert audit_records(caplog, "device_updated") == [], "전환이 수정 감사로 뭉뚱그려졌다"
     records = audit_records(caplog, "device_converted")

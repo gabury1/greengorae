@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import ValidationError
 
+from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device import Device, DeviceType, MacAddress
 from app.core.domain.models.device.device import is_retired_state
 
@@ -124,3 +125,29 @@ class TestRetiredStatePredicate:
     )
     def test_answers_from_the_raw_column_alone(self, retired_at, expected):
         assert is_retired_state(retired_at) is expected
+
+
+class TestCanChangeType:
+    """`change_type` 의 짝 질문 — 응용층이 거절 **순서**를 가르려고 쓴다."""
+
+    @pytest.mark.parametrize(
+        ("frm", "to", "expected"),
+        [
+            (DeviceType.SENSOR_NODE, DeviceType.IR_NODE, True),
+            (DeviceType.IR_NODE, DeviceType.SENSOR_NODE, True),
+            (DeviceType.SENSOR_NODE, DeviceType.SENSOR_NODE, True),  # 멱등도 허용 판정이다
+            (DeviceType.HUB, DeviceType.IR_NODE, False),  # 허브가 출발지
+            (DeviceType.SENSOR_NODE, DeviceType.HUB, False),  # 허브가 도착지
+        ],
+    )
+    def test_only_sensor_and_ir_convert(self, frm, to, expected):
+        assert _device(device_type=frm).can_change_type(to) is expected
+
+    def test_transition_agrees_with_the_question(self):
+        # 갈리면 응용층이 "된다" 를 보고 부른 전이가 400 으로 터진다 — 그 순간
+        # 거절 순서를 가르려던 목적이 통째로 무너진다.
+        device = _device(device_type=DeviceType.SENSOR_NODE)
+        assert device.can_change_type(DeviceType.HUB) is False
+        with pytest.raises(AppException) as raised:
+            device.change_type(DeviceType.HUB, now=NOW)
+        assert raised.value.error_code is DeviceErrorCode.DEVICE_TYPE_CHANGE_FORBIDDEN

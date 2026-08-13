@@ -145,6 +145,7 @@ def _update_usecase(engine) -> UpdateDeviceUsecase:
     return UpdateDeviceUsecase(
         PostgresDeviceRepository(factory),
         PostgresNodeRepository(factory),
+        PostgresDeviceQueries(factory),
         SqlAlchemyUnitOfWork(factory),
     )
 
@@ -156,24 +157,40 @@ def _row(engine, table: str, column: str, mac: str):
         ).scalar_one()
 
 
-def test_conversion_moves_both_tables_and_breaks_the_pairing(engine):
-    """전환 한 번에 `devices`·`nodes` 가 함께 움직이고 `aircon_id` 가 비워진다.
+def test_deployed_device_cannot_be_converted(engine):
+    """배치된 기기는 전환이 막힌다 — **그 기기의 리포트가 죽기 때문이다**(2026-08-13 정정).
 
-    셋이 한 트랜잭션이어야 하는 이유가 복합 FK 다. 페어링 해제는 덤이 아니라 필수다 —
-    슬롯 부분 UNIQUE 가 에어컨당 타입별 한 자리라, 붙은 채로 타입만 갈면 그 자리에 이미
-    다른 노드가 앉아 있을 때 저장이 터진다(설계 제약 C6).
+    막지 않으면 이렇게 된다: 대장·배치 줄을 IR 로 바꿔도 현장의 펌웨어는 아직 SENSOR 라,
+    다음 `announce` 가 `node_type` 을 펌웨어 값으로 **덮어쓰면서**(그 어댑터의
+    `on_conflict_do_update` 에 그 컬럼이 있다) 복합 FK 를 위반해 리포트가 통째로 끊긴다.
+
+    전환하려면 다시 구워야 하고 구우려면 떼어와야 한다(OTA 없음) — 즉 **배치된 채 전환하는
+    상황 자체가 성립하지 않는다.** 삭제·폐기와 같은 규칙으로 접는다.
+    """
+    with pytest.raises(AppException) as raised:
+        _update_usecase(engine).execute(admin=ADMIN, mac_address=NODE_MAC, device_type=DeviceType.IR_NODE)
+
+    assert raised.value.error_code is DeviceErrorCode.DEVICE_DEPLOYED
+    # 다음 행동을 안내한다 — 어느 허브에서 떼야 하는지가 없으면 사람이 찾으러 다닌다.
+    assert "배치를 해제" in (raised.value.detail or "")
+    assert _row(engine, "devices", "device_type", NODE_MAC) == "SENSOR_NODE", "거절했는데 저장이 나갔다"
+    assert _row(engine, "nodes", "aircon_id", NODE_MAC) is not None, "거절했는데 페어링이 끊겼다"
+
+
+def test_warehouse_device_converts(engine):
+    """창고 물건은 전환된다 — 배치 줄이 없어 announce 가 되돌릴 일도 없다.
+
+    `unpaired_from` 은 `None` 이다. 배치 줄이 없으면 끊을 페어링도 없다 — 그 필드가 항상
+    비는 것이 아니라 **이 갈래에서만** 비는 것이고, 배치 줄이 생기는 경합(게이트와 트랜잭션
+    사이)에서는 채워질 수 있다.
     """
     result = _update_usecase(engine).execute(
-        admin=ADMIN, mac_address=NODE_MAC, device_type=DeviceType.IR_NODE
+        admin=ADMIN, mac_address=SPARE_MAC, device_type=DeviceType.SENSOR_NODE
     )
 
-    assert result.device.device_type is DeviceType.IR_NODE
-    # 끊긴 상대를 응답에 싣는다 — 조용히 끊고 200 만 주면 사람이 모른다.
-    assert result.unpaired_from == AIRCON_ID
-    assert _row(engine, "devices", "device_type", NODE_MAC) == "IR_NODE"
-    # 사본이 따라왔나. 안 따라오면 복합 FK 가 커밋에서 터졌을 것이다.
-    assert _row(engine, "nodes", "node_type", NODE_MAC) == "IR_NODE"
-    assert _row(engine, "nodes", "aircon_id", NODE_MAC) is None
+    assert result.device.device_type is DeviceType.SENSOR_NODE
+    assert result.unpaired_from is None
+    assert _row(engine, "devices", "device_type", SPARE_MAC) == "SENSOR_NODE"
 
 
 def test_conversion_without_deferral_is_rejected_by_the_composite_fk(engine):

@@ -101,6 +101,21 @@ class Device(BaseModel):
         """
         return not self.is_retired()
 
+    def can_change_type(self, device_type: DeviceType) -> bool:
+        """그 종류로 전환할 수 있나 — 센서 ↔ IR 만이다.
+
+        판정만 하고 전이는 하지 않는다. `change_type()` 이 이것을 물어 거절을 가른다.
+
+        **응용층이 순서를 가르려고 이걸 쓴다.** 허브 전환 불가는 **영구 사실**이고 배치돼
+        있음은 **해제 가능한 조건**이라, 배치된 허브에 *"배치를 해제하세요"* 를 먼저 주면
+        해제한 뒤에도 막히는 안내가 된다. 그래서 응용층이 이걸 먼저 묻는데, 그 판정을
+        거기서 다시 적으면(`in {SENSOR, IR}`) 어휘가 두 벌이 된다.
+
+        여기서 지지 않는 것: **펌웨어를 다시 구웠는가**. 서버 전환은 대장을 맞추는 것뿐이고
+        실제 용도는 굽기가 정한다 — 한 인스턴스로 못 보는 사실이다.
+        """
+        return device_type in _CONVERTIBLE_TYPES and self.device_type in _CONVERTIBLE_TYPES
+
     # ── 상태 전이 ─────────────────────────────────────────────────────────
 
     def retire(self, *, now: datetime) -> None:
@@ -215,7 +230,7 @@ class Device(BaseModel):
             AppException: 허브가 출발지든 도착지든이면
                 DEVICE_TYPE_CHANGE_FORBIDDEN(400).
         """
-        if device_type not in _CONVERTIBLE_TYPES or self.device_type not in _CONVERTIBLE_TYPES:
+        if not self.can_change_type(device_type):
             raise AppException(DeviceErrorCode.DEVICE_TYPE_CHANGE_FORBIDDEN)
         if self.device_type is device_type:
             return

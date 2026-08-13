@@ -22,12 +22,14 @@ from pydantic import BaseModel, ConfigDict
 from app.common.clock import utc_now
 from app.common.error import AppException, DeviceErrorCode
 from app.common.partial_update import NOT_SENT
+from app.core.application.device.device.placement_conflict import placement_detail
 from app.core.application.device.device_audit import emit_device_audit
 from app.core.application.device.result.device_result import DeviceResult
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.enums.device_type import DeviceType
 from app.core.domain.models.device.enums.node_type import NodeType
 from app.core.domain.models.device.values.mac_address import MacAddress
+from app.core.ports.queries.device_queries import DeviceQueries
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.node_repository import NodeRepository
 from app.core.ports.unit_of_work import UnitOfWork
@@ -61,11 +63,13 @@ class UpdateDeviceUsecase:
         self,
         device_repository: DeviceRepository,
         node_repository: NodeRepository,
+        device_queries: DeviceQueries,
         unit_of_work: UnitOfWork,
         clock: Callable[[], datetime] = utc_now,
     ):
         self.device_repository = device_repository
         self.node_repository = node_repository
+        self.device_queries = device_queries
         self.unit_of_work = unit_of_work
         self.clock = clock
 
@@ -194,18 +198,46 @@ class UpdateDeviceUsecase:
         device_type: DeviceType,
         now: datetime,
     ) -> DeviceUpdatedResult:
-        """용도 전환 — `devices` 와 `nodes` 를 한 트랜잭션에서 함께 바꾼다.
+        """용도 전환 — **창고에 있는 물건만이다.**
+
+        🔴 **배치된 기기는 전환하지 않는다**(2026-08-13 정정). 초안은 배치돼 있어도 허용했는데,
+        그러면 **그 기기의 리포트가 통째로 죽는다**:
+
+        1. 대장·배치 줄을 IR 로 바꾼다
+        2. 그런데 현장의 펌웨어는 아직 SENSOR 다 — 전환하려면 다시 구워야 하고,
+           구우려면 떼어와야 한다(OTA 가 없다)
+        3. 다음 `announce` 가 `node_type` 을 **펌웨어가 보낸 값으로 덮어쓴다**
+           (`postgres_node_repository.announce` 의 `on_conflict_do_update` 에 그 컬럼이 있다)
+        4. 복합 FK 위반 → announce 가 터진다
+
+        **즉 배치된 채 전환하는 상황은 성립하지 않는다.** 물리적으로 떼어와야 구울 수 있으니
+        전환 시점엔 이미 배치가 풀려 있다. 삭제·폐기와 같은 규칙으로 접는다.
 
         **배치 줄을 블록 밖에서 읽는다.** `NodeRepository` 의 R 슬롯은 자기 세션을 열어
         주변 트랜잭션에 합류하지 않으므로(그 어댑터 NOTE), 블록 안에서 읽어도 남의 세션
         밖이다 — `UnitOfWork` docstring 이 적은 대로 밖에서 읽고 **값만** 들고 들어간다.
-        그 사이에 `announce` 가 노드를 만들면 이번 전환이 배치 줄을 못 따라가는데, 그때는
-        커밋 시점의 복합 FK 가 막는다(조용한 불일치가 아니라 시끄러운 실패다).
 
-        **끊긴 페어링은 전환이 실제로 일어날 때만 있다.** 같은 종류로 다시 보낸 요청은
-        `Node.change_type` 이 멱등으로 통과시켜 멀쩡한 페어링을 안 끊는다 — 그 판정을 여기
-        서도 같은 기준으로 읽어야 응답이 거짓말을 안 한다.
+        NOTE **아래 배치 갱신 갈래는 위 게이트 때문에 평소 안 탄다 — 그래도 남긴다.**
+        게이트와 트랜잭션 사이가 창이라, 그 사이에 `announce` 가 노드를 만들면 배치 줄이
+        생긴 채로 들어온다. 그때 사본을 안 따라가면 커밋 시점 복합 FK 가 막아 주긴 하지만,
+        따라갈 수 있으면 따라가는 편이 조용한 실패보다 낫다.
         """
+        # **거절 순서가 안내를 정한다.** 허브 전환 불가는 영구 사실이고 배치돼 있음은 해제
+        # 가능한 조건이라, 배치된 허브에 "배치를 해제하세요" 를 먼저 주면 해제한 뒤에도
+        # 막히는 거짓 안내가 된다. 영구 사실을 먼저 건다.
+        current = self.device_repository.find(mac_address=mac)
+        if current is None:
+            raise AppException(DeviceErrorCode.DEVICE_NOT_FOUND)
+        if not current.can_change_type(device_type):
+            raise AppException(DeviceErrorCode.DEVICE_TYPE_CHANGE_FORBIDDEN)
+
+        deployed = self.device_queries.find_device_placement(mac_address=mac)
+        if deployed is not None:
+            raise AppException(
+                DeviceErrorCode.DEVICE_DEPLOYED,
+                detail=placement_detail(deployed, action="용도 전환"),
+            )
+
         node = self.node_repository.find_by(mac_address=mac.value)
         unpaired_from = (
             node.aircon_id if node is not None and node.node_type.value != device_type.value else None

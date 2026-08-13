@@ -37,19 +37,25 @@ from app.core.adapters.outbound.auth.oauth_social_provider_verifier import OAuth
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import (
     SqlAlchemyUnitOfWork,
 )
-from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import PostgresAirconRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import (
+    PostgresAirconRepository,
+)
 from app.core.adapters.outbound.persistence.repositories.postgres_device_repository import (
     PostgresDeviceRepository,
 )
 from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository import PostgresHubRepository
-from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import PostgresNodeRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import (
+    PostgresNodeRepository,
+)
 from app.core.adapters.outbound.persistence.repositories.postgres_membership_repository import (
     PostgresMembershipRepository,
 )
 from app.core.adapters.outbound.persistence.repositories.postgres_store_invitation_repository import (
     PostgresStoreInvitationRepository,
 )
-from app.core.adapters.outbound.persistence.repositories.postgres_work_order_repository import PostgresWorkOrderRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_work_order_repository import (
+    PostgresWorkOrderRepository,
+)
 from app.core.adapters.outbound.persistence.repositories.postgres_refresh_token_repository import (
     PostgresRefreshTokenRepository,
 )
@@ -59,14 +65,18 @@ from app.core.domain.services.membership.store_invitation_issue_service import (
     StoreInvitationIssueService,
 )
 from app.core.adapters.outbound.persistence import dev_seed
-from app.core.adapters.outbound.persistence.repositories.postgres_member_repository import PostgresMemberRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_member_repository import (
+    PostgresMemberRepository,
+)
 from app.core.adapters.outbound.persistence.repositories.postgres_admin_auth_repository import (
     PostgresAdminAuthRepository,
 )
 from app.core.adapters.outbound.persistence.queries.postgres_control_zone_queries import (
     PostgresControlZoneQueries,
 )
-from app.core.adapters.outbound.persistence.repositories.postgres_feedback_repository import PostgresFeedbackRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_feedback_repository import (
+    PostgresFeedbackRepository,
+)
 from app.core.adapters.outbound.persistence.queries.postgres_insights_queries import PostgresInsightsQueries
 from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
     PostgresDeviceCommandRepository,
@@ -75,9 +85,13 @@ from app.core.adapters.outbound.persistence.repositories.postgres_control_policy
     PostgresControlPolicyRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_schema_readiness import PostgresSchemaReadiness
-from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import PostgresStoreRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import (
+    PostgresStoreRepository,
+)
 from app.core.adapters.outbound.persistence.queries.postgres_member_queries import PostgresMemberQueries
-from app.core.adapters.outbound.persistence.queries.postgres_membership_queries import PostgresMembershipQueries
+from app.core.adapters.outbound.persistence.queries.postgres_membership_queries import (
+    PostgresMembershipQueries,
+)
 from app.core.adapters.outbound.persistence.queries.postgres_session_queries import PostgresSessionQueries
 from app.core.adapters.outbound.persistence.queries.postgres_device_command_queries import (
     PostgresDeviceCommandQueries,
@@ -85,7 +99,9 @@ from app.core.adapters.outbound.persistence.queries.postgres_device_command_quer
 from app.core.adapters.outbound.persistence.queries.postgres_device_queries import PostgresDeviceQueries
 from app.core.adapters.outbound.persistence.queries.postgres_feedback_queries import PostgresFeedbackQueries
 from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
-from app.core.adapters.outbound.persistence.queries.postgres_work_order_queries import PostgresWorkOrderQueries
+from app.core.adapters.outbound.persistence.queries.postgres_work_order_queries import (
+    PostgresWorkOrderQueries,
+)
 from app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repository import (
     PostgresTelemetryRepository,
 )
@@ -532,7 +548,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         # 수정만 `node_repo`·`unit_of_work` 를 함께 받는다 — 용도 전환이 `devices` 와
         # `nodes` 를 한 트랜잭션에서 바꾸고, 그 경계에서 복합 FK 검사를 커밋 시점으로
         # 미뤄야 하기 때문이다(설계 제약 C6). 나머지 셋은 대장 한 줄만 만진다.
-        update_device_usecase=UpdateDeviceUsecase(device_repo, node_repo, unit_of_work),
+        update_device_usecase=UpdateDeviceUsecase(device_repo, node_repo, device_queries, unit_of_work),
         delete_device_usecase=DeleteDeviceUsecase(device_repo, device_queries),
         retire_device_usecase=RetireDeviceUsecase(device_repo, device_queries),
         # 되살림은 조회 포트를 안 받는다 — 막을 것이 없어 배치를 물을 이유가 없다.
