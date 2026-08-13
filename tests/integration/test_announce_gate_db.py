@@ -6,14 +6,14 @@
 게이트가 저장 뒤에 던지면 유일한 호출부(`ReportService`)가 예외를 삼키므로 프로덕션에서
 줄은 그대로 생기고 아무도 모른다.
 
-⚠️ **FK 도 같은 것을 막는다** — 대장에 없는 MAC 은 `fk_hubs_mac_address_devices` 에도
+NOTE **FK 도 같은 것을 막는다** — 대장에 없는 MAC 은 `fk_hubs_mac_address_devices` 에도
 걸린다. 갈리는 것은 *무엇으로 막느냐*다: FK 는 번역 없는 `IntegrityError`(500)라 사유가
 안 남고, 게이트는 조회 단계에서 도메인 에러로 말한다. 그래서 아래 단언은 "줄이 없다" 만이
 아니라 **에러코드**까지 본다.
 
 로컬 Postgres 가 떠 있을 때만 실행 — 없으면 skip. 가드 계약은
 `tests/integration/conftest.py` 한 곳에 있다.
-⚠️ `required_tables` 를 반드시 넘긴다 — 마이그레이션이 안 붙은 DB 에서 조용히 skip 되면
+NOTE `required_tables` 를 반드시 넘긴다 — 마이그레이션이 안 붙은 DB 에서 조용히 skip 되면
 게이트가 검증 0 인 채로 초록이 된다.
 """
 
@@ -129,7 +129,7 @@ def test_unregistered_node_leaves_no_row(service):
 def test_retired_device_cannot_come_back_by_being_plugged_in(service):
     """폐기한 기기를 다시 꽂아도 배치 줄이 안 산다(설계 결정 Q3).
 
-    ⚠️ **FK 는 이것을 못 막는다** — 대장에 줄이 있으므로 참조는 성립한다. 존재만 보는
+    NOTE **FK 는 이것을 못 막는다** — 대장에 줄이 있으므로 참조는 성립한다. 존재만 보는
     게이트였다면 여기서 허브가 조용히 되살아난다. 이 파일에서 FK 와 게이트가 갈리는
     유일한 갈래다.
     """

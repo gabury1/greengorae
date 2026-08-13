@@ -64,7 +64,7 @@ def _device(mac: str = MAC, device_type: str = "IR_NODE", **overrides) -> Device
 class FakeDeviceRepository:
     """정본 R·U·D 세 슬롯만 세운 대역.
 
-    ⚠️ `Protocol` 은 명시 상속해도 미구현을 abstract 로 안 잡는다. 나머지 슬롯을 비워 둔
+    NOTE `Protocol` 은 명시 상속해도 미구현을 abstract 로 안 잡는다. 나머지 슬롯을 비워 둔
     것이 자동으로 안 터지므로, 이 대역이 수정·삭제·폐기 경로 전용임을 여기 적어 둔다.
 
     **잠갔는지를 기록한다.** 거절이 잠그기 **전**인지가 이 파일이 재는 것 중 하나라
@@ -359,7 +359,7 @@ def _client(**usecases) -> TestClient:
 
 @pytest.mark.parametrize("body", [{"mac_address": "AA:BB:CC:DD:EE:02"}, {"retired_at": None}])
 def test_바꿀_수_없는_필드를_본문에_실으면_422_다(body):
-    """조용히 무시 ⛔. `mac_address` 는 PK 라 못 고치고 `retired_at` 은 전용 창구를 지난다."""
+    """조용히 무시하지 않고 거절한다 — PK 는 못 고치고 폐기는 전용 창구를 지난다."""
     repository = FakeDeviceRepository(existing=_device())
     client = _client(update_device_usecase=_update(repository))
 

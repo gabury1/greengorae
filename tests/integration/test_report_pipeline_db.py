@@ -27,7 +27,9 @@ from app.core.adapters.outbound.persistence.repositories.postgres_device_reposit
     PostgresDeviceRepository,
 )
 from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository import PostgresHubRepository
-from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import PostgresNodeRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import (
+    PostgresNodeRepository,
+)
 from app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repository import (
     PostgresTelemetryRepository,
 )
@@ -41,7 +43,7 @@ from tests.integration.conftest import make_integration_engine, purge_devices, s
 
 from tests.integration.conftest import DB_URL
 
-# 🔴 **canonical 표기여야 한다.** 이 파일은 `announce` 게이트를 지나는 유일한 통합
+# NOTE **canonical 표기여야 한다.** 이 파일은 `announce` 게이트를 지나는 유일한 통합
 # 픽스처이고, 게이트는 MAC 을 `MacAddress` 값객체로 접어 대장을 조회한다 — `IT:PIPE:…`
 # 같은 임의 식별자는 그 값객체가 거부하므로 게이트에서 통째로 막힌다. 다른 통합 파일이
 # 쓰는 비-MAC 표기는 배치 줄을 raw SQL 로 직접 심어 게이트를 안 타는 자리들이다.

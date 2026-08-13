@@ -1,6 +1,6 @@
 """device 도메인 배럴.
 
-⚠️ **`DeviceStatus` 는 `Device` 의 상태가 아니다.** 이름이 나란히 서서 그렇게 읽히지만,
+NOTE **`DeviceStatus` 는 `Device` 의 상태가 아니다.** 이름이 나란히 서서 그렇게 읽히지만,
 그것은 `hubs.status`·`nodes.status` 가 담는 **배치 줄의 생사**(연결 전/수신 중/끊김)이고
 `Device` 는 그 컬럼을 아예 갖지 않는다. 물건(`devices`)과 배치(`hubs`/`nodes`)가 다른
 줄이라 상태도 다른 줄에 산다 — 대장 쪽의 생애 표시는 `retired_at` 하나뿐이다.

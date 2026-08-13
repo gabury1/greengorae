@@ -427,7 +427,7 @@ class FakeDeviceLedgerRepository(DeviceRepository):
     `find`/`update`/`create`/`delete` 로 정면충돌하므로 한 클래스로 겸할 수 없다 —
     실 포트를 엔티티별로 가른 것과 같은 벽이다(그 클래스 docstring).
 
-    ⚠️ **`Protocol` 은 명시 상속해도 미구현 슬롯을 abstract 로 안 잡는다**(실측). 포트에
+    NOTE **`Protocol` 은 명시 상속해도 미구현 슬롯을 abstract 로 안 잡는다**(실측). 포트에
     슬롯이 늘면 이 클래스는 **조용히 통과**하고, 그것을 실제로 부르는 테스트가 나올 때
     `AttributeError` 로 늦게 터진다. 그래서 여섯 슬롯을 **손으로 다 세운다** — 게이트가
     오늘 쓰는 것은 `find` 하나지만, 절반만 세우면 그 사실이 이 파일 어디에도 안 남는다.

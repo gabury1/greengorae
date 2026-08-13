@@ -229,7 +229,7 @@ class PostgresDeviceQueries(DeviceQueries):
             devices.c.retired_at.isnot(None) if retired else devices.c.retired_at.is_(None),
         ]
         if device_type is not None:
-            # 어휘 → 저장 문자열. 컬럼이 `text` 라 값으로 내려보낸다(리터럴 하드코딩 ⛔).
+            # 어휘 → 저장 문자열. 컬럼이 `text` 라 값으로 내려보낸다(리터럴을 하드코딩하지 않는다).
             conditions.append(devices.c.device_type == device_type.value)
         if deployed is not None:
             conditions.append(is_deployed if deployed else ~is_deployed)

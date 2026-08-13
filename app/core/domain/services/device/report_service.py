@@ -117,7 +117,7 @@ class ReportService:
             )
         except Exception as e:
             # 자동등록 실패는 치명적이지 않음 — 원본은 위 로그로 남고, node만 미상 처리.
-            # ⚠️ **대장 게이트의 거부도 여기로 온다**(등록 안 된·폐기된 MAC). 그건 고장이
+            # NOTE **대장 게이트의 거부도 여기로 온다**(등록 안 된·폐기된 MAC). 그건 고장이
             # 아니라 정상 판정이라 이 warning 만으로는 사유를 못 가린다 — 사유와 MAC 은
             # 도메인 서비스가 `device_announce_rejected` 구조화 로그로 따로 남긴다.
             logger.warning("device auto-registration failed: %s", e)

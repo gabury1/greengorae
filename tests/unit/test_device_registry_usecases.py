@@ -44,7 +44,7 @@ NOW = datetime(2026, 8, 13, 0, 0, tzinfo=timezone.utc)
 class FakeDeviceRepository:
     """`DeviceRepository` 의 C·R 두 슬롯만 세운 대역 — 등록 경로가 그 둘만 쓴다.
 
-    ⚠️ `Protocol` 은 명시 상속해도 미구현을 abstract 로 안 잡는다. 나머지 슬롯을 비워 둔
+    NOTE `Protocol` 은 명시 상속해도 미구현을 abstract 로 안 잡는다. 나머지 슬롯을 비워 둔
     것이 자동으로 안 터지므로, 이 대역이 등록 경로 전용이라는 사실을 여기 적어 둔다.
     """
 

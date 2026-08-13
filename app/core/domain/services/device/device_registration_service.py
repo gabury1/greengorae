@@ -4,7 +4,7 @@
 붙일 인스턴스가 없다 — *"이 MAC 이 이미 대장에 있나"* 는 한 엔티티가 아니라 **대장 전체**를
 봐야 답이 나오므로 `Device` 안에 담기지 않는다.
 
-⚠️ **이 이름은 물려받은 것이다.** 2026-08-13 이전의 `DeviceRegistrationService` 는 대장이
+NOTE **이 이름은 물려받은 것이다.** 2026-08-13 이전의 `DeviceRegistrationService` 는 대장이
 아니라 배치 줄(`hubs`/`nodes`) upsert 를 했고, `register`(대장 등록) / `assign`(배치·매장
 할당) 을 가르면서 `DeviceAssignmentService` 로 자리를 옮겼다. 그 파일이 비워 둔 자리가
 여기다 — 이 서비스에 배치 어휘를 들이지 마라.

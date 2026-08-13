@@ -124,7 +124,7 @@ class TestDeviceAssignmentService:
 class TestAnnounceGate:
     """대장에 없는 물건은 배치 줄을 못 만든다 — 이 판의 목적 ②.
 
-    ⚠️ **`hubs`/`nodes` 가 안 늘어나는 것까지 잰다.** 예외만 재면 저장 뒤에 던지는 구현도
+    NOTE **`hubs`/`nodes` 가 안 늘어나는 것까지 잰다.** 예외만 재면 저장 뒤에 던지는 구현도
     통과하고, 그 구현은 유일한 호출부(`ReportService`)가 예외를 삼키므로 프로덕션에서
     조용히 줄을 만든다.
     """

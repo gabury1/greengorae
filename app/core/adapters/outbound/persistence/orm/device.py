@@ -61,13 +61,13 @@ class DeviceRow(Base):
     도메인 `Device` 와 두 벌인 것이 정상이다 — 저쪽은 폐기·되살림 같은 업무가 바뀔 때,
     이쪽은 스키마가 바뀔 때 바뀐다(`device_type` 이 저쪽은 `DeviceType`, 여기서는 `Text`).
 
-    ⚠️ **이 레포에서 첫 text PK 다.** 다른 테이블의 PK 는 전부 서버가 채번한 uuid 인데 이
+    NOTE **이 레포에서 첫 text PK 다.** 다른 테이블의 PK 는 전부 서버가 채번한 uuid 인데 이
     한 줄만 자연키(MAC)를 쓴다. 근거는 **식별자를 정하는 주체**다 — 물건은 서버가 만들지
     않고 하드웨어가 이미 각인해서 온다. 서버가 따로 채번하면 같은 물건에 이름이 둘이 되고,
     그 둘을 잇는 것이 결국 MAC 이라 uuid 는 한 겹 더 얹은 것에 지나지 않는다. MAC 을
     식별자로 쓰는 자리는 이미 있다 — `announce` 가 MAC 으로 오고 MQTT 토픽이 MAC 이며
     `runtime.command_logs.hub_id` 가 MAC TEXT 다.
-    ⚠️ 자연키의 대가는 **표기가 흔들리면 곧 깨진다**는 것이다(토픽 `aabbccddee01` / DB
+    NOTE 자연키의 대가는 **표기가 흔들리면 곧 깨진다**는 것이다(토픽 `aabbccddee01` / DB
     `AA:BB:CC:DD:EE:01`). 그래서 쓰기 경로가 `MacAddress` 값객체(canonical 강제)를 지난다.
 
     - `hubs`/`nodes` 는 이 대장을 참조하는 **배치**다. 한 MAC 에 배치 줄은 0(창고) 또는 1.
@@ -178,7 +178,7 @@ class NodeRow(Base):
         # 가 불가능해진다). 이름은 손으로 적는다 — 규약 템플릿은 첫 컬럼만 보므로 위
         # 단일 FK 와 `fk_nodes_mac_address_devices` 로 이름이 겹친다.
         #
-        # ⚠️ `DEFERRABLE INITIALLY IMMEDIATE` — 이 레포의 첫 DEFERRABLE 이다. 용도 전환
+        # NOTE `DEFERRABLE INITIALLY IMMEDIATE` — 이 레포의 첫 DEFERRABLE 이다. 용도 전환
         # (SENSOR_NODE ↔ IR_NODE)은 `devices` 와 `nodes` 를 한 트랜잭션에서 바꿔야 하는데,
         # 복합 FK 는 양방향으로 묶여 **어느 쪽을 먼저 UPDATE 해도 그 순간 위반**이다.
         # INITIALLY IMMEDIATE 라 평소 엄격함은 그대로고, 전환 트랜잭션만

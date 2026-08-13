@@ -154,7 +154,7 @@ class Node(ReportingDevice, BaseModel):
         어휘는 `NodeType(node_type)` 으로 접는다(`provision` 과 같다) — 원시 문자열이
         그대로 SQL 까지 가면 `ck_nodes_node_type` 위반으로 터진다.
 
-        ⚠️ 서버 전환은 대장을 맞추는 것뿐이다. 노드는 announce 에서 `node_type` 을
+        NOTE 서버 전환은 대장을 맞추는 것뿐이다. 노드는 announce 에서 `node_type` 을
         자기신고하므로 펌웨어를 안 굽고 전환만 하면 다음 announce 가 되돌린다.
 
         Raises:

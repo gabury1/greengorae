@@ -179,7 +179,7 @@ def _validate_mac(v: Any) -> Any:
 class RegisterDeviceRequest(BaseModel):
     """기기 대장 등록 요청 — 창고에 들어온 물건 한 대를 서버가 아는 것으로 만든다.
 
-    ⚠️ **여기서 걸러도 대장 등록의 창구는 여전히 사람이다.** 종류를 기기가 자기신고하지 않고
+    NOTE **여기서 걸러도 대장 등록의 창구는 여전히 사람이다.** 종류를 기기가 자기신고하지 않고
     조립한 사람이 정하는 것이 이 API 의 설계다(부록 3.1) — 그래서 `device_type` 이 필수다.
 
     이 DTO 가 `dashboard_request.py` 에 사는 것은 라우터를 따라간 것이다. 짝인
@@ -228,13 +228,13 @@ MacPath = Annotated[str, BeforeValidator(_validate_mac)]
 class UpdateDeviceRequest(BaseModel):
     """기기 대장 부분 수정 요청 — 메모 넷을 고치거나, **단독으로** 용도를 전환한다.
 
-    ⛔ **`mac_address`·`retired_at` 은 이 스키마에 없고, 그것이 계약이다.** 앞은 PK 이자
+    NOTE **`mac_address`·`retired_at` 은 이 스키마에 없고, 그것이 계약이다.** 앞은 PK 이자
     배치 줄의 FK 대상이라 바꿀 수 없고(고치는 길은 삭제 후 재등록이다), 뒤는 필드 갱신이
     아니라 사건이라 전용 창구(`POST`/`DELETE /{mac}/retire`)를 지난다 —
     `{"retired_at": null}` 오타 한 번에 폐기가 되살아나면 안 된다. `extra="forbid"` 라
     본문에 실어 보내면 **조용히 무시되지 않고 422 로 거절**된다(설계문서 "조용히 무시 ⛔").
 
-    ⚠️ **`device_type` 은 단독 전송만이다.** 그 판정은 여기가 아니라 유즈케이스가 진다 —
+    NOTE **`device_type` 은 단독 전송만이다.** 그 판정은 여기가 아니라 유즈케이스가 진다 —
     다른 채널이 유즈케이스를 직접 불러도 같은 규칙이 걸려야 하고, 400 이라는 답도
     도메인 실패 카탈로그(`DEVICE_TYPE_CHANGE_NOT_ALONE`)가 소유한다.
 

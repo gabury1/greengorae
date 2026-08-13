@@ -16,7 +16,7 @@
 - 길이 상한을 필드 제약이 아니라 상수로만 두는 이유는 `MAX_LENGTHS` 주석에 있다.
 - 저장 매핑과 짝이다 — `devices` 의 CHECK 가 `DeviceType` 과 같은 목록을 들고,
   `retired_at` 은 같은 이름의 nullable 컬럼이다.
-- ⚠️ **`firmware_version` 이 이 레포에서 세 번째 벌이다**(`Hub` · `Node` · 여기). 걷지 않고
+- NOTE **`firmware_version` 이 이 레포에서 세 번째 벌이다**(`Hub` · `Node` · 여기). 걷지 않고
   두는 것은 앞의 둘을 건드리면 유즈케이스 열여덟이 함께 흔들리기 때문이다. **정본은 이쪽**
   이고, 값 체계가 서면 값객체로 올린다(설계 결정 D3).
 """
@@ -172,9 +172,9 @@ class Device(BaseModel):
         **인자 이름이 곧 요청 필드명이다** — 호출부가 `**sent` 로 언팩한다. 모르는 키는
         `TypeError` 로 즉시 터지므로 채널 DTO(`extra="forbid"`)가 먼저 막아야 한다.
 
-        ⛔ **`device_type` 은 여기 없다.** 그것은 메모 수정이 아니라 용도 전환이고
+        NOTE **`device_type` 은 여기 없다.** 그것은 메모 수정이 아니라 용도 전환이고
         (`change_type`), 다른 테이블 한 줄이 함께 움직여야 끝난다.
-        ⛔ **`mac_address`·`retired_at` 도 없다.** 앞은 PK 이자 배치 줄의 FK 대상이라
+        NOTE **`mac_address`·`retired_at` 도 없다.** 앞은 PK 이자 배치 줄의 FK 대상이라
         전이 자체가 없고, 뒤는 필드 갱신이 아니라 사건이다(`retire`/`restore`).
 
         **길이 상한을 여기서 재지 않는다.** 등록 경로(`DeviceRegistrationService.register`)

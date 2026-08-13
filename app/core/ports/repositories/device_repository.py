@@ -22,7 +22,7 @@
 `find_all` 을 비웠다. 대장은 반대다 — **물건은 사람이 손으로 올리고 고치고 지운다.**
 등록(C)·재고 목록(R)·메모 수정(U)·오등록 회수(D)가 전부 사람의 창구라 빈 슬롯이 없다.
 
-⚠️ **오늘 `app/` 안의 호출자는 아직 0이다.** 창구(유즈케이스·라우터)는 다음 슬라이스가
+NOTE **오늘 `app/` 안의 호출자는 아직 0이다.** 창구(유즈케이스·라우터)는 다음 슬라이스가
 들여온다 — 이 판은 계약과 구현을 먼저 세워 그 위에 창구를 얹게 한다. 그래서 여기서
 "점유자 0인 슬롯을 선언하지 않는다"(허브 포트 docstring)와 부딪히는 것처럼 보이는데,
 그 규율이 막는 것은 **아무도 안 쓸 슬롯**이지 아직 안 붙은 창구가 아니다. 여섯이 전부
@@ -59,7 +59,7 @@ RefreshToken·WorkOrder)에 하나 더 얹힌다: 죽은 `store_id` 를 "계약 
 근거를 확인했다는 서명은 `tests/unit/test_orm_conventions.py` 의
 `_EXPECTED_FIND_BY_DEFS/CALLS` 재고 수로 남는다.
 
-⚠️ **`serial_no` 는 nullable 이라 `find_by(serial_no=None)` 은 아무 행도 안 맞는다.**
+NOTE **`serial_no` 는 nullable 이라 `find_by(serial_no=None)` 은 아무 행도 안 맞는다.**
 Postgres 의 UNIQUE 는 NULL 을 서로 다르게 보므로 미기재 행이 여럿 공존하는데,
 `= NULL` 은 그 여럿 중 아무것도 매치하지 않는다 — 즉 "여러 행 중 아무거나"가 아니라
 "항상 0행"이라 `| None` 이 거짓말이 되지는 않는다. 그래도 부르는 쪽이 미기재를 키로
@@ -164,7 +164,7 @@ class DeviceRepository(Protocol):
         `.one_or_none()` 을 쓴다: 두 행이 나오면 그 주장이 무너진 날이므로 조용히 첫 행을
         돌려주면 안 된다.
 
-        ⚠️ **컬럼이 nullable 이라는 단서가 붙는다** — 모듈 docstring 의 그 문단이 정본이다.
+        NOTE **컬럼이 nullable 이라는 단서가 붙는다** — 모듈 docstring 의 그 문단이 정본이다.
         미기재(`NULL`)는 여러 행이 공존하지만 `= NULL` 이 아무것도 안 맞아 조용한 오답이
         되지는 않는다. 값이 있는 것만 넘겨라.
 
@@ -191,7 +191,7 @@ class DeviceRepository(Protocol):
         뜻이 다르고, 둘을 겸하면 조용히 틀린 결과가 나온다
         (`ports/repositories/store_scope.py`).
 
-        NOTE ⛔ **`for_update` 는 여기 없다.** 허브 쪽과 같은 근거다 — 잠글 대상이 한 행이
+        NOTE **`for_update` 는 여기 없다.** 허브 쪽과 같은 근거다 — 잠글 대상이 한 행이
         아니라 술어에 걸리는 전부이고, 술어가 아예 없는 이 슬롯을 켜면 **대장 전체**를
         커밋까지 쥔다. "고칠 셈으로 읽는다"가 성립하는 자리는 단건 R 슬롯
         (`find`·`find_by`)이다.
