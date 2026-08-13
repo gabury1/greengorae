@@ -38,6 +38,7 @@ from app.core.adapters.outbound.persistence.orm.store import _STORE_SCHEDULE_SER
 from app.core.adapters.outbound.persistence.orm.invitation import StoreInvitationRow
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.orm.work_order import WorkOrderRow
+from app.core.adapters.outbound.persistence.orm.zone import ZoneRow
 from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.device.device import Device
@@ -52,6 +53,7 @@ from app.core.domain.models.ops.work_order import WorkOrder
 from app.core.domain.models.telemetry.sensor_reading import SensorReading
 from app.core.domain.models.store.store import Store
 from app.core.domain.models.store.values.schedule import StoreSchedule
+from app.core.domain.models.zone.zone import Zone
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 APP_ROOT = REPO_ROOT / "app"
@@ -642,6 +644,25 @@ _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str
         frozenset({"create", "update"}),
         frozenset(),
         frozenset({"created_at", "updated_at"}),
+    ),
+    # 2026-08-14: 존(매장 안의 한 공간)이 정본 C/U 를 열고 들어왔다. U 가 통짜 UPDATE 라
+    # 컬럼↔필드 1:1 이 그 안전 조건이고, 그 대조가 여기서 처음 걸린다.
+    # 다섯째 칸이 빈 이유: `Zone` 에 파생 필드가 없다(컬럼 6 == 필드 6). **소속 에어컨을
+    # 엔티티가 안 품는 것이 그 이유다** — 방향이 반대라 `aircons.zone_id` 가 존을 가리키고,
+    # 존+에어컨 조합은 조회 투영(`ZoneWithAirconsView`)이 진다.
+    # 여섯째 칸이 빈 이유: C 가 컬럼을 **전부** 적는다. `status`(`server_default 'ACTIVE'`)와
+    # 시각 둘(`server_default now()`)에 기본값이 있지만 이 슬롯은 엔티티 값(앱 시계·도메인
+    # 초기 상태)을 명시하므로 DB 가 정하는 자리가 아니다 — 근거는 어댑터 `create` 의
+    # `.values()` 주석.
+    # `find_by` 는 안 연다: 자연키로 보이는 `(store_id, lower(name))` 이 **부분** UNIQUE 라
+    # 단건 보장이 없다(아래 `_CONDITIONAL_UNIQUE_INDEXES` 의 `uq_zones_store_id_name`).
+    (
+        "postgres_zone_repository",
+        ZoneRow.__table__,
+        Zone,
+        frozenset({"create", "update"}),
+        frozenset(),
+        frozenset(),
     ),
 ]
 
@@ -1578,7 +1599,12 @@ _PAGINATION_PARAMS = frozenset({"limit", "cursor"})
 # 없다** — 매장에 안 매달려 경계가 없고(위 `_STORE_UNBOUND_FIND_ALL` 의 `None` 등록),
 # 선택 필터는 점유자가 0이라 안 열었다(포트 docstring). 목록 유즈케이스가 실제로 거르는
 # 축을 들고 오면 그때 `UNSET` 기본값으로 연다.
-_EXPECTED_FIND_ALL_DEFS = 14
+# 2026-08-14: 존이 포트·어댑터 두 정의를 들여왔다. **`_STORE_UNBOUND_FIND_ALL` 에는 안
+# 넣는다** — `zones.store_id` 가 실재하고(마이그레이션 `20260814_0001`) 그 슬롯이 매장
+# 술어를 실제로 건다. 형제 `devices` 가 그 등록부에 있는 것은 그쪽에 매장 컬럼이 아예
+# 없어서지 "새 테이블이라"가 아니다 — 여기 등록하면 존 목록의 경계 검사가 조용히 꺼진다.
+# 선택 필터(`status`)는 점유자가 0이라 안 열었다(포트 `find_all` docstring).
+_EXPECTED_FIND_ALL_DEFS = 16
 
 
 def _find_all_def_violations(paths: list[Path]) -> tuple[list[str], int]:
@@ -1791,7 +1817,13 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # `HubRepository.release` 가 포트에서만 걷힌 사고)을 잡고 싶으면, 조회 포트를 스캔 뿌리에
 # 넣어 **양쪽을 대칭으로** 만들어야 한다. 그때는 `ports/queries/` 의 경계도 키워드 전용이라야
 # 하므로(위 NOTE ) 이 수만 고치는 일이 아니고, 별건이다.
-_EXPECTED_BOUNDARY_SLOTS = 33
+#
+# 2026-08-14: 존이 열 자리를 들여왔다 — 포트 다섯(`find`·`find_all`·`update`·`delete`·
+# `replace_aircons`)과 그 어댑터 다섯. `create` 는 엔티티를 받아 경계 인자가 없다.
+# 조회 갈래(`postgres_zone_queries`)는 경계를 **위치 인자**로 받아 여기 안 걸린다 —
+# 위 NOTE 의 "위치 인자로 받으면 여기 안 걸린다" 가 그 자리이고, 조회 포트 전체를 함께
+# 옮기는 것은 별건이다(`ports/queries/zone_queries.py` 모듈 docstring).
+_EXPECTED_BOUNDARY_SLOTS = 43
 
 
 def test_the_boundary_argument_comes_first() -> None:

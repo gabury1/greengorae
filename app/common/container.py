@@ -59,7 +59,12 @@ from app.core.adapters.outbound.persistence.repositories.postgres_work_order_rep
 from app.core.adapters.outbound.persistence.repositories.postgres_refresh_token_repository import (
     PostgresRefreshTokenRepository,
 )
+from app.core.adapters.outbound.persistence.repositories.postgres_zone_repository import (
+    PostgresZoneRepository,
+)
+from app.core.adapters.outbound.persistence.queries.postgres_zone_queries import PostgresZoneQueries
 from app.core.domain.services.auth.session_token_service import SessionTokenService
+from app.core.domain.services.zone.zone_service import ZoneService
 from app.core.domain.services.membership.membership_grant_service import MembershipGrantService
 from app.core.domain.services.membership.store_invitation_issue_service import (
     StoreInvitationIssueService,
@@ -383,6 +388,17 @@ def build_app_container(settings: Settings) -> AppContainer:
         telemetry_repository=telemetry_repository, device_assignment=device_assignment
     )
     aircon_service = AirconService(aircon_repo, device_queries, store_queries)
+    # 존(매장 안의 한 공간) 갈래. 정본과 조회가 파일 단위로 갈려 있어 서비스가 둘을 따로
+    # 받는다 — 같은 어댑터가 둘 다 만족하지 않는다(독립성 계약).
+    zone_repo = PostgresZoneRepository(session_factory)
+    zone_queries = PostgresZoneQueries(session_factory)
+    # NOTE **소비자가 아직 없다.** 존 창구(유즈케이스·라우터)는 다음 슬라이스라 이
+    # 서비스는 `AppContainer` 로 나가지 않는다 — 이 레포에서 저장소·도메인 서비스는 전부
+    # 지역변수로만 살고 유즈케이스에 주입된 뒤 사라진다(`device_repo` 주석과 같은 자리).
+    # 그런데도 지금 조립해 두는 이유는, 배선이 실제로 서는지를 기동 경로에서 함께 재기
+    # 위해서다(`tests/unit/test_container_import_smoke.py` 가 이 함수를 통째로 돌린다).
+    # 유즈케이스가 이 인자를 받는 순간 아래 noqa 는 사라진다.
+    zone_service = ZoneService(zone_repo, zone_queries, store_queries)  # noqa: F841
     node_service = NodeService(node_repo, aircon_repo, hub_repo)
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
     # `node_repo`·`unit_of_work` 는 해제(unassign)가 쓴다 — 소속 해제(hubs 1행)와

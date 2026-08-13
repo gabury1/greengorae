@@ -183,6 +183,20 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
         # 을 일부러 안 건드린다 — 움직이면 "언제 바뀐 에어컨인가"가 흐려진다
         # (`20260804_0001` 이 `members` 에서 같은 근거로 같은 선택을 했다).
         "migrations/versions/20260814_0001_add_zones.py": "비-Python",
+        # NOTE **둘 다 타임스탬프를 안 쓴다.** 검출기가 `update(aircons)` 를 보고 잡은
+        # 자리다 — 존 저장소가 `zone_id` 만 쓰고 `updated_at` 은 일부러 안 건드린다.
+        # 근거 둘은 그 슬롯(`replace_aircons`) docstring 에 있고 요지는 규약 §4 (c)다:
+        # 이 경로에는 앱 시계를 내려보낼 인자가 없어 `func.now()` 밖에 못 쓰는데, 같은
+        # 컬럼을 `PostgresAirconRepository.update` 가 엔티티 값(앱 시계)으로 쓰므로 찍는
+        # 순간 **한 컬럼이 두 시계로 갈린다**. 바로 위 마이그레이션이 같은 칸을 채우면서
+        # 같은 선택을 했다.
+        # 범주가 `dead` 가 아닌 이유: 호출자가 있다(`ZoneService.delete` ·
+        # `ZoneService.replace_aircons`). 창구가 아직 없을 뿐이고, `dead` 로 적으면
+        # `test_dead_timestamp_writers_are_still_dead` 가 그 호출을 보고 빨개진다.
+        "app/core/adapters/outbound/persistence/repositories/postgres_zone_repository.py"
+        "::PostgresZoneRepository.delete": "운영",
+        "app/core/adapters/outbound/persistence/repositories/postgres_zone_repository.py"
+        "::PostgresZoneRepository.replace_aircons": "운영",
     },
     # 2026-08-01 #5(RefreshToken) 전환이 들여왔다.
     # 여기 들어온 이유는 위 두 테이블과 같다 — 규약 §4 (c)("같은 컬럼을 다른 쓰기
