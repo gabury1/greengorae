@@ -29,11 +29,10 @@ class TestNodeTypeIsASubset:
         assert {t.value for t in NodeType} <= {t.value for t in DeviceType}
 
     @pytest.mark.parametrize("node_type", list(NodeType))
-    def test_from_node_type_round_trip(self, node_type):
-        device_type = DeviceType.from_node_type(node_type)
-
-        assert device_type.value == node_type.value
-        assert NodeType(device_type.value) is node_type
+    def test_each_node_value_folds_back(self, node_type):
+        # 용도 전환이 `NodeType(device_type.value)` 로 그 자리에서 접는다 — 값이 항등이라
+        # 변환 함수를 두지 않았으므로, 그 항등이 값마다 성립하는지를 여기서 잰다.
+        assert NodeType(DeviceType(node_type.value).value) is node_type
 
     def test_hub_has_no_node_counterpart(self):
         # 부분집합이지 같은 집합이 아니다 — `HUB` 는 `nodes` 로 못 넘어간다.

@@ -14,28 +14,17 @@
 - **하나로 합치지 않는다.** 합치면 `nodes.node_type` 에 `HUB` 가 들어갈 수 있게 되어 CHECK 가
   헐거워진다. 허브와 노드는 테이블이 다르고 서로 전환되지도 않는다(`hubs` ↔ `nodes` 전환은
   삭제 후 재등록이다).
-- ⚠️ 어휘가 다른 어휘를 참조하는 것은 이 레포의 통례가 아니다(Enum 부품 §2 *"어휘끼리도 참조하지
-  않는다"*). 여기서 예외를 두는 근거: 둘의 관계가 판정이 아니라 **포함**이고 값이 같아 변환이
-  항등이다. 그 항등을 제3의 자리에 두면 두 어휘가 어긋나도 아무도 안 잡는다. 참조는
-  `DeviceType → NodeType` 한 방향뿐이라 순환이 없다.
+- ⚠️ **`NodeType` 을 import 하지 않는다**(Enum 부품 §2 *"어휘끼리도 참조하지 않는다"*).
+  부분집합이라는 사실은 위 계약이 말하고, 그것이 지금도 참인지는 `tests/unit/test_device_type.py`
+  의 집합 비교가 잰다 — 두 어휘를 잇는 변환 함수를 두는 것보다 넓은 검사다. 함수는 불려야 터지고
+  집합 비교는 값이 늘기만 해도 터진다. 값이 같아 변환이 항등이라, 접을 일이 있는 자리(용도 전환
+  하나뿐)는 `NodeType(device_type.value)` 로 그 자리에서 접는다.
 """
 
 from enum import StrEnum
-
-from app.core.domain.models.device.enums.node_type import NodeType
 
 
 class DeviceType(StrEnum):
     HUB = "HUB"  # 매장의 관문 — 노드를 물고 서버와 말한다
     SENSOR_NODE = "SENSOR_NODE"  # 온도를 재서 보고한다
     IR_NODE = "IR_NODE"  # 에어컨으로 IR 을 쏜다
-
-    @classmethod
-    def from_node_type(cls, node_type: NodeType) -> "DeviceType":
-        """노드 어휘 한 값을 대장 어휘로 올린다.
-
-        값이 같으므로 변환이 아니라 **좁은 어휘에서 넓은 어휘로 자리를 옮기는 것**이다. 그래서
-        매핑표를 두지 않고 값으로 접는다 — `NodeType` 에 값이 하나 늘었는데 이쪽이 안 따라오면
-        그 순간 `ValueError` 로 터진다. 표를 두면 조용히 빠뜨린 채로 돈다.
-        """
-        return cls(node_type.value)
