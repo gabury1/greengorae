@@ -1,3 +1,19 @@
+"""DeviceAssignmentService 단위 테스트 — 배치(`hubs`·`nodes`)를 만드는 자리.
+
+이 서비스는 **기기가 스스로 보고해 올 때**(`announce`) 배치 줄을 세우거나 갱신한다. 사람이
+누르는 창구가 아니라 펌웨어가 여는 경로이므로, 여기서 통과시킨 것은 아무도 다시 안 본다.
+
+두 축을 잰다.
+
+- **upsert 의 멱등** — 같은 MAC 이 다시 보고해 와도 줄이 늘지 않고, 운영자가 정한 값
+  (페어링·설치 정보)이 하트비트에 덮이지 않는다.
+- **대장 게이트** — 대장에 없거나 폐기된 MAC 은 배치 줄을 못 만든다. 예외만 재면 저장한
+  뒤에 던지는 구현도 통과하므로, `hubs`/`nodes` 가 안 늘어나는 것까지 함께 잰다.
+
+NOTE 이름이 2026-08-13 에 바뀌었다(`register` → `assign`). *등록*은 이제 대장에 물건을
+올리는 것을 뜻하고, 이 서비스가 하는 일은 그 물건을 매장에 **배정**하는 것이다.
+"""
+
 from uuid import uuid4
 
 import pytest
@@ -20,6 +36,8 @@ def _register(fake_device_ledger, mac: str, device_type: str, **overrides) -> No
 
 
 class TestDeviceAssignmentService:
+    """보고가 배치 줄을 세우고 갱신하는 경로 — 처음 오는 MAC 과 다시 오는 MAC."""
+
     def test_upsert_hub_new(
         self,
         device_assignment_service: DeviceAssignmentService,

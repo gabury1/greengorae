@@ -253,6 +253,8 @@ def test_전환_감사는_수정_감사와_다른_이벤트다(caplog):
     )
 
     class FakeNodeRepository:
+        """배치 줄이 함께 움직였는지만 본다 — 어느 노드를 고쳤는지 기록한다."""
+
         def __init__(self):
             self.updated: list[UUID] = []
 
@@ -264,6 +266,8 @@ def test_전환_감사는_수정_감사와_다른_이벤트다(caplog):
             return node
 
     class FakeUnitOfWork:
+        """제약을 미뤘는지를 센다 — 복합 FK 가 양방향이라 그것 없이는 커밋이 터진다."""
+
         def __init__(self):
             self.deferred = 0
 

@@ -52,6 +52,8 @@ class _Result:
 
 
 class _RecordingSession:
+    """실행하지 않고 받아 적기만 하는 세션 — 문장 문자열과 컴파일 결과를 함께 남긴다."""
+
     def __init__(self, statements: list[str], compiled: list) -> None:
         self.statements = statements
         self.compiled = compiled
