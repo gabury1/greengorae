@@ -172,7 +172,7 @@ def test_deployed_device_cannot_be_converted(engine):
 
     assert raised.value.error_code is DeviceErrorCode.DEVICE_DEPLOYED
     # 다음 행동을 안내한다 — 어느 허브에서 떼야 하는지가 없으면 사람이 찾으러 다닌다.
-    assert "배치를 해제" in (raised.value.detail or "")
+    assert "배치 줄이 남아" in (raised.value.detail or "")
     assert _row(engine, "devices", "device_type", NODE_MAC) == "SENSOR_NODE", "거절했는데 저장이 나갔다"
     assert _row(engine, "nodes", "aircon_id", NODE_MAC) is not None, "거절했는데 페어링이 끊겼다"
 

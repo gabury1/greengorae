@@ -42,14 +42,15 @@ NOW = datetime(2026, 8, 13, 0, 0, tzinfo=timezone.utc)
 
 
 class FakeDeviceRepository:
-    """`DeviceRepository` 의 C·R 두 슬롯만 세운 대역 — 등록 경로가 그 둘만 쓴다.
+    """`DeviceRepository` 의 C·R 세 슬롯만 세운 대역 — 등록 경로가 그것만 쓴다.
 
     NOTE `Protocol` 은 명시 상속해도 미구현을 abstract 로 안 잡는다. 나머지 슬롯을 비워 둔
     것이 자동으로 안 터지므로, 이 대역이 등록 경로 전용이라는 사실을 여기 적어 둔다.
     """
 
-    def __init__(self, existing: Optional[Device] = None):
+    def __init__(self, existing: Optional[Device] = None, by_serial: Optional[Device] = None):
         self.existing = existing
+        self.by_serial = by_serial
         self.created: list[Device] = []
         self.looked_up: list[str] = []
 
@@ -58,6 +59,10 @@ class FakeDeviceRepository:
         if self.existing is not None and self.existing.mac_address == mac_address:
             return self.existing
         return None
+
+    def find_by(self, *, serial_no: str, for_update: bool = False) -> Optional[Device]:
+        self.looked_up.append(f"serial:{serial_no}")
+        return self.by_serial
 
     def create(self, device: Device) -> Device:
         self.created.append(device)
@@ -76,12 +81,13 @@ class FakeDeviceQueries:
         return self.page
 
 
-def _device(mac: str = "AA:BB:CC:DD:EE:01", device_type: str = "HUB") -> Device:
+def _device(mac: str = "AA:BB:CC:DD:EE:01", device_type: str = "HUB", **overrides) -> Device:
     return Device(
         mac_address=mac,
         device_type=device_type,
         created_at=NOW,
         updated_at=NOW,
+        **overrides,
     )
 
 
@@ -219,3 +225,39 @@ def test_목록의_기본은_보유_중만이다():
     ListDevicesUsecase(queries).execute()
 
     assert queries.calls[0]["retired"] is False, "기본이 폐기 포함이면 재고 수가 부풀려진다"
+
+
+class TestSerialNumberCollision:
+    """같은 제약을 두 창구가 같은 답으로 접는가 — 등록도 수정과 같이 409 여야 한다.
+
+    `uq_devices_serial_no` 는 조건 없는 UNIQUE 라 값이 겹치면 저장 시점에 터진다. 그 거절을
+    번역하지 않으면 무번역 `IntegrityError` 가 포괄 핸들러까지 올라가 **500** 이 된다 —
+    관리자는 무엇이 잘못됐는지 못 본다. 수정 창구(`UpdateDeviceUsecase`)는 이미 409 로 접으므로,
+    같은 값에 창구마다 다른 답이 나오면 그 자체가 결함이다.
+    """
+
+    def test_남이_쓰는_일련번호로_등록하면_409_다(self):
+        owner = _device(mac="AA:BB:CC:DD:EE:09", serial_no="SN-1")
+        repository = FakeDeviceRepository(by_serial=owner)
+
+        with pytest.raises(AppException) as raised:
+            _usecase(repository).execute(
+                admin=ADMIN,
+                mac_address="AA:BB:CC:DD:EE:01",
+                device_type=DeviceType.SENSOR_NODE,
+                serial_no="SN-1",
+            )
+
+        assert raised.value.error_code is DeviceErrorCode.DEVICE_SERIAL_NO_TAKEN
+        assert repository.created == [], "거절했는데 저장이 나갔다"
+
+    def test_미기재는_여럿_공존한다(self):
+        # Postgres 의 UNIQUE 는 NULL 을 서로 다르게 본다 — 안 적은 물건끼리는 안 부딪친다.
+        repository = FakeDeviceRepository(by_serial=_device(mac="AA:BB:CC:DD:EE:09"))
+
+        _usecase(repository).execute(
+            admin=ADMIN, mac_address="AA:BB:CC:DD:EE:01", device_type=DeviceType.SENSOR_NODE, serial_no=None
+        )
+
+        assert len(repository.created) == 1
+        assert "serial:None" not in repository.looked_up, "안 적은 값으로 충돌을 물었다"

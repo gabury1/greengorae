@@ -73,6 +73,12 @@ class DeviceErrorCode(BaseErrorCode):
     # 대장에 줄은 **있으므로** 위 코드와 갈린다 — 사람이 할 다음 행동이 다르다
     # (등록 vs 되살림).
     DEVICE_RETIRED = (HTTPStatus.CONFLICT, "폐기된 기기입니다")
+    # 409: 대장이 적어 둔 종류와 기기가 자기신고한 종류가 다르다. 저장 제약이 이미 이것을
+    # 막는다(복합 FK `fk_nodes_mac_address_node_type_devices` · `fk_hubs_..._device_kind_...`)
+    # — 이 코드가 있는 이유는 그 거절을 **번역 없이 흘리지 않기 위해서**다. 무번역
+    # `IntegrityError` 는 유일한 호출부(`ReportService`)가 삼켜 사유가 어디에도 안 남는다.
+    # 위 둘과 갈리는 근거도 같다 — 사람이 할 다음 행동이 다르다(등록 / 되살림 / **용도 전환**).
+    DEVICE_TYPE_MISMATCH = (HTTPStatus.CONFLICT, "대장에 적힌 종류와 다른 기기입니다")
     # 409: 배치 줄(`hubs`/`nodes`)이 있는 물건을 지우거나 폐기하려 했다(설계 결정 Q3).
     # 폐기를 되돌릴 수 있게 만들어 놨는데(`DELETE /{mac}/retire`) 배치까지 지우면 그
     # 되돌림이 반쪽이 된다 — 오폭 한 번에 "어느 매장 어느 허브였나"가 사라진다.

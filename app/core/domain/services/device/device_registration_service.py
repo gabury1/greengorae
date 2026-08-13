@@ -9,8 +9,8 @@ NOTE **이 이름은 물려받은 것이다.** 2026-08-13 이전의 `DeviceRegis
 할당) 을 가르면서 `DeviceAssignmentService` 로 자리를 옮겼다. 그 파일이 비워 둔 자리가
 여기다 — 이 서비스에 배치 어휘를 들이지 마라.
 
-- register: MAC 중복이면 DEVICE_ALREADY_REGISTERED 로 거부하고, 통과한 것만 엔티티로 세워
-  정본 C 슬롯에 내린다. 값 규칙은 걸지 않는다(`register` 본문 참조).
+- register: 저장 제약 둘(`pk_devices` · `uq_devices_serial_no`)을 미리 물어 각각 409 로 접고,
+  통과한 것만 정본 C 슬롯에 내린다. 값 규칙은 걸지 않는다(`register` 본문 참조).
 - 트랜잭션을 열지 않는다 — 쓰기가 `DeviceRepository.create` 호출 하나다.
 
 주요 협력자
@@ -65,7 +65,8 @@ class DeviceRegistrationService:
             그 사실이 따라 나온다.
 
         Raises:
-            AppException: 같은 MAC 이 이미 대장에 있으면 DEVICE_ALREADY_REGISTERED(409).
+            AppException: 같은 MAC 이 이미 대장에 있으면 DEVICE_ALREADY_REGISTERED(409) ·
+                그 일련번호를 다른 물건이 쓰고 있으면 DEVICE_SERIAL_NO_TAKEN(409).
         """
         device = Device(
             mac_address=mac_address,
@@ -83,12 +84,20 @@ class DeviceRegistrationService:
         # 매장 선검증과 같은 근거). 조회와 INSERT 사이의 창은 남지만, 그 창으로 들어온
         # 두 번째 등록은 PK 가 거절하므로 **틀린 값이 앉지는 않는다** — 사람이 손으로 한 줄씩
         # 올리는 창구라 그 창에 두 요청이 겹칠 일도 실질적으로 없다.
-        #
-        # `serial_no` 중복(`uq_devices_serial_no`)은 여기서 안 본다. 그 열쇠로 찾는 슬롯
-        # (`DeviceRepository.find_by`)의 첫 소비자는 수정 슬라이스이고, 오늘 대장의
-        # `serial_no` 는 전 행이 비어 있어(Postgres UNIQUE 는 NULL 을 여러 줄 허용) 겹칠
-        # 값 자체가 없다.
         if self.device_repository.find(mac_address=device.mac_address) is not None:
             raise AppException(DeviceErrorCode.DEVICE_ALREADY_REGISTERED)
+
+        # `serial_no` 도 같은 이유로 선검증한다. 이 자리는 한때 *"오늘 대장의 `serial_no` 는
+        # 전 행이 비어 있어 겹칠 값 자체가 없다"* 를 근거로 비어 있었는데, **그 값을 사람이
+        # 넣는 창구가 바로 이 등록이다** — 창구가 열린 순간 그 전제가 만료됐다. 안 접으면
+        # `uq_devices_serial_no` 위반이 번역 없이 올라가 500 이 되고, 같은 값에 수정 창구는
+        # 409 를 주는데 등록만 500 을 주는 갈림이 남는다.
+        if device.serial_no is not None:
+            owner = self.device_repository.find_by(serial_no=device.serial_no)
+            if owner is not None:
+                raise AppException(
+                    DeviceErrorCode.DEVICE_SERIAL_NO_TAKEN,
+                    detail=f"일련번호 '{device.serial_no}' 는 {owner.mac_address.value} 가 쓰고 있습니다",
+                )
 
         return self.device_repository.create(device)

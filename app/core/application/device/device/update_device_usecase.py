@@ -223,7 +223,7 @@ class UpdateDeviceUsecase:
         따라갈 수 있으면 따라가는 편이 조용한 실패보다 낫다.
         """
         # **거절 순서가 안내를 정한다.** 허브 전환 불가는 영구 사실이고 배치돼 있음은 해제
-        # 가능한 조건이라, 배치된 허브에 "배치를 해제하세요" 를 먼저 주면 해제한 뒤에도
+        # 바뀔 수 있는 조건이라, 배치된 허브에 배치 이야기를 먼저 꺼내면 그것을 푼 뒤에도
         # 막히는 거짓 안내가 된다. 영구 사실을 먼저 건다.
         current = self.device_repository.find(mac_address=mac)
         if current is None:

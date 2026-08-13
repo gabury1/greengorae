@@ -4,10 +4,10 @@
 아직 세우기 전이라 붙일 인스턴스가 없고, 노드 쪽은 **상위 허브라는 다른 엔티티**를 봐야
 답이 나오므로 어느 한 엔티티에도 담기지 않는다.
 
-NOTE **`DeviceRegistrationService` 라는 이름은 비워 둔 자리다.** 이 서비스는 기기 대장이
-아니라 배치(소속)를 만든다 — `register`(대장 등록) / `assign`(배치·매장 할당) 을 가르면서
-전 이름을 내주고 `DeviceAssignmentService` 가 됐다. 앞으로 들어올 **대장 등록 서비스**가
-그 이름을 물려받는다. 그때까지 이 자리에 대장 어휘를 다시 들이지 마라.
+NOTE **이름을 내주고 자리를 옮겼다.** 이 서비스는 기기 대장이 아니라 배치(소속)를 만든다 —
+`register`(대장 등록) / `assign`(배치·매장 할당) 을 가르면서 전 이름을 내주고
+`DeviceAssignmentService` 가 됐다. 그 이름은 **이미 새 주인이 있다** — 사람이 물건을 대장에
+올리는 `DeviceRegistrationService`. 이 자리에 대장 어휘를 다시 들이지 마라.
 
 - upsert_hub: MAC 하나로 멱등 생성/갱신. 이름·펌웨어·상태·id 는 `Hub.provision` 이 정한다.
 - upsert_node: 상위 허브가 없으면 HUB_NOT_FOUND 로 거부한다 — 소속 없는 고아 노드를 막는다.
@@ -27,6 +27,10 @@ NOTE **`DeviceRegistrationService` 라는 이름은 비워 둔 자리다.** 이 
 **폐기(`retired_at`)도 거부한다.** 존재만 보면 폐기한 기기를 다시 꽂았을 때 조용히
 살아난다(설계 결정 Q3). 판정은 `is_retired_state` 하나로 모은다.
 
+**종류 일치도 거부한다.** 저장 제약의 축이 둘이라(존재 + 종류) 한쪽만 서면 나머지 축의 거절이
+그대로 무번역 `IntegrityError` 가 된다 — 위 문단이 없애려던 실패 모양 그대로다. 게다가 그
+예외는 유일한 호출부가 삼키므로 거부 로그조차 안 남는다.
+
 주요 협력자
 - `HubRepository` / `NodeRepository`(포트): 존재 보장 슬롯(`announce`)과 허브 조회.
 - `DeviceRepository`(포트): 대장 정본. 게이트가 R 슬롯(`find`) 하나만 쓴다 — 이 서비스는
@@ -40,6 +44,8 @@ import logging
 from datetime import datetime
 
 from app.common.error import AppException, DeviceErrorCode
+from app.core.domain.models.device.enums.device_type import DeviceType
+from app.core.domain.models.device.enums.node_type import NodeType
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
 from app.core.domain.models.device.values.mac_address import MacAddress
@@ -68,10 +74,10 @@ class DeviceAssignmentService:
         같은 규칙을 여기서 한 번 더 지으면 두 벌이 되고, 두 벌이면 한쪽만 자란다.
 
         Raises:
-            AppException: 대장에 없으면 DEVICE_NOT_REGISTERED, 폐기됐으면 DEVICE_RETIRED
-                (`_require_in_registry`).
+            AppException: 대장에 없으면 DEVICE_NOT_REGISTERED, 폐기됐으면 DEVICE_RETIRED,
+                대장이 적은 종류가 허브가 아니면 DEVICE_TYPE_MISMATCH (`_require_in_registry`).
         """
-        self._require_in_registry(mac_address, role="hub")
+        self._require_in_registry(mac_address, expected=DeviceType.HUB, role="hub")
         return self.hub_repository.announce(Hub.provision(mac_address=mac_address, now=now))
 
     def upsert_node(self, hub_mac: str, node_mac: str, node_type: str, *, now: datetime) -> Node:
@@ -83,10 +89,16 @@ class DeviceAssignmentService:
         한 번 더 조회하면 리포트 한 건에 대장 조회가 두 번 난다.
 
         Raises:
-            AppException: 노드 MAC 이 대장에 없거나 폐기됐으면 게이트 거부
-                (`_require_in_registry`). 상위 허브가 없으면 HUB_NOT_FOUND.
+            AppException: 노드 MAC 이 대장에 없거나 폐기됐거나 **대장이 적은 종류와 다르면**
+                게이트 거부(`_require_in_registry`). 상위 허브가 없으면 HUB_NOT_FOUND.
+            ValueError: `node_type` 이 `NodeType` 밖의 어휘면. 게이트가 종류를 재려면 그
+                어휘를 먼저 접어야 해서 `Node.provision` 보다 앞에서 걸린다 — 던지는 예외는
+                같다.
         """
-        self._require_in_registry(node_mac, role="node")
+        # 좁은 어휘로 접어 넓은 어휘로 올린다. 값이 같아 항등이고(`test_device_type.py` 가
+        # 값마다 잰다), 그 항등 덕에 매핑표 없이 게이트가 대장과 같은 축으로 비교할 수 있다.
+        announced = DeviceType(NodeType(node_type).value)
+        self._require_in_registry(node_mac, expected=announced, role="node")
         hub = self.hub_repository.find_by(mac_address=hub_mac)
         # WHY: 상위 허브가 없는 노드는 소속이 없는 고아가 되므로 등록 자체를 거부한다.
         if hub is None:
@@ -100,21 +112,28 @@ class DeviceAssignmentService:
 
     # ── 게이트 ────────────────────────────────────────────────────────────
 
-    def _require_in_registry(self, mac_address: str, *, role: str) -> None:
+    def _require_in_registry(self, mac_address: str, *, expected: DeviceType, role: str) -> None:
         """대장에 살아 있는 물건인가 — 아니면 거부한다.
 
         표기가 안 맞는 MAC 도 같은 거부로 접는다. 대장의 PK 는 canonical 표기라
         (`MacAddress`) 접히지 않는 값은 **어떤 대장 줄과도 못 맞고**, 그대로 저장소까지
         내려보내면 조회가 조용히 0행이 되거나 FK 가 500 으로 터진다. 사유만 갈라 남긴다.
 
+        **종류까지 잰다.** 저장 제약은 축이 둘인데(존재 + 종류, 복합 FK 둘) 이 게이트가
+        한쪽만 서면 나머지 축의 거절이 그대로 `IntegrityError` 로 올라간다 — 이 게이트가
+        없애려던 바로 그 실패 모양이다. 대장은 사람이 적는 것이고 신고는 기기가 하는 것이라
+        둘이 갈리는 경로가 실재한다: 다시 구워 종류가 바뀐 기기를 대장 전환 없이 꽂는 것.
+
         Args:
             mac_address: 기기가 보고해 온 표기 그대로의 MAC.
+            expected: 이 신고가 주장하는 종류. 대장이 적어 둔 것과 다르면 거부한다.
             role: 로그에 남길 자리 이름(`hub` · `node`). 거부된 MAC 이 허브로 왔는지
                 노드로 왔는지가 현장에서 다른 행동을 부른다.
 
         Raises:
             AppException: DEVICE_NOT_REGISTERED(대장에 없거나 표기가 MAC 이 아니다) ·
-                DEVICE_RETIRED(폐기된 물건이 다시 꽂혔다).
+                DEVICE_RETIRED(폐기된 물건이 다시 꽂혔다) ·
+                DEVICE_TYPE_MISMATCH(대장이 적은 종류와 신고가 다르다).
         """
         try:
             key = MacAddress(value=mac_address)
@@ -131,6 +150,14 @@ class DeviceAssignmentService:
         if device.is_retired():
             self._reject(key.value, role=role, reason="retired")
             raise AppException(DeviceErrorCode.DEVICE_RETIRED)
+        if device.device_type is not expected:
+            self._reject(key.value, role=role, reason="type_mismatch")
+            raise AppException(
+                DeviceErrorCode.DEVICE_TYPE_MISMATCH,
+                detail=(
+                    f"대장은 {device.device_type.value} 로 적혀 있는데 {expected.value} 로 보고해 왔습니다"
+                ),
+            )
 
     def _reject(self, mac_address: str, *, role: str, reason: str) -> None:
         """거부를 관측 가능하게 남긴다 — **MAC 과 사유가 함께 있어야 쓸모가 있다.**

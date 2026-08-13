@@ -45,8 +45,9 @@ NODE_OK = f"{MAC_PREFIX}02"  # 대장에 있는 센서 노드
 HUB_UNKNOWN = f"{MAC_PREFIX}03"  # 대장에 없는 허브
 NODE_UNKNOWN = f"{MAC_PREFIX}04"  # 대장에 없는 노드
 HUB_RETIRED = f"{MAC_PREFIX}05"  # 폐기된 허브
+SENSOR_IN_LEDGER = f"{MAC_PREFIX}06"  # 대장엔 SENSOR_NODE — 다른 종류로 보고해 오는 실험용
 
-ALL_MACS = (HUB_OK, NODE_OK, HUB_UNKNOWN, NODE_UNKNOWN, HUB_RETIRED)
+ALL_MACS = (HUB_OK, NODE_OK, HUB_UNKNOWN, NODE_UNKNOWN, HUB_RETIRED, SENSOR_IN_LEDGER)
 
 NOW = datetime(2026, 8, 13, 12, 0, tzinfo=timezone.utc)
 
@@ -56,7 +57,13 @@ def service():
     engine = make_integration_engine(DB_URL, required_tables={"devices": "20260813_0001_add_devices"})
     _cleanup(engine)
     with engine.begin() as conn:
-        seed_devices(conn, (HUB_OK, "HUB"), (NODE_OK, "SENSOR_NODE"), (HUB_RETIRED, "HUB"))
+        seed_devices(
+            conn,
+            (HUB_OK, "HUB"),
+            (NODE_OK, "SENSOR_NODE"),
+            (HUB_RETIRED, "HUB"),
+            (SENSOR_IN_LEDGER, "SENSOR_NODE"),
+        )
         # 폐기 표시. 대장에 **줄은 있고** 표식만 찍힌 상태를 만든다 — 그게 존재만 보는
         # 게이트가 통과시키는 갈래다.
         conn.execute(
@@ -140,3 +147,47 @@ def test_retired_device_cannot_come_back_by_being_plugged_in(service):
 
     assert exc.value.error_code is DeviceErrorCode.DEVICE_RETIRED
     assert _count(engine, "hubs", HUB_RETIRED) == 0
+
+
+# ── 종류 축 — FK 가 막는 두 축 중 게이트가 안 보던 쪽 ─────────────────────────
+
+
+def test_ledger_type_mismatch_is_rejected_as_a_domain_failure(service):
+    """대장이 센서라고 적은 MAC 이 IR 로 보고해 오면 배치 줄이 안 생긴다.
+
+    **이것이 없으면 복합 FK 가 대신 막는데, 그 실패는 번역이 없다.** `IntegrityError` 가
+    그대로 올라가고 유일한 호출부(`ReportService`)가 그것을 삼키므로 `device_announce_rejected`
+    보안 로그조차 안 남는다 — *"기기를 꽂았는데 대시보드에 안 뜬다"* 의 사유를 밖에서 못 가린다.
+    게이트가 존재·폐기만 보고 종류를 안 보던 자리다.
+
+    현실 경로: 창고 센서를 IR 펌웨어로 다시 굽고 대장 전환을 깜빡한 채 배치하는 것.
+    """
+    assignment, engine = service
+
+    with pytest.raises(AppException) as exc:
+        assignment.upsert_node(HUB_OK, SENSOR_IN_LEDGER, "IR_NODE", now=NOW)
+
+    assert exc.value.error_code is DeviceErrorCode.DEVICE_TYPE_MISMATCH
+    assert _count(engine, "nodes", SENSOR_IN_LEDGER) == 0
+
+
+def test_a_node_mac_reporting_as_a_hub_is_rejected(service):
+    """노드로 등록된 MAC 이 허브 자리로 오면 거부한다 — `hubs.device_kind` 복합 FK 와 같은 축."""
+    assignment, engine = service
+
+    with pytest.raises(AppException) as exc:
+        assignment.upsert_hub(SENSOR_IN_LEDGER, now=NOW)
+
+    assert exc.value.error_code is DeviceErrorCode.DEVICE_TYPE_MISMATCH
+    assert _count(engine, "hubs", SENSOR_IN_LEDGER) == 0
+
+
+def test_matching_type_still_passes(service):
+    """종류가 맞으면 지금과 똑같이 돈다 — 새 판정이 정상 경로를 안 막는다."""
+    assignment, engine = service
+    assignment.upsert_hub(HUB_OK, now=NOW)
+
+    node = assignment.upsert_node(HUB_OK, SENSOR_IN_LEDGER, "SENSOR_NODE", now=NOW)
+
+    assert node.mac_address == SENSOR_IN_LEDGER
+    assert _count(engine, "nodes", SENSOR_IN_LEDGER) == 1
