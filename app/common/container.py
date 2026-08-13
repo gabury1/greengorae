@@ -76,8 +76,8 @@ from app.core.adapters.outbound.persistence.repositories.postgres_member_reposit
 from app.core.adapters.outbound.persistence.repositories.postgres_admin_auth_repository import (
     PostgresAdminAuthRepository,
 )
-from app.core.adapters.outbound.persistence.queries.postgres_control_zone_queries import (
-    PostgresControlZoneQueries,
+from app.core.adapters.outbound.persistence.queries.postgres_control_aircon_queries import (
+    PostgresControlAirconQueries,
 )
 from app.core.adapters.outbound.persistence.repositories.postgres_feedback_repository import (
     PostgresFeedbackRepository,
@@ -387,7 +387,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     membership_queries = PostgresMembershipQueries(session_factory)
     session_queries = PostgresSessionQueries(session_factory)
     feedback_queries = PostgresFeedbackQueries(session_factory)
-    control_zone_queries = PostgresControlZoneQueries(session_factory)
+    control_aircon_queries = PostgresControlAirconQueries(session_factory)
     insights_queries = PostgresInsightsQueries(session_factory)
     feedback_repository = PostgresFeedbackRepository(session_factory)
     # `device_repo`(대장)를 함께 받는다 — `announce` 게이트가 배치 줄을 만들기 전에
@@ -631,7 +631,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         get_store_schedule_usecase=GetStoreScheduleUsecase(store_queries),
         save_store_schedule_usecase=SaveStoreScheduleUsecase(store_repo),
         get_control_status_usecase=GetControlStatusUsecase(
-            zone_queries=control_zone_queries,
+            aircon_queries=control_aircon_queries,
         ),
         # 매장 생성과 소유자 초대 발급이 한 트랜잭션이라 초대 저장소·UoW·시크릿을 함께
         # 받는다. 시크릿은 단독 발급·소비 경로와 **같은 값**이어야 한다.

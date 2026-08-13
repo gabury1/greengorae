@@ -88,7 +88,7 @@ def test_wire_mobile_home(wire_app, client):
                 "is_metered": False,
             },
             "quick_alert": None,
-            "zones": [
+            "aircons": [
                 {
                     "id": str(AIRCON_UUID),
                     "name": "1층 홀",

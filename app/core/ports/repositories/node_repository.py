@@ -352,7 +352,7 @@ class NodeRepository(Protocol):
             · `:104`(`nodes.c.aircon_id.in_(aircon_ids)`)
           · `hub_id`   — `postgres_device_queries.py:170`
             (`select(nodes).where(nodes.c.hub_id == hub_id)`)
-          · `node_type` — `postgres_control_zone_queries.py:44` ·
+          · `node_type` — `postgres_control_aircon_queries.py:44` ·
             `postgres_store_queries.py:487,620` · `postgres_telemetry_repository.py:243` ·
             `postgres_device_command_queries.py` (전부 `nodes.c.node_type == '…'`)
 

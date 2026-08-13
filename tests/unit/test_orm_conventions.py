@@ -183,7 +183,7 @@ def _text_call_offenders(paths: list[Path]) -> list[str]:
 def test_no_raw_text_calls_in_persistence_repositories() -> None:
     """persistence/ 저장소에 raw `sqlalchemy.text()` 호출이 0인지 검증한다(C-1e 래칫).
 
-    C-1e가 저장소 4갈래(postgres_admin_auth_repository·postgres_control_zone_queries·
+    C-1e가 저장소 4갈래(postgres_admin_auth_repository·postgres_control_aircon_queries·
     postgres_device_command_repository·postgres_feedback_repository·
     postgres_insights_queries·postgres_schema_readiness·postgres_store_repository·
     postgres_telemetry_repository)의 raw SQL을 전부 Core/ORM 표현으로 전환해 실질

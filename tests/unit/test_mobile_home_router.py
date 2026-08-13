@@ -47,7 +47,7 @@ class FakeGetMobileHomeUsecase:
                 "is_metered": False,
             },
             "quick_alert": None,
-            "zones": [
+            "aircons": [
                 {
                     "id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a70",
                     "name": "1층 홀",
@@ -119,7 +119,7 @@ def test_mobile_home_endpoint_returns_success_envelope():
                 "is_metered": False,
             },
             "quick_alert": None,
-            "zones": [
+            "aircons": [
                 {
                     "id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a70",
                     "name": "1층 홀",

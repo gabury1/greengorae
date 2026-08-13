@@ -8,7 +8,7 @@ from app.core.application.store import GetMobileHomeUsecase
 from app.core.ports.contracts.insights import SavingsEstimateInputsView
 from app.core.ports.contracts.store import (
     StoreStatusSnapshotView,
-    StoreZoneSnapshotView,
+    StoreAirconSnapshotView,
 )
 
 
@@ -19,25 +19,25 @@ class FakeMobileHomeRepository:
     def __init__(
         self,
         snapshot: StoreStatusSnapshotView | None,
-        zones: list[StoreZoneSnapshotView] | None = None,
+        aircons: list[StoreAirconSnapshotView] | None = None,
         savings_inputs: SavingsEstimateInputsView | None = None,
         savings_error: AppException | None = None,
     ):
         self.snapshot = snapshot
-        self.zones = zones or []
+        self.aircons = aircons or []
         self.savings_inputs = savings_inputs
         self.savings_error = savings_error
         self.calls = []
-        self.zone_calls = []
+        self.aircon_calls = []
         self.savings_calls = []
 
     def get_store_status_snapshot(self, store_id: str) -> StoreStatusSnapshotView | None:
         self.calls.append(store_id)
         return self.snapshot
 
-    def list_store_zone_snapshots(self, store_id: str) -> list[StoreZoneSnapshotView]:
-        self.zone_calls.append(store_id)
-        return self.zones
+    def list_store_aircon_snapshots(self, store_id: str) -> list[StoreAirconSnapshotView]:
+        self.aircon_calls.append(store_id)
+        return self.aircons
 
     def get_dashboard_savings_estimate_inputs(self, store_id: str, period: str):
         self.savings_calls.append((store_id, period))
@@ -85,12 +85,12 @@ def snapshot(**overrides) -> StoreStatusSnapshotView:
 
 def make_usecase(
     home_snapshot: StoreStatusSnapshotView | None,
-    zones: list[StoreZoneSnapshotView] | None = None,
+    aircons: list[StoreAirconSnapshotView] | None = None,
     savings_inputs: SavingsEstimateInputsView | None = None,
     savings_error: AppException | None = None,
 ) -> GetMobileHomeUsecase:
-    # 같은 가짜가 store 포트(스냅샷·존)와 절감 입력 조회를 함께 만족한다.
-    repository = FakeMobileHomeRepository(home_snapshot, zones, savings_inputs, savings_error)
+    # 같은 가짜가 store 포트(스냅샷·에어컨)와 절감 입력 조회를 함께 만족한다.
+    repository = FakeMobileHomeRepository(home_snapshot, aircons, savings_inputs, savings_error)
     return GetMobileHomeUsecase(
         repository,
         repository,
@@ -99,8 +99,8 @@ def make_usecase(
 
 
 def test_mobile_home_returns_running_fresh_comfortable_state():
-    # 헤드라인 온도/습도는 zone(에어컨-페어링)에서 온다(TG-193 #1) — snapshot 값과 맞춘 zone 제공.
-    usecase = make_usecase(snapshot(), [zone(latest_temperature_c=25.1, latest_humidity_percent=48.0)])
+    # 헤드라인 온도/습도는 에어컨(노드 페어링)에서 온다(TG-193 #1) — snapshot 값과 맞춘 에어컨 제공.
+    usecase = make_usecase(snapshot(), [aircon(latest_temperature_c=25.1, latest_humidity_percent=48.0)])
 
     result = usecase.execute(session=current_session())
 
@@ -170,8 +170,8 @@ def test_mobile_home_calculates_comfort_from_policy_range(
     expected_status,
     expected_title,
 ):
-    # 헤드라인 comfort는 대표 온도(=최신 zone)로 판정한다(TG-193 #1).
-    usecase = make_usecase(snapshot(), [zone(latest_temperature_c=temperature)])
+    # 헤드라인 comfort는 대표 온도(=최신 에어컨)로 판정한다(TG-193 #1).
+    usecase = make_usecase(snapshot(), [aircon(latest_temperature_c=temperature)])
 
     result = usecase.execute(session=current_session())
 
@@ -179,11 +179,11 @@ def test_mobile_home_calculates_comfort_from_policy_range(
     assert result.quick_alert.title == expected_title
 
 
-def test_mobile_home_headline_uses_freshest_zone_and_ignores_hub_reading():
-    """TG-193 #1: 헤드라인 온도/습도 = 여러 zone 중 가장 최근 수신된 zone 값. hub 스냅샷 값은 헤드라인에 안 쓴다."""
-    zones = [
-        zone(latest_temperature_c=22.0, latest_sensor_seen_at=NOW - timedelta(minutes=10)),
-        zone(
+def test_mobile_home_headline_uses_freshest_aircon_and_ignores_hub_reading():
+    """TG-193 #1: 헤드라인 온도/습도 = 여러 에어컨 중 가장 최근 수신된 에어컨 값. hub 스냅샷 값은 헤드라인에 안 쓴다."""
+    aircons = [
+        aircon(latest_temperature_c=22.0, latest_sensor_seen_at=NOW - timedelta(minutes=10)),
+        aircon(
             aircon_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a71",
             aircon_name="2층 창가",
             latest_temperature_c=26.0,
@@ -191,7 +191,7 @@ def test_mobile_home_headline_uses_freshest_zone_and_ignores_hub_reading():
             latest_sensor_seen_at=NOW - timedelta(minutes=1),
         ),
     ]
-    usecase = make_usecase(snapshot(latest_temperature_c=99.0, latest_humidity_percent=10.0), zones)
+    usecase = make_usecase(snapshot(latest_temperature_c=99.0, latest_humidity_percent=10.0), aircons)
 
     result = usecase.execute(session=current_session())
 
@@ -199,13 +199,13 @@ def test_mobile_home_headline_uses_freshest_zone_and_ignores_hub_reading():
     assert result.sensor_status.humidity_percent == 52.0
 
 
-def test_mobile_home_headline_null_when_zones_have_no_reading_despite_hub_value():
-    """TG-193 #1: zone 리딩이 없고 hub(미페어)만 값이 있으면 헤드라인은 폴백 없이 null.
+def test_mobile_home_headline_null_when_aircons_have_no_reading_despite_hub_value():
+    """TG-193 #1: 에어컨 리딩이 없고 hub(미페어)만 값이 있으면 헤드라인은 폴백 없이 null.
     단 freshness/last_seen 은 hub-path라 '센서 살아있음'은 유지된다."""
     usecase = make_usecase(
         snapshot(latest_temperature_c=30.0, latest_humidity_percent=55.0),
         [
-            zone(
+            aircon(
                 latest_temperature_c=None,
                 latest_humidity_percent=None,
                 latest_sensor_seen_at=None,
@@ -256,8 +256,8 @@ def test_mobile_home_marks_inactive_when_store_is_not_active(store_status):
 
     assert result.automation.status == "inactive"
     assert result.automation.label == "자동제어 비활성"
-    # 존 타일도 매장 대표값을 공유한다 — 한쪽만 어긋나지 않는지 함께 잰다.
-    assert all(zone.automation_status == "inactive" for zone in result.zones)
+    # 에어컨 타일도 매장 대표값을 공유한다 — 한쪽만 어긋나지 않는지 함께 잰다.
+    assert all(tile.automation_status == "inactive" for tile in result.aircons)
 
 
 def test_mobile_home_marks_running_only_when_active_and_policy_exists():
@@ -364,7 +364,7 @@ def test_mobile_home_propagates_savings_inputs_domain_error():
     assert usecase.insights_queries.savings_calls == [(current_session().store_id, "today")]
 
 
-def zone(**overrides) -> StoreZoneSnapshotView:
+def aircon(**overrides) -> StoreAirconSnapshotView:
     data = {
         "aircon_id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a70",
         "aircon_name": "1층 홀",
@@ -373,15 +373,15 @@ def zone(**overrides) -> StoreZoneSnapshotView:
         "latest_sensor_seen_at": NOW - timedelta(minutes=2),
     }
     data.update(overrides)
-    return StoreZoneSnapshotView(**data)
+    return StoreAirconSnapshotView(**data)
 
 
-def test_mobile_home_maps_zones_with_per_zone_comfort():
-    """TG-193: 에어컨(zone)별 최신 온도 배열 — 온도 있는 zone은 매장 정책으로 comfort 계산,
-    센서 리딩 없는 zone은 comfort 'unknown'."""
-    zones = [
-        zone(),
-        zone(
+def test_mobile_home_maps_aircons_with_per_aircon_comfort():
+    """TG-193: 에어컨별 최신 온도 배열 — 온도 있는 에어컨은 매장 정책으로 comfort 계산,
+    센서 리딩 없는 에어컨은 comfort 'unknown'."""
+    aircons = [
+        aircon(),
+        aircon(
             aircon_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a71",
             aircon_name="2층 창가",
             latest_temperature_c=None,
@@ -389,11 +389,11 @@ def test_mobile_home_maps_zones_with_per_zone_comfort():
             latest_sensor_seen_at=None,
         ),
     ]
-    usecase = make_usecase(snapshot(), zones)
+    usecase = make_usecase(snapshot(), aircons)
 
     result = usecase.execute(session=current_session())
 
-    assert [z.model_dump() for z in result.zones] == [
+    assert [tile.model_dump() for tile in result.aircons] == [
         {
             "id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a70",
             "name": "1층 홀",
@@ -425,35 +425,35 @@ def test_mobile_home_maps_zones_with_per_zone_comfort():
         (24.0, "comfortable"),
     ],
 )
-def test_mobile_home_zone_comfort_uses_store_policy_range(temperature, expected_status):
-    """zone comfort는 매장 대표 정책(target range) 기준으로 zone 온도를 판정한다."""
-    usecase = make_usecase(snapshot(), [zone(latest_temperature_c=temperature)])
+def test_mobile_home_aircon_comfort_uses_store_policy_range(temperature, expected_status):
+    """에어컨 comfort는 매장 대표 정책(target range) 기준으로 에어컨 온도를 판정한다."""
+    usecase = make_usecase(snapshot(), [aircon(latest_temperature_c=temperature)])
 
     result = usecase.execute(session=current_session())
 
-    assert result.zones[0].comfort_status == expected_status
+    assert result.aircons[0].comfort_status == expected_status
 
 
-def test_mobile_home_zone_comfort_unknown_without_policy_range():
-    """정책 범위가 없으면 온도가 있어도 zone comfort 'unknown'."""
+def test_mobile_home_aircon_comfort_unknown_without_policy_range():
+    """정책 범위가 없으면 온도가 있어도 에어컨 comfort 'unknown'."""
     usecase = make_usecase(
         snapshot(active_policy_exists=False, policy_min_c=None, policy_max_c=None),
-        [zone()],
+        [aircon()],
     )
 
     result = usecase.execute(session=current_session())
 
-    assert result.zones[0].comfort_status == "unknown"
-    assert result.zones[0].automation_status == "inactive"
+    assert result.aircons[0].comfort_status == "unknown"
+    assert result.aircons[0].automation_status == "inactive"
 
 
-def test_mobile_home_zones_share_store_automation_status_when_paused():
-    """v1 결정: zone automation_status는 매장 대표 값 공유."""
-    usecase = make_usecase(snapshot(pause_reflected_at=NOW - timedelta(minutes=1)), [zone()])
+def test_mobile_home_aircons_share_store_automation_status_when_paused():
+    """v1 결정: 에어컨 automation_status는 매장 대표 값 공유."""
+    usecase = make_usecase(snapshot(pause_reflected_at=NOW - timedelta(minutes=1)), [aircon()])
 
     result = usecase.execute(session=current_session())
 
-    assert result.zones[0].automation_status == "paused"
+    assert result.aircons[0].automation_status == "paused"
 
 
 @pytest.mark.parametrize(
@@ -464,30 +464,30 @@ def test_mobile_home_zones_share_store_automation_status_when_paused():
         (timedelta(minutes=25), None, "unknown"),
     ],
 )
-def test_mobile_home_zone_hides_stale_reading(
+def test_mobile_home_aircon_hides_stale_reading(
     age,
     expected_temperature,
     expected_comfort,
 ):
-    """마지막 수신이 10분 이상 지난 zone은 끊긴 것으로 보고 온도/습도를 null로 보낸다.
+    """마지막 수신이 10분 이상 지난 에어컨은 끊긴 것으로 보고 온도/습도를 null로 보낸다.
     과거 리딩이 현재 온도처럼 위장되지 않게 한다. last_sensor_seen_at은 그대로 노출."""
     seen_at = NOW - age
-    usecase = make_usecase(snapshot(), [zone(latest_sensor_seen_at=seen_at)])
+    usecase = make_usecase(snapshot(), [aircon(latest_sensor_seen_at=seen_at)])
 
     result = usecase.execute(session=current_session())
 
-    zone_payload = result.zones[0]
-    assert zone_payload.temperature_c == expected_temperature
-    assert zone_payload.humidity_percent == (47.0 if expected_temperature else None)
-    assert zone_payload.comfort_status == expected_comfort
-    assert zone_payload.last_sensor_seen_at == seen_at.isoformat()
+    aircon_payload = result.aircons[0]
+    assert aircon_payload.temperature_c == expected_temperature
+    assert aircon_payload.humidity_percent == (47.0 if expected_temperature else None)
+    assert aircon_payload.comfort_status == expected_comfort
+    assert aircon_payload.last_sensor_seen_at == seen_at.isoformat()
 
 
-def test_mobile_home_headline_ignores_stale_zone_readings():
-    """헤드라인(sensor_status)도 같은 10분 컷 — 전 zone이 stale이면 null, comfort unknown."""
+def test_mobile_home_headline_ignores_stale_aircon_readings():
+    """헤드라인(sensor_status)도 같은 10분 컷 — 에어컨이 전부 stale이면 null, comfort unknown."""
     usecase = make_usecase(
         snapshot(),
-        [zone(latest_sensor_seen_at=NOW - timedelta(minutes=30))],
+        [aircon(latest_sensor_seen_at=NOW - timedelta(minutes=30))],
     )
 
     result = usecase.execute(session=current_session())
@@ -497,16 +497,16 @@ def test_mobile_home_headline_ignores_stale_zone_readings():
     assert result.comfort.status == "unknown"
 
 
-def test_mobile_home_headline_uses_freshest_non_stale_zone():
-    """stale zone과 fresh zone이 섞이면 헤드라인은 fresh zone에서만 뽑는다."""
-    stale = zone(
+def test_mobile_home_headline_uses_freshest_non_stale_aircon():
+    """stale 에어컨과 fresh 에어컨이 섞이면 헤드라인은 fresh 에어컨에서만 뽑는다."""
+    stale = aircon(
         aircon_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a71",
         aircon_name="끊긴 에어컨",
         latest_temperature_c=21.3,
         latest_humidity_percent=40.0,
         latest_sensor_seen_at=NOW - timedelta(minutes=40),
     )
-    fresh = zone(latest_temperature_c=25.5, latest_sensor_seen_at=NOW - timedelta(minutes=2))
+    fresh = aircon(latest_temperature_c=25.5, latest_sensor_seen_at=NOW - timedelta(minutes=2))
     usecase = make_usecase(snapshot(), [stale, fresh])
 
     result = usecase.execute(session=current_session())
@@ -515,13 +515,13 @@ def test_mobile_home_headline_uses_freshest_non_stale_zone():
     assert result.sensor_status.humidity_percent == 47.0
 
 
-def test_mobile_home_returns_empty_zones_for_store_without_aircons():
-    """에어컨 0개(ONBOARDING) 매장 — zones는 빈 배열, 에러 없이."""
+def test_mobile_home_returns_empty_aircons_for_store_without_aircons():
+    """에어컨 0개(ONBOARDING) 매장 — aircons 는 빈 배열, 에러 없이."""
     usecase = make_usecase(snapshot(ac_count=0), [])
 
     result = usecase.execute(session=current_session())
 
-    assert [z.model_dump() for z in result.zones] == []
+    assert [tile.model_dump() for tile in result.aircons] == []
 
 
 def test_mobile_home_raises_when_store_snapshot_does_not_exist():

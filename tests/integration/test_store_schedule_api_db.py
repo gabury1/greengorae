@@ -34,8 +34,8 @@ from sqlalchemy.orm import sessionmaker
 
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.dashboard_router import dashboard_router
-from app.core.adapters.outbound.persistence.queries.postgres_control_zone_queries import (
-    PostgresControlZoneQueries,
+from app.core.adapters.outbound.persistence.queries.postgres_control_aircon_queries import (
+    PostgresControlAirconQueries,
 )
 from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
 from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import PostgresStoreRepository
@@ -100,11 +100,11 @@ def _build_client(engine) -> TestClient:
         hub_offline_threshold_seconds=90,
         pause_automation_window_minutes=30,
     )
-    zone_repo = PostgresControlZoneQueries(sessionmaker(engine))
+    control_aircon_queries = PostgresControlAirconQueries(sessionmaker(engine))
 
     get_schedule_uc = GetStoreScheduleUsecase(store_queries)
     save_schedule_uc = SaveStoreScheduleUsecase(store_repo)
-    get_status_uc = GetControlStatusUsecase(zone_queries=zone_repo)
+    get_status_uc = GetControlStatusUsecase(aircon_queries=control_aircon_queries)
 
     app = FastAPI()
     register_error_handlers(app)
@@ -290,10 +290,10 @@ def test_v9_get_schedule_store_not_found(client):
 
 
 def test_o6_get_control_status(client):
-    """O6: GET /control → phase + zones 반환. phase는 항상 'controlling' 고정."""
+    """O6: GET /control → phase + aircons 반환. phase는 항상 'controlling' 고정."""
     resp = client.get(f"{_BASE}/control")
     assert resp.status_code == 200
     data = resp.json()["data"]
     assert "phase" in data
-    assert "zones" in data
+    assert "aircons" in data
     assert data["phase"] == "controlling"

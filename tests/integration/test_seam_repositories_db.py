@@ -17,8 +17,8 @@ from app.common.error import AppException, StoreErrorCode
 from app.core.domain.models import ComfortFeedback
 from app.core.domain.models.feedback.enums import FeedbackType
 
-from app.core.adapters.outbound.persistence.queries.postgres_control_zone_queries import (
-    PostgresControlZoneQueries,
+from app.core.adapters.outbound.persistence.queries.postgres_control_aircon_queries import (
+    PostgresControlAirconQueries,
 )
 from app.core.adapters.outbound.persistence.queries.postgres_feedback_queries import (
     PostgresFeedbackQueries,
@@ -702,45 +702,45 @@ def test_recent_event_pages_do_not_overlap_when_timestamps_tie(engine):
 
 
 # ────────────────────────────────────────────────────────────────────────────
-# PostgresControlZoneQueries.get_store_zone_temperatures
+# PostgresControlAirconQueries.get_store_aircon_temperatures
 # ────────────────────────────────────────────────────────────────────────────
 
 
-def test_get_store_zone_temperatures_returns_latest_reading_per_aircon(engine):
+def test_get_store_aircon_temperatures_returns_latest_reading_per_aircon(engine):
     """리딩 있는 에어컨만, 최신 리딩 값으로 나온다.
 
     - AIRCON_QUIET: SENSOR_NODE는 페어링돼 있으나 리딩 0건 → 목록에서 빠진다.
     - AIRCON_SENSED: 30분 전 21.0과 1분 전 26.5 중 ORDER BY measured_at DESC로 26.5.
     - 타 매장 에어컨의 리딩은 a.store_id 조건으로 제외된다.
     """
-    repo = PostgresControlZoneQueries(sessionmaker(engine))
+    repo = PostgresControlAirconQueries(sessionmaker(engine))
     _insert_reading(engine, NODE_SENSED_ID, temperature=21.0, minutes_ago=30)
     _insert_reading(engine, NODE_SENSED_ID, temperature=26.5, minutes_ago=1)
     _insert_reading(engine, OTHER_NODE_ID, temperature=99.9, minutes_ago=1)
 
-    zones = repo.get_store_zone_temperatures(str(STORE_ID))
+    aircons = repo.get_store_aircon_temperatures(str(STORE_ID))
 
-    assert [(z.aircon_name, z.temperature_c) for z in zones] == [(AIRCON_SENSED_NAME, 26.5)]
+    assert [(a.aircon_name, a.temperature_c) for a in aircons] == [(AIRCON_SENSED_NAME, 26.5)]
 
 
-def test_get_store_zone_temperatures_returns_one_row_per_aircon(engine):
+def test_get_store_aircon_temperatures_returns_one_row_per_aircon(engine):
     """같은 에어컨에 SENSOR_NODE가 둘이어도 DISTINCT ON (a.id)로 1건 — 최신 리딩 쪽."""
-    repo = PostgresControlZoneQueries(sessionmaker(engine))
+    repo = PostgresControlAirconQueries(sessionmaker(engine))
     _insert_reading(engine, NODE_SENSED_ID, temperature=22.0, minutes_ago=10)
     _insert_reading(engine, NODE_SPARE_ID, temperature=27.5, minutes_ago=2)
 
-    zones = repo.get_store_zone_temperatures(str(STORE_ID))
+    aircons = repo.get_store_aircon_temperatures(str(STORE_ID))
 
-    assert [(z.aircon_name, z.temperature_c) for z in zones] == [(AIRCON_SENSED_NAME, 27.5)]
+    assert [(a.aircon_name, a.temperature_c) for a in aircons] == [(AIRCON_SENSED_NAME, 27.5)]
 
 
-def test_get_store_zone_temperatures_skips_inactive_aircons(engine):
-    """철거·교체된 에어컨은 리딩이 있어도 존으로 안 샌다.
+def test_get_store_aircon_temperatures_skips_inactive_aircons(engine):
+    """철거·교체된 에어컨은 리딩이 있어도 목록으로 안 샌다.
 
     NOTE 이 필터가 형제 조회 넷에는 있고 여기만 빠져 있었다(2026-08-03). 그물도 없어서
     지워도 전 스위트가 초록이었다 — 뮤테이션 M4 가 그것을 드러냈다.
     """
-    repo = PostgresControlZoneQueries(sessionmaker(engine))
+    repo = PostgresControlAirconQueries(sessionmaker(engine))
     _insert_reading(engine, NODE_SENSED_ID, temperature=26.5, minutes_ago=1)
     with engine.begin() as conn:
         conn.execute(
@@ -748,14 +748,14 @@ def test_get_store_zone_temperatures_skips_inactive_aircons(engine):
             {"id": str(AIRCON_SENSED_ID)},
         )
 
-    assert repo.get_store_zone_temperatures(str(STORE_ID)) == []
+    assert repo.get_store_aircon_temperatures(str(STORE_ID)) == []
 
 
-def test_get_store_zone_temperatures_empty_without_readings(engine):
+def test_get_store_aircon_temperatures_empty_without_readings(engine):
     """리딩이 하나도 없으면 빈 목록 — 시드된 에어컨 3대만으로는 항목이 생기지 않는다."""
-    repo = PostgresControlZoneQueries(sessionmaker(engine))
+    repo = PostgresControlAirconQueries(sessionmaker(engine))
 
-    assert repo.get_store_zone_temperatures(str(STORE_ID)) == []
+    assert repo.get_store_aircon_temperatures(str(STORE_ID)) == []
 
 
 # ────────────────────────────────────────────────────────────────────────────
