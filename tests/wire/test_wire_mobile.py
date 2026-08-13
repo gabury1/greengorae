@@ -1,0 +1,269 @@
+"""mobile_router 6개 엔드포인트의 wire 스냅샷.
+
+mobile은 6개 전부 `response_model=SuccessResponse[...]`가 선언돼 있지만, 라우터가
+success()로 JSONResponse를 직접 돌려주므로 그 스키마는 런타임에 돌지 않는다.
+그래서 /home과 /recent-events처럼 유스케이스가 **dict를 그대로 흘려보내는** 엔드포인트는
+DTO(MobileHomeResponse 등)가 아니라 dict의 키 순서가 그대로 wire에 나간다.
+"""
+
+from __future__ import annotations
+
+from app.common.dependencies import (
+    get_create_feedback_usecase,
+    get_mobile_home_usecase,
+    get_recent_events_usecase,
+    get_mobile_settings_usecase,
+    get_update_mobile_business_hours_usecase,
+    get_update_mobile_temperature_range_usecase,
+)
+from app.common.error import AppException, MobileErrorCode
+from app.core.application.feedback.create_feedback_usecase import FeedbackReceiptResult
+from app.core.application.insights import GetRecentEventsUsecase
+from app.core.application.store.settings.result.business_hours_result import BusinessHoursResult
+from app.core.application.store.settings.result.temperature_range_result import (
+    TemperatureRangeResult,
+)
+from app.core.application.store.settings.update_store_business_hours_usecase import (
+    BusinessHoursUpdateResult,
+)
+from app.core.application.store.settings.update_store_temperature_range_usecase import (
+    TemperatureRangeUpdateResult,
+)
+from app.core.domain.models.control.values.temperature_range import TemperatureRange
+from app.core.ports.contracts.command import Command
+from app.core.ports.contracts.store import RecentEventSourceView, StoreSettingsView
+
+from tests.wire.conftest import (
+    AIRCON_UUID,
+    DT,
+    DT2,
+    DT_ISO,
+    STORE_ID,
+    assert_wire,
+    bind,
+    stub,
+)
+
+WEEKLY = {
+    "mon": {"open": "09:00", "close": "22:00"},
+    "tue": {"open": "09:00", "close": "22:00"},
+    "wed": {"open": "09:00", "close": "22:00"},
+    "thu": {"open": "09:00", "close": "22:00"},
+    "fri": {"open": "09:00", "close": "23:00"},
+    "sat": {"open": "10:00", "close": "23:00"},
+    "sun": None,
+}
+OVERRIDES = [{"date": "2026-07-15", "closed": True, "reason": "정기휴무", "open": None, "close": None}]
+
+
+def test_wire_mobile_home(wire_app, client):
+    stub(
+        wire_app,
+        get_mobile_home_usecase,
+        {
+            "store": {"id": STORE_ID, "name": "본죽 안양성원점"},
+            "automation": {"status": "running", "label": "자동제어 중", "pause_reflected_at": None},
+            "sensor_status": {
+                "temperature_c": 25.1,
+                "humidity_percent": 48.0,
+                "last_sensor_seen_at": DT_ISO,
+            },
+            "comfort": {"status": "comfortable", "message": "쾌적함을 유지하며 운영 중입니다"},
+            "control": {"last_applied_at": DT_ISO},
+            "freshness": {
+                "status": "fresh",
+                "last_sensor_seen_at": DT_ISO,
+                "server_time": DT_ISO,
+                "message": None,
+            },
+            "savings_estimate": {
+                "period": "today",
+                "estimated_kwh": 1.0,
+                "avoided_runtime_min": 30,
+                "rated_power_kw": 2.5,
+                "ac_count": 2,
+                "confidence": "low",
+                "method": "control_decision_reasoning_based",
+                "basis": "ACK 된 자동제어 판단 기준 추정",
+                "is_metered": False,
+            },
+            "quick_alert": None,
+            "zones": [
+                {
+                    "id": str(AIRCON_UUID),
+                    "name": "1층 홀",
+                    "temperature_c": 25.5,
+                    "humidity_percent": 47.0,
+                    "co2_ppm": None,
+                    "comfort_status": "comfortable",
+                    "automation_status": "running",
+                    "last_sensor_seen_at": DT_ISO,
+                }
+            ],
+            "server_time": DT_ISO,
+        },
+    )
+
+    response = client.get("/api/v1/mobile/home")
+
+    assert_wire("mobile_home", response)
+
+
+def test_wire_mobile_feedback(wire_app, client):
+    stub(
+        wire_app,
+        get_create_feedback_usecase,
+        FeedbackReceiptResult(feedback_id=str(AIRCON_UUID), created_at=DT.isoformat()),
+    )
+
+    response = client.post("/api/v1/mobile/feedback", json={"type": "cold"})
+
+    # NOTE 유즈케이스 Result 가 그대로 나간다 — `success()` 가 JSONResponse 를 직접 돌려주므로
+    # 라우터의 `response_model` 은 명세용이지 필터가 아니다. 좁히는 책임은 Result 에 있다.
+    assert_wire("mobile_feedback", response)
+
+
+class _FakeRecentEventSources:
+    """조회 포트 대역 — **행만 준다.** 표시 대상 판정·스코프는 여기서 안 흉내 낸다.
+
+    그 충실도는 `tests/unit/test_mobile_recent_events.py` 의 대역이 잰다. 여기서 재는 것은
+    투영 이후 **바이트**라, 대역이 필터를 흉내 내면 스냅샷이 대역 로직에 매달릴 뿐이다.
+    대신 받은 인자는 기록해 둔다 — 라우터가 기본 `limit`/`cursor` 를 넘기는지가 이 경로에서
+    실제로 도는지 함께 보기 위해서다.
+    """
+
+    def __init__(self, sources):
+        self.sources = sources
+        self.calls: list[dict] = []
+
+    def list_recent_event_sources(self, **kwargs):
+        self.calls.append(kwargs)
+        # keyset 은 흉내 안 낸다 — 그 충실도는 유닛·통합 대역이 잰다. 여기서 재는 것은
+        # 라우터→유즈케이스→포트로 인자가 건너가고 응답 바이트가 계약대로 나오는지다.
+        return self.sources[: kwargs["limit"]]
+
+
+def test_wire_mobile_recent_events(wire_app, client):
+    """**실제 유즈케이스**를 태운 wire 스냅샷.
+
+    NOTE 2026-08-03 까지 이 자리는 유즈케이스를 통째로 stub 하고 손으로 만든 dict 를
+    스냅샷했다. 그 dict 는 실제 출력과 네 군데가 달랐다(`24℃` vs `24도` · `자동제어 적용` vs
+    `자동제어 설정이 적용됐습니다` · `reflected` vs `applied` · `detail_rows` 첫 칸의
+    `발생 시각` 누락). 즉 이 엔드포인트의 wire 계약을 재는 유일한 테스트가 투영 로직을 한 줄도
+    안 태웠고, 스냅샷 자체가 **틀린 계약을 자신 있게 문서화**하고 있었다.
+
+    IR payload 를 손으로 안 적고 실 생산자(`Command.build_ir_command`)에서 받는 것도 같은
+    이유다 — 저장되는 `mode` 는 펌웨어 uint 라, 손으로 적으면 그 순간 계약과 갈린다.
+
+    NOTE **`mode` 는 `COOL` 이면 안 된다.** 구 버그의 기본값이 '냉방' 이라, 냉방으로 스냅샷을
+    뜨면 라벨표를 통째로 무력화해도 바이트가 그대로다(2026-08-03 뮤테이션으로 실증 —
+    `COOL` 로 잡았더니 wire 78건이 전부 초록이었다). 기본값과 안 겹치는 모드를 골라야 이
+    스냅샷이 모드 매핑을 실제로 잰다.
+    """
+    ir_payload = Command.build_ir_command("AA:BB:CC:DD:EE:FF", power=True, mode="HEAT", temp=26).payload
+    sources = _FakeRecentEventSources(
+        [
+            RecentEventSourceView(
+                source_type="comfort_feedback",
+                source_id="019700aa-0000-7000-8000-0000000000e2",
+                created_at=DT2,
+                feedback_type="TOO_HOT",
+            ),
+            RecentEventSourceView(
+                source_type="device_commands",
+                source_id="019700aa-0000-7000-8000-0000000000e1",
+                created_at=DT,
+                payload=ir_payload,
+                location="1층 홀",
+            ),
+        ]
+    )
+    bind(
+        wire_app,
+        get_recent_events_usecase,
+        GetRecentEventsUsecase(sources),
+    )
+
+    response = client.get("/api/v1/mobile/recent-events")
+
+    assert_wire("mobile_recent_events", response)
+    # 라우터의 기본 페이지가 유즈케이스를 거쳐 포트까지 값으로 닿는다.
+    # limit+1 — "다음 페이지가 있나" 를 여분 한 개로 판정한다.
+    assert (sources.calls[0]["limit"], sources.calls[0]["after"]) == (21, None)
+    assert sources.calls[0]["store_id"] == STORE_ID
+
+
+def test_wire_mobile_settings(wire_app, client):
+    stub(
+        wire_app,
+        get_mobile_settings_usecase,
+        StoreSettingsView(
+            temperature_range=TemperatureRange(min_c=22.0, max_c=26.0),
+            business_hours={"weekly": WEEKLY, "overrides": OVERRIDES},
+        ),
+    )
+
+    response = client.get("/api/v1/mobile/settings")
+
+    assert_wire("mobile_settings", response)
+
+
+def test_wire_mobile_settings_unset(wire_app, client):
+    # 미설정(None)을 임의 기본값으로 지어내지 않고 그대로 내보내는지 —
+    # null이 나가는지 키가 생략되는지가 여기서 결정된다.
+    stub(
+        wire_app,
+        get_mobile_settings_usecase,
+        StoreSettingsView(temperature_range=None, business_hours=None),
+    )
+
+    response = client.get("/api/v1/mobile/settings")
+
+    assert_wire("mobile_settings_unset", response)
+
+
+def test_wire_mobile_update_temperature_range(wire_app, client):
+    stub(
+        wire_app,
+        get_update_mobile_temperature_range_usecase,
+        TemperatureRangeUpdateResult(temperature_range=TemperatureRangeResult(min_c=23.0, max_c=27.0)),
+    )
+
+    response = client.put(
+        "/api/v1/mobile/settings/temperature-range",
+        json={"min_c": 23.0, "max_c": 27.0},
+    )
+
+    assert_wire("mobile_update_temperature_range", response)
+
+
+def test_wire_mobile_update_business_hours(wire_app, client):
+    stub(
+        wire_app,
+        get_update_mobile_business_hours_usecase,
+        BusinessHoursUpdateResult(
+            business_hours=BusinessHoursResult.of_stored_dict({"weekly": WEEKLY, "overrides": OVERRIDES})
+        ),
+    )
+
+    response = client.put(
+        "/api/v1/mobile/settings/business-hours",
+        json={"weekly": WEEKLY, "overrides": [{"date": "2026-07-15", "closed": True, "reason": "정기휴무"}]},
+    )
+
+    assert_wire("mobile_update_business_hours", response)
+
+
+# ── 에러 응답 ────────────────────────────────────────────────────────────────
+
+
+def test_wire_mobile_settings_not_found_error(wire_app, client):
+    stub(
+        wire_app,
+        get_mobile_settings_usecase,
+        raises=AppException(MobileErrorCode.MOBILE_SETTINGS_NOT_FOUND),
+    )
+
+    response = client.get("/api/v1/mobile/settings")
+
+    assert_wire("mobile_settings_not_found", response, status_code=404)

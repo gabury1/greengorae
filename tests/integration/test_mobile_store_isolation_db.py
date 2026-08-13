@@ -1,12 +1,14 @@
 """매장 격리(멀티테넌시) 통합 테스트 — 사장은 자기 매장만 본다.
 
-로컬 Postgres(compose)가 떠 있을 때만 실행. 없으면 pytest.skip.
+로컬 Postgres(compose)가 떠 있을 때만 실행 — 없으면 skip.
+가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 
 시나리오 (GET /auth/me = 세션이 매장을 어떻게 식별하는지의 경계):
   T1  사장 A 토큰 → A 매장, 사장 B 토큰 → B 매장 (서로 안 섞임)
   T2  A가 B 매장을 가리키는 (서명 유효) 토큰 → 거부: A는 B의 멤버가 아님
       = 클라이언트가 store_id를 못 넘기는 것과 별개로, 세션 계층에서 실 SQL로 막힌다
 """
+
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -16,16 +18,21 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
 
-from app.common.dependencies import get_current_session_usecase
+from app.common.dependencies import resolve_mobile_session_usecase
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.adapters.outbound.jwt_auth_token_service import JwtAuthTokenService
-from app.core.adapters.outbound.postgres_auth_repository import PostgresAuthRepository
-from app.core.application.auth import GetCurrentSessionUsecase
-from app.core.ports.auth_token import AccessTokenClaims
+from app.core.adapters.outbound.auth.jwt_auth_token_service import JwtAuthTokenService
+from app.core.adapters.outbound.persistence.queries.postgres_session_queries import PostgresSessionQueries
+from app.core.application.auth import ResolveMobileSessionUsecase
+from app.core.ports.external.auth_token import AccessTokenClaims
 
-DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
+from tests.integration.conftest import make_integration_engine
+
+
+from tests.integration.conftest import DB_URL
+
 JWT_SECRET = "isolation-test-jwt-secret"
 
 STORE_A, MEMBER_A, MEMBERSHIP_A = uuid4(), uuid4(), uuid4()
@@ -35,13 +42,7 @@ _tokens = JwtAuthTokenService(secret_key=JWT_SECRET)
 
 
 def _make_engine():
-    engine = create_engine(DB_URL)
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-    except Exception:
-        pytest.skip("local postgres unavailable")
-    return engine
+    return make_integration_engine(DB_URL)
 
 
 def _seed(conn, member_id, store_id, membership_id, name):
@@ -102,13 +103,14 @@ def client():
         _seed(conn, MEMBER_A, STORE_A, MEMBERSHIP_A, "사장A")
         _seed(conn, MEMBER_B, STORE_B, MEMBERSHIP_B, "사장B")
 
-    usecase = GetCurrentSessionUsecase(
-        PostgresAuthRepository(DB_URL, invite_code_hash_secret="x"), _tokens
+    usecase = ResolveMobileSessionUsecase(
+        PostgresSessionQueries(sessionmaker(create_engine(DB_URL))),
+        _tokens,
     )
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(api_v1_router)
-    app.dependency_overrides[get_current_session_usecase] = lambda: usecase
+    app.dependency_overrides[resolve_mobile_session_usecase] = lambda: usecase
     yield TestClient(app)
 
     _cleanup(engine)

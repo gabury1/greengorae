@@ -8,9 +8,9 @@ import pytest
 
 from app.common.config import Settings
 from app.common.error import AppException, AuthErrorCode
-from app.core.adapters.outbound import oauth_social_provider_verifier
-from app.core.adapters.outbound.oauth_social_provider_verifier import OAuthSocialProviderVerifier
-from app.core.ports.social_auth import SocialCredential
+from app.core.adapters.outbound.auth import oauth_social_provider_verifier
+from app.core.adapters.outbound.auth.oauth_social_provider_verifier import OAuthSocialProviderVerifier
+from app.core.ports.external.social_auth import SocialCredential
 
 
 class FakeResponse:
@@ -366,7 +366,12 @@ def test_apple_requires_provider_client_id_before_http():
 
     with pytest.raises(AppException) as exc_info:
         verifier.verify(
-            SocialCredential("apple", "authorization_code", "apple-code", raw_nonce="raw-nonce")
+            SocialCredential(
+                "apple",
+                "authorization_code",
+                "apple-code",
+                raw_nonce="raw-nonce",
+            )
         )
 
     assert_error(exc_info, AuthErrorCode.PROVIDER_CREDENTIAL_INVALID)
@@ -390,7 +395,13 @@ def test_kakao_access_token_uses_provider_id_and_profile_fields():
     )
     verifier = OAuthSocialProviderVerifier(settings=valid_settings(), http_client=http_client)
 
-    account = verifier.verify(SocialCredential("kakao", "access_token", "kakao-access-token"))
+    account = verifier.verify(
+        SocialCredential(
+            "kakao",
+            "access_token",
+            "kakao-access-token",
+        )
+    )
 
     assert account.provider == "kakao"
     assert account.oauth_subject == "987654321"

@@ -1,24 +1,46 @@
 """mobile temperature-range 실 DB 통합 테스트.
 
-로컬 Postgres(compose)가 떠 있을 때만 실행되고, 없으면 skip된다.
+로컬 Postgres(compose)가 떠 있을 때만 실행 — 없으면 skip.
+가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 Alembic head까지 마이그레이션이 적용되어 있어야 한다.
 
 검증 시나리오:
   ① default가 새 범위 안 -> 유지, CHECK 통과
   ② default가 새 min보다 낮음 -> 새 min으로 클램프
   ③ default가 새 max보다 높음 -> 새 max로 클램프
-  ④ get_mobile_settings -> 활성 정책의 temperature_range 반환
+  ④ get_settings -> 활성 정책의 temperature_range 반환
   ⑤ 정책 없는 store -> temperature_range None + business_hours (P2 폴백)
-  ⑥ 정책 없는 store update -> None
+  ⑥ 정책 없는 store retune -> None
+  ⑦ 영업시간 저장(U 슬롯)이 매장 status 로 대상을 거르지 않는다
+
+2026-08-01 항목 7 로 세 갈래로 갈렸다 — 온도범위 갱신은
+`PostgresControlPolicyRepository.retune`, 설정 조회는 `PostgresStoreQueries.get_settings`,
+영업시간 저장은 정본 U `PostgresStoreRepository.update` 다. **SQL 은 그대로**이고,
+이 파일이 실 DB 로 그 사실을 잰다.
 """
+
 from __future__ import annotations
+
+from datetime import datetime, timezone
+from uuid import UUID
 
 import pytest
 from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
 
-from app.core.adapters.outbound.postgres_repo import PostgresRepository
+from app.core.ports.contracts.store import BusinessHoursView, WeeklyBusinessHoursView
+from app.core.adapters.outbound.persistence.repositories.postgres_control_policy_repository import (
+    PostgresControlPolicyRepository,
+)
+from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
+from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import (
+    PostgresStoreRepository,
+)
 
-DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
+from tests.integration.conftest import make_integration_engine
+
+
+from tests.integration.conftest import DB_URL
 
 STORE_ID = "019700ff-0000-7000-8000-0000000000f1"
 POLICY_ID = "019700ff-0000-7000-8000-0000000000f2"
@@ -28,13 +50,7 @@ _ALL_STORE_IDS = (STORE_ID, STORE_NO_POLICY_ID)
 
 
 def _make_engine():
-    engine = create_engine(DB_URL)
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("select 1"))
-    except Exception:
-        pytest.skip("local postgres unavailable")
-    return engine
+    return make_integration_engine(DB_URL)
 
 
 def _cleanup(engine) -> None:
@@ -66,7 +82,13 @@ def _seed_store(
     )
 
 
-def _seed_policy(conn, store_id: str, min_c: float, max_c: float, default_c: float) -> None:
+def _seed_policy(
+    conn,
+    store_id: str,
+    min_c: float,
+    max_c: float,
+    default_c: float,
+) -> None:
     conn.execute(
         text(
             """
@@ -94,21 +116,46 @@ def _seed_policy(conn, store_id: str, min_c: float, max_c: float, default_c: flo
 
 def _stored_default(engine, store_id: str) -> float:
     with engine.connect() as conn:
-        row = conn.execute(
-            text(
-                "select default_target_temp from control_policies "
-                "where store_id = :sid and aircon_id is null and status = 'ACTIVE'"
-            ),
-            {"sid": store_id},
-        ).mappings().first()
+        row = (
+            conn.execute(
+                text(
+                    "select default_target_temp from control_policies "
+                    "where store_id = :sid and aircon_id is null and status = 'ACTIVE'"
+                ),
+                {"sid": store_id},
+            )
+            .mappings()
+            .first()
+        )
     return float(row["default_target_temp"])
+
+
+_NOW = datetime(2026, 8, 1, 3, 0, tzinfo=timezone.utc)
 
 
 @pytest.fixture()
 def repo():
+    """온도범위 원자(`retune`)를 든 저장소 — 구 계약에서는 매장 저장소가 이걸 들고 있었다."""
     engine = _make_engine()
     _cleanup(engine)
-    yield PostgresRepository(DB_URL)
+    yield PostgresControlPolicyRepository(sessionmaker(engine))
+    _cleanup(engine)
+
+
+@pytest.fixture()
+def queries():
+    engine = _make_engine()
+    _cleanup(engine)
+    yield PostgresStoreQueries(sessionmaker(engine))
+    _cleanup(engine)
+
+
+@pytest.fixture()
+def store_repo():
+    """정본 U 슬롯 — 영업시간 저장이 타는 자리."""
+    engine = _make_engine()
+    _cleanup(engine)
+    yield PostgresStoreRepository(sessionmaker(engine))
     _cleanup(engine)
 
 
@@ -123,7 +170,7 @@ def _seed(min_c, max_c, default_c, store_id=STORE_ID):
 def test_update_keeps_default_inside_new_range(repo):
     engine = _seed(min_c=22.0, max_c=28.0, default_c=25.0)
 
-    result = repo.update_mobile_temperature_range(STORE_ID, 24.0, 27.0)
+    result = repo.retune(store_id=UUID(STORE_ID), min_temp=24.0, max_temp=27.0, now=_NOW)
 
     assert result is not None
     assert result.min_c == 24.0
@@ -135,7 +182,7 @@ def test_update_keeps_default_inside_new_range(repo):
 def test_update_clamps_default_up_to_new_min(repo):
     engine = _seed(min_c=20.0, max_c=28.0, default_c=21.0)
 
-    repo.update_mobile_temperature_range(STORE_ID, 24.0, 27.0)
+    repo.retune(store_id=UUID(STORE_ID), min_temp=24.0, max_temp=27.0, now=_NOW)
 
     # old default 21 < new min 24 -> clamps up to 24.
     assert _stored_default(engine, STORE_ID) == 24.0
@@ -144,16 +191,16 @@ def test_update_clamps_default_up_to_new_min(repo):
 def test_update_clamps_default_down_to_new_max(repo):
     engine = _seed(min_c=20.0, max_c=29.0, default_c=29.0)
 
-    repo.update_mobile_temperature_range(STORE_ID, 24.0, 27.0)
+    repo.retune(store_id=UUID(STORE_ID), min_temp=24.0, max_temp=27.0, now=_NOW)
 
     # old default 29 > new max 27 -> clamps down to 27.
     assert _stored_default(engine, STORE_ID) == 27.0
 
 
-def test_get_mobile_settings_returns_active_policy_range(repo):
+def test_get_settings_returns_active_policy_range(queries):
     _seed(min_c=24.0, max_c=27.0, default_c=25.0)
 
-    settings = repo.get_mobile_settings(STORE_ID)
+    settings = queries.get_settings(STORE_ID)
 
     assert settings is not None
     assert settings.temperature_range is not None
@@ -161,16 +208,17 @@ def test_get_mobile_settings_returns_active_policy_range(repo):
     assert settings.temperature_range.max_c == 27.0
 
 
-def test_get_mobile_settings_falls_back_when_store_has_no_policy(repo):
+def test_get_settings_falls_back_when_store_has_no_policy(queries):
     engine = create_engine(DB_URL)
     with engine.begin() as conn:
         _seed_store(conn, STORE_NO_POLICY_ID, '{"weekly": {}, "overrides": []}')
 
-    settings = repo.get_mobile_settings(STORE_NO_POLICY_ID)
+    settings = queries.get_settings(STORE_NO_POLICY_ID)
 
     assert settings is not None
     assert settings.temperature_range is None
-    assert settings.business_hours == {"weekly": {}, "overrides": []}
+    # 어댑터는 이제 타입 있는 투영을 돌려준다 — 전에는 저장된 dict 를 그대로 흘렸다.
+    assert settings.business_hours == BusinessHoursView(weekly=WeeklyBusinessHoursView(), overrides=[])
 
 
 def test_update_without_active_policy_returns_none(repo):
@@ -178,7 +226,7 @@ def test_update_without_active_policy_returns_none(repo):
     with engine.begin() as conn:
         _seed_store(conn, STORE_NO_POLICY_ID)
 
-    assert repo.update_mobile_temperature_range(STORE_NO_POLICY_ID, 24.0, 27.0) is None
+    assert repo.retune(store_id=UUID(STORE_NO_POLICY_ID), min_temp=24.0, max_temp=27.0, now=_NOW) is None
 
     with engine.connect() as conn:
         count = conn.execute(
@@ -197,7 +245,7 @@ def test_update_without_active_policy_returns_none(repo):
     assert count == 0
 
 
-def test_update_business_hours_does_not_filter_by_store_status(repo):
+def test_update_business_hours_does_not_filter_by_store_status(store_repo):
     engine = create_engine(DB_URL)
     business_hours = {
         "weekly": {
@@ -214,6 +262,16 @@ def test_update_business_hours_does_not_filter_by_store_status(repo):
     with engine.begin() as conn:
         _seed_store(conn, STORE_NO_POLICY_ID, "{}", status="ARCHIVED")
 
-    result = repo.update_mobile_business_hours(STORE_NO_POLICY_ID, business_hours)
+    updated = store_repo.update(
+        UUID(STORE_NO_POLICY_ID),
+        lambda store: store.change_business_hours(business_hours, now=_NOW),
+    )
 
-    assert result == business_hours
+    assert updated.business_hours == business_hours
+    # RETURNING 값만 보면 커밋 누락을 못 잡는다 — 별도 연결로 되읽어 반영을 확인한다.
+    with engine.connect() as conn:
+        stored = conn.execute(
+            text("select business_hours from stores where id = :sid"),
+            {"sid": STORE_NO_POLICY_ID},
+        ).scalar_one()
+    assert stored == business_hours

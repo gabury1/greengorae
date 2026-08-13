@@ -1,0 +1,166 @@
+"""ports · Repository — 기기 명령(device_commands) 발행·조회·수동 제어 계약. 정본.
+
+목적: 대시보드 수동 제어(명령 레코드 생성→SENT/FAILED 마킹)와 ACK 상태 갱신·
+      명령 로그 조회를 God 저장소(SensorRepository)에서 떼어내, device_commands가 자기
+      계약으로 소유하는 독립 driven 포트로 둔다. 여러 엔티티를 조인한 투영(수동 제어
+      대상 조회)은 여기 두지 않는다 —
+      ports.queries.device_command_queries.DeviceCommandQueries 소관.
+주요 협력자:
+  · 구현체 PostgresDeviceCommandRepository (outbound 어댑터).
+  · ports.queries.device_command_queries (DeviceCommandQueries) — 조회 계약. 구현이
+    PostgresDeviceCommandQueries 로 파일이 갈려 있다(독립성 계약이 파일 단위라 두 구현은
+    서로 import 하지 않는다).
+  · CommandService — MQTT ACK 수신 시 device_commands 상태 갱신(runtime.command_logs 쪽
+    발급·정착(`issue`/`settle`)은 TelemetryRepository 소관 — 별도 계약, 다른 테이블).
+  · ManualControlUsecase — 레코드 생성 → 발행 → SENT/FAILED 마킹의 흐름.
+  · GetCommandsLogsUsecase — 대시보드 명령 로그 커서 페이지네이션 조회.
+
+NOTE **락은 이 포트가 지고 트랜잭션은 위층이 진다**(부품 Repository §1). 어느 행을
+잠글지는 SQL 을 아는 쪽만 정할 수 있어 `find_latest` 가 `for_update` 를 인자로 받고
+`update` 는 자기 슬롯 안에서 잠근다. 어디부터 어디까지 함께 되돌릴지는 `UnitOfWork` 를
+여는 호출부가 정한다 — 이 포트는 경계를 열지 않는다.
+"""
+
+from datetime import datetime
+from typing import Callable, Optional, Protocol
+from uuid import UUID
+
+from app.core.ports.repositories.store_scope import UNSET, Unset
+from app.core.domain.models.device.device_command import DeviceCommand
+
+
+class DeviceCommandRepository(Protocol):
+    def find_latest(
+        self, *, hub_mac: str, mqtt_cmd_id: int, for_update: bool = False
+    ) -> Optional[DeviceCommand]:
+        """허브 MAC 과 브로커 발행 번호로 살아 있는 명령 하나를 되찾는다. 없으면 `None`.
+
+        ACK 는 우리 uuid 를 모르고 브로커가 매긴 `mqtt_cmd_id` 만 들고 온다. 그 값은
+        `payload` JSONB 안의 키 하나로 들어가 있어(`DeviceCommand.mark_sent` 가 넣는다)
+        이 조회는 JSON 을 뒤진다 — 전용 컬럼으로 빼면 인덱스가 붙지만 마이그레이션이
+        딸린 별건이다.
+
+        NOTE **이름이 `find_by` 가 아닌 이유.** 이 레포에서 `find_by` 는 **UNIQUE 제약이
+        단건을 보장하는 자연키** 조회다(래칫 `test_find_by_slot_keys_match_a_full_unique_constraint`
+        가 그 짝을 강제한다). (허브, 발행번호) 에는 그런 제약이 없다 — 그래서 `find_latest` 다.
+
+        NOTE **(허브, 발행번호) 는 진짜 유일키가 아니다.** `mqtt_cmd_id` 는 1~65535 순환이라
+        한 바퀴 돌면 같은 번호가 재사용되고, 옛 명령 행이 그대로 남아 있다. 그래서 이
+        슬롯은 **가장 최근 것 하나**를 준다 — 살아 있는 명령은 언제나 그중 제일 나중 것이다.
+        **"끝난 명령은 다시 못 바꾼다"를 여기 술어로 만들지 않는다.** 그것은 도메인 규칙이라
+        `DeviceCommand.mark_acked`/`fail` 이 진다 — SQL 술어로 만들면 판정이 두 곳으로 갈리고,
+        걸러진 행은 예외 없이 0행으로 나가 아무도 못 본다.
+
+        `for_update` — 세 축은 `StoreRepository.find` 와 같다:
+          · **`True` 는 "고칠 셈으로 읽는다"는 뜻이다.** 읽은 값으로 판정해 곧 그 행을
+            고칠 자리라면 켠다. 끄고 읽으면 두 문장 사이에 남이 그 행을 바꿀 수 있다.
+          · **`UnitOfWork` 안에서만 뜻이 있다.** 밖에서 켜면 읽기 세션이 그 자리에서
+            끝나며 락이 풀려, 잠근 적 없는 것과 같아진다. 경계를 여는 것은 호출부다.
+          · **켜면 안 고칠 행도 커밋까지 잠근다.** 판정이 거짓으로 나 쓰기를 안 해도 락은
+            남는다 — 읽고 끝낼 자리에는 켜지 마라.
+
+        NOTE **기본값이 `False` 이고, 이것으로 닫힌다고 주장하지 않는다.** 이 슬롯이
+        `None` 을 주는 갈래(그 짝의 행이 아직·이미 없다)는 어떤 락으로도 안 닫힌다 —
+        **0행을 매치한 `SELECT … FOR UPDATE` 는 아무것도 잠그지 않는다**(2026-08-06 실 DB
+        반증: A 가 없는 키를 `FOR UPDATE` 로 잡아도 B 의 같은 키 INSERT 가 0.00s 로 통과,
+        대조군은 5초 대기). 행이 있는 갈래에서 켤 값어치는 호출부가 판단한다.
+        """
+        ...
+
+    def find_all(
+        self,
+        *,
+        store_id: str,
+        limit: int = 50,
+        after: tuple[datetime, str] | Unset = UNSET,
+    ) -> list[DeviceCommand]:
+        """매장의 명령을 최신순으로 준다. **저장값 그대로다.**
+
+        NOTE **`after` 는 정렬 키 한 지점이다**(`(created_at, id)`). 그 지점보다 **과거**인
+        행만 준다 — 정렬이 `created_at DESC, id DESC` 라 튜플 `<` 가 그 방향이다.
+        `offset` 이 아니라 keyset 인 이유: 그 사이 새 명령이 들어와도 지점이 안 움직여
+        페이지 경계에서 행이 겹치거나 빠지지 않는다. 클라이언트는 이 지점을 불투명 토큰으로
+        받아 되돌려준다(`common/pagination.CursorCodec`).
+
+        NOTE **정렬 튜플의 순서가 계약이다.** keyset 비교가 같은 순서를 쓰므로 한쪽만 바꾸면
+        페이지가 조용히 어긋난다. `id` 가 타이브레이커라 같은 시각의 행도 유일하게 갈린다.
+
+        NOTE **표시 상태를 담지 않는다.** 이 슬롯은 `status` 를 저장값 그대로 준다.
+        만료 표시가 필요한 호출자는 엔티티에게 묻는다: `command.effective_status(now)` —
+        `Hub`/`Node` 가 `effective_status` 를 쓰는 것과 같은 모양이다("물어보되 담지 않는다").
+        여기서 `case(… expires_at < now() → 'EXPIRED')` 로 판정해 담으면 만료 경계가
+        엔티티와 SQL 두 곳에 생기고, 둘이 갈려도 조회 결과만 봐서는 안 보인다.
+
+        NOTE **매장 경계는 조인으로 진다.** `device_commands` 에 `store_id` 컬럼이 없어서
+        에어컨·(노드→에어컨)·허브 셋 중 하나로 매장에 닿는다. 그래서 이 슬롯의 `store_id`
+        는 다른 정본 포트처럼 한 컬럼 술어가 아니다.
+
+        NOTE **잠그지 않는다 — `for_update` 를 받지 않는다.** 목록 조회라 잠글 대상이
+        "이 행"이 아니라 페이지 한 장이고, 다음 페이지는 다른 행 집합이라 락이 무엇을
+        보장하는지 말할 수 없다. 고칠 행이 정해진 자리는 `find_latest` 다.
+
+        Raises:
+            AppException(StoreErrorCode.STORE_NOT_FOUND): store_id에
+                해당하는 매장이 없으면.
+        """
+        ...
+
+    def create(self, command: DeviceCommand) -> DeviceCommand:
+        """명령 한 행을 만든다. **입력도 반환도 엔티티다.**
+
+        **채널 이름도 매장 인자도 받지 않는다.** 포트는 "무엇을 하는가"를 말하지 "누가
+        부르는가"를 말하지 않는다 — 수동 제어는 이 슬롯을 타는 인바운드 채널 하나일 뿐이다.
+        `store_id` 도 없다: `device_commands` 에 그 컬럼이 없어 저장에 쓸 자리가 없고,
+        매장 경계는 발행 전에 호출부가 친다.
+
+        **INSERT 한 문장이다.** 대상 존재를 앞에서 다시 읽지 않는다 — 그 재조회는 별도
+        세션이라 TOCTOU 를 못 닫고, 실제로 잘못된 쓰기를 막는 것은 FK 제약이다(아래 Raises).
+
+        NOTE **엔티티가 들고 와도 저장소가 안 쓰는 컬럼이 둘 있다** — 둘 다 DB 시계다
+        (clock 규약 §6). `expires_at` 은 어댑터가 `now() + TTL` 로, `created_at` 은
+        `server_default now()` 로 정한다. 그래서 이 슬롯은 **입력 엔티티가 아니라
+        저장된 행으로 재구성해** 돌려준다.
+
+        NOTE **이 슬롯이 `device_commands` 로 가는 유일한 길은 아니다.** `dev_seed.py` 가
+        엔티티를 안 거치고 직접 INSERT 하며 `command_type`·`source`·`status` 를 raw 문자열로
+        박는다(dev 전용이지만 `container` 가 무조건 배선한다). 어휘를 개명하면 그쪽도 함께
+        고쳐야 한다. 세는 명령: `grep -rn "DeviceCommandRow" app/`
+
+        Returns:
+            저장된 행으로 재구성한 엔티티(정본 C 의 "RETURNING 행으로 재구성").
+        Raises:
+            AppException(DeviceErrorCode.DASHBOARD_AIRCON_NOT_FOUND): 타겟
+                (에어컨/노드/허브)이 없어 FK 가 걸리면. 호출자는 그 앞에서 이미 같은
+                코드로 존재를 확인한다 — 여기 걸리는 것은 그 확인과 이 쓰기 사이에
+                대상이 사라진 경우다.
+        """
+        ...
+
+    def update(self, command_id: UUID, mutate: Callable[[DeviceCommand], None]) -> DeviceCommand:
+        """정본 U — 비관적 락 5단계. 무엇이 옳은지는 엔티티가 판정한다.
+
+        **상태 전이의 종착 방어는 엔티티가 진다** — `DeviceCommand.fail` / `mark_sent` /
+        `mark_acked` 가 갈 수 없는 전이를 `COMMAND_TRANSITION_FORBIDDEN` 으로 거절한다.
+        이 슬롯은 그 판정을 SET 절로 대신하지 않는다: 콜백이 거절하면 UPDATE 자체가
+        발행되지 않는다.
+
+        NOTE **DB 는 그 방어를 대신 걸어주지 않는다.** 저장 제약
+        `ck_device_commands_acked_at` 은 `status != 'ACKED'` 면 무조건 통과라, `acked_at` 이
+        남은 `FAILED` 행도 DB 오류 없이 만들어진다. 그 경쟁이 실제로 오는 방향은 발행 →
+        publish → 마킹 사이에 ACK 가 먼저 도착하는 자리다.
+
+        NOTE **`command_id` 가 `UUID` 다** — 정본 U 규약이 식별자를 엔티티 타입으로 받는다.
+        호출부는 `create` 가 돌려준 엔티티의 `id` 를 그대로 넘긴다. 문자열을 받으면 조회
+        투영의 식별자를 그대로 꽂을 수 있게 되어 타입이 경계를 못 지킨다.
+
+        Args:
+            command_id: 대상 명령.
+            mutate: 잠근 행에서 복원한 엔티티를 고치는 콜백. 엔티티 메서드를 부른다.
+        Returns:
+            갱신된 행으로 재구성한 엔티티. 저장값 그대로다.
+        Raises:
+            AppException: 대상이 없으면 DeviceErrorCode.COMMAND_NOT_FOUND.
+                갈 수 없는 전이면 콜백이 던진 것을 그대로 올린다
+                (DeviceErrorCode.COMMAND_TRANSITION_FORBIDDEN).
+        """
+        ...

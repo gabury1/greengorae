@@ -7,7 +7,8 @@ BE7: ONLINE이어도 last_seen_at이 임계보다 오래되면 online 카운트�
      임계는 장비별 — 노드: 센서 리포트 주기 기준(기본 90초),
      허브: heartbeat(hub_status) 주기 기준(기본 900초).
 
-로컬 Postgres(compose)가 떠 있을 때만 실행, 없으면 skip.
+로컬 Postgres(compose)가 떠 있을 때만 실행 — 없으면 skip.
+가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 """
 
 from __future__ import annotations
@@ -15,11 +16,16 @@ from __future__ import annotations
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
-from app.core.adapters.outbound.postgres_repo import PostgresRepository
+from sqlalchemy.orm import sessionmaker
 
-DB_URL = "postgresql+psycopg://tempio:tempio@localhost:5432/tempio"
+from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
+
+from tests.integration.conftest import make_integration_engine
+
+
+from tests.integration.conftest import DB_URL
 
 STORE_WITH_READINGS_ID = UUID("019700ff-0000-7000-8000-0000000000a5")
 STORE_WITHOUT_READINGS_ID = UUID("019700ff-0000-7000-8000-0000000000a6")
@@ -28,13 +34,11 @@ SENSOR_NODE_ID = UUID("019700ff-0000-7000-8000-0000000000c5")
 
 
 def _make_engine():
-    engine = create_engine(DB_URL)
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("select 1"))
-    except Exception:
-        pytest.skip("local postgres unavailable")
-    return engine
+    return make_integration_engine(DB_URL)
+
+
+def _store_queries() -> PostgresStoreQueries:
+    return PostgresStoreQueries(sessionmaker(_make_engine()))
 
 
 @pytest.fixture()
@@ -92,7 +96,12 @@ def _cleanup(engine) -> None:
             conn.execute(text("delete from stores where id = :id"), {"id": str(store_id)})
 
 
-def _insert_reading(engine, temperature: float, humidity: float, minutes_ago: int) -> None:
+def _insert_reading(
+    engine,
+    temperature: float,
+    humidity: float,
+    minutes_ago: int,
+) -> None:
     with engine.begin() as conn:
         conn.execute(
             text(
@@ -116,11 +125,11 @@ def _summary_by_id(summaries, store_id: UUID):
 
 
 def test_store_summaries_fill_latest_metric_from_latest_reading(engine):
-    repo = PostgresRepository(DB_URL)
+    queries = _store_queries()
     _insert_reading(engine, temperature=27.0, humidity=70.0, minutes_ago=10)
     _insert_reading(engine, temperature=24.5, humidity=51.0, minutes_ago=1)
 
-    summaries = repo.list_dashboard_store_summaries()
+    summaries = queries.list_store_summaries()
 
     with_readings = _summary_by_id(summaries, STORE_WITH_READINGS_ID)
     assert with_readings.latest_metric is not None
@@ -130,9 +139,9 @@ def test_store_summaries_fill_latest_metric_from_latest_reading(engine):
 
 
 def test_store_summaries_latest_metric_is_null_without_readings(engine):
-    repo = PostgresRepository(DB_URL)
+    queries = _store_queries()
 
-    summaries = repo.list_dashboard_store_summaries()
+    summaries = queries.list_store_summaries()
 
     without_readings = _summary_by_id(summaries, STORE_WITHOUT_READINGS_ID)
     assert without_readings.latest_metric is None
@@ -140,11 +149,11 @@ def test_store_summaries_latest_metric_is_null_without_readings(engine):
 
 def test_store_detail_fills_latest_metric_from_latest_reading(engine):
     """B-b: 매장 상세도 목록과 동일하게 최신 리딩을 latest_metric으로 채운다."""
-    repo = PostgresRepository(DB_URL)
+    queries = _store_queries()
     _insert_reading(engine, temperature=27.0, humidity=70.0, minutes_ago=10)
     _insert_reading(engine, temperature=24.5, humidity=51.0, minutes_ago=1)
 
-    detail = repo.get_dashboard_store_detail(str(STORE_WITH_READINGS_ID))
+    detail = queries.get_store_detail(str(STORE_WITH_READINGS_ID))
 
     assert detail is not None
     assert detail.latest_metric is not None
@@ -154,9 +163,9 @@ def test_store_detail_fills_latest_metric_from_latest_reading(engine):
 
 
 def test_store_detail_latest_metric_is_null_without_readings(engine):
-    repo = PostgresRepository(DB_URL)
+    queries = _store_queries()
 
-    detail = repo.get_dashboard_store_detail(str(STORE_WITHOUT_READINGS_ID))
+    detail = queries.get_store_detail(str(STORE_WITHOUT_READINGS_ID))
 
     assert detail is not None
     assert detail.latest_metric is None
@@ -164,14 +173,14 @@ def test_store_detail_latest_metric_is_null_without_readings(engine):
 
 def test_store_summaries_exclude_stale_hub_from_online_count(engine):
     """BE7: ONLINE 상태라도 last_seen이 허브 임계(heartbeat 기준 900초)보다 오래되면 online 카운트 제외."""
-    repo = PostgresRepository(DB_URL)
+    queries = _store_queries()
     with engine.begin() as conn:
         conn.execute(
             text("update hubs set last_seen_at = now() - interval '20 minutes' where id = :id"),
             {"id": str(HUB_ID)},
         )
 
-    summaries = repo.list_dashboard_store_summaries()
+    summaries = queries.list_store_summaries()
 
     summary = _summary_by_id(summaries, STORE_WITH_READINGS_ID)
     assert summary.devices.total_hub_count == 1
@@ -179,9 +188,9 @@ def test_store_summaries_exclude_stale_hub_from_online_count(engine):
 
 
 def test_store_summaries_count_recently_seen_hub_as_online(engine):
-    repo = PostgresRepository(DB_URL)
+    queries = _store_queries()
 
-    summaries = repo.list_dashboard_store_summaries()
+    summaries = queries.list_store_summaries()
 
     summary = _summary_by_id(summaries, STORE_WITH_READINGS_ID)
     assert summary.devices.online_hub_count == 1
@@ -189,14 +198,14 @@ def test_store_summaries_count_recently_seen_hub_as_online(engine):
 
 def test_store_summaries_keep_hub_online_within_heartbeat_threshold(engine):
     """heartbeat 1회 유실(마지막 수신 2분 전) 정도로는 허브 online 카운트에서 빠지지 않는다."""
-    repo = PostgresRepository(DB_URL)
+    queries = _store_queries()
     with engine.begin() as conn:
         conn.execute(
             text("update hubs set last_seen_at = now() - interval '2 minutes' where id = :id"),
             {"id": str(HUB_ID)},
         )
 
-    summaries = repo.list_dashboard_store_summaries()
+    summaries = queries.list_store_summaries()
 
     summary = _summary_by_id(summaries, STORE_WITH_READINGS_ID)
     assert summary.devices.online_hub_count == 1

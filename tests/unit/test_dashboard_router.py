@@ -3,88 +3,47 @@ from fastapi.testclient import TestClient
 
 from app.common.dependencies import (
     get_dashboard_admin_session,
-    get_dashboard_manual_control_usecase,
-    get_dashboard_savings_estimate_usecase,
+    get_manual_control_usecase,
 )
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.domain.models import DashboardManualControlResult, DashboardSavingsEstimate
-from app.core.ports.dashboard_auth import DashboardAdminSession
+from app.core.application.control.manual_control_usecase import ManualControlResult
+from app.core.ports.external.dashboard_auth import DashboardSession
 
-
-class FakeSavingsEstimateUsecase:
-    def __init__(self):
-        self.calls = []
-
-    def execute(self, store_id: str, period: str):
-        self.calls.append((store_id, period))
-        return DashboardSavingsEstimate(
-            period=period,
-            estimated_kwh=1.5,
-            avoided_runtime_min=45,
-            assumed_power_kw=3.6,
-            ac_count=3,
-            confidence="low",
-            method="control_decision_reasoning_based",
-            basis="ACK 된 자동제어 판단의 avoided_runtime_min과 에어컨 rated_kw 기준 추정",
-            is_metered=False,
-        )
+# GET `/stores/{store_id}` 는 path 를 `UUID` 로 받는다 — 비-UUID 는 라우터에서 422 로
+# 걸려 유즈케이스까지 오지 않는다(`test_dashboard_router_path_validation.py`).
+# `/commands` 갈래는 아직 `str` 이라 그쪽 테스트는 `"store-1"` 을 그대로 쓴다.
+_STORE_ID = "11111111-1111-4111-8111-111111111111"
 
 
 class FakeManualControlUsecase:
     def __init__(self):
         self.calls = []
 
-    async def execute(self, store_id: str, request, admin: DashboardAdminSession):
-        self.calls.append((store_id, request, admin))
-        return DashboardManualControlResult(
+    async def execute(self, *, store_id: str, admin: DashboardSession, **command):
+        # 라우터가 DTO 를 풀어 낱개로 넘기는지 그대로 받아 본다 — 통째로 넘기면 여기서 터진다.
+        self.calls.append({"store_id": store_id, "admin": admin, **command})
+        return ManualControlResult(
             control_request_id="control-request-1",
             command_id="device-command-1",
             status="FAILED",
         )
 
 
-def build_test_client(savings_usecase, manual_usecase) -> TestClient:
+def build_test_client(manual_usecase) -> TestClient:
     app = FastAPI()
     app.include_router(api_v1_router)
-    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardAdminSession(
+    app.dependency_overrides[get_dashboard_admin_session] = lambda: DashboardSession(
         member_id="member-1",
         email="admin@example.com",
+        is_platform_admin=True,
     )
-    app.dependency_overrides[get_dashboard_savings_estimate_usecase] = lambda: savings_usecase
-    app.dependency_overrides[get_dashboard_manual_control_usecase] = lambda: manual_usecase
+    app.dependency_overrides[get_manual_control_usecase] = lambda: manual_usecase
     return TestClient(app)
 
 
-def test_dashboard_savings_estimate_endpoint_returns_success_envelope():
-    savings_usecase = FakeSavingsEstimateUsecase()
-    manual_usecase = FakeManualControlUsecase()
-    client = build_test_client(savings_usecase, manual_usecase)
-
-    response = client.get("/api/v1/dashboard/stores/store-1/savings-estimate?period=today")
-
-    assert response.status_code == 200
-    assert response.json() == {
-        "status": 200,
-        "data": {
-            "period": "today",
-            "estimated_kwh": 1.5,
-            "avoided_runtime_min": 45,
-            "assumed_power_kw": 3.6,
-            "ac_count": 3,
-            "confidence": "low",
-            "method": "control_decision_reasoning_based",
-            "basis": "ACK 된 자동제어 판단의 avoided_runtime_min과 에어컨 rated_kw 기준 추정",
-            "is_metered": False,
-        },
-        "message": None,
-    }
-    assert savings_usecase.calls == [("store-1", "today")]
-
-
 def test_dashboard_manual_control_endpoint_returns_failed_status_in_success_envelope():
-    savings_usecase = FakeSavingsEstimateUsecase()
     manual_usecase = FakeManualControlUsecase()
-    client = build_test_client(savings_usecase, manual_usecase)
+    client = build_test_client(manual_usecase)
 
     response = client.post(
         "/api/v1/dashboard/stores/store-1/commands",
@@ -104,34 +63,41 @@ def test_dashboard_manual_control_endpoint_returns_failed_status_in_success_enve
         },
         "message": None,
     }
-    assert manual_usecase.calls[0][0] == "store-1"
-    assert manual_usecase.calls[0][1].aircon_id == "aircon-1"
-    assert manual_usecase.calls[0][2].member_id == "member-1"
+    # 라우터가 경로·본문·세션을 각각 제 자리로 풀어 넘긴다.
+    call = manual_usecase.calls[0]
+    assert call["store_id"] == "store-1"
+    assert call["aircon_id"] == "aircon-1"
+    assert call["power"] == "OFF"
+    assert call["admin"].member_id == "member-1"
 
 
 def test_dashboard_store_list_passes_latest_metric_through():
     """BE5: 라우터가 latest_metric=None을 하드코딩하지 않고 모델값을 통과시킨다."""
     from app.common.dependencies import get_dashboard_list_stores_usecase
-    from app.core.domain.models import (
-        DashboardDeviceSummary,
-        DashboardMetric,
-        DashboardStoreSummary,
+    from app.core.application.store.store.list_stores_usecase import (
+        StoreListResult,
+        StoreSummaryResult,
     )
+    from app.core.ports.contracts.dashboard import DeviceSummaryView, MetricView, StoreSummaryView
 
     class FakeListStoresUsecase:
         def execute(self):
+            return StoreListResult(items=[StoreSummaryResult.of(view) for view in self._views()])
+
+        @staticmethod
+        def _views():
             return [
-                DashboardStoreSummary(
+                StoreSummaryView(
                     id="store-1",
                     name="카페 서늘",
                     region="서울",
                     status="ACTIVE",
-                    latest_metric=DashboardMetric(
+                    latest_metric=MetricView(
                         temperature_c=24.5,
                         humidity_percent=51.0,
                         measured_at="2026-06-11T10:00:00+00:00",
                     ),
-                    devices=DashboardDeviceSummary(
+                    devices=DeviceSummaryView(
                         online_hub_count=1,
                         total_hub_count=1,
                         online_node_count=2,
@@ -140,7 +106,7 @@ def test_dashboard_store_list_passes_latest_metric_through():
                 )
             ]
 
-    client = build_test_client(FakeSavingsEstimateUsecase(), FakeManualControlUsecase())
+    client = build_test_client(FakeManualControlUsecase())
     client.app.dependency_overrides[get_dashboard_list_stores_usecase] = lambda: FakeListStoresUsecase()
 
     response = client.get("/api/v1/dashboard/stores")
@@ -157,28 +123,28 @@ def test_dashboard_store_list_passes_latest_metric_through():
 def test_dashboard_store_detail_passes_latest_metric_through():
     """B-b: 상세 라우터가 latest_metric=None을 하드코딩하지 않고 모델값을 통과시킨다."""
     from app.common.dependencies import get_dashboard_store_detail_usecase
-    from app.core.domain.models import DashboardMetric, DashboardStoreDetail
+    from app.core.ports.contracts.dashboard import MetricView, StoreDetailView
 
     class FakeGetStoreDetailUsecase:
         def execute(self, store_id: str):
-            return DashboardStoreDetail(
+            return StoreDetailView(
                 id=store_id,
                 name="카페 서늘",
                 address="서울 어딘가",
                 region="서울",
                 store_type="CAFE",
                 status="ACTIVE",
-                latest_metric=DashboardMetric(
+                latest_metric=MetricView(
                     temperature_c=24.5,
                     humidity_percent=51.0,
                     measured_at="2026-06-11T10:00:00+00:00",
                 ),
             )
 
-    client = build_test_client(FakeSavingsEstimateUsecase(), FakeManualControlUsecase())
+    client = build_test_client(FakeManualControlUsecase())
     client.app.dependency_overrides[get_dashboard_store_detail_usecase] = lambda: FakeGetStoreDetailUsecase()
 
-    response = client.get("/api/v1/dashboard/stores/store-1")
+    response = client.get(f"/api/v1/dashboard/stores/{_STORE_ID}")
 
     assert response.status_code == 200
     assert response.json()["data"]["latest_metric"] == {
@@ -190,31 +156,31 @@ def test_dashboard_store_detail_passes_latest_metric_through():
 
 def test_dashboard_store_detail_includes_owner():
     from app.common.dependencies import get_dashboard_store_detail_usecase
-    from app.core.domain.models import DashboardStoreDetail, DashboardStoreOwner
+    from app.core.ports.contracts.dashboard import StoreDetailView, StoreOwnerView
 
     class FakeGetStoreDetailUsecase:
         def execute(self, store_id: str):
-            return DashboardStoreDetail(
+            return StoreDetailView(
                 id=store_id,
                 name="카페 서늘",
                 address="서울 어딘가",
                 region="서울",
                 store_type="CAFE",
                 status="ACTIVE",
-                owner=DashboardStoreOwner(
+                owner=StoreOwnerView(
                     member_id="member-owner-1",
                     name="김사장",
                     email="owner@example.com",
                     phone="010-0000-0000",
                 ),
                 owners=[
-                    DashboardStoreOwner(
+                    StoreOwnerView(
                         member_id="member-owner-1",
                         name="김사장",
                         email="owner@example.com",
                         phone="010-0000-0000",
                     ),
-                    DashboardStoreOwner(
+                    StoreOwnerView(
                         member_id="member-owner-2",
                         name="박사장",
                         email="owner2@example.com",
@@ -223,10 +189,10 @@ def test_dashboard_store_detail_includes_owner():
                 ],
             )
 
-    client = build_test_client(FakeSavingsEstimateUsecase(), FakeManualControlUsecase())
+    client = build_test_client(FakeManualControlUsecase())
     client.app.dependency_overrides[get_dashboard_store_detail_usecase] = lambda: FakeGetStoreDetailUsecase()
 
-    response = client.get("/api/v1/dashboard/stores/store-1")
+    response = client.get(f"/api/v1/dashboard/stores/{_STORE_ID}")
 
     assert response.status_code == 200
     assert response.json()["data"]["owner"] == {
@@ -235,34 +201,24 @@ def test_dashboard_store_detail_includes_owner():
         "email": "owner@example.com",
         "phone": "010-0000-0000",
     }
-    assert response.json()["data"]["owners"] == [
-        {
-            "member_id": "member-owner-1",
-            "name": "김사장",
-            "email": "owner@example.com",
-            "phone": "010-0000-0000",
-        },
-        {
-            "member_id": "member-owner-2",
-            "name": "박사장",
-            "email": "owner2@example.com",
-            "phone": None,
-        },
-    ]
+    # `owners`(복수)는 응답 계약에서 걷혔다 — 투영은 여전히 들고 있지만 `StoreDetailResult`
+    # 가 `owner` 하나만 싣는다. Fake 가 소유자 둘을 주는데도 안 나가는 것이 그 증거다
+    # (`get_store_detail_usecase._to_result` 의 TODO(공동소유) 참조).
+    assert "owners" not in response.json()["data"]
 
 
 def test_dashboard_store_detail_includes_aircon_model():
     """codex P1 회귀: 상세 응답의 aircon 객체에 model이 포함되고 500이 나지 않는다.
 
-    라우터가 aircon.model을 읽는데 DashboardAircon에 model 필드가 없으면
+    라우터가 aircon.model을 읽는데 AirconView에 model 필드가 없으면
     AttributeError → 500. 에어컨이 하나라도 있는 매장 상세가 전부 깨진다.
     """
     from app.common.dependencies import get_dashboard_store_detail_usecase
-    from app.core.domain.models import DashboardAircon, DashboardStoreDetail
+    from app.core.ports.contracts.dashboard import AirconView, StoreDetailView
 
     class FakeGetStoreDetailUsecase:
         def execute(self, store_id: str):
-            return DashboardStoreDetail(
+            return StoreDetailView(
                 id=store_id,
                 name="카페 서늘",
                 address="서울 어딘가",
@@ -270,7 +226,7 @@ def test_dashboard_store_detail_includes_aircon_model():
                 store_type="CAFE",
                 status="ACTIVE",
                 aircons=[
-                    DashboardAircon(
+                    AirconView(
                         id="aircon-1",
                         name="홀",
                         brand="WINIA",
@@ -282,10 +238,10 @@ def test_dashboard_store_detail_includes_aircon_model():
                 ],
             )
 
-    client = build_test_client(FakeSavingsEstimateUsecase(), FakeManualControlUsecase())
+    client = build_test_client(FakeManualControlUsecase())
     client.app.dependency_overrides[get_dashboard_store_detail_usecase] = lambda: FakeGetStoreDetailUsecase()
 
-    response = client.get("/api/v1/dashboard/stores/store-1")
+    response = client.get(f"/api/v1/dashboard/stores/{_STORE_ID}")
 
     assert response.status_code == 200
     aircon = response.json()["data"]["aircons"][0]

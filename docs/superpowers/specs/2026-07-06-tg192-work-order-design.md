@@ -76,6 +76,8 @@ work_orders 추가: `canceled_at TIMESTAMPTZ NULL`(감사 대칭), 인덱스 `(s
 
 Phase A 적대검증(challenge, 2026-07-06): 채택 — 장치 id 목록 `max_length=200` 캡(트랜잭션 고갈 차단), DB CHECK 심층방어(installer_name 빈값 금지+100자, phone 32자, note 500자). 기각 — 커서 페이지네이션(파일럿 <200건), 목록 기본 정렬 변경(FE 기본 status=SCHEDULED 필터로 해소), CI 통합테스트 상시 실행(CI에 Postgres 없음 — 별도 과제).
 
+> **추기(2026-07-22)**: 위 기각 사유 중 "CI에 Postgres 없음"은 **더 이상 사실이 아니다.** `ci-cd.yml`의 `test` job에 `services.postgres`(postgres:17-alpine)가 있고, 2026-07-22 `TEMPIO_REQUIRE_DB=1` 도입으로 DB 미가용이 skip이 아니라 실패가 됐다. 즉 "별도 과제"는 집행됐다. **위 문장은 그 시점의 판단 기록이므로 고쳐 쓰지 않고 여기 추기로 남긴다.**
+
 Phase B 적대검증(challenge, 2026-07-06): 3건 전부 채택 — ① 결과 detail을 커밋 후가 아닌 같은 트랜잭션에서 조회(`_fetch_detail` 공유 — "상태 전이됐는데 500→재시도 409" 경로 제거) ② 승격 시 매장 row `FOR UPDATE` 잠금 후 결정적 store_status 계산 ③ 동시 complete-vs-cancel 스레드 레이스 통합테스트(W11 — 정확히 하나만 OK).
 
 기각(근거 기록): ① 매장당 SCHEDULED 1개 제약 — 추가설치(2차 방문) 허용이 스펙 ② `scheduled_date`→timestamptz — 파일럿 운영은 날짜 단위 ③ ARCHIVED 매장 완료 409 — 완료 기록은 남기고 승격만 생략(멱등 승격 규칙 유지) ④ complete 시점 장치 재검증 — 작업서는 "설치 지시·수행 기록"이지 현재 상태 단언이 아님(스냅샷으로 의미 고정) ⑤ 생성 검증 단일 SQL(TOCTOU 방지) — 관리자 전용 API + 파일럿 규모에서 수용, usecase 계층 검증 유지(테스트 용이) ⑥ `can_complete/can_cancel` 응답 필드 — FE가 status로 파생 가능.

@@ -412,7 +412,11 @@ Query:
 | name | required | default | max |
 | --- | --- | --- | --- |
 | `limit` | No | 20 | 50 |
-| `cursor` | No | null | - |
+| `offset` | No | 0 | - (`>= 0`) |
+
+> 2026-08-03: `cursor` → `offset`. 응답의 `next_cursor`도 함께 걷혔다 — "다음 페이지가
+> 있나"는 받은 항목 수가 `limit`보다 적은지로 판정한다. 정본은 wire 스냅샷
+> `tests/wire/__snapshots__/mobile_recent_events.json`이다(실제 유스케이스가 낸 바이트).
 
 Response data:
 
@@ -430,16 +434,23 @@ Response data:
       "body": "자동제어가 냉방 온도를 25도로 설정했습니다.",
       "detail_rows": [
         { "label": "발생 시각", "value": "2026-06-02T19:42:00+09:00" },
-        { "label": "위치", "value": "창가 좌석" },
+        { "label": "대상", "value": "창가 좌석" },
         { "label": "동작", "value": "냉방 설정" },
         { "label": "설정 온도", "value": "25도" },
         { "label": "상태", "value": "적용 완료" }
       ]
     }
-  ],
-  "next_cursor": null
+  ]
 }
 ```
+
+> 2026-08-03 재측정: 두 번째 `detail_rows` 라벨은 `위치`가 아니라 **`대상`**이다
+> (`_project_device_command`). 이 문서가 `위치`라고 적고 있었다 — 이 엔드포인트의 wire를
+> 재는 테스트가 유스케이스를 통째로 stub 하고 있어서 아무도 못 봤다. 지금은 실제
+> 유스케이스가 스냅샷을 뜬다.
+>
+> 전원 끄기(`{"power": false}`)는 모드 문구를 안 빌린다 — `action`이
+> `"자동제어가 전원을 끔"`, `동작` 행이 `"전원 끄기"`이고 `설정 온도` 행은 없다.
 
 Data source:
 

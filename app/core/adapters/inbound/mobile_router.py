@@ -1,13 +1,27 @@
+"""모바일 앱용 인바운드 HTTP 어댑터.
+
+목적: 그린고래 매장 모바일 앱의 홈/피드백/최근이벤트/설정 API를 노출한다.
+핵심 책임: HTTP 요청 수신 → 세션 인증·파라미터 검증(Query 제약) → 해당 유스케이스
+  실행 → 표준 success 봉투로 감싸 반환.
+주요 협력자: app.core.application의 유스케이스와 MobileSession, inbound DTO(요청).
+  실제 유스케이스·세션 인스턴스는 app.common.dependencies의 DI 팩토리가 주입.
+
+NOTE **`response_model` 은 명세용이지 필터가 아니다.** `success()` 가 JSONResponse 를 직접
+돌려주므로 FastAPI 의 응답 검증을 타지 않는다 — 유스케이스가 돌려준 것이 **그대로** 나간다.
+그래서 밖으로 내보낼 모양을 좁히는 책임은 여기가 아니라 유스케이스의 Result 에 있다.
+아직 손으로 응답 DTO를 세우는 라우트가 넷 남아 있다(설정 계열) — 그쪽 판에서 Result 로 옮긴다.
+"""
+
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
 
 from app.common.dependencies import (
-    get_create_mobile_feedback_usecase,
+    get_create_feedback_usecase,
     get_current_session,
     get_current_settings_session,
     get_mobile_home_usecase,
-    get_mobile_recent_events_usecase,
+    get_recent_events_usecase,
     get_mobile_settings_usecase,
     get_update_mobile_business_hours_usecase,
     get_update_mobile_temperature_range_usecase,
@@ -18,138 +32,90 @@ from app.core.adapters.inbound.dto.mobile_request import (
     FeedbackRequest,
     TemperatureRangeRequest,
 )
-from app.core.adapters.inbound.dto.mobile_response import (
-    BusinessHoursOverrideResponse,
-    BusinessHoursResponse,
-    BusinessHoursUpdateResponse,
-    FeedbackResponse,
-    MobileHomeResponse,
-    MobileSettingsResponse,
-    RecentEventsResponse,
-    SuccessResponse,
-    TemperatureRangeResponse,
-    TemperatureRangeUpdateResponse,
+
+# Result 는 배럴로 재수출하지 않는다 — 그 usecase 곁의 라우터만 응답 모양으로 쓴다.
+from app.core.application.store.settings.get_store_settings_usecase import StoreSettingsResult
+from app.core.application.store.settings.update_store_business_hours_usecase import (
+    BusinessHoursUpdateResult,
 )
+from app.core.application.store.settings.update_store_temperature_range_usecase import (
+    TemperatureRangeUpdateResult,
+)
+from app.core.adapters.inbound.dto.mobile_response import (
+    SuccessResponse,
+)
+from app.core.application.feedback.create_feedback_usecase import FeedbackReceiptResult
+from app.core.application.insights.get_recent_events_usecase import RecentEventsPageResult
+from app.core.application.store.store.get_mobile_home_usecase import MobileHomeResult
 from app.core.application import (
-    CreateMobileFeedbackUsecase,
-    CurrentSession,
+    CreateFeedbackUsecase,
+    MobileSession,
     GetMobileHomeUsecase,
-    GetMobileRecentEventsUsecase,
-    GetMobileSettingsUsecase,
-    UpdateMobileBusinessHoursUsecase,
-    UpdateMobileTemperatureRangeUsecase,
+    GetRecentEventsUsecase,
+    GetStoreSettingsUsecase,
+    UpdateStoreBusinessHoursUsecase,
+    UpdateStoreTemperatureRangeUsecase,
 )
 
 mobile_router = APIRouter(prefix="/mobile", tags=["mobile"])
 
 
-@mobile_router.get("/home", response_model=SuccessResponse[MobileHomeResponse])
+@mobile_router.get("/home", response_model=SuccessResponse[MobileHomeResult])
 def get_mobile_home(
-    session: CurrentSession = Depends(get_current_session),
+    session: MobileSession = Depends(get_current_session),
     usecase: GetMobileHomeUsecase = Depends(get_mobile_home_usecase),
 ):
-    return success(usecase.execute(session))
+    return success(usecase.execute(session=session))
 
 
-@mobile_router.post("/feedback", response_model=SuccessResponse[FeedbackResponse])
+@mobile_router.post("/feedback", response_model=SuccessResponse[FeedbackReceiptResult])
 def create_mobile_feedback(
     request: FeedbackRequest,
-    session: CurrentSession = Depends(get_current_session),
-    usecase: CreateMobileFeedbackUsecase = Depends(get_create_mobile_feedback_usecase),
+    session: MobileSession = Depends(get_current_session),
+    usecase: CreateFeedbackUsecase = Depends(get_create_feedback_usecase),
 ):
-    feedback = usecase.execute(session, request)
-    return success(
-        FeedbackResponse(
-            feedback_id=str(feedback.id),
-            created_at=feedback.created_at.isoformat(),
-        )
-    )
+    return success(usecase.execute(session, request.type))
 
 
-@mobile_router.get("/recent-events", response_model=SuccessResponse[RecentEventsResponse])
+@mobile_router.get("/recent-events", response_model=SuccessResponse[RecentEventsPageResult])
 def get_mobile_recent_events(
+    # 페이지 크기 방어: 1~50으로 제한해 과도한 조회를 입구에서 차단.
     limit: int = Query(default=20, ge=1, le=50),
     cursor: Optional[str] = None,
-    session: CurrentSession = Depends(get_current_session),
-    usecase: GetMobileRecentEventsUsecase = Depends(get_mobile_recent_events_usecase),
+    session: MobileSession = Depends(get_current_session),
+    usecase: GetRecentEventsUsecase = Depends(get_recent_events_usecase),
 ):
     return success(usecase.execute(session, limit, cursor))
 
 
-@mobile_router.get("/settings", response_model=SuccessResponse[MobileSettingsResponse])
+@mobile_router.get("/settings", response_model=SuccessResponse[StoreSettingsResult])
 def get_mobile_settings(
-    session: CurrentSession = Depends(get_current_settings_session),
-    usecase: GetMobileSettingsUsecase = Depends(get_mobile_settings_usecase),
+    # 설정 계열은 일반 세션과 다른 권한 범위(get_current_settings_session)를 요구한다.
+    session: MobileSession = Depends(get_current_settings_session),
+    usecase: GetStoreSettingsUsecase = Depends(get_mobile_settings_usecase),
 ):
-    settings = usecase.execute(session)
-    temperature_range = None
-    if settings.temperature_range is not None:
-        temperature_range = TemperatureRangeResponse(
-            min_c=settings.temperature_range.min_c,
-            max_c=settings.temperature_range.max_c,
-        )
-    business_hours = None
-    if settings.business_hours is not None:
-        business_hours = _business_hours_response(settings.business_hours)
-    return success(
-        MobileSettingsResponse(
-            temperature_range=temperature_range,
-            business_hours=business_hours,
-        )
-    )
+    return success(usecase.execute(session=session))
 
 
 @mobile_router.put(
     "/settings/temperature-range",
-    response_model=SuccessResponse[TemperatureRangeUpdateResponse],
+    response_model=SuccessResponse[TemperatureRangeUpdateResult],
 )
 def update_mobile_temperature_range(
     request: TemperatureRangeRequest,
-    session: CurrentSession = Depends(get_current_settings_session),
-    usecase: UpdateMobileTemperatureRangeUsecase = Depends(get_update_mobile_temperature_range_usecase),
+    session: MobileSession = Depends(get_current_settings_session),
+    usecase: UpdateStoreTemperatureRangeUsecase = Depends(get_update_mobile_temperature_range_usecase),
 ):
-    temperature_range = usecase.execute(session, request)
-    return success(
-        TemperatureRangeUpdateResponse(
-            temperature_range=TemperatureRangeResponse(
-                min_c=temperature_range.min_c,
-                max_c=temperature_range.max_c,
-            ),
-            message="다음 자동제어 판단부터 반영됩니다",
-        )
-    )
+    return success(usecase.execute(session=session, min_c=request.min_c, max_c=request.max_c))
 
 
 @mobile_router.put(
     "/settings/business-hours",
-    response_model=SuccessResponse[BusinessHoursUpdateResponse],
+    response_model=SuccessResponse[BusinessHoursUpdateResult],
 )
 def update_mobile_business_hours(
     request: BusinessHoursRequest,
-    session: CurrentSession = Depends(get_current_settings_session),
-    usecase: UpdateMobileBusinessHoursUsecase = Depends(get_update_mobile_business_hours_usecase),
+    session: MobileSession = Depends(get_current_settings_session),
+    usecase: UpdateStoreBusinessHoursUsecase = Depends(get_update_mobile_business_hours_usecase),
 ):
-    business_hours = usecase.execute(session, request)
-    return success(
-        BusinessHoursUpdateResponse(
-            business_hours=_business_hours_response(business_hours),
-            message="다음 자동제어 판단부터 반영됩니다",
-        )
-    )
-
-
-def _business_hours_response(business_hours: dict) -> BusinessHoursResponse:
-    weekly = business_hours.get("weekly") or {}
-    return BusinessHoursResponse(
-        weekly=weekly,
-        overrides=[
-            BusinessHoursOverrideResponse(
-                date=str(override["date"]),
-                closed=override.get("closed"),
-                reason=override.get("reason"),
-                open=override.get("open"),
-                close=override.get("close"),
-            )
-            for override in business_hours.get("overrides", [])
-        ],
-    )
+    return success(usecase.execute(session=session, weekly=request.weekly, overrides=request.overrides))

@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from app.common.error.app_exception import AppException
 from app.common.error.error_handler import register_error_handlers
-from app.common.error.errorcode.dashboard_error_code import DashboardErrorCode
+from app.common.error.errorcode.device_error_code import DeviceErrorCode
 
 
 def build_test_client() -> TestClient:
@@ -19,7 +19,7 @@ def build_test_client() -> TestClient:
 
     @app.get("/raise-app-exception")
     async def raise_app_exception():
-        raise AppException(DashboardErrorCode.HUB_ALREADY_REGISTERED)
+        raise AppException(DeviceErrorCode.HUB_ALREADY_REGISTERED)
 
     @app.get("/raise-http-exception")
     async def raise_http_exception():
@@ -191,8 +191,7 @@ def test_5xx_app_exception_logs_error_with_traceback(caplog):
 
     assert response.status_code == 503
     errors = [
-        r for r in caplog.records
-        if r.name == "app.common.error.error_handler" and r.levelno >= logging.ERROR
+        r for r in caplog.records if r.name == "app.common.error.error_handler" and r.levelno >= logging.ERROR
     ]
     assert len(errors) == 1
     assert errors[0].exc_info is not None  # traceback 포함

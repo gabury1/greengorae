@@ -3,6 +3,7 @@
 control_store_allowlist(콤마구분 문자열, env TEMPIO_CONTROL_STORE_ALLOWLIST)를
 control_store_allowlist_ids(list[str])로 파싱하는 로직을 검증한다.
 """
+
 from app.common.config import Settings
 
 

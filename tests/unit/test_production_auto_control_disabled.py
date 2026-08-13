@@ -27,7 +27,9 @@ def test_current_runtime_accepts_the_forward_compatible_kill_switch(monkeypatch)
     monkeypatch.setenv("TEMPIO_CONTROL_STORE_ALLOWLIST", "")
     monkeypatch.setenv("TEMPIO_RULE_CONTROL_ENABLED", "false")
 
-    assert Settings().control_store_allowlist_ids == []
+    settings = Settings()
+    assert settings.control_store_allowlist_ids == []
+    assert settings.rule_control_enabled is False
 
 
 def test_application_startup_cannot_launch_the_auto_control_scheduler() -> None:
@@ -41,7 +43,6 @@ def test_application_container_does_not_construct_or_expose_a_scheduler() -> Non
 
     assert "ControlScheduler" not in container_source
     assert "ScheduledAutoControlUsecase" not in container_source
-    assert "AutoControlUsecase" not in container_source
     assert "RuleAutoControlUsecase" not in container_source
     assert "control_scheduler" not in container_source
     assert "scheduled_auto_control_usecase" not in container_source

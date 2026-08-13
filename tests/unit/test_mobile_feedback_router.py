@@ -1,67 +1,111 @@
-from datetime import datetime, timezone
-from uuid import UUID
+"""`POST /api/v1/mobile/feedback` — 운영 경로가 실제로 무엇을 받고 무엇을 거부하나.
 
+NOTE **거부 그물은 여기여야 한다.** 전 판본은 이것을 유즈케이스 단위에서 쟀는데, 그 입력을
+`FeedbackRequest.model_construct(type="loud")` 로 DTO 검증을 **일부러 우회해** 만들었다 —
+운영 경로가 만들 수 없는 값이라 그 그물은 실제 거부를 지키지 않았다(2026-08-03 실측:
+DTO 화이트리스트를 통째로 걷어도 전 스위트가 초록이었다).
+"""
+
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.common.dependencies import get_create_mobile_feedback_usecase, get_current_session
+from app.common.dependencies import get_create_feedback_usecase, get_current_session
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.application.auth import CurrentSession
-from app.core.domain.models import ComfortFeedback
+from app.core.application.feedback.create_feedback_usecase import FeedbackReceiptResult
+from app.core.domain.models.auth.values.session import MobileSession
+from app.core.domain.models.feedback.enums import FeedbackType
+
+FEEDBACK_ID = "019700aa-0000-7000-8000-000000000011"
+CREATED_AT = "2026-06-07T12:00:00+00:00"
 
 
-class FakeCreateMobileFeedbackUsecase:
+class FakeCreateFeedbackUsecase:
     def __init__(self):
         self.calls = []
 
-    def execute(self, session: CurrentSession, request):
-        self.calls.append({"session": session, "request": request})
-        return ComfortFeedback(
-            id=UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a66"),
-            store_id=UUID(session.store_id),
-            member_id=UUID(session.member_id),
-            feedback_type="TOO_HOT",
-            created_at=datetime(2026, 6, 7, 12, 30, tzinfo=timezone.utc),
-        )
+    def execute(self, session: MobileSession, feedback_type: FeedbackType) -> FeedbackReceiptResult:
+        self.calls.append({"session": session, "feedback_type": feedback_type})
+        return FeedbackReceiptResult(feedback_id=FEEDBACK_ID, created_at=CREATED_AT)
 
 
-def build_test_client(usecase: FakeCreateMobileFeedbackUsecase) -> TestClient:
+def build_test_client(usecase: FakeCreateFeedbackUsecase) -> TestClient:
     app = FastAPI()
     app.include_router(api_v1_router)
-    app.dependency_overrides[get_current_session] = lambda: CurrentSession(
+    app.dependency_overrides[get_current_session] = lambda: MobileSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
         store_role="owner",
     )
-    app.dependency_overrides[get_create_mobile_feedback_usecase] = lambda: usecase
+    app.dependency_overrides[get_create_feedback_usecase] = lambda: usecase
     return TestClient(app)
 
 
-def test_mobile_feedback_endpoint_returns_success_envelope():
-    usecase = FakeCreateMobileFeedbackUsecase()
-    client = build_test_client(usecase)
+@pytest.mark.parametrize(
+    ("sent", "expected"),
+    [
+        ("hot", FeedbackType.TOO_HOT),
+        ("cold", FeedbackType.TOO_COLD),
+        ("pause", FeedbackType.PAUSE_AUTOMATION),
+    ],
+)
+def test_app_wording_reaches_the_usecase_as_business_vocabulary(sent, expected):
+    """앱이 보내는 말이 업무 어휘로 세워져 유즈케이스에 닿는다 — 세 버튼 전부."""
+    usecase = FakeCreateFeedbackUsecase()
 
-    response = client.post("/api/v1/mobile/feedback", json={"type": "hot"})
+    response = build_test_client(usecase).post("/api/v1/mobile/feedback", json={"type": sent})
 
     assert response.status_code == 200
+    assert usecase.calls[0]["feedback_type"] is expected
+
+
+def test_endpoint_returns_the_success_envelope():
+    """봉투와 접수증이 그대로 나간다 — 라우터가 다시 옮겨 담지 않는다."""
+    response = build_test_client(FakeCreateFeedbackUsecase()).post(
+        "/api/v1/mobile/feedback", json={"type": "hot"}
+    )
+
     assert response.json() == {
         "status": 200,
-        "data": {
-            "feedback_id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a66",
-            "created_at": "2026-06-07T12:30:00+00:00",
-        },
+        "data": {"feedback_id": FEEDBACK_ID, "created_at": CREATED_AT},
         "message": None,
     }
-    assert usecase.calls[0]["request"].type == "hot"
-    assert usecase.calls[0]["session"].store_id == "018ff6f2-7b4a-7000-8d84-54c93f5b8a68"
 
 
-def test_mobile_feedback_endpoint_rejects_client_sensor_fields():
-    client = build_test_client(FakeCreateMobileFeedbackUsecase())
+@pytest.mark.parametrize("sent", ["loud", "", "TOO_HOT_PLEASE", "Hot", None, 1])
+def test_words_outside_the_vocabulary_are_refused_before_the_usecase(sent):
+    """어휘 밖은 422 이고 유즈케이스는 **불리지도 않는다**.
 
-    response = client.post(
-        "/api/v1/mobile/feedback",
-        json={"type": "hot", "current_temp_c": 27.4},
+    `"TOO_HOT_PLEASE"` 가 여기 있는 이유: 저장값 표기와 비슷하다고 통과하지 않는다.
+    """
+    usecase = FakeCreateFeedbackUsecase()
+
+    response = build_test_client(usecase).post("/api/v1/mobile/feedback", json={"type": sent})
+
+    assert response.status_code == 422
+    assert usecase.calls == []
+
+
+def test_the_stored_word_is_also_accepted():
+    """업무 어휘를 그대로 보내도 받는다 — 어휘와 wire 를 묶은 결과다(의도된 성질).
+
+    묶기를 되돌리는 날 이 단언이 먼저 빨개진다. 그게 신호다.
+    """
+    usecase = FakeCreateFeedbackUsecase()
+
+    response = build_test_client(usecase).post("/api/v1/mobile/feedback", json={"type": "TOO_HOT"})
+
+    assert response.status_code == 200
+    assert usecase.calls[0]["feedback_type"] is FeedbackType.TOO_HOT
+
+
+def test_client_sensor_fields_are_refused():
+    """앱이 센서 값을 실어 보내도 안 받는다 — 측정의 출처는 기기지 앱이 아니다."""
+    usecase = FakeCreateFeedbackUsecase()
+
+    response = build_test_client(usecase).post(
+        "/api/v1/mobile/feedback", json={"type": "hot", "temperature": 28.5}
     )
 
     assert response.status_code == 422
+    assert usecase.calls == []

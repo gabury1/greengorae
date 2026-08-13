@@ -37,18 +37,11 @@ jobs:
     env:
       # 통합테스트는 이 URL을 하드코딩으로 사용 → alembic도 같은 DB로 마이그레이션.
       TEMPIO_DATABASE_URL: postgresql+psycopg://tempio:tempio@localhost:5432/tempio
+      # 위 postgres service가 있으므로 DB 미가용은 실패로 다룬다 — 통합테스트가
+      # 전건 skip돼도 pytest는 exit 0이라 초록으로 보인다.
+      TEMPIO_REQUIRE_DB: "1"
     steps:
       - uses: actions/checkout@v4
-
-      - name: greengorae-control deploy key 셋업 (private git 의존성)
-        run: |
-          set -euo pipefail
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "${{ secrets.GG_DEPLOY_KEY }}" > ~/.ssh/gg
-          chmod 600 ~/.ssh/gg
-          ssh-keyscan -t ed25519,rsa github.com >> ~/.ssh/known_hosts 2>/dev/null
-          printf 'Host github.com\n  IdentityFile ~/.ssh/gg\n  IdentitiesOnly yes\n' >> ~/.ssh/config
-          git config --global url."git@github.com:".insteadOf "https://github.com/"
 
       - uses: astral-sh/setup-uv@v5
         with:
@@ -57,8 +50,40 @@ jobs:
       - name: uv sync (dev 포함)
         run: uv sync --frozen
 
+      # 설정만 있고 아무 데서도 강제되지 않던 규칙을 CI가 지키게 한다 — 로컬 집행 장치는
+      # 없다(Makefile 타깃·pre-commit·git hook 전부 0개). 여기가 유일한 집행자다.
+      # 도입 시점 위반 0건. (ruff check는 잔여 위반이 있어 아직 게이트에 안 넣는다)
+      - name: lint-imports (헥사고날 계약 4개)
+        run: uv run lint-imports
+
+      - name: ruff format --check
+        run: uv run ruff format --check app tests
+
       - name: alembic upgrade head
         run: uv run alembic upgrade head
+
+      # ORM(Base.metadata)과 실제 DB 스키마가 어긋나면 빨개지는 래칫 — 테이블·컬럼·
+      # 인덱스·UNIQUE·FK 를 마이그레이션에만 추가하고 ORM __table_args__ 갱신을
+      # 빠뜨리는 회귀를 막는다.
+      #
+      # ⚠️ CHECK 제약은 보호 범위가 아니다. alembic autogenerate 는 CHECK 를 아예
+      #    비교하지 않는다(실측: shadow DB 에서 ck_aircons_rated_kw 를 DROP 하고
+      #    alembic check 를 돌려도 감지 못 함). 지금 ORM 에 선언된 CHECK 41개는
+      #    이 게이트가 아니라 사람이 지켜야 한다. naming_convention 에 ck 키를
+      #    넣어도 달라지지 않는다(그건 이름 생성이지 비교가 아니다).
+      #
+      # 🔒 아직 켜지 않는다. 켜는 조건이 하나 남았다.
+      #   지금 head 스키마에는 있는데 ORM에는 없는 테이블이 셋이다 —
+      #   control_overrides · weather_readings · device_status_logs.
+      #   셋 다 「ORM에 없는 테이블은 폐기」 결정에 따라 지울 대상이지만,
+      #   운영에 데이터가 있는지 확인 전이라 DROP 마이그레이션을 아직 안 만들었다.
+      #   그 상태에서 이 단계를 켜면 alembic check 가 DROP diff 3건을 감지해
+      #   **매 빌드가 확정적으로 실패**한다(실측: FAILED, remove_table 3 + remove_index 4).
+      #
+      #   켤 때: DROP 마이그레이션을 적용한 뒤 아래 두 줄의 주석을 풀면 된다.
+      #   그 시점엔 `uv run alembic check` 가 조용해야 정상이다.
+      # - name: alembic check (ORM ↔ DB 스키마 일치)
+      #   run: uv run alembic check
 
       - name: pytest (unit + integration)
         run: uv run pytest -q
@@ -79,12 +104,6 @@ jobs:
       - id: meta
         run: echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: deploy key 파일 배치 (buildx ssh forward용)
-        run: |
-          set -euo pipefail
-          printf '%s\n' "${{ secrets.GG_DEPLOY_KEY }}" > "${{ runner.temp }}/gg_key"
-          chmod 600 "${{ runner.temp }}/gg_key"
-
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_GHA_ROLE_ARN }}
@@ -101,7 +120,6 @@ jobs:
           context: .
           platforms: linux/arm64
           push: true
-          ssh: default=${{ runner.temp }}/gg_key
           provenance: false
           tags: |
             ${{ env.ECR }}:${{ steps.meta.outputs.sha }}

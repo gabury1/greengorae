@@ -1,0 +1,1 @@
+{"status":500,"code":"INTERNAL_ERROR","error":"Internal Server Error","timestamp":"2026-07-01T12:00:00+00:00","message":"내부 서버 오류가 발생했습니다","path":"/api/v1/devices/hubs/AA:BB:CC:DD:EE:01/command"}

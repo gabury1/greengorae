@@ -3,14 +3,14 @@ from fastapi.testclient import TestClient
 
 from app.common.dependencies import get_current_session, get_mobile_home_usecase
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.application.auth import CurrentSession
+from app.core.application.auth import MobileSession
 
 
 class FakeGetMobileHomeUsecase:
     def __init__(self):
         self.calls = []
 
-    def execute(self, session: CurrentSession):
+    def execute(self, session: MobileSession):
         self.calls.append(session)
         return {
             "store": {"id": "018ff6f2-7b4a-7000-8d84-54c93f5b8a68", "name": "A PC방"},
@@ -66,7 +66,7 @@ class FakeGetMobileHomeUsecase:
 def build_test_client(usecase: FakeGetMobileHomeUsecase) -> TestClient:
     app = FastAPI()
     app.include_router(api_v1_router)
-    app.dependency_overrides[get_current_session] = lambda: CurrentSession(
+    app.dependency_overrides[get_current_session] = lambda: MobileSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
         store_role="owner",

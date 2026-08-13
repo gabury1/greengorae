@@ -73,7 +73,22 @@ make up
 
 ## 인증
 
-API 인증은 `X-API-Key` 헤더 + `hmac.compare_digest` 검증 방식.
+채널마다 자격이 다르다 — **한 줄로 "API 키다" 라고 말할 수 없다.**
+
+| 채널 | 자격 | 진입점 |
+|---|---|---|
+| 대시보드 (관리자) | Bearer 토큰 → `DashboardSession` | `dashboard_router` · `device_router` |
+| 모바일 (사장님) | Bearer 토큰 → `MobileSession` | `mobile_router` |
+| 내부 전용 | `X-API-Key` + `hmac.compare_digest` | `auth_router` 의 dev 토큰 발급 하나 |
+| 허브(ESP32) | MQTT — HTTP 로 서버를 부르지 않는다 | `mqtt_subscriber` |
+
+⚠️ `device_router` 는 2026-08-04 에 전역 API 키에서 **관리자 세션**으로 옮겼다
+(`255a7ba`·`4f38125`). 전역 키 한 개에는 누가 눌렀는지가 없어 허브·노드 리셋 같은
+되돌릴 수 없는 동작에 감사가 성립하지 않았다. 지금은 명령마다 `member_id` 가 남는다.
+
+API 키 검증자는 두 벌이고 **뜻이 다르다** — `get_api_key_verifier` 는 키 미설정 시
+통과시키고(fail-open), `get_required_api_key_verifier` 는 거부한다(fail-closed).
+보안이 켜져야 하는 자리에는 후자를 쓴다.
 
 ## 기능 구현 사이클
 

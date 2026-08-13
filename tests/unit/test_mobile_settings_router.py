@@ -3,32 +3,36 @@ from dataclasses import dataclass
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.common.dependencies import get_current_session, get_current_settings_session, get_mobile_settings_usecase
+from app.common.dependencies import (
+    get_current_session,
+    get_current_settings_session,
+    get_mobile_settings_usecase,
+)
 from app.common.error import AppException, AuthErrorCode
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.application.auth import CurrentSession
+from app.core.application.auth import MobileSession
 
 
 @dataclass
-class FakeMobileTemperatureRange:
+class FakeTemperatureRange:
     min_c: float
     max_c: float
 
 
 @dataclass
-class FakeMobileSettings:
-    temperature_range: FakeMobileTemperatureRange
+class FakeStoreSettings:
+    temperature_range: FakeTemperatureRange
     business_hours: dict
 
 
-class FakeGetMobileSettingsUsecase:
+class FakeGetStoreSettingsUsecase:
     def __init__(self):
         self.calls = []
 
-    def execute(self, session: CurrentSession):
+    def execute(self, session: MobileSession):
         self.calls.append(session)
-        return FakeMobileSettings(
-            temperature_range=FakeMobileTemperatureRange(min_c=24.0, max_c=27.0),
+        return FakeStoreSettings(
+            temperature_range=FakeTemperatureRange(min_c=24.0, max_c=27.0),
             business_hours={
                 "weekly": {
                     "mon": {"open": "09:00", "close": "22:00"},
@@ -44,13 +48,13 @@ class FakeGetMobileSettingsUsecase:
         )
 
 
-def build_test_client(usecase: FakeGetMobileSettingsUsecase) -> TestClient:
+def build_test_client(usecase: FakeGetStoreSettingsUsecase) -> TestClient:
     app = FastAPI()
     app.include_router(api_v1_router)
     app.dependency_overrides[get_current_session] = lambda: (_ for _ in ()).throw(
-        AppException(AuthErrorCode.AUTH_STORE_NOT_ACTIVE)
+        AppException(AuthErrorCode.STORE_NOT_ACTIVE)
     )
-    app.dependency_overrides[get_current_settings_session] = lambda: CurrentSession(
+    app.dependency_overrides[get_current_settings_session] = lambda: MobileSession(
         member_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a67",
         store_id="018ff6f2-7b4a-7000-8d84-54c93f5b8a68",
         store_role="owner",
@@ -60,7 +64,7 @@ def build_test_client(usecase: FakeGetMobileSettingsUsecase) -> TestClient:
 
 
 def test_mobile_settings_endpoint_returns_success_envelope():
-    usecase = FakeGetMobileSettingsUsecase()
+    usecase = FakeGetStoreSettingsUsecase()
     client = build_test_client(usecase)
 
     response = client.get("/api/v1/mobile/settings")
@@ -88,9 +92,9 @@ def test_mobile_settings_endpoint_returns_success_envelope():
     assert usecase.calls[0].store_id == "018ff6f2-7b4a-7000-8d84-54c93f5b8a68"
 
 
-class FakeGetMobileSettingsUsecaseWithoutPolicy:
-    def execute(self, session: CurrentSession):
-        return FakeMobileSettings(
+class FakeGetStoreSettingsUsecaseWithoutPolicy:
+    def execute(self, session: MobileSession):
+        return FakeStoreSettings(
             temperature_range=None,
             business_hours={
                 "weekly": {
@@ -108,7 +112,7 @@ class FakeGetMobileSettingsUsecaseWithoutPolicy:
 
 
 def test_mobile_settings_returns_null_temperature_range_without_policy():
-    client = build_test_client(FakeGetMobileSettingsUsecaseWithoutPolicy())
+    client = build_test_client(FakeGetStoreSettingsUsecaseWithoutPolicy())
 
     response = client.get("/api/v1/mobile/settings")
 
@@ -120,16 +124,16 @@ def test_mobile_settings_returns_null_temperature_range_without_policy():
     assert data["business_hours"]["overrides"] == []
 
 
-class FakeGetMobileSettingsUsecaseWithoutBusinessHours:
-    def execute(self, session: CurrentSession):
-        return FakeMobileSettings(
+class FakeGetStoreSettingsUsecaseWithoutBusinessHours:
+    def execute(self, session: MobileSession):
+        return FakeStoreSettings(
             temperature_range=None,
             business_hours=None,
         )
 
 
 def test_mobile_settings_returns_null_business_hours_when_not_configured():
-    client = build_test_client(FakeGetMobileSettingsUsecaseWithoutBusinessHours())
+    client = build_test_client(FakeGetStoreSettingsUsecaseWithoutBusinessHours())
 
     response = client.get("/api/v1/mobile/settings")
 
