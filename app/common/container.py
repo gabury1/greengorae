@@ -37,16 +37,22 @@ from app.core.adapters.outbound.auth.oauth_social_provider_verifier import OAuth
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import (
     SqlAlchemyUnitOfWork,
 )
-from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import PostgresAirconRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import (
+    PostgresAirconRepository,
+)
 from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository import PostgresHubRepository
-from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import PostgresNodeRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import (
+    PostgresNodeRepository,
+)
 from app.core.adapters.outbound.persistence.repositories.postgres_membership_repository import (
     PostgresMembershipRepository,
 )
 from app.core.adapters.outbound.persistence.repositories.postgres_store_invitation_repository import (
     PostgresStoreInvitationRepository,
 )
-from app.core.adapters.outbound.persistence.repositories.postgres_work_order_repository import PostgresWorkOrderRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_work_order_repository import (
+    PostgresWorkOrderRepository,
+)
 from app.core.adapters.outbound.persistence.repositories.postgres_refresh_token_repository import (
     PostgresRefreshTokenRepository,
 )
@@ -56,14 +62,18 @@ from app.core.domain.services.membership.store_invitation_issue_service import (
     StoreInvitationIssueService,
 )
 from app.core.adapters.outbound.persistence import dev_seed
-from app.core.adapters.outbound.persistence.repositories.postgres_member_repository import PostgresMemberRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_member_repository import (
+    PostgresMemberRepository,
+)
 from app.core.adapters.outbound.persistence.repositories.postgres_admin_auth_repository import (
     PostgresAdminAuthRepository,
 )
 from app.core.adapters.outbound.persistence.queries.postgres_control_zone_queries import (
     PostgresControlZoneQueries,
 )
-from app.core.adapters.outbound.persistence.repositories.postgres_feedback_repository import PostgresFeedbackRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_feedback_repository import (
+    PostgresFeedbackRepository,
+)
 from app.core.adapters.outbound.persistence.queries.postgres_insights_queries import PostgresInsightsQueries
 from app.core.adapters.outbound.persistence.repositories.postgres_device_command_repository import (
     PostgresDeviceCommandRepository,
@@ -72,9 +82,13 @@ from app.core.adapters.outbound.persistence.repositories.postgres_control_policy
     PostgresControlPolicyRepository,
 )
 from app.core.adapters.outbound.persistence.postgres_schema_readiness import PostgresSchemaReadiness
-from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import PostgresStoreRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import (
+    PostgresStoreRepository,
+)
 from app.core.adapters.outbound.persistence.queries.postgres_member_queries import PostgresMemberQueries
-from app.core.adapters.outbound.persistence.queries.postgres_membership_queries import PostgresMembershipQueries
+from app.core.adapters.outbound.persistence.queries.postgres_membership_queries import (
+    PostgresMembershipQueries,
+)
 from app.core.adapters.outbound.persistence.queries.postgres_session_queries import PostgresSessionQueries
 from app.core.adapters.outbound.persistence.queries.postgres_device_command_queries import (
     PostgresDeviceCommandQueries,
@@ -82,7 +96,9 @@ from app.core.adapters.outbound.persistence.queries.postgres_device_command_quer
 from app.core.adapters.outbound.persistence.queries.postgres_device_queries import PostgresDeviceQueries
 from app.core.adapters.outbound.persistence.queries.postgres_feedback_queries import PostgresFeedbackQueries
 from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
-from app.core.adapters.outbound.persistence.queries.postgres_work_order_queries import PostgresWorkOrderQueries
+from app.core.adapters.outbound.persistence.queries.postgres_work_order_queries import (
+    PostgresWorkOrderQueries,
+)
 from app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repository import (
     PostgresTelemetryRepository,
 )

@@ -27,7 +27,4 @@ class ListAirconsWithNodesUsecase:
         Returns:
             에어컨 상세와 슬롯 둘의 목록. 조회 순서는 서비스가 정한다.
         """
-        return [
-            AirconWithNodesResult.of(view)
-            for view in self.aircon_service.list_by_store(store_id)
-        ]
+        return [AirconWithNodesResult.of(view) for view in self.aircon_service.list_by_store(store_id)]

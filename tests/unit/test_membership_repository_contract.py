@@ -121,8 +121,7 @@ class TestForUpdateIsAReadModifierNotAKey:
             "위치인자로 두면 `find_by(member_id, store_id, True)` 가 통해 키 순서와 섞인다"
         )
         assert param.default is False, (
-            "기본값이 `False` 가 아니면 잠그지 않는 읽기가 조용히 잠그거나, "
-            "모든 호출부가 값을 넘겨야 한다"
+            "기본값이 `False` 가 아니면 잠그지 않는 읽기가 조용히 잠그거나, 모든 호출부가 값을 넘겨야 한다"
         )
 
     def test_the_port_and_the_adapter_take_the_same_keys(self):

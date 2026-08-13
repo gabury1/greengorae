@@ -13,7 +13,9 @@ from app.common.error import AppException, DeviceErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.adapters.inbound.dto.dashboard_request import UpdateAirconRequest
-from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import PostgresAirconRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import (
+    PostgresAirconRepository,
+)
 from app.core.application.device import UpdateAirconUsecase
 from app.core.application.device.result.aircon_detail_result import AirconDetailResult
 from app.core.domain.models.device.aircon import Aircon

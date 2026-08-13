@@ -15,7 +15,9 @@ from typing import Any
 from uuid import uuid4
 
 from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository import PostgresHubRepository
-from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import PostgresNodeRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import (
+    PostgresNodeRepository,
+)
 from app.core.domain.models.device.enums.node_type import NodeType
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node

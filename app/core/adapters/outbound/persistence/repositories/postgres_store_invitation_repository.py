@@ -245,9 +245,7 @@ class PostgresStoreInvitationRepository(StoreInvitationRepository):
     # R                                                                    #
     # ------------------------------------------------------------------ #
 
-    def find_by(
-        self, *, code_hash: InviteCodeHash, for_update: bool = False
-    ) -> Optional[StoreInvitation]:
+    def find_by(self, *, code_hash: InviteCodeHash, for_update: bool = False) -> Optional[StoreInvitation]:
         """해시로 초대를 찾는다. 없으면 `None`. **원본 키가 아니라 해시를 받는다.**
 
         `for_update` 는 포트 docstring 이 계약을 진다 — 오늘 켜는 호출부는 없다.
