@@ -255,6 +255,11 @@ class UpdateDeviceUsecase:
             if node is not None:
                 # 사본을 따라오게 한다. 페어링 해제는 `Node.change_type` 안에서 일어난다 —
                 # 슬롯 UNIQUE(에어컨당 타입별 한 자리) 규칙이 응용층으로 새지 않게.
+                #
+                # NOTE `NodeType(...)` 은 `HUB` 를 받으면 `ValueError` 로 터진다(무번역 500).
+                # 여기 닿기 전에 위 `can_change_type` 게이트가 허브를 걸러서 도달하지 않는데,
+                # **그 보호가 이 줄이 아니라 이 함수 앞부분에 있다.** 게이트를 옮기거나 이
+                # 블록을 다른 자리로 뜯어 가면 그 순간 500 이 열린다.
                 self.node_repository.update(
                     node.id,
                     lambda entity: entity.change_type(NodeType(device_type.value), now=now),
