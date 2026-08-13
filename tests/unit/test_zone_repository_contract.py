@@ -228,12 +228,24 @@ class TestForUpdateIsAnArgumentAndReachesTheSql:
 
 
 class TestAbsenceIsAValueNotAnException:
-    """부재를 `None`/`False` 로 말하는 것이 **오늘의** 계약이다 — 한시적이라 못박는다.
+    """부재를 `None`/`False` 로 말하는 것이 포트의 계약이다 — **번역은 창구가 진다.**
 
-    형제 포트(`AirconRepository.update`)는 같은 자리에서 `AppException` 을 던지고 반환형이
-    `Optional` 이 아니다. 여기서 그러지 못하는 이유는 존 전용 에러코드가 아직 없어서다.
-    그 사실을 여기 적어 두지 않으면 다음 사람이 "존은 원래 값으로 말한다"로 읽는다 —
-    `ZoneErrorCode` 가 서는 판에서 이 클래스가 통째로 뒤집혀야 한다.
+    2026-08-14 에 이 클래스의 전제가 한 번 바뀌었다. 전에는 *"존 전용 에러코드가 아직
+    없어서 값으로 말한다 — `ZoneErrorCode` 가 서는 판에서 이 클래스가 통째로 뒤집혀야
+    한다"* 였고, 그것을 지키는 함정이 아래 마지막 테스트였다. 에러코드는 창구 슬라이스에서
+    섰고 함정은 제 일을 했다 — 그리고 **뒤집힌 곳은 포트가 아니라 창구**다.
+
+    셋 중 하나를 고른 결과다:
+      1. 포트·어댑터가 던진다(형제 `AirconRepository` 의 모양) — 슬롯 다섯 · 어댑터 ·
+         conftest 대역 · 이 파일을 한 판에 뒤집어야 하는데, 그 대가로 사는 것이 없다.
+      2. 라우터가 던진다(형제 `get_aircon_detail` 라우트의 모양) — 라우터가 *"업무 판정은
+         하나도 지지 않는다"* 고 자기 docstring 에 적어 뒀다. 저쪽은 그 약속이 이미 깨진
+         자리이고, 새 갈래가 베끼면 깨진 쪽이 다수가 된다.
+      3. **유즈케이스가 던진다** — 골랐다. 근거의 정본은
+         `app/core/application/zone/get_zone_detail_usecase.py` 모듈 docstring.
+
+    그래서 아래 넷은 **여전히 참이고 여전히 계약이다.** 다만 이제 그것이 "한시적" 이라서가
+    아니라, 부재를 어휘로 옮기는 자리가 한 층 위라서다.
     """
 
     def test_find_returns_none_when_the_row_is_absent(self):
@@ -256,14 +268,29 @@ class TestAbsenceIsAValueNotAnException:
         assert repo.replace_aircons(store_id=STORE_ID, zone_id=ZONE_ID, aircon_ids=[AIRCON_ID]) is None
         assert len(factory.statements) == 1
 
-    def test_no_zone_error_code_exists_yet(self):
-        """에러코드가 서는 순간 이 파일이 빨개진다 — 위 넷을 그때 예외로 접으라는 신호다."""
-        import app.common.error as error_module
+    def test_the_translation_lives_in_the_usecase_not_in_the_port(self):
+        """어휘는 섰고, 그것을 드는 자리는 창구다 — 위 넷이 왜 여전히 값인지의 짝이다.
 
-        assert not hasattr(error_module, "ZoneErrorCode"), (
-            "`ZoneErrorCode` 가 섰다 — 부재를 값으로 말하는 한시 계약을 이제 예외로 접어라"
-            "(`ports/repositories/zone_repository.py` 모듈 docstring)"
+        전신은 `test_no_zone_error_code_exists_yet`(에러코드가 서면 빨개지는 함정)이었다.
+        그 함정이 발화한 판에서 답을 여기 굳힌다: 포트는 값으로 말하고, `ZONE_NOT_FOUND` 를
+        던지는 것은 유즈케이스다. 어느 한쪽이 사라지면 — 어휘가 없어지거나, 유즈케이스가
+        번역을 그만두거나 — 여기서 빨개진다.
+        """
+        import app.common.error as error_module
+        from app.core.application.zone.get_zone_detail_usecase import GetZoneDetailUsecase
+
+        assert hasattr(error_module, "ZoneErrorCode"), (
+            "존 전용 어휘가 사라졌다 — 없으면 부재를 남의 도메인 코드로 말하게 되고, 응답 "
+            "`code` 에 매장·장비 어휘가 실려 나간다"
         )
+
+        class _MissingZone:
+            def get_detail(self, store_id, zone_id):
+                return None
+
+        with pytest.raises(error_module.AppException) as raised:
+            GetZoneDetailUsecase(_MissingZone()).execute(STORE_ID, ZONE_ID)
+        assert raised.value.error_code is error_module.ZoneErrorCode.ZONE_NOT_FOUND
 
 
 class TestEmittedStatementsMatchTheContract:

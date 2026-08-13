@@ -11,10 +11,11 @@
 **이건 사실이 아니라 가정이다** — 벽 없는 공간을 존으로 가르면 한쪽 냉방이 옆 존 센서에
 잡히고, 그때 존별 독립 제어는 서로를 밀어내는 두 루프가 된다.
 
-**실패 어휘가 아직 없다** — 이 타입은 `AppException` 을 던지지 않는다. 존 전용 에러코드
-(`ZoneErrorCode`)는 창구 슬라이스에서 서고, 그 전에 남의 도메인 코드를 빌리면 응답 `code` 에
-매장·장비 어휘가 실려 나간다(`error_handler` 가 enum 멤버 이름을 그대로 싣는다). 그래서 값
-규칙은 채널 DTO·도메인 서비스가 지고, 전이는 멱등이다(근거는 `deactivate` docstring).
+**이 타입은 `AppException` 을 던지지 않는다.** 존 전용 에러코드(`ZoneErrorCode`)는 창구
+슬라이스에서 섰지만, 그것을 드는 자리는 여기가 아니라 유즈케이스다 — 존의 실패는 대부분
+다른 행(같은 매장의 다른 존, 남의 매장 에어컨)을 봐야 판정이 서서 한 인스턴스로 못 짓는다.
+그래서 값 규칙은 채널 DTO·도메인 서비스가 지고, 전이는 멱등이다(근거는 `deactivate`
+docstring).
 """
 
 from __future__ import annotations
@@ -91,6 +92,15 @@ class Zone(BaseModel):
         """
         return self.status is ZoneStatus.ACTIVE
 
+    def can_activate(self) -> bool:
+        """되살릴 수 있나 — 접힌 존만이다. 이미 운영 중인 존을 또 켜는 것은 전이가 아니다.
+
+        `can_deactivate` 와 대칭이고 같은 이유로 판정만 진다. 접기와 달리 "정말 되살려도
+        되나" 를 묻는 상위 조건은 없다 — 접힘은 매장이 그 공간을 단위로 안 쓰겠다고 말한
+        것일 뿐이라, 되돌리는 데 다른 테이블을 읽을 일이 없다.
+        """
+        return self.status is ZoneStatus.INACTIVE
+
     # ── 상태 전이 — 판정과 같은 자리에 둔다 ────────────────────────────────
     #
     # **상태를 바꾸는 자리는 이 메서드들뿐이다.** 저장소가 `values(status="INACTIVE")` 로
@@ -119,7 +129,7 @@ class Zone(BaseModel):
         self.updated_at = now
 
     def deactivate(self, *, now: datetime) -> None:
-        """존을 접는다. 되돌릴 수 있다 — 되살리는 전이는 창구가 열릴 때 함께 선다.
+        """존을 접는다. 되돌릴 수 있다 — 되살리는 전이는 바로 아래 `activate` 다.
 
         **멱등이다** — 이미 접힌 존을 또 접어도 조용히 지나간다. `Store.deactivate` 는 같은
         자리에서 409 를 내지만 여기서는 그럴 수 없다: 존 전용 에러코드가 아직 없고(모듈
@@ -140,4 +150,24 @@ class Zone(BaseModel):
         if not self.can_deactivate():
             return
         self.status = ZoneStatus.INACTIVE
+        self.updated_at = now
+
+    def activate(self, *, now: datetime) -> None:
+        """접은 존을 되살린다. `deactivate` 의 짝이고 **같은 이유로 멱등**이다.
+
+        이 전이가 `deactivate` 와 같은 판에 안 서고 창구 슬라이스에서 선 것은, 되살릴
+        경로(PATCH `status`)가 그때 함께 열렸기 때문이다 — 점유자 없는 전이를 먼저 두면
+        다음 사람이 그것을 집어들어 "언제 되살리나" 를 아무도 안 물은 채 쓴다.
+
+        **되살리면 이름 충돌이 되살아난다.** 부분 UNIQUE `uq_zones_store_id_name` 이
+        `ACTIVE` 만 검사하므로, 접힌 동안 같은 이름의 존이 새로 생겼으면 이 전이가 저장에서
+        거부된다. 그 선판정은 창구가 진다(`UpdateZoneUsecase`) — 엔티티 한 인스턴스로는
+        같은 매장의 다른 행을 못 본다.
+
+        Args:
+            now: 전이 시각. 실제로 되살아날 때만 `updated_at` 에 담긴다.
+        """
+        if not self.can_activate():
+            return
+        self.status = ZoneStatus.ACTIVE
         self.updated_at = now

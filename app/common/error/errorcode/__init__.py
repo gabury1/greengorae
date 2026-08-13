@@ -8,6 +8,7 @@ from app.common.error.errorcode.mobile_error_code import MobileErrorCode
 from app.common.error.errorcode.ops_error_code import OpsErrorCode
 from app.common.error.errorcode.store_error_code import StoreErrorCode
 from app.common.error.errorcode.telemetry_error_code import TelemetryErrorCode
+from app.common.error.errorcode.zone_error_code import ZoneErrorCode
 
 __all__ = [
     "AuthErrorCode",
@@ -20,4 +21,5 @@ __all__ = [
     "OpsErrorCode",
     "StoreErrorCode",
     "TelemetryErrorCode",
+    "ZoneErrorCode",
 ]

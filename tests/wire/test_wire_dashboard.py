@@ -1,4 +1,4 @@
-"""dashboard_router 49개 엔드포인트의 wire 스냅샷.
+"""dashboard_router 52개 엔드포인트의 wire 스냅샷.
 
 이 라우터는 응답을 만드는 **경로가 두 가지로 갈려 있다**:
 
@@ -61,6 +61,10 @@ from app.common.dependencies import (
     get_retire_device_usecase,
     get_update_device_usecase,
     get_assign_hub_usecase,
+    get_assign_aircons_to_zone_usecase,
+    get_create_zone_usecase,
+    get_delete_zone_usecase,
+    get_list_zones_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
     get_suspend_dashboard_member_usecase,
@@ -70,7 +74,9 @@ from app.common.dependencies import (
     get_update_aircon_usecase,
     get_update_dashboard_membership_usecase,
     get_update_dashboard_member_usecase,
+    get_update_zone_usecase,
     get_work_order_detail_usecase,
+    get_zone_detail_usecase,
 )
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.application.control.get_control_status_usecase import ControlStatusResult
@@ -96,6 +102,7 @@ from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodes
 from app.core.application.device.device.list_devices_usecase import DeviceListResult
 from app.core.application.device.device.update_device_usecase import DeviceUpdatedResult
 from app.core.application.device.result.command_log_result import CommandLogResult, CommandLogsPageResult
+from app.core.application.device.result.aircon_detail_result import AirconDetailResult
 from app.core.application.device.result.device_result import DeviceResult
 from app.core.application.device.result.sensor_reading_log_result import (
     SensorReadingLogResult,
@@ -129,6 +136,8 @@ from app.core.application.store.store.create_store_usecase import (
     OwnerInvitationResult,
     StoreCreatedResult,
 )
+from app.core.application.zone.result.zone_detail_result import ZoneDetailResult, ZoneResult
+from app.core.domain.models.zone.zone import Zone
 
 from tests.wire.conftest import (
     AIRCON_ID,
@@ -150,8 +159,11 @@ from tests.wire.conftest import (
     STORE_UUID,
     WORK_ORDER_ID,
     WORK_ORDER_UUID,
+    ZONE_ID,
+    ZONE_UUID,
     assert_wire,
     astub,
+    bind,
     stub,
 )
 
@@ -796,6 +808,98 @@ def test_wire_dashboard_unpair_node(wire_app, client):
     response = client.delete(f"{BASE}/stores/{STORE_ID}/aircons/{AIRCON_ID}/nodes/{SENSOR_NODE_ID}")
 
     assert_wire("dashboard_unpair_node", response)
+
+
+# ---------------------------------------------------------------------------
+# zone (success() 경로 — response_model 선언 자체가 없다)
+#
+# 유즈케이스가 없는 존을 스스로 404 로 접으므로 부재 갈래에 라우터 분기가 없다 —
+# 여기서 박제하는 것은 성공 응답의 바이트뿐이다.
+# ---------------------------------------------------------------------------
+
+ZONE = Zone(
+    id=ZONE_UUID,
+    store_id=STORE_UUID,
+    name="라운지",
+    status="ACTIVE",
+    created_at=DT,
+    updated_at=DT2,
+)
+
+
+def test_wire_dashboard_list_zones(wire_app, client):
+    stub(
+        wire_app,
+        get_list_zones_usecase,
+        [ZoneDetailResult(zone=ZoneResult.of(ZONE), aircons=[AirconDetailResult.of(AIRCON)])],
+    )
+
+    assert_wire("dashboard_list_zones", client.get(f"{BASE}/stores/{STORE_ID}/zones"))
+
+
+def test_wire_dashboard_create_zone(wire_app, client):
+    stub(wire_app, get_create_zone_usecase, ZoneResult.of(ZONE))
+
+    response = client.post(f"{BASE}/stores/{STORE_ID}/zones", json={"name": "라운지"})
+
+    assert_wire("dashboard_create_zone", response)
+
+
+def test_wire_dashboard_get_zone_detail(wire_app, client):
+    # 배정 0대인 존 — 빈 목록이 `null` 이 아니라 `[]` 로 나가는지가 이 스냅샷의 핵심이다.
+    stub(wire_app, get_zone_detail_usecase, ZoneDetailResult(zone=ZoneResult.of(ZONE)))
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}")
+
+    assert_wire("dashboard_get_zone_detail", response)
+
+
+def test_wire_dashboard_update_zone(wire_app, client):
+    stub(wire_app, get_update_zone_usecase, ZoneResult.of(ZONE))
+
+    response = client.patch(f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}", json={"name": "라운지"})
+
+    assert_wire("dashboard_update_zone", response)
+
+
+def test_wire_dashboard_delete_zone(wire_app, client):
+    stub(wire_app, get_delete_zone_usecase, None)
+
+    response = client.delete(f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}")
+
+    assert_wire("dashboard_delete_zone", response)
+
+
+class _ZoneAssignStub:
+    """진입점이 둘인 유즈케이스의 대역 — `StubUsecase` 는 `execute` 만 답한다."""
+
+    def __init__(self, result):
+        self.result = result
+
+    def execute(self, **kwargs):
+        return self.result
+
+    def detach(self, **kwargs):
+        return self.result
+
+
+def test_wire_dashboard_assign_zone_aircons(wire_app, client):
+    bind(wire_app, get_assign_aircons_to_zone_usecase, _ZoneAssignStub([AIRCON_UUID]))
+
+    response = client.patch(
+        f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/aircons",
+        json={"aircon_ids": [AIRCON_ID]},
+    )
+
+    assert_wire("dashboard_assign_zone_aircons", response)
+
+
+def test_wire_dashboard_unassign_zone_aircon(wire_app, client):
+    bind(wire_app, get_assign_aircons_to_zone_usecase, _ZoneAssignStub([]))
+
+    response = client.delete(f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/aircons/{AIRCON_ID}")
+
+    assert_wire("dashboard_unassign_zone_aircon", response)
 
 
 # ---------------------------------------------------------------------------

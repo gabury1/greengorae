@@ -1,6 +1,6 @@
 """application 레이어의 유스케이스 집약 배럴(public API).
 
-목적: auth·control·device·feedback·insights·member·membership·ops·store 서브모듈에 흩어진
+목적: auth·control·device·feedback·insights·member·membership·ops·store·zone 서브모듈에 흩어진
       모든 *Usecase 클래스를 이 패키지 최상단 이름공간으로 끌어올려, driving 어댑터
       (HTTP 라우터 등)가 `from app.core.application import XUsecase` 한 줄로 조율자를 얻게 한다.
 핵심책임: 재수출(re-export)과 __all__ 관리뿐. 비즈니스 규칙·I/O 없음.
@@ -85,6 +85,14 @@ from app.core.application.store import (
     UpdateStoreBusinessHoursUsecase,
     UpdateStoreTemperatureRangeUsecase,
 )
+from app.core.application.zone import (
+    AssignAirconsToZoneUsecase,
+    CreateZoneUsecase,
+    DeleteZoneUsecase,
+    GetZoneDetailUsecase,
+    ListZonesUsecase,
+    UpdateZoneUsecase,
+)
 
 # __all__: `from app.core.application import *` 시 노출 이름을 명시 고정 —
 # 배럴의 공개 계약이자, 어떤 유스케이스가 애플리케이션 정면 API인지의 단일 소스.
@@ -149,4 +157,10 @@ __all__ = [
     "UpdateStoreBusinessHoursUsecase",
     "UpdateStoreTemperatureRangeUsecase",
     "ResolveDashboardSessionUsecase",
+    "AssignAirconsToZoneUsecase",
+    "CreateZoneUsecase",
+    "DeleteZoneUsecase",
+    "GetZoneDetailUsecase",
+    "ListZonesUsecase",
+    "UpdateZoneUsecase",
 ]

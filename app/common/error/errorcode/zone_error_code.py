@@ -1,0 +1,40 @@
+"""common · Exception — zone 도메인(매장 안의 공간) 실패의 에러코드 카탈로그.
+
+존의 존재·이름 유일성·에어컨 배정처럼 zone 도메인이 소유하는 업무 규칙의 실패를
+(HTTPStatus, 한국어 메시지) 쌍으로 모은다. 파일명이 채널(`dashboard`)이 아니라 도메인을
+따르는 것은 R4 다 — 같은 존 업무면 어느 채널이 불러도 같은 실패가 난다.
+
+- 매장 존재 판정(`STORE_NOT_FOUND`)은 여기 없다. 존만의 실패가 아니라 여러 호출자가
+  공유하므로 `store_error_code.StoreErrorCode` 하나로 모여 있다(`DeviceErrorCode` 와 같은
+  자리·같은 근거).
+- **이 카탈로그가 서기 전까지 존 갈래는 부재를 값으로 말했다.** 저장소 포트
+  (`ports/repositories/zone_repository.py`)가 `None`/`False` 를 돌려주고 아무도 번역하지
+  않았는데, 그건 존 전용 어휘가 없어서였다 — 남의 도메인 코드를 빌리면 응답 `code` 에
+  매장·장비 어휘가 실려 나간다(`error_handler.py` 가 enum 멤버 이름을 그대로 싣는다).
+  이제 그 번역은 **창구(유즈케이스)** 가 진다. 포트는 여전히 값으로 말한다 — 어느 쪽이
+  번역을 지는지의 근거는 `application/zone/get_zone_detail_usecase.py` 모듈 docstring.
+- `ZONE_NAME_TAKEN` 은 저장 제약 `uq_zones_store_id_name`(`lower(name)` · `ACTIVE` 만)과
+  짝이다. 제약의 술어를 손대면 그것을 선판정하는 `ZoneService.is_name_taken` 도 함께 봐야
+  한다 — 둘이 갈리면 "여기선 되는데 저장이 거부" 가 원인 없는 실패로 보인다.
+"""
+
+from http import HTTPStatus
+
+from app.common.error.error_code import BaseErrorCode
+
+
+class ZoneErrorCode(BaseErrorCode):
+    # 404: 존 행이 없거나 남의 매장 것이다. 둘을 가르지 않는 것은 의도다 — 가르면 남의
+    # 매장 존 id 를 넣어 보는 것만으로 그 id 의 실재 여부가 새어 나간다.
+    ZONE_NOT_FOUND = (HTTPStatus.NOT_FOUND, "존을 찾을 수 없습니다")
+    # 409: 같은 매장에 같은 이름의 운영 중(ACTIVE) 존이 이미 있다. 접힌 존 이름은
+    # 재사용할 수 있다 — 저장 제약이 부분 UNIQUE 라 그것이 정본 술어다.
+    ZONE_NAME_TAKEN = (HTTPStatus.CONFLICT, "이미 매장에서 사용 중인 존 이름입니다")
+    # 400: 배정하려는 에어컨이 그 매장 소속이 아니다. 저장소는 매장 술어에 안 걸린 행을
+    # 그냥 안 붙이고(예외가 아니다) 실제로 붙은 목록을 돌려준다 — 요청과의 차집합이 곧
+    # 이 실패의 재료다. 400 인 것은 요청 본문이 그 매장에서 성립하지 않아서다.
+    ZONE_AIRCON_NOT_IN_STORE = (HTTPStatus.BAD_REQUEST, "해당 매장 소속 에어컨이 아닙니다")
+    # 404: 배정 해제 대상이 그 존에 붙어 있지 않다. 위(`…_NOT_IN_STORE`)와 가르는 이유는
+    # 사람이 할 다음 행동이 달라서다 — 저쪽은 "다른 매장 것을 골랐다", 이쪽은 "이 존의
+    # 에어컨이 아니다". 경로 자원(`/zones/{id}/aircons/{aircon_id}`)이 없는 것이라 404 다.
+    ZONE_AIRCON_NOT_ASSIGNED = (HTTPStatus.NOT_FOUND, "그 존에 배정된 에어컨이 아닙니다")

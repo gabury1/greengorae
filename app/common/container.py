@@ -161,6 +161,12 @@ from app.core.application import (
     UnassignHubUsecase,
     UnpairNodeFromAirconUsecase,
     UpdateAirconUsecase,
+    AssignAirconsToZoneUsecase,
+    CreateZoneUsecase,
+    DeleteZoneUsecase,
+    GetZoneDetailUsecase,
+    ListZonesUsecase,
+    UpdateZoneUsecase,
     UpdateDeviceUsecase,
     UpdateMembershipUsecase,
     UpdateMemberUsecase,
@@ -257,6 +263,12 @@ class AppContainer:
     pair_nodes_with_aircon_usecase: PairNodesWithAirconUsecase
     unpair_node_from_aircon_usecase: UnpairNodeFromAirconUsecase
     update_aircon_usecase: UpdateAirconUsecase
+    create_zone_usecase: CreateZoneUsecase
+    list_zones_usecase: ListZonesUsecase
+    get_zone_detail_usecase: GetZoneDetailUsecase
+    update_zone_usecase: UpdateZoneUsecase
+    delete_zone_usecase: DeleteZoneUsecase
+    assign_aircons_to_zone_usecase: AssignAirconsToZoneUsecase
     list_hubs_usecase: ListHubsUsecase
     assign_hub_usecase: AssignHubUsecase
     get_hub_detail_usecase: GetHubDetailUsecase
@@ -392,13 +404,9 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 받는다 — 같은 어댑터가 둘 다 만족하지 않는다(독립성 계약).
     zone_repo = PostgresZoneRepository(session_factory)
     zone_queries = PostgresZoneQueries(session_factory)
-    # NOTE **소비자가 아직 없다.** 존 창구(유즈케이스·라우터)는 다음 슬라이스라 이
-    # 서비스는 `AppContainer` 로 나가지 않는다 — 이 레포에서 저장소·도메인 서비스는 전부
-    # 지역변수로만 살고 유즈케이스에 주입된 뒤 사라진다(`device_repo` 주석과 같은 자리).
-    # 그런데도 지금 조립해 두는 이유는, 배선이 실제로 서는지를 기동 경로에서 함께 재기
-    # 위해서다(`tests/unit/test_container_import_smoke.py` 가 이 함수를 통째로 돌린다).
-    # 유즈케이스가 이 인자를 받는 순간 아래 noqa 는 사라진다.
-    zone_service = ZoneService(zone_repo, zone_queries, store_queries)  # noqa: F841
+    # 저장소·도메인 서비스는 `AppContainer` 필드가 아니다 — 지역변수로만 살고 유즈케이스에
+    # 주입된 뒤 사라진다(`device_repo` 주석과 같은 자리). 존 창구 여섯이 이 서비스를 받는다.
+    zone_service = ZoneService(zone_repo, zone_queries, store_queries)
     node_service = NodeService(node_repo, aircon_repo, hub_repo)
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
     # `node_repo`·`unit_of_work` 는 해제(unassign)가 쓴다 — 소속 해제(hubs 1행)와
@@ -587,6 +595,14 @@ def build_app_container(settings: Settings) -> AppContainer:
         delete_aircon_usecase=DeleteAirconUsecase(aircon_service),
         pair_nodes_with_aircon_usecase=PairNodesWithAirconUsecase(node_service),
         unpair_node_from_aircon_usecase=UnpairNodeFromAirconUsecase(node_service),
+        # 존 창구 여섯 — 전부 같은 도메인 서비스를 받는다. 쓰기 셋만 시계를 받고(기본값
+        # `utc_now`), 읽기 둘과 배정은 시각을 안 쓴다.
+        create_zone_usecase=CreateZoneUsecase(zone_service),
+        list_zones_usecase=ListZonesUsecase(zone_service),
+        get_zone_detail_usecase=GetZoneDetailUsecase(zone_service),
+        update_zone_usecase=UpdateZoneUsecase(zone_service),
+        delete_zone_usecase=DeleteZoneUsecase(zone_service),
+        assign_aircons_to_zone_usecase=AssignAirconsToZoneUsecase(zone_service),
         list_hubs_usecase=ListHubsUsecase(hub_service),
         assign_hub_usecase=AssignHubUsecase(hub_service),
         get_hub_detail_usecase=GetHubDetailUsecase(hub_service),

@@ -73,6 +73,12 @@ from app.core.application import (
     UnassignHubUsecase,
     UnpairNodeFromAirconUsecase,
     UpdateAirconUsecase,
+    AssignAirconsToZoneUsecase,
+    CreateZoneUsecase,
+    DeleteZoneUsecase,
+    GetZoneDetailUsecase,
+    ListZonesUsecase,
+    UpdateZoneUsecase,
     UpdateDeviceUsecase,
     UpdateMembershipUsecase,
     UpdateMemberUsecase,
@@ -359,6 +365,30 @@ def get_pair_nodes_with_aircon_usecase(request: Request) -> PairNodesWithAirconU
 
 def get_unpair_node_from_aircon_usecase(request: Request) -> UnpairNodeFromAirconUsecase:
     return get_container(request).unpair_node_from_aircon_usecase
+
+
+def get_create_zone_usecase(request: Request) -> CreateZoneUsecase:
+    return get_container(request).create_zone_usecase
+
+
+def get_list_zones_usecase(request: Request) -> ListZonesUsecase:
+    return get_container(request).list_zones_usecase
+
+
+def get_zone_detail_usecase(request: Request) -> GetZoneDetailUsecase:
+    return get_container(request).get_zone_detail_usecase
+
+
+def get_update_zone_usecase(request: Request) -> UpdateZoneUsecase:
+    return get_container(request).update_zone_usecase
+
+
+def get_delete_zone_usecase(request: Request) -> DeleteZoneUsecase:
+    return get_container(request).delete_zone_usecase
+
+
+def get_assign_aircons_to_zone_usecase(request: Request) -> AssignAirconsToZoneUsecase:
+    return get_container(request).assign_aircons_to_zone_usecase
 
 
 def get_list_hubs_usecase(request: Request) -> ListHubsUsecase:
