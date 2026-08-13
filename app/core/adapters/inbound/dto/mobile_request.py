@@ -13,6 +13,7 @@ NOTE **피드백 종류만 도메인 어휘(`FeedbackType`)를 필드 타입으�
 
 from datetime import date
 from typing import Optional
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -25,6 +26,12 @@ class FeedbackRequest(BaseModel):
     # 앱 표기(`"hot"`)가 업무 어휘로 세워져 들어온다 — 그 표기는 `FeedbackType` 멤버가 인자로
     # 들고 있다. 모르는 값은 어휘가 거부해 422 다.
     type: FeedbackType
+    # 손님이 앉은 공간. **선택이다 — 앱과 lockstep 이 아니다.** 앱이 자기 존을 고르는
+    # 화면은 아직 없고(미결 Q3), 그동안에도 피드백은 받아야 하므로 안 보내면 존 없이
+    # 접수된다. 필수로 바꾸면 그날 이후 구버전 앱의 피드백이 전부 422 가 된다.
+    # 매장 경계 판정(남의 매장 존이면 거절)은 여기가 아니라 유즈케이스가 진다 —
+    # 그 판정에 세션이 필요한데 DTO 는 세션을 모른다.
+    zone_id: Optional[UUID] = None
 
 
 class TemperatureRangeRequest(BaseModel):

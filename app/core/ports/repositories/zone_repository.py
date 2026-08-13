@@ -143,12 +143,17 @@ class ZoneRepository(Protocol):
         ...
 
     def delete(self, *, store_id: UUID, zone_id: UUID) -> bool:
-        """존을 지운다 — 배정된 에어컨을 먼저 풀고, 행 삭제까지 **한 트랜잭션**으로.
+        """존을 지운다 — 존을 가리키던 참조를 먼저 풀고, 행 삭제까지 **한 트랜잭션**으로.
 
-        둘이 한 슬롯인 이유는 `fk_aircons_zone_id_zones` 가 `ondelete` 없이(= NO ACTION)
-        걸려 있기 때문이다. 해제와 행 삭제를 두 트랜잭션으로 가르면 그 사이가 양방향으로
-        깨진다 — 해제 커밋 후 DELETE 전에 배정이 끼면 DELETE 가 FK 로 막혀 **번역 없는
-        500**, DELETE 가 먼저 들어가면 배정 쪽이 사라진 부모를 가리킨다
+        푸는 것은 둘이다: 배정된 에어컨(`aircons.zone_id`)과 그 존에 매달린 피드백
+        (`comfort_feedback.zone_id`). 뒤엣것은 **행을 지우지 않고 귀속만 되돌린다** —
+        손님이 낸 반응은 존이 사라져도 원장에 남아야 하고, 매장 귀속은
+        `comfort_feedback.store_id` 가 계속 진다.
+
+        한 슬롯인 이유는 그 FK 둘이 `ondelete` 없이(= NO ACTION) 걸려 있기 때문이다.
+        해제와 행 삭제를 두 트랜잭션으로 가르면 그 사이가 양방향으로 깨진다 — 해제 커밋 후
+        DELETE 전에 배정이 끼면 DELETE 가 FK 로 막혀 **번역 없는 500**, DELETE 가 먼저
+        들어가면 배정 쪽이 사라진 부모를 가리킨다
         (`AirconRepository.delete` 가 nodes 를 안고 있는 것과 같은 자리·같은 근거).
 
         **락 순서가 이 슬롯의 성질이다** — 어댑터 docstring 의 `zones → aircons → hubs →
@@ -171,9 +176,9 @@ class ZoneRepository(Protocol):
 
                     psql "$TEMPIO_TEST_DATABASE_URL" -c "\\d zones"    # 'Referenced by' 절
 
-                오늘 그 절에 있는 것은 `aircons.zone_id` 하나다. 피드백 귀속
-                (`comfort_feedback.zone_id`)이 붙는 날 이 목록이 늘고, **그때 이 슬롯이
-                함께 안 바뀌면 그 매장의 존 삭제가 500 이 된다.**
+                오늘 그 절에 있는 것은 `aircons.zone_id` 와 `comfort_feedback.zone_id`
+                둘이고, 이 슬롯이 둘 다 푼다. **여기 셋째가 붙는 날 이 슬롯이 함께 안
+                바뀌면 그 매장의 존 삭제가 500 이 된다.**
         """
         ...
 

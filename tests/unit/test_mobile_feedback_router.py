@@ -6,6 +6,8 @@ NOTE **거부 그물은 여기여야 한다.** 전 판본은 이것을 유즈케
 DTO 화이트리스트를 통째로 걷어도 전 스위트가 초록이었다).
 """
 
+from uuid import UUID
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -18,14 +20,20 @@ from app.core.domain.models.feedback.enums import FeedbackType
 
 FEEDBACK_ID = "019700aa-0000-7000-8000-000000000011"
 CREATED_AT = "2026-06-07T12:00:00+00:00"
+ZONE_ID = "019700aa-0000-7000-8000-000000000022"
 
 
 class FakeCreateFeedbackUsecase:
     def __init__(self):
         self.calls = []
 
-    def execute(self, session: MobileSession, feedback_type: FeedbackType) -> FeedbackReceiptResult:
-        self.calls.append({"session": session, "feedback_type": feedback_type})
+    def execute(
+        self,
+        session: MobileSession,
+        feedback_type: FeedbackType,
+        zone_id: UUID | None = None,
+    ) -> FeedbackReceiptResult:
+        self.calls.append({"session": session, "feedback_type": feedback_type, "zone_id": zone_id})
         return FeedbackReceiptResult(feedback_id=FEEDBACK_ID, created_at=CREATED_AT)
 
 
@@ -97,6 +105,49 @@ def test_the_stored_word_is_also_accepted():
 
     assert response.status_code == 200
     assert usecase.calls[0]["feedback_type"] is FeedbackType.TOO_HOT
+
+
+def test_a_zone_is_optional_and_arrives_as_none_when_omitted():
+    """`zone_id` 를 안 실어도 받는다 — 앱과 lockstep 이 아니다(미결 Q3).
+
+    필수로 바뀌면 여기가 먼저 빨개진다. 그날 이후 구버전 앱의 피드백이 전부 422 가 되는
+    변경이라, 그 신호가 이 자리에 있어야 한다.
+    """
+    usecase = FakeCreateFeedbackUsecase()
+
+    response = build_test_client(usecase).post("/api/v1/mobile/feedback", json={"type": "hot"})
+
+    assert response.status_code == 200
+    assert usecase.calls[0]["zone_id"] is None
+
+
+def test_a_sent_zone_reaches_the_usecase_as_a_uuid():
+    """실어 보낸 존은 문자열이 아니라 `UUID` 로 세워져 닿는다 — 채널이 앞에서 판다."""
+    usecase = FakeCreateFeedbackUsecase()
+
+    response = build_test_client(usecase).post(
+        "/api/v1/mobile/feedback", json={"type": "hot", "zone_id": ZONE_ID}
+    )
+
+    assert response.status_code == 200
+    assert usecase.calls[0]["zone_id"] == UUID(ZONE_ID)
+
+
+@pytest.mark.parametrize("sent", ["not-a-uuid", "", 1])
+def test_a_malformed_zone_is_refused_before_the_usecase(sent):
+    """uuid 가 아닌 존은 422 이고 유즈케이스는 **불리지도 않는다**.
+
+    매장 경계 판정(남의 매장 존)은 여기가 아니라 유즈케이스 자리다 — 그 판정에 세션이
+    필요한데 DTO 는 세션을 모른다. 여기서 거르는 것은 모양뿐이다.
+    """
+    usecase = FakeCreateFeedbackUsecase()
+
+    response = build_test_client(usecase).post(
+        "/api/v1/mobile/feedback", json={"type": "hot", "zone_id": sent}
+    )
+
+    assert response.status_code == 422
+    assert usecase.calls == []
 
 
 def test_client_sensor_fields_are_refused():

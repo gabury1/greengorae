@@ -6,7 +6,9 @@
 - **raw `text()` 가 없다.** 순수 CRUD·단건 SELECT 는 물론 배정 갱신까지 `orm/*` 매핑
   (`__table__`)에 SQLAlchemy Core 표현식을 얹어 짠다.
 - **`delete`·`replace_aircons` 가 남의 테이블을 만진다.** `AirconRow` 의 `zone_id` 를 자기
-  트랜잭션 안에서 함께 쓴다. 저장소 교차는 아니다 — import-linter 독립성 계약의 노드는
+  트랜잭션 안에서 함께 쓰고, `delete` 는 `ComfortFeedbackRow.zone_id` 도 같은 자리에서
+  푼다(20260814_0002 로 존을 가리키는 참조가 둘이 됐다). 저장소 교차는 아니다 —
+  import-linter 독립성 계약의 노드는
   `postgres_*_repository` 모듈이고 `orm/*` 은 공유 헬퍼라 빠져 있다(선례:
   `postgres_node_repository` 의 `HubRow` 읽기, `postgres_aircon_repository` 의 `NodeRow`
   쓰기). 자리 근거는 포트 docstring 의 "왜 원자 슬롯인가"다.
@@ -49,6 +51,7 @@ from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.adapters.outbound.persistence.orm.device import AirconRow
+from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedbackRow
 from app.core.adapters.outbound.persistence.orm.zone import ZoneRow
 from app.core.adapters.outbound.persistence.support.zone_row_converters import to_zone
 from app.core.adapters.outbound.persistence.write_tx import write_tx
@@ -215,17 +218,23 @@ class PostgresZoneRepository(ZoneRepository):
             `replace_aircons` 는 서로 줄을 서고, `AirconRepository.delete`(aircons → nodes)와
             AB-BA 가 되지 않는다. **이 순서를 뒤집지 마라** — 락이 배정 해제보다 먼저여야
             아래 FK 500 이 안 난다.
-        (3) 해제 → 삭제(FK 의존 순서). `fk_aircons_zone_id_zones` 가 NO ACTION 이라 배정이
+        (3) 해제 → 삭제(FK 의존 순서). `fk_aircons_zone_id_zones` 와
+            `fk_comfort_feedback_zone_id_zones` 가 둘 다 NO ACTION 이라, 참조가 하나라도
             남은 채로 DELETE 를 내면 IntegrityError 다.
 
+        **피드백 귀속은 푸는 것이지 지우는 것이 아니다.** 존이 사라져도 그 반응은 원장에
+        남는다 — `comfort_feedback.store_id` 가 매장 귀속을 계속 지므로 행이 미아가 되지
+        않고, 손님이 실제로 낸 반응을 관리자의 존 정리가 지워 버리면 그게 더 큰 사고다.
+        그래서 `zone_id` 만 NULL 로 되돌린다.
+
         NOTE **이 해제 목록이 완전한지는 여기 산문으로 지킬 수 없다.** 존을 참조하는 FK 가
-        늘면(피드백 귀속 `comfort_feedback.zone_id` 가 예정돼 있다) 그때 이 슬롯이 함께
-        안 바뀌는 것이 실패 지점이다. 재는 명령은 포트 docstring 에 있고(`\\d zones` 의
-        'Referenced by' 절), 지켜야 하는 것은 **그 출력과 아래 발행되는 문장 목록이 짝을
-        이루느냐**다.
+        또 늘면 그때 이 슬롯이 함께 안 바뀌는 것이 실패 지점이다. 재는 명령은 포트
+        docstring 에 있고(`\\d zones` 의 'Referenced by' 절), 지켜야 하는 것은 **그 출력과
+        아래 발행되는 문장 목록이 짝을 이루느냐**다.
         """
         zones = ZoneRow.__table__
         aircons = AirconRow.__table__
+        comfort_feedback = ComfortFeedbackRow.__table__
         with write_tx(self.session_factory) as session:
             # (1) 경계 술어를 락 술어에 함께 건다 — 0행이면 여기서 끝난다(타 매장 부재).
             #     이 락이 잡히기 전에는 아래 어떤 문장도 발행되지 않는다.
@@ -250,7 +259,20 @@ class PostgresZoneRepository(ZoneRepository):
                 .where(aircons.c.zone_id == zone_id, aircons.c.store_id == store_id)
                 .values(zone_id=None)
             )
-            # (3) 삭제 문장에도 매장 술어를 함께 건다. (1)의 락 술어와 같아서 오늘은 결과가
+            # (3) 피드백 귀속 해제. 두 번째 참조라 이것도 안 풀면 아래 DELETE 가 FK 로
+            #     막힌다(20260814_0002). 행을 지우지 않고 `zone_id` 만 되돌리는 근거는
+            #     docstring 에 있다 — 매장 귀속은 `store_id` 가 계속 진다.
+            #     `created_at` 은 안 건드린다: DB 시계를 유지해야 하는 컬럼이고, 그 값이
+            #     움직이면 자동제어 중지 창 판정과 이벤트 피드 커서가 함께 흔들린다.
+            session.execute(
+                update(comfort_feedback)
+                .where(
+                    comfort_feedback.c.zone_id == zone_id,
+                    comfort_feedback.c.store_id == store_id,
+                )
+                .values(zone_id=None)
+            )
+            # (4) 삭제 문장에도 매장 술어를 함께 건다. (1)의 락 술어와 같아서 오늘은 결과가
             #     달라질 수 없지만, 두 술어 중 한쪽만 손대는 것이 실제로 일어나는 변경이다.
             session.execute(delete(zones).where(zones.c.id == zone_id, zones.c.store_id == store_id))
         return True

@@ -74,7 +74,8 @@ def create_mobile_feedback(
     session: MobileSession = Depends(get_current_session),
     usecase: CreateFeedbackUsecase = Depends(get_create_feedback_usecase),
 ):
-    return success(usecase.execute(session, request.type))
+    # zone_id 는 선택이다 — 앱이 안 실으면 None 이 그대로 내려가 존 없이 접수된다.
+    return success(usecase.execute(session, request.type, request.zone_id))
 
 
 @mobile_router.get("/recent-events", response_model=SuccessResponse[RecentEventsPageResult])

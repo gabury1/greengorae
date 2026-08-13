@@ -531,7 +531,9 @@ def build_app_container(settings: Settings) -> AppContainer:
             store_queries,
             insights_queries,
         ),
-        create_feedback_usecase=CreateFeedbackUsecase(feedback_repository),
+        # 존 저장소를 함께 받는다 — 앱이 실어 보낸 `zone_id` 가 이 매장 것인지 묻는 R
+        # 슬롯 하나만 쓴다(귀속을 저장하기 전의 경계 확인).
+        create_feedback_usecase=CreateFeedbackUsecase(feedback_repository, zone_repo),
         get_recent_events_usecase=GetRecentEventsUsecase(feedback_queries),
         get_mobile_settings_usecase=GetStoreSettingsUsecase(store_queries),
         update_mobile_business_hours_usecase=UpdateStoreBusinessHoursUsecase(store_repo),

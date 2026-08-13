@@ -50,6 +50,8 @@ NODE_QUIET_ID = UUID("019702bb-0000-7000-8000-0000000000e3")
 OTHER_NODE_ID = UUID("019702bb-0000-7000-8000-0000000000e4")
 POLICY_ID = UUID("019702bb-0000-7000-8000-0000000000f1")
 
+ZONE_ID = UUID("019702bb-0000-7000-8000-0000000000f2")  # 피드백 귀속 대상(본 매장)
+
 AIRCON_SENSED_NAME = "S43 홀"
 AIRCON_SENSED_LOCATION = "1층 홀 입구"
 
@@ -105,6 +107,17 @@ def _seed_base(engine) -> None:
                 """
             ),
             {"id": str(POLICY_ID), "store_id": str(STORE_ID)},
+        )
+        # 피드백이 매달릴 공간. FK(`fk_comfort_feedback_zone_id_zones`)가 실재하는 존만
+        # 받으므로, 왕복 테스트가 값을 넣으려면 이 행이 먼저 있어야 한다.
+        conn.execute(
+            text(
+                """
+                insert into zones (id, store_id, name, status)
+                values (:id, :store_id, 'S43 라운지', 'ACTIVE')
+                """
+            ),
+            {"id": str(ZONE_ID), "store_id": str(STORE_ID)},
         )
         for hub_id, store_id in ((HUB_ID, STORE_ID), (OTHER_HUB_ID, OTHER_STORE_ID)):
             # 물건이 먼저다 — 대장(`devices`)에 없는 MAC 은 배치 줄을 못 만든다(20260813_0001).
@@ -228,6 +241,11 @@ def _cleanup(engine) -> None:
             text("delete from aircons where store_id = any(cast(:ids as uuid[]))"),
             {"ids": store_ids},
         )
+        # 존은 그것을 가리키던 것들(피드백·에어컨)이 사라진 뒤에 지운다 — FK 방향이 그렇다.
+        conn.execute(
+            text("delete from zones where store_id = any(cast(:ids as uuid[]))"),
+            {"ids": store_ids},
+        )
         conn.execute(text("delete from members where id = :id"), {"id": str(MEMBER_ID)})
         conn.execute(
             text("delete from stores where id = any(cast(:ids as uuid[]))"),
@@ -344,6 +362,7 @@ def _record_feedback(
     feedback_type: FeedbackType = FeedbackType.TOO_HOT,
     *,
     now: datetime | None = None,
+    zone_id: UUID | None = None,
 ) -> ComfortFeedback:
     """포트 입력 엔티티 — 생성 정본은 이 팩토리 하나다(식별자·어휘가 여기서 온다)."""
     return ComfortFeedback.record(
@@ -351,6 +370,7 @@ def _record_feedback(
         member_id=MEMBER_ID,
         feedback_type=feedback_type,
         now=now or datetime.now(timezone.utc),
+        zone_id=zone_id,
     )
 
 
@@ -362,7 +382,7 @@ def test_create_feedback_row_survives_session_close(engine):
     Session.close()의 암묵 rollback으로 INSERT가 사라지는데, 반환값은 그대로라
     호출부(POST /api/v1/mobile/feedback)는 201을 낸다. 되읽기만이 그 차이를 본다.
     """
-    recorded = _record_feedback()
+    recorded = _record_feedback(zone_id=ZONE_ID)
     write_engine = _make_engine()
     try:
         repo = PostgresFeedbackRepository(sessionmaker(write_engine))
@@ -373,6 +393,7 @@ def test_create_feedback_row_survives_session_close(engine):
     assert feedback.id == recorded.id  # 식별자는 엔티티가 들고 온다(어댑터가 안 만든다)
     assert feedback.store_id == STORE_ID
     assert feedback.member_id == MEMBER_ID
+    assert feedback.zone_id == ZONE_ID
     assert feedback.feedback_type == "TOO_HOT"
 
     with engine.connect() as conn:  # 시드용 엔진 — 쓰기 세션과 별개 커넥션 풀
@@ -380,7 +401,7 @@ def test_create_feedback_row_survives_session_close(engine):
             conn.execute(
                 text(
                     """
-                    select store_id, member_id, feedback_type, created_at
+                    select store_id, member_id, zone_id, feedback_type, created_at
                     from comfort_feedback
                     where id = :id
                     """
@@ -394,8 +415,26 @@ def test_create_feedback_row_survives_session_close(engine):
     assert persisted is not None
     assert persisted["store_id"] == STORE_ID
     assert persisted["member_id"] == MEMBER_ID
+    assert persisted["zone_id"] == ZONE_ID
     assert persisted["feedback_type"] == "TOO_HOT"
     assert persisted["created_at"] == feedback.created_at
+
+
+def test_create_feedback_without_a_zone_stores_null(engine):
+    """존을 안 실은 피드백은 `zone_id` NULL 로 들어간다 — 그것이 오늘의 정상이다.
+
+    컬럼이 NOT NULL 로 바뀌면 여기가 `IntegrityError` 로 빨개진다. 그날 이후 존을 안 만든
+    매장에서는 피드백 접수 자체가 막히므로, 그 변경의 신호가 이 자리에 있어야 한다.
+    """
+    feedback = PostgresFeedbackRepository(sessionmaker(engine)).create(_record_feedback())
+
+    assert feedback.zone_id is None
+    with engine.connect() as conn:
+        persisted = conn.execute(
+            text("select zone_id from comfort_feedback where id = :id"),
+            {"id": str(feedback.id)},
+        ).scalar_one_or_none()
+    assert persisted is None
 
 
 def test_comfort_feedback_entity_rejects_unknown_type_before_the_db_sees_it():

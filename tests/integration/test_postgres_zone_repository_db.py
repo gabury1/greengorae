@@ -29,6 +29,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
+from uuid6 import uuid7
 
 from app.core.adapters.outbound.persistence.queries.postgres_zone_queries import PostgresZoneQueries
 from app.core.adapters.outbound.persistence.repositories.postgres_zone_repository import (
@@ -47,6 +48,9 @@ OTHER_STORE_ID = UUID("019701ce-0000-7000-8000-000000000a02")
 AIRCON_1 = UUID("019701ce-0000-7000-8000-000000000b01")
 AIRCON_2 = UUID("019701ce-0000-7000-8000-000000000b02")
 AIRCON_OTHER = UUID("019701ce-0000-7000-8000-000000000b03")
+# 피드백은 로그인한 매장 회원이 낸다(`comfort_feedback.member_id` NOT NULL) — 존 삭제가
+# 그 귀속을 어떻게 다루는지 재려면 회원 한 명이 실재해야 한다.
+MEMBER_ID = UUID("019701ce-0000-7000-8000-000000000c01")
 
 # 앱 시계가 실제로 저장되는지 보려면 **DB 시계와 확실히 다른 값**이어야 한다.
 # `server_default now()` 가 메운 값과 우연히 같아 보이는 일이 없게 과거로 못박는다.
@@ -68,6 +72,10 @@ def _cleanup(engine) -> None:
         # 자식 → 부모 순서다(FK 방향이 그렇다). 앞선 실패가 남긴 잔재 위에서도 픽스처가
         # 서야 하므로 존재 여부를 안 묻고 지운다.
         conn.execute(
+            text("delete from comfort_feedback where store_id = any(:ids)"),
+            {"ids": [str(STORE_ID), str(OTHER_STORE_ID)]},
+        )
+        conn.execute(
             text("delete from aircons where store_id = any(:ids)"),
             {"ids": [str(STORE_ID), str(OTHER_STORE_ID)]},
         )
@@ -75,6 +83,7 @@ def _cleanup(engine) -> None:
             text("delete from zones where store_id = any(:ids)"),
             {"ids": [str(STORE_ID), str(OTHER_STORE_ID)]},
         )
+        conn.execute(text("delete from members where id = :id"), {"id": str(MEMBER_ID)})
         conn.execute(
             text("delete from stores where id = any(:ids)"),
             {"ids": [str(STORE_ID), str(OTHER_STORE_ID)]},
@@ -107,6 +116,15 @@ def _seed(engine) -> None:
                 ),
                 {"id": str(aircon_id), "store_id": str(store_id), "name": name},
             )
+        conn.execute(
+            text(
+                """
+                insert into members (id, email, name, oauth_provider, oauth_subject)
+                values (:id, 'zone-it@test.local', '존 IT 회원', 'google', :subject)
+                """
+            ),
+            {"id": str(MEMBER_ID), "subject": f"zone-it-{MEMBER_ID}"},
+        )
 
 
 def _repo(engine) -> PostgresZoneRepository:
@@ -344,6 +362,58 @@ def test_delete_releases_the_assignment_first(engine):
     # 에어컨 행은 남는다 — 존이 사라져도 장비는 매장에 있다.
     assert _zone_id_of(engine, AIRCON_1) is None
     assert _zone_id_of(engine, AIRCON_2) is None
+
+
+def _record_feedback(engine, zone_id: UUID | None) -> UUID:
+    """그 존에 매달린 피드백 한 줄을 심고 id 를 돌려준다(어댑터를 안 거친다)."""
+    feedback_id = uuid7()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into comfort_feedback (id, store_id, member_id, zone_id, feedback_type)
+                values (:id, :store_id, :member_id, :zone_id, 'TOO_HOT')
+                """
+            ),
+            {
+                "id": str(feedback_id),
+                "store_id": str(STORE_ID),
+                "member_id": str(MEMBER_ID),
+                "zone_id": str(zone_id) if zone_id else None,
+            },
+        )
+    return feedback_id
+
+
+def _feedback_zone_of(engine, feedback_id: UUID):
+    with engine.connect() as conn:
+        return conn.execute(
+            text("select zone_id from comfort_feedback where id = :id"), {"id": str(feedback_id)}
+        ).scalar()
+
+
+def test_delete_releases_the_feedback_attribution_and_keeps_the_row(engine):
+    """`fk_comfort_feedback_zone_id_zones` 도 NO ACTION 이다 — 안 풀면 여기가 IntegrityError 다.
+
+    그리고 푸는 방식이 **삭제가 아니라 해제**여야 한다. 손님이 실제로 낸 반응을 관리자의
+    존 정리가 지워 버리면 원장에 구멍이 나고, 매장 축으로 읽는 두 경로(자동제어 중지 창
+    판정 · 최근 이벤트 피드)가 조용히 짧아진다. 매장 귀속은 `store_id` 가 계속 진다.
+    """
+    repo = _repo(engine)
+    zone = repo.create(_zone(name="라운지"))
+    attached = _record_feedback(engine, zone.id)
+    unattached = _record_feedback(engine, None)
+
+    assert repo.delete(store_id=STORE_ID, zone_id=zone.id) is True
+
+    assert _feedback_zone_of(engine, attached) is None  # 귀속만 풀렸다
+    assert _feedback_zone_of(engine, unattached) is None  # 원래 없던 것은 그대로
+    with engine.connect() as conn:
+        surviving = conn.execute(
+            text("select count(*) from comfort_feedback where store_id = :id"),
+            {"id": str(STORE_ID)},
+        ).scalar_one()
+    assert surviving == 2  # 행은 둘 다 남는다 — 지우지 않는다
 
 
 def test_delete_does_not_cross_the_store_boundary(engine):
