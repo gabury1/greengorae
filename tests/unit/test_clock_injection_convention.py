@@ -178,6 +178,11 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
         "app/core/adapters/outbound/persistence/repositories/postgres_aircon_repository.py"
         "::PostgresAirconRepository.update": "운영",
         "app/core/adapters/outbound/persistence/dev_seed.py::ensure_dev_mobile_test_data": "dev 전용",
+        # NOTE **타임스탬프를 안 쓴다.** 검출기가 `update aircons` 를 보고 잡은 자리다.
+        # 없던 `zone_id` 칸이 생겨 채워진 것이지 그 에어컨이 바뀐 것이 아니라 `updated_at`
+        # 을 일부러 안 건드린다 — 움직이면 "언제 바뀐 에어컨인가"가 흐려진다
+        # (`20260804_0001` 이 `members` 에서 같은 근거로 같은 선택을 했다).
+        "migrations/versions/20260814_0001_add_zones.py": "비-Python",
     },
     # 2026-08-01 #5(RefreshToken) 전환이 들여왔다.
     # 여기 들어온 이유는 위 두 테이블과 같다 — 규약 §4 (c)("같은 컬럼을 다른 쓰기

@@ -127,6 +127,7 @@ def to_aircon(row: RowMapping) -> Aircon:
     return Aircon(
         id=row["id"],
         store_id=row["store_id"],
+        zone_id=row["zone_id"],
         name=row["name"],
         brand=row["brand"],
         protocol=row["protocol"],

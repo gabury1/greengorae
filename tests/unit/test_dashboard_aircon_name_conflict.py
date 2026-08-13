@@ -75,6 +75,7 @@ class FakeUniqueAirconSession:
                 row={
                     "id": uuid4(),
                     "store_id": params["store_id"],
+                    "zone_id": params["zone_id"],
                     "name": params["name"],
                     "brand": params["brand"],
                     "protocol": params["protocol"],

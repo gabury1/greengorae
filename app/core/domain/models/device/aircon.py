@@ -57,6 +57,14 @@ class Aircon(BaseModel):
 
     id: UUID
     store_id: UUID
+    # 소속 존. 미배정이 `None` 이고 그것이 기본이다 — 존은 매장이 나중에 여는 개념이라
+    # 에어컨이 먼저 존재하고 배정이 뒤따른다(`aircons.zone_id` nullable, 20260814_0001).
+    #
+    # **이 필드를 바꾸는 메서드가 없는 것이 의도다.** 배정은 존 쪽의 관심사고 여러 대를
+    # 한 번에 갈아끼우므로(지우고 넣는 두 문장 사이가 창이다) 저장소의 원자 슬롯이 진다.
+    # 에어컨 한 대의 통짜 UPDATE 는 이 값을 **읽은 그대로 되쓴다** — 그래야 저장이 조용히
+    # 유실되지 않는다(`postgres_aircon_repository.update` 의 (4) 주석).
+    zone_id: Optional[UUID] = None
     name: str
     brand: str
     # `AirconProtocol` 이 아니라 `str` 이다 — 목록 밖 값(`TCL112AC123231312123`)이 실제로

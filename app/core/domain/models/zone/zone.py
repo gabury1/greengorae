@@ -56,7 +56,7 @@ class Zone(BaseModel):
         만드는 경로에 따라 다른 글자로 저장돼 중복 판정이 갈린다.
 
         매장 실재·이름 충돌은 묻지 않는다 — 조회가 필요하거나 여러 행에 걸친다
-        (`Aircon.register` 와 같은 경계). 이름 충돌은 저장 제약 `uq_zones_store_name`
+        (`Aircon.register` 와 같은 경계). 이름 충돌은 저장 제약 `uq_zones_store_id_name`
         (`lower(name)` · `ACTIVE` 만)과 도메인 서비스가 함께 진다.
 
         Args:

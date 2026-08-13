@@ -206,6 +206,8 @@ def _row(aircon_id, store_id, **overrides):
     row = {
         "id": aircon_id,
         "store_id": store_id,
+        # 미배정 — 이 슬롯은 존을 안 바꾸고 읽은 값을 그대로 되쓴다.
+        "zone_id": None,
         "name": "홀",
         "brand": "WINIA",
         "protocol": "TCL112AC",
@@ -291,6 +293,7 @@ class TestPostgresUpdateAirconLocking:
         update_sql, update_params = factory.executed[1]
         assert "UPDATE aircons SET" in update_sql
         for column in (
+            "zone_id",
             "name",
             "brand",
             "protocol",

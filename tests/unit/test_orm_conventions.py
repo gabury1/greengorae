@@ -1428,6 +1428,10 @@ _CONDITIONAL_UNIQUE_INDEXES: frozenset[str] = frozenset(
         # WHERE hub_id IS NOT NULL / node_id IS NOT NULL → 반대편 종류의 행이 여럿.
         "uq_work_order_devices_hub",
         "uq_work_order_devices_node",
+        # WHERE status = 'ACTIVE' → 접힌(INACTIVE) 존은 같은 (store_id, lower(name)) 로
+        # 여럿이다. 이름 재사용을 열어 둔 대가이며, 그래서 이 키로 `find_by` 를 열면
+        # "그 매장의 그 이름 존" 이 단건이라는 주장이 거짓이 된다.
+        "uq_zones_store_id_name",
     }
 )
 

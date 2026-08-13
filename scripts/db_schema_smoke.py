@@ -15,6 +15,7 @@ EXPECTED_TABLES = {
     "members",
     "stores",
     "aircons",
+    "zones",
     "devices",
     "hubs",
     "nodes",
@@ -33,6 +34,14 @@ EXPECTED_RUNTIME_TABLES = {
 
 EXPECTED_INDEXES = {
     "nodes": {"uq_nodes_active_aircon_type"},
+    "zones": {
+        # 매장 안에서 존 이름은 하나 — `lower(name)` 부분 UNIQUE(ACTIVE 만). 이게 없으면
+        # 같은 이름 존이 둘 생기고 사람이 어느 쪽을 제어했는지 못 가른다.
+        "uq_zones_store_id_name",
+        "ix_zones_store_id",
+    },
+    # 존 하나를 소속 에어컨으로 펼치는 경로. FK 인덱스는 Postgres 가 자동 생성하지 않는다.
+    "aircons": {"ix_aircons_zone"},
     "devices": {
         # 지금 값이 없는 칸이지만 UNIQUE 는 건다 — 대장의 시리얼은 물건마다 하나다.
         "uq_devices_serial_no",
@@ -89,6 +98,17 @@ EXPECTED_NULLABILITY = {
     # 상수 생성 컬럼(`'HUB'`). NOT NULL 이 풀리면 복합 FK 가 NULL 행을 통과시켜
     # "한 MAC 이 hubs·nodes 양쪽에 앉는 것"을 막던 장치가 조용히 열린다.
     ("hubs", "device_kind"): False,
+    # 존은 여섯 칸을 전부 못박는다. `name`·`status` 가 NULL 이 되면 부분 UNIQUE 의
+    # `lower(name)` 과 CHECK 의 `status IN (...)` 이 둘 다 조용히 통과한다(NULL 은
+    # 어느 술어도 참으로 만들지 않는다) — 이름 없는 존·어휘 밖 존이 앉는다.
+    ("zones", "id"): False,
+    ("zones", "store_id"): False,
+    ("zones", "name"): False,
+    ("zones", "status"): False,
+    ("zones", "created_at"): False,
+    ("zones", "updated_at"): False,
+    # 미배정이 NULL 이다 — NOT NULL 이 되면 존을 안 만든 매장은 에어컨 등록 자체가 막힌다.
+    ("aircons", "zone_id"): True,
     ("nodes", "name"): True,
     ("store_invitations", "created_by_member_id"): True,
     ("members", "withdrawn_at"): True,
