@@ -284,12 +284,13 @@ class TestAbsenceIsAValueNotAnException:
             "`code` 에 매장·장비 어휘가 실려 나간다"
         )
 
-        class _MissingZone:
-            def get_detail(self, store_id, zone_id):
+        # 창구가 조회 포트를 직접 받으므로 대역도 그 포트 슬롯 이름을 쓴다.
+        class _MissingZoneQueries:
+            def find_zone_with_aircons(self, store_id, zone_id):
                 return None
 
         with pytest.raises(error_module.AppException) as raised:
-            GetZoneDetailUsecase(_MissingZone()).execute(STORE_ID, ZONE_ID)
+            GetZoneDetailUsecase(_MissingZoneQueries()).execute(STORE_ID, ZONE_ID)
         assert raised.value.error_code is error_module.ZoneErrorCode.ZONE_NOT_FOUND
 
 

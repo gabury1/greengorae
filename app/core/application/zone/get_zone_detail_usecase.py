@@ -18,14 +18,16 @@ from uuid import UUID
 
 from app.common.error import AppException, ZoneErrorCode
 from app.core.application.zone.result.zone_detail_result import ZoneDetailResult
-from app.core.domain.services.zone.zone_service import ZoneService
+from app.core.ports.queries.zone_queries import ZoneQueries
 
 
 class GetZoneDetailUsecase:
     """존 하나와 거기 배정된 에어컨을 화면 모양으로 낸다."""
 
-    def __init__(self, zone_service: ZoneService):
-        self.zone_service = zone_service
+    def __init__(self, zone_queries: ZoneQueries):
+        # 조회 포트를 직접 받는다 — 얹을 판정이 없어 도메인 서비스를 지나지 않는다
+        # (`ZoneService` 모듈 docstring).
+        self.zone_queries = zone_queries
 
     def execute(self, store_id: UUID, zone_id: UUID) -> ZoneDetailResult:
         """존 하나를 배정 에어컨과 함께 낸다.
@@ -47,7 +49,7 @@ class GetZoneDetailUsecase:
         """
 
         # 1 매장 경계 안에서 존과 배정 에어컨을 조회한다.
-        view = self.zone_service.get_detail(store_id, zone_id)
+        view = self.zone_queries.find_zone_with_aircons(store_id, zone_id)
 
         # 2 부재를 어휘로 옮긴다.
         if view is None:

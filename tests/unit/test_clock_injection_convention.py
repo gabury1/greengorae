@@ -190,8 +190,8 @@ _TIMESTAMP_WRITERS: dict[str, dict[str, str]] = {
         # 컬럼을 `PostgresAirconRepository.update` 가 엔티티 값(앱 시계)으로 쓰므로 찍는
         # 순간 **한 컬럼이 두 시계로 갈린다**. 바로 위 마이그레이션이 같은 칸을 채우면서
         # 같은 선택을 했다.
-        # 범주가 `dead` 가 아닌 이유: 호출자가 있다(`ZoneService.delete` ·
-        # `ZoneService.replace_aircons`). 창구가 아직 없을 뿐이고, `dead` 로 적으면
+        # 범주가 `dead` 가 아닌 이유: 창구가 그 슬롯을 직접 부른다
+        # (`DeleteZoneUsecase` · `AssignAirconsToZoneUsecase`). `dead` 로 적으면
         # `test_dead_timestamp_writers_are_still_dead` 가 그 호출을 보고 빨개진다.
         "app/core/adapters/outbound/persistence/repositories/postgres_zone_repository.py"
         "::PostgresZoneRepository.delete": "운영",

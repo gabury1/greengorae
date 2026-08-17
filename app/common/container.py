@@ -400,13 +400,14 @@ def build_app_container(settings: Settings) -> AppContainer:
         telemetry_repository=telemetry_repository, device_assignment=device_assignment
     )
     aircon_service = AirconService(aircon_repo, device_queries, store_queries)
-    # 존(매장 안의 한 공간) 갈래. 정본과 조회가 파일 단위로 갈려 있어 서비스가 둘을 따로
-    # 받는다 — 같은 어댑터가 둘 다 만족하지 않는다(독립성 계약).
+    # 존(매장 안의 한 공간) 갈래. 정본과 조회가 파일 단위로 갈려 있다 — 같은 어댑터가 둘 다
+    # 만족하지 않는다(독립성 계약).
     zone_repo = PostgresZoneRepository(session_factory)
     zone_queries = PostgresZoneQueries(session_factory)
     # 저장소·도메인 서비스는 `AppContainer` 필드가 아니다 — 지역변수로만 살고 유즈케이스에
-    # 주입된 뒤 사라진다(`device_repo` 주석과 같은 자리). 존 창구 여섯이 이 서비스를 받는다.
-    zone_service = ZoneService(zone_repo, zone_queries, store_queries)
+    # 주입된 뒤 사라진다(`device_repo` 주석과 같은 자리). 이 서비스를 받는 창구는 둘뿐이다
+    # (생성·수정) — 나머지는 포트를 직접 받는다(`ZoneService` 모듈 docstring).
+    zone_service = ZoneService(zone_repo, store_queries)
     node_service = NodeService(node_repo, aircon_repo, hub_repo)
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
     # `node_repo`·`unit_of_work` 는 해제(unassign)가 쓴다 — 소속 해제(hubs 1행)와
@@ -597,14 +598,16 @@ def build_app_container(settings: Settings) -> AppContainer:
         delete_aircon_usecase=DeleteAirconUsecase(aircon_service),
         pair_nodes_with_aircon_usecase=PairNodesWithAirconUsecase(node_service),
         unpair_node_from_aircon_usecase=UnpairNodeFromAirconUsecase(node_service),
-        # 존 창구 여섯 — 전부 같은 도메인 서비스를 받는다. 쓰기 셋만 시계를 받고(기본값
-        # `utc_now`), 읽기 둘과 배정은 시각을 안 쓴다.
+        # 존 창구 여섯 — **받는 것이 창구마다 다르다.** 도메인 서비스는 판정이 있는 둘만
+        # 받고(생성의 매장 실재 확인 · 수정의 이름 충돌), 나머지는 그 판정이 없어 포트를
+        # 직접 받는다(`ZoneService` 모듈 docstring). 쓰기 둘만 시계를 받고(기본값
+        # `utc_now`), 읽기 둘과 삭제·배정은 시각을 안 쓴다.
         create_zone_usecase=CreateZoneUsecase(zone_service),
-        list_zones_usecase=ListZonesUsecase(zone_service),
-        get_zone_detail_usecase=GetZoneDetailUsecase(zone_service),
-        update_zone_usecase=UpdateZoneUsecase(zone_service),
-        delete_zone_usecase=DeleteZoneUsecase(zone_service),
-        assign_aircons_to_zone_usecase=AssignAirconsToZoneUsecase(zone_service),
+        list_zones_usecase=ListZonesUsecase(zone_queries),
+        get_zone_detail_usecase=GetZoneDetailUsecase(zone_queries),
+        update_zone_usecase=UpdateZoneUsecase(zone_service, zone_repo, zone_queries),
+        delete_zone_usecase=DeleteZoneUsecase(zone_repo),
+        assign_aircons_to_zone_usecase=AssignAirconsToZoneUsecase(zone_repo, zone_queries),
         list_hubs_usecase=ListHubsUsecase(hub_service),
         assign_hub_usecase=AssignHubUsecase(hub_service),
         get_hub_detail_usecase=GetHubDetailUsecase(hub_service),

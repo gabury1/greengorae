@@ -1,27 +1,35 @@
-"""domain · Service — 존을 매장에 세우고 매장 경계 안에서만 만지게 가른다.
+"""domain · Service — 존을 세울 때의 상위 판정만 진다.
 
-존 생성·수정·삭제·조회의 상위 존재조건을 판정하고, 통과한 것만 저장소 포트로 내린다.
-매장 존재 판정은 존을 아직 세우기 전이라 붙일 인스턴스가 없고, 수정·삭제의 매장 경계
-판정은 저장소의 잠그는 문장 안에서 다시 걸리므로, 어느 한 엔티티에도 담기지 않는다
-(`AirconService` 와 같은 자리·같은 근거).
+남은 것은 **어느 한 `Zone` 인스턴스도 답할 수 없는 판정 둘**이다. 매장 실재는 존을 아직
+세우기 전이라 물어볼 인스턴스가 없고, 이름 충돌은 그 매장의 다른 존들을 함께 봐야 하는
+집합 판정이다. 통과한 것만 저장소 포트로 내린다.
 
 - create: 매장이 없으면 STORE_NOT_FOUND. 값 규칙은 걸지 않는다(`create` 본문 참조).
-- update / delete / replace_aircons: 매장 경계 술어가 저장소의 잠그는 SELECT 안에 있어
-  판정과 쓰기가 한 트랜잭션이다. 대상이 없거나 타 매장 것이면 저장소가 `None`/`False` 를
-  돌려준다 — 예외가 아니다.
-- get_detail / list_by_store: 조회 갈래를 그대로 흘린다 — 존재판정 없이 None·빈 목록.
+- is_name_taken: 저장 제약(`uq_zones_store_id_name`)과 같은 술어로 미리 묻는다. 판정이지
+  잠금이 아니다(`is_name_taken` docstring).
 
-**이 서비스는 존 실패를 예외로 말하지 않는다.** 오늘 여기서 나가는 유일한 `AppException` 은
-`StoreErrorCode.STORE_NOT_FOUND` 이고, 그것은 **매장** 도메인의 실패라 남의 어휘를 빌린 것이
-아니다(`AirconService.create` 가 같은 코드를 같은 자리에서 던진다). 존 자신의 실패
-— 없는 존, 이름 충돌 — 는 창구 슬라이스에서 `ZoneErrorCode` 가 설 때까지 **값**으로만
-말한다. 지금 남의 코드를 빌리면 응답 `code` 에 매장·장비 어휘가 실려 나가고, 그 다음
-사람은 그것이 임시였다는 사실을 못 읽는다(근거의 정본은 `domain/models/zone/zone.py`
-모듈 docstring).
+**수정·삭제·배정·조회는 여기를 지나지 않는다.** 그 다섯은 저장소·조회 포트를 한 줄로
+통과시키기만 했고, 이제 유즈케이스가 그 포트를 직접 받는다(`UpdateZoneUsecase` ·
+`DeleteZoneUsecase` · `AssignAirconsToZoneUsecase` · `GetZoneDetailUsecase` ·
+`ListZonesUsecase`). 얹을 판정이 없어서다 — 매장 경계 술어는 저장소의 잠그는 문장 안에
+있고 조회는 부재를 그대로 흘린다. 판정 없는 겹은 "여기가 판정하는 자리" 라고 거짓을 말하고,
+읽는 사람에게 슬롯 하나를 더 세게 한다.
+
+**형제 `AirconService` 와 모양이 갈린 자리다.** 저쪽은 아직 create·update·decommission·
+get_detail·list_by_store 다섯을 그대로 들고 있어 "에어컨 갈래의 창구 하나" 로 읽히지만,
+여기는 판정 둘만 남았다. 두 서비스가 여전히 같은 근거를 공유하는 것은 `create` 하나다 —
+매장 실재를 확인하고 없으면 `StoreErrorCode.STORE_NOT_FOUND` 를 던지는 그 자리.
+
+**존 자신의 실패는 여기서 예외가 되지 않는다.** 오늘 여기서 나가는 유일한 `AppException`
+은 `StoreErrorCode.STORE_NOT_FOUND` 이고, 그것은 **매장** 도메인의 실패라 남의 어휘를 빌린
+것이 아니다(`AirconService.create` 가 같은 코드를 같은 자리에서 던진다). 이름 충돌은
+`is_name_taken` 이 **값**으로 답하고, 그 값을 `ZoneErrorCode.ZONE_NAME_TAKEN` 으로 옮기는
+것은 창구(유즈케이스)의 일이다 — 도메인이 채널 어휘를 알지 않는다(근거의 정본은
+`domain/models/zone/zone.py` 모듈 docstring).
 
 주요 협력자
-- `ZoneRepository`(포트): 존 정본 C·R·U·D + 배정 갱신 원자.
-- `ZoneQueries`(조회 포트): 존+배정 에어컨을 조인한 투영(`ZoneWithAirconsView`).
+- `ZoneRepository`(포트): 존 정본. 여기서 쓰는 것은 두 슬롯이다 — `create`(저장)와
+  `find_all`(이름 충돌 판정의 재료).
 - `StoreQueries`(조회 포트): 매장 존재 확인(`exists`). 정본이 아니라 조회 갈래인 근거는
   `ports/queries/store_queries.py` 의 `exists` docstring — 존재 판정에 행 내용이 필요 없고,
   엔티티를 세우면 `create` 가 재구성 실패라는 새 실패 모드를 얻는다.
@@ -30,15 +38,12 @@
 """
 
 from datetime import datetime
-from typing import Callable, Optional, Sequence
 from uuid import UUID
 
 from app.common.error import AppException, StoreErrorCode
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.domain.models.zone.zone import Zone
-from app.core.ports.contracts.zone import ZoneWithAirconsView
 from app.core.ports.queries.store_queries import StoreQueries
-from app.core.ports.queries.zone_queries import ZoneQueries
 from app.core.ports.repositories.zone_repository import ZoneRepository
 
 
@@ -46,11 +51,9 @@ class ZoneService:
     def __init__(
         self,
         zone_repository: ZoneRepository,
-        zone_queries: ZoneQueries,
         store_queries: StoreQueries,
     ):
         self.zone_repository = zone_repository
-        self.zone_queries = zone_queries
         self.store_queries = store_queries
 
     def create(self, store_id: UUID, name: str, *, now: datetime) -> Zone:
@@ -104,37 +107,3 @@ class ZoneService:
             and zone.name.casefold() == cleaned
             for zone in self.zone_repository.find_all(store_id=store_id)
         )
-
-    def update(self, store_id: UUID, zone_id: UUID, mutate: Callable[[Zone], None]) -> Optional[Zone]:
-        # 여기서 사전 존재확인을 하지 않는다 — 매장 경계 술어가 저장소의 잠그는 SELECT
-        # 안에 있어 판정과 갱신이 한 트랜잭션에서 원자적으로 일어난다(TOCTOU 창 없음).
-        # 대상이 없거나 타 매장 것이면 저장소가 None 을 돌려준다.
-        return self.zone_repository.update(store_id=store_id, zone_id=zone_id, mutate=mutate)
-
-    def delete(self, store_id: UUID, zone_id: UUID) -> bool:
-        # update 와 같은 이유로 사전 존재확인을 하지 않는다 — 경계 술어가 잠그는 SELECT 와
-        # 삭제 문장 안에 있어, 경계 판정과 삭제가 한 트랜잭션에서 원자적으로 일어난다.
-        #
-        # 이름이 여기(도메인 사건)와 포트에서 같은 것은 이 자리에 별도 사건 어휘가 없어서다
-        # — 에어컨은 `decommission`(폐기)이라는 업무 어휘가 있어 갈렸지만, 존을 지우는 것은
-        # 그냥 지우는 것이다. 접기(`deactivate`)는 이것과 다른 동작이고 `update` 로 간다.
-        return self.zone_repository.delete(store_id=store_id, zone_id=zone_id)
-
-    def replace_aircons(
-        self, store_id: UUID, zone_id: UUID, aircon_ids: Sequence[UUID]
-    ) -> Optional[list[UUID]]:
-        """배정을 통째로 갈아끼운다. 존이 없거나 타 매장 것이면 None.
-
-        **남의 매장 에어컨을 여기서 거절하지 않는다.** 저장소가 매장 술어를 걸어 그 행을
-        아예 안 붙이고, 반환값(실제로 붙은 id 목록)과 요청의 차집합이 곧 그 목록이다.
-        400 으로 번역하는 것은 창구의 일이다 — 여기서 미리 조회해 거절하면 그 조회와 저장
-        사이가 또 창이고, 같은 판정을 두 곳에서 하게 된다.
-        """
-        return self.zone_repository.replace_aircons(store_id=store_id, zone_id=zone_id, aircon_ids=aircon_ids)
-
-    def get_detail(self, store_id: UUID, zone_id: UUID) -> Optional[ZoneWithAirconsView]:
-        # 조회는 예외 없이 None 패스스루 — 존재판정을 호출측(어댑터)에 위임.
-        return self.zone_queries.find_zone_with_aircons(store_id, zone_id)
-
-    def list_by_store(self, store_id: UUID) -> list[ZoneWithAirconsView]:
-        return self.zone_queries.find_zones_with_aircons(store_id)

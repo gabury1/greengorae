@@ -3,15 +3,16 @@
 from uuid import UUID
 
 from app.core.application.zone.result.zone_detail_result import ZoneDetailResult
-from app.core.domain.services.zone.zone_service import ZoneService
+from app.core.ports.queries.zone_queries import ZoneQueries
 
 
 class ListZonesUsecase:
     """한 매장의 존 전부를 각자의 배정 에어컨과 함께 화면 모양으로 낸다."""
 
-    def __init__(self, zone_service: ZoneService):
-        # 도메인 서비스를 주입받아 보관(직접 저장소를 만들지 않음) — 의존성 역전 유지.
-        self.zone_service = zone_service
+    def __init__(self, zone_queries: ZoneQueries):
+        # 조회 포트를 직접 받는다 — 얹을 판정이 없어 도메인 서비스를 지나지 않는다
+        # (`ZoneService` 모듈 docstring). 구현체는 배선이 정한다(의존성 역전 유지).
+        self.zone_queries = zone_queries
 
     def execute(self, store_id: UUID) -> list[ZoneDetailResult]:
         """매장의 존 전부를 각자의 배정 에어컨과 함께 화면 모양으로 낸다.
@@ -31,4 +32,4 @@ class ListZonesUsecase:
         Returns:
             존 상세의 목록. 정렬은 생성순이다(저장소가 정한다).
         """
-        return [ZoneDetailResult.of(view) for view in self.zone_service.list_by_store(store_id)]
+        return [ZoneDetailResult.of(view) for view in self.zone_queries.find_zones_with_aircons(store_id)]

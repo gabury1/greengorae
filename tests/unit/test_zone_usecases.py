@@ -93,10 +93,13 @@ def world(fake_zone_repo, fake_store_queries: FakeStoreQueries, store_id):
     fake_zone_repo.aircon_store[foreign.id] = other_store
 
     queries = FakeZoneQueries(fake_zone_repo, aircons)
-    service = ZoneService(fake_zone_repo, queries, fake_store_queries)
+    service = ZoneService(fake_zone_repo, fake_store_queries)
     own = [aircon_id for aircon_id, aircon in aircons.items() if aircon.store_id == store_id]
+    # 창구마다 받는 것이 다르다 — 판정이 있는 둘만 서비스를 받고, 나머지는 포트를 직접
+    # 받는다(`ZoneService` 모듈 docstring). 그래서 세 대역을 다 실어 보낸다.
     return {
         "service": service,
+        "queries": queries,
         "repo": fake_zone_repo,
         "aircons": aircons,
         "own_aircon_ids": sorted(own, key=str),
@@ -162,7 +165,7 @@ def test_대소문자만_다른_이름도_충돌로_본다(world, store_id):
 def test_접힌_존_이름은_재사용할_수_있다(world, store_id):
     """부분 UNIQUE 가 `ACTIVE` 만 보므로 선판정도 접힌 존을 안 센다."""
     zone = _open_zone(world, store_id)
-    UpdateZoneUsecase(world["service"], clock=lambda: LATER).execute(
+    UpdateZoneUsecase(world["service"], world["repo"], world["queries"], clock=lambda: LATER).execute(
         admin=ADMIN, store_id=store_id, zone_id=zone.id, status=ZoneStatus.INACTIVE
     )
 
@@ -194,24 +197,24 @@ def test_이름_충돌이면_감사가_안_남는다(world, store_id, caplog):
 
 def test_목록이_배정_에어컨까지_함께_낸다(world, store_id):
     zone = _open_zone(world, store_id)
-    AssignAirconsToZoneUsecase(world["service"]).execute(
+    AssignAirconsToZoneUsecase(world["repo"], world["queries"]).execute(
         admin=ADMIN, store_id=store_id, zone_id=zone.id, aircon_ids=world["own_aircon_ids"]
     )
 
-    listed = ListZonesUsecase(world["service"]).execute(store_id)
+    listed = ListZonesUsecase(world["queries"]).execute(store_id)
 
     assert len(listed) == 1
     assert [aircon.id for aircon in listed[0].aircons] == world["own_aircon_ids"]
 
 
 def test_존이_없는_매장은_빈_목록이다(world, store_id):
-    assert ListZonesUsecase(world["service"]).execute(store_id) == []
+    assert ListZonesUsecase(world["queries"]).execute(store_id) == []
 
 
 def test_상세가_배정_0대인_존도_낸다(world, store_id):
     zone = _open_zone(world, store_id)
 
-    detail = GetZoneDetailUsecase(world["service"]).execute(store_id, zone.id)
+    detail = GetZoneDetailUsecase(world["queries"]).execute(store_id, zone.id)
 
     assert detail.zone.id == zone.id
     assert detail.aircons == []
@@ -219,7 +222,7 @@ def test_상세가_배정_0대인_존도_낸다(world, store_id):
 
 def test_없는_존_상세는_404다(world, store_id):
     with pytest.raises(AppException) as raised:
-        GetZoneDetailUsecase(world["service"]).execute(store_id, uuid4())
+        GetZoneDetailUsecase(world["queries"]).execute(store_id, uuid4())
     assert raised.value.error_code is ZoneErrorCode.ZONE_NOT_FOUND
 
 
@@ -228,7 +231,7 @@ def test_남의_매장_존은_없는_것과_같다(world, store_id):
     zone = _open_zone(world, store_id)
 
     with pytest.raises(AppException) as raised:
-        GetZoneDetailUsecase(world["service"]).execute(uuid4(), zone.id)
+        GetZoneDetailUsecase(world["queries"]).execute(uuid4(), zone.id)
     assert raised.value.error_code is ZoneErrorCode.ZONE_NOT_FOUND
 
 
@@ -238,7 +241,7 @@ def test_남의_매장_존은_없는_것과_같다(world, store_id):
 
 
 def _update(world, store_id, zone_id, **sent):
-    return UpdateZoneUsecase(world["service"], clock=lambda: LATER).execute(
+    return UpdateZoneUsecase(world["service"], world["repo"], world["queries"], clock=lambda: LATER).execute(
         admin=ADMIN, store_id=store_id, zone_id=zone_id, **sent
     )
 
@@ -336,22 +339,22 @@ def test_없는_존_수정은_404다(world, store_id):
 
 def test_삭제가_배정까지_풀고_감사를_남긴다(world, store_id, caplog):
     zone = _open_zone(world, store_id)
-    AssignAirconsToZoneUsecase(world["service"]).execute(
+    AssignAirconsToZoneUsecase(world["repo"], world["queries"]).execute(
         admin=ADMIN, store_id=store_id, zone_id=zone.id, aircon_ids=world["own_aircon_ids"]
     )
     caplog.clear()
 
     with caplog.at_level("INFO"):
-        DeleteZoneUsecase(world["service"]).execute(admin=ADMIN, store_id=store_id, zone_id=zone.id)
+        DeleteZoneUsecase(world["repo"]).execute(admin=ADMIN, store_id=store_id, zone_id=zone.id)
 
-    assert ListZonesUsecase(world["service"]).execute(store_id) == []
+    assert ListZonesUsecase(world["queries"]).execute(store_id) == []
     assert world["repo"].assignments == {}
     assert len(audit_records(caplog, "zone_deleted")) == 1
 
 
 def test_없는_존_삭제는_404고_감사가_안_남는다(world, store_id, caplog):
     with caplog.at_level("INFO"), pytest.raises(AppException) as raised:
-        DeleteZoneUsecase(world["service"]).execute(admin=ADMIN, store_id=store_id, zone_id=uuid4())
+        DeleteZoneUsecase(world["repo"]).execute(admin=ADMIN, store_id=store_id, zone_id=uuid4())
 
     assert raised.value.error_code is ZoneErrorCode.ZONE_NOT_FOUND
     assert audit_records(caplog, "zone_deleted") == []
@@ -364,7 +367,7 @@ def test_없는_존_삭제는_404고_감사가_안_남는다(world, store_id, ca
 
 def test_배정이_전량_계약이라_뺀_것은_풀린다(world, store_id):
     zone = _open_zone(world, store_id)
-    usecase = AssignAirconsToZoneUsecase(world["service"])
+    usecase = AssignAirconsToZoneUsecase(world["repo"], world["queries"])
     first, second = world["own_aircon_ids"]
     usecase.execute(admin=ADMIN, store_id=store_id, zone_id=zone.id, aircon_ids=[first, second])
 
@@ -375,7 +378,7 @@ def test_배정이_전량_계약이라_뺀_것은_풀린다(world, store_id):
 
 def test_빈_목록은_전부_해제다(world, store_id):
     zone = _open_zone(world, store_id)
-    usecase = AssignAirconsToZoneUsecase(world["service"])
+    usecase = AssignAirconsToZoneUsecase(world["repo"], world["queries"])
     usecase.execute(admin=ADMIN, store_id=store_id, zone_id=zone.id, aircon_ids=world["own_aircon_ids"])
 
     assert usecase.execute(admin=ADMIN, store_id=store_id, zone_id=zone.id, aircon_ids=[]) == []
@@ -386,7 +389,7 @@ def test_배정이_붙은_목록을_감사로_남긴다(world, store_id, caplog)
     caplog.clear()
 
     with caplog.at_level("INFO"):
-        AssignAirconsToZoneUsecase(world["service"]).execute(
+        AssignAirconsToZoneUsecase(world["repo"], world["queries"]).execute(
             admin=ADMIN, store_id=store_id, zone_id=zone.id, aircon_ids=world["own_aircon_ids"]
         )
 
@@ -401,7 +404,7 @@ def test_남의_매장_에어컨이_섞이면_400이다(world, store_id):
     zone = _open_zone(world, store_id)
 
     with pytest.raises(AppException) as raised:
-        AssignAirconsToZoneUsecase(world["service"]).execute(
+        AssignAirconsToZoneUsecase(world["repo"], world["queries"]).execute(
             admin=ADMIN,
             store_id=store_id,
             zone_id=zone.id,
@@ -418,7 +421,7 @@ def test_남의_매장_에어컨_거절은_감사를_안_남긴다(world, store_
     caplog.clear()
 
     with caplog.at_level("INFO"), pytest.raises(AppException):
-        AssignAirconsToZoneUsecase(world["service"]).execute(
+        AssignAirconsToZoneUsecase(world["repo"], world["queries"]).execute(
             admin=ADMIN,
             store_id=store_id,
             zone_id=zone.id,
@@ -430,7 +433,7 @@ def test_남의_매장_에어컨_거절은_감사를_안_남긴다(world, store_
 
 def test_없는_존에_배정하면_404다(world, store_id):
     with pytest.raises(AppException) as raised:
-        AssignAirconsToZoneUsecase(world["service"]).execute(
+        AssignAirconsToZoneUsecase(world["repo"], world["queries"]).execute(
             admin=ADMIN, store_id=store_id, zone_id=uuid4(), aircon_ids=world["own_aircon_ids"]
         )
     assert raised.value.error_code is ZoneErrorCode.ZONE_NOT_FOUND
@@ -438,7 +441,7 @@ def test_없는_존에_배정하면_404다(world, store_id):
 
 def test_해제가_한_대만_뗀다(world, store_id):
     zone = _open_zone(world, store_id)
-    usecase = AssignAirconsToZoneUsecase(world["service"])
+    usecase = AssignAirconsToZoneUsecase(world["repo"], world["queries"])
     first, second = world["own_aircon_ids"]
     usecase.execute(admin=ADMIN, store_id=store_id, zone_id=zone.id, aircon_ids=[first, second])
 
@@ -452,7 +455,7 @@ def test_그_존에_없는_에어컨_해제는_404다(world, store_id):
     zone = _open_zone(world, store_id)
 
     with pytest.raises(AppException) as raised:
-        AssignAirconsToZoneUsecase(world["service"]).detach(
+        AssignAirconsToZoneUsecase(world["repo"], world["queries"]).detach(
             admin=ADMIN, store_id=store_id, zone_id=zone.id, aircon_id=world["own_aircon_ids"][0]
         )
     assert raised.value.error_code is ZoneErrorCode.ZONE_AIRCON_NOT_ASSIGNED
@@ -460,7 +463,7 @@ def test_그_존에_없는_에어컨_해제는_404다(world, store_id):
 
 def test_없는_존에서_해제하면_404다(world, store_id):
     with pytest.raises(AppException) as raised:
-        AssignAirconsToZoneUsecase(world["service"]).detach(
+        AssignAirconsToZoneUsecase(world["repo"], world["queries"]).detach(
             admin=ADMIN, store_id=store_id, zone_id=uuid4(), aircon_id=world["own_aircon_ids"][0]
         )
     assert raised.value.error_code is ZoneErrorCode.ZONE_NOT_FOUND
@@ -480,9 +483,11 @@ def _wired_client(world):
     register_error_handlers(app)
     app.state.container = SimpleNamespace(
         create_zone_usecase=CreateZoneUsecase(world["service"], clock=lambda: NOW),
-        update_zone_usecase=UpdateZoneUsecase(world["service"], clock=lambda: LATER),
-        delete_zone_usecase=DeleteZoneUsecase(world["service"]),
-        assign_aircons_to_zone_usecase=AssignAirconsToZoneUsecase(world["service"]),
+        update_zone_usecase=UpdateZoneUsecase(
+            world["service"], world["repo"], world["queries"], clock=lambda: LATER
+        ),
+        delete_zone_usecase=DeleteZoneUsecase(world["repo"]),
+        assign_aircons_to_zone_usecase=AssignAirconsToZoneUsecase(world["repo"], world["queries"]),
     )
     app.dependency_overrides[get_dashboard_admin_session] = lambda: ADMIN
     return TestClient(app, raise_server_exceptions=False)

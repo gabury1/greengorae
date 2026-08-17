@@ -13,6 +13,8 @@ from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.domain.models.zone.zone import Zone
 from app.core.domain.services.zone.zone_service import ZoneService
+from app.core.ports.queries.zone_queries import ZoneQueries
+from app.core.ports.repositories.zone_repository import ZoneRepository
 
 
 class UpdateZoneUsecase:
@@ -30,9 +32,16 @@ class UpdateZoneUsecase:
     def __init__(
         self,
         zone_service: ZoneService,
+        zone_repository: ZoneRepository,
+        zone_queries: ZoneQueries,
         clock: Callable[[], datetime] = utc_now,
     ):
+        # 존 창구 중 셋을 다 받는 유일한 자리다. 도메인 서비스는 **이름 충돌 판정 하나**
+        # 때문에 있고(그 판정은 매장의 다른 존들을 함께 봐야 해 엔티티가 못 답한다),
+        # 갱신과 조회는 얹을 판정이 없어 포트를 직접 받는다(`ZoneService` 모듈 docstring).
         self.zone_service = zone_service
+        self.zone_repository = zone_repository
+        self.zone_queries = zone_queries
         self.clock = clock
 
     def execute(
@@ -93,7 +102,9 @@ class UpdateZoneUsecase:
                 )
 
         # 3 잠그고 → 엔티티로 복원하고 → 전이를 먹이고 → 통짜로 되쓴다(저장소 U 슬롯).
-        zone = self.zone_service.update(store_id, zone_id, lambda zone: self._apply(zone, sent, now))
+        zone = self.zone_repository.update(
+            store_id=store_id, zone_id=zone_id, mutate=lambda zone: self._apply(zone, sent, now)
+        )
         if zone is None:
             raise AppException(ZoneErrorCode.ZONE_NOT_FOUND)
 
@@ -116,7 +127,7 @@ class UpdateZoneUsecase:
         없으면 3단계가 어차피 404 를 낸다. 여기서 먼저 던지지 않는 것은 그 판정을 두 곳에
         두지 않기 위해서다 — 빈 문자열은 어떤 ACTIVE 존과도 안 겹쳐 검사를 그냥 통과한다.
         """
-        view = self.zone_service.get_detail(store_id, zone_id)
+        view = self.zone_queries.find_zone_with_aircons(store_id, zone_id)
         return view.zone.name if view is not None else ""
 
     @staticmethod

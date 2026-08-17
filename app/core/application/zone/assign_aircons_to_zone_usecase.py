@@ -5,7 +5,8 @@
 "이 존에 있어야 할 에어컨 전량" 이라는 같은 계약을 공유하기 때문이다 — 파일을 가르면 그
 전량 계약이 두 곳에서 각자 조립된다.
 
-- 규칙을 맡기는 협력자: `ZoneService`(배정 갱신 원자 슬롯 · 상세 조회).
+- 협력자: `ZoneRepository`(배정 갱신 원자 슬롯) · `ZoneQueries`(상세 조회). 둘 다 **직접**
+  받는다 — 얹을 판정이 없어 도메인 서비스를 지나지 않는다(`ZoneService` 모듈 docstring).
 - 트랜잭션을 열지 않는다 — 해제와 배정을 한 트랜잭션으로 묶는 것은 저장소 슬롯이다.
 """
 
@@ -15,7 +16,8 @@ from uuid import UUID
 from app.common.error import AppException, ZoneErrorCode
 from app.core.application.zone.zone_audit import emit_zone_audit
 from app.core.domain.models.auth.values.session import DashboardSession
-from app.core.domain.services.zone.zone_service import ZoneService
+from app.core.ports.queries.zone_queries import ZoneQueries
+from app.core.ports.repositories.zone_repository import ZoneRepository
 
 
 class AssignAirconsToZoneUsecase:
@@ -26,11 +28,13 @@ class AssignAirconsToZoneUsecase:
     판정 재료다(`ZoneRepository.replace_aircons` docstring). 그래서 400 이 나갈 때 그 매장
     소유 에어컨들은 **이미 배정된 상태**이고, 존은 요청의 정당한 부분과 정확히 같다.
     앞에서 미리 조회해 막지 않는 것은 그 조회와 저장 사이가 또 창이고 같은 판정이 두
-    곳에 생기기 때문이다(`ZoneService.replace_aircons` docstring 이 그 결정의 정본).
+    곳에 생기기 때문이다(`ZoneRepository.replace_aircons` docstring 이 그 결정의 정본).
     """
 
-    def __init__(self, zone_service: ZoneService):
-        self.zone_service = zone_service
+    def __init__(self, zone_repository: ZoneRepository, zone_queries: ZoneQueries):
+        # 정본과 조회를 따로 받는다 — 같은 어댑터가 둘 다 만족하지 않는다(파일이 갈렸다).
+        self.zone_repository = zone_repository
+        self.zone_queries = zone_queries
 
     def execute(
         self,
@@ -62,7 +66,9 @@ class AssignAirconsToZoneUsecase:
         """
 
         # 1 해제와 배정을 한 트랜잭션으로 — 두 슬롯으로 부르면 그 사이가 "빈 존" 이다.
-        attached = self.zone_service.replace_aircons(store_id, zone_id, aircon_ids)
+        attached = self.zone_repository.replace_aircons(
+            store_id=store_id, zone_id=zone_id, aircon_ids=aircon_ids
+        )
 
         # 2 부재를 어휘로 옮긴다.
         if attached is None:
@@ -122,7 +128,7 @@ class AssignAirconsToZoneUsecase:
         """
 
         # 1 지금 붙어 있는 것을 센다.
-        view = self.zone_service.get_detail(store_id, zone_id)
+        view = self.zone_queries.find_zone_with_aircons(store_id, zone_id)
         if view is None:
             raise AppException(ZoneErrorCode.ZONE_NOT_FOUND)
 
@@ -133,7 +139,9 @@ class AssignAirconsToZoneUsecase:
 
         # 3 남은 것을 전량으로 넘긴다 — 배정 갱신의 진입점은 이 슬롯 하나뿐이다.
         remaining = [other for other in assigned if other != aircon_id]
-        attached = self.zone_service.replace_aircons(store_id, zone_id, remaining)
+        attached = self.zone_repository.replace_aircons(
+            store_id=store_id, zone_id=zone_id, aircon_ids=remaining
+        )
         if attached is None:
             # 1단계와 3단계 사이에 존이 지워졌다. 같은 부재라 같은 어휘로 말한다.
             raise AppException(ZoneErrorCode.ZONE_NOT_FOUND)
