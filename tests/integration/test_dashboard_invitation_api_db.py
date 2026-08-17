@@ -54,7 +54,9 @@ from app.core.adapters.outbound.persistence.repositories.postgres_store_invitati
     PostgresStoreInvitationRepository,
 )
 from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
-from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import PostgresStoreRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import (
+    PostgresStoreRepository,
+)
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
 from app.core.domain.services.membership.membership_grant_service import MembershipGrantService
 from app.core.domain.services.membership.store_invitation_issue_service import (

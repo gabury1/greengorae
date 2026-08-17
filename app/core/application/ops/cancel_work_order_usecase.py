@@ -70,7 +70,6 @@ class CancelWorkOrderUsecase:
 
         # 1 트랜잭션을 연다 — 전이와 재조회가 한 덩어리로 돈다.
         with self.unit_of_work:
-
             # 2 작업서를 닫는다 — 닫을 수 있나는 엔티티가 판정한다.
             self.work_order_repository.update(work_order_id, lambda o: o.cancel(now=now))
 

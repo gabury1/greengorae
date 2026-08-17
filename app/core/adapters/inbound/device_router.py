@@ -24,10 +24,15 @@ route 가 있나 ③ 프로덕션 로그에 흔적이 있나. ③만 보면 "화
 NOTE `GET /protocols` 가 화면 드롭다운의 정본 출처다(백로그 L) — 배경은 그 핸들러의
 docstring 참고.
 
-다시 재는 법:
+다시 재는 법 — 위 두 실측은 **레포 밖**이라 손으로 잰다(CI 에서 돌지 않는다):
     ssh -i ~/.claude/skills/tm-db/tempio-deploy.pem ubuntu@15.164.32.197 \\
       'docker logs --since 264h tempio-server 2>&1 | grep -c devices'
-    grep -rn "devices/" --include=*.ts --include=*.tsx ~/work/soma/seo-nul/code/greengorae-dashboard/src ~/work/soma/seo-nul/code/greengorae-dashboard/app | grep -v node_modules
+    대시보드 레포(`greengorae-dashboard`)의 `src`·`app` 에서 "devices/" 를 .ts/.tsx 로
+    grep 한다 — node_modules 는 뺀다.
+
+레포 **안**에서 다시 잴 수 있는 것은 "이 판정에 몇 곳이 매달려 있나" 다. 아래가 이 docstring 을
+정본으로 가리키는 자리 전부이므로, 판정이 바뀌면 같이 고쳐야 할 목록이기도 하다:
+    grep -rn "device_router" app --include=*.py
 """
 
 from fastapi import APIRouter, Depends, Security

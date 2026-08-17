@@ -169,9 +169,7 @@ class TestFindTakesTheLockAsAnArgument:
 
     def test_turning_it_on_emits_for_update(self):
         statement = _find_statement(store_id=uuid4(), aircon_id=uuid4(), for_update=True)
-        assert "FOR UPDATE" in statement, (
-            "포트가 인자를 받고도 구현이 안 잠근다 — 켠 호출자는 잠근 줄 안다"
-        )
+        assert "FOR UPDATE" in statement, "포트가 인자를 받고도 구현이 안 잠근다 — 켠 호출자는 잠근 줄 안다"
 
     def test_the_lock_is_orthogonal_to_the_store_scope(self):
         """`ANY_STORE` 와 함께 켜도 잠긴다 — 경계 인자와 락 인자는 서로 다른 축이다."""

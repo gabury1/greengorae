@@ -18,7 +18,9 @@ from decimal import Decimal
 from typing import Any
 
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
-from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import PostgresStoreRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import (
+    PostgresStoreRepository,
+)
 from app.common.error import AppException, StoreErrorCode
 from app.core.domain.models.store.store import Store
 

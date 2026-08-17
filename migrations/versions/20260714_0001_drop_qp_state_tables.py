@@ -51,6 +51,32 @@ def upgrade() -> None:
         "ALTER TABLE IF EXISTS control_overrides "
         "DROP CONSTRAINT IF EXISTS ck_control_overrides_kind"
     )
+    # ⚠️ **계약에서 뺀 값이 데이터에 남아 있으면 아래 CHECK 가 못 붙는다.**
+    # 이 파일의 가드(`IF EXISTS`·`to_regclass`)는 **테이블 부재**만 막았지 **행**은 안 봤다.
+    # 2026-08-13 프로덕션 배포에서 정확히 그 자리가 터졌다:
+    #
+    #     CheckViolation: check constraint "ck_control_overrides_kind" ... is violated by some row
+    #
+    # 프로덕션에 `kind='probe'` 4행이 있었다(2026-07-07~09, probe 기능이 살아 있던 시기).
+    # CI 는 빈 DB 에서 마이그레이션을 돌리므로 그 행이 없어 초록이었다 — 빈 DB 통과는
+    # "적용된 DB 에서도 통과"를 뜻하지 않는다.
+    #
+    # 지우는 것이 맞는 이유: probe 는 이 판에서 철거된 개념이고(§4-4), 남은 행은 그 시절의
+    # 잔해다. 그리고 이 테이블 자체가 네 판 뒤 `20260727_0001` 에서 드롭된다 — 여기서
+    # 살려 봐야 곧 사라진다. (배포 전 덤프: `tempio-predeploy-20260813.sql.gz`)
+    # `DELETE` 에는 `IF EXISTS` 가 없다 — 테이블 부재 환경(20260703_0001 미적용)에서
+    # 터지지 않게 아래 인덱스 재생성과 같은 `to_regclass` 가드를 쓴다.
+    op.execute(
+        """
+        DO $$
+        BEGIN
+            IF to_regclass('public.control_overrides') IS NOT NULL THEN
+                DELETE FROM control_overrides
+                WHERE kind IS NOT NULL AND kind NOT IN ('off', 'on', 'setpoint');
+            END IF;
+        END $$;
+        """
+    )
     op.execute(
         "ALTER TABLE IF EXISTS control_overrides "
         "ADD CONSTRAINT ck_control_overrides_kind "

@@ -31,9 +31,7 @@ class ResetNodeUsecase:
     ):
         self.command_service = command_service
 
-    async def execute(
-        self, admin: DashboardSession, hub_id: str, mac_address: str
-    ) -> CommandIssuedResult:
+    async def execute(self, admin: DashboardSession, hub_id: str, mac_address: str) -> CommandIssuedResult:
         """노드를 하드 리셋하는 명령을 발행한다.
 
         1. 리셋 명령을 빌드한다 — 어휘의 정본은 `node_config_service` 가 진다.

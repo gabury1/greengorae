@@ -111,8 +111,12 @@ def test_device_ports_discriminate_each_other():
     from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import (
         PostgresAirconRepository,
     )
-    from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository import PostgresHubRepository
-    from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import PostgresNodeRepository
+    from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository import (
+        PostgresHubRepository,
+    )
+    from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import (
+        PostgresNodeRepository,
+    )
 
     # 생성자 인자는 배타성 판정(메서드 집합)과 무관하다 — None 으로 세워도 된다.
     _assert_exactly(PostgresAirconRepository(None), AirconRepository, where="어댑터")
