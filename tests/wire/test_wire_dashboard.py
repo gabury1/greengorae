@@ -137,6 +137,7 @@ from app.core.application.store.store.create_store_usecase import (
     OwnerInvitationResult,
     StoreCreatedResult,
 )
+from app.core.application.zone.list_zones_usecase import ZoneListResult
 from app.core.application.zone.result.zone_detail_result import ZoneDetailResult, ZoneResult
 from app.core.domain.models.zone.zone import Zone
 
@@ -831,7 +832,9 @@ def test_wire_dashboard_list_zones(wire_app, client):
     stub(
         wire_app,
         get_list_zones_usecase,
-        [ZoneDetailResult(zone=ZoneResult.of(ZONE), aircons=[AirconDetailResult.of(AIRCON)])],
+        ZoneListResult(
+            items=[ZoneDetailResult(zone=ZoneResult.of(ZONE), aircons=[AirconDetailResult.of(AIRCON)])]
+        ),
     )
 
     assert_wire("dashboard_list_zones", client.get(f"{BASE}/stores/{STORE_ID}/zones"))

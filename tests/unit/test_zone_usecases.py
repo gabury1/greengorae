@@ -229,12 +229,12 @@ def test_목록이_배정_에어컨까지_함께_낸다(world, store_id):
 
     listed = ListZonesUsecase(world["queries"]).execute(store_id)
 
-    assert len(listed) == 1
-    assert [aircon.id for aircon in listed[0].aircons] == world["own_aircon_ids"]
+    assert len(listed.items) == 1
+    assert [aircon.id for aircon in listed.items[0].aircons] == world["own_aircon_ids"]
 
 
 def test_존이_없는_매장은_빈_목록이다(world, store_id):
-    assert ListZonesUsecase(world["queries"]).execute(store_id) == []
+    assert ListZonesUsecase(world["queries"]).execute(store_id).items == []
 
 
 def test_상세가_배정_0대인_존도_낸다(world, store_id):
@@ -372,7 +372,7 @@ def test_삭제가_배정까지_풀고_감사를_남긴다(world, store_id, capl
     with caplog.at_level("INFO"):
         DeleteZoneUsecase(world["repo"]).execute(admin=ADMIN, store_id=store_id, zone_id=zone.id)
 
-    assert ListZonesUsecase(world["queries"]).execute(store_id) == []
+    assert ListZonesUsecase(world["queries"]).execute(store_id).items == []
     assert [_zone_of(world, a) for a in world["own_aircon_ids"]] == [None, None]
     assert len(audit_records(caplog, "zone_deleted")) == 1
 
