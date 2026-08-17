@@ -26,8 +26,14 @@ def seeded(create_aircon_usecase, fake_store_queries):
     store_id = uuid4()
     fake_store_queries.stores.add(store_id)
     aircon = create_aircon_usecase.execute(
-        admin=admin, store_id=store_id, name="홀 에어컨", brand="WINIA",
-        protocol="TCL112AC", rated_kw=Decimal("2.5"), model="AC-1", install_location="홀 남측",
+        admin=admin,
+        store_id=store_id,
+        name="홀 에어컨",
+        brand="WINIA",
+        protocol="TCL112AC",
+        rated_kw=Decimal("2.5"),
+        model="AC-1",
+        install_location="홀 남측",
     )
     return admin, store_id, aircon.id
 

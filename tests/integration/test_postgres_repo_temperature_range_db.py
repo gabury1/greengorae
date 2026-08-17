@@ -33,7 +33,9 @@ from app.core.adapters.outbound.persistence.repositories.postgres_control_policy
     PostgresControlPolicyRepository,
 )
 from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
-from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import PostgresStoreRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import (
+    PostgresStoreRepository,
+)
 
 from tests.integration.conftest import make_integration_engine
 

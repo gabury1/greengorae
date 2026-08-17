@@ -30,7 +30,9 @@ from app.core.adapters.outbound.persistence.repositories.postgres_membership_rep
 )
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
 from app.core.adapters.outbound.persistence.queries.postgres_member_queries import PostgresMemberQueries
-from app.core.adapters.outbound.persistence.queries.postgres_membership_queries import PostgresMembershipQueries
+from app.core.adapters.outbound.persistence.queries.postgres_membership_queries import (
+    PostgresMembershipQueries,
+)
 from app.core.adapters.outbound.persistence.queries.postgres_session_queries import PostgresSessionQueries
 from app.core.application.member import (
     GetMemberUsecase,

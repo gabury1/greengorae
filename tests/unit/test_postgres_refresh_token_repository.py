@@ -42,7 +42,9 @@ from app.core.adapters.outbound.persistence.queries.postgres_session_queries imp
 from app.core.adapters.outbound.persistence.repositories.postgres_refresh_token_repository import (
     PostgresRefreshTokenRepository,
 )
-from app.core.adapters.outbound.persistence.repositories.postgres_member_repository import PostgresMemberRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_member_repository import (
+    PostgresMemberRepository,
+)
 from app.core.adapters.outbound.persistence.repositories.postgres_store_invitation_repository import (
     PostgresStoreInvitationRepository,
 )

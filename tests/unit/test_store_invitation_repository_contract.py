@@ -151,9 +151,7 @@ class TestFindByTakesLockingAsAnArgument:
         assert param.kind is inspect.Parameter.KEYWORD_ONLY, (
             "위치인자로 두면 `find_by(code_hash, True)` 가 가능해져 무엇을 켰는지가 안 보인다"
         )
-        assert param.default is False, (
-            "기본값이 `False` 가 아니면 읽고 끝낼 자리까지 커밋까지 행을 잠근다"
-        )
+        assert param.default is False, "기본값이 `False` 가 아니면 읽고 끝낼 자리까지 커밋까지 행을 잠근다"
 
     @pytest.mark.parametrize("owner", [StoreInvitationRepository, PostgresStoreInvitationRepository])
     def test_it_is_annotated_as_a_bool(self, owner):

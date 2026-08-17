@@ -29,7 +29,9 @@ from app.core.adapters.outbound.persistence.repositories.postgres_control_policy
     PostgresControlPolicyRepository,
 )
 from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
-from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import PostgresStoreRepository
+from app.core.adapters.outbound.persistence.repositories.postgres_store_repository import (
+    PostgresStoreRepository,
+)
 from app.core.domain.models.store.store import Store
 
 _STORE_ID = UUID("019700ff-0000-7000-8000-00000000c001")

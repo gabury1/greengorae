@@ -34,14 +34,14 @@ from app.core.application.member import (
     GetMemberUsecase,
     ListMembersUsecase,
     SuspendMemberUsecase,
-    UpdateMemberUsecase
+    UpdateMemberUsecase,
 )
 from app.core.application.membership import (
     ArchiveMembershipUsecase,
     CreateMembershipUsecase,
     ListMembershipsUsecase,
     TransferStoreOwnerUsecase,
-    UpdateMembershipUsecase
+    UpdateMembershipUsecase,
 )
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.member import Member, MemberStatus
@@ -74,11 +74,7 @@ ADMIN = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is
 
 
 def membership(
-    *,
-    member_id=MEMBER_ID,
-    membership_id=MEMBERSHIP_ID,
-    role="manager",
-    status="active"
+    *, member_id=MEMBER_ID, membership_id=MEMBERSHIP_ID, role="manager", status="active"
 ) -> MembershipView:
     return MembershipView(
         id=membership_id,
@@ -89,7 +85,7 @@ def membership(
         store_role=role,
         status=status,
         created_at=NOW,
-        updated_at=NOW
+        updated_at=NOW,
     )
 
 
@@ -105,18 +101,14 @@ def user(*, member_id=MEMBER_ID, is_platform_admin=True) -> MemberDetailResult:
         withdrawn_at=None,
         created_at=NOW,
         updated_at=NOW,
-        memberships=[membership(member_id=member_id)]
+        memberships=[membership(member_id=member_id)],
     )
 
 
 def member_entity(*, member_id=MEMBER_ID, is_platform_admin=True) -> Member:
     """더블이 U 슬롯의 `mutate` 를 실제로 먹일 대상. 저장된 회원 한 행에 해당한다."""
     entity = Member.register(
-        oauth_provider="google",
-        oauth_subject="sub-1",
-        name="Owner",
-        email="owner@example.com",
-        now=NOW
+        oauth_provider="google", oauth_subject="sub-1", name="Owner", email="owner@example.com", now=NOW
     )
     entity.id = member_id
     entity.is_platform_admin = is_platform_admin
@@ -214,7 +206,7 @@ class FakeMembershipRepository:
                     "store_id": membership.store_id,
                     "role": membership.store_role,
                     "status": membership.status,
-                }
+                },
             )
         )
         if self._locate(membership.member_id, membership.store_id) is not None:
@@ -255,7 +247,7 @@ class FakeMemberQueries:
                     "status": status,
                     "store_id": store_id,
                     "limit": limit,
-                }
+                },
             )
         )
         # 어댑터와 같은 모양으로 **View** 를 돌려준다 — Result 로 옮기는 일은 유스케이스 몫이다.
@@ -265,7 +257,7 @@ class FakeMemberQueries:
                 MemberView(member=entity, memberships=[membership(member_id=entity.id)])
                 for entity in self.users.values()
             ],
-            total=len(self.users)
+            total=len(self.users),
         )
 
 
@@ -296,7 +288,7 @@ class FakeMembershipQueries:
             member_id=entity.member_id,
             membership_id=entity.id,
             role=entity.store_role.value,
-            status=entity.status.value
+            status=entity.status.value,
         )
 
 
@@ -323,10 +315,7 @@ class Fakes:
 def test_list_users_passes_filters_to_repository():
     fakes = Fakes()
     result = ListMembersUsecase(fakes.member_queries).execute(
-        query="owner",
-        status="active",
-        store_id=STORE_ID,
-        limit=20
+        query="owner", status="active", store_id=STORE_ID, limit=20
     )
 
     assert result.total == 1
@@ -340,7 +329,7 @@ def test_list_users_passes_filters_to_repository():
                 "status": "active",
                 "store_id": STORE_ID,
                 "limit": 20,
-            }
+            },
         )
     ]
 
@@ -522,9 +511,7 @@ def test_membership_usecases_map_not_found_errors():
 
     with pytest.raises(AppException) as exc:
         UpdateMembershipUsecase(fakes.memberships, fakes.queries, clock=clock).execute(
-            member_id=MEMBER_ID,
-            membership_id=MISSING_MEMBERSHIP_ID,
-            store_role="viewer"
+            member_id=MEMBER_ID, membership_id=MISSING_MEMBERSHIP_ID, store_role="viewer"
         )
     assert exc.value.error_code == MembershipErrorCode.MEMBERSHIP_NOT_FOUND
 
@@ -551,9 +538,7 @@ def test_combined_patch_reactivates_before_changing_the_role():
     fakes.rows[MEMBERSHIP_ID].archive(now=NOW)
 
     UpdateMembershipUsecase(fakes.memberships, fakes.queries, clock=clock).execute(
-        member_id=MEMBER_ID,
-        membership_id=MEMBERSHIP_ID,
-        store_role="owner", status="active"
+        member_id=MEMBER_ID, membership_id=MEMBERSHIP_ID, store_role="owner", status="active"
     )
 
     stored = fakes.rows[MEMBERSHIP_ID]
@@ -570,9 +555,7 @@ def test_combined_patch_changes_the_role_before_archiving():
     fakes = Fakes()
 
     UpdateMembershipUsecase(fakes.memberships, fakes.queries, clock=clock).execute(
-        member_id=MEMBER_ID,
-        membership_id=MEMBERSHIP_ID,
-        store_role="viewer", status="archived"
+        member_id=MEMBER_ID, membership_id=MEMBERSHIP_ID, store_role="viewer", status="archived"
     )
 
     stored = fakes.rows[MEMBERSHIP_ID]
@@ -587,7 +570,7 @@ def test_combined_patch_changes_the_role_before_archiving():
         (StoreRole.OWNER, {"store_role": "manager"}, StoreRole.MANAGER),
         (StoreRole.OWNER, {"store_role": "staff"}, StoreRole.STAFF),
         (StoreRole.STAFF, {"store_role": "manager", "status": "archived"}, StoreRole.MANAGER),
-    ]
+    ],
 )
 def test_archived_membership_still_changes_the_role(seed_role, fields, expected_role):
     """보관된 소속의 역할 변경은 통과하고, **보관인 채로 남는다.**
@@ -628,9 +611,7 @@ def test_archived_membership_without_a_role_change_stays_untouched():
     entity.archive(now=EARLIER)
 
     UpdateMembershipUsecase(fakes.memberships, fakes.queries, clock=clock).execute(
-        member_id=MEMBER_ID,
-        membership_id=MEMBERSHIP_ID,
-        status="archived"
+        member_id=MEMBER_ID, membership_id=MEMBERSHIP_ID, status="archived"
     )
 
     assert entity.updated_at == EARLIER
@@ -647,9 +628,7 @@ def test_idempotent_patch_is_not_rejected():
     fakes = Fakes()
 
     result = UpdateMembershipUsecase(fakes.memberships, fakes.queries, clock=clock).execute(
-        member_id=MEMBER_ID,
-        membership_id=MEMBERSHIP_ID,
-        store_role="manager", status="active"
+        member_id=MEMBER_ID, membership_id=MEMBERSHIP_ID, store_role="manager", status="active"
     )
 
     assert result.store_role == "manager"
@@ -668,18 +647,13 @@ def test_membership_writes_delegate_to_repository():
     fakes = Fakes()
 
     created = CreateMembershipUsecase(fakes.grants, fakes.queries, clock=clock).execute(
-        member_id=MEMBER_ID,
-        store_id=STORE_ID,
-        store_role="manager"
+        member_id=MEMBER_ID, store_id=STORE_ID, store_role="manager"
     )
     UpdateMembershipUsecase(fakes.memberships, fakes.queries, clock=clock).execute(
-        member_id=MEMBER_ID,
-        membership_id=MEMBERSHIP_ID,
-        store_role="viewer"
+        member_id=MEMBER_ID, membership_id=MEMBERSHIP_ID, store_role="viewer"
     )
     ArchiveMembershipUsecase(fakes.memberships, fakes.queries, clock=clock).execute(
-        member_id=MEMBER_ID,
-        membership_id=MEMBERSHIP_ID
+        member_id=MEMBER_ID, membership_id=MEMBERSHIP_ID
     )
     transferred = TransferStoreOwnerUsecase(fakes.grants, fakes.queries, clock=clock).execute(
         store_id=STORE_ID, member_id=OTHER_MEMBER_ID
@@ -854,7 +828,7 @@ def test_membership_projection_maps_a_vanished_row_to_not_found():
         ),
         lambda: TransferStoreOwnerUsecase(fakes.grants, fakes.queries, clock=clock).execute(
             store_id=STORE_ID, member_id=MEMBER_ID
-        )
+        ),
     ):
         with pytest.raises(AppException) as exc:
             run()

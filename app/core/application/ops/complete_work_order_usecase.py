@@ -70,7 +70,6 @@ class CompleteWorkOrderUsecase:
 
         # 1 트랜잭션을 연다 — 이 안에서 전이·승격·재조회가 한 덩어리로 돈다.
         with self.unit_of_work:
-
             # 2 작업서를 닫는다 — 닫을 수 있나는 엔티티가 판정한다.
             order = self.work_order_repository.update(work_order_id, lambda o: o.complete(now=now))
 
