@@ -5,13 +5,16 @@
 
 - **raw `text()` 가 없다.** 순수 CRUD·단건 SELECT 는 물론 배정 갱신까지 `orm/*` 매핑
   (`__table__`)에 SQLAlchemy Core 표현식을 얹어 짠다.
-- **`delete`·`replace_aircons` 가 남의 테이블을 만진다.** `AirconRow` 의 `zone_id` 를 자기
-  트랜잭션 안에서 함께 쓰고, `delete` 는 `ComfortFeedbackRow.zone_id` 도 같은 자리에서
-  푼다(20260814_0002 로 존을 가리키는 참조가 둘이 됐다). 저장소 교차는 아니다 —
-  import-linter 독립성 계약의 노드는
+- **`delete` 가 남의 테이블을 만진다.** `AirconRow.zone_id` 와
+  `ComfortFeedbackRow.zone_id` 를 자기 트랜잭션 안에서 함께 푼다(20260814_0002 로 존을
+  가리키는 참조가 둘이 됐다). 저장소 교차는 아니다 — import-linter 독립성 계약의 노드는
   `postgres_*_repository` 모듈이고 `orm/*` 은 공유 헬퍼라 빠져 있다(선례:
   `postgres_node_repository` 의 `HubRow` 읽기, `postgres_aircon_repository` 의 `NodeRow`
-  쓰기). 자리 근거는 포트 docstring 의 "왜 원자 슬롯인가"다.
+  쓰기). 자리 근거는 그 슬롯 docstring 이다 — FK 가 NO ACTION 이라 해제와 행 삭제를 두
+  트랜잭션으로 가르면 그 사이가 양방향으로 깨진다.
+  **배정 갱신은 여기 없다.** 존에 에어컨을 붙이고 떼는 것은 `aircons` 정본
+  (`AirconRepository.update`)이 진다 — 1:N 이라 UPDATE 한 문장이고, 문장이 하나면 그
+  자체로 원자적이라 이 파일에 원자 슬롯을 둘 이유가 없다(포트 docstring).
 - **에러 번역이 없다.** `IntegrityError` 를 제약 이름으로 갈라 도메인 예외로 바꾸는 층이
   여기 없고, 부재도 예외가 아니라 `None`/`False` 로 돌려준다. 존 전용 에러코드가 아직 서지
   않아서이며(근거의 정본은 포트 docstring), 그 코드가 서는 날 이 파일은 형제 어댑터
@@ -25,10 +28,9 @@
 
     zones → aircons → hubs → nodes
 
-이 파일의 두 자리가 그 순서를 실제로 쓴다 — `delete` 는 zones 를 `FOR UPDATE` 로 잡고
-aircons 를 해제하고, `replace_aircons` 는 zones 를 잡고 aircons 를 두 번 쓴다. 나머지 경로는
-전부 이 순서의 부분열이다(`AirconRepository.delete` = aircons → nodes,
-`HubService.unassign` = hubs → nodes).
+이 파일에서 그 순서를 실제로 쓰는 자리는 `delete` 하나다 — zones 를 `FOR UPDATE` 로 잡고
+그 다음 aircons 를 해제한다. 나머지 경로는 전부 이 순서의 부분열이다
+(`AirconRepository.update`·`delete` = aircons → nodes, `HubService.unassign` = hubs → nodes).
 
 **뒤집으면 무슨 일이 나나.** 한 매장에서 "에어컨 폐기"와 "존 배정 갱신"이 겹치는 것은
 설치·정리 SOP 에서 실제로 일어난다. 이 파일이 aircons 를 먼저 잡고 zones 를 나중에 잡으면
@@ -43,7 +45,7 @@ aircons 를 해제하고, `replace_aircons` 는 zones 를 잡고 aircons 를 두
 
 from __future__ import annotations
 
-from typing import Callable, Optional, Sequence
+from typing import Callable, Optional
 from uuid import UUID
 
 from sqlalchemy import delete, insert, select, update
@@ -66,8 +68,8 @@ class PostgresZoneRepository(ZoneRepository):
     읽기 메서드는 `session_factory()` 를 직접 열어 커밋 없이 `with` 종료 시
     `Session.close()` 의 암묵적 rollback 으로 닫는다 — **어느 헬퍼를 쓰는지가 곧 그
     메서드의 읽기/쓰기 구분이다.** 한 슬롯이 여러 문장을 발행해도 그 한 세션 안이라
-    쪼개지지 않는다: `delete` 는 락 SELECT → 배정 해제 → 행 삭제를, `replace_aircons` 는
-    락 SELECT → 해제 UPDATE → 배정 UPDATE 를 한 트랜잭션에서 낸다.
+    쪼개지지 않는다: `delete` 는 락 SELECT → 배정 해제 → 피드백 귀속 해제 → 행 삭제를 한
+    트랜잭션에서 낸다.
 
     NOTE 그 읽기/쓰기 구분 규율의 대가: **읽기 슬롯은 주변 `UnitOfWork` 세션에 합류하지
     않는다**(`read_tx()` 를 쓰는 저장소들과 갈리는 자리다). `find(for_update=True)` 의
@@ -214,10 +216,9 @@ class PostgresZoneRepository(ZoneRepository):
         (1) 잠그는 SELECT 에 **경계 술어를 함께 건다**(U 슬롯과 같은 등급). 경계 확인과
             삭제가 다른 세션으로 갈리면 그 사이가 TOCTOU 창이다.
         (2) **락 순서 `zones → aircons`** — 모듈 docstring 의 정본
-            `zones → aircons → hubs → nodes` 의 부분열이다. 존을 먼저 잡으므로 이 슬롯과
-            `replace_aircons` 는 서로 줄을 서고, `AirconRepository.delete`(aircons → nodes)와
-            AB-BA 가 되지 않는다. **이 순서를 뒤집지 마라** — 락이 배정 해제보다 먼저여야
-            아래 FK 500 이 안 난다.
+            `zones → aircons → hubs → nodes` 의 부분열이다. 존을 먼저 잡으므로 aircons 를
+            먼저 잡는 경로들(`AirconRepository.update`·`delete`)과 AB-BA 가 되지 않는다.
+            **이 순서를 뒤집지 마라** — 락이 배정 해제보다 먼저여야 아래 FK 500 이 안 난다.
         (3) 해제 → 삭제(FK 의존 순서). `fk_aircons_zone_id_zones` 와
             `fk_comfort_feedback_zone_id_zones` 가 둘 다 NO ACTION 이라, 참조가 하나라도
             남은 채로 DELETE 를 내면 IntegrityError 다.
@@ -252,8 +253,12 @@ class PostgresZoneRepository(ZoneRepository):
 
             # (2) 배정 해제. 락을 쥔 뒤에 발행되므로, 락을 기다리는 동안 커밋된 배정도 이
             #     문장이 본다(READ COMMITTED — 문장 시작 시점에 다시 읽는다).
-            #     **`aircons.updated_at` 을 안 건드린다** — 근거는 아래 `replace_aircons` 의
-            #     같은 자리에 있다(clock 규약 §4 (c)).
+            #     **`aircons.updated_at` 을 안 건드린다 — 결정이다.** 이 경로에는 앱
+            #     시계를 내려보낼 인자가 없어 `func.now()` 밖에 못 쓰는데, 같은 컬럼을
+            #     `PostgresAirconRepository.update` 가 엔티티 값(앱 시계)으로 쓰므로 찍는
+            #     순간 **한 컬럼이 두 시계로 갈린다**(clock 규약 §4 (c)). 뜻으로도 아니다 —
+            #     존이 사라져 배정이 풀린 것은 그 에어컨의 프로필이 바뀐 것이 아니다
+            #     (`Aircon.leave_zone` 과 마이그레이션 `20260814_0001` 이 같은 선택을 했다).
             session.execute(
                 update(aircons)
                 .where(aircons.c.zone_id == zone_id, aircons.c.store_id == store_id)
@@ -276,83 +281,3 @@ class PostgresZoneRepository(ZoneRepository):
             #     달라질 수 없지만, 두 술어 중 한쪽만 손대는 것이 실제로 일어나는 변경이다.
             session.execute(delete(zones).where(zones.c.id == zone_id, zones.c.store_id == store_id))
         return True
-
-    # ------------------------------------------------------------------ #
-    # Aircon assignment (atomic)                                           #
-    # ------------------------------------------------------------------ #
-
-    def replace_aircons(
-        self, *, store_id: UUID, zone_id: UUID, aircon_ids: Sequence[UUID]
-    ) -> Optional[list[UUID]]:
-        """배정 통째 교체 — 해제 UPDATE 와 배정 UPDATE 를 한 트랜잭션으로.
-
-        두 문장 사이가 창이라는 것이 이 슬롯이 존재하는 이유다(포트 docstring). 순서는
-        **해제 먼저**다 — 배정을 먼저 하면 그 사이에 이 존이 요청보다 넓게 보이고, 자동
-        제어가 그 순간을 읽으면 안 보내야 할 에어컨에 명령이 나간다. 반대로 해제가 먼저면
-        중간 상태는 요청보다 **좁다**(덜 보낸다) — 같은 길이의 창이라도 그쪽이 안전하다.
-
-        락 순서는 `zones → aircons`(모듈 docstring 의 부분열). 존 행을 `FOR UPDATE` 로
-        먼저 잡으므로 같은 존에 대한 동시 갱신은 줄을 서고, 그 뒤에야 aircons 를 만진다.
-
-        **`aircons.updated_at` 을 안 움직인다 — 결정이다.** 두 근거가 같은 방향을 가리킨다:
-          · **시계가 갈린다.** `aircons.created_at`/`updated_at` 은 이미 앱 시계로 판정돼
-            있고(clock 규약 §6, `_TIMESTAMP_WRITERS["aircons"]`), 이 경로에는 앱 시계를
-            내려보낼 인자가 없다. 여기서 `func.now()` 로 찍으면 **한 컬럼이 두 시계로
-            갈린다** — 규약 §4 (c)가 금지하는 바로 그것이고, `AirconRepository.update` 가
-            같은 컬럼에 엔티티 값을 쓰므로 두 경로의 뜻이 어긋난다.
-          · **의미도 아니다.** 배정이 바뀐 것은 그 에어컨의 프로필이 바뀐 것이 아니다.
-            움직이면 "언제 바뀐 에어컨인가"가 흐려진다 — 마이그레이션 `20260814_0001` 이
-            같은 칸을 채우면서 같은 근거로 같은 선택을 했다.
-        슬롯이 `now` 를 받게 되는 날(창구가 앱 시계를 들고 내려오는 날) 이 결정을 다시
-        본다. 그때는 시계 인자를 받아 명시로 찍는 것이 맞고, `func.now()` 는 그때도 답이
-        아니다.
-        """
-        zones = ZoneRow.__table__
-        aircons = AirconRow.__table__
-        # 중복은 집합으로 접는다 — 같은 id 를 두 번 보내도 술어는 한 번만 걸린다.
-        # 순서는 반환값에서 의미를 갖지 않는다(정렬은 아래 RETURNING 이 정한다).
-        wanted = set(aircon_ids)
-        with write_tx(self.session_factory) as session:
-            # (1) 존을 먼저 잠근다 — 경계 술어를 함께 건다. 0행이면 여기서 끝이라 아래
-            #     어떤 쓰기도 발행되지 않는다.
-            locked = (
-                session.execute(
-                    select(zones.c.id)
-                    .where(zones.c.id == zone_id, zones.c.store_id == store_id)
-                    .with_for_update()
-                )
-                .mappings()
-                .one_or_none()
-            )
-            if locked is None:
-                return None
-
-            # (2) 이 존에 붙어 있는데 새 목록에 없는 에어컨을 뗀다. 매장 술어를 함께 건다 —
-            #     `zone_id` 만으로도 오늘은 같은 행이 걸리지만(존이 매장을 넘지 않는다),
-            #     두 술어 중 한쪽만 손대는 변경이 실제로 일어난다.
-            detach = update(aircons).where(
-                aircons.c.zone_id == zone_id,
-                aircons.c.store_id == store_id,
-            )
-            if wanted:
-                detach = detach.where(aircons.c.id.notin_(wanted))
-            session.execute(detach.values(zone_id=None))
-
-            if not wanted:
-                # 빈 목록은 "전부 해제"다 — `None`(존 없음)과 뜻이 다르다(포트 docstring).
-                return []
-
-            # (3) 새 목록을 붙인다. **매장 술어가 여기가 진짜 경계다** — 남의 매장 에어컨은
-            #     이 술어에 안 걸려 그냥 안 붙고, 그 사실이 반환값의 차집합으로 드러난다
-            #     (400 으로 만드는 것은 창구의 일이다).
-            attached = (
-                session.execute(
-                    update(aircons)
-                    .where(aircons.c.id.in_(wanted), aircons.c.store_id == store_id)
-                    .values(zone_id=zone_id)
-                    .returning(aircons.c.id)
-                )
-                .mappings()
-                .all()
-            )
-        return [row["id"] for row in attached]

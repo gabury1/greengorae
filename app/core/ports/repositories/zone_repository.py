@@ -5,8 +5,13 @@
 `AirconRepository` 와 같은 이유로 파일이 갈린다(한 포트에 두 엔티티를 담으면 `find`/`update`
 이름이 부딪혀 슬롯화 자체가 성립하지 않는다).
 
-- 여는 슬롯은 create · find · find_all · update · delete 다섯, 그리고 배정 갱신
-  원자(`replace_aircons`) 하나다.
+- 여는 슬롯은 create · find · find_all · update · delete 다섯이다.
+- **에어컨 배정은 이 포트에 없다.** 존↔에어컨은 1:N 이고 그 관계를 지는 것은
+  `aircons.zone_id` 컬럼 하나라(관계 테이블이 없다), 배정은 그 테이블 정본
+  (`AirconRepository.update`)의 통짜 UPDATE 한 문장으로 끝난다 — 문장이 하나면 그 자체로
+  원자적이라 여기에 원자 슬롯을 둘 이유가 없고, 두면 존 저장소가 남의 테이블을 쓰기
+  경로로 만지게 된다. `delete` 가 그 컬럼을 푸는 것은 예외이고 근거는 그 슬롯 docstring
+  이다(FK 가 NO ACTION 이라 해제와 행 삭제를 가르면 그 사이가 깨진다).
 - **`find_by` 는 안 연다.** 자연키로 보이는 `(store_id, lower(name))` 은 **부분** UNIQUE 다
   (`uq_zones_store_id_name`, `WHERE status = 'ACTIVE'`) — 접힌 존은 같은 이름으로 여럿
   공존하므로 그 키로 단건을 주장할 수 없다. 그 판정은 산문이 아니라
@@ -32,7 +37,7 @@
 **판정**을 쓴다 — `ZoneService.is_name_taken` 이 그 자리다(경쟁은 여전히 DB 제약이 닫는다).
 """
 
-from typing import Callable, Optional, Protocol, Sequence, runtime_checkable
+from typing import Callable, Optional, Protocol, runtime_checkable
 from uuid import UUID
 
 from app.core.domain.models.zone.zone import Zone
@@ -129,7 +134,7 @@ class ZoneRepository(Protocol):
         **`mutate` 계약 — 엔티티 메서드만 부른다.** 콜백이 도는 동안 1단계의 행 락이
         유지된다. 콜백 안에서 저장소를 조회하거나 MQTT 를 발행하면 그 왕복·네트워크
         시간만큼 락이 잡혀 있고, 콜백이 자기 락을 더 잡으면 호출자별로 락 순서가 갈려
-        데드락이 난다. 오늘 정당한 콜백은 `Zone.rename`·`Zone.deactivate` 둘이다.
+        데드락이 난다. 오늘 정당한 콜백은 `Zone.rename`·`Zone.activate`·`Zone.deactivate` 셋이다.
 
         Returns:
             갱신된 존. 대상이 없거나 타 매장 소유면 `None`(모듈 docstring 의 "부재를
@@ -179,41 +184,5 @@ class ZoneRepository(Protocol):
                 오늘 그 절에 있는 것은 `aircons.zone_id` 와 `comfort_feedback.zone_id`
                 둘이고, 이 슬롯이 둘 다 푼다. **여기 셋째가 붙는 날 이 슬롯이 함께 안
                 바뀌면 그 매장의 존 삭제가 500 이 된다.**
-        """
-        ...
-
-    def replace_aircons(
-        self, *, store_id: UUID, zone_id: UUID, aircon_ids: Sequence[UUID]
-    ) -> Optional[list[UUID]]:
-        """존의 에어컨 배정을 **통째로 갈아끼운다** — 해제와 배정을 한 트랜잭션으로.
-
-        **왜 원자 슬롯인가.** 배정 갱신은 두 문장이다 — 지금 이 존에 붙어 있는데 새 목록에
-        없는 에어컨을 떼고(`zone_id = NULL`), 새 목록의 에어컨을 붙인다(`zone_id = :zone`).
-        그 둘을 호출자가 저장소 슬롯 두 개로 부르면 **사이가 창**이다: 뗀 뒤 붙이기 전에
-        요청이 실패하거나 프로세스가 죽으면 그 존은 에어컨이 하나도 없는 상태로 남고, 그
-        상태가 정상인지 사고인지 아무도 구별할 수 없다. 자동 제어는 그 사이에 "빈 존"을
-        읽는다.
-
-        **부분 성공이 없다.** 목록 중 남의 매장 에어컨이 섞여 있으면 그 행은 매장 술어에
-        안 걸려 그냥 안 붙는다 — 예외가 아니다. 그것을 400 으로 만드는 것은 창구의 일이고,
-        판정 재료가 이 슬롯의 반환값이다(요청한 것과 실제로 붙은 것의 차집합이 곧 남의
-        매장 에어컨이다).
-
-        락 순서는 `zones → aircons` 다(어댑터 docstring 의 정본 `zones → aircons → hubs →
-        nodes` 의 부분열). 존 행을 먼저 잠그므로 같은 존에 대한 동시 배정 갱신은 줄을 서고,
-        `AirconRepository.delete`(aircons → nodes)와도 AB-BA 가 안 된다.
-
-        Args:
-            store_id: 매장 경계. 존과 에어컨 **양쪽** 술어에 들어간다.
-            zone_id: 대상 존.
-            aircon_ids: 이 존에 있어야 할 에어컨 전량. **빈 목록이면 전부 해제**한다 —
-                "아무것도 안 바꾼다"가 아니다. 중복은 무시된다(집합으로 다룬다).
-
-        Returns:
-            실제로 이 존에 붙은 에어컨 id 목록. 대상 존이 없거나 타 매장 소유면 `None`.
-            빈 목록은 "전부 해제했다"이고 `None` 과 뜻이 다르다.
-
-        Raises:
-            sqlalchemy.exc.IntegrityError: 배정이 다른 제약을 건드리면 번역 없이 전파된다.
         """
         ...

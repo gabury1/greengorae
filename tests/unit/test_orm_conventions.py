@@ -1823,7 +1823,10 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # 조회 갈래(`postgres_zone_queries`)는 경계를 **위치 인자**로 받아 여기 안 걸린다 —
 # 위 NOTE 의 "위치 인자로 받으면 여기 안 걸린다" 가 그 자리이고, 조회 포트 전체를 함께
 # 옮기는 것은 별건이다(`ports/queries/zone_queries.py` 모듈 docstring).
-_EXPECTED_BOUNDARY_SLOTS = 43
+# 2026-08-17: 43 → 41. 존의 전량 교체 슬롯(`replace_aircons`)이 포트·어댑터 양쪽에서
+# 철거됐다 — 경계를 걷은 것이 아니라 슬롯째 사라졌다. 존↔에어컨이 1:N 이라 배정은
+# `aircons` 정본(`AirconRepository.update`, 이미 이 재고에 있다)의 UPDATE 한 문장으로 간다.
+_EXPECTED_BOUNDARY_SLOTS = 41
 
 
 def test_the_boundary_argument_comes_first() -> None:

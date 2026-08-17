@@ -14,7 +14,10 @@ Zone 에만 있는 항목이 넷이다.
   0이라 안 연다. 열려 있으면 다음 사람이 그것으로 경계를 건너뛴다.
 - **부재가 예외가 아니라 값이다.** 존 전용 에러코드가 아직 없어서인데, 그 사실이 계약이
   되어 버리지 않게 여기서 못박는다 — 에러코드가 서면 이 파일이 빨개져야 한다.
-- **배정 갱신이 원자 슬롯이다.** 해제와 배정이 한 세션 안에서, 락 SELECT 뒤에 나간다.
+- **배정 슬롯이 없다.** 존↔에어컨이 1:N 이라 배정은 `aircons` 정본
+  (`AirconRepository.update`)의 UPDATE 한 문장이고, 문장이 하나면 그 자체로 원자적이다 —
+  여기 원자 슬롯이 생기면 존 저장소가 남의 테이블을 쓰기 경로로 만지게 된다. 그 슬롯이
+  *생기면* 안 되고, 그것을 아래에서 잰다(래칫이 뒤집힌 자리).
 """
 
 import inspect
@@ -32,7 +35,6 @@ from app.core.ports.repositories.zone_repository import ZoneRepository
 
 STORE_ID = UUID("019700ff-0000-7000-8000-0000000000a1")
 ZONE_ID = UUID("019700ff-0000-7000-8000-0000000000b1")
-AIRCON_ID = UUID("019700ff-0000-7000-8000-0000000000c1")
 _NOW = datetime(2026, 8, 14, 0, 0, 0, tzinfo=timezone.utc)
 
 
@@ -100,8 +102,8 @@ def _repo() -> tuple[PostgresZoneRepository, _RecordingSessionFactory]:
     return PostgresZoneRepository(factory), factory
 
 
-_ALL_SLOTS = ["create", "find", "find_all", "update", "delete", "replace_aircons"]
-_BOUNDARY_SLOTS = ["find", "find_all", "update", "delete", "replace_aircons"]
+_ALL_SLOTS = ["create", "find", "find_all", "update", "delete"]
+_BOUNDARY_SLOTS = ["find", "find_all", "update", "delete"]
 
 
 class TestSlotSetIsExactlyTheContract:
@@ -148,6 +150,20 @@ class TestSlotSetIsExactlyTheContract:
         """
         assert not hasattr(ZoneRepository, "find_by")
         assert not hasattr(PostgresZoneRepository, "find_by")
+
+    def test_there_is_no_aircon_assignment_slot(self):
+        """배정은 `aircons` 정본의 일이다 — 여기 슬롯이 서면 경계가 침범된다.
+
+        존↔에어컨은 1:N 이고 그 관계는 `aircons.zone_id` 컬럼 하나다(관계 테이블이 없다).
+        붙이고 떼는 것이 각각 UPDATE 한 문장이라 원자성을 위해 두 문장을 묶을 자리가
+        없고, 그 문장을 내는 것은 `AirconRepository.update` 다. 전신은 전량 교체 슬롯
+        (`replace_aircons`)이었는데 그것이 N:M 관계 테이블 시절의 모양이었다 — 그 슬롯이
+        400 을 저장 뒤로 밀고(요청과 붙은 것의 차집합이 유일한 판정 재료였다) 해제에
+        TOCTOU 창을 만들었다.
+        """
+        for name in ("replace_aircons", "assign_aircons", "attach_aircon", "detach_aircon"):
+            assert not hasattr(ZoneRepository, name), f"`{name}` 이 섰다 — aircons 쓰기는 그 정본의 일이다"
+            assert not hasattr(PostgresZoneRepository, name)
 
     def test_there_is_no_announce_slot(self):
         """존은 기기가 만들지 않는다 — 사람이 이름을 붙여 여는 공간이다.
@@ -263,11 +279,6 @@ class TestAbsenceIsAValueNotAnException:
         assert repo.delete(store_id=STORE_ID, zone_id=ZONE_ID) is False
         assert len(factory.statements) == 1
 
-    def test_replace_aircons_returns_none_instead_of_raising(self):
-        repo, factory = _repo()
-        assert repo.replace_aircons(store_id=STORE_ID, zone_id=ZONE_ID, aircon_ids=[AIRCON_ID]) is None
-        assert len(factory.statements) == 1
-
     def test_the_translation_lives_in_the_usecase_not_in_the_port(self):
         """어휘는 섰고, 그것을 드는 자리는 창구다 — 위 넷이 왜 여전히 값인지의 짝이다.
 
@@ -327,6 +338,12 @@ class TestEmittedStatementsMatchTheContract:
         assert "FOR UPDATE" in locking
         assert "zones.store_id = " in locking, "경계 판정이 락 밖에 있으면 그 사이가 TOCTOU 창이다"
 
+    def test_delete_is_one_session(self):
+        """배정 해제·피드백 귀속 해제·행 삭제가 **한 세션**이다 — 갈리면 그 사이가 FK 로 깨진다."""
+        repo, factory = _repo()
+        repo.delete(store_id=STORE_ID, zone_id=ZONE_ID)
+        assert len(factory.opened) == 1, "존 삭제가 세션을 둘 이상 열었다 — 원자성이 깨진다"
+
     def test_delete_locks_the_zone_before_it_touches_aircons(self):
         """락이 배정 해제보다 먼저다 — 순서가 뒤집히면 FK(NO ACTION) 500 이 돌아온다."""
         repo, factory = _repo()
@@ -335,14 +352,6 @@ class TestEmittedStatementsMatchTheContract:
         assert factory.statements[0].startswith("SELECT")
         assert "FOR UPDATE" in factory.statements[0]
         assert "aircons" not in factory.statements[0], "락 순서가 zones → aircons 가 아니다"
-
-    def test_replace_aircons_is_one_session(self):
-        """해제와 배정이 **한 세션**이다 — 두 세션으로 갈리면 그 사이가 빈 존이다."""
-        repo, factory = _repo()
-        repo.replace_aircons(store_id=STORE_ID, zone_id=ZONE_ID, aircon_ids=[AIRCON_ID])
-        assert len(factory.opened) == 1, (
-            "배정 갱신이 세션을 둘 이상 열었다 — 원자성이 깨져 중간 상태가 커밋된다"
-        )
 
     def test_create_names_every_column_and_lets_the_entity_bring_the_values(self):
         """식별자·시각·초기 상태는 엔티티가 들고 온다 — 어댑터가 만들지 않는다.

@@ -73,9 +73,10 @@ from app.core.application import (
     UnassignHubUsecase,
     UnpairNodeFromAirconUsecase,
     UpdateAirconUsecase,
-    AssignAirconsToZoneUsecase,
+    AssignAirconToZoneUsecase,
     CreateZoneUsecase,
     DeleteZoneUsecase,
+    DetachAirconFromZoneUsecase,
     GetZoneDetailUsecase,
     ListZonesUsecase,
     UpdateZoneUsecase,
@@ -387,8 +388,12 @@ def get_delete_zone_usecase(request: Request) -> DeleteZoneUsecase:
     return get_container(request).delete_zone_usecase
 
 
-def get_assign_aircons_to_zone_usecase(request: Request) -> AssignAirconsToZoneUsecase:
-    return get_container(request).assign_aircons_to_zone_usecase
+def get_assign_aircon_to_zone_usecase(request: Request) -> AssignAirconToZoneUsecase:
+    return get_container(request).assign_aircon_to_zone_usecase
+
+
+def get_detach_aircon_from_zone_usecase(request: Request) -> DetachAirconFromZoneUsecase:
+    return get_container(request).detach_aircon_from_zone_usecase
 
 
 def get_list_hubs_usecase(request: Request) -> ListHubsUsecase:

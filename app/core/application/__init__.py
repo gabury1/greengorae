@@ -86,9 +86,10 @@ from app.core.application.store import (
     UpdateStoreTemperatureRangeUsecase,
 )
 from app.core.application.zone import (
-    AssignAirconsToZoneUsecase,
+    AssignAirconToZoneUsecase,
     CreateZoneUsecase,
     DeleteZoneUsecase,
+    DetachAirconFromZoneUsecase,
     GetZoneDetailUsecase,
     ListZonesUsecase,
     UpdateZoneUsecase,
@@ -157,9 +158,10 @@ __all__ = [
     "UpdateStoreBusinessHoursUsecase",
     "UpdateStoreTemperatureRangeUsecase",
     "ResolveDashboardSessionUsecase",
-    "AssignAirconsToZoneUsecase",
+    "AssignAirconToZoneUsecase",
     "CreateZoneUsecase",
     "DeleteZoneUsecase",
+    "DetachAirconFromZoneUsecase",
     "GetZoneDetailUsecase",
     "ListZonesUsecase",
     "UpdateZoneUsecase",

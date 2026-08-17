@@ -61,7 +61,6 @@ EXPECTED_ROUTES = [
     "PATCH /api/v1/dashboard/stores/{store_id}/aircons/{aircon_id}",
     "PATCH /api/v1/dashboard/stores/{store_id}/aircons/{aircon_id}/nodes",
     "PATCH /api/v1/dashboard/stores/{store_id}/zones/{zone_id}",
-    "PATCH /api/v1/dashboard/stores/{store_id}/zones/{zone_id}/aircons",
     "PATCH /api/v1/dashboard/users/{member_id}",
     "PATCH /api/v1/dashboard/users/{member_id}/memberships/{membership_id}",
     "POST /api/v1/auth/dev-token",
@@ -92,6 +91,7 @@ EXPECTED_ROUTES = [
     "POST /api/v1/mobile/feedback",
     "PUT /api/v1/dashboard/stores/{store_id}/owner",
     "PUT /api/v1/dashboard/stores/{store_id}/schedule",
+    "PUT /api/v1/dashboard/stores/{store_id}/zones/{zone_id}/aircons/{aircon_id}",
     "PUT /api/v1/mobile/settings/business-hours",
     "PUT /api/v1/mobile/settings/temperature-range",
 ]
@@ -132,6 +132,11 @@ def test_wire_route_count_is_73():
     #   전에 잘못 등록한 것을 고칠 길이 있어야 한다(TG-265, 슬라이스 S5).
     # 2026-08-14 66 → 73: 존 창구 일곱을 냈다(CRUD 다섯 + 에어컨 배정/해제 둘). 제어 단위를
     #   에어컨 1대에서 공간으로 옮기는 첫 창구다(TG-265 1B, 슬라이스 S4).
+    # 2026-08-17 73 → 73: **수가 안 바뀌고 한 자리가 갈렸다.** 전량 교체
+    #   (`PATCH …/zones/{zone_id}/aircons`)를 닫고 한 대씩 붙이는
+    #   `PUT …/zones/{zone_id}/aircons/{aircon_id}` 를 열었다 — 1:N 이라 전량 계약이 애초에
+    #   맞지 않았다(TG-265). 개수만 보는 이 단언이 그런 교체를 못 잡는다는 것이 위
+    #   `test_wire_snapshots_cover_every_api_v1_route` 가 목록을 함께 세는 이유다.
     assert len(_actual_routes()) == 73
 
 

@@ -61,9 +61,10 @@ from app.common.dependencies import (
     get_retire_device_usecase,
     get_update_device_usecase,
     get_assign_hub_usecase,
-    get_assign_aircons_to_zone_usecase,
+    get_assign_aircon_to_zone_usecase,
     get_create_zone_usecase,
     get_delete_zone_usecase,
+    get_detach_aircon_from_zone_usecase,
     get_list_zones_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
@@ -163,7 +164,6 @@ from tests.wire.conftest import (
     ZONE_UUID,
     assert_wire,
     astub,
-    bind,
     stub,
 )
 
@@ -870,36 +870,25 @@ def test_wire_dashboard_delete_zone(wire_app, client):
     assert_wire("dashboard_delete_zone", response)
 
 
-class _ZoneAssignStub:
-    """진입점이 둘인 유즈케이스의 대역 — `StubUsecase` 는 `execute` 만 답한다."""
-
-    def __init__(self, result):
-        self.result = result
-
-    def execute(self, **kwargs):
-        return self.result
-
-    def detach(self, **kwargs):
-        return self.result
+# 배정·해제는 **한 대씩**이고 둘 다 `success()` 만 낸다 — 봉투의 `data` 가 `null` 이라는
+# 것이 이 두 스냅샷의 계약이다(페어링 창구와 같은 모양). 유즈케이스가 갈렸으므로 대역도
+# 둘이고, 각 클래스의 진입점이 `execute` 하나뿐이라 `StubUsecase` 로 충분하다.
 
 
-def test_wire_dashboard_assign_zone_aircons(wire_app, client):
-    bind(wire_app, get_assign_aircons_to_zone_usecase, _ZoneAssignStub([AIRCON_UUID]))
+def test_wire_dashboard_assign_zone_aircon(wire_app, client):
+    stub(wire_app, get_assign_aircon_to_zone_usecase, None)
 
-    response = client.patch(
-        f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/aircons",
-        json={"aircon_ids": [AIRCON_ID]},
-    )
+    response = client.put(f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/aircons/{AIRCON_ID}")
 
-    assert_wire("dashboard_assign_zone_aircons", response)
+    assert_wire("dashboard_assign_zone_aircon", response)
 
 
-def test_wire_dashboard_unassign_zone_aircon(wire_app, client):
-    bind(wire_app, get_assign_aircons_to_zone_usecase, _ZoneAssignStub([]))
+def test_wire_dashboard_detach_zone_aircon(wire_app, client):
+    stub(wire_app, get_detach_aircon_from_zone_usecase, None)
 
     response = client.delete(f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/aircons/{AIRCON_ID}")
 
-    assert_wire("dashboard_unassign_zone_aircon", response)
+    assert_wire("dashboard_detach_zone_aircon", response)
 
 
 # ---------------------------------------------------------------------------

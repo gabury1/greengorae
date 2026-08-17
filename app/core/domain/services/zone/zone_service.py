@@ -8,12 +8,12 @@
 - is_name_taken: 저장 제약(`uq_zones_store_id_name`)과 같은 술어로 미리 묻는다. 판정이지
   잠금이 아니다(`is_name_taken` docstring).
 
-**수정·삭제·배정·조회는 여기를 지나지 않는다.** 그 다섯은 저장소·조회 포트를 한 줄로
+**수정·삭제·배정·해제·조회는 여기를 지나지 않는다.** 그 여섯은 저장소·조회 포트를 한 줄로
 통과시키기만 했고, 이제 유즈케이스가 그 포트를 직접 받는다(`UpdateZoneUsecase` ·
-`DeleteZoneUsecase` · `AssignAirconsToZoneUsecase` · `GetZoneDetailUsecase` ·
-`ListZonesUsecase`). 얹을 판정이 없어서다 — 매장 경계 술어는 저장소의 잠그는 문장 안에
-있고 조회는 부재를 그대로 흘린다. 판정 없는 겹은 "여기가 판정하는 자리" 라고 거짓을 말하고,
-읽는 사람에게 슬롯 하나를 더 세게 한다.
+`DeleteZoneUsecase` · `AssignAirconToZoneUsecase` · `DetachAirconFromZoneUsecase` ·
+`GetZoneDetailUsecase` · `ListZonesUsecase`). 얹을 판정이 없어서다 — 매장 경계 술어는
+저장소의 잠그는 문장 안에 있고 조회는 부재를 그대로 흘린다. 판정 없는 겹은 "여기가
+판정하는 자리" 라고 거짓을 말하고, 읽는 사람에게 슬롯 하나를 더 세게 한다.
 
 **형제 `AirconService` 와 모양이 갈린 자리다.** 저쪽은 아직 create·update·decommission·
 get_detail·list_by_store 다섯을 그대로 들고 있어 "에어컨 갈래의 창구 하나" 로 읽히지만,

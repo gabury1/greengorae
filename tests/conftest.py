@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Callable, Optional, Sequence
+from typing import Callable, Optional
 from uuid import UUID, uuid4
 
 import pytest
@@ -495,7 +495,7 @@ class FakeZoneRepository(ZoneRepository):
 
     NOTE **`Protocol` 은 명시 상속해도 미구현 슬롯을 abstract 로 안 잡는다**(실측). 포트에
     슬롯이 늘면 이 클래스는 **조용히 통과**하고, 그것을 실제로 부르는 테스트가 나올 때
-    `AttributeError` 로 늦게 터진다. 그래서 여섯 슬롯을 **손으로 다 세운다** — 오늘 도메인
+    `AttributeError` 로 늦게 터진다. 그래서 다섯 슬롯을 **손으로 다 세운다** — 오늘 도메인
     서비스가 쓰는 것은 넷이지만, 절반만 세우면 그 사실이 이 파일 어디에도 안 남는다.
     슬롯이 다 서 있는지는 `isinstance(…, ZoneRepository)` 로 잰다
     (`tests/unit/test_zone_repository_contract.py`).
@@ -504,18 +504,19 @@ class FakeZoneRepository(ZoneRepository):
     계약). 존 전용 에러코드가 서서 실물이 예외로 접히는 날, 이 대역도 같은 판에서 함께
     접혀야 한다.
 
-    상태는 `zone_id → Zone` 하나와 배정 `aircon_id → zone_id` 하나다. 배정을 여기 두는
-    것은 실물이 `aircons.zone_id` 를 쓰기 때문이고, 매장 경계는 그 에어컨이 어느 매장
-    것인지를 알아야 걸린다 — 그래서 `aircon_store` 를 함께 든다(테스트가 심는다).
+    상태는 `zone_id → Zone` 하나뿐이다. **배정을 따로 안 든다** — 실물이 `aircons.zone_id`
+    하나로 배정을 표현하므로 이 대역도 에어컨 dict 를 **공유해서 읽고 쓴다**
+    (`FakeDeviceRepository.aircons` 와 같은 객체다. `FakeHubRepository`·`FakeNodeRepository`
+    가 같은 모양이다). 두 벌로 들면 배정이 한쪽만 움직여 테스트가 실물과 다른 세상을 본다 —
+    붙이고 떼는 것은 `AirconRepository.update` 를 타므로 그쪽이 정본이고, 여기서 그 dict 를
+    읽는 것은 `delete` 의 배정 해제 하나다.
     """
 
-    def __init__(self):
+    def __init__(self, aircons: Optional[dict[UUID, Aircon]] = None):
         self.zones: dict[UUID, Zone] = {}
-        # aircon_id → zone_id. 미배정은 키가 없는 것으로 표현한다(실물의 NULL).
-        self.assignments: dict[UUID, UUID] = {}
-        # aircon_id → store_id. 매장 술어의 재료 — 안 심으면 그 에어컨은 어느 매장에도
-        # 없는 것이라 배정이 안 붙는다(실물에서 남의 매장 에어컨이 안 붙는 것과 같은 결과).
-        self.aircon_store: dict[UUID, UUID] = {}
+        # 에어컨 대역과 **공유하는** dict. 안 주면 빈 것으로 서므로 존만 쓰는 테스트는
+        # 그대로 돌고, 배정을 보는 테스트는 `FakeDeviceRepository.aircons` 를 꽂는다.
+        self.aircons: dict[UUID, Aircon] = {} if aircons is None else aircons
 
     # -- C --
 
@@ -557,28 +558,15 @@ class FakeZoneRepository(ZoneRepository):
     def delete(self, *, store_id: UUID, zone_id: UUID) -> bool:
         if self.find(store_id=store_id, zone_id=zone_id) is None:
             return False
-        # 실물과 같은 순서 — 배정을 먼저 풀고 행을 지운다(FK 의존 순서).
-        for aircon_id in [a for a, z in self.assignments.items() if z == zone_id]:
-            del self.assignments[aircon_id]
+        # 실물과 같은 순서 — 배정을 먼저 풀고 행을 지운다(FK 의존 순서). 엔티티 메서드를
+        # 실제로 먹인다: 대입을 손으로 흉내내면 그 전이가 사라져도 여기가 안 빨개진다.
+        for aircon_id, aircon in list(self.aircons.items()):
+            if aircon.zone_id == zone_id:
+                released = aircon.model_copy(deep=True)
+                released.leave_zone()
+                self.aircons[aircon_id] = released
         del self.zones[zone_id]
         return True
-
-    # -- 배정 갱신(원자) --
-
-    def replace_aircons(
-        self, *, store_id: UUID, zone_id: UUID, aircon_ids: Sequence[UUID]
-    ) -> Optional[list[UUID]]:
-        if self.find(store_id=store_id, zone_id=zone_id) is None:
-            return None
-        wanted = set(aircon_ids)
-        # 해제 먼저(실물과 같은 순서) — 이 존에 붙어 있는데 새 목록에 없는 것.
-        for aircon_id in [a for a, z in self.assignments.items() if z == zone_id and a not in wanted]:
-            del self.assignments[aircon_id]
-        # 배정. 남의 매장 에어컨은 매장 술어에 안 걸려 그냥 안 붙는다(예외가 아니다).
-        attached = [a for a in wanted if self.aircon_store.get(a) == store_id]
-        for aircon_id in attached:
-            self.assignments[aircon_id] = zone_id
-        return attached
 
 
 # ---------------------------------------------------------------------------
@@ -742,8 +730,13 @@ def fake_store_queries() -> FakeStoreQueries:
 
 
 @pytest.fixture
-def fake_zone_repo() -> FakeZoneRepository:
-    return FakeZoneRepository()
+def fake_zone_repo(fake_repo) -> FakeZoneRepository:
+    """Zone 정본 포트 fake — 배정을 보는 쪽이라 `fake_repo` 와 **같은 aircons dict 를 공유**한다.
+
+    실물의 배정도 `aircons.zone_id` 한 칸이라 두 대역이 그 한 칸을 함께 본다
+    (`fake_hub_repo`·`fake_node_repo` 와 같은 모양).
+    """
+    return FakeZoneRepository(fake_repo.aircons)
 
 
 @pytest.fixture

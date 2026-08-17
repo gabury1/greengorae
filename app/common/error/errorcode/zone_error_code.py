@@ -37,11 +37,16 @@ class ZoneErrorCode(BaseErrorCode):
     # 만들면서 존을 참조**하는 자리에서는 자원이 아니라 본문이 성립하지 않는 것이라 400 이다
     # (형제 `ZONE_AIRCON_NOT_IN_STORE` 가 같은 자리·같은 등급).
     ZONE_NOT_IN_STORE = (HTTPStatus.BAD_REQUEST, "해당 매장 소속 존이 아닙니다")
-    # 400: 배정하려는 에어컨이 그 매장 소속이 아니다. 저장소는 매장 술어에 안 걸린 행을
-    # 그냥 안 붙이고(예외가 아니다) 실제로 붙은 목록을 돌려준다 — 요청과의 차집합이 곧
-    # 이 실패의 재료다. 400 인 것은 요청 본문이 그 매장에서 성립하지 않아서다.
+    # 400: 배정하려는 에어컨이 그 매장 소속이 아니다(없는 에어컨도 같은 코드로 접는다 —
+    # 가르면 남의 매장 에어컨 id 를 넣어 보는 것만으로 실재 여부가 샌다). 판정 재료는
+    # `AirconRepository.update` 의 **잠그는 SELECT 술어**(`id AND store_id`)가 0행이라는
+    # 사실이고, 그래서 이 거절은 **저장이 일어나기 전에** 나간다. 400 인 것은 그 에어컨이
+    # 이 창구에서 경로가 가리키는 자원이 아니라 "이 존에 붙일 대상" 이라서다.
     ZONE_AIRCON_NOT_IN_STORE = (HTTPStatus.BAD_REQUEST, "해당 매장 소속 에어컨이 아닙니다")
     # 404: 배정 해제 대상이 그 존에 붙어 있지 않다. 위(`…_NOT_IN_STORE`)와 가르는 이유는
     # 사람이 할 다음 행동이 달라서다 — 저쪽은 "다른 매장 것을 골랐다", 이쪽은 "이 존의
     # 에어컨이 아니다". 경로 자원(`/zones/{id}/aircons/{aircon_id}`)이 없는 것이라 404 다.
+    # 없는 존·없는 에어컨도 이 코드로 접는다: 어느 쪽이든 "그 존에 그 에어컨이 붙어 있다"는
+    # 사실이 없는 것이고, 가르면 조회가 한 번 늘면서 그 조회와 UPDATE 사이에 창이 생긴다
+    # (`DetachAirconFromZoneUsecase.execute` 의 NOTE).
     ZONE_AIRCON_NOT_ASSIGNED = (HTTPStatus.NOT_FOUND, "그 존에 배정된 에어컨이 아닙니다")

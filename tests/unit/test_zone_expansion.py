@@ -37,7 +37,7 @@ NOW = datetime(2026, 8, 14, 9, 0, 0, tzinfo=timezone.utc)
 
 
 class FakeZoneQueries(ZoneQueries):
-    """조회 포트 대역 — 정본 대역(`FakeZoneRepository`)의 배정을 읽어 투영을 만든다.
+    """조회 포트 대역 — 에어컨의 소속 존(`aircons.zone_id`)을 읽어 투영을 만든다.
 
     배정을 두 벌로 들지 않는다(실물도 같은 `aircons.zone_id` 를 본다). 정렬은 실 어댑터와
     같은 `created_at` 오름차순이다 — 순서를 대역이 다르게 정하면 "에어컨 순서대로 편다"는
@@ -62,11 +62,7 @@ class FakeZoneQueries(ZoneQueries):
         return self._view(zone) if zone is not None else None
 
     def _view(self, zone: Zone) -> ZoneWithAirconsView:
-        assigned = [
-            aircon
-            for aircon in self.aircons.values()
-            if self.repository.assignments.get(aircon.id) == zone.id
-        ]
+        assigned = [aircon for aircon in self.aircons.values() if aircon.zone_id == zone.id]
         assigned.sort(key=lambda aircon: aircon.created_at)
         return ZoneWithAirconsView(zone=zone, aircons=assigned)
 
@@ -118,10 +114,10 @@ class World:
             created_at=created_at,
             updated_at=created_at,
         )
-        self.state.aircons[aircon.id] = aircon
-        self.zone_repository.aircon_store[aircon.id] = aircon.store_id
+        # 배정은 에어컨이 든다 — 실물의 `aircons.zone_id` 와 같은 자리다.
         if zone is not None:
-            self.zone_repository.assignments[aircon.id] = zone.id
+            aircon.enter_zone(zone.id)
+        self.state.aircons[aircon.id] = aircon
         if sensor_node:
             self.add_node(aircon=aircon, hub_id=hub_id, node_type=NodeType.SENSOR_NODE)
         attached = [

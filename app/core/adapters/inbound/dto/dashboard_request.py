@@ -511,11 +511,3 @@ class UpdateZoneRequest(BaseModel):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field}은(는) 비울 수 없습니다.")
         return self
-
-
-class AssignZoneAirconsRequest(BaseModel):
-    """존에 있어야 할 에어컨 **전량**. 빈 목록은 "전부 해제" 이지 "안 바꿈" 이 아니다."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    aircon_ids: list[UUID]

@@ -12,8 +12,10 @@
   (그 술어를 아는 것은 DB 뿐이다).
 - **삭제가 배정을 먼저 푼다.** `fk_aircons_zone_id_zones` 가 NO ACTION 이라, 안 풀면
   IntegrityError 로 번역 없는 500 이 된다.
-- **배정 갱신이 원자다.** 해제와 배정이 한 트랜잭션이라 중간 상태가 커밋되지 않고,
-  남의 매장 에어컨은 매장 술어에 안 걸려 그냥 안 붙는다.
+- **배정이 `aircons` 정본을 지나고, 거절이 저장 전에 난다.** 존↔에어컨은 1:N 이라 배정은
+  `AirconRepository.update` 의 통짜 UPDATE 한 문장이다. 남의 매장 에어컨은 그 슬롯의 잠그는
+  SELECT 술어에 안 걸려 **UPDATE 가 발행되기 전에** 부재로 끝난다 — 여기서 재는 것은 그
+  거절 뒤 `aircons.zone_id` 가 안 바뀌었다는 사실이다.
 - **매장 경계가 락 술어 안에 있다.** 타 매장 존을 대상으로 한 U/D 가 0행으로 끝난다.
 
 NOTE **`required_tables` 를 반드시 넘긴다.** 마이그레이션이 안 붙은 DB 에서 이 파일이
@@ -31,10 +33,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 from uuid6 import uuid7
 
+from app.common.error import AppException, DeviceErrorCode
 from app.core.adapters.outbound.persistence.queries.postgres_zone_queries import PostgresZoneQueries
+from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import (
+    PostgresAirconRepository,
+)
 from app.core.adapters.outbound.persistence.repositories.postgres_zone_repository import (
     PostgresZoneRepository,
 )
+from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.domain.models.zone.zone import Zone
 
@@ -144,6 +151,17 @@ def _zone_id_of(engine, aircon_id: UUID):
         return conn.execute(
             text("select zone_id from aircons where id = :id"), {"id": str(aircon_id)}
         ).scalar()
+
+
+def _attach(engine, aircon_id: UUID, zone_id: UUID, *, store_id: UUID = STORE_ID) -> Aircon:
+    """배정을 실제 경로로 심는다 — `aircons` 정본의 U 슬롯이 그 컬럼의 유일한 쓰기다.
+
+    존 저장소가 아니라 이쪽을 부르는 것이 이 판의 계약이다(존 포트에 배정 슬롯이 없다).
+    """
+    repo = PostgresAirconRepository(sessionmaker(engine))
+    return repo.update(
+        store_id=store_id, aircon_id=aircon_id, mutate=lambda aircon: aircon.enter_zone(zone_id)
+    )
 
 
 # ---------------------------------------------------------------------------- #
@@ -296,53 +314,74 @@ def test_update_rolls_back_when_the_callback_raises(engine):
 
 
 # ---------------------------------------------------------------------------- #
-# 배정 갱신 (원자)                                                                #
+# 배정 — `aircons` 정본을 지난다                                                  #
 # ---------------------------------------------------------------------------- #
 
 
-def test_replace_aircons_attaches_and_detaches_in_one_transaction(engine):
+def test_assignment_lands_in_zone_id_and_moves_between_zones(engine):
+    """배정이 `aircons.zone_id` 한 칸에 남는다. 1:N 이라 두 존에 동시에 못 속한다."""
+    repo = _repo(engine)
+    lounge = repo.create(_zone(name="라운지"))
+    computer = repo.create(_zone(name="컴퓨터존"))
+
+    assert _attach(engine, AIRCON_1, lounge.id).zone_id == lounge.id
+    assert _zone_id_of(engine, AIRCON_1) == lounge.id
+
+    # 붙이는 한 문장이 곧 이동이다 — 앞 존에서 떼는 문장이 따로 없다.
+    assert _attach(engine, AIRCON_1, computer.id).zone_id == computer.id
+    assert _zone_id_of(engine, AIRCON_1) == computer.id
+
+
+def test_detaching_clears_zone_id(engine):
     repo = _repo(engine)
     zone = repo.create(_zone(name="라운지"))
+    _attach(engine, AIRCON_1, zone.id)
 
-    assert sorted(
-        repo.replace_aircons(store_id=STORE_ID, zone_id=zone.id, aircon_ids=[AIRCON_1, AIRCON_2])
-    ) == sorted([AIRCON_1, AIRCON_2])
-    assert _zone_id_of(engine, AIRCON_1) == zone.id
-    assert _zone_id_of(engine, AIRCON_2) == zone.id
+    aircon_repo = PostgresAirconRepository(sessionmaker(engine))
+    detached = aircon_repo.update(
+        store_id=STORE_ID, aircon_id=AIRCON_1, mutate=lambda aircon: aircon.leave_zone()
+    )
 
-    # 목록에서 빠진 것은 떨어진다 — "더하기" 가 아니라 "통째 교체" 다.
-    assert repo.replace_aircons(store_id=STORE_ID, zone_id=zone.id, aircon_ids=[AIRCON_2]) == [AIRCON_2]
+    assert detached.zone_id is None
     assert _zone_id_of(engine, AIRCON_1) is None
-    assert _zone_id_of(engine, AIRCON_2) == zone.id
 
 
-def test_an_empty_list_detaches_everything(engine):
-    """빈 목록은 '전부 해제' 다 — `None`(존 없음)과 뜻이 다르다."""
+def test_assignment_does_not_move_the_aircon_clock(engine):
+    """배정이 바뀐 것은 그 에어컨의 프로필이 바뀐 것이 아니다 — `updated_at` 이 안 움직인다.
+
+    통짜 UPDATE 가 `updated_at` 을 함께 쓰므로 전이가 그 값을 건드리면 여기서 드러난다
+    (clock 규약 §4 (c) — 같은 컬럼이 두 시계로 갈리는 것을 막는 자리).
+    """
     repo = _repo(engine)
     zone = repo.create(_zone(name="라운지"))
-    repo.replace_aircons(store_id=STORE_ID, zone_id=zone.id, aircon_ids=[AIRCON_1])
+    with engine.connect() as conn:
+        before = conn.execute(
+            text("select updated_at from aircons where id = :id"), {"id": str(AIRCON_1)}
+        ).scalar_one()
 
-    assert repo.replace_aircons(store_id=STORE_ID, zone_id=zone.id, aircon_ids=[]) == []
-    assert _zone_id_of(engine, AIRCON_1) is None
+    _attach(engine, AIRCON_1, zone.id)
+
+    with engine.connect() as conn:
+        after = conn.execute(
+            text("select updated_at from aircons where id = :id"), {"id": str(AIRCON_1)}
+        ).scalar_one()
+    assert after == before
 
 
-def test_a_foreign_aircon_is_not_attached_and_shows_up_as_a_gap(engine):
-    """남의 매장 에어컨은 매장 술어에 안 걸려 그냥 안 붙는다 — 예외가 아니다.
+def test_a_foreign_aircon_is_rejected_before_any_write(engine):
+    """**저장 전 거절이다.** 잠그는 SELECT 의 매장 술어가 0행이라 UPDATE 가 안 나간다.
 
-    창구가 400 을 만드는 재료는 요청과 반환값의 차집합이다(포트 docstring).
+    전신은 존 저장소의 전량 교체 슬롯이었고, 그것은 커밋한 뒤 차집합으로 거절을 만들어
+    **4xx 와 함께 배정이 남았다.** 여기서 재는 것은 그 자리가 닫혔다는 사실이다 — 거절
+    뒤에도 남의 매장 에어컨의 `zone_id` 는 그대로 비어 있다.
     """
     repo = _repo(engine)
     zone = repo.create(_zone(name="라운지"))
 
-    attached = repo.replace_aircons(store_id=STORE_ID, zone_id=zone.id, aircon_ids=[AIRCON_1, AIRCON_OTHER])
-    assert attached == [AIRCON_1]
-    assert _zone_id_of(engine, AIRCON_OTHER) is None
+    with pytest.raises(AppException) as raised:
+        _attach(engine, AIRCON_OTHER, zone.id)
 
-
-def test_replace_aircons_does_not_cross_the_store_boundary(engine):
-    repo = _repo(engine)
-    zone = repo.create(_zone(name="라운지"))
-    assert repo.replace_aircons(store_id=OTHER_STORE_ID, zone_id=zone.id, aircon_ids=[AIRCON_OTHER]) is None
+    assert raised.value.error_code is DeviceErrorCode.AIRCON_NOT_FOUND
     assert _zone_id_of(engine, AIRCON_OTHER) is None
 
 
@@ -355,7 +394,8 @@ def test_delete_releases_the_assignment_first(engine):
     """`fk_aircons_zone_id_zones` 는 NO ACTION 이다 — 안 풀면 여기가 IntegrityError 다."""
     repo = _repo(engine)
     zone = repo.create(_zone(name="라운지"))
-    repo.replace_aircons(store_id=STORE_ID, zone_id=zone.id, aircon_ids=[AIRCON_1, AIRCON_2])
+    _attach(engine, AIRCON_1, zone.id)
+    _attach(engine, AIRCON_2, zone.id)
 
     assert repo.delete(store_id=STORE_ID, zone_id=zone.id) is True
     assert repo.find(store_id=STORE_ID, zone_id=zone.id) is None
@@ -419,7 +459,7 @@ def test_delete_releases_the_feedback_attribution_and_keeps_the_row(engine):
 def test_delete_does_not_cross_the_store_boundary(engine):
     repo = _repo(engine)
     zone = repo.create(_zone(name="라운지"))
-    repo.replace_aircons(store_id=STORE_ID, zone_id=zone.id, aircon_ids=[AIRCON_1])
+    _attach(engine, AIRCON_1, zone.id)
 
     assert repo.delete(store_id=OTHER_STORE_ID, zone_id=zone.id) is False
     assert repo.find(store_id=STORE_ID, zone_id=zone.id) is not None
@@ -442,7 +482,8 @@ def test_queries_join_zones_with_their_aircons(engine):
     queries = _queries(engine)
     lounge = repo.create(_zone(name="라운지"))
     empty = repo.create(_zone(name="컴퓨터존"))
-    repo.replace_aircons(store_id=STORE_ID, zone_id=lounge.id, aircon_ids=[AIRCON_1, AIRCON_2])
+    _attach(engine, AIRCON_1, lounge.id)
+    _attach(engine, AIRCON_2, lounge.id)
 
     views = queries.find_zones_with_aircons(STORE_ID)
     assert [view.zone.id for view in views] == [lounge.id, empty.id]
@@ -455,7 +496,7 @@ def test_queries_find_one_and_respect_the_boundary(engine):
     repo = _repo(engine)
     queries = _queries(engine)
     zone = repo.create(_zone(name="라운지"))
-    repo.replace_aircons(store_id=STORE_ID, zone_id=zone.id, aircon_ids=[AIRCON_1])
+    _attach(engine, AIRCON_1, zone.id)
 
     view = queries.find_zone_with_aircons(STORE_ID, zone.id)
     assert view.zone.id == zone.id

@@ -48,7 +48,7 @@ class FakeFeedbackRepository:
 class FakeZoneLookup:
     """존 저장소 포트의 **R 슬롯만** 든 대역 — 유즈케이스가 그것 하나만 부른다.
 
-    `tests/conftest.py` 의 `FakeZoneRepository`(여섯 슬롯 전량)를 안 쓰는 것은 의도다.
+    `tests/conftest.py` 의 `FakeZoneRepository`(다섯 슬롯 전량)를 안 쓰는 것은 의도다.
     여기서 재는 것은 "매장 경계가 걸리나" 하나이고, 그 판정의 재료는 이 슬롯이 `None` 을
     돌려주느냐뿐이다. 전량 대역을 끌어오면 존을 심는 절차가 이 파일의 주제를 덮는다.
 

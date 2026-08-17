@@ -174,10 +174,10 @@ class PostgresAirconRepository(AirconRepository):
                         .where(aircons.c.id == aircon_id, aircons.c.store_id == store_id)
                         .values(
                             store_id=entity.store_id,
-                            # (2)의 복원이 읽어 온 값을 그대로 되쓴다 — 이 슬롯의 `mutate`
-                            # 는 존을 안 바꾼다(배정은 별도 슬롯). 빼면 반대로 위험하다:
-                            # 배정 슬롯이 이 칸을 쓰기 시작한 날, 통짜 UPDATE 가 옛 값을
-                            # 되쓰지 않고 지나가 두 경로의 뜻이 갈린다.
+                            # **존 배정이 지나는 칸이다.** `Aircon.enter_zone`/`leave_zone`
+                            # 을 먹인 `mutate` 가 이 값을 바꾸고, 그 밖의 콜백에서는
+                            # (2)의 복원이 읽어 온 값이 그대로 되쓰인다. 빼면 배정이
+                            # 조용히 유실된다(위 드리프트 문단의 "위험한 쪽").
                             zone_id=entity.zone_id,
                             name=entity.name,
                             brand=entity.brand,

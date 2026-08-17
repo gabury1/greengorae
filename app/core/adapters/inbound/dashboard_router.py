@@ -52,9 +52,10 @@ from app.common.dependencies import (
     get_retire_device_usecase,
     get_update_device_usecase,
     get_assign_hub_usecase,
-    get_assign_aircons_to_zone_usecase,
+    get_assign_aircon_to_zone_usecase,
     get_create_zone_usecase,
     get_delete_zone_usecase,
+    get_detach_aircon_from_zone_usecase,
     get_list_zones_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
@@ -88,7 +89,6 @@ from app.core.adapters.inbound.dto.dashboard_request import (
     AssignHubRequest,
     StoreScheduleRequest,
     TransferStoreOwnerRequest,
-    AssignZoneAirconsRequest,
     CreateZoneRequest,
     UpdateAirconRequest,
     UpdateDashboardMembershipRequest,
@@ -153,9 +153,10 @@ from app.core.application import (
     UpdateAirconUsecase,
     UpdateMembershipUsecase,
     UpdateMemberUsecase,
-    AssignAirconsToZoneUsecase,
+    AssignAirconToZoneUsecase,
     CreateZoneUsecase,
     DeleteZoneUsecase,
+    DetachAirconFromZoneUsecase,
     GetZoneDetailUsecase,
     ListZonesUsecase,
     UpdateZoneUsecase,
@@ -571,7 +572,8 @@ def unpair_node(
 # --- 존 관리 ---
 #
 # 앞 다섯은 `/stores/{store_id}/aircons` 와, 뒤 둘은 `/aircons/{aircon_id}/nodes` 페어링과
-# 동형이다. **부재 판정을 라우터가 지지 않는 것만 다르다** — 존 유즈케이스는 없는 존을
+# 동형이다 — 뒤 둘도 페어링처럼 **한 대씩** 다루고 본문 없이 경로 인자만 받는다.
+# **부재 판정을 라우터가 지지 않는 것만 다르다** — 존 유즈케이스는 없는 존을
 # 스스로 404 로 접는다(근거는 `application/zone/get_zone_detail_usecase.py` 모듈 docstring).
 
 
@@ -635,28 +637,30 @@ def delete_zone(
     return success()
 
 
-@dashboard_router.patch("/stores/{store_id}/zones/{zone_id}/aircons")
-def assign_zone_aircons(
-    store_id: UUID,
-    zone_id: UUID,
-    req: AssignZoneAirconsRequest,
-    admin: DashboardSession = Security(get_dashboard_admin_session),
-    usecase: AssignAirconsToZoneUsecase = Depends(get_assign_aircons_to_zone_usecase),
-):
-    attached = usecase.execute(admin=admin, store_id=store_id, zone_id=zone_id, aircon_ids=req.aircon_ids)
-    return success({"aircon_ids": attached})
-
-
-@dashboard_router.delete("/stores/{store_id}/zones/{zone_id}/aircons/{aircon_id}")
-def unassign_zone_aircon(
+# 배정은 **한 대씩** 다룬다 — 존↔에어컨이 1:N 이라 붙이고 떼는 것이 각각 UPDATE 한
+# 문장이다. 그래서 본문이 없고 경로 인자만 있다(요청 DTO 자체가 없다).
+@dashboard_router.put("/stores/{store_id}/zones/{zone_id}/aircons/{aircon_id}")
+def assign_zone_aircon(
     store_id: UUID,
     zone_id: UUID,
     aircon_id: UUID,
     admin: DashboardSession = Security(get_dashboard_admin_session),
-    usecase: AssignAirconsToZoneUsecase = Depends(get_assign_aircons_to_zone_usecase),
+    usecase: AssignAirconToZoneUsecase = Depends(get_assign_aircon_to_zone_usecase),
 ):
-    attached = usecase.detach(admin=admin, store_id=store_id, zone_id=zone_id, aircon_id=aircon_id)
-    return success({"aircon_ids": attached})
+    usecase.execute(admin=admin, store_id=store_id, zone_id=zone_id, aircon_id=aircon_id)
+    return success()
+
+
+@dashboard_router.delete("/stores/{store_id}/zones/{zone_id}/aircons/{aircon_id}")
+def detach_zone_aircon(
+    store_id: UUID,
+    zone_id: UUID,
+    aircon_id: UUID,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: DetachAirconFromZoneUsecase = Depends(get_detach_aircon_from_zone_usecase),
+):
+    usecase.execute(admin=admin, store_id=store_id, zone_id=zone_id, aircon_id=aircon_id)
+    return success()
 
 
 # --- 허브 관리 ---
