@@ -8,9 +8,10 @@
 `tests/integration/test_postgres_zone_repository_db.py`)와 응답 바이트(`tests/wire/`).
 
 NOTE `FakeZoneQueries` 를 이 파일에 두고 `tests/conftest.py` 로 안 올린 것은 오늘 쓰는
-    테스트가 여기뿐이기 때문이다. 두 번째 소비자가 생기면 그때 올린다 —
-    `FakeZoneRepository` 가 conftest 에 있는 것은 도메인 서비스 테스트가 이미 함께 쓰기
-    때문이다.
+    테스트가 여기뿐이기 때문이다. 두 번째 소비자가 생기면 그때 올린다. `FakeZoneRepository`
+    도 오늘 소비자는 이 파일 하나다 — conftest 에 있는 것은 형제 대역
+    (`FakeDeviceRepository` 의 `aircons` dict)과 같은 객체를 공유해야 배정이 한 세상에서
+    움직이기 때문이고, 그 공유는 conftest 밖에서 못 세운다.
 """
 
 from datetime import datetime, timezone
@@ -102,8 +103,9 @@ def world(
     queries = FakeZoneQueries(fake_zone_repo, aircons)
     service = ZoneService(fake_zone_repo, fake_store_queries)
     own = [aircon_id for aircon_id, aircon in aircons.items() if aircon.store_id == store_id]
-    # 창구마다 받는 것이 다르다 — 판정이 있는 둘만 서비스를 받고, 나머지는 포트를 직접
-    # 받는다(`ZoneService` 모듈 docstring). 배정·해제는 `aircons` 정본 포트를 받는다.
+    # 창구마다 받는 것이 다르다 — 판정이 있는 둘(생성·수정)만 서비스를 받고, 나머지는 포트를
+    # 직접 받는다(`ZoneService` 모듈 docstring). 해제는 `aircons` 정본 포트 하나만 받고,
+    # 배정은 존 실재 판정이 앞에 있어 존 포트까지 함께 받는다.
     return {
         "service": service,
         "queries": queries,

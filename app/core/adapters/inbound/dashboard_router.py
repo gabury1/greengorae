@@ -1,6 +1,6 @@
 """대시보드(관리자) HTTP 인바운드 어댑터 (/dashboard/*).
 
-목적: 관리자 콘솔이 쓰는 회원·매장·에어컨·허브·노드·설치작업·스케줄·제어 상태
+목적: 관리자 콘솔이 쓰는 회원·매장·존·에어컨·허브·노드·설치작업·스케줄·제어 상태
 API 를 받아 해당 유스케이스 호출로 번역한다.
 핵심 책임: 라우팅·요청 파싱·경로 파라미터 형식 검증만 담당한다. 유스케이스가
 낸 Result 를 응답 모양으로 선언해 통과시키며, 업무 판정은 하나도 지지 않는다.
@@ -571,10 +571,14 @@ def unpair_node(
 
 # --- 존 관리 ---
 #
-# 앞 다섯은 `/stores/{store_id}/aircons` 와, 뒤 둘은 `/aircons/{aircon_id}/nodes` 페어링과
-# 동형이다 — 뒤 둘도 페어링처럼 **한 대씩** 다루고 본문 없이 경로 인자만 받는다.
-# **부재 판정을 라우터가 지지 않는 것만 다르다** — 존 유즈케이스는 없는 존을
-# 스스로 404 로 접는다(근거는 `application/zone/get_zone_detail_usecase.py` 모듈 docstring).
+# 앞 다섯은 `/stores/{store_id}/aircons` 와 동형이다. 뒤 둘이 닮은 것은 노드 페어링 둘 중
+# `unpair_node` 쪽뿐이다 — 뒤 둘도 그것처럼 **한 대씩** 다루고 본문 없이 경로 인자만 받는다.
+# 반대편 `pair_nodes` 는 본문(`PairNodesRequest.nodes`)으로 목록을 한 번에 받아 모양이 다르다.
+#
+# 에어컨 갈래와 갈리는 자리 둘: **부재 판정을 라우터가 지지 않는다** — 존 유즈케이스는 없는
+# 존을 스스로 404 로 접는다(근거는 `application/zone/get_zone_detail_usecase.py` 모듈
+# docstring). 그리고 삭제 응답이 빈 봉투다 — `delete_aircon` 은 `{"unpaired_nodes": n}` 을
+# 싣는데 존 D 슬롯은 그 수를 안 돌려준다(`ZoneRepository.delete` docstring).
 
 
 @dashboard_router.get("/stores/{store_id}/zones")

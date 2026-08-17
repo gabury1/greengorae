@@ -21,20 +21,25 @@
 
       grep -rn "^    def delete" app/core/ports/repositories/
 
-**부재를 예외가 아니라 `None`/`False` 로 말한다 — 한시적이다.** 형제 포트
+**부재를 예외가 아니라 `None`/`False` 로 말한다 — 이 층의 계약이다.** 형제 포트
 (`AirconRepository.update`)는 같은 자리에서 `AppException(…_NOT_FOUND)` 를 던지고 반환형이
-`Optional` 이 아니다. 여기서 그러지 못하는 이유는 하나다: **존 전용 에러코드가 아직
-없다**(`ZoneErrorCode` 는 창구 슬라이스에서 선다). 남의 도메인 코드를 빌리면 응답 `code` 에
-매장·장비 어휘가 실려 나간다 — `error_handler.py` 가 enum 멤버 이름을 그대로 싣기 때문이다
-(근거의 정본은 `domain/models/zone/zone.py` 모듈 docstring). 그래서 이 판에서는 번역을 아예
-하지 않고, 부재는 반환값으로 말한다. **에러코드가 선 날 이 슬롯들은 형제 포트와 같은
-모양(예외 + 비-Optional 반환)으로 접힌다** — 오늘 호출자가 0이라 그 전환의 비용이 가장 싼
-시점이 그때다.
+`Optional` 이 아니다. 여기가 그 모양을 안 따르는 이유는 **어휘가 없어서가 아니다** —
+`ZoneErrorCode` 는 창구 슬라이스에서 섰고 다섯 멤버 전부 운영에서 쓰인다. 부재를 그 어휘로
+옮기는 자리를 **한 층 위(유즈케이스)** 로 골랐기 때문이다: 포트가 던지기 · 라우터가 던지기 ·
+창구가 던지기 셋 중 마지막을 골랐고, 근거의 정본은
+`application/zone/get_zone_detail_usecase.py` 모듈 docstring 이다. 그 선택을 붙잡아 두는
+래칫은 `tests/unit/test_zone_repository_contract.py` 의 `TestAbsenceIsAValueNotAnException`
+이다. **이 슬롯들을 형제 포트 모양으로 접는 일은 오늘 안 한다** — 접으려면 슬롯 다섯 ·
+어댑터 · conftest 대역 · 그 계약 테스트를 한 판에 뒤집어야 하고, 그 대가로 사는 것이 없다.
 
 같은 이유로 **`IntegrityError` 도 번역하지 않는다.** 이름 충돌
-(`uq_zones_store_id_name`)이 지금 그대로 올라가 무번역 500 이 되는 것은 알고 남긴
-자리이고, 창구가 서기 전까지 그 경로를 타는 호출자가 없다. 미리 막고 싶으면 예외가 아니라
-**판정**을 쓴다 — `ZoneService.is_name_taken` 이 그 자리다(경쟁은 여전히 DB 제약이 닫는다).
+(`uq_zones_store_id_name`)이 지금 그대로 올라가 무번역 500 이 되는 것은 알고 남긴 자리다.
+**그 경로에 호출자가 이미 있다** — 존 창구 라우트 일곱이 라이브고 `create`·`update` 를 타는
+유즈케이스가 그 앞에 선다. 흔한 충돌이 500 으로 안 나가는 것은 이 층이 아니라 창구의
+**선판정** 덕이다: `ZoneService.is_name_taken` 을 `CreateZoneUsecase`·`UpdateZoneUsecase` 가
+불러 `ZoneErrorCode.ZONE_NAME_TAKEN`(409)으로 접는다. 남는 것은 그 선판정과 저장 사이의
+경쟁이고, 그 창은 좁지만 **안 닫혔다** — 닫는 것은 여전히 DB 제약이며 그때 나가는 응답이
+무번역 500 이다.
 """
 
 from typing import Callable, Optional, Protocol, runtime_checkable
@@ -137,8 +142,8 @@ class ZoneRepository(Protocol):
         데드락이 난다. 오늘 정당한 콜백은 `Zone.rename`·`Zone.activate`·`Zone.deactivate` 셋이다.
 
         Returns:
-            갱신된 존. 대상이 없거나 타 매장 소유면 `None`(모듈 docstring 의 "부재를
-            예외가 아니라 값으로 말한다" — 한시적이다).
+            갱신된 존. 대상이 없거나 타 매장 소유면 `None` — 그것을 `ZONE_NOT_FOUND` 로
+            옮기는 것은 창구다(모듈 docstring 의 "부재를 예외가 아니라 값으로 말한다").
 
         Raises:
             sqlalchemy.exc.IntegrityError: 바뀐 `name` 이 같은 매장의 다른 ACTIVE 존과

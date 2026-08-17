@@ -12,8 +12,9 @@ Zone 에만 있는 항목이 넷이다.
   단건 보장이 없다 — 그 슬롯이 *생기면* 안 되고, 그것을 여기서 잰다(래칫이 뒤집힌 자리).
 - **경계에 `ANY_STORE` arm 이 없다.** 형제 에어컨 포트는 전역 조회를 여는데 존엔 호출자가
   0이라 안 연다. 열려 있으면 다음 사람이 그것으로 경계를 건너뛴다.
-- **부재가 예외가 아니라 값이다.** 존 전용 에러코드가 아직 없어서인데, 그 사실이 계약이
-  되어 버리지 않게 여기서 못박는다 — 에러코드가 서면 이 파일이 빨개져야 한다.
+- **부재가 예외가 아니라 값이다.** 어휘(`ZoneErrorCode`)가 없어서가 아니라, 부재를 그 어휘로
+  옮기는 자리를 한 층 위(창구)로 골랐기 때문이다 — 그 선택을 여기서 못박는다
+  (`TestAbsenceIsAValueNotAnException` 이 그 경위와 근거를 진다).
 - **배정 슬롯이 없다.** 존↔에어컨이 1:N 이라 배정은 `aircons` 정본
   (`AirconRepository.update`)의 UPDATE 한 문장이고, 문장이 하나면 그 자체로 원자적이다 —
   여기 원자 슬롯이 생기면 존 저장소가 남의 테이블을 쓰기 경로로 만지게 된다. 그 슬롯이
@@ -260,8 +261,9 @@ class TestAbsenceIsAValueNotAnException:
       3. **유즈케이스가 던진다** — 골랐다. 근거의 정본은
          `app/core/application/zone/get_zone_detail_usecase.py` 모듈 docstring.
 
-    그래서 아래 넷은 **여전히 참이고 여전히 계약이다.** 다만 이제 그것이 "한시적" 이라서가
-    아니라, 부재를 어휘로 옮기는 자리가 한 층 위라서다.
+    그래서 아래 값-단언 **셋은 여전히 참이고 여전히 계약이다.** 다만 이제 그것이 "한시적"
+    이라서가 아니라, 부재를 어휘로 옮기는 자리가 한 층 위라서다. 넷째 테스트는 값 단언이
+    아니라 그 "한 층 위" 가 실제로 번역하는지를 재는 짝이다.
     """
 
     def test_find_returns_none_when_the_row_is_absent(self):
@@ -280,7 +282,7 @@ class TestAbsenceIsAValueNotAnException:
         assert len(factory.statements) == 1
 
     def test_the_translation_lives_in_the_usecase_not_in_the_port(self):
-        """어휘는 섰고, 그것을 드는 자리는 창구다 — 위 넷이 왜 여전히 값인지의 짝이다.
+        """어휘는 섰고, 그것을 드는 자리는 창구다 — 위 셋이 왜 여전히 값인지의 짝이다.
 
         전신은 `test_no_zone_error_code_exists_yet`(에러코드가 서면 빨개지는 함정)이었다.
         그 함정이 발화한 판에서 답을 여기 굳힌다: 포트는 값으로 말하고, `ZONE_NOT_FOUND` 를

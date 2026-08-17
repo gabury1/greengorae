@@ -74,8 +74,9 @@ def upgrade() -> None:
         "zones",
         sa.Column("id", uuid_col(), nullable=False),
         sa.Column("store_id", uuid_col(), nullable=False),
-        # 매장이 부르는 말 — "라운지" · "컴퓨터존". 길이 상한은 아직 안 건다(존 전용
-        # 에러코드가 서기 전이라 거절을 번역할 어휘가 없다).
+        # 매장이 부르는 말 — "라운지" · "컴퓨터존". 길이 상한을 여기서 안 건다 — 그 거절을
+        # 말할 어휘가 `ZoneErrorCode` 에 없어(부재·이름 충돌·배정뿐) 상한을 지는 것은 채널
+        # DTO 뿐이다(`dashboard_request._ZONE_NAME_MAX_LENGTH` = 100).
         sa.Column("name", sa.Text(), nullable=False),
         sa.Column("status", sa.Text(), nullable=False, server_default=sa.text("'ACTIVE'")),
         sa.Column("created_at", ts_col(), nullable=False, server_default=sa.text("now()")),

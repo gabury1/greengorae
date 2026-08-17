@@ -1,12 +1,17 @@
-"""device 어댑터 두 갈래가 함께 쓰는 행→엔티티 변환기.
+"""device 행 모양을 엔티티로 세우는 변환기 — 여러 어댑터가 함께 쓴다.
 
 정본 저장소(`postgres_aircon_repository.py`·`postgres_hub_repository.py`·
 `postgres_node_repository.py`·`postgres_device_repository.py`)와 조회 구현
 (`postgres_device_queries.py`)이 파일 단위로 갈라지면서 서로를 import 할 수 없게 됐다 —
 import-linter 독립성 계약이 파일 단위라, 한쪽이 다른 쪽의 private 헬퍼를 부르면 그 계약이
-무의미해진다. 두 갈래가 같은 행 모양(`hubs`/`nodes`/`aircons`/`devices`)을 같은 엔티티로
-세우므로 그 변환만 여기로 끌어올린다 — `row_converters.py`·`membership_helpers.py`와 같은
+무의미해진다. 같은 행 모양(`hubs`/`nodes`/`aircons`/`devices`)을 같은 엔티티로 세우는 자리가
+여럿이므로 그 변환만 여기로 끌어올린다 — `row_converters.py`·`membership_helpers.py`와 같은
 선례다.
+
+**소비자는 device 갈래 밖으로도 늘었다** — 존 조회 구현 `postgres_zone_queries.py` 가 배정
+에어컨을 세우려고 `to_aircon` 을 쓴다. 그래서 이 파일의 계약은 "device 두 갈래가 공유한다"
+가 아니라 **"저 넷의 행을 엔티티로 세우는 자리는 여기 하나"** 다. 새 갈래가 자기 사본을
+세우면 컬럼이 하나 늘 때 한쪽만 안다.
 `postgres_` 접두사가 없는 파일이라 래칫·독립성 계약 어디에도 걸리지 않는다.
 
 **복원(`to_*`)과 표시(`to_displayed_*`)는 갈라져 있다.** 복원은 저장값 그대로다 —

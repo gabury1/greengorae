@@ -42,8 +42,9 @@ EXPECTED_INDEXES = {
     },
     # 존 하나를 소속 에어컨으로 펼치는 경로. FK 인덱스는 Postgres 가 자동 생성하지 않는다.
     "aircons": {"ix_aircons_zone"},
-    # "이 존에 최근 뭐가 왔나" 가 제어의 입력이다 — `(zone_id, created_at DESC)`. 정렬
-    # 방향이 질의와 같아야 별도 정렬 없이 앞머리만 읽고 끝난다.
+    # "이 존에 최근 뭐가 왔나" 를 위한 `(zone_id, created_at DESC)`. 그 질의는 아직 없고,
+    # 여기서 재는 것은 인덱스가 실제로 붙었느냐다 — 서는 날 정렬 방향이 같아야 별도 정렬
+    # 없이 앞머리만 읽고 끝난다.
     "comfort_feedback": {"ix_comfort_feedback_zone_created"},
     "devices": {
         # 지금 값이 없는 칸이지만 UNIQUE 는 건다 — 대장의 시리얼은 물건마다 하나다.

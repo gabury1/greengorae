@@ -347,17 +347,21 @@ class NodeRepository(Protocol):
         `find_all(store_id=s, hub=x)` 오타가 **조용히 매장 전체를 반환**한다 — 경계 걸린
         조회에서 그건 사고다. 명시 인자면 같은 오타가 TypeError 로 즉사한다.
 
-        **연 필터마다 근거(= 이미 그 축으로 거르는 조회 어댑터)**:
-          · `aircon_id` — `postgres_device_queries.py:143`(`nodes.c.aircon_id == aircon_id`)
-            · `:104`(`nodes.c.aircon_id.in_(aircon_ids)`)
-          · `hub_id`   — `postgres_device_queries.py:170`
+        **연 필터마다 근거(= 이미 그 축으로 거르는 조회 어댑터)**. 좌표를 줄 번호로 안 적는다 —
+        슬롯이 옮겨 앉을 때 산문만 낡고, 그 자리를 아무도 안 잰다. 슬롯 이름으로 적는다:
+          · `aircon_id` — `PostgresDeviceQueries.find_aircon_with_nodes`
+            (`nodes.c.aircon_id == aircon_id`) · `.find_aircons_with_nodes`
+            (`nodes.c.aircon_id.in_(aircon_ids)`)
+          · `hub_id`   — `PostgresDeviceQueries.find_hub_with_nodes`
             (`select(nodes).where(nodes.c.hub_id == hub_id)`)
-          · `node_type` — `postgres_control_aircon_queries.py:44` ·
-            `postgres_store_queries.py:487,620` · `postgres_telemetry_repository.py:243` ·
-            `postgres_device_command_queries.py` (전부 `nodes.c.node_type == '…'`)
+          · `node_type` — `PostgresControlAirconQueries.get_store_aircon_temperatures` ·
+            `PostgresStoreQueries.get_store_status_snapshot`·`.list_store_aircon_snapshots` ·
+            `PostgresTelemetryRepository.find_sensor_readings` ·
+            `PostgresDeviceCommandQueries.get_manual_control_target`
+            (전부 `nodes.c.node_type == '…'`)
 
-        **`None` arm 이 있는 것은 `aircon_id` 뿐이다.** 그 컬럼만 nullable 이고
-        (`orm/device.py:101`), `hub_id`(`:102`)·`node_type`(`:105`)은 NOT NULL 이라
+        **`None` arm 이 있는 것은 `aircon_id` 뿐이다.** `NodeRow` 에서 그 컬럼만 nullable 이고
+        (`Mapped[Optional[uuid.UUID]]`, `default=None`), `hub_id`·`node_type` 은 NOT NULL 이라
         `IS NULL` arm 이 **어떤 행에도 안 맞는다** — 항상 빈 목록인 arm 은 점유자 0인
         슬롯과 같은 함정이라 타입에서 뺀다.
 

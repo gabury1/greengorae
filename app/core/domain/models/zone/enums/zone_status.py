@@ -11,6 +11,13 @@
   값이 행에 앉는다. 그 CHECK 는 스키마 슬라이스에서 이 어휘를 받아 쓴다(문자열 리터럴로
   다시 적지 않는다).
 - "이 상태에서 저 상태로 갈 수 있나"는 여기가 아니라 엔티티(`Zone.can_deactivate`)가 진다.
+- **술어를 하나도 안 얹는다.** 형제 어휘(`StoreStatus.is_controllable`·
+  `AirconStatus.is_operable`)가 술어를 드는 것은 조인 투영이 상태 **문자열**만 실어 와
+  엔티티를 세울 수단이 없기 때문인데, 존 갈래에는 그 사정이 없다 — 조회 투영
+  `ZoneWithAirconsView.zone` 이 `Zone` 엔티티를 통째로 들고 온다(`ports/contracts/zone.py`).
+  그래서 판정이 필요한 자리는 어디든 엔티티 메서드를 부를 수 있고, 어휘에 술어를 두면
+  같은 판정이 두 자리에 갈린다. 접힌 존을 목록에서 빼려는 읽는 쪽은 `status` 로 견준다
+  (`ListZonesUsecase.execute` Returns 절).
 """
 
 from enum import StrEnum
@@ -19,17 +26,3 @@ from enum import StrEnum
 class ZoneStatus(StrEnum):
     ACTIVE = "ACTIVE"  # 운영 중 — 제어 대상
     INACTIVE = "INACTIVE"  # 접힌 존 — 되돌릴 수 있다
-
-    @property
-    def is_controllable(self) -> bool:
-        """이 상태의 존을 자동제어가 건드려도 되는가.
-
-        운영 중(ACTIVE)만 제어한다 — 접힌 존은 매장이 더 이상 그 공간을 단위로 쓰지 않겠다고
-        말한 것이라, 소속 에어컨이 살아 있어도 존 이름으로는 명령을 펴지 않는다.
-
-        **술어가 enum 에 있는 이유**는 `StoreStatus.is_controllable`·`AirconStatus.is_operable`
-        과 같다 — 같은 판정을 엔티티(`Zone`)와 조인 투영 둘 다 해야 한다. 투영은 상태 문자열만
-        실어 오므로 엔티티를 세울 수단이 없고, 술어를 엔티티에만 두면 읽는 쪽이
-        `== "ACTIVE"` 를 손으로 적는다 — 그래서 같은 판정이 두 벌씩 났던 자리다.
-        """
-        return self is ZoneStatus.ACTIVE

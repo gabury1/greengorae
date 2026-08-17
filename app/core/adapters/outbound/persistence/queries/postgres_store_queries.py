@@ -118,8 +118,8 @@ class PostgresStoreQueries(StoreQueries):
         """
         # 엔티티 컬럼 대신 literal(1)을 select — 존재 판정에 행 내용이 필요 없다.
         # 이 슬롯이 `find(id) -> Store | None` 이 되면 안 되는 이유는 포트
-        # (`store_queries.exists` docstring)에 있다: 호출자 셋의 목적이 "FK 500 대신 404"
-        # 라, 엔티티 재구성이 끼는 순간 그 셋이 재구성 실패라는 새 실패 모드를 얻는다.
+        # (`store_queries.exists` docstring)에 있다: 호출자 다섯의 목적이 "FK 500 대신 404"
+        # 라, 엔티티 재구성이 끼는 순간 그 다섯이 재구성 실패라는 새 실패 모드를 얻는다.
         stores = StoreRow.__table__
         with read_tx(self.session_factory) as session:
             row = session.execute(

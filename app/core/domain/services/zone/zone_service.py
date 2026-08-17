@@ -62,9 +62,10 @@ class ZoneService:
         무결성은 DB FK(`fk_zones_store_id_stores`)가 지킨다 — 여기서 선검증하는 건
         IntegrityError(500) 대신 STORE_NOT_FOUND(404)를 주기 위해서다.
 
-        **값 규칙은 안 건다.** 빈 이름·길이 상한을 여기서 거절하려면 존 전용 에러코드가
-        필요한데 아직 없다(모듈 docstring) — 그때까지 그 방어는 채널 DTO 가 앞에서 진다.
-        엔티티는 앞뒤 공백만 턴다(`Zone.provision`).
+        **값 규칙은 안 건다.** `ZoneErrorCode` 다섯 멤버에 값 규칙 위반을 말할 어휘가 없어
+        빈 이름·길이 상한을 여기서 거절할 수단이 없고, 그 방어는 채널 DTO 가 앞에서 진다
+        (`dashboard_request._clean_zone_name` · `_ZONE_NAME_MAX_LENGTH`). 엔티티는 앞뒤
+        공백만 턴다(`Zone.provision`).
 
         **이름 충돌을 여기서 예외로 만들지 않는다.** 판정은 `is_name_taken` 이 따로 열려
         있고, 경쟁을 실제로 닫는 것은 부분 UNIQUE `uq_zones_store_id_name` 이다. 선검사와

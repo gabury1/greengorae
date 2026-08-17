@@ -1,13 +1,17 @@
 """domain/models/zone — Zone 엔티티의 생성·전이와 상태 어휘 테스트.
 
-존은 이 판에서 새로 여는 도메인이라 재는 그물이 하나도 없다. 여기서 못박는 것은 셋이다.
+존 갈래에서 **엔티티 하나만으로 답하는 것**을 재는 자리다. 발행 SQL·락 순서는
+`tests/unit/test_zone_repository_contract.py` 와 `tests/integration/test_postgres_zone_repository_db.py`
+가, 창구 절차는 `tests/unit/test_zone_usecases.py` 가 진다. 여기서 못박는 것은 셋이다.
 
-1. `provision()` 이 식별자·초기 상태·시각의 단일 진실원인가 — 저장소가 나중에 서면 그쪽이
-   `id=uuid7()` 을 따로 부르기 쉬운데, 그러면 같은 존이 경로마다 다른 자리에서 태어난다.
+1. `provision()` 이 식별자·초기 상태·시각의 단일 진실원인가 — 저장소가 `id=uuid7()` 을 따로
+   부르기 쉬운 자리인데, 그러면 같은 존이 경로마다 다른 자리에서 태어난다(저장소 쪽에서
+   `gen_random_uuid()`·`now()` 가 안 쓰이는지는 계약 테스트가 따로 잰다).
 2. 전이가 **안 바뀔 때 `updated_at` 을 안 건드리는가** — 무변경 PATCH 가 수정 시각을 밀면
    "언제 바뀐 존인가"를 못 읽는다.
-3. 어휘가 두 값인가 — `ck_zones_status` 가 같은 목록을 들 예정이라, 값이 늘어난 것을 여기서
-   먼저 본다(짝이 어긋나면 저장이 거부하거나 못 읽는 값이 행에 앉는다).
+3. 어휘가 두 값인가 — `ck_zones_status` 가 같은 목록을 들고 있어(`orm/zone.py` 의
+   `_sql_values`), 값이 늘어난 것을 여기서 먼저 본다(짝이 어긋나면 저장이 거부하거나 못 읽는
+   값이 행에 앉는다).
 """
 
 from datetime import datetime, timedelta, timezone
@@ -29,9 +33,9 @@ def _zone(name: str = "컴퓨터존", status: ZoneStatus = ZoneStatus.ACTIVE) ->
 
 class TestProvision:
     def test_바로_제어_대상으로_태어난다(self):
-        zone = _zone()
-        assert zone.status is ZoneStatus.ACTIVE
-        assert zone.status.is_controllable is True
+        # ACTIVE 가 곧 "운영 중 = 제어 대상" 이다(`ZoneStatus` 어휘). 어휘에 술어가 없어
+        # 그 뜻을 다시 재는 자리는 여기 하나다.
+        assert _zone().status is ZoneStatus.ACTIVE
 
     def test_식별자는_스스로_만든다(self):
         assert _zone().id != _zone().id
@@ -96,20 +100,11 @@ class TestDeactivate:
         assert zone.status is ZoneStatus.INACTIVE
         assert zone.updated_at == NOW
 
-    def test_접힌_존은_제어_대상이_아니다(self):
-        zone = _zone()
-        zone.deactivate(now=LATER)
-        assert zone.status.is_controllable is False
-
 
 class TestZoneStatus:
     def test_어휘는_두_값이다(self):
         # `ck_zones_status` 가 같은 목록을 든다 — 값을 더하면 저장 제약도 함께 고친다.
         assert {s.value for s in ZoneStatus} == {"ACTIVE", "INACTIVE"}
-
-    def test_운영중만_제어한다(self):
-        assert ZoneStatus.ACTIVE.is_controllable is True
-        assert ZoneStatus.INACTIVE.is_controllable is False
 
     def test_문자열로도_읽힌다(self):
         # StrEnum 이라 저장·응답에서 원시 문자열과 그대로 견준다.

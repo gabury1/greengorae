@@ -69,12 +69,12 @@ class StoreQueries(Protocol):
         표현하므로, 호출측이 자신의 도메인 에러로 번역한다(전부
         `StoreErrorCode.STORE_NOT_FOUND`).
 
-        호출자 셋(`AirconService.create` · `HubService.assign` ·
-        `CreateWorkOrderUsecase.execute`)의 목적은 하나다 — **FK 위반 500 대신 404 주기.**
-        그래서 이 슬롯은 `find(id) -> Store | None` 으로 대체되면 안 된다: 엔티티
-        재구성이 끼는 순간 그 셋이 재구성 실패(깨진 `schedule` JSONB 등)라는 새 실패
-        모드를 물려받는다. 자세한 근거는 `ports/repositories/store_repository.py` 모듈
-        docstring.
+        호출자 다섯(`AirconService.create` · `HubService.assign` · `ZoneService.create` ·
+        `CreateWorkOrderUsecase.execute` · `RevokeStoreInvitationUsecase.execute`)의 목적은
+        하나다 — **FK 위반 500 대신 404 주기.** 그래서 이 슬롯은
+        `find(id) -> Store | None` 으로 대체되면 안 된다: 엔티티 재구성이 끼는 순간 그
+        다섯이 재구성 실패(깨진 `schedule` JSONB 등)라는 새 실패 모드를 물려받는다. 자세한
+        근거는 `ports/repositories/store_repository.py` 모듈 docstring.
         """
         ...
 

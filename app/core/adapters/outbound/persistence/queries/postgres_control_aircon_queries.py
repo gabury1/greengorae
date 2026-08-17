@@ -46,9 +46,11 @@ class PostgresControlAirconQueries(ControlAirconQueries):
                 ).join(
                     aircons,
                     # `status == "ACTIVE"` — 철거·교체된 에어컨이 목록으로 새지 않게. 형제 조회
-                    # 넷이 같은 필터를 걸고(`postgres_store_queries` 둘 ·
-                    # `postgres_insights_queries` · `postgres_device_command_queries`) 여기만
-                    # 빠져 있었다. 행 자체를 정하는 필터라 여기 남는다.
+                    # 셋이 같은 필터를 걸고(`postgres_store_queries` 둘 ·
+                    # `postgres_insights_queries`) 여기만 빠져 있었다. 행 자체를 정하는
+                    # 필터라 여기 남는다. `postgres_device_command_queries` 는 일부러 안
+                    # 건다 — 그쪽은 상태를 술어에서 빼고 값으로 실어 나른다(그 슬롯
+                    # docstring).
                     and_(
                         aircons.c.id == nodes.c.aircon_id,
                         aircons.c.store_id == store_id,

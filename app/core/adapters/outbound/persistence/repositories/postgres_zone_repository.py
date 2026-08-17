@@ -16,9 +16,12 @@
   (`AirconRepository.update`)이 진다 — 1:N 이라 UPDATE 한 문장이고, 문장이 하나면 그
   자체로 원자적이라 이 파일에 원자 슬롯을 둘 이유가 없다(포트 docstring).
 - **에러 번역이 없다.** `IntegrityError` 를 제약 이름으로 갈라 도메인 예외로 바꾸는 층이
-  여기 없고, 부재도 예외가 아니라 `None`/`False` 로 돌려준다. 존 전용 에러코드가 아직 서지
-  않아서이며(근거의 정본은 포트 docstring), 그 코드가 서는 날 이 파일은 형제 어댑터
-  (`postgres_aircon_repository`)와 같은 모양으로 접힌다.
+  여기 없고, 부재도 예외가 아니라 `None`/`False` 로 돌려준다. 어휘가 없어서가 아니다 —
+  `ZoneErrorCode` 는 이미 섰고, **부재를 그 어휘로 옮기는 자리를 한 층 위(유즈케이스)로
+  골랐기 때문이다**(근거의 정본은 포트 docstring). 이 파일을 형제 어댑터
+  (`postgres_aircon_repository`)와 같은 모양으로 접는 일은 그 선택을 뒤집는 별건이다.
+  `IntegrityError` 만은 여전히 무번역으로 나간다 — 이름 충돌을 흔한 경우에 잡는 것은 창구의
+  선판정(`ZoneService.is_name_taken`)이고, 그 선판정과 저장 사이의 경쟁은 안 닫혔다.
 
 ## 락 순서 — `zones → aircons → hubs → nodes`
 
@@ -166,7 +169,7 @@ class PostgresZoneRepository(ZoneRepository):
                 .first()
             )
             if locked is None:
-                # 부재를 예외가 아니라 값으로 말한다 — 한시적이다(포트 docstring).
+                # 부재를 예외가 아니라 값으로 말한다 — 번역은 창구가 진다(포트 docstring).
                 return None
 
             # (2) 잠근 행 → 엔티티 복원. 저장값 그대로 — 표시 판정도 관용 강하도 없다.
@@ -211,7 +214,7 @@ class PostgresZoneRepository(ZoneRepository):
         return self._zone(row)
 
     def delete(self, *, store_id: UUID, zone_id: UUID) -> bool:
-        """존 삭제 — 배정 해제 + 행 삭제를 한 트랜잭션으로.
+        """존 삭제 — 배정 해제 + 피드백 귀속 해제 + 행 삭제를 한 트랜잭션으로.
 
         (1) 잠그는 SELECT 에 **경계 술어를 함께 건다**(U 슬롯과 같은 등급). 경계 확인과
             삭제가 다른 세션으로 갈리면 그 사이가 TOCTOU 창이다.

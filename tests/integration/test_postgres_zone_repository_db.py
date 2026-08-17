@@ -230,8 +230,11 @@ def test_find_all_is_scoped_and_includes_folded_zones(engine):
 def test_the_same_active_name_is_rejected_case_insensitively(engine):
     """`uq_zones_store_id_name` 이 `lower(name)` 이라 표기 차이가 같은 이름으로 접힌다.
 
-    번역이 없으므로 `IntegrityError` 가 그대로 올라온다 — 존 전용 에러코드가 서면
-    (창구 슬라이스) 이 단언이 그 코드로 바뀐다(포트 docstring).
+    번역이 없으므로 `IntegrityError` 가 그대로 올라온다 — 어휘(`ZoneErrorCode`)는 이미 섰지만
+    이 층은 여전히 번역하지 않는다(포트 docstring: "알고 남긴 자리"). 흔한 충돌을 409 로
+    접는 것은 창구의 선판정(`ZoneService.is_name_taken`)이고, 그 선판정과 저장 사이의
+    경쟁은 여기 이 제약이 닫는다. 이 단언이 그 코드로 바뀌는 것은 어댑터에 번역층이 서는
+    날이다.
     """
     repo = _repo(engine)
     repo.create(_zone(name="Lounge"))

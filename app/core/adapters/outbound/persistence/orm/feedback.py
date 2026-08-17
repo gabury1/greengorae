@@ -25,8 +25,11 @@ class ComfortFeedbackRow(Base):
     __tablename__ = "comfort_feedback"
     __table_args__ = (
         Index("ix_comfort_feedback_store_created_at", "store_id", text("created_at desc")),
-        # "이 존에 최근 뭐가 왔나" 가 제어의 입력이다(20260814_0002). 위 매장 축 인덱스와
-        # 같은 `created_at desc` 인 것은 같은 이유다 — 읽는 질의가 전부 최근 것부터다.
+        # "이 존에 최근 뭐가 왔나" 를 위한 인덱스다(20260814_0002). **아직 이 인덱스를 타는
+        # 질의는 없다** — `zone_id` 에 닿는 SQL 은 존 삭제 시 귀속을 푸는 UPDATE 하나뿐이고,
+        # 원장을 읽는 두 경로는 둘 다 매장 축이다. 방향을 위 매장 축 인덱스와 같은
+        # `created_at desc` 로 둔 것은 존 축 질의가 서면 그것도 "최근 것부터" 일 것이기
+        # 때문이다 — 그때 정렬 방향이 어긋나면 별도 정렬이 붙는다.
         Index("ix_comfort_feedback_zone_created", "zone_id", text("created_at desc")),
         CheckConstraint(
             "feedback_type IN ('TOO_HOT', 'TOO_COLD', 'PAUSE_AUTOMATION')",

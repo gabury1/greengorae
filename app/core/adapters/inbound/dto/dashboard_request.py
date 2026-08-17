@@ -467,7 +467,8 @@ def _clean_zone_name(v: Any) -> Any:
     """존 이름을 다듬고 비어 있으면 거절한다 — 생성·수정이 **같은 자리**를 쓴다.
 
     한쪽만 다듬으면 같은 이름이 만드는 경로에 따라 다른 글자로 저장돼 중복 판정이 갈린다
-    (`Zone.provision`·`Zone.rename` 이 엔티티 쪽에서 같은 이유로 한 자리를 쓴다).
+    (`Zone.provision`·`Zone.rename` 이 엔티티 쪽에서 같은 이유로 같은 규칙을 쓴다 — 다만
+    저쪽은 공유 헬퍼가 아니라 각자 `name.strip()` 을 인라인으로 든다).
     제어 문자를 막는 것은 이름이 409 detail 과 감사 로그에 그대로 실려 나가기 때문이다.
     """
     if not isinstance(v, str):

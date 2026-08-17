@@ -292,7 +292,8 @@ NOTE **`work_orders` 의 닫는 시각은 함정이 하나 더 있다.** `WorkOr
 
   (b) **정렬 키·커서·시간창 비교 어디에도 안 쓰인다.** 위 명령이 뱉는 줄에서
       `control_policies` 를 읽는 조회는 `postgres_store_queries` 안에 모여 있고
-      (`get_settings` 의 온도범위 조인 · `get_store_detail` 의 상세 조립 · 존 스냅샷),
+      (`get_settings` 의 온도범위 조인 · `get_store_detail` 의 상세 조립 ·
+      `get_store_status_snapshot` 의 현황 집계),
       그 `select()` 는 `updated_at` 을 **뽑지 않는다**. 정렬은
       `sensor_readings.measured_at` 등 다른 테이블 컬럼으로 한다. wire DTO 에도 없다 —
       `hubs`/`nodes` 가 (c) 로 막힌 이유(DTO 없이 wire 직행)가 여기엔 없다.

@@ -30,6 +30,8 @@ class ListZonesUsecase:
             store_id: 목록의 경계가 되는 매장.
 
         Returns:
-            존 상세의 목록. 정렬은 생성순이다(저장소가 정한다).
+            존 상세의 목록. 정렬은 생성순이다 — 정하는 것은 조회 어댑터
+            `PostgresZoneQueries.find_zones_with_aircons` 이고(`zones.created_at` 오름차순),
+            이 유즈케이스는 `ZoneRepository` 를 아예 안 만진다.
         """
         return [ZoneDetailResult.of(view) for view in self.zone_queries.find_zones_with_aircons(store_id)]

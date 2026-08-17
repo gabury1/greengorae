@@ -12,8 +12,9 @@
 때문이다(그때 두 사본은 조용히 갈린다 — 컬럼이 하나 늘어도 한쪽만 안다).
 
 **표시 변환기(`to_displayed_*`)가 없다.** `zones` 에는 `last_seen_at` 이 없어 lazy 판정으로
-갈릴 값 자체가 없다 — `to_device` 가 표시 짝을 안 가진 것과 같은 근거다. 상태 판정
-(`ZoneStatus.is_controllable`)은 어휘가 지고, 여기서는 저장값을 그대로 세운다.
+갈릴 값 자체가 없다 — `to_device` 가 표시 짝을 안 가진 것과 같은 근거다. 상태로 하는 판정은
+전부 엔티티(`Zone.can_deactivate`·`Zone.can_activate`)가 지고, 여기서는 저장값을 그대로
+세운다.
 """
 
 from __future__ import annotations

@@ -5,7 +5,10 @@
 문장이 애초에 없다** — 전량 교체 슬롯도 그 위의 원자 계약도 이 창구엔 없다.
 
 - 협력자: `ZoneRepository`(존 실재·매장 경계) · `AirconRepository`(배정을 쓰는 정본).
-  `aircons` 를 만지는 것은 후자의 소관이라 존 저장소가 그 테이블을 UPDATE 하지 않는다.
+  **배정을 쓰는 것은 후자의 소관이라 존 저장소에는 배정 슬롯이 없다.** 존 저장소가
+  `aircons` 를 UPDATE 하는 자리는 `delete` 하나뿐이고, 그것은 존이 사라질 때 참조를 푸는
+  것이라 배정이 아니다(그 슬롯 docstring — FK 가 NO ACTION 이라 해제와 행 삭제를 가르면
+  그 사이가 깨진다).
   둘 다 **직접** 받는다 — 얹을 판정이 없어 도메인 서비스를 지나지 않는다
   (`ZoneService` 모듈 docstring).
 - 진입점은 `execute` 하나다. 떼는 것은 `DetachAirconFromZoneUsecase` 로 갈렸다 — 붙이기와

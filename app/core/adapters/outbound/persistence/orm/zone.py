@@ -44,8 +44,10 @@ def _sql_values(enum_type) -> str:
 class ZoneRow(Base):
     """`zones` 테이블 — 매장 안의 한 공간(존).
 
-    - `name` 은 매장이 부르는 말이다("라운지" · "컴퓨터존"). 길이 상한을 아직 안 건다 —
-      거절을 번역할 존 전용 에러코드가 아직 없어서, 값 규칙은 채널 DTO 가 앞에서 진다.
+    - `name` 은 매장이 부르는 말이다("라운지" · "컴퓨터존"). 이 컬럼은 `text` 라 길이 상한을
+      안 건다 — `ZoneErrorCode` 에도 값 규칙 위반을 말할 어휘가 없어서, 그 상한을 지는 것은
+      채널 DTO 뿐이다(`dashboard_request._ZONE_NAME_MAX_LENGTH` = 100. 그래서 DB 에는 그보다
+      긴 이름도 들어갈 수 있고, 그 경로는 채널을 안 지나는 자리뿐이다).
     - `status` 어휘의 정본은 도메인 `ZoneStatus` 다. 아래 CHECK 가 그 enum 에서 조립되므로
       값을 더하면 저장 제약도 함께 움직인다(`ZoneStatus` docstring 의 짝).
     """

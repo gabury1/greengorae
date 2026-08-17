@@ -406,8 +406,11 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 만족하지 않는다(독립성 계약).
     zone_repo = PostgresZoneRepository(session_factory)
     zone_queries = PostgresZoneQueries(session_factory)
-    # 저장소·도메인 서비스는 `AppContainer` 필드가 아니다 — 지역변수로만 살고 유즈케이스에
-    # 주입된 뒤 사라진다(`device_repo` 주석과 같은 자리). 이 서비스를 받는 창구는 둘뿐이다
+    # 존의 저장소·도메인 서비스는 `AppContainer` 필드가 아니다 — 지역변수로만 살고
+    # 유즈케이스에 주입된 뒤 사라진다. (컨테이너가 도메인 서비스를 필드로 드는 자리도 있다 —
+    # `report_service` 는 MQTT 구독자가 유즈케이스 밖에서 직접 부르고(`subscriber.on_report`),
+    # `command_service` 는 `dependencies.get_command_service` 가 컨테이너에서 꺼내 쓴다. 존은
+    # 그 둘 중 어느 소비자도 없어 필드로 둘 이유가 없다.) 이 서비스를 받는 창구는 둘뿐이다
     # (생성·수정) — 나머지는 포트를 직접 받는다(`ZoneService` 모듈 docstring).
     zone_service = ZoneService(zone_repo, store_queries)
     node_service = NodeService(node_repo, aircon_repo, hub_repo)
@@ -601,13 +604,15 @@ def build_app_container(settings: Settings) -> AppContainer:
         pair_nodes_with_aircon_usecase=PairNodesWithAirconUsecase(node_service),
         unpair_node_from_aircon_usecase=UnpairNodeFromAirconUsecase(node_service),
         # 존 창구 일곱 — **받는 것이 창구마다 다르다.** 도메인 서비스는 판정이 있는 둘만
-        # 받고(생성의 매장 실재 확인 · 수정의 이름 충돌), 나머지는 그 판정이 없어 포트를
-        # 직접 받는다(`ZoneService` 모듈 docstring). 쓰기 둘만 시계를 받고(기본값
-        # `utc_now`), 읽기 둘과 삭제·배정·해제는 시각을 안 쓴다 — 배정은 `aircons.updated_at`
-        # 을 일부러 안 움직인다(`Aircon.enter_zone`).
+        # 받는다(생성·수정. 둘 다 이름 충돌을 `is_name_taken` 으로 묻고, 생성은 매장 실재
+        # 확인까지 그 서비스에 있다) — 나머지 다섯은 얹을 판정이 없어 포트를 직접 받는다
+        # (`ZoneService` 모듈 docstring). 쓰기 둘만 시계를 받고(기본값 `utc_now`), 읽기 둘과
+        # 삭제·배정·해제는 시각을 안 쓴다 — 배정은 `aircons.updated_at` 을 일부러 안
+        # 움직인다(`Aircon.enter_zone`).
         #
-        # 배정·해제가 `aircon_repo` 를 받는 것이 이 배선의 요점이다: `aircons` 를 쓰는 것은
-        # 그 테이블 정본의 일이라 존 저장소가 그 테이블을 UPDATE 하지 않는다.
+        # 배정·해제가 `aircon_repo` 를 받는 것이 이 배선의 요점이다: `aircons` 의 배정을 쓰는
+        # 것은 그 테이블 정본의 일이라 존 저장소에는 배정 슬롯이 없다(존 저장소가 그 컬럼을
+        # 만지는 자리는 `delete` 의 참조 해제 하나뿐이다).
         create_zone_usecase=CreateZoneUsecase(zone_service),
         list_zones_usecase=ListZonesUsecase(zone_queries),
         get_zone_detail_usecase=GetZoneDetailUsecase(zone_queries),

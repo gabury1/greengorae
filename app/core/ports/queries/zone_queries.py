@@ -32,7 +32,9 @@ class ZoneQueries(Protocol):
 
         접힌(INACTIVE) 존도 포함한다 — 거르는 축을 여기서 안 여는 이유는 정본
         `find_all` 과 같다(오늘 거르는 화면이 없다). 읽는 쪽이 접힌 존을 빼려면
-        `ZoneStatus.is_controllable` 로 판정한다.
+        `ZoneWithAirconsView.zone.status` 로 견준다 — 이 투영은 상태 문자열이 아니라 `Zone`
+        엔티티를 통째로 실어 오므로, 어휘에 술어를 두지 않아도 판정 자리가 하나로 남는다
+        (`ZoneStatus` 모듈 docstring).
 
         존이 없으면 빈 목록이다. **매장이 없어도 빈 목록**이다 — 존재 판정은 이 슬롯의
         일이 아니다(형제 조회 포트와 같은 계약: 조회는 예외 없이 패스스루).

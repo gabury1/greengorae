@@ -66,7 +66,7 @@ class ZoneDetailResult(BaseModel):
 
     zone: ZoneResult  # 존 본체. 쓰기 응답과 같은 모양을 쓴다 — 화면이 두 벌을 안 배우게
     # 배정 0대인 존도 유효 → 가변 기본값이지만 pydantic 이 인스턴스마다 새 리스트를 만들어
-    # 공유 위험이 없다(`AirconWithNodesResult.nodes` 와 같은 자리).
+    # 공유 위험이 없다(`HubWithNodesResult.nodes` 와 같은 자리).
     aircons: list[AirconDetailResult] = []
 
     @classmethod
