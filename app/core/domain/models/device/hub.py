@@ -69,12 +69,12 @@ class Hub(ReportingDevice, BaseModel):
     #
     # `effective_status`·`is_online` 은 `ReportingDevice` 가 진다(노드와 같은 판정).
 
-    def is_registered(self) -> bool:
-        """어느 매장에 등록된 상태인가."""
+    def is_assigned(self) -> bool:
+        """어느 매장에 할당된 상태인가."""
         return self.store_id is not None
 
     def belongs_to_store(self, store_id: UUID) -> bool:
-        """이 매장 것인가. 미등록 허브는 어디에도 속하지 않는다."""
+        """이 매장 것인가. 미할당 허브는 어디에도 속하지 않는다."""
         return self.store_id is not None and self.store_id == store_id
 
     # ── 상태 변경 ─────────────────────────────────────────────────────────
@@ -84,27 +84,27 @@ class Hub(ReportingDevice, BaseModel):
     def assign_to_store(self, store_id: UUID, *, name: str, now: datetime) -> None:
         """매장에 귀속시키고 이름을 붙인다.
 
-        이름을 같이 받는 이유는 등록이 곧 "이 허브가 무엇인지 정하는" 순간이기 때문이다 —
+        이름을 같이 받는 이유는 할당이 곧 "이 허브가 무엇인지 정하는" 순간이기 때문이다 —
         그 전까지 이름 자리에는 MAC 이 놓여 있다.
 
         Raises:
             AppException: 이미 다른 매장이 선점했으면 HUB_ALREADY_REGISTERED.
         """
-        if self.is_registered():
+        if self.is_assigned():
             raise AppException(DeviceErrorCode.HUB_ALREADY_REGISTERED)
         self.store_id = store_id
         self.name = name
         self.updated_at = now
 
     def rename(self, name: str, *, now: datetime) -> None:
-        """이름만 바꾼다. **등록 상태와 무관하다.**
+        """이름만 바꾼다. **매장 할당 상태와 무관하다.**
 
-        `assign_to_store` 는 등록되지 않은 허브만 받는다(`is_registered()` 를 거부).
-        그래서 등록이 끝난 뒤 이름을 바꿀 수 있는 자리는 여기 하나다.
+        `assign_to_store` 는 매장에 할당되지 않은 허브만 받는다(`is_assigned()` 를 거부).
+        그래서 할당이 끝난 뒤 이름을 바꿀 수 있는 자리는 여기 하나다.
 
-        **오늘 호출자는 0이다. 그래도 지우지 마라.** 이름을 바꾸는 유일한 경로가 등록
+        **오늘 호출자는 0이다. 그래도 지우지 마라.** 이름을 바꾸는 유일한 경로가 할당
         (`assign_to_store`)뿐이라서 아직 안 불릴 뿐이다. 이 자리가 없으면 다음 사람이
-        "등록 후 이름 변경" 요구를 받았을 때 `assign_to_store` 의 거부를 버그로 읽고 그
+        "할당 후 이름 변경" 요구를 받았을 때 `assign_to_store` 의 거부를 버그로 읽고 그
         가드를 지운다(선례: `Aircon.register` 의 호출부 0 주석).
         PATCH 라우트가 생기면 U 의 mutate 콜백이 이것을 부른다.
         """

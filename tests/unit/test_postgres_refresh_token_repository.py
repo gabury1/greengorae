@@ -424,7 +424,7 @@ class TestFindActiveMembershipContext:
 
 
 def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context():
-    results = [FakeResult() for _ in range(13)] + [FakeResult(value=membership_context_row())]
+    results = [FakeResult() for _ in range(14)] + [FakeResult(value=membership_context_row())]
     session = FakeSession(results)
     # container와 동일하게 dev_seed_fn을 명시 주입 — 저장소는 dev_seed를 스스로 import하지 않는다.
     repo = PostgresRefreshTokenRepository(
@@ -442,8 +442,13 @@ def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context():
     assert "insert into stores" in sql
     assert "insert into memberships" in sql
     assert "insert into aircons" in sql
+    assert "insert into devices" in sql
     assert "insert into hubs" in sql
     assert "insert into nodes" in sql
+    # 대장이 배치보다 **먼저** 나가야 한다 — 복합 FK(mac_address, 종류)가 거꾸로 된 순서를
+    # ForeignKeyViolation 으로 거절한다. 순서는 표현식만 봐서는 안 드러나므로 여기서 잰다.
+    assert sql.index("insert into devices") < sql.index("insert into hubs")
+    assert sql.index("insert into devices") < sql.index("insert into nodes")
     assert "insert into control_policies" in sql
     assert "delete from sensor_readings" in sql
     assert "insert into sensor_readings" in sql
@@ -457,7 +462,8 @@ def test_ensure_dev_membership_context_upserts_seed_rows_then_selects_context():
     # 마지막은 memberships 조인 컨텍스트 SELECT.
     assert "from memberships" in sql
     # 15 → 14: control_decisions upsert 1건이 빠졌다(자동제어 철거로 시드 대상 아님).
-    assert len(session.calls) == 14
+    # 14 → 15: devices(기기 대장) upsert 1건이 배치 앞에 붙었다.
+    assert len(session.calls) == 15
     assert session.committed is True
 
 

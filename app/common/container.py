@@ -40,6 +40,9 @@ from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import (
 from app.core.adapters.outbound.persistence.repositories.postgres_aircon_repository import (
     PostgresAirconRepository,
 )
+from app.core.adapters.outbound.persistence.repositories.postgres_device_repository import (
+    PostgresDeviceRepository,
+)
 from app.core.adapters.outbound.persistence.repositories.postgres_hub_repository import PostgresHubRepository
 from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import (
     PostgresNodeRepository,
@@ -114,6 +117,7 @@ from app.core.application import (
     CompleteWorkOrderUsecase,
     CreateWorkOrderUsecase,
     DevAuthTokenUsecase,
+    AssignHubUsecase,
     CreateAirconUsecase,
     CreateStoreInvitationUsecase,
     DeleteAirconUsecase,
@@ -128,26 +132,31 @@ from app.core.application import (
     HubStatusUsecase,
     JoinStoreUsecase,
     ListAirconsWithNodesUsecase,
+    DeleteDeviceUsecase,
+    ListDevicesUsecase,
     ListMembershipsUsecase,
     ListMembersUsecase,
     ListHubsUsecase,
+    ListUnassignedHubsUsecase,
     ListUnassignedNodesUsecase,
-    ListUnregisteredHubsUsecase,
     ListWorkOrdersUsecase,
     GetWorkOrderDetailUsecase,
     LogoutUsecase,
     ManualControlUsecase,
     PairNodesWithAirconUsecase,
     RefreshTokenUsecase,
-    RegisterHubUsecase,
+    RegisterDeviceUsecase,
+    RestoreDeviceUsecase,
+    RetireDeviceUsecase,
     RevokeStoreInvitationUsecase,
     SocialLoginUsecase,
     SuspendMemberUsecase,
     TestUsecase,
     TransferStoreOwnerUsecase,
+    UnassignHubUsecase,
     UnpairNodeFromAirconUsecase,
-    UnregisterHubUsecase,
     UpdateAirconUsecase,
+    UpdateDeviceUsecase,
     UpdateMembershipUsecase,
     UpdateMemberUsecase,
     ResolveDashboardSessionUsecase,
@@ -172,6 +181,7 @@ from app.core.application.device import (
 from app.core.domain.services import (
     AirconService,
     CommandService,
+    DeviceAssignmentService,
     DeviceRegistrationService,
     HubService,
     NodeService,
@@ -227,6 +237,12 @@ class AppContainer:
     update_dashboard_membership_usecase: UpdateMembershipUsecase
     archive_dashboard_membership_usecase: ArchiveMembershipUsecase
     transfer_store_owner_usecase: TransferStoreOwnerUsecase
+    register_device_usecase: RegisterDeviceUsecase
+    list_devices_usecase: ListDevicesUsecase
+    update_device_usecase: UpdateDeviceUsecase
+    delete_device_usecase: DeleteDeviceUsecase
+    retire_device_usecase: RetireDeviceUsecase
+    restore_device_usecase: RestoreDeviceUsecase
     create_aircon_usecase: CreateAirconUsecase
     create_store_invitation_usecase: CreateStoreInvitationUsecase
     revoke_store_invitation_usecase: RevokeStoreInvitationUsecase
@@ -237,11 +253,11 @@ class AppContainer:
     unpair_node_from_aircon_usecase: UnpairNodeFromAirconUsecase
     update_aircon_usecase: UpdateAirconUsecase
     list_hubs_usecase: ListHubsUsecase
-    register_hub_usecase: RegisterHubUsecase
+    assign_hub_usecase: AssignHubUsecase
     get_hub_detail_usecase: GetHubDetailUsecase
-    unregister_hub_usecase: UnregisterHubUsecase
+    unassign_hub_usecase: UnassignHubUsecase
     list_unassigned_nodes_usecase: ListUnassignedNodesUsecase
-    list_unregistered_hubs_usecase: ListUnregisteredHubsUsecase
+    list_unassigned_hubs_usecase: ListUnassignedHubsUsecase
     create_work_order_usecase: CreateWorkOrderUsecase
     list_work_orders_usecase: ListWorkOrdersUsecase
     get_work_order_detail_usecase: GetWorkOrderDetailUsecase
@@ -315,6 +331,13 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 노드는 노드 임계, 에어컨은 둘 다 안 쓴다(`to_aircon` 에 임계 인자가 없다).
     # 안 쓰는 인자를 넘기면 여기서 TypeError 로 터진다(PostgresStoreRepository 때 실제로 겪었다).
     aircon_repo = PostgresAirconRepository(session_factory)
+    # 물건(대장) 저장소 — 배치 저장소 셋(aircon·hub·node)과 달리 오프라인 임계를 안 받는다.
+    # `devices` 에 `last_seen_at` 이 없어 세우는 엔티티에 그 판정이 아예 없다.
+    # 소비자는 `DeviceRegistrationService`(아래) 하나다 — 대장 등록이 이 저장소의 첫 창구다.
+    # 목록은 여기로 안 온다: 배치·매장을 조인한 투영이라 조회 쪽(`device_queries`)이 진다.
+    # `AppContainer` 필드가 아닌 것은 이 레포에서 저장소가 전부 지역변수로만 살고
+    # 유즈케이스·도메인 서비스에 주입된 뒤 사라지기 때문이다.
+    device_repo = PostgresDeviceRepository(session_factory)
     hub_repo = PostgresHubRepository(
         session_factory,
         hub_offline_threshold_seconds=settings.hub_offline_threshold_seconds,
@@ -350,14 +373,19 @@ def build_app_container(settings: Settings) -> AppContainer:
     control_zone_queries = PostgresControlZoneQueries(session_factory)
     insights_queries = PostgresInsightsQueries(session_factory)
     feedback_repository = PostgresFeedbackRepository(session_factory)
-    device_registration = DeviceRegistrationService(hub_repo, node_repo)
+    # `device_repo`(대장)를 함께 받는다 — `announce` 게이트가 배치 줄을 만들기 전에
+    # "대장에 있는 물건인가"를 묻는다. 읽기 전용이다(그 서비스의 R 슬롯 하나만 쓴다).
+    device_assignment = DeviceAssignmentService(hub_repo, node_repo, device_repo)
+    # 대장 등록 서비스. 이름이 배치 서비스에서 넘어온 자리다(설계 결정 D5) —
+    # `register`(대장) / `assign`(배치) 를 가르면서 위 줄이 전 이름을 내줬다.
+    device_registration = DeviceRegistrationService(device_repo)
     report_service = ReportService(
-        telemetry_repository=telemetry_repository, device_registration=device_registration
+        telemetry_repository=telemetry_repository, device_assignment=device_assignment
     )
     aircon_service = AirconService(aircon_repo, device_queries, store_queries)
     node_service = NodeService(node_repo, aircon_repo, hub_repo)
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
-    # `node_repo`·`unit_of_work` 는 해제(unregister)가 쓴다 — 소속 해제(hubs 1행)와
+    # `node_repo`·`unit_of_work` 는 해제(unassign)가 쓴다 — 소속 해제(hubs 1행)와
     # 자식 노드 해제(nodes N행)를 한 트랜잭션으로 묶는다. 그 경계를 지는 것은 UnitOfWork 다.
     hub_service = HubService(
         hub_repository=hub_repo,
@@ -426,7 +454,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 기존 name·firmware를 덮지 않고, 미등록 허브는 자동 등록되어 안 터진다.
     # 시각은 조립부에서 주입한다 — 도메인 서비스는 벽시계를 직접 읽지 않는다(clock 규약 §3).
     # 이 경로는 usecase 를 거치지 않는 유일한 자동등록 진입점이라 여기가 주입 지점이다.
-    subscriber.on_hub_status(lambda mac: device_registration.upsert_hub(mac, now=utc_now()))
+    subscriber.on_hub_status(lambda mac: device_assignment.upsert_hub(mac, now=utc_now()))
 
     list_dashboard_stores_usecase = ListStoresUsecase(store_queries)
 
@@ -515,6 +543,16 @@ def build_app_container(settings: Settings) -> AppContainer:
             membership_repository, membership_queries
         ),
         transfer_store_owner_usecase=TransferStoreOwnerUsecase(membership_grant_service, membership_queries),
+        register_device_usecase=RegisterDeviceUsecase(device_registration),
+        list_devices_usecase=ListDevicesUsecase(device_queries),
+        # 수정만 `node_repo`·`unit_of_work` 를 함께 받는다 — 용도 전환이 `devices` 와
+        # `nodes` 를 한 트랜잭션에서 바꾸고, 그 경계에서 복합 FK 검사를 커밋 시점으로
+        # 미뤄야 하기 때문이다(설계 제약 C6). 나머지 셋은 대장 한 줄만 만진다.
+        update_device_usecase=UpdateDeviceUsecase(device_repo, node_repo, device_queries, unit_of_work),
+        delete_device_usecase=DeleteDeviceUsecase(device_repo, device_queries),
+        retire_device_usecase=RetireDeviceUsecase(device_repo, device_queries),
+        # 되살림은 조회 포트를 안 받는다 — 막을 것이 없어 배치를 물을 이유가 없다.
+        restore_device_usecase=RestoreDeviceUsecase(device_repo),
         create_aircon_usecase=CreateAirconUsecase(aircon_service),
         update_aircon_usecase=UpdateAirconUsecase(aircon_service),
         create_store_invitation_usecase=CreateStoreInvitationUsecase(
@@ -534,11 +572,11 @@ def build_app_container(settings: Settings) -> AppContainer:
         pair_nodes_with_aircon_usecase=PairNodesWithAirconUsecase(node_service),
         unpair_node_from_aircon_usecase=UnpairNodeFromAirconUsecase(node_service),
         list_hubs_usecase=ListHubsUsecase(hub_service),
-        register_hub_usecase=RegisterHubUsecase(hub_service),
+        assign_hub_usecase=AssignHubUsecase(hub_service),
         get_hub_detail_usecase=GetHubDetailUsecase(hub_service),
-        unregister_hub_usecase=UnregisterHubUsecase(hub_service),
+        unassign_hub_usecase=UnassignHubUsecase(hub_service),
         list_unassigned_nodes_usecase=ListUnassignedNodesUsecase(node_service),
-        list_unregistered_hubs_usecase=ListUnregisteredHubsUsecase(hub_service),
+        list_unassigned_hubs_usecase=ListUnassignedHubsUsecase(hub_service),
         set_protocol_usecase=SetProtocolUsecase(
             command_service,
             node_service,

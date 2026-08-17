@@ -33,6 +33,7 @@ from app.core.application import (
     DevAuthTokenUsecase,
     CancelWorkOrderUsecase,
     CompleteWorkOrderUsecase,
+    AssignHubUsecase,
     CreateAirconUsecase,
     CreateStoreInvitationUsecase,
     CreateWorkOrderUsecase,
@@ -49,25 +50,30 @@ from app.core.application import (
     HubStatusUsecase,
     JoinStoreUsecase,
     ListAirconsWithNodesUsecase,
+    DeleteDeviceUsecase,
+    ListDevicesUsecase,
     ListMembershipsUsecase,
     ListMembersUsecase,
     ListHubsUsecase,
+    ListUnassignedHubsUsecase,
     ListUnassignedNodesUsecase,
-    ListUnregisteredHubsUsecase,
     ListWorkOrdersUsecase,
     LogoutUsecase,
     ManualControlUsecase,
     PairNodesWithAirconUsecase,
     RefreshTokenUsecase,
-    RegisterHubUsecase,
+    RegisterDeviceUsecase,
+    RestoreDeviceUsecase,
+    RetireDeviceUsecase,
     RevokeStoreInvitationUsecase,
     SocialLoginUsecase,
     SuspendMemberUsecase,
     TestUsecase,
     TransferStoreOwnerUsecase,
+    UnassignHubUsecase,
     UnpairNodeFromAirconUsecase,
-    UnregisterHubUsecase,
     UpdateAirconUsecase,
+    UpdateDeviceUsecase,
     UpdateMembershipUsecase,
     UpdateMemberUsecase,
 )
@@ -295,6 +301,30 @@ def get_required_api_key_verifier(request: Request, x_api_key: str = Header(None
         raise AppException(AuthErrorCode.INVALID_API_KEY)
 
 
+def get_register_device_usecase(request: Request) -> RegisterDeviceUsecase:
+    return get_container(request).register_device_usecase
+
+
+def get_list_devices_usecase(request: Request) -> ListDevicesUsecase:
+    return get_container(request).list_devices_usecase
+
+
+def get_update_device_usecase(request: Request) -> UpdateDeviceUsecase:
+    return get_container(request).update_device_usecase
+
+
+def get_delete_device_usecase(request: Request) -> DeleteDeviceUsecase:
+    return get_container(request).delete_device_usecase
+
+
+def get_retire_device_usecase(request: Request) -> RetireDeviceUsecase:
+    return get_container(request).retire_device_usecase
+
+
+def get_restore_device_usecase(request: Request) -> RestoreDeviceUsecase:
+    return get_container(request).restore_device_usecase
+
+
 def get_create_aircon_usecase(request: Request) -> CreateAirconUsecase:
     return get_container(request).create_aircon_usecase
 
@@ -335,24 +365,24 @@ def get_list_hubs_usecase(request: Request) -> ListHubsUsecase:
     return get_container(request).list_hubs_usecase
 
 
-def get_register_hub_usecase(request: Request) -> RegisterHubUsecase:
-    return get_container(request).register_hub_usecase
+def get_assign_hub_usecase(request: Request) -> AssignHubUsecase:
+    return get_container(request).assign_hub_usecase
 
 
 def get_hub_detail_usecase(request: Request) -> GetHubDetailUsecase:
     return get_container(request).get_hub_detail_usecase
 
 
-def get_unregister_hub_usecase(request: Request) -> UnregisterHubUsecase:
-    return get_container(request).unregister_hub_usecase
+def get_unassign_hub_usecase(request: Request) -> UnassignHubUsecase:
+    return get_container(request).unassign_hub_usecase
 
 
 def get_list_unassigned_nodes_usecase(request: Request) -> ListUnassignedNodesUsecase:
     return get_container(request).list_unassigned_nodes_usecase
 
 
-def get_list_unregistered_hubs_usecase(request: Request) -> ListUnregisteredHubsUsecase:
-    return get_container(request).list_unregistered_hubs_usecase
+def get_list_unassigned_hubs_usecase(request: Request) -> ListUnassignedHubsUsecase:
+    return get_container(request).list_unassigned_hubs_usecase
 
 
 def get_create_work_order_usecase(request: Request) -> CreateWorkOrderUsecase:

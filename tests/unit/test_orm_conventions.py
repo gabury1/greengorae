@@ -31,7 +31,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from app.core.adapters.outbound.persistence.orm.base import Base
 from app.core.adapters.outbound.persistence.orm.auth import RefreshTokenRow
 from app.core.adapters.outbound.persistence.orm.control import ControlPolicyRow, DeviceCommandRow
-from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow, NodeRow
+from app.core.adapters.outbound.persistence.orm.device import AirconRow, DeviceRow, HubRow, NodeRow
 from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedbackRow
 from app.core.adapters.outbound.persistence.orm.telemetry import CommandLogRow, SensorReadingRow
 from app.core.adapters.outbound.persistence.orm.store import _STORE_SCHEDULE_SERVER_DEFAULT, StoreRow
@@ -40,6 +40,7 @@ from app.core.adapters.outbound.persistence.orm.member import MemberRow, Members
 from app.core.adapters.outbound.persistence.orm.work_order import WorkOrderRow
 from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.device.device import Device
 from app.core.domain.models.device.device_command import DeviceCommand
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
@@ -493,6 +494,24 @@ _CANON_CRUD_ADAPTERS: list[tuple[str, Table, type, frozenset[str], frozenset[str
         frozenset(),
     ),
     ("postgres_node_repository", NodeRow.__table__, Node, frozenset({"update"}), frozenset(), frozenset()),
+    # 2026-08-13: 기기 대장(`devices`)이 정본 6슬롯을 전부 열고 들어왔다. `find_by` 를
+    # 구현하는 순간 이 등록부가 **필수**가 된다 — 그 슬롯의 키를 어느 테이블의 UNIQUE 와
+    # 맞댈지 여기서만 알 수 있다(`_find_by_def_violations`).
+    # 다섯째 칸이 빈 이유: `Device` 에 파생 필드가 없다(컬럼 9 == 필드 9).
+    # 여섯째 칸이 빈 이유: C 가 컬럼을 **전부** 적는다. 시각 둘에 `server_default now()` 가
+    # 있지만 이 슬롯은 엔티티 값(앱 시계)을 명시하므로 DB 가 정하는 자리가 아니다
+    # (clock 규약 §4 판정 셋의 통과 근거는 어댑터 `create` 의 `.values()` 주석).
+    # NOTE 이 테이블만 **PK 가 `id` 가 아니다**(자연키 `mac_address`). 그래서 아래
+    # `test_whole_row_update_names_every_column_but_the_identifier` 가 식별자를 `"id"`
+    # 리터럴이 아니라 PK 컬럼으로 읽는다 — 그 자리 주석에 근거가 있다.
+    (
+        "postgres_device_repository",
+        DeviceRow.__table__,
+        Device,
+        frozenset({"create", "update"}),
+        frozenset(),
+        frozenset(),
+    ),
     # 2026-08-02: 구 원자 `provision` 이 `create` 로 개명되면서 C 대조의 사정거리 **안**으로
     # 들어왔다(전에는 이름이 달라 `_ATOMIC_CREATE_SLOTS` 가 대신 쟀다 — 그 줄은 여기로
     # 흡수됐다. 같은 대조를 두 곳에서 하지 않는다). 슬롯이 두 테이블을 쓰는 것은 그대로고,
@@ -885,10 +904,17 @@ def test_whole_row_update_names_every_column_but_the_identifier(module_stem, tab
     손으로 나열한 짝 테스트는 이걸 못 잡는다 — 11개를 손으로 적어두면 12번째 컬럼이
     생겨도 그 11개는 여전히 다 통과한다. 집합끼리 맞대야만 "새로 생긴 것"이 보인다.
 
-    `id` 만 빼는 이유: 식별자는 WHERE 술어라 SET 대상이 아니다. `id` 를 `.values()` 에
+    식별자만 빼는 이유: 식별자는 WHERE 술어라 SET 대상이 아니다. 그것을 `.values()` 에
     넣는 순간 그건 갱신이 아니라 재식별이다.
+
+    NOTE **식별자를 `"id"` 리터럴로 읽지 않는다(2026-08-13).** 그 철자는 "PK 는 언제나
+    서버가 채번한 uuid 컬럼 `id` 다" 라는 전제 위에 서 있었는데, `devices` 가 그 전제를
+    깼다 — PK 가 하드웨어의 자연키(`mac_address`)다. 리터럴을 그대로 두면 그 테이블의 U 가
+    **PK 를 SET 에 적어야만** 통과하게 되어, 이 래칫이 금지하는 재식별을 이 래칫이
+    강요하는 상태가 된다. PK 컬럼으로 읽으면 기존 테이블에서는 결과가 그대로다(전부
+    `id` 단일 PK).
     """
-    expected = set(table.columns.keys()) - {"id"}
+    expected = set(table.columns.keys()) - set(table.primary_key.columns.keys())
     actual = _sole_values_call_keys(module_stem, "update")
     assert actual == expected, (
         f"{module_stem}.update 의 `.values(...)` 가 저장 컬럼과 어긋난다\n"
@@ -1301,8 +1327,28 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
 # 근거는 그 두 docstring 이 이미 대는 것과 같다: `uq_nodes_mac_address`·`uq_hubs_mac_address`
 # 둘 다 `postgresql_where` 없는 전면 유니크이고 `mac_address` 가 NOT NULL 이라 `= :mac` 이
 # 최대 1행을 보장한다.
-_EXPECTED_FIND_BY_DEFS = 4
-_EXPECTED_FIND_BY_CALLS = 7
+# **2026-08-13 — 정의만 하나 늘었다(호출부는 그대로).** 기기 대장이
+# `postgres_device_repository.find_by(*, serial_no)` 를 열었다. 근거(그 수를 올리는 행위가
+# 이 서명이다): `uq_devices_serial_no` 는 `postgresql_where` 가 없는 **전면 UNIQUE
+# CONSTRAINT** 라 `where serial_no = :serial_no` 가 최대 1행을 보장한다(실 DB `\d devices`
+# 로도 재확인). 단서 하나 — 그 컬럼은 **nullable** 이라 위 `_unique_key_sets` docstring 의
+# "이 래칫이 못 잡는 것" 첫 항목에 걸리는 첫 점유자다: 미기재 행은 여럿 공존한다. 다만
+# `= NULL` 은 그중 아무것도 매치하지 않아 "둘 중 아무거나"가 아니라 **항상 0행**이고,
+# 그래서 `| None` 이 거짓말이 되지는 않는다(포트 docstring 이 그 단서를 진다).
+# 대장의 PK(`mac_address`)는 이 슬롯이 아니라 `find` 가 진다 — 허브·노드에서 MAC 이
+# `find_by` 자리인 것은 거기 PK 가 uuid 라서고, 여기서는 MAC 이 곧 PK 다.
+#
+# **2026-08-13 — 호출부가 둘 늘었다(정의는 그대로).** 대장 수정 창구
+# (`UpdateDeviceUsecase`)가 둘을 처음 부른다. 근거:
+#   · `device_repository.find_by(serial_no=)` — 바로 위 문단의 `uq_devices_serial_no`.
+#     소비자가 **둘**이다(수정 창구의 `_ensure_serial_no_free`, 등록 서비스의 선검증).
+#     둘 다 미기재(`None`)는 아예 안 넘긴다(그 문단의 단서) — 안 그러면 NULL 을 서로 다르게
+#     보는 UNIQUE 를 상대로 "안 적은 것끼리 충돌한다" 는 답이 나온다.
+#   · `node_repository.find_by(mac_address=)` — `uq_nodes_mac_address`(조건 없는 전면
+#     UNIQUE). 용도 전환이 대장 줄의 짝인 배치 줄 **한 개**를 찾는 자리라 단건 보장이
+#     그대로 필요하다.
+_EXPECTED_FIND_BY_DEFS = 5
+_EXPECTED_FIND_BY_CALLS = 10
 
 
 def test_find_by_slot_keys_match_a_full_unique_constraint() -> None:
@@ -1490,6 +1536,14 @@ _STORE_UNBOUND_FIND_ALL: dict[str, str | None] = {
     # id·member_id·expires_at·revoked_at·created_at). 경계는 회원이다.
     "app/core/ports/repositories/refresh_token_repository.py": "member_id",
     "app/core/adapters/outbound/persistence/repositories/postgres_refresh_token_repository.py": "member_id",
+    # `devices` 에 매장 컬럼이 없다(실측 2026-08-13: `\d devices` 의 컬럼은 mac_address·
+    # device_type·serial_no·model·firmware_version·note·retired_at·created_at·updated_at).
+    # **창고 기기가 그 이유다** — 물건은 배치보다 오래 살고, 어느 매장에 있는지는 배치 줄
+    # (`hubs.store_id`)이 지는 사실이다. 그래서 경계 인자 자체가 없는 전역 목록이라 `None`
+    # 이다(위 Store 와 같은 등급이고, RefreshToken 처럼 "다른 이름의 경계" 가 있는 것이
+    # 아니다). 재고 목록은 원래 전역이라는 서명이다.
+    "app/core/ports/repositories/device_repository.py": None,
+    "app/core/adapters/outbound/persistence/repositories/postgres_device_repository.py": None,
 }
 
 # `app/` 안의 `find_all` 정의 재고. 지금 어느 파일이 점유자인지는 이 주석이 아니라
@@ -1516,7 +1570,11 @@ _PAGINATION_PARAMS = frozenset({"limit", "cursor"})
 # 2026-08-02: `StoreRepository`·`StoreInvitationRepository` 포트(fc67b84)와 그 구현 전환의
 # 어댑터, 그리고 RefreshToken 전환의 포트·어댑터가 함께 들어와 재고가 늘었다. 그중 넷은
 # 매장에 안 매달린 슬롯이라 위 `_STORE_UNBOUND_FIND_ALL` 에 경계 이름과 함께 등록돼 있다.
-_EXPECTED_FIND_ALL_DEFS = 12
+# 2026-08-13: 기기 대장이 포트·어댑터 두 정의를 들여왔다. 그 슬롯은 **인자가 하나도
+# 없다** — 매장에 안 매달려 경계가 없고(위 `_STORE_UNBOUND_FIND_ALL` 의 `None` 등록),
+# 선택 필터는 점유자가 0이라 안 열었다(포트 docstring). 목록 유즈케이스가 실제로 거르는
+# 축을 들고 오면 그때 `UNSET` 기본값으로 연다.
+_EXPECTED_FIND_ALL_DEFS = 14
 
 
 def _find_all_def_violations(paths: list[Path]) -> tuple[list[str], int]:

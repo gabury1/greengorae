@@ -54,7 +54,7 @@ def test_missing_bearer_still_returns_custom_401_envelope():
     """HTTPBearer(auto_error=True)면 FastAPI 기본 403이 우리 envelope을 가린다 — 막아야 함."""
     client = build_client()
 
-    response = client.get("/api/v1/dashboard/hubs/unregistered")
+    response = client.get("/api/v1/dashboard/hubs/unassigned")
 
     assert response.status_code == 401
     assert response.json()["code"] == "DASHBOARD_UNAUTHORIZED"

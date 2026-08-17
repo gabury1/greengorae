@@ -170,7 +170,7 @@ class PostgresNodeRepository(NodeRepository):
 
         NOTE **이 레포의 락 순서는 `aircons → hubs → nodes` 다.** 이 원자가 셋을 다 만지는
         유일한 자리라 순서의 정본이 여기다. 나머지 경로는 이 순서의 부분열이다:
-        `AirconRepository.delete` 가 aircons → nodes, `HubService.unregister` 가
+        `AirconRepository.delete` 가 aircons → nodes, `HubService.unassign` 가
         hubs → nodes. 뒤집는 경로를 하나라도 만들면 그 즉시 데드락이 열린다.
 
         (0) **aircons 행을 `FOR KEY SHARE` 로 먼저 잡는다.** (3-2)의
@@ -182,7 +182,7 @@ class PostgresNodeRepository(NodeRepository):
         (1) **hubs 행을 `FOR SHARE` 로 잡고 경계를 같은 술어로 확인한다.** 이 원자는
             hubs 를 안 바꾸므로 필요한 것은 "소속이 내 밑에서 안 바뀐다"뿐이다 —
             `FOR UPDATE` 로 잡으면 같은 허브의 동시 페어링끼리도 줄을 선다. hubs 가
-            nodes 보다 앞인 것은 허브 해제(`HubService.unregister`)와 같다 — 그쪽은
+            nodes 보다 앞인 것은 허브 해제(`HubService.unassign`)와 같다 — 그쪽은
             U 슬롯이 hubs 를 `FOR UPDATE` 로 잡은 뒤 `NodeRepository.unpair_all` 이
             nodes 를 쓴다. 반대로 두면 데드락이다.
             여기서 0행이면 그대로 끝난다(NODE_NOT_IN_STORE) — (0) 뒤로는 잠그기 전에
@@ -364,7 +364,7 @@ class PostgresNodeRepository(NodeRepository):
         `unpaired_nodes` 라, 없으면 이미 풀려 있던 노드까지 세어 응답 숫자가 조용히
         틀려진다(허브에 노드 3개·물린 것 2개인 배치가 그 차이를 낸다).
 
-        NOTE 매장 경계도 락도 여기 없다 — 부르는 쪽(`HubService.unregister`)이 같은
+        NOTE 매장 경계도 락도 여기 없다 — 부르는 쪽(`HubService.unassign`)이 같은
         `UnitOfWork` 안에서 허브 행을 경계 술어와 함께 `FOR UPDATE` 로 이미 잡은
         뒤다(잠그는 순서 hubs → nodes). 이 슬롯을 그 순서 밖에서 부르지 마라 —
         `claim_slot` 이 hubs 를 먼저 잡으므로 뒤집으면 데드락이다.

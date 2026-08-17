@@ -41,7 +41,7 @@ from app.core.application.device.aircon.update_aircon_usecase import UpdateAirco
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.ports.external.dashboard_auth import DashboardSession
 
-from tests.integration.conftest import make_integration_engine
+from tests.integration.conftest import make_integration_engine, purge_devices, seed_devices
 
 
 from tests.integration.conftest import DB_URL
@@ -78,6 +78,13 @@ def _cleanup(engine) -> None:
         # 노드는 허브보다 먼저 — fk_nodes_hub_id_hubs.
         conn.execute(text("delete from nodes where hub_id = :h"), {"h": str(HUB_ID)})
         conn.execute(text("delete from hubs where id = :h"), {"h": str(HUB_ID)})
+        # 배치 줄을 지운 뒤 대장 줄 — FK 방향이 그렇다.
+        purge_devices(
+            conn,
+            f"AC:{str(HUB_ID)[-8:]}",
+            f"AC:N:{str(SENSOR_NODE_ID)[-6:]}",
+            f"AC:N:{str(IR_NODE_ID)[-6:]}",
+        )
         conn.execute(text("delete from control_policies where store_id = :s"), {"s": str(STORE_ID)})
         conn.execute(text("delete from memberships where store_id = :s"), {"s": str(STORE_ID)})
         conn.execute(text("delete from stores where id = :s"), {"s": str(STORE_ID)})
@@ -91,6 +98,13 @@ def _seed(engine) -> None:
                 "values (:id, '에어컨 API 테스트 매장', '주소', '지역', 'CAFE', 'ACTIVE')"
             ),
             {"id": str(STORE_ID)},
+        )
+        # 물건이 먼저다 — 대장(`devices`)에 없는 MAC 은 배치 줄을 못 만든다(20260813_0001).
+        seed_devices(
+            conn,
+            (f"AC:{str(HUB_ID)[-8:]}", "HUB"),
+            (f"AC:N:{str(SENSOR_NODE_ID)[-6:]}", "SENSOR_NODE"),
+            (f"AC:N:{str(IR_NODE_ID)[-6:]}", "IR_NODE"),
         )
         conn.execute(
             text(

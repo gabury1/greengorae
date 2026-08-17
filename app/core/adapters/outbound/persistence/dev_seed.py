@@ -34,6 +34,7 @@ from app.core.adapters.outbound.persistence.support.session_context_select impor
 )
 from app.core.adapters.outbound.persistence.orm.device import (
     AirconRow,
+    DeviceRow,
     HubRow,
     NodeRow,
 )
@@ -227,6 +228,22 @@ def ensure_dev_mobile_test_data(session: Session) -> None:
         },
     )
     session.execute(aircon_stmt)
+
+    # 배치(`hubs`·`nodes`)보다 **대장(`devices`)이 먼저다.** 복합 FK
+    # (`fk_hubs_mac_address_device_kind_devices` · `fk_nodes_mac_address_node_type_devices`)가
+    # 아래 두 INSERT 를 물고 있어서, 대장 줄 없이 배치를 넣으면 `ForeignKeyViolation` 이다.
+    # 종류 값도 배치 쪽과 글자까지 같아야 한다 — 복합 FK 가 (MAC, 종류) 쌍을 가리킨다.
+    device_stmt = pg_insert(DeviceRow).values(
+        [
+            {"mac_address": "02:00:00:00:00:04", "device_type": "HUB", "note": "dev seed"},
+            {"mac_address": "02:00:00:00:00:05", "device_type": "SENSOR_NODE", "note": "dev seed"},
+            {"mac_address": "02:00:00:00:00:06", "device_type": "IR_NODE", "note": "dev seed"},
+        ]
+    )
+    # 종류는 갱신하지 않는다 — 그것을 밀면 아래 배치 줄의 복합 FK 가 같은 트랜잭션 안에서
+    # 끊긴다. 대장에 이미 줄이 있으면 그대로 두는 것이 시드의 멱등이다.
+    device_stmt = device_stmt.on_conflict_do_nothing(index_elements=["mac_address"])
+    session.execute(device_stmt)
 
     hub_stmt = pg_insert(HubRow).values(
         id=DEV_HUB_ID,

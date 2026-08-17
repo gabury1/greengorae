@@ -139,6 +139,34 @@ class Node(ReportingDevice, BaseModel):
         self.aircon_id = None
         self.updated_at = now
 
+    def change_type(self, node_type: NodeType | str, *, now: datetime) -> None:
+        """용도를 바꾼다 — 같은 보드에 펌웨어만 다르게 구우면 센서 ↔ IR 전환이 실제로 일어난다.
+
+        **전환하면 에어컨에서 반드시 떨어진다.** 슬롯 부분 UNIQUE
+        `uq_nodes_active_aircon_type (aircon_id, node_type)` 이 **에어컨당 타입별 한 자리**다.
+        SENSOR→IR 로 바꾸면 그 에어컨의 IR 자리에 **이미 다른 노드가 앉아 있을 수 있어**
+        충돌한다. 붙은 채로 타입만 갈면 그 위반이 저장 시점에 터지므로 여기서 끊는다 —
+        페어링은 사람이 다시 한다.
+
+        같은 타입으로의 전환은 **멱등 허용**이다(`pair_with` 와 같은 판단) — 아무것도 하지
+        않고 통과한다. 재시도가 에러가 되지 않게, 그리고 멀쩡한 페어링을 끊지 않게.
+
+        어휘는 `NodeType(node_type)` 으로 접는다(`provision` 과 같다) — 원시 문자열이
+        그대로 SQL 까지 가면 `ck_nodes_node_type` 위반으로 터진다.
+
+        NOTE 서버 전환은 대장을 맞추는 것뿐이다. 노드는 announce 에서 `node_type` 을
+        자기신고하므로 펌웨어를 안 굽고 전환만 하면 다음 announce 가 되돌린다.
+
+        Raises:
+            ValueError: `NodeType` 에 없는 어휘면.
+        """
+        new_type = NodeType(node_type)
+        if self.node_type is new_type:
+            return
+        self.node_type = new_type
+        self.aircon_id = None
+        self.updated_at = now
+
     # ── 값 규칙 — 인스턴스가 없어도 물을 수 있다 ─────────────────────────
 
     @classmethod

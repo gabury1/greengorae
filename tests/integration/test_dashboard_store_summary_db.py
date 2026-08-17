@@ -22,7 +22,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.core.adapters.outbound.persistence.queries.postgres_store_queries import PostgresStoreQueries
 
-from tests.integration.conftest import make_integration_engine
+from tests.integration.conftest import make_integration_engine, purge_devices, seed_devices
 
 
 from tests.integration.conftest import DB_URL
@@ -66,6 +66,12 @@ def _seed_base(engine) -> None:
                 ),
                 {"id": str(store_id), "name": name},
             )
+        # 물건이 먼저다 — 대장(`devices`)에 없는 MAC 은 배치 줄을 못 만든다(20260813_0001).
+        seed_devices(
+            conn,
+            (f"B5:{str(HUB_ID)[-8:]}", "HUB"),
+            (f"B5:{str(SENSOR_NODE_ID)[-8:]}", "SENSOR_NODE"),
+        )
         conn.execute(
             text(
                 """
@@ -92,6 +98,8 @@ def _cleanup(engine) -> None:
         conn.execute(text("delete from sensor_readings where node_id = :id"), {"id": str(SENSOR_NODE_ID)})
         conn.execute(text("delete from nodes where id = :id"), {"id": str(SENSOR_NODE_ID)})
         conn.execute(text("delete from hubs where id = :id"), {"id": str(HUB_ID)})
+        # 배치 줄을 지운 뒤 대장 줄 — FK 방향이 그렇다.
+        purge_devices(conn, f"B5:{str(HUB_ID)[-8:]}", f"B5:{str(SENSOR_NODE_ID)[-8:]}")
         for store_id in (STORE_WITH_READINGS_ID, STORE_WITHOUT_READINGS_ID):
             conn.execute(text("delete from stores where id = :id"), {"id": str(store_id)})
 

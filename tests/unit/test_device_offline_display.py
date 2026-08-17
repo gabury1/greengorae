@@ -271,7 +271,7 @@ def test_find_by_mac_keeps_the_display_verdict():
     assert hub.status == "OFFLINE"
 
 
-def test_find_all_unregistered_arm_displays_offline():
+def test_find_all_unassigned_arm_displays_offline():
     """미등록 풀(`store_id=None`)도 목록이라 표시 판정을 탄다."""
     stale = datetime.now(timezone.utc) - timedelta(seconds=1000)
     repo = PostgresHubRepository(FakeSessionFactory([_hub_row(last_seen_at=stale)]))

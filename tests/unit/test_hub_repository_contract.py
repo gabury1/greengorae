@@ -101,11 +101,11 @@ class TestStoreScopeIsNotFailOpen:
         annotation = inspect.signature(getattr(HubRepository, slot)).parameters["store_id"].annotation
         assert "AnyStore" not in str(annotation)
 
-    def test_update_keeps_the_unregistered_arm(self):
-        """U 의 `None` arm 은 살아 있어야 한다 — 등록이 그 arm 을 탄다.
+    def test_update_keeps_the_unassigned_arm(self):
+        """U 의 `None` arm 은 살아 있어야 한다 — 매장 할당이 그 arm 을 탄다.
 
-        `store_id IS NULL` 을 락 술어로 잡는 것이 "미등록인 것만 등록한다"의 구현이다.
-        이 arm 이 사라지면 등록이 무경계 갱신으로 되돌아간다.
+        `store_id IS NULL` 을 락 술어로 잡는 것이 "미할당인 것만 할당한다"의 구현이다.
+        이 arm 이 사라지면 할당이 무경계 갱신으로 되돌아간다.
         """
         annotation = str(inspect.signature(HubRepository.update).parameters["store_id"].annotation)
         assert "None" in annotation
@@ -126,17 +126,17 @@ class TestStoreScopeIsNotFailOpen:
 
 
 class TestFindAllArmsHaveDistinctMeanings:
-    """`None` 은 `IS NULL`(미등록)이고 `ANY_STORE` 는 전역이다 — 뜻이 갈리면 조용히 틀린다."""
+    """`None` 은 `IS NULL`(미할당)이고 `ANY_STORE` 는 전역이다 — 뜻이 갈리면 조용히 틀린다."""
 
     def test_none_means_is_null_not_everything(self):
         repo = _fake()
-        registered = make_hub(store_id=uuid4(), mac_address="AA:BB:CC:DD:EE:01")
-        unregistered = make_hub(store_id=None, mac_address="AA:BB:CC:DD:EE:02")
-        repo.hubs[registered.id] = registered
-        repo.hubs[unregistered.id] = unregistered
+        assigned = make_hub(store_id=uuid4(), mac_address="AA:BB:CC:DD:EE:01")
+        unassigned = make_hub(store_id=None, mac_address="AA:BB:CC:DD:EE:02")
+        repo.hubs[assigned.id] = assigned
+        repo.hubs[unassigned.id] = unassigned
 
-        assert [h.id for h in repo.find_all(store_id=None)] == [unregistered.id]
-        assert {h.id for h in repo.find_all(store_id=ANY_STORE)} == {registered.id, unregistered.id}
+        assert [h.id for h in repo.find_all(store_id=None)] == [unassigned.id]
+        assert {h.id for h in repo.find_all(store_id=ANY_STORE)} == {assigned.id, unassigned.id}
 
 
 class TestSlotsWithNoOccupantAreNotDeclared:

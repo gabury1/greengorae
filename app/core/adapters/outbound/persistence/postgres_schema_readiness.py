@@ -32,6 +32,9 @@ _REQUIRED_TABLES = (
     "public.store_invitations",
     "public.refresh_tokens",
     "public.aircons",
+    # 기기 대장 — `hubs`/`nodes` 가 이 테이블을 FK 로 참조한다. 없는 채로 뜨면 첫
+    # announce 의 upsert 가 FK 위반으로 터지므로 기동 단계에서 잡는다.
+    "public.devices",
     "public.hubs",
     "public.nodes",
     "public.sensor_readings",

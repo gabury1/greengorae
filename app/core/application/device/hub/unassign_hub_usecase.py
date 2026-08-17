@@ -2,14 +2,14 @@
 
 대시보드 요청으로 허브 소속을 해제하고, 딸려 있던 노드의 에어컨 배정까지 함께 푼다.
 
-- 밟는 순서: 지우기 전에 허브를 읽어 감사용 MAC 확보 → `HubService.unregister` 로 소속
+- 밟는 순서: 지우기 전에 허브를 읽어 감사용 MAC 확보 → `HubService.unassign` 로 소속
   해제·하위 노드 매핑 해제 → 딸려 해제된 노드 수까지 감사.
-- 규칙을 맡기는 도메인 서비스: `HubService.unregister`(해제 판정·소속 해제·하위 노드
+- 규칙을 맡기는 도메인 서비스: `HubService.unassign`(해제 판정·소속 해제·하위 노드
   매핑 해제를 한 트랜잭션으로).
-- 트랜잭션 경계: `HubService.unregister` 안이다 — 이 유즈케이스는 따로 열지 않는다.
+- 트랜잭션 경계: `HubService.unassign` 안이다 — 이 유즈케이스는 따로 열지 않는다.
 - `clock` 은 도메인으로 내려가지만 `hubs.updated_at` 에는 닿지 않는다 — 그 컬럼은 DB
   시계를 유지한다(`app/common/clock.py` §6). `Hub.release_from_store` 가 요구하는 인자라
-  여기서 읽지만, 저장 시점 값은 저장소가 `now()` 로 따로 찍는다(RegisterHubUsecase 와
+  여기서 읽지만, 저장 시점 값은 저장소가 `now()` 로 따로 찍는다(AssignHubUsecase 와
   같은 판정).
 """
 
@@ -24,7 +24,7 @@ from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.services.device.hub_service import HubService
 
 
-class UnregisterHubUsecase:
+class UnassignHubUsecase:
     """허브 한 대를 매장에서 떼고, 그 밑에 물려 있던 노드를 전부 놓아 준다."""
 
     def __init__(
@@ -32,7 +32,7 @@ class UnregisterHubUsecase:
         hub_service: HubService,
         clock: Callable[[], datetime] = utc_now,
     ):
-        # 시각은 usecase 가 읽어 도메인으로 내려보낸다(선례: RegisterHubUsecase).
+        # 시각은 usecase 가 읽어 도메인으로 내려보낸다(선례: AssignHubUsecase).
         self.hub_service = hub_service
         self.clock = clock
 
@@ -40,7 +40,7 @@ class UnregisterHubUsecase:
         """허브를 매장에서 떼고 하위 노드의 에어컨 배정을 함께 푼다.
 
         1. 지우기 전에 허브를 읽는다 — 감사에 실을 MAC 은 해제 뒤에 못 찾는다.
-        2. 소속 해제와 하위 노드 매핑 해제를 `HubService.unregister` 한 트랜잭션에 맡긴다.
+        2. 소속 해제와 하위 노드 매핑 해제를 `HubService.unassign` 한 트랜잭션에 맡긴다.
         3. 딸려 해제된 노드 수까지 감사로 남긴다.
 
         Args:
@@ -62,7 +62,7 @@ class UnregisterHubUsecase:
 
         # 2. 소속 해제와 하위 노드 매핑 해제가 한 트랜잭션이다(도메인 서비스가 진다).
         #    유스케이스는 조율만 하고 규칙을 재구현하지 않는다.
-        unpaired = self.hub_service.unregister(hub_id, store_id, now=self.clock())
+        unpaired = self.hub_service.unassign(hub_id, store_id, now=self.clock())
 
         # 3. 감사. **딸려 해제된 노드 수**가 이 사건의 크기다.
         emit_hub_audit(

@@ -30,7 +30,7 @@ NOTE **`store_id` 타입이 이 포트 안에서 갈려 있다 — 닫지 않았
 `tests/unit/test_counting_commands_are_alive.py` 가 이 명령의 자기참조를 못 잰다.)
 
   · `exists` 가 `UUID` 인 이유: 호출자가 **이미 `UUID` 를 들고 있다**
-    (`AirconService.create` · `HubService.register` · `CreateWorkOrderUsecase.execute` 의
+    (`AirconService.create` · `HubService.assign` · `CreateWorkOrderUsecase.execute` 의
     `store_id: UUID`). `str` 로 맞추면 그 자리마다 `str(...)` 이 생기고 타입 정보를 잃는다.
   · 나머지가 `str` 인 이유: 호출자가 **문자열을 들고 있다**. 대시보드 조회 라우트가
     `store_id: str` 로 받고(`GET /dashboard/stores/{store_id}/schedule`), 모바일은
@@ -69,7 +69,7 @@ class StoreQueries(Protocol):
         표현하므로, 호출측이 자신의 도메인 에러로 번역한다(전부
         `StoreErrorCode.STORE_NOT_FOUND`).
 
-        호출자 셋(`AirconService.create` · `HubService.register` ·
+        호출자 셋(`AirconService.create` · `HubService.assign` ·
         `CreateWorkOrderUsecase.execute`)의 목적은 하나다 — **FK 위반 500 대신 404 주기.**
         그래서 이 슬롯은 `find(id) -> Store | None` 으로 대체되면 안 된다: 엔티티
         재구성이 끼는 순간 그 셋이 재구성 실패(깨진 `schedule` JSONB 등)라는 새 실패
