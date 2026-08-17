@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 대시보드 live 테스트용 seed.
 #
-# 넣는 것: 매장 1 + 플랫폼 admin 1 + 미등록 허브 1 + 미배정 노드 2(센서/IR) + 센서 리딩 3
-# 허브 등록/에어컨 생성/페어링은 SQL이 아니라 실제 API 호출로 진행한다 (그 자체가 스모크).
+# 넣는 것: 매장 1 + 플랫폼 admin 1 + 기기 대장 3 + 미배정 허브 1 + 미배정 노드 2(센서/IR) + 센서 리딩 3
+# 허브 배정/에어컨 생성/페어링은 SQL이 아니라 실제 API 호출로 진행한다 (그 자체가 스모크).
 #
 # 멱등: 고정 UUID + ON CONFLICT DO NOTHING. 리딩은 delete 후 현재 시각 기준 재삽입.
 # 사용: ./scripts/seed-live.sh           # seed
@@ -29,6 +29,8 @@ update nodes set aircon_id = null where id in ('${SENSOR_NODE_ID}', '${IR_NODE_I
 delete from aircons where store_id = '${STORE_ID}';
 delete from nodes where id in ('${SENSOR_NODE_ID}', '${IR_NODE_ID}');
 delete from hubs where id = '${HUB_ID}';
+-- 대장은 배치를 지운 뒤에 지운다 (복합 FK 방향).
+delete from devices where mac_address in ('AA:BB:CC:DD:EE:01', 'AA:BB:CC:DD:EE:11', 'AA:BB:CC:DD:EE:12');
 delete from comfort_feedback where store_id = '${STORE_ID}';
 delete from memberships where store_id = '${STORE_ID}';
 delete from members where id = '${MEMBER_ID}';
@@ -51,7 +53,17 @@ insert into members (id, email, name, oauth_provider, oauth_subject, is_platform
 values ('${MEMBER_ID}', '${ADMIN_EMAIL}', '장은수', 'google', 'pending:${ADMIN_EMAIL}', true, 'active')
 on conflict (id) do nothing;
 
--- store_id NULL = 미등록 허브 (허브 등록 API의 입력이 된다)
+-- 기기 대장. 배치(hubs·nodes)보다 먼저 들어가야 한다 — 복합 FK가 (mac_address, 종류) 쌍을
+-- 물고 있어서, 대장 줄 없이 아래 두 insert를 하면 foreign key violation이다.
+-- 종류 값은 배치 쪽과 글자까지 같아야 한다.
+insert into devices (mac_address, device_type, note)
+values
+  ('AA:BB:CC:DD:EE:01', 'HUB',         'seed-live'),
+  ('AA:BB:CC:DD:EE:11', 'SENSOR_NODE', 'seed-live'),
+  ('AA:BB:CC:DD:EE:12', 'IR_NODE',     'seed-live')
+on conflict (mac_address) do nothing;
+
+-- store_id NULL = 미배정 허브 (허브 배정 API의 입력이 된다)
 insert into hubs (id, store_id, name, mac_address, firmware_version, status, last_seen_at)
 values ('${HUB_ID}', null, '데모 허브', 'AA:BB:CC:DD:EE:01', '1.0.0', 'ONLINE', now())
 on conflict (id) do nothing;
@@ -78,6 +90,7 @@ echo ""
 echo "=== seed 결과 ==="
 "${PSQL[@]}" -c "select 'stores' t, count(*) from stores
 union all select 'members', count(*) from members
-union all select 'hubs(미등록)', count(*) from hubs where store_id is null
+union all select 'devices(대장)', count(*) from devices
+union all select 'hubs(미배정)', count(*) from hubs where store_id is null
 union all select 'nodes(미배정)', count(*) from nodes where aircon_id is null
 union all select 'sensor_readings', count(*) from sensor_readings;"
