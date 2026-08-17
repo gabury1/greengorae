@@ -12,7 +12,7 @@ r"""ports · Repository — 매장(stores) 도메인의 정본 영속화 계약.
 파라미터를 "계약 통일"로 두면 *이 엔티티에 매장 경계가 있다*는 거짓 신호가 된다.
 
 **존재 판정과 엔티티 읽기는 다른 요구다.** "이 매장이 있나"만 묻는 자리
-(`AirconService.create`·`HubService.register`·`CreateWorkOrderUsecase.execute`·
+(`AirconService.create`·`HubService.assign`·`CreateWorkOrderUsecase.execute`·
 `RevokeStoreInvitationUsecase.execute`)는 목적이 "FK 위반 500 대신 404" 라 행 내용이
 필요 없다 — 깨진 `schedule` JSONB 를 가진 매장에서 엔티티를 세우면 404 도 201 도 아닌
 409(`STORE_SCHEDULE_CORRUPTED`)가 된다. **그 자리들은 `StoreQueries.exists` 를 쓴다.**
@@ -128,7 +128,7 @@ class StoreRepository(Protocol):
         소실**된다. 관용 파싱이 필요한 자리는 조회 포트(`StoreQueries.get_schedule`)다.
 
         NOTE **존재 판정에는 이 슬롯을 쓰지 마라.** `StoreQueries.exists` 가 그 자리다.
-        "이 매장이 있나"만 묻는 자리(`AirconService.create`·`HubService.register`·
+        "이 매장이 있나"만 묻는 자리(`AirconService.create`·`HubService.assign`·
         `CreateWorkOrderUsecase.execute`·`RevokeStoreInvitationUsecase.execute`)는 목적이
         **FK 위반 500 대신 404** 인데, 여기로 바꾸면 깨진 행을 가진 매장에서 엔티티
         재구성이 막혀 **404 도 201 도 아닌 409** 가 된다. 행 내용이 필요 없으면 세우지 마라.

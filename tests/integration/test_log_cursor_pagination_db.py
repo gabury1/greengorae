@@ -20,7 +20,7 @@ from sqlalchemy import text
 from app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repository import (
     PostgresTelemetryRepository,
 )
-from tests.integration.conftest import DB_URL, make_integration_engine
+from tests.integration.conftest import DB_URL, make_integration_engine, purge_devices, seed_devices
 
 STORE_ID = UUID("019700fc-0000-7000-8000-0000000000a1")
 HUB_ID = UUID("019700fc-0000-7000-8000-0000000000b1")
@@ -46,6 +46,12 @@ def _seed(engine) -> None:
                 " values (:id, '커서 매장', '주소', '지역', 'CAFE', 'ACTIVE')"
             ),
             {"id": str(STORE_ID)},
+        )
+        # 물건이 먼저다 — 대장(`devices`)에 없는 MAC 은 배치 줄을 못 만든다(20260813_0001).
+        seed_devices(
+            conn,
+            (f"FC:{str(HUB_ID)[-8:]}", "HUB"),
+            (f"FC:{str(NODE_ID)[-8:]}", "SENSOR_NODE"),
         )
         conn.execute(
             text(
@@ -83,6 +89,8 @@ def _cleanup(engine) -> None:
         conn.execute(text("delete from sensor_readings where node_id = :id"), {"id": str(NODE_ID)})
         conn.execute(text("delete from nodes where id = :id"), {"id": str(NODE_ID)})
         conn.execute(text("delete from hubs where id = :id"), {"id": str(HUB_ID)})
+        # 배치 줄을 지운 뒤 대장 줄 — FK 방향이 그렇다.
+        purge_devices(conn, f"FC:{str(HUB_ID)[-8:]}", f"FC:{str(NODE_ID)[-8:]}")
         conn.execute(text("delete from stores where id = :id"), {"id": str(STORE_ID)})
 
 

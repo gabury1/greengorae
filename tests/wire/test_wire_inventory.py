@@ -1,6 +1,6 @@
 """wire 스냅샷 커버리지 가드.
 
-`tests/wire/`의 나머지 파일들이 아래 60개 엔드포인트를 **전부** 박제하고 있다
+`tests/wire/`의 나머지 파일들이 아래 66개 엔드포인트를 **전부** 박제하고 있다
 (2026-07-27 계측 확인: 61/61 — control/overrides 3종은 「사용처 0 경로 정리」
 작업 R로 철거되어 64에서 줄었다). 이 테스트는 그 사실을 유지시키는 래칫이다 —
 라우터에 엔드포인트를 추가·삭제·경로변경 하면 여기서 먼저 빨개지고, 그때
@@ -25,10 +25,13 @@ EXPECTED_ROUTES = [
     "DELETE /api/v1/dashboard/stores/{store_id}/aircons/{aircon_id}/nodes/{node_id}",
     "DELETE /api/v1/dashboard/stores/{store_id}/hubs/{hub_id}",
     "DELETE /api/v1/dashboard/stores/{store_id}/invitations",
+    "DELETE /api/v1/dashboard/devices/{mac}",
+    "DELETE /api/v1/dashboard/devices/{mac}/retire",
     "DELETE /api/v1/dashboard/users/{member_id}",
     "DELETE /api/v1/dashboard/users/{member_id}/memberships/{membership_id}",
     "GET /api/v1/auth/me",
-    "GET /api/v1/dashboard/hubs/unregistered",
+    "GET /api/v1/dashboard/devices",
+    "GET /api/v1/dashboard/hubs/unassigned",
     "GET /api/v1/dashboard/stores",
     "GET /api/v1/dashboard/stores/{store_id}",
     "GET /api/v1/dashboard/stores/{store_id}/aircons",
@@ -50,6 +53,7 @@ EXPECTED_ROUTES = [
     "GET /api/v1/mobile/home",
     "GET /api/v1/mobile/recent-events",
     "GET /api/v1/mobile/settings",
+    "PATCH /api/v1/dashboard/devices/{mac}",
     "PATCH /api/v1/dashboard/stores/{store_id}/aircons/{aircon_id}",
     "PATCH /api/v1/dashboard/stores/{store_id}/aircons/{aircon_id}/nodes",
     "PATCH /api/v1/dashboard/users/{member_id}",
@@ -59,6 +63,8 @@ EXPECTED_ROUTES = [
     "POST /api/v1/auth/logout",
     "POST /api/v1/auth/refresh",
     "POST /api/v1/auth/social-login",
+    "POST /api/v1/dashboard/devices",
+    "POST /api/v1/dashboard/devices/{mac}/retire",
     "POST /api/v1/dashboard/stores",
     "POST /api/v1/dashboard/stores/{store_id}/aircons",
     "POST /api/v1/dashboard/stores/{store_id}/commands",
@@ -108,12 +114,16 @@ def test_wire_snapshots_cover_every_api_v1_route():
     assert not removed, "사라진 엔드포인트: " + ", ".join(removed) + " — 스냅샷과 이 목록을 함께 지워라."
 
 
-def test_wire_route_count_is_60():
+def test_wire_route_count_is_66():
     # 목록 갱신을 잊고 개수만 바뀌는 경우를 위한 이중 확인.
     # 2026-08-03 60 → 59: `GET /devices/reports` 를 걷었다(소비자 0, 백로그 I).
     # 2026-08-04 59 → 60: `GET /devices/protocols` 를 냈다. 대시보드가 프록시 route 까지
     #   갖춰 놓고 부르는데 서버에 짝이 없어 늘 404 였다(백로그 L).
-    assert len(_actual_routes()) == 60
+    # 2026-08-13 60 → 62: 기기 대장 창구 둘을 냈다(`POST`·`GET /dashboard/devices`).
+    #   창고 물건이 서버에 기록이 없어 MAC 재고를 셀 수 없었다(TG-265).
+    # 2026-08-13 62 → 66: 대장 창구 넷을 더 냈다(수정·삭제·폐기·되살림). 게이트를 켜기
+    #   전에 잘못 등록한 것을 고칠 길이 있어야 한다(TG-265, 슬라이스 S5).
+    assert len(_actual_routes()) == 66
 
 
 def test_no_orphan_or_missing_snapshot_files():

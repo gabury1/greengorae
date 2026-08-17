@@ -5,25 +5,35 @@ from __future__ import annotations
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.adapters.outbound.persistence.support.device_row_converters import (
     to_aircon,
+    to_device,
     to_displayed_hub,
     to_displayed_node,
 )
 from app.core.adapters.outbound.persistence.orm.device import (
     AirconRow,
+    DeviceRow,
     HubRow,
     NodeRow,
 )
+from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.ports.queries.device_queries import DeviceQueries
 from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.device.enums.device_type import DeviceType
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
+from app.core.domain.models.device.values.mac_address import MacAddress
 from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
+from app.core.ports.contracts.device import (
+    DeviceInventoryPageView,
+    DeviceInventoryView,
+    DevicePlacementView,
+)
 
 
 class PostgresDeviceQueries(DeviceQueries):
@@ -174,4 +184,140 @@ class PostgresDeviceQueries(DeviceQueries):
         return HubWithNodesView(
             hub=self._hub(hub_row),
             nodes=[self._node(r) for r in node_rows],
+        )
+
+    # ------------------------------------------------------------------ #
+    # 기기 대장 재고 목록                                                   #
+    # ------------------------------------------------------------------ #
+
+    def list_devices(
+        self,
+        *,
+        device_type: Optional[DeviceType] = None,
+        deployed: Optional[bool] = None,
+        retired: bool = False,
+        limit: int = 50,
+    ) -> DeviceInventoryPageView:
+        # 대장 한 줄에 "지금 어느 매장에 나가 있나" 를 얹는다. 정본 저장소가 이 모양을
+        # 못 주는 근거는 포트 docstring — 매장은 `devices` 의 컬럼이 아니라 조인이다.
+        devices = DeviceRow.__table__
+        hubs = HubRow.__table__
+        nodes = NodeRow.__table__
+        stores = StoreRow.__table__
+        # 노드의 매장은 자기 컬럼이 아니라 **상위 허브**가 안다(`nodes.hub_id → hubs.store_id`).
+        # 그래서 같은 테이블을 두 번 건다 — 물건이 허브일 때의 배치 줄과, 물건이 노드일 때
+        # 그 노드를 물고 있는 허브.
+        node_hubs = hubs.alias("node_hubs")
+
+        # 한 MAC 이 `hubs`·`nodes` 양쪽에 못 들어간다(복합 FK, 설계 제약 C2). 그래서 이
+        # 조인이 대장 한 줄을 여러 줄로 부풀리지 않고, 아래 count 도 부풀지 않는다.
+        placement = (
+            devices.outerjoin(hubs, hubs.c.mac_address == devices.c.mac_address)
+            .outerjoin(nodes, nodes.c.mac_address == devices.c.mac_address)
+            .outerjoin(node_hubs, node_hubs.c.id == nodes.c.hub_id)
+        )
+        source = placement.outerjoin(
+            stores,
+            stores.c.id == func.coalesce(hubs.c.store_id, node_hubs.c.store_id),
+        )
+
+        # 배치 여부는 **배치 줄의 존재**다. 매장 유무가 아니다 — 어느 매장에도 안 붙은
+        # 허브도 이미 논리단말로 서 있어서 창고에 있는 물건과 같지 않다.
+        is_deployed = hubs.c.mac_address.isnot(None) | nodes.c.mac_address.isnot(None)
+
+        conditions = [
+            devices.c.retired_at.isnot(None) if retired else devices.c.retired_at.is_(None),
+        ]
+        if device_type is not None:
+            # 어휘 → 저장 문자열. 컬럼이 `text` 라 값으로 내려보낸다(리터럴을 하드코딩하지 않는다).
+            conditions.append(devices.c.device_type == device_type.value)
+        if deployed is not None:
+            conditions.append(is_deployed if deployed else ~is_deployed)
+
+        with self.session_factory() as session:
+            total = session.execute(select(func.count()).select_from(source).where(*conditions)).scalar_one()
+            rows = (
+                session.execute(
+                    select(
+                        *devices.c,
+                        stores.c.id.label("store_id"),
+                        stores.c.name.label("store_name"),
+                    )
+                    .select_from(source)
+                    .where(*conditions)
+                    # 정본 `find_all` 과 같은 "먼저 등록한 것이 먼저" 순서에 PK 를 덧대
+                    # 동시각 등록의 순서까지 못박는다 — 잘라 내보내는 목록이라 순서가
+                    # 흔들리면 같은 요청이 다른 페이지를 준다.
+                    .order_by(devices.c.created_at, devices.c.mac_address)
+                    .limit(limit)
+                )
+                .mappings()
+                .all()
+            )
+
+        return DeviceInventoryPageView(
+            items=[
+                DeviceInventoryView(
+                    device=to_device(row),
+                    store_id=row["store_id"],
+                    store_name=row["store_name"],
+                )
+                for row in rows
+            ],
+            total=total,
+        )
+
+    # ------------------------------------------------------------------ #
+    # 물건 하나의 배치 줄                                                   #
+    # ------------------------------------------------------------------ #
+
+    def find_device_placement(self, *, mac_address: MacAddress) -> Optional[DevicePlacementView]:
+        hubs = HubRow.__table__
+        nodes = NodeRow.__table__
+        stores = StoreRow.__table__
+
+        # 두 갈래를 한 번에 묻는다 — 물건이 허브면 자기 배치 줄이 `hubs` 에 있고, 노드면
+        # `nodes` 에 있고 허브는 그 위에 있다. 한 MAC 이 양쪽에 못 들어가므로(복합 FK,
+        # 설계 제약 C2) 이 UNION 은 최대 한 줄이다.
+        #
+        # 값객체를 저장 표기(text)로 푼다 — 바인딩되는 것은 언제나 canonical 문자열이다.
+        mac = mac_address.value
+        as_hub = select(
+            hubs.c.id.label("hub_id"),
+            hubs.c.name.label("hub_name"),
+            hubs.c.store_id.label("store_id"),
+        ).where(hubs.c.mac_address == mac)
+        as_node = (
+            select(
+                hubs.c.id.label("hub_id"),
+                hubs.c.name.label("hub_name"),
+                hubs.c.store_id.label("store_id"),
+            )
+            .select_from(nodes.join(hubs, hubs.c.id == nodes.c.hub_id))
+            .where(nodes.c.mac_address == mac)
+        )
+        placement = as_hub.union_all(as_node).subquery("placement")
+
+        # 매장 이름은 또 한 겹 밖이다 — 허브가 어느 매장에도 안 붙어 있을 수 있어
+        # (`hubs.store_id` 가 nullable) outer join 이다. 그때도 배치는 배치다.
+        statement = select(
+            placement.c.hub_id,
+            placement.c.hub_name,
+            placement.c.store_id,
+            stores.c.name.label("store_name"),
+        ).select_from(placement.outerjoin(stores, stores.c.id == placement.c.store_id))
+
+        with self.session_factory() as session:
+            # `.first()` 가 아니라 `.one_or_none()` — 이 슬롯은 "최대 한 줄"을 반환형
+            # (`| None`)으로 주장하고, 그 주장을 지지하는 것이 복합 FK 다. 두 줄이 나오면
+            # 그 제약이 무너진 날이므로 조용히 첫 줄을 돌려주면 안 된다.
+            row = session.execute(statement).mappings().one_or_none()
+
+        if row is None:
+            return None
+        return DevicePlacementView(
+            hub_id=row["hub_id"],
+            hub_name=row["hub_name"],
+            store_id=row["store_id"],
+            store_name=row["store_name"],
         )

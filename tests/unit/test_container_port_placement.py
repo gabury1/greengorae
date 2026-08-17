@@ -41,6 +41,7 @@ from app.common.config import Settings
 from app.common.container import build_app_container
 from app.core.adapters.outbound.persistence.postgres_schema_readiness import PostgresSchemaReadiness
 from app.core.ports.repositories.aircon_repository import AirconRepository
+from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.node_repository import NodeRepository
 
@@ -131,7 +132,7 @@ def test_domain_services_receive_the_right_device_ports(container):
     직접 노출보다 오히려 계약에 가깝다.
     """
     aircon_service = container.create_aircon_usecase.aircon_service
-    hub_service = container.register_hub_usecase.hub_service
+    hub_service = container.assign_hub_usecase.hub_service
     node_service = container.pair_nodes_with_aircon_usecase.node_service
 
     checks = [
@@ -150,16 +151,27 @@ def test_domain_services_receive_the_right_device_ports(container):
         _assert_exactly(obj, port, where=where)
 
 
-def test_device_registration_service_receives_the_right_ports(container):
+def test_device_assignment_service_receives_the_right_ports(container):
     """MQTT 인바운드 경로(허브·노드 자동 등록)의 포트 배치.
 
     이 경로는 HTTP 테스트가 안 덮는다 — 잘못 꽂히면 첫 리포트에서 죽고,
     `report_service` 가 예외를 삼키므로 **센서 리딩이 조용히 유실**된다.
     """
-    registration = container.report_service.device_registration
+    registration = container.report_service.device_assignment
     _assert_exactly(
-        registration.hub_repository, HubRepository, where="DeviceRegistrationService.hub_repository"
+        registration.hub_repository, HubRepository, where="DeviceAssignmentService.hub_repository"
     )
     _assert_exactly(
-        registration.node_repository, NodeRepository, where="DeviceRegistrationService.node_repository"
+        registration.node_repository, NodeRepository, where="DeviceAssignmentService.node_repository"
+    )
+    # 대장 포트는 `announce` 게이트가 쓴다 — 잘못 꽂히면 게이트가 첫 리포트에서 죽고,
+    # 그 죽음도 `report_service` 가 삼켜 **등록된 기기까지 통째로 안 올라온다.**
+    #
+    # `_assert_exactly` 를 안 쓰는 이유: 그 함수의 배타성 축은 `ALL_DEVICE_PORTS`(배치
+    # 포트 셋)이고, 대장 포트는 그 축의 원소가 아니다 — 넣으면 세 배치 포트의 등식 판정이
+    # 함께 흔들린다. 여기서 실제로 막아야 하는 혼동(허브·노드 저장소를 이 자리에 꽂기)은
+    # 슬롯 집합이 갈려 있어(`create`·`delete` 유무) `isinstance` 만으로 걸린다.
+    assert isinstance(registration.device_repository, DeviceRepository), (
+        "DeviceAssignmentService.device_repository: "
+        f"{type(registration.device_repository).__name__} 이 DeviceRepository 를 만족하지 않는다"
     )

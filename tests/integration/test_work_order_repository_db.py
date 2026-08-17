@@ -55,7 +55,7 @@ from app.common.error import AppException, DeviceErrorCode, OpsErrorCode, StoreE
 from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
 from app.core.domain.models.ops.work_order import WorkOrder
 from app.core.application.ops.result.work_order_close_result import WorkOrderCloseResult
-from tests.integration.conftest import make_integration_engine
+from tests.integration.conftest import make_integration_engine, purge_devices, seed_devices
 
 
 from tests.integration.conftest import DB_URL
@@ -79,7 +79,11 @@ def store_fixture(engine):
     """매장 + 허브 + (허브 소속) 노드 한 벌. 테스트 후 전부 삭제."""
     store_id, hub_id, node_id = uuid4(), uuid4(), uuid4()
     suffix = str(uuid4())[:8]
+    hub_mac = f"AA:19:20:{suffix[:2]}:{suffix[2:4]}:{suffix[4:6]}".upper()
+    node_mac = f"BB:19:20:{suffix[:2]}:{suffix[2:4]}:{suffix[4:6]}".upper()
     with engine.begin() as conn:
+        # 물건이 먼저다 — 대장(`devices`)에 없는 MAC 은 배치 줄을 못 만든다(20260813_0001).
+        seed_devices(conn, (hub_mac, "HUB"), (node_mac, "SENSOR_NODE"))
         conn.execute(
             text(
                 """
@@ -96,11 +100,7 @@ def store_fixture(engine):
                 VALUES (:hid, :sid, 'tg192-hub', :mac, '1.0.0')
                 """
             ),
-            {
-                "hid": str(hub_id),
-                "sid": str(store_id),
-                "mac": f"AA:19:20:{suffix[:2]}:{suffix[2:4]}:{suffix[4:6]}".upper(),
-            },
+            {"hid": str(hub_id), "sid": str(store_id), "mac": hub_mac},
         )
         conn.execute(
             text(
@@ -109,11 +109,7 @@ def store_fixture(engine):
                 VALUES (:nid, :hid, 'tg192-node', :mac, 'SENSOR_NODE', '1.0.0')
                 """
             ),
-            {
-                "nid": str(node_id),
-                "hid": str(hub_id),
-                "mac": f"BB:19:20:{suffix[:2]}:{suffix[2:4]}:{suffix[4:6]}".upper(),
-            },
+            {"nid": str(node_id), "hid": str(hub_id), "mac": node_mac},
         )
     yield {
         "store_id": store_id,
@@ -125,6 +121,8 @@ def store_fixture(engine):
         conn.execute(text("DELETE FROM work_orders WHERE store_id = :sid"), {"sid": str(store_id)})
         conn.execute(text("DELETE FROM nodes WHERE id = :nid"), {"nid": str(node_id)})
         conn.execute(text("DELETE FROM hubs WHERE id = :hid"), {"hid": str(hub_id)})
+        # 배치 줄을 지운 뒤 대장 줄 — FK 방향이 그렇다.
+        purge_devices(conn, hub_mac, node_mac)
         conn.execute(text("DELETE FROM stores WHERE id = :sid"), {"sid": str(store_id)})
 
 
@@ -455,6 +453,8 @@ def test_w15_cross_store_device_is_refused_by_the_write_predicate(engine, store_
     """
     other_store, other_hub, other_node = uuid4(), uuid4(), uuid4()
     suffix = str(uuid4())[:8]
+    other_hub_mac = f"BB:19:20:{suffix[:2]}:{suffix[2:4]}:{suffix[4:6]}".upper()
+    other_node_mac = f"CC:19:20:{suffix[:2]}:{suffix[2:4]}:{suffix[4:6]}".upper()
     with engine.begin() as conn:
         conn.execute(
             text(
@@ -463,27 +463,21 @@ def test_w15_cross_store_device_is_refused_by_the_write_predicate(engine, store_
             ),
             {"sid": str(other_store), "name": f"TG192 타매장 {suffix}"},
         )
+        # 물건이 먼저다 — 대장(`devices`)에 없는 MAC 은 배치 줄을 못 만든다(20260813_0001).
+        seed_devices(conn, (other_hub_mac, "HUB"), (other_node_mac, "SENSOR_NODE"))
         conn.execute(
             text(
                 "INSERT INTO hubs (id, store_id, name, mac_address, firmware_version)"
                 " VALUES (:hid, :sid, 'other-hub', :mac, '1.0.0')"
             ),
-            {
-                "hid": str(other_hub),
-                "sid": str(other_store),
-                "mac": f"BB:19:20:{suffix[:2]}:{suffix[2:4]}:{suffix[4:6]}".upper(),
-            },
+            {"hid": str(other_hub), "sid": str(other_store), "mac": other_hub_mac},
         )
         conn.execute(
             text(
                 "INSERT INTO nodes (id, hub_id, name, mac_address, node_type, firmware_version)"
                 " VALUES (:nid, :hid, 'other-node', :mac, 'SENSOR_NODE', '1.0.0')"
             ),
-            {
-                "nid": str(other_node),
-                "hid": str(other_hub),
-                "mac": f"CC:19:20:{suffix[:2]}:{suffix[2:4]}:{suffix[4:6]}".upper(),
-            },
+            {"nid": str(other_node), "hid": str(other_hub), "mac": other_node_mac},
         )
     try:
         repo = _repo(engine)
@@ -504,6 +498,7 @@ def test_w15_cross_store_device_is_refused_by_the_write_predicate(engine, store_
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM nodes WHERE id = :i"), {"i": str(other_node)})
             conn.execute(text("DELETE FROM hubs WHERE id = :i"), {"i": str(other_hub)})
+            purge_devices(conn, other_hub_mac, other_node_mac)
             conn.execute(text("DELETE FROM stores WHERE id = :i"), {"i": str(other_store)})
 
 

@@ -29,7 +29,7 @@ from app.core.adapters.outbound.persistence.queries.postgres_store_queries impor
 from app.core.application.auth import MobileSession
 from app.core.application.store import GetMobileHomeUsecase
 
-from tests.integration.conftest import make_integration_engine
+from tests.integration.conftest import make_integration_engine, seed_devices
 
 
 from tests.integration.conftest import DB_URL
@@ -86,6 +86,8 @@ def _seed_base(engine) -> None:
             ),
             {"id": str(POLICY_ID), "store_id": str(STORE_ID)},
         )
+        # 물건이 먼저다 — 대장(`devices`)에 없는 MAC 은 배치 줄을 못 만든다(20260813_0001).
+        seed_devices(conn, (f"93:{str(HUB_ID)[-8:]}", "HUB"))
         conn.execute(
             text(
                 """
@@ -110,6 +112,7 @@ def _seed_base(engine) -> None:
             (NODE_2_ID, AIRCON_2_ID),
             (UNPAIRED_NODE_ID, None),
         ):
+            seed_devices(conn, (f"93:{str(node_id)[-8:]}", "SENSOR_NODE"))
             conn.execute(
                 text(
                     """
@@ -139,6 +142,17 @@ def _cleanup(engine) -> None:
         )
         conn.execute(text("delete from nodes where hub_id = :hub_id"), {"hub_id": str(HUB_ID)})
         conn.execute(text("delete from hubs where id = :id"), {"id": str(HUB_ID)})
+        # 배치 줄을 지운 뒤 대장 줄 — FK 방향이 그렇다. 이 파일이 심는 MAC 은 `93:` 로 시작한다.
+        conn.execute(
+            text(
+                """
+                delete from devices d
+                where d.mac_address like '93:%'
+                  and not exists (select 1 from hubs h where h.mac_address = d.mac_address)
+                  and not exists (select 1 from nodes n where n.mac_address = d.mac_address)
+                """
+            )
+        )
         conn.execute(text("delete from control_policies where store_id = :id"), {"id": str(STORE_ID)})
         conn.execute(text("delete from aircons where store_id = :id"), {"id": str(STORE_ID)})
         conn.execute(text("delete from stores where id = :id"), {"id": str(STORE_ID)})
@@ -230,6 +244,7 @@ def test_mobile_home_zone_uses_latest_reading_across_duplicate_nodes(engine):
     """같은 에어컨에 (OFFLINE 교체 등으로) SENSOR_NODE가 중복돼도 zone 온도는 최신 리딩 1개."""
     duplicate_node_id = uuid4()
     with engine.begin() as conn:
+        seed_devices(conn, (f"93:{str(duplicate_node_id)[-8:]}", "SENSOR_NODE"))
         conn.execute(
             text(
                 """

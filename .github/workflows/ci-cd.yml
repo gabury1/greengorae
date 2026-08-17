@@ -82,6 +82,14 @@ jobs:
       #
       #   켤 때: DROP 마이그레이션을 적용한 뒤 아래 두 줄의 주석을 풀면 된다.
       #   그 시점엔 `uv run alembic check` 가 조용해야 정상이다.
+      #
+      #   ⚠️ 2026-08-13(20260813_0001) 부터 **일부러 남긴 어긋남이 하나 더 있다** —
+      #   `hubs.device_kind`(상수 생성 컬럼)와 그것을 쓰는 복합 FK
+      #   `fk_hubs_mac_address_device_kind_devices`. ORM 에 실을 수 없다: 생성 컬럼은
+      #   DB 소유라 INSERT/UPDATE 대상이 아니고, `HubRow` 에 선언하면 도메인 `Hub` 와의
+      #   컬럼↔필드 1:1 래칫(`test_orm_conventions.py`)이 깨진다. 근거는
+      #   `orm/device.py` 의 `HubRow` docstring 에 있다. 이 게이트를 켤 때는 그 한 쌍을
+      #   비교 대상에서 빼는 `include_object` 가 함께 가야 한다.
       # - name: alembic check (ORM ↔ DB 스키마 일치)
       #   run: uv run alembic check
 

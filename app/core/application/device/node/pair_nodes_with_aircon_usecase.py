@@ -36,7 +36,7 @@ class PairNodesWithAirconUsecase:
         node_service: NodeService,
         clock: Callable[[], datetime] = utc_now,
     ):
-        # 시각은 usecase 가 읽어 도메인으로 내려보낸다(선례: RegisterHubUsecase).
+        # 시각은 usecase 가 읽어 도메인으로 내려보낸다(선례: AssignHubUsecase).
         self.node_service = node_service
         self.clock = clock
 

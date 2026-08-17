@@ -60,7 +60,7 @@ class PostgresHubRepository(HubRepository):
     같은 `write_tx` 안에서 후속 문장을 발행한다.
 
     `NodeRow.__table__`을 **읽기용으로만** 쓴다(node_count 상관 서브쿼리). nodes 쓰기는
-    `NodeRepository.unpair_all` 이 지고 그 조율은 `HubService.unregister` 의
+    `NodeRepository.unpair_all` 이 지고 그 조율은 `HubService.unassign` 의
     `UnitOfWork` 블록이 진다 — 여기서 nodes 를 쓰면 트랜잭션 경계가 어댑터 안으로
     내려온 것이고, `tests/unit/test_hub_repository_contract.py` 가 nodes 테이블을 향한
     UPDATE 구문이 이 파일에 없음을 확인해 그것을 잰다.
@@ -96,12 +96,12 @@ class PostgresHubRepository(HubRepository):
 
         이 어댑터에 표시 변환이 남아 있는 이유: 아래 두 슬롯의 결과가 DTO 없이
         그대로 응답 본문이 된다(`find_all` → `GET /stores/{id}/hubs` ·
-        `GET /hubs/unregistered`, `find_by` → `POST /stores/{id}/hubs` — `hub_service.
-        register` 가 이 엔티티의 사본을 그대로 싣는다). 여기서 표시 판정을 걷으면 화면의
+        `GET /hubs/unassigned`, `find_by` → `POST /stores/{id}/hubs` — `hub_service.
+        assign` 이 이 엔티티의 사본을 그대로 싣는다). 여기서 표시 판정을 걷으면 화면의
         오프라인 표시가 사라진다 — 표시 갈래를 조회 포트로 옮기는 것은 별건이다.
         쓰기로 되돌아가는 경로(U 의 복원)와 판정 입력이 되는 `find` 는 `_hub` 를 쓴다.
-        `find_by` 는 소비자가 둘이라 갈래가 섞인다 — `register`(표시, 위)와
-        `DeviceRegistrationService.upsert_node`(판정: 허브 존재 확인 후 `hub.id` 만 쓴다).
+        `find_by` 는 소비자가 둘이라 갈래가 섞인다 — `assign`(표시, 위)과
+        `DeviceAssignmentService.upsert_node`(판정: 허브 존재 확인 후 `hub.id` 만 쓴다).
         후자는 `status` 를 안 보므로 오늘은 표시 갈래를 유지해도 판정이 오염되지 않는다.
         """
         return to_displayed_hub(row, self.hub_offline_threshold_seconds)
@@ -110,7 +110,7 @@ class PostgresHubRepository(HubRepository):
     def _node_count() -> object:
         # node_count 상관 스칼라 서브쿼리: (SELECT count(*) FROM nodes n WHERE n.hub_id = h.id).
         # nodes만 FROM에 두면 바깥 hubs.c.id 참조가 자동 correlate 되어 허브당 노드 수를
-        # 계산한다. 허브 목록·단건·미등록 3곳이 공유.
+        # 계산한다. 허브 목록·단건·미할당 3곳이 공유.
         nodes = NodeRow.__table__
         hubs = HubRow.__table__
         return (
@@ -220,7 +220,7 @@ class PostgresHubRepository(HubRepository):
             row = session.execute(statement).mappings().one_or_none()
         if row is None:
             return None
-        # 표시 변환 — `hub_service.register` 가 이 엔티티를 읽어 화면에 보이던 상태를
+        # 표시 변환 — `hub_service.assign` 이 이 엔티티를 읽어 화면에 보이던 상태를
         # 그대로 판정에 쓴다(node_count 는 채우지 않는다).
         return self._displayed_hub(row)
 
@@ -255,12 +255,12 @@ class PostgresHubRepository(HubRepository):
         mutate: Callable[[Hub], None],
     ) -> Hub:
         hubs = HubRow.__table__
-        # 경계 술어. `None` 은 "필터 없음"이 아니라 `IS NULL`(= 아직 미등록)이다 —
+        # 경계 술어. `None` 은 "필터 없음"이 아니라 `IS NULL`(= 아직 미할당)이다 —
         # 쓰기에는 `ANY_STORE` arm 이 없으므로 여기 세 번째 갈래는 오지 않는다.
         scope = hubs.c.store_id.is_(None) if store_id is None else hubs.c.store_id == store_id
         with write_tx(self.session_factory) as session:
-            # (1) 경계 술어를 락 술어에 함께 건다. `store_id=None` arm 은 "아직 미등록"을
-            #     잠그므로, 등록 경로에서 "이미 등록됐나"라는 판정이 곧 락 술어가 된다 —
+            # (1) 경계 술어를 락 술어에 함께 건다. `store_id=None` arm 은 "아직 미할당"을
+            #     잠그므로, 할당 경로에서 "이미 할당됐나"라는 판정이 곧 락 술어가 된다 —
             #     판정과 갱신 사이에 TOCTOU 창이 없다.
             locked = (
                 session.execute(select(hubs).where(hubs.c.id == hub_id, scope).with_for_update())

@@ -1,0 +1,325 @@
+"""기기 대장 수정·삭제·폐기 창구의 실 DB 통합 테스트.
+
+**이 슬라이스는 fake 로 못 잰다.** 잴 것 셋이 전부 DB 안에 있다:
+
+1. **용도 전환이 두 테이블을 한 트랜잭션에서 바꾼다.** 복합 FK
+   `(mac_address, node_type) → devices (mac_address, device_type)` 가 양방향으로 묶여
+   있어 어느 쪽을 먼저 UPDATE 해도 그 순간 위반이다(설계 제약 C6). 인메모리 대역은 그
+   위반 자체를 모른다.
+2. **`SET CONSTRAINTS ALL DEFERRED` 가 실제로 load-bearing 인가.** 아래
+   `test_...without_deferral...` 이 그 미룸을 빼면 정말 터지는지를 같은 DB 로 재서,
+   `UnitOfWork.defer_constraints` 가 장식이 아님을 못박는다.
+3. **배치 판정이 두 갈래를 다 본다.** 물건이 허브면 자기 배치 줄이, 노드면 상위 허브를
+   타고 매장이 나온다 — 조인 한쪽이 빠져도 파이썬은 안 터지고 조용히 `None` 이 된다.
+
+가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
+"""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import sessionmaker
+
+from app.common.error import AppException, DeviceErrorCode
+from app.core.adapters.outbound.persistence.queries.postgres_device_queries import PostgresDeviceQueries
+from app.core.adapters.outbound.persistence.repositories.postgres_device_repository import (
+    PostgresDeviceRepository,
+)
+from app.core.adapters.outbound.persistence.repositories.postgres_node_repository import (
+    PostgresNodeRepository,
+)
+from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
+from app.core.application.device.device.delete_device_usecase import DeleteDeviceUsecase
+from app.core.application.device.device.retire_device_usecase import (
+    RestoreDeviceUsecase,
+    RetireDeviceUsecase,
+)
+from app.core.application.device.device.update_device_usecase import UpdateDeviceUsecase
+from app.core.domain.models.auth.values.session import DashboardSession
+from app.core.domain.models.device.enums.device_type import DeviceType
+from app.core.domain.models.device.values.mac_address import MacAddress
+
+from tests.integration.conftest import DB_URL, make_integration_engine, seed_devices
+
+STORE_ID = UUID("019700ff-0000-7000-8000-0000000000e1")
+HUB_ID = UUID("019700ff-0000-7000-8000-0000000000e2")
+NODE_ID = UUID("019700ff-0000-7000-8000-0000000000e3")
+AIRCON_ID = UUID("019700ff-0000-7000-8000-0000000000e4")
+
+# canonical 표기만 쓴다 — 대장의 PK 는 값객체를 지나므로 다른 표기는 복원이 거절된다.
+HUB_MAC = "FD:00:00:00:00:E2"
+NODE_MAC = "FD:00:00:00:00:E3"
+SPARE_MAC = "FD:00:00:00:00:E4"  # 창고 — 배치 줄이 없는 대장 줄
+OTHER_MAC = "FD:00:00:00:00:E5"  # 일련번호 충돌 상대
+ALL_MACS = (HUB_MAC, NODE_MAC, SPARE_MAC, OTHER_MAC)
+
+ADMIN = DashboardSession(member_id="admin-it", email="it@test.local", is_platform_admin=True)
+
+
+@pytest.fixture()
+def engine():
+    engine = make_integration_engine(
+        DB_URL,
+        required_tables={"devices": "20260813_0001_add_devices"},
+    )
+    _cleanup(engine)
+    _seed(engine)
+    yield engine
+    _cleanup(engine)
+    engine.dispose()
+
+
+def _seed(engine) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into stores (id, name, address, region, store_type, status)
+                values (:id, '수정 통합테스트 매장', '주소', '지역', 'CAFE', 'ACTIVE')
+                """
+            ),
+            {"id": str(STORE_ID)},
+        )
+        # 물건이 먼저다 — 배치 줄은 대장에 있는 MAC 으로만 선다.
+        seed_devices(
+            conn,
+            (HUB_MAC, "HUB"),
+            (NODE_MAC, "SENSOR_NODE"),
+            (SPARE_MAC, "IR_NODE"),
+            (OTHER_MAC, "IR_NODE"),
+        )
+        conn.execute(
+            text("update devices set serial_no = :serial where mac_address = :mac"),
+            {"serial": "SN-TAKEN-E5", "mac": OTHER_MAC},
+        )
+        conn.execute(
+            text(
+                """
+                insert into hubs (id, store_id, name, mac_address, firmware_version, status)
+                values (:id, :store_id, '수정 IT 허브', :mac, '1.0.0', 'ONLINE')
+                """
+            ),
+            {"id": str(HUB_ID), "store_id": str(STORE_ID), "mac": HUB_MAC},
+        )
+        conn.execute(
+            text(
+                """
+                insert into aircons (id, store_id, name, brand, protocol, rated_kw, status)
+                values (:id, :store_id, '수정 IT 에어컨', 'LG', 'lg', 3.5, 'ACTIVE')
+                """
+            ),
+            {"id": str(AIRCON_ID), "store_id": str(STORE_ID)},
+        )
+        # 노드는 에어컨에 **붙은 채로** 심는다 — 전환이 그 페어링을 끊는지가 이 파일의 핵심이다.
+        conn.execute(
+            text(
+                """
+                insert into nodes (id, aircon_id, hub_id, mac_address, node_type, firmware_version, status)
+                values (:id, :aircon_id, :hub_id, :mac, 'SENSOR_NODE', '1.0.0', 'ONLINE')
+                """
+            ),
+            {
+                "id": str(NODE_ID),
+                "aircon_id": str(AIRCON_ID),
+                "hub_id": str(HUB_ID),
+                "mac": NODE_MAC,
+            },
+        )
+
+
+def _cleanup(engine) -> None:
+    with engine.begin() as conn:
+        conn.execute(text("delete from nodes where id = :id"), {"id": str(NODE_ID)})
+        conn.execute(text("delete from aircons where id = :id"), {"id": str(AIRCON_ID)})
+        conn.execute(text("delete from hubs where id = :id"), {"id": str(HUB_ID)})
+        conn.execute(text("delete from devices where mac_address = any(:macs)"), {"macs": list(ALL_MACS)})
+        conn.execute(text("delete from stores where id = :id"), {"id": str(STORE_ID)})
+
+
+def _update_usecase(engine) -> UpdateDeviceUsecase:
+    factory = sessionmaker(engine)
+    return UpdateDeviceUsecase(
+        PostgresDeviceRepository(factory),
+        PostgresNodeRepository(factory),
+        PostgresDeviceQueries(factory),
+        SqlAlchemyUnitOfWork(factory),
+    )
+
+
+def _row(engine, table: str, column: str, mac: str):
+    with engine.begin() as conn:
+        return conn.execute(
+            text(f"select {column} from {table} where mac_address = :mac"), {"mac": mac}
+        ).scalar_one()
+
+
+def test_deployed_device_cannot_be_converted(engine):
+    """배치된 기기는 전환이 막힌다 — **그 기기의 리포트가 죽기 때문이다**(2026-08-13 정정).
+
+    막지 않으면 이렇게 된다: 대장·배치 줄을 IR 로 바꿔도 현장의 펌웨어는 아직 SENSOR 라,
+    다음 `announce` 가 `node_type` 을 펌웨어 값으로 **덮어쓰면서**(그 어댑터의
+    `on_conflict_do_update` 에 그 컬럼이 있다) 복합 FK 를 위반해 리포트가 통째로 끊긴다.
+
+    전환하려면 다시 구워야 하고 구우려면 떼어와야 한다(OTA 없음) — 즉 **배치된 채 전환하는
+    상황 자체가 성립하지 않는다.** 삭제·폐기와 같은 규칙으로 접는다.
+    """
+    with pytest.raises(AppException) as raised:
+        _update_usecase(engine).execute(admin=ADMIN, mac_address=NODE_MAC, device_type=DeviceType.IR_NODE)
+
+    assert raised.value.error_code is DeviceErrorCode.DEVICE_DEPLOYED
+    # 다음 행동을 안내한다 — 어느 허브에서 떼야 하는지가 없으면 사람이 찾으러 다닌다.
+    assert "배치 줄이 남아" in (raised.value.detail or "")
+    assert _row(engine, "devices", "device_type", NODE_MAC) == "SENSOR_NODE", "거절했는데 저장이 나갔다"
+    assert _row(engine, "nodes", "aircon_id", NODE_MAC) is not None, "거절했는데 페어링이 끊겼다"
+
+
+def test_warehouse_device_converts(engine):
+    """창고 물건은 전환된다 — 배치 줄이 없어 announce 가 되돌릴 일도 없다.
+
+    `unpaired_from` 은 `None` 이다. 배치 줄이 없으면 끊을 페어링도 없다 — 그 필드가 항상
+    비는 것이 아니라 **이 갈래에서만** 비는 것이고, 배치 줄이 생기는 경합(게이트와 트랜잭션
+    사이)에서는 채워질 수 있다.
+    """
+    result = _update_usecase(engine).execute(
+        admin=ADMIN, mac_address=SPARE_MAC, device_type=DeviceType.SENSOR_NODE
+    )
+
+    assert result.device.device_type is DeviceType.SENSOR_NODE
+    assert result.unpaired_from is None
+    assert _row(engine, "devices", "device_type", SPARE_MAC) == "SENSOR_NODE"
+
+
+def test_conversion_without_deferral_is_rejected_by_the_composite_fk(engine):
+    """미룸을 빼면 **정말로 터진다** — `defer_constraints` 가 장식이 아님을 못박는다.
+
+    이 테스트가 없으면 `SET CONSTRAINTS ALL DEFERRED` 를 지워도 스위트가 초록으로 남는지
+    아무도 모른다. 위 테스트만으로는 "미뤄서 통과한 것"과 "원래 통과하는 것"이 구별되지
+    않는다.
+
+    같은 두 UPDATE 를 한 트랜잭션 안에서 **미루지 않고** 발행한다. `INITIALLY IMMEDIATE`
+    라 첫 문장 끝에서 바로 검사가 돌고, 그 순간 노드 행의 `(mac, SENSOR_NODE)` 가 참조
+    대상을 잃는다.
+    """
+    with pytest.raises(IntegrityError):
+        with engine.begin() as conn:
+            conn.execute(
+                text("update devices set device_type = 'IR_NODE' where mac_address = :mac"),
+                {"mac": NODE_MAC},
+            )
+            conn.execute(
+                text("update nodes set node_type = 'IR_NODE', aircon_id = null where mac_address = :mac"),
+                {"mac": NODE_MAC},
+            )
+
+
+def test_conversion_of_a_warehouse_thing_has_no_pairing_to_break(engine):
+    """배치 줄이 없는 물건도 전환된다 — 끊을 페어링이 없어 `unpaired_from` 이 빈다."""
+    result = _update_usecase(engine).execute(
+        admin=ADMIN, mac_address=SPARE_MAC, device_type=DeviceType.SENSOR_NODE
+    )
+
+    assert result.device.device_type is DeviceType.SENSOR_NODE
+    assert result.unpaired_from is None
+    assert _row(engine, "devices", "device_type", SPARE_MAC) == "SENSOR_NODE"
+
+
+def test_hub_cannot_be_converted(engine):
+    """허브는 전환 자체가 막힌다 — `hubs`/`nodes` 는 테이블이 다르다(C6).
+
+    막지 않으면 `devices` 만 바뀌고 `hubs.device_kind`('HUB' 상수 생성 컬럼)가 못 따라와
+    복합 FK 위반이 **커밋 시점의 무번역 500** 이 된다.
+    """
+    with pytest.raises(AppException) as raised:
+        _update_usecase(engine).execute(admin=ADMIN, mac_address=HUB_MAC, device_type=DeviceType.IR_NODE)
+
+    assert raised.value.error_code is DeviceErrorCode.DEVICE_TYPE_CHANGE_FORBIDDEN
+    assert _row(engine, "devices", "device_type", HUB_MAC) == "HUB", "거절했는데 저장이 나갔다"
+
+
+def test_serial_no_collision_is_translated_before_the_unique_constraint(engine):
+    """다른 물건이 쓰는 일련번호는 409 로 막힌다 — `uq_devices_serial_no` 가 500 이 되기 전에."""
+    with pytest.raises(AppException) as raised:
+        _update_usecase(engine).execute(admin=ADMIN, mac_address=SPARE_MAC, serial_no="SN-TAKEN-E5")
+
+    assert raised.value.error_code is DeviceErrorCode.DEVICE_SERIAL_NO_TAKEN
+    # 어느 물건이 쓰고 있는지가 메시지에 실린다 — 사람이 다음에 할 일을 안다.
+    assert OTHER_MAC in raised.value.message
+
+
+def test_memo_update_touches_only_the_keys_that_were_sent(engine):
+    """안 보낸 칸은 안 건드린다 — 부분 수정의 계약이다."""
+    usecase = _update_usecase(engine)
+    usecase.execute(admin=ADMIN, mac_address=SPARE_MAC, note="창고 3번 선반", model="TEMPIO-N1")
+    usecase.execute(admin=ADMIN, mac_address=SPARE_MAC, note=None)
+
+    assert _row(engine, "devices", "note", SPARE_MAC) is None, "`null` 은 비우기다"
+    assert _row(engine, "devices", "model", SPARE_MAC) == "TEMPIO-N1", "안 보낸 칸이 지워졌다"
+
+
+def test_placement_is_found_through_both_paths(engine):
+    """허브는 자기 행이, 노드는 상위 허브가 매장을 안다 — 두 갈래를 다 본다."""
+    queries = PostgresDeviceQueries(sessionmaker(engine))
+
+    as_hub = queries.find_device_placement(mac_address=MacAddress.model_validate(HUB_MAC))
+    as_node = queries.find_device_placement(mac_address=MacAddress.model_validate(NODE_MAC))
+    warehouse = queries.find_device_placement(mac_address=MacAddress.model_validate(SPARE_MAC))
+
+    assert as_hub is not None and (as_hub.hub_id, as_hub.store_id) == (HUB_ID, STORE_ID)
+    # 노드도 같은 허브·같은 매장으로 닿는다(`nodes.hub_id → hubs.store_id`).
+    assert as_node is not None and (as_node.hub_id, as_node.store_id) == (HUB_ID, STORE_ID)
+    assert as_node.store_name == "수정 통합테스트 매장"
+    # 창고 물건은 배치 줄이 아예 없다 — 부재가 정상 판정 결과다.
+    assert warehouse is None
+
+
+def test_deployed_things_can_be_neither_deleted_nor_retired(engine):
+    """배치 줄이 있으면 삭제도 폐기도 409 고, 메시지가 어느 매장·허브인지를 댄다(Q3)."""
+    factory = sessionmaker(engine)
+    repository = PostgresDeviceRepository(factory)
+    queries = PostgresDeviceQueries(factory)
+
+    with pytest.raises(AppException) as deleting:
+        DeleteDeviceUsecase(repository, queries).execute(admin=ADMIN, mac_address=NODE_MAC)
+    with pytest.raises(AppException) as retiring:
+        RetireDeviceUsecase(repository, queries).execute(admin=ADMIN, mac_address=NODE_MAC)
+
+    assert deleting.value.error_code is DeviceErrorCode.DEVICE_DEPLOYED
+    assert retiring.value.error_code is DeviceErrorCode.DEVICE_DEPLOYED
+    for raised in (deleting, retiring):
+        assert "수정 통합테스트 매장" in raised.value.message
+        assert "수정 IT 허브" in raised.value.message
+    # 막았으면 아무것도 안 바뀌어야 한다.
+    assert _row(engine, "devices", "retired_at", NODE_MAC) is None
+
+
+def test_warehouse_thing_retires_and_comes_back(engine):
+    """폐기는 `retired_at` 을 찍고, 되살림은 그것만 지운다 — 대칭이다."""
+    factory = sessionmaker(engine)
+    repository = PostgresDeviceRepository(factory)
+    queries = PostgresDeviceQueries(factory)
+
+    retired = RetireDeviceUsecase(repository, queries).execute(admin=ADMIN, mac_address=SPARE_MAC)
+    assert retired.retired_at is not None
+    assert _row(engine, "devices", "retired_at", SPARE_MAC) is not None
+
+    restored = RestoreDeviceUsecase(repository).execute(admin=ADMIN, mac_address=SPARE_MAC)
+    assert restored.retired_at is None
+    assert _row(engine, "devices", "retired_at", SPARE_MAC) is None
+
+
+def test_warehouse_thing_can_be_deleted(engine):
+    """배치 줄이 없으면 지워진다 — MAC 오타 등록을 회수하는 유일한 길이다."""
+    factory = sessionmaker(engine)
+    DeleteDeviceUsecase(PostgresDeviceRepository(factory), PostgresDeviceQueries(factory)).execute(
+        admin=ADMIN, mac_address=SPARE_MAC
+    )
+
+    with engine.begin() as conn:
+        remaining = conn.execute(
+            text("select count(*) from devices where mac_address = :mac"), {"mac": SPARE_MAC}
+        ).scalar_one()
+    assert remaining == 0

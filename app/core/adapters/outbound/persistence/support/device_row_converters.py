@@ -1,11 +1,12 @@
 """device 어댑터 두 갈래가 함께 쓰는 행→엔티티 변환기.
 
 정본 저장소(`postgres_aircon_repository.py`·`postgres_hub_repository.py`·
-`postgres_node_repository.py`)와 조회 구현(`postgres_device_queries.py`)이
-파일 단위로 갈라지면서 서로를 import 할 수 없게 됐다 — import-linter 독립성 계약이
-파일 단위라, 한쪽이 다른 쪽의 private 헬퍼를 부르면 그 계약이 무의미해진다. 두 파일이
-같은 행 모양(`hubs`/`nodes`/`aircons`)을 같은 엔티티로 세우므로 그 변환만 여기로
-끌어올린다 — `row_converters.py`·`membership_helpers.py`와 같은 선례다.
+`postgres_node_repository.py`·`postgres_device_repository.py`)와 조회 구현
+(`postgres_device_queries.py`)이 파일 단위로 갈라지면서 서로를 import 할 수 없게 됐다 —
+import-linter 독립성 계약이 파일 단위라, 한쪽이 다른 쪽의 private 헬퍼를 부르면 그 계약이
+무의미해진다. 두 갈래가 같은 행 모양(`hubs`/`nodes`/`aircons`/`devices`)을 같은 엔티티로
+세우므로 그 변환만 여기로 끌어올린다 — `row_converters.py`·`membership_helpers.py`와 같은
+선례다.
 `postgres_` 접두사가 없는 파일이라 래칫·독립성 계약 어디에도 걸리지 않는다.
 
 **복원(`to_*`)과 표시(`to_displayed_*`)는 갈라져 있다.** 복원은 저장값 그대로다 —
@@ -30,6 +31,7 @@ from datetime import datetime, timezone
 from sqlalchemy.engine import RowMapping
 
 from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.device.device import Device
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
 
@@ -44,7 +46,7 @@ def to_hub(row: RowMapping) -> Hub:
         firmware_version=row["firmware_version"],
         ip_address=row["ip_address"],
         status=row["status"],
-        node_count=row.get("node_count", 0) or 0,  # 목록·단건·미등록·upsert에서 채워진다
+        node_count=row.get("node_count", 0) or 0,  # 목록·단건·미할당·upsert에서 채워진다
         last_seen_at=row["last_seen_at"],
         created_at=row["created_at"],
         updated_at=row["updated_at"],
@@ -95,6 +97,30 @@ def to_displayed_node(row: RowMapping, offline_threshold_seconds: int) -> Node:
         threshold_seconds=offline_threshold_seconds,
     )
     return node
+
+
+def to_device(row: RowMapping) -> Device:
+    """행 → `Device` **정본 복원** — 저장값 그대로.
+
+    `mac_address`(text) 와 `device_type`(text) 은 값객체·어휘로 되접힌다. 그 접기가
+    복원 경로에서 터지는 것은 **저장된 값이 계약을 벗어났다**는 뜻이라 막지 않는다 —
+    관용으로 강하시키면 U 의 통짜 UPDATE 가 그 강하값을 되쓴다(위 `to_hub`/`to_node` 가
+    표시 판정을 안 태우는 것과 같은 근거).
+
+    표시 짝(`to_displayed_device`)이 없는 것은 결정이다 — `devices` 에는 `last_seen_at` 도
+    `status` 도 없어서 표시 판정으로 갈릴 값 자체가 없다.
+    """
+    return Device(
+        mac_address=row["mac_address"],
+        device_type=row["device_type"],
+        serial_no=row["serial_no"],
+        model=row["model"],
+        firmware_version=row["firmware_version"],
+        note=row["note"],
+        retired_at=row["retired_at"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
 
 
 def to_aircon(row: RowMapping) -> Aircon:

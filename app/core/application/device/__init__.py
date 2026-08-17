@@ -4,6 +4,14 @@ from app.core.application.device.commands.set_protocol_usecase import SetProtoco
 from app.core.application.device.commands.set_interval_usecase import SetIntervalUsecase
 from app.core.application.device.node.reset_node_usecase import ResetNodeUsecase
 from app.core.application.device.hub.reset_hub_usecase import ResetHubUsecase
+from app.core.application.device.device.register_device_usecase import RegisterDeviceUsecase
+from app.core.application.device.device.list_devices_usecase import ListDevicesUsecase
+from app.core.application.device.device.update_device_usecase import UpdateDeviceUsecase
+from app.core.application.device.device.delete_device_usecase import DeleteDeviceUsecase
+from app.core.application.device.device.retire_device_usecase import (
+    RestoreDeviceUsecase,
+    RetireDeviceUsecase,
+)
 from app.core.application.device.aircon.create_aircon_usecase import CreateAirconUsecase
 from app.core.application.device.aircon.update_aircon_usecase import UpdateAirconUsecase
 from app.core.application.device.aircon.delete_aircon_usecase import DeleteAirconUsecase
@@ -12,11 +20,11 @@ from app.core.application.device.aircon.list_aircons_with_nodes_usecase import L
 from app.core.application.device.node.pair_nodes_with_aircon_usecase import PairNodesWithAirconUsecase
 from app.core.application.device.node.unpair_node_from_aircon_usecase import UnpairNodeFromAirconUsecase
 from app.core.application.device.hub.list_hubs_usecase import ListHubsUsecase
-from app.core.application.device.hub.register_hub_usecase import RegisterHubUsecase
+from app.core.application.device.hub.assign_hub_usecase import AssignHubUsecase
 from app.core.application.device.hub.get_hub_detail_usecase import GetHubDetailUsecase
-from app.core.application.device.hub.unregister_hub_usecase import UnregisterHubUsecase
+from app.core.application.device.hub.unassign_hub_usecase import UnassignHubUsecase
 from app.core.application.device.node.list_unassigned_nodes_usecase import ListUnassignedNodesUsecase
-from app.core.application.device.hub.list_unregistered_hubs_usecase import ListUnregisteredHubsUsecase
+from app.core.application.device.hub.list_unassigned_hubs_usecase import ListUnassignedHubsUsecase
 from app.core.application.device.queries.get_sensor_reading_logs_usecase import GetSensorReadingLogsUsecase
 from app.core.application.device.queries.get_commands_logs_usecase import GetCommandsLogsUsecase
 from app.core.application.device.hub.hub_status_usecase import HubStatusUsecase
@@ -28,6 +36,12 @@ __all__ = [
     "SetIntervalUsecase",
     "ResetNodeUsecase",
     "ResetHubUsecase",
+    "RegisterDeviceUsecase",
+    "ListDevicesUsecase",
+    "UpdateDeviceUsecase",
+    "DeleteDeviceUsecase",
+    "RetireDeviceUsecase",
+    "RestoreDeviceUsecase",
     "CreateAirconUsecase",
     "UpdateAirconUsecase",
     "DeleteAirconUsecase",
@@ -36,11 +50,11 @@ __all__ = [
     "PairNodesWithAirconUsecase",
     "UnpairNodeFromAirconUsecase",
     "ListHubsUsecase",
-    "RegisterHubUsecase",
+    "AssignHubUsecase",
     "GetHubDetailUsecase",
-    "UnregisterHubUsecase",
+    "UnassignHubUsecase",
     "ListUnassignedNodesUsecase",
-    "ListUnregisteredHubsUsecase",
+    "ListUnassignedHubsUsecase",
     "GetSensorReadingLogsUsecase",
     "GetCommandsLogsUsecase",
     "HubStatusUsecase",

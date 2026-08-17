@@ -29,7 +29,7 @@ from app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repo
     PostgresTelemetryRepository,
 )
 
-from tests.integration.conftest import make_integration_engine
+from tests.integration.conftest import make_integration_engine, purge_devices, seed_devices
 
 
 from tests.integration.conftest import DB_URL
@@ -72,6 +72,8 @@ def _seed_base(engine) -> None:
                 {"id": str(store_id), "name": name},
             )
         for hub_id, store_id in ((HUB_ID, STORE_ID), (OTHER_HUB_ID, OTHER_STORE_ID)):
+            # 물건이 먼저다 — 대장(`devices`)에 없는 MAC 은 배치 줄을 못 만든다(20260813_0001).
+            seed_devices(conn, (f"BA:{str(hub_id)[-8:]}", "HUB"))
             conn.execute(
                 text(
                     """
@@ -82,6 +84,7 @@ def _seed_base(engine) -> None:
                 {"id": str(hub_id), "store_id": str(store_id), "mac": f"BA:{str(hub_id)[-8:]}"},
             )
         for node_id, hub_id in ((SENSOR_NODE_ID, HUB_ID), (OTHER_SENSOR_NODE_ID, OTHER_HUB_ID)):
+            seed_devices(conn, (f"BA:{str(node_id)[-8:]}", "SENSOR_NODE"))
             conn.execute(
                 text(
                     """
@@ -100,6 +103,14 @@ def _cleanup(engine) -> None:
             conn.execute(text("delete from nodes where id = :id"), {"id": str(node_id)})
         for hub_id in (HUB_ID, OTHER_HUB_ID):
             conn.execute(text("delete from hubs where id = :id"), {"id": str(hub_id)})
+        # 배치 줄을 지운 뒤 대장 줄 — FK 방향이 그렇다.
+        purge_devices(
+            conn,
+            *(
+                f"BA:{str(device_id)[-8:]}"
+                for device_id in (HUB_ID, OTHER_HUB_ID, SENSOR_NODE_ID, OTHER_SENSOR_NODE_ID)
+            ),
+        )
         for store_id in (STORE_ID, OTHER_STORE_ID):
             conn.execute(text("delete from aircons where store_id = :id"), {"id": str(store_id)})
             conn.execute(text("delete from stores where id = :id"), {"id": str(store_id)})

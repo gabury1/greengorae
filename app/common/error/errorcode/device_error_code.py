@@ -33,6 +33,57 @@ class DeviceErrorCode(BaseErrorCode):
     AIRCON_NOT_FOUND = (HTTPStatus.NOT_FOUND, "에어컨을 찾을 수 없습니다")
     # 404: 작업서 대상 노드 row가 없음(검증-INSERT 사이 TOCTOU 포함).
     NODE_NOT_FOUND = (HTTPStatus.NOT_FOUND, "노드를 찾을 수 없습니다")
+    # 409: 같은 MAC 이 기기 대장(`devices`)에 이미 있다. 저장 제약 `pk_devices` 와 짝이고,
+    # 판정은 `DeviceRegistrationService.register` 가 INSERT 앞에서 진다.
+    # **기존 코드를 재활용하지 않는다**(설계 결정 Q1). 바로 아래 `HUB_ALREADY_REGISTERED` 는
+    # 이름이 비슷하지만 뜻이 다르다 — 저쪽은 **배치**(허브가 이미 어느 매장에 붙어 있다),
+    # 이쪽은 **대장**(그 물건이 이미 등록돼 있다)이다. 둘을 겹쳐 쓰면 창고에 물건을
+    # 올리려던 사람에게 "매장에 등록됐다"고 답하게 된다.
+    DEVICE_ALREADY_REGISTERED = (HTTPStatus.CONFLICT, "이미 대장에 등록된 기기입니다")
+    # 400: 대장 수정 요청의 본문이 비었다. **거절하는 쪽을 골랐다**(설계 결정 D7) — 레포에
+    # 두 선례가 공존하는데(`update_aircon` 통과 / `update_membership` 거절) 대장은 사람이
+    # 손으로 치는 창구라 빈 요청이 오타·연결 사고의 신호다. 조용히 200 을 주면 그 신호가
+    # 사라진다.
+    INVALID_DEVICE_PAYLOAD = (HTTPStatus.BAD_REQUEST, "수정할 기기 정보가 없습니다")
+    # 400: 용도 전환(`device_type`)을 메모 수정과 같은 요청에 섞어 보냈다. 전환은 배치
+    # 줄까지 건드리는데 PATCH 의 부분 수정 의미상 그 파장이 안 보인다 — 단독 전송을
+    # 강제해 사람이 "지금 전환을 시킨다"를 알고 누르게 한다(설계 제약 C6).
+    DEVICE_TYPE_CHANGE_NOT_ALONE = (
+        HTTPStatus.BAD_REQUEST,
+        "기기 종류 변경은 다른 항목과 함께 보낼 수 없습니다",
+    )
+    # 400: 허브가 얽힌 용도 전환. `hubs`/`nodes` 는 테이블이 다르고 `hubs.device_kind` 가
+    # 상수 생성 컬럼이라 UPDATE 로 못 옮긴다 — 필요하면 삭제 후 재등록이다(C6).
+    # 판정은 `Device.change_type` 이 진다.
+    DEVICE_TYPE_CHANGE_FORBIDDEN = (
+        HTTPStatus.BAD_REQUEST,
+        "허브와 노드 사이로는 기기 종류를 바꿀 수 없습니다",
+    )
+    # 409: 다른 물건이 이미 그 일련번호를 쓰고 있다. 저장 제약 `uq_devices_serial_no` 와
+    # 짝이고, 판정은 수정 유즈케이스가 UPDATE 앞에서 진다.
+    DEVICE_SERIAL_NO_TAKEN = (HTTPStatus.CONFLICT, "이미 다른 기기가 쓰고 있는 일련번호입니다")
+    # 404: 스스로 보고해 온 MAC 이 기기 대장(`devices`)에 없다 — `announce` 게이트의 거부다.
+    # **`DEVICE_NOT_FOUND` 를 재활용하지 않는다.** 글자로는 같은 사실(대장 줄이 없다)이지만
+    # 주어가 다르다 — 저쪽은 *사람이 지목한* 대장 줄이 없다는 말이고(수정·삭제 창구),
+    # 이쪽은 *기기가 스스로* 문을 두드렸는데 모르는 물건이라는 말이다. 둘을 한 코드로
+    # 접으면 "모르는 기기가 매장에 꽂혔다"를 로그·알림에서 셀 수 없게 된다.
+    DEVICE_NOT_REGISTERED = (HTTPStatus.NOT_FOUND, "대장에 등록되지 않은 기기입니다")
+    # 409: 폐기 표시(`devices.retired_at`)가 찍힌 물건이 다시 보고해 왔다. 존재만 보고
+    # 통과시키면 폐기한 기기가 전원만 꽂으면 조용히 살아난다(설계 결정 Q3).
+    # 대장에 줄은 **있으므로** 위 코드와 갈린다 — 사람이 할 다음 행동이 다르다
+    # (등록 vs 되살림).
+    DEVICE_RETIRED = (HTTPStatus.CONFLICT, "폐기된 기기입니다")
+    # 409: 대장이 적어 둔 종류와 기기가 자기신고한 종류가 다르다. 저장 제약이 이미 이것을
+    # 막는다(복합 FK `fk_nodes_mac_address_node_type_devices` · `fk_hubs_..._device_kind_...`)
+    # — 이 코드가 있는 이유는 그 거절을 **번역 없이 흘리지 않기 위해서**다. 무번역
+    # `IntegrityError` 는 유일한 호출부(`ReportService`)가 삼켜 사유가 어디에도 안 남는다.
+    # 위 둘과 갈리는 근거도 같다 — 사람이 할 다음 행동이 다르다(등록 / 되살림 / **용도 전환**).
+    DEVICE_TYPE_MISMATCH = (HTTPStatus.CONFLICT, "대장에 적힌 종류와 다른 기기입니다")
+    # 409: 배치 줄(`hubs`/`nodes`)이 있는 물건을 지우거나 폐기하려 했다(설계 결정 Q3).
+    # 폐기를 되돌릴 수 있게 만들어 놨는데(`DELETE /{mac}/retire`) 배치까지 지우면 그
+    # 되돌림이 반쪽이 된다 — 오폭 한 번에 "어느 매장 어느 허브였나"가 사라진다.
+    # 어느 매장·허브인지는 `AppException.detail` 이 실어 다음 행동을 알린다.
+    DEVICE_DEPLOYED = (HTTPStatus.CONFLICT, "매장에 배치돼 있는 기기입니다")
     HUB_ALREADY_REGISTERED = (HTTPStatus.CONFLICT, "이미 매장에 등록된 허브입니다")
     HUB_NOT_UNREGISTERED = (HTTPStatus.NOT_FOUND, "미등록 허브 목록에 없는 허브입니다")
     NODE_ALREADY_PAIRED = (HTTPStatus.CONFLICT, "다른 에어컨에 이미 배정된 노드입니다")

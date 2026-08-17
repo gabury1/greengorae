@@ -7,11 +7,14 @@ import pytest
 
 from app.common.error import AppException, DeviceErrorCode
 from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.device.device import Device
 from app.core.domain.models.device.enums.node_type import NodeType
 from app.core.domain.models.device.hub import Hub
 from app.core.domain.models.device.node import Node
+from app.core.domain.models.device.values.mac_address import MacAddress
 from app.core.ports.contracts.composite import AirconWithNodesView, HubWithNodesView
 from app.core.ports.repositories.aircon_repository import AirconRepository
+from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.node_repository import NodeRepository
 from app.core.ports.queries.store_queries import StoreQueries
@@ -20,7 +23,7 @@ from app.core.ports.contracts.command import Command, CommandEnvelope
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.domain.services.device.node_service import NodeService
 from app.core.domain.services.device.hub_service import HubService
-from app.core.domain.services.device.device_registration_service import DeviceRegistrationService
+from app.core.domain.services.device.device_assignment_service import DeviceAssignmentService
 
 
 # ---------------------------------------------------------------------------
@@ -354,7 +357,7 @@ class FakeHubRepository(HubRepository):
 
     # `release` 슬롯은 없다 — 소속 해제는 U(`Hub.release_from_store` 콜백)이고
     # 자식 노드 해제는 `FakeNodeRepository.unpair_all` 이다. 둘을 묶는 것은
-    # `HubService.unregister` 의 `UnitOfWork` 블록이고, 그 대역이 `FakeUnitOfWork` 다.
+    # `HubService.unassign` 의 `UnitOfWork` 블록이고, 그 대역이 `FakeUnitOfWork` 다.
 
     # -- R --
 
@@ -409,6 +412,75 @@ class FakeHubRepository(HubRepository):
         draft.updated_at = datetime.now(timezone.utc)
         self.hubs[hub_id] = draft
         return draft
+
+
+# ---------------------------------------------------------------------------
+# FakeDeviceLedgerRepository
+# ---------------------------------------------------------------------------
+
+
+class FakeDeviceLedgerRepository(DeviceRepository):
+    """기기 대장(`devices`) 포트의 대역. **위 `FakeDeviceRepository` 와 다른 물건이다.**
+
+    이름이 헷갈리는 것은 어휘가 겹쳐서다 — 저쪽은 `AirconRepository`(+`DeviceQueries`)를
+    겸하는 **배치·에어컨** 대역이고, 이쪽은 `register`(대장 등록)의 대장이다. 슬롯 이름이
+    `find`/`update`/`create`/`delete` 로 정면충돌하므로 한 클래스로 겸할 수 없다 —
+    실 포트를 엔티티별로 가른 것과 같은 벽이다(그 클래스 docstring).
+
+    NOTE **`Protocol` 은 명시 상속해도 미구현 슬롯을 abstract 로 안 잡는다**(실측). 포트에
+    슬롯이 늘면 이 클래스는 **조용히 통과**하고, 그것을 실제로 부르는 테스트가 나올 때
+    `AttributeError` 로 늦게 터진다. 그래서 여섯 슬롯을 **손으로 다 세운다** — 게이트가
+    오늘 쓰는 것은 `find` 하나지만, 절반만 세우면 그 사실이 이 파일 어디에도 안 남는다.
+    슬롯이 다 서 있는지는 `isinstance(…, DeviceRepository)` 로 잰다
+    (`tests/unit/test_device_repository_contract.py`).
+
+    상태는 canonical MAC 문자열 → `Device` 다. 키가 값객체가 아닌 이유는 테스트 본문이
+    `ledger.devices["AA:BB:CC:DD:EE:00"]` 로 심기 때문이다 — 값객체는 조회 인자로만 온다.
+    """
+
+    def __init__(self):
+        self.devices: dict[str, Device] = {}
+
+    # -- C --
+
+    def create(self, device: Device) -> Device:
+        self.devices[device.mac_address.value] = device
+        return device
+
+    # -- R --
+
+    def find(self, *, mac_address: MacAddress, for_update: bool = False) -> Optional[Device]:
+        # `for_update` 는 dict 대역에 잠글 것이 없어 무시한다 — 받는 것 자체가 계약이다.
+        return self.devices.get(mac_address.value)
+
+    def find_by(self, *, serial_no: str, for_update: bool = False) -> Optional[Device]:
+        for device in self.devices.values():
+            if device.serial_no is not None and device.serial_no == serial_no:
+                return device
+        return None
+
+    def find_all(self) -> list[Device]:
+        return list(self.devices.values())
+
+    # -- U --
+
+    def update(self, *, mac_address: MacAddress, mutate: Callable[[Device], None]) -> Device:
+        device = self.devices.get(mac_address.value)
+        # 실 어댑터와 **같은 시점에** 404 를 낸다(잠그는 SELECT 자리).
+        if device is None:
+            raise AppException(DeviceErrorCode.DEVICE_NOT_FOUND)
+        # 사본에 콜백을 먹이고 성공했을 때만 저장한다 — 콜백이 예외를 내면 실 어댑터는
+        # 트랜잭션이 롤백돼 저장소가 안 더러워진다.
+        draft = device.model_copy(deep=True)
+        mutate(draft)
+        self.devices[mac_address.value] = draft
+        return draft
+
+    # -- D --
+
+    def delete(self, *, mac_address: MacAddress) -> None:
+        if self.devices.pop(mac_address.value, None) is None:
+            raise AppException(DeviceErrorCode.DEVICE_NOT_FOUND)
 
 
 # ---------------------------------------------------------------------------
@@ -508,6 +580,23 @@ def make_node(
     return Node(**fields)
 
 
+def make_device(mac_address="AA:BB:CC:DD:EE:00", device_type="HUB", **overrides) -> Device:
+    """대장 한 줄. **팩토리 인자가 `provision` 이 아닌 이유는 PK 가 자연키라서다**(엔티티).
+
+    `retired_at=…` 을 넘기면 폐기된 물건이 된다 — `announce` 게이트의 두 번째 거부 갈래를
+    세우는 자리다.
+    """
+    now = datetime.now(timezone.utc)
+    fields = {
+        "mac_address": mac_address,
+        "device_type": device_type,
+        "created_at": now,
+        "updated_at": now,
+    }
+    fields.update(overrides)
+    return Device(**fields)
+
+
 def make_aircon(
     store_id, name="홀 에어컨", brand="WINIA", protocol="TCL112AC", rated_kw=Decimal("2.5"), **overrides
 ) -> Aircon:
@@ -593,8 +682,22 @@ def hub_service(
 
 
 @pytest.fixture
-def device_registration_service(fake_node_repo, fake_hub_repo) -> DeviceRegistrationService:
-    return DeviceRegistrationService(hub_repository=fake_hub_repo, node_repository=fake_node_repo)
+def fake_device_ledger() -> FakeDeviceLedgerRepository:
+    """기기 대장 fake — `fake_repo`(배치·에어컨 상태)와 **다른 상태를 든다.**
+
+    물건과 배치는 실제로 다른 테이블이고 서로를 유도하지 않는다: 대장에만 있는 물건(창고)이
+    정상 상태다. 여기서 dict 를 공유하면 그 사실이 fake 밑에서만 사라진다.
+    """
+    return FakeDeviceLedgerRepository()
+
+
+@pytest.fixture
+def device_assignment_service(fake_node_repo, fake_hub_repo, fake_device_ledger) -> DeviceAssignmentService:
+    return DeviceAssignmentService(
+        hub_repository=fake_hub_repo,
+        node_repository=fake_node_repo,
+        device_repository=fake_device_ledger,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -693,10 +796,10 @@ def list_hubs_usecase(hub_service):
 
 
 @pytest.fixture
-def register_hub_usecase(hub_service):
-    from app.core.application.device import RegisterHubUsecase
+def assign_hub_usecase(hub_service):
+    from app.core.application.device import AssignHubUsecase
 
-    return RegisterHubUsecase(hub_service)
+    return AssignHubUsecase(hub_service)
 
 
 @pytest.fixture
@@ -707,10 +810,10 @@ def get_hub_detail_usecase(hub_service):
 
 
 @pytest.fixture
-def unregister_hub_usecase(hub_service):
-    from app.core.application.device import UnregisterHubUsecase
+def unassign_hub_usecase(hub_service):
+    from app.core.application.device import UnassignHubUsecase
 
-    return UnregisterHubUsecase(hub_service)
+    return UnassignHubUsecase(hub_service)
 
 
 @pytest.fixture
@@ -721,10 +824,10 @@ def list_unassigned_nodes_usecase(node_service):
 
 
 @pytest.fixture
-def list_unregistered_hubs_usecase(hub_service):
-    from app.core.application.device import ListUnregisteredHubsUsecase
+def list_unassigned_hubs_usecase(hub_service):
+    from app.core.application.device import ListUnassignedHubsUsecase
 
-    return ListUnregisteredHubsUsecase(hub_service)
+    return ListUnassignedHubsUsecase(hub_service)
 
 
 @pytest.fixture

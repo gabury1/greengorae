@@ -30,7 +30,7 @@ from app.core.adapters.outbound.persistence.queries.postgres_insights_queries im
     PostgresInsightsQueries,
 )
 
-from tests.integration.conftest import make_integration_engine
+from tests.integration.conftest import make_integration_engine, purge_devices, seed_devices
 
 
 from tests.integration.conftest import DB_URL
@@ -107,6 +107,8 @@ def _seed_base(engine) -> None:
             {"id": str(POLICY_ID), "store_id": str(STORE_ID)},
         )
         for hub_id, store_id in ((HUB_ID, STORE_ID), (OTHER_HUB_ID, OTHER_STORE_ID)):
+            # 물건이 먼저다 — 대장(`devices`)에 없는 MAC 은 배치 줄을 못 만든다(20260813_0001).
+            seed_devices(conn, (f"S43:{str(hub_id)[-8:]}", "HUB"))
             conn.execute(
                 text(
                     """
@@ -147,6 +149,7 @@ def _seed_base(engine) -> None:
             (NODE_QUIET_ID, AIRCON_QUIET_ID, HUB_ID, "ONLINE"),
             (OTHER_NODE_ID, OTHER_AIRCON_ID, OTHER_HUB_ID, "ONLINE"),
         ):
+            seed_devices(conn, (f"S43:{str(node_id)[-8:]}", "SENSOR_NODE"))
             conn.execute(
                 text(
                     """
@@ -207,6 +210,15 @@ def _cleanup(engine) -> None:
         conn.execute(
             text("delete from hubs where id = any(cast(:hub_ids as uuid[]))"),
             {"hub_ids": [str(HUB_ID), str(OTHER_HUB_ID)]},
+        )
+        # 배치 줄을 지운 뒤 대장 줄 — FK 방향이 그렇다.
+        purge_devices(
+            conn,
+            *(f"S43:{str(hub_id)[-8:]}" for hub_id in (HUB_ID, OTHER_HUB_ID)),
+            *(
+                f"S43:{str(node_id)[-8:]}"
+                for node_id in (NODE_SENSED_ID, NODE_SPARE_ID, NODE_QUIET_ID, OTHER_NODE_ID)
+            ),
         )
         conn.execute(
             text("delete from control_policies where store_id = any(cast(:ids as uuid[]))"),

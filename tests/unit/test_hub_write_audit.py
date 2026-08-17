@@ -1,4 +1,4 @@
-"""허브 등록·해제 감사가 **누가 했는지**를 남기는지 재는 그물.
+"""허브 할당·해제 감사가 **누가 했는지**를 남기는지 재는 그물.
 
 왜 재나: 감사는 있었지만 payload 가 `store_id`·`hub_id`·`hub_mac` 뿐이라 행위자가 없었다.
       그리고 그 감사가 **도메인 서비스**(`hub_service`)에 있어서 구조적으로 못 실었다 —
@@ -29,7 +29,7 @@ def audit_records(caplog, event: str) -> list:
 
 
 @pytest.fixture
-def unregistered_hub(fake_repo, fake_store_queries):
+def unassigned_hub(fake_repo, fake_store_queries):
     """공장 등록만 된(매장 미배정) 허브 하나와 그것을 받을 매장."""
     store_id = uuid4()
     fake_store_queries.stores.add(store_id)
@@ -39,11 +39,11 @@ def unregistered_hub(fake_repo, fake_store_queries):
     return store_id, hub
 
 
-def test_등록이_행위자를_남긴다(unregistered_hub, register_hub_usecase, caplog):
-    store_id, hub = unregistered_hub
+def test_할당이_행위자를_남긴다(unassigned_hub, assign_hub_usecase, caplog):
+    store_id, hub = unassigned_hub
 
     with caplog.at_level("INFO"):
-        register_hub_usecase.execute(ADMIN, hub.mac_address, store_id, "카운터 허브")
+        assign_hub_usecase.execute(ADMIN, hub.mac_address, store_id, "카운터 허브")
 
     records = audit_records(caplog, "hub_registered")
     assert len(records) == 1, "감사가 한 줄이 아니다(서비스에도 남고 있나)"
@@ -54,14 +54,14 @@ def test_등록이_행위자를_남긴다(unregistered_hub, register_hub_usecase
 
 
 def test_해제가_행위자와_딸려_해제된_노드_수를_남긴다(
-    unregistered_hub, register_hub_usecase, unregister_hub_usecase, caplog
+    unassigned_hub, assign_hub_usecase, unassign_hub_usecase, caplog
 ):
-    store_id, hub = unregistered_hub
-    register_hub_usecase.execute(ADMIN, hub.mac_address, store_id, "카운터 허브")
+    store_id, hub = unassigned_hub
+    assign_hub_usecase.execute(ADMIN, hub.mac_address, store_id, "카운터 허브")
     caplog.clear()
 
     with caplog.at_level("INFO"):
-        unregister_hub_usecase.execute(ADMIN, hub.id, store_id)
+        unassign_hub_usecase.execute(ADMIN, hub.id, store_id)
 
     records = audit_records(caplog, "hub_unregistered")
     assert len(records) == 1
@@ -71,13 +71,13 @@ def test_해제가_행위자와_딸려_해제된_노드_수를_남긴다(
     assert payload["unpaired_nodes"] == 0
 
 
-def test_라우터가_세션을_유즈케이스까지_넘긴다(unregistered_hub, register_hub_usecase, caplog):
-    store_id, hub = unregistered_hub
+def test_라우터가_세션을_유즈케이스까지_넘긴다(unassigned_hub, assign_hub_usecase, caplog):
+    store_id, hub = unassigned_hub
 
     app = FastAPI()
     app.include_router(api_v1_router)
     register_error_handlers(app)
-    app.state.container = SimpleNamespace(register_hub_usecase=register_hub_usecase)
+    app.state.container = SimpleNamespace(assign_hub_usecase=assign_hub_usecase)
     app.dependency_overrides[get_dashboard_admin_session] = lambda: ADMIN
     client = TestClient(app, raise_server_exceptions=False)
 

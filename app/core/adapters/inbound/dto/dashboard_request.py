@@ -12,12 +12,23 @@
 
 from datetime import date
 from decimal import Decimal
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.device.device import Device
+from app.core.domain.models.device.enums.device_type import DeviceType
+from app.core.domain.models.device.values.mac_address import MacAddress
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.member import Email
@@ -139,9 +150,126 @@ class PairNodesRequest(BaseModel):
     nodes: list[PairNodeItem]
 
 
-class RegisterHubRequest(BaseModel):
+class AssignHubRequest(BaseModel):
     mac_address: str
     name: str
+
+
+def _validate_mac(v: Any) -> Any:
+    """판정을 `MacAddress` 값객체에 넘기고 그 거절을 422 로 번역한다.
+
+    무엇이 MAC 인가의 소유자는 값객체 하나다(`_validate_email` 과 같은 근거). 여기서 정규식을
+    다시 적으면 규칙이 두 벌이 되고, 그 사이 값은 DTO 를 통과한 뒤 엔티티에서 raw pydantic
+    `ValidationError` 로 터진다 — 그건 핸들러 셋 어디에도 안 걸려 **500** 이 된다.
+
+    돌려주는 것은 **canonical 로 접힌 표기**다. 대장의 PK 라 표기가 흔들리면 같은 물건이 두
+    줄로 갈리므로, 채널에서 이미 접어 안쪽으로 보낸다.
+    """
+    if not isinstance(v, str):
+        return v
+    try:
+        return MacAddress.model_validate(v).value
+    except ValidationError as invalid:
+        # 값객체의 사유를 그대로 쓴다. `ValueError` 로 다시 던져야 pydantic 이 이 필드의
+        # 오류로 접어 422 로 나간다 — 중첩 `ValidationError` 를 그대로 올리면 FastAPI 의
+        # 본문 검증 밖이라 500 이 된다.
+        raise ValueError(invalid.errors()[0]["msg"].removeprefix("Value error, ")) from invalid
+
+
+class RegisterDeviceRequest(BaseModel):
+    """기기 대장 등록 요청 — 창고에 들어온 물건 한 대를 서버가 아는 것으로 만든다.
+
+    NOTE **여기서 걸러도 대장 등록의 창구는 여전히 사람이다.** 종류를 기기가 자기신고하지 않고
+    조립한 사람이 정하는 것이 이 API 의 설계다(부록 3.1) — 그래서 `device_type` 이 필수다.
+
+    이 DTO 가 `dashboard_request.py` 에 사는 것은 라우터를 따라간 것이다. 짝인
+    `device_request.py` 는 `/devices` 라우터(기기로 나가는 **명령**)의 입력 계약이고,
+    이 창구는 `dashboard_router` 에 선다.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    # 형식 판정의 정본은 `MacAddress` 값객체다 — 여기서는 그것을 빌려 쓰고 422 로 번역만 한다.
+    mac_address: str
+    # 어휘를 그대로 받는다 — 문자열로 받으면 목록 밖 값이 유즈케이스까지 내려간다.
+    device_type: DeviceType
+    # 상한의 정본은 엔티티다(`Device.MAX_LENGTHS`). 재는 것은 쓰기 경로의 몫이라 여기서 건다.
+    model: Optional[str] = Field(default=None, max_length=Device.MAX_LENGTHS["model"])
+    note: Optional[str] = Field(default=None, max_length=Device.MAX_LENGTHS["note"])
+    # 상한을 안 거는 둘이다 — 일련번호는 제조사가 정하는 표기라 우리가 아는 길이가 없고,
+    # 펌웨어 버전은 체계 자체가 아직 없다(설계 결정 D3). 엔티티에도 그 상수가 없어서,
+    # 여기 숫자를 지어내면 정본 없는 제약이 채널에만 생긴다.
+    serial_no: Optional[str] = None
+    firmware_version: Optional[str] = None
+
+    @field_validator("mac_address", mode="before")
+    @classmethod
+    def validate_mac_address(cls, v: Any) -> Any:
+        return _validate_mac(v)
+
+    @field_validator("serial_no", "model", "firmware_version", "note", mode="before")
+    @classmethod
+    def strip_optional_strings(cls, v: Any) -> Any:
+        # 공백만 친 칸은 미입력과 같다 — 안 그러면 `serial_no=" "` 가 UNIQUE 한 자리를 먹는다.
+        stripped = _strip_text(v)
+        if stripped == "":
+            return None
+        return stripped
+
+
+# 대장 창구의 경로 인자(`/devices/{mac}`) 타입. **본문 MAC 과 같은 규칙을 쓴다** — 경로에서만
+# 표기가 안 접히면 `aabbccddee01` 로 부른 수정·삭제가 조용히 0행이 되고(자연키 PK 의 대가,
+# 설계 제약 C1), 형식이 깨진 값은 안쪽 값객체에서 raw `ValidationError` 로 터져 500 이 된다.
+# `Annotated` 로 다는 것은 FastAPI 가 경로 인자에도 pydantic 검증을 걸기 때문이고, 그래서
+# 거절이 422 로 나간다.
+MacPath = Annotated[str, BeforeValidator(_validate_mac)]
+
+
+class UpdateDeviceRequest(BaseModel):
+    """기기 대장 부분 수정 요청 — 메모 넷을 고치거나, **단독으로** 용도를 전환한다.
+
+    NOTE **`mac_address`·`retired_at` 은 이 스키마에 없고, 그것이 계약이다.** 앞은 PK 이자
+    배치 줄의 FK 대상이라 바꿀 수 없고(고치는 길은 삭제 후 재등록이다), 뒤는 필드 갱신이
+    아니라 사건이라 전용 창구(`POST`/`DELETE /{mac}/retire`)를 지난다 —
+    `{"retired_at": null}` 오타 한 번에 폐기가 되살아나면 안 된다. `extra="forbid"` 라
+    본문에 실어 보내면 **조용히 무시되지 않고 422 로 거절**된다(설계문서 "조용히 무시 ⛔").
+
+    NOTE **`device_type` 은 단독 전송만이다.** 그 판정은 여기가 아니라 유즈케이스가 진다 —
+    다른 채널이 유즈케이스를 직접 불러도 같은 규칙이 걸려야 하고, 400 이라는 답도
+    도메인 실패 카탈로그(`DEVICE_TYPE_CHANGE_NOT_ALONE`)가 소유한다.
+
+    **빈 본문도 여기서 안 막는다.** 같은 이유이고, `{}` 는 스키마상 유효하다 —
+    "안 보냄"과 "null 을 보냄"을 `model_fields_set` 으로 가르는 것이 이 DTO 의 일이다.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    # 넷 다 기본이 None 이고, 생략과 명시적 null 은 `model_fields_set`(라우터의
+    # `exclude_unset=True`)이 가른다. 여기서 `None` 은 "비워라" 다.
+    device_type: Optional[DeviceType] = None
+    model: Optional[str] = Field(default=None, max_length=Device.MAX_LENGTHS["model"])
+    note: Optional[str] = Field(default=None, max_length=Device.MAX_LENGTHS["note"])
+    # 상한을 안 거는 둘 — 근거는 `RegisterDeviceRequest` 의 같은 자리.
+    serial_no: Optional[str] = None
+    firmware_version: Optional[str] = None
+
+    @field_validator("serial_no", "model", "firmware_version", "note", mode="before")
+    @classmethod
+    def strip_optional_strings(cls, v: Any) -> Any:
+        # 공백만 친 칸은 비우기와 같다 — 안 그러면 `serial_no=" "` 가 UNIQUE 한 자리를 먹는다.
+        stripped = _strip_text(v)
+        if stripped == "":
+            return None
+        return stripped
+
+    @field_validator("device_type", mode="before")
+    @classmethod
+    def reject_null_device_type(cls, v: Any) -> Any:
+        # `{"device_type": null}` 은 "종류를 비워라" 인데 그런 상태가 없다(NOT NULL 컬럼이다).
+        # 기본값과 같은 모양이라 안 막으면 **빈 본문과 구별되지 않는 no-op** 이 된다.
+        if v is None:
+            raise ValueError("device_type은 비울 수 없습니다.")
+        return v
 
 
 # ── 스케줄 / 오버라이드 요청 DTO ──────────────────────────────────────────

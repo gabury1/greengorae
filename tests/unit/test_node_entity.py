@@ -151,6 +151,54 @@ class TestPairing:
         assert _node().is_paired_with(uuid4()) is False
 
 
+class TestChangeType:
+    """용도 전환 — 같은 보드에 펌웨어만 다르게 구우면 센서 ↔ IR 이 실제로 바뀐다."""
+
+    def test_타입이_바뀌고_시각이_밀린다(self):
+        later = NOW + timedelta(minutes=1)
+        node = _node()
+        node.change_type(NodeType.IR_NODE, now=later)
+        assert node.node_type is NodeType.IR_NODE
+        assert node.updated_at == later
+
+    def test_전환하면_에어컨에서_떨어진다(self):
+        # 슬롯 UNIQUE 는 (aircon_id, node_type) 이다 — 바꾼 타입 자리에 이미 다른 노드가
+        # 앉아 있을 수 있어, 붙은 채로 바꾸면 저장에서 충돌한다.
+        later = NOW + timedelta(minutes=1)
+        node = _node(aircon_id=uuid4())
+        node.change_type(NodeType.IR_NODE, now=later)
+        assert node.aircon_id is None
+        assert node.is_paired() is False
+
+    def test_문자열로_줘도_어휘로_접는다(self):
+        node = _node()
+        node.change_type("IR_NODE", now=NOW + timedelta(minutes=1))
+        assert node.node_type is NodeType.IR_NODE
+
+    def test_같은_타입으로의_전환은_멱등이다(self):
+        # 같은 결과를 요청한 것이라 에러가 아니다 — 재시도로 500 을 만들지 않는다.
+        aircon_id = uuid4()
+        node = _node(aircon_id=aircon_id)
+        node.change_type(NodeType.SENSOR_NODE, now=NOW + timedelta(minutes=1))
+        assert node.node_type is NodeType.SENSOR_NODE
+        assert node.aircon_id == aircon_id  # 페어링을 건드리지 않는다
+        assert node.updated_at == NOW
+
+    def test_같은_타입을_문자열로_줘도_멱등이다(self):
+        aircon_id = uuid4()
+        node = _node(aircon_id=aircon_id)
+        node.change_type("SENSOR_NODE", now=NOW + timedelta(minutes=1))
+        assert node.aircon_id == aircon_id
+
+    def test_모르는_어휘는_거부한다(self):
+        # 펌웨어가 보낸 원시 문자열이 그대로 SQL 까지 가 CHECK 위반으로 터지는 것을 막는다.
+        node = _node(aircon_id=uuid4())
+        with pytest.raises(ValueError):
+            node.change_type("HUB", now=NOW + timedelta(minutes=1))
+        assert node.node_type is NodeType.SENSOR_NODE
+        assert node.aircon_id is not None  # 거부됐으면 아무것도 안 바뀐다
+
+
 class TestReportInterval:
     def test_허용_범위를_소유한다(self):
         assert Node.REPORT_INTERVAL_LIMITS == (5, 3600)

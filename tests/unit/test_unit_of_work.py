@@ -132,7 +132,7 @@ def test_nesting_joins_the_outermost_boundary() -> None:
     """중첩은 **합류**다 — 안쪽은 세션을 새로 열지도, 커밋하지도 않는다.
 
     부르는 쪽이 자기가 중첩인지 알 필요가 없어야 한다는 것이 이 계약의 요점이다. 그래야
-    경계를 여는 함수를 다른 경계 안에서 재사용할 수 있다(`hub_service.unregister` 가 그
+    경계를 여는 함수를 다른 경계 안에서 재사용할 수 있다(`hub_service.unassign` 이 그
     모양이다). 안쪽이 조용히 no-op 이 되는 대가는 아래 rollback-only 딱지가 갚는다.
     """
     factory = FakeSessionFactory()

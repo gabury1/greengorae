@@ -40,24 +40,33 @@ from app.common.dependencies import (
     get_list_aircons_with_nodes_usecase,
     get_list_dashboard_memberships_usecase,
     get_list_dashboard_members_usecase,
+    get_list_devices_usecase,
     get_list_hubs_usecase,
     get_list_unassigned_nodes_usecase,
-    get_list_unregistered_hubs_usecase,
+    get_list_unassigned_hubs_usecase,
     get_list_work_orders_usecase,
     get_pair_nodes_with_aircon_usecase,
-    get_register_hub_usecase,
+    get_delete_device_usecase,
+    get_register_device_usecase,
+    get_restore_device_usecase,
+    get_retire_device_usecase,
+    get_update_device_usecase,
+    get_assign_hub_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
     get_suspend_dashboard_member_usecase,
     get_transfer_store_owner_usecase,
     get_unpair_node_from_aircon_usecase,
-    get_unregister_hub_usecase,
+    get_unassign_hub_usecase,
     get_update_aircon_usecase,
     get_update_dashboard_membership_usecase,
     get_update_dashboard_member_usecase,
     get_work_order_detail_usecase,
 )
+from app.core.application.device.device.list_devices_usecase import DeviceListResult
+from app.core.application.device.device.update_device_usecase import DeviceUpdatedResult
 from app.core.application.device.result.command_log_result import CommandLogsPageResult
+from app.core.application.device.result.device_result import DeviceResult
 from app.core.application.device.result.sensor_reading_log_result import SensorReadingLogsPageResult
 from app.common.response import success
 from app.core.adapters.inbound.dto.dashboard_request import (
@@ -67,7 +76,10 @@ from app.core.adapters.inbound.dto.dashboard_request import (
     CreateWorkOrderRequest,
     ManualControlRequest,
     PairNodesRequest,
-    RegisterHubRequest,
+    MacPath,
+    RegisterDeviceRequest,
+    UpdateDeviceRequest,
+    AssignHubRequest,
     StoreScheduleRequest,
     TransferStoreOwnerRequest,
     UpdateAirconRequest,
@@ -113,16 +125,22 @@ from app.core.application import (
     ListAirconsWithNodesUsecase,
     ListMembershipsUsecase,
     ListMembersUsecase,
+    ListDevicesUsecase,
     ListHubsUsecase,
     ListUnassignedNodesUsecase,
-    ListUnregisteredHubsUsecase,
+    ListUnassignedHubsUsecase,
     PairNodesWithAirconUsecase,
-    RegisterHubUsecase,
+    DeleteDeviceUsecase,
+    RegisterDeviceUsecase,
+    RestoreDeviceUsecase,
+    RetireDeviceUsecase,
+    UpdateDeviceUsecase,
+    AssignHubUsecase,
     RevokeStoreInvitationUsecase,
     SuspendMemberUsecase,
     TransferStoreOwnerUsecase,
     UnpairNodeFromAirconUsecase,
-    UnregisterHubUsecase,
+    UnassignHubUsecase,
     UpdateAirconUsecase,
     UpdateMembershipUsecase,
     UpdateMemberUsecase,
@@ -138,6 +156,7 @@ from app.core.application.ops.result.work_order_close_result import WorkOrderClo
 
 # 목록 요약은 돌려주는 usecase 가 하나뿐이라 그 파일 안에 산다(Result 규율의 "자리").
 from app.core.application.ops.list_work_orders_usecase import WorkOrderSummaryResult
+from app.core.domain.models.device.enums.device_type import DeviceType
 from app.core.domain.models.device.values.node_pairing import NodePairing
 from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
 from app.core.ports.external.dashboard_auth import DashboardSession
@@ -547,11 +566,11 @@ def list_hubs(
 
 
 @dashboard_router.post("/stores/{store_id}/hubs")
-def register_hub(
+def assign_hub(
     store_id: UUID,
-    req: RegisterHubRequest,
+    req: AssignHubRequest,
     admin: DashboardSession = Security(get_dashboard_admin_session),
-    usecase: RegisterHubUsecase = Depends(get_register_hub_usecase),
+    usecase: AssignHubUsecase = Depends(get_assign_hub_usecase),
 ):
     result = usecase.execute(admin, req.mac_address, store_id, req.name)
     return success(result)
@@ -573,17 +592,17 @@ def get_hub_detail(
 
 
 @dashboard_router.delete("/stores/{store_id}/hubs/{hub_id}")
-def unregister_hub(
+def unassign_hub(
     store_id: UUID,
     hub_id: UUID,
     admin: DashboardSession = Security(get_dashboard_admin_session),
-    usecase: UnregisterHubUsecase = Depends(get_unregister_hub_usecase),
+    usecase: UnassignHubUsecase = Depends(get_unassign_hub_usecase),
 ):
     count = usecase.execute(admin, hub_id, store_id)
     return success({"unpaired_nodes": count})
 
 
-# --- 미배정/미등록 ---
+# --- 미배정/미할당 ---
 
 
 @dashboard_router.get("/stores/{store_id}/nodes/unassigned")
@@ -595,12 +614,145 @@ def list_unassigned_nodes(
     return success(usecase.execute(store_id))
 
 
-@dashboard_router.get("/hubs/unregistered")
-def list_unregistered_hubs(
+@dashboard_router.get("/hubs/unassigned")
+def list_unassigned_hubs(
     _admin: DashboardSession = Security(get_dashboard_admin_session),
-    usecase: ListUnregisteredHubsUsecase = Depends(get_list_unregistered_hubs_usecase),
+    usecase: ListUnassignedHubsUsecase = Depends(get_list_unassigned_hubs_usecase),
 ):
     return success(usecase.execute())
+
+
+# --- 기기 대장(devices) ---
+#
+# `/api/v1/devices` 는 이미 **기기로 나가는 명령**이 점유하고 있어서 대장이 그 이름을 못
+# 쓴다(설계문서 API 절). `/dashboard` 아래 두는 근거는 호출자가 같다는 것이다 — 관리
+# 리소스 대부분이 이미 여기 살고, 재고는 관리자 전용이라 모바일이 부를 일이 없다.
+
+
+@dashboard_router.post("/devices", response_model=SuccessResponse[DeviceResult])
+def register_device(
+    req: RegisterDeviceRequest,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: RegisterDeviceUsecase = Depends(get_register_device_usecase),
+):
+    """물건 한 대를 기기 대장에 올린다 — MAC·종류와 메모를 받아 대장 한 줄을 돌려준다.
+
+    등록은 배치를 만들지 않는다. 응답의 `store_id`·`store_name` 은 언제나 비어 있고, 그
+    물건이 매장에 서는 것은 실제로 켜져서 `announce` 를 보낼 때다.
+
+    실패: MAC 형식이나 종류 어휘가 틀리면 422, 같은 MAC 이 이미 대장에 있으면 409.
+    """
+    # DTO 를 통째로 넘기지 않는다 — 넘기면 유즈케이스가 채널의 입력 모양에 묶인다.
+    result = usecase.execute(
+        admin=admin,
+        mac_address=req.mac_address,
+        device_type=req.device_type,
+        serial_no=req.serial_no,
+        model=req.model,
+        firmware_version=req.firmware_version,
+        note=req.note,
+    )
+    return success(result)
+
+
+@dashboard_router.get("/devices", response_model=SuccessResponse[DeviceListResult])
+def list_devices(
+    # 어휘를 그대로 받는다 — usecase 가 `DeviceType` 을 받는다고 선언하므로, 여기서
+    # 문자열로 받으면 그 타입이 거짓이 된다. 허용 값은 셋 그대로다.
+    device_type: Optional[DeviceType] = Query(default=None),
+    deployed: Optional[bool] = Query(default=None),
+    # 기본은 보유 중만이다 — 폐기한 물건이 재고 화면을 채우면 "지금 몇 대 있나" 가 흐려진다.
+    retired: bool = Query(default=False),
+    limit: int = Query(default=50, ge=1, le=200),
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: ListDevicesUsecase = Depends(get_list_devices_usecase),
+):
+    """기기 대장 재고 목록 — 종류·배치 여부·폐기로 걸러 한 페이지와 전체 건수를 돌려준다.
+
+    걸리는 물건이 없으면 빈 목록과 0 이다. 실패: 필터 값이나 `limit` 이 허용 범위를
+    벗어나면 422.
+    """
+    return success(
+        usecase.execute(
+            device_type=device_type,
+            deployed=deployed,
+            retired=retired,
+            limit=limit,
+        )
+    )
+
+
+@dashboard_router.patch("/devices/{mac}", response_model=SuccessResponse[DeviceUpdatedResult])
+def update_device(
+    mac: MacPath,
+    req: UpdateDeviceRequest,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: UpdateDeviceUsecase = Depends(get_update_device_usecase),
+):
+    """대장 한 줄의 메모를 고치거나, **단독 전송으로** 용도를 전환한다.
+
+    보낸 키만 바뀐다 — 안 보낸 것은 안 건드리고, `null` 을 보낸 것은 비운다.
+    `device_type` 을 보내면 그것은 용도 전환이라 배치 줄(`nodes`)까지 함께 움직이고,
+    에어컨 페어링이 끊긴다 — 끊긴 상대는 응답의 `unpaired_from` 에 실린다.
+
+    실패: 본문이 비거나 전환을 다른 항목과 섞어 보내거나 허브가 얽힌 전환이면 400,
+    없는 MAC 이면 404, 다른 기기가 쓰는 일련번호면 409, 스키마 밖 필드
+    (`mac_address`·`retired_at` 포함)를 실으면 422.
+    """
+    # 보낸 키만 넘긴다 — `exclude_unset=True` 가 "안 보냄"과 "null 을 보냄"을 가르는 유일한
+    # 자리다. 통째로 넘기면 안 보낸 칸의 기본 `None` 이 "비워라"로 읽혀 메모가 지워진다.
+    return success(usecase.execute(admin=admin, mac_address=mac, **req.model_dump(exclude_unset=True)))
+
+
+@dashboard_router.delete("/devices/{mac}", response_model=SuccessResponse[None])
+def delete_device(
+    mac: MacPath,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: DeleteDeviceUsecase = Depends(get_delete_device_usecase),
+):
+    """대장 한 줄을 지운다 — 잘못 올린 물건의 회수 경로다.
+
+    폐기(`POST /{mac}/retire`)와 다르다. 폐기는 이력이 남고 되돌릴 수 있지만 삭제는
+    *"애초에 잘못 적었다"* 라 남을 것이 없다. MAC 은 PK 라 못 고치므로 오타 등록을
+    바로잡는 길이 이것뿐이다.
+
+    실패: 없는 MAC 이면 404, 배치 줄이 있으면 409(어느 매장·허브인지가 메시지에 실린다).
+    """
+    usecase.execute(admin=admin, mac_address=mac)
+    # 지운 물건의 값을 안 싣는다 — 그 모양이 "아직 있다"로 읽힌다.
+    return success()
+
+
+@dashboard_router.post("/devices/{mac}/retire", response_model=SuccessResponse[DeviceResult])
+def retire_device(
+    mac: MacPath,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: RetireDeviceUsecase = Depends(get_retire_device_usecase),
+):
+    """물건을 폐기로 표시한다. 이미 폐기된 것을 다시 보내도 200 이다(멱등).
+
+    실패: 배치 줄이 있으면 409. **배치 줄을 지우는 창구는 아직 없다** — 매장에서 떼는
+    것(`DELETE /stores/{store_id}/hubs/{hub_id}`)은 `store_id` 만 비우고 줄은 남기므로 그것으로
+    이 409 가 풀리지 않는다. 지금 폐기가 닿는 것은 한 번도 안 꽂아 본 창고 물건이다. 배치까지 함께 지우면
+    되살림이 반쪽이 되어 "어느 매장 어느 허브였나"가 사라진다(설계 결정 Q3).
+    없는 MAC 이면 404.
+    """
+    return success(usecase.execute(admin=admin, mac_address=mac))
+
+
+@dashboard_router.delete("/devices/{mac}/retire", response_model=SuccessResponse[DeviceResult])
+def restore_device(
+    mac: MacPath,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: RestoreDeviceUsecase = Depends(get_restore_device_usecase),
+):
+    """폐기 표시를 지운다 — 오폭의 되돌림. 폐기 아닌 것에 보내도 200 이다(멱등).
+
+    **배치는 안 건드린다** — 폐기가 배치를 안 건드렸으므로 대칭이다.
+
+    실패: 없는 MAC 이면 404.
+    """
+    return success(usecase.execute(admin=admin, mac_address=mac))
 
 
 # --- 설치 작업(work order) ---

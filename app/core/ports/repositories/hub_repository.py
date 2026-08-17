@@ -34,7 +34,7 @@
       `NodeRepository.unpair_all(hub_id=…)` 이 받는다.
 
 둘을 한 메서드에 묶을 이유는 "한 트랜잭션" 하나뿐인데 그 묶음은 `UnitOfWork` 가 지고,
-조율은 `HubService.unregister` 가 진다. 한 메서드로 되돌리면 소속 해제 규칙이
+조율은 `HubService.unassign` 가 진다. 한 메서드로 되돌리면 소속 해제 규칙이
 `Hub.release_from_store` 를 안 타고 어댑터 SQL 에 따로 살게 된다.
 
 NOTE 잠그는 순서는 hubs -> nodes 를 유지한다(`NodeRepository.claim_slot` 과 맞물린다).
@@ -69,7 +69,7 @@ class HubRepository(Protocol):
         허브는 자기가 처음인지 모른다. "나 여기 있다"만 보내므로 이 슬롯이 두 도메인 사건을
         하나로 받는다: 처음 보는 MAC 이면 **최초 등록**(`Hub.provision` — 이름은 MAC 자리표시자,
         펌웨어 `unknown`), 아는 MAC 이면 **살아있음 기록**(`status`·`last_seen_at` 만).
-        전원만 꽂으면 "미등록 허브 목록"(`store_id IS NULL`)에 뜨는 온보딩이 그 자동 생성에
+        전원만 꽂으면 "미할당 허브 목록"(`store_id IS NULL`)에 뜨는 온보딩이 그 자동 생성에
         기대고 있다(`HUB_NOT_UNREGISTERED` 가 그 흐름의 증거).
 
         NOTE **쪼갤 수는 있다.** `find_by(mac_address)` → 없으면 `create`, 있으면
@@ -149,8 +149,8 @@ class HubRepository(Protocol):
         날이므로 조용히 첫 행을 돌려주면 안 된다.
 
         소비자는 둘이고 성격이 다르다:
-          · `DeviceRegistrationService.upsert_node` — 상위 허브 존재 확인. `hub.id` 만 쓴다.
-          · `HubService.register` — **여기서 읽은 엔티티의 사본이 그대로 등록 응답 본문**이
+          · `DeviceAssignmentService.upsert_node` — 상위 허브 존재 확인. `hub.id` 만 쓴다.
+          · `HubService.assign` — **여기서 읽은 엔티티의 사본이 그대로 등록 응답 본문**이
             된다(DTO 없음). 그래서 어댑터가 이 슬롯에만 표시 판정을 태운다(`find` 는 안
             태운다). 그 갈래를 조회 포트로 옮기는 것은 별건이다.
 
@@ -189,7 +189,7 @@ class HubRepository(Protocol):
 
         NOTE **`for_update` 도 여기 없다.** 이 슬롯의 결과는 표시 투영이라 되쓰이지
         않고(어댑터가 lazy 오프라인 판정을 태운다), 잠글 대상이 한 행이 아니라 술어에
-        걸리는 전부다 — `store_id=None` arm 을 켜면 **미등록 허브 전체**를 커밋까지
+        걸리는 전부다 — `store_id=None` arm 을 켜면 **미할당 허브 전체**를 커밋까지
         쥔다. "고칠 셈으로 읽는다"가 성립하는 자리는 단건 R 슬롯(`find`·`find_by`)이다.
         """
         ...
@@ -228,15 +228,15 @@ class HubRepository(Protocol):
         **`store_id` 의 두 arm.** 맨 앞·키워드 전용·기본값 없음이다(fail-open 금지.
         인자 순서와 "엔티티에도 있는 값을 왜 또 받나"의 정본은 store_scope.py —
         경계가 맨 앞이라 이 슬롯의 인자는 전부 키워드 전용이다).
-          · `UUID` — 그 매장 소속 허브만. 이름 변경 등 등록 후 갱신이 여기 온다.
-          · `None` — `store_id IS NULL`, 즉 **아직 미등록인 허브만**. 등록
-            (`assign_to_store`)이 유일한 사용처다: 등록은 정의상 미등록 행을 잡는
-            일이고, "이미 등록됐나"라는 판정이 그대로 락 술어가 된다.
+          · `UUID` — 그 매장 소속 허브만. 이름 변경 등 할당 후 갱신이 여기 온다.
+          · `None` — `store_id IS NULL`, 즉 **아직 매장에 없는 허브만**. 할당
+            (`assign_to_store`)이 유일한 사용처다: 할당은 정의상 미할당 행을 잡는
+            일이고, "이미 할당됐나"라는 판정이 그대로 락 술어가 된다.
         쓰기라서 `ANY_STORE` arm 은 없다(설계문서 규칙 2). 경계 없는 갱신을 열면
         "남의 매장 허브 이름 바꾸기"가 타입체크를 통과한다.
 
-        NOTE **등록 경로의 실패 코드가 경쟁 시에만 달라진다.** `HubService.register` 는
-        먼저 `find_by` 로 읽어 이미 등록된 허브를 HUB_ALREADY_REGISTERED(409)로 거른다.
+        NOTE **할당 경로의 실패 코드가 경쟁 시에만 달라진다.** `HubService.assign` 은
+        먼저 `find_by` 로 읽어 이미 할당된 허브를 HUB_ALREADY_REGISTERED(409)로 거른다.
         그 읽기와 이 락 사이에 다른 매장이 같은 허브를 채가면 여기 1단계가 0행이 되어
         HUB_NOT_FOUND(404)가 나간다 — 같은 사고에 코드가 둘이다.
 
@@ -249,9 +249,9 @@ class HubRepository(Protocol):
 
         **부재는 곧 404 다 — 조용한 성공이 없다.** 잠그는 U 라 대상이 없으면 1단계가
         0행이고 거기서 끝난다. 소비자는 둘이고 양쪽 다 바로 앞에서 존재를 확인한다:
-          · `HubService.register` → `assign_to_store` 콜백. 앞에서 `find_by` 로 존재를
+          · `HubService.assign` → `assign_to_store` 콜백. 앞에서 `find_by` 로 존재를
             확인하므로 부재가 도달하는 것은 위 경쟁 창(다른 매장이 채감)뿐이다.
-          · `HubService.unregister` → `release_from_store` 콜백. 앞에서
+          · `HubService.unassign` → `release_from_store` 콜백. 앞에서
             `find(id, store_id=…)` 로 경계·존재를 확인하므로 마찬가지로 그 사이에 소속이
             바뀌는 창뿐이다.
         즉 404 가 나는 것은 "이미 사라졌거나 이미 남의 것이 된 대상"뿐이다.
@@ -268,7 +268,7 @@ class HubRepository(Protocol):
             AppException(DeviceErrorCode.HUB_NOT_FOUND): 대상이 없거나 경계 밖일 때.
             sqlalchemy.exc.IntegrityError: `store_id` 를 존재하지 않는 매장으로 바꾸면
                 FK(fk_hubs_store_id_stores) 위반이 번역 없이 그대로 전파된다. 정상
-                등록 흐름(`HubService.register`)은 호출 전에 매장 존재를 먼저 확인해
+                등록 흐름(`HubService.assign`)은 호출 전에 매장 존재를 먼저 확인해
                 STORE_NOT_FOUND(404)로 승격시키므로 이 경로에 닿지 않는다.
             그 밖: `mutate` 가 던진 도메인 예외는 그대로 올라가고, UPDATE 는 발행되지 않는다.
         """

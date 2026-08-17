@@ -27,7 +27,7 @@ container.py(build_app_container)가 담당한다.
 주요 협력자: 콜백 3개(on_report/on_ack/on_hub_status)는 생성 시점엔 비어 있고
 container.py가 조립 단계에서 꽂는다 — subscriber는 저장 로직을 몰라야 하므로.
 hub_status 콜백의 반환형을 `object`로 둔 것도 같은 이유다 — 실제 배선은
-`device_registration.upsert_hub(str) -> Hub`를 꽂지만, 이 어댑터가 도메인 모델
+`device_assignment.upsert_hub(str) -> Hub`를 꽂지만, 이 어댑터가 도메인 모델
 (`Hub`)을 import하지 않으면서 반환값 있는 함수도 받으려면 `None` 대신 `object`여야
 한다(`Callable` 반환형은 공변이라 `Hub`도 허용된다).
 """
@@ -130,7 +130,10 @@ class MqttSubscriber:
             # 서버가 HUB_STATUS 명령을 내렸을 때 오는 요청-응답(pull)과,
             # 허브가 5분 주기로 자발 발행하는 heartbeat 두 경로가 있다.
             # 처리: Loki 로깅 + hub_status_callback 위임 → 허브 last_seen_at
-            # 갱신 (upsert라 미등록 허브도 자동 등록되어 터지지 않는다).
+            # 갱신. NOTE **대장(`devices`)에 없는 MAC 은 그 콜백이 거부한다** —
+            # 예전엔 upsert 라 미등록 허브가 자동 생성됐지만 이제 게이트가 앞에 선다.
+            # 거부는 아래 except 가 흡수하고(루프는 안 죽는다) 사유는 도메인 서비스가
+            # `device_announce_rejected` 로 남긴다.
             # 센서 리포트 경로(분기 3)와 별개로 허브 liveness를 추적한다 —
             # 노드가 하나도 안 붙은 허브도 heartbeat만으로 ONLINE 유지.
             if data.get("type") == "hub_status":

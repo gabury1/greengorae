@@ -610,7 +610,7 @@ def test_clock_injection_lives_only_in_application_layer() -> None:
     """시계는 usecase 한 레이어에만 산다 — domain·ports·adapters 는 `now` 를 인자로 받는다 (규약 §3).
 
     clock 이 두 레이어에 생기면 다음 엔티티가 어느 쪽을 베낄지 모른다
-    (`register_hub_usecase`·`update_aircon_usecase` 생성자 주석이 그 근거다).
+    (`assign_hub_usecase`·`update_aircon_usecase` 생성자 주석이 그 근거다).
 
     NOTE 이건 **생성자 주입 형태**만 잰다. 어댑터가 `datetime.now()` 를 직접 부르는
     자리는 여기 안 걸린다(규약 §3 의 사정거리 문단 참조) — 그쪽은 사람이 봐야 한다.

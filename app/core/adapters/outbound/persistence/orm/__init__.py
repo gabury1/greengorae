@@ -6,7 +6,7 @@ outbound 어댑터 내부 구현 디테일이며, 포트/도메인/inbound 어�
 - `member.py` — `members`/`memberships`
 - `auth.py` — `refresh_tokens`
 - `invitation.py` — `store_invitations`
-- `device.py` — `aircons`/`hubs`/`nodes`
+- `device.py` — `devices`/`aircons`/`hubs`/`nodes`
 - `store.py` — `stores`
 - `work_order.py` — `work_orders`/`work_order_devices`
 - `control.py` — `control_policies`/`device_commands`
@@ -21,7 +21,7 @@ from app.core.adapters.outbound.persistence.orm.auth import RefreshTokenRow
 from app.core.adapters.outbound.persistence.orm.base import Base
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.orm.invitation import StoreInvitationRow
-from app.core.adapters.outbound.persistence.orm.device import AirconRow, HubRow, NodeRow
+from app.core.adapters.outbound.persistence.orm.device import AirconRow, DeviceRow, HubRow, NodeRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.orm.control import (
     ControlPolicyRow,
@@ -40,6 +40,7 @@ __all__ = [
     "MembershipRow",
     "RefreshTokenRow",
     "StoreInvitationRow",
+    "DeviceRow",
     "AirconRow",
     "HubRow",
     "NodeRow",
