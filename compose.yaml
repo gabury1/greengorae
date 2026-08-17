@@ -66,15 +66,21 @@ services:
 
   # 펌웨어 모커 — 실허브 없이 MQTT 파이프라인 E2E 검증용.
   # 기본으로는 안 뜨고, `docker compose --profile mock up -d`일 때만 기동한다.
+  #
+  # `--register` 는 선택이 아니다 — 리포트 앞에 기기 대장(devices) 게이트가 서 있고, seed 가
+  # 깔아 주는 것은 첫 쌍(:11/:12)뿐이라 나머지 넷(:13~:16)이 전부 거부돼 노드가 안 생긴다.
+  # 그래서 서버가 떠 있어야 기동할 수 있다(등록이 HTTP 창구를 지난다).
   mock-hub:
     build:
       context: .
     container_name: tempio-mock-hub
     restart: unless-stopped
-    command: ["uv", "run", "--no-sync", "python", "scripts/mock_hub.py", "--broker-host", "mosquitto", "--interval", "${MOCK_HUB_INTERVAL:-5}", "--sensors", "3", "--ir-nodes", "3"]
+    command: ["uv", "run", "--no-sync", "python", "scripts/mock_hub.py", "--broker-host", "mosquitto", "--interval", "${MOCK_HUB_INTERVAL:-5}", "--sensors", "3", "--ir-nodes", "3", "--register", "--api-base", "http://server:8000"]
     profiles: ["mock"]
     depends_on:
       mosquitto:
+        condition: service_started
+      server:
         condition: service_started
 
 volumes:

@@ -41,9 +41,16 @@
 서버는 받자마자 MAC을 canonical_mac()으로 정규화(app/common/mac.py:16) →
 모커가 소문자로 보내도 seed가 깔아둔 대문자 레코드와 같은 디바이스로 붙는다.
 
+★ 2026-08-17부터 **리포트가 곧 등록이 아니다.** upsert 앞에 기기 대장(devices) 게이트가
+  섰다 — 대장에 없는 MAC, 폐기된 MAC, 대장에 적힌 것과 다른 종류로 보고해 온 MAC은
+  전부 거부되고 배치 줄(hubs/nodes)이 만들어지지 않는다. 즉 모커가 쓸 MAC은 먼저
+  대장에 있어야 한다. seed가 깔아주거나(첫 쌍), --register가 올려준다(증설분).
+  일부러 거부를 내보고 싶으면 --hub-mac에 아무 MAC이나 주거나 --type-mismatch를 쓴다.
+
  [① 센서 리포트]  node_type="sensor", temperature 있음
    mqtt_subscriber.py:39-75  (수신·파싱)
      → report_service.process_report()         (도메인 서비스, container.py:158서 콜백 등록)
+         → 대장 게이트  → 없거나 폐기거나 종류 불일치면 여기서 끝 (배치 안 생김)
          → upsert_hub()   → hubs 테이블 (last_seen_at, status='ONLINE')
          → upsert_node()  → nodes 테이블 (node_type='SENSOR_NODE'로 정규화)
          → 구조화 로그(로키)                        (원시 수신 로그)
@@ -102,6 +109,14 @@
   PYTHONPATH=. uv run python scripts/mock_hub.py                 # seed 허브 MAC으로 시작
   PYTHONPATH=. uv run python scripts/mock_hub.py --interval 10   # 10초 간격 리포트
   PYTHONPATH=. uv run python scripts/mock_hub.py --sensors 2 --ir-nodes 2  # 노드 2개씩
+
+  # 증설분은 seed에 없으므로 대장에 먼저 올린다 (안 하면 게이트가 전부 거부한다)
+  PYTHONPATH=. uv run python scripts/mock_hub.py --sensors 5 --register
+
+  # 게이트가 실제로 막는지 보는 셋
+  ... --hub-mac 02:00:00:00:00:99          # 미등록 → DEVICE_NOT_REGISTERED
+  ... --register --type-mismatch           # 센서로 등록한 MAC에 ir 리포트 → DEVICE_TYPE_MISMATCH
+  (폐기 거부는 --register 뒤 POST /dashboard/devices/{mac}/retire 하고 다시 띄우면 본다)
 """
 
 from __future__ import annotations
@@ -115,6 +130,7 @@ import random  # 센서 온도를 랜덤(20~30℃)으로 생성 — 인과 없�
 import time  # uptime/주기 계산용 wall-clock
 
 import aiomqtt  # 비동기 MQTT 클라이언트 (paho 기반)
+import httpx  # --register 가 대장 등록 API를 부를 때만 쓴다 (MQTT 경로와 무관)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [mock-hub] %(message)s")
 logger = logging.getLogger(__name__)
@@ -303,8 +319,49 @@ async def _command_loop(
             asyncio.create_task(_ack(client, report_topic, cmd_id, target or default_ir_mac))
 
 
+async def _register_devices(
+    api_base: str,
+    api_token: str | None,
+    entries: list[tuple[str, str]],
+) -> None:
+    """이 모커가 쓸 MAC들을 기기 대장에 올린다 (`POST /dashboard/devices`).
+
+    왜 필요한가: 서버가 리포트를 받기 전에 대장을 본다. seed가 깔아주는 것은 첫 쌍뿐이라
+    `--sensors 3` 같은 증설분은 대장에 없어 전부 거부된다 — 노드가 안 생기고 리포트가
+    조용히 버려진다.
+
+    왜 SQL이 아니라 API인가: 이 창구를 실제로 밟아 보는 것 자체가 스모크다(`seed-live.sh`가
+    허브 배정·페어링을 API로 도는 것과 같은 근거). DB에 직접 INSERT하면 값객체·중복 판정을
+    통째로 건너뛴다.
+
+    인증: 로컬은 `TEMPIO_ENABLE_DEV_DASHBOARD_AUTH=true`(+`TEMPIO_ENVIRONMENT=local`)면
+    토큰 없이 통과한다. 그 우회를 안 켠 서버에 쏠 때만 `--api-token`이 필요하다.
+
+    Args:
+        api_base: 서버 origin. 예 `http://localhost:8000`.
+        api_token: Bearer 토큰. dev 우회가 켜져 있으면 None 이어도 된다.
+        entries: `(MAC, device_type)` 쌍. device_type 은 대장 어휘(대문자)다.
+    """
+    headers = {"Authorization": f"Bearer {api_token}"} if api_token else {}
+    async with httpx.AsyncClient(base_url=api_base, timeout=10.0, headers=headers) as client:
+        for mac, device_type in entries:
+            res = await client.post(
+                "/api/v1/dashboard/devices",
+                json={"mac_address": mac, "device_type": device_type, "note": "mock_hub"},
+            )
+            if res.status_code == 409:
+                # 이미 대장에 있다 — seed가 깔아둔 첫 쌍이거나 이전 실행분이다. 멱등하게 넘긴다.
+                logger.info("대장 등록 생략(이미 있음) — %s", mac)
+            elif res.is_success:
+                logger.info("대장 등록 — %s (%s)", mac, device_type)
+            else:
+                # 나머지는 삼키지 않는다. 삼키면 MQTT가 돌기 시작한 뒤 "노드가 왜 안 생기지"로
+                # 나타나고, 그때는 원인이 여기라는 게 안 보인다.
+                raise RuntimeError(f"대장 등록 실패 {mac} — HTTP {res.status_code} {res.text}")
+
+
 async def main() -> None:
-    """진입점 — 인자 파싱 → 토픽 구성 → 브로커 접속 → 두 루프 동시 실행."""
+    """진입점 — 인자 파싱 → (대장 등록) → 토픽 구성 → 브로커 접속 → 두 루프 동시 실행."""
     parser = argparse.ArgumentParser(description="tempio 펌웨어 모커")
     parser.add_argument("--hub-mac", default=DEFAULT_HUB_MAC)
     parser.add_argument("--broker-host", default="localhost")
@@ -312,6 +369,20 @@ async def main() -> None:
     parser.add_argument("--interval", type=float, default=30.0, help="리포트 주기(초)")
     parser.add_argument("--sensors", type=int, default=1, help="센서 노드 개수")
     parser.add_argument("--ir-nodes", type=int, default=1, help="IR 노드 개수")
+    parser.add_argument(
+        "--register",
+        action="store_true",
+        help="MQTT 시작 전에 쓸 MAC들을 기기 대장에 올린다 (증설분은 seed에 없어 필수)",
+    )
+    parser.add_argument("--api-base", default="http://localhost:8000", help="--register 가 부를 서버 origin")
+    parser.add_argument(
+        "--api-token", default=None, help="--register 용 Bearer 토큰 (dev 우회 켜져 있으면 불필요)"
+    )
+    parser.add_argument(
+        "--type-mismatch",
+        action="store_true",
+        help="센서로 등록된 MAC으로 ir 리포트를 쏜다 — 게이트의 DEVICE_TYPE_MISMATCH 확인용",
+    )
     args = parser.parse_args()
 
     # 실펌웨어 토픽 형식으로 hub_id 변환(콜론 제거+소문자). 이걸로 두 토픽을 만든다.
@@ -324,6 +395,27 @@ async def main() -> None:
     # 안 깨진다. 추가분은 13/14, 15/16…으로 비충돌 증설(서버가 자동등록할 새 노드).
     sensor_macs = _node_macs(SENSOR_MAC_START, args.sensors)
     ir_macs = _node_macs(IR_MAC_START, args.ir_nodes)
+
+    # 등록은 **참 종류로** 한다. --type-mismatch 와 함께 써야 "대장엔 센서, 보고는 ir" 이라는
+    # 어긋남이 만들어진다 — 등록까지 어긋나게 하면 게이트가 아니라 대장이 틀린 것이 된다.
+    if args.register:
+        await _register_devices(
+            args.api_base,
+            args.api_token,
+            [
+                (args.hub_mac, "HUB"),
+                *((mac, "SENSOR_NODE") for mac in sensor_macs),
+                *((mac, "IR_NODE") for mac in ir_macs),
+            ],
+        )
+
+    if args.type_mismatch:
+        # 센서 MAC을 IR 리포트 쪽으로 옮긴다. 서버가 'ir' 을 IR_NODE 로 승격해 대장의
+        # SENSOR_NODE 와 부딪히고, 그 거절이 DEVICE_TYPE_MISMATCH 다.
+        logger.warning("--type-mismatch — 센서 MAC %s 로 ir 리포트를 쏜다(게이트가 막아야 정상)", sensor_macs)
+        ir_macs = sensor_macs
+        sensor_macs = []
+
     # IR이 0개여도 ACK fallback MAC은 있어야 하므로 안전망(첫 IR MAC으로).
     default_ir_mac = ir_macs[0] if ir_macs else f"{NODE_MAC_BASE}{IR_MAC_START:02x}"
 
