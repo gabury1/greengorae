@@ -1592,6 +1592,25 @@ _STORE_UNBOUND_FIND_ALL: dict[str, str | None] = {
 #    하나이고, 그중 `cursor` 는 본문이 아직 안 쓴다(포트 docstring 에 적혀 있다).
 _PAGINATION_PARAMS = frozenset({"limit", "cursor"})
 
+# `find_all` 의 인자 중 **선택 필터가 아니라 목록의 주어**인 이름. 파일별로 등록한다.
+#
+# ③ 규약(선택 필터 기본값은 `UNSET`)은 "생략이 정상인 축" 을 전제한다. 그 전제가 안 서는
+# 자리가 있다 — `zone_schedules` 는 존에 매달린 목록 그 자체라 `zone_id` 없이는 무엇을
+# 돌려줄지가 정의되지 않는다. 여기에 `UNSET` 기본값을 주면 *"존을 안 거른 전 존 시간표"*
+# 라는, 그 포트가 열지 않은 조회가 문법적으로 가능해진다 — ③ 이 막으려는 것과 **같은
+# 방향의 fail-open** 이다. 그래서 끄는 것이 아니라 **판정을 뒤집는다**: 등록된 이름은
+# 기본값이 있으면 빨개진다(②-a 가 경계 인자에 쓰는 것과 같은 장치).
+#
+# NOTE 좁게 유지하라. 여기 이름을 더하는 것은 "그 축은 생략할 수 없다" 는 주장이고, 틀리면
+#    호출부가 매번 전량을 넘겨야 하는 슬롯이 된다. 등록 전에 물을 것은 하나다 —
+#    **그 인자를 빼고 부른 결과가 뜻을 갖는가.** 갖는다면 그것은 필터이고 `UNSET` 자리다.
+_FIND_ALL_REQUIRED_KEYS: dict[str, frozenset[str]] = {
+    "app/core/ports/repositories/zone_schedule_repository.py": frozenset({"zone_id"}),
+    "app/core/adapters/outbound/persistence/repositories/postgres_zone_schedule_repository.py": (
+        frozenset({"zone_id"})
+    ),
+}
+
 # 2026-08-02: `StoreRepository`·`StoreInvitationRepository` 포트(fc67b84)와 그 구현 전환의
 # 어댑터, 그리고 RefreshToken 전환의 포트·어댑터가 함께 들어와 재고가 늘었다. 그중 넷은
 # 매장에 안 매달린 슬롯이라 위 `_STORE_UNBOUND_FIND_ALL` 에 경계 이름과 함께 등록돼 있다.
@@ -1604,7 +1623,11 @@ _PAGINATION_PARAMS = frozenset({"limit", "cursor"})
 # 술어를 실제로 건다. 형제 `devices` 가 그 등록부에 있는 것은 그쪽에 매장 컬럼이 아예
 # 없어서지 "새 테이블이라"가 아니다 — 여기 등록하면 존 목록의 경계 검사가 조용히 꺼진다.
 # 선택 필터(`status`)는 점유자가 0이라 안 열었다(포트 `find_all` docstring).
-_EXPECTED_FIND_ALL_DEFS = 16
+# 2026-08-21: 존 시간표가 포트·어댑터 두 정의를 들여왔다. `_STORE_UNBOUND_FIND_ALL` 에는
+# 안 넣는다 — 매장 경계가 실재하고(다만 `zone_schedules` 에 그 컬럼이 없어 `zones` 조인으로
+# 걸린다) 그 슬롯이 술어를 실제로 건다. `zone_id` 는 필터가 아니라 목록의 주어라
+# `_FIND_ALL_REQUIRED_KEYS` 에 등록했다.
+_EXPECTED_FIND_ALL_DEFS = 18
 
 
 def _find_all_def_violations(paths: list[Path]) -> tuple[list[str], int]:
@@ -1677,8 +1700,18 @@ def _find_all_def_violations(paths: list[Path]) -> tuple[list[str], int]:
                 )
 
             # ③ 선택 필터의 기본값은 UNSET 하나뿐이다.
+            required_keys = _FIND_ALL_REQUIRED_KEYS.get(rel, frozenset())
             for name, default in defaults.items():
                 if name == scope_param or name in _PAGINATION_PARAMS:
+                    continue
+                if name in required_keys:
+                    # ③-a 판정이 뒤집힌 자리 — 목록의 주어라 기본값이 있으면 빨감.
+                    if default is not None:
+                        violations.append(
+                            f"{where}: find_all 의 `{name}` 에 기본값이 생겼다 — 이 축은 필터가 "
+                            "아니라 목록의 주어다(생략하면 무엇을 돌려줄지가 정의되지 않는다). "
+                            "정말 생략 가능해졌다면 `_FIND_ALL_REQUIRED_KEYS` 에서 빼라"
+                        )
                     continue
                 if default is None:
                     violations.append(
@@ -1826,7 +1859,9 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # 2026-08-17: 43 → 41. 존의 전량 교체 슬롯(`replace_aircons`)이 포트·어댑터 양쪽에서
 # 철거됐다 — 경계를 걷은 것이 아니라 슬롯째 사라졌다. 존↔에어컨이 1:N 이라 배정은
 # `aircons` 정본(`AirconRepository.update`, 이미 이 재고에 있다)의 UPDATE 한 문장으로 간다.
-_EXPECTED_BOUNDARY_SLOTS = 41
+# 2026-08-21: 41 → 45. 존 시간표가 네 자리를 들여왔다 — 포트 둘(`find_all`·`replace_all`)과
+# 그 어댑터 둘. 넷 다 `store_id` 가 맨 앞이다.
+_EXPECTED_BOUNDARY_SLOTS = 45
 
 
 def test_the_boundary_argument_comes_first() -> None:
@@ -2064,6 +2099,21 @@ _ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
 # 만들었는데 이 절도 등록부도 언급하지 않았고, 원인은 판단이 아니라 **검출기 사각지대**
 # (메서드 철자)였다. 지금은 `_ATOMIC_CREATE_SLOTS` 에 있다. 등록부 밖의 `.values()` 를
 # 기계로 훑는 검사기는 이 파일에 없다.
+#
+# **`postgres_zone_schedule_repository.replace_all` 도 셋 어디에도 없다.** 못 올린다:
+#   · 세 등록부는 전부 `.values(...)` 를 **키워드 인자**로 읽는다(`_sole_values_call_keys`
+#     가 AST 의 `keywords` 를 본다). 이 슬롯은 목록 하나를 문장 하나로 내는 다건 INSERT 라
+#     `.values([{...}, {...}])` — 인자가 리스트 리터럴이라 그 독법으로는 키가 0개다.
+#     등록하면 "컬럼 전부가 빠졌다" 는 없는 위반이 만들어진다.
+#   · 그리고 등식 자체가 안 맞는다 — `updated_at` 은 `server_default now()` 로 두고
+#     엔티티에 그 필드가 없다(제외 선언으로 표현은 되지만, 위 독법 문제가 먼저다).
+# 그래서 그 `.values()` 는 등록부가 아니라 **계약 테스트가** 잰다:
+#   · `tests/unit/test_zone_schedule_repository_contract.py` — 문장 셋의 순서·종류,
+#     한 목록이 INSERT 하나로 나간다는 것, 저장 좌표의 존 축이 인자에서 온다는 것,
+#     `updated_at` 이 INSERT 에 없다는 것.
+#   · `tests/integration/test_postgres_zone_schedule_repository_db.py` — 실 DB 왕복.
+# NOTE 이것도 래칫이 아니다. `zone_schedules` 에 컬럼이 하나 늘 때 `replace_all` 이 그것을
+# 적어야 하는지는 **사람이 판단**해야 한다.
 
 _ATOMIC_CREATE_IDS = [f"{stem}.{method}" for stem, method, _table, _db_owned in _ATOMIC_CREATE_SLOTS]
 

@@ -170,6 +170,7 @@ modules = [
     "app.core.adapters.outbound.persistence.repositories.postgres_work_order_repository",
     "app.core.adapters.outbound.persistence.queries.postgres_zone_queries",
     "app.core.adapters.outbound.persistence.repositories.postgres_zone_repository",
+    "app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_repository",
 ]
 # 조립기 경로는 설계상 정상 배선(라우터→dependencies→container→모든 어댑터) — 조립기가
 # 여러 저장소를 동시에 아는 것은 교차가 아니라 배선이므로 예외 처리한다.
@@ -194,6 +195,7 @@ ignore_imports = [
     "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_work_order_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_zone_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.queries.postgres_zone_queries",
+    "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_repository",
 ]
 
 [tool.ruff.format]

@@ -102,6 +102,7 @@ from app.core.application.device import (
     SetProtocolUsecase,
 )
 from app.core.ports.external.dashboard_auth import DashboardSession
+from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
 from app.core.domain.services import CommandService
 
 
@@ -394,6 +395,20 @@ def get_assign_aircon_to_zone_usecase(request: Request) -> AssignAirconToZoneUse
 
 def get_detach_aircon_from_zone_usecase(request: Request) -> DetachAirconFromZoneUsecase:
     return get_container(request).detach_aircon_from_zone_usecase
+
+
+def get_zone_schedule_repository(request: Request) -> ZoneScheduleRepository:
+    """존 시간표 저장 포트 — 반환 타입이 **포트**다.
+
+    구체(`PostgresZoneScheduleRepository`)를 여기서 부르지 않는다. 이 파일의 규율이
+    *"outbound 어댑터 구현을 직접 import 하지 않는다"* 이고, 그것을 지키는 방법이
+    컨테이너 경유다.
+
+    NOTE **오늘 이 provider 를 거는 라우트가 없다.** 시간표 창구가 아직 안 섰고, 그것이
+    설 때 이 표면을 탄다 — 라우터가 `app.state` 를 직접 만지지 않게 하려면 그 자리가
+    여기여야 한다.
+    """
+    return get_container(request).zone_schedule_repository
 
 
 def get_list_hubs_usecase(request: Request) -> ListHubsUsecase:
