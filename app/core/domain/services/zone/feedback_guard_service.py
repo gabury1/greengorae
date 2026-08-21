@@ -31,6 +31,7 @@ from datetime import datetime, time, timedelta
 from math import ceil
 
 from app.core.domain.models.zone.schedule import MAX_SETPOINT_C, MIN_SETPOINT_C, ZoneSchedule
+from app.core.domain.services.zone import zone_schedule_service
 
 
 # 같은 존을 다시 밀 수 있게 되기까지의 기다림. 10분인 근거는 사람이 아니라 기계 쪽이다 —
@@ -124,7 +125,7 @@ def expandable_runs(
     Returns:
         같은 설정 온도를 든 다른 전환점들. 없거나 지금이 꺼진 구간이면 빈 목록.
     """
-    current = _run_at(schedules, iso_weekday, at)
+    current = zone_schedule_service.run_of(schedules, iso_weekday, at)
     if current is None or current.setpoint_c is None:
         return []
     others = [
@@ -134,19 +135,3 @@ def expandable_runs(
         and (schedule.iso_weekday, schedule.at) != (current.iso_weekday, current.at)
     ]
     return sorted(others, key=lambda schedule: (schedule.iso_weekday, schedule.at))
-
-
-def _run_at(
-    schedules: list[ZoneSchedule],
-    iso_weekday: int,
-    at: time,
-) -> ZoneSchedule | None:
-    """그 시각을 지배하는 전환점 — 그 요일에서 `at` 보다 앞선(같은 시각 포함) 마지막 것.
-
-    NOTE 술어가 `zone_schedule_service.resolve_setpoint` 와 같다. 그쪽이 내는 것은 **값**이고
-    여기서 필요한 것은 **좌표**라 그 슬롯을 그대로 못 쓴다 — 확장은 지금 구간을 결과에서
-    빼야 하는데 값만으로는 어느 것이 지금 구간인지 못 짚는다. 그 파일이 좌표를 내는 슬롯을
-    공개하는 날 이 helper 는 거기로 접힌다.
-    """
-    earlier = [s for s in schedules if s.iso_weekday == iso_weekday and s.at <= at]
-    return max(earlier, key=lambda schedule: schedule.at, default=None)

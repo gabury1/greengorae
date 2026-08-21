@@ -1,12 +1,19 @@
-"""`CreateFeedbackUsecase` — 접수 한 건이 세션 아래로 들어가고, 접수증만 나온다.
+"""`CreateFeedbackUsecase` — 접수 한 건이 세션 아래로 들어가고, 그 뜻대로 시간표가 밀린다.
 
 어휘 매핑은 여기서 안 잰다 — 그건 `FeedbackType` 이 지므로 `test_feedback_type.py` 자리다.
-여기가 지키는 것은 **무엇이 저장되고 무엇이 밖으로 나가는가** 둘이다. 2026-08-14 로
-셋째가 붙었다: **존 귀속이 매장 경계를 넘지 못한다**(`zone_id` 는 선택이지만, 오면 세션의
-매장 것이어야 한다).
+걸음 폭·가드의 경계도 여기가 아니다(`test_feedback_nudge_service.py` ·
+`test_feedback_guard_service.py`). 여기가 지키는 것은 **무엇이 저장되고 무엇이 밖으로
+나가는가** 둘이고, 2026-08-14 로 셋째가 붙었다: **존 귀속이 매장 경계를 넘지 못한다**
+(`zone_id` 는 선택이지만, 오면 세션의 매장 것이어야 한다).
+
+넷째가 이 판에서 붙는다 — **누른 것이 시간표를 민다.** 그 경로에서 이 파일이 못박는 것은
+셋이다: 밀린 값과 이력이 짝을 이루는가 · **꺼진 구간을 조용히 삼키지 않는가** · 거절
+(하드리밋 409 · 쿨다운 429)이 **원장까지 되돌리는가**. 마지막 것이 특히 이 자리다: 원장에
+남은 누름은 다음 쿨다운 판정의 입력이 아니지만, 밀지도 못한 채 남은 줄은 사람이 원장을
+읽을 때 *"눌렀는데 왜 안 밀렸지"* 를 되짚을 근거를 흐린다.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, time, timedelta, timezone
 from uuid import UUID, uuid4
 
 import pytest
@@ -19,6 +26,10 @@ from app.core.application.feedback.create_feedback_usecase import (
 from app.core.domain.models import ComfortFeedback
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models.feedback.enums import FeedbackType
+from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
+from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
+from app.core.domain.models.zone.schedule import ZoneSchedule
+from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
 from app.core.domain.models.zone.zone import Zone
 
 STORE_ID = "018ff6f2-7b4a-7000-8d84-54c93f5b8a68"
@@ -75,8 +86,90 @@ def session(**overrides) -> MobileSession:
     return MobileSession(**data)
 
 
-def usecase(repository, zones=None) -> CreateFeedbackUsecase:
-    return CreateFeedbackUsecase(repository, zones or FakeZoneLookup(), clock=lambda: READ_AT)
+class FakeZoneScheduleRepository:
+    """시간표 포트 대역 — 전량 조회와 통짜 교체 둘만. 유즈케이스가 그 둘만 부른다.
+
+    `replace_all` 이 **받은 목록을 그대로 되돌려주는** 것은 실물 계약과 같다(RETURNING 행으로
+    재구성한 것이라 값이 같다). 존이 사라진 경우를 흉내 내려면 `vanished=True` 를 세운다 —
+    그때 실물은 아무것도 지우지 않고 아무것도 넣지 않은 채 빈 목록을 준다.
+    """
+
+    def __init__(self, schedules: list[ZoneSchedule] | None = None, *, vanished: bool = False):
+        self.schedules = list(schedules or [])
+        self.vanished = vanished
+        self.replaced: list[ZoneSchedule] | None = None
+
+    def find_all(self, *, store_id: UUID, zone_id: UUID) -> list[ZoneSchedule]:
+        return list(self.schedules)
+
+    def replace_all(
+        self, *, store_id: UUID, zone_id: UUID, schedules: list[ZoneSchedule]
+    ) -> list[ZoneSchedule]:
+        if self.vanished:
+            return []
+        self.replaced = list(schedules)
+        self.schedules = list(schedules)
+        return list(schedules)
+
+
+class FakeZoneScheduleChangeRepository:
+    """이력 포트 대역 — 남기기와 *"마지막 묶음"* 둘만.
+
+    `find_latest_group` 이 심어 둔 목록을 그대로 주는 것은 쿨다운의 재료를 시험이 손으로
+    쥐기 위해서다 — 실물은 그 존의 가장 최근 묶음을 준다.
+    """
+
+    def __init__(self, latest: list[ZoneScheduleChange] | None = None):
+        self.latest = list(latest or [])
+        self.recorded: list[ZoneScheduleChange] = []
+
+    def record(self, *, changes: list[ZoneScheduleChange]) -> list[ZoneScheduleChange]:
+        self.recorded.extend(changes)
+        return list(changes)
+
+    def find_latest_group(self, *, zone_id: UUID) -> list[ZoneScheduleChange]:
+        return list(self.latest)
+
+
+class FakeUnitOfWork:
+    """트랜잭션 경계 대역 — **예외로 끝났는지**만 기록한다.
+
+    대역이 롤백을 실제로 하지는 못하므로(저장 대역들이 각자 메모리다) 이 파일은 그 대신
+    *"쓰기가 경계 안에서 일어났는가"* 와 *"거절이 경계에 닿기 전에 났는가"* 를 잰다.
+    실제 롤백은 저장소 계약·통합 테스트가 진다.
+    """
+
+    def __init__(self):
+        self.entered = 0
+        self.failed = False
+
+    def __enter__(self):
+        self.entered += 1
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if exc_type is not None:
+            self.failed = True
+
+    def defer_constraints(self) -> None:  # pragma: no cover - 이 경로가 안 부른다
+        raise AssertionError("피드백 접수는 무결성 검사를 미루지 않는다")
+
+
+def usecase(
+    repository,
+    zones=None,
+    schedules=None,
+    changes=None,
+    uow=None,
+) -> CreateFeedbackUsecase:
+    return CreateFeedbackUsecase(
+        repository,
+        zones or FakeZoneLookup(),
+        schedules or FakeZoneScheduleRepository(),
+        changes or FakeZoneScheduleChangeRepository(),
+        uow or FakeUnitOfWork(),
+        clock=lambda: READ_AT,
+    )
 
 
 def test_feedback_is_recorded_under_the_session_store_and_member():
@@ -135,7 +228,7 @@ def test_receipt_does_not_leak_the_entity():
     result = usecase(FakeFeedbackRepository()).execute(session(), FeedbackType.TOO_HOT)
 
     assert isinstance(result, FeedbackReceiptResult)
-    assert set(result.model_dump()) == {"feedback_id", "created_at"}
+    assert set(result.model_dump()) == {"feedback_id", "created_at", "schedule"}
 
 
 @pytest.mark.parametrize("field", ["store_id", "member_id"])
@@ -206,3 +299,240 @@ def test_a_zone_outside_the_session_store_is_refused_before_anything_is_written(
 
     assert exc_info.value.error_code is ZoneErrorCode.ZONE_NOT_IN_STORE
     assert repository.recorded is None
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# 시간표 밀기 — "덥다·춥다" 가 지금 구간을 한 걸음 민다
+# ────────────────────────────────────────────────────────────────────────────
+
+TODAY = READ_AT.isoweekday()
+# 읽는 시각(12:00)을 지배하는 전환점이 07:00 이다. 07:00 앞뒤로 하나씩 더 둬서 "앞선 마지막"
+# 이 실제로 골라지는지가 초록에 걸리게 한다 — 하나만 두면 무엇을 골라도 통과한다.
+OPEN_AT = time(7, 0)
+
+
+def _weekday_schedules(open_c: int | None = 23) -> list[ZoneSchedule]:
+    """본죽 평일 한 벌 — 07:00 켜기 · 14:30 끄기 · 16:00 켜기 · 20:00 끄기."""
+    return [
+        ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=open_c),
+        ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(14, 30), setpoint_c=None),
+        ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(16, 0), setpoint_c=23),
+        ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(20, 0), setpoint_c=None),
+    ]
+
+
+def _known_zone() -> FakeZoneLookup:
+    return FakeZoneLookup({ZONE_ID: UUID(STORE_ID)})
+
+
+def _change(created_at: datetime) -> ZoneScheduleChange:
+    """쿨다운의 재료 한 줄 — 값은 안 보고 `created_at` 만 본다."""
+    return ZoneScheduleChange(
+        id=uuid4(),
+        group_id=uuid4(),
+        store_id=UUID(STORE_ID),
+        zone_id=ZONE_ID,
+        iso_weekday=TODAY,
+        at=OPEN_AT,
+        kind=ScheduleChangeKind.UPDATED,
+        before_c=24,
+        after_c=23,
+        cause=ScheduleChangeCause.FEEDBACK,
+        created_at=created_at,
+    )
+
+
+@pytest.mark.parametrize(
+    ("feedback_type", "expected_c"),
+    [(FeedbackType.TOO_HOT, 22), (FeedbackType.TOO_COLD, 24)],
+)
+def test_a_complaint_moves_the_running_run_by_one_degree(feedback_type, expected_c):
+    """덥다는 내리고 춥다는 올린다 — **지금 도는 전환점 하나만** 움직인다.
+
+    형제 전환점(16:00 도 23℃ 다)이 함께 밀리면 그것은 확장이고, 확장은 명시 승인이라
+    자동으로 안 번진다. 그 경계가 여기서 지켜진다.
+    """
+    schedules = FakeZoneScheduleRepository(_weekday_schedules())
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), feedback_type, ZONE_ID
+    )
+
+    moved = {(s.iso_weekday, s.at): s.setpoint_c for s in schedules.replaced}
+    assert moved[(TODAY, OPEN_AT)] == expected_c
+    assert moved[(TODAY, time(16, 0))] == 23
+    assert result.schedule.outcome == "APPLIED"
+    assert result.schedule.setpoint_c == expected_c
+    assert result.schedule.zone_id == ZONE_ID
+
+
+def test_the_move_is_recorded_as_one_feedback_group():
+    """민 걸음이 이력 한 줄로 남고, 그 줄이 되돌리기 손잡이를 접수증과 나눠 갖는다."""
+    changes = FakeZoneScheduleChangeRepository()
+
+    result = usecase(
+        FakeFeedbackRepository(),
+        _known_zone(),
+        FakeZoneScheduleRepository(_weekday_schedules()),
+        changes,
+    ).execute(session(), FeedbackType.TOO_HOT, ZONE_ID)
+
+    (recorded,) = changes.recorded
+    assert recorded.cause is ScheduleChangeCause.FEEDBACK
+    assert recorded.kind is ScheduleChangeKind.UPDATED
+    assert (recorded.iso_weekday, recorded.at) == (TODAY, OPEN_AT)
+    assert (recorded.before_c, recorded.after_c) == (23, 22)
+    assert recorded.actor_member_id == UUID(MEMBER_ID)
+    assert recorded.store_id == UUID(STORE_ID)
+    # 단건도 자기 묶음을 가진다 — 되돌리기가 `group_id` 한 갈래로 끝나는 근거다.
+    assert recorded.group_id == result.schedule.group_id
+
+
+def test_the_ledger_and_the_schedule_move_inside_one_boundary():
+    """원장·시간표·이력이 한 경계 안에서 앉는다 — 갈리면 되돌릴 수 없는 걸음이 생긴다."""
+    uow = FakeUnitOfWork()
+
+    usecase(
+        FakeFeedbackRepository(),
+        _known_zone(),
+        FakeZoneScheduleRepository(_weekday_schedules()),
+        uow=uow,
+    ).execute(session(), FeedbackType.TOO_HOT, ZONE_ID)
+
+    assert uow.entered == 1
+    assert uow.failed is False
+
+
+def test_pressing_in_an_off_run_is_accepted_and_says_so():
+    """꺼진 구간에서 누른 것은 **접수되고, 밀지 못했다고 응답이 말한다.**
+
+    조용히 삼키면 화면은 성공만 보고 아무 말도 못 한다 — 그것이 1차 파일럿 불만 #4
+    (*"눌러도 안 올라간다"*)가 났던 모양 그대로다.
+    """
+    repository = FakeFeedbackRepository()
+    schedules = FakeZoneScheduleRepository(_weekday_schedules(open_c=None))
+    changes = FakeZoneScheduleChangeRepository()
+
+    result = usecase(repository, _known_zone(), schedules, changes).execute(
+        session(), FeedbackType.TOO_HOT, ZONE_ID
+    )
+
+    assert result.schedule.outcome == "OFF_RUN"
+    assert result.schedule.setpoint_c is None
+    assert result.schedule.group_id is None
+    # 접수는 그대로 간다 — 거절이 아니다.
+    assert repository.recorded.zone_id == ZONE_ID
+    assert schedules.replaced is None
+    assert changes.recorded == []
+
+
+def test_a_zone_with_no_schedule_at_all_is_an_off_run():
+    """전환점이 하나도 없는 존도 꺼진 구간이다 — 각 요일은 00:00 에 꺼진 상태로 시작한다."""
+    result = usecase(FakeFeedbackRepository(), _known_zone(), FakeZoneScheduleRepository()).execute(
+        session(), FeedbackType.TOO_COLD, ZONE_ID
+    )
+
+    assert result.schedule.outcome == "OFF_RUN"
+
+
+@pytest.mark.parametrize(
+    ("feedback_type", "edge_c", "expected_code"),
+    [
+        (FeedbackType.TOO_HOT, 18, ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED),
+        (FeedbackType.TOO_COLD, 30, ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED),
+    ],
+)
+def test_the_hard_limit_refuses_before_anything_is_written(feedback_type, edge_c, expected_code):
+    """한 걸음 더 가면 안전 범위 밖 — 409 이고 **원장에도 아무것도 안 남는다.**
+
+    남기면 밀지도 못한 누름이 원장에 섞여, 나중에 *"눌렀는데 왜 안 밀렸지"* 를 되짚는
+    사람이 그 줄을 밀린 걸음으로 읽는다.
+    """
+    repository = FakeFeedbackRepository()
+    schedules = FakeZoneScheduleRepository(_weekday_schedules(open_c=edge_c))
+    changes = FakeZoneScheduleChangeRepository()
+    uow = FakeUnitOfWork()
+
+    with pytest.raises(AppException) as exc_info:
+        usecase(repository, _known_zone(), schedules, changes, uow).execute(session(), feedback_type, ZONE_ID)
+
+    assert exc_info.value.error_code is expected_code
+    assert repository.recorded is None
+    assert schedules.replaced is None
+    assert changes.recorded == []
+    # 경계를 아예 안 열었다 — 거절이 쓰기 앞이라는 뜻이다.
+    assert uow.entered == 0
+
+
+def test_a_second_press_within_the_cooldown_is_refused_before_anything_is_written():
+    """연타는 429 다 — 에어컨이 반응하기도 전에 여러 칸이 밀리는 것을 막는다."""
+    repository = FakeFeedbackRepository()
+    schedules = FakeZoneScheduleRepository(_weekday_schedules())
+    changes = FakeZoneScheduleChangeRepository([_change(READ_AT - timedelta(seconds=60))])
+    uow = FakeUnitOfWork()
+
+    with pytest.raises(AppException) as exc_info:
+        usecase(repository, _known_zone(), schedules, changes, uow).execute(
+            session(), FeedbackType.TOO_HOT, ZONE_ID
+        )
+
+    assert exc_info.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_COOLDOWN
+    assert repository.recorded is None
+    assert schedules.replaced is None
+    assert uow.entered == 0
+
+
+def test_a_press_after_the_cooldown_moves_again():
+    """기다림이 지났으면 다시 민다 — 쿨다운이 존을 영구히 잠그지 않는다."""
+    schedules = FakeZoneScheduleRepository(_weekday_schedules())
+    changes = FakeZoneScheduleChangeRepository([_change(READ_AT - timedelta(hours=2))])
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules, changes).execute(
+        session(), FeedbackType.TOO_HOT, ZONE_ID
+    )
+
+    assert result.schedule.outcome == "APPLIED"
+
+
+def test_pause_automation_does_not_touch_the_schedule():
+    """`PAUSE_AUTOMATION` 은 이 판에서 시간표를 건드리지 않는다 — 흡수 여부는 축 3 이 정한다."""
+    repository = FakeFeedbackRepository()
+    schedules = FakeZoneScheduleRepository(_weekday_schedules())
+    changes = FakeZoneScheduleChangeRepository()
+
+    result = usecase(repository, _known_zone(), schedules, changes).execute(
+        session(), FeedbackType.PAUSE_AUTOMATION, ZONE_ID
+    )
+
+    assert result.schedule is None
+    assert schedules.replaced is None
+    assert changes.recorded == []
+    assert repository.recorded.feedback_type is FeedbackType.PAUSE_AUTOMATION
+
+
+def test_without_a_zone_the_schedule_is_never_read():
+    """존을 안 보내면 시간표를 **묻지도 않는다** — 오늘의 정상 경로가 그대로 남는다."""
+
+    class ExplodingSchedules(FakeZoneScheduleRepository):
+        def find_all(self, *, store_id: UUID, zone_id: UUID):
+            raise AssertionError("존이 없으면 시간표를 읽을 이유가 없다")
+
+    result = usecase(FakeFeedbackRepository(), schedules=ExplodingSchedules()).execute(
+        session(), FeedbackType.TOO_HOT
+    )
+
+    assert result.schedule is None
+
+
+def test_a_zone_that_vanished_mid_flight_refuses_and_marks_the_boundary_failed():
+    """경계 확인과 교체 사이에 존이 사라지면 400 이고, 그 경계는 커밋될 수 없다."""
+    schedules = FakeZoneScheduleRepository(_weekday_schedules(), vanished=True)
+    uow = FakeUnitOfWork()
+
+    with pytest.raises(AppException) as exc_info:
+        usecase(FakeFeedbackRepository(), _known_zone(), schedules, uow=uow).execute(
+            session(), FeedbackType.TOO_HOT, ZONE_ID
+        )
+
+    assert exc_info.value.error_code is ZoneErrorCode.ZONE_NOT_IN_STORE
+    assert uow.failed is True

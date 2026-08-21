@@ -75,7 +75,9 @@ def test_endpoint_returns_the_success_envelope():
 
     assert response.json() == {
         "status": 200,
-        "data": {"feedback_id": FEEDBACK_ID, "created_at": CREATED_AT},
+        # `schedule` 은 접수증의 칸이지 라우터가 채우는 값이 아니다 — 시간표를 건드릴
+        # 경로가 아니면 `null` 이고, 그 판정은 전부 유즈케이스가 낸다.
+        "data": {"feedback_id": FEEDBACK_ID, "created_at": CREATED_AT, "schedule": None},
         "message": None,
     }
 

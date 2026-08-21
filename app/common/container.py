@@ -583,8 +583,16 @@ def build_app_container(settings: Settings) -> AppContainer:
             insights_queries,
         ),
         # 존 저장소를 함께 받는다 — 앱이 실어 보낸 `zone_id` 가 이 매장 것인지 묻는 R
-        # 슬롯 하나만 쓴다(귀속을 저장하기 전의 경계 확인).
-        create_feedback_usecase=CreateFeedbackUsecase(feedback_repository, zone_repo),
+        # 슬롯 하나만 쓴다(귀속을 저장하기 전의 경계 확인). 시간표·이력 저장소와 UoW 는
+        # *"더워요·추워요"* 가 지금 구간을 한 걸음 미는 경로가 쓴다 — 원장 한 줄, 시간표
+        # 통짜 교체, 이력 한 묶음이 한 트랜잭션이라야 되돌릴 수 없는 걸음이 안 생긴다.
+        create_feedback_usecase=CreateFeedbackUsecase(
+            feedback_repository,
+            zone_repo,
+            zone_schedule_repo,
+            zone_schedule_change_repo,
+            unit_of_work,
+        ),
         get_recent_events_usecase=GetRecentEventsUsecase(feedback_queries),
         get_mobile_settings_usecase=GetStoreSettingsUsecase(store_queries),
         update_mobile_business_hours_usecase=UpdateStoreBusinessHoursUsecase(store_repo),

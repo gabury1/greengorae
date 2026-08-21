@@ -1,10 +1,10 @@
-"""domain/services/zone — 전환점 목록 판정 셋의 경계 테스트.
+"""domain/services/zone — 전환점 목록 판정 넷의 경계 테스트.
 
 한 인스턴스로는 못 답하는 것만 여기 있다 — 값 규칙(18~30 · 요일 · 끄기)은
 `tests/unit/test_zone_schedule_entity.py` 가 진다. 여기서 못박는 것은 넷이다.
 
-1. **경계가 둘로 갈렸는가** — `resolve_setpoint` 는 같은 시각을 포함하고 `next_switch` 는
-   포함하지 않는다. 한쪽으로 몰면 전환점 위에 정확히 선 시각이 둘 다에 잡히거나 둘 다에서
+1. **경계가 둘로 갈렸는가** — `resolve_setpoint`·`run_of` 는 같은 시각을 포함하고
+   `next_switch` 는 포함하지 않는다. 한쪽으로 몰면 전환점 위에 정확히 선 시각이 둘 다에 잡히거나 둘 다에서
    빠진다. 5분 틱이 정각에 도는 물건이라 그 시각이 늘 경계에 선다.
 2. **앞선 전환점이 없으면 끄기인가** — *"각 요일은 00:00 에 꺼진 상태로 시작한다"* 는 규칙이
    판정으로 실재하는지. 이 규칙이 없으면 전날 마지막 값이 새벽까지 이어진다.
@@ -24,6 +24,7 @@ from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.services.zone.zone_schedule_service import (
     next_switch,
     resolve_setpoint,
+    run_of,
     validate_no_conflict,
 )
 
@@ -106,6 +107,39 @@ class TestNextSwitch:
 
     def test_전환점이_하나도_없으면_없다(self):
         assert next_switch([], MONDAY, time(0, 0)) is None
+
+
+class TestRunOf:
+    """`resolve_setpoint` 와 같은 술어인데 **좌표를 낸다** — 그 run 을 고칠 자리가 쓴다."""
+
+    def test_사이_시각에서는_앞선_마지막_전환점이다(self):
+        run = run_of(_weekday_schedule(), MONDAY, time(12, 0))
+        assert (run.at, run.setpoint_c) == (time(7, 0), 23)
+
+    def test_전환점_위에_정확히_선_시각은_그_전환점이다(self):
+        # `next_switch` 와 경계가 갈린 자리 — 07:00 은 "지금" 이라 여기 잡힌다.
+        assert run_of(_weekday_schedule(), MONDAY, time(7, 0)).at == time(7, 0)
+
+    def test_첫_전환점_앞에는_없다(self):
+        # "각 요일은 00:00 에 꺼진 상태로 시작한다" 는 규칙이 여기서도 같은 답을 낸다.
+        assert run_of(_weekday_schedule(), MONDAY, time(6, 59)) is None
+
+    def test_끄기_구간도_전환점을_낸다(self):
+        # `None`(앞선 것이 없다)과 "찾았는데 끄기" 를 합치지 않는다 — 서로 다른 사실이다.
+        run = run_of(_weekday_schedule(), MONDAY, time(15, 0))
+        assert (run.at, run.setpoint_c) == (time(14, 30), None)
+
+    def test_값이_아니라_좌표를_낸다(self):
+        # 값만으로는 그것이 어느 좌표의 것인지 못 짚어, 미는 쪽이 답을 못 쓴다.
+        run = run_of(_weekday_schedule(), MONDAY, time(12, 0))
+        assert (run.zone_id, run.iso_weekday) == (ZONE_ID, MONDAY)
+
+    def test_다른_요일의_전환점은_안_본다(self):
+        schedules = [_switch(time(6, 0), 23, iso_weekday=TUESDAY)]
+        assert run_of(schedules, MONDAY, time(12, 0)) is None
+
+    def test_전환점이_하나도_없으면_없다(self):
+        assert run_of([], MONDAY, time(12, 0)) is None
 
 
 class TestValidateNoConflict:

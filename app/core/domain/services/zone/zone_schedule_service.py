@@ -1,6 +1,6 @@
 """domain · Service — 전환점 목록에서 "그 시각의 설정" 을 읽는다.
 
-어떤 판정을 소유하는가: 셋 다 `ZoneSchedule` 한 인스턴스로는 답이 안 나온다 — 같은 요일의
+어떤 판정을 소유하는가: 넷 다 `ZoneSchedule` 한 인스턴스로는 답이 안 나온다 — 같은 요일의
 형제 전환점 전부를 함께 봐야 *"앞선 마지막"* 도 *"다음"* 도 *"겹치나"* 도 정해진다. 그래서
 엔티티가 아니라 여기가 진다.
 
@@ -53,6 +53,32 @@ def resolve_setpoint(
     """
     switch = _last_switch_at_or_before(schedules, iso_weekday, at)
     return switch.setpoint_c if switch is not None else None
+
+
+def run_of(
+    schedules: list[ZoneSchedule],
+    iso_weekday: int,
+    at: time,
+) -> ZoneSchedule | None:
+    """그 시각을 지배하는 **전환점 자체** — 그 요일에서 `at` 보다 앞선(같은 시각 포함) 마지막 것.
+
+    전환점 하나가 곧 다음 전환점까지의 구간이므로, 여기서 내는 것이 *"지금 도는 run"* 이다.
+    `resolve_setpoint` 와 술어가 같고 내는 것만 다르다 — 저쪽은 **값**, 여기는 **좌표를 포함한
+    전환점 전부**다. 값만으로는 그것이 어느 좌표의 것인지 못 짚어서, 그 run 을 고쳐야 하는
+    자리(피드백이 미는 구간 · 확장이 빼야 하는 지금 구간)가 답을 못 쓴다.
+
+    **앞선 전환점이 없으면 None** 이고 그것은 *"각 요일은 00:00 에 꺼진 상태로 시작한다"* 는
+    규칙이다. `None` 과 *"찾았는데 그 값이 끄기(`setpoint_c is None`)"* 는 서로 다른 사실이라
+    여기서 합치지 않는다 — 부르는 쪽이 둘을 같게 다루더라도 그 판단은 부르는 쪽 것이다.
+
+    Args:
+        schedules: 한 존의 전환점 목록. 다른 요일이 섞여 있어도 되고 정렬돼 있지 않아도 된다.
+        iso_weekday: 1=월 … 7=일.
+        at: 판정할 시각. 이 시각과 같은 전환점은 지금 구간이다.
+    Returns:
+        지금 구간을 여는 전환점. 앞선 것이 아예 없으면 None.
+    """
+    return _last_switch_at_or_before(schedules, iso_weekday, at)
 
 
 def next_switch(

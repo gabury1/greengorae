@@ -62,6 +62,21 @@ class ZoneErrorCode(BaseErrorCode):
     # 먼저 재고 창구가 이 어휘를 싣는다. 전환점 하나가 존재하지 않는 것을 다투는 것이
     # 아니라 **보낸 목록 자체가 성립하지 않는** 것이라 409 가 아니라 400 이다.
     ZONE_SCHEDULE_DUPLICATE = (HTTPStatus.BAD_REQUEST, "같은 시각에 전환점이 둘 이상입니다")
+    # 409: 손님이 한 번 더 눌렀으나 그 방향으로는 더 갈 곳이 없다 — 밀고 난 값이 안전
+    # 범위(18~30) 밖이다. 판정은 `feedback_guard_service.ensure_within_hard_limit` 이 내고
+    # 그 재는 자리는 **저장 앞**이라, 이 코드가 나가는 요청은 시간표도 원장도 안 건드린다.
+    # 400 이 아니라 409 인 것은 보낸 값이 잘못된 것이 아니라서다 — 손님은 버튼 하나를
+    # 눌렀을 뿐이고, 성립하지 않는 것은 **지금 시간표의 상태**다. 그 상태가 바뀌면(운영자가
+    # 값을 올리면) 같은 요청이 그대로 성공한다.
+    ZONE_SCHEDULE_LIMIT_REACHED = (HTTPStatus.CONFLICT, "더 이상 조절할 수 없는 온도입니다")
+    # 429: 직전에 이 존의 시간표를 민 뒤로 아직 덜 기다렸다(`ensure_cooldown_passed`).
+    # 남은 초는 `detail` 에 실린다 — 그 숫자의 정본은 도메인이고, 여기 메시지에 베끼면
+    # 기다림을 옮기는 날 응답이 옛 값을 말한다. 막는 것이 값이 아니라 **빈도**라 4xx 중
+    # 유일하게 이 코드가 맞는 자리다.
+    ZONE_SCHEDULE_COOLDOWN = (
+        HTTPStatus.TOO_MANY_REQUESTS,
+        "방금 조절했습니다. 잠시 뒤에 다시 눌러 주세요",
+    )
     # 400: 복귀 예약 시각이 이미 지났다. **같은 순간도 접는다** — 모드 판정이 `<=` 로
     # 경계를 포함하므로(`zone_mode_service.resolve_mode`) `now` 와 같은 시각의 복귀는
     # 세워지는 순간 이미 지난 것이고, 그때 같은 `effective_at` 행이 둘이라 어느 것이
