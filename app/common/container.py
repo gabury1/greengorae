@@ -72,8 +72,6 @@ from app.core.adapters.outbound.persistence.queries.postgres_zone_queries import
 from app.core.adapters.outbound.persistence.queries.postgres_zone_mode_queries import (
     PostgresZoneModeQueries,
 )
-from app.core.ports.queries.zone_mode_queries import ZoneModeQueries
-from app.core.ports.repositories.zone_operation_mode_repository import ZoneOperationModeRepository
 from app.core.domain.services.auth.session_token_service import SessionTokenService
 from app.core.domain.services.zone.zone_service import ZoneService
 from app.core.domain.services.membership.membership_grant_service import MembershipGrantService
@@ -180,6 +178,7 @@ from app.core.application import (
     GetZoneScheduleUsecase,
     ListZonesUsecase,
     SaveZoneScheduleUsecase,
+    SetZoneOperationModeUsecase,
     UpdateZoneUsecase,
     UpdateDeviceUsecase,
     UpdateMembershipUsecase,
@@ -286,12 +285,7 @@ class AppContainer:
     detach_aircon_from_zone_usecase: DetachAirconFromZoneUsecase
     get_zone_schedule_usecase: GetZoneScheduleUsecase
     save_zone_schedule_usecase: SaveZoneScheduleUsecase
-    # 선언 타입이 포트다 — 구체(`PostgresZoneOperationModeRepository` ·
-    # `PostgresZoneModeQueries`)를 꽂는 것은 build 함수의 일이고, 꺼내 쓰는 쪽은 계약만 본다.
-    # 모드 갈래는 아직 유즈케이스가 없어 시간표 둘처럼 지역변수로 접히지 않는다 — 배선이
-    # 살아 있다는 것을 여기서 말한다.
-    zone_operation_mode_repository: ZoneOperationModeRepository
-    zone_mode_queries: ZoneModeQueries
+    set_zone_operation_mode_usecase: SetZoneOperationModeUsecase
     list_hubs_usecase: ListHubsUsecase
     assign_hub_usecase: AssignHubUsecase
     get_hub_detail_usecase: GetHubDetailUsecase
@@ -644,7 +638,6 @@ def build_app_container(settings: Settings) -> AppContainer:
         # 것은 그 테이블 정본의 일이라 존 저장소에는 배정 슬롯이 없다(존 저장소가 그 컬럼을
         # 만지는 자리는 `delete` 의 참조 해제 하나뿐이다).
         create_zone_usecase=CreateZoneUsecase(zone_service),
-        list_zones_usecase=ListZonesUsecase(zone_queries),
         get_zone_detail_usecase=GetZoneDetailUsecase(zone_queries),
         update_zone_usecase=UpdateZoneUsecase(zone_service, zone_repo, zone_queries),
         delete_zone_usecase=DeleteZoneUsecase(zone_repo),
@@ -654,8 +647,12 @@ def build_app_container(settings: Settings) -> AppContainer:
         # 빈 목록이라, 존 실재를 먼저 묻는 것이 그 둘을 가르는 유일한 자리다(C3).
         get_zone_schedule_usecase=GetZoneScheduleUsecase(zone_repo, zone_schedule_repo),
         save_zone_schedule_usecase=SaveZoneScheduleUsecase(zone_repo, zone_schedule_repo),
-        zone_operation_mode_repository=zone_operation_mode_repo,
-        zone_mode_queries=zone_mode_queries,
+        # 목록은 조회 포트 **둘**을 받는다 — 존과 모드가 다른 조인이라 포트가 갈려 있고
+        # (`ZoneModeQueries` docstring), 배지를 그리려면 한 창구가 둘을 함께 읽어야 한다.
+        list_zones_usecase=ListZonesUsecase(zone_queries, zone_mode_queries),
+        # 모드 전환도 **존 저장소를 함께 받는다** — 모드 저장 포트에 매장 인자가 없어
+        # (그 포트 docstring) 남의 매장 존인지 묻는 자리가 창구뿐이다.
+        set_zone_operation_mode_usecase=SetZoneOperationModeUsecase(zone_repo, zone_operation_mode_repo),
         list_hubs_usecase=ListHubsUsecase(hub_service),
         assign_hub_usecase=AssignHubUsecase(hub_service),
         get_hub_detail_usecase=GetHubDetailUsecase(hub_service),

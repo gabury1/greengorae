@@ -37,9 +37,13 @@ from app.core.application.zone.list_zones_usecase import ListZonesUsecase
 from app.core.application.zone.update_zone_usecase import UpdateZoneUsecase
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
+from app.core.domain.models.zone.operation_mode import ZoneOperationMode
+from app.core.domain.services.zone import zone_mode_service
 from app.core.domain.services.zone.zone_service import ZoneService
-from app.core.ports.contracts.zone import ZoneWithAirconsView
+from app.core.ports.contracts.zone import ZoneWithAirconsView, ZoneWithModeView
+from app.core.ports.queries.zone_mode_queries import ZoneModeQueries
 from app.core.ports.queries.zone_queries import ZoneQueries
 from tests.conftest import FakeDeviceRepository, FakeZoneRepository, FakeStoreQueries, make_aircon
 
@@ -73,6 +77,36 @@ class FakeZoneQueries(ZoneQueries):
             key=lambda aircon: str(aircon.id),
         )
         return ZoneWithAirconsView(zone=zone, aircons=assigned)
+
+
+class FakeZoneModeQueries(ZoneModeQueries):
+    """모드 조회 포트 대역 — 지시 목록을 도메인 판정에 물어 투영을 세운다.
+
+    실물도 같은 술어를 SQL 로 옮긴 것이라(`PostgresZoneModeQueries`), 여기서 판정을 손으로
+    다시 짜면 대역만 아는 세상이 생긴다. 그래서 모드는 `resolve_mode` 에게 묻고 *"다음
+    전환"* 만 여기서 고른다.
+
+    **존이 주어다** — 지시가 하나도 없는 존도 목록에 뜨고 그때 모드는 `AUTO` 다.
+    """
+
+    def __init__(self, repository: FakeZoneRepository):
+        self.repository = repository
+        self.directives: dict[UUID, list[ZoneOperationMode]] = {}
+
+    def find_modes_by_store(self, *, store_id: UUID, now: datetime) -> list[ZoneWithModeView]:
+        return [self._view(zone, now) for zone in self.repository.find_all(store_id=store_id)]
+
+    def _view(self, zone, now: datetime) -> ZoneWithModeView:
+        rows = [row for row in self.directives.get(zone.id, []) if row.cancelled_at is None]
+        started = [row for row in rows if row.effective_at <= now]
+        latest = max(started, key=lambda row: row.effective_at, default=None)
+        return ZoneWithModeView(
+            zone_id=zone.id,
+            zone_name=zone.name,
+            mode=zone_mode_service.resolve_mode(rows, now),
+            effective_at=latest.effective_at if latest is not None else None,
+            until=min((row.effective_at for row in rows if row.effective_at > now), default=None),
+        )
 
 
 @pytest.fixture
@@ -109,6 +143,7 @@ def world(
     return {
         "service": service,
         "queries": queries,
+        "mode_queries": FakeZoneModeQueries(fake_zone_repo),
         "repo": fake_zone_repo,
         "aircon_repo": fake_repo,
         "aircons": aircons,
@@ -119,6 +154,22 @@ def world(
 
 def audit_records(caplog, event: str) -> list:
     return [record for record in caplog.records if getattr(record, "_obs", {}).get("event") == event]
+
+
+def _list(world, store_id, *, now=NOW):
+    """목록 창구 — 조회 포트 **둘**을 받는다(존 · 모드). 시각은 배지 판정이 쓴다."""
+    return ListZonesUsecase(world["queries"], world["mode_queries"], clock=lambda: now).execute(store_id)
+
+
+def _directive(zone_id, mode, effective_at, *, now=NOW):
+    """모드 지시 한 건 — 대역에 심을 재료다. 창구가 세우는 것과 같은 모양이다."""
+    return ZoneOperationMode(
+        id=uuid4(),
+        zone_id=zone_id,
+        mode=mode,
+        effective_at=effective_at,
+        created_at=now,
+    )
 
 
 def _open_zone(world, store_id, name="라운지", *, now=NOW):
@@ -227,14 +278,57 @@ def test_목록이_배정_에어컨까지_함께_낸다(world, store_id):
     for aircon_id in world["own_aircon_ids"]:
         _assign(world, store_id, zone.id, aircon_id)
 
-    listed = ListZonesUsecase(world["queries"]).execute(store_id)
+    listed = _list(world, store_id)
 
     assert len(listed.items) == 1
     assert [aircon.id for aircon in listed.items[0].aircons] == world["own_aircon_ids"]
 
 
 def test_존이_없는_매장은_빈_목록이다(world, store_id):
-    assert ListZonesUsecase(world["queries"]).execute(store_id).items == []
+    assert _list(world, store_id).items == []
+
+
+# 모드 배지 — 목록 한 줄이 *"지금 무슨 모드로, 언제까지"* 를 함께 든다.
+#
+# 상태를 늘 보여주는 것이 잊음 알림을 대신하기로 한 자리라(가을 두 달이면 60번 연속
+# "잊으셨나요" 다), 배지가 비면 그 결정이 화면에서 실현되지 않는다.
+
+
+def test_지시가_없는_존은_자동으로_뜬다(world, store_id):
+    """행 0개가 정상 상태다 — 존이 태어나면 그 모습이고 그때 답은 `AUTO` 다."""
+    _open_zone(world, store_id)
+
+    badge = _list(world, store_id).items[0].operation_mode
+
+    assert badge.mode is OperationMode.AUTO
+    assert badge.effective_at is None
+    assert badge.until is None
+
+
+def test_목록이_수동_모드와_복귀_시각을_함께_낸다(world, store_id):
+    """*"20:00 까지 수동"* — 화면 한 줄이 이 두 값으로 그려진다."""
+    zone = _open_zone(world, store_id)
+    world["mode_queries"].directives[zone.id] = [
+        _directive(zone.id, OperationMode.MANUAL, NOW),
+        _directive(zone.id, OperationMode.AUTO, LATER),
+    ]
+
+    badge = _list(world, store_id).items[0].operation_mode
+
+    assert badge.mode is OperationMode.MANUAL
+    assert badge.effective_at == NOW
+    assert badge.until == LATER
+
+
+def test_모드_조회가_모르는_존도_목록에서_안_빠진다(world, store_id):
+    """두 조회 사이에 존이 생기면 배지가 비는데, 그때 존을 지워 버리면 화면이 한 줄을 잃는다."""
+    _open_zone(world, store_id)
+    world["mode_queries"].find_modes_by_store = lambda **_: []
+
+    listed = _list(world, store_id)
+
+    assert len(listed.items) == 1
+    assert listed.items[0].operation_mode.mode is OperationMode.AUTO
 
 
 def test_상세가_배정_0대인_존도_낸다(world, store_id):
@@ -372,7 +466,7 @@ def test_삭제가_배정까지_풀고_감사를_남긴다(world, store_id, capl
     with caplog.at_level("INFO"):
         DeleteZoneUsecase(world["repo"]).execute(admin=ADMIN, store_id=store_id, zone_id=zone.id)
 
-    assert ListZonesUsecase(world["queries"]).execute(store_id).items == []
+    assert _list(world, store_id).items == []
     assert [_zone_of(world, a) for a in world["own_aircon_ids"]] == [None, None]
     assert len(audit_records(caplog, "zone_deleted")) == 1
 

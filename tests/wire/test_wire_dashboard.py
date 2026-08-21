@@ -139,12 +139,17 @@ from app.core.application.store.store.create_store_usecase import (
     OwnerInvitationResult,
     StoreCreatedResult,
 )
-from app.core.application.zone.list_zones_usecase import ZoneListResult
+from app.core.application.zone.list_zones_usecase import (
+    ZoneListItemResult,
+    ZoneListResult,
+    ZoneModeBadgeResult,
+)
 from app.core.application.zone.result.zone_detail_result import ZoneDetailResult, ZoneResult
 from app.core.application.zone.result.zone_schedule_result import (
     ZoneScheduleEntryResult,
     ZoneScheduleResult,
 )
+from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.zone import Zone
 
 from tests.wire.conftest import (
@@ -835,11 +840,20 @@ ZONE = Zone(
 
 
 def test_wire_dashboard_list_zones(wire_app, client):
+    # 목록 한 줄만 모드 배지를 든다 — 상세(`dashboard_get_zone_detail`)는 그 포트를 안 읽어
+    # 모양이 갈린다. 이 스냅샷의 계약은 `operation_mode` 가 배열 원소마다 붙는 것과
+    # `until` 이 필드 생략이 아니라 시각으로 나가는 것이다.
     stub(
         wire_app,
         get_list_zones_usecase,
         ZoneListResult(
-            items=[ZoneDetailResult(zone=ZoneResult.of(ZONE), aircons=[AirconDetailResult.of(AIRCON)])]
+            items=[
+                ZoneListItemResult(
+                    zone=ZoneResult.of(ZONE),
+                    aircons=[AirconDetailResult.of(AIRCON)],
+                    operation_mode=ZoneModeBadgeResult(mode=OperationMode.MANUAL, effective_at=DT, until=DT2),
+                )
+            ]
         ),
     )
 

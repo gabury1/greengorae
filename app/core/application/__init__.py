@@ -98,6 +98,7 @@ from app.core.application.zone import (
     GetZoneScheduleUsecase,
     ListZonesUsecase,
     SaveZoneScheduleUsecase,
+    SetZoneOperationModeUsecase,
     UpdateZoneUsecase,
 )
 
@@ -172,5 +173,6 @@ __all__ = [
     "GetZoneScheduleUsecase",
     "ListZonesUsecase",
     "SaveZoneScheduleUsecase",
+    "SetZoneOperationModeUsecase",
     "UpdateZoneUsecase",
 ]

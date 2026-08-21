@@ -1,6 +1,6 @@
-"""mobile_router 6개 엔드포인트의 wire 스냅샷.
+"""mobile_router 7개 엔드포인트의 wire 스냅샷.
 
-mobile은 6개 전부 `response_model=SuccessResponse[...]`가 선언돼 있지만, 라우터가
+mobile은 7개 전부 `response_model=SuccessResponse[...]`가 선언돼 있지만, 라우터가
 success()로 JSONResponse를 직접 돌려주므로 그 스키마는 런타임에 돌지 않는다.
 그래서 /home과 /recent-events처럼 유스케이스가 **dict를 그대로 흘려보내는** 엔드포인트는
 DTO(MobileHomeResponse 등)가 아니라 dict의 키 순서가 그대로 wire에 나간다.
@@ -13,6 +13,7 @@ from app.common.dependencies import (
     get_mobile_home_usecase,
     get_recent_events_usecase,
     get_mobile_settings_usecase,
+    get_set_zone_operation_mode_usecase,
     get_update_mobile_business_hours_usecase,
     get_update_mobile_temperature_range_usecase,
 )
@@ -29,7 +30,9 @@ from app.core.application.store.settings.update_store_business_hours_usecase imp
 from app.core.application.store.settings.update_store_temperature_range_usecase import (
     TemperatureRangeUpdateResult,
 )
+from app.core.application.zone.set_zone_operation_mode_usecase import ZoneOperationModeResult
 from app.core.domain.models.control.values.temperature_range import TemperatureRange
+from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.ports.contracts.command import Command
 from app.core.ports.contracts.store import RecentEventSourceView, StoreSettingsView
 
@@ -37,8 +40,11 @@ from tests.wire.conftest import (
     AIRCON_UUID,
     DT,
     DT2,
+    DT2_ISO,
     DT_ISO,
     STORE_ID,
+    ZONE_ID,
+    ZONE_UUID,
     assert_wire,
     bind,
     stub,
@@ -252,6 +258,26 @@ def test_wire_mobile_update_business_hours(wire_app, client):
     )
 
     assert_wire("mobile_update_business_hours", response)
+
+
+# 모드 전환은 존 자원 아래 한 자리다. 이 스냅샷의 계약은 `mode` 가 어휘 글자꼴 그대로
+# (`"MANUAL"`) 나가는 것과, 복귀 예약이 없을 때 `until` 이 필드 생략이 아니라 `null` 이라는
+# 것이다 — *"해제할 때까지"* 를 화면이 그 `null` 로 읽는다.
+
+
+def test_wire_mobile_set_zone_operation_mode(wire_app, client):
+    stub(
+        wire_app,
+        get_set_zone_operation_mode_usecase,
+        ZoneOperationModeResult(zone_id=ZONE_UUID, mode=OperationMode.MANUAL, until=DT2),
+    )
+
+    response = client.post(
+        f"/api/v1/mobile/zones/{ZONE_ID}/operation-mode",
+        json={"mode": "MANUAL", "until": DT2_ISO},
+    )
+
+    assert_wire("mobile_set_zone_operation_mode", response)
 
 
 # ── 에러 응답 ────────────────────────────────────────────────────────────────
