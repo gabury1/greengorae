@@ -5,9 +5,11 @@
 
 - **raw `text()` 가 없다.** 순수 CRUD·단건 SELECT 는 물론 배정 갱신까지 `orm/*` 매핑
   (`__table__`)에 SQLAlchemy Core 표현식을 얹어 짠다.
-- **`delete` 가 남의 테이블을 만진다.** `AirconRow.zone_id` 와
-  `ComfortFeedbackRow.zone_id` 를 자기 트랜잭션 안에서 함께 푼다(20260814_0002 로 존을
-  가리키는 참조가 둘이 됐다). 저장소 교차는 아니다 — import-linter 독립성 계약의 노드는
+- **`delete` 가 남의 테이블을 만진다.** 존을 가리키면서 `ondelete` 가 없는(= NO ACTION)
+  참조 넷 — `AirconRow.zone_id` · `ComfortFeedbackRow.zone_id` ·
+  `ZoneOperationModeRow.zone_id` · `ZoneScheduleChangeRow.zone_id` — 을 자기 트랜잭션 안에서
+  함께 푼다. `ZoneScheduleRow.zone_id` 만 CASCADE 라 이 파일에 그 문장이 없다.
+  저장소 교차는 아니다 — import-linter 독립성 계약의 노드는
   `postgres_*_repository` 모듈이고 `orm/*` 은 공유 헬퍼라 빠져 있다(선례:
   `postgres_node_repository` 의 `HubRow` 읽기, `postgres_aircon_repository` 의 `NodeRow`
   쓰기). 자리 근거는 그 슬롯 docstring 이다 — FK 가 NO ACTION 이라 해제와 행 삭제를 두
@@ -35,6 +37,14 @@
 그 다음 aircons 를 해제한다. 나머지 경로는 전부 이 순서의 부분열이다
 (`AirconRepository.update`·`delete` = aircons → nodes, `HubService.unassign` = hubs → nodes).
 
+**존 축의 잎들은 그 사슬을 늘리지 않는다.** `comfort_feedback`·`zone_operation_modes`·
+`zone_schedule_changes`·`zone_schedules` 는 존에만 매달린 표라 자기 뒤에 아무것도 없다.
+그것들을 만지는 다른 경로도 전부 `zones` 를 먼저 잠그므로
+(`postgres_zone_schedule_repository.replace` ·
+`postgres_zone_operation_mode_repository.schedule`) 사슬이 `zones` 머리에서만 만나
+AB-BA 가 되지 않는다. 잎끼리 순서를 정할 필요는 없다 — 잎 둘을 한 트랜잭션에서 함께
+잡는 자리가 이 파일의 `delete` 하나뿐이다.
+
 **뒤집으면 무슨 일이 나나.** 한 매장에서 "에어컨 폐기"와 "존 배정 갱신"이 겹치는 것은
 설치·정리 SOP 에서 실제로 일어난다. 이 파일이 aircons 를 먼저 잡고 zones 를 나중에 잡으면
 그 둘이 AB-BA 가 되고, Postgres 가 한쪽을 죽인다 — `OperationalError: deadlock detected` 이고
@@ -58,6 +68,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.adapters.outbound.persistence.orm.device import AirconRow
 from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedbackRow
 from app.core.adapters.outbound.persistence.orm.zone import ZoneRow
+from app.core.adapters.outbound.persistence.orm.zone_operation_mode import ZoneOperationModeRow
+from app.core.adapters.outbound.persistence.orm.zone_schedule_change import ZoneScheduleChangeRow
 from app.core.adapters.outbound.persistence.support.zone_row_converters import to_zone
 from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.models.zone.zone import Zone
@@ -71,7 +83,7 @@ class PostgresZoneRepository(ZoneRepository):
     읽기 메서드는 `session_factory()` 를 직접 열어 커밋 없이 `with` 종료 시
     `Session.close()` 의 암묵적 rollback 으로 닫는다 — **어느 헬퍼를 쓰는지가 곧 그
     메서드의 읽기/쓰기 구분이다.** 한 슬롯이 여러 문장을 발행해도 그 한 세션 안이라
-    쪼개지지 않는다: `delete` 는 락 SELECT → 배정 해제 → 피드백 귀속 해제 → 행 삭제를 한
+    쪼개지지 않는다: `delete` 는 락 SELECT → 존을 가리키는 참조 넷의 해제 → 행 삭제를 한
     트랜잭션에서 낸다.
 
     NOTE 그 읽기/쓰기 구분 규율의 대가: **읽기 슬롯은 주변 `UnitOfWork` 세션에 합류하지
@@ -214,31 +226,63 @@ class PostgresZoneRepository(ZoneRepository):
         return self._zone(row)
 
     def delete(self, *, store_id: UUID, zone_id: UUID) -> bool:
-        """존 삭제 — 배정 해제 + 피드백 귀속 해제 + 행 삭제를 한 트랜잭션으로.
+        """존 삭제 — 존을 가리키는 참조를 전부 풀고 행 삭제까지 한 트랜잭션으로.
 
         (1) 잠그는 SELECT 에 **경계 술어를 함께 건다**(U 슬롯과 같은 등급). 경계 확인과
             삭제가 다른 세션으로 갈리면 그 사이가 TOCTOU 창이다.
-        (2) **락 순서 `zones → aircons`** — 모듈 docstring 의 정본
-            `zones → aircons → hubs → nodes` 의 부분열이다. 존을 먼저 잡으므로 aircons 를
-            먼저 잡는 경로들(`AirconRepository.update`·`delete`)과 AB-BA 가 되지 않는다.
-            **이 순서를 뒤집지 마라** — 락이 배정 해제보다 먼저여야 아래 FK 500 이 안 난다.
-        (3) 해제 → 삭제(FK 의존 순서). `fk_aircons_zone_id_zones` 와
-            `fk_comfort_feedback_zone_id_zones` 가 둘 다 NO ACTION 이라, 참조가 하나라도
-            남은 채로 DELETE 를 내면 IntegrityError 다.
+        (2) **락 순서 `zones → aircons → 존 축 잎들`** — 모듈 docstring 의 정본
+            `zones → aircons → hubs → nodes` 의 부분열이고, 잎들은 그 뒤에 붙어 사슬을
+            늘리지 않는다. 존을 먼저 잡으므로 aircons 를 먼저 잡는 경로들
+            (`AirconRepository.update`·`delete`)과 AB-BA 가 되지 않는다. **이 순서를
+            뒤집지 마라** — 락이 해제보다 먼저여야 아래 FK 500 이 안 난다.
+        (3) 해제 → 삭제(FK 의존 순서). 아래 표의 NO ACTION 넷 중 하나라도 참조를 남긴 채
+            DELETE 를 내면 IntegrityError 다.
 
-        **피드백 귀속은 푸는 것이지 지우는 것이 아니다.** 존이 사라져도 그 반응은 원장에
-        남는다 — `comfort_feedback.store_id` 가 매장 귀속을 계속 지므로 행이 미아가 되지
-        않고, 손님이 실제로 낸 반응을 관리자의 존 정리가 지워 버리면 그게 더 큰 사고다.
-        그래서 `zone_id` 만 NULL 로 되돌린다.
+        **참조 다섯 · 문장 넷.** 존을 가리키는 FK 와 이 슬롯의 처리가 짝을 이룬다.
+
+            aircons.zone_id                NO ACTION → `zone_id` 만 NULL · 행은 남는다
+            comfort_feedback.zone_id       NO ACTION → `zone_id` 만 NULL · 행은 남는다
+            zone_schedule_changes.zone_id  NO ACTION → `zone_id` 만 NULL · 행은 남는다
+            zone_operation_modes.zone_id   NO ACTION → **행을 지운다**
+            zone_schedules.zone_id         CASCADE   → 문장 없음 · (6)이 DB 에 맡긴다
+
+        **귀속 해제는 푸는 것이지 지우는 것이 아니다 — 그 행이 존 없이도 읽힐 때만.**
+        `comfort_feedback` 과 `zone_schedule_changes` 는 `store_id` 를 NOT NULL 로 들고 있어
+        존을 비워도 매장이 행을 계속 진다. 손님이 낸 반응과 시간표가 바뀐 내력은 관리자의
+        존 정리로 사라질 값이 아니고, 매장 축으로 읽는 경로들이 그 행을 계속 본다.
+
+        **`zone_operation_modes` 만 행째 지운다 — 판단이다.** 근거 셋:
+          · 그 표에는 `store_id` 가 없다. 위 둘에서 해제가 성립하는 근거가 바로 그 칸인데,
+            여기서 `zone_id` 를 비우면 **어느 매장 것인지도 말 못 하는 행**이 남는다.
+          · 읽는 술어가 전부 `zone_id` 로 시작한다(`find_effective` ·
+            `PostgresZoneModeQueries`). 비운 행을 매치하는 질의가 하나도 없어 남겨도
+            아무도 못 읽는다.
+          · 뜻으로도 그 행은 이력이 아니라 **판정 입력**이다 —
+            `zone_mode_service.resolve_mode` 가 읽어 *지금 이 존이 무엇으로 도나* 를 정하는
+            값이라, 존이 없으면 판정할 대상이 없다. *"그때 사장님이 수동으로 돌렸다"* 는
+            사람이 읽을 기록은 `SetZoneOperationModeUsecase` 가 `store_id` 와 함께 남기는
+            감사 이벤트(`zone_operation_mode_set`)가 지므로 존이 사라져도 남는다.
+        컬럼을 nullable 로 여는 쪽은 마이그레이션을 하나 더 쓰고 *"모든 지시는 존에
+        매인다"* 는 `NOT NULL` 을 영구히 내주는데, 위 셋 때문에 그 대가로 사는 것이 없다.
 
         NOTE **이 해제 목록이 완전한지는 여기 산문으로 지킬 수 없다.** 존을 참조하는 FK 가
-        또 늘면 그때 이 슬롯이 함께 안 바뀌는 것이 실패 지점이다. 재는 명령은 포트
-        docstring 에 있고(`\\d zones` 의 'Referenced by' 절), 지켜야 하는 것은 **그 출력과
-        아래 발행되는 문장 목록이 짝을 이루느냐**다.
+        또 늘면 그때 이 슬롯이 함께 안 바뀌는 것이 실패 지점이다. 짝을 재는 법은 둘이다.
+
+            psql "$TEMPIO_TEST_DATABASE_URL" -c "\\d zones"    # 'Referenced by' 절
+
+          그 절의 줄 수가 위 표의 줄 수와 같아야 하고, 줄마다 대응이 이래야 한다 —
+          `ON DELETE CASCADE` 가 붙은 줄만 이 슬롯에 문장이 없고, 나머지는 전부 아래에
+          UPDATE 든 DELETE 든 자기 문장이 있다. 산문은 낡으므로 **그 짝을 실제로 붙잡는
+          것은 `tests/unit/test_zone_repository_contract.py` 의
+          `TestEveryZoneReferenceIsReleased`** 다: `Base.metadata` 에서 zones 를 가리키는
+          FK 를 전부 긁어(= 'Referenced by' 절의 ORM 쪽 사본) 이 슬롯이 발행하는 문장
+          목록과 맞댄다. FK 가 하나 늘고 이 슬롯이 안 바뀌면 거기서 빨개진다.
         """
         zones = ZoneRow.__table__
         aircons = AirconRow.__table__
         comfort_feedback = ComfortFeedbackRow.__table__
+        operation_modes = ZoneOperationModeRow.__table__
+        schedule_changes = ZoneScheduleChangeRow.__table__
         with write_tx(self.session_factory) as session:
             # (1) 경계 술어를 락 술어에 함께 건다 — 0행이면 여기서 끝난다(타 매장 부재).
             #     이 락이 잡히기 전에는 아래 어떤 문장도 발행되지 않는다.
@@ -267,8 +311,8 @@ class PostgresZoneRepository(ZoneRepository):
                 .where(aircons.c.zone_id == zone_id, aircons.c.store_id == store_id)
                 .values(zone_id=None)
             )
-            # (3) 피드백 귀속 해제. 두 번째 참조라 이것도 안 풀면 아래 DELETE 가 FK 로
-            #     막힌다(20260814_0002). 행을 지우지 않고 `zone_id` 만 되돌리는 근거는
+            # (3) 피드백 귀속 해제. 이것도 안 풀면 아래 DELETE 가 FK 로 막힌다
+            #     (`fk_comfort_feedback_zone_id_zones`). 행을 지우지 않고 `zone_id` 만 되돌리는 근거는
             #     docstring 에 있다 — 매장 귀속은 `store_id` 가 계속 진다.
             #     `created_at` 은 안 건드린다: DB 시계를 유지해야 하는 컬럼이고, 그 값이
             #     움직이면 자동제어 중지 창 판정과 이벤트 피드 커서가 함께 흔들린다.
@@ -280,7 +324,25 @@ class PostgresZoneRepository(ZoneRepository):
                 )
                 .values(zone_id=None)
             )
-            # (4) 삭제 문장에도 매장 술어를 함께 건다. (1)의 락 술어와 같아서 오늘은 결과가
+            # (4) 모드 지시는 행째 지운다. 매장 술어가 없는 것은 이 표에 `store_id` 가
+            #     없어서다 — 경계는 (1)의 락이 이미 세웠고, 여기 술어는 그 잠긴 존 하나다.
+            #     지우는 근거는 docstring 에 있다: 이 행은 존 없이 읽히지 않는다.
+            session.execute(delete(operation_modes).where(operation_modes.c.zone_id == zone_id))
+            # (5) 이력 귀속 해제. `comfort_feedback` 과 같은 패턴이다 — `store_id` 가
+            #     매장 귀속을 계속 지므로 행이 미아가 되지 않고, 시간표가 왜 그렇게 됐는지를
+            #     읽는 추적 창구가 그 행을 계속 본다.
+            #     `created_at` 은 안 건드린다: DB 시계를 유지해야 하는 컬럼이고, 그 값이
+            #     움직이면 추적 목록의 커서가 흔들린다.
+            session.execute(
+                update(schedule_changes)
+                .where(
+                    schedule_changes.c.zone_id == zone_id,
+                    schedule_changes.c.store_id == store_id,
+                )
+                .values(zone_id=None)
+            )
+            # (6) 삭제 문장에도 매장 술어를 함께 건다. (1)의 락 술어와 같아서 오늘은 결과가
             #     달라질 수 없지만, 두 술어 중 한쪽만 손대는 것이 실제로 일어나는 변경이다.
+            #     `zone_schedules` 는 여기서 함께 사라진다 — 그 FK 만 CASCADE 라 문장이 없다.
             session.execute(delete(zones).where(zones.c.id == zone_id, zones.c.store_id == store_id))
         return True

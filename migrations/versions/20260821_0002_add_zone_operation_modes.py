@@ -39,13 +39,13 @@ NOTE **백필이 없는 것이 정상이다.** 옮겨 담을 원천이 없다 �
 이력에 남는다. `20260821_0001` 이 백필을 든 것은 그쪽에 옮길 원천(`stores.schedule`)이
 실제로 있었기 때문이다.
 
-NOTE **FK 가 `NO ACTION` 이라 이 표가 존 삭제를 막는다.** 모드 지시는 *"그때 사장님이
-수동으로 돌렸다"* 는 이력이라 존을 정리한다고 함께 지울 값이 아니고, 그래서
-`zone_schedules` 의 CASCADE 와 갈린다. 참조가 남은 채 존 DELETE 가 나가면 IntegrityError
-로 번역 없는 500 이 된다 — **`postgres_zone_repository.delete` 가 이 귀속을 먼저 푸는
-UPDATE 를 내야 하고, 그것은 이 판의 F1 항목이 진다.** 그 슬롯 docstring 이 이미 적어 뒀다:
-*"존을 참조하는 FK 가 또 늘면 그때 이 슬롯이 함께 안 바뀌는 것이 실패 지점이다."*
-이 마이그레이션이 그 "또 늘었다" 에 해당한다. 재는 명령은 `\\d zones` 의 'Referenced by'
+NOTE **FK 가 `NO ACTION` 이라 이 표가 존 삭제를 막는다.** DB 에 정리를 맡기지 않는다는
+뜻이고, 그래서 `zone_schedules` 의 CASCADE 와 갈린다. 참조가 남은 채 존 DELETE 가 나가면
+IntegrityError 로 번역 없는 500 이 된다 — **`postgres_zone_repository.delete` 가 이 표를
+먼저 정리하는 문장을 내야 하고, 그것은 이 판의 F1 항목이 진다.** 무엇으로 정리하는지
+(귀속 해제냐 행 삭제냐)는 스키마가 아니라 그 슬롯의 판단이라 근거도 거기 산다. 그 슬롯
+docstring 이 이미 적어 뒀다: *"존을 참조하는 FK 가 또 늘면 그때 이 슬롯이 함께 안 바뀌는
+것이 실패 지점이다."* 이 마이그레이션이 그 "또 늘었다" 에 해당한다. 재는 명령은 `\\d zones` 의 'Referenced by'
 절이고, 지켜야 하는 것은 그 출력과 슬롯이 발행하는 문장 목록이 짝을 이루느냐다.
 
 **어휘 리터럴에 대하여.** 아래 CHECK 의 두 값은 도메인 `OperationMode` 가 정본이고
@@ -98,7 +98,7 @@ def upgrade() -> None:
         sa.Column("actor_member_id", uuid_col(), nullable=True),
         sa.Column("created_at", ts_col(), nullable=False, server_default=sa.text("now()")),
         sa.PrimaryKeyConstraint("id", name="pk_zone_operation_modes"),
-        # NO ACTION — 이력이라 존과 함께 지우지 않는다. 존 삭제 슬롯이 먼저 귀속을 푼다.
+        # NO ACTION — DB 에 정리를 맡기지 않는다. 존 삭제 슬롯이 먼저 이 표를 정리한다.
         sa.ForeignKeyConstraint(
             ["zone_id"],
             ["zones.id"],

@@ -20,11 +20,14 @@
 - FK: `ZoneOperationModeRow.zone_id → zones.id`(orm/zone.py)는 대상 테이블이 같은
   Base.metadata 에 매핑된 뒤에야 붙는다 — 문자열 대상이라 import 순서는 무관하고,
   배럴(orm/__init__.py)이 전 엔티티 전량 등록을 보장한다.
-- **NO ACTION 이다.** 형제 표(`zone_schedules`)의 CASCADE 와 갈리는 자리다: 시간표는 존이
-  없으면 무의미하지만 모드 지시는 *"그때 사장님이 수동으로 돌렸다"* 는 이력이라 존을
-  정리한다고 지울 값이 아니다. 그래서 존 삭제 슬롯
-  (`PostgresZoneRepository.delete`)이 이 참조를 **먼저 풀어야** 존 DELETE 가 나간다 —
-  `comfort_feedback.zone_id` 가 이미 같은 자리에 있다.
+- **NO ACTION 이다.** 형제 표(`zone_schedules`)의 CASCADE 와 갈리는 자리다: 시간표는 DB 에
+  맡겨도 되지만 이 표는 존 삭제 슬롯(`PostgresZoneRepository.delete`)이 **자기 트랜잭션
+  안에서 명시적으로** 정리해야 존 DELETE 가 나간다. 그 슬롯이 고른 정리 방식은 **행
+  삭제**다 — `zone_id` 가 이 표의 유일한 귀속 축이라(`store_id` 칸이 없다) 비운 행은 어느
+  매장 것인지도 말하지 못하고, 읽는 술어가 전부 `zone_id` 로 시작해 아무도 못 읽는다.
+  *"그때 사장님이 수동으로 돌렸다"* 를 사람이 읽는 자리는 창구가 `store_id` 와 함께 남기는
+  감사 이벤트(`zone_operation_mode_set`)다. 근거의 정본은 그 슬롯 docstring 이며,
+  `comfort_feedback.zone_id` 가 **해제**로 갈리는 이유도 거기 적혀 있다.
 - `actor_member_id` 에 FK 를 걸지 않는다. *누가 눌렀나* 를 남기는 스탬프 칸이고 이 칸으로
   회원을 조인하는 질의가 아직 없다 — 이력 표(`zone_schedule_changes`)가 `members(id)` 를
   가리키는 것과 갈리는 자리이며, 스키마 정본은 마이그레이션 `20260821_0002` 다.
@@ -83,8 +86,8 @@ class ZoneOperationModeRow(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
-    # NO ACTION 이다(ondelete 를 안 준다) — 위 docstring 의 근거. 존 삭제 슬롯이 이
-    # 귀속을 먼저 풀어야 한다.
+    # NO ACTION 이다(ondelete 를 안 준다) — 위 docstring 의 근거. 존 삭제 슬롯이 이 표의
+    # 해당 행들을 먼저 지워야 한다.
     zone_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("zones.id"))
     mode: Mapped[str] = mapped_column(Text)
     # 언제부터 효력인가. 미래 값이 곧 복귀 예약이라 이 칸에 상한이 없다.
