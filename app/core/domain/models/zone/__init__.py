@@ -11,9 +11,11 @@ NOTE **전역 `models/__init__.py` 에는 안 올린다.** 그 파일은 평면 
 """
 
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
+from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.zone import Zone
 
 __all__ = [
     "Zone",
+    "ZoneSchedule",
     "ZoneStatus",
 ]
