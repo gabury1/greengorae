@@ -1,6 +1,6 @@
 """common · Exception — zone 도메인(매장 안의 공간) 실패의 에러코드 카탈로그.
 
-존의 존재·이름 유일성·에어컨 배정처럼 zone 도메인이 소유하는 업무 규칙의 실패를
+존의 존재·이름 유일성·에어컨 배정·시간표 값처럼 zone 도메인이 소유하는 업무 규칙의 실패를
 (HTTPStatus, 한국어 메시지) 쌍으로 모은다. 파일명이 채널(`dashboard`)이 아니라 도메인을
 따르는 것은 R4 다 — 같은 존 업무면 어느 채널이 불러도 같은 실패가 난다.
 
@@ -50,3 +50,15 @@ class ZoneErrorCode(BaseErrorCode):
     # 사실이 없는 것이고, 가르면 조회가 한 번 늘면서 그 조회와 UPDATE 사이에 창이 생긴다
     # (`DetachAirconFromZoneUsecase.execute` 의 NOTE).
     ZONE_AIRCON_NOT_ASSIGNED = (HTTPStatus.NOT_FOUND, "그 존에 배정된 에어컨이 아닙니다")
+    # 400: 받은 전환점 하나가 값 규칙을 어겼다 — 요일이 1~7 밖이거나 설정 온도가 안전
+    # 범위 밖이다. 규칙의 정본은 `ZoneSchedule` 엔티티이고(D4 — 값을 넣는 채널이 셋이라
+    # DTO 에 두면 규칙이 채널 수만큼 갈린다), 이 코드는 그 엔티티가 낸 `ValueError` 를
+    # 채널 어휘로 옮긴 것이다. 422 가 아니라 400 인 것은 그 거절이 **본문 모양**이 아니라
+    # 값 규칙에서 나왔기 때문이다 — 모양(타입·필드 유무)은 DTO 가 이미 422 로 걸렀다.
+    ZONE_SCHEDULE_INVALID = (HTTPStatus.BAD_REQUEST, "존 시간표 값이 올바르지 않습니다")
+    # 400: 한 요청 안에 같은 `(요일, 시각)` 좌표의 전환점이 둘 이상이다. 저장 PK
+    # (`pk_zone_schedules`)가 같은 것을 막지만 그쪽은 통짜 교체의 INSERT 중간에 터져
+    # 무번역 500 이 되므로, 도메인 선판정(`zone_schedule_service.validate_no_conflict`)이
+    # 먼저 재고 창구가 이 어휘를 싣는다. 전환점 하나가 존재하지 않는 것을 다투는 것이
+    # 아니라 **보낸 목록 자체가 성립하지 않는** 것이라 409 가 아니라 400 이다.
+    ZONE_SCHEDULE_DUPLICATE = (HTTPStatus.BAD_REQUEST, "같은 시각에 전환점이 둘 이상입니다")

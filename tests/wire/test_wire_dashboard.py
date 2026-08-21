@@ -13,7 +13,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, time
 from decimal import Decimal
 from uuid import UUID
 
@@ -68,6 +68,7 @@ from app.common.dependencies import (
     get_list_zones_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
+    get_save_zone_schedule_usecase,
     get_suspend_dashboard_member_usecase,
     get_transfer_store_owner_usecase,
     get_unpair_node_from_aircon_usecase,
@@ -78,6 +79,7 @@ from app.common.dependencies import (
     get_update_zone_usecase,
     get_work_order_detail_usecase,
     get_zone_detail_usecase,
+    get_zone_schedule_usecase,
 )
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.application.control.get_control_status_usecase import ControlStatusResult
@@ -139,6 +141,10 @@ from app.core.application.store.store.create_store_usecase import (
 )
 from app.core.application.zone.list_zones_usecase import ZoneListResult
 from app.core.application.zone.result.zone_detail_result import ZoneDetailResult, ZoneResult
+from app.core.application.zone.result.zone_schedule_result import (
+    ZoneScheduleEntryResult,
+    ZoneScheduleResult,
+)
 from app.core.domain.models.zone.zone import Zone
 
 from tests.wire.conftest import (
@@ -892,6 +898,43 @@ def test_wire_dashboard_detach_zone_aircon(wire_app, client):
     response = client.delete(f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/aircons/{AIRCON_ID}")
 
     assert_wire("dashboard_detach_zone_aircon", response)
+
+
+# 시간표는 조회·저장이 **같은 봉투**를 낸다 — 저장 응답이 저장된 것을 그대로 되비춘다.
+# 두 스냅샷의 계약은 `at` 이 `"07:00:00"` 문자열로 나가는 것과 끄기 전환점의 `setpoint_c`
+# 가 필드 생략이 아니라 `null` 이라는 것이다.
+
+ZONE_SCHEDULE = ZoneScheduleResult(
+    zone_id=ZONE_UUID,
+    entries=[
+        ZoneScheduleEntryResult(iso_weekday=1, at=time(7, 0), setpoint_c=23),
+        ZoneScheduleEntryResult(iso_weekday=1, at=time(20, 0), setpoint_c=None),
+    ],
+)
+
+
+def test_wire_dashboard_get_zone_schedule(wire_app, client):
+    stub(wire_app, get_zone_schedule_usecase, ZONE_SCHEDULE)
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/schedule")
+
+    assert_wire("dashboard_get_zone_schedule", response)
+
+
+def test_wire_dashboard_save_zone_schedule(wire_app, client):
+    stub(wire_app, get_save_zone_schedule_usecase, ZONE_SCHEDULE)
+
+    response = client.put(
+        f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/schedule",
+        json={
+            "entries": [
+                {"iso_weekday": 1, "at": "07:00", "setpoint_c": 23},
+                {"iso_weekday": 1, "at": "20:00", "setpoint_c": None},
+            ]
+        },
+    )
+
+    assert_wire("dashboard_save_zone_schedule", response)
 
 
 # ---------------------------------------------------------------------------

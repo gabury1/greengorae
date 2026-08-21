@@ -66,7 +66,6 @@ from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_
     PostgresZoneScheduleRepository,
 )
 from app.core.adapters.outbound.persistence.queries.postgres_zone_queries import PostgresZoneQueries
-from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
 from app.core.domain.services.auth.session_token_service import SessionTokenService
 from app.core.domain.services.zone.zone_service import ZoneService
 from app.core.domain.services.membership.membership_grant_service import MembershipGrantService
@@ -170,7 +169,9 @@ from app.core.application import (
     DeleteZoneUsecase,
     DetachAirconFromZoneUsecase,
     GetZoneDetailUsecase,
+    GetZoneScheduleUsecase,
     ListZonesUsecase,
+    SaveZoneScheduleUsecase,
     UpdateZoneUsecase,
     UpdateDeviceUsecase,
     UpdateMembershipUsecase,
@@ -275,9 +276,8 @@ class AppContainer:
     delete_zone_usecase: DeleteZoneUsecase
     assign_aircon_to_zone_usecase: AssignAirconToZoneUsecase
     detach_aircon_from_zone_usecase: DetachAirconFromZoneUsecase
-    # 선언 타입이 포트다 — 구체(`PostgresZoneScheduleRepository`)를 꽂는 것은 build 함수의
-    # 일이고, 꺼내 쓰는 쪽은 계약만 본다.
-    zone_schedule_repository: ZoneScheduleRepository
+    get_zone_schedule_usecase: GetZoneScheduleUsecase
+    save_zone_schedule_usecase: SaveZoneScheduleUsecase
     list_hubs_usecase: ListHubsUsecase
     assign_hub_usecase: AssignHubUsecase
     get_hub_detail_usecase: GetHubDetailUsecase
@@ -421,8 +421,8 @@ def build_app_container(settings: Settings) -> AppContainer:
     # (생성·수정) — 나머지는 포트를 직접 받는다(`ZoneService` 모듈 docstring).
     zone_service = ZoneService(zone_repo, store_queries)
     # 시간표(존별 전환점)는 별도 포트다 — `ZoneRepository` 에 얹으면 `find`/`update` 슬롯이
-    # 부딪힌다(그 포트 docstring). 위 존 저장소와 달리 `AppContainer` 필드로 둔다:
-    # `dependencies` 가 `Depends()` 표면으로 꺼내 주는 자리가 있어서다.
+    # 부딪힌다(그 포트 docstring). 존 저장소와 같이 지역변수로만 산다 — 창구가 유즈케이스를
+    # 지나므로 컨테이너 밖에서 이 포트를 꺼내 쓰는 자리가 없다.
     zone_schedule_repo = PostgresZoneScheduleRepository(session_factory)
     node_service = NodeService(node_repo, aircon_repo, hub_repo)
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
@@ -631,7 +631,10 @@ def build_app_container(settings: Settings) -> AppContainer:
         delete_zone_usecase=DeleteZoneUsecase(zone_repo),
         assign_aircon_to_zone_usecase=AssignAirconToZoneUsecase(zone_repo, aircon_repo),
         detach_aircon_from_zone_usecase=DetachAirconFromZoneUsecase(aircon_repo),
-        zone_schedule_repository=zone_schedule_repo,
+        # 시간표 둘은 **존 저장소를 함께 받는다** — 빈 시간표와 존 부재가 저장소에서 같은
+        # 빈 목록이라, 존 실재를 먼저 묻는 것이 그 둘을 가르는 유일한 자리다(C3).
+        get_zone_schedule_usecase=GetZoneScheduleUsecase(zone_repo, zone_schedule_repo),
+        save_zone_schedule_usecase=SaveZoneScheduleUsecase(zone_repo, zone_schedule_repo),
         list_hubs_usecase=ListHubsUsecase(hub_service),
         assign_hub_usecase=AssignHubUsecase(hub_service),
         get_hub_detail_usecase=GetHubDetailUsecase(hub_service),

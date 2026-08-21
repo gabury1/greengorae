@@ -1,6 +1,6 @@
 """wire 스냅샷 커버리지 가드.
 
-`tests/wire/`의 나머지 파일들이 아래 73개 엔드포인트를 **전부** 박제하고 있다
+`tests/wire/`의 나머지 파일들이 아래 75개 엔드포인트를 **전부** 박제하고 있다
 (2026-07-27 계측 확인: 61/61 — control/overrides 3종은 「사용처 0 경로 정리」
 작업 R로 철거되어 64에서 줄었다). 이 테스트는 그 사실을 유지시키는 래칫이다 —
 라우터에 엔드포인트를 추가·삭제·경로변경 하면 여기서 먼저 빨개지고, 그때
@@ -47,6 +47,7 @@ EXPECTED_ROUTES = [
     "GET /api/v1/dashboard/stores/{store_id}/schedule",
     "GET /api/v1/dashboard/stores/{store_id}/zones",
     "GET /api/v1/dashboard/stores/{store_id}/zones/{zone_id}",
+    "GET /api/v1/dashboard/stores/{store_id}/zones/{zone_id}/schedule",
     "GET /api/v1/dashboard/users",
     "GET /api/v1/dashboard/users/{member_id}",
     "GET /api/v1/dashboard/users/{member_id}/memberships",
@@ -92,6 +93,7 @@ EXPECTED_ROUTES = [
     "PUT /api/v1/dashboard/stores/{store_id}/owner",
     "PUT /api/v1/dashboard/stores/{store_id}/schedule",
     "PUT /api/v1/dashboard/stores/{store_id}/zones/{zone_id}/aircons/{aircon_id}",
+    "PUT /api/v1/dashboard/stores/{store_id}/zones/{zone_id}/schedule",
     "PUT /api/v1/mobile/settings/business-hours",
     "PUT /api/v1/mobile/settings/temperature-range",
 ]
@@ -121,7 +123,7 @@ def test_wire_snapshots_cover_every_api_v1_route():
     assert not removed, "사라진 엔드포인트: " + ", ".join(removed) + " — 스냅샷과 이 목록을 함께 지워라."
 
 
-def test_wire_route_count_is_73():
+def test_wire_route_count_is_75():
     # 목록 갱신을 잊고 개수만 바뀌는 경우를 위한 이중 확인.
     # 2026-08-03 60 → 59: `GET /devices/reports` 를 걷었다(소비자 0, 백로그 I).
     # 2026-08-04 59 → 60: `GET /devices/protocols` 를 냈다. 대시보드가 프록시 route 까지
@@ -137,7 +139,9 @@ def test_wire_route_count_is_73():
     #   `PUT …/zones/{zone_id}/aircons/{aircon_id}` 를 열었다 — 1:N 이라 전량 계약이 애초에
     #   맞지 않았다(TG-265). 개수만 보는 이 단언이 그런 교체를 못 잡는다는 것이 위
     #   `test_wire_snapshots_cover_every_api_v1_route` 가 목록을 함께 세는 이유다.
-    assert len(_actual_routes()) == 73
+    # 2026-08-21 73 → 75: 존 시간표 창구 둘을 냈다(`GET`·`PUT …/zones/{zone_id}/schedule`).
+    #   존마다 "언제 몇 도" 를 적는 첫 창구다(TG-265 1C, 슬라이스 Z).
+    assert len(_actual_routes()) == 75
 
 
 def test_no_orphan_or_missing_snapshot_files():

@@ -95,7 +95,9 @@ from app.core.application.zone import (
     DeleteZoneUsecase,
     DetachAirconFromZoneUsecase,
     GetZoneDetailUsecase,
+    GetZoneScheduleUsecase,
     ListZonesUsecase,
+    SaveZoneScheduleUsecase,
     UpdateZoneUsecase,
 )
 
@@ -167,6 +169,8 @@ __all__ = [
     "DeleteZoneUsecase",
     "DetachAirconFromZoneUsecase",
     "GetZoneDetailUsecase",
+    "GetZoneScheduleUsecase",
     "ListZonesUsecase",
+    "SaveZoneScheduleUsecase",
     "UpdateZoneUsecase",
 ]

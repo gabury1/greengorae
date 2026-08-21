@@ -10,7 +10,7 @@
 (입력 계약만 정의, 조율은 상위 레이어 몫).
 """
 
-from datetime import date
+from datetime import date, time
 from decimal import Decimal
 from typing import Annotated, Any, Literal, Optional
 from uuid import UUID
@@ -512,3 +512,57 @@ class UpdateZoneRequest(BaseModel):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field}은(는) 비울 수 없습니다.")
         return self
+
+
+# --- 존 시간표(전환점) ---
+#
+# **모양만 본다.** 요일 1~7 · 설정 온도 안전 범위는 여기서 재지 않는다 — 그 규칙의 정본은
+# `ZoneSchedule` 엔티티다(D4). 값을 넣는 채널이 셋이라(운영자 창구 · 이관 · 피드백) 상한을
+# 채널에 두면 규칙이 채널 수만큼 갈리고, 그때 *"여기선 되는데 저장이 거부"* 가 원인 없는
+# 실패로 보인다. 존 이름 상한(`_ZONE_NAME_MAX_LENGTH`)이 반대편 사례인데, 그쪽은 엔티티도
+# 저장 컬럼도 그 규칙을 안 지고 있어 채널이 유일한 가드다.
+#
+# 그래서 범위 밖 값의 답이 갈린다 — 모양 위반(타입·필드)은 여기서 422, 값 규칙 위반은
+# 유즈케이스가 엔티티의 거절을 옮겨 400(`ZONE_SCHEDULE_INVALID`)이다.
+
+# 한 번에 받을 전환점 수의 상한 — 무제한 배열로 인한 페이로드 폭주만 막는 값이다(업무
+# 규칙이 아니다). 요일 7 × 하루 144(편집 화면의 시각 스텝이 10분이라 하루가 144칸이다)가
+# 이론상 최대이고, 실제는 존당 한 자릿수다(본죽 실측 6행).
+_ZONE_SCHEDULE_MAX_ENTRIES = 1008
+
+
+class ZoneScheduleEntryRequest(BaseModel):
+    """전환점 하나 — *"이 요일 이 시각부터 몇 도"*.
+
+    `setpoint_c` 를 **생략하면 끄기**다(`null` 도 같다). 저장 모델이 별도 플래그를 두지
+    않으므로 여기서도 두 모양을 가르지 않는다.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    iso_weekday: int = Field(description="1=월 … 7=일. 범위 판정은 도메인이 진다(밖이면 400).")
+    at: time = Field(description="전환 시각(HH:MM 또는 HH:MM:SS). 10분 스텝은 화면 몫이라 서버는 안 잰다.")
+    setpoint_c: Optional[int] = Field(
+        default=None,
+        description="설정 온도(℃). 생략하거나 null 이면 그 시각부터 끈다. 범위 판정은 도메인이 진다.",
+    )
+
+
+class SaveZoneScheduleRequest(BaseModel):
+    """존 시간표 저장 — **전체 교체**다(D6).
+
+    보낸 목록이 그 존의 시간표 전부가 된다. 목록에 없는 좌표는 지워지고, 빈 목록은
+    "전부 지운다" 는 뜻이다 — 편집 화면이 시간표 전체를 쥐고 있어 서버가 "무엇이
+    지워졌나" 를 추론할 필요가 없다.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    entries: list[ZoneScheduleEntryRequest] = Field(
+        default_factory=list,
+        max_length=_ZONE_SCHEDULE_MAX_ENTRIES,
+        description=(
+            f"저장할 전환점 전부. 최대 {_ZONE_SCHEDULE_MAX_ENTRIES}개이며, 같은 (요일, 시각)이 "
+            "둘 이상이면 거부한다(400). 생략하거나 빈 목록이면 그 존의 시간표를 전부 지운다."
+        ),
+    )

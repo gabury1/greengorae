@@ -59,6 +59,7 @@ from app.common.dependencies import (
     get_list_zones_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
+    get_save_zone_schedule_usecase,
     get_suspend_dashboard_member_usecase,
     get_transfer_store_owner_usecase,
     get_unpair_node_from_aircon_usecase,
@@ -69,6 +70,7 @@ from app.common.dependencies import (
     get_update_zone_usecase,
     get_work_order_detail_usecase,
     get_zone_detail_usecase,
+    get_zone_schedule_usecase,
 )
 from app.core.application.device.device.list_devices_usecase import DeviceListResult
 from app.core.application.device.device.update_device_usecase import DeviceUpdatedResult
@@ -90,6 +92,7 @@ from app.core.adapters.inbound.dto.dashboard_request import (
     StoreScheduleRequest,
     TransferStoreOwnerRequest,
     CreateZoneRequest,
+    SaveZoneScheduleRequest,
     UpdateAirconRequest,
     UpdateDashboardMembershipRequest,
     UpdateDashboardMemberRequest,
@@ -97,6 +100,9 @@ from app.core.adapters.inbound.dto.dashboard_request import (
 )
 
 # Result 는 배럴로 재수출하지 않는다 — 그 usecase 곁의 라우터만 응답 모양으로 쓴다.
+# 시간표 저장의 입력 계약(`ZoneScheduleEntry`)도 같은 이유로 배럴을 안 탄다 — 그 창구
+# 하나가 쓰는 타입이고 자리는 그 유즈케이스 파일이다.
+from app.core.application.zone.save_zone_schedule_usecase import ZoneScheduleEntry
 from app.core.application.store.schedule.result.store_schedule_result import StoreScheduleResult
 from app.core.application.store.store.get_store_detail_usecase import StoreDetailResult
 from app.core.application.store.store.create_store_usecase import StoreCreatedResult
@@ -158,7 +164,9 @@ from app.core.application import (
     DeleteZoneUsecase,
     DetachAirconFromZoneUsecase,
     GetZoneDetailUsecase,
+    GetZoneScheduleUsecase,
     ListZonesUsecase,
+    SaveZoneScheduleUsecase,
     UpdateZoneUsecase,
 )
 from app.core.application.member.result.member_detail_result import MemberDetailResult
@@ -665,6 +673,46 @@ def detach_zone_aircon(
 ):
     usecase.execute(admin=admin, store_id=store_id, zone_id=zone_id, aircon_id=aircon_id)
     return success()
+
+
+# 시간표는 **존 자원 아래 한 자리**다(`…/zones/{zone_id}/schedule`). 전용 라우터 파일을
+# 만들지 않는다 — 이 레포는 라우터를 client-surface(dashboard/mobile/device) 단위로만
+# 가른다. 저장이 `PUT` 인 것은 전체 교체라서다(D6): 보낸 목록이 그 존의 시간표 전부가 되고,
+# 편집 화면이 이미 시간표 전체를 쥐고 있다. **시간표 편집은 운영자만 한다** — 사장님이
+# 값을 바꾸는 길은 춥다·더워요 쪽이다.
+
+
+@dashboard_router.get("/stores/{store_id}/zones/{zone_id}/schedule")
+def get_zone_schedule(
+    store_id: UUID,
+    zone_id: UUID,
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: GetZoneScheduleUsecase = Depends(get_zone_schedule_usecase),
+):
+    return success(usecase.execute(store_id=store_id, zone_id=zone_id))
+
+
+@dashboard_router.put("/stores/{store_id}/zones/{zone_id}/schedule")
+def save_zone_schedule(
+    store_id: UUID,
+    zone_id: UUID,
+    req: SaveZoneScheduleRequest,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: SaveZoneScheduleUsecase = Depends(get_save_zone_schedule_usecase),
+):
+    # DTO 를 dict 로 되풀지 않는다 — 타입만 사라지고 결합은 그대로다(Usecase §2).
+    # 좌표의 존 축은 경로가 정하므로 `zone_id` 는 넘기는 입력에 없다.
+    return success(
+        usecase.execute(
+            admin=admin,
+            store_id=store_id,
+            zone_id=zone_id,
+            entries=[
+                ZoneScheduleEntry(iso_weekday=e.iso_weekday, at=e.at, setpoint_c=e.setpoint_c)
+                for e in req.entries
+            ],
+        )
+    )
 
 
 # --- 허브 관리 ---
