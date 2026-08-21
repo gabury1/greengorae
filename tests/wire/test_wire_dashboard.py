@@ -79,10 +79,17 @@ from app.common.dependencies import (
     get_update_zone_usecase,
     get_work_order_detail_usecase,
     get_zone_detail_usecase,
+    get_list_zone_schedule_changes_usecase,
     get_zone_schedule_usecase,
 )
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.application.control.get_control_status_usecase import ControlStatusResult
+from app.core.application.insights.list_zone_schedule_changes_usecase import (
+    ZoneScheduleChangeResult,
+    ZoneScheduleChangesPageResult,
+)
+from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
+from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.application.membership.create_store_invitation_usecase import StoreInvitationIssuedResult
 from app.core.application.membership.revoke_store_invitation_usecase import StoreInvitationRevokedResult
@@ -949,6 +956,47 @@ def test_wire_dashboard_save_zone_schedule(wire_app, client):
     )
 
     assert_wire("dashboard_save_zone_schedule", response)
+
+
+ZONE_SCHEDULE_CHANGES = ZoneScheduleChangesPageResult(
+    items=[
+        ZoneScheduleChangeResult(
+            id=UUID("019700aa-0000-7000-8000-000000000061"),
+            group_id=UUID("019700aa-0000-7000-8000-000000000051"),
+            zone_id=ZONE_UUID,
+            zone_name="1층 홀",
+            iso_weekday=1,
+            at=time(7, 0),
+            kind=ScheduleChangeKind.UPDATED,
+            before_c=23,
+            after_c=24,
+            cause=ScheduleChangeCause.FEEDBACK,
+            actor_member_id=MEMBER_UUID,
+            actor_name="김사장",
+            created_at=DT,
+        ),
+        # 존이 지워진 이력 — 이름 둘이 비어도 목록에서 안 빠진다.
+        ZoneScheduleChangeResult(
+            id=UUID("019700aa-0000-7000-8000-000000000062"),
+            group_id=UUID("019700aa-0000-7000-8000-000000000052"),
+            iso_weekday=6,
+            at=time(10, 0),
+            kind=ScheduleChangeKind.DELETED,
+            before_c=23,
+            cause=ScheduleChangeCause.OPERATOR,
+            created_at=DT2,
+        ),
+    ],
+    next_cursor="eyJjcmVhdGVkX2F0IjogIjIwMjYtMDctMDJUMDM6MDQ6MDUrMDA6MDAifQ==",
+)
+
+
+def test_wire_dashboard_list_zone_schedule_changes(wire_app, client):
+    stub(wire_app, get_list_zone_schedule_changes_usecase, ZONE_SCHEDULE_CHANGES)
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/schedule-changes")
+
+    assert_wire("dashboard_list_zone_schedule_changes", response)
 
 
 # ---------------------------------------------------------------------------

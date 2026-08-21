@@ -56,6 +56,7 @@ from app.common.dependencies import (
     get_create_zone_usecase,
     get_delete_zone_usecase,
     get_detach_aircon_from_zone_usecase,
+    get_list_zone_schedule_changes_usecase,
     get_list_zones_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
@@ -103,6 +104,10 @@ from app.core.adapters.inbound.dto.dashboard_request import (
 # 시간표 저장의 입력 계약(`ZoneScheduleEntry`)도 같은 이유로 배럴을 안 탄다 — 그 창구
 # 하나가 쓰는 타입이고 자리는 그 유즈케이스 파일이다.
 from app.core.application.zone.save_zone_schedule_usecase import ZoneScheduleEntry
+from app.core.application.insights.list_zone_schedule_changes_usecase import (
+    ListZoneScheduleChangesUsecase,
+    ZoneScheduleChangesPageResult,
+)
 from app.core.application.store.schedule.result.store_schedule_result import StoreScheduleResult
 from app.core.application.store.store.get_store_detail_usecase import StoreDetailResult
 from app.core.application.store.store.create_store_usecase import StoreCreatedResult
@@ -713,6 +718,31 @@ def save_zone_schedule(
             ],
         )
     )
+
+
+# 추적 창구는 **존 아래가 아니라 매장 아래**다(`…/stores/{store_id}/schedule-changes`).
+# 존이 지워진 이력도 목록에 떠야 하는데(귀속이 풀려 `zone_id` 가 비어 있다) 존 아래 두면
+# 그 행들이 경로로 닿을 수 없는 자리가 된다 — 이력을 남긴 이유가 *"지워진 뒤에도 무엇이
+# 있었는지 안다"* 이므로 그러면 표가 자기 목적을 잃는다.
+#
+# **쿼리 파라미터를 요청 DTO 로 묶지 않는다** — 이 레포의 커서 목록 창구들
+# (`…/readings` · `…/commands` · `…/work-orders`)이 전부 `Query()` 를 그대로 든다.
+# 여기서만 DTO 를 두면 같은 모양의 창구가 두 철자로 갈린다.
+
+
+@dashboard_router.get(
+    "/stores/{store_id}/schedule-changes",
+    response_model=SuccessResponse[ZoneScheduleChangesPageResult],
+)
+def list_zone_schedule_changes(
+    store_id: UUID,
+    # 페이지 크기 방어: 형제 목록 창구와 같은 상한이다.
+    limit: int = Query(default=50, ge=1, le=200),
+    cursor: Optional[str] = None,
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: ListZoneScheduleChangesUsecase = Depends(get_list_zone_schedule_changes_usecase),
+):
+    return success(usecase.execute(store_id=store_id, limit=limit, cursor=cursor))
 
 
 # --- 허브 관리 ---

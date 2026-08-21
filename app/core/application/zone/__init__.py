@@ -12,9 +12,11 @@ from app.core.application.zone.assign_aircon_to_zone_usecase import AssignAircon
 from app.core.application.zone.create_zone_usecase import CreateZoneUsecase
 from app.core.application.zone.delete_zone_usecase import DeleteZoneUsecase
 from app.core.application.zone.detach_aircon_from_zone_usecase import DetachAirconFromZoneUsecase
+from app.core.application.zone.expand_feedback_usecase import ExpandFeedbackUsecase
 from app.core.application.zone.get_zone_detail_usecase import GetZoneDetailUsecase
 from app.core.application.zone.get_zone_schedule_usecase import GetZoneScheduleUsecase
 from app.core.application.zone.list_zones_usecase import ListZonesUsecase
+from app.core.application.zone.revert_schedule_change_usecase import RevertScheduleChangeUsecase
 from app.core.application.zone.save_zone_schedule_usecase import SaveZoneScheduleUsecase
 from app.core.application.zone.set_zone_operation_mode_usecase import SetZoneOperationModeUsecase
 from app.core.application.zone.update_zone_usecase import UpdateZoneUsecase
@@ -24,9 +26,11 @@ __all__ = [
     "CreateZoneUsecase",
     "DeleteZoneUsecase",
     "DetachAirconFromZoneUsecase",
+    "ExpandFeedbackUsecase",
     "GetZoneDetailUsecase",
     "GetZoneScheduleUsecase",
     "ListZonesUsecase",
+    "RevertScheduleChangeUsecase",
     "SaveZoneScheduleUsecase",
     "SetZoneOperationModeUsecase",
     "UpdateZoneUsecase",

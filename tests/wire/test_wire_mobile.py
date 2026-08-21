@@ -1,6 +1,6 @@
-"""mobile_router 7개 엔드포인트의 wire 스냅샷.
+"""mobile_router 9개 엔드포인트의 wire 스냅샷.
 
-mobile은 7개 전부 `response_model=SuccessResponse[...]`가 선언돼 있지만, 라우터가
+mobile은 9개 전부 `response_model=SuccessResponse[...]`가 선언돼 있지만, 라우터가
 success()로 JSONResponse를 직접 돌려주므로 그 스키마는 런타임에 돌지 않는다.
 그래서 /home과 /recent-events처럼 유스케이스가 **dict를 그대로 흘려보내는** 엔드포인트는
 DTO(MobileHomeResponse 등)가 아니라 dict의 키 순서가 그대로 wire에 나간다.
@@ -8,11 +8,16 @@ DTO(MobileHomeResponse 등)가 아니라 dict의 키 순서가 그대로 wire에
 
 from __future__ import annotations
 
+from datetime import time
+from uuid import UUID
+
 from app.common.dependencies import (
     get_create_feedback_usecase,
+    get_expand_feedback_usecase,
     get_mobile_home_usecase,
     get_recent_events_usecase,
     get_mobile_settings_usecase,
+    get_revert_schedule_change_usecase,
     get_set_zone_operation_mode_usecase,
     get_update_mobile_business_hours_usecase,
     get_update_mobile_temperature_range_usecase,
@@ -30,6 +35,12 @@ from app.core.application.store.settings.update_store_business_hours_usecase imp
 from app.core.application.store.settings.update_store_temperature_range_usecase import (
     TemperatureRangeUpdateResult,
 )
+from app.core.application.zone.expand_feedback_usecase import FeedbackExpandResult
+from app.core.application.zone.result.zone_schedule_result import (
+    ZoneScheduleEntryResult,
+    ZoneScheduleResult,
+)
+from app.core.application.zone.revert_schedule_change_usecase import ScheduleRevertResult
 from app.core.application.zone.set_zone_operation_mode_usecase import ZoneOperationModeResult
 from app.core.domain.models.control.values.temperature_range import TemperatureRange
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
@@ -278,6 +289,58 @@ def test_wire_mobile_set_zone_operation_mode(wire_app, client):
     )
 
     assert_wire("mobile_set_zone_operation_mode", response)
+
+
+GROUP_ID = "019700aa-0000-7000-8000-000000000051"
+GROUP_UUID = UUID(GROUP_ID)
+REVERT_GROUP_UUID = UUID("019700aa-0000-7000-8000-000000000052")
+FEEDBACK_ID = "019700aa-0000-7000-8000-000000000053"
+
+
+def test_wire_mobile_expand_feedback(wire_app, client):
+    stub(
+        wire_app,
+        get_expand_feedback_usecase,
+        FeedbackExpandResult(
+            zone_id=ZONE_UUID,
+            group_id=GROUP_UUID,
+            setpoint_c=24,
+            entries=[
+                ZoneScheduleEntryResult(iso_weekday=2, at=time(7, 0), setpoint_c=24),
+                ZoneScheduleEntryResult(iso_weekday=3, at=time(7, 0), setpoint_c=24),
+            ],
+        ),
+    )
+
+    response = client.post(
+        f"/api/v1/mobile/feedback/{FEEDBACK_ID}/expand",
+        json={"group_id": GROUP_ID},
+    )
+
+    assert_wire("mobile_expand_feedback", response)
+
+
+def test_wire_mobile_revert_schedule_change(wire_app, client):
+    """본문이 없는 `POST` 다 — 무엇을 무를지는 경로가 전부 말한다."""
+    stub(
+        wire_app,
+        get_revert_schedule_change_usecase,
+        ScheduleRevertResult(
+            reverted_group_id=GROUP_UUID,
+            group_id=REVERT_GROUP_UUID,
+            schedule=ZoneScheduleResult(
+                zone_id=ZONE_UUID,
+                entries=[
+                    ZoneScheduleEntryResult(iso_weekday=1, at=time(7, 0), setpoint_c=23),
+                    ZoneScheduleEntryResult(iso_weekday=1, at=time(20, 0), setpoint_c=None),
+                ],
+            ),
+        ),
+    )
+
+    response = client.post(f"/api/v1/mobile/schedule-changes/{GROUP_ID}/revert")
+
+    assert_wire("mobile_revert_schedule_change", response)
 
 
 # ── 에러 응답 ────────────────────────────────────────────────────────────────

@@ -14,6 +14,7 @@ app.core.ports.queries.feedback_queries.FeedbackQueries.
 """
 
 from typing import Protocol
+from uuid import UUID
 
 from app.core.domain.models import ComfortFeedback
 
@@ -43,5 +44,27 @@ class FeedbackRepository(Protocol):
         시계에 매여 있기 때문이다(clock 규약 §4 (a)(b) · §6). 즉 **입력 엔티티의
         `created_at` 과 반환 엔티티의 `created_at` 은 다를 수 있고, 정본은 반환값(=DB가
         찍은 값)이다.** 이유는 어댑터 INSERT 옆과 `app/common/clock.py` 에 있다.
+        """
+        ...
+
+    def find(self, *, store_id: UUID, feedback_id: UUID) -> ComfortFeedback | None:
+        """접수된 피드백 한 건. 없거나 남의 매장 것이면 `None` — 정본 R 슬롯.
+
+        **`store_id` 가 맨 앞·키워드 전용·기본값 없음**이다(fail-open 금지 · 정본은
+        store_scope.py). 이 슬롯의 다른 인자가 클라이언트가 준 값이라 경계가 빠지면 남의
+        매장 피드백이 그대로 나온다.
+
+        **부재와 남의 매장 것을 가르지 않는다.** 가르면 id 를 넣어 보는 것만으로 그 id 의
+        실재 여부가 매장 밖으로 샌다(존 갈래가 같은 자리에 같은 계약을 쓴다).
+
+        **부재를 예외가 아니라 `None` 으로 말한다** — 번역을 지는 자리를 한 층 위
+        (유즈케이스)로 고른 이 층의 계약이다.
+
+        Args:
+            store_id: 매장 경계. `comfort_feedback` 에 그 컬럼이 실재하므로 한 컬럼 술어다.
+            feedback_id: 접수증이 실어 준 행 id.
+
+        Returns:
+            그 피드백. 없거나 경계 밖이면 `None`.
         """
         ...

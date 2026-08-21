@@ -91,3 +91,33 @@ class ZoneErrorCode(BaseErrorCode):
         HTTPStatus.BAD_REQUEST,
         "자동 모드에는 복귀 예약을 걸 수 없습니다",
     )
+    # 404: 확장할 대상이 없다 — 그 피드백이 없거나 남의 매장 것이거나, 가리킨 이력 묶음이
+    # 없다. 셋을 **한 코드로 겸한다**: 가르면 남의 매장 id 를 넣어 보는 것만으로 실재
+    # 여부가 새고(형제 `ZONE_NOT_FOUND` 와 같은 근거), 사장님이 할 다음 행동도 셋 다
+    # 같다(다시 눌러 새 피드백을 낸다).
+    ZONE_SCHEDULE_EXPAND_NOT_FOUND = (HTTPStatus.NOT_FOUND, "확장할 시간표 변경을 찾을 수 없습니다")
+    # 409: 확장할 수 있는 상태가 아니다 — 같은 값이던 다른 구간이 하나도 없거나, 그 묶음이
+    # 이미 한 번 확장됐거나, 애초에 피드백이 민 묶음이 아니다(운영자 편집·되돌리기).
+    # 400 이 아닌 것은 보낸 값이 잘못된 것이 아니라서다 — 성립하지 않는 것은 **지금
+    # 시간표와 이력의 상태**이고, 그 상태가 바뀌면 같은 요청이 그대로 성공한다
+    # (형제 `ZONE_SCHEDULE_LIMIT_REACHED` 와 같은 등급·같은 근거). 어느 갈래였는지는
+    # `detail` 에 실린다.
+    ZONE_SCHEDULE_EXPAND_UNAVAILABLE = (HTTPStatus.CONFLICT, "함께 바꿀 시간대가 없습니다")
+    # 404: 되돌릴 이력 묶음이 없거나 남의 매장 것이다. 둘을 가르지 않는 근거는 형제
+    # `ZONE_NOT_FOUND` 와 같다 — 조회 슬롯도 그 둘을 같은 빈 목록으로 답한다
+    # (`ZoneScheduleChangeRepository.find_by_group` docstring).
+    ZONE_SCHEDULE_CHANGE_NOT_FOUND = (HTTPStatus.NOT_FOUND, "되돌릴 시간표 변경을 찾을 수 없습니다")
+    # 409: 그 묶음이 그 존의 **마지막 묶음이 아니다** — 이미 되돌렸거나(되돌리기가 남긴
+    # `REVERT` 묶음이 그 위에 앉았다) 그 뒤로 시간표가 또 바뀌었다. 되돌리기는 *"마지막
+    # 1건만"* 이라(스펙 §3.2) 그보다 앞선 묶음을 무는 것은 그 사이 변경을 조용히 덮는 일이다.
+    ZONE_SCHEDULE_REVERT_STALE = (
+        HTTPStatus.CONFLICT,
+        "이미 되돌렸거나 그 뒤에 시간표가 바뀌었습니다",
+    )
+    # 400: 추적 목록 커서가 손상·위조됐거나 모양이 안 맞는다. 형제 커서 코드들
+    # (`INVALID_MOBILE_RECENT_EVENTS_CURSOR` 등)과 같은 자리이며, 채널이 아니라 도메인
+    # 카탈로그에 있는 것은 이 커서가 존 이력 조회의 것이기 때문이다(R4).
+    INVALID_ZONE_SCHEDULE_CHANGES_CURSOR = (
+        HTTPStatus.BAD_REQUEST,
+        "유효하지 않은 시간표 변경 이력 커서입니다",
+    )

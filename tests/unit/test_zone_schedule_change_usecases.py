@@ -1,0 +1,545 @@
+"""확장·되돌리기 창구 둘의 단위 테스트 — Fake 저장소로 돈다.
+
+여기서 재는 것은 **유즈케이스가 소유한 것들**이다: 승인의 주어를 어떻게 확인하는가,
+어느 상태를 409 로 접는가, 확장이 **같은 묶음**으로 기록되는가, 되돌리기가 원행을 안 지우고
+`REVERT` 를 쌓는가, 그리고 같은 묶음을 두 번 무는 길이 막혔는가.
+
+**여기서 안 재는 것**: 되짚기 셋의 규칙(`test_zone_schedule_change_service.py`), 발행
+SQL·락 순서(`test_zone_schedule_change_repository_contract.py`), 응답 바이트(`tests/wire/`).
+
+NOTE Fake 를 `tests/conftest.py` 로 안 올린 것은 오늘 쓰는 테스트가 여기뿐이기 때문이다
+    (형제 파일 `test_zone_schedule_usecases.py` 와 같은 근거). 두 번째 소비자가 생기면
+    그때 올린다.
+"""
+
+from datetime import datetime, time, timezone
+from uuid import UUID
+
+import pytest
+from uuid6 import uuid7
+
+from app.common.error import AppException, ZoneErrorCode
+from app.core.application.zone.expand_feedback_usecase import ExpandFeedbackUsecase
+from app.core.application.zone.revert_schedule_change_usecase import RevertScheduleChangeUsecase
+from app.core.domain.models.auth.values.session import MobileSession
+from app.core.domain.models.feedback.comfort_feedback import ComfortFeedback
+from app.core.domain.models.feedback.enums import FeedbackType
+from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
+from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
+from app.core.domain.models.zone.schedule import ZoneSchedule
+from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
+from tests.conftest import FakeUnitOfWork
+
+NOW = datetime(2026, 8, 21, 9, 0, 0, tzinfo=timezone.utc)
+STORE_ID = UUID("019700aa-0000-7000-8000-0000000000a1")
+OTHER_STORE_ID = UUID("019700aa-0000-7000-8000-0000000000a2")
+MEMBER_ID = UUID("019700aa-0000-7000-8000-0000000000b1")
+ZONE_ID = UUID("019700aa-0000-7000-8000-0000000000c1")
+OTHER_ZONE_ID = UUID("019700aa-0000-7000-8000-0000000000c2")
+
+MON, TUE, WED = 1, 2, 3
+OPEN, CLOSE = time(7, 0), time(20, 0)
+
+SESSION = MobileSession(member_id=str(MEMBER_ID), store_id=str(STORE_ID), store_role="owner")
+
+
+class FakeFeedbackLookup:
+    """피드백 정본의 **R 슬롯만** 든 대역 — 확장 창구가 그것 하나만 부른다.
+
+    실물과 같은 계약으로 답한다 — 남의 매장 피드백과 없는 피드백이 **같은 `None`** 이다.
+    """
+
+    def __init__(self, feedbacks: list[ComfortFeedback] | None = None):
+        self.feedbacks = {feedback.id: feedback for feedback in (feedbacks or [])}
+        self.calls: list[dict] = []
+
+    def find(self, *, store_id: UUID, feedback_id: UUID) -> ComfortFeedback | None:
+        self.calls.append({"store_id": store_id, "feedback_id": feedback_id})
+        feedback = self.feedbacks.get(feedback_id)
+        if feedback is None or feedback.store_id != store_id:
+            return None
+        return feedback
+
+
+class FakeZoneScheduleRepository:
+    """시간표 포트 대역 — 전량 조회와 통짜 교체 둘만.
+
+    `replace_all` 이 **부재와 빈 저장에 똑같이 빈 목록**을 내는 것도 실물과 같다. 존이
+    사라진 경우를 흉내 내려면 `vanished=True` 를 세운다.
+    """
+
+    def __init__(self, schedules: list[ZoneSchedule] | None = None, *, vanished: bool = False):
+        self.schedules = list(schedules or [])
+        self.vanished = vanished
+        self.replaced: list[ZoneSchedule] | None = None
+
+    def find_all(self, *, store_id: UUID, zone_id: UUID) -> list[ZoneSchedule]:
+        return self._sorted(self.schedules)
+
+    def replace_all(
+        self, *, store_id: UUID, zone_id: UUID, schedules: list[ZoneSchedule]
+    ) -> list[ZoneSchedule]:
+        if self.vanished:
+            return []
+        # 좌표의 존 축은 인자가 정한다 — 실물과 같다.
+        stored = [schedule.model_copy(update={"zone_id": zone_id}) for schedule in schedules]
+        self.replaced = list(stored)
+        self.schedules = list(stored)
+        return self._sorted(stored)
+
+    @staticmethod
+    def _sorted(schedules: list[ZoneSchedule]) -> list[ZoneSchedule]:
+        return sorted(schedules, key=lambda schedule: (schedule.iso_weekday, schedule.at))
+
+
+class FakeZoneScheduleChangeRepository:
+    """이력 포트 대역 — 남기기 · 묶음 조회 · 마지막 묶음 셋.
+
+    실물처럼 **앉은 차례**로 마지막 묶음을 고른다. 시각으로 고르지 않는 것은 이 대역이
+    같은 `now` 로 여러 묶음을 받아도 차례가 정해져야 되돌리기의 409 를 잴 수 있어서다.
+    """
+
+    def __init__(self, changes: list[ZoneScheduleChange] | None = None):
+        self.changes: list[ZoneScheduleChange] = list(changes or [])
+
+    def record(self, *, changes: list[ZoneScheduleChange]) -> list[ZoneScheduleChange]:
+        self.changes.extend(changes)
+        return list(changes)
+
+    def find_by_group(self, *, store_id: UUID, group_id: UUID) -> list[ZoneScheduleChange]:
+        found = [
+            change for change in self.changes if change.group_id == group_id and change.store_id == store_id
+        ]
+        return sorted(found, key=lambda change: (change.iso_weekday, change.at))
+
+    def find_latest_group(self, *, zone_id: UUID) -> list[ZoneScheduleChange]:
+        owned = [change for change in self.changes if change.zone_id == zone_id]
+        if not owned:
+            return []
+        latest_group_id = owned[-1].group_id
+        found = [change for change in owned if change.group_id == latest_group_id]
+        return sorted(found, key=lambda change: (change.iso_weekday, change.at))
+
+
+def _switch(iso_weekday: int, at: time, setpoint_c: int | None) -> ZoneSchedule:
+    return ZoneSchedule(zone_id=ZONE_ID, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
+
+
+def _change(
+    *,
+    group_id: UUID,
+    iso_weekday: int,
+    at: time,
+    cause: ScheduleChangeCause,
+    kind: ScheduleChangeKind = ScheduleChangeKind.UPDATED,
+    before_c: int | None = 23,
+    after_c: int | None = 24,
+    zone_id: UUID | None = ZONE_ID,
+    store_id: UUID = STORE_ID,
+) -> ZoneScheduleChange:
+    return ZoneScheduleChange(
+        id=uuid7(),
+        group_id=group_id,
+        store_id=store_id,
+        zone_id=zone_id,
+        iso_weekday=iso_weekday,
+        at=at,
+        kind=kind,
+        before_c=before_c,
+        after_c=after_c,
+        cause=cause,
+        actor_member_id=MEMBER_ID,
+        created_at=NOW,
+    )
+
+
+def _feedback(feedback_id: UUID, *, zone_id: UUID | None = ZONE_ID, store_id: UUID = STORE_ID):
+    return ComfortFeedback(
+        id=feedback_id,
+        store_id=store_id,
+        member_id=MEMBER_ID,
+        zone_id=zone_id,
+        feedback_type=FeedbackType.TOO_HOT,
+        created_at=NOW,
+    )
+
+
+# 평일 셋이 같은 모양을 든 시간표 — 본죽 실측이 이 모양이라 확장이 실제로 번질 자리다.
+def _weekday_schedules(mon_open_c: int) -> list[ZoneSchedule]:
+    return [
+        _switch(MON, OPEN, mon_open_c),
+        _switch(MON, CLOSE, None),
+        _switch(TUE, OPEN, 23),
+        _switch(TUE, CLOSE, None),
+        _switch(WED, OPEN, 23),
+        _switch(WED, CLOSE, None),
+    ]
+
+
+@pytest.fixture
+def world():
+    """월요일 07:00 이 방금 23 → 24 로 밀린 세상. 화·수 07:00 은 아직 23 이다."""
+    group_id = uuid7()
+    feedback_id = uuid7()
+    changes = FakeZoneScheduleChangeRepository(
+        [
+            _change(
+                group_id=group_id,
+                iso_weekday=MON,
+                at=OPEN,
+                cause=ScheduleChangeCause.FEEDBACK,
+            )
+        ]
+    )
+    schedules = FakeZoneScheduleRepository(_weekday_schedules(24))
+    feedbacks = FakeFeedbackLookup([_feedback(feedback_id)])
+    unit_of_work = FakeUnitOfWork()
+    return {
+        "group_id": group_id,
+        "feedback_id": feedback_id,
+        "feedbacks": feedbacks,
+        "schedules": schedules,
+        "changes": changes,
+        "unit_of_work": unit_of_work,
+        "expand": ExpandFeedbackUsecase(feedbacks, schedules, changes, unit_of_work, clock=lambda: NOW),
+        "revert": RevertScheduleChangeUsecase(schedules, changes, unit_of_work, clock=lambda: NOW),
+    }
+
+
+def _expand(world):
+    return world["expand"].execute(
+        session=SESSION, feedback_id=world["feedback_id"], group_id=world["group_id"]
+    )
+
+
+def _stored(world) -> dict[tuple[int, time], int | None]:
+    return {
+        (schedule.iso_weekday, schedule.at): schedule.setpoint_c for schedule in world["schedules"].schedules
+    }
+
+
+# ---------------------------------------------------------------------------
+# 확장
+# ---------------------------------------------------------------------------
+
+
+def test_확장은_같은_값이던_다른_구간을_함께_민다(world):
+    """*"같은 값이던"* 은 **밀리기 전** 값이다 — 지금 목록에서 물으면 형제가 안 잡힌다."""
+    result = world["expand"].execute(
+        session=SESSION, feedback_id=world["feedback_id"], group_id=world["group_id"]
+    )
+
+    assert _stored(world)[(TUE, OPEN)] == 24
+    assert _stored(world)[(WED, OPEN)] == 24
+    # 원래 걸음은 그대로고, 꺼진 구간은 함께 안 움직인다.
+    assert _stored(world)[(MON, OPEN)] == 24
+    assert _stored(world)[(MON, CLOSE)] is None
+    assert [(entry.iso_weekday, entry.at) for entry in result.entries] == [(TUE, OPEN), (WED, OPEN)]
+    assert result.setpoint_c == 24
+
+
+def test_확장은_같은_묶음으로_기록된다(world):
+    """새 묶음을 만들면 되돌리기가 확장분만 무르고 원래 걸음이 밀린 채 남는다."""
+    result = _expand(world)
+
+    expanded = [
+        change for change in world["changes"].changes if change.cause is ScheduleChangeCause.FEEDBACK_EXPAND
+    ]
+    assert result.group_id == world["group_id"]
+    assert {change.group_id for change in expanded} == {world["group_id"]}
+    assert [(change.before_c, change.after_c) for change in expanded] == [(23, 24), (23, 24)]
+    assert {change.kind for change in expanded} == {ScheduleChangeKind.UPDATED}
+    assert {change.actor_member_id for change in expanded} == {MEMBER_ID}
+
+
+def test_확장은_한_트랜잭션_안에서_앉는다(world):
+    _expand(world)
+
+    assert world["unit_of_work"].entered == 1
+
+
+def test_확장은_쿨다운을_재지_않는다(world):
+    """승인 탭은 피드백 직후에 온다 — 여기서 기다림을 요구하면 물어보자마자 429 다."""
+    result = _expand(world)
+
+    assert result.entries != []
+
+
+def test_없는_피드백은_404(world):
+    with pytest.raises(AppException) as error:
+        world["expand"].execute(session=SESSION, feedback_id=uuid7(), group_id=world["group_id"])
+
+    assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_EXPAND_NOT_FOUND
+    assert world["schedules"].replaced is None
+
+
+def test_남의_매장_피드백은_같은_404(world):
+    """가르면 남의 매장 id 를 넣어 보는 것만으로 실재 여부가 샌다."""
+    outsider = _feedback(uuid7(), store_id=OTHER_STORE_ID)
+    world["feedbacks"].feedbacks[outsider.id] = outsider
+
+    with pytest.raises(AppException) as error:
+        world["expand"].execute(session=SESSION, feedback_id=outsider.id, group_id=world["group_id"])
+
+    assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_EXPAND_NOT_FOUND
+
+
+def test_다른_존의_묶음을_가리키면_404(world):
+    """승인의 주어와 무를 대상이 갈리면 사장님이 승인한 적 없는 걸음이 번진다."""
+    stray_group = uuid7()
+    world["changes"].changes.append(
+        _change(
+            group_id=stray_group,
+            iso_weekday=TUE,
+            at=OPEN,
+            cause=ScheduleChangeCause.FEEDBACK,
+            zone_id=OTHER_ZONE_ID,
+        )
+    )
+
+    with pytest.raises(AppException) as error:
+        world["expand"].execute(session=SESSION, feedback_id=world["feedback_id"], group_id=stray_group)
+
+    assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_EXPAND_NOT_FOUND
+
+
+def test_이미_확장한_묶음은_409(world):
+    _expand(world)
+
+    with pytest.raises(AppException) as error:
+        _expand(world)
+
+    assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE
+
+
+def test_피드백이_민_묶음이_아니면_409(world):
+    """운영자 편집·되돌리기가 만든 묶음에는 *"내가 누른 데"* 가 없다."""
+    operator_group = uuid7()
+    world["changes"].changes.append(
+        _change(
+            group_id=operator_group,
+            iso_weekday=MON,
+            at=OPEN,
+            cause=ScheduleChangeCause.OPERATOR,
+        )
+    )
+
+    with pytest.raises(AppException) as error:
+        world["expand"].execute(session=SESSION, feedback_id=world["feedback_id"], group_id=operator_group)
+
+    assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE
+
+
+def test_같은_값이던_구간이_없으면_409(world):
+    world["schedules"].schedules = [_switch(MON, OPEN, 24), _switch(MON, CLOSE, None)]
+
+    with pytest.raises(AppException) as error:
+        _expand(world)
+
+    assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE
+    assert world["schedules"].replaced is None
+
+
+def test_확장_직전에_존이_사라지면_404(world):
+    world["schedules"].vanished = True
+
+    with pytest.raises(AppException) as error:
+        _expand(world)
+
+    assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_EXPAND_NOT_FOUND
+
+
+# ---------------------------------------------------------------------------
+# 되돌리기
+# ---------------------------------------------------------------------------
+
+
+def _revert(world, group_id: UUID | None = None):
+    return world["revert"].execute(
+        session=SESSION, group_id=world["group_id"] if group_id is None else group_id
+    )
+
+
+def test_되돌리기는_묶음째_되돌린다(world):
+    """확장까지 한 건이므로 확장분과 원래 걸음이 함께 돌아간다."""
+    _expand(world)
+
+    result = _revert(world)
+
+    stored = _stored(world)
+    assert stored[(MON, OPEN)] == 23
+    assert stored[(TUE, OPEN)] == 23
+    assert stored[(WED, OPEN)] == 23
+    assert result.reverted_group_id == world["group_id"]
+    assert [(entry.iso_weekday, entry.at) for entry in result.schedule.entries] == [
+        (MON, OPEN),
+        (MON, CLOSE),
+        (TUE, OPEN),
+        (TUE, CLOSE),
+        (WED, OPEN),
+        (WED, CLOSE),
+    ]
+
+
+def test_되돌리기는_원행을_안_지우고_REVERT_를_쌓는다(world):
+    before_count = len(world["changes"].changes)
+
+    result = _revert(world)
+
+    reverted = [change for change in world["changes"].changes if change.cause is ScheduleChangeCause.REVERT]
+    assert len(world["changes"].changes) == before_count + 1
+    assert [(change.before_c, change.after_c) for change in reverted] == [(24, 23)]
+    assert {change.group_id for change in reverted} == {result.group_id}
+    assert result.group_id != world["group_id"]
+
+
+def test_되돌리기의_kind_는_동작을_말한다(world):
+    """지운 것을 되세운 이력이 `DELETED` 로 남으면 추적 목록이 거꾸로 읽힌다."""
+    created_group = uuid7()
+    world["changes"].changes.append(
+        _change(
+            group_id=created_group,
+            iso_weekday=MON,
+            at=time(14, 30),
+            cause=ScheduleChangeCause.OPERATOR,
+            kind=ScheduleChangeKind.CREATED,
+            before_c=None,
+            after_c=25,
+        )
+    )
+    world["schedules"].schedules.append(_switch(MON, time(14, 30), 25))
+
+    _revert(world, created_group)
+
+    reverted = [change for change in world["changes"].changes if change.cause is ScheduleChangeCause.REVERT]
+    assert [change.kind for change in reverted] == [ScheduleChangeKind.DELETED]
+    assert (MON, time(14, 30)) not in _stored(world)
+
+
+def test_없는_묶음은_404(world):
+    with pytest.raises(AppException) as error:
+        _revert(world, uuid7())
+
+    assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_CHANGE_NOT_FOUND
+
+
+def test_남의_매장_묶음은_같은_404(world):
+    outsider_group = uuid7()
+    world["changes"].changes.append(
+        _change(
+            group_id=outsider_group,
+            iso_weekday=MON,
+            at=OPEN,
+            cause=ScheduleChangeCause.OPERATOR,
+            store_id=OTHER_STORE_ID,
+        )
+    )
+
+    with pytest.raises(AppException) as error:
+        _revert(world, outsider_group)
+
+    assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_CHANGE_NOT_FOUND
+
+
+def test_이미_되돌린_묶음은_409(world):
+    """되돌리기가 남긴 `REVERT` 묶음이 그 위에 앉아 있다."""
+    _revert(world)
+
+    with pytest.raises(AppException) as error:
+        _revert(world)
+
+    assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_REVERT_STALE
+
+
+def test_마지막_묶음이_아니면_409(world):
+    """그보다 앞선 묶음을 무는 것은 그 사이 변경을 조용히 덮는 일이다."""
+    world["changes"].changes.append(
+        _change(
+            group_id=uuid7(),
+            iso_weekday=TUE,
+            at=OPEN,
+            cause=ScheduleChangeCause.OPERATOR,
+        )
+    )
+
+    with pytest.raises(AppException) as error:
+        _revert(world)
+
+    assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_REVERT_STALE
+    assert world["schedules"].replaced is None
+
+
+def test_되돌리기의_되돌리기는_원래_값으로_돌아간다(world):
+    """정상 왕복이다 — `REVERT` 묶음도 마지막이면 무를 수 있다."""
+    first = _revert(world)
+
+    _revert(world, first.group_id)
+
+    assert _stored(world)[(MON, OPEN)] == 24
+
+
+def test_존_귀속이_풀린_묶음은_404(world):
+    orphan_group = uuid7()
+    world["changes"].changes.append(
+        _change(
+            group_id=orphan_group,
+            iso_weekday=MON,
+            at=OPEN,
+            cause=ScheduleChangeCause.OPERATOR,
+            zone_id=None,
+        )
+    )
+
+    with pytest.raises(AppException) as error:
+        _revert(world, orphan_group)
+
+    assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_CHANGE_NOT_FOUND
+
+
+def test_되돌리기는_한_트랜잭션_안에서_앉는다(world):
+    _revert(world)
+
+    assert world["unit_of_work"].entered == 1
+
+
+def test_되돌리기_직전에_존이_사라지면_404(world):
+    world["schedules"].vanished = True
+
+    with pytest.raises(AppException) as error:
+        _revert(world)
+
+    assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_CHANGE_NOT_FOUND
+
+
+def test_주입된_시계를_쓴다(world):
+    """이력의 앱 시계 값은 저장소가 버리지만, 안 넘기면 엔티티가 세워지지 않는다."""
+    _revert(world)
+
+    reverted = [change for change in world["changes"].changes if change.cause is ScheduleChangeCause.REVERT]
+    assert {change.created_at for change in reverted} == {NOW}
+
+
+def test_감사_로그가_저장_뒤에_남는다(world, caplog):
+    with caplog.at_level("INFO"):
+        _revert(world)
+
+    records = [
+        record
+        for record in caplog.records
+        if getattr(record, "_obs", {}).get("event") == "zone_schedule_change_reverted"
+    ]
+    assert len(records) == 1
+    assert records[0]._obs["payload"]["reverted_group_id"] == str(world["group_id"])
+
+
+def test_확장_감사_로그도_남는다(world, caplog):
+    with caplog.at_level("INFO"):
+        _expand(world)
+
+    records = [
+        record
+        for record in caplog.records
+        if getattr(record, "_obs", {}).get("event") == "zone_schedule_feedback_expanded"
+    ]
+    assert len(records) == 1
+    assert records[0]._obs["payload"]["expanded_count"] == 2

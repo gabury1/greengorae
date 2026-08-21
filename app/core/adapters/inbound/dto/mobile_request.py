@@ -63,6 +63,25 @@ class SetOperationModeRequest(BaseModel):
     until: Optional[AwareDatetime] = None
 
 
+class ExpandFeedbackRequest(BaseModel):
+    """*"같은 온도인 다른 시간대도 같이 바꿀까요?"* 에 예 를 누른 요청 — **명시 승인**이다.
+
+    이 본문이 오는 것 자체가 승인이고, 그래서 확장이 자동으로 안 번진다. 무엇으로 번질지는
+    서버가 정한다 — 좌표 목록을 본문에 담지 않는 것은 그것을 화면이 지어 보내는 순간
+    *"사장님이 보고 고른 것"* 과 *"서버가 같은 값이라 판정한 것"* 이 갈릴 수 있기 때문이다.
+
+    승인의 주어인 피드백은 경로(`/feedback/{feedback_id}/expand`)가 정하고 본문이 그것을
+    말할 자리가 없다(`SetOperationModeRequest` 와 같은 자리).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    # 그 피드백이 남긴 이력 묶음. 접수증(`schedule.group_id`)이 실어 준 값 그대로다.
+    # *"그 존의 마지막 묶음"* 으로 서버가 찾지 않고 받는 이유는, 물어보는 사이에 다른
+    # 변경이 앉으면 사장님이 승인한 적 없는 걸음이 번지기 때문이다.
+    group_id: UUID
+
+
 class TemperatureRangeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

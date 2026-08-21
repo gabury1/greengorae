@@ -1876,7 +1876,11 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # (형제 포트 `ZoneOperationModeRepository` 와 같은 자리). 조회 구현은 짝 없이 혼자다 —
 # 그 포트가 `ports/queries/` 라 스캔 밖이기 때문이고, 위 NOTE 가 말하는 비대칭의 세 번째
 # 점유자다.
-_EXPECTED_BOUNDARY_SLOTS = 49
+# 2026-08-21: 49 → 51. 쾌적도 피드백 정본에 R 슬롯(`find`)이 섰다 — 포트와 어댑터 둘이다.
+# 확장 창구가 *"이 승인의 주어인 피드백이 이 매장 것인가"* 를 묻는 자리이고, 그 손잡이가
+# 클라이언트가 준 `feedback_id` 하나라 경계가 맨 앞이다. 같은 포트의 `create` 는 앉히는
+# 슬롯이라 술어가 없어 여기 안 걸린다.
+_EXPECTED_BOUNDARY_SLOTS = 51
 
 
 def test_the_boundary_argument_comes_first() -> None:
