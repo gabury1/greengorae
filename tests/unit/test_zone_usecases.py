@@ -1,0 +1,645 @@
+"""존 창구 일곱의 단위 테스트 — Fake 저장소로 돈다.
+
+여기서 재는 것은 **유즈케이스가 소유한 것들**이다: 절차의 순서(감사가 저장 뒤인가), 부재를
+어휘로 옮기는 자리(포트의 `None` → `ZONE_NOT_FOUND`), 이름 충돌 선판정, 남의 매장 에어컨
+거절이 **저장 전에** 나가는가, 그리고 주입된 시계를 실제로 쓰는가.
+
+**여기서 안 재는 것**: 발행 SQL·락 순서(`tests/unit/test_zone_repository_contract.py` ·
+`tests/integration/test_postgres_zone_repository_db.py`)와 응답 바이트(`tests/wire/`).
+
+NOTE `FakeZoneQueries` 를 이 파일에 두고 `tests/conftest.py` 로 안 올린 것은 오늘 쓰는
+    테스트가 여기뿐이기 때문이다. 두 번째 소비자가 생기면 그때 올린다. `FakeZoneRepository`
+    도 오늘 소비자는 이 파일 하나다 — conftest 에 있는 것은 형제 대역
+    (`FakeDeviceRepository` 의 `aircons` dict)과 같은 객체를 공유해야 배정이 한 세상에서
+    움직이기 때문이고, 그 공유는 conftest 밖에서 못 세운다.
+"""
+
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from typing import Optional
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.common.dependencies import get_dashboard_admin_session
+from app.common.error.error_handler import register_error_handlers
+from app.core.adapters.inbound.api_v1_router import api_v1_router
+
+from app.common.error import AppException, StoreErrorCode, ZoneErrorCode
+from app.core.application.zone.assign_aircon_to_zone_usecase import AssignAirconToZoneUsecase
+from app.core.application.zone.create_zone_usecase import CreateZoneUsecase
+from app.core.application.zone.delete_zone_usecase import DeleteZoneUsecase
+from app.core.application.zone.detach_aircon_from_zone_usecase import DetachAirconFromZoneUsecase
+from app.core.application.zone.get_zone_detail_usecase import GetZoneDetailUsecase
+from app.core.application.zone.list_zones_usecase import ListZonesUsecase
+from app.core.application.zone.update_zone_usecase import UpdateZoneUsecase
+from app.core.domain.models.auth.values.session import DashboardSession
+from app.core.domain.models.device.aircon import Aircon
+from app.core.domain.models.zone.enums.zone_status import ZoneStatus
+from app.core.domain.services.zone.zone_service import ZoneService
+from app.core.ports.contracts.zone import ZoneWithAirconsView
+from app.core.ports.queries.zone_queries import ZoneQueries
+from tests.conftest import FakeDeviceRepository, FakeZoneRepository, FakeStoreQueries, make_aircon
+
+ADMIN = DashboardSession(member_id="admin-1", email="a@example.com", is_platform_admin=True)
+NOW = datetime(2026, 8, 14, 9, 0, 0, tzinfo=timezone.utc)
+LATER = datetime(2026, 8, 14, 10, 0, 0, tzinfo=timezone.utc)
+
+
+class FakeZoneQueries(ZoneQueries):
+    """조회 포트 대역 — 정본 대역의 상태를 읽어 조인 투영을 만든다.
+
+    실물도 같은 두 테이블(`zones` · `aircons.zone_id`)을 보므로, 배정을 두 벌로 들지 않고
+    에어컨의 `zone_id` 를 그대로 읽는다. 두 벌이면 배정이 한쪽만 움직여 테스트가 실물과
+    다른 세상을 본다 — 그 dict 는 `FakeDeviceRepository` 와 공유하는 같은 객체다.
+    """
+
+    def __init__(self, repository: FakeZoneRepository, aircons: dict[UUID, Aircon]):
+        self.repository = repository
+        self.aircons = aircons
+
+    def find_zones_with_aircons(self, store_id: UUID) -> list[ZoneWithAirconsView]:
+        return [self._view(zone) for zone in self.repository.find_all(store_id=store_id)]
+
+    def find_zone_with_aircons(self, store_id: UUID, zone_id: UUID) -> Optional[ZoneWithAirconsView]:
+        zone = self.repository.find(store_id=store_id, zone_id=zone_id)
+        return self._view(zone) if zone is not None else None
+
+    def _view(self, zone) -> ZoneWithAirconsView:
+        assigned = sorted(
+            (aircon for aircon in self.aircons.values() if aircon.zone_id == zone.id),
+            key=lambda aircon: str(aircon.id),
+        )
+        return ZoneWithAirconsView(zone=zone, aircons=assigned)
+
+
+@pytest.fixture
+def store_id() -> UUID:
+    return uuid4()
+
+
+@pytest.fixture
+def world(
+    fake_repo: FakeDeviceRepository,
+    fake_zone_repo: FakeZoneRepository,
+    fake_store_queries: FakeStoreQueries,
+    store_id,
+):
+    """매장 하나와 그 매장 에어컨 둘, 남의 매장 에어컨 하나가 심긴 세상.
+
+    배정은 에어컨이 든다(`aircons.zone_id`) — 두 대역이 그 dict 를 공유하므로 배정을
+    어느 쪽으로 바꿔도 다른 쪽이 같은 것을 본다.
+    """
+    fake_store_queries.stores.add(store_id)
+    aircons: dict[UUID, Aircon] = fake_repo.aircons
+    for name in ("I1", "I2"):
+        aircon = make_aircon(store_id, name=name)
+        aircons[aircon.id] = aircon
+    foreign = make_aircon(uuid4(), name="남의 매장 에어컨")
+    aircons[foreign.id] = foreign
+
+    queries = FakeZoneQueries(fake_zone_repo, aircons)
+    service = ZoneService(fake_zone_repo, fake_store_queries)
+    own = [aircon_id for aircon_id, aircon in aircons.items() if aircon.store_id == store_id]
+    # 창구마다 받는 것이 다르다 — 판정이 있는 둘(생성·수정)만 서비스를 받고, 나머지는 포트를
+    # 직접 받는다(`ZoneService` 모듈 docstring). 해제는 `aircons` 정본 포트 하나만 받고,
+    # 배정은 존 실재 판정이 앞에 있어 존 포트까지 함께 받는다.
+    return {
+        "service": service,
+        "queries": queries,
+        "repo": fake_zone_repo,
+        "aircon_repo": fake_repo,
+        "aircons": aircons,
+        "own_aircon_ids": sorted(own, key=str),
+        "foreign_aircon_id": foreign.id,
+    }
+
+
+def audit_records(caplog, event: str) -> list:
+    return [record for record in caplog.records if getattr(record, "_obs", {}).get("event") == event]
+
+
+def _open_zone(world, store_id, name="라운지", *, now=NOW):
+    return CreateZoneUsecase(world["service"], clock=lambda: now).execute(
+        admin=ADMIN, store_id=store_id, name=name
+    )
+
+
+def _assign(world, store_id, zone_id, aircon_id):
+    return AssignAirconToZoneUsecase(world["repo"], world["aircon_repo"]).execute(
+        admin=ADMIN, store_id=store_id, zone_id=zone_id, aircon_id=aircon_id
+    )
+
+
+def _detach(world, store_id, zone_id, aircon_id):
+    return DetachAirconFromZoneUsecase(world["aircon_repo"]).execute(
+        admin=ADMIN, store_id=store_id, zone_id=zone_id, aircon_id=aircon_id
+    )
+
+
+def _zone_of(world, aircon_id):
+    """지금 저장된 소속 존 — 배정이 실제로 남았는지를 재는 자리다."""
+    return world["aircons"][aircon_id].zone_id
+
+
+# ---------------------------------------------------------------------------
+# 생성
+# ---------------------------------------------------------------------------
+
+
+def test_생성이_주입된_시계로_존을_연다(world, store_id):
+    result = _open_zone(world, store_id)
+
+    assert result.name == "라운지"
+    assert result.status is ZoneStatus.ACTIVE
+    # 시계를 주입받았으므로 벽시계가 아니라 이 값이어야 한다.
+    assert result.created_at == NOW
+    assert result.updated_at == NOW
+
+
+def test_생성이_행위자와_이름을_감사로_남긴다(world, store_id, caplog):
+    with caplog.at_level("INFO"):
+        result = _open_zone(world, store_id)
+
+    records = audit_records(caplog, "zone_created")
+    assert len(records) == 1
+    payload = records[0]._obs["payload"]
+    assert payload["member_id"] == ADMIN.member_id
+    assert payload["store_id"] == str(store_id)
+    assert payload["zone_id"] == str(result.id)
+    assert payload["name"] == "라운지"
+
+
+def test_같은_이름_존이_이미_있으면_409(world, store_id):
+    _open_zone(world, store_id)
+
+    with pytest.raises(AppException) as raised:
+        _open_zone(world, store_id)
+    assert raised.value.error_code is ZoneErrorCode.ZONE_NAME_TAKEN
+
+
+def test_대소문자만_다른_이름도_충돌로_본다(world, store_id):
+    """저장 제약이 `lower(name)` 이라 선판정도 같은 술어를 써야 한다."""
+    _open_zone(world, store_id, "Lounge")
+
+    with pytest.raises(AppException) as raised:
+        _open_zone(world, store_id, "lounge")
+    assert raised.value.error_code is ZoneErrorCode.ZONE_NAME_TAKEN
+
+
+def test_접힌_존_이름은_재사용할_수_있다(world, store_id):
+    """부분 UNIQUE 가 `ACTIVE` 만 보므로 선판정도 접힌 존을 안 센다."""
+    zone = _open_zone(world, store_id)
+    UpdateZoneUsecase(world["service"], world["repo"], world["queries"], clock=lambda: LATER).execute(
+        admin=ADMIN, store_id=store_id, zone_id=zone.id, status=ZoneStatus.INACTIVE
+    )
+
+    revived = _open_zone(world, store_id)
+    assert revived.id != zone.id
+
+
+def test_없는_매장이면_매장_어휘로_거절한다(world):
+    """존 어휘를 빌려 쓰지 않는다 — 매장 부재는 매장 도메인의 실패다."""
+    with pytest.raises(AppException) as raised:
+        _open_zone(world, uuid4())
+    assert raised.value.error_code is StoreErrorCode.STORE_NOT_FOUND
+
+
+def test_이름_충돌이면_감사가_안_남는다(world, store_id, caplog):
+    """감사는 저장 성공 뒤다 — 거절된 요청이 "만들어졌다"로 남으면 감사가 거짓말이 된다."""
+    _open_zone(world, store_id)
+    caplog.clear()
+
+    with caplog.at_level("INFO"), pytest.raises(AppException):
+        _open_zone(world, store_id)
+    assert audit_records(caplog, "zone_created") == []
+
+
+# ---------------------------------------------------------------------------
+# 목록 · 상세
+# ---------------------------------------------------------------------------
+
+
+def test_목록이_배정_에어컨까지_함께_낸다(world, store_id):
+    zone = _open_zone(world, store_id)
+    for aircon_id in world["own_aircon_ids"]:
+        _assign(world, store_id, zone.id, aircon_id)
+
+    listed = ListZonesUsecase(world["queries"]).execute(store_id)
+
+    assert len(listed.items) == 1
+    assert [aircon.id for aircon in listed.items[0].aircons] == world["own_aircon_ids"]
+
+
+def test_존이_없는_매장은_빈_목록이다(world, store_id):
+    assert ListZonesUsecase(world["queries"]).execute(store_id).items == []
+
+
+def test_상세가_배정_0대인_존도_낸다(world, store_id):
+    zone = _open_zone(world, store_id)
+
+    detail = GetZoneDetailUsecase(world["queries"]).execute(store_id, zone.id)
+
+    assert detail.zone.id == zone.id
+    assert detail.aircons == []
+
+
+def test_없는_존_상세는_404다(world, store_id):
+    with pytest.raises(AppException) as raised:
+        GetZoneDetailUsecase(world["queries"]).execute(store_id, uuid4())
+    assert raised.value.error_code is ZoneErrorCode.ZONE_NOT_FOUND
+
+
+def test_남의_매장_존은_없는_것과_같다(world, store_id):
+    """경계를 넘어 보이면 그것만으로 남의 매장 존 id 의 실재가 새어 나간다."""
+    zone = _open_zone(world, store_id)
+
+    with pytest.raises(AppException) as raised:
+        GetZoneDetailUsecase(world["queries"]).execute(uuid4(), zone.id)
+    assert raised.value.error_code is ZoneErrorCode.ZONE_NOT_FOUND
+
+
+# ---------------------------------------------------------------------------
+# 수정
+# ---------------------------------------------------------------------------
+
+
+def _update(world, store_id, zone_id, **sent):
+    return UpdateZoneUsecase(world["service"], world["repo"], world["queries"], clock=lambda: LATER).execute(
+        admin=ADMIN, store_id=store_id, zone_id=zone_id, **sent
+    )
+
+
+def test_이름_수정이_수정시각을_움직인다(world, store_id):
+    zone = _open_zone(world, store_id)
+
+    result = _update(world, store_id, zone.id, name="컴퓨터존")
+
+    assert result.name == "컴퓨터존"
+    assert result.updated_at == LATER
+
+
+def test_안_보낸_키는_건드리지_않는다(world, store_id):
+    """`NOT_SENT` 표식이 남아 있으면 그 필드는 전이 자체가 안 일어난다."""
+    zone = _open_zone(world, store_id)
+
+    result = _update(world, store_id, zone.id, status=ZoneStatus.INACTIVE)
+
+    assert result.name == "라운지"
+    assert result.status is ZoneStatus.INACTIVE
+
+
+def test_수정이_바꾼_키를_감사로_남긴다(world, store_id, caplog):
+    zone = _open_zone(world, store_id)
+    caplog.clear()
+
+    with caplog.at_level("INFO"):
+        _update(world, store_id, zone.id, name="컴퓨터존", status=ZoneStatus.INACTIVE)
+
+    records = audit_records(caplog, "zone_updated")
+    assert len(records) == 1
+    assert records[0]._obs["payload"]["changed"] == ["name", "status"]
+
+
+def test_이름을_안_바꾼_PATCH_는_자기_자신과_충돌하지_않는다(world, store_id):
+    """부분 PATCH 가 안 바뀐 이름을 함께 싣는 것이 정상 사용이다."""
+    zone = _open_zone(world, store_id)
+
+    result = _update(world, store_id, zone.id, name="라운지")
+
+    assert result.name == "라운지"
+
+
+def test_다른_존이_쓰는_이름으로는_못_바꾼다(world, store_id):
+    _open_zone(world, store_id, "라운지")
+    other = _open_zone(world, store_id, "컴퓨터존")
+
+    with pytest.raises(AppException) as raised:
+        _update(world, store_id, other.id, name="라운지")
+    assert raised.value.error_code is ZoneErrorCode.ZONE_NAME_TAKEN
+
+
+def test_되살리기가_상태를_ACTIVE_로_돌린다(world, store_id):
+    zone = _open_zone(world, store_id)
+    _update(world, store_id, zone.id, status=ZoneStatus.INACTIVE)
+
+    result = _update(world, store_id, zone.id, status=ZoneStatus.ACTIVE)
+
+    assert result.status is ZoneStatus.ACTIVE
+
+
+def test_접힌_사이_그_이름이_남에게_갔으면_되살리기가_409다(world, store_id):
+    """부분 UNIQUE 가 `ACTIVE` 만 보므로 되살리는 순간 충돌이 되살아난다 —
+    선판정을 안 하면 저장 제약이 무번역 500 으로 거절한다."""
+    zone = _open_zone(world, store_id)
+    _update(world, store_id, zone.id, status=ZoneStatus.INACTIVE)
+    _open_zone(world, store_id, "라운지")
+
+    with pytest.raises(AppException) as raised:
+        _update(world, store_id, zone.id, status=ZoneStatus.ACTIVE)
+    assert raised.value.error_code is ZoneErrorCode.ZONE_NAME_TAKEN
+
+
+def test_문자열로_온_상태도_어휘로_접는다(world, store_id):
+    """라우터가 `model_dump()` 로 넘기면 맨 문자열일 수 있다 — 그때도 되살리기여야 한다."""
+    zone = _open_zone(world, store_id)
+    _update(world, store_id, zone.id, status=ZoneStatus.INACTIVE)
+
+    result = _update(world, store_id, zone.id, status="ACTIVE")
+
+    assert result.status is ZoneStatus.ACTIVE
+
+
+def test_없는_존_수정은_404다(world, store_id):
+    with pytest.raises(AppException) as raised:
+        _update(world, store_id, uuid4(), name="컴퓨터존")
+    assert raised.value.error_code is ZoneErrorCode.ZONE_NOT_FOUND
+
+
+# ---------------------------------------------------------------------------
+# 삭제
+# ---------------------------------------------------------------------------
+
+
+def test_삭제가_배정까지_풀고_감사를_남긴다(world, store_id, caplog):
+    zone = _open_zone(world, store_id)
+    for aircon_id in world["own_aircon_ids"]:
+        _assign(world, store_id, zone.id, aircon_id)
+    caplog.clear()
+
+    with caplog.at_level("INFO"):
+        DeleteZoneUsecase(world["repo"]).execute(admin=ADMIN, store_id=store_id, zone_id=zone.id)
+
+    assert ListZonesUsecase(world["queries"]).execute(store_id).items == []
+    assert [_zone_of(world, a) for a in world["own_aircon_ids"]] == [None, None]
+    assert len(audit_records(caplog, "zone_deleted")) == 1
+
+
+def test_없는_존_삭제는_404고_감사가_안_남는다(world, store_id, caplog):
+    with caplog.at_level("INFO"), pytest.raises(AppException) as raised:
+        DeleteZoneUsecase(world["repo"]).execute(admin=ADMIN, store_id=store_id, zone_id=uuid4())
+
+    assert raised.value.error_code is ZoneErrorCode.ZONE_NOT_FOUND
+    assert audit_records(caplog, "zone_deleted") == []
+
+
+# ---------------------------------------------------------------------------
+# 배정 · 해제 (한 대씩)
+# ---------------------------------------------------------------------------
+
+
+def test_배정이_에어컨_한_대를_존에_붙인다(world, store_id):
+    zone = _open_zone(world, store_id)
+    first, _ = world["own_aircon_ids"]
+
+    _assign(world, store_id, zone.id, first)
+
+    assert _zone_of(world, first) == zone.id
+
+
+def test_같은_배정을_두_번_보내도_같은_결과다(world, store_id):
+    """PUT 은 멱등이다 — 이미 그 존이면 엔티티 전이가 조용한 no-op 이다."""
+    zone = _open_zone(world, store_id)
+    first, _ = world["own_aircon_ids"]
+
+    _assign(world, store_id, zone.id, first)
+    _assign(world, store_id, zone.id, first)
+
+    assert _zone_of(world, first) == zone.id
+
+
+def test_다른_존에_있던_에어컨은_옮겨진다(world, store_id):
+    """1:N 이라 두 존에 동시에 속할 수 없다 — 붙이는 한 문장이 곧 이동이다."""
+    lounge = _open_zone(world, store_id, "라운지")
+    computer = _open_zone(world, store_id, "컴퓨터존")
+    first, _ = world["own_aircon_ids"]
+    _assign(world, store_id, lounge.id, first)
+
+    _assign(world, store_id, computer.id, first)
+
+    assert _zone_of(world, first) == computer.id
+    assert GetZoneDetailUsecase(world["queries"]).execute(store_id, lounge.id).aircons == []
+
+
+def test_배정이_에어컨_수정시각을_안_움직인다(world, store_id):
+    """배정이 바뀐 것은 그 에어컨의 프로필이 바뀐 것이 아니다(`Aircon.enter_zone`)."""
+    zone = _open_zone(world, store_id)
+    first, _ = world["own_aircon_ids"]
+    before = world["aircons"][first].updated_at
+
+    _assign(world, store_id, zone.id, first)
+
+    assert world["aircons"][first].updated_at == before
+
+
+def test_배정이_붙인_에어컨을_감사로_남긴다(world, store_id, caplog):
+    zone = _open_zone(world, store_id)
+    first, _ = world["own_aircon_ids"]
+    caplog.clear()
+
+    with caplog.at_level("INFO"):
+        _assign(world, store_id, zone.id, first)
+
+    records = audit_records(caplog, "zone_aircon_assigned")
+    assert len(records) == 1
+    assert records[0]._obs["payload"]["aircon_id"] == str(first)
+
+
+def test_남의_매장_에어컨은_400이고_저장이_안_된다(world, store_id, caplog):
+    """**이 판의 요점이다** — 거절이 저장 뒤가 아니라 저장 **전**에 나간다.
+
+    잠그는 SELECT 의 매장 술어가 0행이라 UPDATE 가 아예 발행되지 않는다
+    (`AirconRepository.update` 의 (1)). 그래서 4xx 를 받은 요청은 DB 를 안 바꿨다.
+    """
+    zone = _open_zone(world, store_id)
+    foreign = world["foreign_aircon_id"]
+    caplog.clear()
+
+    with caplog.at_level("INFO"), pytest.raises(AppException) as raised:
+        _assign(world, store_id, zone.id, foreign)
+
+    assert raised.value.error_code is ZoneErrorCode.ZONE_AIRCON_NOT_IN_STORE
+    # 거절 사유에 어느 에어컨인지가 실려야 사람이 다음 행동을 정할 수 있다.
+    assert str(foreign) in raised.value.message
+    assert _zone_of(world, foreign) is None, "400 인데 배정이 저장됐다"
+    assert audit_records(caplog, "zone_aircon_assigned") == []
+
+
+def test_없는_에어컨도_같은_400이다(world, store_id):
+    """가르면 남의 매장 에어컨 id 를 넣어 보는 것만으로 실재 여부가 샌다."""
+    zone = _open_zone(world, store_id)
+
+    with pytest.raises(AppException) as raised:
+        _assign(world, store_id, zone.id, uuid4())
+    assert raised.value.error_code is ZoneErrorCode.ZONE_AIRCON_NOT_IN_STORE
+
+
+def test_없는_존에_배정하면_404고_저장이_안_된다(world, store_id):
+    first, _ = world["own_aircon_ids"]
+
+    with pytest.raises(AppException) as raised:
+        _assign(world, store_id, uuid4(), first)
+
+    assert raised.value.error_code is ZoneErrorCode.ZONE_NOT_FOUND
+    assert _zone_of(world, first) is None, "존 판정이 저장 뒤에 있다"
+
+
+def test_해제가_한_대만_뗀다(world, store_id):
+    zone = _open_zone(world, store_id)
+    first, second = world["own_aircon_ids"]
+    _assign(world, store_id, zone.id, first)
+    _assign(world, store_id, zone.id, second)
+
+    _detach(world, store_id, zone.id, first)
+
+    assert _zone_of(world, first) is None
+    assert _zone_of(world, second) == zone.id
+
+
+def test_해제가_뗀_에어컨을_다른_이름으로_감사한다(world, store_id, caplog):
+    """`event` 로 걸러 해제가 배정으로 집계되면 안 된다."""
+    zone = _open_zone(world, store_id)
+    first, _ = world["own_aircon_ids"]
+    _assign(world, store_id, zone.id, first)
+    caplog.clear()
+
+    with caplog.at_level("INFO"):
+        _detach(world, store_id, zone.id, first)
+
+    records = audit_records(caplog, "zone_aircon_detached")
+    assert len(records) == 1
+    assert records[0]._obs["payload"]["aircon_id"] == str(first)
+    assert audit_records(caplog, "zone_aircon_assigned") == []
+
+
+def test_그_존에_없는_에어컨_해제는_404다(world, store_id):
+    """조용히 성공으로 삼키면 오타를 아무도 못 본다."""
+    zone = _open_zone(world, store_id)
+
+    with pytest.raises(AppException) as raised:
+        _detach(world, store_id, zone.id, world["own_aircon_ids"][0])
+    assert raised.value.error_code is ZoneErrorCode.ZONE_AIRCON_NOT_ASSIGNED
+
+
+def test_다른_존에_붙은_에어컨은_이_존에서_못_뗀다(world, store_id, caplog):
+    """판정이 **잠근 값**을 본다 — 붙어 있는 존이 다르면 거절이고 배정은 그대로다."""
+    lounge = _open_zone(world, store_id, "라운지")
+    computer = _open_zone(world, store_id, "컴퓨터존")
+    first, _ = world["own_aircon_ids"]
+    _assign(world, store_id, lounge.id, first)
+    caplog.clear()
+
+    with caplog.at_level("INFO"), pytest.raises(AppException) as raised:
+        _detach(world, store_id, computer.id, first)
+
+    assert raised.value.error_code is ZoneErrorCode.ZONE_AIRCON_NOT_ASSIGNED
+    assert _zone_of(world, first) == lounge.id, "거절인데 배정이 풀렸다"
+    assert audit_records(caplog, "zone_aircon_detached") == []
+
+
+def test_없는_존에서_해제해도_같은_404다(world, store_id):
+    """존 실재를 따로 묻지 않는다 — 없는 존을 가리키는 에어컨은 없다."""
+    first, _ = world["own_aircon_ids"]
+
+    with pytest.raises(AppException) as raised:
+        _detach(world, store_id, uuid4(), first)
+    assert raised.value.error_code is ZoneErrorCode.ZONE_AIRCON_NOT_ASSIGNED
+
+
+def test_남의_매장_에어컨_해제도_같은_404다(world, store_id):
+    """부재를 장비 어휘로 흘리면 응답 `code` 에 남의 도메인 이름이 실려 나간다."""
+    zone = _open_zone(world, store_id)
+
+    with pytest.raises(AppException) as raised:
+        _detach(world, store_id, zone.id, world["foreign_aircon_id"])
+    assert raised.value.error_code is ZoneErrorCode.ZONE_AIRCON_NOT_ASSIGNED
+
+
+# ---------------------------------------------------------------------------
+# 라우터 관통 — wire 가 못 보는 자리
+#
+# `tests/wire/` 는 유즈케이스를 stub 으로 갈아끼우고 그 stub 이 아무 인자나 받으므로,
+# 라우터가 세션을 안 넘기거나 DTO 키를 잘못 풀어도 그쪽은 초록으로 남는다.
+# ---------------------------------------------------------------------------
+
+
+def _wired_client(world):
+    app = FastAPI()
+    app.include_router(api_v1_router)
+    register_error_handlers(app)
+    app.state.container = SimpleNamespace(
+        create_zone_usecase=CreateZoneUsecase(world["service"], clock=lambda: NOW),
+        update_zone_usecase=UpdateZoneUsecase(
+            world["service"], world["repo"], world["queries"], clock=lambda: LATER
+        ),
+        delete_zone_usecase=DeleteZoneUsecase(world["repo"]),
+        assign_aircon_to_zone_usecase=AssignAirconToZoneUsecase(world["repo"], world["aircon_repo"]),
+        detach_aircon_from_zone_usecase=DetachAirconFromZoneUsecase(world["aircon_repo"]),
+    )
+    app.dependency_overrides[get_dashboard_admin_session] = lambda: ADMIN
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def test_라우터가_세션과_본문을_유즈케이스까지_넘긴다(world, store_id, caplog):
+    client = _wired_client(world)
+    base = f"/api/v1/dashboard/stores/{store_id}/zones"
+
+    with caplog.at_level("INFO"):
+        created = client.post(base, json={"name": "라운지"})
+        assert created.status_code == 200, created.text[:200]
+        zone_id = created.json()["data"]["id"]
+
+        patched = client.patch(f"{base}/{zone_id}", json={"status": "INACTIVE"})
+        assert patched.status_code == 200, patched.text[:200]
+        # PATCH 본문이 유즈케이스까지 제 뜻으로 도착했나 — 문자열 상태가 접기로 읽혀야 한다.
+        assert patched.json()["data"]["status"] == "INACTIVE"
+
+        # 경로 인자만으로 배정한다 — 본문이 없다(요청 DTO 자체가 없다).
+        first = world["own_aircon_ids"][0]
+        assigned = client.put(f"{base}/{zone_id}/aircons/{first}")
+        assert assigned.status_code == 200, assigned.text[:200]
+        assert _zone_of(world, first) == UUID(zone_id)
+
+        detached = client.delete(f"{base}/{zone_id}/aircons/{first}")
+        assert detached.status_code == 200, detached.text[:200]
+        assert _zone_of(world, first) is None
+
+        deleted = client.delete(f"{base}/{zone_id}")
+        assert deleted.status_code == 200, deleted.text[:200]
+
+    for event in (
+        "zone_created",
+        "zone_updated",
+        "zone_aircon_assigned",
+        "zone_aircon_detached",
+        "zone_deleted",
+    ):
+        records = audit_records(caplog, event)
+        assert records, f"라우트를 지났는데 {event} 감사가 안 남았다"
+        assert records[0]._obs["payload"]["member_id"] == ADMIN.member_id
+
+
+def test_라우터가_유즈케이스의_거절을_상태코드로_옮긴다(world, store_id):
+    """번역이 유즈케이스에 있어도 봉투는 핸들러가 만든다 — 그 경로가 실제로 이어지는가."""
+    client = _wired_client(world)
+    base = f"/api/v1/dashboard/stores/{store_id}/zones"
+    zone_id = client.post(base, json={"name": "라운지"}).json()["data"]["id"]
+
+    assert client.post(base, json={"name": "라운지"}).status_code == 409
+    assert client.delete(f"{base}/{uuid4()}").status_code == 404
+    assert client.put(f"{base}/{zone_id}/aircons/{world['foreign_aircon_id']}").status_code == 400
+    # 해제 쪽 거절도 같은 경로로 봉투가 된다 — 붙어 있지 않은 에어컨은 404 다.
+    assert client.delete(f"{base}/{zone_id}/aircons/{world['own_aircon_ids'][0]}").status_code == 404
+
+
+def test_빈_PATCH_는_채널이_앞에서_막는다(world, store_id):
+    """값 규칙은 유즈케이스가 아니라 DTO 가 진다 — 그 경계가 실제로 서 있는가."""
+    client = _wired_client(world)
+    base = f"/api/v1/dashboard/stores/{store_id}/zones"
+    zone_id = client.post(base, json={"name": "라운지"}).json()["data"]["id"]
+
+    assert client.patch(f"{base}/{zone_id}", json={}).status_code == 422
+    assert client.post(base, json={"name": "   "}).status_code == 422
+    assert client.post(base, json={"name": "라운지", "status": "ACTIVE"}).status_code == 422

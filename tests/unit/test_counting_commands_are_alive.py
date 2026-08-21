@@ -442,6 +442,10 @@ _COMMAND_CENSUS: dict[str, int] = {
     # 실측(정본 C 로 개명하지 않는 근거) · 그 반환 투영을 받는 자리 · U 슬롯 밖에서
     # `work_orders` 를 갱신하는 자리(통짜 UPDATE 의 안전 근거).
     "app/core/ports/repositories/work_order_repository.py": 5,
+    # 2026-08-14 존 포트가 들어오면서 같은 명령을 하나 더 들여왔다 — D 슬롯 재고를 산문에
+    # 안 적고 소스에서 다시 재는 그 명령이다(바로 위 aircon 포트와 같은 자리·같은 이유).
+    # 존은 이 레포에서 D 를 여는 두 번째 포트라, "몇 자리인지" 를 여기서도 세게 둔다.
+    "app/core/ports/repositories/zone_repository.py": 1,
     "app/core/ports/unit_of_work.py": 1,
 }
 

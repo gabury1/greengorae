@@ -7,7 +7,7 @@
   · 구현체 PostgresStoreQueries (outbound 어댑터) — 정본 구현(PostgresStoreRepository)과
     파일이 갈려 있다(import-linter 독립성 계약이 파일 단위라 서로 import 하지 않는다).
   · ListStoresUsecase / GetStoreDetailUsecase (대시보드 매장 목록·상세).
-  · GetMobileHomeUsecase (모바일 홈 현황·존별 스냅샷).
+  · GetMobileHomeUsecase (모바일 홈 현황·에어컨별 스냅샷).
   · app.core.ports.contracts.* (매장/대시보드 read model).
 
 여기 오는 기준은 반환 타입이 아니라 **메서드의 성격**이다 — 단일 엔티티(목록 포함)로
@@ -52,7 +52,7 @@ from app.core.ports.contracts.dashboard import StoreDetailView, StoreSummaryView
 from app.core.ports.contracts.store import (
     StoreSettingsView,
     StoreStatusSnapshotView,
-    StoreZoneSnapshotView,
+    StoreAirconSnapshotView,
 )
 
 
@@ -69,12 +69,12 @@ class StoreQueries(Protocol):
         표현하므로, 호출측이 자신의 도메인 에러로 번역한다(전부
         `StoreErrorCode.STORE_NOT_FOUND`).
 
-        호출자 셋(`AirconService.create` · `HubService.assign` ·
-        `CreateWorkOrderUsecase.execute`)의 목적은 하나다 — **FK 위반 500 대신 404 주기.**
-        그래서 이 슬롯은 `find(id) -> Store | None` 으로 대체되면 안 된다: 엔티티
-        재구성이 끼는 순간 그 셋이 재구성 실패(깨진 `schedule` JSONB 등)라는 새 실패
-        모드를 물려받는다. 자세한 근거는 `ports/repositories/store_repository.py` 모듈
-        docstring.
+        호출자 다섯(`AirconService.create` · `HubService.assign` · `ZoneService.create` ·
+        `CreateWorkOrderUsecase.execute` · `RevokeStoreInvitationUsecase.execute`)의 목적은
+        하나다 — **FK 위반 500 대신 404 주기.** 그래서 이 슬롯은
+        `find(id) -> Store | None` 으로 대체되면 안 된다: 엔티티 재구성이 끼는 순간 그
+        다섯이 재구성 실패(깨진 `schedule` JSONB 등)라는 새 실패 모드를 물려받는다. 자세한
+        근거는 `ports/repositories/store_repository.py` 모듈 docstring.
         """
         ...
 
@@ -130,8 +130,8 @@ class StoreQueries(Protocol):
         """
         ...
 
-    def list_store_zone_snapshots(self, store_id: str) -> list[StoreZoneSnapshotView]:
-        """TG-193: 매장 ACTIVE 에어컨별(zone) 최신 센서 스냅샷.
+    def list_store_aircon_snapshots(self, store_id: str) -> list[StoreAirconSnapshotView]:
+        """TG-193: 매장 ACTIVE 에어컨별 최신 센서 스냅샷.
 
         페어링된 SENSOR_NODE(nodes.aircon_id) 기준 — 리딩 없는 에어컨도 포함(latest_* None).
         매장이 없거나 ACTIVE 에어컨이 없으면 빈 리스트다.

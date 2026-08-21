@@ -2,8 +2,11 @@
 
 매장에 설치된 에어컨 유닛. 식별자로 추적되고 가동 상태가 전이하므로 엔티티다.
 
-**DTO 없이 응답으로 나간다** — `dashboard_router` 가 `AirconWithNodesView` 로 그대로
-싣는다. 필드를 더하는 것은 안전하지만 이름 변경·삭제는 API 파괴다(격자 §2).
+**응답으로 곧장 나가지는 않는다 — 사이에 DTO 가 있다.** 채널이 읽는 것은
+`AirconDetailResult`(등록·수정 응답)·`AirconWithNodesResult`(상세·목록)이고, 그 조립은
+`AirconDetailResult.of()` 가 **필드를 하나씩 골라 담는다.** 그래서 여기 필드를 더해도
+응답에는 안 나간다 — 실제로 이 판이 더한 `zone_id` 가 그 자리에 없다. 반대로 여기 있는
+필드의 이름 변경·삭제는 그 `of()` 를 함께 안 고치면 즉시 터진다(격자 §2).
 """
 
 from __future__ import annotations
@@ -57,6 +60,13 @@ class Aircon(BaseModel):
 
     id: UUID
     store_id: UUID
+    # 소속 존. 미배정이 `None` 이고 그것이 기본이다 — 존은 매장이 나중에 여는 개념이라
+    # 에어컨이 먼저 존재하고 배정이 뒤따른다(`aircons.zone_id` nullable, 20260814_0001).
+    #
+    # 관계가 **1:N** 이라 이 컬럼 하나가 배정의 전부다(관계 테이블이 없다) — 한 대를
+    # 붙이거나 떼는 것이 단일 UPDATE 한 문장이고, 그 전이는 아래 `enter_zone`/`leave_zone`
+    # 이 진다.
+    zone_id: Optional[UUID] = None
     name: str
     brand: str
     # `AirconProtocol` 이 아니라 `str` 이다 — 목록 밖 값(`TCL112AC123231312123`)이 실제로
@@ -314,6 +324,41 @@ class Aircon(BaseModel):
             return
         self.install_location = cleaned
         self.updated_at = now
+
+    # ── 소속 존 — 프로필 수정과 다른 축이다 ────────────────────────────────
+    #
+    # **이름에 `assign` 을 안 쓴다.** 이 레포에서 `assign` 은 **허브→매장 소속**을 뜻하고
+    # (`Hub.assign_to_store`), 같은 낱말을 다른 관계에 겹쳐 쓰면 어느 소속인지 이름만으로
+    # 못 읽는다. 창구 어휘(배정/해제)와 엔티티 어휘(들어간다/떠난다)가 갈리는 것은 그
+    # 때문이다 — 배정을 시키는 것은 존 창구고, 그때 움직이는 것은 이 에어컨의 소속이다.
+    #
+    # **둘 다 `now` 를 안 받고 `updated_at` 을 안 움직인다 — 결정이다.** 배정이 바뀐 것은
+    # 이 에어컨의 프로필이 바뀐 것이 아니다. 움직이면 "언제 바뀐 에어컨인가"가 흐려진다 —
+    # 마이그레이션 `20260814_0001` 이 이 칸을 채우면서 같은 근거로 같은 선택을 했다
+    # (그 파일이 "`aircons.updated_at` 은 안 건드린다" 를 명시한다). 인자를 안 받는 것이 그
+    # 결정을 시그니처에
+    # 새기는 자리다: 받아 두면 안 쓰는 인자가 되고, 다음 사람이 그것으로 시각을 찍는다.
+
+    def enter_zone(self, zone_id: UUID) -> None:
+        """이 에어컨을 존 하나에 배정한다.
+
+        관계가 1:N 이라 **다른 존에 있었으면 그 존을 떠난다** — 두 존에 동시에 속할 수
+        없고, 이 대입 하나가 곧 "떼고 붙이기" 다. 이미 그 존이면 조용한 no-op 이다.
+
+        존 실재·매장 경계는 여기서 묻지 않는다 — 인스턴스가 답할 수 없는 판정이라
+        창구(`AssignAirconToZoneUsecase`)와 저장소의 잠그는 술어가 함께 진다.
+        """
+        self.zone_id = zone_id
+
+    def leave_zone(self) -> None:
+        """소속 존을 비운다. 이미 미배정이면 조용한 no-op 이다.
+
+        **"그 존에 있었나"는 여기서 묻지 않는다.** 뗄 대상 존은 인자가 아니라 요청의 경로
+        자원이고, 그 일치 판정은 잠근 행을 보고 창구가 진다
+        (`DetachAirconFromZoneUsecase`) — 판정을 여기 넣으면 존 어휘(`ZoneErrorCode`)가
+        device 엔티티로 들어온다.
+        """
+        self.zone_id = None
 
     # ── 값 규칙 — 인스턴스가 없어도 물을 수 있다 ───────────────────────────
     #

@@ -59,7 +59,12 @@ from app.core.adapters.outbound.persistence.repositories.postgres_work_order_rep
 from app.core.adapters.outbound.persistence.repositories.postgres_refresh_token_repository import (
     PostgresRefreshTokenRepository,
 )
+from app.core.adapters.outbound.persistence.repositories.postgres_zone_repository import (
+    PostgresZoneRepository,
+)
+from app.core.adapters.outbound.persistence.queries.postgres_zone_queries import PostgresZoneQueries
 from app.core.domain.services.auth.session_token_service import SessionTokenService
+from app.core.domain.services.zone.zone_service import ZoneService
 from app.core.domain.services.membership.membership_grant_service import MembershipGrantService
 from app.core.domain.services.membership.store_invitation_issue_service import (
     StoreInvitationIssueService,
@@ -71,8 +76,8 @@ from app.core.adapters.outbound.persistence.repositories.postgres_member_reposit
 from app.core.adapters.outbound.persistence.repositories.postgres_admin_auth_repository import (
     PostgresAdminAuthRepository,
 )
-from app.core.adapters.outbound.persistence.queries.postgres_control_zone_queries import (
-    PostgresControlZoneQueries,
+from app.core.adapters.outbound.persistence.queries.postgres_control_aircon_queries import (
+    PostgresControlAirconQueries,
 )
 from app.core.adapters.outbound.persistence.repositories.postgres_feedback_repository import (
     PostgresFeedbackRepository,
@@ -156,6 +161,13 @@ from app.core.application import (
     UnassignHubUsecase,
     UnpairNodeFromAirconUsecase,
     UpdateAirconUsecase,
+    AssignAirconToZoneUsecase,
+    CreateZoneUsecase,
+    DeleteZoneUsecase,
+    DetachAirconFromZoneUsecase,
+    GetZoneDetailUsecase,
+    ListZonesUsecase,
+    UpdateZoneUsecase,
     UpdateDeviceUsecase,
     UpdateMembershipUsecase,
     UpdateMemberUsecase,
@@ -252,6 +264,13 @@ class AppContainer:
     pair_nodes_with_aircon_usecase: PairNodesWithAirconUsecase
     unpair_node_from_aircon_usecase: UnpairNodeFromAirconUsecase
     update_aircon_usecase: UpdateAirconUsecase
+    create_zone_usecase: CreateZoneUsecase
+    list_zones_usecase: ListZonesUsecase
+    get_zone_detail_usecase: GetZoneDetailUsecase
+    update_zone_usecase: UpdateZoneUsecase
+    delete_zone_usecase: DeleteZoneUsecase
+    assign_aircon_to_zone_usecase: AssignAirconToZoneUsecase
+    detach_aircon_from_zone_usecase: DetachAirconFromZoneUsecase
     list_hubs_usecase: ListHubsUsecase
     assign_hub_usecase: AssignHubUsecase
     get_hub_detail_usecase: GetHubDetailUsecase
@@ -370,7 +389,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     membership_queries = PostgresMembershipQueries(session_factory)
     session_queries = PostgresSessionQueries(session_factory)
     feedback_queries = PostgresFeedbackQueries(session_factory)
-    control_zone_queries = PostgresControlZoneQueries(session_factory)
+    control_aircon_queries = PostgresControlAirconQueries(session_factory)
     insights_queries = PostgresInsightsQueries(session_factory)
     feedback_repository = PostgresFeedbackRepository(session_factory)
     # `device_repo`(대장)를 함께 받는다 — `announce` 게이트가 배치 줄을 만들기 전에
@@ -383,6 +402,17 @@ def build_app_container(settings: Settings) -> AppContainer:
         telemetry_repository=telemetry_repository, device_assignment=device_assignment
     )
     aircon_service = AirconService(aircon_repo, device_queries, store_queries)
+    # 존(매장 안의 한 공간) 갈래. 정본과 조회가 파일 단위로 갈려 있다 — 같은 어댑터가 둘 다
+    # 만족하지 않는다(독립성 계약).
+    zone_repo = PostgresZoneRepository(session_factory)
+    zone_queries = PostgresZoneQueries(session_factory)
+    # 존의 저장소·도메인 서비스는 `AppContainer` 필드가 아니다 — 지역변수로만 살고
+    # 유즈케이스에 주입된 뒤 사라진다. (컨테이너가 도메인 서비스를 필드로 드는 자리도 있다 —
+    # `report_service` 는 MQTT 구독자가 유즈케이스 밖에서 직접 부르고(`subscriber.on_report`),
+    # `command_service` 는 `dependencies.get_command_service` 가 컨테이너에서 꺼내 쓴다. 존은
+    # 그 둘 중 어느 소비자도 없어 필드로 둘 이유가 없다.) 이 서비스를 받는 창구는 둘뿐이다
+    # (생성·수정) — 나머지는 포트를 직접 받는다(`ZoneService` 모듈 docstring).
+    zone_service = ZoneService(zone_repo, store_queries)
     node_service = NodeService(node_repo, aircon_repo, hub_repo)
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
     # `node_repo`·`unit_of_work` 는 해제(unassign)가 쓴다 — 소속 해제(hubs 1행)와
@@ -507,7 +537,9 @@ def build_app_container(settings: Settings) -> AppContainer:
             store_queries,
             insights_queries,
         ),
-        create_feedback_usecase=CreateFeedbackUsecase(feedback_repository),
+        # 존 저장소를 함께 받는다 — 앱이 실어 보낸 `zone_id` 가 이 매장 것인지 묻는 R
+        # 슬롯 하나만 쓴다(귀속을 저장하기 전의 경계 확인).
+        create_feedback_usecase=CreateFeedbackUsecase(feedback_repository, zone_repo),
         get_recent_events_usecase=GetRecentEventsUsecase(feedback_queries),
         get_mobile_settings_usecase=GetStoreSettingsUsecase(store_queries),
         update_mobile_business_hours_usecase=UpdateStoreBusinessHoursUsecase(store_repo),
@@ -571,6 +603,23 @@ def build_app_container(settings: Settings) -> AppContainer:
         delete_aircon_usecase=DeleteAirconUsecase(aircon_service),
         pair_nodes_with_aircon_usecase=PairNodesWithAirconUsecase(node_service),
         unpair_node_from_aircon_usecase=UnpairNodeFromAirconUsecase(node_service),
+        # 존 창구 일곱 — **받는 것이 창구마다 다르다.** 도메인 서비스는 판정이 있는 둘만
+        # 받는다(생성·수정. 둘 다 이름 충돌을 `is_name_taken` 으로 묻고, 생성은 매장 실재
+        # 확인까지 그 서비스에 있다) — 나머지 다섯은 얹을 판정이 없어 포트를 직접 받는다
+        # (`ZoneService` 모듈 docstring). 쓰기 둘만 시계를 받고(기본값 `utc_now`), 읽기 둘과
+        # 삭제·배정·해제는 시각을 안 쓴다 — 배정은 `aircons.updated_at` 을 일부러 안
+        # 움직인다(`Aircon.enter_zone`).
+        #
+        # 배정·해제가 `aircon_repo` 를 받는 것이 이 배선의 요점이다: `aircons` 의 배정을 쓰는
+        # 것은 그 테이블 정본의 일이라 존 저장소에는 배정 슬롯이 없다(존 저장소가 그 컬럼을
+        # 만지는 자리는 `delete` 의 참조 해제 하나뿐이다).
+        create_zone_usecase=CreateZoneUsecase(zone_service),
+        list_zones_usecase=ListZonesUsecase(zone_queries),
+        get_zone_detail_usecase=GetZoneDetailUsecase(zone_queries),
+        update_zone_usecase=UpdateZoneUsecase(zone_service, zone_repo, zone_queries),
+        delete_zone_usecase=DeleteZoneUsecase(zone_repo),
+        assign_aircon_to_zone_usecase=AssignAirconToZoneUsecase(zone_repo, aircon_repo),
+        detach_aircon_from_zone_usecase=DetachAirconFromZoneUsecase(aircon_repo),
         list_hubs_usecase=ListHubsUsecase(hub_service),
         assign_hub_usecase=AssignHubUsecase(hub_service),
         get_hub_detail_usecase=GetHubDetailUsecase(hub_service),
@@ -597,7 +646,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         get_store_schedule_usecase=GetStoreScheduleUsecase(store_queries),
         save_store_schedule_usecase=SaveStoreScheduleUsecase(store_repo),
         get_control_status_usecase=GetControlStatusUsecase(
-            zone_queries=control_zone_queries,
+            aircon_queries=control_aircon_queries,
         ),
         # 매장 생성과 소유자 초대 발급이 한 트랜잭션이라 초대 저장소·UoW·시크릿을 함께
         # 받는다. 시크릿은 단독 발급·소비 경로와 **같은 값**이어야 한다.

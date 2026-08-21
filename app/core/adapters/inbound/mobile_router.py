@@ -9,7 +9,8 @@
 NOTE **`response_model` 은 명세용이지 필터가 아니다.** `success()` 가 JSONResponse 를 직접
 돌려주므로 FastAPI 의 응답 검증을 타지 않는다 — 유스케이스가 돌려준 것이 **그대로** 나간다.
 그래서 밖으로 내보낼 모양을 좁히는 책임은 여기가 아니라 유스케이스의 Result 에 있다.
-아직 손으로 응답 DTO를 세우는 라우트가 넷 남아 있다(설정 계열) — 그쪽 판에서 Result 로 옮긴다.
+이 파일의 라우트는 전부 그 규율을 따른다 — 여섯 다 유스케이스 Result 를 그대로 `success()` 로
+흘리고, 라우터가 손으로 조립하는 응답 모양이 하나도 없다.
 """
 
 from typing import Optional
@@ -74,7 +75,8 @@ def create_mobile_feedback(
     session: MobileSession = Depends(get_current_session),
     usecase: CreateFeedbackUsecase = Depends(get_create_feedback_usecase),
 ):
-    return success(usecase.execute(session, request.type))
+    # zone_id 는 선택이다 — 앱이 안 실으면 None 이 그대로 내려가 존 없이 접수된다.
+    return success(usecase.execute(session, request.type, request.zone_id))
 
 
 @mobile_router.get("/recent-events", response_model=SuccessResponse[RecentEventsPageResult])

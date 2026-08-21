@@ -176,7 +176,7 @@ NOTE (b) 는 통과가 아니다. `aircons.created_at` 을 정렬 키로 읽는 
   · `postgres_device_queries.PostgresDeviceQueries.find_aircons_with_nodes` —
     `order_by(aircons.c.created_at)` **단독 키**. 전환 경계에서 skew 안에 생성된 두
     행의 순서가 뒤집힐 수 있다. 목록 표시 순서라 감수했다.
-  · `postgres_store_queries.PostgresStoreQueries.list_store_zone_snapshots` —
+  · `postgres_store_queries.PostgresStoreQueries.list_store_aircon_snapshots` —
     `order_by(name asc, created_at asc, id asc)`.
     `uq_aircons_store_id_name` 때문에 2번째 키까지 갈 일이 없다.
 
@@ -277,7 +277,7 @@ NOTE **`work_orders` 의 닫는 시각은 함정이 하나 더 있다.** `WorkOr
 
 | 컬럼 | 읽는 소비자 | 판정 |
 |---|---|---|
-| `aircons.created_at` / `updated_at` | `postgres_device_queries.find_aircons_with_nodes` 단독 정렬 키 · `postgres_store_queries.list_store_zone_snapshots` 3단 정렬(2번째 키) | (a) 통과 · (b) **정렬 단독**으로 감수 — 🔶 은수 판단 대기(§5-1) · (c) 는 **운영 범주 안에서만** 통과하고 dev 전용 쓰기가 DB 시계다(§5-1) |
+| `aircons.created_at` / `updated_at` | `postgres_device_queries.find_aircons_with_nodes` 단독 정렬 키 · `postgres_store_queries.list_store_aircon_snapshots` 3단 정렬(2번째 키) | (a) 통과 · (b) **정렬 단독**으로 감수 — 🔶 은수 판단 대기(§5-1) · (c) 는 **운영 범주 안에서만** 통과하고 dev 전용 쓰기가 DB 시계다(§5-1) |
 | `members.created_at` / `updated_at` | wire `dto/dashboard_response.DashboardMemberResponse` → 스냅샷 `dashboard_get_user.json`·`dashboard_list_users.json` · 정렬 `postgres_member_queries.list_members` `created_at.desc(), id.desc()` + `limit` | (a)(b) 통과 · (c) 는 **운영 범주 안에서만** 통과 — dev 전용(`dev_seed`)과 비-Python(`scripts/seed-live.sh`, **라이브 DB**)이 DB 시계로 찍는다(§5-2) |
 | `refresh_tokens.created_at` / `revoked_at` | **읽는 코드를 찾지 못했다.** `revoked_at` 은 값이 아니라 **존재만** 소비된다 — `RefreshToken.is_revoked()`(→ `logout_usecase`·`refresh_token_usecase`)와 부분 유니크 `uq_refresh_tokens_active_member` 의 `WHERE revoked_at is null`. `created_at` 은 wire 에도 정렬에도 안 실린다 | (a)(b)(c) 통과. (c) 가 서는 근거는 **`revoked_at` 을 SQL 로 찍는 자리가 없다**는 것이다 — 폐기가 엔티티 전이(`RefreshToken.revoke` / `.revoke_for_rotation`)로 올라가 정본 U 슬롯을 탄다. 쓰기 목록은 래칫 `_TIMESTAMP_WRITERS["refresh_tokens"]` |
 | `control_policies.updated_at` | **읽는 소비자를 찾지 못했다** — 아래 문단이 세는 명령과 근거다 | (a)(b) 통과(소비자 0) · (c) 는 **운영 범주 안에서도 안 통과** — 아래 문단 |
@@ -292,7 +292,8 @@ NOTE **`work_orders` 의 닫는 시각은 함정이 하나 더 있다.** `WorkOr
 
   (b) **정렬 키·커서·시간창 비교 어디에도 안 쓰인다.** 위 명령이 뱉는 줄에서
       `control_policies` 를 읽는 조회는 `postgres_store_queries` 안에 모여 있고
-      (`get_settings` 의 온도범위 조인 · `get_store_detail` 의 상세 조립 · 존 스냅샷),
+      (`get_settings` 의 온도범위 조인 · `get_store_detail` 의 상세 조립 ·
+      `get_store_status_snapshot` 의 현황 집계),
       그 `select()` 는 `updated_at` 을 **뽑지 않는다**. 정렬은
       `sensor_readings.measured_at` 등 다른 테이블 컬럼으로 한다. wire DTO 에도 없다 —
       `hubs`/`nodes` 가 (c) 로 막힌 이유(DTO 없이 wire 직행)가 여기엔 없다.

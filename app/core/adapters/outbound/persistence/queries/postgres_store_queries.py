@@ -56,7 +56,7 @@ from app.core.ports.contracts.store import (
     BusinessHoursView,
     StoreSettingsView,
     StoreStatusSnapshotView,
-    StoreZoneSnapshotView,
+    StoreAirconSnapshotView,
 )
 from app.core.ports.queries.store_queries import StoreQueries
 
@@ -118,8 +118,8 @@ class PostgresStoreQueries(StoreQueries):
         """
         # 엔티티 컬럼 대신 literal(1)을 select — 존재 판정에 행 내용이 필요 없다.
         # 이 슬롯이 `find(id) -> Store | None` 이 되면 안 되는 이유는 포트
-        # (`store_queries.exists` docstring)에 있다: 호출자 셋의 목적이 "FK 500 대신 404"
-        # 라, 엔티티 재구성이 끼는 순간 그 셋이 재구성 실패라는 새 실패 모드를 얻는다.
+        # (`store_queries.exists` docstring)에 있다: 호출자 다섯의 목적이 "FK 500 대신 404"
+        # 라, 엔티티 재구성이 끼는 순간 그 다섯이 재구성 실패라는 새 실패 모드를 얻는다.
         stores = StoreRow.__table__
         with read_tx(self.session_factory) as session:
             row = session.execute(
@@ -816,15 +816,15 @@ class PostgresStoreQueries(StoreQueries):
             ac_count=int(row["ac_count"] or 0),
         )
 
-    def list_store_zone_snapshots(self, store_id: str) -> list[StoreZoneSnapshotView]:
-        """TG-193: 매장 ACTIVE 에어컨별(zone) 최신 센서 스냅샷.
+    def list_store_aircon_snapshots(self, store_id: str) -> list[StoreAirconSnapshotView]:
+        """TG-193: 매장 ACTIVE 에어컨별 최신 센서 스냅샷.
 
-        zone 귀속은 nodes.aircon_id 페어링 기준(SENSOR_NODE) — 언페어 노드(aircon_id null)의
+        에어컨 귀속은 nodes.aircon_id 페어링 기준(SENSOR_NODE) — 언페어 노드(aircon_id null)의
         리딩은 제외된다(매장 대표 sensor_status의 허브 귀속(B-a)과 의도된 차이).
         중복 SENSOR_NODE(OFFLINE 교체 등)가 있어도 LATERAL limit 1로 최신 리딩 1개만 잡는다.
         리딩 없는 에어컨도 포함(latest_* None). 정렬은 이름 → 생성순으로 일관되게.
         """
-        # 분류(M-2): aircons·sensor_readings·nodes 조회 — zone(에어컨)별 최신 센서
+        # 분류(M-2): aircons·sensor_readings·nodes 조회 — 에어컨별 최신 센서
         # 스냅샷을 만드는 읽기 투영이다(쓰기 0). LATERAL은 작업 C-1이 `.lateral()`로
         # 재작성했다(아래 latest 서브쿼리).
         aircons = AirconRow.__table__
@@ -857,7 +857,7 @@ class PostgresStoreQueries(StoreQueries):
             rows = session.execute(stmt).mappings().all()
 
         return [
-            StoreZoneSnapshotView(
+            StoreAirconSnapshotView(
                 aircon_id=row["aircon_id"],
                 aircon_name=row["aircon_name"],
                 latest_temperature_c=_float_or_none(row["latest_temperature_c"]),

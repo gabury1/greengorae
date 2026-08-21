@@ -57,12 +57,16 @@ class PostgresFeedbackRepository(FeedbackRepository):
                         id=feedback.id,
                         store_id=feedback.store_id,
                         member_id=feedback.member_id,
+                        # 못 정한 존은 None 이 그대로 NULL 로 들어간다 — 여기서 판정하지
+                        # 않는다(그 존이 이 매장 것인지는 유즈케이스가 앞에서 봤다).
+                        zone_id=feedback.zone_id,
                         feedback_type=feedback.feedback_type,
                     )
                     .returning(
                         comfort_feedback.c.id,
                         comfort_feedback.c.store_id,
                         comfort_feedback.c.member_id,
+                        comfort_feedback.c.zone_id,
                         comfort_feedback.c.feedback_type,
                         comfort_feedback.c.created_at,
                     )
@@ -75,6 +79,7 @@ class PostgresFeedbackRepository(FeedbackRepository):
             id=row["id"],
             store_id=row["store_id"],
             member_id=row["member_id"],
+            zone_id=row["zone_id"],
             feedback_type=row["feedback_type"],
             created_at=row["created_at"],
         )

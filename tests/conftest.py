@@ -17,6 +17,8 @@ from app.core.ports.repositories.aircon_repository import AirconRepository
 from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.node_repository import NodeRepository
+from app.core.ports.repositories.zone_repository import ZoneRepository
+from app.core.domain.models.zone.zone import Zone
 from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.repositories.store_scope import ANY_STORE, UNSET, AnyStore, Unset
 from app.core.ports.contracts.command import Command, CommandEnvelope
@@ -484,6 +486,91 @@ class FakeDeviceLedgerRepository(DeviceRepository):
 
 
 # ---------------------------------------------------------------------------
+# FakeZoneRepository
+# ---------------------------------------------------------------------------
+
+
+class FakeZoneRepository(ZoneRepository):
+    """존(`zones`) 정본 포트의 대역.
+
+    NOTE **`Protocol` 은 명시 상속해도 미구현 슬롯을 abstract 로 안 잡는다**(실측). 포트에
+    슬롯이 늘면 이 클래스는 **조용히 통과**하고, 그것을 실제로 부르는 테스트가 나올 때
+    `AttributeError` 로 늦게 터진다. 그래서 다섯 슬롯을 **손으로 다 세운다** — 도메인 서비스
+    (`ZoneService`)가 쓰는 것은 `create`·`find_all` 둘뿐이지만, 쓰는 것만 세우면 그 사실이
+    이 파일 어디에도 안 남는다(나머지 셋은 창구가 직접 부른다). 슬롯이 다 서 있는지는
+    `isinstance(…, ZoneRepository)` 로 잰다
+    (`tests/unit/test_zone_repository_contract.py`).
+
+    **부재를 예외가 아니라 값으로 말한다** — 실 어댑터와 같다. 그것이 한시적이라서가 아니라
+    부재를 어휘로 옮기는 자리가 한 층 위(창구)라서다(포트 docstring). 그 선택이 뒤집혀
+    실물이 예외로 접히는 날, 이 대역도 같은 판에서 함께 접혀야 한다.
+
+    상태는 `zone_id → Zone` 하나뿐이다. **배정을 따로 안 든다** — 실물이 `aircons.zone_id`
+    하나로 배정을 표현하므로 이 대역도 에어컨 dict 를 **공유해서 읽고 쓴다**
+    (`FakeDeviceRepository.aircons` 와 같은 객체다. `FakeHubRepository`·`FakeNodeRepository`
+    가 같은 모양이다). 두 벌로 들면 배정이 한쪽만 움직여 테스트가 실물과 다른 세상을 본다 —
+    붙이고 떼는 것은 `AirconRepository.update` 를 타므로 그쪽이 정본이고, 여기서 그 dict 를
+    읽는 것은 `delete` 의 배정 해제 하나다.
+    """
+
+    def __init__(self, aircons: Optional[dict[UUID, Aircon]] = None):
+        self.zones: dict[UUID, Zone] = {}
+        # 에어컨 대역과 **공유하는** dict. 안 주면 빈 것으로 서므로 존만 쓰는 테스트는
+        # 그대로 돌고, 배정을 보는 테스트는 `FakeDeviceRepository.aircons` 를 꽂는다.
+        self.aircons: dict[UUID, Aircon] = {} if aircons is None else aircons
+
+    # -- C --
+
+    def create(self, zone: Zone) -> Zone:
+        self.zones[zone.id] = zone
+        return zone
+
+    # -- R --
+
+    def find(self, *, store_id: UUID, zone_id: UUID, for_update: bool = False) -> Optional[Zone]:
+        # `for_update` 는 dict 대역에 잠글 것이 없어 무시한다 — 받는 것 자체가 계약이다.
+        zone = self.zones.get(zone_id)
+        if zone is None or zone.store_id != store_id:
+            return None
+        return zone
+
+    def find_all(self, *, store_id: UUID) -> list[Zone]:
+        # 실물과 같은 정렬(생성순). 접힌 존도 포함한다.
+        return sorted(
+            (zone for zone in self.zones.values() if zone.store_id == store_id),
+            key=lambda zone: zone.created_at,
+        )
+
+    # -- U --
+
+    def update(self, *, store_id: UUID, zone_id: UUID, mutate: Callable[[Zone], None]) -> Optional[Zone]:
+        zone = self.find(store_id=store_id, zone_id=zone_id)
+        if zone is None:
+            return None
+        # 사본에 콜백을 먹이고 성공했을 때만 저장한다 — 콜백이 예외를 내면 실 어댑터는
+        # 트랜잭션이 롤백돼 저장소가 안 더러워진다.
+        draft = zone.model_copy(deep=True)
+        mutate(draft)
+        self.zones[zone_id] = draft
+        return draft
+
+    # -- D --
+
+    def delete(self, *, store_id: UUID, zone_id: UUID) -> bool:
+        if self.find(store_id=store_id, zone_id=zone_id) is None:
+            return False
+        # 실물과 같은 순서 — 배정을 먼저 풀고 행을 지운다(FK 의존 순서). 엔티티 메서드를
+        # 실제로 먹인다: 대입을 손으로 흉내내면 그 전이가 사라져도 여기가 안 빨개진다.
+        for aircon_id, aircon in list(self.aircons.items()):
+            if aircon.zone_id == zone_id:
+                released = aircon.model_copy(deep=True)
+                released.leave_zone()
+                self.aircons[aircon_id] = released
+        del self.zones[zone_id]
+        return True
+
+
+# ---------------------------------------------------------------------------
 # FakeUnitOfWork
 # ---------------------------------------------------------------------------
 
@@ -641,6 +728,16 @@ def fake_node_repo(fake_repo) -> FakeNodeRepository:
 @pytest.fixture
 def fake_store_queries() -> FakeStoreQueries:
     return FakeStoreQueries()
+
+
+@pytest.fixture
+def fake_zone_repo(fake_repo) -> FakeZoneRepository:
+    """Zone 정본 포트 fake — 배정을 보는 쪽이라 `fake_repo` 와 **같은 aircons dict 를 공유**한다.
+
+    실물의 배정도 `aircons.zone_id` 한 칸이라 두 대역이 그 한 칸을 함께 본다
+    (`fake_hub_repo`·`fake_node_repo` 와 같은 모양).
+    """
+    return FakeZoneRepository(fake_repo.aircons)
 
 
 @pytest.fixture

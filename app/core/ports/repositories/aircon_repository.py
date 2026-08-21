@@ -7,6 +7,14 @@
 `PostgresAirconRepository`(outbound) 가 진다.
 
 - 여는 슬롯은 create · find · update · delete 넷이다.
+- **존 배정도 이 U 슬롯을 지난다.** 존↔에어컨은 1:N 이고 그 관계는 `aircons.zone_id` 컬럼
+  하나라, 붙이고 떼는 것이 이 슬롯의 통짜 UPDATE 한 문장이다 — **존 저장소에는 배정 슬롯이
+  없다**(호출자는 `AssignAirconToZoneUsecase`·`DetachAirconFromZoneUsecase`, 전이는
+  `Aircon.enter_zone`/`leave_zone`). 문장이 하나면 그 자체로 원자적이라 존 쪽에 원자
+  슬롯을 둘 이유가 없고, 두면 그 저장소가 남의 테이블을 쓰기 경로로 만지게 된다.
+  **예외는 `ZoneRepository.delete` 하나다** — 존이 사라질 때 그 슬롯이 이 컬럼을 NULL 로
+  되돌린다. FK 가 NO ACTION 이라 해제와 행 삭제를 가르면 그 사이가 깨져서이고, 배정을
+  정하는 것이 아니라 사라진 부모를 가리키는 참조를 푸는 것이다(그 슬롯 docstring).
 - **`find_by`/`find_all` 은 비워 둔다.** `uq_aircons_store_id_name` 은 진짜 자연키지만
   부르는 코드가 없고, 목록 조회는 `DeviceQueries` 로 갈렸다. 점유자 없는 슬롯은 다음
   사람이 집어드는 함정이라 선언하지 않는다 — 그 자리를 재는 래칫은

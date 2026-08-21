@@ -1,6 +1,6 @@
 """대시보드(관리자) HTTP 인바운드 어댑터 (/dashboard/*).
 
-목적: 관리자 콘솔이 쓰는 회원·매장·에어컨·허브·노드·설치작업·스케줄·제어 상태
+목적: 관리자 콘솔이 쓰는 회원·매장·존·에어컨·허브·노드·설치작업·스케줄·제어 상태
 API 를 받아 해당 유스케이스 호출로 번역한다.
 핵심 책임: 라우팅·요청 파싱·경로 파라미터 형식 검증만 담당한다. 유스케이스가
 낸 Result 를 응답 모양으로 선언해 통과시키며, 업무 판정은 하나도 지지 않는다.
@@ -52,6 +52,11 @@ from app.common.dependencies import (
     get_retire_device_usecase,
     get_update_device_usecase,
     get_assign_hub_usecase,
+    get_assign_aircon_to_zone_usecase,
+    get_create_zone_usecase,
+    get_delete_zone_usecase,
+    get_detach_aircon_from_zone_usecase,
+    get_list_zones_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
     get_suspend_dashboard_member_usecase,
@@ -61,7 +66,9 @@ from app.common.dependencies import (
     get_update_aircon_usecase,
     get_update_dashboard_membership_usecase,
     get_update_dashboard_member_usecase,
+    get_update_zone_usecase,
     get_work_order_detail_usecase,
+    get_zone_detail_usecase,
 )
 from app.core.application.device.device.list_devices_usecase import DeviceListResult
 from app.core.application.device.device.update_device_usecase import DeviceUpdatedResult
@@ -82,9 +89,11 @@ from app.core.adapters.inbound.dto.dashboard_request import (
     AssignHubRequest,
     StoreScheduleRequest,
     TransferStoreOwnerRequest,
+    CreateZoneRequest,
     UpdateAirconRequest,
     UpdateDashboardMembershipRequest,
     UpdateDashboardMemberRequest,
+    UpdateZoneRequest,
 )
 
 # Result 는 배럴로 재수출하지 않는다 — 그 usecase 곁의 라우터만 응답 모양으로 쓴다.
@@ -144,6 +153,13 @@ from app.core.application import (
     UpdateAirconUsecase,
     UpdateMembershipUsecase,
     UpdateMemberUsecase,
+    AssignAirconToZoneUsecase,
+    CreateZoneUsecase,
+    DeleteZoneUsecase,
+    DetachAirconFromZoneUsecase,
+    GetZoneDetailUsecase,
+    ListZonesUsecase,
+    UpdateZoneUsecase,
 )
 from app.core.application.member.result.member_detail_result import MemberDetailResult
 from app.core.application.member.list_members_usecase import MemberListResult
@@ -550,6 +566,104 @@ def unpair_node(
     usecase: UnpairNodeFromAirconUsecase = Depends(get_unpair_node_from_aircon_usecase),
 ):
     usecase.execute(admin=admin, node_id=node_id, aircon_id=aircon_id)
+    return success()
+
+
+# --- 존 관리 ---
+#
+# 앞 다섯은 `/stores/{store_id}/aircons` 와 동형이다. 뒤 둘이 닮은 것은 노드 페어링 둘 중
+# `unpair_node` 쪽뿐이다 — 뒤 둘도 그것처럼 **한 대씩** 다루고 본문 없이 경로 인자만 받는다.
+# 반대편 `pair_nodes` 는 본문(`PairNodesRequest.nodes`)으로 목록을 한 번에 받아 모양이 다르다.
+#
+# 에어컨 갈래와 갈리는 자리 둘: **부재 판정을 라우터가 지지 않는다** — 존 유즈케이스는 없는
+# 존을 스스로 404 로 접는다(근거는 `application/zone/get_zone_detail_usecase.py` 모듈
+# docstring). 그리고 삭제 응답이 빈 봉투다 — `delete_aircon` 은 `{"unpaired_nodes": n}` 을
+# 싣는데 존 D 슬롯은 그 수를 안 돌려준다(`ZoneRepository.delete` docstring).
+
+
+@dashboard_router.get("/stores/{store_id}/zones")
+def list_zones(
+    store_id: UUID,
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: ListZonesUsecase = Depends(get_list_zones_usecase),
+):
+    return success(usecase.execute(store_id))
+
+
+@dashboard_router.post("/stores/{store_id}/zones")
+def create_zone(
+    store_id: UUID,
+    req: CreateZoneRequest,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: CreateZoneUsecase = Depends(get_create_zone_usecase),
+):
+    return success(usecase.execute(admin=admin, store_id=store_id, name=req.name))
+
+
+@dashboard_router.get("/stores/{store_id}/zones/{zone_id}")
+def get_zone_detail(
+    store_id: UUID,
+    zone_id: UUID,
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: GetZoneDetailUsecase = Depends(get_zone_detail_usecase),
+):
+    return success(usecase.execute(store_id, zone_id))
+
+
+@dashboard_router.patch("/stores/{store_id}/zones/{zone_id}")
+def update_zone(
+    store_id: UUID,
+    zone_id: UUID,
+    req: UpdateZoneRequest,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: UpdateZoneUsecase = Depends(get_update_zone_usecase),
+):
+    # `exclude_unset` 이라 **안 보낸 키는 아예 없다** — 유스케이스 기본값(`NOT_SENT`)이
+    # 그대로 남아 "안 보냄" 이 된다.
+    return success(
+        usecase.execute(
+            admin=admin,
+            store_id=store_id,
+            zone_id=zone_id,
+            **req.model_dump(exclude_unset=True),
+        )
+    )
+
+
+@dashboard_router.delete("/stores/{store_id}/zones/{zone_id}")
+def delete_zone(
+    store_id: UUID,
+    zone_id: UUID,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: DeleteZoneUsecase = Depends(get_delete_zone_usecase),
+):
+    usecase.execute(admin=admin, store_id=store_id, zone_id=zone_id)
+    return success()
+
+
+# 배정은 **한 대씩** 다룬다 — 존↔에어컨이 1:N 이라 붙이고 떼는 것이 각각 UPDATE 한
+# 문장이다. 그래서 본문이 없고 경로 인자만 있다(요청 DTO 자체가 없다).
+@dashboard_router.put("/stores/{store_id}/zones/{zone_id}/aircons/{aircon_id}")
+def assign_zone_aircon(
+    store_id: UUID,
+    zone_id: UUID,
+    aircon_id: UUID,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: AssignAirconToZoneUsecase = Depends(get_assign_aircon_to_zone_usecase),
+):
+    usecase.execute(admin=admin, store_id=store_id, zone_id=zone_id, aircon_id=aircon_id)
+    return success()
+
+
+@dashboard_router.delete("/stores/{store_id}/zones/{zone_id}/aircons/{aircon_id}")
+def detach_zone_aircon(
+    store_id: UUID,
+    zone_id: UUID,
+    aircon_id: UUID,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: DetachAirconFromZoneUsecase = Depends(get_detach_aircon_from_zone_usecase),
+):
+    usecase.execute(admin=admin, store_id=store_id, zone_id=zone_id, aircon_id=aircon_id)
     return success()
 
 

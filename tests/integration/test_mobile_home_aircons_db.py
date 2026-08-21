@@ -1,10 +1,10 @@
-"""TG-193 — 모바일 Home 에어컨별(zone) 온도 배열.
+"""TG-193 — 모바일 Home 에어컨별 온도 배열.
 
 제품 결정(v1):
-- zone 귀속은 nodes.aircon_id 페어링 기준(SENSOR_NODE) — 언페어 노드(aircon_id null)의
-  리딩은 zones에서 제외된다. 단, 매장 대표 sensor_status는 허브 경로(B-a) 귀속이라
+- 에어컨 귀속은 nodes.aircon_id 페어링 기준(SENSOR_NODE) — 언페어 노드(aircon_id null)의
+  리딩은 aircons에서 제외된다. 단, 매장 대표 sensor_status는 허브 경로(B-a) 귀속이라
   언페어 노드 리딩이 계속 잡힐 수 있다 — 의도된 차이.
-- zone comfort는 매장 대표 정책(target range)으로 계산, automation_status는 매장 대표 값 공유.
+- 에어컨 comfort는 매장 대표 정책(target range)으로 계산, automation_status는 매장 대표 값 공유.
 
 로컬 Postgres(compose)가 떠 있을 때만 실행 — 없으면 skip.
 가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
@@ -197,30 +197,30 @@ def _build_client() -> TestClient:
     return TestClient(app)
 
 
-def test_mobile_home_returns_zones_per_aircon(engine):
-    """GET /mobile/home — 에어컨별 zone 배열: 이름·최신 온도, 리딩 없는 zone은 comfort 'unknown'."""
+def test_mobile_home_returns_a_tile_per_aircon(engine):
+    """GET /mobile/home — 에어컨별 배열: 이름·최신 온도, 리딩 없는 에어컨은 comfort 'unknown'."""
     _insert_reading(engine, NODE_1_ID, temperature=25.5, minutes_ago=2)
 
     response = _build_client().get("/api/v1/mobile/home")
 
     assert response.status_code == 200
-    zones = response.json()["data"]["zones"]
-    assert [(z["name"], z["temperature_c"]) for z in zones] == [
+    aircons = response.json()["data"]["aircons"]
+    assert [(a["name"], a["temperature_c"]) for a in aircons] == [
         ("1층 홀", 25.5),
         ("2층 창가", None),
     ]
-    assert zones[0]["id"] == str(AIRCON_1_ID)
-    assert zones[0]["comfort_status"] == "comfortable"
-    assert zones[0]["humidity_percent"] == 50.0
-    assert zones[0]["last_sensor_seen_at"] is not None
-    assert zones[1]["comfort_status"] == "unknown"
-    assert zones[1]["last_sensor_seen_at"] is None
+    assert aircons[0]["id"] == str(AIRCON_1_ID)
+    assert aircons[0]["comfort_status"] == "comfortable"
+    assert aircons[0]["humidity_percent"] == 50.0
+    assert aircons[0]["last_sensor_seen_at"] is not None
+    assert aircons[1]["comfort_status"] == "unknown"
+    assert aircons[1]["last_sensor_seen_at"] is None
 
 
-def test_mobile_home_headline_uses_zone_reading_not_newer_unpaired(engine):
-    """TG-193 #1: 언페어 노드 리딩이 더 신선해도 헤드라인 온도는 zone(에어컨-페어링)에서 온다.
+def test_mobile_home_headline_uses_paired_reading_not_newer_unpaired(engine):
+    """TG-193 #1: 언페어 노드 리딩이 더 신선해도 헤드라인 온도는 에어컨(노드 페어링)에서 온다.
 
-    미페어 센서가 화면 대표 온도를 끌고 가서 zone 타일과 어긋나는 것을 막는다.
+    미페어 센서가 화면 대표 온도를 끌고 가서 에어컨 타일과 어긋나는 것을 막는다.
     단 freshness/last_seen 은 hub-path라 '센서가 살아있다'는 신호는 언페어 리딩으로도 유지된다.
     """
     _insert_reading(engine, NODE_1_ID, temperature=25.5, minutes_ago=5)
@@ -233,15 +233,15 @@ def test_mobile_home_headline_uses_zone_reading_not_newer_unpaired(engine):
 
     data = _build_client().get("/api/v1/mobile/home").json()["data"]
 
-    assert [z["temperature_c"] for z in data["zones"]] == [25.5, None]  # 언페어는 zones에 없음
-    # 헤드라인은 최신 언페어 99.9가 아니라 최신 zone 25.5
+    assert [a["temperature_c"] for a in data["aircons"]] == [25.5, None]  # 언페어는 목록에 없음
+    # 헤드라인은 최신 언페어 99.9가 아니라 최신 에어컨 25.5
     assert data["sensor_status"]["temperature_c"] == 25.5
     # freshness는 hub-path(언페어 포함 최신)라 fresh 유지
     assert data["freshness"]["status"] == "fresh"
 
 
-def test_mobile_home_zone_uses_latest_reading_across_duplicate_nodes(engine):
-    """같은 에어컨에 (OFFLINE 교체 등으로) SENSOR_NODE가 중복돼도 zone 온도는 최신 리딩 1개."""
+def test_mobile_home_aircon_uses_latest_reading_across_duplicate_nodes(engine):
+    """같은 에어컨에 (OFFLINE 교체 등으로) SENSOR_NODE가 중복돼도 에어컨 온도는 최신 리딩 1개."""
     duplicate_node_id = uuid4()
     with engine.begin() as conn:
         seed_devices(conn, (f"93:{str(duplicate_node_id)[-8:]}", "SENSOR_NODE"))
@@ -264,24 +264,24 @@ def test_mobile_home_zone_uses_latest_reading_across_duplicate_nodes(engine):
 
     data = _build_client().get("/api/v1/mobile/home").json()["data"]
 
-    zone_1 = next(z for z in data["zones"] if z["id"] == str(AIRCON_1_ID))
-    assert zone_1["temperature_c"] == 26.5
+    aircon_1 = next(a for a in data["aircons"] if a["id"] == str(AIRCON_1_ID))
+    assert aircon_1["temperature_c"] == 26.5
 
 
-def test_mobile_home_zone_hides_stale_reading(engine):
-    """마지막 수신이 10분 이상 지난 zone은 온도/습도 null(`--`) + comfort 'unknown'.
+def test_mobile_home_aircon_hides_stale_reading(engine):
+    """마지막 수신이 10분 이상 지난 에어컨은 온도/습도 null(`--`) + comfort 'unknown'.
 
-    끊긴 에어컨의 과거 리딩이 현재 온도로 위장되는 것을 막는다. 전 zone이 stale이면
+    끊긴 에어컨의 과거 리딩이 현재 온도로 위장되는 것을 막는다. 에어컨이 전부 stale이면
     헤드라인(sensor_status)도 null. last_sensor_seen_at은 사실이므로 그대로 노출.
     """
     _insert_reading(engine, NODE_1_ID, temperature=21.3, minutes_ago=30)
 
     data = _build_client().get("/api/v1/mobile/home").json()["data"]
 
-    zone_1 = next(z for z in data["zones"] if z["id"] == str(AIRCON_1_ID))
-    assert zone_1["temperature_c"] is None
-    assert zone_1["humidity_percent"] is None
-    assert zone_1["comfort_status"] == "unknown"
-    assert zone_1["last_sensor_seen_at"] is not None
+    aircon_1 = next(a for a in data["aircons"] if a["id"] == str(AIRCON_1_ID))
+    assert aircon_1["temperature_c"] is None
+    assert aircon_1["humidity_percent"] is None
+    assert aircon_1["comfort_status"] == "unknown"
+    assert aircon_1["last_sensor_seen_at"] is not None
     assert data["sensor_status"]["temperature_c"] is None
     assert data["comfort"]["status"] == "unknown"

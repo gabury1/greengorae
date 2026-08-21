@@ -33,6 +33,7 @@ from app.core.domain.models.member.enums.membership_status import MembershipStat
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.member import Email
 from app.core.domain.models.store.values.schedule import StoreSchedule
+from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 
 
 class CreateStoreRequest(BaseModel):
@@ -449,3 +450,65 @@ class TransferStoreOwnerRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     member_id: UUID
+
+
+# --- 존(매장 안의 한 공간) ---
+#
+# 길이 상한의 정본이 여기다 — 에어컨과 갈리는 자리라 근거를 적는다. `Zone` 엔티티에는
+# `LENGTH_LIMITS` 가 없고(값 규칙을 걸면 그 거절을 말할 자리가 엔티티 안에 필요해진다),
+# 저장 컬럼도 `text` 라 DB 도 안 막는다. 그래서 지금 이 상한을 지는 것은 채널뿐이다
+# (`Zone.rename` docstring 이 그 사실을 적어 뒀다). 100 인 근거는 에어컨 이름과 같은 값을
+# 쓴 것이다 — 같은 화면에서 사람이 치는 같은 종류의 이름이라 다르게 둘 이유가 없다.
+# 엔티티가 이 규칙을 가져가는 날 이 상수는 그쪽을 가리키게 바뀐다.
+_ZONE_NAME_MAX_LENGTH = 100
+
+
+def _clean_zone_name(v: Any) -> Any:
+    """존 이름을 다듬고 비어 있으면 거절한다 — 생성·수정이 **같은 자리**를 쓴다.
+
+    한쪽만 다듬으면 같은 이름이 만드는 경로에 따라 다른 글자로 저장돼 중복 판정이 갈린다
+    (`Zone.provision`·`Zone.rename` 이 엔티티 쪽에서 같은 이유로 같은 규칙을 쓴다 — 다만
+    저쪽은 공유 헬퍼가 아니라 각자 `name.strip()` 을 인라인으로 든다).
+    제어 문자를 막는 것은 이름이 409 detail 과 감사 로그에 그대로 실려 나가기 때문이다.
+    """
+    if not isinstance(v, str):
+        return v
+    v = v.strip()
+    if v == "":
+        raise ValueError("name은 공백일 수 없습니다.")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in v):
+        raise ValueError("name에 제어 문자를 사용할 수 없습니다.")
+    return v
+
+
+class CreateZoneRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(max_length=_ZONE_NAME_MAX_LENGTH)
+
+    _normalize_name = field_validator("name", mode="before")(_clean_zone_name)
+
+
+class UpdateZoneRequest(BaseModel):
+    """존 부분 수정 — 고칠 수 있는 것은 이름과 상태 둘이다.
+
+    둘 다 비울 수 없다. 라우터가 `model_dump(exclude_unset=True)` 로 넘기므로 **안 보낸 키는
+    아예 사라지고**, 유즈케이스의 `NOT_SENT` 기본값이 그대로 남아 "안 보냄" 이 된다.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Optional[str] = Field(default=None, max_length=_ZONE_NAME_MAX_LENGTH)
+    # 어휘를 그대로 받는다 — 문자열로 받으면 목록 밖 값이 유즈케이스까지 내려간다.
+    status: Optional[ZoneStatus] = None
+
+    _normalize_name = field_validator("name", mode="before")(_clean_zone_name)
+
+    @model_validator(mode="after")
+    def _validate_partial(self) -> "UpdateZoneRequest":
+        if not self.model_fields_set:
+            raise ValueError("수정할 필드가 최소 하나 있어야 합니다.")
+        for field in ("name", "status"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field}은(는) 비울 수 없습니다.")
+        return self

@@ -1,7 +1,7 @@
-"""ports · View — 매장 단위 조회 투영 모음(설정·현황 스냅샷·존 스냅샷·최근 이벤트).
+"""ports · View — 매장 단위 조회 투영 모음(설정·현황 스냅샷·에어컨 스냅샷·최근 이벤트).
 
 매장 리포지토리 포트가 돌려주는 조회 결과의 형태를 규정한다. 매장 설정, 정책·최신
-센서·절감 지표를 조인한 현황 한 줄, 에어컨(zone)별 최신 센서, 피드백·명령을 한 형태로
+센서·절감 지표를 조인한 현황 한 줄, 에어컨별 최신 센서, 피드백·명령을 한 형태로
 합친 최근 이벤트 원천이 여기 산다. 조인 결과를 담기만 하고 도메인 불변식은 강제하지
 않는다(validator 0).
 
@@ -93,8 +93,8 @@ class StoreStatusSnapshotView(BaseModel):
     ac_count: int = 0
 
 
-class StoreZoneSnapshotView(BaseModel):
-    """TG-193: 에어컨(zone)별 최신 센서 스냅샷. 리딩 없는 에어컨은 latest_* None."""
+class StoreAirconSnapshotView(BaseModel):
+    """TG-193: 에어컨별 최신 센서 스냅샷. 리딩 없는 에어컨은 latest_* None."""
 
     aircon_id: str
     aircon_name: str

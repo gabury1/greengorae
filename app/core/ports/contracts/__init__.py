@@ -35,7 +35,7 @@ from app.core.ports.contracts.store import (
     RecentEventSourceView,
     StoreSettingsView,
     StoreStatusSnapshotView,
-    StoreZoneSnapshotView,
+    StoreAirconSnapshotView,
 )
 from app.core.ports.contracts.work_order import (
     WorkOrderDetailView,
@@ -65,7 +65,7 @@ __all__ = [
     "StoreSettingsView",
     "StoreStatusSnapshotView",
     "StoreSummaryView",
-    "StoreZoneSnapshotView",
+    "StoreAirconSnapshotView",
     "WorkOrderDetailView",
     "WorkOrderDeviceView",
     "WorkOrderSummaryView",
