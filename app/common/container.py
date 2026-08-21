@@ -65,7 +65,15 @@ from app.core.adapters.outbound.persistence.repositories.postgres_zone_repositor
 from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_repository import (
     PostgresZoneScheduleRepository,
 )
+from app.core.adapters.outbound.persistence.repositories.postgres_zone_operation_mode_repository import (
+    PostgresZoneOperationModeRepository,
+)
 from app.core.adapters.outbound.persistence.queries.postgres_zone_queries import PostgresZoneQueries
+from app.core.adapters.outbound.persistence.queries.postgres_zone_mode_queries import (
+    PostgresZoneModeQueries,
+)
+from app.core.ports.queries.zone_mode_queries import ZoneModeQueries
+from app.core.ports.repositories.zone_operation_mode_repository import ZoneOperationModeRepository
 from app.core.domain.services.auth.session_token_service import SessionTokenService
 from app.core.domain.services.zone.zone_service import ZoneService
 from app.core.domain.services.membership.membership_grant_service import MembershipGrantService
@@ -278,6 +286,12 @@ class AppContainer:
     detach_aircon_from_zone_usecase: DetachAirconFromZoneUsecase
     get_zone_schedule_usecase: GetZoneScheduleUsecase
     save_zone_schedule_usecase: SaveZoneScheduleUsecase
+    # 선언 타입이 포트다 — 구체(`PostgresZoneOperationModeRepository` ·
+    # `PostgresZoneModeQueries`)를 꽂는 것은 build 함수의 일이고, 꺼내 쓰는 쪽은 계약만 본다.
+    # 모드 갈래는 아직 유즈케이스가 없어 시간표 둘처럼 지역변수로 접히지 않는다 — 배선이
+    # 살아 있다는 것을 여기서 말한다.
+    zone_operation_mode_repository: ZoneOperationModeRepository
+    zone_mode_queries: ZoneModeQueries
     list_hubs_usecase: ListHubsUsecase
     assign_hub_usecase: AssignHubUsecase
     get_hub_detail_usecase: GetHubDetailUsecase
@@ -424,6 +438,11 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 부딪힌다(그 포트 docstring). 존 저장소와 같이 지역변수로만 산다 — 창구가 유즈케이스를
     # 지나므로 컨테이너 밖에서 이 포트를 꺼내 쓰는 자리가 없다.
     zone_schedule_repo = PostgresZoneScheduleRepository(session_factory)
+    # 운영 모드(자동/수동 지시)도 별도 포트다. 시간표와 갈리는 근거는 표가 다르다는 것이다 —
+    # 저쪽은 벽시계 좌표를 통째로 갈아 끼우고, 이쪽은 절대 시각으로 지시를 쌓는다.
+    # 정본과 조회가 파일 단위로 갈려 있다(독립성 계약) — 존 갈래와 같은 모양이다.
+    zone_operation_mode_repo = PostgresZoneOperationModeRepository(session_factory)
+    zone_mode_queries = PostgresZoneModeQueries(session_factory)
     node_service = NodeService(node_repo, aircon_repo, hub_repo)
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
     # `node_repo`·`unit_of_work` 는 해제(unassign)가 쓴다 — 소속 해제(hubs 1행)와
@@ -635,6 +654,8 @@ def build_app_container(settings: Settings) -> AppContainer:
         # 빈 목록이라, 존 실재를 먼저 묻는 것이 그 둘을 가르는 유일한 자리다(C3).
         get_zone_schedule_usecase=GetZoneScheduleUsecase(zone_repo, zone_schedule_repo),
         save_zone_schedule_usecase=SaveZoneScheduleUsecase(zone_repo, zone_schedule_repo),
+        zone_operation_mode_repository=zone_operation_mode_repo,
+        zone_mode_queries=zone_mode_queries,
         list_hubs_usecase=ListHubsUsecase(hub_service),
         assign_hub_usecase=AssignHubUsecase(hub_service),
         get_hub_detail_usecase=GetHubDetailUsecase(hub_service),

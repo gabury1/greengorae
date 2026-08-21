@@ -168,6 +168,8 @@ modules = [
     "app.core.adapters.outbound.persistence.repositories.postgres_telemetry_repository",
     "app.core.adapters.outbound.persistence.queries.postgres_work_order_queries",
     "app.core.adapters.outbound.persistence.repositories.postgres_work_order_repository",
+    "app.core.adapters.outbound.persistence.queries.postgres_zone_mode_queries",
+    "app.core.adapters.outbound.persistence.repositories.postgres_zone_operation_mode_repository",
     "app.core.adapters.outbound.persistence.queries.postgres_zone_queries",
     "app.core.adapters.outbound.persistence.repositories.postgres_zone_repository",
     "app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_repository",
@@ -196,6 +198,8 @@ ignore_imports = [
     "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_zone_repository",
     "app.common.container -> app.core.adapters.outbound.persistence.queries.postgres_zone_queries",
     "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.repositories.postgres_zone_operation_mode_repository",
+    "app.common.container -> app.core.adapters.outbound.persistence.queries.postgres_zone_mode_queries",
 ]
 
 [tool.ruff.format]

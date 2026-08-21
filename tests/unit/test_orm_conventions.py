@@ -1861,7 +1861,13 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # `aircons` 정본(`AirconRepository.update`, 이미 이 재고에 있다)의 UPDATE 한 문장으로 간다.
 # 2026-08-21: 41 → 45. 존 시간표가 네 자리를 들여왔다 — 포트 둘(`find_all`·`replace_all`)과
 # 그 어댑터 둘. 넷 다 `store_id` 가 맨 앞이다.
-_EXPECTED_BOUNDARY_SLOTS = 45
+# 2026-08-21: 45 → 46. 존 모드 조회 구현(`postgres_zone_mode_queries.find_modes_by_store`)이
+# 한 자리를 들여왔다 — **짝 없이 혼자다.** 그 포트는 `ports/queries/` 라 스캔 밖이기
+# 때문이고, 위 NOTE 가 말하는 비대칭의 두 번째 점유자다(첫째는
+# `PostgresFeedbackQueries.list_recent_event_sources`). 모드 갈래의 정본 포트·어댑터
+# (`ZoneOperationModeRepository`·그 구현)는 경계 인자가 없어 여기 안 걸린다 — 존 소유
+# 확인을 창구가 지는 형태이고(`FeedbackRepository` 선례), 그 근거는 그 포트 docstring 에 있다.
+_EXPECTED_BOUNDARY_SLOTS = 46
 
 
 def test_the_boundary_argument_comes_first() -> None:

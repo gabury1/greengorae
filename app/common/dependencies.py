@@ -104,6 +104,8 @@ from app.core.application.device import (
     SetProtocolUsecase,
 )
 from app.core.ports.external.dashboard_auth import DashboardSession
+from app.core.ports.queries.zone_mode_queries import ZoneModeQueries
+from app.core.ports.repositories.zone_operation_mode_repository import ZoneOperationModeRepository
 from app.core.domain.services import CommandService
 
 
@@ -404,6 +406,33 @@ def get_zone_schedule_usecase(request: Request) -> GetZoneScheduleUsecase:
 
 def get_save_zone_schedule_usecase(request: Request) -> SaveZoneScheduleUsecase:
     return get_container(request).save_zone_schedule_usecase
+
+
+def get_zone_operation_mode_repository(request: Request) -> ZoneOperationModeRepository:
+    """존 운영 모드 저장 포트 — 반환 타입이 **포트**다.
+
+    구체(`PostgresZoneOperationModeRepository`)를 여기서 부르지 않는다. 이 파일의 규율이
+    *"outbound 어댑터 구현을 직접 import 하지 않는다"* 이고, 그것을 지키는 방법이
+    컨테이너 경유다.
+
+    NOTE **오늘 이 provider 를 거는 라우트가 없다.** 모드 전환 창구가 아직 안 섰고, 그것이
+    설 때 이 표면을 탄다 — 라우터가 `app.state` 를 직접 만지지 않게 하려면 그 자리가
+    여기여야 한다.
+    """
+    return get_container(request).zone_operation_mode_repository
+
+
+def get_zone_mode_queries(request: Request) -> ZoneModeQueries:
+    """존별 현재 모드 조회 포트 — 반환 타입이 **포트**다.
+
+    정본(`get_zone_operation_mode_repository`)과 갈려 있다. 지시 하나를 주고받는 자리와
+    존 N개를 한 번에 내는 자리가 다르기 때문이고, 그 갈림은 구현 파일에서도 유지된다
+    (독립성 계약).
+
+    NOTE 위와 같다 — 오늘 이 provider 를 거는 라우트가 없다. 존 목록 창구에 모드 배지가
+    붙는 날 그 자리가 이 표면을 탄다.
+    """
+    return get_container(request).zone_mode_queries
 
 
 def get_list_hubs_usecase(request: Request) -> ListHubsUsecase:
