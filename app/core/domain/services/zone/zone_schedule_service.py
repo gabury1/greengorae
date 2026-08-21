@@ -51,7 +51,7 @@ def resolve_setpoint(
     Returns:
         설정 온도. 끈 상태(앞선 전환점이 없거나 그 값이 끄기)면 None.
     """
-    switch = _last_switch_at_or_before(schedules, iso_weekday, at)
+    switch = run_of(schedules, iso_weekday, at)
     return switch.setpoint_c if switch is not None else None
 
 
@@ -63,9 +63,10 @@ def run_of(
     """그 시각을 지배하는 **전환점 자체** — 그 요일에서 `at` 보다 앞선(같은 시각 포함) 마지막 것.
 
     전환점 하나가 곧 다음 전환점까지의 구간이므로, 여기서 내는 것이 *"지금 도는 run"* 이다.
-    `resolve_setpoint` 와 술어가 같고 내는 것만 다르다 — 저쪽은 **값**, 여기는 **좌표를 포함한
-    전환점 전부**다. 값만으로는 그것이 어느 좌표의 것인지 못 짚어서, 그 run 을 고쳐야 하는
-    자리(피드백이 미는 구간 · 확장이 빼야 하는 지금 구간)가 답을 못 쓴다.
+    **탐색의 본체가 여기다.** `resolve_setpoint` 는 이 결과에서 값만 꺼내는 좁히기다 —
+    술어가 같아서 둘로 갈라 두면 한쪽만 고칠 위험이 생긴다. 값만으로는 그것이 어느 좌표의
+    것인지 못 짚어서, 그 run 을 고쳐야 하는 자리(피드백이 미는 구간 · 확장이 빼야 하는 지금
+    구간)가 답을 못 쓴다.
 
     **앞선 전환점이 없으면 None** 이고 그것은 *"각 요일은 00:00 에 꺼진 상태로 시작한다"* 는
     규칙이다. `None` 과 *"찾았는데 그 값이 끄기(`setpoint_c is None`)"* 는 서로 다른 사실이라
@@ -78,7 +79,8 @@ def run_of(
     Returns:
         지금 구간을 여는 전환점. 앞선 것이 아예 없으면 None.
     """
-    return _last_switch_at_or_before(schedules, iso_weekday, at)
+    earlier = [s for s in schedules if s.iso_weekday == iso_weekday and s.at <= at]
+    return max(earlier, key=lambda s: s.at, default=None)
 
 
 def next_switch(
@@ -129,13 +131,3 @@ def validate_no_conflict(schedules: list[ZoneSchedule]) -> None:
     if duplicates:
         listed = ", ".join(f"{weekday}요일 {at.isoformat()}" for weekday, at in sorted(duplicates))
         raise ValueError(f"같은 시각에 전환점이 둘 이상입니다: {listed}")
-
-
-def _last_switch_at_or_before(
-    schedules: list[ZoneSchedule],
-    iso_weekday: int,
-    at: time,
-) -> ZoneSchedule | None:
-    """그 요일에서 `at` 보다 앞선(같은 시각 포함) 마지막 전환점."""
-    earlier = [s for s in schedules if s.iso_weekday == iso_weekday and s.at <= at]
-    return max(earlier, key=lambda s: s.at, default=None)
