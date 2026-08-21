@@ -20,10 +20,7 @@ NOTE **일일 상한(*"오늘은 이미 한 번 누르셨어요"*)은 여기 없
 - **주입받을 포트가 없어 모듈 함수로 둔다.** 포트를 받아야 하면 생성자가 필요해 클래스가 된다
   (`ZoneService`·`HubService`). ⚠️ 포트는 상태가 아니라 협력자다 — 도메인 서비스가 포트를
   받아 조회·저장을 하는 것은 정상이고, 금지되는 것은 **포트 말고 호출 간에 남는 값**이다
-  (`zone_schedule_service`·`zone_mode_service`·`membership_rules_service` 가 같은 문장을
-  적어 뒀다).
-- **저장소를 안 만지고 시계를 안 부른다.** 이미 로드된 값과 `now` 를 받기만 한다 — 그래야
-  가드를 DB 없이 재고, 부르는 경로가 여럿이어도 판정이 한 벌로 남는다.
+  (규약의 정본은 부품 문서 `1-domain-Service.md`).
 - 실패는 `ValueError` 다 — `AppException` 을 던지지 않는다(근거의 정본은
   `domain/models/zone/schedule.py` 모듈 docstring). 하드리밋은 409, 쿨다운은 429 로 옮겨지는데
   그 번역은 채널 어휘를 아는 유즈케이스 몫이다.
