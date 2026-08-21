@@ -1867,7 +1867,16 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # `PostgresFeedbackQueries.list_recent_event_sources`). 모드 갈래의 정본 포트·어댑터
 # (`ZoneOperationModeRepository`·그 구현)는 경계 인자가 없어 여기 안 걸린다 — 존 소유
 # 확인을 창구가 지는 형태이고(`FeedbackRepository` 선례), 그 근거는 그 포트 docstring 에 있다.
-_EXPECTED_BOUNDARY_SLOTS = 46
+# 2026-08-21: 46 → 49. 시간표 변경 이력이 세 자리를 들여왔다 — 정본의 `find_by_group`
+# (포트·어댑터 둘)과 조회 구현(`postgres_zone_schedule_change_queries.list_changes`) 하나다.
+# 같은 포트의 `record`·`find_latest_group` 은 **경계 인자가 없어 여기 안 걸린다.** 셋을 한
+# 잣대로 안 맞춘 것이 그 포트의 결정이고 근거는 그 docstring 에 있다 — `find_by_group` 은
+# 클라이언트가 준 묶음 id 하나가 유일한 손잡이라 경계가 빠지면 남의 매장 이력을 되돌리는
+# 길이 열리고, `find_latest_group` 의 손잡이는 `zone_id` 라 존 소유 확인을 창구가 진다
+# (형제 포트 `ZoneOperationModeRepository` 와 같은 자리). 조회 구현은 짝 없이 혼자다 —
+# 그 포트가 `ports/queries/` 라 스캔 밖이기 때문이고, 위 NOTE 가 말하는 비대칭의 세 번째
+# 점유자다.
+_EXPECTED_BOUNDARY_SLOTS = 49
 
 
 def test_the_boundary_argument_comes_first() -> None:
@@ -2120,6 +2129,19 @@ _ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
 #   · `tests/integration/test_postgres_zone_schedule_repository_db.py` — 실 DB 왕복.
 # NOTE 이것도 래칫이 아니다. `zone_schedules` 에 컬럼이 하나 늘 때 `replace_all` 이 그것을
 # 적어야 하는지는 **사람이 판단**해야 한다.
+#
+# **`postgres_zone_schedule_change_repository.record` 도 셋 어디에도 없다.** 못 올리는
+# 이유가 위 `replace_all` 과 같다 — 묶음 하나를 문장 하나로 내는 다건 INSERT 라
+# `.values([{...}, {...}])` 이고, 세 등록부의 독법(`_sole_values_call_keys` 가 AST 의
+# `keywords` 를 읽는다)으로는 키가 0개다. 그리고 등식 자체도 안 맞는다 — `created_at` 을
+# 일부러 안 싣는다(`server_default now()` 로 한 묶음의 행이 같은 시각을 갖게 한다. 그
+# 성질 위에 "마지막 묶음" 판정과 추적 목록의 정렬이 선다).
+# 그래서 그 `.values()` 는 등록부가 아니라 **계약 테스트가** 잰다:
+#   · `tests/unit/test_zone_schedule_change_repository_contract.py` — 묶음이 INSERT
+#     하나로 나간다는 것, `created_at` 이 그 문장에 없다는 것, 빈 목록이 문장을 안 낸다는 것.
+#   · `tests/integration/test_postgres_zone_schedule_change_repository_db.py` — 실 DB 왕복.
+# NOTE 이것도 래칫이 아니다. `zone_schedule_changes` 에 컬럼이 하나 늘 때 `record` 가
+# 그것을 적어야 하는지는 **사람이 판단**해야 한다.
 
 _ATOMIC_CREATE_IDS = [f"{stem}.{method}" for stem, method, _table, _db_owned in _ATOMIC_CREATE_SLOTS]
 

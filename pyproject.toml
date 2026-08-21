@@ -172,6 +172,8 @@ modules = [
     "app.core.adapters.outbound.persistence.repositories.postgres_zone_operation_mode_repository",
     "app.core.adapters.outbound.persistence.queries.postgres_zone_queries",
     "app.core.adapters.outbound.persistence.repositories.postgres_zone_repository",
+    "app.core.adapters.outbound.persistence.queries.postgres_zone_schedule_change_queries",
+    "app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_change_repository",
     "app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_repository",
 ]
 # 조립기 경로는 설계상 정상 배선(라우터→dependencies→container→모든 어댑터) — 조립기가

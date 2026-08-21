@@ -1,8 +1,9 @@
 """ports · View — 존 하나로는 답할 수 없는 조회 투영들.
 
-둘이 산다. `ZoneWithAirconsView` 는 존 + 배정 에어컨이고, `ZoneWithModeView` 는 존 +
-*"지금 무슨 모드로 도나"* 다. 한 파일에 두는 근거는 축이 같아서다 — 둘 다 `zones` 를
-주어로 삼고 다른 표를 얹은 투영이라, 존의 조회 어휘를 찾는 사람이 한 곳만 보면 된다.
+셋이 산다. `ZoneWithAirconsView` 는 존 + 배정 에어컨, `ZoneWithModeView` 는 존 +
+*"지금 무슨 모드로 도나"*, `ZoneScheduleChangeView` 는 *"그 존의 시간표를 누가 언제 어떻게
+고쳤나"* 다. 한 파일에 두는 근거는 축이 같아서다 — 셋 다 존을 주어나 좌표로 삼고 다른 표를
+얹은 투영이라, 존의 조회 어휘를 찾는 사람이 한 곳만 보면 된다.
 
 ## 존과 그 존에 배정된 에어컨
 
@@ -16,7 +17,7 @@
   `aircons` 는 빈 리스트일 수 있다.
 """
 
-from datetime import datetime
+from datetime import datetime, time
 from typing import Optional
 from uuid import UUID
 
@@ -24,6 +25,8 @@ from pydantic import BaseModel
 
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
+from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
+from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
 from app.core.domain.models.zone.zone import Zone
 
 
@@ -70,3 +73,46 @@ class ZoneWithModeView(BaseModel):
     # 지시가 있을 수 있고(*"내일 아침부터 수동"*) 그때도 이 칸이 찬다. 무엇을 그릴지는
     # 화면이 정한다 — 여기서 모드를 보고 접으면 그 판정이 투영 안에 숨는다.
     until: Optional[datetime] = None
+
+
+class ZoneScheduleChangeView(BaseModel):
+    """이력 한 줄 + 그 존의 이름 + 누른 사람의 이름 — 운영자 추적 목록 한 줄이 이 모양이다.
+
+    *"홀 · 월 07:00 · 23 → 24℃ · 더워요 · 김사장"*. `ZoneScheduleChange` 엔티티를 통째로
+    싣지 않고 필요한 칸만 옮긴다 — 엔티티를 실으면 이름 둘이 그 옆에 붙어 *"어디까지가
+    저장된 값이고 어디부터가 조인해 온 값인가"* 가 흐려진다(`ZoneWithModeView` 와 같은
+    자리·같은 근거).
+
+    **이름 둘 다 비어 있을 수 있다.** 존이 지워지면 귀속이 풀려 `zone_id` 와 `zone_name` 이
+    함께 `None` 이고, 이관·시스템이 만든 행에는 누른 사람이 없다. 그때도 목록에서 빼지
+    않는다 — 빼면 *"존을 지웠더니 그 존을 고친 기록이 통째로 사라졌다"* 가 되어 이력을
+    남긴 이유가 무너진다.
+
+    **`kind` 와 `after_c` 를 함께 읽어야 뜻이 선다.** `after_c` 가 비어 있는 것은 *"끄기로
+    바꿨다"*(`UPDATED`)일 수도 *"전환점을 지웠다"*(`DELETED`)일 수도 있고, 전환점 모델에서
+    둘은 다른 사건이다 — 끄기는 그 시각에 끄고, 삭제는 앞선 값이 그 구간을 이어 간다.
+    """
+
+    id: UUID
+    # 되돌리기 묶음. 화면이 *"이 셋은 한 번에 무른다"* 를 묶어 그리는 축이고, 되돌리기
+    # 창구가 받는 경로 인자가 이 값이다.
+    group_id: UUID
+
+    # 존이 지워지면 둘 다 비고, 매장 귀속만 남는다.
+    zone_id: Optional[UUID] = None
+    zone_name: Optional[str] = None
+
+    # 바뀐 전환점의 좌표. 시간표 화면과 같은 어휘라 사람이 대조할 수 있다.
+    iso_weekday: int  # 1=월 … 7=일
+    at: time
+
+    kind: ScheduleChangeKind
+    # 끄기가 `None` 이다 — 위 docstring 의 `kind` 와 짝지어 읽는다.
+    before_c: Optional[int] = None
+    after_c: Optional[int] = None
+    cause: ScheduleChangeCause
+
+    # 누른 사람. 이관·시스템이 만든 행에는 둘 다 없다.
+    actor_member_id: Optional[UUID] = None
+    actor_name: Optional[str] = None
+    created_at: datetime

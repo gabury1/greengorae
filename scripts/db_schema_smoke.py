@@ -131,6 +131,10 @@ ALLOWED_NON_NO_ACTION_FKS = {
     "fk_work_order_devices_hub_id_hubs",
     "fk_work_order_devices_node_id_nodes",
     "fk_work_order_devices_work_order_id",
+    # 이력이 매장을 가리키는 FK(20260821_0003). 매장이 이 표의 소유자라, 매장이 사라진
+    # 이력은 어느 매장 것인지 말할 수 없는 행이 된다 — 남겨 둘 값이 아니다. 같은 표의
+    # 존·회원 FK 는 NO ACTION 이라 여기 없다(존 삭제는 슬롯이 귀속을 먼저 푼다).
+    "fk_zone_schedule_changes_store_id_stores",
 }
 
 EXPECTED_EXACT_COLUMNS = {
