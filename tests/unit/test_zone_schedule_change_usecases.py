@@ -7,12 +7,13 @@
 **여기서 안 재는 것**: 되짚기 셋의 규칙(`test_zone_schedule_change_service.py`), 발행
 SQL·락 순서(`test_zone_schedule_change_repository_contract.py`), 응답 바이트(`tests/wire/`).
 
-NOTE Fake 를 `tests/conftest.py` 로 안 올린 것은 오늘 쓰는 테스트가 여기뿐이기 때문이다
-    (형제 파일 `test_zone_schedule_usecases.py` 와 같은 근거). 두 번째 소비자가 생기면
-    그때 올린다.
+NOTE 이력 대역(`FakeZoneScheduleChangeRepository`)은 `tests/conftest.py` 에 있다 —
+    시간표 저장 창구도 이력을 남기면서 소비자가 둘이 됐다. 나머지 대역은 오늘 쓰는
+    테스트가 여기뿐이라 이 파일에 둔다. 두 번째 소비자가 생기면 그때 올린다.
 """
 
 from datetime import datetime, time, timezone
+from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
@@ -21,14 +22,18 @@ from uuid6 import uuid7
 from app.common.error import AppException, ZoneErrorCode
 from app.core.application.zone.expand_feedback_usecase import ExpandFeedbackUsecase
 from app.core.application.zone.revert_schedule_change_usecase import RevertScheduleChangeUsecase
-from app.core.domain.models.auth.values.session import MobileSession
+from app.core.application.zone.save_zone_schedule_usecase import (
+    SaveZoneScheduleUsecase,
+    ZoneScheduleEntry,
+)
+from app.core.domain.models.auth.values.session import DashboardSession, MobileSession
 from app.core.domain.models.feedback.comfort_feedback import ComfortFeedback
 from app.core.domain.models.feedback.enums import FeedbackType
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
-from tests.conftest import FakeUnitOfWork
+from tests.conftest import FakeUnitOfWork, FakeZoneScheduleChangeRepository
 
 NOW = datetime(2026, 8, 21, 9, 0, 0, tzinfo=timezone.utc)
 STORE_ID = UUID("019700aa-0000-7000-8000-0000000000a1")
@@ -41,6 +46,8 @@ MON, TUE, WED = 1, 2, 3
 OPEN, CLOSE = time(7, 0), time(20, 0)
 
 SESSION = MobileSession(member_id=str(MEMBER_ID), store_id=str(STORE_ID), store_role="owner")
+# 편집 창구는 대시보드 세션을 받는다 — `member_id` 는 회원 UUID 의 문자열 표기다.
+ADMIN = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
 
 
 class FakeFeedbackLookup:
@@ -59,6 +66,22 @@ class FakeFeedbackLookup:
         if feedback is None or feedback.store_id != store_id:
             return None
         return feedback
+
+
+class FakeZoneLookup:
+    """존 정본의 **R 슬롯만** 든 대역 — 편집 창구가 존 실재 확인에만 부른다.
+
+    실물과 같은 계약으로 답한다 — 없는 존과 남의 매장 존이 **같은 `None`** 이다(C3).
+    """
+
+    def __init__(self, zone_ids: set[UUID], *, store_id: UUID = STORE_ID):
+        self.zone_ids = set(zone_ids)
+        self.store_id = store_id
+
+    def find(self, *, store_id: UUID, zone_id: UUID, for_update: bool = False):
+        if store_id != self.store_id or zone_id not in self.zone_ids:
+            return None
+        return SimpleNamespace(id=zone_id, store_id=store_id)
 
 
 class FakeZoneScheduleRepository:
@@ -90,35 +113,6 @@ class FakeZoneScheduleRepository:
     @staticmethod
     def _sorted(schedules: list[ZoneSchedule]) -> list[ZoneSchedule]:
         return sorted(schedules, key=lambda schedule: (schedule.iso_weekday, schedule.at))
-
-
-class FakeZoneScheduleChangeRepository:
-    """이력 포트 대역 — 남기기 · 묶음 조회 · 마지막 묶음 셋.
-
-    실물처럼 **앉은 차례**로 마지막 묶음을 고른다. 시각으로 고르지 않는 것은 이 대역이
-    같은 `now` 로 여러 묶음을 받아도 차례가 정해져야 되돌리기의 409 를 잴 수 있어서다.
-    """
-
-    def __init__(self, changes: list[ZoneScheduleChange] | None = None):
-        self.changes: list[ZoneScheduleChange] = list(changes or [])
-
-    def record(self, *, changes: list[ZoneScheduleChange]) -> list[ZoneScheduleChange]:
-        self.changes.extend(changes)
-        return list(changes)
-
-    def find_by_group(self, *, store_id: UUID, group_id: UUID) -> list[ZoneScheduleChange]:
-        found = [
-            change for change in self.changes if change.group_id == group_id and change.store_id == store_id
-        ]
-        return sorted(found, key=lambda change: (change.iso_weekday, change.at))
-
-    def find_latest_group(self, *, zone_id: UUID) -> list[ZoneScheduleChange]:
-        owned = [change for change in self.changes if change.zone_id == zone_id]
-        if not owned:
-            return []
-        latest_group_id = owned[-1].group_id
-        found = [change for change in owned if change.group_id == latest_group_id]
-        return sorted(found, key=lambda change: (change.iso_weekday, change.at))
 
 
 def _switch(iso_weekday: int, at: time, setpoint_c: int | None) -> ZoneSchedule:
@@ -203,6 +197,7 @@ def world():
         "unit_of_work": unit_of_work,
         "expand": ExpandFeedbackUsecase(feedbacks, schedules, changes, unit_of_work, clock=lambda: NOW),
         "revert": RevertScheduleChangeUsecase(schedules, changes, unit_of_work, clock=lambda: NOW),
+        "save": SaveZoneScheduleUsecase(FakeZoneLookup({ZONE_ID}), schedules, changes, clock=lambda: NOW),
     }
 
 
@@ -543,3 +538,48 @@ def test_확장_감사_로그도_남는다(world, caplog):
     ]
     assert len(records) == 1
     assert records[0]._obs["payload"]["expanded_count"] == 2
+
+
+# ---------------------------------------------------------------------------
+# 운영자 저장 ↔ 되돌리기
+#
+# 편집 창구가 이력을 안 남기면 되돌리기가 **그 저장을 못 본다** — 마지막 묶음이 여전히
+# 피드백 것이라, 사장님이 방금 저장한 값 위에 그 묶음의 `before_c` 가 되씌워진다.
+# ---------------------------------------------------------------------------
+
+
+def _operator_save(world, schedules: list[ZoneSchedule]):
+    return world["save"].execute(
+        admin=ADMIN,
+        store_id=STORE_ID,
+        zone_id=ZONE_ID,
+        entries=[
+            ZoneScheduleEntry(iso_weekday=s.iso_weekday, at=s.at, setpoint_c=s.setpoint_c) for s in schedules
+        ],
+    )
+
+
+def test_운영자_저장_뒤에는_옛_묶음이_마지막이_아니다(world):
+    """① 피드백이 밀고 ② 사장님이 편집 창구로 저장한 뒤 ③ 되돌리기를 누른 자리다.
+
+    ② 가 이력을 남기면 ① 의 묶음은 더 이상 마지막이 아니라 409 로 접힌다. 안 남기면
+    ③ 이 ① 을 물어 사장님이 방금 저장한 값을 옛 값으로 덮는다.
+    """
+    _operator_save(world, _weekday_schedules(25))
+
+    with pytest.raises(AppException) as error:
+        _revert(world)
+
+    assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_REVERT_STALE
+    assert _stored(world)[(MON, OPEN)] == 25, "되돌리기가 사장님이 저장한 값을 덮었다"
+
+
+def test_운영자_저장이_남긴_묶음은_되돌릴_수_있다(world):
+    """저장이 이력을 남기니 되돌리기가 그 저장을 본다 — 무르면 **저장 직전** 값으로 간다."""
+    _operator_save(world, _weekday_schedules(25))
+    operator_group_id = world["changes"].changes[-1].group_id
+
+    world["revert"].execute(session=SESSION, group_id=operator_group_id)
+
+    # ① 피드백이 민 24 다 — ① 이전의 23 이 아니다. 무른 것은 ② 한 걸음뿐이다.
+    assert _stored(world)[(MON, OPEN)] == 24

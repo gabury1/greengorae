@@ -2,10 +2,12 @@
 
 여기서 재는 것은 **유즈케이스가 소유한 것들**이다: 빈 시간표와 존 부재를 가르는가(C3),
 값 규칙 위반과 좌표 중복을 어느 어휘로 옮기는가, 그 거절이 **저장 전에** 나가는가,
-감사가 저장 뒤인가, 그리고 주입된 시계를 실제로 쓰는가.
+감사가 저장 뒤인가, 주입된 시계를 실제로 쓰는가, 그리고 **바뀐 좌표만 이력으로 남는가**.
 
 **여기서 안 재는 것**: 발행 SQL·락 순서(`tests/unit/test_zone_schedule_repository_contract.py` ·
-`tests/integration/test_postgres_zone_schedule_repository_db.py`)와 응답 바이트(`tests/wire/`).
+`tests/integration/test_postgres_zone_schedule_repository_db.py`)와 응답 바이트(`tests/wire/`),
+그리고 대조 규칙 자체(`test_zone_schedule_change_service.py`) — 여기서 재는 것은 창구가 그
+판정을 **부르고 그 결과를 묶음으로 앉히는가**다.
 
 NOTE `FakeZoneScheduleRepository` 를 이 파일에 두고 `tests/conftest.py` 로 안 올린 것은
     오늘 쓰는 테스트가 여기뿐이기 때문이다(형제 파일의 `FakeZoneQueries` 와 같은 근거).
@@ -31,12 +33,21 @@ from app.core.application.zone.save_zone_schedule_usecase import (
     ZoneScheduleEntry,
 )
 from app.core.domain.models.auth.values.session import DashboardSession
+from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
+from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.services.zone.zone_service import ZoneService
 from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
-from tests.conftest import FakeStoreQueries, FakeZoneRepository
+from tests.conftest import (
+    FakeStoreQueries,
+    FakeZoneRepository,
+    FakeZoneScheduleChangeRepository,
+)
 
-ADMIN = DashboardSession(member_id="admin-1", email="a@example.com", is_platform_admin=True)
+# `member_id` 는 회원 UUID 의 문자열 표기다 — 이력의 `actor_member_id` 가 그것을 UUID 로
+# 되돌려 담으므로 아무 문자열이나 쓰면 실물이 안 세우는 세상을 재게 된다.
+MEMBER_ID = UUID("019700aa-0000-7000-8000-0000000000b1")
+ADMIN = DashboardSession(member_id=str(MEMBER_ID), email="a@example.com", is_platform_admin=True)
 NOW = datetime(2026, 8, 21, 9, 0, 0, tzinfo=timezone.utc)
 
 MON, SAT = 1, 6
@@ -88,15 +99,17 @@ def world(fake_zone_repo: FakeZoneRepository, fake_store_queries: FakeStoreQueri
     """매장 하나와 그 매장 존 하나가 심긴 세상."""
     fake_store_queries.stores.add(store_id)
     schedules = FakeZoneScheduleRepository(fake_zone_repo)
+    changes = FakeZoneScheduleChangeRepository()
     zone = CreateZoneUsecase(ZoneService(fake_zone_repo, fake_store_queries), clock=lambda: NOW).execute(
         admin=ADMIN, store_id=store_id, name="라운지"
     )
     return {
         "zone_repo": fake_zone_repo,
         "schedule_repo": schedules,
+        "change_repo": changes,
         "zone_id": zone.id,
         "get": GetZoneScheduleUsecase(fake_zone_repo, schedules),
-        "save": SaveZoneScheduleUsecase(fake_zone_repo, schedules, clock=lambda: NOW),
+        "save": SaveZoneScheduleUsecase(fake_zone_repo, schedules, changes, clock=lambda: NOW),
     }
 
 
@@ -272,6 +285,104 @@ def test_거절된_저장은_감사가_안_남는다(world, store_id, caplog):
         _save(world, store_id, [_entry(MON, OPEN, 35)])
 
     assert audit_records(caplog, "zone_schedule_saved") == []
+
+
+# ---------------------------------------------------------------------------
+# 이력 — 운영자가 고친 것도 남는다
+#
+# 안 남기면 사장님 눈에 *"우리가 고친 것"* 과 *"자기가 누른 것"* 이 안 갈리고, 되돌리기가
+# 이 저장을 못 봐서 그 앞 묶음을 문다(`test_zone_schedule_change_usecases.py` 가 그
+# 시나리오를 잰다).
+# ---------------------------------------------------------------------------
+
+
+def _changes(world) -> list:
+    return world["change_repo"].changes
+
+
+def test_저장이_OPERATOR_이력을_남긴다(world, store_id):
+    _save(world, store_id, [_entry(MON, OPEN, 23), _entry(MON, CLOSE, None)])
+
+    recorded = _changes(world)
+    assert [(c.iso_weekday, c.at, c.kind, c.before_c, c.after_c) for c in recorded] == [
+        (MON, OPEN, ScheduleChangeKind.CREATED, None, 23),
+        (MON, CLOSE, ScheduleChangeKind.CREATED, None, None),
+    ]
+    assert {c.cause for c in recorded} == {ScheduleChangeCause.OPERATOR}
+    assert {c.actor_member_id for c in recorded} == {MEMBER_ID}
+    assert {c.store_id for c in recorded} == {store_id}
+    assert {c.zone_id for c in recorded} == {world["zone_id"]}
+    # 감사와 같은 순간이어야 둘이 한 저장을 가리킨다.
+    assert {c.created_at for c in recorded} == {NOW}
+
+
+def test_저장_한_번이_묶음_하나다(world, store_id):
+    """되돌리기가 묶음 단위로 돈다 — 한 저장이 묶음 여럿이면 그 일부만 물린다."""
+    _save(world, store_id, [_entry(MON, OPEN, 23), _entry(SAT, OPEN, 24)])
+    first = {change.group_id for change in _changes(world)}
+
+    _save(world, store_id, [_entry(MON, OPEN, 25), _entry(SAT, OPEN, 26)])
+    groups = {change.group_id for change in _changes(world)}
+
+    assert len(first) == 1, "한 저장이 묶음을 여럿 남겼다"
+    assert len(groups) == 2, "두 저장이 한 묶음을 나눠 썼다"
+
+
+def test_안_바뀐_좌표는_이력이_안_남는다(world, store_id):
+    """통짜 교체라 여섯 행이 다시 앉지만, 이력이 되는 것은 사람이 건드린 좌표뿐이다."""
+    _save(world, store_id, [_entry(MON, OPEN, 23), _entry(MON, CLOSE, None), _entry(SAT, OPEN, 24)])
+    before_count = len(_changes(world))
+
+    _save(world, store_id, [_entry(MON, OPEN, 25), _entry(MON, CLOSE, None), _entry(SAT, OPEN, 24)])
+
+    added = _changes(world)[before_count:]
+    assert [(c.iso_weekday, c.at, c.before_c, c.after_c) for c in added] == [(MON, OPEN, 23, 25)]
+
+
+def test_바뀐_것이_없으면_빈_묶음을_안_남긴다(world, store_id):
+    """같은 값을 다시 누른 저장이 정상 경로다 — 그때 묶음이 서면 되돌리기가 헛돈다."""
+    _save(world, store_id, [_entry(MON, OPEN, 23)])
+    before_count = len(_changes(world))
+
+    _save(world, store_id, [_entry(MON, OPEN, 23)])
+
+    assert len(_changes(world)) == before_count
+
+
+def test_끄기로_바꾼_것과_지운_것이_안_섞인다(world, store_id):
+    """`after_c` 가 둘 다 비어 있어 `kind` 없이는 못 가른다(`ScheduleChangeKind` docstring)."""
+    _save(world, store_id, [_entry(MON, OPEN, 23), _entry(MON, CLOSE, 24)])
+    before_count = len(_changes(world))
+
+    # 07:00 은 끄기로 바뀌고(전환점은 그대로 선다), 20:00 은 목록에서 빠져 사라진다.
+    _save(world, store_id, [_entry(MON, OPEN, None)])
+
+    added = _changes(world)[before_count:]
+    assert [(c.iso_weekday, c.at, c.kind, c.before_c, c.after_c) for c in added] == [
+        (MON, OPEN, ScheduleChangeKind.UPDATED, 23, None),
+        (MON, CLOSE, ScheduleChangeKind.DELETED, 24, None),
+    ]
+
+
+def test_빈_목록_저장은_전멸을_이력으로_남긴다(world, store_id):
+    _save(world, store_id, [_entry(MON, OPEN, 23), _entry(SAT, OPEN, 24)])
+    before_count = len(_changes(world))
+
+    _save(world, store_id, [])
+
+    added = _changes(world)[before_count:]
+    assert [(c.iso_weekday, c.kind, c.before_c, c.after_c) for c in added] == [
+        (MON, ScheduleChangeKind.DELETED, 23, None),
+        (SAT, ScheduleChangeKind.DELETED, 24, None),
+    ]
+
+
+def test_거절된_저장은_이력이_안_남는다(world, store_id):
+    """거절은 교체 앞에서 난다 — 이력이 남으면 안 일어난 일이 표에 앉는다."""
+    with pytest.raises(AppException):
+        _save(world, store_id, [_entry(MON, OPEN, 35)])
+
+    assert _changes(world) == []
 
 
 # ---------------------------------------------------------------------------

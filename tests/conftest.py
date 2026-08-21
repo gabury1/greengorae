@@ -18,6 +18,7 @@ from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.node_repository import NodeRepository
 from app.core.ports.repositories.zone_repository import ZoneRepository
+from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
 from app.core.domain.models.zone.zone import Zone
 from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.repositories.store_scope import ANY_STORE, UNSET, AnyStore, Unset
@@ -568,6 +569,44 @@ class FakeZoneRepository(ZoneRepository):
                 self.aircons[aircon_id] = released
         del self.zones[zone_id]
         return True
+
+
+# ---------------------------------------------------------------------------
+# FakeZoneScheduleChangeRepository
+# ---------------------------------------------------------------------------
+
+
+class FakeZoneScheduleChangeRepository:
+    """시간표 변경 이력 포트의 대역 — 남기기 · 묶음 조회 · 마지막 묶음 셋.
+
+    실물처럼 **앉은 차례**로 마지막 묶음을 고른다. 시각으로 고르지 않는 것은 이 대역이
+    같은 `now` 로 여러 묶음을 받아도 차례가 정해져야 되돌리기의 409 를 잴 수 있어서다.
+
+    소비자가 둘이 되어(되돌리기·확장 창구와 시간표 저장 창구) 이 파일로 올라왔다 —
+    한 파일에 두면 다른 파일이 자기 대역을 또 세우고, 그때 *"마지막 묶음"* 규약이 두 벌이
+    된다.
+    """
+
+    def __init__(self, changes: list[ZoneScheduleChange] | None = None):
+        self.changes: list[ZoneScheduleChange] = list(changes or [])
+
+    def record(self, *, changes: list[ZoneScheduleChange]) -> list[ZoneScheduleChange]:
+        self.changes.extend(changes)
+        return list(changes)
+
+    def find_by_group(self, *, store_id: UUID, group_id: UUID) -> list[ZoneScheduleChange]:
+        found = [
+            change for change in self.changes if change.group_id == group_id and change.store_id == store_id
+        ]
+        return sorted(found, key=lambda change: (change.iso_weekday, change.at))
+
+    def find_latest_group(self, *, zone_id: UUID) -> list[ZoneScheduleChange]:
+        owned = [change for change in self.changes if change.zone_id == zone_id]
+        if not owned:
+            return []
+        latest_group_id = owned[-1].group_id
+        found = [change for change in owned if change.group_id == latest_group_id]
+        return sorted(found, key=lambda change: (change.iso_weekday, change.at))
 
 
 # ---------------------------------------------------------------------------
