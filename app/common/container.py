@@ -675,12 +675,17 @@ def build_app_container(settings: Settings) -> AppContainer:
         detach_aircon_from_zone_usecase=DetachAirconFromZoneUsecase(aircon_repo),
         # 시간표 둘은 **존 저장소를 함께 받는다** — 빈 시간표와 존 부재가 저장소에서 같은
         # 빈 목록이라, 존 실재를 먼저 묻는 것이 그 둘을 가르는 유일한 자리다(C3).
-        # 저장은 **이력 저장소도 받는다** — 운영자가 고친 것도 남아야 사장님 눈에 우리가
-        # 고친 것과 자기가 누른 것이 갈리고(`ScheduleChangeCause.OPERATOR`), 되돌리기가
-        # 그 저장을 봐야 옛 묶음이 그 위를 덮지 않는다. 조회는 안 받는다 — 읽기뿐이다.
+        # 저장은 **이력 저장소와 경계도 받는다** — 운영자가 고친 것도 남아야 사장님 눈에
+        # 우리가 고친 것과 자기가 누른 것이 갈리고(`ScheduleChangeCause.OPERATOR`),
+        # 되돌리기가 그 저장을 봐야 옛 묶음이 그 위를 덮지 않는다. 교체와 이력이 갈리면
+        # 그 "안 남은" 상태가 그대로 재발 조건이라 `unit_of_work` 로 묶는다(형제 셋과 같다).
+        # 조회는 둘 다 안 받는다 — 읽기뿐이다.
         get_zone_schedule_usecase=GetZoneScheduleUsecase(zone_repo, zone_schedule_repo),
         save_zone_schedule_usecase=SaveZoneScheduleUsecase(
-            zone_repo, zone_schedule_repo, zone_schedule_change_repo
+            zone_repo,
+            zone_schedule_repo,
+            zone_schedule_change_repo,
+            unit_of_work,
         ),
         # 확장·되돌리기는 **존 저장소를 안 받는다** — 존 실재 확인이 필요 없어서다: 확장은
         # 피드백 행이(그 행의 존 귀속이 곧 대상), 되돌리기는 이력 묶음이 대상 존을 정하고,

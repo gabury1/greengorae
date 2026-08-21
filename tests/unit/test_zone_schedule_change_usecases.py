@@ -197,7 +197,9 @@ def world():
         "unit_of_work": unit_of_work,
         "expand": ExpandFeedbackUsecase(feedbacks, schedules, changes, unit_of_work, clock=lambda: NOW),
         "revert": RevertScheduleChangeUsecase(schedules, changes, unit_of_work, clock=lambda: NOW),
-        "save": SaveZoneScheduleUsecase(FakeZoneLookup({ZONE_ID}), schedules, changes, clock=lambda: NOW),
+        "save": SaveZoneScheduleUsecase(
+            FakeZoneLookup({ZONE_ID}), schedules, changes, unit_of_work, clock=lambda: NOW
+        ),
     }
 
 

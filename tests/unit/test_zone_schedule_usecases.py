@@ -2,7 +2,8 @@
 
 여기서 재는 것은 **유즈케이스가 소유한 것들**이다: 빈 시간표와 존 부재를 가르는가(C3),
 값 규칙 위반과 좌표 중복을 어느 어휘로 옮기는가, 그 거절이 **저장 전에** 나가는가,
-감사가 저장 뒤인가, 주입된 시계를 실제로 쓰는가, 그리고 **바뀐 좌표만 이력으로 남는가**.
+감사가 저장 뒤인가, 주입된 시계를 실제로 쓰는가, **바뀐 좌표만 이력으로 남는가**, 그리고
+**교체와 이력이 한 경계 안에 있는가**.
 
 **여기서 안 재는 것**: 발행 SQL·락 순서(`tests/unit/test_zone_schedule_repository_contract.py` ·
 `tests/integration/test_postgres_zone_schedule_repository_db.py`)와 응답 바이트(`tests/wire/`),
@@ -89,6 +90,54 @@ class FakeZoneScheduleRepository(ZoneScheduleRepository):
         return sorted(schedules, key=lambda schedule: (schedule.iso_weekday, schedule.at))
 
 
+class RecordingUnitOfWork:
+    """경계 대역 — 중첩을 거절하고, 예외로 나가면 시간표 대역을 **되감는다**.
+
+    `tests/conftest.py` 의 `FakeUnitOfWork` 를 안 쓴다. 그쪽은 되감기를 일부러 흉내내지
+    않는데(그 클래스 docstring), 이 판이 재려는 문장이 바로 *"이력이 못 앉으면 시간표도
+    안 남는다"* 라 되감기가 없으면 `record` 를 블록 밖으로 도로 빼도 초록으로 남는다.
+
+    되감기를 흉내낸 대역으로 재는 것이 실 트랜잭션의 롤백은 아니다 — 그것은
+    `tests/integration/test_transaction_boundary_db.py` 가 실 DB 로 잰다. 여기서 재는 것은
+    **교체와 이력이 같은 블록 안인가**이고, 그 판정에 되감기 대역이 필요할 뿐이다.
+    """
+
+    def __init__(self, schedule_repository: "FakeZoneScheduleRepository"):
+        self.schedule_repository = schedule_repository
+        self.depth = 0
+        self.entered = 0
+        self.committed = 0
+        self.rolled_back = 0
+        self._snapshot: dict[UUID, list[ZoneSchedule]] = {}
+
+    def __enter__(self) -> "RecordingUnitOfWork":
+        if self.depth:
+            raise RuntimeError("중첩은 허용하지 않는다")
+        self.depth += 1
+        self.entered += 1
+        self._snapshot = {zone_id: list(rows) for zone_id, rows in self.schedule_repository.schedules.items()}
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        self.depth -= 1
+        if exc_type is None:
+            self.committed += 1
+        else:
+            self.rolled_back += 1
+            self.schedule_repository.schedules = self._snapshot
+        # 예외를 삼키지 않는다 — None 반환(실물과 같다).
+
+
+class ExplodingChangeRepository(FakeZoneScheduleChangeRepository):
+    """`record` 가 터지는 세상 — 이력 INSERT 실패를 대역 높이에서 세운다."""
+
+    class Boom(RuntimeError):
+        pass
+
+    def record(self, *, changes: list) -> list:
+        raise self.Boom("이력 INSERT 가 터졌다")
+
+
 @pytest.fixture
 def store_id() -> UUID:
     return uuid4()
@@ -100,6 +149,7 @@ def world(fake_zone_repo: FakeZoneRepository, fake_store_queries: FakeStoreQueri
     fake_store_queries.stores.add(store_id)
     schedules = FakeZoneScheduleRepository(fake_zone_repo)
     changes = FakeZoneScheduleChangeRepository()
+    unit_of_work = RecordingUnitOfWork(schedules)
     zone = CreateZoneUsecase(ZoneService(fake_zone_repo, fake_store_queries), clock=lambda: NOW).execute(
         admin=ADMIN, store_id=store_id, name="라운지"
     )
@@ -107,9 +157,10 @@ def world(fake_zone_repo: FakeZoneRepository, fake_store_queries: FakeStoreQueri
         "zone_repo": fake_zone_repo,
         "schedule_repo": schedules,
         "change_repo": changes,
+        "unit_of_work": unit_of_work,
         "zone_id": zone.id,
         "get": GetZoneScheduleUsecase(fake_zone_repo, schedules),
-        "save": SaveZoneScheduleUsecase(fake_zone_repo, schedules, changes, clock=lambda: NOW),
+        "save": SaveZoneScheduleUsecase(fake_zone_repo, schedules, changes, unit_of_work, clock=lambda: NOW),
     }
 
 
@@ -383,6 +434,50 @@ def test_거절된_저장은_이력이_안_남는다(world, store_id):
         _save(world, store_id, [_entry(MON, OPEN, 35)])
 
     assert _changes(world) == []
+
+
+# ---------------------------------------------------------------------------
+# 경계 — 교체와 이력이 한 트랜잭션이다
+#
+# 갈리면 시간표만 바뀌고 이력이 없는 상태가 남는다. 그때 되돌리기는 이 저장을 못 보고 그 앞
+# 묶음을 물어, 방금 저장한 값 위에 옛 값을 되씌운다 — 형제 세 창구와 같은 모양으로 묶는다.
+# ---------------------------------------------------------------------------
+
+
+def test_저장이_한_트랜잭션_안에서_앉는다(world, store_id):
+    _save(world, store_id, [_entry(MON, OPEN, 23)])
+
+    assert (world["unit_of_work"].entered, world["unit_of_work"].committed) == (1, 1)
+    assert world["unit_of_work"].rolled_back == 0
+
+
+def test_이력_기록이_실패하면_시간표도_안_남는다(world, store_id):
+    """**이 판의 요점이다.** `record` 가 터지는 세상에서 교체가 살아남으면 안 된다.
+
+    남으면 그 존은 "바뀐 시간표 + 그 변경을 모르는 이력" 상태가 되고, 되돌리기가 그 앞
+    묶음을 물어 방금 저장한 값을 덮는다.
+    """
+    _save(world, store_id, [_entry(MON, OPEN, 23)])
+    before = _stored(world)
+
+    world["save"].zone_schedule_change_repository = ExplodingChangeRepository()
+
+    with pytest.raises(ExplodingChangeRepository.Boom):
+        _save(world, store_id, [_entry(MON, OPEN, 26)])
+
+    assert world["unit_of_work"].rolled_back == 1
+    assert _stored(world) == before, "이력이 못 앉았는데 시간표만 바뀌어 남았다"
+
+
+def test_바뀐_것이_없는_저장도_경계를_연다(world, store_id):
+    """빈 묶음이라 이력은 안 남지만 경로는 하나다 — 교체는 그때도 문장을 낸다."""
+    _save(world, store_id, [_entry(MON, OPEN, 23)])
+    recorded = len(_changes(world))
+
+    _save(world, store_id, [_entry(MON, OPEN, 23)])
+
+    assert world["unit_of_work"].entered == 2
+    assert len(_changes(world)) == recorded, "안 바뀐 저장이 빈 묶음을 남겼다"
 
 
 # ---------------------------------------------------------------------------

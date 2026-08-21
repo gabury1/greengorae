@@ -17,9 +17,11 @@
   통째 교체 → 이력 → 감사 → 봉투.
 - 규칙을 맡기는 협력자: `ZoneSchedule`(값 범위) · `zone_schedule_service`(좌표 충돌) ·
   `zone_schedule_change_service.switch_diffs`(무엇이 바뀌었나).
-- 트랜잭션을 열지 않는다 — 삭제와 삽입을 한 트랜잭션으로 묶는 것은 저장소 슬롯
-  (`ZoneScheduleRepository.replace_all`)이고, 그 경계는 어댑터 안이다. 이력 기록은 그 뒤에
-  오는 **별도 문장**이다(형제 세 경로가 같은 모양이다).
+- **쓰기는 한 경계 안이다** — 통짜 교체와 이력을 `UnitOfWork` 로 묶는다. 갈리면 시간표만
+  바뀌고 이력이 없는 상태가 남고, 그때 되돌리기는 이 저장을 못 보고 그 앞 묶음을 문다(위
+  문단이 말한 그 재발 조건이다). 시간표와 이력을 함께 쓰는 창구 넷이 같은 모양이다.
+- **읽기는 경계 밖이다** — 옛 목록을 `with` 앞에서 읽고 값만 들고 들어간다(포트 docstring
+  의 규약). 그 조회 슬롯이 주변 트랜잭션에 합류하지 않아서이기도 하다(아래 NOTE).
 - 부작용: 그 존의 `zone_schedules` 행 전부를 지우고 다시 넣는다. 무엇이 지워졌는지는
   `zone_schedule_changes` 에 남으므로 되돌리기 창구가 이 저장을 무를 수 있다.
 """
@@ -45,6 +47,7 @@ from app.core.ports.repositories.zone_schedule_change_repository import (
     ZoneScheduleChangeRepository,
 )
 from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
+from app.core.ports.unit_of_work import UnitOfWork
 
 
 class ZoneScheduleEntry(BaseModel):
@@ -77,6 +80,22 @@ class SaveZoneScheduleUsecase:
     *"저장했다"* 가 거짓이 되므로 5단계가 그것을 다시 404 로 접는다. 창 자체를 닫는 것은
     이 층이 아니다: 교체 슬롯이 경계 술어를 **자기 락 SELECT 에** 걸고 있어(어댑터 (1)),
     거기서 0행이면 어떤 문장도 발행되지 않는다.
+
+    NOTE **옛 목록 읽기와 교체 사이도 창이고, 그쪽은 오늘 못 닫는다.** 4단계의
+    `find_all` 은 경계 밖이라 교체가 잡는 존 락 바깥에서 읽는다. 그래서 운영자 저장 둘이
+    겹치면 뒤엣것이 읽은 옛 목록이 앞엣것의 교체 이전 값일 수 있고, 그때 이 저장이 남기는
+    이력의 `before_c` 는 **이미 지나간 값**을 말한다(시간표 자체는 교체 슬롯의 락이
+    줄세우므로 마지막 저장 값 그대로다 — 어긋나는 것은 이력의 출발점뿐이다).
+
+    **블록 안으로 옮겨도 안 닫힌다.** 그 조회 슬롯이 `read_tx()` 가 아니라
+    `session_factory()` 를 직접 열어 주변 `UnitOfWork` 세션에 **합류하지 않기**
+    때문이다(`PostgresZoneScheduleRepository` 클래스 NOTE — 이 어댑터의 읽기/쓰기 구분
+    규율이 치르는 대가다). `with` 안에 넣으면 같은 블록 안에 있으면서 실제로는 별도
+    트랜잭션인 조회가 되어, 창은 그대로인데 닫힌 것처럼 읽힌다. 그래서 밖에 둔다 —
+    포트 docstring 이 *"읽어야 하면 블록 밖에서 읽고 값만 들고 들어온다"* 고 적은 자리이고,
+    형제 셋(`create_feedback` · `expand_feedback` · `revert_schedule_change`)도 판정 재료를
+    전부 `with` 앞에서 읽는다. 닫으려면 그 슬롯을 `read_tx` 로 옮기고 락 술어를 함께
+    봐야 하는데, 그것은 어댑터를 바꾸는 다른 판이다.
     """
 
     def __init__(
@@ -84,6 +103,7 @@ class SaveZoneScheduleUsecase:
         zone_repository: ZoneRepository,
         zone_schedule_repository: ZoneScheduleRepository,
         zone_schedule_change_repository: ZoneScheduleChangeRepository,
+        unit_of_work: UnitOfWork,
         clock: Callable[[], datetime] = utc_now,
     ):
         # 시각은 여기서 읽는다 — 도메인 서비스·엔티티는 시계를 모른다
@@ -91,6 +111,7 @@ class SaveZoneScheduleUsecase:
         self.zone_repository = zone_repository
         self.zone_schedule_repository = zone_schedule_repository
         self.zone_schedule_change_repository = zone_schedule_change_repository
+        self.unit_of_work = unit_of_work
         self.clock = clock
 
     def execute(
@@ -110,10 +131,12 @@ class SaveZoneScheduleUsecase:
         3. 좌표 충돌을 선판정한다(`zone_schedule_service.validate_no_conflict`) — 저장
            PK 가 막기 전에 400 으로 거절한다.
         4. 갈아 끼우기 **전** 목록을 읽어 둔다 — 교체가 지나가면 옛 값을 볼 자리가 없다.
-        5. 통째로 갈아 끼운다(`ZoneScheduleRepository.replace_all`). 보낸 것이 있는데 빈
-           목록이 돌아오면 그 사이 존이 사라진 것이라 404.
-        6. **바뀐 좌표만** 이력으로 남긴다 — 저장 한 번이 묶음 하나(`group_id`)이고 까닭은
-           `OPERATOR` 다. 바뀐 것이 없으면 부르지 않는다(빈 묶음을 안 남긴다).
+           경계 **밖**에서 읽고 값만 들고 들어간다(클래스 NOTE 둘째).
+        5·6. 한 트랜잭션으로 앉힌다 — 통째 교체와 이력 한 묶음.
+           5) `ZoneScheduleRepository.replace_all`. 보낸 것이 있는데 빈 목록이 돌아오면
+              그 사이 존이 사라진 것이라 404.
+           6) **바뀐 좌표만** 이력으로 남긴다 — 저장 한 번이 묶음 하나(`group_id`)이고
+              까닭은 `OPERATOR` 다. 바뀐 것이 없으면 부르지 않는다(빈 묶음을 안 남긴다).
         7. 누가 무엇을 저장했는지 감사로 남긴다 — **저장 뒤여야** "저장됐다" 가 거짓이
            안 된다.
         8. 저장된 것을 봉투로 옮겨 낸다 — 조회와 같은 모양이다.
@@ -149,22 +172,31 @@ class SaveZoneScheduleUsecase:
             raise AppException(ZoneErrorCode.ZONE_SCHEDULE_DUPLICATE, detail=str(error)) from error
 
         # 4 옛 목록. **교체 앞이라야 한다** — 뒤에서 읽으면 방금 앉힌 것이 나온다.
+        #   경계 밖이다 — 이 조회는 경계에 합류하지 않으므로 안에 넣어도 창이 안 닫힌다
+        #   (클래스 NOTE 둘째).
         previous = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
 
-        # 5 통째 교체.
-        saved = self.zone_schedule_repository.replace_all(
-            store_id=store_id, zone_id=zone_id, schedules=schedules
-        )
-        if entries and not saved:
-            # 보낸 것이 있는데 아무것도 안 남았다 = 1과 여기 사이에 존이 사라졌다.
-            # 빈 목록을 보낸 경우와 겸하므로 `entries` 가 있을 때만 그렇게 읽는다.
-            raise AppException(ZoneErrorCode.ZONE_NOT_FOUND)
+        # 5·6 교체와 이력을 한 경계 안에서 앉힌다. 이력이 못 앉으면 시간표도 되감긴다 —
+        #     갈리면 되돌리기가 이 저장을 못 보고 그 앞 묶음을 문다(모듈 docstring).
+        with self.unit_of_work:
+            # 5 통째 교체.
+            saved = self.zone_schedule_repository.replace_all(
+                store_id=store_id, zone_id=zone_id, schedules=schedules
+            )
+            if entries and not saved:
+                # 보낸 것이 있는데 아무것도 안 남았다 = 1과 여기 사이에 존이 사라졌다.
+                # 빈 목록을 보낸 경우와 겸하므로 `entries` 가 있을 때만 그렇게 읽는다.
+                raise AppException(ZoneErrorCode.ZONE_NOT_FOUND)
 
-        # 6 이력. 저장 성공 뒤이고, 교체가 자기 트랜잭션을 닫고 나온 **다음 문장**이다
-        #   (형제 세 경로와 같은 모양이다).
-        self._record_changes(
-            admin=admin, store_id=store_id, zone_id=zone_id, previous=previous, saved=saved, now=now
-        )
+            # 6 이력. 같은 경계 안이다.
+            self._record_changes(
+                admin=admin,
+                store_id=store_id,
+                zone_id=zone_id,
+                previous=previous,
+                saved=saved,
+                now=now,
+            )
 
         # 7 감사. 저장 성공 뒤다.
         emit_zone_audit(
@@ -194,7 +226,7 @@ class SaveZoneScheduleUsecase:
         saved: list[ZoneSchedule],
         now: datetime,
     ) -> None:
-        """이 저장이 실제로 바꾼 좌표들을 한 묶음으로 남긴다.
+        """이 저장이 실제로 바꾼 좌표들을 한 묶음으로 남긴다. **경계 안에서만 부른다.**
 
         **저장 한 번이 묶음 하나다**(`uuid7()`). 되돌리기가 묶음 단위로 돌기 때문이다
         (`ZoneScheduleChangeRepository.find_latest_group`) — 한 저장이 묶음 여럿을 남기면
