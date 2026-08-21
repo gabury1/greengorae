@@ -10,12 +10,16 @@ NOTE **전역 `models/__init__.py` 에는 안 올린다.** 그 파일은 평면 
 따른다. 즉 저 목록은 규약이 아니라 남은 부채다 — 여기가 그것을 늘리지 않는 자리다.
 """
 
+from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
+from app.core.domain.models.zone.operation_mode import ZoneOperationMode
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.zone import Zone
 
 __all__ = [
+    "OperationMode",
     "Zone",
+    "ZoneOperationMode",
     "ZoneSchedule",
     "ZoneStatus",
 ]
