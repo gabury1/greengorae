@@ -1,0 +1,88 @@
+"""`zone_schedules` declarative 모델 — 존 시간표의 전환점 한 행.
+
+*"이 요일 이 시각부터 몇 도"* 하나를 담는다. 컬럼·제약을 스키마와 1:1로 지고, 그 밖의
+것은 아무것도 지지 않는다 — 값 규칙과 *"그 시각의 설정"* 판정은 도메인이,
+조회 조립은 저장소 어댑터가 진다.
+
+- 도메인 `ZoneSchedule` 과 두 벌인 것이 정상이다. 저쪽은 업무가 바뀔 때, 이쪽은 스키마가
+  바뀔 때 바뀐다 — `at` 이 저쪽에서는 `datetime.time` 이고 여기서는 `Time` 이다.
+- **채번 `id` 가 없다.** PK 가 `(zone_id, iso_weekday, at)` 자연키다(D9) — 이 전환점을
+  가리키는 FK 가 없고(이력은 좌표를 FK 가 아니라 값으로 복사한다), 저장이 통짜 교체라
+  채번한 id 가 저장할 때마다 새로 나 안정적이지도 않다. `DeviceRow` 가 같은 모양이다
+  (그쪽은 MAC).
+- **`setpoint_c IS NULL` 이 곧 "끄기" 다** — 별도 플래그 컬럼을 두지 않는다. 그래서 아래
+  온도 CHECK 가 `IS NULL OR` 로 시작한다: NULL 까지 범위로 재면 "끄기" 를 적을 값이 사라진다.
+- FK: `ZoneScheduleRow.zone_id → zones.id`(ON DELETE CASCADE, orm/zone.py)는 대상 테이블이
+  같은 Base.metadata 에 매핑된 뒤에야 붙는다 — 문자열 대상이라 import 순서는 무관하고,
+  배럴(orm/__init__.py)이 전 엔티티 전량 등록을 보장한다.
+- **CASCADE 다.** 존이 없으면 시간표가 무의미하고, 이력처럼 남겨 둘 값도 아니다 — 그래서
+  존 삭제 슬롯(`PostgresZoneRepository.delete`)이 이 테이블 때문에 늘어나지 않는다.
+  그 슬롯의 docstring 이 지는 것은 *지울 수 없어 귀속만 푸는* 참조들이다.
+- `store_id` 가 없다. 제어 질의가 `aircons.zone_id → 전환점` 이라 매장 축으로 긁을 자리가
+  없고, 두면 `zones.store_id` 와 두 벌이라 존이 옮겨갈 때 갱신 누락이 생긴다(D3).
+- DB CHECK 를 `__table_args__` 에 미러링한다(D25 — ORM 이 스키마 진실원). 마이그레이션
+  정본은 `20260821_0001`.
+- 별도 인덱스가 없다. 조회가 *"그 요일에서 `at` 보다 앞선 마지막"* 이라 PK 앞머리
+  `(zone_id, iso_weekday)` 탐색으로 닫힌다.
+- `relationship()` 없음 — 존+시간표 조회는 명시 join 유지(레포 전역 0개).
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, time
+from typing import Optional
+
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, PrimaryKeyConstraint, SmallInteger, Time, func
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.domain.models.zone.schedule import (
+    MAX_ISO_WEEKDAY,
+    MAX_SETPOINT_C,
+    MIN_ISO_WEEKDAY,
+    MIN_SETPOINT_C,
+)
+
+from app.core.adapters.outbound.persistence.orm.base import Base
+
+
+class ZoneScheduleRow(Base):
+    """`zone_schedules` 테이블 — 존 시간표의 전환점 하나.
+
+    - 범위 둘(요일 1~7 · 온도 18~30)의 정본은 도메인 `ZoneSchedule` 이 든 상수다. 아래
+      CHECK 가 그 상수에서 조립되므로 한쪽만 움직이는 사고가 나지 않는다. 실제 DB 반영은
+      마이그레이션이 별도로 진다(그쪽은 그 시점 스냅샷 리터럴이다).
+    - 같은 존 같은 요일 같은 시각에 두 값이 못 생기는 것은 PK 가 진다. 저장 전에 같은
+      판정을 한 벌 더 하는 것은 도메인(`zone_schedule_service.validate_no_conflict`)이다 —
+      여기까지 오면 통짜 교체의 INSERT 중간에 터져 번역 없는 500 이 되기 때문이다.
+    """
+
+    __tablename__ = "zone_schedules"
+    __table_args__ = (
+        # 컬럼 선언 순서가 아니라 이 제약이 PK 컬럼 순서를 못박는다 — 조회가
+        # `(zone_id, iso_weekday)` 앞머리 탐색이라 순서가 뒤집히면 그 탐색이 사라진다
+        # (`SensorReadingRow` 가 같은 이유로 같은 모양이다).
+        PrimaryKeyConstraint("zone_id", "iso_weekday", "at", name="pk_zone_schedules"),
+        # 제약 이름은 **완성형 하드코딩**이다. `NAMING_CONVENTION` 에 `ck` 키가 일부러
+        # 없어서(base.py 참조) 조합이 아니라 이 이름 그대로 나간다.
+        CheckConstraint(
+            f"iso_weekday BETWEEN {MIN_ISO_WEEKDAY} AND {MAX_ISO_WEEKDAY}",
+            name="ck_zone_schedules_weekday",
+        ),
+        # `IS NULL OR` 가 앞에 서야 "끄기" 가 표현된다 — NULL 을 범위로 재면 끄기 전환점이
+        # 저장될 수 없다.
+        CheckConstraint(
+            f"setpoint_c IS NULL OR setpoint_c BETWEEN {MIN_SETPOINT_C} AND {MAX_SETPOINT_C}",
+            name="ck_zone_schedules_temp",
+        ),
+    )
+
+    zone_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("zones.id", ondelete="CASCADE"))
+    # 1=월 … 7=일(ISO). Postgres 의 `dow` 는 0=일이라 한 칸 밀린다 — 두 규약이 한
+    # 코드베이스에 섞이면 요일이 하루씩 어긋난 채 조용히 돈다.
+    iso_weekday: Mapped[int] = mapped_column(SmallInteger)
+    # 시간대를 안 붙인다. 매장 벽시계의 시각이라 UTC 오프셋을 실을 값이 아니고, KST 로
+    # 접는 것은 `now` 를 쥔 바깥의 일이다.
+    at: Mapped[time] = mapped_column(Time)
+    setpoint_c: Mapped[Optional[int]] = mapped_column(SmallInteger, default=None)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

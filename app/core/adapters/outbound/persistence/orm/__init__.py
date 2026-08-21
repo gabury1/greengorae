@@ -9,6 +9,7 @@ outbound 어댑터 내부 구현 디테일이며, 포트/도메인/inbound 어�
 - `device.py` — `devices`/`aircons`/`hubs`/`nodes`
 - `store.py` — `stores`
 - `zone.py` — `zones`
+- `zone_schedule.py` — `zone_schedules`
 - `work_order.py` — `work_orders`/`work_order_devices`
 - `control.py` — `control_policies`/`device_commands`
 - `telemetry.py` — `sensor_readings`/`runtime.sensor_reports`/`runtime.command_logs`
@@ -25,6 +26,7 @@ from app.core.adapters.outbound.persistence.orm.invitation import StoreInvitatio
 from app.core.adapters.outbound.persistence.orm.device import AirconRow, DeviceRow, HubRow, NodeRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.adapters.outbound.persistence.orm.zone import ZoneRow
+from app.core.adapters.outbound.persistence.orm.zone_schedule import ZoneScheduleRow
 from app.core.adapters.outbound.persistence.orm.control import (
     ControlPolicyRow,
     DeviceCommandRow,
@@ -48,6 +50,7 @@ __all__ = [
     "NodeRow",
     "StoreRow",
     "ZoneRow",
+    "ZoneScheduleRow",
     "ControlPolicyRow",
     "ComfortFeedbackRow",
     "DeviceCommandRow",
