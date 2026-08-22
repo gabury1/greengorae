@@ -33,6 +33,7 @@ from sqlalchemy.dialects import postgresql
 from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_repository import (
     PostgresZoneScheduleRepository,
 )
+from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
 
@@ -405,3 +406,28 @@ class TestEmittedStatementsMatchTheContract:
         assert "updated_at" not in insertion.split("RETURNING")[0], (
             "INSERT 가 `updated_at` 을 적었다 — 그 컬럼은 DB 시계 자리다"
         )
+
+
+class TestTheReadSlotJoinsTheSurroundingTransaction:
+    """`find_all` 이 주변 경계에 **합류한다** — 이 어댑터가 여는 예외다.
+
+    되돌리기(`RevertScheduleChangeUsecase`)가 여기서 읽은 목록을 그대로 되짚어
+    `replace_all` 로 되쓴다. 읽기와 쓰기가 다른 트랜잭션이면 교체가 잡는 존 락은 쓰기만 줄
+    세우고, 줄 뒤에서 깨어난 되돌리기가 그 사이에 앉은 저장을 낡은 값으로 덮는다.
+
+    **경계 밖 호출자의 동작은 안 바뀐다** — 그때는 `read_tx()` 가 자기 세션을 연다. 그
+    사실도 아래에서 함께 잰다.
+    """
+
+    def test_find_all_borrows_the_ambient_session(self):
+        repo, factory = _repo()
+        with write_tx(factory):
+            repo.find_all(store_id=STORE_ID, zone_id=ZONE_ID)
+        assert len(factory.opened) == 1, (
+            "조회가 자기 세션을 열었다 — 되돌리기의 판정과 쓰기가 두 트랜잭션으로 갈린다"
+        )
+
+    def test_find_all_opens_its_own_session_outside_a_boundary(self):
+        repo, factory = _repo()
+        repo.find_all(store_id=STORE_ID, zone_id=ZONE_ID)
+        assert len(factory.opened) == 1, "경계 밖인데 세션을 안 열었다"

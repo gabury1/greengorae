@@ -95,10 +95,21 @@ class ZoneRepository(Protocol):
           · **켜면 안 고칠 행도 잠근다.** 판정이 거짓으로 나 쓰기를 안 해도 락은 남는다.
           · **경계 인자와 직교한다** — 잠기는 것은 매치한 그 행이다.
 
-        NOTE **오늘 이 인자는 계약만 열어 둔 것이고, 켜는 호출부가 없다.** 켜도 이
-        어댑터에서는 락이 이 슬롯 밖으로 안 이어진다 — 읽기 슬롯이 주변 `UnitOfWork`
-        세션에 합류하지 않고 `session_factory()` 를 직접 열어, `with` 가 닫히는 순간 락이
-        풀린다(어댑터 클래스 docstring 의 NOTE). **이걸로 창이 닫힌다고 쓰지 마라.**
+        NOTE **켜면 락이 주변 `UnitOfWork` 경계까지 이어진다.** 잠그는 갈래만
+        `read_tx()` 로 열기 때문이다 — 주변 세션이 있으면 빌려 써서, 락이 그 경계가
+        커밋(또는 롤백)할 때까지 산다. 이 파일의 다른 읽기 슬롯은 그렇지 않다(합류하지
+        않는다) — 예외를 이 갈래에만 연 근거는 어댑터 클래스 docstring 이 진다.
+
+        **경계 없이 켜면 아무 창도 안 닫는다.** 주변 세션이 없으면 `read_tx()` 가 자기
+        세션을 열고, `with` 가 닫히는 순간 락이 풀린다. 그러니 이 인자로 창을 닫으려면
+        `with unit_of_work:` **안에서** 불러야 한다 — 오늘의 유일한 호출부
+        (`RevertScheduleChangeUsecase`)가 그 모양이다.
+
+        **강도는 `FOR NO KEY UPDATE` 다.** 존 행을 고치려는 것이 아니라 **자물쇠로 쓰는**
+        호출부라, 같은 존을 잠그는 형제 슬롯(`ZoneScheduleRepository.replace_all` ·
+        `ZoneOperationModeRepository.schedule`)과 같은 강도여야 한다. `FOR UPDATE` 로
+        올리면 자식 FK INSERT 가 잡는 `FOR KEY SHARE` 와 부딪혀 데드락이 난다(근거와 실측은
+        `postgres_zone_schedule_repository` 모듈 docstring 의 "락 강도").
 
         NOTE **행이 아직 없는 자리는 이 인자로 안 닫힌다.** 0행을 매치한
         `SELECT … FOR UPDATE` 는 아무것도 잠그지 않아 같은 이름의 동시 INSERT 가 그대로

@@ -105,9 +105,11 @@ class ZoneScheduleChangeRepository(Protocol):
         시간표와 같은 차례로 그려야 사람이 대조할 수 있다.
 
         **`for_update` 를 안 받는다.** 되돌리기가 이 목록을 읽고 시간표를 고치는 사이
-        같은 묶음이 두 번 물리는 것을 막는 것은 이 슬롯의 락이 아니라 시간표 저장이 잡는
-        존 락이다(`ZoneScheduleRepository.replace_all` 이 `zones` 를 잠근다) — 여기서
-        이력 행을 잠가도 그 행들은 아무도 안 고치므로 막는 것이 없다.
+        같은 묶음이 두 번 물리는 것을 막는 것은 이 슬롯의 락이 아니라 **존 락**이다 —
+        여기서 이력 행을 잠가도 그 행들은 아무도 안 고치므로 막는 것이 없다.
+
+        NOTE **이 슬롯은 주변 `UnitOfWork` 경계에 합류한다** — 형제 슬롯
+        `find_latest_group` 과 같다. 근거와 그 예외의 범위는 그쪽 NOTE 에 한 번만 적는다.
 
         Returns:
             그 묶음의 이력. **빈 목록이 "그런 묶음이 없다" 와 "남의 매장 것이다" 를
@@ -131,6 +133,19 @@ class ZoneScheduleChangeRepository(Protocol):
         되돌리기"* 가 조용히 안 되는 창구가 된다. 무엇을 되돌릴 수 있나 하는 판정은 어휘
         하나로 답할 수 없어(같은 묶음이 이미 물렸는지 형제 행을 봐야 한다) 창구가 진다 —
         `ScheduleChangeCause` 가 술어를 하나도 안 얹는 것과 같은 근거다.
+
+        NOTE **이 슬롯은 주변 `UnitOfWork` 경계에 합류한다** — Postgres 구현이 `read_tx()`
+        로 연다(`ZoneRepository.find` 의 잠그는 갈래와 같은 예외). 경계 안에서 부르면 그
+        트랜잭션의 세션으로 읽고, 밖에서 부르면 자기 세션을 여니 **밖에서 부르는 호출자
+        (`CreateFeedbackUsecase` 의 쿨다운 재료 · `ExpandFeedbackUsecase`)의 동작은 안
+        바뀐다.**
+
+        그 예외를 연 이유는 이 슬롯이 *"고칠 셈으로 읽는"* 자리를 겸해서다 — 되돌리기는 존
+        락을 잡은 뒤 여기에 *"아직 마지막 묶음인가"* 를 다시 묻고, 그 답이 맞을 때만 되쓴다.
+        그 되물음이 락 밖이면 락은 쓰기만 줄 세우고 판정은 낡은 채라, 깨어난 되돌리기가 그
+        사이에 앉은 저장을 통짜 교체로 덮는다. 근거의 정본은
+        `postgres_zone_schedule_change_repository` 클래스 docstring 이다. **나머지 읽기
+        슬롯을 따라 올리지 마라.**
 
         Returns:
             그 묶음의 이력, 좌표 오름차순. 없으면 빈 목록이고 **존이 없어도 빈 목록**이다 —

@@ -50,7 +50,7 @@ from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.adapters.outbound.persistence.orm.zone_schedule_change import ZoneScheduleChangeRow
-from app.core.adapters.outbound.persistence.write_tx import write_tx
+from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
 from app.core.ports.repositories.zone_schedule_change_repository import (
     ZoneScheduleChangeRepository,
@@ -65,10 +65,22 @@ class PostgresZoneScheduleChangeRepository(ZoneScheduleChangeRepository):
     `Session.close()` 의 암묵적 rollback 으로 닫는다 — **어느 헬퍼를 쓰는지가 곧 그
     메서드의 읽기/쓰기 구분이다**(형제 어댑터들과 같은 규율).
 
-    NOTE 그 구분의 대가는 여기서 특히 날카롭다 — **읽기 슬롯은 주변 `UnitOfWork` 세션에
-    합류하지 않는다.** 되돌리기가 한 트랜잭션 안에서 *"방금 남긴 `REVERT` 행"* 을 다시
-    읽으면 안 보인다는 뜻이다. 그 경로는 `record` 의 반환값을 쓰면 되고, 그래서 이 슬롯이
-    `RETURNING` 행으로 엔티티를 재구성해 돌려준다.
+    ## 그 구분의 예외가 둘이다 — 조회 슬롯 둘 다 `read_tx()` 로 연다
+
+    `find_by_group` · `find_latest_group` 은 **주변 `UnitOfWork` 세션이 있으면 빌려 쓴다.**
+    없으면 자기 세션을 여니, 경계 **밖**에서 부르는 호출자(`ExpandFeedbackUsecase` 와
+    `CreateFeedbackUsecase` 의 쿨다운 재료)의 동작은 한 톨도 안 바뀐다.
+
+    예외의 근거는 **고칠 셈으로 읽는 자리**가 이 슬롯들의 호출자 중에 있다는 것이다.
+    되돌리기(`RevertScheduleChangeUsecase`)는 존 락을 잡은 뒤 `find_latest_group` 으로
+    *"이게 아직 마지막 묶음인가"* 를 다시 묻고 `find_by_group` 이 준 묶음을 그대로 되짚어
+    시간표에 되쓴다 — 그 두 읽기가 락 밖이면 락은 쓰기만 줄 세우고 판정 재료는 낡은 채라,
+    깨어난 되돌리기가 그 사이에 앉은 남의 저장을 통짜 교체로 덮는다.
+
+    NOTE **`record` 의 반환값 규약은 그대로다.** 한 트랜잭션 안에서 *"방금 남긴 `REVERT`
+    행"* 을 다시 읽을 일이 생겨도 그 값은 `record` 가 돌려준다 — 그래서 이 슬롯이
+    `RETURNING` 행으로 엔티티를 재구성해 돌려주고, 조회 슬롯이 합류하게 된 뒤에도 그 모양을
+    안 바꾼다(합류는 *"경계 안에서 읽는다"* 지 *"경계 안에서 되읽는다"* 가 아니다).
     """
 
     def __init__(self, session_factory: sessionmaker[Session]):
@@ -174,7 +186,9 @@ class PostgresZoneScheduleChangeRepository(ZoneScheduleChangeRepository):
             # 화면은 시간표와 같은 좌표 차례로 그려야 사람이 대조할 수 있다.
             .order_by(rows.c.iso_weekday, rows.c.at)
         )
-        with self.session_factory() as session:
+        # `read_tx()` 다 — 주변 `UnitOfWork` 세션이 있으면 빌린다(클래스 docstring 의
+        # "그 규율의 예외"). 없으면 자기 세션을 여니 경계 밖 호출자의 동작은 안 바뀐다.
+        with read_tx(self.session_factory) as session:
             found = session.execute(statement).mappings().all()
         return [self._change(row) for row in found]
 
@@ -205,6 +219,8 @@ class PostgresZoneScheduleChangeRepository(ZoneScheduleChangeRepository):
         statement = (
             select(rows).where(rows.c.group_id == latest_group).order_by(rows.c.iso_weekday, rows.c.at)
         )
-        with self.session_factory() as session:
+        # `read_tx()` 다 — 주변 `UnitOfWork` 세션이 있으면 빌린다(클래스 docstring 의
+        # "그 규율의 예외"). 없으면 자기 세션을 여니 경계 밖 호출자의 동작은 안 바뀐다.
+        with read_tx(self.session_factory) as session:
             found = session.execute(statement).mappings().all()
         return [self._change(row) for row in found]

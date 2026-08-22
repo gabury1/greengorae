@@ -78,7 +78,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.adapters.outbound.persistence.orm.zone import ZoneRow
 from app.core.adapters.outbound.persistence.orm.zone_schedule import ZoneScheduleRow
-from app.core.adapters.outbound.persistence.write_tx import write_tx
+from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
 
@@ -92,10 +92,29 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
     메서드의 읽기/쓰기 구분이다**(형제 어댑터 `PostgresZoneRepository` 와 같은 규율).
     `replace_all` 은 락 SELECT → DELETE → INSERT 셋을 그 한 세션 안에서 낸다.
 
-    NOTE 그 읽기/쓰기 구분 규율의 대가: **읽기 슬롯은 주변 `UnitOfWork` 세션에 합류하지
-    않는다**(`read_tx()` 를 쓰는 저장소들과 갈리는 자리다). 한 트랜잭션 안에서 저장한 뒤
-    같은 값을 다시 읽어 응답에 싣는 창구는 `replace_all` 의 반환값을 쓰면 되고, 그래서
-    이 슬롯이 `RETURNING` 행으로 엔티티를 재구성해 돌려준다.
+    NOTE 그 읽기/쓰기 구분 규율의 대가: 한 트랜잭션 안에서 저장한 뒤 같은 값을 다시 읽어
+    응답에 싣는 창구는 `replace_all` 의 반환값을 쓰면 되고, 그래서 이 슬롯이 `RETURNING`
+    행으로 엔티티를 재구성해 돌려준다.
+
+    ## 그 규율의 예외가 하나다 — `find_all` 은 `read_tx()` 로 연다
+
+    **주변 `UnitOfWork` 세션이 있으면 빌려 쓴다.** 없으면 자기 세션을 여니, 경계 **밖**에서
+    부르는 호출자(`GetZoneScheduleUsecase` · `SaveZoneScheduleUsecase` ·
+    `CreateFeedbackUsecase` · `ExpandFeedbackUsecase`)의 동작은 한 톨도 안 바뀐다.
+
+    예외의 근거는 **고칠 셈으로 읽는 자리**가 이 슬롯의 호출자 중에 있다는 것이다.
+    되돌리기(`RevertScheduleChangeUsecase`)는 여기서 읽은 목록을 그대로 되짚어
+    `replace_all` 로 **되쓴다** — 읽기와 쓰기 사이가 갈리면 그 사이에 앉은 남의 저장이
+    통짜 교체에 덮인다. 락은 쓰기만 줄 세우지 읽은 값의 낡음은 못 막으므로, 그 창을 닫는
+    유일한 방법이 판정과 쓰기를 한 트랜잭션에 넣는 것이다.
+
+    NOTE **저장 창구(`SaveZoneScheduleUsecase`)는 이 예외를 아직 안 쓴다.** 그쪽이 되쓰는
+    값은 클라이언트가 통째로 들고 온 payload 라 락이 줄 세우면 값은 안 잃고, 잃는 것은
+    이력의 `before_c` 하나다(그 클래스 NOTE 가 자백해 뒀다). 성질이 다르므로 한 판에 같이
+    안 옮긴다.
+
+    **`replace_all` 은 그대로 `write_tx()` 다.** 어느 헬퍼를 쓰는지로 읽기/쓰기를 가르는
+    규율은 이 예외 뒤에도 산다 — `read_tx` 는 커밋하지 않는다.
     """
 
     def __init__(self, session_factory: sessionmaker[Session]):
@@ -141,7 +160,9 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
             # 정렬을 저장소가 진다 — 호출자마다 다시 정렬하면 화면과 판정의 순서가 갈린다.
             .order_by(schedules.c.iso_weekday, schedules.c.at)
         )
-        with self.session_factory() as session:
+        # `read_tx()` 다 — 주변 `UnitOfWork` 세션이 있으면 빌린다(클래스 docstring 의
+        # "그 규율의 예외"). 없으면 자기 세션을 여니 경계 밖 호출자의 동작은 안 바뀐다.
+        with read_tx(self.session_factory) as session:
             rows = session.execute(statement).mappings().all()
         return [self._schedule(row) for row in rows]
 

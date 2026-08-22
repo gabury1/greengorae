@@ -14,6 +14,7 @@ NOTE 이력 대역(`FakeZoneScheduleChangeRepository`)은 `tests/conftest.py` �
 
 from datetime import datetime, time, timezone
 from types import SimpleNamespace
+from typing import Callable
 from uuid import UUID
 
 import pytest
@@ -69,7 +70,11 @@ class FakeFeedbackLookup:
 
 
 class FakeZoneLookup:
-    """존 정본의 **R 슬롯만** 든 대역 — 편집 창구가 존 실재 확인에만 부른다.
+    """존 정본의 **R 슬롯만** 든 대역 — 두 창구가 각자 다른 뜻으로 부른다.
+
+    편집 창구는 **실재 확인**으로 부르고(`for_update=False`), 되돌리기는 **자물쇠**로
+    부른다(`for_update=True`). 대역이 잠글 것은 없지만 `locked` 에 그 호출을 적어 둔다 —
+    되돌리기가 판정보다 **먼저** 잠그는지를 재는 유일한 재료다.
 
     실물과 같은 계약으로 답한다 — 없는 존과 남의 매장 존이 **같은 `None`** 이다(C3).
     """
@@ -77,8 +82,11 @@ class FakeZoneLookup:
     def __init__(self, zone_ids: set[UUID], *, store_id: UUID = STORE_ID):
         self.zone_ids = set(zone_ids)
         self.store_id = store_id
+        self.locked: list[UUID] = []
 
     def find(self, *, store_id: UUID, zone_id: UUID, for_update: bool = False):
+        if for_update:
+            self.locked.append(zone_id)
         if store_id != self.store_id or zone_id not in self.zone_ids:
             return None
         return SimpleNamespace(id=zone_id, store_id=store_id)
@@ -139,6 +147,11 @@ class RewindingUnitOfWork:
         self.entered = 0
         self.committed = 0
         self.rolled_back = 0
+        # 경계가 열리는 **순간**에 세상을 바꾸는 훅. 대역이 한 스레드라 "남이 그 사이에
+        # 커밋했다" 를 세울 수 없어서 두는 재료다 — 이것으로 재는 것은 경합 자체가 아니라
+        # **판정 재료를 언제 읽는가**이고, 창이 실제로 닫혔는지는 실 DB 그물이 진다
+        # (`tests/integration/test_zone_schedule_revert_concurrency_db.py`).
+        self.on_enter: Callable[[], None] | None = None
         self._snapshot: list[ZoneSchedule] = []
 
     def __enter__(self) -> "RewindingUnitOfWork":
@@ -147,6 +160,8 @@ class RewindingUnitOfWork:
         self.depth += 1
         self.entered += 1
         self._snapshot = list(self.schedule_repository.schedules)
+        if self.on_enter is not None:
+            self.on_enter()
         return self
 
     def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
@@ -246,18 +261,20 @@ def world():
     schedules = FakeZoneScheduleRepository(_weekday_schedules(24))
     feedbacks = FakeFeedbackLookup([_feedback(feedback_id)])
     unit_of_work = RewindingUnitOfWork(schedules)
+    # 존 대역 하나를 저장 창구와 되돌리기가 나눠 쓴다 — 뜻이 갈린다(실재 확인 vs 자물쇠)
+    # 지만 대역은 같은 슬롯 하나다.
+    zones = FakeZoneLookup({ZONE_ID})
     return {
         "group_id": group_id,
         "feedback_id": feedback_id,
         "feedbacks": feedbacks,
+        "zones": zones,
         "schedules": schedules,
         "changes": changes,
         "unit_of_work": unit_of_work,
         "expand": ExpandFeedbackUsecase(feedbacks, schedules, changes, unit_of_work, clock=lambda: NOW),
-        "revert": RevertScheduleChangeUsecase(schedules, changes, unit_of_work, clock=lambda: NOW),
-        "save": SaveZoneScheduleUsecase(
-            FakeZoneLookup({ZONE_ID}), schedules, changes, unit_of_work, clock=lambda: NOW
-        ),
+        "revert": RevertScheduleChangeUsecase(zones, schedules, changes, unit_of_work, clock=lambda: NOW),
+        "save": SaveZoneScheduleUsecase(zones, schedules, changes, unit_of_work, clock=lambda: NOW),
     }
 
 
@@ -603,6 +620,125 @@ def test_되돌리기_직전에_존이_사라지면_404(world):
         _revert(world)
 
     assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_CHANGE_NOT_FOUND
+
+
+def test_잠글_존이_없으면_404(world):
+    """잠글 행이 없다 = 존이 없거나 남의 매장 것이다 — 되돌릴 시간표도 없다.
+
+    시간표 교체가 빈 목록으로 답해 접히던 자리를 **락이 먼저** 접는다. 갈리는 것은 순서고,
+    사장님이 보는 답은 같은 404 다.
+    """
+    world["zones"].zone_ids.clear()
+
+    with pytest.raises(AppException) as error:
+        _revert(world)
+
+    assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_CHANGE_NOT_FOUND
+    assert world["schedules"].replaced is None, "잠그지도 못했는데 시간표를 만졌다"
+
+
+# ---------------------------------------------------------------------------
+# 되돌리기 — 판정이 락 뒤인가
+# ---------------------------------------------------------------------------
+#
+# 아래 셋은 **경합을 세우지 않는다.** 대역이 한 스레드라 그럴 수 없고, 창이 실제로 닫혔는지는
+# 실 Postgres 두 세션이 잰다(`tests/integration/test_zone_schedule_revert_concurrency_db.py`).
+# 여기서 재는 것은 그 앞의 성질 — **판정 재료를 언제·무엇 뒤에 읽는가**다. 그 성질이 무너지면
+# 락은 쓰기만 줄 세우고 되돌리기는 낡은 값을 되쓴다.
+
+
+class _OrderRecordingChangeRepository(FakeZoneScheduleChangeRepository):
+    """읽기 슬롯이 불릴 때 **그 시점까지 잠근 존의 수**를 함께 적는다.
+
+    "락 뒤에서 다시 잰다" 는 문장을 대역 높이에서 잴 수 있는 유일한 모양이다 — 순서를
+    시각으로 재면 대역에서는 전부 같은 순간이다.
+    """
+
+    def __init__(self, changes: list[ZoneScheduleChange], zones: FakeZoneLookup):
+        super().__init__(changes)
+        self.zones = zones
+        self.reads: list[tuple[str, int]] = []
+
+    def find_by_group(self, *, store_id: UUID, group_id: UUID) -> list[ZoneScheduleChange]:
+        self.reads.append(("find_by_group", len(self.zones.locked)))
+        return super().find_by_group(store_id=store_id, group_id=group_id)
+
+    def find_latest_group(self, *, zone_id: UUID) -> list[ZoneScheduleChange]:
+        self.reads.append(("find_latest_group", len(self.zones.locked)))
+        return super().find_latest_group(zone_id=zone_id)
+
+
+def test_되돌리기는_경계를_연_뒤_최신_묶음_판정보다_먼저_존을_잠근다(world):
+    """순서가 `경계 → 존 락 → 최신 묶음 재확인` 이다.
+
+    묶음 읽기만 락 앞이다 — 잠글 존이 무엇인지를 그 읽기가 정하기 때문이고, 그 값(이력 행의
+    `zone_id`)은 앉은 뒤로 안 바뀌므로 락 앞에서 읽어도 낡지 않는다.
+    """
+    recording = _OrderRecordingChangeRepository(list(world["changes"].changes), world["zones"])
+    world["revert"].zone_schedule_change_repository = recording
+    locks_at_open: list[int] = []
+    world["unit_of_work"].on_enter = lambda: locks_at_open.append(len(world["zones"].locked))
+
+    _revert(world)
+
+    assert locks_at_open == [0], "경계를 열기 전에 잠갔다 — 그 락은 경계 밖이라 커밋까지 안 이어진다"
+    assert world["zones"].locked == [ZONE_ID], "존을 안 잠갔다 — 락 없이 재는 판정은 쓰기를 못 지킨다"
+    assert recording.reads == [("find_by_group", 0), ("find_latest_group", 1)], (
+        "최신 묶음 판정이 존 락보다 앞이다 — 그 사이가 그대로 창이다"
+    )
+
+
+def test_경계가_열린_뒤_새_묶음이_보이면_409(world):
+    """판정 재료를 **경계 안에서** 읽는다는 증거 — 그 전에 읽으면 이 묶음이 안 보인다.
+
+    대역이 경계를 여는 순간 운영자 저장 한 건이 앉는다. 실물에서 그 자리는 존 락 앞이고,
+    락 뒤 재확인이 그것을 보고 접는 것이 이 창구의 계약이다.
+    """
+
+    def _operator_save_lands():
+        world["changes"].changes.append(
+            _change(
+                group_id=uuid7(),
+                iso_weekday=TUE,
+                at=OPEN,
+                cause=ScheduleChangeCause.OPERATOR,
+                before_c=23,
+                after_c=30,
+            )
+        )
+
+    world["unit_of_work"].on_enter = _operator_save_lands
+
+    with pytest.raises(AppException) as error:
+        _revert(world)
+
+    assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_REVERT_STALE
+    assert world["schedules"].replaced is None, "낡은 판정으로 통짜 교체가 나갔다"
+
+
+def test_되쓸_값도_경계_안에서_읽은_시간표로_센다(world):
+    """`restored` 의 재료도 경계 안에서 읽는다 — 밖에서 읽으면 그 사이 값이 덮인다.
+
+    경계가 열린 뒤 화 07:00 이 30 으로 바뀐다. 되돌리는 것은 월 07:00 뿐이므로 화의 30 은
+    **살아야** 한다. 시간표를 경계 밖에서 읽으면 그 30 을 못 보고 23 으로 되쓴다 — 사장님이
+    방금 누른 값이 되돌리기 한 번에 사라지는 모양이 그것이다.
+    """
+
+    def _setpoint_moves():
+        world["schedules"].schedules = [
+            schedule.model_copy(update={"setpoint_c": 30})
+            if (schedule.iso_weekday, schedule.at) == (TUE, OPEN)
+            else schedule
+            for schedule in world["schedules"].schedules
+        ]
+
+    world["unit_of_work"].on_enter = _setpoint_moves
+
+    _revert(world)
+
+    stored = _stored(world)
+    assert stored[(TUE, OPEN)] == 30, "경계 밖에서 읽은 낡은 시간표로 되썼다"
+    assert stored[(MON, OPEN)] == 23, "정작 되돌려야 할 좌표가 안 돌아갔다"
 
 
 def test_주입된_시계를_쓴다(world):

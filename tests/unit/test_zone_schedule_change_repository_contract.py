@@ -30,6 +30,7 @@ from sqlalchemy.dialects import postgresql
 from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_change_repository import (
     PostgresZoneScheduleChangeRepository,
 )
+from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
 from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
@@ -397,3 +398,29 @@ class TestTheLatestGroupIsOneStatement:
         repo, factory = _repo([_row()])
         repo.find_latest_group(zone_id=ZONE_ID)
         assert len(factory.opened) == 1
+
+
+class TestTheReadSlotsJoinTheSurroundingTransaction:
+    """조회 슬롯 둘이 주변 경계에 **합류한다** — 이 어댑터가 여는 예외다.
+
+    되돌리기(`RevertScheduleChangeUsecase`)가 존 락을 잡은 뒤 `find_latest_group` 으로
+    *"아직 마지막 묶음인가"* 를 다시 묻고, `find_by_group` 이 준 묶음을 되짚어 시간표에
+    되쓴다. 그 두 읽기가 락 밖이면 락은 쓰기만 줄 세우고 판정은 낡은 채다.
+
+    **경계 밖 호출자의 동작은 안 바뀐다** — 그때는 `read_tx()` 가 자기 세션을 연다.
+    """
+
+    def test_the_read_slots_borrow_the_ambient_session(self):
+        repo, factory = _repo()
+        with write_tx(factory):
+            repo.find_by_group(store_id=STORE_ID, group_id=GROUP_ID)
+            repo.find_latest_group(zone_id=ZONE_ID)
+        assert len(factory.opened) == 1, (
+            "조회가 자기 세션을 열었다 — 되돌리기의 판정과 쓰기가 두 트랜잭션으로 갈린다"
+        )
+
+    def test_the_read_slots_open_their_own_session_outside_a_boundary(self):
+        repo, factory = _repo()
+        repo.find_by_group(store_id=STORE_ID, group_id=GROUP_ID)
+        repo.find_latest_group(zone_id=ZONE_ID)
+        assert len(factory.opened) == 2, "경계 밖인데 슬롯들이 세션을 나눠 썼다"

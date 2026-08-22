@@ -40,10 +40,15 @@
 **존 축의 잎들은 그 사슬을 늘리지 않는다.** `comfort_feedback`·`zone_operation_modes`·
 `zone_schedule_changes`·`zone_schedules` 는 존에만 매달린 표라 자기 뒤에 아무것도 없다.
 그것들을 만지는 다른 경로도 사슬을 `zones` 머리에서만 만나게 하므로 AB-BA 가 되지 않는다.
-경로는 셋이고, `zones` 를 잡는 방식이 갈린다.
+경로는 넷이고, `zones` 를 잡는 방식이 갈린다.
 
 - `postgres_zone_schedule_repository.replace_all` · `postgres_zone_operation_mode_repository.schedule`
-  — `zones` 를 `FOR UPDATE` 로 **먼저 명시적으로** 잡고 잎을 만진다.
+  — `zones` 를 `FOR NO KEY UPDATE` 로 **먼저 명시적으로** 잡고 잎을 만진다(강도의 근거는
+  앞 파일 모듈 docstring 의 "락 강도").
+- **이 파일의 `find(for_update=True)`** — 잎을 하나도 안 만지고 `zones` 만 잠근다. 존을
+  고치려는 것이 아니라 자물쇠로 쓰는 자리라(되돌리기), 강도도 위 둘과 같다. 사슬을 늘리지
+  않는 것은 여기서 끝나서가 아니라 **그 뒤를 같은 트랜잭션의 위 첫 줄이 잇기 때문**이다 —
+  되돌리기는 이 락 뒤에 `replace_all` 을 부르고, 그때 잡히는 것은 방금 잡은 같은 행이다.
 - `postgres_feedback_repository.create` — 명시적 락이 없다. `comfort_feedback` INSERT 의
   FK 검사가 `zones` 에 **암묵 락**(`FOR KEY SHARE`)을 잡을 뿐이고, 그 락은 INSERT 문장
   자체가 잡으므로 "먼저"라고 말할 순서도 없다. 그래도 AB-BA 가 안 되는 근거는 **이
@@ -84,7 +89,7 @@ from app.core.adapters.outbound.persistence.orm.zone import ZoneRow
 from app.core.adapters.outbound.persistence.orm.zone_operation_mode import ZoneOperationModeRow
 from app.core.adapters.outbound.persistence.orm.zone_schedule_change import ZoneScheduleChangeRow
 from app.core.adapters.outbound.persistence.support.zone_row_converters import to_zone
-from app.core.adapters.outbound.persistence.write_tx import write_tx
+from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.zone.zone import Zone
 from app.core.ports.repositories.zone_repository import ZoneRepository
 
@@ -100,8 +105,26 @@ class PostgresZoneRepository(ZoneRepository):
     트랜잭션에서 낸다.
 
     NOTE 그 읽기/쓰기 구분 규율의 대가: **읽기 슬롯은 주변 `UnitOfWork` 세션에 합류하지
-    않는다**(`read_tx()` 를 쓰는 저장소들과 갈리는 자리다). `find(for_update=True)` 의
-    락이 슬롯 밖으로 안 이어지는 이유가 이것이다 — 포트 docstring 의 NOTE.
+    않는다**(`read_tx()` 를 쓰는 저장소들과 갈리는 자리다).
+
+    ## 그 규율의 예외가 하나다 — `find(for_update=True)`
+
+    **잠그는 갈래만 `read_tx()` 로 연다.** 안 잠그는 `find(for_update=False)` 는 그대로
+    `session_factory()` 를 직접 열고, 이 파일의 다른 읽기 슬롯(`find_all`)도 그대로다.
+
+    예외의 근거는 `for_update` 라는 인자의 뜻 그 자체다 — *"고칠 셈으로 읽는다"*(포트
+    docstring). 읽은 값으로 판정해 곧 그 행을 고칠 자리라면 판정과 쓰기가 **한 트랜잭션**
+    이어야 하고, 그렇지 않으면 이 슬롯이 잡은 락은 `with` 가 닫히는 순간 풀려 아무 창도
+    안 닫는다. 락을 켜 놓고 창이 안 닫히는 것이 락을 안 켠 것보다 나쁘다 — 호출부가 닫힌
+    줄 알기 때문이다.
+
+    **점유자가 하나다.** `RevertScheduleChangeUsecase` 가 경계 안에서 존을 잠그고, 그
+    락 뒤에서 최신 묶음과 시간표를 다시 읽어 되돌릴 값을 세운다. 그 창구가 지는 병
+    (판정 재료를 락 밖에서 읽어 낡은 값을 되쓴다)은 이 합류 없이는 못 닫힌다.
+
+    **나머지 읽기 슬롯을 따라 올리지 마라.** 올리면 위 읽기/쓰기 구분이 사라지고, 무엇보다
+    `UnitOfWork` 안에서 불린 조회가 조용히 그 트랜잭션의 스냅샷을 보게 된다 — 그 변화는
+    호출부 어디에도 안 적힌다.
     """
 
     def __init__(self, session_factory: sessionmaker[Session]):
@@ -156,10 +179,22 @@ class PostgresZoneRepository(ZoneRepository):
         statement = select(zones).where(zones.c.id == zone_id, zones.c.store_id == store_id)
         if for_update:
             # 고칠 셈으로 읽는 자리 — 계약은 포트 docstring 이 진다. 매치하는 행이 없으면
-            # 잠기는 것도 없고, 이 어댑터는 주변 세션에 합류하지 않아 아래 `with` 가 닫히며
-            # 락이 풀린다(클래스 docstring 의 NOTE).
-            statement = statement.with_for_update()
-        with self.session_factory() as session:
+            # 잠기는 것도 없다.
+            #
+            # 강도가 `FOR NO KEY UPDATE` 다(`key_share=True`). 이 락을 켜는 오늘의 유일한
+            # 호출부는 존 행을 **고치려는 것이 아니라 자물쇠로 쓴다**(되돌리기) — 그래서
+            # 같은 존을 잠그는 형제 슬롯(`postgres_zone_schedule_repository.replace_all` ·
+            # `postgres_zone_operation_mode_repository.schedule`)과 같은 강도여야 한다.
+            # 직렬화는 그대로 산다(`FOR NO KEY UPDATE` 끼리 충돌한다). `FOR UPDATE` 로
+            # 올리면 자식 FK INSERT 가 잡는 `FOR KEY SHARE` 와 부딪혀, 그 INSERT 를 먼저
+            # 낸 트랜잭션(`comfort_feedback` → `create_feedback_usecase`)이 존 락으로
+            # 올라오는 순간 데드락이 난다 — 번역기가 없어 무번역 500 이다.
+            statement = statement.with_for_update(key_share=True)
+        # 잠그는 갈래만 `read_tx()` 다 — 주변 `UnitOfWork` 세션이 있으면 빌려 쓴다. 그래야
+        # 이 락이 슬롯 밖까지, 즉 그 경계가 커밋할 때까지 산다. 안 잠그는 갈래는 그대로
+        # 자기 세션을 연다(클래스 docstring 의 "그 규율의 예외가 하나다").
+        opener = read_tx(self.session_factory) if for_update else self.session_factory()
+        with opener as session:
             # `.first()` 가 아니라 `.one_or_none()` — 이 슬롯은 "단건"을 반환형(`| None`)으로
             # 주장하고, 그 주장을 지지하는 것은 PK 유일성뿐이다. `.first()` 는 2행이 나와도
             # 첫 번째를 조용히 돌려주므로 주장이 깨져도 아무도 모른다.

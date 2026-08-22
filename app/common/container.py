@@ -683,16 +683,21 @@ def build_app_container(settings: Settings) -> AppContainer:
             zone_schedule_change_repo,
             unit_of_work,
         ),
-        # 확장·되돌리기는 **존 저장소를 안 받는다** — 존 실재 확인이 필요 없어서다: 확장은
-        # 피드백 행이(그 행의 존 귀속이 곧 대상), 되돌리기는 이력 묶음이 대상 존을 정하고,
-        # 존이 사라졌으면 시간표 교체가 빈 목록으로 답해 그 자리에서 접힌다.
+        # 확장은 **존 저장소를 안 받는다** — 존 실재 확인이 필요 없어서다: 피드백 행이
+        # (그 행의 존 귀속이 곧 대상) 대상 존을 정하고, 존이 사라졌으면 시간표 교체가 빈
+        # 목록으로 답해 그 자리에서 접힌다.
         expand_feedback_usecase=ExpandFeedbackUsecase(
             feedback_repository,
             zone_schedule_repo,
             zone_schedule_change_repo,
             unit_of_work,
         ),
+        # 되돌리기는 **존 저장소를 받는다** — 실재 확인이 아니라 **자물쇠**로 쓴다.
+        # 판정(마지막 묶음인가·되쓸 값은 무엇인가)을 존 락 뒤로 옮겨야 창이 닫히고, 그
+        # 락을 경계 안에서 잡을 슬롯이 `ZoneRepository.find(for_update=True)` 하나다
+        # (근거의 정본은 그 창구 모듈 docstring).
         revert_schedule_change_usecase=RevertScheduleChangeUsecase(
+            zone_repo,
             zone_schedule_repo,
             zone_schedule_change_repo,
             unit_of_work,
