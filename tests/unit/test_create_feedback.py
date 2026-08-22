@@ -131,28 +131,70 @@ class FakeZoneScheduleChangeRepository:
         return list(self.latest)
 
 
-class FakeUnitOfWork:
-    """트랜잭션 경계 대역 — **예외로 끝났는지**만 기록한다.
+class RewindingUnitOfWork:
+    """트랜잭션 경계 대역 — 중첩을 거절하고, 예외로 나가면 **원장·시간표 대역을 되감는다.**
 
-    대역이 롤백을 실제로 하지는 못하므로(저장 대역들이 각자 메모리다) 이 파일은 그 대신
-    *"쓰기가 경계 안에서 일어났는가"* 와 *"거절이 경계에 닿기 전에 났는가"* 를 잰다.
-    실제 롤백은 저장소 계약·통합 테스트가 진다.
+    되감기를 흉내내는 것이 요점이다. 경계가 *열렸는가*(`entered`)만 세는 대역으로는
+    *"쓰기가 그 안에 있었는가"* 를 못 잰다 — 이력 `record` 를 `with` 블록 밖으로 빼도
+    블록은 여전히 한 번 열리므로 그 대역은 초록으로 남는다. 되감기가 있어야 *"뒤에 오는
+    쓰기가 터지면 앞선 쓰기도 사라지는가"* 가 초록에 걸리고, 그것이 곧 한 경계 안이라는
+    뜻이다(형제 파일 `test_zone_schedule_usecases.py` 의 `RecordingUnitOfWork` 와 같은 모양).
+
+    대역의 되감기는 실 트랜잭션의 롤백이 아니다 — 그쪽은
+    `tests/integration/test_transaction_boundary_db.py` 가 실 DB 로 진다. 여기서 재는 것은
+    **쓰기 셋이 같은 블록 안인가**이고, 그 판정에 되감기 대역이 필요할 뿐이다.
     """
 
-    def __init__(self):
+    def __init__(self, feedback_repository=None, schedule_repository=None):
+        # 거절 경로(하드리밋·쿨다운)는 경계에 닿지도 않으므로 되감을 대역이 없어도 된다.
+        self.feedback_repository = feedback_repository
+        self.schedule_repository = schedule_repository
+        self.depth = 0
         self.entered = 0
-        self.failed = False
+        self.committed = 0
+        self.rolled_back = 0
+        self._feedback_snapshot = None
+        self._schedule_snapshot: list[ZoneSchedule] = []
+        self._replaced_snapshot: list[ZoneSchedule] | None = None
 
     def __enter__(self):
+        if self.depth:
+            raise AssertionError("중첩은 허용하지 않는다")
+        self.depth += 1
         self.entered += 1
+        if self.feedback_repository is not None:
+            self._feedback_snapshot = self.feedback_repository.recorded
+        if self.schedule_repository is not None:
+            self._schedule_snapshot = list(self.schedule_repository.schedules)
+            replaced = self.schedule_repository.replaced
+            self._replaced_snapshot = None if replaced is None else list(replaced)
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
-        if exc_type is not None:
-            self.failed = True
+        self.depth -= 1
+        if exc_type is None:
+            self.committed += 1
+            return
+        self.rolled_back += 1
+        if self.feedback_repository is not None:
+            self.feedback_repository.recorded = self._feedback_snapshot
+        if self.schedule_repository is not None:
+            self.schedule_repository.schedules = self._schedule_snapshot
+            self.schedule_repository.replaced = self._replaced_snapshot
+        # 예외를 삼키지 않는다 — None 반환(실물과 같다).
 
     def defer_constraints(self) -> None:  # pragma: no cover - 이 경로가 안 부른다
         raise AssertionError("피드백 접수는 무결성 검사를 미루지 않는다")
+
+
+class ExplodingChangeRepository(FakeZoneScheduleChangeRepository):
+    """`record` 가 터지는 세상 — 이력 INSERT 실패를 대역 높이에서 세운다."""
+
+    class Boom(RuntimeError):
+        pass
+
+    def record(self, *, changes: list[ZoneScheduleChange]) -> list[ZoneScheduleChange]:
+        raise self.Boom("이력 INSERT 가 터졌다")
 
 
 def usecase(
@@ -162,12 +204,13 @@ def usecase(
     changes=None,
     uow=None,
 ) -> CreateFeedbackUsecase:
+    schedules = schedules if schedules is not None else FakeZoneScheduleRepository()
     return CreateFeedbackUsecase(
         repository,
         zones or FakeZoneLookup(),
-        schedules or FakeZoneScheduleRepository(),
+        schedules,
         changes or FakeZoneScheduleChangeRepository(),
-        uow or FakeUnitOfWork(),
+        uow or RewindingUnitOfWork(repository, schedules),
         clock=lambda: READ_AT,
     )
 
@@ -388,19 +431,43 @@ def test_the_move_is_recorded_as_one_feedback_group():
     assert recorded.group_id == result.schedule.group_id
 
 
-def test_the_ledger_and_the_schedule_move_inside_one_boundary():
-    """원장·시간표·이력이 한 경계 안에서 앉는다 — 갈리면 되돌릴 수 없는 걸음이 생긴다."""
-    uow = FakeUnitOfWork()
+def test_a_press_opens_exactly_one_boundary_and_commits_it():
+    """미는 경로가 경계를 **한 번만** 열고 커밋한다 — 셋이 각자 열면 되돌릴 수 없는 걸음이 생긴다.
 
-    usecase(
-        FakeFeedbackRepository(),
-        _known_zone(),
-        FakeZoneScheduleRepository(_weekday_schedules()),
-        uow=uow,
-    ).execute(session(), FeedbackType.TOO_HOT, ZONE_ID)
+    이 단언이 재는 것은 거기까지다(**경계가 열리고 닫혔다**). 쓰기가 그 안에 있었는지는
+    아래 되감기 테스트가 진다 — 여는 횟수만으로는 `record` 를 블록 밖으로 빼도 초록이다.
+    """
+    repository = FakeFeedbackRepository()
+    schedules = FakeZoneScheduleRepository(_weekday_schedules())
+    uow = RewindingUnitOfWork(repository, schedules)
 
-    assert uow.entered == 1
-    assert uow.failed is False
+    usecase(repository, _known_zone(), schedules, uow=uow).execute(session(), FeedbackType.TOO_HOT, ZONE_ID)
+
+    assert (uow.entered, uow.committed, uow.rolled_back) == (1, 1, 0)
+
+
+def test_when_the_history_fails_neither_the_ledger_nor_the_schedule_remains():
+    """**이 자리의 요점이다.** 이력이 못 앉으면 원장도 시간표도 안 남는다.
+
+    남으면 그 존은 *"밀린 시간표 + 그 걸음을 모르는 이력"* 이 되어 되돌리기가 그 앞 묶음을
+    물고, 원장에는 *"눌렀다"* 만 남아 다음 사람이 그 줄을 밀린 걸음으로 읽는다. 셋이 한
+    경계 안이라는 문장이 초록에 걸리는 자리가 여기다 — `record` 가 블록 밖으로 나가면
+    앞선 둘이 되감기지 않아 이 테스트가 빨개진다.
+    """
+    repository = FakeFeedbackRepository()
+    schedules = FakeZoneScheduleRepository(_weekday_schedules())
+    before = list(schedules.schedules)
+    uow = RewindingUnitOfWork(repository, schedules)
+
+    with pytest.raises(ExplodingChangeRepository.Boom):
+        usecase(repository, _known_zone(), schedules, ExplodingChangeRepository(), uow).execute(
+            session(), FeedbackType.TOO_HOT, ZONE_ID
+        )
+
+    assert uow.rolled_back == 1
+    assert repository.recorded is None, "이력이 못 앉았는데 원장에 누름만 남았다"
+    assert schedules.replaced is None, "이력이 못 앉았는데 시간표만 밀려 남았다"
+    assert schedules.schedules == before
 
 
 def test_pressing_in_an_off_run_is_accepted_and_says_so():
@@ -451,7 +518,7 @@ def test_the_hard_limit_refuses_before_anything_is_written(feedback_type, edge_c
     repository = FakeFeedbackRepository()
     schedules = FakeZoneScheduleRepository(_weekday_schedules(open_c=edge_c))
     changes = FakeZoneScheduleChangeRepository()
-    uow = FakeUnitOfWork()
+    uow = RewindingUnitOfWork(repository, schedules)
 
     with pytest.raises(AppException) as exc_info:
         usecase(repository, _known_zone(), schedules, changes, uow).execute(session(), feedback_type, ZONE_ID)
@@ -469,7 +536,7 @@ def test_a_second_press_within_the_cooldown_is_refused_before_anything_is_writte
     repository = FakeFeedbackRepository()
     schedules = FakeZoneScheduleRepository(_weekday_schedules())
     changes = FakeZoneScheduleChangeRepository([_change(READ_AT - timedelta(seconds=60))])
-    uow = FakeUnitOfWork()
+    uow = RewindingUnitOfWork(repository, schedules)
 
     with pytest.raises(AppException) as exc_info:
         usecase(repository, _known_zone(), schedules, changes, uow).execute(
@@ -524,15 +591,20 @@ def test_without_a_zone_the_schedule_is_never_read():
     assert result.schedule is None
 
 
-def test_a_zone_that_vanished_mid_flight_refuses_and_marks_the_boundary_failed():
-    """경계 확인과 교체 사이에 존이 사라지면 400 이고, 그 경계는 커밋될 수 없다."""
+def test_a_zone_that_vanished_mid_flight_refuses_and_takes_the_ledger_row_with_it():
+    """경계 확인과 교체 사이에 존이 사라지면 400 이고, **앞서 앉힌 원장 줄도 안 남는다.**
+
+    원장 줄은 교체보다 먼저 쓰인다 — 그것이 살아남으면 밀지도 못한 누름이 원장에 섞인다.
+    """
+    repository = FakeFeedbackRepository()
     schedules = FakeZoneScheduleRepository(_weekday_schedules(), vanished=True)
-    uow = FakeUnitOfWork()
+    uow = RewindingUnitOfWork(repository, schedules)
 
     with pytest.raises(AppException) as exc_info:
-        usecase(FakeFeedbackRepository(), _known_zone(), schedules, uow=uow).execute(
+        usecase(repository, _known_zone(), schedules, uow=uow).execute(
             session(), FeedbackType.TOO_HOT, ZONE_ID
         )
 
     assert exc_info.value.error_code is ZoneErrorCode.ZONE_NOT_IN_STORE
-    assert uow.failed is True
+    assert uow.rolled_back == 1
+    assert repository.recorded is None
