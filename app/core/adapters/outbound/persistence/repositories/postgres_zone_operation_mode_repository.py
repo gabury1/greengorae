@@ -26,12 +26,38 @@
 정본 사슬은 `zones → aircons → hubs → nodes` 다(`postgres_zone_repository` 모듈 docstring).
 이 파일은 그 사슬의 **머리만 쓰고** 뒤에 새 잎을 단다 — 존을 먼저 잠그고 그 다음 지시를
 접고 넣는다. 형제 저장소(`postgres_zone_schedule_repository`)가 같은 머리를 쓰므로 세 사슬이
-`zones` 에서만 만나고, 존을 먼저 잡는 쪽이 전부라 AB-BA 가 되지 않는다.
+`zones` 에서만 만난다.
 
 **그 락이 이 슬롯의 직렬화 장치다.** 같은 존에 두 예약이 동시에 들어오면 락 없이는 둘이
 서로의 미래 행을 못 보고 각자 삽입한다 — 그러면 취소되지 않은 `AUTO` 예약이 남아 나중에
 발동한다. 지시 행에는 별도 락을 걸지 않는다(형제 저장소가 `zone_schedules` 에 안 거는 것과
 같다): 이 표를 쓰는 경로가 이 슬롯 하나뿐이라 순서를 정하는 지점이 존 행 하나로 족하다.
+
+**다만 "존을 먼저 잡는 쪽이 전부" 는 참이 아니다.** 존 행에 락을 거는 것은 명시적인
+SELECT 만이 아니다 — `zones` 를 FK 로 가리키는 자식 표에 INSERT 하면 Postgres 가 부모 행에
+`FOR KEY SHARE` 를 **자동으로** 잡는다. 그런 자식이 다섯이고(`aircons` · `zone_schedules` ·
+`comfort_feedback` · `zone_operation_modes` · `zone_schedule_changes`), 그중
+`postgres_feedback_repository.create` 는 존 락을 명시로 잡지 않고 `comfort_feedback` 을
+바로 넣는다. 그 INSERT 를 먼저 낸 트랜잭션이 나중에 존 락으로 올라오면(`UnitOfWork` 로
+묶인 피드백 경로가 그렇다) 그것은 **KEY SHARE 승격**이고, 이 슬롯의 락이 그 승격과 같은
+행에서 만난다.
+
+## 락 강도 — `FOR NO KEY UPDATE`
+
+그래서 존 락을 `FOR UPDATE` 로 잡지 않는다. `FOR UPDATE` 는 `FOR KEY SHARE` 와 충돌해
+같은 존의 자식 FK INSERT 를 커밋까지 세우고, 그 대기가 승격과 얽히면 서로를 기다린다 —
+`DeadlockDetected` 이고 번역기가 없어 **무번역 500** 이다.
+
+강도를 낮춰도 이 슬롯이 락에서 얻던 것은 그대로 산다. 셋 다 실 Postgres 로 쟀다.
+- `FOR NO KEY UPDATE` 끼리는 **충돌한다** → 위 "그 락이 이 슬롯의 직렬화 장치다" 가
+  그대로 산다.
+- `DELETE FROM zones` 는 그 행에 `FOR UPDATE` 강도를 잡으므로 **여전히 막힌다** → 존이
+  중간에 사라지는 것을 막는 성질도 그대로다.
+- 잃는 것은 같은 존 자식 FK INSERT 를 커밋까지 막던 것 하나뿐이고, 그건 애초에 이 락이
+  노린 것이 아니다.
+
+선례는 `postgres_node_repository` 의 (0) 문장이다. 그쪽도 자식 쓰기가 자동으로 잡는 락과
+명시 `FOR UPDATE` 가 부딪히는 같은 실패 모드를 겪고 강도를 낮췄다.
 
 주요 협력자:
 - `session_factory` — container 소유의 단일 `sessionmaker`. 저장소가 자기 세션을 만들지
@@ -146,8 +172,15 @@ class PostgresZoneOperationModeRepository(ZoneOperationModeRepository):
         zones = ZoneRow.__table__
         with write_tx(self.session_factory) as session:
             # (1) 존 락. 매장 술어는 여기 없다 — 존 소유 확인은 창구가 진다(포트 docstring).
+            #     NOTE 강도가 `FOR NO KEY UPDATE` 다(`key_share=True`). `FOR UPDATE` 로
+            #     잡으면 같은 존을 가리키는 자식 FK INSERT 가 커밋까지 줄을 서고, 그
+            #     INSERT 를 먼저 낸 트랜잭션이 이 락으로 올라오는 경로에서 KEY SHARE
+            #     승격이 겹쳐 데드락이 난다. 낮춰도 존 삭제 차단과 동시 예약 직렬화는
+            #     그대로다 — 근거와 실측은 모듈 docstring 의 "락 강도" 절에 있다.
             locked = (
-                session.execute(select(zones.c.id).where(zones.c.id == zone_id).with_for_update())
+                session.execute(
+                    select(zones.c.id).where(zones.c.id == zone_id).with_for_update(key_share=True)
+                )
                 .mappings()
                 .one_or_none()
             )

@@ -16,6 +16,10 @@ SQL 문자열과 시그니처만 본다 — 삭제가 실제로 이전 행을 �
 - **다건 INSERT 가 PK 에 걸린다.** 목록 안에 같은 `(iso_weekday, at)` 이 둘이면
   `pk_zone_schedules` 가 문장 중간에 막고, 그때 앞선 DELETE 까지 함께 되감기는지는 실제
   트랜잭션이라야 보인다. 이 레포의 **첫 다건 쓰기**라 그 성질이 검증돼 있어야 한다.
+- **존 락의 강도가 뜻대로 작동한다.** `FOR NO KEY UPDATE` 가 무엇을 막고 무엇을 안 막는지는
+  Postgres 의 행 락 충돌표에 있는 사실이고 SQL 문자열로는 안 보인다. 단위 계약 테스트는
+  *"그 강도가 렌더된다"* 까지만 재고, *"그 강도가 존 삭제는 막고 자식 FK INSERT 는 안
+  막는다"* 는 실 DB 만 안다. 아래 `TestTheZoneLockStrength` 가 그 셋을 잰다.
 
 NOTE **`required_tables` 를 반드시 넘긴다.** 마이그레이션이 안 붙은 DB 에서 이 파일이
 **조용히 skip** 되면 새 저장소가 검증 0 인 채로 초록이 된다.
@@ -23,12 +27,14 @@ NOTE **`required_tables` 를 반드시 넘긴다.** 마이그레이션이 안 �
 
 from __future__ import annotations
 
+import threading
+from contextlib import contextmanager
 from datetime import time
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import sessionmaker
 
 from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_repository import (
@@ -47,6 +53,9 @@ ZONE_ID = UUID("019701ce-0000-7000-8000-0000000f1b01")
 OTHER_ZONE_ID = UUID("019701ce-0000-7000-8000-0000000f1b02")
 # 남의 매장 존. 경계가 조인으로 걸리는지를 재는 유일한 재료다.
 FOREIGN_ZONE_ID = UUID("019701ce-0000-7000-8000-0000000f1b03")
+# 자식 FK INSERT 재료. `comfort_feedback` 이 존을 가리키는 다섯 표 중 하나이고, 피드백
+# 경로(`create_feedback_usecase`)가 그 INSERT 와 `replace_all` 을 한 트랜잭션에 담는다.
+MEMBER_ID = UUID("019701ce-0000-7000-8000-0000000f1c01")
 
 
 @pytest.fixture()
@@ -72,6 +81,12 @@ def _cleanup(engine) -> None:
             text("delete from zone_schedules where zone_id = any(:ids)"),
             {"ids": [str(ZONE_ID), str(OTHER_ZONE_ID), str(FOREIGN_ZONE_ID)]},
         )
+        # 피드백은 존이 아니라 **매장**으로 지운다 — 이 표의 `zone_id` 는 nullable 이라
+        # 존 축으로만 지우면 존이 풀린 행이 남아 아래 매장 DELETE 가 FK 로 막힌다.
+        conn.execute(
+            text("delete from comfort_feedback where store_id = any(:ids)"),
+            {"ids": [str(STORE_ID), str(OTHER_STORE_ID)]},
+        )
         conn.execute(
             text("delete from zones where store_id = any(:ids)"),
             {"ids": [str(STORE_ID), str(OTHER_STORE_ID)]},
@@ -80,6 +95,7 @@ def _cleanup(engine) -> None:
             text("delete from stores where id = any(:ids)"),
             {"ids": [str(STORE_ID), str(OTHER_STORE_ID)]},
         )
+        conn.execute(text("delete from members where id = :id"), {"id": str(MEMBER_ID)})
 
 
 def _seed(engine) -> None:
@@ -103,6 +119,14 @@ def _seed(engine) -> None:
                 text("insert into zones (id, store_id, name) values (:id, :store_id, :name)"),
                 {"id": str(zone_id), "store_id": str(store_id), "name": name},
             )
+        # 자식 FK INSERT 를 낼 손님 한 명. `oauth_provider` 는 CHECK 어휘 안에서 고른다.
+        conn.execute(
+            text(
+                "insert into members (id, name, oauth_provider, oauth_subject)"
+                " values (:id, :name, 'kakao', :subject)"
+            ),
+            {"id": str(MEMBER_ID), "name": "시간표 손님", "subject": str(MEMBER_ID)},
+        )
 
 
 def _repo(engine) -> PostgresZoneScheduleRepository:
@@ -322,3 +346,133 @@ def test_a_failed_insert_rolls_back_the_delete_that_preceded_it(engine):
         )
 
     assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 23)]
+
+
+# --------------------------------------------------------------------------- #
+# 존 락 강도                                                                    #
+# --------------------------------------------------------------------------- #
+
+# 락을 쥔 쪽이 커밋을 미루는 시간의 상한. 실제로는 아래 `release` 가 훨씬 먼저 풀어서
+# 여기까지 안 간다 — 프로브가 터져 `release` 를 못 놓는 경우의 안전핀이다.
+_HOLD_TIMEOUT_SECONDS = 10.0
+# 프로브가 "막혔다" 를 말하는 방식. 대기 시간을 재는 대신 **막히면 즉시 에러**로 만든다 —
+# 시간을 재면 파이의 부하에 따라 임계값이 흔들리고, 그 흔들림이 곧 깜빡이는 테스트다.
+_PROBE_LOCK_TIMEOUT = "400ms"
+
+
+@contextmanager
+def _replace_all_holding_the_zone_lock():
+    """`replace_all` 을 **존 락을 쥔 지점에서 멈춰 세운 채** 본문을 돌린다.
+
+    지연을 거는 자리는 락 SELECT 직후다. 매칭을 `"FROM zones"` 로 하는 것이 중요하다 —
+    `FOR NO KEY UPDATE` 로 매칭하면 강도를 `FOR UPDATE` 로 되돌린 뮤턴트가 지연을 안 받아
+    그냥 지나가고, 아래 세 검사가 전부 초록으로 통과한다(형제 파일
+    `test_work_order_repository_db.py` 의 `test_w12_...` 가 적어 둔 뮤테이션 규율).
+    `replace_all` 이 `zones` 를 읽는 문장은 그 락 SELECT 하나뿐이다.
+    """
+    lag_engine = create_engine(DB_URL)
+    locked = threading.Event()
+    release = threading.Event()
+
+    @event.listens_for(lag_engine, "after_cursor_execute")
+    def _hold_after_the_zone_lock(conn, cursor, statement, params, context, executemany):
+        if "FROM zones" in statement:
+            locked.set()
+            release.wait(timeout=_HOLD_TIMEOUT_SECONDS)
+
+    failure: list[BaseException] = []
+
+    def _run():
+        try:
+            PostgresZoneScheduleRepository(sessionmaker(lag_engine)).replace_all(
+                store_id=STORE_ID, zone_id=ZONE_ID, schedules=[_schedule(1, time(7, 0), 23)]
+            )
+        except BaseException as exc:  # noqa: BLE001 - 스레드 안에서 삼키면 원인이 사라진다
+            failure.append(exc)
+        finally:
+            locked.set()  # 락 SELECT 전에 터졌어도 본문이 영원히 기다리지 않게
+
+    holder = threading.Thread(target=_run)
+    holder.start()
+    assert locked.wait(timeout=_HOLD_TIMEOUT_SECONDS), "존 락을 잡는 SELECT 가 안 나갔다"
+    try:
+        yield
+    finally:
+        release.set()
+        holder.join(timeout=_HOLD_TIMEOUT_SECONDS)
+        lag_engine.dispose()
+    assert not failure, f"락을 쥔 쪽이 터졌다 — {failure[0]!r}"
+
+
+@contextmanager
+def _probe_engine():
+    """막히면 기다리지 않고 바로 에러를 내는 엔진 — "줄 섰나" 를 결정적으로 가른다."""
+    probe = create_engine(DB_URL, connect_args={"options": f"-c lock_timeout={_PROBE_LOCK_TIMEOUT}"})
+    try:
+        yield probe
+    finally:
+        probe.dispose()
+
+
+class TestTheZoneLockStrength:
+    """`FOR NO KEY UPDATE` 가 무엇을 막고 무엇을 안 막는지 — 실 Postgres 로만 보이는 자리.
+
+    단위 계약 테스트는 *"그 강도가 렌더된다"* 까지만 잰다. 강도를 바꾸는 변경이 안전한지는
+    행 락 충돌표가 정하고, 그 표를 여기서 실물로 확인한다. 셋 중 하나라도 뒤집히면 강도
+    선택의 근거(두 저장소 모듈 docstring 의 "락 강도" 절)가 거짓이 된다.
+    """
+
+    def test_it_does_not_block_a_child_foreign_key_insert(self, engine):
+        """같은 존 자식 INSERT 가 **안 막힌다** — 강도를 낮춘 이유 그 자체다.
+
+        `FOR UPDATE` 였을 때 이 INSERT 는 교체가 커밋될 때까지 줄을 섰고, 그 대기가
+        피드백 경로(`create_feedback_usecase`: `comfort_feedback` INSERT → 같은
+        `UnitOfWork` 안의 `replace_all`)에서 KEY SHARE 승격끼리 맞물려 `DeadlockDetected`
+        → 무번역 500 이 됐다.
+        """
+        with _replace_all_holding_the_zone_lock():
+            with _probe_engine() as probe, probe.begin() as conn:
+                conn.execute(
+                    text(
+                        "insert into comfort_feedback (id, store_id, member_id, feedback_type, zone_id)"
+                        " values (:id, :store_id, :member_id, 'TOO_HOT', :zone_id)"
+                    ),
+                    {
+                        "id": str(uuid4()),
+                        "store_id": str(STORE_ID),
+                        "member_id": str(MEMBER_ID),
+                        "zone_id": str(ZONE_ID),
+                    },
+                )
+
+    def test_it_still_serializes_a_concurrent_whole_list_replacement(self, engine):
+        """통짜 교체 둘은 **여전히 줄 선다** — `FOR NO KEY UPDATE` 끼리는 충돌한다.
+
+        안 서면 뒤엣것의 DELETE 가 문장 스냅샷 탓에 앞엣것의 새 행을 못 보고, 이어지는
+        INSERT 가 PK 충돌로 무번역 500 이 된다.
+        """
+        with _replace_all_holding_the_zone_lock():
+            with _probe_engine() as probe:
+                with pytest.raises(OperationalError) as exc:
+                    PostgresZoneScheduleRepository(sessionmaker(probe)).replace_all(
+                        store_id=STORE_ID, zone_id=ZONE_ID, schedules=[_schedule(2, time(9, 0), 24)]
+                    )
+        assert "lock timeout" in str(exc.value).lower(), (
+            f"줄을 선 것이 아니라 다른 이유로 터졌다 — {exc.value}"
+        )
+
+    def test_it_still_blocks_a_concurrent_zone_delete(self, engine):
+        """존 삭제는 **여전히 막힌다** — `DELETE` 가 그 행에 잡는 강도가 `FOR UPDATE` 라서다.
+
+        안 막히면 잠긴 존이 교체 도중에 사라지고, 뒤따르는 INSERT 가 FK 위반으로 무번역
+        500 이 된다.
+        """
+        with _replace_all_holding_the_zone_lock():
+            with _probe_engine() as probe:
+                with pytest.raises(OperationalError) as exc:
+                    with probe.begin() as conn:
+                        conn.execute(text("delete from zones where id = :id"), {"id": str(ZONE_ID)})
+        assert "lock timeout" in str(exc.value).lower(), f"막힌 것이 아니라 다른 이유로 터졌다 — {exc.value}"
+        assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 23)], (
+            "존이 지워졌거나 교체가 되감겼다 — 락을 쥔 쪽이 이겨야 한다"
+        )

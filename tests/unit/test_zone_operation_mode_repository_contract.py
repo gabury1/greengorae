@@ -340,9 +340,28 @@ class TestEmittedStatementsMatchTheContract:
         assert len(factory.statements) == 1, "락 SELECT 가 0행인데 뒤 문장이 나갔다"
         locking = factory.statements[0]
         assert locking.startswith("SELECT")
-        assert "FOR UPDATE" in locking
+        assert "FOR " in locking, "잠그는 SELECT 가 아니다"
         assert "FROM zones" in locking
         assert "zone_operation_modes" not in locking, "락 순서가 zones → zone_operation_modes 가 아니다"
+
+    def test_the_zone_lock_is_no_key_update_not_for_update(self):
+        """강도가 `FOR NO KEY UPDATE` 다 — `FOR UPDATE` 로 올리면 두 가지가 함께 깨진다.
+
+        `FOR UPDATE` 는 자식 FK INSERT 가 부모 행에 자동으로 잡는 `FOR KEY SHARE` 와
+        충돌한다. 그래서 (a) 같은 존의 `comfort_feedback`·`aircons` INSERT 가 이 트랜잭션
+        커밋까지 줄을 서고, (b) 그 INSERT 를 먼저 낸 트랜잭션이 나중에 이 락으로 올라오는
+        경로에서 KEY SHARE 승격이 맞물려 `DeadlockDetected` → 무번역 500 이 된다.
+
+        낮춰도 잃는 것이 없다는 것(존 삭제 차단·동시 예약 직렬화 유지)은 실 DB 그물이
+        진다: `tests/integration/test_postgres_zone_schedule_repository_db.py`.
+        """
+        repo, factory = _repo()
+        repo.schedule(zone_id=ZONE_ID, rows=[])
+        locking = factory.statements[0]
+        assert "FOR NO KEY UPDATE" in locking, f"존 락 강도가 내려갔거나 올라갔다 — {locking}"
+        # `FOR NO KEY UPDATE` 는 `FOR UPDATE` 를 부분문자열로 품지 않는다. 그래서 이 한 줄이
+        # 강도 회귀(`with_for_update()`)를 그대로 잡는다.
+        assert "FOR UPDATE" not in locking
 
     def test_schedule_is_one_session(self):
         """취소와 삽입이 **한 세션**이다 — 갈리면 예약이 사라진 채로 관측된다."""

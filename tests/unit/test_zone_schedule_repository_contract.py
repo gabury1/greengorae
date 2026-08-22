@@ -14,8 +14,10 @@ SQL** 이다.
   행마다 왕복을 도는 구현으로 바뀌면 빨개진다.
 - **경계가 조인으로만 걸린다.** `zone_schedules` 에는 `store_id` 컬럼이 없어서(D3) 매장
   술어가 `zones` 를 지나야 한다. 그 조인이 빠져도 SQL 은 유효하므로 문장을 봐야 보인다.
-- **락이 DELETE 보다 먼저다.** 순서가 뒤집히면 경계 판정 전에 남의 매장 존의 시간표가
-  지워진다 — 시그니처로는 원리상 안 보이는 자리다.
+- **락이 DELETE 보다 먼저이고, 강도가 `FOR NO KEY UPDATE` 다.** 순서가 뒤집히면 경계 판정
+  전에 남의 매장 존의 시간표가 지워지고, 강도가 `FOR UPDATE` 로 올라가면 같은 존의 자식 FK
+  INSERT 가 커밋까지 막혀 피드백 경로가 데드락으로 접힌다 — 둘 다 시그니처로는 원리상 안
+  보이는 자리다.
 - **표준 CRUD 슬롯을 안 연다.** 단건 C/U/D 가 서면 부분 갱신과 전체 교체가 한 테이블에
   공존하게 되고, 그 순간 통짜 교체가 남의 부분 갱신을 지운다. 그 슬롯이 *생기면* 안 되고,
   그것을 아래에서 잰다(래칫이 뒤집힌 자리).
@@ -26,6 +28,7 @@ from datetime import time
 from uuid import UUID
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_repository import (
     PostgresZoneScheduleRepository,
@@ -33,6 +36,12 @@ from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
 
+
+# **방언을 명시로 고른다.** SQLAlchemy 의 기본(제네릭) 컴파일러는 락 강도를 못 적어
+# `with_for_update(key_share=True)` 를 그냥 `FOR UPDATE` 로 찍는다 — 그 위에서 재면
+# 강도 회귀가 이 그물을 그대로 통과한다. 형제 파일
+# (`tests/unit/test_zone_operation_mode_repository_contract.py`)과 같은 선택이다.
+_DIALECT = postgresql.dialect()
 
 STORE_ID = UUID("019700ff-0000-7000-8000-0000000000a1")
 ZONE_ID = UUID("019700ff-0000-7000-8000-0000000000b1")
@@ -65,10 +74,11 @@ class _RecordingSession:
         self.compiled = compiled
 
     def execute(self, statement, params=None) -> _Result:
-        self.statements.append(" ".join(str(statement).split()))
-        # 바인딩된 **값**은 문장 문자열에 안 남는다(`:store_id_1`). 값이 술어에 실제로
+        compiled = statement.compile(dialect=_DIALECT)
+        self.statements.append(" ".join(str(compiled).split()))
+        # 바인딩된 **값**은 문장 문자열에 안 남는다(`%(store_id_1)s`). 값이 술어에 실제로
         # 들어갔는지는 컴파일 결과로만 보인다.
-        self.compiled.append(statement.compile())
+        self.compiled.append(compiled)
         return _Result()
 
     def commit(self) -> None:
@@ -300,9 +310,29 @@ class TestEmittedStatementsMatchTheContract:
         assert len(factory.statements) == 1, "락 SELECT 가 0행인데 뒤 문장이 나갔다"
         locking = factory.statements[0]
         assert locking.startswith("SELECT")
-        assert "FOR UPDATE" in locking
-        assert "zones.store_id = " in locking, "경계 판정이 락 밖에 있으면 그 사이가 TOCTOU 창이다"
+        assert "FOR " in locking, "잠그는 SELECT 가 아니다"
+        assert "zones.store_id = " in locking, "경계 밖 존을 잠그면 남의 매장 행을 붙잡는다"
         assert "zone_schedules" not in locking, "락 순서가 zones → zone_schedules 가 아니다"
+
+    def test_the_zone_lock_is_no_key_update_not_for_update(self):
+        """강도가 `FOR NO KEY UPDATE` 다 — `FOR UPDATE` 로 올리면 두 가지가 함께 깨진다.
+
+        `FOR UPDATE` 는 자식 FK INSERT 가 부모 행에 자동으로 잡는 `FOR KEY SHARE` 와
+        충돌한다. 그래서 (a) 같은 존의 `comfort_feedback`·`aircons` INSERT 가 이 트랜잭션
+        커밋까지 줄을 서고, (b) 그 INSERT 를 먼저 낸 트랜잭션이 같은 `UnitOfWork` 안에서
+        이 락으로 올라오는 경로(`create_feedback_usecase`)가 KEY SHARE 승격끼리 맞물려
+        `DeadlockDetected` → 무번역 500 이 된다.
+
+        낮춰도 잃는 것이 없다는 것(존 삭제 차단·동시 교체 직렬화 유지)은 실 DB 그물이
+        진다: `tests/integration/test_postgres_zone_schedule_repository_db.py`.
+        """
+        repo, factory = _repo()
+        repo.replace_all(store_id=STORE_ID, zone_id=ZONE_ID, schedules=[])
+        locking = factory.statements[0]
+        assert "FOR NO KEY UPDATE" in locking, f"존 락 강도가 내려갔거나 올라갔다 — {locking}"
+        # `FOR NO KEY UPDATE` 는 `FOR UPDATE` 를 부분문자열로 품지 않는다. 그래서 이 한 줄이
+        # 강도 회귀(`with_for_update()`)를 그대로 잡는다.
+        assert "FOR UPDATE" not in locking
 
     def test_replace_all_is_one_session(self):
         """삭제와 삽입이 **한 세션**이다 — 갈리면 그 사이에 시간표가 빈 채로 관측된다."""
