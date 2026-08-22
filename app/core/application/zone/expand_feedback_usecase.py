@@ -130,8 +130,9 @@ class ExpandFeedbackUsecase:
         1. 승인의 주어를 확인한다 — 그 피드백이 이 매장 것인가, 그 묶음이 그 피드백의
            존 것인가. 어느 쪽이 아니든 404 하나로 접는다(경계 밖 id 의 실재 여부를
            가르지 않는다).
-        2. 확장할 수 있는 묶음인지 본다 — 피드백이 민 묶음이어야 하고, 이미 확장된
-           묶음이면 안 된다. 여기서 걸린 요청은 아무것도 안 남긴다.
+        2. 확장할 수 있는 묶음인지 본다 — **그 존의 마지막 묶음**이어야 하고, 피드백이
+           민 묶음이어야 하고, 이미 확장된 묶음이면 안 된다. 여기서 걸린 요청은 아무것도
+           안 남긴다.
         3. 번질 구간을 고른다. **밀리기 전 모양** 위에서 *"같은 값"* 을 묻는다 — 지금
            목록에서 물으면 이미 밀린 그 구간만 새 값을 들고 있어 형제가 안 잡힌다.
         4. 한 트랜잭션으로 앉힌다 — 시간표 통짜 교체와 이력 한 묶음. 이력은 **원래 걸음과
@@ -196,6 +197,12 @@ class ExpandFeedbackUsecase:
         요청**이라, 대상이 0이면 성공이 아니라 거절이다(피드백 접수의 `OFF_RUN` 과 갈리는
         자리다: 저쪽은 접수라는 다른 일이 함께 있었다).
 
+        NOTE **판정 차례는 귀속 → 최신 묶음 → 묶음의 내용이다.** 되돌리기와 같은 차례이며
+        (`RevertScheduleChangeUsecase._plan_revert`), 최신 묶음 판정이 내용 판정보다 앞서는
+        것은 그것이 *"이 묶음을 아직 손댈 수 있나"* 라서다 — 손댈 수 없는 묶음을 두고
+        *"이미 확장됐다"* · *"피드백이 민 것이 아니다"* 를 먼저 말하면 사장님이 할 수 있는
+        행동이 아닌 것을 설명하게 된다.
+
         Raises:
             AppException: 위 `execute` 의 Raises 그대로.
         """
@@ -206,6 +213,17 @@ class ExpandFeedbackUsecase:
         zone_id = feedback.zone_id if feedback is not None else None
         if zone_id is None or not changes or any(change.zone_id != zone_id for change in changes):
             raise AppException(ZoneErrorCode.ZONE_SCHEDULE_EXPAND_NOT_FOUND)
+
+        # **그 존의 마지막 묶음만 번진다.** 되돌리기가 쓰는 술어 그대로다 — 확장은 옛 묶음에
+        # 새 행을 얹어 그 묶음을 다시 최신으로 만들므로, 여기서 안 재면 그 사이에 앉은 걸음이
+        # 되돌리기 한 번에 조용히 사라진다. 이미 되돌린 묶음도 같은 판정에 걸린다 — 그때는
+        # `REVERT` 묶음이 그 위에 앉아 있고, 무른 값을 형제 구간에 되살리는 일이 곧 확장이다.
+        latest = self.zone_schedule_change_repository.find_latest_group(zone_id=zone_id)
+        if not latest or latest[0].group_id != group_id:
+            raise AppException(
+                ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE,
+                detail="이미 되돌렸거나 그 뒤에 시간표가 바뀌었습니다",
+            )
 
         origin = self._origin_of(changes)
         schedules = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)

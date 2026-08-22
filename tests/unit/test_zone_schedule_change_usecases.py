@@ -33,7 +33,7 @@ from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChan
 from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
-from tests.conftest import FakeUnitOfWork, FakeZoneScheduleChangeRepository
+from tests.conftest import FakeZoneScheduleChangeRepository
 
 NOW = datetime(2026, 8, 21, 9, 0, 0, tzinfo=timezone.utc)
 STORE_ID = UUID("019700aa-0000-7000-8000-0000000000a1")
@@ -115,6 +115,64 @@ class FakeZoneScheduleRepository:
         return sorted(schedules, key=lambda schedule: (schedule.iso_weekday, schedule.at))
 
 
+class RewindingUnitOfWork:
+    """경계 대역 — 중첩을 거절하고, 예외로 나가면 시간표 대역을 **되감는다**.
+
+    `tests/conftest.py` 의 `FakeUnitOfWork` 를 안 쓴다. 그쪽은 되감기를 일부러 흉내내지
+    않는데(그 클래스 docstring), 이 파일이 재는 문장 둘이 *"교체와 이력이 한 블록 안이다"*
+    라 되감기가 없으면 쓰기를 블록 밖으로 도로 빼도 초록으로 남는다.
+
+    형제 판(`tests/unit/test_zone_schedule_usecases.py` 의 `RecordingUnitOfWork`)과 뜻이
+    같은데 `tests/conftest.py` 로 안 올린 것은 되감을 대상인 **시간표 대역의 모양이
+    다르기 때문**이다 — 저쪽은 존별 dict 를 들고 여기는 목록 하나를 든다. 한 벌로 올리려면
+    시간표 대역부터 합쳐야 하고 그 대역은 아직 파일마다 소비자가 하나씩이다
+    (`tests/conftest.py` docstring 의 *"두 번째 소비자가 생기면 올린다"*).
+
+    되감기 대역이 실 트랜잭션의 롤백은 아니다 — 그것은
+    `tests/integration/test_transaction_boundary_db.py` 가 실 DB 로 잰다. 여기서 재는 것은
+    **교체와 이력이 같은 블록 안인가**이고, 그 판정에 되감기 대역이 필요할 뿐이다.
+    """
+
+    def __init__(self, schedule_repository: FakeZoneScheduleRepository):
+        self.schedule_repository = schedule_repository
+        self.depth = 0
+        self.entered = 0
+        self.committed = 0
+        self.rolled_back = 0
+        self._snapshot: list[ZoneSchedule] = []
+
+    def __enter__(self) -> "RewindingUnitOfWork":
+        if self.depth:
+            raise RuntimeError("UnitOfWork 가 이미 열려 있다. 중첩은 허용하지 않는다.")
+        self.depth += 1
+        self.entered += 1
+        self._snapshot = list(self.schedule_repository.schedules)
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        self.depth -= 1
+        if exc_type is None:
+            self.committed += 1
+        else:
+            self.rolled_back += 1
+            self.schedule_repository.schedules = self._snapshot
+        # 예외를 삼키지 않는다 — None 반환(실물과 같다).
+
+
+class ExplodingChangeRepository(FakeZoneScheduleChangeRepository):
+    """`record` 가 터지는 세상 — 이력 INSERT 실패를 대역 높이에서 세운다.
+
+    읽기 슬롯은 그대로 둔다. 확장·되돌리기는 판정 재료를 이력에서 읽으므로 빈 대역으로
+    갈아끼우면 쓰기에 닿기 전에 404 로 접힌다.
+    """
+
+    class Boom(RuntimeError):
+        pass
+
+    def record(self, *, changes: list) -> list:
+        raise self.Boom("이력 INSERT 가 터졌다")
+
+
 def _switch(iso_weekday: int, at: time, setpoint_c: int | None) -> ZoneSchedule:
     return ZoneSchedule(zone_id=ZONE_ID, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
 
@@ -187,7 +245,7 @@ def world():
     )
     schedules = FakeZoneScheduleRepository(_weekday_schedules(24))
     feedbacks = FakeFeedbackLookup([_feedback(feedback_id)])
-    unit_of_work = FakeUnitOfWork()
+    unit_of_work = RewindingUnitOfWork(schedules)
     return {
         "group_id": group_id,
         "feedback_id": feedback_id,
@@ -250,9 +308,29 @@ def test_확장은_같은_묶음으로_기록된다(world):
 
 
 def test_확장은_한_트랜잭션_안에서_앉는다(world):
+    """이력이 못 앉으면 번진 값도 안 남아야 한다 — 재는 것은 **교체와 이력이 한 블록인가**다.
+
+    `entered == 1` 만 재면 쓰기를 블록 밖으로 빼도 초록이라, 되감는 경계 대역
+    (`RewindingUnitOfWork`) 위에서 이력을 터뜨려 잰다.
+    """
+    before = _stored(world)
+    world["expand"].zone_schedule_change_repository = ExplodingChangeRepository(
+        list(world["changes"].changes)
+    )
+
+    with pytest.raises(ExplodingChangeRepository.Boom):
+        _expand(world)
+
+    assert (world["unit_of_work"].entered, world["unit_of_work"].rolled_back) == (1, 1)
+    assert _stored(world) == before, "이력이 못 앉았는데 번진 값만 남았다"
+
+
+def test_확장은_경계를_한_번만_연다(world):
+    """중첩도 두 번 열기도 아니다 — 성공 경로는 블록 하나로 끝난다."""
     _expand(world)
 
-    assert world["unit_of_work"].entered == 1
+    assert (world["unit_of_work"].entered, world["unit_of_work"].committed) == (1, 1)
+    assert world["unit_of_work"].rolled_back == 0
 
 
 def test_확장은_쿨다운을_재지_않는다(world):
@@ -494,9 +572,28 @@ def test_존_귀속이_풀린_묶음은_404(world):
 
 
 def test_되돌리기는_한_트랜잭션_안에서_앉는다(world):
+    """`REVERT` 이력이 못 앉으면 되돌린 시간표도 안 남아야 한다.
+
+    갈리면 *"되돌렸는데 되돌린 기록이 없다"* 가 되고, 그때 그 묶음은 다시 되돌릴 수 있는
+    것처럼 보인다(창구 모듈 docstring). `entered == 1` 만 재면 그 자리가 안 잡힌다.
+    """
+    before = _stored(world)
+    world["revert"].zone_schedule_change_repository = ExplodingChangeRepository(
+        list(world["changes"].changes)
+    )
+
+    with pytest.raises(ExplodingChangeRepository.Boom):
+        _revert(world)
+
+    assert (world["unit_of_work"].entered, world["unit_of_work"].rolled_back) == (1, 1)
+    assert _stored(world) == before, "이력이 못 앉았는데 되돌린 시간표만 남았다"
+
+
+def test_되돌리기는_경계를_한_번만_연다(world):
     _revert(world)
 
-    assert world["unit_of_work"].entered == 1
+    assert (world["unit_of_work"].entered, world["unit_of_work"].committed) == (1, 1)
+    assert world["unit_of_work"].rolled_back == 0
 
 
 def test_되돌리기_직전에_존이_사라지면_404(world):
@@ -585,3 +682,47 @@ def test_운영자_저장이_남긴_묶음은_되돌릴_수_있다(world):
 
     # ① 피드백이 민 24 다 — ① 이전의 23 이 아니다. 무른 것은 ② 한 걸음뿐이다.
     assert _stored(world)[(MON, OPEN)] == 24
+
+
+# ---------------------------------------------------------------------------
+# 확장 ↔ 되돌리기 불변식
+#
+# 되돌리기는 *"마지막 묶음만 문다"* 를 지고 `find_latest_group` 으로 잰다. 확장이 그 술어를
+# 안 재면 옛 묶음에 새 행을 얹어 그 묶음을 다시 최신으로 되살리고, 그 뒤의 걸음이 되돌리기
+# 한 번에 조용히 사라진다.
+# ---------------------------------------------------------------------------
+
+
+def test_되돌린_묶음은_확장할_수_없다(world):
+    """무른 값이 형제 구간에 되살아나면 사장님이 방금 무른 일이 취소된다.
+
+    되돌리기는 원행을 안 지우므로 그 묶음은 이력에 그대로 남아 있다 — 확장이 `REVERT` 가
+    위에 앉은 것을 못 보면 그 묶음을 아직 밀 수 있는 걸음으로 읽는다.
+    """
+    _revert(world)
+
+    with pytest.raises(AppException) as error:
+        _expand(world)
+
+    assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE
+    stored = _stored(world)
+    assert (stored[(TUE, OPEN)], stored[(WED, OPEN)]) == (23, 23), "무른 값이 형제 구간에 되살아났다"
+
+
+def test_운영자_저장_뒤에는_옛_묶음을_확장할_수_없다(world):
+    """① 피드백 ② 운영자 저장 뒤에 ① 을 확장하면 ① 이 다시 최신 묶음이 된다.
+
+    그러면 형제 판(`test_운영자_저장_뒤에는_옛_묶음이_마지막이_아니다`)이 세운 409 가 풀려
+    ① 되돌리기가 통하고, ② 가 저장한 값이 이력에 남은 채 시간표에서만 사라진다.
+    """
+    _operator_save(world, _weekday_schedules(25))
+
+    with pytest.raises(AppException) as error:
+        _expand(world)
+
+    assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE
+    # 옛 묶음이 최신으로 안 뒤집혔다 — 되돌리기의 409 가 그대로 서 있다.
+    with pytest.raises(AppException) as stale:
+        _revert(world)
+    assert stale.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_REVERT_STALE
+    assert _stored(world)[(MON, OPEN)] == 25, "확장이 사장님이 저장한 값을 지웠다"
