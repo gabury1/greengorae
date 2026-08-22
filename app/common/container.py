@@ -78,10 +78,6 @@ from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_
 from app.core.adapters.outbound.persistence.queries.postgres_zone_schedule_change_queries import (
     PostgresZoneScheduleChangeQueries,
 )
-from app.core.ports.repositories.zone_schedule_change_repository import (
-    ZoneScheduleChangeRepository,
-)
-from app.core.ports.queries.zone_schedule_change_queries import ZoneScheduleChangeQueries
 from app.core.domain.services.auth.session_token_service import SessionTokenService
 from app.core.domain.services.zone.zone_service import ZoneService
 from app.core.domain.services.membership.membership_grant_service import MembershipGrantService

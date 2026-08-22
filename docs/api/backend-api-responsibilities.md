@@ -384,23 +384,30 @@ Home 탭에 필요한 현재 매장 상태를 한 번에 반환한다.
 
 ### `POST /api/v1/mobile/feedback`
 
-매장 사용자의 quick feedback을 저장한다. MVP mobile quick action은 `hot`, `cold`, `pause` 세 가지만 받는다.
+매장 사용자의 quick feedback을 저장하고, 온도 불만이 존을 달고 오면 그 존의 지금 도는 시간표 구간을 한 걸음 민다. MVP mobile quick action은 `hot`, `cold`, `pause` 세 가지만 받는다.
 
 해야 할 일:
 
 - access token에서 member와 store를 확인한다.
 - `type`을 검증한다. 허용값: `hot`, `cold`, `pause`.
 - API 입력값은 DB 저장 시 `TOO_HOT`, `TOO_COLD`, `PAUSE_AUTOMATION`으로 매핑한다.
-- DB에는 특정 에어컨, 센서값, 처리 상태를 직접 연결하지 않고 누가/어느 매장에서/어떤 피드백을/언제 눌렀는지만 저장한다.
+- `zone_id`는 optional이다. 앱에 존 선택 화면이 아직 없으므로 안 보내는 것이 정상이고, 그때 `comfort_feedback.zone_id`는 NULL로 남는다. 보냈으면 그 존이 세션의 store 것인지 확인하고, 아니면 `ZONE_NOT_IN_STORE`로 거절하며 아무것도 저장하지 않는다.
+- `comfort_feedback` row에는 특정 에어컨, 센서값, 처리 상태를 직접 연결하지 않고 누가/어느 매장에서/어느 존에서/어떤 피드백을/언제 눌렀는지만 저장한다.
 - `hot`/`cold`는 불편 피드백으로 저장한다.
-- `pause`는 자동제어 중지 요청으로 저장한다.
-- MVP에서는 세 타입 모두 즉시 AC command를 발행하지 않는다.
+- `pause`는 자동제어 중지 요청으로 저장한다. 이름과 달리 자동제어를 실제로 멈추지는 않는다(제어 경로가 `comfort_feedback`을 읽지 않는다). 자동/수동 전환은 `POST /api/v1/mobile/zones/{zone_id}/operation-mode`가 담당한다.
+- `hot`/`cold`가 `zone_id`와 함께 오면 같은 트랜잭션에서 시간표를 민다. 지금 도는 구간의 `setpoint_c`를 한 걸음 조정한 뒤 그 존의 `zone_schedules`를 통짜 교체하고, 그 걸음을 `zone_schedule_changes`에 `cause=FEEDBACK`, `kind=UPDATED`로 한 묶음(`group_id`) 기록한다. 원장/시간표/이력 셋이 한 경계 안이라 일부만 남는 상태가 없다.
+- 지금이 꺼진 구간(앞선 전환점이 없거나 `setpoint_c`가 null)이면 밀 값이 없다. 접수는 그대로 성공하고 응답 `schedule.outcome = "OFF_RUN"`으로 그 사실을 내린다. 밀었으면 `"APPLIED"`와 함께 `setpoint_c`, 되돌리기 손잡이인 `group_id`를 내린다. 시간표를 건드릴 경로가 아니면(`pause`이거나 `zone_id`가 없으면) `schedule`은 null이다.
+- 거절은 전부 저장 앞이다. 밀고 난 값이 안전 범위 밖이면 `ZONE_SCHEDULE_LIMIT_REACHED`로 409, 직전에 그 존의 시간표를 민 뒤로 아직 덜 기다렸으면 `ZONE_SCHEDULE_COOLDOWN`으로 429다. 두 경우 모두 `comfort_feedback`에도 `zone_schedules`에도 아무것도 남기지 않는다.
+- MVP에서는 세 타입 모두 즉시 AC command를 발행하지 않는다. 시간표를 미는 것과 명령을 쏘는 것은 다른 일이다.
 - Recent events에 노출 가능한 user-facing event source가 되도록 저장한다.
 
 데이터 출처:
 
 - `comfort_feedback`
 - `memberships`
+- `zones`
+- `zone_schedules`
+- `zone_schedule_changes`
 
 ### `GET /api/v1/mobile/recent-events`
 

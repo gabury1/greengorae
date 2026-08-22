@@ -39,11 +39,24 @@
 
 **존 축의 잎들은 그 사슬을 늘리지 않는다.** `comfort_feedback`·`zone_operation_modes`·
 `zone_schedule_changes`·`zone_schedules` 는 존에만 매달린 표라 자기 뒤에 아무것도 없다.
-그것들을 만지는 다른 경로도 전부 `zones` 를 먼저 잠그므로
-(`postgres_zone_schedule_repository.replace` ·
-`postgres_zone_operation_mode_repository.schedule`) 사슬이 `zones` 머리에서만 만나
-AB-BA 가 되지 않는다. 잎끼리 순서를 정할 필요는 없다 — 잎 둘을 한 트랜잭션에서 함께
-잡는 자리가 이 파일의 `delete` 하나뿐이다.
+그것들을 만지는 다른 경로도 사슬을 `zones` 머리에서만 만나게 하므로 AB-BA 가 되지 않는다.
+경로는 셋이고, `zones` 를 잡는 방식이 갈린다.
+
+- `postgres_zone_schedule_repository.replace_all` · `postgres_zone_operation_mode_repository.schedule`
+  — `zones` 를 `FOR UPDATE` 로 **먼저 명시적으로** 잡고 잎을 만진다.
+- `postgres_feedback_repository.create` — 명시적 락이 없다. `comfort_feedback` INSERT 의
+  FK 검사가 `zones` 에 **암묵 락**(`FOR KEY SHARE`)을 잡을 뿐이고, 그 락은 INSERT 문장
+  자체가 잡으므로 "먼저"라고 말할 순서도 없다. 그래도 AB-BA 가 안 되는 근거는 **이
+  트랜잭션이 기다릴 수 있는 자원이 `zones` 하나뿐**이라는 것이다 — 잎에는 새 행을 넣을
+  뿐이라 남이 쥔 잎 행을 기다리는 일이 없고, 그래서 이 경로가 고리의 한 변이 되지 못한다
+  (`FOR KEY SHARE` 가 실제로 부딪히는 상대도 이 파일 `delete` 의 `FOR UPDATE` 하나다).
+  이 슬롯이 언젠가 `zones` 를 명시적으로 잡게 되면 그 순서는 위 줄과 같아야 한다.
+
+`postgres_zone_schedule_change_repository.record` 는 이 셋에 안 든다 — 자기 경계를 열지
+않고 시간표를 고치는 트랜잭션(= 위 첫 줄)에 합류한다(그 파일 docstring).
+
+잎끼리 순서를 정할 필요는 없다 — 잎 둘을 한 트랜잭션에서 함께 잡는 자리가 이 파일의
+`delete` 하나뿐이다.
 
 **뒤집으면 무슨 일이 나나.** 한 매장에서 "에어컨 폐기"와 "존 배정 갱신"이 겹치는 것은
 설치·정리 SOP 에서 실제로 일어난다. 이 파일이 aircons 를 먼저 잡고 zones 를 나중에 잡으면
@@ -254,9 +267,13 @@ class PostgresZoneRepository(ZoneRepository):
         **`zone_operation_modes` 만 행째 지운다 — 판단이다.** 근거 셋:
           · 그 표에는 `store_id` 가 없다. 위 둘에서 해제가 성립하는 근거가 바로 그 칸인데,
             여기서 `zone_id` 를 비우면 **어느 매장 것인지도 말 못 하는 행**이 남는다.
-          · 읽는 술어가 전부 `zone_id` 로 시작한다(`find_effective` ·
-            `PostgresZoneModeQueries`). 비운 행을 매치하는 질의가 하나도 없어 남겨도
-            아무도 못 읽는다.
+          · 이 표를 읽는 술어가 전부 `zone_id` 로 시작한다. 오늘 실제로 도는 것은
+            `PostgresZoneModeQueries.find_modes_by_store` 하나이고(`ListZonesUsecase` 가
+            부른다), 그것도 매장의 존 id 를 먼저 뽑아 `modes.zone_id.in_(…)` 로 좁힌다 —
+            `zone_id` 가 비면 어느 목록에도 안 걸린다. 포트의 형제 슬롯 `find_effective`
+            도 같은 모양이지만 **프로덕션 호출자가 오늘 0 이라 근거로 세지 않는다** —
+            그 이름이 `app/` 에서 닿는 자리는 포트·구현·주석뿐이다. 비운 행을 매치하는
+            질의가 하나도 없어 남겨도 아무도 못 읽는다.
           · 뜻으로도 그 행은 이력이 아니라 **판정 입력**이다 —
             `zone_mode_service.resolve_mode` 가 읽어 *지금 이 존이 무엇으로 도나* 를 정하는
             값이라, 존이 없으면 판정할 대상이 없다. *"그때 사장님이 수동으로 돌렸다"* 는
