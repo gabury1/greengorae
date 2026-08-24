@@ -39,7 +39,7 @@ from datetime import datetime
 from typing import Callable
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 from uuid6 import uuid7
 
 from app.common.clock import utc_now
@@ -96,8 +96,10 @@ class _ExpandPlan(BaseModel):
 
     store_id: UUID  # 매장 경계. 교체 슬롯이 이 값으로 `zones` 조인 술어를 건다
     zone_id: UUID  # 번질 존. **경계가 정한 값**이지 이력 행이 든 값이 아니다
-    after_c: int  # 함께 저장할 설정 온도. 원래 조정이 정한 값이다
-    targets: list[ZoneSchedule]  # 함께 조정할 전환점들 — 이력의 `before_c` 가 이 값들에서 나온다
+    targets: list[ZoneSchedule]  # 함께 조정할 전환점들(조정 전 값) — 이력의 `before_c` 가 여기서 나온다
+    # `targets` 와 좌표가 1:1 대응하는 조정 후 전환점들 — 이미 만들어져 있다는 사실 자체가
+    # 범위 검증을 통과했다는 증거다(생성자가 그 검증을 진다, `ZoneSchedule` 모듈 docstring).
+    after_targets: list[ZoneSchedule]
     schedules: list[ZoneSchedule]  # 그 존의 전환점 전량 — 통짜 교체라 전부 다시 저장한다
 
 
@@ -177,7 +179,8 @@ class ExpandFeedbackUsecase:
                         "zone_id": str(plan.zone_id),
                         "feedback_id": str(feedback_id),
                         "group_id": str(group_id),
-                        "setpoint_c": plan.after_c,
+                        # 대상 전부가 같은 값을 공유한다(모듈 docstring) — 아무 하나에서 읽으면 된다.
+                        "setpoint_c": plan.after_targets[0].setpoint_c,
                         "expanded_count": len(plan.targets),
                     },
                 }
@@ -186,7 +189,7 @@ class ExpandFeedbackUsecase:
         return FeedbackExpandResult(
             zone_id=plan.zone_id,
             group_id=group_id,
-            setpoint_c=plan.after_c,
+            setpoint_c=plan.after_targets[0].setpoint_c,
             entries=[ZoneScheduleEntryResult.of(schedule) for schedule in saved],
         )
 
@@ -246,16 +249,25 @@ class ExpandFeedbackUsecase:
                 ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE,
                 detail="끄기로 바뀐 구간은 함께 바꿀 수 없습니다",
             )
+        # 범위 검증은 여기서 다시 하지 않는다 — `ZoneSchedule` 생성자가 그 규칙의 유일한
+        # 소유자다(`feedback_guard_service` 모듈 docstring). 대상마다 조정 후 전환점을
+        # 미리 만들어 그 검증에 걸리게 하고, 실패하면 pydantic 의 에러를 채널 어휘(409)로
+        # 옮긴다 — `after_c` 값은 대상 전부가 공유하므로 검증 결과도 전부 같다.
         try:
-            feedback_guard_service.ensure_within_hard_limit(after_c)
-        except ValueError as error:
+            after_targets = [
+                ZoneSchedule(
+                    zone_id=zone_id, iso_weekday=target.iso_weekday, at=target.at, setpoint_c=after_c
+                )
+                for target in targets
+            ]
+        except ValidationError as error:
             raise AppException(ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED, detail=str(error)) from error
 
         return _ExpandPlan(
             store_id=store_id,
             zone_id=zone_id,
-            after_c=after_c,
             targets=targets,
+            after_targets=after_targets,
             schedules=schedules,
         )
 
@@ -294,8 +306,8 @@ class ExpandFeedbackUsecase:
         """번진 값을 저장하고 그 조정들을 이력으로 남긴다. **경계 안에서만 부른다.**
 
         저장은 통짜 교체라(D6) 그 존의 전환점 전량을 다시 넣는다 — 읽어 둔 목록에서 번질
-        좌표들만 갈아 끼운 것이 새 목록이다. `model_copy` 로 값을 직접 바꾸지 않는 것은
-        엔티티가 대입 검증을 켜 두고 있어도 복사는 그 길을 안 지나기 때문이다.
+        좌표들만 `plan.after_targets`(이미 판정 단계에서 검증까지 끝난 전환점들)로 갈아
+        끼운 것이 새 목록이다. 여기서 새로 만들지 않는다.
 
         Returns:
             번진 전환점들 — 저장소가 되돌려준 목록에서 골라 낸 것이다.
@@ -304,18 +316,9 @@ class ExpandFeedbackUsecase:
             AppException: 판정과 여기 사이에 존이 사라졌으면
                 ZONE_SCHEDULE_EXPAND_NOT_FOUND — 경계가 롤백하므로 남는 것도 없다.
         """
-        coordinates = {(target.iso_weekday, target.at) for target in plan.targets}
+        after_by_coordinate = {(after.iso_weekday, after.at): after for after in plan.after_targets}
         replaced = [
-            (
-                ZoneSchedule(
-                    zone_id=plan.zone_id,
-                    iso_weekday=schedule.iso_weekday,
-                    at=schedule.at,
-                    setpoint_c=plan.after_c,
-                )
-                if (schedule.iso_weekday, schedule.at) in coordinates
-                else schedule
-            )
+            after_by_coordinate.get((schedule.iso_weekday, schedule.at), schedule)
             for schedule in plan.schedules
         ]
 
@@ -327,7 +330,8 @@ class ExpandFeedbackUsecase:
             raise AppException(ZoneErrorCode.ZONE_SCHEDULE_EXPAND_NOT_FOUND)
 
         # 좌표는 **값 복사**다(FK 가 아니다). `group_id` 는 원래 조정 것을 그대로 든다 —
-        # 되돌리기가 확장까지 한 번에 물러야 하기 때문이다.
+        # 되돌리기가 확장까지 한 번에 물러야 하기 때문이다. `targets`·`after_targets` 는
+        # `_plan_expand` 가 같은 순서로 1:1 만들어 뒀으므로 `zip` 으로 짝짓는다.
         self.zone_schedule_change_repository.record(
             changes=[
                 ZoneScheduleChange(
@@ -339,12 +343,12 @@ class ExpandFeedbackUsecase:
                     at=target.at,
                     kind=ScheduleChangeKind.UPDATED,
                     before_c=target.setpoint_c,
-                    after_c=plan.after_c,
+                    after_c=after.setpoint_c,
                     cause=ScheduleChangeCause.FEEDBACK_EXPAND,
                     actor_member_id=member_id,
                     created_at=now,
                 )
-                for target in plan.targets
+                for target, after in zip(plan.targets, plan.after_targets, strict=True)
             ]
         )
-        return [schedule for schedule in saved if (schedule.iso_weekday, schedule.at) in coordinates]
+        return [schedule for schedule in saved if (schedule.iso_weekday, schedule.at) in after_by_coordinate]

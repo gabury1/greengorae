@@ -40,7 +40,7 @@ from datetime import datetime
 from typing import Callable, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 from uuid6 import uuid7
 
 from app.common.clock import to_kst, utc_now
@@ -122,7 +122,9 @@ class _AdjustPlan(BaseModel):
     store_id: UUID  # 매장 소속. 교체 슬롯이 이 값으로 `zones` 조인 조건을 건다
     zone_id: UUID  # 조정 대상 존. **호출자가 정한 값이지 읽어 온 엔티티가 든 값이 아니다**(포트 docstring)
     run: ZoneSchedule  # 조정 대상 구간을 여는 전환점. 좌표(요일·시각)가 이력에 값으로 복사된다
-    after_c: int  # 조정 후 값. 안전 범위 안임을 하드리밋 가드가 이미 확인했다
+    # 조정 후의 전환점 — 이미 만들어져 있다는 사실 자체가 범위 검증을 통과했다는 증거다
+    # (생성자가 그 검증을 진다, `ZoneSchedule` 모듈 docstring). 저장할 때 다시 만들지 않는다.
+    after: ZoneSchedule
     schedules: list[ZoneSchedule]  # 그 존의 전환점 전량 — 통짜 교체라 전부 다시 저장한다
 
 
@@ -277,9 +279,12 @@ class CreateFeedbackUsecase:
             return None
 
         after_c = feedback_adjust_service.adjusted_setpoint(run.setpoint_c, feedback_type)
+        # 범위 검증은 여기서 다시 하지 않는다 — `ZoneSchedule` 생성자가 그 규칙의 유일한
+        # 소유자다(모듈 docstring). 조정 후 전환점을 미리 만들어 그 검증에 걸리게 하고,
+        # 실패하면 pydantic 의 에러를 채널 어휘(409)로 옮긴다.
         try:
-            feedback_guard_service.ensure_within_hard_limit(after_c)
-        except ValueError as error:
+            after = ZoneSchedule(zone_id=zone_id, iso_weekday=run.iso_weekday, at=run.at, setpoint_c=after_c)
+        except ValidationError as error:
             raise AppException(ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED, detail=str(error)) from error
 
         # 연속 입력 제한의 기준은 **시간표가 마지막으로 조정된 시각**이고 사유를 구분하지
@@ -292,7 +297,7 @@ class CreateFeedbackUsecase:
         except ValueError as error:
             raise AppException(ZoneErrorCode.ZONE_SCHEDULE_COOLDOWN, detail=str(error)) from error
 
-        return _AdjustPlan(store_id=store_id, zone_id=zone_id, run=run, after_c=after_c, schedules=schedules)
+        return _AdjustPlan(store_id=store_id, zone_id=zone_id, run=run, after=after, schedules=schedules)
 
     def _apply_adjust(
         self,
@@ -305,21 +310,15 @@ class CreateFeedbackUsecase:
         """조정한 값을 저장하고 그 조정을 이력으로 남긴다. **트랜잭션 안에서만 부른다.**
 
         저장은 통짜 교체라(D6) 그 존의 전환점 전량을 다시 넣는다 — 읽어 둔 목록에서 조정된
-        좌표 하나만 갈아 끼운 것이 새 목록이다. `model_copy` 로 값을 바꾸지 않는 것은
-        엔티티가 대입 검증을 켜 두고 있어도 복사는 그 경로를 지나지 않기 때문이다.
+        좌표 하나만 `plan.after`(이미 판정 단계에서 검증까지 끝난 전환점)로 갈아 끼운 것이
+        새 목록이다. 여기서 새로 만들지 않는다.
 
         Raises:
             AppException: 1단계와 여기 사이에 존이 사라졌으면 ZONE_NOT_IN_STORE — 트랜잭션이
                 롤백하므로 `comfort_feedback` 에 남는 것도 없다.
         """
-        after = ZoneSchedule(
-            zone_id=plan.zone_id,
-            iso_weekday=plan.run.iso_weekday,
-            at=plan.run.at,
-            setpoint_c=plan.after_c,
-        )
         replaced = [
-            after if (s.iso_weekday, s.at) == (plan.run.iso_weekday, plan.run.at) else s
+            plan.after if (s.iso_weekday, s.at) == (plan.run.iso_weekday, plan.run.at) else s
             for s in plan.schedules
         ]
 
@@ -345,7 +344,7 @@ class CreateFeedbackUsecase:
                     # 있던 전환점의 값이 바뀐 것이라 `UPDATED` 다 — 좌표는 그대로 남는다.
                     kind=ScheduleChangeKind.UPDATED,
                     before_c=plan.run.setpoint_c,
-                    after_c=plan.after_c,
+                    after_c=plan.after.setpoint_c,
                     cause=ScheduleChangeCause.FEEDBACK,
                     actor_member_id=member_id,
                     created_at=now,
@@ -369,6 +368,6 @@ class CreateFeedbackUsecase:
         return ScheduleAdjustResult(
             outcome="APPLIED",
             zone_id=zone_id,
-            setpoint_c=plan.after_c,
+            setpoint_c=plan.after.setpoint_c,
             group_id=group_id,
         )

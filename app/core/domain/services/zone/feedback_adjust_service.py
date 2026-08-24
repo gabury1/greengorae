@@ -8,9 +8,10 @@
   (`ZoneService`·`HubService`). ⚠️ 포트는 상태가 아니라 협력자다 — 도메인 서비스가 포트를
   받아 조회·저장을 하는 것은 정상이고, 금지되는 것은 **포트 말고 호출 간에 남는 값**이다
   (규약의 정본은 부품 문서 `1-domain-Service.md`).
-- **범위를 재지 않는다.** 조정 후 값이 안전 범위 안인지는 `feedback_guard_service.
-  ensure_within_hard_limit` 이 지고, 그것을 부르는 자리는 창구다 — 여기서 함께 재면 "조정
-  불가"와 "조정했더니 범위 밖"이 한 예외로 뭉쳐 채널이 어휘를 못 고른다.
+- **범위를 재지 않는다.** 조정 후 값이 안전 범위 안인지는 `ZoneSchedule` 의 필드 검증이
+  지고(그 모듈 docstring — 범위 상수의 유일한 소유자), 그것을 재는 자리는 창구다 —
+  여기서 함께 재면 "조정 불가"와 "조정했더니 범위 밖"이 한 예외로 뭉쳐 채널이 어휘를
+  못 고른다.
 - 실패는 `ValueError` 다 — `AppException` 을 던지지 않는다(근거의 정본은
   `domain/models/zone/schedule.py` 모듈 docstring).
 

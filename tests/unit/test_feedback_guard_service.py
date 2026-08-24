@@ -1,18 +1,21 @@
-"""피드백 가드 셋의 경계 테스트.
+"""피드백 가드들의 경계 테스트.
 
-여기서 못박는 것은 넷이다.
+여기서 못박는 것은 셋이다.
 
-1. **하드리밋이 양끝을 포함하는가** — 18℃ 와 30℃ 는 고를 수 있는 값이다. 한 칸 안으로 조이면
-   사장님이 화면에 보이는 값을 못 고른다.
-2. **쿨다운 경계가 통과 쪽인가** — *"10분 뒤에 다시"* 라고 안내해 놓고 그 10분째에 또 거절하면
+1. **쿨다운 경계가 통과 쪽인가** — *"10분 뒤에 다시"* 라고 안내해 놓고 그 10분째에 또 거절하면
    안내가 거짓말이 된다.
-3. **확장이 지금 구간을 안 집는가 · 꺼진 구간에서 아무것도 안 집는가** — 지금 구간은 이미 민
+2. **확장이 지금 구간을 안 집는가 · 꺼진 구간에서 아무것도 안 집는가** — 지금 구간은 이미 민
    자리이고, 꺼진 구간까지 집으면 *"안 켜는 시간대를 한꺼번에 켜자"* 가 된다.
-4. **확장이 요일을 안 넘어 좁혀지지 않는가** — 본죽 평일이 월~금 같은 값을 드는 모양이라,
+3. **확장이 요일을 안 넘어 좁혀지지 않는가** — 본죽 평일이 월~금 같은 값을 드는 모양이라,
    요일로 좁히면 확장이 번져야 할 자리의 대부분을 못 찾는다.
 
 NOTE **일일 상한을 재는 테스트가 여기 없는 것이 정상이다** — 그 가드를 만들지 않기로 했다.
 근거는 `feedback_guard_service` 모듈 docstring 에 있다.
+
+NOTE **하드리밋(18~30 경계) 을 재는 테스트도 여기 없다.** 예전엔 `ensure_within_hard_limit`
+가 그 범위를 손으로 다시 비교했는데, 규칙 소유자는 이미 `ZoneSchedule` 하나라 그 검사가
+중복이었다(은수 지적, 2026-08-24). 경계 테스트는 `test_zone_schedule_entity.py` 에 있다 —
+`setpoint_c` 가 18/30 을 포함하고 그 밖을 거절하는지가 거기서 이미 재진다.
 
 가드가 시각·저장소를 안 만지는 형태 자체도 여기서 지켜진다 — 이 파일은 DB 를 안 쓰고 `now` 를
 직접 만들어 넘긴다.
@@ -27,7 +30,6 @@ from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.services.zone.feedback_guard_service import (
     DEFAULT_FEEDBACK_COOLDOWN_SECONDS,
     ensure_cooldown_passed,
-    ensure_within_hard_limit,
     expandable_runs,
 )
 
@@ -51,31 +53,6 @@ def _weekday_schedule(iso_weekday: int = MONDAY) -> list[ZoneSchedule]:
         _switch(time(16, 0), 23, iso_weekday=iso_weekday),
         _switch(time(14, 30), None, iso_weekday=iso_weekday),
     ]
-
-
-class TestEnsureWithinHardLimit:
-    def test_범위_안이면_통과한다(self):
-        assert ensure_within_hard_limit(23) is None
-
-    def test_아래_끝은_고를_수_있다(self):
-        assert ensure_within_hard_limit(18) is None
-
-    def test_위_끝은_고를_수_있다(self):
-        assert ensure_within_hard_limit(30) is None
-
-    def test_한_칸_아래는_거절한다(self):
-        # 계속 누르면 여기로 흘러간다 — ±1℃ 를 미는 쪽이 앉히기 전에 재야 한다.
-        with pytest.raises(ValueError):
-            ensure_within_hard_limit(17)
-
-    def test_한_칸_위는_거절한다(self):
-        with pytest.raises(ValueError):
-            ensure_within_hard_limit(31)
-
-    def test_허용_범위를_메시지에_적는다(self):
-        # 채널이 *"이미 가장 낮습니다"* 를 말하려면 어느 규칙에 걸렸는지가 어휘로 남아야 한다.
-        with pytest.raises(ValueError, match="18"):
-            ensure_within_hard_limit(17)
 
 
 class TestEnsureCooldownPassed:

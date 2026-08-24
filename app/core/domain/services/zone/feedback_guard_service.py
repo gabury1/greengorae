@@ -1,13 +1,21 @@
-"""피드백이 시간표를 고치기 전에 통과해야 하는 가드 셋.
+"""피드백이 시간표를 고치기 전에 통과해야 하는 가드들.
 
 손님의 "덥다·춥다" 는 그 구간(run)의 설정 온도를 ±1℃ 씩 **영구히** 조정한다. 되돌릴 길이 있어도
-잘못 조정한 값은 그때까지 실제로 쏘이므로, 조정하는 순간에 재는 것이 여기 셋이다.
+잘못 조정한 값은 그때까지 실제로 쏘이므로, 조정하는 순간에 재는 것이 여기 있다.
 
 | 가드 | 무엇을 막나 |
 |---|---|
-| `ensure_within_hard_limit` | 극단값 — 계속 누르면 18℃ 아래·30℃ 위로 흘러간다 |
 | `ensure_cooldown_passed` | 연타 — 에어컨이 반응하기도 전에 여러 칸이 조정된다 |
 | `expandable_runs` | 확장이 번질 범위 — 승인 없이 다른 구간까지 조정되는 일 |
+
+🔧 **정정 (2026-08-24)**: 극단값(18℃ 아래·30℃ 위) 가드는 여기 없다. 예전엔
+`ensure_within_hard_limit` 이 `ZoneSchedule` 의 범위 상수를 다시 가져와 같은 비교를
+손으로 또 했는데(`< MIN or > MAX`), **규칙 소유자는 이미 `ZoneSchedule` 하나**고
+(`Field(ge=, le=)`), 상수만 재사용할 뿐 비교 로직 자체는 두 벌이었다 — 은수 지적으로
+없앴다. 지금은 유즈케이스가 판정 단계(`_plan_adjust`/`_plan_expand`)에서 실제로
+저장할 `ZoneSchedule` 을 미리 만들어 그 생성자의 검증에 걸리게 하고, 실패하면
+`pydantic.ValidationError` 를 잡아 채널 어휘로 옮긴다 — 판정 실행 지점은 여전히
+저장 전(트랜잭션 밖)이지만, 판정 로직 자체는 한 곳(`ZoneSchedule`)에만 산다.
 
 NOTE **일일 상한(*"오늘은 이미 한 번 누르셨어요"*)은 여기 없고, 만들지 않는다.** 오조작을 막는
 세트의 본체는 되돌리기 1탭이고 상한은 *되돌리기 전까지 피해를 제한하는* 보조인데, 되돌리기가
@@ -22,14 +30,14 @@ NOTE **일일 상한(*"오늘은 이미 한 번 누르셨어요"*)은 여기 없
   받아 조회·저장을 하는 것은 정상이고, 금지되는 것은 **포트 말고 호출 간에 남는 값**이다
   (규약의 정본은 부품 문서 `1-domain-Service.md`).
 - 실패는 `ValueError` 다 — `AppException` 을 던지지 않는다(근거의 정본은
-  `domain/models/zone/schedule.py` 모듈 docstring). 하드리밋은 409, 쿨다운은 429 로 옮겨지는데
-  그 번역은 채널 어휘를 아는 유즈케이스 몫이다.
+  `domain/models/zone/schedule.py` 모듈 docstring). 쿨다운은 429 로 옮겨지는데 그 번역은
+  채널 어휘를 아는 유즈케이스 몫이다.
 """
 
 from datetime import datetime, time, timedelta
 from math import ceil
 
-from app.core.domain.models.zone.schedule import MAX_SETPOINT_C, MIN_SETPOINT_C, ZoneSchedule
+from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.services.zone import zone_schedule_service
 
 
@@ -39,29 +47,6 @@ from app.core.domain.services.zone import zone_schedule_service
 # 마이크로초까지 같아 사람 입력이 아니었다 — 그 표는 값의 근거로 못 쓰고, 여기 값은 "체감보다 짧지 않게"
 # 하나로 정해져 있다. 창구가 다른 값을 쥐고 있으면 그것을 넘기면 된다.
 DEFAULT_FEEDBACK_COOLDOWN_SECONDS = 600
-
-
-def ensure_within_hard_limit(setpoint_c: int) -> None:
-    """조정 후 값이 사람이 고를 수 있는 범위 안인지 본다.
-
-    **조정하는 쪽이 부르는 자리다.** 피드백은 `현재값 ± 1℃` 를 계산하는데, 그 결과를
-    엔티티에 저장하고 나서야 거절당하면 채널이 "이미 가장 낮습니다" 를 말할 수단이 없다
-    (엔티티가 내는 것은 필드 검증 실패라 어느 규칙에 걸렸는지가 어휘로 안 남는다). 저장
-    전에 여기서 재면 창구가 어휘를 실어 거절한다.
-
-    **범위 상수를 다시 적지 않는다** — `ZoneSchedule` 이 그 상수를 소유한다고 적어 뒀고,
-    값을 넣는 채널이 셋(운영자 창구·이관·피드백)이라 여기서 숫자를 베끼면 규칙이 갈린다.
-
-    Args:
-        setpoint_c: 조정 후 설정 온도. **끄기(`None`)를 받지 않는다** — 꺼진 구간은 조정할
-            값이 없으므로 그 판정은 여기 오기 전에 창구가 진다.
-    Raises:
-        ValueError: 18~30 밖이면.
-    """
-    if setpoint_c < MIN_SETPOINT_C or setpoint_c > MAX_SETPOINT_C:
-        raise ValueError(
-            f"설정 온도가 안전 범위 밖입니다: {setpoint_c}℃ (허용 {MIN_SETPOINT_C}~{MAX_SETPOINT_C}℃)"
-        )
 
 
 def ensure_cooldown_passed(
