@@ -208,9 +208,9 @@ class TestSlotSetIsExactlyTheContract:
     def test_history_rows_have_no_update_or_delete_slot(self):
         """낸 이력은 안 바뀌고 안 지워진다 — 그 성질을 슬롯 부재로 못박는다.
 
-        특히 `delete` 다: 열려 있으면 다음 사람이 *"되돌렸으니 원본을 지운다"* 로 집어들고,
-        그러면 *"이건 이미 되돌렸다"* 는 상태를 가질 데가 사라져 같은 묶음이 두 번 물린다.
-        되돌리기도 원본을 고치지 않고 `REVERT` 행을 새로 남긴다.
+        특히 `delete` 다: 열려 있으면 다음 사람이 *"확장했으니 원본을 지운다"* 로 집어들고,
+        그러면 *"이 묶음은 이미 확장됐다"* 는 상태를 가질 데가 사라져 같은 묶음이 두 번
+        번진다. 확장도 원본을 고치지 않고 `FEEDBACK_EXPAND` 행을 새로 남긴다.
         """
         for name in ("update", "delete", "create", "find", "find_all", "find_by", "upsert"):
             assert not hasattr(ZoneScheduleChangeRepository, name), (

@@ -1,7 +1,7 @@
 """application · Usecase — 운영자가 보는 '시간표 변경 추적' 한 페이지.
 
 *"무엇이 언제 왜 바뀌었나"* 를 한 목록으로 낸다. 사장님이 누른 것(`FEEDBACK`·
-`FEEDBACK_EXPAND`·`REVERT`)과 우리가 고친 것(`OPERATOR`)이 **한 목록에 섞여** 뜨는 것이
+`FEEDBACK_EXPAND`)과 우리가 고친 것(`OPERATOR`)이 **한 목록에 섞여** 뜨는 것이
 요점이다 — 사장님 눈에는 둘이 구분되지 않으므로, 갈라 두면 *"우리는 안 건드렸다"* 를
 증명할 방법이 사라진다(스펙 §3.2 가 `OPERATOR` 를 반드시 남기라 한 이유가 그것이다).
 
@@ -61,7 +61,7 @@ class ZoneScheduleChangeResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     id: UUID
-    # 되돌리기 묶음. 화면이 *"이 셋은 한 번에 무른다"* 를 묶어 그리는 축이다.
+    # 한 번의 저장이 남긴 행들의 묶음. 화면이 *"이 셋은 한 번에 바뀌었다"* 를 묶어 그리는 축이다.
     group_id: UUID
     zone_id: Optional[UUID] = None
     zone_name: Optional[str] = None

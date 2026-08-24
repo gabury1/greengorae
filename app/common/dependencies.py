@@ -82,7 +82,6 @@ from app.core.application import (
     GetZoneScheduleUsecase,
     ListZoneScheduleChangesUsecase,
     ListZonesUsecase,
-    RevertScheduleChangeUsecase,
     SaveZoneScheduleUsecase,
     SetZoneOperationModeUsecase,
     UpdateZoneUsecase,
@@ -414,16 +413,12 @@ def get_expand_feedback_usecase(request: Request) -> ExpandFeedbackUsecase:
     return get_container(request).expand_feedback_usecase
 
 
-def get_revert_schedule_change_usecase(request: Request) -> RevertScheduleChangeUsecase:
-    return get_container(request).revert_schedule_change_usecase
-
-
 def get_list_zone_schedule_changes_usecase(request: Request) -> ListZoneScheduleChangesUsecase:
     """시간표 변경 추적 목록 유즈케이스.
 
     NOTE **이력 포트 둘(`ZoneScheduleChangeRepository` · `ZoneScheduleChangeQueries`)에는
     provider 가 없다.** 그 둘을 쓰는 자리가 유즈케이스 안이고(피드백 반영 · 확장 ·
-    되돌리기 · 시간표 저장 · 이 목록), 라우터가 포트를 직접 받는 창구가 하나도 없기
+    시간표 저장 · 이 목록), 라우터가 포트를 직접 받는 창구가 하나도 없기
     때문이다 — 점유자 없는 표면을 미리 열지 않는다(형제
     `get_set_zone_operation_mode_usecase` 와 같은 자리).
     """

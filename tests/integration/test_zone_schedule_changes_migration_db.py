@@ -314,9 +314,9 @@ def test_cause_check_rejects_anything_outside_the_vocabulary(engine, cause: str)
             _insert(conn, cause=cause)
 
 
-@pytest.mark.parametrize("cause", ["FEEDBACK", "FEEDBACK_EXPAND", "OPERATOR", "REVERT", "MIGRATION"])
-def test_the_five_causes_are_accepted(engine, cause: str) -> None:
-    """다섯이 통과한다. **`OPERATOR` 도 반드시 남는다** — 사장님 눈에는 우리가 고친 것과
+@pytest.mark.parametrize("cause", ["FEEDBACK", "FEEDBACK_EXPAND", "OPERATOR", "MIGRATION"])
+def test_the_four_causes_are_accepted(engine, cause: str) -> None:
+    """넷이 통과한다. **`OPERATOR` 도 반드시 남는다** — 사장님 눈에는 우리가 고친 것과
     자기가 누른 것이 구분되지 않으므로 둘이 한 목록에 떠야 한다."""
     with engine.begin() as conn:
         row_id = _insert(conn, cause=cause)

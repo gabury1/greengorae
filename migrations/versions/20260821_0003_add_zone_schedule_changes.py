@@ -1,4 +1,4 @@
-"""create zone_schedule_changes — 시간표가 언제 어떻게 왜 바뀌었나를 되돌릴 수 있게 남긴다
+"""create zone_schedule_changes — 시간표가 언제 어떻게 왜 바뀌었나를 남긴다
 
 Revision ID: 20260821_0003
 Revises: 20260821_0002
@@ -6,8 +6,8 @@ Create Date: 2026-08-21
 
 **왜.** 시간표(`20260821_0001`)와 모드(`20260821_0002`)가 섰지만 *"그 값이 왜 그렇게 됐나"*
 를 적을 칸이 없다. 손님이 *"더워요"* 를 눌러 구간이 밀린 것과 운영자가 편집 창구로 고친 것이
-저장 뒤에는 구분되지 않고, 무엇보다 **되돌릴 수단이 없다** — 되돌리기는 `before_c` 를
-정확히 알아야 하는 작업이라 값 하나를 기억하지 못하면 원래대로 돌아갈 방법이 사라진다.
+저장 뒤에는 구분되지 않는다. 사장님 눈에 둘이 안 갈리면 *"우리는 안 건드렸다"* 를 증명할
+방법도 없고, *"이 값은 무엇에서 무엇으로 바뀌었나"* 도 답할 수 없다.
 
     zone_schedule_changes   이력 — 전환점 하나가 언제 무엇에서 무엇으로 바뀌었나
 
@@ -51,7 +51,7 @@ NOTE **`actor_member_id` 에는 FK 를 건다** — 형제 표(`zone_operation_m
 가리키는 값이 앉아 그 조인이 조용히 빈 이름을 내고, 그때 화면은 *"누군가"* 가 고쳤다고
 쓴다. 여기도 `NO ACTION` 이다 — 회원 정리가 이력을 지우면 안 된다.
 
-**인덱스 둘.** `(zone_id, created_at DESC)` 는 되돌리기가 묻는 *"그 존의 마지막 묶음"* 을
+**인덱스 둘.** `(zone_id, created_at DESC)` 는 확장이 묻는 *"그 존의 마지막 묶음"* 을
 닫고, `(group_id)` 는 묶음째 읽기를 닫는다. 방향을 `DESC` 로 박는 것이 앞엣것의 요점이다 —
 뒤집히면 별도 정렬이 붙고 그때 실패 모드는 빨간불이 아니라 느려짐이다.
 
@@ -72,7 +72,7 @@ import 하지 않는다(그러면 나중의 어휘 변경이 과거 이력을 �
 NOTE **백필이 없는 것이 정상이다.** 옮겨 담을 원천이 없다 — 지금 어디에도 *"이 전환점이
 언제 무엇에서 무엇으로 바뀌었다"* 가 저장돼 있지 않다. `20260821_0001` 의 이관이 만든
 초기 시간표에도 이력을 지어 넣지 않는다: 그 행들은 사람이 누른 것이 아니라 옛 저장 형태를
-옮긴 것이고, 되돌릴 이전 값(`before_c`)이 존재하지 않는다. 어휘에 `MIGRATION` 이 있는
+옮긴 것이고, 이전 값(`before_c`)이 존재하지 않는다. 어휘에 `MIGRATION` 이 있는
 것은 **다음 이관**을 위한 자리다.
 """
 
@@ -98,9 +98,9 @@ def upgrade() -> None:
         # 채번 id 다. 같은 좌표가 여러 번 바뀌므로(23 → 24 → 23) 좌표로는 행 하나를 못
         # 고르고, 추적 목록의 커서가 같은 시각 행들을 가를 동점 키로 이 칸을 쓴다.
         sa.Column("id", uuid_col(), nullable=False),
-        # 되돌리기 묶음. **단건도 자기 그룹을 가진다** — 그래야 되돌리기가 "묶음이면
-        # 이렇게, 단건이면 저렇게" 로 갈리지 않는다. 확장(같은 값인 다른 시간대까지 함께
-        # 밀기)이 만드는 것은 행 하나가 아니라 같은 묶음을 든 여러 행이다.
+        # 한 번의 저장이 남긴 행들의 묶음. **단건도 자기 그룹을 가진다** — 그래야 읽는
+        # 쪽이 "묶음이면 이렇게, 단건이면 저렇게" 로 갈리지 않는다. 확장(같은 값인 다른
+        # 시간대까지 함께 조정)이 만드는 것은 행 하나가 아니라 같은 묶음을 든 여러 행이다.
         sa.Column("group_id", uuid_col(), nullable=False),
         # 매장 귀속은 늘 남는다 — 존이 지워져도 이력이 미아가 안 되는 근거다.
         sa.Column("store_id", uuid_col(), nullable=False),
@@ -118,16 +118,14 @@ def upgrade() -> None:
         sa.Column("kind", sa.Text(), nullable=False),
         # 바뀌기 전·후 값. NULL 은 끄기이고, `kind` 와 함께 읽어야 "끄기로 바꿨다" 와
         # "지웠다" 가 갈린다. **범위 CHECK 를 안 건다** — 안전 범위가 나중에 좁아지면
-        # 범위 밖 옛 값을 든 이력이 통째로 못 읽히게 되고, 그때 잃는 것은 되돌릴 값이다.
+        # 범위 밖 옛 값을 든 이력이 통째로 못 읽히게 되고, 그때 추적 목록이 통으로 죽는다.
         sa.Column("before_c", sa.SmallInteger(), nullable=True),
         sa.Column("after_c", sa.SmallInteger(), nullable=True),
         # 왜 바뀌었나. 정본은 도메인 `ScheduleChangeCause`.
         sa.Column("cause", sa.Text(), nullable=False),
         # 누른 사람. 이관·시스템이 만든 행에는 값이 없어 nullable 이다.
         sa.Column("actor_member_id", uuid_col(), nullable=True),
-        sa.Column(
-            "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")
-        ),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
         sa.PrimaryKeyConstraint("id", name="pk_zone_schedule_changes"),
         # 매장이 지워지면 그 매장의 이력도 함께 간다 — 매장은 이 표의 소유자이고, 남겨 봐야
         # 어느 매장 것인지 말할 수 없는 행이 된다(존과 갈리는 자리다).
@@ -156,7 +154,7 @@ def upgrade() -> None:
             name="ck_zone_schedule_changes_kind",
         ),
         sa.CheckConstraint(
-            "cause IN ('FEEDBACK', 'FEEDBACK_EXPAND', 'OPERATOR', 'REVERT', 'MIGRATION')",
+            "cause IN ('FEEDBACK', 'FEEDBACK_EXPAND', 'OPERATOR', 'MIGRATION')",
             name="ck_zone_schedule_changes_cause",
         ),
         sa.CheckConstraint(
@@ -165,7 +163,7 @@ def upgrade() -> None:
             name="ck_zone_schedule_changes_weekday",
         ),
         # 좌표 한 벌은 요일과 시각이 **함께** 있거나 함께 없다. 반쪽만 든 행은 좌표가
-        # 아니라 파편이라, 되돌리기가 무엇을 되세울지 못 정한다.
+        # 아니라 파편이라, 추적 화면이 어디를 가리킬지 못 정한다.
         sa.CheckConstraint(
             "(before_iso_weekday IS NULL) = (before_at IS NULL)"
             " AND (after_iso_weekday IS NULL) = (after_at IS NULL)",
@@ -177,17 +175,17 @@ def upgrade() -> None:
             name="ck_zone_schedule_changes_coordinate_present",
         ),
     )
-    # 되돌리기가 묻는 "그 존의 마지막 묶음". 방향까지 못박는다.
+    # 확장이 묻는 "그 존의 마지막 묶음". 방향까지 못박는다.
     op.create_index(
         "ix_zone_schedule_changes_zone_created",
         "zone_schedule_changes",
         ["zone_id", sa.text("created_at desc")],
     )
-    # 묶음째 읽기·묶음째 되돌리기가 이 축이다.
+    # 묶음째 읽기(확장·추적 화면)가 이 축이다.
     op.create_index("ix_zone_schedule_changes_group", "zone_schedule_changes", ["group_id"])
 
 
 def downgrade() -> None:
     # 인덱스는 테이블과 함께 사라진다. 이 표에 백필이 없으므로 되돌려도 잃는 것은 사람이
-    # 창구로 만든 이력뿐이고, 그때 되돌리기와 추적 창구가 함께 설 자리를 잃는다.
+    # 창구로 만든 이력뿐이고, 그때 추적 창구가 설 자리를 잃는다.
     op.drop_table("zone_schedule_changes")

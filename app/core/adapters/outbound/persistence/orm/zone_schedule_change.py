@@ -2,7 +2,7 @@
 
 *"이 좌표의 값이 언제 무엇에서 무엇으로 왜 바뀌었나"* 하나를 담는다. 컬럼·인덱스·제약을
 스키마와 1:1로 지고, 그 밖의 것은 아무것도 지지 않는다 — 값 규칙은 도메인
-(`ZoneScheduleChange`)이, 되돌릴 수 있나 없나 판정은 되돌리기 창구가, 조회 조립은 저장소·
+(`ZoneScheduleChange`)이, 확장할 수 있나 없나 판정은 확장 창구가, 조회 조립은 저장소·
 조회 어댑터가 진다.
 
 - 도메인 `ZoneScheduleChange` 와 두 벌인 것이 정상이다. 저쪽은 업무가 바뀔 때, 이쪽은
@@ -77,8 +77,8 @@ class ZoneScheduleChangeRow(Base):
       아래 CHECK 가 그 enum 에서 조립되므로 값을 더하면 저장 제약도 함께 움직인다.
     - 요일 범위의 정본은 `ZoneSchedule` 이 든 상수다. 좌표가 시간표와 같은 어휘라 그 파일이
       상수를 소유하고 여기가 받아 쓴다 — 숫자를 다시 적으면 두 표의 좌표가 갈린다.
-    - **낸 뒤로는 안 바뀌는 행이다.** UPDATE 하는 슬롯이 없다 — 되돌리기도 원본 행을 고치지
-      않고 `REVERT` 행을 새로 남긴다(원본을 지우면 *"이건 이미 되돌렸다"* 는 상태를 가질
+    - **낸 뒤로는 안 바뀌는 행이다.** UPDATE 하는 슬롯이 없다 — 나중의 편집도 원본 행을
+      고치지 않고 새 행을 쌓는다(원본을 지우면 *"왜 이 값이 됐나"* 를 되짚을 자리를 가질
       데가 사라져 같은 묶음이 두 번 물린다).
     """
 
@@ -99,7 +99,7 @@ class ZoneScheduleChangeRow(Base):
             name="ck_zone_schedule_changes_weekday",
         ),
         # 좌표 한 벌은 요일과 시각이 **함께** 있거나 함께 없다. 반쪽만 든 행은 좌표가
-        # 아니라 파편이라, 되돌리기가 무엇을 되세울지 못 정한다.
+        # 아니라 파편이라, 추적 화면이 어디를 가리킬지 못 정한다.
         CheckConstraint(
             "(before_iso_weekday IS NULL) = (before_at IS NULL)"
             " AND (after_iso_weekday IS NULL) = (after_at IS NULL)",
@@ -110,7 +110,7 @@ class ZoneScheduleChangeRow(Base):
             "before_at IS NOT NULL OR after_at IS NOT NULL",
             name="ck_zone_schedule_changes_coordinate_present",
         ),
-        # 되돌리기가 묻는 "그 존의 마지막 묶음" 이 `WHERE zone_id = ? ORDER BY created_at
+        # 확장이 묻는 "그 존의 마지막 묶음" 이 `WHERE zone_id = ? ORDER BY created_at
         # DESC LIMIT 1` 이라 이 앞머리로 닫힌다. **방향을 `desc` 로 박는 것이 요점이다** —
         # 뒤집으면 별도 정렬이 붙고, 그때 실패 모드는 빨간불이 아니라 느려짐이라 아무도
         # 못 본다.
@@ -121,7 +121,7 @@ class ZoneScheduleChangeRow(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
-    # 되돌리기 묶음. 가리키는 표가 없어 FK 가 없다(모듈 docstring).
+    # 한 번의 저장이 남긴 행들의 묶음. 가리키는 표가 없어 FK 가 없다(모듈 docstring).
     group_id: Mapped[uuid.UUID] = mapped_column()
     # CASCADE 다 — 매장이 이 표의 소유자라, 매장이 없으면 어느 매장 이력인지 말할 수 없다.
     store_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"))

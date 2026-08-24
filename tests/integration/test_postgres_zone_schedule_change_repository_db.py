@@ -311,22 +311,23 @@ def test_the_latest_group_is_per_zone(engine) -> None:
     assert {change.group_id for change in found} == {mine}
 
 
-def test_a_reverted_group_is_still_a_candidate(engine) -> None:
-    """`REVERT` 묶음도 마지막 묶음이 될 수 있다 — 되돌리기를 되돌리는 정상 왕복이다.
+def test_an_operator_group_is_still_a_candidate(engine) -> None:
+    """**어휘로 거르지 않는다** — 운영자가 저장한 묶음도 마지막 묶음이 될 수 있다.
 
-    어휘로 거르면 그 왕복이 조용히 안 되는 창구가 된다. 무엇을 되돌릴 수 있나 하는 판정은
-    형제 행을 봐야 하므로 창구가 진다(포트 docstring).
+    피드백 묶음만 후보로 치는 구현이면 사장님이 방금 저장한 편집이 마지막에서 밀리고,
+    확장이 그보다 앞선 묶음을 아직 번질 수 있는 것으로 읽는다. 무엇을 확장할 수 있나 하는
+    판정은 형제 행을 봐야 하므로 창구가 진다(포트 docstring).
     """
     repo = _repo(engine)
     first = uuid4()
-    reverted = uuid4()
+    operator = uuid4()
     repo.record(changes=[_change(group_id=first)])
-    repo.record(changes=[_change(group_id=reverted, cause=ScheduleChangeCause.REVERT)])
+    repo.record(changes=[_change(group_id=operator, cause=ScheduleChangeCause.OPERATOR)])
 
     found = repo.find_latest_group(zone_id=ZONE_ID)
 
-    assert {change.group_id for change in found} == {reverted}
-    assert {change.cause for change in found} == {ScheduleChangeCause.REVERT}
+    assert {change.group_id for change in found} == {operator}
+    assert {change.cause for change in found} == {ScheduleChangeCause.OPERATOR}
 
 
 def test_a_zone_without_history_is_an_empty_list(engine) -> None:

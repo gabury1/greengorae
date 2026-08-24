@@ -186,7 +186,6 @@ from app.core.application import (
     GetZoneScheduleUsecase,
     ListZoneScheduleChangesUsecase,
     ListZonesUsecase,
-    RevertScheduleChangeUsecase,
     SaveZoneScheduleUsecase,
     SetZoneOperationModeUsecase,
     UpdateZoneUsecase,
@@ -297,7 +296,6 @@ class AppContainer:
     save_zone_schedule_usecase: SaveZoneScheduleUsecase
     set_zone_operation_mode_usecase: SetZoneOperationModeUsecase
     expand_feedback_usecase: ExpandFeedbackUsecase
-    revert_schedule_change_usecase: RevertScheduleChangeUsecase
     list_zone_schedule_changes_usecase: ListZoneScheduleChangesUsecase
     list_hubs_usecase: ListHubsUsecase
     assign_hub_usecase: AssignHubUsecase
@@ -452,11 +450,11 @@ def build_app_container(settings: Settings) -> AppContainer:
     zone_mode_queries = PostgresZoneModeQueries(session_factory)
     # 시간표 변경 이력도 별도 포트다. 정본이 이력 한 줄을 쌓고, 조회가 존·회원 이름을 붙여
     # 추적 목록을 낸다 — 엮은 투영이라 정본으로는 못 낸다(그 조회 포트 docstring).
-    # 소비자 넷(피드백 반영 · 확장 · 되돌리기 · 추적 창구)이 전부 유즈케이스라 지역변수로만
+    # 소비자 셋(피드백 반영 · 확장 · 추적 창구)이 전부 유즈케이스라 지역변수로만
     # 산다 — 라우터가 이 포트를 직접 받는 창구가 하나도 없다(모드 갈래가 밟은 길 그대로다).
     zone_schedule_change_repo = PostgresZoneScheduleChangeRepository(session_factory)
     # 전환점 하나의 변경과 그 이력을 한 트랜잭션으로 묶는 도메인 서비스. 창구 넷(피드백 조정·
-    # 확장·운영자 편집·되돌리기)이 이 하나를 나눠 쓴다 — 그 원자성의 소유자가 넷으로 갈리면
+    # 확장·운영자 편집)이 이 하나를 나눠 쓴다 — 그 원자성의 소유자가 셋으로 갈리면
     # 그중 하나가 빠뜨리는 날 시간표만 바뀌고 이력이 없는 상태가 남는다.
     zone_schedule_write_service = ZoneScheduleWriteService(
         zone_schedule_repo, zone_schedule_change_repo, unit_of_work
@@ -589,7 +587,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         # 존 저장소를 함께 받는다 — 앱이 실어 보낸 `zone_id` 가 이 매장 것인지 묻는 R
         # 슬롯 하나만 쓴다(귀속을 저장하기 전의 경계 확인). 시간표·이력 저장소와 UoW 는
         # *"더워요·추워요"* 가 지금 구간의 설정 온도를 1도 조정하는 경로가 쓴다 —
-        # `comfort_feedback` 한 줄과 시간표·이력이 한 트랜잭션이라야 되돌릴 수 없는 변경이
+        # `comfort_feedback` 한 줄과 시간표·이력이 한 트랜잭션이라야 설명할 수 없는 변경이
         # 안 생긴다. 시간표와 이력을 묶는 것은 `zone_schedule_write_service` 가 진다.
         create_feedback_usecase=CreateFeedbackUsecase(
             feedback_repository,
@@ -682,7 +680,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         # 빈 목록이라, 존 실재를 먼저 묻는 것이 그 둘을 가르는 유일한 자리다(C3).
         # 저장은 **이력 저장소와 경계도 받는다** — 운영자가 고친 것도 남아야 사장님 눈에
         # 우리가 고친 것과 자기가 누른 것이 갈리고(`ScheduleChangeCause.OPERATOR`),
-        # 되돌리기가 그 저장을 봐야 옛 묶음이 그 위를 덮지 않는다. 교체와 이력이 갈리면
+        # 확장이 그 저장을 봐야 옛 묶음에 새 행을 얹지 않는다. 시간표와 이력이 갈리면
         # 그 "안 남은" 상태가 그대로 재발 조건이라 `unit_of_work` 로 묶는다(형제 셋과 같다).
         # 조회는 둘 다 안 받는다 — 읽기뿐이다.
         get_zone_schedule_usecase=GetZoneScheduleUsecase(zone_repo, zone_schedule_repo),
@@ -697,17 +695,6 @@ def build_app_container(settings: Settings) -> AppContainer:
         # 값으로 답해 그 자리에서 접힌다.
         expand_feedback_usecase=ExpandFeedbackUsecase(
             feedback_repository,
-            zone_schedule_repo,
-            zone_schedule_change_repo,
-            zone_schedule_write_service,
-            unit_of_work,
-        ),
-        # 되돌리기는 **존 저장소를 받는다** — 실재 확인이 아니라 **자물쇠**로 쓴다.
-        # 판정(마지막 묶음인가·되쓸 값은 무엇인가)을 존 락 뒤로 옮겨야 창이 닫히고, 그
-        # 락을 경계 안에서 잡을 슬롯이 `ZoneRepository.find(for_update=True)` 하나다
-        # (근거의 정본은 그 창구 모듈 docstring).
-        revert_schedule_change_usecase=RevertScheduleChangeUsecase(
-            zone_repo,
             zone_schedule_repo,
             zone_schedule_change_repo,
             zone_schedule_write_service,

@@ -10,7 +10,7 @@
 
 **시각을 옮기는 것도 편집 하나다.** `07:00` 을 `06:50` 으로 옮기는 것은 지우고 다시 세우는 것이
 아니라 `UPDATE` 다(`at` 이 PK 안에 있어도 Postgres 는 그 컬럼을 UPDATE 한다). 쪼개면 같은
-사건이 이력 두 줄이 되어 되돌리기가 한 번에 못 읽는다.
+사건이 이력 두 줄이 되어 추적 화면이 *"옮겼다"* 를 한 줄로 못 그린다.
 
 값 규칙은 짓지 않는다 — 요일·설정 온도 범위는 `ZoneSchedule` 엔티티가 지고(D4), 좌표 충돌은
 저장소가 존 락 안에서 잰다. 이 파일이 하는 일은 **그 둘이 낸 `ValueError` 를 채널 어휘로
@@ -24,9 +24,9 @@
 - **쓰기는 한 경계 안이다** — 편집 하나하나는 도메인 서비스가 시간표와 이력을 묶어 앉히고
   (`ZoneScheduleWriteService`), 편집들끼리도 한 덩어리인 것은 이 창구의 경계가 진다.
   안쪽 경계는 그것에 합류한다(UnitOfWork 포트 docstring). 갈리면 절반만 앉은 편집이 남고,
-  되돌리기는 그 절반을 한 묶음으로 무를 수 없다.
+  추적 화면은 그 절반을 *"한 번의 저장"* 으로 못 그린다.
 - 부작용: 편집이 가리킨 `zone_schedules` 행만 바뀐다. 무엇이 어떻게 바뀌었는지는
-  `zone_schedule_changes` 에 남으므로 되돌리기 창구가 이 편집을 무를 수 있다.
+  `zone_schedule_changes` 에 남는다.
 """
 
 from datetime import datetime, time
@@ -161,10 +161,10 @@ class SaveZoneScheduleUsecase:
         1. 존 실재를 **먼저** 확인한다(`ZoneRepository.find`) — 없으면 404. 이 확인 없이
            편집만 부르면 남의 매장 존에 저장했다는 200 이 나간다(포트 docstring).
         2. 한 경계 안에서 편집을 차례로 적용한다. **저장 한 번이 묶음 하나다**(`uuid7()`)
-           — 되돌리기가 묶음 단위로 돌기 때문이다
+           — 확장과 추적 화면이 묶음 단위로 돌기 때문이다
            (`ZoneScheduleChangeRepository.find_latest_group`). 한 저장이 묶음 여럿을
-           남기면 되돌리기 한 번이 그 저장의 일부만 무르고, 하나를 여러 저장이 나눠 쓰면
-           남의 편집까지 딸려 물린다.
+           남기면 추적 화면이 한 번의 저장을 여러 줄기로 그리고, 하나를 여러 저장이 나눠
+           쓰면 남의 편집까지 한 줄기로 묶인다.
         3. 누가 무엇을 저장했는지 감사로 남긴다 — **저장 뒤여야** "저장됐다" 가 거짓이
            안 된다.
         4. 그 존의 시간표 전량을 봉투로 옮겨 낸다 — 조회와 같은 모양이다. 편집만 되비추지
@@ -250,7 +250,7 @@ class SaveZoneScheduleUsecase:
         }
 
         if op.op is ScheduleOpKind.DELETE:
-            # 되돌릴 값(`before_c`)을 이력에 실어야 해서 지울 것을 먼저 읽는다.
+            # 지워진 값(`before_c`)을 이력에 실어야 해서 지울 것을 먼저 읽는다.
             target = self._switch_at(store_id=store_id, zone_id=zone_id, op=op)
             if not self.zone_schedule_write_service.delete(schedule=target, **common):
                 raise AppException(ZoneErrorCode.ZONE_SCHEDULE_SWITCH_NOT_FOUND)

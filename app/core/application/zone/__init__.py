@@ -23,7 +23,6 @@ from app.core.application.zone.schedule.expand_feedback_usecase import ExpandFee
 from app.core.application.zone.zone.get_zone_detail_usecase import GetZoneDetailUsecase
 from app.core.application.zone.schedule.get_zone_schedule_usecase import GetZoneScheduleUsecase
 from app.core.application.zone.zone.list_zones_usecase import ListZonesUsecase
-from app.core.application.zone.schedule.revert_schedule_change_usecase import RevertScheduleChangeUsecase
 from app.core.application.zone.schedule.save_zone_schedule_usecase import SaveZoneScheduleUsecase
 from app.core.application.zone.mode.set_zone_operation_mode_usecase import SetZoneOperationModeUsecase
 from app.core.application.zone.zone.update_zone_usecase import UpdateZoneUsecase
@@ -37,7 +36,6 @@ __all__ = [
     "GetZoneDetailUsecase",
     "GetZoneScheduleUsecase",
     "ListZonesUsecase",
-    "RevertScheduleChangeUsecase",
     "SaveZoneScheduleUsecase",
     "SetZoneOperationModeUsecase",
     "UpdateZoneUsecase",

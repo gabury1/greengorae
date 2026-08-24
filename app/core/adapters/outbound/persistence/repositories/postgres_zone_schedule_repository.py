@@ -106,7 +106,7 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
     `CreateFeedbackUsecase` · `ExpandFeedbackUsecase`)의 동작은 한 톨도 안 바뀐다.
 
     예외의 근거는 **고칠 셈으로 읽는 자리**가 이 슬롯의 호출자 중에 있다는 것이다.
-    되돌리기(`RevertScheduleChangeUsecase`)와 확장(`ExpandFeedbackUsecase`)은 여기서 읽은
+    운영자 편집(`SaveZoneScheduleUsecase`)과 확장(`ExpandFeedbackUsecase`)은 여기서 읽은
     목록으로 **무엇을 고칠지 정한다** — 그 판정이 존 락 밖이면 락은 쓰기만 줄 세우고 판정
     재료는 낡은 채라, 그 사이에 앉은 남의 저장을 못 본 채 고칠 좌표를 고른다. 그 창을 닫는
     유일한 방법이 판정과 쓰기를 한 트랜잭션에 넣는 것이다.

@@ -1,6 +1,6 @@
 """모바일 앱용 인바운드 HTTP 어댑터.
 
-목적: 그린고래 매장 모바일 앱의 홈/피드백/최근이벤트/설정/존 운영모드/시간표 되돌리기
+목적: 그린고래 매장 모바일 앱의 홈/피드백/최근이벤트/설정/존 운영모드/피드백 확장
   API를 노출한다.
 핵심 책임: HTTP 요청 수신 → 세션 인증·파라미터 검증(Query 제약) → 해당 유스케이스
   실행 → 표준 success 봉투로 감싸 반환.
@@ -10,7 +10,7 @@
 NOTE **`response_model` 은 명세용이지 필터가 아니다.** `success()` 가 JSONResponse 를 직접
 돌려주므로 FastAPI 의 응답 검증을 타지 않는다 — 유스케이스가 돌려준 것이 **그대로** 나간다.
 그래서 밖으로 내보낼 모양을 좁히는 책임은 여기가 아니라 유스케이스의 Result 에 있다.
-이 파일의 라우트는 전부 그 규율을 따른다 — 아홉 다 유스케이스 Result 를 그대로 `success()` 로
+이 파일의 라우트는 전부 그 규율을 따른다 — 여덟 다 유스케이스 Result 를 그대로 `success()` 로
 흘리고, 라우터가 손으로 조립하는 응답 모양이 하나도 없다.
 """
 
@@ -27,7 +27,6 @@ from app.common.dependencies import (
     get_mobile_home_usecase,
     get_recent_events_usecase,
     get_mobile_settings_usecase,
-    get_revert_schedule_change_usecase,
     get_set_zone_operation_mode_usecase,
     get_update_mobile_business_hours_usecase,
     get_update_mobile_temperature_range_usecase,
@@ -54,7 +53,6 @@ from app.core.adapters.inbound.dto.mobile_response import (
 )
 from app.core.application.feedback.create_feedback_usecase import FeedbackReceiptResult
 from app.core.application.zone.schedule.expand_feedback_usecase import FeedbackExpandResult
-from app.core.application.zone.schedule.revert_schedule_change_usecase import ScheduleRevertResult
 from app.core.application.insights.get_recent_events_usecase import RecentEventsPageResult
 from app.core.application.zone.mode.set_zone_operation_mode_usecase import ZoneOperationModeResult
 from app.core.application.store.store.get_mobile_home_usecase import MobileHomeResult
@@ -65,7 +63,6 @@ from app.core.application import (
     GetMobileHomeUsecase,
     GetRecentEventsUsecase,
     GetStoreSettingsUsecase,
-    RevertScheduleChangeUsecase,
     SetZoneOperationModeUsecase,
     UpdateStoreBusinessHoursUsecase,
     UpdateStoreTemperatureRangeUsecase,
@@ -159,13 +156,12 @@ def set_zone_operation_mode(
     return success(usecase.execute(session=session, zone_id=zone_id, mode=request.mode, until=request.until))
 
 
-# 확장과 되돌리기는 **사장님이 값을 바꾸는 길** 넷 중 둘이다(나머지 둘이 춥다·더워요).
-# 시간표 편집 자체는 운영자만 하므로(대시보드) 이 둘이 모바일에 있다. `POST` 인 것은 둘 다
-# 상태를 통째로 갈아 끼우는 것이 아니라 **한 번의 조작**을 쌓기 때문이다.
+# 확장은 **사장님이 값을 바꾸는 길** 셋 중 하나다(나머지 둘이 춥다·더워요). 시간표 편집
+# 자체는 운영자만 하므로(대시보드) 이것이 모바일에 있다. `POST` 인 것은 상태를 통째로 갈아
+# 끼우는 것이 아니라 **한 번의 조작**을 쌓기 때문이다.
 #
-# 확장은 `/feedback/{feedback_id}` 아래, 되돌리기는 `/schedule-changes/{group_id}` 아래다 —
-# 승인의 주어가 갈린다: 앞엣것은 방금 누른 피드백이고, 뒤엣것은 이력 묶음이다(피드백이 아닌
-# 까닭으로 생긴 묶음도 무를 수 있어야 한다).
+# 경로가 `/feedback/{feedback_id}` 아래인 것은 승인의 주어가 **방금 누른 피드백**이라서다 —
+# 무엇을 번지게 할지는 그 피드백이 남긴 이력 묶음이 정하고, 그 묶음 id 는 본문으로 받는다.
 
 
 @mobile_router.post(
@@ -181,18 +177,3 @@ def expand_mobile_feedback(
     # 매장 경계는 세션이 진다 — 경로에 매장이 없고, 그 피드백·묶음이 이 매장 것인지는
     # 유즈케이스가 세션으로 확인한다(`CreateFeedbackUsecase` 와 같은 자리).
     return success(usecase.execute(session=session, feedback_id=feedback_id, group_id=request.group_id))
-
-
-# 되돌리기는 **본문이 없다** — 무엇을 무를지는 경로가 전부 말하고, 되돌리는 방법은 이력이
-# 정한다. 요청 DTO 를 만들지 않는 것은 담을 필드가 없어서다(존 에어컨 배정·해제 창구가 같은
-# 자리에서 같은 이유로 DTO 없이 산다).
-@mobile_router.post(
-    "/schedule-changes/{group_id}/revert",
-    response_model=SuccessResponse[ScheduleRevertResult],
-)
-def revert_mobile_schedule_change(
-    group_id: UUID,
-    session: MobileSession = Depends(get_current_session),
-    usecase: RevertScheduleChangeUsecase = Depends(get_revert_schedule_change_usecase),
-):
-    return success(usecase.execute(session=session, group_id=group_id))

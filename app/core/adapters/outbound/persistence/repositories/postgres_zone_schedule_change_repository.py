@@ -17,7 +17,7 @@
 
 같은 `group_id` 를 든 행들이 목록 하나로 와서 문장 하나로 앉는다. 행마다 INSERT 를 돌면
 확장 한 번이 여러 번의 왕복이 되고, 중간에 터졌을 때 **묶음이 반쯤 남는다** — 그때
-되돌리기는 형제 행 일부만 무르고 나머지는 밀린 채 둔다. 이 레포에서 다건 `.values([…])`
+추적 화면이 그 저장을 반쪽만 그린다. 이 레포에서 다건 `.values([…])`
 를 쓰는 자리가 여기라, 발행 문장을 계약 테스트가 문자열로 못박는다
 (`tests/unit/test_zone_schedule_change_repository_contract.py`).
 
@@ -85,12 +85,12 @@ class PostgresZoneScheduleChangeRepository(ZoneScheduleChangeRepository):
     `CreateFeedbackUsecase` 의 쿨다운 재료)의 동작은 한 톨도 안 바뀐다.
 
     예외의 근거는 **고칠 셈으로 읽는 자리**가 이 슬롯들의 호출자 중에 있다는 것이다.
-    되돌리기(`RevertScheduleChangeUsecase`)는 존 락을 잡은 뒤 `find_latest_group` 으로
+    확장(`ExpandFeedbackUsecase`)은 존 락을 잡은 뒤 `find_latest_group` 으로
     *"이게 아직 마지막 묶음인가"* 를 다시 묻고 `find_by_group` 이 준 묶음을 그대로 되짚어
     시간표에 되쓴다 — 그 두 읽기가 락 밖이면 락은 쓰기만 줄 세우고 판정 재료는 낡은 채라,
-    깨어난 되돌리기가 그 사이에 앉은 남의 저장을 통짜 교체로 덮는다.
+    깨어난 확장이 그 사이에 앉은 남의 저장을 못 본 채 옛 묶음에 새 행을 얹는다.
 
-    NOTE **`record` 의 반환값 규약은 그대로다.** 한 트랜잭션 안에서 *"방금 남긴 `REVERT`
+    NOTE **`record` 의 반환값 규약은 그대로다.** 한 트랜잭션 안에서 *"방금 남긴
     행"* 을 다시 읽을 일이 생겨도 그 값은 `record` 가 돌려준다 — 그래서 이 슬롯이
     `RETURNING` 행으로 엔티티를 재구성해 돌려주고, 조회 슬롯이 합류하게 된 뒤에도 그 모양을
     안 바꾼다(합류는 *"경계 안에서 읽는다"* 지 *"경계 안에서 되읽는다"* 가 아니다).
@@ -214,7 +214,7 @@ class PostgresZoneScheduleChangeRepository(ZoneScheduleChangeRepository):
 
         묶음 id 를 먼저 읽고 그 값으로 다시 묻는 두 왕복으로 하지 않는다. 갈리면 그 사이에
         새 이력이 앉아 *"방금 고른 마지막"* 과 *"지금 읽는 묶음"* 이 다른 것을 가리킬 수
-        있고, 되돌리기는 그 어긋남을 알 방법이 없다.
+        있고, 읽는 쪽은 그 어긋남을 알 방법이 없다.
 
         안쪽 SELECT 의 동점 키(`id`)는 **장식이 아니다.** 한 트랜잭션에 두 묶음이 앉으면
         (오늘 그 경로는 없지만 막는 것도 없다) 시각이 같아 어느 묶음이 마지막인지 정해지지

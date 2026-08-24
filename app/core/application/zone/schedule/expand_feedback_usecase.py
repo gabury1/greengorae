@@ -9,10 +9,10 @@
 그것이다 — 사장님이 예상 못 한 시간대가 조용히 움직이면 *"내가 안 건드린 값이 바뀌어
 있다"* 가 되고, 이 제품의 병이 정확히 *"왜 이렇게 됐는지 설명 못 함"* 이다.
 
-- **같은 `group_id` 로 묶어 기록한다.** 확장까지가 되돌리기 한 건이라(스펙 §3.2 —
-  *"확장까지 한 건이면 묶음째"*), 새 묶음을 만들면 되돌리기가 확장분만 무르고 원래 조정은
-  그대로 남는다. 까닭은 `FEEDBACK_EXPAND` 로 갈라 적어 *"내가 누른 데는 어디고 같이 번진
-  데는 어디냐"* 를 이력에서 읽게 한다.
+- **같은 `group_id` 로 묶어 기록한다.** 사장님이 한 번 승인한 것이 한 건이라, 새 묶음을
+  만들면 추적 화면이 *"내가 누른 조정"* 과 *"그 승인으로 번진 것"* 을 두 줄기로 그린다.
+  까닭은 `FEEDBACK_EXPAND` 로 갈라 적어 그 한 줄기 **안에서** *"내가 누른 데는 어디고
+  같이 번진 데는 어디냐"* 를 읽게 한다.
 - **쿨다운을 재지 않는다.** 승인 탭은 피드백 직후에 오고, 그 둘 사이에 기다림을 요구하면
   화면이 물어보자마자 429 를 내는 창구가 된다. 쿨다운이 막는 것은 *"에어컨이 반응하기 전에
   또 조정하는 것"* 인데 확장은 새 조정이 아니라 **같은 조정의 적용 범위**다.
@@ -76,7 +76,7 @@ class FeedbackExpandResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     zone_id: UUID  # 번진 대상 존. 원래 조정과 같은 존이다
-    # 되돌리기 손잡이. **원래 조정과 같은 값**이라, 이 탭 뒤에도 되돌리기는 한 건이다.
+    # 이력 묶음. **원래 조정과 같은 값**이라, 이 탭 뒤에도 추적 화면에는 한 줄기다.
     group_id: UUID
     setpoint_c: int  # 함께 저장된 설정 온도. 원래 조정이 정한 값 그대로다
     # 함께 조정된 전환점들, 좌표 오름차순. 조회·저장 응답과 같은 전환점 모양이라 화면이
@@ -147,7 +147,7 @@ class ExpandFeedbackUsecase:
             group_id: 그 피드백이 남긴 이력 묶음. 접수증의 `schedule.group_id` 다.
 
         Returns:
-            함께 조정된 전환점들과 그 값. 되돌리기 손잡이는 원래 조정과 같은 `group_id` 다.
+            함께 조정된 전환점들과 그 값. 묶음은 원래 조정과 같은 `group_id` 다.
 
         Raises:
             AppException: 피드백·묶음이 없거나 서로의 것이 아니면
@@ -200,9 +200,8 @@ class ExpandFeedbackUsecase:
         요청**이라, 대상이 0이면 성공이 아니라 거절이다(피드백 접수의 `OFF_RUN` 과 갈리는
         자리다: 저쪽은 접수라는 다른 일이 함께 있었다).
 
-        NOTE **판정 차례는 귀속 → 최신 묶음 → 묶음의 내용이다.** 되돌리기와 같은 차례이며
-        (`RevertScheduleChangeUsecase._plan_revert`), 최신 묶음 판정이 내용 판정보다 앞서는
-        것은 그것이 *"이 묶음을 아직 손댈 수 있나"* 라서다 — 손댈 수 없는 묶음을 두고
+        NOTE **판정 차례는 귀속 → 최신 묶음 → 묶음의 내용이다.** 최신 묶음 판정이 내용
+        판정보다 앞서는 것은 그것이 *"이 묶음을 아직 손댈 수 있나"* 라서다 — 손댈 수 없는 묶음을 두고
         *"이미 확장됐다"* · *"피드백이 조정한 것이 아니다"* 를 먼저 말하면 사장님이 할 수 있는
         행동이 아닌 것을 설명하게 된다.
 
@@ -217,15 +216,20 @@ class ExpandFeedbackUsecase:
         if zone_id is None or not changes or any(change.zone_id != zone_id for change in changes):
             raise AppException(ZoneErrorCode.ZONE_SCHEDULE_EXPAND_NOT_FOUND)
 
-        # **그 존의 마지막 묶음만 번진다.** 되돌리기가 쓰는 술어 그대로다 — 확장은 옛 묶음에
-        # 새 행을 얹어 그 묶음을 다시 최신으로 만들므로, 여기서 안 재면 그 사이에 저장된 조정이
-        # 되돌리기 한 번에 조용히 사라진다. 이미 되돌린 묶음도 같은 판정에 걸린다 — 그때는
-        # `REVERT` 묶음이 그 위에 저장돼 있고, 무른 값을 형제 구간에 되살리는 일이 곧 확장이다.
+        # **그 존의 마지막 묶음만 번진다.** 확장은 옛 묶음에 새 행을 얹어 그 묶음을 다시
+        # 최신으로 만드므로, 여기서 안 재면 그 사이에 저장된 조정이 추적 목록에서 순서를
+        # 잃는다 — 나중에 앉은 저장보다 옛 묶음이 더 최신으로 읽힌다. 무엇보다 사장님이
+        # 승인한 것은 **그 조정 직후의 시간표**이고, 그 뒤로 값이 또 바뀌었으면 지금 번지는
+        # 값은 사장님이 본 적 없는 값이다.
+        #
+        # ⚠️ 이 판정은 존 락 **밖**이다 — 여기와 아래 쓰기 사이에 남의 저장이 앉을 수 있다.
+        # 창을 닫으려면 판정을 경계 안으로 옮겨야 하고(`find_latest_group` 이 `read_tx` 라
+        # 합류는 이미 열려 있다), 그것은 이 판에서 안 한다.
         latest = self.zone_schedule_change_repository.find_latest_group(zone_id=zone_id)
         if not latest or latest[0].group_id != group_id:
             raise AppException(
                 ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE,
-                detail="이미 되돌렸거나 그 뒤에 시간표가 바뀌었습니다",
+                detail="그 뒤에 시간표가 또 바뀌었습니다",
             )
 
         origin = self._origin_of(changes)
@@ -312,7 +316,7 @@ class ExpandFeedbackUsecase:
         (`ZoneScheduleWriteService`). 편집들이 **서로에게도** 한 덩어리인 것은 이 메서드를
         감싼 창구의 경계가 진다 — 안쪽 경계는 그것에 합류한다(UnitOfWork 포트 docstring).
 
-        `group_id` 는 원래 조정 것을 그대로 든다 — 되돌리기가 확장까지 한 번에 물러야 한다.
+        `group_id` 는 원래 조정 것을 그대로 든다 — 한 번의 승인이 추적 화면에서 한 줄기다.
         까닭만 `FEEDBACK_EXPAND` 로 갈라 *"내가 누른 데는 어디고 같이 번진 데는 어디냐"* 를
         이력에서 읽게 한다.
 
