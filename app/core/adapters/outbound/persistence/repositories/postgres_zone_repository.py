@@ -42,13 +42,14 @@
 그것들을 만지는 다른 경로도 사슬을 `zones` 머리에서만 만나게 하므로 AB-BA 가 되지 않는다.
 경로는 넷이고, `zones` 를 잡는 방식이 갈린다.
 
-- `postgres_zone_schedule_repository.replace_all` · `postgres_zone_operation_mode_repository.schedule`
+- `postgres_zone_schedule_repository` 의 쓰기 셋(`create`·`update`·`delete`) ·
+  `postgres_zone_operation_mode_repository.schedule`
   — `zones` 를 `FOR NO KEY UPDATE` 로 **먼저 명시적으로** 잡고 잎을 만진다(강도의 근거는
   앞 파일 모듈 docstring 의 "락 강도").
 - **이 파일의 `find(for_update=True)`** — 잎을 하나도 안 만지고 `zones` 만 잠근다. 존을
   고치려는 것이 아니라 자물쇠로 쓰는 자리라(되돌리기), 강도도 위 둘과 같다. 사슬을 늘리지
   않는 것은 여기서 끝나서가 아니라 **그 뒤를 같은 트랜잭션의 위 첫 줄이 잇기 때문**이다 —
-  되돌리기는 이 락 뒤에 `replace_all` 을 부르고, 그때 잡히는 것은 방금 잡은 같은 행이다.
+  되돌리기는 이 락 뒤에 시간표 쓰기 슬롯을 부르고, 그때 잡히는 것은 방금 잡은 같은 행이다.
 - `postgres_feedback_repository.create` — 명시적 락이 없다. `comfort_feedback` INSERT 의
   FK 검사가 `zones` 에 **암묵 락**(`FOR KEY SHARE`)을 잡을 뿐이고, 그 락은 INSERT 문장
   자체가 잡으므로 "먼저"라고 말할 순서도 없다. 그래도 AB-BA 가 안 되는 근거는 **이
@@ -183,7 +184,7 @@ class PostgresZoneRepository(ZoneRepository):
             #
             # 강도가 `FOR NO KEY UPDATE` 다(`key_share=True`). 이 락을 켜는 오늘의 유일한
             # 호출부는 존 행을 **고치려는 것이 아니라 자물쇠로 쓴다**(되돌리기) — 그래서
-            # 같은 존을 잠그는 형제 슬롯(`postgres_zone_schedule_repository.replace_all` ·
+            # 같은 존을 잠그는 형제 슬롯(`postgres_zone_schedule_repository` 의 쓰기 셋 ·
             # `postgres_zone_operation_mode_repository.schedule`)과 같은 강도여야 한다.
             # 직렬화는 그대로 산다(`FOR NO KEY UPDATE` 끼리 충돌한다). `FOR UPDATE` 로
             # 올리면 자식 FK INSERT 가 잡는 `FOR KEY SHARE` 와 부딪혀, 그 INSERT 를 먼저

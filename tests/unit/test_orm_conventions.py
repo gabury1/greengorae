@@ -1880,7 +1880,14 @@ def _boundary_first_violations(paths: list[Path]) -> tuple[list[str], int]:
 # 확장 창구가 *"이 승인의 주어인 피드백이 이 매장 것인가"* 를 묻는 자리이고, 그 손잡이가
 # 클라이언트가 준 `feedback_id` 하나라 경계가 맨 앞이다. 같은 포트의 `create` 는 앉히는
 # 슬롯이라 술어가 없어 여기 안 걸린다.
-_EXPECTED_BOUNDARY_SLOTS = 51
+# 2026-08-24: 51 → 55. 시간표 저장 단위가 존 전량 통짜 교체에서 **전환점 하나**로 바뀌면서
+# `replace_all` 이 포트·어댑터 양쪽에서 사라지고 `create`·`update`·`delete` 셋이 섰다 —
+# 둘이 빠지고 여섯이 들어와 넷이 늘었다. 여섯 다 `store_id` 가 맨 앞이다. 시간표 표에는
+# 그 컬럼이 없어 경계가 `zones` 조인으로 걸리는데, **그 조인이 곧 경계 술어라** 인자가
+# 빠지면 남의 매장 존의 전환점을 세우고 고치고 지운다. 어댑터의 `_lock_zone` 은 그 조인을
+# 실제로 내는 사설 헬퍼인데 이름이 밑줄로 시작해 스캔 밖이다 — 그 자리를 재는 것은
+# `tests/unit/test_zone_schedule_repository_contract.py` 다.
+_EXPECTED_BOUNDARY_SLOTS = 55
 
 
 def test_the_boundary_argument_comes_first() -> None:
@@ -2119,19 +2126,21 @@ _ATOMIC_CREATE_SLOTS: list[tuple[str, str, Table, frozenset[str]]] = [
 # (메서드 철자)였다. 지금은 `_ATOMIC_CREATE_SLOTS` 에 있다. 등록부 밖의 `.values()` 를
 # 기계로 훑는 검사기는 이 파일에 없다.
 #
-# **`postgres_zone_schedule_repository.replace_all` 도 셋 어디에도 없다.** 못 올린다:
-#   · 세 등록부는 전부 `.values(...)` 를 **키워드 인자**로 읽는다(`_sole_values_call_keys`
-#     가 AST 의 `keywords` 를 본다). 이 슬롯은 목록 하나를 문장 하나로 내는 다건 INSERT 라
-#     `.values([{...}, {...}])` — 인자가 리스트 리터럴이라 그 독법으로는 키가 0개다.
-#     등록하면 "컬럼 전부가 빠졌다" 는 없는 위반이 만들어진다.
-#   · 그리고 등식 자체가 안 맞는다 — `updated_at` 은 `server_default now()` 로 두고
-#     엔티티에 그 필드가 없다(제외 선언으로 표현은 되지만, 위 독법 문제가 먼저다).
+# **`postgres_zone_schedule_repository.create` 도 셋 어디에도 없다.** 2026-08-24 에 저장
+# 단위가 전환점 하나로 바뀌기 전까지 이 자리에 있던 것은 `replace_all` 이었고, 그때 못
+# 올린 이유는 다건 INSERT(`.values([{...}, {...}])`)라 등록부의 독법이 키를 0개로 읽는다는
+# 것이었다. 지금 `create` 는 키워드 `.values(...)` 라 그 이유는 사라졌지만, **남은 이유가
+# 있다**: 이 슬롯은 자기 표에 INSERT 하기 **전에** `zones` 를 잠그는 SELECT 를 내고, 그
+# 문장이 없으면 경계가 통째로 열린다 — 등록부는 `.values()` 키 집합만 보므로 그 앞 문장이
+# 사라진 것을 못 본다. 등록해 두면 *"이 슬롯은 재고 있다"* 는 거짓 안심이 생긴다.
+# 그리고 등식 자체도 여전히 안 맞는다 — `updated_at` 은 `server_default now()` 로 두고
+# 엔티티에 그 필드가 없다.
 # 그래서 그 `.values()` 는 등록부가 아니라 **계약 테스트가** 잰다:
-#   · `tests/unit/test_zone_schedule_repository_contract.py` — 문장 셋의 순서·종류,
-#     한 목록이 INSERT 하나로 나간다는 것, 저장 좌표의 존 축이 인자에서 온다는 것,
-#     `updated_at` 이 INSERT 에 없다는 것.
+#   · `tests/unit/test_zone_schedule_repository_contract.py` — 세 슬롯이 내는 문장의
+#     순서·종류, 존 락이 먼저라는 것, 저장 좌표의 존 축이 엔티티가 아니라 인자에서 온다는
+#     것, `updated_at` 이 INSERT 에 없다는 것.
 #   · `tests/integration/test_postgres_zone_schedule_repository_db.py` — 실 DB 왕복.
-# NOTE 이것도 래칫이 아니다. `zone_schedules` 에 컬럼이 하나 늘 때 `replace_all` 이 그것을
+# NOTE 이것도 래칫이 아니다. `zone_schedules` 에 컬럼이 하나 늘 때 `create` 가 그것을
 # 적어야 하는지는 **사람이 판단**해야 한다.
 #
 # **`postgres_zone_schedule_change_repository.record` 도 셋 어디에도 없다.** 못 올리는

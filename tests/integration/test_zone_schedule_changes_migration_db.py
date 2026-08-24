@@ -6,11 +6,16 @@
 (D25)라 둘이 갈리는 것이 바로 이 표의 실패 모드다. 로컬 Postgres 가 떠 있을 때만 실행 —
 없으면 skip. 가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 
-이 표에서만 재야 하는 것이 다섯이다.
+이 표에서만 재야 하는 것이 여섯이다.
 
 - **좌표가 FK 가 아니다.** `(iso_weekday, at)` 은 값 복사라, 시간표 행이 통째로 지워져도
   이력이 남아야 한다. 참조로 걸린 날 증상은 저장 실패가 아니라 **조용한 소실**이라 —
   다음 저장의 DELETE 에 이력이 딸려 간다 — 실제로 지우고 남는지를 여기서 잰다.
+- **좌표가 전·후 두 벌이고 CHECK 셋이 그 모양을 지킨다**(2026-08-24). 한 벌은 요일과
+  시각이 함께 있거나 함께 없고(`..._coordinate_pair`), 양쪽이 다 비면 안 되며
+  (`..._coordinate_present`), 요일은 양쪽 각각 1~7 이다(`..._weekday`). 반쪽만 든 행은
+  좌표가 아니라 파편이라 되돌리기가 무엇을 되세울지 못 정한다 — 그 행이 앉는 순간의
+  증상은 저장 실패가 아니라 **되돌릴 수 없는 이력**이다.
 - **FK 셋의 성질이 서로 다르다.** 매장은 CASCADE(딸려 지워진다), 존은 NO ACTION(존 삭제를
   막는다), 회원은 FK 가 **있다**(형제 표 `zone_operation_modes` 와 갈리는 자리다 — 그쪽은
   없다). 셋을 한 잣대로 안 맞춘 것이 결정이므로 셋 다 명시로 잰다.
@@ -47,6 +52,9 @@ MEMBER_ID = UUID("019701ce-0000-7000-8000-0000000f0e03")
 
 AT = time(7, 0)
 NOW = datetime(2026, 8, 21, 3, 0, tzinfo=timezone.utc)
+
+# 좌표 한 벌 — `(ISO 요일, 시각)`. 도메인 `schedule_change.Coordinate` 와 같은 모양이다.
+Coordinate = tuple[int, time]
 
 
 @pytest.fixture()
@@ -100,12 +108,14 @@ def _seed(engine) -> None:
         )
 
 
-def _insert(
+def _insert_columns(
     conn,
     *,
     zone_id: UUID | None = ZONE_ID,
-    iso_weekday: int = 1,
-    at: time = AT,
+    before_iso_weekday: int | None = 1,
+    before_at: time | None = AT,
+    after_iso_weekday: int | None = 1,
+    after_at: time | None = AT,
     kind: str = "UPDATED",
     before_c: int | None = 23,
     after_c: int | None = 24,
@@ -113,14 +123,22 @@ def _insert(
     actor_member_id: UUID | None = MEMBER_ID,
     group_id: UUID | None = None,
 ) -> UUID:
+    """좌표 네 칸을 **낱개로** 넣는다 — CHECK 가 막아야 하는 모양을 지어내는 자리 전용.
+
+    NOTE 성한 행을 심는 자리는 `_insert` 를 쓴다. 좌표를 한 벌씩 받는 그쪽이 반쪽짜리
+    좌표를 애초에 못 만들어, *"막히는가"* 를 재는 테스트와 *"앉는가"* 를 재는 테스트가
+    같은 헬퍼로 섞이지 않는다.
+    """
     row_id = uuid4()
     conn.execute(
         text(
             """
             insert into zone_schedule_changes
-                (id, group_id, store_id, zone_id, iso_weekday, at, kind,
+                (id, group_id, store_id, zone_id,
+                 before_iso_weekday, before_at, after_iso_weekday, after_at, kind,
                  before_c, after_c, cause, actor_member_id)
-            values (:id, :group_id, :store_id, :zone_id, :iso_weekday, :at, :kind,
+            values (:id, :group_id, :store_id, :zone_id,
+                    :before_iso_weekday, :before_at, :after_iso_weekday, :after_at, :kind,
                     :before_c, :after_c, :cause, :actor_member_id)
             """
         ),
@@ -129,8 +147,10 @@ def _insert(
             "group_id": str(group_id or uuid4()),
             "store_id": str(STORE_ID),
             "zone_id": None if zone_id is None else str(zone_id),
-            "iso_weekday": iso_weekday,
-            "at": at,
+            "before_iso_weekday": before_iso_weekday,
+            "before_at": before_at,
+            "after_iso_weekday": after_iso_weekday,
+            "after_at": after_at,
             "kind": kind,
             "before_c": before_c,
             "after_c": after_c,
@@ -141,8 +161,33 @@ def _insert(
     return row_id
 
 
+def _insert(
+    conn,
+    *,
+    before: Coordinate | None = (1, AT),
+    after: Coordinate | None = (1, AT),
+    **columns,
+) -> UUID:
+    """이력 한 줄을 심는다 — 좌표는 `(요일, 시각)` **한 벌씩** 받는다.
+
+    한 벌이 통째로 `None` 인 것이 생성(`before` 없음)·삭제(`after` 없음)이고, 두 벌이
+    있고 다른 것이 이동이다. 네 칸을 따로 받으면 이 헬퍼가 저장 CHECK 에 막히는 반쪽짜리
+    좌표를 지어낼 수 있어, 그 모양은 `_insert_columns` 로만 만든다.
+    """
+    before_iso_weekday, before_at = before if before is not None else (None, None)
+    after_iso_weekday, after_at = after if after is not None else (None, None)
+    return _insert_columns(
+        conn,
+        before_iso_weekday=before_iso_weekday,
+        before_at=before_at,
+        after_iso_weekday=after_iso_weekday,
+        after_at=after_at,
+        **columns,
+    )
+
+
 def test_table_stands_with_the_declared_columns(engine) -> None:
-    """컬럼 열둘이 선언한 타입·널 허용 그대로 서 있다."""
+    """컬럼 열넷이 선언한 타입·널 허용 그대로 서 있다."""
     with engine.connect() as conn:
         columns = {
             row.column_name: (row.data_type, row.is_nullable)
@@ -163,9 +208,13 @@ def test_table_stands_with_the_declared_columns(engine) -> None:
         # 매장 귀속은 늘 남는다 — 존이 지워져도 행이 미아가 안 되는 근거다.
         "store_id": ("uuid", "NO"),
         "zone_id": ("uuid", "YES"),
-        "iso_weekday": ("smallint", "NO"),
+        # 좌표가 전·후 두 벌이고 **네 칸 모두 nullable 이다** — 한 벌이 통째로 비는 것이
+        # 생성·삭제라서다. 무엇이 함께 비어야 하는가는 CHECK 셋이 진다.
+        "before_iso_weekday": ("smallint", "YES"),
         # 매장 벽시계라 오프셋이 없다 — `zone_schedules.at` 과 같은 타입이라야 좌표가 짝이다.
-        "at": ("time without time zone", "NO"),
+        "before_at": ("time without time zone", "YES"),
+        "after_iso_weekday": ("smallint", "YES"),
+        "after_at": ("time without time zone", "YES"),
         "kind": ("text", "NO"),
         # 끄기가 NULL 이다.
         "before_c": ("smallint", "YES"),
@@ -217,7 +266,7 @@ def test_the_same_coordinate_can_change_more_than_once(engine) -> None:
     assert count == 2
 
 
-@pytest.mark.parametrize("kind", ["created", "updated", "deleted", "MOVED", ""])
+@pytest.mark.parametrize("kind", ["created", "updated", "moved", "deleted", "MOVE", ""])
 def test_kind_check_rejects_anything_outside_the_vocabulary(engine, kind: str) -> None:
     """어휘 밖 값은 앉지 못한다 — **소문자도 어휘 밖이다.**
 
@@ -229,11 +278,26 @@ def test_kind_check_rejects_anything_outside_the_vocabulary(engine, kind: str) -
             _insert(conn, kind=kind)
 
 
-@pytest.mark.parametrize("kind", ["CREATED", "UPDATED", "DELETED"])
-def test_the_three_kinds_are_accepted(engine, kind: str) -> None:
-    """셋은 통과한다 — CHECK 가 어휘를 통째로 막지 않는지 함께 잰다."""
+@pytest.mark.parametrize(
+    "kind,before,after",
+    [
+        # 어휘 넷이 좌표 넷에서 유도되는 이름이라, 각자 자기 좌표 모양과 함께 앉힌다.
+        ("CREATED", None, (1, AT)),
+        ("UPDATED", (1, AT), (1, AT)),
+        ("MOVED", (1, AT), (3, time(6, 50))),
+        ("DELETED", (1, AT), None),
+    ],
+)
+def test_the_four_kinds_are_accepted(
+    engine, kind: str, before: Coordinate | None, after: Coordinate | None
+) -> None:
+    """넷은 통과한다 — CHECK 가 어휘를 통째로 막지 않는지 함께 잰다.
+
+    **`MOVED` 가 넷째다**(2026-08-24). 좌표가 두 벌이 되면서 생긴 어휘라, 이 값이 막히면
+    전환점을 다른 시각으로 옮기는 편집이 이력을 아예 못 남긴다.
+    """
     with engine.begin() as conn:
-        row_id = _insert(conn, kind=kind)
+        row_id = _insert(conn, before=before, after=after, kind=kind)
 
     with engine.connect() as conn:
         stored = conn.execute(
@@ -266,11 +330,106 @@ def test_the_five_causes_are_accepted(engine, cause: str) -> None:
 
 
 @pytest.mark.parametrize("iso_weekday", [0, 8, -1])
-def test_weekday_check_rejects_values_outside_one_to_seven(engine, iso_weekday: int) -> None:
-    """ISO 요일이라 1~7 이다 — Postgres 의 `dow`(0=일)를 그대로 넣으면 여기서 막힌다."""
+@pytest.mark.parametrize("side", ["before", "after"])
+def test_weekday_check_rejects_values_outside_one_to_seven(engine, side: str, iso_weekday: int) -> None:
+    """ISO 요일이라 1~7 이다 — Postgres 의 `dow`(0=일)를 그대로 넣으면 여기서 막힌다.
+
+    **양쪽을 각각 잰다.** 한 CHECK 가 두 벌을 함께 지는 모양이라(`before` 절 AND `after`
+    절), 한쪽 절만 적힌 채로도 그쪽 테스트는 초록이다 — 그때 새는 것은 안 잰 쪽이다.
+    """
     with pytest.raises(IntegrityError):
         with engine.begin() as conn:
-            _insert(conn, iso_weekday=iso_weekday)
+            _insert_columns(conn, **{f"{side}_iso_weekday": iso_weekday})
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        # 요일만 든 반쪽 — 시각이 없어 되세울 좌표가 안 선다.
+        {"before_at": None},
+        {"after_at": None},
+        # 시각만 든 반쪽 — 어느 요일의 그 시각인지가 없다.
+        {"before_iso_weekday": None},
+        {"after_iso_weekday": None},
+    ],
+)
+def test_coordinate_pair_check_rejects_half_a_coordinate(engine, columns: dict) -> None:
+    """좌표 한 벌은 요일과 시각이 **함께** 있거나 함께 없다.
+
+    반쪽만 든 행은 좌표가 아니라 파편이라 되돌리기가 무엇을 되세울지 못 정한다. 증상이
+    저장 실패가 아니라 *"되돌릴 수 없는 이력"* 이라 아무도 그 순간을 못 본다 — 그래서
+    저장이 막는다.
+    """
+    with pytest.raises(IntegrityError):
+        with engine.begin() as conn:
+            _insert_columns(conn, **columns)
+
+
+def test_coordinate_present_check_rejects_a_row_with_neither_side(engine) -> None:
+    """양쪽이 다 비면 앉지 못한다 — 아무 일도 안 일어난 이력이다.
+
+    도메인 `kind_of` 도 같은 자리에서 `ValueError` 를 낸다(부를 이름이 없어서다). 창구를
+    안 지나는 경로(수기 SQL·다음 이관)의 마지막 그물이 이 CHECK 다.
+    """
+    with pytest.raises(IntegrityError):
+        with engine.begin() as conn:
+            _insert(conn, before=None, after=None, kind="DELETED")
+
+
+@pytest.mark.parametrize(
+    "kind,before,after",
+    [
+        # 생성 — 전이 통째로 없다.
+        ("CREATED", None, (1, AT)),
+        # 삭제 — 후가 통째로 없다.
+        ("DELETED", (1, AT), None),
+    ],
+)
+def test_a_one_sided_coordinate_is_accepted(
+    engine, kind: str, before: Coordinate | None, after: Coordinate | None
+) -> None:
+    """한쪽이 통째로 빈 행은 통과한다 — CHECK 둘이 그것까지 막으면 생성·삭제를 못 적는다."""
+    with engine.begin() as conn:
+        row_id = _insert(conn, before=before, after=after, kind=kind)
+
+    with engine.connect() as conn:
+        stored = conn.execute(
+            text(
+                """
+                select before_iso_weekday, before_at, after_iso_weekday, after_at
+                from zone_schedule_changes where id = :id
+                """
+            ),
+            {"id": str(row_id)},
+        ).one()
+
+    assert (stored.before_iso_weekday, stored.before_at) == (before or (None, None))
+    assert (stored.after_iso_weekday, stored.after_at) == (after or (None, None))
+
+
+def test_a_moved_coordinate_round_trips_both_pairs(engine) -> None:
+    """이동한 줄이 좌표 **네 칸을 그대로** 되돌려 준다 — *"어디서 어디로"* 가 여기 산다.
+
+    `MOVED` 는 전·후가 둘 다 있고 서로 다른 줄이다. 네 칸 중 하나라도 저장에서 섞이면
+    되돌리기가 되세울 좌표를 잘못 고르고, 그때 밀리는 것은 엉뚱한 전환점이다.
+    """
+    with engine.begin() as conn:
+        row_id = _insert(conn, before=(1, AT), after=(3, time(6, 50)), kind="MOVED")
+
+    with engine.connect() as conn:
+        stored = conn.execute(
+            text(
+                """
+                select before_iso_weekday, before_at, after_iso_weekday, after_at, kind
+                from zone_schedule_changes where id = :id
+                """
+            ),
+            {"id": str(row_id)},
+        ).one()
+
+    assert (stored.before_iso_weekday, stored.before_at) == (1, AT)
+    assert (stored.after_iso_weekday, stored.after_at) == (3, time(6, 50))
+    assert stored.kind == "MOVED"
 
 
 @pytest.mark.parametrize("before_c,after_c", [(5, 40), (None, None), (0, 99)])
@@ -309,7 +468,7 @@ def test_the_coordinate_is_a_copy_not_a_reference(engine) -> None:
             ),
             {"zone_id": str(ZONE_ID), "iso_weekday": 1, "at": AT},
         )
-        row_id = _insert(conn, iso_weekday=1, at=AT)
+        row_id = _insert(conn, before=(1, AT), after=(1, AT))
 
     # 통짜 교체가 하는 그대로 — 그 존의 전환점을 전량 지운다.
     with engine.begin() as conn:
@@ -317,11 +476,17 @@ def test_the_coordinate_is_a_copy_not_a_reference(engine) -> None:
 
     with engine.connect() as conn:
         stored = conn.execute(
-            text("select iso_weekday, at from zone_schedule_changes where id = :id"),
+            text(
+                """
+                select before_iso_weekday, before_at, after_iso_weekday, after_at
+                from zone_schedule_changes where id = :id
+                """
+            ),
             {"id": str(row_id)},
         ).one()
 
-    assert (stored.iso_weekday, stored.at) == (1, AT)
+    assert (stored.before_iso_weekday, stored.before_at) == (1, AT)
+    assert (stored.after_iso_weekday, stored.after_at) == (1, AT)
 
 
 def test_deleting_the_zone_is_blocked_while_a_history_row_points_at_it(engine) -> None:
@@ -456,8 +621,8 @@ def test_rows_of_one_transaction_share_one_created_at(engine) -> None:
     """
     group_id = uuid4()
     with engine.begin() as conn:
-        _insert(conn, iso_weekday=1, group_id=group_id)
-        _insert(conn, iso_weekday=2, group_id=group_id)
+        _insert(conn, before=(1, AT), after=(1, AT), group_id=group_id)
+        _insert(conn, before=(2, AT), after=(2, AT), group_id=group_id)
 
     with engine.connect() as conn:
         stamps = {

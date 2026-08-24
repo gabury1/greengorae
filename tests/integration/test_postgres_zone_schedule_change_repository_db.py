@@ -126,19 +126,28 @@ def _change(
     zone_id: UUID | None = ZONE_ID,
     iso_weekday: int = 1,
     at: time = time(7, 0),
+    to: tuple[int, time] | None = None,
     kind: ScheduleChangeKind = ScheduleChangeKind.UPDATED,
     before_c: int | None = 23,
     after_c: int | None = 24,
     cause: ScheduleChangeCause = ScheduleChangeCause.FEEDBACK,
     actor_member_id: UUID | None = MEMBER_ID,
 ) -> ZoneScheduleChange:
+    # 좌표 두 벌은 `kind` 가 정한다 — 어긋나면 엔티티가 거절하므로 여기서 짝을 맞춘다.
+    # 호출부는 여전히 좌표 한 벌만 말하고, `MOVED` 만 옮길 자리(`to`)를 더 준다.
+    here = (iso_weekday, at)
+    there = to if to is not None else here
+    before = None if kind is ScheduleChangeKind.CREATED else here
+    after = None if kind is ScheduleChangeKind.DELETED else there
     return ZoneScheduleChange(
         id=uuid4(),
         group_id=group_id,
         store_id=store_id,
         zone_id=zone_id,
-        iso_weekday=iso_weekday,
-        at=at,
+        before_iso_weekday=before[0] if before else None,
+        before_at=before[1] if before else None,
+        after_iso_weekday=after[0] if after else None,
+        after_at=after[1] if after else None,
         kind=kind,
         before_c=before_c,
         after_c=after_c,
@@ -162,7 +171,7 @@ def test_a_group_lands_as_one_batch_and_comes_back_rebuilt(engine) -> None:
         ]
     )
 
-    assert [change.iso_weekday for change in stored] == [1, 2, 3]
+    assert [change.after_iso_weekday for change in stored] == [1, 2, 3]
     assert all(isinstance(change, ZoneScheduleChange) for change in stored)
     assert {change.group_id for change in stored} == {group_id}
     with engine.connect() as conn:
@@ -217,7 +226,11 @@ def test_a_row_that_breaks_a_check_takes_the_whole_batch_down(engine) -> None:
     group_id = uuid4()
     poisoned = _change(group_id=group_id, iso_weekday=2)
     # `model_construct` 로 검증을 건너뛴다 — 도메인이 아니라 **저장**이 막는지를 잰다.
-    poisoned = poisoned.model_construct(**{**poisoned.__dict__, "iso_weekday": 9})
+    # 겨누는 CHECK 는 `ck_zone_schedule_changes_weekday` 이고, 좌표가 두 벌이라 **양쪽 다**
+    # 범위 밖으로 민다: 한쪽만 밀면 그 CHECK 가 반쪽만 걸려 무엇이 막았는지가 흐려진다.
+    poisoned = poisoned.model_construct(
+        **{**poisoned.__dict__, "before_iso_weekday": 9, "after_iso_weekday": 9}
+    )
 
     with pytest.raises(IntegrityError):
         repo.record(changes=[_change(group_id=group_id, iso_weekday=1), poisoned])
@@ -254,7 +267,7 @@ def test_the_group_comes_back_in_coordinate_order(engine) -> None:
 
     found = repo.find_by_group(store_id=STORE_ID, group_id=group_id)
 
-    assert [(change.iso_weekday, change.at) for change in found] == [
+    assert [change.after_coordinate for change in found] == [
         (1, time(7, 0)),
         (1, time(16, 0)),
         (3, time(20, 0)),
@@ -282,7 +295,7 @@ def test_the_latest_group_is_the_whole_batch_not_the_last_row(engine) -> None:
     found = repo.find_latest_group(zone_id=ZONE_ID)
 
     assert {change.group_id for change in found} == {newer}
-    assert [change.iso_weekday for change in found] == [2, 3]
+    assert [change.after_iso_weekday for change in found] == [2, 3]
 
 
 def test_the_latest_group_is_per_zone(engine) -> None:
@@ -357,3 +370,49 @@ def test_the_vocabulary_survives_the_round_trip(engine) -> None:
     assert found.kind is ScheduleChangeKind.DELETED
     assert found.cause is ScheduleChangeCause.OPERATOR
     assert (found.before_c, found.after_c) == (23, None)
+
+
+def test_a_moved_switch_keeps_both_coordinates(engine) -> None:
+    """좌표를 옮긴 이력이 **어디서 어디로** 를 왕복한다 — 한 벌이면 못 적는 사실이다."""
+    repo = _repo(engine)
+    group_id = uuid4()
+    repo.record(
+        changes=[
+            _change(
+                group_id=group_id,
+                iso_weekday=1,
+                at=time(7, 0),
+                to=(1, time(6, 50)),
+                kind=ScheduleChangeKind.MOVED,
+                cause=ScheduleChangeCause.OPERATOR,
+            )
+        ]
+    )
+
+    [found] = repo.find_by_group(store_id=STORE_ID, group_id=group_id)
+
+    assert found.kind is ScheduleChangeKind.MOVED
+    assert found.before_coordinate == (1, time(7, 0))
+    assert found.after_coordinate == (1, time(6, 50))
+
+
+def test_a_created_switch_has_no_before_coordinate(engine) -> None:
+    """생성 이력은 **전 좌표가 통째로 빈다** — 되돌리기가 "지운다" 를 고르는 근거다."""
+    repo = _repo(engine)
+    group_id = uuid4()
+    repo.record(
+        changes=[
+            _change(
+                group_id=group_id,
+                kind=ScheduleChangeKind.CREATED,
+                before_c=None,
+                after_c=23,
+                cause=ScheduleChangeCause.OPERATOR,
+            )
+        ]
+    )
+
+    [found] = repo.find_by_group(store_id=STORE_ID, group_id=group_id)
+
+    assert found.before_coordinate is None
+    assert found.after_coordinate == (1, time(7, 0))

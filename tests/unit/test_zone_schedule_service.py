@@ -13,19 +13,22 @@
    무번역 500 이 된다.
 
 시각·저장소를 안 받는 형태 자체도 여기서 지켜진다 — 이 파일은 DB 도 `now` 도 안 쓴다.
+
+NOTE **좌표 충돌 판정은 여기에 없다.** 예전엔 `validate_no_conflict` 가 한 목록 안의
+겹침을 미리 쟀는데, 저장이 걸음 하나씩으로 바뀌면서(2026-08-24) 미리 잴 목록 자체가
+사라졌다. 지금은 저장소가 **존 락 안에서** 그 좌표가 비었는지 보고 `ValueError` 를 낸다
+(`ZoneScheduleRepository` 모듈 docstring).
 """
 
 from datetime import time
 from uuid import uuid4
 
-import pytest
 
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.services.zone.zone_schedule_service import (
     next_switch,
     resolve_setpoint,
     run_of,
-    validate_no_conflict,
 )
 
 
@@ -140,33 +143,3 @@ class TestRunOf:
 
     def test_전환점이_하나도_없으면_없다(self):
         assert run_of([], MONDAY, time(12, 0)) is None
-
-
-class TestValidateNoConflict:
-    def test_겹치지_않으면_통과한다(self):
-        assert validate_no_conflict(_weekday_schedule()) is None
-
-    def test_빈_목록도_통과한다(self):
-        # 빈 시간표는 겹침이 아니다 — "설정을 안 했다" 는 창구가 따로 가른다.
-        assert validate_no_conflict([]) is None
-
-    def test_같은_요일_같은_시각이_둘이면_거절한다(self):
-        schedules = [_switch(time(7, 0), 23), _switch(time(7, 0), 26)]
-        with pytest.raises(ValueError):
-            validate_no_conflict(schedules)
-
-    def test_값이_같아도_좌표가_겹치면_거절한다(self):
-        # PK 가 좌표만 보므로 값이 같아도 두 행은 못 앉는다.
-        schedules = [_switch(time(7, 0), 23), _switch(time(7, 0), 23)]
-        with pytest.raises(ValueError):
-            validate_no_conflict(schedules)
-
-    def test_요일이_다르면_같은_시각도_통과한다(self):
-        schedules = [_switch(time(7, 0), 23), _switch(time(7, 0), 23, iso_weekday=TUESDAY)]
-        assert validate_no_conflict(schedules) is None
-
-    def test_겹친_좌표를_메시지에_적는다(self):
-        # 통짜 교체라 어느 줄이 문제인지 못 짚으면 편집 화면이 안내할 것이 없다.
-        schedules = [_switch(time(14, 30), 23), _switch(time(14, 30), None)]
-        with pytest.raises(ValueError, match="14:30"):
-            validate_no_conflict(schedules)

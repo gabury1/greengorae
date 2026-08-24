@@ -92,8 +92,23 @@ class ZoneScheduleChangeRow(Base):
             f"cause IN ({_sql_values(ScheduleChangeCause)})", name="ck_zone_schedule_changes_cause"
         ),
         CheckConstraint(
-            f"iso_weekday BETWEEN {MIN_ISO_WEEKDAY} AND {MAX_ISO_WEEKDAY}",
+            f"(before_iso_weekday IS NULL OR before_iso_weekday BETWEEN {MIN_ISO_WEEKDAY}"
+            f" AND {MAX_ISO_WEEKDAY})"
+            f" AND (after_iso_weekday IS NULL OR after_iso_weekday BETWEEN {MIN_ISO_WEEKDAY}"
+            f" AND {MAX_ISO_WEEKDAY})",
             name="ck_zone_schedule_changes_weekday",
+        ),
+        # 좌표 한 벌은 요일과 시각이 **함께** 있거나 함께 없다. 반쪽만 든 행은 좌표가
+        # 아니라 파편이라, 되돌리기가 무엇을 되세울지 못 정한다.
+        CheckConstraint(
+            "(before_iso_weekday IS NULL) = (before_at IS NULL)"
+            " AND (after_iso_weekday IS NULL) = (after_at IS NULL)",
+            name="ck_zone_schedule_changes_coordinate_pair",
+        ),
+        # 양쪽이 다 비면 아무 일도 안 일어난 이력이다.
+        CheckConstraint(
+            "before_at IS NOT NULL OR after_at IS NOT NULL",
+            name="ck_zone_schedule_changes_coordinate_present",
         ),
         # 되돌리기가 묻는 "그 존의 마지막 묶음" 이 `WHERE zone_id = ? ORDER BY created_at
         # DESC LIMIT 1` 이라 이 앞머리로 닫힌다. **방향을 `desc` 로 박는 것이 요점이다** —
@@ -113,10 +128,14 @@ class ZoneScheduleChangeRow(Base):
     # NO ACTION 이다(ondelete 를 안 준다). 존 삭제 슬롯이 이 귀속을 먼저 풀어야 한다 —
     # 그래서 nullable 이다.
     zone_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("zones.id"), default=None)
+    # 좌표는 전·후 두 벌이다 — 전환점을 다른 시각으로 옮기는 편집이 한 행으로 온다.
+    # 한쪽이 통째로 비어 있는 것이 생성(전 없음)·삭제(후 없음)다.
     # 1=월 … 7=일(ISO). 시간표와 같은 규약이라야 좌표가 짝을 이룬다.
-    iso_weekday: Mapped[int] = mapped_column(SmallInteger)
+    before_iso_weekday: Mapped[Optional[int]] = mapped_column(SmallInteger, default=None)
     # 시간대를 안 붙인다 — 매장 벽시계의 시각이다(`zone_schedules.at` 과 같은 타입).
-    at: Mapped[time] = mapped_column(Time)
+    before_at: Mapped[Optional[time]] = mapped_column(Time, default=None)
+    after_iso_weekday: Mapped[Optional[int]] = mapped_column(SmallInteger, default=None)
+    after_at: Mapped[Optional[time]] = mapped_column(Time, default=None)
     kind: Mapped[str] = mapped_column(Text)
     # 범위 CHECK 를 안 건다 — 모듈 docstring 의 근거.
     before_c: Mapped[Optional[int]] = mapped_column(SmallInteger, default=None)

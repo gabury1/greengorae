@@ -7,25 +7,25 @@
 - **묶음째다.** 확장을 쓰면 전환점 여럿이 한 `group_id` 로 함께 밀리는데(스펙 §3.2 —
   *"확장까지 한 건이면 묶음째"*), 그중 한 줄만 무르면 나머지가 밀린 채 남아 사장님이
   화면에서 본 *"한 번의 조작"* 과 되돌아간 범위가 어긋난다.
-- **`kind` 를 보고 동작이 갈린다** — `UPDATED` 면 `before_c` 로, `CREATED` 면 그 좌표를
-  지우고, `DELETED` 면 되세운다. 그 판정은 여기가 아니라 도메인이 진다
-  (`zone_schedule_change_service.switches_before`).
+- **이력 행 하나가 곧 역연산 하나다** — 좌표를 맞바꾸면 그대로 나온다: 세운 것은 지우고,
+  지운 것은 되세우고, 값이나 자리를 옮긴 것은 되돌린다. 어느 동작인지는 `kind` 가 아니라
+  **좌표 두 벌**이 정하고(`kind_of`), 새 `REVERT` 행의 어휘도 거기서 나온다.
 - **원행을 지우지 않는다.** 무른 사실을 `REVERT` 묶음으로 **새로 쌓는다** — 지우면
   *"이건 이미 되돌렸다"* 는 상태를 가질 데가 없어져 같은 묶음이 두 번 물린다(어휘
   `ScheduleChangeCause.REVERT` 가 같은 문장을 적어 뒀다).
 - **마지막 묶음만 무른다.** 그보다 앞선 묶음을 무는 것은 그 뒤의 변경을 조용히 덮는
   일이라 409 로 접는다. 이미 되돌린 묶음이 여기 걸리는 것은 부수 효과가 아니라 같은
   판정이다 — 되돌리기가 남긴 `REVERT` 묶음이 그 위에 앉아 있기 때문이다.
-- **판정도 쓰기도 경계 안이다.** 존 락을 먼저 잡고, 그 락 뒤에서 최신 묶음을 다시 재고
-  시간표를 다시 읽어 되돌릴 값을 세운 다음, 통짜 교체와 `REVERT` 이력을 같은 트랜잭션에
-  앉힌다. 이 순서의 근거는 아래 「왜 판정이 락 뒤여야 하나」다.
+- **판정도 쓰기도 경계 안이다.** 존 락을 먼저 잡고, 그 락 뒤에서 최신 묶음을 다시 잰 다음,
+  역연산들과 `REVERT` 이력을 같은 트랜잭션에 앉힌다. 이 순서의 근거는 아래 「왜 판정이 락
+  뒤여야 하나」다.
 
 ## 왜 판정이 락 뒤여야 하나
 
-전에는 판정 재료 셋(`find_by_group` · `find_latest_group` · `find_all`)을 `with` **앞에서**
-읽고 값만 들고 들어갔다. 통짜 교체가 잡는 존 락이 창을 닫는다고 봤기 때문인데, **그 락은
-쓰기만 줄 세우고 이미 읽어 둔 값의 낡음은 못 막는다.** 되돌리기는 *읽은 값을 그대로 쓰기로
-되쓰는* 창구라 그 차이가 곧 값의 소실이다.
+판정 재료(`find_by_group` · `find_latest_group`)를 `with` **앞에서** 읽으면, 쓰기 슬롯이
+잡는 존 락이 창을 닫아 줄 것 같지만 **그 락은 쓰기만 줄 세우고 이미 읽어 둔 값의 낡음은 못
+막는다.** 되돌리기는 *"이것이 아직 마지막 묶음인가"* 라는 판정 위에서 역연산을 거는 창구라,
+그 판정이 낡으면 사이에 앉은 저장을 못 본 채 무른다.
 
 락이 창을 오히려 **벌린다**는 것이 요점이다. 무경합일 때 판정과 쓰기 사이는 밀리초 단위지만,
 같은 존을 저장하는 트랜잭션이 락을 쥐고 있으면 되돌리기는 교체 슬롯에서 **막혀 기다렸다가**
@@ -56,7 +56,7 @@
 """
 
 import logging
-from datetime import datetime
+from datetime import datetime, time
 from typing import Callable
 from uuid import UUID
 
@@ -70,7 +70,9 @@ from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
-from app.core.domain.services.zone import zone_schedule_change_service
+from app.core.domain.services.zone.zone_schedule_write_service import (
+    ZoneScheduleWriteService,
+)
 from app.core.ports.repositories.zone_repository import ZoneRepository
 from app.core.ports.repositories.zone_schedule_change_repository import (
     ZoneScheduleChangeRepository,
@@ -111,8 +113,7 @@ class _RevertPlan(BaseModel):
 
     store_id: UUID  # 매장 경계. 교체 슬롯이 이 값으로 `zones` 조인 술어를 건다
     zone_id: UUID  # 무를 존. 묶음의 행들이 전부 이 존 것임을 판정이 이미 봤다
-    changes: list[ZoneScheduleChange]  # 무를 이력 묶음 전부
-    restored: list[ZoneSchedule]  # 무르고 난 전환점 전량 — 통짜 교체라 이것이 곧 저장할 것
+    changes: list[ZoneScheduleChange]  # 무를 이력 묶음 전부 — 행마다 역연산 하나가 걸린다
 
 
 class RevertScheduleChangeUsecase:
@@ -123,6 +124,7 @@ class RevertScheduleChangeUsecase:
         zone_repository: ZoneRepository,
         zone_schedule_repository: ZoneScheduleRepository,
         zone_schedule_change_repository: ZoneScheduleChangeRepository,
+        zone_schedule_write_service: ZoneScheduleWriteService,
         unit_of_work: UnitOfWork,
         clock: Callable[[], datetime] = utc_now,
     ):
@@ -132,6 +134,7 @@ class RevertScheduleChangeUsecase:
         self.zone_repository = zone_repository
         self.zone_schedule_repository = zone_schedule_repository
         self.zone_schedule_change_repository = zone_schedule_change_repository
+        self.zone_schedule_write_service = zone_schedule_write_service
         self.unit_of_work = unit_of_work
         self.clock = clock
 
@@ -151,10 +154,10 @@ class RevertScheduleChangeUsecase:
         2. **존 행을 잠근다.** 이 뒤로는 같은 존을 고치는 트랜잭션이 줄을 선다.
         3. 락 뒤에서 **그 존의 마지막 묶음인지** 다시 본다. 아니면 409 — 이미 되돌렸거나
            그 뒤로 또 바뀐 것이고, 둘 다 무르면 사이의 변경을 덮는다.
-        4. 락 뒤에서 시간표를 다시 읽어 무르고 난 모양을 도메인이 세운다
-           (`switches_before`). `kind` 셋이 각각 다른 되짚기이고 그 판정은 이 층에 없다.
-        5. 같은 트랜잭션에 앉힌다 — 시간표 통짜 교체와 `REVERT` 이력 한 묶음. **원행은
-           안 지운다.**
+        4. 묶음의 이력 행마다 역연산을 건다 — **역순**이다. 좌표를 서로 넘겨준 편집이
+           정순으로는 자기 자리에 부딪히기 때문이다.
+        5. 걸음마다 시간표와 `REVERT` 이력이 함께 앉고, 걸음들끼리도 같은 트랜잭션이다.
+           **원행은 안 지운다.**
         6. 무엇을 물렀는지 audit 로그로 남긴다 — 저장 뒤여야 "되돌렸다" 가 거짓이 안 된다.
 
         Args:
@@ -205,12 +208,12 @@ class RevertScheduleChangeUsecase:
         )
 
     def _plan_revert(self, *, store_id: UUID, group_id: UUID) -> _RevertPlan:
-        """무를 묶음을 고르고 무르고 난 모양을 세운다. **경계 안에서만 부른다.**
+        """무를 묶음을 고른다. **경계 안에서만 부른다.**
 
         아무것도 안 쓰지만 **읽기가 전부 경계 안이어야 한다** — 그 이유가 이 메서드의
-        본체다. 판정 재료를 경계 밖에서 읽으면 교체 슬롯이 잡는 존 락은 쓰기만 줄 세우고,
-        줄 뒤에서 깨어난 이 창구가 낡은 `restored` 를 그대로 되쓴다(모듈 docstring 의
-        「왜 판정이 락 뒤여야 하나」).
+        본체다. 판정 재료를 경계 밖에서 읽으면 쓰기 슬롯이 잡는 존 락은 쓰기만 줄 세우고,
+        줄 뒤에서 깨어난 이 창구가 *"이것이 마지막 묶음이다"* 라는 낡은 판정 위에서 역연산을
+        건다(모듈 docstring 의 「왜 판정이 락 뒤여야 하나」).
 
         락 순서는 `zones → zone_schedules` 규약 그대로다(정본은
         `postgres_zone_repository` 모듈 docstring). 여기서 존을 먼저 잡고, 그 뒤 교체
@@ -238,13 +241,10 @@ class RevertScheduleChangeUsecase:
         if not latest or latest[0].group_id != group_id:
             raise AppException(ZoneErrorCode.ZONE_SCHEDULE_REVERT_STALE)
 
-        # ③ 되쓸 값도 락 뒤에서 세운다. ②가 통과했다는 것은 *"지금 시간표는 그 묶음이
-        #    앉은 직후의 모양"* 이라는 뜻이고, 그래서 여기서 읽은 목록을 되짚은 값이 곧
-        #    그 묶음 이전의 모양이다 — 새 `REVERT` 이력의 `before_c` 가 참이 되는 근거도
-        #    같은 문장이다.
-        schedules = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
-        restored = zone_schedule_change_service.switches_before(zone_id, schedules, changes)
-        return _RevertPlan(store_id=store_id, zone_id=zone_id, changes=changes, restored=restored)
+        # ③ 되쓸 모양을 여기서 세우지 않는다. ②가 통과했다는 것은 *"지금 시간표는 그
+        #    묶음이 앉은 직후의 모양"* 이라는 뜻이고, 그러면 **이력 행 하나가 곧 역연산
+        #    하나**다 — 이전 모양을 통째로 재구성할 이유가 없다.
+        return _RevertPlan(store_id=store_id, zone_id=zone_id, changes=changes)
 
     def _apply_revert(
         self,
@@ -254,49 +254,108 @@ class RevertScheduleChangeUsecase:
         revert_group_id: UUID,
         now: datetime,
     ) -> list[ZoneSchedule]:
-        """되돌린 시간표를 앉히고, 무른 사실을 새 묶음으로 남긴다. **경계 안에서만 부른다.**
+        """이력 행마다 역연산을 걸고, 무른 뒤의 시간표를 낸다. **경계 안에서만 부른다.**
 
-        새 이력의 `kind` 는 되돌리는 **동작**을 말하고(`undoing_kind`), `before_c`/`after_c`
-        는 원행의 것을 그대로 맞바꾼다 — 지금 값이 원행의 `after_c` 이고 앉히는 값이 원행의
-        `before_c` 이므로 그 맞바꿈이 곧 이 걸음의 사실이다.
+        **이력 행 하나가 곧 역연산 하나다.** 좌표를 맞바꾸면 그대로 나온다 — 세운 것은
+        지우고, 지운 것은 되세우고, 값이나 자리를 옮긴 것은 되돌린다(`kind_of` 가 그
+        대칭을 지고, 새 `REVERT` 행의 어휘도 거기서 나온다).
+
+        | 원래 이력 | 무르기 |
+        |---|---|
+        | `CREATED` (전 좌표 없음) | 그 좌표를 **지운다** |
+        | `DELETED` (후 좌표 없음) | `before_c` 로 그 좌표를 **되세운다** |
+        | `UPDATED` · `MOVED` | 좌표와 값을 **`before_*` 로 되돌린다** |
+
+        **역순으로 건다.** 한 묶음이 좌표를 서로 넘겨줬을 수 있어서다 — 예를 들어 `07:00`
+        을 `06:50` 으로 옮기고 그 자리에 새 전환점을 세운 편집은, 정순으로 무르면 아직
+        `07:00` 이 차 있는 채로 되돌리려다 충돌한다. 되돌리기는 저장의 거울이므로 순서도
+        거울이다.
+
+        **새 이력을 여기서 세우지 않는다.** 쓰기 서비스가 자기가 실제로 한 일로 남긴다 —
+        `before_*` 가 *"부르는 쪽이 아까 읽어 둔 값"* 이 아니라 **저장소가 방금 잠근 값**
+        이라야 하고, 그 자리를 아는 것은 그쪽뿐이다.
 
         Returns:
-            되돌린 뒤의 전환점 전량 — 저장소가 되돌려준 것이다.
+            무른 뒤 그 존의 전환점 전량 — 화면이 나머지를 자기 기억으로 그리지 않게
+            응답이 전부를 싣는다(`ScheduleRevertResult`).
 
         Raises:
-            AppException: 교체 슬롯이 존을 못 찾으면 ZONE_SCHEDULE_CHANGE_NOT_FOUND —
-                경계가 롤백하므로 남는 것도 없다.
+            AppException: 되돌릴 자리가 사라졌으면 ZONE_SCHEDULE_CHANGE_NOT_FOUND,
+                되세울 좌표가 이미 차 있으면 ZONE_SCHEDULE_DUPLICATE — 경계가 롤백하므로
+                남는 것도 없다.
         """
-        saved = self.zone_schedule_repository.replace_all(
-            store_id=plan.store_id, zone_id=plan.zone_id, schedules=plan.restored
-        )
-        if plan.restored and not saved:
-            # 넣을 것이 있는데 아무것도 안 남았다 = 교체 슬롯이 존을 못 찾았다. 되돌린
-            # 결과가 빈 시간표인 경우(전부 `CREATED` 였다)와 겸하므로 그때만 그렇게 읽는다.
-            #
-            # NOTE 판정(`_plan_revert` ①)이 같은 트랜잭션에서 그 존을 이미 잠갔으므로,
-            # 실 Postgres 에서 이 가지는 안 열린다 — 존이 중간에 사라질 수 없다. 그래도
-            # 남겨 둔다: 여기서 값으로 접는 것이 이 슬롯의 계약이고(부재를 예외가 아니라
-            # 빈 목록으로 말한다), 그 계약을 창구가 번역하는 자리가 이 줄이다.
-            raise AppException(ZoneErrorCode.ZONE_SCHEDULE_CHANGE_NOT_FOUND)
+        for change in reversed(plan.changes):
+            self._undo(change, plan=plan, member_id=member_id, group_id=revert_group_id, now=now)
+        return self.zone_schedule_repository.find_all(store_id=plan.store_id, zone_id=plan.zone_id)
 
-        self.zone_schedule_change_repository.record(
-            changes=[
-                ZoneScheduleChange(
-                    id=uuid7(),
-                    group_id=revert_group_id,
-                    store_id=plan.store_id,
-                    zone_id=plan.zone_id,
-                    iso_weekday=change.iso_weekday,
-                    at=change.at,
-                    kind=zone_schedule_change_service.undoing_kind(change.kind),
-                    before_c=change.after_c,
-                    after_c=change.before_c,
-                    cause=ScheduleChangeCause.REVERT,
-                    actor_member_id=member_id,
-                    created_at=now,
+    def _undo(
+        self,
+        change: ZoneScheduleChange,
+        *,
+        plan: _RevertPlan,
+        member_id: UUID,
+        group_id: UUID,
+        now: datetime,
+    ) -> None:
+        """이력 한 행의 역연산. 좌표 두 벌이 어느 동작인지 정한다(위 표).
+
+        **`kind` 를 안 읽는다.** 좌표가 그 어휘의 정본이고(`kind_of`), 여기서 어휘를 다시
+        분기하면 둘이 갈리는 날 되돌리기가 이력이 말하지 않는 일을 한다.
+        """
+        before, after = change.before_coordinate, change.after_coordinate
+        common = {
+            "store_id": plan.store_id,
+            "zone_id": plan.zone_id,
+            "group_id": group_id,
+            "cause": ScheduleChangeCause.REVERT,
+            "actor_member_id": member_id,
+            "now": now,
+        }
+        try:
+            if before is None and after is not None:
+                # 세운 것을 지운다.
+                done = self.zone_schedule_write_service.delete(
+                    schedule=ZoneSchedule(
+                        zone_id=plan.zone_id,
+                        iso_weekday=after[0],
+                        at=after[1],
+                        setpoint_c=change.after_c,
+                    ),
+                    **common,
                 )
-                for change in plan.changes
-            ]
-        )
-        return saved
+            elif after is None and before is not None:
+                # 지운 것을 되세운다.
+                restored = self.zone_schedule_write_service.create(
+                    schedule=ZoneSchedule(
+                        zone_id=plan.zone_id,
+                        iso_weekday=before[0],
+                        at=before[1],
+                        setpoint_c=change.before_c,
+                    ),
+                    **common,
+                )
+                done = restored is not None
+            elif before is not None and after is not None:
+                # 좌표와 값을 되돌린다. 값만 바뀐 행이면 좌표 대입이 같은 값을 다시 넣는다.
+                def restore(
+                    schedule: ZoneSchedule,
+                    coordinate: tuple[int, time] = before,
+                    setpoint_c: int | None = change.before_c,
+                ) -> None:
+                    schedule.iso_weekday = coordinate[0]
+                    schedule.at = coordinate[1]
+                    schedule.setpoint_c = setpoint_c
+
+                reverted = self.zone_schedule_write_service.update(
+                    iso_weekday=after[0], at=after[1], mutate=restore, **common
+                )
+                done = reverted is not None
+            else:
+                # 좌표가 전·후 모두 비었다 — 엔티티 검증이 막으므로 앉을 수 없는 행이다.
+                raise AppException(ZoneErrorCode.ZONE_SCHEDULE_CHANGE_NOT_FOUND)
+        except ValueError as error:
+            # 되세울 좌표가 이미 차 있다 — 이 묶음 뒤에 앉은 저장이 그 자리를 썼다는 뜻인데,
+            # `_plan_revert` ②가 마지막 묶음만 통과시키므로 오늘 이 가지는 안 열린다.
+            raise AppException(ZoneErrorCode.ZONE_SCHEDULE_DUPLICATE, detail=str(error)) from error
+        if not done:
+            raise AppException(ZoneErrorCode.ZONE_SCHEDULE_CHANGE_NOT_FOUND)

@@ -24,9 +24,14 @@ delete + insert** 된다. 좌표를 `zone_schedules` 로 향하는 FK 로 걸면
 든다. 전환점이 지워져도 이력은 남아야 하고, 같은 스냅샷 패턴의 선례가
 `work_order_devices` 다(작업서에 등록된 그때의 장치를 참조가 아니라 값으로 든다).
 
-**`kind` 가 없으면 `after_c IS NULL` 이 두 뜻을 겸한다.** *"끄기로 바꿨다"* 와 *"전환점을
-지웠다"* 는 전환점 모델에서 다른 사건이다 — 끄기는 그 시각에 끄고, 삭제는 **앞선 값이 그
-구간을 이어 간다.** 되돌리기 동작도 다르다(전자는 값을 되돌리고 후자는 행을 되살린다).
+**좌표가 전·후 두 벌이다.** 시간표는 전환점 하나씩 만들고 고치고 지운다(D6 정정,
+2026-08-24) — 그중 *"07:00 을 06:50 으로 옮긴다"* 는 편집은 좌표가 둘이라 한 벌로는 못
+적는다. 한쪽이 통째로 비어 있는 것이 생성·삭제이고, 둘 다 있고 다른 것이 이동이다.
+
+**`kind` 는 그 관계에 붙인 이름이다.** 좌표 넷에서 유도되지만 컬럼으로 남긴다 — 추적
+창구가 그대로 화면에 싣고, 읽을 때마다 넷을 비교해 이름을 다시 세우는 것보다 싸다.
+*"끄기로 바꿨다"*(`UPDATED`, `after_c` 만 빔)와 *"전환점을 지웠다"*(`DELETED`, `after_at`
+까지 빔)가 갈리는 자리이기도 하다.
 
 **`store_id NOT NULL` · `zone_id NULL` 이다.** `comfort_feedback` 과 같은 패턴이다 — 존이
 지워지면 귀속이 풀리지만 매장 귀속은 늘 남아 행이 미아가 되지 않는다.
@@ -100,12 +105,16 @@ def upgrade() -> None:
         # 매장 귀속은 늘 남는다 — 존이 지워져도 이력이 미아가 안 되는 근거다.
         sa.Column("store_id", uuid_col(), nullable=False),
         sa.Column("zone_id", uuid_col(), nullable=True),
-        # 바뀐 전환점의 좌표 — FK 가 아니라 값 복사다(위 docstring).
-        sa.Column("iso_weekday", sa.SmallInteger(), nullable=False),
+        # 바뀐 전환점의 좌표 — FK 가 아니라 값 복사다(위 docstring). **전·후 두 벌이다**:
+        # 전환점을 다른 시각으로 옮기는 편집이 한 행으로 오므로 좌표 한 벌로는 "어디서
+        # 어디로" 를 못 적는다. 한쪽이 통째로 비어 있는 것이 생성(전 없음)·삭제(후 없음)다.
+        sa.Column("before_iso_weekday", sa.SmallInteger(), nullable=True),
         # 시간대를 안 붙인다. 매장 벽시계의 시각이라 UTC 오프셋을 실을 값이 아니다
         # (`zone_schedules.at` 과 같은 타입이라야 좌표가 짝을 이룬다).
-        sa.Column("at", sa.Time(), nullable=False),
-        # 'CREATED' | 'UPDATED' | 'DELETED'. 정본은 도메인 `ScheduleChangeKind`.
+        sa.Column("before_at", sa.Time(), nullable=True),
+        sa.Column("after_iso_weekday", sa.SmallInteger(), nullable=True),
+        sa.Column("after_at", sa.Time(), nullable=True),
+        # 'CREATED' | 'UPDATED' | 'MOVED' | 'DELETED'. 정본은 도메인 `ScheduleChangeKind`.
         sa.Column("kind", sa.Text(), nullable=False),
         # 바뀌기 전·후 값. NULL 은 끄기이고, `kind` 와 함께 읽어야 "끄기로 바꿨다" 와
         # "지웠다" 가 갈린다. **범위 CHECK 를 안 건다** — 안전 범위가 나중에 좁아지면
@@ -143,14 +152,29 @@ def upgrade() -> None:
             ondelete="NO ACTION",
         ),
         sa.CheckConstraint(
-            "kind IN ('CREATED', 'UPDATED', 'DELETED')", name="ck_zone_schedule_changes_kind"
+            "kind IN ('CREATED', 'UPDATED', 'MOVED', 'DELETED')",
+            name="ck_zone_schedule_changes_kind",
         ),
         sa.CheckConstraint(
             "cause IN ('FEEDBACK', 'FEEDBACK_EXPAND', 'OPERATOR', 'REVERT', 'MIGRATION')",
             name="ck_zone_schedule_changes_cause",
         ),
         sa.CheckConstraint(
-            "iso_weekday BETWEEN 1 AND 7", name="ck_zone_schedule_changes_weekday"
+            "(before_iso_weekday IS NULL OR before_iso_weekday BETWEEN 1 AND 7)"
+            " AND (after_iso_weekday IS NULL OR after_iso_weekday BETWEEN 1 AND 7)",
+            name="ck_zone_schedule_changes_weekday",
+        ),
+        # 좌표 한 벌은 요일과 시각이 **함께** 있거나 함께 없다. 반쪽만 든 행은 좌표가
+        # 아니라 파편이라, 되돌리기가 무엇을 되세울지 못 정한다.
+        sa.CheckConstraint(
+            "(before_iso_weekday IS NULL) = (before_at IS NULL)"
+            " AND (after_iso_weekday IS NULL) = (after_at IS NULL)",
+            name="ck_zone_schedule_changes_coordinate_pair",
+        ),
+        # 양쪽이 다 비면 아무 일도 안 일어난 이력이다.
+        sa.CheckConstraint(
+            "before_at IS NOT NULL OR after_at IS NOT NULL",
+            name="ck_zone_schedule_changes_coordinate_present",
         ),
     )
     # 되돌리기가 묻는 "그 존의 마지막 묶음". 방향까지 못박는다.

@@ -517,17 +517,23 @@ def _seed_operation_mode(engine, zone_id: UUID) -> UUID:
 
 
 def _seed_schedule_change(engine, zone_id: UUID) -> UUID:
-    """시간표 변경 이력 한 줄을 심고 id 를 돌려준다(어댑터를 안 거친다)."""
+    """시간표 변경 이력 한 줄을 심고 id 를 돌려준다(어댑터를 안 거친다).
+
+    NOTE 좌표가 전·후 두 벌이라 `UPDATED` 는 **두 벌이 같은** 모양이다 — 여기서 재는 것은
+    존 삭제가 이 행의 귀속을 어떻게 다루느냐이므로 어휘는 가장 단순한 값 변경으로 둔다.
+    """
     change_id = uuid7()
     with engine.begin() as conn:
         conn.execute(
             text(
                 """
                 insert into zone_schedule_changes
-                    (id, group_id, store_id, zone_id, iso_weekday, at, kind, before_c,
-                     after_c, cause)
-                values (:id, :group_id, :store_id, :zone_id, 1, '07:00', 'UPDATED', 23, 24,
-                        'OPERATOR')
+                    (id, group_id, store_id, zone_id,
+                     before_iso_weekday, before_at, after_iso_weekday, after_at,
+                     kind, before_c, after_c, cause)
+                values (:id, :group_id, :store_id, :zone_id,
+                        1, '07:00', 1, '07:00',
+                        'UPDATED', 23, 24, 'OPERATOR')
                 """
             ),
             {

@@ -20,7 +20,7 @@
 LIMIT 1`)와 같은 것이라, 나중에 판정을 SQL 로 내려도 답이 같다.
 
 **같은 좌표가 둘 있으면 어느 것이 뽑히는지 정하지 않는다.** 그 상태를 막는 것은 저장 PK
-(`pk_zone_schedules`)와 `validate_no_conflict` 이지 조회 함수가 아니다 — 여기서 임의로 하나를
+(`pk_zone_schedules`)와 저장소의 좌표 선판정이지 조회 함수가 아니다 — 여기서 임의로 하나를
 고르면 겹침이 답을 내며 조용히 지나간다.
 """
 
@@ -104,29 +104,3 @@ def next_switch(
     """
     later = [s for s in schedules if s.iso_weekday == iso_weekday and s.at > at]
     return min(later, key=lambda s: s.at, default=None)
-
-
-def validate_no_conflict(schedules: list[ZoneSchedule]) -> None:
-    """같은 좌표에 전환점이 둘 이상 있는지 본다 — 있으면 그 목록은 저장될 수 없다.
-
-    좌표는 `(iso_weekday, at)` 다. `zone_id` 를 안 세는 것은 이 함수가 **한 존의 목록 한 벌**
-    을 받기 때문이다 — 존이 섞인 목록을 넘기면 서로 다른 존의 같은 시각이 충돌로 잡힌다.
-
-    저장 PK 가 같은 것을 막지만(`pk_zone_schedules`) 그쪽은 통짜 교체의 INSERT 중간에 터져
-    무번역 500 이 된다. 받은 것을 저장 전에 여기서 먼저 재면 창구가 어휘를 실어 거절한다.
-
-    Args:
-        schedules: 한 존에 저장하려는 전환점 목록.
-    Raises:
-        ValueError: 같은 `(iso_weekday, at)` 이 둘 이상이면.
-    """
-    seen: set[tuple[int, time]] = set()
-    duplicates: set[tuple[int, time]] = set()
-    for schedule in schedules:
-        coordinate = (schedule.iso_weekday, schedule.at)
-        if coordinate in seen:
-            duplicates.add(coordinate)
-        seen.add(coordinate)
-    if duplicates:
-        listed = ", ".join(f"{weekday}요일 {at.isoformat()}" for weekday, at in sorted(duplicates))
-        raise ValueError(f"같은 시각에 전환점이 둘 이상입니다: {listed}")

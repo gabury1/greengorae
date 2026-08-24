@@ -1,21 +1,22 @@
 """존 시간표(`zone_schedules`) 저장소 실 DB 통합 테스트.
 
 단위 계약 테스트(`tests/unit/test_zone_schedule_repository_contract.py`)는 세션 대역이라
-SQL 문자열과 시그니처만 본다 — 삭제가 실제로 이전 행을 걷어내는지, 경계 조인이 진짜로 남의
-매장을 막는지, 다건 INSERT 가 PK 에 걸리는지는 그 그물 밖이다. 이 파일이 그 자리를 맡는다.
-로컬 Postgres 가 떠 있을 때만 실행 — 없으면 skip.
+SQL 문자열과 시그니처만 본다 — 좌표를 옮기는 UPDATE 가 실제로 행을 옮기는지, 경계 조인이
+진짜로 남의 매장을 막는지, 좌표 충돌 선판정이 PK 앞에서 서는지는 그 그물 밖이다. 이 파일이
+그 자리를 맡는다. 로컬 Postgres 가 떠 있을 때만 실행 — 없으면 skip.
 가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 
-이 저장소에서만 재야 하는 것이 셋이다.
+이 저장소에서만 재야 하는 것이 넷이다.
 
-- **전체 교체가 진짜 교체다.** 이전 행이 남으면 시간표에 유령 전환점이 서고, 발행이 붙는
-  날(축 3) 그것이 사장님이 지운 시각에 에어컨을 켠다. 대역으로는 DELETE 문장이 나갔다는
-  것까지만 보이고, 그 문장이 무엇을 지웠는지는 DB 만 안다.
+- **좌표 이동이 진짜 이동이다.** `update` 의 콜백이 `at` 을 바꾸면 행이 옮겨지고 PK 도
+  따라간다 — 지우고 다시 세우는 것으로 대신하지 않는다(그러면 같은 사건이 이력 두 줄이
+  되어 되돌리기가 한 걸음으로 못 읽는다). 대역으로는 UPDATE 문장에 좌표 컬럼이 SET 절에
+  들었다는 것까지만 보이고, 옛 좌표의 행이 실제로 사라졌는지는 DB 만 안다.
 - **경계가 조인으로만 걸린다.** `zone_schedules` 에 `store_id` 컬럼이 없어서(D3) 매장
   술어가 `zones` 를 지난다 — 조인이 빠져도 SQL 은 유효하고 결과만 틀린다.
-- **다건 INSERT 가 PK 에 걸린다.** 목록 안에 같은 `(iso_weekday, at)` 이 둘이면
-  `pk_zone_schedules` 가 문장 중간에 막고, 그때 앞선 DELETE 까지 함께 되감기는지는 실제
-  트랜잭션이라야 보인다. 이 레포의 **첫 다건 쓰기**라 그 성질이 검증돼 있어야 한다.
+- **좌표 충돌이 `ValueError` 로 나온다.** 선판정(`_taken`)이 존 락 안에서 서서 PK 위반
+  앞을 막는다. 그 판정이 빠지면 `IntegrityError` 가 나고, 그때 트랜잭션은 그 자리에서
+  못 쓰게 된다(주변 `UnitOfWork` 경계까지 함께) — 잡아 봐야 되살아나지 않는다.
 - **존 락의 강도가 뜻대로 작동한다.** `FOR NO KEY UPDATE` 가 무엇을 막고 무엇을 안 막는지는
   Postgres 의 행 락 충돌표에 있는 사실이고 SQL 문자열로는 안 보인다. 단위 계약 테스트는
   *"그 강도가 렌더된다"* 까지만 재고, *"그 강도가 존 삭제는 막고 자식 FK INSERT 는 안
@@ -34,7 +35,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import create_engine, event, text
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
 from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_repository import (
@@ -53,8 +54,10 @@ ZONE_ID = UUID("019701ce-0000-7000-8000-0000000f1b01")
 OTHER_ZONE_ID = UUID("019701ce-0000-7000-8000-0000000f1b02")
 # 남의 매장 존. 경계가 조인으로 걸리는지를 재는 유일한 재료다.
 FOREIGN_ZONE_ID = UUID("019701ce-0000-7000-8000-0000000f1b03")
+# 존재하지 않는 존. 부재와 타 매장이 같은 답을 내는지 재는 자리다.
+ABSENT_ZONE_ID = UUID("019701ce-0000-7000-8000-0000000f1bff")
 # 자식 FK INSERT 재료. `comfort_feedback` 이 존을 가리키는 다섯 표 중 하나이고, 피드백
-# 경로(`create_feedback_usecase`)가 그 INSERT 와 `replace_all` 을 한 트랜잭션에 담는다.
+# 경로(`create_feedback_usecase`)가 그 INSERT 와 시간표 쓰기를 한 트랜잭션에 담는다.
 MEMBER_ID = UUID("019701ce-0000-7000-8000-0000000f1c01")
 
 
@@ -153,49 +156,55 @@ def _rows(engine, zone_id: UUID) -> list[tuple]:
         ]
 
 
+def _seed_switches(repo, *switches: ZoneSchedule) -> None:
+    """세울 전환점들을 차례로 앉힌다 — 저장 단위가 전환점 하나라 반복이 곧 준비다."""
+    for switch in switches:
+        repo.create(store_id=STORE_ID, zone_id=switch.zone_id, schedule=switch)
+
+
 # ---------------------------------------------------------------------------- #
 # 왕복                                                                           #
 # ---------------------------------------------------------------------------- #
 
 
-def test_replace_all_then_find_all_round_trips_every_field(engine):
+def test_create_then_find_all_round_trips_every_field(engine):
     """넣은 좌표·값이 그대로 돌아온다 — `06:50` 도 반올림 없이 앉는다.
 
     30분 격자였다면 표현할 수 없던 시각이라(사장님의 *"오픈 10분 전"* 이 30분으로 밀렸던
-    자리다) 여기서 명시로 잰다.
+    자리다) 여기서 명시로 잰다. 끄기(`None`)도 한 벌 넣어 값이 비는 전환점이 왕복하는지
+    함께 본다.
     """
     repo = _repo(engine)
-    saved = repo.replace_all(
-        store_id=STORE_ID,
-        zone_id=ZONE_ID,
-        schedules=[
-            _schedule(1, time(6, 50), 23),
-            _schedule(1, time(14, 30), None),
-            _schedule(6, time(10, 0), 23),
-        ],
+    _seed_switches(
+        repo,
+        _schedule(1, time(6, 50), 23),
+        _schedule(1, time(14, 30), None),
+        _schedule(6, time(10, 0), 23),
     )
 
-    assert [(s.iso_weekday, s.at, s.setpoint_c) for s in saved] == [
+    listed = repo.find_all(store_id=STORE_ID, zone_id=ZONE_ID)
+    assert [(s.iso_weekday, s.at, s.setpoint_c) for s in listed] == [
         (1, time(6, 50), 23),
         (1, time(14, 30), None),
         (6, time(10, 0), 23),
     ]
-    assert repo.find_all(store_id=STORE_ID, zone_id=ZONE_ID) == saved
 
 
-def test_the_returned_entities_come_from_the_stored_rows(engine):
+def test_the_returned_entity_comes_from_the_stored_row(engine):
     """좌표의 존 축은 **인자**가 정한다 — 엔티티가 든 `zone_id` 가 아니다.
 
     엔티티 값을 쓰면 경계 술어를 통과한 호출이 잠근 존 밖에 행을 앉힌다.
     """
     repo = _repo(engine)
-    saved = repo.replace_all(
+
+    created = repo.create(
         store_id=STORE_ID,
         zone_id=ZONE_ID,
-        schedules=[_schedule(1, time(7, 0), 23, zone_id=OTHER_ZONE_ID)],
+        schedule=_schedule(1, time(7, 0), 23, zone_id=OTHER_ZONE_ID),
     )
 
-    assert [s.zone_id for s in saved] == [ZONE_ID]
+    assert created is not None
+    assert created.zone_id == ZONE_ID
     assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 23)]
     assert _rows(engine, OTHER_ZONE_ID) == []
 
@@ -203,14 +212,11 @@ def test_the_returned_entities_come_from_the_stored_rows(engine):
 def test_find_all_orders_by_the_coordinate_not_by_insertion(engine):
     """정렬을 저장소가 진다 — 넣은 차례가 뒤죽박죽이어도 좌표 순으로 돌아온다."""
     repo = _repo(engine)
-    repo.replace_all(
-        store_id=STORE_ID,
-        zone_id=ZONE_ID,
-        schedules=[
-            _schedule(7, time(9, 0), 23),
-            _schedule(1, time(20, 0), None),
-            _schedule(1, time(7, 0), 23),
-        ],
+    _seed_switches(
+        repo,
+        _schedule(7, time(9, 0), 23),
+        _schedule(1, time(20, 0), None),
+        _schedule(1, time(7, 0), 23),
     )
 
     listed = repo.find_all(store_id=STORE_ID, zone_id=ZONE_ID)
@@ -222,45 +228,182 @@ def test_find_all_orders_by_the_coordinate_not_by_insertion(engine):
 
 
 # ---------------------------------------------------------------------------- #
-# 전체 교체 — 이전 행이 실제로 사라지는가                                          #
+# 세우기 — 없던 좌표에 하나                                                       #
 # ---------------------------------------------------------------------------- #
 
 
-def test_replace_all_removes_the_previous_rows(engine):
-    """두 번째 저장이 첫 번째를 **지운다**. 남으면 유령 전환점이 시간표에 선다."""
+def test_create_touches_only_the_target_zone(engine):
+    """같은 매장의 형제 존은 안 건드린다 — 좌표의 존 축이 인자 하나다."""
     repo = _repo(engine)
-    repo.replace_all(
-        store_id=STORE_ID,
-        zone_id=ZONE_ID,
-        schedules=[
-            _schedule(1, time(7, 0), 23),
-            _schedule(1, time(14, 30), None),
-            _schedule(1, time(16, 0), 23),
-        ],
+    repo.create(
+        store_id=STORE_ID, zone_id=OTHER_ZONE_ID, schedule=_schedule(2, time(8, 0), 22, zone_id=OTHER_ZONE_ID)
     )
 
-    repo.replace_all(store_id=STORE_ID, zone_id=ZONE_ID, schedules=[_schedule(1, time(9, 0), 24)])
-
-    assert _rows(engine, ZONE_ID) == [(1, time(9, 0), 24)]
-
-
-def test_replacing_with_an_empty_list_clears_the_zone(engine):
-    """빈 목록은 "전부 지운다" 다 — INSERT 가 없어도 DELETE 는 나간다."""
-    repo = _repo(engine)
-    repo.replace_all(store_id=STORE_ID, zone_id=ZONE_ID, schedules=[_schedule(1, time(7, 0), 23)])
-
-    assert repo.replace_all(store_id=STORE_ID, zone_id=ZONE_ID, schedules=[]) == []
-    assert _rows(engine, ZONE_ID) == []
-
-
-def test_replace_all_touches_only_the_target_zone(engine):
-    """같은 매장의 형제 존은 안 건드린다 — 삭제 술어가 존 축 하나다."""
-    repo = _repo(engine)
-    repo.replace_all(store_id=STORE_ID, zone_id=OTHER_ZONE_ID, schedules=[_schedule(2, time(8, 0), 22)])
-
-    repo.replace_all(store_id=STORE_ID, zone_id=ZONE_ID, schedules=[_schedule(1, time(7, 0), 23)])
+    repo.create(store_id=STORE_ID, zone_id=ZONE_ID, schedule=_schedule(2, time(8, 0), 23))
 
     assert _rows(engine, OTHER_ZONE_ID) == [(2, time(8, 0), 22)]
+    assert _rows(engine, ZONE_ID) == [(2, time(8, 0), 23)]
+
+
+def test_creating_on_a_taken_coordinate_raises_value_error_and_writes_nothing(engine):
+    """이미 있는 좌표면 `ValueError` 다 — **`IntegrityError` 가 아니다.**
+
+    선판정(`_taken`)이 존 락 안에서 PK 앞을 막는다. 판정이 빠져 PK 까지 가면 그 트랜잭션은
+    그 자리에서 못 쓰게 되고(주변 `UnitOfWork` 경계까지 함께) 잡아도 되살아나지 않는다.
+    그리고 앉아 있던 값은 그대로다 — 실패한 세움이 남의 값을 덮지 않는다.
+    """
+    repo = _repo(engine)
+    _seed_switches(repo, _schedule(1, time(7, 0), 23))
+
+    with pytest.raises(ValueError):
+        repo.create(store_id=STORE_ID, zone_id=ZONE_ID, schedule=_schedule(1, time(7, 0), 25))
+
+    assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 23)]
+
+
+# ---------------------------------------------------------------------------- #
+# 고치기 — 값과 좌표를 한 슬롯이 진다                                              #
+# ---------------------------------------------------------------------------- #
+
+
+def test_update_changes_the_value_in_place(engine):
+    """값만 바꾸는 콜백은 좌표를 안 건드린다 — 형제 전환점도 그대로다."""
+    repo = _repo(engine)
+    _seed_switches(repo, _schedule(1, time(7, 0), 23), _schedule(1, time(14, 30), 25))
+
+    updated = repo.update(
+        store_id=STORE_ID,
+        zone_id=ZONE_ID,
+        iso_weekday=1,
+        at=time(7, 0),
+        mutate=lambda s: setattr(s, "setpoint_c", 26),
+    )
+
+    assert updated is not None
+    assert (updated.iso_weekday, updated.at, updated.setpoint_c) == (1, time(7, 0), 26)
+    assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 26), (1, time(14, 30), 25)]
+
+
+def test_update_moves_the_row_when_the_callback_moves_the_coordinate(engine):
+    """콜백이 `at` 을 바꾸면 **행이 옮겨지고 PK 도 따라간다** — 옛 좌표는 사라진다.
+
+    지우고 다시 세우는 것으로 대신하지 않는다. 그러면 같은 사건이 이력 두 줄이 되어
+    되돌리기가 한 걸음으로 못 읽는다(포트 docstring). 행이 늘지 않는 것까지 함께 재는
+    이유는, UPDATE 대신 INSERT 가 나갔다면 옛 행이 남아 유령 전환점이 서기 때문이다.
+    """
+    repo = _repo(engine)
+    _seed_switches(repo, _schedule(1, time(7, 0), 23))
+
+    moved = repo.update(
+        store_id=STORE_ID,
+        zone_id=ZONE_ID,
+        iso_weekday=1,
+        at=time(7, 0),
+        mutate=lambda s: setattr(s, "at", time(6, 50)),
+    )
+
+    assert moved is not None
+    assert (moved.iso_weekday, moved.at, moved.setpoint_c) == (1, time(6, 50), 23)
+    assert _rows(engine, ZONE_ID) == [(1, time(6, 50), 23)]
+
+
+def test_update_moves_across_the_weekday_axis_too(engine):
+    """요일도 좌표다 — `iso_weekday` 를 바꾸면 그 축으로도 옮겨진다."""
+    repo = _repo(engine)
+    _seed_switches(repo, _schedule(1, time(7, 0), 23))
+
+    moved = repo.update(
+        store_id=STORE_ID,
+        zone_id=ZONE_ID,
+        iso_weekday=1,
+        at=time(7, 0),
+        mutate=lambda s: setattr(s, "iso_weekday", 6),
+    )
+
+    assert moved is not None
+    assert _rows(engine, ZONE_ID) == [(6, time(7, 0), 23)]
+
+
+def test_update_moving_onto_a_taken_coordinate_raises_value_error_and_writes_nothing(engine):
+    """옮길 자리가 차 있으면 `ValueError` 이고 **두 행 다 그대로다.**
+
+    선판정이 UPDATE 앞에 서므로 옮긴 자리의 값이 덮이지 않고, 옛 좌표의 행도 안 사라진다.
+    """
+    repo = _repo(engine)
+    _seed_switches(repo, _schedule(1, time(7, 0), 23), _schedule(1, time(14, 30), 25))
+
+    with pytest.raises(ValueError):
+        repo.update(
+            store_id=STORE_ID,
+            zone_id=ZONE_ID,
+            iso_weekday=1,
+            at=time(7, 0),
+            mutate=lambda s: setattr(s, "at", time(14, 30)),
+        )
+
+    assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 23), (1, time(14, 30), 25)]
+
+
+def test_update_on_a_missing_coordinate_returns_none(engine):
+    """없는 좌표면 `None` 이다 — 존은 있어도 그 자리에 전환점이 없다."""
+    repo = _repo(engine)
+    _seed_switches(repo, _schedule(1, time(7, 0), 23))
+
+    assert (
+        repo.update(
+            store_id=STORE_ID,
+            zone_id=ZONE_ID,
+            iso_weekday=2,
+            at=time(7, 0),
+            mutate=lambda s: setattr(s, "setpoint_c", 26),
+        )
+        is None
+    )
+    assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 23)]
+
+
+def test_a_callback_that_breaks_the_value_rule_stops_before_the_update(engine):
+    """범위 밖 대입은 **엔티티가** 거절하고 UPDATE 는 발행되지 않는다.
+
+    저장소가 그 판정의 사본을 SET 절에 두지 않는다는 뜻이다 — 무엇이 옳은지는
+    `ZoneSchedule` 의 필드 검증 하나가 정한다(그 모델은 `validate_assignment` 가 켜져 있다).
+    """
+    repo = _repo(engine)
+    _seed_switches(repo, _schedule(1, time(7, 0), 23))
+
+    with pytest.raises(ValueError):
+        repo.update(
+            store_id=STORE_ID,
+            zone_id=ZONE_ID,
+            iso_weekday=1,
+            at=time(7, 0),
+            mutate=lambda s: setattr(s, "setpoint_c", 99),
+        )
+
+    assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 23)]
+
+
+# ---------------------------------------------------------------------------- #
+# 지우기                                                                         #
+# ---------------------------------------------------------------------------- #
+
+
+def test_delete_removes_only_that_coordinate(engine):
+    """지운 것은 그 한 점뿐이다 — 형제 전환점은 남는다."""
+    repo = _repo(engine)
+    _seed_switches(repo, _schedule(1, time(7, 0), 23), _schedule(1, time(14, 30), None))
+
+    assert repo.delete(store_id=STORE_ID, zone_id=ZONE_ID, iso_weekday=1, at=time(7, 0)) is True
+    assert _rows(engine, ZONE_ID) == [(1, time(14, 30), None)]
+
+
+def test_deleting_a_missing_coordinate_is_false(engine):
+    """없는 좌표는 `False` 다 — 부재는 부재이고 예외로 올리지 않는다."""
+    repo = _repo(engine)
+    _seed_switches(repo, _schedule(1, time(7, 0), 23))
+
+    assert repo.delete(store_id=STORE_ID, zone_id=ZONE_ID, iso_weekday=1, at=time(9, 0)) is False
+    assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 23)]
 
 
 # ---------------------------------------------------------------------------- #
@@ -271,8 +414,10 @@ def test_replace_all_touches_only_the_target_zone(engine):
 def test_find_all_does_not_cross_the_store_boundary(engine):
     """남의 매장 존의 시간표는 0행이다 — 그 존에 행이 실재해도 그렇다."""
     repo = _repo(engine)
-    repo.replace_all(
-        store_id=OTHER_STORE_ID, zone_id=FOREIGN_ZONE_ID, schedules=[_schedule(1, time(7, 0), 23)]
+    repo.create(
+        store_id=OTHER_STORE_ID,
+        zone_id=FOREIGN_ZONE_ID,
+        schedule=_schedule(1, time(7, 0), 23, zone_id=FOREIGN_ZONE_ID),
     )
 
     assert repo.find_all(store_id=STORE_ID, zone_id=FOREIGN_ZONE_ID) == []
@@ -280,72 +425,97 @@ def test_find_all_does_not_cross_the_store_boundary(engine):
     assert len(repo.find_all(store_id=OTHER_STORE_ID, zone_id=FOREIGN_ZONE_ID)) == 1
 
 
-def test_replace_all_on_a_foreign_zone_writes_nothing_and_deletes_nothing(engine):
-    """남의 매장 존이면 **아무것도 지우지 않고** 빈 목록이다 — 락 SELECT 가 0행이라서다.
+def test_create_on_a_foreign_zone_writes_nothing(engine):
+    """남의 매장 존이면 **아무것도 앉지 않고** `None` 이다 — 락 SELECT 가 0행이라서다.
 
-    락이 DELETE 뒤에 있었다면 여기서 남의 시간표가 먼저 사라진 뒤에 거절이 나갔을 것이다.
+    락이 INSERT 뒤에 있었다면 여기서 남의 존에 행이 먼저 앉은 뒤에 거절이 나갔을 것이다.
     """
     repo = _repo(engine)
-    repo.replace_all(
-        store_id=OTHER_STORE_ID, zone_id=FOREIGN_ZONE_ID, schedules=[_schedule(1, time(7, 0), 23)]
+    repo.create(
+        store_id=OTHER_STORE_ID,
+        zone_id=FOREIGN_ZONE_ID,
+        schedule=_schedule(1, time(7, 0), 23, zone_id=FOREIGN_ZONE_ID),
     )
 
     assert (
-        repo.replace_all(
-            store_id=STORE_ID, zone_id=FOREIGN_ZONE_ID, schedules=[_schedule(3, time(12, 0), 25)]
+        repo.create(
+            store_id=STORE_ID,
+            zone_id=FOREIGN_ZONE_ID,
+            schedule=_schedule(3, time(12, 0), 25, zone_id=FOREIGN_ZONE_ID),
         )
-        == []
+        is None
     )
     assert _rows(engine, FOREIGN_ZONE_ID) == [(1, time(7, 0), 23)]
 
 
-def test_replace_all_on_a_missing_zone_writes_nothing(engine):
+def test_create_on_a_missing_zone_writes_nothing(engine):
     """없는 존도 같은 결과다 — 부재와 타 매장을 가르지 않는 것이 이 층의 계약이다."""
     repo = _repo(engine)
-    absent = UUID("019701ce-0000-7000-8000-0000000f1bff")
 
-    assert repo.replace_all(store_id=STORE_ID, zone_id=absent, schedules=[_schedule(1, time(7, 0), 23)]) == []
-    assert _rows(engine, absent) == []
+    assert (
+        repo.create(
+            store_id=STORE_ID,
+            zone_id=ABSENT_ZONE_ID,
+            schedule=_schedule(1, time(7, 0), 23, zone_id=ABSENT_ZONE_ID),
+        )
+        is None
+    )
+    assert _rows(engine, ABSENT_ZONE_ID) == []
+
+
+def test_update_on_a_foreign_zone_changes_nothing(engine):
+    """남의 매장 존의 전환점은 **못 고친다** — 좌표가 실재해도 `None` 이다."""
+    repo = _repo(engine)
+    repo.create(
+        store_id=OTHER_STORE_ID,
+        zone_id=FOREIGN_ZONE_ID,
+        schedule=_schedule(1, time(7, 0), 23, zone_id=FOREIGN_ZONE_ID),
+    )
+
+    assert (
+        repo.update(
+            store_id=STORE_ID,
+            zone_id=FOREIGN_ZONE_ID,
+            iso_weekday=1,
+            at=time(7, 0),
+            mutate=lambda s: setattr(s, "setpoint_c", 30),
+        )
+        is None
+    )
+    assert _rows(engine, FOREIGN_ZONE_ID) == [(1, time(7, 0), 23)]
+
+
+def test_delete_on_a_foreign_zone_removes_nothing(engine):
+    """남의 매장 존의 전환점은 **못 지운다** — 좌표가 실재해도 `False` 다."""
+    repo = _repo(engine)
+    repo.create(
+        store_id=OTHER_STORE_ID,
+        zone_id=FOREIGN_ZONE_ID,
+        schedule=_schedule(1, time(7, 0), 23, zone_id=FOREIGN_ZONE_ID),
+    )
+
+    assert repo.delete(store_id=STORE_ID, zone_id=FOREIGN_ZONE_ID, iso_weekday=1, at=time(7, 0)) is False
+    assert _rows(engine, FOREIGN_ZONE_ID) == [(1, time(7, 0), 23)]
 
 
 # ---------------------------------------------------------------------------- #
-# PK 가 막는 자리 — DB 를 만나야 드러난다                                          #
+# FK 거동 — 존이 사라지면 시간표도 함께 간다                                        #
 # ---------------------------------------------------------------------------- #
 
 
-def test_a_duplicate_coordinate_in_the_list_is_rejected_by_the_primary_key(engine):
-    """같은 `(요일, 시각)` 이 목록에 둘이면 `pk_zone_schedules` 가 막는다.
+def test_deleting_the_zone_cascades_to_its_switches(engine):
+    """존을 지우면 그 존의 전환점이 함께 사라진다 — 시간표 쪽 FK 가 `CASCADE` 다.
 
-    번역하지 않는다 — 흔한 경우를 그 앞에서 잡는 것은 도메인 선판정
-    (`zone_schedule_service.validate_no_conflict`)이고, 여기까지 온 것은 무번역으로 나간다
-    (포트 docstring).
+    이력(`zone_schedule_changes`)이 `NO ACTION` 으로 존 삭제를 **막는** 것과 갈리는
+    자리다. 전환점은 존에 매달린 부품이라 존이 없으면 뜻이 없고, 되돌릴 값은 이력이 든다.
     """
     repo = _repo(engine)
+    _seed_switches(repo, _schedule(1, time(7, 0), 23), _schedule(2, time(8, 0), 24))
 
-    with pytest.raises(IntegrityError):
-        repo.replace_all(
-            store_id=STORE_ID,
-            zone_id=ZONE_ID,
-            schedules=[_schedule(1, time(7, 0), 23), _schedule(1, time(7, 0), 25)],
-        )
+    with engine.begin() as conn:
+        conn.execute(text("delete from zones where id = :id"), {"id": str(ZONE_ID)})
 
-
-def test_a_failed_insert_rolls_back_the_delete_that_preceded_it(engine):
-    """삽입이 터지면 **앞선 삭제까지 되감긴다** — 둘이 한 트랜잭션이라는 증거다.
-
-    갈려 있으면 사장님의 시간표가 저장 실패 한 번에 통째로 사라진다.
-    """
-    repo = _repo(engine)
-    repo.replace_all(store_id=STORE_ID, zone_id=ZONE_ID, schedules=[_schedule(1, time(7, 0), 23)])
-
-    with pytest.raises(IntegrityError):
-        repo.replace_all(
-            store_id=STORE_ID,
-            zone_id=ZONE_ID,
-            schedules=[_schedule(2, time(8, 0), 22), _schedule(2, time(8, 0), 24)],
-        )
-
-    assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 23)]
+    assert _rows(engine, ZONE_ID) == []
 
 
 # --------------------------------------------------------------------------- #
@@ -358,17 +528,20 @@ _HOLD_TIMEOUT_SECONDS = 10.0
 # 프로브가 "막혔다" 를 말하는 방식. 대기 시간을 재는 대신 **막히면 즉시 에러**로 만든다 —
 # 시간을 재면 파이의 부하에 따라 임계값이 흔들리고, 그 흔들림이 곧 깜빡이는 테스트다.
 _PROBE_LOCK_TIMEOUT = "400ms"
+# 락을 쥔 쪽이 앉히는 전환점. 세 검사가 끝난 뒤 이 값이 남아 있는지로 "락을 쥔 쪽이 이겼다"
+# 를 잰다.
+_HELD_SWITCH = (1, time(7, 0), 23)
 
 
 @contextmanager
-def _replace_all_holding_the_zone_lock():
-    """`replace_all` 을 **존 락을 쥔 지점에서 멈춰 세운 채** 본문을 돌린다.
+def _create_holding_the_zone_lock():
+    """`create` 를 **존 락을 쥔 지점에서 멈춰 세운 채** 본문을 돌린다.
 
     지연을 거는 자리는 락 SELECT 직후다. 매칭을 `"FROM zones"` 로 하는 것이 중요하다 —
     `FOR NO KEY UPDATE` 로 매칭하면 강도를 `FOR UPDATE` 로 되돌린 뮤턴트가 지연을 안 받아
     그냥 지나가고, 아래 세 검사가 전부 초록으로 통과한다(형제 파일
     `test_work_order_repository_db.py` 의 `test_w12_...` 가 적어 둔 뮤테이션 규율).
-    `replace_all` 이 `zones` 를 읽는 문장은 그 락 SELECT 하나뿐이다.
+    `create` 가 `zones` 를 읽는 문장은 그 락 SELECT 하나뿐이다.
     """
     lag_engine = create_engine(DB_URL)
     locked = threading.Event()
@@ -384,8 +557,8 @@ def _replace_all_holding_the_zone_lock():
 
     def _run():
         try:
-            PostgresZoneScheduleRepository(sessionmaker(lag_engine)).replace_all(
-                store_id=STORE_ID, zone_id=ZONE_ID, schedules=[_schedule(1, time(7, 0), 23)]
+            PostgresZoneScheduleRepository(sessionmaker(lag_engine)).create(
+                store_id=STORE_ID, zone_id=ZONE_ID, schedule=_schedule(*_HELD_SWITCH)
             )
         except BaseException as exc:  # noqa: BLE001 - 스레드 안에서 삼키면 원인이 사라진다
             failure.append(exc)
@@ -425,12 +598,12 @@ class TestTheZoneLockStrength:
     def test_it_does_not_block_a_child_foreign_key_insert(self, engine):
         """같은 존 자식 INSERT 가 **안 막힌다** — 강도를 낮춘 이유 그 자체다.
 
-        `FOR UPDATE` 였을 때 이 INSERT 는 교체가 커밋될 때까지 줄을 섰고, 그 대기가
+        `FOR UPDATE` 였을 때 이 INSERT 는 시간표 쓰기가 커밋될 때까지 줄을 섰고, 그 대기가
         피드백 경로(`create_feedback_usecase`: `comfort_feedback` INSERT → 같은
-        `UnitOfWork` 안의 `replace_all`)에서 KEY SHARE 승격끼리 맞물려 `DeadlockDetected`
+        `UnitOfWork` 안의 시간표 조정)에서 KEY SHARE 승격끼리 맞물려 `DeadlockDetected`
         → 무번역 500 이 됐다.
         """
-        with _replace_all_holding_the_zone_lock():
+        with _create_holding_the_zone_lock():
             with _probe_engine() as probe, probe.begin() as conn:
                 conn.execute(
                     text(
@@ -445,17 +618,18 @@ class TestTheZoneLockStrength:
                     },
                 )
 
-    def test_it_still_serializes_a_concurrent_whole_list_replacement(self, engine):
-        """통짜 교체 둘은 **여전히 줄 선다** — `FOR NO KEY UPDATE` 끼리는 충돌한다.
+    def test_it_still_serializes_a_concurrent_write_on_the_same_zone(self, engine):
+        """같은 존의 쓰기 둘은 **여전히 줄 선다** — `FOR NO KEY UPDATE` 끼리는 충돌한다.
 
-        안 서면 뒤엣것의 DELETE 가 문장 스냅샷 탓에 앞엣것의 새 행을 못 보고, 이어지는
-        INSERT 가 PK 충돌로 무번역 500 이 된다.
+        안 서면 좌표 충돌 선판정(`_taken`)과 뒤따르는 문장 사이에 창이 생긴다. 둘이 같은
+        좌표를 노리면 뒤엣것이 "비었다" 를 본 뒤 PK 위반으로 무번역 500 이 되고, 그때
+        트랜잭션은 되살아나지 않는다.
         """
-        with _replace_all_holding_the_zone_lock():
+        with _create_holding_the_zone_lock():
             with _probe_engine() as probe:
                 with pytest.raises(OperationalError) as exc:
-                    PostgresZoneScheduleRepository(sessionmaker(probe)).replace_all(
-                        store_id=STORE_ID, zone_id=ZONE_ID, schedules=[_schedule(2, time(9, 0), 24)]
+                    PostgresZoneScheduleRepository(sessionmaker(probe)).create(
+                        store_id=STORE_ID, zone_id=ZONE_ID, schedule=_schedule(2, time(9, 0), 24)
                     )
         assert "lock timeout" in str(exc.value).lower(), (
             f"줄을 선 것이 아니라 다른 이유로 터졌다 — {exc.value}"
@@ -464,15 +638,15 @@ class TestTheZoneLockStrength:
     def test_it_still_blocks_a_concurrent_zone_delete(self, engine):
         """존 삭제는 **여전히 막힌다** — `DELETE` 가 그 행에 잡는 강도가 `FOR UPDATE` 라서다.
 
-        안 막히면 잠긴 존이 교체 도중에 사라지고, 뒤따르는 INSERT 가 FK 위반으로 무번역
+        안 막히면 잠긴 존이 쓰기 도중에 사라지고, 뒤따르는 INSERT 가 FK 위반으로 무번역
         500 이 된다.
         """
-        with _replace_all_holding_the_zone_lock():
+        with _create_holding_the_zone_lock():
             with _probe_engine() as probe:
                 with pytest.raises(OperationalError) as exc:
                     with probe.begin() as conn:
                         conn.execute(text("delete from zones where id = :id"), {"id": str(ZONE_ID)})
         assert "lock timeout" in str(exc.value).lower(), f"막힌 것이 아니라 다른 이유로 터졌다 — {exc.value}"
-        assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 23)], (
-            "존이 지워졌거나 교체가 되감겼다 — 락을 쥔 쪽이 이겨야 한다"
+        assert _rows(engine, ZONE_ID) == [_HELD_SWITCH], (
+            "존이 지워졌거나 세움이 되감겼다 — 락을 쥔 쪽이 이겨야 한다"
         )

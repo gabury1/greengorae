@@ -38,7 +38,6 @@ from datetime import datetime, time, timedelta
 from math import ceil
 
 from app.core.domain.models.zone.schedule import ZoneSchedule
-from app.core.domain.services.zone import zone_schedule_service
 
 
 # 같은 존을 다시 조정할 수 있게 되기까지의 기다림. 10분인 근거는 사람이 아니라 기계 쪽이다 —
@@ -82,40 +81,45 @@ def ensure_cooldown_passed(
 
 def expandable_runs(
     schedules: list[ZoneSchedule],
-    iso_weekday: int,
-    at: time,
+    *,
+    setpoint_c: int | None,
+    origin: tuple[int, time],
 ) -> list[ZoneSchedule]:
-    """지금 구간과 **같은 값인 다른 구간들** — *"다른 시간대도 같이 바꿀까요"* 가 물을 대상.
+    """그 값을 들고 있는 **다른** 전환점들 — *"다른 시간대도 같이 바꿀까요"* 가 물을 대상.
 
-    전환점 하나가 곧 구간이므로 여기서 내는 것은 전환점 목록이다. 지금 구간(그 요일에서 `at`
-    보다 앞선 마지막 전환점) 자체는 빠진다 — 그것은 이미 피드백이 조정한 자리다.
+    전환점 하나가 곧 구간이므로 여기서 내는 것은 전환점 목록이다.
+
+    **기준값을 인자로 받는다.** 확장은 피드백이 이미 조정한 **뒤**에 오므로, 지금 목록에서
+    그 구간을 찾아 값을 읽으면 새 값(조정 후)이 나오고 형제 구간들은 아직 옛 값이라 **하나도
+    안 잡힌다.** 기준은 *"조정 전 값"* 이고 그것을 아는 것은 이력 행(`before_c`)이다 —
+    부르는 쪽이 거기서 읽어 넘긴다.
+
+    **`origin` 은 빠진다.** 그 좌표는 피드백이 이미 조정한 자리라 다시 물을 대상이 아니다.
 
     **찾는 범위는 넘긴 목록 그대로다. 요일로 좁히지 않는다.** 본죽 평일이 월~금 모두 `07:00 →
     23` 과 `16:00 → 23` 을 드는 모양이라, 같은 값이 한 요일 안에만 있다고 보면 확장이 실제로
     번져야 할 자리의 대부분을 못 찾는다. 하루치만 물어보고 싶은 창구는 하루치를 넘기면 된다 —
     범위를 여기서 박으면 그 선택을 창구가 못 한다.
 
-    **꺼진 구간에서는 빈 목록이다.** 지금 값이 끄기(`None`)이거나 앞선 전환점이 아예 없으면
-    조정할 값이 없고, 같은 `None` 을 든 다른 전환점을 함께 집으면 "안 켜는 시간대를 한꺼번에
-    켜자" 가 되어 사장님이 승인한 적 없는 일이 된다.
+    **끄기는 빈 목록이다.** 기준값이 `None` 이면 조정할 값이 없었다는 뜻이고, 같은 `None` 을
+    든 다른 전환점을 함께 집으면 *"안 켜는 시간대를 한꺼번에 켜자"* 가 되어 사장님이 승인한
+    적 없는 일이 된다.
 
     **순서를 못박는다**(`(iso_weekday, at)` 오름차순) — 이 목록이 그대로 승인 화면에 뜨므로,
     부를 때마다 순서가 흔들리면 같은 물음이 매번 다르게 보인다.
 
     Args:
         schedules: 한 존의 전환점 목록. 요일이 섞여 있어도 되고 정렬돼 있지 않아도 된다.
-        iso_weekday: 1=월 … 7=일. 지금 구간을 짚는 데만 쓴다.
-        at: 판정할 시각. 이 시각과 같은 전환점은 지금 구간이다.
+        setpoint_c: 기준 설정 온도 — **조정 전** 값이다. `None`(끄기)이면 빈 목록.
+        origin: 피드백이 조정한 좌표 `(iso_weekday, at)`. 결과에서 뺀다.
     Returns:
-        같은 설정 온도를 든 다른 전환점들. 없거나 지금이 꺼진 구간이면 빈 목록.
+        같은 설정 온도를 든 다른 전환점들. 없거나 기준이 끄기면 빈 목록.
     """
-    current = zone_schedule_service.run_of(schedules, iso_weekday, at)
-    if current is None or current.setpoint_c is None:
+    if setpoint_c is None:
         return []
     others = [
         schedule
         for schedule in schedules
-        if schedule.setpoint_c == current.setpoint_c
-        and (schedule.iso_weekday, schedule.at) != (current.iso_weekday, current.at)
+        if schedule.setpoint_c == setpoint_c and (schedule.iso_weekday, schedule.at) != origin
     ]
     return sorted(others, key=lambda schedule: (schedule.iso_weekday, schedule.at))

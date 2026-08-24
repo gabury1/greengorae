@@ -19,10 +19,11 @@
 - **하드리밋은 잰다.** 값 자체는 이미 저장된 값이라 오늘 걸릴 일이 없지만, 재는 자리를
   빼면 안전 범위의 소유자가 경로마다 갈린다(R10 — 판정은 도메인이 진다).
 - 값 규칙은 짓지 않는다 — *"같은 값이던 다른 구간"* 은 `feedback_guard_service.
-  expandable_runs`, *"조정 전 모양"* 은 `zone_schedule_change_service.switches_before`
-  가 낸다. 이 파일이 하는 일은 순서를 짜고 거절을 채널 어휘로 옮기는 것이다.
+  expandable_runs` 가 낸다. **그 기준값은 이력 행의 `before_c`**(조정 전 값)이고, 지금
+  목록에서 읽으면 조정 후 값이라 형제가 하나도 안 잡힌다. 이 파일이 하는 일은 순서를 짜고
+  거절을 채널 어휘로 옮기는 것이다.
 - **읽기는 경계 밖, 쓰기는 경계 안이다.** 판정 재료를 `with` 앞에서 전부 읽어 값만 들고
-  들어가고(UnitOfWork 포트 docstring 의 규약), 시간표 통짜 교체와 이력 한 묶음을 한
+  들어가고(UnitOfWork 포트 docstring 의 규약), 대상마다의 전환점 수정과 그 이력을 한
   트랜잭션으로 묶는다.
 
 ## 왜 피드백 id 와 묶음 id 를 둘 다 받나
@@ -40,20 +41,18 @@ from typing import Callable
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, ValidationError
-from uuid6 import uuid7
 
 from app.common.clock import utc_now
 from app.common.error import AppException, ZoneErrorCode
 from app.core.application.zone.result.zone_schedule_result import ZoneScheduleEntryResult
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
-from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
-from app.core.domain.services.zone import (
-    feedback_guard_service,
-    zone_schedule_change_service,
+from app.core.domain.services.zone.zone_schedule_write_service import (
+    ZoneScheduleWriteService,
 )
+from app.core.domain.services.zone import feedback_guard_service
 from app.core.ports.repositories.feedback_repository import FeedbackRepository
 from app.core.ports.repositories.zone_schedule_change_repository import (
     ZoneScheduleChangeRepository,
@@ -100,7 +99,6 @@ class _ExpandPlan(BaseModel):
     # `targets` 와 좌표가 1:1 대응하는 조정 후 전환점들 — 이미 만들어져 있다는 사실 자체가
     # 범위 검증을 통과했다는 증거다(생성자가 그 검증을 진다, `ZoneSchedule` 모듈 docstring).
     after_targets: list[ZoneSchedule]
-    schedules: list[ZoneSchedule]  # 그 존의 전환점 전량 — 통짜 교체라 전부 다시 저장한다
 
 
 class ExpandFeedbackUsecase:
@@ -111,12 +109,14 @@ class ExpandFeedbackUsecase:
         feedback_repository: FeedbackRepository,
         zone_schedule_repository: ZoneScheduleRepository,
         zone_schedule_change_repository: ZoneScheduleChangeRepository,
+        zone_schedule_write_service: ZoneScheduleWriteService,
         unit_of_work: UnitOfWork,
         clock: Callable[[], datetime] = utc_now,
     ):
         self.feedback_repository = feedback_repository
         self.zone_schedule_repository = zone_schedule_repository
         self.zone_schedule_change_repository = zone_schedule_change_repository
+        self.zone_schedule_write_service = zone_schedule_write_service
         self.unit_of_work = unit_of_work
         self.clock = clock
 
@@ -135,10 +135,10 @@ class ExpandFeedbackUsecase:
         2. 확장할 수 있는 묶음인지 본다 — **그 존의 마지막 묶음**이어야 하고, 피드백이
            조정한 묶음이어야 하고, 이미 확장된 묶음이면 안 된다. 여기서 걸린 요청은 아무것도
            안 남긴다.
-        3. 번질 구간을 고른다. **조정 전 모양** 위에서 *"같은 값"* 을 묻는다 — 지금
-           목록에서 물으면 이미 조정된 그 구간만 새 값을 들고 있어 형제가 안 잡힌다.
-        4. 한 트랜잭션으로 저장한다 — 시간표 통짜 교체와 이력 한 묶음. 이력은 **원래 조정과
-           같은 `group_id`** 를 들고 까닭만 `FEEDBACK_EXPAND` 로 갈린다.
+        3. 번질 구간을 고른다. 기준값은 **이력 행의 `before_c`**(조정 전 값)다 — 지금
+           목록에서 그 구간의 값을 읽으면 조정 후 값이라 형제가 하나도 안 잡힌다.
+        4. 한 트랜잭션으로 저장한다 — 대상마다 전환점 하나와 이력 한 줄. 이력은 **원래
+           조정과 같은 `group_id`** 를 들고 까닭만 `FEEDBACK_EXPAND` 로 갈린다.
         5. 무엇이 번졌는지 audit 로그로 남긴다 — 저장 뒤여야 "번졌다" 가 거짓이 안 된다.
 
         Args:
@@ -229,12 +229,21 @@ class ExpandFeedbackUsecase:
             )
 
         origin = self._origin_of(changes)
+        origin_coordinate = origin.after_coordinate
+        if origin_coordinate is None:
+            # 피드백이 전환점을 지운 적은 없다 — 그런 묶음이 왔다면 확장할 대상이 아니다.
+            raise AppException(
+                ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE,
+                detail="더워요·추워요가 조정한 묶음이 아닙니다",
+            )
         schedules = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
 
-        # **조정 전 모양** 위에서 묻는다(모듈 docstring). 지금 목록에서 물으면 이미 조정된
-        # 그 구간만 새 값을 들어 형제가 하나도 안 잡힌다.
-        before = zone_schedule_change_service.switches_before(zone_id, schedules, changes)
-        targets = feedback_guard_service.expandable_runs(before, origin.iso_weekday, origin.at)
+        # **기준은 조정 전 값**(`origin.before_c`)이다. 지금 목록에서 그 구간의 값을 읽으면
+        # 조정 후 값이 나오고 형제 구간들은 아직 옛 값이라 하나도 안 잡힌다 — 이전 모양을
+        # 통째로 재구성할 필요는 없다. 바뀐 좌표가 하나뿐이고 그 이전 값을 이력이 든다.
+        targets = feedback_guard_service.expandable_runs(
+            schedules, setpoint_c=origin.before_c, origin=origin_coordinate
+        )
         if not targets:
             raise AppException(
                 ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE,
@@ -263,13 +272,7 @@ class ExpandFeedbackUsecase:
         except ValidationError as error:
             raise AppException(ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED, detail=str(error)) from error
 
-        return _ExpandPlan(
-            store_id=store_id,
-            zone_id=zone_id,
-            targets=targets,
-            after_targets=after_targets,
-            schedules=schedules,
-        )
+        return _ExpandPlan(store_id=store_id, zone_id=zone_id, targets=targets, after_targets=after_targets)
 
     @staticmethod
     def _origin_of(changes: list[ZoneScheduleChange]) -> ZoneScheduleChange:
@@ -305,50 +308,38 @@ class ExpandFeedbackUsecase:
     ) -> list[ZoneSchedule]:
         """번진 값을 저장하고 그 조정들을 이력으로 남긴다. **경계 안에서만 부른다.**
 
-        저장은 통짜 교체라(D6) 그 존의 전환점 전량을 다시 넣는다 — 읽어 둔 목록에서 번질
-        좌표들만 `plan.after_targets`(이미 판정 단계에서 검증까지 끝난 전환점들)로 갈아
-        끼운 것이 새 목록이다. 여기서 새로 만들지 않는다.
+        대상 하나가 한 걸음이고, 걸음마다 시간표와 이력이 한 덩어리로 앉는다
+        (`ZoneScheduleWriteService`). 걸음들이 **서로에게도** 한 덩어리인 것은 이 메서드를
+        감싼 창구의 경계가 진다 — 안쪽 경계는 그것에 합류한다(UnitOfWork 포트 docstring).
+
+        `group_id` 는 원래 조정 것을 그대로 든다 — 되돌리기가 확장까지 한 번에 물러야 한다.
+        까닭만 `FEEDBACK_EXPAND` 로 갈라 *"내가 누른 데는 어디고 같이 번진 데는 어디냐"* 를
+        이력에서 읽게 한다.
+
+        `targets`·`after_targets` 는 `_plan_expand` 가 같은 순서로 1:1 만들어 뒀다.
 
         Returns:
-            번진 전환점들 — 저장소가 되돌려준 목록에서 골라 낸 것이다.
+            번진 전환점들 — 저장소가 되돌려준 것이다.
 
         Raises:
-            AppException: 판정과 여기 사이에 존이 사라졌으면
+            AppException: 판정과 여기 사이에 존이나 그 전환점이 사라졌으면
                 ZONE_SCHEDULE_EXPAND_NOT_FOUND — 경계가 롤백하므로 남는 것도 없다.
         """
-        after_by_coordinate = {(after.iso_weekday, after.at): after for after in plan.after_targets}
-        replaced = [
-            after_by_coordinate.get((schedule.iso_weekday, schedule.at), schedule)
-            for schedule in plan.schedules
-        ]
-
-        saved = self.zone_schedule_repository.replace_all(
-            store_id=plan.store_id, zone_id=plan.zone_id, schedules=replaced
-        )
-        if not saved:
-            # 넣을 것이 있는데 아무것도 안 남았다 = 판정과 여기 사이에 존이 사라졌다.
-            raise AppException(ZoneErrorCode.ZONE_SCHEDULE_EXPAND_NOT_FOUND)
-
-        # 좌표는 **값 복사**다(FK 가 아니다). `group_id` 는 원래 조정 것을 그대로 든다 —
-        # 되돌리기가 확장까지 한 번에 물러야 하기 때문이다. `targets`·`after_targets` 는
-        # `_plan_expand` 가 같은 순서로 1:1 만들어 뒀으므로 `zip` 으로 짝짓는다.
-        self.zone_schedule_change_repository.record(
-            changes=[
-                ZoneScheduleChange(
-                    id=uuid7(),
-                    group_id=group_id,
-                    store_id=plan.store_id,
-                    zone_id=plan.zone_id,
-                    iso_weekday=target.iso_weekday,
-                    at=target.at,
-                    kind=ScheduleChangeKind.UPDATED,
-                    before_c=target.setpoint_c,
-                    after_c=after.setpoint_c,
-                    cause=ScheduleChangeCause.FEEDBACK_EXPAND,
-                    actor_member_id=member_id,
-                    created_at=now,
-                )
-                for target, after in zip(plan.targets, plan.after_targets, strict=True)
-            ]
-        )
-        return [schedule for schedule in saved if (schedule.iso_weekday, schedule.at) in after_by_coordinate]
+        saved: list[ZoneSchedule] = []
+        for target, after in zip(plan.targets, plan.after_targets, strict=True):
+            setpoint_c = after.setpoint_c
+            updated = self.zone_schedule_write_service.update(
+                store_id=plan.store_id,
+                zone_id=plan.zone_id,
+                iso_weekday=target.iso_weekday,
+                at=target.at,
+                mutate=lambda schedule, value=setpoint_c: setattr(schedule, "setpoint_c", value),
+                group_id=group_id,
+                cause=ScheduleChangeCause.FEEDBACK_EXPAND,
+                actor_member_id=member_id,
+                now=now,
+            )
+            if updated is None:
+                raise AppException(ZoneErrorCode.ZONE_SCHEDULE_EXPAND_NOT_FOUND)
+            saved.append(updated)
+        return saved

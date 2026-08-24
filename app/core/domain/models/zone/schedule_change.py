@@ -15,10 +15,14 @@ NOTE **`group_id` 는 되돌리기 묶음이다.** 확장(*"같은 온도인 다
 되돌리기가 *"묶음이면 이렇게, 단건이면 저렇게"* 로 갈리지 않고 `group_id` 로 긁는 한 갈래로
 끝난다. 갈래가 둘이면 그중 덜 밟히는 쪽이 조용히 썩는다.
 
-**좌표는 FK 가 아니라 값 복사다.** `iso_weekday`·`at` 은 `zone_schedules` 를 가리키는 참조가
-아니라 그 시점 좌표를 그대로 베낀 값이다 — 저장이 통짜 교체라 매 저장마다 delete + insert 가
-일어나서, 참조로 걸면 방금 남긴 이력이 다음 저장에 딸려 사라진다. 전환점이 지워져도 이력은
-남아야 한다(`work_order_devices` 가 같은 스냅샷 패턴이다).
+**좌표가 전·후 두 벌이다.** 전환점을 다른 시각으로 옮기는 편집이 한 행으로 오므로 한 벌로는
+*"어디서 어디로"* 를 못 적는다. 한쪽이 통째로 비어 있는 것이 생성(`before` 없음)·삭제
+(`after` 없음)이고, 둘 다 있고 다른 것이 이동이다.
+
+**그 좌표는 FK 가 아니라 값 복사다.** `zone_schedules` 를 가리키는 참조가 아니라 그 시점
+좌표를 그대로 베낀 값이다 — 참조로 걸면 전환점을 지우는 편집이 그 이력까지 데려가거나
+(CASCADE) 삭제 자체를 막는다(NO ACTION). **전환점이 지워져도 이력은 남아야 한다**
+(`work_order_devices` 가 같은 스냅샷 패턴이다).
 
 **`store_id` 는 필수고 `zone_id` 는 비어도 된다** — `comfort_feedback` 과 같은 패턴이다.
 존이 지워지면 귀속이 풀리는데 매장 귀속이 늘 남으므로 행이 미아가 되지 않는다. 그래서 존
@@ -47,6 +51,28 @@ from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChang
 from app.core.domain.models.zone.schedule import MAX_ISO_WEEKDAY, MIN_ISO_WEEKDAY
 
 
+Coordinate = tuple[int, time]
+
+
+def kind_of(before: Coordinate | None, after: Coordinate | None) -> ScheduleChangeKind:
+    """좌표 두 벌이 말하는 어휘. 두 소비처가 같은 잣대를 쓰게 하는 자리다.
+
+    `ZoneScheduleChange` 의 검증기가 이것으로 넘어온 `kind` 를 대조하고, 되돌리기가 좌표를
+    맞바꾼 뒤 새 행의 `kind` 를 이것으로 정한다. **맞바꿈이 곧 역연산이다** — 생성을
+    맞바꾸면 삭제가, 이동을 맞바꾸면 반대 방향 이동이 그대로 나온다.
+
+    Raises:
+        ValueError: 양쪽이 다 비면. 아무 일도 안 일어난 이력이라 부를 이름이 없다.
+    """
+    if before is None and after is None:
+        raise ValueError("좌표가 전·후 모두 비어 있습니다 — 아무 일도 안 일어난 이력입니다")
+    if before is None:
+        return ScheduleChangeKind.CREATED
+    if after is None:
+        return ScheduleChangeKind.DELETED
+    return ScheduleChangeKind.UPDATED if before == after else ScheduleChangeKind.MOVED
+
+
 class ZoneScheduleChange(BaseModel):
     """시간표 전환점 하나가 바뀐 이력 — `id` 로 식별된다.
 
@@ -66,12 +92,18 @@ class ZoneScheduleChange(BaseModel):
     store_id: UUID
     zone_id: UUID | None = None
 
-    # 바뀐 전환점의 좌표. 시간표와 같은 어휘라 범위 상수를 그 파일에서 받아 온다 —
-    # 여기서 숫자를 다시 적으면 두 자리가 갈린다(`schedule.py` 가 상수를 소유한다).
-    # 저장 CHECK(`ck_zone_schedule_changes_weekday`)가 같은 범위를 들고 있어, 이 제약을
-    # 어긴 행은 애초에 앉지 못한다 — 그래서 필드 제약으로 걸어도 옛 행이 복원에서 안 터진다.
-    iso_weekday: int = Field(ge=MIN_ISO_WEEKDAY, le=MAX_ISO_WEEKDAY)  # 1=월 … 7=일
-    at: time
+    # 바뀐 전환점의 좌표 — **전·후 두 벌이다.** 전환점을 다른 시각으로 옮기는 편집이 한
+    # 행으로 오므로 한 벌로는 "어디서 어디로" 를 못 적는다. 한쪽이 통째로 비어 있는 것이
+    # 생성(`before` 없음)·삭제(`after` 없음)이고, 둘 다 있고 다른 것이 이동이다.
+    #
+    # 시간표와 같은 어휘라 범위 상수를 그 파일에서 받아 온다 — 여기서 숫자를 다시 적으면
+    # 두 자리가 갈린다(`schedule.py` 가 상수를 소유한다). 저장 CHECK
+    # (`ck_zone_schedule_changes_weekday`)가 같은 범위를 들고 있어, 이 제약을 어긴 행은
+    # 애초에 앉지 못한다 — 그래서 필드 제약으로 걸어도 옛 행이 복원에서 안 터진다.
+    before_iso_weekday: int | None = Field(default=None, ge=MIN_ISO_WEEKDAY, le=MAX_ISO_WEEKDAY)
+    before_at: time | None = None
+    after_iso_weekday: int | None = Field(default=None, ge=MIN_ISO_WEEKDAY, le=MAX_ISO_WEEKDAY)
+    after_at: time | None = None
 
     kind: ScheduleChangeKind  # 어휘의 정본은 `ScheduleChangeKind` — 저장 CHECK 가 거기서 조립된다
 
@@ -88,6 +120,46 @@ class ZoneScheduleChange(BaseModel):
     # 누른 사람. 이관(`MIGRATION`)이 만든 행에는 값이 없다.
     actor_member_id: UUID | None = None
     created_at: datetime
+
+    @property
+    def before_coordinate(self) -> Coordinate | None:
+        """바뀌기 **전** 좌표. 생성(`CREATED`)이면 `None`."""
+        if self.before_iso_weekday is None or self.before_at is None:
+            return None
+        return (self.before_iso_weekday, self.before_at)
+
+    @property
+    def after_coordinate(self) -> Coordinate | None:
+        """바뀐 **뒤** 좌표. 삭제(`DELETED`)면 `None`."""
+        if self.after_iso_weekday is None or self.after_at is None:
+            return None
+        return (self.after_iso_weekday, self.after_at)
+
+    @model_validator(mode="after")
+    def validate_coordinates(self) -> ZoneScheduleChange:
+        """좌표 두 벌이 성립하는 모양인지 본다 — 저장 CHECK 셋과 같은 규칙이다.
+
+        한 벌은 요일과 시각이 **함께** 있거나 함께 없다. 반쪽만 든 값은 좌표가 아니라
+        파편이라 되돌리기가 무엇을 되세울지 못 정한다. 그리고 양쪽이 다 비면 아무 일도
+        안 일어난 이력이다.
+
+        **`kind` 와 좌표의 관계도 여기서 잰다.** 그 칸은 좌표 넷에서 유도되는 이름이라
+        (`ScheduleChangeKind` 표), 둘이 어긋난 행은 추적 목록이 거짓을 말하게 되고
+        되돌리기는 엉뚱한 동작을 고른다 — 저장 CHECK 로는 못 막는 짝이다.
+
+        Raises:
+            ValueError: 좌표 반쪽만 들었거나, 양쪽이 다 비었거나, `kind` 가 좌표와
+                어긋나면.
+        """
+        if (self.before_iso_weekday is None) != (self.before_at is None):
+            raise ValueError("before 좌표는 요일과 시각이 함께 있거나 함께 없어야 합니다")
+        if (self.after_iso_weekday is None) != (self.after_at is None):
+            raise ValueError("after 좌표는 요일과 시각이 함께 있거나 함께 없어야 합니다")
+
+        expected = kind_of(self.before_coordinate, self.after_coordinate)
+        if self.kind is not expected:
+            raise ValueError(f"좌표가 말하는 것은 {expected} 인데 kind 는 {self.kind} 입니다")
+        return self
 
     @model_validator(mode="after")
     def validate_timezone_aware(self) -> ZoneScheduleChange:

@@ -525,44 +525,52 @@ class UpdateZoneRequest(BaseModel):
 # 그래서 범위 밖 값의 답이 갈린다 — 모양 위반(타입·필드)은 여기서 422, 값 규칙 위반은
 # 유즈케이스가 엔티티의 거절을 옮겨 400(`ZONE_SCHEDULE_INVALID`)이다.
 
-# 한 번에 받을 전환점 수의 상한 — 무제한 배열로 인한 페이로드 폭주만 막는 값이다(업무
+# 한 번에 받을 편집 걸음 수의 상한 — 무제한 배열로 인한 페이로드 폭주만 막는 값이다(업무
 # 규칙이 아니다). 요일 7 × 하루 144(편집 화면의 시각 스텝이 10분이라 하루가 144칸이다)가
 # 이론상 최대이고, 실제는 존당 한 자릿수다(본죽 실측 6행).
-_ZONE_SCHEDULE_MAX_ENTRIES = 1008
+_ZONE_SCHEDULE_MAX_OPS = 1008
 
 
-class ZoneScheduleEntryRequest(BaseModel):
-    """전환점 하나 — *"이 요일 이 시각부터 몇 도"*.
+class ZoneScheduleOpRequest(BaseModel):
+    """편집 걸음 하나 — *"이 좌표를 세워라 · 고쳐라 · 지워라"*.
 
     `setpoint_c` 를 **생략하면 끄기**다(`null` 도 같다). 저장 모델이 별도 플래그를 두지
-    않으므로 여기서도 두 모양을 가르지 않는다.
+    않으므로 여기서도 두 모양을 가르지 않는다 — 그래서 `UPDATE` 는 *"안 바꿈"* 을 표현하지
+    못하고, 바꾼 뒤의 상태를 통째로 싣는다.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    iso_weekday: int = Field(description="1=월 … 7=일. 범위 판정은 도메인이 진다(밖이면 400).")
-    at: time = Field(description="전환 시각(HH:MM 또는 HH:MM:SS). 10분 스텝은 화면 몫이라 서버는 안 잰다.")
+    op: Literal["CREATE", "UPDATE", "DELETE"] = Field(
+        description="걸음 종류. 시각을 옮기는 편집도 UPDATE 다(지우고 다시 세우지 않는다)."
+    )
+    iso_weekday: int = Field(description="1=월 … 7=일. 걸음이 가리키는 지금 좌표의 요일.")
+    at: time = Field(description="걸음이 가리키는 지금 좌표의 시각(HH:MM 또는 HH:MM:SS).")
+    to_iso_weekday: Optional[int] = Field(default=None, description="UPDATE 가 옮길 요일. 생략하면 제자리.")
+    to_at: Optional[time] = Field(default=None, description="UPDATE 가 옮길 시각. 생략하면 제자리.")
     setpoint_c: Optional[int] = Field(
         default=None,
-        description="설정 온도(℃). 생략하거나 null 이면 그 시각부터 끈다. 범위 판정은 도메인이 진다.",
+        description="CREATE·UPDATE 가 앉힐 설정 온도(℃). 생략하거나 null 이면 그 시각부터 끈다.",
     )
 
 
 class SaveZoneScheduleRequest(BaseModel):
-    """존 시간표 저장 — **전체 교체**다(D6).
+    """존 시간표 편집 — **걸음 목록**이다(D6 정정, 2026-08-24).
 
-    보낸 목록이 그 존의 시간표 전부가 된다. 목록에 없는 좌표는 지워지고, 빈 목록은
-    "전부 지운다" 는 뜻이다 — 편집 화면이 시간표 전체를 쥐고 있어 서버가 "무엇이
-    지워졌나" 를 추론할 필요가 없다.
+    통짜 교체가 아니다. 보낸 걸음만 적용되고 안 보낸 좌표는 그대로 남는다 — 화면이 시간표
+    전체를 다시 보낼 필요가 없고, 서버도 *"무엇이 지워졌나"* 를 대조로 추론하지 않는다.
+
+    **순서가 뜻을 가진다.** 좌표를 서로 넘겨주는 편집(`07:00`을 `06:50`으로 옮기고 그 자리에
+    새 전환점)은 보낸 차례대로 적용돼야 성립한다. 서버는 재배열하지 않는다.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    entries: list[ZoneScheduleEntryRequest] = Field(
+    ops: list[ZoneScheduleOpRequest] = Field(
         default_factory=list,
-        max_length=_ZONE_SCHEDULE_MAX_ENTRIES,
+        max_length=_ZONE_SCHEDULE_MAX_OPS,
         description=(
-            f"저장할 전환점 전부. 최대 {_ZONE_SCHEDULE_MAX_ENTRIES}개이며, 같은 (요일, 시각)이 "
-            "둘 이상이면 거부한다(400). 생략하거나 빈 목록이면 그 존의 시간표를 전부 지운다."
+            f"적용할 편집 걸음들, 보낸 순서대로. 최대 {_ZONE_SCHEDULE_MAX_OPS}개다. "
+            "생략하거나 빈 목록이면 아무것도 하지 않는다."
         ),
     )

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 from decimal import Decimal
 from typing import Callable, Optional
 from uuid import UUID, uuid4
@@ -590,6 +590,19 @@ class FakeZoneScheduleChangeRepository:
     def __init__(self, changes: list[ZoneScheduleChange] | None = None):
         self.changes: list[ZoneScheduleChange] = list(changes or [])
 
+    @staticmethod
+    def _sort_key(change: ZoneScheduleChange) -> tuple[int, time]:
+        """정렬 좌표 — 좌표 두 벌 중 **있는 쪽**을 센다.
+
+        NOTE 실물이 `coalesce(after_*, before_*)` 로 같은 규약을 쓴다
+        (`postgres_zone_schedule_change_repository._coordinate_weekday`). 한쪽만 보면
+        생성(before 없음)·삭제(after 없음) 갈래가 NULL 로 몰려 묶음 안의 차례가 좌표 순이
+        아니게 된다. 엔티티 검증기가 둘 다 비는 행을 막으므로 여기서 `None` 은 안 나온다.
+        """
+        coordinate = change.after_coordinate or change.before_coordinate
+        assert coordinate is not None  # 엔티티 검증기가 보장한다
+        return coordinate
+
     def record(self, *, changes: list[ZoneScheduleChange]) -> list[ZoneScheduleChange]:
         self.changes.extend(changes)
         return list(changes)
@@ -598,7 +611,7 @@ class FakeZoneScheduleChangeRepository:
         found = [
             change for change in self.changes if change.group_id == group_id and change.store_id == store_id
         ]
-        return sorted(found, key=lambda change: (change.iso_weekday, change.at))
+        return sorted(found, key=self._sort_key)
 
     def find_latest_group(self, *, zone_id: UUID) -> list[ZoneScheduleChange]:
         owned = [change for change in self.changes if change.zone_id == zone_id]
@@ -606,7 +619,7 @@ class FakeZoneScheduleChangeRepository:
             return []
         latest_group_id = owned[-1].group_id
         found = [change for change in owned if change.group_id == latest_group_id]
-        return sorted(found, key=lambda change: (change.iso_weekday, change.at))
+        return sorted(found, key=self._sort_key)
 
 
 # ---------------------------------------------------------------------------

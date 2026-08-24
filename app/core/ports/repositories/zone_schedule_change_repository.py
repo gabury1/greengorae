@@ -4,9 +4,9 @@
 구현 어댑터 `PostgresZoneScheduleChangeRepository`(outbound) 가 진다.
 
 **`ZoneScheduleRepository` 에 얹지 않는다.** 다른 표이고 무엇보다 **수명이 반대**다 —
-시간표는 통짜 교체라 매 저장마다 전량이 지워지고 다시 앉는 자리인데, 이력은 한 번 앉으면
-안 바뀌고 안 지워진다. 한 포트에 담으면 `replace_all` 과 `record` 가 같은 테이블을 뜻하는
-것처럼 읽히고, 그 오해 위에서 *"교체하면서 이력도 갈아 끼운다"* 는 구현이 나온다. 형제
+전환점은 세워지고 고쳐지고 지워지는 자리인데, 이력은 한 번 앉으면 안 바뀌고 안 지워진다.
+한 포트에 담으면 `delete` 와 `record` 가 같은 테이블을 뜻하는 것처럼 읽히고, 그 오해 위에서
+*"전환점을 지우면서 그 이력도 지운다"* 는 구현이 나온다. 형제
 포트(`ZoneOperationModeRepository`)가 같은 자리에 같은 문장을 적어 뒀다.
 
 - 여는 슬롯은 `record` · `find_by_group` · `find_latest_group` 셋이다. 표준 CRUD 다섯을
@@ -143,7 +143,7 @@ class ZoneScheduleChangeRepository(Protocol):
         그 예외를 연 이유는 이 슬롯이 *"고칠 셈으로 읽는"* 자리를 겸해서다 — 되돌리기는 존
         락을 잡은 뒤 여기에 *"아직 마지막 묶음인가"* 를 다시 묻고, 그 답이 맞을 때만 되쓴다.
         그 되물음이 락 밖이면 락은 쓰기만 줄 세우고 판정은 낡은 채라, 깨어난 되돌리기가 그
-        사이에 앉은 저장을 통짜 교체로 덮는다. 근거의 정본은
+        사이에 앉은 저장을 못 본 채 무른다. 근거의 정본은
         `postgres_zone_schedule_change_repository` 클래스 docstring 이다. **나머지 읽기
         슬롯을 따라 올리지 마라.**
 

@@ -63,6 +63,7 @@ EXPECTED_ROUTES = [
     "PATCH /api/v1/dashboard/stores/{store_id}/aircons/{aircon_id}",
     "PATCH /api/v1/dashboard/stores/{store_id}/aircons/{aircon_id}/nodes",
     "PATCH /api/v1/dashboard/stores/{store_id}/zones/{zone_id}",
+    "PATCH /api/v1/dashboard/stores/{store_id}/zones/{zone_id}/schedule",
     "PATCH /api/v1/dashboard/users/{member_id}",
     "PATCH /api/v1/dashboard/users/{member_id}/memberships/{membership_id}",
     "POST /api/v1/auth/dev-token",
@@ -97,7 +98,6 @@ EXPECTED_ROUTES = [
     "PUT /api/v1/dashboard/stores/{store_id}/owner",
     "PUT /api/v1/dashboard/stores/{store_id}/schedule",
     "PUT /api/v1/dashboard/stores/{store_id}/zones/{zone_id}/aircons/{aircon_id}",
-    "PUT /api/v1/dashboard/stores/{store_id}/zones/{zone_id}/schedule",
     "PUT /api/v1/mobile/settings/business-hours",
     "PUT /api/v1/mobile/settings/temperature-range",
 ]
@@ -152,6 +152,13 @@ def test_wire_route_count_is_79():
     #   되돌리기(`POST /mobile/schedule-changes/{group_id}/revert`) · 운영자 추적
     #   (`GET /dashboard/stores/{store_id}/schedule-changes`). 사장님이 값을 바꾸는 길 넷이
     #   여기서 다 서고, 무엇이 왜 바뀌었나를 운영자가 처음으로 읽는다(TG-265 1C, 슬라이스 H).
+    # 2026-08-24 79 → 79: **수가 안 바뀌고 한 자리가 갈렸다.** 시간표 저장이
+    #   `PUT …/zones/{zone_id}/schedule`(존 전량 통짜 교체)에서
+    #   `PATCH …/zones/{zone_id}/schedule` + `{"ops": [...]}`(전환점 하나씩 세우고 고치고
+    #   지우기)로 옮겼다 — 통짜 교체면 값 하나를 바꾸는 호출자 셋이 존 전량을 다시 쓰고
+    #   무엇이 바뀌었는지를 대조로 되찾아야 했다. 2026-08-17 의 `…/aircons` 와 같은 모양의
+    #   교체이고, 개수만 보는 이 단언이 그런 교체를 못 잡는다는 것이 위
+    #   `test_wire_snapshots_cover_every_api_v1_route` 가 목록을 함께 세는 이유다.
     assert len(_actual_routes()) == 79
 
 

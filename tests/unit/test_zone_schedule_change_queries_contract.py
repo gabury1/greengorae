@@ -50,14 +50,20 @@ def _row(
     actor_name: str | None = "김사장",
     created_at: datetime = NOW,
 ) -> dict:
-    """조인까지 끝난 한 줄의 대역."""
+    """조인까지 끝난 한 줄의 대역.
+
+    좌표가 **전·후 두 벌**이다. 기본은 값만 바뀐 줄이라 두 벌이 같다(`UPDATED`) — 옮겨진
+    줄은 아래 `TestTheProjectionCarriesBothNames` 가 직접 세운다.
+    """
     return {
         "id": row_id,
         "group_id": GROUP_ID,
         "zone_id": zone_id,
         "zone_name": zone_name,
-        "iso_weekday": 1,
-        "at": time(7, 0),
+        "before_iso_weekday": 1,
+        "before_at": time(7, 0),
+        "after_iso_weekday": 1,
+        "after_at": time(7, 0),
         "kind": ScheduleChangeKind.UPDATED.value,
         "before_c": 23,
         "after_c": 24,
@@ -189,6 +195,21 @@ class TestEmittedStatementMatchesTheContract:
         )
         assert STORE_ID in set(factory.compiled[0].params.values())
 
+    def test_both_coordinates_are_selected(self):
+        """좌표 네 칸이 다 실려야 한다 — 대역 행으로는 못 잡는 자리라 문장에서 잰다.
+
+        위 투영 테스트는 `_row()` 가 주는 dict 를 그대로 세우므로, SELECT 에서 칸 하나가
+        빠져도 초록이다. 빠진 채 프로덕션에 나가면 그 칸은 실 DB 행에 없어 `KeyError` 가
+        되고, 추적 목록이 통째로 500 이 된다.
+        """
+        queries, factory = _queries([_row()])
+        queries.list_changes(store_id=STORE_ID, limit=20, after=None)
+        statement = factory.statements[0]
+        for column in ("before_iso_weekday", "before_at", "after_iso_weekday", "after_at"):
+            assert f"zone_schedule_changes.{column}" in statement, (
+                f"`{column}` 이 SELECT 에 없다 — 투영이 그 칸을 못 세운다"
+            )
+
     def test_both_joins_are_left_joins(self):
         """존이 지워진 이력도, 누른 사람이 없는 이력도 목록에 뜬다."""
         queries, factory = _queries([_row()])
@@ -247,6 +268,38 @@ class TestTheProjectionCarriesBothNames:
         assert view.cause is ScheduleChangeCause.FEEDBACK
         assert (view.before_c, view.after_c) == (23, 24)
         assert view.group_id == GROUP_ID
+
+    def test_a_row_carries_both_coordinates(self):
+        """좌표 네 칸이 그대로 투영에 실린다 — 화면이 *"어디서 어디로"* 를 그리는 재료다.
+
+        한 벌만 실으면 옮겨진 줄이 *"07:00 을 고쳤다"* 로 보이고, 사장님이 시간표 화면과
+        대조할 때 옮겨진 자리(06:50)가 어디서도 안 나온다.
+        """
+        moved = _row()
+        moved["after_at"] = time(6, 50)
+        moved["kind"] = ScheduleChangeKind.MOVED.value
+        queries, _ = _queries([moved])
+
+        [view] = queries.list_changes(store_id=STORE_ID, limit=20, after=None)
+
+        assert (view.before_iso_weekday, view.before_at) == (1, time(7, 0))
+        assert (view.after_iso_weekday, view.after_at) == (1, time(6, 50))
+        assert view.kind is ScheduleChangeKind.MOVED
+
+    def test_a_created_row_has_no_before_coordinate(self):
+        """생성 줄은 `before_*` 가 통째로 빈다 — 그 빈 칸이 곧 *"없던 자리에 섰다"* 다."""
+        created = _row()
+        created["before_iso_weekday"] = None
+        created["before_at"] = None
+        created["before_c"] = None
+        created["kind"] = ScheduleChangeKind.CREATED.value
+        queries, _ = _queries([created])
+
+        [view] = queries.list_changes(store_id=STORE_ID, limit=20, after=None)
+
+        assert (view.before_iso_weekday, view.before_at) == (None, None)
+        assert (view.after_iso_weekday, view.after_at) == (1, time(7, 0))
+        assert view.kind is ScheduleChangeKind.CREATED
 
     def test_history_of_a_deleted_zone_still_comes_out_without_a_name(self):
         """존이 지워지면 귀속이 풀린다 — 그때도 줄이 남는 것이 이 표의 목적이다."""

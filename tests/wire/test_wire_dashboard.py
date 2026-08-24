@@ -924,6 +924,11 @@ def test_wire_dashboard_detach_zone_aircon(wire_app, client):
 # 시간표는 조회·저장이 **같은 봉투**를 낸다 — 저장 응답이 저장된 것을 그대로 되비춘다.
 # 두 스냅샷의 계약은 `at` 이 `"07:00:00"` 문자열로 나가는 것과 끄기 전환점의 `setpoint_c`
 # 가 필드 생략이 아니라 `null` 이라는 것이다.
+#
+# NOTE **저장은 `PATCH` + `{"ops": [...]}` 다**(2026-08-24). 통짜 교체(`PUT` + `entries`)가
+# 아니라 전환점 하나씩 세우고 고치고 지운다 — 그런데도 **응답 봉투는 안 바뀐다**: 한 점을
+# 지우면 앞 구간이 늘어나므로 걸음만 되비추면 화면이 이웃 구간의 뜻을 다시 계산해야 한다.
+# 그래서 저장 응답은 여전히 그 존의 전환점 전량이고, 두 스냅샷이 같은 모양인 것이 정상이다.
 
 ZONE_SCHEDULE = ZoneScheduleResult(
     zone_id=ZONE_UUID,
@@ -943,14 +948,17 @@ def test_wire_dashboard_get_zone_schedule(wire_app, client):
 
 
 def test_wire_dashboard_save_zone_schedule(wire_app, client):
+    """걸음 셋(세우기·옮기기·지우기)이 한 요청으로 간다 — 그래도 응답은 시간표 전량이다."""
     stub(wire_app, get_save_zone_schedule_usecase, ZONE_SCHEDULE)
 
-    response = client.put(
+    response = client.patch(
         f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/schedule",
         json={
-            "entries": [
-                {"iso_weekday": 1, "at": "07:00", "setpoint_c": 23},
-                {"iso_weekday": 1, "at": "20:00", "setpoint_c": None},
+            "ops": [
+                {"op": "CREATE", "iso_weekday": 1, "at": "07:00", "setpoint_c": 23},
+                # 시각을 옮기면서 값도 바꾸는 걸음 — 지우고 다시 세우지 않는다.
+                {"op": "UPDATE", "iso_weekday": 1, "at": "16:00", "to_at": "15:50", "setpoint_c": 24},
+                {"op": "DELETE", "iso_weekday": 1, "at": "20:00"},
             ]
         },
     )
@@ -958,15 +966,22 @@ def test_wire_dashboard_save_zone_schedule(wire_app, client):
     assert_wire("dashboard_save_zone_schedule", response)
 
 
+# 추적 목록의 계약은 **좌표 네 칸이 다 나가는 것**이다(2026-08-24). 한쪽이 통째로 `null` 인
+# 것이 생성(`before_*` 없음)·삭제(`after_*` 없음)이고 둘 다 있고 다른 것이 이동(`MOVED`)이라,
+# 화면은 그 넷을 보고서야 *"어디서 어디로"* 를 그린다. 아래 세 줄이 그 갈래 셋을 든다.
+
 ZONE_SCHEDULE_CHANGES = ZoneScheduleChangesPageResult(
     items=[
+        # 값만 바뀐 줄 — 좌표 두 벌이 같다.
         ZoneScheduleChangeResult(
             id=UUID("019700aa-0000-7000-8000-000000000061"),
             group_id=UUID("019700aa-0000-7000-8000-000000000051"),
             zone_id=ZONE_UUID,
             zone_name="1층 홀",
-            iso_weekday=1,
-            at=time(7, 0),
+            before_iso_weekday=1,
+            before_at=time(7, 0),
+            after_iso_weekday=1,
+            after_at=time(7, 0),
             kind=ScheduleChangeKind.UPDATED,
             before_c=23,
             after_c=24,
@@ -975,12 +990,31 @@ ZONE_SCHEDULE_CHANGES = ZoneScheduleChangesPageResult(
             actor_name="김사장",
             created_at=DT,
         ),
-        # 존이 지워진 이력 — 이름 둘이 비어도 목록에서 안 빠진다.
+        # 옮겨진 줄 — 좌표 두 벌이 다르고 값도 함께 바뀌었다.
+        ZoneScheduleChangeResult(
+            id=UUID("019700aa-0000-7000-8000-000000000063"),
+            group_id=UUID("019700aa-0000-7000-8000-000000000051"),
+            zone_id=ZONE_UUID,
+            zone_name="1층 홀",
+            before_iso_weekday=1,
+            before_at=time(16, 0),
+            after_iso_weekday=1,
+            after_at=time(15, 50),
+            kind=ScheduleChangeKind.MOVED,
+            before_c=23,
+            after_c=24,
+            cause=ScheduleChangeCause.OPERATOR,
+            actor_member_id=MEMBER_UUID,
+            actor_name="김사장",
+            created_at=DT,
+        ),
+        # 존이 지워진 이력 — 이름 둘이 비어도 목록에서 안 빠진다. 지워진 전환점이라
+        # `after_*` 가 통째로 비고, 그 빈 칸이 곧 `DELETED` 다.
         ZoneScheduleChangeResult(
             id=UUID("019700aa-0000-7000-8000-000000000062"),
             group_id=UUID("019700aa-0000-7000-8000-000000000052"),
-            iso_weekday=6,
-            at=time(10, 0),
+            before_iso_weekday=6,
+            before_at=time(10, 0),
             kind=ScheduleChangeKind.DELETED,
             before_c=23,
             cause=ScheduleChangeCause.OPERATOR,

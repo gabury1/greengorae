@@ -251,7 +251,7 @@ class TestForUpdateIsAnArgumentAndReachesTheSql:
 
         되돌리기(`RevertScheduleChangeUsecase`)가 존 행을 고치려는 것이 아니라 같은 존을
         만지는 트랜잭션들을 줄 세우려고 잡는다. 그러면 같은 존을 잠그는 형제 슬롯
-        (`ZoneScheduleRepository.replace_all` · `ZoneOperationModeRepository.schedule`)과
+        (`PostgresZoneScheduleRepository._lock_zone` · `ZoneOperationModeRepository.schedule`)과
         같은 강도여야 한다 — `FOR UPDATE` 로 올리면 자식 FK INSERT 가 자동으로 잡는
         `FOR KEY SHARE` 와 충돌해, 그 INSERT 를 먼저 낸 트랜잭션이 이 락으로 올라오는
         경로(`comfort_feedback` → `create_feedback_usecase`)에서 `DeadlockDetected` →

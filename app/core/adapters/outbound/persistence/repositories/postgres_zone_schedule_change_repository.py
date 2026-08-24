@@ -17,9 +17,8 @@
 
 같은 `group_id` 를 든 행들이 목록 하나로 와서 문장 하나로 앉는다. 행마다 INSERT 를 돌면
 확장 한 번이 여러 번의 왕복이 되고, 중간에 터졌을 때 **묶음이 반쯤 남는다** — 그때
-되돌리기는 형제 행 일부만 무르고 나머지는 밀린 채 둔다. 선례는 형제 저장소
-(`postgres_zone_schedule_repository.replace_all`)이고, 그 파일이 이 레포의 다건 `.values([…])`
-첫 사례라 발행 문장을 계약 테스트가 문자열로 못박은 것도 같다
+되돌리기는 형제 행 일부만 무르고 나머지는 밀린 채 둔다. 이 레포에서 다건 `.values([…])`
+를 쓰는 자리가 여기라, 발행 문장을 계약 테스트가 문자열로 못박는다
 (`tests/unit/test_zone_schedule_change_repository_contract.py`).
 
 ## 락을 잡지 않는다 — 이 표에는 잡을 것이 없다
@@ -44,7 +43,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session, sessionmaker
@@ -55,6 +54,20 @@ from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
 from app.core.ports.repositories.zone_schedule_change_repository import (
     ZoneScheduleChangeRepository,
 )
+
+
+def _coordinate_weekday(rows):
+    """정렬용 요일 — 좌표 두 벌 중 **있는 쪽**을 센다.
+
+    생성 행은 `before_*` 가, 삭제 행은 `after_*` 가 비어 있다. 어느 한쪽만 보고 정렬하면
+    그 갈래가 NULL 로 몰려 묶음 안의 차례가 좌표 순이 아니게 된다.
+    """
+    return func.coalesce(rows.c.after_iso_weekday, rows.c.before_iso_weekday)
+
+
+def _coordinate_at(rows):
+    """정렬용 시각 — 형제 함수와 같은 규약."""
+    return func.coalesce(rows.c.after_at, rows.c.before_at)
 
 
 class PostgresZoneScheduleChangeRepository(ZoneScheduleChangeRepository):
@@ -107,8 +120,10 @@ class PostgresZoneScheduleChangeRepository(ZoneScheduleChangeRepository):
             group_id=row["group_id"],
             store_id=row["store_id"],
             zone_id=row["zone_id"],
-            iso_weekday=row["iso_weekday"],
-            at=row["at"],
+            before_iso_weekday=row["before_iso_weekday"],
+            before_at=row["before_at"],
+            after_iso_weekday=row["after_iso_weekday"],
+            after_at=row["after_at"],
             kind=row["kind"],
             before_c=row["before_c"],
             after_c=row["after_c"],
@@ -148,8 +163,10 @@ class PostgresZoneScheduleChangeRepository(ZoneScheduleChangeRepository):
                                 "group_id": change.group_id,
                                 "store_id": change.store_id,
                                 "zone_id": change.zone_id,
-                                "iso_weekday": change.iso_weekday,
-                                "at": change.at,
+                                "before_iso_weekday": change.before_iso_weekday,
+                                "before_at": change.before_at,
+                                "after_iso_weekday": change.after_iso_weekday,
+                                "after_at": change.after_at,
                                 "kind": change.kind.value,
                                 "before_c": change.before_c,
                                 "after_c": change.after_c,
@@ -184,7 +201,7 @@ class PostgresZoneScheduleChangeRepository(ZoneScheduleChangeRepository):
             .where(rows.c.group_id == group_id, rows.c.store_id == store_id)
             # 정렬을 저장소가 진다 — 한 묶음은 같은 시각에 앉아 시각으로 차례가 안 정해지고,
             # 화면은 시간표와 같은 좌표 차례로 그려야 사람이 대조할 수 있다.
-            .order_by(rows.c.iso_weekday, rows.c.at)
+            .order_by(_coordinate_weekday(rows), _coordinate_at(rows))
         )
         # `read_tx()` 다 — 주변 `UnitOfWork` 세션이 있으면 빌린다(클래스 docstring 의
         # "그 규율의 예외"). 없으면 자기 세션을 여니 경계 밖 호출자의 동작은 안 바뀐다.
@@ -217,7 +234,9 @@ class PostgresZoneScheduleChangeRepository(ZoneScheduleChangeRepository):
             .scalar_subquery()
         )
         statement = (
-            select(rows).where(rows.c.group_id == latest_group).order_by(rows.c.iso_weekday, rows.c.at)
+            select(rows)
+            .where(rows.c.group_id == latest_group)
+            .order_by(_coordinate_weekday(rows), _coordinate_at(rows))
         )
         # `read_tx()` 다 — 주변 `UnitOfWork` 세션이 있으면 빌린다(클래스 docstring 의
         # "그 규율의 예외"). 없으면 자기 세션을 여니 경계 밖 호출자의 동작은 안 바뀐다.

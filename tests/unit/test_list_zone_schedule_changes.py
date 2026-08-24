@@ -43,13 +43,16 @@ class FakeZoneScheduleChangeQueries:
 
 
 def _view(index: int, *, zone_name: str | None = "1층 홀") -> ZoneScheduleChangeView:
+    """추적 목록 한 줄의 투영 — 값만 바뀐 줄이라 좌표 두 벌이 같다(`UPDATED`)."""
     return ZoneScheduleChangeView(
         id=UUID(int=index),
         group_id=UUID(int=1000 + index),
         zone_id=ZONE_ID if zone_name is not None else None,
         zone_name=zone_name,
-        iso_weekday=1,
-        at=time(7, 0),
+        before_iso_weekday=1,
+        before_at=time(7, 0),
+        after_iso_weekday=1,
+        after_at=time(7, 0),
         kind=ScheduleChangeKind.UPDATED,
         before_c=23,
         after_c=24,
@@ -122,6 +125,41 @@ def test_투영이_화면_모양으로_옮겨진다():
     item = page.items[0]
     assert (item.kind, item.cause) == (ScheduleChangeKind.UPDATED, ScheduleChangeCause.FEEDBACK)
     assert (item.before_c, item.after_c) == (23, 24)
+    assert (item.before_iso_weekday, item.before_at) == (1, time(7, 0))
+    assert (item.after_iso_weekday, item.after_at) == (1, time(7, 0))
+
+
+def test_옮겨진_줄은_좌표_두_벌이_그대로_실린다():
+    """한 벌만 옮기면 화면이 *"어디서 어디로"* 를 못 그린다 — 옮긴 자리가 사라진다."""
+    moved = _view(0).model_copy(update={"after_at": time(6, 50), "kind": ScheduleChangeKind.MOVED})
+    usecase = ListZoneScheduleChangesUsecase(FakeZoneScheduleChangeQueries([moved]))
+
+    page = usecase.execute(store_id=STORE_ID, limit=10, cursor=None)
+
+    item = page.items[0]
+    assert (item.before_iso_weekday, item.before_at) == (1, time(7, 0))
+    assert (item.after_iso_weekday, item.after_at) == (1, time(6, 50))
+    assert item.kind is ScheduleChangeKind.MOVED
+
+
+def test_생성된_줄은_전_좌표가_빈_채로_실린다():
+    """빈 `before_*` 가 곧 *"없던 자리에 전환점이 섰다"* 다 — 채워 넣으면 거짓이 된다."""
+    created = _view(0).model_copy(
+        update={
+            "before_iso_weekday": None,
+            "before_at": None,
+            "before_c": None,
+            "kind": ScheduleChangeKind.CREATED,
+        }
+    )
+    usecase = ListZoneScheduleChangesUsecase(FakeZoneScheduleChangeQueries([created]))
+
+    page = usecase.execute(store_id=STORE_ID, limit=10, cursor=None)
+
+    item = page.items[0]
+    assert (item.before_iso_weekday, item.before_at, item.before_c) == (None, None, None)
+    assert (item.after_iso_weekday, item.after_at) == (1, time(7, 0))
+    assert item.kind is ScheduleChangeKind.CREATED
 
 
 def test_존이_지워진_이력도_목록에_뜬다():

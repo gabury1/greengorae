@@ -18,6 +18,10 @@ CI 에 정적 타입체커가 없다(dev 의존성 = pytest·pytest-asyncio·imp
   결정이라, 그 비대칭을 아래에서 명시로 잰다(근거는 포트 docstring).
 - **`update`·`delete` 슬롯이 없다.** 이력은 낸 뒤로 안 바뀌고, `delete` 가 열려 있으면
   다음 사람이 *"되돌렸으니 원본을 지운다"* 로 집어든다 — 그러면 같은 묶음이 두 번 물린다.
+
+NOTE 2026-08-24 에 이력 행의 좌표가 **전·후 두 벌**이 됐다. 여기 대역 행이 그 넷을 다 들고,
+묶음 안의 정렬이 `coalesce(after, before)` 인 것도 아래에서 잰다 — 한 벌만 보고 정렬하면
+생성·삭제 갈래가 NULL 로 몰린다.
 """
 
 import inspect
@@ -53,14 +57,20 @@ _DIALECT = postgresql.dialect()
 
 
 def _row(*, row_id: UUID = ROW_ID, iso_weekday: int = 1, at: time = time(7, 0)) -> dict:
-    """저장소가 되읽는 이력 한 줄의 대역 — 저장된 모양 그대로다."""
+    """저장소가 되읽는 이력 한 줄의 대역 — 저장된 모양 그대로다.
+
+    좌표가 **전·후 두 벌**이다. 기본은 값만 바뀐 행이라 두 벌이 같은 좌표를 든다
+    (`UPDATED`) — 옮겨진 행·생성·삭제는 그 자리의 테스트가 직접 세운다.
+    """
     return {
         "id": row_id,
         "group_id": GROUP_ID,
         "store_id": STORE_ID,
         "zone_id": ZONE_ID,
-        "iso_weekday": iso_weekday,
-        "at": at,
+        "before_iso_weekday": iso_weekday,
+        "before_at": at,
+        "after_iso_weekday": iso_weekday,
+        "after_at": at,
         "kind": ScheduleChangeKind.UPDATED.value,
         "before_c": 23,
         "after_c": 24,
@@ -138,13 +148,16 @@ def _change(
     kind: ScheduleChangeKind = ScheduleChangeKind.UPDATED,
     cause: ScheduleChangeCause = ScheduleChangeCause.FEEDBACK,
 ) -> ZoneScheduleChange:
+    """남길 이력 한 줄 — 좌표 두 벌이 같은 값만 바뀐 행이다(`UPDATED`)."""
     return ZoneScheduleChange(
         id=row_id,
         group_id=GROUP_ID,
         store_id=STORE_ID,
         zone_id=ZONE_ID,
-        iso_weekday=iso_weekday,
-        at=at,
+        before_iso_weekday=iso_weekday,
+        before_at=at,
+        after_iso_weekday=iso_weekday,
+        after_at=at,
         kind=kind,
         before_c=23,
         after_c=24,
@@ -208,13 +221,17 @@ class TestSlotSetIsExactlyTheContract:
     def test_the_history_slots_are_not_folded_into_the_schedule_port(self):
         """시간표 포트에 안 얹는다 — 두 표의 **수명이 반대**다(포트 docstring).
 
-        시간표는 매 저장마다 전량이 지워지고 다시 앉는 자리이고, 이력은 한 번 앉으면 안
-        바뀐다. 한 포트에 담으면 *"교체하면서 이력도 갈아 끼운다"* 는 구현이 나온다.
+        전환점은 세워지고 고쳐지고 지워지는 자리이고, 이력은 한 번 앉으면 안 바뀐다. 한
+        포트에 담으면 `delete` 와 `record` 가 같은 표를 뜻하는 것처럼 읽히고, 그 오해 위에서
+        *"전환점을 지우면서 그 이력도 지운다"* 는 구현이 나온다.
         """
         from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
 
         assert not hasattr(ZoneScheduleRepository, "record")
-        assert not hasattr(ZoneScheduleChangeRepository, "replace_all")
+        for name in ("find_all", "create", "update", "delete"):
+            assert not hasattr(ZoneScheduleChangeRepository, name), (
+                f"시간표 슬롯 `{name}` 이 이력 포트에 섰다 — 두 표의 수명이 한 포트에 섞였다"
+            )
 
 
 class TestArgumentsAreKeywordOnlyAndTheBoundaryIsPerSlot:
@@ -339,10 +356,19 @@ class TestTheGroupLookupIsBoundedByTheStore:
         assert STORE_ID in params and GROUP_ID in params
 
     def test_the_group_is_ordered_by_the_schedule_coordinate(self):
-        """한 묶음은 같은 시각에 앉아 시각으로 차례가 안 정해진다 — 좌표가 그 차례다."""
+        """한 묶음은 같은 시각에 앉아 시각으로 차례가 안 정해진다 — 좌표가 그 차례다.
+
+        좌표가 두 벌이라 정렬은 **있는 쪽**을 센다(`coalesce(after, before)`). 어느 한 벌만
+        보고 정렬하면 그 벌이 비는 갈래 — 생성 행은 `before_*`, 삭제 행은 `after_*` 가
+        빈다 — 가 NULL 로 몰려, 묶음 안의 차례가 시간표 차례와 안 맞는다.
+        """
         repo, factory = _repo([_row()])
         repo.find_by_group(store_id=STORE_ID, group_id=GROUP_ID)
-        assert "ORDER BY zone_schedule_changes.iso_weekday, zone_schedule_changes.at" in factory.statements[0]
+        assert (
+            "ORDER BY coalesce(zone_schedule_changes.after_iso_weekday,"
+            " zone_schedule_changes.before_iso_weekday),"
+            " coalesce(zone_schedule_changes.after_at, zone_schedule_changes.before_at)"
+        ) in factory.statements[0]
 
     def test_absence_is_an_empty_list_not_an_exception(self):
         """부재를 값으로 말한다 — 번역은 창구가 진다(포트 docstring).

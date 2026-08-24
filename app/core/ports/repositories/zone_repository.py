@@ -106,7 +106,7 @@ class ZoneRepository(Protocol):
         (`RevertScheduleChangeUsecase`)가 그 모양이다.
 
         **강도는 `FOR NO KEY UPDATE` 다.** 존 행을 고치려는 것이 아니라 **자물쇠로 쓰는**
-        호출부라, 같은 존을 잠그는 형제 슬롯(`ZoneScheduleRepository.replace_all` ·
+        호출부라, 같은 존을 잠그는 형제 슬롯(`ZoneScheduleRepository` 의 쓰기 셋 ·
         `ZoneOperationModeRepository.schedule`)과 같은 강도여야 한다. `FOR UPDATE` 로
         올리면 자식 FK INSERT 가 잡는 `FOR KEY SHARE` 와 부딪혀 데드락이 난다(근거와 실측은
         `postgres_zone_schedule_repository` 모듈 docstring 의 "락 강도").

@@ -88,9 +88,10 @@ class ZoneScheduleChangeView(BaseModel):
     않는다 — 빼면 *"존을 지웠더니 그 존을 고친 기록이 통째로 사라졌다"* 가 되어 이력을
     남긴 이유가 무너진다.
 
-    **`kind` 와 `after_c` 를 함께 읽어야 뜻이 선다.** `after_c` 가 비어 있는 것은 *"끄기로
-    바꿨다"*(`UPDATED`)일 수도 *"전환점을 지웠다"*(`DELETED`)일 수도 있고, 전환점 모델에서
-    둘은 다른 사건이다 — 끄기는 그 시각에 끄고, 삭제는 앞선 값이 그 구간을 이어 간다.
+    **`kind` 가 좌표 두 벌을 한 낱말로 요약한다.** `after_c` 만 비어 있는 것은 *"끄기로
+    바꿨다"*(`UPDATED`)이고 `after_at` 까지 빈 것은 *"전환점을 지웠다"*(`DELETED`)다 —
+    전환점 모델에서 둘은 다른 사건이라(끄기는 그 시각에 끄고, 삭제는 앞선 값이 그 구간을
+    이어 간다) 화면이 그 둘을 다르게 그려야 한다. `MOVED` 는 좌표가 옮겨진 줄이다.
     """
 
     id: UUID
@@ -102,9 +103,13 @@ class ZoneScheduleChangeView(BaseModel):
     zone_id: Optional[UUID] = None
     zone_name: Optional[str] = None
 
-    # 바뀐 전환점의 좌표. 시간표 화면과 같은 어휘라 사람이 대조할 수 있다.
-    iso_weekday: int  # 1=월 … 7=일
-    at: time
+    # 바뀐 전환점의 좌표 — **전·후 두 벌이다.** 시간표 화면과 같은 어휘라 사람이 대조할 수
+    # 있고, 두 벌인 것은 전환점이 다른 시각으로 옮겨지는 편집이 한 줄로 오기 때문이다.
+    # 한쪽이 통째로 비어 있는 것이 생성(`before` 없음)·삭제(`after` 없음)다.
+    before_iso_weekday: Optional[int] = None  # 1=월 … 7=일
+    before_at: Optional[time] = None
+    after_iso_weekday: Optional[int] = None
+    after_at: Optional[time] = None
 
     kind: ScheduleChangeKind
     # 끄기가 `None` 이다 — 위 docstring 의 `kind` 와 짝지어 읽는다.

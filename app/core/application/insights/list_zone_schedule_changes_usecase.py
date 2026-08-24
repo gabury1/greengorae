@@ -66,11 +66,15 @@ class ZoneScheduleChangeResult(BaseModel):
     zone_id: Optional[UUID] = None
     zone_name: Optional[str] = None
 
-    iso_weekday: int  # 1=월 … 7=일. 시간표 화면과 같은 어휘라 사람이 대조할 수 있다
-    at: time  # 바뀐 전환점의 시각
+    # 바뀐 전환점의 좌표 — **전·후 두 벌이다.** 한쪽이 통째로 비어 있는 것이 생성·삭제이고,
+    # 둘 다 있고 다른 것이 이동이다. 시간표 화면과 같은 어휘라 사람이 대조할 수 있다.
+    before_iso_weekday: Optional[int] = None  # 1=월 … 7=일
+    before_at: Optional[time] = None
+    after_iso_weekday: Optional[int] = None
+    after_at: Optional[time] = None
 
-    # `after_c` 가 비어 있는 것이 *"끄기로 바꿨다"*(`UPDATED`)인지 *"전환점을 지웠다"*
-    # (`DELETED`)인지는 이 칸과 짝지어야 갈린다.
+    # 좌표 두 벌을 한 낱말로 요약한다. `after_c` 만 빈 것이 *"끄기로 바꿨다"*(`UPDATED`)이고
+    # `after_at` 까지 빈 것이 *"전환점을 지웠다"*(`DELETED`)다.
     kind: ScheduleChangeKind
     before_c: Optional[int] = None
     after_c: Optional[int] = None
@@ -88,8 +92,10 @@ class ZoneScheduleChangeResult(BaseModel):
             group_id=view.group_id,
             zone_id=view.zone_id,
             zone_name=view.zone_name,
-            iso_weekday=view.iso_weekday,
-            at=view.at,
+            before_iso_weekday=view.before_iso_weekday,
+            before_at=view.before_at,
+            after_iso_weekday=view.after_iso_weekday,
+            after_at=view.after_at,
             kind=view.kind,
             before_c=view.before_c,
             after_c=view.after_c,

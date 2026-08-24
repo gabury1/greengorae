@@ -15,6 +15,9 @@ skip. 가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한
   부류를 실제로 심어 봐야 갈린다.
 - **경계가 이 표의 컬럼이다.** `zones` 를 지나 걸면 존이 지워진 이력이 경계 밖으로 밀린다 —
   대역에서는 `zones.store_id` 가 문장에 없다는 것까지만 보인다.
+- **좌표 네 칸이 그대로 실린다.** 전·후 두 벌이라(2026-08-24) 한 벌만 옮기면 이동한 줄이
+  화면에서 값 변경과 구분되지 않고, 한쪽이 통째로 빈 생성·삭제 줄은 그 **빈 칸**이 곧
+  뜻이라 조인·투영을 지나며 살아 있어야 한다.
 """
 
 from __future__ import annotations
@@ -42,6 +45,10 @@ OTHER_STORE_ID = UUID("019701ce-0000-7000-8000-0000000f3a02")
 ZONE_ID = UUID("019701ce-0000-7000-8000-0000000f3b01")
 FOREIGN_ZONE_ID = UUID("019701ce-0000-7000-8000-0000000f3b02")
 MEMBER_ID = UUID("019701ce-0000-7000-8000-0000000f3c01")
+
+# 좌표는 `(요일, 시각)` 한 벌이다. 시각을 한 값으로 고정해 두면 행을 가르는 축이 요일
+# 하나로 남아, 아래 테스트들이 "몇째 줄인가" 를 요일로만 말할 수 있다.
+AT = time(7, 0)
 
 
 @pytest.fixture()
@@ -115,8 +122,8 @@ def _insert(
     *,
     store_id: UUID = STORE_ID,
     zone_id: UUID | None = ZONE_ID,
-    iso_weekday: int = 1,
-    at: time = time(7, 0),
+    before: tuple[int, time] | None = (1, AT),
+    after: tuple[int, time] | None = (1, AT),
     kind: str = "UPDATED",
     cause: str = "FEEDBACK",
     actor_member_id: UUID | None = MEMBER_ID,
@@ -126,15 +133,23 @@ def _insert(
 
     조회 갈래의 테스트가 정본 저장소에 매달리면 그쪽이 깨졌을 때 여기도 함께 빨개져
     원인이 흐려진다(형제 조회 테스트와 같은 규율).
+
+    NOTE 좌표를 **한 벌씩 통째로** 받는다(`(요일, 시각)` 또는 `None`). 네 칸을 따로 받으면
+    저장 CHECK(`ck_zone_schedule_changes_coordinate_pair`)가 막는 반쪽짜리 좌표를 이 헬퍼가
+    지어낼 수 있고, 그때 빨개지는 것은 조회가 아니라 심는 쪽이다.
     """
     row_id = uuid4()
+    before_iso_weekday, before_at = before if before is not None else (None, None)
+    after_iso_weekday, after_at = after if after is not None else (None, None)
     conn.execute(
         text(
             """
             insert into zone_schedule_changes
-                (id, group_id, store_id, zone_id, iso_weekday, at, kind,
+                (id, group_id, store_id, zone_id,
+                 before_iso_weekday, before_at, after_iso_weekday, after_at, kind,
                  before_c, after_c, cause, actor_member_id)
-            values (:id, :group_id, :store_id, :zone_id, :iso_weekday, :at, :kind,
+            values (:id, :group_id, :store_id, :zone_id,
+                    :before_iso_weekday, :before_at, :after_iso_weekday, :after_at, :kind,
                     23, 24, :cause, :actor_member_id)
             """
         ),
@@ -143,8 +158,10 @@ def _insert(
             "group_id": str(group_id or uuid4()),
             "store_id": str(store_id),
             "zone_id": None if zone_id is None else str(zone_id),
-            "iso_weekday": iso_weekday,
-            "at": at,
+            "before_iso_weekday": before_iso_weekday,
+            "before_at": before_at,
+            "after_iso_weekday": after_iso_weekday,
+            "after_at": after_at,
             "kind": kind,
             "cause": cause,
             "actor_member_id": None if actor_member_id is None else str(actor_member_id),
@@ -168,6 +185,46 @@ def test_a_row_carries_both_joined_names(engine) -> None:
     assert view.kind is ScheduleChangeKind.UPDATED
     assert view.cause is ScheduleChangeCause.FEEDBACK
     assert (view.before_c, view.after_c) == (23, 24)
+
+
+def test_the_projection_carries_all_four_coordinate_columns(engine) -> None:
+    """좌표 **네 칸**이 투영에 그대로 실린다 — 화면이 *"어디서 어디로"* 를 그리는 근거다.
+
+    한 벌만 옮기면 이동(`MOVED`)한 줄이 값 변경과 구분되지 않아, 목록이 *"07:00 을
+    06:50 으로 옮겼다"* 를 말할 수단을 잃는다.
+    """
+    with engine.begin() as conn:
+        row_id = _insert(conn, before=(1, AT), after=(3, time(6, 50)), kind="MOVED")
+
+    [view] = _queries(engine).list_changes(store_id=STORE_ID, limit=20, after=None)
+
+    assert view.id == row_id
+    assert (view.before_iso_weekday, view.before_at) == (1, AT)
+    assert (view.after_iso_weekday, view.after_at) == (3, time(6, 50))
+    assert view.kind is ScheduleChangeKind.MOVED
+
+
+@pytest.mark.parametrize(
+    "before,after,kind",
+    [
+        (None, (1, AT), "CREATED"),
+        ((1, AT), None, "DELETED"),
+    ],
+)
+def test_a_one_sided_coordinate_keeps_its_empty_half(engine, before, after, kind: str) -> None:
+    """한쪽이 통째로 빈 줄이 그 모양 그대로 나온다 — **빈 칸이 뜻을 진다.**
+
+    생성은 `before` 가, 삭제는 `after` 가 없다. 투영이 빈 칸을 다른 벌의 값으로 메우면
+    화면은 있지도 않았던 전환점을 그리고, 되돌리기는 되세울 좌표를 잘못 고른다.
+    """
+    with engine.begin() as conn:
+        _insert(conn, before=before, after=after, kind=kind)
+
+    [view] = _queries(engine).list_changes(store_id=STORE_ID, limit=20, after=None)
+
+    assert (view.before_iso_weekday, view.before_at) == (before or (None, None))
+    assert (view.after_iso_weekday, view.after_at) == (after or (None, None))
+    assert view.kind is ScheduleChangeKind(kind)
 
 
 def test_history_of_a_deleted_zone_stays_in_the_list(engine) -> None:
@@ -224,7 +281,7 @@ def test_the_cursor_walks_a_batch_of_identical_timestamps_without_gaps(engine) -
     group_id = uuid4()
     with engine.begin() as conn:
         for iso_weekday in range(1, 6):
-            _insert(conn, iso_weekday=iso_weekday, group_id=group_id)
+            _insert(conn, before=(iso_weekday, AT), after=(iso_weekday, AT), group_id=group_id)
 
     queries = _queries(engine)
     whole = queries.list_changes(store_id=STORE_ID, limit=20, after=None)
@@ -246,9 +303,9 @@ def test_the_cursor_walks_a_batch_of_identical_timestamps_without_gaps(engine) -
 def test_the_newest_change_comes_first(engine) -> None:
     """최신순이다 — 추적 창구가 *"방금 무엇이 바뀌었나"* 를 먼저 보여준다."""
     with engine.begin() as conn:
-        older = _insert(conn, iso_weekday=1)
+        older = _insert(conn, before=(1, AT), after=(1, AT))
     with engine.begin() as conn:
-        newer = _insert(conn, iso_weekday=2)
+        newer = _insert(conn, before=(2, AT), after=(2, AT))
 
     views = _queries(engine).list_changes(store_id=STORE_ID, limit=20, after=None)
 
@@ -258,7 +315,7 @@ def test_the_newest_change_comes_first(engine) -> None:
 def test_the_limit_caps_the_page(engine) -> None:
     with engine.begin() as conn:
         for iso_weekday in range(1, 5):
-            _insert(conn, iso_weekday=iso_weekday)
+            _insert(conn, before=(iso_weekday, AT), after=(iso_weekday, AT))
 
     views = _queries(engine).list_changes(store_id=STORE_ID, limit=2, after=None)
 
@@ -268,8 +325,8 @@ def test_the_limit_caps_the_page(engine) -> None:
 def test_operator_and_feedback_share_one_list(engine) -> None:
     """어휘로 안 거른다 — 둘이 한 목록에 떠야 *"누가 고쳤나"* 가 갈린다(스펙 §3.2)."""
     with engine.begin() as conn:
-        _insert(conn, iso_weekday=1, cause="OPERATOR")
-        _insert(conn, iso_weekday=2, cause="FEEDBACK")
+        _insert(conn, before=(1, AT), after=(1, AT), cause="OPERATOR")
+        _insert(conn, before=(2, AT), after=(2, AT), cause="FEEDBACK")
 
     views = _queries(engine).list_changes(store_id=STORE_ID, limit=20, after=None)
 

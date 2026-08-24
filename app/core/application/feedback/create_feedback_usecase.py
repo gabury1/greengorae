@@ -49,13 +49,14 @@ from app.core.domain.models import ComfortFeedback
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models.feedback.enums import FeedbackType
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
-from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
-from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
 from app.core.domain.services.zone import (
     feedback_guard_service,
     feedback_adjust_service,
     zone_schedule_service,
+)
+from app.core.domain.services.zone.zone_schedule_write_service import (
+    ZoneScheduleWriteService,
 )
 from app.core.ports.repositories.feedback_repository import FeedbackRepository
 from app.core.ports.repositories.zone_repository import ZoneRepository
@@ -125,7 +126,6 @@ class _AdjustPlan(BaseModel):
     # 조정 후의 전환점 — 이미 만들어져 있다는 사실 자체가 범위 검증을 통과했다는 증거다
     # (생성자가 그 검증을 진다, `ZoneSchedule` 모듈 docstring). 저장할 때 다시 만들지 않는다.
     after: ZoneSchedule
-    schedules: list[ZoneSchedule]  # 그 존의 전환점 전량 — 통짜 교체라 전부 다시 저장한다
 
 
 class CreateFeedbackUsecase:
@@ -137,6 +137,7 @@ class CreateFeedbackUsecase:
         zone_repository: ZoneRepository,
         zone_schedule_repository: ZoneScheduleRepository,
         zone_schedule_change_repository: ZoneScheduleChangeRepository,
+        zone_schedule_write_service: ZoneScheduleWriteService,
         unit_of_work: UnitOfWork,
         clock: Callable[[], datetime] = utc_now,
     ):
@@ -144,6 +145,7 @@ class CreateFeedbackUsecase:
         self.zone_repository = zone_repository
         self.zone_schedule_repository = zone_schedule_repository
         self.zone_schedule_change_repository = zone_schedule_change_repository
+        self.zone_schedule_write_service = zone_schedule_write_service
         self.unit_of_work = unit_of_work
         self.clock = clock
 
@@ -297,7 +299,7 @@ class CreateFeedbackUsecase:
         except ValueError as error:
             raise AppException(ZoneErrorCode.ZONE_SCHEDULE_COOLDOWN, detail=str(error)) from error
 
-        return _AdjustPlan(store_id=store_id, zone_id=zone_id, run=run, after=after, schedules=schedules)
+        return _AdjustPlan(store_id=store_id, zone_id=zone_id, run=run, after=after)
 
     def _apply_adjust(
         self,
@@ -309,48 +311,37 @@ class CreateFeedbackUsecase:
     ) -> None:
         """조정한 값을 저장하고 그 조정을 이력으로 남긴다. **트랜잭션 안에서만 부른다.**
 
-        저장은 통짜 교체라(D6) 그 존의 전환점 전량을 다시 넣는다 — 읽어 둔 목록에서 조정된
-        좌표 하나만 `plan.after`(이미 판정 단계에서 검증까지 끝난 전환점)로 갈아 끼운 것이
-        새 목록이다. 여기서 새로 만들지 않는다.
+        고치는 것은 **전환점 하나**다 — 그 존의 다른 전환점은 건드리지 않는다. 시간표와
+        이력이 한 덩어리로 앉는 것은 도메인 서비스가 지고(`ZoneScheduleWriteService`),
+        여기 남는 것은 **무엇을 어떻게 고칠 것인가**와 **실패를 어느 채널 어휘로 옮길
+        것인가** 둘뿐이다.
+
+        한 건이어도 자기 `group_id` 를 가진다: 되돌리기가 묶음 한 갈래로 끝나야 확장이
+        붙는 날 갈래가 둘이 되지 않는다.
+
+        NOTE 값 범위는 판정 단계(`_plan_adjust`)가 이미 쟀다 — `plan.after` 가 만들어져
+        있다는 사실이 그 증거다. 여기서 대입하는 값이 그 검증을 통과한 값이므로, 엔티티가
+        대입 시점에 다시 재도 걸릴 것이 없다.
 
         Raises:
-            AppException: 1단계와 여기 사이에 존이 사라졌으면 ZONE_NOT_IN_STORE — 트랜잭션이
-                롤백하므로 `comfort_feedback` 에 남는 것도 없다.
+            AppException: 1단계와 여기 사이에 존이나 그 전환점이 사라졌으면
+                ZONE_NOT_IN_STORE — 트랜잭션이 롤백하므로 `comfort_feedback` 에 남는
+                것도 없다.
         """
-        replaced = [
-            plan.after if (s.iso_weekday, s.at) == (plan.run.iso_weekday, plan.run.at) else s
-            for s in plan.schedules
-        ]
-
-        saved = self.zone_schedule_repository.replace_all(
-            store_id=plan.store_id, zone_id=plan.zone_id, schedules=replaced
+        setpoint_c = plan.after.setpoint_c
+        updated = self.zone_schedule_write_service.update(
+            store_id=plan.store_id,
+            zone_id=plan.zone_id,
+            iso_weekday=plan.run.iso_weekday,
+            at=plan.run.at,
+            mutate=lambda schedule: setattr(schedule, "setpoint_c", setpoint_c),
+            group_id=group_id,
+            cause=ScheduleChangeCause.FEEDBACK,
+            actor_member_id=member_id,
+            now=now,
         )
-        if not saved:
-            # 넣을 것이 있는데 아무것도 안 남았다 = 소속 확인과 여기 사이에 존이 사라졌다.
+        if updated is None:
             raise AppException(ZoneErrorCode.ZONE_NOT_IN_STORE)
-
-        # 좌표는 **값 복사**다(FK 가 아니다) — 통짜 교체라 참조로 걸면 다음 저장에 이력이
-        # 딸려 사라진다. 한 건이어도 자기 `group_id` 를 가진다: 되돌리기가 묶음 한 갈래로
-        # 끝나야 확장이 붙는 날 갈래가 둘이 되지 않는다.
-        self.zone_schedule_change_repository.record(
-            changes=[
-                ZoneScheduleChange(
-                    id=uuid7(),
-                    group_id=group_id,
-                    store_id=plan.store_id,
-                    zone_id=plan.zone_id,
-                    iso_weekday=plan.run.iso_weekday,
-                    at=plan.run.at,
-                    # 있던 전환점의 값이 바뀐 것이라 `UPDATED` 다 — 좌표는 그대로 남는다.
-                    kind=ScheduleChangeKind.UPDATED,
-                    before_c=plan.run.setpoint_c,
-                    after_c=plan.after.setpoint_c,
-                    cause=ScheduleChangeCause.FEEDBACK,
-                    actor_member_id=member_id,
-                    created_at=now,
-                )
-            ]
-        )
 
     @staticmethod
     def _receipt_adjust(

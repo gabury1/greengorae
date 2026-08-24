@@ -43,7 +43,7 @@ SELECT 만이 아니다 — `zones` 를 FK 로 가리키는 자식 표에 INSERT
 `FOR KEY SHARE` 를 **자동으로** 잡는다. 그런 자식이 다섯이고(`aircons` · `zone_schedules` ·
 `comfort_feedback` · `zone_operation_modes` · `zone_schedule_changes`), 그중
 `postgres_feedback_repository.create` 는 존 락을 명시로 잡지 않고 `comfort_feedback` 을
-바로 넣는다. `create_feedback_usecase` 가 그 INSERT 와 이 파일의 `replace_all` 을 한
+바로 넣는다. `create_feedback_usecase` 가 그 INSERT 와 이 파일의 쓰기 슬롯을 한
 `UnitOfWork` 에 담으므로, 한 트랜잭션이 **KEY SHARE 를 쥔 채 존 락으로 올라간다**.
 
 ## 락 강도 — `FOR NO KEY UPDATE`
@@ -69,9 +69,11 @@ SELECT 만이 아니다 — `zones` 를 FK 로 가리키는 자식 표에 INSERT
 
 from __future__ import annotations
 
+from datetime import time
+from typing import Callable
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update as sa_update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session, sessionmaker
@@ -90,11 +92,12 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
     읽기 메서드는 `session_factory()` 를 직접 열어 커밋 없이 `with` 종료 시
     `Session.close()` 의 암묵적 rollback 으로 닫는다 — **어느 헬퍼를 쓰는지가 곧 그
     메서드의 읽기/쓰기 구분이다**(형제 어댑터 `PostgresZoneRepository` 와 같은 규율).
-    `replace_all` 은 락 SELECT → DELETE → INSERT 셋을 그 한 세션 안에서 낸다.
+    쓰기 셋(`create`·`update`·`delete`)은 존 락 SELECT 로 시작해 자기 문장을 그 한 세션
+    안에서 낸다.
 
     NOTE 그 읽기/쓰기 구분 규율의 대가: 한 트랜잭션 안에서 저장한 뒤 같은 값을 다시 읽어
-    응답에 싣는 창구는 `replace_all` 의 반환값을 쓰면 되고, 그래서 이 슬롯이 `RETURNING`
-    행으로 엔티티를 재구성해 돌려준다.
+    응답에 싣는 창구는 쓰기 슬롯의 반환값을 쓰면 되고, 그래서 `create`·`update` 가
+    `RETURNING` 행으로 엔티티를 재구성해 돌려준다.
 
     ## 그 규율의 예외가 하나다 — `find_all` 은 `read_tx()` 로 연다
 
@@ -103,18 +106,13 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
     `CreateFeedbackUsecase` · `ExpandFeedbackUsecase`)의 동작은 한 톨도 안 바뀐다.
 
     예외의 근거는 **고칠 셈으로 읽는 자리**가 이 슬롯의 호출자 중에 있다는 것이다.
-    되돌리기(`RevertScheduleChangeUsecase`)는 여기서 읽은 목록을 그대로 되짚어
-    `replace_all` 로 **되쓴다** — 읽기와 쓰기 사이가 갈리면 그 사이에 앉은 남의 저장이
-    통짜 교체에 덮인다. 락은 쓰기만 줄 세우지 읽은 값의 낡음은 못 막으므로, 그 창을 닫는
+    되돌리기(`RevertScheduleChangeUsecase`)와 확장(`ExpandFeedbackUsecase`)은 여기서 읽은
+    목록으로 **무엇을 고칠지 정한다** — 그 판정이 존 락 밖이면 락은 쓰기만 줄 세우고 판정
+    재료는 낡은 채라, 그 사이에 앉은 남의 저장을 못 본 채 고칠 좌표를 고른다. 그 창을 닫는
     유일한 방법이 판정과 쓰기를 한 트랜잭션에 넣는 것이다.
 
-    NOTE **저장 창구(`SaveZoneScheduleUsecase`)는 이 예외를 아직 안 쓴다.** 그쪽이 되쓰는
-    값은 클라이언트가 통째로 들고 온 payload 라 락이 줄 세우면 값은 안 잃고, 잃는 것은
-    이력의 `before_c` 하나다(그 클래스 NOTE 가 자백해 뒀다). 성질이 다르므로 한 판에 같이
-    안 옮긴다.
-
-    **`replace_all` 은 그대로 `write_tx()` 다.** 어느 헬퍼를 쓰는지로 읽기/쓰기를 가르는
-    규율은 이 예외 뒤에도 산다 — `read_tx` 는 커밋하지 않는다.
+    **쓰기 셋은 그대로 `write_tx()` 다.** 어느 헬퍼를 쓰는지로 읽기/쓰기를 가르는 규율은
+    이 예외 뒤에도 산다 — `read_tx` 는 커밋하지 않는다.
     """
 
     def __init__(self, session_factory: sessionmaker[Session]):
@@ -167,95 +165,177 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
         return [self._schedule(row) for row in rows]
 
     # ------------------------------------------------------------------ #
-    # 전체 교체                                                            #
+    # 행 단위 쓰기 — 셋 다 존 락을 먼저 잡는다                              #
     # ------------------------------------------------------------------ #
 
-    def replace_all(
-        self, *, store_id: UUID, zone_id: UUID, schedules: list[ZoneSchedule]
-    ) -> list[ZoneSchedule]:
-        """전환점 전체 교체 — 존 잠금 + 전량 삭제 + 전량 삽입을 한 트랜잭션으로.
+    def _lock_zone(self, session: Session, *, store_id: UUID, zone_id: UUID) -> bool:
+        """쓰기 셋이 공유하는 첫 걸음 — 경계 술어를 락 SELECT 에 함께 건다.
 
-        (1) 잠그는 SELECT 에 **경계 술어를 함께 건다.** 0행이면 즉시 빈 목록이고 아래 어떤
-            문장도 발행되지 않는다. `store_id` 를 술어에 같이 거는 이유는 남의 매장 존을
-            잠그지 않기 위해서다 — *"잠그는 사이에 이 존이 남의 매장 것이 된다"* 는 아니다:
-            존은 매장을 옮기지 않는다(`Zone` 에 그 전이가 없고, `zones.store_id` 를 적는
-            문장은 `PostgresZoneRepository.update` 의 통짜 되쓰기 하나뿐인데 그것도 방금
-            잠근 행에서 복원한 같은 값을 되쓴다).
-            락이 실제로 사는 이유는 둘이다.
-              · **존이 중간에 사라지는 것을 막는다.** 없으면 (3)의 INSERT 가 FK 위반으로
-                무번역 500 이 되는데, 락이 있으면 이 SELECT 가 0행이라 `return []` 로
-                접히고 창구가 404 로 말한다.
-              · **동시 통짜 교체를 줄 세운다.** 없으면 뒤엣것의 DELETE 가 문장 스냅샷 탓에
-                앞엣것의 새 행을 못 보고, 이어지는 INSERT 가 PK 충돌로 무번역 500 이 된다.
-        (2) **락 순서 `zones → zone_schedules`** — 모듈 docstring 의 정본. 존을 먼저 잡는
-            경로(`PostgresZoneRepository.delete`)와 순서가 같다. 강도는 `FOR NO KEY UPDATE`
-            다(모듈 docstring 의 "락 강도").
-        (3) DELETE → INSERT. 같은 좌표가 지워지고 다시 들어오는 것이 정상이라 순서가
-            뒤집히면 PK 로 막힌다.
+        **락 순서 `zones → zone_schedules`** 를 이 한 걸음이 진다(모듈 docstring 의 정본).
+        존을 먼저 잡는 경로(`PostgresZoneRepository.delete`)와 순서가 같다.
 
-        빈 목록을 받으면 INSERT 를 **발행하지 않는다.** `VALUES` 가 비어 있는 INSERT 는
-        SQL 로 성립하지 않으므로 표현식을 만들 수 없다 — "전부 지운다" 는 뜻은 (3)의
-        DELETE 하나로 이미 완결된다.
+        `store_id` 를 술어에 같이 거는 이유는 남의 매장 존을 잠그지 않기 위해서다 —
+        *"잠그는 사이에 이 존이 남의 매장 것이 된다"* 는 아니다: 존은 매장을 옮기지 않는다
+        (`Zone` 에 그 전이가 없고, `zones.store_id` 를 적는 문장은
+        `PostgresZoneRepository.update` 의 통짜 되쓰기 하나뿐인데 그것도 방금 잠근 행에서
+        복원한 같은 값을 되쓴다).
+
+        락이 실제로 사는 이유는 둘이다.
+          · **존이 중간에 사라지는 것을 막는다.** 없으면 `create` 의 INSERT 가 FK 위반으로
+            무번역 500 이 되는데, 락이 있으면 여기서 0행이라 부재를 값으로 접는다.
+          · **같은 존의 동시 편집을 줄 세운다.** 좌표 충돌 선판정(`_taken`)이 이 락 안이라야
+            판정과 쓰기 사이에 창이 없다.
+
+        강도는 `FOR NO KEY UPDATE` 다(`key_share=True`). `FOR UPDATE` 로 잡으면 같은 존을
+        가리키는 자식 FK INSERT 가 커밋까지 줄을 서고, 그 INSERT 를 먼저 낸 트랜잭션이 이
+        락으로 올라오는 경로(`comfort_feedback` → `create_feedback_usecase`)에서 KEY SHARE
+        승격이 겹쳐 데드락이 난다. 낮춰도 존 삭제 차단과 직렬화는 그대로다 — 근거와 실측은
+        모듈 docstring 의 "락 강도" 절에 있다.
+
+        Returns:
+            잠갔으면 `True`. 존이 없거나 남의 매장 것이면 `False` — 그때 부르는 쪽은 어떤
+            문장도 발행하지 않고 부재를 값으로 돌린다(포트 docstring).
+        """
+        zones = ZoneRow.__table__
+        locked = (
+            session.execute(
+                select(zones.c.id)
+                .where(zones.c.id == zone_id, zones.c.store_id == store_id)
+                .with_for_update(key_share=True)
+            )
+            .mappings()
+            .one_or_none()
+        )
+        return locked is not None
+
+    @staticmethod
+    def _taken(session: Session, *, zone_id: UUID, iso_weekday: int, at: time) -> bool:
+        """그 좌표에 전환점이 이미 있나 — **존 락을 잡은 뒤에만 부른다.**
+
+        `IntegrityError` 를 잡는 대신 미리 보는 이유는 트랜잭션이다. PK 위반이 나면 그
+        트랜잭션은 그 자리에서 못 쓰게 되고(주변 `UnitOfWork` 경계까지 함께), 잡아서
+        `ValueError` 로 옮겨 봐야 되살아나지 않는다. 존 락 안에서는 이 존의 전환점을 쓰는
+        다른 트랜잭션이 없으므로(쓰기 셋이 전부 그 락을 먼저 잡는다) 이 판정과 뒤따르는
+        문장 사이에 창이 없다.
+
+        경계 술어를 안 건다 — 부르는 쪽이 방금 그 존을 경계와 함께 잠갔다.
         """
         rows = ZoneScheduleRow.__table__
-        zones = ZoneRow.__table__
+        found = (
+            session.execute(
+                select(rows.c.zone_id).where(
+                    rows.c.zone_id == zone_id,
+                    rows.c.iso_weekday == iso_weekday,
+                    rows.c.at == at,
+                )
+            )
+            .mappings()
+            .one_or_none()
+        )
+        return found is not None
+
+    def create(self, *, store_id: UUID, zone_id: UUID, schedule: ZoneSchedule) -> ZoneSchedule | None:
+        rows = ZoneScheduleRow.__table__
         with write_tx(self.session_factory) as session:
-            # (1) 경계 술어를 락 술어에 함께 건다 — 0행이면 여기서 끝난다(타 매장·부재).
-            #     NOTE 강도가 `FOR NO KEY UPDATE` 다(`key_share=True`). `FOR UPDATE` 로
-            #     잡으면 같은 존을 가리키는 자식 FK INSERT 가 커밋까지 줄을 서고, 그
-            #     INSERT 를 먼저 낸 트랜잭션이 이 락으로 올라오는 경로(`comfort_feedback`
-            #     → `create_feedback_usecase`)에서 KEY SHARE 승격이 겹쳐 데드락이 난다.
-            #     낮춰도 존 삭제 차단과 동시 교체 직렬화는 그대로다 — 근거와 실측은 모듈
-            #     docstring 의 "락 강도" 절에 있다.
+            if not self._lock_zone(session, store_id=store_id, zone_id=zone_id):
+                return None
+            if self._taken(session, zone_id=zone_id, iso_weekday=schedule.iso_weekday, at=schedule.at):
+                raise ValueError(
+                    f"그 좌표에 전환점이 이미 있습니다: {schedule.iso_weekday}요일 {schedule.at}"
+                )
+            # `zone_id` 는 **인자**에서 온다: 엔티티가 든 값을 쓰면 방금 잠근 존 밖으로
+            # 행이 앉아, 경계를 통과한 호출이 남의 존 시간표를 덮는다(포트 docstring).
+            # `updated_at` 은 넣지 않는다 — `server_default now()` 가 정하는 저장 메타이고,
+            # 엔티티에 그 필드가 없어 내려보낼 앱 시계 자체가 없다.
+            inserted = (
+                session.execute(
+                    pg_insert(rows)
+                    .values(
+                        zone_id=zone_id,
+                        iso_weekday=schedule.iso_weekday,
+                        at=schedule.at,
+                        setpoint_c=schedule.setpoint_c,
+                    )
+                    .returning(*rows.c)
+                )
+                .mappings()
+                .one()
+            )
+        return self._schedule(inserted)
+
+    def update(
+        self,
+        *,
+        store_id: UUID,
+        zone_id: UUID,
+        iso_weekday: int,
+        at: time,
+        mutate: Callable[[ZoneSchedule], None],
+    ) -> ZoneSchedule | None:
+        rows = ZoneScheduleRow.__table__
+        with write_tx(self.session_factory) as session:
+            if not self._lock_zone(session, store_id=store_id, zone_id=zone_id):
+                return None
+
+            # (1) 대상 행을 잠근다. 경계는 위에서 이미 걸렸으므로 좌표만 본다.
             locked = (
                 session.execute(
-                    select(zones.c.id)
-                    .where(zones.c.id == zone_id, zones.c.store_id == store_id)
-                    .with_for_update(key_share=True)
+                    select(rows)
+                    .where(
+                        rows.c.zone_id == zone_id,
+                        rows.c.iso_weekday == iso_weekday,
+                        rows.c.at == at,
+                    )
+                    .with_for_update()
                 )
                 .mappings()
                 .one_or_none()
             )
             if locked is None:
-                # 부재를 예외가 아니라 값으로 말한다 — 번역은 창구가 진다(포트 docstring).
-                return []
+                return None
 
-            # (2) 전량 삭제. 존 축 하나로 지운다 — 요일로 좁히면 "그 요일만 교체" 가 되어
-            #     통짜 교체 계약이 슬롯 안에서 갈린다.
-            session.execute(delete(rows).where(rows.c.zone_id == zone_id))
+            # (2) 저장값 그대로 복원한다 — 표시 판정 금지.
+            entity = self._schedule(locked)
+            # (3) 무엇이 옳은지는 엔티티가 판정한다. 범위 밖 대입은 여기서 거절되고
+            #     UPDATE 는 발행되지 않는다(`ZoneSchedule` 의 `validate_assignment`).
+            mutate(entity)
 
-            if not schedules:
-                return []
+            # (4) 좌표를 옮기는 콜백이 정상이므로, 옮긴 자리가 비었는지 먼저 본다.
+            moved = (entity.iso_weekday, entity.at) != (iso_weekday, at)
+            if moved and self._taken(session, zone_id=zone_id, iso_weekday=entity.iso_weekday, at=entity.at):
+                raise ValueError(f"옮길 좌표에 전환점이 이미 있습니다: {entity.iso_weekday}요일 {entity.at}")
 
-            # (3) 전량 삽입 — 문장 하나. `zone_id` 는 **인자**에서 온다: 엔티티가 든 값을
-            #     쓰면 (1)에서 잠근 존 밖으로 행이 앉아, 경계를 통과한 호출이 남의 존
-            #     시간표를 덮는다(포트 docstring).
-            #     `updated_at` 은 넣지 않는다 — `server_default now()` 가 정하는 저장
-            #     메타이고, 엔티티에 그 필드가 없어 내려보낼 앱 시계 자체가 없다.
-            inserted = (
+            # (5) 통짜 UPDATE — **좌표 컬럼까지 SET 한다.** WHERE 는 옛 좌표다.
+            updated = (
                 session.execute(
-                    pg_insert(rows)
+                    sa_update(rows)
+                    .where(
+                        rows.c.zone_id == zone_id,
+                        rows.c.iso_weekday == iso_weekday,
+                        rows.c.at == at,
+                    )
                     .values(
-                        [
-                            {
-                                "zone_id": zone_id,
-                                "iso_weekday": schedule.iso_weekday,
-                                "at": schedule.at,
-                                "setpoint_c": schedule.setpoint_c,
-                            }
-                            for schedule in schedules
-                        ]
+                        iso_weekday=entity.iso_weekday,
+                        at=entity.at,
+                        setpoint_c=entity.setpoint_c,
                     )
                     .returning(*rows.c)
                 )
                 .mappings()
-                .all()
+                .one()
             )
-        # (4) 저장된 행으로 재구성해 돌려준다(입력 목록이 아니다). 조회 슬롯과 같은 순서로
-        #     세운다 — 두 슬롯의 반환 순서가 갈리면 화면이 저장 직후와 새로고침 후에 다른
-        #     차례를 그린다. `RETURNING` 의 행 순서는 `VALUES` 순서라 호출자가 준 목록
-        #     차례인데, 그 목록이 정렬돼 있다는 보장이 없다.
-        return sorted(
-            (self._schedule(row) for row in inserted),
-            key=lambda schedule: (schedule.iso_weekday, schedule.at),
-        )
+        return self._schedule(updated)
+
+    def delete(self, *, store_id: UUID, zone_id: UUID, iso_weekday: int, at: time) -> bool:
+        rows = ZoneScheduleRow.__table__
+        with write_tx(self.session_factory) as session:
+            if not self._lock_zone(session, store_id=store_id, zone_id=zone_id):
+                return False
+            result = session.execute(
+                delete(rows).where(
+                    rows.c.zone_id == zone_id,
+                    rows.c.iso_weekday == iso_weekday,
+                    rows.c.at == at,
+                )
+            )
+        return result.rowcount > 0

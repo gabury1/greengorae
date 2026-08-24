@@ -101,9 +101,12 @@ from app.core.adapters.inbound.dto.dashboard_request import (
 )
 
 # Result 는 배럴로 재수출하지 않는다 — 그 usecase 곁의 라우터만 응답 모양으로 쓴다.
-# 시간표 저장의 입력 계약(`ZoneScheduleEntry`)도 같은 이유로 배럴을 안 탄다 — 그 창구
+# 시간표 편집의 입력 계약(`ZoneScheduleOp`)도 같은 이유로 배럴을 안 탄다 — 그 창구
 # 하나가 쓰는 타입이고 자리는 그 유즈케이스 파일이다.
-from app.core.application.zone.save_zone_schedule_usecase import ZoneScheduleEntry
+from app.core.application.zone.save_zone_schedule_usecase import (
+    ScheduleOpKind,
+    ZoneScheduleOp,
+)
 from app.core.application.insights.list_zone_schedule_changes_usecase import (
     ListZoneScheduleChangesUsecase,
     ZoneScheduleChangesPageResult,
@@ -682,9 +685,9 @@ def detach_zone_aircon(
 
 # 시간표는 **존 자원 아래 한 자리**다(`…/zones/{zone_id}/schedule`). 전용 라우터 파일을
 # 만들지 않는다 — 이 레포는 라우터를 client-surface(dashboard/mobile/device) 단위로만
-# 가른다. 저장이 `PUT` 인 것은 전체 교체라서다(D6): 보낸 목록이 그 존의 시간표 전부가 되고,
-# 편집 화면이 이미 시간표 전체를 쥐고 있다. **시간표 편집은 운영자만 한다** — 사장님이
-# 값을 바꾸는 길은 춥다·더워요 쪽이다.
+# 가른다. 편집이 `PATCH` 인 것은 **걸음 목록**이라서다(D6 정정): 보낸 걸음만 적용되고 안
+# 보낸 좌표는 그대로 남는다. **시간표 편집은 운영자만 한다** — 사장님이 값을 바꾸는 길은
+# 춥다·더워요 쪽이다.
 
 
 @dashboard_router.get("/stores/{store_id}/zones/{zone_id}/schedule")
@@ -697,7 +700,7 @@ def get_zone_schedule(
     return success(usecase.execute(store_id=store_id, zone_id=zone_id))
 
 
-@dashboard_router.put("/stores/{store_id}/zones/{zone_id}/schedule")
+@dashboard_router.patch("/stores/{store_id}/zones/{zone_id}/schedule")
 def save_zone_schedule(
     store_id: UUID,
     zone_id: UUID,
@@ -712,9 +715,16 @@ def save_zone_schedule(
             admin=admin,
             store_id=store_id,
             zone_id=zone_id,
-            entries=[
-                ZoneScheduleEntry(iso_weekday=e.iso_weekday, at=e.at, setpoint_c=e.setpoint_c)
-                for e in req.entries
+            ops=[
+                ZoneScheduleOp(
+                    op=ScheduleOpKind(o.op),
+                    iso_weekday=o.iso_weekday,
+                    at=o.at,
+                    to_iso_weekday=o.to_iso_weekday,
+                    to_at=o.to_at,
+                    setpoint_c=o.setpoint_c,
+                )
+                for o in req.ops
             ],
         )
     )
