@@ -104,7 +104,7 @@ class ScheduleRevertResult(BaseModel):
 class _RevertPlan(BaseModel):
     """무르기로 정해진 한 묶음 — **아직 아무것도 저장되지 않았다.**
 
-    가드를 전부 통과한 뒤에야 세워진다(`_NudgePlan`·`_ExpandPlan` 과 같은 모양).
+    가드를 전부 통과한 뒤에야 세워진다(`_AdjustPlan`·`_ExpandPlan` 과 같은 모양).
     """
 
     model_config = ConfigDict(frozen=True)

@@ -1,7 +1,7 @@
 """`CreateFeedbackUsecase` — 접수 한 건이 세션 아래로 들어가고, 그 뜻대로 시간표가 밀린다.
 
 어휘 매핑은 여기서 안 잰다 — 그건 `FeedbackType` 이 지므로 `test_feedback_type.py` 자리다.
-걸음 폭·가드의 경계도 여기가 아니다(`test_feedback_nudge_service.py` ·
+걸음 폭·가드의 경계도 여기가 아니다(`test_feedback_adjust_service.py` ·
 `test_feedback_guard_service.py`). 여기가 지키는 것은 **무엇이 저장되고 무엇이 밖으로
 나가는가** 둘이고, 2026-08-14 로 셋째가 붙었다: **존 귀속이 매장 경계를 넘지 못한다**
 (`zone_id` 는 선택이지만, 오면 세션의 매장 것이어야 한다).

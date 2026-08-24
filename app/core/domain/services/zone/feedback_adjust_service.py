@@ -49,7 +49,7 @@ def is_temperature_complaint(feedback_type: FeedbackType) -> bool:
     return feedback_type in _STEP_BY_TYPE
 
 
-def nudged_setpoint(current_setpoint_c: int, feedback_type: FeedbackType) -> int:
+def adjusted_setpoint(current_setpoint_c: int, feedback_type: FeedbackType) -> int:
     """지금 값을 그 버튼이 가리키는 쪽으로 한 걸음 민 값.
 
     **끄기(`None`)를 받지 않는다** — 꺼진 구간에는 밀 값이 없고, 그 판정은 여기 오기 전에

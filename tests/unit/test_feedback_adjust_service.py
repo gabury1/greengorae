@@ -14,10 +14,10 @@
 import pytest
 
 from app.core.domain.models.feedback.enums import FeedbackType
-from app.core.domain.services.zone.feedback_nudge_service import (
+from app.core.domain.services.zone.feedback_adjust_service import (
     FEEDBACK_STEP_C,
     is_temperature_complaint,
-    nudged_setpoint,
+    adjusted_setpoint,
 )
 
 
@@ -30,17 +30,17 @@ class TestIsTemperatureComplaint:
         assert is_temperature_complaint(FeedbackType.PAUSE_AUTOMATION) is False
 
 
-class TestNudgedSetpoint:
+class TestAdjustedSetpoint:
     def test_덥다는_내린다(self):
-        assert nudged_setpoint(23, FeedbackType.TOO_HOT) == 23 - FEEDBACK_STEP_C
+        assert adjusted_setpoint(23, FeedbackType.TOO_HOT) == 23 - FEEDBACK_STEP_C
 
     def test_춥다는_올린다(self):
-        assert nudged_setpoint(23, FeedbackType.TOO_COLD) == 23 + FEEDBACK_STEP_C
+        assert adjusted_setpoint(23, FeedbackType.TOO_COLD) == 23 + FEEDBACK_STEP_C
 
     def test_반대로_누르면_원위치다(self):
         # 걸음이 대칭이라는 사실 자체를 잰다 — 상한을 뺀 근거가 여기 걸려 있다.
-        once = nudged_setpoint(23, FeedbackType.TOO_HOT)
-        assert nudged_setpoint(once, FeedbackType.TOO_COLD) == 23
+        once = adjusted_setpoint(23, FeedbackType.TOO_HOT)
+        assert adjusted_setpoint(once, FeedbackType.TOO_COLD) == 23
 
     @pytest.mark.parametrize(
         ("current_c", "feedback_type", "expected_c"),
@@ -49,8 +49,8 @@ class TestNudgedSetpoint:
     def test_안전_범위_밖으로도_민다(self, current_c, feedback_type, expected_c):
         # 재는 자리가 여기가 아니다. 함께 재면 "밀 수 없다" 와 "밀었더니 범위 밖" 이
         # 한 예외로 뭉쳐 채널이 어휘를 못 고른다.
-        assert nudged_setpoint(current_c, feedback_type) == expected_c
+        assert adjusted_setpoint(current_c, feedback_type) == expected_c
 
     def test_미는_어휘가_아니면_거절한다(self):
         with pytest.raises(ValueError):
-            nudged_setpoint(23, FeedbackType.PAUSE_AUTOMATION)
+            adjusted_setpoint(23, FeedbackType.PAUSE_AUTOMATION)
