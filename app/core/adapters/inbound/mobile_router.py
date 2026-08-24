@@ -53,10 +53,10 @@ from app.core.adapters.inbound.dto.mobile_response import (
     SuccessResponse,
 )
 from app.core.application.feedback.create_feedback_usecase import FeedbackReceiptResult
-from app.core.application.zone.expand_feedback_usecase import FeedbackExpandResult
-from app.core.application.zone.revert_schedule_change_usecase import ScheduleRevertResult
+from app.core.application.zone.schedule.expand_feedback_usecase import FeedbackExpandResult
+from app.core.application.zone.schedule.revert_schedule_change_usecase import ScheduleRevertResult
 from app.core.application.insights.get_recent_events_usecase import RecentEventsPageResult
-from app.core.application.zone.set_zone_operation_mode_usecase import ZoneOperationModeResult
+from app.core.application.zone.mode.set_zone_operation_mode_usecase import ZoneOperationModeResult
 from app.core.application.store.store.get_mobile_home_usecase import MobileHomeResult
 from app.core.application import (
     CreateFeedbackUsecase,

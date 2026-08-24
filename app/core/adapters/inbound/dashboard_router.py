@@ -103,7 +103,7 @@ from app.core.adapters.inbound.dto.dashboard_request import (
 # Result 는 배럴로 재수출하지 않는다 — 그 usecase 곁의 라우터만 응답 모양으로 쓴다.
 # 시간표 편집의 입력 계약(`ZoneScheduleOp`)도 같은 이유로 배럴을 안 탄다 — 그 창구
 # 하나가 쓰는 타입이고 자리는 그 유즈케이스 파일이다.
-from app.core.application.zone.save_zone_schedule_usecase import (
+from app.core.application.zone.schedule.save_zone_schedule_usecase import (
     ScheduleOpKind,
     ZoneScheduleOp,
 )

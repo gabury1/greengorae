@@ -30,9 +30,9 @@ import pytest
 from uuid6 import uuid7
 
 from app.common.error import AppException, ZoneErrorCode
-from app.core.application.zone.expand_feedback_usecase import ExpandFeedbackUsecase
-from app.core.application.zone.revert_schedule_change_usecase import RevertScheduleChangeUsecase
-from app.core.application.zone.save_zone_schedule_usecase import (
+from app.core.application.zone.schedule.expand_feedback_usecase import ExpandFeedbackUsecase
+from app.core.application.zone.schedule.revert_schedule_change_usecase import RevertScheduleChangeUsecase
+from app.core.application.zone.schedule.save_zone_schedule_usecase import (
     SaveZoneScheduleUsecase,
     ScheduleOpKind,
     ZoneScheduleOp,

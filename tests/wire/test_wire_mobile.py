@@ -35,13 +35,13 @@ from app.core.application.store.settings.update_store_business_hours_usecase imp
 from app.core.application.store.settings.update_store_temperature_range_usecase import (
     TemperatureRangeUpdateResult,
 )
-from app.core.application.zone.expand_feedback_usecase import FeedbackExpandResult
+from app.core.application.zone.schedule.expand_feedback_usecase import FeedbackExpandResult
 from app.core.application.zone.result.zone_schedule_result import (
     ZoneScheduleEntryResult,
     ZoneScheduleResult,
 )
-from app.core.application.zone.revert_schedule_change_usecase import ScheduleRevertResult
-from app.core.application.zone.set_zone_operation_mode_usecase import ZoneOperationModeResult
+from app.core.application.zone.schedule.revert_schedule_change_usecase import ScheduleRevertResult
+from app.core.application.zone.mode.set_zone_operation_mode_usecase import ZoneOperationModeResult
 from app.core.domain.models.control.values.temperature_range import TemperatureRange
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.ports.contracts.command import Command

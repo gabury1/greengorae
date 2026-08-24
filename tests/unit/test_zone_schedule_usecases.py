@@ -34,9 +34,9 @@ from app.common.dependencies import get_dashboard_admin_session
 from app.common.error import AppException, ZoneErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.application.zone.create_zone_usecase import CreateZoneUsecase
-from app.core.application.zone.get_zone_schedule_usecase import GetZoneScheduleUsecase
-from app.core.application.zone.save_zone_schedule_usecase import (
+from app.core.application.zone.zone.create_zone_usecase import CreateZoneUsecase
+from app.core.application.zone.schedule.get_zone_schedule_usecase import GetZoneScheduleUsecase
+from app.core.application.zone.schedule.save_zone_schedule_usecase import (
     SaveZoneScheduleUsecase,
     ScheduleOpKind,
     ZoneScheduleOp,

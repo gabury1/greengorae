@@ -349,7 +349,7 @@ class TestAbsenceIsAValueNotAnException:
         번역을 그만두거나 — 여기서 빨개진다.
         """
         import app.common.error as error_module
-        from app.core.application.zone.get_zone_detail_usecase import GetZoneDetailUsecase
+        from app.core.application.zone.zone.get_zone_detail_usecase import GetZoneDetailUsecase
 
         assert hasattr(error_module, "ZoneErrorCode"), (
             "존 전용 어휘가 사라졌다 — 없으면 부재를 남의 도메인 코드로 말하게 되고, 응답 "

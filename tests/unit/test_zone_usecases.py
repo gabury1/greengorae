@@ -28,13 +28,13 @@ from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 
 from app.common.error import AppException, StoreErrorCode, ZoneErrorCode
-from app.core.application.zone.assign_aircon_to_zone_usecase import AssignAirconToZoneUsecase
-from app.core.application.zone.create_zone_usecase import CreateZoneUsecase
-from app.core.application.zone.delete_zone_usecase import DeleteZoneUsecase
-from app.core.application.zone.detach_aircon_from_zone_usecase import DetachAirconFromZoneUsecase
-from app.core.application.zone.get_zone_detail_usecase import GetZoneDetailUsecase
-from app.core.application.zone.list_zones_usecase import ListZonesUsecase
-from app.core.application.zone.update_zone_usecase import UpdateZoneUsecase
+from app.core.application.zone.zone.assign_aircon_to_zone_usecase import AssignAirconToZoneUsecase
+from app.core.application.zone.zone.create_zone_usecase import CreateZoneUsecase
+from app.core.application.zone.zone.delete_zone_usecase import DeleteZoneUsecase
+from app.core.application.zone.zone.detach_aircon_from_zone_usecase import DetachAirconFromZoneUsecase
+from app.core.application.zone.zone.get_zone_detail_usecase import GetZoneDetailUsecase
+from app.core.application.zone.zone.list_zones_usecase import ListZonesUsecase
+from app.core.application.zone.zone.update_zone_usecase import UpdateZoneUsecase
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.zone.enums.operation_mode import OperationMode

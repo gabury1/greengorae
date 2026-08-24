@@ -146,7 +146,7 @@ from app.core.application.store.store.create_store_usecase import (
     OwnerInvitationResult,
     StoreCreatedResult,
 )
-from app.core.application.zone.list_zones_usecase import (
+from app.core.application.zone.zone.list_zones_usecase import (
     ZoneListItemResult,
     ZoneListResult,
     ZoneModeBadgeResult,

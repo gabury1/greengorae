@@ -69,7 +69,7 @@ from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_
     PostgresZoneScheduleRepository,
 )
 from app.core.adapters.outbound.persistence.sqlalchemy_unit_of_work import SqlAlchemyUnitOfWork
-from app.core.application.zone.revert_schedule_change_usecase import RevertScheduleChangeUsecase
+from app.core.application.zone.schedule.revert_schedule_change_usecase import RevertScheduleChangeUsecase
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.services.zone.zone_schedule_write_service import ZoneScheduleWriteService

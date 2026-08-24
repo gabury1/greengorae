@@ -27,8 +27,8 @@ from app.common.dependencies import get_current_session, get_dashboard_admin_ses
 from app.common.error import AppException, ZoneErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
-from app.core.application.zone.create_zone_usecase import CreateZoneUsecase
-from app.core.application.zone.set_zone_operation_mode_usecase import SetZoneOperationModeUsecase
+from app.core.application.zone.zone.create_zone_usecase import CreateZoneUsecase
+from app.core.application.zone.mode.set_zone_operation_mode_usecase import SetZoneOperationModeUsecase
 from app.core.domain.models.auth.values.session import DashboardSession, MobileSession
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.operation_mode import ZoneOperationMode
