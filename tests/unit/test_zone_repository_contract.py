@@ -27,12 +27,10 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 import pytest
-from sqlalchemy.dialects import postgresql
 
 from app.core.adapters.outbound.persistence.repositories.postgres_zone_repository import (
     PostgresZoneRepository,
 )
-from app.core.adapters.outbound.persistence.write_tx import write_tx
 from app.core.domain.models.zone.zone import Zone
 from app.core.ports.repositories.zone_repository import ZoneRepository
 
@@ -220,87 +218,30 @@ class TestTheStoreBoundaryIsMandatoryAndComesFirst:
             assert names == ["zone"]
 
 
-class TestForUpdateIsAnArgumentAndReachesTheSql:
-    """R 정본의 `for_update` — 인자를 받고도 구현이 무시하면 계약이 문서에만 산다."""
+class TestNoLockingReadArm:
+    """**잠그며 읽는 갈래가 없다.** 그 arm 은 되돌리기 창구가 빠지며 점유자가 0이 됐다.
 
-    @pytest.mark.parametrize("owner", [ZoneRepository, PostgresZoneRepository])
-    def test_for_update_is_keyword_only_and_defaults_to_false(self, owner):
-        param = inspect.signature(owner.find).parameters["for_update"]
-        assert param.kind is inspect.Parameter.KEYWORD_ONLY
-        assert param.default is False, "기본값이 `False` 가 아니면 읽고 끝낼 호출까지 행을 잠근다"
-
-    def test_find_emits_for_update_only_when_asked(self):
-        repo, factory = _repo()
-
-        repo.find(store_id=STORE_ID, zone_id=ZONE_ID)
-        assert "FOR UPDATE" not in factory.statements[0], "안 물었는데 잠갔다"
-
-        factory.statements.clear()
-        repo.find(store_id=STORE_ID, zone_id=ZONE_ID, for_update=True)
-        assert "FOR UPDATE" in factory.statements[0], (
-            "포트가 `for_update` 를 받는데 SELECT 에 안 붙는다 — 계약이 문서에만 산다"
-        )
-
-    def test_find_all_does_not_take_the_argument(self):
-        """목록 슬롯에는 없다 — 술어가 매장 하나뿐이라, 켜면 그 매장의 존을 전부 쥔다."""
-        for owner in (ZoneRepository, PostgresZoneRepository):
-            assert "for_update" not in inspect.signature(owner.find_all).parameters
-
-    def test_the_zone_lock_is_no_key_update_not_for_update(self):
-        """강도가 `FOR NO KEY UPDATE` 다 — 이 락을 켜는 호출부는 존을 **자물쇠로 쓴다**.
-
-        되돌리기(`RevertScheduleChangeUsecase`)가 존 행을 고치려는 것이 아니라 같은 존을
-        만지는 트랜잭션들을 줄 세우려고 잡는다. 그러면 같은 존을 잠그는 형제 슬롯
-        (`PostgresZoneScheduleRepository._lock_zone` · `ZoneOperationModeRepository.schedule`)과
-        같은 강도여야 한다 — `FOR UPDATE` 로 올리면 자식 FK INSERT 가 자동으로 잡는
-        `FOR KEY SHARE` 와 충돌해, 그 INSERT 를 먼저 낸 트랜잭션이 이 락으로 올라오는
-        경로(`comfort_feedback` → `create_feedback_usecase`)에서 `DeadlockDetected` →
-        무번역 500 이 된다.
-
-        **기본 dialect 로는 안 보인다.** `str(statement)` 는 강도를 안 렌더해 `FOR UPDATE`
-        로만 나온다 — 위 `test_find_emits_for_update_only_when_asked` 가 강도 회귀를 못
-        잡는 이유가 그것이고, 그래서 이 문장만 Postgres dialect 로 다시 렌더한다.
-        """
-        repo, factory = _repo()
-        repo.find(store_id=STORE_ID, zone_id=ZONE_ID, for_update=True)
-        locking = " ".join(str(factory.compiled[0].statement.compile(dialect=postgresql.dialect())).split())
-        assert "FOR NO KEY UPDATE" in locking, f"존 락 강도가 내려갔거나 올라갔다 — {locking}"
-        # `FOR NO KEY UPDATE` 는 `FOR UPDATE` 를 부분문자열로 품지 않는다. 그래서 이 한 줄이
-        # 강도 회귀(`with_for_update()`)를 그대로 잡는다.
-        assert "FOR UPDATE" not in locking
-
-
-class TestOnlyTheLockingBranchJoinsTheSurroundingTransaction:
-    """이 어댑터가 여는 **유일한 합류 예외** — 잠그는 갈래만 `read_tx()` 로 연다.
-
-    락은 세션이 닫히면 풀린다. 그래서 `for_update=True` 가 뜻을 가지려면 그 SELECT 가 주변
-    경계의 세션에서 나야 하고, 그러지 않으면 호출부는 창이 닫힌 줄 알면서 안 닫힌 채로
-    간다 — 락을 안 켠 것보다 나쁘다.
-
-    **나머지 읽기는 안 따라간다.** 안 따라간다는 것 자체가 계약이라 여기서 잰다: 합류가
-    번지면 `UnitOfWork` 안의 조회가 조용히 그 트랜잭션의 스냅샷을 보게 되고, 그 변화는
-    호출부 어디에도 안 적힌다.
+    되살아나는 것을 막는 자리다 — 열려 있으면 다음 사람이 집어들고, 그때 `read_tx()` 합류를
+    짝으로 안 달면 락이 슬롯을 나가는 순간 풀려 **아무 창도 안 닫으면서 호출부만 닫힌 줄
+    안다**. 되살릴 날의 규약은 포트 docstring 에 남아 있다.
     """
 
-    def test_the_locking_read_borrows_the_ambient_session(self):
-        repo, factory = _repo()
-        with write_tx(factory):
-            repo.find(store_id=STORE_ID, zone_id=ZONE_ID, for_update=True)
-        assert len(factory.opened) == 1, (
-            "잠그는 읽기가 자기 세션을 열었다 — 그 락은 이 호출이 끝나며 풀려 아무 창도 안 닫는다"
-        )
+    @pytest.mark.parametrize("owner", [ZoneRepository, PostgresZoneRepository])
+    @pytest.mark.parametrize("slot", ["find", "find_all"])
+    def test_no_read_slot_takes_for_update(self, owner, slot):
+        assert "for_update" not in inspect.signature(getattr(owner, slot)).parameters
 
-    def test_the_plain_read_still_opens_its_own_session(self):
+    def test_find_emits_no_locking_clause(self):
         repo, factory = _repo()
-        with write_tx(factory):
-            repo.find(store_id=STORE_ID, zone_id=ZONE_ID)
-        assert len(factory.opened) == 2, "안 잠그는 읽기까지 합류했다 — 예외가 번졌다"
+        repo.find(store_id=STORE_ID, zone_id=ZONE_ID)
+        sql = factory.statements[0].lower()
+        assert "for no key update" not in sql and "for update" not in sql
 
-    def test_find_all_still_opens_its_own_session(self):
+    def test_find_opens_its_own_session(self):
+        """읽기 슬롯이라 주변 `UnitOfWork` 에 합류하지 않는다 — 형제 읽기 슬롯과 같다."""
         repo, factory = _repo()
-        with write_tx(factory):
-            repo.find_all(store_id=STORE_ID)
-        assert len(factory.opened) == 2, "목록 조회까지 합류했다 — 예외가 번졌다"
+        repo.find(store_id=STORE_ID, zone_id=ZONE_ID)
+        assert len(factory.opened) == 1
 
 
 class TestAbsenceIsAValueNotAnException:

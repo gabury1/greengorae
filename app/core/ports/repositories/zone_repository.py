@@ -76,7 +76,7 @@ class ZoneRepository(Protocol):
         """
         ...
 
-    def find(self, *, store_id: UUID, zone_id: UUID, for_update: bool = False) -> Optional[Zone]:
+    def find(self, *, store_id: UUID, zone_id: UUID) -> Optional[Zone]:
         """존 하나를 찾는다. 없으면 None.
 
         `store_id` 는 **맨 앞·키워드 전용·기본값 없음**이다(fail-open 금지, 인자 순서와
@@ -89,31 +89,22 @@ class ZoneRepository(Protocol):
         경계를 건너뛴다. 필요해지는 날 `UUID | AnyStore` 로 넓히면 되고, 그 방향은
         호환된다(좁은 쪽에서 넓은 쪽으로).
 
-        `for_update` — `True` 면 잠그는 SELECT 로 읽는다. 세 축은 형제 포트와 같다:
-          · **"고칠 셈으로 읽는다"는 뜻이다.** 읽은 값으로 판정해 곧 그 행을 고칠 자리면
-            켠다. 끄고 읽으면 두 문장 사이에 남이 그 행을 바꿀 수 있다.
-          · **켜면 안 고칠 행도 잠근다.** 판정이 거짓으로 나 쓰기를 안 해도 락은 남는다.
-          · **경계 인자와 직교한다** — 잠기는 것은 매치한 그 행이다.
+        **잠그며 읽는 갈래를 안 연다.** `for_update` 인자가 있었고 잠그는 갈래만
+        `read_tx()` 로 열어 주변 `UnitOfWork` 경계에 합류시키는 예외까지 딸려 있었는데,
+        그것을 켜는 유일한 호출부가 되돌리기 창구였다(2026-08-24 제품에서 빠졌다).
+        **점유자 없는 arm 을 열어 두지 않는다** — `ANY_STORE` 를 안 여는 것과 같은 근거다.
 
-        NOTE **켜면 락이 주변 `UnitOfWork` 경계까지 이어진다.** 잠그는 갈래만
-        `read_tx()` 로 열기 때문이다 — 주변 세션이 있으면 빌려 써서, 락이 그 경계가
-        커밋(또는 롤백)할 때까지 산다. 이 파일의 다른 읽기 슬롯은 그렇지 않다(합류하지
-        않는다) — 예외를 이 갈래에만 연 근거는 어댑터 클래스 docstring 이 진다.
-
-        **경계 없이 켜면 아무 창도 안 닫는다.** 주변 세션이 없으면 `read_tx()` 가 자기
-        세션을 열고, `with` 가 닫히는 순간 락이 풀린다. 그러니 이 인자로 창을 닫으려면
-        `with unit_of_work:` **안에서** 불러야 한다 — 오늘의 유일한 호출부
-        (`RevertScheduleChangeUsecase`)가 그 모양이다.
-
-        **강도는 `FOR NO KEY UPDATE` 다.** 존 행을 고치려는 것이 아니라 **자물쇠로 쓰는**
-        호출부라, 같은 존을 잠그는 형제 슬롯(`ZoneScheduleRepository` 의 쓰기 셋 ·
-        `ZoneOperationModeRepository.schedule`)과 같은 강도여야 한다. `FOR UPDATE` 로
-        올리면 자식 FK INSERT 가 잡는 `FOR KEY SHARE` 와 부딪혀 데드락이 난다(근거와 실측은
+        되살릴 날의 규약을 여기 남긴다. ① `read_tx()` 합류가 **짝이다** — 안 그러면 락이
+        슬롯을 나가는 순간 풀려 아무 창도 안 닫으면서 호출부만 닫힌 줄 안다. ② 그러므로
+        `with unit_of_work:` **안에서** 불러야 뜻이 선다. ③ 강도는 `FOR NO KEY UPDATE`
+        여야 한다 — 같은 존을 잠그는 형제 슬롯(`ZoneScheduleRepository` 의 쓰기 셋 ·
+        `ZoneOperationModeRepository.schedule`)과 어긋나면, 자식 FK INSERT 가 잡는
+        `FOR KEY SHARE` 와 부딪혀 데드락이 난다(근거와 실측은
         `postgres_zone_schedule_repository` 모듈 docstring 의 "락 강도").
 
-        NOTE **행이 아직 없는 자리는 이 인자로 안 닫힌다.** 0행을 매치한
-        `SELECT … FOR UPDATE` 는 아무것도 잠그지 않아 같은 이름의 동시 INSERT 가 그대로
-        지나간다 — 그 경쟁을 닫는 것은 락이 아니라 `uq_zones_store_id_name` 이다.
+        NOTE **행이 아직 없는 자리는 락으로 안 닫힌다.** 0행을 매치한 `SELECT … FOR UPDATE`
+        는 아무것도 잠그지 않아 같은 이름의 동시 INSERT 가 그대로 지나간다 — 그 경쟁을 닫는
+        것은 락이 아니라 `uq_zones_store_id_name` 이다.
         """
         ...
 
