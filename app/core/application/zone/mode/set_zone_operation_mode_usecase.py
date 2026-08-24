@@ -136,13 +136,34 @@ class SetZoneOperationModeUsecase:
             if until <= now:
                 raise AppException(ZoneErrorCode.ZONE_OPERATION_MODE_UNTIL_PAST)
 
-        # 3 지시를 세운다. 팩토리가 아니라 여기서 세우는 것은 엔티티가 적어 둔 그대로다 —
-        #   새 예약은 행 하나를 만드는 일이 아니라 취소와 삽입이 묶인 절차라 한 인스턴스가
-        #   못 진다.
-        directives = [self._directive(zone_id, mode, now, actor_member_id, created_at=now)]
+        # 3 지시를 세운다. 엔티티에 팩토리가 없는 그대로 여기서 세운다 — 새 예약은 행
+        #   하나를 만드는 일이 아니라 취소와 삽입이 묶인 절차라 한 인스턴스가 못 진다.
+        #
+        #   **두 행이 같은 `created_at` 을 든다.** 한 번의 누름에서 나온 것이라 *"언제
+        #   지시했나"* 가 같아야 하고, 갈리는 것은 효력 축(`effective_at`)뿐이다.
+        #   NOTE 여기서 든 `created_at` 은 저장되지 않는다 — 그 컬럼은 DB 시계를 유지하고
+        #   (`server_default now()`) 저장소가 되읽어 준다. 엔티티를 세우려면 값이 필요해서
+        #   읽을 뿐이다(`CreateFeedbackUsecase` 의 같은 NOTE).
+        directives = [
+            ZoneOperationMode(
+                id=uuid7(),
+                zone_id=zone_id,
+                mode=mode,
+                effective_at=now,
+                actor_member_id=actor_member_id,
+                created_at=now,
+            )
+        ]
         if until is not None:
             directives.append(
-                self._directive(zone_id, OperationMode.AUTO, until, actor_member_id, created_at=now)
+                ZoneOperationMode(
+                    id=uuid7(),
+                    zone_id=zone_id,
+                    mode=OperationMode.AUTO,
+                    effective_at=until,
+                    actor_member_id=actor_member_id,
+                    created_at=now,
+                )
             )
 
         # 4 앉히기. 살아 있는 미래 예약 취소가 이 슬롯 안이다 — 안 그러면 지난 예약의
@@ -180,31 +201,4 @@ class SetZoneOperationModeUsecase:
             zone_id=zone_id,
             mode=zone_mode_service.resolve_mode(saved, now),
             until=min((row.effective_at for row in saved if row.effective_at > now), default=None),
-        )
-
-    @staticmethod
-    def _directive(
-        zone_id: UUID,
-        mode: OperationMode,
-        effective_at: datetime,
-        actor_member_id: UUID,
-        *,
-        created_at: datetime,
-    ) -> ZoneOperationMode:
-        """지시 한 건을 세운다 — 지금 행과 복귀 행이 **같은 `created_at`** 을 든다.
-
-        둘은 한 번의 누름에서 나온 것이라 *"언제 지시했나"* 가 같아야 한다. 효력 축
-        (`effective_at`)만 갈린다.
-
-        NOTE **여기서 든 `created_at` 은 저장되지 않는다.** 그 컬럼은 DB 시계를 유지하고
-        (`server_default now()`), 저장소가 그것을 되읽어 준다 — 엔티티를 세우려면 값이
-        필요해서 읽을 뿐이다(`CreateFeedbackUsecase` 의 같은 NOTE).
-        """
-        return ZoneOperationMode(
-            id=uuid7(),
-            zone_id=zone_id,
-            mode=mode,
-            effective_at=effective_at,
-            actor_member_id=actor_member_id,
-            created_at=created_at,
         )
