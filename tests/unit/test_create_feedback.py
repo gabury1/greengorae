@@ -19,6 +19,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from app.common.clock import to_kst
 from app.common.error import AppException, ZoneErrorCode
 from app.core.application.feedback.create_feedback_usecase import (
     CreateFeedbackUsecase,
@@ -36,10 +37,13 @@ from app.core.domain.models.zone.zone import Zone
 STORE_ID = "018ff6f2-7b4a-7000-8d84-54c93f5b8a68"
 MEMBER_ID = "018ff6f2-7b4a-7000-8d84-54c93f5b8a67"
 ZONE_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a69")
-READ_AT = datetime(2026, 6, 7, 12, 0, tzinfo=timezone.utc)
+# UTC 03:00 — 유즈케이스가 KST 로 접으면 12:00(같은 요일)이 된다. 그 접힌 시각이 시간표
+# 좌표를 찾는 데 쓰이므로(`_plan_adjust`), UTC 시각을 그대로 쓰면 07:00 구간이 아니라
+# 엉뚱한 구간에 걸린다 — 실제로 그 결함이 있었다(2026-08-24 정정, 모듈 docstring 참조).
+READ_AT = datetime(2026, 6, 7, 3, 0, tzinfo=timezone.utc)
 # 저장소가 되읽어 주는 시각 — 우리가 읽은 값과 **일부러 다르게** 둔다. 같게 두면 어느 쪽이
 # 응답에 실렸는지 구별되지 않아, DB 시계를 쓴다는 계약이 초록 뒤에 숨는다.
-STORED_AT = datetime(2026, 6, 7, 12, 0, 30, tzinfo=timezone.utc)
+STORED_AT = datetime(2026, 6, 7, 3, 0, 30, tzinfo=timezone.utc)
 
 
 class FakeFeedbackRepository:
@@ -349,9 +353,12 @@ def test_a_zone_outside_the_session_store_is_refused_before_anything_is_written(
 # 시간표 조정 — "덥다·춥다" 가 지금 구간을 한 걸음 조정한다
 # ────────────────────────────────────────────────────────────────────────────
 
-TODAY = READ_AT.isoweekday()
-# 읽는 시각(12:00)을 지배하는 전환점이 07:00 이다. 07:00 앞뒤로 하나씩 더 둬서 "앞선 마지막"
-# 이 실제로 골라지는지가 초록에 걸리게 한다 — 하나만 두면 무엇을 골라도 통과한다.
+# `READ_AT` 을 접은 뒤의 요일이다 — raw UTC 요일이 아니다(둘이 갈리는 자정 근처 시각에서
+# 이 구별이 실제로 의미가 생긴다). `to_kst` 를 거쳐야 유즈케이스가 실제로 찾는 좌표와
+# 이 픽스처가 같은 것을 가리킨다는 게 보장된다.
+TODAY = to_kst(READ_AT).isoweekday()
+# 읽는 시각(KST 12:00)을 지배하는 전환점이 07:00 이다. 07:00 앞뒤로 하나씩 더 둬서 "앞선
+# 마지막" 이 실제로 골라지는지가 초록에 걸리게 한다 — 하나만 두면 무엇을 골라도 통과한다.
 OPEN_AT = time(7, 0)
 
 

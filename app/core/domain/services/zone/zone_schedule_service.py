@@ -8,9 +8,9 @@
   (`ZoneService`·`HubService`). ⚠️ 포트는 상태가 아니라 협력자다 — 도메인 서비스가 포트를
   받아 조회·저장을 하는 것은 정상이고, 금지되는 것은 **포트 말고 호출 간에 남는 값**이다
   (규약의 정본은 부품 문서 `1-domain-Service.md`).
-- **시간대 변환이 여기 없다.** 이 레포에서 `ZoneInfo` 를 쓰는 파일은
-  `store_schedule_service.py` 하나뿐이고 그 수를 늘리지 않는다. KST 로 접는 것은 `now` 를 쥔
-  바깥의 일이고, 여기는 그 결과인 (요일, 시각) 만 받는다.
+- **시간대 변환이 여기 없다.** 이 레포에서 `ZoneInfo` 를 여는 파일은
+  `app.common.clock`(`to_kst`) 하나뿐이고 그 수를 늘리지 않는다. KST 로 접는 것은
+  `now` 를 쥔 바깥의 일이고, 여기는 그 결과인 (요일, 시각) 만 받는다.
 - 실패는 `ValueError` 다 — `AppException` 을 던지지 않는다(근거의 정본은
   `domain/models/zone/schedule.py` 모듈 docstring). 채널 어휘로 옮기는 것은 유즈케이스 몫이다.
 

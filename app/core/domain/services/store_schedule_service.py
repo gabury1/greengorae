@@ -13,7 +13,8 @@
 now 인자와 순수 계산 라이브러리(holidays)로만 반영한다.
 
 공통 규칙:
-- 첫 줄: local = now.astimezone(ZoneInfo("Asia/Seoul")) — 이후 전부 KST 기준.
+- 첫 줄: local = to_kst(now) — 이후 전부 KST 기준. `to_kst` · `KST` 상수의 정본은
+  `app.common.clock`(§8) 이다 — 이 파일이 직접 `ZoneInfo` 를 열지 않는다.
 - 구간 비교: 반개구간 [open, close).
 - 파싱 실패 → 안전 강하(occupied=False, setpoint=None) + 에러 로그. 크래시 금지.
 - 우선순위 A(occupied): on 오버라이드 > special_days > closed_on_holidays > operating.hours.
@@ -35,10 +36,10 @@ NOTE `strip_past_special_days` 는 2026-08-04 에 걷혔다(은수 결정). 조�
 
 import logging
 from datetime import datetime, time, timedelta
-from zoneinfo import ZoneInfo
 
 import holidays  # 순수계산(외부 IO 없음)이라 도메인 잔류 — 후에 HolidayPort화 검토
 
+from app.common.clock import KST, to_kst
 from app.core.domain.models.control.control_override import ControlOverride
 from app.core.domain.models.store.values.schedule import (
     ScheduleState,
@@ -46,8 +47,6 @@ from app.core.domain.models.store.values.schedule import (
 )
 
 logger = logging.getLogger(__name__)
-
-_KST = ZoneInfo("Asia/Seoul")
 
 
 def resolve_schedule_state(
@@ -59,11 +58,8 @@ def resolve_schedule_state(
 
     파싱 실패 시 안전 강하(occupied=False, setpoint=None) + 에러 로그. 크래시 금지.
     """
-    # naive datetime은 KST 변환이 모호(로컬 tz 추정) → 계약으로 금지, 조기 실패시킨다.
-    if now.tzinfo is None:
-        raise ValueError("now must be timezone-aware (naive datetime 금지)")
-
-    local = now.astimezone(_KST)
+    # naive datetime 거절은 `to_kst` 가 진다(`ValueError` — 계약은 그대로, 자리만 옮겼다).
+    local = to_kst(now)
 
     # 어떤 판정 예외도 제어 루프를 죽이면 안 됨 → 광범위 catch 후 안전 강하(에어컨 정지 쪽).
     try:
@@ -110,7 +106,7 @@ def _filter_active_overrides(
         # effective_from 비교: naive이면 KST로 가정(저장소가 tz를 안 붙인 레거시 행 방어).
         from_dt = override.effective_from
         if from_dt.tzinfo is None:
-            from_dt = from_dt.replace(tzinfo=_KST)
+            from_dt = from_dt.replace(tzinfo=KST)
         if from_dt > local:
             continue  # 아직 시작 전
 
@@ -126,7 +122,7 @@ def _filter_active_overrides(
         until_dt = override.effective_until
         if until_dt is not None:
             if until_dt.tzinfo is None:
-                until_dt = until_dt.replace(tzinfo=_KST)
+                until_dt = until_dt.replace(tzinfo=KST)
             if local >= until_dt:
                 continue  # 만료됨
 
@@ -232,17 +228,14 @@ def compute_setpoint_until(schedule: StoreSchedule, now: datetime) -> datetime:
     없으면 (24h 영업 / 이미 영업 종료 / 전체 휴무) → 그날 KST 자정(익일 00:00).
     다중 구간(브레이크타임 매장)은 전체 구간을 순회해 가장 가까운 종료 시각을 선택.
     """
-    if now.tzinfo is None:
-        raise ValueError("now must be timezone-aware")
-
-    local = now.astimezone(_KST)
+    local = to_kst(now)
     today_str = local.date().isoformat()
     local_time = local.time().replace(second=0, microsecond=0)
 
     # 만료 fallback: "24:00"/종료임박/휴무를 모두 익일 00:00 KST 한 지점으로 수렴시킴.
     def midnight_today() -> datetime:
         next_day = local.date() + timedelta(days=1)
-        return datetime(next_day.year, next_day.month, next_day.day, 0, 0, tzinfo=_KST)
+        return datetime(next_day.year, next_day.month, next_day.day, 0, 0, tzinfo=KST)
 
     # special_days 먼저 — occupied 판정과 동일한 우선순위(특정일이 정규 규칙을 덮음).
     for special in schedule.operating.special_days:

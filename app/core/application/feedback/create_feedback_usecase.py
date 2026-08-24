@@ -29,22 +29,21 @@
 
 ## 시간대 변환을 할 위치가 여기 한 곳이다
 
-"지금 몇 요일 몇 시인가" 를 `self.clock()` 이 낸 값에서 바로 읽는다(`_now_coordinate`).
-그 시계는 UTC 라 **KST 변환이 아직 없고**, 그것이 이 작업이 남긴 부채다 — 이 레포에서
-`ZoneInfo` 를 쓰는 파일은 `store_schedule_service.py` 하나뿐이고 그 수를 여기서 늘리지
-않는다. 변환은 5분 틱이 생기는 축 3 의 일이고, 그날 고칠 위치가 이 파일에서 한 곳이도록
-좌표 계산을 helper 하나에 모아 뒀다.
+"지금 몇 요일 몇 시인가" 를 `self.clock()` 이 낸 값에서 바로 읽는다(`_plan_adjust`).
+그 시계는 UTC 라 **KST 로 접고 나서** 요일·시각을 뽑는다 — `app.common.clock.to_kst`
+를 부른다. 이 레포에서 `ZoneInfo` 를 여는 파일은 그 모듈 하나뿐이고(§8), 이 파일은
+그 함수만 빌려 쓴다.
 """
 
 import logging
-from datetime import datetime, time
+from datetime import datetime
 from typing import Callable, Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 from uuid6 import uuid7
 
-from app.common.clock import utc_now
+from app.common.clock import to_kst, utc_now
 from app.common.error import AppException, ZoneErrorCode
 from app.core.domain.models import ComfortFeedback
 from app.core.domain.models.auth.values.session import MobileSession
@@ -270,8 +269,9 @@ class CreateFeedbackUsecase:
                 직전 조정 뒤로 덜 기다렸으면 ZONE_SCHEDULE_COOLDOWN.
         """
         schedules = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
-        iso_weekday, at = self._now_coordinate(now)
-        run = zone_schedule_service.run_of(schedules, iso_weekday, at)
+        # 시간표 좌표(요일·시각)는 매장 벽시계(KST) 다 — `now`(UTC)를 그대로 쓰면 어긋난다.
+        local = to_kst(now)
+        run = zone_schedule_service.run_of(schedules, local.isoweekday(), local.time())
         if run is None or run.setpoint_c is None:
             # 냉방이 꺼진 구간. 접수는 그대로 진행하고, 그 사실이 응답에 실린다.
             return None
@@ -372,14 +372,3 @@ class CreateFeedbackUsecase:
             setpoint_c=plan.after_c,
             group_id=group_id,
         )
-
-    @staticmethod
-    def _now_coordinate(now: datetime) -> tuple[int, time]:
-        """지금 몇 요일 몇 시인가 — 시간표를 찾는 좌표.
-
-        NOTE **여기가 KST 로 변환할 위치이고, 아직 변환하지 않는다.** `now` 는 UTC 라 이
-        좌표도 UTC 의 요일·시각이다. 변환은 5분 틱이 생기는 축 3 의 일이고(그때 `ZoneInfo` 를
-        쓰는 파일이 `store_schedule_service.py` 하나에서 늘어난다), 그날 고칠 위치가 이
-        파일에서 한 곳이도록 좌표 계산을 이 helper 하나에 모아 뒀다.
-        """
-        return now.isoweekday(), now.time()

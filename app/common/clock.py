@@ -315,13 +315,34 @@ NOTE **`work_orders` 의 닫는 시각은 함정이 하나 더 있다.** `WorkOr
 `clock=lambda: NOW` 를 생성자에 넘긴다(`tests/unit/test_auth_usecases.py` ·
 `test_mobile_home.py` 가 이미 그렇게 한다). `utc_now` 를 monkeypatch 하지 마라 —
 기본값은 import 시점에 바인딩되므로 이미 만들어진 usecase 에는 안 먹는다.
+
+## 8. KST 로 접기 — `to_kst`
+
+앱 시계는 UTC 지만(§1), 매장 벽시계·시간표 좌표(요일·시각)는 KST 다. 그 변환을
+여는 자리가 여기 하나다 — **`ZoneInfo` 를 import 하는 파일은 이 모듈 하나뿐이고
+그 수를 늘리지 않는다.** 소비자가 늘 때마다(2026-08 기준 `store_schedule_service`·
+`create_feedback_usecase`) 각자 `ZoneInfo("Asia/Seoul")` 를 새로 열지 않고 `to_kst`
+를 부른다 — 상수가 두 벌이 되면 그중 하나가 바뀔 때 다른 하나가 안 따라온다.
+
+🔧 **정정 (2026-08-24)**: 처음에는 `store_schedule_service.py` 가 `ZoneInfo` 의
+유일한 소유자였고, 그 규약이 세 형제 파일(`zone_schedule_service`·`zone_mode_service`·
+`create_feedback_usecase`)의 docstring 에 "그 수를 늘리지 않는다"로 박혀 있었다.
+그런데 `create_feedback_usecase._now_coordinate` 가 실제로는 그 규약을 지키다가
+**변환 자체를 안 하는 결함**으로 이어졌다(피드백이 UTC 요일·시각으로 시간표를
+찾음 — 존이 배포되기 전이라 오늘은 도달 불가, 은수 판단으로 여기서 닫는다). 두
+번째 소비자가 실제로 생긴 지금, 유일 소유자를 도메인 서비스 하나가 아니라 **이
+크로스커팅 모듈**로 옮겼다 — 여기가 이미 앱 시계의 단일 진입점이라, "시각을
+얻는 자리"와 "그것을 앱 운영 시간대로 읽는 자리"가 한 파일에 사는 것이 자연스럽다.
 """
 
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 # `Clock = Callable[[], datetime]` 별칭을 여기 두지 않는다. 이미 여러 usecase 가 그
 # 타입을 손으로 적고 있어, 별칭을 세우면 점유자 없는 이름이 하나 늘 뿐이고 통일하려면
 # 그 파일들을 모두 함께 고쳐야 한다.
+
+KST = ZoneInfo("Asia/Seoul")
 
 
 def utc_now() -> datetime:
@@ -331,3 +352,21 @@ def utc_now() -> datetime:
         tzinfo 가 UTC 로 붙은 aware datetime. naive 값은 돌려주지 않는다.
     """
     return datetime.now(UTC)
+
+
+def to_kst(now: datetime) -> datetime:
+    """UTC(또는 다른 tz) 시각을 매장 벽시계(KST, `Asia/Seoul`)로 접는다.
+
+    **naive datetime은 받지 않는다** — 어느 시간대의 시각인지 모호해 KST 로 접는
+    기준이 불명확해진다(어느 오프셋을 더할지 추정할 수밖에 없다). 조기 실패시킨다.
+
+    Args:
+        now: tz-aware datetime. 보통 `utc_now()` 의 결과.
+    Returns:
+        같은 순간을 가리키는 KST(`UTC+9`) datetime.
+    Raises:
+        ValueError: `now` 가 naive 면(`tzinfo` 가 `None`).
+    """
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware (naive datetime 금지)")
+    return now.astimezone(KST)
