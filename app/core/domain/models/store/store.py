@@ -29,7 +29,7 @@ from app.core.domain.models.store.values.schedule import StoreSchedule
 class Store(BaseModel):
     # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
     # 이 타입은 상태를 대입으로 바꾼다(`change_profile` 의 `setattr` · 전이 메서드 넷) —
-    # 끄면 그 대입이 검증을 건너뛰어, 타입이 어긋난 값이 그대로 앉는다.
+    # 끄면 그 대입이 검증을 건너뛰어, 타입이 어긋난 값이 그대로 저장된다.
     model_config = ConfigDict(validate_default=True, validate_assignment=True)
 
     # 사용자 입력 필드의 길이 범위 (최소, 최대) — 무엇이 얼마나 길 수 있는지의 단일 진실원.

@@ -11,7 +11,7 @@
    "언제 바뀐 존인가"를 못 읽는다.
 3. 어휘가 두 값인가 — `ck_zones_status` 가 같은 목록을 들고 있어(`orm/zone.py` 의
    `_sql_values`), 값이 늘어난 것을 여기서 먼저 본다(짝이 어긋나면 저장이 거부하거나 못 읽는
-   값이 행에 앉는다).
+   값이 행에 저장된다).
 """
 
 from datetime import datetime, timedelta, timezone

@@ -9,14 +9,14 @@
 이 표에서만 재야 하는 것이 넷이다.
 
 - **`mode` CHECK 가 실제로 막는다.** 어휘의 정본은 도메인 `OperationMode` 인데 그 철자가
-  대문자라, 소문자로 적힌 값이 조용히 앉으면 판정이 그 행을 못 읽는다. 창구를 안 지나는
+  대문자라, 소문자로 적힌 값이 조용히 저장되면 판정이 그 행을 못 읽는다. 창구를 안 지나는
   경로(수기 SQL·다음 판의 이관)의 마지막 그물이 여기다.
 - **FK 가 `NO ACTION` 이다.** 형제 표(`zone_schedules`)의 CASCADE 와 반대다 — 모드 지시는
   이력이라 존과 함께 지우지 않는다. CASCADE 로 바뀌면 존 정리 한 번에 *"그때 사장님이
   수동으로 돌렸다"* 가 통째로 사라지고, 그 사실은 지워진 뒤에 알 수 없다.
 - **조회 인덱스가 `(zone_id, effective_at DESC)` 로 선다.** 방향이 값이다 — 뒤집히면 별도
   정렬이 붙고 그때 실패 모드는 빨간불이 아니라 느려짐이라 아무도 못 본다.
-- **없는 제약을 확인한다.** `actor_member_id` 에 FK 가 없고, 같은 좌표에 행이 여럿 앉는다
+- **없는 제약을 확인한다.** `actor_member_id` 에 FK 가 없고, 같은 좌표에 행이 여럿 저장된다
   (취소 → 재예약이 같은 존에 행을 쌓는 절차라 유니크가 붙으면 그 경로가 막힌다).
 
 NOTE **`required_tables` 를 반드시 넘긴다.** 마이그레이션이 안 붙은 DB 에서 이 파일이
@@ -170,9 +170,9 @@ def test_primary_key_is_the_surrogate_id(engine) -> None:
 
 @pytest.mark.parametrize("mode", ["auto", "manual", "PAUSED", ""])
 def test_mode_check_rejects_anything_outside_the_vocabulary(engine, mode: str) -> None:
-    """어휘 밖 값은 앉지 못한다 — **소문자도 어휘 밖이다.**
+    """어휘 밖 값은 저장되지 못한다 — **소문자도 어휘 밖이다.**
 
-    도메인 `OperationMode` 의 철자가 대문자라, 소문자 행이 조용히 앉으면
+    도메인 `OperationMode` 의 철자가 대문자라, 소문자 행이 조용히 저장되면
     `resolve_mode` 가 그 행을 못 읽는다(저장은 됐는데 판정에는 안 보이는 상태).
     """
     with pytest.raises(IntegrityError):
@@ -218,7 +218,7 @@ def test_a_cancelled_row_keeps_the_moment_it_was_cancelled(engine) -> None:
 
 
 def test_the_same_effective_moment_can_hold_more_than_one_row(engine) -> None:
-    """같은 존 같은 `effective_at` 에 행이 둘 앉는다 — 유니크를 안 걸었다.
+    """같은 존 같은 `effective_at` 에 행이 둘 저장된다 — 유니크를 안 걸었다.
 
     취소 → 재예약이 같은 존에 행을 쌓는 절차라, 여기에 유니크가 붙으면 그 경로가 막힌다.
     그 상태를 막는 것은 스키마가 아니라 창구다(새 예약은 살아 있는 미래 행을 먼저 취소한다.

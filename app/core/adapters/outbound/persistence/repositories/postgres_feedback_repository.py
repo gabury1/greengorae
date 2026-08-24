@@ -97,7 +97,7 @@ class PostgresFeedbackRepository(FeedbackRepository):
         경계가 이 표의 컬럼 하나로 걸린다(`comfort_feedback.store_id`). 빼면 클라이언트가
         준 id 하나로 남의 매장 피드백이 그대로 나온다.
 
-        **`for_update` 를 안 받는다.** 이 행은 앉은 뒤로 안 바뀌므로 잠가서 줄 세울 경합이
+        **`for_update` 를 안 받는다.** 이 행은 저장된 뒤로 안 바뀌므로 잠가서 줄 세울 경합이
         없다 — 읽는 쪽이 이것을 근거로 고치는 것은 `zone_schedules` 이고 그 락은 그쪽
         저장소가 잡는다.
         """

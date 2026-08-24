@@ -163,7 +163,7 @@ class TestChangeType:
 
     def test_전환하면_에어컨에서_떨어진다(self):
         # 슬롯 UNIQUE 는 (aircon_id, node_type) 이다 — 바꾼 타입 자리에 이미 다른 노드가
-        # 앉아 있을 수 있어, 붙은 채로 바꾸면 저장에서 충돌한다.
+        # 저장돼 있을 수 있어, 붙은 채로 바꾸면 저장에서 충돌한다.
         later = NOW + timedelta(minutes=1)
         node = _node(aircon_id=uuid4())
         node.change_type(NodeType.IR_NODE, now=later)

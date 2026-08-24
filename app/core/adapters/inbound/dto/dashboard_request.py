@@ -550,7 +550,7 @@ class ZoneScheduleOpRequest(BaseModel):
     to_at: Optional[time] = Field(default=None, description="UPDATE 가 옮길 시각. 생략하면 제자리.")
     setpoint_c: Optional[int] = Field(
         default=None,
-        description="CREATE·UPDATE 가 앉힐 설정 온도(℃). 생략하거나 null 이면 그 시각부터 끈다.",
+        description="CREATE·UPDATE 가 저장할 설정 온도(℃). 생략하거나 null 이면 그 시각부터 끈다.",
     )
 
 

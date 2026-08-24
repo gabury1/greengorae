@@ -1,6 +1,6 @@
 """adapters/outbound · PostgresRepository — `ZoneOperationModeRepository` 포트의 Postgres 구현.
 
-한 존의 *"지금 무엇으로 도나"* 를 읽고, 새 지시를 앉힌다. 업무 판정은 지지 않는다 — 시각의
+한 존의 *"지금 무엇으로 도나"* 를 읽고, 새 지시를 저장한다. 업무 판정은 지지 않는다 — 시각의
 타임존 규칙은 엔티티가, *"앞선 마지막 살아 있는 지시"* 라는 규칙은 도메인 서비스가 이미
 말했고, 여기는 그 규칙과 **같은 술어**를 문장으로 옮길 뿐이다.
 
@@ -151,10 +151,10 @@ class PostgresZoneOperationModeRepository(ZoneOperationModeRepository):
     # ------------------------------------------------------------------ #
 
     def schedule(self, *, zone_id: UUID, rows: list[ZoneOperationMode]) -> list[ZoneOperationMode]:
-        """살아 있는 미래 행을 접고 새 지시를 앉힌다 — 존 잠금부터 삽입까지 한 트랜잭션.
+        """살아 있는 미래 행을 접고 새 지시를 저장한다 — 존 잠금부터 삽입까지 한 트랜잭션.
 
         (1) 존을 잠근다. 0행이면 즉시 빈 목록이고 아래 어떤 문장도 발행되지 않는다 —
-            없는 존에 지시를 앉히면 FK 가 막지만, 그 전에 락이 없으면 동시 예약 둘이 서로의
+            없는 존에 지시를 저장하면 FK 가 막지만, 그 전에 락이 없으면 동시 예약 둘이 서로의
             미래 행을 못 본다(모듈 docstring 의 "락 순서").
         (2) 트랜잭션 시계를 **한 번** 읽는다. 이 값 하나가 아래 두 자리에 함께 쓰인다.
         (3) 살아 있는 미래 행을 읽어 **엔티티 전이**(`ZoneOperationMode.cancel`)로 접는다.
@@ -210,7 +210,7 @@ class PostgresZoneOperationModeRepository(ZoneOperationModeRepository):
                 reservation.cancel(now=now)
                 cancelled.append(reservation)
 
-            # (4) 접힌 행들을 문장 하나로. 값은 전이가 앉힌 것이지 여기서 지은 것이 아니다.
+            # (4) 접힌 행들을 문장 하나로. 값은 전이가 저장한 것이지 여기서 지은 것이 아니다.
             if cancelled:
                 session.execute(
                     update(modes)
@@ -222,7 +222,7 @@ class PostgresZoneOperationModeRepository(ZoneOperationModeRepository):
                 return []
 
             # (5) 새 지시 삽입 — `zone_id` 는 **인자**에서 온다: 엔티티가 든 값을 쓰면 (1)에서
-            #     잠근 존 밖으로 지시가 앉아, 한 호출이 두 존의 모드를 움직인다.
+            #     잠근 존 밖으로 지시가 저장돼, 한 호출이 두 존의 모드를 움직인다.
             #     `created_at` 은 넣지 않는다 — `server_default now()` 가 (2)와 같은 트랜잭션
             #     시계를 찍는다(모듈 docstring 의 "시계가 하나다").
             inserted = (

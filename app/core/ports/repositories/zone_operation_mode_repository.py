@@ -1,6 +1,6 @@
 """ports · Repository — 존 운영 모드 지시(`zone_operation_modes`)의 영속 계약.
 
-한 존의 *"지금 무엇으로 도나"* 를 읽고, 새 지시를 앉힌다. 몸통은 비어 있다 — 실제 SQL 은
+한 존의 *"지금 무엇으로 도나"* 를 읽고, 새 지시를 저장한다. 몸통은 비어 있다 — 실제 SQL 은
 구현 어댑터 `PostgresZoneOperationModeRepository`(outbound) 가 진다.
 
 **`ZoneRepository` 에도 `ZoneScheduleRepository` 에도 얹지 않는다.** 앞엣것은 그 포트
@@ -19,13 +19,13 @@ docstring 이 이미 적어 둔 함정이고(*"한 포트에 두 엔티티를 �
   근거는 `FeedbackRepository` 와 같다: *"앱이 실어 보낸 `zone_id` 가 이 매장 것인지"* 를
   묻는 자리를 **창구**로 골랐다(`CreateFeedbackUsecase` 가 `ZoneRepository.find(store_id=…)`
   로 먼저 확인하고 아니면 `ZONE_NOT_IN_STORE` 로 접는다). 세션이 거기까지만 오기 때문이다.
-  NOTE **이 포트를 부르기 전에 존 소유 확인을 하지 않으면 남의 매장 존에 지시를 앉힌다.**
+  NOTE **이 포트를 부르기 전에 존 소유 확인을 하지 않으면 남의 매장 존에 지시를 저장한다.**
   그 확인은 이 계약이 안 지고, 지금 이 문장이 그것을 지는 유일한 자리다.
 - **부재를 예외가 아니라 값으로 말한다** — `find_effective` 는 `None`, `schedule` 은 빈
   목록이다. 번역을 지는 자리를 한 층 위(유즈케이스)로 고른 이 층의 계약이고, 근거는
   `ZoneRepository` 모듈 docstring 과 같다.
 - **`IntegrityError` 를 번역하지 않는다.** `zone_operation_modes.zone_id` 가 `zones` 를
-  가리키므로 없는 존에 지시를 앉히면 FK 가 막는데, 그 앞을 `schedule` 이 존 락 0행으로
+  가리키므로 없는 존에 지시를 저장하면 FK 가 막는데, 그 앞을 `schedule` 이 존 락 0행으로
   이미 접는다 — 여기까지 온 것은 그 사이에 존이 지워진 경우이고 무번역으로 나간다.
 
 **전부 `Protocol` 이다** — 이 레포에 `ABC`·`abstractmethod` 는 0건이다.
@@ -57,7 +57,7 @@ class ZoneOperationModeRepository(Protocol):
         `AUTO` 이고(존이 태어나면 그 상태다) 그 기본값의 정본은 도메인이다 — 읽는 쪽은
         `resolve_mode([row] if row else [], now)` 로 옮기거나 `None` 을 `AUTO` 로 읽는다.
         그 기본값을 여기서 행으로 지어 돌려주지 않는다: 누구도 누르지 않은 지시가 실체처럼
-        보이면 감사 축(`created_at`·`actor_member_id`)에 거짓말이 앉는다.
+        보이면 감사 축(`created_at`·`actor_member_id`)에 거짓말이 저장된다.
 
         Args:
             now: 판정 시각. tz-aware 여야 한다 — 저장 컬럼이 `timestamptz` 라 naive 를
@@ -68,7 +68,7 @@ class ZoneOperationModeRepository(Protocol):
         ...
 
     def schedule(self, *, zone_id: UUID, rows: list[ZoneOperationMode]) -> list[ZoneOperationMode]:
-        """새 지시를 앉힌다 — **살아 있는 미래 행을 먼저 취소하고**, 받은 행들을 넣는다.
+        """새 지시를 저장한다 — **살아 있는 미래 행을 먼저 취소하고**, 받은 행들을 넣는다.
 
         **취소가 이 슬롯 안에 있는 것이 요점이다.** 안 하면 지난 예약의 `AUTO` 가 나중에
         발동한다 — *"오늘은 계속 수동"* 을 누른 사장님의 존이 어제 걸어 둔
@@ -90,18 +90,18 @@ class ZoneOperationModeRepository(Protocol):
         `server_default now()` 인 것과 같은 시계라 이 표의 시각이 한 벌로 남는다.
 
         **좌표의 존 축은 `zone_id` 인자가 정한다.** 넘긴 엔티티가 든 `zone_id` 는 이 컬럼을
-        정하지 않는다 — 읽으면 잠근 존 밖으로 지시가 앉고, 그러면 한 호출이 두 존의 모드를
+        정하지 않는다 — 읽으면 잠근 존 밖으로 지시가 저장되고, 그러면 한 호출이 두 존의 모드를
         움직인다(형제 포트의 쓰기 셋과 같은 자리·같은 근거).
 
         Args:
-            rows: 앉힐 지시 전부. 복귀 예약이 있으면 지금 행과 미래 행 **둘**이 한 목록으로
+            rows: 저장할 지시 전부. 복귀 예약이 있으면 지금 행과 미래 행 **둘**이 한 목록으로
                 온다 — *"8시간 뒤 자동"* 은 `MANUAL(now)` 과 `AUTO(now+8h)` 두 행이고,
                 둘이 갈린 호출로 들어오면 사이에서 서로를 취소한다.
                 **빈 목록은 "취소만 한다" 는 뜻이다** — 살아 있는 미래 예약을 무르고 아무
-                지시도 새로 앉히지 않는 경로가 그것이다.
+                지시도 새로 저장하지 않는 경로가 그것이다.
 
         Returns:
-            앉힌 지시 — 입력 목록이 아니라 `RETURNING` 행으로 재구성한 것이다(형제 포트의
+            저장한 지시 — 입력 목록이 아니라 `RETURNING` 행으로 재구성한 것이다(형제 포트의
             C 슬롯과 같은 모양). 대상 존이 없으면 아무것도 취소하지 않고 아무것도 넣지 않은
             채 빈 목록이다.
 

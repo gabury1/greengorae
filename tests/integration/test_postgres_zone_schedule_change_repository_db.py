@@ -1,7 +1,7 @@
 """시간표 변경 이력(`zone_schedule_changes`) 저장소 실 DB 통합 테스트.
 
 단위 계약 테스트(`tests/unit/test_zone_schedule_change_repository_contract.py`)는 세션
-대역이라 SQL 문자열과 시그니처만 본다 — 묶음이 진짜로 한 시각에 앉는지, 경계 술어가 남의
+대역이라 SQL 문자열과 시그니처만 본다 — 묶음이 진짜로 한 시각에 저장되는지, 경계 술어가 남의
 매장 묶음을 실제로 막는지, *"마지막 묶음"* 이 형제 묶음 사이에서 올바로 골라지는지는 그
 그물 밖이다. 이 파일이 그 자리를 맡는다. 로컬 Postgres 가 떠 있을 때만 실행 — 없으면 skip.
 가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
@@ -159,7 +159,7 @@ def _change(
 
 
 def test_a_group_lands_as_one_batch_and_comes_back_rebuilt(engine) -> None:
-    """묶음 셋이 한 번에 앉고, 반환은 저장된 값으로 다시 세운 엔티티다."""
+    """묶음 셋이 한 번에 저장되고, 반환은 저장된 값으로 다시 세운 엔티티다."""
     repo = _repo(engine)
     group_id = uuid4()
 
@@ -198,7 +198,7 @@ def test_the_stored_time_is_the_database_clock_not_the_entity(engine) -> None:
         ]
     )
 
-    assert {change.created_at for change in stored} != {NOW}, "앱 시계가 그대로 앉았다"
+    assert {change.created_at for change in stored} != {NOW}, "앱 시계가 그대로 저장됐다"
     assert len({change.created_at for change in stored}) == 1, "한 묶음이 두 시각을 갖는다"
 
 
@@ -217,7 +217,7 @@ def test_recording_nothing_writes_nothing(engine) -> None:
 
 
 def test_a_row_that_breaks_a_check_takes_the_whole_batch_down(engine) -> None:
-    """어휘 밖 값 하나가 묶음 전체를 되감는다 — 문장이 하나라서 반쯤 앉는 상태가 없다.
+    """어휘 밖 값 하나가 묶음 전체를 되감는다 — 문장이 하나라서 반쯤 저장되는 상태가 없다.
 
     엔티티를 지나면 여기 올 수 없는 값이라(도메인이 먼저 막는다) 저장 CHECK 를 직접
     겨눈다 — 창구를 안 지나는 경로의 마지막 그물이 실제로 서 있는지가 이 테스트의 대상이다.
@@ -240,7 +240,7 @@ def test_a_row_that_breaks_a_check_takes_the_whole_batch_down(engine) -> None:
             text("select count(*) from zone_schedule_changes where group_id = :id"),
             {"id": str(group_id)},
         ).scalar_one()
-    assert count == 0, "묶음이 반쯤 앉았다 — 되돌리기가 형제 행 일부만 무르게 된다"
+    assert count == 0, "묶음이 반쯤 저장됐다 — 되돌리기가 형제 행 일부만 무르게 된다"
 
 
 def test_the_group_lookup_is_bounded_by_the_store(engine) -> None:
@@ -254,7 +254,7 @@ def test_the_group_lookup_is_bounded_by_the_store(engine) -> None:
 
 
 def test_the_group_comes_back_in_coordinate_order(engine) -> None:
-    """한 묶음은 같은 시각에 앉아 시각으로 차례가 안 정해진다 — 좌표가 그 차례다."""
+    """한 묶음은 같은 시각에 저장돼 시각으로 차례가 안 정해진다 — 좌표가 그 차례다."""
     repo = _repo(engine)
     group_id = uuid4()
     repo.record(

@@ -15,7 +15,7 @@
 
 ## 다건 INSERT — 묶음이 한 문장이다
 
-같은 `group_id` 를 든 행들이 목록 하나로 와서 문장 하나로 앉는다. 행마다 INSERT 를 돌면
+같은 `group_id` 를 든 행들이 목록 하나로 와서 문장 하나로 저장된다. 행마다 INSERT 를 돌면
 확장 한 번이 여러 번의 왕복이 되고, 중간에 터졌을 때 **묶음이 반쯤 남는다** — 그때
 추적 화면이 그 저장을 반쪽만 그린다. 이 레포에서 다건 `.values([…])`
 를 쓰는 자리가 여기라, 발행 문장을 계약 테스트가 문자열로 못박는다
@@ -25,7 +25,7 @@
 
 형제 저장소 둘(`postgres_zone_schedule_repository` · `postgres_zone_operation_mode_repository`)
 은 `zones` 를 먼저 잠근다. 여기는 안 잡는다: 그쪽 락은 *"같은 존을 동시에 고치는 둘"* 을
-줄 세우는 장치인데, 이 표는 **앉기만 하고 안 바뀌는 행**이라 줄 세울 경합이 없다. 이력을
+줄 세우는 장치인데, 이 표는 **저장되기만 하고 안 바뀌는 행**이라 줄 세울 경합이 없다. 이력을
 남기는 호출은 시간표를 고치는 트랜잭션 안에서 일어나고(그 트랜잭션이 이미 존을 잠갔다),
 `write_tx` 가 **주변 트랜잭션에 합류**하므로 이 슬롯의 INSERT 도 그 락 안에서 난다.
 
@@ -88,7 +88,7 @@ class PostgresZoneScheduleChangeRepository(ZoneScheduleChangeRepository):
     확장(`ExpandFeedbackUsecase`)은 존 락을 잡은 뒤 `find_latest_group` 으로
     *"이게 아직 마지막 묶음인가"* 를 다시 묻고 `find_by_group` 이 준 묶음을 그대로 되짚어
     시간표에 되쓴다 — 그 두 읽기가 락 밖이면 락은 쓰기만 줄 세우고 판정 재료는 낡은 채라,
-    깨어난 확장이 그 사이에 앉은 남의 저장을 못 본 채 옛 묶음에 새 행을 얹는다.
+    깨어난 확장이 그 사이에 저장된 남의 저장을 못 본 채 옛 묶음에 새 행을 얹는다.
 
     NOTE **`record` 의 반환값 규약은 그대로다.** 한 트랜잭션 안에서 *"방금 남긴
     행"* 을 다시 읽을 일이 생겨도 그 값은 `record` 가 돌려준다 — 그래서 이 슬롯이
@@ -137,7 +137,7 @@ class PostgresZoneScheduleChangeRepository(ZoneScheduleChangeRepository):
     # ------------------------------------------------------------------ #
 
     def record(self, *, changes: list[ZoneScheduleChange]) -> list[ZoneScheduleChange]:
-        """이력 묶음을 앉힌다 — 문장 하나.
+        """이력 묶음을 저장한다 — 문장 하나.
 
         **빈 목록이면 아무 문장도 발행하지 않는다.** `VALUES` 가 비어 있는 INSERT 는 SQL 로
         성립하지 않으므로 표현식을 만들 수 없고, 그때 이 호출의 뜻은 *"남길 것이 없다"* 라
@@ -199,7 +199,7 @@ class PostgresZoneScheduleChangeRepository(ZoneScheduleChangeRepository):
         statement = (
             select(rows)
             .where(rows.c.group_id == group_id, rows.c.store_id == store_id)
-            # 정렬을 저장소가 진다 — 한 묶음은 같은 시각에 앉아 시각으로 차례가 안 정해지고,
+            # 정렬을 저장소가 진다 — 한 묶음은 같은 시각에 저장돼 시각으로 차례가 안 정해지고,
             # 화면은 시간표와 같은 좌표 차례로 그려야 사람이 대조할 수 있다.
             .order_by(_coordinate_weekday(rows), _coordinate_at(rows))
         )
@@ -213,10 +213,10 @@ class PostgresZoneScheduleChangeRepository(ZoneScheduleChangeRepository):
         """그 존의 마지막 묶음 전부 — **문장 하나**다.
 
         묶음 id 를 먼저 읽고 그 값으로 다시 묻는 두 왕복으로 하지 않는다. 갈리면 그 사이에
-        새 이력이 앉아 *"방금 고른 마지막"* 과 *"지금 읽는 묶음"* 이 다른 것을 가리킬 수
+        새 이력이 저장돼 *"방금 고른 마지막"* 과 *"지금 읽는 묶음"* 이 다른 것을 가리킬 수
         있고, 읽는 쪽은 그 어긋남을 알 방법이 없다.
 
-        안쪽 SELECT 의 동점 키(`id`)는 **장식이 아니다.** 한 트랜잭션에 두 묶음이 앉으면
+        안쪽 SELECT 의 동점 키(`id`)는 **장식이 아니다.** 한 트랜잭션에 두 묶음이 저장되면
         (오늘 그 경로는 없지만 막는 것도 없다) 시각이 같아 어느 묶음이 마지막인지 정해지지
         않는다 — 그때 이 슬롯이 호출마다 다른 답을 내는 것이 최악이라 순서를 못박는다.
 

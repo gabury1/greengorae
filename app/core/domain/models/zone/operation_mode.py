@@ -30,7 +30,7 @@
 **만드는 팩토리를 두지 않는다.** 이 행을 낳는 경로는 아직 없고(`Zone.activate` 가 적어 둔
 근거와 같다 — 점유자 없는 전이를 먼저 두면 다음 사람이 그것을 집어들어 언제 쓰는지 아무도
 안 물은 채 쓴다), 그 경로는 행 하나를 만드는 일이 아니다: 새 예약은 **살아 있는 미래 행을
-먼저 취소한 뒤** 지금 행과 복귀 행을 함께 앉히는 절차라 한 인스턴스가 못 진다.
+먼저 취소한 뒤** 지금 행과 복귀 행을 함께 저장하는 절차라 한 인스턴스가 못 진다.
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ class ZoneOperationMode(BaseModel):
     """
 
     # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
-    # 이 타입은 `cancel` 이 시각을 대입으로 앉히는데, 아래 불변식(타임존 필수)은
+    # 이 타입은 `cancel` 이 시각을 대입으로 저장하는데, 아래 불변식(타임존 필수)은
     # `model_validator(mode="after")` 라 **대입 때는 안 돈다** — 켜야 그 전이가 같은 방벽을
     # 다시 탄다.
     model_config = ConfigDict(validate_default=True, validate_assignment=True)
@@ -89,7 +89,7 @@ class ZoneOperationMode(BaseModel):
 
     # ── 상태 전이 — 취소 하나뿐이다 ────────────────────────────────────────
     #
-    # **`cancelled_at` 을 앉히는 자리는 이 메서드뿐이다.** 저장소가
+    # **`cancelled_at` 을 저장하는 자리는 이 메서드뿐이다.** 저장소가
     # `values(cancelled_at=...)` 로 직접 UPDATE 하면 이미 취소된 행의 시각을 아무도 안 물은
     # 채 덮는다.
 

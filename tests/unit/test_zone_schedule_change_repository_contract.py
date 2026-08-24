@@ -221,7 +221,7 @@ class TestSlotSetIsExactlyTheContract:
     def test_the_history_slots_are_not_folded_into_the_schedule_port(self):
         """시간표 포트에 안 얹는다 — 두 표의 **수명이 반대**다(포트 docstring).
 
-        전환점은 세워지고 고쳐지고 지워지는 자리이고, 이력은 한 번 앉으면 안 바뀐다. 한
+        전환점은 세워지고 고쳐지고 지워지는 자리이고, 이력은 한 번 저장되면 안 바뀐다. 한
         포트에 담으면 `delete` 와 `record` 가 같은 표를 뜻하는 것처럼 읽히고, 그 오해 위에서
         *"전환점을 지우면서 그 이력도 지운다"* 는 구현이 나온다.
         """
@@ -260,7 +260,7 @@ class TestArgumentsAreKeywordOnlyAndTheBoundaryIsPerSlot:
         `find_by_group` 은 클라이언트가 준 묶음 id 하나가 유일한 손잡이라 경계가 빠지면 남의
         매장 이력을 읽고 되돌리는 길이 열린다. `find_latest_group` 의 손잡이는 `zone_id` 라
         존 소유 확인을 창구가 지고(형제 포트 `ZoneOperationModeRepository` 와 같은 자리),
-        `record` 는 좁히는 슬롯이 아니라 앉히는 슬롯이다.
+        `record` 는 좁히는 슬롯이 아니라 저장하는 슬롯이다.
 
         NOTE 이 테스트가 빨개졌다면 둘 중 하나다 — 경계를 다른 슬롯으로 옮겼거나(그러면
         **맨 앞·키워드 전용**이어야 하고 어댑터가 술어를 실제로 걸어야 한다), 아니면
@@ -356,7 +356,7 @@ class TestTheGroupLookupIsBoundedByTheStore:
         assert STORE_ID in params and GROUP_ID in params
 
     def test_the_group_is_ordered_by_the_schedule_coordinate(self):
-        """한 묶음은 같은 시각에 앉아 시각으로 차례가 안 정해진다 — 좌표가 그 차례다.
+        """한 묶음은 같은 시각에 저장돼 시각으로 차례가 안 정해진다 — 좌표가 그 차례다.
 
         좌표가 두 벌이라 정렬은 **있는 쪽**을 센다(`coalesce(after, before)`). 어느 한 벌만
         보고 정렬하면 그 벌이 비는 갈래 — 생성 행은 `before_*`, 삭제 행은 `after_*` 가
@@ -398,7 +398,7 @@ class TestTheLatestGroupIsOneStatement:
         )
         assert "LIMIT" in statement
         assert "zone_schedule_changes.id DESC" in statement, (
-            "동점 키가 없으면 같은 시각에 앉은 두 묶음 중 어느 것이 마지막인지 호출마다 갈린다"
+            "동점 키가 없으면 같은 시각에 저장된 두 묶음 중 어느 것이 마지막인지 호출마다 갈린다"
         )
 
     def test_the_outer_query_takes_the_whole_group(self):

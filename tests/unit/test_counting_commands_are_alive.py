@@ -218,7 +218,7 @@ def _comment_blocks(path: Path, source: str) -> list[_TextBlock]:
 
 
 class _Command:
-    """뽑아낸 세는 명령 하나와 그것이 앉은 자리.
+    """뽑아낸 세는 명령 하나와 그것이 저장된 자리.
 
     `first_lineno`/`last_lineno` 는 **명령이 차지한 파일 줄 범위**다(이어붙인 줄 포함).
     (3) 의 요약 창은 `last_lineno` 뒤부터 센다 — 이어붙인 줄을 요약으로 오해하지 않으려고.

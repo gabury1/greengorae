@@ -169,7 +169,7 @@ def test_weekday_check_rejects_values_outside_one_to_seven(engine, iso_weekday: 
 
 @pytest.mark.parametrize("setpoint_c", [17, 31])
 def test_temperature_check_rejects_values_outside_the_safe_range(engine, setpoint_c: int) -> None:
-    """사장님이 고를 수 있는 범위 18~30 밖은 앉지 못한다.
+    """사장님이 고를 수 있는 범위 18~30 밖은 저장되지 못한다.
 
     도메인 `ZoneSchedule` 이 같은 범위를 재지만, 이관처럼 도메인을 안 지나는 경로가 있다.
     """

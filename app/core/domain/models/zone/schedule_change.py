@@ -99,7 +99,7 @@ class ZoneScheduleChange(BaseModel):
     # 시간표와 같은 어휘라 범위 상수를 그 파일에서 받아 온다 — 여기서 숫자를 다시 적으면
     # 두 자리가 갈린다(`schedule.py` 가 상수를 소유한다). 저장 CHECK
     # (`ck_zone_schedule_changes_weekday`)가 같은 범위를 들고 있어, 이 제약을 어긴 행은
-    # 애초에 앉지 못한다 — 그래서 필드 제약으로 걸어도 옛 행이 복원에서 안 터진다.
+    # 애초에 저장되지 못한다 — 그래서 필드 제약으로 걸어도 옛 행이 복원에서 안 터진다.
     before_iso_weekday: int | None = Field(default=None, ge=MIN_ISO_WEEKDAY, le=MAX_ISO_WEEKDAY)
     before_at: time | None = None
     after_iso_weekday: int | None = Field(default=None, ge=MIN_ISO_WEEKDAY, le=MAX_ISO_WEEKDAY)
@@ -108,7 +108,7 @@ class ZoneScheduleChange(BaseModel):
     kind: ScheduleChangeKind  # 어휘의 정본은 `ScheduleChangeKind` — 저장 CHECK 가 거기서 조립된다
 
     # **범위를 안 건다.** `ZoneSchedule.setpoint_c` 와 갈리는 자리다: 저쪽은 저장 CHECK 가
-    # 같은 범위(18~30)를 들고 있어 어긴 행이 못 앉지만, 이력 표에는 그 CHECK 가 없다.
+    # 같은 범위(18~30)를 들고 있어 어긴 행이 못 저장되지만, 이력 표에는 그 CHECK 가 없다.
     # 안전 범위가 나중에 좁아지면 범위 밖 옛 값을 든 이력이 복원 경로에서 통째로 터져
     # 추적 목록이 통으로 죽는다(`Device.MAX_LENGTHS` 가 같은 근거를 적어 뒀다).
     # None 은 끄기다 — `kind` 와 함께 읽어야 "끄기로 바꿨다" 와 "지웠다" 가 갈린다.

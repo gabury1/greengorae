@@ -284,7 +284,7 @@ class TestTheArgumentsAreKeywordOnlyAndTheBoundaryLivesUpstream:
             repo.schedule(ZONE_ID, [])
 
     def test_schedule_takes_entities_not_scalars(self):
-        """앉힐 지시는 엔티티다 — 값 조립이 저장소로 새면 어휘·타임존 규칙이 채널마다 갈린다."""
+        """저장할 지시는 엔티티다 — 값 조립이 저장소로 새면 어휘·타임존 규칙이 채널마다 갈린다."""
         repo, factory = _repo_with_zone()
         repo.schedule(zone_id=ZONE_ID, rows=[_directive(OperationMode.MANUAL, NOW)])
         # 엔티티가 든 값이 그대로 문장에 실린다(어휘는 `OperationMode`, 시각은 aware).
@@ -298,7 +298,7 @@ class TestAbsenceIsAValueNotAnException:
         """행이 0개인 존은 `None` 이다 — 여기서 `AUTO` 행을 지어 돌려주지 않는다.
 
         지어 내면 누구도 누르지 않은 지시가 실체처럼 보이고, 그때 감사 축
-        (`created_at`·`actor_member_id`)에 거짓말이 앉는다.
+        (`created_at`·`actor_member_id`)에 거짓말이 저장된다.
         """
         repo, _ = _repo()
         assert repo.find_effective(zone_id=ZONE_ID, now=NOW) is None
@@ -446,7 +446,7 @@ class TestEmittedStatementsMatchTheContract:
         assert any(s.startswith("UPDATE") for s in factory.statements), "취소까지 같이 사라졌다"
 
     def test_the_inserted_zone_axis_comes_from_the_argument_not_the_entity(self):
-        """엔티티가 든 `zone_id` 를 쓰면 잠근 존 밖으로 지시가 앉는다 — 한 호출이 두 존을 움직인다."""
+        """엔티티가 든 `zone_id` 를 쓰면 잠근 존 밖으로 지시가 저장된다 — 한 호출이 두 존을 움직인다."""
         repo, factory = _repo_with_zone()
         repo.schedule(
             zone_id=ZONE_ID,

@@ -2,7 +2,7 @@
 
 단위 계약 테스트(`tests/unit/test_zone_operation_mode_repository_contract.py`)는 세션 대역이라
 SQL 문자열과 시그니처만 본다 — 술어가 실제로 미래 행과 취소된 행을 걸러 내는지, 취소가 진짜로
-행에 앉는지, 삽입이 터졌을 때 그 취소까지 되감기는지는 그 그물 밖이다. 이 파일이 그 자리를
+행에 저장되는지, 삽입이 터졌을 때 그 취소까지 되감기는지는 그 그물 밖이다. 이 파일이 그 자리를
 맡는다. 로컬 Postgres 가 떠 있을 때만 실행 — 없으면 skip.
 가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 
@@ -265,7 +265,7 @@ def test_schedule_leaves_an_already_effective_directive_alone(engine):
 
 
 def test_scheduling_an_empty_list_only_cancels(engine):
-    """빈 목록은 *"예약 취소"* 다 — 접기는 일어나고 새 지시는 안 앉는다."""
+    """빈 목록은 *"예약 취소"* 다 — 접기는 일어나고 새 지시는 안 저장된다."""
     repo = _repo(engine)
     base = _db_now(engine)
     repo.schedule(
@@ -279,7 +279,7 @@ def test_scheduling_an_empty_list_only_cancels(engine):
     assert repo.schedule(zone_id=ZONE_ID, rows=[]) == []
 
     stored = _rows(engine)
-    assert len(stored) == 2, "행이 새로 늘었다 — 빈 목록은 아무것도 안 앉힌다"
+    assert len(stored) == 2, "행이 새로 늘었다 — 빈 목록은 아무것도 안 저장한다"
     assert stored[0][2] is None, "지난 지시까지 접혔다"
     assert stored[1][2] is not None, "미래 예약이 안 접혔다"
 

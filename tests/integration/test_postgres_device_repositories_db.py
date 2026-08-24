@@ -524,7 +524,7 @@ def test_update_restores_the_locked_row_verbatim(engine):
     읽기 전용이라면 관용(표시 판정·깨진 값 → 기본값)이지만 U 밑에서는 쓰기 파괴다.
     설계문서 §H 가 Hub/Node 의 U 를 오늘까지 막아둔 이유가 정확히 이것이다 —
     `_node()`/`_hub()` 가 표시용 `effective_status` 를 status 자리에 굽고, 그게 굳으면
-    `uq_nodes_active_aircon_type` 부분 유니크가 무력해져 한 슬롯에 노드 둘이 앉는다.
+    `uq_nodes_active_aircon_type` 부분 유니크가 무력해져 한 슬롯에 노드 둘이 저장된다.
     Aircon 이 나머지 9개의 템플릿이므로 이 자리를 재는 테스트가 없으면 복사본이 그 사고를
     그대로 재현한다.
 
@@ -1616,7 +1616,7 @@ def test_node_update_restores_the_locked_row_verbatim(engine):
     노드는 이 함정이 가장 비싼 자리다. 어댑터의 행→엔티티 변환이 표시용
     `effective_status` 를 `status` 자리에 구우면 U 의 통짜 UPDATE 가 그 표시값을 DB 에
     굳히고, 굳은 `OFFLINE` 은 `uq_nodes_active_aircon_type`(술어 `status in
-    ('ONLINE','PROVISIONING')`)에서 **빠져** 같은 슬롯에 노드 둘이 앉는다. 설계문서 §H 가
+    ('ONLINE','PROVISIONING')`)에서 **빠져** 같은 슬롯에 노드 둘이 저장된다. 설계문서 §H 가
     Node 의 U 를 오늘까지 막아둔 이유가 그것이고, P1-c 가 복원(`to_node`)과 표시
     (`to_displayed_node`)를 가르면서 풀렸다.
 
@@ -1854,7 +1854,7 @@ def test_claim_slot_evicts_the_previous_occupant(engine):
 
     갈려 있으면 그 사이에 낀 요청이 같은 슬롯을 채워 `uq_nodes_active_aircon_type` 이
     걸린다(구 어댑터 주석이 인정한 TOCTOU). 재는 것은 결과다: 선점자는 풀리고 새 노드가
-    앉는다. 슬롯 타입은 요청이 아니라 **잠근 노드 자신**이 정한다.
+    저장된다. 슬롯 타입은 요청이 아니라 **잠근 노드 자신**이 정한다.
     """
     repo = _node_repo(engine)
     aircon_repo = PostgresAirconRepository(sessionmaker(engine))

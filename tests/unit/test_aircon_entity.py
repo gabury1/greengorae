@@ -345,7 +345,7 @@ class TestOperable:
 class TestAssignmentIsValidated:
     def test_대입도_검증을_탄다(self):
         # pydantic 기본은 off 다. 끄면 `setattr` 이 검증을 건너뛰어 타입이 어긋난 값이
-        # 그대로 앉고, 이 엔티티는 DTO 없이 응답으로 나가므로 그대로 밖에 실린다.
+        # 그대로 저장되고, 이 엔티티는 DTO 없이 응답으로 나가므로 그대로 밖에 실린다.
         import pydantic
 
         aircon = _aircon()

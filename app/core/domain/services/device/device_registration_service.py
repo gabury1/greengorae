@@ -82,7 +82,7 @@ class DeviceRegistrationService:
         # 무결성은 DB PK(`pk_devices`)가 지킨다 — 여기서 선검증하는 건 IntegrityError(500)
         # 대신 DEVICE_ALREADY_REGISTERED(409)를 주기 위해서다(`AirconService.create` 의
         # 매장 선검증과 같은 근거). 조회와 INSERT 사이의 창은 남지만, 그 창으로 들어온
-        # 두 번째 등록은 PK 가 거절하므로 **틀린 값이 앉지는 않는다** — 사람이 손으로 한 줄씩
+        # 두 번째 등록은 PK 가 거절하므로 **틀린 값이 저장되지는 않는다** — 사람이 손으로 한 줄씩
         # 올리는 창구라 그 창에 두 요청이 겹칠 일도 실질적으로 없다.
         if self.device_repository.find(mac_address=device.mac_address) is not None:
             raise AppException(DeviceErrorCode.DEVICE_ALREADY_REGISTERED)

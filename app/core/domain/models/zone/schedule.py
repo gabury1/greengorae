@@ -55,18 +55,18 @@ class ZoneSchedule(BaseModel):
 
     # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
     # `setpoint_c` 는 기본값이 있고(끄기), 피드백이 그 값을 대입으로 ±1℃ 씩 밀 자리다 —
-    # 끄면 그 대입이 범위 밖 값을 그대로 앉힌 채 저장으로 나간다.
+    # 끄면 그 대입이 범위 밖 값을 그대로 저장한 채 저장으로 나간다.
     model_config = ConfigDict(validate_default=True, validate_assignment=True)
 
     # **범위를 필드 제약으로 건다 — 여기서는 `model_validator` 가 아니다.**
     # `validate_assignment` 를 켠 모델에서 `model_validator(mode="after")` 는 대입을 **먼저
-    # 앉히고** 나서 돌아, 거절해도 범위 밖 값이 인스턴스에 남는다(예외를 삼킨 호출부가 그
-    # 값을 그대로 저장으로 내보낸다). 필드 제약은 앉히기 전에 거절해서 그 창이 없다.
+    # 저장하고** 나서 돌아, 거절해도 범위 밖 값이 인스턴스에 남는다(예외를 삼킨 호출부가 그
+    # 값을 그대로 저장으로 내보낸다). 필드 제약은 저장하기 전에 거절해서 그 창이 없다.
     #
     # NOTE `Device.MAX_LENGTHS` 가 "필드 제약을 걸지 마라" 고 적은 것과 어긋나지 않는다 —
     # 그쪽 근거는 상한 밖 옛 행이 복원 경로에서 통째로 터진다는 것인데, 이 둘은 저장 CHECK
     # (`ck_zone_schedules_weekday` · `ck_zone_schedules_temp`)가 같은 범위를 들고 있어
-    # 제약을 어긴 행이 애초에 앉지 못한다.
+    # 제약을 어긴 행이 애초에 저장되지 못한다.
     zone_id: UUID
     iso_weekday: int = Field(ge=MIN_ISO_WEEKDAY, le=MAX_ISO_WEEKDAY)  # 1=월 … 7=일
     at: time  # 전환 시각. `06:50` 도 `07:09` 도 그대로 들어간다

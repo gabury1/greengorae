@@ -157,7 +157,7 @@ def _rows(engine, zone_id: UUID) -> list[tuple]:
 
 
 def _seed_switches(repo, *switches: ZoneSchedule) -> None:
-    """세울 전환점들을 차례로 앉힌다 — 저장 단위가 전환점 하나라 반복이 곧 준비다."""
+    """세울 전환점들을 차례로 저장한다 — 저장 단위가 전환점 하나라 반복이 곧 준비다."""
     for switch in switches:
         repo.create(store_id=STORE_ID, zone_id=switch.zone_id, schedule=switch)
 
@@ -168,7 +168,7 @@ def _seed_switches(repo, *switches: ZoneSchedule) -> None:
 
 
 def test_create_then_find_all_round_trips_every_field(engine):
-    """넣은 좌표·값이 그대로 돌아온다 — `06:50` 도 반올림 없이 앉는다.
+    """넣은 좌표·값이 그대로 돌아온다 — `06:50` 도 반올림 없이 저장된다.
 
     30분 격자였다면 표현할 수 없던 시각이라(사장님의 *"오픈 10분 전"* 이 30분으로 밀렸던
     자리다) 여기서 명시로 잰다. 끄기(`None`)도 한 벌 넣어 값이 비는 전환점이 왕복하는지
@@ -193,7 +193,7 @@ def test_create_then_find_all_round_trips_every_field(engine):
 def test_the_returned_entity_comes_from_the_stored_row(engine):
     """좌표의 존 축은 **인자**가 정한다 — 엔티티가 든 `zone_id` 가 아니다.
 
-    엔티티 값을 쓰면 경계 술어를 통과한 호출이 잠근 존 밖에 행을 앉힌다.
+    엔티티 값을 쓰면 경계 술어를 통과한 호출이 잠근 존 밖에 행을 저장한다.
     """
     repo = _repo(engine)
 
@@ -250,7 +250,7 @@ def test_creating_on_a_taken_coordinate_raises_value_error_and_writes_nothing(en
 
     선판정(`_taken`)이 존 락 안에서 PK 앞을 막는다. 판정이 빠져 PK 까지 가면 그 트랜잭션은
     그 자리에서 못 쓰게 되고(주변 `UnitOfWork` 경계까지 함께) 잡아도 되살아나지 않는다.
-    그리고 앉아 있던 값은 그대로다 — 실패한 세움이 남의 값을 덮지 않는다.
+    그리고 저장돼 있던 값은 그대로다 — 실패한 세움이 남의 값을 덮지 않는다.
     """
     repo = _repo(engine)
     _seed_switches(repo, _schedule(1, time(7, 0), 23))
@@ -426,9 +426,9 @@ def test_find_all_does_not_cross_the_store_boundary(engine):
 
 
 def test_create_on_a_foreign_zone_writes_nothing(engine):
-    """남의 매장 존이면 **아무것도 앉지 않고** `None` 이다 — 락 SELECT 가 0행이라서다.
+    """남의 매장 존이면 **아무것도 저장되지 않고** `None` 이다 — 락 SELECT 가 0행이라서다.
 
-    락이 INSERT 뒤에 있었다면 여기서 남의 존에 행이 먼저 앉은 뒤에 거절이 나갔을 것이다.
+    락이 INSERT 뒤에 있었다면 여기서 남의 존에 행이 먼저 저장된 뒤에 거절이 나갔을 것이다.
     """
     repo = _repo(engine)
     repo.create(
@@ -528,7 +528,7 @@ _HOLD_TIMEOUT_SECONDS = 10.0
 # 프로브가 "막혔다" 를 말하는 방식. 대기 시간을 재는 대신 **막히면 즉시 에러**로 만든다 —
 # 시간을 재면 파이의 부하에 따라 임계값이 흔들리고, 그 흔들림이 곧 깜빡이는 테스트다.
 _PROBE_LOCK_TIMEOUT = "400ms"
-# 락을 쥔 쪽이 앉히는 전환점. 세 검사가 끝난 뒤 이 값이 남아 있는지로 "락을 쥔 쪽이 이겼다"
+# 락을 쥔 쪽이 저장하는 전환점. 세 검사가 끝난 뒤 이 값이 남아 있는지로 "락을 쥔 쪽이 이겼다"
 # 를 잰다.
 _HELD_SWITCH = (1, time(7, 0), 23)
 

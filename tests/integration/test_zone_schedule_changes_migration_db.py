@@ -14,12 +14,12 @@
 - **좌표가 전·후 두 벌이고 CHECK 셋이 그 모양을 지킨다**(2026-08-24). 한 벌은 요일과
   시각이 함께 있거나 함께 없고(`..._coordinate_pair`), 양쪽이 다 비면 안 되며
   (`..._coordinate_present`), 요일은 양쪽 각각 1~7 이다(`..._weekday`). 반쪽만 든 행은
-  좌표가 아니라 파편이라 되돌리기가 무엇을 되세울지 못 정한다 — 그 행이 앉는 순간의
+  좌표가 아니라 파편이라 되돌리기가 무엇을 되세울지 못 정한다 — 그 행이 저장되는 순간의
   증상은 저장 실패가 아니라 **되돌릴 수 없는 이력**이다.
 - **FK 셋의 성질이 서로 다르다.** 매장은 CASCADE(딸려 지워진다), 존은 NO ACTION(존 삭제를
   막는다), 회원은 FK 가 **있다**(형제 표 `zone_operation_modes` 와 갈리는 자리다 — 그쪽은
   없다). 셋을 한 잣대로 안 맞춘 것이 결정이므로 셋 다 명시로 잰다.
-- **어휘 CHECK 둘이 실제로 막는다.** 정본이 대문자 enum 이라 소문자 값이 조용히 앉으면
+- **어휘 CHECK 둘이 실제로 막는다.** 정본이 대문자 enum 이라 소문자 값이 조용히 저장되면
   판정과 추적 목록이 그 행을 못 읽는다. 창구를 안 지나는 경로(수기 SQL·다음 이관)의
   마지막 그물이 여기다.
 - **온도 두 칸에는 CHECK 가 없다.** `zone_schedules.setpoint_c` 와 갈리는 자리이고 **없는
@@ -126,7 +126,7 @@ def _insert_columns(
     """좌표 네 칸을 **낱개로** 넣는다 — CHECK 가 막아야 하는 모양을 지어내는 자리 전용.
 
     NOTE 성한 행을 심는 자리는 `_insert` 를 쓴다. 좌표를 한 벌씩 받는 그쪽이 반쪽짜리
-    좌표를 애초에 못 만들어, *"막히는가"* 를 재는 테스트와 *"앉는가"* 를 재는 테스트가
+    좌표를 애초에 못 만들어, *"막히는가"* 를 재는 테스트와 *"저장되는가"* 를 재는 테스트가
     같은 헬퍼로 섞이지 않는다.
     """
     row_id = uuid4()
@@ -249,7 +249,7 @@ def test_primary_key_is_the_surrogate_id(engine) -> None:
 
 
 def test_the_same_coordinate_can_change_more_than_once(engine) -> None:
-    """같은 존 같은 좌표에 행이 여럿 앉는다 — 유니크를 안 걸었다.
+    """같은 존 같은 좌표에 행이 여럿 저장된다 — 유니크를 안 걸었다.
 
     23 → 24 → 23 이 정상 경로라, 여기에 유니크가 붙으면 두 번째 피드백이 저장에서 막힌다.
     """
@@ -268,9 +268,9 @@ def test_the_same_coordinate_can_change_more_than_once(engine) -> None:
 
 @pytest.mark.parametrize("kind", ["created", "updated", "moved", "deleted", "MOVE", ""])
 def test_kind_check_rejects_anything_outside_the_vocabulary(engine, kind: str) -> None:
-    """어휘 밖 값은 앉지 못한다 — **소문자도 어휘 밖이다.**
+    """어휘 밖 값은 저장되지 못한다 — **소문자도 어휘 밖이다.**
 
-    도메인 `ScheduleChangeKind` 의 철자가 대문자라, 소문자 행이 조용히 앉으면 추적 목록이
+    도메인 `ScheduleChangeKind` 의 철자가 대문자라, 소문자 행이 조용히 저장되면 추적 목록이
     그 행을 못 읽는다(저장은 됐는데 화면에는 안 보이는 상태).
     """
     with pytest.raises(IntegrityError):
@@ -281,7 +281,7 @@ def test_kind_check_rejects_anything_outside_the_vocabulary(engine, kind: str) -
 @pytest.mark.parametrize(
     "kind,before,after",
     [
-        # 어휘 넷이 좌표 넷에서 유도되는 이름이라, 각자 자기 좌표 모양과 함께 앉힌다.
+        # 어휘 넷이 좌표 넷에서 유도되는 이름이라, 각자 자기 좌표 모양과 함께 저장한다.
         ("CREATED", None, (1, AT)),
         ("UPDATED", (1, AT), (1, AT)),
         ("MOVED", (1, AT), (3, time(6, 50))),
@@ -366,7 +366,7 @@ def test_coordinate_pair_check_rejects_half_a_coordinate(engine, columns: dict) 
 
 
 def test_coordinate_present_check_rejects_a_row_with_neither_side(engine) -> None:
-    """양쪽이 다 비면 앉지 못한다 — 아무 일도 안 일어난 이력이다.
+    """양쪽이 다 비면 저장되지 못한다 — 아무 일도 안 일어난 이력이다.
 
     도메인 `kind_of` 도 같은 자리에서 `ValueError` 를 낸다(부를 이름이 없어서다). 창구를
     안 지나는 경로(수기 SQL·다음 이관)의 마지막 그물이 이 CHECK 다.
@@ -434,7 +434,7 @@ def test_a_moved_coordinate_round_trips_both_pairs(engine) -> None:
 
 @pytest.mark.parametrize("before_c,after_c", [(5, 40), (None, None), (0, 99)])
 def test_the_temperature_columns_have_no_range_check(engine, before_c, after_c) -> None:
-    """안전 범위 밖 값도 앉는다 — **없는 것이 결정이다**(`zone_schedules` 와 갈리는 자리).
+    """안전 범위 밖 값도 저장된다 — **없는 것이 결정이다**(`zone_schedules` 와 갈리는 자리).
 
     범위를 걸면 안전 범위가 나중에 좁아졌을 때 범위 밖 옛 값을 든 이력이 통째로 못 읽히게
     되고, 그때 잃는 것은 되돌릴 값 그 자체다. `NULL` 둘은 *"끄기에서 끄기로"* 가 아니라
@@ -554,7 +554,7 @@ def test_an_unknown_actor_is_rejected_because_that_column_has_a_foreign_key(engi
     """`actor_member_id` 에 FK 가 **있다** — 형제 표(`zone_operation_modes`)와 갈리는 자리다.
 
     추적 창구가 이 칸으로 `members` 를 조인해 이름을 함께 낸다. 조인하는 칸에 FK 가 없으면
-    없는 회원을 가리키는 값이 앉아 그 조인이 조용히 빈 이름을 내고, 화면은 *"누군가"* 가
+    없는 회원을 가리키는 값이 저장돼 그 조인이 조용히 빈 이름을 내고, 화면은 *"누군가"* 가
     고쳤다고 쓴다.
     """
     with pytest.raises(IntegrityError):

@@ -17,13 +17,13 @@
 옮기고 편집 순서를 지키는 것**이다.
 
 **바뀐 것만 이력으로 남는다.** 편집 하나가 이력 한 줄이므로 안 건드린 칸은 애초에 이력에
-안 온다 — 무엇이 바뀌었는지를 대조로 알아낼 일이 없다. 운영자가 고친 것도 `cause=OPERATOR` 로 표에 앉아야 사장님 눈에 *"우리가 고친 것"* 과 *"자기가 누른 것"*
+안 온다 — 무엇이 바뀌었는지를 대조로 알아낼 일이 없다. 운영자가 고친 것도 `cause=OPERATOR` 로 표에 저장돼야 사장님 눈에 *"우리가 고친 것"* 과 *"자기가 누른 것"*
 이 갈린다(`ScheduleChangeCause` docstring).
 
 - 밟는 순서: 존 실재 확인 → 편집마다 적용 → 감사 → 봉투.
-- **쓰기는 한 경계 안이다** — 편집 하나하나는 도메인 서비스가 시간표와 이력을 묶어 앉히고
+- **쓰기는 한 경계 안이다** — 편집 하나하나는 도메인 서비스가 시간표와 이력을 묶어 저장하고
   (`ZoneScheduleWriteService`), 편집들끼리도 한 덩어리인 것은 이 창구의 경계가 진다.
-  안쪽 경계는 그것에 합류한다(UnitOfWork 포트 docstring). 갈리면 절반만 앉은 편집이 남고,
+  안쪽 경계는 그것에 합류한다(UnitOfWork 포트 docstring). 갈리면 절반만 저장된 편집이 남고,
   추적 화면은 그 절반을 *"한 번의 저장"* 으로 못 그린다.
 - 부작용: 편집이 가리킨 `zone_schedules` 행만 바뀐다. 무엇이 어떻게 바뀌었는지는
   `zone_schedule_changes` 에 남는다.
@@ -94,7 +94,7 @@ class ZoneScheduleOp(BaseModel):
     # `UPDATE` 가 옮길 좌표. 안 보내면 제자리다(값만 바뀐 편집).
     to_iso_weekday: int | None = None
     to_at: time | None = None
-    # `CREATE`·`UPDATE` 가 앉힐 값. `None` 은 끄기다.
+    # `CREATE`·`UPDATE` 가 저장할 값. `None` 은 끄기다.
     setpoint_c: int | None = None
 
     @model_validator(mode="after")
@@ -128,7 +128,7 @@ class SaveZoneScheduleUsecase:
 
     NOTE **편집 사이의 순서는 화면이 정한다.** 서버가 재배열하지 않는다 — 좌표를 서로
     넘겨주는 편집(`07:00`을 `06:50`으로 옮기고 그 자리에 새 전환점)은 순서가 곧 성립
-    조건이라, 재배열하면 화면이 본 그림과 다른 결과가 앉는다. 순서가 틀려 충돌하면 그
+    조건이라, 재배열하면 화면이 본 그림과 다른 결과가 저장된다. 순서가 틀려 충돌하면 그
     요청은 통째로 되감기고 화면이 다시 보낸다.
     """
 
@@ -156,7 +156,7 @@ class SaveZoneScheduleUsecase:
         zone_id: UUID,
         ops: list[ZoneScheduleOp],
     ) -> ZoneScheduleResult:
-        """받은 편집들을 순서대로 적용한다 — 전부 앉거나 하나도 안 앉는다.
+        """받은 편집들을 순서대로 적용한다 — 전부 저장되거나 하나도 안 저장된다.
 
         1. 존 실재를 **먼저** 확인한다(`ZoneRepository.find`) — 없으면 404. 이 확인 없이
            편집만 부르면 남의 매장 존에 저장했다는 200 이 나간다(포트 docstring).
@@ -215,7 +215,7 @@ class SaveZoneScheduleUsecase:
             entry_count=len(saved),
             op_count=len(ops),
             # 로그 레코드 시각이 아니라 **앱 시계로 못박은 저장 시각**을 싣는다 — 바로
-            # 위에서 남긴 이력 행들이 같은 `now` 를 들고 갔다. 표에 앉는 `created_at` 은
+            # 위에서 남긴 이력 행들이 같은 `now` 를 들고 갔다. 표에 저장되는 `created_at` 은
             # 결국 DB 가 정하지만(`record` 가 앱 시각을 안 싣는다), 이 한 번의 저장 안에서
             # 감사와 이력이 서로 다른 시계를 보는 자리는 없어야 한다.
             saved_at=now.isoformat(),
@@ -234,7 +234,7 @@ class SaveZoneScheduleUsecase:
         actor_member_id: UUID,
         now: datetime,
     ) -> None:
-        """편집 하나. 시간표와 이력이 함께 앉는 것은 도메인 서비스가 진다.
+        """편집 하나. 시간표와 이력이 함께 저장되는 것은 도메인 서비스가 진다.
 
         **값 규칙 위반과 좌표 충돌이 둘 다 `ValueError` 로 온다.** 가르는 것은 누가 냈느냐라,
         엔티티를 **먼저** 세워 값 규칙을 재고(`ZONE_SCHEDULE_INVALID`) 그 뒤에 저장소가 내는

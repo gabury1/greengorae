@@ -107,12 +107,12 @@ class ZoneScheduleRepository(Protocol):
         규약을 적어 뒀다).
 
         Args:
-            store_id: 경계. `zones` 조인으로 걸린다 — 남의 매장 존이면 아무것도 안 앉는다.
+            store_id: 경계. `zones` 조인으로 걸린다 — 남의 매장 존이면 아무것도 안 저장된다.
             zone_id: 전환점이 매달릴 존.
             schedule: 세울 전환점. 좌표(`iso_weekday`·`at`)와 값(`setpoint_c`)을 든다.
 
         Returns:
-            앉은 전환점 — 보낸 것이 아니라 저장소가 되읽어 준 것이다.
+            저장된 전환점 — 보낸 것이 아니라 저장소가 되읽어 준 것이다.
             **존이 없거나 남의 매장 것이면 `None`.**
 
         Raises:

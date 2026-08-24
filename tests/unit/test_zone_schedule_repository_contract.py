@@ -542,7 +542,7 @@ class TestEmittedStatementsMatchTheContract:
         assert params["setpoint_c"] == 23
 
     def test_the_inserted_zone_axis_comes_from_the_argument_not_the_entity(self):
-        """엔티티가 든 `zone_id` 를 쓰면 잠근 존 밖으로 행이 앉는다.
+        """엔티티가 든 `zone_id` 를 쓰면 잠근 존 밖으로 행이 저장된다.
 
         경계 술어를 통과한 호출이 남의 존 시간표를 덮는 경로가 여기서 열린다 — 좌표의 존
         축과 경계가 같은 값에서 나와야 그 창이 없다.
@@ -752,7 +752,7 @@ class TestTheReadSlotJoinsTheSurroundingTransaction:
 
     되돌리기(`RevertScheduleChangeUsecase`)와 확장(`ExpandFeedbackUsecase`)이 여기서 읽은
     목록으로 **무엇을 고칠지 정한다.** 읽기와 쓰기가 다른 트랜잭션이면 쓰기 셋이 잡는 존
-    락은 쓰기만 줄 세우고, 줄 뒤에서 깨어난 판정은 그 사이에 앉은 남의 저장을 못 본 채 고칠
+    락은 쓰기만 줄 세우고, 줄 뒤에서 깨어난 판정은 그 사이에 저장된 남의 저장을 못 본 채 고칠
     좌표를 고른다.
 
     **경계 밖 호출자의 동작은 안 바뀐다** — 그때는 `read_tx()` 가 자기 세션을 연다. 그

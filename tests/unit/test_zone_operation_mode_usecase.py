@@ -70,7 +70,7 @@ class FakeZoneOperationModeRepository(ZoneOperationModeRepository):
         for row in self.rows.get(zone_id, []):
             if row.cancelled_at is None and row.effective_at > now:
                 row.cancel(now=now)
-        # 좌표의 존 축은 인자가 정한다 — 엔티티가 든 값을 읽으면 잠근 존 밖으로 지시가 앉는다.
+        # 좌표의 존 축은 인자가 정한다 — 엔티티가 든 값을 읽으면 잠근 존 밖으로 지시가 저장된다.
         seated = [row.model_copy(update={"zone_id": zone_id}) for row in rows]
         self.rows.setdefault(zone_id, []).extend(seated)
         return seated
@@ -184,7 +184,7 @@ def test_지난_복귀_시각은_400이고_저장이_안_된다(world, session):
         _set(world, session, OperationMode.MANUAL, until=NOW - timedelta(minutes=1))
 
     assert raised.value.error_code is ZoneErrorCode.ZONE_OPERATION_MODE_UNTIL_PAST
-    assert _seated(world) == [], "400 인데 지시가 앉았다"
+    assert _seated(world) == [], "400 인데 지시가 저장됐다"
 
 
 def test_지금과_같은_시각의_복귀도_접는다(world, session):
@@ -244,7 +244,7 @@ def test_전환이_행위자와_복귀_시각을_감사로_남긴다(world, sess
 
 
 def test_거절된_전환은_감사가_안_남는다(world, session, caplog):
-    """감사는 앉힌 뒤다 — 거절이 "바꿨다" 로 남으면 감사가 거짓말이 된다."""
+    """감사는 저장한 뒤다 — 거절이 "바꿨다" 로 남으면 감사가 거짓말이 된다."""
     with caplog.at_level("INFO"), pytest.raises(AppException):
         _set(world, session, OperationMode.MANUAL, until=NOW - timedelta(minutes=1))
 

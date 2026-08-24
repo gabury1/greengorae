@@ -141,7 +141,7 @@ class TestSlotSetIsExactlyTheContract:
         """대장은 기기가 만들지 않는다 — upsert 를 열면 게이트가 무의미해진다.
 
         허브·노드 포트의 원자 `announce` 를 관례로 베껴 오는 것이 이 판에서 가장
-        그럴듯한 실수다. 그 순간 전원만 꽂으면 대장에 앉는다.
+        그럴듯한 실수다. 그 순간 전원만 꽂으면 대장에 저장된다.
         """
         assert not hasattr(DeviceRepository, "announce")
         assert not hasattr(PostgresDeviceRepository, "announce")

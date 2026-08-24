@@ -64,7 +64,7 @@ class ZoneErrorCode(BaseErrorCode):
     ZONE_SCHEDULE_DUPLICATE = (HTTPStatus.BAD_REQUEST, "같은 시각에 전환점이 둘 이상입니다")
     # 고치거나 지우려는 전환점이 그 좌표에 없다. `ZONE_NOT_FOUND` 와 가르는 이유는 화면이
     # 할 말이 달라서다 — 존이 없으면 목록으로 돌려보내야 하고, 전환점이 없으면 그 편집만
-    # 무효다(다른 칸의 편집은 이미 앉았을 수 있다).
+    # 무효다(다른 칸의 편집은 이미 저장됐을 수 있다).
     ZONE_SCHEDULE_SWITCH_NOT_FOUND = (HTTPStatus.NOT_FOUND, "그 시각의 전환점을 찾을 수 없습니다")
     # 409: 손님이 한 번 더 눌렀으나 그 방향으로는 더 갈 곳이 없다 — 조정 후 값이 안전
     # 범위(18~30) 밖이다. 판정은 `ZoneSchedule` 생성자(필드 검증, 그 모듈 docstring)가
@@ -91,7 +91,7 @@ class ZoneErrorCode(BaseErrorCode):
     ZONE_OPERATION_MODE_UNTIL_PAST = (HTTPStatus.BAD_REQUEST, "복귀 예약 시각이 이미 지났습니다")
     # 400: 자동으로 돌리면서 복귀 예약을 함께 걸었다. 복귀는 *"수동을 언제 놓나"* 의 약속이라
     # 자동에는 놓을 것이 없다 — 조용히 버리면 사장님이 고른 시각이 응답에는 사라진 채 200 이
-    # 나가고, 그대로 앉히면 `AUTO` 다음에 또 `AUTO` 인 행이 쌓여 이력이 거짓말을 한다.
+    # 나가고, 그대로 저장하면 `AUTO` 다음에 또 `AUTO` 인 행이 쌓여 이력이 거짓말을 한다.
     ZONE_OPERATION_MODE_UNTIL_NOT_ALLOWED = (
         HTTPStatus.BAD_REQUEST,
         "자동 모드에는 복귀 예약을 걸 수 없습니다",

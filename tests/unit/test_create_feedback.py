@@ -294,7 +294,7 @@ def usecase(
     """배선 한 벌. **쓰기 서비스는 여기서 조립한다** — 창구가 그것을 받는 계약이다.
 
     같은 시간표·이력 대역을 창구와 쓰기 서비스가 나눠 든다. 갈라 주면 창구가 읽는 세상과
-    쓰기가 앉는 세상이 달라져, 조정 뒤에 다시 읽는 자리가 전부 거짓이 된다.
+    쓰기가 저장되는 세상이 달라져, 조정 뒤에 다시 읽는 자리가 전부 거짓이 된다.
     """
     schedules = schedules if schedules is not None else FakeZoneScheduleRepository()
     changes = changes if changes is not None else FakeZoneScheduleChangeRepository()
@@ -517,10 +517,10 @@ def test_a_complaint_touches_exactly_one_switch():
     """**저장 단위가 전환점 하나다.** 조정은 그 좌표만 UPDATE 하고 나머지는 안 건드린다.
 
     2026-08-24 이전에는 존 전량을 통짜로 갈아 끼웠다. 그 모양에서는 안 바뀐 전환점도 매번
-    지워졌다 다시 앉아, 정수 하나를 바꾸는 누름이 그 존의 모든 행을 다시 쓰는 문장이 됐다 —
+    지워졌다 다시 저장돼, 정수 하나를 바꾸는 누름이 그 존의 모든 행을 다시 쓰는 문장이 됐다 —
     그 사이에 남이 고친 다른 좌표는 조용히 옛 값으로 되돌아간다.
 
-    `writes` 한 줄이 그 문장을 못박는다. 값만 대조하면 *"쓰고 나서 같은 값이 앉았다"* 와
+    `writes` 한 줄이 그 문장을 못박는다. 값만 대조하면 *"쓰고 나서 같은 값이 저장됐다"* 와
     갈리지 않으므로, **무엇을 건드렸는지**를 센다.
     """
     schedules = FakeZoneScheduleRepository(_weekday_schedules())
@@ -572,7 +572,7 @@ def test_a_press_opens_exactly_one_boundary_and_commits_it():
 
     assert (uow.entered, uow.committed, uow.rolled_back) == (1, 1, 0)
     # 안쪽 쓰기 서비스는 자기 경계를 새로 열지 않고 **합류한다** — 새로 열면 시간표와
-    # 이력이 `comfort_feedback` 과 다른 트랜잭션에 앉는다.
+    # 이력이 `comfort_feedback` 과 다른 트랜잭션에 저장된다.
     assert uow.joined == 1
 
 
@@ -595,7 +595,7 @@ def test_when_the_history_fails_neither_the_ledger_nor_the_schedule_remains():
         )
 
     assert uow.rolled_back == 1
-    assert repository.recorded is None, "이력이 못 앉았는데 원장에 누름만 남았다"
+    assert repository.recorded is None, "이력이 못 저장됐는데 원장에 누름만 남았다"
     assert schedules.writes == [], "이력이 못 저장됐는데 시간표만 조정돼 남았다"
     assert schedules.schedules == before
 

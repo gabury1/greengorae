@@ -13,7 +13,7 @@
 **여기서 안 재는 것**: 발행 SQL·락 순서(`tests/unit/test_zone_schedule_repository_contract.py` ·
 `tests/integration/test_postgres_zone_schedule_repository_db.py`)와 응답 바이트(`tests/wire/`),
 그리고 시간표 한 행과 이력 한 줄을 묶는 규칙 자체(`ZoneScheduleWriteService` 의 제 테스트) —
-여기서 재는 것은 창구가 그 슬롯들을 **부르고 한 묶음으로 앉히는가**다.
+여기서 재는 것은 창구가 그 슬롯들을 **부르고 한 묶음으로 저장하는가**다.
 
 NOTE `FakeZoneScheduleRepository` 를 이 파일에 두고 `tests/conftest.py` 로 안 올린 것은
     오늘 쓰는 테스트가 여기뿐이기 때문이다(형제 파일의 `FakeZoneQueries` 와 같은 근거).
@@ -100,7 +100,7 @@ class FakeZoneScheduleRepository(ZoneScheduleRepository):
         rows = self.schedules.setdefault(zone_id, [])
         if self._index_of(rows, schedule.iso_weekday, schedule.at) is not None:
             raise ValueError(f"{schedule.iso_weekday}요일 {schedule.at} 에 전환점이 이미 있습니다")
-        # 좌표의 존 축은 인자가 정한다 — 엔티티가 든 값을 읽으면 잠근 존 밖으로 행이 앉는다.
+        # 좌표의 존 축은 인자가 정한다 — 엔티티가 든 값을 읽으면 잠근 존 밖으로 행이 저장된다.
         stored = schedule.model_copy(update={"zone_id": zone_id})
         rows.append(stored)
         return stored.model_copy()
@@ -163,7 +163,7 @@ class RecordingUnitOfWork:
     거절하는데 이 판의 쓰기는 **반드시 중첩**이다 — 창구가 편집 전체를 한 경계로 열고 그
     안에서 `ZoneScheduleWriteService` 가 편집마다 자기 경계를 연다(포트의 `__enter__` 가
     *"이미 열려 있으면 합류한다"* 고 적었다). 둘, 그쪽은 되감기를 일부러 흉내내지 않는데
-    (그 클래스 docstring) 이 판이 재려는 문장이 바로 *"이력이 못 앉으면 시간표도 안 남는다"*
+    (그 클래스 docstring) 이 판이 재려는 문장이 바로 *"이력이 못 저장되면 시간표도 안 남는다"*
     라, 되감기가 없으면 `record` 를 블록 밖으로 도로 빼도 초록으로 남는다.
 
     되감기를 흉내낸 대역으로 재는 것이 실 트랜잭션의 롤백은 아니다 — 그것은
@@ -292,7 +292,7 @@ def _save(world, store_id, ops, *, zone_id=None):
 
 
 def _stored(world) -> list[ZoneSchedule]:
-    """대역에 실제로 앉아 있는 행들 — **값 사본**으로 뜬다.
+    """대역에 실제로 저장돼 있는 행들 — **값 사본**으로 뜬다.
 
     되감기 판정에 쓰는 자리라 산 목록을 그대로 들면 안 된다: 되감기 전에 뜬 목록이
     그 사이의 대입을 함께 보고 움직여, 되감겼는지가 비교로 안 갈린다.
@@ -464,7 +464,7 @@ def test_순서를_뒤집으면_충돌한다(world, store_id):
 
 
 def test_저장이_좌표의_존_축을_경로에서_정한다(world, store_id):
-    """편집은 존을 말할 자리가 없다 — 경로가 가리킨 존에 앉아야 한다."""
+    """편집은 존을 말할 자리가 없다 — 경로가 가리킨 존에 저장돼야 한다."""
     result = _save(world, store_id, [_create(MON, OPEN, 23)])
 
     assert [schedule.zone_id for schedule in _stored(world)] == [world["zone_id"]]
@@ -484,7 +484,7 @@ def test_범위_밖_설정온도는_400이고_저장이_안_된다(world, store_
     assert raised.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_INVALID
     # 어느 전환점이 문제인지가 실려야 사람이 다음 행동을 정한다.
     assert CLOSE.isoformat() in raised.value.message
-    assert _stored(world) == [], "400 인데 앞 편집이 앉아 남았다"
+    assert _stored(world) == [], "400 인데 앞 편집이 저장돼 남았다"
 
 
 def test_요일_밖_전환점도_같은_400이다(world, store_id):
@@ -730,7 +730,7 @@ def test_빈_편집_목록은_이력을_안_남긴다(world, store_id):
 
 
 def test_거절된_저장은_이력이_안_남는다(world, store_id):
-    """거절은 쓰기 앞에서 나거나 되감긴다 — 남으면 안 일어난 일이 표에 앉는다."""
+    """거절은 쓰기 앞에서 나거나 되감긴다 — 남으면 안 일어난 일이 표에 저장된다."""
     with pytest.raises(AppException):
         _save(world, store_id, [_create(MON, OPEN, 35)])
 
@@ -770,11 +770,11 @@ def test_이력_기록이_실패하면_시간표도_안_남는다(world, store_i
         _save(world, store_id, [_update(MON, OPEN, setpoint_c=26)])
 
     assert world["unit_of_work"].rolled_back == 1
-    assert _stored(world) == before, "이력이 못 앉았는데 시간표만 바뀌어 남았다"
+    assert _stored(world) == before, "이력이 못 저장됐는데 시간표만 바뀌어 남았다"
 
 
 def test_뒤_편집이_거절되면_앞_편집도_되감긴다(world, store_id):
-    """**한 요청이 한 덩어리다** — 절반만 앉은 편집은 되돌리기가 한 묶음으로 못 무른다."""
+    """**한 요청이 한 덩어리다** — 절반만 저장된 편집은 되돌리기가 한 묶음으로 못 무른다."""
     _save(world, store_id, [_create(MON, OPEN, 23)])
     before = _stored(world)
     before_changes = len(_changes(world))
@@ -784,7 +784,7 @@ def test_뒤_편집이_거절되면_앞_편집도_되감긴다(world, store_id):
 
     assert raised.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_SWITCH_NOT_FOUND
     assert world["unit_of_work"].rolled_back == 1
-    assert _stored(world) == before, "앞 편집이 앉은 채로 남았다"
+    assert _stored(world) == before, "앞 편집이 저장된 채로 남았다"
     # 이력 대역은 되감기를 흉내내지 않는다(실 DB 가 잰다) — 여기서 재는 것은 시간표 쪽이다.
     assert len(_changes(world)) == before_changes + 1
 

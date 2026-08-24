@@ -108,7 +108,7 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
     예외의 근거는 **고칠 셈으로 읽는 자리**가 이 슬롯의 호출자 중에 있다는 것이다.
     운영자 편집(`SaveZoneScheduleUsecase`)과 확장(`ExpandFeedbackUsecase`)은 여기서 읽은
     목록으로 **무엇을 고칠지 정한다** — 그 판정이 존 락 밖이면 락은 쓰기만 줄 세우고 판정
-    재료는 낡은 채라, 그 사이에 앉은 남의 저장을 못 본 채 고칠 좌표를 고른다. 그 창을 닫는
+    재료는 낡은 채라, 그 사이에 저장된 남의 저장을 못 본 채 고칠 좌표를 고른다. 그 창을 닫는
     유일한 방법이 판정과 쓰기를 한 트랜잭션에 넣는 것이다.
 
     **쓰기 셋은 그대로 `write_tx()` 다.** 어느 헬퍼를 쓰는지로 읽기/쓰기를 가르는 규율은
@@ -244,7 +244,7 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
                     f"그 좌표에 전환점이 이미 있습니다: {schedule.iso_weekday}요일 {schedule.at}"
                 )
             # `zone_id` 는 **인자**에서 온다: 엔티티가 든 값을 쓰면 방금 잠근 존 밖으로
-            # 행이 앉아, 경계를 통과한 호출이 남의 존 시간표를 덮는다(포트 docstring).
+            # 행이 저장돼, 경계를 통과한 호출이 남의 존 시간표를 덮는다(포트 docstring).
             # `updated_at` 은 넣지 않는다 — `server_default now()` 가 정하는 저장 메타이고,
             # 엔티티에 그 필드가 없어 내려보낼 앱 시계 자체가 없다.
             inserted = (

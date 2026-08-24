@@ -114,7 +114,7 @@ class FakeZoneScheduleRepository:
     받아 넘기면(`vanished`) *"번졌다"* 가 거짓인 채 초록으로 지나간다.
 
     `writes` 는 **무엇을 건드렸는지**를 순서대로 적는다 — 확장이 형제 구간 말고 다른 좌표를
-    안 건드리는가를 재는 재료이고, 값 대조로는 *"쓰고 나서 같은 값이 앉았다"* 와 안 갈린다.
+    안 건드리는가를 재는 재료이고, 값 대조로는 *"쓰고 나서 같은 값이 저장됐다"* 와 안 갈린다.
 
     존이 사라진 경우는 `vanished=True` 다 — 그때 실물은 쓰기 슬롯의 락 SELECT 가 0행이라
     아무 문장도 안 내고 부재를 값으로 답한다. 읽기는 그대로 답한다.
@@ -257,7 +257,7 @@ class ExplodingChangeRepository(FakeZoneScheduleChangeRepository):
     쓰기에 닿기 전에 404 로 접힌다.
 
     NOTE **갈아끼우는 자리가 쓰기 서비스다.** 이력을 남기는 것은 이제 창구가 아니라
-    `ZoneScheduleWriteService` 라, 창구의 참조만 바꾸면 읽기만 터지고 쓰기는 멀쩡히 앉는다.
+    `ZoneScheduleWriteService` 라, 창구의 참조만 바꾸면 읽기만 터지고 쓰기는 멀쩡히 저장된다.
     """
 
     class Boom(RuntimeError):
@@ -285,7 +285,7 @@ def _change(
     """이력 한 줄. **좌표가 전·후 두 벌이고, `kind` 는 거기서 유도된다.**
 
     `kind` 를 인자로 안 받는다 — 엔티티 검증기가 좌표와 어긋난 `kind` 를 거절하므로, 손으로
-    적으면 이 헬퍼가 못 앉는 행을 만드는 자리가 된다. 값만 바뀐 편집은 두 좌표를 같게 준다.
+    적으면 이 헬퍼가 못 저장되는 행을 만드는 자리가 된다. 값만 바뀐 편집은 두 좌표를 같게 준다.
     """
     return ZoneScheduleChange(
         id=uuid7(),
@@ -349,7 +349,7 @@ def world():
     # 저장 창구만 존 대역을 든다 — 확장은 존을 이력 행에서 받으므로 이 슬롯을 안 부른다.
     zones = FakeZoneLookup({ZONE_ID})
     # 두 창구가 **같은 쓰기 서비스**를 나눠 든다 — 실물 배선과 같다. 편집 하나가 시간표와
-    # 이력을 한 덩어리로 앉히는 것은 그쪽이 지고, 편집들끼리 한 덩어리인 것은 창구가 진다.
+    # 이력을 한 덩어리로 저장하는 것은 그쪽이 지고, 편집들끼리 한 덩어리인 것은 창구가 진다.
     write = ZoneScheduleWriteService(schedules, changes, unit_of_work)
     return {
         "group_id": group_id,
@@ -444,11 +444,11 @@ def test_확장은_같은_묶음으로_기록된다(world):
     assert {change.actor_member_id for change in expanded} == {MEMBER_ID}
 
 
-def test_확장은_한_트랜잭션_안에서_앉는다(world):
-    """이력이 못 앉으면 번진 값도 안 남아야 한다 — 재는 것은 **편집들이 한 블록인가**다.
+def test_확장은_한_트랜잭션_안에서_저장된다(world):
+    """이력이 못 저장되면 번진 값도 안 남아야 한다 — 재는 것은 **편집들이 한 블록인가**다.
 
     `entered == 1` 만 재면 쓰기를 블록 밖으로 빼도 초록이라, 되감는 경계 대역
-    (`RewindingUnitOfWork`) 위에서 이력을 터뜨려 잰다. 대상이 둘이라 첫 단계은 이미 앉은
+    (`RewindingUnitOfWork`) 위에서 이력을 터뜨려 잰다. 대상이 둘이라 첫 단계은 이미 저장된
     뒤인데, 그 편집까지 되감기는가가 곧 *"편집들끼리도 한 덩어리"* 다.
     """
     before = _stored(world)
@@ -458,7 +458,7 @@ def test_확장은_한_트랜잭션_안에서_앉는다(world):
         _expand(world)
 
     assert (world["unit_of_work"].entered, world["unit_of_work"].rolled_back) == (1, 1)
-    assert _stored(world) == before, "이력이 못 앉았는데 번진 값만 남았다"
+    assert _stored(world) == before, "이력이 못 저장됐는데 번진 값만 남았다"
     assert world["schedules"].writes == []
 
 
@@ -466,8 +466,8 @@ def test_확장은_경계를_한_번만_연다(world):
     """중첩도 두 번 열기도 아니다 — 성공 경로는 바깥 블록 하나로 끝난다.
 
     편집마다 쓰기 서비스가 경계를 부르지만 그것은 **합류**다(`joined`). 새로 열면 대상
-    둘이 서로 다른 트랜잭션에 앉아, 한쪽만 번진 확장이 남는다 — 추적 화면은 그 묶음을
-    반쪽으로 그리고, 사장님이 승인한 것과 시간표에 앉은 것이 갈린다.
+    둘이 서로 다른 트랜잭션에 저장돼, 한쪽만 번진 확장이 남는다 — 추적 화면은 그 묶음을
+    반쪽으로 그리고, 사장님이 승인한 것과 시간표에 저장된 것이 갈린다.
     """
     _expand(world)
 

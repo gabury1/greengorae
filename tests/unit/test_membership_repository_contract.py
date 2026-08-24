@@ -106,14 +106,14 @@ def _find_by_statement(*, for_update: bool) -> str:
 
 
 class TestForUpdateIsAReadModifierNotAKey:
-    """`for_update` 는 **읽는 방식**을 정하는 인자다 — 키 자리에 앉으면 안 된다."""
+    """`for_update` 는 **읽는 방식**을 정하는 인자다 — 키 자리에 저장되면 안 된다."""
 
     @pytest.mark.parametrize("owner", [MembershipRepository, PostgresMembershipRepository])
     def test_for_update_is_keyword_only_with_a_false_default(self, owner):
         """기본값이 `False` 라 호출부 계약이 안 바뀐다 — 그 성질을 여기서 고정한다.
 
         기본값을 지우면 모든 호출부가 값을 넘겨야 하고, 그 순간 이 인자는 사실상 키
-        자리에 앉는다(`tests/unit/test_orm_conventions.py` 의 `_FIND_BY_MODIFIERS` 완화도
+        자리에 저장된다(`tests/unit/test_orm_conventions.py` 의 `_FIND_BY_MODIFIERS` 완화도
         **기본값 있는 bool** 일 때만 적용된다).
         """
         param = inspect.signature(owner.find_by).parameters["for_update"]
