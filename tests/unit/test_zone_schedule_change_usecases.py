@@ -12,7 +12,7 @@
   · 그 역연산들이 **역순**으로 걸리는가 — 좌표를 서로 넘겨준 묶음이 그렇지 않으면 충돌한다
   · 확장이 *"같은 값"* 의 기준을 **이력의 `before_c`** 에서 가져오는가
 
-**여기서 안 재는 것**: 쓰기 한 걸음의 원자성(`ZoneScheduleWriteService` 자기 테스트),
+**여기서 안 재는 것**: 쓰기 한 편집의 원자성(`ZoneScheduleWriteService` 자기 테스트),
 발행 SQL·락 순서(`test_zone_schedule_change_repository_contract.py`), 응답 바이트
 (`tests/wire/`), 운영자 편집 창구 자체(`test_zone_schedule_usecases.py`).
 
@@ -209,7 +209,7 @@ class RewindingUnitOfWork:
 
     NOTE **중첩을 거절하지 않는다.** 2026-08-24 저장 모델 교체로 안쪽에서 경계를 여는 층이
     생겼다 — `ZoneScheduleWriteService` 가 전환점 하나와 이력 한 줄을 자기 경계로 묶고, 그
-    걸음 여럿이 한 덩어리인 것은 창구의 경계가 진다. 포트 계약이 *"이미 열려 있으면 그
+    편집 여럿이 한 덩어리인 것은 창구의 경계가 진다. 포트 계약이 *"이미 열려 있으면 그
     경계에 합류하고, 커밋도 롤백도 가장 바깥이 한다"* 라 대역도 그렇게 답한다. 거절하는
     대역으로 두면 실물이 정상으로 도는 배선에서 시험만 빨개진다. 대신 `joined` 를 세어
     **안쪽이 자기 경계를 새로 열지 않았다**를 잰다.
@@ -302,7 +302,7 @@ def _change(
     """이력 한 줄. **좌표가 전·후 두 벌이고, `kind` 는 거기서 유도된다.**
 
     `kind` 를 인자로 안 받는다 — 엔티티 검증기가 좌표와 어긋난 `kind` 를 거절하므로, 손으로
-    적으면 이 헬퍼가 못 앉는 행을 만드는 자리가 된다. 값만 바뀐 걸음은 두 좌표를 같게 준다.
+    적으면 이 헬퍼가 못 앉는 행을 만드는 자리가 된다. 값만 바뀐 편집은 두 좌표를 같게 준다.
     """
     return ZoneScheduleChange(
         id=uuid7(),
@@ -366,8 +366,8 @@ def world():
     # 존 대역 하나를 저장 창구와 되돌리기가 나눠 쓴다 — 뜻이 갈린다(실재 확인 vs 자물쇠)
     # 지만 대역은 같은 슬롯 하나다.
     zones = FakeZoneLookup({ZONE_ID})
-    # 세 창구가 **같은 쓰기 서비스**를 나눠 든다 — 실물 배선과 같다. 걸음 하나가 시간표와
-    # 이력을 한 덩어리로 앉히는 것은 그쪽이 지고, 걸음들끼리 한 덩어리인 것은 창구가 진다.
+    # 세 창구가 **같은 쓰기 서비스**를 나눠 든다 — 실물 배선과 같다. 편집 하나가 시간표와
+    # 이력을 한 덩어리로 앉히는 것은 그쪽이 지고, 편집들끼리 한 덩어리인 것은 창구가 진다.
     write = ZoneScheduleWriteService(schedules, changes, unit_of_work)
     return {
         "group_id": group_id,
@@ -419,7 +419,7 @@ def test_확장은_같은_값이던_다른_구간을_함께_조정한다(world):
 
     assert _stored(world)[(TUE, OPEN)] == 24
     assert _stored(world)[(WED, OPEN)] == 24
-    # 원래 걸음은 그대로고, 꺼진 구간은 함께 안 움직인다.
+    # 원래 편집은 그대로고, 꺼진 구간은 함께 안 움직인다.
     assert _stored(world)[(MON, OPEN)] == 24
     assert _stored(world)[(MON, CLOSE)] is None
     assert [(entry.iso_weekday, entry.at) for entry in result.entries] == [(TUE, OPEN), (WED, OPEN)]
@@ -457,7 +457,7 @@ def test_확장은_같은_묶음으로_기록된다(world):
     assert result.group_id == world["group_id"]
     assert {change.group_id for change in expanded} == {world["group_id"]}
     assert [(change.before_c, change.after_c) for change in expanded] == [(23, 24), (23, 24)]
-    # 값만 바뀐 걸음이라 좌표 두 벌이 같고, 그래서 `kind` 가 `UPDATED` 로 유도된다.
+    # 값만 바뀐 편집이라 좌표 두 벌이 같고, 그래서 `kind` 가 `UPDATED` 로 유도된다.
     assert {change.kind for change in expanded} == {ScheduleChangeKind.UPDATED}
     assert {change.before_coordinate for change in expanded} == {(TUE, OPEN), (WED, OPEN)}
     assert {change.before_coordinate == change.after_coordinate for change in expanded} == {True}
@@ -465,11 +465,11 @@ def test_확장은_같은_묶음으로_기록된다(world):
 
 
 def test_확장은_한_트랜잭션_안에서_앉는다(world):
-    """이력이 못 앉으면 번진 값도 안 남아야 한다 — 재는 것은 **걸음들이 한 블록인가**다.
+    """이력이 못 앉으면 번진 값도 안 남아야 한다 — 재는 것은 **편집들이 한 블록인가**다.
 
     `entered == 1` 만 재면 쓰기를 블록 밖으로 빼도 초록이라, 되감는 경계 대역
-    (`RewindingUnitOfWork`) 위에서 이력을 터뜨려 잰다. 대상이 둘이라 첫 걸음은 이미 앉은
-    뒤인데, 그 걸음까지 되감기는가가 곧 *"걸음들끼리도 한 덩어리"* 다.
+    (`RewindingUnitOfWork`) 위에서 이력을 터뜨려 잰다. 대상이 둘이라 첫 단계은 이미 앉은
+    뒤인데, 그 편집까지 되감기는가가 곧 *"편집들끼리도 한 덩어리"* 다.
     """
     before = _stored(world)
     world["write"].zone_schedule_change_repository = ExplodingChangeRepository()
@@ -485,14 +485,14 @@ def test_확장은_한_트랜잭션_안에서_앉는다(world):
 def test_확장은_경계를_한_번만_연다(world):
     """중첩도 두 번 열기도 아니다 — 성공 경로는 바깥 블록 하나로 끝난다.
 
-    걸음마다 쓰기 서비스가 경계를 부르지만 그것은 **합류**다(`joined`). 새로 열면 대상
+    편집마다 쓰기 서비스가 경계를 부르지만 그것은 **합류**다(`joined`). 새로 열면 대상
     둘이 서로 다른 트랜잭션에 앉아, 절반만 번진 확장을 되돌리기가 한 묶음으로 못 무른다.
     """
     _expand(world)
 
     assert (world["unit_of_work"].entered, world["unit_of_work"].committed) == (1, 1)
     assert world["unit_of_work"].rolled_back == 0
-    assert world["unit_of_work"].joined == 2, "걸음이 자기 경계를 새로 열었다"
+    assert world["unit_of_work"].joined == 2, "편집이 자기 경계를 새로 열었다"
 
 
 def test_확장은_쿨다운을_재지_않는다(world):
@@ -522,7 +522,7 @@ def test_남의_매장_피드백은_같은_404(world):
 
 
 def test_다른_존의_묶음을_가리키면_404(world):
-    """승인의 주어와 무를 대상이 갈리면 사장님이 승인한 적 없는 걸음이 번진다."""
+    """승인의 주어와 무를 대상이 갈리면 사장님이 승인한 적 없는 변경이 번진다."""
     stray_group = uuid7()
     world["changes"].changes.append(
         _change(
@@ -621,7 +621,7 @@ def _revert(world, group_id: UUID | None = None):
 
 
 def test_되돌리기는_묶음째_되돌린다(world):
-    """확장까지 한 건이므로 확장분과 원래 걸음이 함께 돌아간다."""
+    """확장까지 한 건이므로 확장분과 원래 편집이 함께 돌아간다."""
     _expand(world)
 
     result = _revert(world)
@@ -737,9 +737,9 @@ def test_DELETED_를_무르면_그_좌표를_되세우고_이력은_CREATED_다(
 
 
 def test_MOVED_를_무르면_좌표가_돌아가고_이력도_MOVED_다(world):
-    """시각을 옮긴 편집은 **한 걸음**이다 — 지웠다 세우는 것으로 무르면 이력이 두 줄이 된다.
+    """시각을 옮긴 편집은 **한 편집**이다 — 지웠다 세우는 것으로 무르면 이력이 두 줄이 된다.
 
-    두 줄이 되면 그 다음 되돌리기가 이 왕복을 한 걸음으로 못 읽는다.
+    두 줄이 되면 그 다음 되돌리기가 이 왕복을 한 번에 못 읽는다.
     """
     moved_group = uuid7()
     world["changes"].changes.append(
@@ -775,8 +775,8 @@ def test_되돌리기는_역순으로_건다(world):
     세운 편집이 이렇다 — `07:00` 을 `06:50` 으로 옮기고, 비워진 `07:00` 에 새 전환점을
     세웠다. 이력은 좌표 오름차순으로 오므로 `[06:50 옮김, 07:00 세움]` 이다.
 
-    정순으로 무르면 첫 걸음이 *"06:50 을 07:00 으로 되돌려라"* 인데 그 자리는 아직 둘째
-    걸음이 세운 전환점이 차 있다 — 저장소가 좌표 충돌(`ValueError`)을 내고 요청이 통째로
+    정순으로 무르면 첫 단계이 *"06:50 을 07:00 으로 되돌려라"* 인데 그 자리는 아직 둘째
+    편집이 세운 전환점이 차 있다 — 저장소가 좌표 충돌(`ValueError`)을 내고 요청이 통째로
     409 로 접힌다. 되돌리기는 저장의 거울이므로 순서도 거울이어야 한다.
     """
     swap_group = uuid7()
@@ -936,7 +936,7 @@ def test_되돌리기는_한_트랜잭션_안에서_앉는다(world):
     갈리면 *"되돌렸는데 되돌린 기록이 없다"* 가 되고, 그때 그 묶음은 다시 되돌릴 수 있는
     것처럼 보인다(창구 모듈 docstring). `entered == 1` 만 재면 그 자리가 안 잡힌다.
     """
-    _expand(world)  # 걸음 셋짜리 묶음으로 만든다 — 첫 걸음까지 되감기는가가 요점이다
+    _expand(world)  # 편집 셋짜리 묶음으로 만든다 — 첫 단계까지 되감기는가가 요점이다
     before = _stored(world)
     world["unit_of_work"].committed = 0
     world["unit_of_work"].entered = 0
@@ -950,12 +950,12 @@ def test_되돌리기는_한_트랜잭션_안에서_앉는다(world):
 
 
 def test_되돌리기는_경계를_한_번만_연다(world):
-    """걸음마다 쓰기 서비스가 경계를 부르지만 그것은 **합류**다."""
+    """편집마다 쓰기 서비스가 경계를 부르지만 그것은 **합류**다."""
     _revert(world)
 
     assert (world["unit_of_work"].entered, world["unit_of_work"].committed) == (1, 1)
     assert world["unit_of_work"].rolled_back == 0
-    assert world["unit_of_work"].joined == 1, "걸음이 자기 경계를 새로 열었다"
+    assert world["unit_of_work"].joined == 1, "편집이 자기 경계를 새로 열었다"
 
 
 def test_되돌리기_직전에_존이_사라지면_404(world):
@@ -1133,7 +1133,7 @@ def _operator_save(world, ops: list[ZoneScheduleOp]):
 
 
 def _set_mon_open(setpoint_c: int) -> list[ZoneScheduleOp]:
-    """운영자가 월 07:00 의 값만 고치는 편집 — 걸음 하나다."""
+    """운영자가 월 07:00 의 값만 고치는 편집 — 편집 하나다."""
     return [ZoneScheduleOp(op=ScheduleOpKind.UPDATE, iso_weekday=MON, at=OPEN, setpoint_c=setpoint_c)]
 
 
@@ -1167,7 +1167,7 @@ def test_운영자_저장이_남긴_묶음은_되돌릴_수_있다(world):
 # 확장 ↔ 되돌리기 불변식
 #
 # 되돌리기는 *"마지막 묶음만 문다"* 를 지고 `find_latest_group` 으로 잰다. 확장이 그 술어를
-# 안 재면 옛 묶음에 새 행을 얹어 그 묶음을 다시 최신으로 되살리고, 그 뒤의 걸음이 되돌리기
+# 안 재면 옛 묶음에 새 행을 얹어 그 묶음을 다시 최신으로 되살리고, 그 뒤의 편집이 되돌리기
 # 한 번에 조용히 사라진다.
 # ---------------------------------------------------------------------------
 

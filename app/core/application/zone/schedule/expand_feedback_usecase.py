@@ -308,8 +308,8 @@ class ExpandFeedbackUsecase:
     ) -> list[ZoneSchedule]:
         """번진 값을 저장하고 그 조정들을 이력으로 남긴다. **경계 안에서만 부른다.**
 
-        대상 하나가 한 걸음이고, 걸음마다 시간표와 이력이 한 덩어리로 앉는다
-        (`ZoneScheduleWriteService`). 걸음들이 **서로에게도** 한 덩어리인 것은 이 메서드를
+        대상 하나가 한 번의 변경이고, 편집마다 시간표와 이력이 한 덩어리로 앉는다
+        (`ZoneScheduleWriteService`). 편집들이 **서로에게도** 한 덩어리인 것은 이 메서드를
         감싼 창구의 경계가 진다 — 안쪽 경계는 그것에 합류한다(UnitOfWork 포트 docstring).
 
         `group_id` 는 원래 조정 것을 그대로 든다 — 되돌리기가 확장까지 한 번에 물러야 한다.

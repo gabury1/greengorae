@@ -38,7 +38,7 @@ class TestAdjustedSetpoint:
         assert adjusted_setpoint(23, FeedbackType.TOO_COLD) == 23 + FEEDBACK_STEP_C
 
     def test_반대로_누르면_원위치다(self):
-        # 걸음이 대칭이라는 사실 자체를 잰다 — 상한을 뺀 근거가 여기 걸려 있다.
+        # 편집이 대칭이라는 사실 자체를 잰다 — 상한을 뺀 근거가 여기 걸려 있다.
         once = adjusted_setpoint(23, FeedbackType.TOO_HOT)
         assert adjusted_setpoint(once, FeedbackType.TOO_COLD) == 23
 

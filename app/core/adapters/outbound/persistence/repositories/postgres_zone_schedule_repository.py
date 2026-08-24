@@ -169,9 +169,9 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
     # ------------------------------------------------------------------ #
 
     def _lock_zone(self, session: Session, *, store_id: UUID, zone_id: UUID) -> bool:
-        """쓰기 셋이 공유하는 첫 걸음 — 경계 술어를 락 SELECT 에 함께 건다.
+        """쓰기 셋이 공유하는 첫 단계 — 경계 술어를 락 SELECT 에 함께 건다.
 
-        **락 순서 `zones → zone_schedules`** 를 이 한 걸음이 진다(모듈 docstring 의 정본).
+        **락 순서 `zones → zone_schedules`** 를 이 이 단계가 진다(모듈 docstring 의 정본).
         존을 먼저 잡는 경로(`PostgresZoneRepository.delete`)와 순서가 같다.
 
         `store_id` 를 술어에 같이 거는 이유는 남의 매장 존을 잠그지 않기 위해서다 —

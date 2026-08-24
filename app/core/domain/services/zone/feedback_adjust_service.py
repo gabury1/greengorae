@@ -51,7 +51,7 @@ def is_temperature_complaint(feedback_type: FeedbackType) -> bool:
 
 
 def adjusted_setpoint(current_setpoint_c: int, feedback_type: FeedbackType) -> int:
-    """지금 값을 그 버튼이 가리키는 쪽으로 한 걸음 조정한 값.
+    """지금 값을 그 버튼이 가리키는 쪽으로 `FEEDBACK_STEP_C` 만큼 조정한 값.
 
     **끄기(`None`)를 받지 않는다** — 꺼진 구간에는 조정할 값이 없고, 그 판정은 여기 오기 전에
     창구가 진다(`zone_schedule_service.run_of` 가 낸 전환점의 `setpoint_c` 를 본다).

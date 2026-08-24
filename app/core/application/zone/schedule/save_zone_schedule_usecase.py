@@ -1,31 +1,31 @@
-"""application · Usecase — 운영자가 한 존의 시간표를 **걸음 목록으로** 고친다.
+"""application · Usecase — 운영자가 한 존의 시간표를 **편집 목록으로** 고친다.
 
-편집 화면이 저장 버튼 한 번에 여러 칸을 고치므로, 한 요청이 걸음 여럿을 싣고 그 전부가 한
-묶음(`group_id`)이자 한 트랜잭션이다. 걸음 하나는 전환점 하나를 세우거나·고치거나·지운다.
+편집 화면이 저장 버튼 한 번에 여러 칸을 고치므로, 한 요청이 편집 여럿을 싣고 그 전부가 한
+묶음(`group_id`)이자 한 트랜잭션이다. 편집 하나는 전환점 하나를 세우거나·고치거나·지운다.
 
 **통짜 교체가 아니다.** 화면이 시간표 전체를 보내고 서버가 전량을 갈아 끼우던 모양을
 2026-08-24 에 걷었다(D6 정정). 그 모양에서는 정수 하나를 바꾸는 편집도 존 전량을 다시 쓰고,
 그러고 나서 *"무엇이 바뀌었나"* 를 저장 전후 대조로 **다시 알아내야** 했다 — 이 층이 이미
-아는 사실이다. 지금은 한 걸음이 곧 이력 한 줄이라 대조가 없다.
+아는 사실이다. 지금은 편집 하나가 곧 이력 한 줄이라 대조가 없다.
 
-**시각 편집도 걸음 하나다.** `07:00` 을 `06:50` 으로 옮기는 것은 지우고 다시 세우는 것이
+**시각을 옮기는 것도 편집 하나다.** `07:00` 을 `06:50` 으로 옮기는 것은 지우고 다시 세우는 것이
 아니라 `UPDATE` 다(`at` 이 PK 안에 있어도 Postgres 는 그 컬럼을 UPDATE 한다). 쪼개면 같은
-사건이 이력 두 줄이 되어 되돌리기가 한 걸음으로 못 읽는다.
+사건이 이력 두 줄이 되어 되돌리기가 한 번에 못 읽는다.
 
 값 규칙은 짓지 않는다 — 요일·설정 온도 범위는 `ZoneSchedule` 엔티티가 지고(D4), 좌표 충돌은
 저장소가 존 락 안에서 잰다. 이 파일이 하는 일은 **그 둘이 낸 `ValueError` 를 채널 어휘로
-옮기고 걸음 순서를 지키는 것**이다.
+옮기고 편집 순서를 지키는 것**이다.
 
-**바뀐 것만 이력으로 남는다.** 걸음 하나가 이력 한 줄이므로 안 건드린 칸은 애초에 이력에
+**바뀐 것만 이력으로 남는다.** 편집 하나가 이력 한 줄이므로 안 건드린 칸은 애초에 이력에
 안 온다 — 무엇이 바뀌었는지를 대조로 알아낼 일이 없다. 운영자가 고친 것도 `cause=OPERATOR` 로 표에 앉아야 사장님 눈에 *"우리가 고친 것"* 과 *"자기가 누른 것"*
 이 갈린다(`ScheduleChangeCause` docstring).
 
-- 밟는 순서: 존 실재 확인 → 걸음마다 적용 → 감사 → 봉투.
-- **쓰기는 한 경계 안이다** — 걸음 하나하나는 도메인 서비스가 시간표와 이력을 묶어 앉히고
-  (`ZoneScheduleWriteService`), 걸음들끼리도 한 덩어리인 것은 이 창구의 경계가 진다.
+- 밟는 순서: 존 실재 확인 → 편집마다 적용 → 감사 → 봉투.
+- **쓰기는 한 경계 안이다** — 편집 하나하나는 도메인 서비스가 시간표와 이력을 묶어 앉히고
+  (`ZoneScheduleWriteService`), 편집들끼리도 한 덩어리인 것은 이 창구의 경계가 진다.
   안쪽 경계는 그것에 합류한다(UnitOfWork 포트 docstring). 갈리면 절반만 앉은 편집이 남고,
   되돌리기는 그 절반을 한 묶음으로 무를 수 없다.
-- 부작용: 걸음이 가리킨 `zone_schedules` 행만 바뀐다. 무엇이 어떻게 바뀌었는지는
+- 부작용: 편집이 가리킨 `zone_schedules` 행만 바뀐다. 무엇이 어떻게 바뀌었는지는
   `zone_schedule_changes` 에 남으므로 되돌리기 창구가 이 편집을 무를 수 있다.
 """
 
@@ -53,7 +53,7 @@ from app.core.ports.unit_of_work import UnitOfWork
 
 
 class ScheduleOpKind(StrEnum):
-    """편집 걸음 하나가 무엇을 하나.
+    """이 편집이 무엇을 시키나.
 
     **이력의 `ScheduleChangeKind` 와 다른 어휘다.** 저쪽은 *일어난 일*을 좌표 두 벌에서
     유도한 이름이고(`MOVED` 가 거기 있다), 이쪽은 *시키는 일*이라 화면이 고를 수 있는 셋
@@ -67,7 +67,7 @@ class ScheduleOpKind(StrEnum):
 
 
 class ZoneScheduleOp(BaseModel):
-    """편집 걸음 하나 — **아직 엔티티가 아니다.**
+    """편집 하나 — **아직 엔티티가 아니다.**
 
     이 유즈케이스의 입력 계약이고, 채널 DTO(`SaveZoneScheduleRequest`)가 여기까지 오지
     못하게 막는 자리다(R1 — `*Request` 는 라우터 안에서만 산다). `dict` 로 풀어 넘기지
@@ -75,7 +75,7 @@ class ZoneScheduleOp(BaseModel):
 
     **값 규칙을 지지 않는다.** 요일·온도 범위를 여기서 재면 규칙이 엔티티와 두 벌이 되고,
     그 둘이 갈리는 날 *"여기선 되는데 저장이 거부"* 가 원인 없는 실패로 보인다. 여기가 보는
-    것은 **걸음의 모양**뿐이다 — 어느 종류가 어느 칸을 요구하나.
+    것은 **편집의 모양**뿐이다 — 어느 종류가 어느 칸을 요구하나.
 
     `UPDATE` 는 **바꾼 뒤의 상태를 통째로** 싣는다(`to_*` 와 `setpoint_c`). 부분 갱신을
     받지 않는 이유는 `setpoint_c=None` 이 *"끄기"* 라는 뜻을 이미 갖고 있어서다 — *"안
@@ -88,7 +88,7 @@ class ZoneScheduleOp(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     op: ScheduleOpKind
-    # 걸음이 가리키는 **지금** 좌표. `CREATE` 면 세울 자리다.
+    # 편집이 가리키는 **지금** 좌표. `CREATE` 면 세울 자리다.
     iso_weekday: int  # 1=월 … 7=일. 범위 판정은 엔티티가 진다
     at: time
     # `UPDATE` 가 옮길 좌표. 안 보내면 제자리다(값만 바뀐 편집).
@@ -99,7 +99,7 @@ class ZoneScheduleOp(BaseModel):
 
     @model_validator(mode="after")
     def validate_shape(self) -> "ZoneScheduleOp":
-        """걸음 종류가 요구하는 칸만 왔는지 본다.
+        """편집 종류가 요구하는 칸만 왔는지 본다.
 
         `DELETE` 에 값이나 옮길 좌표가 실려 오면 화면과 서버가 서로 다른 일을 하고 있다는
         뜻이다 — 조용히 무시하면 *"온도도 같이 바꾼 줄 알았는데 지워졌다"* 가 된다.
@@ -111,22 +111,22 @@ class ZoneScheduleOp(BaseModel):
         if self.op is ScheduleOpKind.DELETE and (
             self.to_iso_weekday is not None or self.to_at is not None or self.setpoint_c is not None
         ):
-            raise ValueError("DELETE 걸음은 옮길 좌표나 설정 온도를 싣지 않습니다")
+            raise ValueError("DELETE 편집은 옮길 좌표나 설정 온도를 싣지 않습니다")
         if self.op is ScheduleOpKind.CREATE and (self.to_iso_weekday is not None or self.to_at is not None):
-            raise ValueError("CREATE 걸음은 옮길 좌표를 싣지 않습니다 — 세울 자리가 곧 좌표입니다")
+            raise ValueError("CREATE 편집은 옮길 좌표를 싣지 않습니다 — 세울 자리가 곧 좌표입니다")
         return self
 
 
 class SaveZoneScheduleUsecase:
-    """존 시간표 편집 유즈케이스 — 걸음 목록.
+    """존 시간표 편집 유즈케이스 — 편집 목록.
 
-    NOTE **존 실재 확인과 걸음 사이는 창이다.** 그 사이에 존이 지워지면 쓰기 슬롯들이
+    NOTE **존 실재 확인과 편집 사이는 창이다.** 그 사이에 존이 지워지면 쓰기 슬롯들이
     아무것도 못 찾고 부재를 값으로 낸다 — 그 답을 성공으로 읽으면 *"저장했다"* 가 거짓이
-    되므로 각 걸음이 그것을 다시 404 로 접는다. 창 자체를 닫는 것은 이 층이 아니다: 쓰기
+    되므로 각 편집이 그것을 다시 404 로 접는다. 창 자체를 닫는 것은 이 층이 아니다: 쓰기
     슬롯이 경계 술어를 **자기 락 SELECT 에** 걸고 있어(어댑터 `_lock_zone`), 거기서 0행이면
     어떤 문장도 발행되지 않는다.
 
-    NOTE **걸음 사이의 순서는 화면이 정한다.** 서버가 재배열하지 않는다 — 좌표를 서로
+    NOTE **편집 사이의 순서는 화면이 정한다.** 서버가 재배열하지 않는다 — 좌표를 서로
     넘겨주는 편집(`07:00`을 `06:50`으로 옮기고 그 자리에 새 전환점)은 순서가 곧 성립
     조건이라, 재배열하면 화면이 본 그림과 다른 결과가 앉는다. 순서가 틀려 충돌하면 그
     요청은 통째로 되감기고 화면이 다시 보낸다.
@@ -156,25 +156,25 @@ class SaveZoneScheduleUsecase:
         zone_id: UUID,
         ops: list[ZoneScheduleOp],
     ) -> ZoneScheduleResult:
-        """받은 걸음들을 순서대로 적용한다 — 전부 앉거나 하나도 안 앉는다.
+        """받은 편집들을 순서대로 적용한다 — 전부 앉거나 하나도 안 앉는다.
 
         1. 존 실재를 **먼저** 확인한다(`ZoneRepository.find`) — 없으면 404. 이 확인 없이
-           걸음만 부르면 남의 매장 존에 저장했다는 200 이 나간다(포트 docstring).
-        2. 한 경계 안에서 걸음을 차례로 적용한다. **저장 한 번이 묶음 하나다**(`uuid7()`)
+           편집만 부르면 남의 매장 존에 저장했다는 200 이 나간다(포트 docstring).
+        2. 한 경계 안에서 편집을 차례로 적용한다. **저장 한 번이 묶음 하나다**(`uuid7()`)
            — 되돌리기가 묶음 단위로 돌기 때문이다
            (`ZoneScheduleChangeRepository.find_latest_group`). 한 저장이 묶음 여럿을
            남기면 되돌리기 한 번이 그 저장의 일부만 무르고, 하나를 여러 저장이 나눠 쓰면
-           남의 걸음까지 딸려 물린다.
+           남의 편집까지 딸려 물린다.
         3. 누가 무엇을 저장했는지 감사로 남긴다 — **저장 뒤여야** "저장됐다" 가 거짓이
            안 된다.
-        4. 그 존의 시간표 전량을 봉투로 옮겨 낸다 — 조회와 같은 모양이다. 걸음만 되비추지
+        4. 그 존의 시간표 전량을 봉투로 옮겨 낸다 — 조회와 같은 모양이다. 편집만 되비추지
            않는 것은 편집이 이웃 구간의 뜻까지 바꾸기 때문이다(전환점 하나가 곧 다음까지의
            구간이라, 한 점을 지우면 앞 구간이 늘어난다).
 
         Args:
             admin: 저장하는 관리자. `member_id` 가 감사와 이력의 행위자로 실린다.
             store_id, zone_id: 대상. 좌표의 존 축은 이 인자가 정한다.
-            ops: 적용할 걸음들, **화면이 보낸 순서 그대로**. 빈 목록이면 아무것도 안 한다.
+            ops: 적용할 편집들, **화면이 보낸 순서 그대로**. 빈 목록이면 아무것도 안 한다.
 
         Returns:
             적용 뒤 그 존의 전환점 전부.
@@ -191,7 +191,7 @@ class SaveZoneScheduleUsecase:
         if self.zone_repository.find(store_id=store_id, zone_id=zone_id) is None:
             raise AppException(ZoneErrorCode.ZONE_NOT_FOUND)
 
-        # 2 걸음들을 한 경계 안에서. 안쪽 걸음의 경계는 여기에 합류한다.
+        # 2 편집들을 한 경계 안에서. 안쪽 편집의 경계는 여기에 합류한다.
         group_id = uuid7()
         with self.unit_of_work:
             for op in ops:
@@ -216,7 +216,7 @@ class SaveZoneScheduleUsecase:
             op_count=len(ops),
             # 로그 레코드 시각이 아니라 **앱 시계로 못박은 저장 시각**을 싣는다 — 바로
             # 위에서 남긴 이력 행들이 같은 `now` 를 들고 갔다. 표에 앉는 `created_at` 은
-            # 결국 DB 가 정하지만(`record` 가 앱 시각을 안 싣는다), 이 한 걸음 안에서
+            # 결국 DB 가 정하지만(`record` 가 앱 시각을 안 싣는다), 이 한 번의 저장 안에서
             # 감사와 이력이 서로 다른 시계를 보는 자리는 없어야 한다.
             saved_at=now.isoformat(),
         )
@@ -234,7 +234,7 @@ class SaveZoneScheduleUsecase:
         actor_member_id: UUID,
         now: datetime,
     ) -> None:
-        """걸음 하나. 시간표와 이력이 함께 앉는 것은 도메인 서비스가 진다.
+        """편집 하나. 시간표와 이력이 함께 앉는 것은 도메인 서비스가 진다.
 
         **값 규칙 위반과 좌표 충돌이 둘 다 `ValueError` 로 온다.** 가르는 것은 누가 냈느냐라,
         엔티티를 **먼저** 세워 값 규칙을 재고(`ZONE_SCHEDULE_INVALID`) 그 뒤에 저장소가 내는

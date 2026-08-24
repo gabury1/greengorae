@@ -2,11 +2,11 @@
 
 여기서 재는 것은 **유즈케이스가 소유한 것들**이다: 빈 시간표와 존 부재를 가르는가(C3),
 값 규칙 위반과 좌표 충돌을 어느 어휘로 옮기는가, 고칠 전환점이 없을 때 무엇이라 말하는가,
-감사가 저장 뒤인가, 주입된 시계를 실제로 쓰는가, **걸음 하나가 이력 한 줄인가**,
-**걸음들이 한 묶음이자 한 경계인가**, 그리고 **보낸 차례가 지켜지는가**.
+감사가 저장 뒤인가, 주입된 시계를 실제로 쓰는가, **편집 하나가 이력 한 줄인가**,
+**편집들이 한 묶음이자 한 경계인가**, 그리고 **보낸 차례가 지켜지는가**.
 
 **통짜 교체를 재던 판이 아니다**(D6 정정, 2026-08-24). 저장은 목록 전량을 갈아 끼우지 않고
-걸음 목록(`ZoneScheduleOp`)을 순서대로 적용한다 — 그래서 *"안 보낸 좌표가 지워지는가"* ·
+편집 목록(`ZoneScheduleOp`)을 순서대로 적용한다 — 그래서 *"안 보낸 좌표가 지워지는가"* ·
 *"빈 목록이 전멸인가"* · *"저장 전후 대조가 바뀐 것만 골라내는가"* 를 재던 자리는 여기서
 사라졌고, 그 자리를 *"안 건드린 좌표는 애초에 이력에 안 온다"* 가 대신한다.
 
@@ -160,15 +160,15 @@ class RecordingUnitOfWork:
     """경계 대역 — **중첩은 합류**하고, 최상위가 예외로 나가면 시간표 대역을 되감는다.
 
     `tests/conftest.py` 의 `FakeUnitOfWork` 를 안 쓴다. 근거가 둘이다. 하나, 그쪽은 중첩을
-    거절하는데 이 판의 쓰기는 **반드시 중첩**이다 — 창구가 걸음 전체를 한 경계로 열고 그
-    안에서 `ZoneScheduleWriteService` 가 걸음마다 자기 경계를 연다(포트의 `__enter__` 가
+    거절하는데 이 판의 쓰기는 **반드시 중첩**이다 — 창구가 편집 전체를 한 경계로 열고 그
+    안에서 `ZoneScheduleWriteService` 가 편집마다 자기 경계를 연다(포트의 `__enter__` 가
     *"이미 열려 있으면 합류한다"* 고 적었다). 둘, 그쪽은 되감기를 일부러 흉내내지 않는데
     (그 클래스 docstring) 이 판이 재려는 문장이 바로 *"이력이 못 앉으면 시간표도 안 남는다"*
     라, 되감기가 없으면 `record` 를 블록 밖으로 도로 빼도 초록으로 남는다.
 
     되감기를 흉내낸 대역으로 재는 것이 실 트랜잭션의 롤백은 아니다 — 그것은
     `tests/integration/test_transaction_boundary_db.py` 가 실 DB 로 잰다. 여기서 재는 것은
-    **걸음들과 이력이 같은 경계 안인가**이고, 그 판정에 되감기 대역이 필요할 뿐이다.
+    **편집들과 이력이 같은 경계 안인가**이고, 그 판정에 되감기 대역이 필요할 뿐이다.
 
     안쪽에서 난 예외가 삼켜져도 최상위는 커밋하지 않는다(`_rollback_only`) — 실물의
     rollback-only 딱지와 같은 자리다.
@@ -177,7 +177,7 @@ class RecordingUnitOfWork:
     def __init__(self, schedule_repository: "FakeZoneScheduleRepository"):
         self.schedule_repository = schedule_repository
         self.depth = 0
-        self.entered = 0  # `__enter__` 총 횟수 — 안쪽 걸음까지 센다
+        self.entered = 0  # `__enter__` 총 횟수 — 안쪽 편집까지 센다
         self.opened = 0  # 최상위 경계만
         self.max_depth = 0
         self.committed = 0
@@ -353,28 +353,28 @@ def test_끄기_전환점이_None_으로_그대로_나온다(world, store_id):
 
 
 # ---------------------------------------------------------------------------
-# 걸음의 모양 — 아직 저장소에 닿기 전이다
+# 편집의 모양 — 아직 저장소에 닿기 전이다
 # ---------------------------------------------------------------------------
 
 
-def test_DELETE_걸음은_설정_온도를_못_싣는다():
+def test_DELETE_편집은_설정_온도를_못_싣는다():
     """조용히 무시하면 *"온도도 같이 바꾼 줄 알았는데 지워졌다"* 가 된다."""
     with pytest.raises(ValidationError):
         ZoneScheduleOp(op=ScheduleOpKind.DELETE, iso_weekday=MON, at=OPEN, setpoint_c=23)
 
 
-def test_DELETE_걸음은_옮길_좌표도_못_싣는다():
+def test_DELETE_편집은_옮길_좌표도_못_싣는다():
     with pytest.raises(ValidationError):
         ZoneScheduleOp(op=ScheduleOpKind.DELETE, iso_weekday=MON, at=OPEN, to_at=EARLY)
 
 
-def test_CREATE_걸음은_옮길_좌표를_못_싣는다():
+def test_CREATE_편집은_옮길_좌표를_못_싣는다():
     """세울 자리가 곧 좌표다 — `to_*` 가 오면 화면과 서버가 다른 일을 하고 있다."""
     with pytest.raises(ValidationError):
         ZoneScheduleOp(op=ScheduleOpKind.CREATE, iso_weekday=MON, at=OPEN, to_at=EARLY)
 
 
-def test_UPDATE_걸음은_제자리_편집을_허용한다():
+def test_UPDATE_편집은_제자리_편집을_허용한다():
     """옮길 좌표를 안 보내는 것이 정상이다 — 값만 바꾸는 편집이 그 모양이다."""
     op = _update(MON, OPEN, setpoint_c=24)
 
@@ -382,11 +382,11 @@ def test_UPDATE_걸음은_제자리_편집을_허용한다():
 
 
 # ---------------------------------------------------------------------------
-# 저장 — 걸음 목록(D6 정정)
+# 저장 — 편집 목록(D6 정정)
 # ---------------------------------------------------------------------------
 
 
-def test_CREATE_걸음이_전환점을_세운다(world, store_id):
+def test_CREATE_편집이_전환점을_세운다(world, store_id):
     result = _save(world, store_id, [_create(MON, OPEN, 23), _create(MON, CLOSE, None)])
 
     assert [(e.iso_weekday, e.at, e.setpoint_c) for e in result.entries] == [
@@ -396,7 +396,7 @@ def test_CREATE_걸음이_전환점을_세운다(world, store_id):
 
 
 def test_안_보낸_좌표는_그대로_남는다(world, store_id):
-    """**이 판의 요점이다** — 통짜 교체가 아니다. 걸음이 가리킨 좌표만 움직인다."""
+    """**이 판의 요점이다** — 통짜 교체가 아니다. 편집이 가리킨 좌표만 움직인다."""
     _save(world, store_id, [_create(MON, OPEN, 23), _create(SAT, OPEN, 24)])
 
     result = _save(world, store_id, [_update(MON, OPEN, setpoint_c=25)])
@@ -407,7 +407,7 @@ def test_안_보낸_좌표는_그대로_남는다(world, store_id):
     ]
 
 
-def test_빈_걸음_목록은_아무것도_안_한다(world, store_id):
+def test_빈_편집_목록은_아무것도_안_한다(world, store_id):
     """빈 목록은 전멸이 아니다 — 통짜 교체 시절과 정확히 뜻이 뒤집힌 자리다."""
     _save(world, store_id, [_create(MON, OPEN, 23)])
     before_changes = len(_changes(world))
@@ -418,7 +418,7 @@ def test_빈_걸음_목록은_아무것도_안_한다(world, store_id):
     assert len(_changes(world)) == before_changes
 
 
-def test_DELETE_걸음이_전환점을_지운다(world, store_id):
+def test_DELETE_편집이_전환점을_지운다(world, store_id):
     _save(world, store_id, [_create(MON, OPEN, 23), _create(MON, CLOSE, None)])
 
     result = _save(world, store_id, [_delete(MON, CLOSE)])
@@ -426,7 +426,7 @@ def test_DELETE_걸음이_전환점을_지운다(world, store_id):
     assert [(e.iso_weekday, e.at) for e in result.entries] == [(MON, OPEN)]
 
 
-def test_UPDATE_걸음이_시각을_옮긴다(world, store_id):
+def test_UPDATE_편집이_시각을_옮긴다(world, store_id):
     """지우고 다시 세우는 것이 아니다 — 한 사건이라 이력도 한 줄이어야 한다."""
     _save(world, store_id, [_create(MON, OPEN, 23)])
 
@@ -435,7 +435,7 @@ def test_UPDATE_걸음이_시각을_옮긴다(world, store_id):
     assert [(e.iso_weekday, e.at, e.setpoint_c) for e in result.entries] == [(MON, EARLY, 23)]
 
 
-def test_걸음_순서가_보낸_그대로_지켜진다(world, store_id):
+def test_편집_순서가_보낸_그대로_지켜진다(world, store_id):
     """**이 판의 요점이다.** 좌표를 서로 넘겨주는 편집은 순서가 곧 성립 조건이다."""
     _save(world, store_id, [_create(MON, OPEN, 23)])
 
@@ -464,7 +464,7 @@ def test_순서를_뒤집으면_충돌한다(world, store_id):
 
 
 def test_저장이_좌표의_존_축을_경로에서_정한다(world, store_id):
-    """걸음은 존을 말할 자리가 없다 — 경로가 가리킨 존에 앉아야 한다."""
+    """편집은 존을 말할 자리가 없다 — 경로가 가리킨 존에 앉아야 한다."""
     result = _save(world, store_id, [_create(MON, OPEN, 23)])
 
     assert [schedule.zone_id for schedule in _stored(world)] == [world["zone_id"]]
@@ -484,7 +484,7 @@ def test_범위_밖_설정온도는_400이고_저장이_안_된다(world, store_
     assert raised.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_INVALID
     # 어느 전환점이 문제인지가 실려야 사람이 다음 행동을 정한다.
     assert CLOSE.isoformat() in raised.value.message
-    assert _stored(world) == [], "400 인데 앞 걸음이 앉아 남았다"
+    assert _stored(world) == [], "400 인데 앞 편집이 앉아 남았다"
 
 
 def test_요일_밖_전환점도_같은_400이다(world, store_id):
@@ -549,7 +549,7 @@ def test_없는_전환점을_지워도_같은_404다(world, store_id):
 
 
 def test_없는_존에_저장하면_404고_저장이_안_된다(world, store_id):
-    """확인 없이 걸음만 부르면 남의 매장 존에 저장했다는 200 이 나간다(포트 docstring)."""
+    """확인 없이 편집만 부르면 남의 매장 존에 저장했다는 200 이 나간다(포트 docstring)."""
     with pytest.raises(AppException) as raised:
         _save(world, store_id, [_create(MON, OPEN, 23)], zone_id=uuid4())
 
@@ -568,7 +568,7 @@ def test_남의_매장_존_저장도_같은_404다(world):
 # ---------------------------------------------------------------------------
 
 
-def test_저장이_행위자와_걸음_수를_감사로_남긴다(world, store_id, caplog):
+def test_저장이_행위자와_편집_수를_감사로_남긴다(world, store_id, caplog):
     with caplog.at_level("INFO"):
         _save(world, store_id, [_create(MON, OPEN, 23), _create(MON, CLOSE, None)])
 
@@ -578,14 +578,14 @@ def test_저장이_행위자와_걸음_수를_감사로_남긴다(world, store_i
     assert payload["member_id"] == ADMIN.member_id
     assert payload["store_id"] == str(store_id)
     assert payload["zone_id"] == str(world["zone_id"])
-    # 걸음 수와 저장 뒤 전환점 수는 다른 축이다 — 지우는 걸음이 오면 둘이 갈린다.
+    # 편집 수와 저장 뒤 전환점 수는 다른 축이다 — 지우는 편집이 오면 둘이 갈린다.
     assert payload["op_count"] == 2
     assert payload["entry_count"] == 2
     # 시계를 주입받았으므로 벽시계가 아니라 이 값이어야 한다.
     assert payload["saved_at"] == NOW.isoformat()
 
 
-def test_지우는_걸음이면_걸음_수와_전환점_수가_갈린다(world, store_id, caplog):
+def test_지우는_편집이면_편집_수와_전환점_수가_갈린다(world, store_id, caplog):
     _save(world, store_id, [_create(MON, OPEN, 23), _create(MON, CLOSE, 24)])
 
     with caplog.at_level("INFO"):
@@ -604,7 +604,7 @@ def test_거절된_저장은_감사가_안_남는다(world, store_id, caplog):
 
 
 # ---------------------------------------------------------------------------
-# 이력 — 걸음 하나가 이력 한 줄이다
+# 이력 — 편집 하나가 이력 한 줄이다
 #
 # 안 남기면 사장님 눈에 *"우리가 고친 것"* 과 *"자기가 누른 것"* 이 안 갈리고, 되돌리기가
 # 이 저장을 못 봐서 그 앞 묶음을 문다(`test_zone_schedule_change_usecases.py` 가 그
@@ -616,7 +616,7 @@ def _coordinates(change) -> tuple:
     return (change.before_coordinate, change.after_coordinate, change.kind)
 
 
-def test_CREATE_걸음이_OPERATOR_이력을_남긴다(world, store_id):
+def test_CREATE_편집이_OPERATOR_이력을_남긴다(world, store_id):
     _save(world, store_id, [_create(MON, OPEN, 23), _create(MON, CLOSE, None)])
 
     recorded = _changes(world)
@@ -648,7 +648,7 @@ def test_시각을_옮긴_UPDATE_는_MOVED_로_남는다(world, store_id):
     """**새로 못박는 자리다.** 좌표 두 벌이 `kind` 를 정하므로 옮김이 한 줄로 읽혀야 한다.
 
     쪼개서 지우고 다시 세우면 같은 사건이 `DELETED` + `CREATED` 두 줄이 되고, 되돌리기가
-    그 둘을 한 걸음으로 못 읽는다.
+    그 둘을 한 번에 못 읽는다.
     """
     _save(world, store_id, [_create(MON, OPEN, 23)])
     before_count = len(_changes(world))
@@ -684,7 +684,7 @@ def test_저장_한_번이_묶음_하나다(world, store_id):
 
 
 def test_안_건드린_좌표는_이력에_안_온다(world, store_id):
-    """**모양 자체가 이것을 진다** — 걸음이 곧 이력이라 대조할 것이 없다."""
+    """**모양 자체가 이것을 진다** — 편집이 곧 이력이라 대조할 것이 없다."""
     _save(world, store_id, [_create(MON, OPEN, 23), _create(MON, CLOSE, None), _create(SAT, OPEN, 24)])
     before_count = len(_changes(world))
 
@@ -711,7 +711,7 @@ def test_끄기로_바꾼_것과_지운_것이_안_섞인다(world, store_id):
     ]
 
 
-def test_이력_순서가_걸음_순서다(world, store_id):
+def test_이력_순서가_편집_순서다(world, store_id):
     """추적 목록이 사람이 한 차례로 읽혀야 한다 — 서버가 재배열하지 않는다."""
     _save(world, store_id, [_create(SAT, OPEN, 24), _create(MON, OPEN, 23), _delete(SAT, OPEN)])
 
@@ -722,7 +722,7 @@ def test_이력_순서가_걸음_순서다(world, store_id):
     ]
 
 
-def test_빈_걸음_목록은_이력을_안_남긴다(world, store_id):
+def test_빈_편집_목록은_이력을_안_남긴다(world, store_id):
     """빈 묶음이 서면 되돌리기가 헛돈다."""
     _save(world, store_id, [])
 
@@ -738,21 +738,21 @@ def test_거절된_저장은_이력이_안_남는다(world, store_id):
 
 
 # ---------------------------------------------------------------------------
-# 경계 — 걸음들과 이력이 한 트랜잭션이다
+# 경계 — 편집들과 이력이 한 트랜잭션이다
 #
 # 갈리면 시간표만 바뀌고 이력이 없는 상태가 남는다. 그때 되돌리기는 이 저장을 못 보고 그 앞
 # 묶음을 물어, 방금 저장한 값 위에 옛 값을 되씌운다 — 형제 세 창구와 같은 모양으로 묶는다.
 # ---------------------------------------------------------------------------
 
 
-def test_걸음이_여럿이어도_경계는_하나다(world, store_id):
-    """안쪽 걸음들이 자기 경계를 열지만 **합류**한다 — 커밋은 가장 바깥이 한 번."""
+def test_편집이_여럿이어도_경계는_하나다(world, store_id):
+    """안쪽 편집들이 자기 경계를 열지만 **합류**한다 — 커밋은 가장 바깥이 한 번."""
     _save(world, store_id, [_create(MON, OPEN, 23), _create(SAT, OPEN, 24)])
 
     unit_of_work = world["unit_of_work"]
     assert (unit_of_work.opened, unit_of_work.committed) == (1, 1)
     assert unit_of_work.rolled_back == 0
-    assert unit_of_work.max_depth >= 2, "안쪽 걸음이 자기 경계를 안 열었다 — 합류를 못 재고 있다"
+    assert unit_of_work.max_depth >= 2, "안쪽 편집이 자기 경계를 안 열었다 — 합류를 못 재고 있다"
 
 
 def test_이력_기록이_실패하면_시간표도_안_남는다(world, store_id):
@@ -773,7 +773,7 @@ def test_이력_기록이_실패하면_시간표도_안_남는다(world, store_i
     assert _stored(world) == before, "이력이 못 앉았는데 시간표만 바뀌어 남았다"
 
 
-def test_뒤_걸음이_거절되면_앞_걸음도_되감긴다(world, store_id):
+def test_뒤_편집이_거절되면_앞_편집도_되감긴다(world, store_id):
     """**한 요청이 한 덩어리다** — 절반만 앉은 편집은 되돌리기가 한 묶음으로 못 무른다."""
     _save(world, store_id, [_create(MON, OPEN, 23)])
     before = _stored(world)
@@ -784,13 +784,13 @@ def test_뒤_걸음이_거절되면_앞_걸음도_되감긴다(world, store_id):
 
     assert raised.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_SWITCH_NOT_FOUND
     assert world["unit_of_work"].rolled_back == 1
-    assert _stored(world) == before, "앞 걸음이 앉은 채로 남았다"
+    assert _stored(world) == before, "앞 편집이 앉은 채로 남았다"
     # 이력 대역은 되감기를 흉내내지 않는다(실 DB 가 잰다) — 여기서 재는 것은 시간표 쪽이다.
     assert len(_changes(world)) == before_changes + 1
 
 
-def test_빈_걸음_목록도_경계를_연다(world, store_id):
-    """경로는 하나다 — 걸음 수로 갈래가 갈리면 그중 덜 밟히는 쪽이 조용히 썩는다."""
+def test_빈_편집_목록도_경계를_연다(world, store_id):
+    """경로는 하나다 — 편집 수로 갈래가 갈리면 그중 덜 밟히는 쪽이 조용히 썩는다."""
     _save(world, store_id, [])
 
     assert world["unit_of_work"].opened == 1
@@ -817,7 +817,7 @@ def _wired_client(world):
     return TestClient(app, raise_server_exceptions=False)
 
 
-def test_라우터가_걸음을_유즈케이스까지_넘긴다(world, store_id):
+def test_라우터가_편집을_유즈케이스까지_넘긴다(world, store_id):
     client = _wired_client(world)
     path = f"/api/v1/dashboard/stores/{store_id}/zones/{world['zone_id']}/schedule"
 
@@ -840,7 +840,7 @@ def test_라우터가_걸음을_유즈케이스까지_넘긴다(world, store_id)
     ]
 
 
-def test_라우터가_옮기는_걸음도_그대로_넘긴다(world, store_id):
+def test_라우터가_옮기는_편집도_그대로_넘긴다(world, store_id):
     """`to_at` 이 라우터에서 떨어지면 옮김이 조용히 제자리 편집이 된다."""
     client = _wired_client(world)
     path = f"/api/v1/dashboard/stores/{store_id}/zones/{world['zone_id']}/schedule"
@@ -901,7 +901,7 @@ def test_라우터가_모르는_키를_422로_막는다(world, store_id):
     assert response.status_code == 422, response.text[:200]
 
 
-def test_라우터가_모르는_걸음_종류를_422로_막는다(world, store_id):
+def test_라우터가_모르는_편집_종류를_422로_막는다(world, store_id):
     """`op` 어휘가 셋뿐인 것은 DTO 계약이다 — 새 낱말이 유즈케이스까지 새면 안 된다."""
     client = _wired_client(world)
     path = f"/api/v1/dashboard/stores/{store_id}/zones/{world['zone_id']}/schedule"

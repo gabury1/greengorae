@@ -59,7 +59,7 @@ class ZoneErrorCode(BaseErrorCode):
     # 400: 세우거나 옮기려는 좌표에 전환점이 이미 있다. 저장 PK(`pk_zone_schedules`)가
     # 같은 것을 막지만 그쪽은 `IntegrityError` 로 터져 트랜잭션까지 못 쓰게 만들므로,
     # 저장소가 **존 락 안에서** 먼저 재고(`_taken`) 창구가 이 어휘를 싣는다. 전환점 하나가
-    # 존재하지 않는 것을 다투는 것이 아니라 **보낸 걸음 자체가 성립하지 않는** 것이라
+    # 존재하지 않는 것을 다투는 것이 아니라 **보낸 편집 자체가 성립하지 않는** 것이라
     # 409 가 아니라 400 이다.
     ZONE_SCHEDULE_DUPLICATE = (HTTPStatus.BAD_REQUEST, "같은 시각에 전환점이 둘 이상입니다")
     # 고치거나 지우려는 전환점이 그 좌표에 없다. `ZONE_NOT_FOUND` 와 가르는 이유는 화면이

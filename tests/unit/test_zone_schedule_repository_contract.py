@@ -21,7 +21,7 @@ SQL** 이다.
 - **좌표 충돌은 `ValueError` 다.** `IntegrityError` 를 잡는 대신 존 락 안에서 미리 본다
   (터진 트랜잭션은 되살릴 수 없다). 선판정이 사라지면 문장 수로 티가 난다.
 - **시각 편집이 UPDATE 다.** `at` 이 PK 안에 있어도 좌표 컬럼까지 SET 한다 — 지우고 다시
-  세우면 같은 사건이 이력 두 줄이 되어 되돌리기가 한 걸음으로 못 읽는다. SET 절에 좌표가
+  세우면 같은 사건이 이력 두 줄이 되어 되돌리기가 한 번에 못 읽는다. SET 절에 좌표가
   들어갔는지는 문장을 봐야만 보인다.
 """
 
@@ -239,7 +239,7 @@ def _call_delete(repo: PostgresZoneScheduleRepository):
 
 _ALL_SLOTS = ["find_all", "create", "update", "delete"]
 
-# 쓰기 셋. 셋이 같은 첫 걸음(존 락)을 공유한다는 것이 이 목록의 뜻이다.
+# 쓰기 셋. 셋이 같은 첫 단계(존 락)을 공유한다는 것이 이 목록의 뜻이다.
 _WRITE_SLOTS = [("create", _call_create), ("update", _call_update), ("delete", _call_delete)]
 
 
@@ -435,9 +435,9 @@ class TestAbsenceIsAValueNotAnException:
 
 
 class TestEveryWriteStartsWithTheZoneLock:
-    """쓰기 셋(`create`·`update`·`delete`)이 **같은 첫 걸음**을 공유한다.
+    """쓰기 셋(`create`·`update`·`delete`)이 **같은 첫 단계**을 공유한다.
 
-    락 순서 `zones → zone_schedules` 를 그 한 걸음이 진다. 셋 중 하나만 새치기해도 그
+    락 순서 `zones → zone_schedules` 를 그 이 단계가 진다. 셋 중 하나만 새치기해도 그
     경로에서 존 삭제와 데드락이 나고, 락보다 먼저 나간 문장은 경계 판정 밖이라 남의 매장
     존의 행을 만진 뒤에야 거절한다.
     """
@@ -586,7 +586,7 @@ class TestEmittedStatementsMatchTheContract:
         """시각 편집이 UPDATE 다 — 좌표 컬럼이 SET 절에 없으면 이 슬롯으로 시각을 못 옮긴다.
 
         못 옮기면 창구는 `delete` + `create` 로 우회하고, 그 순간 같은 사건이 이력 두 줄이
-        되어 되돌리기가 한 걸음으로 못 읽는다(포트 docstring).
+        되어 되돌리기가 한 번에 못 읽는다(포트 docstring).
         """
         repo, factory = _repo_with_zone(locked_row=_row(MONDAY, AT, 23))
         repo.update(

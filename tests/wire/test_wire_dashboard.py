@@ -927,7 +927,7 @@ def test_wire_dashboard_detach_zone_aircon(wire_app, client):
 #
 # NOTE **저장은 `PATCH` + `{"ops": [...]}` 다**(2026-08-24). 통짜 교체(`PUT` + `entries`)가
 # 아니라 전환점 하나씩 세우고 고치고 지운다 — 그런데도 **응답 봉투는 안 바뀐다**: 한 점을
-# 지우면 앞 구간이 늘어나므로 걸음만 되비추면 화면이 이웃 구간의 뜻을 다시 계산해야 한다.
+# 지우면 앞 구간이 늘어나므로 편집만 되비추면 화면이 이웃 구간의 뜻을 다시 계산해야 한다.
 # 그래서 저장 응답은 여전히 그 존의 전환점 전량이고, 두 스냅샷이 같은 모양인 것이 정상이다.
 
 ZONE_SCHEDULE = ZoneScheduleResult(
@@ -948,7 +948,7 @@ def test_wire_dashboard_get_zone_schedule(wire_app, client):
 
 
 def test_wire_dashboard_save_zone_schedule(wire_app, client):
-    """걸음 셋(세우기·옮기기·지우기)이 한 요청으로 간다 — 그래도 응답은 시간표 전량이다."""
+    """편집 셋(세우기·옮기기·지우기)이 한 요청으로 간다 — 그래도 응답은 시간표 전량이다."""
     stub(wire_app, get_save_zone_schedule_usecase, ZONE_SCHEDULE)
 
     response = client.patch(
@@ -956,7 +956,7 @@ def test_wire_dashboard_save_zone_schedule(wire_app, client):
         json={
             "ops": [
                 {"op": "CREATE", "iso_weekday": 1, "at": "07:00", "setpoint_c": 23},
-                # 시각을 옮기면서 값도 바꾸는 걸음 — 지우고 다시 세우지 않는다.
+                # 시각을 옮기면서 값도 바꾸는 편집 — 지우고 다시 세우지 않는다.
                 {"op": "UPDATE", "iso_weekday": 1, "at": "16:00", "to_at": "15:50", "setpoint_c": 24},
                 {"op": "DELETE", "iso_weekday": 1, "at": "20:00"},
             ]

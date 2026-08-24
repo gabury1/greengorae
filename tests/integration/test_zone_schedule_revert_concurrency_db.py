@@ -225,7 +225,7 @@ def _causes(engine) -> list[str]:
 def _operator_save_h(release: threading.Event, held: threading.Event, failure: list) -> None:
     """저장 B — H 를 앉히고 **커밋을 미룬 채 존 락을 쥔다**.
 
-    실 창구(`SaveZoneScheduleUsecase`)가 경계 안에서 하는 한 걸음을 그대로 낸다 — 전환점
+    실 창구(`SaveZoneScheduleUsecase`)가 경계 안에서 하는 한 편집을 그대로 낸다 — 전환점
     하나를 고치고 그 사실을 이력 한 행으로 남기는 `ZoneScheduleWriteService.update` 다.
     창구를 통째로 부르지 않는 것은 여기서 재려는 것이 그 창구의 판정이 아니라 **락을 쥔
     자**의 존재이기 때문이다.

@@ -15,7 +15,7 @@
 
 넷째는 2026-08-24 저장 모델 교체가 데려왔다. 그 전에는 조정 한 번이 존 전량을 통짜로 갈아
 끼웠고, 무엇이 바뀌었는지는 저장 전후 대조로 되찾아야 했다. 지금은 전환점 하나가 저장 단위라
-**행 하나 UPDATE 와 이력 한 줄**이 곧 한 걸음이다 — 그 좁아진 범위가 여기서 지켜진다.
+**행 하나 UPDATE 와 이력 한 줄**이 곧 한 편집이다 — 그 좁아진 범위가 여기서 지켜진다.
 """
 
 from datetime import datetime, time, timedelta, timezone
@@ -440,7 +440,7 @@ def test_a_zone_outside_the_session_store_is_refused_before_anything_is_written(
 
 
 # ────────────────────────────────────────────────────────────────────────────
-# 시간표 조정 — "덥다·춥다" 가 지금 구간을 한 걸음 조정한다
+# 시간표 조정 — "덥다·춥다" 가 지금 구간을 한 편집 조정한다
 # ────────────────────────────────────────────────────────────────────────────
 
 # `READ_AT` 을 접은 뒤의 요일이다 — raw UTC 요일이 아니다(둘이 갈리는 자정 근처 시각에서
@@ -469,7 +469,7 @@ def _known_zone() -> FakeZoneLookup:
 def _change(created_at: datetime) -> ZoneScheduleChange:
     """쿨다운의 재료 한 줄 — 값은 안 보고 `created_at` 만 본다.
 
-    좌표가 **전·후 두 벌**이고, 값만 바뀐 걸음은 두 벌이 같다 — 그래야 `kind` 가
+    좌표가 **전·후 두 벌**이고, 값만 바뀐 편집은 두 벌이 같다 — 그래야 `kind` 가
     `UPDATED` 로 유도되고 엔티티 검증을 통과한다(어긋나면 생성자가 거절한다).
     """
     return ZoneScheduleChange(
@@ -547,7 +547,7 @@ def test_the_move_is_recorded_as_one_feedback_group():
 
     (recorded,) = changes.recorded
     assert recorded.cause is ScheduleChangeCause.FEEDBACK
-    # 값만 바뀐 걸음이라 좌표 두 벌이 같고, 그래서 `kind` 가 `UPDATED` 로 유도된다.
+    # 값만 바뀐 편집이라 좌표 두 벌이 같고, 그래서 `kind` 가 `UPDATED` 로 유도된다.
     assert recorded.kind is ScheduleChangeKind.UPDATED
     assert recorded.before_coordinate == (TODAY, OPEN_AT)
     assert recorded.after_coordinate == (TODAY, OPEN_AT)
@@ -640,7 +640,7 @@ def test_a_zone_with_no_schedule_at_all_is_an_off_run():
     ],
 )
 def test_the_hard_limit_refuses_before_anything_is_written(feedback_type, edge_c, expected_code):
-    """한 걸음 더 가면 안전 범위 밖 — 409 이고 **`comfort_feedback` 에도 아무것도 안 남는다.**
+    """한 편집 더 가면 안전 범위 밖 — 409 이고 **`comfort_feedback` 에도 아무것도 안 남는다.**
 
     남기면 조정하지도 못한 누름이 그 표에 섞여, 나중에 "눌렀는데 왜 안 바뀌었지" 를 되짚는
     사람이 그 행을 조정된 것으로 읽는다.
