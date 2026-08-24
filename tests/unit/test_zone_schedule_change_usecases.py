@@ -245,7 +245,7 @@ def _weekday_schedules(mon_open_c: int) -> list[ZoneSchedule]:
 
 @pytest.fixture
 def world():
-    """월요일 07:00 이 방금 23 → 24 로 밀린 세상. 화·수 07:00 은 아직 23 이다."""
+    """월요일 07:00 이 방금 23 → 24 로 조정된 세상. 화·수 07:00 은 아직 23 이다."""
     group_id = uuid7()
     feedback_id = uuid7()
     changes = FakeZoneScheduleChangeRepository(
@@ -295,8 +295,8 @@ def _stored(world) -> dict[tuple[int, time], int | None]:
 # ---------------------------------------------------------------------------
 
 
-def test_확장은_같은_값이던_다른_구간을_함께_민다(world):
-    """*"같은 값이던"* 은 **밀리기 전** 값이다 — 지금 목록에서 물으면 형제가 안 잡힌다."""
+def test_확장은_같은_값이던_다른_구간을_함께_조정한다(world):
+    """*"같은 값이던"* 은 **조정 전** 값이다 — 지금 목록에서 물으면 형제가 안 잡힌다."""
     result = world["expand"].execute(
         session=SESSION, feedback_id=world["feedback_id"], group_id=world["group_id"]
     )
@@ -311,7 +311,7 @@ def test_확장은_같은_값이던_다른_구간을_함께_민다(world):
 
 
 def test_확장은_같은_묶음으로_기록된다(world):
-    """새 묶음을 만들면 되돌리기가 확장분만 무르고 원래 걸음이 밀린 채 남는다."""
+    """새 묶음을 만들면 되돌리기가 확장분만 무르고 원래 조정이 반영된 채 남는다."""
     result = _expand(world)
 
     expanded = [
@@ -795,7 +795,7 @@ def _operator_save(world, schedules: list[ZoneSchedule]):
 
 
 def test_운영자_저장_뒤에는_옛_묶음이_마지막이_아니다(world):
-    """① 피드백이 밀고 ② 사장님이 편집 창구로 저장한 뒤 ③ 되돌리기를 누른 자리다.
+    """① 피드백이 조정하고 ② 사장님이 편집 창구로 저장한 뒤 ③ 되돌리기를 누른 자리다.
 
     ② 가 이력을 남기면 ① 의 묶음은 더 이상 마지막이 아니라 409 로 접힌다. 안 남기면
     ③ 이 ① 을 물어 사장님이 방금 저장한 값을 옛 값으로 덮는다.
@@ -816,7 +816,7 @@ def test_운영자_저장이_남긴_묶음은_되돌릴_수_있다(world):
 
     world["revert"].execute(session=SESSION, group_id=operator_group_id)
 
-    # ① 피드백이 민 24 다 — ① 이전의 23 이 아니다. 무른 것은 ② 한 걸음뿐이다.
+    # ① 피드백이 조정한 24 다 — ① 이전의 23 이 아니다. 무른 것은 ② 한 번의 조정뿐이다.
     assert _stored(world)[(MON, OPEN)] == 24
 
 
@@ -833,7 +833,7 @@ def test_되돌린_묶음은_확장할_수_없다(world):
     """무른 값이 형제 구간에 되살아나면 사장님이 방금 무른 일이 취소된다.
 
     되돌리기는 원행을 안 지우므로 그 묶음은 이력에 그대로 남아 있다 — 확장이 `REVERT` 가
-    위에 앉은 것을 못 보면 그 묶음을 아직 밀 수 있는 걸음으로 읽는다.
+    위에 저장된 것을 못 보면 그 묶음을 아직 조정할 수 있는 것으로 읽는다.
     """
     _revert(world)
 

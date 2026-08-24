@@ -153,7 +153,7 @@ def _seed(engine) -> None:
                     "setpoint_c": setpoint_c,
                 },
             )
-        # G — 월 07:00 을 23 에서 26 으로 민 묶음. 이것이 되돌리기의 대상이다.
+        # G — 월 07:00 을 23 에서 26 으로 조정한 묶음. 이것이 되돌리기의 대상이다.
         conn.execute(
             text(
                 """

@@ -1,16 +1,17 @@
-"""`CreateFeedbackUsecase` — 접수 한 건이 세션 아래로 들어가고, 그 뜻대로 시간표가 밀린다.
+"""`CreateFeedbackUsecase` — 접수 한 건이 세션 아래로 들어가고, 그 뜻대로 시간표가 조정된다.
 
 어휘 매핑은 여기서 안 잰다 — 그건 `FeedbackType` 이 지므로 `test_feedback_type.py` 자리다.
-걸음 폭·가드의 경계도 여기가 아니다(`test_feedback_adjust_service.py` ·
+조정 폭·가드의 경계도 여기가 아니다(`test_feedback_adjust_service.py` ·
 `test_feedback_guard_service.py`). 여기가 지키는 것은 **무엇이 저장되고 무엇이 밖으로
 나가는가** 둘이고, 2026-08-14 로 셋째가 붙었다: **존 귀속이 매장 경계를 넘지 못한다**
 (`zone_id` 는 선택이지만, 오면 세션의 매장 것이어야 한다).
 
-넷째가 이 판에서 붙는다 — **누른 것이 시간표를 민다.** 그 경로에서 이 파일이 못박는 것은
-셋이다: 밀린 값과 이력이 짝을 이루는가 · **꺼진 구간을 조용히 삼키지 않는가** · 거절
-(하드리밋 409 · 쿨다운 429)이 **원장까지 되돌리는가**. 마지막 것이 특히 이 자리다: 원장에
-남은 누름은 다음 쿨다운 판정의 입력이 아니지만, 밀지도 못한 채 남은 줄은 사람이 원장을
-읽을 때 *"눌렀는데 왜 안 밀렸지"* 를 되짚을 근거를 흐린다.
+넷째가 이 판에서 붙는다 — **누른 것이 시간표를 조정한다.** 그 경로에서 이 파일이 못박는
+것은 셋이다: 조정된 값과 이력이 짝을 이루는가 · **꺼진 구간을 조용히 삼키지 않는가** ·
+거절(하드리밋 409 · 쿨다운 429)이 `comfort_feedback` 까지 되돌리는가. 마지막 것이 특히
+이 자리다: `comfort_feedback` 에 남은 누름은 다음 쿨다운 판정의 입력이 아니지만, 조정도
+못한 채 남은 행은 사람이 그 표를 읽을 때 "눌렀는데 왜 안 조정됐지"를 되짚을 근거를
+흐린다.
 """
 
 from datetime import datetime, time, timedelta, timezone
@@ -345,7 +346,7 @@ def test_a_zone_outside_the_session_store_is_refused_before_anything_is_written(
 
 
 # ────────────────────────────────────────────────────────────────────────────
-# 시간표 밀기 — "덥다·춥다" 가 지금 구간을 한 걸음 민다
+# 시간표 조정 — "덥다·춥다" 가 지금 구간을 한 걸음 조정한다
 # ────────────────────────────────────────────────────────────────────────────
 
 TODAY = READ_AT.isoweekday()
@@ -392,7 +393,7 @@ def _change(created_at: datetime) -> ZoneScheduleChange:
 def test_a_complaint_moves_the_running_run_by_one_degree(feedback_type, expected_c):
     """덥다는 내리고 춥다는 올린다 — **지금 도는 전환점 하나만** 움직인다.
 
-    형제 전환점(16:00 도 23℃ 다)이 함께 밀리면 그것은 확장이고, 확장은 명시 승인이라
+    형제 전환점(16:00 도 23℃ 다)이 함께 조정되면 그것은 확장이고, 확장은 명시 승인이라
     자동으로 안 번진다. 그 경계가 여기서 지켜진다.
     """
     schedules = FakeZoneScheduleRepository(_weekday_schedules())
@@ -410,7 +411,7 @@ def test_a_complaint_moves_the_running_run_by_one_degree(feedback_type, expected
 
 
 def test_the_move_is_recorded_as_one_feedback_group():
-    """민 걸음이 이력 한 줄로 남고, 그 줄이 되돌리기 손잡이를 접수증과 나눠 갖는다."""
+    """조정 한 번이 이력 한 줄로 남고, 그 줄이 되돌리기 손잡이를 접수증과 나눠 갖는다."""
     changes = FakeZoneScheduleChangeRepository()
 
     result = usecase(
@@ -432,7 +433,7 @@ def test_the_move_is_recorded_as_one_feedback_group():
 
 
 def test_a_press_opens_exactly_one_boundary_and_commits_it():
-    """미는 경로가 경계를 **한 번만** 열고 커밋한다 — 셋이 각자 열면 되돌릴 수 없는 걸음이 생긴다.
+    """조정 경로가 경계를 **한 번만** 열고 커밋한다 — 셋이 각자 열면 되돌릴 수 없는 조정이 생긴다.
 
     이 단언이 재는 것은 거기까지다(**경계가 열리고 닫혔다**). 쓰기가 그 안에 있었는지는
     아래 되감기 테스트가 진다 — 여는 횟수만으로는 `record` 를 블록 밖으로 빼도 초록이다.
@@ -447,12 +448,12 @@ def test_a_press_opens_exactly_one_boundary_and_commits_it():
 
 
 def test_when_the_history_fails_neither_the_ledger_nor_the_schedule_remains():
-    """**이 자리의 요점이다.** 이력이 못 앉으면 원장도 시간표도 안 남는다.
+    """**이 자리의 요점이다.** 이력이 저장 안 되면 `comfort_feedback` 도 시간표도 안 남는다.
 
-    남으면 그 존은 *"밀린 시간표 + 그 걸음을 모르는 이력"* 이 되어 되돌리기가 그 앞 묶음을
-    물고, 원장에는 *"눌렀다"* 만 남아 다음 사람이 그 줄을 밀린 걸음으로 읽는다. 셋이 한
-    경계 안이라는 문장이 초록에 걸리는 자리가 여기다 — `record` 가 블록 밖으로 나가면
-    앞선 둘이 되감기지 않아 이 테스트가 빨개진다.
+    남으면 그 존은 "조정된 시간표 + 그 조정을 모르는 이력" 이 되어 되돌리기가 그 앞 묶음을
+    물고, `comfort_feedback` 에는 "눌렀다" 만 남아 다음 사람이 그 행을 조정된 것으로
+    읽는다. 셋이 한 경계 안이라는 문장이 초록에 걸리는 자리가 여기다 — `record` 가 블록
+    밖으로 나가면 앞선 둘이 되감기지 않아 이 테스트가 빨개진다.
     """
     repository = FakeFeedbackRepository()
     schedules = FakeZoneScheduleRepository(_weekday_schedules())
@@ -466,12 +467,12 @@ def test_when_the_history_fails_neither_the_ledger_nor_the_schedule_remains():
 
     assert uow.rolled_back == 1
     assert repository.recorded is None, "이력이 못 앉았는데 원장에 누름만 남았다"
-    assert schedules.replaced is None, "이력이 못 앉았는데 시간표만 밀려 남았다"
+    assert schedules.replaced is None, "이력이 못 저장됐는데 시간표만 조정돼 남았다"
     assert schedules.schedules == before
 
 
 def test_pressing_in_an_off_run_is_accepted_and_says_so():
-    """꺼진 구간에서 누른 것은 **접수되고, 밀지 못했다고 응답이 말한다.**
+    """꺼진 구간에서 누른 것은 **접수되고, 조정하지 못했다고 응답이 말한다.**
 
     조용히 삼키면 화면은 성공만 보고 아무 말도 못 한다 — 그것이 1차 파일럿 불만 #4
     (*"눌러도 안 올라간다"*)가 났던 모양 그대로다.
@@ -510,10 +511,10 @@ def test_a_zone_with_no_schedule_at_all_is_an_off_run():
     ],
 )
 def test_the_hard_limit_refuses_before_anything_is_written(feedback_type, edge_c, expected_code):
-    """한 걸음 더 가면 안전 범위 밖 — 409 이고 **원장에도 아무것도 안 남는다.**
+    """한 걸음 더 가면 안전 범위 밖 — 409 이고 **`comfort_feedback` 에도 아무것도 안 남는다.**
 
-    남기면 밀지도 못한 누름이 원장에 섞여, 나중에 *"눌렀는데 왜 안 밀렸지"* 를 되짚는
-    사람이 그 줄을 밀린 걸음으로 읽는다.
+    남기면 조정하지도 못한 누름이 그 표에 섞여, 나중에 "눌렀는데 왜 안 바뀌었지" 를 되짚는
+    사람이 그 행을 조정된 것으로 읽는다.
     """
     repository = FakeFeedbackRepository()
     schedules = FakeZoneScheduleRepository(_weekday_schedules(open_c=edge_c))
@@ -532,7 +533,7 @@ def test_the_hard_limit_refuses_before_anything_is_written(feedback_type, edge_c
 
 
 def test_a_second_press_within_the_cooldown_is_refused_before_anything_is_written():
-    """연타는 429 다 — 에어컨이 반응하기도 전에 여러 칸이 밀리는 것을 막는다."""
+    """연타는 429 다 — 에어컨이 반응하기도 전에 여러 칸이 조정되는 것을 막는다."""
     repository = FakeFeedbackRepository()
     schedules = FakeZoneScheduleRepository(_weekday_schedules())
     changes = FakeZoneScheduleChangeRepository([_change(READ_AT - timedelta(seconds=60))])
@@ -550,7 +551,7 @@ def test_a_second_press_within_the_cooldown_is_refused_before_anything_is_writte
 
 
 def test_a_press_after_the_cooldown_moves_again():
-    """기다림이 지났으면 다시 민다 — 쿨다운이 존을 영구히 잠그지 않는다."""
+    """기다림이 지났으면 다시 조정한다 — 쿨다운이 존을 영구히 잠그지 않는다."""
     schedules = FakeZoneScheduleRepository(_weekday_schedules())
     changes = FakeZoneScheduleChangeRepository([_change(READ_AT - timedelta(hours=2))])
 
@@ -592,9 +593,9 @@ def test_without_a_zone_the_schedule_is_never_read():
 
 
 def test_a_zone_that_vanished_mid_flight_refuses_and_takes_the_ledger_row_with_it():
-    """경계 확인과 교체 사이에 존이 사라지면 400 이고, **앞서 앉힌 원장 줄도 안 남는다.**
+    """경계 확인과 교체 사이에 존이 사라지면 400 이고, **앞서 저장한 `comfort_feedback` 행도 안 남는다.**
 
-    원장 줄은 교체보다 먼저 쓰인다 — 그것이 살아남으면 밀지도 못한 누름이 원장에 섞인다.
+    `comfort_feedback` 행은 교체보다 먼저 쓰인다 — 그것이 살아남으면 조정하지도 못한 누름이 섞인다.
     """
     repository = FakeFeedbackRepository()
     schedules = FakeZoneScheduleRepository(_weekday_schedules(), vanished=True)
