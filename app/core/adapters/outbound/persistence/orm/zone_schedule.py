@@ -7,9 +7,9 @@
 - 도메인 `ZoneSchedule` 과 두 벌인 것이 정상이다. 저쪽은 업무가 바뀔 때, 이쪽은 스키마가
   바뀔 때 바뀐다 — `at` 이 저쪽에서는 `datetime.time` 이고 여기서는 `Time` 이다.
 - **채번 `id` 가 없다.** PK 가 `(zone_id, iso_weekday, at)` 자연키다(D9) — 이 전환점을
-  가리키는 FK 가 없고(이력은 좌표를 FK 가 아니라 값으로 복사한다), 저장이 통짜 교체라
-  채번한 id 가 저장할 때마다 새로 나 안정적이지도 않다. `DeviceRow` 가 같은 모양이다
-  (그쪽은 MAC).
+  가리키는 FK 가 없고(이력은 좌표를 FK 가 아니라 값으로 복사한다), 좌표가 곧 신원이라
+  채번한 id 를 두면 그 유일성을 UNIQUE 로 한 벌 더 걸어야 한다. `DeviceRow` 가 같은
+  모양이다(그쪽은 MAC).
 - **`setpoint_c IS NULL` 이 곧 "끄기" 다** — 별도 플래그 컬럼을 두지 않는다. 그래서 아래
   온도 CHECK 가 `IS NULL OR` 로 시작한다: NULL 까지 범위로 재면 "끄기" 를 적을 값이 사라진다.
 - FK: `ZoneScheduleRow.zone_id → zones.id`(ON DELETE CASCADE, orm/zone.py)는 대상 테이블이
@@ -54,7 +54,8 @@ class ZoneScheduleRow(Base):
       마이그레이션이 별도로 진다(그쪽은 그 시점 스냅샷 리터럴이다).
     - 같은 존 같은 요일 같은 시각에 두 값이 못 생기는 것은 PK 가 진다. 저장 전에 같은
       판정을 한 벌 더 하는 것은 저장소가 존 락 안에서 내는 좌표 선판정이다 —
-      여기까지 오면 통짜 교체의 INSERT 중간에 터져 번역 없는 500 이 되기 때문이다.
+      여기까지 오면 PK 위반이 트랜잭션을 통째로 못 쓰게 만들어 번역 없는 500 이 되기
+      때문이다.
     """
 
     __tablename__ = "zone_schedules"

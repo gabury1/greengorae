@@ -1,8 +1,8 @@
 """`ZoneScheduleChangeRepository` 포트의 Postgres 구현.
 
-바뀐 전환점 한 묶음을 남기고, 되돌릴 묶음을 찾아 읽는다. 업무 판정은 지지 않는다 — 좌표·
-어휘 규칙은 엔티티가, *"무엇을 되돌릴 수 있나"* 는 창구가 이미 말했고, 여기는 행과 엔티티
-사이를 오가며 문장을 발행할 뿐이다.
+바뀐 전환점 한 묶음을 남기고, 묶음 하나를 찾아 읽는다. 업무 판정은 지지 않는다 — 좌표·
+어휘 규칙은 엔티티가, *"이 묶음을 아직 확장할 수 있나"* 는 확장 창구가 이미 말했고, 여기는
+행과 엔티티 사이를 오가며 문장을 발행할 뿐이다.
 
 - **raw `text()` 가 없다.** 조회도 쓰기도 `orm/*` 매핑(`__table__`)에 SQLAlchemy Core
   표현식을 얹어 짠다.
@@ -196,7 +196,7 @@ class PostgresZoneScheduleChangeRepository(ZoneScheduleChangeRepository):
         rows = ZoneScheduleChangeRow.__table__
         # 경계 술어가 이 표의 컬럼 하나로 걸린다 — 형제 저장소(`zone_schedules`)와 갈리는
         # 자리다(그쪽은 컬럼이 없어 `zones` 조인으로 건다). 빼면 클라이언트가 준 묶음 id
-        # 하나로 남의 매장 이력을 읽고 되돌리게 된다.
+        # 하나로 남의 매장 이력을 읽고 그 좌표까지 확장하게 된다.
         statement = (
             select(rows)
             .where(rows.c.group_id == group_id, rows.c.store_id == store_id)

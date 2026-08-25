@@ -1,10 +1,10 @@
 """adapters/outbound · PostgresRepository — `ZoneScheduleRepository` 포트의 Postgres 구현.
 
-한 존의 전환점 목록을 읽고 통째로 갈아 끼운다. 업무 판정은 지지 않는다 — 범위 검사는
-엔티티가, 목록 안 좌표 충돌 선판정은 도메인 서비스가 이미 걸었고, 여기는 행과 엔티티 사이를
+한 존의 전환점 목록을 읽고, 한 점을 세우고 고치고 지운다. 업무 판정은 지지 않는다 — 범위
+검사는 엔티티가, 좌표 충돌 선판정은 존 락 안의 조회가 걸고, 여기는 행과 엔티티 사이를
 오가며 문장을 발행할 뿐이다.
 
-- **raw `text()` 가 없다.** 조회도 교체도 `orm/*` 매핑(`__table__`)에 SQLAlchemy Core
+- **raw `text()` 가 없다.** 조회도 쓰기도 `orm/*` 매핑(`__table__`)에 SQLAlchemy Core
   표현식을 얹어 짠다.
 - **`zones` 를 읽는다.** `zone_schedules` 에 `store_id` 컬럼이 없어서(D3) 매장 경계가
   그 조인·그 락으로만 걸린다. 저장소 교차는 아니다 — import-linter 독립성 계약의 노드는
@@ -14,23 +14,22 @@
   나간다. 어휘가 없어서가 아니라 번역을 지는 자리를 한 층 위(유즈케이스)로 골랐기
   때문이다 — 근거의 정본은 포트 docstring 이다.
 
-## 다건 INSERT — 이 파일이 첫 사례다
+## 발행 문장 — 쓰기 슬롯마다 하나다
 
-이 레포의 프로덕션 코드에 다건 `.values([...])` 선례가 **0건**이었다(단건
-`ON CONFLICT DO UPDATE` 는 셋 — `postgres_hub_repository.announce` ·
-`postgres_node_repository` · `postgres_member_repository`). 유일한 다건은 `dev_seed.py` 인데
-그 파일이 스스로 *"프로덕션 배포 전 제거 대상"* 이라 선례로 인용할 수 없다. 그래서 발행되는
-문장 자체를 계약 테스트가 문자열로 못박는다
+존 락 SELECT 뒤에 데이터 문장이 하나씩만 나간다(INSERT · UPDATE · DELETE). 셋 다
+`RETURNING` 으로 저장값을 되읽으므로 되읽기 SELECT 가 따로 붙지 않는다 — 그 근거는 각 슬롯
+docstring 이다. 발행되는 문장 자체는 계약 테스트가 문자열로 못박는다
 (`tests/unit/test_zone_schedule_repository_contract.py`).
 
-문장을 목록당 **하나**로 내는 것이 이 슬롯의 성질이다. 행마다 INSERT 를 돌면 존당 여섯 번의
-왕복이 되고, 중간에 터졌을 때 몇 행까지 들어갔는지가 문장 수만큼 갈린다.
+**다건 `.values([...])` 가 이 파일에 없다.** 묶음을 한 문장으로 내는 자리는 형제 저장소
+(`postgres_zone_schedule_change_repository`)이고, 근거도 그쪽 모듈 docstring 에 있다.
 
 ## 락 순서 — `zones → zone_schedules`
 
 정본 사슬은 `zones → aircons → hubs → nodes` 다(`postgres_zone_repository` 모듈 docstring).
-이 파일은 그 사슬의 **머리만 쓰고** 뒤에 새 잎을 단다 — 존을 먼저 잠그고 그 다음 시간표를
-지우고 넣는다. aircons 이하는 이 파일이 만지지 않으므로 두 사슬이 `zones` 에서만 만난다.
+이 파일은 그 사슬의 **머리만 쓰고** 뒤에 새 잎을 단다 — 존을 먼저 잠그고 그 다음 시간표
+행을 세우거나 고치거나 지운다. aircons 이하는 이 파일이 만지지 않으므로 두 사슬이 `zones`
+에서만 만난다.
 
 **뒤집으면 무슨 일이 나나.** 시간표를 먼저 건드리고 존을 나중에 잠그면, 같은 존을 대상으로
 "시간표 저장" 과 "존 삭제"(그쪽은 `zones` → `aircons` 순서다)가 겹치는 순간 서로의 락을
@@ -53,11 +52,11 @@ SELECT 만이 아니다 — `zones` 를 FK 로 가리키는 자식 표에 INSERT
 **무번역 500** 이다(실측: `FOR UPDATE` 는 한쪽이 죽고 `FOR NO KEY UPDATE` 는 둘 다 통과).
 
 강도를 낮춰도 이 락이 노린 것은 그대로 산다. 셋 다 실 Postgres 로 쟀다.
-- `FOR NO KEY UPDATE` 끼리는 **충돌한다** → 동시 통짜 교체 직렬화가 그대로 산다.
+- `FOR NO KEY UPDATE` 끼리는 **충돌한다** → 같은 존 동시 편집의 직렬화가 그대로 산다.
 - `DELETE FROM zones` 는 그 행에 `FOR UPDATE` 강도를 잡으므로 **여전히 막힌다** → 존이
   중간에 사라지는 것을 막는 성질도 그대로다.
 - 잃는 것은 같은 존 자식 FK INSERT 를 커밋까지 막던 것 하나뿐이고, 그건 애초에 이 락이
-  노린 것이 아니다 — 시간표 행의 원자성은 같은 트랜잭션 안의 DELETE→INSERT 가 진다.
+  노린 것이 아니다 — 한 요청의 편집이 함께 서고 함께 무르는 것은 주변 `UnitOfWork` 가 진다.
 
 선례는 `postgres_node_repository` 의 (0) 문장이다. 그쪽도 자식 쓰기가 자동으로 잡는 락과
 명시 `FOR UPDATE` 가 부딪히는 같은 실패 모드를 겪고 강도를 낮췄다.

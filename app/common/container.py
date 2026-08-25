@@ -457,7 +457,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 지나므로 컨테이너 밖에서 이 포트를 꺼내 쓰는 자리가 없다.
     zone_schedule_repo = PostgresZoneScheduleRepository(session_factory)
     # 운영 모드(자동/수동 지시)도 별도 포트다. 시간표와 갈리는 근거는 표가 다르다는 것이다 —
-    # 저쪽은 벽시계 좌표를 통째로 갈아 끼우고, 이쪽은 절대 시각으로 지시를 쌓는다.
+    # 저쪽은 벽시계 좌표에 값을 매달고, 이쪽은 절대 시각으로 지시를 쌓는다.
     # 정본과 조회가 파일 단위로 갈려 있다(독립성 계약) — 존 갈래와 같은 모양이다.
     zone_operation_mode_repo = PostgresZoneOperationModeRepository(session_factory)
     zone_mode_queries = PostgresZoneModeQueries(session_factory)

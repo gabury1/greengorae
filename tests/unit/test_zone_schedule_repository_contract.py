@@ -761,10 +761,10 @@ class TestUpdateFeedsTheLockedValueToTheCallback:
 class TestTheReadSlotJoinsTheSurroundingTransaction:
     """`find_all` 이 주변 경계에 **합류한다** — 이 어댑터가 여는 예외다.
 
-    되돌리기(`RevertScheduleChangeUsecase`)와 확장(`ExpandFeedbackUsecase`)이 여기서 읽은
-    목록으로 **무엇을 고칠지 정한다.** 읽기와 쓰기가 다른 트랜잭션이면 쓰기 셋이 잡는 존
-    락은 쓰기만 줄 세우고, 줄 뒤에서 깨어난 판정은 그 사이에 저장된 남의 저장을 못 본 채 고칠
-    좌표를 고른다.
+    확장(`ExpandFeedbackUsecase`)이 여기서 읽은 목록으로 **무엇을 고칠지 정하고**, 운영자
+    편집(`SaveZoneScheduleUsecase`)은 같은 경계 안에서 방금 쓴 것을 되읽어 응답에 싣는다.
+    읽기와 쓰기가 다른 트랜잭션이면 쓰기 셋이 잡는 존 락은 쓰기만 줄 세우고, 줄 뒤에서
+    깨어난 판정은 그 사이에 저장된 남의 저장을 못 본 채 고칠 좌표를 고른다.
 
     **경계 밖 호출자의 동작은 안 바뀐다** — 그때는 `read_tx()` 가 자기 세션을 연다. 그
     사실도 아래에서 함께 잰다.
@@ -775,7 +775,7 @@ class TestTheReadSlotJoinsTheSurroundingTransaction:
         with write_tx(factory):
             repo.find_all(store_id=STORE_ID, zone_id=ZONE_ID)
         assert len(factory.opened) == 1, (
-            "조회가 자기 세션을 열었다 — 되돌리기의 판정과 쓰기가 두 트랜잭션으로 갈린다"
+            "조회가 자기 세션을 열었다 — 확장의 판정과 쓰기가 두 트랜잭션으로 갈린다"
         )
 
     def test_find_all_opens_its_own_session_outside_a_boundary(self):

@@ -74,7 +74,7 @@ def _membership_from_row(row) -> MembershipView:
     """행 → 소속 투영. 어휘는 **경계에서 enum 으로 좁힌다.**
 
     `MembershipView` 는 frozen dataclass 라 런타임 검증이 없다 — 원시 문자열을 그대로 담으면
-    타입은 `StoreRole` 이라고 말하는데 실제로는 `str` 이 들어저장된다. 여기서 좁혀야 저장된
+    타입은 `StoreRole` 이라고 말하는데 실제로는 `str` 이 그대로 들어간다. 여기서 좁혀야 저장된
     어휘가 도메인 어휘와 갈릴 때 그 자리에서 터진다(DB CHECK 가 같은 값들을 강제하므로
     정상 행은 전부 통과한다).
     """

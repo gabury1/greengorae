@@ -63,7 +63,7 @@ class Device(BaseModel):
 
     # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
     # 이 타입은 상태를 대입으로 바꾼다(`retire`) — 끄면 그 대입이 검증을 건너뛰어,
-    # 시각 자리에 문자열이 저장된 채 저장으로 나간다.
+    # 시각 자리에 문자열이 들어간 채 저장으로 나간다.
     model_config = ConfigDict(validate_default=True, validate_assignment=True)
 
     # 사람이 손으로 적는 메모성 필드의 길이 상한.

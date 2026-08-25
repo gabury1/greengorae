@@ -429,9 +429,10 @@ class TestTheLatestGroupIsOneStatement:
 class TestTheReadSlotsJoinTheSurroundingTransaction:
     """조회 슬롯 둘이 주변 경계에 **합류한다** — 이 어댑터가 여는 예외다.
 
-    되돌리기(`RevertScheduleChangeUsecase`)가 존 락을 잡은 뒤 `find_latest_group` 으로
-    *"아직 마지막 묶음인가"* 를 다시 묻고, `find_by_group` 이 준 묶음을 되짚어 시간표에
-    되쓴다. 그 두 읽기가 락 밖이면 락은 쓰기만 줄 세우고 판정은 낡은 채다.
+    확장(`ExpandFeedbackUsecase`)이 `find_by_group` 으로 번지게 할 묶음을 읽고,
+    `find_latest_group` 으로 *"아직 그 존의 마지막 묶음인가"* 를 되묻는다(연타 방지도 같은
+    슬롯이다 — `CreateFeedbackUsecase` 의 쿨다운). 그 두 읽기가 락 밖이면 락은 쓰기만 줄
+    세우고 판정은 낡은 채다.
 
     **경계 밖 호출자의 동작은 안 바뀐다** — 그때는 `read_tx()` 가 자기 세션을 연다.
     """
@@ -442,7 +443,7 @@ class TestTheReadSlotsJoinTheSurroundingTransaction:
             repo.find_by_group(store_id=STORE_ID, group_id=GROUP_ID)
             repo.find_latest_group(zone_id=ZONE_ID)
         assert len(factory.opened) == 1, (
-            "조회가 자기 세션을 열었다 — 되돌리기의 판정과 쓰기가 두 트랜잭션으로 갈린다"
+            "조회가 자기 세션을 열었다 — 확장의 판정과 쓰기가 두 트랜잭션으로 갈린다"
         )
 
     def test_the_read_slots_open_their_own_session_outside_a_boundary(self):

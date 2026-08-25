@@ -9,7 +9,7 @@
 2. **`setpoint_c is None` 이 끄기로 살아 있는가** — 범위 검사가 None 까지 재면 "끄기" 를
    표현할 값이 사라진다. 저장 CHECK(`ck_zone_schedules_temp`)가 같은 예외를 들고 있다.
 3. **자연키가 식별자인가** — 채번 `id` 도 그것을 만드는 팩토리도 없다(`Device` 와 같은 모양).
-   여기에 `id` 가 생기는 순간 통짜 교체가 저장할 때마다 새 식별자를 낳는다.
+   여기에 `id` 가 생기는 순간 좌표 유일성을 UNIQUE 로 한 벌 더 걸어야 한다.
 """
 
 from datetime import time

@@ -95,7 +95,7 @@ def membership_context(
     return SessionContextView(
         member=member(status=member_status, withdrawn_at=withdrawn_at),
         # 어휘로 좁혀 담는다 — 실물 어댑터도 경계에서 그렇게 한다(2026-08-04).
-        # 원시 문자열을 담으면 타입은 enum 이라 말하는데 `str` 이 들어저장돼, 정체성 비교
+        # 원시 문자열을 담으면 타입은 enum 이라 말하는데 `str` 이 그대로 들어가, 정체성 비교
         # (`is`)가 조용히 거짓이 된다.
         store=SessionStoreView(
             id=STORE_ID,

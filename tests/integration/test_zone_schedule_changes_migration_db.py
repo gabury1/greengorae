@@ -455,8 +455,8 @@ def test_the_temperature_columns_have_no_range_check(engine, before_c, after_c) 
 def test_the_coordinate_is_a_copy_not_a_reference(engine) -> None:
     """시간표 행이 지워져도 이력의 좌표는 그대로 남는다 — FK 가 아니라 값이라서다.
 
-    저장이 통짜 교체라 매 저장마다 그 존의 전환점 전량이 delete + insert 된다. 좌표가
-    참조였다면 방금 남긴 이력이 다음 저장에 딸려 사라지거나 그 DELETE 를 막았을 것이다.
+    전환점은 하드 삭제되고 좌표째 옮겨 다닌다. 좌표가 참조였다면 지운 전환점의 이력이 그
+    DELETE 에 딸려 사라지거나 그 DELETE 자체를 막았을 것이다.
     """
     with engine.begin() as conn:
         conn.execute(
@@ -470,7 +470,7 @@ def test_the_coordinate_is_a_copy_not_a_reference(engine) -> None:
         )
         row_id = _insert(conn, before=(1, AT), after=(1, AT))
 
-    # 통짜 교체가 하는 그대로 — 그 존의 전환점을 전량 지운다.
+    # 삭제 슬롯이 하는 그대로 — 그 전환점을 지운다(여기서는 존 전량이 대상이다).
     with engine.begin() as conn:
         conn.execute(text("delete from zone_schedules where zone_id = :id"), {"id": str(ZONE_ID)})
 

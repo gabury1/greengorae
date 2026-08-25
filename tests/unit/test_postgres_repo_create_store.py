@@ -168,7 +168,7 @@ def test_broken_schedule_json_is_translated_to_a_typed_error():
     """
     store = _new_store()
     row = _row_for(store)
-    # `hours` 는 목록이어야 한다 — 문자열이 들어저장된 행을 흉내 낸다. 마이그레이션·시드·
+    # `hours` 는 목록이어야 한다 — 문자열이 들어간 행을 흉내 낸다. 마이그레이션·시드·
     # 직접 SQL, 그리고 **값 규칙을 조이는 순간**에 실재할 수 있는 모양이다.
     row["schedule"] = {"operating": {"hours": "깨진 값"}, "temperature": {"default_c": 24.0}}
 
