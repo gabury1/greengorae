@@ -29,8 +29,11 @@ MEMBER_ID = "019700aa-0000-7000-8000-000000000002"
 SENSOR_NODE_ID = "019700aa-0000-7000-8000-000000000021"
 IR_NODE_ID = "019700aa-0000-7000-8000-000000000022"
 
-FIXTURE_DIR = Path("/home/euns/work/soma/seo-nul/code/greengorae-dashboard/src/lib/api/__fixtures__")
-FIXTURE_DIR.mkdir(parents=True, exist_ok=True)
+# 대시보드 레포는 이 레포의 형제 폴더다(`code/tempio-server` · `code/greengorae-dashboard`).
+# 그 배치를 안 쓰는 사람은 `TEMPIO_FIXTURE_DIR` 로 덮는다 — 절대경로를 박으면 그 기계
+# 하나에서만 도는 스크립트가 된다.
+_DEFAULT_FIXTURE_DIR = Path(__file__).resolve().parents[2] / "greengorae-dashboard/src/lib/api/__fixtures__"
+FIXTURE_DIR = Path(os.environ.get("TEMPIO_FIXTURE_DIR") or _DEFAULT_FIXTURE_DIR)
 
 # ── TestClient 빌드 ───────────────────────────────────────────────────────────
 
@@ -81,6 +84,8 @@ def save_fixture(name: str, method: str, path: str, resp) -> None:
         },
         "body": body,
     }
+    # 여기서 만든다 — 최상위에 두면 import 하는 것만으로 남의 기계에 트리가 생긴다.
+    FIXTURE_DIR.mkdir(parents=True, exist_ok=True)
     out = FIXTURE_DIR / f"{name}.json"
     out.write_text(json.dumps(payload, ensure_ascii=False, indent=2))
 
