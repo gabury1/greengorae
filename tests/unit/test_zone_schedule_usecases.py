@@ -879,6 +879,71 @@ def test_라우터가_값_규칙_위반을_400으로_낸다(world, store_id):
     assert response.json()["code"] == "ZONE_SCHEDULE_INVALID"
 
 
+@pytest.mark.parametrize(
+    ("op_body", "sent_field"),
+    [
+        ({"op": "DELETE", "iso_weekday": MON, "at": "20:00", "setpoint_c": 22}, "setpoint_c"),
+        ({"op": "DELETE", "iso_weekday": MON, "at": "20:00", "to_at": "06:50"}, "to_at"),
+        ({"op": "CREATE", "iso_weekday": MON, "at": "07:00", "to_at": "06:50"}, "to_at"),
+    ],
+)
+def test_라우터가_모양_규칙_위반을_400으로_낸다(world, store_id, op_body, sent_field):
+    """모양 규칙의 거절은 pydantic `ValidationError` 라 **핸들러가 모르는 종류**다.
+
+    `RequestValidationError` 의 하위가 아니므로 라우터가 안 옮기면 포괄 핸들러를 타고
+    사용자 잘못이 500 + traceback 으로 나간다. 그 번역을 재는 자리는 여기뿐이다 —
+    `ZoneScheduleOp` 를 손으로 세워 거절만 보는 테스트는 HTTP 번역을 안 지난다.
+    """
+    client = _wired_client(world)
+    path = f"/api/v1/dashboard/stores/{store_id}/zones/{world['zone_id']}/schedule"
+
+    response = client.patch(path, json={"ops": [op_body]})
+
+    assert response.status_code == 400, f"{sent_field}: {response.text[:200]}"
+    assert response.json()["code"] == "ZONE_SCHEDULE_OP_SHAPE_INVALID"
+
+
+def test_모양_규칙_거절_문구는_사람이_읽을_한_문장이다(world, store_id):
+    """`validate_shape` 가 쓴 한국어가 그대로 가고, 보낸 값과 pydantic 내부는 안 간다.
+
+    `str(error)` 를 통째로 실으면 `input_value=` 와 pydantic 문서 URL 이 응답에 새는데,
+    그것은 이 경계가 검증 실패에 요청 원문을 안 싣기로 한 정책과 어긋난다.
+    """
+    client = _wired_client(world)
+    path = f"/api/v1/dashboard/stores/{store_id}/zones/{world['zone_id']}/schedule"
+
+    response = client.patch(
+        path,
+        json={"ops": [{"op": "DELETE", "iso_weekday": MON, "at": "20:00", "setpoint_c": 22}]},
+    )
+
+    message = response.json()["message"]
+    assert message == "DELETE 편집은 옮길 좌표나 설정 온도를 싣지 않습니다"
+    assert "input_value" not in message and "pydantic" not in message
+
+
+def test_앞_편집이_성해도_뒤_편집의_모양_위반이_전체를_막는다(world, store_id):
+    """하나만 위반해도 그 요청은 통째로 거절이다 — 절반만 저장되는 자리가 없다."""
+    client = _wired_client(world)
+    path = f"/api/v1/dashboard/stores/{store_id}/zones/{world['zone_id']}/schedule"
+
+    response = client.patch(
+        path,
+        json={
+            "ops": [
+                {"op": "CREATE", "iso_weekday": MON, "at": "07:00", "setpoint_c": 23},
+                {"op": "DELETE", "iso_weekday": MON, "at": "20:00", "setpoint_c": 22},
+            ]
+        },
+    )
+
+    assert response.status_code == 400, response.text[:200]
+    assert response.json()["code"] == "ZONE_SCHEDULE_OP_SHAPE_INVALID"
+    # 모양은 저장소에 닿기 전에 본다 — 앞 편집도 저장되면 안 된다.
+    read = client.get(path)
+    assert read.json()["data"]["entries"] == []
+
+
 def test_라우터가_없는_전환점_편집을_404로_낸다(world, store_id):
     client = _wired_client(world)
     path = f"/api/v1/dashboard/stores/{store_id}/zones/{world['zone_id']}/schedule"

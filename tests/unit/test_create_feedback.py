@@ -293,6 +293,7 @@ def usecase(
     schedules=None,
     changes=None,
     uow=None,
+    now=READ_AT,
 ) -> CreateFeedbackUsecase:
     """배선 한 벌. **도메인 서비스 셋을 여기서 조립한다** — 창구가 그것들을 받는 계약이다.
 
@@ -314,7 +315,7 @@ def usecase(
         FeedbackGuardService(schedules),
         ZoneScheduleWriteService(schedules, changes, uow),
         uow,
-        clock=lambda: READ_AT,
+        clock=lambda: now,
     )
 
 
@@ -540,6 +541,63 @@ def test_a_complaint_touches_exactly_one_switch():
 
     assert schedules.writes == [("update", (TODAY, OPEN_AT))]
     assert [schedule for schedule in schedules.schedules if schedule.at != OPEN_AT] == untouched
+
+
+# 자정을 넘기는 시각 — UTC 2026-07-04(토) 16:00 이 KST 로는 7/5(일) 01:00 이다.
+# UTC 요일과 KST 요일이 갈리는 구간은 UTC 15:00~23:59(=KST 다음 날 00:00~08:59) 하나뿐이고,
+# 그 구간이 곧 매장 개점 시간대다. `READ_AT`(KST 12:00)은 두 요일이 같아서 요일을 UTC 로
+# 뽑아도 초록이라, 그 절반을 재는 자리가 여기다.
+MIDNIGHT_CROSSING_AT = datetime(2026, 7, 4, 16, 0, tzinfo=timezone.utc)
+KST_WEEKDAY = 7  # 일요일 — `to_kst` 를 거친 뒤의 요일. 좌표는 이쪽이어야 한다
+UTC_WEEKDAY = 6  # 토요일 — 접기 전 요일. 이쪽이 조정되면 손님이 누른 요일이 아니다
+CROSSING_SWITCH_AT = time(0, 30)
+
+
+def test_자정을_넘기는_시각에도_KST_요일의_전환점이_조정된다():
+    """시간표 좌표의 **요일 축**도 매장 벽시계다 — 시각 축만 접으면 절반만 맞다.
+
+    두 요일에 같은 시각의 전환점을 하나씩 심어 둔다. 하나만 두면 어느 요일로 찾아도 그것이
+    걸리거나 아무것도 안 걸려, 요일을 UTC 로 뽑아도 초록이 된다. 조정된 쪽과 안 건드린 쪽을
+    함께 못박아야 *"KST 요일로 찾았다"* 가 초록에 걸린다.
+    """
+    schedules = FakeZoneScheduleRepository(
+        [
+            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=KST_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=23),
+            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=UTC_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=26),
+        ]
+    )
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules, now=MIDNIGHT_CROSSING_AT).execute(
+        session(), FeedbackType.TOO_HOT, ZONE_ID
+    )
+
+    assert schedules.writes == [("update", (KST_WEEKDAY, CROSSING_SWITCH_AT))]
+    moved = {(s.iso_weekday, s.at): s.setpoint_c for s in schedules.schedules}
+    assert moved[(KST_WEEKDAY, CROSSING_SWITCH_AT)] == 22
+    assert moved[(UTC_WEEKDAY, CROSSING_SWITCH_AT)] == 26, "UTC 요일의 전환점이 조정됐다"
+    assert result.schedule.setpoint_c == 22
+
+
+def test_자정을_넘기는_시각에_KST_요일의_이력이_남는다():
+    """이력 한 줄의 좌표도 KST 요일이다 — 추적 화면과 확장이 그 좌표로 되짚는다.
+
+    좌표가 UTC 요일로 남으면 확장이 *"같은 값이던 다른 구간"* 을 엉뚱한 요일에서 찾고,
+    되돌리기도 손님이 안 누른 요일을 되돌린다.
+    """
+    changes = FakeZoneScheduleChangeRepository()
+    schedules = FakeZoneScheduleRepository(
+        [
+            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=KST_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=23),
+            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=UTC_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=26),
+        ]
+    )
+
+    usecase(FakeFeedbackRepository(), _known_zone(), schedules, changes, now=MIDNIGHT_CROSSING_AT).execute(
+        session(), FeedbackType.TOO_COLD, ZONE_ID
+    )
+
+    recorded = changes.recorded[-1]
+    assert (recorded.before_iso_weekday, recorded.after_iso_weekday) == (KST_WEEKDAY, KST_WEEKDAY)
 
 
 def test_the_move_is_recorded_as_one_feedback_group():

@@ -13,9 +13,10 @@ from typing import Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Security
+from pydantic import ValidationError
 
 from app.common.authorization import forbid_self_target
-from app.common.error import AppException, MemberErrorCode
+from app.common.error import AppException, MemberErrorCode, ZoneErrorCode
 from app.common.dependencies import (
     get_archive_dashboard_membership_usecase,
     get_aircon_detail_usecase,
@@ -700,6 +701,25 @@ def get_zone_schedule(
     return success(usecase.execute(store_id=store_id, zone_id=zone_id))
 
 
+def _op_shape_detail(error: ValidationError) -> Optional[str]:
+    """모양 규칙 거절에서 **사람이 읽을 문장만** 추린다.
+
+    `str(error)` 를 그대로 실으면 보낸 값(`input_value=`)과 pydantic 문서 URL 까지 응답에
+    나간다 — 검증 실패에 요청 원문을 싣지 않는 것이 이 경계의 정책이고, 같은 이유로
+    `error_handler._validation_summary` 도 `loc` 과 `msg` 만 추린다. 모양 규칙의 사유는
+    `ZoneScheduleOp.validate_shape` 가 이미 한국어 한 문장으로 써 뒀으므로 그 문장만 옮기면
+    화면이 그대로 보여 줄 수 있다. `loc` 은 안 싣는다 — 유즈케이스 입력 계약의 필드 이름이라
+    채널이 받은 키 이름과 같다는 보장이 없다.
+
+    Args:
+        error: `ZoneScheduleOp` 를 세우다 나온 pydantic 거절.
+    Returns:
+        추린 사유. 추릴 문장이 없으면 `None` 이고, 그때는 에러코드의 표준 메시지가 나간다.
+    """
+    reasons = [str(item.get("msg", "")).removeprefix("Value error, ") for item in error.errors()]
+    return "; ".join(reason for reason in reasons if reason) or None
+
+
 @dashboard_router.patch("/stores/{store_id}/zones/{zone_id}/schedule")
 def save_zone_schedule(
     store_id: UUID,
@@ -710,24 +730,33 @@ def save_zone_schedule(
 ):
     # DTO 를 dict 로 되풀지 않는다 — 타입만 사라지고 결합은 그대로다(Usecase §2).
     # 좌표의 존 축은 경로가 정하므로 `zone_id` 는 넘기는 입력에 없다.
-    return success(
-        usecase.execute(
-            admin=admin,
-            store_id=store_id,
-            zone_id=zone_id,
-            ops=[
-                ZoneScheduleOp(
-                    op=ScheduleOpKind(o.op),
-                    iso_weekday=o.iso_weekday,
-                    at=o.at,
-                    to_iso_weekday=o.to_iso_weekday,
-                    to_at=o.to_at,
-                    setpoint_c=o.setpoint_c,
-                )
-                for o in req.ops
-            ],
-        )
-    )
+    #
+    # **모양 규칙이 여기서 실행된다.** `ZoneScheduleOp` 를 세우는 것이 곧
+    # `validate_shape` 를 돌리는 것이고, 그 거절은 pydantic `ValidationError` 다 —
+    # `RequestValidationError` 의 하위가 아니라 예외 핸들러가 모른다
+    # (`error_handler.py` 가 아는 넷에 없다). 안 옮기면 포괄 핸들러를 타고 사용자 잘못이
+    # 500 + traceback 으로 나간다. 같은 검사를 DTO 에 복제하지 않는 것은 그러면 모양 규칙이
+    # 두 벌이 되기 때문이고(그 규칙의 소유자는 `validate_shape` 하나다), 전역에 pydantic
+    # `ValidationError` 핸들러를 얹지 않는 것은 그것이 다른 모든 도메인 모델의 검증 실패까지
+    # 같은 응답으로 접기 때문이다. 그래서 번역은 이 창구 한 자리에 둔다.
+    try:
+        ops = [
+            ZoneScheduleOp(
+                op=ScheduleOpKind(o.op),
+                iso_weekday=o.iso_weekday,
+                at=o.at,
+                to_iso_weekday=o.to_iso_weekday,
+                to_at=o.to_at,
+                setpoint_c=o.setpoint_c,
+            )
+            for o in req.ops
+        ]
+    except ValidationError as error:
+        raise AppException(
+            ZoneErrorCode.ZONE_SCHEDULE_OP_SHAPE_INVALID, detail=_op_shape_detail(error)
+        ) from error
+
+    return success(usecase.execute(admin=admin, store_id=store_id, zone_id=zone_id, ops=ops))
 
 
 # 추적 창구는 **존 아래가 아니라 매장 아래**다(`…/stores/{store_id}/schedule-changes`).
