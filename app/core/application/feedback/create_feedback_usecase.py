@@ -50,11 +50,9 @@ from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models.feedback.enums import FeedbackType
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.schedule import ZoneSchedule
-from app.core.domain.services.zone import (
-    feedback_guard_service,
-    feedback_adjust_service,
-    zone_schedule_service,
-)
+from app.core.domain.services.zone import feedback_adjust_service
+from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
+from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_schedule_write_service import (
     ZoneScheduleWriteService,
 )
@@ -63,7 +61,6 @@ from app.core.ports.repositories.zone_repository import ZoneRepository
 from app.core.ports.repositories.zone_schedule_change_repository import (
     ZoneScheduleChangeRepository,
 )
-from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
 from app.core.ports.unit_of_work import UnitOfWork
 
 logger = logging.getLogger(__name__)
@@ -135,16 +132,18 @@ class CreateFeedbackUsecase:
         self,
         feedback_repository: FeedbackRepository,
         zone_repository: ZoneRepository,
-        zone_schedule_repository: ZoneScheduleRepository,
         zone_schedule_change_repository: ZoneScheduleChangeRepository,
+        zone_schedule_service: ZoneScheduleService,
+        feedback_guard_service: FeedbackGuardService,
         zone_schedule_write_service: ZoneScheduleWriteService,
         unit_of_work: UnitOfWork,
         clock: Callable[[], datetime] = utc_now,
     ):
         self.feedback_repository = feedback_repository
         self.zone_repository = zone_repository
-        self.zone_schedule_repository = zone_schedule_repository
         self.zone_schedule_change_repository = zone_schedule_change_repository
+        self.zone_schedule_service = zone_schedule_service
+        self.feedback_guard_service = feedback_guard_service
         self.zone_schedule_write_service = zone_schedule_write_service
         self.unit_of_work = unit_of_work
         self.clock = clock
@@ -272,10 +271,11 @@ class CreateFeedbackUsecase:
             AppException: 조정 후 값이 안전 범위 밖이면 ZONE_SCHEDULE_LIMIT_REACHED,
                 직전 조정 뒤로 덜 기다렸으면 ZONE_SCHEDULE_COOLDOWN.
         """
-        schedules = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
         # 시간표 좌표(요일·시각)는 매장 벽시계(KST) 다 — `now`(UTC)를 그대로 쓰면 어긋난다.
         local = to_kst(now)
-        run = zone_schedule_service.run_of(schedules, local.isoweekday(), local.time())
+        run = self.zone_schedule_service.run_of(
+            store_id=store_id, zone_id=zone_id, iso_weekday=local.isoweekday(), at=local.time()
+        )
         if run is None or run.setpoint_c is None:
             # 냉방이 꺼진 구간. 접수는 그대로 진행하고, 그 사실이 응답에 실린다.
             return None
@@ -295,7 +295,7 @@ class CreateFeedbackUsecase:
         latest = self.zone_schedule_change_repository.find_latest_group(zone_id=zone_id)
         last_applied_at = max((change.created_at for change in latest), default=None)
         try:
-            feedback_guard_service.ensure_cooldown_passed(last_applied_at, now)
+            self.feedback_guard_service.ensure_cooldown_passed(last_applied_at, now)
         except ValueError as error:
             raise AppException(ZoneErrorCode.ZONE_SCHEDULE_COOLDOWN, detail=str(error)) from error
 

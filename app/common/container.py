@@ -72,6 +72,8 @@ from app.core.adapters.outbound.persistence.queries.postgres_zone_queries import
 from app.core.adapters.outbound.persistence.queries.postgres_zone_mode_queries import (
     PostgresZoneModeQueries,
 )
+from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
+from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_schedule_write_service import ZoneScheduleWriteService
 from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_change_repository import (
     PostgresZoneScheduleChangeRepository,
@@ -459,6 +461,11 @@ def build_app_container(settings: Settings) -> AppContainer:
     zone_schedule_write_service = ZoneScheduleWriteService(
         zone_schedule_repo, zone_schedule_change_repo, unit_of_work
     )
+    # 읽는 쪽 판정 둘도 같은 포트를 든다 — *"지금 도는 구간"* 과 *"같은 값이던 형제 구간"* 은
+    # 둘 다 그 존의 전환점 전량이 있어야 답이 나온다. 창구가 목록을 손에 쥐고 넘기던 자리를
+    # 서비스가 스스로 읽게 두면, 같은 `find_all` 한 줄이 창구마다 늘어서지 않는다.
+    zone_schedule_service = ZoneScheduleService(zone_schedule_repo)
+    feedback_guard_service = FeedbackGuardService(zone_schedule_repo)
     zone_schedule_change_queries = PostgresZoneScheduleChangeQueries(session_factory)
     node_service = NodeService(node_repo, aircon_repo, hub_repo)
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
@@ -585,15 +592,18 @@ def build_app_container(settings: Settings) -> AppContainer:
             insights_queries,
         ),
         # 존 저장소를 함께 받는다 — 앱이 실어 보낸 `zone_id` 가 이 매장 것인지 묻는 R
-        # 슬롯 하나만 쓴다(귀속을 저장하기 전의 경계 확인). 시간표·이력 저장소와 UoW 는
+        # 슬롯 하나만 쓴다(귀속을 저장하기 전의 경계 확인). 판정 둘과 이력 저장소·UoW 는
         # *"더워요·추워요"* 가 지금 구간의 설정 온도를 1도 조정하는 경로가 쓴다 —
         # `comfort_feedback` 한 줄과 시간표·이력이 한 트랜잭션이라야 설명할 수 없는 변경이
         # 안 생긴다. 시간표와 이력을 묶는 것은 `zone_schedule_write_service` 가 진다.
+        # 시간표 저장소는 **직접 안 받는다** — 지금 구간을 찾는 것은 `zone_schedule_service`,
+        # 쿨다운은 `feedback_guard_service` 가 지고 그 둘이 포트를 대신 든다.
         create_feedback_usecase=CreateFeedbackUsecase(
             feedback_repository,
             zone_repo,
-            zone_schedule_repo,
             zone_schedule_change_repo,
+            zone_schedule_service,
+            feedback_guard_service,
             zone_schedule_write_service,
             unit_of_work,
         ),
@@ -692,11 +702,12 @@ def build_app_container(settings: Settings) -> AppContainer:
         ),
         # 확장은 **존 저장소를 안 받는다** — 존 실재 확인이 필요 없어서다: 피드백 행이
         # (그 행의 존 귀속이 곧 대상) 대상 존을 정하고, 존이 사라졌으면 쓰기 슬롯이 부재를
-        # 값으로 답해 그 자리에서 접힌다.
+        # 값으로 답해 그 자리에서 접힌다. 시간표 저장소도 안 받는다 — 번질 대상을 고르는
+        # `feedback_guard_service` 가 그 포트를 든다.
         expand_feedback_usecase=ExpandFeedbackUsecase(
             feedback_repository,
-            zone_schedule_repo,
             zone_schedule_change_repo,
+            feedback_guard_service,
             zone_schedule_write_service,
             unit_of_work,
         ),

@@ -44,6 +44,7 @@ from app.core.domain.models.zone.schedule_change import (
     ZoneScheduleChange,
     kind_of,
 )
+from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
 from app.core.domain.services.zone.zone_schedule_write_service import (
     ZoneScheduleWriteService,
 )
@@ -351,6 +352,8 @@ def world():
     # 두 창구가 **같은 쓰기 서비스**를 나눠 든다 — 실물 배선과 같다. 편집 하나가 시간표와
     # 이력을 한 덩어리로 저장하는 것은 그쪽이 지고, 편집들끼리 한 덩어리인 것은 창구가 진다.
     write = ZoneScheduleWriteService(schedules, changes, unit_of_work)
+    # 확장 창구는 시간표 저장소를 직접 안 든다 — 번질 대상을 고르는 `FeedbackGuardService`
+    # 가 같은 대역을 대신 든다. 갈라 주면 고르는 세상과 저장되는 세상이 달라진다.
     return {
         "group_id": group_id,
         "feedback_id": feedback_id,
@@ -361,7 +364,12 @@ def world():
         "unit_of_work": unit_of_work,
         "write": write,
         "expand": ExpandFeedbackUsecase(
-            feedbacks, schedules, changes, write, unit_of_work, clock=lambda: NOW
+            feedbacks,
+            changes,
+            FeedbackGuardService(schedules),
+            write,
+            unit_of_work,
+            clock=lambda: NOW,
         ),
         "save": SaveZoneScheduleUsecase(zones, schedules, write, unit_of_work, clock=lambda: NOW),
     }

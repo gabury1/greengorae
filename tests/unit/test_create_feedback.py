@@ -36,6 +36,8 @@ from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChan
 from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
+from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
+from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_schedule_write_service import (
     ZoneScheduleWriteService,
 )
@@ -291,10 +293,13 @@ def usecase(
     changes=None,
     uow=None,
 ) -> CreateFeedbackUsecase:
-    """배선 한 벌. **쓰기 서비스는 여기서 조립한다** — 창구가 그것을 받는 계약이다.
+    """배선 한 벌. **도메인 서비스 셋을 여기서 조립한다** — 창구가 그것들을 받는 계약이다.
 
-    같은 시간표·이력 대역을 창구와 쓰기 서비스가 나눠 든다. 갈라 주면 창구가 읽는 세상과
+    같은 시간표·이력 대역을 창구가 받는 서비스들이 나눠 든다. 갈라 주면 판정이 읽는 세상과
     쓰기가 저장되는 세상이 달라져, 조정 뒤에 다시 읽는 자리가 전부 거짓이 된다.
+
+    창구는 시간표 저장소를 직접 안 받는다 — 지금 구간을 찾는 것은 `ZoneScheduleService`,
+    쿨다운·확장 대상은 `FeedbackGuardService` 가 지고 그 둘이 포트를 대신 든다.
     """
     schedules = schedules if schedules is not None else FakeZoneScheduleRepository()
     changes = changes if changes is not None else FakeZoneScheduleChangeRepository()
@@ -302,8 +307,9 @@ def usecase(
     return CreateFeedbackUsecase(
         repository,
         zones or FakeZoneLookup(),
-        schedules,
         changes,
+        ZoneScheduleService(schedules),
+        FeedbackGuardService(schedules),
         ZoneScheduleWriteService(schedules, changes, uow),
         uow,
         clock=lambda: READ_AT,

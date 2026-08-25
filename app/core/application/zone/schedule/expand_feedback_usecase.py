@@ -52,12 +52,11 @@ from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
 from app.core.domain.services.zone.zone_schedule_write_service import (
     ZoneScheduleWriteService,
 )
-from app.core.domain.services.zone import feedback_guard_service
+from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
 from app.core.ports.repositories.feedback_repository import FeedbackRepository
 from app.core.ports.repositories.zone_schedule_change_repository import (
     ZoneScheduleChangeRepository,
 )
-from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
 from app.core.ports.unit_of_work import UnitOfWork
 
 logger = logging.getLogger(__name__)
@@ -107,15 +106,15 @@ class ExpandFeedbackUsecase:
     def __init__(
         self,
         feedback_repository: FeedbackRepository,
-        zone_schedule_repository: ZoneScheduleRepository,
         zone_schedule_change_repository: ZoneScheduleChangeRepository,
+        feedback_guard_service: FeedbackGuardService,
         zone_schedule_write_service: ZoneScheduleWriteService,
         unit_of_work: UnitOfWork,
         clock: Callable[[], datetime] = utc_now,
     ):
         self.feedback_repository = feedback_repository
-        self.zone_schedule_repository = zone_schedule_repository
         self.zone_schedule_change_repository = zone_schedule_change_repository
+        self.feedback_guard_service = feedback_guard_service
         self.zone_schedule_write_service = zone_schedule_write_service
         self.unit_of_work = unit_of_work
         self.clock = clock
@@ -240,13 +239,11 @@ class ExpandFeedbackUsecase:
                 ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE,
                 detail="더워요·추워요가 조정한 묶음이 아닙니다",
             )
-        schedules = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
-
-        # **기준은 조정 전 값**(`origin.before_c`)이다. 지금 목록에서 그 구간의 값을 읽으면
+        # **기준은 조정 전 값**(`origin.before_c`)이다. 지금 시간표에서 그 구간의 값을 읽으면
         # 조정 후 값이 나오고 형제 구간들은 아직 옛 값이라 하나도 안 잡힌다 — 이전 모양을
         # 통째로 재구성할 필요는 없다. 바뀐 좌표가 하나뿐이고 그 이전 값을 이력이 든다.
-        targets = feedback_guard_service.expandable_runs(
-            schedules, setpoint_c=origin.before_c, origin=origin_coordinate
+        targets = self.feedback_guard_service.expandable_runs(
+            store_id=store_id, zone_id=zone_id, setpoint_c=origin.before_c, origin=origin_coordinate
         )
         if not targets:
             raise AppException(
