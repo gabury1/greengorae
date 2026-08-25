@@ -24,7 +24,9 @@ from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.repositories.store_scope import ANY_STORE, UNSET, AnyStore, Unset
 from app.core.ports.contracts.command import Command, CommandEnvelope
 from app.core.domain.services.device.aircon_service import AirconService
+from app.core.domain.services.device.node_config_service import NodeConfigService
 from app.core.domain.services.device.node_service import NodeService
+from app.core.domain.services.device.pairing_service import PairingService
 from app.core.domain.services.device.hub_service import HubService
 from app.core.domain.services.device.device_assignment_service import DeviceAssignmentService
 
@@ -809,6 +811,7 @@ def node_service(fake_repo, fake_hub_repo, fake_node_repo) -> NodeService:
         node_repository=fake_node_repo,
         aircon_repository=fake_repo,
         hub_repository=fake_hub_repo,
+        pairing_service=PairingService(),
     )
 
 
@@ -906,7 +909,7 @@ def update_aircon_usecase(aircon_service):
 def pair_nodes_with_aircon_usecase(node_service):
     from app.core.application.device import PairNodesWithAirconUsecase
 
-    return PairNodesWithAirconUsecase(node_service)
+    return PairNodesWithAirconUsecase(node_service, PairingService())
 
 
 @pytest.fixture
@@ -984,7 +987,7 @@ def set_protocol_usecase(fake_command_service, node_service):
     from app.core.application.device import SetProtocolUsecase
 
     # `node_service` 를 함께 받는다 — 이 명령들은 보내기 전에 "그 허브의 노드인가" 를 묻는다.
-    return SetProtocolUsecase(fake_command_service, node_service)
+    return SetProtocolUsecase(fake_command_service, node_service, NodeConfigService())
 
 
 @pytest.fixture
@@ -992,21 +995,21 @@ def set_interval_usecase(fake_command_service, node_service):
     from app.core.application.device import SetIntervalUsecase
 
     # `node_service` 를 함께 받는다 — 이 명령들은 보내기 전에 "그 허브의 노드인가" 를 묻는다.
-    return SetIntervalUsecase(fake_command_service, node_service)
+    return SetIntervalUsecase(fake_command_service, node_service, NodeConfigService())
 
 
 @pytest.fixture
 def reset_node_usecase(fake_command_service):
     from app.core.application.device import ResetNodeUsecase
 
-    return ResetNodeUsecase(fake_command_service)
+    return ResetNodeUsecase(fake_command_service, NodeConfigService())
 
 
 @pytest.fixture
 def reset_hub_usecase(fake_command_service, hub_service):
     from app.core.application.device import ResetHubUsecase
 
-    return ResetHubUsecase(fake_command_service, hub_service)
+    return ResetHubUsecase(fake_command_service, hub_service, NodeConfigService())
 
 
 @pytest.fixture

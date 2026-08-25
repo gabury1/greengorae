@@ -9,12 +9,7 @@ from app.core.domain.services.device.node_service import NodeService
 from app.core.domain.services.device.hub_service import HubService
 from app.core.domain.services.device.device_assignment_service import DeviceAssignmentService
 from app.core.domain.services.device.device_registration_service import DeviceRegistrationService
-from app.core.domain.services.device.node_config_service import (
-    build_hub_reset,
-    build_reset,
-    build_set_interval,
-    build_set_protocol,
-)
+from app.core.domain.services.device.node_config_service import NodeConfigService
 from app.core.domain.services.savings_estimate_service import SavingsEstimateService
 
 __all__ = [
@@ -27,9 +22,6 @@ __all__ = [
     "HubService",
     "DeviceAssignmentService",
     "DeviceRegistrationService",
-    "build_hub_reset",
-    "build_reset",
-    "build_set_interval",
-    "build_set_protocol",
+    "NodeConfigService",
     "SavingsEstimateService",
 ]

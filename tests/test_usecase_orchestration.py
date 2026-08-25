@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from app.core.domain.services.device.aircon_service import AirconService
 from app.core.domain.services.device.node_service import NodeService
+from app.core.domain.services.device.pairing_service import PairingService
 from tests.conftest import (
     make_aircon,
     make_hub,
@@ -44,6 +45,7 @@ def services(repo, store_repo):
             node_repository=FakeNodeRepository(repo),
             aircon_repository=repo,
             hub_repository=FakeHubRepository(repo),
+            pairing_service=PairingService(),
         ),
         repo,
         store_repo,

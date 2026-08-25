@@ -3,7 +3,7 @@
 from app.core.application.device.command_audit import emit_command_audit
 from app.core.application.device.result.command_issued_result import CommandIssuedResult
 from app.core.domain.models.auth.values.session import DashboardSession
-from app.core.domain.services.device.node_config_service import build_set_interval
+from app.core.domain.services.device.node_config_service import NodeConfigService
 from app.core.domain.services.device.command_service import CommandService
 from app.core.domain.services.device.node_service import NodeService
 
@@ -18,11 +18,13 @@ class SetIntervalUsecase:
         self,
         command_service: CommandService,
         node_service: NodeService,
+        node_config_service: NodeConfigService,
     ):
         self.command_service = command_service
         # 명령을 **보내기 전에** 대상이 실재하는지 묻는 문. 이게 없으면 경로의 MAC 이
         # 아무 검증 없이 `Command.target` 으로 나간다.
         self.node_service = node_service
+        self.node_config_service = node_config_service
 
     async def execute(
         self, admin: DashboardSession, hub_id: str, mac_address: str, interval_sec: int
@@ -54,7 +56,7 @@ class SetIntervalUsecase:
         self.node_service.resolve_node_on_hub(mac_address=mac_address, hub_id=hub_id)
 
         # 2 빌드 — 범위 밖이면 여기서 거절된다(판정은 엔티티가 진다).
-        cmd = build_set_interval(mac_address, interval_sec)
+        cmd = self.node_config_service.build_set_interval(mac_address, interval_sec)
 
         # 3 발행. hub_id 는 UUID·MAC 둘 다 가능(해석은 send_command 계약).
         await self.command_service.send_command(hub_id, [cmd])

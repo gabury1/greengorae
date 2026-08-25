@@ -215,12 +215,14 @@ from app.core.application.device import (
     SetIntervalUsecase,
     SetProtocolUsecase,
 )
+from app.core.domain.services.device.pairing_service import PairingService
 from app.core.domain.services import (
     AirconService,
     CommandService,
     DeviceAssignmentService,
     DeviceRegistrationService,
     HubService,
+    NodeConfigService,
     NodeService,
     ReportService,
     SavingsEstimateService,
@@ -480,7 +482,11 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 조정 폭과 방향(*"덥다 → 1도 낮춘다"*)의 소유자. 재료가 값뿐이라 포트를 안 든다.
     feedback_adjust_service = FeedbackAdjustService()
     zone_schedule_change_queries = PostgresZoneScheduleChangeQueries(session_factory)
-    node_service = NodeService(node_repo, aircon_repo, hub_repo)
+    # 페어링 판정의 정본. 포트를 안 든다 — 조회는 `NodeService` 가 하고 여기는 그 결과와
+    # 요청 목록만 본다(그 서비스 docstring). 소비자가 둘이라 지역변수로 만들어 둘 다에
+    # 넘긴다: 단건 판정은 `NodeService` 가 조회와 엮어 부르고, 배치 판정은 창구가 직접 묻는다.
+    pairing_service = PairingService()
+    node_service = NodeService(node_repo, aircon_repo, hub_repo, pairing_service)
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
     # `node_repo`·`unit_of_work` 는 해제(unassign)가 쓴다 — 소속 해제(hubs 1행)와
     # 자식 노드 해제(nodes N행)를 한 트랜잭션으로 묶는다. 그 경계를 지는 것은 UnitOfWork 다.
@@ -497,6 +503,9 @@ def build_app_container(settings: Settings) -> AppContainer:
         publisher=publisher,
         hub_service=hub_service,
     )
+    # 설정 변경 명령의 어휘. 포트를 안 든다 — 재료가 전부 경로 파라미터고, 발행은
+    # `CommandService` 가 진다. 창구 넷이 공유한다.
+    node_config_service = NodeConfigService()
     # 엔티티 기준 분리: 회원 한 사람은 member 저장소, 회원↔매장 소속은 membership 저장소,
     # 매장 연결 키는 초대 저장소, 세션검증·컨텍스트조회·리프레시토큰은 auth 저장소가
     # 담당한다. 채널(모바일/대시보드) 기준이 아니다 — 같은 행을 채널마다 다른 어휘로
@@ -687,7 +696,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         list_aircons_with_nodes_usecase=ListAirconsWithNodesUsecase(aircon_service),
         get_aircon_detail_usecase=GetAirconDetailUsecase(aircon_service),
         delete_aircon_usecase=DeleteAirconUsecase(aircon_service),
-        pair_nodes_with_aircon_usecase=PairNodesWithAirconUsecase(node_service),
+        pair_nodes_with_aircon_usecase=PairNodesWithAirconUsecase(node_service, pairing_service),
         unpair_node_from_aircon_usecase=UnpairNodeFromAirconUsecase(node_service),
         # 존 창구 일곱 — **받는 것이 창구마다 다르다.** 도메인 서비스는 판정이 있는 둘만
         # 받는다(생성·수정. 둘 다 이름 충돌을 `is_name_taken` 으로 묻고, 생성은 매장 실재
@@ -750,17 +759,21 @@ def build_app_container(settings: Settings) -> AppContainer:
         set_protocol_usecase=SetProtocolUsecase(
             command_service,
             node_service,
+            node_config_service,
         ),
         set_interval_usecase=SetIntervalUsecase(
             command_service,
             node_service,
+            node_config_service,
         ),
         reset_node_usecase=ResetNodeUsecase(
             command_service,
+            node_config_service,
         ),
         reset_hub_usecase=ResetHubUsecase(
             command_service,
             hub_service,
+            node_config_service,
         ),
         test_usecase=TestUsecase(command_service),
         api_key=settings.api_key or None,
