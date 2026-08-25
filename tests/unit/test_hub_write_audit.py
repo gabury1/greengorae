@@ -69,6 +69,9 @@ def test_해제가_행위자와_딸려_해제된_노드_수를_남긴다(
     assert payload["member_id"] == ADMIN.member_id
     # 허브 해제는 하위 노드 매핑 해제를 동반한다 — 몇 개가 딸려 풀렸는지가 사건의 크기다.
     assert payload["unpaired_nodes"] == 0
+    # MAC 은 해제 뒤에는 이 매장 술어로 못 찾는 값이라 해제가 함께 돌려준다. 그 칸이
+    # 끊기면 감사에 "어느 상자였나" 가 사라진다.
+    assert payload["hub_mac"] == hub.mac_address
 
 
 def test_라우터가_세션을_유즈케이스까지_넘긴다(unassigned_hub, assign_hub_usecase, caplog):

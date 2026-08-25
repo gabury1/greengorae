@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict
 from app.common.clock import utc_now
 from app.common.error import AppException, DeviceErrorCode
 from app.common.partial_update import NOT_SENT
-from app.core.application.device.device.placement_conflict import placement_detail
+from app.core.application.device.device.placement_conflict import ensure_not_deployed
 from app.core.application.device.device_audit import emit_device_audit
 from app.core.application.device.result.device_result import DeviceResult
 from app.core.domain.models.auth.values.session import DashboardSession
@@ -236,12 +236,7 @@ class UpdateDeviceUsecase:
         if not current.can_change_type(device_type):
             raise AppException(DeviceErrorCode.DEVICE_TYPE_CHANGE_FORBIDDEN)
 
-        deployed = self.device_queries.find_device_placement(mac_address=mac)
-        if deployed is not None:
-            raise AppException(
-                DeviceErrorCode.DEVICE_DEPLOYED,
-                detail=placement_detail(deployed, action="용도 전환"),
-            )
+        ensure_not_deployed(self.device_queries, mac, action="용도 전환")
 
         node = self.node_repository.find_by(mac_address=mac.value)
         unpaired_from = (

@@ -1471,9 +1471,10 @@ def test_unassign_returns_only_the_nodes_it_actually_unpaired(engine):
     _pair_nodes_to_a_new_aircon(engine, aircon_repo)
     assert len(_paired_node_ids(engine)) == 2
 
-    unpaired = _unassigning_hub_service(engine).unassign(HUB_ID, STORE_ID, now=datetime.now(timezone.utc))
+    unassigned = _unassigning_hub_service(engine).unassign(HUB_ID, STORE_ID, now=datetime.now(timezone.utc))
 
-    assert unpaired == 2, "허브의 전체 노드 수(3)가 아니라 실제로 푼 수(2)여야 한다"
+    assert unassigned.unpaired_nodes == 2, "허브의 전체 노드 수(3)가 아니라 실제로 푼 수(2)여야 한다"
+    assert unassigned.hub_mac == _stored_hub_row(engine, HUB_ID)["mac_address"]
     assert _paired_node_ids(engine) == set()
     # 같은 트랜잭션에서 허브도 미등록 풀로 돌아갔다.
     assert _stored_hub_row(engine, HUB_ID)["store_id"] is None
@@ -1996,7 +1997,7 @@ def test_claim_slot_refuses_a_node_whose_hub_already_left_the_store(engine):
     assert hub_repo.find(store_id=STORE_ID, hub_id=HUB_ID) is not None
     # ② 해제가 먼저 커밋된다. 아직 안 물린 노드라 해제 수에 안 들어간다.
     unassign = _unassigning_hub_service(engine).unassign
-    assert unassign(HUB_ID, STORE_ID, now=datetime.now(timezone.utc)) == 0
+    assert unassign(HUB_ID, STORE_ID, now=datetime.now(timezone.utc)).unpaired_nodes == 0
 
     # ③ 뒤늦은 페어링 쓰기.
     with pytest.raises(AppException) as exc:
@@ -2021,7 +2022,7 @@ def test_claim_slot_that_wins_the_race_is_seen_by_the_following_unassign(engine)
     node_repo.claim_slot(aircon_id=aircon_id, node_id=SENSOR_NODE_ID, now=datetime.now(timezone.utc))
 
     unassign = _unassigning_hub_service(engine).unassign
-    assert unassign(HUB_ID, STORE_ID, now=datetime.now(timezone.utc)) == 1
+    assert unassign(HUB_ID, STORE_ID, now=datetime.now(timezone.utc)).unpaired_nodes == 1
     assert _stored_node_row(engine, SENSOR_NODE_ID)["aircon_id"] is None
 
 

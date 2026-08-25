@@ -2,7 +2,7 @@
 
 형제 파일 `tests/integration/test_device_registry_edit_db.py` 는 두 테이블이 한 트랜잭션
 에서 움직이는지를 실 DB 로 잰다. 여기서 재는 것은 그 앞에 있는 것들 — 저장까지 못 가고
-거절돼야 하는 요청, 그리고 저장 뒤에 남아야 하는 감사다. 넷이다:
+거절돼야 하는 요청, 그리고 저장 뒤에 남아야 하는 감사다. 다섯이다:
 
 1. **빈 본문이 400 이다**(설계 결정 D7). 레포에 두 선례가 공존하는데(`update_aircon`
    통과 / `update_membership` 거절) 대장은 사람이 손으로 치는 창구라 빈 요청이 사고
@@ -14,6 +14,9 @@
    `extra="forbid"` 가 그 일을 하므로 사라지면 여기서 빨개진다.
 4. **전환 감사가 수정 감사와 갈린다.** `changed=["device_type"]` 로 뭉뚱그리면 배치 줄과
    페어링까지 움직인 사건이 메모 수정과 같은 줄로 읽힌다.
+5. **배치 게이트가 세 창구에 한 자리다**(`placement_conflict.ensure_not_deployed`). 삭제·
+   폐기·용도 전환이 같은 배치에 같은 코드를 내고 **행위 단어만** 다른지를 맞대 본다 —
+   갈려 있으면 한 창구만 고쳐도 나머지 둘이 옛 규칙으로 남은 채 전부 초록이다.
 
 NOTE `tests/wire/` 는 유즈케이스를 stub 으로 갈아끼우고 그 stub 이 아무 인자나 받으므로,
    라우터가 `exclude_unset` 을 잃어도 그쪽은 초록으로 남는다. 그래서 라우터 관통 몇을
@@ -329,6 +332,63 @@ def test_배치_줄이_있으면_삭제도_폐기도_409_고_감사가_안_남�
     assert repository.existing.retired_at is None
     assert audit_records(caplog, "device_deleted") == []
     assert audit_records(caplog, "device_retired") == []
+
+
+def test_세_창구가_같은_배치에_같은_409_를_내고_행위_단어만_다르다():
+    """배치 게이트가 **한 자리**라는 것을 재는 그물.
+
+    셋이 각자 조회하고 각자 문장을 조립하던 때는 한 창구만 고쳐도 나머지 둘이 옛 규칙으로
+    남았고, 그래도 전부 초록이었다. 여기서는 세 창구의 `detail` 에서 행위 단어만 빼고
+    맞대 본다 — 한 곳에서 나온 문장이면 나머지 글자가 같다.
+    """
+    placement = DevicePlacementView(
+        hub_id=uuid4(), hub_name="1층 허브", store_id=uuid4(), store_name="본죽 안양성원점"
+    )
+
+    def _refusal(call) -> AppException:
+        with pytest.raises(AppException) as raised:
+            call()
+        return raised.value
+
+    refusals = {
+        "삭제": _refusal(
+            lambda: DeleteDeviceUsecase(
+                FakeDeviceRepository(existing=_device()), FakeDeviceQueries(placement)
+            ).execute(admin=ADMIN, mac_address=MAC)
+        ),
+        "폐기": _refusal(
+            lambda: RetireDeviceUsecase(
+                FakeDeviceRepository(existing=_device()), FakeDeviceQueries(placement)
+            ).execute(admin=ADMIN, mac_address=MAC)
+        ),
+        # 전환은 배치 게이트 **앞**에 영구 사실(`can_change_type`) 거절이 있다 — 그것을
+        # 통과하는 배치(SENSOR_NODE → IR_NODE)여야 배치 게이트까지 닿는다.
+        "용도 전환": _refusal(
+            lambda: _update(
+                FakeDeviceRepository(existing=_device(device_type="SENSOR_NODE")), placement
+            ).execute(admin=ADMIN, mac_address=MAC, device_type=DeviceType.IR_NODE)
+        ),
+    }
+
+    for action, refused in refusals.items():
+        assert refused.error_code is DeviceErrorCode.DEVICE_DEPLOYED, f"{action} 만 다른 코드를 낸다"
+        assert action in (refused.detail or ""), f"{action} 창구가 자기 행위 단어를 안 실었다"
+    skeletons = {refused.detail.replace(action, "…") for action, refused in refusals.items()}
+    assert len(skeletons) == 1, f"창구마다 다른 문장이 나간다 — 게이트가 한 자리가 아니다: {skeletons}"
+
+
+def test_배치_게이트가_창구마다_배치를_한_번씩만_묻는다():
+    """게이트 한 호출이 조회와 거절을 함께 진다 — 갈리면 술어가 창구마다 자란다."""
+    queries = FakeDeviceQueries(
+        DevicePlacementView(hub_id=uuid4(), hub_name="1층 허브", store_id=uuid4(), store_name="본죽")
+    )
+
+    with pytest.raises(AppException):
+        DeleteDeviceUsecase(FakeDeviceRepository(existing=_device()), queries).execute(
+            admin=ADMIN, mac_address=MAC
+        )
+
+    assert queries.asked == [MacAddress.model_validate(MAC).value]
 
 
 def test_매장에_안_붙은_허브면_매장을_지어내지_않는다():
