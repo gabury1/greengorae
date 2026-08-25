@@ -250,9 +250,9 @@ class SaveZoneScheduleUsecase:
         }
 
         if op.op is ScheduleOpKind.DELETE:
-            # 지워진 값(`before_c`)을 이력에 실어야 해서 지울 것을 먼저 읽는다.
-            target = self._switch_at(store_id=store_id, zone_id=zone_id, op=op)
-            if not self.zone_schedule_write_service.delete(schedule=target, **common):
+            # 좌표만 넘긴다 — 지워진 값(`before_c`)은 지우는 문장이 존 락 안에서 되읽어 준다
+            # (`ZoneScheduleWriteService.delete`). 여기서 미리 읽으면 그 읽기가 락 앞이다.
+            if not self.zone_schedule_write_service.delete(iso_weekday=op.iso_weekday, at=op.at, **common):
                 raise AppException(ZoneErrorCode.ZONE_SCHEDULE_SWITCH_NOT_FOUND)
             return
 
@@ -286,21 +286,6 @@ class SaveZoneScheduleUsecase:
             raise AppException(ZoneErrorCode.ZONE_SCHEDULE_DUPLICATE, detail=str(error)) from error
         if updated is None:
             raise AppException(ZoneErrorCode.ZONE_SCHEDULE_SWITCH_NOT_FOUND)
-
-    def _switch_at(self, *, store_id: UUID, zone_id: UUID, op: ZoneScheduleOp) -> ZoneSchedule:
-        """그 좌표의 전환점을 읽어 온다 — 삭제가 이력에 실을 `before_c` 때문이다.
-
-        경계 안에서 부르므로 이 조회는 존 락 뒤다(`find_all` 이 `read_tx` 라 합류한다) —
-        읽은 값과 지우는 문장 사이에 창이 없다.
-
-        Raises:
-            AppException: 그 좌표에 전환점이 없으면 ZONE_SCHEDULE_SWITCH_NOT_FOUND.
-        """
-        schedules = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
-        found = next((s for s in schedules if (s.iso_weekday, s.at) == (op.iso_weekday, op.at)), None)
-        if found is None:
-            raise AppException(ZoneErrorCode.ZONE_SCHEDULE_SWITCH_NOT_FOUND)
-        return found
 
     @staticmethod
     def _to_schedule(zone_id: UUID, iso_weekday: int, at: time, setpoint_c: int | None) -> ZoneSchedule:

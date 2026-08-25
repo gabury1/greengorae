@@ -13,8 +13,10 @@
 슬롯들을 차례로 부른다.
 
 **무엇이 바뀌었나를 대조로 알아내지 않는다.** 이 층은 자기가 무엇을 했는지 이미 안다 —
-`create` 는 세운 좌표를, `delete` 는 지운 좌표를, `update` 는 잠근 값과 고친 값을 손에
-쥔 채로 이력 행을 세운다.
+`create` 는 세운 좌표를, `delete` 는 지운 좌표와 값을, `update` 는 잠근 값과 고친 값을 손에
+쥔 채로 이력 행을 세운다. **셋 다 그 값을 존 락 안에서 얻는다** — `create` 와 `delete` 는
+자기 문장의 `RETURNING` 으로, `update` 는 콜백으로. 밖에서 미리 읽어 넘긴 값을 이력에
+실으면 그 사이에 남이 고쳤을 때 추적 화면이 존재한 적 없는 값을 싣는다.
 
 **묶음(`group_id`)은 부르는 쪽이 짓는다.** 그 값이 저장 전에 이미 필요하기 때문이다 —
 피드백 접수는 그것을 응답과 감사 로그에 싣고, 확장은 **원래 조정의 묶음을 그대로** 든다
@@ -219,17 +221,22 @@ class ZoneScheduleWriteService:
         *,
         store_id: UUID,
         zone_id: UUID,
-        schedule: ZoneSchedule,
+        iso_weekday: int,
+        at: time,
         group_id: UUID,
         cause: ScheduleChangeCause,
         actor_member_id: UUID | None,
         now: datetime,
     ) -> bool:
-        """전환점 하나를 지우고 그 사실을 남긴다.
+        """전환점 하나를 지우고 그 사실을 남긴다. 좌표도 지워진 값도 이 슬롯이 진다.
 
-        **엔티티를 받는다** — 좌표만 받으면 지워진 값(`before_c`)을 알 수 없어 한 번 더
-        읽어야 하고, 그 읽기는 삭제 앞이라야 해서 결국 부르는 쪽이 엔티티를 쥐게 된다.
-        지울 것을 이미 손에 든 창구뿐이므로 그 값을 그대로 받는다.
+        **좌표만 받는다.** 전에는 엔티티를 받았다 — 지워진 값(`before_c`)을 부르는 쪽이
+        미리 읽어 넘기는 모양이었는데, 그 읽기가 **존 락 앞**이었다: 락을 잡는 것은 이
+        서비스가 아니라 저장소 쓰기 슬롯의 첫 단계라, 지우기가 요청의 첫 편집이면 미리 읽기와
+        지우는 문장 사이에 남의 저장이 들어온다. 그러면 이력이 *"이 값이던 것을 지웠다"* 로
+        존재한 적 없는 값을 싣는다. 지금은 지우는 문장이 되읽어 준 행에서 값을 가져오므로
+        (`ZoneScheduleRepository.delete` 의 `RETURNING`) 그 창이 없다 — 형제 슬롯 `update`
+        가 콜백으로 잠근 값을 낚아채는 것과 같은 근거다.
 
         Returns:
             지웠으면 `True`. 그 좌표가 없거나 남의 매장 존이면 `False` — 이력도 안 남는다.
@@ -238,16 +245,16 @@ class ZoneScheduleWriteService:
             removed = self.zone_schedule_repository.delete(
                 store_id=store_id,
                 zone_id=zone_id,
-                iso_weekday=schedule.iso_weekday,
-                at=schedule.at,
+                iso_weekday=iso_weekday,
+                at=at,
             )
-            if not removed:
+            if removed is None:
                 return False
             self._record(
                 store_id=store_id,
                 zone_id=zone_id,
-                before=(schedule.iso_weekday, schedule.at),
-                before_c=schedule.setpoint_c,
+                before=(removed.iso_weekday, removed.at),
+                before_c=removed.setpoint_c,
                 after=None,
                 after_c=None,
                 group_id=group_id,

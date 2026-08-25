@@ -105,11 +105,15 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
     부르는 호출자(`GetZoneScheduleUsecase` · `SaveZoneScheduleUsecase` ·
     `CreateFeedbackUsecase` · `ExpandFeedbackUsecase`)의 동작은 한 톨도 안 바뀐다.
 
-    예외의 근거는 **고칠 셈으로 읽는 자리**가 이 슬롯의 호출자 중에 있다는 것이다.
-    운영자 편집(`SaveZoneScheduleUsecase`)과 확장(`ExpandFeedbackUsecase`)은 여기서 읽은
-    목록으로 **무엇을 고칠지 정한다** — 그 판정이 존 락 밖이면 락은 쓰기만 줄 세우고 판정
-    재료는 낡은 채라, 그 사이에 저장된 남의 저장을 못 본 채 고칠 좌표를 고른다. 그 창을 닫는
-    유일한 방법이 판정과 쓰기를 한 트랜잭션에 넣는 것이다.
+    예외의 근거는 **경계 안에서 방금 쓴 것을 되읽는 호출자**다. 운영자 편집
+    (`SaveZoneScheduleUsecase`)은 편집을 전부 적용한 뒤 같은 경계 안에서 그 존의 전량을 읽어
+    응답에 싣는다 — 자기 세션을 열면 아직 커밋되지 않은 자기 편집을 못 봐서 응답이 저장 전
+    시간표를 말한다.
+
+    NOTE **합류가 존 락을 주지는 않는다.** 락은 이 파일의 쓰기 셋이 각자 첫 단계로 잡지 경계가
+    잡는 것이 아니다. 그래서 이 목록으로 *"무엇을 고칠지"* 를 정하는 호출자
+    (`ExpandFeedbackUsecase`)는 경계 안에서 읽어도 그 선정이 락 밖이고, 그 창은 `update` 의
+    콜백에서 **락이 잡은 값을 다시 보는 것**으로 닫는다(그 창구가 실제로 그렇게 한다).
 
     **쓰기 셋은 그대로 `write_tx()` 다.** 어느 헬퍼를 쓰는지로 읽기/쓰기를 가르는 규율은
     이 예외 뒤에도 산다 — `read_tx` 는 커밋하지 않는다.
@@ -326,16 +330,25 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
             )
         return self._schedule(updated)
 
-    def delete(self, *, store_id: UUID, zone_id: UUID, iso_weekday: int, at: time) -> bool:
+    def delete(self, *, store_id: UUID, zone_id: UUID, iso_weekday: int, at: time) -> ZoneSchedule | None:
         rows = ZoneScheduleRow.__table__
         with write_tx(self.session_factory) as session:
             if not self._lock_zone(session, store_id=store_id, zone_id=zone_id):
-                return False
-            result = session.execute(
-                delete(rows).where(
-                    rows.c.zone_id == zone_id,
-                    rows.c.iso_weekday == iso_weekday,
-                    rows.c.at == at,
+                return None
+            # 지운 행을 같은 문장이 되읽는다 — 이력의 `before_c` 가 그 값이라야 정직하다.
+            # 미리 SELECT 하면 그 읽기가 존 락 **앞**일 수 있어(지우기가 요청의 첫 편집인
+            # 경우) 읽은 값과 지운 값이 갈린다. `RETURNING` 은 지운 행 그 자체다.
+            removed = (
+                session.execute(
+                    delete(rows)
+                    .where(
+                        rows.c.zone_id == zone_id,
+                        rows.c.iso_weekday == iso_weekday,
+                        rows.c.at == at,
+                    )
+                    .returning(*rows.c)
                 )
+                .mappings()
+                .one_or_none()
             )
-        return result.rowcount > 0
+        return None if removed is None else self._schedule(removed)

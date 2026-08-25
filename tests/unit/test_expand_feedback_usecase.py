@@ -119,12 +119,18 @@ class FakeZoneScheduleRepository:
 
     존이 사라진 경우는 `vanished=True` 다 — 그때 실물은 쓰기 슬롯의 락 SELECT 가 0행이라
     아무 문장도 안 내고 부재를 값으로 답한다. 읽기는 그대로 답한다.
+
+    `on_lock` 은 **존 락을 잡는 순간**을 시험이 쥐는 손잡이다. 실물에서 그 락을 잡는 것은
+    `UnitOfWork` 가 아니라 쓰기 슬롯의 첫 단계이므로(어댑터 `_lock_zone`), "락 뒤" 는 `with`
+    안이 아니라 **콜백 안**이다 — 이 손잡이는 그 직전에 세상을 한 번 바꿔, 락 밖에서 고른
+    목록이 이미 낡은 상황을 세운다.
     """
 
     def __init__(self, schedules: list[ZoneSchedule] | None = None, *, vanished: bool = False):
         self.schedules = list(schedules or [])
         self.vanished = vanished
         self.writes: list[tuple[str, Coordinate]] = []
+        self.on_lock: Callable[[], None] | None = None
 
     def find_all(self, *, store_id: UUID, zone_id: UUID) -> list[ZoneSchedule]:
         return self._sorted(self.schedules)
@@ -149,6 +155,9 @@ class FakeZoneScheduleRepository:
         at: time,
         mutate: Callable[[ZoneSchedule], None],
     ) -> ZoneSchedule | None:
+        if self.on_lock is not None:
+            # 존 락을 잡는 순간 — 그 앞의 저장은 이미 끝나 있다.
+            self.on_lock()
         if self.vanished:
             return None
         index = self._index(iso_weekday, at)
@@ -166,15 +175,17 @@ class FakeZoneScheduleRepository:
         self.writes.append(("update", (iso_weekday, at)))
         return stored.model_copy()
 
-    def delete(self, *, store_id: UUID, zone_id: UUID, iso_weekday: int, at: time) -> bool:
+    def delete(self, *, store_id: UUID, zone_id: UUID, iso_weekday: int, at: time) -> ZoneSchedule | None:
         if self.vanished:
-            return False
+            return None
         index = self._index(iso_weekday, at)
         if index is None:
-            return False
+            return None
+        removed = self.schedules[index]
         del self.schedules[index]
         self.writes.append(("delete", (iso_weekday, at)))
-        return True
+        # 지운 행을 되읽어 준다 — 실물의 `RETURNING` 자리다.
+        return removed.model_copy()
 
     def _at(self, iso_weekday: int, at: time) -> ZoneSchedule | None:
         index = self._index(iso_weekday, at)
@@ -249,6 +260,22 @@ class RewindingUnitOfWork:
         self.schedule_repository.schedules = self._snapshot
         self.schedule_repository.writes = self._writes_snapshot
         # 예외를 삼키지 않는다 — None 반환(실물과 같다).
+
+
+class OrderRecordingChangeRepository(FakeZoneScheduleChangeRepository):
+    """이력 슬롯이 **언제** 불렸는지를 공유 목록에 적는다 — 이 판의 문장이 곧 차례다."""
+
+    def __init__(self, events: list[str], changes: list[ZoneScheduleChange] | None = None):
+        super().__init__(changes)
+        self.events = events
+
+    def find_latest_group(self, *, zone_id: UUID) -> list[ZoneScheduleChange]:
+        self.events.append("최신 묶음 판정")
+        return super().find_latest_group(zone_id=zone_id)
+
+    def record(self, *, changes: list[ZoneScheduleChange]) -> list[ZoneScheduleChange]:
+        self.events.append("이력 저장")
+        return super().record(changes=changes)
 
 
 class ExplodingChangeRepository(FakeZoneScheduleChangeRepository):
@@ -489,6 +516,90 @@ def test_확장은_쿨다운을_재지_않는다(world):
     result = _expand(world)
 
     assert result.entries != []
+
+
+# ---------------------------------------------------------------------------
+# 판정이 존 락 안이다 — 고른 목록 위에 그냥 덮지 않는다
+# ---------------------------------------------------------------------------
+
+
+def _operator_edit(world, *, iso_weekday: int, at: time, setpoint_c: int | None):
+    """존 락을 잡는 순간 이미 끝나 있는 운영자 저장 — 대역의 손잡이 하나."""
+    schedules = world["schedules"]
+
+    def edit() -> None:
+        for index, schedule in enumerate(schedules.schedules):
+            if (schedule.iso_weekday, schedule.at) == (iso_weekday, at):
+                schedules.schedules[index] = schedule.model_copy(update={"setpoint_c": setpoint_c})
+                return
+
+    return edit
+
+
+def test_락_안에서_값이_달라진_대상은_안_덮는다(world):
+    """**대상 선정은 락 밖이지만 덮는 것은 락 안이다.**
+
+    사장님이 승인한 것은 *"23이던 데를 24로"* 다. 고르고 나서 락을 잡는 사이에 운영자가 수
+    07:00 을 26 으로 고쳤다면, 그 칸을 24 로 내리는 것은 승인의 뜻 밖이다 — 26 은 사장님이
+    본 적 없는 값이다. 락이 잡은 값이 기준값과 다르면 그 요청은 통째로 접힌다.
+
+    화 07:00 은 이미 저장된 뒤에 걸리므로, 되감기까지 함께 재는 자리이기도 하다. 대역의
+    되감기는 남의 트랜잭션이 커밋한 26 까지 되돌리므로(실물은 안 그런다) 여기서 재는 것은
+    **우리가 아무것도 안 덮었다**(`writes`)이다.
+    """
+    world["schedules"].on_lock = _operator_edit(world, iso_weekday=WED, at=OPEN, setpoint_c=26)
+
+    with pytest.raises(AppException) as error:
+        _expand(world)
+
+    assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE
+    assert world["schedules"].writes == [], "락 안에서 값이 달라진 칸을 승인이 덮었다"
+    assert (world["unit_of_work"].entered, world["unit_of_work"].rolled_back) == (1, 1)
+
+
+def test_락_안에서_묶음이_밀려나면_접는다(world):
+    """*"아직 마지막 묶음인가"* 를 **락 뒤에서 다시 묻는다.**
+
+    밖에서 한 번 물었어도 그 답은 락 앞이라, 그 뒤에 저장된 편집을 못 본다. 그 사이에 운영자
+    저장이 끝났으면 지금 번지는 값은 사장님이 본 적 없는 시간표 위에 서는 것이고, 옛 묶음에
+    새 행을 얹어 추적 목록의 차례까지 뒤집는다.
+    """
+    stray_group = uuid7()
+    world["schedules"].on_lock = lambda: world["changes"].changes.append(
+        _change(
+            group_id=stray_group,
+            cause=ScheduleChangeCause.OPERATOR,
+            before=(MON, CLOSE),
+            after=(MON, CLOSE),
+            before_c=None,
+            after_c=22,
+        )
+    )
+
+    with pytest.raises(AppException) as error:
+        _expand(world)
+
+    assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE
+    assert world["schedules"].writes == []
+
+
+def test_최신_묶음을_존_락_뒤에서_다시_묻는다(world):
+    """차례를 그대로 못박는다 — 값이 같아 초록인 경로에서도 자리가 지켜지게.
+
+    밖의 판정(값싼 선거절) → 존 락 → **되물음** → 이력 저장. 되물음을 지우면 이 목록에서
+    가운데 한 줄이 사라진다.
+    """
+    events: list[str] = []
+    recorder = OrderRecordingChangeRepository(events, world["changes"].changes)
+    world["expand"].zone_schedule_change_repository = recorder
+    world["write"].zone_schedule_change_repository = recorder
+    world["schedules"].on_lock = lambda: events.append("존 락")
+
+    _expand(world)
+
+    assert events[:4] == ["최신 묶음 판정", "존 락", "최신 묶음 판정", "이력 저장"]
+    # 대상이 둘인데 되물음은 한 번이다 — 락은 첫 편집이 잡고 커밋까지 쥔다.
+    assert events.count("최신 묶음 판정") == 2
 
 
 def test_없는_피드백은_404(world):

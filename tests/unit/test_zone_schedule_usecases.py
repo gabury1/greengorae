@@ -130,15 +130,18 @@ class FakeZoneScheduleRepository(ZoneScheduleRepository):
         rows[locked] = draft
         return draft.model_copy()
 
-    def delete(self, *, store_id: UUID, zone_id: UUID, iso_weekday: int, at: time) -> bool:
+    def delete(self, *, store_id: UUID, zone_id: UUID, iso_weekday: int, at: time) -> Optional[ZoneSchedule]:
         if not self._visible(store_id, zone_id):
-            return False
+            return None
         rows = self.schedules.get(zone_id, [])
         found = self._index_of(rows, iso_weekday, at)
         if found is None:
-            return False
+            return None
+        removed = rows[found]
         del rows[found]
-        return True
+        # 지운 행을 되읽어 준다 — 실물의 `RETURNING` 자리다. 창구가 이력의 `before_c` 를
+        # 여기서만 얻으므로, 대역이 값을 안 내면 그 계약이 대역 밑에서 사라진다.
+        return removed.model_copy()
 
     def _visible(self, store_id: UUID, zone_id: UUID) -> bool:
         return self.zones.find(store_id=store_id, zone_id=zone_id) is not None
@@ -210,6 +213,27 @@ class RecordingUnitOfWork:
         else:
             self.committed += 1
         # 예외를 삼키지 않는다 — None 반환(실물과 같다).
+
+
+class LateEditedScheduleRepository(FakeZoneScheduleRepository):
+    """지우는 슬롯이 **존 락을 잡는 순간** 남의 저장이 이미 끝나 있는 세상.
+
+    존 락은 `UnitOfWork` 가 아니라 쓰기 슬롯의 첫 단계가 잡는다(어댑터 `_lock_zone`). 그래서
+    락 앞에서 읽은 값은 이 순간 이미 낡았을 수 있다 — 지우기가 요청의 첫 편집이면 그 사이에
+    남의 저장이 통째로 들어온다. 이 대역은 그 사이를 `delete` 진입 시점에 값을 갈아 끼워
+    세운다: 락 앞 읽기로 `before_c` 를 정하는 코드는 여기서 **없어진 값**을 이력에 싣는다.
+    """
+
+    def __init__(self, zones: FakeZoneRepository, *, late_setpoint_c: int) -> None:
+        super().__init__(zones)
+        self.late_setpoint_c = late_setpoint_c
+
+    def delete(self, *, store_id: UUID, zone_id: UUID, iso_weekday: int, at: time) -> Optional[ZoneSchedule]:
+        rows = self.schedules.get(zone_id, [])
+        found = self._index_of(rows, iso_weekday, at)
+        if found is not None:
+            rows[found] = rows[found].model_copy(update={"setpoint_c": self.late_setpoint_c})
+        return super().delete(store_id=store_id, zone_id=zone_id, iso_weekday=iso_weekday, at=at)
 
 
 class ExplodingChangeRepository(FakeZoneScheduleChangeRepository):
@@ -709,6 +733,34 @@ def test_끄기로_바꾼_것과_지운_것이_안_섞인다(world, store_id):
         ((MON, OPEN), (MON, OPEN), ScheduleChangeKind.UPDATED, 23, None),
         ((MON, CLOSE), None, ScheduleChangeKind.DELETED, 24, None),
     ]
+
+
+def test_지우는_편집의_이력은_락_안에서_지워진_값을_싣는다(world, store_id):
+    """**이력의 `before_c` 는 지우는 문장이 되읽어 준 값이다** — 락 앞에서 읽어 둔 값이 아니다.
+
+    지우기가 요청의 첫 편집이면 그 앞의 어떤 읽기도 존 락 앞이다(락은 쓰기 슬롯이 잡는다).
+    그 값을 이력에 실으면 추적 화면이 *"23℃ 이던 것을 지웠다"* 로 거짓을 말한다 — 실제로
+    지워진 것은 운영자가 방금 저장한 27℃ 다.
+
+    되돌리면(이력의 값을 미리 읽은 목록에서 가져오면) 23 이 실려 이 단언이 빨개진다.
+    """
+    schedules = LateEditedScheduleRepository(world["zone_repo"], late_setpoint_c=27)
+    changes = FakeZoneScheduleChangeRepository()
+    unit_of_work = RecordingUnitOfWork(schedules)
+    save = SaveZoneScheduleUsecase(
+        world["zone_repo"],
+        schedules,
+        ZoneScheduleWriteService(schedules, changes, unit_of_work),
+        unit_of_work,
+        clock=lambda: NOW,
+    )
+    zone_id = world["zone_id"]
+    save.execute(admin=ADMIN, store_id=store_id, zone_id=zone_id, ops=[_create(MON, CLOSE, 23)])
+
+    save.execute(admin=ADMIN, store_id=store_id, zone_id=zone_id, ops=[_delete(MON, CLOSE)])
+
+    removal = [change for change in changes.changes if change.kind is ScheduleChangeKind.DELETED]
+    assert [change.before_c for change in removal] == [27], "락 앞에서 읽은 옛 값이 이력에 실렸다"
 
 
 def test_이력_순서가_편집_순서다(world, store_id):

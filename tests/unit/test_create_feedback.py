@@ -165,14 +165,16 @@ class FakeZoneScheduleRepository:
         self.writes.append(("update", (iso_weekday, at)))
         return stored.model_copy()
 
-    def delete(self, *, store_id: UUID, zone_id: UUID, iso_weekday: int, at: time) -> bool:
+    def delete(self, *, store_id: UUID, zone_id: UUID, iso_weekday: int, at: time) -> ZoneSchedule | None:
         if self.vanished:
-            return False
-        if self._at(iso_weekday, at) is None:
-            return False
+            return None
+        removed = self._at(iso_weekday, at)
+        if removed is None:
+            return None
         del self.schedules[self._index(iso_weekday, at)]
         self.writes.append(("delete", (iso_weekday, at)))
-        return True
+        # 지운 행을 되읽어 준다 — 실물의 `RETURNING` 자리다.
+        return removed.model_copy()
 
     def _at(self, iso_weekday: int, at: time) -> ZoneSchedule | None:
         index = self._index(iso_weekday, at)
@@ -275,6 +277,45 @@ class RewindingUnitOfWork:
 
     def defer_constraints(self) -> None:  # pragma: no cover - 이 경로가 안 부른다
         raise AssertionError("피드백 접수는 무결성 검사를 미루지 않는다")
+
+
+class LockObservingScheduleRepository(FakeZoneScheduleRepository):
+    """**존 락을 잡는 순간**을 대역에 드러낸다 — 그 순간에 남의 저장이 이미 끝나 있는 세상.
+
+    실물에서 존 락을 잡는 것은 `UnitOfWork` 가 아니라 쓰기 슬롯의 첫 단계다(어댑터
+    `_lock_zone`). 그러므로 "락 뒤" 는 `with` 안이 아니라 **콜백 안**이고, 그 앞은 경계
+    안이어도 전부 락 밖이다. `on_lock` 이 그 경계를 대역에서 세우는 손잡이다 — 락을 잡기
+    직전에 세상이 한 번 바뀐다(운영자가 저장했거나, 다른 손님의 누름이 커밋됐거나).
+
+    락 밖에서 재는 판정은 이 대역 위에서 **바뀌기 전 세상**을 보고 답한다.
+    """
+
+    def __init__(self, schedules=None, *, on_lock=None):
+        super().__init__(schedules)
+        self.on_lock = on_lock
+
+    def update(self, *, store_id: UUID, zone_id: UUID, iso_weekday: int, at: time, mutate):
+        if self.on_lock is not None:
+            self.on_lock()
+        return super().update(
+            store_id=store_id, zone_id=zone_id, iso_weekday=iso_weekday, at=at, mutate=mutate
+        )
+
+
+class OrderRecordingChangeRepository(FakeZoneScheduleChangeRepository):
+    """이력 슬롯이 **언제** 불렸는지를 공유 목록에 적는다 — 이 판의 문장이 곧 차례다."""
+
+    def __init__(self, events: list[str], latest: list[ZoneScheduleChange] | None = None):
+        super().__init__(latest)
+        self.events = events
+
+    def find_latest_group(self, *, zone_id: UUID) -> list[ZoneScheduleChange]:
+        self.events.append("쿨다운 판정")
+        return super().find_latest_group(zone_id=zone_id)
+
+    def record(self, *, changes: list[ZoneScheduleChange]) -> list[ZoneScheduleChange]:
+        self.events.append("이력 저장")
+        return super().record(changes=changes)
 
 
 class ExplodingChangeRepository(FakeZoneScheduleChangeRepository):
@@ -723,12 +764,17 @@ def test_the_hard_limit_refuses_before_anything_is_written(feedback_type, edge_c
     assert repository.recorded is None
     assert schedules.writes == []
     assert changes.recorded == []
-    # 경계를 아예 안 열었다 — 거절이 쓰기 앞이라는 뜻이다.
-    assert uow.entered == 0
+    # 경계는 열렸다 — 이 판정은 존 락 뒤라야 뜻이 서고, 락은 조정 슬롯이 잡는다. 남는 것이
+    # 없다는 보장을 지는 것은 순서가 아니라 **되감기**다.
+    assert (uow.entered, uow.committed, uow.rolled_back) == (1, 0, 1)
 
 
-def test_a_second_press_within_the_cooldown_is_refused_before_anything_is_written():
-    """연타는 429 다 — 에어컨이 반응하기도 전에 여러 칸이 조정되는 것을 막는다."""
+def test_a_second_press_within_the_cooldown_is_refused_and_nothing_remains():
+    """연타는 429 다 — 에어컨이 반응하기도 전에 여러 칸이 조정되는 것을 막는다.
+
+    거절이 트랜잭션 **안**에서 나므로 `comfort_feedback` 한 행이 들어갔다가 되감긴다. 밖에서
+    아무것도 안 남는다는 계약은 그대로이고, 그 보장을 지는 자리만 순서에서 되감기로 옮겼다.
+    """
     repository = FakeFeedbackRepository()
     schedules = FakeZoneScheduleRepository(_weekday_schedules())
     changes = FakeZoneScheduleChangeRepository([_change(READ_AT - timedelta(seconds=60))])
@@ -742,7 +788,7 @@ def test_a_second_press_within_the_cooldown_is_refused_before_anything_is_writte
     assert exc_info.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_COOLDOWN
     assert repository.recorded is None
     assert schedules.writes == []
-    assert uow.entered == 0
+    assert (uow.entered, uow.committed, uow.rolled_back) == (1, 0, 1)
 
 
 def test_a_press_after_the_cooldown_moves_again():
@@ -755,6 +801,114 @@ def test_a_press_after_the_cooldown_moves_again():
     )
 
     assert result.schedule.outcome == "APPLIED"
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# 판정이 존 락 안이다 — 락 앞에서 읽은 값 위에 서지 않는다
+# ────────────────────────────────────────────────────────────────────────────
+
+
+def _operator_edit(schedules: FakeZoneScheduleRepository, *, at: time, setpoint_c: int | None):
+    """존 락을 잡는 순간 이미 끝나 있는 운영자 저장 — 대역의 손잡이 하나."""
+
+    def edit() -> None:
+        for index, schedule in enumerate(schedules.schedules):
+            if (schedule.iso_weekday, schedule.at) == (TODAY, at):
+                schedules.schedules[index] = schedule.model_copy(update={"setpoint_c": setpoint_c})
+                return
+        raise AssertionError("고칠 전환점이 없다 — 세상이 시험이 세운 모양과 다르다")
+
+    return edit
+
+
+def test_조정은_락이_잡은_값에서_한_걸음이다():
+    """**±1℃ 는 락 안의 진짜 값 기준이다** — 밖에서 계산한 절대값이 아니다.
+
+    손님이 23 을 읽고 누르는 사이에 운영자가 27 로 고쳤다. 절대값(22)을 대입하면 그 27 이
+    조용히 사라지고, 이력만 27 → 22 라는 −5℃ 걸음을 싣는다(`before_c` 는 락이 낚아챈 진짜
+    값이라 정직하다). 그러면 *"반대로 누르면 원위치"* 라는 ±1℃ 대칭이 깨지고, 일일 상한을
+    뺀 근거의 한 축이 함께 무너진다(`feedback_adjust_service` 모듈 docstring).
+    """
+    schedules = LockObservingScheduleRepository(_weekday_schedules())
+    schedules.on_lock = _operator_edit(schedules, at=OPEN_AT, setpoint_c=27)
+    changes = FakeZoneScheduleChangeRepository()
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules, changes).execute(
+        session(), FeedbackType.TOO_HOT, ZONE_ID
+    )
+
+    moved = {(s.iso_weekday, s.at): s.setpoint_c for s in schedules.schedules}
+    assert moved[(TODAY, OPEN_AT)] == 26, "락 앞에서 계산한 절대값이 락 안의 진짜 값을 덮었다"
+    (recorded,) = changes.recorded
+    assert (recorded.before_c, recorded.after_c) == (27, 26)
+    # 응답도 저장된 값을 말한다 — 계산한 값을 실으면 화면과 표가 갈린다.
+    assert result.schedule.setpoint_c == 26
+
+
+def test_락_안의_값이_꺼져_있으면_조정하지_않고_접는다():
+    """고를 때는 켜져 있었는데 락을 잡아 보니 꺼져 있다 — 조정할 값이 없다.
+
+    그대로 밀면 `None` 에 ±1℃ 를 하려다 터지거나, 밖에서 계산한 값이 *"안 켜는 시간대"* 에
+    온도를 세운다. 409 로 접고 아무것도 안 남긴다 — 운영자가 되켜면 같은 요청이 그대로
+    성공하므로 값이 잘못된 것(400)이 아니다.
+    """
+    repository = FakeFeedbackRepository()
+    schedules = LockObservingScheduleRepository(_weekday_schedules())
+    schedules.on_lock = _operator_edit(schedules, at=OPEN_AT, setpoint_c=None)
+    changes = FakeZoneScheduleChangeRepository()
+    uow = RewindingUnitOfWork(repository, schedules)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase(repository, _known_zone(), schedules, changes, uow).execute(
+            session(), FeedbackType.TOO_HOT, ZONE_ID
+        )
+
+    assert exc_info.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED
+    assert repository.recorded is None
+    assert schedules.writes == []
+    assert changes.recorded == []
+
+
+def test_쿨다운은_락을_잡은_뒤에_잰다():
+    """**연타를 막는 자리가 락 뒤다.** 락 앞에서 재면 거의 동시에 누른 둘이 다 통과한다.
+
+    같은 존에 손님 둘이 거의 동시에 누르면, 락 앞 판정은 **둘 다** 빈 이력을 읽고 지나간다 —
+    락은 쓰기만 줄 세우므로 뒤엣것도 저장되어 10분 안에 ±2℃ 가 먹는다. 이 대역은 그 사이를
+    세운다: 락을 잡는 순간 앞 손님의 조정이 이미 커밋돼 있다.
+    """
+    repository = FakeFeedbackRepository()
+    schedules = LockObservingScheduleRepository(_weekday_schedules())
+    changes = FakeZoneScheduleChangeRepository()
+    # 락을 잡는 순간, 앞 손님의 조정이 방금 커밋됐다.
+    schedules.on_lock = lambda: changes.latest.append(_change(READ_AT - timedelta(seconds=60)))
+    uow = RewindingUnitOfWork(repository, schedules)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase(repository, _known_zone(), schedules, changes, uow).execute(
+            session(), FeedbackType.TOO_HOT, ZONE_ID
+        )
+
+    assert exc_info.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_COOLDOWN
+    assert repository.recorded is None, "연타가 원장에 남았다"
+    assert schedules.writes == [], "연타가 시간표를 조정했다"
+    assert changes.recorded == []
+
+
+def test_쿨다운_판정이_존_락_뒤에_온다():
+    """차례를 그대로 못박는다 — 값이 같아 초록인 경로에서도 자리가 지켜지게.
+
+    락(쓰기 슬롯의 첫 단계) → 쿨다운 판정 → 이력 저장. 판정을 `with` 앞으로 도로 빼면 이
+    목록의 첫 두 항목이 뒤집힌다.
+    """
+    events: list[str] = []
+    schedules = LockObservingScheduleRepository(_weekday_schedules(), on_lock=lambda: events.append("존 락"))
+    changes = OrderRecordingChangeRepository(events)
+
+    usecase(FakeFeedbackRepository(), _known_zone(), schedules, changes).execute(
+        session(), FeedbackType.TOO_HOT, ZONE_ID
+    )
+
+    assert events == ["존 락", "쿨다운 판정", "이력 저장"]
 
 
 def test_pause_automation_does_not_touch_the_schedule():

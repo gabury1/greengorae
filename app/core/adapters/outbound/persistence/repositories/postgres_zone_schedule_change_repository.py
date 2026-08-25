@@ -81,14 +81,15 @@ class PostgresZoneScheduleChangeRepository(ZoneScheduleChangeRepository):
     ## 그 구분의 예외가 둘이다 — 조회 슬롯 둘 다 `read_tx()` 로 연다
 
     `find_by_group` · `find_latest_group` 은 **주변 `UnitOfWork` 세션이 있으면 빌려 쓴다.**
-    없으면 자기 세션을 여니, 경계 **밖**에서 부르는 호출자(`ExpandFeedbackUsecase` 와
-    `CreateFeedbackUsecase` 의 쿨다운 재료)의 동작은 한 톨도 안 바뀐다.
+    없으면 자기 세션을 여니, 경계 밖에서 부르는 호출자의 동작은 한 톨도 안 바뀐다.
 
     예외의 근거는 **고칠 셈으로 읽는 자리**가 이 슬롯들의 호출자 중에 있다는 것이다.
-    확장(`ExpandFeedbackUsecase`)은 존 락을 잡은 뒤 `find_latest_group` 으로
-    *"이게 아직 마지막 묶음인가"* 를 다시 묻고 `find_by_group` 이 준 묶음을 그대로 되짚어
-    시간표에 되쓴다 — 그 두 읽기가 락 밖이면 락은 쓰기만 줄 세우고 판정 재료는 낡은 채라,
-    깨어난 확장이 그 사이에 저장된 남의 저장을 못 본 채 옛 묶음에 새 행을 얹는다.
+    `find_latest_group` 을 오늘 그렇게 부르는 곳이 둘이다 — 확장(`ExpandFeedbackUsecase`)은
+    존 락을 잡은 뒤 *"이게 아직 마지막 묶음인가"* 를 다시 묻고, 피드백 접수
+    (`CreateFeedbackUsecase`)는 같은 락 뒤에서 이 묶음의 시각으로 연속 입력 제한을 잰다.
+    둘 다 저장소 쓰기 슬롯의 콜백 안이라(락을 잡는 것이 그 슬롯의 첫 단계다) 이 읽기가 그
+    트랜잭션의 세션을 빌려야 락 뒤의 세상을 본다 — 자기 세션을 열면 락은 쓰기만 줄 세우고
+    판정 재료는 낡은 채라, 옛 묶음에 새 행을 얹거나 연타를 그대로 통과시킨다.
 
     NOTE **`record` 의 반환값 규약은 그대로다.** 한 트랜잭션 안에서 *"방금 남긴
     행"* 을 다시 읽을 일이 생겨도 그 값은 `record` 가 돌려준다 — 그래서 이 슬롯이

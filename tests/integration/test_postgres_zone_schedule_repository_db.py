@@ -389,20 +389,26 @@ def test_a_callback_that_breaks_the_value_rule_stops_before_the_update(engine):
 
 
 def test_delete_removes_only_that_coordinate(engine):
-    """지운 것은 그 한 점뿐이다 — 형제 전환점은 남는다."""
+    """지운 것은 그 한 점뿐이다 — 형제 전환점은 남는다.
+
+    지운 행을 **그 문장이 되읽어 준다**(`RETURNING`) — 창구는 그 값을 이력의 `before_c` 로
+    싣는다. 실 DB 로 재는 자리다: 되읽기가 지우기와 같은 문장이라야 그 사이에 창이 없다.
+    """
     repo = _repo(engine)
     _seed_switches(repo, _schedule(1, time(7, 0), 23), _schedule(1, time(14, 30), None))
 
-    assert repo.delete(store_id=STORE_ID, zone_id=ZONE_ID, iso_weekday=1, at=time(7, 0)) is True
+    removed = repo.delete(store_id=STORE_ID, zone_id=ZONE_ID, iso_weekday=1, at=time(7, 0))
+
+    assert (removed.iso_weekday, removed.at, removed.setpoint_c) == (1, time(7, 0), 23)
     assert _rows(engine, ZONE_ID) == [(1, time(14, 30), None)]
 
 
-def test_deleting_a_missing_coordinate_is_false(engine):
-    """없는 좌표는 `False` 다 — 부재는 부재이고 예외로 올리지 않는다."""
+def test_deleting_a_missing_coordinate_is_none(engine):
+    """없는 좌표는 `None` 이다 — 부재는 부재이고 예외로 올리지 않는다."""
     repo = _repo(engine)
     _seed_switches(repo, _schedule(1, time(7, 0), 23))
 
-    assert repo.delete(store_id=STORE_ID, zone_id=ZONE_ID, iso_weekday=1, at=time(9, 0)) is False
+    assert repo.delete(store_id=STORE_ID, zone_id=ZONE_ID, iso_weekday=1, at=time(9, 0)) is None
     assert _rows(engine, ZONE_ID) == [(1, time(7, 0), 23)]
 
 
@@ -486,7 +492,7 @@ def test_update_on_a_foreign_zone_changes_nothing(engine):
 
 
 def test_delete_on_a_foreign_zone_removes_nothing(engine):
-    """남의 매장 존의 전환점은 **못 지운다** — 좌표가 실재해도 `False` 다."""
+    """남의 매장 존의 전환점은 **못 지운다** — 좌표가 실재해도 `None` 이다."""
     repo = _repo(engine)
     repo.create(
         store_id=OTHER_STORE_ID,
@@ -494,7 +500,7 @@ def test_delete_on_a_foreign_zone_removes_nothing(engine):
         schedule=_schedule(1, time(7, 0), 23, zone_id=FOREIGN_ZONE_ID),
     )
 
-    assert repo.delete(store_id=STORE_ID, zone_id=FOREIGN_ZONE_ID, iso_weekday=1, at=time(7, 0)) is False
+    assert repo.delete(store_id=STORE_ID, zone_id=FOREIGN_ZONE_ID, iso_weekday=1, at=time(7, 0)) is None
     assert _rows(engine, FOREIGN_ZONE_ID) == [(1, time(7, 0), 23)]
 
 

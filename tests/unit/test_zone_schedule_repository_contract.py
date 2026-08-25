@@ -111,13 +111,6 @@ class _RowResult(_Result):
         return [self.row]
 
 
-class _RowCountResult(_Result):
-    """DELETE 가 몇 행을 지웠는지만 내는 결과 — `delete` 의 반환이 이 숫자에서 나온다."""
-
-    def __init__(self, rowcount: int) -> None:
-        self.rowcount = rowcount
-
-
 class _RecordingSession:
     """실행하지 않고 받아 적기만 하는 세션 — 문장 문자열과 컴파일 결과를 함께 남긴다.
 
@@ -167,7 +160,7 @@ class _ScriptedSession(_RecordingSession):
     locked_row: dict | None = None
     taken = False
     read_back: dict = _READ_BACK
-    deleted_rows = 0
+    deleted_row: dict | None = None
 
     def _result_for(self, sql: str) -> _Result:
         # (0) 존 락 — 경계 술어와 함께 걸린다.
@@ -180,7 +173,8 @@ class _ScriptedSession(_RecordingSession):
         if sql.startswith("SELECT zone_schedules.") and "FOR UPDATE" in sql:
             return _RowResult(self.locked_row) if self.locked_row is not None else _Result()
         if sql.startswith("DELETE"):
-            return _RowCountResult(self.deleted_rows)
+            # 지우는 문장도 `RETURNING` 으로 되읽는다 — 그 행이 이력의 `before_c` 다.
+            return _RowResult(self.deleted_row) if self.deleted_row is not None else _Result()
         if "RETURNING" in sql:
             return _RowResult(self.read_back)
         return _Result()
@@ -408,9 +402,9 @@ class TestAbsenceIsAValueNotAnException:
         repo, _ = _repo()
         assert _call_update(repo) is None
 
-    def test_delete_returns_false_when_the_zone_is_absent(self):
+    def test_delete_returns_none_when_the_zone_is_absent(self):
         repo, _ = _repo()
-        assert _call_delete(repo) is False
+        assert _call_delete(repo) is None
 
     def test_update_returns_none_when_the_coordinate_is_absent(self):
         """존은 있는데 그 좌표가 없다 — 부재는 부재이고, 여기서 세우지 않는다."""
@@ -424,14 +418,16 @@ class TestAbsenceIsAValueNotAnException:
         assert len(factory.statements) == 2, f"락 둘 뒤에 문장이 더 나갔다 — {factory.statements}"
         assert not any(s.startswith("UPDATE") for s in factory.statements)
 
-    def test_delete_returns_false_when_nothing_was_removed(self):
-        """존은 있는데 그 좌표가 없다 — `False` 다. 존 부재와 안 가른다(부재는 부재다)."""
-        repo, _ = _repo_with_zone(deleted_rows=0)
-        assert _call_delete(repo) is False
+    def test_delete_returns_none_when_nothing_was_removed(self):
+        """존은 있는데 그 좌표가 없다 — `None` 이다. 존 부재와 안 가른다(부재는 부재다)."""
+        repo, _ = _repo_with_zone(deleted_row=None)
+        assert _call_delete(repo) is None
 
-    def test_delete_returns_true_when_the_row_was_removed(self):
-        repo, _ = _repo_with_zone(deleted_rows=1)
-        assert _call_delete(repo) is True
+    def test_delete_returns_the_removed_switch(self):
+        """지운 값을 이 슬롯이 낸다 — 그 값이 이력의 `before_c` 이고, 밖에서 미리 읽으면
+        그 읽기가 존 락 앞이라 지운 값과 갈릴 수 있다."""
+        repo, _ = _repo_with_zone(deleted_row=_row(MONDAY, AT, 23))
+        assert _call_delete(repo) == _schedule(MONDAY, AT, 23)
 
 
 class TestEveryWriteStartsWithTheZoneLock:
@@ -479,7 +475,7 @@ class TestEveryWriteStartsWithTheZoneLock:
     @pytest.mark.parametrize("slot,call", _WRITE_SLOTS, ids=[n for n, _ in _WRITE_SLOTS])
     def test_each_write_is_one_session(self, slot, call):
         """락과 자기 문장이 **한 세션**이다 — 갈리면 락이 자기 쓰기를 안 지킨다."""
-        repo, factory = _repo_with_zone(locked_row=_row(MONDAY, AT, 23), deleted_rows=1)
+        repo, factory = _repo_with_zone(locked_row=_row(MONDAY, AT, 23), deleted_row=_row(MONDAY, AT, 23))
         call(repo)
         assert len(factory.opened) == 1, f"{slot}: 세션을 둘 이상 열었다 — 원자성이 깨진다"
 
@@ -490,7 +486,7 @@ class TestEveryWriteStartsWithTheZoneLock:
         어느 헬퍼를 쓰는지가 곧 그 메서드의 읽기/쓰기 구분이라(어댑터 클래스 docstring),
         커밋 여부가 그 구분의 관측 가능한 표면이다.
         """
-        repo, factory = _repo_with_zone(locked_row=_row(MONDAY, AT, 23), deleted_rows=1)
+        repo, factory = _repo_with_zone(locked_row=_row(MONDAY, AT, 23), deleted_row=_row(MONDAY, AT, 23))
         call(repo)
         assert factory.opened[0].commits == 1, f"{slot}: 커밋이 없다 — `write_tx()` 밖에서 썼다"
 
@@ -636,7 +632,7 @@ class TestEmittedStatementsMatchTheContract:
 
     def test_delete_narrows_to_the_coordinate(self):
         """존 축 하나로 지우면 그 존의 시간표가 통째로 사라진다 — 좌표 셋이 다 술어에 있어야 한다."""
-        repo, factory = _repo_with_zone(deleted_rows=1)
+        repo, factory = _repo_with_zone(deleted_row=_row(MONDAY, AT, 23))
         _call_delete(repo)
         assert len(factory.statements) == 2, f"문장이 둘이 아니다 — {factory.statements}"
         removal = factory.statements[1]
@@ -646,9 +642,24 @@ class TestEmittedStatementsMatchTheContract:
         assert "zone_schedules.at = " in removal
         assert set(factory.compiled[1].params.values()) == {ZONE_ID, MONDAY, AT}
 
+    def test_delete_reads_the_removed_row_back_in_the_same_statement(self):
+        """**지운 값을 되읽는 문장이 지우는 문장 그 자체다.**
+
+        따로 SELECT 하면 그 읽기가 존 락 앞일 수 있고(지우기가 요청의 첫 편집인 경우), 읽은
+        값과 지운 값이 갈려 이력이 존재한 적 없는 값을 *"이 값이던 것을 지웠다"* 로 싣는다.
+        `RETURNING` 이 빠지면 부르는 쪽이 다시 그 미리 읽기로 돌아간다.
+        """
+        repo, factory = _repo_with_zone(deleted_row=_row(MONDAY, AT, 23))
+        _call_delete(repo)
+        assert len(factory.statements) == 2, f"삭제 앞뒤로 문장이 늘었다 — {factory.statements}"
+        assert "RETURNING" in factory.statements[1]
+        assert not any(s.startswith("SELECT zone_schedules") for s in factory.statements), (
+            "지운 값을 별도 SELECT 로 읽었다 — 그 읽기는 락 앞일 수 있다"
+        )
+
     def test_delete_is_a_hard_delete(self):
         """소프트 삭제가 아니다(D5 와 갈리는 자리) — 되돌릴 값은 이력이 든다."""
-        repo, factory = _repo_with_zone(deleted_rows=1)
+        repo, factory = _repo_with_zone(deleted_row=_row(MONDAY, AT, 23))
         _call_delete(repo)
         assert not any(s.startswith("UPDATE") for s in factory.statements), (
             "DELETE 자리에 UPDATE 가 나갔다 — 딱지를 붙이는 삭제로 바뀌었다"
