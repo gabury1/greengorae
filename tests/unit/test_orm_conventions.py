@@ -1359,17 +1359,17 @@ def _find_by_call_violations(paths: list[Path], metadata: MetaData) -> tuple[lis
 # 대장의 PK(`mac_address`)는 이 슬롯이 아니라 `find` 가 진다 — 허브·노드에서 MAC 이
 # `find_by` 자리인 것은 거기 PK 가 uuid 라서고, 여기서는 MAC 이 곧 PK 다.
 #
-# **2026-08-13 — 호출부가 둘 늘었다(정의는 그대로).** 대장 수정 창구
-# (`UpdateDeviceUsecase`)가 둘을 처음 부른다. 근거:
+# **대장 갈래가 부르는 자리 둘.** 근거:
 #   · `device_repository.find_by(serial_no=)` — 바로 위 문단의 `uq_devices_serial_no`.
-#     소비자가 **둘**이다(수정 창구의 `_ensure_serial_no_free`, 등록 서비스의 선검증).
-#     둘 다 미기재(`None`)는 아예 안 넘긴다(그 문단의 단서) — 안 그러면 NULL 을 서로 다르게
-#     보는 UNIQUE 를 상대로 "안 적은 것끼리 충돌한다" 는 답이 나온다.
+#     소비자는 `DeviceRegistrationService.ensure_serial_no_free` **한 자리**다 — 등록도
+#     수정도 그 슬롯을 지나므로 같은 값에 두 창구가 같은 코드·같은 안내를 낸다. 미기재
+#     (`None`)는 아예 안 넘긴다(그 문단의 단서) — 안 그러면 NULL 을 서로 다르게 보는
+#     UNIQUE 를 상대로 "안 적은 것끼리 충돌한다" 는 답이 나온다.
 #   · `node_repository.find_by(mac_address=)` — `uq_nodes_mac_address`(조건 없는 전면
 #     UNIQUE). 용도 전환이 대장 줄의 짝인 배치 줄 **한 개**를 찾는 자리라 단건 보장이
 #     그대로 필요하다.
 _EXPECTED_FIND_BY_DEFS = 5
-_EXPECTED_FIND_BY_CALLS = 10
+_EXPECTED_FIND_BY_CALLS = 9
 
 
 def test_find_by_slot_keys_match_a_full_unique_constraint() -> None:

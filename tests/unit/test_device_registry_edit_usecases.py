@@ -43,6 +43,7 @@ from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.device import Device
 from app.core.domain.models.device.enums.device_type import DeviceType
 from app.core.domain.models.device.values.mac_address import MacAddress
+from app.core.domain.services.device.device_registration_service import DeviceRegistrationService
 from app.core.ports.contracts.device import DevicePlacementView
 
 ADMIN = DashboardSession(member_id="admin-77", email="a@example.com", is_platform_admin=True)
@@ -143,6 +144,8 @@ def _update(
         ExplodingNodeRepository(),
         FakeDeviceQueries(placement),
         ExplodingUnitOfWork(),
+        # `serial_no` 충돌 판정은 이 창구가 안 진다 — 등록 창구와 같은 서비스에 넘긴다.
+        DeviceRegistrationService(repository),
         clock=lambda: LATER,
     )
 
@@ -286,7 +289,12 @@ def test_전환_감사는_수정_감사와_다른_이벤트다(caplog):
 
     with caplog.at_level("INFO"):
         result = UpdateDeviceUsecase(
-            repository, nodes, FakeDeviceQueries(), unit_of_work, clock=lambda: LATER
+            repository,
+            nodes,
+            FakeDeviceQueries(),
+            unit_of_work,
+            DeviceRegistrationService(repository),
+            clock=lambda: LATER,
         ).execute(admin=ADMIN, mac_address=MAC, device_type=DeviceType.IR_NODE)
 
     assert audit_records(caplog, "device_updated") == [], "전환이 수정 감사로 뭉뚱그려졌다"

@@ -647,7 +647,11 @@ def build_app_container(settings: Settings) -> AppContainer:
         # 수정만 `node_repo`·`unit_of_work` 를 함께 받는다 — 용도 전환이 `devices` 와
         # `nodes` 를 한 트랜잭션에서 바꾸고, 그 경계에서 복합 FK 검사를 커밋 시점으로
         # 미뤄야 하기 때문이다(설계 제약 C6). 나머지 셋은 대장 한 줄만 만진다.
-        update_device_usecase=UpdateDeviceUsecase(device_repo, node_repo, device_queries, unit_of_work),
+        # `device_registration` 은 등록 창구와 같은 것을 받는다 — `serial_no` 충돌 판정이
+        # 그 서비스 한 자리에 있어 두 창구가 같은 답을 낸다.
+        update_device_usecase=UpdateDeviceUsecase(
+            device_repo, node_repo, device_queries, unit_of_work, device_registration
+        ),
         delete_device_usecase=DeleteDeviceUsecase(device_repo, device_queries),
         retire_device_usecase=RetireDeviceUsecase(device_repo, device_queries),
         # 되살림은 조회 포트를 안 받는다 — 막을 것이 없어 배치를 물을 이유가 없다.

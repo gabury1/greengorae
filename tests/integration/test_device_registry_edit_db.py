@@ -42,6 +42,7 @@ from app.core.application.device.device.update_device_usecase import UpdateDevic
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.enums.device_type import DeviceType
 from app.core.domain.models.device.values.mac_address import MacAddress
+from app.core.domain.services.device.device_registration_service import DeviceRegistrationService
 
 from tests.integration.conftest import DB_URL, make_integration_engine, seed_devices
 
@@ -142,11 +143,14 @@ def _cleanup(engine) -> None:
 
 def _update_usecase(engine) -> UpdateDeviceUsecase:
     factory = sessionmaker(engine)
+    device_repository = PostgresDeviceRepository(factory)
     return UpdateDeviceUsecase(
-        PostgresDeviceRepository(factory),
+        device_repository,
         PostgresNodeRepository(factory),
         PostgresDeviceQueries(factory),
         SqlAlchemyUnitOfWork(factory),
+        # `serial_no` 충돌 판정은 등록 창구와 같은 서비스가 진다.
+        DeviceRegistrationService(device_repository),
     )
 
 
