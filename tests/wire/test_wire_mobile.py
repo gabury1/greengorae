@@ -1,23 +1,30 @@
-"""mobile_router 8개 엔드포인트의 wire 스냅샷.
+"""mobile_router 9개 엔드포인트의 wire 스냅샷.
 
-mobile은 8개 전부 `response_model=SuccessResponse[...]`가 선언돼 있지만, 라우터가
+mobile은 9개 전부 `response_model=SuccessResponse[...]`가 선언돼 있지만, 라우터가
 success()로 JSONResponse를 직접 돌려주므로 그 스키마는 런타임에 돌지 않는다.
 그래서 /home과 /recent-events처럼 유스케이스가 **dict를 그대로 흘려보내는** 엔드포인트는
 DTO(MobileHomeResponse 등)가 아니라 dict의 키 순서가 그대로 wire에 나간다.
 
+그 사실이 /zones 의 스냅샷을 특별하게 만든다 — `response_model` 이 필터가 아니므로
+`protocol` 이 빠지는 것을 증명하는 것은 타입 선언이 아니라 이 바이트뿐이다.
+
 NOTE 2026-08-24 9 → 8: 되돌리기(`POST /mobile/schedule-changes/{group_id}/revert`)를
     제품에서 뺐다. 스냅샷 파일(`mobile_revert_schedule_change.json`)도 함께 지웠다.
+NOTE 2026-08-25 8 → 9: 존 목록(`GET /mobile/zones`)을 냈다. 앱이 `zone_id` 를 얻는
+    유일한 길이다(TG-265 1C-M, 슬라이스 S1).
 """
 
 from __future__ import annotations
 
 from datetime import time
+from decimal import Decimal
 from uuid import UUID
 
 from app.common.dependencies import (
     get_create_feedback_usecase,
     get_expand_feedback_usecase,
     get_mobile_home_usecase,
+    get_mobile_list_zones_usecase,
     get_recent_events_usecase,
     get_mobile_settings_usecase,
     get_set_zone_operation_mode_usecase,
@@ -37,11 +44,20 @@ from app.core.application.store.settings.update_store_business_hours_usecase imp
 from app.core.application.store.settings.update_store_temperature_range_usecase import (
     TemperatureRangeUpdateResult,
 )
+from app.core.application.zone.result.zone_detail_result import ZoneResult
 from app.core.application.zone.schedule.expand_feedback_usecase import FeedbackExpandResult
 from app.core.application.zone.result.zone_schedule_result import ZoneScheduleEntryResult
 from app.core.application.zone.mode.set_zone_operation_mode_usecase import ZoneOperationModeResult
+from app.core.application.zone.zone.list_zones_usecase import (
+    ZoneListItemResult,
+    ZoneListResult,
+    ZoneModeBadgeResult,
+)
+from app.core.application.device.result.aircon_detail_result import AirconDetailResult
 from app.core.domain.models.control.values.temperature_range import TemperatureRange
+from app.core.domain.models.device.enums.aircon_status import AirconStatus
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
+from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.ports.contracts.command import Command
 from app.core.ports.contracts.store import RecentEventSourceView, StoreSettingsView
 
@@ -52,6 +68,7 @@ from tests.wire.conftest import (
     DT2_ISO,
     DT_ISO,
     STORE_ID,
+    STORE_UUID,
     ZONE_ID,
     ZONE_UUID,
     assert_wire,
@@ -267,6 +284,59 @@ def test_wire_mobile_update_business_hours(wire_app, client):
     )
 
     assert_wire("mobile_update_business_hours", response)
+
+
+# 존 목록은 앱이 `zone_id` 를 얻는 유일한 길이다. 이 스냅샷의 계약은 셋이다:
+# 존 한 줄이 `zone` 봉투 없이 펴져 나가는 것 · 에어컨이 `id`·`name` 둘만 드는 것 ·
+# 그리고 `protocol`(IR 프로토콜 이름)이 **어디에도 없는** 것(D13).
+
+
+def test_wire_mobile_list_zones(wire_app, client):
+    # 유즈케이스는 채널을 모르는 한 벌을 낸다 — `protocol` 이 실린 그것을 그대로 먹여야
+    # 접히는 것이 실제로 접히는지 잰다. 대역이 미리 좁힌 것을 먹이면 아무것도 안 재는
+    # 스냅샷이 된다.
+    usecase = stub(
+        wire_app,
+        get_mobile_list_zones_usecase,
+        ZoneListResult(
+            items=[
+                ZoneListItemResult(
+                    zone=ZoneResult(
+                        id=ZONE_UUID,
+                        store_id=STORE_UUID,
+                        name="라운지",
+                        status=ZoneStatus.ACTIVE,
+                        created_at=DT,
+                        updated_at=DT2,
+                    ),
+                    aircons=[
+                        AirconDetailResult(
+                            id=AIRCON_UUID,
+                            store_id=STORE_UUID,
+                            name="홀 에어컨",
+                            brand="WINIA",
+                            protocol="TCL112AC",
+                            rated_kw=Decimal("2.5"),
+                            install_location="1층 홀",
+                            status=AirconStatus.ACTIVE,
+                            created_at=DT,
+                            updated_at=DT2,
+                        )
+                    ],
+                    operation_mode=ZoneModeBadgeResult(mode=OperationMode.MANUAL, effective_at=DT, until=DT2),
+                )
+            ]
+        ),
+    )
+
+    response = client.get("/api/v1/mobile/zones")
+
+    assert_wire("mobile_list_zones", response)
+    # 스냅샷이 통째로 다시 떠지는 사고에도 이 한 줄은 남는다 — 설치·운영자 관심사가
+    # 점주 앱 계약으로 새는 것을 이름으로 막는다.
+    assert "protocol" not in response.text
+    # 매장 경계는 세션이 진다 — 경로에 매장이 없고, 라우터가 세션의 매장을 접어 넘긴다.
+    assert usecase.calls[0][1]["store_id"] == STORE_UUID
 
 
 # 모드 전환은 존 자원 아래 한 자리다. 이 스냅샷의 계약은 `mode` 가 어휘 글자꼴 그대로

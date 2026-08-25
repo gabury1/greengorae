@@ -1,17 +1,21 @@
 """모바일 앱용 인바운드 HTTP 어댑터.
 
-목적: 그린고래 매장 모바일 앱의 홈/피드백/최근이벤트/설정/존 운영모드/피드백 확장
-  API를 노출한다.
+목적: 그린고래 매장 모바일 앱의 홈/피드백/최근이벤트/설정/존 목록/존 운영모드/피드백
+  확장 API를 노출한다.
 핵심 책임: HTTP 요청 수신 → 세션 인증·파라미터 검증(Query 제약) → 해당 유스케이스
   실행 → 표준 success 봉투로 감싸 반환.
 주요 협력자: app.core.application의 유스케이스와 MobileSession, inbound DTO(요청).
   실제 유스케이스·세션 인스턴스는 app.common.dependencies의 DI 팩토리가 주입.
 
 NOTE **`response_model` 은 명세용이지 필터가 아니다.** `success()` 가 JSONResponse 를 직접
-돌려주므로 FastAPI 의 응답 검증을 타지 않는다 — 유스케이스가 돌려준 것이 **그대로** 나간다.
-그래서 밖으로 내보낼 모양을 좁히는 책임은 여기가 아니라 유스케이스의 Result 에 있다.
-이 파일의 라우트는 전부 그 규율을 따른다 — 여덟 다 유스케이스 Result 를 그대로 `success()` 로
-흘리고, 라우터가 손으로 조립하는 응답 모양이 하나도 없다.
+돌려주므로 FastAPI 의 응답 검증을 타지 않는다 — 응용층이 돌려준 것이 **그대로** 나간다.
+그래서 밖으로 내보낼 모양을 좁히는 책임은 여기가 아니라 응용층의 Result 에 있다. 이 파일의
+라우트는 전부 그 규율을 따른다 — 아홉 다 Result 를 그대로 `success()` 로 흘리고, 라우터가
+필드를 손으로 옮겨 담는 자리가 하나도 없다.
+
+여덟은 유스케이스가 낸 Result 를 곧장 흘리고, 존 목록 하나만 그것을 채널용 Result 로 한 번
+접는다(`MobileZoneListResult.of`). 접는 코드는 그 Result 자신이 가지므로 여기서 하는 일은
+여전히 통과시키는 것뿐이다 — 왜 접는지는 그 타입의 docstring 에 있다.
 """
 
 from typing import Optional
@@ -25,6 +29,7 @@ from app.common.dependencies import (
     get_expand_feedback_usecase,
     get_current_settings_session,
     get_mobile_home_usecase,
+    get_mobile_list_zones_usecase,
     get_recent_events_usecase,
     get_mobile_settings_usecase,
     get_set_zone_operation_mode_usecase,
@@ -55,6 +60,7 @@ from app.core.application.feedback.create_feedback_usecase import FeedbackReceip
 from app.core.application.zone.schedule.expand_feedback_usecase import FeedbackExpandResult
 from app.core.application.insights.get_recent_events_usecase import RecentEventsPageResult
 from app.core.application.zone.mode.set_zone_operation_mode_usecase import ZoneOperationModeResult
+from app.core.application.zone.zone.list_zones_usecase import MobileZoneListResult
 from app.core.application.store.store.get_mobile_home_usecase import MobileHomeResult
 from app.core.application import (
     CreateFeedbackUsecase,
@@ -63,6 +69,7 @@ from app.core.application import (
     GetMobileHomeUsecase,
     GetRecentEventsUsecase,
     GetStoreSettingsUsecase,
+    ListZonesUsecase,
     SetZoneOperationModeUsecase,
     UpdateStoreBusinessHoursUsecase,
     UpdateStoreTemperatureRangeUsecase,
@@ -131,6 +138,22 @@ def update_mobile_business_hours(
     usecase: UpdateStoreBusinessHoursUsecase = Depends(get_update_mobile_business_hours_usecase),
 ):
     return success(usecase.execute(session=session, weekly=request.weekly, overrides=request.overrides))
+
+
+# 존 목록은 앱이 `zone_id` 를 얻는 **유일한 길**이다 — 피드백에 실을 존도, 모드 전환 경로의
+# `{zone_id}` 도 여기서 온다. 매장을 경로에 두지 않는 것은 사장님이 자기 매장 하나만 보기
+# 때문이고(대시보드는 반대로 `/stores/{store_id}/zones` 다), 그래서 유즈케이스에 넘길 매장은
+# 세션에서 나온다.
+
+
+@mobile_router.get("/zones", response_model=SuccessResponse[MobileZoneListResult])
+def list_mobile_zones(
+    session: MobileSession = Depends(get_current_session),
+    usecase: ListZonesUsecase = Depends(get_mobile_list_zones_usecase),
+):
+    # 유즈케이스는 채널을 모른다 — 세션의 매장을 접어 넘기고, 나온 목록을 점주 앱 모양으로
+    # 좁혀 흘린다. 좁히는 코드는 그 Result 가 가진다(`MobileZoneListResult` docstring).
+    return success(MobileZoneListResult.of(usecase.execute(store_id=UUID(session.store_id))))
 
 
 # 모드 전환은 **존 자원 아래 한 자리**다(`/zones/{zone_id}/operation-mode`). 전용 라우터

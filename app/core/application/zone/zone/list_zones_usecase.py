@@ -1,4 +1,11 @@
-"""application · Usecase — 매장의 존 목록(각 존의 배정 에어컨·운영 모드 포함)을 조회한다."""
+"""application · Usecase — 매장의 존 목록(각 존의 배정 에어컨·운영 모드 포함)을 조회한다.
+
+**채널이 둘이고 유즈케이스는 하나다.** 대시보드와 점주 앱이 같은 목록을 읽는데 이
+유즈케이스는 세션을 아예 모르므로(`execute(store_id)`) 채널마다 다시 세우지 않는다 —
+매장 경계는 각 라우터가 진다. 대신 **나가는 모양은 갈린다**: 점주 앱은 IR 프로토콜 같은
+설치·운영자 값을 받지 않으므로 좁힌 한 벌(`MobileZoneListResult`)이 이 파일에 함께 산다.
+둘을 함께 두는 것은 존 필드가 하나 늘 때 짝을 한 파일에서 보게 하기 위해서다.
+"""
 
 from datetime import datetime
 from typing import Callable
@@ -10,6 +17,7 @@ from app.common.clock import utc_now
 from app.core.application.device.result.aircon_detail_result import AirconDetailResult
 from app.core.application.zone.result.zone_detail_result import ZoneDetailResult, ZoneResult
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
+from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.ports.contracts.zone import ZoneWithModeView
 from app.core.ports.queries.zone_mode_queries import ZoneModeQueries
@@ -89,6 +97,85 @@ class ZoneListResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     items: list[ZoneListItemResult]  # 매장의 존 전부. 없으면 빈 리스트
+
+
+class MobileZoneAirconResult(BaseModel):
+    """존 한 줄에 딸려 나가는 에어컨 — 점주 앱이 *"이 존에 무엇이 걸려 있나"* 를 읽는 둘뿐.
+
+    `AirconDetailResult` 를 빌려 쓰지 않는다. 저쪽은 `protocol`(IR 프로토콜 이름) ·
+    `brand` · `rated_kw` 처럼 설치·운영자 관심사를 싣는데, 점주 앱에는 그것을 읽는 화면이
+    없다(Result 규율 §2 *"소비자가 필요로 하는 것만 담는다"*). 한번 나가면 되무를 수 없는
+    외부 계약이라 안 내보내는 쪽이 기본이다.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    id: UUID  # 에어컨 uuid7
+    name: str  # 매장이 부르는 말. 매장 안에서 유일하다(`uq_aircons_store_id_name`)
+
+    @classmethod
+    def of(cls, aircon: AirconDetailResult) -> "MobileZoneAirconResult":
+        """채널을 모르는 에어컨 모양에서 점주 앱이 받을 둘만 골라 옮긴다."""
+        return cls(id=aircon.id, name=aircon.name)
+
+
+class MobileZoneListItemResult(BaseModel):
+    """점주 앱 존 목록 한 줄 — 존 하나와 배정 에어컨 이름, 그리고 모드 배지.
+
+    대시보드 한 줄(`ZoneListItemResult`)과 갈리는 자리 셋이다. 존을 `zone` 봉투로 한 겹
+    싸지 않고 펴서 들고, `store_id`·`created_at`·`updated_at` 을 안 싣고, 에어컨을 얇은
+    모양으로 든다 — 매장은 세션이 이미 정하고 나머지는 앱에 읽는 화면이 없다.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    id: UUID  # 존 uuid7. 앱이 피드백·모드 전환 경로에 실을 값이 이것이다
+    name: str  # 매장이 부르는 말. 운영 중인 존끼리는 매장 안에서 유일하다
+    # `ACTIVE`(제어 대상) 또는 `INACTIVE`(접힌 존). 접힌 존도 목록에 함께 나가므로
+    # 거르려면 읽는 쪽이 이 값으로 판정한다(`ListZonesUsecase.execute` Returns 절).
+    status: ZoneStatus
+    # 배정 0대인 존도 유효 → 가변 기본값이지만 pydantic 이 인스턴스마다 새 리스트를 만들어
+    # 공유 위험이 없다(`ZoneListItemResult.aircons` 와 같은 자리).
+    aircons: list[MobileZoneAirconResult] = []
+    # 모드 배지. 대시보드와 **같은 타입을 쓴다** — 이미 얇고(모드·시작·복귀 셋), 두 채널이
+    # 같은 배지를 그린다. 모드를 모르는 존은 없다(기본값이 `AUTO`).
+    operation_mode: ZoneModeBadgeResult
+
+    @classmethod
+    def of(cls, item: ZoneListItemResult) -> "MobileZoneListItemResult":
+        """채널을 모르는 한 줄에서 점주 앱이 받을 것만 골라 옮긴다."""
+        return cls(
+            id=item.zone.id,
+            name=item.zone.name,
+            status=item.zone.status,
+            aircons=[MobileZoneAirconResult.of(aircon) for aircon in item.aircons],
+            operation_mode=item.operation_mode,
+        )
+
+
+class MobileZoneListResult(BaseModel):
+    """점주 앱 존 목록이 응용을 떠나는 모양 — `ZoneListResult` 를 채널에 맞게 좁힌 것.
+
+    NOTE **유즈케이스가 이것을 돌려주지 않는다.** `ListZonesUsecase` 는 채널을 모르는 한
+    벌(`ZoneListResult`)만 내고, 모바일 라우터가 그것을 이 타입의 `of` 로 접어 내보낸다.
+    새 유즈케이스를 안 세우는 것은 조회 갈래가 두 채널에서 차이가 0이기 때문이고
+    (`execute(store_id)` 가 세션을 아예 모른다), 그래도 모양을 좁히는 것은 `protocol` 이
+    점주 앱에 나갈 값이 아니어서다. 접는 코드가 응용층에 남아 있어야 라우터가 필드를 손으로
+    옮겨 담지 않는다 — 그 규율은 `mobile_router` 모듈 docstring 이 진다.
+
+    NOTE `total` 을 두지 않는 이유는 `ZoneListResult` 와 같다 — 이 조회에는 잘림이 없어
+    그 값이 늘 `len(items)` 와 같다.
+    """
+
+    # 응답 본문 그 자체다 — 라우터가 이 타입을 그대로 통과시킨다.
+    model_config = ConfigDict(frozen=True)
+
+    items: list[MobileZoneListItemResult]  # 매장의 존 전부. 없으면 빈 리스트
+
+    @classmethod
+    def of(cls, result: ZoneListResult) -> "MobileZoneListResult":
+        """채널을 모르는 목록을 점주 앱 모양으로 접는다."""
+        return cls(items=[MobileZoneListItemResult.of(item) for item in result.items])
 
 
 class ListZonesUsecase:
