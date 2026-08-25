@@ -39,7 +39,7 @@ class ZoneModeQueries(Protocol):
         **존이 주어다.** 지시가 하나도 없는 존도 목록에 뜨고, 그때 모드는 `AUTO` ·
         `effective_at` 은 `None` 이다 — 존이 태어나면 그 상태이고(행 0개가 정상), 지시가 있는
         존만 내면 화면이 *"모드를 모르는 존"* 과 *"자동으로 도는 존"* 을 구분하지 못한다.
-        기본값 `AUTO` 의 정본은 도메인(`zone_mode_service.resolve_mode`)이고 구현이 같은
+        기본값 `AUTO` 의 정본은 도메인(`ZoneModeService.resolve_mode`)이고 구현이 같은
         규칙을 쓴다.
 
         접힌(INACTIVE) 존도 포함한다 — 거르는 축을 여기서 안 여는 이유는 형제 조회 포트

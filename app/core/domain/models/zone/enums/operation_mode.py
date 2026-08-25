@@ -14,7 +14,7 @@
   같은 대문자를 쓴다 — 한 도메인 안에서 글자꼴이 갈리면 손으로 쓰는 질의가 어긋난다.
 - **술어를 하나도 안 얹는다** — `ZoneStatus` 와 같은 근거다. *"지금 어느 모드인가"* 는 값
   하나로 못 답한다(행 목록과 시각을 함께 봐야 한다). 그 판정은 어휘가 아니라
-  `zone_mode_service.resolve_mode` 가 진다.
+  `ZoneModeService.resolve_mode` 가 진다.
 """
 
 from enum import StrEnum

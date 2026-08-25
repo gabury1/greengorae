@@ -46,7 +46,7 @@ class ZoneOperationModeRepository(Protocol):
         """그 존에 `now` 시점 효력이 있는 지시 하나. 없으면 `None`.
 
         살아 있고(`cancelled_at IS NULL`) 이미 효력이 시작된(`effective_at <= now`) 행 중
-        **가장 늦은** 것이다. 술어와 정렬이 도메인 판정(`zone_mode_service.resolve_mode`)과
+        **가장 늦은** 것이다. 술어와 정렬이 도메인 판정(`ZoneModeService.resolve_mode`)과
         같은 것이라 답이 갈리지 않는다 — 그 서비스가 *"나중에 이 판정을 SQL 로 내려도 답이
         같다"* 고 적어 뒀고, 이 슬롯이 그 자리다.
 

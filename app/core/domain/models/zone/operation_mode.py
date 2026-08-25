@@ -11,7 +11,7 @@
 
 | | 무엇 | 누가 읽나 |
 |---|---|---|
-| `effective_at` | **언제부터 효력인가** | 판정(`zone_mode_service.resolve_mode`) |
+| `effective_at` | **언제부터 효력인가** | 판정(`ZoneModeService.resolve_mode`) |
 | `created_at` | **누가 언제 지시했나** | 감사 |
 
 `created_at` 은 항상 과거다 — 지금 누른 것이니까. 그래서 그 칸 하나로는 *"8시간 뒤 자동"*
@@ -47,7 +47,7 @@ class ZoneOperationMode(BaseModel):
     """존 운영 모드 지시 한 건 — `id` 로 식별된다.
 
     한 인스턴스는 형제 행을 못 보므로 *"지금 어느 모드인가"* 는 여기서 답하지 않는다. 그
-    판정은 목록 전체와 시각을 함께 받는 도메인 서비스가 진다(`zone_mode_service.resolve_mode`).
+    판정은 목록 전체와 시각을 함께 받는 도메인 서비스가 진다(`ZoneModeService.resolve_mode`).
     """
 
     # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.

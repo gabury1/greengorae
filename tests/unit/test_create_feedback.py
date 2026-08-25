@@ -36,6 +36,7 @@ from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChan
 from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
+from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
 from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_schedule_write_service import (
@@ -309,6 +310,7 @@ def usecase(
         zones or FakeZoneLookup(),
         changes,
         ZoneScheduleService(schedules),
+        FeedbackAdjustService(),
         FeedbackGuardService(schedules),
         ZoneScheduleWriteService(schedules, changes, uow),
         uow,

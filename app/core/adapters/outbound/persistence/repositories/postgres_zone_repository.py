@@ -280,7 +280,7 @@ class PostgresZoneRepository(ZoneRepository):
             그 이름이 `app/` 에서 닿는 자리는 포트·구현·주석뿐이다. 비운 행을 매치하는
             질의가 하나도 없어 남겨도 아무도 못 읽는다.
           · 뜻으로도 그 행은 이력이 아니라 **판정 입력**이다 —
-            `zone_mode_service.resolve_mode` 가 읽어 *지금 이 존이 무엇으로 도나* 를 정하는
+            `ZoneModeService.resolve_mode` 가 읽어 *지금 이 존이 무엇으로 도나* 를 정하는
             값이라, 존이 없으면 판정할 대상이 없다. *"그때 사장님이 수동으로 돌렸다"* 는
             사람이 읽을 기록은 `SetZoneOperationModeUsecase` 가 `store_id` 와 함께 남기는
             감사 이벤트(`zone_operation_mode_set`)가 지므로 존이 사라져도 남는다.

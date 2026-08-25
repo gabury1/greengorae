@@ -314,7 +314,7 @@ class TestEmittedStatementsMatchTheContract:
     """발행 SQL 이 계약대로인지 — 시그니처만으로는 안 보이는 자리들."""
 
     def test_find_effective_asks_for_the_latest_living_directive(self):
-        """술어·정렬이 도메인 판정(`zone_mode_service.resolve_mode`)과 같은 것이라야 답이 같다."""
+        """술어·정렬이 도메인 판정(`ZoneModeService.resolve_mode`)과 같은 것이라야 답이 같다."""
         repo, factory = _repo()
         repo.find_effective(zone_id=ZONE_ID, now=NOW)
         statement = factory.statements[0]

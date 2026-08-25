@@ -220,7 +220,7 @@ class TestTheProjectionIsAssembledForEveryZone:
     def test_a_zone_without_any_directive_is_still_listed_as_auto(self):
         """행 0개가 정상 상태다 — 존이 태어나면 그 모양이고, 그때 답은 `AUTO` 다.
 
-        기본값의 정본은 도메인(`zone_mode_service.resolve_mode`)이고 이 구현이 같은 규칙을
+        기본값의 정본은 도메인(`ZoneModeService.resolve_mode`)이고 이 구현이 같은 규칙을
         쓴다. 목록에서 빼면 화면이 *"모드를 모르는 존"* 과 *"자동인 존"* 을 못 가른다.
         """
         quiet = next(view for view in self._result() if view.zone_id == QUIET_ZONE_ID)

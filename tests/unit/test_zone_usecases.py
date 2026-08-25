@@ -40,7 +40,7 @@ from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 from app.core.domain.models.zone.operation_mode import ZoneOperationMode
-from app.core.domain.services.zone import zone_mode_service
+from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.domain.services.zone.zone_service import ZoneService
 from app.core.ports.contracts.zone import ZoneWithAirconsView, ZoneWithModeView
 from app.core.ports.queries.zone_mode_queries import ZoneModeQueries
@@ -48,6 +48,9 @@ from app.core.ports.queries.zone_queries import ZoneQueries
 from tests.conftest import FakeDeviceRepository, FakeZoneRepository, FakeStoreQueries, make_aircon
 
 ADMIN = DashboardSession(member_id="admin-1", email="a@example.com", is_platform_admin=True)
+# 판정은 포트를 안 드는 도메인 서비스다 — 창구도 대역도 같은 인스턴스를 쓴다.
+ZONE_MODE_SERVICE = ZoneModeService()
+
 NOW = datetime(2026, 8, 14, 9, 0, 0, tzinfo=timezone.utc)
 LATER = datetime(2026, 8, 14, 10, 0, 0, tzinfo=timezone.utc)
 
@@ -83,7 +86,7 @@ class FakeZoneModeQueries(ZoneModeQueries):
     """모드 조회 포트 대역 — 지시 목록을 도메인 판정에 물어 투영을 세운다.
 
     실물도 같은 술어를 SQL 로 옮긴 것이라(`PostgresZoneModeQueries`), 여기서 판정을 손으로
-    다시 짜면 대역만 아는 세상이 생긴다. 그래서 모드는 `resolve_mode` 에게 묻고 *"다음
+    다시 짜면 대역만 아는 세상이 생긴다. 그래서 모드는 `ZoneModeService.resolve_mode` 에게 묻고 *"다음
     전환"* 만 여기서 고른다.
 
     **존이 주어다** — 지시가 하나도 없는 존도 목록에 뜨고 그때 모드는 `AUTO` 다.
@@ -103,7 +106,7 @@ class FakeZoneModeQueries(ZoneModeQueries):
         return ZoneWithModeView(
             zone_id=zone.id,
             zone_name=zone.name,
-            mode=zone_mode_service.resolve_mode(rows, now),
+            mode=ZONE_MODE_SERVICE.resolve_mode(rows, now),
             effective_at=latest.effective_at if latest is not None else None,
             until=min((row.effective_at for row in rows if row.effective_at > now), default=None),
         )
@@ -157,8 +160,10 @@ def audit_records(caplog, event: str) -> list:
 
 
 def _list(world, store_id, *, now=NOW):
-    """목록 창구 — 조회 포트 **둘**을 받는다(존 · 모드). 시각은 배지 판정이 쓴다."""
-    return ListZonesUsecase(world["queries"], world["mode_queries"], clock=lambda: now).execute(store_id)
+    """목록 창구 — 조회 포트 **둘**(존 · 모드)과 판정 하나를 받는다. 시각은 배지 판정이 쓴다."""
+    return ListZonesUsecase(
+        world["queries"], world["mode_queries"], ZONE_MODE_SERVICE, clock=lambda: now
+    ).execute(store_id)
 
 
 def _directive(zone_id, mode, effective_at, *, now=NOW):

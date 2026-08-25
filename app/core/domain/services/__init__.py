@@ -15,7 +15,7 @@ from app.core.domain.services.device.node_config_service import (
     build_set_interval,
     build_set_protocol,
 )
-from app.core.domain.services.savings_estimate_service import estimate as estimate_savings
+from app.core.domain.services.savings_estimate_service import SavingsEstimateService
 
 __all__ = [
     "compute_setpoint_until",
@@ -31,5 +31,5 @@ __all__ = [
     "build_reset",
     "build_set_interval",
     "build_set_protocol",
-    "estimate_savings",
+    "SavingsEstimateService",
 ]

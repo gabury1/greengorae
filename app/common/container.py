@@ -72,7 +72,9 @@ from app.core.adapters.outbound.persistence.queries.postgres_zone_queries import
 from app.core.adapters.outbound.persistence.queries.postgres_zone_mode_queries import (
     PostgresZoneModeQueries,
 )
+from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
 from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
+from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_schedule_write_service import ZoneScheduleWriteService
 from app.core.adapters.outbound.persistence.repositories.postgres_zone_schedule_change_repository import (
@@ -221,6 +223,7 @@ from app.core.domain.services import (
     HubService,
     NodeService,
     ReportService,
+    SavingsEstimateService,
 )
 
 
@@ -419,6 +422,10 @@ def build_app_container(settings: Settings) -> AppContainer:
     feedback_queries = PostgresFeedbackQueries(session_factory)
     control_aircon_queries = PostgresControlAirconQueries(session_factory)
     insights_queries = PostgresInsightsQueries(session_factory)
+    # 절감 kWh 산식. 포트를 안 든다 — 재료는 위 조회가 낸 계약이고 그 포트는 창구가 쥔다.
+    # 존 갈래와 같이 지역변수로만 산다: 이 판정을 받는 곳이 홈 창구 하나뿐이라 필드로
+    # 올리면 컨테이너 밖에 소비자가 있는 것처럼 읽힌다.
+    savings_estimate_service = SavingsEstimateService()
     feedback_repository = PostgresFeedbackRepository(session_factory)
     # `device_repo`(대장)를 함께 받는다 — `announce` 게이트가 배치 줄을 만들기 전에
     # "대장에 있는 물건인가"를 묻는다. 읽기 전용이다(그 서비스의 R 슬롯 하나만 쓴다).
@@ -450,6 +457,10 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 정본과 조회가 파일 단위로 갈려 있다(독립성 계약) — 존 갈래와 같은 모양이다.
     zone_operation_mode_repo = PostgresZoneOperationModeRepository(session_factory)
     zone_mode_queries = PostgresZoneModeQueries(session_factory)
+    # *"지금 어느 모드인가"* 판정. 포트를 안 든다 — 창구 둘이 각각 다른 재료를 넘긴다
+    # (모드 전환은 방금 저장한 행 전부, 목록은 일부러 빈 목록). 여기에 저장소를 물리면
+    # 한쪽은 방금 쓴 것을 다시 읽고, 다른 한쪽은 넘길 존 자체가 없다.
+    zone_mode_service = ZoneModeService()
     # 시간표 변경 이력도 별도 포트다. 정본이 이력 한 줄을 쌓고, 조회가 존·회원 이름을 붙여
     # 추적 목록을 낸다 — 엮은 투영이라 정본으로는 못 낸다(그 조회 포트 docstring).
     # 소비자 셋(피드백 반영 · 확장 · 추적 창구)이 전부 유즈케이스라 지역변수로만
@@ -466,6 +477,8 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 서비스가 스스로 읽게 두면, 같은 `find_all` 한 줄이 창구마다 늘어서지 않는다.
     zone_schedule_service = ZoneScheduleService(zone_schedule_repo)
     feedback_guard_service = FeedbackGuardService(zone_schedule_repo)
+    # 조정 폭과 방향(*"덥다 → 1도 낮춘다"*)의 소유자. 재료가 값뿐이라 포트를 안 든다.
+    feedback_adjust_service = FeedbackAdjustService()
     zone_schedule_change_queries = PostgresZoneScheduleChangeQueries(session_factory)
     node_service = NodeService(node_repo, aircon_repo, hub_repo)
     # hub_service를 먼저 만든다 — CommandService가 발행 전 허브 식별자 해석에 쓴다.
@@ -590,6 +603,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         get_mobile_home_usecase=GetMobileHomeUsecase(
             store_queries,
             insights_queries,
+            savings_estimate_service,
         ),
         # 존 저장소를 함께 받는다 — 앱이 실어 보낸 `zone_id` 가 이 매장 것인지 묻는 R
         # 슬롯 하나만 쓴다(귀속을 저장하기 전의 경계 확인). 판정 둘과 이력 저장소·UoW 는
@@ -603,6 +617,7 @@ def build_app_container(settings: Settings) -> AppContainer:
             zone_repo,
             zone_schedule_change_repo,
             zone_schedule_service,
+            feedback_adjust_service,
             feedback_guard_service,
             zone_schedule_write_service,
             unit_of_work,
@@ -719,10 +734,13 @@ def build_app_container(settings: Settings) -> AppContainer:
         list_zone_schedule_changes_usecase=ListZoneScheduleChangesUsecase(zone_schedule_change_queries),
         # 목록은 조회 포트 **둘**을 받는다 — 존과 모드가 다른 조인이라 포트가 갈려 있고
         # (`ZoneModeQueries` docstring), 배지를 그리려면 한 창구가 둘을 함께 읽어야 한다.
-        list_zones_usecase=ListZonesUsecase(zone_queries, zone_mode_queries),
+        # 판정까지 셋인 것은 모드 조회에 없는 존의 배지를 도메인에 물어 받기 때문이다.
+        list_zones_usecase=ListZonesUsecase(zone_queries, zone_mode_queries, zone_mode_service),
         # 모드 전환도 **존 저장소를 함께 받는다** — 모드 저장 포트에 매장 인자가 없어
         # (그 포트 docstring) 남의 매장 존인지 묻는 자리가 창구뿐이다.
-        set_zone_operation_mode_usecase=SetZoneOperationModeUsecase(zone_repo, zone_operation_mode_repo),
+        set_zone_operation_mode_usecase=SetZoneOperationModeUsecase(
+            zone_repo, zone_operation_mode_repo, zone_mode_service
+        ),
         list_hubs_usecase=ListHubsUsecase(hub_service),
         assign_hub_usecase=AssignHubUsecase(hub_service),
         get_hub_detail_usecase=GetHubDetailUsecase(hub_service),

@@ -127,7 +127,7 @@ class PostgresZoneOperationModeRepository(ZoneOperationModeRepository):
 
     def find_effective(self, *, zone_id: UUID, now: datetime) -> Optional[ZoneOperationMode]:
         modes = ZoneOperationModeRow.__table__
-        # 술어와 정렬이 도메인 판정(`zone_mode_service.resolve_mode`)과 한 글자씩 짝이다 —
+        # 술어와 정렬이 도메인 판정(`ZoneModeService.resolve_mode`)과 한 글자씩 짝이다 —
         # 살아 있고, 이미 효력이 시작됐고(같은 순간을 포함한다), 그중 가장 늦은 것.
         # 인덱스 `ix_zone_operation_modes_zone_effective` 가 `(zone_id, effective_at desc)`
         # 앞머리라 이 문장이 그대로 탄다.

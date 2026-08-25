@@ -10,7 +10,7 @@ from app.common.clock import utc_now
 from app.core.application.device.result.aircon_detail_result import AirconDetailResult
 from app.core.application.zone.result.zone_detail_result import ZoneDetailResult, ZoneResult
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
-from app.core.domain.services.zone import zone_mode_service
+from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.ports.contracts.zone import ZoneWithModeView
 from app.core.ports.queries.zone_mode_queries import ZoneModeQueries
 from app.core.ports.queries.zone_queries import ZoneQueries
@@ -98,6 +98,7 @@ class ListZonesUsecase:
         self,
         zone_queries: ZoneQueries,
         zone_mode_queries: ZoneModeQueries,
+        zone_mode_service: ZoneModeService,
         clock: Callable[[], datetime] = utc_now,
     ):
         # 조회 포트를 직접 받는다 — 얹을 판정이 없어 도메인 서비스를 지나지 않는다
@@ -108,6 +109,8 @@ class ListZonesUsecase:
         # 에 얹으면 import-linter 독립성 계약 노드 하나가 두 축을 함께 뜻하게 된다.
         self.zone_queries = zone_queries
         self.zone_mode_queries = zone_mode_queries
+        # 판정도 함께 받는다 — 조회에 없는 존의 배지를 그 판정에게 물어 받는다(`_badge`).
+        self.zone_mode_service = zone_mode_service
         # 모드는 컬럼이 아니라 시각으로 갈리는 판정이라 이 창구가 시각을 쥔다.
         self.clock = clock
 
@@ -148,8 +151,9 @@ class ListZonesUsecase:
             ]
         )
 
-    @staticmethod
-    def _badge(badges: dict[UUID, ZoneModeBadgeResult], zone_id: UUID, now: datetime) -> ZoneModeBadgeResult:
+    def _badge(
+        self, badges: dict[UUID, ZoneModeBadgeResult], zone_id: UUID, now: datetime
+    ) -> ZoneModeBadgeResult:
         """그 존의 배지 — 모드 조회에 없는 존이면 지시가 하나도 없을 때의 답을 쓴다.
 
         모드 조회도 존 전량을 주어로 삼으므로(그 포트 계약) 두 조회가 같은 존 집합을 본다.
@@ -157,9 +161,9 @@ class ListZonesUsecase:
         두지 않는다 — 모드를 모르는 존은 화면에 그릴 수 없다.
 
         **기본값을 여기서 적지 않는다.** `AUTO` 라는 답의 정본은 도메인이라, 지시가 빈
-        목록일 때의 판정을 그대로 물어 받는다(`zone_mode_service.resolve_mode`).
+        목록일 때의 판정을 그대로 물어 받는다(`ZoneModeService.resolve_mode`).
         """
         badge = badges.get(zone_id)
         if badge is not None:
             return badge
-        return ZoneModeBadgeResult(mode=zone_mode_service.resolve_mode([], now))
+        return ZoneModeBadgeResult(mode=self.zone_mode_service.resolve_mode([], now))

@@ -7,9 +7,9 @@
 조회 API 와 변경 이력 조회 API 다.
 
 - 세션에서 매장·회원을 꺼내 엔티티를 만들고, 저장소 포트에 넘긴 뒤 그 결과를 응답으로 돌린다.
-- 값 규칙은 여기서 정하지 않는다 — 조정 폭과 방향은 `feedback_adjust_service`, 안전 범위와
-  연속 입력 제한은 `feedback_guard_service`, 지금 시각이 속한 구간을 찾는 것은
-  `zone_schedule_service.run_of` 가 맡는다. 이 파일이 하는 일은 **그들이 낸 `ValueError` 를
+- 값 규칙은 여기서 정하지 않는다 — 조정 폭과 방향은 `FeedbackAdjustService`, 안전 범위와
+  연속 입력 제한은 `FeedbackGuardService`, 지금 시각이 속한 구간을 찾는 것은
+  `ZoneScheduleService.run_of` 가 맡는다. 이 파일이 하는 일은 **그들이 낸 `ValueError` 를
   HTTP 에러 코드로 옮기고 호출 순서를 정하는 것**이다.
 - **읽기는 트랜잭션 밖, 쓰기는 트랜잭션 안이다.** 시간표와 마지막 변경 이력은 `with` 앞에서
   읽어 값만 들고 들어가고(UnitOfWork 포트 docstring 의 규약), `comfort_feedback`·시간표·
@@ -50,7 +50,7 @@ from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models.feedback.enums import FeedbackType
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.schedule import ZoneSchedule
-from app.core.domain.services.zone import feedback_adjust_service
+from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
 from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
 from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
 from app.core.domain.services.zone.zone_schedule_write_service import (
@@ -134,6 +134,7 @@ class CreateFeedbackUsecase:
         zone_repository: ZoneRepository,
         zone_schedule_change_repository: ZoneScheduleChangeRepository,
         zone_schedule_service: ZoneScheduleService,
+        feedback_adjust_service: FeedbackAdjustService,
         feedback_guard_service: FeedbackGuardService,
         zone_schedule_write_service: ZoneScheduleWriteService,
         unit_of_work: UnitOfWork,
@@ -143,6 +144,7 @@ class CreateFeedbackUsecase:
         self.zone_repository = zone_repository
         self.zone_schedule_change_repository = zone_schedule_change_repository
         self.zone_schedule_service = zone_schedule_service
+        self.feedback_adjust_service = feedback_adjust_service
         self.feedback_guard_service = feedback_guard_service
         self.zone_schedule_write_service = zone_schedule_write_service
         self.unit_of_work = unit_of_work
@@ -196,7 +198,9 @@ class CreateFeedbackUsecase:
         # 2 조정 내용을 계산한다. 읽기와 판정만 있고 쓰기가 없다 — 거절이 여기서 나야
         #   `comfort_feedback` 에 헛 행이 안 남는다. 이 판정 하나가 아래 둘을 함께 결정한다:
         #   조정을 계산할 것인가, 응답에 `schedule` 필드를 실을 것인가.
-        adjusting = zone_id is not None and feedback_adjust_service.is_temperature_complaint(feedback_type)
+        adjusting = zone_id is not None and self.feedback_adjust_service.is_temperature_complaint(
+            feedback_type
+        )
         plan = (
             self._plan_adjust(store_id=store_id, zone_id=zone_id, feedback_type=feedback_type, now=now)
             if adjusting
@@ -280,7 +284,7 @@ class CreateFeedbackUsecase:
             # 냉방이 꺼진 구간. 접수는 그대로 진행하고, 그 사실이 응답에 실린다.
             return None
 
-        after_c = feedback_adjust_service.adjusted_setpoint(run.setpoint_c, feedback_type)
+        after_c = self.feedback_adjust_service.adjusted_setpoint(run.setpoint_c, feedback_type)
         # 범위 검증은 여기서 다시 하지 않는다 — `ZoneSchedule` 생성자가 그 규칙의 유일한
         # 소유자다(모듈 docstring). 조정 후 전환점을 미리 만들어 그 검증에 걸리게 하고,
         # 실패하면 pydantic 의 에러를 채널 어휘(409)로 옮긴다.

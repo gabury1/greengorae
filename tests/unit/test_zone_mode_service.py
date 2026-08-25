@@ -21,8 +21,12 @@ from uuid import uuid4
 
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.operation_mode import ZoneOperationMode
-from app.core.domain.services.zone.zone_mode_service import resolve_mode
+from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 
+
+# 포트를 안 드는 판정이라 세우는 데 재료가 없고, 호출 사이에 남는 값도 없다 —
+# 한 인스턴스를 파일 전체가 나눠 써도 답이 갈리지 않는다.
+SERVICE = ZoneModeService()
 
 NOW = datetime(2026, 8, 21, 12, 0, tzinfo=timezone.utc)
 ZONE_ID = uuid4()
@@ -47,19 +51,19 @@ def _row(
 
 class TestResolveMode:
     def test_행이_하나도_없으면_자동이다(self):
-        assert resolve_mode([], NOW) is OperationMode.AUTO
+        assert SERVICE.resolve_mode([], NOW) is OperationMode.AUTO
 
     def test_앞선_행이_하나도_없으면_자동이다(self):
         # 미래 예약만 있는 상태 — 아직 아무것도 발동하지 않았다.
         rows = [_row(OperationMode.MANUAL, NOW + timedelta(minutes=1))]
 
-        assert resolve_mode(rows, NOW) is OperationMode.AUTO
+        assert SERVICE.resolve_mode(rows, NOW) is OperationMode.AUTO
 
     def test_효력_시각과_같은_순간은_포함한다(self):
         # 경계 포함 — 5분 틱이 정각에 도는 물건이라 이 시각이 늘 경계에 선다.
         rows = [_row(OperationMode.MANUAL, NOW)]
 
-        assert resolve_mode(rows, NOW) is OperationMode.MANUAL
+        assert SERVICE.resolve_mode(rows, NOW) is OperationMode.MANUAL
 
     def test_앞선_것_중_가장_늦은_행이_이긴다(self):
         # 순서가 섞여 와도 답이 같다.
@@ -69,7 +73,7 @@ class TestResolveMode:
             _row(OperationMode.MANUAL, NOW - timedelta(hours=8)),
         ]
 
-        assert resolve_mode(rows, NOW) is OperationMode.MANUAL
+        assert SERVICE.resolve_mode(rows, NOW) is OperationMode.MANUAL
 
     def test_복귀_예약이_지나면_자동으로_돌아온다(self):
         # "8시간 뒤 자동" 이 발동하는 자리 — 만료 시각에 무엇을 실행시키지 않는다.
@@ -78,7 +82,7 @@ class TestResolveMode:
             _row(OperationMode.AUTO, NOW - timedelta(hours=1)),
         ]
 
-        assert resolve_mode(rows, NOW) is OperationMode.AUTO
+        assert SERVICE.resolve_mode(rows, NOW) is OperationMode.AUTO
 
     def test_복귀_예약_전에는_수동_그대로다(self):
         rows = [
@@ -86,7 +90,7 @@ class TestResolveMode:
             _row(OperationMode.AUTO, NOW + timedelta(hours=7)),
         ]
 
-        assert resolve_mode(rows, NOW) is OperationMode.MANUAL
+        assert SERVICE.resolve_mode(rows, NOW) is OperationMode.MANUAL
 
     def test_취소된_행은_안_잡힌다(self):
         # 무른 수동 지시가 남아 있어도 지금은 자동이다.
@@ -98,7 +102,7 @@ class TestResolveMode:
             )
         ]
 
-        assert resolve_mode(rows, NOW) is OperationMode.AUTO
+        assert SERVICE.resolve_mode(rows, NOW) is OperationMode.AUTO
 
     def test_취소된_행_뒤에는_그_앞_행이_이어진다(self):
         # 되돌아갈 자리는 "취소 안 된 것 중 가장 늦은 것" 이지 무조건 자동이 아니다.
@@ -111,4 +115,4 @@ class TestResolveMode:
             ),
         ]
 
-        assert resolve_mode(rows, NOW) is OperationMode.MANUAL
+        assert SERVICE.resolve_mode(rows, NOW) is OperationMode.MANUAL

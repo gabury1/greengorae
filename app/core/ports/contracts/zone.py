@@ -53,7 +53,7 @@ class ZoneWithModeView(BaseModel):
 
     **모드는 컬럼이 아니라 판정이다.** `zone_operation_modes` 에 쌓인 지시 중 *"앞선 마지막
     살아 있는 것"* 이고, 그런 지시가 없으면 `AUTO` 다 — 그 기본값의 정본은
-    `zone_mode_service.resolve_mode` 이며 이 투영을 세우는 구현이 같은 규칙을 쓴다.
+    `ZoneModeService.resolve_mode` 이며 이 투영을 세우는 구현이 같은 규칙을 쓴다.
     """
 
     zone_id: UUID

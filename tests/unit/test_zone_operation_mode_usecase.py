@@ -32,6 +32,7 @@ from app.core.application.zone.mode.set_zone_operation_mode_usecase import SetZo
 from app.core.domain.models.auth.values.session import DashboardSession, MobileSession
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.operation_mode import ZoneOperationMode
+from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.domain.services.zone.zone_service import ZoneService
 from app.core.ports.repositories.zone_operation_mode_repository import ZoneOperationModeRepository
 from tests.conftest import FakeStoreQueries, FakeZoneRepository
@@ -98,7 +99,7 @@ def world(fake_zone_repo: FakeZoneRepository, fake_store_queries: FakeStoreQueri
         "zone_repo": fake_zone_repo,
         "mode_repo": modes,
         "zone_id": zone.id,
-        "set": SetZoneOperationModeUsecase(fake_zone_repo, modes, clock=lambda: NOW),
+        "set": SetZoneOperationModeUsecase(fake_zone_repo, modes, ZoneModeService(), clock=lambda: NOW),
     }
 
 

@@ -2,7 +2,7 @@
 
 *"이 존을 언제부터 자동/수동으로 돌린다"* 하나를 담는다. 컬럼·인덱스·제약을 스키마와 1:1로
 지고, 그 밖의 것은 아무것도 지지 않는다 — 취소 전이와 값 규칙은 도메인
-(`ZoneOperationMode`)이, *"지금 어느 모드인가"* 판정은 `zone_mode_service.resolve_mode` 가,
+(`ZoneOperationMode`)이, *"지금 어느 모드인가"* 판정은 `ZoneModeService.resolve_mode` 가,
 조회 조립은 저장소 어댑터가 진다.
 
 - 도메인 `ZoneOperationMode` 와 두 벌인 것이 정상이다. 저쪽은 업무가 바뀔 때, 이쪽은
@@ -66,7 +66,7 @@ class ZoneOperationModeRow(Base):
     - `mode` 어휘의 정본은 도메인 `OperationMode` 다. 아래 CHECK 가 그 enum 에서
       조립되므로 값을 더하면 저장 제약도 함께 움직인다(`OperationMode` docstring 의 짝).
     - **행이 하나도 없는 존이 정상이다.** 존이 태어나면 이 표에 행이 0개이고, 그때 모드는
-      `AUTO` 다 — 그 판정은 스키마가 아니라 `zone_mode_service.resolve_mode` 가 진다.
+      `AUTO` 다 — 그 판정은 스키마가 아니라 `ZoneModeService.resolve_mode` 가 진다.
       그래서 이 표에는 "기본 행" 을 넣는 자리가 없다.
     """
 

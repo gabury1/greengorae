@@ -222,7 +222,7 @@ def test_the_same_effective_moment_can_hold_more_than_one_row(engine) -> None:
 
     취소 → 재예약이 같은 존에 행을 쌓는 절차라, 여기에 유니크가 붙으면 그 경로가 막힌다.
     그 상태를 막는 것은 스키마가 아니라 창구다(새 예약은 살아 있는 미래 행을 먼저 취소한다.
-    `zone_mode_service.resolve_mode` 도 같은 이유로 *"동시각 둘 중 어느 것"* 을 정하지
+    `ZoneModeService.resolve_mode` 도 같은 이유로 *"동시각 둘 중 어느 것"* 을 정하지
     않는다).
     """
     with engine.begin() as conn:

@@ -4,10 +4,6 @@
 소유하고, 유즈케이스는 여기서 나온 값을 받아 저장하기만 한다 — 조정 폭을 창구에 적으면
 조정 경로가 늘 때마다(피드백 · 확장) 그 숫자가 채널 수만큼 갈린다.
 
-- **주입받을 포트가 없어 모듈 함수로 둔다.** 포트를 받아야 하면 생성자가 필요해 클래스가 된다
-  (`ZoneService`·`HubService`). ⚠️ 포트는 상태가 아니라 협력자다 — 도메인 서비스가 포트를
-  받아 조회·저장을 하는 것은 정상이고, 금지되는 것은 **포트 말고 호출 간에 남는 값**이다
-  (규약의 정본은 부품 문서 `1-domain-Service.md`).
 - **범위를 재지 않는다.** 조정 후 값이 안전 범위 안인지는 `ZoneSchedule` 의 필드 검증이
   지고(그 모듈 docstring — 범위 상수의 유일한 소유자), 그것을 재는 자리는 창구다 —
   여기서 함께 재면 "조정 불가"와 "조정했더니 범위 밖"이 한 예외로 뭉쳐 채널이 어휘를
@@ -35,36 +31,38 @@ _STEP_BY_TYPE = {
 }
 
 
-def is_temperature_complaint(feedback_type: FeedbackType) -> bool:
-    """이 버튼이 **온도 조정을 요구하는가.**
+class FeedbackAdjustService:
+    """온도 버튼이 지금 구간의 설정 온도를 어느 쪽으로 얼마나 조정하는가를 진다."""
 
-    창구가 `feedback_type in (TOO_HOT, TOO_COLD)` 를 손으로 적지 않게 하는 자리다. 그 목록을
-    창구에 적으면 어휘가 늘 때(앱에 버튼이 하나 더 생길 때) 어느 창구가 그것을 조정 축으로
-    보는지가 파일마다 갈린다.
+    def is_temperature_complaint(self, feedback_type: FeedbackType) -> bool:
+        """이 버튼이 **온도 조정을 요구하는가.**
 
-    Args:
-        feedback_type: 손님이 누른 버튼의 업무 어휘.
-    Returns:
-        온도 버튼이면 True. `PAUSE_AUTOMATION` 은 False 다.
-    """
-    return feedback_type in _STEP_BY_TYPE
+        창구가 `feedback_type in (TOO_HOT, TOO_COLD)` 를 손으로 적지 않게 하는 자리다. 그 목록을
+        창구에 적으면 어휘가 늘 때(앱에 버튼이 하나 더 생길 때) 어느 창구가 그것을 조정 축으로
+        보는지가 파일마다 갈린다.
 
+        Args:
+            feedback_type: 손님이 누른 버튼의 업무 어휘.
+        Returns:
+            온도 버튼이면 True. `PAUSE_AUTOMATION` 은 False 다.
+        """
+        return feedback_type in _STEP_BY_TYPE
 
-def adjusted_setpoint(current_setpoint_c: int, feedback_type: FeedbackType) -> int:
-    """지금 값을 그 버튼이 가리키는 쪽으로 `FEEDBACK_STEP_C` 만큼 조정한 값.
+    def adjusted_setpoint(self, current_setpoint_c: int, feedback_type: FeedbackType) -> int:
+        """지금 값을 그 버튼이 가리키는 쪽으로 `FEEDBACK_STEP_C` 만큼 조정한 값.
 
-    **끄기(`None`)를 받지 않는다** — 꺼진 구간에는 조정할 값이 없고, 그 판정은 여기 오기 전에
-    창구가 진다(`zone_schedule_service.run_of` 가 낸 전환점의 `setpoint_c` 를 본다).
+        **끄기(`None`)를 받지 않는다** — 꺼진 구간에는 조정할 값이 없고, 그 판정은 여기 오기 전에
+        창구가 진다(`zone_schedule_service.run_of` 가 낸 전환점의 `setpoint_c` 를 본다).
 
-    Args:
-        current_setpoint_c: 지금 구간의 설정 온도.
-        feedback_type: 손님이 누른 버튼. 온도 버튼이어야 한다.
-    Returns:
-        조정 후 값. **안전 범위 밖일 수 있다** — 재는 자리는 여기가 아니다(모듈 docstring).
-    Raises:
-        ValueError: 온도 버튼이 아니면(`PAUSE_AUTOMATION`).
-    """
-    step = _STEP_BY_TYPE.get(feedback_type)
-    if step is None:
-        raise ValueError(f"온도를 조정하는 어휘가 아닙니다: {feedback_type}")
-    return current_setpoint_c + step
+        Args:
+            current_setpoint_c: 지금 구간의 설정 온도.
+            feedback_type: 손님이 누른 버튼. 온도 버튼이어야 한다.
+        Returns:
+            조정 후 값. **안전 범위 밖일 수 있다** — 재는 자리는 여기가 아니다(모듈 docstring).
+        Raises:
+            ValueError: 온도 버튼이 아니면(`PAUSE_AUTOMATION`).
+        """
+        step = _STEP_BY_TYPE.get(feedback_type)
+        if step is None:
+            raise ValueError(f"온도를 조정하는 어휘가 아닙니다: {feedback_type}")
+        return current_setpoint_c + step

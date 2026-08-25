@@ -12,7 +12,7 @@
 돌린 것은 되돌릴 대상이 아니라 존중할 의사표시다.
 
 - 밟는 순서: 존 실재 확인 → 복귀 시각 판정 → 지시 세우기 → 저장하기 → 감사 → 봉투.
-- 규칙을 맡기는 협력자: `ZoneOperationMode`(시각의 타임존) · `zone_mode_service.resolve_mode`
+- 규칙을 맡기는 협력자: `ZoneOperationMode`(시각의 타임존) · `ZoneModeService.resolve_mode`
   (*"지금 무슨 모드인가"* — 응답이 말하는 모드를 여기서 다시 고르지 않는다).
 - 트랜잭션을 열지 않는다 — 살아 있는 미래 행 취소와 삽입을 한 트랜잭션으로 묶는 것은 저장소
   슬롯(`ZoneOperationModeRepository.schedule`)이고, 그 경계는 어댑터 안이다.
@@ -34,7 +34,7 @@ from app.common.error import AppException, ZoneErrorCode
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.operation_mode import ZoneOperationMode
-from app.core.domain.services.zone import zone_mode_service
+from app.core.domain.services.zone.zone_mode_service import ZoneModeService
 from app.core.ports.repositories.zone_operation_mode_repository import ZoneOperationModeRepository
 from app.core.ports.repositories.zone_repository import ZoneRepository
 
@@ -74,12 +74,15 @@ class SetZoneOperationModeUsecase:
         self,
         zone_repository: ZoneRepository,
         zone_operation_mode_repository: ZoneOperationModeRepository,
+        zone_mode_service: ZoneModeService,
         clock: Callable[[], datetime] = utc_now,
     ):
         # 시각은 여기서 읽는다 — 도메인 서비스·엔티티는 시계를 모른다
         # (`app/common/clock.py` 규약 §2).
         self.zone_repository = zone_repository
         self.zone_operation_mode_repository = zone_operation_mode_repository
+        # 응답이 말하는 모드를 여기서 다시 고르지 않는다 — 저장한 행 전부를 이 판정에 넘긴다.
+        self.zone_mode_service = zone_mode_service
         self.clock = clock
 
     def execute(
@@ -199,6 +202,6 @@ class SetZoneOperationModeUsecase:
         #   응답이 그것을 못 말한다.
         return ZoneOperationModeResult(
             zone_id=zone_id,
-            mode=zone_mode_service.resolve_mode(saved, now),
+            mode=self.zone_mode_service.resolve_mode(saved, now),
             until=min((row.effective_at for row in saved if row.effective_at > now), default=None),
         )

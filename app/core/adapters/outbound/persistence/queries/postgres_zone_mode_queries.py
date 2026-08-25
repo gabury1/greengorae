@@ -21,7 +21,7 @@ ORDER BY zone_id, effective_at DESC` 가 그것을 문장 하나로 접는다 �
 docstring 이 짝이다).
 
 **`AUTO` 기본값을 여기서도 쓴다.** 지시가 하나도 없는 존은 목록에서 빠지지 않고 `AUTO` 로
-뜬다 — 그 규칙의 정본은 도메인(`zone_mode_service.resolve_mode`)이고 여기는 조인 바깥쪽
+뜬다 — 그 규칙의 정본은 도메인(`ZoneModeService.resolve_mode`)이고 여기는 조인 바깥쪽
 (존 전량)을 주어로 삼는 것으로 같은 답을 낸다.
 """
 
