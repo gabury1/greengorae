@@ -30,7 +30,7 @@ def to_zone(row: RowMapping) -> Zone:
     관용 강하를 하지 않는다 — 저장된 값이 `ZoneStatus` 어휘를 벗어났다면 그것은 복원
     실패로 시끄럽게 터져야 한다. 여기서 기본값으로 접으면 U 슬롯의 통짜 UPDATE 가 그
     접힌 값을 되써서 DB 에 굳는다(`to_hub`/`to_node` 가 표시 판정을 안 태우는 것과 같은
-    근거). 실제로 그 값이 앉을 수 있는지는 `ck_zones_status` 가 따로 막는다.
+    근거). 실제로 그 값이 저장될 수 있는지는 `ck_zones_status` 가 따로 막는다.
     """
     return Zone(
         id=row["id"],

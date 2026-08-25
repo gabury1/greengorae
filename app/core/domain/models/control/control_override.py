@@ -29,9 +29,10 @@ class ControlOverride(BaseModel):
     store_id: str
     kind: Literal["off", "on", "setpoint"]
     # HACK **`kind` 가 이 dict 의 모양을 정하는데 그 대응이 타입에 없다** — 판별 유니온을
-    #   dict 로 눌러놨다(Entity.md §2 가 금지하는 바로 그 모양). 계약이 흩어져 있다:
-    #   아래 검증기가 `payload.get("target_temp_c")` 를 까고 `store_schedule_service` 가
-    #   같은 키를 또 깐다. 한쪽만 고치면 조용히 갈린다.
+    #   dict 로 눌러놨다(Entity.md §2 가 금지하는 바로 그 모양). 계약이 타입 밖에 있어서
+    #   아래 검증기가 `payload.get("target_temp_c")` 를 손으로 깐다 — 오늘 그 키를 까는
+    #   자리는 그 검증기 하나지만, 읽는 쪽이 하나 더 생기면 그쪽도 손으로 까게 되고
+    #   한쪽만 고치면 조용히 갈린다.
     #   **지금 두는 이유**: control 은 새 알고리즘으로 갈아엎기로 한 도메인이라, 지금 Vo 를
     #   세우면 곧 버릴 것을 만든다. 그 판에서 함께 세운다.
     payload: dict[str, Any] | None = None

@@ -29,7 +29,7 @@ from app.core.domain.models.store.values.schedule import StoreSchedule
 class Store(BaseModel):
     # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
     # 이 타입은 상태를 대입으로 바꾼다(`change_profile` 의 `setattr` · 전이 메서드 넷) —
-    # 끄면 그 대입이 검증을 건너뛰어, 타입이 어긋난 값이 그대로 앉는다.
+    # 끄면 그 대입이 검증을 건너뛰어, 타입이 어긋난 값이 그대로 저장된다.
     model_config = ConfigDict(validate_default=True, validate_assignment=True)
 
     # 사용자 입력 필드의 길이 범위 (최소, 최대) — 무엇이 얼마나 길 수 있는지의 단일 진실원.
@@ -75,9 +75,10 @@ class Store(BaseModel):
     # 영업시간이 두 벌로 존재한다 — 이 필드와 아래 `schedule.operating`.
     #
     #    **정본은 `schedule` 이다**(은수 결정). 가르는 근거는 "무엇이 판정에
-    #    쓰이는가"다 — 영업 중인가·특별일·공휴일 판정은 `store_schedule_service` 가
-    #    `schedule.operating` 만 읽는다. 이 필드는 모바일 설정 화면이 저장·조회하는 값일 뿐
-    #    어떤 판정에도 들어가지 않는다.
+    #    쓰이는가"다 — 영업 중인가·특별일·공휴일 판정은 `schedule.operating` 만 읽는다.
+    #    그 판정을 지던 도메인 서비스는 2026-08-25 에 호출부 0 으로 걷혔고, 스케줄 판정은
+    #    제어부와 함께 다시 세운다. 이 필드는 모바일 설정 화면이 저장·조회하는 값일 뿐
+    #    그때도 판정에 들어가지 않는다.
     #
     #    그래서 **사장님이 모바일에서 바꾼 영업시간은 제어에 반영되지 않는다.** 둘을 잇는
     #    코드가 없기 때문이다. 통합 전까지 두 벌인 사실을 숨기지 않는다.

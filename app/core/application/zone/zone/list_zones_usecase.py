@@ -1,0 +1,169 @@
+"""application · Usecase — 매장의 존 목록(각 존의 배정 에어컨·운영 모드 포함)을 조회한다."""
+
+from datetime import datetime
+from typing import Callable
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+
+from app.common.clock import utc_now
+from app.core.application.device.result.aircon_detail_result import AirconDetailResult
+from app.core.application.zone.result.zone_detail_result import ZoneDetailResult, ZoneResult
+from app.core.domain.models.zone.enums.operation_mode import OperationMode
+from app.core.domain.services.zone.zone_mode_service import ZoneModeService
+from app.core.ports.contracts.zone import ZoneWithModeView
+from app.core.ports.queries.zone_mode_queries import ZoneModeQueries
+from app.core.ports.queries.zone_queries import ZoneQueries
+
+
+class ZoneModeBadgeResult(BaseModel):
+    """존 목록 한 줄에 붙는 모드 배지 — *"지금 무슨 모드로, 언제부터, 언제까지"*.
+
+    **상태를 늘 보여주기 위한 칸이다.** 수동으로 돌려 둔 것을 잊었느냐고 묻는 알림은 하지
+    않기로 했으므로(가을 두 달이면 60번 연속 *"잊으셨나요"* 이고 소음이 신호를 죽인다),
+    그 자리를 대신하는 것이 화면에 늘 떠 있는 이 배지다.
+
+    `until` 을 모드로 접지 않는다 — `AUTO` 인 존에도 미래 지시가 있을 수 있고, 무엇을
+    그릴지는 화면이 정한다(조회 뷰 `ZoneWithModeView` 와 같은 계약).
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    mode: OperationMode  # 지시가 하나도 없는 존은 `AUTO` 다 — 행 0개가 정상 상태다
+    # 그 모드가 **언제부터** 인가. 지시가 없어 `AUTO` 인 존은 `None` 이다 — 시작점이 없는
+    # 것이지 "아주 오래전부터" 가 아니다.
+    effective_at: datetime | None = None
+    # 그 존의 다음 미래 지시가 효력을 갖는 시각. 화면의 *"20:00 까지"* 가 이 값이고,
+    # 예약이 없으면 `None`(*"해제할 때까지"*)이다.
+    until: datetime | None = None
+
+    @classmethod
+    def of(cls, view: ZoneWithModeView) -> "ZoneModeBadgeResult":
+        """조회 뷰에서 화면 모양으로 옮긴다 — 필요한 것만 골라서."""
+        return cls(mode=view.mode, effective_at=view.effective_at, until=view.until)
+
+
+class ZoneListItemResult(BaseModel):
+    """존 목록 한 줄 — 존 상세에 모드 배지를 얹은 것.
+
+    상세 창구(`GetZoneDetailUsecase`)와 모양이 갈린다. 배지를 `ZoneDetailResult` 에 얹지
+    않은 것은 그것을 채우는 재료가 다른 포트(`ZoneModeQueries`)에서 오기 때문이다 — 상세는
+    그 포트를 안 읽으므로, 한 타입에 담으면 그 창구에서 늘 비어 있는 칸이 하나 선다.
+
+    존과 에어컨을 **여기서 다시 조립하지 않는다** — `ZoneDetailResult.of` 가 낸 것을 그대로
+    받아 옮긴다. 두 벌로 조립하면 존 필드가 하나 늘 때 한 곳만 고치는 사고가 난다.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    zone: ZoneResult  # 존 본체. 상세·쓰기 응답과 같은 모양이다
+    # 배정 0대인 존도 유효 → 가변 기본값이지만 pydantic 이 인스턴스마다 새 리스트를 만들어
+    # 공유 위험이 없다(`ZoneDetailResult.aircons` 와 같은 자리).
+    aircons: list[AirconDetailResult] = []
+    operation_mode: ZoneModeBadgeResult  # 모드 배지. 모드를 모르는 존은 없다(기본값이 `AUTO`)
+
+    @classmethod
+    def of(cls, detail: ZoneDetailResult, badge: ZoneModeBadgeResult) -> "ZoneListItemResult":
+        """존 상세와 배지를 한 줄로 합친다."""
+        return cls(zone=detail.zone, aircons=detail.aircons, operation_mode=badge)
+
+
+class ZoneListResult(BaseModel):
+    """존 목록이 응용을 떠나는 모양.
+
+    NOTE 배열을 응답 루트로 내보내지 않는다. `data` 가 배열이면 나중에 무엇도 못 붙인다
+    — 총건수·커서·집계를 더하는 순간 응답 모양이 바뀌어 클라이언트가 깨진다. 봉투를
+    씌워 두면 그 추가가 무해하다. 형제 `DeviceListResult`(재고 목록)가 같은 이유로
+    봉투이고, `ListWorkOrdersUsecase` 는 배열을 그대로 내보낸 자리를 `HACK` 으로
+    자백해 뒀다.
+
+    NOTE `total` 은 두지 않는다. 이 조회에는 잘림이 없어(`ZoneQueries` 도 어댑터도
+    `limit` 을 받지 않는다) 그 값이 `len(items)` 와 항상 같다 — 지금 넣으면 쓰이지 않는
+    칸이 하나 서는 것이고, 페이지네이션이 생기는 날 더하는 것이 무해하다.
+    `StoreListResult` 가 같은 이유로 `items` 만 든다.
+
+    돌려주는 유즈케이스가 이 파일 하나뿐이라 여기 산다(Result 규율의 "자리").
+    """
+
+    # 응답 본문 그 자체다 — 라우터가 이 타입을 그대로 통과시킨다.
+    model_config = ConfigDict(frozen=True)
+
+    items: list[ZoneListItemResult]  # 매장의 존 전부. 없으면 빈 리스트
+
+
+class ListZonesUsecase:
+    """한 매장의 존 전부를 각자의 배정 에어컨·운영 모드와 함께 화면 모양으로 낸다."""
+
+    def __init__(
+        self,
+        zone_queries: ZoneQueries,
+        zone_mode_queries: ZoneModeQueries,
+        zone_mode_service: ZoneModeService,
+        clock: Callable[[], datetime] = utc_now,
+    ):
+        # 조회 포트를 직접 받는다 — 얹을 판정이 없어 도메인 서비스를 지나지 않는다
+        # (`ZoneService` 모듈 docstring). 구현체는 배선이 정한다(의존성 역전 유지).
+        #
+        # 모드 축이 **다른 포트**인 것은 그 판정이 존별 *"앞선 마지막 살아 있는 지시"* 라
+        # 존 조회와 다른 조인이기 때문이다(`ZoneModeQueries` docstring). 그것을 `ZoneQueries`
+        # 에 얹으면 import-linter 독립성 계약 노드 하나가 두 축을 함께 뜻하게 된다.
+        self.zone_queries = zone_queries
+        self.zone_mode_queries = zone_mode_queries
+        # 판정도 함께 받는다 — 조회에 없는 존의 배지를 그 판정에게 물어 받는다(`_badge`).
+        self.zone_mode_service = zone_mode_service
+        # 모드는 컬럼이 아니라 시각으로 갈리는 판정이라 이 창구가 시각을 쥔다.
+        self.clock = clock
+
+    def execute(self, store_id: UUID) -> ZoneListResult:
+        """매장의 존 전부를 각자의 배정 에어컨·모드 배지와 함께 화면 모양으로 낸다.
+
+        1. 판정 시각을 한 번 읽는다 — 두 조회가 다른 시각을 보면 목록 안에서 과거와 미래가
+           어긋난다.
+        2. 매장의 존을 배정 에어컨까지 묶어 조회한다.
+        3. 같은 매장의 존별 현재 모드를 **한 번에** 조회해 존 축으로 접는다 — 존마다
+           물으면 N+1 이고 그 N 은 화면이 그리는 존 수 그대로다.
+        4. 하나씩 결과 타입으로 옮겨 봉투에 담는다.
+
+        존이 없는 매장은 빈 목록이다 — 정상이라 예외로 올리지 않는다. **없는 매장도 빈
+        목록**이다: 존재 판정은 조회 갈래의 일이 아니다(`ZoneQueries` 계약).
+
+        접힌(INACTIVE) 존도 함께 나간다. 거르는 축을 안 여는 것은 오늘 거르는 화면이 없어서고,
+        읽는 쪽이 빼려면 `status` 로 판정한다.
+
+        Args:
+            store_id: 목록의 경계가 되는 매장.
+
+        Returns:
+            존 상세와 모드 배지를 담은 봉투. `items` 의 정렬은 생성순이다 — 정하는 것은
+            조회 어댑터 `PostgresZoneQueries.find_zones_with_aircons` 이고(`zones.created_at`
+            오름차순), 이 유즈케이스는 `ZoneRepository` 를 아예 안 만진다.
+        """
+        now = self.clock()
+        views = self.zone_queries.find_zones_with_aircons(store_id)
+        badges = {
+            view.zone_id: ZoneModeBadgeResult.of(view)
+            for view in self.zone_mode_queries.find_modes_by_store(store_id=store_id, now=now)
+        }
+        return ZoneListResult(
+            items=[
+                ZoneListItemResult.of(ZoneDetailResult.of(view), self._badge(badges, view.zone.id, now))
+                for view in views
+            ]
+        )
+
+    def _badge(
+        self, badges: dict[UUID, ZoneModeBadgeResult], zone_id: UUID, now: datetime
+    ) -> ZoneModeBadgeResult:
+        """그 존의 배지 — 모드 조회에 없는 존이면 지시가 하나도 없을 때의 답을 쓴다.
+
+        모드 조회도 존 전량을 주어로 삼으므로(그 포트 계약) 두 조회가 같은 존 집합을 본다.
+        갈리는 것은 그 사이에 존이 생기거나 지워진 경우뿐이고, 그때도 목록에서 존이 사라지게
+        두지 않는다 — 모드를 모르는 존은 화면에 그릴 수 없다.
+
+        **기본값을 여기서 적지 않는다.** `AUTO` 라는 답의 정본은 도메인이라, 지시가 빈
+        목록일 때의 판정을 그대로 물어 받는다(`ZoneModeService.resolve_mode`).
+        """
+        badge = badges.get(zone_id)
+        if badge is not None:
+            return badge
+        return ZoneModeBadgeResult(mode=self.zone_mode_service.resolve_mode([], now))

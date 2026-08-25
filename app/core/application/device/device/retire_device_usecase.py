@@ -21,8 +21,7 @@ from datetime import datetime
 from typing import Callable
 
 from app.common.clock import utc_now
-from app.common.error import AppException, DeviceErrorCode
-from app.core.application.device.device.placement_conflict import placement_detail
+from app.core.application.device.device.placement_conflict import ensure_not_deployed
 from app.core.application.device.device_audit import emit_device_audit
 from app.core.application.device.result.device_result import DeviceResult
 from app.core.domain.models.auth.values.session import DashboardSession
@@ -68,12 +67,7 @@ class RetireDeviceUsecase:
         """
         mac = MacAddress.model_validate(mac_address)
 
-        placement = self.device_queries.find_device_placement(mac_address=mac)
-        if placement is not None:
-            raise AppException(
-                DeviceErrorCode.DEVICE_DEPLOYED,
-                detail=placement_detail(placement, action="폐기"),
-            )
+        ensure_not_deployed(self.device_queries, mac, action="폐기")
 
         now = self.clock()
         device = self.device_repository.update(mac_address=mac, mutate=lambda entity: entity.retire(now=now))

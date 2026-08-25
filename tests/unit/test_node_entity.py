@@ -1,7 +1,7 @@
 """domain/models/device — Node 엔티티가 흡수한 규칙 테스트.
 
-페어링 여부 판정이 `pairing_service` 와 `node_service` 에 **2벌**로 있었고,
-보고 주기 범위는 DTO 와 `node_config_service` 에 **2벌**이었다(격자 §4).
+페어링 여부 판정이 `PairingService` 와 `node_service` 에 **2벌**로 있었고,
+보고 주기 범위는 DTO 와 `NodeConfigService` 에 **2벌**이었다(격자 §4).
 한 인스턴스만 보고 답이 나오는 것들을 엔티티로 모은다.
 """
 
@@ -163,7 +163,7 @@ class TestChangeType:
 
     def test_전환하면_에어컨에서_떨어진다(self):
         # 슬롯 UNIQUE 는 (aircon_id, node_type) 이다 — 바꾼 타입 자리에 이미 다른 노드가
-        # 앉아 있을 수 있어, 붙은 채로 바꾸면 저장에서 충돌한다.
+        # 저장돼 있을 수 있어, 붙은 채로 바꾸면 저장에서 충돌한다.
         later = NOW + timedelta(minutes=1)
         node = _node(aircon_id=uuid4())
         node.change_type(NodeType.IR_NODE, now=later)

@@ -254,8 +254,10 @@ def test_v8_put_schedule_keeps_past_special_days(client):
 
     전에는 저장 시 `strip_past_special_days` 로 자동 제거했다. 2026-08-04 에 그 함수를
     걷었다 — 걷은 근거 셋(제어 영향·JSONB 비대·화면 노이즈)이 실측에서 전부 무너졌고
-    (`store_schedule_service` 모듈 docstring), 사용자가 명시해 보낸 것을 서버가 조용히
-    지우는 모양이었다.
+    (제어가 이 스케줄을 읽지 않았고, 프로덕션 3개 매장 전부 `special_days` 0건이라
+    비대도 화면 노이즈도 없었다), 사용자가 명시해 보낸 것을 서버가 조용히 지우는
+    모양이었다. 그 근거를 적어 두고 있던 매장 스케줄 판정 서비스는 2026-08-25 에
+    호출부 0 으로 함께 걷혔다.
     """
     with_past = {
         **_VALID_SCHEDULE,

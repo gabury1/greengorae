@@ -88,8 +88,8 @@ class MembershipRepository(Protocol):
 
         **저장 시점 불변식 하나**를 같은 트랜잭션에서 건다 — 회원이 active·미탈퇴이고
         매장이 연결 가능한 운영 상태인가. 한 행으로는 판정할 수 없는 규칙이라 엔티티가 못
-        지고(두 엔티티에 걸친다), 조회는 어댑터가 판정은 `membership_rules_service` 의 순수
-        함수가 진다 — U 의 저장 시점 불변식과 같은 분업이다.
+        지고(두 엔티티에 걸친다), 조회는 어댑터가 판정은 `MembershipRulesService` 가
+        진다 — U 의 저장 시점 불변식과 같은 분업이다.
 
         Raises:
             AppException: 회원이 active·미탈퇴가 아니면

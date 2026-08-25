@@ -25,6 +25,7 @@ from app.core.adapters.outbound.persistence.repositories.postgres_member_reposit
     PostgresMemberRepository,
 )
 from app.core.ports.repositories.member_repository import MemberRepository
+from app.core.domain.services.membership.membership_rules_service import MembershipRulesService
 
 
 # ---------------------------------------------------------------------------
@@ -117,7 +118,7 @@ def _sql(statement) -> str:
 
 def _find_statement(**kwargs) -> str:
     session = _RecordingSession([[]])
-    repo = PostgresMemberRepository(_SessionFactory(session))
+    repo = PostgresMemberRepository(_SessionFactory(session), MembershipRulesService())
 
     repo.find(uuid4(), **kwargs)
 
@@ -161,7 +162,7 @@ class TestTheUpdateSlotLocksItsOwnRow:
     def test_update_locks_before_it_restores_the_entity(self):
         script = [[_member_row()], [_member_row()]]
         session = _RecordingSession(script)
-        repo = PostgresMemberRepository(_SessionFactory(session))
+        repo = PostgresMemberRepository(_SessionFactory(session), MembershipRulesService())
 
         repo.update(uuid4(), lambda member: None)
 
@@ -172,7 +173,7 @@ class TestTheUpdateSlotLocksItsOwnRow:
     def test_the_write_follows_the_lock_in_the_same_transaction(self):
         script = [[_member_row()], [_member_row()]]
         session = _RecordingSession(script)
-        repo = PostgresMemberRepository(_SessionFactory(session))
+        repo = PostgresMemberRepository(_SessionFactory(session), MembershipRulesService())
 
         repo.update(uuid4(), lambda member: None)
 
@@ -203,7 +204,7 @@ class TestSignaturesEncodeTheContract:
         assert names[0] == "member_id", f"R 슬롯의 첫 인자가 키가 아니다 — {names}"
 
     def test_passing_the_lock_positionally_is_a_runtime_error(self):
-        repo = PostgresMemberRepository(_SessionFactory(_RecordingSession([[]])))
+        repo = PostgresMemberRepository(_SessionFactory(_RecordingSession([[]])), MembershipRulesService())
 
         with pytest.raises(TypeError):
             repo.find(uuid4(), True)

@@ -53,6 +53,7 @@ from app.core.domain.models.member.member import Member
 from app.core.domain.models.auth.refresh_token import RefreshToken
 from app.core.ports.contracts.session import SessionContextView
 from app.core.domain.models.member.store_invitation import InviteCodeHash, StoreInvitation
+from app.core.domain.services.membership.membership_rules_service import MembershipRulesService
 
 
 def _pg_sql(statement) -> str:
@@ -258,7 +259,7 @@ def membership_context_row(
 def _repo(session: FakeSession) -> PostgresMemberRepository:
     """회원 한 사람의 정본 어댑터. 2026-08-01 전환에서 초대 시크릿을 안 받게 됐다 —
     초대는 다른 엔티티라 다른 저장소(`PostgresStoreInvitationRepository`)로 갈렸다."""
-    return PostgresMemberRepository(FakeSessionFactory(session))
+    return PostgresMemberRepository(FakeSessionFactory(session), MembershipRulesService())
 
 
 def _invitation_repo(session: FakeSession) -> PostgresStoreInvitationRepository:

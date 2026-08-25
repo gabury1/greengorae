@@ -24,8 +24,9 @@ NOTE **걷은 것을 되살리지 마라.** `insert_membership` 은 정본 C 와
 - SQL·트랜잭션 사용 방식은 바뀌지 않았다(같은 쿼리, 같은 순서, 같은 락).
 - **이 파일은 판정하지 않는다.** 조회(및 `FOR UPDATE` 락)와 저장만 지고, "마지막
   owner"·"연결 가능"·"역할 멱등"처럼 조회 결과로 결정되는 규칙은 전부
-  `membership_rules_service`의 순수 함수에 위임한다 — 그 함수들이 조회 결과를 bool/str
-  인자로만 받고 실패 시 `AppException`을 던진다. HTTP로의 번역은 어댑터
+  `MembershipRulesService`에 위임한다 — 그 판정들이 조회 결과를 bool/str 인자로만 받고
+  실패 시 `AppException`을 던진다. 그 서비스는 **호출자가 인자로 넘긴다**: 이 모듈에는
+  상태가 없고, 인스턴스를 쥐는 것은 이 함수들을 부르는 어댑터다. HTTP로의 번역은 어댑터
   경계(`app.common.error.error_handler`) 한 곳의 몫이다(Exception 부품 §7).
 
   이 파일에 `raise AppException`이 하나도 없다는 사실 자체가 계약이다. 판정이 여기 남으면
@@ -47,7 +48,7 @@ from app.core.adapters.outbound.persistence.support.member_clauses import usable
 from app.core.adapters.outbound.persistence.orm.member import MemberRow, MembershipRow
 from app.core.adapters.outbound.persistence.orm.store import StoreRow
 from app.core.domain.models.member.member import is_usable_state
-from app.core.domain.services.membership import membership_rules_service
+from app.core.domain.services.membership.membership_rules_service import MembershipRulesService
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.store.enums.store_status import StoreStatus
@@ -73,7 +74,7 @@ def _membership_from_row(row) -> MembershipView:
     """행 → 소속 투영. 어휘는 **경계에서 enum 으로 좁힌다.**
 
     `MembershipView` 는 frozen dataclass 라 런타임 검증이 없다 — 원시 문자열을 그대로 담으면
-    타입은 `StoreRole` 이라고 말하는데 실제로는 `str` 이 들어앉는다. 여기서 좁혀야 저장된
+    타입은 `StoreRole` 이라고 말하는데 실제로는 `str` 이 그대로 들어간다. 여기서 좁혀야 저장된
     어휘가 도메인 어휘와 갈릴 때 그 자리에서 터진다(DB CHECK 가 같은 값들을 강제하므로
     정상 행은 전부 통과한다).
     """
@@ -183,16 +184,21 @@ def _fetch_has_last_owner_conflict(session, member_id: UUID) -> bool:
     return row is not None
 
 
-def ensure_member_not_last_owner(session, member_id: UUID) -> None:
+def ensure_member_not_last_owner(
+    session,
+    member_id: UUID,
+    membership_rules_service: MembershipRulesService,
+) -> None:
     """이 회원을 정지/강등해도 매장에 owner가 남는지 조회하고, 마지막 owner면 판정을 위임한다.
 
-    조회(이 함수)와 판정(`membership_rules_service.ensure_not_last_owner`)을 가른다 — 판정
+    조회(이 함수)와 판정(`MembershipRulesService.ensure_not_last_owner`)을 가른다 — 판정
     자체("남은 owner가 0명이면 금지")는 DB 기술과 무관한 사실이라 도메인 서비스가 지고, 이
     함수는 그 사실을 세는 SQL만 진다.
 
     Args:
         session: write_tx()가 연 트랜잭션 내 SQLAlchemy Session.
         member_id: 정지/강등 대상 회원.
+        membership_rules_service: 판정의 정본. 부르는 어댑터가 생성자로 받은 것을 그대로 넘긴다.
     Raises:
         AppException: 이 회원이 어느 매장에서든 마지막 남은 active owner면
             MembershipErrorCode.LAST_OWNER_FORBIDDEN(409).
@@ -240,6 +246,7 @@ def ensure_member_and_store_connectable(
     *,
     member_id: UUID,
     store_id: UUID,
+    membership_rules_service: MembershipRulesService,
 ) -> None:
     """소속 부여/재활성화의 선행조건(회원 active&미탈퇴, 매장 존재&운영 상태)을 조회하고 판정한다.
 
@@ -250,6 +257,7 @@ def ensure_member_and_store_connectable(
         session: write_tx()가 연 트랜잭션 내 SQLAlchemy Session.
         member_id: 연결하려는 회원.
         store_id: 연결하려는 매장.
+        membership_rules_service: 회원 쪽 판정의 정본. 부르는 어댑터가 그대로 넘긴다.
     Raises:
         AppException: 회원이 없거나 active·미탈퇴 상태가 아니면
             MemberErrorCode.MEMBER_NOT_FOUND(404). 매장이 없으면

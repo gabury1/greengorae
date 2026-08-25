@@ -67,8 +67,12 @@ _ambient_session: ContextVar[Optional[Session]] = ContextVar("_ambient_session",
 #
 # LIMIT 그 대신 **실행 컨텍스트를 넘으면 딱지가 안 돌아온다.** `asyncio.to_thread` 는
 # 컨텍스트를 복사하므로 워커가 세운 값이 부모에 안 보인다(`Session` 객체에 달면 보인다).
-# 오늘 그 자리는 없다 — 경계를 여는 여섯 usecase 가 전부 동기라 블록 안에서 await 하지
-# 않는다. 경계 안에서 `to_thread` 를 쓰게 되는 날 이 선택을 다시 봐야 한다.
+# 오늘 그 자리는 없다 — 경계를 여는 자리가 전부 동기라 블록 안에서 await 하지 않는다.
+# 그 자리는 `with self.unit_of_work` 를 여는 곳이고(usecase 들과 도메인 서비스
+# `HubService.unassign`), `app/core` 에서 그 문장을 훑으면 목록이 그대로 나온다 —
+# 포트 `unit_of_work.py` docstring 의 사용례 한 줄은 호출부가 아니라 빼고 읽어라. 그
+# 목록에 `async def` 가 하나라도 서면 이 문단이 거짓이 된다. 경계 안에서 `to_thread` 를
+# 쓰게 되는 날 이 선택을 다시 봐야 한다.
 _tx_depth: ContextVar[int] = ContextVar("_tx_depth", default=0)
 _tx_rollback_only: ContextVar[bool] = ContextVar("_tx_rollback_only", default=False)
 

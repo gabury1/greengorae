@@ -54,6 +54,7 @@ from app.core.application.feedback import (
 )
 from app.core.application.insights import (
     GetRecentEventsUsecase,
+    ListZoneScheduleChangesUsecase,
 )
 from app.core.application.member import (
     GetMemberUsecase,
@@ -94,8 +95,12 @@ from app.core.application.zone import (
     CreateZoneUsecase,
     DeleteZoneUsecase,
     DetachAirconFromZoneUsecase,
+    ExpandFeedbackUsecase,
     GetZoneDetailUsecase,
+    GetZoneScheduleUsecase,
     ListZonesUsecase,
+    SaveZoneScheduleUsecase,
+    SetZoneOperationModeUsecase,
     UpdateZoneUsecase,
 )
 
@@ -136,6 +141,7 @@ __all__ = [
     "ListWorkOrdersUsecase",
     "GetMobileHomeUsecase",
     "GetRecentEventsUsecase",
+    "ListZoneScheduleChangesUsecase",
     "GetStoreSettingsUsecase",
     "HubStatusUsecase",
     "JoinStoreUsecase",
@@ -166,7 +172,11 @@ __all__ = [
     "CreateZoneUsecase",
     "DeleteZoneUsecase",
     "DetachAirconFromZoneUsecase",
+    "ExpandFeedbackUsecase",
     "GetZoneDetailUsecase",
+    "GetZoneScheduleUsecase",
     "ListZonesUsecase",
+    "SaveZoneScheduleUsecase",
+    "SetZoneOperationModeUsecase",
     "UpdateZoneUsecase",
 ]

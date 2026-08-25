@@ -131,6 +131,15 @@ ALLOWED_NON_NO_ACTION_FKS = {
     "fk_work_order_devices_hub_id_hubs",
     "fk_work_order_devices_node_id_nodes",
     "fk_work_order_devices_work_order_id",
+    # 이력이 매장을 가리키는 FK(20260821_0003). 매장이 이 표의 소유자라, 매장이 사라진
+    # 이력은 어느 매장 것인지 말할 수 없는 행이 된다 — 남겨 둘 값이 아니다. 같은 표의
+    # 존·회원 FK 는 NO ACTION 이라 여기 없다(존 삭제는 슬롯이 귀속을 먼저 푼다).
+    "fk_zone_schedule_changes_store_id_stores",
+    # 시간표가 존을 가리키는 FK(20260821_0001). 존이 사라지면 그 시간표는 가리킬 대상이
+    # 없어 남겨 둘 값이 아니다 — 형제 표들과 갈리는 자리다. 이력·모드는 "그때 이랬다"를
+    # 지는 표라 존 삭제 슬롯이 손으로 정리하지만(귀속 해제 · 행 삭제), 시간표는 존의
+    # 현재 설정이라 존과 생명주기가 같다. 그래서 여기만 CASCADE 다.
+    "fk_zone_schedules_zone_id_zones",
 }
 
 EXPECTED_EXACT_COLUMNS = {

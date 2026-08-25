@@ -50,6 +50,7 @@ from app.core.application.membership import (
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.services.membership.membership_grant_service import MembershipGrantService
 from app.core.ports.external.dashboard_auth import DashboardSession
+from app.core.domain.services.membership.membership_rules_service import MembershipRulesService
 
 from tests.integration.conftest import make_integration_engine
 
@@ -134,7 +135,7 @@ def _seed_base(engine):
 
 def _build_client(engine) -> TestClient:
     session_factory = sessionmaker(engine)
-    membership_repo = PostgresMembershipRepository(session_factory)
+    membership_repo = PostgresMembershipRepository(session_factory, MembershipRulesService())
     # 부여 규칙(신규·멱등·재활성·승격)의 정본. 부여·owner 이전 둘이 같은 인스턴스를 나눠 쓴다.
     grant_service = MembershipGrantService(membership_repo)
     # NOTE **아래 유즈케이스들은 `UnitOfWork` 를 받지 않는다.** 부여·owner 이전은 호출당
@@ -142,7 +143,7 @@ def _build_client(engine) -> TestClient:
     #    있든 없든 결과가 같다 — 그래서 이 파일은 원자성을 재지 못한다.
     #    "find_by 와 뒤따르는 create/update 가 한 트랜잭션인가" 를 실제로 재는 것은 파일
     #    맨 아래 `test_grant_assembly_is_one_lump_…` 하나이고, 그쪽은 조립을 직접 태운다.
-    user_repo = PostgresMemberRepository(session_factory)
+    user_repo = PostgresMemberRepository(session_factory, MembershipRulesService())
     # 매장을 조인한 투영(목록·소속)은 조회 구현이 가진다 — 정본과 같은 session_factory를 공유한다.
     member_queries = PostgresMemberQueries(session_factory)
     membership_queries = PostgresMembershipQueries(session_factory)
@@ -1576,7 +1577,7 @@ def test_reactivating_a_membership_of_a_non_operating_store_is_still_409(db_clie
 # 2026-08-06 — 매장 게이트가 도메인 서비스에서 어댑터로 인라인됐다
 # ---------------------------------------------------------------------------
 #
-# `membership_rules_service.ensure_store_connectable` 이 걷혔다. 조건의 정본은
+# `MembershipRulesService.ensure_store_connectable` 이 걷혔다. 조건의 정본은
 # `StoreStatus.is_connectable` 하나이고, 그것을 감싸 `STORE_NOT_FOUND`/`MEMBERSHIP_CONFLICT`
 # 를 싣던 두 줄은 유일한 호출부(`membership_helpers.ensure_member_and_store_connectable`)로
 # 들어갔다. 그 함수의 단위 테스트가 재던 4케이스가 **이 자리로 옮겨 온다** — 게이트가
@@ -1729,7 +1730,7 @@ def test_grant_assembly_is_one_lump_r_sees_it_and_a_failure_leaves_nothing(db_cl
     """
     _client, engine = db_client
     session_factory = sessionmaker(engine)
-    repo = PostgresMembershipRepository(session_factory)
+    repo = PostgresMembershipRepository(session_factory, MembershipRulesService())
     grant_service = MembershipGrantService(repo)
     uow = SqlAlchemyUnitOfWork(session_factory)
     now = datetime.now(timezone.utc)

@@ -179,7 +179,7 @@ class NodeRepository(Protocol):
 
         **슬롯 타입은 노드 자신이 정한다.** 요청이 준 `node_type` 으로 슬롯을 비우면 그
         값이 노드의 실제 타입과 같다는 것을 앞선 검증
-        (`pairing_service.check_node` → NODE_TYPE_MISMATCH)에 기대게 된다. 여기서는 잠근
+        (`PairingService.check_node` → NODE_TYPE_MISMATCH)에 기대게 된다. 여기서는 잠근
         노드 행의 `node_type` 을 그대로 쓰므로 그 보장이 필요 없다.
 
         **왜 이 원자는 `UnitOfWork` 로 안 접히나.** 접으려면 위 (1)
@@ -348,7 +348,7 @@ class NodeRepository(Protocol):
         조회에서 그건 사고다. 명시 인자면 같은 오타가 TypeError 로 즉사한다.
 
         **연 필터마다 근거(= 이미 그 축으로 거르는 조회 어댑터)**. 좌표를 줄 번호로 안 적는다 —
-        슬롯이 옮겨 앉을 때 산문만 낡고, 그 자리를 아무도 안 잰다. 슬롯 이름으로 적는다:
+        슬롯이 옮겨 저장될 때 산문만 낡고, 그 자리를 아무도 안 잰다. 슬롯 이름으로 적는다:
           · `aircon_id` — `PostgresDeviceQueries.find_aircon_with_nodes`
             (`nodes.c.aircon_id == aircon_id`) · `.find_aircons_with_nodes`
             (`nodes.c.aircon_id.in_(aircon_ids)`)
@@ -399,7 +399,7 @@ class NodeRepository(Protocol):
         하나뿐이었고 그것이 성립하지 않는다: 행→엔티티 변환이 표시용 `effective_status` 를
         `status` 자리에 구우면 통짜 UPDATE 가 그 표시값을 DB 에 굳혀
         `uq_nodes_active_aircon_type`(술어 `status in ('ONLINE','PROVISIONING')`)에서 빠져
-        같은 슬롯에 노드 둘이 앉는다 — 그런데 정본 복원(`to_node`)과 표시
+        같은 슬롯에 노드 둘이 저장된다 — 그런데 정본 복원(`to_node`)과 표시
         (`to_displayed_node`)가 갈려 있어 2단계가 저장값 그대로다. 남은 것은 단일 행
         read-modify-write 뿐이고 그건 U 의 정의다. 경쟁이 없는데 원자로 두면 "이건 왜
         원자지"라는 질문이 영원히 남는다.

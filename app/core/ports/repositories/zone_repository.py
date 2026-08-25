@@ -76,7 +76,7 @@ class ZoneRepository(Protocol):
         """
         ...
 
-    def find(self, *, store_id: UUID, zone_id: UUID, for_update: bool = False) -> Optional[Zone]:
+    def find(self, *, store_id: UUID, zone_id: UUID) -> Optional[Zone]:
         """존 하나를 찾는다. 없으면 None.
 
         `store_id` 는 **맨 앞·키워드 전용·기본값 없음**이다(fail-open 금지, 인자 순서와
@@ -89,20 +89,22 @@ class ZoneRepository(Protocol):
         경계를 건너뛴다. 필요해지는 날 `UUID | AnyStore` 로 넓히면 되고, 그 방향은
         호환된다(좁은 쪽에서 넓은 쪽으로).
 
-        `for_update` — `True` 면 잠그는 SELECT 로 읽는다. 세 축은 형제 포트와 같다:
-          · **"고칠 셈으로 읽는다"는 뜻이다.** 읽은 값으로 판정해 곧 그 행을 고칠 자리면
-            켠다. 끄고 읽으면 두 문장 사이에 남이 그 행을 바꿀 수 있다.
-          · **켜면 안 고칠 행도 잠근다.** 판정이 거짓으로 나 쓰기를 안 해도 락은 남는다.
-          · **경계 인자와 직교한다** — 잠기는 것은 매치한 그 행이다.
+        **잠그며 읽는 갈래를 안 연다.** `for_update` 인자가 있었고 잠그는 갈래만
+        `read_tx()` 로 열어 주변 `UnitOfWork` 경계에 합류시키는 예외까지 딸려 있었는데,
+        그것을 켜는 유일한 호출부가 되돌리기 창구였다(2026-08-24 제품에서 빠졌다).
+        **점유자 없는 arm 을 열어 두지 않는다** — `ANY_STORE` 를 안 여는 것과 같은 근거다.
 
-        NOTE **오늘 이 인자는 계약만 열어 둔 것이고, 켜는 호출부가 없다.** 켜도 이
-        어댑터에서는 락이 이 슬롯 밖으로 안 이어진다 — 읽기 슬롯이 주변 `UnitOfWork`
-        세션에 합류하지 않고 `session_factory()` 를 직접 열어, `with` 가 닫히는 순간 락이
-        풀린다(어댑터 클래스 docstring 의 NOTE). **이걸로 창이 닫힌다고 쓰지 마라.**
+        되살릴 날의 규약을 여기 남긴다. ① `read_tx()` 합류가 **짝이다** — 안 그러면 락이
+        슬롯을 나가는 순간 풀려 아무 창도 안 닫으면서 호출부만 닫힌 줄 안다. ② 그러므로
+        `with unit_of_work:` **안에서** 불러야 뜻이 선다. ③ 강도는 `FOR NO KEY UPDATE`
+        여야 한다 — 같은 존을 잠그는 형제 슬롯(`ZoneScheduleRepository` 의 쓰기 셋 ·
+        `ZoneOperationModeRepository.schedule`)과 어긋나면, 자식 FK INSERT 가 잡는
+        `FOR KEY SHARE` 와 부딪혀 데드락이 난다(근거와 실측은
+        `postgres_zone_schedule_repository` 모듈 docstring 의 "락 강도").
 
-        NOTE **행이 아직 없는 자리는 이 인자로 안 닫힌다.** 0행을 매치한
-        `SELECT … FOR UPDATE` 는 아무것도 잠그지 않아 같은 이름의 동시 INSERT 가 그대로
-        지나간다 — 그 경쟁을 닫는 것은 락이 아니라 `uq_zones_store_id_name` 이다.
+        NOTE **행이 아직 없는 자리는 락으로 안 닫힌다.** 0행을 매치한 `SELECT … FOR UPDATE`
+        는 아무것도 잠그지 않아 같은 이름의 동시 INSERT 가 그대로 지나간다 — 그 경쟁을 닫는
+        것은 락이 아니라 `uq_zones_store_id_name` 이다.
         """
         ...
 
@@ -155,12 +157,17 @@ class ZoneRepository(Protocol):
     def delete(self, *, store_id: UUID, zone_id: UUID) -> bool:
         """존을 지운다 — 존을 가리키던 참조를 먼저 풀고, 행 삭제까지 **한 트랜잭션**으로.
 
-        푸는 것은 둘이다: 배정된 에어컨(`aircons.zone_id`)과 그 존에 매달린 피드백
-        (`comfort_feedback.zone_id`). 뒤엣것은 **행을 지우지 않고 귀속만 되돌린다** —
-        손님이 낸 반응은 존이 사라져도 원장에 남아야 하고, 매장 귀속은
-        `comfort_feedback.store_id` 가 계속 진다.
+        푸는 것은 넷이다. 셋은 **행을 지우지 않고 귀속만 되돌린다**(`zone_id` → NULL) —
+        배정된 에어컨(`aircons.zone_id`) · 그 존에 매달린 피드백
+        (`comfort_feedback.zone_id`) · 시간표 변경 이력(`zone_schedule_changes.zone_id`).
+        뒤 둘은 존이 사라져도 원장에 남아야 하고, 매장 귀속은 각자의 `store_id` 가 계속
+        진다. 넷째(`zone_operation_modes.zone_id`)만 **행째 지운다** — 그 표에는 `store_id`
+        가 없어 귀속을 비우면 아무 축으로도 안 읽히는 행이 남고, 그 행은 이력이 아니라
+        *지금 이 존이 무엇으로 도나* 를 정하는 판정 입력이다(근거의 정본은 어댑터의 그 슬롯
+        docstring). 다섯째 참조 `zone_schedules.zone_id` 는 **CASCADE 라 이 슬롯에 문장이
+        없다** — 시간표는 존이 없으면 무의미해 DB 가 함께 지운다.
 
-        한 슬롯인 이유는 그 FK 둘이 `ondelete` 없이(= NO ACTION) 걸려 있기 때문이다.
+        한 슬롯인 이유는 그 FK 넷이 `ondelete` 없이(= NO ACTION) 걸려 있기 때문이다.
         해제와 행 삭제를 두 트랜잭션으로 가르면 그 사이가 양방향으로 깨진다 — 해제 커밋 후
         DELETE 전에 배정이 끼면 DELETE 가 FK 로 막혀 **번역 없는 500**, DELETE 가 먼저
         들어가면 배정 쪽이 사라진 부모를 가리킨다
@@ -186,8 +193,13 @@ class ZoneRepository(Protocol):
 
                     psql "$TEMPIO_TEST_DATABASE_URL" -c "\\d zones"    # 'Referenced by' 절
 
-                오늘 그 절에 있는 것은 `aircons.zone_id` 와 `comfort_feedback.zone_id`
-                둘이고, 이 슬롯이 둘 다 푼다. **여기 셋째가 붙는 날 이 슬롯이 함께 안
-                바뀌면 그 매장의 존 삭제가 500 이 된다.**
+                오늘 그 절에 있는 것은 다섯이다 — `aircons.zone_id` ·
+                `comfort_feedback.zone_id` · `zone_operation_modes.zone_id` ·
+                `zone_schedule_changes.zone_id` (넷 다 NO ACTION) 과
+                `zone_schedules.zone_id`(CASCADE). 앞 넷은 이 슬롯이 전부 풀고, 마지막
+                하나는 DB 가 진다. **여기 여섯째가 붙는 날 이 슬롯이 함께 안 바뀌면 그
+                매장의 존 삭제가 500 이 된다** — 그 짝을 산문 밖에서 붙잡는 래칫은
+                `tests/unit/test_zone_repository_contract.py` 의
+                `TestEveryZoneReferenceIsReleased` 다.
         """
         ...

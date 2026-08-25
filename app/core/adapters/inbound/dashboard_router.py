@@ -13,9 +13,10 @@ from typing import Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Security
+from pydantic import ValidationError
 
 from app.common.authorization import forbid_self_target
-from app.common.error import AppException, MemberErrorCode
+from app.common.error import AppException, MemberErrorCode, ZoneErrorCode
 from app.common.dependencies import (
     get_archive_dashboard_membership_usecase,
     get_aircon_detail_usecase,
@@ -56,9 +57,11 @@ from app.common.dependencies import (
     get_create_zone_usecase,
     get_delete_zone_usecase,
     get_detach_aircon_from_zone_usecase,
+    get_list_zone_schedule_changes_usecase,
     get_list_zones_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
+    get_save_zone_schedule_usecase,
     get_suspend_dashboard_member_usecase,
     get_transfer_store_owner_usecase,
     get_unpair_node_from_aircon_usecase,
@@ -69,6 +72,7 @@ from app.common.dependencies import (
     get_update_zone_usecase,
     get_work_order_detail_usecase,
     get_zone_detail_usecase,
+    get_zone_schedule_usecase,
 )
 from app.core.application.device.device.list_devices_usecase import DeviceListResult
 from app.core.application.device.device.update_device_usecase import DeviceUpdatedResult
@@ -90,6 +94,7 @@ from app.core.adapters.inbound.dto.dashboard_request import (
     StoreScheduleRequest,
     TransferStoreOwnerRequest,
     CreateZoneRequest,
+    SaveZoneScheduleRequest,
     UpdateAirconRequest,
     UpdateDashboardMembershipRequest,
     UpdateDashboardMemberRequest,
@@ -97,6 +102,16 @@ from app.core.adapters.inbound.dto.dashboard_request import (
 )
 
 # Result 는 배럴로 재수출하지 않는다 — 그 usecase 곁의 라우터만 응답 모양으로 쓴다.
+# 시간표 편집의 입력 계약(`ZoneScheduleOp`)도 같은 이유로 배럴을 안 탄다 — 그 창구
+# 하나가 쓰는 타입이고 자리는 그 유즈케이스 파일이다.
+from app.core.application.zone.schedule.save_zone_schedule_usecase import (
+    ScheduleOpKind,
+    ZoneScheduleOp,
+)
+from app.core.application.insights.list_zone_schedule_changes_usecase import (
+    ListZoneScheduleChangesUsecase,
+    ZoneScheduleChangesPageResult,
+)
 from app.core.application.store.schedule.result.store_schedule_result import StoreScheduleResult
 from app.core.application.store.store.get_store_detail_usecase import StoreDetailResult
 from app.core.application.store.store.create_store_usecase import StoreCreatedResult
@@ -158,7 +173,9 @@ from app.core.application import (
     DeleteZoneUsecase,
     DetachAirconFromZoneUsecase,
     GetZoneDetailUsecase,
+    GetZoneScheduleUsecase,
     ListZonesUsecase,
+    SaveZoneScheduleUsecase,
     UpdateZoneUsecase,
 )
 from app.core.application.member.result.member_detail_result import MemberDetailResult
@@ -665,6 +682,106 @@ def detach_zone_aircon(
 ):
     usecase.execute(admin=admin, store_id=store_id, zone_id=zone_id, aircon_id=aircon_id)
     return success()
+
+
+# 시간표는 **존 자원 아래 한 자리**다(`…/zones/{zone_id}/schedule`). 전용 라우터 파일을
+# 만들지 않는다 — 이 레포는 라우터를 client-surface(dashboard/mobile/device) 단위로만
+# 가른다. 저장이 `PATCH` 인 것은 본문이 **편집 목록**이라서다(D6 정정): 보낸 편집만 저장되고 안
+# 보낸 좌표는 그대로 남는다. **시간표 편집은 운영자만 한다** — 사장님이 값을 바꾸는 길은
+# 춥다·더워요 쪽이다.
+
+
+@dashboard_router.get("/stores/{store_id}/zones/{zone_id}/schedule")
+def get_zone_schedule(
+    store_id: UUID,
+    zone_id: UUID,
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: GetZoneScheduleUsecase = Depends(get_zone_schedule_usecase),
+):
+    return success(usecase.execute(store_id=store_id, zone_id=zone_id))
+
+
+def _op_shape_detail(error: ValidationError) -> Optional[str]:
+    """모양 규칙 거절에서 **사람이 읽을 문장만** 추린다.
+
+    `str(error)` 를 그대로 실으면 보낸 값(`input_value=`)과 pydantic 문서 URL 까지 응답에
+    나간다 — 검증 실패에 요청 원문을 싣지 않는 것이 이 경계의 정책이고, 같은 이유로
+    `error_handler._validation_summary` 도 `loc` 과 `msg` 만 추린다. 모양 규칙의 사유는
+    `ZoneScheduleOp.validate_shape` 가 이미 한국어 한 문장으로 써 뒀으므로 그 문장만 옮기면
+    화면이 그대로 보여 줄 수 있다. `loc` 은 안 싣는다 — 유즈케이스 입력 계약의 필드 이름이라
+    채널이 받은 키 이름과 같다는 보장이 없다.
+
+    Args:
+        error: `ZoneScheduleOp` 를 세우다 나온 pydantic 거절.
+    Returns:
+        추린 사유. 추릴 문장이 없으면 `None` 이고, 그때는 에러코드의 표준 메시지가 나간다.
+    """
+    reasons = [str(item.get("msg", "")).removeprefix("Value error, ") for item in error.errors()]
+    return "; ".join(reason for reason in reasons if reason) or None
+
+
+@dashboard_router.patch("/stores/{store_id}/zones/{zone_id}/schedule")
+def save_zone_schedule(
+    store_id: UUID,
+    zone_id: UUID,
+    req: SaveZoneScheduleRequest,
+    admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: SaveZoneScheduleUsecase = Depends(get_save_zone_schedule_usecase),
+):
+    # DTO 를 dict 로 되풀지 않는다 — 타입만 사라지고 결합은 그대로다(Usecase §2).
+    # 좌표의 존 축은 경로가 정하므로 `zone_id` 는 넘기는 입력에 없다.
+    #
+    # **모양 규칙이 여기서 실행된다.** `ZoneScheduleOp` 를 세우는 것이 곧
+    # `validate_shape` 를 돌리는 것이고, 그 거절은 pydantic `ValidationError` 다 —
+    # `RequestValidationError` 의 하위가 아니라 예외 핸들러가 모른다
+    # (`error_handler.py` 가 아는 넷에 없다). 안 옮기면 포괄 핸들러를 타고 사용자 잘못이
+    # 500 + traceback 으로 나간다. 같은 검사를 DTO 에 복제하지 않는 것은 그러면 모양 규칙이
+    # 두 벌이 되기 때문이고(그 규칙의 소유자는 `validate_shape` 하나다), 전역에 pydantic
+    # `ValidationError` 핸들러를 얹지 않는 것은 그것이 다른 모든 도메인 모델의 검증 실패까지
+    # 같은 응답으로 접기 때문이다. 그래서 번역은 이 창구 한 자리에 둔다.
+    try:
+        ops = [
+            ZoneScheduleOp(
+                op=ScheduleOpKind(o.op),
+                iso_weekday=o.iso_weekday,
+                at=o.at,
+                to_iso_weekday=o.to_iso_weekday,
+                to_at=o.to_at,
+                setpoint_c=o.setpoint_c,
+            )
+            for o in req.ops
+        ]
+    except ValidationError as error:
+        raise AppException(
+            ZoneErrorCode.ZONE_SCHEDULE_OP_SHAPE_INVALID, detail=_op_shape_detail(error)
+        ) from error
+
+    return success(usecase.execute(admin=admin, store_id=store_id, zone_id=zone_id, ops=ops))
+
+
+# 추적 창구는 **존 아래가 아니라 매장 아래**다(`…/stores/{store_id}/schedule-changes`).
+# 존이 지워진 이력도 목록에 떠야 하는데(귀속이 풀려 `zone_id` 가 비어 있다) 존 아래 두면
+# 그 행들이 경로로 닿을 수 없는 자리가 된다 — 이력을 남긴 이유가 *"지워진 뒤에도 무엇이
+# 있었는지 안다"* 이므로 그러면 표가 자기 목적을 잃는다.
+#
+# **쿼리 파라미터를 요청 DTO 로 묶지 않는다** — 이 레포의 커서 목록 창구들
+# (`…/readings` · `…/commands` · `…/work-orders`)이 전부 `Query()` 를 그대로 든다.
+# 여기서만 DTO 를 두면 같은 모양의 창구가 두 철자로 갈린다.
+
+
+@dashboard_router.get(
+    "/stores/{store_id}/schedule-changes",
+    response_model=SuccessResponse[ZoneScheduleChangesPageResult],
+)
+def list_zone_schedule_changes(
+    store_id: UUID,
+    # 페이지 크기 방어: 형제 목록 창구와 같은 상한이다.
+    limit: int = Query(default=50, ge=1, le=200),
+    cursor: Optional[str] = None,
+    _admin: DashboardSession = Security(get_dashboard_admin_session),
+    usecase: ListZoneScheduleChangesUsecase = Depends(get_list_zone_schedule_changes_usecase),
+):
+    return success(usecase.execute(store_id=store_id, limit=limit, cursor=cursor))
 
 
 # --- 허브 관리 ---

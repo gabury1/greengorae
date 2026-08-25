@@ -8,16 +8,13 @@
     ResolveDashboardSessionUsecase   외부 토큰 → 플랫폼 관리자 세션(member·email·권한)
 
 - 검증 → 컨텍스트 조회 → 게이트 → 세션 조립. 대시보드판은 조회 대신 화이트리스트 대조다.
-- 판정은 짓지 않는다. 모바일판은 `session_gate_service` 의 게이트 둘에 맡긴다.
+- 판정은 짓지 않는다. 모바일판은 `SessionGateService` 의 게이트 둘에 맡긴다.
 - 트랜잭션을 열지 않는다. 둘 다 읽기뿐이다.
 """
 
 from app.common.error import AppException, DashboardErrorCode
 from app.core.domain.models.auth.values.session import MobileSession
-from app.core.domain.services.auth.session_gate_service import (
-    ensure_access_claim_matches_context,
-    ensure_session_context_allowed,
-)
+from app.core.domain.services.auth.session_gate_service import SessionGateService
 from app.core.ports.contracts.session import SessionContextView
 from app.core.ports.external.auth_token import TokenVerifier
 from app.core.ports.external.dashboard_auth import (
@@ -74,9 +71,11 @@ class ResolveMobileSessionUsecase:
         self,
         session_queries: SessionQueries,
         token_verifier: TokenVerifier,
+        session_gate_service: SessionGateService,
     ):
         self.session_queries = session_queries
         self.token_verifier = token_verifier
+        self.session_gate_service = session_gate_service
 
     def execute(self, *, access_token: str, allow_inactive_store: bool = False) -> MobileSession:
         """액세스 토큰이 가리키는 회원·매장·역할을 지금 상태로 다시 확인해 세션을 세운다.
@@ -101,7 +100,7 @@ class ResolveMobileSessionUsecase:
         claims = self.token_verifier.verify_access_token(access_token)
 
         # 2 토큰의 매장까지 좁혀 조회한다 — 다점포 회원이라 member_id 만으로는 못 고른다.
-        context = ensure_session_context_allowed(
+        context = self.session_gate_service.ensure_session_context_allowed(
             self.session_queries.find_session_context(
                 claims.member_id,
                 claims.store_id,
@@ -110,7 +109,7 @@ class ResolveMobileSessionUsecase:
         )
 
         # 3 토큰은 과거에 서명됐다. 그 사이 소속이 옮겨지거나 역할이 내려갔을 수 있다.
-        ensure_access_claim_matches_context(claims, context)
+        self.session_gate_service.ensure_access_claim_matches_context(claims, context)
 
         # 4 화면이 컨텍스트를 다시 풀지 않도록 한 값으로 묶는다.
         return _build_current_session(context)

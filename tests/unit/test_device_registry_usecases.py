@@ -30,6 +30,7 @@ from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.application.device.device.list_devices_usecase import ListDevicesUsecase
 from app.core.application.device.device.register_device_usecase import RegisterDeviceUsecase
+from app.core.application.device.device.update_device_usecase import UpdateDeviceUsecase
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.device import Device
 from app.core.domain.models.device.enums.device_type import DeviceType
@@ -227,6 +228,29 @@ def test_목록의_기본은_보유_중만이다():
     assert queries.calls[0]["retired"] is False, "기본이 폐기 포함이면 재고 수가 부풀려진다"
 
 
+class _Unused:
+    """부르면 터지는 대역 — 충돌 판정 갈래는 이 협력자들을 안 만진다.
+
+    수정 창구는 배치 줄·조회 포트·트랜잭션도 함께 받지만, 일련번호가 이미 남의 것이면
+    그 셋에 닿기 전에 거절된다. 대역이 조용히 응답하면 그 사실이 안 재진다.
+    """
+
+    def __getattr__(self, name: str):
+        raise AssertionError(f"충돌 판정이 안 써야 할 협력자를 불렀다: {name}")
+
+
+def _update(repository: FakeDeviceRepository) -> UpdateDeviceUsecase:
+    """수정 창구를 충돌 판정에 필요한 것만으로 조립한다."""
+    return UpdateDeviceUsecase(
+        repository,
+        _Unused(),
+        _Unused(),
+        _Unused(),
+        DeviceRegistrationService(repository),
+        clock=lambda: NOW,
+    )
+
+
 class TestSerialNumberCollision:
     """같은 제약을 두 창구가 같은 답으로 접는가 — 등록도 수정과 같이 409 여야 한다.
 
@@ -250,6 +274,46 @@ class TestSerialNumberCollision:
 
         assert raised.value.error_code is DeviceErrorCode.DEVICE_SERIAL_NO_TAKEN
         assert repository.created == [], "거절했는데 저장이 나갔다"
+
+    def test_두_창구가_같은_충돌에_같은_말을_한다(self):
+        """등록과 수정이 **같은 코드·글자까지 같은 detail** 을 낸다.
+
+        이것이 판정을 한 자리(`DeviceRegistrationService.ensure_serial_no_free`)에 둔
+        이유의 서명이다. 판정이 두 벌이면 한쪽 문구만 고쳐도 두 창구가 갈리는데, 그
+        갈림은 아무 데서도 안 터지므로 사람이 화면 둘을 나란히 보기 전엔 모른다.
+        """
+        owner = _device(mac="AA:BB:CC:DD:EE:09", serial_no="SN-1")
+        target = "AA:BB:CC:DD:EE:01"
+
+        with pytest.raises(AppException) as registering:
+            _usecase(FakeDeviceRepository(by_serial=owner)).execute(
+                admin=ADMIN,
+                mac_address=target,
+                device_type=DeviceType.SENSOR_NODE,
+                serial_no="SN-1",
+            )
+
+        editing = FakeDeviceRepository(existing=_device(mac=target), by_serial=owner)
+        with pytest.raises(AppException) as updating:
+            _update(editing).execute(admin=ADMIN, mac_address=target, serial_no="SN-1")
+
+        assert registering.value.error_code is updating.value.error_code
+        assert registering.value.detail == updating.value.detail
+        assert owner.mac_address.value in registering.value.detail, "누가 쓰고 있는지가 빠졌다"
+
+    def test_주인이_exclude_와_같으면_통과한다(self):
+        """자기 제외는 판정 슬롯이 진다 — 수정 창구가 대상 자신을 `exclude` 로 넘긴다.
+
+        이 갈래를 잃으면 오타 한 글자를 고칠 때마다 자기가 쓰던 번호와 부딪혀 409 가 난다.
+        등록은 이 인자를 안 넘긴다 — 아직 "자기 것" 이라 부를 대장 줄이 없다.
+        """
+        target = "AA:BB:CC:DD:EE:01"
+        mine = _device(mac=target, serial_no="SN-1")
+        repository = FakeDeviceRepository(existing=mine, by_serial=mine)
+
+        DeviceRegistrationService(repository).ensure_serial_no_free("SN-1", exclude=mine.mac_address)
+
+        assert repository.looked_up == ["serial:SN-1"], "자기 것인지 묻지도 않았다"
 
     def test_미기재는_여럿_공존한다(self):
         # Postgres 의 UNIQUE 는 NULL 을 서로 다르게 본다 — 안 적은 물건끼리는 안 부딪친다.

@@ -10,7 +10,9 @@ postgres_feedback_queries.py 소관이며 그쪽과는 파일 단위로 남남�
 
 from __future__ import annotations
 
-from sqlalchemy import insert
+from uuid import UUID
+
+from sqlalchemy import insert, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.adapters.outbound.persistence.orm.feedback import ComfortFeedbackRow
@@ -23,7 +25,12 @@ class PostgresFeedbackRepository(FeedbackRepository):
     """엔진 대신 container 소유의 단일 `sessionmaker`를 주입받는다(store 저장소와 동형).
 
     메서드 하나 = `Session` 하나. 쓰기 메서드는 `write_tx()`(persistence/write_tx.py)로
-    열어 정상 종료 시 커밋한다 — 조회 투영이 이 파일 밖에 살아 읽기 메서드는 없다.
+    열어 정상 종료 시 커밋하고, 읽기 메서드는 `session_factory()` 를 직접 열어 커밋 없이
+    `with` 종료 시 `Session.close()` 의 암묵적 rollback 으로 닫는다 — **어느 헬퍼를
+    쓰는지가 곧 그 메서드의 읽기/쓰기 구분이다**(형제 어댑터들과 같은 규율).
+
+    조인 투영(`list_recent_event_sources`)은 여전히 이 파일 밖이다 — 여기 읽기 슬롯은
+    엔티티 한 건을 그대로 복원하는 자리다.
     """
 
     def __init__(self, session_factory: sessionmaker[Session]):
@@ -75,6 +82,35 @@ class PostgresFeedbackRepository(FeedbackRepository):
                 .one()
             )
 
+        return ComfortFeedback(
+            id=row["id"],
+            store_id=row["store_id"],
+            member_id=row["member_id"],
+            zone_id=row["zone_id"],
+            feedback_type=row["feedback_type"],
+            created_at=row["created_at"],
+        )
+
+    def find(self, *, store_id: UUID, feedback_id: UUID) -> ComfortFeedback | None:
+        """정본 R 슬롯 — 경계 술어를 함께 걸어 한 행을 읽는다.
+
+        경계가 이 표의 컬럼 하나로 걸린다(`comfort_feedback.store_id`). 빼면 클라이언트가
+        준 id 하나로 남의 매장 피드백이 그대로 나온다.
+
+        **`for_update` 를 안 받는다.** 이 행은 저장된 뒤로 안 바뀌므로 잠가서 줄 세울 경합이
+        없다 — 읽는 쪽이 이것을 근거로 고치는 것은 `zone_schedules` 이고 그 락은 그쪽
+        저장소가 잡는다.
+        """
+        comfort_feedback = ComfortFeedbackRow.__table__
+        statement = select(comfort_feedback).where(
+            comfort_feedback.c.id == feedback_id,
+            comfort_feedback.c.store_id == store_id,
+        )
+        with self.session_factory() as session:
+            row = session.execute(statement).mappings().one_or_none()
+        if row is None:
+            # 부재와 경계 밖을 가르지 않는다 — 포트 계약이 둘을 같은 `None` 으로 말한다.
+            return None
         return ComfortFeedback(
             id=row["id"],
             store_id=row["store_id"],

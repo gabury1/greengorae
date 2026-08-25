@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 from decimal import Decimal
 from typing import Callable, Optional
 from uuid import UUID, uuid4
@@ -18,12 +18,15 @@ from app.core.ports.repositories.device_repository import DeviceRepository
 from app.core.ports.repositories.hub_repository import HubRepository
 from app.core.ports.repositories.node_repository import NodeRepository
 from app.core.ports.repositories.zone_repository import ZoneRepository
+from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
 from app.core.domain.models.zone.zone import Zone
 from app.core.ports.queries.store_queries import StoreQueries
 from app.core.ports.repositories.store_scope import ANY_STORE, UNSET, AnyStore, Unset
 from app.core.ports.contracts.command import Command, CommandEnvelope
 from app.core.domain.services.device.aircon_service import AirconService
+from app.core.domain.services.device.node_config_service import NodeConfigService
 from app.core.domain.services.device.node_service import NodeService
+from app.core.domain.services.device.pairing_service import PairingService
 from app.core.domain.services.device.hub_service import HubService
 from app.core.domain.services.device.device_assignment_service import DeviceAssignmentService
 
@@ -571,6 +574,57 @@ class FakeZoneRepository(ZoneRepository):
 
 
 # ---------------------------------------------------------------------------
+# FakeZoneScheduleChangeRepository
+# ---------------------------------------------------------------------------
+
+
+class FakeZoneScheduleChangeRepository:
+    """시간표 변경 이력 포트의 대역 — 남기기 · 묶음 조회 · 마지막 묶음 셋.
+
+    실물처럼 **저장된 차례**로 마지막 묶음을 고른다. 시각으로 고르지 않는 것은 이 대역이
+    같은 `now` 로 여러 묶음을 받아도 차례가 정해져야 확장의 409 를 잴 수 있어서다.
+
+    소비자가 둘이 되어(확장 창구와 시간표 저장 창구) 이 파일로 올라왔다 —
+    한 파일에 두면 다른 파일이 자기 대역을 또 세우고, 그때 *"마지막 묶음"* 규약이 두 벌이
+    된다.
+    """
+
+    def __init__(self, changes: list[ZoneScheduleChange] | None = None):
+        self.changes: list[ZoneScheduleChange] = list(changes or [])
+
+    @staticmethod
+    def _sort_key(change: ZoneScheduleChange) -> tuple[int, time]:
+        """정렬 좌표 — 좌표 두 벌 중 **있는 쪽**을 센다.
+
+        NOTE 실물이 `coalesce(after_*, before_*)` 로 같은 규약을 쓴다
+        (`postgres_zone_schedule_change_repository._coordinate_weekday`). 한쪽만 보면
+        생성(before 없음)·삭제(after 없음) 갈래가 NULL 로 몰려 묶음 안의 차례가 좌표 순이
+        아니게 된다. 엔티티 검증기가 둘 다 비는 행을 막으므로 여기서 `None` 은 안 나온다.
+        """
+        coordinate = change.after_coordinate or change.before_coordinate
+        assert coordinate is not None  # 엔티티 검증기가 보장한다
+        return coordinate
+
+    def record(self, *, changes: list[ZoneScheduleChange]) -> list[ZoneScheduleChange]:
+        self.changes.extend(changes)
+        return list(changes)
+
+    def find_by_group(self, *, store_id: UUID, group_id: UUID) -> list[ZoneScheduleChange]:
+        found = [
+            change for change in self.changes if change.group_id == group_id and change.store_id == store_id
+        ]
+        return sorted(found, key=self._sort_key)
+
+    def find_latest_group(self, *, zone_id: UUID) -> list[ZoneScheduleChange]:
+        owned = [change for change in self.changes if change.zone_id == zone_id]
+        if not owned:
+            return []
+        latest_group_id = owned[-1].group_id
+        found = [change for change in owned if change.group_id == latest_group_id]
+        return sorted(found, key=self._sort_key)
+
+
+# ---------------------------------------------------------------------------
 # FakeUnitOfWork
 # ---------------------------------------------------------------------------
 
@@ -757,6 +811,7 @@ def node_service(fake_repo, fake_hub_repo, fake_node_repo) -> NodeService:
         node_repository=fake_node_repo,
         aircon_repository=fake_repo,
         hub_repository=fake_hub_repo,
+        pairing_service=PairingService(),
     )
 
 
@@ -854,7 +909,7 @@ def update_aircon_usecase(aircon_service):
 def pair_nodes_with_aircon_usecase(node_service):
     from app.core.application.device import PairNodesWithAirconUsecase
 
-    return PairNodesWithAirconUsecase(node_service)
+    return PairNodesWithAirconUsecase(node_service, PairingService())
 
 
 @pytest.fixture
@@ -932,7 +987,7 @@ def set_protocol_usecase(fake_command_service, node_service):
     from app.core.application.device import SetProtocolUsecase
 
     # `node_service` 를 함께 받는다 — 이 명령들은 보내기 전에 "그 허브의 노드인가" 를 묻는다.
-    return SetProtocolUsecase(fake_command_service, node_service)
+    return SetProtocolUsecase(fake_command_service, node_service, NodeConfigService())
 
 
 @pytest.fixture
@@ -940,21 +995,21 @@ def set_interval_usecase(fake_command_service, node_service):
     from app.core.application.device import SetIntervalUsecase
 
     # `node_service` 를 함께 받는다 — 이 명령들은 보내기 전에 "그 허브의 노드인가" 를 묻는다.
-    return SetIntervalUsecase(fake_command_service, node_service)
+    return SetIntervalUsecase(fake_command_service, node_service, NodeConfigService())
 
 
 @pytest.fixture
 def reset_node_usecase(fake_command_service):
     from app.core.application.device import ResetNodeUsecase
 
-    return ResetNodeUsecase(fake_command_service)
+    return ResetNodeUsecase(fake_command_service, NodeConfigService())
 
 
 @pytest.fixture
 def reset_hub_usecase(fake_command_service, hub_service):
     from app.core.application.device import ResetHubUsecase
 
-    return ResetHubUsecase(fake_command_service, hub_service)
+    return ResetHubUsecase(fake_command_service, hub_service, NodeConfigService())
 
 
 @pytest.fixture

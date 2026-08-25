@@ -1,6 +1,7 @@
 """모바일 앱용 인바운드 HTTP 어댑터.
 
-목적: 그린고래 매장 모바일 앱의 홈/피드백/최근이벤트/설정 API를 노출한다.
+목적: 그린고래 매장 모바일 앱의 홈/피드백/최근이벤트/설정/존 운영모드/피드백 확장
+  API를 노출한다.
 핵심 책임: HTTP 요청 수신 → 세션 인증·파라미터 검증(Query 제약) → 해당 유스케이스
   실행 → 표준 success 봉투로 감싸 반환.
 주요 협력자: app.core.application의 유스케이스와 MobileSession, inbound DTO(요청).
@@ -9,28 +10,33 @@
 NOTE **`response_model` 은 명세용이지 필터가 아니다.** `success()` 가 JSONResponse 를 직접
 돌려주므로 FastAPI 의 응답 검증을 타지 않는다 — 유스케이스가 돌려준 것이 **그대로** 나간다.
 그래서 밖으로 내보낼 모양을 좁히는 책임은 여기가 아니라 유스케이스의 Result 에 있다.
-이 파일의 라우트는 전부 그 규율을 따른다 — 여섯 다 유스케이스 Result 를 그대로 `success()` 로
+이 파일의 라우트는 전부 그 규율을 따른다 — 여덟 다 유스케이스 Result 를 그대로 `success()` 로
 흘리고, 라우터가 손으로 조립하는 응답 모양이 하나도 없다.
 """
 
 from typing import Optional
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 
 from app.common.dependencies import (
     get_create_feedback_usecase,
     get_current_session,
+    get_expand_feedback_usecase,
     get_current_settings_session,
     get_mobile_home_usecase,
     get_recent_events_usecase,
     get_mobile_settings_usecase,
+    get_set_zone_operation_mode_usecase,
     get_update_mobile_business_hours_usecase,
     get_update_mobile_temperature_range_usecase,
 )
 from app.common.response import success
 from app.core.adapters.inbound.dto.mobile_request import (
     BusinessHoursRequest,
+    ExpandFeedbackRequest,
     FeedbackRequest,
+    SetOperationModeRequest,
     TemperatureRangeRequest,
 )
 
@@ -46,14 +52,18 @@ from app.core.adapters.inbound.dto.mobile_response import (
     SuccessResponse,
 )
 from app.core.application.feedback.create_feedback_usecase import FeedbackReceiptResult
+from app.core.application.zone.schedule.expand_feedback_usecase import FeedbackExpandResult
 from app.core.application.insights.get_recent_events_usecase import RecentEventsPageResult
+from app.core.application.zone.mode.set_zone_operation_mode_usecase import ZoneOperationModeResult
 from app.core.application.store.store.get_mobile_home_usecase import MobileHomeResult
 from app.core.application import (
     CreateFeedbackUsecase,
+    ExpandFeedbackUsecase,
     MobileSession,
     GetMobileHomeUsecase,
     GetRecentEventsUsecase,
     GetStoreSettingsUsecase,
+    SetZoneOperationModeUsecase,
     UpdateStoreBusinessHoursUsecase,
     UpdateStoreTemperatureRangeUsecase,
 )
@@ -121,3 +131,49 @@ def update_mobile_business_hours(
     usecase: UpdateStoreBusinessHoursUsecase = Depends(get_update_mobile_business_hours_usecase),
 ):
     return success(usecase.execute(session=session, weekly=request.weekly, overrides=request.overrides))
+
+
+# 모드 전환은 **존 자원 아래 한 자리**다(`/zones/{zone_id}/operation-mode`). 전용 라우터
+# 파일을 만들지 않는다 — 이 레포는 라우터를 client-surface(dashboard/mobile/device) 단위로만
+# 가른다. 이 창구가 모바일에 있는 것은 자동/수동을 고르는 사람이 사장님이어서고, 같은 존의
+# **시간표 편집은 운영자만 한다**(대시보드). `PUT` 이 아니라 `POST` 인 것은 이 요청이 상태를
+# 통째로 갈아 끼우는 것이 아니라 지시를 하나 쌓는 것이기 때문이다 — 같은 요청을 두 번 보내면
+# 지시도 두 건이다.
+
+
+@mobile_router.post(
+    "/zones/{zone_id}/operation-mode",
+    response_model=SuccessResponse[ZoneOperationModeResult],
+)
+def set_zone_operation_mode(
+    zone_id: UUID,
+    request: SetOperationModeRequest,
+    session: MobileSession = Depends(get_current_session),
+    usecase: SetZoneOperationModeUsecase = Depends(get_set_zone_operation_mode_usecase),
+):
+    # 매장 경계는 세션이 진다 — 경로에 매장이 없고, 그 존이 이 매장 것인지는 유즈케이스가
+    # 세션으로 확인한다(`CreateFeedbackUsecase` 와 같은 자리).
+    return success(usecase.execute(session=session, zone_id=zone_id, mode=request.mode, until=request.until))
+
+
+# 확장은 **사장님이 값을 바꾸는 길** 셋 중 하나다(나머지 둘이 춥다·더워요). 시간표 편집
+# 자체는 운영자만 하므로(대시보드) 이것이 모바일에 있다. `POST` 인 것은 상태를 통째로 갈아
+# 끼우는 것이 아니라 **한 번의 조작**을 쌓기 때문이다.
+#
+# 경로가 `/feedback/{feedback_id}` 아래인 것은 승인의 주어가 **방금 누른 피드백**이라서다 —
+# 무엇을 번지게 할지는 그 피드백이 남긴 이력 묶음이 정하고, 그 묶음 id 는 본문으로 받는다.
+
+
+@mobile_router.post(
+    "/feedback/{feedback_id}/expand",
+    response_model=SuccessResponse[FeedbackExpandResult],
+)
+def expand_mobile_feedback(
+    feedback_id: UUID,
+    request: ExpandFeedbackRequest,
+    session: MobileSession = Depends(get_current_session),
+    usecase: ExpandFeedbackUsecase = Depends(get_expand_feedback_usecase),
+):
+    # 매장 경계는 세션이 진다 — 경로에 매장이 없고, 그 피드백·묶음이 이 매장 것인지는
+    # 유즈케이스가 세션으로 확인한다(`CreateFeedbackUsecase` 와 같은 자리).
+    return success(usecase.execute(session=session, feedback_id=feedback_id, group_id=request.group_id))

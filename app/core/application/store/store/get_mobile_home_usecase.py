@@ -5,7 +5,7 @@
 - 밟는 순서: 스냅샷 조회 → 부재 승격 → 에어컨 리딩 조회 → 시각 한 번 읽기 →
   화면 규칙 판정 넷 → 절감 조각 → Result 조립
 - 규칙을 맡기는 자리: 제어 대상은 `StoreStatus.is_controllable`, 리딩 끊김은
-  `SensorReading.judge_stale`, 절감 수치는 `savings_estimate_service`. 여기 남은 판정
+  `SensorReading.judge_stale`, 절감 수치는 `SavingsEstimateService`. 여기 남은 판정
   넷은 화면 규칙이다("지연 배너를 언제 띄우나" — 도메인이 아니다)
 - 트랜잭션 경계: 열지 않는다(읽기만)
 - NOTE 조회 셋이 각자 트랜잭션을 연다 — 한 응답 안에서 서로 다른 순간을 볼 수 있다.
@@ -40,7 +40,7 @@ from app.common.clock import utc_now
 from app.common.error import AppException, MobileErrorCode
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models.telemetry.sensor_reading import SensorReading
-from app.core.domain.services.savings_estimate_service import estimate as estimate_savings
+from app.core.domain.services.savings_estimate_service import SavingsEstimateService
 from app.core.ports.contracts.store import (
     StoreStatusSnapshotView,
     StoreAirconSnapshotView,
@@ -114,7 +114,7 @@ class FreshnessResult(BaseModel):
 
 
 class SavingsEstimateResult(BaseModel):
-    """`MobileHomeResult.savings_estimate` — `savings_estimate_service` 가 낸 추정을 옮긴다."""
+    """`MobileHomeResult.savings_estimate` — `SavingsEstimateService` 가 낸 추정을 옮긴다."""
 
     period: str  # 지금은 `today` 하나만 쓴다.
     estimated_kwh: Optional[float] = None  # 추정 절감 전력량. 근거가 부족하면 없다.
@@ -179,12 +179,15 @@ class GetMobileHomeUsecase:
         self,
         store_queries: StoreQueries,
         insights_queries: InsightsQueries,
+        savings_estimate_service: SavingsEstimateService,
         clock: Callable[[], datetime] = utc_now,
     ):
         self.store_queries = store_queries
         # 홈 화면의 절감 조각(`get_dashboard_savings_estimate_inputs`)만 이 포트로 읽는다.
         # 그 데이터 소유가 insights 도메인이라 매장 포트에 넣지 않았다.
         self.insights_queries = insights_queries
+        # kWh 산식은 여기서 정하지 않는다 — 그 조회가 낸 재료를 이 판정에 넘겨 받는다.
+        self.savings_estimate_service = savings_estimate_service
         self.clock = clock
 
     def execute(self, *, session: MobileSession) -> MobileHomeResult:
@@ -195,7 +198,7 @@ class GetMobileHomeUsecase:
         3. `StoreQueries.list_store_aircon_snapshots` 로 에어컨별 최신 리딩을 읽는다.
         4. 시각을 한 번만 읽어 아래 판정 전부에 같은 값을 내린다.
         5. 화면 규칙 넷을 판정한다 — 자동제어·신선도·쾌적도, 그리고 그 셋을 받아 알림 하나.
-        6. `InsightsQueries` + `savings_estimate_service` 로 절감 조각을 만든다.
+        6. `InsightsQueries` + `SavingsEstimateService` 로 절감 조각을 만든다.
         7. `MobileHomeResult` 로 옮겨 담는다.
 
         Args:
@@ -421,7 +424,7 @@ class GetMobileHomeUsecase:
         # 확인한 뒤이므로, 에러가 나는 건 요청 도중 매장이 사라진 경우뿐이다(그땐 404가 정직하다).
         inputs = self.insights_queries.get_dashboard_savings_estimate_inputs(store_id, "today")
 
-        estimate = estimate_savings(
+        estimate = self.savings_estimate_service.estimate(
             inputs,
             period="today",
             method="control_log_based",

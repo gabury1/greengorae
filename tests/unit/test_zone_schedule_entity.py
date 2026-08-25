@@ -1,0 +1,107 @@
+"""domain/models/zone — ZoneSchedule 전환점 하나의 불변식 테스트.
+
+전환점 **한 인스턴스만으로 답하는 것**을 재는 자리다. 목록 전체를 봐야 나오는 판정(앞선
+마지막 전환점 · 다음 전환점 · 좌표 겹침)은 `tests/unit/test_zone_schedule_service.py` 가 진다.
+여기서 못박는 것은 셋이다.
+
+1. **범위 상수의 정본이 이 파일인가** — 18~30 을 채널 DTO 나 유즈케이스가 따로 적으면 값을
+   넣는 경로가 셋이라(운영자 창구 · 이관 · 피드백) 규칙이 경로마다 갈린다.
+2. **`setpoint_c is None` 이 끄기로 살아 있는가** — 범위 검사가 None 까지 재면 "끄기" 를
+   표현할 값이 사라진다. 저장 CHECK(`ck_zone_schedules_temp`)가 같은 예외를 들고 있다.
+3. **자연키가 식별자인가** — 채번 `id` 도 그것을 만드는 팩토리도 없다(`Device` 와 같은 모양).
+   여기에 `id` 가 생기는 순간 좌표 유일성을 UNIQUE 로 한 벌 더 걸어야 한다.
+"""
+
+from datetime import time
+from uuid import uuid4
+
+import pytest
+
+from app.core.domain.models.zone.schedule import (
+    MAX_ISO_WEEKDAY,
+    MAX_SETPOINT_C,
+    MIN_ISO_WEEKDAY,
+    MIN_SETPOINT_C,
+    ZoneSchedule,
+)
+
+
+ZONE_ID = uuid4()
+
+
+def _schedule(
+    *,
+    iso_weekday: int = 1,
+    at: time = time(7, 0),
+    setpoint_c: int | None = 23,
+) -> ZoneSchedule:
+    return ZoneSchedule(zone_id=ZONE_ID, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
+
+
+class TestCoordinate:
+    def test_존과_좌표와_값을_그대로_받는다(self):
+        schedule = _schedule(iso_weekday=3, at=time(14, 30), setpoint_c=23)
+        assert schedule.zone_id == ZONE_ID
+        assert schedule.iso_weekday == 3
+        assert schedule.at == time(14, 30)
+        assert schedule.setpoint_c == 23
+
+    def test_격자에_없는_시각도_그대로_들어간다(self):
+        # 이 모델을 고른 이유 자체다 — 30분 격자였으면 06:50 이 07:00 으로 올라갔다.
+        assert _schedule(at=time(6, 50)).at == time(6, 50)
+
+    def test_시각_문자열은_time_으로_읽힌다(self):
+        # 저장·전송이 "HH:MM" 을 나르는 자리가 있어도 필드 타입이 time 으로 접는다.
+        assert _schedule(at="07:09").at == time(7, 9)
+
+    def test_채번_식별자가_없다(self):
+        # 자연키가 식별자다 — `id` 필드도, 그것을 만드는 팩토리도 두지 않는다.
+        assert "id" not in ZoneSchedule.model_fields
+        assert not hasattr(ZoneSchedule, "provision")
+
+
+class TestIsoWeekday:
+    def test_월요일과_일요일이_경계다(self):
+        assert _schedule(iso_weekday=MIN_ISO_WEEKDAY).iso_weekday == 1
+        assert _schedule(iso_weekday=MAX_ISO_WEEKDAY).iso_weekday == 7
+
+    def test_영은_거절한다(self):
+        # Postgres 의 `dow` 는 0=일이다. 그 규약이 섞여 들어오면 요일이 하루씩 밀린다.
+        with pytest.raises(ValueError):
+            _schedule(iso_weekday=0)
+
+    def test_여덟은_거절한다(self):
+        with pytest.raises(ValueError):
+            _schedule(iso_weekday=8)
+
+
+class TestSetpointRange:
+    def test_아래_경계는_들어간다(self):
+        assert _schedule(setpoint_c=MIN_SETPOINT_C).setpoint_c == 18
+
+    def test_위_경계는_들어간다(self):
+        assert _schedule(setpoint_c=MAX_SETPOINT_C).setpoint_c == 30
+
+    def test_아래_경계_밖은_거절한다(self):
+        with pytest.raises(ValueError):
+            _schedule(setpoint_c=MIN_SETPOINT_C - 1)
+
+    def test_위_경계_밖은_거절한다(self):
+        with pytest.raises(ValueError):
+            _schedule(setpoint_c=MAX_SETPOINT_C + 1)
+
+    def test_범위_밖_대입도_거절한다(self):
+        # `validate_assignment` 를 켠 이유 — 피드백이 이 값을 ±1℃ 씩 대입으로 민다.
+        schedule = _schedule(setpoint_c=MAX_SETPOINT_C)
+        with pytest.raises(ValueError):
+            schedule.setpoint_c = MAX_SETPOINT_C + 1
+        assert schedule.setpoint_c == MAX_SETPOINT_C
+
+
+class TestOff:
+    def test_None_이_끄기다(self):
+        # 별도 플래그가 없다 — 저장도 `setpoint_c NULL` 하나로 같은 뜻을 담는다.
+        assert _schedule(setpoint_c=None).setpoint_c is None
+
+    def test_기본값도_끄기다(self):
+        assert ZoneSchedule(zone_id=ZONE_ID, iso_weekday=1, at=time(20, 0)).setpoint_c is None

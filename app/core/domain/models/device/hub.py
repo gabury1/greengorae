@@ -73,10 +73,6 @@ class Hub(ReportingDevice, BaseModel):
         """어느 매장에 할당된 상태인가."""
         return self.store_id is not None
 
-    def belongs_to_store(self, store_id: UUID) -> bool:
-        """이 매장 것인가. 미할당 허브는 어디에도 속하지 않는다."""
-        return self.store_id is not None and self.store_id == store_id
-
     # ── 상태 변경 ─────────────────────────────────────────────────────────
     #
     # `mark_seen` 은 `ReportingDevice` 가 진다.

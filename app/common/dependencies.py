@@ -77,8 +77,13 @@ from app.core.application import (
     CreateZoneUsecase,
     DeleteZoneUsecase,
     DetachAirconFromZoneUsecase,
+    ExpandFeedbackUsecase,
     GetZoneDetailUsecase,
+    GetZoneScheduleUsecase,
+    ListZoneScheduleChangesUsecase,
     ListZonesUsecase,
+    SaveZoneScheduleUsecase,
+    SetZoneOperationModeUsecase,
     UpdateZoneUsecase,
     UpdateDeviceUsecase,
     UpdateMembershipUsecase,
@@ -394,6 +399,40 @@ def get_assign_aircon_to_zone_usecase(request: Request) -> AssignAirconToZoneUse
 
 def get_detach_aircon_from_zone_usecase(request: Request) -> DetachAirconFromZoneUsecase:
     return get_container(request).detach_aircon_from_zone_usecase
+
+
+def get_zone_schedule_usecase(request: Request) -> GetZoneScheduleUsecase:
+    return get_container(request).get_zone_schedule_usecase
+
+
+def get_save_zone_schedule_usecase(request: Request) -> SaveZoneScheduleUsecase:
+    return get_container(request).save_zone_schedule_usecase
+
+
+def get_expand_feedback_usecase(request: Request) -> ExpandFeedbackUsecase:
+    return get_container(request).expand_feedback_usecase
+
+
+def get_list_zone_schedule_changes_usecase(request: Request) -> ListZoneScheduleChangesUsecase:
+    """시간표 변경 추적 목록 유즈케이스.
+
+    NOTE **이력 포트 둘(`ZoneScheduleChangeRepository` · `ZoneScheduleChangeQueries`)에는
+    provider 가 없다.** 그 둘을 쓰는 자리가 유즈케이스 안이고(피드백 반영 · 확장 ·
+    시간표 저장 · 이 목록), 라우터가 포트를 직접 받는 창구가 하나도 없기
+    때문이다 — 점유자 없는 표면을 미리 열지 않는다(형제
+    `get_set_zone_operation_mode_usecase` 와 같은 자리).
+    """
+    return get_container(request).list_zone_schedule_changes_usecase
+
+
+def get_set_zone_operation_mode_usecase(request: Request) -> SetZoneOperationModeUsecase:
+    """존 운영 모드 전환 유즈케이스.
+
+    NOTE **모드 포트 둘(`ZoneOperationModeRepository` · `ZoneModeQueries`)에는 provider 가
+    없다.** 그 둘을 쓰는 자리가 유즈케이스 안이고(모드 전환 · 존 목록 배지), 라우터가
+    포트를 직접 받는 창구가 하나도 없기 때문이다 — 점유자 없는 표면을 미리 열지 않는다.
+    """
+    return get_container(request).set_zone_operation_mode_usecase
 
 
 def get_list_hubs_usecase(request: Request) -> ListHubsUsecase:

@@ -13,8 +13,9 @@ Device 에만 있는 항목이 넷이다.
 - **PK 가 자연키다.** R·U·D 가 `UUID` 가 아니라 `MacAddress` 값객체를 받는다.
 - **`find` 와 `find_by` 가 다른 키를 진다.** PK 는 `find`, `uq_devices_serial_no` 는
   `find_by` — 허브·노드에서 MAC 이 `find_by` 자리인 것과 갈린다.
-- **R 이 주변 트랜잭션에 합류한다.** 이 어댑터만 `read_tx()` 를 써서 `for_update` 가
-  실효를 갖는다. 그 사실을 세션 동일성으로 잰다(맨 아래 클래스).
+- **R 이 주변 트랜잭션에 합류한다.** `read_tx()` 를 써서 `for_update` 가 실효를 갖는
+  어댑터 중 하나이고, 여기는 R **전부**가 그렇다(존 어댑터는 잠그는 갈래만 합류한다).
+  그 사실을 세션 동일성으로 잰다(맨 아래 클래스).
 """
 
 import inspect
@@ -140,7 +141,7 @@ class TestSlotSetIsExactlyTheContract:
         """대장은 기기가 만들지 않는다 — upsert 를 열면 게이트가 무의미해진다.
 
         허브·노드 포트의 원자 `announce` 를 관례로 베껴 오는 것이 이 판에서 가장
-        그럴듯한 실수다. 그 순간 전원만 꽂으면 대장에 앉는다.
+        그럴듯한 실수다. 그 순간 전원만 꽂으면 대장에 저장된다.
         """
         assert not hasattr(DeviceRepository, "announce")
         assert not hasattr(PostgresDeviceRepository, "announce")
@@ -317,10 +318,12 @@ class TestEmittedStatementsMatchTheContract:
 
 
 class TestReadsJoinTheAmbientTransaction:
-    """R 슬롯이 `read_tx()` 로 주변 경계에 합류한다 — 이 어댑터만의 성질이다.
+    """R 슬롯이 `read_tx()` 로 주변 경계에 합류한다 — 이 어댑터는 슬롯 전부가 그렇다.
 
     허브·노드·에어컨은 읽기에 자기 세션을 열어서, 그 세션이 닫히며 락이 풀린다 →
-    `for_update=True` 가 오늘 아무것도 안 잠근다(그 포트들의 NOTE). 여기서 그 선택을
+    `for_update=True` 가 오늘 아무것도 안 잠근다(그 포트들의 NOTE). 존 어댑터는 그
+    중간이다 — **잠그는 갈래만** 합류한다(`PostgresZoneRepository.find(for_update=True)`).
+    여기서 그 선택을
     되돌리면(=`session_factory()` 직접 열기) 용도 전환의 판정이 남의 트랜잭션 밖에서
     낡은 값을 읽게 되고, **시그니처는 그대로라 아무도 안 잡는다.** 그래서 잰다.
     """

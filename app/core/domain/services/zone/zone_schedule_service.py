@@ -1,0 +1,144 @@
+"""domain · Service — 전환점 목록에서 "그 시각의 설정" 을 읽는다.
+
+어떤 판정을 소유하는가: 셋 다 `ZoneSchedule` 한 인스턴스로는 답이 안 나온다 — 같은 요일의
+형제 전환점 전부를 함께 봐야 *"앞선 마지막"* 도 *"다음"* 도 정해진다. 그래서 엔티티가 아니라
+여기가 진다.
+
+**목록을 인자로 안 받고 좌표를 받아 스스로 읽는다.** 셋 다 존 하나의 전환점 전량이 있어야
+답이 나오므로, 부르는 쪽이 그 목록을 손에 쥘 이유가 없다 — 쥐면 창구마다 `find_all` 한 줄이
+같은 모양으로 늘어서고 그 줄이 판정과 갈린 자리에 산다. **읽는 메서드와 목록을 받는 메서드를
+한 클래스에 섞지 않는다** — 섞이면 부르는 쪽이 슬롯마다 어느 쪽인지 확인해야 한다.
+
+- **시간대 변환이 여기 없다.** 이 레포에서 `ZoneInfo` 를 여는 파일은
+  `app.common.clock`(`to_kst`) 하나뿐이고 그 수를 늘리지 않는다. KST 로 접는 것은
+  `now` 를 쥔 바깥의 일이고, 여기는 그 결과인 (요일, 시각) 만 받는다.
+- 실패는 `ValueError` 다 — `AppException` 을 던지지 않는다(근거의 정본은
+  `domain/models/zone/schedule.py` 모듈 docstring). 채널 어휘로 옮기는 것은 유즈케이스 몫이다.
+
+**경계를 둘로 가른다** — `resolve_setpoint` 는 `at` 과 **같은 시각을 포함**하고(`at <= ?`),
+`next_switch` 는 **포함하지 않는다**(`at > ?`). 갈라야 전환점 위에 정확히 선 시각이 둘 다에
+잡히거나 둘 다에서 빠지지 않는다. 앞쪽 술어는 저장 질의(`... WHERE at <= ? ORDER BY at DESC
+LIMIT 1`)와 같은 것이라, 나중에 판정을 SQL 로 내려도 답이 같다.
+
+**같은 좌표가 둘 있으면 어느 것이 뽑히는지 정하지 않는다.** 그 상태를 막는 것은 저장 PK
+(`pk_zone_schedules`)와 저장소의 좌표 선판정이지 조회 함수가 아니다 — 여기서 임의로 하나를
+고르면 겹침이 답을 내며 조용히 지나간다.
+
+주요 협력자
+- `ZoneScheduleRepository`(포트): 전환점 정본. 존 하나의 전량 조회(`find_all`)만 빌린다 —
+  이 서비스는 아무것도 저장하지 않는다.
+"""
+
+from datetime import time
+from uuid import UUID
+
+from app.core.domain.models.zone.schedule import ZoneSchedule
+from app.core.ports.repositories.zone_schedule_repository import ZoneScheduleRepository
+
+
+class ZoneScheduleService:
+    """존 하나의 전환점 전량을 읽어 *"그 요일 그 시각"* 을 판정한다."""
+
+    def __init__(self, zone_schedule_repository: ZoneScheduleRepository):
+        self.zone_schedule_repository = zone_schedule_repository
+
+    def resolve_setpoint(
+        self,
+        *,
+        store_id: UUID,
+        zone_id: UUID,
+        iso_weekday: int,
+        at: time,
+    ) -> int | None:
+        """그 요일 그 시각의 설정 온도. `None` 이면 끈 상태다.
+
+        `at` 보다 앞선(같은 시각 포함) 마지막 전환점의 값을 그대로 낸다. **앞선 전환점이 아예
+        없으면 `None`** — 각 요일은 00:00 에 꺼진 상태로 시작한다는 규칙이 여기 산다.
+
+        **끄기와 미설정이 같은 답(`None`)으로 합쳐진다.** 제어가 쏘는 것은 어느 쪽이든 "끄기" 라
+        여기서는 가를 필요가 없다. 둘을 갈라야 하는 자리는 따로 있고(빈 시간표 = 설정을 안 한
+        것이라 제어를 시작하지 않는다), 그 판정은 목록이 비었는지로 창구가 진다.
+
+        **조회는 한 번이다** — `run_of` 를 부르고 그 결과에서 값만 꺼낸다.
+
+        NOTE **오늘 프로덕션 호출자가 0이다.** 이 값을 읽어 쏘는 것은 5분 틱이고, 그 루프는
+        코드에서 빠져 있다(TG-222). 존 축으로 전환점을 긁는 축 3 이 서면 호출자가 생긴다 —
+        그때까지 남긴다. 세는 명령: `grep -rn "resolve_setpoint" app/ --include=*.py`
+
+        Args:
+            store_id: 경계. `zones` 조인으로 걸린다 — 남의 매장 존이면 빈 목록이다.
+            zone_id: 판정할 존.
+            iso_weekday: 1=월 … 7=일.
+            at: 판정할 시각.
+        Returns:
+            설정 온도. 끈 상태(앞선 전환점이 없거나 그 값이 끄기)면 None.
+        """
+        switch = self.run_of(store_id=store_id, zone_id=zone_id, iso_weekday=iso_weekday, at=at)
+        return switch.setpoint_c if switch is not None else None
+
+    def run_of(
+        self,
+        *,
+        store_id: UUID,
+        zone_id: UUID,
+        iso_weekday: int,
+        at: time,
+    ) -> ZoneSchedule | None:
+        """그 시각을 지배하는 **전환점 자체** — 그 요일에서 `at` 보다 앞선(같은 시각 포함) 마지막 것.
+
+        전환점 하나가 곧 다음 전환점까지의 구간이므로, 여기서 내는 것이 *"지금 도는 run"* 이다.
+        **탐색의 본체가 여기다.** `resolve_setpoint` 는 이 결과에서 값만 꺼내는 좁히기다 —
+        술어가 같아서 둘로 갈라 두면 한쪽만 고칠 위험이 생긴다. 값만으로는 그것이 어느 좌표의
+        것인지 못 짚어서, 그 run 을 고쳐야 하는 자리(피드백이 조정하는 구간 · 확장이 빼야 하는
+        지금 구간)가 답을 못 쓴다.
+
+        **앞선 전환점이 없으면 None** 이고 그것은 *"각 요일은 00:00 에 꺼진 상태로 시작한다"* 는
+        규칙이다. `None` 과 *"찾았는데 그 값이 끄기(`setpoint_c is None`)"* 는 서로 다른 사실이라
+        여기서 합치지 않는다 — 부르는 쪽이 둘을 같게 다루더라도 그 판단은 부르는 쪽 것이다.
+
+        **빈 시간표와 존 부재를 안 가른다** — 저장소가 둘 다 빈 목록으로 답하고(그 포트 모듈
+        docstring), 여기서는 둘 다 `None` 이 된다. 가르는 자리는 창구다.
+
+        Args:
+            store_id: 경계. 남의 매장 존이면 빈 목록이라 `None` 이다.
+            zone_id: 판정할 존.
+            iso_weekday: 1=월 … 7=일.
+            at: 판정할 시각. 이 시각과 같은 전환점은 지금 구간이다.
+        Returns:
+            지금 구간을 여는 전환점. 앞선 것이 아예 없으면 None.
+        """
+        schedules = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
+        earlier = [s for s in schedules if s.iso_weekday == iso_weekday and s.at <= at]
+        return max(earlier, key=lambda s: s.at, default=None)
+
+    def next_switch(
+        self,
+        *,
+        store_id: UUID,
+        zone_id: UUID,
+        iso_weekday: int,
+        at: time,
+    ) -> ZoneSchedule | None:
+        """그 요일에서 `at` **뒤에 오는 첫** 전환점. 그 뒤가 없으면 None.
+
+        같은 시각의 전환점은 집지 않는다 — 그것은 이미 `resolve_setpoint` 가 답한 "지금" 이다.
+
+        **값을 안 내고 전환점 자체를 낸다** — 부르는 쪽이 필요로 하는 것이 시각(`at`)일 때도
+        있고 값(`setpoint_c`)일 때도 있어서다.
+
+        NOTE **오늘 프로덕션 호출자가 0이다.** 이 답을 쓸 자리는 둘인데 둘 다 아직 없다 —
+        *"오늘 영업 끝까지"* 를 다음 끄기 전환점 시각으로 푸는 복귀 예약 프리셋이 제품에
+        없고, 5분 틱은 TG-222 로 빠져 있다. 축 3 이 서면 호출자가 생긴다 — 그때까지 남긴다.
+        세는 명령: `grep -rn "next_switch" app/ --include=*.py`
+
+        Args:
+            store_id: 경계. 남의 매장 존이면 빈 목록이라 `None` 이다.
+            zone_id: 판정할 존.
+            iso_weekday: 1=월 … 7=일.
+            at: 기준 시각. 이 시각은 포함하지 않는다.
+        Returns:
+            다음 전환점. 그 요일에 뒤따르는 것이 없으면 None(자정을 넘겨 찾지 않는다).
+        """
+        schedules = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
+        later = [s for s in schedules if s.iso_weekday == iso_weekday and s.at > at]
+        return min(later, key=lambda s: s.at, default=None)

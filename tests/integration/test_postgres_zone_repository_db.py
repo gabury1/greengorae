@@ -5,7 +5,7 @@
 그물 밖이다. 이 파일이 그 자리를 맡는다. 로컬 Postgres 가 떠 있을 때만 실행 — 없으면 skip.
 가드 계약(스킵/실패 조건)은 `tests/integration/conftest.py` 한 곳에 있다.
 
-이 테이블에서만 재야 하는 것이 넷이다.
+이 테이블에서만 재야 하는 것이 다섯이다.
 
 - **이름 유니크가 부분(partial) 이다.** `(store_id, lower(name)) WHERE status='ACTIVE'` —
   대소문자가 접히고 **접은 존의 이름은 재사용된다.** 단위 테스트로는 원리상 안 보인다
@@ -17,6 +17,11 @@
   SELECT 술어에 안 걸려 **UPDATE 가 발행되기 전에** 부재로 끝난다 — 여기서 재는 것은 그
   거절 뒤 `aircons.zone_id` 가 안 바뀌었다는 사실이다.
 - **매장 경계가 락 술어 안에 있다.** 타 매장 존을 대상으로 한 U/D 가 0행으로 끝난다.
+- **삭제가 존을 가리키는 참조 다섯을 전부 상대한다.** 셋은 귀속만 풀고(`aircons` ·
+  `comfort_feedback` · `zone_schedule_changes`), `zone_operation_modes` 는 행째 지우고,
+  `zone_schedules` 는 CASCADE 라 DB 가 지운다. **어느 것이 남고 어느 것이 사라지는지는
+  실 DB 에서만 보인다** — 단위 래칫은 발행된 문장 목록까지만 재고, `ondelete` 가 실제로
+  걸렸는지는 스키마가 안다.
 
 NOTE **`required_tables` 를 반드시 넘긴다.** 마이그레이션이 안 붙은 DB 에서 이 파일이
 **조용히 skip** 되면 새 저장소가 검증 0 인 채로 초록이 된다.
@@ -66,7 +71,17 @@ _CREATED = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
 
 @pytest.fixture()
 def engine():
-    engine = make_integration_engine(DB_URL, required_tables={"zones": "20260814_0001_add_zones"})
+    engine = make_integration_engine(
+        DB_URL,
+        required_tables={
+            "zones": "20260814_0001_add_zones",
+            # 존 삭제가 이 셋을 함께 상대한다 — 없는 DB 에서 조용히 skip 되면 그 처리가
+            # 검증 0 인 채로 초록이 된다.
+            "zone_schedules": "20260821_0001_add_zone_schedules",
+            "zone_operation_modes": "20260821_0002_add_zone_operation_modes",
+            "zone_schedule_changes": "20260821_0003_add_zone_schedule_changes",
+        },
+    )
     _cleanup(engine)
     _seed(engine)
     yield engine
@@ -82,6 +97,18 @@ def _cleanup(engine) -> None:
             text("delete from comfort_feedback where store_id = any(:ids)"),
             {"ids": [str(STORE_ID), str(OTHER_STORE_ID)]},
         )
+        conn.execute(
+            text("delete from zone_schedule_changes where store_id = any(:ids)"),
+            {"ids": [str(STORE_ID), str(OTHER_STORE_ID)]},
+        )
+        for table in ("zone_operation_modes", "zone_schedules"):
+            # 그 표들엔 매장 축이 없다 — 존을 거쳐 좁힌다.
+            conn.execute(
+                text(
+                    f"delete from {table} where zone_id in (select id from zones where store_id = any(:ids))"
+                ),
+                {"ids": [str(STORE_ID), str(OTHER_STORE_ID)]},
+            )
         conn.execute(
             text("delete from aircons where store_id = any(:ids)"),
             {"ids": [str(STORE_ID), str(OTHER_STORE_ID)]},
@@ -457,6 +484,156 @@ def test_delete_releases_the_feedback_attribution_and_keeps_the_row(engine):
             {"id": str(STORE_ID)},
         ).scalar_one()
     assert surviving == 2  # 행은 둘 다 남는다 — 지우지 않는다
+
+
+def _seed_schedule(engine, zone_id: UUID) -> None:
+    """전환점 두 개를 심는다 — 존 삭제가 CASCADE 로 함께 지워야 하는 행들."""
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into zone_schedules (zone_id, iso_weekday, at, setpoint_c)
+                values (:zone_id, 1, '07:00', 23), (:zone_id, 1, '20:00', null)
+                """
+            ),
+            {"zone_id": str(zone_id)},
+        )
+
+
+def _seed_operation_mode(engine, zone_id: UUID) -> UUID:
+    """모드 지시 한 줄을 심고 id 를 돌려준다(어댑터를 안 거친다)."""
+    mode_id = uuid7()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into zone_operation_modes (id, zone_id, mode, effective_at)
+                values (:id, :zone_id, 'MANUAL', now())
+                """
+            ),
+            {"id": str(mode_id), "zone_id": str(zone_id)},
+        )
+    return mode_id
+
+
+def _seed_schedule_change(engine, zone_id: UUID) -> UUID:
+    """시간표 변경 이력 한 줄을 심고 id 를 돌려준다(어댑터를 안 거친다).
+
+    NOTE 좌표가 전·후 두 벌이라 `UPDATED` 는 **두 벌이 같은** 모양이다 — 여기서 재는 것은
+    존 삭제가 이 행의 귀속을 어떻게 다루느냐이므로 어휘는 가장 단순한 값 변경으로 둔다.
+    """
+    change_id = uuid7()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                insert into zone_schedule_changes
+                    (id, group_id, store_id, zone_id,
+                     before_iso_weekday, before_at, after_iso_weekday, after_at,
+                     kind, before_c, after_c, cause)
+                values (:id, :group_id, :store_id, :zone_id,
+                        1, '07:00', 1, '07:00',
+                        'UPDATED', 23, 24, 'OPERATOR')
+                """
+            ),
+            {
+                "id": str(change_id),
+                "group_id": str(uuid7()),
+                "store_id": str(STORE_ID),
+                "zone_id": str(zone_id),
+            },
+        )
+    return change_id
+
+
+def _count(engine, table: str, where: str, params: dict) -> int:
+    with engine.connect() as conn:
+        return conn.execute(text(f"select count(*) from {table} where {where}"), params).scalar_one()
+
+
+def test_delete_lets_the_database_cascade_the_schedule(engine):
+    """`fk_zone_schedules_zone_id_zones` 만 CASCADE 다 — 슬롯에 문장이 없어도 사라져야 한다.
+
+    문장이 없다는 사실은 단위 래칫이 재지만, **CASCADE 가 실제로 걸려 있느냐**는 스키마만
+    안다. 안 걸려 있으면 여기가 IntegrityError 로 빨개진다.
+    """
+    repo = _repo(engine)
+    zone = repo.create(_zone(name="라운지"))
+    _seed_schedule(engine, zone.id)
+    assert _count(engine, "zone_schedules", "zone_id = :id", {"id": str(zone.id)}) == 2
+
+    assert repo.delete(store_id=STORE_ID, zone_id=zone.id) is True
+
+    assert _count(engine, "zone_schedules", "zone_id = :id", {"id": str(zone.id)}) == 0
+
+
+def test_delete_removes_the_operation_mode_rows(engine):
+    """모드 지시는 **행째** 사라진다 — 이 표엔 `store_id` 가 없어 귀속을 풀 축이 없다.
+
+    비워 두면 어느 매장 것인지도 말 못 하는 행이 남고, 읽는 술어가 전부 `zone_id` 로
+    시작해 아무도 못 읽는다. 형제 존의 지시는 그대로 남아야 한다 — 술어가 잠근 존 하나로
+    좁혀져 있다는 뜻이다.
+    """
+    repo = _repo(engine)
+    doomed = repo.create(_zone(name="라운지"))
+    sibling = repo.create(_zone(name="홀"))
+    _seed_operation_mode(engine, doomed.id)
+    _seed_operation_mode(engine, doomed.id)
+    surviving = _seed_operation_mode(engine, sibling.id)
+
+    assert repo.delete(store_id=STORE_ID, zone_id=doomed.id) is True
+
+    assert _count(engine, "zone_operation_modes", "zone_id = :id", {"id": str(doomed.id)}) == 0
+    assert _count(engine, "zone_operation_modes", "id = :id", {"id": str(surviving)}) == 1
+
+
+def test_delete_releases_the_schedule_change_attribution_and_keeps_the_row(engine):
+    """`fk_zone_schedule_changes_zone_id_zones` 도 NO ACTION 이다 — 안 풀면 IntegrityError.
+
+    그리고 푸는 방식이 **삭제가 아니라 해제**여야 한다(`comfort_feedback` 과 같은 패턴).
+    시간표가 왜 그렇게 됐는지를 읽는 추적 창구는 매장 축이고, 매장 귀속은 `store_id` 가
+    계속 진다 — 존을 정리했다고 그 내력이 사라지면 목록이 조용히 짧아진다.
+    """
+    repo = _repo(engine)
+    zone = repo.create(_zone(name="라운지"))
+    change_id = _seed_schedule_change(engine, zone.id)
+
+    assert repo.delete(store_id=STORE_ID, zone_id=zone.id) is True
+
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("select zone_id, store_id from zone_schedule_changes where id = :id"),
+            {"id": str(change_id)},
+        ).one()
+    assert row.zone_id is None  # 귀속만 풀렸다
+    assert row.store_id == STORE_ID  # 매장은 계속 진다 — 행이 미아가 아니다
+
+
+def test_a_foreign_delete_touches_none_of_the_zone_axis_tables(engine):
+    """남의 매장에서 부른 삭제는 잎도 안 건드린다 — 해제 문장이 전부 락 뒤에 있다.
+
+    모드 삭제 문장에는 매장 술어가 없다(그 표에 `store_id` 가 없다). 그 문장이 락보다
+    앞서면 **남의 매장 존의 모드가 먼저 지워진 뒤에야 거절**하는 경로가 열린다.
+    """
+    repo = _repo(engine)
+    zone = repo.create(_zone(name="라운지"))
+    _seed_schedule(engine, zone.id)
+    _seed_operation_mode(engine, zone.id)
+    change_id = _seed_schedule_change(engine, zone.id)
+
+    assert repo.delete(store_id=OTHER_STORE_ID, zone_id=zone.id) is False
+
+    assert _count(engine, "zone_schedules", "zone_id = :id", {"id": str(zone.id)}) == 2
+    assert _count(engine, "zone_operation_modes", "zone_id = :id", {"id": str(zone.id)}) == 1
+    assert (
+        _count(
+            engine,
+            "zone_schedule_changes",
+            "id = :id and zone_id = :zid",
+            {"id": str(change_id), "zid": str(zone.id)},
+        )
+        == 1
+    )
 
 
 def test_delete_does_not_cross_the_store_boundary(engine):

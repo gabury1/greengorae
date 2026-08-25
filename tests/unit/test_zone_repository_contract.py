@@ -22,6 +22,7 @@ Zone 에만 있는 항목이 넷이다.
 """
 
 import inspect
+import re
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -217,31 +218,30 @@ class TestTheStoreBoundaryIsMandatoryAndComesFirst:
             assert names == ["zone"]
 
 
-class TestForUpdateIsAnArgumentAndReachesTheSql:
-    """R 정본의 `for_update` — 인자를 받고도 구현이 무시하면 계약이 문서에만 산다."""
+class TestNoLockingReadArm:
+    """**잠그며 읽는 갈래가 없다.** 그 arm 은 되돌리기 창구가 빠지며 점유자가 0이 됐다.
+
+    되살아나는 것을 막는 자리다 — 열려 있으면 다음 사람이 집어들고, 그때 `read_tx()` 합류를
+    짝으로 안 달면 락이 슬롯을 나가는 순간 풀려 **아무 창도 안 닫으면서 호출부만 닫힌 줄
+    안다**. 되살릴 날의 규약은 포트 docstring 에 남아 있다.
+    """
 
     @pytest.mark.parametrize("owner", [ZoneRepository, PostgresZoneRepository])
-    def test_for_update_is_keyword_only_and_defaults_to_false(self, owner):
-        param = inspect.signature(owner.find).parameters["for_update"]
-        assert param.kind is inspect.Parameter.KEYWORD_ONLY
-        assert param.default is False, "기본값이 `False` 가 아니면 읽고 끝낼 호출까지 행을 잠근다"
+    @pytest.mark.parametrize("slot", ["find", "find_all"])
+    def test_no_read_slot_takes_for_update(self, owner, slot):
+        assert "for_update" not in inspect.signature(getattr(owner, slot)).parameters
 
-    def test_find_emits_for_update_only_when_asked(self):
+    def test_find_emits_no_locking_clause(self):
         repo, factory = _repo()
-
         repo.find(store_id=STORE_ID, zone_id=ZONE_ID)
-        assert "FOR UPDATE" not in factory.statements[0], "안 물었는데 잠갔다"
+        sql = factory.statements[0].lower()
+        assert "for no key update" not in sql and "for update" not in sql
 
-        factory.statements.clear()
-        repo.find(store_id=STORE_ID, zone_id=ZONE_ID, for_update=True)
-        assert "FOR UPDATE" in factory.statements[0], (
-            "포트가 `for_update` 를 받는데 SELECT 에 안 붙는다 — 계약이 문서에만 산다"
-        )
-
-    def test_find_all_does_not_take_the_argument(self):
-        """목록 슬롯에는 없다 — 술어가 매장 하나뿐이라, 켜면 그 매장의 존을 전부 쥔다."""
-        for owner in (ZoneRepository, PostgresZoneRepository):
-            assert "for_update" not in inspect.signature(owner.find_all).parameters
+    def test_find_opens_its_own_session(self):
+        """읽기 슬롯이라 주변 `UnitOfWork` 에 합류하지 않는다 — 형제 읽기 슬롯과 같다."""
+        repo, factory = _repo()
+        repo.find(store_id=STORE_ID, zone_id=ZONE_ID)
+        assert len(factory.opened) == 1
 
 
 class TestAbsenceIsAValueNotAnException:
@@ -290,7 +290,7 @@ class TestAbsenceIsAValueNotAnException:
         번역을 그만두거나 — 여기서 빨개진다.
         """
         import app.common.error as error_module
-        from app.core.application.zone.get_zone_detail_usecase import GetZoneDetailUsecase
+        from app.core.application.zone.zone.get_zone_detail_usecase import GetZoneDetailUsecase
 
         assert hasattr(error_module, "ZoneErrorCode"), (
             "존 전용 어휘가 사라졌다 — 없으면 부재를 남의 도메인 코드로 말하게 되고, 응답 "
@@ -376,3 +376,113 @@ class TestEmittedStatementsMatchTheContract:
         bound = factory.compiled[0].params
         assert {"id", "store_id", "name", "status", "created_at", "updated_at"} <= set(bound)
         assert bound["status"] == "ACTIVE"
+
+
+# ---------------------------------------------------------------------------- #
+# 존을 가리키는 FK ↔ 삭제 슬롯이 내는 문장                                        #
+# ---------------------------------------------------------------------------- #
+
+
+class _LockHitResult(_Result):
+    """락 SELECT 가 행을 문 결과 — 뒤 문장까지 발행시켜야 목록을 잴 수 있다."""
+
+    rowcount = 1
+
+    def one_or_none(self) -> dict:
+        return {"id": ZONE_ID}
+
+
+class _LockHitSession(_RecordingSession):
+    def execute(self, statement, params=None) -> _LockHitResult:
+        super().execute(statement, params)
+        return _LockHitResult()
+
+
+class _LockHitSessionFactory(_RecordingSessionFactory):
+    def __call__(self) -> _LockHitSession:
+        session = _LockHitSession(self.statements, self.compiled)
+        self.opened.append(session)
+        return session
+
+
+def _statement_target(statement: str) -> str | None:
+    """문장이 **어느 테이블을 상대하는가** — 문자열 포함 검사로는 못 가른다.
+
+    `zone_schedules` 와 `zone_schedule_changes` 처럼 한쪽이 다른 쪽의 접두인 이름들이 있어,
+    `"zone_schedules" in statement` 는 엉뚱한 문장을 맞다고 말한다.
+    """
+    match = re.match(r"^(?:UPDATE|DELETE FROM|INSERT INTO)\s+(\w+)", statement)
+    return None if match is None else match.group(1)
+
+
+def _zone_referencing_tables() -> dict[str, str]:
+    """`\\d zones` 의 'Referenced by' 절을 ORM 쪽에서 읽은 사본.
+
+    배럴(`orm/__init__.py`)을 통해 읽어야 전 엔티티가 `Base.metadata` 에 등록된 뒤다 —
+    개별 모듈만 import 하면 아직 안 붙은 표가 목록에서 빠지고, 그러면 이 래칫이 **빠진
+    것을 못 봤다는 이유로 초록**이 된다.
+    """
+    from app.core.adapters.outbound.persistence.orm import Base
+
+    referencing: dict[str, str] = {}
+    for table in Base.metadata.tables.values():
+        for foreign_key in table.foreign_keys:
+            if foreign_key.column.table.name == "zones":
+                referencing[table.name] = (foreign_key.ondelete or "NO ACTION").upper()
+    return referencing
+
+
+class TestEveryZoneReferenceIsReleased:
+    """존을 가리키는 FK 목록과 `delete` 가 내는 문장 목록이 **짝을 이룬다**.
+
+    슬롯 docstring 이 스스로 적어 뒀다 — *"이 해제 목록이 완전한지는 여기 산문으로 지킬 수
+    없다. 존을 참조하는 FK 가 또 늘면 그때 이 슬롯이 함께 안 바뀌는 것이 실패 지점이다."*
+    이 클래스가 그 자리를 산문 밖에서 붙잡는다: 새 표가 `zones.id` 를 가리키기 시작하면
+    `Base.metadata` 쪽 목록이 먼저 늘고, 슬롯이 안 따라오면 여기서 빨개진다. 실제 실패는
+    운영에서 *"그 매장의 존 삭제가 무번역 500"* 이라 재현도 로그도 어렵다.
+
+    **`ondelete` 가 그 표의 처리를 정한다** — CASCADE 면 DB 가 지우므로 슬롯에 문장이
+    없어야 하고, NO ACTION 이면 슬롯이 자기 문장으로 풀어야 한다. 어느 문장이냐(UPDATE 로
+    귀속만 푸느냐, DELETE 로 행째 지우느냐)는 표마다 갈리고 그 근거는 슬롯 docstring 이
+    진다 — 여기서 재는 것은 **문장이 있느냐 없느냐**다.
+    """
+
+    @staticmethod
+    def _delete_statements() -> list[str]:
+        factory = _LockHitSessionFactory()
+        PostgresZoneRepository(factory).delete(store_id=STORE_ID, zone_id=ZONE_ID)
+        return factory.statements
+
+    def test_the_slot_touches_exactly_the_no_action_references(self):
+        referencing = _zone_referencing_tables()
+        assert referencing, "zones 를 가리키는 FK 가 metadata 에 하나도 없다 — 배럴이 안 읽혔다"
+
+        targets = {
+            target
+            for target in (_statement_target(statement) for statement in self._delete_statements())
+            if target is not None and target != "zones"
+        }
+        expected = {name for name, ondelete in referencing.items() if ondelete == "NO ACTION"}
+
+        assert targets == expected, (
+            f"존 삭제 슬롯이 푸는 표와 NO ACTION 참조가 어긋난다 — "
+            f"안 푸는 것 {sorted(expected - targets)}(존 삭제가 FK 로 막혀 무번역 500 이 된다), "
+            f"목록에 없는데 만지는 것 {sorted(targets - expected)}"
+        )
+
+    def test_cascading_references_get_no_statement(self):
+        """CASCADE 인 표에 문장을 내면 DB 가 이미 하는 일을 앱이 한 번 더 한다."""
+        cascading = {name for name, ondelete in _zone_referencing_tables().items() if ondelete == "CASCADE"}
+        targets = {_statement_target(statement) for statement in self._delete_statements()}
+        assert not (cascading & targets), (
+            f"CASCADE 참조에 앱이 문장을 내고 있다 — {sorted(cascading & targets)}"
+        )
+
+    def test_the_lock_is_the_first_statement_even_when_it_hits(self):
+        """행을 물어 뒤 문장이 전부 나가는 이 경로에서도 락이 맨 앞이다."""
+        statements = self._delete_statements()
+        assert statements[0].startswith("SELECT")
+        assert "FOR UPDATE" in statements[0]
+        assert statements[-1].startswith("DELETE FROM zones"), (
+            "부모 삭제가 마지막이 아니다 — 해제보다 먼저 나가면 그 사이가 FK 로 깨진다"
+        )

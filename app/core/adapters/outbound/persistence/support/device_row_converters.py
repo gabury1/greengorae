@@ -19,7 +19,7 @@ import-linter 독립성 계약이 파일 단위라, 한쪽이 다른 쪽의 priv
 (`ReportingDevice.effective_status` docstring 의 "물어보되 담지 않는다", 격자 G-4).
 U 슬롯은 통짜 UPDATE 라 한 필드만 강하해도 그 값이 그대로 저장되고, 굳은 `OFFLINE` 은
 `uq_nodes_active_aircon_type`(술어 `status in ('ONLINE','PROVISIONING')`)에서 빠져
-같은 슬롯에 노드 둘이 앉는다. 그래서 이 파일에서 `to_hub`/`to_node` 는 저장값만 세운다.
+같은 슬롯에 노드 둘이 저장된다. 그래서 이 파일에서 `to_hub`/`to_node` 는 저장값만 세운다.
 
 **오프라인 임계는 표시 변환기만 인자로 받는다.** 원래는 저장소 인스턴스 속성
 (`self.offline_threshold_seconds`·`self.hub_offline_threshold_seconds`)이었는데, 모듈

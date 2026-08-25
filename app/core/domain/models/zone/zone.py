@@ -32,7 +32,7 @@ from app.core.domain.models.zone.enums.zone_status import ZoneStatus
 class Zone(BaseModel):
     # 둘 다 pydantic 기본이 off다. 끄면 기본값과 대입이 검증을 건너뛴다.
     # 이 타입은 상태와 이름을 대입으로 바꾼다(`rename` · `deactivate`) — 끄면 그 대입이
-    # 검증을 건너뛰어, 타입이 어긋난 값이 그대로 앉는다.
+    # 검증을 건너뛰어, 타입이 어긋난 값이 그대로 저장된다.
     model_config = ConfigDict(validate_default=True, validate_assignment=True)
 
     id: UUID

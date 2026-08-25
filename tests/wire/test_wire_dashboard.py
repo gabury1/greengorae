@@ -13,7 +13,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, time
 from decimal import Decimal
 from uuid import UUID
 
@@ -68,6 +68,7 @@ from app.common.dependencies import (
     get_list_zones_usecase,
     get_revoke_store_invitation_usecase,
     get_save_store_schedule_usecase,
+    get_save_zone_schedule_usecase,
     get_suspend_dashboard_member_usecase,
     get_transfer_store_owner_usecase,
     get_unpair_node_from_aircon_usecase,
@@ -78,9 +79,17 @@ from app.common.dependencies import (
     get_update_zone_usecase,
     get_work_order_detail_usecase,
     get_zone_detail_usecase,
+    get_list_zone_schedule_changes_usecase,
+    get_zone_schedule_usecase,
 )
 from app.common.error import AppException, DeviceErrorCode, StoreErrorCode
 from app.core.application.control.get_control_status_usecase import ControlStatusResult
+from app.core.application.insights.list_zone_schedule_changes_usecase import (
+    ZoneScheduleChangeResult,
+    ZoneScheduleChangesPageResult,
+)
+from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
+from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.application.membership.create_store_invitation_usecase import StoreInvitationIssuedResult
 from app.core.application.membership.revoke_store_invitation_usecase import StoreInvitationRevokedResult
@@ -137,8 +146,17 @@ from app.core.application.store.store.create_store_usecase import (
     OwnerInvitationResult,
     StoreCreatedResult,
 )
-from app.core.application.zone.list_zones_usecase import ZoneListResult
+from app.core.application.zone.zone.list_zones_usecase import (
+    ZoneListItemResult,
+    ZoneListResult,
+    ZoneModeBadgeResult,
+)
 from app.core.application.zone.result.zone_detail_result import ZoneDetailResult, ZoneResult
+from app.core.application.zone.result.zone_schedule_result import (
+    ZoneScheduleEntryResult,
+    ZoneScheduleResult,
+)
+from app.core.domain.models.zone.enums.operation_mode import OperationMode
 from app.core.domain.models.zone.zone import Zone
 
 from tests.wire.conftest import (
@@ -829,11 +847,20 @@ ZONE = Zone(
 
 
 def test_wire_dashboard_list_zones(wire_app, client):
+    # 목록 한 줄만 모드 배지를 든다 — 상세(`dashboard_get_zone_detail`)는 그 포트를 안 읽어
+    # 모양이 갈린다. 이 스냅샷의 계약은 `operation_mode` 가 배열 원소마다 붙는 것과
+    # `until` 이 필드 생략이 아니라 시각으로 나가는 것이다.
     stub(
         wire_app,
         get_list_zones_usecase,
         ZoneListResult(
-            items=[ZoneDetailResult(zone=ZoneResult.of(ZONE), aircons=[AirconDetailResult.of(AIRCON)])]
+            items=[
+                ZoneListItemResult(
+                    zone=ZoneResult.of(ZONE),
+                    aircons=[AirconDetailResult.of(AIRCON)],
+                    operation_mode=ZoneModeBadgeResult(mode=OperationMode.MANUAL, effective_at=DT, until=DT2),
+                )
+            ]
         ),
     )
 
@@ -892,6 +919,118 @@ def test_wire_dashboard_detach_zone_aircon(wire_app, client):
     response = client.delete(f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/aircons/{AIRCON_ID}")
 
     assert_wire("dashboard_detach_zone_aircon", response)
+
+
+# 시간표는 조회·저장이 **같은 봉투**를 낸다 — 저장 응답이 저장된 것을 그대로 되비춘다.
+# 두 스냅샷의 계약은 `at` 이 `"07:00:00"` 문자열로 나가는 것과 끄기 전환점의 `setpoint_c`
+# 가 필드 생략이 아니라 `null` 이라는 것이다.
+#
+# NOTE **저장은 `PATCH` + `{"ops": [...]}` 다**(2026-08-24). 통짜 교체(`PUT` + `entries`)가
+# 아니라 전환점 하나씩 세우고 고치고 지운다 — 그런데도 **응답 봉투는 안 바뀐다**: 한 점을
+# 지우면 앞 구간이 늘어나므로 편집만 되비추면 화면이 이웃 구간의 뜻을 다시 계산해야 한다.
+# 그래서 저장 응답은 여전히 그 존의 전환점 전량이고, 두 스냅샷이 같은 모양인 것이 정상이다.
+
+ZONE_SCHEDULE = ZoneScheduleResult(
+    zone_id=ZONE_UUID,
+    entries=[
+        ZoneScheduleEntryResult(iso_weekday=1, at=time(7, 0), setpoint_c=23),
+        ZoneScheduleEntryResult(iso_weekday=1, at=time(20, 0), setpoint_c=None),
+    ],
+)
+
+
+def test_wire_dashboard_get_zone_schedule(wire_app, client):
+    stub(wire_app, get_zone_schedule_usecase, ZONE_SCHEDULE)
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/schedule")
+
+    assert_wire("dashboard_get_zone_schedule", response)
+
+
+def test_wire_dashboard_save_zone_schedule(wire_app, client):
+    """편집 셋(세우기·옮기기·지우기)이 한 요청으로 간다 — 그래도 응답은 시간표 전량이다."""
+    stub(wire_app, get_save_zone_schedule_usecase, ZONE_SCHEDULE)
+
+    response = client.patch(
+        f"{BASE}/stores/{STORE_ID}/zones/{ZONE_ID}/schedule",
+        json={
+            "ops": [
+                {"op": "CREATE", "iso_weekday": 1, "at": "07:00", "setpoint_c": 23},
+                # 시각을 옮기면서 값도 바꾸는 편집 — 지우고 다시 세우지 않는다.
+                {"op": "UPDATE", "iso_weekday": 1, "at": "16:00", "to_at": "15:50", "setpoint_c": 24},
+                {"op": "DELETE", "iso_weekday": 1, "at": "20:00"},
+            ]
+        },
+    )
+
+    assert_wire("dashboard_save_zone_schedule", response)
+
+
+# 추적 목록의 계약은 **좌표 네 칸이 다 나가는 것**이다(2026-08-24). 한쪽이 통째로 `null` 인
+# 것이 생성(`before_*` 없음)·삭제(`after_*` 없음)이고 둘 다 있고 다른 것이 이동(`MOVED`)이라,
+# 화면은 그 넷을 보고서야 *"어디서 어디로"* 를 그린다. 아래 세 줄이 그 갈래 셋을 든다.
+
+ZONE_SCHEDULE_CHANGES = ZoneScheduleChangesPageResult(
+    items=[
+        # 값만 바뀐 줄 — 좌표 두 벌이 같다.
+        ZoneScheduleChangeResult(
+            id=UUID("019700aa-0000-7000-8000-000000000061"),
+            group_id=UUID("019700aa-0000-7000-8000-000000000051"),
+            zone_id=ZONE_UUID,
+            zone_name="1층 홀",
+            before_iso_weekday=1,
+            before_at=time(7, 0),
+            after_iso_weekday=1,
+            after_at=time(7, 0),
+            kind=ScheduleChangeKind.UPDATED,
+            before_c=23,
+            after_c=24,
+            cause=ScheduleChangeCause.FEEDBACK,
+            actor_member_id=MEMBER_UUID,
+            actor_name="김사장",
+            created_at=DT,
+        ),
+        # 옮겨진 줄 — 좌표 두 벌이 다르고 값도 함께 바뀌었다.
+        ZoneScheduleChangeResult(
+            id=UUID("019700aa-0000-7000-8000-000000000063"),
+            group_id=UUID("019700aa-0000-7000-8000-000000000051"),
+            zone_id=ZONE_UUID,
+            zone_name="1층 홀",
+            before_iso_weekday=1,
+            before_at=time(16, 0),
+            after_iso_weekday=1,
+            after_at=time(15, 50),
+            kind=ScheduleChangeKind.MOVED,
+            before_c=23,
+            after_c=24,
+            cause=ScheduleChangeCause.OPERATOR,
+            actor_member_id=MEMBER_UUID,
+            actor_name="김사장",
+            created_at=DT,
+        ),
+        # 존이 지워진 이력 — 이름 둘이 비어도 목록에서 안 빠진다. 지워진 전환점이라
+        # `after_*` 가 통째로 비고, 그 빈 칸이 곧 `DELETED` 다.
+        ZoneScheduleChangeResult(
+            id=UUID("019700aa-0000-7000-8000-000000000062"),
+            group_id=UUID("019700aa-0000-7000-8000-000000000052"),
+            before_iso_weekday=6,
+            before_at=time(10, 0),
+            kind=ScheduleChangeKind.DELETED,
+            before_c=23,
+            cause=ScheduleChangeCause.OPERATOR,
+            created_at=DT2,
+        ),
+    ],
+    next_cursor="eyJjcmVhdGVkX2F0IjogIjIwMjYtMDctMDJUMDM6MDQ6MDUrMDA6MDAifQ==",
+)
+
+
+def test_wire_dashboard_list_zone_schedule_changes(wire_app, client):
+    stub(wire_app, get_list_zone_schedule_changes_usecase, ZONE_SCHEDULE_CHANGES)
+
+    response = client.get(f"{BASE}/stores/{STORE_ID}/schedule-changes")
+
+    assert_wire("dashboard_list_zone_schedule_changes", response)
 
 
 # ---------------------------------------------------------------------------

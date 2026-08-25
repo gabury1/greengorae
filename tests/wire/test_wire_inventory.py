@@ -1,6 +1,6 @@
 """wire 스냅샷 커버리지 가드.
 
-`tests/wire/`의 나머지 파일들이 아래 73개 엔드포인트를 **전부** 박제하고 있다
+`tests/wire/`의 나머지 파일들이 아래 78개 엔드포인트를 **전부** 박제하고 있다
 (2026-07-27 계측 확인: 61/61 — control/overrides 3종은 「사용처 0 경로 정리」
 작업 R로 철거되어 64에서 줄었다). 이 테스트는 그 사실을 유지시키는 래칫이다 —
 라우터에 엔드포인트를 추가·삭제·경로변경 하면 여기서 먼저 빨개지고, 그때
@@ -44,9 +44,11 @@ EXPECTED_ROUTES = [
     "GET /api/v1/dashboard/stores/{store_id}/hubs/{hub_id}",
     "GET /api/v1/dashboard/stores/{store_id}/nodes/unassigned",
     "GET /api/v1/dashboard/stores/{store_id}/readings",
+    "GET /api/v1/dashboard/stores/{store_id}/schedule-changes",
     "GET /api/v1/dashboard/stores/{store_id}/schedule",
     "GET /api/v1/dashboard/stores/{store_id}/zones",
     "GET /api/v1/dashboard/stores/{store_id}/zones/{zone_id}",
+    "GET /api/v1/dashboard/stores/{store_id}/zones/{zone_id}/schedule",
     "GET /api/v1/dashboard/users",
     "GET /api/v1/dashboard/users/{member_id}",
     "GET /api/v1/dashboard/users/{member_id}/memberships",
@@ -61,6 +63,7 @@ EXPECTED_ROUTES = [
     "PATCH /api/v1/dashboard/stores/{store_id}/aircons/{aircon_id}",
     "PATCH /api/v1/dashboard/stores/{store_id}/aircons/{aircon_id}/nodes",
     "PATCH /api/v1/dashboard/stores/{store_id}/zones/{zone_id}",
+    "PATCH /api/v1/dashboard/stores/{store_id}/zones/{zone_id}/schedule",
     "PATCH /api/v1/dashboard/users/{member_id}",
     "PATCH /api/v1/dashboard/users/{member_id}/memberships/{membership_id}",
     "POST /api/v1/auth/dev-token",
@@ -89,6 +92,8 @@ EXPECTED_ROUTES = [
     "POST /api/v1/devices/hubs/{hub_id}/status",
     "POST /api/v1/devices/hubs/{hub_id}/test",
     "POST /api/v1/mobile/feedback",
+    "POST /api/v1/mobile/feedback/{feedback_id}/expand",
+    "POST /api/v1/mobile/zones/{zone_id}/operation-mode",
     "PUT /api/v1/dashboard/stores/{store_id}/owner",
     "PUT /api/v1/dashboard/stores/{store_id}/schedule",
     "PUT /api/v1/dashboard/stores/{store_id}/zones/{zone_id}/aircons/{aircon_id}",
@@ -121,7 +126,7 @@ def test_wire_snapshots_cover_every_api_v1_route():
     assert not removed, "사라진 엔드포인트: " + ", ".join(removed) + " — 스냅샷과 이 목록을 함께 지워라."
 
 
-def test_wire_route_count_is_73():
+def test_wire_route_count_is_78():
     # 목록 갱신을 잊고 개수만 바뀌는 경우를 위한 이중 확인.
     # 2026-08-03 60 → 59: `GET /devices/reports` 를 걷었다(소비자 0, 백로그 I).
     # 2026-08-04 59 → 60: `GET /devices/protocols` 를 냈다. 대시보드가 프록시 route 까지
@@ -137,7 +142,27 @@ def test_wire_route_count_is_73():
     #   `PUT …/zones/{zone_id}/aircons/{aircon_id}` 를 열었다 — 1:N 이라 전량 계약이 애초에
     #   맞지 않았다(TG-265). 개수만 보는 이 단언이 그런 교체를 못 잡는다는 것이 위
     #   `test_wire_snapshots_cover_every_api_v1_route` 가 목록을 함께 세는 이유다.
-    assert len(_actual_routes()) == 73
+    # 2026-08-21 73 → 75: 존 시간표 창구 둘을 냈다(`GET`·`PUT …/zones/{zone_id}/schedule`).
+    #   존마다 "언제 몇 도" 를 적는 첫 창구다(TG-265 1C, 슬라이스 Z).
+    # 2026-08-21 75 → 76: 존 운영 모드 전환 창구를 냈다
+    #   (`POST /mobile/zones/{zone_id}/operation-mode`). 사장님이 자동/수동을 고르고 복귀를
+    #   예약하는 첫 창구다(TG-265 1C, 슬라이스 M).
+    # 2026-08-21 76 → 79: 이력 창구 셋을 냈다 — 확장(`POST /mobile/feedback/{id}/expand`) ·
+    #   되돌리기(`POST /mobile/schedule-changes/{group_id}/revert`) · 운영자 추적
+    #   (`GET /dashboard/stores/{store_id}/schedule-changes`). 사장님이 값을 바꾸는 길 넷이
+    #   여기서 다 서고, 무엇이 왜 바뀌었나를 운영자가 처음으로 읽는다(TG-265 1C, 슬라이스 H).
+    #   되돌리기는 2026-08-24 에 다시 걷었다 — 아래 줄이 그 자리다.
+    # 2026-08-24 79 → 79: **수가 안 바뀌고 한 자리가 갈렸다.** 시간표 저장이
+    #   `PUT …/zones/{zone_id}/schedule`(존 전량 통짜 교체)에서
+    #   `PATCH …/zones/{zone_id}/schedule` + `{"ops": [...]}`(전환점 하나씩 세우고 고치고
+    #   지우기)로 옮겼다 — 통짜 교체면 값 하나를 바꾸는 호출자 셋이 존 전량을 다시 쓰고
+    #   무엇이 바뀌었는지를 대조로 되찾아야 했다. 2026-08-17 의 `…/aircons` 와 같은 모양의
+    #   교체이고, 개수만 보는 이 단언이 그런 교체를 못 잡는다는 것이 위
+    #   `test_wire_snapshots_cover_every_api_v1_route` 가 목록을 함께 세는 이유다.
+    # 2026-08-24 79 → 78: 되돌리기(`POST /mobile/schedule-changes/{group_id}/revert`)를
+    #   걷었다. 사장님이 값을 바꾸는 길에서 *"무르기"* 를 빼고, 이력 표는 확장의 기준값 ·
+    #   쿨다운의 마지막 조정 시각 · 운영자 추적 셋으로 남긴다.
+    assert len(_actual_routes()) == 78
 
 
 def test_no_orphan_or_missing_snapshot_files():

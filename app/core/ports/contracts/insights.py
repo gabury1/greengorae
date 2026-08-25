@@ -1,7 +1,7 @@
 """ports · View — 절감량 추정의 입력 투영.
 
 경계: `저장소 → 도메인`. `InsightsQueries.get_savings_estimate_inputs` 가 만들고
-`savings_estimate_service.estimate` 가 받아 kWh 를 낸다 — **응용이 아니라 도메인 서비스가
+`SavingsEstimateService.estimate` 가 받아 kWh 를 낸다 — **응용이 아니라 도메인 서비스가
 소비하는 드문 자리다.** 산식이 후보별 `rated_kw` 편차를 반영해야 해서, 합산된 숫자가 아니라
 후보 목록 자체를 받아야 하기 때문이다.
 

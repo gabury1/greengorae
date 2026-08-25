@@ -12,7 +12,7 @@ announce 가 실제 MAC 으로 오기 때문에 언제나 미배치라 이 삭�
 """
 
 from app.common.error import AppException, DeviceErrorCode
-from app.core.application.device.device.placement_conflict import placement_detail
+from app.core.application.device.device.placement_conflict import ensure_not_deployed
 from app.core.application.device.device_audit import emit_device_audit
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.values.mac_address import MacAddress
@@ -56,12 +56,7 @@ class DeleteDeviceUsecase:
 
         # 2 배치 판정. 창(판정과 삭제 사이에 announce 가 배치를 만드는 것)은 남지만 그때는
         #   FK 가 막는다 — 조용히 배치를 지우는 것보다 시끄러운 실패가 낫다(포트 NOTE).
-        placement = self.device_queries.find_device_placement(mac_address=mac)
-        if placement is not None:
-            raise AppException(
-                DeviceErrorCode.DEVICE_DEPLOYED,
-                detail=placement_detail(placement, action="삭제"),
-            )
+        ensure_not_deployed(self.device_queries, mac, action="삭제")
 
         self.device_repository.delete(mac_address=mac)
 

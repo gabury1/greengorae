@@ -1,16 +1,29 @@
-"""`CreateFeedbackUsecase` — 접수 한 건이 세션 아래로 들어가고, 접수증만 나온다.
+"""`CreateFeedbackUsecase` — 접수 한 건이 세션 아래로 들어가고, 그 뜻대로 시간표가 조정된다.
 
 어휘 매핑은 여기서 안 잰다 — 그건 `FeedbackType` 이 지므로 `test_feedback_type.py` 자리다.
-여기가 지키는 것은 **무엇이 저장되고 무엇이 밖으로 나가는가** 둘이다. 2026-08-14 로
-셋째가 붙었다: **존 귀속이 매장 경계를 넘지 못한다**(`zone_id` 는 선택이지만, 오면 세션의
-매장 것이어야 한다).
+조정 폭·가드의 경계도 여기가 아니다(`test_feedback_adjust_service.py` ·
+`test_feedback_guard_service.py`). 여기가 지키는 것은 **무엇이 저장되고 무엇이 밖으로
+나가는가** 둘이고, 2026-08-14 로 셋째가 붙었다: **존 귀속이 매장 경계를 넘지 못한다**
+(`zone_id` 는 선택이지만, 오면 세션의 매장 것이어야 한다).
+
+넷째가 이 판에서 붙는다 — **누른 것이 시간표를 조정한다.** 그 경로에서 이 파일이 못박는
+것은 넷이다: 조정된 값과 이력이 짝을 이루는가 · **꺼진 구간을 조용히 삼키지 않는가** ·
+거절(하드리밋 409 · 쿨다운 429)이 `comfort_feedback` 까지 되돌리는가 · **그 전환점 하나만
+건드리는가**. 셋째가 특히 이 자리다: `comfort_feedback` 에 남은 누름은 다음 쿨다운 판정의
+입력이 아니지만, 조정도 못한 채 남은 행은 사람이 그 표를 읽을 때 "눌렀는데 왜 안 조정됐지"를
+되짚을 근거를 흐린다.
+
+넷째는 2026-08-24 저장 모델 교체가 데려왔다. 그 전에는 조정 한 번이 존 전량을 통짜로 갈아
+끼웠고, 무엇이 바뀌었는지는 저장 전후 대조로 되찾아야 했다. 지금은 전환점 하나가 저장 단위라
+**행 하나 UPDATE 와 이력 한 줄**이 곧 한 편집이다 — 그 좁아진 범위가 여기서 지켜진다.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, time, timedelta, timezone
 from uuid import UUID, uuid4
 
 import pytest
 
+from app.common.clock import to_kst
 from app.common.error import AppException, ZoneErrorCode
 from app.core.application.feedback.create_feedback_usecase import (
     CreateFeedbackUsecase,
@@ -19,15 +32,28 @@ from app.core.application.feedback.create_feedback_usecase import (
 from app.core.domain.models import ComfortFeedback
 from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models.feedback.enums import FeedbackType
+from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
+from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
+from app.core.domain.models.zone.schedule import ZoneSchedule
+from app.core.domain.models.zone.schedule_change import ZoneScheduleChange
+from app.core.domain.services.zone.feedback_adjust_service import FeedbackAdjustService
+from app.core.domain.services.zone.feedback_guard_service import FeedbackGuardService
+from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
+from app.core.domain.services.zone.zone_schedule_write_service import (
+    ZoneScheduleWriteService,
+)
 from app.core.domain.models.zone.zone import Zone
 
 STORE_ID = "018ff6f2-7b4a-7000-8d84-54c93f5b8a68"
 MEMBER_ID = "018ff6f2-7b4a-7000-8d84-54c93f5b8a67"
 ZONE_ID = UUID("018ff6f2-7b4a-7000-8d84-54c93f5b8a69")
-READ_AT = datetime(2026, 6, 7, 12, 0, tzinfo=timezone.utc)
+# UTC 03:00 — 유즈케이스가 KST 로 접으면 12:00(같은 요일)이 된다. 그 접힌 시각이 시간표
+# 좌표를 찾는 데 쓰이므로(`_plan_adjust`), UTC 시각을 그대로 쓰면 07:00 구간이 아니라
+# 엉뚱한 구간에 걸린다 — 실제로 그 결함이 있었다(2026-08-24 정정, 모듈 docstring 참조).
+READ_AT = datetime(2026, 6, 7, 3, 0, tzinfo=timezone.utc)
 # 저장소가 되읽어 주는 시각 — 우리가 읽은 값과 **일부러 다르게** 둔다. 같게 두면 어느 쪽이
 # 응답에 실렸는지 구별되지 않아, DB 시계를 쓴다는 계약이 초록 뒤에 숨는다.
-STORED_AT = datetime(2026, 6, 7, 12, 0, 30, tzinfo=timezone.utc)
+STORED_AT = datetime(2026, 6, 7, 3, 0, 30, tzinfo=timezone.utc)
 
 
 class FakeFeedbackRepository:
@@ -75,8 +101,263 @@ def session(**overrides) -> MobileSession:
     return MobileSession(**data)
 
 
-def usecase(repository, zones=None) -> CreateFeedbackUsecase:
-    return CreateFeedbackUsecase(repository, zones or FakeZoneLookup(), clock=lambda: READ_AT)
+class FakeZoneScheduleRepository:
+    """시간표 포트 대역 — 전량 조회와 **행 단위 C/U/D**. 실물 계약을 그대로 흉내낸다.
+
+    2026-08-24 에 저장 단위가 *"존 전량 통짜 교체"* 에서 **전환점 하나**로 바뀌었다. 그
+    차이가 이 대역의 본체다 — `replace_all` 이 있던 자리에 `create`·`update`·`delete` 셋이
+    있고, 각자 포트가 적어 둔 두 어휘로 답한다:
+
+    - **부재는 값이다** — 없는 좌표를 고치거나 지우면 `None`·`False` 다(예외가 아니다).
+    - **좌표 충돌은 `ValueError` 다** — 이미 있는 자리에 세우거나, 옮긴 자리가 차 있으면.
+
+    둘을 안 가르면 되돌리기가 *"되세울 자리가 이미 차 있다"* 를 부재로 읽고 조용히 넘어간다.
+
+    `writes` 는 **무엇을 건드렸는지**를 순서대로 적는다 — 피드백 조정이 전환점 하나만
+    건드리는가(그 존의 나머지를 그대로 두는가)를 재는 유일한 재료다.
+
+    존이 사라진 경우는 `vanished=True` 다 — 그때 실물은 쓰기 슬롯의 락 SELECT 가 0행이라
+    아무 문장도 안 내고 부재를 값으로 답한다. 읽기는 그대로 답한다(판정은 그 앞에서 끝났다).
+    """
+
+    def __init__(self, schedules: list[ZoneSchedule] | None = None, *, vanished: bool = False):
+        self.schedules = list(schedules or [])
+        self.vanished = vanished
+        self.writes: list[tuple[str, tuple[int, time]]] = []
+
+    def find_all(self, *, store_id: UUID, zone_id: UUID) -> list[ZoneSchedule]:
+        return sorted(self.schedules, key=lambda schedule: (schedule.iso_weekday, schedule.at))
+
+    def create(self, *, store_id: UUID, zone_id: UUID, schedule: ZoneSchedule) -> ZoneSchedule | None:
+        if self.vanished:
+            return None
+        if self._at(schedule.iso_weekday, schedule.at) is not None:
+            raise ValueError("그 좌표에 전환점이 이미 있습니다")
+        # 좌표의 존 축은 인자가 정한다 — 실물과 같다.
+        stored = schedule.model_copy(update={"zone_id": zone_id})
+        self.schedules.append(stored)
+        self.writes.append(("create", (stored.iso_weekday, stored.at)))
+        return stored.model_copy()
+
+    def update(
+        self,
+        *,
+        store_id: UUID,
+        zone_id: UUID,
+        iso_weekday: int,
+        at: time,
+        mutate,
+    ) -> ZoneSchedule | None:
+        if self.vanished:
+            return None
+        found = self._at(iso_weekday, at)
+        if found is None:
+            return None
+        # 잠근 행을 저장값 그대로 복원해 콜백을 먹인다 — 콜백이 값 규칙을 어기면 엔티티가
+        # 그 자리에서 거절하고, 아래 문장은 발행되지 않는다.
+        draft = found.model_copy()
+        mutate(draft)
+        moved = (draft.iso_weekday, draft.at) != (iso_weekday, at)
+        if moved and self._at(draft.iso_weekday, draft.at) is not None:
+            raise ValueError("옮긴 좌표에 전환점이 이미 있습니다")
+        stored = draft.model_copy(update={"zone_id": zone_id})
+        self.schedules[self._index(iso_weekday, at)] = stored
+        self.writes.append(("update", (iso_weekday, at)))
+        return stored.model_copy()
+
+    def delete(self, *, store_id: UUID, zone_id: UUID, iso_weekday: int, at: time) -> ZoneSchedule | None:
+        if self.vanished:
+            return None
+        removed = self._at(iso_weekday, at)
+        if removed is None:
+            return None
+        del self.schedules[self._index(iso_weekday, at)]
+        self.writes.append(("delete", (iso_weekday, at)))
+        # 지운 행을 되읽어 준다 — 실물의 `RETURNING` 자리다.
+        return removed.model_copy()
+
+    def _at(self, iso_weekday: int, at: time) -> ZoneSchedule | None:
+        index = self._index(iso_weekday, at)
+        return None if index is None else self.schedules[index]
+
+    def _index(self, iso_weekday: int, at: time) -> int | None:
+        for index, schedule in enumerate(self.schedules):
+            if (schedule.iso_weekday, schedule.at) == (iso_weekday, at):
+                return index
+        return None
+
+
+class FakeZoneScheduleChangeRepository:
+    """이력 포트 대역 — 남기기와 *"마지막 묶음"* 둘만.
+
+    `find_latest_group` 이 심어 둔 목록을 그대로 주는 것은 쿨다운의 재료를 시험이 손으로
+    쥐기 위해서다 — 실물은 그 존의 가장 최근 묶음을 준다.
+    """
+
+    def __init__(self, latest: list[ZoneScheduleChange] | None = None):
+        self.latest = list(latest or [])
+        self.recorded: list[ZoneScheduleChange] = []
+
+    def record(self, *, changes: list[ZoneScheduleChange]) -> list[ZoneScheduleChange]:
+        self.recorded.extend(changes)
+        return list(changes)
+
+    def find_latest_group(self, *, zone_id: UUID) -> list[ZoneScheduleChange]:
+        return list(self.latest)
+
+
+class RewindingUnitOfWork:
+    """트랜잭션 경계 대역 — **합류**하고, 예외로 나가면 원장·시간표 대역을 **되감는다.**
+
+    되감기를 흉내내는 것이 요점이다. 경계가 *열렸는가*(`entered`)만 세는 대역으로는
+    *"쓰기가 그 안에 있었는가"* 를 못 잰다 — 이력 `record` 를 `with` 블록 밖으로 빼도
+    블록은 여전히 한 번 열리므로 그 대역은 초록으로 남는다. 되감기가 있어야 *"뒤에 오는
+    쓰기가 터지면 앞선 쓰기도 사라지는가"* 가 초록에 걸리고, 그것이 곧 한 경계 안이라는
+    뜻이다.
+
+    NOTE **중첩을 거절하지 않는다** — 2026-08-24 저장 모델 교체로 안쪽에서 경계를 여는 층이
+    생겼다(`ZoneScheduleWriteService` 가 전환점 하나와 이력 한 줄을 자기 경계로 묶는다).
+    포트 계약이 *"이미 열려 있으면 그 경계에 합류하고, 커밋도 롤백도 가장 바깥이 한다"* 라
+    대역도 그렇게 답한다. 거절하는 대역으로 두면 실물이 정상으로 도는 배선에서 시험만
+    빨개진다. 대신 `joined` 를 세어 **안쪽이 자기 경계를 새로 열지 않았다**를 잰다.
+
+    한 번이라도 실패한 구간이 있으면 이 경계는 커밋될 수 없다(포트 `__exit__` 규약) —
+    안쪽 블록이 예외로 끝난 사실을 `_failed` 가 들고 가장 바깥이 그것을 보고 되감는다.
+
+    대역의 되감기는 실 트랜잭션의 롤백이 아니다 — 그쪽은
+    `tests/integration/test_transaction_boundary_db.py` 가 실 DB 로 진다. 여기서 재는 것은
+    **쓰기 셋이 같은 블록 안인가**이고, 그 판정에 되감기 대역이 필요할 뿐이다.
+    """
+
+    def __init__(self, feedback_repository=None, schedule_repository=None):
+        # 거절 경로(하드리밋·쿨다운)는 경계에 닿지도 않으므로 되감을 대역이 없어도 된다.
+        self.feedback_repository = feedback_repository
+        self.schedule_repository = schedule_repository
+        self.depth = 0
+        self.entered = 0  # 가장 바깥이 열린 횟수
+        self.joined = 0  # 안쪽이 합류한 횟수
+        self.committed = 0
+        self.rolled_back = 0
+        self._failed = False
+        self._feedback_snapshot = None
+        self._schedule_snapshot: list[ZoneSchedule] = []
+        self._writes_snapshot: list[tuple[str, tuple[int, time]]] = []
+
+    def __enter__(self):
+        if self.depth:
+            self.joined += 1
+        else:
+            self.entered += 1
+            self._failed = False
+            if self.feedback_repository is not None:
+                self._feedback_snapshot = self.feedback_repository.recorded
+            if self.schedule_repository is not None:
+                self._schedule_snapshot = list(self.schedule_repository.schedules)
+                self._writes_snapshot = list(self.schedule_repository.writes)
+        self.depth += 1
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.depth -= 1
+        if exc_type is not None:
+            self._failed = True
+        if self.depth:
+            # 합류한 블록은 커밋도 롤백도 하지 않는다 — 실패 사실만 바깥으로 들고 간다.
+            return
+        if not self._failed:
+            self.committed += 1
+            return
+        self.rolled_back += 1
+        if self.feedback_repository is not None:
+            self.feedback_repository.recorded = self._feedback_snapshot
+        if self.schedule_repository is not None:
+            self.schedule_repository.schedules = self._schedule_snapshot
+            self.schedule_repository.writes = self._writes_snapshot
+        # 예외를 삼키지 않는다 — None 반환(실물과 같다).
+
+    def defer_constraints(self) -> None:  # pragma: no cover - 이 경로가 안 부른다
+        raise AssertionError("피드백 접수는 무결성 검사를 미루지 않는다")
+
+
+class LockObservingScheduleRepository(FakeZoneScheduleRepository):
+    """**존 락을 잡는 순간**을 대역에 드러낸다 — 그 순간에 남의 저장이 이미 끝나 있는 세상.
+
+    실물에서 존 락을 잡는 것은 `UnitOfWork` 가 아니라 쓰기 슬롯의 첫 단계다(어댑터
+    `_lock_zone`). 그러므로 "락 뒤" 는 `with` 안이 아니라 **콜백 안**이고, 그 앞은 경계
+    안이어도 전부 락 밖이다. `on_lock` 이 그 경계를 대역에서 세우는 손잡이다 — 락을 잡기
+    직전에 세상이 한 번 바뀐다(운영자가 저장했거나, 다른 손님의 누름이 커밋됐거나).
+
+    락 밖에서 재는 판정은 이 대역 위에서 **바뀌기 전 세상**을 보고 답한다.
+    """
+
+    def __init__(self, schedules=None, *, on_lock=None):
+        super().__init__(schedules)
+        self.on_lock = on_lock
+
+    def update(self, *, store_id: UUID, zone_id: UUID, iso_weekday: int, at: time, mutate):
+        if self.on_lock is not None:
+            self.on_lock()
+        return super().update(
+            store_id=store_id, zone_id=zone_id, iso_weekday=iso_weekday, at=at, mutate=mutate
+        )
+
+
+class OrderRecordingChangeRepository(FakeZoneScheduleChangeRepository):
+    """이력 슬롯이 **언제** 불렸는지를 공유 목록에 적는다 — 이 판의 문장이 곧 차례다."""
+
+    def __init__(self, events: list[str], latest: list[ZoneScheduleChange] | None = None):
+        super().__init__(latest)
+        self.events = events
+
+    def find_latest_group(self, *, zone_id: UUID) -> list[ZoneScheduleChange]:
+        self.events.append("쿨다운 판정")
+        return super().find_latest_group(zone_id=zone_id)
+
+    def record(self, *, changes: list[ZoneScheduleChange]) -> list[ZoneScheduleChange]:
+        self.events.append("이력 저장")
+        return super().record(changes=changes)
+
+
+class ExplodingChangeRepository(FakeZoneScheduleChangeRepository):
+    """`record` 가 터지는 세상 — 이력 INSERT 실패를 대역 높이에서 세운다."""
+
+    class Boom(RuntimeError):
+        pass
+
+    def record(self, *, changes: list[ZoneScheduleChange]) -> list[ZoneScheduleChange]:
+        raise self.Boom("이력 INSERT 가 터졌다")
+
+
+def usecase(
+    repository,
+    zones=None,
+    schedules=None,
+    changes=None,
+    uow=None,
+    now=READ_AT,
+) -> CreateFeedbackUsecase:
+    """배선 한 벌. **도메인 서비스 셋을 여기서 조립한다** — 창구가 그것들을 받는 계약이다.
+
+    같은 시간표·이력 대역을 창구가 받는 서비스들이 나눠 든다. 갈라 주면 판정이 읽는 세상과
+    쓰기가 저장되는 세상이 달라져, 조정 뒤에 다시 읽는 자리가 전부 거짓이 된다.
+
+    창구는 시간표 저장소를 직접 안 받는다 — 지금 구간을 찾는 것은 `ZoneScheduleService`,
+    쿨다운·확장 대상은 `FeedbackGuardService` 가 지고 그 둘이 포트를 대신 든다.
+    """
+    schedules = schedules if schedules is not None else FakeZoneScheduleRepository()
+    changes = changes if changes is not None else FakeZoneScheduleChangeRepository()
+    uow = uow if uow is not None else RewindingUnitOfWork(repository, schedules)
+    return CreateFeedbackUsecase(
+        repository,
+        zones or FakeZoneLookup(),
+        changes,
+        ZoneScheduleService(schedules),
+        FeedbackAdjustService(),
+        FeedbackGuardService(schedules),
+        ZoneScheduleWriteService(schedules, changes, uow),
+        uow,
+        clock=lambda: now,
+    )
 
 
 def test_feedback_is_recorded_under_the_session_store_and_member():
@@ -135,7 +416,7 @@ def test_receipt_does_not_leak_the_entity():
     result = usecase(FakeFeedbackRepository()).execute(session(), FeedbackType.TOO_HOT)
 
     assert isinstance(result, FeedbackReceiptResult)
-    assert set(result.model_dump()) == {"feedback_id", "created_at"}
+    assert set(result.model_dump()) == {"feedback_id", "created_at", "schedule"}
 
 
 @pytest.mark.parametrize("field", ["store_id", "member_id"])
@@ -205,4 +486,477 @@ def test_a_zone_outside_the_session_store_is_refused_before_anything_is_written(
         usecase(repository, FakeZoneLookup(known_zones)).execute(session(), FeedbackType.TOO_HOT, ZONE_ID)
 
     assert exc_info.value.error_code is ZoneErrorCode.ZONE_NOT_IN_STORE
+    assert repository.recorded is None
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# 시간표 조정 — "덥다·춥다" 가 지금 구간을 한 편집 조정한다
+# ────────────────────────────────────────────────────────────────────────────
+
+# `READ_AT` 을 접은 뒤의 요일이다 — raw UTC 요일이 아니다(둘이 갈리는 자정 근처 시각에서
+# 이 구별이 실제로 의미가 생긴다). `to_kst` 를 거쳐야 유즈케이스가 실제로 찾는 좌표와
+# 이 픽스처가 같은 것을 가리킨다는 게 보장된다.
+TODAY = to_kst(READ_AT).isoweekday()
+# 읽는 시각(KST 12:00)을 지배하는 전환점이 07:00 이다. 07:00 앞뒤로 하나씩 더 둬서 "앞선
+# 마지막" 이 실제로 골라지는지가 초록에 걸리게 한다 — 하나만 두면 무엇을 골라도 통과한다.
+OPEN_AT = time(7, 0)
+
+
+def _weekday_schedules(open_c: int | None = 23) -> list[ZoneSchedule]:
+    """본죽 평일 한 벌 — 07:00 켜기 · 14:30 끄기 · 16:00 켜기 · 20:00 끄기."""
+    return [
+        ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=OPEN_AT, setpoint_c=open_c),
+        ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(14, 30), setpoint_c=None),
+        ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(16, 0), setpoint_c=23),
+        ZoneSchedule(zone_id=ZONE_ID, iso_weekday=TODAY, at=time(20, 0), setpoint_c=None),
+    ]
+
+
+def _known_zone() -> FakeZoneLookup:
+    return FakeZoneLookup({ZONE_ID: UUID(STORE_ID)})
+
+
+def _change(created_at: datetime) -> ZoneScheduleChange:
+    """쿨다운의 재료 한 줄 — 값은 안 보고 `created_at` 만 본다.
+
+    좌표가 **전·후 두 벌**이고, 값만 바뀐 편집은 두 벌이 같다 — 그래야 `kind` 가
+    `UPDATED` 로 유도되고 엔티티 검증을 통과한다(어긋나면 생성자가 거절한다).
+    """
+    return ZoneScheduleChange(
+        id=uuid4(),
+        group_id=uuid4(),
+        store_id=UUID(STORE_ID),
+        zone_id=ZONE_ID,
+        before_iso_weekday=TODAY,
+        before_at=OPEN_AT,
+        after_iso_weekday=TODAY,
+        after_at=OPEN_AT,
+        kind=ScheduleChangeKind.UPDATED,
+        before_c=24,
+        after_c=23,
+        cause=ScheduleChangeCause.FEEDBACK,
+        created_at=created_at,
+    )
+
+
+@pytest.mark.parametrize(
+    ("feedback_type", "expected_c"),
+    [(FeedbackType.TOO_HOT, 22), (FeedbackType.TOO_COLD, 24)],
+)
+def test_a_complaint_moves_the_running_run_by_one_degree(feedback_type, expected_c):
+    """덥다는 내리고 춥다는 올린다 — **지금 도는 전환점 하나만** 움직인다.
+
+    형제 전환점(16:00 도 23℃ 다)이 함께 조정되면 그것은 확장이고, 확장은 명시 승인이라
+    자동으로 안 번진다. 그 경계가 여기서 지켜진다.
+    """
+    schedules = FakeZoneScheduleRepository(_weekday_schedules())
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), feedback_type, ZONE_ID
+    )
+
+    moved = {(s.iso_weekday, s.at): s.setpoint_c for s in schedules.schedules}
+    assert moved[(TODAY, OPEN_AT)] == expected_c
+    assert moved[(TODAY, time(16, 0))] == 23
+    assert result.schedule.outcome == "APPLIED"
+    assert result.schedule.setpoint_c == expected_c
+    assert result.schedule.zone_id == ZONE_ID
+
+
+def test_a_complaint_touches_exactly_one_switch():
+    """**저장 단위가 전환점 하나다.** 조정은 그 좌표만 UPDATE 하고 나머지는 안 건드린다.
+
+    2026-08-24 이전에는 존 전량을 통짜로 갈아 끼웠다. 그 모양에서는 안 바뀐 전환점도 매번
+    지워졌다 다시 저장돼, 정수 하나를 바꾸는 누름이 그 존의 모든 행을 다시 쓰는 문장이 됐다 —
+    그 사이에 남이 고친 다른 좌표는 조용히 옛 값으로 되돌아간다.
+
+    `writes` 한 줄이 그 문장을 못박는다. 값만 대조하면 *"쓰고 나서 같은 값이 저장됐다"* 와
+    갈리지 않으므로, **무엇을 건드렸는지**를 센다.
+    """
+    schedules = FakeZoneScheduleRepository(_weekday_schedules())
+    untouched = [schedule for schedule in schedules.schedules if schedule.at != OPEN_AT]
+
+    usecase(FakeFeedbackRepository(), _known_zone(), schedules).execute(
+        session(), FeedbackType.TOO_HOT, ZONE_ID
+    )
+
+    assert schedules.writes == [("update", (TODAY, OPEN_AT))]
+    assert [schedule for schedule in schedules.schedules if schedule.at != OPEN_AT] == untouched
+
+
+# 자정을 넘기는 시각 — UTC 2026-07-04(토) 16:00 이 KST 로는 7/5(일) 01:00 이다.
+# UTC 요일과 KST 요일이 갈리는 구간은 UTC 15:00~23:59(=KST 다음 날 00:00~08:59) 하나뿐이고,
+# 그 구간이 곧 매장 개점 시간대다. `READ_AT`(KST 12:00)은 두 요일이 같아서 요일을 UTC 로
+# 뽑아도 초록이라, 그 절반을 재는 자리가 여기다.
+MIDNIGHT_CROSSING_AT = datetime(2026, 7, 4, 16, 0, tzinfo=timezone.utc)
+KST_WEEKDAY = 7  # 일요일 — `to_kst` 를 거친 뒤의 요일. 좌표는 이쪽이어야 한다
+UTC_WEEKDAY = 6  # 토요일 — 접기 전 요일. 이쪽이 조정되면 손님이 누른 요일이 아니다
+CROSSING_SWITCH_AT = time(0, 30)
+
+
+def test_자정을_넘기는_시각에도_KST_요일의_전환점이_조정된다():
+    """시간표 좌표의 **요일 축**도 매장 벽시계다 — 시각 축만 접으면 절반만 맞다.
+
+    두 요일에 같은 시각의 전환점을 하나씩 심어 둔다. 하나만 두면 어느 요일로 찾아도 그것이
+    걸리거나 아무것도 안 걸려, 요일을 UTC 로 뽑아도 초록이 된다. 조정된 쪽과 안 건드린 쪽을
+    함께 못박아야 *"KST 요일로 찾았다"* 가 초록에 걸린다.
+    """
+    schedules = FakeZoneScheduleRepository(
+        [
+            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=KST_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=23),
+            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=UTC_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=26),
+        ]
+    )
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules, now=MIDNIGHT_CROSSING_AT).execute(
+        session(), FeedbackType.TOO_HOT, ZONE_ID
+    )
+
+    assert schedules.writes == [("update", (KST_WEEKDAY, CROSSING_SWITCH_AT))]
+    moved = {(s.iso_weekday, s.at): s.setpoint_c for s in schedules.schedules}
+    assert moved[(KST_WEEKDAY, CROSSING_SWITCH_AT)] == 22
+    assert moved[(UTC_WEEKDAY, CROSSING_SWITCH_AT)] == 26, "UTC 요일의 전환점이 조정됐다"
+    assert result.schedule.setpoint_c == 22
+
+
+def test_자정을_넘기는_시각에_KST_요일의_이력이_남는다():
+    """이력 한 줄의 좌표도 KST 요일이다 — 추적 화면과 확장이 그 좌표로 되짚는다.
+
+    좌표가 UTC 요일로 남으면 확장이 *"같은 값이던 다른 구간"* 을 엉뚱한 요일에서 찾고,
+    되돌리기도 손님이 안 누른 요일을 되돌린다.
+    """
+    changes = FakeZoneScheduleChangeRepository()
+    schedules = FakeZoneScheduleRepository(
+        [
+            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=KST_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=23),
+            ZoneSchedule(zone_id=ZONE_ID, iso_weekday=UTC_WEEKDAY, at=CROSSING_SWITCH_AT, setpoint_c=26),
+        ]
+    )
+
+    usecase(FakeFeedbackRepository(), _known_zone(), schedules, changes, now=MIDNIGHT_CROSSING_AT).execute(
+        session(), FeedbackType.TOO_COLD, ZONE_ID
+    )
+
+    recorded = changes.recorded[-1]
+    assert (recorded.before_iso_weekday, recorded.after_iso_weekday) == (KST_WEEKDAY, KST_WEEKDAY)
+
+
+def test_the_move_is_recorded_as_one_feedback_group():
+    """조정 한 번이 이력 한 줄로 남고, 그 줄이 되돌리기 손잡이를 접수증과 나눠 갖는다."""
+    changes = FakeZoneScheduleChangeRepository()
+
+    result = usecase(
+        FakeFeedbackRepository(),
+        _known_zone(),
+        FakeZoneScheduleRepository(_weekday_schedules()),
+        changes,
+    ).execute(session(), FeedbackType.TOO_HOT, ZONE_ID)
+
+    (recorded,) = changes.recorded
+    assert recorded.cause is ScheduleChangeCause.FEEDBACK
+    # 값만 바뀐 편집이라 좌표 두 벌이 같고, 그래서 `kind` 가 `UPDATED` 로 유도된다.
+    assert recorded.kind is ScheduleChangeKind.UPDATED
+    assert recorded.before_coordinate == (TODAY, OPEN_AT)
+    assert recorded.after_coordinate == (TODAY, OPEN_AT)
+    assert (recorded.before_c, recorded.after_c) == (23, 22)
+    assert recorded.actor_member_id == UUID(MEMBER_ID)
+    assert recorded.store_id == UUID(STORE_ID)
+    # 단건도 자기 묶음을 가진다 — 되돌리기가 `group_id` 한 갈래로 끝나는 근거다.
+    assert recorded.group_id == result.schedule.group_id
+
+
+def test_a_press_opens_exactly_one_boundary_and_commits_it():
+    """조정 경로가 경계를 **한 번만** 열고 커밋한다 — 셋이 각자 열면 되돌릴 수 없는 조정이 생긴다.
+
+    이 단언이 재는 것은 거기까지다(**경계가 열리고 닫혔다**). 쓰기가 그 안에 있었는지는
+    아래 되감기 테스트가 진다 — 여는 횟수만으로는 `record` 를 블록 밖으로 빼도 초록이다.
+    """
+    repository = FakeFeedbackRepository()
+    schedules = FakeZoneScheduleRepository(_weekday_schedules())
+    uow = RewindingUnitOfWork(repository, schedules)
+
+    usecase(repository, _known_zone(), schedules, uow=uow).execute(session(), FeedbackType.TOO_HOT, ZONE_ID)
+
+    assert (uow.entered, uow.committed, uow.rolled_back) == (1, 1, 0)
+    # 안쪽 쓰기 서비스는 자기 경계를 새로 열지 않고 **합류한다** — 새로 열면 시간표와
+    # 이력이 `comfort_feedback` 과 다른 트랜잭션에 저장된다.
+    assert uow.joined == 1
+
+
+def test_when_the_history_fails_neither_the_ledger_nor_the_schedule_remains():
+    """**이 자리의 요점이다.** 이력이 저장 안 되면 `comfort_feedback` 도 시간표도 안 남는다.
+
+    남으면 그 존은 "조정된 시간표 + 그 조정을 모르는 이력" 이 되어 되돌리기가 그 앞 묶음을
+    물고, `comfort_feedback` 에는 "눌렀다" 만 남아 다음 사람이 그 행을 조정된 것으로
+    읽는다. 셋이 한 경계 안이라는 문장이 초록에 걸리는 자리가 여기다 — `record` 가 블록
+    밖으로 나가면 앞선 둘이 되감기지 않아 이 테스트가 빨개진다.
+    """
+    repository = FakeFeedbackRepository()
+    schedules = FakeZoneScheduleRepository(_weekday_schedules())
+    before = list(schedules.schedules)
+    uow = RewindingUnitOfWork(repository, schedules)
+
+    with pytest.raises(ExplodingChangeRepository.Boom):
+        usecase(repository, _known_zone(), schedules, ExplodingChangeRepository(), uow).execute(
+            session(), FeedbackType.TOO_HOT, ZONE_ID
+        )
+
+    assert uow.rolled_back == 1
+    assert repository.recorded is None, "이력이 못 저장됐는데 원장에 누름만 남았다"
+    assert schedules.writes == [], "이력이 못 저장됐는데 시간표만 조정돼 남았다"
+    assert schedules.schedules == before
+
+
+def test_pressing_in_an_off_run_is_accepted_and_says_so():
+    """꺼진 구간에서 누른 것은 **접수되고, 조정하지 못했다고 응답이 말한다.**
+
+    조용히 삼키면 화면은 성공만 보고 아무 말도 못 한다 — 그것이 1차 파일럿 불만 #4
+    (*"눌러도 안 올라간다"*)가 났던 모양 그대로다.
+    """
+    repository = FakeFeedbackRepository()
+    schedules = FakeZoneScheduleRepository(_weekday_schedules(open_c=None))
+    changes = FakeZoneScheduleChangeRepository()
+
+    result = usecase(repository, _known_zone(), schedules, changes).execute(
+        session(), FeedbackType.TOO_HOT, ZONE_ID
+    )
+
+    assert result.schedule.outcome == "OFF_RUN"
+    assert result.schedule.setpoint_c is None
+    assert result.schedule.group_id is None
+    # 접수는 그대로 간다 — 거절이 아니다.
+    assert repository.recorded.zone_id == ZONE_ID
+    assert schedules.writes == []
+    assert changes.recorded == []
+
+
+def test_a_zone_with_no_schedule_at_all_is_an_off_run():
+    """전환점이 하나도 없는 존도 꺼진 구간이다 — 각 요일은 00:00 에 꺼진 상태로 시작한다."""
+    result = usecase(FakeFeedbackRepository(), _known_zone(), FakeZoneScheduleRepository()).execute(
+        session(), FeedbackType.TOO_COLD, ZONE_ID
+    )
+
+    assert result.schedule.outcome == "OFF_RUN"
+
+
+@pytest.mark.parametrize(
+    ("feedback_type", "edge_c", "expected_code"),
+    [
+        (FeedbackType.TOO_HOT, 18, ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED),
+        (FeedbackType.TOO_COLD, 30, ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED),
+    ],
+)
+def test_the_hard_limit_refuses_before_anything_is_written(feedback_type, edge_c, expected_code):
+    """한 편집 더 가면 안전 범위 밖 — 409 이고 **`comfort_feedback` 에도 아무것도 안 남는다.**
+
+    남기면 조정하지도 못한 누름이 그 표에 섞여, 나중에 "눌렀는데 왜 안 바뀌었지" 를 되짚는
+    사람이 그 행을 조정된 것으로 읽는다.
+    """
+    repository = FakeFeedbackRepository()
+    schedules = FakeZoneScheduleRepository(_weekday_schedules(open_c=edge_c))
+    changes = FakeZoneScheduleChangeRepository()
+    uow = RewindingUnitOfWork(repository, schedules)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase(repository, _known_zone(), schedules, changes, uow).execute(session(), feedback_type, ZONE_ID)
+
+    assert exc_info.value.error_code is expected_code
+    assert repository.recorded is None
+    assert schedules.writes == []
+    assert changes.recorded == []
+    # 경계는 열렸다 — 이 판정은 존 락 뒤라야 뜻이 서고, 락은 조정 슬롯이 잡는다. 남는 것이
+    # 없다는 보장을 지는 것은 순서가 아니라 **되감기**다.
+    assert (uow.entered, uow.committed, uow.rolled_back) == (1, 0, 1)
+
+
+def test_a_second_press_within_the_cooldown_is_refused_and_nothing_remains():
+    """연타는 429 다 — 에어컨이 반응하기도 전에 여러 칸이 조정되는 것을 막는다.
+
+    거절이 트랜잭션 **안**에서 나므로 `comfort_feedback` 한 행이 들어갔다가 되감긴다. 밖에서
+    아무것도 안 남는다는 계약은 그대로이고, 그 보장을 지는 자리만 순서에서 되감기로 옮겼다.
+    """
+    repository = FakeFeedbackRepository()
+    schedules = FakeZoneScheduleRepository(_weekday_schedules())
+    changes = FakeZoneScheduleChangeRepository([_change(READ_AT - timedelta(seconds=60))])
+    uow = RewindingUnitOfWork(repository, schedules)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase(repository, _known_zone(), schedules, changes, uow).execute(
+            session(), FeedbackType.TOO_HOT, ZONE_ID
+        )
+
+    assert exc_info.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_COOLDOWN
+    assert repository.recorded is None
+    assert schedules.writes == []
+    assert (uow.entered, uow.committed, uow.rolled_back) == (1, 0, 1)
+
+
+def test_a_press_after_the_cooldown_moves_again():
+    """기다림이 지났으면 다시 조정한다 — 쿨다운이 존을 영구히 잠그지 않는다."""
+    schedules = FakeZoneScheduleRepository(_weekday_schedules())
+    changes = FakeZoneScheduleChangeRepository([_change(READ_AT - timedelta(hours=2))])
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules, changes).execute(
+        session(), FeedbackType.TOO_HOT, ZONE_ID
+    )
+
+    assert result.schedule.outcome == "APPLIED"
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# 판정이 존 락 안이다 — 락 앞에서 읽은 값 위에 서지 않는다
+# ────────────────────────────────────────────────────────────────────────────
+
+
+def _operator_edit(schedules: FakeZoneScheduleRepository, *, at: time, setpoint_c: int | None):
+    """존 락을 잡는 순간 이미 끝나 있는 운영자 저장 — 대역의 손잡이 하나."""
+
+    def edit() -> None:
+        for index, schedule in enumerate(schedules.schedules):
+            if (schedule.iso_weekday, schedule.at) == (TODAY, at):
+                schedules.schedules[index] = schedule.model_copy(update={"setpoint_c": setpoint_c})
+                return
+        raise AssertionError("고칠 전환점이 없다 — 세상이 시험이 세운 모양과 다르다")
+
+    return edit
+
+
+def test_조정은_락이_잡은_값에서_한_걸음이다():
+    """**±1℃ 는 락 안의 진짜 값 기준이다** — 밖에서 계산한 절대값이 아니다.
+
+    손님이 23 을 읽고 누르는 사이에 운영자가 27 로 고쳤다. 절대값(22)을 대입하면 그 27 이
+    조용히 사라지고, 이력만 27 → 22 라는 −5℃ 걸음을 싣는다(`before_c` 는 락이 낚아챈 진짜
+    값이라 정직하다). 그러면 *"반대로 누르면 원위치"* 라는 ±1℃ 대칭이 깨지고, 일일 상한을
+    뺀 근거의 한 축이 함께 무너진다(`feedback_adjust_service` 모듈 docstring).
+    """
+    schedules = LockObservingScheduleRepository(_weekday_schedules())
+    schedules.on_lock = _operator_edit(schedules, at=OPEN_AT, setpoint_c=27)
+    changes = FakeZoneScheduleChangeRepository()
+
+    result = usecase(FakeFeedbackRepository(), _known_zone(), schedules, changes).execute(
+        session(), FeedbackType.TOO_HOT, ZONE_ID
+    )
+
+    moved = {(s.iso_weekday, s.at): s.setpoint_c for s in schedules.schedules}
+    assert moved[(TODAY, OPEN_AT)] == 26, "락 앞에서 계산한 절대값이 락 안의 진짜 값을 덮었다"
+    (recorded,) = changes.recorded
+    assert (recorded.before_c, recorded.after_c) == (27, 26)
+    # 응답도 저장된 값을 말한다 — 계산한 값을 실으면 화면과 표가 갈린다.
+    assert result.schedule.setpoint_c == 26
+
+
+def test_락_안의_값이_꺼져_있으면_조정하지_않고_접는다():
+    """고를 때는 켜져 있었는데 락을 잡아 보니 꺼져 있다 — 조정할 값이 없다.
+
+    그대로 밀면 `None` 에 ±1℃ 를 하려다 터지거나, 밖에서 계산한 값이 *"안 켜는 시간대"* 에
+    온도를 세운다. 409 로 접고 아무것도 안 남긴다 — 운영자가 되켜면 같은 요청이 그대로
+    성공하므로 값이 잘못된 것(400)이 아니다.
+    """
+    repository = FakeFeedbackRepository()
+    schedules = LockObservingScheduleRepository(_weekday_schedules())
+    schedules.on_lock = _operator_edit(schedules, at=OPEN_AT, setpoint_c=None)
+    changes = FakeZoneScheduleChangeRepository()
+    uow = RewindingUnitOfWork(repository, schedules)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase(repository, _known_zone(), schedules, changes, uow).execute(
+            session(), FeedbackType.TOO_HOT, ZONE_ID
+        )
+
+    assert exc_info.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_LIMIT_REACHED
+    assert repository.recorded is None
+    assert schedules.writes == []
+    assert changes.recorded == []
+
+
+def test_쿨다운은_락을_잡은_뒤에_잰다():
+    """**연타를 막는 자리가 락 뒤다.** 락 앞에서 재면 거의 동시에 누른 둘이 다 통과한다.
+
+    같은 존에 손님 둘이 거의 동시에 누르면, 락 앞 판정은 **둘 다** 빈 이력을 읽고 지나간다 —
+    락은 쓰기만 줄 세우므로 뒤엣것도 저장되어 10분 안에 ±2℃ 가 먹는다. 이 대역은 그 사이를
+    세운다: 락을 잡는 순간 앞 손님의 조정이 이미 커밋돼 있다.
+    """
+    repository = FakeFeedbackRepository()
+    schedules = LockObservingScheduleRepository(_weekday_schedules())
+    changes = FakeZoneScheduleChangeRepository()
+    # 락을 잡는 순간, 앞 손님의 조정이 방금 커밋됐다.
+    schedules.on_lock = lambda: changes.latest.append(_change(READ_AT - timedelta(seconds=60)))
+    uow = RewindingUnitOfWork(repository, schedules)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase(repository, _known_zone(), schedules, changes, uow).execute(
+            session(), FeedbackType.TOO_HOT, ZONE_ID
+        )
+
+    assert exc_info.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_COOLDOWN
+    assert repository.recorded is None, "연타가 원장에 남았다"
+    assert schedules.writes == [], "연타가 시간표를 조정했다"
+    assert changes.recorded == []
+
+
+def test_쿨다운_판정이_존_락_뒤에_온다():
+    """차례를 그대로 못박는다 — 값이 같아 초록인 경로에서도 자리가 지켜지게.
+
+    락(쓰기 슬롯의 첫 단계) → 쿨다운 판정 → 이력 저장. 판정을 `with` 앞으로 도로 빼면 이
+    목록의 첫 두 항목이 뒤집힌다.
+    """
+    events: list[str] = []
+    schedules = LockObservingScheduleRepository(_weekday_schedules(), on_lock=lambda: events.append("존 락"))
+    changes = OrderRecordingChangeRepository(events)
+
+    usecase(FakeFeedbackRepository(), _known_zone(), schedules, changes).execute(
+        session(), FeedbackType.TOO_HOT, ZONE_ID
+    )
+
+    assert events == ["존 락", "쿨다운 판정", "이력 저장"]
+
+
+def test_pause_automation_does_not_touch_the_schedule():
+    """`PAUSE_AUTOMATION` 은 이 판에서 시간표를 건드리지 않는다 — 흡수 여부는 축 3 이 정한다."""
+    repository = FakeFeedbackRepository()
+    schedules = FakeZoneScheduleRepository(_weekday_schedules())
+    changes = FakeZoneScheduleChangeRepository()
+
+    result = usecase(repository, _known_zone(), schedules, changes).execute(
+        session(), FeedbackType.PAUSE_AUTOMATION, ZONE_ID
+    )
+
+    assert result.schedule is None
+    assert schedules.writes == []
+    assert changes.recorded == []
+    assert repository.recorded.feedback_type is FeedbackType.PAUSE_AUTOMATION
+
+
+def test_without_a_zone_the_schedule_is_never_read():
+    """존을 안 보내면 시간표를 **묻지도 않는다** — 오늘의 정상 경로가 그대로 남는다."""
+
+    class ExplodingSchedules(FakeZoneScheduleRepository):
+        def find_all(self, *, store_id: UUID, zone_id: UUID):
+            raise AssertionError("존이 없으면 시간표를 읽을 이유가 없다")
+
+    result = usecase(FakeFeedbackRepository(), schedules=ExplodingSchedules()).execute(
+        session(), FeedbackType.TOO_HOT
+    )
+
+    assert result.schedule is None
+
+
+def test_a_zone_that_vanished_mid_flight_refuses_and_takes_the_ledger_row_with_it():
+    """경계 확인과 조정 사이에 존이 사라지면 400 이고, **앞서 저장한 `comfort_feedback` 행도 안 남는다.**
+
+    `comfort_feedback` 행은 시간표 UPDATE 보다 먼저 쓰인다 — 그것이 살아남으면 조정하지도
+    못한 누름이 섞인다. 부재를 값(`None`)으로 받는 것이 이 경로이고, 그 값을 성공으로 읽으면
+    *"조정했다"* 가 거짓이 된다.
+    """
+    repository = FakeFeedbackRepository()
+    schedules = FakeZoneScheduleRepository(_weekday_schedules(), vanished=True)
+    uow = RewindingUnitOfWork(repository, schedules)
+
+    with pytest.raises(AppException) as exc_info:
+        usecase(repository, _known_zone(), schedules, uow=uow).execute(
+            session(), FeedbackType.TOO_HOT, ZONE_ID
+        )
+
+    assert exc_info.value.error_code is ZoneErrorCode.ZONE_NOT_IN_STORE
+    assert uow.rolled_back == 1
     assert repository.recorded is None

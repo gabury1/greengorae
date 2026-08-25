@@ -85,7 +85,7 @@ class PostgresNodeRepository(NodeRepository):
 
         표시 판정을 여기에 담으면 `uq_nodes_active_aircon_type`(술어
         `status in ('ONLINE','PROVISIONING')`)이 무력해진다 — 통짜 UPDATE 로 굳은
-        `OFFLINE` 은 부분 유니크에서 빠져 같은 슬롯에 노드 둘이 앉는다.
+        `OFFLINE` 은 부분 유니크에서 빠져 같은 슬롯에 노드 둘이 저장된다.
         """
         return to_node(row)
 
@@ -470,7 +470,7 @@ class PostgresNodeRepository(NodeRepository):
 
             # (2) 잠근 행 → 엔티티 복원. 저장값 그대로 — 표시 판정을 태우면 굳은
             #     `OFFLINE` 이 (4)의 통짜 UPDATE 로 `nodes.status` 에 저장되고,
-            #     `uq_nodes_active_aircon_type` 에서 빠져 한 슬롯에 노드 둘이 앉는다.
+            #     `uq_nodes_active_aircon_type` 에서 빠져 한 슬롯에 노드 둘이 저장된다.
             entity = self._node(locked)
             # (3) 호출자가 준 콜백. 예외를 내면 아래 UPDATE는 발행되지 않고 write_tx가
             #     커밋 없이 끝나 롤백된다 — 해제의 "이 에어컨에 물려 있나" 판정이 이

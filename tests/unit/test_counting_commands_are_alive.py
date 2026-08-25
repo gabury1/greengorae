@@ -218,7 +218,7 @@ def _comment_blocks(path: Path, source: str) -> list[_TextBlock]:
 
 
 class _Command:
-    """뽑아낸 세는 명령 하나와 그것이 앉은 자리.
+    """뽑아낸 세는 명령 하나와 그것이 저장된 자리.
 
     `first_lineno`/`last_lineno` 는 **명령이 차지한 파일 줄 범위**다(이어붙인 줄 포함).
     (3) 의 요약 창은 `last_lineno` 뒤부터 센다 — 이어붙인 줄을 요약으로 오해하지 않으려고.
@@ -446,6 +446,11 @@ _COMMAND_CENSUS: dict[str, int] = {
     # 안 적고 소스에서 다시 재는 그 명령이다(바로 위 aircon 포트와 같은 자리·같은 이유).
     # 존은 이 레포에서 D 를 여는 두 번째 포트라, "몇 자리인지" 를 여기서도 세게 둔다.
     "app/core/ports/repositories/zone_repository.py": 1,
+    # 호출자가 0인 슬롯 셋이 "왜 남아 있나" 를 산문으로 주장하는 대신 세는 명령을 든다 —
+    # `resolve_setpoint`·`next_switch`(도메인 서비스) 와 `find_effective`(모드 포트)다.
+    # 축 3(5분 틱)이 서면 그 명령의 출력이 0에서 올라가고, 그때 이 근거를 걷는다.
+    "app/core/domain/services/zone/zone_schedule_service.py": 2,
+    "app/core/ports/repositories/zone_operation_mode_repository.py": 1,
     "app/core/ports/unit_of_work.py": 1,
 }
 

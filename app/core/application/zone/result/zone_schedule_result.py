@@ -1,0 +1,67 @@
+"""application · Result — 존 시간표가 응용을 떠나 채널로 나가는 모양.
+
+두 타입이 한 파일에 있다. `ZoneScheduleEntryResult` 는 전환점 하나, `ZoneScheduleResult` 는
+한 존의 전환점 전부를 담은 봉투다. 변경 이유가 같아서 함께 둔다 — 전환점에 필드가 하나
+늘면 봉투를 조립하는 자리도 함께 움직인다(`zone_detail_result.py` 와 같은 양식).
+
+**조회와 저장이 같은 모양을 쓴다.** 저장 응답이 저장된 것을 그대로 되비추므로, 화면이 저장
+직후와 새로고침 후에 다른 계약을 배우지 않는다(`StoreScheduleResult` 가 같은 자리).
+
+엔티티를 그대로 흘리지 않는 이유는 존 갈래와 같다 — 흘리면 도메인 필드가 곧 API 계약이
+된다. 여기서 갈리는 것 하나: 엔티티는 좌표에 `zone_id` 를 들지만 전환점 결과는 안 든다.
+존 축은 봉투가 한 번 들고, 목록의 행마다 같은 값을 되풀이할 이유가 없다.
+"""
+
+from datetime import time
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+
+from app.core.domain.models.zone.schedule import ZoneSchedule
+
+
+class ZoneScheduleEntryResult(BaseModel):
+    """전환점 하나 — *"이 요일 이 시각부터 몇 도"*.
+
+    필드 이름이 외부 계약이다 — 대시보드가 이 모양을 그대로 읽고 wire 스냅샷이 바이트로
+    박제한다. `setpoint_c` 가 `null` 이면 **끄기**이고, 그것이 "값이 빠졌다" 와 같은 모양인
+    것은 저장 모델 그대로다(별도 플래그를 두지 않는다).
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    iso_weekday: int  # 1=월 … 7=일. Postgres 의 `dow`(0=일)와 한 칸 어긋난다
+    at: time  # 전환 시각. `06:50` 도 `07:09` 도 그대로다
+    setpoint_c: int | None  # 설정 온도. None 이면 끄기
+
+    @classmethod
+    def of(cls, schedule: ZoneSchedule) -> "ZoneScheduleEntryResult":
+        """엔티티에서 화면 모양으로 옮긴다 — 필요한 것만 골라서."""
+        return cls(iso_weekday=schedule.iso_weekday, at=schedule.at, setpoint_c=schedule.setpoint_c)
+
+
+class ZoneScheduleResult(BaseModel):
+    """한 존의 전환점 전부.
+
+    **빈 목록이 정상 상태다** — 아직 시간표를 안 짠 존이고, 그것은 "존이 없다" 와 다르다(C3).
+    둘을 가르는 것은 창구이고 여기까지 온 빈 목록은 *"설정을 안 했다"* 하나만 뜻한다.
+
+    순서는 저장소가 정한 `(iso_weekday, at)` 오름차순 그대로다 — 화면이 그 순서로 그리고,
+    호출자마다 다시 정렬하면 저장 직후와 새로고침 후의 차례가 갈린다.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    zone_id: UUID  # 이 시간표의 주인. 목록 행마다 되풀이하지 않고 봉투가 한 번 든다
+    # 전환점 0개인 존도 유효 → 가변 기본값이지만 pydantic 이 인스턴스마다 새 리스트를
+    # 만들어 공유 위험이 없다(`ZoneDetailResult.aircons` 와 같은 자리).
+    entries: list[ZoneScheduleEntryResult] = []
+
+    @classmethod
+    def of(cls, zone_id: UUID, schedules: list[ZoneSchedule]) -> "ZoneScheduleResult":
+        """엔티티 목록을 봉투에 담는다.
+
+        존 축을 **인자로 받는다** — 목록이 비면 엔티티에서 뽑을 `zone_id` 가 없고, 그때
+        봉투의 주인이 사라지면 빈 시간표 응답이 어느 존 것인지 말하지 못한다.
+        """
+        return cls(zone_id=zone_id, entries=[ZoneScheduleEntryResult.of(s) for s in schedules])
