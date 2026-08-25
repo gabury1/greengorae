@@ -418,7 +418,7 @@ class PostgresStoreQueries(StoreQueries):
         # 전부 읽기 전용 — 매장 상세 화면을 조립하는 읽기 투영이다(쓰기 0).
         # owner_rows(members·memberships)는 매장 소유자 연락처를 보여주기 위한 조인일 뿐,
         # 멤버십 상태 판정(마지막 owner 방어 등)은 여기서 하지 않는다 — 그 규칙은
-        # postgres_membership_repository.py(저장 시점 불변식)와 domain/services/member/
+        # postgres_membership_repository.py(저장 시점 불변식)와 domain/services/membership/
         # membership_rules_service.py(순수 판정)가 소유한다.
         stores_t = StoreRow.__table__
         hubs_t = HubRow.__table__

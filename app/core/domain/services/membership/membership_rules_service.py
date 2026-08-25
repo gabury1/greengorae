@@ -14,9 +14,9 @@
   "만약 있으면 던진다"가 한 벌로 남는다.
 - 부작용은 예외를 던지는 것과 실패 시 즉시 반환하는 것뿐 — 아무것도 쓰지 않는다(조회·저장은
   호출자 몫).
-- **주입받을 포트가 없어 모듈 함수로 둔다.** 포트를 받아야 하면 생성자가 필요해 클래스가 된다
-  (`ZoneService`·`HubService`). ⚠️ 포트는 상태가 아니라 협력자다 — 도메인 서비스가 포트를
-  받아 조회·저장을 하는 것은 정상이고, 금지되는 것은 **포트 말고 호출 간에 남는 값**이다
+- **포트를 안 든다.** 판정의 재료인 bool 둘은 어댑터의 SQL 이 `with_for_update()` 로 잠근 채
+  세어 넘긴 값이고, 그 판정은 같은 트랜잭션·같은 락 안에서 나야 뒤이은 쓰기와 어긋나지
+  않는다. 여기가 포트를 들어 스스로 읽으면 그 읽기가 락 밖으로 나간다.
 - 실패는 `AppException(<코드>)`를 직접 던진다(전용 도메인 예외 타입을 거치지 않는다). 이
   판정들이 나르는 실패(마지막 owner·중복 소속·회원/멤버십 상태 충돌)는 member 도메인이
   소유하므로 `MemberErrorCode`를 여기서 바로 실어도 무방하다 — 어댑터 경계
@@ -36,36 +36,38 @@
 from app.common.error import AppException, MemberErrorCode, MembershipErrorCode
 
 
-def ensure_not_last_owner(*, has_no_remaining_active_owner: bool) -> None:
-    """이 전이가 매장에 owner를 0명으로 만드는지 판정한다.
+class MembershipRulesService:
+    """소속의 "마지막 owner"·"연결 가능" 판정을 진다 — 조회는 호출자가 이미 마쳤다."""
 
-    "마지막 owner 인가"는 실제로는 그 회원(또는 멤버십) 외에 살아있는 active owner가 하나도
-    없는 매장이 있는지를 세어야 아는 사실이라, 그 조회는 호출자(membership_helpers의 SQL)가
-    이미 마쳤다는 전제로 결과만 받는다.
+    def ensure_not_last_owner(self, *, has_no_remaining_active_owner: bool) -> None:
+        """이 전이가 매장에 owner를 0명으로 만드는지 판정한다.
 
-    Args:
-        has_no_remaining_active_owner: 이 전이를 적용하면 매장에 active owner가 하나도
-            남지 않는지(그 매장이 존재한다는 뜻으로 이미 조회됐는지) 여부.
-    Raises:
-        AppException: `has_no_remaining_active_owner`가 참이면
-            MembershipErrorCode.LAST_OWNER_FORBIDDEN(409)으로 던진다.
-    """
-    if has_no_remaining_active_owner:
-        raise AppException(MembershipErrorCode.LAST_OWNER_FORBIDDEN)
+        "마지막 owner 인가"는 실제로는 그 회원(또는 멤버십) 외에 살아있는 active owner가 하나도
+        없는 매장이 있는지를 세어야 아는 사실이라, 그 조회는 호출자(membership_helpers의 SQL)가
+        이미 마쳤다는 전제로 결과만 받는다.
 
+        Args:
+            has_no_remaining_active_owner: 이 전이를 적용하면 매장에 active owner가 하나도
+                남지 않는지(그 매장이 존재한다는 뜻으로 이미 조회됐는지) 여부.
+        Raises:
+            AppException: `has_no_remaining_active_owner`가 참이면
+                MembershipErrorCode.LAST_OWNER_FORBIDDEN(409)으로 던진다.
+        """
+        if has_no_remaining_active_owner:
+            raise AppException(MembershipErrorCode.LAST_OWNER_FORBIDDEN)
 
-def ensure_member_connectable(*, member_connectable: bool) -> None:
-    """소속 부여/재활성화의 회원 쪽 선행조건 — active & 미탈퇴여야 한다.
+    def ensure_member_connectable(self, *, member_connectable: bool) -> None:
+        """소속 부여/재활성화의 회원 쪽 선행조건 — active & 미탈퇴여야 한다.
 
-    매장 쪽 판정(호출부가 `StoreStatus.is_connectable` 에 직접 묻는다)과 나눠 둔 이유: 원래
-    SQL 헬퍼가 회원이 이 조건을 못 만족하면 매장 행을 조회(및 잠금)하지 않고 바로 실패했다
-    (불필요한 `FOR UPDATE` 회피) — 두 판정을 하나로 합치면 호출자가 그 짧은 회로를 못
-    재현하고 매번 매장까지 조회하게 된다.
+        매장 쪽 판정(호출부가 `StoreStatus.is_connectable` 에 직접 묻는다)과 나눠 둔 이유: 원래
+        SQL 헬퍼가 회원이 이 조건을 못 만족하면 매장 행을 조회(및 잠금)하지 않고 바로 실패했다
+        (불필요한 `FOR UPDATE` 회피) — 두 판정을 하나로 합치면 호출자가 그 짧은 회로를 못
+        재현하고 매번 매장까지 조회하게 된다.
 
-    Args:
-        member_connectable: 회원이 존재하고 status가 active이며 withdrawn_at이 없는지(조회 결과).
-    Raises:
-        AppException: 참이 아니면 MemberErrorCode.MEMBER_NOT_FOUND(404)로 던진다.
-    """
-    if not member_connectable:
-        raise AppException(MemberErrorCode.MEMBER_NOT_FOUND)
+        Args:
+            member_connectable: 회원이 존재하고 status가 active이며 withdrawn_at이 없는지(조회 결과).
+        Raises:
+            AppException: 참이 아니면 MemberErrorCode.MEMBER_NOT_FOUND(404)로 던진다.
+        """
+        if not member_connectable:
+            raise AppException(MemberErrorCode.MEMBER_NOT_FOUND)

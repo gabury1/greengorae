@@ -26,6 +26,7 @@ from app.core.application.auth import (
 )
 from app.core.application.auth.helpers.token_audit import token_id_hash
 from app.core.domain.models.auth.refresh_token import RefreshToken
+from app.core.domain.services.auth.session_gate_service import SessionGateService
 from app.core.domain.services.auth.session_token_service import SessionTokenService
 from app.core.domain.models.member.enums.membership_status import MembershipStatus
 from app.core.domain.models.member.enums.store_role import StoreRole
@@ -120,7 +121,25 @@ def session_token_service(repo, token_issuer=None, **policy):
     2026-08-05 전에는 유스케이스 생성자가 그것들을 받아 도메인 함수로 흘려보냈다.
     테스트가 정책을 고정하려면 그 서비스를 만들면 된다.
     """
-    return SessionTokenService(repo, token_issuer or FakeTokenService(), **policy)
+    return SessionTokenService(
+        repo,
+        token_issuer or FakeTokenService(),
+        SessionGateService(),
+        **policy,
+    )
+
+
+def resolve_mobile_session_usecase(ports, token_verifier=None) -> ResolveMobileSessionUsecase:
+    """토큰 환원 창구 대역 조립 — 게이트가 이제 생성자 협력자다.
+
+    `session_token_service` 와 같은 결이다: 배선이 늘어난 만큼 조립을 한 자리에 모아
+    케이스마다 같은 인스턴스를 손으로 세우지 않게 한다.
+    """
+    return ResolveMobileSessionUsecase(
+        ports,
+        token_verifier or FakeTokenService(),
+        SessionGateService(),
+    )
 
 
 class FakeSocialVerifier:
@@ -1067,7 +1086,7 @@ def test_logout_that_rejects_leaves_no_audit_trail(caplog):
 
 def test_get_current_session_verifies_access_token_revalidates_db_and_returns_session_with_auth_me_data():
     repo = FakeAuthPorts(context=membership_context())
-    usecase = ResolveMobileSessionUsecase(repo, FakeTokenService())
+    usecase = resolve_mobile_session_usecase(repo, FakeTokenService())
 
     result = usecase.execute(access_token="access-token")
 
@@ -1111,7 +1130,7 @@ def test_get_current_session_verifies_access_token_revalidates_db_and_returns_se
 def test_get_current_session_rejects_access_token_context_mismatch(claims):
     tokens = FakeTokenService()
     tokens.access_to_verify = claims
-    usecase = ResolveMobileSessionUsecase(FakeAuthPorts(context=membership_context()), tokens)
+    usecase = resolve_mobile_session_usecase(FakeAuthPorts(context=membership_context()), tokens)
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(access_token="access-token")
@@ -1120,7 +1139,7 @@ def test_get_current_session_rejects_access_token_context_mismatch(claims):
 
 
 def test_get_current_session_rejects_invalid_token_and_non_active_store():
-    usecase = ResolveMobileSessionUsecase(
+    usecase = resolve_mobile_session_usecase(
         FakeAuthPorts(context=membership_context(store_status="INACTIVE")),
         FakeTokenService(),
     )
@@ -1136,7 +1155,7 @@ def test_get_current_session_rejects_invalid_token_and_non_active_store():
 
 def test_get_current_session_allows_onboarding_store():
     # 온보딩 중 매장에 연결된 세션도 /auth/me·모바일 요청이 계속 동작해야 한다.
-    usecase = ResolveMobileSessionUsecase(
+    usecase = resolve_mobile_session_usecase(
         FakeAuthPorts(context=membership_context(store_status="ONBOARDING")),
         FakeTokenService(),
     )
@@ -1149,7 +1168,7 @@ def test_get_current_session_allows_onboarding_store():
 
 @pytest.mark.parametrize("store_status", ["INACTIVE", "ARCHIVED"])
 def test_get_current_session_can_skip_store_status_gate_for_settings(store_status):
-    usecase = ResolveMobileSessionUsecase(
+    usecase = resolve_mobile_session_usecase(
         FakeAuthPorts(context=membership_context(store_status=store_status)),
         FakeTokenService(),
     )
@@ -1166,7 +1185,7 @@ def test_get_current_session_rejects_when_member_has_no_membership_for_store():
     다른 매장을 가리키는 토큰(=그 매장 멤버가 아님)은 여기서 막힌다. 실 SQL 격리는
     tests/integration/test_mobile_store_isolation_db.py 에서 2매장으로 검증.
     """
-    usecase = ResolveMobileSessionUsecase(FakeAuthPorts(context=None), FakeTokenService())
+    usecase = resolve_mobile_session_usecase(FakeAuthPorts(context=None), FakeTokenService())
 
     with pytest.raises(AppException) as exc_info:
         usecase.execute(access_token="access-token")
@@ -1175,7 +1194,7 @@ def test_get_current_session_rejects_when_member_has_no_membership_for_store():
 
 
 def test_get_current_session_rejects_archived_membership_context():
-    usecase = ResolveMobileSessionUsecase(
+    usecase = resolve_mobile_session_usecase(
         FakeAuthPorts(context=membership_context(membership_status="archived")),
         FakeTokenService(),
     )

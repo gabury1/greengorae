@@ -320,13 +320,14 @@ NOTE **`work_orders` 의 닫는 시각은 함정이 하나 더 있다.** `WorkOr
 
 앱 시계는 UTC 지만(§1), 매장 벽시계·시간표 좌표(요일·시각)는 KST 다. 그 변환을
 여는 자리가 여기 하나다 — **`ZoneInfo` 를 import 하는 파일은 이 모듈 하나뿐이고
-그 수를 늘리지 않는다.** 소비자가 늘 때마다(2026-08 기준 `store_schedule_service`·
-`create_feedback_usecase`) 각자 `ZoneInfo("Asia/Seoul")` 를 새로 열지 않고 `to_kst`
-를 부른다 — 상수가 두 벌이 되면 그중 하나가 바뀔 때 다른 하나가 안 따라온다.
+그 수를 늘리지 않는다.** 소비자가 늘 때마다(2026-08 기준 `create_feedback_usecase`
+하나) 각자 `ZoneInfo("Asia/Seoul")` 를 새로 열지 않고 `to_kst` 를 부른다 — 상수가
+두 벌이 되면 그중 하나가 바뀔 때 다른 하나가 안 따라온다.
 
-🔧 **정정 (2026-08-24)**: 처음에는 `store_schedule_service.py` 가 `ZoneInfo` 의
-유일한 소유자였고, 그 규약이 세 형제 파일(`zone_schedule_service`·`zone_mode_service`·
-`create_feedback_usecase`)의 docstring 에 "그 수를 늘리지 않는다"로 박혀 있었다.
+🔧 **정정 (2026-08-24)**: 처음에는 매장 스케줄 판정을 지던 도메인 서비스가 `ZoneInfo`
+의 유일한 소유자였고(그 파일은 2026-08-25 에 호출부 0 으로 걷혔다), 그 규약이 세 형제
+파일(`zone_schedule_service`·`zone_mode_service`·`create_feedback_usecase`)의 docstring
+에 "그 수를 늘리지 않는다"로 박혀 있었다.
 그런데 `create_feedback_usecase._now_coordinate` 가 실제로는 그 규약을 지키다가
 **변환 자체를 안 하는 결함**으로 이어졌다(피드백이 UTC 요일·시각으로 시간표를
 찾음 — 존이 배포되기 전이라 오늘은 도달 불가, 은수 판단으로 여기서 닫는다). 두

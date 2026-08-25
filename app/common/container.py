@@ -216,6 +216,8 @@ from app.core.application.device import (
     SetProtocolUsecase,
 )
 from app.core.domain.services.device.pairing_service import PairingService
+from app.core.domain.services.auth.session_gate_service import SessionGateService
+from app.core.domain.services.membership.membership_rules_service import MembershipRulesService
 from app.core.domain.services import (
     AirconService,
     CommandService,
@@ -506,11 +508,15 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 설정 변경 명령의 어휘. 포트를 안 든다 — 재료가 전부 경로 파라미터고, 발행은
     # `CommandService` 가 진다. 창구 넷이 공유한다.
     node_config_service = NodeConfigService()
+    # 소속 판정("마지막 owner"·"연결 가능")의 정본. 포트를 안 든다 — 재료인 bool 은 어댑터의
+    # SQL 이 `FOR UPDATE` 로 잠근 채 세어 넘긴다(그 서비스 docstring). 저장소 둘(회원·소속)이
+    # 같은 인스턴스를 나눠 쥐고, `membership_helpers` 의 함수에는 그 인스턴스를 인자로 넘긴다.
+    membership_rules_service = MembershipRulesService()
     # 엔티티 기준 분리: 회원 한 사람은 member 저장소, 회원↔매장 소속은 membership 저장소,
     # 매장 연결 키는 초대 저장소, 세션검증·컨텍스트조회·리프레시토큰은 auth 저장소가
     # 담당한다. 채널(모바일/대시보드) 기준이 아니다 — 같은 행을 채널마다 다른 어휘로
     # 읽고 쓰게 되기 때문이다.
-    member_repository = PostgresMemberRepository(session_factory)
+    member_repository = PostgresMemberRepository(session_factory, membership_rules_service)
     # dev_seed_fn 주입: PostgresRefreshTokenRepository는 dev_seed 모듈을 모른다(어댑터가 다른
     # 어댑터를 직접 부르지 않는다) — dev 전용 시드 실행 함수를 여기(조립기)에서만 배선한다.
     refresh_token_repository = PostgresRefreshTokenRepository(
@@ -524,10 +530,15 @@ def build_app_container(settings: Settings) -> AppContainer:
     access_token_ttl = timedelta(minutes=settings.access_token_ttl_minutes)
     refresh_token_ttl = timedelta(days=settings.refresh_token_ttl_days)
     join_store_token_ttl = timedelta(minutes=settings.join_store_token_ttl_minutes)
+    # 세션 게이트. 포트를 안 든다 — 컨텍스트는 부르는 쪽이 이미 조회해 넘긴다(그 서비스
+    # docstring). 소비자가 둘이라 지역변수로 만들어 둘 다에 넘긴다: 발급·회전은
+    # `SessionTokenService` 가 자기 안에서 태우고, 토큰 환원은 창구가 직접 묻는다.
+    session_gate_service = SessionGateService()
     # TTL 정책은 여기 한 번만 배선된다 — 발급 서비스가 셋을 다 쥐고, 유스케이스는 안 받는다.
     session_token_service = SessionTokenService(
         refresh_token_repository,
         auth_token_service,
+        session_gate_service,
         access_token_ttl=access_token_ttl,
         refresh_token_ttl=refresh_token_ttl,
         join_store_token_ttl=join_store_token_ttl,
@@ -544,7 +555,7 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 세 어댑터(회원·소속·초대) 전부 소속 조회/생성·마지막 owner 방어 로직을
     # `membership_helpers` 공유 모듈에서 가져다 쓴다(멤버십 SQL 단일 소유) — 서로를
     # 주입받을 필요가 없다(저장소 독립성 계약). 유스케이스는 엔티티별로 알맞은 어댑터를 받는다.
-    membership_repository = PostgresMembershipRepository(session_factory)
+    membership_repository = PostgresMembershipRepository(session_factory, membership_rules_service)
     # 초대코드 해싱 시크릿은 어댑터가 쥐지 않는다 — 포트가 `code_hash` 를 받으므로
     # 원본 → 해시 변환은 발급·소비 두 usecase 몫이고, 둘이 같은 값을 받게 하는 것이 여기다.
     store_invitation_repository = PostgresStoreInvitationRepository(session_factory)
@@ -608,7 +619,11 @@ def build_app_container(settings: Settings) -> AppContainer:
             session_token_service,
         ),
         logout_usecase=LogoutUsecase(refresh_token_repository, auth_token_service),
-        resolve_mobile_session_usecase=ResolveMobileSessionUsecase(session_queries, auth_token_service),
+        resolve_mobile_session_usecase=ResolveMobileSessionUsecase(
+            session_queries,
+            auth_token_service,
+            session_gate_service,
+        ),
         get_mobile_home_usecase=GetMobileHomeUsecase(
             store_queries,
             insights_queries,

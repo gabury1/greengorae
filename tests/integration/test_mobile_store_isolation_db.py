@@ -26,6 +26,7 @@ from app.core.adapters.inbound.api_v1_router import api_v1_router
 from app.core.adapters.outbound.auth.jwt_auth_token_service import JwtAuthTokenService
 from app.core.adapters.outbound.persistence.queries.postgres_session_queries import PostgresSessionQueries
 from app.core.application.auth import ResolveMobileSessionUsecase
+from app.core.domain.services.auth.session_gate_service import SessionGateService
 from app.core.ports.external.auth_token import AccessTokenClaims
 
 from tests.integration.conftest import make_integration_engine
@@ -106,6 +107,7 @@ def client():
     usecase = ResolveMobileSessionUsecase(
         PostgresSessionQueries(sessionmaker(create_engine(DB_URL))),
         _tokens,
+        SessionGateService(),
     )
     app = FastAPI()
     register_error_handlers(app)

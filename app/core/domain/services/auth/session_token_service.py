@@ -4,13 +4,14 @@
 핵심 책임: 클레임을 세우고 refresh 행을 갈아 끼운 뒤 서명한다.
 경계: **트랜잭션을 열지 않는다**(Service 부품 §8). 폐기+삽입을 한 덩어리로 묶는 일은 저장
       불변식이라 저장소가 진다(`RefreshTokenRepository.replace_active`).
-주요 협력자: RefreshTokenRepository(정본) · TokenIssuer(서명). 둘 다 포트라 JWT 도 DB 도 모른다.
+주요 협력자: RefreshTokenRepository(정본) · TokenIssuer(서명). 둘 다 포트라 JWT 도 DB 도
+      모른다. 게이트는 `SessionGateService`(동레이어 서비스)가 진다.
 
 **클래스인 이유**는 포트를 주입받기 때문이다(Service 부품 §1: *"포트를 주입받아야 하면
 클래스로 둔다. 주입 대상은 생성자에서 받는다"*). 저장소·발급기·TTL 셋·id 팩토리는 이
 서비스의 정책이라 생성자가 지고, 호출부는 그 배관을 들고 다니지 않는다.
 
-판정(게이트)은 짝인 `session_gate_service` 가 진다 — 성질이 달라 파일을 가른다.
+판정(게이트)은 짝인 `SessionGateService` 가 진다 — 성질이 달라 파일을 가른다.
 
 **왜 발급까지 도메인인가.** "소속이 없으면 세션 대신 가입 토큰"은 사업 규칙이다. 다만 사업
 규칙이냐가 층을 가르지는 않는다 — 응용도 절차를 담는다. 여기 두는 진짜 이유는 **찾는 자리를
@@ -22,7 +23,7 @@ from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
 from app.core.domain.models.auth.refresh_token import RefreshToken
-from app.core.domain.services.auth.session_gate_service import ensure_session_context_allowed
+from app.core.domain.services.auth.session_gate_service import SessionGateService
 from app.core.ports.contracts.session import SessionContextView, SessionTokens
 from app.core.ports.external.auth_token import (
     AccessTokenClaims,
@@ -43,6 +44,7 @@ class SessionTokenService:
         self,
         repository: RefreshTokenRepository,
         token_issuer: TokenIssuer,
+        session_gate_service: SessionGateService,
         *,
         access_token_ttl: timedelta = ACCESS_TOKEN_TTL,
         refresh_token_ttl: timedelta = REFRESH_TOKEN_TTL,
@@ -59,6 +61,9 @@ class SessionTokenService:
         """
         self.repository = repository
         self.token_issuer = token_issuer
+        # 발급 앞단의 판정. 포트를 안 든다 — 컨텍스트는 호출부가 이미 조회해 넘긴다.
+        # 그 서비스가 포트를 들면 발급 경로가 같은 컨텍스트를 한 번 더 읽는다.
+        self.session_gate_service = session_gate_service
         self.access_token_ttl = access_token_ttl
         self.refresh_token_ttl = refresh_token_ttl
         self.join_store_token_ttl = join_store_token_ttl
@@ -76,7 +81,7 @@ class SessionTokenService:
             AppException: 게이트가 거절하면. "아직 소속이 없다"와 "소속이 잘못됐다"를 가르는
                 것은 호출부다 — 전자는 `issue_join_store` 로 간다.
         """
-        allowed = ensure_session_context_allowed(context)
+        allowed = self.session_gate_service.ensure_session_context_allowed(context)
         access_claims = AccessTokenClaims(
             member_id=allowed.member.id,
             store_id=allowed.store.id,
@@ -128,7 +133,7 @@ class SessionTokenService:
             AppException: 게이트가 거절하거나, 지목한 토큰이 이미 폐기됐으면
                 `AUTH_REFRESH_TOKEN_REVOKED`.
         """
-        allowed = ensure_session_context_allowed(context)
+        allowed = self.session_gate_service.ensure_session_context_allowed(context)
 
         access_claims = AccessTokenClaims(
             member_id=allowed.member.id,

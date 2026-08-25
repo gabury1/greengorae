@@ -5,7 +5,9 @@
 `_ensure_save_invariants` 가 같은 트랜잭션에서 검사하고, 나머지는 행↔엔티티 변환과 왕복이다.
 
 주요 협력자
-  · `session_factory` — container 소유의 단일 `sessionmaker`. 생성자가 받는 유일한 값이다.
+  · `session_factory` — container 소유의 단일 `sessionmaker`.
+  · `membership_rules_service` — "마지막 owner" 판정의 정본. 조회는 아래 헬퍼가, 판정은 이
+    서비스가 진다. 이 저장소가 인스턴스를 쥐고 헬퍼에 넘긴다(헬퍼는 상태를 안 쥔다).
   · `MemberRow` — `members` 저장 매핑. 이 파일 밖으로 나가지 않는다.
   · `membership_helpers` — 소속 조회·"마지막 owner" 방어. 멤버십 SQL 을 복제하지 않으려고
     같은 트랜잭션(session) 안에서 그쪽 함수를 쓴다. 저장소끼리는 서로 모른다(독립성 계약).
@@ -35,12 +37,18 @@ from app.core.adapters.outbound.persistence.support import membership_helpers
 from app.core.adapters.outbound.persistence.orm.member import MemberRow
 from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.member.member import Member, MemberStatus
+from app.core.domain.services.membership.membership_rules_service import MembershipRulesService
 from app.core.ports.repositories.member_repository import MemberRepository
 
 
 class PostgresMemberRepository(MemberRepository):
-    def __init__(self, session_factory: sessionmaker[Session]):
+    def __init__(
+        self,
+        session_factory: sessionmaker[Session],
+        membership_rules_service: MembershipRulesService,
+    ):
         self.session_factory = session_factory
+        self.membership_rules_service = membership_rules_service
 
     # ------------------------------------------------------------------ #
     # Helpers                                                              #
@@ -341,7 +349,11 @@ class PostgresMemberRepository(MemberRepository):
         #        grep -rn "suspended_last_owner" tests/
         #    (PATCH·DELETE 두 경로를 각각 잰다 — 한쪽을 빼면 다른 쪽이 조용히 갈린다.)
         if after.status is MemberStatus.SUSPENDED and before.status is not MemberStatus.SUSPENDED:
-            membership_helpers.ensure_member_not_last_owner(session, after.id)
+            membership_helpers.ensure_member_not_last_owner(
+                session,
+                after.id,
+                self.membership_rules_service,
+            )
 
     @staticmethod
     def _ensure_email_available(

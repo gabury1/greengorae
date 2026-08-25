@@ -2,7 +2,7 @@
 
 "이 회원을 쓸 수 있나"는 전에 세 이름으로 흩어져 있었다 —
 `member_service.ensure_invitation_member_allowed`(초대 수락 경로),
-`membership_rules_service.ensure_member_connectable`(대시보드 경로),
+`MembershipRulesService.ensure_member_connectable`(대시보드 경로),
 `membership_helpers._fetch_member_connectable`(어댑터가 SQL로 직접).
 셋 다 조건은 `status == "active" and withdrawn_at is None` 하나인데, 각자 알고 있었다.
 첫째는 2026-08-06 에 걷혔다 — 유일한 호출부가 `Member.is_usable()` 을 직접 부르는

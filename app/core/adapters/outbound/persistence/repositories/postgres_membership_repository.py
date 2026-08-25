@@ -9,7 +9,8 @@ r"""adapters/outbound · PostgresRepository — `MembershipRepository` 의 Postg
   `Session` 을 `membership_helpers` 의 `session` 매개변수에 그대로 넘긴다(그쪽 계약도
   Session, Connection 이 아니다).
 - **업무 판정을 여기서 하지 않는다.** 저장 시점 불변식도 조회와 판정을 가른다 — SQL 은
-  이 파일이, 판정은 `membership_rules_service` 의 순수 함수가 진다.
+  이 파일이, 판정은 생성자로 받은 `MembershipRulesService` 가 진다. `membership_helpers` 의
+  함수에도 그 인스턴스를 그대로 넘긴다(그쪽은 상태를 안 쥔다).
 - DB 제약 위반(IntegrityError)·"마지막 owner" 불변식 위반은 `AppException(MembershipErrorCode.*)`
   를 이 저장소가 직접 던진다(전용 도메인 예외 타입을 거치지 않는다) — membership 도메인이
   소유하는 실패라 저장소가 직접 실어도 무방하다. HTTP 로의 실제 번역은 여전히 어댑터 경계
@@ -70,13 +71,18 @@ from app.core.adapters.outbound.persistence.orm.member import MemberRow, Members
 from app.core.adapters.outbound.persistence.write_tx import read_tx, write_tx
 from app.core.domain.models.member.enums.store_role import StoreRole
 from app.core.domain.models.member.membership import Membership
-from app.core.domain.services.membership import membership_rules_service
+from app.core.domain.services.membership.membership_rules_service import MembershipRulesService
 from app.core.ports.repositories.membership_repository import MembershipRepository
 
 
 class PostgresMembershipRepository(MembershipRepository):
-    def __init__(self, session_factory: sessionmaker[Session]):
+    def __init__(
+        self,
+        session_factory: sessionmaker[Session],
+        membership_rules_service: MembershipRulesService,
+    ):
         self.session_factory = session_factory
+        self.membership_rules_service = membership_rules_service
 
     # ------------------------------------------------------------------ #
     # Helpers                                                              #
@@ -144,12 +150,13 @@ class PostgresMembershipRepository(MembershipRepository):
         try:
             with write_tx(self.session_factory) as session:
                 # 저장 시점 불변식 — 회원 active·미탈퇴, 매장 존재·연결 가능 운영 상태.
-                # 조회(헬퍼의 SQL, `FOR UPDATE`)와 판정(`membership_rules_service` 순수 함수)을
+                # 조회(헬퍼의 SQL, `FOR UPDATE`)와 판정(`MembershipRulesService`)을
                 # 가르는 분업은 아래 U 의 `_ensure_save_invariants` 와 같다.
                 membership_helpers.ensure_member_and_store_connectable(
                     session,
                     member_id=membership.member_id,
                     store_id=membership.store_id,
+                    membership_rules_service=self.membership_rules_service,
                 )
                 session.execute(
                     insert(memberships).values(
@@ -293,18 +300,19 @@ class PostgresMembershipRepository(MembershipRepository):
                 session,
                 member_id=before.member_id,
                 store_id=before.store_id,
+                membership_rules_service=self.membership_rules_service,
             )
 
-    @staticmethod
-    def _ensure_membership_not_last_owner(session, membership_id: UUID) -> None:
+    def _ensure_membership_not_last_owner(self, session, membership_id: UUID) -> None:
         # membership_helpers._fetch_has_last_owner_conflict와 같은 불변식을 '특정 소속 행' 기준으로
         # 조회한다(회원 단위가 아닌 membership 단위 변경 경로용). 두 곳이 다르다:
         #   ① 바깥 대상 — 저쪽은 member_id로 그 회원이 owner인 매장 전부를 스캔, 이쪽은 target.id로
         #      특정 membership 한 행만 본다(무엇을 검사하는가의 구조적 차이).
         #   ② 잔여 exclusion — 저쪽 `remaining_owner.member_id != member_id`, 이쪽 `!= target.id`.
         # (부수: 저쪽엔 .limit(1)이 있고 이쪽엔 없으나 동작 무해.)
-        # 판정(남은 owner 0명이면 금지)은 membership_rules_service로 위임 — 두 조회 경로가 같은
-        # 순수 함수를 공유해, "찾았으면 던진다"를 두 곳에 따로 두지 않는다.
+        # 판정(남은 owner 0명이면 금지)은 `MembershipRulesService` 로 위임 — 두 조회 경로가 같은
+        # 판정을 공유해, "찾았으면 던진다"를 두 곳에 따로 두지 않는다. 그 인스턴스를 부르려면
+        # `self` 가 있어야 해서 이 메서드는 staticmethod 가 아니다.
         target = aliased(MembershipRow, name="target")
         remaining_owner = aliased(MembershipRow, name="remaining_owner")
         remaining_member = aliased(MemberRow, name="remaining_member")
@@ -332,4 +340,4 @@ class PostgresMembershipRepository(MembershipRepository):
             .mappings()
             .first()
         )
-        membership_rules_service.ensure_not_last_owner(has_no_remaining_active_owner=row is not None)
+        self.membership_rules_service.ensure_not_last_owner(has_no_remaining_active_owner=row is not None)
