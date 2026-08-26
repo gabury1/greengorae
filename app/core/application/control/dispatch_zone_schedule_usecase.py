@@ -29,7 +29,7 @@ NOTE **이 발사기가 실제로 쏘려면 넷이 동시에 성립해야 한다
 | # | 조건 | 판정하는 자리 | 여는 자리 |
 |---|---|---|---|
 | 1 | 매장이 `ACTIVE` | `StoreStatus.is_controllable` | ⚠️ **창구가 없다**(`Store.activate` 호출자 0, 2026-08-26 실측) |
-| 2 | 존이 `ACTIVE` | `ZoneStatus.is_controllable` | 존 생성·수정 창구 |
+| 2 | 존이 `ACTIVE` | `Zone.is_controllable` | 존 생성·수정 창구 |
 | 3 | 직전 창에 전환점 | `ZoneScheduleService.switch_in_window` | `PATCH .../zones/{id}/schedule` |
 | 4 | 그 존이 `AUTO` | `ZoneModeService.resolve_mode` | `POST /mobile/zones/{id}/operation-mode` (지시가 없으면 기본이 `AUTO` 라 4는 대개 열려 있다) |
 
