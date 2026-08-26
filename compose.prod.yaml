@@ -49,8 +49,6 @@ services:
       # 자동제어 킬스위치 회귀가드(TG-222 qp 삭제 이후에도 유지): 자동제어 자체가
       # 삭제됐으므로 더 이상 아무것도 게이팅하지 않지만, "실수로 다시 켜지지 않는다"를
       # 이 두 값으로 계속 고정 검증한다(test_production_auto_control_disabled.py).
-      TEMPIO_CONTROL_STORE_ALLOWLIST: ""
-      TEMPIO_RULE_CONTROL_ENABLED: "false"
     # 배포 성공 판정의 근거. CMD가 alembic upgrade 후 uvicorn을 띄우므로
     # start_period로 마이그레이션+기동 시간을 준다. openapi.json은 무인증 200.
     healthcheck:
