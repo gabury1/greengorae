@@ -31,6 +31,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.common.config import Settings
 from app.core.adapters.inbound.mqtt_subscriber import MqttSubscriber
+from app.core.adapters.inbound.zone_schedule_tick import ZoneScheduleTick
 from app.core.adapters.outbound.auth.jwt_auth_token_service import JwtAuthTokenService
 from app.core.adapters.outbound.messaging.mqtt_publisher import MqttPublisher
 from app.core.adapters.outbound.auth.oauth_social_provider_verifier import OAuthSocialProviderVerifier
@@ -167,6 +168,7 @@ from app.core.application import (
     ListWorkOrdersUsecase,
     GetWorkOrderDetailUsecase,
     LogoutUsecase,
+    DispatchZoneScheduleUsecase,
     ManualControlUsecase,
     PairNodesWithAirconUsecase,
     RefreshTokenUsecase,
@@ -249,6 +251,10 @@ class AppContainer:
     unit_of_work: SqlAlchemyUnitOfWork
     publisher: MqttPublisher
     subscriber: MqttSubscriber
+    # 벽시계 경계마다 존 시간표 발사를 깨우는 구동 어댑터. `subscriber` 와 같은 이유로
+    # 필드다 — lifespan 이 컨테이너 밖에서 `run()` 을 태스크로 띄운다. 그 안의 유즈케이스는
+    # 라우터가 안 부르므로 별도 필드로 안 올린다(`zone_schedule_tick.usecase` 로 닿는다).
+    zone_schedule_tick: ZoneScheduleTick
     report_service: ReportService
     command_service: CommandService
     hub_status_usecase: HubStatusUsecase
@@ -573,6 +579,24 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 이 경로는 usecase 를 거치지 않는 유일한 자동등록 진입점이라 여기가 주입 지점이다.
     subscriber.on_hub_status(lambda mac: device_assignment.upsert_hub(mac, now=utc_now()))
 
+    # 존 시간표 발사 — 5분 틱. 주기 하나를 어댑터(언제 깨나)와 유즈케이스(어느 창을 보나)에
+    # **같은 값으로** 넘긴다(그 설정 필드 주석). 여기가 `ZoneScheduleService.switch_in_window`
+    # 와 `ZoneOperationModeRepository.find_effective` 의 첫 프로덕션 호출자다.
+    zone_schedule_tick = ZoneScheduleTick(
+        DispatchZoneScheduleUsecase(
+            store_repo,
+            zone_queries,
+            zone_operation_mode_repo,
+            zone_mode_service,
+            zone_schedule_service,
+            device_command_queries,
+            device_command_repo,
+            command_service,
+            settings.zone_schedule_tick_seconds,
+        ),
+        settings.zone_schedule_tick_seconds,
+    )
+
     list_dashboard_stores_usecase = ListStoresUsecase(store_queries)
 
     # 재발급 규칙은 도메인 서비스가 진다. 발급 경로 둘(단독·매장 생성에 딸림)이 같은
@@ -586,6 +610,7 @@ def build_app_container(settings: Settings) -> AppContainer:
         unit_of_work=unit_of_work,
         publisher=publisher,
         subscriber=subscriber,
+        zone_schedule_tick=zone_schedule_tick,
         report_service=report_service,
         command_service=command_service,
         hub_status_usecase=HubStatusUsecase(command_service),

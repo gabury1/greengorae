@@ -1,17 +1,18 @@
 """domain · Service — 전환점 목록에서 "그 시각의 설정" 을 읽는다.
 
-어떤 판정을 소유하는가: 셋 다 `ZoneSchedule` 한 인스턴스로는 답이 안 나온다 — 같은 요일의
-형제 전환점 전부를 함께 봐야 *"앞선 마지막"* 도 *"다음"* 도 정해진다. 그래서 엔티티가 아니라
-여기가 진다.
+어떤 판정을 소유하는가: 어느 슬롯도 `ZoneSchedule` 한 인스턴스로는 답이 안 나온다 — 형제
+전환점 전부를 함께 봐야 *"앞선 마지막"* 도 *"다음"* 도 *"창 안의 마지막"* 도 정해진다.
+그래서 엔티티가 아니라 여기가 진다.
 
-**목록을 인자로 안 받고 좌표를 받아 스스로 읽는다.** 셋 다 존 하나의 전환점 전량이 있어야
-답이 나오므로, 부르는 쪽이 그 목록을 손에 쥘 이유가 없다 — 쥐면 창구마다 `find_all` 한 줄이
+**목록을 인자로 안 받고 좌표를 받아 스스로 읽는다.** 어느 슬롯도 존 하나의 전환점 전량이
+있어야 답이 나오므로, 부르는 쪽이 그 목록을 손에 쥘 이유가 없다 — 쥐면 창구마다 `find_all` 한 줄이
 같은 모양으로 늘어서고 그 줄이 판정과 갈린 자리에 산다. **읽는 메서드와 목록을 받는 메서드를
 한 클래스에 섞지 않는다** — 섞이면 부르는 쪽이 슬롯마다 어느 쪽인지 확인해야 한다.
 
 - **시간대 변환이 여기 없다.** 이 레포에서 `ZoneInfo` 를 여는 파일은
   `app.common.clock`(`to_kst`) 하나뿐이고 그 수를 늘리지 않는다. KST 로 접는 것은
-  `now` 를 쥔 바깥의 일이고, 여기는 그 결과인 (요일, 시각) 만 받는다.
+  `now` 를 쥔 바깥의 일이고, 여기는 그 결과만 받는다 — 좌표 슬롯은 (요일, 시각) 으로,
+  구간 슬롯(`switch_in_window`)은 이미 접힌 KST datetime 으로 받는다.
 - 실패는 `ValueError` 다 — `AppException` 을 던지지 않는다(근거의 정본은
   `domain/models/zone/schedule.py` 모듈 docstring). 채널 어휘로 옮기는 것은 유즈케이스 몫이다.
 
@@ -19,6 +20,8 @@
 `next_switch` 는 **포함하지 않는다**(`at > ?`). 갈라야 전환점 위에 정확히 선 시각이 둘 다에
 잡히거나 둘 다에서 빠지지 않는다. 앞쪽 술어는 저장 질의(`... WHERE at <= ? ORDER BY at DESC
 LIMIT 1`)와 같은 것이라, 나중에 판정을 SQL 로 내려도 답이 같다.
+`switch_in_window` 는 그 가름을 구간의 양 끝에 나눠 건다 — 앞은 포함, 뒤는 배제라 잇닿은 두
+창이 같은 전환점을 두 번 집지도 둘 다 놓치지도 않는다.
 
 **같은 좌표가 둘 있으면 어느 것이 뽑히는지 정하지 않는다.** 그 상태를 막는 것은 저장 PK
 (`pk_zone_schedules`)와 저장소의 좌표 선판정이지 조회 함수가 아니다 — 여기서 임의로 하나를
@@ -29,7 +32,7 @@ LIMIT 1`)와 같은 것이라, 나중에 판정을 SQL 로 내려도 답이 같�
   이 서비스는 아무것도 저장하지 않는다.
 """
 
-from datetime import time
+from datetime import datetime, time, timedelta
 from uuid import UUID
 
 from app.core.domain.models.zone.schedule import ZoneSchedule
@@ -61,9 +64,10 @@ class ZoneScheduleService:
 
         **조회는 한 번이다** — `run_of` 를 부르고 그 결과에서 값만 꺼낸다.
 
-        NOTE **오늘 프로덕션 호출자가 0이다.** 이 값을 읽어 쏘는 것은 5분 틱이고, 그 루프는
-        코드에서 빠져 있다(TG-222). 존 축으로 전환점을 긁는 축 3 이 서면 호출자가 생긴다 —
-        그때까지 남긴다. 세는 명령: `grep -rn "resolve_setpoint" app/ --include=*.py`
+        NOTE **5분 틱이 섰는데도 프로덕션 호출자는 아직 0이다.** 틱은 창 안의 전환점을
+        묻고(`switch_in_window`) 그 전환점이 든 값을 그대로 쓰므로 이 좁히기를 안 지난다.
+        남겨 두는 것은 *"지금 몇 도로 도는가"* 를 화면이 묻는 날을 위해서다.
+        세는 명령: `grep -rn "resolve_setpoint" app/ --include=*.py`
 
         Args:
             store_id: 경계. `zones` 조인으로 걸린다 — 남의 매장 존이면 빈 목록이다.
@@ -111,6 +115,69 @@ class ZoneScheduleService:
         earlier = [s for s in schedules if s.iso_weekday == iso_weekday and s.at <= at]
         return max(earlier, key=lambda s: s.at, default=None)
 
+    def switch_in_window(
+        self,
+        *,
+        store_id: UUID,
+        zone_id: UUID,
+        start: datetime,
+        end: datetime,
+    ) -> ZoneSchedule | None:
+        """창 `[start, end)` 안에서 **마지막으로 일어난** 전환점. 하나도 없으면 None.
+
+        5분 틱이 *"직전 창에 전환이 있었나"* 를 묻는 자리다. 형제 셋과 달리 좌표 하나가
+        아니라 구간을 받는데, 그 구간이 요일을 걸칠 수 있어 (요일, 시각) 한 벌로는 물음
+        자체가 안 서기 때문이다 — 자정을 낀 창은 앞 요일의 늦은 시각과 뒤 요일의 이른 시각을
+        함께 봐야 한다.
+
+        **마지막 것 하나만 낸다.** 한 창에 전환점이 둘이면(07:00 켜기 · 07:03 올리기) 창이
+        끝난 시점에 도는 구간은 뒤엣것이고, 앞엣것은 이미 덮인 값이다 — 둘을 다 내면 부르는
+        쪽이 "어느 것이 지금인가" 를 다시 판정하게 되고 그 판정이 여기 있는 것과 갈린다.
+        `run_of` 가 *"앞선 마지막"* 을 내는 것과 같은 규칙을 구간에 적용한 것이다.
+
+        **경계가 앞은 포함, 뒤는 배제다**(`start <= 전환 시각 < end`). 잇닿은 두 창이 같은
+        전환점을 두 번 집거나 둘 다 놓치지 않으려면 한쪽만 포함해야 하고, 앞을 고른 것은
+        `resolve_setpoint` 와 같은 방향이다 — 전환점 위에 정확히 선 시각은 그 전환점이 이미
+        시작된 순간이다.
+
+        **시간대를 여기서 안 접는다.** `start`·`end` 는 이미 매장 벽시계(KST)로 접힌 값이어야
+        하고, 접는 자리는 `now` 를 쥔 바깥이다(모듈 docstring). 둘의 `tzinfo` 가 서로 다르면
+        비교에서 그대로 터진다 — 여기서 맞춰 주지 않는다.
+
+        Args:
+            store_id: 경계. 남의 매장 존이면 빈 목록이라 None 이다.
+            zone_id: 판정할 존.
+            start: 창의 시작. **이 순간의 전환점은 포함한다.**
+            end: 창의 끝. **이 순간의 전환점은 다음 창 것이라 포함하지 않는다.**
+        Returns:
+            그 창에서 마지막으로 일어난 전환점. 창이 빈 시간표를 지나거나 그 사이에
+            전환점이 하나도 없으면 None.
+        Raises:
+            ValueError: `end` 가 `start` 보다 앞서거나 같으면. 빈 창은 답이 없는 것이 아니라
+                물음이 안 선 것이라 조용히 None 으로 접지 않는다.
+        """
+        if end <= start:
+            raise ValueError("end must be later than start (빈 창 금지)")
+
+        schedules = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
+        latest: ZoneSchedule | None = None
+        latest_moment: datetime | None = None
+
+        # 창이 걸치는 날짜를 하루씩 밟는다 — 창이 짧아도 자정을 낀 날은 이틀이 된다.
+        # 전환점의 (요일, 시각) 을 그 날짜 위에 얹어 실제 순간으로 만든 뒤 창과 견준다.
+        day = start.date()
+        while day <= end.date():
+            for schedule in schedules:
+                if schedule.iso_weekday != day.isoweekday():
+                    continue
+                moment = datetime.combine(day, schedule.at, tzinfo=start.tzinfo)
+                if not (start <= moment < end):
+                    continue
+                if latest_moment is None or moment > latest_moment:
+                    latest, latest_moment = schedule, moment
+            day += timedelta(days=1)
+        return latest
+
     def next_switch(
         self,
         *,
@@ -126,10 +193,10 @@ class ZoneScheduleService:
         **값을 안 내고 전환점 자체를 낸다** — 부르는 쪽이 필요로 하는 것이 시각(`at`)일 때도
         있고 값(`setpoint_c`)일 때도 있어서다.
 
-        NOTE **오늘 프로덕션 호출자가 0이다.** 이 답을 쓸 자리는 둘인데 둘 다 아직 없다 —
-        *"오늘 영업 끝까지"* 를 다음 끄기 전환점 시각으로 푸는 복귀 예약 프리셋이 제품에
-        없고, 5분 틱은 TG-222 로 빠져 있다. 축 3 이 서면 호출자가 생긴다 — 그때까지 남긴다.
-        세는 명령: `grep -rn "next_switch" app/ --include=*.py`
+        NOTE **5분 틱이 섰는데도 프로덕션 호출자는 아직 0이다.** 틱은 *"다음이 언제인가"* 가
+        아니라 *"직전 창에 무엇이 있었나"* 를 묻는다(`switch_in_window`). 남은 점유자 후보는
+        *"오늘 영업 끝까지"* 를 다음 끄기 전환점 시각으로 푸는 복귀 예약 프리셋인데 그것이
+        아직 제품에 없다. 세는 명령: `grep -rn "next_switch" app/ --include=*.py`
 
         Args:
             store_id: 경계. 남의 매장 존이면 빈 목록이라 `None` 이다.

@@ -1,0 +1,526 @@
+"""application/control — 존 시간표 발사 유즈케이스(5분 틱 한 번)의 경계 테스트.
+
+여기서 못박는 것은 **"안 쏘는 것"** 이 넷, "쏘는 것" 이 셋이다.
+
+1. **전환점이 없는 틱은 아무것도 안 쏜다.** 이 판의 결정(2026-08-26 은수)인 *"전환점에서만
+   쏘고 재단언하지 않는다"* 가 코드에 실재하는지. 이 그물이 무너지면 사장님이 리모컨으로 끈
+   에어컨이 5분 뒤 되살아나고, 그것이 2026-07-11 안양성원점 사고의 모양이다.
+2. **`AUTO` 가 아닌 존은 건너뛴다.** 자동을 끄는 창구가 `zone_operation_modes` 하나라는
+   결정이 실재하는지. 리모컨과 서버가 싸우지 않게 하는 유일한 관문이다.
+3. **접힌 존·제어 대상이 아닌 매장은 창을 묻지도 않는다.**
+4. **쏠 대상이 아닌 에어컨은 건너뛰되 조용히 넘어가지 않는다**(관측 로그).
+
+5. **창을 KST 요일·시각으로 잡는다.** UTC 15:00~23:59 는 KST 로 **다음 날**이라, 접지 않으면
+   요일이 하루 밀린 채 시간표를 읽는다 — 2026-08-24 에 피드백 경로에서 실제로 났던 결함이고
+   (`675507e`) 그때 배운 것은 *"픽스처가 UTC 요일을 그대로 쓰면 그 결함을 원리적으로 못
+   잡는다"* 였다. 그래서 이 파일의 기준 시각은 **UTC 와 KST 의 요일이 갈리는 자리**에 둔다.
+6. **경계로 내림한 창을 본다.** 틱은 정각보다 한 뼘 뒤에 깨어난다 — 내림이 없으면 정각
+   전환점이 어느 창에도 안 들어간다.
+7. **끄기 전환점은 전원 끄기 하나로 나간다** — 온도를 안 싣는다.
+
+여기서 **안 재는 것**: 전환점 판정 자체(그건 `test_zone_schedule_service.py` 가 진다) ·
+경계 정렬 sleep(`test_zone_schedule_tick.py`) · 실제 DB·브로커.
+"""
+
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from uuid import UUID, uuid4
+
+import pytest
+
+from app.common.clock import to_kst
+from app.core.application.control.dispatch_zone_schedule_usecase import (
+    DispatchZoneScheduleUsecase,
+)
+from app.core.domain.models.device.device_command import DeviceCommand
+from app.core.domain.models.device.enums.command_source import CommandSource
+from app.core.domain.models.device.enums.command_status import CommandStatus
+from app.core.domain.models.store.enums.store_status import StoreStatus
+from app.core.domain.models.store.store import Store
+from app.core.domain.models.zone.enums.operation_mode import OperationMode
+from app.core.domain.models.zone.enums.zone_status import ZoneStatus
+from app.core.domain.models.zone.operation_mode import ZoneOperationMode
+from app.core.domain.models.zone.schedule import ZoneSchedule
+from app.core.domain.models.zone.zone import Zone
+from app.core.domain.services.zone.zone_mode_service import ZoneModeService
+from app.core.domain.services.zone.zone_schedule_service import ZoneScheduleService
+from app.core.ports.contracts.control import ManualControlTargetView
+from app.core.ports.contracts.zone import ZoneWithAirconsView
+from tests.conftest import make_aircon
+
+
+TICK_SECONDS = 300
+
+# **UTC 와 KST 의 요일이 갈리는 시각.** UTC 로는 2026-08-24(월) 22:05 이고 KST 로는
+# 2026-08-25(화) 07:05 다 — 접지 않으면 화요일 07:00 전환점을 월요일 좌표로 찾는다.
+NOW = datetime(2026, 8, 24, 22, 5, 3, tzinfo=timezone.utc)
+MONDAY = 1
+TUESDAY = 2
+
+STORE_ID = uuid4()
+ZONE_ID = uuid4()
+HUB_MAC = "AA:BB:CC:DD:EE:00"
+IR_NODE_MAC = "AA:BB:CC:DD:EE:11"
+
+
+# ---------------------------------------------------------------------------
+# 대역 — 이 파일에서만 쓴다. 두 번째 소비자가 생기면 그때 conftest 로 올린다.
+# ---------------------------------------------------------------------------
+
+
+class FakeStoreRepository:
+    """매장 목록 슬롯 하나만 든다 — 틱이 부르는 것이 그것뿐이다."""
+
+    def __init__(self, stores: list[Store]):
+        self.stores = stores
+        self.raises = False
+
+    def find_all(self, *, status=None):
+        if self.raises:
+            raise RuntimeError("매장 목록을 못 읽었다")
+        return list(self.stores)
+
+
+class FakeZoneQueries:
+    def __init__(self, views_by_store: dict[UUID, list[ZoneWithAirconsView]]):
+        self.views_by_store = views_by_store
+        self.asked: list[UUID] = []
+
+    def find_zones_with_aircons(self, store_id: UUID) -> list[ZoneWithAirconsView]:
+        self.asked.append(store_id)
+        return list(self.views_by_store.get(store_id, []))
+
+
+class FakeZoneScheduleRepository:
+    def __init__(self, schedules: list[ZoneSchedule]):
+        self.schedules = list(schedules)
+
+    def find_all(self, *, store_id: UUID, zone_id: UUID) -> list[ZoneSchedule]:
+        return [s for s in self.schedules if s.zone_id == zone_id]
+
+
+class FakeZoneOperationModeRepository:
+    """`find_effective` 하나만 든다. 틱이 쓰기를 안 하므로 `schedule` 은 흉내내지 않는다."""
+
+    def __init__(self, rows: dict[UUID, ZoneOperationMode] | None = None):
+        self.rows = rows or {}
+        self.asked: list[tuple[UUID, datetime]] = []
+
+    def find_effective(self, *, zone_id: UUID, now: datetime):
+        self.asked.append((zone_id, now))
+        return self.rows.get(zone_id)
+
+
+class FakeDeviceCommandQueries:
+    def __init__(self, targets: dict[str, ManualControlTargetView] | None = None):
+        self.targets = targets or {}
+        self.asked: list[tuple[str, str]] = []
+
+    def get_manual_control_target(self, store_id: str, aircon_id: str):
+        self.asked.append((store_id, aircon_id))
+        return self.targets.get(aircon_id)
+
+
+class FakeDeviceCommandRepository:
+    """원장 대역 — 저장한 것과 확정 콜백이 바꾼 것을 그대로 든다."""
+
+    def __init__(self):
+        self.created: list[DeviceCommand] = []
+        self.settled: list[DeviceCommand] = []
+
+    def create(self, command: DeviceCommand) -> DeviceCommand:
+        self.created.append(command)
+        return command
+
+    def update(self, command_id: UUID, mutate) -> DeviceCommand:
+        target = next(c for c in self.created if c.id == command_id)
+        mutate(target)
+        self.settled.append(target)
+        return target
+
+
+class RecordingCommandService:
+    def __init__(self, *, fails: bool = False):
+        self.fails = fails
+        self.sent: list[tuple[str, list]] = []
+
+    async def send_command(self, hub_id: str, commands: list) -> int:
+        if self.fails:
+            raise RuntimeError("브로커가 안 받는다")
+        for command in commands:
+            command.cmd_id = 7
+        self.sent.append((hub_id, commands))
+        return 7
+
+
+# ---------------------------------------------------------------------------
+# 좌표는 이 파일 어디서나 같아서 여기 한 번만 적는다.
+# ---------------------------------------------------------------------------
+
+
+def _store(status: StoreStatus = StoreStatus.ACTIVE, store_id: UUID | None = None) -> Store:
+    return Store(
+        id=store_id or STORE_ID,
+        name="본죽 안양성원점",
+        address="경기도 안양시",
+        region="안양",
+        store_type="한식",
+        status=status,
+        floor_area_m2=Decimal("82.5"),
+        created_at=NOW,
+        updated_at=NOW,
+    )
+
+
+def _zone(status: ZoneStatus = ZoneStatus.ACTIVE, zone_id: UUID | None = None) -> Zone:
+    return Zone(
+        id=zone_id or ZONE_ID,
+        store_id=STORE_ID,
+        name="홀",
+        status=status,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+
+
+def _switch(at, setpoint_c, *, iso_weekday=TUESDAY, zone_id: UUID | None = None) -> ZoneSchedule:
+    return ZoneSchedule(zone_id=zone_id or ZONE_ID, iso_weekday=iso_weekday, at=at, setpoint_c=setpoint_c)
+
+
+def _target(aircon_id: UUID, **overrides) -> ManualControlTargetView:
+    fields = {
+        "aircon_id": str(aircon_id),
+        "aircon_status": "ACTIVE",
+        "ir_node_id": str(uuid4()),
+        "ir_node_status": "ONLINE",
+        "ir_node_mac": IR_NODE_MAC,
+        "hub_id": str(uuid4()),
+        "hub_status": "ONLINE",
+        "hub_mac": HUB_MAC,
+    }
+    fields.update(overrides)
+    return ManualControlTargetView(**fields)
+
+
+def _mode_row(mode: OperationMode, zone_id: UUID | None = None) -> ZoneOperationMode:
+    return ZoneOperationMode(
+        id=uuid4(),
+        zone_id=zone_id or ZONE_ID,
+        mode=mode,
+        effective_at=NOW - timedelta(hours=1),
+        created_at=NOW - timedelta(hours=1),
+    )
+
+
+class _Bench:
+    """한 틱을 세우는 데 필요한 대역 일습. 테스트가 필요한 칸만 바꿔 쓴다."""
+
+    def __init__(
+        self,
+        *,
+        stores=None,
+        zones=None,
+        aircons=None,
+        schedules=None,
+        mode_rows=None,
+        targets=None,
+        publish_fails=False,
+    ):
+        store_list = stores if stores is not None else [_store()]
+        zone_list = zones if zones is not None else [_zone()]
+        aircon_list = aircons if aircons is not None else [make_aircon(STORE_ID, zone_id=ZONE_ID)]
+        views = {
+            store.id: [ZoneWithAirconsView(zone=zone, aircons=list(aircon_list)) for zone in zone_list]
+            for store in store_list
+        }
+        self.store_repository = FakeStoreRepository(store_list)
+        self.zone_queries = FakeZoneQueries(views)
+        self.schedule_repository = FakeZoneScheduleRepository(schedules or [])
+        self.mode_repository = FakeZoneOperationModeRepository(mode_rows)
+        self.command_queries = FakeDeviceCommandQueries(
+            targets if targets is not None else {str(a.id): _target(a.id) for a in aircon_list}
+        )
+        self.command_repository = FakeDeviceCommandRepository()
+        self.command_service = RecordingCommandService(fails=publish_fails)
+        self.usecase = DispatchZoneScheduleUsecase(
+            self.store_repository,
+            self.zone_queries,
+            self.mode_repository,
+            ZoneModeService(),
+            ZoneScheduleService(self.schedule_repository),
+            self.command_queries,
+            self.command_repository,
+            self.command_service,
+            TICK_SECONDS,
+            clock=lambda: NOW,
+        )
+
+
+class TestWindow:
+    @pytest.mark.asyncio
+    async def test_창을_KST_요일과_시각으로_잡는다(self):
+        # NOW 는 UTC 월 22:05 = KST 화 07:05. 화요일 07:00 전환점이 잡혀야 한다 —
+        # UTC 요일을 그대로 쓰면 월요일을 뒤져 아무것도 못 찾는다.
+        bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
+        result = await bench.usecase.execute()
+        assert result.switches_found == 1
+        assert result.commands_published == 1
+
+    @pytest.mark.asyncio
+    async def test_UTC_요일의_같은_시각_전환점은_안_집는다(self):
+        # 같은 07:00 이라도 월요일에 적힌 것은 이 창의 것이 아니다. 이 갈래가 빨개지지
+        # 않으면 위 테스트는 KST 변환이 아니라 우연을 재고 있는 것이다.
+        bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23, iso_weekday=MONDAY)])
+        result = await bench.usecase.execute()
+        assert result.switches_found == 0
+        assert bench.command_service.sent == []
+
+    @pytest.mark.asyncio
+    async def test_창은_경계로_내림한_직전_한_주기다(self):
+        bench = _Bench()
+        result = await bench.usecase.execute()
+        assert result.window_end == to_kst(datetime(2026, 8, 24, 22, 5, tzinfo=timezone.utc))
+        assert result.window_start == result.window_end - timedelta(seconds=TICK_SECONDS)
+
+    @pytest.mark.asyncio
+    async def test_경계_정각의_전환점을_안_놓친다(self):
+        # 틱이 22:05:03 에 깨어나도 창은 [07:00, 07:05) 이라 07:00 이 안에 있다.
+        # 내림이 없으면 창이 [07:00:03, 07:05:03) 이 되어 정각 전환점이 영영 빠진다.
+        bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
+        result = await bench.usecase.execute()
+        assert result.switches_found == 1
+
+
+class TestNoSwitchNoCommand:
+    @pytest.mark.asyncio
+    async def test_전환점이_없는_틱은_아무것도_안_쏜다(self):
+        # 창 밖(06:30)에 전환점이 있다 — 그 존은 지금 23도로 돌고 있지만 다시 말하지 않는다.
+        bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 6, 30).time(), 23)])
+        result = await bench.usecase.execute()
+        assert result.zones_examined == 1
+        assert result.switches_found == 0
+        assert result.commands_published == 0
+        assert bench.command_service.sent == []
+        assert bench.command_repository.created == []
+
+    @pytest.mark.asyncio
+    async def test_시간표가_비면_아무것도_안_쏜다(self):
+        bench = _Bench(schedules=[])
+        result = await bench.usecase.execute()
+        assert result.switches_found == 0
+        assert bench.command_service.sent == []
+
+    @pytest.mark.asyncio
+    async def test_전환점이_없으면_모드를_묻지도_않는다(self):
+        # 아무것도 안 쏘는 틱이 존 수만큼 질의를 내지 않는다.
+        bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 6, 30).time(), 23)])
+        await bench.usecase.execute()
+        assert bench.mode_repository.asked == []
+
+
+class TestOperationMode:
+    @pytest.mark.asyncio
+    async def test_수동인_존은_건너뛴다(self):
+        bench = _Bench(
+            schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
+            mode_rows={ZONE_ID: _mode_row(OperationMode.MANUAL)},
+        )
+        result = await bench.usecase.execute()
+        assert result.switches_found == 1
+        assert result.zones_skipped_manual == 1
+        assert result.commands_published == 0
+        assert bench.command_service.sent == []
+
+    @pytest.mark.asyncio
+    async def test_지시가_하나도_없는_존은_자동이다(self):
+        bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)], mode_rows={})
+        result = await bench.usecase.execute()
+        assert result.commands_published == 1
+
+    @pytest.mark.asyncio
+    async def test_모드를_묻는_시각이_틱의_시각이다(self):
+        bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
+        await bench.usecase.execute()
+        assert bench.mode_repository.asked == [(ZONE_ID, NOW)]
+
+
+class TestScope:
+    @pytest.mark.asyncio
+    async def test_제어_대상이_아닌_매장은_존을_읽지도_않는다(self):
+        bench = _Bench(
+            stores=[_store(StoreStatus.ARCHIVED)],
+            schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
+        )
+        result = await bench.usecase.execute()
+        assert bench.zone_queries.asked == []
+        assert result.zones_examined == 0
+
+    @pytest.mark.asyncio
+    async def test_준비중인_매장도_아직_제어_대상이_아니다(self):
+        bench = _Bench(
+            stores=[_store(StoreStatus.ONBOARDING)],
+            schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
+        )
+        result = await bench.usecase.execute()
+        assert result.zones_examined == 0
+
+    @pytest.mark.asyncio
+    async def test_접힌_존은_건너뛴다(self):
+        bench = _Bench(
+            zones=[_zone(ZoneStatus.INACTIVE)],
+            schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
+        )
+        result = await bench.usecase.execute()
+        assert result.zones_examined == 0
+        assert bench.command_service.sent == []
+
+    @pytest.mark.asyncio
+    async def test_배정된_에어컨이_없는_존은_쏠_곳이_없다(self):
+        bench = _Bench(aircons=[], schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
+        result = await bench.usecase.execute()
+        assert result.switches_found == 1
+        assert result.commands_published == 0
+
+
+class TestDispatch:
+    @pytest.mark.asyncio
+    async def test_전환점의_설정온도를_그대로_쏜다(self):
+        bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
+        await bench.usecase.execute()
+        hub_mac, commands = bench.command_service.sent[0]
+        assert hub_mac == HUB_MAC
+        assert commands[0].target == IR_NODE_MAC
+        assert commands[0].payload == {"power": True, "temp": 23, "mode": 1}
+
+    @pytest.mark.asyncio
+    @pytest.mark.asyncio
+    async def test_켜기는_언제나_냉방이다(self):
+        """모드를 안 실으면 펌웨어가 지금 모드를 유지해, 송풍으로 켜 둔 존이 온도만 바뀐 채
+        계속 송풍이 된다. 시간표의 *"이 시각에 24도"* 는 냉방으로 24도라는 뜻이다."""
+        bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 24)])
+        await bench.usecase.execute()
+        assert bench.command_service.sent[0][1][0].payload["mode"] == 1  # COOL
+
+    @pytest.mark.asyncio
+    async def test_끄기는_운전_모드를_안_싣는다(self):
+        """끌 때 모드를 실으면 꺼진 에어컨의 모드를 바꾸는 뜻 없는 명령이 된다."""
+        bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), None)])
+        await bench.usecase.execute()
+        assert "mode" not in bench.command_service.sent[0][1][0].payload
+
+    @pytest.mark.asyncio
+    async def test_끄기_전환점은_전원_끄기_하나로_나간다(self):
+        # 시간표가 `None` 으로 적은 것은 끄기다 — 그때 온도를 실으면 켜라는 말이 된다.
+        bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), None)])
+        await bench.usecase.execute()
+        _, commands = bench.command_service.sent[0]
+        assert commands[0].payload == {"power": False}
+
+    @pytest.mark.asyncio
+    async def test_존의_에어컨_전부에_같은_값을_쏜다(self):
+        aircons = [make_aircon(STORE_ID, zone_id=ZONE_ID) for _ in range(2)]
+        bench = _Bench(aircons=aircons, schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
+        result = await bench.usecase.execute()
+        assert result.commands_published == 2
+        assert len(bench.command_service.sent) == 2
+
+    @pytest.mark.asyncio
+    async def test_원장에_자동_출처로_남는다(self):
+        # 감사의 정본은 로그가 아니라 이 표다. 누른 사람이 없으므로 `member_id` 가 빈다.
+        bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
+        await bench.usecase.execute()
+        recorded = bench.command_repository.created[0]
+        assert recorded.source is CommandSource.AUTO
+        assert recorded.member_id is None
+        # `mark_sent` 가 같은 payload 에 `mqtt_cmd_id` 를 얹으므로 두 칸만 견준다.
+        assert recorded.payload["power"] is True
+        assert recorded.payload["temp"] == 23
+
+    @pytest.mark.asyncio
+    async def test_발행되면_원장을_보냄으로_확정한다(self):
+        bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
+        await bench.usecase.execute()
+        assert bench.command_repository.settled[0].status is CommandStatus.SENT
+
+    @pytest.mark.asyncio
+    async def test_발행이_실패해도_예외로_안_올리고_원장에_남긴다(self):
+        bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)], publish_fails=True)
+        result = await bench.usecase.execute()
+        assert result.commands_failed == 1
+        assert result.commands_published == 0
+        assert bench.command_repository.settled[0].status is CommandStatus.FAILED
+
+    @pytest.mark.asyncio
+    async def test_쏠_대상이_아니면_아무것도_안_보낸다(self):
+        # 허브가 오프라인이면 IR 이 나갈 길이 없다 — 원장에도 안 남긴다(보낸 적이 없다).
+        aircon = make_aircon(STORE_ID, zone_id=ZONE_ID)
+        bench = _Bench(
+            aircons=[aircon],
+            schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
+            targets={str(aircon.id): _target(aircon.id, hub_status="OFFLINE")},
+        )
+        result = await bench.usecase.execute()
+        assert result.aircons_unreachable == 1
+        assert bench.command_service.sent == []
+        assert bench.command_repository.created == []
+
+    @pytest.mark.asyncio
+    async def test_쏠_대상이_아닌_사유를_로그로_남긴다(self, caplog):
+        aircon = make_aircon(STORE_ID, zone_id=ZONE_ID)
+        bench = _Bench(
+            aircons=[aircon],
+            schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)],
+            targets={str(aircon.id): _target(aircon.id, ir_node_mac=None, ir_node_status=None)},
+        )
+        with caplog.at_level("INFO"):
+            await bench.usecase.execute()
+        events = [record._obs["event"] for record in caplog.records if hasattr(record, "_obs")]
+        assert "zone_schedule_dispatch_unreachable" in events
+
+
+class TestIsolation:
+    @pytest.mark.asyncio
+    async def test_한_존이_터져도_다음_매장이_돈다(self):
+        other_store_id = uuid4()
+        other_zone_id = uuid4()
+        other_aircon = make_aircon(other_store_id, zone_id=other_zone_id)
+        bench = _Bench(
+            stores=[_store(), _store(store_id=other_store_id)],
+            schedules=[
+                _switch(datetime(2026, 1, 1, 7, 0).time(), 23),
+                _switch(datetime(2026, 1, 1, 7, 0).time(), 26, zone_id=other_zone_id),
+            ],
+        )
+        # 첫 매장의 존만 터지게 만든다.
+        bench.zone_queries.views_by_store[other_store_id] = [
+            ZoneWithAirconsView(
+                zone=Zone(
+                    id=other_zone_id,
+                    store_id=other_store_id,
+                    name="주방",
+                    created_at=NOW,
+                    updated_at=NOW,
+                ),
+                aircons=[other_aircon],
+            )
+        ]
+        bench.command_queries.targets[str(other_aircon.id)] = _target(other_aircon.id)
+        boom = bench.mode_repository.find_effective
+
+        def _explode(*, zone_id, now):
+            if zone_id == ZONE_ID:
+                raise RuntimeError("모드를 못 읽었다")
+            return boom(zone_id=zone_id, now=now)
+
+        bench.mode_repository.find_effective = _explode
+        result = await bench.usecase.execute()
+        assert result.commands_published == 1
+        assert bench.command_service.sent[0][1][0].payload == {"power": True, "temp": 26, "mode": 1}
+
+    @pytest.mark.asyncio
+    async def test_매장_목록이_터지면_빈_결과로_접는다(self):
+        bench = _Bench(schedules=[_switch(datetime(2026, 1, 1, 7, 0).time(), 23)])
+        bench.store_repository.raises = True
+        result = await bench.usecase.execute()
+        assert result.zones_examined == 0
+        assert bench.command_service.sent == []

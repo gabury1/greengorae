@@ -446,11 +446,12 @@ _COMMAND_CENSUS: dict[str, int] = {
     # 안 적고 소스에서 다시 재는 그 명령이다(바로 위 aircon 포트와 같은 자리·같은 이유).
     # 존은 이 레포에서 D 를 여는 두 번째 포트라, "몇 자리인지" 를 여기서도 세게 둔다.
     "app/core/ports/repositories/zone_repository.py": 1,
-    # 호출자가 0인 슬롯 셋이 "왜 남아 있나" 를 산문으로 주장하는 대신 세는 명령을 든다 —
-    # `resolve_setpoint`·`next_switch`(도메인 서비스) 와 `find_effective`(모드 포트)다.
-    # 축 3(5분 틱)이 서면 그 명령의 출력이 0에서 올라가고, 그때 이 근거를 걷는다.
+    # 호출자가 0인 슬롯이 "왜 남아 있나" 를 산문으로 주장하는 대신 세는 명령을 든다 —
+    # `resolve_setpoint`·`next_switch`(도메인 서비스)다.
+    # 2026-08-26 에 셋에서 둘로 줄었다: 5분 틱(`DispatchZoneScheduleUsecase`)이 들어오며
+    # `find_effective`(모드 포트)에 점유자가 생겨 그 근거와 명령을 함께 걷었다. 시간표 쪽
+    # 둘은 틱이 `switch_in_window` 를 부르는 바람에 여전히 0이라 명령이 남는다.
     "app/core/domain/services/zone/zone_schedule_service.py": 2,
-    "app/core/ports/repositories/zone_operation_mode_repository.py": 1,
     "app/core/ports/unit_of_work.py": 1,
 }
 

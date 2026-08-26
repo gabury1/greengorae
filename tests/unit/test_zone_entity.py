@@ -81,6 +81,15 @@ class TestRename:
 
 
 class TestDeactivate:
+    def test_운영중이면_제어_대상이다(self):
+        assert _zone().is_controllable() is True
+
+    def test_접힌_존은_제어_대상이_아니다(self):
+        # 5분 틱이 이 판정으로 접힌 존을 뺀다 — 없으면 안 쓰는 공간에 IR 이 나간다.
+        zone = _zone()
+        zone.deactivate(now=LATER)
+        assert zone.is_controllable() is False
+
     def test_운영중이면_접을_수_있다(self):
         assert _zone().can_deactivate() is True
 

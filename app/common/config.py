@@ -46,6 +46,12 @@ class Settings(BaseSettings):
     # 환경변수로 뺀 것은 운영 조정을 가능하게 하려는 조치일 뿐, 숫자의 타당성 문제는
     # 그대로 미해결이다.
     store_pause_automation_window_minutes: int = 30
+    # 존 시간표 발사 틱의 주기(초). 벽시계 경계 정렬의 눈금이자 **판정 창의 길이**라,
+    # 어댑터(언제 깨나)와 유즈케이스(어느 창을 보나)가 같은 값을 받아야 한다 — 갈리면
+    # 창 사이에 틈이나 겹침이 생겨 전환점을 놓치거나 두 번 쏜다.
+    # 5분인 근거는 전환점이 분 단위 벽시계 값이라는 것뿐이다(1분이면 조회가 5배, 10분이면
+    # 최대 지연이 10분). 값을 줄이면 그만큼 조회가 는다.
+    zone_schedule_tick_seconds: int = 300
     google_oauth_client_id: str = ""
     apple_client_id: str = ""
     apple_ios_client_id: str = ""

@@ -15,7 +15,8 @@ docstring 이 이미 적어 둔 함정이고(*"한 포트에 두 엔티티를 �
   라는 절차의 일부지 혼자 서는 동작이 아니다(D5). 단건 취소 슬롯을 미리 열면 새 예약이
   그 슬롯을 안 거치고 삽입만 하는 경로가 생기고, 그때 지난 예약의 `AUTO` 가 나중에
   발동한다. **점유자 없는 슬롯을 선언하지 않는다** — 형제 포트가 같은 문장을 적어 뒀다.
-  그 규약의 예외가 `find_effective` 다(오늘 호출자 0). 근거는 그 슬롯 docstring 에 있다.
+  `find_effective` 는 그 규약을 한동안 어긴 채(호출자 0) 서 있었고, 2026-08-26 에 5분 틱이
+  들어오며 점유자가 생겼다.
 - **매장 경계 인자가 없다.** 형제 포트(`ZoneScheduleRepository`)와 갈리는 자리이고,
   근거는 `FeedbackRepository` 와 같다: *"앱이 실어 보낸 `zone_id` 가 이 매장 것인지"* 를
   묻는 자리를 **창구**로 골랐다(`CreateFeedbackUsecase` 가 `ZoneRepository.find(store_id=…)`
@@ -63,11 +64,11 @@ class ZoneOperationModeRepository(Protocol):
         Args:
             now: 판정 시각. tz-aware 여야 한다 — 저장 컬럼이 `timestamptz` 라 naive 를
                 넘기면 서버 로컬시간 가정으로 해석돼 경계가 흔들린다.
-        NOTE **오늘 프로덕션 호출자가 0이다.** 이 답을 읽어 쏘는 것은 5분 틱이고 그 루프는
-        코드에서 빠져 있다(TG-222). 화면은 이 슬롯이 아니라 조회 갈래(`ZoneModeQueries`)로
-        읽는다 — 존마다 부르면 N+1 이라서다(그 포트 docstring). 축 3 이 서면 호출자가
-        생긴다 — 그때까지 남긴다.
-        세는 명령: `grep -rn "find_effective" app/ --include=*.py`
+        NOTE **부르는 것은 5분 틱 하나다**(`DispatchZoneScheduleUsecase`). 화면은 이 슬롯이
+        아니라 조회 갈래(`ZoneModeQueries`)로 읽는다 — 존마다 부르면 N+1 이라서다(그 포트
+        docstring). 틱은 그 N+1 을 감수한다: 창 안에 전환점이 **있던 존만** 여기까지 오므로
+        대개 한 틱에 0~1 회이고, 매장 단위로 미리 긁으면 아무것도 안 쏘는 틱에서도 매장 수만큼
+        조회가 나간다.
 
         Returns:
             앞선 마지막 살아 있는 지시. 없으면 `None`(그 존은 `AUTO` 다).
