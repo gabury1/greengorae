@@ -21,6 +21,7 @@ from app.core.application.auth import (
     ResolveDashboardSessionUsecase,
 )
 from app.core.application.control import (
+    DispatchZoneScheduleUsecase,
     GetControlStatusUsecase,
     ManualControlUsecase,
 )
@@ -146,6 +147,7 @@ __all__ = [
     "HubStatusUsecase",
     "JoinStoreUsecase",
     "LogoutUsecase",
+    "DispatchZoneScheduleUsecase",
     "ManualControlUsecase",
     "PairNodesWithAirconUsecase",
     "RefreshTokenUsecase",

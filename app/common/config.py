@@ -11,8 +11,6 @@
 - 임계·창 넷(`device_offline_threshold_seconds`·`hub_offline_threshold_seconds`·
   `dashboard_command_ack_ttl_seconds`·`store_pause_automation_window_minutes`)은 **조회 시
   표시에만** 쓰인다. 바꿔도 저장된 행은 그대로다.
-- 아무것도 게이팅하지 않는 값이 둘 있다(`rule_control_enabled`·`control_store_allowlist`).
-  회귀가드가 붙들고 있으니 지우기 전에 그 테스트를 본다.
 """
 
 from pydantic_settings import BaseSettings
@@ -48,13 +46,12 @@ class Settings(BaseSettings):
     # 환경변수로 뺀 것은 운영 조정을 가능하게 하려는 조치일 뿐, 숫자의 타당성 문제는
     # 그대로 미해결이다.
     store_pause_automation_window_minutes: int = 30
-    # --- qp/자동제어 킬스위치 잔재 (TG-222 qp 삭제 이후에도 회귀가드 목적 유지) ---
-    # 자동제어 자체가 삭제됐으므로 더 이상 아무것도 게이팅하지 않지만,
-    # compose.prod.yaml + test_production_auto_control_disabled.py가 "자동제어가
-    # 실수로 다시 켜지지 않는다"를 이 두 값으로 계속 고정 검증한다.
-    rule_control_enabled: bool = False
-    # 파일럿 제어 게이트 (TG-156)로 쓰이던 콤마구분 store id allowlist. 위와 동일한 이유로 유지.
-    control_store_allowlist: str = ""
+    # 존 시간표 발사 틱의 주기(초). 벽시계 경계 정렬의 눈금이자 **판정 창의 길이**라,
+    # 어댑터(언제 깨나)와 유즈케이스(어느 창을 보나)가 같은 값을 받아야 한다 — 갈리면
+    # 창 사이에 틈이나 겹침이 생겨 전환점을 놓치거나 두 번 쏜다.
+    # 5분인 근거는 전환점이 분 단위 벽시계 값이라는 것뿐이다(1분이면 조회가 5배, 10분이면
+    # 최대 지연이 10분). 값을 줄이면 그만큼 조회가 는다.
+    zone_schedule_tick_seconds: int = 300
     google_oauth_client_id: str = ""
     apple_client_id: str = ""
     apple_ios_client_id: str = ""
@@ -80,15 +77,6 @@ class Settings(BaseSettings):
     service_name: str = "tempio-server"  # TEMPIO_SERVICE_NAME
     # 추가 Loki 스트림 라벨. "k1=v1,k2=v2" 형식(저카디널리티 값만).
     loki_labels: str = ""  # TEMPIO_LOKI_LABELS
-
-    @property
-    def control_store_allowlist_ids(self) -> list[str]:
-        """control_store_allowlist(콤마구분 문자열)를 store id 리스트로 파싱.
-
-        빈값·공백만 있으면 [] → 게이트 미적용(전매장 제어).
-        """
-        # strip 후 truthy 필터 — "a,,b"·트레일링 콤마·공백토큰이 만드는 빈 id를 제거.
-        return [s.strip() for s in self.control_store_allowlist.split(",") if s.strip()]
 
     @property
     def is_production(self) -> bool:
