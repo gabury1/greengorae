@@ -373,6 +373,22 @@ def test_the_vocabulary_survives_the_round_trip(engine) -> None:
     assert (found.before_c, found.after_c) == (23, None)
 
 
+def test_an_owner_edit_is_stored_and_read_back_as_owner(engine) -> None:
+    """점주가 앱에서 고친 묶음이 `OWNER` 로 저장되고 그대로 되읽힌다.
+
+    `OPERATOR` 로 뭉개져 돌아오면 사장님 추적 목록에서 *"내가 고친 것"* 이 *"우리가 고친
+    것"* 으로 뜬다 — 저장 CHECK 가 이 값을 모르면 여기서 저장 자체가 터진다.
+    """
+    repo = _repo(engine)
+    group_id = uuid4()
+    repo.record(changes=[_change(group_id=group_id, cause=ScheduleChangeCause.OWNER)])
+
+    [found] = repo.find_by_group(store_id=STORE_ID, group_id=group_id)
+
+    assert found.cause is ScheduleChangeCause.OWNER
+    assert found.actor_member_id == MEMBER_ID
+
+
 def test_a_moved_switch_keeps_both_coordinates(engine) -> None:
     """좌표를 옮긴 이력이 **어디서 어디로** 를 왕복한다 — 한 벌이면 못 적는 사실이다."""
     repo = _repo(engine)

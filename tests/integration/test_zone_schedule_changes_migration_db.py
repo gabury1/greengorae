@@ -1,6 +1,7 @@
 """`zone_schedule_changes` 스키마 실 DB 통합 테스트 — 마이그레이션이 실제로 세운 것을 잰다.
 
-`20260821_0003` 이 만든 표의 **제약과 인덱스**를 재는 자리다. 단위 테스트는
+`20260821_0003` 이 만든 표의 **제약과 인덱스**를 재는 자리다(`cause` 어휘 CHECK 의 현재
+정의는 `20260914_0001` 이 세운다). 단위 테스트는
 `ZoneScheduleChangeRow` 의 `__table_args__` 선언만 볼 수 있어서 *"선언은 맞는데 DB 에는
 안 섰다"* 를 원리적으로 못 가른다 — 마이그레이션과 ORM 이 각자 리터럴을 들고 있는 구조
 (D25)라 둘이 갈리는 것이 바로 이 표의 실패 모드다. 로컬 Postgres 가 떠 있을 때만 실행 —
@@ -314,10 +315,11 @@ def test_cause_check_rejects_anything_outside_the_vocabulary(engine, cause: str)
             _insert(conn, cause=cause)
 
 
-@pytest.mark.parametrize("cause", ["FEEDBACK", "FEEDBACK_EXPAND", "OPERATOR", "MIGRATION"])
-def test_the_four_causes_are_accepted(engine, cause: str) -> None:
-    """넷이 통과한다. **`OPERATOR` 도 반드시 남는다** — 사장님 눈에는 우리가 고친 것과
-    자기가 누른 것이 구분되지 않으므로 둘이 한 목록에 떠야 한다."""
+@pytest.mark.parametrize("cause", ["FEEDBACK", "FEEDBACK_EXPAND", "OPERATOR", "MIGRATION", "OWNER"])
+def test_the_five_causes_are_accepted(engine, cause: str) -> None:
+    """다섯이 통과한다. **`OPERATOR` 도 반드시 남는다** — 사장님 눈에는 우리가 고친 것과
+    자기가 누른 것이 구분되지 않으므로 둘이 한 목록에 떠야 한다. 점주가 앱에서 고친 것은
+    `OWNER` 로 따로 남아야 그 둘이 갈린다."""
     with engine.begin() as conn:
         row_id = _insert(conn, cause=cause)
 
