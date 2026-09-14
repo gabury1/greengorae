@@ -30,7 +30,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from app.common.dependencies import get_dashboard_admin_session
+from app.common.dependencies import get_current_session, get_dashboard_admin_session
 from app.common.error import AppException, ZoneErrorCode
 from app.common.error.error_handler import register_error_handlers
 from app.core.adapters.inbound.api_v1_router import api_v1_router
@@ -41,7 +41,7 @@ from app.core.application.zone.schedule.save_zone_schedule_usecase import (
     ScheduleOpKind,
     ZoneScheduleOp,
 )
-from app.core.domain.models.auth.values.session import DashboardSession
+from app.core.domain.models.auth.values.session import DashboardSession, MobileSession
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.enums.schedule_change_kind import ScheduleChangeKind
 from app.core.domain.models.zone.schedule import ZoneSchedule
@@ -1059,3 +1059,55 @@ def test_라우터가_모르는_편집_종류를_422로_막는다(world, store_i
     response = client.patch(path, json={"ops": [{"op": "REPLACE_ALL", "iso_weekday": MON, "at": "07:00"}]})
 
     assert response.status_code == 422, response.text[:200]
+
+
+# ---------------------------------------------------------------------------
+# 모바일 조회 관통 — 매장 경계는 세션이 진다
+#
+# 모바일 경로에는 매장이 없다. 유즈케이스는 받은 `store_id` 의 출처를 모르므로, 라우터가
+# 세션 밖의 값을 넘기면 남의 매장 시간표가 열린다 — 그 경계는 이 경로에서만 보인다.
+# ---------------------------------------------------------------------------
+
+
+def _mobile_client(world, session: MobileSession):
+    app = FastAPI()
+    app.include_router(api_v1_router)
+    register_error_handlers(app)
+    app.state.container = SimpleNamespace(get_zone_schedule_usecase=world["get"])
+    app.dependency_overrides[get_current_session] = lambda: session
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def _owner_of(store_id: UUID) -> MobileSession:
+    return MobileSession(member_id=str(MEMBER_ID), store_id=str(store_id), store_role="owner")
+
+
+def test_모바일_라우터가_자기_매장_존_시간표를_낸다(world, store_id):
+    _save(world, store_id, [_create(MON, CLOSE), _create(MON, OPEN, 23)])
+    client = _mobile_client(world, _owner_of(store_id))
+
+    response = client.get(f"/api/v1/mobile/zones/{world['zone_id']}/schedule")
+
+    assert response.status_code == 200, response.text[:200]
+    data = response.json()["data"]
+    assert data["zone_id"] == str(world["zone_id"])
+    assert [(e["iso_weekday"], e["at"], e["setpoint_c"]) for e in data["entries"]] == [
+        (MON, "07:00:00", 23),
+        (MON, "20:00:00", None),
+    ]
+
+
+def test_모바일_라우터가_남의_매장_존_id_를_404로_낸다(world, store_id, fake_store_queries):
+    """남의 매장 존에 전환점이 있어도 안 보인다 — 빈 목록도 아니고 없는 존과 같은 404 다."""
+    other_store_id = uuid4()
+    fake_store_queries.stores.add(other_store_id)
+    other_zone = CreateZoneUsecase(
+        ZoneService(world["zone_repo"], fake_store_queries), clock=lambda: NOW
+    ).execute(admin=ADMIN, store_id=other_store_id, name="주방")
+    _save(world, other_store_id, [_create(MON, OPEN, 23)], zone_id=other_zone.id)
+    client = _mobile_client(world, _owner_of(store_id))
+
+    response = client.get(f"/api/v1/mobile/zones/{other_zone.id}/schedule")
+
+    assert response.status_code == 404, response.text[:200]
+    assert response.json()["code"] == "ZONE_NOT_FOUND"

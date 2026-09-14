@@ -1,6 +1,6 @@
-"""mobile_router 8개 엔드포인트의 wire 스냅샷.
+"""mobile_router 9개 엔드포인트의 wire 스냅샷.
 
-mobile은 8개 전부 `response_model=SuccessResponse[...]`가 선언돼 있지만, 라우터가
+mobile은 9개 전부 `response_model=SuccessResponse[...]`가 선언돼 있지만, 라우터가
 success()로 JSONResponse를 직접 돌려주므로 그 스키마는 런타임에 돌지 않는다.
 그래서 /home과 /recent-events처럼 유스케이스가 **dict를 그대로 흘려보내는** 엔드포인트는
 DTO(MobileHomeResponse 등)가 아니라 dict의 키 순서가 그대로 wire에 나간다.
@@ -23,6 +23,7 @@ from app.common.dependencies import (
     get_set_zone_operation_mode_usecase,
     get_update_mobile_business_hours_usecase,
     get_update_mobile_temperature_range_usecase,
+    get_zone_schedule_usecase,
 )
 from app.common.error import AppException, MobileErrorCode
 from app.core.application.feedback.create_feedback_usecase import FeedbackReceiptResult
@@ -38,7 +39,10 @@ from app.core.application.store.settings.update_store_temperature_range_usecase 
     TemperatureRangeUpdateResult,
 )
 from app.core.application.zone.schedule.expand_feedback_usecase import FeedbackExpandResult
-from app.core.application.zone.result.zone_schedule_result import ZoneScheduleEntryResult
+from app.core.application.zone.result.zone_schedule_result import (
+    ZoneScheduleEntryResult,
+    ZoneScheduleResult,
+)
 from app.core.application.zone.mode.set_zone_operation_mode_usecase import ZoneOperationModeResult
 from app.core.domain.models.control.values.temperature_range import TemperatureRange
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
@@ -287,6 +291,24 @@ def test_wire_mobile_set_zone_operation_mode(wire_app, client):
     )
 
     assert_wire("mobile_set_zone_operation_mode", response)
+
+
+def test_wire_mobile_get_zone_schedule(wire_app, client):
+    stub(
+        wire_app,
+        get_zone_schedule_usecase,
+        ZoneScheduleResult(
+            zone_id=ZONE_UUID,
+            entries=[
+                ZoneScheduleEntryResult(iso_weekday=1, at=time(7, 0), setpoint_c=23),
+                ZoneScheduleEntryResult(iso_weekday=1, at=time(20, 0), setpoint_c=None),
+            ],
+        ),
+    )
+
+    response = client.get(f"/api/v1/mobile/zones/{ZONE_ID}/schedule")
+
+    assert_wire("mobile_get_zone_schedule", response)
 
 
 GROUP_ID = "019700aa-0000-7000-8000-000000000051"

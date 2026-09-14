@@ -150,6 +150,7 @@ POST /api/v1/mobile/feedback
 GET  /api/v1/mobile/recent-events
 GET  /api/v1/mobile/settings
 PUT  /api/v1/mobile/settings/business-hours
+GET  /api/v1/mobile/zones/{zone_id}/schedule
 ```
 
 `dashboard_router.py`는 아래 endpoint가 구현되어 있으며, FastAPI에서 Supabase bearer token과 `members.is_platform_admin`을 검증한다. `POST /api/v1/dashboard/stores/{store_id}/commands`는 `dashboard_ac_control_requests`와 `device_commands`에 기록하고 MQTT `IR_SEND`를 발행한다. `GET /api/v1/dashboard/stores/{store_id}/savings-estimate`는 ACK 된 `device_commands`와 `control_decisions.reasoning.avoided_runtime_min` 기준으로 추정한다.
