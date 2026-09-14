@@ -1,6 +1,6 @@
-"""mobile_router 9개 엔드포인트의 wire 스냅샷.
+"""mobile_router 10개 엔드포인트의 wire 스냅샷.
 
-mobile은 9개 전부 `response_model=SuccessResponse[...]`가 선언돼 있지만, 라우터가
+mobile은 10개 전부 `response_model=SuccessResponse[...]`가 선언돼 있지만, 라우터가
 success()로 JSONResponse를 직접 돌려주므로 그 스키마는 런타임에 돌지 않는다.
 그래서 /home과 /recent-events처럼 유스케이스가 **dict를 그대로 흘려보내는** 엔드포인트는
 DTO(MobileHomeResponse 등)가 아니라 dict의 키 순서가 그대로 wire에 나간다.
@@ -20,6 +20,7 @@ from app.common.dependencies import (
     get_mobile_home_usecase,
     get_recent_events_usecase,
     get_mobile_settings_usecase,
+    get_save_zone_schedule_usecase,
     get_set_zone_operation_mode_usecase,
     get_update_mobile_business_hours_usecase,
     get_update_mobile_temperature_range_usecase,
@@ -309,6 +310,34 @@ def test_wire_mobile_get_zone_schedule(wire_app, client):
     response = client.get(f"/api/v1/mobile/zones/{ZONE_ID}/schedule")
 
     assert_wire("mobile_get_zone_schedule", response)
+
+
+def test_wire_mobile_save_zone_schedule(wire_app, client):
+    """편집 셋(세우기·옮기기·지우기)이 한 요청으로 간다 — 그래도 응답은 시간표 전량이다."""
+    stub(
+        wire_app,
+        get_save_zone_schedule_usecase,
+        ZoneScheduleResult(
+            zone_id=ZONE_UUID,
+            entries=[
+                ZoneScheduleEntryResult(iso_weekday=1, at=time(7, 0), setpoint_c=23),
+                ZoneScheduleEntryResult(iso_weekday=1, at=time(15, 50), setpoint_c=24),
+            ],
+        ),
+    )
+
+    response = client.patch(
+        f"/api/v1/mobile/zones/{ZONE_ID}/schedule",
+        json={
+            "ops": [
+                {"op": "CREATE", "iso_weekday": 1, "at": "07:00", "setpoint_c": 23},
+                {"op": "UPDATE", "iso_weekday": 1, "at": "16:00", "to_at": "15:50", "setpoint_c": 24},
+                {"op": "DELETE", "iso_weekday": 1, "at": "20:00"},
+            ]
+        },
+    )
+
+    assert_wire("mobile_save_zone_schedule", response)
 
 
 GROUP_ID = "019700aa-0000-7000-8000-000000000051"

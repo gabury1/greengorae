@@ -12,8 +12,8 @@ NOTE **어휘를 고르는 필드 둘만 도메인 enum 을 필드 타입으로 
 적었다(2026-08-03).
 """
 
-from datetime import date
-from typing import Optional
+from datetime import date, time
+from typing import Literal, Optional
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
@@ -80,6 +80,65 @@ class ExpandFeedbackRequest(BaseModel):
     # *"그 존의 마지막 묶음"* 으로 서버가 찾지 않고 받는 이유는, 물어보는 사이에 다른
     # 변경이 저장되면 사장님이 승인한 적 없는 변경이 번지기 때문이다.
     group_id: UUID
+
+
+# --- 존 시간표 편집 ---
+#
+# 모양은 대시보드 창구와 같고 타입은 따로다 — 채널 DTO 끼리 import 하면 한 채널의 계약을
+# 고치는 날 다른 채널의 wire 가 함께 움직인다. 이름도 대시보드 쪽(`SaveZoneScheduleRequest`)과
+# 겹치지 않게 둔다. 같은 이름에 설명 한 줄이라도 갈리면 OpenAPI 스키마 이름이 모듈 경로로
+# 바뀌어 대시보드 명세까지 흔든다.
+#
+# **모양만 본다.** 요일 1~7 · 설정 온도 안전 범위는 `ZoneSchedule` 엔티티가 지고, 편집 종류와
+# 칸이 맞는지는 라우터가 유즈케이스 입력으로 세울 때 본다(`build_zone_schedule_ops`).
+
+# 한 번에 받을 편집 수의 상한 — 무제한 배열로 인한 페이로드 폭주만 막는 값이다(업무 규칙이
+# 아니다). 요일 7 × 하루 144(시각 스텝 10분)가 이론상 최대다.
+_ZONE_SCHEDULE_MAX_OPS = 1008
+
+
+class MobileZoneScheduleOpRequest(BaseModel):
+    """편집 하나 — *"이 좌표를 세워라 · 고쳐라 · 지워라"*.
+
+    `setpoint_c` 를 **생략하면 끄기**다(`null` 도 같다). 그래서 `UPDATE` 는 *"안 바꿈"* 을
+    표현하지 못하고, 바꾼 뒤의 상태를 통째로 싣는다.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["CREATE", "UPDATE", "DELETE"] = Field(
+        description="편집 종류. 시각을 옮기는 편집도 UPDATE 다(지우고 다시 세우지 않는다)."
+    )
+    iso_weekday: int = Field(description="1=월 … 7=일. 편집이 가리키는 지금 좌표의 요일.")
+    at: time = Field(description="편집이 가리키는 지금 좌표의 시각(HH:MM 또는 HH:MM:SS).")
+    to_iso_weekday: Optional[int] = Field(default=None, description="UPDATE 가 옮길 요일. 생략하면 제자리.")
+    to_at: Optional[time] = Field(default=None, description="UPDATE 가 옮길 시각. 생략하면 제자리.")
+    setpoint_c: Optional[int] = Field(
+        default=None,
+        description="CREATE·UPDATE 가 저장할 설정 온도(℃). 생략하거나 null 이면 그 시각부터 끈다.",
+    )
+
+
+class SaveMobileZoneScheduleRequest(BaseModel):
+    """점주가 앱에서 존 시간표를 고치는 요청 — **편집 목록**이다.
+
+    보낸 편집만 적용되고 안 보낸 좌표는 그대로 남는다. **순서가 뜻을 가진다** — 좌표를 서로
+    넘겨주는 편집은 보낸 차례대로 적용돼야 성립하고, 서버는 재배열하지 않는다.
+
+    좌표의 존 축이 없다 — 경로(`/zones/{zone_id}/schedule`)가 정하고 본문이 그것을 말할
+    자리가 없다(`SetOperationModeRequest` 와 같은 자리).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    ops: list[MobileZoneScheduleOpRequest] = Field(
+        default_factory=list,
+        max_length=_ZONE_SCHEDULE_MAX_OPS,
+        description=(
+            f"적용할 편집들, 보낸 순서대로. 최대 {_ZONE_SCHEDULE_MAX_OPS}개다. "
+            "생략하거나 빈 목록이면 아무것도 하지 않는다."
+        ),
+    )
 
 
 class TemperatureRangeRequest(BaseModel):

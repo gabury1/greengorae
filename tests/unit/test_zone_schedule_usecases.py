@@ -1062,7 +1062,7 @@ def test_라우터가_모르는_편집_종류를_422로_막는다(world, store_i
 
 
 # ---------------------------------------------------------------------------
-# 모바일 조회 관통 — 매장 경계는 세션이 진다
+# 모바일 조회·편집 관통 — 매장 경계와 행위자는 세션이 진다
 #
 # 모바일 경로에는 매장이 없다. 유즈케이스는 받은 `store_id` 의 출처를 모르므로, 라우터가
 # 세션 밖의 값을 넘기면 남의 매장 시간표가 열린다 — 그 경계는 이 경로에서만 보인다.
@@ -1073,7 +1073,10 @@ def _mobile_client(world, session: MobileSession):
     app = FastAPI()
     app.include_router(api_v1_router)
     register_error_handlers(app)
-    app.state.container = SimpleNamespace(get_zone_schedule_usecase=world["get"])
+    app.state.container = SimpleNamespace(
+        get_zone_schedule_usecase=world["get"],
+        save_zone_schedule_usecase=world["save"],
+    )
     app.dependency_overrides[get_current_session] = lambda: session
     return TestClient(app, raise_server_exceptions=False)
 
@@ -1111,3 +1114,71 @@ def test_모바일_라우터가_남의_매장_존_id_를_404로_낸다(world, st
 
     assert response.status_code == 404, response.text[:200]
     assert response.json()["code"] == "ZONE_NOT_FOUND"
+
+
+def test_모바일_라우터가_자기_매장_존_시간표를_고치고_점주_편집으로_남긴다(world, store_id):
+    client = _mobile_client(world, _owner_of(store_id))
+
+    response = client.patch(
+        f"/api/v1/mobile/zones/{world['zone_id']}/schedule",
+        json={
+            "ops": [
+                {"op": "CREATE", "iso_weekday": MON, "at": "07:00", "setpoint_c": 23},
+                {"op": "CREATE", "iso_weekday": MON, "at": "20:00"},
+            ]
+        },
+    )
+
+    assert response.status_code == 200, response.text[:200]
+    assert [(e["iso_weekday"], e["at"], e["setpoint_c"]) for e in response.json()["data"]["entries"]] == [
+        (MON, "07:00:00", 23),
+        (MON, "20:00:00", None),
+    ]
+    assert [(row.iso_weekday, row.at, row.setpoint_c) for row in _stored(world)] == [
+        (MON, OPEN, 23),
+        (MON, CLOSE, None),
+    ]
+    # 사장님이 앱에서 직접 고친 것이다 — 운영자 편집과 이력에서 갈려야 한다.
+    assert {(c.cause, c.actor_member_id, c.store_id) for c in _changes(world)} == {
+        (ScheduleChangeCause.OWNER, MEMBER_ID, store_id)
+    }
+
+
+def test_모바일_라우터가_남의_매장_존_편집을_404로_막고_아무것도_안_남긴다(
+    world, store_id, fake_store_queries
+):
+    other_store_id = uuid4()
+    fake_store_queries.stores.add(other_store_id)
+    other_zone = CreateZoneUsecase(
+        ZoneService(world["zone_repo"], fake_store_queries), clock=lambda: NOW
+    ).execute(admin=ADMIN, store_id=other_store_id, name="주방")
+    client = _mobile_client(world, _owner_of(store_id))
+
+    response = client.patch(
+        f"/api/v1/mobile/zones/{other_zone.id}/schedule",
+        json={"ops": [{"op": "CREATE", "iso_weekday": MON, "at": "07:00", "setpoint_c": 23}]},
+    )
+
+    assert response.status_code == 404, response.text[:200]
+    assert response.json()["code"] == "ZONE_NOT_FOUND"
+    assert world["schedule_repo"].schedules.get(other_zone.id, []) == []
+    assert _changes(world) == []
+
+
+def test_모바일_라우터가_모양_규칙_위반을_400으로_막고_아무것도_안_남긴다(world, store_id):
+    client = _mobile_client(world, _owner_of(store_id))
+
+    response = client.patch(
+        f"/api/v1/mobile/zones/{world['zone_id']}/schedule",
+        json={
+            "ops": [
+                {"op": "CREATE", "iso_weekday": MON, "at": "07:00", "setpoint_c": 23},
+                {"op": "DELETE", "iso_weekday": MON, "at": "20:00", "setpoint_c": 22},
+            ]
+        },
+    )
+
+    assert response.status_code == 400, response.text[:200]
+    assert response.json()["code"] == "ZONE_SCHEDULE_OP_SHAPE_INVALID"
+    assert _stored(world) == []
+    assert _changes(world) == []
