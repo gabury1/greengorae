@@ -209,7 +209,7 @@ class SaveZoneScheduleUsecase:
         emit_zone_audit(
             event="zone_schedule_saved",
             message="존 시간표 저장",
-            admin=admin,
+            actor_member_id=UUID(admin.member_id),
             store_id=store_id,
             zone_id=zone_id,
             entry_count=len(saved),

@@ -75,7 +75,7 @@ class CreateZoneUsecase:
         emit_zone_audit(
             event="zone_created",
             message="존 생성",
-            admin=admin,
+            actor_member_id=UUID(admin.member_id),
             store_id=zone.store_id,
             zone_id=zone.id,
             name=zone.name,

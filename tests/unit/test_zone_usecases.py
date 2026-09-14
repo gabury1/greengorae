@@ -35,6 +35,7 @@ from app.core.application.zone.zone.detach_aircon_from_zone_usecase import Detac
 from app.core.application.zone.zone.get_zone_detail_usecase import GetZoneDetailUsecase
 from app.core.application.zone.zone.list_zones_usecase import ListZonesUsecase
 from app.core.application.zone.zone.update_zone_usecase import UpdateZoneUsecase
+from app.core.application.zone.zone_audit import emit_zone_audit
 from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.device.aircon import Aircon
 from app.core.domain.models.zone.enums.operation_mode import OperationMode
@@ -47,7 +48,11 @@ from app.core.ports.queries.zone_mode_queries import ZoneModeQueries
 from app.core.ports.queries.zone_queries import ZoneQueries
 from tests.conftest import FakeDeviceRepository, FakeZoneRepository, FakeStoreQueries, make_aircon
 
-ADMIN = DashboardSession(member_id="admin-1", email="a@example.com", is_platform_admin=True)
+# `member_id` 는 회원 UUID 의 문자열 표기다 — 감사의 행위자가 그것을 UUID 로 되돌려 받으므로
+# 아무 문자열이나 쓰면 실물이 안 세우는 세상을 재게 된다.
+ADMIN = DashboardSession(
+    member_id="019700aa-0000-7000-8000-0000000000a1", email="a@example.com", is_platform_admin=True
+)
 # 판정은 포트를 안 드는 도메인 서비스다 — 창구도 대역도 같은 인스턴스를 쓴다.
 ZONE_MODE_SERVICE = ZoneModeService()
 
@@ -198,6 +203,35 @@ def _detach(world, store_id, zone_id, aircon_id):
 def _zone_of(world, aircon_id):
     """지금 저장된 소속 존 — 배정이 실제로 남았는지를 재는 자리다."""
     return world["aircons"][aircon_id].zone_id
+
+
+# ---------------------------------------------------------------------------
+# 감사 헬퍼
+# ---------------------------------------------------------------------------
+
+
+def test_감사_헬퍼가_받은_행위자를_member_id_로_남긴다(caplog):
+    actor = uuid4()
+    store_id, zone_id = uuid4(), uuid4()
+
+    with caplog.at_level("INFO"):
+        emit_zone_audit(
+            event="zone_created",
+            message="존 생성",
+            actor_member_id=actor,
+            store_id=store_id,
+            zone_id=zone_id,
+            name="라운지",
+        )
+
+    records = audit_records(caplog, "zone_created")
+    assert len(records) == 1
+    assert records[0]._obs["payload"] == {
+        "member_id": str(actor),
+        "store_id": str(store_id),
+        "zone_id": str(zone_id),
+        "name": "라운지",
+    }
 
 
 # ---------------------------------------------------------------------------

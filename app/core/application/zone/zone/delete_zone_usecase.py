@@ -60,7 +60,7 @@ class DeleteZoneUsecase:
         emit_zone_audit(
             event="zone_deleted",
             message="존 삭제",
-            admin=admin,
+            actor_member_id=UUID(admin.member_id),
             store_id=store_id,
             zone_id=zone_id,
         )

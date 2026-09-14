@@ -37,7 +37,9 @@ from app.core.domain.services.zone.zone_service import ZoneService
 from app.core.ports.repositories.zone_operation_mode_repository import ZoneOperationModeRepository
 from tests.conftest import FakeStoreQueries, FakeZoneRepository
 
-ADMIN = DashboardSession(member_id="admin-1", email="a@example.com", is_platform_admin=True)
+ADMIN = DashboardSession(
+    member_id="019700aa-0000-7000-8000-0000000000a1", email="a@example.com", is_platform_admin=True
+)
 NOW = datetime(2026, 8, 21, 9, 0, 0, tzinfo=timezone.utc)
 UNTIL = NOW + timedelta(hours=8)
 
