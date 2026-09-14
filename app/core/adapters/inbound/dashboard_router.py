@@ -192,6 +192,7 @@ from app.core.application.ops.list_work_orders_usecase import WorkOrderSummaryRe
 from app.core.domain.models.device.enums.device_type import DeviceType
 from app.core.domain.models.device.values.node_pairing import NodePairing
 from app.core.domain.models.ops.enums.work_order_status import WorkOrderStatus
+from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.ports.external.dashboard_auth import DashboardSession
 
 dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
@@ -756,7 +757,15 @@ def save_zone_schedule(
             ZoneErrorCode.ZONE_SCHEDULE_OP_SHAPE_INVALID, detail=_op_shape_detail(error)
         ) from error
 
-    return success(usecase.execute(admin=admin, store_id=store_id, zone_id=zone_id, ops=ops))
+    return success(
+        usecase.execute(
+            actor_member_id=UUID(admin.member_id),
+            cause=ScheduleChangeCause.OPERATOR,
+            store_id=store_id,
+            zone_id=zone_id,
+            ops=ops,
+        )
+    )
 
 
 # 추적 창구는 **존 아래가 아니라 매장 아래**다(`…/stores/{store_id}/schedule-changes`).

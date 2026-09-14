@@ -306,9 +306,10 @@ def _delete(iso_weekday: int, at: time) -> ZoneScheduleOp:
     return ZoneScheduleOp(op=ScheduleOpKind.DELETE, iso_weekday=iso_weekday, at=at)
 
 
-def _save(world, store_id, ops, *, zone_id=None):
+def _save(world, store_id, ops, *, zone_id=None, cause=ScheduleChangeCause.OPERATOR):
     return world["save"].execute(
-        admin=ADMIN,
+        actor_member_id=MEMBER_ID,
+        cause=cause,
         store_id=store_id,
         zone_id=world["zone_id"] if zone_id is None else zone_id,
         ops=ops,
@@ -609,6 +610,15 @@ def test_저장이_행위자와_편집_수를_감사로_남긴다(world, store_i
     assert payload["saved_at"] == NOW.isoformat()
 
 
+def test_감사가_받은_까닭을_싣는다(world, store_id, caplog):
+    """두 채널이 같은 사건 이름으로 남으므로 로그에서 채널을 가르는 것은 `cause` 다."""
+    with caplog.at_level("INFO"):
+        _save(world, store_id, [_create(MON, OPEN, 23)], cause=ScheduleChangeCause.FEEDBACK)
+
+    payload = audit_records(caplog, "zone_schedule_saved")[0]._obs["payload"]
+    assert payload["cause"] == "FEEDBACK"
+
+
 def test_지우는_편집이면_편집_수와_전환점_수가_갈린다(world, store_id, caplog):
     _save(world, store_id, [_create(MON, OPEN, 23), _create(MON, CLOSE, 24)])
 
@@ -654,6 +664,24 @@ def test_CREATE_편집이_OPERATOR_이력을_남긴다(world, store_id):
     assert {c.zone_id for c in recorded} == {world["zone_id"]}
     # 감사와 같은 순간이어야 둘이 한 저장을 가리킨다.
     assert {c.created_at for c in recorded} == {NOW}
+
+
+def test_받은_까닭이_그대로_이력에_남는다(world, store_id):
+    """`cause` 는 부르는 쪽이 정한다 — 유즈케이스가 한 값으로 덮으면 채널이 안 갈린다."""
+    _save(world, store_id, [_create(MON, OPEN, 23)])
+    before_count = len(_changes(world))
+
+    _save(
+        world,
+        store_id,
+        [_update(MON, OPEN, setpoint_c=24), _create(SAT, OPEN, 25)],
+        cause=ScheduleChangeCause.FEEDBACK,
+    )
+
+    assert [c.cause for c in _changes(world)[before_count:]] == [
+        ScheduleChangeCause.FEEDBACK,
+        ScheduleChangeCause.FEEDBACK,
+    ]
 
 
 def test_값만_바꾼_UPDATE_는_UPDATED_로_남는다(world, store_id):
@@ -755,9 +783,10 @@ def test_지우는_편집의_이력은_락_안에서_지워진_값을_싣는다(
         clock=lambda: NOW,
     )
     zone_id = world["zone_id"]
-    save.execute(admin=ADMIN, store_id=store_id, zone_id=zone_id, ops=[_create(MON, CLOSE, 23)])
+    operator = {"actor_member_id": MEMBER_ID, "cause": ScheduleChangeCause.OPERATOR}
+    save.execute(**operator, store_id=store_id, zone_id=zone_id, ops=[_create(MON, CLOSE, 23)])
 
-    save.execute(admin=ADMIN, store_id=store_id, zone_id=zone_id, ops=[_delete(MON, CLOSE)])
+    save.execute(**operator, store_id=store_id, zone_id=zone_id, ops=[_delete(MON, CLOSE)])
 
     removal = [change for change in changes.changes if change.kind is ScheduleChangeKind.DELETED]
     assert [change.before_c for change in removal] == [27], "락 앞에서 읽은 옛 값이 이력에 실렸다"
@@ -883,6 +912,10 @@ def test_라우터가_편집을_유즈케이스까지_넘긴다(world, store_id)
         },
     )
     assert saved.status_code == 200, saved.text[:200]
+    # 대시보드 창구는 운영자 편집이다 — 세션의 회원이 행위자로 남는다.
+    assert {(c.cause, c.actor_member_id) for c in _changes(world)} == {
+        (ScheduleChangeCause.OPERATOR, MEMBER_ID)
+    }
 
     read = client.get(path)
     assert read.status_code == 200, read.text[:200]

@@ -40,7 +40,7 @@ def emit_zone_audit(
             `member_id` 로 싣는다.
         store_id, zone_id: 대상. 여섯이 공유하는 공통 키라 여기서 모양을 고정한다.
         detail: 사건마다 다른 것 — 생성이면 `name`, 수정이면 `changed`, 배정·해제면
-            `aircon_id`, 시간표 저장이면 `entry_count`·`op_count`·`saved_at`. 배정을 한 대씩
+            `aircon_id`, 시간표 저장이면 `entry_count`·`op_count`·`cause`·`saved_at`. 배정을 한 대씩
             다루므로 목록이 아니라 단건이다.
     """
     logger.info(

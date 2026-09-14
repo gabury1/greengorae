@@ -33,7 +33,7 @@ from app.core.application.zone.schedule.save_zone_schedule_usecase import (
     ScheduleOpKind,
     ZoneScheduleOp,
 )
-from app.core.domain.models.auth.values.session import DashboardSession, MobileSession
+from app.core.domain.models.auth.values.session import MobileSession
 from app.core.domain.models.feedback.comfort_feedback import ComfortFeedback
 from app.core.domain.models.feedback.enums import FeedbackType
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
@@ -61,8 +61,6 @@ MON, TUE, WED = 1, 2, 3
 OPEN, CLOSE = time(7, 0), time(20, 0)
 
 SESSION = MobileSession(member_id=str(MEMBER_ID), store_id=str(STORE_ID), store_role="owner")
-# 편집 창구는 대시보드 세션을 받는다 — `member_id` 는 회원 UUID 의 문자열 표기다.
-ADMIN = DashboardSession(member_id=str(MEMBER_ID), email="admin@example.com", is_platform_admin=True)
 
 
 class FakeFeedbackLookup:
@@ -744,7 +742,13 @@ def test_확장_감사_로그가_남는다(world, caplog):
 
 
 def _operator_save(world, ops: list[ZoneScheduleOp]):
-    return world["save"].execute(admin=ADMIN, store_id=STORE_ID, zone_id=ZONE_ID, ops=ops)
+    return world["save"].execute(
+        actor_member_id=MEMBER_ID,
+        cause=ScheduleChangeCause.OPERATOR,
+        store_id=STORE_ID,
+        zone_id=ZONE_ID,
+        ops=ops,
+    )
 
 
 def _set_mon_open(setpoint_c: int) -> list[ZoneScheduleOp]:

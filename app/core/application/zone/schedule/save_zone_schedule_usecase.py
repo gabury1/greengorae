@@ -1,4 +1,4 @@
-"""application · Usecase — 운영자가 한 존의 시간표를 **편집 목록으로** 고친다.
+"""application · Usecase — 한 존의 시간표를 **편집 목록으로** 고친다.
 
 편집 화면이 저장 버튼 한 번에 여러 칸을 고치므로, 한 요청이 편집 여럿을 싣고 그 전부가 한
 묶음(`group_id`)이자 한 트랜잭션이다. 편집 하나는 전환점 하나를 세우거나·고치거나·지운다.
@@ -17,8 +17,9 @@
 옮기고 편집 순서를 지키는 것**이다.
 
 **바뀐 것만 이력으로 남는다.** 편집 하나가 이력 한 줄이므로 안 건드린 칸은 애초에 이력에
-안 온다 — 무엇이 바뀌었는지를 대조로 알아낼 일이 없다. 운영자가 고친 것도 `cause=OPERATOR` 로 표에 저장돼야 사장님 눈에 *"우리가 고친 것"* 과 *"자기가 누른 것"*
-이 갈린다(`ScheduleChangeCause` docstring).
+안 온다 — 무엇이 바뀌었는지를 대조로 알아낼 일이 없다. 이력의 `cause` 는 부르는 채널이
+정해 넘긴다 — 누가 고쳤는지가 표에 저장돼야 사장님 눈에 *"우리가 고친 것"* 과 *"자기가 누른
+것"* 이 갈린다(`ScheduleChangeCause` docstring).
 
 - 밟는 순서: 존 실재 확인 → 편집마다 적용 → 감사 → 봉투.
 - **쓰기는 한 경계 안이다** — 편집 하나하나는 도메인 서비스가 시간표와 이력을 묶어 저장하고
@@ -41,7 +42,6 @@ from app.common.clock import utc_now
 from app.common.error import AppException, ZoneErrorCode
 from app.core.application.zone.result.zone_schedule_result import ZoneScheduleResult
 from app.core.application.zone.zone_audit import emit_zone_audit
-from app.core.domain.models.auth.values.session import DashboardSession
 from app.core.domain.models.zone.enums.schedule_change_cause import ScheduleChangeCause
 from app.core.domain.models.zone.schedule import ZoneSchedule
 from app.core.domain.services.zone.zone_schedule_write_service import (
@@ -151,7 +151,8 @@ class SaveZoneScheduleUsecase:
     def execute(
         self,
         *,
-        admin: DashboardSession,
+        actor_member_id: UUID,
+        cause: ScheduleChangeCause,
         store_id: UUID,
         zone_id: UUID,
         ops: list[ZoneScheduleOp],
@@ -172,7 +173,8 @@ class SaveZoneScheduleUsecase:
            구간이라, 한 점을 지우면 앞 구간이 늘어난다).
 
         Args:
-            admin: 저장하는 관리자. `member_id` 가 감사와 이력의 행위자로 실린다.
+            actor_member_id: 저장하는 회원. 감사와 이력의 행위자로 실린다.
+            cause: 이력에 남길 까닭. 감사에도 실어 로그에서 채널이 갈리게 한다.
             store_id, zone_id: 대상. 좌표의 존 축은 이 인자가 정한다.
             ops: 적용할 편집들, **화면이 보낸 순서 그대로**. 빈 목록이면 아무것도 안 한다.
 
@@ -200,7 +202,8 @@ class SaveZoneScheduleUsecase:
                     store_id=store_id,
                     zone_id=zone_id,
                     group_id=group_id,
-                    actor_member_id=UUID(admin.member_id),
+                    cause=cause,
+                    actor_member_id=actor_member_id,
                     now=now,
                 )
             saved = self.zone_schedule_repository.find_all(store_id=store_id, zone_id=zone_id)
@@ -209,11 +212,12 @@ class SaveZoneScheduleUsecase:
         emit_zone_audit(
             event="zone_schedule_saved",
             message="존 시간표 저장",
-            actor_member_id=UUID(admin.member_id),
+            actor_member_id=actor_member_id,
             store_id=store_id,
             zone_id=zone_id,
             entry_count=len(saved),
             op_count=len(ops),
+            cause=str(cause),
             # 로그 레코드 시각이 아니라 **앱 시계로 못박은 저장 시각**을 싣는다 — 바로
             # 위에서 남긴 이력 행들이 같은 `now` 를 들고 갔다. 표에 저장되는 `created_at` 은
             # 결국 DB 가 정하지만(`record` 가 앱 시각을 안 싣는다), 이 한 번의 저장 안에서
@@ -231,6 +235,7 @@ class SaveZoneScheduleUsecase:
         store_id: UUID,
         zone_id: UUID,
         group_id: UUID,
+        cause: ScheduleChangeCause,
         actor_member_id: UUID,
         now: datetime,
     ) -> None:
@@ -244,7 +249,7 @@ class SaveZoneScheduleUsecase:
             "store_id": store_id,
             "zone_id": zone_id,
             "group_id": group_id,
-            "cause": ScheduleChangeCause.OPERATOR,
+            "cause": cause,
             "actor_member_id": actor_member_id,
             "now": now,
         }
