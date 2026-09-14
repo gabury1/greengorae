@@ -104,7 +104,7 @@ class PostgresZoneScheduleRepository(ZoneScheduleRepository):
     부르는 호출자(`GetZoneScheduleUsecase` · `SaveZoneScheduleUsecase` ·
     `CreateFeedbackUsecase` · `ExpandFeedbackUsecase`)의 동작은 한 톨도 안 바뀐다.
 
-    예외의 근거는 **경계 안에서 방금 쓴 것을 되읽는 호출자**다. 운영자 편집
+    예외의 근거는 **경계 안에서 방금 쓴 것을 되읽는 호출자**다. 시간표 편집
     (`SaveZoneScheduleUsecase`)은 편집을 전부 적용한 뒤 같은 경계 안에서 그 존의 전량을 읽어
     응답에 싣는다 — 자기 세션을 열면 아직 커밋되지 않은 자기 편집을 못 봐서 응답이 저장 전
     시간표를 말한다.

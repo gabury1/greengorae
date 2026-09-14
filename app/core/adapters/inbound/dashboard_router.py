@@ -682,8 +682,8 @@ def detach_zone_aircon(
 # 시간표는 **존 자원 아래 한 자리**다(`…/zones/{zone_id}/schedule`). 전용 라우터 파일을
 # 만들지 않는다 — 이 레포는 라우터를 client-surface(dashboard/mobile/device) 단위로만
 # 가른다. 저장이 `PATCH` 인 것은 본문이 **편집 목록**이라서다(D6 정정): 보낸 편집만 저장되고 안
-# 보낸 좌표는 그대로 남는다. **시간표 편집은 운영자만 한다** — 사장님이 값을 바꾸는 길은
-# 춥다·더워요 쪽이다.
+# 보낸 좌표는 그대로 남는다. 같은 시간표를 여기서는 운영자가, 모바일에서는 사장님이 같은
+# `SaveZoneScheduleUsecase` 로 고치고, 이력의 까닭(`OPERATOR`·`OWNER`)으로 갈린다.
 
 
 @dashboard_router.get("/stores/{store_id}/zones/{zone_id}/schedule")

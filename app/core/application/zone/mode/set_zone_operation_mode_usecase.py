@@ -176,9 +176,8 @@ class SetZoneOperationModeUsecase:
             # 보낼 지시가 있는데 아무것도 안 저장됐다 = 1과 여기 사이에 존이 사라졌다.
             raise AppException(ZoneErrorCode.ZONE_NOT_FOUND)
 
-        # 5 감사. 저장한 뒤다. 존 쓰기 헬퍼(`emit_zone_audit`)를 안 쓰는 것은 그 헬퍼가
-        #   관리자 세션을 받기 때문이다 — 이 창구의 행위자는 사장님이고, 모바일 갈래는
-        #   `CreateFeedbackUsecase` 처럼 제 자리에서 남긴다.
+        # 5 감사. 저장한 뒤다. 페이로드는 존 쓰기 헬퍼(`emit_zone_audit`)와 같은 모양이지만
+        #   그 헬퍼를 부르지 않고 제 자리에서 남긴다(`ExpandFeedbackUsecase` 도 같다).
         logger.info(
             "존 운영 모드 전환",
             extra={

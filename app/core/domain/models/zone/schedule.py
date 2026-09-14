@@ -22,8 +22,8 @@
 - 불변식 셋을 필드가 진다: `iso_weekday` 가 1~7 일 것 · `at` 이 `datetime.time` 일 것 ·
   `setpoint_c` 가 `None` 이거나 안전 범위 안일 것.
 - **범위 상수를 이 파일이 소유한다** — 판정과 같은 자리에 있어야 둘이 안 갈린다
-  (`TemperatureRange` 가 같은 이유로 같은 모양이다). 값을 넣는 채널이 셋이라(운영자 창구 ·
-  이관 · 피드백) 상한을 DTO 에 두면 규칙이 채널 수만큼 갈린다.
+  (`TemperatureRange` 가 같은 이유로 같은 모양이다). 값을 넣는 채널이 넷이라(운영자 창구 ·
+  점주 창구 · 이관 · 피드백) 상한을 DTO 에 두면 규칙이 채널 수만큼 갈린다.
 """
 
 from __future__ import annotations

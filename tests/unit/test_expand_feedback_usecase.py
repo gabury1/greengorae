@@ -11,7 +11,7 @@
 
 **여기서 안 재는 것**: 쓰기 한 편집의 원자성(`ZoneScheduleWriteService` 자기 테스트),
 발행 SQL·락 순서(`test_zone_schedule_change_repository_contract.py`), 응답 바이트
-(`tests/wire/`), 운영자 편집 창구 자체(`test_zone_schedule_usecases.py`).
+(`tests/wire/`), 시간표 편집 창구 자체(`test_zone_schedule_usecases.py`).
 
 NOTE 이력 대역(`FakeZoneScheduleChangeRepository`)은 `tests/conftest.py` 에 있다 —
     시간표 저장 창구도 이력을 남기면서 소비자가 둘이 됐다. 나머지 대역은 오늘 쓰는
@@ -736,7 +736,7 @@ def test_확장_감사_로그가_남는다(world, caplog):
 # 운영자 저장 ↔ 확장
 #
 # 확장은 *"마지막 묶음만 문다"* 를 지고 `find_latest_group` 으로 잰다. 편집 창구가 이력을
-# 안 남기면 확장이 **그 저장을 못 본다** — 마지막 묶음이 여전히 피드백 것이라, 사장님이
+# 안 남기면 확장이 **그 저장을 못 본다** — 마지막 묶음이 여전히 피드백 것이라, 편집 창구가
 # 방금 저장한 값 위에 그 묶음의 `before_c` 가 형제 구간까지 번진다.
 # ---------------------------------------------------------------------------
 
@@ -757,7 +757,7 @@ def _set_mon_open(setpoint_c: int) -> list[ZoneScheduleOp]:
 
 
 def test_운영자_저장_뒤에는_옛_묶음을_확장할_수_없다(world):
-    """① 피드백이 조정하고 ② 사장님이 편집 창구로 저장한 뒤 ① 을 확장하려는 자리다.
+    """① 피드백이 조정하고 ② 운영자가 편집 창구로 저장한 뒤 ① 을 확장하려는 자리다.
 
     ② 가 이력을 남기면 ① 의 묶음은 더 이상 마지막이 아니라 409 로 접힌다. 안 남기면
     확장이 ① 의 `before_c` 를 형제 구간에 번지게 하고, 그동안 ② 가 저장한 값은 사장님이
@@ -770,5 +770,5 @@ def test_운영자_저장_뒤에는_옛_묶음을_확장할_수_없다(world):
 
     assert error.value.error_code is ZoneErrorCode.ZONE_SCHEDULE_EXPAND_UNAVAILABLE
     stored = _stored(world)
-    assert stored[(MON, OPEN)] == 25, "확장이 사장님이 저장한 값을 지웠다"
+    assert stored[(MON, OPEN)] == 25, "확장이 편집 창구가 저장한 값을 지웠다"
     assert (stored[(TUE, OPEN)], stored[(WED, OPEN)]) == (23, 23), "옛 묶음의 값이 형제 구간에 번졌다"

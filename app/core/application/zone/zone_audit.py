@@ -7,8 +7,8 @@
       `aircon_audit.py` 가 이 양식의 본이지만 그 갈래는 아직 덜 옮겨졌다 — 수정·삭제만
       헬퍼를 부르고 등록은 `CreateAirconUsecase` 안의 인라인 `logger.info` 로 남아 있다
       (그래서 그 파일 docstring 의 "쓰기 셋" 중 실제 소비자는 둘이다).
-남은 둘은 모바일 갈래다 — `SetZoneOperationModeUsecase` 와 `ExpandFeedbackUsecase` 는
-      제 자리에서 남긴다.
+남은 둘(`SetZoneOperationModeUsecase`·`ExpandFeedbackUsecase`)은 이 헬퍼를 안 부르고 같은
+      모양의 페이로드를 제 자리에서 남긴다.
 세션을 안 받는다: 행위자는 회원 id 하나로 받는다. 세션을 푸는 것은 라우터 몫이라, 어느
       채널의 행위자든 같은 모양으로 남는다.
 """

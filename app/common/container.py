@@ -476,9 +476,10 @@ def build_app_container(settings: Settings) -> AppContainer:
     # 소비자 셋(피드백 반영 · 확장 · 추적 창구)이 전부 유즈케이스라 지역변수로만
     # 산다 — 라우터가 이 포트를 직접 받는 창구가 하나도 없다(모드 갈래가 밟은 길 그대로다).
     zone_schedule_change_repo = PostgresZoneScheduleChangeRepository(session_factory)
-    # 전환점 하나의 변경과 그 이력을 한 트랜잭션으로 묶는 도메인 서비스. 창구 넷(피드백 조정·
-    # 확장·운영자 편집)이 이 하나를 나눠 쓴다 — 그 원자성의 소유자가 셋으로 갈리면
-    # 그중 하나가 빠뜨리는 날 시간표만 바뀌고 이력이 없는 상태가 남는다.
+    # 전환점 하나의 변경과 그 이력을 한 트랜잭션으로 묶는 도메인 서비스. 창구 셋(피드백 조정·
+    # 확장·시간표 편집 — 편집은 운영자와 점주가 함께 쓴다)이 이 하나를 나눠 쓴다 — 그
+    # 원자성의 소유자가 셋으로 갈리면 그중 하나가 빠뜨리는 날 시간표만 바뀌고 이력이 없는
+    # 상태가 남는다.
     zone_schedule_write_service = ZoneScheduleWriteService(
         zone_schedule_repo, zone_schedule_change_repo, unit_of_work
     )

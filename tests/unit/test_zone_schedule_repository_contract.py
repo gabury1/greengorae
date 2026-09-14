@@ -761,7 +761,7 @@ class TestUpdateFeedsTheLockedValueToTheCallback:
 class TestTheReadSlotJoinsTheSurroundingTransaction:
     """`find_all` 이 주변 경계에 **합류한다** — 이 어댑터가 여는 예외다.
 
-    확장(`ExpandFeedbackUsecase`)이 여기서 읽은 목록으로 **무엇을 고칠지 정하고**, 운영자
+    확장(`ExpandFeedbackUsecase`)이 여기서 읽은 목록으로 **무엇을 고칠지 정하고**, 시간표
     편집(`SaveZoneScheduleUsecase`)은 같은 경계 안에서 방금 쓴 것을 되읽어 응답에 싣는다.
     읽기와 쓰기가 다른 트랜잭션이면 쓰기 셋이 잡는 존 락은 쓰기만 줄 세우고, 줄 뒤에서
     깨어난 판정은 그 사이에 저장된 남의 저장을 못 본 채 고칠 좌표를 고른다.
