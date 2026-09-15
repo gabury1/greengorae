@@ -252,8 +252,7 @@ Response data:
   },
   "automation": {
     "status": "running",
-    "label": "자동제어 중",
-    "pause_reflected_at": null
+    "label": "자동제어 중"
   },
   "sensor_status": {
     "temperature_c": 25.1,
@@ -317,7 +316,6 @@ Data source:
 - `sensor_readings`
 - `control_policies`
 - `device_commands`
-- `comfort_feedback`
 
 Freshness:
 
@@ -351,9 +349,8 @@ Quick alert:
 
 1. `freshness.status = no_data`
 2. `freshness.status = stale`
-3. `automation.status = paused`
-4. `comfort.status = warm`
-5. `comfort.status = cold`
+3. `comfort.status = warm`
+4. `comfort.status = cold`
 
 Savings:
 
@@ -367,38 +364,51 @@ estimated_kwh = avoided_runtime_min / 60 * rated_power_kw * ac_count
 
 #### POST `/api/v1/mobile/feedback`
 
-매장 사용자의 quick feedback을 저장한다. MVP mobile quick action은 `hot`, `cold`, `pause` 세 가지만 받는다. MVP에서는 즉시 AC command를 발행하지 않는다.
+매장 사용자의 quick feedback을 저장하고, 존을 달고 오면 그 존의 시간표를 한 걸음 민다. mobile quick action은 `down`, `up` 두 가지만 받는다. 즉시 AC command를 발행하지 않는다.
 
 Request:
 
 ```json
 {
-  "type": "hot"
+  "type": "down",
+  "zone_id": "uuid"
 }
 ```
 
-DB 설계 기준으로 feedback request는 quick action 타입만 받는다. 클라이언트가 보낸 온도/습도나 메시지는 저장하지 않는다.
+feedback request는 quick action 타입과 선택값 `zone_id`만 받는다. 클라이언트가 보낸 온도/습도나 메시지는 저장하지 않는다. `zone_id`는 optional이고, 없으면 존 없이 접수되며 시간표는 건드리지 않는다.
 
 Allowed `type`:
 
 | type | 의미 | DB 저장값 |
 | --- | --- | --- |
-| `hot` | 너무 더워요 | `TOO_HOT` |
-| `cold` | 너무 추워요 | `TOO_COLD` |
-| `pause` | 자동제어 중지 요청 | `PAUSE_AUTOMATION` |
+| `down` | 1도 내리기 | `STEP_DOWN` |
+| `up` | 1도 올리기 | `STEP_UP` |
+
+옛 표기(`hot`, `cold`, `pause`)와 옛 저장값(`TOO_HOT`, `TOO_COLD`, `PAUSE_AUTOMATION`)을 받는 길은 없다. 모르는 값은 422다.
 
 Response data:
 
 ```json
 {
   "feedback_id": "uuid",
-  "created_at": "2026-06-02T20:12:00+09:00"
+  "created_at": "2026-06-02T20:12:00+09:00",
+  "schedule": {
+    "outcome": "APPLIED",
+    "zone_id": "uuid",
+    "setpoint_c": 25,
+    "group_id": "uuid",
+    "effective_until": "20:00:00",
+    "interrupted_by_off_run": true
+  }
 }
 ```
+
+`schedule`은 시간표를 건드릴 경로가 아니었으면(= `zone_id`가 없으면) null이다. 누른 시각이 냉방이 꺼진 구간이면 `outcome`이 `"OFF_RUN"`이고, `zone_id`만 남고 나머지는 null이다. `effective_until`은 이 조정이 효력을 잃는 시각(다음 전환점)이고 그 요일 끝까지 가면 null이며, `interrupted_by_off_run`은 그 사이에 냉방이 꺼지는 전환점이 끼었는지를 말한다 — 서버는 여기까지만 내고 어떤 문장을 고를지는 화면이 정한다. 좌표(요일·시각)는 싣지 않는다.
 
 Data source:
 
 - `comfort_feedback`
+- `zone_schedules`, `zone_schedule_changes`
 - Recent events user-facing projection from `comfort_feedback`
 
 ### Recent events
@@ -461,7 +471,7 @@ MVP recent events는 `comfort_feedback`, `device_commands`를 user-facing projec
 
 앱 응답에는 원천 테이블 정보인 `source_type`, `source_id`를 직접 노출하지 않는다. 서버 내부에서는 `id = "{source_type}:{source_id}"` 형태의 안정적인 파생 id를 만들고, 앱에는 언제(`created_at`), 어느 위치에(`location`), 어떤 동작이(`action`), 어떤 적용 상태인지(`status`)를 내려준다.
 
-앱에 내부 MQTT 상태인 `PENDING`, `SENT`, `EXPIRED`를 그대로 보여주지 않는다. 사용자-facing status는 우선 `reflected`(요청 반영), `applied`(적용 완료)를 사용한다. 더워요/추워요/자동제어 중지 요청은 요청이 반영됐다고 보여준다. 자동제어 적용 이벤트는 어떤 설정을 넣었는지와 몇 도로 설정했는지를 포함한다.
+앱에 내부 MQTT 상태인 `PENDING`, `SENT`, `EXPIRED`를 그대로 보여주지 않는다. 사용자-facing status는 우선 `reflected`(요청 반영), `applied`(적용 완료)를 사용한다. 1도 내리기/1도 올리기 요청은 요청이 반영됐다고 보여준다. 자동제어 적용 이벤트는 어떤 설정을 넣었는지와 몇 도로 설정했는지를 포함한다.
 
 ### Settings
 
@@ -574,8 +584,8 @@ Data source:
 | Auth | mobile assumes bearer session dependency | auth internals are implemented in auth side |
 | Store membership | mobile receives `CurrentSession` | mobile usecases stay store-scoped |
 | Home | endpoint skeleton exists | aggregate store, sensor, automation, savings |
-| Feedback | implemented for `hot`, `cold`, `pause` | recent-events projection uses this source |
-| Pause feedback | saved as `PAUSE_AUTOMATION` | home/recent-events display semantics |
+| Feedback | implemented for `down`, `up` | recent-events projection uses this source |
+| Schedule adjust | feedback이 존을 달고 오면 누른 시각부터 그 요일 끝까지 민다 | 접수증이 `effective_until`, `interrupted_by_off_run`을 싣는다 |
 | Recent events | endpoint skeleton exists | projection from commands/feedback |
 | Settings read | implemented | keep response synced with DTO |
 | Temperature range update | implemented | no remaining mobile work |

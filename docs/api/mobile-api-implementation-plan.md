@@ -5,7 +5,7 @@
 
 ## 결론
 
-현재 mobile API의 MVP endpoint는 모두 라우터/usecase/repository까지 연결되어 있다. 남은 핵심 위험은 실제 데이터가 쌓였을 때 recent-events pagination 최적화, pause 상태의 제품 정책 확정, 외부 OAuth verifier 연결이다.
+현재 mobile API의 MVP endpoint는 모두 라우터/usecase/repository까지 연결되어 있다. 남은 핵심 위험은 실제 데이터가 쌓였을 때 recent-events pagination 최적화와 외부 OAuth verifier 연결이다.
 
 이 문서는 구현자가 `/goal`에서 바로 TDD로 들어갈 수 있게 endpoint 계약, DB 출처, edge case, 테스트 기준을 고정한다.
 
@@ -26,7 +26,7 @@
 | Endpoint | 상태 | 비고 |
 | --- | --- | --- |
 | `GET /api/v1/mobile/home` | 구현됨 | store/sensor/policy/control/savings aggregate |
-| `POST /api/v1/mobile/feedback` | 구현됨 | `hot`, `cold`, `pause`만 허용 |
+| `POST /api/v1/mobile/feedback` | 구현됨 | `down`, `up`만 허용. 존을 달고 오면 시간표도 민다 |
 | `GET /api/v1/mobile/recent-events` | 구현됨 | feedback/device command projection |
 | `GET /api/v1/mobile/settings` | 구현됨 | `control_policies`, `stores.business_hours` 조회 |
 | `PUT /api/v1/mobile/settings/business-hours` | 구현됨 | weekly/override 검증 후 `stores.business_hours` 저장 |
@@ -220,7 +220,7 @@ created_at desc, source_type asc, source_id asc
 
 MVP에서 recent events source는 다음만 사용한다.
 
-- `comfort_feedback`: 더워요/추워요/자동제어 중지 요청이 시스템에 반영된 결과
+- `comfort_feedback`: 1도 내리기/1도 올리기 요청이 시스템에 반영된 결과
 - `device_commands`: 실제 장치 명령이 적용 완료된 결과
 
 `control_decisions`는 앱 recent events에 직접 노출하지 않는다. 자동제어 판단은 내부 판단 로그이고, 앱에는 실제 장치 명령 결과나 설정 변경 결과만 보여준다.
@@ -231,7 +231,7 @@ MVP에서 recent events source는 다음만 사용한다.
 
 | Status | Label | 쓰는 경우 |
 | --- | --- | --- |
-| `reflected` | 요청 반영 | 더워요/추워요/자동제어 중지 요청 |
+| `reflected` | 요청 반영 | 1도 내리기/1도 올리기 요청 |
 | `applied` | 적용 완료 | 장치 명령 ACK 수신 |
 
 `FAILED`를 앱에 "적용 실패"로 보여줄지는 다음 결정에서 확정한다. MVP 문서에서는 우선 raw 실패 사유나 만료 상태를 노출하지 않는다.
@@ -242,9 +242,8 @@ MVP에서 recent events source는 다음만 사용한다.
 
 | DB value | Event type | Status | Action |
 | --- | --- | --- | --- |
-| `TOO_HOT` | `comfort_feedback_reflected` | `reflected` | `더워요 요청 반영` |
-| `TOO_COLD` | `comfort_feedback_reflected` | `reflected` | `추워요 요청 반영` |
-| `PAUSE_AUTOMATION` | `automation_pause_reflected` | `reflected` | `자동제어 중지 요청 반영` |
+| `STEP_DOWN` | `comfort_feedback_reflected` | `reflected` | `1도 내리기 요청 반영` |
+| `STEP_UP` | `comfort_feedback_reflected` | `reflected` | `1도 올리기 요청 반영` |
 
 Notes:
 
@@ -272,8 +271,8 @@ Notes:
 
 ### Tests to write first
 
-1. feedback `TOO_HOT` row가 `comfort_feedback_reflected`와 `status: "reflected"`로 projection된다.
-2. feedback `PAUSE_AUTOMATION` row가 `automation_pause_reflected`와 `status: "reflected"`로 projection된다.
+1. feedback `STEP_DOWN` row가 `comfort_feedback_reflected`와 `status: "reflected"`로 projection된다.
+2. feedback `STEP_UP` row가 `comfort_feedback_reflected`와 `status: "reflected"`로 projection된다.
 3. `device_commands.ACKED` row가 `status: "applied"`로 projection되고 설정 온도를 포함한다.
 4. `PENDING`, `SENT`, `EXPIRED` command row는 앱 recent events에 노출하지 않는다.
 5. raw command payload, raw ACK, `source_type`, `source_id`는 response에 없다.
@@ -302,8 +301,7 @@ Authorization: Bearer <access_token>
   },
   "automation": {
     "status": "running",
-    "label": "자동제어 중",
-    "pause_reflected_at": null
+    "label": "자동제어 중"
   },
   "sensor_status": {
     "temperature_c": 25.1,
@@ -348,18 +346,15 @@ Authorization: Bearer <access_token>
 - `nodes`: sensor/IR node 연결
 - `sensor_readings`: 최신 온도/습도
 - `device_commands`: 최근 성공 제어, 절감 추정 보조
-- `comfort_feedback`: 최근 `pause` 반영 상태
 
 ### Automation status
 
 | Status | Meaning |
 | --- | --- |
 | `running` | active policy가 있고 자동제어가 활성 상태 |
-| `paused` | `pause` 요청이 Home 상태에 반영된 상태 |
 | `inactive` | active policy가 없거나 store/policy status가 inactive |
-| `unknown` | 필요한 데이터가 부족해 판단할 수 없음 |
 
-MVP에서 `paused`는 "자동제어 중지 요청이 반영됨"을 의미한다. 실제 제어 엔진이 영구적으로 정지했다는 뜻으로 과장하지 않는다.
+매장 전체가 멈춘 상태를 뜻하는 값은 없다. 자동제어를 멈춘 사실은 구역 단위이고, Home 이 아니라 `zone_operation_modes`가 진다 — 구역마다 `AUTO`/`MANUAL` 지시가 쌓이고, 지금 어느 모드인지는 그 구역의 살아 있는 마지막 지시가 낸다. 복귀 예약은 미래 시각의 `AUTO` 지시 한 행이다.
 
 ### Sensor freshness
 
@@ -423,9 +418,8 @@ Response shape:
 
 1. `freshness.status = no_data`
 2. `freshness.status = stale`
-3. `automation.status = paused`
-4. `comfort.status = warm`
-5. `comfort.status = cold`
+3. `comfort.status = warm`
+4. `comfort.status = cold`
 
 ### Tests to write first
 
@@ -434,11 +428,10 @@ Response shape:
 3. 최신 센서가 15분 초과면 freshness는 `stale`이고 quick alert가 있다.
 4. 온도가 max보다 높으면 `comfort.status`는 `warm`이다.
 5. 온도가 min보다 낮으면 `comfort.status`는 `cold`다.
-6. active policy가 없으면 automation은 `inactive` 또는 `unknown`이고 comfort는 `unknown`이다.
-7. 최근 `PAUSE_AUTOMATION` feedback이 반영됐으면 automation은 `paused`다.
-8. 절감 근거가 부족하면 `estimated_kwh = null`, `confidence = "insufficient_data"`, `is_metered = false`다.
-9. 여러 alert 후보가 있으면 우선순위가 가장 높은 하나만 반환한다.
-10. raw sensor log list, raw command payload, internal reasoning은 response에 없다.
+6. active policy가 없으면 automation은 `inactive`이고 comfort는 `unknown`이다.
+7. 절감 근거가 부족하면 `estimated_kwh = null`, `confidence = "insufficient_data"`, `is_metered = false`다.
+8. 여러 alert 후보가 있으면 우선순위가 가장 높은 하나만 반환한다.
+9. raw sensor log list, raw command payload, internal reasoning은 response에 없다.
 
 ## `/goal` implementation checklist
 
